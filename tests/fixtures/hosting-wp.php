@@ -220,6 +220,8 @@ class Digi_Test_Item {
 	/** Como WC_Order_Item_Product: el importe de la línea se puede cambiar (precio de renovación de hoy). */
 	public $subtotal = null;
 	public function set_total( $t ) { $this->total = (float) $t; } public function set_subtotal( $t ) { $this->subtotal = (float) $t; }
+	/** El IVA de la línea, como lo calcula WooCommerce ($GLOBALS['tax_rate'], 0 por omisión). */
+	public function get_total_tax() { return round( (float) $this->total * (float) ( $GLOBALS['tax_rate'] ?? 0 ), 2 ); }
 	public function get_product_id() { return $this->product; } public function get_variation_id() { return $this->variation; }
 	public function get_quantity() { return $this->qty; } public function get_name() { return $this->name; }
 	public function get_meta( $k ) { return $this->meta[ $k ] ?? ''; }

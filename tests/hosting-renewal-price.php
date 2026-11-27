@@ -12,11 +12,13 @@
 //   3. el freno de pérdida usa lo que se cobró: con la meta la renovación pasa; sin ella (precio bajo) se detiene;
 //   4. un pedido de renovación sin pagar se pone al día antes del aviso de 7 días; uno en espera o pagado no cambia;
 //   5. los avisos de 30 y 7 días dicen el precio («$450/año»);
-//   6. el buscador («Renueva a $X/año»), la línea del carrito y la del pedido muestran el precio de renovación.
+//   6. el buscador («Renueva a $X/año»), la línea del carrito y la del pedido muestran el precio de renovación, con o sin
+//      IVA según los ajustes de impuestos de WooCommerce (incl / excl); se cobra siempre sin IVA.
 // Uso: php tests/hosting-renewal-price.php
 require __DIR__ . '/fixtures/hosting-wp.php';
 $P = 'Digitalisimo_Hosting_Provisioning'; $Pr = 'Digitalisimo_Hosting_Products';
-function wc_get_price_to_display( $p, $a = array() ) { return (float) ( $a['price'] ?? $p->get_price() ); }
+/** Como WooCommerce con precios capturados sin IVA: con «incl» en el contexto (shop o cart) suma el 16 %. */
+function wc_get_price_to_display( $p, $a = array() ) { $price = (float) ( $a['price'] ?? $p->get_price() ); $ctx = 'cart' === ( $a['display_context'] ?? 'shop' ) ? 'cart' : 'shop'; return 'incl' === get_option( 'woocommerce_tax_display_' . $ctx, 'excl' ) ? round( $price * 1.16, 2 ) : $price; }
 function wc_get_price_excluding_tax( $p, $a = array() ) { return (float) ( $a['price'] ?? $p->get_price() ) * (int) ( $a['qty'] ?? 1 ); }
 function mails_to( $to ) { return array_values( array_filter( $GLOBALS['mails'], function ( $m ) use ( $to ) { return $m['to'] === $to; } ) ); }
 function line_ids( $order ) { return array_map( function ( $i ) { return (int) ( $i->get_variation_id() ?: $i->get_product_id() ); }, array_values( $order->get_items() ) ); }
@@ -122,19 +124,45 @@ $GLOBALS['nc']['price']['com'] = 11.28;
 
 // ── 6. Buscador, carrito y pedido ───────────────────────────────────────────────────────────────────────────────
 renewal_meta( 20, '450' );
+$line = array( 'key' => 'k1', 'product_id' => 20, 'quantity' => 1, 'digitalisimo_domain' => 'micarrito.com' );
 $pr = Digitalisimo_Hosting_Finder::prices( 20 );
 check( '$300' === $pr['price_text'] && '$450' === $pr['renewal_text'], 'Buscador: primer año $300 y «Renueva a $450/año» (su precio de renovación): ' . json_encode( $pr ) );
 check( false !== strpos( file_get_contents( __DIR__ . '/../digitalisimo-hosting/assets/finder.js' ), 'Renueva a ${r.renewal_text}/año' ), 'Buscador: el texto es «Renueva a $X/año»' );
-// Una tienda que muestra los precios con IVA: el buscador dice la renovación con IVA (450 + 16 %); se cobra 450 sin IVA.
+// Impuestos al mostrar (pedido del propietario del 2026-11-27: «muestra el monto final»). digitalisimo.lat captura sin IVA y
+// muestra con IVA (woocommerce_tax_display_shop y _cart = incl): el buscador, el carrito y el pedido dicen 450 + 16 % = 522;
+// con «excl», 450. Se cobra siempre 450 sin IVA en la línea (el IVA lo suma WooCommerce al pagar).
 class WC_Tax { public static function get_rates( $class = '' ) { return array( 1 => array( 'rate' => 16 ) ); } public static function calc_tax( $price, $rates, $incl = false ) { return array( 1 => round( $price * 0.16, 2 ) ); } }
-update_option( 'woocommerce_tax_display_shop', 'incl' );
-check( '$522' === Digitalisimo_Hosting_Finder::prices( 20 )['renewal_text'] && 450.0 === $Pr::renewal_charge( 20 ), 'Con precios mostrados con IVA: «Renueva a $522/año» (450 + IVA) y se cobra 450 sin IVA en la línea' );
-update_option( 'woocommerce_tax_display_shop', 'excl' );
+update_option( 'woocommerce_tax_display_shop', 'incl' ); update_option( 'woocommerce_tax_display_cart', 'incl' );
+$pr = Digitalisimo_Hosting_Finder::prices( 20 );
+check( '$348' === $pr['price_text'] && '$522' === $pr['renewal_text'], 'Con «incl»: el buscador dice primer año $348 y «Renueva a $522/año» (con IVA): ' . json_encode( $pr ) );
+$rows = Digitalisimo_Hosting::cart_item_data( array(), $line );
+$it = new Digi_Test_Item( 20, 'Dominio .com' ); Digitalisimo_Hosting::order_item_domain( $it, 'k1', $line, null );
+check( '$522/año' === ( $rows[1]['value'] ?? '' ) && '$522/año' === $it->get_meta( 'Renovación' ) && 450.0 === $Pr::renewal_charge( 20 ), 'Con «incl»: el carrito y el pedido dicen «Renovación: $522/año»; se cobra 450 sin IVA' );
+update_option( 'woocommerce_tax_display_shop', 'excl' ); update_option( 'woocommerce_tax_display_cart', 'excl' );
+$rows = Digitalisimo_Hosting::cart_item_data( array(), $line );
+check( '$450' === Digitalisimo_Hosting_Finder::prices( 20 )['renewal_text'] && '$450/año' === ( $rows[1]['value'] ?? '' ), 'Con «excl»: el buscador y el carrito dicen $450 (sin IVA)' );
+update_option( 'woocommerce_tax_display_shop', 'incl' ); update_option( 'woocommerce_tax_display_cart', 'excl' );
+$rows = Digitalisimo_Hosting::cart_item_data( array(), $line );
+check( '$522' === Digitalisimo_Hosting_Finder::prices( 20 )['renewal_text'] && '$450/año' === ( $rows[1]['value'] ?? '' ), 'Cada contexto con su ajuste: el buscador (tienda, incl) $522 y el carrito (excl) $450' );
+// Una tienda que captura CON IVA: la meta sigue siendo sin IVA (se suma el IVA al mostrar, nunca se cobra de menos).
+update_option( 'woocommerce_prices_include_tax', 'yes' ); update_option( 'woocommerce_tax_display_cart', 'incl' );
+$rows = Digitalisimo_Hosting::cart_item_data( array(), $line );
+check( '$522/año' === ( $rows[1]['value'] ?? '' ) && 450.0 === $Pr::renewal_charge( 20 ), 'Tienda que captura con IVA: muestra $522/año y cobra 450 sin IVA' );
+update_option( 'woocommerce_prices_include_tax', 'no' ); update_option( 'woocommerce_tax_display_shop', 'excl' ); update_option( 'woocommerce_tax_display_cart', 'excl' );
+// Los avisos de 30 y 7 días, en los dos modos (el IVA de la línea lo calcula WooCommerce).
+$GLOBALS['tax_rate'] = 0.16;
+foreach ( array( 'incl' => '$522/año', 'excl' => '$450/año' ) as $mode => $want ) {
+	update_option( 'woocommerce_tax_display_cart', $mode );
+	$sv = buy( array( array( 20, 'aviso-' . $mode . '.com' ) ), 'ana@aviso-' . $mode . '.com' );
+	$P::check_service( $sv, (int) $P::svc( $sv, 'expires' ) - 29 * DAY_IN_SECONDS, 7 );
+	$m = mails_to( 'ana@aviso-' . $mode . '.com' );
+	check( $m && false !== strpos( end( $m )['body'], '(' . $want . ')' ), 'Aviso de 30 días con «' . $mode . '»: dice ' . $want );
+}
+$GLOBALS['tax_rate'] = 0; update_option( 'woocommerce_tax_display_cart', 'excl' );
 renewal_meta( 20, '' );
 $pr = Digitalisimo_Hosting_Finder::prices( 20 );
 check( '$300' === $pr['renewal_text'], 'Buscador sin meta: renueva al precio del producto, como siempre' );
 renewal_meta( 20, '450' );
-$line = array( 'key' => 'k1', 'product_id' => 20, 'quantity' => 1, 'digitalisimo_domain' => 'micarrito.com' );
 $shown = Digitalisimo_Hosting::cart_item_data( array(), $line );
 check( 2 === count( $shown ) && 'Dominio' === $shown[0]['name'] && 'micarrito.com' === $shown[0]['value'] && 'Renovación' === $shown[1]['name'] && '$450/año' === $shown[1]['value'], 'Carrito: bajo el dominio, «Renovación: $450/año»: ' . json_encode( $shown ) );
 digi_product( 50, 'Transferencia', 250 ); digi_domain( 50, '*', 'transfer' );

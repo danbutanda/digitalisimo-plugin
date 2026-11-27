@@ -105,17 +105,24 @@ class Digitalisimo_Hosting_Products {
 	public static function renewal_charge( $id ) { return self::renewal_price( $id ); }
 
 	/**
-	 * El precio de renovación como lo ve el comprador: con IVA si la tienda muestra los precios con IVA ($context: shop para
-	 * el buscador, cart para el carrito y el pedido), o null.
+	 * El precio de renovación como lo ve el comprador, según los ajustes de impuestos de WooCommerce (pedido del propietario
+	 * del 2026-11-27: «muestra el monto final»): con IVA si el sitio muestra los precios con impuestos
+	 * (woocommerce_tax_display_shop para el buscador, woocommerce_tax_display_cart para el carrito, el pedido y los avisos),
+	 * sin IVA si dice «excl». El impuesto es el de la clase de impuesto del producto y la ubicación del cliente
+	 * (woocommerce_tax_based_on), como cualquier precio de WooCommerce. $context: shop o cart. null sin precio propio.
 	 */
 	public static function renewal_display( $id, $context = 'shop' ) {
 		$price = self::renewal_price( $id );
 		if ( null === $price ) return null;
 		$p = self::product( $id );
+		if ( ! $p ) return $price;
+		$context = 'cart' === $context ? 'cart' : 'shop';
+		// La tienda captura sin IVA (como digitalisimo.lat): la función de WooCommerce hace todo (clase, ubicación, incl/excl).
+		if ( 'yes' !== get_option( 'woocommerce_prices_include_tax' ) && function_exists( 'wc_get_price_to_display' ) ) return round( (float) wc_get_price_to_display( $p, array( 'price' => $price, 'qty' => 1, 'display_context' => $context ) ), 2 );
+		// Una tienda que captura CON IVA: la meta sigue siendo sin IVA, así que el IVA se suma aparte si se muestra «incl».
 		$taxes = function_exists( 'wc_tax_enabled' ) ? wc_tax_enabled() : 'yes' === get_option( 'woocommerce_calc_taxes' );
-		if ( ! $p || ! $taxes || 'incl' !== get_option( 'woocommerce_tax_display_' . ( 'cart' === $context ? 'cart' : 'shop' ), 'excl' ) || ! class_exists( 'WC_Tax' ) ) return $price;
-		$class = method_exists( $p, 'get_tax_class' ) ? $p->get_tax_class() : '';
-		$tax = array_sum( (array) WC_Tax::calc_tax( $price, WC_Tax::get_rates( $class ), false ) );
+		if ( ! $taxes || 'incl' !== get_option( 'woocommerce_tax_display_' . $context, 'excl' ) || ! class_exists( 'WC_Tax' ) ) return $price;
+		$tax = array_sum( (array) WC_Tax::calc_tax( $price, WC_Tax::get_rates( method_exists( $p, 'get_tax_class' ) ? $p->get_tax_class() : '' ), false ) );
 		return round( $price + (float) $tax, 2 );
 	}
 

@@ -1623,11 +1623,15 @@ class Digitalisimo_Hosting_Provisioning {
 		return null;
 	}
 
-	/** Lo que cobra el pedido por renovar el dominio (con IVA, como lo paga el cliente): «$1,220», o '' si no lo lleva. */
+	/**
+	 * Lo que cobra el pedido por renovar el dominio: «$1,220», o '' si no lo lleva. Con IVA si la tienda muestra los precios
+	 * con impuestos en el carrito y los pedidos (woocommerce_tax_display_cart = incl), sin IVA si dice «excl».
+	 */
 	private static function domain_line_text( $order, $id ) {
 		$item = self::domain_line( $order, $id );
 		if ( ! $item ) return '';
-		$amount = (float) $item->get_total() + ( method_exists( $item, 'get_total_tax' ) ? (float) $item->get_total_tax() : 0.0 );
+		$incl = 'incl' === get_option( 'woocommerce_tax_display_cart', 'excl' );
+		$amount = (float) $item->get_total() + ( $incl && method_exists( $item, 'get_total_tax' ) ? (float) $item->get_total_tax() : 0.0 );
 		return class_exists( 'Digitalisimo_Hosting_Finder' ) ? Digitalisimo_Hosting_Finder::money( $amount ) : '$' . number_format( $amount, 2, '.', ',' );
 	}
 

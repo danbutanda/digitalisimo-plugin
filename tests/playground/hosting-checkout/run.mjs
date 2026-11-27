@@ -9,8 +9,8 @@
 //      de la URL) y sin EPP rechazada, dominio ocupado rechazado
 //   A  página del editor atómico con el formulario e-form, [resultado_dominio] y [digitalisimo_domain_search]: el HTML y,
 //      con Chrome, la consulta real desde el navegador
-//   N  carrito y pago CLÁSICOS estilo registrador (2026-11-27): un plan por compra con ?add-to-cart=…&variation_id=…,
-//      «Dominio: x (nuevo, en tu carrito)» con «Cambiar», «Renovación: $X/año», datos del titular y su validación al
+//   N  carrito y pago CLÁSICOS estilo registrador (2026-11-27): un plan por compra sin reemplazar (?add-to-cart=…&variation_id=…),
+//      «Dominio: x (nuevo, en tu carrito)» con «Cambiar», «Renovación: $X/año» con IVA, datos del titular y su validación al
 //      pagar, sin el aviso rojo repetido, y el botón «Pagar con Mercado Pago»
 //   B  el buscador estilo registrador ([digitalisimo_buscador_dominios]): su REST consulta todo en UNA llamada; el carrito
 //      vacío de bloques lo lleva dentro de su bloque y, con Chrome, agregar desde ahí actualiza el carrito real sin barra
@@ -127,7 +127,7 @@ try {
   check(Array.isArray(r.data.changed) && r.data.changed.includes('require_domain_hosting') && r.data.settings?.require_domain_hosting === true, 'update devuelve el valor resultante', r.text.slice(0, 300));
   r = await admin.call('digitalisimo-hosting-settings', { action: 'update', data: { domain_products: '.com|1' } });
   check(r.isError && r.text.includes('Ya no existe'), 'update: «domain_products» (IDs con «|») ya no existe y lo explica', r.text.slice(0, 200));
-  r = await admin.call('digitalisimo-hosting-settings', { action: 'update', data: { api_key: 'ROBADA-123456', replace_hosting: true } });
+  r = await admin.call('digitalisimo-hosting-settings', { action: 'update', data: { api_key: 'ROBADA-123456', simplify_checkout: true } });
   opt = await probe('option');
   check(r.isError && opt.same_account && !r.text.includes('ROBADA'), 'La cuenta de Namecheap no se escribe por MCP y no se guarda nada del lote', r.text.slice(0, 300));
   r = await admin.call('digitalisimo-hosting-settings', { action: 'update', data: { pricing_fee: 0, pricing_min_margin: 0 } });
@@ -307,13 +307,15 @@ try {
     req.end();
   });
   const planRows = (html) => html.split('woocommerce-cart-form__cart-item').slice(1).map((seg) => seg.split('</tr>')[0]).filter((seg) => seg.includes('Plan Nube'));
-  // 1. Un solo plan: por enlace con la variación, como el botón de una landing.
+  // 1. Un solo plan por compra, sin reemplazar: por enlace con la variación, como el botón de una landing.
   await web('GET', `/?add-to-cart=${N.parent}&variation_id=${N.mensual}&attribute_periodo=Mensual`);
   await web('GET', `/?add-to-cart=${N.parent}&variation_id=${N.anual}&attribute_periodo=Anual`);
   let page = await web('GET', `/?page_id=${N.cart}`);
   writeFileSync(`${dir}/n-cart-plan.html`, page.text);
   let rows = planRows(page.text);
-  check(rows.length === 1 && rows[0].includes('Anual') && !rows[0].includes('Mensual'), '1. Por enlace (?add-to-cart=…&variation_id=…): el plan anual reemplaza al mensual; queda uno', `${rows.length} líneas del plan`);
+  check(rows.length === 1 && rows[0].includes('Mensual') && !rows[0].includes('Anual'), '1. Por enlace (?add-to-cart=…&variation_id=…): el anual NO reemplaza al mensual; queda el que estaba', `${rows.length} líneas del plan`);
+  check(page.text.includes('Ya tienes un plan en tu carrito. Cada plan se compra por separado con su dominio'), '1. Con el aviso «Ya tienes un plan en tu carrito. Cada plan se compra por separado con su dominio…»');
+  check(rows.length === 1 && !/type="number"/.test(rows[0]), '1. El plan no deja cambiar su cantidad (se vende de a uno)', (rows[0] || '').match(/<input[^>]*qty[^>]*>/)?.[0] || '');
   // 6. El panel «Tu dominio» pide el dominio; sin el aviso rojo repetido.
   check(page.text.includes('digitalisimo-hosting-domain-panel') && !/Elige el dominio de tu plan/.test(page.text), '6. Plan sin dominio: el panel «Tu dominio» lo pide y no se repite el aviso rojo «Elige el dominio…»');
   // 4 y 2. El dominio nuevo: bajo el plan, el dominio con «Cambiar»; bajo el dominio, su renovación.
@@ -322,7 +324,7 @@ try {
   writeFileSync(`${dir}/n-cart-domain.html`, page.text);
   rows = planRows(page.text);
   check(rows.length === 1 && rows[0].includes('nuevoreal.com (nuevo, en tu carrito)') && />Cambiar<\/a>/.test(rows[0]), '4. Bajo el plan: «Dominio: nuevoreal.com (nuevo, en tu carrito)» con «Cambiar»', (rows[0] || '').replace(/\s+/g, ' ').slice(0, 600));
-  check(/Renovaci[^<]*<\/dt>\s*<dd[^>]*>\s*(<p>)?\$450\/año/.test(page.text), '2. Bajo el dominio: «Renovación: $450/año» (su precio de renovación)', (page.text.match(/Renovaci[\s\S]{0,200}/) || [''])[0]);
+  check(/Renovaci[^<]*<\/dt>\s*<dd[^>]*>\s*(<p>)?\$522\/año/.test(page.text), '2. Bajo el dominio: «Renovación: $522/año» (450 sin IVA + 16 %: el sitio muestra con IVA)', (page.text.match(/Renovaci[\s\S]{0,200}/) || [''])[0]);
   const href = ((rows[0] || '').match(/href="([^"]*dh_cambiar=[^"]*)"/) || [])[1] || '';
   const changePath = href.replace(/&amp;/g, '&').replace(/^https?:\/\/[^/]+/, '').replace(/#.*$/, '');
   page = changePath ? await web('GET', changePath) : { text: '' };
@@ -350,7 +352,7 @@ try {
   if (oid) {
     const st = await probe('state', { id: oid });
     const dom = st.items.find((i) => i.meta.Dominio === 'nuevoreal.com');
-    check(dom && dom.meta['Renovación'] === '$450/año', '2. En el pedido, la línea del dominio guarda «Renovación: $450/año»', JSON.stringify(st.items));
+    check(dom && dom.meta['Renovación'] === '$522/año', '2. En el pedido, la línea del dominio guarda «Renovación: $522/año» (con IVA, como lo muestra el sitio)', JSON.stringify(st.items));
   }
   }
 } catch (e) {

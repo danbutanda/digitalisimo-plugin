@@ -161,7 +161,7 @@ check( 'CLAVE-PROPIA-789' === hosting_effective()['api_key'] && 'available' === 
 list( , $after ) = hosting_submit( false, array( 'hosting[inherit_network]' => '1' ) );
 $e = hosting_effective(); $o = get_option( 'digitalisimo_hosting_options' );
 check( 'api-red' === $e['api_user'] && 'CLAVE-RED-456' === $e['api_key'] && '198.51.100.4' === $e['client_ip'], 'Con «Heredar», el sitio usa la cuenta de Namecheap de la red' );
-check( '.sitio' === $e['form_selector'] && 'campo-sitio' === $e['domain_field'] && 1 === $e['simplify_checkout'] && 0 === $e['replace_hosting'], 'Con «Heredar», productos, categorías y checkout siguen siendo los del sitio' );
+check( '.sitio' === $e['form_selector'] && 'campo-sitio' === $e['domain_field'] && 1 === $e['simplify_checkout'] && empty( $e['replace_hosting'] ), 'Con «Heredar», productos, categorías y checkout siguen siendo los del sitio' );
 check( 'CLAVE-PROPIA-789' === $o['api_key'] && 'api-propio' === $o['api_user'], 'Con «Heredar», la cuenta propia del sitio se conserva' );
 check( false === strpos( $after, 'api-red' ) && false === strpos( $after, 'hosting[api_user]' ) && false !== strpos( $after, 'Usa la cuenta de Namecheap de la red' ), 'Con «Heredar», la pantalla no muestra ni deja editar la cuenta de la red' );
 hosting_submit( false, array( 'hosting[form_selector]' => '.sitio6' ) );

@@ -36,7 +36,7 @@ class Digitalisimo_Hosting_Checkout {
 		add_filter( 'woocommerce_store_api_add_to_cart_data', array( __CLASS__, 'store_api_data' ), 10, 2 );
 		// El buscador agrega por la Store API: se valida en el servidor antes de agregar (nunca un dominio sin nombre).
 		add_action( 'woocommerce_store_api_validate_add_to_cart', array( __CLASS__, 'store_api_validate' ), 10, 2 );
-		// Antes que «Reemplazar el plan» (10): un plan rechazado no se lleva el que ya estaba en el carrito.
+		// Antes que «un plan por compra» (10): un plan con un dato mal escrito se rechaza con su propio aviso.
 		add_filter( 'woocommerce_add_to_cart_validation', array( __CLASS__, 'maybe_validate_add' ), 5, 6 );
 		add_action( 'woocommerce_before_add_to_cart_button', array( __CLASS__, 'maybe_product_fields' ) );
 		add_action( 'woocommerce_before_cart', array( __CLASS__, 'maybe_panel' ) );
@@ -210,6 +210,7 @@ class Digitalisimo_Hosting_Checkout {
 		if ( 'hosting' !== $kind && '' === $domain ) $error = 'register' === $kind ? 'Busca primero el nombre de tu dominio: un dominio sólo se agrega con su nombre.' : 'Escribe el dominio que quieres transferir.';
 		elseif ( 'hosting' !== $kind && $qty > 1 ) $error = 'Cada dominio se agrega una sola vez (un año).';
 		elseif ( 'hosting' !== $kind && self::in_cart( $domain ) ) $error = 'El dominio ' . $domain . ' ya está en tu carrito.';
+		elseif ( 'hosting' === $kind && Digitalisimo_Hosting::cart_has_plan() ) $error = Digitalisimo_Hosting::ANOTHER_PLAN;
 		else $error = self::line_error( $pid, $data, false );
 		if ( '' === $error ) return;
 		$class = '\\Automattic\\WooCommerce\\StoreApi\\Exceptions\\RouteException';
@@ -422,8 +423,9 @@ class Digitalisimo_Hosting_Checkout {
 			if ( (float) ( $line['data']['quantity'] ?? 1 ) > 1 ) $errors[] = 'Cada dominio se compra por un año: deja la cantidad de ' . ( '' !== (string) ( $line['data']['digitalisimo_domain'] ?? '' ) ? $line['data']['digitalisimo_domain'] : '«' . $line['name'] . '»' ) . ' en 1.';
 		}
 		$o = Digitalisimo_Hosting::settings();
-		// «Reemplazar el plan de hosting al elegir otro»: un solo plan por compra (aunque haya entrado por otro camino).
-		if ( ! empty( $o['replace_hosting'] ) ) { $units = 0; foreach ( $lines as $line ) if ( 'hosting' === $line['kind'] ) $units += max( 1, (int) ( $line['data']['quantity'] ?? 1 ) ); if ( $units > 1 ) $errors[] = self::ONE_PLAN; }
+		// Un solo plan por compra, siempre (aunque un segundo haya entrado por otro camino o con cantidad 2).
+		$units = 0; foreach ( $lines as $line ) if ( 'hosting' === $line['kind'] ) $units += max( 1, (int) ( $line['data']['quantity'] ?? 1 ) );
+		if ( $units > 1 ) $errors[] = self::ONE_PLAN;
 		if ( $hosting_need && ! $domains && ( ! empty( $o['ask_domain'] ) || ! empty( $o['require_domain_hosting'] ) ) ) $errors[] = self::CHOOSE_DOMAIN;
 		if ( ! empty( $o['require_domain_hosting'] ) && $domains && ! $hosting ) $errors[] = 'Agrega un plan de hosting para continuar: los dominios se venden junto con un plan.';
 		// Sólo con lo demás en orden: ¿alcanza el saldo del registrador para lo que se va a cobrar?
@@ -504,7 +506,7 @@ class Digitalisimo_Hosting_Checkout {
 		return '';
 	}
 
-	const ONE_PLAN = 'Solo un plan de hosting por compra; para otro, haz una compra nueva.';
+	const ONE_PLAN = 'Solo un plan por compra: deja uno en tu carrito y compra el otro por separado, con su dominio.';
 	const CHOOSE_DOMAIN = 'Elige el dominio de tu plan antes de pagar: «Dominio nuevo» (búscalo y agrégalo) o «Uno que ya tengo» (escribe su nombre exacto).';
 
 	public static function validate_cart() {

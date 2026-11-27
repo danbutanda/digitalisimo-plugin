@@ -104,7 +104,7 @@ namespace {
 	$GLOBALS['caps'] = array( 'manage_woocommerce', 'edit_posts' );
 	check( false === $settings->check_permission() && true === $product_tool->check_permission(), 'manage_woocommerce: marca productos pero no configura Hosting' );
 	$snap = serialize( opt() );
-	$e = Executor::run( 'settings', array( 'action' => 'update', 'data' => array( 'replace_hosting' => true ) ) );
+	$e = Executor::run( 'settings', array( 'action' => 'update', 'data' => array( 'simplify_checkout' => true ) ) );
 	check( $e instanceof WP_Error && 'digitalisimo_hosting_mcp_forbidden' === $e->code && serialize( opt() ) === $snap, 'Sin manage_options, update se rechaza y no cambia nada' );
 	check( 'denied' === log_entries()[0]['result'] && 'update' === log_entries()[0]['action'], 'Lo denegado queda en la bitácora' );
 	$e = Executor::run( 'settings', array( 'action' => 'get' ) );

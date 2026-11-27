@@ -231,7 +231,7 @@ add_action( 'init', static function () {
 			digi_hc_out( array( 'id' => $id, 'cart' => $cart, 'cart_url' => get_permalink( $cart ), 'block_cart' => has_block( 'woocommerce/cart', $cart ) ) );
 		case 'carrito':
 			// N: el carrito clásico estilo registrador. Plan variable con cada variación marcada como Hosting (el producto padre
-			// sin tipo), «Reemplazar el plan», «Simplificar checkout» con la venta automática apagada, precio de renovación
+			// sin tipo), un plan por compra, «Simplificar checkout» con la venta automática apagada, IVA mostrado, precio de renovación
 			// del .com, carrito y pago clásicos ([woocommerce_cart], [woocommerce_checkout]) y Mercado Pago de prueba.
 			$attr = new WC_Product_Attribute(); $attr->set_name( 'Periodo' ); $attr->set_options( array( 'Mensual', 'Anual' ) ); $attr->set_visible( true ); $attr->set_variation( true );
 			$parent = new WC_Product_Variable(); $parent->set_name( 'Plan Nube' ); $parent->set_status( 'publish' ); $parent->set_virtual( true ); $parent->set_attributes( array( $attr ) );
@@ -247,7 +247,12 @@ add_action( 'init', static function () {
 			$com = (int) ( Digitalisimo_Hosting::domain_products()['.com'] ?? 0 );
 			update_post_meta( $com, Digitalisimo_Hosting_Products::META_RENEWAL, '450' );
 			$o = get_option( 'digitalisimo_hosting_options' );
+			// «Reemplazar el plan» guardado de antes: ya no existe y se ignora (un plan nunca reemplaza a otro).
 			update_option( 'digitalisimo_hosting_options', array( 'replace_hosting' => 1, 'ask_domain' => 1, 'require_domain_hosting' => 0, 'simplify_checkout' => 1, 'provision_enabled' => 0 ) + $o, false );
+			// Como digitalisimo.lat: precios capturados sin IVA y mostrados con IVA (16 % en México).
+			update_option( 'woocommerce_calc_taxes', 'yes' ); update_option( 'woocommerce_prices_include_tax', 'no' );
+			update_option( 'woocommerce_tax_display_shop', 'incl' ); update_option( 'woocommerce_tax_display_cart', 'incl' ); update_option( 'woocommerce_tax_based_on', 'base' );
+			if ( ! WC_Tax::find_rates( array( 'country' => 'MX', 'state' => 'JA', 'postcode' => '', 'city' => '', 'tax_class' => '' ) ) ) WC_Tax::_insert_tax_rate( array( 'tax_rate_country' => 'MX', 'tax_rate_state' => '', 'tax_rate' => '16.0000', 'tax_rate_name' => 'IVA', 'tax_rate_priority' => 1, 'tax_rate_compound' => 0, 'tax_rate_shipping' => 0, 'tax_rate_order' => 0, 'tax_rate_class' => '' ) );
 			$cart = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Carrito clásico', 'post_content' => '[woocommerce_cart]' ) );
 			$checkout = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Pago clásico', 'post_content' => '[woocommerce_checkout]' ) );
 			update_option( 'woocommerce_cart_page_id', $cart ); update_option( 'woocommerce_checkout_page_id', $checkout );

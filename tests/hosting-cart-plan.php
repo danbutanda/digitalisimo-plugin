@@ -1,8 +1,8 @@
 <?php
 // El carrito «estilo Namecheap» de digitalisimo.lat (pendientes del propietario del 2026-11-27), sin WordPress:
-//   1. un solo plan por compra: con «Reemplazar el plan de hosting al elegir otro», agregar otro plan por un enlace
-//      (?add-to-cart=…&variation_id=…), por el formulario de la ficha o dos veces el mismo deja UN plan; un carrito que ya
-//      trae dos no se paga («Solo un plan de hosting por compra; para otro, haz una compra nueva»);
+//   1. un solo plan por compra, SIEMPRE y sin reemplazar: con un plan en el carrito, otro (o el mismo con otro periodo, o
+//      el mismo otra vez) no entra por ningún camino (enlace ?add-to-cart=…&variation_id=…, ficha, Store API, uno agregado
+//      sin validar) y el que estaba se queda, con el aviso «Ya tienes un plan en tu carrito…»; dos planes no se pagan;
 //   4. bajo la línea del plan, «Dominio: x.com (nuevo, en tu carrito)», «(transferencia)» o «(ya lo tienes)» y «Cambiar»,
 //      que abre el panel «Tu dominio» para ese plan;
 //   5. con «Simplificar checkout» y un dominio NUEVO en el carrito, el pago pide los datos del titular (aunque la venta
@@ -57,11 +57,12 @@ function form_add( $pid, $vid = 0, array $request = array(), $qty = 1 ) {
 	$_REQUEST = array();
 	return $k;
 }
+class Digi_Test_Store_Product { public $id; public function __construct( $id ) { $this->id = $id; } public function get_id() { return $this->id; } }
 function plans() { $out = array(); foreach ( WC()->cart->get_cart() as $k => $i ) if ( 'hosting' === Digitalisimo_Hosting_Checkout::kind( (int) ( $i['variation_id'] ?? 0 ) ?: (int) $i['product_id'] ) ) $out[ $k ] = (int) ( $i['variation_id'] ?: $i['product_id'] ) . 'x' . $i['quantity']; return array_values( $out ); }
 function notices( $type = 'error' ) { return array_values( array_map( function ( $n ) { return $n[1]; }, array_filter( $GLOBALS['notices'], function ( $n ) use ( $type ) { return $n[0] === $type; } ) ) ); }
 
 digi_servers_reset();
-digi_store_settings( array( 'replace_hosting' => 1, 'ask_domain' => 1, 'simplify_checkout' => 1, 'provision_enabled' => 0 ) );
+digi_store_settings( array( 'ask_domain' => 1, 'simplify_checkout' => 1, 'provision_enabled' => 0 ) );
 // Plan variable con cada variación marcada en su editor (el producto padre sin tipo): mensual y anual.
 digi_variable( 70, 'Plan Nube', array(
 	71 => array( 'Mensual', 150, array( '_digitalisimo_hosting_type' => 'hosting', '_digitalisimo_webuzo_plan' => 'digitalisimo_starter', '_digitalisimo_hosting_period' => 1 ) ),
@@ -72,33 +73,42 @@ Digitalisimo_Hosting_Products::flush();
 $GLOBALS['nc']['taken'] = array( 'tengo.com', 'traigo.com' );
 Digitalisimo_Hosting::cart_compatibility();
 
-// ── 1. Un solo plan por compra ──────────────────────────────────────────────────────────────────────────────────
+// ── 1. Un solo plan por compra, sin reemplazar nunca ────────────────────────────────────────────────────────────
+// Pedido del propietario del 2026-11-27: «no debe reemplazar el plan; sí puedes tener varios planes pero sólo se compran
+// por separado, cada uno con su dominio». Siempre (no depende de ningún ajuste): el nuevo no entra y el que estaba se queda.
+$another = Digitalisimo_Hosting::ANOTHER_PLAN;
 cart_reset();
 form_add( 14693 );
-form_add( 14696 );
-check( array( '14696x1' ) === plans(), 'Por enlace: Starter y después Pro deja sólo Pro: ' . json_encode( plans() ) );
+check( false === form_add( 14696 ) && array( '14693x1' ) === plans() && in_array( $another, notices(), true ), 'Por enlace: con Starter en el carrito, Pro no entra; Starter se queda, con el aviso «Ya tienes un plan en tu carrito…»: ' . json_encode( array( plans(), notices() ) ) );
+check( false !== strpos( $another, 'Cada plan se compra por separado con su dominio' ), 'El aviso explica qué hacer: comprar el otro plan por separado, con su dominio' );
 cart_reset();
 form_add( 70, 71 );
-form_add( 70, 72 );
-check( array( '72x1' ) === plans(), 'Por enlace con la variación (?add-to-cart=70&variation_id=72): el anual reemplaza al mensual: ' . json_encode( plans() ) );
-form_add( 70, 72 );
-check( array( '72x1' ) === plans(), 'El mismo plan otra vez no queda con cantidad 2: ' . json_encode( plans() ) );
+check( false === form_add( 70, 72 ) && array( '71x1' ) === plans(), 'Por enlace con la variación (?add-to-cart=70&variation_id=72): el anual no reemplaza al mensual; queda el mensual: ' . json_encode( plans() ) );
+check( false === form_add( 70, 71 ) && array( '71x1' ) === plans(), 'El mismo plan otra vez tampoco entra (la cantidad sigue en 1)' );
+check( true === apply_filters( 'woocommerce_is_sold_individually', false, $GLOBALS['products'][71] ) && false === apply_filters( 'woocommerce_is_sold_individually', false, $GLOBALS['products'][20] ), 'Un plan se vende de a uno (WooCommerce no deja subir su cantidad); un dominio no cambia' );
 $k = form_add( 20, 0, array( 'domain_name' => 'nuevo.com' ) );
-form_add( 14693 );
-check( array( '14693x1' ) === plans() && isset( WC()->cart->cart_contents[ $k ] ), 'Cambiar de plan no se lleva el dominio del carrito' );
-check( false === form_add( 14696, 0, array( 'digitalisimo_domain_mode' => 'own', 'digitalisimo_domain' => 'gmail.com' ) ) && array( '14693x1' ) === plans(), 'Un plan rechazado (dominio propio no válido) no se lleva el plan que ya estaba: ' . json_encode( plans() ) );
-// Un carrito que ya trae dos planes (de una sesión anterior o de otra extensión) no se paga.
-WC()->cart->cart_contents['viejo'] = array( 'key' => 'viejo', 'product_id' => 14696, 'variation_id' => 0, 'quantity' => 1 );
-check( in_array( 'Solo un plan de hosting por compra; para otro, haz una compra nueva.', $C::cart_errors(), true ), 'Dos planes en el carrito: «Solo un plan de hosting por compra; para otro, haz una compra nueva»' );
-unset( WC()->cart->cart_contents['viejo'] );
-foreach ( WC()->cart->cart_contents as $kk => $i ) if ( 14693 === (int) $i['product_id'] ) WC()->cart->cart_contents[ $kk ]['quantity'] = 2;
-check( in_array( 'Solo un plan de hosting por compra; para otro, haz una compra nueva.', $C::cart_errors(), true ), 'Un plan con cantidad 2 tampoco se paga' );
-update_option( 'digitalisimo_hosting_options', array( 'replace_hosting' => 0 ) + get_option( 'digitalisimo_hosting_options' ) );
-check( ! in_array( 'Solo un plan de hosting por compra; para otro, haz una compra nueva.', $C::cart_errors(), true ), 'Con «Reemplazar el plan» apagado, la tienda deja varios planes, como antes' );
-cart_reset();
-form_add( 14693 ); form_add( 14696 );
-check( 2 === count( plans() ), 'Con «Reemplazar el plan» apagado, agregar otro plan no quita el anterior' );
+check( $k && isset( WC()->cart->cart_contents[ $k ] ), 'Con un plan en el carrito, su dominio sí entra' );
 update_option( 'digitalisimo_hosting_options', array( 'replace_hosting' => 1 ) + get_option( 'digitalisimo_hosting_options' ) );
+check( false === form_add( 14696 ) && array( '71x1' ) === plans(), 'Un sitio que tenía guardado «Reemplazar el plan» tampoco reemplaza: el ajuste ya no existe y se ignora' );
+// La Store API (buscador, «Se compran juntos», carrito de bloques) tampoco deja entrar un segundo plan.
+$thrown = '';
+try { $C::store_api_validate( new Digi_Test_Store_Product( 14693 ), array( 'quantity' => 1, 'cart_item_data' => array() ) ); } catch ( Exception $e ) { $thrown = $e->getMessage(); }
+check( $another === $thrown, 'Por la Store API: el segundo plan se rechaza con el mismo aviso («' . $thrown . '»)' );
+// Si otro camino lo agregó sin validar (otra extensión, un re-pedido), se quita el NUEVO y queda el que estaba.
+WC()->cart->cart_contents['nuevo'] = array( 'key' => 'nuevo', 'product_id' => 14696, 'variation_id' => 0, 'quantity' => 1 );
+do_action( 'woocommerce_add_to_cart', 'nuevo', 14696, 1, 0, array(), array() );
+check( array( '71x1' ) === plans(), 'Un plan agregado sin validar se quita y queda el que estaba: ' . json_encode( plans() ) );
+// Un carrito que ya trae dos planes (de una sesión anterior) o un plan con cantidad 2 no se paga.
+WC()->cart->cart_contents['viejo'] = array( 'key' => 'viejo', 'product_id' => 14696, 'variation_id' => 0, 'quantity' => 1 );
+check( in_array( $C::ONE_PLAN, $C::cart_errors(), true ), 'Dos planes en el carrito no se pagan: «' . $C::ONE_PLAN . '»' );
+unset( WC()->cart->cart_contents['viejo'] );
+foreach ( WC()->cart->cart_contents as $kk => $i ) if ( 71 === (int) $i['variation_id'] ) WC()->cart->cart_contents[ $kk ]['quantity'] = 2;
+check( in_array( $C::ONE_PLAN, $C::cart_errors(), true ), 'Un plan con cantidad 2 tampoco se paga' );
+// Un plan rechazado por otro motivo (dominio propio no válido) tampoco toca el que estaba.
+cart_reset();
+form_add( 14693 );
+check( false === form_add( 14696, 0, array( 'digitalisimo_domain_mode' => 'own', 'digitalisimo_domain' => 'gmail.com' ) ) && array( '14693x1' ) === plans(), 'Un plan rechazado por su dominio no toca el plan que ya estaba' );
+check( ! in_array( 'replace_hosting', Digitalisimo_Hosting::MCP_WRITABLE, true ) && false === strpos( ( function () { ob_start(); Digitalisimo_Hosting::page(); return ob_get_clean(); } )(), 'hosting[replace_hosting]' ), 'La casilla «Reemplazar el plan» ya no está en los ajustes ni se escribe por MCP' );
 
 // ── 4. El plan enlazado a su dominio ────────────────────────────────────────────────────────────────────────────
 cart_reset();

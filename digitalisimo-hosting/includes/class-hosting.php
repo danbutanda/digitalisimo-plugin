@@ -58,7 +58,6 @@ class Digitalisimo_Hosting {
 			'require_domain_hosting'=> 0,
 			// Al comprar hosting o correo, antes de pagar: «Dominio nuevo» o «uno que ya tengo» (con su nombre exacto).
 			'ask_domain'            => 1,
-			'replace_hosting'       => 0,
 			'simplify_checkout'     => 0,
 			'form_selector'         => '.elementor-form',
 			'domain_field'          => 'form_fields[dominio]',
@@ -180,7 +179,6 @@ class Digitalisimo_Hosting {
 			'hosting_product_ids'    => 'hosting_product_ids',
 			'hosting_category_ids'   => 'hosting_category_ids',
 			'require_domain_hosting' => 'require_domain_hosting',
-			'replace_hosting'        => 'replace_hosting',
 			'simplify_checkout'      => 'simplify_checkout',
 		);
 
@@ -318,7 +316,8 @@ class Digitalisimo_Hosting {
 			if ( class_exists( 'Digitalisimo_Hosting_Products' ) ) Digitalisimo_Hosting_Products::settings_table();
 			echo '<h2>Compra de hosting</h2>';
 			if ( class_exists( 'Digitalisimo_Hosting_Products' ) ) Digitalisimo_Hosting_Products::hosting_table();
-			self::check( 'ask_domain', 'Al comprar hosting o correo, pedir antes de pagar «Dominio nuevo» o «uno que ya tengo» (con su nombre)', $o ); self::check( 'require_domain_hosting', 'Exigir dominio y hosting juntos (un dominio que ya tiene el cliente cuenta como dominio)', $o ); self::check( 'replace_hosting', 'Reemplazar el plan de hosting al elegir otro', $o ); self::check( 'simplify_checkout', 'Simplificar checkout', $o );
+			echo '<p class="description">Cada compra lleva un solo plan, con su dominio. Si el cliente agrega otro plan, el carrito conserva el primero y le explica que el otro se compra por separado.</p>';
+			self::check( 'ask_domain', 'Al comprar hosting o correo, pedir antes de pagar «Dominio nuevo» o «uno que ya tengo» (con su nombre)', $o ); self::check( 'require_domain_hosting', 'Exigir dominio y hosting juntos (un dominio que ya tiene el cliente cuenta como dominio)', $o ); self::check( 'simplify_checkout', 'Simplificar checkout', $o );
 			echo '<h2>Buscador de dominios</h2>';
 			echo '<p class="description">Ponlo con el shortcode <code>[digitalisimo_buscador_dominios]</code> o con el elemento «Buscador de dominios» del editor. Busca a la vez todas las extensiones con producto y agrega al carrito sin salir de la página. El carrito vacío también lo muestra.</p>';
 			self::finder_fields( $o );
@@ -521,7 +520,7 @@ class Digitalisimo_Hosting {
 				$o['finder_requirements'] = $req;
 			}
 			if ( array_key_exists( 'finder_upsell', $in ) && is_array( $in['finder_upsell'] ) ) $o['finder_upsell'] = array_values( array_unique( array_filter( array_map( 'absint', array_filter( $in['finder_upsell'], 'is_scalar' ) ) ) ) );
-			foreach ( array( 'enabled', 'require_domain_hosting', 'ask_domain', 'replace_hosting', 'simplify_checkout', 'provision_enabled', 'own_domain_auto' ) as $key ) if ( array_key_exists( $key, $in ) ) $o[ $key ] = empty( $in[ $key ] ) ? 0 : 1;
+			foreach ( array( 'enabled', 'require_domain_hosting', 'ask_domain', 'simplify_checkout', 'provision_enabled', 'own_domain_auto' ) as $key ) if ( array_key_exists( $key, $in ) ) $o[ $key ] = empty( $in[ $key ] ) ? 0 : 1;
 			if ( array_key_exists( 'webuzo_user_prefix', $in ) ) $o['webuzo_user_prefix'] = substr( preg_replace( '/[^a-z0-9]/', '', strtolower( (string) $in['webuzo_user_prefix'] ) ), 0, 6 );
 			if ( array_key_exists( 'grace_days', $in ) ) $o['grace_days'] = min( 90, absint( $in['grace_days'] ) );
 			if ( array_key_exists( 'pricing_enabled', $in ) ) $o['pricing_enabled'] = empty( $in['pricing_enabled'] ) ? 0 : 1;
@@ -669,10 +668,13 @@ class Digitalisimo_Hosting {
 		add_action( 'woocommerce_checkout_create_order_line_item', array( __CLASS__, 'maybe_order_item_domain' ), 10, 4 );
 		add_filter( 'digitalisimo_ai_context', array( __CLASS__, 'maybe_ai_context' ), 10, 3 );
 		add_action( 'woocommerce_check_cart_items', array( __CLASS__, 'maybe_validate_cart' ) );
-		add_filter( 'woocommerce_add_to_cart_validation', array( __CLASS__, 'maybe_replace_hosting' ), 10, 4 );
-		// Un solo plan por compra también cuando el plan entra por un enlace (?add-to-cart=…&variation_id=…), el formulario de
-		// la ficha o el AJAX de WooCommerce: después de agregarlo se quitan los demás planes (todos los caminos pasan por aquí).
+		// Un solo plan por compra (pedido del propietario del 2026-11-27: «no debe reemplazar el plan; sí puedes tener varios
+		// planes pero sólo se compran por separado, cada uno con su dominio»): con un plan en el carrito, otro no entra.
+		add_filter( 'woocommerce_add_to_cart_validation', array( __CLASS__, 'maybe_one_plan' ), 10, 4 );
+		// Por si otro camino agregó el plan sin validar (otra extensión, un re-pedido): se quita el nuevo y queda el que estaba.
 		add_action( 'woocommerce_add_to_cart', array( __CLASS__, 'maybe_after_add' ), 20, 6 );
+		// Un plan va siempre de a uno (WooCommerce no deja subir su cantidad).
+		add_filter( 'woocommerce_is_sold_individually', array( __CLASS__, 'maybe_sold_individually' ), 10, 2 );
 		add_filter( 'woocommerce_checkout_fields', array( __CLASS__, 'maybe_checkout_fields' ) );
 		// Los datos del titular de un dominio nuevo: dirección completa y teléfono con lada que el registrador acepte.
 		add_action( 'woocommerce_after_checkout_validation', array( __CLASS__, 'maybe_validate_holder' ), 10, 2 );
@@ -686,9 +688,9 @@ class Digitalisimo_Hosting {
 	public static function maybe_order_item_domain( $item, $cart_item_key, $values, $order ) { if ( self::on() ) self::order_item_domain( $item, $cart_item_key, $values, $order ); }
 	public static function maybe_ai_context( $context, $profile, $request = null ) { return self::on() ? self::ai_context( $context, $profile ) : $context; }
 	public static function maybe_validate_cart() { if ( ! self::on() ) return; if ( class_exists( 'Digitalisimo_Hosting_Checkout' ) ) Digitalisimo_Hosting_Checkout::validate_cart(); elseif ( self::on( 'require_domain_hosting' ) ) self::validate_cart(); }
-	// Un plan rechazado por otra validación (p. ej. un dominio propio no válido) no se lleva el plan que ya estaba.
-	public static function maybe_replace_hosting( $passed, $product_id, $quantity, $variation_id = 0 ) { return $passed && self::on( 'replace_hosting' ) ? self::replace_hosting( $passed, (int) $variation_id ? (int) $variation_id : $product_id, $quantity ) : $passed; }
-	public static function maybe_after_add( $key, $product_id = 0, $quantity = 1, $variation_id = 0, $variation = array(), $data = array() ) { if ( self::on( 'replace_hosting' ) ) self::keep_one_plan( (string) $key ); }
+	public static function maybe_one_plan( $passed, $product_id, $quantity = 1, $variation_id = 0 ) { return $passed && self::on() ? self::one_plan( $passed, (int) $variation_id ? (int) $variation_id : (int) $product_id ) : $passed; }
+	public static function maybe_after_add( $key, $product_id = 0, $quantity = 1, $variation_id = 0, $variation = array(), $data = array() ) { if ( self::on() ) self::keep_first_plan( (string) $key ); }
+	public static function maybe_sold_individually( $sold, $product = null ) { return ! $sold && is_object( $product ) && method_exists( $product, 'get_id' ) && self::on() && self::is_hosting( (int) $product->get_id() ) ? true : $sold; }
 	public static function maybe_checkout_fields( $fields ) { return self::on( 'simplify_checkout' ) ? self::checkout_fields( $fields ) : $fields; }
 	public static function maybe_validate_holder( $data, $errors = null ) { if ( self::on() ) self::validate_holder( (array) $data, $errors ); }
 	public static function cart_domain( $data, $product_id, $variation_id ) {
@@ -754,17 +756,36 @@ class Digitalisimo_Hosting {
 	/** register, transfer, hosting o '' de una línea del carrito (la variación si la hay). */
 	private static function item_kind( $item ) { return class_exists( 'Digitalisimo_Hosting_Products' ) ? Digitalisimo_Hosting_Products::kind( Digitalisimo_Hosting_Products::item_id( $item ) ) : ''; }
 	public static function validate_cart() { $has_hosting = false; $has_domain = false; foreach ( WC()->cart->get_cart() as $item ) { $k = self::item_kind( $item ); $has_hosting = $has_hosting || 'hosting' === $k; $has_domain = $has_domain || 'register' === $k || 'transfer' === $k; } if ( $has_hosting xor $has_domain ) wc_add_notice( 'Agrega un dominio y un plan de hosting para continuar.', 'error' ); }
-	public static function replace_hosting( $passed, $product_id, $quantity ) { if ( ! self::is_hosting( $product_id ) ) return $passed; foreach ( WC()->cart->get_cart() as $key => $item ) if ( 'hosting' === self::item_kind( $item ) ) WC()->cart->remove_cart_item( $key ); return $passed; }
+	/** El aviso cuando ya hay un plan en el carrito (sin jerga: el cliente sabe qué hacer). */
+	const ANOTHER_PLAN = 'Ya tienes un plan en tu carrito. Cada plan se compra por separado con su dominio: termina esta compra y luego agrega el otro.';
+	/** ¿Hay ya un plan en el carrito? (otra línea que la $except) */
+	public static function cart_has_plan( $except = '' ) {
+		if ( ! function_exists( 'WC' ) || ! isset( WC()->cart ) || ! WC()->cart ) return false;
+		foreach ( WC()->cart->get_cart() as $k => $item ) if ( (string) $k !== (string) $except && 'hosting' === self::item_kind( $item ) ) return true;
+		return false;
+	}
 	/**
-	 * Recién agregada la línea $key: si es un plan, se quitan los demás planes del carrito y queda uno (cantidad 1). Así el
-	 * reemplazo vale también cuando la validación no lo vio (un enlace con la variación, el formulario de la ficha, otra
-	 * extensión que agrega por su lado).
+	 * Al agregar un plan (enlace ?add-to-cart=…&variation_id=…, ficha, AJAX, Store API, re-pedido): si el carrito ya tiene
+	 * uno (también el mismo con otro periodo, o el mismo otra vez), el nuevo no entra y el que estaba se conserva.
 	 */
-	public static function keep_one_plan( $key ) {
+	public static function one_plan( $passed, $product_id ) {
+		if ( ! $passed || ! self::is_hosting( (int) $product_id ) || ! self::cart_has_plan() ) return $passed;
+		if ( function_exists( 'wc_add_notice' ) ) wc_add_notice( self::ANOTHER_PLAN, 'error' );
+		return false;
+	}
+	/**
+	 * Recién agregada la línea $key sin pasar por la validación: si es un plan y ya había otro, se quita la nueva (queda el
+	 * que estaba, con el aviso); si es el único, queda con cantidad 1.
+	 */
+	public static function keep_first_plan( $key ) {
 		if ( ! function_exists( 'WC' ) || ! isset( WC()->cart ) || ! WC()->cart ) return;
 		$cart = WC()->cart->get_cart();
 		if ( ! isset( $cart[ $key ] ) || 'hosting' !== self::item_kind( $cart[ $key ] ) ) return;
-		foreach ( $cart as $k => $item ) if ( (string) $k !== $key && 'hosting' === self::item_kind( $item ) ) WC()->cart->remove_cart_item( $k );
+		if ( self::cart_has_plan( $key ) ) {
+			WC()->cart->remove_cart_item( $key );
+			if ( function_exists( 'wc_add_notice' ) ) wc_add_notice( self::ANOTHER_PLAN, 'error' );
+			return;
+		}
 		if ( (float) ( $cart[ $key ]['quantity'] ?? 1 ) > 1 && method_exists( WC()->cart, 'set_quantity' ) ) WC()->cart->set_quantity( $key, 1, false );
 	}
 	/**
@@ -839,7 +860,7 @@ class Digitalisimo_Hosting {
 	 * Lo que la herramienta MCP puede escribir: lo de la tienda de este sitio (pedido del propietario del 2026-11-26: el
 	 * agente que arma las landings configura Hosting sin el formulario).
 	 */
-	const MCP_WRITABLE = array( 'ask_domain', 'require_domain_hosting', 'replace_hosting', 'simplify_checkout', 'form_selector', 'domain_field', 'extension_field', 'webuzo_user_prefix', 'pricing_enabled', 'pricing_rounding', 'finder_order', 'finder_requirements', 'finder_upsell', 'registrar', 'registrar_by_tld' );
+	const MCP_WRITABLE = array( 'ask_domain', 'require_domain_hosting', 'simplify_checkout', 'form_selector', 'domain_field', 'extension_field', 'webuzo_user_prefix', 'pricing_enabled', 'pricing_rounding', 'finder_order', 'finder_requirements', 'finder_upsell', 'registrar', 'registrar_by_tld' );
 	/**
 	 * Las claves que ya no existen (pedido del propietario del 2026-11-27: sin IDs ni «|»): los productos de dominio y de
 	 * hosting se marcan en su editor o con digitalisimo-hosting-domain-product, y «Se compran juntos» es finder_upsell.
@@ -849,6 +870,8 @@ class Digitalisimo_Hosting {
 		'hosting_product_ids'  => 'Ya no existe: los planes son los productos marcados como «Hosting» en su editor; lo detectado sale en «hosting_products».',
 		'hosting_category_ids' => 'Ya no existe: los planes son los productos marcados como «Hosting» en su editor; lo detectado sale en «hosting_products».',
 		'finder_upsell_ids'    => 'Ya no existe: usa finder_upsell, una lista de product_id de los planes de «hosting_products» (vacía = todos).',
+		// Pedido del propietario del 2026-11-27: un plan nunca reemplaza a otro; cada plan se compra por separado con su dominio.
+		'replace_hosting'      => 'Ya no existe: cada compra lleva siempre un solo plan con su dominio; si ya hay un plan en el carrito, otro no entra y se compra por separado.',
 	);
 	/**
 	 * Lo que por MCP sólo se lee: la cuenta de Namecheap (y si se hereda de la red), el servidor y la clave de Webuzo, los
@@ -858,7 +881,7 @@ class Digitalisimo_Hosting {
 	 * freno contra vender con pérdida: eso lo cambia una persona en el escritorio.
 	 */
 	const MCP_READONLY = array( 'api_user', 'username', 'api_key', 'client_ip', 'dynadot_api_key', 'inherit_network', 'webuzo_url', 'webuzo_api_user', 'webuzo_api_key', 'webuzo_insecure', 'nameservers', 'banxico_token', 'enabled', 'provision_enabled', 'own_domain_auto', 'grace_days', 'pricing_cushion', 'pricing_margin', 'pricing_fee', 'pricing_vat', 'pricing_min_margin' );
-	const MCP_BOOL = array( 'enabled', 'ask_domain', 'require_domain_hosting', 'replace_hosting', 'simplify_checkout', 'pricing_enabled', 'webuzo_insecure', 'provision_enabled', 'own_domain_auto', 'inherit_network' );
+	const MCP_BOOL = array( 'enabled', 'ask_domain', 'require_domain_hosting', 'simplify_checkout', 'pricing_enabled', 'webuzo_insecure', 'provision_enabled', 'own_domain_auto', 'inherit_network' );
 	/** La cuenta de Namecheap: por MCP sólo se dice si está puesta, nunca su valor. */
 	const NAMECHEAP_ACCOUNT = array( 'api_user', 'username', 'api_key', 'client_ip' );
 
