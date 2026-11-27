@@ -101,6 +101,26 @@ namespace {
 	// El entorno común, con pestañas en el repetidor (los repetidores del pago las usan; el archivo común no se toca).
 	$ck_stubs = (string) file_get_contents( __DIR__ . '/elements-theme-elements/stubs.php' );
 	$ck_stubs = str_replace( '__DIR__', var_export( __DIR__ . '/elements-theme-elements', true ), $ck_stubs );
+	// Como WordPress (`translate()`): toda traducción pasa por el filtro `gettext` (B1 de la revisión crítica: sin el
+	// filtro no se veía la recursión del filtro de textos del widget). El archivo común no se toca.
+	$ck_stubs = str_replace(
+		array(
+			"'__'                 => static function ( \$v, \$d = '' ) { return \$v; },",
+			"'esc_html__'         => static function ( \$v, \$d = '' ) { return htmlspecialchars( (string) \$v, ENT_QUOTES, 'UTF-8' ); },",
+			"'esc_attr__'         => static function ( \$v, \$d = '' ) { return htmlspecialchars( (string) \$v, ENT_QUOTES, 'UTF-8' ); },",
+		),
+		array(
+			"'__'                 => static function ( \$v, \$d = '' ) { return apply_filters( 'gettext', \$v, \$v, \$d ); },",
+			"'esc_html__'         => static function ( \$v, \$d = '' ) { return htmlspecialchars( (string) apply_filters( 'gettext', \$v, \$v, \$d ), ENT_QUOTES, 'UTF-8' ); },",
+			"'esc_attr__'         => static function ( \$v, \$d = '' ) { return htmlspecialchars( (string) apply_filters( 'gettext', \$v, \$v, \$d ), ENT_QUOTES, 'UTF-8' ); },",
+		),
+		$ck_stubs,
+		$ck_gettext
+	);
+	if ( 3 !== $ck_gettext ) {
+		fwrite( STDERR, "FALLA: los stubs de traducción del entorno común cambiaron ($ck_gettext de 3).\n" );
+		exit( 1 );
+	}
 	$ck_stubs = str_replace( 'public function get_controls() { return $this->fields; }', 'public function get_controls() { return $this->fields; } public function start_controls_tabs( $n, $a = array() ) {} public function start_controls_tab( $n, $a = array() ) {} public function end_controls_tab() {} public function end_controls_tabs() {}', $ck_stubs );
 	eval( '?>' . $ck_stubs ); // phpcs:ignore Squiz.PHP.Eval -- sólo pruebas.
 
@@ -431,8 +451,8 @@ namespace {
 		$own,
 		array( 'd7' => array( 'coupon_section_title_text' => '¿Cupón?', 'coupon_section_title_link_text' => 'Ábrelo aquí', 'returning_customer_section_title' => '¿Vuelves?', 'returning_customer_link_text' => 'Entra', 'order_summary_section_title' => 'Tu compra', '__dynamic__' => array( 'coupon_section_title_text' => '[elementor-tag id="2" name="post-title" settings="%7B%7D"]' ) ) )
 	);
-	$ok( '¿Cupón?' === $out7['d7']['coupon_section_title_text'] && 'Ábrelo aquí' === $out7['d7']['coupon_section_title_link_text'] && '¿Vuelves?' === $out7['d7']['returning_customer_section_title'] && 'Entra' === $out7['d7']['returning_customer_link_text'] && 'Tu compra' === $out7['d7']['order_summary_section_title'] && isset( $out7['d7']['__dynamic__']['coupon_section_title_text'] ), 'Los textos de acceso y del cupón guardados pasan tal cual (también el dinámico).' );
-	$ok( ! preg_grep( '/:pro\.approx:/', $codes7 ), 'El informe no los anota como aproximados: ' . implode( ', ', $codes7 ) );
+	$ok( '¿Cupón?' === $out7['d7']['coupon_section_title_text'] && 'Ábrelo aquí' === $out7['d7']['coupon_section_title_link_text'] && 'Returning customer?' === $out7['d7']['returning_customer_section_title'] && 'Click here to login' === $out7['d7']['returning_customer_link_text'] && 'Tu compra' === $out7['d7']['order_summary_section_title'] && isset( $out7['d7']['__dynamic__']['coupon_section_title_text'] ), 'Los textos del cupón guardados pasan tal cual (también el dinámico); los de acceso, como los pinta PRO (M7).' );
+	$ok( 2 === count( preg_grep( '/:pro\.approx:returning_customer/', $codes7 ) ) && ! preg_grep( '/:pro\.approx:coupon/', $codes7 ), 'El informe anota como aproximados sólo los dos de acceso: ' . implode( ', ', $codes7 ) );
 	$ok( ! preg_grep( '/^d1:pro\.approx:/', $codes ), 'Sin textos guardados, nada que anotar.' );
 	list( $b ) = $render( $own, array( 'checkout_layout' => 'two-column' ) + $out['d1'] );
 	h_classes_exist( array( 'classes' => array_diff_key( $map['classes'], array_flip( array( '.e-login-actions-wrap-start', '.e-login-actions-wrap-end', '.e-login-actions-wrap', '.e-login-wrap-start', '.e-login-wrap-end', '.e-login-wrap', '.e-login-label', '.e-woocommerce-login-section', '.e-woocommerce-login-anchor', '.e-woocommerce-login-nudge', '.e-woocommerce-form-login-submit', '.elementor-woocommerce-login-messages', '.e-show-login', '.e-description', '.e-checkout-message', '.e-woo-select2-wrapper', '.e-sticky-right-column--active' ) ) ) ), $own, $b );
@@ -458,7 +478,7 @@ namespace {
 	// La causa: el filtro de textos de PRO no miraba el dominio `elementor-pro`, el de los textos que pinta el propio widget.
 	$pro = h_widget( Pro_Checkout::class );
 	$pro->settings = array( 'coupon_section_title_text' => '¿Traes cupón?', 'returning_customer_section_title' => '¿Vuelves?' ) + h_defaults( $pro );
-	$ok( '¿Traes cupón?' === $pro->filter_gettext( 'Have a coupon?', 'Have a coupon?', 'elementor-pro' ) && '¿Vuelves?' === $pro->filter_gettext( 'Returning customer?', 'Returning customer?', 'elementor-pro' ), 'filter_gettext de PRO: también el dominio elementor-pro (cupón y acceso).' );
+	$ok( '¿Traes cupón?' === $pro->filter_gettext( 'Have a coupon?', 'Have a coupon?', 'elementor-pro' ) && 'Returning customer?' === $pro->filter_gettext( 'Returning customer?', 'Returning customer?', 'elementor-pro' ), 'filter_gettext de PRO: el dominio elementor-pro sólo en los textos del cupón; «Returning customer?» sigue como antes (M7).' );
 	$pro->settings = array( 'coupon_section_title_link_text' => '' ) + h_defaults( $pro );
 	digi_test_accessible( new ReflectionProperty( $pro, 'gettext_modifications' ) )->setValue( $pro, null );
 	$ok( 'Haz clic aquí para introducir tu código de cupón' === $pro->filter_gettext( 'Click here to enter your coupon code', 'Click here to enter your coupon code', 'elementor-pro' ), 'filter_gettext de PRO: el texto del cupón vacío deja el español por defecto.' );

@@ -30,9 +30,12 @@ namespace {
 	}
 	// Traducciones de prueba por idioma y dominio (`c_wp['tr'][ idioma ][ dominio ][ texto ]`); sin ellas, el texto tal cual.
 	function c_tr( $t, $d ) { return $GLOBALS['c_wp']['tr'][ $GLOBALS['c_wp']['locale'] ][ $d ][ $t ] ?? $t; }
-	function esc_html__( $t, $d = '' ) { return c_tr( $t, $d ); }
-	function esc_attr__( $t, $d = '' ) { return c_tr( $t, $d ); }
-	function __( $t, $d = '' ) { return c_tr( $t, $d ); }
+	// Como WordPress (`translate()`): toda traducción pasa por el filtro `gettext` (B1 de la revisión crítica: con los
+	// stubs sin el filtro no se veía la recursión del filtro de textos del widget).
+	function esc_html__( $t, $d = '' ) { return apply_filters( 'gettext', c_tr( $t, $d ), $t, $d ); }
+	function esc_attr__( $t, $d = '' ) { return apply_filters( 'gettext', c_tr( $t, $d ), $t, $d ); }
+	function __( $t, $d = '' ) { return apply_filters( 'gettext', c_tr( $t, $d ), $t, $d ); }
+	function determine_locale() { return $GLOBALS['c_wp']['locale']; }
 	function get_locale() { return 'es_ES'; }
 	function switch_to_locale( $l ) {
 		if ( $l === $GLOBALS['c_wp']['locale'] ) {
@@ -482,6 +485,29 @@ namespace {
 	digi_test_accessible( new ReflectionProperty( $pro, 'gettext_modifications' ) )->setValue( $pro, null );
 	c_check( 'Aplicar cupón' === $pro->filter_gettext( 'Apply coupon', 'Apply coupon', 'elementor-pro' ), 'filter_gettext de PRO: el texto del cupón vacío deja el español por defecto (no un botón vacío).' );
 	digi_test_accessible( new ReflectionProperty( $pro, 'gettext_modifications' ) )->setValue( $pro, null );
+	// B1: con el filtro puesto, la primera traducción rellena la lista de textos, que traduce los del cupón: no vuelve a
+	// entrar sin fin (antes, memoria agotada al pintar el carrito con WordPress real).
+	foreach ( array( 'PRO' => $pro, 'propio' => $own ) as $who => $widget ) {
+		$widget->settings = $defaults( $widget );
+		digi_test_accessible( new ReflectionProperty( $widget, 'gettext_modifications' ) )->setValue( $widget, null );
+		add_filter( 'gettext', array( $widget, 'filter_gettext' ), 20, 3 );
+		$depth = 0;
+		add_filter( 'gettext', $count = static function ( $t ) use ( &$depth ) { $depth++; return $t; }, 1, 3 );
+		$got = __( 'Apply coupon', 'woocommerce' );
+		remove_filter( 'gettext', array( $widget, 'filter_gettext' ), 20 );
+		remove_filter( 'gettext', $count, 1 );
+		c_check( 'Aplicar cupón' === $got && $depth < 20, "B1 ($who): la primera traducción con el filtro puesto no entra en bucle ($depth traducciones) y da «Aplicar cupón»." );
+		digi_test_accessible( new ReflectionProperty( $widget, 'gettext_modifications' ) )->setValue( $widget, null );
+	}
+	// M6: en un sitio en inglés, por defecto y con el inglés guardado, el inglés de siempre; lo demás, tal cual.
+	$GLOBALS['c_wp']['locale'] = 'en_US';
+	foreach ( array( 'PRO' => $pro, 'propio' => $own ) as $who => $widget ) {
+		$html = $render( $widget, $defaults( $widget ) );
+		c_check( str_contains( $html, 'value="Apply coupon">Apply coupon<' ) && str_contains( $html, 'placeholder="Coupon code"' ), "Cupón ($who, sitio en inglés): por defecto, «Apply coupon» y «Coupon code»." );
+		$html = $render( $widget, array( 'apply_coupon_button_text' => 'Apply coupon', 'coupon_placeholder_text' => 'Promo' ) + $defaults( $widget ) );
+		c_check( str_contains( $html, '>Apply coupon<' ) && str_contains( $html, 'placeholder="Promo"' ), "Cupón ($who, sitio en inglés): el inglés guardado se respeta." );
+	}
+	$GLOBALS['c_wp']['locale'] = 'es_ES';
 
 	// 6. Conversión de ajustes reales.
 	require $el . 'modules/digitalisimo-convert/class-module.php';

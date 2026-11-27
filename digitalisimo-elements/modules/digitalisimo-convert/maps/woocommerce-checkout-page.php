@@ -342,7 +342,29 @@ return array(
 		'shipping_address_section_title',
 		'terms_conditions_heading',
 	),
-	// Los textos de «¿Ya eres cliente?» y «¿Tienes un cupón?» pasan tal cual: el Checkout de PRO ya pinta lo guardado.
+	'approx'    => array(
+		'returning_customer_section_title' => 'PRO ofrecía el título de «¿Ya eres cliente?», pero pintaba siempre su texto por defecto: lo convertido pinta ese texto, como PRO. Para usar el texto que tenía guardado, escríbelo otra vez en el control.',
+		'returning_customer_link_text'     => 'PRO ofrecía el texto del enlace de acceso, pero pintaba siempre el suyo por defecto: lo convertido pinta ese texto, como PRO. Para usar el texto que tenía guardado, escríbelo otra vez en el control.',
+	),
+	// PRO pinta los dos textos de «¿Ya eres cliente?» con su propio dominio y su filtro de textos no los sustituye (sólo
+	// los del cupón), así que lo guardado (también un valor dinámico) nunca se ve: lo convertido lleva el texto que PRO
+	// pinta. `approx` lo informa. Los del cupón pasan tal cual: el Checkout de PRO ya pinta lo guardado.
+	'filter'    => static function ( array $out ) use ( $digi_co_t ) {
+		$texts = array(
+			'returning_customer_section_title' => 'Returning customer?',
+			'returning_customer_link_text'     => 'Click here to login',
+		);
+		foreach ( $texts as $key => $text ) {
+			if ( array_key_exists( $key, $out ) ) {
+				$out[ $key ] = $digi_co_t( $text );
+			}
+			unset( $out['__dynamic__'][ $key ] );
+		}
+		if ( isset( $out['__dynamic__'] ) && array() === $out['__dynamic__'] ) {
+			unset( $out['__dynamic__'] );
+		}
+		return $out;
+	},
 	'repeaters' => array(
 		'billing_details_form_fields'        => array( 'target' => 'billing_details_form_fields', 'default_rows' => $digi_co_billing ) + $digi_co_fields,
 		'shipping_details_form_fields'       => array( 'target' => 'shipping_details_form_fields', 'default_rows' => $digi_co_shipping ) + $digi_co_fields,

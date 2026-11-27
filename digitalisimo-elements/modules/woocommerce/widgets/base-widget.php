@@ -11,11 +11,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // Exit if accessed directly.
 }
 
+// DIGITALÍSIMO: textos del cupón, comunes a los widgets de PRO y a los propios.
+require_once __DIR__ . '/../../digitalisimo-woo/class-coupon-texts.php';
+
 abstract class Base_Widget extends \ElementorPro\Base\Base_Widget {
 
 	use Product_Id_Trait;
 
 	protected $gettext_modifications;
+
+	/** DIGITALÍSIMO: textos del cupón con el dominio `elementor-pro` que el filtro de textos sí sustituye. */
+	const COUPON_GETTEXT = [ 'Apply coupon', 'Have a coupon?', 'Click here to enter your coupon code' ];
 
 	public function get_categories() {
 		return [ 'woocommerce-elements-single' ];
@@ -140,14 +146,19 @@ abstract class Base_Widget extends \ElementorPro\Base\Base_Widget {
 	 * @return string
 	 */
 	public function filter_gettext( $translation, $text, $domain ) {
-		// DIGITALÍSIMO: también el dominio de los textos que pinta el propio widget (`elementor-pro`: «Apply coupon»,
-		// «Have a coupon?», «Returning customer?»…). Antes sólo miraba `woocommerce` y `pro-elements`, así que lo
-		// configurado en esos controles nunca se veía. Los del cupón vacíos dejan su texto por defecto (`coupon_text()`).
-		if ( 'woocommerce' !== $domain && 'elementor-pro' !== $domain && 'pro-elements' !== $domain ) {
+		// DIGITALÍSIMO: también los textos del cupón que pinta el propio widget con el dominio `elementor-pro` («Apply
+		// coupon», «Have a coupon?»…). Antes sólo miraba `woocommerce` y `pro-elements`, así que lo configurado en esos
+		// controles nunca se veía. Los demás textos de ese dominio («Returning customer?»…) siguen como antes: sus
+		// valores guardados nunca se vieron y aparecerían o desaparecerían de golpe al actualizar.
+		if ( 'woocommerce' !== $domain && 'pro-elements' !== $domain && ( 'elementor-pro' !== $domain || ! in_array( $text, self::COUPON_GETTEXT, true ) ) ) {
 			return $translation;
 		}
 
 		if ( ! isset( $this->gettext_modifications ) ) {
+			// DIGITALÍSIMO: la lista se asigna antes de rellenarla. Al rellenarla se traducen textos (`coupon_text()`) y
+			// cada traducción vuelve a pasar por este filtro: sin la lista ya puesta, se llamaba otra vez a
+			// `init_gettext_modifications()` sin fin y el carrito y el pago caían por memoria.
+			$this->gettext_modifications = [];
 			$this->init_gettext_modifications();
 		}
 
@@ -155,27 +166,13 @@ abstract class Base_Widget extends \ElementorPro\Base\Base_Widget {
 	}
 
 	/**
-	 * DIGITALÍSIMO: texto de un control del cupón (carrito y finalizar compra) listo para pintar. Vacío, o igual al texto
-	 * en inglés que traía antes por defecto (lo guardaban la conversión y algunos kits), se pinta el texto por defecto en
-	 * español; cualquier otro valor se respeta. Sin escapar.
+	 * DIGITALÍSIMO: texto de un control del cupón (carrito y finalizar compra) listo para pintar (`Coupon_Texts::text()`:
+	 * vacío o igual al texto por defecto de antes, el del idioma del sitio; cualquier otro valor se respeta). Sin escapar.
 	 *
 	 * @param string $key Control.
 	 * @return string
 	 */
 	protected function coupon_text( $key ) {
-		$texts = [
-			'apply_coupon_button_text' => [ 'Apply coupon', __( 'Aplicar cupón', 'pro-elements' ) ],
-			'coupon_placeholder_text' => [ 'Coupon code', __( 'Código de cupón', 'pro-elements' ) ],
-			'coupon_section_title_text' => [ 'Have a coupon?', __( '¿Tienes un cupón?', 'pro-elements' ) ],
-			'coupon_section_title_link_text' => [ 'Click here to enter your coupon code', __( 'Haz clic aquí para introducir tu código de cupón', 'pro-elements' ) ],
-			'coupon_description_text' => [ 'If you have a coupon code, please apply it below.', __( 'Si tienes un código de cupón, aplícalo abajo.', 'pro-elements' ) ],
-			'coupon_button_text' => [ 'Apply', __( 'Aplicar', 'pro-elements' ) ],
-		];
-		$value = $this->get_settings_for_display( $key );
-		$value = is_scalar( $value ) ? trim( (string) $value ) : '';
-		if ( ! isset( $texts[ $key ] ) ) {
-			return $value;
-		}
-		return '' === $value || $texts[ $key ][0] === $value ? $texts[ $key ][1] : $value;
+		return \Digitalisimo\Elements\Woo\Coupon_Texts::text( $key, $this->get_settings_for_display( $key ) );
 	}
 }

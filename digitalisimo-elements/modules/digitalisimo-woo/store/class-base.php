@@ -8,6 +8,9 @@ use Elementor\Controls_Stack;
 
 defined( 'ABSPATH' ) || exit;
 
+// DIGITALÍSIMO: textos del cupón, comunes a los widgets de PRO y a los propios.
+require_once __DIR__ . '/../class-coupon-texts.php';
+
 /**
  * Base de los widgets de tienda de C7 (frentes N y O, `docs/pro/c7.md`): listados y archivo, carrito, pago, cuenta,
  * resumen de la compra, carrito del menú y páginas de la tienda. Repite las utilidades que los widgets de PRO heredan de
@@ -171,6 +174,9 @@ abstract class Base extends Widget {
 			return $translation;
 		}
 		if ( ! isset( $this->gettext_modifications ) ) {
+			// La lista se asigna antes de rellenarla: al rellenarla se traducen textos (`coupon_text()`) que vuelven a
+			// pasar por este filtro; sin ella ya puesta, se rellenaba otra vez sin fin.
+			$this->gettext_modifications = array();
 			$this->init_gettext_modifications();
 		}
 		return array_key_exists( $text, $this->gettext_modifications ) ? $this->gettext_modifications[ $text ] : $translation;
@@ -178,23 +184,9 @@ abstract class Base extends Widget {
 
 	/**
 	 * Texto de un control del cupón (carrito y finalizar compra) listo para pintar, como `coupon_text()` de la base de
-	 * PRO: vacío, o igual al texto en inglés que PRO traía antes por defecto (lo guardaba la conversión en lo convertido),
-	 * se pinta el texto por defecto en español; cualquier otro valor se respeta. Sin escapar.
+	 * PRO (`Coupon_Texts::text()`). Sin escapar.
 	 */
 	protected function coupon_text( string $key ): string {
-		$texts = array(
-			'apply_coupon_button_text'       => array( 'Apply coupon', __( 'Aplicar cupón', 'pro-elements' ) ),
-			'coupon_placeholder_text'        => array( 'Coupon code', __( 'Código de cupón', 'pro-elements' ) ),
-			'coupon_section_title_text'      => array( 'Have a coupon?', __( '¿Tienes un cupón?', 'pro-elements' ) ),
-			'coupon_section_title_link_text' => array( 'Click here to enter your coupon code', __( 'Haz clic aquí para introducir tu código de cupón', 'pro-elements' ) ),
-			'coupon_description_text'        => array( 'If you have a coupon code, please apply it below.', __( 'Si tienes un código de cupón, aplícalo abajo.', 'pro-elements' ) ),
-			'coupon_button_text'             => array( 'Apply', __( 'Aplicar', 'pro-elements' ) ),
-		);
-		$value = $this->get_settings_for_display( $key );
-		$value = is_scalar( $value ) ? trim( (string) $value ) : '';
-		if ( ! isset( $texts[ $key ] ) ) {
-			return $value;
-		}
-		return '' === $value || $texts[ $key ][0] === $value ? $texts[ $key ][1] : $value;
+		return \Digitalisimo\Elements\Woo\Coupon_Texts::text( $key, $this->get_settings_for_display( $key ) );
 	}
 }
