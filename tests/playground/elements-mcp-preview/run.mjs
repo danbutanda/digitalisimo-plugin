@@ -353,12 +353,81 @@ async function main() {
   check('B3-works', p.title === 'Publicada C', 'el enlace con el tope funciona', `«${p.title}»`);
 
   // -----------------------------------------------------------------------------------------------------------------
+  // Revisión crítica (2026-11-27).
+  start('R Historial, autoguardado ajeno, revocación, barras invertidas y revisiones apagadas');
+  // R1 (I1): con límite de 3 revisiones, tres ciclos «edición pendiente + enlace» no borran las revisiones reales, y un
+  // guardado real después no mata los enlaces emitidos.
+  await probe('set', 'keep|3');
+  const r1 = (await probe('page', 'publish|Real R1')).id;
+  for (const t of ['Real R1 b', 'Real R1 c']) await probe('set', `realsave|${r1}|${t}`);
+  const realBefore = (await probe('state', String(r1))).revisions.filter((r) => !r.snapshot).map((r) => r.id);
+  const links = [];
+  for (const n of [1, 2, 3]) {
+    await probe('autosave', `${r1}|Pendiente R1 ${n}|mas`);
+    links.push([n, await link(r1)]);
+  }
+  let st = await probe('state', String(r1));
+  const realAfter = st.revisions.filter((r) => !r.snapshot).map((r) => r.id);
+  check('R1-real-kept', realBefore.every((id) => realAfter.includes(id)), `límite 3: las revisiones reales (${realBefore.join(', ')}) siguen tras tres enlaces`, JSON.stringify(st.revisions));
+  check('R1-no-dup', st.revisions.length <= realBefore.length + 3 + 1, `y cada enlace crea a lo sumo su instantánea (${st.revisions.length} revisiones)`, JSON.stringify(st.revisions));
+  await probe('set', `realsave|${r1}|Real R1 d`);
+  for (const [n, lk] of links) {
+    p = await view(lk.url);
+    check(`R1-link-${n}`, p.title === `Pendiente R1 ${n}`, `tras un guardado real, el enlace ${n} sigue pintando su instantánea`, `«${p.title}» · ${JSON.stringify((await probe('state', String(r1))).revisions)}`);
+  }
+  await probe('set', 'keep|');
+  // R2 (I2): el autoguardado más nuevo de otra persona no se pinta; se avisa.
+  const r2 = (await probe('page', 'publish|Publicada R2')).id;
+  await probe('autosave', `${r2}|ADMIN R2|mas`);
+  await probe('autosave', `${r2}|EDITORA R2|mas2|editora`);
+  const l2 = await link(r2);
+  p = await view(l2.url);
+  check('R2-own', p.title === 'ADMIN R2', 'con un autoguardado más nuevo de la editora, el enlace de la administradora pinta el suyo', `«${p.title}»`);
+  check('R2-notice', /another person/i.test(String(l2.r.data?.notice || '')), 'y lo avisa en notice', l2.r.text.slice(0, 400));
+  // R3 (I3): al pasar la página de publicada a borrador (o privada), el enlace deja de valer.
+  const r3 = (await probe('page', 'publish|Publicada R3')).id;
+  await probe('autosave', `${r3}|Pendiente R3|mas`);
+  const l3 = await link(r3, { expires_in_minutes: 10080 });
+  p = await view(l3.url);
+  check('R3-before', p.title === 'Pendiente R3', 'el enlace vale antes del cambio de estado', `«${p.title}»`);
+  await probe('set', `status|${r3}|draft`);
+  p = await view(l3.url);
+  check('R3-draft', !p.html.includes('Pendiente R3'), 'publicada → borrador: el enlace deja de pintar la instantánea', `«${p.title}»`);
+  const l3b = await link(r3);
+  await probe('set', `status|${r3}|private`);
+  p = await view(l3b.url);
+  check('R3-private', !p.html.includes('Pendiente R3'), 'borrador → privada: tampoco', `«${p.title}»`);
+  const l3c = await link(r3);
+  const l3d = await link(r3, { revoke_previous_links: true });
+  check('R3-revoke', !(await view(l3c.url)).html.includes('Pendiente R3') && (await view(l3d.url)).title === 'Pendiente R3', 'revoke_previous_links: el anterior deja de valer y el nuevo vale', '');
+  const author3 = await author.call('create-preview-link', { post_id: (await probe('page', 'draft|Ajena R3')).id });
+  check('R3-author', author3.isError, 'la autora sigue sin poder pedir el enlace de una página ajena', author3.text.slice(0, 200));
+  // R4 (I4): ajustes con una barra invertida: se conservan y la instantánea se reutiliza.
+  const r4 = (await probe('page', 'publish|Barra R4')).id;
+  const css = (await probe('set', `css|${r4}`)).css;
+  const l4a = await link(r4);
+  const l4b = await link(r4);
+  st = await probe('state', String(r4));
+  const snap4 = st.revisions.find((r) => r.id === l4a.rev);
+  check('R4-reuse', l4a.rev === l4b.rev && l4a.rev > 0, `dos enlaces seguidos usan la misma instantánea (${l4a.rev}, ${l4b.rev})`, JSON.stringify(st.revisions.map((r) => r.id)));
+  check('R4-backslash', JSON.stringify(snap4?.css) === JSON.stringify(css) && /\\f101/.test(JSON.stringify(css)), 'la instantánea guarda los ajustes con la barra invertida', `${JSON.stringify(snap4?.css)} frente a ${JSON.stringify(css)}`);
+  // R5 (M2): con las revisiones apagadas, el enlace sale igual.
+  await probe('set', 'keep|0');
+  const r5 = (await probe('page', 'publish|Sin revisiones R5')).id;
+  await probe('autosave', `${r5}|Pendiente R5|mas`);
+  const l5 = await link(r5);
+  p = l5.url ? await view(l5.url) : { title: '' };
+  check('R5-no-revisions', !l5.r.isError && p.title === 'Pendiente R5', 'revisiones apagadas: el enlace sale y pinta lo pendiente', l5.r.text.slice(0, 300));
+  await probe('set', 'keep|');
+
+  // -----------------------------------------------------------------------------------------------------------------
   start('S Seguridad');
   l = await link(draft);
   const good = new URL(l.url, `http://${host}`).searchParams.get('elementor_preview_token');
   p = await view(l.url);
   check('S0-good', p.title === 'Borrador C', 'el enlace bueno del borrador lo pinta', `«${p.title}»`);
   check('S0-headers', /noindex/.test(String(p.headers['x-robots-tag'] || '')) && /no-store/.test(String(p.headers['cache-control'] || '')) && /no-referrer/.test(String(p.headers['referrer-policy'] || '')), 'cabeceras privadas (noindex, no-store, no-referrer)', JSON.stringify(p.headers));
+  check('S0-litespeed', /no-cache/.test(String(p.headers['x-litespeed-cache-control'] || '')), 'la caché de LiteSpeed no guarda el enlace (X-LiteSpeed-Cache-Control: no-cache)', JSON.stringify(p.headers));
   const [payload, sig] = good.split('.');
   const bad = `${payload}.${sig.slice(0, -2)}${sig.slice(-2) === 'AA' ? 'AB' : 'AA'}`;
   p = await view(`/?elementor_preview_token=${encodeURIComponent(bad)}`);

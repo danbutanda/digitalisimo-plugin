@@ -13,7 +13,7 @@ namespace {
 	function check( $ok, $m ) { global $checks; if ( ! $ok ) { fwrite( STDERR, "FALLA: $m\n" ); exit( 1 ); } $checks++; }
 	$GLOBALS['ps'] = array( 'multisite' => true, 'blog' => 1, 'posts' => array(), 'meta' => array(), 'filters' => array(), 'actions' => array() );
 	function is_multisite() { return $GLOBALS['ps']['multisite']; }
-	function get_current_blog_id() { return $GLOBALS['ps']['blog']; }
+	function get_current_blog_id() { return $GLOBALS['ps']['multisite'] ? $GLOBALS['ps']['blog'] : 1; }
 	function wp_salt( $s ) { return 'sal-de-toda-la-red'; }
 	function wp_json_encode( $v ) { return json_encode( $v ); }
 	function sanitize_text_field( $t ) { return trim( (string) $t ); }
@@ -78,13 +78,15 @@ namespace {
 	Preview_Link::site_guard();
 	check( isset( $_GET['elementor_preview_token'] ), 'Un token inválido lo deja al núcleo' );
 
-	// Sitio individual: sin marca y sin candado, como siempre.
+	// Sitio individual: también se sella (revisión crítica I3: revocar es quitar el sello); sin sello, el enlace no vale.
 	$GLOBALS['ps'] = array_merge( $GLOBALS['ps'], array( 'multisite' => false, 'blog' => 1, 'meta' => array() ) );
+	check( 0 === Preview_Link::post_for( $token ), 'Sitio individual: un enlace sin sello no vale' );
+	$GLOBALS['ps']['next_exp'] = $exp_a;
 	call_user_func( $wrapped['execute_callback'], array() );
-	check( array() === $GLOBALS['ps']['meta'] && 90 === Preview_Link::post_for( $token ), 'Sitio individual: no marca nada y el enlace vale' );
+	check( array( '1:' . $exp_a ) === get_metadata( 'post', 91, Preview_Link::SITE_META ) && 90 === Preview_Link::post_for( $token ), 'Sitio individual: emitirlo lo sella y el enlace vale' );
 	$_GET = array( 'elementor_preview_token' => $token );
 	Preview_Link::site_guard();
-	check( isset( $_GET['elementor_preview_token'] ), 'Sitio individual: el candado no actúa' );
+	check( isset( $_GET['elementor_preview_token'] ), 'Sitio individual: el candado deja pasar el enlace sellado' );
 
 	echo "Elements, enlace firmado de vista previa ligado a su sitio: $checks comprobaciones correctas.\n";
 }

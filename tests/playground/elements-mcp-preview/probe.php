@@ -9,7 +9,8 @@
  *   una cuenta regresiva —con `sin`, ninguna— y un botón); `autosave` (`id|texto|vieja`: autoguardado de la administradora como lo guarda el
  *   editor, con otro texto; con `vieja`, una hora anterior a la página); `save` (`id|texto[|sin]`: la página se guarda como en el editor);
  *   `live` (`id|texto`: la página cambia su texto sin borrar el autoguardado, como al guardarla otra persona); `revision` (`id`: una revisión forzada de la página tal
- *   cual, más nueva que su autoguardado) y `state` (`id`: estado, autoguardados, revisiones y texto de cada uno).
+ *   cual, más nueva que su autoguardado), `set` (límite de revisiones, estado, CSS con barra invertida, guardado normal)
+ *   y `state` (`id`: estado, autoguardados, revisiones y texto de cada uno).
  * Los avisos de PHP del módulo propio (modules/digitalisimo-mcp/) van a /digi-probe/php-errors.log.
  */
 
@@ -46,6 +47,15 @@ add_filter(
 	3
 );
 add_filter( 'pre_wp_mail', '__return_true' );
+// Límite de revisiones del ensayo (opción `digi_pv_keep`; vacía: el de WordPress), como `WP_POST_REVISIONS` de un hospedaje.
+add_filter(
+	'wp_revisions_to_keep',
+	static function ( $num ) {
+		$keep = get_option( 'digi_pv_keep', '' );
+		return '' === $keep ? $num : (int) $keep;
+	},
+	10
+);
 add_filter( 'wp_is_application_passwords_available', '__return_true' );
 
 function digi_pv_out( array $data, int $status = 200 ) {
@@ -163,14 +173,19 @@ add_action(
 				digi_pv_out( array( 'id' => (int) $id, 'text' => digi_pv_text( (int) $id ) ) );
 				break;
 			case 'autosave':
-				wp_set_current_user( $admin->ID );
+				$who = ! empty( $parts[3] ) ? get_user_by( 'login', $parts[3] ) : $admin;
+				if ( ! $who ) {
+					require_once ABSPATH . 'wp-admin/includes/user.php';
+					$who = get_user_by( 'id', wp_insert_user( array( 'user_login' => $parts[3], 'user_pass' => wp_generate_password( 24 ), 'user_email' => $parts[3] . '@example.test', 'role' => 'editor' ) ) );
+				}
+				wp_set_current_user( $who->ID );
 				$id       = absint( $parts[0] ?? 0 );
 				$document = \Elementor\Plugin::$instance->documents->get( $id );
-				$auto     = $document->get_autosave( $admin->ID, true );
+				$auto     = $document->get_autosave( $who->ID, true );
 				$auto->save( array( 'settings' => array( 'post_status' => 'autosave' ), 'elements' => digi_pv_elements( (string) ( $parts[1] ?? '' ) ) ) );
 				global $wpdb;
 				$page = get_post( $id );
-				$when = ! empty( $parts[2] ) ? strtotime( $page->post_modified_gmt . ' UTC' ) - HOUR_IN_SECONDS : strtotime( $page->post_modified_gmt . ' UTC' ) + 5;
+				$when = 'vieja' === ( $parts[2] ?? '' ) ? strtotime( $page->post_modified_gmt . ' UTC' ) - HOUR_IN_SECONDS : strtotime( $page->post_modified_gmt . ' UTC' ) + ( array( 'mas' => 60, 'mas2' => 120 )[ $parts[2] ?? '' ] ?? 5 );
 				$wpdb->update( $wpdb->posts, array( 'post_modified_gmt' => gmdate( 'Y-m-d H:i:s', $when ), 'post_modified' => get_date_from_gmt( gmdate( 'Y-m-d H:i:s', $when ) ) ), array( 'ID' => $auto->get_post()->ID ) );
 				clean_post_cache( $auto->get_post()->ID );
 				digi_pv_out( array( 'autosave' => (int) $auto->get_post()->ID, 'text' => digi_pv_text( (int) $auto->get_post()->ID ) ) );
@@ -232,12 +247,29 @@ add_action(
 				}
 				digi_pv_out( array( 'front' => (int) $front, 'header' => (int) $header, 'permalink' => get_permalink( $front ) ) );
 				break;
+			// `keep|<n>` (límite de revisiones; vacío lo quita), `status|<id>|<estado>`, `css|<id>` (ajustes de página con una
+			// barra invertida: `content:"\f101"`), `realsave|<id>|<texto>` (un guardado normal de la página por el editor).
+			case 'set':
+				wp_set_current_user( $admin->ID );
+				if ( 'keep' === $parts[0] ) {
+					'' === ( $parts[1] ?? '' ) ? delete_option( 'digi_pv_keep' ) : update_option( 'digi_pv_keep', (int) $parts[1] );
+				} elseif ( 'status' === $parts[0] ) {
+					wp_update_post( array( 'ID' => absint( $parts[1] ), 'post_status' => sanitize_key( $parts[2] ) ) );
+				} elseif ( 'css' === $parts[0] ) {
+					$document = \Elementor\Plugin::$instance->documents->get( absint( $parts[1] ) );
+					$document->save( array( 'settings' => array( 'post_status' => get_post_status( absint( $parts[1] ) ), 'custom_css' => 'selector h2:before{content:"\\f101"}' ) ) );
+				} elseif ( 'realsave' === $parts[0] ) {
+					$document = \Elementor\Plugin::$instance->documents->get( absint( $parts[1] ) );
+					$document->save( array( 'settings' => array( 'post_status' => get_post_status( absint( $parts[1] ) ) ), 'elements' => digi_pv_elements( (string) ( $parts[2] ?? '' ) ) ) );
+				}
+				digi_pv_out( array( 'ok' => true, 'css' => isset( $parts[1] ) ? get_post_meta( absint( $parts[1] ), '_elementor_page_settings', true ) : null ) );
+				break;
 			case 'state':
 				$id    = absint( $arg );
 				$autos = array();
 				$revs  = array();
 				foreach ( get_children( array( 'post_parent' => $id, 'post_type' => 'revision', 'post_status' => 'inherit', 'orderby' => 'ID', 'order' => 'ASC' ) ) as $child ) {
-					$row = array( 'id' => (int) $child->ID, 'modified' => $child->post_modified_gmt, 'text' => digi_pv_text( (int) $child->ID ) );
+					$row = array( 'id' => (int) $child->ID, 'modified' => $child->post_modified_gmt, 'text' => digi_pv_text( (int) $child->ID ), 'author' => (int) $child->post_author, 'snapshot' => (int) get_metadata( 'post', $child->ID, '_digitalisimo_preview_until', true ), 'css' => get_metadata( 'post', $child->ID, '_elementor_page_settings', true ) );
 					if ( wp_is_post_autosave( $child ) ) {
 						$autos[] = $row;
 					} else {
