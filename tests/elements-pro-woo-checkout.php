@@ -156,7 +156,9 @@ namespace {
 	}
 	preg_match_all( "/(?:esc_html__|esc_attr__|__)\( '((?:[^'\\\\]|\\\\.)*)', '([a-z-]+)' \)/", $code, $strings );
 	$pro_texts = array_keys( $strings[2], 'elementor-pro', true );
-	$ok( 14 === count( $pro_texts ) && count( $strings[2] ) > 300 && array( 'pro-elements' ) === array_values( array_unique( array_diff( $strings[2], array( 'elementor-pro' ) ) ) ), 'Textos traducibles con el dominio pro-elements (' . count( $strings[2] ) . '), salvo los 14 fijos de PRO en lo convertido (' . count( $pro_texts ) . ').' );
+	// 9: los del formulario de acceso (los del cupón salen de sus controles desde el punto 8 del dueño, 2026-11-27).
+	$ok( 9 === count( $pro_texts ) && count( $strings[2] ) > 300 && array( 'pro-elements' ) === array_values( array_unique( array_diff( $strings[2], array( 'elementor-pro' ) ) ) ), 'Textos traducibles con el dominio pro-elements (' . count( $strings[2] ) . '), salvo los 9 fijos de PRO en lo convertido (' . count( $pro_texts ) . ').' );
+	$ok( ! preg_grep( '/coupon|^Apply$/i', array_intersect_key( $strings[1], array_flip( $pro_texts ) ) ), 'Ningún texto del cupón con el dominio de PRO en el propio.' );
 	foreach ( $pro_texts as $i ) {
 		unset( $strings[1][ $i ] );
 	}
@@ -219,8 +221,19 @@ namespace {
 		}
 		$map_here = require h_path( 'modules/digitalisimo-convert/maps/woocommerce-checkout-page.php' );
 		foreach ( $texts as $text ) {
-			if ( isset( $pro->controls[ $text ] ) ) {
-				$ok( isset( $map_here['defaults'][ $text ] ) && $pro->controls[ $text ]['default'] === $map_here['defaults'][ $text ] && '' !== $own->controls[ $text ]['default'] && $own->controls[ $text ]['default'] !== $pro->controls[ $text ]['default'], "$text ($label): texto por defecto propio en español; el mapa completa el de PRO." );
+			if ( ! isset( $pro->controls[ $text ] ) ) {
+				continue;
+			}
+			if ( 0 === strpos( $text, 'coupon_' ) ) {
+				// Cupón (punto 8 del dueño, 2026-11-27): el de PRO ya es el español propio.
+				$ok( isset( $map_here['defaults'][ $text ] ) && $pro->controls[ $text ]['default'] === $map_here['defaults'][ $text ] && $own->controls[ $text ]['default'] === $pro->controls[ $text ]['default'] && preg_match( '/^(¿Tienes un cupón\?|Haz clic aquí para introducir tu código de cupón)$/u', $pro->controls[ $text ]['default'] ), "$text ($label): el texto por defecto de PRO, en español e igual al propio." );
+				continue;
+			}
+			$ok( isset( $map_here['defaults'][ $text ] ) && $pro->controls[ $text ]['default'] === $map_here['defaults'][ $text ] && '' !== $own->controls[ $text ]['default'] && $own->controls[ $text ]['default'] !== $pro->controls[ $text ]['default'], "$text ($label): texto por defecto propio en español; el mapa completa el de PRO." );
+		}
+		if ( isset( $pro->controls['coupon_section_display'] ) ) {
+			foreach ( array( 'coupon_description_text' => 'Si tienes un código de cupón, aplícalo abajo.', 'coupon_placeholder_text' => 'Código de cupón', 'coupon_button_text' => 'Aplicar' ) as $control => $default ) {
+				$ok( isset( $pro->controls[ $control ], $own->controls[ $control ] ) && $default === $pro->controls[ $control ]['default'] && $default === $own->controls[ $control ]['default'] && array( 'coupon_section_display' => 'yes' ) === $pro->controls[ $control ]['condition'] && ! empty( $pro->controls[ $control ]['dynamic']['active'] ), "$control ($label): control nuevo del cupón en PRO y en el propio, «{$default}» por defecto." );
 			}
 		}
 		foreach ( array( 'billing_details_form_fields', 'shipping_details_form_fields', 'additional_information_form_fields' ) as $repeater ) {
@@ -407,23 +420,48 @@ namespace {
 			),
 		)
 	);
-	$ok( 'Billing Details' === $out['d1']['billing_details_section_title'] && 'Your Order' === $out['d1']['order_summary_section_title'] && 'Have a coupon?' === $out['d1']['coupon_section_title_text'] && 10 === count( $out['d1']['billing_details_form_fields'] ) && 'First Name' === $out['d1']['billing_details_form_fields'][0]['label'], 'Por defecto: se completan los textos y las filas de PRO.' );
+	$ok( 'Billing Details' === $out['d1']['billing_details_section_title'] && 'Your Order' === $out['d1']['order_summary_section_title'] && '¿Tienes un cupón?' === $out['d1']['coupon_section_title_text'] && 10 === count( $out['d1']['billing_details_form_fields'] ) && 'First Name' === $out['d1']['billing_details_form_fields'][0]['label'], 'Por defecto: se completan los textos y las filas de PRO.' );
 	$ok( 'one-column' === $out['d2']['checkout_layout'] && 'Datos' === $out['d2']['billing_details_section_title'] && 'r1' === $out['d2']['billing_details_form_fields'][0]['_id'] && 'Nombre' === $out['d2']['billing_details_form_fields'][0]['label'] && '#fafafa' === $out['d2']['sections_background_color'] && array( 'size' => 13, 'unit' => 'px' ) === $out['d2']['forms_field_typography_font_size_tablet'], 'Ajustes, filas, grupos y dispositivos pasan tal cual.' );
 	$ok( 'selector .digi-co__review{padding:0} selector .digi-co__coupon .digi-co__apply{color:red}' === $out['d2']['custom_css'] && in_array( 'd2:pro.css:custom_css', $codes, true ), 'CSS personalizado con las clases propias.' );
 	$ok( isset( $out['d2']['__globals__']['sections_title_color'], $out['d2']['__dynamic__']['order_summary_section_title'] ), 'Globales y dinámicos siguen a su control.' );
-	// Los títulos y enlaces de «¿Ya eres cliente?» y «¿Tienes un cupón?»: PRO pintaba siempre su texto (su filtro de textos
-	// no miraba su dominio), así que lo convertido lleva el de PRO aunque el sitio guardara otro, y el informe lo anota.
+	// Los títulos y enlaces de «¿Ya eres cliente?» y «¿Tienes un cupón?» (punto 8 del dueño, 2026-11-27): PRO ya pinta lo
+	// guardado (su filtro de textos mira su dominio), así que lo convertido lo conserva, con su dinámico, sin anotarlo.
 	list( $out7, $codes7 ) = $ck_convert(
 		'woocommerce-checkout-page',
 		$own,
 		array( 'd7' => array( 'coupon_section_title_text' => '¿Cupón?', 'coupon_section_title_link_text' => 'Ábrelo aquí', 'returning_customer_section_title' => '¿Vuelves?', 'returning_customer_link_text' => 'Entra', 'order_summary_section_title' => 'Tu compra', '__dynamic__' => array( 'coupon_section_title_text' => '[elementor-tag id="2" name="post-title" settings="%7B%7D"]' ) ) )
 	);
-	$ok( 'Have a coupon?' === $out7['d7']['coupon_section_title_text'] && 'Click here to enter your coupon code' === $out7['d7']['coupon_section_title_link_text'] && 'Returning customer?' === $out7['d7']['returning_customer_section_title'] && 'Click here to login' === $out7['d7']['returning_customer_link_text'] && 'Tu compra' === $out7['d7']['order_summary_section_title'] && ! isset( $out7['d7']['__dynamic__'] ), 'Los cuatro textos que PRO no aplicaba pasan al de PRO (también sin el dinámico); los demás se conservan.' );
-	$ok( 4 === count( preg_grep( '/^d7:pro\.approx:(coupon_section_title|returning_customer)/', $codes7 ) ), 'El informe los anota en «Aproximado»: ' . implode( ', ', $codes7 ) );
+	$ok( '¿Cupón?' === $out7['d7']['coupon_section_title_text'] && 'Ábrelo aquí' === $out7['d7']['coupon_section_title_link_text'] && '¿Vuelves?' === $out7['d7']['returning_customer_section_title'] && 'Entra' === $out7['d7']['returning_customer_link_text'] && 'Tu compra' === $out7['d7']['order_summary_section_title'] && isset( $out7['d7']['__dynamic__']['coupon_section_title_text'] ), 'Los textos de acceso y del cupón guardados pasan tal cual (también el dinámico).' );
+	$ok( ! preg_grep( '/:pro\.approx:/', $codes7 ), 'El informe no los anota como aproximados: ' . implode( ', ', $codes7 ) );
 	$ok( ! preg_grep( '/^d1:pro\.approx:/', $codes ), 'Sin textos guardados, nada que anotar.' );
 	list( $b ) = $render( $own, array( 'checkout_layout' => 'two-column' ) + $out['d1'] );
 	h_classes_exist( array( 'classes' => array_diff_key( $map['classes'], array_flip( array( '.e-login-actions-wrap-start', '.e-login-actions-wrap-end', '.e-login-actions-wrap', '.e-login-wrap-start', '.e-login-wrap-end', '.e-login-wrap', '.e-login-label', '.e-woocommerce-login-section', '.e-woocommerce-login-anchor', '.e-woocommerce-login-nudge', '.e-woocommerce-form-login-submit', '.elementor-woocommerce-login-messages', '.e-show-login', '.e-description', '.e-checkout-message', '.e-woo-select2-wrapper', '.e-sticky-right-column--active' ) ) ) ), $own, $b );
 	$checks++;
+
+	// 5b. Textos del cupón (punto 8 del dueño, 2026-11-27): en PRO y en el propio (nuevo o convertido) salen de los
+	// controles; vacíos o con el inglés que PRO traía antes por defecto, el español; lo demás, tal cual.
+	$GLOBALS['h_wp']['options']['woocommerce_enable_checkout_login_reminder'] = 'no';
+	$mine = array( 'coupon_section_title_text' => '¿Traes cupón?', 'coupon_section_title_link_text' => 'Escríbelo aquí', 'coupon_description_text' => 'Pon tu código.', 'coupon_placeholder_text' => 'Tu código', 'coupon_button_text' => 'Canjear' );
+	$old  = array( 'coupon_section_title_text' => 'Have a coupon?', 'coupon_section_title_link_text' => 'Click here to enter your coupon code', 'coupon_description_text' => 'If you have a coupon code, please apply it below.', 'coupon_placeholder_text' => 'Coupon code', 'coupon_button_text' => 'Apply' );
+	$es   = array( '¿Tienes un cupón?', 'Haz clic aquí para introducir tu código de cupón', 'Si tienes un código de cupón, aplícalo abajo.', 'placeholder="Código de cupón"', '>Aplicar<' );
+	foreach ( array( 'PRO' => Pro_Checkout::class, 'propio' => Checkout::class ) as $who => $class ) {
+		foreach ( array( 'nuevo' => array(), 'convertido' => array( '_digitalisimo_pro' => 'woocommerce-checkout-page' ) ) as $kind => $mark ) {
+			list( $b ) = $render( h_widget( $class ), $mine + $mark + $pro_defaults );
+			$ok( str_contains( $b, '¿Traes cupón?' ) && str_contains( $b, 'Escríbelo aquí' ) && str_contains( $b, 'Pon tu código.' ) && str_contains( $b, 'placeholder="Tu código"' ) && str_contains( $b, '>Canjear<' ), "Cupón ($who, $kind): pinta los textos configurados." );
+			foreach ( array( 'por defecto' => array(), 'vacíos' => array_fill_keys( array_keys( $mine ), '' ), 'en inglés de antes' => $old ) as $case => $values ) {
+				list( $b ) = $render( h_widget( $class ), $values + $mark + $pro_defaults );
+				$missing = array_filter( $es, static function ( $needle ) use ( $b ) { return ! str_contains( $b, $needle ); } );
+				$ok( ! $missing && ! preg_match( '/Have a coupon|Coupon code|enter your coupon|apply it below|>Apply</', $b ), "Cupón ($who, $kind, $case): en español; faltan " . implode( ' · ', $missing ) );
+			}
+		}
+	}
+	// La causa: el filtro de textos de PRO no miraba el dominio `elementor-pro`, el de los textos que pinta el propio widget.
+	$pro = h_widget( Pro_Checkout::class );
+	$pro->settings = array( 'coupon_section_title_text' => '¿Traes cupón?', 'returning_customer_section_title' => '¿Vuelves?' ) + h_defaults( $pro );
+	$ok( '¿Traes cupón?' === $pro->filter_gettext( 'Have a coupon?', 'Have a coupon?', 'elementor-pro' ) && '¿Vuelves?' === $pro->filter_gettext( 'Returning customer?', 'Returning customer?', 'elementor-pro' ), 'filter_gettext de PRO: también el dominio elementor-pro (cupón y acceso).' );
+	$pro->settings = array( 'coupon_section_title_link_text' => '' ) + h_defaults( $pro );
+	digi_test_accessible( new ReflectionProperty( $pro, 'gettext_modifications' ) )->setValue( $pro, null );
+	$ok( 'Haz clic aquí para introducir tu código de cupón' === $pro->filter_gettext( 'Click here to enter your coupon code', 'Click here to enter your coupon code', 'elementor-pro' ), 'filter_gettext de PRO: el texto del cupón vacío deja el español por defecto.' );
 
 	// 6. Hojas (al final: el resto de la prueba no depende de ellas).
 	$css_all = '';

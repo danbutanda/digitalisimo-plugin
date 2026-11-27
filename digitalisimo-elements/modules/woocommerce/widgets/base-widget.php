@@ -140,7 +140,10 @@ abstract class Base_Widget extends \ElementorPro\Base\Base_Widget {
 	 * @return string
 	 */
 	public function filter_gettext( $translation, $text, $domain ) {
-		if ( 'woocommerce' !== $domain && 'pro-elements' !== $domain ) {
+		// DIGITALÍSIMO: también el dominio de los textos que pinta el propio widget (`elementor-pro`: «Apply coupon»,
+		// «Have a coupon?», «Returning customer?»…). Antes sólo miraba `woocommerce` y `pro-elements`, así que lo
+		// configurado en esos controles nunca se veía. Los del cupón vacíos dejan su texto por defecto (`coupon_text()`).
+		if ( 'woocommerce' !== $domain && 'elementor-pro' !== $domain && 'pro-elements' !== $domain ) {
 			return $translation;
 		}
 
@@ -149,5 +152,30 @@ abstract class Base_Widget extends \ElementorPro\Base\Base_Widget {
 		}
 
 		return array_key_exists( $text, $this->gettext_modifications ) ? $this->gettext_modifications[ $text ] : $translation;
+	}
+
+	/**
+	 * DIGITALÍSIMO: texto de un control del cupón (carrito y finalizar compra) listo para pintar. Vacío, o igual al texto
+	 * en inglés que traía antes por defecto (lo guardaban la conversión y algunos kits), se pinta el texto por defecto en
+	 * español; cualquier otro valor se respeta. Sin escapar.
+	 *
+	 * @param string $key Control.
+	 * @return string
+	 */
+	protected function coupon_text( $key ) {
+		$texts = [
+			'apply_coupon_button_text' => [ 'Apply coupon', __( 'Aplicar cupón', 'pro-elements' ) ],
+			'coupon_placeholder_text' => [ 'Coupon code', __( 'Código de cupón', 'pro-elements' ) ],
+			'coupon_section_title_text' => [ 'Have a coupon?', __( '¿Tienes un cupón?', 'pro-elements' ) ],
+			'coupon_section_title_link_text' => [ 'Click here to enter your coupon code', __( 'Haz clic aquí para introducir tu código de cupón', 'pro-elements' ) ],
+			'coupon_description_text' => [ 'If you have a coupon code, please apply it below.', __( 'Si tienes un código de cupón, aplícalo abajo.', 'pro-elements' ) ],
+			'coupon_button_text' => [ 'Apply', __( 'Aplicar', 'pro-elements' ) ],
+		];
+		$value = $this->get_settings_for_display( $key );
+		$value = is_scalar( $value ) ? trim( (string) $value ) : '';
+		if ( ! isset( $texts[ $key ] ) ) {
+			return $value;
+		}
+		return '' === $value || $texts[ $key ][0] === $value ? $texts[ $key ][1] : $value;
 	}
 }

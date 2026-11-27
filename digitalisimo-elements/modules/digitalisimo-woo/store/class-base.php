@@ -175,4 +175,26 @@ abstract class Base extends Widget {
 		}
 		return array_key_exists( $text, $this->gettext_modifications ) ? $this->gettext_modifications[ $text ] : $translation;
 	}
+
+	/**
+	 * Texto de un control del cupón (carrito y finalizar compra) listo para pintar, como `coupon_text()` de la base de
+	 * PRO: vacío, o igual al texto en inglés que PRO traía antes por defecto (lo guardaba la conversión en lo convertido),
+	 * se pinta el texto por defecto en español; cualquier otro valor se respeta. Sin escapar.
+	 */
+	protected function coupon_text( string $key ): string {
+		$texts = array(
+			'apply_coupon_button_text'       => array( 'Apply coupon', __( 'Aplicar cupón', 'pro-elements' ) ),
+			'coupon_placeholder_text'        => array( 'Coupon code', __( 'Código de cupón', 'pro-elements' ) ),
+			'coupon_section_title_text'      => array( 'Have a coupon?', __( '¿Tienes un cupón?', 'pro-elements' ) ),
+			'coupon_section_title_link_text' => array( 'Click here to enter your coupon code', __( 'Haz clic aquí para introducir tu código de cupón', 'pro-elements' ) ),
+			'coupon_description_text'        => array( 'If you have a coupon code, please apply it below.', __( 'Si tienes un código de cupón, aplícalo abajo.', 'pro-elements' ) ),
+			'coupon_button_text'             => array( 'Apply', __( 'Aplicar', 'pro-elements' ) ),
+		);
+		$value = $this->get_settings_for_display( $key );
+		$value = is_scalar( $value ) ? trim( (string) $value ) : '';
+		if ( ! isset( $texts[ $key ] ) ) {
+			return $value;
+		}
+		return '' === $value || $texts[ $key ][0] === $value ? $texts[ $key ][1] : $value;
+	}
 }

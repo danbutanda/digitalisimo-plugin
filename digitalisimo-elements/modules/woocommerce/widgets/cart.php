@@ -202,6 +202,23 @@ class Cart extends Base_Widget {
 				]
 			);
 
+			// DIGITALÍSIMO: el marcador del campo del cupón, que antes era un texto fijo en inglés.
+			$this->add_control(
+				'coupon_placeholder_text',
+				[
+					'label' => esc_html__( 'Texto del campo', 'pro-elements' ),
+					'type' => Controls_Manager::TEXT,
+					'dynamic' => [
+						'active' => true,
+					],
+					'placeholder' => esc_html__( 'Código de cupón', 'pro-elements' ),
+					'default' => esc_html__( 'Código de cupón', 'pro-elements' ),
+					'condition' => [
+						'section_coupon_display' => 'yes',
+					],
+				]
+			);
+
 			$this->add_control(
 				'apply_coupon_heading',
 				[
@@ -221,8 +238,8 @@ class Cart extends Base_Widget {
 					'dynamic' => [
 						'active' => true,
 					],
-					'placeholder' => esc_html__( 'Apply coupon', 'elementor-pro' ),
-					'default' => esc_html__( 'Apply coupon', 'elementor-pro' ),
+					'placeholder' => esc_html__( 'Aplicar cupón', 'pro-elements' ),
+					'default' => esc_html__( 'Aplicar cupón', 'pro-elements' ),
 					'condition' => [
 						'section_coupon_display' => 'yes',
 					],
@@ -2316,7 +2333,7 @@ class Cart extends Base_Widget {
 			'Cart totals' => isset( $instance['totals_section_title'] ) ? $instance['totals_section_title'] : '',
 			'Proceed to checkout' => isset( $instance['checkout_button_text'] ) ? $instance['checkout_button_text'] : '',
 			'Update' => isset( $instance['update_shipping_button_text'] ) ? $instance['update_shipping_button_text'] : '',
-			'Apply coupon' => isset( $instance['apply_coupon_button_text'] ) ? $instance['apply_coupon_button_text'] : '',
+			'Apply coupon' => $this->coupon_text( 'apply_coupon_button_text' ),
 		];
 	}
 
@@ -2354,14 +2371,16 @@ class Cart extends Base_Widget {
 				'type' => 'submit',
 			]
 		);
+		// DIGITALÍSIMO: los textos salen de los controles (antes, fijos en inglés y sin pasar por el filtro de textos).
+		$button_text = $this->coupon_text( 'apply_coupon_button_text' );
 		?>
 		<div class="coupon e-cart-section shop_table">
 			<div class="form-row coupon-col">
 				<div class="coupon-col-start">
-					<input type="text" name="coupon_code" class="input-text" id="coupon_code" value="" placeholder="<?php echo esc_attr__( 'Coupon code', 'elementor-pro' ); ?>" />
+					<input type="text" name="coupon_code" class="input-text" id="coupon_code" value="" placeholder="<?php echo esc_attr( $this->coupon_text( 'coupon_placeholder_text' ) ); ?>" />
 				</div>
 				<div class="coupon-col-end">
-					<button <?php $this->print_render_attribute_string( 'button_coupon' ); ?> value="<?php echo esc_attr__( 'Apply coupon', 'elementor-pro' ); ?>"><?php echo esc_html__( 'Apply coupon', 'elementor-pro' ); ?></button>
+					<button <?php $this->print_render_attribute_string( 'button_coupon' ); ?> value="<?php echo esc_attr( $button_text ); ?>"><?php echo esc_html( $button_text ); ?></button>
 				</div>
 				<?php do_action( 'woocommerce_cart_coupon' ); ?>
 			</div>
