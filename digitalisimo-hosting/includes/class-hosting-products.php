@@ -89,13 +89,33 @@ class Digitalisimo_Hosting_Products {
 		if ( ! $id ) return null;
 		foreach ( array_unique( array_filter( array( $id, self::parent_of( $id ) ) ) ) as $pid ) {
 			$raw = get_post_meta( (int) $pid, self::META_RENEWAL, true );
-			$v = is_scalar( $raw ) ? trim( (string) $raw ) : '';
-			// Sólo un número simple («1220», «1220.50»): una coma de miles o un texto no se adivinan.
+			if ( is_bool( $raw ) || ! is_scalar( $raw ) ) { if ( false !== $raw && null !== $raw ) self::renewal_warn( (int) $pid, 'no es un número' ); continue; }
+			$v = trim( (string) $raw );
 			if ( '' === $v ) continue;
-			if ( ! preg_match( '/^\d+(\.\d{1,4})?$/', $v ) || (float) $v <= 0 ) continue;
+			// Sólo un número simple («1220», «1220.50»): una coma de miles o un texto no se adivinan.
+			if ( ! preg_match( '/^\d+(\.\d{1,4})?$/', $v ) ) { self::renewal_warn( (int) $pid, '«' . substr( $v, 0, 40 ) . '» no es un número' ); continue; }
+			// Límites de cordura (revisión crítica, M1): un error de captura no se cobra.
+			if ( (float) $v < self::RENEWAL_MIN || (float) $v > self::RENEWAL_MAX ) { self::renewal_warn( (int) $pid, $v . ' está fuera de ' . self::RENEWAL_MIN . ' a ' . self::RENEWAL_MAX ); continue; }
 			return round( (float) $v, 2 );
 		}
 		return null;
+	}
+
+	/** Lo que se acepta como precio de renovación (pesos, sin IVA): fuera de eso es un error de captura y se ignora. */
+	const RENEWAL_MIN = 50;
+	const RENEWAL_MAX = 100000;
+
+	/**
+	 * Un precio de renovación que no se usa: se anota en el registro del servidor (una vez por producto y petición) y en
+	 * el gancho digitalisimo_hosting_log; la renovación se cobra al precio del producto, como sin precio propio.
+	 */
+	private static function renewal_warn( $pid, $why ) {
+		static $seen = array();
+		if ( isset( $seen[ $pid ] ) ) return;
+		$seen[ $pid ] = true;
+		$msg = 'DIGITALÍSIMO Hosting: el precio de renovación del producto #' . (int) $pid . ' (' . self::META_RENEWAL . ') ' . $why . ': se ignora y la renovación usa el precio del producto.';
+		if ( function_exists( 'do_action' ) ) do_action( 'digitalisimo_hosting_log', $msg, (int) $pid );
+		error_log( $msg ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 	}
 
 	/**

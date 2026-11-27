@@ -259,6 +259,34 @@ add_action( 'init', static function () {
 			update_option( 'digi_hc_mp', 'yes' );
 			Digitalisimo_Hosting_Products::flush();
 			digi_hc_out( array( 'parent' => $pid, 'mensual' => $vars['Mensual'], 'anual' => $vars['Anual'], 'com' => $com, 'cart' => $cart, 'checkout' => $checkout, 'kind_parent' => Digitalisimo_Hosting_Checkout::kind( $pid ), 'kind_anual' => Digitalisimo_Hosting_Checkout::kind( $vars['Anual'] ), 'gateways' => array_keys( WC()->payment_gateways()->get_available_payment_gateways() ) ) );
+		case 'renov':
+			// R/B1: el re-precio con pedidos reales de WooCommerce (sección R de run.mjs; sonda de la revisión crítica, PG6).
+			$P = 'Digitalisimo_Hosting_Provisioning'; $K = Digitalisimo_Hosting_Products::META_RENEWAL;
+			$snap = static function ( $id ) { $o = wc_get_order( $id ); $l = array(); foreach ( $o->get_items() as $i ) $l[] = (float) $i->get_total(); return array( 'status' => $o->get_status(), 'total' => (float) $o->get_total(), 'lines' => $l, 'notes' => array_map( static function ( $n ) { return $n->content; }, wc_get_order_notes( array( 'order_id' => $id ) ) ) ); };
+			$com = (int) ( Digitalisimo_Hosting::domain_products()['.com'] ?? 0 );
+			$mk = static function ( $domain ) use ( $P, $com ) {
+				$sid = wp_insert_post( array( 'post_type' => $P::CPT, 'post_status' => 'publish', 'post_title' => $domain ) );
+				$P::svc_set( $sid, array( 'domain' => $domain, 'domain_product' => $com, 'status' => 'active', 'customer' => 0, 'email' => 'ana@cliente.test', 'expires' => time() + 20 * DAY_IN_SECONDS, 'domain_registered' => 1 ) );
+				$m = new ReflectionMethod( $P, 'new_renewal' ); $m->setAccessible( true );
+				$o = $m->invoke( null, $sid, array( 'domain_product' => wc_get_product( $com ) ), array( 'hosting' => false, 'domain' => true, 'period' => 12 ), 'ensayo' );
+				return array( $sid, $o ? $o->get_id() : 0 );
+			};
+			$sync = new ReflectionMethod( $P, 'sync_renewal_price' ); $sync->setAccessible( true );
+			$out = array();
+			update_post_meta( $com, $K, '450' );
+			list( $s1, $o1 ) = $mk( 'r-normal.com' );
+			update_post_meta( $com, $K, '520' ); $sync->invoke( null, wc_get_order( $o1 ), $s1 ); $out['normal'] = $snap( $o1 );
+			update_post_meta( $com, $K, '450' );
+			list( $s2, $o2 ) = $mk( 'r-pagado.com' );
+			$stale = wc_get_order( $o2 );
+			$fresh = wc_get_order( $o2 ); $fresh->set_payment_method( 'woo-mercado-pago-basic' ); $fresh->save(); $fresh->payment_complete( 'TX-R-1' );
+			update_post_meta( $com, $K, '900' ); $sync->invoke( null, $stale, $s2 ); $out['pagado'] = $snap( $o2 );
+			update_post_meta( $com, $K, '450' );
+			list( $s3, $o3 ) = $mk( 'r-ficha.com' );
+			$f = wc_get_order( $o3 ); $f->set_payment_method( 'woo-mercado-pago-ticket' ); $f->save();
+			update_post_meta( $com, $K, '900' ); $sync->invoke( null, wc_get_order( $o3 ), $s3 ); $out['ficha'] = $snap( $o3 );
+			update_post_meta( $com, $K, '450' );
+			digi_hc_out( $out );
 		case 'cheque':
 			// Con «no», Mercado Pago (de prueba) queda como la única forma de pago.
 			update_option( 'woocommerce_cheque_settings', array( 'enabled' => 'yes' === ( $_GET['on'] ?? '' ) ? 'yes' : 'no', 'title' => 'Cheque', 'description' => '', 'instructions' => '' ) );

@@ -678,6 +678,8 @@ class Digitalisimo_Hosting {
 		add_filter( 'woocommerce_checkout_fields', array( __CLASS__, 'maybe_checkout_fields' ) );
 		// Los datos del titular de un dominio nuevo: dirección completa y teléfono con lada que el registrador acepte.
 		add_action( 'woocommerce_after_checkout_validation', array( __CLASS__, 'maybe_validate_holder' ), 10, 2 );
+		// Lo mismo al pagar por la Store API (pago de bloques o una petición directa; revisión crítica, I3).
+		add_action( 'woocommerce_store_api_checkout_update_order_from_request', array( __CLASS__, 'maybe_validate_holder_store' ), 10, 2 );
 		// El dominio antes de pagar: nuevo, uno que ya tengo o transferencia con su EPP.
 		if ( class_exists( 'Digitalisimo_Hosting_Checkout' ) ) Digitalisimo_Hosting_Checkout::init();
 	}
@@ -693,6 +695,22 @@ class Digitalisimo_Hosting {
 	public static function maybe_sold_individually( $sold, $product = null ) { return ! $sold && is_object( $product ) && method_exists( $product, 'get_id' ) && self::on() && self::is_hosting( (int) $product->get_id() ) ? true : $sold; }
 	public static function maybe_checkout_fields( $fields ) { return self::on( 'simplify_checkout' ) ? self::checkout_fields( $fields ) : $fields; }
 	public static function maybe_validate_holder( $data, $errors = null ) { if ( self::on() ) self::validate_holder( (array) $data, $errors ); }
+	/**
+	 * Store API: al pagar (POST) con un dominio nuevo en el carrito, los datos del titular del pedido pasan por la misma
+	 * validación que el pago clásico; si falta algo, el pago se rechaza (400) con lo que falta.
+	 */
+	public static function maybe_validate_holder_store( $order, $request = null ) {
+		if ( ! self::on() || ! is_object( $order ) ) return;
+		if ( is_object( $request ) && method_exists( $request, 'get_method' ) && 'POST' !== strtoupper( (string) $request->get_method() ) ) return;
+		$data = array();
+		foreach ( array( 'first_name', 'last_name', 'address_1', 'city', 'state', 'postcode', 'country', 'phone' ) as $f ) { $g = 'get_billing_' . $f; $data[ 'billing_' . $f ] = is_callable( array( $order, $g ) ) ? (string) $order->$g() : ''; }
+		$c = new class() { public $msgs = array(); public function add( $code, $msg ) { $this->msgs[] = $msg; } };
+		self::validate_holder( $data, $c );
+		if ( ! $c->msgs ) return;
+		$class = '\\Automattic\\WooCommerce\\StoreApi\\Exceptions\\RouteException';
+		if ( class_exists( $class ) ) throw new $class( 'digitalisimo_hosting_holder', implode( ' ', $c->msgs ), 400 );
+		throw new Exception( implode( ' ', $c->msgs ) );
+	}
 	public static function cart_domain( $data, $product_id, $variation_id ) {
 		if ( class_exists( 'Digitalisimo_Hosting_Checkout' ) ) return Digitalisimo_Hosting_Checkout::cart_item_data( $data, (int) $variation_id ? (int) $variation_id : (int) $product_id );
 		$domain = $_REQUEST['digitalisimo_domain'] ?? $_REQUEST['domain_name'] ?? ''; if ( $domain ) $data['digitalisimo_domain'] = sanitize_text_field( wp_unslash( $domain ) ); return $data;
@@ -748,7 +766,8 @@ class Digitalisimo_Hosting {
 		if ( ! empty( $values['digitalisimo_domain'] ) ) $item->add_meta_data( 'Dominio', $values['digitalisimo_domain'], true );
 		// El precio de renovación queda en la línea del pedido (se ve en el pedido, en «Mi cuenta» y en los correos).
 		$renew = ! empty( $values['digitalisimo_domain'] ) ? self::renewal_text( $values ) : '';
-		if ( '' !== $renew ) $item->add_meta_data( 'Renovación', $renew, true );
+		// «hoy»: el precio de renovación sigue al registrador y dentro de un año puede ser otro (revisión crítica, M7).
+		if ( '' !== $renew ) $item->add_meta_data( 'Precio de renovación hoy', $renew, true );
 		if ( class_exists( 'Digitalisimo_Hosting_Checkout' ) ) Digitalisimo_Hosting_Checkout::order_item( $item, $values, $order );
 	}
 	public static function ai_context( $context, $profile ) { if ( 'chatbot' !== $profile || ! class_exists( 'WooCommerce' ) ) return $context; $products = wc_get_products( array( 'status' => 'publish', 'limit' => 8, 'return' => 'objects' ) ); foreach ( $products as $product ) $context .= "\n- " . $product->get_name() . ': ' . wp_strip_all_tags( $product->get_short_description() ) . ' ' . $product->get_price_html(); return $context; }
@@ -801,7 +820,8 @@ class Digitalisimo_Hosting {
 			foreach ( self::HOLDER_FIELDS as $key => $def ) {
 				$wc = isset( $billing[ $key ] ) && is_array( $billing[ $key ] ) ? $billing[ $key ] : array();
 				// El estado sigue lo que WooCommerce decide por país (hay países sin estados); lo demás, siempre obligatorio.
-				$required = 'billing_state' === $key && array_key_exists( 'required', $wc ) ? (bool) $wc['required'] : true;
+				// El estado y el código postal siguen lo que WooCommerce decide por país (hay países sin estados o sin código postal).
+				$required = in_array( $key, array( 'billing_state', 'billing_postcode' ), true ) && array_key_exists( 'required', $wc ) ? (bool) $wc['required'] : true;
 				$keep[ $key ] = array( 'required' => $required, 'label' => $def[0], 'priority' => $def[1] ) + $wc + ( isset( $def[2] ) ? array( 'type' => $def[2] ) : array() ) + array( 'class' => array( 'form-row-wide' ) );
 			}
 		}
@@ -842,13 +862,25 @@ class Digitalisimo_Hosting {
 		$last = trim( (string) ( $data['billing_last_name'] ?? '' ) );
 		// Un nombre con espacio («Ana López») ya trae el apellido, como lo separa el registro.
 		if ( '' === $last && false === strpos( $first, ' ' ) ) $missing[] = 'apellidos';
-		foreach ( array( 'billing_address_1' => 'dirección', 'billing_city' => 'ciudad', 'billing_postcode' => 'código postal', 'billing_country' => 'país' ) as $key => $label ) if ( '' === trim( (string) ( $data[ $key ] ?? '' ) ) ) $missing[] = $label;
 		$country = strtoupper( trim( (string) ( $data['billing_country'] ?? '' ) ) );
+		// Código postal: donde WooCommerce no lo pide (o lo oculta) para ese país, tampoco aquí.
+		$locale = $country && function_exists( 'WC' ) && isset( WC()->countries ) && method_exists( WC()->countries, 'get_country_locale' ) ? (array) ( WC()->countries->get_country_locale()[ $country ]['postcode'] ?? array() ) : array();
+		$need_cp = ! ( ( array_key_exists( 'required', $locale ) && ! $locale['required'] ) || ! empty( $locale['hidden'] ) );
+		foreach ( array( 'billing_address_1' => 'dirección', 'billing_city' => 'ciudad', 'billing_postcode' => 'código postal', 'billing_country' => 'país' ) as $key => $label ) if ( ( 'billing_postcode' !== $key || $need_cp ) && '' === trim( (string) ( $data[ $key ] ?? '' ) ) ) $missing[] = $label;
 		// El estado sólo donde el país tiene estados (México sí).
 		$states = $country && function_exists( 'WC' ) && isset( WC()->countries ) && method_exists( WC()->countries, 'get_states' ) ? WC()->countries->get_states( $country ) : array();
 		if ( ( is_array( $states ) && $states || 'MX' === $country ) && '' === trim( (string) ( $data['billing_state'] ?? '' ) ) ) $missing[] = 'estado';
 		if ( $missing ) $add( 'digitalisimo_hosting_holder', 'Para registrar tu dominio a tu nombre faltan estos datos: ' . implode( ', ', $missing ) . '.' );
 		$phone = (string) ( $data['billing_phone'] ?? '' );
+		// México: los prefijos que ya no se marcan (+52 1, 044, 045, 01) se señalan por su nombre.
+		$digits = preg_replace( '/\D/', '', $phone );
+		$extra = '';
+		if ( 'MX' === $country || '' === $country ) {
+			if ( 13 === strlen( $digits ) && 0 === strpos( $digits, '521' ) ) $extra = 'Quita el 1 que va después del +52: ahora en México se marcan 10 dígitos, por ejemplo +52 33 1234 5678.';
+			elseif ( 13 === strlen( $digits ) && ( 0 === strpos( $digits, '044' ) || 0 === strpos( $digits, '045' ) ) ) $extra = 'Quita el ' . substr( $digits, 0, 3 ) . ' del inicio: escribe los 10 dígitos con lada, por ejemplo 33 1234 5678.';
+			elseif ( 12 === strlen( $digits ) && 0 === strpos( $digits, '01' ) ) $extra = 'Quita el 01 del inicio: escribe los 10 dígitos con lada, por ejemplo 33 1234 5678.';
+		}
+		if ( '' !== $extra ) { $add( 'digitalisimo_hosting_phone', $extra . ' El registro del dominio lo pide.' ); return; }
 		$intl = class_exists( 'Digitalisimo_Hosting_Provisioning' ) ? Digitalisimo_Hosting_Provisioning::phone( $phone, $country ? $country : 'MX' ) : '';
 		$local = '' !== $intl ? substr( $intl, strpos( $intl, '.' ) + 1 ) : '';
 		if ( '' === $intl || strlen( $local ) < 7 || strlen( preg_replace( '/\D/', '', $intl ) ) > 15 ) $add( 'digitalisimo_hosting_phone', 'Escribe el teléfono con lada, por ejemplo 33 1234 5678 (en México son 10 dígitos): el registro del dominio lo pide.' );

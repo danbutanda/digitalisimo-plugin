@@ -286,6 +286,7 @@ try {
   start('N  Carrito y pago clásicos estilo registrador (WooCommerce real)');
   {
   const N = await probe('carrito');
+  globalThis.digiN = N; // la sección R usa los mismos productos
   check(N.kind_parent === '' && N.kind_anual === 'hosting' && N.gateways.includes('woo-mercado-pago-basic') && N.gateways.includes('cheque'), 'Plan variable marcado por variación (el producto sin tipo); cheque y Mercado Pago (de prueba) disponibles', JSON.stringify(N));
   const jar = new Map();
   const web = (method, path, form) => new Promise((resolve, reject) => {
@@ -352,8 +353,48 @@ try {
   if (oid) {
     const st = await probe('state', { id: oid });
     const dom = st.items.find((i) => i.meta.Dominio === 'nuevoreal.com');
-    check(dom && dom.meta['Renovación'] === '$522/año', '2. En el pedido, la línea del dominio guarda «Renovación: $522/año» (con IVA, como lo muestra el sitio)', JSON.stringify(st.items));
+    check(dom && dom.meta['Precio de renovación hoy'] === '$522/año', '2. En el pedido, la línea del dominio guarda «Precio de renovación hoy: $522/año» (con IVA, como lo muestra el sitio)', JSON.stringify(st.items));
   }
+  }
+
+  // ── R. Revisión crítica: B1 con pedidos reales, I2 y I3 por la Store API ────────────────────────────────────────
+  start('R  Revisión crítica: re-precio seguro, pago de la Store API y datos del titular (WooCommerce real)');
+  {
+    const N = globalThis.digiN;
+    const R = await probe('renov');
+    check(R.normal?.lines?.[0] === 520 && R.normal?.total > 520, 'B1: un pedido de renovación pendiente sin pago iniciado se pone al día (450 → 520, con IVA en el total)', JSON.stringify(R.normal));
+    check(R.pagado?.lines?.[0] === 450 && R.pagado?.status === 'processing', 'B1: un pedido que se pagó después de cargarlo no se re-precia (se relee de la base)', JSON.stringify(R.pagado));
+    check(R.ficha?.lines?.[0] === 450 && (R.ficha?.notes || []).some((n) => /ya empezó a pagarlo/.test(n)), 'B1: un pedido con la ficha de Mercado Pago generada (pendiente con forma de pago) no se re-precia, con nota', JSON.stringify(R.ficha).slice(0, 400));
+    const raw = (method, path, headers = {}, body) => request(method, path, { headers, body });
+    const storeH = async () => { const c = await request('GET', '/?rest_route=/wc/store/v1/cart'); return { Nonce: c.headers.nonce, 'Cart-Token': c.headers['cart-token'] }; };
+    const address = (over = {}) => ({ first_name: 'Ana', last_name: 'López', company: '', address_1: 'Av. Juárez 100', address_2: '', city: 'Guadalajara', state: 'JA', postcode: '44100', country: 'MX', email: 'ana@cliente.test', phone: '33 1234 5678', ...over });
+    const payload = (over = {}) => ({ billing_address: address(over), shipping_address: address(over), payment_method: 'cheque' });
+    const flat = (obj, prefix = '') => Object.entries(obj).flatMap(([k, v]) => (v && typeof v === 'object' ? flat(v, prefix ? `${prefix}[${k}]` : k) : [[prefix ? `${prefix}[${k}]` : k, String(v)]]));
+    const plan = N.anual;
+    // I2: un plan sin dominio no se paga por ningún camino de la Store API.
+    let h = await storeH(); await raw('POST', '/?rest_route=/wc/store/v1/cart/add-item', h, { id: plan, quantity: 1 });
+    let r = await raw('GET', `/?${new URLSearchParams([['rest_route', '/wc/store/v1/checkout'], ['_method', 'POST'], ...flat(payload())])}`, h);
+    check(!r.json?.order_id && /Elige el dominio/.test(r.text), 'I2: GET …/checkout&_method=POST: no se paga sin dominio («Elige el dominio…»)', r.text.slice(0, 300));
+    h = await storeH(); await raw('POST', '/?rest_route=/wc/store/v1/cart/add-item', h, { id: plan, quantity: 1 });
+    r = await raw('GET', '/?rest_route=/wc/store/v1/checkout', { ...h, 'X-HTTP-Method-Override': 'POST' }, payload());
+    check(!r.json?.order_id && /Elige el dominio/.test(r.text), 'I2: cabecera X-HTTP-Method-Override: POST: tampoco', r.text.slice(0, 300));
+    h = await storeH(); await raw('POST', '/?rest_route=/wc/store/v1/cart/add-item', h, { id: plan, quantity: 1 });
+    r = await raw('POST', '/?rest_route=/wc/store/v1/batch', h, { requests: [{ path: '/wc/store/v1/checkout', method: 'POST', headers: h, body: payload() }] });
+    const br = r.json?.responses?.[0];
+    check(!br?.body?.order_id && /Elige el dominio/.test(JSON.stringify(br?.body || r.json || r.text)), 'I2: un lote /batch con el pago dentro: tampoco', JSON.stringify(br || r.json || r.text).slice(0, 300));
+    // I3: con un dominio nuevo, la Store API no deja pagar sin un teléfono del titular que sirva.
+    for (const [label, over] of [['teléfono vacío', { phone: '' }], ['teléfono «1234»', { phone: '1234' }], ['teléfono «+52 1 33 1234 5678 9999»', { phone: '+52 1 33 1234 5678 9999' }]]) {
+      h = await storeH();
+      await raw('POST', `/?rest_route=/wc/store/v1/cart/add-item&domain_name=r${Math.random().toString(36).slice(2, 9)}.com`, h, { id: N.com, quantity: 1 });
+      await raw('POST', '/?rest_route=/wc/store/v1/cart/add-item', h, { id: plan, quantity: 1 });
+      r = await raw('POST', '/?rest_route=/wc/store/v1/checkout', h, payload(over));
+      check(!r.json?.order_id && r.status >= 400 && /tel[eé]fono/i.test(r.text), `I3: Store API con dominio nuevo y ${label}: no se paga`, `${r.status} ${r.text.slice(0, 300)}`);
+    }
+    h = await storeH();
+    await raw('POST', `/?rest_route=/wc/store/v1/cart/add-item&domain_name=r${Math.random().toString(36).slice(2, 9)}.com`, h, { id: N.com, quantity: 1 });
+    await raw('POST', '/?rest_route=/wc/store/v1/cart/add-item', h, { id: plan, quantity: 1 });
+    r = await raw('POST', '/?rest_route=/wc/store/v1/checkout', h, payload());
+    check(r.json?.order_id, 'I3: con los datos del titular completos sí se paga', `${r.status} ${r.text.slice(0, 300)}`);
   }
 } catch (e) {
   failures++;

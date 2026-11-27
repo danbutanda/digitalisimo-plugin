@@ -46,6 +46,7 @@ $exp = (int) $P::svc( $s, 'expires' );
 $GLOBALS['mails'] = array();
 $P::check_service( $s, $exp - 29 * DAY_IN_SECONDS, 7 );
 $r = wc_get_order( (int) $P::svc( $s, 'renewal_order' ) );
+$r->method = ''; // como WooCommerce: un pedido de renovación nace sin forma de pago
 check( $r && array( 14693, 20 ) === line_ids( $r ), 'Hosting + dominio: un pedido de renovación con el plan y el dominio' );
 check( 450.0 === line_total( $r, 20 ), 'Hosting + dominio: el dominio se cobra a su precio de renovación (450), no al del producto (300): ' . var_export( line_total( $r, 20 ), true ) );
 check( 970.0 === line_total( $r, 14693 ) && 1420.0 === (float) $r->total, 'El plan sigue a su precio y el total suma la renovación del dominio (970 + 450)' );
@@ -57,7 +58,7 @@ $P::check_service( $s, $exp - 6 * DAY_IN_SECONDS, 7 );
 check( 520.0 === line_total( $r, 20 ) && false !== strpos( implode( ' ', $r->notes ), 'cambió de 450.00 a 520.00' ), 'Aviso de 7 días: el pedido sin pagar cobra el precio de renovación de hoy (450 → 520), con nota' );
 $m = mails_to( 'ana@combo.com' );
 check( 2 === count( $m ) && false !== strpos( $m[1]['body'], '$520/año' ), 'Aviso de 7 días: dice el precio nuevo («$520/año»)' );
-$r->update_status( 'processing' ); digi_run_queue();
+$r->method = 'stripe'; $r->update_status( 'processing' ); digi_run_queue();
 check( 'completed' === $r->get_status() && $P::domain_due( $s ) > $exp + 300 * DAY_IN_SECONDS, 'Pagado, hosting y dominio quedan renovados' );
 
 // ── 2. Sólo el dominio ──────────────────────────────────────────────────────────────────────────────────────────
@@ -92,6 +93,7 @@ $s = buy( array( array( 73, '' ), array( 20, 'tres.com' ) ), 'ana@tres.com' );
 $dd = $P::domain_due( $s );
 $P::check_service( $s, $dd - 29 * DAY_IN_SECONDS, 7 );
 $dr = wc_get_order( (int) $P::svc( $s, 'domain_renewal_order' ) );
+$dr->method = '';
 check( $dr && array( 20 ) === line_ids( $dr ) && 450.0 === line_total( $dr, 20 ), 'Trianual: el pedido sólo del dominio cobra su precio de renovación (450)' );
 $m = mails_to( 'ana@tres.com' );
 check( $m && false !== strpos( end( $m )['body'], '($450/año)' ), 'Trianual: el aviso del dominio dice «$450/año»' );
@@ -137,7 +139,7 @@ $pr = Digitalisimo_Hosting_Finder::prices( 20 );
 check( '$348' === $pr['price_text'] && '$522' === $pr['renewal_text'], 'Con «incl»: el buscador dice primer año $348 y «Renueva a $522/año» (con IVA): ' . json_encode( $pr ) );
 $rows = Digitalisimo_Hosting::cart_item_data( array(), $line );
 $it = new Digi_Test_Item( 20, 'Dominio .com' ); Digitalisimo_Hosting::order_item_domain( $it, 'k1', $line, null );
-check( '$522/año' === ( $rows[1]['value'] ?? '' ) && '$522/año' === $it->get_meta( 'Renovación' ) && 450.0 === $Pr::renewal_charge( 20 ), 'Con «incl»: el carrito y el pedido dicen «Renovación: $522/año»; se cobra 450 sin IVA' );
+check( '$522/año' === ( $rows[1]['value'] ?? '' ) && '$522/año' === $it->get_meta( 'Precio de renovación hoy' ) && 450.0 === $Pr::renewal_charge( 20 ), 'Con «incl»: el carrito y el pedido dicen «Renovación: $522/año»; se cobra 450 sin IVA' );
 update_option( 'woocommerce_tax_display_shop', 'excl' ); update_option( 'woocommerce_tax_display_cart', 'excl' );
 $rows = Digitalisimo_Hosting::cart_item_data( array(), $line );
 check( '$450' === Digitalisimo_Hosting_Finder::prices( 20 )['renewal_text'] && '$450/año' === ( $rows[1]['value'] ?? '' ), 'Con «excl»: el buscador y el carrito dicen $450 (sin IVA)' );
@@ -170,7 +172,7 @@ $shown = Digitalisimo_Hosting::cart_item_data( array(), array( 'key' => 'k2', 'p
 check( 'Dominio a transferir' === $shown[0]['name'] && '$450/año' === ( $shown[1]['value'] ?? '' ), 'Carrito: una transferencia muestra la renovación del .com (con lo que se renueva después)' );
 $item = new Digi_Test_Item( 20, 'Dominio .com' );
 Digitalisimo_Hosting::order_item_domain( $item, 'k1', $line, null );
-check( 'micarrito.com' === $item->get_meta( 'Dominio' ) && '$450/año' === $item->get_meta( 'Renovación' ), 'Pedido: la línea del dominio guarda «Renovación: $450/año»' );
+check( 'micarrito.com' === $item->get_meta( 'Dominio' ) && '$450/año' === $item->get_meta( 'Precio de renovación hoy' ), 'Pedido: la línea del dominio guarda «Precio de renovación hoy: $450/año»' );
 renewal_meta( 20, '' );
 check( 1 === count( Digitalisimo_Hosting::cart_item_data( array(), $line ) ), 'Sin meta, el carrito no inventa un precio de renovación' );
 

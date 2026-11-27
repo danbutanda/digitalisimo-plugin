@@ -287,6 +287,8 @@ function digi_order( array $items, array $billing = array() ) {
 class Digi_Test_Countries {
 	public function get_states( $cc ) { return 'MX' === $cc ? array( 'JA' => 'Jalisco', 'CX' => 'Ciudad de M&eacute;xico' ) : array(); }
 	public function get_country_calling_code( $cc ) { return array( 'MX' => '+52', 'US' => '+1' )[ $cc ] ?? ''; }
+	/** Como WooCommerce: Bolivia no usa código postal (oculto y no obligatorio). */
+	public function get_country_locale() { return array( 'BO' => array( 'postcode' => array( 'required' => false, 'hidden' => true ) ) ); }
 }
 class Digi_Test_Mailer { private $emails = null; public function get_emails() { if ( null === $this->emails ) $this->emails = apply_filters( 'woocommerce_email_classes', array() ); return $this->emails; } }
 /** Las formas de pago disponibles (objetos con id y order_button_text), pasadas por su filtro como en WooCommerce. */
