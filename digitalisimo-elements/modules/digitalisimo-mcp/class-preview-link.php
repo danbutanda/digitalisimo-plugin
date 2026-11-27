@@ -28,6 +28,10 @@ defined( 'ABSPATH' ) || exit;
  *   `Post_Preview` del editor); sus assets se calculan con la instantánea sin guardarse;
  * - si es un borrador (nadie guarda su HTML), sus hojas y su lista de componentes se invalidan antes y después: la
  *   instantánea se pinta con su CSS y la siguiente visita lo regenera.
+ *
+ * Al emitirlo (`wrap_ability()`, `finish()`): la instantánea es el contenido más reciente (el autoguardado más nuevo que
+ * la página o la página, `snapshot()`), congelado en una revisión normal, y el enlace dura 24 h por defecto
+ * (`expires_in_minutes`, de 5 minutos a 7 días); un token con una caducidad más allá del tope no vale (`too_far()`).
  */
 final class Preview_Link {
 	const CONTEXT     = 'frontend';
@@ -47,6 +51,17 @@ final class Preview_Link {
 	const ABILITY     = 'elementor/create-preview-link';
 	/** Prioridad de `parse_request` del candado de sitio: antes del manejador del núcleo (1). */
 	const SITE_PRIORITY = 0;
+	/**
+	 * Vigencia del enlace en minutos: 24 h por defecto (el núcleo daba 5 minutos, poco para revisarlo), el parámetro
+	 * `expires_in_minutes` de la herramienta la cambia entre 5 minutos y 7 días (fuera de ese rango se ajusta al borde).
+	 * Un token con una caducidad más lejana que el tope no se acepta (`site_guard()`).
+	 */
+	const TTL_ARG     = 'expires_in_minutes';
+	const TTL_DEFAULT = 1440;
+	const TTL_MIN     = 5;
+	const TTL_MAX     = 10080;
+	/** Metas de la instantánea que se comparan para reutilizar una revisión ya guardada en lugar de crear otra. */
+	const SNAPSHOT_META = array( '_elementor_data', '_elementor_page_settings', '_elementor_edit_mode', '_elementor_template_type' );
 	/** Metas de la página que el render del núcleo escribe como caché (CSS de página, assets, HTML, uso de clases). */
 	const META_PREFIX = '_elementor_';
 	/** Raíces de las hojas atómicas del núcleo en el orden en que se registran (`base` 10, `default` 15, `global` 20, `local` 30). */
@@ -247,22 +262,159 @@ final class Preview_Link {
 	}
 
 	/**
-	 * `wp_register_ability_args`: tras emitir un enlace, marca su revisión con el sitio que lo emitió (sólo en una red).
-	 * No cambia lo que devuelve la herramienta.
+	 * `wp_register_ability_args` de `create-preview-link`: el parámetro `expires_in_minutes` en su esquema y, tras emitir
+	 * el enlace (el núcleo ya comprobó la página y el permiso de editarla), `finish()` lo rehace sobre la instantánea del
+	 * contenido más reciente y con su vigencia; después marca la revisión con el sitio que lo emitió (sólo en una red).
 	 */
 	public static function wrap_ability( $args, $name = '' ) {
 		if ( self::ABILITY !== $name || ! is_array( $args ) || empty( $args['execute_callback'] ) || ! is_callable( $args['execute_callback'] ) ) {
 			return $args;
 		}
+		$schema = isset( $args['input_schema'] ) && is_array( $args['input_schema'] ) ? $args['input_schema'] : array( 'type' => 'object' );
+		$schema['properties'] = ( isset( $schema['properties'] ) && is_array( $schema['properties'] ) ? $schema['properties'] : array() ) + array(
+			self::TTL_ARG => array(
+				'type'        => 'integer',
+				'description' => sprintf( 'How long the link stays valid, in minutes. Default %1$d (24 hours); values are clamped to %2$d–%3$d (7 days).', self::TTL_DEFAULT, self::TTL_MIN, self::TTL_MAX ),
+			),
+		);
+		$args['input_schema'] = $schema;
+		if ( isset( $args['description'] ) && is_string( $args['description'] ) ) {
+			$args['description'] .= "\n\nThe link renders the newest content: the most recent autosave when it is newer than the post (pending MCP edits on a published page), otherwise the post itself, frozen in a revision. It lasts 24 hours by default (`expires_in_minutes`, up to 7 days).";
+		}
 		$inner                    = $args['execute_callback'];
 		$args['execute_callback'] = static function ( ...$params ) use ( $inner ) {
 			$result = call_user_func_array( $inner, $params );
 			if ( is_array( $result ) && ! empty( $result['revision_id'] ) ) {
+				$result = self::finish( $result, isset( $params[0] ) && is_array( $params[0] ) ? $params[0] : array() );
 				self::stamp( (int) $result['revision_id'], (int) ( $result['expires_at_unix'] ?? 0 ) );
 			}
 			return $result;
 		};
 		return $args;
+	}
+
+	/** Minutos de vigencia pedidos (`expires_in_minutes`), ajustados al rango; sin número válido, 24 h. */
+	public static function minutes( $value ): int {
+		if ( ! is_numeric( $value ) ) {
+			return self::TTL_DEFAULT;
+		}
+		return (int) max( self::TTL_MIN, min( self::TTL_MAX, (int) round( (float) $value ) ) );
+	}
+
+	/**
+	 * El enlace que emitió el núcleo, rehecho: la revisión es la instantánea del contenido más reciente (`snapshot()`) y
+	 * la caducidad la pedida. El token sigue siendo el del núcleo (`Preview_Token`, firmado con la sal del sitio sobre la
+	 * página, la revisión y la caducidad). Si algo falta (o la persona ya no puede editar la página), el del núcleo tal cual.
+	 *
+	 * @param array<string, mixed> $result Lo que devolvió la herramienta del núcleo.
+	 * @param array<string, mixed> $input  Lo que recibió.
+	 */
+	public static function finish( array $result, array $input ): array {
+		$class   = self::TOKEN_CLASS;
+		$post_id = isset( $result['post_id'] ) ? (int) $result['post_id'] : 0;
+		if ( $post_id <= 0 || ! class_exists( $class ) || ! method_exists( $class, 'encode' ) || ! method_exists( $class, 'secret' ) || ! function_exists( 'current_user_can' ) || ! current_user_can( 'edit_post', $post_id ) ) {
+			return $result;
+		}
+		$revision = self::snapshot( $post_id, (int) $result['revision_id'] );
+		if ( $revision <= 0 ) {
+			$revision = (int) $result['revision_id'];
+		}
+		$expires = time() + 60 * self::minutes( $input[ self::TTL_ARG ] ?? null );
+		$arg     = Css_Sync::key( 'token' );
+		$base    = isset( $result['url'] ) && is_string( $result['url'] ) && '' !== $result['url'] ? remove_query_arg( $arg, $result['url'] ) : home_url( '/' );
+
+		$result['url']             = add_query_arg( $arg, $class::encode( $post_id, $revision, $expires, $class::secret() ), $base );
+		$result['revision_id']     = $revision;
+		$result['expires_at']      = gmdate( 'c', $expires );
+		$result['expires_at_unix'] = $expires;
+		return $result;
+	}
+
+	/**
+	 * La revisión que congela el contenido más reciente de la página: su autoguardado más nuevo que ella (de cualquier
+	 * persona: ahí quedan las ediciones pendientes del MCP y del editor sobre una publicada) o, si no hay, la página
+	 * misma. El núcleo tomaba la última revisión por número, que podía ser un autoguardado viejo, una revisión de lo
+	 * publicado más nueva que el autoguardado pendiente, o el propio autoguardado (que cambia con cada edición y se borra
+	 * al publicar: el enlace ya emitido cambiaba o dejaba de valer). Se reutiliza la revisión del núcleo o la última
+	 * revisión normal si ya guardan ese contenido; si no, se crea una con él. 0 si no se pudo.
+	 */
+	public static function snapshot( int $post_id, int $core = 0 ): int {
+		$post = get_post( $post_id );
+		if ( ! $post || 'revision' === $post->post_type || ! function_exists( 'wp_get_post_revisions' ) ) {
+			return 0;
+		}
+		$newest = null;
+		$latest = 0;
+		foreach ( (array) wp_get_post_revisions( $post_id, array( 'check_enabled' => false ) ) as $revision ) {
+			if ( ! is_object( $revision ) ) {
+				continue;
+			}
+			if ( wp_is_post_autosave( $revision ) ) {
+				if ( ! $newest || array( $revision->post_modified_gmt, (int) $revision->ID ) > array( $newest->post_modified_gmt, (int) $newest->ID ) ) {
+					$newest = $revision;
+				}
+			} elseif ( (int) $revision->ID > $latest ) {
+				$latest = (int) $revision->ID;
+			}
+		}
+		$source = $newest && (string) $newest->post_modified_gmt > (string) $post->post_modified_gmt ? $newest : $post;
+		foreach ( array_unique( array( $core, $latest ) ) as $candidate ) {
+			if ( $candidate > 0 && self::same( $candidate, $post_id, $source ) ) {
+				return $candidate;
+			}
+		}
+		return self::put( $post, $source );
+	}
+
+	/** ¿Es `$revision` una revisión normal (no un autoguardado) de la página con el mismo contenido que `$source`? */
+	private static function same( int $revision, int $post_id, $source ): bool {
+		$row = get_post( $revision );
+		if ( ! $row || 'revision' !== $row->post_type || (int) $row->post_parent !== $post_id || wp_is_post_autosave( $row ) ) {
+			return false;
+		}
+		foreach ( array( 'post_title', 'post_content', 'post_excerpt' ) as $field ) {
+			if ( (string) $row->$field !== (string) $source->$field ) {
+				return false;
+			}
+		}
+		foreach ( self::SNAPSHOT_META as $key ) {
+			if ( get_metadata( 'post', $revision, $key, false ) !== get_metadata( 'post', (int) $source->ID, $key, false ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Una revisión nueva de la página con los campos y las metas del constructor de `$source` (la página o su
+	 * autoguardado), como la crea `wp_save_post_revision()` (`_wp_put_post_revision()`). 0 si no se pudo.
+	 */
+	private static function put( $post, $source ): int {
+		if ( ! function_exists( '_wp_put_post_revision' ) || ! class_exists( 'Elementor\\Plugin' ) || ! isset( \Elementor\Plugin::$instance->db ) ) {
+			return 0;
+		}
+		$id = _wp_put_post_revision(
+			array(
+				'ID'                => (int) $post->ID,
+				'post_title'        => $source->post_title,
+				'post_content'      => $source->post_content,
+				'post_excerpt'      => $source->post_excerpt,
+				'post_modified'     => $source->post_modified,
+				'post_modified_gmt' => $source->post_modified_gmt,
+			)
+		);
+		if ( ! is_numeric( $id ) || (int) $id <= 0 ) {
+			return 0;
+		}
+		// Las metas del constructor, las de `$source` (también si el gancho del núcleo ya copió las de la página); las que
+		// `$source` no tiene no se quedan con las de la página.
+		\Elementor\Plugin::$instance->db->copy_elementor_meta( (int) $source->ID, (int) $id );
+		foreach ( self::SNAPSHOT_META as $key ) {
+			if ( ! metadata_exists( 'post', (int) $source->ID, $key ) ) {
+				delete_metadata( 'post', (int) $id, $key );
+			}
+		}
+		return (int) $id;
 	}
 
 	/**
@@ -293,19 +445,25 @@ final class Preview_Link {
 	}
 
 	/**
-	 * `parse_request` 0, antes del manejador del núcleo: en una red, un enlace con firma válida emitido en otro sitio se
-	 * quita de la petición, así ni el núcleo ni esta clase pintan la instantánea (la página se ve como para cualquiera).
+	 * `parse_request` 0, antes del manejador del núcleo: un enlace con firma válida se quita de la petición (ni el núcleo
+	 * ni esta clase pintan la instantánea: la página se ve como para cualquiera) si su caducidad pasa del tope (`too_far()`)
+	 * o, en una red, si lo emitió otro sitio.
 	 */
 	public static function site_guard( $wp = null ): void {
 		$arg = Css_Sync::key( 'token' );
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- el enlace lleva su propio token firmado.
-		if ( '' === $arg || ! isset( $_GET[ $arg ] ) || ! is_string( $_GET[ $arg ] ) || ! function_exists( 'is_multisite' ) || ! is_multisite() ) {
+		if ( '' === $arg || ! isset( $_GET[ $arg ] ) || ! is_string( $_GET[ $arg ] ) ) {
 			return;
 		}
-		$claims = self::claims( sanitize_text_field( wp_unslash( $_GET[ $arg ] ) ) );
-		if ( null !== $claims && ! self::same_site( (int) ( $claims['revision_id'] ?? 0 ), (int) ( $claims['expires_at'] ?? 0 ) ) ) {
+		$claims = self::claims( sanitize_text_field( wp_unslash( $_GET[ $arg ] ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( null !== $claims && ( self::too_far( $claims ) || ! self::same_site( (int) ( $claims['revision_id'] ?? 0 ), (int) ( $claims['expires_at'] ?? 0 ) ) ) ) {
 			unset( $_GET[ $arg ], $_REQUEST[ $arg ] );
 		}
+	}
+
+	/** ¿Caduca el token más allá del tope de vigencia (7 días y 5 minutos de margen)? Ninguno emitido aquí lo hace. */
+	public static function too_far( array $claims ): bool {
+		return (int) ( $claims['expires_at'] ?? 0 ) > time() + 60 * ( self::TTL_MAX + 5 );
 	}
 
 	/** Los datos de un token con firma válida y vigente, o null. */
@@ -318,14 +476,17 @@ final class Preview_Link {
 		return is_array( $claims ) && ! $class::is_expired( $claims, time() ) ? $claims : null;
 	}
 
-	/** La página de un token válido (firma, vigencia, revisión de esa página y, en una red, emitido en este sitio), o 0. */
+	/**
+	 * La página de un token válido (firma, vigencia dentro del tope, revisión de esa página y, en una red, emitido en este
+	 * sitio), o 0.
+	 */
 	public static function post_for( string $raw ): int {
 		$class = self::TOKEN_CLASS;
 		if ( ! class_exists( $class ) || ! method_exists( $class, 'decode' ) || ! method_exists( $class, 'secret' ) || ! method_exists( $class, 'is_expired' ) ) {
 			return 0;
 		}
 		$claims = $class::decode( $raw, $class::secret() );
-		if ( ! is_array( $claims ) || $class::is_expired( $claims, time() ) ) {
+		if ( ! is_array( $claims ) || $class::is_expired( $claims, time() ) || self::too_far( $claims ) ) {
 			return 0;
 		}
 		$id       = isset( $claims['post_id'] ) ? (int) $claims['post_id'] : 0;

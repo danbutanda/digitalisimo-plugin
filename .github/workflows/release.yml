@@ -614,6 +614,8 @@ jobs:
           # Aviso de cabeceras y pies que repiten mucho texto o títulos en cada página (B1, misma auditoría).
           php tests/elements-global-weight.php
           php tests/elements-mcp-preview-site.php
+          # Enlace de vista previa del MCP: contenido más reciente, vigencia de 24 h y seguridad del token.
+          php tests/elements-mcp-preview-link.php
           php tests/elements-kit-woo-refs.php
           php tests/elements-f7b-module.php
           php tests/elements-f7b-usages.php
