@@ -9,6 +9,9 @@
 //      de la URL) y sin EPP rechazada, dominio ocupado rechazado
 //   A  página del editor atómico con el formulario e-form, [resultado_dominio] y [digitalisimo_domain_search]: el HTML y,
 //      con Chrome, la consulta real desde el navegador
+//   N  carrito y pago CLÁSICOS estilo registrador (2026-11-27): un plan por compra con ?add-to-cart=…&variation_id=…,
+//      «Dominio: x (nuevo, en tu carrito)» con «Cambiar», «Renovación: $X/año», datos del titular y su validación al
+//      pagar, sin el aviso rojo repetido, y el botón «Pagar con Mercado Pago»
 //   B  el buscador estilo registrador ([digitalisimo_buscador_dominios]): su REST consulta todo en UNA llamada; el carrito
 //      vacío de bloques lo lleva dentro de su bloque y, con Chrome, agregar desde ahí actualiza el carrito real sin barra
 //      fija encima; con artículos no se pinta
@@ -275,6 +278,78 @@ try {
       check(!(await tab.$('.digitalisimo-finder-empty-cart')) && !(await tab.$('.digitalisimo-finder-cartbar:not([hidden])')), 'Chrome: con artículos, el carrito no trae el buscador ni la barra');
       check(!errors.length, `Chrome: sin errores de JavaScript en el carrito${errors.length ? ': ' + errors.join(' | ') : ''}`);
     } finally { await browser.close(); }
+  }
+
+  // ── N. Carrito clásico estilo registrador (pendientes del propietario del 2026-11-27) ──────────────────────────────
+  start('N  Carrito y pago clásicos estilo registrador (WooCommerce real)');
+  {
+  const N = await probe('carrito');
+  check(N.kind_parent === '' && N.kind_anual === 'hosting' && N.gateways.includes('woo-mercado-pago-basic') && N.gateways.includes('cheque'), 'Plan variable marcado por variación (el producto sin tipo); cheque y Mercado Pago (de prueba) disponibles', JSON.stringify(N));
+  const jar = new Map();
+  const web = (method, path, form) => new Promise((resolve, reject) => {
+    const headers = { Host: host, Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') };
+    const data = form ? new URLSearchParams(form).toString() : undefined;
+    if (data !== undefined) { headers['Content-Type'] = 'application/x-www-form-urlencoded'; headers['Content-Length'] = Buffer.byteLength(data); }
+    const req = http.request({ host: '127.0.0.1', port: Number(port), method, path, headers, timeout: 600_000 }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        for (const c of [].concat(res.headers['set-cookie'] || [])) { const kv = c.split(';')[0]; const i = kv.indexOf('='); const k = kv.slice(0, i); const v = kv.slice(i + 1); if (!v || v === 'deleted' || /expires=[^;]*1970/i.test(c)) jar.delete(k); else jar.set(k, v); }
+        const text = Buffer.concat(chunks).toString('utf8'); let json = null; try { json = JSON.parse(text); } catch {}
+        resolve({ status: res.statusCode, headers: res.headers, text, json });
+      });
+    });
+    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error(`tiempo agotado en ${method} ${path}`)));
+    if (data !== undefined) req.write(data);
+    req.end();
+  });
+  const planRows = (html) => html.split('woocommerce-cart-form__cart-item').slice(1).map((seg) => seg.split('</tr>')[0]).filter((seg) => seg.includes('Plan Nube'));
+  // 1. Un solo plan: por enlace con la variación, como el botón de una landing.
+  await web('GET', `/?add-to-cart=${N.parent}&variation_id=${N.mensual}&attribute_periodo=Mensual`);
+  await web('GET', `/?add-to-cart=${N.parent}&variation_id=${N.anual}&attribute_periodo=Anual`);
+  let page = await web('GET', `/?page_id=${N.cart}`);
+  writeFileSync(`${dir}/n-cart-plan.html`, page.text);
+  let rows = planRows(page.text);
+  check(rows.length === 1 && rows[0].includes('Anual') && !rows[0].includes('Mensual'), '1. Por enlace (?add-to-cart=…&variation_id=…): el plan anual reemplaza al mensual; queda uno', `${rows.length} líneas del plan`);
+  // 6. El panel «Tu dominio» pide el dominio; sin el aviso rojo repetido.
+  check(page.text.includes('digitalisimo-hosting-domain-panel') && !/Elige el dominio de tu plan/.test(page.text), '6. Plan sin dominio: el panel «Tu dominio» lo pide y no se repite el aviso rojo «Elige el dominio…»');
+  // 4 y 2. El dominio nuevo: bajo el plan, el dominio con «Cambiar»; bajo el dominio, su renovación.
+  await web('GET', `/?add-to-cart=${N.com}&domain_name=nuevoreal.com`);
+  page = await web('GET', `/?page_id=${N.cart}`);
+  writeFileSync(`${dir}/n-cart-domain.html`, page.text);
+  rows = planRows(page.text);
+  check(rows.length === 1 && rows[0].includes('nuevoreal.com (nuevo, en tu carrito)') && />Cambiar<\/a>/.test(rows[0]), '4. Bajo el plan: «Dominio: nuevoreal.com (nuevo, en tu carrito)» con «Cambiar»', (rows[0] || '').replace(/\s+/g, ' ').slice(0, 600));
+  check(/Renovaci[^<]*<\/dt>\s*<dd[^>]*>\s*(<p>)?\$450\/año/.test(page.text), '2. Bajo el dominio: «Renovación: $450/año» (su precio de renovación)', (page.text.match(/Renovaci[\s\S]{0,200}/) || [''])[0]);
+  const href = ((rows[0] || '').match(/href="([^"]*dh_cambiar=[^"]*)"/) || [])[1] || '';
+  const changePath = href.replace(/&amp;/g, '&').replace(/^https?:\/\/[^/]+/, '').replace(/#.*$/, '');
+  page = changePath ? await web('GET', changePath) : { text: '' };
+  check(page.text.includes('id="dh-dominio"') && page.text.includes('Ahora: nuevoreal.com.') && page.text.includes('digitalisimo-domain-search'), '4. «Cambiar» abre el panel «Tu dominio» de ese plan, con el buscador para elegir otro', changePath);
+  // 5 y 7. El pago clásico.
+  page = await web('GET', `/?page_id=${N.checkout}`);
+  writeFileSync(`${dir}/n-checkout.html`, page.text);
+  const has = (name) => new RegExp(`name="${name}"`).test(page.text);
+  check(['billing_first_name', 'billing_last_name', 'billing_country', 'billing_address_1', 'billing_city', 'billing_state', 'billing_postcode', 'billing_phone', 'billing_email'].every(has) && !has('billing_company') && !has('order_comments'), '5. «Simplificar checkout» con un dominio nuevo (venta automática apagada): pide los datos del titular');
+  const mpRadio = (page.text.match(/<input[^>]*value="woo-mercado-pago-basic"[^>]*>/) || [''])[0];
+  const button = (page.text.match(/<button[^>]*id="place_order"[^>]*>[^<]*<\/button>/) || [''])[0];
+  check(/data-order_button_text="Pagar con Mercado Pago"/.test(mpRadio) && button && !button.includes('Mercado Pago'), '7. Con cheque y Mercado Pago: el botón queda neutro y Mercado Pago lleva «Pagar con Mercado Pago» (WooCommerce lo pone al elegirlo)', `${mpRadio} · ${button}`);
+  await probe('cheque', { on: 'no' });
+  const only = await web('GET', `/?page_id=${N.checkout}`);
+  const button2 = (only.text.match(/<button[^>]*id="place_order"[^>]*>[^<]*<\/button>/) || [''])[0];
+  check(/>\s*Pagar con Mercado Pago\s*</.test(button2), '7. Con Mercado Pago como única forma de pago: «Pagar con Mercado Pago»', button2);
+  await probe('cheque', { on: 'yes' });
+  const nonce = (page.text.match(/name="woocommerce-process-checkout-nonce" value="([^"]+)"/) || [])[1] || '';
+  const form = { billing_first_name: 'Ana', billing_last_name: 'López', billing_country: 'MX', billing_address_1: 'Av. Juárez 100', billing_city: 'Guadalajara', billing_state: 'JA', billing_postcode: '44100', billing_phone: '1234', billing_email: 'ana@cliente.test', payment_method: 'cheque', 'woocommerce-process-checkout-nonce': nonce, _wp_http_referer: `/?page_id=${N.checkout}` };
+  let co = await web('POST', '/?wc-ajax=checkout', form);
+  check(co.json?.result === 'failure' && /lada/.test(co.json?.messages || ''), '5. Al pagar: un teléfono sin lada no pasa («con lada»)', JSON.stringify(co.json || co.text).slice(0, 400));
+  co = await web('POST', '/?wc-ajax=checkout', { ...form, billing_phone: '33 1234 5678' });
+  const oid = Number(((co.json?.redirect || '').match(/order-received(?:=|\/)(\d+)/) || [])[1] || 0);
+  check(co.json?.result === 'success' && oid, '5. Con los datos del titular completos se paga', JSON.stringify(co.json || co.text).slice(0, 400));
+  if (oid) {
+    const st = await probe('state', { id: oid });
+    const dom = st.items.find((i) => i.meta.Dominio === 'nuevoreal.com');
+    check(dom && dom.meta['Renovación'] === '$450/año', '2. En el pedido, la línea del dominio guarda «Renovación: $450/año»', JSON.stringify(st.items));
+  }
   }
 } catch (e) {
   failures++;

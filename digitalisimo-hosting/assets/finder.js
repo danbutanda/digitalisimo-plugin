@@ -169,7 +169,7 @@
     if (!r.price_text) return p;
     p.appendChild(el(big ? 'strong' : 'span', 'digitalisimo-finder__first', r.price_text));
     p.appendChild(el('span', 'digitalisimo-finder__first-label', ' el primer año'));
-    if (r.renewal_text) p.appendChild(el('span', 'digitalisimo-finder__renewal', `Renueva a ${r.renewal_text} al año`));
+    if (r.renewal_text) p.appendChild(el('span', 'digitalisimo-finder__renewal', `Renueva a ${r.renewal_text}/año`));
     return p;
   }
   function transferBox(r) {

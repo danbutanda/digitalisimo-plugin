@@ -1562,6 +1562,7 @@ class Digitalisimo_Hosting_Provisioning {
 		elseif ( $days <= $second && $days >= 0 && ! in_array( (string) $second, $sent['sent'], true ) ) $type = (string) $second;
 		if ( $type ) {
 			$sent['sent'][] = $type; self::svc_set( $id, array( 'notices' => $sent ) );
+			self::sync_renewal_price( $renewal, $id );
 			$ok = self::send_renewal( $renewal, $id, $type );
 			$renewal->add_order_note( 'DIGITALÍSIMO Hosting: aviso de vencimiento (' . $type . ' días) ' . ( $ok ? 'enviado' : 'no enviado (correo desactivado o falló)' ) . ' a ' . self::svc( $id, 'email' ) . '.' );
 		}
@@ -1594,6 +1595,7 @@ class Digitalisimo_Hosting_Provisioning {
 		elseif ( $days <= 7 && $days >= 0 && ! in_array( '7', $sent['sent'], true ) ) $type = '7';
 		if ( $type ) {
 			$sent['sent'][] = $type; self::svc_set( $id, array( 'domain_notices' => $sent ) );
+			self::sync_renewal_price( $r, $id );
 			$ok = self::send_renewal( $r, $id, $type, 'domain', $due );
 			$r->add_order_note( 'DIGITALÍSIMO Hosting: aviso de vencimiento del dominio (' . $type . ' días) ' . ( $ok ? 'enviado' : 'no enviado (correo desactivado o falló)' ) . ' a ' . self::svc( $id, 'email' ) . '.' );
 		}
@@ -1610,7 +1612,45 @@ class Digitalisimo_Hosting_Provisioning {
 		if ( ! $email || ! $email->is_enabled() ) return false;
 		$hosting = 'domain' !== $what && self::has_hosting( $id );
 		$grace = (int) ( Digitalisimo_Hosting::settings()['grace_days'] ?? 7 );
-		return (bool) $email->trigger( $order, array( 'type' => $type, 'what' => $hosting ? 'hosting' : 'domain', 'with_domain' => $hosting && ! empty( self::order_parts( $order, $id )['domain'] ), 'period' => $hosting ? Digitalisimo_Hosting_Products::period_label( self::service_period( $id ) ) : '', 'domain' => (string) self::svc( $id, 'domain' ), 'expires' => $expires ? (int) $expires : (int) self::svc( $id, 'expires' ), 'pay_url' => $order->needs_payment() ? $order->get_checkout_payment_url() : '', 'grace' => $hosting ? self::grace_for( self::service_period( $id ), $grace ) : ( 'domain' === $what ? 0 : $grace ) ) );
+		return (bool) $email->trigger( $order, array( 'type' => $type, 'what' => $hosting ? 'hosting' : 'domain', 'with_domain' => $hosting && ! empty( self::order_parts( $order, $id )['domain'] ), 'period' => $hosting ? Digitalisimo_Hosting_Products::period_label( self::service_period( $id ) ) : '', 'domain' => (string) self::svc( $id, 'domain' ), 'expires' => $expires ? (int) $expires : (int) self::svc( $id, 'expires' ), 'pay_url' => $order->needs_payment() ? $order->get_checkout_payment_url() : '', 'grace' => $hosting ? self::grace_for( self::service_period( $id ), $grace ) : ( 'domain' === $what ? 0 : $grace ), 'domain_price' => self::domain_line_text( $order, $id ) ) );
+	}
+
+	/** La línea del dominio del servicio en un pedido de renovación, o null. */
+	private static function domain_line( $order, $id ) {
+		$pid = (int) self::svc( $id, 'domain_product' );
+		if ( ! $pid ) return null;
+		foreach ( $order->get_items() as $item ) if ( Digitalisimo_Hosting_Products::item_id( $item ) === $pid || (int) $item->get_product_id() === $pid ) return $item;
+		return null;
+	}
+
+	/** Lo que cobra el pedido por renovar el dominio (con IVA, como lo paga el cliente): «$1,220», o '' si no lo lleva. */
+	private static function domain_line_text( $order, $id ) {
+		$item = self::domain_line( $order, $id );
+		if ( ! $item ) return '';
+		$amount = (float) $item->get_total() + ( method_exists( $item, 'get_total_tax' ) ? (float) $item->get_total_tax() : 0.0 );
+		return class_exists( 'Digitalisimo_Hosting_Finder' ) ? Digitalisimo_Hosting_Finder::money( $amount ) : '$' . number_format( $amount, 2, '.', ',' );
+	}
+
+	/**
+	 * Antes de cada aviso: un pedido de renovación que sigue SIN PAGAR («pendiente») cobra por el dominio su precio de
+	 * renovación de hoy (el monitor lo ajusta a diario al costo del registrador + utilidad; regla del propietario: nunca
+	 * perderle a una renovación). Sin precio de renovación propio no se toca (se cobra lo que ya decía el pedido). Un pedido
+	 * pagado, en espera o en proceso nunca cambia.
+	 */
+	private static function sync_renewal_price( $order, $id ) {
+		if ( ! $order || 'pending' !== $order->get_status() || self::renewal_confirmed( $order ) ) return;
+		$pid = (int) self::svc( $id, 'domain_product' );
+		$charge = $pid ? Digitalisimo_Hosting_Products::renewal_charge( $pid ) : null;
+		$item = null !== $charge ? self::domain_line( $order, $id ) : null;
+		if ( ! $item || ! method_exists( $item, 'set_total' ) ) return;
+		$want = round( $charge * max( 1, (int) $item->get_quantity() ), 2 );
+		$old = (float) $item->get_total();
+		if ( abs( $old - $want ) < 0.005 ) return;
+		$item->set_subtotal( $want ); $item->set_total( $want ); $item->save();
+		$order->calculate_totals(); $order->save();
+		$text = 'el precio de renovación del dominio ' . self::svc( $id, 'domain' ) . ' cambió de ' . number_format( $old, 2, '.', ',' ) . ' a ' . number_format( $want, 2, '.', ',' ) . ' (sin IVA) y el pedido se actualizó antes del aviso.';
+		$order->add_order_note( 'DIGITALÍSIMO Hosting: ' . $text );
+		self::svc_log( $id, 'Pedido de renovación #' . $order->get_id() . ': ' . $text );
 	}
 
 	/** ¿El pedido trae la línea del producto (o variación) $pid? */
@@ -1637,7 +1677,9 @@ class Digitalisimo_Hosting_Provisioning {
 		$order = wc_create_order( array( 'customer_id' => (int) self::svc( $id, 'customer' ), 'created_via' => 'digitalisimo-hosting' ) );
 		if ( is_wp_error( $order ) || ! $order ) return null;
 		foreach ( $products as $key => $product ) {
-			$item_id = $order->add_product( $product, 1 );
+			// El dominio con su precio de renovación propio (el que sigue al registrador); sin él, el precio del producto.
+			$charge = 'domain_product' === $key ? Digitalisimo_Hosting_Products::renewal_charge( (int) $product->get_id() ) : null;
+			$item_id = null !== $charge ? $order->add_product( $product, 1, array( 'subtotal' => $charge, 'total' => $charge ) ) : $order->add_product( $product, 1 );
 			$item = 'domain_product' === $key && $item_id ? $order->get_item( $item_id ) : null;
 			if ( $item ) { $item->add_meta_data( 'Dominio', (string) self::svc( $id, 'domain' ), true ); $item->save(); }
 		}

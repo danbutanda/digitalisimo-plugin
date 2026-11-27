@@ -29,6 +29,20 @@ add_filter( 'pre_wp_mail', '__return_true' );
 // de ejemplo y la llamada la corta pre_http_request (sin red), como un Webuzo que no responde.
 add_filter( 'digitalisimo_hosting_webuzo_host_ips', static function ( $ips, $host ) { return 'webuzo.test' === $host ? array( '93.184.216.34' ) : $ips; }, 10, 2 );
 add_filter( 'wp_is_application_passwords_available', '__return_true' );
+// N: una forma de pago con el id del plugin oficial de Mercado Pago (sin cobrar nada), sólo desde el paso `carrito`.
+add_filter( 'woocommerce_payment_gateways', static function ( $gateways ) {
+	if ( 'yes' !== get_option( 'digi_hc_mp' ) || ! class_exists( 'WC_Payment_Gateway' ) ) return $gateways;
+	if ( ! class_exists( 'Digi_HC_Fake_MP' ) ) {
+		// Declarada aquí (cuando WooCommerce ya cargó su clase base), como hace una pasarela que se carga tarde.
+		class Digi_HC_Fake_MP extends WC_Payment_Gateway {
+			public function __construct() { $this->id = 'woo-mercado-pago-basic'; $this->method_title = 'Mercado Pago (prueba)'; $this->title = 'Mercado Pago'; $this->enabled = 'yes'; $this->has_fields = false; }
+			public function is_available() { return true; }
+			public function process_payment( $order_id ) { return array( 'result' => 'failure' ); }
+		}
+	}
+	$gateways[] = 'Digi_HC_Fake_MP';
+	return $gateways;
+} );
 
 function digi_hc_secrets() { return json_decode( (string) @file_get_contents( DIGI_HC_DIR . '/secrets.json' ), true ) ?: array(); }
 function digi_hc_xml( $inner, $ok = true ) { return array( 'response' => array( 'code' => 200, 'message' => 'OK' ), 'headers' => array(), 'cookies' => array(), 'filename' => null, 'body' => '<?xml version="1.0" encoding="utf-8"?><ApiResponse Status="' . ( $ok ? 'OK' : 'ERROR' ) . '" xmlns="http://api.namecheap.com/xml.response">' . ( $ok ? '<Errors /><CommandResponse>' . $inner . '</CommandResponse>' : '<Errors>' . $inner . '</Errors>' ) . '</ApiResponse>' ); }
@@ -215,6 +229,35 @@ add_action( 'init', static function () {
 				wp_update_post( array( 'ID' => $cart, 'post_content' => '<!-- wp:woocommerce/cart /-->' ) );
 			}
 			digi_hc_out( array( 'id' => $id, 'cart' => $cart, 'cart_url' => get_permalink( $cart ), 'block_cart' => has_block( 'woocommerce/cart', $cart ) ) );
+		case 'carrito':
+			// N: el carrito clásico estilo registrador. Plan variable con cada variación marcada como Hosting (el producto padre
+			// sin tipo), «Reemplazar el plan», «Simplificar checkout» con la venta automática apagada, precio de renovación
+			// del .com, carrito y pago clásicos ([woocommerce_cart], [woocommerce_checkout]) y Mercado Pago de prueba.
+			$attr = new WC_Product_Attribute(); $attr->set_name( 'Periodo' ); $attr->set_options( array( 'Mensual', 'Anual' ) ); $attr->set_visible( true ); $attr->set_variation( true );
+			$parent = new WC_Product_Variable(); $parent->set_name( 'Plan Nube' ); $parent->set_status( 'publish' ); $parent->set_virtual( true ); $parent->set_attributes( array( $attr ) );
+			$pid = $parent->save();
+			$vars = array();
+			foreach ( array( 'Mensual' => array( 150, 1 ), 'Anual' => array( 1500, 12 ) ) as $label => $v ) {
+				$var = new WC_Product_Variation(); $var->set_parent_id( $pid ); $var->set_attributes( array( 'periodo' => $label ) ); $var->set_regular_price( (string) $v[0] ); $var->set_virtual( true ); $var->set_status( 'publish' );
+				$vid = $var->save();
+				update_post_meta( $vid, Digitalisimo_Hosting_Products::META_TYPE, 'hosting' ); update_post_meta( $vid, Digitalisimo_Hosting_Products::META_PLAN, 'digitalisimo_starter' ); update_post_meta( $vid, Digitalisimo_Hosting_Products::META_PERIOD, $v[1] );
+				$vars[ $label ] = $vid;
+			}
+			WC_Product_Variable::sync( $pid );
+			$com = (int) ( Digitalisimo_Hosting::domain_products()['.com'] ?? 0 );
+			update_post_meta( $com, Digitalisimo_Hosting_Products::META_RENEWAL, '450' );
+			$o = get_option( 'digitalisimo_hosting_options' );
+			update_option( 'digitalisimo_hosting_options', array( 'replace_hosting' => 1, 'ask_domain' => 1, 'require_domain_hosting' => 0, 'simplify_checkout' => 1, 'provision_enabled' => 0 ) + $o, false );
+			$cart = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Carrito clásico', 'post_content' => '[woocommerce_cart]' ) );
+			$checkout = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Pago clásico', 'post_content' => '[woocommerce_checkout]' ) );
+			update_option( 'woocommerce_cart_page_id', $cart ); update_option( 'woocommerce_checkout_page_id', $checkout );
+			update_option( 'digi_hc_mp', 'yes' );
+			Digitalisimo_Hosting_Products::flush();
+			digi_hc_out( array( 'parent' => $pid, 'mensual' => $vars['Mensual'], 'anual' => $vars['Anual'], 'com' => $com, 'cart' => $cart, 'checkout' => $checkout, 'kind_parent' => Digitalisimo_Hosting_Checkout::kind( $pid ), 'kind_anual' => Digitalisimo_Hosting_Checkout::kind( $vars['Anual'] ), 'gateways' => array_keys( WC()->payment_gateways()->get_available_payment_gateways() ) ) );
+		case 'cheque':
+			// Con «no», Mercado Pago (de prueba) queda como la única forma de pago.
+			update_option( 'woocommerce_cheque_settings', array( 'enabled' => 'yes' === ( $_GET['on'] ?? '' ) ? 'yes' : 'no', 'title' => 'Cheque', 'description' => '', 'instructions' => '' ) );
+			digi_hc_out( array( 'ok' => 1 ) );
 		case 'calls':
 			digi_hc_out( array( 'calls' => get_option( 'digi_hc_calls', array() ) ) );
 	}

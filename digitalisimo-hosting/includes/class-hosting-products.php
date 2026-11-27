@@ -74,6 +74,51 @@ class Digitalisimo_Hosting_Products {
 	/** «Mensual», «Anual»… */
 	public static function period_label( $months ) { return self::PERIODS[ (int) $months ] ?? self::PERIODS[12]; }
 
+	/**
+	 * Precio de renovación propio de un producto de dominio (pedido del propietario del 2026-11-27: «nunca debo perderle a
+	 * las renovaciones; deben incrementar como los proveedores con mi utilidad»). Lo escribe a diario el monitor de costos
+	 * en el producto: costo RENEW del registrador + utilidad, SIN IVA (su fórmula es la de «Precios de dominios»: la
+	 * pasarela cobra su comisión sobre el total con IVA). Manda el de la variación y, si no tiene, el de su producto. Sin
+	 * valor, vacío, 0 o algo que no es un número: null, y la renovación se cobra al precio del producto, como siempre.
+	 */
+	const META_RENEWAL = '_digitalisimo_precio_renovacion';
+
+	/** El precio de renovación guardado (float sin IVA, mayor que 0) o null. */
+	public static function renewal_price( $id ) {
+		$id = (int) $id;
+		if ( ! $id ) return null;
+		foreach ( array_unique( array_filter( array( $id, self::parent_of( $id ) ) ) ) as $pid ) {
+			$raw = get_post_meta( (int) $pid, self::META_RENEWAL, true );
+			$v = is_scalar( $raw ) ? trim( (string) $raw ) : '';
+			// Sólo un número simple («1220», «1220.50»): una coma de miles o un texto no se adivinan.
+			if ( '' === $v ) continue;
+			if ( ! preg_match( '/^\d+(\.\d{1,4})?$/', $v ) || (float) $v <= 0 ) continue;
+			return round( (float) $v, 2 );
+		}
+		return null;
+	}
+
+	/**
+	 * Lo que se cobra al renovar, como importe SIN IVA de la línea del pedido (WooCommerce le suma el IVA): el precio de
+	 * renovación o null. Se toma siempre sin IVA, aunque la tienda capture sus precios con IVA: así nunca se cobra de menos.
+	 */
+	public static function renewal_charge( $id ) { return self::renewal_price( $id ); }
+
+	/**
+	 * El precio de renovación como lo ve el comprador: con IVA si la tienda muestra los precios con IVA ($context: shop para
+	 * el buscador, cart para el carrito y el pedido), o null.
+	 */
+	public static function renewal_display( $id, $context = 'shop' ) {
+		$price = self::renewal_price( $id );
+		if ( null === $price ) return null;
+		$p = self::product( $id );
+		$taxes = function_exists( 'wc_tax_enabled' ) ? wc_tax_enabled() : 'yes' === get_option( 'woocommerce_calc_taxes' );
+		if ( ! $p || ! $taxes || 'incl' !== get_option( 'woocommerce_tax_display_' . ( 'cart' === $context ? 'cart' : 'shop' ), 'excl' ) || ! class_exists( 'WC_Tax' ) ) return $price;
+		$class = method_exists( $p, 'get_tax_class' ) ? $p->get_tax_class() : '';
+		$tax = array_sum( (array) WC_Tax::calc_tax( $price, WC_Tax::get_rates( $class ), false ) );
+		return round( $price + (float) $tax, 2 );
+	}
+
 	// ── Lo que es cada producto ───────────────────────────────────────────────────────────────────────────────────
 
 	private static function product( $id ) { return $id && function_exists( 'wc_get_product' ) ? wc_get_product( (int) $id ) : null; }
