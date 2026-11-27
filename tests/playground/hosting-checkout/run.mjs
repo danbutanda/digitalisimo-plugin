@@ -118,7 +118,9 @@ try {
   check(doms['.com/register'] === P.com && doms['.net/register'] === P.net && doms['.mx/register'] === P.mx && !doms['.org/register'] && !r.text.includes('|') && r.data.settings?.domain_products === undefined, 'get: la tienda vieja (lista de fábrica con .org y SKU) quedó migrada: .com, .net y .mx detectados, sin «|» ni IDs en los ajustes', JSON.stringify(r.data.domains));
   check((r.data.hosting_products || []).some((h) => h.product_id === P.plan && h.plan === 'digitalisimo_starter' && h.period === 'Anual'), 'get: el plan (antes por la categoría de hosting) quedó detectado como hosting anual', JSON.stringify(r.data.hosting_products));
   let opt = await probe('option', { plan: P.plan });
-  check(opt.migrated?.settings && opt.migrated?.products && !opt.legacy_left.length && opt.plan_kind === 'hosting', 'La migración corrió una vez al actualizar: sin claves viejas en los ajustes', JSON.stringify(opt));
+  // Desde la revisión crítica (c09ef045) las claves viejas quedan tal cual en los ajustes (volver a una versión anterior no
+  // pierde nada); el código nuevo no las lee y el MCP no las muestra (comprobado arriba en «get»).
+  check(opt.migrated?.settings && opt.migrated?.products && opt.plan_kind === 'hosting' && opt.resolved?.['.com'] === P.com && !opt.resolved?.['.org'], 'La migración corrió una vez al actualizar: lo viejo queda de respaldo y lo detectado manda (sin .org)', JSON.stringify(opt));
   r = await admin.call('digitalisimo-hosting-settings', { action: 'update', data: { ask_domain: true, require_domain_hosting: true, registrar_by_tld: { '.mx': 'namecheap' } } });
   opt = await probe('option');
   check(!r.isError && opt.same_account && opt.registrar_by_tld?.['.mx'] === 'namecheap' && String(opt.ask_domain) === '1' && String(opt.provision_enabled) === '0', 'update combina: guarda lo enviado y la cuenta, las claves y lo demás siguen igual', JSON.stringify(opt) + r.text.slice(0, 200));
