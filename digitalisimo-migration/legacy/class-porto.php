@@ -134,6 +134,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 .digi-porto-sidebar .woocommerce-widget-layered-nav-list li a{display:inline-block;padding:4px 8px;border:1px solid #e7e7e7;font-size:11px}.digi-porto-sidebar .woocommerce-widget-layered-nav-list .count{display:none}
 .digi-porto-sidebar .product_list_widget li{text-transform:none;display:flex;gap:10px;align-items:center}.digi-porto-sidebar .product_list_widget img{width:60px!important;height:auto;margin:0!important}
 .digi-porto-shop ul.products li.product{text-align:center;min-width:0;overflow:hidden}
+@media (max-width:767px){.digi-porto-shop .digi-porto-sidebar{order:2}}
 .digi-porto-shop ul.products li.product img{aspect-ratio:1/1;object-fit:contain;width:100%}
 .digi-porto-shop ul.products li.product .woocommerce-loop-product__title{font-size:13px!important;font-weight:400;color:#222529;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .digi-porto-shop ul.products li.product .price,.digi-porto-product .price{color:#444!important;font-weight:600}
