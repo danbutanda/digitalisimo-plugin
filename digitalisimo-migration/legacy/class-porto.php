@@ -106,6 +106,12 @@ final class Porto {
 .m-b-xl{margin-bottom:40px!important}.m-b-lg{margin-bottom:30px!important}.m-b-md{margin-bottom:20px!important}
 @media (min-width:992px){.mb-lg-0{margin-bottom:0!important}.mb-lg-3{margin-bottom:1rem!important}.mb-lg-4{margin-bottom:1.5rem!important}.mb-lg-5{margin-bottom:3rem!important}}
 .elementor-heading-title{line-height:1.2}
+.digi-porto-header .elementor-widget-wrap{flex-wrap:nowrap!important;align-items:center}
+.digi-porto-header .elementor-widget-wrap .elementor-widget{width:auto;max-width:none}
+.digi-porto-header .widget_product_search form{display:flex;gap:4px}.digi-porto-header .widget_product_search label{position:absolute;left:-9999px}
+.digi-porto-header .widget_product_search .search-field{width:180px;padding:6px 10px;border:1px solid #ddd;border-radius:20px;font-size:12px}
+.digi-porto-header .widget_product_search button{padding:6px 12px;border-radius:20px;font-size:12px}
+.digi-porto-cats li.product-category img{mix-blend-mode:multiply}
 .digi-porto-cats li.product-category{position:relative;background:#e9e9e9;overflow:hidden}
 .digi-porto-cats li.product-category a{display:block;position:relative}
 .digi-porto-cats li.product-category img{margin:0!important;width:100%;aspect-ratio:1/1;object-fit:contain;background:#e9e9e9}
@@ -417,9 +423,13 @@ final class Porto {
 		};
 		$out    = array();
 		$system = array();
-		foreach ( array( 'primary' => array( 'Primary', 'skin-color' ), 'secondary' => array( 'Secondary', 'secondary-color' ), 'accent' => array( 'Accent', 'tertiary-color' ) ) as $id => list( $title, $key ) ) {
-			if ( '' !== $color( $key ) ) {
-				$system[] = array( '_id' => $id, 'title' => $title, 'color' => $color( $key ) );
+		// Elementor pinta los títulos con «Primario» y los botones con «Acento»; Porto pinta los títulos con el color de h1
+		// (o el oscuro) y botones y enlaces con su color de piel.
+		$h1      = $font( 'h1-font' );
+		$heading = ! empty( $h1['color'] ) && preg_match( '/^#[0-9a-f]{3,8}$/i', (string) $h1['color'] ) ? (string) $h1['color'] : ( '' !== $color( 'dark-color' ) ? $color( 'dark-color' ) : $color( 'skin-color' ) );
+		foreach ( array( 'primary' => array( 'Primary', $heading ), 'secondary' => array( 'Secondary', $color( 'secondary-color' ) ), 'accent' => array( 'Accent', $color( 'skin-color' ) ) ) as $id => list( $title, $value ) ) {
+			if ( '' !== $value ) {
+				$system[] = array( '_id' => $id, 'title' => $title, 'color' => $value );
 			}
 		}
 		$body = $font( 'body-font' );
@@ -463,6 +473,11 @@ final class Porto {
 			}
 			if ( ! empty( $f['color'] ) && preg_match( '/^#[0-9a-f]{3,8}$/i', (string) $f['color'] ) ) {
 				$out[ $el . '_color' ] = (string) $f['color'];
+			}
+		}
+		foreach ( array( 'h1', 'h2', 'h3', 'h4', 'h5', 'h6' ) as $el ) {
+			if ( empty( $out[ $el . '_color' ] ) && '' !== $heading ) {
+				$out[ $el . '_color' ] = $heading;
 			}
 		}
 		if ( '' !== $color( 'skin-color' ) ) {
@@ -518,7 +533,7 @@ final class Porto {
 			if ( $empty ) {
 				continue;
 			}
-			$row = array( 'layout' => 'boxed', 'gap' => 'no', 'content_position' => 'middle' );
+			$row = array( 'layout' => 'boxed', 'gap' => 'no', 'content_position' => 'middle', 'css_classes' => 'digi-porto-header' );
 			if ( 'top' === $band ) {
 				$row['background_background'] = 'classic';
 				$row['background_color']      = (string) ( $porto['header-top-bg-color'] ?? '#f4f4f4' );
@@ -556,7 +571,9 @@ final class Porto {
 				if ( is_array( $porto['logo'] ?? null ) && ! empty( $porto['logo']['url'] ) ) {
 					$logo['image'] = array( 'id' => (int) ( $porto['logo']['id'] ?? 0 ), 'url' => (string) $porto['logo']['url'] );
 				}
-				foreach ( array( 'width' => 'logo-width', 'width_tablet' => 'logo-width-tablet', 'width_mobile' => 'logo-width-mobile' ) as $k => $opt ) {
+				// Con contenedor ancho (≥ 1200 px) Porto usa «logo-width-wide» en escritorio.
+				$desk = (int) ( $porto['container-width'] ?? 0 ) >= 1200 && (int) ( $porto['logo-width-wide'] ?? 0 ) > 0 ? 'logo-width-wide' : 'logo-width';
+				foreach ( array( 'width' => $desk, 'width_tablet' => 'logo-width-tablet', 'width_mobile' => 'logo-width-mobile' ) as $k => $opt ) {
 					if ( (int) ( $porto[ $opt ] ?? 0 ) > 0 ) {
 						$logo[ $k ] = array( 'unit' => 'px', 'size' => (int) $porto[ $opt ] );
 					}

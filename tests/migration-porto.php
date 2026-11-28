@@ -138,11 +138,12 @@ $porto = array(
 	'body-font' => array( 'font-family' => 'Noto Sans', 'font-weight' => '400', 'font-size' => '14px', 'color' => '#777777' ),
 	'h1-font' => array( 'font-family' => 'Montserrat', 'font-weight' => '700', 'font-size' => '32px', 'color' => '#222529' ),
 	'menu-font' => array( 'font-family' => 'Noto Sans', 'font-weight' => '700' ),
-	'container-width' => '1260',
+	'container-width' => '1260', 'logo-width' => 170, 'logo-width-wide' => 250,
 );
 $kit = Porto::kit_settings( $porto );
 $sys = array_column( $kit['system_colors'], 'color', '_id' );
-check( '#4db7b3' === $sys['primary'] && '#e36159' === $sys['secondary'] && '#2baab1' === $sys['accent'] && '#777777' === $sys['text'], 'colores del sistema' );
+check( '#222529' === $sys['primary'] && '#e36159' === $sys['secondary'] && '#4db7b3' === $sys['accent'] && '#777777' === $sys['text'], 'colores del sistema (títulos = color de h1 de Porto; acento = piel)' );
+check( '#222529' === $kit['h4_color'], 'los títulos sin color propio toman el de h1 de Porto' );
 check( 'Noto Sans' === $kit['body_typography_font_family'] && 14.0 === $kit['body_typography_font_size']['size'] && '#777777' === $kit['body_color'], 'fuente del cuerpo' );
 check( 'Montserrat' === $kit['h1_typography_font_family'] && '#222529' === $kit['h1_color'], 'fuente de h1' );
 check( 1260 === $kit['container_width']['size'] && '#4db7b3' === $kit['link_normal_color'], 'ancho y enlaces' );
