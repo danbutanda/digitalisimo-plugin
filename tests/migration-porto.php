@@ -107,6 +107,8 @@ check( false !== strpos( $notes, 'inexistente' ) && false !== strpos( $notes, 'c
 $k = $ws[7];
 check( 'wc-categories' === $k['widgetType'] && 'by_parent' === $k['settings']['source'] && '15' === $k['settings']['parent'], 'categorías por padre' );
 check( '100' === $k['settings']['number'], 'sin número en Porto = todas las categorías' );
+check( 'digi-porto-cats' === $k['settings']['_css_classes'], 'categorías con la clase del mosaico de Porto' );
+check( false === strpos( Porto::PORTO_CSS, '>' ) && false !== strpos( Porto::PORTO_CSS, '.mb-lg-5' ), 'CSS de utilidades sin >' );
 
 check( 'porto_modal' === $ws[8]['widgetType'] && 1 === ( $rep['kept']['porto_modal'] ?? 0 ), 'sin conversión: se queda y se informa' );
 check( 'heading' === $ws[9]['widgetType'] && 'Igual' === $ws[9]['settings']['title'], 'lo que no es de Porto no cambia' );
@@ -128,7 +130,7 @@ list( $o4, $r4 ) = Porto::convert_elements( $sec, $ctx );
 check( 'home-slider digi-porto-carousel digi-porto-carousel--1' === $o4[0]['settings']['css_classes'] && ! isset( $o4[0]['settings']['as_param'] ) && ! isset( $o4[0]['settings']['show_nav'] ), 'carrusel de sección → clases propias, sin ajustes de Porto' );
 check( 'no' === $o4[0]['settings']['gap'] && 2 === count( $o4[0]['elements'] ) && 'button' === $o4[0]['elements'][0]['elements'][0]['widgetType'], 'conserva sus ajustes, columnas y convierte lo de dentro' );
 check( ! empty( $r4['carousel'] ) && false !== strpos( implode( ' ', $r4['notes'] ), 'carrusel' ), 'carrusel informado' );
-check( false !== strpos( Porto::CAROUSEL_CSS, 'scroll-snap-type' ), 'CSS del carrusel' );
+check( false !== strpos( Porto::CAROUSEL_CSS, 'scroll-snap-type' ) && false === strpos( Porto::CAROUSEL_CSS, '>' ), 'CSS del carrusel sin el combinador > (el kit lo guarda escapado)' );
 
 /* Kit. */
 $porto = array(
@@ -153,7 +155,7 @@ $layout = array(
 	'mobile_main_left'  => '[{"logo":""}]',
 	'mobile_main_right' => '[{"search-form":""},{"mini-cart":""},{"menu-icon":""}]',
 );
-list( $hdr, $hn ) = Porto::header_document( $layout, array( 'menus' => array( 'main_menu' => 12, 'top_nav' => 13 ), 'porto' => array( 'search-type' => 'product', 'logo-width' => 170, 'logo-width-mobile' => 135, 'header-top-bg-color' => '#f4f4f4' ) ) );
+list( $hdr, $hn ) = Porto::header_document( $layout, array( 'menus' => array( 'main_menu' => 12, 'top_nav' => 13 ), 'porto' => array( 'search-type' => 'product', 'logo' => array( 'url' => 'http://example.test/logo.png', 'id' => '5' ), 'logo-width' => 170, 'logo-width-mobile' => 135, 'header-top-bg-color' => '#f4f4f4' ) ) );
 check( 3 === count( $hdr ), 'tres filas: superior, principal y principal móvil: ' . count( $hdr ) );
 $types = array();
 array_walk_recursive( $hdr, static function ( $v, $k ) use ( &$types ) {
@@ -170,6 +172,15 @@ check( '#f4f4f4' === $hdr[0]['settings']['background_color'], 'fondo de la barra
 check( false !== strpos( implode( ' ', $hn ), 'favoritos' ), 'favoritos informado' );
 $logo = $hdr[1]['elements'][0]['elements'][1];
 check( 'theme-site-logo' === $logo['widgetType'] && 170 === $logo['settings']['width']['size'] && 135 === $logo['settings']['width_mobile']['size'], 'ancho del logo por dispositivo' );
+check( 5 === $logo['settings']['image']['id'] && 'http://example.test/logo.png' === $logo['settings']['image']['url'], 'logo de Porto explícito en el widget' );
+$cart = null;
+array_walk_recursive( $hdr, static function () {} );
+foreach ( $hdr[1]['elements'][2]['elements'] as $wd ) {
+	if ( 'woocommerce-menu-cart' === $wd['widgetType'] ) {
+		$cart = $wd;
+	}
+}
+check( $cart && '' === $cart['settings']['show_subtotal'], 'carrito sin subtotal, como el icono de Porto' );
 
 /* Pie. */
 $sidebars = array( 'footer-column-1' => array( 'text-16' ), 'footer-column-4' => array( 'media_image-2', 'text-21' ), 'footer-top' => array() );

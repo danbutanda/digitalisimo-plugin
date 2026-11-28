@@ -89,12 +89,28 @@ final class Porto {
 	}
 
 	/** CSS de los carruseles de sección de Porto convertidos (se añade una vez al CSS del kit). */
-	const CAROUSEL_CSS = '/* Carruseles de sección de Porto (DIGITALÍSIMO Migración) */
-.digi-porto-carousel>.elementor-container{flex-wrap:nowrap!important;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch}
-.digi-porto-carousel>.elementor-container::-webkit-scrollbar{display:none}
-.digi-porto-carousel>.elementor-container>.elementor-column{flex:0 0 var(--digi-porto-slide,100%);width:var(--digi-porto-slide,100%)!important;max-width:var(--digi-porto-slide,100%);scroll-snap-align:start}
-.digi-porto-carousel--2>.elementor-container{--digi-porto-slide:50%}.digi-porto-carousel--3>.elementor-container{--digi-porto-slide:33.333%}.digi-porto-carousel--4>.elementor-container{--digi-porto-slide:25%}
-@media (max-width:767px){.digi-porto-carousel>.elementor-container{--digi-porto-slide:100%}}';
+	const CAROUSEL_CSS = '/* Carruseles de sección de Porto (DIGITALÍSIMO Migración). Sin el combinador de hijo, que el CSS del kit guarda escapado. */
+.digi-porto-carousel .elementor-container{flex-wrap:nowrap!important;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.digi-porto-carousel .elementor-container::-webkit-scrollbar{display:none}
+.digi-porto-carousel .elementor-top-column{flex:0 0 var(--digi-porto-slide,100%);width:var(--digi-porto-slide,100%)!important;max-width:var(--digi-porto-slide,100%);scroll-snap-align:start}
+.digi-porto-carousel .elementor-inner-section .elementor-container{overflow:visible;scroll-snap-type:none}
+.digi-porto-carousel--2{--digi-porto-slide:50%}.digi-porto-carousel--3{--digi-porto-slide:33.333%}.digi-porto-carousel--4{--digi-porto-slide:25%}
+@media (max-width:767px){.digi-porto-carousel{--digi-porto-slide:100%}.digi-porto-carousel .elementor-inner-section .elementor-container{flex-wrap:wrap!important}}';
+
+	/** Utilidades de espaciado de Porto (Bootstrap) que usan las clases de Avanzado, y el mosaico de categorías de Porto. */
+	const PORTO_CSS = '/* Utilidades de Porto y mosaico de categorías (DIGITALÍSIMO Migración) */
+.mb-0{margin-bottom:0!important}.mb-1{margin-bottom:.25rem!important}.mb-2{margin-bottom:.5rem!important}.mb-3{margin-bottom:1rem!important}.mb-4{margin-bottom:1.5rem!important}.mb-5{margin-bottom:3rem!important}
+.mt-0{margin-top:0!important}.mt-1{margin-top:.25rem!important}.mt-2{margin-top:.5rem!important}.mt-3{margin-top:1rem!important}.mt-4{margin-top:1.5rem!important}.mt-5{margin-top:3rem!important}
+.pb-0{padding-bottom:0!important}.pb-1{padding-bottom:.25rem!important}.pb-2{padding-bottom:.5rem!important}.pb-3{padding-bottom:1rem!important}.pb-4{padding-bottom:1.5rem!important}.pb-5{padding-bottom:3rem!important}
+.pt-0{padding-top:0!important}.pt-1{padding-top:.25rem!important}.pt-2{padding-top:.5rem!important}.pt-3{padding-top:1rem!important}.pt-4{padding-top:1.5rem!important}.pt-5{padding-top:3rem!important}
+.m-b-xl{margin-bottom:40px!important}.m-b-lg{margin-bottom:30px!important}.m-b-md{margin-bottom:20px!important}
+@media (min-width:992px){.mb-lg-0{margin-bottom:0!important}.mb-lg-3{margin-bottom:1rem!important}.mb-lg-4{margin-bottom:1.5rem!important}.mb-lg-5{margin-bottom:3rem!important}}
+.elementor-heading-title{line-height:1.2}
+.digi-porto-cats li.product-category{position:relative;background:#e9e9e9;overflow:hidden}
+.digi-porto-cats li.product-category a{display:block;position:relative}
+.digi-porto-cats li.product-category img{margin:0!important;width:100%;aspect-ratio:1/1;object-fit:contain;background:#e9e9e9}
+.digi-porto-cats .woocommerce-loop-category__title{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);margin:0!important;padding:0 10px!important;text-align:center;color:#fff!important;font-size:.8125rem!important;font-weight:700;text-transform:uppercase;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+.digi-porto-cats .woocommerce-loop-category__title mark.count{display:block;background:none;color:#fff;font-size:.6875rem;font-weight:400;text-transform:none}';
 
 	/**
 	 * Sección marcada por Porto como carrusel (`as_param` = carousel, cada columna una diapositiva, `items` visibles):
@@ -139,6 +155,7 @@ final class Porto {
 				}
 				return $out ? $out : array( self::make( $id, 'spacer', $keep + array( 'space' => array( 'unit' => 'px', 'size' => 0 ) ) ) );
 			case 'porto_product_categories':
+				$keep['_css_classes'] = trim( (string) ( $keep['_css_classes'] ?? '' ) . ' digi-porto-cats' );
 				return array( self::make( $id, 'wc-categories', $keep + self::categories( $s ) ) );
 		}
 		return null;
@@ -535,6 +552,10 @@ final class Porto {
 		switch ( $name ) {
 			case 'logo':
 				$logo = array( 'align' => 'left' );
+				// El logo de Porto va explícito: el del widget de PRO sale de una etiqueta dinámica que el propio no hereda.
+				if ( is_array( $porto['logo'] ?? null ) && ! empty( $porto['logo']['url'] ) ) {
+					$logo['image'] = array( 'id' => (int) ( $porto['logo']['id'] ?? 0 ), 'url' => (string) $porto['logo']['url'] );
+				}
 				foreach ( array( 'width' => 'logo-width', 'width_tablet' => 'logo-width-tablet', 'width_mobile' => 'logo-width-mobile' ) as $k => $opt ) {
 					if ( (int) ( $porto[ $opt ] ?? 0 ) > 0 ) {
 						$logo[ $k ] = array( 'unit' => 'px', 'size' => (int) $porto[ $opt ] );
@@ -571,7 +592,7 @@ final class Porto {
 				}
 				return self::make( $id, 'search-form', array( 'skin' => 'classic', 'placeholder' => (string) ( $porto['search-placeholder'] ?? '' ) ) );
 			case 'mini-cart':
-				return self::make( $id, 'woocommerce-menu-cart', array( 'icon' => 'cart-solid', 'items_indicator' => 'bubble', 'hide_empty_indicator' => '' ) );
+				return self::make( $id, 'woocommerce-menu-cart', array( 'icon' => 'cart-solid', 'items_indicator' => 'bubble', 'hide_empty_indicator' => '', 'show_subtotal' => '' ) );
 			case 'wishlist':
 				$notes[] = 'Cabecera de Porto: el icono de lista de deseos depende de un plugin de favoritos (YITH) que no está activo; se omitió.';
 				return null;
@@ -830,9 +851,14 @@ final class Porto {
 					if ( ! get_post_meta( $kit_id, self::BACKUP, true ) ) {
 						update_post_meta( $kit_id, self::BACKUP, wp_slash( wp_json_encode( $cur ) ) );
 					}
-					if ( ! empty( $report['carousel'] ) && false === strpos( (string) ( $cur['custom_css'] ?? '' ), 'digi-porto-carousel' ) ) {
-						$kit['custom_css'] = trim( (string) ( $cur['custom_css'] ?? '' ) . "\n" . self::CAROUSEL_CSS );
+					$css = (string) ( $cur['custom_css'] ?? '' );
+					if ( false === strpos( $css, 'Utilidades de Porto' ) ) {
+						$css .= "\n" . self::PORTO_CSS;
 					}
+					if ( ! empty( $report['carousel'] ) && false === strpos( $css, 'digi-porto-carousel' ) ) {
+						$css .= "\n" . self::CAROUSEL_CSS;
+					}
+					$kit['custom_css'] = trim( $css );
 					update_post_meta( $kit_id, '_elementor_page_settings', array_merge( $cur, $kit ) );
 					delete_post_meta( $kit_id, '_elementor_css' );
 				}
