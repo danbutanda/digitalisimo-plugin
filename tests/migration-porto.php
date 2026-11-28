@@ -127,9 +127,12 @@ $sec = array( array( 'id' => 'hs', 'elType' => 'section', 'settings' => array( '
 	array( 'id' => 'c2', 'elType' => 'column', 'settings' => array( '_column_size' => 50 ), 'elements' => array() ),
 ) ) );
 list( $o4, $r4 ) = Porto::convert_elements( $sec, $ctx );
-check( 'home-slider digi-porto-carousel digi-porto-carousel--1' === $o4[0]['settings']['css_classes'] && ! isset( $o4[0]['settings']['as_param'] ) && ! isset( $o4[0]['settings']['show_nav'] ), 'carrusel de sección → clases propias, sin ajustes de Porto' );
+check( 0 === strpos( $o4[0]['settings']['css_classes'], 'home-slider digi-porto-carousel digi-porto-carousel--1 ' ) && ! isset( $o4[0]['settings']['as_param'] ) && ! isset( $o4[0]['settings']['show_nav'] ), 'carrusel de sección → clases propias, sin ajustes de Porto' );
 check( 'no' === $o4[0]['settings']['gap'] && 2 === count( $o4[0]['elements'] ) && 'button' === $o4[0]['elements'][0]['elements'][0]['widgetType'], 'conserva sus ajustes, columnas y convierte lo de dentro' );
 check( ! empty( $r4['carousel'] ) && false !== strpos( implode( ' ', $r4['notes'] ), 'carrusel' ), 'carrusel informado' );
+check( false !== strpos( $o4[0]['settings']['css_classes'], 'digi-porto-autoplay-5000' ) && false === strpos( $o4[0]['settings']['css_classes'], 'digi-porto-nonav' ), 'paso automático (5 s por defecto) y flechas' );
+check( false !== strpos( Porto::PORTO_JS, 'digi-porto-nav' ) && false !== strpos( Porto::PORTO_JS, 'setInterval' ) && false !== strpos( Porto::PORTO_JS, 'is-open' ), 'JS: flechas, paso automático y buscador como icono' );
+check( false === strpos( Porto::PORTO_JS, "'" ), 'JS sin comillas simples (va en una constante PHP y en un atributo)' );
 check( false !== strpos( Porto::CAROUSEL_CSS, 'scroll-snap-type' ) && false === strpos( Porto::CAROUSEL_CSS, '>' ), 'CSS del carrusel sin el combinador > (el kit lo guarda escapado)' );
 
 /* Kit. */
@@ -158,7 +161,7 @@ $layout = array(
 	'mobile_main_left'  => '[{"logo":""}]',
 	'mobile_main_right' => '[{"search-form":""},{"mini-cart":""},{"menu-icon":""}]',
 );
-list( $hdr, $hn ) = Porto::header_document( $layout, array( 'menus' => array( 'main_menu' => 12, 'top_nav' => 13 ), 'porto' => array( 'search-type' => 'product', 'logo' => array( 'url' => 'http://example.test/logo.png', 'id' => '5' ), 'logo-width' => 170, 'logo-width-mobile' => 135, 'header-top-bg-color' => '#f4f4f4' ) ) );
+list( $hdr, $hn ) = Porto::header_document( $layout, array( 'menus' => array( 'main_menu' => 12, 'top_nav' => 13 ), 'account_url' => 'http://example.test/mi-cuenta/', 'porto' => array( 'menu-login-pos' => 'top_nav', 'search-type' => 'product', 'logo' => array( 'url' => 'http://example.test/logo.png', 'id' => '5' ), 'logo-width' => 170, 'logo-width-mobile' => 135, 'header-top-bg-color' => '#f4f4f4' ) ) );
 check( 3 === count( $hdr ), 'tres filas: superior, principal y principal móvil: ' . count( $hdr ) );
 $types = array();
 array_walk_recursive( $hdr, static function ( $v, $k ) use ( &$types ) {
@@ -172,6 +175,9 @@ check( 'hidden-mobile' === $hdr[1]['settings']['hide_mobile'] && 'hidden-desktop
 check( 'section' === $hdr[0]['elType'] && 'column' === $hdr[0]['elements'][0]['elType'] && 40 === $hdr[0]['elements'][0]['settings']['_column_size'], 'secciones y columnas (se pintan sin la función de contenedores)' );
 check( 'flex-end' === $hdr[1]['elements'][2]['settings']['align'] && 'auto' === $hdr[1]['elements'][2]['elements'][0]['settings']['_element_width'], 'columna derecha alineada a la derecha con widgets en línea' );
 check( '#f4f4f4' === $hdr[0]['settings']['background_color'], 'fondo de la barra superior' );
+$top = $hdr[0]['elements'][2]['elements'];
+check( 2 === count( $top ) && 'heading' === $top[1]['widgetType'] && 'Entrar' === $top[1]['settings']['title'] && 'http://example.test/mi-cuenta/' === $top[1]['settings']['link']['url'], '«Entrar» de Porto en la barra superior' );
+check( 'uppercase' === $top[0]['settings']['menu_typography_text_transform'] && false !== strpos( $hdr[0]['settings']['css_classes'], 'digi-porto-top' ), 'barra superior en mayúsculas y con su clase' );
 check( false !== strpos( implode( ' ', $hn ), 'favoritos' ), 'favoritos informado' );
 $logo = $hdr[1]['elements'][0]['elements'][1];
 check( 'theme-site-logo' === $logo['widgetType'] && 170 === $logo['settings']['width']['size'] && 135 === $logo['settings']['width_mobile']['size'], 'ancho del logo por dispositivo' );
@@ -201,6 +207,27 @@ check( '<p>Calle 1</p>' === trim( $ftr[0]['elements'][0]['elements'][1]['setting
 check( 'section' === $ftr[0]['elType'] && 50 === $ftr[0]['elements'][0]['settings']['_column_size'], 'pie: dos columnas en secciones, repartidas al 50 %' );
 $all = wp_json_encode_test( array( $hdr, $ftr ) );
 check( false === strpos( $all, '"container"' ), 'ni la cabecera ni el pie usan contenedores' );
+
+/* Tienda con barra lateral y ficha de producto. */
+$sb  = array( 'woo-category-sidebar' => array( 'woocommerce_product_categories-2', 'woocommerce_layered_nav-2', 'nada-9' ) );
+$wid = array( 'woocommerce_product_categories' => array( 2 => array( 'title' => 'Categorías' ) ), 'woocommerce_layered_nav' => array( 2 => array( 'title' => 'Color', 'attribute' => 'color' ) ) );
+list( $shop ) = Porto::shop_document( $sb, $wid, array( 'product-archive-layout' => 'left-sidebar', 'shop-product-cols' => 4, 'shop-product-cols-mobile' => 2 ) );
+$body = $shop[1]['elements'];
+check( 2 === count( $body ) && 25 === $body[0]['settings']['_column_size'] && 75 === $body[1]['settings']['_column_size'], 'tienda: barra a la izquierda (25 %) y productos (75 %)' );
+check( 'wp-widget-woocommerce_product_categories' === $body[0]['elements'][0]['widgetType'] && 'color' === $body[0]['elements'][1]['settings']['wp']['attribute'] && 2 === count( $body[0]['elements'] ), 'barra con los widgets de Porto (los inexistentes se saltan)' );
+check( 'wc-archive-products' === $body[1]['elements'][0]['widgetType'] && '4' === $body[1]['elements'][0]['settings']['columns'] && 'yes' === $body[1]['elements'][0]['settings']['allow_order'], 'productos en 4 columnas con orden' );
+list( $shop2 ) = Porto::shop_document( $sb, $wid, array( 'product-archive-layout' => 'right-sidebar' ) );
+check( 75 === $shop2[1]['elements'][0]['settings']['_column_size'], 'barra a la derecha' );
+check( null === Porto::shop_document( $sb, $wid, array( 'product-archive-layout' => 'fullwidth' ) ), 'sin barra en Porto: sin plantilla' );
+list( $prod ) = Porto::product_document( array( 'product-share' => '1', 'product-related-cols' => 5, 'product-upsells' => '1' ) );
+$pt = array();
+array_walk_recursive( $prod, static function ( $v, $k ) use ( &$pt ) {
+	if ( 'widgetType' === $k ) {
+		$pt[] = $v;
+	}
+} );
+check( array( 'woocommerce-breadcrumb', 'woocommerce-product-images', 'woocommerce-product-title', 'woocommerce-product-rating', 'woocommerce-product-price', 'woocommerce-product-short-description', 'woocommerce-product-add-to-cart', 'woocommerce-product-meta', 'share-buttons', 'woocommerce-product-data-tabs', 'woocommerce-product-upsell', 'woocommerce-product-related' ) === $pt, 'ficha de producto en el orden de Porto: ' . implode( ',', $pt ) );
+check( 50 === $prod[1]['elements'][0]['settings']['_column_size'] && '5' === $prod[3]['elements'][0]['elements'][1]['settings']['columns'], 'galería y resumen 50/50; relacionados en 5 columnas' );
 
 echo $fails ? "FALLA: $fails de " . ( $ok + $fails ) . "\n" : "OK: $ok comprobaciones\n";
 exit( $fails ? 1 : 0 );

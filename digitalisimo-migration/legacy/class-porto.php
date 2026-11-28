@@ -88,6 +88,18 @@ final class Porto {
 		return $out;
 	}
 
+	/**
+	 * JS mínimo que reemplaza el de Porto (fragmento de Código propio de Elements, al final del body): flechas y paso
+	 * automático de los carruseles de sección y el buscador de la cabecera como icono que se abre.
+	 */
+	const PORTO_JS = '<script>/* DIGITALÍSIMO Migración: carruseles de Porto y buscador como icono */
+(function(){function car(s){var c=s.querySelector(".elementor-container");if(!c||s.getAttribute("data-digi-car"))return;s.setAttribute("data-digi-car","1");var m=s.className.match(/digi-porto-autoplay-(\\d+)/),ms=m?parseInt(m[1],10):5000;function go(d){var w=c.clientWidth,max=c.scrollWidth-w-2;if(d>0&&c.scrollLeft>=max)c.scrollTo({left:0,behavior:"smooth"});else if(d<0&&c.scrollLeft<=2)c.scrollTo({left:max,behavior:"smooth"});else c.scrollBy({left:d*w,behavior:"smooth"});}
+if(s.className.indexOf("digi-porto-nonav")<0){["prev","next"].forEach(function(k){var b=document.createElement("button");b.type="button";b.className="digi-porto-nav digi-porto-nav--"+k;b.setAttribute("aria-label",k==="prev"?"Anterior":"Siguiente");b.innerHTML=k==="prev"?"&#8249;":"&#8250;";b.addEventListener("click",function(){go(k==="prev"?-1:1);});s.appendChild(b);});}
+var t=null,hold=false;s.addEventListener("mouseenter",function(){hold=true;});s.addEventListener("mouseleave",function(){hold=false;});if(ms>0&&c.scrollWidth>c.clientWidth+2)t=setInterval(function(){if(!hold&&!document.hidden)go(1);},ms);}
+function srch(w){var f=w.querySelector("form"),i=w.querySelector(".search-field"),b=w.querySelector("button");if(!f||!i||!b)return;b.addEventListener("click",function(e){if(!w.classList.contains("is-open")||!i.value){e.preventDefault();w.classList.add("is-open");i.focus();}});document.addEventListener("click",function(e){if(!w.contains(e.target))w.classList.remove("is-open");});}
+function ini(){document.querySelectorAll(".digi-porto-carousel").forEach(car);document.querySelectorAll(".digi-porto-header .widget_product_search").forEach(srch);}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",ini);else ini();})();</script>';
+
 	/** CSS de los carruseles de sección de Porto convertidos (se añade una vez al CSS del kit). */
 	const CAROUSEL_CSS = '/* Carruseles de sección de Porto (DIGITALÍSIMO Migración). Sin el combinador de hijo, que el CSS del kit guarda escapado. */
 .digi-porto-carousel .elementor-container{flex-wrap:nowrap!important;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch}
@@ -95,7 +107,11 @@ final class Porto {
 .digi-porto-carousel .elementor-top-column{flex:0 0 var(--digi-porto-slide,100%);width:var(--digi-porto-slide,100%)!important;max-width:var(--digi-porto-slide,100%);scroll-snap-align:start}
 .digi-porto-carousel .elementor-inner-section .elementor-container{overflow:visible;scroll-snap-type:none}
 .digi-porto-carousel--2{--digi-porto-slide:50%}.digi-porto-carousel--3{--digi-porto-slide:33.333%}.digi-porto-carousel--4{--digi-porto-slide:25%}
-@media (max-width:767px){.digi-porto-carousel{--digi-porto-slide:100%}.digi-porto-carousel .elementor-inner-section .elementor-container{flex-wrap:wrap!important}}';
+@media (max-width:767px){.digi-porto-carousel{--digi-porto-slide:100%}.digi-porto-carousel .elementor-inner-section .elementor-container{flex-wrap:wrap!important}}
+.digi-porto-carousel{position:relative}
+.digi-porto-nav{position:absolute;top:50%;z-index:5;width:40px;height:40px;margin-top:-20px;border:0;border-radius:50%;background:rgba(255,255,255,.85);color:#222529;font-size:22px;line-height:40px;text-align:center;cursor:pointer;transition:opacity .2s;padding:0}
+.digi-porto-nav--prev{left:10px}.digi-porto-nav--next{right:10px}
+@media (hover:hover){.digi-porto-carousel .digi-porto-nav{opacity:0}.digi-porto-carousel:hover .digi-porto-nav{opacity:1}}';
 
 	/** Utilidades de espaciado de Porto (Bootstrap) que usan las clases de Avanzado, y el mosaico de categorías de Porto. */
 	const PORTO_CSS = '/* Utilidades de Porto y mosaico de categorías (DIGITALÍSIMO Migración) */
@@ -109,12 +125,19 @@ final class Porto {
 .digi-porto-header .elementor-widget-wrap{display:flex!important;flex-wrap:nowrap!important;align-items:center}
 .digi-porto-header .elementor-col-40:last-child .elementor-widget-wrap{justify-content:flex-end}
 .digi-porto-header .elementor-widget-wrap .elementor-widget{width:auto;max-width:none}
-.digi-porto-header .widget_product_search form{display:flex;gap:4px}.digi-porto-header .widget_product_search label{position:absolute;left:-9999px}
-.digi-porto-header .widget_product_search .search-field{width:180px;padding:6px 10px;border:1px solid #ddd;border-radius:20px;font-size:12px}
-.digi-porto-header .widget_product_search button{padding:6px 12px;border-radius:20px;font-size:12px}
-@media (max-width:1024px){.digi-porto-header .widget_product_search .search-field{width:96px}.digi-porto-header .widget_product_search button{display:none}.digi-porto-header .elementor-widget-wrap .elementor-widget{margin-left:6px!important;margin-right:0!important}.digi-porto-header .elementor-column:first-child .elementor-widget{margin-left:0!important}}
+@media (max-width:1024px){.digi-porto-header .elementor-widget-wrap .elementor-widget{margin-left:6px!important;margin-right:0!important}.digi-porto-header .elementor-column:first-child .elementor-widget{margin-left:0!important}}
 .digi-porto-cats li.product-category img{mix-blend-mode:multiply}
-.digi-porto-footer ul{list-style:none;margin:0;padding:0}.digi-porto-footer li{padding:2px 0}
+.elementor-widget.w-auto{width:auto!important;max-width:none;display:inline-block;vertical-align:middle}
+.ml-1{margin-left:.25rem!important}.ml-2{margin-left:.5rem!important}.ml-3{margin-left:1rem!important}.ml-4{margin-left:1.5rem!important}.ml-5{margin-left:3rem!important}
+.mr-1{margin-right:.25rem!important}.mr-2{margin-right:.5rem!important}.mr-3{margin-right:1rem!important}.mr-4{margin-right:1.5rem!important}.mr-5{margin-right:3rem!important}
+@media (min-width:768px){.pl-md-1{padding-left:.25rem!important}.pl-md-3{padding-left:1rem!important}}
+@media (min-width:992px){.mr-lg-4{margin-right:1.5rem!important}.ml-lg-4{margin-left:1.5rem!important}}
+.digi-porto-top a,.digi-porto-login a{color:#999;font-size:12px;text-transform:uppercase}
+.digi-porto-login .elementor-heading-title::before{content:"|";margin:0 10px;color:#ccc}
+.digi-porto-header .widget_product_search form{position:relative}
+.digi-porto-header .widget_product_search .search-field{position:absolute;right:0;top:calc(100% + 8px);width:0;opacity:0;pointer-events:none;z-index:20;background:#fff;transition:width .2s,opacity .2s}
+.digi-porto-header .widget_product_search.is-open .search-field,.digi-porto-header .widget_product_search form:focus-within .search-field{width:220px;opacity:1;pointer-events:auto}
+.digi-porto-header .widget_product_search button{display:block!important;width:26px;height:26px;padding:0!important;border:0!important;background:transparent url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23222529%27 stroke-width=%272%27%3E%3Ccircle cx=%2711%27 cy=%2711%27 r=%277%27/%3E%3Cpath d=%27m20 20-4-4%27/%3E%3C/svg%3E") center/22px no-repeat!important;font-size:0!important;color:transparent!important}.digi-porto-footer ul{list-style:none;margin:0;padding:0}.digi-porto-footer li{padding:2px 0}
 .digi-porto-footer a{color:inherit}.digi-porto-footer a:hover{text-decoration:underline}
 .digi-porto-footer .elementor-widget-text-editor{font-size:12px;line-height:1.8}
 .digi-porto-footer .elementor-heading-title{font-size:12px;font-weight:600;text-transform:uppercase}
@@ -127,7 +150,7 @@ final class Porto {
 	/**
 	 * Sección marcada por Porto como carrusel (`as_param` = carousel, cada columna una diapositiva, `items` visibles):
 	 * pasa a una fila con desplazamiento horizontal por CSS (se pinta sin Porto y sin la función de contenedores) y el
-	 * mismo número de diapositivas visibles. Flechas, puntos y paso automático de Porto no tienen equivalente: se informa.
+	 * mismo número de diapositivas visibles; flechas y paso automático los pone PORTO_JS. Los puntos de Porto no se reproducen.
 	 */
 	private static function carousel_section( array $el, array &$report ) {
 		$s     = (array) $el['settings'];
@@ -136,10 +159,12 @@ final class Porto {
 		foreach ( array( 'as_param', 'items', 'show_nav', 'show_nav_hover', 'nav_pos', 'nav_type', 'show_dots', 'dots_pos', 'dots_style', 'autoplay', 'autoplay_timeout', 'loop', 'center', 'stage_padding', 'effect' ) as $k ) {
 			unset( $s[ $k ] );
 		}
-		$s['css_classes']   = trim( (string) ( $s['css_classes'] ?? '' ) . ' digi-porto-carousel digi-porto-carousel--' . $items );
+		$auto  = (int) ( $el['settings']['autoplay_timeout'] ?? 5000 );
+		$extra = ' digi-porto-autoplay-' . ( 'no' === ( $el['settings']['autoplay'] ?? '' ) ? 0 : max( 1000, $auto ) ) . ( 'yes' === ( $el['settings']['show_nav'] ?? 'yes' ) ? '' : ' digi-porto-nonav' );
+		$s['css_classes']   = trim( (string) ( $s['css_classes'] ?? '' ) . ' digi-porto-carousel digi-porto-carousel--' . $items . $extra );
 		$el['settings']     = $s;
 		$report['carousel'] = true;
-		$report['notes'][]  = 'Sección en carrusel de Porto: pasa a diapositivas con desplazamiento horizontal (mismo número visible); sin flechas ni paso automático.';
+		$report['notes'][]  = 'Sección en carrusel de Porto: pasa a diapositivas con desplazamiento horizontal, flechas y paso automático (mismo número visible).';
 		return $el;
 	}
 
@@ -530,8 +555,8 @@ final class Porto {
 				foreach ( $items as $n => $item ) {
 					foreach ( (array) $item as $name => $value ) {
 						$w = self::header_item( (string) $name, $value, $ctx, $zone . $side . $n, $notes );
-						if ( $w ) {
-							$ws[] = $w;
+						foreach ( $w ? ( isset( $w['elType'] ) ? array( $w ) : $w ) : array() as $piece ) {
+							$ws[] = $piece;
 						}
 					}
 				}
@@ -547,7 +572,7 @@ final class Porto {
 			if ( $empty ) {
 				continue;
 			}
-			$row = array( 'layout' => 'boxed', 'gap' => 'no', 'content_position' => 'middle', 'css_classes' => 'digi-porto-header' );
+			$row = array( 'layout' => 'boxed', 'gap' => 'no', 'content_position' => 'middle', 'css_classes' => 'digi-porto-header' . ( 'top' === $band ? ' digi-porto-top' : '' ) );
 			if ( 'top' === $band ) {
 				$row['background_background'] = 'classic';
 				$row['background_color']      = (string) ( $porto['header-top-bg-color'] ?? '#f4f4f4' );
@@ -603,8 +628,14 @@ final class Porto {
 				}
 				$nav = array( 'menu' => $menu( $loc ), 'layout' => 'horizontal', 'pointer' => 'none', 'dropdown' => 'nav-top' === $name ? 'none' : 'tablet', 'toggle' => 'burger' );
 				if ( 'nav-top' === $name ) {
-					$nav['menu_typography_typography'] = 'custom';
-					$nav['menu_typography_font_size']  = array( 'unit' => 'px', 'size' => (int) ( $porto['header-top-font-size'] ?? 12 ) );
+					$nav['menu_typography_typography']     = 'custom';
+					$nav['menu_typography_font_size']      = array( 'unit' => 'px', 'size' => (int) ( $porto['header-top-font-size'] ?? 12 ) );
+					$nav['menu_typography_text_transform'] = 'uppercase';
+					$nav['color_menu_item']                = (string) ( $porto['header-top-link-color']['regular'] ?? ( $porto['header-top-text-color'] ?? '#999999' ) );
+					// Porto pone «Entrar» en la barra superior (menu-login-pos = top_nav) aunque el menú no lo tenga.
+					if ( 'top_nav' === ( $porto['menu-login-pos'] ?? '' ) && ! empty( $ctx['account_url'] ) ) {
+						return array( self::make( $id, 'nav-menu', $nav ), self::make( substr( md5( $id . '-login' ), 0, 7 ), 'heading', array( 'title' => 'Entrar', 'header_size' => 'span', 'link' => array( 'url' => (string) $ctx['account_url'] ), '_css_classes' => 'digi-porto-login' ) ) );
+					}
 				} elseif ( ! empty( $porto['menu-text-transform'] ) ) {
 					$nav['menu_typography_typography']     = 'custom';
 					$nav['menu_typography_text_transform'] = (string) $porto['menu-text-transform'];
@@ -749,6 +780,92 @@ final class Porto {
 		return $out;
 	}
 
+	/**
+	 * Tienda y categorías de Porto con barra lateral (`product-archive-layout` left-sidebar o right-sidebar) → plantilla de
+	 * archivo de producto: la barra con los widgets del área `woo-category-sidebar` (como widgets de WordPress, los mismos
+	 * de WooCommerce) y la lista de productos con orden y recuento, en las columnas de Porto. Sin barra, null.
+	 *
+	 * @return array{0:array,1:array}|null datos y avisos.
+	 */
+	public static function shop_document( array $sidebars, array $widgets, array $porto ) {
+		$layout = (string) ( $porto['product-archive-layout'] ?? '' );
+		if ( ! in_array( $layout, array( 'left-sidebar', 'right-sidebar' ), true ) ) {
+			return null;
+		}
+		$notes = array();
+		$side  = array();
+		foreach ( (array) ( $sidebars['woo-category-sidebar'] ?? array() ) as $wid ) {
+			if ( ! preg_match( '/^(.+)-(\d+)$/', (string) $wid, $m ) || ! is_array( $widgets[ $m[1] ][ (int) $m[2] ] ?? null ) ) {
+				continue;
+			}
+			$side[] = self::make( substr( md5( 'shop-' . $wid ), 0, 7 ), 'wp-widget-' . $m[1], array( 'wp' => $widgets[ $m[1] ][ (int) $m[2] ], '_margin' => array( 'unit' => 'px', 'top' => '0', 'right' => '0', 'bottom' => '30', 'left' => '0', 'isLinked' => false ) ) );
+		}
+		$cols = max( 1, min( 6, (int) ( $porto['shop-product-cols'] ?? 4 ) ) );
+		$list = self::make( substr( md5( 'shop-products' ), 0, 7 ), 'wc-archive-products', array(
+			'columns'           => (string) $cols,
+			'columns_mobile'    => (string) max( 1, min( 3, (int) ( $porto['shop-product-cols-mobile'] ?? 2 ) ) ),
+			'rows'              => (string) max( 1, (int) ceil( 20 / $cols ) ),
+			'paginate'          => 'yes',
+			'allow_order'       => 'yes',
+			'show_result_count' => 'yes',
+		) );
+		$crumbs = self::make( substr( md5( 'shop-crumbs' ), 0, 7 ), 'woocommerce-breadcrumb', array() );
+		$title  = self::make( substr( md5( 'shop-title' ), 0, 7 ), 'theme-archive-title', array( 'header_size' => 'h1' ) );
+		$bar    = self::column( 'shop-side', 25, $side, array( 'css_classes' => 'digi-porto-sidebar', '_inline_size_mobile' => 100 ) );
+		$main   = self::column( 'shop-main', 75, array( $list ), array( '_inline_size_mobile' => 100 ) );
+		if ( ! $side ) {
+			$notes[] = 'Tienda de Porto: el área de la barra lateral está vacía; la plantilla sale sin barra.';
+			$main = self::column( 'shop-main', 100, array( $list ) );
+		}
+		$rows = array(
+			self::section( 'shop-head', array( 'layout' => 'boxed', 'padding' => array( 'unit' => 'px', 'top' => '20', 'right' => '0', 'bottom' => '10', 'left' => '0', 'isLinked' => false ) ), array( self::column( 'shop-head', 100, array( $crumbs, $title ) ) ) ),
+			self::section( 'shop-body', array( 'layout' => 'boxed', 'gap' => 'extended' ), $side ? ( 'right-sidebar' === $layout ? array( $main, $bar ) : array( $bar, $main ) ) : array( $main ) ),
+		);
+		return array( $rows, $notes );
+	}
+
+	/**
+	 * Ficha de producto de Porto (galería a la izquierda; título, valoración, precio, descripción corta, carrito, datos y
+	 * compartir a la derecha; pestañas; relacionados y ventas cruzadas en las columnas de Porto) → plantilla de producto.
+	 */
+	public static function product_document( array $porto ) {
+		$w     = static function ( $seed, $type, array $set = array() ) {
+			return self::make( substr( md5( 'prod-' . $seed ), 0, 7 ), $type, $set );
+		};
+		$right = array( $w( 'title', 'woocommerce-product-title', array( 'header_size' => 'h1' ) ) );
+		if ( ! empty( $porto['product-review'] ) || ! isset( $porto['product-review'] ) ) {
+			$right[] = $w( 'rating', 'woocommerce-product-rating' );
+		}
+		$right[] = $w( 'price', 'woocommerce-product-price' );
+		if ( ! empty( $porto['product-short-desc'] ) || ! isset( $porto['product-short-desc'] ) ) {
+			$right[] = $w( 'short', 'woocommerce-product-short-description' );
+		}
+		$right[] = $w( 'cart', 'woocommerce-product-add-to-cart' );
+		$right[] = $w( 'meta', 'woocommerce-product-meta' );
+		if ( ! empty( $porto['product-share'] ) ) {
+			$right[] = $w( 'share', 'share-buttons', array( 'share_buttons' => array( array( '_id' => 'fb', 'button' => 'facebook' ), array( '_id' => 'tw', 'button' => 'twitter' ), array( '_id' => 'li', 'button' => 'linkedin' ), array( '_id' => 'em', 'button' => 'email' ) ), 'view' => 'icon', 'skin' => 'minimal', 'shape' => 'circle', 'columns' => '0', 'alignment' => 'left' ) );
+		}
+		$rows   = array();
+		$rows[] = self::section( 'prod-crumbs', array( 'layout' => 'boxed', 'padding' => array( 'unit' => 'px', 'top' => '20', 'right' => '0', 'bottom' => '10', 'left' => '0', 'isLinked' => false ) ), array( self::column( 'prod-crumbs', 100, array( $w( 'crumbs', 'woocommerce-breadcrumb' ) ) ) ) );
+		$rows[] = self::section( 'prod-main', array( 'layout' => 'boxed', 'gap' => 'extended' ), array(
+			self::column( 'prod-images', 50, array( $w( 'images', 'woocommerce-product-images' ) ), array( '_inline_size_mobile' => 100 ) ),
+			self::column( 'prod-summary', 50, $right, array( '_inline_size_mobile' => 100, 'css_classes' => 'digi-porto-summary' ) ),
+		) );
+		$rows[] = self::section( 'prod-tabs', array( 'layout' => 'boxed', 'padding' => array( 'unit' => 'px', 'top' => '30', 'right' => '0', 'bottom' => '0', 'left' => '0', 'isLinked' => false ) ), array( self::column( 'prod-tabs', 100, array( $w( 'tabs', 'woocommerce-product-data-tabs' ) ) ) ) );
+		$more = array();
+		$rel  = max( 1, min( 6, (int) ( $porto['product-related-cols'] ?? 4 ) ) );
+		if ( ! empty( $porto['product-upsells'] ) ) {
+			$more[] = $w( 'upsell', 'woocommerce-product-upsell', array( 'columns' => (string) max( 1, min( 6, (int) ( $porto['product-upsells-cols'] ?? $rel ) ) ) ) );
+		}
+		if ( ! isset( $porto['product-related'] ) || ! empty( $porto['product-related'] ) ) {
+			$more[] = $w( 'related', 'woocommerce-product-related', array( 'columns' => (string) $rel, 'posts_per_page' => (string) $rel ) );
+		}
+		if ( $more ) {
+			$rows[] = self::section( 'prod-more', array( 'layout' => 'boxed', 'padding' => array( 'unit' => 'px', 'top' => '30', 'right' => '0', 'bottom' => '30', 'left' => '0', 'isLinked' => false ) ), array( self::column( 'prod-more', 100, $more ) ) );
+		}
+		return array( $rows, array() );
+	}
+
 	/* ------------------------------------------------------------------ Con WordPress */
 
 	/** Opciones de Porto del sitio en curso (o array vacío). */
@@ -807,7 +924,8 @@ final class Porto {
 				$locs[ $loc ] = (string) $menu->slug;
 			}
 		}
-		return array( 'palette' => $palette, 'terms' => $terms, 'menus' => $locs, 'porto' => $porto );
+		$account = function_exists( 'wc_get_page_id' ) && wc_get_page_id( 'myaccount' ) > 0 ? (string) get_permalink( wc_get_page_id( 'myaccount' ) ) : '';
+		return array( 'palette' => $palette, 'terms' => $terms, 'menus' => $locs, 'porto' => $porto, 'account_url' => $account );
 	}
 
 	/**
@@ -889,6 +1007,18 @@ final class Porto {
 					}
 				}
 			}
+			$shop = self::shop_document( $sidebars, $widgets, $porto );
+			if ( $shop && class_exists( 'WooCommerce' ) ) {
+				$report['notes'] = array_merge( $report['notes'], $shop[1] );
+				$report['shop']  = $dry ? count( $shop[0] ) : self::template( 'product-archive', 'Tienda (desde Porto)', $shop[0], 'include/product_archive' );
+			}
+			if ( class_exists( 'WooCommerce' ) ) {
+				$prod              = self::product_document( $porto );
+				$report['product'] = $dry ? count( $prod[0] ) : self::template( 'product', 'Producto (desde Porto)', $prod[0], 'include/product' );
+			}
+			if ( ! $dry && post_type_exists( 'elementor_snippet' ) ) {
+				$report['script'] = self::snippet();
+			}
 			list( $doc, $notes ) = self::footer_document( $sidebars, $widgets, $porto );
 			$report['notes']     = array_merge( $report['notes'], $notes );
 			$report['footer']    = $dry ? count( $doc ) : self::template( 'footer', 'Pie (desde Porto)', $doc );
@@ -923,8 +1053,8 @@ final class Porto {
 		return $report;
 	}
 
-	/** Crea (una sola vez) una plantilla del Theme Builder con condición «todo el sitio». Devuelve su id. */
-	private static function template( $type, $title, array $data ) {
+	/** Crea (una sola vez) una plantilla del Theme Builder con su condición (por defecto «todo el sitio»). Devuelve su id. */
+	private static function template( $type, $title, array $data, $condition = 'include/general' ) {
 		$json  = wp_json_encode( $data );
 		$found = get_posts( array( 'post_type' => 'elementor_library', 'post_status' => 'any', 'numberposts' => 1, 'fields' => 'ids', 'meta_key' => self::MADE, 'meta_value' => $type ) ); // phpcs:ignore WordPress.DB.SlowDBQuery
 		if ( $found ) {
@@ -943,15 +1073,29 @@ final class Porto {
 		}
 		update_post_meta( $id, '_elementor_template_type', $type );
 		update_post_meta( $id, '_elementor_edit_mode', 'builder' );
-		update_post_meta( $id, '_elementor_conditions', array( 'include/general' ) );
+		update_post_meta( $id, '_elementor_conditions', array( $condition ) );
 		update_post_meta( $id, '_elementor_data', wp_slash( $json ) );
 		update_post_meta( $id, self::MADE, $type );
 		update_post_meta( $id, self::MADE . '_hash', md5( $json ) );
 		wp_set_object_terms( $id, $type, 'elementor_library_type' );
 		$conds = get_option( 'elementor_pro_theme_builder_conditions' );
 		$conds = is_array( $conds ) ? $conds : array();
-		$conds[ $type ][ $id ] = array( 'include/general' );
+		$conds[ $type ][ $id ] = array( $condition );
 		update_option( 'elementor_pro_theme_builder_conditions', $conds );
+		return (int) $id;
+	}
+
+	/** Fragmento de Código propio de Elements con PORTO_JS (al final del body, todo el sitio); se crea o se actualiza. */
+	private static function snippet() {
+		$found = get_posts( array( 'post_type' => 'elementor_snippet', 'post_status' => 'any', 'numberposts' => 1, 'fields' => 'ids', 'meta_key' => self::MADE, 'meta_value' => 'script' ) ); // phpcs:ignore WordPress.DB.SlowDBQuery
+		$id    = $found ? (int) $found[0] : wp_insert_post( array( 'post_type' => 'elementor_snippet', 'post_status' => 'publish', 'post_title' => 'Carruseles y buscador (desde Porto)' ), true );
+		if ( is_wp_error( $id ) || ! $id ) {
+			return 0;
+		}
+		update_post_meta( $id, '_elementor_location', 'elementor_body_end' );
+		update_post_meta( $id, '_elementor_priority', 10 );
+		update_post_meta( $id, '_elementor_code', wp_slash( self::PORTO_JS ) );
+		update_post_meta( $id, self::MADE, 'script' );
 		return (int) $id;
 	}
 
@@ -971,7 +1115,7 @@ final class Porto {
 			delete_post_meta( (int) $post_id, '_elementor_css' );
 			$n++;
 		}
-		foreach ( get_posts( array( 'post_type' => 'elementor_library', 'post_status' => 'any', 'numberposts' => -1, 'fields' => 'ids', 'meta_key' => self::MADE ) ) as $id ) { // phpcs:ignore WordPress.DB.SlowDBQuery
+		foreach ( get_posts( array( 'post_type' => array( 'elementor_library', 'elementor_snippet' ), 'post_status' => 'any', 'numberposts' => -1, 'fields' => 'ids', 'meta_key' => self::MADE ) ) as $id ) { // phpcs:ignore WordPress.DB.SlowDBQuery
 			wp_update_post( array( 'ID' => $id, 'post_status' => 'draft' ) );
 		}
 		return $n;
