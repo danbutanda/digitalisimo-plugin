@@ -107,7 +107,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 .digi-porto-carousel .elementor-top-column{flex:0 0 var(--digi-porto-slide,100%);width:var(--digi-porto-slide,100%)!important;max-width:var(--digi-porto-slide,100%);scroll-snap-align:start}
 .digi-porto-carousel .elementor-inner-section .elementor-container{overflow:visible;scroll-snap-type:none}
 .digi-porto-carousel--2{--digi-porto-slide:50%}.digi-porto-carousel--3{--digi-porto-slide:33.333%}.digi-porto-carousel--4{--digi-porto-slide:25%}
-@media (max-width:767px){.digi-porto-carousel{--digi-porto-slide:100%}.digi-porto-carousel .elementor-inner-section .elementor-container{flex-wrap:wrap!important}}
+@media (max-width:767px){.digi-porto-carousel{--digi-porto-slide:100%}.digi-porto-carousel .elementor-inner-section .elementor-container{flex-wrap:wrap!important}.digi-porto-carousel .elementor-inner-section .elementor-column{padding-left:12px;padding-right:12px}}
 .digi-porto-carousel{position:relative}
 .digi-porto-nav{position:absolute;top:50%;z-index:5;width:40px;height:40px;margin-top:-20px;border:0;border-radius:50%;background:rgba(255,255,255,.85);color:#222529;font-size:22px;line-height:40px;text-align:center;cursor:pointer;transition:opacity .2s;padding:0}
 .digi-porto-nav--prev{left:10px}.digi-porto-nav--next{right:10px}
