@@ -112,6 +112,7 @@ final class Porto {
 .digi-porto-header .widget_product_search form{display:flex;gap:4px}.digi-porto-header .widget_product_search label{position:absolute;left:-9999px}
 .digi-porto-header .widget_product_search .search-field{width:180px;padding:6px 10px;border:1px solid #ddd;border-radius:20px;font-size:12px}
 .digi-porto-header .widget_product_search button{padding:6px 12px;border-radius:20px;font-size:12px}
+@media (max-width:1024px){.digi-porto-header .widget_product_search .search-field{width:96px}.digi-porto-header .widget_product_search button{display:none}.digi-porto-header .elementor-widget-wrap .elementor-widget{margin-left:6px!important;margin-right:0!important}.digi-porto-header .elementor-column:first-child .elementor-widget{margin-left:0!important}}
 .digi-porto-cats li.product-category img{mix-blend-mode:multiply}
 .digi-porto-footer ul{list-style:none;margin:0;padding:0}.digi-porto-footer li{padding:2px 0}
 .digi-porto-footer a{color:inherit}.digi-porto-footer a:hover{text-decoration:underline}
