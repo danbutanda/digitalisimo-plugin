@@ -831,6 +831,10 @@ final class Porto {
 			delete_post_meta( $post_id, '_elementor_css' );
 			delete_post_meta( $post_id, '_elementor_element_cache' );
 		}
+		// Un carrusel convertido en una pasada anterior también necesita su CSS (por si alguien lo quitó del kit).
+		if ( empty( $report['carousel'] ) && $wpdb->get_var( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key = '_elementor_data' AND meta_value LIKE '%digi-porto-carousel%' LIMIT 1" ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$report['carousel'] = true;
+		}
 		$porto   = $ctx['porto'];
 		$layouts = get_option( 'porto_header_builder_layouts' );
 		$builder = get_option( 'porto_header_builder' );
