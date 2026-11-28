@@ -133,7 +133,8 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 .digi-porto-sidebar .woocommerce-widget-layered-nav-list li{display:inline-block;margin:0 4px 6px 0;padding:0;text-transform:none}
 .digi-porto-sidebar .woocommerce-widget-layered-nav-list li a{display:inline-block;padding:4px 8px;border:1px solid #e7e7e7;font-size:11px}.digi-porto-sidebar .woocommerce-widget-layered-nav-list .count{display:none}
 .digi-porto-sidebar .product_list_widget li{text-transform:none;display:flex;gap:10px;align-items:center}.digi-porto-sidebar .product_list_widget img{width:60px!important;height:auto;margin:0!important}
-.digi-porto-shop ul.products li.product{text-align:center}
+.digi-porto-shop ul.products li.product{text-align:center;min-width:0;overflow:hidden}
+.digi-porto-shop ul.products li.product img{aspect-ratio:1/1;object-fit:contain;width:100%}
 .digi-porto-shop ul.products li.product .woocommerce-loop-product__title{font-size:13px!important;font-weight:400;color:#222529;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .digi-porto-shop ul.products li.product .price,.digi-porto-product .price{color:#444!important;font-weight:600}
 .digi-porto-shop ul.products li.product .button,.digi-porto-product ul.products li.product .button{background:#fff!important;color:#222529!important;border:1px solid #e7e7e7!important;font-size:11px!important;font-weight:600;text-transform:uppercase;border-radius:0!important}
@@ -145,7 +146,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 .mr-1{margin-right:.25rem!important}.mr-2{margin-right:.5rem!important}.mr-3{margin-right:1rem!important}.mr-4{margin-right:1.5rem!important}.mr-5{margin-right:3rem!important}
 @media (min-width:768px){.pl-md-1{padding-left:.25rem!important}.pl-md-3{padding-left:1rem!important}}
 @media (min-width:992px){.mr-lg-4{margin-right:1.5rem!important}.ml-lg-4{margin-left:1.5rem!important}}
-.digi-porto-top a,.digi-porto-login a{color:#999;font-size:12px;text-transform:uppercase}
+.digi-porto-top a,.digi-porto-top .digi-porto-login .elementor-heading-title,.digi-porto-top .digi-porto-login .elementor-heading-title a{color:#999!important;font-size:12px!important;font-weight:400!important;text-transform:uppercase;line-height:1.5}
 .digi-porto-login .elementor-heading-title::before{content:"|";margin:0 10px;color:#ccc}
 .digi-porto-header .widget_product_search form{position:relative}
 .digi-porto-header .widget_product_search .search-field{position:absolute;right:0;top:calc(100% + 8px);width:0;opacity:0;pointer-events:none;z-index:20;background:#fff;transition:width .2s,opacity .2s}
