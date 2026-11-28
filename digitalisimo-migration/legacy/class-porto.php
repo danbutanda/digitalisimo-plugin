@@ -1044,6 +1044,18 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 					delete_post_meta( $kit_id, '_elementor_css' );
 				}
 			}
+			// El CSS adicional del Personalizador va por tema: el del hijo de Porto se pierde al cambiar de tema. Se copia
+			// (una vez, con su marca) al tema activo si ya no es Porto.
+			if ( ! $dry && function_exists( 'wp_get_custom_css' ) && 'porto' !== get_template() ) {
+				foreach ( array_keys( function_exists( 'wp_get_themes' ) ? wp_get_themes() : array() ) as $slug ) {
+					$theme = wp_get_theme( $slug );
+					$prev  = wp_get_custom_css();
+					if ( 'porto' === $theme->get_template() && '' !== trim( wp_get_custom_css( $slug ) ) && false === strpos( $prev, '/* CSS adicional de ' . $slug ) ) {
+						wp_update_custom_css_post( $prev . "\n/* CSS adicional de " . $slug . " (Porto), copiado por DIGITALÍSIMO Migración */\n" . wp_get_custom_css( $slug ) );
+						$report['notes'][] = sprintf( 'El CSS adicional de «%s» pasó al tema activo (las reglas con selectores de Porto ya no aplican).', $slug );
+					}
+				}
+			}
 			$logo = is_array( $porto['logo'] ?? null ) ? (int) ( $porto['logo']['id'] ?? 0 ) : 0;
 			if ( $logo && ! $dry && ! get_theme_mod( 'custom_logo' ) ) {
 				set_theme_mod( 'custom_logo', $logo );
