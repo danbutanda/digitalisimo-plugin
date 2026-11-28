@@ -36,6 +36,9 @@ function check( $cond, $what ) {
 	$fails++;
 	fwrite( STDERR, "FALLA: $what\n" );
 }
+function wp_json_encode_test( $v ) {
+	return json_encode( $v );
+}
 function w( $id, $type, array $s ) {
 	return array( 'id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'settings' => $s, 'elements' => array() );
 }
@@ -103,6 +106,7 @@ check( false !== strpos( $notes, 'inexistente' ) && false !== strpos( $notes, 'c
 
 $k = $ws[7];
 check( 'wc-categories' === $k['widgetType'] && 'by_parent' === $k['settings']['source'] && '15' === $k['settings']['parent'], 'categorías por padre' );
+check( '100' === $k['settings']['number'], 'sin número en Porto = todas las categorías' );
 
 check( 'porto_modal' === $ws[8]['widgetType'] && 1 === ( $rep['kept']['porto_modal'] ?? 0 ), 'sin conversión: se queda y se informa' );
 check( 'heading' === $ws[9]['widgetType'] && 'Igual' === $ws[9]['settings']['title'], 'lo que no es de Porto no cambia' );
@@ -114,6 +118,17 @@ check( 1 === count( $o2 ) && 'heading' === $o2[0]['widgetType'] && 'Bicis' === $
 check( false !== strpos( implode( ' ', $r2['notes'] ), 'no mostraba ningún producto' ), 'y se informa' );
 list( $o3 ) = Porto::convert_elements( array( w( 'p3', 'porto_products', array( 'category' => 'nada' ) ) ), $ctx );
 check( 1 === count( $o3 ) && 'spacer' === $o3[0]['widgetType'], 'sin título ni categorías válidas: un espaciador vacío (nunca todos los productos)' );
+
+/* Sección en carrusel de Porto. */
+$sec = array( array( 'id' => 'hs', 'elType' => 'section', 'settings' => array( 'as_param' => 'carousel', 'items' => array( 'unit' => 'px', 'size' => 1 ), 'show_nav' => 'yes', 'css_classes' => 'home-slider', 'gap' => 'no' ), 'elements' => array(
+	array( 'id' => 'c1', 'elType' => 'column', 'settings' => array( '_column_size' => 50 ), 'elements' => array( w( 'b9', 'porto_button', array( 'title' => 'Ir' ) ) ) ),
+	array( 'id' => 'c2', 'elType' => 'column', 'settings' => array( '_column_size' => 50 ), 'elements' => array() ),
+) ) );
+list( $o4, $r4 ) = Porto::convert_elements( $sec, $ctx );
+check( 'home-slider digi-porto-carousel digi-porto-carousel--1' === $o4[0]['settings']['css_classes'] && ! isset( $o4[0]['settings']['as_param'] ) && ! isset( $o4[0]['settings']['show_nav'] ), 'carrusel de sección → clases propias, sin ajustes de Porto' );
+check( 'no' === $o4[0]['settings']['gap'] && 2 === count( $o4[0]['elements'] ) && 'button' === $o4[0]['elements'][0]['elements'][0]['widgetType'], 'conserva sus ajustes, columnas y convierte lo de dentro' );
+check( ! empty( $r4['carousel'] ) && false !== strpos( implode( ' ', $r4['notes'] ), 'carrusel' ), 'carrusel informado' );
+check( false !== strpos( Porto::CAROUSEL_CSS, 'scroll-snap-type' ), 'CSS del carrusel' );
 
 /* Kit. */
 $porto = array(
@@ -149,6 +164,8 @@ array_walk_recursive( $hdr, static function ( $v, $k ) use ( &$types ) {
 check( in_array( 'theme-site-logo', $types, true ) && in_array( 'woocommerce-menu-cart', $types, true ) && in_array( 'wp-widget-woocommerce_product_search', $types, true ), 'logo, carrito y buscador de productos' );
 check( 3 === count( array_keys( $types, 'nav-menu', true ) ) + 0 || 4 === count( array_keys( $types, 'nav-menu', true ) ), 'menús (superior, principal y desplegables)' );
 check( 'hidden-mobile' === $hdr[1]['settings']['hide_mobile'] && 'hidden-desktop' === $hdr[2]['settings']['hide_desktop'], 'visibilidad escritorio/móvil' );
+check( 'section' === $hdr[0]['elType'] && 'column' === $hdr[0]['elements'][0]['elType'] && 40 === $hdr[0]['elements'][0]['settings']['_column_size'], 'secciones y columnas (se pintan sin la función de contenedores)' );
+check( 'flex-end' === $hdr[1]['elements'][2]['settings']['align'] && 'auto' === $hdr[1]['elements'][2]['elements'][0]['settings']['_element_width'], 'columna derecha alineada a la derecha con widgets en línea' );
 check( '#f4f4f4' === $hdr[0]['settings']['background_color'], 'fondo de la barra superior' );
 check( false !== strpos( implode( ' ', $hn ), 'favoritos' ), 'favoritos informado' );
 $logo = $hdr[1]['elements'][0]['elements'][1];
@@ -164,8 +181,11 @@ list( $ftr, $fn ) = Porto::footer_document( $sidebars, $widgets, array( 'footer-
 check( 2 === count( $ftr ) && 2 === count( $ftr[0]['elements'] ), 'pie: fila principal con 2 columnas y fila inferior' );
 check( 'heading' === $ftr[0]['elements'][0]['elements'][0]['widgetType'] && 'Contacto' === $ftr[0]['elements'][0]['elements'][0]['settings']['title'], 'título del widget de texto' );
 check( 'image' === $ftr[0]['elements'][1]['elements'][0]['widgetType'] && 99 === $ftr[0]['elements'][1]['elements'][0]['settings']['image']['id'], 'imagen del pie' );
-check( '<p>© Copyright 2021.</p>' === $ftr[1]['elements'][0]['settings']['editor'], 'copyright con entidad decodificada' );
+check( '<p>© Copyright 2021.</p>' === $ftr[1]['elements'][0]['elements'][0]['settings']['editor'], 'copyright con entidad decodificada' );
 check( '#f6f6f6' === $ftr[0]['settings']['background_color'], 'fondo del pie' );
+check( 'section' === $ftr[0]['elType'] && 50 === $ftr[0]['elements'][0]['settings']['_column_size'], 'pie: dos columnas en secciones, repartidas al 50 %' );
+$all = wp_json_encode_test( array( $hdr, $ftr ) );
+check( false === strpos( $all, '"container"' ), 'ni la cabecera ni el pie usan contenedores' );
 
 echo $fails ? "FALLA: $fails de " . ( $ok + $fails ) . "\n" : "OK: $ok comprobaciones\n";
 exit( $fails ? 1 : 0 );

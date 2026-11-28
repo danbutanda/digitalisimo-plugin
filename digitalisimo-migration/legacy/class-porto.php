@@ -77,12 +77,42 @@ final class Porto {
 				}
 				continue;
 			}
+			if ( 'section' === ( $el['elType'] ?? '' ) && 'carousel' === ( $el['settings']['as_param'] ?? '' ) ) {
+				$el = self::carousel_section( $el, $report );
+			}
 			if ( ! empty( $el['elements'] ) && is_array( $el['elements'] ) ) {
 				$el['elements'] = self::walk( $el['elements'], $ctx, $report );
 			}
 			$out[] = $el;
 		}
 		return $out;
+	}
+
+	/** CSS de los carruseles de sección de Porto convertidos (se añade una vez al CSS del kit). */
+	const CAROUSEL_CSS = '/* Carruseles de sección de Porto (DIGITALÍSIMO Migración) */
+.digi-porto-carousel>.elementor-container{flex-wrap:nowrap!important;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.digi-porto-carousel>.elementor-container::-webkit-scrollbar{display:none}
+.digi-porto-carousel>.elementor-container>.elementor-column{flex:0 0 var(--digi-porto-slide,100%);width:var(--digi-porto-slide,100%)!important;max-width:var(--digi-porto-slide,100%);scroll-snap-align:start}
+.digi-porto-carousel--2>.elementor-container{--digi-porto-slide:50%}.digi-porto-carousel--3>.elementor-container{--digi-porto-slide:33.333%}.digi-porto-carousel--4>.elementor-container{--digi-porto-slide:25%}
+@media (max-width:767px){.digi-porto-carousel>.elementor-container{--digi-porto-slide:100%}}';
+
+	/**
+	 * Sección marcada por Porto como carrusel (`as_param` = carousel, cada columna una diapositiva, `items` visibles):
+	 * pasa a una fila con desplazamiento horizontal por CSS (se pinta sin Porto y sin la función de contenedores) y el
+	 * mismo número de diapositivas visibles. Flechas, puntos y paso automático de Porto no tienen equivalente: se informa.
+	 */
+	private static function carousel_section( array $el, array &$report ) {
+		$s     = (array) $el['settings'];
+		$items = (int) ( is_array( $s['items'] ?? null ) ? ( $s['items']['size'] ?? 1 ) : ( $s['items'] ?? 1 ) );
+		$items = max( 1, min( 4, $items ) );
+		foreach ( array( 'as_param', 'items', 'show_nav', 'show_nav_hover', 'nav_pos', 'nav_type', 'show_dots', 'dots_pos', 'dots_style', 'autoplay', 'autoplay_timeout', 'loop', 'center', 'stage_padding', 'effect' ) as $k ) {
+			unset( $s[ $k ] );
+		}
+		$s['css_classes']   = trim( (string) ( $s['css_classes'] ?? '' ) . ' digi-porto-carousel digi-porto-carousel--' . $items );
+		$el['settings']     = $s;
+		$report['carousel'] = true;
+		$report['notes'][]  = 'Sección en carrusel de Porto: pasa a diapositivas con desplazamiento horizontal (mismo número visible); sin flechas ni paso automático.';
+		return $el;
 	}
 
 	/** Un widget de Porto → lista de elementos (uno, o dos para el título con subtítulo). */
@@ -127,6 +157,18 @@ final class Porto {
 
 	private static function make( $id, $type, array $settings ) {
 		return array( 'id' => (string) $id, 'elType' => 'widget', 'widgetType' => (string) $type, 'settings' => $settings, 'elements' => array() );
+	}
+
+	/**
+	 * Sección y columna clásicas de Elementor: se pintan con o sin la función de contenedores (los sitios antiguos con
+	 * Porto suelen tenerla apagada y un contenedor saldría vacío).
+	 */
+	private static function section( $seed, array $settings, array $columns ) {
+		return array( 'id' => substr( md5( (string) $seed ), 0, 7 ), 'elType' => 'section', 'isInner' => false, 'settings' => $settings, 'elements' => $columns );
+	}
+
+	private static function column( $seed, $size, array $widgets, array $settings = array() ) {
+		return array( 'id' => substr( md5( 'col-' . $seed ), 0, 7 ), 'elType' => 'column', 'isInner' => false, 'settings' => array( '_column_size' => (int) round( $size ), '_inline_size' => (float) $size ) + $settings, 'elements' => $widgets );
 	}
 
 	private static function button( array $s, array $ctx ) {
@@ -300,7 +342,8 @@ final class Porto {
 
 	private static function categories( array $s ) {
 		$out = array(
-			'number'  => (string) max( 1, (int) ( $s['number'] ?? 4 ) ),
+			// Porto guarda el número como deslizador; vacío = todas las categorías.
+			'number'  => (string) ( (int) ( is_array( $s['number'] ?? null ) ? ( $s['number']['size'] ?? 0 ) : ( $s['number'] ?? 0 ) ) ?: 100 ),
 			'columns' => (string) max( 1, min( 12, (int) ( $s['columns'] ?? 4 ) ) ),
 			'orderby' => in_array( (string) ( $s['orderby'] ?? 'name' ), array( 'name', 'slug', 'description', 'count' ), true ) ? (string) $s['orderby'] : 'name',
 			'order'   => 'DESC' === strtoupper( (string) ( $s['order'] ?? 'ASC' ) ) ? 'desc' : 'asc',
@@ -447,28 +490,30 @@ final class Porto {
 					}
 				}
 				$empty  = $empty && ! $ws;
-				$cols[] = array(
-					'id'       => substr( md5( 'hdr-' . $zone . $side ), 0, 7 ),
-					'elType'   => 'container',
-					'isInner'  => true,
-					'settings' => array( 'content_width' => 'full', 'flex_direction' => 'row', 'flex_align_items' => 'center', 'flex_justify_content' => 'left' === $side ? 'flex-start' : ( 'right' === $side ? 'flex-end' : 'center' ), 'flex_gap' => array( 'unit' => 'px', 'size' => 16, 'column' => '16', 'row' => '16' ), 'width' => array( 'unit' => '%', 'size' => 'center' === $side ? 20 : 40 ) ),
-					'elements' => $ws,
-				);
+				foreach ( $ws as $k => $w ) {
+					// En una columna, los widgets van en línea (ancho automático) para formar la barra.
+					$ws[ $k ]['settings'] += array( '_element_width' => 'auto', '_element_vertical_align' => 'center', '_margin' => array( 'unit' => 'px', 'top' => '0', 'right' => 'right' === $side ? '0' : '16', 'bottom' => '0', 'left' => 'right' === $side ? '16' : '0', 'isLinked' => false ) );
+				}
+				$empty  = $empty && ! $ws;
+				$size   = 'center' === $side ? 20 : 40;
+				$cols[] = self::column( 'hdr-' . $zone . $side, $size, $ws, array( 'content_position' => 'center', 'align' => 'left' === $side ? 'flex-start' : ( 'right' === $side ? 'flex-end' : 'center' ), '_inline_size_mobile' => $size, '_inline_size_tablet' => $size ) );
 			}
 			if ( $empty ) {
 				continue;
 			}
-			$row = array( 'content_width' => 'boxed', 'flex_direction' => 'row', 'flex_align_items' => 'center', 'flex_wrap' => 'nowrap' );
+			$row = array( 'layout' => 'boxed', 'gap' => 'no', 'content_position' => 'middle' );
 			if ( 'top' === $band ) {
 				$row['background_background'] = 'classic';
 				$row['background_color']      = (string) ( $porto['header-top-bg-color'] ?? '#f4f4f4' );
-				$row['min_height']            = array( 'unit' => 'px', 'size' => (int) ( $porto['header-top-height'] ?? 48 ) );
+				$row['height']                = 'min-height';
+				$row['custom_height']         = array( 'unit' => 'px', 'size' => (int) ( $porto['header-top-height'] ?? 48 ) );
 			} else {
 				$bg = is_array( $porto['header-bg'] ?? null ) ? (string) ( $porto['header-bg']['background-color'] ?? '' ) : '';
 				if ( '' !== $bg ) {
 					$row['background_background'] = 'classic';
 					$row['background_color']      = $bg;
 				}
+				$row['padding'] = array( 'unit' => 'px', 'top' => '12', 'right' => '0', 'bottom' => '12', 'left' => '0', 'isLinked' => false );
 			}
 			if ( $mobile ) {
 				$row['hide_desktop'] = 'hidden-desktop';
@@ -476,7 +521,7 @@ final class Porto {
 				$row['hide_tablet'] = 'hidden-tablet';
 				$row['hide_mobile'] = 'hidden-mobile';
 			}
-			$rows[] = array( 'id' => substr( md5( 'hdr-row-' . $zone ), 0, 7 ), 'elType' => 'container', 'isInner' => false, 'settings' => $row, 'elements' => $cols );
+			$rows[] = self::section( 'hdr-row-' . $zone, $row, $cols );
 		}
 		return array( $rows, array_values( array_unique( $notes ) ) );
 	}
@@ -566,11 +611,11 @@ final class Porto {
 				}
 			}
 			if ( $ws ) {
-				$cols[] = array( 'id' => substr( md5( 'ftr-col-' . $i ), 0, 7 ), 'elType' => 'container', 'isInner' => true, 'settings' => array( 'content_width' => 'full', 'flex_direction' => 'column', 'width' => array( 'unit' => '%', 'size' => 25 ), 'width_mobile' => array( 'unit' => '%', 'size' => 100 ) ), 'elements' => $ws );
+				$cols[] = self::column( 'ftr-col-' . $i, 25, $ws );
 			}
 		}
 		$bg   = is_array( $porto['footer-bg'] ?? null ) ? (string) ( $porto['footer-bg']['background-color'] ?? '' ) : '';
-		$main = array( 'content_width' => 'boxed', 'flex_direction' => 'row', 'flex_direction_mobile' => 'column', 'flex_gap' => array( 'unit' => 'px', 'size' => 30, 'column' => '30', 'row' => '30' ), 'padding' => array( 'unit' => 'px', 'top' => '50', 'right' => '0', 'bottom' => '30', 'left' => '0', 'isLinked' => false ) );
+		$main = array( 'layout' => 'boxed', 'gap' => 'extended', 'padding' => array( 'unit' => 'px', 'top' => '50', 'right' => '0', 'bottom' => '30', 'left' => '0', 'isLinked' => false ) );
 		if ( '' !== $bg ) {
 			$main['background_background'] = 'classic';
 			$main['background_color']      = $bg;
@@ -578,7 +623,12 @@ final class Porto {
 		$color = (string) ( $porto['footer-text-color'] ?? '' );
 		$rows  = array();
 		if ( $cols ) {
-			$rows[] = array( 'id' => substr( md5( 'ftr-main' ), 0, 7 ), 'elType' => 'container', 'isInner' => false, 'settings' => $main, 'elements' => $cols );
+			// Columnas repartidas en el ancho completo aunque haya menos de cuatro.
+			foreach ( $cols as $k => $c ) {
+				$cols[ $k ]['settings']['_column_size'] = (int) floor( 100 / count( $cols ) );
+				$cols[ $k ]['settings']['_inline_size'] = round( 100 / count( $cols ), 3 );
+			}
+			$rows[] = self::section( 'ftr-main', $main, $cols );
 		}
 		$bottom = array();
 		$copy   = (string) ( $porto['footer-copyright'] ?? '' );
@@ -594,13 +644,13 @@ final class Porto {
 			$bottom[] = self::make( substr( md5( 'ftr-pay' ), 0, 7 ), 'image', array( 'image' => array( 'url' => (string) $porto['footer-payments-image']['url'], 'id' => (int) ( $porto['footer-payments-image']['id'] ?? 0 ) ), 'align' => 'center' ) );
 		}
 		if ( $bottom ) {
-			$bset = array( 'content_width' => 'boxed', 'flex_direction' => 'row', 'flex_direction_mobile' => 'column', 'flex_justify_content' => 'space-between', 'flex_align_items' => 'center' );
+			$bset = array( 'layout' => 'boxed', 'gap' => 'default', 'padding' => array( 'unit' => 'px', 'top' => '15', 'right' => '0', 'bottom' => '15', 'left' => '0', 'isLinked' => false ) );
 			$bbg  = is_array( $porto['footer-bottom-bg'] ?? null ) ? (string) ( $porto['footer-bottom-bg']['background-color'] ?? '' ) : '';
 			if ( '' !== $bbg ) {
 				$bset['background_background'] = 'classic';
 				$bset['background_color']      = $bbg;
 			}
-			$rows[] = array( 'id' => substr( md5( 'ftr-bottom' ), 0, 7 ), 'elType' => 'container', 'isInner' => false, 'settings' => $bset, 'elements' => $bottom );
+			$rows[] = self::section( 'ftr-bottom', $bset, array( self::column( 'ftr-bottom', 100, $bottom ) ) );
 		}
 		if ( '' !== $color ) {
 			$notes[] = sprintf( 'Pie de Porto: el color de texto (%s) se aplica en cada texto; los enlaces toman el color del kit.', $color );
@@ -673,11 +723,25 @@ final class Porto {
 				}
 			}
 		}
-		$mods  = get_option( 'theme_mods_' . ( function_exists( 'get_option' ) ? get_option( 'stylesheet' ) : '' ) );
-		$locs  = is_array( $mods ) && is_array( $mods['nav_menu_locations'] ?? null ) ? $mods['nav_menu_locations'] : array();
-		if ( ! $locs ) {
-			$parent = get_option( 'theme_mods_porto' );
-			$locs   = is_array( $parent ) && is_array( $parent['nav_menu_locations'] ?? null ) ? $parent['nav_menu_locations'] : array();
+		// Menús por ubicación de Porto: del tema activo si es Porto o su hijo; si ya se cambió de tema, de los ajustes que
+		// guardó el hijo de Porto (o Porto) en este mismo sitio.
+		$locs  = array();
+		$names = array( (string) get_option( 'stylesheet' ) );
+		if ( function_exists( 'wp_get_themes' ) ) {
+			foreach ( wp_get_themes() as $slug => $theme ) {
+				if ( 'porto' === $theme->get_template() ) {
+					$names[] = (string) $slug;
+				}
+			}
+		}
+		$names[] = 'porto';
+		foreach ( array_unique( $names ) as $name ) {
+			$mods = get_option( 'theme_mods_' . $name );
+			$try  = is_array( $mods ) && is_array( $mods['nav_menu_locations'] ?? null ) ? $mods['nav_menu_locations'] : array();
+			if ( isset( $try['main_menu'] ) || isset( $try['top_nav'] ) ) {
+				$locs = $try;
+				break;
+			}
 		}
 		// El widget de menú de PRO guarda el slug (su selector del editor se llena con slugs).
 		foreach ( $locs as $loc => $menu_id ) {
@@ -700,7 +764,7 @@ final class Porto {
 		global $wpdb;
 		$ctx    = self::context();
 		$report = array( 'documents' => array(), 'converted' => array(), 'kept' => array(), 'notes' => array(), 'header' => 0, 'footer' => 0, 'kit' => 0 );
-		$ids    = $wpdb->get_col( "SELECT pm.post_id FROM {$wpdb->postmeta} pm JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = '_elementor_data' AND pm.meta_value LIKE '%\"widgetType\":\"porto\\_%' AND p.post_type <> 'revision'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$ids    = $wpdb->get_col( "SELECT pm.post_id FROM {$wpdb->postmeta} pm JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = '_elementor_data' AND ( pm.meta_value LIKE '%\"widgetType\":\"porto\\_%' OR pm.meta_value LIKE '%\"as\\_param\":\"carousel\"%' ) AND p.post_type <> 'revision'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		foreach ( array_map( 'intval', (array) $ids ) as $post_id ) {
 			$raw  = (string) get_post_meta( $post_id, '_elementor_data', true );
 			$data = json_decode( $raw, true );
@@ -714,7 +778,8 @@ final class Porto {
 				}
 			}
 			$report['notes'] = array_merge( $report['notes'], $r['notes'] );
-			if ( ! $r['converted'] ) {
+			$report['carousel'] = ! empty( $report['carousel'] ) || ! empty( $r['carousel'] );
+			if ( ! $r['converted'] && empty( $r['carousel'] ) ) {
 				continue;
 			}
 			$report['documents'][] = $post_id;
@@ -765,6 +830,9 @@ final class Porto {
 					if ( ! get_post_meta( $kit_id, self::BACKUP, true ) ) {
 						update_post_meta( $kit_id, self::BACKUP, wp_slash( wp_json_encode( $cur ) ) );
 					}
+					if ( ! empty( $report['carousel'] ) && false === strpos( (string) ( $cur['custom_css'] ?? '' ), 'digi-porto-carousel' ) ) {
+						$kit['custom_css'] = trim( (string) ( $cur['custom_css'] ?? '' ) . "\n" . self::CAROUSEL_CSS );
+					}
 					update_post_meta( $kit_id, '_elementor_page_settings', array_merge( $cur, $kit ) );
 					delete_post_meta( $kit_id, '_elementor_css' );
 				}
@@ -780,9 +848,17 @@ final class Porto {
 
 	/** Crea (una sola vez) una plantilla del Theme Builder con condición «todo el sitio». Devuelve su id. */
 	private static function template( $type, $title, array $data ) {
+		$json  = wp_json_encode( $data );
 		$found = get_posts( array( 'post_type' => 'elementor_library', 'post_status' => 'any', 'numberposts' => 1, 'fields' => 'ids', 'meta_key' => self::MADE, 'meta_value' => $type ) ); // phpcs:ignore WordPress.DB.SlowDBQuery
 		if ( $found ) {
-			return (int) $found[0];
+			// Se rehace sólo si nadie la editó después (su contenido sigue siendo el que escribió esta conversión).
+			$id = (int) $found[0];
+			if ( md5( (string) get_post_meta( $id, '_elementor_data', true ) ) === (string) get_post_meta( $id, self::MADE . '_hash', true ) ) {
+				update_post_meta( $id, '_elementor_data', wp_slash( $json ) );
+				update_post_meta( $id, self::MADE . '_hash', md5( $json ) );
+				delete_post_meta( $id, '_elementor_css' );
+			}
+			return $id;
 		}
 		$id = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => $title ), true );
 		if ( is_wp_error( $id ) ) {
@@ -791,8 +867,9 @@ final class Porto {
 		update_post_meta( $id, '_elementor_template_type', $type );
 		update_post_meta( $id, '_elementor_edit_mode', 'builder' );
 		update_post_meta( $id, '_elementor_conditions', array( 'include/general' ) );
-		update_post_meta( $id, '_elementor_data', wp_slash( wp_json_encode( $data ) ) );
+		update_post_meta( $id, '_elementor_data', wp_slash( $json ) );
 		update_post_meta( $id, self::MADE, $type );
+		update_post_meta( $id, self::MADE . '_hash', md5( $json ) );
 		wp_set_object_terms( $id, $type, 'elementor_library_type' );
 		$conds = get_option( 'elementor_pro_theme_builder_conditions' );
 		$conds = is_array( $conds ) ? $conds : array();
