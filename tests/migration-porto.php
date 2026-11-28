@@ -197,6 +197,7 @@ check( 'heading' === $ftr[0]['elements'][0]['elements'][0]['widgetType'] && 'Con
 check( 'image' === $ftr[0]['elements'][1]['elements'][0]['widgetType'] && 99 === $ftr[0]['elements'][1]['elements'][0]['settings']['image']['id'], 'imagen del pie' );
 check( '<p>© Copyright 2021.</p>' === $ftr[1]['elements'][0]['elements'][0]['settings']['editor'], 'copyright con entidad decodificada' );
 check( '#f6f6f6' === $ftr[0]['settings']['background_color'], 'fondo del pie' );
+check( '<p>Calle 1</p>' === trim( $ftr[0]['elements'][0]['elements'][1]['settings']['editor'] ), 'widget de texto con filtro → párrafos (wpautop), como lo pinta WordPress' );
 check( 'section' === $ftr[0]['elType'] && 50 === $ftr[0]['elements'][0]['settings']['_column_size'], 'pie: dos columnas en secciones, repartidas al 50 %' );
 $all = wp_json_encode_test( array( $hdr, $ftr ) );
 check( false === strpos( $all, '"container"' ), 'ni la cabecera ni el pie usan contenedores' );

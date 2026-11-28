@@ -113,6 +113,10 @@ final class Porto {
 .digi-porto-header .widget_product_search .search-field{width:180px;padding:6px 10px;border:1px solid #ddd;border-radius:20px;font-size:12px}
 .digi-porto-header .widget_product_search button{padding:6px 12px;border-radius:20px;font-size:12px}
 .digi-porto-cats li.product-category img{mix-blend-mode:multiply}
+.digi-porto-footer ul{list-style:none;margin:0;padding:0}.digi-porto-footer li{padding:2px 0}
+.digi-porto-footer a{color:inherit}.digi-porto-footer a:hover{text-decoration:underline}
+.digi-porto-footer .elementor-widget-text-editor{font-size:12px;line-height:1.8}
+.digi-porto-footer .elementor-heading-title{font-size:12px;font-weight:600;text-transform:uppercase}
 .digi-porto-cats li.product-category{position:relative;background:#e9e9e9;overflow:hidden}
 .digi-porto-cats li.product-category a{display:block;position:relative}
 .digi-porto-cats li.product-category img{margin:0!important;width:100%;aspect-ratio:1/1;object-fit:contain;background:#e9e9e9}
@@ -654,6 +658,10 @@ final class Porto {
 					continue;
 				}
 				foreach ( self::footer_widget( $m[1], $inst, 'ftr-' . $wid, $notes ) as $w ) {
+					$tc = (string) ( $porto['footer-text-color'] ?? '' );
+					if ( '' !== $tc && 'text-editor' === $w['widgetType'] ) {
+						$w['settings']['text_color'] = $tc;
+					}
 					$ws[] = $w;
 				}
 			}
@@ -662,7 +670,7 @@ final class Porto {
 			}
 		}
 		$bg   = is_array( $porto['footer-bg'] ?? null ) ? (string) ( $porto['footer-bg']['background-color'] ?? '' ) : '';
-		$main = array( 'layout' => 'boxed', 'gap' => 'extended', 'padding' => array( 'unit' => 'px', 'top' => '50', 'right' => '0', 'bottom' => '30', 'left' => '0', 'isLinked' => false ) );
+		$main = array( 'layout' => 'boxed', 'gap' => 'extended', 'css_classes' => 'digi-porto-footer', 'padding' => array( 'unit' => 'px', 'top' => '50', 'right' => '0', 'bottom' => '30', 'left' => '0', 'isLinked' => false ) );
 		if ( '' !== $bg ) {
 			$main['background_background'] = 'classic';
 			$main['background_color']      = $bg;
@@ -713,7 +721,8 @@ final class Porto {
 		}
 		switch ( $base ) {
 			case 'text':
-				$out[] = self::make( substr( md5( $seed ), 0, 7 ), 'text-editor', array( 'editor' => ! empty( $inst['filter'] ) && empty( $inst['visual'] ) ? wpautop_safe( (string) ( $inst['text'] ?? '' ) ) : (string) ( $inst['text'] ?? '' ) ) );
+				// WordPress pinta el widget de texto con wpautop cuando «filter» está activo (visual o heredado).
+				$out[] = self::make( substr( md5( $seed ), 0, 7 ), 'text-editor', array( 'editor' => ! empty( $inst['filter'] ) ? wpautop_safe( (string) ( $inst['text'] ?? '' ) ) : (string) ( $inst['text'] ?? '' ) ) );
 				break;
 			case 'custom_html':
 				$out[] = self::make( substr( md5( $seed ), 0, 7 ), 'html', array( 'html' => (string) ( $inst['content'] ?? '' ) ) );
