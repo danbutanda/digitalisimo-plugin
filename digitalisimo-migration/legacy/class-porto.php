@@ -1077,6 +1077,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 				update_post_meta( $id, self::MADE . '_hash', md5( $json ) );
 				delete_post_meta( $id, '_elementor_css' );
 			}
+			self::conditions_cache( $type, $id, $condition );
 			return $id;
 		}
 		$id = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => $title ), true );
@@ -1090,11 +1091,28 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		update_post_meta( $id, self::MADE, $type );
 		update_post_meta( $id, self::MADE . '_hash', md5( $json ) );
 		wp_set_object_terms( $id, $type, 'elementor_library_type' );
-		$conds = get_option( 'elementor_pro_theme_builder_conditions' );
-		$conds = is_array( $conds ) ? $conds : array();
-		$conds[ $type ][ $id ] = array( $condition );
-		update_option( 'elementor_pro_theme_builder_conditions', $conds );
+		self::conditions_cache( $type, (int) $id, $condition );
 		return (int) $id;
+	}
+
+	/**
+	 * Caché de condiciones del Theme Builder: va por ubicación (header, footer, archive, single), no por tipo de plantilla.
+	 * Se regenera con la API de Elements; sin ella, se escribe con el mismo mapa de tipo → ubicación.
+	 */
+	private static function conditions_cache( $type, $id, $condition ) {
+		if ( class_exists( '\\ElementorPro\\Modules\\ThemeBuilder\\Module' ) ) {
+			$manager = \ElementorPro\Modules\ThemeBuilder\Module::instance()->get_conditions_manager();
+			if ( method_exists( $manager, 'get_cache' ) && method_exists( $manager->get_cache(), 'regenerate' ) ) {
+				$manager->get_cache()->regenerate();
+				return;
+			}
+		}
+		$location = array( 'product-archive' => 'archive', 'archive' => 'archive', 'product' => 'single', 'single-post' => 'single', 'single-page' => 'single', 'single' => 'single' )[ $type ] ?? $type;
+		$conds    = get_option( 'elementor_pro_theme_builder_conditions' );
+		$conds    = is_array( $conds ) ? $conds : array();
+		unset( $conds[ $type ][ $id ] );
+		$conds[ $location ][ $id ] = array( $condition );
+		update_option( 'elementor_pro_theme_builder_conditions', array_filter( $conds ) );
 	}
 
 	/** Fragmento de Código propio de Elements con PORTO_JS (al final del body, todo el sitio); se crea o se actualiza. */
