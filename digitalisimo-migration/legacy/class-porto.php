@@ -679,6 +679,13 @@ final class Porto {
 			$parent = get_option( 'theme_mods_porto' );
 			$locs   = is_array( $parent ) && is_array( $parent['nav_menu_locations'] ?? null ) ? $parent['nav_menu_locations'] : array();
 		}
+		// El widget de menú de PRO guarda el slug (su selector del editor se llena con slugs).
+		foreach ( $locs as $loc => $menu_id ) {
+			$menu = function_exists( 'wp_get_nav_menu_object' ) ? wp_get_nav_menu_object( (int) $menu_id ) : null;
+			if ( $menu && ! empty( $menu->slug ) ) {
+				$locs[ $loc ] = (string) $menu->slug;
+			}
+		}
 		return array( 'palette' => $palette, 'terms' => $terms, 'menus' => $locs, 'porto' => $porto );
 	}
 
