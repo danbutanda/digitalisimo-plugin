@@ -106,7 +106,8 @@ final class Porto {
 .m-b-xl{margin-bottom:40px!important}.m-b-lg{margin-bottom:30px!important}.m-b-md{margin-bottom:20px!important}
 @media (min-width:992px){.mb-lg-0{margin-bottom:0!important}.mb-lg-3{margin-bottom:1rem!important}.mb-lg-4{margin-bottom:1.5rem!important}.mb-lg-5{margin-bottom:3rem!important}}
 .elementor-heading-title{line-height:1.2}
-.digi-porto-header .elementor-widget-wrap{flex-wrap:nowrap!important;align-items:center}
+.digi-porto-header .elementor-widget-wrap{display:flex!important;flex-wrap:nowrap!important;align-items:center}
+.digi-porto-header .elementor-col-40:last-child .elementor-widget-wrap{justify-content:flex-end}
 .digi-porto-header .elementor-widget-wrap .elementor-widget{width:auto;max-width:none}
 .digi-porto-header .widget_product_search form{display:flex;gap:4px}.digi-porto-header .widget_product_search label{position:absolute;left:-9999px}
 .digi-porto-header .widget_product_search .search-field{width:180px;padding:6px 10px;border:1px solid #ddd;border-radius:20px;font-size:12px}
@@ -469,7 +470,15 @@ final class Porto {
 				$out[ $el . '_typography_font_size' ]  = array( 'unit' => $m[2], 'size' => (float) $m[1], 'sizes' => array() );
 			}
 			if ( ! empty( $f['line-height'] ) && preg_match( '/^(\d*\.?\d+)(px|em)?$/', (string) $f['line-height'], $m ) ) {
-				$out[ $el . '_typography_line_height' ] = array( 'unit' => $m[2] ?? 'px', 'size' => (float) $m[1], 'sizes' => array() );
+				// En px, Porto lo pensó para su tamaño de letra; el kit lo aplicaría también a títulos con otro tamaño
+				// (un h4 de 69 px con interlineado de 27 px se pisa). Se pasa a em respecto de ese tamaño.
+				$unit = $m[2] ?? '';
+				$size = (float) $m[1];
+				if ( 'px' === $unit && ! empty( $f['font-size'] ) && preg_match( '/^(\d*\.?\d+)px$/', (string) $f['font-size'], $fs ) && (float) $fs[1] > 0 ) {
+					$size = round( $size / (float) $fs[1], 3 );
+					$unit = 'em';
+				}
+				$out[ $el . '_typography_line_height' ] = array( 'unit' => '' === $unit ? 'em' : $unit, 'size' => $size, 'sizes' => array() );
 			}
 			if ( ! empty( $f['color'] ) && preg_match( '/^#[0-9a-f]{3,8}$/i', (string) $f['color'] ) ) {
 				$out[ $el . '_color' ] = (string) $f['color'];
@@ -852,6 +861,17 @@ final class Porto {
 				$widgets[ $base ] = (array) get_option( 'widget_' . $base, array() );
 			}
 			$sidebars = (array) get_option( 'sidebars_widgets', array() );
+			if ( empty( $sidebars['footer-column-1'] ) && empty( $sidebars['footer-column-2'] ) && empty( $sidebars['footer-column-3'] ) && empty( $sidebars['footer-column-4'] ) ) {
+				// Tras cambiar de tema, WordPress guarda las áreas de widgets del tema anterior en sus theme_mods.
+				foreach ( array_unique( array_merge( array( (string) get_option( 'stylesheet' ) ), array_keys( function_exists( 'wp_get_themes' ) ? wp_get_themes() : array() ), array( 'porto' ) ) ) as $name ) {
+					$mods = get_option( 'theme_mods_' . $name );
+					$old  = is_array( $mods ) && is_array( $mods['sidebars_widgets']['data'] ?? null ) ? $mods['sidebars_widgets']['data'] : array();
+					if ( ! empty( $old['footer-column-1'] ) || ! empty( $old['footer-column-2'] ) || ! empty( $old['footer-column-3'] ) || ! empty( $old['footer-column-4'] ) ) {
+						$sidebars = $old;
+						break;
+					}
+				}
+			}
 			foreach ( $sidebars as $area => $list ) {
 				foreach ( (array) $list as $wid ) {
 					if ( preg_match( '/^(.+)-\d+$/', (string) $wid, $m ) && ! isset( $widgets[ $m[1] ] ) ) {
