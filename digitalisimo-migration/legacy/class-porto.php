@@ -127,6 +127,19 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 .digi-porto-header .elementor-widget-wrap .elementor-widget{width:auto;max-width:none}
 @media (max-width:1024px){.digi-porto-header .elementor-widget-wrap .elementor-widget{margin-left:6px!important;margin-right:0!important}.digi-porto-header .elementor-column:first-child .elementor-widget{margin-left:0!important}}
 .digi-porto-cats li.product-category img{mix-blend-mode:multiply}
+.digi-porto-sidebar ul{list-style:none;margin:0;padding:0}.digi-porto-sidebar ul ul{padding-left:12px}
+.digi-porto-sidebar li{padding:4px 0;font-size:12px;text-transform:uppercase}.digi-porto-sidebar li a{color:#777}
+.digi-porto-sidebar .widget-title,.digi-porto-sidebar h5{font-size:14px;font-weight:700;color:#222529;padding-bottom:10px;border-bottom:1px solid #e7e7e7;margin-bottom:12px}
+.digi-porto-sidebar .woocommerce-widget-layered-nav-list li{display:inline-block;margin:0 4px 6px 0;padding:0;text-transform:none}
+.digi-porto-sidebar .woocommerce-widget-layered-nav-list li a{display:inline-block;padding:4px 8px;border:1px solid #e7e7e7;font-size:11px}.digi-porto-sidebar .woocommerce-widget-layered-nav-list .count{display:none}
+.digi-porto-sidebar .product_list_widget li{text-transform:none;display:flex;gap:10px;align-items:center}.digi-porto-sidebar .product_list_widget img{width:60px!important;height:auto;margin:0!important}
+.digi-porto-shop ul.products li.product{text-align:center}
+.digi-porto-shop ul.products li.product .woocommerce-loop-product__title{font-size:13px!important;font-weight:400;color:#222529;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.digi-porto-shop ul.products li.product .price,.digi-porto-product .price{color:#444!important;font-weight:600}
+.digi-porto-shop ul.products li.product .button,.digi-porto-product ul.products li.product .button{background:#fff!important;color:#222529!important;border:1px solid #e7e7e7!important;font-size:11px!important;font-weight:600;text-transform:uppercase;border-radius:0!important}
+.digi-porto-product .single_add_to_cart_button,.digi-porto-product button.single_add_to_cart_button{background:#6b6b6b!important;color:#fff!important;text-transform:uppercase;font-size:12px!important;font-weight:600;border-radius:0!important;padding:12px 24px!important}
+.digi-porto-product .woocommerce-Tabs-panel--description h2:first-of-type{display:none}
+.digi-porto-product .product_title{font-size:1.4rem;font-weight:700;text-transform:uppercase;color:#222529}
 .elementor-widget.w-auto{width:auto!important;max-width:none;display:inline-block;vertical-align:middle}
 .ml-1{margin-left:.25rem!important}.ml-2{margin-left:.5rem!important}.ml-3{margin-left:1rem!important}.ml-4{margin-left:1.5rem!important}.ml-5{margin-left:3rem!important}
 .mr-1{margin-right:.25rem!important}.mr-2{margin-right:.5rem!important}.mr-3{margin-right:1rem!important}.mr-4{margin-right:1.5rem!important}.mr-5{margin-right:3rem!important}
@@ -809,17 +822,15 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			'allow_order'       => 'yes',
 			'show_result_count' => 'yes',
 		) );
-		$crumbs = self::make( substr( md5( 'shop-crumbs' ), 0, 7 ), 'woocommerce-breadcrumb', array() );
-		$title  = self::make( substr( md5( 'shop-title' ), 0, 7 ), 'theme-archive-title', array( 'header_size' => 'h1' ) );
 		$bar    = self::column( 'shop-side', 25, $side, array( 'css_classes' => 'digi-porto-sidebar', '_inline_size_mobile' => 100 ) );
 		$main   = self::column( 'shop-main', 75, array( $list ), array( '_inline_size_mobile' => 100 ) );
 		if ( ! $side ) {
 			$notes[] = 'Tienda de Porto: el área de la barra lateral está vacía; la plantilla sale sin barra.';
 			$main = self::column( 'shop-main', 100, array( $list ) );
 		}
+		// Porto no pinta migas ni título en la tienda: la plantilla empieza en la barra y la lista.
 		$rows = array(
-			self::section( 'shop-head', array( 'layout' => 'boxed', 'padding' => array( 'unit' => 'px', 'top' => '20', 'right' => '0', 'bottom' => '10', 'left' => '0', 'isLinked' => false ) ), array( self::column( 'shop-head', 100, array( $crumbs, $title ) ) ) ),
-			self::section( 'shop-body', array( 'layout' => 'boxed', 'gap' => 'extended' ), $side ? ( 'right-sidebar' === $layout ? array( $main, $bar ) : array( $bar, $main ) ) : array( $main ) ),
+			self::section( 'shop-body', array( 'layout' => 'boxed', 'gap' => 'extended', 'css_classes' => 'digi-porto-shop', 'padding' => array( 'unit' => 'px', 'top' => '30', 'right' => '0', 'bottom' => '30', 'left' => '0', 'isLinked' => false ) ), $side ? ( 'right-sidebar' === $layout ? array( $main, $bar ) : array( $bar, $main ) ) : array( $main ) ),
 		);
 		return array( $rows, $notes );
 	}
@@ -832,7 +843,8 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		$w     = static function ( $seed, $type, array $set = array() ) {
 			return self::make( substr( md5( 'prod-' . $seed ), 0, 7 ), $type, $set );
 		};
-		$right = array( $w( 'title', 'woocommerce-product-title', array( 'header_size' => 'h1' ) ) );
+		// El título va con su etiqueta dinámica explícita: la de PRO es un valor por defecto que el widget propio no hereda.
+		$right = array( $w( 'title', 'woocommerce-product-title', array( 'header_size' => 'h1', '__dynamic__' => array( 'title' => '[elementor-tag id="' . substr( md5( 'prod-title-tag' ), 0, 7 ) . '" name="woocommerce-product-title-tag" settings="%7B%7D"]' ) ) ) );
 		if ( ! empty( $porto['product-review'] ) || ! isset( $porto['product-review'] ) ) {
 			$right[] = $w( 'rating', 'woocommerce-product-rating' );
 		}
@@ -846,12 +858,11 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			$right[] = $w( 'share', 'share-buttons', array( 'share_buttons' => array( array( '_id' => 'fb', 'button' => 'facebook' ), array( '_id' => 'tw', 'button' => 'twitter' ), array( '_id' => 'li', 'button' => 'linkedin' ), array( '_id' => 'em', 'button' => 'email' ) ), 'view' => 'icon', 'skin' => 'minimal', 'shape' => 'circle', 'columns' => '0', 'alignment' => 'left' ) );
 		}
 		$rows   = array();
-		$rows[] = self::section( 'prod-crumbs', array( 'layout' => 'boxed', 'padding' => array( 'unit' => 'px', 'top' => '20', 'right' => '0', 'bottom' => '10', 'left' => '0', 'isLinked' => false ) ), array( self::column( 'prod-crumbs', 100, array( $w( 'crumbs', 'woocommerce-breadcrumb' ) ) ) ) );
-		$rows[] = self::section( 'prod-main', array( 'layout' => 'boxed', 'gap' => 'extended' ), array(
+		$rows[] = self::section( 'prod-main', array( 'layout' => 'boxed', 'gap' => 'extended', 'css_classes' => 'digi-porto-product', 'padding' => array( 'unit' => 'px', 'top' => '30', 'right' => '0', 'bottom' => '0', 'left' => '0', 'isLinked' => false ) ), array(
 			self::column( 'prod-images', 50, array( $w( 'images', 'woocommerce-product-images' ) ), array( '_inline_size_mobile' => 100 ) ),
 			self::column( 'prod-summary', 50, $right, array( '_inline_size_mobile' => 100, 'css_classes' => 'digi-porto-summary' ) ),
 		) );
-		$rows[] = self::section( 'prod-tabs', array( 'layout' => 'boxed', 'padding' => array( 'unit' => 'px', 'top' => '30', 'right' => '0', 'bottom' => '0', 'left' => '0', 'isLinked' => false ) ), array( self::column( 'prod-tabs', 100, array( $w( 'tabs', 'woocommerce-product-data-tabs' ) ) ) ) );
+		$rows[] = self::section( 'prod-tabs', array( 'layout' => 'boxed', 'css_classes' => 'digi-porto-product', 'padding' => array( 'unit' => 'px', 'top' => '30', 'right' => '0', 'bottom' => '0', 'left' => '0', 'isLinked' => false ) ), array( self::column( 'prod-tabs', 100, array( $w( 'tabs', 'woocommerce-product-data-tabs' ) ) ) ) );
 		$more = array();
 		$rel  = max( 1, min( 6, (int) ( $porto['product-related-cols'] ?? 4 ) ) );
 		if ( ! empty( $porto['product-upsells'] ) ) {
@@ -861,7 +872,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			$more[] = $w( 'related', 'woocommerce-product-related', array( 'columns' => (string) $rel, 'posts_per_page' => (string) $rel ) );
 		}
 		if ( $more ) {
-			$rows[] = self::section( 'prod-more', array( 'layout' => 'boxed', 'padding' => array( 'unit' => 'px', 'top' => '30', 'right' => '0', 'bottom' => '30', 'left' => '0', 'isLinked' => false ) ), array( self::column( 'prod-more', 100, $more ) ) );
+			$rows[] = self::section( 'prod-more', array( 'layout' => 'boxed', 'css_classes' => 'digi-porto-product', 'padding' => array( 'unit' => 'px', 'top' => '30', 'right' => '0', 'bottom' => '30', 'left' => '0', 'isLinked' => false ) ), array( self::column( 'prod-more', 100, $more ) ) );
 		}
 		return array( $rows, array() );
 	}

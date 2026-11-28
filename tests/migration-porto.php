@@ -212,12 +212,13 @@ check( false === strpos( $all, '"container"' ), 'ni la cabecera ni el pie usan c
 $sb  = array( 'woo-category-sidebar' => array( 'woocommerce_product_categories-2', 'woocommerce_layered_nav-2', 'nada-9' ) );
 $wid = array( 'woocommerce_product_categories' => array( 2 => array( 'title' => 'Categorías' ) ), 'woocommerce_layered_nav' => array( 2 => array( 'title' => 'Color', 'attribute' => 'color' ) ) );
 list( $shop ) = Porto::shop_document( $sb, $wid, array( 'product-archive-layout' => 'left-sidebar', 'shop-product-cols' => 4, 'shop-product-cols-mobile' => 2 ) );
-$body = $shop[1]['elements'];
+$body = $shop[0]['elements'];
 check( 2 === count( $body ) && 25 === $body[0]['settings']['_column_size'] && 75 === $body[1]['settings']['_column_size'], 'tienda: barra a la izquierda (25 %) y productos (75 %)' );
 check( 'wp-widget-woocommerce_product_categories' === $body[0]['elements'][0]['widgetType'] && 'color' === $body[0]['elements'][1]['settings']['wp']['attribute'] && 2 === count( $body[0]['elements'] ), 'barra con los widgets de Porto (los inexistentes se saltan)' );
 check( 'wc-archive-products' === $body[1]['elements'][0]['widgetType'] && '4' === $body[1]['elements'][0]['settings']['columns'] && 'yes' === $body[1]['elements'][0]['settings']['allow_order'], 'productos en 4 columnas con orden' );
 list( $shop2 ) = Porto::shop_document( $sb, $wid, array( 'product-archive-layout' => 'right-sidebar' ) );
-check( 75 === $shop2[1]['elements'][0]['settings']['_column_size'], 'barra a la derecha' );
+check( 75 === $shop2[0]['elements'][0]['settings']['_column_size'], 'barra a la derecha' );
+check( 1 === count( $shop ) && false === strpos( json_encode( $shop ), 'archive-title' ) && false === strpos( json_encode( $shop ), 'breadcrumb' ), 'tienda sin migas ni título (Porto no los pinta)' );
 check( null === Porto::shop_document( $sb, $wid, array( 'product-archive-layout' => 'fullwidth' ) ), 'sin barra en Porto: sin plantilla' );
 list( $prod ) = Porto::product_document( array( 'product-share' => '1', 'product-related-cols' => 5, 'product-upsells' => '1' ) );
 $pt = array();
@@ -226,8 +227,9 @@ array_walk_recursive( $prod, static function ( $v, $k ) use ( &$pt ) {
 		$pt[] = $v;
 	}
 } );
-check( array( 'woocommerce-breadcrumb', 'woocommerce-product-images', 'woocommerce-product-title', 'woocommerce-product-rating', 'woocommerce-product-price', 'woocommerce-product-short-description', 'woocommerce-product-add-to-cart', 'woocommerce-product-meta', 'share-buttons', 'woocommerce-product-data-tabs', 'woocommerce-product-upsell', 'woocommerce-product-related' ) === $pt, 'ficha de producto en el orden de Porto: ' . implode( ',', $pt ) );
-check( 50 === $prod[1]['elements'][0]['settings']['_column_size'] && '5' === $prod[3]['elements'][0]['elements'][1]['settings']['columns'], 'galería y resumen 50/50; relacionados en 5 columnas' );
+check( array( 'woocommerce-product-images', 'woocommerce-product-title', 'woocommerce-product-rating', 'woocommerce-product-price', 'woocommerce-product-short-description', 'woocommerce-product-add-to-cart', 'woocommerce-product-meta', 'share-buttons', 'woocommerce-product-data-tabs', 'woocommerce-product-upsell', 'woocommerce-product-related' ) === $pt, 'ficha de producto en el orden de Porto: ' . implode( ',', $pt ) );
+check( 50 === $prod[0]['elements'][0]['settings']['_column_size'] && '5' === $prod[2]['elements'][0]['elements'][1]['settings']['columns'], 'galería y resumen 50/50; relacionados en 5 columnas' );
+check( false !== strpos( $prod[0]['elements'][1]['elements'][0]['settings']['__dynamic__']['title'], 'name="woocommerce-product-title-tag"' ), 'título del producto con su etiqueta dinámica explícita' );
 
 echo $fails ? "FALLA: $fails de " . ( $ok + $fails ) . "\n" : "OK: $ok comprobaciones\n";
 exit( $fails ? 1 : 0 );
