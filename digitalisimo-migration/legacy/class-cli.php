@@ -47,6 +47,15 @@ final class Cli {
 	 * aparte, y si Migrar lo convierte a un widget propio o queda pendiente de su familia. Sirve para ordenar las
 	 * familias por uso real.
 	 *
+	 * [--porto]
+	 * : Tema Porto: convierte los widgets `porto_*` con equivalente (botón, caja de información, título con subtítulo,
+	 * productos y categorías), crea la cabecera (desde su constructor) y el pie (desde sus áreas de widgets) como
+	 * plantillas del Theme Builder y pasa colores, fuentes y ancho al kit. Copia de cada documento antes de escribir.
+	 * Con --dry-run sólo informa; con --revert lo deshace.
+	 *
+	 * [--dry-run]
+	 * : Con --porto: informa sin escribir.
+	 *
 	 * [--format=<format>]
 	 * : Con --pro: `table` (por defecto) o `json`.
 	 * ---
@@ -68,6 +77,7 @@ final class Cli {
 	 *     wp digitalisimo-migration --pro --url=https://sitio.example/
 	 *     wp digitalisimo-migration --pro --format=json --url=https://sitio.example/
 	 *     wp digitalisimo-migration --pro --network --format=json
+	 *     wp digitalisimo-migration --porto --dry-run --url=https://sitio.example/
 	 */
 	public function __invoke( $args, $assoc ) {
 		if ( ! empty( $assoc['run'] ) ) {
@@ -83,6 +93,18 @@ final class Cli {
 				return;
 			}
 			empty( $assoc['network'] ) ? self::run_site() : self::run_network();
+			return;
+		}
+		if ( ! empty( $assoc['porto'] ) ) {
+			require_once __DIR__ . '/class-porto.php';
+			if ( ! empty( $assoc['revert'] ) ) {
+				\WP_CLI::success( sprintf( 'Porto: %d documentos devueltos a su copia.', Porto::revert() ) );
+				return;
+			}
+			if ( ! Porto::present() ) {
+				\WP_CLI::error( 'Este sitio no tiene rastro del tema Porto (ni activo ni sus opciones).' );
+			}
+			\WP_CLI::line( (string) wp_json_encode( Porto::apply( ! empty( $assoc['dry-run'] ) ), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
 			return;
 		}
 		if ( ! empty( $assoc['pro'] ) ) {

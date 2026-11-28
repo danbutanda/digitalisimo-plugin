@@ -1,0 +1,834 @@
+<?php
+namespace Digitalisimo\Elements\Legacy;
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Tema Porto (con porto-functionality) → DIGITALÍSIMO Elements (caso real: ferrealberca, staging del 2026-11-27).
+ *
+ * Porto pinta su cabecera con su propio constructor (opción `porto_header_builder_layouts`), el pie con las áreas de
+ * widgets `footer-column-1…4` y el texto de copyright de sus opciones (`porto_settings`), y registra en el editor sus
+ * widgets `porto_*`. Al quitar Porto, todo eso desaparece. Esta clase lo traduce a piezas que DIGITALÍSIMO Elements ya
+ * pinta: widgets del núcleo (`heading`, `button`, `image-box`, `icon-box`, `text-editor`) y widgets de PRO
+ * (`woocommerce-products`, `wc-categories`, `theme-site-logo`, `nav-menu`, `woocommerce-menu-cart`), que la etapa de PRO
+ * de Migrar pasa después a los widgets propios con sus mapas de siempre.
+ *
+ * Lo puro (sin WordPress) son `convert_elements()`, `kit_settings()`, `header_document()` y `footer_document()`: reciben
+ * los datos ya leídos y devuelven el resultado más un informe de lo que no tiene equivalente (nunca se pierde en
+ * silencio: el informe lo nombra). `apply()` es la parte con WordPress: guarda la copia de cada documento antes de
+ * escribir (`BACKUP`), crea las plantillas de cabecera y pie con condición «todo el sitio» y pasa colores, fuentes y
+ * ancho al kit activo. Nunca lee ni escribe datos de otro sitio: todo sale de las opciones del sitio en curso.
+ */
+final class Porto {
+	/** Copia del `_elementor_data` original de cada documento convertido (para volver atrás). */
+	const BACKUP = '_digitalisimo_porto_backup';
+	/** Marca de las plantillas creadas por esta conversión (cabecera y pie). */
+	const MADE = '_digitalisimo_porto_made';
+	/** Widgets con conversión. */
+	const WIDGETS = array( 'porto_button', 'porto_info_box', 'porto_ultimate_heading', 'porto_products', 'porto_product_categories' );
+	/** Colores de Porto por nombre de piel (`porto_vc_commons( 'colors' )`) => clave de `porto_settings`. */
+	const SKINS = array(
+		'primary'    => 'skin-color',
+		'secondary'  => 'secondary-color',
+		'tertiary'   => 'tertiary-color',
+		'quaternary' => 'quaternary-color',
+		'dark'       => 'dark-color',
+		'light'      => 'light-color',
+	);
+	/** Orden de Porto → orden de los productos de PRO. */
+	const ORDERBY = array( 'date' => 'date', 'title' => 'title', 'price' => 'price', 'popularity' => 'popularity', 'rating' => 'rating', 'rand' => 'rand', 'menu_order' => 'menu_order', 'id' => 'date' );
+
+	/* ------------------------------------------------------------------ Widgets (puro) */
+
+	/** ¿Es un widget de Porto? */
+	public static function is_porto( $type ) {
+		return 0 === strpos( (string) $type, 'porto_' );
+	}
+
+	/**
+	 * Recorre un árbol de Elementor y convierte los widgets de Porto con equivalente. `$ctx`: `palette` (clave de
+	 * `porto_settings` => color), `terms` (slug de categoría de producto => id).
+	 *
+	 * @return array{0:array,1:array} elementos y informe (`converted` tipo => n, `kept` tipo => n, `notes` textos).
+	 */
+	public static function convert_elements( array $elements, array $ctx = array() ) {
+		$report = array( 'converted' => array(), 'kept' => array(), 'notes' => array() );
+		$out    = self::walk( $elements, $ctx, $report );
+		return array( $out, $report );
+	}
+
+	private static function walk( array $elements, array $ctx, array &$report ) {
+		$out = array();
+		foreach ( $elements as $el ) {
+			if ( ! is_array( $el ) ) {
+				continue;
+			}
+			$type = (string) ( $el['widgetType'] ?? '' );
+			if ( 'widget' === ( $el['elType'] ?? '' ) && self::is_porto( $type ) ) {
+				$new = in_array( $type, self::WIDGETS, true ) ? self::widget( $el, $ctx, $report ) : null;
+				if ( null === $new ) {
+					$report['kept'][ $type ] = ( $report['kept'][ $type ] ?? 0 ) + 1;
+					$out[]                   = $el;
+					continue;
+				}
+				$report['converted'][ $type ] = ( $report['converted'][ $type ] ?? 0 ) + 1;
+				foreach ( $new as $piece ) {
+					$out[] = $piece;
+				}
+				continue;
+			}
+			if ( ! empty( $el['elements'] ) && is_array( $el['elements'] ) ) {
+				$el['elements'] = self::walk( $el['elements'], $ctx, $report );
+			}
+			$out[] = $el;
+		}
+		return $out;
+	}
+
+	/** Un widget de Porto → lista de elementos (uno, o dos para el título con subtítulo). */
+	private static function widget( array $el, array $ctx, array &$report ) {
+		$s    = (array) ( $el['settings'] ?? array() );
+		$id   = (string) ( $el['id'] ?? substr( md5( wp_json_encode_safe( $el ) ), 0, 7 ) );
+		$keep = self::common( $s );
+		switch ( (string) $el['widgetType'] ) {
+			case 'porto_button':
+				return array( self::make( $id, 'button', $keep + self::button( $s, $ctx ) ) );
+			case 'porto_info_box':
+				return array( self::make( $id, ...self::info_box( $s, $keep ) ) );
+			case 'porto_ultimate_heading':
+				return self::ultimate_heading( $id, $s, $keep );
+			case 'porto_products':
+				// Porto pinta el título encima de la lista; con categorías que no existen no pinta ningún producto.
+				$out   = array();
+				$query = self::products( $s, $ctx, $report );
+				if ( '' !== trim( (string) ( $s['title'] ?? '' ) ) ) {
+					$out[] = self::make( substr( md5( $id . '-title' ), 0, 7 ), 'heading', array( 'title' => (string) $s['title'], 'header_size' => 'h2', 'align' => 'center' ) );
+				}
+				if ( null !== $query ) {
+					$out[] = self::make( $id, 'woocommerce-products', $keep + $query );
+				}
+				return $out ? $out : array( self::make( $id, 'spacer', $keep + array( 'space' => array( 'unit' => 'px', 'size' => 0 ) ) ) );
+			case 'porto_product_categories':
+				return array( self::make( $id, 'wc-categories', $keep + self::categories( $s ) ) );
+		}
+		return null;
+	}
+
+	/** Ajustes de la pestaña Avanzado (márgenes, rellenos, clases, fondo, visibilidad): son del núcleo y pasan tal cual. */
+	private static function common( array $s ) {
+		$out = array();
+		foreach ( $s as $k => $v ) {
+			if ( 0 === strpos( (string) $k, '_' ) || in_array( (string) $k, array( 'hide_desktop', 'hide_tablet', 'hide_mobile' ), true ) ) {
+				$out[ $k ] = $v;
+			}
+		}
+		return $out;
+	}
+
+	private static function make( $id, $type, array $settings ) {
+		return array( 'id' => (string) $id, 'elType' => 'widget', 'widgetType' => (string) $type, 'settings' => $settings, 'elements' => array() );
+	}
+
+	private static function button( array $s, array $ctx ) {
+		$out  = array( 'text' => (string) ( $s['title'] ?? 'Click Here' ) );
+		$link = self::link( $s['link'] ?? null );
+		if ( $link ) {
+			$out['link'] = $link;
+		}
+		$size        = (string) ( $s['size'] ?? 'md' );
+		$out['size'] = in_array( $size, array( 'xs', 'sm', 'md', 'lg', 'xl' ), true ) ? $size : 'md';
+		if ( 'yes' === ( $s['is_block'] ?? '' ) ) {
+			$out['align'] = 'justify';
+		} elseif ( in_array( (string) ( $s['align'] ?? '' ), array( 'left', 'center', 'right', 'justify' ), true ) ) {
+			$out['align'] = (string) $s['align'];
+		}
+		$skin  = (string) ( $s['skin'] ?? 'primary' );
+		$color = self::SKINS[ $skin ] ?? '';
+		if ( '' !== $color && ! empty( $ctx['palette'][ $color ] ) ) {
+			$out['background_color']  = (string) $ctx['palette'][ $color ];
+			$out['button_text_color'] = (string) ( $ctx['palette'][ $color . '-inverse' ] ?? '#ffffff' );
+		}
+		foreach ( array( 'btn_color' => 'button_text_color', 'background_color' => 'background_color', 'btn_hover_color' => 'hover_color', 'background_hover_color' => 'button_background_hover_color', 'border_color' => 'border_color' ) as $from => $to ) {
+			if ( ! empty( $s[ $from ] ) ) {
+				$out[ $to ] = (string) $s[ $from ];
+			}
+		}
+		if ( ! empty( $s['icon_cls'] ) && is_array( $s['icon_cls'] ) && ! empty( $s['icon_cls']['value'] ) ) {
+			$out['selected_icon'] = $s['icon_cls'];
+			$out['icon_align']    = 'right' === ( $s['icon_pos'] ?? '' ) ? 'row-reverse' : 'row';
+		}
+		if ( ! empty( $s['br_radius'] ) ) {
+			$out['border_radius'] = $s['br_radius'];
+		}
+		return self::typography( $s, 'btn_typograhy', 'typography', $out );
+	}
+
+	/** Caja de información: con imagen → `image-box`; con icono → `icon-box`. Devuelve [tipo, ajustes]. */
+	private static function info_box( array $s, array $keep ) {
+		$out   = $keep;
+		$image = 'custom' === ( $s['icon_type'] ?? 'icon' );
+		$out['title_text']       = (string) ( $s['title'] ?? '' );
+		$out['description_text'] = trim( (string) ( $s['subtitle'] ?? '' ) . ( '' !== (string) ( $s['subtitle'] ?? '' ) && '' !== (string) ( $s['content'] ?? '' ) ? "\n" : '' ) . (string) ( $s['content'] ?? '' ) );
+		$link = self::link( $s['link'] ?? null );
+		if ( $link && 'none' !== ( $s['read_more'] ?? 'none' ) ) {
+			$out['link'] = $link;
+		}
+		$pos             = (string) ( $s['pos'] ?? 'default' );
+		$out['position'] = in_array( $pos, array( 'left', 'default' ), true ) ? 'left' : ( in_array( $pos, array( 'right', 'heading-right' ), true ) ? 'right' : 'top' );
+		$tag = (string) ( $s['heading_tag'] ?? 'h3' );
+		$out['title_size'] = in_array( $tag, array( 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'div', 'span', 'p' ), true ) ? $tag : 'h3';
+		if ( ! empty( $s['h_align'] ) ) {
+			$out['text_align'] = (string) $s['h_align'];
+		}
+		if ( ! empty( $s['title_font_color1'] ) ) {
+			$out['title_color'] = (string) $s['title_font_color1'];
+		}
+		if ( ! empty( $s['desc_font_color1'] ) ) {
+			$out['description_color'] = (string) $s['desc_font_color1'];
+		}
+		$out = self::typography( $s, 'title_google_font_style', 'title_typography', $out );
+		$out = self::typography( $s, 'desc_google_font_style', 'description_typography', $out );
+		if ( $image ) {
+			$out['image'] = is_array( $s['icon_img'] ?? null ) ? $s['icon_img'] : array( 'url' => (string) ( $s['icon_img_url'] ?? '' ) );
+			if ( ! empty( $s['img_width'] ) && is_array( $s['img_width'] ) ) {
+				// image-box mide la imagen en % de la caja; Porto en px: se pasa el ancho en px (unidad que el control admite).
+				$out['image_size'] = $s['img_width'];
+			}
+			return array( 'image-box', $out );
+		}
+		$out['selected_icon'] = is_array( $s['icon_cl'] ?? null ) ? $s['icon_cl'] : array( 'value' => 'fas fa-star', 'library' => 'fa-solid' );
+		if ( ! empty( $s['icon_color'] ) ) {
+			$out['primary_color'] = (string) $s['icon_color'];
+		}
+		if ( ! empty( $s['icon_size'] ) ) {
+			$out['icon_size'] = $s['icon_size'];
+		}
+		if ( ! empty( $s['icon_color_bg'] ) ) {
+			$out['view']          = 'stacked';
+			$out['primary_color'] = (string) $s['icon_color_bg'];
+			if ( ! empty( $s['icon_color'] ) ) {
+				$out['secondary_color'] = (string) $s['icon_color'];
+			}
+		}
+		return array( 'icon-box', $out );
+	}
+
+	/** Título con subtítulo de Porto → `heading` y, si hay subtítulo, un `text-editor` justo debajo. */
+	private static function ultimate_heading( $id, array $s, array $keep ) {
+		$tag     = (string) ( $s['heading_tag'] ?? 'h2' );
+		$align   = (string) ( $s['alignment'] ?? '' );
+		$heading = $keep + array(
+			'title'       => (string) ( $s['main_heading'] ?? '' ),
+			'header_size' => in_array( $tag, array( 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'div', 'span', 'p' ), true ) ? $tag : 'h2',
+		);
+		if ( in_array( $align, array( 'left', 'center', 'right', 'justify' ), true ) ) {
+			$heading['align'] = $align;
+		}
+		if ( ! empty( $s['main_heading_color1'] ) ) {
+			$heading['title_color'] = (string) $s['main_heading_color1'];
+		}
+		if ( isset( $s['main_heading_margin_bottom'] ) && '' !== (string) $s['main_heading_margin_bottom'] ) {
+			$heading['_margin'] = array( 'top' => '0', 'right' => '0', 'bottom' => self::css_number( $s['main_heading_margin_bottom'] ), 'left' => '0', 'unit' => self::css_unit( $s['main_heading_margin_bottom'] ), 'isLinked' => false );
+		}
+		$heading = self::typography( $s, 'main_heading_typography', 'typography', $heading );
+		$out     = array( self::make( $id, 'heading', $heading ) );
+		if ( '' !== trim( wp_strip_all_tags_safe( (string) ( $s['content'] ?? '' ) ) ) ) {
+			$text = array( 'editor' => (string) $s['content'] );
+			if ( isset( $heading['align'] ) ) {
+				$text['align'] = $heading['align'];
+			}
+			if ( ! empty( $s['sub_heading_color1'] ) ) {
+				$text['text_color'] = (string) $s['sub_heading_color1'];
+			}
+			$text  = self::typography( $s, 'sub_heading_typography', 'typography', $text );
+			$out[] = self::make( substr( md5( $id . '-sub' ), 0, 7 ), 'text-editor', $text );
+		}
+		return $out;
+	}
+
+	/** Consulta de PRO para los productos de Porto, o null si Porto no mostraba ninguno (sólo categorías inexistentes). */
+	private static function products( array $s, array $ctx, array &$report ) {
+		$count   = (int) ( is_array( $s['count'] ?? null ) ? ( $s['count']['size'] ?? 0 ) : ( $s['count'] ?? 0 ) );
+		$columns = max( 1, min( 12, (int) ( $s['columns'] ?? 4 ) ) );
+		$count   = $count > 0 ? $count : $columns;
+		$out     = array(
+			'columns'        => (string) $columns,
+			'rows'           => (string) max( 1, (int) ceil( $count / $columns ) ),
+			'paginate'       => '',
+			'query_post_type' => 'product',
+		);
+		$status = (string) ( $s['status'] ?? '' );
+		if ( 'featured' === $status ) {
+			$out['query_post_type'] = 'featured';
+		} elseif ( 'on_sale' === $status ) {
+			$out['query_post_type'] = 'sale';
+		}
+		$cats = array_filter( array_map( 'trim', explode( ',', (string) ( $s['category'] ?? '' ) ) ) );
+		if ( $cats ) {
+			$ids     = array();
+			$missing = array();
+			foreach ( $cats as $c ) {
+				if ( ctype_digit( $c ) ) {
+					$ids[] = $c;
+				} elseif ( isset( $ctx['terms'][ $c ] ) ) {
+					$ids[] = (string) $ctx['terms'][ $c ];
+				} else {
+					$missing[] = $c;
+				}
+			}
+			if ( $missing ) {
+				$report['notes'][] = sprintf( 'Productos de Porto: la categoría «%s» no existe en este sitio.', implode( ', ', $missing ) ) . ( $ids ? ' Se listan las que sí existen.' : ' Porto no mostraba ningún producto ahí: se conserva sólo el título.' );
+			}
+			if ( ! $ids ) {
+				return null;
+			}
+			$out['query_include']          = array( 'terms' );
+			$out['query_include_term_ids'] = $ids;
+		}
+		$orderby = (string) ( $s['orderby'] ?? 'date' );
+		$out['query_orderby'] = self::ORDERBY[ $orderby ] ?? 'date';
+		$out['query_order']   = 'ASC' === strtoupper( (string) ( $s['order'] ?? 'DESC' ) ) ? 'asc' : 'desc';
+		if ( ! empty( $s['ids'] ) ) {
+			$out['query_post_type'] = 'by_id';
+			$out['query_posts_ids'] = array_values( array_filter( array_map( 'trim', explode( ',', (string) $s['ids'] ) ) ) );
+		}
+		if ( in_array( (string) ( $s['view'] ?? '' ), array( 'products-slider', 'slider' ), true ) ) {
+			$report['notes'][] = 'Productos de Porto en carrusel: pasan a cuadrícula (mismo número de columnas y productos).';
+		}
+		return $out;
+	}
+
+	private static function categories( array $s ) {
+		$out = array(
+			'number'  => (string) max( 1, (int) ( $s['number'] ?? 4 ) ),
+			'columns' => (string) max( 1, min( 12, (int) ( $s['columns'] ?? 4 ) ) ),
+			'orderby' => in_array( (string) ( $s['orderby'] ?? 'name' ), array( 'name', 'slug', 'description', 'count' ), true ) ? (string) $s['orderby'] : 'name',
+			'order'   => 'DESC' === strtoupper( (string) ( $s['order'] ?? 'ASC' ) ) ? 'desc' : 'asc',
+		);
+		if ( ! empty( $s['ids'] ) ) {
+			$out['source']     = 'by_id';
+			$out['categories'] = array_values( array_filter( array_map( 'trim', explode( ',', (string) $s['ids'] ) ) ) );
+		} elseif ( isset( $s['parent'] ) && '' !== (string) $s['parent'] ) {
+			$out['source'] = 'by_parent';
+			$out['parent'] = (string) $s['parent'];
+		}
+		$out['hide_empty'] = 'yes' === ( $s['hide_empty'] ?? '' ) ? 'yes' : '';
+		return $out;
+	}
+
+	/** Grupo de tipografía de Porto (`<grupo>_typography`, `<grupo>_font_size`…) → el de Elementor con otro prefijo. */
+	private static function typography( array $s, $from, $to, array $out ) {
+		foreach ( $s as $k => $v ) {
+			if ( 0 === strpos( (string) $k, $from . '_' ) ) {
+				$out[ $to . substr( (string) $k, strlen( $from ) ) ] = $v;
+			}
+		}
+		return $out;
+	}
+
+	private static function link( $link ) {
+		if ( ! is_array( $link ) || '' === (string) ( $link['url'] ?? '' ) ) {
+			return null;
+		}
+		return array( 'url' => (string) $link['url'], 'is_external' => (string) ( $link['is_external'] ?? '' ), 'nofollow' => (string) ( $link['nofollow'] ?? '' ), 'custom_attributes' => (string) ( $link['custom_attributes'] ?? '' ) );
+	}
+
+	private static function css_number( $v ) {
+		return preg_match( '/^\s*(-?\d*\.?\d+)/', (string) $v, $m ) ? $m[1] : '0';
+	}
+
+	private static function css_unit( $v ) {
+		return preg_match( '/(px|rem|em|%|vh|vw)\s*$/', (string) $v, $m ) ? $m[1] : 'px';
+	}
+
+	/* ------------------------------------------------------------------ Kit (puro) */
+
+	/**
+	 * Colores, fuentes y ancho de Porto → ajustes del kit de Elementor (se fusionan con los del kit, sin borrar nada).
+	 * `$porto` es `porto_settings` ya deserializado.
+	 */
+	public static function kit_settings( array $porto ) {
+		$color = static function ( $key ) use ( $porto ) {
+			$v = $porto[ $key ] ?? '';
+			return is_string( $v ) && preg_match( '/^#[0-9a-f]{3,8}$/i', $v ) ? $v : '';
+		};
+		$font  = static function ( $key ) use ( $porto ) {
+			return is_array( $porto[ $key ] ?? null ) ? $porto[ $key ] : array();
+		};
+		$out    = array();
+		$system = array();
+		foreach ( array( 'primary' => array( 'Primary', 'skin-color' ), 'secondary' => array( 'Secondary', 'secondary-color' ), 'accent' => array( 'Accent', 'tertiary-color' ) ) as $id => list( $title, $key ) ) {
+			if ( '' !== $color( $key ) ) {
+				$system[] = array( '_id' => $id, 'title' => $title, 'color' => $color( $key ) );
+			}
+		}
+		$body = $font( 'body-font' );
+		if ( ! empty( $body['color'] ) ) {
+			$system[] = array( '_id' => 'text', 'title' => 'Text', 'color' => (string) $body['color'] );
+		}
+		if ( $system ) {
+			$out['system_colors'] = $system;
+		}
+		$typo = array();
+		foreach ( array( 'primary' => array( 'Primary', 'h1-font' ), 'secondary' => array( 'Secondary', 'h3-font' ), 'text' => array( 'Text', 'body-font' ), 'accent' => array( 'Accent', 'menu-font' ) ) as $id => list( $title, $key ) ) {
+			$f = $font( $key );
+			if ( empty( $f['font-family'] ) ) {
+				continue;
+			}
+			$row = array( '_id' => $id, 'title' => $title, 'typography_typography' => 'custom', 'typography_font_family' => (string) $f['font-family'] );
+			if ( ! empty( $f['font-weight'] ) ) {
+				$row['typography_font_weight'] = (string) $f['font-weight'];
+			}
+			$typo[] = $row;
+		}
+		if ( $typo ) {
+			$out['system_typography'] = $typo;
+		}
+		foreach ( array( 'body' => 'body-font', 'h1' => 'h1-font', 'h2' => 'h2-font', 'h3' => 'h3-font', 'h4' => 'h4-font', 'h5' => 'h5-font', 'h6' => 'h6-font' ) as $el => $key ) {
+			$f = $font( $key );
+			if ( ! empty( $f['font-family'] ) ) {
+				$out[ $el . '_typography_typography' ]  = 'custom';
+				$out[ $el . '_typography_font_family' ] = (string) $f['font-family'];
+			}
+			if ( ! empty( $f['font-weight'] ) ) {
+				$out[ $el . '_typography_typography' ]  = 'custom';
+				$out[ $el . '_typography_font_weight' ] = (string) $f['font-weight'];
+			}
+			if ( ! empty( $f['font-size'] ) && preg_match( '/^(\d*\.?\d+)(px|rem|em)$/', (string) $f['font-size'], $m ) ) {
+				$out[ $el . '_typography_typography' ] = 'custom';
+				$out[ $el . '_typography_font_size' ]  = array( 'unit' => $m[2], 'size' => (float) $m[1], 'sizes' => array() );
+			}
+			if ( ! empty( $f['line-height'] ) && preg_match( '/^(\d*\.?\d+)(px|em)?$/', (string) $f['line-height'], $m ) ) {
+				$out[ $el . '_typography_line_height' ] = array( 'unit' => $m[2] ?? 'px', 'size' => (float) $m[1], 'sizes' => array() );
+			}
+			if ( ! empty( $f['color'] ) && preg_match( '/^#[0-9a-f]{3,8}$/i', (string) $f['color'] ) ) {
+				$out[ $el . '_color' ] = (string) $f['color'];
+			}
+		}
+		if ( '' !== $color( 'skin-color' ) ) {
+			$out['link_normal_color']       = $color( 'skin-color' );
+			$out['button_background_color'] = $color( 'skin-color' );
+			$out['button_text_color']       = $color( 'skin-color-inverse' ) ? $color( 'skin-color-inverse' ) : '#ffffff';
+		}
+		$width = (int) ( $porto['container-width'] ?? 0 );
+		if ( $width >= 600 && $width <= 2400 ) {
+			$out['container_width'] = array( 'unit' => 'px', 'size' => $width, 'sizes' => array() );
+		}
+		return $out;
+	}
+
+	/* ------------------------------------------------------------------ Cabecera y pie (puro) */
+
+	/**
+	 * Diseño del constructor de cabecera de Porto → `_elementor_data` de una plantilla de cabecera. `$layout`: las zonas
+	 * (`top_left`, `main_right`, `mobile_main_left`…) con su JSON de elementos tal como lo guarda Porto. `$ctx`: `menus`
+	 * (ubicación de Porto => id del menú), `porto` (opciones). Escritorio y móvil van en filas separadas con la
+	 * visibilidad de Elementor; lo que no tiene equivalente se informa.
+	 *
+	 * @return array{0:array,1:array} datos y avisos.
+	 */
+	public static function header_document( array $layout, array $ctx = array() ) {
+		$notes = array();
+		$porto = (array) ( $ctx['porto'] ?? array() );
+		$rows  = array();
+		foreach ( array( 'top' => array( 'top', false ), 'main' => array( 'main', false ), 'bottom' => array( 'bottom', false ), 'mobile_top' => array( 'top', true ), 'mobile_main' => array( 'main', true ), 'mobile_bottom' => array( 'bottom', true ) ) as $zone => list( $band, $mobile ) ) {
+			$cols  = array();
+			$empty = true;
+			foreach ( array( 'left', 'center', 'right' ) as $side ) {
+				$items = json_decode( (string) ( $layout[ $zone . '_' . $side ] ?? '[]' ), true );
+				$items = is_array( $items ) ? $items : array();
+				$ws    = array();
+				foreach ( $items as $n => $item ) {
+					foreach ( (array) $item as $name => $value ) {
+						$w = self::header_item( (string) $name, $value, $ctx, $zone . $side . $n, $notes );
+						if ( $w ) {
+							$ws[] = $w;
+						}
+					}
+				}
+				$empty  = $empty && ! $ws;
+				$cols[] = array(
+					'id'       => substr( md5( 'hdr-' . $zone . $side ), 0, 7 ),
+					'elType'   => 'container',
+					'isInner'  => true,
+					'settings' => array( 'content_width' => 'full', 'flex_direction' => 'row', 'flex_align_items' => 'center', 'flex_justify_content' => 'left' === $side ? 'flex-start' : ( 'right' === $side ? 'flex-end' : 'center' ), 'flex_gap' => array( 'unit' => 'px', 'size' => 16, 'column' => '16', 'row' => '16' ), 'width' => array( 'unit' => '%', 'size' => 'center' === $side ? 20 : 40 ) ),
+					'elements' => $ws,
+				);
+			}
+			if ( $empty ) {
+				continue;
+			}
+			$row = array( 'content_width' => 'boxed', 'flex_direction' => 'row', 'flex_align_items' => 'center', 'flex_wrap' => 'nowrap' );
+			if ( 'top' === $band ) {
+				$row['background_background'] = 'classic';
+				$row['background_color']      = (string) ( $porto['header-top-bg-color'] ?? '#f4f4f4' );
+				$row['min_height']            = array( 'unit' => 'px', 'size' => (int) ( $porto['header-top-height'] ?? 48 ) );
+			} else {
+				$bg = is_array( $porto['header-bg'] ?? null ) ? (string) ( $porto['header-bg']['background-color'] ?? '' ) : '';
+				if ( '' !== $bg ) {
+					$row['background_background'] = 'classic';
+					$row['background_color']      = $bg;
+				}
+			}
+			if ( $mobile ) {
+				$row['hide_desktop'] = 'hidden-desktop';
+			} else {
+				$row['hide_tablet'] = 'hidden-tablet';
+				$row['hide_mobile'] = 'hidden-mobile';
+			}
+			$rows[] = array( 'id' => substr( md5( 'hdr-row-' . $zone ), 0, 7 ), 'elType' => 'container', 'isInner' => false, 'settings' => $row, 'elements' => $cols );
+		}
+		return array( $rows, array_values( array_unique( $notes ) ) );
+	}
+
+	private static function header_item( $name, $value, array $ctx, $seed, array &$notes ) {
+		$porto = (array) ( $ctx['porto'] ?? array() );
+		$id    = substr( md5( 'hdr-w-' . $seed . $name ), 0, 7 );
+		$menu  = static function ( $location ) use ( $ctx ) {
+			return isset( $ctx['menus'][ $location ] ) ? (string) $ctx['menus'][ $location ] : '';
+		};
+		switch ( $name ) {
+			case 'logo':
+				$logo = array( 'align' => 'left' );
+				foreach ( array( 'width' => 'logo-width', 'width_tablet' => 'logo-width-tablet', 'width_mobile' => 'logo-width-mobile' ) as $k => $opt ) {
+					if ( (int) ( $porto[ $opt ] ?? 0 ) > 0 ) {
+						$logo[ $k ] = array( 'unit' => 'px', 'size' => (int) $porto[ $opt ] );
+					}
+				}
+				return self::make( $id, 'theme-site-logo', $logo );
+			case 'main-menu':
+			case 'nav-top':
+			case 'secondary-menu':
+				$loc = array( 'main-menu' => 'main_menu', 'nav-top' => 'top_nav', 'secondary-menu' => 'secondary_menu' )[ $name ];
+				if ( '' === $menu( $loc ) ) {
+					$notes[] = sprintf( 'Cabecera de Porto: la ubicación de menú «%s» no tiene menú asignado; se omitió.', $loc );
+					return null;
+				}
+				$nav = array( 'menu' => $menu( $loc ), 'layout' => 'horizontal', 'pointer' => 'none', 'dropdown' => 'nav-top' === $name ? 'none' : 'tablet', 'toggle' => 'burger' );
+				if ( 'nav-top' === $name ) {
+					$nav['menu_typography_typography'] = 'custom';
+					$nav['menu_typography_font_size']  = array( 'unit' => 'px', 'size' => (int) ( $porto['header-top-font-size'] ?? 12 ) );
+				} elseif ( ! empty( $porto['menu-text-transform'] ) ) {
+					$nav['menu_typography_typography']     = 'custom';
+					$nav['menu_typography_text_transform'] = (string) $porto['menu-text-transform'];
+				}
+				return self::make( $id, 'nav-menu', $nav );
+			case 'menu-icon':
+				// El botón de menú móvil de Porto: el menú principal en modo desplegable, sólo en tableta y móvil.
+				if ( '' === $menu( 'main_menu' ) ) {
+					return null;
+				}
+				return self::make( $id, 'nav-menu', array( 'menu' => $menu( 'main_menu' ), 'layout' => 'dropdown', 'toggle' => 'burger', 'hide_desktop' => 'hidden-desktop' ) );
+			case 'search-form':
+				// Porto busca productos («search-type» = product): el buscador de productos de WooCommerce hace lo mismo.
+				if ( 'product' === ( $porto['search-type'] ?? '' ) ) {
+					return self::make( $id, 'wp-widget-woocommerce_product_search', array( 'wp' => array( 'title' => '' ) ) );
+				}
+				return self::make( $id, 'search-form', array( 'skin' => 'classic', 'placeholder' => (string) ( $porto['search-placeholder'] ?? '' ) ) );
+			case 'mini-cart':
+				return self::make( $id, 'woocommerce-menu-cart', array( 'icon' => 'cart-solid', 'items_indicator' => 'bubble', 'hide_empty_indicator' => '' ) );
+			case 'wishlist':
+				$notes[] = 'Cabecera de Porto: el icono de lista de deseos depende de un plugin de favoritos (YITH) que no está activo; se omitió.';
+				return null;
+			case 'html':
+			case 'custom-html':
+				return self::make( $id, 'html', array( 'html' => is_string( $value ) ? $value : '' ) );
+			case 'social':
+				$notes[] = 'Cabecera de Porto: los iconos sociales se configuran en las opciones de Porto; añádelos con el widget de iconos sociales.';
+				return null;
+		}
+		$notes[] = sprintf( 'Cabecera de Porto: el elemento «%s» no tiene equivalente automático; se omitió.', $name );
+		return null;
+	}
+
+	/**
+	 * Pie de Porto (áreas `footer-column-1…4`, copyright y logos de pago) → `_elementor_data` de una plantilla de pie.
+	 * `$sidebars`: área => lista de ids de widget. `$widgets`: id_base => instancias (las opciones `widget_<id_base>`).
+	 *
+	 * @return array{0:array,1:array} datos y avisos.
+	 */
+	public static function footer_document( array $sidebars, array $widgets, array $porto, array $media = array() ) {
+		$notes = array();
+		$cols  = array();
+		for ( $i = 1; $i <= 4; $i++ ) {
+			$area = 'footer-column-' . $i;
+			$ws   = array();
+			foreach ( (array) ( $sidebars[ $area ] ?? array() ) as $wid ) {
+				if ( ! preg_match( '/^(.+)-(\d+)$/', (string) $wid, $m ) ) {
+					continue;
+				}
+				$inst = $widgets[ $m[1] ][ (int) $m[2] ] ?? null;
+				if ( ! is_array( $inst ) ) {
+					continue;
+				}
+				foreach ( self::footer_widget( $m[1], $inst, 'ftr-' . $wid, $notes ) as $w ) {
+					$ws[] = $w;
+				}
+			}
+			if ( $ws ) {
+				$cols[] = array( 'id' => substr( md5( 'ftr-col-' . $i ), 0, 7 ), 'elType' => 'container', 'isInner' => true, 'settings' => array( 'content_width' => 'full', 'flex_direction' => 'column', 'width' => array( 'unit' => '%', 'size' => 25 ), 'width_mobile' => array( 'unit' => '%', 'size' => 100 ) ), 'elements' => $ws );
+			}
+		}
+		$bg   = is_array( $porto['footer-bg'] ?? null ) ? (string) ( $porto['footer-bg']['background-color'] ?? '' ) : '';
+		$main = array( 'content_width' => 'boxed', 'flex_direction' => 'row', 'flex_direction_mobile' => 'column', 'flex_gap' => array( 'unit' => 'px', 'size' => 30, 'column' => '30', 'row' => '30' ), 'padding' => array( 'unit' => 'px', 'top' => '50', 'right' => '0', 'bottom' => '30', 'left' => '0', 'isLinked' => false ) );
+		if ( '' !== $bg ) {
+			$main['background_background'] = 'classic';
+			$main['background_color']      = $bg;
+		}
+		$color = (string) ( $porto['footer-text-color'] ?? '' );
+		$rows  = array();
+		if ( $cols ) {
+			$rows[] = array( 'id' => substr( md5( 'ftr-main' ), 0, 7 ), 'elType' => 'container', 'isInner' => false, 'settings' => $main, 'elements' => $cols );
+		}
+		$bottom = array();
+		$copy   = (string) ( $porto['footer-copyright'] ?? '' );
+		if ( '' !== trim( $copy ) ) {
+			$text = array( 'editor' => '<p>' . html_entity_decode_safe( $copy ) . '</p>', 'align' => in_array( (string) ( $porto['footer-copyright-pos'] ?? 'center' ), array( 'left', 'right', 'center' ), true ) ? (string) ( $porto['footer-copyright-pos'] ?? 'center' ) : 'center' );
+			$bc   = (string) ( $porto['footer-bottom-text-color'] ?? '' );
+			if ( '' !== $bc ) {
+				$text['text_color'] = $bc;
+			}
+			$bottom[] = self::make( substr( md5( 'ftr-copy' ), 0, 7 ), 'text-editor', $text );
+		}
+		if ( ! empty( $porto['footer-payments'] ) && is_array( $porto['footer-payments-image'] ?? null ) && ! empty( $porto['footer-payments-image']['url'] ) ) {
+			$bottom[] = self::make( substr( md5( 'ftr-pay' ), 0, 7 ), 'image', array( 'image' => array( 'url' => (string) $porto['footer-payments-image']['url'], 'id' => (int) ( $porto['footer-payments-image']['id'] ?? 0 ) ), 'align' => 'center' ) );
+		}
+		if ( $bottom ) {
+			$bset = array( 'content_width' => 'boxed', 'flex_direction' => 'row', 'flex_direction_mobile' => 'column', 'flex_justify_content' => 'space-between', 'flex_align_items' => 'center' );
+			$bbg  = is_array( $porto['footer-bottom-bg'] ?? null ) ? (string) ( $porto['footer-bottom-bg']['background-color'] ?? '' ) : '';
+			if ( '' !== $bbg ) {
+				$bset['background_background'] = 'classic';
+				$bset['background_color']      = $bbg;
+			}
+			$rows[] = array( 'id' => substr( md5( 'ftr-bottom' ), 0, 7 ), 'elType' => 'container', 'isInner' => false, 'settings' => $bset, 'elements' => $bottom );
+		}
+		if ( '' !== $color ) {
+			$notes[] = sprintf( 'Pie de Porto: el color de texto (%s) se aplica en cada texto; los enlaces toman el color del kit.', $color );
+		}
+		return array( $rows, array_values( array_unique( $notes ) ) );
+	}
+
+	private static function footer_widget( $base, array $inst, $seed, array &$notes ) {
+		$out   = array();
+		$title = trim( (string) ( $inst['title'] ?? '' ) );
+		if ( '' !== $title && in_array( $base, array( 'text', 'custom_html', 'media_image', 'nav_menu' ), true ) ) {
+			$out[] = self::make( substr( md5( $seed . '-t' ), 0, 7 ), 'heading', array( 'title' => $title, 'header_size' => 'h4' ) );
+		}
+		switch ( $base ) {
+			case 'text':
+				$out[] = self::make( substr( md5( $seed ), 0, 7 ), 'text-editor', array( 'editor' => ! empty( $inst['filter'] ) && empty( $inst['visual'] ) ? wpautop_safe( (string) ( $inst['text'] ?? '' ) ) : (string) ( $inst['text'] ?? '' ) ) );
+				break;
+			case 'custom_html':
+				$out[] = self::make( substr( md5( $seed ), 0, 7 ), 'html', array( 'html' => (string) ( $inst['content'] ?? '' ) ) );
+				break;
+			case 'media_image':
+				$img = array( 'image' => array( 'id' => (int) ( $inst['attachment_id'] ?? 0 ), 'url' => (string) ( $inst['url'] ?? '' ) ), 'image_size' => (string) ( $inst['size'] ?? 'medium' ) );
+				if ( 'custom' === ( $inst['link_type'] ?? '' ) && '' !== (string) ( $inst['link_url'] ?? '' ) ) {
+					$img['link_to'] = 'custom';
+					$img['link']    = array( 'url' => (string) $inst['link_url'], 'is_external' => ! empty( $inst['link_target_blank'] ) ? 'on' : '' );
+				}
+				$out[] = self::make( substr( md5( $seed ), 0, 7 ), 'image', $img );
+				break;
+			case 'nav_menu':
+				if ( ! empty( $inst['nav_menu'] ) ) {
+					$out[] = self::make( substr( md5( $seed ), 0, 7 ), 'nav-menu', array( 'menu' => (string) $inst['nav_menu'], 'layout' => 'vertical', 'pointer' => 'none', 'dropdown' => 'none' ) );
+				}
+				break;
+			default:
+				// Cualquier otro widget de WordPress: Elementor lo pinta tal cual con `wp-widget-<id_base>`.
+				$out[] = self::make( substr( md5( $seed ), 0, 7 ), 'wp-widget-' . $base, array( 'wp' => $inst ) );
+				$notes[] = sprintf( 'Pie de Porto: el widget «%s» pasa como widget de WordPress dentro del pie.', $base );
+		}
+		return $out;
+	}
+
+	/* ------------------------------------------------------------------ Con WordPress */
+
+	/** Opciones de Porto del sitio en curso (o array vacío). */
+	public static function porto_settings() {
+		$v = get_option( 'porto_settings' );
+		return is_array( $v ) ? $v : array();
+	}
+
+	/** ¿Hay rastro de Porto en este sitio (tema activo, padre de un hijo, o sus opciones)? */
+	public static function present() {
+		$t = function_exists( 'wp_get_theme' ) ? wp_get_theme() : null;
+		return ( $t && ( 'porto' === $t->get_template() ) ) || (bool) self::porto_settings();
+	}
+
+	/** Contexto de conversión del sitio en curso: paleta de Porto, categorías de producto y menús por ubicación. */
+	public static function context() {
+		$porto   = self::porto_settings();
+		$palette = array();
+		foreach ( $porto as $k => $v ) {
+			if ( is_string( $v ) && preg_match( '/-color(-inverse)?$/', (string) $k ) ) {
+				$palette[ $k ] = $v;
+			}
+		}
+		$terms = array();
+		if ( taxonomy_exists( 'product_cat' ) ) {
+			foreach ( (array) get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => false ) ) as $t ) {
+				if ( is_object( $t ) ) {
+					$terms[ $t->slug ] = (int) $t->term_id;
+				}
+			}
+		}
+		$mods  = get_option( 'theme_mods_' . ( function_exists( 'get_option' ) ? get_option( 'stylesheet' ) : '' ) );
+		$locs  = is_array( $mods ) && is_array( $mods['nav_menu_locations'] ?? null ) ? $mods['nav_menu_locations'] : array();
+		if ( ! $locs ) {
+			$parent = get_option( 'theme_mods_porto' );
+			$locs   = is_array( $parent ) && is_array( $parent['nav_menu_locations'] ?? null ) ? $parent['nav_menu_locations'] : array();
+		}
+		return array( 'palette' => $palette, 'terms' => $terms, 'menus' => $locs, 'porto' => $porto );
+	}
+
+	/**
+	 * Convierte todos los documentos de Elementor (no revisiones) con widgets de Porto, crea la cabecera y el pie como
+	 * plantillas del Theme Builder (condición «todo el sitio») y pasa colores, fuentes y ancho al kit activo. Con
+	 * `$dry` no escribe nada. Idempotente: un documento ya convertido no se toca; las plantillas se crean una vez.
+	 *
+	 * @return array informe.
+	 */
+	public static function apply( $dry = false ) {
+		global $wpdb;
+		$ctx    = self::context();
+		$report = array( 'documents' => array(), 'converted' => array(), 'kept' => array(), 'notes' => array(), 'header' => 0, 'footer' => 0, 'kit' => 0 );
+		$ids    = $wpdb->get_col( "SELECT pm.post_id FROM {$wpdb->postmeta} pm JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = '_elementor_data' AND pm.meta_value LIKE '%\"widgetType\":\"porto\\_%' AND p.post_type <> 'revision'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		foreach ( array_map( 'intval', (array) $ids ) as $post_id ) {
+			$raw  = (string) get_post_meta( $post_id, '_elementor_data', true );
+			$data = json_decode( $raw, true );
+			if ( ! is_array( $data ) ) {
+				continue;
+			}
+			list( $new, $r ) = self::convert_elements( $data, $ctx );
+			foreach ( array( 'converted', 'kept' ) as $k ) {
+				foreach ( $r[ $k ] as $t => $n ) {
+					$report[ $k ][ $t ] = ( $report[ $k ][ $t ] ?? 0 ) + $n;
+				}
+			}
+			$report['notes'] = array_merge( $report['notes'], $r['notes'] );
+			if ( ! $r['converted'] ) {
+				continue;
+			}
+			$report['documents'][] = $post_id;
+			if ( $dry ) {
+				continue;
+			}
+			if ( '' === (string) get_post_meta( $post_id, self::BACKUP, true ) ) {
+				update_post_meta( $post_id, self::BACKUP, wp_slash( $raw ) );
+			}
+			update_post_meta( $post_id, '_elementor_data', wp_slash( wp_json_encode( $new ) ) );
+			delete_post_meta( $post_id, '_elementor_css' );
+			delete_post_meta( $post_id, '_elementor_element_cache' );
+		}
+		$porto   = $ctx['porto'];
+		$layouts = get_option( 'porto_header_builder_layouts' );
+		$builder = get_option( 'porto_header_builder' );
+		$sel     = is_array( $builder ) ? (string) ( $builder['selected_layout'] ?? '' ) : '';
+		if ( 'header_builder' === ( $porto['header-type-select'] ?? '' ) && is_array( $layouts ) && isset( $layouts[ $sel ]['elements'] ) ) {
+			list( $doc, $notes ) = self::header_document( (array) $layouts[ $sel ]['elements'], $ctx );
+			$report['notes']     = array_merge( $report['notes'], $notes );
+			$report['header']    = $dry ? count( $doc ) : self::template( 'header', 'Cabecera (desde Porto)', $doc );
+		} elseif ( $porto ) {
+			$report['notes'][] = 'Cabecera de Porto: usa uno de sus diseños predefinidos (no el constructor); no se convirtió.';
+		}
+		if ( $porto ) {
+			$widgets = array();
+			foreach ( array( 'text', 'custom_html', 'media_image', 'nav_menu', 'block' ) as $base ) {
+				$widgets[ $base ] = (array) get_option( 'widget_' . $base, array() );
+			}
+			$sidebars = (array) get_option( 'sidebars_widgets', array() );
+			foreach ( $sidebars as $area => $list ) {
+				foreach ( (array) $list as $wid ) {
+					if ( preg_match( '/^(.+)-\d+$/', (string) $wid, $m ) && ! isset( $widgets[ $m[1] ] ) ) {
+						$widgets[ $m[1] ] = (array) get_option( 'widget_' . $m[1], array() );
+					}
+				}
+			}
+			list( $doc, $notes ) = self::footer_document( $sidebars, $widgets, $porto );
+			$report['notes']     = array_merge( $report['notes'], $notes );
+			$report['footer']    = $dry ? count( $doc ) : self::template( 'footer', 'Pie (desde Porto)', $doc );
+			$kit                 = self::kit_settings( $porto );
+			$kit_id              = (int) get_option( 'elementor_active_kit' );
+			if ( $kit && $kit_id ) {
+				$report['kit'] = count( $kit );
+				if ( ! $dry ) {
+					$cur = get_post_meta( $kit_id, '_elementor_page_settings', true );
+					$cur = is_array( $cur ) ? $cur : array();
+					if ( ! get_post_meta( $kit_id, self::BACKUP, true ) ) {
+						update_post_meta( $kit_id, self::BACKUP, wp_slash( wp_json_encode( $cur ) ) );
+					}
+					update_post_meta( $kit_id, '_elementor_page_settings', array_merge( $cur, $kit ) );
+					delete_post_meta( $kit_id, '_elementor_css' );
+				}
+			}
+			$logo = is_array( $porto['logo'] ?? null ) ? (int) ( $porto['logo']['id'] ?? 0 ) : 0;
+			if ( $logo && ! $dry && ! get_theme_mod( 'custom_logo' ) ) {
+				set_theme_mod( 'custom_logo', $logo );
+			}
+		}
+		$report['notes'] = array_values( array_unique( $report['notes'] ) );
+		return $report;
+	}
+
+	/** Crea (una sola vez) una plantilla del Theme Builder con condición «todo el sitio». Devuelve su id. */
+	private static function template( $type, $title, array $data ) {
+		$found = get_posts( array( 'post_type' => 'elementor_library', 'post_status' => 'any', 'numberposts' => 1, 'fields' => 'ids', 'meta_key' => self::MADE, 'meta_value' => $type ) ); // phpcs:ignore WordPress.DB.SlowDBQuery
+		if ( $found ) {
+			return (int) $found[0];
+		}
+		$id = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => $title ), true );
+		if ( is_wp_error( $id ) ) {
+			return 0;
+		}
+		update_post_meta( $id, '_elementor_template_type', $type );
+		update_post_meta( $id, '_elementor_edit_mode', 'builder' );
+		update_post_meta( $id, '_elementor_conditions', array( 'include/general' ) );
+		update_post_meta( $id, '_elementor_data', wp_slash( wp_json_encode( $data ) ) );
+		update_post_meta( $id, self::MADE, $type );
+		wp_set_object_terms( $id, $type, 'elementor_library_type' );
+		$conds = get_option( 'elementor_pro_theme_builder_conditions' );
+		$conds = is_array( $conds ) ? $conds : array();
+		$conds[ $type ][ $id ] = array( 'include/general' );
+		update_option( 'elementor_pro_theme_builder_conditions', $conds );
+		return (int) $id;
+	}
+
+	/** Deshace la conversión de documentos y del kit (las plantillas creadas pasan a borrador). */
+	public static function revert() {
+		global $wpdb;
+		$n = 0;
+		foreach ( (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s", self::BACKUP ) ) as $post_id ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$raw = (string) get_post_meta( (int) $post_id, self::BACKUP, true );
+			if ( (int) get_option( 'elementor_active_kit' ) === (int) $post_id ) {
+				$kit = json_decode( $raw, true );
+				update_post_meta( (int) $post_id, '_elementor_page_settings', is_array( $kit ) ? $kit : array() );
+			} else {
+				update_post_meta( (int) $post_id, '_elementor_data', wp_slash( $raw ) );
+			}
+			delete_post_meta( (int) $post_id, self::BACKUP );
+			delete_post_meta( (int) $post_id, '_elementor_css' );
+			$n++;
+		}
+		foreach ( get_posts( array( 'post_type' => 'elementor_library', 'post_status' => 'any', 'numberposts' => -1, 'fields' => 'ids', 'meta_key' => self::MADE ) ) as $id ) { // phpcs:ignore WordPress.DB.SlowDBQuery
+			wp_update_post( array( 'ID' => $id, 'post_status' => 'draft' ) );
+		}
+		return $n;
+	}
+}
+
+/* Ayudas que funcionan con y sin WordPress (las pruebas puras corren sin él). */
+if ( ! function_exists( __NAMESPACE__ . '\\wp_json_encode_safe' ) ) {
+	function wp_json_encode_safe( $v ) {
+		return function_exists( 'wp_json_encode' ) ? (string) wp_json_encode( $v ) : (string) json_encode( $v );
+	}
+	function wp_strip_all_tags_safe( $v ) {
+		return function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $v ) : trim( strip_tags( $v ) );
+	}
+	function html_entity_decode_safe( $v ) {
+		return html_entity_decode( (string) $v, ENT_QUOTES, 'UTF-8' );
+	}
+	function wpautop_safe( $v ) {
+		return function_exists( 'wpautop' ) ? wpautop( $v ) : '<p>' . str_replace( "\n\n", '</p><p>', (string) $v ) . '</p>';
+	}
+}

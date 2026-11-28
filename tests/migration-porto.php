@@ -1,0 +1,171 @@
+<?php
+/**
+ * Tema Porto → DIGITALÍSIMO Elements (`digitalisimo-migration/legacy/class-porto.php`), parte pura.
+ *
+ * Caso real (staging de un cliente con Porto, 2026-11-27): Migrar deja Porto como tema porque sólo sabe reemplazar a
+ * Hello, y sus widgets `porto_*`, la cabecera de su constructor y el pie de sus áreas de widgets desaparecen si se
+ * quita Porto. Cubre, con datos sintéticos:
+ * - botón (piel con la paleta de Porto, tamaño, bloque → justificado, enlace, clases de Avanzado),
+ * - caja de información con imagen (`image-box`) y con icono (`icon-box`), tipografía con prefijo traducido,
+ * - título con subtítulo → `heading` + `text-editor` (color, margen),
+ * - productos (categoría por slug → id, slug inexistente y carrusel informados, orden, filas), categorías por padre,
+ * - un widget de Porto sin conversión se queda y se informa; la estructura anidada se conserva,
+ * - kit (colores, fuentes, ancho), cabecera (escritorio y móvil, menús por ubicación, buscador de productos, carrito,
+ *   favoritos informado) y pie (texto, imagen, copyright con entidades).
+ *
+ * Con el código anterior falla: la clase no existe.
+ */
+define( 'ABSPATH', __DIR__ . '/' );
+$file = dirname( __DIR__ ) . '/digitalisimo-migration/legacy/class-porto.php';
+if ( ! is_file( $file ) ) {
+	fwrite( STDERR, "FALLA: no existe legacy/class-porto.php\n" );
+	exit( 1 );
+}
+require $file;
+
+use Digitalisimo\Elements\Legacy\Porto;
+
+$fails = 0;
+$ok    = 0;
+function check( $cond, $what ) {
+	global $fails, $ok;
+	if ( $cond ) {
+		$ok++;
+		return;
+	}
+	$fails++;
+	fwrite( STDERR, "FALLA: $what\n" );
+}
+function w( $id, $type, array $s ) {
+	return array( 'id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'settings' => $s, 'elements' => array() );
+}
+
+$ctx = array(
+	'palette' => array( 'skin-color' => '#123456', 'skin-color-inverse' => '#fefefe', 'secondary-color' => '#aa0000' ),
+	'terms'   => array( 'bombas' => 41 ),
+);
+
+/* Árbol: sección → columna → widgets. */
+$tree = array(
+	array(
+		'id' => 's1', 'elType' => 'section', 'settings' => array( 'gap' => 'no' ), 'elements' => array(
+			array(
+				'id' => 'c1', 'elType' => 'column', 'settings' => array(), 'elements' => array(
+					w( 'b1', 'porto_button', array( 'title' => 'COMPRAR', 'link' => array( 'url' => 'http://example.test/x/' ), 'size' => 'xl', 'skin' => 'primary', 'is_block' => 'yes', '_css_classes' => 'mb-0' ) ),
+					w( 'i1', 'porto_info_box', array( 'icon_type' => 'custom', 'icon_img' => array( 'url' => 'http://example.test/a.png', 'id' => 7 ), 'img_width' => array( 'unit' => 'px', 'size' => 60, 'sizes' => array() ), 'title' => 'Envío', 'subtitle' => 'Rápido', 'content' => 'A todo el país', 'title_google_font_style_typography' => 'custom', 'title_google_font_style_font_weight' => '700', 'title_font_color1' => '#222222', 'heading_tag' => 'h4', 'pos' => 'top' ) ),
+					w( 'i2', 'porto_info_box', array( 'icon_type' => 'icon', 'icon_cl' => array( 'value' => 'fas fa-truck', 'library' => 'fa-solid' ), 'icon_color' => '#0088cc', 'title' => 'Pagos' ) ),
+					w( 'h1', 'porto_ultimate_heading', array( 'main_heading' => 'Preguntas', 'content' => '<p>01 800</p>', 'heading_tag' => 'h5', 'alignment' => 'center', 'main_heading_color1' => '#FFFFFF', 'sub_heading_color1' => '#4DB7B3', 'main_heading_margin_bottom' => '.25rem', 'main_heading_typography_typography' => 'custom', 'main_heading_typography_text_transform' => 'uppercase' ) ),
+					w( 'p1', 'porto_products', array( 'title' => 'Destacados', 'category' => 'bombas,inexistente', 'count' => array( 'unit' => 'px', 'size' => 8 ), 'columns' => '5', 'orderby' => 'popularity', 'order' => 'DESC', 'view' => 'products-slider' ) ),
+					w( 'k1', 'porto_product_categories', array( 'parent' => '15', 'orderby' => 'name', 'order' => 'ASC' ) ),
+					w( 'm1', 'porto_modal', array( 'x' => 1 ) ),
+					w( 't1', 'heading', array( 'title' => 'Igual' ) ),
+				),
+			),
+		),
+	),
+);
+list( $out, $rep ) = Porto::convert_elements( $tree, $ctx );
+$ws = $out[0]['elements'][0]['elements'];
+check( 's1' === $out[0]['id'] && 'section' === $out[0]['elType'] && 'no' === $out[0]['settings']['gap'], 'la sección se conserva' );
+check( 10 === count( $ws ), 'diez elementos (título con subtítulo y productos con título se vuelven dos): ' . count( $ws ) );
+
+$b = $ws[0];
+check( 'button' === $b['widgetType'] && 'b1' === $b['id'], 'porto_button → button con el mismo id' );
+check( 'COMPRAR' === $b['settings']['text'] && 'xl' === $b['settings']['size'] && 'justify' === $b['settings']['align'], 'texto, tamaño y bloque' );
+check( '#123456' === $b['settings']['background_color'] && '#fefefe' === $b['settings']['button_text_color'], 'piel primaria con la paleta de Porto' );
+check( 'http://example.test/x/' === $b['settings']['link']['url'] && 'mb-0' === $b['settings']['_css_classes'], 'enlace y clases de Avanzado' );
+
+$ib = $ws[1];
+check( 'image-box' === $ib['widgetType'] && 7 === $ib['settings']['image']['id'], 'caja con imagen → image-box' );
+check( 'Envío' === $ib['settings']['title_text'] && "Rápido\nA todo el país" === $ib['settings']['description_text'], 'título y descripción (subtítulo + contenido)' );
+check( 'custom' === $ib['settings']['title_typography_typography'] && '700' === $ib['settings']['title_typography_font_weight'], 'tipografía del título con prefijo de Elementor' );
+check( '#222222' === $ib['settings']['title_color'] && 'h4' === $ib['settings']['title_size'] && 'top' === $ib['settings']['position'], 'color, etiqueta y posición' );
+check( 'px' === $ib['settings']['image_size']['unit'] && 60 === $ib['settings']['image_size']['size'], 'ancho de la imagen en px' );
+
+$ic = $ws[2];
+check( 'icon-box' === $ic['widgetType'] && 'fas fa-truck' === $ic['settings']['selected_icon']['value'] && '#0088cc' === $ic['settings']['primary_color'], 'caja con icono → icon-box' );
+
+$h = $ws[3];
+$t = $ws[4];
+check( 'heading' === $h['widgetType'] && 'Preguntas' === $h['settings']['title'] && 'h5' === $h['settings']['header_size'] && 'center' === $h['settings']['align'], 'título principal' );
+check( '#FFFFFF' === $h['settings']['title_color'] && '.25' === $h['settings']['_margin']['bottom'] && 'rem' === $h['settings']['_margin']['unit'], 'color y margen inferior en rem' );
+check( 'uppercase' === $h['settings']['typography_text_transform'], 'tipografía del título' );
+check( 'text-editor' === $t['widgetType'] && '<p>01 800</p>' === $t['settings']['editor'] && '#4DB7B3' === $t['settings']['text_color'], 'subtítulo → text-editor' );
+
+check( 'heading' === $ws[5]['widgetType'] && 'Destacados' === $ws[5]['settings']['title'], 'el título de los productos de Porto pasa como heading' );
+$p = $ws[6];
+check( 'woocommerce-products' === $p['widgetType'] && 'p1' === $p['id'], 'porto_products → woocommerce-products' );
+check( '5' === $p['settings']['columns'] && '2' === $p['settings']['rows'], '8 productos en 5 columnas → 2 filas' );
+check( array( 'terms' ) === $p['settings']['query_include'] && array( '41' ) === $p['settings']['query_include_term_ids'], 'categoría por slug → id' );
+check( 'popularity' === $p['settings']['query_orderby'] && 'desc' === $p['settings']['query_order'], 'orden' );
+$notes = implode( ' | ', $rep['notes'] );
+check( false !== strpos( $notes, 'inexistente' ) && false !== strpos( $notes, 'carrusel' ), 'slug inexistente y carrusel informados: ' . $notes );
+
+$k = $ws[7];
+check( 'wc-categories' === $k['widgetType'] && 'by_parent' === $k['settings']['source'] && '15' === $k['settings']['parent'], 'categorías por padre' );
+
+check( 'porto_modal' === $ws[8]['widgetType'] && 1 === ( $rep['kept']['porto_modal'] ?? 0 ), 'sin conversión: se queda y se informa' );
+check( 'heading' === $ws[9]['widgetType'] && 'Igual' === $ws[9]['settings']['title'], 'lo que no es de Porto no cambia' );
+check( 2 === $rep['converted']['porto_info_box'] && 1 === $rep['converted']['porto_button'], 'recuentos de convertidos' );
+
+/* Sólo categorías inexistentes: Porto no pintaba productos → sólo el título. */
+list( $o2, $r2 ) = Porto::convert_elements( array( w( 'p2', 'porto_products', array( 'title' => 'Bicis', 'category' => 'bikes' ) ) ), $ctx );
+check( 1 === count( $o2 ) && 'heading' === $o2[0]['widgetType'] && 'Bicis' === $o2[0]['settings']['title'], 'categoría inexistente: sólo el título' );
+check( false !== strpos( implode( ' ', $r2['notes'] ), 'no mostraba ningún producto' ), 'y se informa' );
+list( $o3 ) = Porto::convert_elements( array( w( 'p3', 'porto_products', array( 'category' => 'nada' ) ) ), $ctx );
+check( 1 === count( $o3 ) && 'spacer' === $o3[0]['widgetType'], 'sin título ni categorías válidas: un espaciador vacío (nunca todos los productos)' );
+
+/* Kit. */
+$porto = array(
+	'skin-color' => '#4db7b3', 'skin-color-inverse' => '#ffffff', 'secondary-color' => '#e36159', 'tertiary-color' => '#2baab1',
+	'body-font' => array( 'font-family' => 'Noto Sans', 'font-weight' => '400', 'font-size' => '14px', 'color' => '#777777' ),
+	'h1-font' => array( 'font-family' => 'Montserrat', 'font-weight' => '700', 'font-size' => '32px', 'color' => '#222529' ),
+	'menu-font' => array( 'font-family' => 'Noto Sans', 'font-weight' => '700' ),
+	'container-width' => '1260',
+);
+$kit = Porto::kit_settings( $porto );
+$sys = array_column( $kit['system_colors'], 'color', '_id' );
+check( '#4db7b3' === $sys['primary'] && '#e36159' === $sys['secondary'] && '#2baab1' === $sys['accent'] && '#777777' === $sys['text'], 'colores del sistema' );
+check( 'Noto Sans' === $kit['body_typography_font_family'] && 14.0 === $kit['body_typography_font_size']['size'] && '#777777' === $kit['body_color'], 'fuente del cuerpo' );
+check( 'Montserrat' === $kit['h1_typography_font_family'] && '#222529' === $kit['h1_color'], 'fuente de h1' );
+check( 1260 === $kit['container_width']['size'] && '#4db7b3' === $kit['link_normal_color'], 'ancho y enlaces' );
+
+/* Cabecera. */
+$layout = array(
+	'top_right'         => '[{"nav-top":""}]',
+	'main_left'         => '[{"menu-icon":""},{"logo":""}]',
+	'main_right'        => '[{"main-menu":""},{"search-form":""},{"wishlist":""},{"mini-cart":""}]',
+	'mobile_main_left'  => '[{"logo":""}]',
+	'mobile_main_right' => '[{"search-form":""},{"mini-cart":""},{"menu-icon":""}]',
+);
+list( $hdr, $hn ) = Porto::header_document( $layout, array( 'menus' => array( 'main_menu' => 12, 'top_nav' => 13 ), 'porto' => array( 'search-type' => 'product', 'logo-width' => 170, 'logo-width-mobile' => 135, 'header-top-bg-color' => '#f4f4f4' ) ) );
+check( 3 === count( $hdr ), 'tres filas: superior, principal y principal móvil: ' . count( $hdr ) );
+$types = array();
+array_walk_recursive( $hdr, static function ( $v, $k ) use ( &$types ) {
+	if ( 'widgetType' === $k ) {
+		$types[] = $v;
+	}
+} );
+check( in_array( 'theme-site-logo', $types, true ) && in_array( 'woocommerce-menu-cart', $types, true ) && in_array( 'wp-widget-woocommerce_product_search', $types, true ), 'logo, carrito y buscador de productos' );
+check( 3 === count( array_keys( $types, 'nav-menu', true ) ) + 0 || 4 === count( array_keys( $types, 'nav-menu', true ) ), 'menús (superior, principal y desplegables)' );
+check( 'hidden-mobile' === $hdr[1]['settings']['hide_mobile'] && 'hidden-desktop' === $hdr[2]['settings']['hide_desktop'], 'visibilidad escritorio/móvil' );
+check( '#f4f4f4' === $hdr[0]['settings']['background_color'], 'fondo de la barra superior' );
+check( false !== strpos( implode( ' ', $hn ), 'favoritos' ), 'favoritos informado' );
+$logo = $hdr[1]['elements'][0]['elements'][1];
+check( 'theme-site-logo' === $logo['widgetType'] && 170 === $logo['settings']['width']['size'] && 135 === $logo['settings']['width_mobile']['size'], 'ancho del logo por dispositivo' );
+
+/* Pie. */
+$sidebars = array( 'footer-column-1' => array( 'text-16' ), 'footer-column-4' => array( 'media_image-2', 'text-21' ), 'footer-top' => array() );
+$widgets  = array(
+	'text'        => array( 16 => array( 'title' => 'Contacto', 'text' => 'Calle 1', 'filter' => true, 'visual' => true ), 21 => array( 'title' => '', 'text' => '[porto_block name="x"]' ) ),
+	'media_image' => array( 2 => array( 'attachment_id' => 99, 'url' => 'http://example.test/logo.png', 'size' => 'medium', 'link_type' => 'custom', 'link_url' => '' ) ),
+);
+list( $ftr, $fn ) = Porto::footer_document( $sidebars, $widgets, array( 'footer-copyright' => '&copy; Copyright 2021.', 'footer-copyright-pos' => 'center', 'footer-bg' => array( 'background-color' => '#f6f6f6' ) ) );
+check( 2 === count( $ftr ) && 2 === count( $ftr[0]['elements'] ), 'pie: fila principal con 2 columnas y fila inferior' );
+check( 'heading' === $ftr[0]['elements'][0]['elements'][0]['widgetType'] && 'Contacto' === $ftr[0]['elements'][0]['elements'][0]['settings']['title'], 'título del widget de texto' );
+check( 'image' === $ftr[0]['elements'][1]['elements'][0]['widgetType'] && 99 === $ftr[0]['elements'][1]['elements'][0]['settings']['image']['id'], 'imagen del pie' );
+check( '<p>© Copyright 2021.</p>' === $ftr[1]['elements'][0]['settings']['editor'], 'copyright con entidad decodificada' );
+check( '#f6f6f6' === $ftr[0]['settings']['background_color'], 'fondo del pie' );
+
+echo $fails ? "FALLA: $fails de " . ( $ok + $fails ) . "\n" : "OK: $ok comprobaciones\n";
+exit( $fails ? 1 : 0 );
