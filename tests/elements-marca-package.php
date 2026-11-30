@@ -457,6 +457,20 @@ foreach ( array( '9.9.9/motor/elementor.php', '9.9.9/motor/assets/lib/eicons/css
 	}
 }
 check( array() === $deny, 'K9 (P-1) nunca PHP, nombres publicados, rutas con .., otras carpetas ni tipos que no son assets', $deny );
+// Revisión F3-2 (hallazgo 3): un enlace simbólico dentro de motor/ no saca nada de fuera, y las exclusiones no
+// distinguen mayúsculas (Windows, macOS).
+file_put_contents( $tmp . '/secreto.css', 'SECRETO' );
+@symlink( $tmp . '/secreto.css', $pl . '/motor/assets/enlace.css' );
+@mkdir( $pl . '/motor/assets/dir-enlace-padre', 0777, true );
+@symlink( $tmp, $pl . '/motor/assets/dir-enlace' );
+$sym = array( Package::original_response( '9.9.9/motor/assets/enlace.css' ), Package::original_response( '9.9.9/motor/assets/dir-enlace/secreto.css' ) );
+check( array( null, null ) === $sym, 'K9 (F3-2) nunca sigue un enlace simbólico hacia fuera de motor/', $sym );
+@unlink( $pl . '/motor/assets/enlace.css' );
+@unlink( $pl . '/motor/assets/dir-enlace' );
+$blk = new ReflectionMethod( Package::class, method_exists( Package::class, 'blocked' ) ? 'blocked' : 'index' );
+$blk->setAccessible( true );
+$cases3 = method_exists( Package::class, 'blocked' ) ? array( $blk->invoke( null, 'motor/Languages/elementor-es_MX.json' ), $blk->invoke( null, 'motor/Assets/lib/eicons/css/DG-icons.min.css' ), $blk->invoke( null, 'motor/assets/CSS/frontend.min.css' ), $blk->invoke( null, 'motor/assets/images/x.png' ) ) : array();
+check( array( true, true, true, false ) === $cases3, 'K9 (F3-2) idiomas, nombres publicados y variantes en mayúsculas de un original quedan fuera; lo demás no', $cases3 );
 // Revisión F3-2 (hallazgo 2): en admin-ajax, nunca en una página; sin cookies; un año en caché sólo con la versión instalada.
 $_GET['digitalisimo_elements_original'] = '9.9.9/motor/assets/css/frontend.min.css';
 $h_ok  = method_exists( Package::class, 'response_headers' ) ? Package::response_headers( '9.9.9/motor/assets/css/frontend.min.css', array( 'text/css', 'x' ) ) : array();

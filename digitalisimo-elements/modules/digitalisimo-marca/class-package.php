@@ -598,11 +598,12 @@ final class Package {
 			if ( array_key_exists( $original, $index ) && self::deployable_extra( $original ) ) {
 				$data = self::original( $original );
 			}
-		} elseif ( 0 !== strpos( $rel, 'motor/languages/' ) ) {
+		} elseif ( ! self::blocked( $rel ) ) {
 			if ( array_key_exists( $rel, $index ) ) {
 				$data = is_string( $index[ $rel ] ) && ! preg_match( self::EXECUTABLE, $index[ $rel ] ) ? self::original( $rel ) : null;
-			} elseif ( ! isset( self::published()[ $rel ] ) && is_file( self::plugin_dir() . '/' . $rel ) ) {
-				$data = (string) @file_get_contents( self::plugin_dir() . '/' . $rel ); // phpcs:ignore WordPress.WP.AlternativeFunctions, WordPress.PHP.NoSilencedErrors.Discouraged
+			} else {
+				$file = self::inside( self::plugin_dir() . '/motor', self::plugin_dir() . '/' . $rel );
+				$data = '' !== $file ? (string) @file_get_contents( $file ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions, WordPress.PHP.NoSilencedErrors.Discouraged
 			}
 		}
 		if ( null === $data ) {
@@ -612,6 +613,45 @@ final class Package {
 			$data = self::stream_css( $data, 0 === strpos( $rel, 'p/' ) ? substr( $rel, 2 ) : $rel );
 		}
 		return array( $type, $data );
+	}
+
+	/**
+	 * ¿Queda fuera lo que se sirve del árbol `motor/` sin pasar por el índice? Los idiomas y los nombres publicados, y
+	 * cualquier variante en mayúsculas de un original del índice (en un sistema de archivos que no distingue mayúsculas,
+	 * `motor/Assets/…` abriría el archivo publicado o un idioma) (revisión F3-2).
+	 */
+	private static function blocked( string $rel ): bool {
+		static $lower = null;
+		$lc = strtolower( $rel );
+		if ( 0 === strpos( $lc, 'motor/languages/' ) ) {
+			return true;
+		}
+		if ( null === $lower ) {
+			$lower = array( 'index' => array(), 'published' => array() );
+			foreach ( self::index() as $original => $new ) {
+				$lower['index'][ strtolower( (string) $original ) ] = (string) $original;
+				if ( is_string( $new ) ) {
+					$lower['published'][ strtolower( $new ) ] = true;
+				}
+			}
+		}
+		if ( isset( $lower['index'][ $lc ] ) ) {
+			return $lower['index'][ $lc ] !== $rel; // un original del índice: sólo con su nombre exacto.
+		}
+		return isset( $lower['published'][ $lc ] );
+	}
+
+	/**
+	 * La ruta real de `$file` si es un archivo dentro de `$root` (sin seguir enlaces simbólicos hacia fuera), o ''.
+	 */
+	private static function inside( string $root, string $file ): string {
+		$root = realpath( $root );
+		$real = is_link( $file ) ? false : realpath( $file );
+		if ( false === $root || false === $real || ! is_file( $real ) ) {
+			return '';
+		}
+		$root = rtrim( str_replace( '\\', '/', $root ), '/' ) . '/';
+		return 0 === strpos( str_replace( '\\', '/', $real ), $root ) ? $real : '';
 	}
 
 	/** Los url() relativos de una hoja servida por PHP: a lo que cambió, por PHP; a lo demás, al plugin. */
