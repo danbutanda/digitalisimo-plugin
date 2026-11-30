@@ -57,6 +57,14 @@ class Digitalisimo_Hosting_Provisioning {
 		add_action( 'init', array( __CLASS__, 'register' ) );
 		add_action( 'init', array( __CLASS__, 'migrate_domain_expires' ), 30 );
 		add_action( 'before_woocommerce_init', array( __CLASS__, 'declare_compat' ) );
+		// Lo cobrado por el dominio de una renovación, para el freno de pérdida: el importe de su línea cuando la pasarela
+		// aceptó cobrarlo (página de pago del pedido, pago de bloques) y cuando el pedido queda pagado o en espera. Un
+		// intento que no llega a la pasarela (términos sin marcar, forma de pago inválida) no se anota (segunda revisión, N1).
+		foreach ( array( 'woocommerce_order_status_on-hold', 'woocommerce_order_status_processing', 'woocommerce_order_status_completed' ) as $hook ) add_action( $hook, array( __CLASS__, 'snapshot_charge' ), 5 );
+		add_action( 'woocommerce_before_pay_action', array( __CLASS__, 'pay_started' ), 5 );
+		add_action( 'woocommerce_store_api_checkout_order_processed', array( __CLASS__, 'pay_started' ), 5 );
+		add_filter( 'woocommerce_payment_successful_result', array( __CLASS__, 'pay_accepted' ), 5, 2 );
+		add_action( 'woocommerce_rest_checkout_process_payment_with_context', array( __CLASS__, 'pay_accepted_store' ), 1000, 2 );
 		add_action( 'woocommerce_order_status_processing', array( __CLASS__, 'paid' ), 20 );
 		add_action( 'woocommerce_order_status_completed', array( __CLASS__, 'paid' ), 20 );
 		add_action( 'woocommerce_order_status_refunded', array( __CLASS__, 'refunded' ), 20 );
@@ -350,7 +358,7 @@ class Digitalisimo_Hosting_Provisioning {
 			if ( 'register' === $kind ) { $out['domains'][] = $row; continue; }
 			// Transferencia (2026-11-26): el dominio y su EPP los pidió el carrito; la transferencia se hace a mano.
 			if ( 'transfer' === $kind ) { $out['transfers'][] = $row; continue; }
-			if ( 'hosting' === $kind ) $out['hosting'][] = $row + array( 'plan' => $Pr::plan( $sid ), 'period' => $Pr::period( $sid ), 'for' => strtolower( trim( (string) $item->get_meta( '_digitalisimo_for_domain' ) ) ) );
+			if ( 'hosting' === $kind ) $out['hosting'][] = $row + array( 'plan' => $Pr::plan( $sid ), 'period' => $Pr::period( $sid ), 'for' => strtolower( trim( (string) $item->get_meta( '_digitalisimo_for_domain' ) ) ), 'own_plan' => (bool) $item->get_meta( '_digitalisimo_own_plan' ) );
 		}
 		return $out;
 	}
@@ -365,16 +373,33 @@ class Digitalisimo_Hosting_Provisioning {
 		$doms = array();
 		foreach ( $items['domains'] as $r ) $doms[] = $r + array( 'kind' => 'register' );
 		foreach ( $items['transfers'] as $r ) $doms[] = $r + array( 'kind' => 'transfer' );
-		if ( count( $doms ) < 2 ) return array( $items, array(), '' );
-		$pick = 0; $note = '';
+		// El dominio propio manda sólo en pedidos pagados desde esta versión (la línea del plan lo marca al pagar): un pedido de
+		// antes que se reintente sigue con la regla con la que empezó.
+		$own = $items['hosting'] && ! empty( $items['hosting'][0]['own_plan'] ) ? (string) ( $items['hosting'][0]['domain'] ?? '' ) : '';
 		$for = $items['hosting'] ? (string) ( $items['hosting'][0]['for'] ?? '' ) : '';
-		$found = false;
-		if ( '' !== $for ) foreach ( $doms as $i => $r ) if ( $r['domain'] === $for ) { $pick = $i; $found = true; break; }
-		if ( $items['hosting'] && ! $found ) $note = 'el plan no traía con qué dominio se agregó: se usa el primero del pedido, ' . $doms[0]['domain'] . '.';
+		$pick = self::plan_domain_pick( $own, array_column( $doms, 'domain' ), $for );
+		// El plan va en el dominio que ya tiene el cliente: los dominios nuevos del pedido son adicionales (cada uno con su
+		// servicio de dominio), como le dijo el carrito (revisión crítica, I1).
+		if ( -1 === $pick && $doms ) { $main = $items; $main['domains'] = array(); $main['transfers'] = array(); return array( $main, $doms, '' ); }
+		if ( count( $doms ) < 2 ) return array( $items, array(), '' );
+		$note = '';
+		if ( $items['hosting'] && ( '' === $for || ! in_array( $for, array_column( $doms, 'domain' ), true ) ) ) $note = 'el plan no traía con qué dominio se agregó: se usa el primero del pedido, ' . $doms[0]['domain'] . '.';
 		$main = $items; $main['domains'] = array(); $main['transfers'] = array();
 		$main[ 'register' === $doms[ $pick ]['kind'] ? 'domains' : 'transfers' ][] = $doms[ $pick ];
 		unset( $doms[ $pick ] );
 		return array( $main, array_values( $doms ), $note );
+	}
+
+	/**
+	 * El dominio del plan, UNA sola regla para el carrito («Dominio: x (…)» bajo el plan) y la venta automática: -1 = el
+	 * propio del plan («Uno que ya tengo»), que manda; si no, el índice en $doms (registros primero, luego transferencias) del
+	 * dominio con el que se agregó el plan desde el buscador o, si no, el primero; null sin dominio.
+	 */
+	public static function plan_domain_pick( $own, array $doms, $for = '' ) {
+		if ( '' !== (string) $own ) return -1;
+		if ( ! $doms ) return null;
+		if ( '' !== (string) $for ) foreach ( array_values( $doms ) as $i => $d ) if ( (string) $d === (string) $for ) return $i;
+		return 0;
 	}
 
 	/** Dónde guarda su estado (en el pedido) un dominio más de un pedido con varios. */
@@ -527,15 +552,26 @@ class Digitalisimo_Hosting_Provisioning {
 	/**
 	 * $ts más $months meses. Un múltiplo de 12 son años exactos (como siempre); los demás conservan el día del mes y, si
 	 * el mes siguiente es más corto, se quedan en su último día (31 de enero + 1 mes = 28 o 29 de febrero, no 3 de marzo).
+	 * $day: el día de cobro del servicio (el de su alta). Si $ts quedó en el último día de un mes más corto (28 de febrero
+	 * de un servicio del 30), el mes siguiente vuelve a ese día (30 de marzo, no 28): sin eso el ciclo se corría para
+	 * siempre, el cliente perdía esos días y el hosting dejaba de vencer con su dominio (un servicio del 30 o 31 vencía
+	 * el 28 en el mes 12 y el dominio el 30). Un vencimiento que no está en el último día de su mes no se mueve.
 	 */
-	public static function add_months( $ts, $months ) {
+	public static function add_months( $ts, $months, $day = 0 ) {
 		$ts = (int) $ts; $months = max( 1, (int) $months );
 		if ( 0 === $months % 12 ) return (int) strtotime( '+' . ( $months / 12 ) . ' year', $ts );
 		$y = (int) gmdate( 'Y', $ts ); $m = (int) gmdate( 'n', $ts ); $d = (int) gmdate( 'j', $ts );
+		if ( (int) $day > $d && $d === (int) gmdate( 't', $ts ) ) $d = min( 31, (int) $day );
 		$total = $m - 1 + $months;
 		$ny = $y + intdiv( $total, 12 ); $nm = $total % 12 + 1;
 		$last = (int) gmdate( 't', gmmktime( 0, 0, 0, $nm, 1, $ny ) );
 		return gmmktime( (int) gmdate( 'G', $ts ), (int) gmdate( 'i', $ts ), (int) gmdate( 's', $ts ), $nm, min( $d, $last ), $ny );
+	}
+
+	/** El día de cobro de un servicio: el del mes en que se dio de alta (0 si no se sabe). */
+	public static function billing_day( $id ) {
+		$started = (int) self::svc( $id, 'started' );
+		return $started > 0 ? (int) gmdate( 'j', $started ) : 0;
 	}
 
 	/** $ts menos $months meses (lo inverso de add_months()). */
@@ -1193,9 +1229,9 @@ class Digitalisimo_Hosting_Provisioning {
 	}
 
 	/** Lo cobrado por el dominio (sin IVA, tras descuentos) contra su costo real de hoy (Digitalisimo_Hosting_Pricing::guard). */
-	private static function price_guard( $item, $cost_usd, $label, $order = null, $registrar = 'Namecheap' ) {
+	private static function price_guard( $item, $cost_usd, $label, $order = null, $registrar = 'Namecheap', $charged = null ) {
 		if ( ! class_exists( 'Digitalisimo_Hosting_Pricing' ) ) return null;
-		$charged = method_exists( $item, 'get_total' ) ? (float) $item->get_total() : 0.0;
+		if ( null === $charged ) $charged = method_exists( $item, 'get_total' ) ? (float) $item->get_total() : 0.0;
 		$currency = $order && is_callable( array( $order, 'get_currency' ) ) ? (string) $order->get_currency() : null;
 		return Digitalisimo_Hosting_Pricing::guard( $charged, $cost_usd, $label, $currency, $registrar );
 	}
@@ -1562,6 +1598,7 @@ class Digitalisimo_Hosting_Provisioning {
 		elseif ( $days <= $second && $days >= 0 && ! in_array( (string) $second, $sent['sent'], true ) ) $type = (string) $second;
 		if ( $type ) {
 			$sent['sent'][] = $type; self::svc_set( $id, array( 'notices' => $sent ) );
+			self::sync_renewal_price( $renewal, $id );
 			$ok = self::send_renewal( $renewal, $id, $type );
 			$renewal->add_order_note( 'DIGITALÍSIMO Hosting: aviso de vencimiento (' . $type . ' días) ' . ( $ok ? 'enviado' : 'no enviado (correo desactivado o falló)' ) . ' a ' . self::svc( $id, 'email' ) . '.' );
 		}
@@ -1594,6 +1631,7 @@ class Digitalisimo_Hosting_Provisioning {
 		elseif ( $days <= 7 && $days >= 0 && ! in_array( '7', $sent['sent'], true ) ) $type = '7';
 		if ( $type ) {
 			$sent['sent'][] = $type; self::svc_set( $id, array( 'domain_notices' => $sent ) );
+			self::sync_renewal_price( $r, $id );
 			$ok = self::send_renewal( $r, $id, $type, 'domain', $due );
 			$r->add_order_note( 'DIGITALÍSIMO Hosting: aviso de vencimiento del dominio (' . $type . ' días) ' . ( $ok ? 'enviado' : 'no enviado (correo desactivado o falló)' ) . ' a ' . self::svc( $id, 'email' ) . '.' );
 		}
@@ -1610,7 +1648,208 @@ class Digitalisimo_Hosting_Provisioning {
 		if ( ! $email || ! $email->is_enabled() ) return false;
 		$hosting = 'domain' !== $what && self::has_hosting( $id );
 		$grace = (int) ( Digitalisimo_Hosting::settings()['grace_days'] ?? 7 );
-		return (bool) $email->trigger( $order, array( 'type' => $type, 'what' => $hosting ? 'hosting' : 'domain', 'with_domain' => $hosting && ! empty( self::order_parts( $order, $id )['domain'] ), 'period' => $hosting ? Digitalisimo_Hosting_Products::period_label( self::service_period( $id ) ) : '', 'domain' => (string) self::svc( $id, 'domain' ), 'expires' => $expires ? (int) $expires : (int) self::svc( $id, 'expires' ), 'pay_url' => $order->needs_payment() ? $order->get_checkout_payment_url() : '', 'grace' => $hosting ? self::grace_for( self::service_period( $id ), $grace ) : ( 'domain' === $what ? 0 : $grace ) ) );
+		return (bool) $email->trigger( $order, array( 'type' => $type, 'what' => $hosting ? 'hosting' : 'domain', 'with_domain' => $hosting && ! empty( self::order_parts( $order, $id )['domain'] ), 'period' => $hosting ? Digitalisimo_Hosting_Products::period_label( self::service_period( $id ) ) : '', 'domain' => (string) self::svc( $id, 'domain' ), 'expires' => $expires ? (int) $expires : (int) self::svc( $id, 'expires' ), 'pay_url' => $order->needs_payment() ? $order->get_checkout_payment_url() : '', 'grace' => $hosting ? self::grace_for( self::service_period( $id ), $grace ) : ( 'domain' === $what ? 0 : $grace ), 'domain_price' => self::domain_line_text( $order, $id ) ) );
+	}
+
+	/** La línea del dominio del servicio en un pedido de renovación, o null. */
+	private static function domain_line( $order, $id ) {
+		$pid = (int) self::svc( $id, 'domain_product' );
+		if ( ! $pid ) return null;
+		foreach ( $order->get_items() as $item ) if ( Digitalisimo_Hosting_Products::item_id( $item ) === $pid || (int) $item->get_product_id() === $pid ) return $item;
+		return null;
+	}
+
+	/**
+	 * Lo que cobra el pedido por renovar el dominio: «$1,220», o '' si no lo lleva. Con IVA si la tienda muestra los precios
+	 * con impuestos en el carrito y los pedidos (woocommerce_tax_display_cart = incl), sin IVA si dice «excl».
+	 */
+	private static function domain_line_text( $order, $id ) {
+		$item = self::domain_line( $order, $id );
+		if ( ! $item ) return '';
+		$incl = 'incl' === get_option( 'woocommerce_tax_display_cart', 'excl' );
+		$amount = (float) $item->get_total() + ( $incl && method_exists( $item, 'get_total_tax' ) ? (float) $item->get_total_tax() : 0.0 );
+		return class_exists( 'Digitalisimo_Hosting_Finder' ) ? Digitalisimo_Hosting_Finder::money( $amount ) : '$' . number_format( $amount, 2, '.', ',' );
+	}
+
+	/** Lo que el plugin le puso a la línea del dominio de un pedido de renovación, en orden (al crearlo y al ponerlo al día). */
+	const META_DOMAIN_CHARGES = '_digitalisimo_domain_charges';
+
+	/** Agrega la línea del dominio (con su precio de renovación si lo tiene) y anota el importe que le puso el plugin. */
+	private static function add_domain_line( $order, $product, $id ) {
+		if ( ! $product ) return null;
+		$charge = Digitalisimo_Hosting_Products::renewal_charge( (int) $product->get_id() );
+		$item_id = null !== $charge ? $order->add_product( $product, 1, array( 'subtotal' => $charge, 'total' => $charge ) ) : $order->add_product( $product, 1 );
+		$item = $item_id ? $order->get_item( $item_id ) : null;
+		if ( ! $item ) return null;
+		$item->add_meta_data( 'Dominio', (string) self::svc( $id, 'domain' ), true ); $item->save();
+		$hist = self::amounts( $order, self::META_DOMAIN_CHARGES );
+		$hist[] = round( (float) $item->get_total(), 2 );
+		$order->update_meta_data( self::META_DOMAIN_CHARGES, $hist );
+		return $item;
+	}
+
+	/** Los importes (mayores que 0) anotados en una meta del pedido, en orden. */
+	private static function amounts( $order, $key ) {
+		$v = $order->get_meta( $key );
+		return is_array( $v ) ? array_values( array_filter( array_map( 'floatval', $v ), function ( $x ) { return $x > 0; } ) ) : array();
+	}
+
+	/** Lo que valía la línea del dominio de una renovación cada vez que el cliente empezó a pagar o el pedido quedó pagado. */
+	const META_DOMAIN_CHARGED = '_digitalisimo_domain_charged';
+
+	/**
+	 * Anota el importe de la línea del dominio de un pedido de renovación al quedar pagado o en espera, y los $extra
+	 * (lo que vio el pago al empezar, pay_accepted()).
+	 */
+	public static function snapshot_charge( $order, array $extra = array() ) {
+		$order = is_object( $order ) ? $order : ( function_exists( 'wc_get_order' ) ? wc_get_order( (int) $order ) : null );
+		if ( ! $order || ! method_exists( $order, 'get_meta' ) ) return;
+		$id = (int) $order->get_meta( self::META_RENEWAL );
+		$item = $id ? self::domain_line( $order, $id ) : null;
+		if ( ! $item ) return;
+		$h = self::amounts( $order, self::META_DOMAIN_CHARGED );
+		$before = count( $h );
+		foreach ( array_merge( array( (float) $item->get_total() ), $extra ) as $v ) {
+			$v = round( (float) $v, 2 );
+			if ( $v <= 0 ) continue;
+			$seen = false;
+			foreach ( $h as $x ) if ( abs( $x - $v ) < 0.005 ) $seen = true;
+			if ( ! $seen ) $h[] = $v;
+		}
+		if ( count( $h ) === $before ) return;
+		$order->update_meta_data( self::META_DOMAIN_CHARGED, $h ); $order->save();
+	}
+
+	/** Lo que valía la línea del dominio de cada pedido de renovación al empezar a pagarlo en esta petición (id => importe). */
+	private static $paying = array();
+
+	/**
+	 * El cliente pulsó «Pagar» (página de pago del pedido o pago de bloques): se recuerda, sólo en memoria, el importe de
+	 * la línea del dominio que verá la pasarela. Se anota cuando la pasarela acepta el pago (pay_accepted()); antes no,
+	 * porque WooCommerce dispara este gancho antes de revisar los términos y la forma de pago (segunda revisión, N1).
+	 */
+	public static function pay_started( $order ) {
+		if ( ! is_object( $order ) || ! method_exists( $order, 'get_meta' ) ) return;
+		$id = (int) $order->get_meta( self::META_RENEWAL );
+		$item = $id ? self::domain_line( $order, $id ) : null;
+		if ( $item ) self::$paying[ (int) $order->get_id() ] = round( (float) $item->get_total(), 2 );
+	}
+
+	/**
+	 * La pasarela aceptó el pago del pedido (página de pago o pago clásico: woocommerce_payment_successful_result): ya hay
+	 * un cobro en curso (una ficha de OXXO o SPEI, una preferencia de Mercado Pago, un cargo con tarjeta), por el importe
+	 * que vio al empezar. Se anota ese importe y el de la línea de hoy (el menor manda en el freno).
+	 */
+	public static function pay_accepted( $result, $order_id = 0 ) {
+		$order_id = (int) $order_id;
+		if ( $order_id && isset( self::$paying[ $order_id ] ) ) {
+			$seen = self::$paying[ $order_id ];
+			unset( self::$paying[ $order_id ] );
+			self::snapshot_charge( $order_id, array( $seen ) );
+		}
+		return $result;
+	}
+
+	/** Lo mismo por la Store API: el resultado del pago con estado «success» o «pending» (el cobro quedó en curso). */
+	public static function pay_accepted_store( $context, $result = null ) {
+		// PaymentContext y PaymentResult guardan esto en propiedades protegidas con un __get (sin __isset).
+		$order = is_object( $context ) && property_exists( $context, 'order' ) ? $context->order : null;
+		$status = is_object( $result ) && method_exists( $result, 'get_status' ) ? (string) $result->get_status() : '';
+		if ( $order && is_object( $order ) && in_array( $status, array( 'success', 'pending' ), true ) ) self::pay_accepted( null, (int) $order->get_id() );
+	}
+
+	/**
+	 * Lo COBRADO por el dominio, para el freno de pérdida (revisión crítica, B1): el importe más bajo que tenía su línea
+	 * cuando la pasarela aceptó el pago o cuando el pedido quedó pagado (una ficha de OXXO o SPEI se genera por el importe
+	 * de ese momento), y nunca más que la línea de hoy. Sin anotaciones (un pedido de antes), la línea de hoy.
+	 */
+	private static function charged_for_domain( $order, $item ) {
+		$now = method_exists( $item, 'get_total' ) ? (float) $item->get_total() : 0.0;
+		$paid = self::amounts( $order, self::META_DOMAIN_CHARGED );
+		return $paid ? min( $now, min( $paid ) ) : $now;
+	}
+
+	/**
+	 * Antes de cada aviso: un pedido de renovación que sigue SIN PAGAR cobra por el dominio su precio de renovación de hoy
+	 * (el monitor lo ajusta a diario al costo del registrador + utilidad; regla del propietario: nunca perderle a una
+	 * renovación). Sólo si, releído de la base, sigue «pendiente», nadie empezó a pagarlo (sin forma de pago, transacción
+	 * ni fecha de pago: una ficha de OXXO o SPEI deja la forma de pago puesta) y su línea vale lo que el plugin le puso (un
+	 * precio cambiado a mano se respeta). Si no, queda una nota con el motivo. Sin precio de renovación propio no se toca.
+	 */
+	private static function sync_renewal_price( $order, $id ) {
+		$pid = (int) self::svc( $id, 'domain_product' );
+		$charge = $pid && $order ? Digitalisimo_Hosting_Products::renewal_charge( $pid ) : null;
+		if ( null === $charge ) return;
+		// Relectura: otra petición (el pago) pudo cambiarlo desde que se cargó.
+		$fresh = wc_get_order( $order->get_id() );
+		$item = $fresh ? self::domain_line( $fresh, $id ) : null;
+		if ( ! $item || ! method_exists( $item, 'set_total' ) ) return;
+		$want = round( $charge * max( 1, (int) $item->get_quantity() ), 2 );
+		$old = (float) $item->get_total();
+		if ( abs( $old - $want ) < 0.005 ) return;
+		$hist = self::amounts( $fresh, self::META_DOMAIN_CHARGES );
+		$why = self::payment_started( $fresh );
+		if ( '' === $why && ! $hist ) $why = 'se creó antes de que el plugin anotara su precio';
+		elseif ( '' === $why && abs( $old - end( $hist ) ) >= 0.005 ) $why = 'el precio de la línea se cambió a mano';
+		$domain = (string) self::svc( $id, 'domain' );
+		$skip = function ( $why ) use ( $fresh, $domain, $want, $old ) {
+			self::note_once( $fresh, 'resync_' . md5( $why . '|' . $want ), 'el precio de renovación de ' . $domain . ' hoy es ' . number_format( $want, 2, '.', ',' ) . ' (sin IVA) y el pedido sigue en ' . number_format( $old, 2, '.', ',' ) . ': no se actualizó porque ' . $why . '. El freno de pérdida revisa lo cobrado antes de renovar.' );
+		};
+		if ( '' !== $why ) { $skip( $why ); return; }
+		// Nadie empezó a pagarlo: lo anotado como cobrado viene de un intento que no llegó a la pasarela o de un estado que
+		// se revirtió, y frenaría para siempre la renovación pagada al precio nuevo (segunda revisión, N1). Se borra ANTES
+		// de cambiar la línea y se vuelve a revisar la base: si un pago empezó entretanto, la línea no cambia (y ese pago
+		// anota lo suyo al aceptarlo la pasarela).
+		if ( self::amounts( $fresh, self::META_DOMAIN_CHARGED ) ) { $fresh->delete_meta_data( self::META_DOMAIN_CHARGED ); $fresh->save(); }
+		$why = self::payment_started( $fresh );
+		if ( '' !== $why ) { $skip( $why ); return; }
+		$item->set_subtotal( $want ); $item->set_total( $want ); $item->save();
+		$hist[] = $want;
+		$fresh->update_meta_data( self::META_DOMAIN_CHARGES, $hist );
+		$fresh->calculate_totals(); $fresh->save();
+		$text = 'el precio de renovación del dominio ' . $domain . ' cambió de ' . number_format( $old, 2, '.', ',' ) . ' a ' . number_format( $want, 2, '.', ',' ) . ' (sin IVA) y el pedido se actualizó antes del aviso.';
+		$fresh->add_order_note( 'DIGITALÍSIMO Hosting: ' . $text );
+		self::svc_log( $id, 'Pedido de renovación #' . $fresh->get_id() . ': ' . $text );
+	}
+
+	/**
+	 * Por qué un pedido de renovación ya no se puede re-preciar ('' si se puede): no está «pendiente», tiene forma de pago
+	 * (WooCommerce la guarda antes de llamar a la pasarela; una ficha de OXXO o SPEI la deja puesta), número de
+	 * transacción, fecha de pago o un pago confirmado. Todo leído de la BASE (segunda revisión, N3): wc_get_order() puede
+	 * devolver la copia que esta misma petición cargó antes. Lo que diga la copia en memoria también cuenta.
+	 */
+	private static function payment_started( $order ) {
+		if ( 'pending' !== self::db_order_status( $order ) || 'pending' !== $order->get_status() ) return 'ya no está pendiente';
+		$db = self::db_payment( $order );
+		$method = '' !== $db['method'] ? $db['method'] : (string) $order->get_payment_method();
+		if ( '' !== $method ) return 'el cliente ya empezó a pagarlo (' . $method . ')';
+		if ( '' !== $db['txn'] || $db['paid'] || '' !== (string) $order->get_transaction_id() || $order->get_date_paid() || self::renewal_confirmed( $order ) ) return 'ya tiene un pago';
+		return '';
+	}
+
+	/**
+	 * La forma de pago, el número de transacción y la fecha de pago del pedido directo de la base: la tabla de pedidos de
+	 * WooCommerce (HPOS) o las metas de la entrada. Sin $wpdb (pruebas), vacíos (manda la copia en memoria).
+	 */
+	private static function db_payment( $order ) {
+		global $wpdb;
+		$out = array( 'method' => '', 'txn' => '', 'paid' => false );
+		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_var' ) ) return $out;
+		$id = (int) $order->get_id();
+		$hpos = class_exists( '\Automattic\WooCommerce\Utilities\OrderUtil' ) && \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
+		if ( $hpos ) {
+			$out['method'] = (string) $wpdb->get_var( $wpdb->prepare( "SELECT payment_method FROM {$wpdb->prefix}wc_orders WHERE id = %d", $id ) );
+			$out['txn'] = (string) $wpdb->get_var( $wpdb->prepare( "SELECT transaction_id FROM {$wpdb->prefix}wc_orders WHERE id = %d", $id ) );
+			$paid = (string) $wpdb->get_var( $wpdb->prepare( "SELECT date_paid_gmt FROM {$wpdb->prefix}wc_order_operational_data WHERE order_id = %d", $id ) );
+		} else {
+			$meta = function ( $key ) use ( $wpdb, $id ) { return (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id DESC LIMIT 1", $id, $key ) ); };
+			$out['method'] = $meta( '_payment_method' );
+			$out['txn'] = $meta( '_transaction_id' );
+			$paid = $meta( '_date_paid' );
+		}
+		$out['method'] = trim( $out['method'] ); $out['txn'] = trim( $out['txn'] );
+		$out['paid'] = '' !== trim( $paid ) && '0' !== trim( $paid ) && 0 !== strpos( trim( $paid ), '0000-00-00' );
+		return $out;
 	}
 
 	/** ¿El pedido trae la línea del producto (o variación) $pid? */
@@ -1637,9 +1876,8 @@ class Digitalisimo_Hosting_Provisioning {
 		$order = wc_create_order( array( 'customer_id' => (int) self::svc( $id, 'customer' ), 'created_via' => 'digitalisimo-hosting' ) );
 		if ( is_wp_error( $order ) || ! $order ) return null;
 		foreach ( $products as $key => $product ) {
-			$item_id = $order->add_product( $product, 1 );
-			$item = 'domain_product' === $key && $item_id ? $order->get_item( $item_id ) : null;
-			if ( $item ) { $item->add_meta_data( 'Dominio', (string) self::svc( $id, 'domain' ), true ); $item->save(); }
+			if ( 'domain_product' === $key ) { self::add_domain_line( $order, $product, $id ); continue; }
+			$order->add_product( $product, 1 );
 		}
 		if ( $orig ) foreach ( (array) $orig->get_address( 'billing' ) as $key => $value ) { if ( is_callable( array( $order, 'set_billing_' . $key ) ) ) $order->{'set_billing_' . $key}( $value ); }
 		else $order->set_billing_email( (string) self::svc( $id, 'email' ) );
@@ -1869,7 +2107,7 @@ class Digitalisimo_Hosting_Provisioning {
 				// El hosting suma su periodo (el de la variación que se pagó: un mes, tres, seis, uno, dos o tres años); sin
 				// hosting, el servicio es el dominio y suma un año.
 				$period = $hosting ? (int) $parts['period'] : 12 * $years;
-				$new = self::add_months( $old ? $old : time(), $period );
+				$new = self::add_months( $old ? $old : time(), $period, self::billing_day( $id ) );
 				$extra = $hosting ? array( 'period' => $period ) : array();
 				// Sin hosting, el vencimiento ES el del dominio (ya renovado: $dstop es null aquí).
 				if ( ! $hosting && ! empty( $parts['domain'] ) ) { $extra += array( 'domain_expires' => $new, 'domain_lapsed' => 0 ); $state['domain_extended'] = $new; }
@@ -1990,7 +2228,9 @@ class Digitalisimo_Hosting_Provisioning {
 		foreach ( $order->get_items() as $row ) if ( Digitalisimo_Hosting_Products::item_id( $row ) === (int) self::svc( $id, 'domain_product' ) || (int) $row->get_product_id() === (int) self::svc( $id, 'domain_product' ) ) { $item = $row; break; }
 		if ( ! $item ) return self::stop( 'data', 'El pedido de renovación no trae la línea del dominio ' . $domain . ': no se renovó (se cobraría sin cobrarle al cliente).' );
 		$cost = (float) $price['value'] * $years;
-		if ( $guard ) { $g = self::price_guard( $item, $cost, 'renovar ' . $domain, $order, $rl ); if ( $g ) return $g; }
+		// Contra lo COBRADO: el importe más bajo que tuvo la línea del dominio mientras se podía pagar (revisión crítica, B1),
+		// no el de hoy (un pedido pudo pagarse con una ficha por el importe de antes).
+		if ( $guard ) { $g = self::price_guard( $item, $cost, 'renovar ' . $domain, $order, $rl, self::charged_for_domain( $order, $item ) ); if ( $g ) return $g; }
 		$balance = $nc->balance();
 		if ( 'ok' !== $balance['kind'] ) return self::stop( self::nc_kind( $balance ), $balance['message'] );
 		if ( $balance['value'] < $cost ) return self::stop( 'funds', sprintf( 'Saldo insuficiente en ' . $rl . ' para renovar %s: hay %s USD y cuesta %s USD. Recarga la cuenta y pulsa «Reintentar» en WooCommerce → Servicios de hosting.', $domain, number_format( $balance['value'], 2, '.', '' ), number_format( $cost, 2, '.', '' ) ) );
@@ -2022,7 +2262,7 @@ class Digitalisimo_Hosting_Provisioning {
 		$hosting = self::has_hosting( $id );
 		$months = Digitalisimo_Hosting_Products::period_months( $months ) && ( $hosting || 0 === (int) $months % 12 ) ? (int) $months : ( $hosting ? self::service_period( $id ) : 12 );
 		$expires = (int) self::svc( $id, 'expires' );
-		$new = self::add_months( $expires ? $expires : time(), $months );
+		$new = self::add_months( $expires ? $expires : time(), $months, self::billing_day( $id ) );
 		$dd = self::domain_due( $id );
 		$out = array( 'months' => $months, 'from' => $expires, 'to' => $new, 'domain_due' => $dd, 'renew_domain' => false, 'cost' => null, 'balance' => null, 'registrar' => '', 'warning' => '' );
 		if ( ! $dd || ! self::svc( $id, 'domain_registered' ) ) return $out;
@@ -2137,9 +2377,8 @@ class Digitalisimo_Hosting_Provisioning {
 				$order = self::new_renewal( $id, $products, array( 'hosting' => $hosting, 'domain' => $domain_part, 'period' => $months ), $label . ' (pago manual)' );
 				if ( ! $order ) return new WP_Error( 'digitalisimo_hosting_order', 'No se pudo crear el pedido del pago.', array( 'status' => 500 ) );
 			} elseif ( $domain_part && $dp && ! self::order_has( $order, $dp ) ) {
-				$item_id = $order->add_product( wc_get_product( $dp ), 1 );
-				$item = $item_id ? $order->get_item( $item_id ) : null;
-				if ( $item ) { $item->add_meta_data( 'Dominio', (string) self::svc( $id, 'domain' ), true ); $item->save(); }
+				// El dominio con su precio de renovación, como en cualquier pedido de renovación (revisión crítica, M3).
+				self::add_domain_line( $order, wc_get_product( $dp ), $id );
 				$order->calculate_totals();
 			}
 			$order->update_meta_data( self::META_PARTS, array( 'hosting' => $hosting, 'domain' => $domain_part, 'period' => $months ) );
@@ -2164,7 +2403,7 @@ class Digitalisimo_Hosting_Provisioning {
 			$new = $old;
 			if ( $hosting || $domain_ok ) {
 				// Sólo el dominio y renovado por el administrador: vence lo que dice el registrador (comprobado arriba).
-				$new = ! $hosting && 'elsewhere' === $domain_result ? (int) $registrar_due : self::add_months( $old ? $old : time(), $months );
+				$new = ! $hosting && 'elsewhere' === $domain_result ? (int) $registrar_due : self::add_months( $old ? $old : time(), $months, self::billing_day( $id ) );
 				self::cancel_suspension( $id, 'pago manual registrado por ' . $user );
 				$set = array( 'expires' => $new, 'renewal_order' => 0, 'last_renewal_order' => $order->get_id(), 'notices' => array(), 'error' => '', 'reprieve_until' => 0, 'manual_paid_until' => $new );
 				if ( ! $manual_susp ) $set += array( 'suspend_reason' => '', 'suspend_for' => 0 );

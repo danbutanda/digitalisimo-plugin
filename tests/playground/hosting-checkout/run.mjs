@@ -9,6 +9,9 @@
 //      de la URL) y sin EPP rechazada, dominio ocupado rechazado
 //   A  página del editor atómico con el formulario e-form, [resultado_dominio] y [digitalisimo_domain_search]: el HTML y,
 //      con Chrome, la consulta real desde el navegador
+//   N  carrito y pago CLÁSICOS estilo registrador (2026-11-27): un plan por compra sin reemplazar (?add-to-cart=…&variation_id=…),
+//      «Dominio: x (nuevo, en tu carrito)» con «Cambiar», «Renovación: $X/año» con IVA, datos del titular y su validación al
+//      pagar, sin el aviso rojo repetido, y el botón «Pagar con Mercado Pago»
 //   B  el buscador estilo registrador ([digitalisimo_buscador_dominios]): su REST consulta todo en UNA llamada; el carrito
 //      vacío de bloques lo lleva dentro de su bloque y, con Chrome, agregar desde ahí actualiza el carrito real sin barra
 //      fija encima; con artículos no se pinta
@@ -115,14 +118,16 @@ try {
   check(doms['.com/register'] === P.com && doms['.net/register'] === P.net && doms['.mx/register'] === P.mx && !doms['.org/register'] && !r.text.includes('|') && r.data.settings?.domain_products === undefined, 'get: la tienda vieja (lista de fábrica con .org y SKU) quedó migrada: .com, .net y .mx detectados, sin «|» ni IDs en los ajustes', JSON.stringify(r.data.domains));
   check((r.data.hosting_products || []).some((h) => h.product_id === P.plan && h.plan === 'digitalisimo_starter' && h.period === 'Anual'), 'get: el plan (antes por la categoría de hosting) quedó detectado como hosting anual', JSON.stringify(r.data.hosting_products));
   let opt = await probe('option', { plan: P.plan });
-  check(opt.migrated?.settings && opt.migrated?.products && !opt.legacy_left.length && opt.plan_kind === 'hosting', 'La migración corrió una vez al actualizar: sin claves viejas en los ajustes', JSON.stringify(opt));
+  // Desde la revisión crítica (c09ef045) las claves viejas quedan tal cual en los ajustes (volver a una versión anterior no
+  // pierde nada); el código nuevo no las lee y el MCP no las muestra (comprobado arriba en «get»).
+  check(opt.migrated?.settings && opt.migrated?.products && opt.plan_kind === 'hosting' && opt.resolved?.['.com'] === P.com && !opt.resolved?.['.org'], 'La migración corrió una vez al actualizar: lo viejo queda de respaldo y lo detectado manda (sin .org)', JSON.stringify(opt));
   r = await admin.call('digitalisimo-hosting-settings', { action: 'update', data: { ask_domain: true, require_domain_hosting: true, registrar_by_tld: { '.mx': 'namecheap' } } });
   opt = await probe('option');
   check(!r.isError && opt.same_account && opt.registrar_by_tld?.['.mx'] === 'namecheap' && String(opt.ask_domain) === '1' && String(opt.provision_enabled) === '0', 'update combina: guarda lo enviado y la cuenta, las claves y lo demás siguen igual', JSON.stringify(opt) + r.text.slice(0, 200));
   check(Array.isArray(r.data.changed) && r.data.changed.includes('require_domain_hosting') && r.data.settings?.require_domain_hosting === true, 'update devuelve el valor resultante', r.text.slice(0, 300));
   r = await admin.call('digitalisimo-hosting-settings', { action: 'update', data: { domain_products: '.com|1' } });
   check(r.isError && r.text.includes('Ya no existe'), 'update: «domain_products» (IDs con «|») ya no existe y lo explica', r.text.slice(0, 200));
-  r = await admin.call('digitalisimo-hosting-settings', { action: 'update', data: { api_key: 'ROBADA-123456', replace_hosting: true } });
+  r = await admin.call('digitalisimo-hosting-settings', { action: 'update', data: { api_key: 'ROBADA-123456', simplify_checkout: true } });
   opt = await probe('option');
   check(r.isError && opt.same_account && !r.text.includes('ROBADA'), 'La cuenta de Namecheap no se escribe por MCP y no se guarda nada del lote', r.text.slice(0, 300));
   r = await admin.call('digitalisimo-hosting-settings', { action: 'update', data: { pricing_fee: 0, pricing_min_margin: 0 } });
@@ -275,6 +280,126 @@ try {
       check(!(await tab.$('.digitalisimo-finder-empty-cart')) && !(await tab.$('.digitalisimo-finder-cartbar:not([hidden])')), 'Chrome: con artículos, el carrito no trae el buscador ni la barra');
       check(!errors.length, `Chrome: sin errores de JavaScript en el carrito${errors.length ? ': ' + errors.join(' | ') : ''}`);
     } finally { await browser.close(); }
+  }
+
+  // ── N. Carrito clásico estilo registrador (pendientes del propietario del 2026-11-27) ──────────────────────────────
+  start('N  Carrito y pago clásicos estilo registrador (WooCommerce real)');
+  {
+  const N = await probe('carrito');
+  globalThis.digiN = N; // la sección R usa los mismos productos
+  check(N.kind_parent === '' && N.kind_anual === 'hosting' && N.gateways.includes('woo-mercado-pago-basic') && N.gateways.includes('cheque'), 'Plan variable marcado por variación (el producto sin tipo); cheque y Mercado Pago (de prueba) disponibles', JSON.stringify(N));
+  const jar = new Map();
+  const web = (method, path, form) => new Promise((resolve, reject) => {
+    const headers = { Host: host, Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') };
+    const data = form ? new URLSearchParams(form).toString() : undefined;
+    if (data !== undefined) { headers['Content-Type'] = 'application/x-www-form-urlencoded'; headers['Content-Length'] = Buffer.byteLength(data); }
+    const req = http.request({ host: '127.0.0.1', port: Number(port), method, path, headers, timeout: 600_000 }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        for (const c of [].concat(res.headers['set-cookie'] || [])) { const kv = c.split(';')[0]; const i = kv.indexOf('='); const k = kv.slice(0, i); const v = kv.slice(i + 1); if (!v || v === 'deleted' || /expires=[^;]*1970/i.test(c)) jar.delete(k); else jar.set(k, v); }
+        const text = Buffer.concat(chunks).toString('utf8'); let json = null; try { json = JSON.parse(text); } catch {}
+        resolve({ status: res.statusCode, headers: res.headers, text, json });
+      });
+    });
+    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error(`tiempo agotado en ${method} ${path}`)));
+    if (data !== undefined) req.write(data);
+    req.end();
+  });
+  const planRows = (html) => html.split('woocommerce-cart-form__cart-item').slice(1).map((seg) => seg.split('</tr>')[0]).filter((seg) => seg.includes('Plan Nube'));
+  // 1. Un solo plan por compra, sin reemplazar: por enlace con la variación, como el botón de una landing.
+  await web('GET', `/?add-to-cart=${N.parent}&variation_id=${N.mensual}&attribute_periodo=Mensual`);
+  await web('GET', `/?add-to-cart=${N.parent}&variation_id=${N.anual}&attribute_periodo=Anual`);
+  let page = await web('GET', `/?page_id=${N.cart}`);
+  writeFileSync(`${dir}/n-cart-plan.html`, page.text);
+  let rows = planRows(page.text);
+  check(rows.length === 1 && rows[0].includes('Mensual') && !rows[0].includes('Anual'), '1. Por enlace (?add-to-cart=…&variation_id=…): el anual NO reemplaza al mensual; queda el que estaba', `${rows.length} líneas del plan`);
+  check(page.text.includes('Ya tienes un plan en tu carrito. Cada plan se compra por separado con su dominio'), '1. Con el aviso «Ya tienes un plan en tu carrito. Cada plan se compra por separado con su dominio…»');
+  check(rows.length === 1 && !/type="number"/.test(rows[0]), '1. El plan no deja cambiar su cantidad (se vende de a uno)', (rows[0] || '').match(/<input[^>]*qty[^>]*>/)?.[0] || '');
+  // 6. El panel «Tu dominio» pide el dominio; sin el aviso rojo repetido.
+  check(page.text.includes('digitalisimo-hosting-domain-panel') && !/Elige el dominio de tu plan/.test(page.text), '6. Plan sin dominio: el panel «Tu dominio» lo pide y no se repite el aviso rojo «Elige el dominio…»');
+  // 4 y 2. El dominio nuevo: bajo el plan, el dominio con «Cambiar»; bajo el dominio, su renovación.
+  await web('GET', `/?add-to-cart=${N.com}&domain_name=nuevoreal.com`);
+  page = await web('GET', `/?page_id=${N.cart}`);
+  writeFileSync(`${dir}/n-cart-domain.html`, page.text);
+  rows = planRows(page.text);
+  check(rows.length === 1 && rows[0].includes('nuevoreal.com (nuevo, en tu carrito)') && />Cambiar<\/a>/.test(rows[0]), '4. Bajo el plan: «Dominio: nuevoreal.com (nuevo, en tu carrito)» con «Cambiar»', (rows[0] || '').replace(/\s+/g, ' ').slice(0, 600));
+  check(/Renovaci[^<]*<\/dt>\s*<dd[^>]*>\s*(<p>)?\$522\/año/.test(page.text), '2. Bajo el dominio: «Renovación: $522/año» (450 sin IVA + 16 %: el sitio muestra con IVA)', (page.text.match(/Renovaci[\s\S]{0,200}/) || [''])[0]);
+  const href = ((rows[0] || '').match(/href="([^"]*dh_cambiar=[^"]*)"/) || [])[1] || '';
+  const changePath = href.replace(/&amp;/g, '&').replace(/^https?:\/\/[^/]+/, '').replace(/#.*$/, '');
+  page = changePath ? await web('GET', changePath) : { text: '' };
+  check(page.text.includes('id="dh-dominio"') && page.text.includes('Ahora: nuevoreal.com.') && page.text.includes('digitalisimo-domain-search'), '4. «Cambiar» abre el panel «Tu dominio» de ese plan, con el buscador para elegir otro', changePath);
+  // 5 y 7. El pago clásico.
+  page = await web('GET', `/?page_id=${N.checkout}`);
+  writeFileSync(`${dir}/n-checkout.html`, page.text);
+  const has = (name) => new RegExp(`name="${name}"`).test(page.text);
+  check(['billing_first_name', 'billing_last_name', 'billing_country', 'billing_address_1', 'billing_city', 'billing_state', 'billing_postcode', 'billing_phone', 'billing_email'].every(has) && !has('billing_company') && !has('order_comments'), '5. «Simplificar checkout» con un dominio nuevo (venta automática apagada): pide los datos del titular');
+  const mpRadio = (page.text.match(/<input[^>]*value="woo-mercado-pago-basic"[^>]*>/) || [''])[0];
+  const button = (page.text.match(/<button[^>]*id="place_order"[^>]*>[^<]*<\/button>/) || [''])[0];
+  check(/data-order_button_text="Pagar con Mercado Pago"/.test(mpRadio) && button && !button.includes('Mercado Pago'), '7. Con cheque y Mercado Pago: el botón queda neutro y Mercado Pago lleva «Pagar con Mercado Pago» (WooCommerce lo pone al elegirlo)', `${mpRadio} · ${button}`);
+  await probe('cheque', { on: 'no' });
+  const only = await web('GET', `/?page_id=${N.checkout}`);
+  const button2 = (only.text.match(/<button[^>]*id="place_order"[^>]*>[^<]*<\/button>/) || [''])[0];
+  check(/>\s*Pagar con Mercado Pago\s*</.test(button2), '7. Con Mercado Pago como única forma de pago: «Pagar con Mercado Pago»', button2);
+  await probe('cheque', { on: 'yes' });
+  const nonce = (page.text.match(/name="woocommerce-process-checkout-nonce" value="([^"]+)"/) || [])[1] || '';
+  const form = { billing_first_name: 'Ana', billing_last_name: 'López', billing_country: 'MX', billing_address_1: 'Av. Juárez 100', billing_city: 'Guadalajara', billing_state: 'JA', billing_postcode: '44100', billing_phone: '1234', billing_email: 'ana@cliente.test', payment_method: 'cheque', 'woocommerce-process-checkout-nonce': nonce, _wp_http_referer: `/?page_id=${N.checkout}` };
+  let co = await web('POST', '/?wc-ajax=checkout', form);
+  check(co.json?.result === 'failure' && /lada/.test(co.json?.messages || ''), '5. Al pagar: un teléfono sin lada no pasa («con lada»)', JSON.stringify(co.json || co.text).slice(0, 400));
+  co = await web('POST', '/?wc-ajax=checkout', { ...form, billing_phone: '33 1234 5678' });
+  const oid = Number(((co.json?.redirect || '').match(/order-received(?:=|\/)(\d+)/) || [])[1] || 0);
+  check(co.json?.result === 'success' && oid, '5. Con los datos del titular completos se paga', JSON.stringify(co.json || co.text).slice(0, 400));
+  if (oid) {
+    const st = await probe('state', { id: oid });
+    const dom = st.items.find((i) => i.meta.Dominio === 'nuevoreal.com');
+    check(dom && dom.meta['Precio de renovación hoy'] === '$522/año', '2. En el pedido, la línea del dominio guarda «Precio de renovación hoy: $522/año» (con IVA, como lo muestra el sitio)', JSON.stringify(st.items));
+  }
+  }
+
+  // ── R. Revisión crítica: B1 con pedidos reales, I2 y I3 por la Store API ────────────────────────────────────────
+  start('R  Revisión crítica: re-precio seguro, pago de la Store API y datos del titular (WooCommerce real)');
+  {
+    const N = globalThis.digiN;
+    const R = await probe('renov');
+    check(R.normal?.lines?.[0] === 520 && R.normal?.total > 520, 'B1: un pedido de renovación pendiente sin pago iniciado se pone al día (450 → 520, con IVA en el total)', JSON.stringify(R.normal));
+    check(R.pagado?.lines?.[0] === 450 && R.pagado?.status === 'processing', 'B1: un pedido que se pagó después de cargarlo no se re-precia (se relee de la base)', JSON.stringify(R.pagado));
+    check(R.ficha?.lines?.[0] === 450 && (R.ficha?.notes || []).some((n) => /ya empezó a pagarlo/.test(n)), 'B1: un pedido con la ficha de Mercado Pago generada (pendiente con forma de pago) no se re-precia, con nota', JSON.stringify(R.ficha).slice(0, 400));
+    // Segunda revisión: N1 con el pay_action real (términos sin marcar) y N3 con el pedido en la caché de la petición.
+    check(R.intento_terminos && R.intento_terminos.method === '' && !R.intento_terminos.charged, 'N1: «Pagar» sin marcar los términos (pay_action real) no anota nada como cobrado', JSON.stringify(R.intento_terminos));
+    check(R.intento?.lines?.[0] === 520 && R.intento?.status === 'on-hold' && R.intento?.cobrado === 520, 'N1: puesto al día a 520 y pagado con cheque: lo cobrado para el freno es 520, no el 450 del intento fallido', JSON.stringify(R.intento).slice(0, 500));
+    check(R.cache?.lines?.[0] === 450 && (R.cache?.notes || []).some((n) => /ya empezó a pagarlo/.test(n)), `N3: con la forma de pago ya escrita en la base y el pedido viejo en la caché (${R.cache?.hpos ? 'HPOS' : 'tabla clásica'}), no se re-precia`, JSON.stringify(R.cache).slice(0, 500));
+    const raw = (method, path, headers = {}, body) => request(method, path, { headers, body });
+    const storeH = async () => { const c = await request('GET', '/?rest_route=/wc/store/v1/cart'); return { Nonce: c.headers.nonce, 'Cart-Token': c.headers['cart-token'] }; };
+    const address = (over = {}) => ({ first_name: 'Ana', last_name: 'López', company: '', address_1: 'Av. Juárez 100', address_2: '', city: 'Guadalajara', state: 'JA', postcode: '44100', country: 'MX', email: 'ana@cliente.test', phone: '33 1234 5678', ...over });
+    const payload = (over = {}) => ({ billing_address: address(over), shipping_address: address(over), payment_method: 'cheque' });
+    const flat = (obj, prefix = '') => Object.entries(obj).flatMap(([k, v]) => (v && typeof v === 'object' ? flat(v, prefix ? `${prefix}[${k}]` : k) : [[prefix ? `${prefix}[${k}]` : k, String(v)]]));
+    const plan = N.anual;
+    // I2: un plan sin dominio no se paga por ningún camino de la Store API.
+    let h = await storeH(); await raw('POST', '/?rest_route=/wc/store/v1/cart/add-item', h, { id: plan, quantity: 1 });
+    let r = await raw('GET', `/?${new URLSearchParams([['rest_route', '/wc/store/v1/checkout'], ['_method', 'POST'], ...flat(payload())])}`, h);
+    check(!r.json?.order_id && /Elige el dominio/.test(r.text), 'I2: GET …/checkout&_method=POST: no se paga sin dominio («Elige el dominio…»)', r.text.slice(0, 300));
+    h = await storeH(); await raw('POST', '/?rest_route=/wc/store/v1/cart/add-item', h, { id: plan, quantity: 1 });
+    r = await raw('GET', '/?rest_route=/wc/store/v1/checkout', { ...h, 'X-HTTP-Method-Override': 'POST' }, payload());
+    check(!r.json?.order_id && /Elige el dominio/.test(r.text), 'I2: cabecera X-HTTP-Method-Override: POST: tampoco', r.text.slice(0, 300));
+    h = await storeH(); await raw('POST', '/?rest_route=/wc/store/v1/cart/add-item', h, { id: plan, quantity: 1 });
+    r = await raw('POST', '/?rest_route=/wc/store/v1/batch', h, { requests: [{ path: '/wc/store/v1/checkout', method: 'POST', headers: h, body: payload() }] });
+    const br = r.json?.responses?.[0];
+    check(!br?.body?.order_id && /Elige el dominio/.test(JSON.stringify(br?.body || r.json || r.text)), 'I2: un lote /batch con el pago dentro: tampoco', JSON.stringify(br || r.json || r.text).slice(0, 300));
+    // I3: con un dominio nuevo, la Store API no deja pagar sin un teléfono del titular que sirva.
+    for (const [label, over] of [['teléfono vacío', { phone: '' }], ['teléfono «1234»', { phone: '1234' }], ['teléfono «+52 1 33 1234 5678 9999»', { phone: '+52 1 33 1234 5678 9999' }]]) {
+      h = await storeH();
+      await raw('POST', `/?rest_route=/wc/store/v1/cart/add-item&domain_name=r${Math.random().toString(36).slice(2, 9)}.com`, h, { id: N.com, quantity: 1 });
+      await raw('POST', '/?rest_route=/wc/store/v1/cart/add-item', h, { id: plan, quantity: 1 });
+      r = await raw('POST', '/?rest_route=/wc/store/v1/checkout', h, payload(over));
+      // El mensaje se lee del JSON ya decodificado: el texto crudo trae «tel\u00e9fono» escapado (segunda revisión, N6).
+      check(!r.json?.order_id && r.status >= 400 && /tel[eé]fono/i.test(r.json?.message || ''), `I3: Store API con dominio nuevo y ${label}: no se paga`, `${r.status} ${r.json?.message || r.text.slice(0, 300)}`);
+    }
+    h = await storeH();
+    await raw('POST', `/?rest_route=/wc/store/v1/cart/add-item&domain_name=r${Math.random().toString(36).slice(2, 9)}.com`, h, { id: N.com, quantity: 1 });
+    await raw('POST', '/?rest_route=/wc/store/v1/cart/add-item', h, { id: plan, quantity: 1 });
+    r = await raw('POST', '/?rest_route=/wc/store/v1/checkout', h, payload());
+    check(r.json?.order_id, 'I3: con los datos del titular completos sí se paga', `${r.status} ${r.text.slice(0, 300)}`);
   }
 } catch (e) {
   failures++;

@@ -64,7 +64,7 @@ if ( array( 'billing' => array( 'x' => 1 ) ) !== $fields ) fail( 'Sin «simplifi
 
 // Las tres opciones encendidas: cada gancho hace lo suyo; apagadas, nada. Y siguen siendo métodos con nombre
 // (un remove_filter( …, array( 'Digitalisimo_Hosting', … ) ) de un fragmento de Tools funciona).
-foreach ( array( 'woocommerce_check_cart_items' => 'maybe_validate_cart', 'woocommerce_add_to_cart_validation' => 'maybe_replace_hosting', 'woocommerce_checkout_fields' => 'maybe_checkout_fields', 'woocommerce_add_cart_item_data' => 'maybe_cart_domain' ) as $hook => $method ) {
+foreach ( array( 'woocommerce_check_cart_items' => 'maybe_validate_cart', 'woocommerce_add_to_cart_validation' => 'maybe_one_plan', 'woocommerce_checkout_fields' => 'maybe_checkout_fields', 'woocommerce_add_cart_item_data' => 'maybe_cart_domain' ) as $hook => $method ) {
 	if ( array( 'Digitalisimo_Hosting', $method ) !== ( $GLOBALS['hooks'][ $hook ] ?? null ) ) fail( "El gancho $hook debe ser el método con nombre Digitalisimo_Hosting::$method." );
 }
 $GLOBALS['options']['digitalisimo_hosting_options'] = array( 'enabled' => 1, 'require_domain_hosting' => 1, 'replace_hosting' => 1, 'simplify_checkout' => 1 );
@@ -72,7 +72,7 @@ $GLOBALS['notices'] = array();
 call_user_func( $GLOBALS['hooks']['woocommerce_check_cart_items'] );
 if ( 1 !== count( $GLOBALS['notices'] ) ) fail( '«Exigir dominio y hosting»: un plan sin dominio debe avisar en el carrito.' );
 $passed = call_user_func( $GLOBALS['hooks']['woocommerce_add_to_cart_validation'], true, 9, 1 );
-if ( true !== $passed || array( 'a', 'b' ) !== WC()->cart->removed ) fail( '«Reemplazar hosting»: añadir otro plan quita los planes que ya estaban: ' . json_encode( WC()->cart->removed ) );
+if ( false !== $passed || array() !== WC()->cart->removed ) fail( 'Un plan por compra: con un plan en el carrito, otro no entra y el que estaba se conserva: ' . json_encode( array( $passed, WC()->cart->removed ) ) );
 $fields = call_user_func( $GLOBALS['hooks']['woocommerce_checkout_fields'], array( 'billing' => array( 'x' => 1 ) ) );
 if ( ! isset( $fields['billing']['billing_first_name'] ) || isset( $fields['billing']['x'] ) ) fail( '«Simplificar el pago»: los campos del pago se sustituyen.' );
 $GLOBALS['options']['digitalisimo_hosting_options']['require_domain_hosting'] = 0; $GLOBALS['notices'] = array();

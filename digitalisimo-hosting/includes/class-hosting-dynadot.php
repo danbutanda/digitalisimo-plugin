@@ -11,7 +11,9 @@ require_once __DIR__ . '/class-hosting-registrars.php';
  * pueden cambiar sin aviso) firma con HMAC-SHA256 y su lista de comandos no se puede leer sin JavaScript. Cuando la REST
  * salga de beta, sólo esta clase cambia (la interfaz Digitalisimo_Hosting_Registrar es la misma).
  *
- * Comandos (todos con `key` y `command`; respuesta JSON con ResponseCode 0 = bien, -1 = error, Status y Error):
+ * Comandos (todos con `key` y `command`; respuesta JSON con ResponseCode 0 = bien, -1 = error, Status y Error).
+ * ResponseCode llega como entero (0) o como texto ("0", "-1") según el comando y aun en el mismo comando (el saldo: 0
+ * entero con éxito en el sandbox, "-1" texto en el error real); classify() lo compara siempre como texto.
  *  - search               domain0…domain99 (una por comando en una cuenta «Regular»: con dos, «too many domains
  *                         entered, please search one domain per command»), show_price=1, currency=USD: SearchResults[]
  *                         con DomainName, Status, Available (yes/no) y Price («Registration Price: 23.54 in USD and
@@ -19,19 +21,23 @@ require_once __DIR__ . '/class-hosting-registrars.php';
  *  - get_account_balance  BalanceList[] con Currency y Amount; con saldo cero, ResponseCode -1 y «There is no balance in
  *                         your account» (se toma como saldo 0).
  *  - tld_price            currency=USD: TldPrice[] con Tld («.com», con el punto) y Price { Register, Renew, Transfer } por
- *                         un año; ResponseCode entero 0 (en search y balance llega como texto "0"/"-1").
- * Las respuestas reales de búsqueda, saldo y precios (prueba de sólo lectura del 2026-11-27, autorizada por el dueño)
- * están grabadas en tests/fixtures/dynadot/.
- *  - domain_info          domain: DomainInfo con Name, Expiration y Registration en milisegundos.
+ *                         un año.
+ *  - domain_info          domain: DomainInfo con Name, Expiration y Registration en milisegundos (texto).
  *  - create_contact       name, email, phonecc, phonenum, address1, address2, city, state, zip, country, organization:
- *                         CreateContactContent.ContactId (el titular del cliente; sin él, Dynadot usaría el contacto
- *                         predeterminado de la cuenta, que es el del dueño).
- *  - register             domain, duration, registrant/admin/technical/billing_contact, currency=USD (exige saldo).
- *  - server_list, add_ns  los nameservers deben existir en la cuenta antes de set_ns.
+ *                         CreateContactContent.ContactId, un entero (4107 en el sandbox; la documentación mostraba "0").
+ *                         Es el titular del cliente; sin él, Dynadot usaría el predeterminado de la cuenta (el del dueño).
+ *  - register             domain, duration, registrant/admin/technical/billing_contact, currency=USD (exige saldo):
+ *                         Status «success» y Expiration en milisegundos (entero).
+ *  - server_list, add_ns  los nameservers deben existir en la cuenta antes de set_ns. server_list: ServerList[] con
+ *                         ServerName; add_ns de uno que ya está: «The name server "…" already exists.» (ResponseCode -1).
  *  - set_ns               domain, ns0…ns12.
  *  - renew                domain, duration, currency=USD, no_renew_if_late_renew_fee_needed=1 (nunca un recargo a ciegas).
  *  - transfer             domain, auth (EPP), name_servers: documentado; la transferencia sigue haciéndose a mano con el
  *                         código del pedido («Ver código EPP»), como con Namecheap.
+ * Una clave rechazada llega con otro envoltorio y sin Status: {"Response":{"ResponseCode":"-1","Error":"invalid key"}}.
+ * Respuestas reales grabadas sin la clave en tests/fixtures/dynadot/: búsqueda, saldo y precios de la cuenta del dueño
+ * (prueba de sólo lectura del 2026-11-27, autorizada por él) y la batería completa del sandbox (2026-11-30,
+ * api-sandbox.dynadot.com con la «Sandbox Key»: sandbox-*.json).
  * Límites (de la misma página): cuenta Regular, 1 hilo y 60 por minuto; Bulk 5 hilos y 600; Super Bulk 35 y 6000. Una
  * cuenta Regular sólo busca un dominio por comando: check_many() consulta de uno en uno (filtro
  * digitalisimo_hosting_dynadot_batch para una cuenta Bulk). Dynadot → Tools → API admite una lista de IP o CIDR
@@ -362,6 +368,18 @@ class Digitalisimo_Hosting_Dynadot implements Digitalisimo_Hosting_Registrar {
 		return $r;
 	}
 
+	/**
+	 * ¿add_ns contestó que ESE nameserver ya está en la cuenta? Respuesta real del sandbox (2026-11-30): ResponseCode "-1" y
+	 * «The name server "jon.quicns.cloud" already exists.». Pasa si server_list no lo listó igual; no es un error y se sigue
+	 * a set_ns. Sólo vale si el host del texto es el pedido (sin distinguir mayúsculas ni el punto final): un «ya existe»
+	 * de otro nombre no confirma nada.
+	 */
+	private static function ns_exists( array $r, $ns ) {
+		$error = is_array( $r['data'] ?? null ) ? (string) ( $r['data']['Error'] ?? '' ) : '';
+		if ( ! preg_match( '/name\s*server\s+["\'\x{201C}]?([^"\'\x{201D}\s]+?)["\'\x{201D}]?\s+already\s+exists/iu', $error, $m ) ) return false;
+		return rtrim( strtolower( $m[1] ), '.' ) === rtrim( strtolower( trim( (string) $ns ) ), '.' );
+	}
+
 	/** Apunta el dominio a los nameservers: los que faltan se agregan a la cuenta (add_ns) y después set_ns. */
 	public function set_dns( $sld, $tld, array $nameservers ) {
 		$domain = $sld . '.' . $tld;
@@ -375,6 +393,9 @@ class Digitalisimo_Hosting_Dynadot implements Digitalisimo_Hosting_Registrar {
 		foreach ( $nameservers as $ns ) {
 			if ( in_array( $ns, $have, true ) ) continue;
 			$add = $this->call( 'add_ns', array( 'host' => $ns ) );
+			// Antes de mirar kind: classify() busca palabras en todo el texto y el nombre del host puede llevarlas
+			// (ns1.ip-dns.net sería «auth», fundacion.org «funds», busyhost.net «transient»).
+			if ( self::ns_exists( $add, $ns ) ) continue;
 			if ( 'ok' !== $add['kind'] ) return $add;
 		}
 		$params = array( 'domain' => $domain );

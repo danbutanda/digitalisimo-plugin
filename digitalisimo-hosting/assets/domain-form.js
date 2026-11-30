@@ -117,7 +117,7 @@
       else if (!r.available) row(out, r.domain, 'no está disponible.');
       else if (r.premium) row(out, r.domain, 'es premium y no se vende aquí.');
       else if (!id) row(out, r.domain, 'está disponible, pero su extensión no se vende aquí.');
-      else row(out, r.domain, `está disponible${r.price ? ` · ${r.currency || '$'}${r.price}` : ''}`, cartUrl(id, r.domain));
+      else row(out, r.domain, `está disponible${r.price ? ` · ${r.currency || '$'}${r.price}` : ''}${r.renewal ? ` · renueva a ${r.currency || '$'}${r.renewal}/año` : ''}`, cartUrl(id, r.domain));
     });
   }
 
