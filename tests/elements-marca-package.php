@@ -89,8 +89,13 @@ check( array() === $trace, 'K1 ningún archivo que se pueda pedir por URL lleva 
 
 // Clases reales desde la copia empaquetada.
 function apply_filters( $t, $v ) {
+	// Las pruebas corren en la línea de órdenes: `cli()` responde lo que diga $GLOBALS['cli'] (sin él, lo real).
+	if ( 'digitalisimo_elements_marca_cli' === $t ) {
+		return array_key_exists( 'cli', $GLOBALS ) ? $GLOBALS['cli'] : $v;
+	}
 	return isset( $GLOBALS['filters'][ $t ] ) ? $GLOBALS['filters'][ $t ] : $v;
 }
+$GLOBALS['cli'] = false;
 $GLOBALS['transient_writes'] = 0;
 function get_transient( $k ) {
 	return $GLOBALS['transients'][ $GLOBALS['blog'] ?? 1 ][ $k ] ?? false;
@@ -646,6 +651,67 @@ file_put_contents( $base . '/.retirar', (string) ( time() - Package::RETIRE_AFTE
 Package::cleanup();
 check( ! is_dir( $base ) && array() === glob( $up . '/base-*.borrar-*' ), 'K10 (P-5) sin nadie que la use, la limpieza la borra' );
 
+// K12: revisión F3-2, hallazgo 4. ---------------------------------------------------------------------------------------
+delete_option( Package::FAIL_OPTION );
+Package::remove_all();
+// php wp-cron.php desde el cron del sistema (PHP_SAPI cli, sin WP_CLI) no copia: puede correr como root.
+unset( $GLOBALS['cli'] );
+Package::reset( null, 'off' );
+$e12 = Package::ensure();
+Package::deploy_later();
+$GLOBALS['cli'] = false;
+check( false === $e12 && ! Package::deployed(), 'K12 (F3-2) desde la línea de órdenes sin WP-CLI (cron del sistema) tampoco se copia', $e12 );
+// El cerrojo ocupado sin un despliegue anotado cuenta como fallo tras 3 veces (antes: por PHP para siempre, sin aviso).
+@mkdir( $up, 0755, true );
+$h12 = fopen( $base . '.lock', 'c' );
+flock( $h12, LOCK_EX );
+for ( $i = 0; $i < 3; $i++ ) {
+	Package::reset( null, 'off' );
+	Package::deploy();
+}
+$f12 = Package::failure();
+check( 1 === $f12['fails'] && false !== strpos( $f12['error'], 'cerrojo' ) && Package::in_backoff(), 'K12 (F3-2) el cerrojo ocupado tres veces sin nadie copiando cuenta como fallo (espera y aviso)', $f12 );
+flock( $h12, LOCK_UN );
+fclose( $h12 );
+delete_option( Package::FAIL_OPTION );
+// Con un despliegue anotado y reciente, el cerrojo ocupado es lo normal y no cuenta.
+update_option( Package::FAIL_OPTION, array( 'version' => '9.9.9', 'fails' => 1, 'at' => time(), 'error' => Package::RUNNING ) );
+$h12 = fopen( $base . '.lock', 'c' );
+flock( $h12, LOCK_EX );
+for ( $i = 0; $i < 4; $i++ ) {
+	Package::reset( null, 'off' );
+	Package::deploy();
+}
+flock( $h12, LOCK_UN );
+fclose( $h12 );
+check( 1 === Package::failure()['fails'] && Package::RUNNING === Package::failure()['error'], 'K12 (F3-2) con otra petición copiando (intento anotado) el cerrojo ocupado no cuenta', Package::failure() );
+delete_option( Package::FAIL_OPTION );
+// retire_others() también borra con el cerrojo de la versión (como cleanup()).
+Package::reset( null, 'off' );
+Package::deploy();
+file_put_contents( $base . '/.retirar', (string) ( time() - Package::RETIRE_AFTER - 10 ) );
+$h12 = fopen( $base . '.lock', 'c' );
+flock( $h12, LOCK_EX );
+Package::retire_others( $up . '/base-otra' );
+$kept12 = is_dir( $base );
+flock( $h12, LOCK_UN );
+fclose( $h12 );
+check( $kept12, 'K12 (F3-2) retire_others() no borra una carpeta cuyo cerrojo tiene otra petición (que la está desmarcando)' );
+@unlink( $base . '/.retirar' );
+// «Salud del sitio» no vuelve a copiar por un archivo ajeno (un index.html de una herramienta de seguridad).
+file_put_contents( $base . '/motor/index.html', '' );
+$ok12 = Package::deployed_ok();
+check( true === $ok12 && Package::deployed(), 'K12 (F3-2) un archivo ajeno en la copia no la da por incompleta', $ok12 );
+// remove_all(): como uninstall.php, sólo base-<número>…, sin seguir enlaces simbólicos.
+@mkdir( $tmp . '/fuera', 0777, true );
+file_put_contents( $tmp . '/fuera/no-borrar.txt', 'x' );
+@symlink( $tmp . '/fuera', $up . '/base-9.9.1' );
+@mkdir( $up . '/base-otro', 0777, true );
+Package::remove_all();
+check( is_file( $tmp . '/fuera/no-borrar.txt' ) && is_dir( $up . '/base-otro' ) && ! is_dir( $base ) && ! is_file( $base . '.lock' ), 'K12 (F3-2) al desactivar no se sigue un enlace simbólico ni se toca lo que no es base-<número>', glob( $up . '/*' ) );
+@unlink( $up . '/base-9.9.1' );
+@rmdir( $up . '/base-otro' );
+
 // K11: revisión F3, P-5. ------------------------------------------------------------------------------------------------
 delete_option( Package::FAIL_OPTION );
 Package::remove_all();
@@ -675,6 +741,7 @@ Package::reset( null, 'off' );
 Package::remove_all();
 // WP-CLI nunca despliega (como root dejaría carpetas que el servidor web no puede borrar): los originales salen por PHP.
 define( 'WP_CLI', true );
+unset( $GLOBALS['cli'] );
 Package::reset( null, 'off' );
 Package::resolve();
 Package::deploy_later();

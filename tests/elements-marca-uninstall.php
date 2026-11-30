@@ -96,13 +96,17 @@ if ( ! is_file( $file ) ) {
 }
 // La carpeta de originales desplegados del paquete transformado (P-5 de la revisión F3), y lo que no es suyo.
 $content = sys_get_temp_dir() . '/digi-mp-uninstall-' . getmypid();
-$files   = array( 'base-1.0/motor/assets/x.css', 'base-1.0/.listo', 'base-1.1.tmp-9-ab/motor/y.js', 'css/post-1.css', 'otro.txt' );
+$files   = array( 'base-1.0/motor/assets/x.css', 'base-1.0/.listo', 'base-1.1.tmp-9-ab/motor/y.js', 'css/post-1.css', 'otro.txt', 'base-otro/z.css' );
 $seed    = static function () use ( $content, $files ) {
 	foreach ( $files as $rel ) {
 		@mkdir( dirname( $content . '/uploads/digitalisimo-elements/' . $rel ), 0777, true );
 		file_put_contents( $content . '/uploads/digitalisimo-elements/' . $rel, 'x' );
 	}
 	file_put_contents( $content . '/uploads/digitalisimo-elements/base-1.0.lock', '' );
+	// Un enlace simbólico con nombre de copia: se ignora (ni se sigue ni se borra lo que apunta).
+	@mkdir( $content . '/fuera', 0777, true );
+	file_put_contents( $content . '/fuera/no-borrar.txt', 'x' );
+	@symlink( $content . '/fuera', $content . '/uploads/digitalisimo-elements/base-2.0' );
 };
 $left    = static function () use ( $content ) {
 	$out = array();
@@ -124,7 +128,7 @@ $keep = array( 'elementor_cpt_support', 'digitalisimo_elements_front' );
 $solo = $run( '--sitio' );
 check( is_array( $solo ) && $keep === $solo['db'][1], 'U1 en un sitio suelto se borran la marca, la cuenta del MCP viejo, el despliegue y el transitorio; lo demás se conserva', $solo );
 check( is_array( $solo ) && array( 'otra' ) === $solo['crons'][1], 'U1 y la tarea de limpieza de la marca (no las demás)', $solo );
-check( array( 'css/post-1.css', 'otro.txt' ) === $left(), 'U1 (P-5) y las carpetas de originales desplegados (base-*), sus temporales y cerrojos; nada más de uploads', $left() );
+check( array( 'base-2.0', 'base-otro/z.css', 'css/post-1.css', 'otro.txt' ) === $left() && is_file( $content . '/fuera/no-borrar.txt' ), 'U1 (P-5) y las carpetas de originales desplegados (base-<número>…), sus temporales y cerrojos; nada más de uploads ni lo que apunta un enlace', $left() );
 
 $red = $run( '--red' );
 check( is_array( $red ) && $keep === $red['db'][1] && $keep === $red['db'][2], 'U2 en una red, en cada sitio', $red );

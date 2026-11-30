@@ -26,7 +26,7 @@ function digitalisimo_elements_marca_uninstall_site() {
 /** Las carpetas `base-*` de los originales desplegados, sus temporales y sus cerrojos (de la instalación). */
 function digitalisimo_elements_marca_uninstall_files() {
 	$up = ( defined( 'WP_CONTENT_DIR' ) ? WP_CONTENT_DIR : ABSPATH . 'wp-content' ) . '/uploads/digitalisimo-elements';
-	foreach ( (array) glob( $up . '/base-*' ) as $path ) {
+	foreach ( (array) glob( $up . '/base-[0-9]*' ) as $path ) {
 		$path = (string) $path;
 		if ( is_link( $path ) ) {
 			continue;

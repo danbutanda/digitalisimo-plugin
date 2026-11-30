@@ -250,8 +250,14 @@ final class Package {
 		}
 	}
 
+	/**
+	 * ¿Corre en la línea de órdenes? WP-CLI y también `php wp-cron.php` desde el cron del sistema (revisión F3-2), que
+	 * puede correr como root: ahí nunca se copia (dejaría carpetas que el servidor web no puede borrar). Filtrable para
+	 * las pruebas.
+	 */
 	private static function cli(): bool {
-		return defined( 'WP_CLI' ) && WP_CLI;
+		$cli = ( defined( 'WP_CLI' ) && WP_CLI ) || in_array( PHP_SAPI, array( 'cli', 'phpdbg' ), true );
+		return function_exists( 'apply_filters' ) ? (bool) apply_filters( 'digitalisimo_elements_marca_cli', $cli ) : $cli;
 	}
 
 	/**
@@ -326,6 +332,34 @@ final class Package {
 		);
 	}
 
+	/** Veces seguidas que el cerrojo puede estar ocupado sin un despliegue anotado antes de contarlo como fallo. */
+	const LOCK_LIMIT = 3;
+
+	/**
+	 * El cerrojo está ocupado. Si hay un despliegue anotado y reciente, es lo normal. Si no (un `flock` colgado en un NFS
+	 * o un FUSE, revisión F3-2), tras `LOCK_LIMIT` veces seguidas cuenta como fallo: espera creciente y aviso, en vez de
+	 * servir por PHP para siempre sin decir nada.
+	 */
+	private static function note_lock( string $version ): void {
+		if ( ! function_exists( 'update_option' ) ) {
+			return;
+		}
+		$f = self::failure();
+		if ( self::RUNNING === $f['error'] && $f['version'] === $version && time() - $f['at'] < 600 ) {
+			return;
+		}
+		$raw   = get_option( self::FAIL_OPTION, array() );
+		$raw   = is_array( $raw ) ? $raw : array();
+		$locks = ( ( $raw['version'] ?? '' ) === $version ? (int) ( $raw['locks'] ?? 0 ) : 0 ) + 1;
+		if ( $locks >= self::LOCK_LIMIT ) {
+			self::record_failure( $version, 'el cerrojo de la copia sigue ocupado sin que nadie copie (¿el sistema de archivos no admite flock?)' );
+			return;
+		}
+		$raw['version'] = $version;
+		$raw['locks']   = $locks;
+		update_option( self::FAIL_OPTION, $raw, false );
+	}
+
 	/**
 	 * Antes de desplegar se anota el intento como un fallo «no terminó» (P-2): si la petición muere por tiempo o por
 	 * memoria (nada lo atrapa), cuenta como fallo, las demás peticiones no reintentan enseguida (espera creciente) y se
@@ -337,8 +371,9 @@ final class Package {
 
 	/**
 	 * El cerrojo de una versión: `flock` sobre `base-<versión>.lock`, que el sistema suelta solo si la petición muere
-	 * (P-2: ni cerrojos colgados ni dos peticiones que toman a la vez uno «vencido»). El archivo no se borra nunca (borrarlo
-	 * dejaría a otra petición con un cerrojo sobre un archivo que ya no es el de todos).
+	 * (P-2: ni cerrojos colgados ni dos peticiones que toman a la vez uno «vencido»). Mientras el plugin está activo el
+	 * archivo no se borra (borrarlo dejaría a otra petición con un cerrojo sobre un archivo que ya no es el de todos); al
+	 * desactivarlo o desinstalarlo, sí (`remove_all()`).
 	 *
 	 * @return resource|null|false el cerrojo; null si otra petición lo tiene; false si no se puede crear el archivo.
 	 */
@@ -888,6 +923,7 @@ final class Package {
 		$lock = self::lock( $version );
 		if ( null === $lock ) {
 			self::$error = 'cerrojo';
+			self::note_lock( $version );
 			return false;
 		}
 		if ( false === $lock ) {
@@ -946,7 +982,7 @@ final class Package {
 			if ( '' !== $problem ) {
 				throw new \RuntimeException( 'la copia quedó incompleta: ' . $problem );
 			}
-			$stamp = (string) json_encode( array( 'version' => $version, 'files' => count( $expected ), 'bytes' => array_sum( $expected ) ) );
+			$stamp = (string) json_encode( array( 'version' => $version, 'files' => count( $expected ), 'bytes' => array_sum( $expected ), 'list' => $expected ), JSON_UNESCAPED_SLASHES );
 			if ( false === file_put_contents( $tmp . '/.listo', $stamp ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions
 				throw new \RuntimeException( 'no se pudo escribir .listo' );
 			}
@@ -1039,31 +1075,27 @@ final class Package {
 	}
 
 	/**
-	 * ¿La carpeta desplegada sigue entera? (lo comprueba «Salud del sitio» contra el recuento de `.listo`). Si no, se
-	 * quita `.listo` y la petición siguiente la vuelve a desplegar (mientras tanto, los originales salen por PHP).
+	 * ¿La carpeta desplegada sigue entera? (lo comprueba «Salud del sitio» contra la lista de `.listo`: cada archivo con
+	 * su tamaño; lo que otros agreguen, como un `index.php` de una herramienta de seguridad, no cuenta, revisión F3-2).
+	 * Si falta algo, se quita `.listo` y la petición siguiente la vuelve a desplegar (mientras tanto, por PHP).
 	 *
-	 * @return bool|null null si no hay recuento que comparar (despliegue de una versión anterior o sin desplegar).
+	 * @return bool|null null si no hay lista que comparar (despliegue de una versión anterior o sin desplegar).
 	 */
 	public static function deployed_ok(): ?bool {
 		$dir   = self::base()['dir'];
 		$stamp = json_decode( (string) @file_get_contents( $dir . '/.listo' ), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
-		if ( ! is_array( $stamp ) || ! isset( $stamp['files'], $stamp['bytes'] ) ) {
+		if ( ! is_array( $stamp ) || ! isset( $stamp['list'] ) || ! is_array( $stamp['list'] ) ) {
 			return null;
 		}
-		$files = 0;
-		$bytes = 0;
-		$it    = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ) );
-		foreach ( $it as $f ) {
-			if ( ! in_array( $f->getFilename(), array( '.listo', '.retirar' ), true ) || dirname( (string) $f ) !== $dir ) {
-				++$files;
-				$bytes += (int) $f->getSize();
+		clearstatcache();
+		foreach ( $stamp['list'] as $rel => $size ) {
+			$file = $dir . '/' . $rel;
+			if ( ! is_file( $file ) || filesize( $file ) !== (int) $size ) {
+				@unlink( $dir . '/.listo' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				return false;
 			}
 		}
-		if ( (int) $stamp['files'] === $files && (int) $stamp['bytes'] === $bytes ) {
-			return true;
-		}
-		@unlink( $dir . '/.listo' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-		return false;
+		return true;
 	}
 
 	/**
@@ -1083,7 +1115,9 @@ final class Package {
 				@file_put_contents( $mark, (string) $now ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
 				$wait = true;
 			} elseif ( $now - (int) @file_get_contents( $mark ) >= self::RETIRE_AFTER ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
-				self::rmdir( $dir );
+				if ( ! self::delete_retired( $dir ) ) {
+					$wait = true;
+				}
 			} else {
 				$wait = true;
 			}
@@ -1091,6 +1125,25 @@ final class Package {
 		if ( $wait && function_exists( 'wp_next_scheduled' ) && function_exists( 'wp_schedule_single_event' ) && ! wp_next_scheduled( self::CLEANUP_HOOK ) ) {
 			wp_schedule_single_event( $now + self::RETIRE_AFTER + 60, self::CLEANUP_HOOK );
 		}
+	}
+
+	/**
+	 * Borra una carpeta marcada para retirar con el cerrojo de su versión y mirando otra vez la marca: una petición que
+	 * la vuelve a usar la desmarca con el mismo cerrojo (`unretire()`), así nunca se borra una carpeta en uso (P-5; también
+	 * desde `retire_others()`, revisión F3-2). Se aparta de una vez antes de borrarla. false si el cerrojo está ocupado.
+	 */
+	private static function delete_retired( string $dir ): bool {
+		$h = self::lock( substr( basename( $dir ), strlen( basename( self::BASE ) ) ) );
+		if ( ! $h ) {
+			return false;
+		}
+		clearstatcache();
+		if ( is_file( $dir . '/.retirar' ) ) {
+			$gone = $dir . '.borrar-' . self::token();
+			self::rmdir( @rename( $dir, $gone ) ? $gone : $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		}
+		self::unlock( $h );
+		return true;
 	}
 
 	/** Evento programado: borra las carpetas marcadas que ya cumplieron su plazo (las que vuelven a estar en uso, no). */
@@ -1113,19 +1166,10 @@ final class Package {
 				$wait = true;
 				continue;
 			}
-			// Con el cerrojo de su versión y mirando otra vez la marca: una petición que la vuelve a usar la desmarca con el
-			// mismo cerrojo (`unretire()`), así nunca se borra una carpeta en uso (P-5). Se aparta de una vez antes de borrarla.
-			$h = self::lock( substr( basename( $dir ), strlen( basename( self::BASE ) ) ) );
-			if ( ! $h ) {
+			// Con el cerrojo de su versión y mirando otra vez la marca (P-5).
+			if ( ! self::delete_retired( $dir ) ) {
 				$wait = true;
-				continue;
 			}
-			clearstatcache();
-			if ( is_file( (string) $mark ) ) {
-				$gone = $dir . '.borrar-' . self::token();
-				self::rmdir( @rename( $dir, $gone ) ? $gone : $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-			}
-			self::unlock( $h );
 		}
 		if ( $wait && function_exists( 'wp_schedule_single_event' ) ) {
 			wp_schedule_single_event( $now + 3600, self::CLEANUP_HOOK );
@@ -1179,13 +1223,18 @@ final class Package {
 		return false !== file_put_contents( $file, $data ); // phpcs:ignore WordPress.WP.AlternativeFunctions
 	}
 
+	/** Borra una carpeta y lo que tiene, sin seguir enlaces simbólicos (un enlace se quita, no lo que apunta). */
 	public static function rmdir( string $dir ): void {
+		if ( is_link( $dir ) ) {
+			@unlink( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			return;
+		}
 		if ( ! is_dir( $dir ) ) {
 			return;
 		}
 		$it = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
 		foreach ( $it as $f ) {
-			$f->isDir() ? @rmdir( (string) $f ) : @unlink( (string) $f ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			$f->isDir() && ! $f->isLink() ? @rmdir( (string) $f ) : @unlink( (string) $f ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		}
 		@rmdir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 	}
@@ -1237,11 +1286,17 @@ final class Package {
 		}
 	}
 
-	/** Borra todas las carpetas de originales (de cualquier versión), sus temporales y sus cerrojos. */
+	/**
+	 * Borra todas las carpetas de originales (de cualquier versión: `base-<número>…`), sus temporales y sus cerrojos, como
+	 * `uninstall.php`: un enlace simbólico no se sigue ni se borra.
+	 */
 	public static function remove_all(): void {
 		$up = dirname( self::base()['dir'] );
-		foreach ( (array) glob( $up . '/base-*' ) as $path ) {
+		foreach ( (array) glob( $up . '/base-[0-9]*' ) as $path ) {
 			$path = (string) $path;
+			if ( is_link( $path ) ) {
+				continue;
+			}
 			if ( is_dir( $path ) ) {
 				self::rmdir( $path );
 			} elseif ( '.lock' === substr( $path, -5 ) ) {
