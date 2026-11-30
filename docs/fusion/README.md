@@ -86,6 +86,19 @@ La evidencia de Playground de F8 está en `f8-evidence.json`: el estado, los rec
 
 Estos cuatro siguen siendo útiles para repetir la revisión en cada `sync-elementor-core.sh` y para añadir los dominios de Divi, Betheme, GeneratePress y Bricks a `tests/playground/brand-audit/vendors.json` cuando entren en Migración.
 
+## Mercado: lo que hacen los plugins de terceros y lo que nos falta
+
+Estudio del 2026-11-30 de las copias de referencia, por familias, con la brecha frente a nuestros plugins y el orden
+sugerido para México. No están atados a un incremento de la fusión: alimentan el roadmap. Regla del dueño: nuestros
+plugins al 100 %, sin rastro visible de los orígenes.
+
+| Informe | Qué cubre |
+|---|---|
+| [mercado-woo-cobro.md](mercado-woo-cobro.md) | Suscripciones, anticipos, preventas, tarjetas de regalo y campañas de cupones |
+| [mercado-woo-catalogo.md](mercado-woo-catalogo.md) | Reservas y hospedaje, boletos, complementos de producto, pago en una página, códigos por pedido, multivendedor, envíos y pagos condicionales, paquetes de envío |
+| [mercado-embudos-marketplace.md](mercado-embudos-marketplace.md) | Embudos de venta (orden bump, oferta tras la compra, rutas, A/B) y marketplace multivendedor |
+| [mercado-seo-seguridad.md](mercado-seo-seguridad.md) | Dos suites de SEO, dos plugins de schema, seguridad (cortafuegos, escáner, segundo factor) y respaldos |
+
 ## Reglas al ampliar esta carpeta
 
 - Nada de código de Betheme ni de Bricks, ni de bundles de Divi; formatos descritos con palabras propias, rutas y claves.
