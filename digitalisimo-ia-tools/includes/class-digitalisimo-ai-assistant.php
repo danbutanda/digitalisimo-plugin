@@ -210,6 +210,8 @@ final class Digitalisimo_AI_Assistant {
 			'limits'      => array( 'message' => self::MAX_MESSAGE ),
 			// Subir archivos arrastrándolos o con el clip (null: esta persona no tiene `upload_files`).
 			'upload'      => Digitalisimo_AI_Assistant_Uploads::config(),
+			// «Crear mi sitio» (sólo quien administra el sitio): la bienvenida lo ofrece.
+			'siteWizard'  => class_exists( 'Digitalisimo_AI_Site_Wizard' ) && Digitalisimo_AI_Site_Wizard::can() ? Digitalisimo_AI_Site_Wizard::url() : '',
 		);
 	}
 
@@ -1259,6 +1261,10 @@ final class Digitalisimo_AI_Assistant {
 			'- Afirma sólo lo que comprobaste. Di que la página usa los colores del sitio sólo si look.matches_site es verdadero; si te piden «usa los colores de mi kit», rehaz el borrador y confírmalo con look. Si no lo comprobaste, no lo digas.',
 			'- Al terminar contesta corto: una línea con lo que hiciste, los enlaces para verlo y editarlo y, si queda algo, una frase con lo que falta y cómo lo dejas tú (nunca «te conviene que tú…»). Nada más.',
 			'- Si la persona subió archivos (el bloque «Archivos que la persona subió…» de su mensaje), ya están en la biblioteca de medios del sitio, comprimidos: úsalos con su id y su url cuando pida ponerlos en una página, una landing o un producto (por ejemplo, como imagen de un bloque de tu borrador). En tu borrador se ponen directo; en algo publicado o en un producto, con su confirmación, como siempre. Si sólo los subió sin decir para qué, di en una línea que ya están en su biblioteca y pregunta qué quiere hacer con ellos. No los subas otra vez ni pidas el archivo.',
+			'',
+			'Sitio desde cero («Crear mi sitio»):',
+			'- Si la persona quiere hacer su sitio desde cero (o su sitio no tiene páginas), dale el enlace de «Crear mi sitio» que trae digitalisimo-ia/site-profile (wizard_url) así: [Crear mi sitio paso a paso](URL). Ahí pone sus datos, su logo y sus fotos y el sitio se arma completo en borrador.',
+			'- Si ya lo creó, corrige sobre lo hecho con digitalisimo-ia/site-edit, sin rehacer todo: «cambia el color» es action colors con los colores de su marca; «agrega una página de precios» es action add_page con page precios (y en texts sólo los precios que ella dijo); «otra foto en el inicio» es action image con page inicio y la imagen que subió o eligió (image_id); un texto es action text; sus datos de contacto, action contact. Publicar todo es digitalisimo-ia/site-publish, sólo cuando ella lo pida.',
 			'',
 			'Tú lo haces; no mandas a la persona a hacerlo:',
 			'- Si algo se arregla con tus herramientas, nunca le digas a la persona que lo haga ella («te conviene quitar tú mismo…», «entra al editor y cambia…», «ve a Ajustes…»). Déjalo listo: en tu borrador, hazlo directo; en algo publicado, llama a la herramienta para que vea la tarjeta, con un texto sugerido sacado del sitio (sus productos, su ciudad, lo que vende). Por ejemplo: «¿Quito el texto de muestra de tu portada y pongo éste: …?» y la tarjeta.',

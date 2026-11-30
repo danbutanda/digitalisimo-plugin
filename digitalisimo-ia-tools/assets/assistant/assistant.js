@@ -653,7 +653,10 @@
 			h( 'span', { className: 'dga-welcome-icon' }, h( Icon, { name: 'sparkle' } ) ),
 			h( 'h2', null, '¿En qué te ayudo hoy?' ),
 			h( 'p', null, 'Pídeme lo que necesites de tu sitio. Primero lo preparo en borrador para que lo veas. Nada se publica ni cambia en tu sitio sin que tú lo confirmes, y si un borrador tiene cambios tuyos, te pregunto antes de rehacerlo.' ),
-			h( 'div', { className: 'dga-suggestions' }, SUGGESTIONS.map( ( s ) => h( 'button', { key: s[ 1 ], type: 'button', className: 'dga-suggestion', onClick: () => props.onSuggestion( s[ 0 ] ) }, h( Icon, { name: 'sparkle' } ), s[ 1 ] ) ) ),
+			h( 'div', { className: 'dga-suggestions' },
+				// «Crear mi sitio»: el asistente paso a paso para un sitio desde cero (sólo quien administra el sitio).
+				config.siteWizard ? h( 'a', { key: 'site-wizard', className: 'dga-suggestion', href: config.siteWizard }, h( Icon, { name: 'sparkle' } ), 'Crear mi sitio desde cero' ) : null,
+				SUGGESTIONS.map( ( s ) => h( 'button', { key: s[ 1 ], type: 'button', className: 'dga-suggestion', onClick: () => props.onSuggestion( s[ 0 ] ) }, h( Icon, { name: 'sparkle' } ), s[ 1 ] ) ) ),
 			h( LearnSlot, { place: 'welcome' } ) );
 	}
 
