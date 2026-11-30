@@ -4,7 +4,7 @@ namespace Digitalisimo\Elements\Legacy;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Tema Porto (con porto-functionality) → DIGITALÍSIMO Elements (caso real: ferrealberca, staging del 2026-11-27).
+ * Tema Porto (con porto-functionality) → DIGITALÍSIMO Elements (caso real: una tienda con Porto en staging, 2026-11-27).
  *
  * Porto pinta su cabecera con su propio constructor (opción `porto_header_builder_layouts`), el pie con las áreas de
  * widgets `footer-column-1…4` y el texto de copyright de sus opciones (`porto_settings`), y registra en el editor sus
