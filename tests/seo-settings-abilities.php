@@ -229,6 +229,7 @@ $reset();
 $r = $A::update_settings( array( 'sitemap_exclude_ids' => range( 1, 300 ) ) );
 check( 300 === count( explode( ',', $GLOBALS['opt'][ $S ]['sitemap_exclude_ids'] ) ), 'Sin recortar a 200 IDs.' );
 check( is_wp_error( $A::update_settings( array( 'sitemap_exclude_ids' => '1, dos' ) ) ), 'Un ID que no es número se rechaza.' );
+$GLOBALS['purged'] = 0;
 $r = $A::update_settings( array( 'seo_404_limit' => 2000 ) );
 check( array() === $r['cache']['page_cache'] && 0 === $GLOBALS['purged'], 'Cambiar sólo el monitor 404 no vacía la caché de página.' );
 check( is_array( $A::update_settings( array( 'seo_breadcrumbs' => 'false' ) ) ) && 0 === $GLOBALS['opt'][ $S ]['seo_breadcrumbs'], 'Un booleano como texto «false» vale.' );
