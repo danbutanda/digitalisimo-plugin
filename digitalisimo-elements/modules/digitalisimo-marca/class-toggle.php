@@ -146,9 +146,11 @@ final class Toggle {
 	}
 
 	/**
-	 * @return array{state:string,reason:string,addons:array} `unavailable`, `blocked`, `off` u `on`.
+	 * @param bool $cached sólo con la lista de complementos en caché, sin calcularla ni escribirla (para recorrer una red):
+	 *                     sin caché, el estado es `unknown`.
+	 * @return array{state:string,reason:string,addons:array} `unavailable`, `blocked`, `off`, `on` (o `unknown`).
 	 */
-	public static function status( bool $fresh = false ): array {
+	public static function status( bool $fresh = false, bool $cached = false ): array {
 		if ( ! self::bundled() ) {
 			return array( 'state' => 'unavailable', 'reason' => 'El plugin Elementor original está activo (o el núcleo incluido no cargó): manda su propia marca.', 'addons' => array() );
 		}
@@ -159,7 +161,10 @@ final class Toggle {
 			return array( 'state' => 'unavailable', 'reason' => 'La marca propia en el escritorio y el editor todavía se está validando: llega en una próxima versión.', 'addons' => array() );
 		}
 		$values = self::values();
-		$addons = Addons::detect( $fresh );
+		$addons = $cached ? Addons::cached() : Addons::detect( $fresh );
+		if ( null === $addons ) {
+			return array( 'state' => 'unknown', 'reason' => 'Todavía no se revisaron los complementos de este sitio.', 'addons' => array() );
+		}
 		if ( $addons && ! $values['force'] ) {
 			return array( 'state' => 'blocked', 'reason' => 'Hay complementos de terceros que extienden el constructor: con ellos activos la marca propia podría romper partes del sitio.', 'addons' => $addons );
 		}

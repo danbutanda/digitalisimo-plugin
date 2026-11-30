@@ -233,6 +233,11 @@ final class Digitalisimo_Elements_Admin_Load {
 
 	/** Al desactivar Elements: la lista es una caché, se borra (en toda la red si se desactiva en la red). */
 	public static function deactivate( $network_wide = false ) {
+		// Paquete transformado de la marca propia: se borran los originales desplegados en uploads (en una red, sólo al
+		// desactivarlo en toda la red). Con el paquete de siempre no hay nada que borrar.
+		if ( class_exists( '\\Digitalisimo\\Elements\\Marca\\Package', false ) ) {
+			\Digitalisimo\Elements\Marca\Package::deactivate( $network_wide );
+		}
 		if ( $network_wide && function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'get_sites' ) ) {
 			foreach ( get_sites( array( 'fields' => 'ids', 'number' => 0 ) ) as $site_id ) {
 				delete_blog_option( (int) $site_id, self::OPTION );

@@ -14,14 +14,20 @@ defined( 'ABSPATH' ) || exit;
  *   carpeta de nombre neutro de la instalación, `uploads/digitalisimo-elements/base-<versión>/` (el árbol completo del
  *   núcleo sin PHP, con los originales donde cambiaron, y `p/` con los originales de PRO y de los módulos), y las URL
  *   del núcleo (`ELEMENTOR_URL`, por `plugins_url`) y de cada archivo cambiado apuntan ahí: el sitio funciona como hoy.
- *   Se despliega al actualizar (`upgrader_process_complete`, con la versión NUEVA leída del disco), al activar y, si
- *   falta, en la primera petición (con cerrojo, en una carpeta temporal que se cambia de una vez). Las carpetas de otras
- *   versiones y las de un sitio que enciende la marca no se borran enseguida: quedan marcadas (`.retirar`) y se borran
- *   un día después (las páginas en caché las siguen pidiendo), y al encender la marca se purgan las cachés conocidas.
- * - Mientras los originales no están (otra petición los está desplegando y no terminó en unos segundos, o el despliegue
- *   falló), la petición NO sirve el HTML original con los assets transformados (B-1 de la revisión F2): corre con las
- *   copias transformadas y la capa de marca (`fallback()`, coherente con lo publicado), sin caché de página. Un fallo
- *   queda anotado con espera creciente entre intentos, se avisa en el escritorio y en «Salud del sitio».
+ *   Se despliega al actualizar (`upgrader_process_complete`, con la versión NUEVA leída del disco) y, si falta, después
+ *   de responder la primera petición web que lo necesita (`deploy_later()`, en `shutdown`). Nunca desde WP-CLI (P-5: corrido
+ *   como root dejaría carpetas que el servidor web no puede borrar). Con un cerrojo `flock` (el sistema lo suelta si la
+ *   petición muere, P-2), en una carpeta temporal única que se valida contra el índice antes de marcarla lista y se
+ *   cambia de una vez. Las carpetas de otras versiones y las de un sitio que enciende la marca no se borran enseguida:
+ *   quedan marcadas (`.retirar`) y se borran un día después (las páginas en caché las siguen pidiendo), y al encender la
+ *   marca se purgan las cachés conocidas.
+ * - Mientras los originales no están desplegados (se están desplegando, el despliegue falló o `uploads` no se puede
+ *   escribir), la petición sigue con la marca APAGADA y los originales salen del propio paquete por PHP
+ *   (`?digitalisimo_elements_original=<versión>/<ruta>`, `serve()`): sólo los archivos que cambiaron; lo que no cambió sale
+ *   del plugin como siempre. Así nunca se sirve el HTML original con los assets transformados (B-1) ni la marca encendida
+ *   sin sus guardas (P-1: complementos de terceros, capa del editor sin validar). Un fallo queda anotado con espera
+ *   creciente entre intentos (también un intento que se cortó por tiempo o memoria) y se avisa en el escritorio y en
+ *   «Salud del sitio».
  * - Sin el paquete transformado (el repositorio, o el ZIP de siempre), nada de esto corre.
  * El modo se decide una sola vez por petición, al cargar Elements (antes que el núcleo calcule `ELEMENTOR_URL`), y es el
  * que usan después la capa del front, la del editor y `Toggle::active()` (I-4).
@@ -32,13 +38,34 @@ final class Package {
 	const FAIL_OPTION = 'digitalisimo_elements_marca_despliegue';
 	/** Una carpeta marcada para retirar se borra pasado este tiempo (segundos). */
 	const RETIRE_AFTER = 86400;
-	/** Cuánto espera una petición a que otra termine de desplegar (segundos). */
-	const WAIT = 3.0;
+	/** Parámetro de la URL con la que el paquete sirve un original por PHP mientras no están desplegados (P-1). */
+	const STREAM_PARAM = 'digitalisimo_elements_original';
+	/** Motivo anotado al empezar un despliegue: si la petición muere a medias, queda como fallo (P-2). */
+	const RUNNING = 'el despliegue no terminó (la petición se cortó por tiempo o por memoria)';
+	/** Un temporal de otra versión sin tocar por más de esto (segundos) es de un despliegue que murió. */
+	const STALE_TMP = 3600;
+	/** Extensiones de lo que se puede servir o desplegar de `p/` (PRO y módulos) y su tipo. */
+	const TYPES = array(
+		'css'   => 'text/css; charset=UTF-8',
+		'js'    => 'application/javascript; charset=UTF-8',
+		'json'  => 'application/json; charset=UTF-8',
+		'svg'   => 'image/svg+xml',
+		'png'   => 'image/png',
+		'jpg'   => 'image/jpeg',
+		'jpeg'  => 'image/jpeg',
+		'gif'   => 'image/gif',
+		'webp'  => 'image/webp',
+		'woff'  => 'font/woff',
+		'woff2' => 'font/woff2',
+		'ttf'   => 'font/ttf',
+		'otf'   => 'font/otf',
+		'eot'   => 'application/vnd.ms-fontobject',
+	);
 	const CLEANUP_HOOK = 'digitalisimo_elements_marca_limpiar';
 	/** Lo que un servidor web podría ejecutar como PHP: nunca se despliega en uploads ni se sirve desde ahí. */
 	const EXECUTABLE = '/\.(php\d*|phtml|phar|pht|phps)$/i';
 
-	/** @var bool la petición corre con las copias transformadas porque faltan los originales */
+	/** @var bool marca apagada sin los originales desplegados: salen del paquete por PHP (`serve()`) */
 	private static $fallback = false;
 	/** @var string motivo del último fallo de deploy() en esta petición */
 	public static $error = '';
@@ -69,8 +96,10 @@ final class Package {
 	public static function reset( ?array $index = null, ?string $mode = null, bool $fallback = false ): void {
 		self::$index    = $index;
 		self::$mode     = $mode;
-		self::$entries  = null;
-		self::$fallback = $fallback;
+		self::$entries   = null;
+		self::$published = null;
+		self::$buffer    = false;
+		self::$fallback  = $fallback;
 		self::$error    = '';
 	}
 
@@ -79,7 +108,10 @@ final class Package {
 		return null !== self::$mode;
 	}
 
-	/** ¿Corre esta petición con las copias transformadas porque faltan los originales? (la marca NO está en vigor) */
+	/**
+	 * ¿Corre esta petición con la marca apagada y sin los originales desplegados? Entonces los originales salen del
+	 * paquete por PHP (`serve()`); la marca NO está en vigor y ni la capa del front ni la del editor corren (P-1).
+	 */
 	public static function fallback(): bool {
 		return self::$fallback;
 	}
@@ -92,13 +124,14 @@ final class Package {
 				$parts[ $i ] = 'motor';
 				continue;
 			}
-			$parts[ $i ] = (string) preg_replace_callback(
+			$done        = preg_replace_callback(
 				'/elementor/i',
 				static function ( $m ) {
 					return 'E' === $m[0][0] ? 'Dg' : Transform::P;
 				},
 				$seg
 			);
+			$parts[ $i ] = is_string( $done ) ? $done : $seg;
 		}
 		return implode( '/', $parts );
 	}
@@ -129,8 +162,13 @@ final class Package {
 		return array( 'dir' => $root . $name, 'url' => rtrim( $url, '/' ) . '/' . $name );
 	}
 
+	/**
+	 * ¿Están los originales copiados y el servidor los sirve? (`.sin-http`: la comprobación por HTTP vio que `uploads`
+	 * niega esos tipos de archivo, revisión F3-2; entonces siguen saliendo por PHP).
+	 */
 	public static function deployed(): bool {
-		return is_file( self::base()['dir'] . '/.listo' );
+		$dir = self::base()['dir'];
+		return is_file( $dir . '/.listo' ) && ! is_file( $dir . '/.sin-http' );
 	}
 
 	/** ¿La carpeta en uso quedó marcada para retirar (otro sitio de la red encendió la marca)? */
@@ -141,17 +179,28 @@ final class Package {
 	/** Engancha los filtros de URL; lo llama pro-elements.php antes de cargar el núcleo. */
 	public static function boot(): void {
 		static $done = false;
-		if ( $done || '' === self::mode() ) {
+		if ( $done ) {
+			return;
+		}
+		// La limpieza programada también corre con el paquete de siempre (P-5): al pasar de un paquete transformado a uno de
+		// siempre, las carpetas de originales quedan para retirar y las borra esta tarea un día después.
+		if ( function_exists( 'add_action' ) ) {
+			add_action( self::CLEANUP_HOOK, array( __CLASS__, 'cleanup' ) );
+		}
+		if ( '' === self::mode() ) {
 			return;
 		}
 		$done = true;
+		// Un original pedido por URL mientras no están desplegados (P-1): se sirve y la petición termina aquí.
+		if ( self::stream_request() ) {
+			self::serve( (string) $_GET[ self::STREAM_PARAM ] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput -- archivo público del paquete, lista cerrada.
+		}
 		self::resolve();
 		// Antes de `init` sin la lista de complementos en caché, la marca se decide «apagada» (I-4): se arma la lista
 		// cuando todo cargó, para las peticiones siguientes.
 		if ( class_exists( Addons::class ) && 'on' === Toggle::values()['mode'] && ! Toggle::values()['force'] && null === Addons::cached() ) {
 			add_action( 'wp_loaded', array( Addons::class, 'detect' ) );
 		}
-		add_action( self::CLEANUP_HOOK, array( __CLASS__, 'cleanup' ) );
 		add_action( 'admin_notices', array( __CLASS__, 'notice' ) );
 		add_action( 'network_admin_notices', array( __CLASS__, 'notice' ) );
 		add_filter( 'site_status_tests', array( __CLASS__, 'health_tests' ) );
@@ -164,11 +213,21 @@ final class Package {
 		add_filter( 'load_translation_file', array( __CLASS__, 'php_translation_file' ), 10, 2 );
 		add_action( 'upgrader_process_complete', array( __CLASS__, 'after_update' ), 20, 2 );
 		// Marca apagada: el núcleo calcula ELEMENTOR_URL al incluirse (antes de este filtro), así que lo que arma con
-		// `urls.assets` de su configuración (los trozos de webpack, las librerías) apuntaría a las copias transformadas.
-		// La salida del front, del escritorio y de AJAX lleva la URL de los originales desplegados.
+		// `urls.assets` de su configuración (los trozos de webpack, las librerías) apuntaría a las copias transformadas. Se
+		// corrige en su origen, en la configuración del front, del escritorio, del editor y de la consola (revisión F3-2):
+		// así el escritorio y admin-ajax no necesitan búfer (lo que el editor vuelve a guardar no se reescribe). El HTML del
+		// front pasa además por un búfer entero (URL sueltas y la palabra enmascarada).
 		if ( 'off' === self::mode() ) {
+			add_filter( 'elementor/frontend/assets_url', array( __CLASS__, 'off_assets_url' ), 999 );
+			foreach ( array( 'elementor/frontend/localize_settings', 'elementor/common/localize_settings', 'elementor/editor/localize_settings', 'elementor/admin/localize_settings' ) as $hook ) {
+				add_filter( $hook, array( __CLASS__, 'off_settings' ), 999 );
+			}
 			add_action( 'template_redirect', array( __CLASS__, 'start_off_buffer' ), 0 );
-			add_action( 'admin_init', array( __CLASS__, 'start_off_buffer' ), PHP_INT_MIN );
+			// El contenido del constructor también al pintarse: si otro búfer de más arriba junta la página con
+			// `ob_get_clean()` (el fragmento «final_output»), PHP no la pasa por el nuestro (revisión F3-3, N-7).
+			add_filter( 'elementor/frontend/the_content', array( __CLASS__, 'off_content' ), 999 );
+			// La API REST no pasa por el búfer (P-3): lo que arma con `ELEMENTOR_ASSETS_URL` también va a los originales.
+			add_filter( 'rest_pre_echo_response', array( __CLASS__, 'off_rest' ), 999, 3 );
 		}
 		// El JS transformado abre la vista previa del editor con `dg-preview` (D-12): se traduce antes de que el núcleo
 		// mire la petición.
@@ -181,61 +240,135 @@ final class Package {
 	const OFF_SKIP = array( 'admin-post.php', 'async-upload.php', 'export.php', 'media-upload.php', 'download.php' );
 
 	/**
-	 * Marca apagada: que estén los originales. Si no se puede (otra petición los despliega y no terminó a tiempo, o el
-	 * despliegue falló), nunca el HTML original con los assets transformados (B-1): la petición corre con las copias
-	 * transformadas y la capa de marca, que son coherentes entre sí, sin caché de página.
+	 * Marca apagada: que estén los originales desplegados. Si no están (se están desplegando, falló el despliegue o
+	 * `uploads` no se puede escribir), la petición sigue con la marca APAGADA y los originales que cambiaron salen del
+	 * paquete por PHP (`serve()`): el HTML de siempre con los assets de siempre, sin la capa de marca, así que ni los
+	 * complementos de terceros ni el editor sin validar quedan expuestos (P-1). El despliegue se hace después de responder
+	 * (`deploy_later()`), nunca desde WP-CLI (P-5) ni durante la espera tras un fallo.
 	 */
 	public static function resolve(): void {
-		if ( 'off' !== self::mode() || ( self::deployed() && ! self::retiring() ) || self::ensure() ) {
+		if ( 'off' !== self::mode() ) {
 			return;
 		}
-		self::$mode     = 'on';
+		if ( self::deployed() && ( ! self::retiring() || self::unretire( self::version() ) ) ) {
+			return;
+		}
 		self::$fallback = true;
-		if ( function_exists( 'add_action' ) ) {
-			add_action( 'send_headers', array( __CLASS__, 'no_cache' ), 0 );
-			add_action( 'template_redirect', array( __CLASS__, 'no_cache' ), 0 );
+		if ( ! self::cli() && ! self::in_backoff() && function_exists( 'add_action' ) ) {
+			add_action( 'shutdown', array( __CLASS__, 'deploy_later' ), PHP_INT_MAX );
 		}
 	}
 
 	/**
-	 * Que los originales estén: despliega si no hay un fallo reciente (espera creciente) y, si otra petición los está
-	 * desplegando, espera unos segundos a que termine.
+	 * ¿Corre en la línea de órdenes? WP-CLI y también `php wp-cron.php` desde el cron del sistema (revisión F3-2), que
+	 * puede correr como root: ahí nunca se copia (dejaría carpetas que el servidor web no puede borrar). Filtrable para
+	 * las pruebas.
 	 */
-	public static function ensure(): bool {
-		if ( self::in_backoff() ) {
-			return false;
-		}
-		if ( self::deploy() ) {
-			return true;
-		}
-		if ( 'cerrojo' !== self::$error ) {
-			return false;
-		}
-		$until = microtime( true ) + self::WAIT;
-		while ( microtime( true ) < $until ) {
-			usleep( 100000 );
-			clearstatcache();
-			if ( self::deployed() ) {
-				return true;
-			}
-		}
-		return false;
+	private static function cli(): bool {
+		// Sin método HTTP, con cualquier SAPI (también `php-cgi` desde el cron, revisión F3-3); Playground (php-wasm) dice
+		// `cli` pero atiende peticiones web y sí lo tiene.
+		$cli = ( defined( 'WP_CLI' ) && WP_CLI ) || empty( $_SERVER['REQUEST_METHOD'] );
+		return function_exists( 'apply_filters' ) ? (bool) apply_filters( 'digitalisimo_elements_marca_cli', $cli ) : $cli;
 	}
 
-	/** Sin caché de página ni del navegador para una respuesta servida sin los originales. */
-	public static function no_cache(): void {
-		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
-			define( 'DONOTCACHEPAGE', true );
+	/**
+	 * Al terminar la petición (ya respondida, con `fastcgi_finish_request` o `litespeed_finish_request` si existen): se
+	 * despliega. Si queda listo, se purgan las cachés de página: las páginas guardadas mientras tanto piden los originales
+	 * por PHP, que siguen funcionando pero son más lentos.
+	 */
+	public static function deploy_later(): void {
+		if ( self::cli() || self::deployed() ) {
+			return;
 		}
-		if ( ! defined( 'LSCACHE_NO_CACHE' ) ) {
-			define( 'LSCACHE_NO_CACHE', true );
+		$dir = self::base()['dir'];
+		if ( function_exists( 'fastcgi_finish_request' ) ) {
+			@fastcgi_finish_request(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		} elseif ( function_exists( 'litespeed_finish_request' ) ) {
+			@litespeed_finish_request(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		}
-		if ( function_exists( 'do_action' ) ) {
-			do_action( 'litespeed_control_set_nocache', 'digitalisimo-elements: originales del constructor sin desplegar' );
+		@ignore_user_abort( true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		if ( ! is_file( $dir . '/.sin-http' ) ) {
+			// La copia nueva se comprueba por HTTP dentro de deploy(), antes de darla por lista.
+			if ( self::ensure() && self::deployed() ) {
+				self::purge_caches();
+			}
+			return;
 		}
-		if ( function_exists( 'nocache_headers' ) && ! headers_sent() ) {
-			nocache_headers();
+		// Una copia que el servidor no servía: tras la espera se vuelve a comprobar.
+		if ( self::in_backoff() ) {
+			return;
 		}
+		$stamp   = json_decode( (string) @file_get_contents( $dir . '/.listo' ), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+		$problem = self::http_check( array_keys( is_array( $stamp ) && is_array( $stamp['list'] ?? null ) ? $stamp['list'] : array() ), self::base()['url'] );
+		if ( '' !== $problem ) {
+			@file_put_contents( $dir . '/.sin-http', $problem ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+			self::record_failure( self::version(), 'el servidor no sirve los archivos copiados en uploads (' . $problem . ')' );
+			return;
+		}
+		@unlink( $dir . '/.sin-http' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		if ( function_exists( 'delete_option' ) ) {
+			delete_option( self::FAIL_OPTION );
+		}
+		self::purge_caches();
+	}
+
+	/** Lo que se pide por HTTP para saber si el servidor sirve la copia: archivos que el front carga y su tipo. */
+	const HTTP_PROBES = array(
+		'js'   => array( 'motor/assets/js/frontend.min.js', '#javascript|ecmascript#i' ),
+		'css'  => array( 'motor/assets/css/frontend.min.css', '#text/css#i' ),
+		'svg'  => array( 'motor/assets/shapes/', '#image/svg\+xml#i' ),
+		'json' => array( 'motor/assets/', '#json#i' ),
+	);
+
+	/**
+	 * Pide por HTTP, bajo `$url` (la carpeta de la copia), un archivo de cada tipo de `motor/assets/` que el front carga
+	 * de verdad (revisión F3-3, N-3): `frontend.min.js`, `frontend.min.css`, un separador SVG y un JSON de `motor/assets/`.
+	 * Mira también el tipo: un 200 con `text/plain` y `nosniff` no ejecuta el JS. '' si responden bien o si no se puede
+	 * saber (el sitio no se llama a sí mismo, o responde 5xx o una redirección: un sitio en mantenimiento no manda a toda
+	 * la red por PHP); si no, el primero que falló.
+	 *
+	 * @param string[] $list rutas de la copia
+	 */
+	public static function http_check( array $list, string $url ): string {
+		if ( ! function_exists( 'wp_remote_get' ) || ! function_exists( 'wp_remote_retrieve_response_code' ) ) {
+			return '';
+		}
+		$picks = array();
+		foreach ( self::HTTP_PROBES as $ext => $probe ) {
+			foreach ( $list as $rel ) {
+				$rel = (string) $rel;
+				if ( ( $rel === $probe[0] || ( '/' === substr( $probe[0], -1 ) && 0 === strpos( $rel, $probe[0] ) && strtolower( (string) pathinfo( $rel, PATHINFO_EXTENSION ) ) === $ext ) ) ) {
+					$picks[ $ext ] = $rel;
+					break;
+				}
+			}
+		}
+		foreach ( $picks as $ext => $rel ) {
+			$res = wp_remote_get( $url . '/' . implode( '/', array_map( 'rawurlencode', explode( '/', $rel ) ) ), array( 'timeout' => 5, 'redirection' => 0, 'sslverify' => false ) );
+			if ( function_exists( 'is_wp_error' ) && is_wp_error( $res ) ) {
+				continue;
+			}
+			$code = (int) wp_remote_retrieve_response_code( $res );
+			if ( in_array( $code, array( 401, 403, 404, 406, 410, 415 ), true ) ) {
+				return 'HTTP ' . $code . ' en ' . $rel;
+			}
+			if ( 200 !== $code ) {
+				continue; // 5xx, redirección: no se sabe.
+			}
+			$type = function_exists( 'wp_remote_retrieve_header' ) ? (string) wp_remote_retrieve_header( $res, 'content-type' ) : '';
+			if ( '' !== $type && ! preg_match( self::HTTP_PROBES[ $ext ][1], $type ) ) {
+				return 'tipo ' . $type . ' en ' . $rel;
+			}
+		}
+		return '';
+	}
+
+	/** Despliega si no hay un fallo reciente (espera creciente). `cerrojo`: otra petición lo está haciendo. */
+	public static function ensure(): bool {
+		if ( self::cli() || self::in_backoff() ) {
+			return false;
+		}
+		return self::deploy();
 	}
 
 	/** @return array{version:string,fails:int,at:int,error:string} el último fallo anotado ('' si ninguno). */
@@ -261,16 +394,20 @@ final class Package {
 		return $f['fails'] > 0 && $f['version'] === self::version() && ( $now ?? time() ) < $f['at'] + self::backoff( $f['fails'] );
 	}
 
-	private static function record_failure( string $version, string $error ): void {
+	/**
+	 * Anota un fallo. `$counted`: el intento ya se contó al empezar (`start_attempt()`), sólo cambia el motivo.
+	 */
+	private static function record_failure( string $version, string $error, bool $counted = false ): void {
 		if ( ! function_exists( 'update_option' ) ) {
 			return;
 		}
-		$f = self::failure();
+		$f     = self::failure();
+		$fails = $f['version'] === $version ? $f['fails'] : 0;
 		update_option(
 			self::FAIL_OPTION,
 			array(
 				'version' => $version,
-				'fails'   => $f['version'] === $version ? $f['fails'] + 1 : 1,
+				'fails'   => $counted ? max( 1, $fails ) : $fails + 1,
 				'at'      => time(),
 				'error'   => substr( $error, 0, 300 ),
 			),
@@ -278,14 +415,136 @@ final class Package {
 		);
 	}
 
+	/** Veces seguidas que el cerrojo puede estar ocupado sin un despliegue anotado antes de contarlo como fallo. */
+	const LOCK_LIMIT = 3;
+
+	/**
+	 * El cerrojo está ocupado. Si hay un despliegue anotado y reciente, es lo normal. Si no (un `flock` colgado en un NFS
+	 * o un FUSE, revisión F3-2), tras `LOCK_LIMIT` veces seguidas cuenta como fallo: espera creciente y aviso, en vez de
+	 * servir por PHP para siempre sin decir nada.
+	 */
+	private static function note_lock( string $version ): void {
+		if ( ! function_exists( 'update_option' ) ) {
+			return;
+		}
+		$f = self::failure();
+		if ( self::RUNNING === $f['error'] && $f['version'] === $version && time() - $f['at'] < 600 ) {
+			return;
+		}
+		$raw   = get_option( self::FAIL_OPTION, array() );
+		$raw   = is_array( $raw ) ? $raw : array();
+		$locks = ( ( $raw['version'] ?? '' ) === $version ? (int) ( $raw['locks'] ?? 0 ) : 0 ) + 1;
+		if ( $locks >= self::LOCK_LIMIT ) {
+			self::record_failure( $version, 'el cerrojo de la copia sigue ocupado sin que nadie copie (¿el sistema de archivos no admite flock?)' );
+			return;
+		}
+		$raw['version'] = $version;
+		$raw['locks']   = $locks;
+		update_option( self::FAIL_OPTION, $raw, false );
+	}
+
+	/**
+	 * Antes de desplegar se anota el intento como un fallo «no terminó» (P-2): si la petición muere por tiempo o por
+	 * memoria (nada lo atrapa), cuenta como fallo, las demás peticiones no reintentan enseguida (espera creciente) y se
+	 * avisa. Al terminar bien se borra; si falla con un motivo, se cambia el motivo sin contarlo dos veces.
+	 */
+	private static function start_attempt( string $version ): void {
+		self::record_failure( $version, self::RUNNING );
+	}
+
+	/**
+	 * El cerrojo de una versión: `flock` sobre `base-<versión>.lock`, que el sistema suelta solo si la petición muere
+	 * (P-2: ni cerrojos colgados ni dos peticiones que toman a la vez uno «vencido»). Mientras el plugin está activo el
+	 * archivo no se borra (borrarlo dejaría a otra petición con un cerrojo sobre un archivo que ya no es el de todos); al
+	 * desactivarlo o desinstalarlo, sí (`remove_all()`).
+	 *
+	 * @return resource|null|false el cerrojo; null si otra petición lo tiene; false si no se puede crear el archivo.
+	 */
+	private static function lock( string $version, bool $wait = false ) {
+		$file = self::base( $version )['dir'] . '.lock';
+		if ( is_dir( $file ) ) {
+			@rmdir( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- el cerrojo de carpeta de versiones anteriores.
+		}
+		$h = @fopen( $file, 'c' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+		if ( ! $h ) {
+			return false;
+		}
+		if ( ! flock( $h, $wait ? LOCK_EX : LOCK_EX | LOCK_NB ) ) {
+			fclose( $h ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+			return null;
+		}
+		return $h;
+	}
+
+	/** @param resource $h */
+	private static function unlock( $h ): void {
+		flock( $h, LOCK_UN );
+		fclose( $h ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+	}
+
+	/**
+	 * Una carpeta desplegada y marcada para retirar vuelve a estar en uso (otro sitio de la red apagó la marca): se
+	 * desmarca con el cerrojo de su versión, así `cleanup()` no la borra entre medio (P-5).
+	 */
+	private static function unretire( string $version ): bool {
+		$h = self::lock( $version );
+		if ( ! $h ) {
+			return false;
+		}
+		$base = self::base( $version );
+		clearstatcache();
+		$ok = is_file( $base['dir'] . '/.listo' );
+		if ( $ok && is_file( $base['dir'] . '/.retirar' ) ) {
+			@unlink( $base['dir'] . '/.retirar' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		}
+		self::unlock( $h );
+		return $ok;
+	}
+
+	/**
+	 * El búfer de la marca apagada, sólo en el front y uno por petición, entero (revisión F3-2: por bloques desordenaba y
+	 * perdía bytes cuando otro búfer de más arriba junta la página en `shutdown`, con búferes anidados y con
+	 * `ob_end_clean`). El escritorio y admin-ajax no llevan búfer: lo que necesitan (`urls.assets`) se corrige en su
+	 * origen (`off_settings()`), y así nada de lo que el editor vuelve a guardar se reescribe.
+	 */
 	public static function start_off_buffer(): void {
-		if ( ! self::deployed() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+		// También sin la copia desplegada (P-1): entonces las URL de lo que cambió van por PHP.
+		if ( self::$buffer || 'off' !== self::mode() || self::cli() || ( function_exists( 'is_admin' ) && is_admin() ) || ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) ) {
 			return;
 		}
 		if ( in_array( (string) ( $GLOBALS['pagenow'] ?? '' ), self::OFF_SKIP, true ) ) {
 			return;
 		}
+		self::$buffer = true;
 		ob_start( array( __CLASS__, 'off_urls' ) );
+	}
+
+	/** @var bool ¿ya empezó el búfer de esta petición? (guarda de reentrada) */
+	private static $buffer = false;
+
+	/** `elementor/frontend/the_content`: las URL del contenido pintado (la de la imagen de relleno guardada, etc.). */
+	public static function off_content( $content ) {
+		return is_string( $content ) && 'off' === self::mode() && ! ( function_exists( 'is_admin' ) && is_admin() ) ? self::off_text( $content ) : $content;
+	}
+
+	/** `elementor/frontend/assets_url`: la carpeta de los originales (copia desplegada o por PHP). */
+	public static function off_assets_url( $url ) {
+		return is_string( $url ) && 'off' === self::mode() ? self::off_text( $url ) : $url;
+	}
+
+	/**
+	 * Configuración del núcleo para el JS (`urls`): sus URL de `…/motor/assets/` (la carpeta, de donde webpack arma sus
+	 * trozos, y los archivos que cambiaron) a los originales. Sólo `urls`: el resto (documentos, ajustes) es del cliente.
+	 *
+	 * @param mixed $settings
+	 * @return mixed
+	 */
+	public static function off_settings( $settings ) {
+		if ( 'off' !== self::mode() || ! is_array( $settings ) || ! isset( $settings['urls'] ) || '' === self::plugin_url() ) {
+			return $settings;
+		}
+		$settings['urls'] = self::off_deep( $settings['urls'], self::plugin_url() . 'motor/assets/', 0 );
+		return $settings;
 	}
 
 	/**
@@ -315,18 +574,306 @@ final class Package {
 		if ( ! is_string( $out ) || '' === $out || ! self::textual_response() ) {
 			return $out;
 		}
+		return self::off_text( $out );
+	}
+
+	/** Lo mismo que `off_urls()` sobre un texto cualquiera (sin mirar las cabeceras de la respuesta). */
+	public static function off_text( string $out ): string {
 		// Lo que el paquete enmascara para el servidor (separadores SVG y twig: `&#101;lementor-…`) sale con la palabra,
 		// como en el paquete de siempre (M-6 de la revisión F2): quien lea el HTML en el servidor (análisis de CSS usado,
 		// cachés, otros plugins) ve lo mismo que hoy.
 		if ( false !== strpos( $out, '&#101;lementor' ) ) {
 			$out = str_replace( '&#101;lementor', 'elementor', $out );
 		}
+		$from = self::plugin_url() . 'motor/assets/';
+		// URL guardadas con la carpeta del repositorio (`…/elementor/assets/`, p. ej. la imagen de relleno en
+		// `_elementor_data`): en el paquete la carpeta es `motor/` (revisión F3-2).
+		$legacy = self::plugin_url() . 'elementor/assets/';
+		if ( '' !== self::plugin_url() && ( false !== strpos( $out, $legacy ) || false !== strpos( $out, str_replace( '/', '\\/', $legacy ) ) ) ) {
+			$out = str_replace( array( $legacy, str_replace( '/', '\\/', $legacy ) ), array( $from, str_replace( '/', '\\/', $from ) ), $out );
+		}
 		if ( false === strpos( $out, 'motor' ) ) {
 			return $out;
 		}
+		// Cada URL de un archivo que cambió, y la carpeta suelta (`urls.assets`, de donde webpack arma sus trozos), a los
+		// originales (la copia desplegada o, sin ella, por PHP, P-1); lo que no cambió es igual en el plugin y sale de ahí.
+		foreach ( array( false, true ) as $escaped ) {
+			$prefix = $escaped ? str_replace( '/', '\\/', $from ) : $from;
+			if ( false === strpos( $out, $prefix ) ) {
+				continue;
+			}
+			$new = preg_replace_callback(
+				'#' . preg_quote( $prefix, '#' ) . '((?:[A-Za-z0-9._~%@+-]|' . ( $escaped ? '\\\\/' : '/' ) . ')*)#',
+				static function ( $m ) use ( $escaped ) {
+					$rel = 'motor/assets/' . ( $escaped ? str_replace( '\\/', '/', $m[1] ) : $m[1] );
+					$url = '' === $m[1] || '/' === substr( $rel, -1 ) || self::changed( $rel ) ? self::origin_url( $rel ) : self::plugin_url() . $rel;
+					return $escaped ? str_replace( '/', '\\/', $url ) : $url;
+				},
+				$out
+			);
+			// Si PCRE falla (límite de retroceso en una página enorme), la página sale como estaba, nunca en blanco.
+			$out = is_string( $new ) ? $new : $out;
+		}
+		return $out;
+	}
+
+	/** URL del original de `$rel` (`motor/…` o `p/…`): en la copia desplegada o, sin ella, por PHP. */
+	private static function origin_url( string $rel ): string {
+		return self::streaming() ? self::stream_url( $rel ) : self::base()['url'] . '/' . $rel;
+	}
+
+	/**
+	 * Respuestas REST con la marca apagada (P-3): cada cadena con una URL de `…/motor/assets/` que cambió va a los
+	 * originales, como en el HTML. Nunca con `context=edit` (datos en bruto que el cliente vuelve a guardar: no se escribe
+	 * en su contenido una URL de uploads), y la palabra enmascarada no se toca (es contenido del cliente).
+	 *
+	 * @param mixed $result
+	 * @param mixed $server
+	 * @param mixed $request
+	 * @return mixed
+	 */
+	public static function off_rest( $result, $server = null, $request = null ) {
+		if ( 'off' !== self::mode() || ( is_object( $request ) && method_exists( $request, 'get_param' ) && 'edit' === $request->get_param( 'context' ) ) ) {
+			return $result;
+		}
 		$from = self::plugin_url() . 'motor/assets/';
-		$to   = self::base()['url'] . '/motor/assets/';
-		return str_replace( array( $from, str_replace( '/', '\\/', $from ) ), array( $to, str_replace( '/', '\\/', $to ) ), $out );
+		return '' === self::plugin_url() ? $result : self::off_deep( $result, $from, 0 );
+	}
+
+	/**
+	 * @param mixed $value
+	 * @return mixed
+	 */
+	private static function off_deep( $value, string $from, int $depth ) {
+		if ( is_string( $value ) ) {
+			return false !== strpos( $value, $from ) || false !== strpos( $value, str_replace( '/', '\\/', $from ) ) ? self::off_urls_only( $value ) : $value;
+		}
+		if ( $depth > 64 ) {
+			return $value;
+		}
+		if ( is_array( $value ) ) {
+			foreach ( $value as $key => $item ) {
+				$value[ $key ] = self::off_deep( $item, $from, $depth + 1 );
+			}
+		} elseif ( $value instanceof \stdClass ) {
+			foreach ( get_object_vars( $value ) as $key => $item ) {
+				$value->$key = self::off_deep( $item, $from, $depth + 1 );
+			}
+		}
+		return $value;
+	}
+
+	/** `off_text()` sin devolver la palabra enmascarada. */
+	private static function off_urls_only( string $text ): string {
+		$parts = explode( '&#101;lementor', $text );
+		foreach ( $parts as $i => $part ) {
+			$parts[ $i ] = self::off_text( $part );
+		}
+		return implode( '&#101;lementor', $parts );
+	}
+
+	/** ¿Salen los originales por PHP en esta petición? (marca apagada sin la copia desplegada) */
+	public static function streaming(): bool {
+		return self::$fallback || ! self::deployed();
+	}
+
+	/** ¿El paquete publicó este original con otro nombre o transformado? (lo demás es igual al original) */
+	public static function changed( string $rel ): bool {
+		return array_key_exists( $rel, self::index() );
+	}
+
+	/**
+	 * URL con la que el paquete sirve un original por PHP (`serve()`): en `admin-ajax.php`, que no es una página (una
+	 * caché que no mire la consulta nunca guarda un CSS como la portada, revisión F3-2) y que las cachés de página y los
+	 * CDN ya no guardan. La ruta va al final de la consulta: webpack le suma el nombre de sus trozos.
+	 */
+	public static function stream_url( string $rel ): string {
+		$ajax = function_exists( 'admin_url' ) ? admin_url( 'admin-ajax.php' ) : '/wp-admin/admin-ajax.php';
+		$path = implode( '/', array_map( 'rawurlencode', explode( '/', $rel ) ) );
+		return $ajax . '?' . self::STREAM_PARAM . '=' . rawurlencode( self::version() ) . '/' . $path;
+	}
+
+	/**
+	 * «Salud del sitio» con los originales por PHP: ¿el servidor deja pedirlos? (revisión F3-3, N-5: un `/wp-admin/`
+	 * restringido por IP o contraseña sin excepción para `admin-ajax.php`). '' si responde o no se sabe; si no, el código.
+	 */
+	public static function ajax_check(): string {
+		if ( ! function_exists( 'wp_remote_get' ) || ! function_exists( 'wp_remote_retrieve_response_code' ) ) {
+			return '';
+		}
+		$res = wp_remote_get( self::stream_url( 'motor/assets/js/frontend.min.js' ), array( 'timeout' => 5, 'redirection' => 0, 'sslverify' => false ) );
+		if ( function_exists( 'is_wp_error' ) && is_wp_error( $res ) ) {
+			return '';
+		}
+		$code = (int) wp_remote_retrieve_response_code( $res );
+		return in_array( $code, array( 401, 403, 429 ), true ) ? 'HTTP ' . $code . ' en admin-ajax.php' : '';
+	}
+
+	/** ¿Pide esta petición un original por PHP? Sólo en admin-ajax.php: en una página el parámetro se ignora. */
+	public static function stream_request(): bool {
+		return defined( 'DOING_AJAX' ) && DOING_AJAX && isset( $_GET[ self::STREAM_PARAM ] ) && is_string( $_GET[ self::STREAM_PARAM ] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	}
+
+	/**
+	 * Un original del paquete por su ruta (`motor/…` del núcleo o `p/…` de PRO y de los módulos), con la misma lista
+	 * cerrada que el despliegue: nada que un servidor pueda ejecutar, ni idiomas, ni lo que no se publica, y sólo los tipos
+	 * de `TYPES`. Las hojas de estilo llevan sus url() relativos ya resueltos (la URL tiene la ruta en la consulta).
+	 *
+	 * @return array{0:string,1:string}|null tipo y contenido, o null si no existe o no se sirve.
+	 */
+	public static function original_response( string $raw ): ?array {
+		$raw = (string) preg_replace( '/[?#].*$/s', '', rawurldecode( $raw ) );
+		// El JS del núcleo arma a veces `urls.assets + '/shapes/…'` (doble barra): se colapsa (revisión F3-3, N-6).
+		$raw = (string) preg_replace( '#/{2,}#', '/', $raw );
+		if ( false !== strpbrk( $raw, "\\\0" ) || ! preg_match( '#^[0-9A-Za-z.]+/((?:motor|p)/.+)$#', $raw, $m ) || preg_match( '#(^|/)\.{1,2}(/|$)|//#', $m[1] ) ) {
+			return null;
+		}
+		$rel  = $m[1];
+		$ext  = strtolower( (string) pathinfo( $rel, PATHINFO_EXTENSION ) );
+		$type = self::TYPES[ $ext ] ?? '';
+		if ( '' === $type || preg_match( self::EXECUTABLE, $rel ) ) {
+			return null;
+		}
+		$index = self::index();
+		$data  = null;
+		if ( 0 === strpos( $rel, 'p/' ) ) {
+			$original = substr( $rel, 2 );
+			if ( array_key_exists( $original, $index ) && self::deployable_extra( $original ) ) {
+				$data = self::original( $original );
+			}
+		} elseif ( ! self::blocked( $rel ) ) {
+			if ( array_key_exists( $rel, $index ) ) {
+				$data = is_string( $index[ $rel ] ) && ! preg_match( self::EXECUTABLE, $index[ $rel ] ) ? self::original( $rel ) : null;
+			} else {
+				$file = self::inside( self::plugin_dir() . '/motor', self::plugin_dir() . '/' . $rel );
+				$data = '' !== $file ? (string) @file_get_contents( $file ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions, WordPress.PHP.NoSilencedErrors.Discouraged
+			}
+		}
+		if ( null === $data ) {
+			return null;
+		}
+		if ( 'css' === $ext ) {
+			$data = self::stream_css( $data, 0 === strpos( $rel, 'p/' ) ? substr( $rel, 2 ) : $rel );
+		}
+		return array( $type, $data );
+	}
+
+	/**
+	 * ¿Queda fuera lo que se sirve del árbol `motor/` sin pasar por el índice? Los idiomas y los nombres publicados, y
+	 * cualquier variante en mayúsculas de un original del índice (en un sistema de archivos que no distingue mayúsculas,
+	 * `motor/Assets/…` abriría el archivo publicado o un idioma) (revisión F3-2).
+	 */
+	private static function blocked( string $rel ): bool {
+		static $lower = null;
+		$lc = strtolower( $rel );
+		if ( 0 === strpos( $lc, 'motor/languages/' ) ) {
+			return true;
+		}
+		if ( null === $lower ) {
+			$lower = array( 'index' => array(), 'published' => array() );
+			foreach ( self::index() as $original => $new ) {
+				$lower['index'][ strtolower( (string) $original ) ] = (string) $original;
+				if ( is_string( $new ) ) {
+					$lower['published'][ strtolower( $new ) ] = true;
+				}
+			}
+		}
+		if ( isset( $lower['index'][ $lc ] ) ) {
+			return $lower['index'][ $lc ] !== $rel; // un original del índice: sólo con su nombre exacto.
+		}
+		return isset( $lower['published'][ $lc ] );
+	}
+
+	/**
+	 * La ruta real de `$file` si es un archivo dentro de `$root` (sin seguir enlaces simbólicos hacia fuera), o ''.
+	 */
+	private static function inside( string $root, string $file ): string {
+		$root = realpath( $root );
+		$real = is_link( $file ) ? false : realpath( $file );
+		if ( false === $root || false === $real || ! is_file( $real ) ) {
+			return '';
+		}
+		$root = rtrim( str_replace( '\\', '/', $root ), '/' ) . '/';
+		return 0 === strpos( str_replace( '\\', '/', $real ), $root ) ? $real : '';
+	}
+
+	/** Los url() relativos de una hoja servida por PHP: a lo que cambió, por PHP; a lo demás, al plugin. */
+	private static function stream_css( string $css, string $original ): string {
+		$plugin = self::plugin_url();
+		return self::rewrite_css(
+			$css,
+			$original,
+			static function ( $target ) use ( $plugin, $original ) {
+				if ( ! self::changed( $target ) ) {
+					return $plugin . $target;
+				}
+				return self::stream_url( 0 === strpos( $original, 'motor/' ) ? $target : 'p/' . $target );
+			}
+		);
+	}
+
+	/** Cambia cada url() relativo de una hoja (`$original`: su ruta) por lo que devuelve `$resolve( ruta normalizada )`. */
+	private static function rewrite_css( string $css, string $original, callable $resolve ): string {
+		$out = preg_replace_callback(
+			'#url\(\s*([\'"]?)(?!data:|https?:|//|\#|/)([^\'")]+)\1\s*\)#i',
+			static function ( $m ) use ( $original, $resolve ) {
+				$path = explode( '?', $m[2], 2 );
+				$rest = isset( $path[1] ) ? '?' . $path[1] : '';
+				return 'url(' . $m[1] . $resolve( self::normalize( dirname( $original ) . '/' . $path[0] ) ) . $rest . $m[1] . ')';
+			},
+			$css
+		);
+		return is_string( $out ) ? $out : $css;
+	}
+
+	/**
+	 * Cabeceras de la respuesta de `serve()`: sin cookies; `private` (revisión F3-3, N-5: `admin-ajax.php` siempre
+	 * respondía sin caché, y una caché compartida que ignore la consulta no debe guardar ahí un CSS), un año con
+	 * `immutable` sólo si la versión de la URL es la instalada (otra versión, cinco minutos); `Content-Length` sólo si
+	 * nadie comprime la salida (con `ob_gzhandler` o `zlib.output_compression` no coincidiría); 404 sin caché.
+	 *
+	 * @return string[]
+	 */
+	public static function response_headers( string $raw, ?array $res, ?bool $compressing = null ): array {
+		$headers = array( 'X-Content-Type-Options: nosniff' );
+		if ( null === $res ) {
+			$headers[] = 'Cache-Control: no-store';
+			return $headers;
+		}
+		$compressing = null === $compressing ? self::compressing() : $compressing;
+		$version     = (string) strtok( rawurldecode( $raw ), '/' );
+		$headers[]   = 'Content-Type: ' . $res[0];
+		if ( ! $compressing ) {
+			$headers[] = 'Content-Length: ' . strlen( $res[1] );
+		}
+		$headers[] = $version === self::version() ? 'Cache-Control: private, max-age=31536000, immutable' : 'Cache-Control: private, max-age=300';
+		return $headers;
+	}
+
+	/** ¿Comprime alguien la salida? (un `ob_gzhandler` abierto por otro plugin o la compresión de zlib) */
+	private static function compressing(): bool {
+		$zlib = strtolower( (string) ini_get( 'zlib.output_compression' ) );
+		return in_array( 'ob_gzhandler', (array) ob_list_handlers(), true ) || ( '' !== $zlib && '0' !== $zlib && 'off' !== $zlib );
+	}
+
+	/**
+	 * Responde un original pedido por URL y termina la petición (sólo con la marca apagada: encendida no hacen falta y
+	 * no se exponen).
+	 */
+	public static function serve( string $raw ): void {
+		$res = 'off' === self::mode() ? self::original_response( $raw ) : null;
+		if ( ! headers_sent() ) {
+			header_remove( 'Set-Cookie' );
+			header_remove( 'Cache-Control' );
+			header_remove( 'Expires' );
+			header_remove( 'Pragma' );
+			foreach ( self::response_headers( $raw, $res ) as $header ) {
+				header( $header );
+			}
+			http_response_code( null === $res ? 404 : 200 );
+		}
+		echo null === $res ? '' : $res[1]; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- archivo del paquete.
+		exit;
 	}
 
 	/** URL base del plugin (…/plugins/<carpeta>/). */
@@ -364,14 +911,28 @@ final class Package {
 		if ( 'on' === self::mode() ) {
 			return $head . self::rename( $rel ) . $query;
 		}
-		if ( 'off' !== self::mode() || ! self::deployed() ) {
+		if ( 'off' !== self::mode() ) {
 			return $url;
 		}
-		$base = self::base()['url'];
-		if ( 'motor' === $rel || 0 === strpos( $rel, 'motor/' ) ) {
-			return 0 === strpos( $rel, 'motor/' ) && ! preg_match( self::EXECUTABLE, $rel ) ? $base . '/' . $rel . $query : $url;
+		// Una carpeta (`…/motor/`, la de `Digitalisimo_Elements_Core::asset_paths()`) nunca se mapea: con ella se arman URL
+		// que se guardan en `_elementor_data` y el 301 de las URL del plugin Elementor, y la carpeta de la copia lleva la
+		// versión y se borra al actualizar (revisión F3-3, N-2). Sólo los archivos van a los originales.
+		if ( '' === $rel || '/' === substr( $rel, -1 ) || 'motor' === $rel ) {
+			return $head . $rel . $query;
 		}
-		return array_key_exists( $rel, self::index() ) ? $base . '/p/' . $rel . $query : $url;
+		// Sin la copia desplegada (P-1), lo que cambió sale del paquete por PHP y lo demás del plugin, como siempre.
+		$stream = self::streaming();
+		$base   = self::base()['url'];
+		if ( 0 === strpos( $rel, 'motor/' ) && ! preg_match( self::EXECUTABLE, $rel ) ) {
+			if ( ! $stream ) {
+				return $base . '/' . $rel . $query;
+			}
+			return self::changed( $rel ) ? self::stream_url( $rel ) . str_replace( '?', '&', $query ) : $head . $rel . $query;
+		}
+		if ( 0 === strpos( $rel, 'motor' ) || ! array_key_exists( $rel, self::index() ) ) {
+			return $url;
+		}
+		return $stream ? self::stream_url( 'p/' . $rel ) . str_replace( '?', '&', $query ) : $base . '/p/' . $rel . $query;
 	}
 
 	/** Traducciones JSON de scripts del núcleo: el paquete las publica renombradas (`dg-<idioma>-<md5>.json`). */
@@ -462,10 +1023,12 @@ final class Package {
 	}
 
 	/**
-	 * Despliega los originales (una vez por versión, con cerrojo): el árbol del núcleo sin PHP ni idiomas, con el original
-	 * donde el paquete lo transformó, y `p/` con los originales de PRO y de los módulos. Escribe en una carpeta temporal y
-	 * la cambia de una vez (nadie ve una carpeta a medias). Se corta en el primer error, que queda anotado (espera
-	 * creciente antes del siguiente intento). Tras desplegar, las carpetas de otras versiones quedan para retirar.
+	 * Despliega los originales (una vez por versión, con cerrojo `flock`): el árbol del núcleo sin PHP ni idiomas, con el
+	 * original donde el paquete lo transformó, y `p/` con los originales de PRO y de los módulos. Escribe en una carpeta
+	 * temporal única, la valida contra el índice (cada archivo esperado, con su tamaño, y nada de más) y sólo entonces la
+	 * marca lista (`.listo`, con el recuento) y la cambia de una vez: nadie ve un árbol a medias (P-2). Se corta en el
+	 * primer error, que queda anotado (espera creciente antes del siguiente intento); un intento que muere también queda
+	 * anotado (`start_attempt()`). Tras desplegar, las carpetas de otras versiones quedan para retirar.
 	 * Devuelve si quedó desplegado; si no, el motivo en `$error` (`cerrojo`: otra petición está desplegando).
 	 */
 	public static function deploy( ?string $version = null ): bool {
@@ -476,59 +1039,58 @@ final class Package {
 		$version = null === $version ? self::version() : $version;
 		$base    = self::base( $version );
 		if ( is_file( $base['dir'] . '/.listo' ) ) {
-			if ( is_file( $base['dir'] . '/.retirar' ) ) {
-				@unlink( $base['dir'] . '/.retirar' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- vuelve a estar en uso.
-			}
-			return true;
+			return is_file( $base['dir'] . '/.retirar' ) ? self::unretire( $version ) : true;
 		}
-		$lock = $base['dir'] . '.lock';
-		if ( ! is_dir( dirname( $lock ) ) && ! @mkdir( dirname( $lock ), 0755, true ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-			self::$error = 'no se puede escribir en ' . dirname( $lock );
+		if ( ! is_dir( dirname( $base['dir'] ) ) && ! @mkdir( dirname( $base['dir'] ), 0755, true ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			self::$error = 'no se puede escribir en ' . dirname( $base['dir'] );
 			self::record_failure( $version, self::$error );
 			return false;
 		}
-		if ( ! @mkdir( $lock, 0755 ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- el cerrojo: otra petición ya despliega.
-			clearstatcache();
-			$stale = is_dir( $lock ) && time() - (int) @filemtime( $lock ) > 600; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-			// Un cerrojo abandonado (petición cortada) se quita y se toma; si no se puede crear, es que no hay permiso.
-			if ( ! ( $stale ? @rmdir( $lock ) && @mkdir( $lock, 0755 ) : false ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-				if ( is_dir( $lock ) && ! $stale ) {
-					self::$error = 'cerrojo';
-				} else {
-					self::$error = 'no se puede escribir en ' . dirname( $lock );
-					self::record_failure( $version, self::$error );
-				}
-				return false;
-			}
+		$lock = self::lock( $version );
+		if ( null === $lock ) {
+			self::$error = 'cerrojo';
+			self::note_lock( $version );
+			return false;
 		}
-		// Con el cerrojo nadie más despliega: las carpetas temporales que queden son de peticiones cortadas.
-		foreach ( (array) glob( dirname( $base['dir'] ) . '/base-*.tmp-*', GLOB_ONLYDIR ) as $orphan ) {
-			self::rmdir( (string) $orphan );
+		if ( false === $lock ) {
+			self::$error = 'no se puede escribir en ' . dirname( $base['dir'] );
+			self::record_failure( $version, self::$error );
+			return false;
 		}
-		$tmp = $base['dir'] . '.tmp-' . getmypid();
-		$ok  = true;
+		clearstatcache();
+		if ( is_file( $base['dir'] . '/.listo' ) ) { // otra petición terminó mientras ésta llegaba al cerrojo.
+			self::unlock( $lock );
+			return true;
+		}
+		self::start_attempt( $version );
+		self::remove_orphans( $version );
+		$tmp      = $base['dir'] . '.tmp-' . getmypid() . '-' . self::token();
+		$expected = array();
+		$http     = '';
+		$ok       = true;
 		try {
-			$published = array_flip( array_filter( self::index(), 'is_string' ) );
+			$published = self::published();
 			$plugin    = self::plugin_dir();
 			$iterator  = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $plugin . '/motor', \FilesystemIterator::SKIP_DOTS ) );
 			foreach ( $iterator as $file ) {
-				$rel = 'motor/' . str_replace( '\\', '/', substr( (string) $file, strlen( $plugin . '/motor/' ) ) );
+				$rel      = 'motor/' . str_replace( '\\', '/', substr( (string) $file, strlen( $plugin . '/motor/' ) ) );
 				$original = $published[ $rel ] ?? $rel;
 				// Sin nada que un servidor pueda ejecutar (`.php`, `.PHP`, `.phtml`, `.phar`, `.php7`…), por el nombre
 				// publicado o por el original.
 				if ( preg_match( self::EXECUTABLE, $rel ) || preg_match( self::EXECUTABLE, $original ) || 0 === strpos( $rel, 'motor/languages/' ) ) {
 					continue;
 				}
-				$data     = isset( $published[ $rel ] ) ? self::original( $original ) : @file_get_contents( (string) $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions, WordPress.PHP.NoSilencedErrors.Discouraged
+				$data = isset( $published[ $rel ] ) ? self::original( $original ) : @file_get_contents( (string) $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions, WordPress.PHP.NoSilencedErrors.Discouraged
 				if ( null === $data || false === $data ) {
 					throw new \RuntimeException( 'original dañado o ilegible: ' . $original );
 				}
 				if ( ! self::write( $tmp . '/' . $original, (string) $data ) ) {
 					throw new \RuntimeException( 'no se pudo escribir ' . $original . ' (¿permisos o disco lleno?)' );
 				}
+				$expected[ $original ] = strlen( (string) $data );
 			}
 			foreach ( self::index() as $original => $new ) {
-				if ( 0 === strpos( $original, 'motor/' ) || ! preg_match( '/\.(css|js|svg|json|woff2?|ttf|eot|png|jpe?g|gif|webp)$/i', $original ) ) {
+				if ( ! self::deployable_extra( $original ) ) {
 					continue;
 				}
 				$data = self::original( $original );
@@ -541,11 +1103,24 @@ final class Package {
 				if ( ! self::write( $tmp . '/p/' . $original, $data ) ) {
 					throw new \RuntimeException( 'no se pudo escribir ' . $original . ' (¿permisos o disco lleno?)' );
 				}
+				$expected[ 'p/' . $original ] = strlen( $data );
 			}
-			if ( false === file_put_contents( $tmp . '/.listo', $version ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions
+			$problem = self::verify( $tmp, $expected );
+			if ( '' !== $problem ) {
+				throw new \RuntimeException( 'la copia quedó incompleta: ' . $problem );
+			}
+			// Antes de darla por lista, que el servidor la sirva (revisión F3-3, N-1 y N-4: también al actualizar, y nadie
+			// la usa antes de comprobarla): se piden por HTTP los archivos de la carpeta temporal, que está en la misma
+			// carpeta de uploads. Si no, la copia queda con `.sin-http` y los originales siguen saliendo por PHP.
+			$http = self::http_check( array_keys( $expected ), dirname( $base['url'] ) . '/' . basename( $tmp ) );
+			if ( '' !== $http && false === file_put_contents( $tmp . '/.sin-http', $http ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions
+				throw new \RuntimeException( 'no se pudo escribir .sin-http' );
+			}
+			$stamp = (string) json_encode( array( 'version' => $version, 'files' => count( $expected ), 'bytes' => array_sum( $expected ), 'list' => $expected ), JSON_UNESCAPED_SLASHES );
+			if ( false === file_put_contents( $tmp . '/.listo', $stamp ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions
 				throw new \RuntimeException( 'no se pudo escribir .listo' );
 			}
-			self::rmdir( $base['dir'] );
+			self::rmdir( $base['dir'] ); // lo que dejó un despliegue anterior sin terminar (no tiene .listo).
 			if ( ! @rename( $tmp, $base['dir'] ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 				throw new \RuntimeException( 'no se pudo mover la carpeta temporal a ' . $base['dir'] );
 			}
@@ -555,15 +1130,110 @@ final class Package {
 		}
 		if ( ! $ok ) {
 			self::rmdir( $tmp );
-			self::record_failure( $version, self::$error );
+			self::record_failure( $version, self::$error, true );
+		} elseif ( '' !== $http ) {
+			self::$error = 'el servidor no sirve los archivos copiados en uploads (' . $http . ')';
+			self::record_failure( $version, self::$error, true );
+			self::retire_others( $base['dir'] );
 		} else {
 			if ( function_exists( 'delete_option' ) && '' !== self::failure()['version'] ) {
 				delete_option( self::FAIL_OPTION );
 			}
 			self::retire_others( $base['dir'] );
 		}
-		@rmdir( $lock ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		self::unlock( $lock );
 		return $ok;
+	}
+
+	/** Lo que va a `p/`: originales de PRO y de los módulos con una extensión que se sirve. */
+	private static function deployable_extra( string $original ): bool {
+		return 0 !== strpos( $original, 'motor/' ) && (bool) preg_match( '/\.(css|js|svg|json|woff2?|ttf|eot|png|jpe?g|gif|webp)$/i', $original );
+	}
+
+	/** @var array|null ruta publicada → original (sólo lo que el paquete publicó con otro nombre o transformado) */
+	private static $published = null;
+
+	/** @return array<string,string> */
+	private static function published(): array {
+		if ( null === self::$published ) {
+			self::$published = array_flip( array_filter( self::index(), 'is_string' ) );
+		}
+		return self::$published;
+	}
+
+	private static function token(): string {
+		try {
+			return bin2hex( random_bytes( 4 ) );
+		} catch ( \Throwable $e ) {
+			return (string) mt_rand( 100000, 999999 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.rand_mt_rand
+		}
+	}
+
+	/**
+	 * Temporales que dejó un despliegue que murió (P-2): los de esta versión (con su cerrojo en mano nadie más escribe
+	 * ahí) y, de otras versiones, sólo los viejos (otra versión puede estar desplegando ahora mismo).
+	 */
+	private static function remove_orphans( string $version, ?int $now = null ): void {
+		$now  = $now ?? time();
+		$mine = self::base( $version )['dir'] . '.tmp-';
+		$up   = dirname( self::base( $version )['dir'] );
+		foreach ( array_merge( (array) glob( $up . '/base-[0-9]*.tmp-*', GLOB_ONLYDIR ), (array) glob( $up . '/base-[0-9]*.borrar-*', GLOB_ONLYDIR ) ) as $orphan ) {
+			$orphan = (string) $orphan;
+			if ( 0 === strpos( $orphan, $mine ) || $now - (int) @filemtime( $orphan ) > self::STALE_TMP ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				self::rmdir( $orphan );
+			}
+		}
+	}
+
+	/**
+	 * La carpeta tiene exactamente lo esperado (ruta → tamaño), y lo esperado cubre el índice: cada original publicado del
+	 * núcleo (salvo PHP e idiomas) y cada original de PRO y de los módulos que se sirve. '' si está bien; si no, qué falta.
+	 */
+	private static function verify( string $dir, array $expected ): string {
+		foreach ( self::index() as $original => $new ) {
+			if ( 0 === strpos( $original, 'motor/' ) ? is_string( $new ) && ! preg_match( self::EXECUTABLE, $original ) && ! preg_match( self::EXECUTABLE, $new ) && 0 !== strpos( $original, 'motor/languages/' ) && ! isset( $expected[ $original ] ) : self::deployable_extra( $original ) && ! isset( $expected[ 'p/' . $original ] ) ) {
+				return 'no se copió ' . $original;
+			}
+		}
+		$count = 0;
+		if ( is_dir( $dir ) ) {
+			$it = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ) );
+			foreach ( $it as $f ) {
+				$rel = str_replace( '\\', '/', substr( (string) $f, strlen( $dir ) + 1 ) );
+				if ( '.listo' === $rel || '.retirar' === $rel ) {
+					continue;
+				}
+				if ( ! isset( $expected[ $rel ] ) || $f->getSize() !== $expected[ $rel ] ) {
+					return ( isset( $expected[ $rel ] ) ? 'tamaño distinto en ' : 'sobra ' ) . $rel;
+				}
+				++$count;
+			}
+		}
+		return count( $expected ) === $count ? '' : 'faltan ' . ( count( $expected ) - $count ) . ' archivos';
+	}
+
+	/**
+	 * ¿La carpeta desplegada sigue entera? (lo comprueba «Salud del sitio» contra la lista de `.listo`: cada archivo con
+	 * su tamaño; lo que otros agreguen, como un `index.php` de una herramienta de seguridad, no cuenta, revisión F3-2).
+	 * Si falta algo, se quita `.listo` y la petición siguiente la vuelve a desplegar (mientras tanto, por PHP).
+	 *
+	 * @return bool|null null si no hay lista que comparar (despliegue de una versión anterior o sin desplegar).
+	 */
+	public static function deployed_ok(): ?bool {
+		$dir   = self::base()['dir'];
+		$stamp = json_decode( (string) @file_get_contents( $dir . '/.listo' ), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+		if ( ! is_array( $stamp ) || ! isset( $stamp['list'] ) || ! is_array( $stamp['list'] ) ) {
+			return null;
+		}
+		clearstatcache();
+		foreach ( $stamp['list'] as $rel => $size ) {
+			$file = $dir . '/' . $rel;
+			if ( ! is_file( $file ) || filesize( $file ) !== (int) $size ) {
+				@unlink( $dir . '/.listo' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -573,9 +1243,9 @@ final class Package {
 	public static function retire_others( string $keep = '', ?int $now = null ): void {
 		$now  = $now ?? time();
 		$wait = false;
-		foreach ( (array) glob( dirname( self::base()['dir'] ) . '/base-*', GLOB_ONLYDIR ) as $dir ) {
+		foreach ( (array) glob( dirname( self::base()['dir'] ) . '/base-[0-9]*', GLOB_ONLYDIR ) as $dir ) {
 			$dir = (string) $dir;
-			if ( $dir === $keep || preg_match( '/\.(tmp-\d+|lock)$/', $dir ) ) {
+			if ( $dir === $keep || preg_match( '/\.(tmp|borrar)-[\w-]+$/', $dir ) ) {
 				continue;
 			}
 			$mark = $dir . '/.retirar';
@@ -583,7 +1253,9 @@ final class Package {
 				@file_put_contents( $mark, (string) $now ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
 				$wait = true;
 			} elseif ( $now - (int) @file_get_contents( $mark ) >= self::RETIRE_AFTER ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
-				self::rmdir( $dir );
+				if ( ! self::delete_retired( $dir ) ) {
+					$wait = true;
+				}
 			} else {
 				$wait = true;
 			}
@@ -593,20 +1265,47 @@ final class Package {
 		}
 	}
 
+	/**
+	 * Borra una carpeta marcada para retirar con el cerrojo de su versión y mirando otra vez la marca: una petición que
+	 * la vuelve a usar la desmarca con el mismo cerrojo (`unretire()`), así nunca se borra una carpeta en uso (P-5; también
+	 * desde `retire_others()`, revisión F3-2). Se aparta de una vez antes de borrarla. false si el cerrojo está ocupado.
+	 */
+	private static function delete_retired( string $dir ): bool {
+		$h = self::lock( substr( basename( $dir ), strlen( basename( self::BASE ) ) ) );
+		if ( ! $h ) {
+			return false;
+		}
+		clearstatcache();
+		if ( is_file( $dir . '/.retirar' ) ) {
+			$gone = $dir . '.borrar-' . self::token();
+			self::rmdir( @rename( $dir, $gone ) ? $gone : $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		}
+		self::unlock( $h );
+		return true;
+	}
+
 	/** Evento programado: borra las carpetas marcadas que ya cumplieron su plazo (las que vuelven a estar en uso, no). */
 	public static function cleanup( ?int $now = null ): void {
 		$now  = $now ?? time();
 		$wait = false;
-		// Temporales de un despliegue cortado hace más de una hora (el que está en curso lleva su cerrojo y es reciente).
-		foreach ( (array) glob( dirname( self::base()['dir'] ) . '/base-*.tmp-*', GLOB_ONLYDIR ) as $orphan ) {
-			if ( $now - (int) @filemtime( (string) $orphan ) > 3600 ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		// Temporales de un despliegue cortado hace más de una hora (el que está en curso es reciente).
+		$up = dirname( self::base()['dir'] );
+		foreach ( array_merge( (array) glob( $up . '/base-[0-9]*.tmp-*', GLOB_ONLYDIR ), (array) glob( $up . '/base-[0-9]*.borrar-*', GLOB_ONLYDIR ) ) as $orphan ) {
+			if ( $now - (int) @filemtime( (string) $orphan ) > self::STALE_TMP ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 				self::rmdir( (string) $orphan );
 			}
 		}
-		foreach ( (array) glob( dirname( self::base()['dir'] ) . '/base-*/.retirar' ) as $mark ) {
-			if ( $now - (int) @file_get_contents( (string) $mark ) >= self::RETIRE_AFTER ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
-				self::rmdir( dirname( (string) $mark ) );
-			} else {
+		foreach ( (array) glob( $up . '/base-[0-9]*/.retirar' ) as $mark ) {
+			$dir = dirname( (string) $mark );
+			if ( preg_match( '/\.(tmp|borrar)-[\w-]+$/', $dir ) ) {
+				continue;
+			}
+			if ( $now - (int) @file_get_contents( (string) $mark ) < self::RETIRE_AFTER ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+				$wait = true;
+				continue;
+			}
+			// Con el cerrojo de su versión y mirando otra vez la marca (P-5).
+			if ( ! self::delete_retired( $dir ) ) {
 				$wait = true;
 			}
 		}
@@ -615,22 +1314,32 @@ final class Package {
 		}
 	}
 
-	/** En la copia de una hoja de PRO o de un módulo, los url() relativos apuntan al plugin (o a otra copia). */
+	/**
+	 * En la copia de una hoja de PRO o de un módulo, los url() relativos apuntan al plugin (o a otra copia). La copia es
+	 * de toda la instalación (en una red, de todos los sitios): las URL van sin el dominio (P-4), así cada sitio las pide
+	 * a su propio dominio y un cambio de dominio no las deja viejas. Sólo si el plugin y la copia están en dominios
+	 * distintos (una CDN para uno de los dos) van enteras.
+	 */
 	private static function absolute_urls( string $css, string $original, ?string $base = null ): string {
 		$plugin = self::plugin_url();
 		$base   = null === $base ? self::base()['url'] : $base;
 		$index  = self::index();
-		return (string) preg_replace_callback(
-			'#url\(\s*([\'"]?)(?!data:|https?:|//|\#|/)([^\'")]+)\1\s*\)#i',
-			static function ( $m ) use ( $original, $plugin, $base, $index ) {
-				$path   = explode( '?', $m[2], 2 );
-				$target = self::normalize( dirname( $original ) . '/' . $path[0] );
-				$rest   = isset( $path[1] ) ? '?' . $path[1] : '';
-				$url    = array_key_exists( $target, $index ) ? $base . '/p/' . $target : $plugin . $target;
-				return 'url(' . $m[1] . $url . $rest . $m[1] . ')';
-			},
-			$css
+		return self::rewrite_css(
+			$css,
+			$original,
+			static function ( $target ) use ( $plugin, $base, $index ) {
+				return self::site_relative( array_key_exists( $target, $index ) ? $base . '/p/' . $target : $plugin . $target, $base );
+			}
 		);
+	}
+
+	/** `$url` sin esquema ni dominio si es del mismo dominio que `$ref` (donde se sirve la hoja). */
+	public static function site_relative( string $url, string $ref ): string {
+		$origin = static function ( $u ) {
+			return preg_match( '#^(?:https?:)?//[^/]+#i', $u, $m ) ? strtolower( (string) preg_replace( '#^https?:#i', '', $m[0] ) ) : '';
+		};
+		$host = $origin( $url );
+		return '' !== $host && $host === $origin( $ref ) ? (string) preg_replace( '#^(?:https?:)?//[^/]+#i', '', $url ) : $url;
 	}
 
 	private static function normalize( string $path ): string {
@@ -652,13 +1361,23 @@ final class Package {
 		return false !== file_put_contents( $file, $data ); // phpcs:ignore WordPress.WP.AlternativeFunctions
 	}
 
+	/** Borra una carpeta y lo que tiene, sin seguir enlaces simbólicos (un enlace se quita, no lo que apunta). */
 	public static function rmdir( string $dir ): void {
+		if ( is_link( $dir ) ) {
+			@unlink( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			return;
+		}
 		if ( ! is_dir( $dir ) ) {
 			return;
 		}
-		$it = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
-		foreach ( $it as $f ) {
-			$f->isDir() ? @rmdir( (string) $f ) : @unlink( (string) $f ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		// Una subcarpeta ilegible lanza una excepción del iterador: nunca un error fatal al desactivar (revisión F3-3, N-7).
+		try {
+			$it = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
+			foreach ( $it as $f ) {
+				$f->isDir() && ! $f->isLink() ? @rmdir( (string) $f ) : @unlink( (string) $f ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			}
+		} catch ( \Throwable $e ) {
+			return;
 		}
 		@rmdir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 	}
@@ -677,16 +1396,56 @@ final class Package {
 		if ( $plugins && ! in_array( $mine, $plugins, true ) ) {
 			return;
 		}
-		self::$index   = null;
-		self::$entries = null;
+		self::$index     = null;
+		self::$entries   = null;
+		self::$published = null;
 		if ( ! self::transformed() ) {
+			// Del paquete transformado al de siempre (P-5): las carpetas de originales ya no hacen falta. Quedan para retirar
+			// (las páginas en caché las siguen pidiendo un día) y se purgan las cachés conocidas.
+			self::retire_others( '' );
+			self::purge_caches();
 			return;
 		}
-		// Con la marca en vigor no hacen falta; en el respaldo (fallback) o apagada, sí.
-		if ( 'on' === self::mode() && ! self::$fallback ) {
+		// Con la marca en vigor no hacen falta. Desde WP-CLI no se despliega (P-5: como root dejaría carpetas que el
+		// servidor web no puede borrar): lo hace la primera petición web, y mientras tanto los originales salen por PHP.
+		if ( ( 'on' === self::mode() && ! self::$fallback ) || self::cli() ) {
 			return;
 		}
 		self::deploy( self::disk_version() );
+	}
+
+	/**
+	 * Al desactivar Elements (P-5): las carpetas de originales se borran y la tarea de limpieza se quita (sin el plugin
+	 * activo nada las usa; al volver a activarlo se despliegan de nuevo y, mientras tanto, salen por PHP). En una red,
+	 * sólo al desactivarlo en toda la red: la carpeta es de la instalación y otros sitios pueden seguir usándola.
+	 */
+	public static function deactivate( $network_wide = false ): void {
+		if ( function_exists( 'is_multisite' ) && is_multisite() && ! $network_wide ) {
+			return;
+		}
+		self::remove_all();
+		if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
+			wp_clear_scheduled_hook( self::CLEANUP_HOOK );
+		}
+	}
+
+	/**
+	 * Borra todas las carpetas de originales (de cualquier versión: `base-<número>…`), sus temporales y sus cerrojos, como
+	 * `uninstall.php`: un enlace simbólico no se sigue ni se borra.
+	 */
+	public static function remove_all(): void {
+		$up = dirname( self::base()['dir'] );
+		foreach ( (array) glob( $up . '/base-[0-9]*' ) as $path ) {
+			$path = (string) $path;
+			if ( is_link( $path ) ) {
+				continue;
+			}
+			if ( is_dir( $path ) ) {
+				self::rmdir( $path );
+			} elseif ( '.lock' === substr( $path, -5 ) ) {
+				@unlink( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			}
+		}
 	}
 
 	/**
@@ -732,7 +1491,8 @@ final class Package {
 	/**
 	 * ¿Queda la marca propia EN VIGOR en todos los sitios de la red? (estado de cada sitio: con su valor propio o heredado
 	 * de la red, y ni bloqueada por complementos ni no disponible). Con más de `$limit` sitios no se recorre y se responde
-	 * que no: los originales se quedan. Sin paquete transformado no hay originales que retirar: responde que no sin recorrer
+	 * que no: los originales se quedan. Sólo lee: la lista de complementos en caché de cada sitio, sin calcularla ni
+	 * escribirla (un sitio sin ella cuenta como apagado). Sin paquete transformado no hay originales que retirar: responde que no sin recorrer
 	 * la red (cada `Toggle::status()` escribiría el transitorio de complementos en cada sitio).
 	 */
 	public static function network_all_on( int $limit = 500 ): bool {
@@ -755,7 +1515,9 @@ final class Package {
 			switch_to_blog( (int) $id );
 			Toggle::reset();
 			// El estado en vigor, no sólo el valor guardado (I-5): bloqueada o no disponible, el sitio usa los originales.
-			$all = 'on' === Toggle::status()['state'];
+			// Sólo con la lista de complementos que el sitio ya tiene en caché: recorrer la red no la calcula ni escribe un
+			// transitorio en cada sitio; un sitio sin la lista cuenta como apagado (los originales se quedan).
+			$all = 'on' === Toggle::status( false, true )['state'];
 			restore_current_blog();
 			if ( ! $all ) {
 				break;
@@ -771,8 +1533,12 @@ final class Package {
 		if ( $f['fails'] < 1 || $f['version'] !== self::version() || self::deployed() || ! function_exists( 'current_user_can' ) || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
+		// Un intento que acaba de empezar no es un fallo todavía.
+		if ( self::RUNNING === $f['error'] && time() - $f['at'] < 600 ) {
+			return;
+		}
 		$text = '<p><strong>' . esc_html( 'DIGITALÍSIMO Elements no pudo preparar los archivos originales del constructor.' ) . '</strong> '
-			. esc_html( 'Motivo: ' . $f['error'] . '. Mientras tanto el sitio funciona con su versión con marca propia y se reintenta solo cada cierto tiempo. Revisa los permisos y el espacio de wp-content/uploads.' ) . '</p>';
+			. esc_html( 'Motivo: ' . $f['error'] . '. Mientras tanto el sitio se ve igual, pero esos archivos salen por PHP y las páginas cargan más lento; se reintenta solo cada cierto tiempo. Revisa los permisos y el espacio de wp-content/uploads.' ) . '</p>';
 		// Con la X (AGENTS.md, avisos que se pueden quitar): cerrado, no vuelve hasta que cambie la situación (otra versión u
 		// otro motivo de fallo; `snooze` 0).
 		if ( class_exists( 'Digitalisimo_Notices' ) ) {
@@ -799,12 +1565,19 @@ final class Package {
 		$tree   = self::tree_ok();
 		$status = 'good';
 		$lines  = array();
+		$labels = array( 'good' => 'Los archivos del constructor están bien', 'recommended' => 'Los archivos del constructor salen más lento de lo normal', 'critical' => 'Hay un problema con los archivos del constructor' );
 		if ( 'off' === self::mode() || self::$fallback ) {
-			if ( self::deployed() ) {
+			if ( self::deployed() && false === self::deployed_ok() ) {
+				$status  = 'recommended';
+				$lines[] = 'A la copia de los archivos originales del constructor le faltan archivos (alguien los borró): se vuelve a preparar en la próxima visita.';
+			} elseif ( self::deployed() ) {
 				$lines[] = 'Los archivos originales del constructor están listos en ' . self::base()['dir'] . '.';
-			} else {
+			} elseif ( '' !== ( $blocked = self::ajax_check() ) ) {
 				$status  = 'critical';
-				$lines[] = 'Faltan los archivos originales del constructor: el sitio se muestra con su versión con marca propia. ' . ( $f['fails'] ? 'Último error: ' . $f['error'] . '.' : 'Se preparan en la próxima visita.' );
+				$lines[] = 'Los archivos originales del constructor no están copiados en uploads y el servidor no deja pedirlos por PHP (' . $blocked . '): las páginas pueden salir sin estilos. Si /wp-admin/ está restringido por IP o contraseña, abre una excepción para /wp-admin/admin-ajax.php (y en robots.txt, «Allow: /wp-admin/admin-ajax.php»).';
+			} else {
+				$status  = 'recommended';
+				$lines[] = 'Los archivos originales del constructor todavía no están copiados en uploads: el sitio se ve igual, pero salen por PHP y las páginas cargan más lento. ' . ( $f['fails'] ? 'Último error: ' . $f['error'] . '.' : 'Se preparan después de la próxima visita.' );
 			}
 		}
 		if ( false === $tree ) {
@@ -814,35 +1587,68 @@ final class Package {
 			$lines[] = 'Los archivos del plugin coinciden con los del paquete publicado.';
 		}
 		return array(
-			'label'       => 'critical' === $status ? 'Hay un problema con los archivos del constructor' : 'Los archivos del constructor están bien',
+			'label'       => $labels[ $status ],
 			'status'      => $status,
-			'badge'       => array( 'label' => 'DIGITALÍSIMO', 'color' => 'critical' === $status ? 'red' : 'blue' ),
+			'badge'       => array( 'label' => 'DIGITALÍSIMO', 'color' => 'critical' === $status ? 'red' : ( 'recommended' === $status ? 'orange' : 'blue' ) ),
 			'description' => '<p>' . esc_html( implode( ' ', $lines ) ) . '</p>',
 			'test'        => 'digitalisimo_elements_marca_paquete',
 		);
 	}
 
-	/** ¿El árbol publicado es el del paquete? (huella de marca/arbol.php). Lo usa «Salud del sitio». */
+	/** Transitorio con el último resultado de `tree_ok()` y la firma (tamaños y fechas) con la que se calculó. */
+	const TREE_CACHE = 'digitalisimo_elements_marca_arbol';
+
+	/**
+	 * ¿El árbol publicado es el del paquete? (huella de marca/arbol.php). Lo usa «Salud del sitio» (P-5):
+	 * - sólo mira los archivos que el paquete publicó (`paths`): lo que otros plugins escriben en la carpeta (cachés,
+	 *   `.htaccess`, idiomas) no cuenta;
+	 * - la huella de cada archivo se calcula sólo cuando cambia la firma de tamaños y fechas, o una vez al día.
+	 * Con un `arbol.php` sin `paths` (paquete anterior), todo el árbol, como antes.
+	 */
 	public static function tree_ok(): ?bool {
 		$file = self::plugin_dir() . '/marca/arbol.php';
 		if ( ! is_readable( $file ) ) {
 			return null;
 		}
-		$want = include $file;
-		$root = self::plugin_dir();
-		$list = array();
-		$it   = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root, \FilesystemIterator::SKIP_DOTS ) );
-		foreach ( $it as $f ) {
-			$rel = str_replace( '\\', '/', substr( (string) $f, strlen( $root ) + 1 ) );
-			if ( 'marca/arbol.php' !== $rel ) {
-				$list[ $rel ] = hash_file( 'sha256', (string) $f );
+		$want  = include $file;
+		$root  = self::plugin_dir();
+		$paths = is_array( $want ) && isset( $want['paths'] ) && is_array( $want['paths'] ) ? array_map( 'strval', $want['paths'] ) : null;
+		if ( null === $paths ) {
+			$paths = array();
+			$it    = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root, \FilesystemIterator::SKIP_DOTS ) );
+			foreach ( $it as $f ) {
+				$rel = str_replace( '\\', '/', substr( (string) $f, strlen( $root ) + 1 ) );
+				if ( 'marca/arbol.php' !== $rel ) {
+					$paths[] = $rel;
+				}
 			}
+		}
+		$sign = self::version();
+		foreach ( $paths as $rel ) {
+			$st = @stat( $root . '/' . $rel ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			if ( ! $st ) {
+				return false; // falta un archivo del paquete.
+			}
+			$sign .= '|' . $st['size'] . ':' . $st['mtime'];
+		}
+		$sign   = md5( $sign );
+		$cached = function_exists( 'get_transient' ) ? get_transient( self::TREE_CACHE ) : false;
+		if ( is_array( $cached ) && ( $cached['sign'] ?? '' ) === $sign && isset( $cached['ok'] ) ) {
+			return (bool) $cached['ok'];
+		}
+		$list = array();
+		foreach ( $paths as $rel ) {
+			$list[ $rel ] = hash_file( 'sha256', $root . '/' . $rel );
 		}
 		ksort( $list, SORT_STRING );
 		$text = '';
 		foreach ( $list as $rel => $sum ) {
 			$text .= $sum . '  ' . $rel . "\n";
 		}
-		return is_array( $want ) && hash( 'sha256', $text ) === ( $want['tree_sha256'] ?? '' ) && count( $list ) === (int) ( $want['files'] ?? -1 );
+		$ok = is_array( $want ) && hash( 'sha256', $text ) === ( $want['tree_sha256'] ?? '' ) && count( $list ) === (int) ( $want['files'] ?? -1 );
+		if ( function_exists( 'set_transient' ) ) {
+			set_transient( self::TREE_CACHE, array( 'sign' => $sign, 'ok' => $ok ), 86400 );
+		}
+		return $ok;
 	}
 }
