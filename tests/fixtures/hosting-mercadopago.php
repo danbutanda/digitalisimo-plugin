@@ -73,6 +73,9 @@ add_filter( 'pre_http_request', function ( $pre, $args, $url ) {
 	$m['calls'][] = array( 'method' => $method, 'path' => $path, 'body' => $body, 'idem' => (string) ( $args['headers']['X-Idempotency-Key'] ?? '' ), 'auth_ok' => 'Bearer ' . $m['token'] === $auth, 'in_url' => false !== strpos( $url, $m['token'] ) );
 	if ( $m['timeout'] > 0 ) { $m['timeout']--; return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' ); }
 	if ( 'token403' === $m['mode'] ) return mp_json( array( 'message' => 'invalid card_token_id', 'error' => 'forbidden', 'status' => 403 ), 403 );
+	if ( 'card401me403' === $m['mode'] ) return '/users/me' === parse_url( $path, PHP_URL_PATH ) ? mp_json( array( 'message' => 'forbidden', 'status' => 403 ), 403 ) : mp_json( array( 'message' => 'unauthorized', 'status' => 401 ), 401 );
+	if ( ! empty( $m['pay500'] ) && 0 === strpos( (string) parse_url( $path, PHP_URL_PATH ), '/v1/payments/' ) && 'GET' === $method ) return mp_json( array( 'message' => 'internal_error' ), 500 );
+	if ( 'GET' === $method && preg_match( '#^/preapproval/(\w+)$#', (string) parse_url( $path, PHP_URL_PATH ), $fm ) && in_array( $fm[1], (array) ( $m['fail_pre'] ?? array() ), true ) ) return mp_json( array( 'message' => 'internal_error' ), 500 );
 	if ( 'card401' === $m['mode'] && '/users/me' !== parse_url( $path, PHP_URL_PATH ) ) return mp_json( array( 'message' => 'unauthorized', 'status' => 401 ), 401 );
 	if ( 'policy403' === $m['mode'] ) return mp_json( array( 'message' => 'PA_UNAUTHORIZED_RESULT_FROM_POLICIES', 'error' => 'forbidden', 'status' => 403 ), 403 );
 	if ( 'auth' === $m['mode'] || 'Bearer ' . $m['token'] !== $auth ) return mp_json( array( 'message' => 'invalid access token', 'error' => 'unauthorized', 'status' => 401 ), 401 );

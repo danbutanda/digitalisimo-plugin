@@ -76,7 +76,8 @@ class Digitalisimo_Hosting_MercadoPago {
 		if ( 401 === $code && '/users/me' !== $path ) {
 			$me = wp_remote_request( self::BASE . '/users/me', array( 'method' => 'GET', 'timeout' => self::TIMEOUT, 'redirection' => 0, 'headers' => array( 'Authorization' => 'Bearer ' . $this->token, 'Accept' => 'application/json' ) ) );
 			$mc = is_wp_error( $me ) ? 0 : (int) wp_remote_retrieve_response_code( $me );
-			if ( 401 !== $mc && 403 !== $mc ) return self::out( 0 === $mc ? 'net' : 'api', 'Mercado Pago rechazó la operación (HTTP 401): ' . self::error_text( $json ), $json, $code );
+			// Sólo otro 401 confirma que el token no vale (un 403 de /users/me no; revisión final 2, N6).
+			if ( 401 !== $mc ) return self::out( 0 === $mc ? 'net' : 'api', 'Mercado Pago rechazó la operación (HTTP 401): ' . self::error_text( $json ), $json, $code );
 		}
 		if ( 401 === $code ) {
 			update_option( self::STOP, array( 'fp' => $this->fingerprint(), 't' => time(), 'code' => $code ), false );

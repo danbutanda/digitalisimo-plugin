@@ -460,10 +460,10 @@ $puts2 = array_filter( mp_calls( 'PUT', '/preapproval/' . $S::sub( $sa2, 'main' 
 check( 1 === count( $puts2 ), 'Al adoptar la suscripción que Mercado Pago ya había creado, se le pone la tarjeta nueva (PUT card_token_id)' );
 // Identidad del sitio: un clon (otra dirección) no concilia ni aplica nada, y el escritorio lo dice.
 update_option( 'home', 'https://copia.tienda.test' );
-$nc = count( $GLOBALS['mp']['calls'] );
+$n_calls = count( $GLOBALS['mp']['calls'] );
 $S::daily(); $S::reconcile( $sx );
 $_GET = array( 'page' => 'digitalisimo-hosting' ); ob_start(); $S::admin_notice(); $notice = ob_get_clean(); $_GET = array();
-check( ! $S::working() && $nc === count( $GLOBALS['mp']['calls'] ) && false !== strpos( $notice, 'la dirección del sitio cambió' ) && 0 === strpos( $S::ref( 1, 'main' ), 'dhs-' ) && 1 === preg_match( '/^dhs-[0-9a-f]{6}-1-main$/', $S::ref( 1, 'main' ) ), 'Con otra dirección (un clon), no se llama a Mercado Pago ni se aplica nada; la referencia lleva la identidad del sitio' );
+check( ! $S::working() && $n_calls === count( $GLOBALS['mp']['calls'] ) && false !== strpos( $notice, 'la dirección del sitio cambió' ) && 0 === strpos( $S::ref( 1, 'main' ), 'dhs-' ) && 1 === preg_match( '/^dhs-[0-9a-f]{6}-1-main$/', $S::ref( 1, 'main' ) ), 'Con otra dirección (un clon), no se llama a Mercado Pago ni se aplica nada; la referencia lleva la identidad del sitio' );
 delete_option( 'home' );
 // Quitar el token con suscripciones vivas: el escritorio lo dice.
 $tok_bak = $GLOBALS['mp']['token'];
@@ -471,5 +471,97 @@ $S::store( array( 'test_access_token' => '', 'test_access_token_remove' => 1 ) )
 $_GET = array( 'page' => 'digitalisimo-hosting-services' ); ob_start(); $S::admin_notice(); $notice = ob_get_clean(); $_GET = array();
 check( false !== strpos( $notice, 'no hay access token de prueba y hay renovaciones automáticas vivas' ), 'Quitar el token con suscripciones vivas se avisa en el escritorio' );
 $S::store( array( 'test_access_token' => $tok_bak ) );
+
+// ── 18. Revisión final 2: dirección del sitio, consultas a medias por parte, pausas, bajas y adopciones ──────────
+$GLOBALS['user_id'] = 7;
+// N1: la identidad es el host (sin esquema ni www); un dominio nuevo con suscripciones vivas espera confirmación.
+update_option( 'home', 'http://tienda.test' );
+$S::store( array( 'confirm_site' => 1 ) );
+update_option( 'home', 'https://www.tienda.test' );
+check( ! $S::site_moved() && $S::working(), 'Pasar de http a https o agregar «www» no cambia la identidad del sitio (N1)' );
+$sn = buy( 72, 'mudanza.com' );
+$en = (int) $P::svc( $sn, 'expires' );
+$S::activate( $sn, array( 'main' => mp_token() ) );
+$subn = $S::sub( $sn, 'main' );
+check( $S::ref( $sn, 'main' ) === $subn['ref'], 'Cada suscripción guarda la referencia con la que nació (N1)' );
+update_option( 'home', 'https://nuevo-dominio.test' );
+$GLOBALS['mails'] = array();
+$apn = mp_ap( $subn['id'], 'approved', 'processed', null, $en - 12 * DAY_IN_SECONDS );
+mp_webhook( 'subscription_authorized_payment', $apn, SECRET ); digi_run_queue();
+$P::daily( $en - 29 * DAY_IN_SECONDS );
+check( $S::site_moved() && ! mails_to( 'ana@mudanza.com' ) && $S::hold( false, $sn, $en + 30 * DAY_IN_SECONDS ) && preg_grep( '/URGENTE: renovación automática detenida por cambio de dirección/', array_column( mails_to( 'admin@tienda.test' ), 'subject' ) ), 'Con otro dominio y una suscripción viva: ni enlace de pago al cliente ni suspensión, y correo URGENTE al dueño (N1)' );
+$S::store( array( 'days_before' => 12 ) );
+check( $S::site_moved(), 'Guardar los ajustes no adopta en silencio la dirección nueva con suscripciones vivas (N1)' );
+ob_start(); $S::settings_section(); $html = ob_get_clean();
+check( false !== strpos( $html, 'Confirmo que este es el sitio real' ) && false !== strpos( $html, 'nuevo-dominio.test' ), 'Los ajustes piden la confirmación explícita con la dirección nueva (N1)' );
+$S::store( array( 'confirm_site' => 1 ) );
+mp_webhook( 'subscription_authorized_payment', $apn, SECRET ); digi_run_queue();
+check( ! $S::site_moved() && near( (int) $P::svc( $sn, 'expires' ), strtotime( '+1 year', $en ) ) && ! in_array( (string) $GLOBALS['mp']['ap'][ $apn ]['payment']['id'], $GLOBALS['mp']['refunds'], true ), 'Confirmada la dirección, el cobro que Mercado Pago hizo se aplica contra la referencia con que nació la suscripción (N1)' );
+// Clon (otra dirección sin confirmar): no cancela ni cambia montos.
+update_option( 'home', 'https://copia2.test' );
+$puts0 = count( mp_calls( 'PUT', '/preapproval' ) );
+$rc = $S::deactivate( $sn, 'la prueba' );
+$S::reconcile( $sn );
+check( ! $rc['ok'] && $puts0 === count( mp_calls( 'PUT', '/preapproval' ) ) && 'authorized' === $GLOBALS['mp']['pre'][ $subn['id'] ]['status'], 'Un clon (dirección sin confirmar) no cancela ni cambia montos en Mercado Pago' );
+update_option( 'home', 'https://nuevo-dominio.test' );
+// N2: la cuota aprobada existe pero su pago no se puede consultar: no se concluye «no llegó cobro».
+$s2b = buy( 72, 'pago500.com' );
+$e2b = (int) $P::svc( $s2b, 'expires' );
+$S::activate( $s2b, array( 'main' => mp_token() ) );
+mp_ap( $S::sub( $s2b, 'main' )['id'], 'approved', 'processed', null, $e2b - 12 * DAY_IN_SECONDS );
+$GLOBALS['mp']['pay500'] = true; $GLOBALS['mails'] = array();
+$S::reconcile( $s2b, $e2b - 12 * DAY_IN_SECONDS + 11 * DAY_IN_SECONDS + 60 );
+$GLOBALS['mp']['pay500'] = false;
+check( ! $S::fallback_of( $s2b, 'main' ) && ! mails_to( 'ana@pago500.com' ) && isset( $S::troubles( $s2b )['main'] ), 'Si la consulta del pago falla, no cae a manual ni se pide pagar; queda anotado el problema (N2)' );
+// N3: hosting sin poder consultarse y dominio que sí contesta: el problema del hosting no se borra.
+$s3b = buy( 71, 'partes.com' );
+$S::activate( $s3b, array( 'main' => mp_token(), 'domain' => mp_token() ) );
+$GLOBALS['mp']['fail_pre'] = array( $S::sub( $s3b, 'main' )['id'] );
+$e3b = (int) $P::svc( $s3b, 'expires' );
+$S::reconcile( $s3b, $e3b + 20 * DAY_IN_SECONDS );
+$GLOBALS['mp']['fail_pre'] = array();
+check( isset( $S::troubles( $s3b )['main'] ) && ! isset( $S::troubles( $s3b )['domain'] ) && $S::hold( false, $s3b, $e3b + 20 * DAY_IN_SECONDS ), 'La retención es por parte: el «ok» del dominio no borra el problema del hosting y no se suspende (N3)' );
+// N4: pausada y luego cancelada en Mercado Pago: pasa a manual y se avisa.
+$pid = $S::sub( $s2b, 'main' )['id'];
+$GLOBALS['mp']['pre'][ $pid ]['status'] = 'paused'; $S::sync_by_id( $pid );
+$GLOBALS['mp']['pre'][ $pid ]['status'] = 'canceled'; $GLOBALS['mails'] = array(); $S::sync_by_id( $pid );
+check( 'manual' === $S::billing( $s2b ) && preg_grep( '/Renovación automática desactivada: pago500\.com/', array_column( mails_to( 'ana@pago500.com' ), 'subject' ) ) && preg_grep( '/renovación automática cancelada: pago500\.com/', array_column( mails_to( 'admin@tienda.test' ), 'subject' ) ), 'Pausada y luego cancelada en Mercado Pago: pasa a manual y avisa a los dos (N4)' );
+// N5: la baja de un servicio sin poder cancelar en Mercado Pago avisa, y la revisión diaria lo reintenta.
+$s5b = buy( 72, 'baja.com' );
+$S::activate( $s5b, array( 'main' => mp_token() ) );
+$tokb = $GLOBALS['mp']['token'];
+$S::store( array( 'test_access_token' => '', 'test_access_token_remove' => 1 ) );
+$GLOBALS['mails'] = array();
+$P::cancel_service( $s5b ); digi_run_queue();
+check( preg_grep( '/cancela a mano la renovación automática de baja\.com/', array_column( mails_to( 'admin@tienda.test' ), 'subject' ) ) && 'authorized' === $GLOBALS['mp']['pre'][ $S::sub( $s5b, 'main' )['id'] ]['status'], 'La baja que no pudo cancelar la suscripción lo avisa al dueño (N5)' );
+$S::store( array( 'test_access_token' => $tokb ) );
+$S::daily();
+check( 'canceled' === $GLOBALS['mp']['pre'][ $S::sub( $s5b, 'main' )['id'] ]['status'], 'La revisión diaria reintenta cancelar las suscripciones de servicios dados de baja (N5)' );
+// N6: un 401 de una operación con 403 en /users/me no detiene todo.
+$GLOBALS['mp']['mode'] = 'card401me403';
+$S::activate( buy( 72, 'me403.com' ), array( 'main' => mp_token() ) );
+$GLOBALS['mp']['mode'] = '';
+check( ! Digitalisimo_Hosting_MercadoPago::from_settings()->stopped(), 'Sólo un 401 de /users/me confirma la parada global (un 403 no) (N6)' );
+// N9: adopción cuya tarjeta nueva no se acepta: la suscripción del intento perdido se cancela.
+$s9 = buy( 72, 'adopta2.com' );
+$GLOBALS['mp']['mode'] = 'lose_create';
+$S::activate( $s9, array( 'main' => mp_token() ) );
+$lost = array_keys( array_filter( $GLOBALS['mp']['pre'], function ( $x ) use ( $S, $s9 ) { return $S::ref( $s9, 'main' ) === $x['external_reference']; } ) );
+$r9 = $S::activate( $s9, array( 'main' => 'tokNoRegistrado99' ) );
+check( ! $r9['ok'] && false !== strpos( $r9['message'], 'Inténtalo otra vez' ) && 'canceled' === $GLOBALS['mp']['pre'][ $lost[0] ]['status'], 'Si la tarjeta nueva no entra al adoptar, la suscripción del intento perdido se cancela y se pide intentar otra vez (N9)' );
+// change_card sin mensajes internos.
+$GLOBALS['mp']['mode'] = 'auth';
+$rcard = $S::change_card( $sn, array( 'main' => mp_token() ) );
+$GLOBALS['mp']['mode'] = ''; $S::store( array( 'unblock' => 1 ) );
+check( ! $rcard['ok'] && false === stripos( $rcard['message'], 'token' ), 'Cambiar la tarjeta nunca le muestra al cliente detalles internos' );
+// Caída a manual y reintento por parte: activar después el dominio no borra lo del hosting.
+$sp2 = buy( 71, 'porparte.com' );
+$S::activate( $sp2, array( 'main' => mp_token() ) );
+$S::fallback( $sp2, 'main', 'prueba' );
+$S::activate( $sp2, array( 'domain' => mp_token() ) );
+check( $S::fallback_of( $sp2, 'main' ) && $S::covers( $sp2, 'domain', $P::domain_due( $sp2 ) ), 'Activar después la otra parte no borra la caída a manual de la primera' );
+// subs_alive() sin el índice.
+delete_option( $S::INDEX );
+check( $S::subs_alive(), 'Sin el índice, se sabe igual que hay suscripciones vivas' );
 
 echo "OK: renovación automática con Mercado Pago ({$GLOBALS['checks']} comprobaciones)\n";
