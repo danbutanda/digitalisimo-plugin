@@ -144,7 +144,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 .digi-porto-toggle{position:absolute;right:0;top:2px;width:20px;height:20px;line-height:20px;text-align:center;cursor:pointer;color:#777;font-size:14px}
 .digi-porto-toggle::before{content:"−"}.digi-closed .digi-porto-toggle::before{content:"+"}.digi-closed ul.children{display:none}
 .digi-porto-filter{display:none}
-@media (max-width:767px){.digi-porto-filter{display:inline-flex;align-items:center;margin:0 0 15px;padding:8px 14px;border:1px solid #e7e7e7;background:#fff;color:#222529;font-size:12px;font-weight:600;text-transform:uppercase;cursor:pointer}.digi-porto-shop .digi-porto-sidebar{position:fixed!important;top:0;left:0;bottom:0;z-index:9999;width:300px!important;max-width:85vw;background:#fff;overflow-y:auto;padding:20px!important;transform:translateX(-100%);transition:transform .25s;box-shadow:0 0 20px rgba(0,0,0,.15)}.digi-porto-filter-open .digi-porto-shop .digi-porto-sidebar{transform:none}.digi-porto-filter-open .digi-porto-filter-overlay{position:fixed;top:0;right:0;bottom:0;left:0;z-index:9998;background:rgba(0,0,0,.4)}}
+@media (max-width:767px){.digi-porto-shop ul.products{grid-template-columns:repeat(2,minmax(0,1fr))!important}.digi-porto-filter{display:inline-flex;align-items:center;margin:0 0 15px;padding:8px 14px;border:1px solid #e7e7e7;background:#fff;color:#222529;font-size:12px;font-weight:600;text-transform:uppercase;cursor:pointer}.digi-porto-shop .digi-porto-sidebar{position:fixed!important;top:0;left:0;bottom:0;z-index:9999;width:300px!important;max-width:85vw;background:#fff;overflow-y:auto;padding:20px!important;transform:translateX(-100%);transition:transform .25s;box-shadow:0 0 20px rgba(0,0,0,.15)}.digi-porto-filter-open .digi-porto-shop .digi-porto-sidebar{transform:none}.digi-porto-filter-open .digi-porto-filter-overlay{position:fixed;top:0;right:0;bottom:0;left:0;z-index:9998;background:rgba(0,0,0,.4)}}
 .digi-porto-cat-list{display:block;margin-bottom:4px;font-size:10px;text-transform:uppercase;color:#777}.digi-porto-cat-list a{color:inherit}
 .digi-porto-shop ul.products li.product .star-rating,.digi-porto-product ul.products li.product .star-rating{float:none;margin:4px auto!important;font-size:11px}
 .digi-porto-summary{position:relative}.digi-porto-summary .product_title{padding-right:70px}
@@ -934,11 +934,8 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			}
 			$side[] = self::make( substr( md5( 'shop-' . $wid ), 0, 7 ), 'wp-widget-' . $m[1], array( 'wp' => $widgets[ $m[1] ][ (int) $m[2] ], '_margin' => array( 'unit' => 'px', 'top' => '0', 'right' => '0', 'bottom' => '30', 'left' => '0', 'isLinked' => false ) ) );
 		}
-		$cols = max( 1, min( 6, (int) ( $porto['shop-product-cols'] ?? 4 ) ) );
+		// Columnas y filas: el widget de PRO no las tiene, salen del catálogo de WooCommerce (catalog_settings()).
 		$list = self::make( substr( md5( 'shop-products' ), 0, 7 ), 'wc-archive-products', array(
-			'columns'           => (string) $cols,
-			'columns_mobile'    => (string) max( 1, min( 3, (int) ( $porto['shop-product-cols-mobile'] ?? 2 ) ) ),
-			'rows'              => (string) max( 1, (int) ceil( 20 / $cols ) ),
 			'paginate'          => 'yes',
 			'allow_order'       => 'yes',
 			'show_result_count' => 'yes',
@@ -957,6 +954,18 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 	}
 
 	/**
+	 * Columnas y filas de la tienda de Porto (`shop-product-cols` y el primer número de `category-item`, los productos por
+	 * página) → ajustes del catálogo de WooCommerce, que usa la lista del archivo con el tema propio (Porto los pisa con
+	 * sus filtros mientras está activo). Pura.
+	 */
+	public static function catalog_settings( array $porto ) {
+		$cols = max( 1, min( 6, (int) ( $porto['shop-product-cols'] ?? 4 ) ) );
+		$per  = (int) explode( ',', (string) ( $porto['category-item'] ?? '' ) )[0];
+		$per  = $per > 0 ? $per : 12;
+		return array( 'woocommerce_catalog_columns' => $cols, 'woocommerce_catalog_rows' => max( 1, (int) ceil( $per / $cols ) ) );
+	}
+
+	/**
 	 * Ficha de producto de Porto (galería a la izquierda; título, valoración, precio, descripción corta, carrito, datos y
 	 * compartir a la derecha; pestañas; relacionados y ventas cruzadas en las columnas de Porto) → plantilla de producto.
 	 */
@@ -968,7 +977,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		$right = array();
 		if ( ! isset( $porto['product-nav'] ) || ! empty( $porto['product-nav'] ) ) {
 			// Anterior/siguiente de Porto: dos flechas arriba a la derecha del resumen, sin textos.
-			$right[] = $w( 'nav', 'post-navigation', array( 'show_label' => '', 'show_title' => '', 'show_borders' => '', 'arrow' => 'fa fa-angle-left', '_css_classes' => 'digi-porto-product-nav' ) );
+			$right[] = $w( 'nav', 'post-navigation', array( 'show_label' => '', 'show_title' => '', 'show_borders' => '', 'arrow_previous_icon' => array( 'value' => 'fas fa-angle-left', 'library' => 'fa-solid' ), 'arrow_next_icon' => array( 'value' => 'fas fa-angle-right', 'library' => 'fa-solid' ), '_css_classes' => 'digi-porto-product-nav' ) );
 		}
 		$right[] = $w( 'title', 'woocommerce-product-title', array( 'header_size' => 'h1', '__dynamic__' => array( 'title' => '[elementor-tag id="' . substr( md5( 'prod-title-tag' ), 0, 7 ) . '" name="woocommerce-product-title-tag" settings="%7B%7D"]' ) ) );
 		if ( ! empty( $porto['product-review'] ) || ! isset( $porto['product-review'] ) ) {
@@ -1225,9 +1234,18 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 				}
 			}
 		}
+		$catalog = array();
 		if ( class_exists( 'WooCommerce' ) ) {
 			$shop = self::shop_document( $sidebars, $widgets, $porto );
 			if ( $shop ) {
+				if ( ! $dry ) {
+					// Copia de los ajustes del catálogo de antes (la primera vez), para volver atrás.
+					$prev = get_option( self::STATE );
+					foreach ( self::catalog_settings( $porto ) as $opt => $value ) {
+						$catalog[ $opt ] = is_array( $prev ) && array_key_exists( $opt, (array) ( $prev['catalog'] ?? array() ) ) ? $prev['catalog'][ $opt ] : get_option( $opt, null );
+						update_option( $opt, $value );
+					}
+				}
 				$report['notes'] = array_merge( $report['notes'], $shop[1] );
 				$report['shop']  = $dry ? count( $shop[0] ) : self::template( 'product-archive', 'Tienda (desde Porto)', $shop[0], 'include/product_archive', $status );
 			}
@@ -1276,7 +1294,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		}
 		if ( ! $dry ) {
 			update_option( self::FRONT, self::front_settings( $porto ), true );
-			$state = array( 'home' => (string) home_url( '/' ), 'time' => time(), 'live' => $live );
+			$state = array( 'home' => (string) home_url( '/' ), 'time' => time(), 'live' => $live, 'catalog' => $catalog );
 			foreach ( self::PIECES as $piece ) {
 				$state[ $piece ] = (int) ( $report[ $piece ] ?? 0 );
 			}
@@ -1558,6 +1576,10 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			wp_update_post( array( 'ID' => $id, 'post_status' => 'draft' ) );
 		}
 		self::conditions_cache();
+		$state = get_option( self::STATE );
+		foreach ( is_array( $state ) ? (array) ( $state['catalog'] ?? array() ) : array() as $opt => $value ) {
+			null === $value ? delete_option( $opt ) : update_option( $opt, $value );
+		}
 		delete_option( self::FRONT );
 		delete_option( self::STATE );
 		return '' !== $raw;

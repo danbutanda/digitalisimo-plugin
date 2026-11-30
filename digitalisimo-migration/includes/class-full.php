@@ -1424,7 +1424,7 @@ final class Full {
 		if ( in_array( $activate, array( 'activated', 'active', 'after_switch' ), true ) ) {
 			return array( true, '' );
 		}
-		$intro    = sprintf( 'El tema hijo de Hello («%s») tiene PHP propio en su functions.php (%s), que con el tema DIGITALÍSIMO corre desde Código PHP de DIGITALÍSIMO Tools.', $name, (string) $child['blockers'] );
+		$intro    = sprintf( 'El tema hijo de ' . ( ! empty( $theme['porto'] ) ? 'Porto' : 'Hello' ) . ' («%s») tiene PHP propio en su functions.php (%s), que con el tema DIGITALÍSIMO corre desde Código PHP de DIGITALÍSIMO Tools.', $name, (string) $child['blockers'] );
 		$imported = (string) ( $child['imported'] ?? '' );
 		$why      = array(
 			'nocaps'    => 'quien pulsó Migrar no puede activar código PHP en este sitio (le faltan los permisos edit_themes y unfiltered_html; en un sitio individual suele ser DISALLOW_FILE_EDIT en wp-config.php)',
@@ -1715,9 +1715,11 @@ final class Full {
 		$facts               = self::on_site( $site_id, static function () use ( $state ) {
 			return self::child_facts( $state );
 		} );
-		$theme               = array( 'own' => false, 'hello' => true, 'child' => true, 'name' => $state['theme'][ $site_id ]['name'] );
+		$porto               = ! empty( $state['theme'][ $site_id ]['porto'] );
+		$theme               = array( 'own' => false, 'hello' => ! $porto, 'porto' => $porto, 'child' => true, 'name' => $state['theme'][ $site_id ]['name'] );
 		$facts['tools_error'] = (string) ( $state['tools_error'] ?? '' );
-		list( $ok, $reason ) = self::theme_safety( $theme, array( 'builder' => true, 'conflict' => false, 'can' => true, 'child' => $facts ) );
+		// La conversión de Porto se comprobó al planear y se vuelve a comprobar justo antes del cambio: aquí sólo el hijo.
+		list( $ok, $reason ) = self::theme_safety( $theme, array( 'builder' => true, 'conflict' => false, 'can' => true, 'porto' => true, 'child' => $facts ) );
 		$state['theme'][ $site_id ]['child_facts'] = array_intersect_key( $facts, array_flip( array( 'blockers', 'files', 'risks', 'covered', 'carried', 'tools', 'tools_old', 'filter', 'wrap', 'imported', 'activate', 'hash', 'hello_paths' ) ) );
 		if ( in_array( (string) ( $facts['activate'] ?? '' ), array( 'activated', 'active' ), true ) ) {
 			// 'active' sólo vuelve si lo activó Migrar (una pasada que murió antes de guardar el estado).
@@ -2073,7 +2075,7 @@ final class Full {
 			$state = self::porto_live( $state, (int) $site_id, false );
 		}
 		$facts['activate']   = $got;
-		list( , $reason )    = self::theme_safety( array( 'own' => false, 'hello' => true, 'child' => true, 'name' => (string) $row['name'] ), array( 'builder' => true, 'conflict' => false, 'can' => true, 'child' => array( 'analyzed' => true, 'covered' => false ) + $facts ) );
+		list( , $reason )    = self::theme_safety( array( 'own' => false, 'hello' => empty( $row['porto'] ), 'porto' => ! empty( $row['porto'] ), 'child' => true, 'name' => (string) $row['name'] ), array( 'builder' => true, 'conflict' => false, 'can' => true, 'porto' => true, 'child' => array( 'analyzed' => true, 'covered' => false ) + $facts ) );
 		$state['theme'][ $site_id ]['switched'] = false;
 		$state['theme'][ $site_id ]['safe']     = false;
 		$state['theme'][ $site_id ]['reason']   = $reason;

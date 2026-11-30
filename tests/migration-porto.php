@@ -215,7 +215,7 @@ list( $shop ) = Porto::shop_document( $sb, $wid, array( 'product-archive-layout'
 $body = $shop[0]['elements'];
 check( 2 === count( $body ) && 25 === $body[0]['settings']['_column_size'] && 75 === $body[1]['settings']['_column_size'], 'tienda: barra a la izquierda (25 %) y productos (75 %)' );
 check( 'wp-widget-woocommerce_product_categories' === $body[0]['elements'][0]['widgetType'] && 'color' === $body[0]['elements'][1]['settings']['wp']['attribute'] && 2 === count( $body[0]['elements'] ), 'barra con los widgets de Porto (los inexistentes se saltan)' );
-check( 'wc-archive-products' === $body[1]['elements'][0]['widgetType'] && '4' === $body[1]['elements'][0]['settings']['columns'] && 'yes' === $body[1]['elements'][0]['settings']['allow_order'], 'productos en 4 columnas con orden' );
+check( 'wc-archive-products' === $body[1]['elements'][0]['widgetType'] && 'yes' === $body[1]['elements'][0]['settings']['allow_order'], 'productos con orden (las columnas, del catálogo de WooCommerce)' );
 list( $shop2 ) = Porto::shop_document( $sb, $wid, array( 'product-archive-layout' => 'right-sidebar' ) );
 check( 75 === $shop2[0]['elements'][0]['settings']['_column_size'], 'barra a la derecha' );
 check( 1 === count( $shop ) && false === strpos( json_encode( $shop ), 'archive-title' ) && false === strpos( json_encode( $shop ), 'breadcrumb' ), 'tienda sin migas ni título (Porto no los pinta)' );
@@ -273,6 +273,16 @@ if ( method_exists( Porto::class, 'local_media' ) ) {
 	list( $ftr2, $fn2 ) = Porto::footer_document( array(), array(), array( 'footer-payments' => '1', 'footer-payments-image' => array( 'url' => 'https://otro-sitio.example/pagos.png', 'id' => 0 ) ), array( 'home' => 'http://example.test', 'attachment_url' => $att ) );
 	check( false === strpos( json_encode( $ftr2 ), 'otro-sitio' ) && false !== strpos( implode( ' ', $fn2 ), 'otro sitio' ), 'logos de pago de otro sitio: no se copian y se informa' );
 }
+
+/* Staging (2026-11-30): ajustes que el widget de PRO no declara no pasan al propio; se informaban como perdidos. */
+list( $shop3 ) = Porto::shop_document( $sb, $wid, array( 'product-archive-layout' => 'left-sidebar', 'shop-product-cols' => 4 ) );
+$arch = $shop3[0]['elements'][1]['elements'][0]['settings'];
+check( ! isset( $arch['columns'] ) && ! isset( $arch['rows'] ) && ! isset( $arch['columns_mobile'] ), 'Productos del archivo sin columns/rows (PRO no los declara: salen de WooCommerce)' );
+check( method_exists( Porto::class, 'catalog_settings' ) && array( 'woocommerce_catalog_columns' => 4, 'woocommerce_catalog_rows' => 5 ) === Porto::catalog_settings( array( 'shop-product-cols' => '4', 'category-item' => '20,40,80' ) ), 'columnas y filas de la tienda de Porto → ajustes del catálogo de WooCommerce (20 por página en 4 columnas)' );
+check( method_exists( Porto::class, 'catalog_settings' ) && array( 'woocommerce_catalog_columns' => 3, 'woocommerce_catalog_rows' => 4 ) === Porto::catalog_settings( array( 'shop-product-cols' => '3', 'category-item' => '12' ) ), '12 por página en 3 columnas' );
+check( false !== strpos( Porto::PORTO_CSS, '.digi-porto-shop ul.products' ) && false !== strpos( Porto::PORTO_CSS, 'repeat(2,' ), 'tienda: dos columnas en móvil, como Porto' );
+$nav = $summary[0]['settings'];
+check( ! isset( $nav['arrow'] ) && 'fas fa-angle-left' === ( $nav['arrow_previous_icon']['value'] ?? '' ) && 'fas fa-angle-right' === ( $nav['arrow_next_icon']['value'] ?? '' ), 'anterior/siguiente con los iconos que declara PRO (arrow_previous_icon y arrow_next_icon)' );
 
 echo $fails ? "FALLA: $fails de " . ( $ok + $fails ) . "\n" : "OK: $ok comprobaciones\n";
 exit( $fails ? 1 : 0 );
