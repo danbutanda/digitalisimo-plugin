@@ -189,11 +189,11 @@ class Digitalisimo_Hosting_Subscriptions {
 	 * cancelarlas, así que apagarlo no debe dejar sus cobros sin aplicar (revisión crítica, 7).
 	 */
 	/**
-	 * Con el plugin oficial en modo prueba, el alta se ofrece sólo a quien administra la tienda (sus credenciales de prueba
+	 * En modo prueba (con el plugin oficial o con credenciales propias), el alta se ofrece sólo a quien administra la tienda (sus credenciales de prueba
 	 * cobran de prueba, pero la renovación de siempre renueva de verdad; revisión final 5, 4). A los clientes, ni botón ni
 	 * invitaciones.
 	 */
-	public static function test_gate() { return self::official() && ! self::official_live(); }
+	public static function test_gate() { return ! self::live(); } // con o sin el plugin oficial (revisión final 6, 5)
 	public static function offered_to( $user_id = null ) {
 		if ( ! self::on() ) return false;
 		if ( ! self::test_gate() ) return true;
@@ -266,7 +266,16 @@ class Digitalisimo_Hosting_Subscriptions {
 	 * token propio, o la instalación se marcó como copia): Mercado Pago sigue cobrando y el sitio no puede saber qué. Se
 	 * retiene igual que con la dirección sin confirmar: ni enlace de pago ni suspensión (revisión final 5, 1 y 2).
 	 */
-	public static function held_no_token( $id ) { return '' === self::access_token() && self::has_live( $id ); }
+	public static function held_no_token( $id ) {
+		if ( '' !== self::access_token() || ! self::has_live( $id ) ) return false;
+		// Con tope (revisión final 6, 3): a los 30 días sin credenciales, el cliente recibe el enlace de pago y la suspensión
+		// vuelve a la de siempre tras la gracia. En una copia marcada, sin tope (no debe escribirles a clientes reales).
+		$since = (int) get_option( self::NO_TOKEN_SINCE );
+		return self::copy_here() || ! $since || time() - $since < self::NO_TOKEN_DAYS * DAY_IN_SECONDS;
+	}
+	/** Desde cuándo faltan las credenciales con suscripciones vivas, y los días de retención sin ellas. */
+	const NO_TOKEN_SINCE = 'digitalisimo_hosting_mp_no_token_since';
+	const NO_TOKEN_DAYS  = 30;
 
 	/** ¿Se retienen avisos de pago y suspensión de este servicio (dirección sin confirmar o sin credenciales)? */
 	public static function retained( $id ) { return self::held_by_move( $id ) || self::held_no_token( $id ); }
@@ -283,10 +292,28 @@ class Digitalisimo_Hosting_Subscriptions {
 
 	/** Correo URGENTE (una vez al día) si hay suscripciones vivas y no hay access token. En una copia marcada, no. */
 	public static function token_alert() {
-		if ( '' !== self::access_token() || self::copy_here() ) return;
+		$since = (int) get_option( self::NO_TOKEN_SINCE );
+		if ( '' !== self::access_token() ) {
+			// Volvieron las credenciales: se concilia todo sin límite de antigüedad, como tras confirmar la dirección (revisión
+			// final 6, 4); mientras tanto los servicios siguen retenidos.
+			if ( $since ) { delete_option( self::NO_TOKEN_SINCE ); delete_option( 'digitalisimo_hosting_mp_no_token_capped' ); if ( self::working() ) self::after_confirm(); }
+			return;
+		}
+		if ( self::copy_here() ) return;
+		if ( ! $since ) { if ( ! self::subs_alive() ) return; update_option( self::NO_TOKEN_SINCE, $since = time(), false ); }
+		// El tope: una sola vez, cada servicio retenido recibe su enlace de pago y la gracia cuenta desde ahora.
+		if ( time() - $since >= self::NO_TOKEN_DAYS * DAY_IN_SECONDS && (int) get_option( 'digitalisimo_hosting_mp_no_token_capped' ) !== $since ) {
+			update_option( 'digitalisimo_hosting_mp_no_token_capped', $since, false );
+			$P = self::P(); $n = 0;
+			foreach ( $P::services() as $sid ) {
+				if ( 'cancelled' === self::svc( $sid, 'status' ) || ! self::has_live( $sid ) ) continue;
+				foreach ( array_keys( self::parts( $sid ) ) as $part ) { $sub = self::sub( $sid, $part ); if ( $sub && in_array( (string) ( $sub['status'] ?? '' ), array( 'authorized', 'paused' ), true ) ) { self::fallback( $sid, $part, self::NO_TOKEN_DAYS . ' días sin credenciales de Mercado Pago para saber si cobró' ); $n++; } }
+			}
+			$P::alert_admin( 'URGENTE: ' . self::NO_TOKEN_DAYS . ' días sin credenciales de Mercado Pago: los clientes reciben su enlace de pago', 'Pasaron ' . self::NO_TOKEN_DAYS . ' días sin credenciales de Mercado Pago (' . self::token_cause() . '). Para no dejar servicios sin cobrar para siempre, ' . $n . ' periodo(s) con renovación automática cayeron a pago con enlace: cada cliente recibió «Paga tu renovación» y, si no paga, se suspende tras la gracia de siempre. Si Mercado Pago sí les cobró, al volver las credenciales el cobro se aplica (o se reembolsa si el cliente pagó también por enlace).' );
+		}
 		if ( time() - (int) get_option( 'digitalisimo_hosting_mp_token_alert' ) < DAY_IN_SECONDS || ! self::subs_alive() ) return;
 		update_option( 'digitalisimo_hosting_mp_token_alert', time(), false );
-		Digitalisimo_Hosting_Provisioning::alert_admin( 'URGENTE: renovación automática sin credenciales de Mercado Pago', 'Hay renovaciones automáticas vivas, pero el sitio no tiene con qué consultarlas: ' . self::token_cause() . '. Mercado Pago sigue cobrando a esos clientes y el sitio no aplica sus cobros. Mientras tanto no se les manda enlace de pago ni se suspenden (pudieron haber pagado). Corrígelo cuanto antes: al volver las credenciales, los cobros se aplican solos. ' . admin_url( 'admin.php?page=digitalisimo-hosting' ) );
+		Digitalisimo_Hosting_Provisioning::alert_admin( 'URGENTE: renovación automática sin credenciales de Mercado Pago', 'Hay renovaciones automáticas vivas, pero el sitio no tiene con qué consultarlas: ' . self::token_cause() . '. Mercado Pago sigue cobrando a esos clientes y el sitio no aplica sus cobros. Mientras tanto no se les manda enlace de pago ni se suspenden (pudieron haber pagado), hasta ' . self::NO_TOKEN_DAYS . ' días: después cada cliente recibe su enlace de pago y la suspensión vuelve a la de siempre.' . "\n\nQué hacer: devuelve las credenciales cuanto antes (al volver, los cobros se concilian y se aplican solos, también los viejos). Si sabes que un cliente no pagó o quieres pasarlo ya a pago con enlace, en WooCommerce → Servicios de hosting usa «Pasar a pago con enlace (sólo en el sitio)» y cancela su suscripción en tu cuenta de Mercado Pago (Suscripciones); o suspéndelo a mano. " . admin_url( 'admin.php?page=digitalisimo-hosting' ) );
 	}
 
 	/** Correo (una vez al día) si hay suscripciones vivas de otro modo (prueba/producción) que el actual: sus cobros no se aplican. */
@@ -296,7 +323,7 @@ class Digitalisimo_Hosting_Subscriptions {
 		$other = array_diff( self::modes_alive(), array( $cur ) );
 		if ( ! $other ) return;
 		update_option( 'digitalisimo_hosting_mp_mode_alert', time(), false );
-		Digitalisimo_Hosting_Provisioning::alert_admin( 'URGENTE: renovaciones automáticas de otro modo de Mercado Pago', 'El modo de Mercado Pago es ahora ' . ( 'live' === $cur ? 'producción' : 'prueba' ) . ', pero hay renovaciones automáticas vivas nacidas en ' . ( 'live' === $cur ? 'prueba' : 'producción' ) . '. Sus cobros no cuadran con el modo actual: no se aplican, y esos servicios no reciben enlace de pago ni se suspenden mientras tanto. Vuelve al modo anterior' . ( self::official() ? ' en el plugin de Mercado Pago' : '' ) . ' o cancela esas suscripciones.' );
+		Digitalisimo_Hosting_Provisioning::alert_admin( 'URGENTE: renovaciones automáticas de otro modo de Mercado Pago', 'El modo de Mercado Pago es ahora ' . ( 'live' === $cur ? 'producción' : 'prueba' ) . ', pero hay renovaciones automáticas vivas nacidas en ' . ( 'live' === $cur ? 'prueba' : 'producción' ) . '. Sus cobros no cuadran con el modo actual: no se aplican, y esos servicios no reciben enlace de pago ni se suspenden mientras tanto. Vuelve al modo anterior' . ( self::official() ? ' en el plugin de Mercado Pago' : '' ) . ', o déjalas: en WooCommerce → Servicios de hosting, «Pasar a pago con enlace (sólo en el sitio)» las saca de la renovación automática aquí, y en tu cuenta de Mercado Pago del otro modo las cancelas allá (al volver a ese modo, el sitio también las cancela solo).' );
 	}
 
 	/** Los correos de salud de la integración (dirección, credenciales y modo). */
@@ -374,9 +401,14 @@ class Digitalisimo_Hosting_Subscriptions {
 				// final 5, sospechado). Después se toma la suscripción; un rechazo definitivo (4xx) se avisa y no se reintenta.
 				$k = self::reconcile_part( $id, $part, true );
 				if ( 'later' === $k ) $later = true;
+				// Un cobro que no cuadra no deja la conciliación abierta para siempre: queda anotado como problema (retiene y
+				// avisa, con el tope de siempre) y la conciliación termina (revisión final 6, 6).
+				elseif ( 'odd' === $k ) self::trouble( $k, $id, $part );
 				elseif ( 'ok' !== $k ) { $bad = $k; self::trouble( $k, $id, $part ); continue; }
 				else self::trouble( 'ok', $id, $part );
-				if ( $live && 'preapproval' === ( $sub['type'] ?? 'preapproval' ) ) {
+				// Si la conciliación la marcó tomada por otra instalación, no se le pone la referencia de aquí (revisión final 6, 1).
+				$now_sub = self::sub( $id, $part );
+				if ( $live && 'moved' !== ( $now_sub['status'] ?? '' ) && 'preapproval' === ( $sub['type'] ?? 'preapproval' ) ) {
 					$k = self::take_ownership( $id, $part );
 					if ( 'api' === $k ) self::ownership_alert( $id, $part );
 					elseif ( 'ok' !== $k ) { $bad = $k; self::trouble( $k, $id, $part ); }
@@ -1133,7 +1165,10 @@ class Digitalisimo_Hosting_Subscriptions {
 		if ( $currency !== self::currency() ) $problems[] = 'la moneda es ' . sanitize_text_field( $currency ) . ' y la tienda cobra en ' . self::currency();
 		$amount = round( (float) ( $p['transaction_amount'] ?? 0 ), 2 );
 		if ( $amount <= 0 ) $problems[] = 'el monto no es válido';
-		if ( array_key_exists( 'live_mode', $p ) && (bool) $p['live_mode'] !== self::live() ) $problems[] = $p['live_mode'] ? 'es un pago de producción y la tienda está en modo de prueba' : 'es un pago de prueba y la tienda está en producción';
+		// En prueba con credenciales de un usuario de prueba (APP_USR-…, como pide Suscripciones) sus pagos pueden venir con
+		// live_mode verdadero: ese caso no se da por «no cuadra» (revisión final 6, sospechado).
+		$test_user = ! self::live() && 0 === strpos( self::access_token(), 'APP_USR-' );
+		if ( array_key_exists( 'live_mode', $p ) && (bool) $p['live_mode'] !== self::live() && ! ( $test_user && $p['live_mode'] ) ) $problems[] = $p['live_mode'] ? 'es un pago de producción y la tienda está en modo de prueba' : 'es un pago de prueba y la tienda está en producción';
 		$collector = (string) ( $p['collector_id'] ?? '' );
 		if ( '' !== $collector && '' !== (string) ( $sub['collector'] ?? '' ) && $collector !== (string) $sub['collector'] ) $problems[] = 'lo cobró otra cuenta de Mercado Pago';
 		if ( $problems ) {
@@ -1351,6 +1386,12 @@ class Digitalisimo_Hosting_Subscriptions {
 		// la tomó otra instalación, aunque su clave esté en nuestro historial (una copia confirmada por error, cuando el sitio
 		// real la recupera; revisión final 5, sospechado).
 		$own_ref = (string) ( $sub['ref'] ?? '' );
+		// La referencia de la dirección de HOY es nuestra: el PUT al tomarla se aplicó allá y su respuesta se perdió. Se guarda
+		// (la anterior pasa a las viejas) en vez de darla por tomada por otra instalación (revisión final 6, 1).
+		if ( '' !== $own_ref && $xr !== $own_ref && $xr === self::ref( $id, $part ) ) {
+			$sub['old_refs'] = array_slice( array_values( array_unique( array_merge( (array) ( $sub['old_refs'] ?? array() ), array( $own_ref ) ) ) ), -10 );
+			$sub['ref'] = $own_ref = $xr;
+		}
 		$ours = '' !== $own_ref ? $xr === $own_ref : ( ! preg_match( '/^dhs-([0-9a-f]{6})-/', $xr, $km3 ) || in_array( $km3[1], self::known_keys(), true ) );
 		if ( in_array( $was, array( 'authorized', 'paused', 'pending' ), true ) && preg_match( '/^dhs-[0-9a-f]{6}-' . (int) $id . '-' . preg_quote( $part, '/' ) . '$/', $xr ) && ! $ours ) {
 			$sub['status'] = 'moved'; $sub['moved'] = time();
@@ -1481,6 +1522,7 @@ class Digitalisimo_Hosting_Subscriptions {
 		$now = $now ? (int) $now : time();
 		foreach ( $P::services() as $id ) {
 			try {
+				self::cancel_detached( $id );
 				if ( self::confirming( $id ) ) continue; // lo atiende su propia conciliación (y la revisión de cada hora)
 				// Un servicio dado de baja cuya suscripción no se pudo cancelar: se concilia (reembolsos) y se reintenta cancelar.
 				if ( 'cancelled' === self::svc( $id, 'status' ) ) { if ( self::has_live( $id ) ) self::sweep_cancelled( $id ); continue; }
@@ -1556,7 +1598,14 @@ class Digitalisimo_Hosting_Subscriptions {
 			$parts = self::parts( $id );
 			if ( ! $order && ! empty( $parts[ $part ] ) ) $order = self::charge_order( $id, $part, $parts[ $part ], (float) ( $row['amount'] ?? 0 ), (string) ( $row['payment'] ?? '' ), (string) $apid );
 			elseif ( $order && $order->needs_payment() ) $order->payment_complete( (string) ( $row['payment'] ?? '' ) );
-			if ( ! $order ) continue;
+			if ( ! $order ) {
+				// No se puede completar (producto borrado, pedido que no se crea): un aviso al dueño, una vez (revisión final 6).
+				if ( time() - (int) ( $row['t'] ?? 0 ) >= DAY_IN_SECONDS && empty( $row['alerted'] ) ) {
+					self::record( $id, $apid, array( 'alerted' => time() ) );
+					Digitalisimo_Hosting_Provisioning::alert_admin( 'cobro automático a medias sin pedido: ' . self::svc( $id, 'domain' ), 'Mercado Pago cobró ' . self::money( (float) ( $row['amount'] ?? 0 ) ) . ' (pago ' . ( $row['payment'] ?? '' ) . ') por ' . self::svc( $id, 'domain' ) . ', pero desde hace más de un día no se puede crear su pedido de renovación (¿producto borrado?). Se sigue intentando; para no esperar, renuévalo con «Registrar pago manual».' );
+				}
+				continue;
+			}
 			self::record( $id, $apid, array( 'status' => 'applied', 'order' => $order->get_id() ) );
 			self::log( $id, 'se retomó el cobro ' . ( $row['payment'] ?? '' ) . ' que había quedado a medias: pedido #' . $order->get_id() . '.' );
 		}
@@ -1717,7 +1766,9 @@ class Digitalisimo_Hosting_Subscriptions {
 	}
 	public static function on_manual_payment( $id, $result ) {
 		// Retenido por la dirección sin confirmar: se anota, para no reembolsar luego el cobro que ese pago representa.
-		if ( self::held_by_move( $id ) || self::confirming( $id ) ) {
+		$odd = false; foreach ( self::troubles( $id ) as $t ) if ( 'odd' === ( $t['kind'] ?? '' ) ) $odd = true;
+		// También sin credenciales y con un cobro que no cuadra abierto: nunca reembolsar el único cobro (revisión final 6, 2).
+		if ( self::retained( $id ) || self::confirming( $id ) || $odd ) {
 			$list = self::svc( $id, 'mp_manual_held' ); $list = is_array( $list ) ? $list : array();
 			$list[] = array( 'order' => (int) ( $result['order'] ?? 0 ), 't' => time() );
 			self::set( $id, array( 'mp_manual_held' => array_slice( $list, -6 ) ) );
@@ -1800,6 +1851,12 @@ class Digitalisimo_Hosting_Subscriptions {
 		// Conciliación pendiente tras confirmar la dirección (N2), otra instalación atiende la suscripción (N1), o una cuota
 		// cobrada espera a que corra la renovación anterior (N3: dos o más periodos acumulados).
 		if ( self::confirming( $id ) || self::moved_away( $id ) || self::later_hold( $id ) ) return true;
+		// Pasado el tope sin credenciales, el periodo cayó a pago con enlace: la gracia cuenta desde ese aviso (revisión final 6, 3).
+		if ( '' === self::access_token() && 'auto' === self::billing( $id ) ) {
+			$parts = self::parts( $id ); $fb = self::fallback_of( $id, 'main' ); $P = self::P();
+			if ( $fb && ! empty( $parts['main'] ) && self::fell_back( $id, 'main', (int) $parts['main']['due'] ) ) return (int) $now < (int) $fb['at'] + $P::grace_for( $parts['main']['freq'], (int) ( Digitalisimo_Hosting::settings()['grace_days'] ?? 7 ) ) * DAY_IN_SECONDS;
+			return $hold;
+		}
 		if ( ! self::working() || 'auto' !== self::billing( $id ) ) return $hold;
 		$P = self::P();
 		$parts = self::parts( $id );
@@ -2061,10 +2118,55 @@ class Digitalisimo_Hosting_Subscriptions {
 
 	/** Los botones de la fila del servicio. */
 	public static function admin_buttons( $id ) {
-		if ( ! self::working() || 'cancelled' === self::svc( $id, 'status' ) ) return;
+		if ( 'cancelled' === self::svc( $id, 'status' ) ) return;
+		// Sin credenciales, o con suscripciones del otro modo: sacarla de la automática sólo en el sitio (revisión final 6, 3).
+		if ( self::detachable( $id ) ) self::admin_button( 'local_manual', $id, 'Pasar a pago con enlace (sólo en el sitio)', '¿Pasar ' . self::svc( $id, 'domain' ) . ' a pago con enlace? Desde aquí no se puede cancelar en Mercado Pago (no hay credenciales o la suscripción es del otro modo): cancélala también en tu cuenta de Mercado Pago (Suscripciones). El cliente recibe un aviso y renovará con el enlace de pago.' );
+		if ( ! self::working() ) return;
 		if ( self::subs( $id ) ) self::admin_button( 'sync', $id, 'Sincronizar con Mercado Pago' );
 		if ( 'auto' === self::billing( $id ) ) self::admin_button( 'cancel_auto', $id, 'Pasar a pago con enlace', '¿Cancelar la renovación automática de ' . self::svc( $id, 'domain' ) . '? Se cancela en Mercado Pago (no se puede deshacer allá) y renovará con el enlace de pago. El cliente recibe un aviso.' );
 		elseif ( self::inviting() && self::parts( $id ) && (int) self::svc( $id, 'customer' ) ) self::admin_button( 'invite', $id, self::svc( $id, 'mp_invited' ) ? 'Invitar otra vez a la renovación automática' : 'Invitar a la renovación automática' );
+	}
+
+	/** ¿Tiene suscripciones vivas que el sitio no puede cancelar en Mercado Pago (sin credenciales o de otro modo)? */
+	public static function detachable( $id ) {
+		$cur = self::live() ? 'live' : 'test';
+		foreach ( self::subs( $id ) as $sub ) {
+			if ( ! in_array( (string) ( $sub['status'] ?? '' ), array( 'authorized', 'paused', 'pending' ), true ) ) continue;
+			if ( '' === self::access_token() || ( ! empty( $sub['mode'] ) && $cur !== $sub['mode'] ) ) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * «Pasar a pago con enlace (sólo en el sitio)»: las suscripciones quedan «separadas» (dejan de retener y de cobrarse
+	 * aquí) y el servicio renueva con enlace. Si un cobro de ellas llega después, se concilia como siempre (se aplica o, si
+	 * el periodo ya se pagó con enlace, se reembolsa). Cuando el sitio vuelve a poder (credenciales o modo), las cancela allá.
+	 */
+	public static function detach( $id ) {
+		$cur = self::live() ? 'live' : 'test'; $n = 0;
+		foreach ( self::subs( $id ) as $part => $sub ) {
+			if ( ! in_array( (string) ( $sub['status'] ?? '' ), array( 'authorized', 'paused', 'pending' ), true ) ) continue;
+			if ( '' !== self::access_token() && ( empty( $sub['mode'] ) || $cur === $sub['mode'] ) ) continue;
+			$sub['status'] = 'detached'; $sub['detached'] = time();
+			self::save_sub( $id, $part, $sub ); $n++;
+		}
+		if ( ! $n ) return false;
+		if ( ! self::has_live( $id ) && 'auto' === self::billing( $id ) ) self::to_manual( $id, 'pasada a pago con enlace por el administrador (sin poder cancelarla en Mercado Pago desde aquí)', true );
+		return true;
+	}
+
+	/** Las suscripciones separadas se cancelan en Mercado Pago en cuanto el sitio puede (credenciales y modo). */
+	private static function cancel_detached( $id ) {
+		$cur = self::live() ? 'live' : 'test';
+		foreach ( self::subs( $id ) as $part => $sub ) {
+			if ( 'detached' !== ( $sub['status'] ?? '' ) || ( ! empty( $sub['mode'] ) && $cur !== $sub['mode'] ) ) continue;
+			$r = self::charger( (string) ( $sub['type'] ?? '' ) )->cancel( $sub );
+			if ( 'api' === $r['kind'] ) { $g = self::api()->get_preapproval( $sub['id'] ); if ( 'ok' === $g['kind'] && 'canceled' === ( $g['data']['status'] ?? '' ) ) $r['kind'] = 'ok'; }
+			if ( 'ok' !== $r['kind'] ) continue;
+			$sub['status'] = 'canceled'; $sub['canceled'] = time();
+			self::save_sub( $id, $part, $sub );
+			self::log( $id, 'la suscripción separada del ' . $part . ' se canceló en Mercado Pago.' );
+		}
 	}
 
 	/** Debajo de la tabla: invitar a todos los que renuevan con enlace y no han sido invitados. */
@@ -2077,7 +2179,7 @@ class Digitalisimo_Hosting_Subscriptions {
 		if ( ! current_user_can( 'manage_woocommerce' ) ) wp_die( 'No tienes permiso.', 403 );
 		$id = absint( $_POST['service'] ?? 0 );
 		$op = sanitize_key( (string) ( $_POST['op'] ?? '' ) );
-		if ( ! in_array( $op, array( 'sync', 'cancel_auto', 'invite', 'invite_all' ), true ) ) wp_die( 'Acción no válida.', 400 );
+		if ( ! in_array( $op, array( 'sync', 'cancel_auto', 'invite', 'invite_all', 'local_manual' ), true ) ) wp_die( 'Acción no válida.', 400 );
 		check_admin_referer( self::nonce_action( $op, $id ) );
 		$P = self::P();
 		$msg = '';
@@ -2090,6 +2192,7 @@ class Digitalisimo_Hosting_Subscriptions {
 			if ( ! $P::is_service( $id ) ) wp_die( 'Servicio no encontrado.', 404 );
 			if ( 'sync' === $op ) { $msg = self::reclaim( $id ) . 'Sincronizado con Mercado Pago.'; self::reconcile( $id ); }
 			elseif ( 'invite' === $op ) $msg = self::inviting() && self::invite( $id ) ? 'Invitación enviada.' : 'No se pudo enviar la invitación.';
+			elseif ( 'local_manual' === $op ) $msg = self::detach( $id ) ? 'Pasó a pago con enlace en el sitio. Cancela su suscripción también en tu cuenta de Mercado Pago.' : 'No había nada que pasar a pago con enlace.';
 			else { $r = self::deactivate( $id, 'el administrador' ); $msg = $r['message']; }
 			$P::svc_log( $id, 'Acción manual «' . $op . '» de renovación automática.' );
 		}
