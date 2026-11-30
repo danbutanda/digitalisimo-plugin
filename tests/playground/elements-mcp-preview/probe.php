@@ -285,6 +285,7 @@ add_action(
 				break;
 			// `keep|<n>` (límite de revisiones; vacío lo quita), `typekeep|<n>` (límite de las páginas), `putfail|1` (guardar
 			// una revisión falla; vacío lo quita), `expire|<id>` (las instantáneas de la página vencen, como pasadas 24 h),
+			// `touch|<id>` (la página pasa a ser más nueva que todo: su próxima revisión es la más reciente),
 			// `status|<id>|<estado>`, `css|<id>` (ajustes de página con una barra invertida: `content:"\f101"`),
 			// `realsave|<id>|<texto>` (un guardado normal de la página por el editor).
 			case 'set':
@@ -295,6 +296,11 @@ add_action(
 					'' === ( $parts[1] ?? '' ) ? delete_option( 'digi_pv_typekeep' ) : update_option( 'digi_pv_typekeep', (int) $parts[1] );
 				} elseif ( 'putfail' === $parts[0] ) {
 					'' === ( $parts[1] ?? '' ) ? delete_option( 'digi_pv_putfail' ) : update_option( 'digi_pv_putfail', 1 );
+				} elseif ( 'touch' === $parts[0] ) {
+					global $wpdb;
+					$when = time() + 60;
+					$wpdb->update( $wpdb->posts, array( 'post_modified_gmt' => gmdate( 'Y-m-d H:i:s', $when ), 'post_modified' => get_date_from_gmt( gmdate( 'Y-m-d H:i:s', $when ) ) ), array( 'ID' => absint( $parts[1] ) ) );
+					clean_post_cache( absint( $parts[1] ) );
 				} elseif ( 'expire' === $parts[0] ) {
 					foreach ( get_children( array( 'post_parent' => absint( $parts[1] ), 'post_type' => 'revision', 'post_status' => 'inherit' ) ) as $child ) {
 						if ( metadata_exists( 'post', $child->ID, '_digitalisimo_preview_until' ) ) {

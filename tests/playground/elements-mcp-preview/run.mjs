@@ -378,22 +378,24 @@ async function main() {
     p = await view(lk.url);
     check(`R1-link-${n}`, p.title === `Pendiente R1 ${n}`, `tras un guardado real, el enlace ${n} sigue pintando su instantánea`, `«${p.title}» · ${JSON.stringify((await probe('state', String(r1))).revisions)}`);
   }
-  // R1 (segunda revisión, N1): los tres enlaces vencen (nadie pide otro) y después la dueña guarda: quedan las 3
-  // revisiones reales más nuevas, como sin enlaces (ninguna instantánea vencida les quita sitio), y las instantáneas
-  // vencidas se borran. Un guardado del editor puede dejar más de una revisión real (aquí, la del texto que la página
-  // tenía y la del nuevo): por eso se comprueba el número de reales y que esté la nueva, no qué ids viejos quedan.
+  // R1 (segunda revisión, N1): los tres enlaces vencen (nadie pide otro) y después hay un guardado real que deja una
+  // revisión, más nueva que todo (como el caso de la revisión: R1, R2, R3, las instantáneas y R4). Con el límite de 3
+  // quedan R2, R3 y R4, como sin enlaces, y las instantáneas vencidas se borran en esa poda. (Un guardado del editor
+  // deja a veces dos o tres revisiones y entonces el resultado depende del segundo en que cae cada una; la revisión
+  // única de `revision` lo hace determinista.)
   const real = (s) => s.revisions.filter((r) => !r.snapshot);
   const e1 = (await probe('page', 'publish|Real E1')).id;
   for (const t of ['Real E2', 'Real E3']) await probe('set', `realsave|${e1}|${t}`);
   const realE = real(await probe('state', String(e1))).map((r) => r.id);
   for (const n of [1, 2, 3]) { await probe('live', `${e1}|Agente E${n}`); await link(e1); }
   st = await probe('state', String(e1));
-  check('R1-expire-setup', st.revisions.filter((r) => r.snapshot).length === 3 && realE.every((id) => st.revisions.some((r) => r.id === id)), `límite 3: revisiones reales ${realE.join(', ')} y tres instantáneas`, JSON.stringify(st.revisions));
+  check('R1-expire-setup', realE.length === 3 && st.revisions.filter((r) => r.snapshot).length === 3 && realE.every((id) => st.revisions.some((r) => r.id === id)), `límite 3: revisiones reales ${realE.join(', ')} y tres instantáneas`, JSON.stringify(st.revisions));
   await probe('set', `expire|${e1}`);
-  await probe('set', `realsave|${e1}|Real E4`);
+  await probe('set', `touch|${e1}`);
+  const r4e = (await probe('revision', String(e1))).revision;
   st = await probe('state', String(e1));
-  const newestE = real(st).map((r) => r.id);
-  check('R1-expire-real', real(st).length === 3 && real(st).some((r) => r.text === 'Real E4') && newestE.every((id) => id > Math.max(...realE) || realE.includes(id)), `el enlace vence y luego hay un guardado real: quedan 3 revisiones reales, las más nuevas con la del guardado (${newestE.join(', ')})`, JSON.stringify(st.revisions));
+  const keptE = real(st).map((r) => r.id);
+  check('R1-expire-real', r4e > 0 && JSON.stringify(keptE) === JSON.stringify([...realE.slice(-2), r4e]), `el enlace vence y luego hay un guardado real: las revisiones reales ${realE.slice(-2).join(', ')} sobreviven junto a la nueva ${r4e} (quedan ${keptE.join(', ')})`, JSON.stringify(st.revisions));
   check('R1-expire-gone', st.revisions.every((r) => !r.snapshot), 'y las instantáneas vencidas se borran en esa poda', JSON.stringify(st.revisions));
   await probe('set', 'keep|');
   // R1 (N2): sin límite general y con un límite de 3 para las páginas (wp_page_revisions_to_keep), tres enlaces vigentes
