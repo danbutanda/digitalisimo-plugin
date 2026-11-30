@@ -7,7 +7,7 @@ defined( 'ABSPATH' ) || exit;
  * El MCP con acceso total por naturaleza (decisión del dueño del 2026-11-27): sin interruptores ni modos.
  *
  * - **Siempre activo.** La opción del núcleo `elementor_mcp_enabled` (apagada por defecto en el núcleo) vale siempre 1
- *   (`pre_option_…`): el servidor `POST /wp-json/elementor/mcp` y todas las herramientas (constructor, tienda, SEO,
+ *   (`pre_option_…`): el servidor `POST /wp-json/digitalisimo/mcp` (y su alias viejo `/wp-json/elementor/mcp`, docs/MARCA_PROPIA.md) y todas las herramientas (constructor, tienda, SEO,
  *   Hosting, Tools, IA Tools) existen en cada sitio, y el Asistente de IA Tools lo usa sin configurar nada.
  * - **La seguridad no depende de interruptores:** el transporte del adaptador exige un usuario autenticado (contraseña
  *   de aplicación, OAuth o la sesión del escritorio con su nonce; sin nada, 401), cada herramienta comprueba las
@@ -118,7 +118,7 @@ final class Access {
 
 	/** Dirección del servidor MCP de este sitio. */
 	public static function endpoint(): string {
-		return rest_url( 'elementor/mcp' );
+		return rest_url( 'digitalisimo/mcp' );
 	}
 
 	/** Nombre del servidor en la configuración del cliente: el dominio del sitio, como `digitalisimo-lat`. */
