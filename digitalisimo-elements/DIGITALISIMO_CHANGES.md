@@ -1,5 +1,9 @@
 # DIGITALÍSIMO Elements 4.3.0.191
 
+- Marca propia, fases 1 y 2 (`docs/MARCA_PROPIA.md`; versión al publicar): ningún archivo de `elementor/` se toca. En el código derivado de PRO:
+  1. Menú del carrito (`modules/woocommerce/module.php`, sólo `menu_cart_fragments()`): los fragmentos pasan por el filtro `digitalisimo_elements_marca_html` antes de `wp_send_json()`; sin la marca propia en vigor el filtro los devuelve igual.
+  2. Las reseñas de Google (`modules/digitalisimo-widgets/class-google-reviews-service.php`, propio): lo mismo con su HTML.
+  3. Envíos de formularios (`modules/forms/submissions/component.php`, sólo las dos rutas de `e-select2`): la carpeta del núcleo sale de `Digitalisimo_Elements_Core::dir()` en vez de `../elementor/`, para que funcione con el núcleo en `motor/` (D-9).
 - 4.3.0.203 (el MCP con acceso total por defecto, sin interruptores; decisión del dueño del 2026-11-27: «el MCP debe venir por naturaleza con acceso total de lectura y escritura»):
   1. **Siempre activo**: `modules/digitalisimo-mcp/class-access.php` fija `elementor_mcp_enabled` en 1 (`pre_option_`); el conmutador de la página MCP del núcleo responde «activo» sin escribir.
   2. **Sin modos en la tienda**: se retiran «Apagado», «Sólo lectura», «Escritura sólo en lo elegido» y su herencia de red (`Mcp\Settings_Section` borrada; `Mcp\Settings` sólo nombra las opciones viejas), la excepción del Asistente y el error `digitalisimo_woo_mcp_read_only`. Deciden las capacidades de WooCommerce; `dry_run` (siempre `allowed: true`), `undo`, anotaciones, secretos enmascarados y la bitácora de la tienda siguen.

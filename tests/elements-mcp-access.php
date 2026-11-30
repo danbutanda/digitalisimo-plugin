@@ -122,15 +122,15 @@ namespace {
 	$A::render( false );
 	$html = (string) ob_get_clean();
 	check( 1 === substr_count( $html, 'type="checkbox"' ) && false !== strpos( $html, 'Mostrar el prompt para vincular' ) && false !== strpos( $html, 'checked="checked"' ), 'A3: una sola opción visible, marcada.' );
-	check( false !== strpos( $html, 'https://tienda.test/wp-json/elementor/mcp' ), 'A3: la dirección del servidor de ESTE sitio.' );
+	check( false !== strpos( $html, 'https://tienda.test/wp-json/digitalisimo/mcp' ), 'A3: la dirección del servidor de ESTE sitio.' );
 	check( false !== strpos( $html, '&quot;mcpServers&quot;' ) && false !== strpos( $html, '&quot;type&quot;: &quot;http&quot;' ) && false !== strpos( $html, 'mcp-remote' ) && false !== strpos( $html, 'Authorization' ), 'A3: la configuración de Claude Code y de Claude Desktop, con la cabecera de autenticación.' );
 	check( false !== strpos( $html, '~/.claude.json' ) && false !== strpos( $html, 'claude_desktop_config.json' ) && false !== strpos( $html, 'Contraseñas de aplicación' ) && false !== strpos( $html, 'no lo pegues en un archivo que se suba a un repositorio' ), 'A3: dice dónde pegarla (configuración de usuario, nunca en un repositorio) y cómo crear la contraseña de aplicación.' );
 	check( false !== strpos( $html, 'autocomplete="new-password"' ) && false === strpos( $html, 'name="digitalisimo' . '-mcp-pass' ), 'A3: la contraseña del bloque no se autocompleta ni viaja en el formulario.' );
 	check( false !== strpos( $html, 'Ocultarlo no apaga nada' ) && ! preg_match( '/s[oó]lo lectura|Lectura y escritura»|Escritura s[oó]lo en lo elegido/iu', $html ), 'A3: sin modos; ocultar no apaga nada.' );
 	$config = json_decode( $A::client_config( 'code', 'ABC' ), true );
-	check( array( 'type' => 'http', 'url' => 'https://tienda.test/wp-json/elementor/mcp', 'headers' => array( 'Authorization' => 'Basic ABC' ) ) === $config['mcpServers']['tienda-test'], 'A3: JSON válido de Claude Code con el nombre del sitio: ' . $A::client_config( 'code', 'ABC' ) );
+	check( array( 'type' => 'http', 'url' => 'https://tienda.test/wp-json/digitalisimo/mcp', 'headers' => array( 'Authorization' => 'Basic ABC' ) ) === $config['mcpServers']['tienda-test'], 'A3: JSON válido de Claude Code con el nombre del sitio: ' . $A::client_config( 'code', 'ABC' ) );
 	$config = json_decode( $A::client_config( 'desktop', 'ABC' ), true );
-	check( array( '-y', 'mcp-remote', 'https://tienda.test/wp-json/elementor/mcp', '--header', 'Authorization:${AUTH_HEADER}' ) === $config['mcpServers']['tienda-test']['args'] && array( 'AUTH_HEADER' => 'Basic ABC' ) === $config['mcpServers']['tienda-test']['env'], 'A3: JSON válido de Claude Desktop (cabecera por variable, sin espacios en los argumentos).' );
+	check( array( '-y', 'mcp-remote', 'https://tienda.test/wp-json/digitalisimo/mcp', '--header', 'Authorization:${AUTH_HEADER}' ) === $config['mcpServers']['tienda-test']['args'] && array( 'AUTH_HEADER' => 'Basic ABC' ) === $config['mcpServers']['tienda-test']['env'], 'A3: JSON válido de Claude Desktop (cabecera por variable, sin espacios en los argumentos).' );
 	check( false === strpos( $html, 'ana:' ) && false !== strpos( $html, 'USUARIO_Y_CONTRASEÑA_EN_BASE64' ), 'A3: ninguna credencial en la página: la completa el navegador.' );
 	// Guardar: ocultar, mostrar; capacidad, POST y nonce.
 	$_SERVER['REQUEST_METHOD'] = 'POST';

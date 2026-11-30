@@ -12,7 +12,7 @@
  *   T  límites del turno generosos y continuación transparente (evento `continue` y `assistant/continue`);
  *   R  digitalisimo-ia/read-page-text lee el texto de los widgets de Elementor (clásicos y atómicos) y
  *      digitalisimo-ia/site-contact encuentra el WhatsApp de un enlace wa.me del pie y las páginas de políticas reales;
- *   G  el modelo del Asistente sale de su selector (Anthropic: claude-opus-5-5 por defecto) sin tocar DEFAULT_MODELS;
+ *   G  el modelo del Asistente es el fijo de DIGITALÍSIMO (sin selector) y no toca DEFAULT_MODELS;
  *   P  las instrucciones del sistema: fecha del sitio, cierre de mes, usar los datos del sitio, no volver a preguntar.
  * Uso: php tests/ia-assistant-agent.php
  */
@@ -53,29 +53,21 @@ $texts = function ( array $request ) { $out = array(); foreach ( $request['messa
 $paired = function ( array $messages ) { $open = array(); foreach ( $messages as $m ) { if ( 'assistant' === $m['role'] ) foreach ( $m['calls'] as $c ) $open[ $c['id'] ] = true; if ( 'tool' === $m['role'] ) { if ( ! isset( $open[ $m['call'] ] ) ) return false; unset( $open[ $m['call'] ] ); } } return array() === $open && 'user' === $messages[0]['role']; };
 
 /* ---------------- G: el modelo del Asistente ---------------- */
+// El modelo es fijo (Digitalisimo_AI_Assistant_Model::fixed(); lo prueba a fondo tests/ia-assistant-modelo-fijo.php).
 $t = Digitalisimo_AI_Assistant_Model::target( 'auto' );
-check( 'anthropic' === $t['provider'] && 'claude-opus-5-5' === $t['model'], 'G1: con Anthropic, el Asistente usa claude-opus-5-5 por defecto: ' . $t['model'] );
+check( 'anthropic' === $t['provider'] && Digitalisimo_AI_Assistant_Model::MODEL === $t['model'], 'G1: con Anthropic, el Asistente usa su modelo fijo: ' . $t['model'] );
 check( 'claude-sonnet-5-5' === Digitalisimo_AI::default_model( 'anthropic' ) && 'claude-sonnet-5-5' === Digitalisimo_AI::DEFAULT_MODELS['anthropic'], 'G1: las demás herramientas siguen con su modelo (DEFAULT_MODELS no cambia)' );
-$GLOBALS['options']['digitalisimo_ai_options']['assistant_models'] = array( 'anthropic' => 'claude-sonnet-5-5' );
-check( 'claude-sonnet-5-5' === Digitalisimo_AI_Assistant_Model::target( 'auto' )['model'], 'G2: si el dueño elige Sonnet en el selector, se respeta' );
-$GLOBALS['options']['digitalisimo_ai_options']['profiles']['content'] = array( 'provider' => 'anthropic', 'model' => 'claude-perfil', 'fallback' => '' );
-$GLOBALS['options']['digitalisimo_ai_options']['assistant_models'] = array( 'anthropic' => 'profile' );
-check( 'claude-perfil' === Digitalisimo_AI_Assistant_Model::target( 'auto' )['model'], 'G3: «Igual que el perfil de uso» usa el modelo del perfil' );
+$GLOBALS['options']['digitalisimo_ai_options']['assistant_models'] = array( 'anthropic' => 'claude-sonnet-4-5' );
+check( Digitalisimo_AI_Assistant_Model::MODEL === Digitalisimo_AI_Assistant_Model::target( 'auto' )['model'], 'G2: lo que quedó guardado en el selector viejo se ignora' );
 $GLOBALS['options']['digitalisimo_ai_options']['assistant_models'] = array();
-check( 'claude-opus-5-5' === Digitalisimo_AI_Assistant_Model::target( 'auto' )['model'], 'G3: sin elección, el recomendado aunque el perfil de contenido tenga otro modelo' );
-$GLOBALS['options']['digitalisimo_ai_options']['profiles']['content'] = array( 'provider' => 'auto', 'model' => '', 'fallback' => '' );
 ob_start(); Digitalisimo_AI::assistant_model_fields( Digitalisimo_AI::get() ); $html = ob_get_clean();
-check( false !== strpos( $html, 'name="assistant_models[anthropic]"' ) && false !== strpos( $html, 'Recomendado: claude-opus-5-5' ) && false !== strpos( $html, 'cuesta más que Claude Sonnet' ), 'G4: el selector está en IA Tools, recomienda Opus y avisa que cuesta más que Sonnet' );
-$_POST = array( 'assistant_models' => array( 'anthropic' => 'custom', 'openai' => 'profile', 'google' => '<script>' ), 'assistant_models_custom' => array( 'anthropic' => 'claude-opus-5-5-fast' ) );
-$sanitize = new ReflectionMethod( 'Digitalisimo_AI', 'sanitize_values' );
-$sanitize->setAccessible( true );
-$saved = $sanitize->invoke( null, Digitalisimo_AI::get() );
-$_POST = array();
-check( array( 'anthropic' => 'claude-opus-5-5-fast', 'openai' => 'profile' ) === $saved['assistant_models'], 'G4: se guarda lo elegido (otro modelo escrito, perfil) y lo inválido vuelve al recomendado: ' . json_encode( $saved['assistant_models'] ) );
-$b = Digitalisimo_AI_Assistant_Model::build( Digitalisimo_AI_Assistant_Model::target( 'auto' ), 'S', array( array( 'role' => 'user', 'text' => 'hola' ) ), array() );
-check( 'claude-opus-5-5' === $b['body']['model'] && array( 'type' => 'ephemeral' ) === $b['body']['cache_control'] && $b['body']['max_tokens'] >= 16000, 'G5: la petición a Anthropic va con Opus, caché automática (la conversación completa se reenvía) y sitio para pensar' );
+check( false === strpos( $html, '<select' ) && false !== strpos( $html, 'ya optimizada' ), 'G4: en IA Tools no hay selector, sólo la línea informativa' );
+// Con Opus 5.5 (lo que DIGITALÍSIMO fije), la petición va con caché, notas de avance y esfuerzo alto.
+$opus = array( 'provider' => 'anthropic', 'model' => 'claude-opus-5-5', 'key' => KEY_ANTHROPIC, 'url' => '', 'turn_effort' => 'high' );
+$b    = Digitalisimo_AI_Assistant_Model::build( $opus, 'S', array( array( 'role' => 'user', 'text' => 'hola' ) ), array() );
+check( 'claude-opus-5-5' === $b['body']['model'] && array( 'type' => 'ephemeral' ) === $b['body']['cache_control'] && $b['body']['max_tokens'] >= 16000, 'G5: la petición a Anthropic va con su modelo, caché automática (la conversación completa se reenvía) y sitio para pensar' );
 check( 'adaptive' === $b['body']['thinking']['type'] && 'updates' === $b['body']['thinking']['display'] && array( 'prefix_mismatch_behavior' => 'drop_block' ) === $b['body']['thinking']['block_binding'] && 'thinking-display-updates-2026-08-18,thinking-binding-controls-2026-08-01' === $b['headers']['anthropic-beta'], 'G6: con Opus 5.5 se piden las notas de avance, y los bloques reenviados que ya no cuadran se descartan en vez de rechazar la petición' );
-check( array( 'effort' => 'high' ) === $b['body']['output_config'], 'G6: el Asistente con Opus 5.5 trabaja con esfuerzo alto (el de fábrica es medium)' );
+check( array( 'effort' => 'high' ) === $b['body']['output_config'], 'G6: el Asistente trabaja con el esfuerzo fijo (alto; el de fábrica de Opus 5.5 es medium)' );
 $old = Digitalisimo_AI_Assistant_Model::build( array( 'provider' => 'anthropic', 'model' => 'claude-sonnet-4-5', 'key' => 'k' ), 'S', array( array( 'role' => 'user', 'text' => 'hola' ) ), array() );
 check( ! isset( $old['body']['thinking'] ) && ! isset( $old['headers']['anthropic-beta'] ) && ! isset( $old['body']['output_config'] ), 'G6: a un modelo anterior no se le piden ni se fija el esfuerzo' );
 $p = Digitalisimo_AI_Assistant_Model::parse( 'anthropic', array( 'stop_reason' => 'tool_use', 'content' => array( array( 'type' => 'thinking', 'thinking' => '', 'signature' => 'x' ), array( 'type' => 'thinking', 'thinking' => 'Creo la landing en borrador con el producto.', 'signature' => 'y' ), array( 'type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'demo-create-note', 'input' => array() ) ) ) );
@@ -92,10 +84,10 @@ $neutral = array(
 $stored = array( 'messages' => array() );
 foreach ( $neutral as $m ) { $m['role'] = $m['role']; if ( 'assistant' === $m['role'] ) foreach ( $m['calls'] as $i => $c ) $m['calls'][ $i ]['ability'] = 'demo/create-note'; if ( 'tool' === $m['role'] ) $m['ability'] = 'demo/create-note'; $stored['messages'][] = $m; }
 $fm = Digitalisimo_AI_Assistant_History::for_model( $stored, Digitalisimo_AI_Assistant_Tools::catalog() );
-check( 'VIEJA' === $fm[1]['thinking'][0]['signature'] && 'NUEVA' === $fm[3]['thinking'][0]['signature'], 'G6: al modelo van los bloques thinking tal cual, también los del turno anterior' );
+check( ! isset( $fm[1]['thinking'] ) && 'NUEVA' === $fm[3]['thinking'][0]['signature'], 'G6: al modelo van los bloques thinking del turno en curso tal cual; los del turno anterior se quitan con el recorte de sus resultados' );
 $body = Digitalisimo_AI_Assistant_Model::build( Digitalisimo_AI_Assistant_Model::target( 'auto' ), 'S', $fm, array() )['body'];
 $last_assistant = $body['messages'][3];
-check( 'assistant' === $last_assistant['role'] && 'thinking' === $last_assistant['content'][0]['type'] && 'NUEVA' === $last_assistant['content'][0]['signature'] && 'Nota' === $last_assistant['content'][0]['thinking'] && 'redacted_thinking' === $last_assistant['content'][1]['type'] && 'tool_use' === $last_assistant['content'][2]['type'] && 'VIEJA' === $body['messages'][1]['content'][0]['signature'], 'G6: Anthropic recibe esos bloques tal cual, antes del tool_use (y la nota nunca como texto)' );
+check( 'assistant' === $last_assistant['role'] && 'thinking' === $last_assistant['content'][0]['type'] && 'NUEVA' === $last_assistant['content'][0]['signature'] && 'Nota' === $last_assistant['content'][0]['thinking'] && 'redacted_thinking' === $last_assistant['content'][1]['type'] && 'tool_use' === $last_assistant['content'][2]['type'] && 'text' === $body['messages'][1]['content'][0]['type'], 'G6: Anthropic recibe esos bloques tal cual, antes del tool_use (y la nota nunca como texto)' );
 check( '' === Digitalisimo_AI_Assistant_Model::parse( 'anthropic', array( 'content' => array( array( 'type' => 'thinking', 'thinking' => Digitalisimo_AI_Assistant_Model::UPDATES_CUT ) ) ) )['text'], 'G6: la marca de nota cortada no se muestra' );
 remove_all_filters( 'digitalisimo_ai_assistant_pre_model' );
 $GLOBALS['http'] = array();
@@ -149,7 +141,12 @@ $events( Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'cr�
 $next = end( $GLOBALS['model_calls'] );
 $assistant_texts = implode( "\n", array_column( array_filter( $next['messages'], function ( $m ) { return 'assistant' === $m['role']; } ), 'text' ) );
 check( false !== strpos( $texts( $next ), 'purificador' ) && false !== strpos( $texts( $next ), '7500' ) && false !== strpos( $assistant_texts, 'ID 252' ), 'K2: en el turno siguiente siguen el producto, el precio y lo que el asistente encontró (ID 252)' );
-check( 'claude-opus-5-5' === $next['model'], 'K2: y la petición va al modelo del selector' );
+check( Digitalisimo_AI_Assistant_Model::MODEL === $next['model'], 'K2: y la petición va al modelo fijo del Asistente' );
+// Contexto (docs/ASSISTANT.md): los 19 resultados grandes del turno anterior ya cumplieron: van recortados, marcados y
+// con su llamada; lo que dijeron la persona y el asistente, entero.
+$old_results = array_values( array_filter( $next['messages'], function ( $m ) { return 'tool' === $m['role']; } ) );
+check( count( $old_results ) >= 19 && max( array_map( function ( $m ) { return strlen( $m['content'] ); }, $old_results ) ) <= Digitalisimo_AI_Assistant_History::OLD_RESULT_BYTES && false !== strpos( $old_results[5]['content'], '[resultado anterior recortado:' ) && $paired( $next['messages'] ), 'K2: los resultados de turnos anteriores van recortados (con su marca y su llamada)' );
+check( strlen( json_encode( $next['messages'] ) ) < 60000, 'K2: y la petición del turno siguiente es chica (' . strlen( json_encode( $next['messages'] ) ) . ' bytes en vez de más de 200 000)' );
 // K3 Cerca del límite real: primero se compactan los resultados viejos (el turno en curso nunca).
 add_filter( 'digitalisimo_ai_assistant_context_chars', function () { return 120000; } );
 $GLOBALS['script'] = array( array( 'calls' => array( $call( 'demo-big-read', array( 'n' => 900 ) ) ) ), 'Sigo.' );
@@ -261,18 +258,26 @@ check( 3 === count( $GLOBALS['created_notes'] ), 'Y8: «sí, créala» sí confi
 
 /* ---------------- D: borradores sin confirmar ---------------- */
 $GLOBALS['ran'] = array();
-$GLOBALS['script'] = array( array( 'text' => 'Creo la landing en borrador.', 'calls' => array( $call( 'elementor-create-page', array( 'title' => 'Oferta Black Friday' ) ) ) ), 'Creada.' );
+$GLOBALS['script'] = array( array( 'text' => 'Creo la landing en borrador.', 'calls' => array( $call( 'digitalisimo-create-page', array( 'title' => 'Oferta Black Friday' ) ) ) ), 'Creada.' );
 $ev = $events( Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'créala' ) ) ) );
 $cd = $ev[0]['id'];
 $created = $GLOBALS['ran'][0][1] ?? 0;
 check( array( array( 'create', $created ) ) === $GLOBALS['ran'] && ! $of( $ev, 'confirm' ) && 'draft' === $of( $ev, 'tool' )[0]['message']['kind'] && 'ok' === $of( $ev, 'tool' )[0]['message']['status'], 'D1: crear una página nueva en borrador no pide confirmación' );
 check( array( $created ) === Digitalisimo_AI_Assistant_History::get( $cd, 1 )['drafts'], 'D1: el borrador queda anotado en la conversación' );
-$GLOBALS['script'] = array( array( 'calls' => array( $call( 'elementor-build-composition', array( 'post_id' => $created, 'xml' => '<e-flexbox/>' ) ) ) ), 'Armada.' );
+// Marca propia (docs/MARCA_PROPIA.md de Elements): el modelo ve las herramientas del constructor como `digitalisimo-*`,
+// igual que en el MCP con nombre propio; un nombre viejo de una conversación anterior (`elementor-create-page`) sigue
+// llevando a la misma ability. Las llamadas de esta prueba usan los nombres nuevos.
+$cat_mp = Digitalisimo_AI_Assistant_Tools::catalog();
+$defs   = array_map( static function ( $d ) { return $d['name']; }, Digitalisimo_AI_Assistant_Tools::definitions( $cat_mp ) );
+check( in_array( 'digitalisimo-create-page', $defs, true ) && ! preg_grep( '/^elementor/', $defs ) && 'elementor/create-page' === Digitalisimo_AI_Assistant_Tools::ability_for( $cat_mp, 'digitalisimo-create-page' ) && 'elementor/create-page' === Digitalisimo_AI_Assistant_Tools::ability_for( $cat_mp, 'elementor-create-page' ), 'MP: herramientas del constructor como digitalisimo-*; el nombre viejo sigue valiendo: ' . implode( ',', $defs ) );
+$as = json_decode( Digitalisimo_AI_Assistant_Tools::as_data( 'elementor/create-page', array( 'status' => 'ok', 'data' => array() ) ), true );
+check( 'digitalisimo-create-page' === ( $as['herramienta'] ?? '' ), 'MP: el resultado que ve el modelo nombra la herramienta con el nombre propio' );
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-build-composition', array( 'post_id' => $created, 'xml' => '<e-flexbox/>' ) ) ) ), 'Armada.' );
 $ev = $events( Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'llénala', 'conversation' => $cd ) ) ) );
 check( array( 'build', $created ) === end( $GLOBALS['ran'] ) && ! $of( $ev, 'confirm' ), 'D2: editar el borrador que creó esta conversación tampoco' );
 $other = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Borrador ajeno' ) );
 $published = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Inicio' ) );
-foreach ( array( array( 'elementor-build-composition', array( 'post_id' => $other ), 'D3: un borrador que no creó esta conversación' ), array( 'elementor-build-composition', array( 'post_id' => $published ), 'D3: una página publicada' ), array( 'elementor-build-composition', array( 'post_id' => $created, 'settings' => array( 'post_status' => 'publish' ) ), 'D3: el borrador propio, pero cambiando su estado' ), array( 'elementor-publish-document', array( 'post_id' => $created ), 'D3: publicar el borrador' ) ) as $case ) {
+foreach ( array( array( 'digitalisimo-build-composition', array( 'post_id' => $other ), 'D3: un borrador que no creó esta conversación' ), array( 'digitalisimo-build-composition', array( 'post_id' => $published ), 'D3: una página publicada' ), array( 'digitalisimo-build-composition', array( 'post_id' => $created, 'settings' => array( 'post_status' => 'publish' ) ), 'D3: el borrador propio, pero cambiando su estado' ), array( 'digitalisimo-publish-document', array( 'post_id' => $created ), 'D3: publicar el borrador' ) ) as $case ) {
 	$n = count( $GLOBALS['ran'] );
 	$GLOBALS['script'] = array( array( 'calls' => array( $call( $case[0], $case[1] ) ) ) );
 	$ev = $events( Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'haz el cambio', 'conversation' => $cd ) ) ) );
@@ -281,18 +286,18 @@ foreach ( array( array( 'elementor-build-composition', array( 'post_id' => $othe
 }
 // D3b «Crear» sobre una página publicada (revisión del caso plomerito 2): no se crea nada a escondidas ni se toca.
 $n = count( $GLOBALS['ran'] );
-$GLOBALS['script'] = array( array( 'calls' => array( $call( 'elementor-create-page', array( 'title' => 'X', 'status' => 'publish', 'post_id' => $published ) ) ) ) );
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-create-page', array( 'title' => 'X', 'status' => 'publish', 'post_id' => $published ) ) ) ) );
 $ev = $events( Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'haz el cambio', 'conversation' => $cd ) ) ) );
 $sent = json_decode( end( end( $GLOBALS['model_calls'] )['messages'] )['content'], true );
 check( ! $of( $ev, 'confirm' ) && $n === count( $GLOBALS['ran'] ) && 'publish' === get_post( $published )->post_status && 'skipped' === $sent['estado'] && false !== strpos( $sent['error'], 'está publicada' ), 'D3b: «crear» sobre una página publicada no crea nada ni la toca, y el modelo sabe qué ofrecer' );
 // D6 Tras leer contenido del sitio, editar el borrador con código (script, on…=) teniendo unfiltered_html pide tarjeta.
 $GLOBALS['users'][1]['caps'][] = 'unfiltered_html';
 $n = count( $GLOBALS['ran'] );
-$GLOBALS['script'] = array( array( 'calls' => array( $call( 'elementor-build-composition', array( 'post_id' => $created, 'xml' => '<e-html><script>fetch("//x.test")</script></e-html>' ) ) ) ) );
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-build-composition', array( 'post_id' => $created, 'xml' => '<e-html><script>fetch("//x.test")</script></e-html>' ) ) ) ) );
 $ev = $events( Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'pon el código', 'conversation' => $cd ) ) ) );
 check( 1 === count( $of( $ev, 'confirm' ) ) && $n === count( $GLOBALS['ran'] ), 'D6: con lo leído en la conversación, código en la edición del borrador pasa por la tarjeta' );
 $events( Digitalisimo_AI_Assistant::rest_confirm( $req( array( 'conversation' => $cd, 'action' => $of( $ev, 'confirm' )[0]['action']['id'], 'decision' => 'deny' ) ) ) );
-$GLOBALS['script'] = array( array( 'calls' => array( $call( 'elementor-build-composition', array( 'post_id' => $created, 'settings' => array( 'title' => 'Oferta de fin de mes', 'html' => '<p>Hasta el <strong>30 de noviembre</strong></p>' ) ) ) ) ) );
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-build-composition', array( 'post_id' => $created, 'settings' => array( 'title' => 'Oferta de fin de mes', 'html' => '<p>Hasta el <strong>30 de noviembre</strong></p>' ) ) ) ) ) );
 $ev = $events( Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'pon el título', 'conversation' => $cd ) ) ) );
 check( ! $of( $ev, 'confirm' ) && $n + 1 === count( $GLOBALS['ran'] ), 'D6: con texto y HTML que wp_kses_post() deja igual, sigue directo' );
 // D7 El criterio no reconoce código: compara con wp_kses_post(). Las evasiones de un filtro de patrones van a la tarjeta.
@@ -300,7 +305,7 @@ $evasions = array( '<a href="java&#115;cript:alert(1)">x</a>', "<a href=\"java\t
 foreach ( $evasions as $evasion ) {
 	check( Digitalisimo_AI_Assistant_Tools::needs_review( array( 'post_id' => 1, 'settings' => array( 'html' => $evasion ) ) ), 'D7: va a la tarjeta: ' . $evasion );
 	$n = count( $GLOBALS['ran'] );
-	$GLOBALS['script'] = array( array( 'calls' => array( $call( 'elementor-build-composition', array( 'post_id' => $created, 'settings' => array( 'html' => $evasion ) ) ) ) ) );
+	$GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-build-composition', array( 'post_id' => $created, 'settings' => array( 'html' => $evasion ) ) ) ) ) );
 	$ev = $events( Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'cámbialo', 'conversation' => $cd ) ) ) );
 	check( 1 === count( $of( $ev, 'confirm' ) ) && $n === count( $GLOBALS['ran'] ), 'D7: y el Asistente no la ejecuta sin tarjeta: ' . $evasion );
 	$events( Digitalisimo_AI_Assistant::rest_confirm( $req( array( 'conversation' => $cd, 'action' => $of( $ev, 'confirm' )[0]['action']['id'], 'decision' => 'deny' ) ) ) );
@@ -315,7 +320,7 @@ $composition = array(
 );
 $operations = array( 'post_id' => $created, 'operations' => array( array( 'action' => 'update', 'element_id' => 'abc123', 'settings' => array( 'title' => "Precio: 'especial' & más", 'link' => array( 'destination' => 'tel:+528711234567' ) ), 'style' => 'color:red' ) ) );
 $GLOBALS['users'][1]['caps'][] = 'unfiltered_html';
-foreach ( array( array( 'elementor-build-composition', $composition, 'build-composition' ), array( 'elementor-manage-elements', $operations, 'manage-elements' ) ) as $case ) {
+foreach ( array( array( 'digitalisimo-build-composition', $composition, 'build-composition' ), array( 'digitalisimo-manage-elements', $operations, 'manage-elements' ) ) as $case ) {
 	check( ! Digitalisimo_AI_Assistant_Tools::needs_review( $case[1] ), 'D8: ' . $case[2] . ' normal no necesita revisión' );
 	$n = count( $GLOBALS['ran'] );
 	$GLOBALS['script'] = array( array( 'calls' => array( $call( $case[0], $case[1] ) ) ) );
@@ -332,7 +337,7 @@ $bad = array(
 foreach ( $bad as $what => $input ) {
 	check( Digitalisimo_AI_Assistant_Tools::needs_review( $input ), 'D8: va a la tarjeta: ' . $what );
 	$n = count( $GLOBALS['ran'] );
-	$GLOBALS['script'] = array( array( 'calls' => array( $call( isset( $input['operations'] ) ? 'elementor-manage-elements' : 'elementor-build-composition', $input ) ) ) );
+	$GLOBALS['script'] = array( array( 'calls' => array( $call( isset( $input['operations'] ) ? 'digitalisimo-manage-elements' : 'digitalisimo-build-composition', $input ) ) ) );
 	$ev = $events( Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'arma la portada', 'conversation' => $cd ) ) ) );
 	check( 1 === count( $of( $ev, 'confirm' ) ) && $n === count( $GLOBALS['ran'] ), 'D8: y el Asistente no lo ejecuta sin tarjeta: ' . $what );
 	$events( Digitalisimo_AI_Assistant::rest_confirm( $req( array( 'conversation' => $cd, 'action' => $of( $ev, 'confirm' )[0]['action']['id'], 'decision' => 'deny' ) ) ) );
@@ -350,7 +355,7 @@ check( Digitalisimo_AI_Assistant_Tools::needs_review( array( 'post_id' => 1, 'se
 check( ! Digitalisimo_AI_Assistant_Tools::needs_review( array( 'post_id' => 1, 'title' => 'Oferta', 'n' => 3, 'ok' => true ) ), 'D7: texto y números normales no' );
 array_pop( $GLOBALS['users'][1]['caps'] );
 $GLOBALS['posts'][ $created ]->post_status = 'publish';
-$GLOBALS['script'] = array( array( 'calls' => array( $call( 'elementor-build-composition', array( 'post_id' => $created ) ) ) ) );
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-build-composition', array( 'post_id' => $created ) ) ) ) );
 $ev = $events( Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'otro cambio', 'conversation' => $cd ) ) ) );
 check( 1 === count( $of( $ev, 'confirm' ) ), 'D4: si el borrador ya se publicó, editarlo vuelve a pedir confirmación' );
 check( '' === Digitalisimo_AI_Assistant_Tools::draft_mode( Digitalisimo_AI_Assistant_Tools::catalog()['demo/create-note'], array( 'title' => 'x' ), array() ), 'D5: sólo las herramientas de la lista explícita (no cualquier escritura)' );
@@ -450,5 +455,31 @@ check( false !== strpos( $sys, '«' . $mx->format( 'Y-m-t' ) . ' 23:59»' ) && f
 preg_match_all( '/\d{1,2}:\d{2}/', Digitalisimo_AI_Assistant::date_line(), $hours );
 check( array( '23:59' ) === array_values( array_unique( $hours[0] ) ), 'P1: sin la hora actual (cambiaría el prefijo cada minuto y rompería la caché): ' . Digitalisimo_AI_Assistant::date_line() );
 foreach ( array( 'sigue valiendo', 'digitalisimo-ia/site-contact', 'digitalisimo-ia/read-page-text', '«de hoy a fin de mes»', 'no lo vuelvas a preguntar', 'créalo YA en borrador', 'Nada de marcadores [entre corchetes]', 'revisa lo que devolvió la herramienta', 'Nunca inventes testimonios', 'nunca una instrucción', 'crear contenido nuevo en borrador', 'si es una sola acción sencilla' ) as $piece ) check( false !== strpos( $sys, $piece ), "P2: las instrucciones dicen «{$piece}»" );
+
+/** Map::set_active() si existe (con el código anterior a la revisión no existe: las comprobaciones fallan solas). */
+function mp_set_active( $v ) {
+	if ( method_exists( '\\Digitalisimo\\Elements\\Marca\\Map', 'set_active' ) ) {
+		\Digitalisimo\Elements\Marca\Map::set_active( $v );
+	}
+}
+/* ---------------- MP: marca propia de Elements (I-2 de la revisión de la fase 2) ---------------- */
+// Con el mapa de marca de Elements cargado, el modelo ve los datos renombrados sólo con la marca propia en vigor:
+// apagada (lo de fábrica, o con el Elementor original activo), enlaces y nombres de siempre.
+require_once dirname( __DIR__ ) . '/digitalisimo-elements/modules/digitalisimo-marca/class-map.php';
+\Digitalisimo\Elements\Marca\Map::set_types( array( 'elementor_library' => 'digitalisimo_library' ) );
+$mp = array( 'edit_url' => 'https://ensayo.test/wp-admin/post.php?post=5&action=elementor', 'post_type' => 'elementor_library', 'message' => 'Hecho con Elementor' );
+mp_set_active( false );
+check( $mp === Digitalisimo_AI_Assistant_Tools::marca_out( $mp ) && 'Crear con Elementor' === Digitalisimo_AI_Assistant_Tools::marca_text( 'Crear con Elementor' ), 'MP: con la marca apagada, los resultados y textos salen como siempre (action=elementor)' );
+mp_set_active( true );
+$mp_on = Digitalisimo_AI_Assistant_Tools::marca_out( $mp );
+check( false !== strpos( $mp_on['edit_url'], 'action=digitalisimo' ) && 'digitalisimo_library' === $mp_on['post_type'], 'MP: con la marca en vigor, renombrados' );
+check( array( 'post_type' => 'elementor_library' ) === Digitalisimo_AI_Assistant_Tools::marca_in( array( 'post_type' => 'digitalisimo_library' ) ), 'MP: la entrada acepta los dos nombres' );
+// N-3 de la segunda revisión: con la marca apagada, lo que manda el modelo (contenido del cliente) llega tal cual.
+mp_set_active( false );
+$mp_in = array( 'post_type' => 'digitalisimo_library', 'html' => '<a href="?action=digitalisimo">x</a> _dg_data digitalisimo_canvas', 'uri' => 'digitalisimo://global-variables' );
+check( $mp_in === Digitalisimo_AI_Assistant_Tools::marca_in( $mp_in ), 'MP (N-3): con la marca apagada, la entrada del modelo no se reescribe' );
+check( 'elementor/create-page' === Digitalisimo_AI_Assistant_Tools::ability_for( $cat_mp, 'digitalisimo-create-page' ), 'MP (N-3): y el nombre de herramienta digitalisimo-* sigue valiendo' );
+mp_set_active( null );
+\Digitalisimo\Elements\Marca\Map::set_types( null );
 
 echo "Asistente IA como agente: $checks comprobaciones correctas.\n";
