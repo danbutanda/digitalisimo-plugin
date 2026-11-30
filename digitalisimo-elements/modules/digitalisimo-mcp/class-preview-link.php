@@ -635,7 +635,7 @@ final class Preview_Link {
 		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
 			return array();
 		}
-		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT p.ID FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID WHERE p.post_type = 'revision' AND m.meta_key = %s AND CAST(m.meta_value AS SIGNED) < %d AND p.ID > %d ORDER BY p.ID ASC LIMIT %d", self::SNAPSHOT_UNTIL, $before, $after, $limit ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT p.ID FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID WHERE p.post_type = 'revision' AND m.meta_key = %s AND CAST(m.meta_value AS SIGNED) > 0 AND CAST(m.meta_value AS SIGNED) < %d AND p.post_name NOT LIKE '%%-autosave-v1' AND p.ID > %d ORDER BY p.ID ASC LIMIT %d", self::SNAPSHOT_UNTIL, $before, $after, $limit ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		return array_map( 'intval', (array) $ids );
 	}
 
