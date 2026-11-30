@@ -44,8 +44,6 @@ final class Package {
 	const RUNNING = 'el despliegue no terminó (la petición se cortó por tiempo o por memoria)';
 	/** Un temporal de otra versión sin tocar por más de esto (segundos) es de un despliegue que murió. */
 	const STALE_TMP = 3600;
-	/** Cuánto espera una petición a que otra termine de desplegar (segundos). */
-	const WAIT = 3.0;
 	/** Extensiones de lo que se puede servir o desplegar de `p/` (PRO y módulos) y su tipo. */
 	const TYPES = array(
 		'css'   => 'text/css; charset=UTF-8',
@@ -109,7 +107,10 @@ final class Package {
 		return null !== self::$mode;
 	}
 
-	/** ¿Corre esta petición con las copias transformadas porque faltan los originales? (la marca NO está en vigor) */
+	/**
+	 * ¿Corre esta petición con la marca apagada y sin los originales desplegados? Entonces los originales salen del
+	 * paquete por PHP (`serve()`); la marca NO está en vigor y ni la capa del front ni la del editor corren (P-1).
+	 */
 	public static function fallback(): bool {
 		return self::$fallback;
 	}
@@ -175,6 +176,10 @@ final class Package {
 			return;
 		}
 		$done = true;
+		// Un original pedido por URL mientras no están desplegados (P-1): se sirve y la petición termina aquí.
+		if ( isset( $_GET[ self::STREAM_PARAM ] ) && is_string( $_GET[ self::STREAM_PARAM ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- archivo público del paquete, lista cerrada.
+			self::serve( (string) $_GET[ self::STREAM_PARAM ] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- se valida contra el índice y el árbol.
+		}
 		self::resolve();
 		// Antes de `init` sin la lista de complementos en caché, la marca se decide «apagada» (I-4): se arma la lista
 		// cuando todo cargó, para las peticiones siguientes.
@@ -211,61 +216,55 @@ final class Package {
 	const OFF_SKIP = array( 'admin-post.php', 'async-upload.php', 'export.php', 'media-upload.php', 'download.php' );
 
 	/**
-	 * Marca apagada: que estén los originales. Si no se puede (otra petición los despliega y no terminó a tiempo, o el
-	 * despliegue falló), nunca el HTML original con los assets transformados (B-1): la petición corre con las copias
-	 * transformadas y la capa de marca, que son coherentes entre sí, sin caché de página.
+	 * Marca apagada: que estén los originales desplegados. Si no están (se están desplegando, falló el despliegue o
+	 * `uploads` no se puede escribir), la petición sigue con la marca APAGADA y los originales que cambiaron salen del
+	 * paquete por PHP (`serve()`): el HTML de siempre con los assets de siempre, sin la capa de marca, así que ni los
+	 * complementos de terceros ni el editor sin validar quedan expuestos (P-1). El despliegue se hace después de responder
+	 * (`deploy_later()`), nunca desde WP-CLI (P-5) ni durante la espera tras un fallo.
 	 */
 	public static function resolve(): void {
-		if ( 'off' !== self::mode() || ( self::deployed() && ! self::retiring() ) || self::ensure() ) {
+		if ( 'off' !== self::mode() ) {
 			return;
 		}
-		self::$mode     = 'on';
-		self::$fallback = true;
-		if ( function_exists( 'add_action' ) ) {
-			add_action( 'send_headers', array( __CLASS__, 'no_cache' ), 0 );
-			add_action( 'template_redirect', array( __CLASS__, 'no_cache' ), 0 );
+		if ( self::deployed() && ( ! self::retiring() || self::unretire( self::version() ) ) ) {
+			return;
 		}
+		self::$fallback = true;
+		if ( ! self::cli() && ! self::in_backoff() && function_exists( 'add_action' ) ) {
+			add_action( 'shutdown', array( __CLASS__, 'deploy_later' ), PHP_INT_MAX );
+		}
+	}
+
+	private static function cli(): bool {
+		return defined( 'WP_CLI' ) && WP_CLI;
 	}
 
 	/**
-	 * Que los originales estén: despliega si no hay un fallo reciente (espera creciente) y, si otra petición los está
-	 * desplegando, espera unos segundos a que termine.
+	 * Al terminar la petición (ya respondida, con `fastcgi_finish_request` o `litespeed_finish_request` si existen): se
+	 * despliega. Si queda listo, se purgan las cachés de página: las páginas guardadas mientras tanto piden los originales
+	 * por PHP, que siguen funcionando pero son más lentos.
 	 */
-	public static function ensure(): bool {
-		if ( self::in_backoff() ) {
-			return false;
+	public static function deploy_later(): void {
+		if ( self::cli() || self::deployed() ) {
+			return;
 		}
-		if ( self::deploy() ) {
-			return true;
+		if ( function_exists( 'fastcgi_finish_request' ) ) {
+			@fastcgi_finish_request(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		} elseif ( function_exists( 'litespeed_finish_request' ) ) {
+			@litespeed_finish_request(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		}
-		if ( 'cerrojo' !== self::$error ) {
-			return false;
+		@ignore_user_abort( true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		if ( self::ensure() ) {
+			self::purge_caches();
 		}
-		$until = microtime( true ) + self::WAIT;
-		while ( microtime( true ) < $until ) {
-			usleep( 100000 );
-			clearstatcache();
-			if ( self::deployed() ) {
-				return true;
-			}
-		}
-		return false;
 	}
 
-	/** Sin caché de página ni del navegador para una respuesta servida sin los originales. */
-	public static function no_cache(): void {
-		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
-			define( 'DONOTCACHEPAGE', true );
+	/** Despliega si no hay un fallo reciente (espera creciente). `cerrojo`: otra petición lo está haciendo. */
+	public static function ensure(): bool {
+		if ( self::cli() || self::in_backoff() ) {
+			return false;
 		}
-		if ( ! defined( 'LSCACHE_NO_CACHE' ) ) {
-			define( 'LSCACHE_NO_CACHE', true );
-		}
-		if ( function_exists( 'do_action' ) ) {
-			do_action( 'litespeed_control_set_nocache', 'digitalisimo-elements: originales del constructor sin desplegar' );
-		}
-		if ( function_exists( 'nocache_headers' ) && ! headers_sent() ) {
-			nocache_headers();
-		}
+		return self::deploy();
 	}
 
 	/** @return array{version:string,fails:int,at:int,error:string} el último fallo anotado ('' si ninguno). */
@@ -406,6 +405,11 @@ final class Package {
 		if ( ! is_string( $out ) || '' === $out || ! self::textual_response() ) {
 			return $out;
 		}
+		return self::off_text( $out );
+	}
+
+	/** Lo mismo que `off_urls()` sobre un texto cualquiera (sin mirar las cabeceras de la respuesta). */
+	public static function off_text( string $out ): string {
 		// Lo que el paquete enmascara para el servidor (separadores SVG y twig: `&#101;lementor-…`) sale con la palabra,
 		// como en el paquete de siempre (M-6 de la revisión F2): quien lea el HTML en el servidor (análisis de CSS usado,
 		// cachés, otros plugins) ve lo mismo que hoy.
@@ -416,8 +420,135 @@ final class Package {
 			return $out;
 		}
 		$from = self::plugin_url() . 'motor/assets/';
-		$to   = self::base()['url'] . '/motor/assets/';
-		return str_replace( array( $from, str_replace( '/', '\\/', $from ) ), array( $to, str_replace( '/', '\\/', $to ) ), $out );
+		if ( ! self::streaming() ) {
+			$to = self::base()['url'] . '/motor/assets/';
+			return str_replace( array( $from, str_replace( '/', '\\/', $from ) ), array( $to, str_replace( '/', '\\/', $to ) ), $out );
+		}
+		// Sin los originales desplegados (P-1): cada URL de un archivo que cambió, y la carpeta suelta (`urls.assets`, de
+		// donde webpack arma sus trozos), por PHP; lo que no cambió sale del plugin como siempre.
+		foreach ( array( false, true ) as $escaped ) {
+			$prefix = $escaped ? str_replace( '/', '\\/', $from ) : $from;
+			if ( false === strpos( $out, $prefix ) ) {
+				continue;
+			}
+			$out = (string) preg_replace_callback(
+				'#' . preg_quote( $prefix, '#' ) . '((?:[A-Za-z0-9._~%@+-]|' . ( $escaped ? '\\\\/' : '/' ) . ')*)#',
+				static function ( $m ) use ( $escaped ) {
+					$rel = 'motor/assets/' . ( $escaped ? str_replace( '\\/', '/', $m[1] ) : $m[1] );
+					$url = '' === $m[1] || '/' === substr( $rel, -1 ) || self::changed( $rel ) ? self::stream_url( $rel ) : self::plugin_url() . $rel;
+					return $escaped ? str_replace( '/', '\\/', $url ) : $url;
+				},
+				$out
+			);
+		}
+		return $out;
+	}
+
+	/** ¿Salen los originales por PHP en esta petición? (marca apagada sin la copia desplegada) */
+	public static function streaming(): bool {
+		return self::$fallback || ! self::deployed();
+	}
+
+	/** ¿El paquete publicó este original con otro nombre o transformado? (lo demás es igual al original) */
+	public static function changed( string $rel ): bool {
+		return array_key_exists( $rel, self::index() );
+	}
+
+	/** URL con la que el paquete sirve un original por PHP (`serve()`). */
+	public static function stream_url( string $rel ): string {
+		$home = function_exists( 'home_url' ) ? home_url( '/' ) : '/';
+		$path = implode( '/', array_map( 'rawurlencode', explode( '/', $rel ) ) );
+		return $home . '?' . self::STREAM_PARAM . '=' . rawurlencode( self::version() ) . '/' . $path;
+	}
+
+	/**
+	 * Un original del paquete por su ruta (`motor/…` del núcleo o `p/…` de PRO y de los módulos), con la misma lista
+	 * cerrada que el despliegue: nada que un servidor pueda ejecutar, ni idiomas, ni lo que no se publica, y sólo los tipos
+	 * de `TYPES`. Las hojas de estilo llevan sus url() relativos ya resueltos (la URL tiene la ruta en la consulta).
+	 *
+	 * @return array{0:string,1:string}|null tipo y contenido, o null si no existe o no se sirve.
+	 */
+	public static function original_response( string $raw ): ?array {
+		$raw = (string) preg_replace( '/[?#].*$/s', '', rawurldecode( $raw ) );
+		if ( false !== strpbrk( $raw, "\\\0" ) || ! preg_match( '#^[0-9A-Za-z.]+/((?:motor|p)/.+)$#', $raw, $m ) || preg_match( '#(^|/)\.{1,2}(/|$)|//#', $m[1] ) ) {
+			return null;
+		}
+		$rel  = $m[1];
+		$ext  = strtolower( (string) pathinfo( $rel, PATHINFO_EXTENSION ) );
+		$type = self::TYPES[ $ext ] ?? '';
+		if ( '' === $type || preg_match( self::EXECUTABLE, $rel ) ) {
+			return null;
+		}
+		$index = self::index();
+		$data  = null;
+		if ( 0 === strpos( $rel, 'p/' ) ) {
+			$original = substr( $rel, 2 );
+			if ( array_key_exists( $original, $index ) && self::deployable_extra( $original ) ) {
+				$data = self::original( $original );
+			}
+		} elseif ( 0 !== strpos( $rel, 'motor/languages/' ) ) {
+			if ( array_key_exists( $rel, $index ) ) {
+				$data = is_string( $index[ $rel ] ) && ! preg_match( self::EXECUTABLE, $index[ $rel ] ) ? self::original( $rel ) : null;
+			} elseif ( ! isset( self::published()[ $rel ] ) && is_file( self::plugin_dir() . '/' . $rel ) ) {
+				$data = (string) @file_get_contents( self::plugin_dir() . '/' . $rel ); // phpcs:ignore WordPress.WP.AlternativeFunctions, WordPress.PHP.NoSilencedErrors.Discouraged
+			}
+		}
+		if ( null === $data ) {
+			return null;
+		}
+		if ( 'css' === $ext ) {
+			$data = self::stream_css( $data, 0 === strpos( $rel, 'p/' ) ? substr( $rel, 2 ) : $rel );
+		}
+		return array( $type, $data );
+	}
+
+	/** Los url() relativos de una hoja servida por PHP: a lo que cambió, por PHP; a lo demás, al plugin. */
+	private static function stream_css( string $css, string $original ): string {
+		$plugin = self::plugin_url();
+		return self::rewrite_css(
+			$css,
+			$original,
+			static function ( $target ) use ( $plugin, $original ) {
+				if ( ! self::changed( $target ) ) {
+					return $plugin . $target;
+				}
+				return self::stream_url( 0 === strpos( $original, 'motor/' ) ? $target : 'p/' . $target );
+			}
+		);
+	}
+
+	/** Cambia cada url() relativo de una hoja (`$original`: su ruta) por lo que devuelve `$resolve( ruta normalizada )`. */
+	private static function rewrite_css( string $css, string $original, callable $resolve ): string {
+		return (string) preg_replace_callback(
+			'#url\(\s*([\'"]?)(?!data:|https?:|//|\#|/)([^\'")]+)\1\s*\)#i',
+			static function ( $m ) use ( $original, $resolve ) {
+				$path = explode( '?', $m[2], 2 );
+				$rest = isset( $path[1] ) ? '?' . $path[1] : '';
+				return 'url(' . $m[1] . $resolve( self::normalize( dirname( $original ) . '/' . $path[0] ) ) . $rest . $m[1] . ')';
+			},
+			$css
+		);
+	}
+
+	/**
+	 * Responde un original pedido por URL y termina la petición (sólo con la marca apagada: encendida no hacen falta y
+	 * no se exponen). Las URL llevan la versión: se guardan en caché un año.
+	 */
+	public static function serve( string $raw ): void {
+		$res = 'off' === self::mode() ? self::original_response( $raw ) : null;
+		if ( ! headers_sent() ) {
+			header( 'X-Content-Type-Options: nosniff' );
+			if ( null === $res ) {
+				header( 'Cache-Control: no-store' );
+				http_response_code( 404 );
+			} else {
+				header( 'Content-Type: ' . $res[0] );
+				header( 'Content-Length: ' . strlen( $res[1] ) );
+				header( 'Cache-Control: public, max-age=31536000, immutable' );
+			}
+		}
+		echo null === $res ? '' : $res[1]; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- archivo del paquete.
+		exit;
 	}
 
 	/** URL base del plugin (…/plugins/<carpeta>/). */
@@ -455,14 +586,22 @@ final class Package {
 		if ( 'on' === self::mode() ) {
 			return $head . self::rename( $rel ) . $query;
 		}
-		if ( 'off' !== self::mode() || ! self::deployed() ) {
+		if ( 'off' !== self::mode() ) {
 			return $url;
 		}
-		$base = self::base()['url'];
-		if ( 'motor' === $rel || 0 === strpos( $rel, 'motor/' ) ) {
-			return 0 === strpos( $rel, 'motor/' ) && ! preg_match( self::EXECUTABLE, $rel ) ? $base . '/' . $rel . $query : $url;
+		// Sin la copia desplegada (P-1), lo que cambió sale del paquete por PHP y lo demás del plugin, como siempre.
+		$stream = self::streaming();
+		$base   = self::base()['url'];
+		if ( 0 === strpos( $rel, 'motor/' ) && ! preg_match( self::EXECUTABLE, $rel ) ) {
+			if ( ! $stream ) {
+				return $base . '/' . $rel . $query;
+			}
+			return self::changed( $rel ) ? self::stream_url( $rel ) . str_replace( '?', '&', $query ) : $url;
 		}
-		return array_key_exists( $rel, self::index() ) ? $base . '/p/' . $rel . $query : $url;
+		if ( 0 === strpos( $rel, 'motor' ) || ! array_key_exists( $rel, self::index() ) ) {
+			return $url;
+		}
+		return $stream ? self::stream_url( 'p/' . $rel ) . str_replace( '?', '&', $query ) : $base . '/p/' . $rel . $query;
 	}
 
 	/** Traducciones JSON de scripts del núcleo: el paquete las publica renombradas (`dg-<idioma>-<md5>.json`). */
@@ -828,16 +967,12 @@ final class Package {
 		$plugin = self::plugin_url();
 		$base   = null === $base ? self::base()['url'] : $base;
 		$index  = self::index();
-		return (string) preg_replace_callback(
-			'#url\(\s*([\'"]?)(?!data:|https?:|//|\#|/)([^\'")]+)\1\s*\)#i',
-			static function ( $m ) use ( $original, $plugin, $base, $index ) {
-				$path   = explode( '?', $m[2], 2 );
-				$target = self::normalize( dirname( $original ) . '/' . $path[0] );
-				$rest   = isset( $path[1] ) ? '?' . $path[1] : '';
-				$url    = array_key_exists( $target, $index ) ? $base . '/p/' . $target : $plugin . $target;
-				return 'url(' . $m[1] . $url . $rest . $m[1] . ')';
-			},
-			$css
+		return self::rewrite_css(
+			$css,
+			$original,
+			static function ( $target ) use ( $plugin, $base, $index ) {
+				return array_key_exists( $target, $index ) ? $base . '/p/' . $target : $plugin . $target;
+			}
 		);
 	}
 
@@ -979,8 +1114,12 @@ final class Package {
 		if ( $f['fails'] < 1 || $f['version'] !== self::version() || self::deployed() || ! function_exists( 'current_user_can' ) || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
+		// Un intento que acaba de empezar no es un fallo todavía.
+		if ( self::RUNNING === $f['error'] && time() - $f['at'] < 600 ) {
+			return;
+		}
 		$text = '<p><strong>' . esc_html( 'DIGITALÍSIMO Elements no pudo preparar los archivos originales del constructor.' ) . '</strong> '
-			. esc_html( 'Motivo: ' . $f['error'] . '. Mientras tanto el sitio funciona con su versión con marca propia y se reintenta solo cada cierto tiempo. Revisa los permisos y el espacio de wp-content/uploads.' ) . '</p>';
+			. esc_html( 'Motivo: ' . $f['error'] . '. Mientras tanto el sitio se ve igual, pero esos archivos salen por PHP y las páginas cargan más lento; se reintenta solo cada cierto tiempo. Revisa los permisos y el espacio de wp-content/uploads.' ) . '</p>';
 		// Con la X (AGENTS.md, avisos que se pueden quitar): cerrado, no vuelve hasta que cambie la situación (otra versión u
 		// otro motivo de fallo; `snooze` 0).
 		if ( class_exists( 'Digitalisimo_Notices' ) ) {
@@ -1007,15 +1146,16 @@ final class Package {
 		$tree   = self::tree_ok();
 		$status = 'good';
 		$lines  = array();
+		$labels = array( 'good' => 'Los archivos del constructor están bien', 'recommended' => 'Los archivos del constructor salen más lento de lo normal', 'critical' => 'Hay un problema con los archivos del constructor' );
 		if ( 'off' === self::mode() || self::$fallback ) {
 			if ( self::deployed() && false === self::deployed_ok() ) {
-				$status  = 'critical';
+				$status  = 'recommended';
 				$lines[] = 'A la copia de los archivos originales del constructor le faltan archivos (alguien los borró): se vuelve a preparar en la próxima visita.';
 			} elseif ( self::deployed() ) {
 				$lines[] = 'Los archivos originales del constructor están listos en ' . self::base()['dir'] . '.';
 			} else {
-				$status  = 'critical';
-				$lines[] = 'Faltan los archivos originales del constructor: el sitio se muestra con su versión con marca propia. ' . ( $f['fails'] ? 'Último error: ' . $f['error'] . '.' : 'Se preparan en la próxima visita.' );
+				$status  = 'recommended';
+				$lines[] = 'Los archivos originales del constructor todavía no están copiados en uploads: el sitio se ve igual, pero salen por PHP y las páginas cargan más lento. ' . ( $f['fails'] ? 'Último error: ' . $f['error'] . '.' : 'Se preparan después de la próxima visita.' );
 			}
 		}
 		if ( false === $tree ) {
@@ -1025,9 +1165,9 @@ final class Package {
 			$lines[] = 'Los archivos del plugin coinciden con los del paquete publicado.';
 		}
 		return array(
-			'label'       => 'critical' === $status ? 'Hay un problema con los archivos del constructor' : 'Los archivos del constructor están bien',
+			'label'       => $labels[ $status ],
 			'status'      => $status,
-			'badge'       => array( 'label' => 'DIGITALÍSIMO', 'color' => 'critical' === $status ? 'red' : 'blue' ),
+			'badge'       => array( 'label' => 'DIGITALÍSIMO', 'color' => 'critical' === $status ? 'red' : ( 'recommended' === $status ? 'orange' : 'blue' ) ),
 			'description' => '<p>' . esc_html( implode( ' ', $lines ) ) . '</p>',
 			'test'        => 'digitalisimo_elements_marca_paquete',
 		);

@@ -154,6 +154,15 @@ function content_url( $p = '' ) {
 function plugins_url( $p = '', $f = '' ) {
 	return 'https://ensayo.test/wp-content/plugins/digitalisimo-elements' . ( '' !== $p ? '/' . ltrim( $p, '/' ) : '' );
 }
+function home_url( $p = '' ) {
+	return 'https://ensayo.test/' . ltrim( $p, '/' );
+}
+function current_user_can( $c ) {
+	return true;
+}
+function esc_html( $s ) {
+	return $s;
+}
 function trailingslashit( $s ) {
 	return rtrim( $s, '/' ) . '/';
 }
@@ -272,8 +281,9 @@ $GLOBALS['options'] = array();
 $GLOBALS['filters'] = array();
 \Digitalisimo\Elements\Marca\Toggle::reset();
 $up = dirname( $base );
-// B-1: otra petición tiene el cerrojo (está desplegando): ésta espera unos segundos y, si no terminó, NO sirve el HTML
-// original con los assets transformados: corre con las copias transformadas y la capa (coherentes), sin caché.
+// B-1 y P-1 (revisión F3): otra petición tiene el cerrojo (está desplegando). Ésta NO espera ni sirve el HTML original
+// con los assets transformados, y tampoco enciende la marca sin sus guardas (complementos, editor sin validar): sigue
+// APAGADA y los originales que cambiaron salen del paquete por PHP; lo que no cambió, del plugin como siempre.
 Package::reset( null, 'off' );
 @mkdir( $up, 0755, true );
 $held = fopen( $base . '.lock', 'c' );
@@ -281,20 +291,55 @@ flock( $held, LOCK_EX );
 $t0 = microtime( true );
 Package::resolve();
 $waited = microtime( true ) - $t0;
-$css    = Package::map_url( $u . 'motor/assets/lib/eicons/css/elementor-icons.min.css' );
-check( Package::fallback() && 'on' === Package::mode() && $u . 'motor/assets/lib/eicons/css/dg-icons.min.css' === $css && is_file( $pl . '/motor/assets/lib/eicons/css/dg-icons.min.css' ), 'K9 (B-1) con el cerrojo de otra petición: copias transformadas que existen, nunca el original renombrado (404) ni el HTML original', $css );
-check( \Digitalisimo\Elements\Marca\Front_Layer::on() && ! \Digitalisimo\Elements\Marca\Toggle::active(), 'K9 (B-1/I-4) en ese respaldo la capa del front corre (HTML coherente con los assets), pero la marca no cuenta como en vigor' );
-check( $waited >= 2.5 && $waited < 6, 'K9 (B-1) espera a la otra petición unos segundos antes del respaldo', round( $waited, 2 ) );
-// Si la otra termina mientras ésta espera, usa los originales.
-Package::reset( null, 'off' );
-$bg = 'sleep 1; mkdir -p ' . escapeshellarg( $base ) . ' && echo 9.9.9 > ' . escapeshellarg( $base . '/.listo' );
-exec( '(' . $bg . ') > /dev/null 2>&1 &' );
-Package::resolve();
-check( ! Package::fallback() && 'off' === Package::mode() && Package::deployed(), 'K9 (B-1) si la otra petición termina mientras espera, usa los originales desplegados' );
-Package::rmdir( $base );
+$st     = 'https://ensayo.test/?digitalisimo_elements_original=9.9.9/';
+$css    = Package::map_url( $u . 'motor/assets/lib/eicons/css/elementor-icons.min.css?ver=5' );
+check( Package::fallback() && 'off' === Package::mode() && $st . 'motor/assets/lib/eicons/css/elementor-icons.min.css&ver=5' === $css, 'K9 (P-1) sin originales desplegados: la marca sigue apagada y el original que cambió sale por PHP', $css );
+check( ! \Digitalisimo\Elements\Marca\Front_Layer::on() && ! \Digitalisimo\Elements\Marca\Toggle::active(), 'K9 (P-1) en ese respaldo no corre la capa del front (ni la del editor): nada de marca sin guardas' );
+check( $u . 'motor/assets/images/x.png' === Package::map_url( $u . 'motor/assets/images/x.png' ) && $st . 'p/assets/css/widget-x.min.css' === Package::map_url( $u . 'assets/css/widget-x.min.css' ) && $u . 'assets/js/ok.js' === Package::map_url( $u . 'assets/js/ok.js' ), 'K9 (P-1) lo que no cambió sale del plugin; lo cambiado de PRO, por PHP' );
+check( $waited < 1, 'K9 (P-1) no espera a la otra petición (antes, 3 s en cada petición)', round( $waited, 2 ) );
+$cfg = 'var c = {"urls":{"assets":"https:\\/\\/ensayo.test\\/wp-content\\/plugins\\/digitalisimo-elements\\/motor\\/assets\\/"}};<link href="https://ensayo.test/wp-content/plugins/digitalisimo-elements/motor/assets/css/frontend.min.css?ver=1"><img src="https://ensayo.test/wp-content/plugins/digitalisimo-elements/motor/assets/images/x.png">';
+$off = Package::off_urls( $cfg );
+check( false !== strpos( $off, '"assets":"https:\\/\\/ensayo.test\\/?digitalisimo_elements_original=9.9.9\\/motor\\/assets\\/"' ) && false !== strpos( $off, 'href="' . $st . 'motor/assets/css/frontend.min.css?ver=1"' ) && false !== strpos( $off, 'src="' . $u . 'motor/assets/images/x.png"' ), 'K9 (P-1) la configuración (urls.assets, de donde webpack arma sus trozos) y lo que cambió, por PHP; lo demás igual', $off );
+// Lo que sirve por PHP: los originales, con los url() relativos resueltos, y sólo la lista cerrada.
+$r = Package::original_response( '9.9.9/motor/assets/css/frontend.min.css' );
+check( is_array( $r ) && 0 === strpos( $r[0], 'text/css' ) && '.elementor-widget{color:red}.elementor-kit-1 a{background:url(' . $u . 'motor/assets/images/x.png)}' === $r[1], 'K9 (P-1) sirve el original del núcleo con su url() relativo al plugin', $r );
+$r = Package::original_response( '9.9.9/motor/assets/lib/eicons/css/elementor-icons.min.css?ver=5' );
+check( is_array( $r ) && false !== strpos( $r[1], '.eicon-elementor:before' ) && false !== strpos( $r[1], 'url(' . $u . 'motor/assets/lib/eicons/fonts/eicons.woff2)' ), 'K9 (P-1) el original de un archivo renombrado, por su nombre original', $r );
+$r = Package::original_response( '9.9.9/p/assets/css/widget-x.min.css' );
+check( is_array( $r ) && '.elementor-x{background:url(' . $u . 'assets/images/y.png)}' === $r[1], 'K9 (P-1) el original de PRO, con sus url() al plugin', $r );
+$r = Package::original_response( '9.9.9/motor/assets/images/x.png' );
+check( is_array( $r ) && 'image/png' === $r[0] && 'png' === $r[1], 'K9 (P-1) lo que no cambió, del árbol del plugin', $r );
+$deny = array();
+foreach ( array( '9.9.9/motor/elementor.php', '9.9.9/motor/assets/lib/eicons/css/dg-icons.min.css', '9.9.9/motor/../marca/originales.php', '9.9.9/motor/assets/../../pro-elements.php', '9.9.9/p/modules/digitalisimo-marca/class-package.php', '9.9.9/motor/readme.txt', '9.9.9/marca/indice.php', 'x/../../wp-config.php', '9.9.9/p/motor/assets/css/frontend.min.css', '9.9.9/motor/assets/css/frontend.min.css%00.png', '9.9.9//etc/passwd' ) as $bad ) {
+	if ( null !== Package::original_response( $bad ) ) {
+		$deny[] = $bad;
+	}
+}
+check( array() === $deny, 'K9 (P-1) nunca PHP, nombres publicados, rutas con .., otras carpetas ni tipos que no son assets', $deny );
+// El despliegue se hace después de responder, y una vez listo las URL vuelven a la copia desplegada.
 flock( $held, LOCK_UN );
 fclose( $held );
-@unlink( $base . '.lock' );
+Package::deploy_later();
+Package::reset( null, 'off' );
+Package::resolve();
+check( Package::deployed() && ! Package::fallback() && Package::base()['url'] . '/motor/assets/images/x.png' === Package::map_url( $u . 'motor/assets/images/x.png' ), 'K9 (P-1) al terminar la petición se despliega, y la siguiente usa la copia desplegada' );
+Package::rmdir( $base );
+// El aviso dice lo que pasa de verdad (antes: «funciona con su versión con marca propia»); un intento en curso no avisa.
+update_option( Package::FAIL_OPTION, array( 'version' => '9.9.9', 'fails' => 1, 'at' => time(), 'error' => 'no se puede escribir en /x' ) );
+ob_start();
+Package::notice();
+$note = (string) ob_get_clean();
+update_option( Package::FAIL_OPTION, array( 'version' => '9.9.9', 'fails' => 1, 'at' => time(), 'error' => 'el despliegue no terminó (la petición se cortó por tiempo o por memoria)' ) );
+ob_start();
+Package::notice();
+$note2 = (string) ob_get_clean();
+check( false !== strpos( $note, 'salen por PHP' ) && false === strpos( $note, 'marca propia' ) && '' === $note2, 'K9 (P-1) el aviso no dice que el sitio va con marca propia, y un intento recién empezado no avisa', array( $note, $note2 ) );
+file_put_contents( $pl . '/assets/js/ok.js', 'console.log(1);' ); // K5 lo cambió: la huella vuelve a coincidir.
+Package::reset( null, 'off' );
+Package::resolve();
+$h = Package::health();
+check( 'recommended' === $h['status'] && false !== strpos( $h['description'], 'salen por PHP' ), 'K9 (P-1) «Salud del sitio»: se ve igual pero más lento (recomendado, no crítico)', $h );
+delete_option( Package::FAIL_OPTION );
 // B-2: cerrojo abandonado (> 10 min): se toma y se despliega; los temporales huérfanos se borran.
 @mkdir( $base . '.lock', 0755, true );
 touch( $base . '.lock', time() - 700 );
@@ -317,7 +362,7 @@ $f  = Package::failure();
 check( ! $ok && 1 === $f['fails'] && false !== strpos( $f['error'], 'original dañado' ) && array() === glob( $up . '/base-*.tmp-*' ) && ! is_dir( $base ), 'K9 (B-2) un original dañado: falla, queda anotado con el motivo y sin restos', $f );
 Package::reset( null, 'off' );
 Package::resolve();
-check( Package::fallback() && 1 === Package::failure()['fails'] && Package::in_backoff(), 'K9 (B-2) la petición siguiente no reintenta (espera) y sirve el respaldo coherente' );
+check( Package::fallback() && 'off' === Package::mode() && 1 === Package::failure()['fails'] && Package::in_backoff(), 'K9 (B-2) la petición siguiente no reintenta (espera) y sirve los originales por PHP' );
 check( 300 === Package::backoff( 1 ) && 600 === Package::backoff( 2 ) && 21600 === Package::backoff( 12 ) && ! Package::in_backoff( time() + 301 ), 'K9 (B-2) espera creciente de 5 min hasta 6 h' );
 file_put_contents( $orig, $bak );
 // B-2: sin permiso de escritura en uploads: anotado, sin tormenta de reintentos.
