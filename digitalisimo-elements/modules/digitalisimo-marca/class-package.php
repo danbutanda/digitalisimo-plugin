@@ -172,7 +172,15 @@ final class Package {
 	/** Engancha los filtros de URL; lo llama pro-elements.php antes de cargar el núcleo. */
 	public static function boot(): void {
 		static $done = false;
-		if ( $done || '' === self::mode() ) {
+		if ( $done ) {
+			return;
+		}
+		// La limpieza programada también corre con el paquete de siempre (P-5): al pasar de un paquete transformado a uno de
+		// siempre, las carpetas de originales quedan para retirar y las borra esta tarea un día después.
+		if ( function_exists( 'add_action' ) ) {
+			add_action( self::CLEANUP_HOOK, array( __CLASS__, 'cleanup' ) );
+		}
+		if ( '' === self::mode() ) {
 			return;
 		}
 		$done = true;
@@ -186,7 +194,6 @@ final class Package {
 		if ( class_exists( Addons::class ) && 'on' === Toggle::values()['mode'] && ! Toggle::values()['force'] && null === Addons::cached() ) {
 			add_action( 'wp_loaded', array( Addons::class, 'detect' ) );
 		}
-		add_action( self::CLEANUP_HOOK, array( __CLASS__, 'cleanup' ) );
 		add_action( 'admin_notices', array( __CLASS__, 'notice' ) );
 		add_action( 'network_admin_notices', array( __CLASS__, 'notice' ) );
 		add_filter( 'site_status_tests', array( __CLASS__, 'health_tests' ) );
@@ -1130,16 +1137,50 @@ final class Package {
 		if ( $plugins && ! in_array( $mine, $plugins, true ) ) {
 			return;
 		}
-		self::$index   = null;
-		self::$entries = null;
+		self::$index     = null;
+		self::$entries   = null;
+		self::$published = null;
 		if ( ! self::transformed() ) {
+			// Del paquete transformado al de siempre (P-5): las carpetas de originales ya no hacen falta. Quedan para retirar
+			// (las páginas en caché las siguen pidiendo un día) y se purgan las cachés conocidas.
+			self::retire_others( '' );
+			self::purge_caches();
 			return;
 		}
-		// Con la marca en vigor no hacen falta; en el respaldo (fallback) o apagada, sí.
-		if ( 'on' === self::mode() && ! self::$fallback ) {
+		// Con la marca en vigor no hacen falta. Desde WP-CLI no se despliega (P-5: como root dejaría carpetas que el
+		// servidor web no puede borrar): lo hace la primera petición web, y mientras tanto los originales salen por PHP.
+		if ( ( 'on' === self::mode() && ! self::$fallback ) || self::cli() ) {
 			return;
 		}
 		self::deploy( self::disk_version() );
+	}
+
+	/**
+	 * Al desactivar Elements (P-5): las carpetas de originales se borran y la tarea de limpieza se quita (sin el plugin
+	 * activo nada las usa; al volver a activarlo se despliegan de nuevo y, mientras tanto, salen por PHP). En una red,
+	 * sólo al desactivarlo en toda la red: la carpeta es de la instalación y otros sitios pueden seguir usándola.
+	 */
+	public static function deactivate( $network_wide = false ): void {
+		if ( function_exists( 'is_multisite' ) && is_multisite() && ! $network_wide ) {
+			return;
+		}
+		self::remove_all();
+		if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
+			wp_clear_scheduled_hook( self::CLEANUP_HOOK );
+		}
+	}
+
+	/** Borra todas las carpetas de originales (de cualquier versión), sus temporales y sus cerrojos. */
+	public static function remove_all(): void {
+		$up = dirname( self::base()['dir'] );
+		foreach ( (array) glob( $up . '/base-*' ) as $path ) {
+			$path = (string) $path;
+			if ( is_dir( $path ) ) {
+				self::rmdir( $path );
+			} elseif ( '.lock' === substr( $path, -5 ) ) {
+				@unlink( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			}
+		}
 	}
 
 	/**
@@ -1283,27 +1324,60 @@ final class Package {
 		);
 	}
 
-	/** ¿El árbol publicado es el del paquete? (huella de marca/arbol.php). Lo usa «Salud del sitio». */
+	/** Transitorio con el último resultado de `tree_ok()` y la firma (tamaños y fechas) con la que se calculó. */
+	const TREE_CACHE = 'digitalisimo_elements_marca_arbol';
+
+	/**
+	 * ¿El árbol publicado es el del paquete? (huella de marca/arbol.php). Lo usa «Salud del sitio» (P-5):
+	 * - sólo mira los archivos que el paquete publicó (`paths`): lo que otros plugins escriben en la carpeta (cachés,
+	 *   `.htaccess`, idiomas) no cuenta;
+	 * - la huella de cada archivo se calcula sólo cuando cambia la firma de tamaños y fechas, o una vez al día.
+	 * Con un `arbol.php` sin `paths` (paquete anterior), todo el árbol, como antes.
+	 */
 	public static function tree_ok(): ?bool {
 		$file = self::plugin_dir() . '/marca/arbol.php';
 		if ( ! is_readable( $file ) ) {
 			return null;
 		}
-		$want = include $file;
-		$root = self::plugin_dir();
-		$list = array();
-		$it   = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root, \FilesystemIterator::SKIP_DOTS ) );
-		foreach ( $it as $f ) {
-			$rel = str_replace( '\\', '/', substr( (string) $f, strlen( $root ) + 1 ) );
-			if ( 'marca/arbol.php' !== $rel ) {
-				$list[ $rel ] = hash_file( 'sha256', (string) $f );
+		$want  = include $file;
+		$root  = self::plugin_dir();
+		$paths = is_array( $want ) && isset( $want['paths'] ) && is_array( $want['paths'] ) ? array_map( 'strval', $want['paths'] ) : null;
+		if ( null === $paths ) {
+			$paths = array();
+			$it    = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root, \FilesystemIterator::SKIP_DOTS ) );
+			foreach ( $it as $f ) {
+				$rel = str_replace( '\\', '/', substr( (string) $f, strlen( $root ) + 1 ) );
+				if ( 'marca/arbol.php' !== $rel ) {
+					$paths[] = $rel;
+				}
 			}
+		}
+		$sign = self::version();
+		foreach ( $paths as $rel ) {
+			$st = @stat( $root . '/' . $rel ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			if ( ! $st ) {
+				return false; // falta un archivo del paquete.
+			}
+			$sign .= '|' . $st['size'] . ':' . $st['mtime'];
+		}
+		$sign   = md5( $sign );
+		$cached = function_exists( 'get_transient' ) ? get_transient( self::TREE_CACHE ) : false;
+		if ( is_array( $cached ) && ( $cached['sign'] ?? '' ) === $sign && isset( $cached['ok'] ) ) {
+			return (bool) $cached['ok'];
+		}
+		$list = array();
+		foreach ( $paths as $rel ) {
+			$list[ $rel ] = hash_file( 'sha256', $root . '/' . $rel );
 		}
 		ksort( $list, SORT_STRING );
 		$text = '';
 		foreach ( $list as $rel => $sum ) {
 			$text .= $sum . '  ' . $rel . "\n";
 		}
-		return is_array( $want ) && hash( 'sha256', $text ) === ( $want['tree_sha256'] ?? '' ) && count( $list ) === (int) ( $want['files'] ?? -1 );
+		$ok = is_array( $want ) && hash( 'sha256', $text ) === ( $want['tree_sha256'] ?? '' ) && count( $list ) === (int) ( $want['files'] ?? -1 );
+		if ( function_exists( 'set_transient' ) ) {
+			set_transient( self::TREE_CACHE, array( 'sign' => $sign, 'ok' => $ok ), 86400 );
+		}
+		return $ok;
 	}
 }

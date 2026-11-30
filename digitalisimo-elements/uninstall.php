@@ -6,8 +6,9 @@
  * - la cuenta de uso del MCP viejo: `digitalisimo_elements_mcp_legacy`;
  * - el transitorio de complementos de terceros: `digitalisimo_elements_marca_addons`;
  * - del paquete transformado, el registro de despliegues fallidos (`digitalisimo_elements_marca_despliegue`) y su tarea
- *   de limpieza programada (`digitalisimo_elements_marca_limpiar`). La carpeta de originales desplegados
- *   (`uploads/digitalisimo-elements/base-*`) es de la fase del paquete transformado y no se toca aquí.
+ *   de limpieza programada (`digitalisimo_elements_marca_limpiar`);
+ * - la carpeta de originales desplegados del paquete transformado (`uploads/digitalisimo-elements/base-*`, una por
+ *   instalación, ~30 MB por versión), con sus temporales y cerrojos. Nada más de esa carpeta.
  * Lo demás (páginas, plantillas, ajustes del constructor y de Elements) se conserva, como siempre: volver a instalar el
  * plugin deja el sitio igual. Nunca carga el plugin ni el núcleo.
  */
@@ -21,6 +22,28 @@ function digitalisimo_elements_marca_uninstall_site() {
 	delete_transient( 'digitalisimo_elements_marca_addons' );
 	wp_clear_scheduled_hook( 'digitalisimo_elements_marca_limpiar' );
 }
+
+/** Las carpetas `base-*` de los originales desplegados, sus temporales y sus cerrojos (de la instalación). */
+function digitalisimo_elements_marca_uninstall_files() {
+	$up = ( defined( 'WP_CONTENT_DIR' ) ? WP_CONTENT_DIR : ABSPATH . 'wp-content' ) . '/uploads/digitalisimo-elements';
+	foreach ( (array) glob( $up . '/base-*' ) as $path ) {
+		$path = (string) $path;
+		if ( is_link( $path ) ) {
+			continue;
+		}
+		if ( is_dir( $path ) ) {
+			$it = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $path, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST );
+			foreach ( $it as $f ) {
+				$f->isDir() && ! $f->isLink() ? @rmdir( (string) $f ) : @unlink( (string) $f ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			}
+			@rmdir( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		} elseif ( '.lock' === substr( $path, -5 ) ) {
+			@unlink( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		}
+	}
+}
+
+digitalisimo_elements_marca_uninstall_files();
 
 if ( is_multisite() ) {
 	foreach ( get_sites( array( 'fields' => 'ids', 'number' => 0 ) ) as $digitalisimo_elements_blog ) {

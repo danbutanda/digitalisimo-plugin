@@ -148,6 +148,10 @@ function wp_schedule_single_event( $t, $h ) {
 	$GLOBALS['scheduled'][ $h ] = $t;
 	return true;
 }
+function wp_clear_scheduled_hook( $h ) {
+	unset( $GLOBALS['scheduled'][ $h ] );
+	return 1;
+}
 function content_url( $p = '' ) {
 	return 'https://ensayo.test/wp-content/' . $p;
 }
@@ -281,6 +285,14 @@ check( 'on' === \Digitalisimo\Elements\Marca\Toggle::status()['state'], 'K6 con 
 
 // K5 -------------------------------------------------------------------------------------------------------------------
 check( true === Package::tree_ok(), 'K5 la huella del árbol coincide tras empaquetar' );
+$tree = include $pl . '/marca/arbol.php';
+@mkdir( $pl . '/cache', 0777, true );
+file_put_contents( $pl . '/cache/de-otro-plugin.html', 'x' );
+file_put_contents( $pl . '/.htaccess', 'Deny from all' );
+check( is_array( $tree['paths'] ?? null ) && count( $tree['paths'] ) === $tree['files'] && true === Package::tree_ok(), 'K5 (P-5) lo que otros plugins escriben en la carpeta no cuenta: sólo los archivos que el paquete publicó (marca/arbol.php los lista)' );
+unlink( $pl . '/cache/de-otro-plugin.html' );
+rmdir( $pl . '/cache' );
+unlink( $pl . '/.htaccess' );
 file_put_contents( $pl . '/assets/js/ok.js', 'console.log(2);' );
 check( false === Package::tree_ok(), 'K5 un archivo cambiado después se detecta' );
 Package::remove_originals();
@@ -532,6 +544,41 @@ check( Package::deploy() && ! is_file( $base . '/.retirar' ) && Package::deploye
 file_put_contents( $base . '/.retirar', (string) ( time() - Package::RETIRE_AFTER - 10 ) );
 Package::cleanup();
 check( ! is_dir( $base ) && array() === glob( $up . '/base-*.borrar-*' ), 'K10 (P-5) sin nadie que la use, la limpieza la borra' );
+
+// K11: revisión F3, P-5. ------------------------------------------------------------------------------------------------
+delete_option( Package::FAIL_OPTION );
+Package::remove_all();
+// Desactivar: en un sitio suelto se borran los originales; en una red, sólo al desactivar en toda la red.
+Package::reset( null, 'off' );
+Package::deploy();
+$GLOBALS['multisite'] = true;
+if ( method_exists( Package::class, 'deactivate' ) ) {
+	Package::deactivate( false );
+}
+$kept11 = Package::deployed();
+$GLOBALS['multisite'] = false;
+if ( method_exists( Package::class, 'deactivate' ) ) {
+	Package::deactivate( false );
+}
+check( $kept11 && ! is_dir( $base ) && array() === glob( $up . '/base-*' ), 'K11 (P-5) al desactivar se borran los originales desplegados y su cerrojo (en una red, no al desactivarlo en un solo sitio)' );
+// Del paquete transformado al de siempre: las carpetas quedan para retirar y la limpieza corre también con el de siempre.
+Package::reset( null, 'off' );
+Package::deploy();
+$GLOBALS['scheduled'] = array();
+$idx = $pl . '/marca/indice.php';
+rename( $idx, $idx . '.bak' );
+Package::after_update( null, array( 'type' => 'plugin', 'action' => 'update', 'plugins' => array( 'digitalisimo-elements/pro-elements.php' ) ) );
+check( is_file( $base . '/.retirar' ) && ! empty( $GLOBALS['scheduled'][ Package::CLEANUP_HOOK ] ), 'K11 (P-5) al pasar al paquete de siempre, los originales quedan para retirar (se borran un día después)' );
+rename( $idx . '.bak', $idx );
+Package::reset( null, 'off' );
+Package::remove_all();
+// WP-CLI nunca despliega (como root dejaría carpetas que el servidor web no puede borrar): los originales salen por PHP.
+define( 'WP_CLI', true );
+Package::reset( null, 'off' );
+Package::resolve();
+Package::deploy_later();
+Package::after_update( null, array( 'type' => 'plugin', 'action' => 'update', 'plugins' => array( 'digitalisimo-elements/pro-elements.php' ) ) );
+check( Package::fallback() && ! Package::deployed() && array() === glob( $up . '/base-*', GLOB_ONLYDIR ), 'K11 (P-5) desde WP-CLI no se despliega (ni al actualizar); los originales salen por PHP hasta la primera petición web' );
 
 exec( 'chmod -R u+w ' . escapeshellarg( $tmp ) . '; rm -rf ' . escapeshellarg( $tmp ) );
 echo "\n$GLOBALS[fails] fallos de $GLOBALS[checks] comprobaciones\n";

@@ -222,11 +222,12 @@ if (existsSync(join(dir, 'marca/vocabulario.json'))) {
   rmSync(join(dir, 'marca/vocabulario.json'));
 }
 
-// Huella del árbol transformado (sin arbol.php).
-const list = walk(dir).map((f) => relative(dir, f).split('\\').join('/')).filter((r) => r !== 'marca/arbol.php').sort()
-  .map((r) => `${createHash('sha256').update(readFileSync(join(dir, r))).digest('hex')}  ${r}\n`);
+// Huella del árbol transformado (sin arbol.php), con la lista de lo publicado: «Salud del sitio» sólo mira esos archivos
+// (lo que otros plugins escriben en la carpeta no cuenta, P-5 de la revisión F3).
+const paths = walk(dir).map((f) => relative(dir, f).split('\\').join('/')).filter((r) => r !== 'marca/arbol.php').sort();
+const list = paths.map((r) => `${createHash('sha256').update(readFileSync(join(dir, r))).digest('hex')}  ${r}\n`);
 const tree = { files: list.length, tree_sha256: createHash('sha256').update(list.join('')).digest('hex') };
-writeFileSync(join(dir, 'marca/arbol.php'), php(tree));
+writeFileSync(join(dir, 'marca/arbol.php'), php({ ...tree, paths }));
 
 report.originales = { archivos: archive.length, bytes: statSync(join(dir, 'marca/originales.php')).size };
 report.arbol = tree;

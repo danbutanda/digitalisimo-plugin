@@ -26,6 +26,9 @@ if ( isset( $argv[1] ) && in_array( $argv[1], array( '--sitio', '--red', '--sin-
 		define( 'WP_UNINSTALL_PLUGIN', 'digitalisimo-elements/pro-elements.php' );
 	}
 	define( 'ABSPATH', __DIR__ . '/' );
+	if ( getenv( 'DG_UNINSTALL_CONTENT' ) ) {
+		define( 'WP_CONTENT_DIR', getenv( 'DG_UNINSTALL_CONTENT' ) );
+	}
 	$GLOBALS['ms']   = '--red' === $argv[1];
 	$GLOBALS['blog'] = 1;
 	$keep            = array( 'elementor_cpt_support' => array( 'page' ), 'digitalisimo_elements_front' => array( 'svg_icons' => true ) );
@@ -91,8 +94,28 @@ if ( ! is_file( $file ) ) {
 	echo "FALLA no existe digitalisimo-elements/uninstall.php (código anterior)\n";
 	exit( 1 );
 }
-$run = static function ( $mode ) {
-	$out = shell_exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( __FILE__ ) . ' ' . $mode . ' 2>&1' );
+// La carpeta de originales desplegados del paquete transformado (P-5 de la revisión F3), y lo que no es suyo.
+$content = sys_get_temp_dir() . '/digi-mp-uninstall-' . getmypid();
+$files   = array( 'base-1.0/motor/assets/x.css', 'base-1.0/.listo', 'base-1.1.tmp-9-ab/motor/y.js', 'css/post-1.css', 'otro.txt' );
+$seed    = static function () use ( $content, $files ) {
+	foreach ( $files as $rel ) {
+		@mkdir( dirname( $content . '/uploads/digitalisimo-elements/' . $rel ), 0777, true );
+		file_put_contents( $content . '/uploads/digitalisimo-elements/' . $rel, 'x' );
+	}
+	file_put_contents( $content . '/uploads/digitalisimo-elements/base-1.0.lock', '' );
+};
+$left    = static function () use ( $content ) {
+	$out = array();
+	$dir = $content . '/uploads/digitalisimo-elements';
+	foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $dir, FilesystemIterator::SKIP_DOTS ) ) as $f ) {
+		$out[] = substr( (string) $f, strlen( $dir ) + 1 );
+	}
+	sort( $out );
+	return $out;
+};
+$run = static function ( $mode ) use ( $content, $seed ) {
+	$seed();
+	$out = shell_exec( 'DG_UNINSTALL_CONTENT=' . escapeshellarg( $content ) . ' ' . escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( __FILE__ ) . ' ' . $mode . ' 2>&1' );
 	$row = json_decode( trim( (string) $out ), true );
 	return is_array( $row ) ? $row : (string) $out;
 };
@@ -101,6 +124,7 @@ $keep = array( 'elementor_cpt_support', 'digitalisimo_elements_front' );
 $solo = $run( '--sitio' );
 check( is_array( $solo ) && $keep === $solo['db'][1], 'U1 en un sitio suelto se borran la marca, la cuenta del MCP viejo, el despliegue y el transitorio; lo demás se conserva', $solo );
 check( is_array( $solo ) && array( 'otra' ) === $solo['crons'][1], 'U1 y la tarea de limpieza de la marca (no las demás)', $solo );
+check( array( 'css/post-1.css', 'otro.txt' ) === $left(), 'U1 (P-5) y las carpetas de originales desplegados (base-*), sus temporales y cerrojos; nada más de uploads', $left() );
 
 $red = $run( '--red' );
 check( is_array( $red ) && $keep === $red['db'][1] && $keep === $red['db'][2], 'U2 en una red, en cada sitio', $red );
@@ -108,7 +132,8 @@ check( is_array( $red ) && array( 'digitalisimo_elements_front_defaults' ) === $
 check( is_array( $red ) && array() === $red['crons'][2], 'U2 y la tarea de limpieza en cada sitio', $red );
 
 $none = $run( '--sin-constante' );
-check( is_array( $none ) && count( $none['db'][1] ) === 6, 'U3 sin WP_UNINSTALL_PLUGIN (pedido por URL) no borra nada', $none );
+check( is_array( $none ) && count( $none['db'][1] ) === 6 && in_array( 'base-1.0/motor/assets/x.css', $left(), true ), 'U3 sin WP_UNINSTALL_PLUGIN (pedido por URL) no borra nada', $none );
+exec( 'rm -rf ' . escapeshellarg( $content ) );
 
 echo "\n$GLOBALS[fails] fallos de $GLOBALS[checks] comprobaciones\n";
 exit( $GLOBALS['fails'] ? 1 : 0 );
