@@ -439,7 +439,7 @@ check( 'ok' === $r['kind'] && array( 'server_list', 'add_ns', 'add_ns', 'set_ns'
 $GLOBALS['dd']['calls'] = array();
 $GLOBALS['dd']['replay']['add_ns'] = 'sandbox-add_ns-repetido';
 $r = $sb->set_dns( 'digitalisimo-sbx-11300019', 'com', array( 'jon.quicns.cloud', 'lisa.quicns.org' ) );
-check( 'ok' === $r['kind'] && 1 === dd_count( 'set_ns' ), 'D12 sandbox: add_ns «… already exists.» no detiene los nameservers (se sigue a set_ns)' );
+check( 'ok' === $r['kind'] && array( 'server_list', 'add_ns', 'add_ns', 'set_ns' ) === dd_cmds(), 'D12 sandbox: add_ns «… already exists.» no detiene los nameservers (se sigue con el siguiente y con set_ns)' );
 $GLOBALS['dd']['replay'] = array( 'renew' => 'sandbox-renew' );
 $r = $sb->renew( $sbd, 1 );
 check( 'ok' === $r['kind'] && 'renew' === dd_calls( 'renew' )[0]['cmd'] && '1' === ( dd_calls( 'renew' )[0]['params']['no_renew_if_late_renew_fee_needed'] ?? '' ), 'D12 sandbox: renew «success» (ResponseCode como texto "0") sin recargo por renovación tardía' );
