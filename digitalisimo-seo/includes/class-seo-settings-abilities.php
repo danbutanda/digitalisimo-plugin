@@ -157,6 +157,7 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 			$row    = array( 'value' => $origin['value'], 'origin' => $origin['origin'], 'type' => $def[1] );
 			if ( is_multisite() ) $row['inherits_network'] = Digitalisimo_Integrations_SEO_Resolver::inherits_network( $key );
 			if ( 'media' === $def[1] && '' !== (string) $origin['value'] ) $row['media'] = self::media_info( (string) $origin['value'] );
+			if ( 'profiles' === $def[1] && class_exists( 'Digitalisimo_Integrations_Social_Profiles' ) ) $row['published'] = array_filter( Digitalisimo_Integrations_Social_Profiles::values() );
 			$groups[ $def[0] ]['settings'][ $key ] = $row;
 		}
 		$groups['titles']['variables']     = class_exists( 'Digitalisimo_Integrations_SEO_Variables' ) ? array_keys( Digitalisimo_Integrations_SEO_Variables::catalog() ) : array();
@@ -275,6 +276,7 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 			case 'bool':
 				if ( is_bool( $value ) ) return $value ? 1 : 0;
 				if ( 0 === $value || 1 === $value || '0' === $value || '1' === $value ) return (int) $value;
+				if ( 'true' === $value || 'false' === $value ) return 'true' === $value ? 1 : 0;
 				return self::err( $key, 'debe ser true o false.' );
 			case 'int':
 				if ( ! is_int( $value ) && ! ( is_string( $value ) && preg_match( '/^-?\d{1,9}$/', $value ) ) ) return self::err( $key, 'debe ser un número entero.' );
@@ -292,7 +294,12 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 				return $clean;
 			case 'textarea':
 				if ( ! is_string( $value ) ) return self::err( $key, 'debe ser texto.' );
-				return sanitize_textarea_field( $value );
+				$clean = sanitize_textarea_field( $value );
+				if ( 'seo_ai_llms_manual' === $key && '' !== $clean && class_exists( 'Digitalisimo_Integrations_LLMS' ) ) {
+					$check = Digitalisimo_Integrations_LLMS::validate( $clean );
+					if ( empty( $check['valid'] ) ) $warnings[] = array( 'key' => $key, 'code' => 'llms_invalid', 'message' => 'El llms.txt manual no es válido y no se publicará (se sirve el automático): ' . implode( ' ', (array) $check['errors'] ) );
+				}
+				return $clean;
 			case 'email':
 				if ( ! is_string( $value ) ) return self::err( $key, 'debe ser texto.' );
 				if ( '' === trim( $value ) ) return '';
@@ -325,7 +332,12 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 					if ( '' === $url ) return self::err( $key, '«' . $line . '» no es una URL http(s) válida.' );
 					$urls[] = $url;
 				}
-				if ( 'seo_knowledge_urls' === $key ) return Digitalisimo_Integrations_Social_Profiles::sanitize_extras( implode( "\n", $urls ) );
+				if ( 'seo_knowledge_urls' === $key ) {
+					$extras = Digitalisimo_Integrations_Social_Profiles::sanitize_extras( implode( "\n", $urls ) );
+					$kept   = array_filter( explode( "\n", $extras ), 'strlen' );
+					if ( count( $kept ) < count( array_unique( $urls ) ) ) $warnings[] = array( 'key' => $key, 'code' => 'known_network', 'message' => 'Las URL de redes con campo propio (Facebook, Instagram, Google Business…) no van aquí: envíalas en seo_social_profiles. Se quitaron: ' . implode( ', ', array_diff( $urls, $kept ) ) . '.' );
+					return $extras;
+				}
 				return Digitalisimo_Integrations_LLMS::sanitize_urls( implode( "\n", $urls ) );
 			case 'lines':
 				if ( ! is_array( $value ) && ! is_string( $value ) ) return self::err( $key, 'debe ser una lista o texto.' );
@@ -338,7 +350,13 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 				return $list;
 			case 'ids':
 				if ( ! is_array( $value ) && ! is_string( $value ) && ! is_int( $value ) ) return self::err( $key, 'debe ser una lista de IDs.' );
-				return Digitalisimo_Integrations_Sitemap::sanitize_ids( implode( ',', self::lines( is_int( $value ) ? (string) $value : $value, true ) ) );
+				// Sin el tope de 200 de Sitemap::sanitize_ids(): el panel guarda la lista completa.
+				$ids = array();
+				foreach ( self::lines( is_int( $value ) ? (string) $value : $value, true ) as $item ) {
+					if ( ! preg_match( '/^\d{1,20}$/', $item ) || (int) $item <= 0 ) return self::err( $key, '«' . $item . '» no es un ID.' );
+					$ids[ (int) $item ] = true;
+				}
+				return implode( ',', array_keys( $ids ) );
 			case 'robots':
 				if ( ! is_string( $value ) ) return self::err( $key, 'debe ser texto.' );
 				return Digitalisimo_Integrations_Robots::sanitize( $value );
@@ -387,7 +405,16 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 			if ( ! in_array( self::host( $url ), $hosts, true ) ) return self::err( $key, 'la imagen está en otro dominio (' . self::host( $url ) . '): súbela a la biblioteca de este sitio y envía su ID o su URL.' );
 			$id = function_exists( 'attachment_url_to_postid' ) ? (int) attachment_url_to_postid( $url ) : 0;
 			$strip = function( $u ) { return (string) preg_replace( '#^https?:#i', '', (string) strtok( (string) $u, '?#' ) ); };
-			if ( ! $id && ( '' === $base || 0 !== strpos( $strip( $url ), rtrim( $strip( $base ), '/' ) . '/' ) ) ) return self::err( $key, 'la URL no es de la biblioteca de medios de este sitio.' );
+			if ( ! $id ) {
+				// Sin adjunto (una miniatura «-300x300», por ejemplo): dentro de las subidas de ESTE sitio (no las de otro
+				// sitio de la red, «sites/N/»), con extensión de imagen y con el archivo en el disco.
+				$prefix = rtrim( $strip( $base ), '/' ) . '/';
+				$rel    = '' !== $base && 0 === strpos( $strip( $url ), $prefix ) ? rawurldecode( substr( $strip( $url ), strlen( $prefix ) ) ) : '';
+				if ( '' === $rel || false !== strpos( $rel, '..' ) ) return self::err( $key, 'la URL no es de la biblioteca de medios de este sitio.' );
+				if ( is_multisite() && preg_match( '#^sites/\d+/#', $rel ) ) return self::err( $key, 'la URL es de la biblioteca de otro sitio de la red.' );
+				if ( ! preg_match( '/\.(?:jpe?g|png|gif|webp|avif)$/i', $rel ) ) return self::err( $key, 'la URL no es una imagen (jpg, png, gif, webp o avif).' );
+				if ( empty( $uploads['basedir'] ) || ! is_file( rtrim( (string) $uploads['basedir'], '/\\' ) . '/' . $rel ) ) return self::err( $key, 'la imagen no existe en la biblioteca de este sitio.' );
+			}
 		} else {
 			return self::err( $key, 'debe ser el ID de un adjunto o una URL.' );
 		}
@@ -403,6 +430,8 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 	/** Plantilla saneada como el panel, sólo con variables conocidas; avisa de emojis y de texto de relleno. */
 	private static function clean_template( $key, $value, $long, array &$warnings ) {
 		$clean   = Digitalisimo_Integrations_Settings::sanitize_template( $value, $long );
+		$max     = $long ? 1000 : 300;
+		if ( ( function_exists( 'mb_strlen' ) ? mb_strlen( $clean, 'UTF-8' ) : strlen( $clean ) ) > $max ) return self::err( $key, 'es demasiado larga (máximo ' . $max . ' caracteres).' );
 		$catalog = Digitalisimo_Integrations_SEO_Variables::catalog();
 		if ( preg_match_all( '/%([a-z_]+)(?:\(([^)%]*)\))?%/i', $clean, $m, PREG_SET_ORDER ) ) {
 			foreach ( $m as $var ) {
@@ -448,6 +477,8 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 		if ( ! is_array( $value ) ) return self::err( $key, 'debe ser un objeto red => URL.' );
 		$networks = Digitalisimo_Integrations_Social_Profiles::networks();
 		$out      = is_array( $base ) ? $base : array();
+		// Sin perfiles guardados, el sitio publica los del texto antiguo (Social_Profiles::values()): se parte de ésos.
+		if ( ! array_filter( $out ) ) $out = array_filter( Digitalisimo_Integrations_Social_Profiles::values() );
 		foreach ( $value as $network => $url ) {
 			if ( ! is_string( $network ) || ! isset( $networks[ $network ] ) ) return self::err( $key, '«' . $network . '» no es una red admitida (' . implode( ', ', array_keys( $networks ) ) . ').' );
 			if ( ! is_string( $url ) ) return self::err( $key, $network . ' debe ser una URL.' );
@@ -504,12 +535,17 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 		// Herencia de la red: sin `stop_inheriting` no se escribe en el sitio lo que se ve de la red.
 		$skipped = array();
 		$stopped = array();
+		$shadow  = array();
 		foreach ( array_keys( $new ) as $key ) {
-			if ( ! self::inherited( $key, $network ) ) continue;
+			$flag = self::SHOP_KEY !== $key && is_multisite() && Digitalisimo_Integrations_SEO_Resolver::inherits_network( $key );
+			if ( ! $flag ) continue;
 			if ( $stop ) { $stopped[] = $key; continue; }
+			// Hereda, pero la red aún no la define: el valor del sitio se usa ya; si la red la define después, lo tapará.
+			if ( ! self::inherited( $key, $network ) ) { $shadow[] = $key; continue; }
 			$skipped[] = $key;
 			unset( $new[ $key ] );
 		}
+		if ( $shadow ) $warnings[] = array( 'code' => 'inherits_network_unset', 'keys' => $shadow, 'message' => 'Este sitio sigue marcado para heredar de la red ' . implode( ', ', $shadow ) . ' (la red no lo define, así que vale lo de este sitio). Si la red lo define después, tapará este valor; stop_inheriting: true lo evita.' );
 		if ( $skipped ) $warnings[] = array( 'code' => 'inherits_network', 'keys' => $skipped, 'message' => 'Este sitio hereda de la red ' . implode( ', ', $skipped ) . ': no se escribió nada ahí (cambiaría el sitio equivocado o no tendría efecto). Cámbialo en la red o reenvía con stop_inheriting: true para que este sitio use su propio valor.' );
 
 		$site   = self::site();
@@ -530,8 +566,12 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 		$brand_before = self::brand_warnings();
 
 		// Primero el historial (con los valores exactos de antes) y después la escritura.
-		$id = self::remember( $before, $inherit_before, $new );
+		$existed = array( 'options' => false !== get_option( Digitalisimo_Integrations_Settings::OPTION, false ), 'inherit' => false !== get_option( self::INHERIT, false ) );
+		$id      = self::remember( $before, $inherit_before, $new, $existed );
 
+		// Se vuelve a leer justo antes de escribir: otra escritura (otra llamada, el panel) entre la lectura y ésta no se pierde.
+		$site       = self::site();
+		$inherit    = (array) get_option( self::INHERIT, array() );
 		$wrote_site = false;
 		foreach ( $new as $key => $value ) {
 			if ( self::SHOP_KEY === $key ) { update_option( self::SHOP_OPTION, is_int( $before[ $key ]['value'] ) ? (int) $value : (string) $value ); continue; }
@@ -579,6 +619,7 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 		$effective_before = array();
 		foreach ( array_keys( (array) $entry['before'] ) as $key ) $effective_before[ $key ] = self::effective( $key );
 		$brand_before = self::brand_warnings();
+		$site         = self::site();
 		$wrote_site   = false;
 		foreach ( (array) $entry['before'] as $key => $old ) {
 			if ( self::SHOP_KEY === $key ) {
@@ -589,11 +630,13 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 			if ( ! empty( $old['exists'] ) ) $site[ $key ] = $old['value']; else unset( $site[ $key ] );
 			$wrote_site = true;
 		}
-		if ( $wrote_site ) update_option( Digitalisimo_Integrations_Settings::OPTION, $site, true );
+		$existed = (array) ( $entry['existed'] ?? array() );
+		// Si la opción no existía antes del cambio y ahora no queda nada propio, se borra (como estaba), no se deja vacía.
+		if ( $wrote_site ) { if ( ! $site && false === ( $existed['options'] ?? true ) ) delete_option( Digitalisimo_Integrations_Settings::OPTION ); else update_option( Digitalisimo_Integrations_Settings::OPTION, $site, true ); }
 		if ( ! empty( $entry['inherit_before'] ) ) {
 			$inherit = (array) get_option( self::INHERIT, array() );
 			foreach ( (array) $entry['inherit_before'] as $key => $old ) { if ( ! empty( $old['exists'] ) ) $inherit[ $key ] = $old['value']; else unset( $inherit[ $key ] ); }
-			update_option( self::INHERIT, $inherit, false );
+			if ( ! $inherit && false === ( $existed['inherit'] ?? true ) ) delete_option( self::INHERIT ); else update_option( self::INHERIT, $inherit, false );
 		}
 		$history[ $index ]['reverted']    = time();
 		$history[ $index ]['reverted_by'] = (int) get_current_user_id();
@@ -619,7 +662,7 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 	}
 
 	/** Anota el cambio (valores exactos de antes, lo nuevo, quién y con qué contraseña de aplicación) y devuelve su id. */
-	private static function remember( array $before, array $inherit_before, array $after ) {
+	private static function remember( array $before, array $inherit_before, array $after, array $existed = array() ) {
 		$id    = 'set_' . substr( md5( uniqid( (string) mt_rand(), true ) ), 0, 16 );
 		$user  = function_exists( 'wp_get_current_user' ) ? wp_get_current_user() : null;
 		$token = function_exists( 'rest_get_authenticated_app_password' ) ? (string) rest_get_authenticated_app_password() : '';
@@ -637,6 +680,7 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 			'before'         => $before,
 			'inherit_before' => $inherit_before,
 			'after'          => $after,
+			'existed'        => $existed,
 			'reverted'       => 0,
 		);
 		self::save_history( $history );
@@ -670,7 +714,8 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 		if ( array_intersect( $keys, array( 'seo_ai_llms_enabled', 'seo_ai_llms_mode', 'seo_ai_llms_urls', 'seo_ai_llms_manual' ) ) && class_exists( 'Digitalisimo_Integrations_LLMS' ) ) { Digitalisimo_Integrations_LLMS::forget(); update_option( 'digitalisimo_seo_ai_llms_regenerated', time(), false ); }
 		if ( in_array( 'seo_404_enabled', $keys, true ) && class_exists( 'Digitalisimo_Integrations_404_Monitor' ) ) Digitalisimo_Integrations_404_Monitor::maybe_install();
 		if ( in_array( self::SHOP_KEY, $keys, true ) ) update_option( 'woocommerce_queue_flush_rewrite_rules', 'yes' );
-		$out['page_cache'] = self::purge_page_cache();
+		// El monitor 404 no cambia ninguna página: no hace falta vaciar la caché de página.
+		$out['page_cache'] = array_diff( $keys, array( 'seo_404_enabled', 'seo_404_limit', 'seo_404_retention', 'seo_404_exclude', 'seo_404_ignore_query' ) ) ? self::purge_page_cache() : array();
 		if ( class_exists( 'Digitalisimo_Integrations_Brand_Check' ) ) { Digitalisimo_Integrations_Brand_Check::refresh(); $out['brand_check'] = true; }
 		$out['site_analysis'] = self::rerun_analysis();
 		return $out;
@@ -680,9 +725,11 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 	public static function purge_page_cache() {
 		$done = array();
 		if ( function_exists( 'has_action' ) && has_action( 'litespeed_purge_all' ) ) { do_action( 'litespeed_purge_all', 'DIGITALÍSIMO SEO: ajustes' ); $done[] = 'litespeed'; }
+		// Sólo la de este sitio: en una red, WP Super Cache recibe el sitio y W3 Total Cache (que vacía toda la red) no se llama.
+		$multi = is_multisite();
 		foreach ( array( 'rocket_clean_domain' => 'wp-rocket', 'w3tc_flush_all' => 'w3-total-cache', 'wp_cache_clear_cache' => 'wp-super-cache', 'sg_cachepress_purge_cache' => 'sg-optimizer' ) as $fn => $name ) {
-			if ( ! function_exists( $fn ) ) continue;
-			try { $fn(); $done[] = $name; } catch ( \Throwable $e ) { continue; }
+			if ( ! function_exists( $fn ) || ( $multi && 'w3tc_flush_all' === $fn ) ) continue;
+			try { if ( 'wp_cache_clear_cache' === $fn && $multi ) $fn( (int) get_current_blog_id() ); else $fn(); $done[] = $name; } catch ( \Throwable $e ) { continue; }
 		}
 		if ( isset( $GLOBALS['wp_fastest_cache'] ) && is_object( $GLOBALS['wp_fastest_cache'] ) && method_exists( $GLOBALS['wp_fastest_cache'], 'deleteCache' ) ) { $GLOBALS['wp_fastest_cache']->deleteCache( true ); $done[] = 'wp-fastest-cache'; }
 		if ( function_exists( 'do_action' ) ) do_action( 'digitalisimo_seo_settings_purged', $done );
