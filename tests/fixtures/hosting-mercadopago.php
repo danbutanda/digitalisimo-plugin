@@ -100,7 +100,7 @@ add_filter( 'pre_http_request', function ( $pre, $args, $url ) {
 			if ( 'canceled' === $x['status'] ) return mp_json( array( 'message' => 'You can not modify a cancelled preapproval', 'status' => 400 ), 400 );
 			if ( isset( $body['auto_recurring']['start_date'] ) ) { if ( ! $m['move_ok'] ) return mp_json( array( 'message' => 'start_date can not be modified', 'status' => 400 ), 400 ); $x['next_payment_date'] = $body['auto_recurring']['start_date']; }
 			if ( isset( $body['status'] ) ) $x['status'] = $body['status'];
-			if ( isset( $body['external_reference'] ) ) $x['external_reference'] = (string) $body['external_reference'];
+			if ( isset( $body['external_reference'] ) ) { if ( ! empty( $m['ref_fail'] ) ) return mp_json( array( 'message' => 'external_reference can not be modified', 'status' => 400 ), 400 ); $x['external_reference'] = (string) $body['external_reference']; }
 			if ( isset( $body['card_token_id'] ) ) { if ( ! isset( $m['tokens'][ $body['card_token_id'] ] ) || isset( $m['used'][ $body['card_token_id'] ] ) ) return mp_json( array( 'message' => 'Invalid card token', 'status' => 400 ), 400 ); $m['used'][ $body['card_token_id'] ] = true; }
 			if ( isset( $body['auto_recurring']['transaction_amount'] ) ) $x['auto_recurring']['transaction_amount'] = $body['auto_recurring']['transaction_amount'];
 			return mp_json( $x );
