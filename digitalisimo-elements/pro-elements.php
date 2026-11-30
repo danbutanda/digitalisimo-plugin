@@ -3,7 +3,7 @@
  * Plugin Name: DIGITALÍSIMO Elements
  * Description: Constructor visual completo de DIGITALÍSIMO: editor, funciones avanzadas, kits, plantillas y widgets propios en un solo plugin, compatible con el contenido, los kits y los complementos ya creados para el constructor.
  * Plugin URI: https://github.com/danbutanda/digitalisimo-plugin
- * Version: 4.3.0.205
+ * Version: 4.3.0.206
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-elements
  * Author: DIGITALÍSIMO
  * Author URI: https://digitalisimo.mx/
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // Exit if accessed directly.
 }
 
-define( 'DIGITALISIMO_ELEMENTS_VERSION', '4.3.0.205' );
+define( 'DIGITALISIMO_ELEMENTS_VERSION', '4.3.0.206' );
 define( 'DIGITALISIMO_ELEMENTS_FILE', __FILE__ );
 // Las opciones que el constructor lee en cada petición, en una sola consulta antes de cargarlo, y el MCP del
 // navegador a demanda (digitalisimo-admin-load.php).
@@ -28,6 +28,21 @@ Digitalisimo_Elements_Admin_Load::init();
 // Núcleo de Elementor incluido: se carga antes que todo lo demás y sólo si el plugin Elementor no está activo.
 require_once __DIR__ . '/digitalisimo-core.php';
 Digitalisimo_Elements_Core::load();
+// Alias de URL del escritorio y del editor (marca propia, D-3): se traducen ya, antes de que el núcleo, sus guardas de
+// widgets (`Unknown_Guard`, `Inert`) o su App lean `action` y `page` de la petición.
+require_once __DIR__ . '/modules/digitalisimo-marca/class-map.php';
+require_once __DIR__ . '/modules/digitalisimo-marca/class-toggle.php';
+require_once __DIR__ . '/modules/digitalisimo-marca/class-admin-urls.php';
+require_once __DIR__ . '/modules/digitalisimo-marca/class-transform.php';
+require_once __DIR__ . '/modules/digitalisimo-marca/class-front-layer.php';
+\Digitalisimo\Elements\Marca\Admin_Urls::translate_request();
+// Paquete transformado (marca propia, opción A): las URL de lo publicado con otro nombre, o los originales desplegados
+// si la marca está apagada. Va antes de que el núcleo calcule ELEMENTOR_URL (al cargar su archivo, ya hecho, sólo
+// define constantes que se usan después de plugins_loaded).
+require_once __DIR__ . '/modules/digitalisimo-marca/class-addons.php';
+require_once __DIR__ . '/modules/digitalisimo-marca/class-package.php';
+require_once __DIR__ . '/modules/digitalisimo-marca/class-editor-layer.php';
+\Digitalisimo\Elements\Marca\Package::boot();
 register_activation_hook( __FILE__, array( 'Digitalisimo_Elements_Core', 'activate' ) );
 // La lista de opciones que se piden juntas es una caché: se borra al desactivar.
 register_deactivation_hook( __FILE__, array( 'Digitalisimo_Elements_Admin_Load', 'deactivate' ) );
@@ -177,6 +192,9 @@ function pro_elements_load_plugin_func() {
 	\Digitalisimo\Elements\Services\Module::init();
 
 	// MCP del constructor: el CSS de cada documento que cambia una herramienta queda al día (docs/ELEMENTS_MCP_CSS.md).
+	require_once __DIR__ . '/modules/digitalisimo-marca/class-module.php';
+	\Digitalisimo\Elements\Marca\Module::init();
+
 	require_once __DIR__ . '/modules/digitalisimo-mcp/class-module.php';
 	\Digitalisimo\Elements\Mcp\Module::init();
 
