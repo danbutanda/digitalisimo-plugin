@@ -265,7 +265,7 @@ $S::reconcile( $sa, $e - 13 * DAY_IN_SECONDS );
 check( $puts === count( mp_calls( 'PUT', '/preapproval/' . $sub['id'] ) ), 'Dentro de la ventana del cobro, tampoco' );
 $S::reconcile( $sa, $e - 60 * DAY_IN_SECONDS + 1 );
 $put = mp_calls( 'PUT', '/preapproval/' . $sub['id'] );
-check( $puts + 1 === count( $put ) && 2436.0 === end( $put )['body']['auto_recurring']['transaction_amount'] && 2436.0 === $S::sub( $sa, 'main' )['amount'], 'Pasado el plazo y fuera de la ventana: el monto nuevo se pone en Mercado Pago' );
+check( $puts + 1 === count( $put ) && 2436.0 === (float) end( $put )['body']['auto_recurring']['transaction_amount'] && 2436.0 === (float) $S::sub( $sa, 'main' )['amount'], 'Pasado el plazo y fuera de la ventana: el monto nuevo se pone en Mercado Pago · ' . json_encode( array( $puts, count( $put ), end( $put ), $S::sub( $sa, 'main' ), array_slice( (array) $P::svc( $sa, 'log' ), -3 ) ) ) );
 update_post_meta( 20, '_digitalisimo_precio_renovacion', '509' );
 
 // ── 11. Aviso perdido: la conciliación lo encuentra ─────────────────────────────────────────────────────────────
