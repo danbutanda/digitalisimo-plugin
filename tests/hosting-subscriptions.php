@@ -161,6 +161,8 @@ $GLOBALS['queue'] = array();
 $P::daily( $exp2 + 8 * DAY_IN_SECONDS );
 check( ! svcq( 'digitalisimo_hosting_suspend' ) && 'active' === $P::svc( $s, 'status' ), 'Mientras Mercado Pago reintenta, no se suspende aunque pase la gracia' );
 $GLOBALS['mp']['ap'][ $ap2 ]['status'] = 'processed';
+// Como Mercado Pago: cerrada la cuota, el siguiente cobro pasa al periodo siguiente.
+$GLOBALS['mp']['pre'][ $sub['id'] ]['next_payment_date'] = mp_iso( Digitalisimo_Hosting_Provisioning::add_months( strtotime( $GLOBALS['mp']['pre'][ $sub['id'] ]['next_payment_date'] ), 12 ) );
 mp_webhook( 'subscription_authorized_payment', $ap2, SECRET ); digi_run_queue();
 $fb = $P::svc( $s, 'mp_fallback' );
 $m = last_mail( 'ana@anual.com' );
