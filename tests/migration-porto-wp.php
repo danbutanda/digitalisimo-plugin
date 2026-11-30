@@ -36,7 +36,14 @@ function wp_json_encode( $v, $f = 0 ) { return json_encode( $v, $f ); }
 // Como WordPress: update_metadata() pasa el valor por wp_unslash().
 function get_post_meta( $id, $k, $single = false ) { return $GLOBALS['META'][ $id ][ $k ] ?? ''; }
 function update_post_meta( $id, $k, $v ) { $GLOBALS['META'][ $id ][ $k ] = wp_unslash( $v ); return true; }
-function delete_post_meta( $id, $k ) { unset( $GLOBALS['META'][ $id ][ $k ] ); return true; }
+function delete_post_meta( $id, $k ) {
+	if ( ! empty( $GLOBALS['DIE_AFTER_KIT'] ) && '_elementor_css' === $k && (int) get_option( 'elementor_active_kit' ) === (int) $id ) {
+		unset( $GLOBALS['DIE_AFTER_KIT'] );
+		throw new RuntimeException( 'la petición murió justo después de escribir el kit' );
+	}
+	unset( $GLOBALS['META'][ $id ][ $k ] );
+	return true;
+}
 function get_option( $k, $d = false ) { return array_key_exists( $k, $GLOBALS['OPT'] ) ? $GLOBALS['OPT'][ $k ] : $d; }
 function update_option( $k, $v, $a = null ) { $GLOBALS['OPT'][ $k ] = $v; return true; }
 function delete_option( $k ) { unset( $GLOBALS['OPT'][ $k ] ); return true; }
@@ -66,9 +73,10 @@ function wp_get_attachment_url( $id ) { return $GLOBALS['ATTACH'][ $id ] ?? ''; 
 function post_type_exists( $t ) { return false; }
 function wp_get_themes() { return array(); }
 function wp_upload_dir() { return array( 'basedir' => '/no-existe', 'baseurl' => 'http://example.test/wp-content/uploads' ); }
-function get_theme_mod( $k ) { return $GLOBALS['MODS'][ $k ] ?? false; }
-function set_theme_mod( $k, $v ) { $GLOBALS['MODS'][ $k ] = $v; }
-function remove_theme_mod( $k ) { unset( $GLOBALS['MODS'][ $k ] ); }
+// Ajustes del tema activo, como WordPress: en la opción theme_mods_<tema activo>.
+function get_theme_mod( $k ) { $m = get_option( 'theme_mods_' . get_stylesheet() ); return is_array( $m ) && isset( $m[ $k ] ) ? $m[ $k ] : false; }
+function set_theme_mod( $k, $v ) { $m = get_option( 'theme_mods_' . get_stylesheet() ); $m = is_array( $m ) ? $m : array(); $m[ $k ] = $v; update_option( 'theme_mods_' . get_stylesheet(), $m ); }
+function remove_theme_mod( $k ) { $m = get_option( 'theme_mods_' . get_stylesheet() ); unset( $m[ $k ] ); update_option( 'theme_mods_' . get_stylesheet(), $m ); }
 function home_url( $p = '' ) { return ( $GLOBALS['HOME'] ?? 'http://example.test' ) . $p; }
 function get_template() { return $GLOBALS['TEMPLATE']; }
 function get_stylesheet() { return $GLOBALS['TEMPLATE']; }
@@ -242,6 +250,60 @@ $att               = static function ( $id ) {
 };
 check( null === Porto::local_media( array( 'id' => 7, 'url' => 'https://demo.example/wp-content/uploads/2019/logo.png' ), 'http://example.test/', $att ), 'M6: el id de una demo que aquí es otra imagen no se usa' );
 check( array( 'id' => 7, 'url' => 'http://example.test/wp-content/uploads/2023/otra.png' ) === Porto::local_media( array( 'id' => 7, 'url' => 'https://produccion.example/wp-content/uploads/2023/otra.png' ), 'http://example.test/', $att ), 'el mismo archivo copiado de producción sí' );
+
+/* Segunda revisión (2026-11-30). */
+// A2: en la primera conversión, la marca F8 va dentro de la copia de la migración de contenido.
+$GLOBALS['META'][40]['_elementor_data']         = $orig;
+$GLOBALS['META'][40]['_digitalisimo_ep_backup'] = json_encode( array( 'time' => 2900, 'data' => 'ORIGINAL-EP', 'f8' => array( 'v' => 1, 'hash' => md5( $orig ) ) ) );
+Porto::convert_document( 40, array() );
+$mark = json_decode( (string) ( $GLOBALS['META'][40]['_digitalisimo_ep_f8'] ?? '' ), true );
+check( is_array( $mark ) && md5( $GLOBALS['META'][40]['_elementor_data'] ) === $mark['hash'], 'A2: la marca F8 de dentro de la copia pasa a su meta con lo escrito por Porto' );
+check( $ep_revert( 40 ) && 'ORIGINAL-EP' === $GLOBALS['META'][40]['_elementor_data'], 'A2: --revert lo devuelve (no lo toma por editado)' );
+
+// N1: convertido por una versión anterior (sin la marca FIRST).
+$GLOBALS['META'][50]['_elementor_data']           = 'CONVERTIDO';
+$GLOBALS['META'][50]['_digitalisimo_porto_backup'] = 'ORIGINAL-VIEJO';
+$GLOBALS['META'][50]['_digitalisimo_porto_mark']   = md5( 'CONVERTIDO' );
+$GLOBALS['META'][5]['_digitalisimo_porto_backup']  = '{"viejo":1}'; // Copia del kit de una versión anterior.
+$back = Porto::revert_documents( Porto::revert_plan(), false );
+check( 'ORIGINAL-VIEJO' === $GLOBALS['META'][50]['_elementor_data'], 'N1: lo convertido sin la marca nueva y sin otra copia vuelve a su original' );
+check( isset( $GLOBALS['META'][5]['_digitalisimo_porto_backup'] ), 'N1: la copia vieja del kit no se toma por un documento ni se borra' );
+$GLOBALS['META'][51]['_elementor_data']           = 'CONVERTIDO';
+$GLOBALS['META'][51]['_digitalisimo_porto_backup'] = 'ORIGINAL-51';
+$GLOBALS['META'][51]['_digitalisimo_ep_backup']    = json_encode( array( 'time' => 1, 'data' => 'X' ) );
+Porto::revert_documents( Porto::revert_plan(), false );
+check( isset( $GLOBALS['META'][51]['_digitalisimo_porto_backup'] ), 'N1: sin la marca y con la copia de contenido aún ahí, la de Porto no se borra' );
+
+// N2: la petición muere justo después de escribir el kit; la vuelta siguiente y la vuelta atrás dejan el kit de antes.
+$GLOBALS['META'][5]['_elementor_page_settings'] = $kit0;
+$GLOBALS['DIE_AFTER_KIT']                       = true;
+try {
+	Porto::live( true );
+} catch ( RuntimeException $e ) {
+	$died = true;
+}
+check( ! empty( $died ) && '#0088cc' === $GLOBALS['META'][5]['_elementor_page_settings']['link_normal_color'], 'N2: murió con el kit ya escrito' );
+Porto::live( true ); // La vuelta siguiente (rama «ya cambiado» de Migrar).
+Porto::live( false ); // La verificación falla y vuelve a Porto.
+check( '#AA0000' === $GLOBALS['META'][5]['_elementor_page_settings']['link_normal_color'] && $css === $GLOBALS['META'][5]['_elementor_page_settings']['custom_css'], 'N2: el kit vuelve al de antes aunque la petición muriera a mitad' );
+
+// N3: el logo se quita de los ajustes del tema donde se puso, nunca de los de Porto.
+$GLOBALS['TYPES'][9]                    = 'attachment';
+$GLOBALS['ATTACH'][9]                   = 'http://example.test/wp-content/uploads/logo.png';
+$GLOBALS['OPT']['porto_settings']['logo'] = array( 'id' => 9, 'url' => 'http://example.test/wp-content/uploads/logo.png' );
+$GLOBALS['OPT']['theme_mods_porto']     = array( 'custom_logo' => 9 );
+$GLOBALS['TEMPLATE']                    = 'digitalisimo-theme';
+Porto::live( true );
+check( 9 === ( $GLOBALS['OPT']['theme_mods_digitalisimo-theme']['custom_logo'] ?? 0 ), 'el logo de Porto pasa al tema propio' );
+$GLOBALS['TEMPLATE'] = 'porto';
+Porto::live( false );
+check( ! isset( $GLOBALS['OPT']['theme_mods_digitalisimo-theme']['custom_logo'] ) && 9 === ( $GLOBALS['OPT']['theme_mods_porto']['custom_logo'] ?? 0 ), 'N3: al volver se quita del tema propio y Porto conserva el suyo' );
+
+// N4: con el estado de otra dirección (un clon), revert_site() no borra lo que dice qué había antes.
+$GLOBALS['HOME'] = 'http://clon.example';
+Porto::revert_site();
+check( is_array( get_option( Porto::STATE ) ), 'N4: el estado de otra dirección no se borra' );
+unset( $GLOBALS['HOME'] );
 
 echo $fails ? "FALLA: $fails de " . ( $ok + $fails ) . "\n" : "OK: $ok comprobaciones\n";
 exit( $fails ? 1 : 0 );

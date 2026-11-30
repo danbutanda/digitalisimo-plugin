@@ -1229,8 +1229,13 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		if ( '' === $mark || md5( $raw ) === $mark ) {
 			update_post_meta( $post_id, self::MARK, md5( $json ) );
 		}
-		// Como Aliases (Playground P9): la marca F8 de la migración de contenido sigue a lo que escribe la misma tarea.
+		// Como Aliases (Playground P9): la marca F8 de la migración de contenido sigue a lo que escribe la misma tarea. Se lee
+		// como Migration::f8_mark(): de su meta o, en la primera conversión, de dentro de su copia; se escribe en la meta.
 		$f8 = json_decode( (string) get_post_meta( $post_id, self::EP_F8, true ), true );
+		if ( ! is_array( $f8 ) ) {
+			$ep = json_decode( (string) get_post_meta( $post_id, self::EP_BACKUP, true ), true );
+			$f8 = is_array( $ep ) && is_array( $ep['f8'] ?? null ) ? $ep['f8'] : null;
+		}
 		if ( is_array( $f8 ) && md5( $raw ) === (string) ( $f8['hash'] ?? '' ) ) {
 			$f8['hash'] = md5( $json );
 			update_post_meta( $post_id, self::EP_F8, wp_slash( (string) wp_json_encode( $f8 ) ) );
@@ -1454,16 +1459,24 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			$state = self::put_catalog( $state, $porto );
 			$logo  = is_array( $porto['logo'] ?? null ) ? self::local_media( $porto['logo'], (string) home_url( '/' ), self::attachment_url() ) : null;
 			if ( $logo && $logo['id'] && ! get_theme_mod( 'custom_logo' ) ) {
+				// Anotado antes de ponerlo, con el tema donde se pone (sus ajustes son los que se limpian al volver).
+				$state['logo'] = array( 'id' => (int) $logo['id'], 'theme' => (string) get_stylesheet() );
+				update_option( self::STATE, $state, false );
 				set_theme_mod( 'custom_logo', (int) $logo['id'] );
-				$state['logo'] = (int) $logo['id'];
 			}
 			update_option( self::FRONT, self::front_settings( $porto ), true );
 			$notes = array_merge( $notes, self::carry_custom_css( (string) ( $state['stylesheet'] ?? '' ) ) );
 		} else {
 			$state = self::drop_kit( $state );
 			$state = self::drop_catalog( $state );
-			if ( ! empty( $state['logo'] ) && (int) get_theme_mod( 'custom_logo' ) === (int) $state['logo'] ) {
-				remove_theme_mod( 'custom_logo' );
+			$logo = (array) ( $state['logo'] ?? array() );
+			if ( ! empty( $logo['theme'] ) ) {
+				// En los ajustes del tema donde se puso (el propio), nunca en los de Porto, que ya vuelve a estar activo.
+				$mods = get_option( 'theme_mods_' . $logo['theme'] );
+				if ( is_array( $mods ) && (int) ( $mods['custom_logo'] ?? 0 ) === (int) ( $logo['id'] ?? -1 ) ) {
+					unset( $mods['custom_logo'] );
+					update_option( 'theme_mods_' . $logo['theme'], $mods );
+				}
 			}
 			unset( $state['logo'] );
 			delete_option( self::FRONT );
@@ -1522,6 +1535,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 				$kit[ $list ] = self::merge_by_id( is_array( $cur[ $list ] ?? null ) ? $cur[ $list ] : array(), $kit[ $list ] );
 			}
 		}
+		$put = array();
 		foreach ( $kit as $key => $value ) {
 			if ( array_key_exists( $key, $rec['written'] ) && ( $cur[ $key ] ?? null ) !== $rec['written'][ $key ] ) {
 				continue; // Una persona lo cambió después de la escritura anterior.
@@ -1529,6 +1543,13 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			if ( ! array_key_exists( $key, $rec['before'] ) ) {
 				$rec['before'][ $key ] = array_key_exists( $key, $cur ) ? array( 'v' => $cur[ $key ] ) : null;
 			}
+			$put[ $key ] = $value;
+		}
+		// Lo de antes queda guardado ANTES de escribir el kit: si la petición muere a mitad, la vuelta siguiente no toma
+		// los valores de Porto como «lo de antes».
+		$state['kit'] = $rec;
+		update_option( self::STATE, $state, false );
+		foreach ( $put as $key => $value ) {
 			$cur[ $key ]            = $value;
 			$rec['written'][ $key ] = $value;
 		}
@@ -1747,7 +1768,19 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 	 */
 	public static function revert_plan() {
 		global $wpdb;
-		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value = '1'", self::FIRST ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$out = array();
+		$kit = (int) get_option( 'elementor_active_kit' );
+		foreach ( array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s", self::BACKUP ) ) ) as $post_id ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			if ( $kit === $post_id ) {
+				continue; // Copia del kit de una versión anterior: no es un documento.
+			}
+			$first = (string) get_post_meta( $post_id, self::FIRST, true );
+			// Sin la marca (convertido por una versión anterior): la copia de Porto es la original si no hay otra.
+			if ( '1' === $first || ( '' === $first && '' === (string) get_post_meta( $post_id, self::EP_BACKUP, true ) ) ) {
+				$out[] = $post_id;
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -1761,7 +1794,11 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		global $wpdb;
 		$out = array( 'documents' => 0, 'skipped' => array() );
 		$all = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s", self::BACKUP ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$kit = (int) get_option( 'elementor_active_kit' );
 		foreach ( $all as $post_id ) {
+			if ( $kit === $post_id ) {
+				continue;
+			}
 			if ( in_array( $post_id, $ids, true ) ) {
 				$cur  = (string) get_post_meta( $post_id, '_elementor_data', true );
 				$mark = (string) get_post_meta( $post_id, self::MARK, true );
@@ -1775,8 +1812,9 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 				delete_post_meta( $post_id, '_elementor_css' );
 				delete_post_meta( $post_id, '_elementor_element_cache' );
 				++$out['documents'];
-			} elseif ( '' !== (string) get_post_meta( $post_id, self::EP_BACKUP, true ) ) {
-				continue; // La migración de contenido no lo devolvió (editado): la copia de Porto se queda.
+			} elseif ( '' !== (string) get_post_meta( $post_id, self::EP_BACKUP, true ) || '0' !== (string) get_post_meta( $post_id, self::FIRST, true ) ) {
+				// La migración de contenido no lo devolvió (editado), o esta copia no se sabe posterior a la suya: se queda.
+				continue;
 			}
 			foreach ( array( self::BACKUP, self::BACKUP_TIME, self::MARK, self::FIRST ) as $key ) {
 				delete_post_meta( $post_id, $key );
@@ -1803,7 +1841,10 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			return false;
 		}
 		$state = get_option( self::STATE );
-		if ( is_array( $state ) && (string) ( $state['home'] ?? '' ) === (string) home_url( '/' ) ) {
+		if ( is_array( $state ) && (string) ( $state['home'] ?? '' ) !== (string) home_url( '/' ) ) {
+			return false; // Estado de otra dirección (un clon): no se toca ni se borra lo que dice qué había antes.
+		}
+		if ( is_array( $state ) ) {
 			self::live( false );
 		}
 		foreach ( get_posts( array( 'post_type' => array( 'elementor_library', 'elementor_snippet' ), 'post_status' => 'any', 'numberposts' => -1, 'fields' => 'ids', 'meta_key' => self::MADE ) ) as $id ) { // phpcs:ignore WordPress.DB.SlowDBQuery

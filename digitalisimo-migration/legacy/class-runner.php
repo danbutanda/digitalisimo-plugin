@@ -1121,8 +1121,8 @@ final class Runner {
 
 	/** Tras los alias: el tema Porto si el sitio lo tiene (lo que produce pasa en esta misma pasada a widgets propios), y PRO. */
 	private static function after_aliases( array $state ) {
-		// Con Porto activo, o con widgets de Porto en algún documento (unas opciones de Porto que quedaron no bastan).
-		if ( self::has( 'Porto', 'present' ) && Porto::present() && ( 'porto' === get_template() || Porto::documents( 0, 1 ) ) ) {
+		// Sólo con Porto (o un hijo suyo) activo: con otro tema, sus widgets no se pintan y convertirlos cambiaría lo que se ve.
+		if ( self::has( 'Porto', 'present' ) && function_exists( 'get_template' ) && 'porto' === get_template() ) {
 			return self::next( $state, 'porto', count( Porto::documents() ) );
 		}
 		return self::next( $state, 'pro', self::pro_total() );
@@ -1158,7 +1158,7 @@ final class Runner {
 			return $state;
 		}
 		// Las piezas del sitio sólo con Porto activo (apply_site() también lo exige).
-		$site = 'porto' === get_template() ? Porto::apply_site( false, false, ! empty( $state['porto_carousel'] ), $ctx, (int) ( $state['user'] ?? 0 ) ) : array();
+		$site = function_exists( 'get_template' ) && 'porto' === get_template() ? Porto::apply_site( false, false, ! empty( $state['porto_carousel'] ), $ctx, (int) ( $state['user'] ?? 0 ) ) : array();
 		foreach ( (array) ( $site['notes'] ?? array() ) as $note ) {
 			$state['porto_notes'][ md5( $note ) ] = $note;
 		}
