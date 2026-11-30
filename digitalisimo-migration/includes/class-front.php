@@ -222,8 +222,10 @@ final class Front {
 		}
 		$hello_inline = array( 'hello-elementor-inline-css', 'hello-elementor-theme-style-inline-css', 'hello-elementor-header-footer-inline-css' );
 		$gone         = array_values( array_diff( array_filter( (array) ( $was['inline'] ?? array() ), static function ( $id ) use ( $hello_inline, $porto ) {
-			if ( $porto && 1 === preg_match( '/^(porto|styles-child)/i', (string) $id ) ) {
-				return false; // Bloques de Porto (variables, estilos dinámicos, constructor): los sustituye la conversión.
+			if ( $porto && 1 === preg_match( '/^(porto|styles-child|classic-theme-styles|wp-block-library-theme)/i', (string) $id ) ) {
+				// Bloques de Porto (variables, estilos dinámicos, constructor), que sustituye la conversión, y los del núcleo que
+				// dependen del tema: los de un tema clásico sin theme.json y los de `wp-block-styles`, que Porto declara.
+				return false;
 			}
 			return ! in_array( (string) $id, $hello_inline, true ); // Sólo los de Hello: el bloque de un hijo sí cuenta.
 		} ), (array) ( $now['inline'] ?? array() ) ) );
@@ -248,7 +250,7 @@ final class Front {
 	 * porto-functionality) o por su handle (porto-*, styles-child, redux-custom-fonts). Pura.
 	 */
 	public static function porto_sheet( $id, $path, array $child_dirs = array() ) {
-		if ( 1 === preg_match( '#/themes/porto/|/uploads/porto_styles/|/uploads/redux/custom-fonts/|/plugins/porto-functionality/#i', (string) $path ) || 1 === preg_match( '/^(porto|styles-child|redux-custom-fonts)/i', (string) $id ) ) {
+		if ( 1 === preg_match( '#/themes/porto/|/uploads/porto_styles/|/uploads/redux/custom-fonts/|/plugins/porto-functionality/#i', (string) $path ) || 1 === preg_match( '/^(porto|styles-child|redux-custom-fonts|classic-theme-styles|wp-block-library-theme)/i', (string) $id ) ) {
 			return true;
 		}
 		foreach ( $child_dirs as $dir ) {
