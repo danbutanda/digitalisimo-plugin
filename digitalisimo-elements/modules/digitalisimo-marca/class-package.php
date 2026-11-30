@@ -161,8 +161,13 @@ final class Package {
 		return array( 'dir' => $root . $name, 'url' => rtrim( $url, '/' ) . '/' . $name );
 	}
 
+	/**
+	 * ¿Están los originales copiados y el servidor los sirve? (`.sin-http`: la comprobación por HTTP vio que `uploads`
+	 * niega esos tipos de archivo, revisión F3-2; entonces siguen saliendo por PHP).
+	 */
 	public static function deployed(): bool {
-		return is_file( self::base()['dir'] . '/.listo' );
+		$dir = self::base()['dir'];
+		return is_file( $dir . '/.listo' ) && ! is_file( $dir . '/.sin-http' );
 	}
 
 	/** ¿La carpeta en uso quedó marcada para retirar (otro sitio de la red encendió la marca)? */
@@ -269,15 +274,60 @@ final class Package {
 		if ( self::cli() || self::deployed() ) {
 			return;
 		}
+		$dir = self::base()['dir'];
 		if ( function_exists( 'fastcgi_finish_request' ) ) {
 			@fastcgi_finish_request(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		} elseif ( function_exists( 'litespeed_finish_request' ) ) {
 			@litespeed_finish_request(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		}
 		@ignore_user_abort( true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-		if ( self::ensure() ) {
-			self::purge_caches();
+		if ( is_file( $dir . '/.sin-http' ) ? self::in_backoff() : ! self::ensure() ) {
+			return;
 		}
+		// Que el servidor sirva lo copiado (un `uploads` endurecido puede negar JS, JSON o SVG): si no, se sigue por PHP.
+		$problem = self::http_check();
+		if ( '' !== $problem ) {
+			@file_put_contents( $dir . '/.sin-http', $problem ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+			self::record_failure( self::version(), 'el servidor no sirve los archivos copiados en uploads (' . $problem . ')' );
+			return;
+		}
+		if ( is_file( $dir . '/.sin-http' ) ) {
+			@unlink( $dir . '/.sin-http' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			if ( function_exists( 'delete_option' ) ) {
+				delete_option( self::FAIL_OPTION );
+			}
+		}
+		self::purge_caches();
+	}
+
+	/**
+	 * Pide por HTTP un archivo copiado de cada tipo (JS, CSS, SVG, JSON). '' si responden 200 o si no se puede saber (el
+	 * sitio no se llama a sí mismo); si no, el primero que falló y su código.
+	 */
+	public static function http_check(): string {
+		if ( ! function_exists( 'wp_remote_get' ) || ! function_exists( 'wp_remote_retrieve_response_code' ) ) {
+			return '';
+		}
+		$base  = self::base();
+		$stamp = json_decode( (string) @file_get_contents( $base['dir'] . '/.listo' ), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+		$picks = array();
+		foreach ( array_keys( is_array( $stamp ) && is_array( $stamp['list'] ?? null ) ? $stamp['list'] : array() ) as $rel ) {
+			$ext = strtolower( (string) pathinfo( (string) $rel, PATHINFO_EXTENSION ) );
+			if ( in_array( $ext, array( 'js', 'css', 'svg', 'json' ), true ) && ! isset( $picks[ $ext ] ) ) {
+				$picks[ $ext ] = (string) $rel;
+			}
+		}
+		foreach ( $picks as $rel ) {
+			$res = wp_remote_get( $base['url'] . '/' . implode( '/', array_map( 'rawurlencode', explode( '/', $rel ) ) ), array( 'timeout' => 5, 'redirection' => 2, 'sslverify' => false ) );
+			if ( function_exists( 'is_wp_error' ) && is_wp_error( $res ) ) {
+				continue;
+			}
+			$code = (int) wp_remote_retrieve_response_code( $res );
+			if ( 200 !== $code ) {
+				return 'HTTP ' . $code . ' en ' . $rel;
+			}
+		}
+		return '';
 	}
 
 	/** Despliega si no hay un fallo reciente (espera creciente). `cerrojo`: otra petición lo está haciendo. */

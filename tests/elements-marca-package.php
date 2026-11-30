@@ -168,6 +168,16 @@ function content_url( $p = '' ) {
 function plugins_url( $p = '', $f = '' ) {
 	return 'https://ensayo.test/wp-content/plugins/digitalisimo-elements' . ( '' !== $p ? '/' . ltrim( $p, '/' ) : '' );
 }
+function wp_remote_get( $url, $args = array() ) {
+	$GLOBALS['http_log'][] = $url;
+	return array( 'code' => isset( $GLOBALS['http'] ) ? (int) call_user_func( $GLOBALS['http'], $url ) : 200 );
+}
+function wp_remote_retrieve_response_code( $r ) {
+	return $r['code'] ?? 0;
+}
+function is_wp_error( $r ) {
+	return false;
+}
 function admin_url( $p = '' ) {
 	return 'https://ensayo.test/wp-admin/' . ltrim( $p, '/' );
 }
@@ -711,6 +721,28 @@ Package::remove_all();
 check( is_file( $tmp . '/fuera/no-borrar.txt' ) && is_dir( $up . '/base-otro' ) && ! is_dir( $base ) && ! is_file( $base . '.lock' ), 'K12 (F3-2) al desactivar no se sigue un enlace simbólico ni se toca lo que no es base-<número>', glob( $up . '/*' ) );
 @unlink( $up . '/base-9.9.1' );
 @rmdir( $up . '/base-otro' );
+
+// K13: revisión F3-2, fuera del diff: la copia se comprueba por HTTP (un uploads endurecido que niega JS, JSON o SVG).
+delete_option( Package::FAIL_OPTION );
+Package::remove_all();
+$GLOBALS['http_log'] = array();
+$GLOBALS['http']     = static function ( $url ) {
+	return preg_match( '/\.js$/', $url ) ? 403 : 200;
+};
+Package::reset( null, 'off' );
+Package::deploy_later();
+$f13 = Package::failure();
+Package::reset( null, 'off' );
+Package::resolve();
+check( is_file( $base . '/.listo' ) && ! Package::deployed() && Package::fallback() && false !== strpos( $f13['error'], 'HTTP 403' ) && 0 === strpos( Package::map_url( $u . 'motor/assets/css/frontend.min.css' ), 'https://ensayo.test/wp-admin/admin-ajax.php?' ), 'K13 (F3-2) si el servidor no sirve lo copiado (403 a los .js), se sigue por PHP y queda anotado con el motivo', array( $f13, $GLOBALS['http_log'] ) );
+$GLOBALS['http'] = static function ( $url ) {
+	return 200;
+};
+delete_option( Package::FAIL_OPTION ); // pasó la espera
+Package::reset( null, 'off' );
+Package::deploy_later();
+check( Package::deployed() && ! is_file( $base . '/.sin-http' ) && 0 === Package::failure()['fails'], 'K13 (F3-2) cuando el servidor ya los sirve, se usa la copia' );
+unset( $GLOBALS['http'] );
 
 // K11: revisión F3, P-5. ------------------------------------------------------------------------------------------------
 delete_option( Package::FAIL_OPTION );
