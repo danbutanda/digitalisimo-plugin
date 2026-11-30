@@ -7,6 +7,7 @@
  * documentación de api3.json (https://www.dynadot.com/domain/api3.html): «<Comando>Response» con ResponseCode 0 (bien)
  * o -1 (error), Status y Error. Los textos de error que no salieron en la prueba real son supuestos.
  * Con $GLOBALS['dd']['replay'] = 'archivo' se contesta tal cual la respuesta grabada tests/fixtures/dynadot/archivo.json.
+ * Con $GLOBALS['dd']['replay'] = array( 'comando' => 'archivo', … ) cada comando contesta con su archivo grabado.
  *
  * Estado en $GLOBALS['dd']: dominios de la cuenta (dominio => vencimiento), ocupados, premium, saldo en USD, precios por
  * extensión (registro, renovación, transferencia), nameservers de la cuenta, contactos creados y cada llamada (comando,
@@ -50,7 +51,10 @@ add_filter(
 		$key = (string) ( $q['key'] ?? '' );
 		$params = $q; unset( $params['key'], $params['command'] );
 		$d['calls'][] = array( 'cmd' => $cmd, 'params' => $params, 'key' => $key, 'method' => $args['method'] ?? '', 'sandbox' => 0 === strpos( $url, 'https://api-sandbox.' ), 'body' => $args['body'] ?? null );
-		if ( ! empty( $d['replay'] ) ) return array( 'response' => array( 'code' => 200 ), 'body' => (string) file_get_contents( __DIR__ . '/dynadot/' . basename( $d['replay'] ) . '.json' ), 'headers' => array() );
+		// Un archivo para todo, o comando => archivo (una secuencia real: create_contact y register, server_list y set_ns…).
+		$file = is_array( $d['replay'] ?? null ) ? ( $d['replay'][ $cmd ] ?? '' ) : ( $d['replay'] ?? '' );
+		if ( is_array( $d['replay'] ?? null ) && '' === $file ) return dd_error( $cmd, 'sin respuesta grabada para ' . $cmd );
+		if ( '' !== $file ) return array( 'response' => array( 'code' => 200 ), 'body' => (string) file_get_contents( __DIR__ . '/dynadot/' . basename( $file ) . '.json' ), 'headers' => array() );
 		if ( 'down' === $d['mode'] ) return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out after 15001 milliseconds with 0 bytes received (' . $url . ')' );
 		if ( $d['http'] ) return array( 'response' => array( 'code' => (int) $d['http'] ), 'body' => '<html>error</html>', 'headers' => array() );
 		if ( 'auth' === $d['mode'] || DD_KEY !== $key ) return dd_error( $cmd, 'invalid key' );
