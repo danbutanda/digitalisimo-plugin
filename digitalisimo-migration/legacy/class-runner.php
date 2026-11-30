@@ -57,9 +57,9 @@ final class Runner {
 	const IDS_CHUNK  = 5000;
 	/** DIGITALÍSIMO Elements mínimo (V.3.3). */
 	const ELEMENTS_MIN = '4.3.0.170';
-	const STAGES      = array( 'prepare', 'platform_prepare', 'deactivate', 'platform_convert', 'recover', 'repair', 'convert', 'revisions', 'markers', 'platform', 'references', 'aliases', 'pro', 'pro_css', 'retire_late', 'report', 'finish' );
+	const STAGES      = array( 'prepare', 'platform_prepare', 'deactivate', 'platform_convert', 'recover', 'repair', 'convert', 'revisions', 'markers', 'platform', 'references', 'aliases', 'porto', 'pro', 'pro_css', 'retire_late', 'report', 'finish' );
 	/** Etapas que recorren documentos (o avanzan con cursor): sus intentos se cuentan por documento. */
-	const LOOP_STAGES = array( 'platform_convert', 'recover', 'convert', 'revisions', 'markers', 'aliases', 'pro', 'pro_css', 'retire_late', 'report' );
+	const LOOP_STAGES = array( 'platform_convert', 'recover', 'convert', 'revisions', 'markers', 'aliases', 'porto', 'pro', 'pro_css', 'retire_late', 'report' );
 	/** Pasos de plataforma (clases de `Legacy\Platform`, V.14 C5): con Element Pack cargado y tras convertir el contenido. */
 	const PREPARE_STEPS  = array( 'Theme_Builder', 'Fonts', 'Icons', 'Snippets', 'Sidebar' );
 	const PLATFORM_STEPS = array( 'Theme_Builder', 'Mega_Menu', 'Kit', 'Snippets', 'Swatches', 'Inventory' );
@@ -78,6 +78,7 @@ final class Runner {
 		'platform'         => 'Terminando plantillas, menús, kit y código',
 		'references'       => 'Buscando CSS que nombre widgets fusionados',
 		'aliases'          => 'Actualizando widgets fusionados',
+		'porto'            => 'Convirtiendo el tema Porto: sus widgets, cabecera, pie, tienda, ficha de producto y kit',
 		'pro'              => 'Convirtiendo los widgets de PRO a widgets propios',
 		'pro_css'          => 'Llevando a los widgets propios el CSS que nombra los de PRO',
 		'retire_late'      => 'Retirando Prime Slider',
@@ -116,7 +117,7 @@ final class Runner {
 
 	/** Carga el motor de conversión sólo cuando hace falta (AJAX, cron, CLI y las pantallas). */
 	public static function load() {
-		foreach ( array( 'Migration' => 'migration', 'Retire' => 'retire', 'Aliases' => 'aliases', 'Markers' => 'markers', 'Pro' => 'pro' ) as $class => $file ) {
+		foreach ( array( 'Migration' => 'migration', 'Retire' => 'retire', 'Aliases' => 'aliases', 'Markers' => 'markers', 'Pro' => 'pro', 'Porto' => 'porto' ) as $class => $file ) {
 			if ( ! class_exists( __NAMESPACE__ . '\\' . $class, false ) && is_readable( __DIR__ . '/class-' . $file . '.php' ) ) {
 				require_once __DIR__ . '/class-' . $file . '.php';
 			}
@@ -1098,7 +1099,7 @@ final class Runner {
 	private static function stage_references( array $state, $deadline ) {
 		if ( Aliases::unreadable() ) {
 			$state = self::warn( $state, 'No se pudieron leer los widgets fusionados de DIGITALÍSIMO Elements en esta petición: los alias no se actualizaron. Vuelve a pulsar Migrar.' );
-			return self::next( $state, 'pro', self::pro_total() );
+			return self::after_aliases( $state );
 		}
 		$total            = count( Aliases::documents() );
 		$state['blocked'] = $total ? Aliases::references() : array();
@@ -1115,7 +1116,57 @@ final class Runner {
 				$state['counts']['alias_elements'] += (int) $changes;
 			}
 		} );
-		return $complete && count( $batch ) < self::BATCH ? self::next( $state, 'pro', self::pro_total() ) : $state;
+		return $complete && count( $batch ) < self::BATCH ? self::after_aliases( $state ) : $state;
+	}
+
+	/** Tras los alias: el tema Porto si el sitio lo tiene (lo que produce pasa en esta misma pasada a widgets propios), y PRO. */
+	private static function after_aliases( array $state ) {
+		// Sólo con Porto (o un hijo suyo) activo: con otro tema, sus widgets no se pintan y convertirlos cambiaría lo que se ve.
+		if ( self::has( 'Porto', 'present' ) && function_exists( 'get_template' ) && 'porto' === get_template() ) {
+			return self::next( $state, 'porto', count( Porto::documents() ) );
+		}
+		return self::next( $state, 'pro', self::pro_total() );
+	}
+
+	/**
+	 * Tema Porto (Porto): sus widgets `porto_*` y carruseles en cada documento, por lotes, y al final las piezas del sitio
+	 * (cabecera, pie, tienda y ficha como plantillas en borrador, el fragmento de JS, el kit y las tarjetas). Las plantillas
+	 * se publican cuando Migrar cambia al tema propio (Full) y vuelven a borrador si vuelve a Porto. Antes de la etapa de
+	 * PRO: los widgets de PRO que salen de aquí pasan a widgets propios en la misma pasada. Con la caché de otro sitio no se
+	 * escribe nada (Nunca mezclar sitios).
+	 */
+	private static function stage_porto( array $state, $deadline ) {
+		$alien = Porto::alien();
+		if ( '' !== $alien ) {
+			$state = self::warn( $state, 'El tema Porto no se convirtió: ' . $alien );
+			return self::next( $state, 'pro', self::pro_total() );
+		}
+		$ctx   = Porto::context();
+		$batch = Porto::documents( (int) $state['cursor'], self::BATCH );
+		list( $state, $complete ) = self::loop( $state, $batch, $deadline, static function ( $post_id, array &$state ) use ( $ctx ) {
+			$r = Porto::convert_document( $post_id, $ctx );
+			if ( $r && ! empty( $r['written'] ) ) {
+				$state['counts']['porto']          = (int) ( $state['counts']['porto'] ?? 0 ) + 1;
+				$state['counts']['porto_elements'] = (int) ( $state['counts']['porto_elements'] ?? 0 ) + array_sum( (array) $r['converted'] );
+				$state['porto_carousel']           = ! empty( $state['porto_carousel'] ) || ! empty( $r['carousel'] );
+				foreach ( (array) $r['notes'] as $note ) {
+					$state['porto_notes'][ md5( $note ) ] = $note;
+				}
+			}
+		} );
+		if ( ! $complete || count( $batch ) >= self::BATCH ) {
+			return $state;
+		}
+		// Las piezas del sitio sólo con Porto activo (apply_site() también lo exige).
+		$site = function_exists( 'get_template' ) && 'porto' === get_template() ? Porto::apply_site( false, false, ! empty( $state['porto_carousel'] ), $ctx, (int) ( $state['user'] ?? 0 ) ) : array();
+		foreach ( (array) ( $site['notes'] ?? array() ) as $note ) {
+			$state['porto_notes'][ md5( $note ) ] = $note;
+		}
+		if ( ! empty( $site['refused'] ) ) {
+			$state = self::warn( $state, 'El tema Porto no se convirtió: ' . $site['refused'] );
+		}
+		$state['counts']['porto_site'] = array_intersect_key( $site, array_flip( array( 'header', 'footer', 'shop', 'product', 'script', 'kit' ) ) );
+		return self::next( $state, 'pro', self::pro_total() );
 	}
 
 	/** ¿Puede convertir los widgets de PRO esta petición? (Pro cargado y el núcleo de conversión de Elements) */
@@ -2046,6 +2097,12 @@ final class Runner {
 	public static function revert( bool $force = false ): array {
 		self::load();
 		$out = array( 'refused' => false, 'documents' => 0, 'skipped' => 0, 'codes' => array() );
+		if ( ! $force && self::has( 'Porto', 'revert_refusal' ) && '' !== Porto::revert_refusal() ) {
+			// Desde Porto y ya con el tema propio: sin Porto, lo devuelto no pintaría cabecera ni pie.
+			$out['refused'] = true;
+			$out['porto']   = Porto::revert_refusal();
+			return $out;
+		}
 		if ( ! $force && ! Retire::group_active( 'element-pack', 'any' ) && Retire::group_installed( 'element-pack' ) ) {
 			$out['refused']  = true;
 			$out['codes'][] = array( 'core.revert_refused', array() );
@@ -2073,6 +2130,9 @@ final class Runner {
 				$out['codes'][] = $code;
 			}
 		}
+		// Tema Porto: qué documentos devuelve su copia (la más antigua manda), calculado antes de que la migración de
+		// contenido devuelva las suyas.
+		$porto = self::has( 'Porto', 'revert_plan' ) && '' === Porto::alien() ? Porto::revert_plan() : null;
 		$touched = array();
 		foreach ( array_unique( array_merge( Migration::backups(), Migration::page_backups() ) ) as $post_id ) {
 			$post_id = (int) $post_id;
@@ -2092,6 +2152,15 @@ final class Runner {
 				++$out['documents'];
 				$touched[] = $post_id;
 			}
+		}
+		if ( null !== $porto ) {
+			$back = Porto::revert_documents( $porto, $force );
+			$out['documents'] += (int) $back['documents'];
+			foreach ( $back['skipped'] as $post_id ) {
+				++$out['skipped'];
+				$out['codes'][] = array( 'core.revert_skipped', array( 'id' => (int) $post_id ) );
+			}
+			Porto::revert_site();
 		}
 		$preserve = '\\Digitalisimo\\Elements\\Import\\Kits\\Preserve';
 		foreach ( $touched as $post_id ) {
@@ -2285,6 +2354,13 @@ final class Runner {
 		}
 		if ( ! empty( $c['aliases'] ) ) {
 			$rows[] = sprintf( 'Documentos con widgets fusionados actualizados: %d (%d widgets).', (int) $c['aliases'], (int) $c['alias_elements'] );
+		}
+		if ( ! empty( $c['porto'] ) ) {
+			$rows[] = sprintf( 'Documentos con widgets o carruseles del tema Porto convertidos: %d (%d widgets).', (int) $c['porto'], (int) ( $c['porto_elements'] ?? 0 ) );
+		}
+		$made = array_filter( (array) ( $c['porto_site'] ?? array() ) );
+		if ( array_intersect_key( $made, array_flip( array( 'header', 'footer', 'shop', 'product' ) ) ) ) {
+			$rows[] = 'Tema Porto: su ' . implode( ', ', array_values( array_intersect_key( array( 'header' => 'cabecera', 'footer' => 'pie', 'shop' => 'tienda', 'product' => 'ficha de producto' ), $made ) ) ) . ' pasaron a plantillas del Theme Builder (se publican al cambiar al tema DIGITALÍSIMO) y sus colores, fuentes y ancho al kit.';
 		}
 		if ( ! empty( $c['pro'] ) ) {
 			$rows[] = sprintf( 'Documentos con widgets de PRO convertidos a widgets propios: %d (%d widgets).', (int) $c['pro'], (int) ( $c['pro_elements'] ?? 0 ) );
@@ -2484,6 +2560,14 @@ final class Runner {
 		if ( '' !== $counts ) {
 			$detail .= '<p>' . esc_html( 'En esta pasada' . ( ! empty( $state['finished'] ) ? ' (terminada el ' . self::date( $state['finished'] ) . ')' : '' ) . ':' ) . '</p>' . $counts;
 		}
+		if ( ! empty( $state['porto_notes'] ) ) {
+			// Lo que la conversión del tema Porto no reproduce o cambia (nunca se pierde en silencio).
+			$detail .= '<p>' . esc_html( 'Tema Porto:' ) . '</p><ul style="list-style:disc;margin-left:20px">';
+			foreach ( array_slice( array_values( (array) $state['porto_notes'] ), 0, 20 ) as $note ) {
+				$detail .= '<li>' . esc_html( (string) $note ) . '</li>';
+			}
+			$detail .= '</ul>';
+		}
 		$detail .= $info . Report::render_detail( $f8, $where, (int) $level, $digest );
 		return array(
 			'summary'   => $summary,
@@ -2497,6 +2581,9 @@ final class Runner {
 	/** Lo que hizo esta pasada, en frases cortas para el resumen (el detalle lo cuenta entero con render_counts()). */
 	private static function run_phrases( array $c ) {
 		$out = array();
+		if ( ! empty( $c['porto'] ) ) {
+			$out[] = sprintf( '%d documentos con widgets del tema Porto convertidos (%d widgets)', (int) $c['porto'], (int) ( $c['porto_elements'] ?? 0 ) );
+		}
 		if ( ! empty( $c['pro'] ) ) {
 			$out[] = sprintf( '%d documentos con widgets de PRO convertidos (%d widgets)', (int) $c['pro'], (int) ( $c['pro_elements'] ?? 0 ) );
 		}

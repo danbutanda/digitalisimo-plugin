@@ -46,6 +46,13 @@ final class Plugin {
 		require_once $legacy . 'conditions/class-legacy-visibility.php';
 		\Digitalisimo\Elements\Legacy_Visibility::init();
 		self::bridge_visitor_filters();
+		// Tarjetas de producto de un sitio que venía de Porto (estrellas y categoría): sólo si la conversión dejó su opción,
+		// que lleva carga automática (sin consulta de más en los demás sitios).
+		$all = function_exists( 'wp_load_alloptions' ) ? wp_load_alloptions() : array();
+		if ( ! empty( $all['digitalisimo_porto_front'] ) && is_readable( $legacy . 'class-porto.php' ) ) {
+			require_once $legacy . 'class-porto.php';
+			\Digitalisimo\Elements\Legacy\Porto::front_init( maybe_unserialize( $all['digitalisimo_porto_front'] ) );
+		}
 		add_filter( 'admin_memory_limit', array( __CLASS__, 'editor_memory' ) );
 		add_action( 'elementor/widgets/register', array( __CLASS__, 'register_adapters' ), 30 );
 		// Migrar en un clic: su paso AJAX, su continuación con WP-Cron y el origen de la pantalla de red.
