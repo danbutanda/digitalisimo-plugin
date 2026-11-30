@@ -1332,14 +1332,23 @@ class Digitalisimo_Hosting_Subscriptions {
 	public static function admin_notice() {
 		if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'manage_woocommerce' ) ) return;
 		$sub = (string) ( $_GET['page'] ?? '' ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		if ( ! in_array( $sub, array( 'digitalisimo-hosting', 'digitalisimo-hosting-services' ), true ) || empty( self::settings()['enabled'] ) ) return;
+		if ( ! in_array( $sub, array( 'digitalisimo-hosting', 'digitalisimo-hosting-services' ), true ) ) return;
 		$msgs = array();
-		if ( '' === self::access_token() ) $msgs[] = 'Falta el access token de ' . ( self::live() ? 'producción' : 'prueba' ) . ': la renovación automática no corre.';
-		if ( '' === self::webhook_secret() ) $msgs[] = 'Falta la clave secreta del webhook: los avisos de Mercado Pago se rechazan (la conciliación diaria sigue).';
-		if ( self::api()->stopped() ) $msgs[] = 'Mercado Pago rechazó el access token: se detuvieron todos los cobros automáticos hasta que guardes uno correcto.';
-		$b = get_option( 'digitalisimo_hosting_mp_badsig', array() );
-		if ( is_array( $b ) && ( $b['day'] ?? '' ) === gmdate( 'Y-m-d' ) && (int) $b['n'] >= 10 ) $msgs[] = 'Hoy llegaron ' . (int) $b['n'] . ' avisos con firma inválida: revisa que la clave secreta sea la de la aplicación correcta (o alguien está probando el webhook).';
-		foreach ( $msgs as $m ) echo '<div class="notice notice-warning"><p><strong>Renovación automática:</strong> ' . esc_html( $m ) . '</p></div>';
+		// Apagar «Ofrecer» no cancela lo que ya cobra Mercado Pago: se sigue atendiendo, y se dice.
+		if ( empty( self::settings()['enabled'] ) ) { if ( self::working() && self::subs_alive() ) $msgs[] = 'está apagada para clientes nuevos, pero hay renovaciones automáticas vivas en Mercado Pago que siguen cobrando (y se siguen aplicando). Para detenerlas, usa «Pasar a pago con enlace» en cada servicio de WooCommerce → Servicios de hosting.'; }
+		else {
+			if ( '' === self::access_token() ) $msgs[] = 'Falta el access token de ' . ( self::live() ? 'producción' : 'prueba' ) . ': la renovación automática no corre.';
+			if ( '' === self::webhook_secret() ) $msgs[] = 'Falta la clave secreta del webhook: los avisos de Mercado Pago se rechazan (la conciliación diaria sigue).';
+			if ( self::api()->stopped() ) $msgs[] = 'Mercado Pago rechazó el access token: se detuvieron todos los cobros automáticos hasta que guardes uno correcto.';
+			$b = get_option( 'digitalisimo_hosting_mp_badsig', array() );
+			if ( is_array( $b ) && ( $b['day'] ?? '' ) === gmdate( 'Y-m-d' ) && (int) $b['n'] >= 10 ) $msgs[] = 'Hoy llegaron ' . (int) $b['n'] . ' avisos con firma inválida: revisa que la clave secreta sea la de la aplicación correcta (o alguien está probando el webhook).';
+		}
+		// Con la X de WordPress y el cierre recordado (ayudante de avisos de los siete plugins); vuelve si cambia el mensaje.
+		foreach ( $msgs as $m ) {
+			$html = '<p><strong>Renovación automática:</strong> ' . esc_html( $m ) . '</p>';
+			if ( class_exists( 'Digitalisimo_Notices' ) ) Digitalisimo_Notices::show( Digitalisimo_Notices::site( 'hosting-mp-' . substr( md5( $m ), 0, 8 ) ), 'warning', $html, array( 'hash' => gmdate( 'Y-m-d' ), 'cap' => 'manage_woocommerce' ) );
+			else echo '<div class="notice notice-warning is-dismissible">' . $html . '</div>';
+		}
 	}
 
 	/** La sección «Renovación automática (Mercado Pago)» de Digitalisimo → Hosting (sus campos van en hosting_mp[…]). */

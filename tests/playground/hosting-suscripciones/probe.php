@@ -268,6 +268,7 @@ add_action( 'init', static function () {
 			break;
 		case 'settings':
 			wp_set_current_user( 1 );
+			require_once ABSPATH . 'wp-admin/includes/template.php'; // submit_button(), como en el escritorio
 			ob_start(); Digitalisimo_Hosting::page(); $out['html'] = ob_get_clean();
 			break;
 		case 'state':
