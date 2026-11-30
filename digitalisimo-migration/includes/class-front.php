@@ -244,10 +244,11 @@ final class Front {
 
 	/**
 	 * ¿Es una hoja de Porto? Por su ruta (el tema, cualquier hijo cuyo `Template` sea porto en `$child_dirs`, los estilos
-	 * que genera en uploads/porto_styles y el plugin porto-functionality) o por su handle (porto-*, styles-child). Pura.
+	 * que genera en uploads/porto_styles, sus fuentes propias de Redux, que la conversión lleva al kit, y el plugin
+	 * porto-functionality) o por su handle (porto-*, styles-child, redux-custom-fonts). Pura.
 	 */
 	public static function porto_sheet( $id, $path, array $child_dirs = array() ) {
-		if ( 1 === preg_match( '#/themes/porto/|/uploads/porto_styles/|/plugins/porto-functionality/#i', (string) $path ) || 1 === preg_match( '/^(porto|styles-child)/i', (string) $id ) ) {
+		if ( 1 === preg_match( '#/themes/porto/|/uploads/porto_styles/|/uploads/redux/custom-fonts/|/plugins/porto-functionality/#i', (string) $path ) || 1 === preg_match( '/^(porto|styles-child|redux-custom-fonts)/i', (string) $id ) ) {
 			return true;
 		}
 		foreach ( $child_dirs as $dir ) {

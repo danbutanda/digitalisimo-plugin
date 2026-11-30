@@ -499,6 +499,36 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		return null;
 	}
 
+	/**
+	 * Fuentes propias de Porto (Redux, `uploads/redux/custom-fonts/fonts.css`) → @font-face para el CSS del kit. Ese
+	 * archivo guarda la dirección del sitio donde se subieron (en una copia, la de producción): cada fuente se reescribe con
+	 * la dirección de los archivos de ESTE sitio (`$baseurl`) y sólo si el archivo está aquí (`$exists` recibe la ruta
+	 * dentro de uploads); las que no, se quitan. Nunca queda una dirección de otro sitio. Pura.
+	 */
+	public static function redux_fonts_css( $css, $baseurl, $exists ) {
+		$out = array();
+		if ( ! preg_match_all( '/@font-face\s*\{[^}]*\}/i', (string) $css, $blocks ) ) {
+			return '';
+		}
+		foreach ( $blocks[0] as $block ) {
+			$ok    = true;
+			$block = (string) preg_replace_callback( '/url\(\s*([\'"]?)([^\'")]+)\1\s*\)/i', static function ( $m ) use ( &$ok, $baseurl, $exists ) {
+				$at = strpos( $m[2], '/uploads/' );
+				$rel = false === $at ? '' : ltrim( substr( $m[2], $at + 9 ), '/' );
+				$rel = (string) preg_replace( '/[?#].*$/', '', $rel );
+				if ( '' === $rel || false !== strpos( $rel, '..' ) || ! call_user_func( $exists, $rel ) ) {
+					$ok = false;
+					return $m[0];
+				}
+				return "url('" . rtrim( (string) $baseurl, '/' ) . '/' . $rel . "')";
+			}, $block );
+			if ( $ok && false !== stripos( $block, 'url(' ) ) {
+				$out[] = $block;
+			}
+		}
+		return implode( "\n", $out );
+	}
+
 	/* ------------------------------------------------------------------ Tarjetas de producto (front, con el tema propio) */
 
 	/** Opción (con carga automática) que enciende las tarjetas de Porto con el tema propio: `rating`, `category`. */
@@ -1323,6 +1353,19 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 				}
 				if ( $carousel && false === strpos( $css, 'digi-porto-carousel' ) ) {
 					$css .= "\n" . self::CAROUSEL_CSS;
+				}
+				$up    = function_exists( 'wp_upload_dir' ) ? wp_upload_dir( null, false ) : array();
+				$fonts = ! empty( $up['basedir'] ) ? rtrim( (string) $up['basedir'], '/' ) . '/redux/custom-fonts/fonts.css' : '';
+				if ( '' !== $fonts && is_readable( $fonts ) && filesize( $fonts ) <= 262144 && false === strpos( $css, 'Fuentes propias de Porto' ) ) {
+					// Las fuentes propias de Porto (Redux) sólo se cargan con Porto: pasan al kit con direcciones de este sitio.
+					$base  = rtrim( (string) $up['basedir'], '/' ) . '/';
+					$faces = self::redux_fonts_css( (string) file_get_contents( $fonts ), (string) $up['baseurl'], static function ( $rel ) use ( $base ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+						return is_file( $base . $rel );
+					} );
+					if ( '' !== $faces ) {
+						$css              .= "\n/* Fuentes propias de Porto (Redux), con los archivos de este sitio (DIGITALÍSIMO Migración) */\n" . $faces;
+						$report['notes'][] = 'Las fuentes propias de Porto pasaron al CSS del kit, con los archivos de este sitio.';
+					}
 				}
 				foreach ( self::child_styles() as $slug => $rules ) {
 					// El style.css del hijo de Porto: con el tema propio no se carga, así que sus reglas pasan al kit (una vez).

@@ -300,5 +300,17 @@ $more = $prod4[2]['elements'][0]['elements'];
 check( '10' === $more[1]['settings']['posts_per_page'] && '5' === $more[1]['settings']['columns'], 'relacionados: los 10 de Porto en 5 columnas' );
 check( 'woocommerce-product-upsell' === $more[0]['widgetType'] && ! isset( $more[0]['settings']['limit'] ) && ! isset( $more[0]['settings']['posts_per_page'] ), 'ventas dirigidas: sin límite (el widget de PRO las muestra todas y no declara límite)' );
 
+/* Fuentes propias de Porto (Redux): su fonts.css apunta al dominio de producción; sólo se traen con archivos de aquí. */
+check( method_exists( Porto::class, 'redux_fonts_css' ), 'existe redux_fonts_css()' );
+if ( method_exists( Porto::class, 'redux_fonts_css' ) ) {
+	$fonts = "@font-face {font-family:'Noto-semibold';src:url('//produccion.example/wp-content/uploads/redux/custom-fonts/custom/Noto-semibold/Noto-semibold.ttf') format('truetype');font-weight: normal;}@font-face {font-family:'Falta';src:url('https://otro.example/wp-content/uploads/redux/custom-fonts/custom/Falta/Falta.ttf') format('truetype');}";
+	$have  = static function ( $rel ) {
+		return 'redux/custom-fonts/custom/Noto-semibold/Noto-semibold.ttf' === $rel;
+	};
+	$out = Porto::redux_fonts_css( $fonts, 'http://example.test/wp-content/uploads', $have );
+	check( false !== strpos( $out, "url('http://example.test/wp-content/uploads/redux/custom-fonts/custom/Noto-semibold/Noto-semibold.ttf')" ) && false !== strpos( $out, 'Noto-semibold' ), 'la fuente que existe aquí, con la dirección de este sitio' );
+	check( false === strpos( $out, 'produccion.example' ) && false === strpos( $out, 'otro.example' ) && false === strpos( $out, 'Falta' ), 'nunca una dirección de otro sitio ni una fuente que aquí no está' );
+}
+
 echo $fails ? "FALLA: $fails de " . ( $ok + $fails ) . "\n" : "OK: $ok comprobaciones\n";
 exit( $fails ? 1 : 0 );
