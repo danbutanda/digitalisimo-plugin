@@ -682,6 +682,9 @@ class Digitalisimo_Hosting {
 		add_action( 'woocommerce_after_checkout_validation', array( __CLASS__, 'maybe_validate_holder' ), 10, 2 );
 		// Lo mismo al pagar por la Store API (pago de bloques o una petición directa; revisión crítica, I3).
 		add_action( 'woocommerce_store_api_checkout_update_order_from_request', array( __CLASS__, 'maybe_validate_holder_store' ), 10, 2 );
+		// Pagar un pedido que ya existe (…/checkout/<id>): WooCommerce reescribe su facturación con la de la petición y la
+		// guarda antes de update_order_from_request; aquí se valida antes de guardarla (revisión crítica final, N5).
+		add_action( 'woocommerce_store_api_checkout_update_customer_from_request', array( __CLASS__, 'maybe_validate_holder_pay_order' ), 10, 2 );
 		// El dominio antes de pagar: nuevo, uno que ya tengo o transferencia con su EPP.
 		if ( class_exists( 'Digitalisimo_Hosting_Checkout' ) ) Digitalisimo_Hosting_Checkout::init();
 	}
@@ -700,18 +703,63 @@ class Digitalisimo_Hosting {
 	public static function maybe_validate_holder( $data, $errors = null ) { if ( self::on() ) self::validate_holder( (array) $data, $errors ); }
 	/**
 	 * Store API: al pagar (POST) con un dominio nuevo en el carrito, los datos del titular del pedido pasan por la misma
-	 * validación que el pago clásico; si falta algo, el pago se rechaza (400) con lo que falta.
+	 * validación que el pago clásico; si falta algo, el pago se rechaza (400) con lo que falta. Al pagar un pedido que ya
+	 * existe (…/checkout/<id>) decide el pedido, no el carrito de la sesión: sus productos y la facturación que
+	 * WooCommerce le acaba de poner con la de la petición (revisión crítica final, N5).
 	 */
 	public static function maybe_validate_holder_store( $order, $request = null ) {
 		if ( ! self::on() || ! is_object( $order ) ) return;
 		if ( is_object( $request ) && method_exists( $request, 'get_method' ) && 'POST' !== strtoupper( (string) $request->get_method() ) ) return;
-		// Pagar un pedido que ya existe (…/checkout/<id>, p. ej. una renovación) no es comprar lo del carrito: la validación
-		// decide con el carrito de la sesión, que nada tiene que ver con ese pedido (segunda revisión, N5).
-		if ( is_object( $request ) && method_exists( $request, 'get_route' ) && preg_match( '#/checkout/\d+/?$#', (string) $request->get_route() ) ) return;
+		$pay_order = null !== self::pay_order_id( $request );
+		self::holder_or_throw( self::order_billing( $order ), $pay_order ? self::order_has_new_domain( $order ) : null );
+	}
+	/**
+	 * Store API, pagar un pedido que ya existe (POST …/checkout/<id>): WooCommerce pone en el pedido la facturación que
+	 * llega en la petición y lo GUARDA antes de update_order_from_request (CheckoutOrder::update_billing_address()). Si el
+	 * pedido trae un dominio nuevo, esa facturación se valida aquí, antes de guardarla: un teléfono «1234» rechaza el pago
+	 * y el pedido conserva los datos que tenía (si no, se cobraría y el registro se detendría por «faltan datos»).
+	 */
+	public static function maybe_validate_holder_pay_order( $customer, $request = null ) {
+		if ( ! self::on() ) return;
+		if ( is_object( $request ) && method_exists( $request, 'get_method' ) && 'POST' !== strtoupper( (string) $request->get_method() ) ) return;
+		$id = self::pay_order_id( $request );
+		$order = $id && function_exists( 'wc_get_order' ) ? wc_get_order( $id ) : null;
+		if ( ! is_object( $order ) || ! self::order_has_new_domain( $order ) ) return;
+		// Lo que quedará en el pedido: lo que trae la petición sobre lo que el pedido ya tenía (WooCommerce sólo cambia lo
+		// que llega).
+		$data = self::order_billing( $order );
+		$billing = self::request_param( $request, 'billing_address' );
+		if ( is_array( $billing ) ) foreach ( $billing as $k => $v ) if ( is_scalar( $v ) && array_key_exists( 'billing_' . $k, $data ) ) $data[ 'billing_' . $k ] = (string) $v;
+		self::holder_or_throw( $data, true );
+	}
+	/** El pedido que se paga por la Store API (…/checkout/<id>) o null si es la compra del carrito (…/checkout). */
+	private static function pay_order_id( $request ) {
+		if ( ! is_object( $request ) || ! method_exists( $request, 'get_route' ) ) return null;
+		if ( ! preg_match( '#/checkout/(\d+)/?$#', (string) $request->get_route(), $m ) ) return null;
+		return (int) $m[1];
+	}
+	/** Un parámetro de la petición REST (lo mismo que lee WooCommerce con $request['…']). */
+	private static function request_param( $request, $key ) { return is_object( $request ) && method_exists( $request, 'get_param' ) ? $request->get_param( $key ) : null; }
+	/** La facturación del pedido con las claves del formulario (billing_…). */
+	private static function order_billing( $order ) {
 		$data = array();
 		foreach ( array( 'first_name', 'last_name', 'address_1', 'city', 'state', 'postcode', 'country', 'phone' ) as $f ) { $g = 'get_billing_' . $f; $data[ 'billing_' . $f ] = is_callable( array( $order, $g ) ) ? (string) $order->$g() : ''; }
+		return $data;
+	}
+	/**
+	 * ¿El pedido registra un dominio nuevo a nombre del cliente? Una renovación no (el registrador conserva el titular que
+	 * ya tiene), aunque lleve la línea del producto del dominio.
+	 */
+	private static function order_has_new_domain( $order ) {
+		if ( ! is_object( $order ) || ! method_exists( $order, 'get_items' ) ) return false;
+		if ( method_exists( $order, 'get_meta' ) && $order->get_meta( class_exists( 'Digitalisimo_Hosting_Provisioning' ) ? Digitalisimo_Hosting_Provisioning::META_RENEWAL : '_digitalisimo_renewal_of' ) ) return false;
+		foreach ( (array) $order->get_items() as $item ) if ( 'register' === self::item_kind( $item ) ) return true;
+		return false;
+	}
+	/** Valida el titular y, si falta algo, rechaza el pago de la Store API (400) con lo que falta. */
+	private static function holder_or_throw( array $data, $new_domain = null ) {
 		$c = new class() { public $msgs = array(); public function add( $code, $msg ) { $this->msgs[] = $msg; } };
-		self::validate_holder( $data, $c );
+		self::validate_holder( $data, $c, $new_domain );
 		if ( ! $c->msgs ) return;
 		$class = '\\Automattic\\WooCommerce\\StoreApi\\Exceptions\\RouteException';
 		if ( class_exists( $class ) ) throw new $class( 'digitalisimo_hosting_holder', implode( ' ', $c->msgs ), 400 );
@@ -880,10 +928,10 @@ class Digitalisimo_Hosting {
 	/**
 	 * Al pagar con un dominio nuevo en el carrito: los datos del titular completos y un teléfono que el registrador acepte
 	 * (se convierte a +52.3312345678 con la lada del país; Digitalisimo_Hosting_Provisioning::phone()). Sin dominio nuevo
-	 * no se pide nada más.
+	 * no se pide nada más. $new_domain: null decide el carrito; true o false lo dice quien paga un pedido que ya existe.
 	 */
-	public static function validate_holder( array $data, $errors = null ) {
-		if ( ! self::cart_has_domain() ) return;
+	public static function validate_holder( array $data, $errors = null, $new_domain = null ) {
+		if ( ! ( null === $new_domain ? self::cart_has_domain() : $new_domain ) ) return;
 		$add = function ( $code, $msg ) use ( $errors ) { if ( is_object( $errors ) && method_exists( $errors, 'add' ) ) $errors->add( $code, $msg ); elseif ( function_exists( 'wc_add_notice' ) ) wc_add_notice( $msg, 'error' ); };
 		$missing = array();
 		$first = trim( (string) ( $data['billing_first_name'] ?? '' ) );
