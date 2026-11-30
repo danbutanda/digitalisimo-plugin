@@ -800,10 +800,23 @@ $GLOBALS['mails'] = array(); $GLOBALS['queue'] = array();
 $S::reconcile( $so1, $eo1 + 12 * DAY_IN_SECONDS ); digi_run_queue();
 $P::daily( $eo1 + 20 * DAY_IN_SECONDS );
 check( 'moved' === $S::sub( $so1, 'main' )['status'] && $eo1 === (int) $P::svc( $so1, 'expires' ) && ! mails_to( 'ana@dueno.com' ) && ! array_filter( svcq( 'digitalisimo_hosting_suspend' ), function ( $q ) use ( $so1 ) { return $so1 === $q['args'][0]; } ) && preg_grep( '/otra instalación tomó/', subjects( 'admin@tienda.test' ) ), 'N1: la instalación anterior ve que otra tomó la suscripción: no aplica, no pide pagar, no suspende y avisa URGENTE' );
+$S::reclaim( $so1 );
+check( 'authorized' === $S::sub( $so1, 'main' )['status'] && $ref_a === $GLOBALS['mp']['pre'][ $ido1 ]['external_reference'], 'N1: si la instalación anterior es la real, «Sincronizar» recupera la suscripción' );
 update_option( 'home', 'https://nueva-casa.test' ); update_option( $S::OPTION, $opt_b, false ); $P::svc_set( $so1, array( 'mp_subs' => $sub_b ) );
 $GLOBALS['queue'] = array();
 $S::process_ap_id( $apo ); digi_run_queue();
 check( near( (int) $P::svc( $so1, 'expires' ), strtotime( '+1 year', $eo1 ) ), 'N1: en la instalación que confirmó, esa cuota se aplica' );
+// Una suscripción de 1.0.41 (sin «ref», con la clave de entonces): tras tomarla al confirmar, sus cuotas viejas siguen valiendo.
+$sv1 = buy( 72, 'de-1041.com' ); $S::activate( $sv1, array( 'main' => mp_token() ) );
+$idv1 = $S::sub( $sv1, 'main' )['id']; $ev1 = (int) $P::svc( $sv1, 'expires' );
+$lk = $S::legacy_key();
+$o = get_option( $S::OPTION ); $o['site'] = $lk; update_option( $S::OPTION, $o, false ); $S::site_moved();
+$sv = $S::sub( $sv1, 'main' ); unset( $sv['ref'] ); $all = $S::subs( $sv1 ); $all['main'] = $sv; $P::svc_set( $sv1, array( 'mp_subs' => $all ) );
+$GLOBALS['mp']['pre'][ $idv1 ]['external_reference'] = 'dhs-' . $lk . '-' . $sv1 . '-main';
+update_option( 'home', 'https://casa-1041.test' );
+$apv1 = mp_ap( $idv1, 'approved', 'processed', null, $ev1 - 12 * DAY_IN_SECONDS );
+$S::store( array( 'confirm_site' => $S::site_ident() ) ); digi_run_queue();
+check( near( (int) $P::svc( $sv1, 'expires' ), strtotime( '+1 year', $ev1 ) ) && $S::ref( $sv1, 'main' ) === $GLOBALS['mp']['pre'][ $idv1 ]['external_reference'], 'Una suscripción de 1.0.41 sin «ref» se toma al confirmar y su cuota con la referencia de entonces se aplica · ' . json_encode( array( $S::sub( $sv1, 'main' ), array_slice( (array) $P::svc( $sv1, 'log' ), -3 ) ), JSON_UNESCAPED_UNICODE ) );
 // N2: confirmar con Mercado Pago caído: nada dentro del guardado; ni «Paga tu renovación» ni suspensión al ya cobrado.
 $sb = buy( 72, 'caida.com' ); $S::activate( $sb, array( 'main' => mp_token() ) );
 $eb = time() + 12 * HOUR_IN_SECONDS; $P::svc_set( $sb, array( 'expires' => $eb, 'domain_expires' => $eb ) ); setsub( $sb, 'main', array( 'first_due' => $eb ) );
@@ -881,7 +894,7 @@ $_POST = array();
 $resm = $P::manual_payment( $mh, array( 'months' => 12, 'method' => 'transfer', 'key' => 'km-retenido' ) );
 $GLOBALS['mails'] = array(); $GLOBALS['mp']['refunds'] = array();
 $S::store( array( 'confirm_site' => $S::site_ident() ) ); digi_run_queue();
-check( ! is_wp_error( $resm ) && ! in_array( (string) $GLOBALS['mp']['ap'][ $apmh ]['payment']['id'], $GLOBALS['mp']['refunds'], true ) && preg_grep( '/revisa un cobro automático y un pago manual: manual-retenido\.com/', subjects( 'admin@tienda.test' ) ) && near( (int) $P::svc( $mh, 'expires' ), strtotime( '+1 year', $emh ) ), 'Un pago manual registrado durante la retención no hace reembolsar el cobro de Mercado Pago de ese periodo: se avisa al dueño (sospechado)' );
+check( ! is_wp_error( $resm ) && ! in_array( (string) $GLOBALS['mp']['ap'][ $apmh ]['payment']['id'], $GLOBALS['mp']['refunds'], true ) && preg_grep( '/revisa un cobro automático y un pago manual: manual-retenido\.com/', subjects( 'admin@tienda.test' ) ) && near( (int) $P::svc( $mh, 'expires' ), strtotime( '+1 year', $emh ) ), 'Un pago manual registrado durante la retención no hace reembolsar el cobro de Mercado Pago de ese periodo: se avisa al dueño (sospechado) · ' . json_encode( array( is_wp_error( $resm ) ? $resm->get_error_message() : 'ok', $GLOBALS['mp']['refunds'], (string) $GLOBALS['mp']['ap'][ $apmh ]['payment']['id'], subjects( 'admin@tienda.test' ), gmdate( 'Y-m-d', $emh ), gmdate( 'Y-m-d', (int) $P::svc( $mh, 'expires' ) ), $P::svc( $mh, 'mp_manual_held' ), array_slice( (array) $P::svc( $mh, 'log' ), -5 ), $S::sub( $mh, 'main' ), $GLOBALS['mp']['ap'][ $apmh ]['external_reference'], $GLOBALS['mp']['pre'][ $idmh ]['external_reference'], $S::known_keys(), $S::site_ident() ), JSON_UNESCAPED_UNICODE ) );
 // Sospechado: baja con la dirección sin confirmar: al confirmar, lo cobrado se reembolsa y la suscripción se cancela.
 $kb = buy( 72, 'baja-sin-confirmar.com' ); $S::activate( $kb, array( 'main' => mp_token() ) );
 $idkb = $S::sub( $kb, 'main' )['id']; $ekb = (int) $P::svc( $kb, 'expires' );
