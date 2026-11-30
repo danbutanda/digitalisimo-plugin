@@ -322,6 +322,8 @@ jobs:
           php tests/hosting-settings-save.php
           php tests/hosting-provision.php
           php tests/hosting-renewal.php
+          # Renovación automática con Mercado Pago (suscripciones): firma del webhook, cobros, rechazos, cancelación y montos.
+          php tests/hosting-subscriptions.php
           php tests/hosting-services.php
           php tests/hosting-services-screen.php
           php tests/hosting-pricing.php

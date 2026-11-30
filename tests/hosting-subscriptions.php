@@ -1,0 +1,325 @@
+<?php
+// Renovación automática con Mercado Pago (pedido del propietario del 2026-11-29; diseño: investigación del 2026-11-27,
+// opción A, preapproval sin plan), con Webuzo, Namecheap y Mercado Pago simulados (nada sale de la máquina):
+//   1. apagada de fábrica: sin interruptor ni token no se ofrece nada y los avisos son los de siempre; el token se guarda
+//      cifrado y nunca vuelve a salir (pantalla, opción, vista del cliente);
+//   2. alta de un servicio anual: UNA suscripción (hosting y dominio, que vencen juntos) con la tarifa de renovación vigente
+//      CON IVA (dominio a su precio de renovación), primer cobro 12 días antes del vencimiento, token de un solo uso,
+//      idempotencia; sólo el dueño del servicio puede hacerlo; el IVA depende de la dirección (sin IVA fuera de México);
+//   3. el aviso de 30 días dice cuándo y cuánto se cargará, sin enlace de pago;
+//   4. firma del webhook: la válida pasa y encola; otra clave, ts viejo, sin x-request-id o sin clave secreta, no;
+//      data.id en mayúsculas se firma en minúsculas; ts en milisegundos también; el cuerpo no manda (se usa la URL);
+//   5. cobro aprobado: pedido con la forma de pago automática y el número de pago, renovación de siempre (un año más, el
+//      dominio renovado UNA vez), el pedido con enlace del periodo se cancela; el mismo aviso dos veces y la conciliación
+//      encima no duplican nada;
+//   6. rechazo: en reintento, «actualiza tu tarjeta» sin enlace y sin suspender; agotado, cae a manual con el enlace de
+//      pago y la gracia desde ese momento; pagar el enlace renueva y no mueve el siguiente cobro (ya alineado);
+//   7. «Registrar pago manual» mueve el siguiente cobro; si Mercado Pago no acepta mover la fecha, se pausa y se reanuda;
+//      un cobro de un periodo ya pagado se reembolsa solo y se avisa;
+//   8. mensual: dos suscripciones (hosting cada mes, 3 días antes; dominio cada año); sin el token del dominio sólo el
+//      hosting; trianual: cada año a la tarifa anual (o por 36 meses con el ajuste), y vuelve a su variación al cancelar;
+//   9. cancelación desde Mi cuenta, desde Mercado Pago (aviso) y por la baja en el panel: nadie cobra después;
+//  10. cambio de tarifa: se avisa primero y se pone en Mercado Pago después del plazo, nunca dentro de la ventana de cobro;
+//  11. 401 de Mercado Pago: se detiene todo sin reintentar hasta guardar otro token;
+//  12. aviso perdido: la conciliación diaria lo encuentra y renueva;
+//  13. invitaciones (nuevos y en lote, nunca cobrar sin autorización) y la línea de invitación en el aviso con enlace;
+//  14. Pagos automáticos: no se puede elegir sin la constante; con ella, el cobro va a /v1/orders con idempotencia.
+// Uso: php tests/hosting-subscriptions.php
+require __DIR__ . '/fixtures/hosting-wp.php';
+require __DIR__ . '/fixtures/hosting-mercadopago.php';
+$P = 'Digitalisimo_Hosting_Provisioning';
+$S = 'Digitalisimo_Hosting_Subscriptions';
+check( class_exists( $S ), 'Existe la renovación automática (Digitalisimo_Hosting_Subscriptions)' );
+function mails_to( $to ) { return array_values( array_filter( $GLOBALS['mails'], function ( $m ) use ( $to ) { return $m['to'] === $to; } ) ); }
+function last_mail( $to ) { $m = mails_to( $to ); return $m ? end( $m ) : null; }
+function near( $a, $b, $tol = 120 ) { return abs( (int) $a - (int) $b ) <= $tol; }
+function svcq( $hook ) { return array_values( array_filter( $GLOBALS['queue'], function ( $q ) use ( $hook ) { return $q['hook'] === $hook; } ) ); }
+function buy( $variation, $domain ) {
+	$o = digi_order( array( new Digi_Test_Item( $variation, 'Plan Nube' ), new Digi_Test_Item( 20, 'Dominio .com', 1, array( 'Dominio' => $domain ) ) ), array( 'email' => 'ana@' . $domain ) );
+	$o->update_status( 'processing' ); digi_run_queue();
+	check( 'completed' === $o->get_status(), "El pedido de $domain se entrega" );
+	return (int) $o->get_meta( '_digitalisimo_service' );
+}
+const SECRET = 'clave-secreta-del-webhook-0123456789';
+
+digi_servers_reset();
+$GLOBALS['nc']['balance'] = 500;
+digi_store_settings( array( 'grace_days' => 7 ) );
+digi_variable( 70, 'Plan Nube', array(
+	71 => array( 'Mensual', 150, array( '_digitalisimo_hosting_period' => 1 ) ),
+	72 => array( 'Anual', 1500, array( '_digitalisimo_hosting_period' => 12 ) ),
+	73 => array( 'Trianual', 3900, array( '_digitalisimo_hosting_period' => 36 ) ),
+), array( '_digitalisimo_hosting_type' => 'hosting', '_digitalisimo_webuzo_plan' => 'digitalisimo_starter', '_digitalisimo_hosting_period' => 12 ) );
+// El .com se registra a 300 y renueva a 509 (sin IVA): el precio de renovación lo pone el monitor de costos.
+update_post_meta( 20, '_digitalisimo_precio_renovacion', '509' );
+
+// ── 1. Apagada de fábrica; credenciales cifradas ────────────────────────────────────────────────────────────────
+$s = buy( 72, 'anual.com' );
+$GLOBALS['user_id'] = 7;
+check( ! $S::on() && array() === $S::subs( $s ) && 'manual' === $S::billing( $s ), 'De fábrica está apagada: nada se ofrece y el servicio renueva con enlace' );
+$exp = (int) $P::svc( $s, 'expires' );
+$r = $S::activate( $s, array( 'main' => mp_token() ) );
+check( ! $r['ok'] && 503 === $r['status'] && ! $GLOBALS['mp']['calls'], 'Apagada, activar no llama a Mercado Pago' );
+$S::store( array( 'enabled' => 1, 'mode' => 'test', 'test_access_token' => $GLOBALS['mp']['token'], 'test_public_key' => 'TEST-pub-abc', 'webhook_secret' => SECRET ) );
+check( $S::on() && $GLOBALS['mp']['token'] === $S::access_token() && SECRET === $S::webhook_secret(), 'Encendida con su access token y su clave secreta' );
+$raw = json_encode( get_option( $S::OPTION ) );
+check( false === strpos( $raw, $GLOBALS['mp']['token'] ) && false === strpos( $raw, SECRET ) && false !== strpos( $raw, 'g1:' ), 'El access token y la clave secreta se guardan cifrados (nunca en claro en la opción)' );
+ob_start(); $S::settings_section(); $html = ob_get_clean();
+check( false === strpos( $html, $GLOBALS['mp']['token'] ) && false === strpos( $html, SECRET ) && substr_count( $html, Digitalisimo_Hosting::MASK ) >= 2 && false !== strpos( $html, 'wp-json/digitalisimo-hosting/v1/mercadopago' ) && false !== strpos( $html, '<option value="annual" selected>' ), 'La sección de ajustes: credenciales enmascaradas, la URL del webhook y desplegables (sin IDs)' );
+$S::store( array( 'test_access_token' => Digitalisimo_Hosting::MASK, 'webhook_secret' => '' ) );
+check( $GLOBALS['mp']['token'] === $S::access_token() && SECRET === $S::webhook_secret(), 'Guardar con la máscara o vacío conserva las credenciales' );
+check( ! empty( $GLOBALS['cron'][ $S::HOOK_DAILY ] ), 'Al encender se programa su revisión diaria' );
+
+// ── 2. Alta de un servicio anual ────────────────────────────────────────────────────────────────────────────────
+$parts = $S::parts( $s );
+check( array( 'main' ) === array_keys( $parts ) && 12 === $parts['main']['freq'] && $parts['main']['domain'], 'Anual: una sola parte (hosting y dominio vencen juntos)' );
+check( 2330.44 === $S::estimate( $s, 'main' ), 'El monto: (1,500 del plan + 509 de renovación del .com) × 1.16 = 2,330.44 con IVA' );
+$orig = wc_get_order( (int) $P::svc( $s, 'order' ) );
+$orig->billing['country'] = 'US';
+check( 2009.0 === $S::estimate( $s, 'main' ), 'Un cliente con dirección fuera de México no paga IVA (2,009.00)' );
+$orig->billing['country'] = 'MX';
+$req = new Digi_Test_REST_Request( array( 'service' => $s, 'op' => 'activate', 'tokens' => array( 'main' => mp_token() ), 'brand' => 'visa' ) );
+$GLOBALS['user_id'] = 8;
+$res = $S::account_action( $req );
+check( 404 === $res->status && ! mp_calls( 'POST', '/preapproval' ), 'Otro cliente no puede activar (ni ver) el servicio ajeno' );
+$GLOBALS['user_id'] = 0;
+check( 401 === $S::account_action( $req )->status, 'Sin sesión, nada' );
+$GLOBALS['user_id'] = 7;
+$tok = mp_token();
+$res = $S::account_action( new Digi_Test_REST_Request( array( 'service' => $s, 'op' => 'activate', 'tokens' => array( 'main' => $tok ), 'brand' => 'visa' ) ) );
+check( 200 === $res->status && $res->data['ok'], 'El dueño la activa desde Mi cuenta: ' . $res->data['message'] );
+$c = mp_calls( 'POST', '/preapproval' );
+$b = $c[0]['body'];
+check( 1 === count( $c ) && $c[0]['auth_ok'] && ! $c[0]['in_url'] && '' !== $c[0]['idem'], 'Una sola suscripción, con el token en la cabecera (nunca en la URL) y clave de idempotencia' );
+check( 'authorized' === $b['status'] && $tok === $b['card_token_id'] && 'ana@anual.com' === $b['payer_email'] && 'dhs-' . $s . '-main' === $b['external_reference'] && 12 === $b['auto_recurring']['frequency'] && 'months' === $b['auto_recurring']['frequency_type'] && 2330.44 === $b['auto_recurring']['transaction_amount'] && 'MXN' === $b['auto_recurring']['currency_id'], 'POST /preapproval: autorizada con la tarjeta, el correo de facturación, la referencia del servicio, cada 12 meses y 2,330.44 MXN' );
+check( near( strtotime( $b['auto_recurring']['start_date'] ), $exp - 12 * DAY_IN_SECONDS ) && strtotime( $b['auto_recurring']['end_date'] ) > strtotime( '+9 years' ), 'El primer cobro 12 días antes del vencimiento (con fecha de fin, sin la cual Mercado Pago ignora la de inicio)' );
+check( 'auto' === $S::billing( $s ) && 'Visa •••• 4242' === $S::card_text( $s ), 'El servicio renueva solo con Visa •••• 4242 (sólo marca y últimos 4)' );
+$m = last_mail( 'ana@anual.com' );
+check( $m && 'Renovación automática activada: anual.com' === $m['subject'] && false !== strpos( $m['body'], '2,330.44' ) && false !== strpos( $m['body'], 'OXXO' ), 'El cliente recibe la confirmación con el monto, la fecha y cómo volver al pago con enlace' );
+$view = $S::view( $s );
+check( 'auto' === $view['billing'] && false !== strpos( $view['billing_text'], 'Visa •••• 4242' ) && false === strpos( json_encode( $view ), '2c938084' ), 'Mi cuenta muestra la tarjeta y el próximo cargo, sin ids de Mercado Pago' );
+$again = $S::activate( $s, array( 'main' => mp_token() ) );
+check( 1 === count( mp_calls( 'POST', '/preapproval' ) ), 'Activar otra vez no crea otra suscripción' );
+$sub = $S::sub( $s, 'main' );
+
+// ── 3. El aviso de 30 días ──────────────────────────────────────────────────────────────────────────────────────
+$GLOBALS['mails'] = array();
+$P::daily( $exp - 29 * DAY_IN_SECONDS );
+$link = wc_get_order( (int) $P::svc( $s, 'renewal_order' ) );
+$link->method = ''; // como WooCommerce: un pedido de renovación recién creado no tiene forma de pago hasta que el cliente la elige
+$m = mails_to( 'ana@anual.com' );
+check( 1 === count( $m ) && 'Próximo cargo de tu renovación: anual.com' === $m[0]['subject'] && false !== strpos( $m[0]['body'], 'cargaremos $2,330.44' ) && false !== strpos( $m[0]['body'], 'Visa •••• 4242' ) && false === strpos( $m[0]['body'], 'order-pay' ), 'El aviso dice cuándo y cuánto se carga y a qué tarjeta, sin enlace de pago' );
+
+// ── 4. Firma del webhook ────────────────────────────────────────────────────────────────────────────────────────
+$GLOBALS['queue'] = array();
+check( 401 === mp_webhook( 'subscription_preapproval', $sub['id'], 'otra-clave' )->status && ! svcq( $S::HOOK_EVENT ), 'Firma con otra clave: 401 y nada en la cola' );
+check( 401 === mp_webhook( 'subscription_preapproval', $sub['id'], SECRET, array( 'ts' => time() - 3600 ) )->status, 'Firma vieja (una hora): 401' );
+check( 401 === mp_webhook( 'subscription_preapproval', $sub['id'], SECRET, array( 'rid' => null ) )->status, 'Sin x-request-id: 401' );
+check( 401 === mp_webhook( 'subscription_preapproval', $sub['id'], SECRET, array( 'sign_id' => 'otro-id' ) )->status, 'La firma de otro data.id: 401' );
+check( ! svcq( $S::HOOK_EVENT ) && (int) get_option( 'digitalisimo_hosting_mp_badsig' )['n'] >= 4, 'Ningún aviso mal firmado se encoló; se cuentan para avisar al dueño' );
+check( 200 === mp_webhook( 'subscription_preapproval', $sub['id'], SECRET )->status && 1 === count( svcq( $S::HOOK_EVENT ) ), 'Firma válida: 200 y una tarea en la cola' );
+check( 200 === mp_webhook( 'subscription_preapproval', strtoupper( $sub['id'] ), SECRET )->status, 'data.id en mayúsculas: se firma en minúsculas y pasa' );
+check( 200 === mp_webhook( 'subscription_preapproval', $sub['id'], SECRET, array( 'ts' => time() * 1000 ) )->status, 'ts en milisegundos también pasa' );
+check( 1 === count( svcq( $S::HOOK_EVENT ) ), 'El mismo aviso repetido no encola otra tarea' );
+mp_webhook( 'payment', '123456', SECRET, array( 'body' => array( 'type' => 'payment', 'data' => array( 'id' => '999999' ) ) ) );
+$ev = svcq( $S::HOOK_EVENT );
+check( 2 === count( $ev ) && array( 'payment', '123456', 0 ) === $ev[1]['args'], 'El cuerpo del aviso no manda: se consulta el data.id firmado de la URL' );
+$GLOBALS['queue'] = array();
+$S::store( array( 'webhook_secret' => '', 'webhook_secret_remove' => 1 ) );
+check( 503 === mp_webhook( 'subscription_preapproval', $sub['id'], SECRET )->status && ! $GLOBALS['queue'], 'Sin clave secreta configurada: 503 y nada se procesa' );
+$S::store( array( 'webhook_secret' => SECRET ) );
+
+// ── 5. Cobro aprobado ───────────────────────────────────────────────────────────────────────────────────────────
+$renews = digi_nc_count( 'namecheap.domains.renew' );
+$ap = mp_ap( $sub['id'], 'approved' );
+mp_webhook( 'subscription_authorized_payment', $ap, SECRET );
+digi_run_queue();
+$charge = wc_get_order( (int) $P::svc( $s, 'last_renewal_order' ) );
+check( $charge && $S::METHOD === $charge->get_payment_method() && (string) $GLOBALS['mp']['ap'][ $ap ]['payment']['id'] === $charge->get_transaction_id() && 'completed' === $charge->get_status(), 'El cobro crea su pedido «Mercado Pago (renovación automática)» con el número de pago, y la renovación lo completa' );
+check( 2330.44 === $charge->get_meta( '_digitalisimo_mp_charge' )['amount'] && array( 'hosting' => true, 'domain' => true, 'period' => 12 ) === $charge->get_meta( $P::META_PARTS ), 'El pedido anota lo cobrado y renueva hosting y dominio por 12 meses' );
+check( near( (int) $P::svc( $s, 'expires' ), strtotime( '+1 year', $exp ) ) && $renews + 1 === digi_nc_count( 'namecheap.domains.renew' ), 'Un año más y el dominio renovado UNA vez en Namecheap' );
+check( 'cancelled' === $link->get_status() && preg_grep( '/lo cobró la renovación automática/', $link->notes ), 'El pedido con enlace de ese periodo (sin pagar) se cancela con nota' );
+check( preg_grep( '/quedó renovado/', array_column( mails_to( 'ana@anual.com' ), 'subject' ) ), 'El cliente recibe «quedó renovado»' );
+$n_orders = count( $GLOBALS['orders'] );
+mp_webhook( 'subscription_authorized_payment', $ap, SECRET ); digi_run_queue();
+$S::process_ap_id( $ap );
+$S::daily( time() );
+digi_run_queue();
+check( $n_orders === count( $GLOBALS['orders'] ) && $renews + 1 === digi_nc_count( 'namecheap.domains.renew' ) && near( (int) $P::svc( $s, 'expires' ), strtotime( '+1 year', $exp ) ), 'El mismo aviso otra vez, la tarea directa y la conciliación encima: ni otro pedido ni otra renovación' );
+check( ! mp_calls( 'PUT', '/preapproval' ), 'El siguiente cobro ya está alineado: no se mueve nada en Mercado Pago' );
+
+// ── 6. Rechazo: reintentos y caída a manual ─────────────────────────────────────────────────────────────────────
+$exp2 = (int) $P::svc( $s, 'expires' );
+$GLOBALS['mails'] = array();
+$ap2 = mp_ap( $sub['id'], 'rejected', 'recycling' );
+mp_webhook( 'subscription_authorized_payment', $ap2, SECRET ); digi_run_queue();
+$m = last_mail( 'ana@anual.com' );
+check( $m && 'No pudimos cobrar tu renovación: anual.com' === $m['subject'] && false !== strpos( $m['body'], 'mi-cuenta/mis-servicios' ) && false === strpos( $m['body'], 'order-pay' ) && false !== strpos( $m['body'], 'no pagues otra vez' ), 'En reintento: «actualiza tu tarjeta» en Mi cuenta, sin enlace de pago (no se cobra doble)' );
+mp_webhook( 'subscription_authorized_payment', $ap2, SECRET ); digi_run_queue();
+check( 1 === count( mails_to( 'ana@anual.com' ) ), 'El mismo rechazo no se avisa dos veces' );
+$GLOBALS['queue'] = array();
+$P::daily( $exp2 + 8 * DAY_IN_SECONDS );
+check( ! svcq( 'digitalisimo_hosting_suspend' ) && 'active' === $P::svc( $s, 'status' ), 'Mientras Mercado Pago reintenta, no se suspende aunque pase la gracia' );
+$GLOBALS['mp']['ap'][ $ap2 ]['status'] = 'processed';
+mp_webhook( 'subscription_authorized_payment', $ap2, SECRET ); digi_run_queue();
+$fb = $P::svc( $s, 'mp_fallback' );
+$m = last_mail( 'ana@anual.com' );
+$link2 = wc_get_order( (int) $P::svc( $s, 'renewal_order' ) );
+check( is_array( $fb ) && near( $fb['cycle'], $exp2 ) && $link2 && 'pending' === $link2->get_status(), 'Reintentos agotados: ESE periodo cae a manual con su pedido de renovación' );
+check( $m && 'Paga tu renovación: anual.com' === $m['subject'] && false !== strpos( $m['body'], 'order-pay/' . $link2->get_id() ) && false !== strpos( $m['body'], 'OXXO' ), 'El cliente recibe el enlace de pago con todas las formas de pago' );
+check( preg_grep( '/cobro automático no logrado: anual\.com/', array_column( mails_to( 'admin@tienda.test' ), 'subject' ) ), 'Y el dueño, el aviso' );
+check( $S::hold( false, $s, time() + DAY_IN_SECONDS ) && ! $S::hold( false, $s, time() + 8 * DAY_IN_SECONDS ), 'La gracia (7 días) cuenta desde que cayó a manual' );
+check( '' !== $S::view( $s )['pay_url'], 'Mi cuenta muestra «Pagar la renovación» del periodo que cayó a manual' );
+// En el calendario de la prueba, el aviso llegó 8 días después del vencimiento (los reintentos de Mercado Pago).
+$fb['at'] = $exp2 + 8 * DAY_IN_SECONDS; $P::svc_set( $s, array( 'mp_fallback' => $fb ) );
+$GLOBALS['queue'] = array();
+$P::daily( $exp2 + 14 * DAY_IN_SECONDS );
+check( ! svcq( 'digitalisimo_hosting_suspend' ), 'Dentro de esa gracia no se suspende (aunque hayan pasado 14 días del vencimiento)' );
+$P::daily( $exp2 + 16 * DAY_IN_SECONDS );
+check( svcq( 'digitalisimo_hosting_suspend' ), 'Pasada esa gracia sin pago, se suspende como siempre' );
+$GLOBALS['queue'] = array();
+$puts = count( mp_calls( 'PUT', '/preapproval' ) );
+$link2->update_status( 'processing' ); digi_run_queue();
+check( near( (int) $P::svc( $s, 'expires' ), strtotime( '+1 year', $exp2 ) ), 'Pagado el enlace (cualquier forma de pago), renueva un año' );
+check( $puts === count( mp_calls( 'PUT', '/preapproval' ) ) && $S::covers( $s, 'main', (int) $P::svc( $s, 'expires' ) ), 'El periodo siguiente vuelve a cobrarse solo (Mercado Pago ya tenía la fecha alineada)' );
+
+// ── 7. «Registrar pago manual» mueve el siguiente cobro; un cobro de un periodo pagado se reembolsa ──────────────
+$exp3 = (int) $P::svc( $s, 'expires' );
+$_POST = array();
+$res = $P::manual_payment( $s, array( 'months' => 12, 'method' => 'cash', 'key' => 'k1' ) );
+$exp4 = (int) $P::svc( $s, 'expires' );
+$put = mp_calls( 'PUT', '/preapproval/' . $sub['id'] );
+check( ! is_wp_error( $res ) && near( $exp4, strtotime( '+1 year', $exp3 ) ) && $put && near( strtotime( end( $put )['body']['auto_recurring']['start_date'] ), $exp4 - 12 * DAY_IN_SECONDS ), 'Un pago manual mueve el siguiente cobro a 12 días antes del vencimiento nuevo' );
+check( near( strtotime( $GLOBALS['mp']['pre'][ $sub['id'] ]['next_payment_date'] ), $exp4 - 12 * DAY_IN_SECONDS ), 'Y Mercado Pago lo tiene en esa fecha' );
+$GLOBALS['mp']['move_ok'] = false;
+$res = $P::manual_payment( $s, array( 'months' => 12, 'method' => 'transfer', 'key' => 'k2' ) );
+$exp5 = (int) $P::svc( $s, 'expires' );
+$sub = $S::sub( $s, 'main' );
+check( 'paused' === $GLOBALS['mp']['pre'][ $sub['id'] ]['status'] && near( $sub['skip_until'], $exp5 - 13 * DAY_IN_SECONDS ) && 'authorized' === $sub['status'], 'Si Mercado Pago no mueve la fecha, la suscripción se pausa hasta el cobro siguiente (sigue autorizada para nosotros)' );
+$S::reconcile( $s, $exp5 - 12 * DAY_IN_SECONDS );
+check( 'authorized' === $GLOBALS['mp']['pre'][ $sub['id'] ]['status'] && empty( $S::sub( $s, 'main' )['skip_until'] ), 'Y la revisión diaria la reanuda justo antes de ese cobro' );
+$GLOBALS['mp']['move_ok'] = true;
+$GLOBALS['mails'] = array();
+$dup = mp_ap( $sub['id'], 'approved', 'processed', 2330.44, $exp3 - 12 * DAY_IN_SECONDS );
+$n_orders = count( $GLOBALS['orders'] );
+mp_webhook( 'subscription_authorized_payment', $dup, SECRET ); digi_run_queue();
+check( in_array( (string) $GLOBALS['mp']['ap'][ $dup ]['payment']['id'], $GLOBALS['mp']['refunds'], true ) && $n_orders === count( $GLOBALS['orders'] ) && $exp5 === (int) $P::svc( $s, 'expires' ), 'Un cobro de un periodo ya pagado se reembolsa solo: sin pedido ni extensión' );
+check( 'Te devolvimos un cargo: anual.com' === last_mail( 'ana@anual.com' )['subject'] && preg_grep( '/cobro automático reembolsado/', array_column( mails_to( 'admin@tienda.test' ), 'subject' ) ), 'El cliente y el dueño reciben el aviso del reembolso' );
+
+// ── 8. Mensual (dos suscripciones) y trianual ───────────────────────────────────────────────────────────────────
+$sm = buy( 71, 'mensual.com' );
+$pm = $S::parts( $sm );
+check( array( 'main', 'domain' ) === array_keys( $pm ) && 1 === $pm['main']['freq'] && 12 === $pm['domain']['freq'] && 174.0 === $S::estimate( $sm, 'main' ) && 590.44 === $S::estimate( $sm, 'domain' ), 'Mensual: el hosting cada mes (174.00 con IVA) y el dominio cada año (590.44)' );
+$before = count( mp_calls( 'POST', '/preapproval' ) );
+$r = $S::activate( $sm, array( 'main' => mp_token() ) );
+$pre = mp_calls( 'POST', '/preapproval' );
+check( $r['ok'] && $before + 1 === count( $pre ) && isset( $r['errors']['domain'] ) && 1 === end( $pre )['body']['auto_recurring']['frequency'] && near( strtotime( end( $pre )['body']['auto_recurring']['start_date'] ), (int) $P::svc( $sm, 'expires' ) - 3 * DAY_IN_SECONDS ), 'Sin el token del dominio se activa sólo el hosting (cada mes, 3 días antes del vencimiento) y se dice qué faltó' );
+check( ! $S::covers( $sm, 'domain', $P::domain_due( $sm ) ) && $S::covers( $sm, 'main', (int) $P::svc( $sm, 'expires' ) ), 'El dominio sigue con enlace hasta activarlo' );
+$r = $S::activate( $sm, array( 'domain' => mp_token() ) );
+$pre = mp_calls( 'POST', '/preapproval' );
+check( $r['ok'] && $before + 2 === count( $pre ) && 12 === end( $pre )['body']['auto_recurring']['frequency'] && 590.44 === end( $pre )['body']['auto_recurring']['transaction_amount'] && 'dhs-' . $sm . '-domain' === end( $pre )['body']['external_reference'], 'Después, el dominio: su propia suscripción anual con su precio de renovación' );
+$st = buy( 73, 'trianual.com' );
+$pt = $S::parts( $st );
+check( 12 === $pt['main']['freq'] && 72 === $pt['main']['products']['hosting_product'] && 1740.0 === $S::estimate( $st, 'main' ) && isset( $pt['domain'] ), 'Trianual: renueva cada año a la tarifa anual (1,740.00 con IVA), con el dominio aparte' );
+$r = $S::activate( $st, array( 'main' => mp_token(), 'domain' => mp_token() ) );
+check( $r['ok'] && 72 === (int) $P::svc( $st, 'hosting_product' ) && 73 === (int) $P::svc( $st, 'mp_orig_product' ), 'Al activarla, el servicio pasa a la variación anual (se recuerda la trianual)' );
+$S::store( array( 'long_periods' => 'same' ) );
+check( 4524.0 === $S::estimate( buy( 73, 'trianual2.com' ), 'main' ), 'Con el ajuste «Por el mismo periodo», el trianual se cobra cada 36 meses (4,524.00)' );
+$S::store( array( 'long_periods' => 'annual' ) );
+
+// ── 9. Cancelación ──────────────────────────────────────────────────────────────────────────────────────────────
+$res = $S::account_action( new Digi_Test_REST_Request( array( 'service' => $st, 'op' => 'cancel' ) ) );
+$subs = $S::subs( $st );
+check( 200 === $res->status && 'manual' === $S::billing( $st ) && 'canceled' === $subs['main']['status'] && 'canceled' === $subs['domain']['status'] && 'canceled' === $GLOBALS['mp']['pre'][ $subs['main']['id'] ]['status'], 'Desde Mi cuenta: se cancela en Mercado Pago y renueva con enlace' );
+check( 73 === (int) $P::svc( $st, 'hosting_product' ), 'El trianual vuelve a su variación' );
+$P::daily( (int) $P::svc( $st, 'expires' ) - 29 * DAY_IN_SECONDS );
+check( preg_grep( '/^Tu hosting vence en 30 días: trianual\.com$/', array_column( mails_to( 'ana@trianual.com' ), 'subject' ) ), 'Y su aviso vuelve a ser el de siempre, con enlace' );
+$smain = $S::sub( $sm, 'main' );
+$GLOBALS['mp']['pre'][ $smain['id'] ]['status'] = 'canceled';
+mp_webhook( 'subscription_preapproval', $smain['id'], SECRET ); digi_run_queue();
+check( 'canceled' === $S::sub( $sm, 'main' )['status'] && 'auto' === $S::billing( $sm ) && preg_grep( '/renovación automática cancelada: mensual\.com/', array_column( mails_to( 'admin@tienda.test' ), 'subject' ) ), 'Cancelada desde Mercado Pago: esa parte vuelve al enlace y se avisa al dueño' );
+$P::cancel_service( $sm );
+digi_run_queue();
+check( 'canceled' === $GLOBALS['mp']['pre'][ $S::sub( $sm, 'domain' )['id'] ]['status'] && 'manual' === $S::billing( $sm ), 'La baja del servicio en el panel cancela también su suscripción en Mercado Pago' );
+$late = mp_ap( $S::sub( $sm, 'domain' )['id'], 'approved', 'processed', 590.44, time() );
+$n_orders = count( $GLOBALS['orders'] );
+mp_webhook( 'subscription_authorized_payment', $late, SECRET ); digi_run_queue();
+check( $n_orders === count( $GLOBALS['orders'] ) && in_array( (string) $GLOBALS['mp']['ap'][ $late ]['payment']['id'], $GLOBALS['mp']['refunds'], true ), 'Un cobro que aun así llegue de un servicio dado de baja se reembolsa' );
+
+// ── 10. Cambio de tarifa ────────────────────────────────────────────────────────────────────────────────────────
+$sa = buy( 72, 'tarifa.com' );
+$S::activate( $sa, array( 'main' => mp_token() ) );
+$sub = $S::sub( $sa, 'main' );
+$e = (int) $P::svc( $sa, 'expires' );
+update_post_meta( 20, '_digitalisimo_precio_renovacion', '600' );
+$GLOBALS['mails'] = array();
+$puts = count( mp_calls( 'PUT', '/preapproval/' . $sub['id'] ) );
+$S::reconcile( $sa, $e - 100 * DAY_IN_SECONDS );
+$m = last_mail( 'ana@tarifa.com' );
+check( $m && 'Cambio en el monto de tu renovación: tarifa.com' === $m['subject'] && false !== strpos( $m['body'], '$2,436' ) && $puts === count( mp_calls( 'PUT', '/preapproval/' . $sub['id'] ) ), 'Sube la tarifa: primero se avisa al cliente (2,330.44 → 2,436.00), sin tocar Mercado Pago' );
+$S::reconcile( $sa, $e - 80 * DAY_IN_SECONDS );
+check( $puts === count( mp_calls( 'PUT', '/preapproval/' . $sub['id'] ) ), 'Antes de 30 días desde el aviso no se cambia' );
+$S::reconcile( $sa, $e - 13 * DAY_IN_SECONDS );
+check( $puts === count( mp_calls( 'PUT', '/preapproval/' . $sub['id'] ) ), 'Dentro de la ventana del cobro, tampoco' );
+$S::reconcile( $sa, $e - 60 * DAY_IN_SECONDS + 1 );
+$put = mp_calls( 'PUT', '/preapproval/' . $sub['id'] );
+check( $puts + 1 === count( $put ) && 2436.0 === end( $put )['body']['auto_recurring']['transaction_amount'] && 2436.0 === $S::sub( $sa, 'main' )['amount'], 'Pasado el plazo y fuera de la ventana: el monto nuevo se pone en Mercado Pago' );
+update_post_meta( 20, '_digitalisimo_precio_renovacion', '509' );
+
+// ── 11. Aviso perdido: la conciliación lo encuentra ─────────────────────────────────────────────────────────────
+$lost = mp_ap( $sub['id'], 'approved', 'processed', 2436.0, $e - 12 * DAY_IN_SECONDS );
+$S::reconcile( $sa, $e - 12 * DAY_IN_SECONDS ); digi_run_queue();
+check( near( (int) $P::svc( $sa, 'expires' ), strtotime( '+1 year', $e ) ) && preg_grep( '/encontrado por la conciliación/', array_column( mails_to( 'admin@tienda.test' ), 'subject' ) ), 'Sin aviso, la conciliación diaria aplica el cobro, renueva y avisa al dueño' );
+
+// ── 12. Seguridad: nada del token en correos, notas, bitácoras ni la vista del cliente ──────────────────────────
+$blob = json_encode( array( $GLOBALS['mails'], array_map( function ( $o ) { return $o->notes; }, $GLOBALS['orders'] ), $GLOBALS['postmeta'], $S::view( $s ) ) );
+check( false === strpos( $blob, $GLOBALS['mp']['token'] ) && false === strpos( $blob, SECRET ) && ! array_filter( $GLOBALS['mp']['calls'], function ( $c ) { return $c['in_url']; } ), 'El token y la clave secreta no aparecen en correos, notas, servicios ni la vista; nunca van en la URL' );
+$GLOBALS['user_id'] = 8;
+ob_start(); $S::account_page(); $page = ob_get_clean();
+check( false === strpos( $page, 'anual.com' ) && false !== strpos( $page, 'Todavía no tienes servicios' ), 'Mi cuenta de otro cliente no muestra servicios ajenos' );
+$GLOBALS['user_id'] = 7;
+ob_start(); $S::account_page(); $page = ob_get_clean();
+check( false !== strpos( $page, 'anual.com' ) && 'TEST-pub-abc' === $GLOBALS['localized']['digitalisimo-hosting-autorenew']['publicKey'] && false === strpos( json_encode( $GLOBALS['localized'] ), $GLOBALS['mp']['token'] ), 'Al navegador sólo va la clave pública' );
+
+// ── 13. 401: se detiene todo ────────────────────────────────────────────────────────────────────────────────────
+$GLOBALS['mp']['mode'] = 'auth';
+$n = count( $GLOBALS['mp']['calls'] );
+$S::reconcile( $sa );
+check( $n + 1 === count( $GLOBALS['mp']['calls'] ) && Digitalisimo_Hosting_MercadoPago::from_settings()->stopped() && preg_grep( '/Mercado Pago rechazó el access token/', array_column( mails_to( 'admin@tienda.test' ), 'subject' ) ), 'Un 401 detiene todo y avisa al dueño' );
+$S::reconcile( $sa ); $S::daily(); $S::activate( buy( 72, 'otro401.com' ), array( 'main' => mp_token() ) );
+check( $n + 1 === count( $GLOBALS['mp']['calls'] ), 'Con la parada, ninguna llamada más (ni la conciliación ni un alta): nunca se reintenta con una clave mala' );
+$GLOBALS['mp']['mode'] = '';
+$S::store( array( 'unblock' => 1 ) );
+check( ! Digitalisimo_Hosting_MercadoPago::from_settings()->stopped(), '«Ya corregí la causa» quita la parada' );
+
+// ── 14. Invitaciones y la línea del aviso con enlace ────────────────────────────────────────────────────────────
+$GLOBALS['mails'] = array();
+$old = buy( 72, 'viejo.com' );
+$P::svc_set( $old, array( 'created' => 1 ) ); // un cliente de antes de encender la renovación automática
+$si = buy( 72, 'nuevo.com' );
+$S::daily();
+$S::daily();
+$inv = array_values( array_filter( mails_to( 'ana@nuevo.com' ), function ( $m ) { return false !== strpos( $m['subject'], 'se renueve solo' ); } ) );
+check( 1 === count( $inv ) && false !== strpos( $inv[0]['body'], 'Nunca cobramos sin tu autorización' ) && 'manual' === $S::billing( $si ), 'Un servicio nuevo recibe UNA invitación; nadie queda con cobro automático sin autorizarlo' );
+check( ! array_filter( mails_to( 'ana@viejo.com' ), function ( $m ) { return false !== strpos( $m['subject'], 'se renueve solo' ); } ), 'A los clientes de antes no se les invita solo (lo decide el dueño desde el panel)' );
+$P::daily( (int) $P::svc( $si, 'expires' ) - 29 * DAY_IN_SECONDS );
+$m = array_values( array_filter( mails_to( 'ana@nuevo.com' ), function ( $m ) { return 0 === strpos( $m['subject'], 'Tu hosting vence en 30' ); } ) );
+check( 1 === count( $m ) && false !== strpos( $m[0]['body'], 'order-pay' ) && false !== strpos( $m[0]['body'], 'Activa la renovación automática' ), 'El aviso con enlace invita a la automática, sin forzarla' );
+$_POST = array( 'action' => $S::ADMIN_ACTION, 'op' => 'invite_all', 'service' => 0, '_wpnonce' => 'n:' . $S::nonce_action( 'invite_all', 0 ) );
+try { $S::admin_handle(); } catch ( Digi_Test_Redirect $e ) {}
+$_POST = array();
+$inv_old = function () { return count( array_filter( mails_to( 'ana@viejo.com' ), function ( $m ) { return false !== strpos( $m['subject'], 'se renueve solo' ); } ) ); };
+check( 1 === count( array_filter( mails_to( 'ana@nuevo.com' ), function ( $m ) { return false !== strpos( $m['subject'], 'se renueve solo' ); } ) ) && 1 === $inv_old(), 'Los clientes de antes se invitan desde el panel («Invitar a todos»), una vez; a quien ya se invitó no se le repite' );
+
+// ── 15. Pagos automáticos: preparado, apagado sin la constante ──────────────────────────────────────────────────
+$S::store( array( 'charger' => 'automatic' ) );
+check( 'preapproval' === $S::settings()['charger'] && 'preapproval' === $S::charger()->id(), 'Sin la constante DIGITALISIMO_MP_AUTOMATIC_PAYMENTS no se puede elegir Pagos automáticos' );
+define( 'DIGITALISIMO_MP_AUTOMATIC_PAYMENTS', true );
+$S::store( array( 'charger' => 'automatic' ) );
+check( 'automatic' === $S::charger()->id() && $S::charger()->store_driven(), 'Con la constante (permiso de Mercado Pago concedido), sí' );
+$r = $S::charger()->charge( array( 'customer' => '1234-cust', 'card' => '9876', 'method' => 'visa' ), 2330.44, 'MXN', 'dhs-1-main', Digitalisimo_Hosting_MercadoPago::idem( 'x' ) );
+$o = end( $GLOBALS['mp']['orders'] ); $call = end( $GLOBALS['mp']['calls'] );
+check( 'ok' === $r['kind'] && '2330.44' === $o['total_amount'] && '1234-cust' === $o['payer']['customer_id'] && 'merchant' === $o['transactions']['payments'][0]['stored_credential']['payment_initiator'] && '' !== $call['idem'], 'El cobro de Pagos automáticos va a /v1/orders iniciado por el comercio, con clave de idempotencia' );
+$S::store( array( 'charger' => 'preapproval' ) );
+
+echo "OK: renovación automática con Mercado Pago ({$GLOBALS['checks']} comprobaciones)\n";
