@@ -593,6 +593,22 @@ Al 2026-11-12, lo planeado está publicado: Elements sin widgets de PRO (C0–C9
 3. **Backups:** los destinos en la nube con cuentas reales y dos decisiones del propietario: si se ofrecen respaldos sólo de la base de datos o sólo de archivos, y la conexión en un clic de los destinos con OAuth, que necesita un intermediario propio. Estado en [BACKUPS.md](BACKUPS.md).
 4. **Excepción declarada:** el A/B con Element Pack Pro, su Addon y Prime Slider Pro espera copias con su descarga oficial anotada en `reference/OFFICIAL-SOURCES.txt` ([FUSION_OBJECTIVE.md](FUSION_OBJECTIVE.md), F8).
 
+### Brecha frente al mercado (estudio del 2026-11-30, `docs/fusion/mercado-*.md`)
+
+Meta del propietario: nuestros plugins al 100 % **sin rastro visible** de terceros. Se puede partir de código GPL ajeno conservando su aviso de licencia por dentro, pero lo que ve el cliente nunca lleva nombres, enlaces ni marcas de ellos. Nada que genere un cobro (pasarelas en vivo, APIs de pago, dominios, licencias, nube) se usa sin confirmarlo antes con el propietario (D-0060). Orden sugerido, de más a menos valor para clientes en México:
+
+1. **Renovación recurrente con Mercado Pago, reintentos y correos** — en curso: Hosting 1.0.41–1.0.43 y el plugin nuevo «DIGITALÍSIMO Suscripciones» (diseño en `docs/SUSCRIPCIONES.md`, rama `subscriptions/*`). Ningún plugin del mercado trae Mercado Pago, OXXO ni SPEI.
+2. **Proteger la entrada:** segundo factor, límite de intentos y bloqueo de IP con lista blanca (hoy sólo ocultamos el login).
+3. **Reglas para ocultar formas de pago y envíos** por monto, zona o código postal.
+4. **Complementos de producto con costo.**
+5. **Orden bump y oferta tras la compra.**
+6. **Search Console dentro de WordPress.**
+7. **QR o código por pedido.**
+8. **Reservas mínimas.**
+9. **Tarjetas de regalo y anticipos.**
+
+Fuera de alcance mientras el propietario no lo pida: marketplace multivendedor. Antes de prometer cobro diferido (preventas, reintentos sobre tarjeta, oferta con un clic) hay que comprobar que la API de Mercado Pago lo permite con tarjeta guardada.
+
 ## Validación de paquetes
 
 Cada push corre `validate.yml` y cada publicación `release.yml`, con la misma lista de pruebas, el empaquetado de los siete plugins y `tests/validate-suite.mjs` y `scripts/verify-release.mjs` sobre los ZIP (ver [RELEASE_PROCESS.md](RELEASE_PROCESS.md)).
