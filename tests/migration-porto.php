@@ -284,5 +284,21 @@ check( false !== strpos( Porto::PORTO_CSS, '.digi-porto-shop ul.products' ) && f
 $nav = $summary[0]['settings'];
 check( ! isset( $nav['arrow'] ) && 'fas fa-angle-left' === ( $nav['arrow_previous_icon']['value'] ?? '' ) && 'fas fa-angle-right' === ( $nav['arrow_next_icon']['value'] ?? '' ), 'anterior/siguiente con los iconos que declara PRO (arrow_previous_icon y arrow_next_icon)' );
 
+/* Staging (2026-11-30): el buscador de Porto con categorías y los relacionados de Porto (cuántos, no sólo columnas). */
+list( $hdr3 ) = Porto::header_document( array( 'main_right' => '[{"search-form":""}]' ), array( 'porto' => array( 'search-type' => 'product', 'search-cats' => '1', 'search-sub-cats' => '1', 'search-placeholder' => 'BUSCAR PRODUCTO...' ) ) );
+$sw = $hdr3[0]['elements'][2]['elements'][0];
+check( 'shortcode' === $sw['widgetType'] && false !== strpos( (string) $sw['settings']['shortcode'], '[digitalisimo_porto_search' ) && false !== strpos( (string) $sw['settings']['shortcode'], 'sub="1"' ), 'buscador de Porto con categorías → su shortcode (las categorías se leen al pintar, nunca copiadas)' );
+check( method_exists( Porto::class, 'search_html' ), 'existe search_html()' );
+if ( method_exists( Porto::class, 'search_html' ) ) {
+	$html = Porto::search_html( 'http://example.test/', 'BUSCAR <PRODUCTO>', array( array( 'bombas', 'Bombas', 0 ), array( 'bombas-x', 'Bombas & más', 1 ) ) );
+	check( false !== strpos( $html, 'class="widget_product_search digi-porto-search"' ) && false !== strpos( $html, 'name="post_type" value="product"' ) && false !== strpos( $html, 'class="search-field"' ), 'formulario de productos con las clases que usa el JS del icono' );
+	check( false !== strpos( $html, '<option value="bombas">Bombas</option>' ) && false !== strpos( $html, '<option value="bombas-x">&nbsp;&nbsp;&nbsp;Bombas &amp; más</option>' ) && false !== strpos( $html, 'placeholder="BUSCAR &lt;PRODUCTO&gt;"' ), 'categorías y subcategorías escapadas' );
+	check( false === strpos( Porto::search_html( 'http://example.test/', '', array() ), '<select' ), 'sin categorías, sin desplegable' );
+}
+list( $prod4 ) = Porto::product_document( array( 'product-related-cols' => 5, 'product-related-count' => '10', 'product-upsells' => '1', 'product-upsells-cols' => 5, 'product-upsells-count' => '10' ) );
+$more = $prod4[2]['elements'][0]['elements'];
+check( '10' === $more[1]['settings']['posts_per_page'] && '5' === $more[1]['settings']['columns'], 'relacionados: los 10 de Porto en 5 columnas' );
+check( 'woocommerce-product-upsell' === $more[0]['widgetType'] && ! isset( $more[0]['settings']['limit'] ) && ! isset( $more[0]['settings']['posts_per_page'] ), 'ventas dirigidas: sin límite (el widget de PRO las muestra todas y no declara límite)' );
+
 echo $fails ? "FALLA: $fails de " . ( $ok + $fails ) . "\n" : "OK: $ok comprobaciones\n";
 exit( $fails ? 1 : 0 );

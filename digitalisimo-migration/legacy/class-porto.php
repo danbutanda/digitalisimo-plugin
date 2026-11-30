@@ -166,6 +166,8 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 .digi-porto-header .widget_product_search form{position:relative}
 .digi-porto-header .widget_product_search .search-field{position:absolute;right:0;top:calc(100% + 8px);width:0;opacity:0;pointer-events:none;z-index:20;background:#fff;transition:width .2s,opacity .2s}
 .digi-porto-header .widget_product_search.is-open .search-field,.digi-porto-header .widget_product_search form:focus-within .search-field{width:220px;opacity:1;pointer-events:auto}
+.digi-porto-header .digi-porto-search-cat{position:absolute;right:0;top:calc(100% + 50px);width:0;opacity:0;pointer-events:none;z-index:20;background:#fff;transition:width .2s,opacity .2s}
+.digi-porto-header .widget_product_search.is-open .digi-porto-search-cat,.digi-porto-header .widget_product_search form:focus-within .digi-porto-search-cat{width:220px;opacity:1;pointer-events:auto}
 .digi-porto-header .widget_product_search button{display:block!important;width:26px;height:26px;padding:0!important;border:0!important;background:transparent url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23222529%27 stroke-width=%272%27%3E%3Ccircle cx=%2711%27 cy=%2711%27 r=%277%27/%3E%3Cpath d=%27m20 20-4-4%27/%3E%3C/svg%3E") center/22px no-repeat!important;font-size:0!important;color:transparent!important}.digi-porto-footer ul{list-style:none;margin:0;padding:0}.digi-porto-footer li{padding:2px 0}
 .digi-porto-footer a{color:inherit}.digi-porto-footer a:hover{text-decoration:underline}
 .digi-porto-footer .elementor-widget-text-editor{font-size:12px;line-height:1.8}
@@ -507,7 +509,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		return array(
 			'rating'   => ! isset( $porto['woo-show-rating'] ) || ! empty( $porto['woo-show-rating'] ),
 			'category' => true,
-		);
+		) + ( 'product' === ( $porto['search-type'] ?? '' ) && ! empty( $porto['search-cats'] ) ? array( 'search' => array( 'placeholder' => (string) ( $porto['search-placeholder'] ?? '' ) ) ) : array() );
 	}
 
 	/** Estrellas de la tarjeta: Porto las pinta vacías aunque nadie haya valorado el producto. Pura. */
@@ -516,6 +518,46 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			return $html;
 		}
 		return '<div class="star-rating" role="img" aria-label="Sin valoraciones"><span style="width:0%"></span></div>';
+	}
+
+	/**
+	 * Buscador de productos de Porto con su desplegable de categorías (`$cats`: [slug, nombre, nivel]), con las clases del
+	 * buscador de WooCommerce que usan el JS y el CSS del icono. Pura.
+	 */
+	public static function search_html( $home, $placeholder, array $cats ) {
+		$e    = static function ( $v ) {
+			return htmlspecialchars( (string) $v, ENT_QUOTES, 'UTF-8' );
+		};
+		$html = '<div class="widget_product_search digi-porto-search"><form role="search" method="get" class="woocommerce-product-search" action="' . $e( $home ) . '">'
+			. '<input type="search" class="search-field" name="s" value="" placeholder="' . $e( $placeholder ) . '" aria-label="Buscar productos" />';
+		if ( $cats ) {
+			$html .= '<select name="product_cat" class="digi-porto-search-cat" aria-label="Categoría"><option value="">Todas las categorías</option>';
+			foreach ( $cats as $c ) {
+				$html .= '<option value="' . $e( $c[0] ?? '' ) . '">' . str_repeat( '&nbsp;&nbsp;&nbsp;', max( 0, (int) ( $c[2] ?? 0 ) ) ) . $e( $c[1] ?? '' ) . '</option>';
+			}
+			$html .= '</select>';
+		}
+		return $html . '<button type="submit" value="Buscar">Buscar</button><input type="hidden" name="post_type" value="product" /></form></div>';
+	}
+
+	/** Shortcode `[digitalisimo_porto_search sub="1"]`: el buscador de Porto con las categorías de producto de ahora. */
+	public static function search_shortcode( $atts ) {
+		$atts     = is_array( $atts ) ? $atts : array();
+		$settings = get_option( self::FRONT );
+		$cats     = array();
+		$walk     = static function ( $parent, $depth ) use ( &$walk, &$cats, $atts ) {
+			$terms = get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => true, 'parent' => (int) $parent, 'orderby' => 'name' ) );
+			foreach ( is_array( $terms ) ? $terms : array() as $t ) {
+				$cats[] = array( (string) $t->slug, (string) $t->name, $depth );
+				if ( '1' === (string) ( $atts['sub'] ?? '1' ) && $depth < 3 ) {
+					$walk( (int) $t->term_id, $depth + 1 );
+				}
+			}
+		};
+		if ( taxonomy_exists( 'product_cat' ) ) {
+			$walk( 0, 0 );
+		}
+		return self::search_html( home_url( '/' ), (string) ( $settings['search']['placeholder'] ?? '' ), $cats );
 	}
 
 	/** Categorías de la tarjeta (lista de [nombre, dirección]), arriba del título como en Porto. Pura. */
@@ -541,6 +583,9 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		}
 		if ( ! empty( $settings['category'] ) ) {
 			add_action( 'woocommerce_shop_loop_item_title', array( __CLASS__, 'card_category' ), 5 );
+		}
+		if ( ! empty( $settings['search'] ) ) {
+			add_shortcode( 'digitalisimo_porto_search', array( __CLASS__, 'search_shortcode' ) );
 		}
 	}
 
@@ -778,6 +823,10 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 				return self::make( $id, 'nav-menu', array( 'menu' => $menu( 'main_menu' ), 'layout' => 'dropdown', 'toggle' => 'burger', 'hide_desktop' => 'hidden-desktop' ) );
 			case 'search-form':
 				// Porto busca productos («search-type» = product): el buscador de productos de WooCommerce hace lo mismo.
+				if ( 'product' === ( $porto['search-type'] ?? '' ) && ! empty( $porto['search-cats'] ) ) {
+					// Con el desplegable de categorías de Porto: su shortcode (front_init()), que lee las categorías al pintar.
+					return self::make( $id, 'shortcode', array( 'shortcode' => '[digitalisimo_porto_search sub="' . ( ! empty( $porto['search-sub-cats'] ) ? '1' : '0' ) . '"]' ) );
+				}
 				if ( 'product' === ( $porto['search-type'] ?? '' ) ) {
 					return self::make( $id, 'wp-widget-woocommerce_product_search', array( 'wp' => array( 'title' => '' ) ) );
 				}
@@ -1004,7 +1053,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			$more[] = $w( 'upsell', 'woocommerce-product-upsell', array( 'columns' => (string) max( 1, min( 6, (int) ( $porto['product-upsells-cols'] ?? $rel ) ) ) ) );
 		}
 		if ( ! isset( $porto['product-related'] ) || ! empty( $porto['product-related'] ) ) {
-			$more[] = $w( 'related', 'woocommerce-product-related', array( 'columns' => (string) $rel, 'posts_per_page' => (string) $rel ) );
+			$more[] = $w( 'related', 'woocommerce-product-related', array( 'columns' => (string) $rel, 'posts_per_page' => (string) max( 1, min( 24, (int) ( $porto['product-related-count'] ?? $rel ) ) ) ) );
 		}
 		if ( $more ) {
 			$rows[] = self::section( 'prod-more', array( 'layout' => 'boxed', 'css_classes' => 'digi-porto-product', 'padding' => array( 'unit' => 'px', 'top' => '30', 'right' => '0', 'bottom' => '30', 'left' => '0', 'isLinked' => false ) ), array( self::column( 'prod-more', 100, $more ) ) );
