@@ -58,7 +58,6 @@ class Digitalisimo_Hosting {
 			'require_domain_hosting'=> 0,
 			// Al comprar hosting o correo, antes de pagar: «Dominio nuevo» o «uno que ya tengo» (con su nombre exacto).
 			'ask_domain'            => 1,
-			'replace_hosting'       => 0,
 			'simplify_checkout'     => 0,
 			'form_selector'         => '.elementor-form',
 			'domain_field'          => 'form_fields[dominio]',
@@ -180,7 +179,6 @@ class Digitalisimo_Hosting {
 			'hosting_product_ids'    => 'hosting_product_ids',
 			'hosting_category_ids'   => 'hosting_category_ids',
 			'require_domain_hosting' => 'require_domain_hosting',
-			'replace_hosting'        => 'replace_hosting',
 			'simplify_checkout'      => 'simplify_checkout',
 		);
 
@@ -321,7 +319,8 @@ class Digitalisimo_Hosting {
 			if ( class_exists( 'Digitalisimo_Hosting_Products' ) ) Digitalisimo_Hosting_Products::settings_table();
 			echo '<h2>Compra de hosting</h2>';
 			if ( class_exists( 'Digitalisimo_Hosting_Products' ) ) Digitalisimo_Hosting_Products::hosting_table();
-			self::check( 'ask_domain', 'Al comprar hosting o correo, pedir antes de pagar «Dominio nuevo» o «uno que ya tengo» (con su nombre)', $o ); self::check( 'require_domain_hosting', 'Exigir dominio y hosting juntos (un dominio que ya tiene el cliente cuenta como dominio)', $o ); self::check( 'replace_hosting', 'Reemplazar el plan de hosting al elegir otro', $o ); self::check( 'simplify_checkout', 'Simplificar checkout', $o );
+			echo '<p class="description">Cada compra lleva un solo plan, con su dominio. Si el cliente agrega otro plan, el carrito conserva el primero y le explica que el otro se compra por separado.</p>';
+			self::check( 'ask_domain', 'Al comprar hosting o correo, pedir antes de pagar «Dominio nuevo» o «uno que ya tengo» (con su nombre)', $o ); self::check( 'require_domain_hosting', 'Exigir dominio y hosting juntos (un dominio que ya tiene el cliente cuenta como dominio)', $o ); self::check( 'simplify_checkout', 'Simplificar checkout', $o );
 			echo '<h2>Buscador de dominios</h2>';
 			echo '<p class="description">Ponlo con el shortcode <code>[digitalisimo_buscador_dominios]</code> o con el elemento «Buscador de dominios» del editor. Busca a la vez todas las extensiones con producto y agrega al carrito sin salir de la página. El carrito vacío también lo muestra.</p>';
 			self::finder_fields( $o );
@@ -524,7 +523,7 @@ class Digitalisimo_Hosting {
 				$o['finder_requirements'] = $req;
 			}
 			if ( array_key_exists( 'finder_upsell', $in ) && is_array( $in['finder_upsell'] ) ) $o['finder_upsell'] = array_values( array_unique( array_filter( array_map( 'absint', array_filter( $in['finder_upsell'], 'is_scalar' ) ) ) ) );
-			foreach ( array( 'enabled', 'require_domain_hosting', 'ask_domain', 'replace_hosting', 'simplify_checkout', 'provision_enabled', 'own_domain_auto' ) as $key ) if ( array_key_exists( $key, $in ) ) $o[ $key ] = empty( $in[ $key ] ) ? 0 : 1;
+			foreach ( array( 'enabled', 'require_domain_hosting', 'ask_domain', 'simplify_checkout', 'provision_enabled', 'own_domain_auto' ) as $key ) if ( array_key_exists( $key, $in ) ) $o[ $key ] = empty( $in[ $key ] ) ? 0 : 1;
 			if ( array_key_exists( 'webuzo_user_prefix', $in ) ) $o['webuzo_user_prefix'] = substr( preg_replace( '/[^a-z0-9]/', '', strtolower( (string) $in['webuzo_user_prefix'] ) ), 0, 6 );
 			if ( array_key_exists( 'grace_days', $in ) ) $o['grace_days'] = min( 90, absint( $in['grace_days'] ) );
 			if ( array_key_exists( 'pricing_enabled', $in ) ) $o['pricing_enabled'] = empty( $in['pricing_enabled'] ) ? 0 : 1;
@@ -606,6 +605,9 @@ class Digitalisimo_Hosting {
 			$out['product_id'] = $id;
 			$out['price'] = function_exists( 'wc_get_price_to_display' ) ? (string) wc_get_price_to_display( $product ) : (string) $product->get_price();
 			$out['currency'] = function_exists( 'get_woocommerce_currency_symbol' ) ? html_entity_decode( get_woocommerce_currency_symbol(), ENT_QUOTES, 'UTF-8' ) : '$';
+			// Su precio de renovación propio, si lo tiene («renueva a $X/año»).
+			$renew = class_exists( 'Digitalisimo_Hosting_Products' ) ? Digitalisimo_Hosting_Products::renewal_display( $id ) : null;
+			if ( null !== $renew ) $out['renewal'] = (string) $renew;
 		}
 		return rest_ensure_response( $out );
 	}
@@ -669,8 +671,20 @@ class Digitalisimo_Hosting {
 		add_action( 'woocommerce_checkout_create_order_line_item', array( __CLASS__, 'maybe_order_item_domain' ), 10, 4 );
 		add_filter( 'digitalisimo_ai_context', array( __CLASS__, 'maybe_ai_context' ), 10, 3 );
 		add_action( 'woocommerce_check_cart_items', array( __CLASS__, 'maybe_validate_cart' ) );
-		add_filter( 'woocommerce_add_to_cart_validation', array( __CLASS__, 'maybe_replace_hosting' ), 10, 3 );
+		// Un solo plan por compra (pedido del propietario del 2026-11-27: «no debe reemplazar el plan; sí puedes tener varios
+		// planes pero sólo se compran por separado, cada uno con su dominio»): con un plan en el carrito, otro no entra.
+		add_filter( 'woocommerce_add_to_cart_validation', array( __CLASS__, 'maybe_one_plan' ), 10, 4 );
+		// Por si otro camino agregó el plan sin validar (otra extensión, un re-pedido): se quita el nuevo y queda el que estaba.
+		add_action( 'woocommerce_add_to_cart', array( __CLASS__, 'maybe_after_add' ), 20, 6 );
+		// Un plan va siempre de a uno (WooCommerce no deja subir su cantidad).
+		add_filter( 'woocommerce_is_sold_individually', array( __CLASS__, 'maybe_sold_individually' ), 10, 2 );
 		add_filter( 'woocommerce_checkout_fields', array( __CLASS__, 'maybe_checkout_fields' ) );
+		// El código postal donde WooCommerce lo muestra como opcional: obligatorio con un dominio nuevo (segunda revisión, N4).
+		add_filter( 'woocommerce_get_country_locale', array( __CLASS__, 'maybe_country_locale' ) );
+		// Los datos del titular de un dominio nuevo: dirección completa y teléfono con lada que el registrador acepte.
+		add_action( 'woocommerce_after_checkout_validation', array( __CLASS__, 'maybe_validate_holder' ), 10, 2 );
+		// Lo mismo al pagar por la Store API (pago de bloques o una petición directa; revisión crítica, I3).
+		add_action( 'woocommerce_store_api_checkout_update_order_from_request', array( __CLASS__, 'maybe_validate_holder_store' ), 10, 2 );
 		// El dominio antes de pagar: nuevo, uno que ya tengo o transferencia con su EPP.
 		if ( class_exists( 'Digitalisimo_Hosting_Checkout' ) ) Digitalisimo_Hosting_Checkout::init();
 	}
@@ -681,20 +695,88 @@ class Digitalisimo_Hosting {
 	public static function maybe_order_item_domain( $item, $cart_item_key, $values, $order ) { if ( self::on() ) self::order_item_domain( $item, $cart_item_key, $values, $order ); }
 	public static function maybe_ai_context( $context, $profile, $request = null ) { return self::on() ? self::ai_context( $context, $profile ) : $context; }
 	public static function maybe_validate_cart() { if ( ! self::on() ) return; if ( class_exists( 'Digitalisimo_Hosting_Checkout' ) ) Digitalisimo_Hosting_Checkout::validate_cart(); elseif ( self::on( 'require_domain_hosting' ) ) self::validate_cart(); }
-	public static function maybe_replace_hosting( $passed, $product_id, $quantity ) { return self::on( 'replace_hosting' ) ? self::replace_hosting( $passed, $product_id, $quantity ) : $passed; }
+	public static function maybe_one_plan( $passed, $product_id, $quantity = 1, $variation_id = 0 ) { return $passed && self::on() ? self::one_plan( $passed, (int) $variation_id ? (int) $variation_id : (int) $product_id ) : $passed; }
+	public static function maybe_after_add( $key, $product_id = 0, $quantity = 1, $variation_id = 0, $variation = array(), $data = array() ) { if ( self::on() ) self::keep_first_plan( (string) $key ); }
+	public static function maybe_sold_individually( $sold, $product = null ) { return ! $sold && is_object( $product ) && method_exists( $product, 'get_id' ) && self::on() && self::is_hosting( (int) $product->get_id() ) ? true : $sold; }
 	public static function maybe_checkout_fields( $fields ) { return self::on( 'simplify_checkout' ) ? self::checkout_fields( $fields ) : $fields; }
+	public static function maybe_country_locale( $locale ) { return self::on() ? self::country_locale( $locale ) : $locale; }
+	public static function maybe_validate_holder( $data, $errors = null ) { if ( self::on() ) self::validate_holder( (array) $data, $errors ); }
+	/**
+	 * Store API: al pagar (POST) con un dominio nuevo en el carrito, los datos del titular del pedido pasan por la misma
+	 * validación que el pago clásico; si falta algo, el pago se rechaza (400) con lo que falta.
+	 */
+	public static function maybe_validate_holder_store( $order, $request = null ) {
+		if ( ! self::on() || ! is_object( $order ) ) return;
+		if ( is_object( $request ) && method_exists( $request, 'get_method' ) && 'POST' !== strtoupper( (string) $request->get_method() ) ) return;
+		// Pagar un pedido que ya existe (…/checkout/<id>, p. ej. una renovación) no es comprar lo del carrito: la validación
+		// decide con el carrito de la sesión, que nada tiene que ver con ese pedido (segunda revisión, N5).
+		if ( is_object( $request ) && method_exists( $request, 'get_route' ) && preg_match( '#/checkout/\d+/?$#', (string) $request->get_route() ) ) return;
+		$data = array();
+		foreach ( array( 'first_name', 'last_name', 'address_1', 'city', 'state', 'postcode', 'country', 'phone' ) as $f ) { $g = 'get_billing_' . $f; $data[ 'billing_' . $f ] = is_callable( array( $order, $g ) ) ? (string) $order->$g() : ''; }
+		$c = new class() { public $msgs = array(); public function add( $code, $msg ) { $this->msgs[] = $msg; } };
+		self::validate_holder( $data, $c );
+		if ( ! $c->msgs ) return;
+		$class = '\\Automattic\\WooCommerce\\StoreApi\\Exceptions\\RouteException';
+		if ( class_exists( $class ) ) throw new $class( 'digitalisimo_hosting_holder', implode( ' ', $c->msgs ), 400 );
+		throw new Exception( implode( ' ', $c->msgs ) );
+	}
 	public static function cart_domain( $data, $product_id, $variation_id ) {
 		if ( class_exists( 'Digitalisimo_Hosting_Checkout' ) ) return Digitalisimo_Hosting_Checkout::cart_item_data( $data, (int) $variation_id ? (int) $variation_id : (int) $product_id );
 		$domain = $_REQUEST['digitalisimo_domain'] ?? $_REQUEST['domain_name'] ?? ''; if ( $domain ) $data['digitalisimo_domain'] = sanitize_text_field( wp_unslash( $domain ) ); return $data;
 	}
+	/**
+	 * Lo que se ve bajo cada línea del carrito (clásico, de bloques y la barra, que leen woocommerce_get_item_data):
+	 *  - el plan: «Dominio: x.com (nuevo, en tu carrito)», «(transferencia)» o «(ya lo tienes)», con «Cambiar», que lleva al
+	 *    panel «Tu dominio» del carrito para elegir otro (pedido del propietario del 2026-11-27);
+	 *  - el dominio: su nombre y, si tiene precio de renovación propio, «Renovación: $X/año».
+	 */
 	public static function cart_item_data( $data, $item ) {
-		if ( empty( $item['digitalisimo_domain'] ) ) return $data;
 		$kind = self::item_kind( $item );
-		$data[] = array( 'name' => 'hosting' === $kind ? 'Dominio (ya lo tengo)' : ( 'transfer' === $kind ? 'Dominio a transferir' : 'Dominio' ), 'value' => $item['digitalisimo_domain'] );
+		if ( 'hosting' === $kind ) {
+			$pd = class_exists( 'Digitalisimo_Hosting_Checkout' ) ? Digitalisimo_Hosting_Checkout::plan_domain( (array) $item ) : ( empty( $item['digitalisimo_domain'] ) ? null : array( 'domain' => (string) $item['digitalisimo_domain'], 'how' => 'own' ) );
+			if ( ! $pd ) return $data;
+			$how = array( 'own' => 'ya lo tienes', 'register' => 'nuevo, en tu carrito', 'transfer' => 'transferencia' );
+			$text = $pd['domain'] . ' (' . ( $how[ $pd['how'] ] ?? 'en tu carrito' ) . ')';
+			$row = array( 'name' => 'Dominio', 'value' => $text );
+			// El enlace sólo donde el carrito pinta HTML (el clásico); la Store API lo recibe como texto.
+			$url = class_exists( 'Digitalisimo_Hosting_Checkout' ) ? Digitalisimo_Hosting_Checkout::change_url( (string) ( $item['key'] ?? '' ) ) : '';
+			if ( '' !== $url && ! self::store_api_request() ) $row['display'] = esc_html( $text ) . ' <a class="digitalisimo-hosting-change" href="' . esc_url( $url ) . '">Cambiar</a>';
+			$data[] = $row;
+			return $data;
+		}
+		if ( empty( $item['digitalisimo_domain'] ) ) return $data;
+		$data[] = array( 'name' => 'transfer' === $kind ? 'Dominio a transferir' : 'Dominio', 'value' => $item['digitalisimo_domain'] );
+		$renew = self::renewal_text( $item );
+		if ( '' !== $renew ) $data[] = array( 'name' => 'Renovación', 'value' => $renew );
 		return $data;
+	}
+	/** ¿Es una petición de la Store API (carrito y pago de bloques)? Ahí los datos de la línea viajan como texto. */
+	private static function store_api_request() {
+		if ( function_exists( 'WC' ) && is_object( WC() ) && is_callable( array( WC(), 'is_store_api_request' ) ) ) return (bool) WC()->is_store_api_request();
+		return false;
+	}
+	/**
+	 * «$1,220/año»: el precio de renovación propio del producto que renueva ese dominio (el de registro de su extensión,
+	 * también para una transferencia), o '' si no tiene (entonces renueva al precio del producto, como siempre).
+	 */
+	public static function renewal_text( $item ) {
+		$kind = self::item_kind( $item );
+		if ( 'register' === $kind ) $pid = Digitalisimo_Hosting_Products::item_id( $item );
+		elseif ( 'transfer' === $kind ) {
+			$split = class_exists( 'Digitalisimo_Hosting_Provisioning' ) ? Digitalisimo_Hosting_Provisioning::split( (string) ( $item['digitalisimo_domain'] ?? '' ) ) : null;
+			$map = self::products();
+			$pid = $split && isset( $map[ $split[2] ] ) ? (int) $map[ $split[2] ] : 0;
+		} else return '';
+		$price = $pid && class_exists( 'Digitalisimo_Hosting_Products' ) ? Digitalisimo_Hosting_Products::renewal_display( $pid, 'cart' ) : null;
+		if ( null === $price ) return '';
+		return ( class_exists( 'Digitalisimo_Hosting_Finder' ) ? Digitalisimo_Hosting_Finder::money( $price ) : '$' . number_format( $price, 2, '.', ',' ) ) . '/año';
 	}
 	public static function order_item_domain( $item, $cart_item_key, $values, $order ) {
 		if ( ! empty( $values['digitalisimo_domain'] ) ) $item->add_meta_data( 'Dominio', $values['digitalisimo_domain'], true );
+		// El precio de renovación queda en la línea del pedido (se ve en el pedido, en «Mi cuenta» y en los correos).
+		$renew = ! empty( $values['digitalisimo_domain'] ) ? self::renewal_text( $values ) : '';
+		// «hoy»: el precio de renovación sigue al registrador y dentro de un año puede ser otro (revisión crítica, M7).
+		if ( '' !== $renew ) $item->add_meta_data( 'Precio de renovación hoy', $renew, true );
 		if ( class_exists( 'Digitalisimo_Hosting_Checkout' ) ) Digitalisimo_Hosting_Checkout::order_item( $item, $values, $order );
 	}
 	public static function ai_context( $context, $profile ) { if ( 'chatbot' !== $profile || ! class_exists( 'WooCommerce' ) ) return $context; $products = wc_get_products( array( 'status' => 'publish', 'limit' => 8, 'return' => 'objects' ) ); foreach ( $products as $product ) $context .= "\n- " . $product->get_name() . ': ' . wp_strip_all_tags( $product->get_short_description() ) . ' ' . $product->get_price_html(); return $context; }
@@ -702,21 +784,138 @@ class Digitalisimo_Hosting {
 	/** register, transfer, hosting o '' de una línea del carrito (la variación si la hay). */
 	private static function item_kind( $item ) { return class_exists( 'Digitalisimo_Hosting_Products' ) ? Digitalisimo_Hosting_Products::kind( Digitalisimo_Hosting_Products::item_id( $item ) ) : ''; }
 	public static function validate_cart() { $has_hosting = false; $has_domain = false; foreach ( WC()->cart->get_cart() as $item ) { $k = self::item_kind( $item ); $has_hosting = $has_hosting || 'hosting' === $k; $has_domain = $has_domain || 'register' === $k || 'transfer' === $k; } if ( $has_hosting xor $has_domain ) wc_add_notice( 'Agrega un dominio y un plan de hosting para continuar.', 'error' ); }
-	public static function replace_hosting( $passed, $product_id, $quantity ) { if ( ! self::is_hosting( $product_id ) ) return $passed; foreach ( WC()->cart->get_cart() as $key => $item ) if ( 'hosting' === self::item_kind( $item ) ) WC()->cart->remove_cart_item( $key ); return $passed; }
+	/** El aviso cuando ya hay un plan en el carrito (sin jerga: el cliente sabe qué hacer). */
+	const ANOTHER_PLAN = 'Ya tienes un plan en tu carrito. Cada plan se compra por separado con su dominio: termina esta compra y luego agrega el otro.';
+	/** ¿Hay ya un plan en el carrito? (otra línea que la $except) */
+	public static function cart_has_plan( $except = '' ) {
+		if ( ! function_exists( 'WC' ) || ! isset( WC()->cart ) || ! WC()->cart ) return false;
+		foreach ( WC()->cart->get_cart() as $k => $item ) if ( (string) $k !== (string) $except && 'hosting' === self::item_kind( $item ) ) return true;
+		return false;
+	}
+	/**
+	 * Al agregar un plan (enlace ?add-to-cart=…&variation_id=…, ficha, AJAX, Store API, re-pedido): si el carrito ya tiene
+	 * uno (también el mismo con otro periodo, o el mismo otra vez), el nuevo no entra y el que estaba se conserva.
+	 */
+	public static function one_plan( $passed, $product_id ) {
+		if ( ! $passed || ! self::is_hosting( (int) $product_id ) || ! self::cart_has_plan() ) return $passed;
+		if ( function_exists( 'wc_add_notice' ) ) wc_add_notice( self::ANOTHER_PLAN, 'error' );
+		return false;
+	}
+	/**
+	 * Recién agregada la línea $key sin pasar por la validación: si es un plan y ya había otro, se quita la nueva (queda el
+	 * que estaba, con el aviso); si es el único, queda con cantidad 1.
+	 */
+	public static function keep_first_plan( $key ) {
+		if ( ! function_exists( 'WC' ) || ! isset( WC()->cart ) || ! WC()->cart ) return;
+		$cart = WC()->cart->get_cart();
+		if ( ! isset( $cart[ $key ] ) || 'hosting' !== self::item_kind( $cart[ $key ] ) ) return;
+		if ( self::cart_has_plan( $key ) ) {
+			WC()->cart->remove_cart_item( $key );
+			if ( function_exists( 'wc_add_notice' ) ) wc_add_notice( self::ANOTHER_PLAN, 'error' );
+			return;
+		}
+		if ( (float) ( $cart[ $key ]['quantity'] ?? 1 ) > 1 && method_exists( WC()->cart, 'set_quantity' ) ) WC()->cart->set_quantity( $key, 1, false );
+	}
+	/**
+	 * «Simplificar checkout»: nombre, teléfono y correo. Con un dominio NUEVO en el carrito, además lo que el registrador
+	 * exige al titular (Namecheap: FirstName, LastName, Address1, City, StateProvince, PostalCode, Country y Phone en
+	 * formato +52.xxx; Dynadot, lo mismo), obligatorio y validado al pagar (validate_holder()). Una transferencia no lo
+	 * pide: el registrador conserva el titular que ya tiene el dominio (y la transferencia se tramita a mano).
+	 */
 	public static function checkout_fields( $fields ) {
-		// Un dominio se registra a nombre del cliente y Namecheap exige su dirección completa: con un dominio en el
-		// carrito, «simplificar» conserva los campos de dirección (como los pinta WooCommerce, obligatorios).
 		$keep = array();
-		// Sólo con la venta automática encendida (es la que registra a nombre del cliente): instalar no cambia el pago.
-		if ( ! empty( self::all()['provision_enabled'] ) && self::cart_has_domain() ) foreach ( array( 'billing_last_name', 'billing_country', 'billing_address_1', 'billing_city', 'billing_state', 'billing_postcode' ) as $key ) if ( isset( $fields['billing'][ $key ] ) ) $keep[ $key ] = array( 'required' => true ) + $fields['billing'][ $key ];
+		if ( self::cart_has_domain() ) {
+			$billing = (array) ( $fields['billing'] ?? array() );
+			foreach ( self::HOLDER_FIELDS as $key => $def ) {
+				$wc = isset( $billing[ $key ] ) && is_array( $billing[ $key ] ) ? $billing[ $key ] : array();
+				// El estado sigue lo que WooCommerce decide por país (hay países sin estados). El código postal se pide siempre
+				// que se vea, aunque WooCommerce lo marque opcional (el registro lo exige: REQUIRED_CONTACT); sólo donde
+				// WooCommerce lo oculta deja de pedirse (segunda revisión, N4). Lo demás, siempre obligatorio.
+				if ( 'billing_state' === $key ) $required = array_key_exists( 'required', $wc ) ? (bool) $wc['required'] : true;
+				elseif ( 'billing_postcode' === $key ) $required = empty( $wc['hidden'] );
+				else $required = true;
+				$keep[ $key ] = array( 'required' => $required, 'label' => $def[0], 'priority' => $def[1] ) + $wc + ( isset( $def[2] ) ? array( 'type' => $def[2] ) : array() ) + array( 'class' => array( 'form-row-wide' ) );
+			}
+		}
 		$fields = self::simple_checkout_fields( $fields );
-		$fields['billing'] += $keep;
+		if ( $keep ) {
+			$fields['billing']['billing_first_name']['priority'] = 10;
+			$fields['billing']['billing_phone'] += array( 'priority' => 100, 'description' => 'Con lada, por ejemplo 33 1234 5678. Es el teléfono del titular del dominio.' );
+			$fields['billing']['billing_email']['priority'] = 110;
+			$fields['billing'] += $keep;
+		}
 		return $fields;
 	}
+	/** Los datos del titular que pide el registro de un dominio nuevo: clave => array( etiqueta, orden, tipo ). */
+	const HOLDER_FIELDS = array(
+		'billing_last_name' => array( 'Apellidos', 20 ),
+		'billing_country'   => array( 'País', 40, 'country' ),
+		'billing_address_1' => array( 'Dirección (calle y número)', 50 ),
+		'billing_city'      => array( 'Ciudad', 70 ),
+		'billing_state'     => array( 'Estado', 80, 'state' ),
+		'billing_postcode'  => array( 'Código postal', 90 ),
+	);
+	/** ¿WooCommerce oculta el código postal en ese país (p. ej. Bolivia)? Ahí no hay dónde escribirlo. */
+	private static function postcode_hidden( $country ) {
+		if ( '' === (string) $country || ! function_exists( 'WC' ) || ! isset( WC()->countries ) || ! method_exists( WC()->countries, 'get_country_locale' ) ) return false;
+		$locale = (array) ( WC()->countries->get_country_locale()[ $country ]['postcode'] ?? array() );
+		return ! empty( $locale['hidden'] );
+	}
+	/**
+	 * Con un dominio nuevo en el carrito, el código postal se marca obligatorio en los países donde WooCommerce lo muestra
+	 * como opcional (Colombia, Guatemala…): así el formulario (clásico y de bloques) dice lo mismo que la validación.
+	 * Donde WooCommerce lo oculta no se toca.
+	 */
+	public static function country_locale( $locale ) {
+		if ( ! is_array( $locale ) || ! self::cart_has_domain() ) return $locale;
+		foreach ( $locale as $cc => $fields ) {
+			$pc = is_array( $fields ) && isset( $fields['postcode'] ) && is_array( $fields['postcode'] ) ? $fields['postcode'] : null;
+			if ( $pc && array_key_exists( 'required', $pc ) && ! $pc['required'] && empty( $pc['hidden'] ) ) $locale[ $cc ]['postcode']['required'] = true;
+		}
+		return $locale;
+	}
+	/** ¿Hay en el carrito un dominio nuevo que se registra a nombre del cliente? */
 	private static function cart_has_domain() {
 		if ( ! function_exists( 'WC' ) || ! isset( WC()->cart ) || ! WC()->cart ) return false;
-		foreach ( WC()->cart->get_cart() as $item ) { $k = self::item_kind( $item ); if ( 'register' === $k || 'transfer' === $k ) return true; }
+		foreach ( WC()->cart->get_cart() as $item ) if ( 'register' === self::item_kind( $item ) ) return true;
 		return false;
+	}
+	/**
+	 * Al pagar con un dominio nuevo en el carrito: los datos del titular completos y un teléfono que el registrador acepte
+	 * (se convierte a +52.3312345678 con la lada del país; Digitalisimo_Hosting_Provisioning::phone()). Sin dominio nuevo
+	 * no se pide nada más.
+	 */
+	public static function validate_holder( array $data, $errors = null ) {
+		if ( ! self::cart_has_domain() ) return;
+		$add = function ( $code, $msg ) use ( $errors ) { if ( is_object( $errors ) && method_exists( $errors, 'add' ) ) $errors->add( $code, $msg ); elseif ( function_exists( 'wc_add_notice' ) ) wc_add_notice( $msg, 'error' ); };
+		$missing = array();
+		$first = trim( (string) ( $data['billing_first_name'] ?? '' ) );
+		$last = trim( (string) ( $data['billing_last_name'] ?? '' ) );
+		// Un nombre con espacio («Ana López») ya trae el apellido, como lo separa el registro.
+		if ( '' === $last && false === strpos( $first, ' ' ) ) $missing[] = 'apellidos';
+		$country = strtoupper( trim( (string) ( $data['billing_country'] ?? '' ) ) );
+		// Código postal: el registro lo exige (REQUIRED_CONTACT), así que se pide siempre que WooCommerce lo muestre, aunque
+		// lo marque opcional; sólo donde lo oculta para ese país deja de pedirse (segunda revisión, N4).
+		$need_cp = ! self::postcode_hidden( $country );
+		foreach ( array( 'billing_address_1' => 'dirección', 'billing_city' => 'ciudad', 'billing_postcode' => 'código postal', 'billing_country' => 'país' ) as $key => $label ) if ( ( 'billing_postcode' !== $key || $need_cp ) && '' === trim( (string) ( $data[ $key ] ?? '' ) ) ) $missing[] = $label;
+		// El estado sólo donde el país tiene estados (México sí).
+		$states = $country && function_exists( 'WC' ) && isset( WC()->countries ) && method_exists( WC()->countries, 'get_states' ) ? WC()->countries->get_states( $country ) : array();
+		if ( ( is_array( $states ) && $states || 'MX' === $country ) && '' === trim( (string) ( $data['billing_state'] ?? '' ) ) ) $missing[] = 'estado';
+		if ( $missing ) $add( 'digitalisimo_hosting_holder', 'Para registrar tu dominio a tu nombre faltan estos datos: ' . implode( ', ', $missing ) . '.' );
+		$phone = (string) ( $data['billing_phone'] ?? '' );
+		// México: los prefijos que ya no se marcan (+52 1, 044, 045, 01) se señalan por su nombre.
+		$digits = preg_replace( '/\D/', '', $phone );
+		$extra = '';
+		if ( 'MX' === $country || '' === $country ) {
+			if ( 13 === strlen( $digits ) && 0 === strpos( $digits, '521' ) ) $extra = 'Quita el 1 que va después del +52: ahora en México se marcan 10 dígitos, por ejemplo +52 33 1234 5678.';
+			elseif ( 13 === strlen( $digits ) && ( 0 === strpos( $digits, '044' ) || 0 === strpos( $digits, '045' ) ) ) $extra = 'Quita el ' . substr( $digits, 0, 3 ) . ' del inicio: escribe los 10 dígitos con lada, por ejemplo 33 1234 5678.';
+			elseif ( 12 === strlen( $digits ) && 0 === strpos( $digits, '01' ) ) $extra = 'Quita el 01 del inicio: escribe los 10 dígitos con lada, por ejemplo 33 1234 5678.';
+		}
+		if ( '' !== $extra ) { $add( 'digitalisimo_hosting_phone', $extra . ' El registro del dominio lo pide.' ); return; }
+		$intl = class_exists( 'Digitalisimo_Hosting_Provisioning' ) ? Digitalisimo_Hosting_Provisioning::phone( $phone, $country ? $country : 'MX' ) : '';
+		$local = '' !== $intl ? substr( $intl, strpos( $intl, '.' ) + 1 ) : '';
+		if ( '' === $intl || strlen( $local ) < 7 || strlen( preg_replace( '/\D/', '', $intl ) ) > 15 ) $add( 'digitalisimo_hosting_phone', 'Escribe el teléfono con lada, por ejemplo 33 1234 5678 (en México son 10 dígitos): el registro del dominio lo pide.' );
+		elseif ( 'MX' === $country && 10 !== strlen( $local ) ) $add( 'digitalisimo_hosting_phone', 'El teléfono debe tener 10 dígitos con lada, por ejemplo 33 1234 5678: el registro del dominio lo pide.' );
 	}
 	// ── Herramienta MCP de ajustes (DIGITALÍSIMO Elements: digitalisimo-hosting-settings) ───────────────────────────────
 
@@ -724,7 +923,7 @@ class Digitalisimo_Hosting {
 	 * Lo que la herramienta MCP puede escribir: lo de la tienda de este sitio (pedido del propietario del 2026-11-26: el
 	 * agente que arma las landings configura Hosting sin el formulario).
 	 */
-	const MCP_WRITABLE = array( 'ask_domain', 'require_domain_hosting', 'replace_hosting', 'simplify_checkout', 'form_selector', 'domain_field', 'extension_field', 'webuzo_user_prefix', 'pricing_enabled', 'pricing_rounding', 'finder_order', 'finder_requirements', 'finder_upsell', 'registrar', 'registrar_by_tld' );
+	const MCP_WRITABLE = array( 'ask_domain', 'require_domain_hosting', 'simplify_checkout', 'form_selector', 'domain_field', 'extension_field', 'webuzo_user_prefix', 'pricing_enabled', 'pricing_rounding', 'finder_order', 'finder_requirements', 'finder_upsell', 'registrar', 'registrar_by_tld' );
 	/**
 	 * Las claves que ya no existen (pedido del propietario del 2026-11-27: sin IDs ni «|»): los productos de dominio y de
 	 * hosting se marcan en su editor o con digitalisimo-hosting-domain-product, y «Se compran juntos» es finder_upsell.
@@ -734,6 +933,8 @@ class Digitalisimo_Hosting {
 		'hosting_product_ids'  => 'Ya no existe: los planes son los productos marcados como «Hosting» en su editor; lo detectado sale en «hosting_products».',
 		'hosting_category_ids' => 'Ya no existe: los planes son los productos marcados como «Hosting» en su editor; lo detectado sale en «hosting_products».',
 		'finder_upsell_ids'    => 'Ya no existe: usa finder_upsell, una lista de product_id de los planes de «hosting_products» (vacía = todos).',
+		// Pedido del propietario del 2026-11-27: un plan nunca reemplaza a otro; cada plan se compra por separado con su dominio.
+		'replace_hosting'      => 'Ya no existe: cada compra lleva siempre un solo plan con su dominio; si ya hay un plan en el carrito, otro no entra y se compra por separado.',
 	);
 	/**
 	 * Lo que por MCP sólo se lee: la cuenta de Namecheap (y si se hereda de la red), el servidor y la clave de Webuzo, los
@@ -743,7 +944,7 @@ class Digitalisimo_Hosting {
 	 * freno contra vender con pérdida: eso lo cambia una persona en el escritorio.
 	 */
 	const MCP_READONLY = array( 'api_user', 'username', 'api_key', 'client_ip', 'dynadot_api_key', 'inherit_network', 'webuzo_url', 'webuzo_api_user', 'webuzo_api_key', 'webuzo_insecure', 'nameservers', 'banxico_token', 'enabled', 'provision_enabled', 'own_domain_auto', 'grace_days', 'pricing_cushion', 'pricing_margin', 'pricing_fee', 'pricing_vat', 'pricing_min_margin' );
-	const MCP_BOOL = array( 'enabled', 'ask_domain', 'require_domain_hosting', 'replace_hosting', 'simplify_checkout', 'pricing_enabled', 'webuzo_insecure', 'provision_enabled', 'own_domain_auto', 'inherit_network' );
+	const MCP_BOOL = array( 'enabled', 'ask_domain', 'require_domain_hosting', 'simplify_checkout', 'pricing_enabled', 'webuzo_insecure', 'provision_enabled', 'own_domain_auto', 'inherit_network' );
 	/** La cuenta de Namecheap: por MCP sólo se dice si está puesta, nunca su valor. */
 	const NAMECHEAP_ACCOUNT = array( 'api_user', 'username', 'api_key', 'client_ip' );
 

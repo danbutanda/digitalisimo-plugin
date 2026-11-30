@@ -147,7 +147,11 @@ class Digitalisimo_Hosting_Finder {
 		$now = function_exists( 'wc_get_price_to_display' ) ? (float) wc_get_price_to_display( $p ) : (float) $p->get_price();
 		$regular = method_exists( $p, 'get_regular_price' ) ? (string) $p->get_regular_price() : '';
 		$renew = '' !== $regular ? ( function_exists( 'wc_get_price_to_display' ) ? (float) wc_get_price_to_display( $p, array( 'price' => $regular ) ) : (float) $regular ) : $now;
-		return array( 'price' => $now, 'price_text' => self::money( $now ), 'renewal' => max( $now, $renew ), 'renewal_text' => self::money( max( $now, $renew ) ) );
+		$renew = max( $now, $renew );
+		// Con su precio de renovación propio (el que sigue al registrador), ése es el que se cobra al renovar.
+		$own = class_exists( 'Digitalisimo_Hosting_Products' ) ? Digitalisimo_Hosting_Products::renewal_display( (int) $product_id ) : null;
+		if ( null !== $own ) $renew = $own;
+		return array( 'price' => $now, 'price_text' => self::money( $now ), 'renewal' => $renew, 'renewal_text' => self::money( $renew ) );
 	}
 
 	/**

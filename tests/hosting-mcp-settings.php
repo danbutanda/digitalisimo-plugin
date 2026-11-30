@@ -67,13 +67,15 @@ foreach ( array( 'registrar_by_tld', 'ask_domain', 'webuzo_user_prefix', 'pricin
 // ── 4. Sólo lectura, desconocidas, retiradas y tipos ──────────────────────────────────────────────────────────
 $snap = serialize( opt() );
 foreach ( array( array( 'api_key' => 'OTRA' ), array( 'client_ip' => '1.2.3.4' ), array( 'webuzo_url' => 'https://evil.test:2005' ), array( 'webuzo_api_key' => 'X' ), array( 'nameservers' => 'ns1.evil.test' ), array( 'provision_enabled' => true ), array( 'own_domain_auto' => 1 ), array( 'enabled' => true ), array( 'grace_days' => 1 ) ) as $bad ) {
-	$e = $H::mcp_update( $bad + array( 'replace_hosting' => true ) );
+	$e = $H::mcp_update( $bad + array( 'simplify_checkout' => true ) );
 	check( is_wp_error( $e ) && 'digitalisimo_hosting_read_only' === $e->code && serialize( opt() ) === $snap, 'Por MCP no se escribe «' . key( $bad ) . '» y no se guarda nada del lote' );
 }
-foreach ( array( 'domain_products' => ".com|20", 'hosting_product_ids' => '14693', 'hosting_category_ids' => '63', 'finder_upsell_ids' => '14693' ) as $k => $v ) {
-	$e = $H::mcp_update( array( $k => $v, 'replace_hosting' => true ) );
+foreach ( array( 'domain_products' => ".com|20", 'hosting_product_ids' => '14693', 'hosting_category_ids' => '63', 'finder_upsell_ids' => '14693', 'replace_hosting' => true ) as $k => $v ) {
+	$e = $H::mcp_update( array( $k => $v, 'simplify_checkout' => true ) );
 	check( is_wp_error( $e ) && 'digitalisimo_hosting_removed_key' === $e->code && false !== strpos( $e->message, 'Ya no existe' ) && serialize( opt() ) === $snap, "«{$k}» ya no existe: se explica qué usar y no se guarda nada" );
 }
+$e = $H::mcp_update( array( 'replace_hosting' => false ) );
+check( is_wp_error( $e ) && false !== strpos( $e->message, 'un solo plan' ) && ! in_array( 'replace_hosting', $H::MCP_WRITABLE, true ) && ! array_key_exists( 'replace_hosting', $H::mcp_settings()['settings'] ), '«replace_hosting» ya no existe (un plan nunca reemplaza a otro): ni se lee ni se escribe por MCP' );
 $e = $H::mcp_update( array( 'domain_productos' => '.com|1' ) );
 check( is_wp_error( $e ) && 'digitalisimo_hosting_unknown_key' === $e->code && serialize( opt() ) === $snap, 'Una clave desconocida no guarda nada' );
 $e = $H::mcp_update( array( 'simplify_checkout' => 'quizá', 'registrar_by_tld' => array( '.com' => 'dynadot' ) ) );
@@ -92,13 +94,13 @@ $snap = serialize( opt() );
 
 // ── 5. Permiso y multisitio ───────────────────────────────────────────────────────────────────────────────────
 $GLOBALS['caps'] = array( 'edit_posts', 'manage_woocommerce' );
-$e = $H::mcp_update( array( 'replace_hosting' => true ) );
+$e = $H::mcp_update( array( 'simplify_checkout' => true ) );
 check( is_wp_error( $e ) && 'digitalisimo_hosting_forbidden' === $e->code && serialize( opt() ) === $snap, 'Sin manage_options, update se rechaza (aunque administre la tienda)' );
 unset( $GLOBALS['caps'] );
 $GLOBALS['multisite'] = true; $GLOBALS['site_options'] = array( 'digitalisimo_hosting_options' => array( 'api_user' => 'red', 'username' => 'red', 'api_key' => 'CLAVE-RED', 'client_ip' => '198.51.100.4', 'registrar_by_tld' => array( '.com' => 'dynadot' ) ) );
 $o = opt(); $o['inherit_network'] = 1; update_option( 'digitalisimo_hosting_options', $o );
 $network_before = serialize( $GLOBALS['site_options'] );
-$r = $H::mcp_update( array( 'registrar_by_tld' => array( '.mx' => 'namecheap' ), 'replace_hosting' => true ) );
+$r = $H::mcp_update( array( 'registrar_by_tld' => array( '.mx' => 'namecheap' ), 'simplify_checkout' => true ) );
 check( is_array( $r ) && array( '.mx' => 'namecheap' ) === opt()['registrar_by_tld'] && serialize( $GLOBALS['site_options'] ) === $network_before, 'En una red, update escribe la opción del sitio y nunca la de red' );
 check( 1 === opt()['inherit_network'], 'En una red, update no le quita al sitio «Heredar de la red» (no llegó)' );
 check( 'network' === $r['namecheap']['source'] && false === strpos( wp_json_encode( $r ), 'CLAVE-RED' ) && false === strpos( wp_json_encode( $r ), '198.51.100.4' ), 'Con «Heredar», get dice que la cuenta es de la red sin mostrarla' );

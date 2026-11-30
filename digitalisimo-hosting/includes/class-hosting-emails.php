@@ -143,10 +143,12 @@ if ( class_exists( 'WC_Email' ) && ! class_exists( 'Digitalisimo_Hosting_Email_A
 				case 'suspended': return 'Tu servicio ' . $domain . ' venció el ' . $date . ' y lo suspendimos por falta de pago. Al pagar la renovación lo reactivamos automáticamente.';
 				default:
 					// El dominio es anual; el hosting, del periodo de su plan (mensual, trimestral…).
-					if ( 'domain' === ( $d['what'] ?? '' ) ) return 'Tu dominio ' . $domain . ' vence el ' . $date . '. Para no perderlo, paga su renovación por un año.';
+					// Lo que cuesta renovar el dominio (su precio de renovación, el que lleva el pedido): «$1,220/año».
+					$dp = (string) ( $d['domain_price'] ?? '' );
+					if ( 'domain' === ( $d['what'] ?? '' ) ) return 'Tu dominio ' . $domain . ' vence el ' . $date . '. Para no perderlo, paga su renovación por un año' . ( '' !== $dp ? ' (' . $dp . '/año)' : '' ) . '.';
 					// El pedido lleva también el dominio (vencen el mismo día): se dice, para que el aviso del dominio no se pierda.
 					$with = ! empty( $d['with_domain'] );
-					return 'Tu servicio ' . $domain . ' vence el ' . $date . '. Para no perder tu sitio' . ( $with ? ' ni tu dominio' : '' ) . ', paga la renovación' . ( ! empty( $d['period'] ) ? ' (' . ( $with ? 'hosting ' : '' ) . strtolower( (string) $d['period'] ) . ( $with ? ' y dominio por un año' : '' ) . ')' : ( $with ? ' (hosting y dominio)' : '' ) ) . ( ! empty( $d['grace'] ) ? '; si no se paga, la cuenta se suspende ' . (int) $d['grace'] . ' días después del vencimiento' . ( $with ? ' y el dominio puede perderse' : '' ) . '.' : '.' );
+					return 'Tu servicio ' . $domain . ' vence el ' . $date . '. Para no perder tu sitio' . ( $with ? ' ni tu dominio' : '' ) . ', paga la renovación' . ( ! empty( $d['period'] ) ? ' (' . ( $with ? 'hosting ' : '' ) . strtolower( (string) $d['period'] ) . ( $with ? ' y dominio por un año' : '' ) . ')' : ( $with ? ' (hosting y dominio)' : '' ) ) . ( ! empty( $d['grace'] ) ? '; si no se paga, la cuenta se suspende ' . (int) $d['grace'] . ' días después del vencimiento' . ( $with ? ' y el dominio puede perderse' : '' ) . '.' : '.' ) . ( $with && '' !== $dp ? ' El dominio renueva a ' . $dp . '/año.' : '' );
 			}
 		}
 

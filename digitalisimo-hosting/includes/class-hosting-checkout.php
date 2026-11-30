@@ -36,7 +36,7 @@ class Digitalisimo_Hosting_Checkout {
 		add_filter( 'woocommerce_store_api_add_to_cart_data', array( __CLASS__, 'store_api_data' ), 10, 2 );
 		// El buscador agrega por la Store API: se valida en el servidor antes de agregar (nunca un dominio sin nombre).
 		add_action( 'woocommerce_store_api_validate_add_to_cart', array( __CLASS__, 'store_api_validate' ), 10, 2 );
-		// Antes que «Reemplazar el plan» (10): un plan rechazado no se lleva el que ya estaba en el carrito.
+		// Antes que «un plan por compra» (10): un plan con un dato mal escrito se rechaza con su propio aviso.
 		add_filter( 'woocommerce_add_to_cart_validation', array( __CLASS__, 'maybe_validate_add' ), 5, 6 );
 		add_action( 'woocommerce_before_add_to_cart_button', array( __CLASS__, 'maybe_product_fields' ) );
 		add_action( 'woocommerce_before_cart', array( __CLASS__, 'maybe_panel' ) );
@@ -51,6 +51,56 @@ class Digitalisimo_Hosting_Checkout {
 		add_action( 'admin_post_' . self::EPP_ACTION, array( __CLASS__, 'show_epp' ) );
 		// Un pedido cancelado, reembolsado o fallido ya no necesita el código: se borra.
 		foreach ( array( 'cancelled', 'refunded', 'failed' ) as $status ) add_action( 'woocommerce_order_status_' . $status, array( __CLASS__, 'purge_epp' ), 5 );
+		// El botón del pago dice «Pagar con Mercado Pago» cuando se paga con Mercado Pago (pay_button()).
+		add_filter( 'woocommerce_available_payment_gateways', array( __CLASS__, 'gateway_buttons' ), 20 );
+		add_filter( 'woocommerce_order_button_text', array( __CLASS__, 'pay_button' ), 20 );
+		add_filter( 'woocommerce_pay_order_button_text', array( __CLASS__, 'pay_button' ), 20 );
+		// «Se está pagando» por la Store API: la ruta y el método que despachó WordPress (también _method, la cabecera
+		// X-HTTP-Method-Override y cada petición de un lote /batch), no la URL.
+		add_filter( 'rest_request_before_callbacks', array( __CLASS__, 'rest_dispatch' ), 10, 3 );
+	}
+
+	/** @var bool WordPress despachó un pago de la Store API en esta petición. */
+	private static $paying = false;
+
+	/** Marca el pago cuando WordPress despacha …/wc/store/vN/checkout con un método que no es GET (revisión crítica, I2). */
+	public static function rest_dispatch( $response, $handler = null, $request = null ) {
+		if ( is_object( $request ) && method_exists( $request, 'get_route' ) && method_exists( $request, 'get_method' ) && ! in_array( strtoupper( (string) $request->get_method() ), array( 'GET', 'HEAD', 'OPTIONS' ), true ) && preg_match( '#^/wc/store(/v\d+)?/checkout(/|$)#', (string) $request->get_route() ) ) self::$paying = true;
+		return $response;
+	}
+
+	// ── El botón del pago (pedido del propietario del 2026-11-27) ─────────────────────────────────────────────────
+
+	const MP_BUTTON = 'Pagar con Mercado Pago';
+
+	/** ¿Es una forma de pago de Mercado Pago (su plugin oficial: woo-mercado-pago-basic, -custom, -ticket, -pix…)? */
+	public static function is_mercadopago( $gateway ) {
+		$id = is_object( $gateway ) ? (string) ( $gateway->id ?? '' ) : (string) $gateway;
+		return '' !== $id && ( 0 === strpos( $id, 'woo-mercado-pago' ) || false !== stripos( $id, 'mercadopago' ) || false !== stripos( $id, 'mercado_pago' ) );
+	}
+
+	/**
+	 * Cada forma de pago de Mercado Pago lleva su propio texto del botón («Pagar con Mercado Pago»). Es el mecanismo de
+	 * WooCommerce: el checkout clásico cambia el texto del botón al elegir una forma de pago que lo trae y lo regresa al
+	 * texto general al elegir otra. Las demás pasarelas no se tocan.
+	 */
+	public static function gateway_buttons( $gateways ) {
+		if ( ! is_array( $gateways ) || ! self::on() ) return $gateways;
+		foreach ( $gateways as $g ) if ( is_object( $g ) && self::is_mercadopago( $g ) ) $g->order_button_text = self::MP_BUTTON;
+		return $gateways;
+	}
+
+	/**
+	 * El texto general del botón: «Pagar con Mercado Pago» sólo si Mercado Pago es la ÚNICA forma de pago disponible. Con
+	 * varias se deja el de la tienda (neutro) y el de Mercado Pago aparece al elegirlo (gateway_buttons()), así nunca dice
+	 * «Mercado Pago» con otra pasarela elegida.
+	 */
+	public static function pay_button( $text ) {
+		if ( ! self::on() || ! function_exists( 'WC' ) || ! is_object( WC() ) || ! is_callable( array( WC(), 'payment_gateways' ) ) ) return $text;
+		$pg = WC()->payment_gateways();
+		$all = is_object( $pg ) && method_exists( $pg, 'get_available_payment_gateways' ) ? (array) $pg->get_available_payment_gateways() : array();
+		if ( 1 === count( $all ) && self::is_mercadopago( reset( $all ) ) ) return self::MP_BUTTON;
+		return $text;
 	}
 
 	/** Borra el EPP guardado de un pedido. */
@@ -172,6 +222,7 @@ class Digitalisimo_Hosting_Checkout {
 		if ( 'hosting' !== $kind && '' === $domain ) $error = 'register' === $kind ? 'Busca primero el nombre de tu dominio: un dominio sólo se agrega con su nombre.' : 'Escribe el dominio que quieres transferir.';
 		elseif ( 'hosting' !== $kind && $qty > 1 ) $error = 'Cada dominio se agrega una sola vez (un año).';
 		elseif ( 'hosting' !== $kind && self::in_cart( $domain ) ) $error = 'El dominio ' . $domain . ' ya está en tu carrito.';
+		elseif ( 'hosting' === $kind && Digitalisimo_Hosting::cart_has_plan() ) $error = Digitalisimo_Hosting::ANOTHER_PLAN;
 		else $error = self::line_error( $pid, $data, false );
 		if ( '' === $error ) return;
 		$class = '\\Automattic\\WooCommerce\\StoreApi\\Exceptions\\RouteException';
@@ -384,7 +435,10 @@ class Digitalisimo_Hosting_Checkout {
 			if ( (float) ( $line['data']['quantity'] ?? 1 ) > 1 ) $errors[] = 'Cada dominio se compra por un año: deja la cantidad de ' . ( '' !== (string) ( $line['data']['digitalisimo_domain'] ?? '' ) ? $line['data']['digitalisimo_domain'] : '«' . $line['name'] . '»' ) . ' en 1.';
 		}
 		$o = Digitalisimo_Hosting::settings();
-		if ( $hosting_need && ! $domains && ( ! empty( $o['ask_domain'] ) || ! empty( $o['require_domain_hosting'] ) ) ) $errors[] = 'Elige el dominio de tu plan antes de pagar: «Dominio nuevo» (búscalo y agrégalo) o «Uno que ya tengo» (escribe su nombre exacto).';
+		// Un solo plan por compra, siempre (aunque un segundo haya entrado por otro camino o con cantidad 2).
+		$units = 0; foreach ( $lines as $line ) if ( 'hosting' === $line['kind'] ) $units += max( 1, (int) ( $line['data']['quantity'] ?? 1 ) );
+		if ( $units > 1 ) $errors[] = self::ONE_PLAN;
+		if ( $hosting_need && ! $domains && ( ! empty( $o['ask_domain'] ) || ! empty( $o['require_domain_hosting'] ) ) ) $errors[] = self::CHOOSE_DOMAIN;
 		if ( ! empty( $o['require_domain_hosting'] ) && $domains && ! $hosting ) $errors[] = 'Agrega un plan de hosting para continuar: los dominios se venden junto con un plan.';
 		// Sólo con lo demás en orden: ¿alcanza el saldo del registrador para lo que se va a cobrar?
 		if ( ! $errors ) { $funds = self::funds_error( $lines ); if ( '' !== $funds ) $errors[] = $funds; }
@@ -464,8 +518,69 @@ class Digitalisimo_Hosting_Checkout {
 		return '';
 	}
 
+	const ONE_PLAN = 'Solo un plan por compra: deja uno en tu carrito y compra el otro por separado, con su dominio.';
+	const CHOOSE_DOMAIN = 'Elige el dominio de tu plan antes de pagar: «Dominio nuevo» (búscalo y agrégalo) o «Uno que ya tengo» (escribe su nombre exacto).';
+
 	public static function validate_cart() {
-		foreach ( self::cart_errors() as $error ) wc_add_notice( $error, 'error' );
+		// Mientras se MUESTRA el carrito o el pago, el panel «Tu dominio» ya pide el dominio del plan: el mismo aviso en rojo
+		// sobra. Al pagar (checkout clásico o de bloques) sigue frenando.
+		$quiet = ! self::paying() && self::panel_asks_plan();
+		foreach ( self::cart_errors() as $error ) if ( ! ( $quiet && self::CHOOSE_DOMAIN === $error ) ) wc_add_notice( $error, 'error' );
+	}
+
+	/**
+	 * ¿Se está pagando (no sólo mostrando)? El checkout clásico al enviarse (también sin JavaScript) o el pago de la Store
+	 * API (bloques: …/wc/store/v1/checkout), reconocido por lo que WordPress despachó (rest_dispatch()) y, de respaldo, por
+	 * la URL. Todo lo demás (ver el carrito o el pago, actualizar cantidades, agregar por la Store API) es mostrar: un aviso
+	 * guardado ahí saldría en la página siguiente junto al panel.
+	 */
+	public static function paying() {
+		if ( self::$paying ) return true;
+		if ( function_exists( 'did_action' ) && did_action( 'woocommerce_checkout_process' ) ) return true;
+		$method = strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) );
+		if ( 'GET' === $method || 'HEAD' === $method ) return false;
+		$route = (string) ( $_GET['rest_route'] ?? '' ) . ' ' . (string) ( $_SERVER['REQUEST_URI'] ?? '' ); // phpcs:ignore WordPress.Security.NonceVerification -- sólo se lee la ruta.
+		return (bool) preg_match( '#/wc/store(/v\d+)?/checkout#', rawurldecode( $route ) );
+	}
+
+	/** ¿El panel «Tu dominio» pide ahora el dominio de un plan? (lo mismo que decide pending()). */
+	private static function panel_asks_plan() {
+		foreach ( self::pending( self::lines() ) as $l ) if ( 'hosting' === $l['kind'] ) return true;
+		return false;
+	}
+
+	/**
+	 * El dominio de un plan del carrito: array( domain, how ) con how own («ya lo tienes»), register (nuevo, en el
+	 * carrito) o transfer; null si todavía no tiene. Es el mismo que usará la venta automática: el que trae el plan como
+	 * propio, el dominio con el que se agregó desde el buscador o, si no, el primer dominio del carrito.
+	 */
+	public static function plan_domain( array $item ) {
+		$own = self::clean_domain( $item['digitalisimo_domain'] ?? '' );
+		// Registros primero y después transferencias, como los ordena la venta automática.
+		$doms = array();
+		foreach ( array( 'register', 'transfer' ) as $want ) foreach ( self::lines() as $l ) {
+			$d = (string) ( $l['data']['digitalisimo_domain'] ?? '' );
+			if ( $want === $l['kind'] && '' !== $d ) $doms[] = array( 'domain' => $d, 'how' => $want );
+		}
+		$pick = Digitalisimo_Hosting_Provisioning::plan_domain_pick( $own, array_column( $doms, 'domain' ), self::clean_domain( $item['digitalisimo_for_domain'] ?? '' ) );
+		if ( -1 === $pick ) return array( 'domain' => $own, 'how' => 'own' );
+		return null === $pick ? null : $doms[ $pick ];
+	}
+
+	/** «Cambiar» el dominio de un plan: el carrito con el panel «Tu dominio» abierto para esa línea. */
+	public static function change_url( $key ) {
+		$base = function_exists( 'wc_get_cart_url' ) ? wc_get_cart_url() : ( function_exists( 'home_url' ) ? home_url( '/' ) : '' );
+		if ( '' === $base ) return '';
+		$key = preg_replace( '/[^a-z0-9]/', '', strtolower( (string) $key ) );
+		return $base . ( false === strpos( $base, '?' ) ? '?' : '&' ) . 'dh_cambiar=' . ( '' !== $key ? $key : 'plan' ) . '#dh-dominio';
+	}
+
+	/** La línea del plan cuyo dominio se quiere cambiar (?dh_cambiar=clave, o «plan» = el primero), o ''. */
+	private static function change_key( array $lines ) {
+		$want = preg_replace( '/[^a-z0-9]/', '', strtolower( (string) ( $_GET['dh_cambiar'] ?? '' ) ) ); // phpcs:ignore WordPress.Security.NonceVerification -- sólo abre el panel.
+		if ( '' === $want ) return '';
+		foreach ( $lines as $key => $l ) if ( 'hosting' === $l['kind'] && ( 'plan' === $want || (string) $key === $want ) ) return (string) $key;
+		return '';
 	}
 
 	/** Lo que falta decidir en el carrito (para el panel). */
@@ -493,19 +608,28 @@ class Digitalisimo_Hosting_Checkout {
 
 	/** El panel «Tu dominio», sólo si falta algo. Un formulario propio (nunca dentro del del checkout). */
 	public static function panel_html() {
-		$pending = self::pending( self::lines() );
+		$lines = self::lines();
+		$pending = self::pending( $lines );
+		// «Cambiar» (bajo la línea del plan): el panel se abre para ese plan aunque ya tenga dominio.
+		$change = self::change_key( $lines );
+		if ( '' !== $change && ! isset( $pending[ $change ] ) ) $pending = array( $change => $lines[ $change ] ) + $pending;
 		if ( ! $pending ) return '';
-		$html = '<div class="digitalisimo-hosting-domain-panel"><form method="post" class="digitalisimo-hosting-domain-choice">';
+		// Abierto por «Cambiar» (el plan ya tiene dominio): su propia clase, para que el sitio no lo trate como «falta el dominio».
+		$changing = '' !== $change && ! isset( self::pending( $lines )[ $change ] );
+		$html = '<div class="digitalisimo-hosting-domain-panel' . ( $changing ? ' digitalisimo-hosting-domain-panel--cambiar' : '' ) . '" id="dh-dominio"><form method="post" class="digitalisimo-hosting-domain-choice">';
 		$html .= '<input type="hidden" name="_dhd_nonce" value="' . esc_attr( wp_create_nonce( self::NONCE ) ) . '"><h3>Tu dominio</h3>';
 		$search = false;
 		foreach ( $pending as $key => $l ) {
 			$k = esc_attr( $key );
 			if ( 'hosting' === $l['kind'] ) {
 				$search = true;
+				$own = (string) ( $l['data']['digitalisimo_domain'] ?? '' );
+				$now = self::plan_domain( (array) $l['data'] );
 				$html .= '<fieldset class="digitalisimo-hosting-domain-mode"><legend>¿Qué dominio usará «' . esc_html( $l['name'] ) . '»?</legend>'
-					. '<label><input type="radio" name="dhd[' . $k . '][mode]" value="new" checked> Dominio nuevo</label> '
-					. '<label><input type="radio" name="dhd[' . $k . '][mode]" value="own"> Uno que ya tengo</label>'
-					. '<p class="digitalisimo-hosting-own"><label>Nombre exacto del dominio que ya tienes <input type="text" name="dhd[' . $k . '][domain]" placeholder="minegocio.com" autocomplete="off" spellcheck="false"></label></p></fieldset>';
+					. ( $now ? '<p>Ahora: ' . esc_html( $now['domain'] ) . '.</p>' : '' )
+					. '<label><input type="radio" name="dhd[' . $k . '][mode]" value="new"' . ( '' === $own ? ' checked' : '' ) . '> Dominio nuevo</label> '
+					. '<label><input type="radio" name="dhd[' . $k . '][mode]" value="own"' . ( '' !== $own ? ' checked' : '' ) . '> Uno que ya tengo</label>'
+					. '<p class="digitalisimo-hosting-own"><label>Nombre exacto del dominio que ya tienes <input type="text" name="dhd[' . $k . '][domain]" value="' . esc_attr( $own ) . '" placeholder="minegocio.com" autocomplete="off" spellcheck="false"></label></p></fieldset>';
 			} elseif ( 'register' === $l['kind'] ) {
 				$html .= '<p><label>Dominio que quieres registrar con «' . esc_html( $l['name'] ) . '» <input type="text" name="dhd[' . $k . '][domain]" placeholder="minegocio' . esc_attr( Digitalisimo_Hosting_Products::register_ext( $l['product'] ) ) . '" autocomplete="off" spellcheck="false" required></label></p>';
 			} else {
@@ -514,7 +638,8 @@ class Digitalisimo_Hosting_Checkout {
 					. '<p><label>Código de transferencia (EPP) <input type="password" name="dhd[' . $k . '][epp]" autocomplete="off" spellcheck="false"' . ( empty( $l['data']['digitalisimo_epp'] ) ? ' required' : ' placeholder="Guardado · escribe otro sólo para cambiarlo"' ) . '></label></p></fieldset>';
 			}
 		}
-		$html .= '<p><button type="submit" class="button" name="digitalisimo_hosting_domain_choice" value="1">Guardar dominio</button></p></form>';
+		$cancel = $changing && function_exists( 'wc_get_cart_url' ) ? ' <a class="digitalisimo-hosting-change-cancel" href="' . esc_url( wc_get_cart_url() ) . '">Cancelar</a>' : '';
+		$html .= '<p><button type="submit" class="button" name="digitalisimo_hosting_domain_choice" value="1">Guardar dominio</button>' . $cancel . '</p></form>';
 		if ( $search ) $html .= '<div class="digitalisimo-hosting-new-domain"><p>Para un dominio nuevo, búscalo y agrégalo:</p>' . Digitalisimo_Hosting::search_widget() . '</div>';
 		return $html . '</div>';
 	}
@@ -527,6 +652,7 @@ class Digitalisimo_Hosting_Checkout {
 		$saved = false;
 		foreach ( $input as $key => $row ) {
 			$key = (string) $key;
+			$apart_note = '';
 			$row = is_array( $row ) ? $row : array();
 			if ( ! isset( WC()->cart->cart_contents[ $key ] ) ) continue;
 			$item = WC()->cart->cart_contents[ $key ];
@@ -534,8 +660,20 @@ class Digitalisimo_Hosting_Checkout {
 			$kind = self::kind( $pid );
 			$domain = self::clean_domain( $row['domain'] ?? '' );
 			if ( 'hosting' === $kind ) {
-				if ( 'own' !== ( $row['mode'] ?? '' ) ) { wc_add_notice( 'Para un dominio nuevo, búscalo con el buscador y agrégalo al carrito.', 'notice' ); continue; }
+				if ( 'own' !== ( $row['mode'] ?? '' ) ) {
+					// Cambió de «Uno que ya tengo» a «Dominio nuevo»: el plan deja ese dominio y usará el que agregue.
+					if ( ! empty( $item['digitalisimo_domain'] ) ) { unset( $item['digitalisimo_domain'], $item['digitalisimo_domain_mode'] ); WC()->cart->cart_contents[ $key ] = $item; $saved = true; }
+					wc_add_notice( 'Para un dominio nuevo, búscalo con el buscador y agrégalo al carrito.', 'notice' );
+					continue;
+				}
 				$data = array( 'digitalisimo_domain' => $domain, 'digitalisimo_domain_mode' => 'own' );
+				// Con su propio dominio, el plan ya no va con el que tenía asociado desde el buscador.
+				unset( $item['digitalisimo_for_domain'] );
+				// Los dominios nuevos que sigan en el carrito se registran aparte (sin el hosting): se dice, para que el cliente
+				// los quite si ya no los quiere (revisión crítica, I1).
+				$apart = array();
+				foreach ( self::lines() as $k2 => $l2 ) if ( (string) $k2 !== $key && 'hosting' !== $l2['kind'] && '' !== (string) ( $l2['data']['digitalisimo_domain'] ?? '' ) ) $apart[] = (string) $l2['data']['digitalisimo_domain'];
+				$apart_note = $apart && '' !== $domain ? 'Tu plan usará ' . $domain . '. Tu carrito todavía tiene ' . implode( ', ', $apart ) . ': ' . ( 1 === count( $apart ) ? 'se registrará' : 'se registrarán' ) . ' aparte, sin el hosting. Quítalo del carrito si ya no lo quieres.' : '';
 			} elseif ( 'register' === $kind ) {
 				$data = array( 'digitalisimo_domain' => $domain );
 			} elseif ( 'transfer' === $kind ) {
@@ -550,6 +688,7 @@ class Digitalisimo_Hosting_Checkout {
 			$item = array_merge( $item, self::cart_item_data( $data, $pid ) );
 			WC()->cart->cart_contents[ $key ] = $item;
 			$saved = true;
+			if ( ! empty( $apart_note ) ) { wc_add_notice( $apart_note, 'notice' ); $apart_note = ''; }
 		}
 		if ( $saved ) {
 			WC()->cart->set_session();
@@ -584,6 +723,9 @@ class Digitalisimo_Hosting_Checkout {
 	/** `woocommerce_checkout_create_order_line_item`: el EPP cifrado va al pedido (nunca a la línea). */
 	public static function order_item( $item, $values, $order ) {
 		if ( ! empty( $values['digitalisimo_for_domain'] ) && is_object( $item ) && method_exists( $item, 'add_meta_data' ) ) $item->add_meta_data( '_digitalisimo_for_domain', (string) $values['digitalisimo_for_domain'], true );
+		// El plan con su propio dominio («Uno que ya tengo»): la venta automática lo pone ahí y los dominios nuevos del pedido
+		// van aparte, como lo dijo el carrito (Digitalisimo_Hosting_Provisioning::plan_domain_pick()).
+		if ( ! empty( $values['digitalisimo_domain'] ) && is_object( $item ) && method_exists( $item, 'add_meta_data' ) && 'hosting' === self::kind( Digitalisimo_Hosting_Products::item_id( $values ) ) ) $item->add_meta_data( '_digitalisimo_own_plan', 1, true );
 		if ( empty( $values['digitalisimo_epp'] ) || empty( $values['digitalisimo_domain'] ) || ! is_object( $order ) ) return;
 		$all = $order->get_meta( self::META_EPP );
 		$all = is_array( $all ) ? $all : array();

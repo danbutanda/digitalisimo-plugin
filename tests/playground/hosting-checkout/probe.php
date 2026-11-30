@@ -29,6 +29,20 @@ add_filter( 'pre_wp_mail', '__return_true' );
 // de ejemplo y la llamada la corta pre_http_request (sin red), como un Webuzo que no responde.
 add_filter( 'digitalisimo_hosting_webuzo_host_ips', static function ( $ips, $host ) { return 'webuzo.test' === $host ? array( '93.184.216.34' ) : $ips; }, 10, 2 );
 add_filter( 'wp_is_application_passwords_available', '__return_true' );
+// N: una forma de pago con el id del plugin oficial de Mercado Pago (sin cobrar nada), sólo desde el paso `carrito`.
+add_filter( 'woocommerce_payment_gateways', static function ( $gateways ) {
+	if ( 'yes' !== get_option( 'digi_hc_mp' ) || ! class_exists( 'WC_Payment_Gateway' ) ) return $gateways;
+	if ( ! class_exists( 'Digi_HC_Fake_MP' ) ) {
+		// Declarada aquí (cuando WooCommerce ya cargó su clase base), como hace una pasarela que se carga tarde.
+		class Digi_HC_Fake_MP extends WC_Payment_Gateway {
+			public function __construct() { $this->id = 'woo-mercado-pago-basic'; $this->method_title = 'Mercado Pago (prueba)'; $this->title = 'Mercado Pago'; $this->enabled = 'yes'; $this->has_fields = false; }
+			public function is_available() { return true; }
+			public function process_payment( $order_id ) { return array( 'result' => 'failure' ); }
+		}
+	}
+	$gateways[] = 'Digi_HC_Fake_MP';
+	return $gateways;
+} );
 
 function digi_hc_secrets() { return json_decode( (string) @file_get_contents( DIGI_HC_DIR . '/secrets.json' ), true ) ?: array(); }
 function digi_hc_xml( $inner, $ok = true ) { return array( 'response' => array( 'code' => 200, 'message' => 'OK' ), 'headers' => array(), 'cookies' => array(), 'filename' => null, 'body' => '<?xml version="1.0" encoding="utf-8"?><ApiResponse Status="' . ( $ok ? 'OK' : 'ERROR' ) . '" xmlns="http://api.namecheap.com/xml.response">' . ( $ok ? '<Errors /><CommandResponse>' . $inner . '</CommandResponse>' : '<Errors>' . $inner . '</Errors>' ) . '</ApiResponse>' ); }
@@ -69,6 +83,8 @@ add_filter( 'pre_http_request', static function ( $pre, $args, $url ) {
 	return digi_hc_xml( '<Error Number="1010000">Unknown command</Error>', false );
 }, 10, 3 );
 
+/** Corta la redirección de un pago aceptado (pay_action sale con exit) sin que la atrape el catch (Exception) de WooCommerce. */
+class Digi_HC_Redirect extends Error {}
 function digi_hc_out( array $data, int $status = 200 ) { status_header( $status ); header( 'Content-Type: application/json; charset=utf-8' ); echo wp_json_encode( $data ); exit; }
 
 add_action( 'init', static function () {
@@ -215,6 +231,110 @@ add_action( 'init', static function () {
 				wp_update_post( array( 'ID' => $cart, 'post_content' => '<!-- wp:woocommerce/cart /-->' ) );
 			}
 			digi_hc_out( array( 'id' => $id, 'cart' => $cart, 'cart_url' => get_permalink( $cart ), 'block_cart' => has_block( 'woocommerce/cart', $cart ) ) );
+		case 'carrito':
+			// N: el carrito clásico estilo registrador. Plan variable con cada variación marcada como Hosting (el producto padre
+			// sin tipo), un plan por compra, «Simplificar checkout» con la venta automática apagada, IVA mostrado, precio de renovación
+			// del .com, carrito y pago clásicos ([woocommerce_cart], [woocommerce_checkout]) y Mercado Pago de prueba.
+			$attr = new WC_Product_Attribute(); $attr->set_name( 'Periodo' ); $attr->set_options( array( 'Mensual', 'Anual' ) ); $attr->set_visible( true ); $attr->set_variation( true );
+			$parent = new WC_Product_Variable(); $parent->set_name( 'Plan Nube' ); $parent->set_status( 'publish' ); $parent->set_virtual( true ); $parent->set_attributes( array( $attr ) );
+			$pid = $parent->save();
+			$vars = array();
+			foreach ( array( 'Mensual' => array( 150, 1 ), 'Anual' => array( 1500, 12 ) ) as $label => $v ) {
+				$var = new WC_Product_Variation(); $var->set_parent_id( $pid ); $var->set_attributes( array( 'periodo' => $label ) ); $var->set_regular_price( (string) $v[0] ); $var->set_virtual( true ); $var->set_status( 'publish' );
+				$vid = $var->save();
+				update_post_meta( $vid, Digitalisimo_Hosting_Products::META_TYPE, 'hosting' ); update_post_meta( $vid, Digitalisimo_Hosting_Products::META_PLAN, 'digitalisimo_starter' ); update_post_meta( $vid, Digitalisimo_Hosting_Products::META_PERIOD, $v[1] );
+				$vars[ $label ] = $vid;
+			}
+			WC_Product_Variable::sync( $pid );
+			$com = (int) ( Digitalisimo_Hosting::domain_products()['.com'] ?? 0 );
+			update_post_meta( $com, Digitalisimo_Hosting_Products::META_RENEWAL, '450' );
+			$o = get_option( 'digitalisimo_hosting_options' );
+			// «Reemplazar el plan» guardado de antes: ya no existe y se ignora (un plan nunca reemplaza a otro).
+			update_option( 'digitalisimo_hosting_options', array( 'replace_hosting' => 1, 'ask_domain' => 1, 'require_domain_hosting' => 0, 'simplify_checkout' => 1, 'provision_enabled' => 0 ) + $o, false );
+			// Como digitalisimo.lat: precios capturados sin IVA y mostrados con IVA (16 % en México).
+			update_option( 'woocommerce_calc_taxes', 'yes' ); update_option( 'woocommerce_prices_include_tax', 'no' );
+			update_option( 'woocommerce_tax_display_shop', 'incl' ); update_option( 'woocommerce_tax_display_cart', 'incl' ); update_option( 'woocommerce_tax_based_on', 'base' );
+			if ( ! WC_Tax::find_rates( array( 'country' => 'MX', 'state' => 'JA', 'postcode' => '', 'city' => '', 'tax_class' => '' ) ) ) WC_Tax::_insert_tax_rate( array( 'tax_rate_country' => 'MX', 'tax_rate_state' => '', 'tax_rate' => '16.0000', 'tax_rate_name' => 'IVA', 'tax_rate_priority' => 1, 'tax_rate_compound' => 0, 'tax_rate_shipping' => 0, 'tax_rate_order' => 0, 'tax_rate_class' => '' ) );
+			$cart = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Carrito clásico', 'post_content' => '[woocommerce_cart]' ) );
+			$checkout = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Pago clásico', 'post_content' => '[woocommerce_checkout]' ) );
+			update_option( 'woocommerce_cart_page_id', $cart ); update_option( 'woocommerce_checkout_page_id', $checkout );
+			update_option( 'digi_hc_mp', 'yes' );
+			Digitalisimo_Hosting_Products::flush();
+			digi_hc_out( array( 'parent' => $pid, 'mensual' => $vars['Mensual'], 'anual' => $vars['Anual'], 'com' => $com, 'cart' => $cart, 'checkout' => $checkout, 'kind_parent' => Digitalisimo_Hosting_Checkout::kind( $pid ), 'kind_anual' => Digitalisimo_Hosting_Checkout::kind( $vars['Anual'] ), 'gateways' => array_keys( WC()->payment_gateways()->get_available_payment_gateways() ) ) );
+		case 'renov':
+			// R/B1: el re-precio con pedidos reales de WooCommerce (sección R de run.mjs; sonda de la revisión crítica, PG6).
+			$P = 'Digitalisimo_Hosting_Provisioning'; $K = Digitalisimo_Hosting_Products::META_RENEWAL;
+			$snap = static function ( $id ) { $o = wc_get_order( $id ); $l = array(); foreach ( $o->get_items() as $i ) $l[] = (float) $i->get_total(); return array( 'status' => $o->get_status(), 'total' => (float) $o->get_total(), 'lines' => $l, 'notes' => array_map( static function ( $n ) { return $n->content; }, wc_get_order_notes( array( 'order_id' => $id ) ) ) ); };
+			$com = (int) ( Digitalisimo_Hosting::domain_products()['.com'] ?? 0 );
+			$mk = static function ( $domain ) use ( $P, $com ) {
+				$sid = wp_insert_post( array( 'post_type' => $P::CPT, 'post_status' => 'publish', 'post_title' => $domain ) );
+				$P::svc_set( $sid, array( 'domain' => $domain, 'domain_product' => $com, 'status' => 'active', 'customer' => 0, 'email' => 'ana@cliente.test', 'expires' => time() + 20 * DAY_IN_SECONDS, 'domain_registered' => 1 ) );
+				$m = new ReflectionMethod( $P, 'new_renewal' ); $m->setAccessible( true );
+				$o = $m->invoke( null, $sid, array( 'domain_product' => wc_get_product( $com ) ), array( 'hosting' => false, 'domain' => true, 'period' => 12 ), 'ensayo' );
+				return array( $sid, $o ? $o->get_id() : 0 );
+			};
+			$sync = new ReflectionMethod( $P, 'sync_renewal_price' ); $sync->setAccessible( true );
+			$out = array();
+			update_post_meta( $com, $K, '450' );
+			list( $s1, $o1 ) = $mk( 'r-normal.com' );
+			update_post_meta( $com, $K, '520' ); $sync->invoke( null, wc_get_order( $o1 ), $s1 ); $out['normal'] = $snap( $o1 );
+			update_post_meta( $com, $K, '450' );
+			list( $s2, $o2 ) = $mk( 'r-pagado.com' );
+			$stale = wc_get_order( $o2 );
+			$fresh = wc_get_order( $o2 ); $fresh->set_payment_method( 'woo-mercado-pago-basic' ); $fresh->save(); $fresh->payment_complete( 'TX-R-1' );
+			update_post_meta( $com, $K, '900' ); $sync->invoke( null, $stale, $s2 ); $out['pagado'] = $snap( $o2 );
+			update_post_meta( $com, $K, '450' );
+			list( $s3, $o3 ) = $mk( 'r-ficha.com' );
+			$f = wc_get_order( $o3 ); $f->set_payment_method( 'woo-mercado-pago-ticket' ); $f->save();
+			update_post_meta( $com, $K, '900' ); $sync->invoke( null, wc_get_order( $o3 ), $s3 ); $out['ficha'] = $snap( $o3 );
+			// N1 (segunda revisión): «Pagar» sin marcar los términos con el pay_action REAL de WooCommerce (dispara
+			// woocommerce_before_pay_action y regresa sin forma de pago); sube el precio; el cliente paga con cheque.
+			update_post_meta( $com, $K, '450' );
+			list( $s4, $o4 ) = $mk( 'r-intento.com' );
+			wc_load_cart();
+			$pay = static function ( $id, array $post ) {
+				global $wp;
+				// Cada «Pagar» es una petición nueva: el aviso de error de la anterior (términos) no debe frenar el pago.
+				wc_clear_notices();
+				$o = wc_get_order( $id );
+				$wp->query_vars['order-pay'] = $id;
+				$_GET['key'] = $o->get_order_key();
+				$_POST = $_REQUEST = array( 'woocommerce_pay' => 1, 'woocommerce-pay-nonce' => wp_create_nonce( 'woocommerce-pay' ), 'terms-field' => 1 ) + $post;
+				$stop = static function () { throw new Digi_HC_Redirect(); };
+				add_filter( 'wp_redirect', $stop, 1 );
+				$level = ob_get_level();
+				try { WC_Form_Handler::pay_action(); } catch ( Digi_HC_Redirect $e ) {} // el éxito redirige y sale: aquí no
+				while ( ob_get_level() > $level ) ob_end_clean();
+				$GLOBALS['digi_hc_pay_notices'] = wp_list_pluck( wc_get_notices( 'error' ), 'notice' );
+				remove_filter( 'wp_redirect', $stop, 1 );
+				$_POST = $_REQUEST = array(); unset( $_GET['key'] );
+			};
+			$pay( $o4, array( 'payment_method' => 'cheque' ) );
+			$t = wc_get_order( $o4 );
+			$out['intento_terminos'] = array( 'method' => $t->get_payment_method(), 'charged' => $t->get_meta( '_digitalisimo_domain_charged' ) );
+			update_post_meta( $com, $K, '520' ); $sync->invoke( null, wc_get_order( $o4 ), $s4 );
+			$pay( $o4, array( 'payment_method' => 'cheque', 'terms' => 'on' ) );
+			$cobrado = new ReflectionMethod( $P, 'charged_for_domain' ); $cobrado->setAccessible( true );
+			$t = wc_get_order( $o4 ); $line = null; foreach ( $t->get_items() as $i ) { $line = $i; break; }
+			$out['intento'] = $snap( $o4 ) + array( 'method' => $t->get_payment_method(), 'charged' => $t->get_meta( '_digitalisimo_domain_charged' ), 'cobrado' => $line ? (float) $cobrado->invoke( null, $t, $line ) : null, 'avisos' => $GLOBALS['digi_hc_pay_notices'] ?? array() );
+			// N3: la forma de pago escrita en la base por otra petición (la ficha) mientras esta petición tiene el pedido en
+			// su caché: la relectura debe verla.
+			update_post_meta( $com, $K, '450' );
+			list( $s5, $o5 ) = $mk( 'r-cache.com' );
+			$cached = wc_get_order( $o5 ); $cached->get_payment_method();
+			global $wpdb;
+			$hpos = class_exists( '\Automattic\WooCommerce\Utilities\OrderUtil' ) && \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
+			if ( $hpos ) $wpdb->update( $wpdb->prefix . 'wc_orders', array( 'payment_method' => 'woo-mercado-pago-ticket' ), array( 'id' => $o5 ) );
+			if ( $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = '_payment_method'", $o5 ) ) ) $wpdb->update( $wpdb->postmeta, array( 'meta_value' => 'woo-mercado-pago-ticket' ), array( 'post_id' => $o5, 'meta_key' => '_payment_method' ) );
+			elseif ( ! $hpos ) $wpdb->insert( $wpdb->postmeta, array( 'post_id' => $o5, 'meta_key' => '_payment_method', 'meta_value' => 'woo-mercado-pago-ticket' ) );
+			update_post_meta( $com, $K, '900' ); $sync->invoke( null, $cached, $s5 );
+			$out['cache'] = $snap( $o5 ) + array( 'hpos' => $hpos, 'en_cache' => wc_get_order( $o5 )->get_payment_method() );
+			update_post_meta( $com, $K, '450' );
+			digi_hc_out( $out );
+		case 'cheque':
+			// Con «no», Mercado Pago (de prueba) queda como la única forma de pago.
+			update_option( 'woocommerce_cheque_settings', array( 'enabled' => 'yes' === ( $_GET['on'] ?? '' ) ? 'yes' : 'no', 'title' => 'Cheque', 'description' => '', 'instructions' => '' ) );
+			digi_hc_out( array( 'ok' => 1 ) );
 		case 'calls':
 			digi_hc_out( array( 'calls' => get_option( 'digi_hc_calls', array() ) ) );
 	}

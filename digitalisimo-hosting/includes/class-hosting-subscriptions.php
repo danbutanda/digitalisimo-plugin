@@ -189,6 +189,13 @@ class Digitalisimo_Hosting_Subscriptions {
 		return $out;
 	}
 
+	/** El vencimiento siguiente de una parte, como lo calcula la renovación (el hosting conserva su día de cobro). */
+	private static function next_due( $id, $due, array $info ) {
+		$P = self::P();
+		if ( $info['hosting'] && method_exists( $P, 'billing_day' ) ) return $P::add_months( $due, $info['freq'], $P::billing_day( $id ) );
+		return $P::add_months( $due, $info['freq'] );
+	}
+
 	public static function part_label( $id, array $info ) {
 		$P = self::P();
 		if ( $info['hosting'] ) return 'hosting ' . strtolower( Digitalisimo_Hosting_Products::period_label( $info['freq'] ) ) . ( $info['domain'] ? ' y dominio por un año' : '' );
@@ -382,7 +389,7 @@ class Digitalisimo_Hosting_Subscriptions {
 			if ( null === $amount || $amount <= 0 ) { $errors[ $part ] = 'No se pudo calcular el monto del ' . self::part_label( $id, $info ) . '.'; continue; }
 			if ( null === $card ) $card = self::card_info( $token, $brand );
 			$first = (int) $info['due']; $now_manual = false;
-			if ( self::charge_date( $first, $info['freq'] ) < time() + HOUR_IN_SECONDS ) { $first = $P::add_months( $first, $info['freq'] ); $now_manual = true; }
+			if ( self::charge_date( $first, $info['freq'] ) < time() + HOUR_IN_SECONDS ) { $first = self::next_due( $id, $first, $info ); $now_manual = true; }
 			$start = self::charge_date( $first, $info['freq'] );
 			$plan = array( 'reason' => 'DIGITALÍSIMO ' . ucfirst( self::part_label( $id, $info ) ) . ' – ' . self::svc( $id, 'domain' ), 'ref' => self::ref( $id, $part ), 'email' => (string) self::svc( $id, 'email' ), 'back_url' => self::account_url(), 'freq' => (int) $info['freq'], 'amount' => $amount, 'currency' => self::currency(), 'start' => $start, 'end' => $P::add_months( $start, 120 ) );
 			$r = null;
@@ -996,7 +1003,7 @@ class Digitalisimo_Hosting_Subscriptions {
 		if ( ! $pending || abs( (float) $pending['amount'] - $want ) >= 0.01 ) {
 			$sub['pending_amount'] = array( 'amount' => $want, 't' => $now );
 			self::save_sub( $id, $part, $sub );
-			$when = $want < $cur || $now + $lead * DAY_IN_SECONDS <= $charge - 2 * DAY_IN_SECONDS ? $charge : self::charge_date( $P::add_months( $info['due'], $info['freq'] ), $info['freq'], $sub );
+			$when = $want < $cur || $now + $lead * DAY_IN_SECONDS <= $charge - 2 * DAY_IN_SECONDS ? $charge : self::charge_date( self::next_due( $id, $info['due'], $info ), $info['freq'], $sub );
 			self::log( $id, 'la tarifa del ' . self::part_label( $id, $info ) . ' cambió de ' . self::money( $cur ) . ' a ' . self::money( $want ) . '; se avisa al cliente y se aplica desde el cargo del ' . self::date( $when ) . '.' );
 			self::mail( $id, 'Cambio en el monto de tu renovación: ' . self::svc( $id, 'domain' ), array( 'La tarifa de renovación de ' . self::svc( $id, 'domain' ) . ' (' . self::part_label( $id, $info ) . ') cambia de ' . self::money( $cur ) . ' a ' . self::money( $want ) . ', IVA incluido.', 'El nuevo monto se cargará a ' . self::card_text( $id ) . ' a partir del ' . self::date( $when ) . '.', 'Si prefieres no renovar automáticamente, puedes cambiar a pago con enlace o cancelar en Mi cuenta → Mis servicios.' ), array( 'Mis servicios', self::account_url() ) );
 			return;

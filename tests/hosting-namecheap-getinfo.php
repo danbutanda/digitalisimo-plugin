@@ -13,7 +13,7 @@
 require __DIR__ . '/fixtures/hosting-wp.php';
 $C = 'Digitalisimo_Hosting_Checkout';
 
-function wc_add_notice( $m, $t = 'success' ) {}
+function wc_add_notice( $m, $t = 'success' ) { $GLOBALS['notices_seen'][] = $m; }
 function get_woocommerce_currency() { return 'MXN'; }
 
 $REAL = array();
@@ -60,6 +60,27 @@ foreach ( array( 'github.com', 'php.net', 'google.com.mx' ) as $d ) {
 	check( '' === $err, 'La transferencia de ' . $d . ' sigue su camino normal (sin «No pudimos comprobar»): «' . $err . '»' );
 }
 check( 3 <= digi_nc_count( 'namecheap.domains.getInfo' ), 'La transferencia consultó getInfo en Namecheap' );
+
+// Todos los caminos del carrito (encargo del 2026-11-27, punto 3): pagar (check_cart_items), agregar por la Store API
+// (el buscador y el carrito de bloques) y el panel «Tu dominio» del carrito. Ninguno dice «No pudimos comprobar…».
+class Digi_Test_Cart { public $cart_contents = array(); public function get_cart() { return $this->cart_contents; } public function set_session() {} }
+class Digi_Test_Store_Product { public $id; public function __construct( $id ) { $this->id = $id; } public function get_id() { return $this->id; } }
+function wp_verify_nonce( $n, $a ) { return 'n:' . $a === $n ? 1 : false; }
+function wp_get_referer() { return 'https://tienda.test/carrito/'; }
+$GLOBALS['cart_notices'] = array();
+WC()->cart = new Digi_Test_Cart();
+WC()->cart->cart_contents['t'] = array( 'key' => 't', 'product_id' => 50, 'quantity' => 1, 'digitalisimo_domain' => 'php.net', 'digitalisimo_epp' => Digitalisimo_Hosting_Provisioning::encrypt( $EPP ) );
+$errs = $C::cart_errors();
+check( ! preg_grep( '/No pudimos comprobar/', $errs ), 'Pagar una transferencia de php.net (2030166): sin «No pudimos comprobar»: ' . json_encode( $errs ) );
+$thrown = '';
+try { $C::store_api_validate( new Digi_Test_Store_Product( 50 ), array( 'quantity' => 1, 'cart_item_data' => array( 'digitalisimo_domain' => 'github.com', 'digitalisimo_epp' => 'x' ) ) ); } catch ( Exception $e ) { $thrown = $e->getMessage(); }
+check( '' === $thrown, 'Agregar la transferencia de github.com por la Store API: sin error («' . $thrown . '»)' );
+$_POST = array( 'digitalisimo_hosting_domain_choice' => 1, '_dhd_nonce' => 'n:digitalisimo_hosting_domain_choice', 'dhd' => array( 't' => array( 'domain' => 'google.com.mx', 'epp' => $EPP ) ) );
+$GLOBALS['notices_seen'] = array();
+try { $C::handle_panel(); } catch ( Digi_Test_Redirect $e ) {}
+$_POST = array();
+check( 'google.com.mx' === WC()->cart->cart_contents['t']['digitalisimo_domain'], 'El panel «Tu dominio» guarda la transferencia de google.com.mx (2030166) sin frenarla' );
+WC()->cart = null;
 
 // Un error de autenticación sigue siendo falla: la transferencia no avanza.
 $GLOBALS['getinfo_mode'] = 'auth';

@@ -74,6 +74,92 @@ class Digitalisimo_Hosting_Products {
 	/** «Mensual», «Anual»… */
 	public static function period_label( $months ) { return self::PERIODS[ (int) $months ] ?? self::PERIODS[12]; }
 
+	/**
+	 * Precio de renovación propio de un producto de dominio (pedido del propietario del 2026-11-27: «nunca debo perderle a
+	 * las renovaciones; deben incrementar como los proveedores con mi utilidad»). Lo escribe a diario el monitor de costos
+	 * en el producto: costo RENEW del registrador + utilidad, SIN IVA (su fórmula es la de «Precios de dominios»: la
+	 * pasarela cobra su comisión sobre el total con IVA). Manda el de la variación y, si no tiene, el de su producto. Sin
+	 * valor, vacío, 0 o algo que no es un número: null, y la renovación se cobra al precio del producto, como siempre.
+	 */
+	const META_RENEWAL = '_digitalisimo_precio_renovacion';
+
+	/** El precio de renovación guardado (float sin IVA, mayor que 0) o null. */
+	public static function renewal_price( $id ) {
+		$id = (int) $id;
+		if ( ! $id ) return null;
+		foreach ( array_unique( array_filter( array( $id, self::parent_of( $id ) ) ) ) as $pid ) {
+			$raw = get_post_meta( (int) $pid, self::META_RENEWAL, true );
+			if ( is_bool( $raw ) || ! is_scalar( $raw ) ) { if ( false !== $raw && null !== $raw ) self::renewal_warn( (int) $pid, 'no es un número' ); continue; }
+			$v = trim( (string) $raw );
+			if ( '' === $v ) continue;
+			// Sólo un número simple («1220», «1220.50»): una coma de miles o un texto no se adivinan.
+			if ( ! preg_match( '/^\d+(\.\d{1,4})?$/', $v ) ) { self::renewal_warn( (int) $pid, '«' . substr( $v, 0, 40 ) . '» no es un número' ); continue; }
+			// Límites de cordura (revisión crítica, M1): un error de captura no se cobra.
+			if ( (float) $v < self::RENEWAL_MIN || (float) $v > self::RENEWAL_MAX ) { self::renewal_warn( (int) $pid, $v . ' está fuera de ' . self::RENEWAL_MIN . ' a ' . self::RENEWAL_MAX ); continue; }
+			// Y contra el precio del producto (segunda revisión, M1): menos de un tercio es un dígito de menos («60» para un
+			// .com de 300). Hacia arriba no se limita: hay extensiones con el primer año en oferta que renuevan a 30 veces
+			// su precio (un .online a 0.98 USD renueva a ~30 USD).
+			$floor = self::renewal_floor( $id );
+			if ( $floor > 0 && (float) $v < $floor ) { self::renewal_warn( (int) $pid, $v . ' es menos de la tercera parte del precio del producto (' . round( $floor * 3, 2 ) . ')' ); continue; }
+			return round( (float) $v, 2 );
+		}
+		return null;
+	}
+
+	/** Lo que se acepta como precio de renovación (pesos, sin IVA): fuera de eso es un error de captura y se ignora. */
+	const RENEWAL_MIN = 50;
+	const RENEWAL_MAX = 100000;
+
+	/** El mínimo relativo: la tercera parte del precio normal del producto que se renueva (0 si no tiene precio). */
+	private static function renewal_floor( $id ) {
+		$p = self::product( $id );
+		if ( ! $p ) return 0.0;
+		$price = method_exists( $p, 'get_regular_price' ) ? (float) $p->get_regular_price() : 0.0;
+		if ( $price <= 0 && method_exists( $p, 'get_price' ) ) $price = (float) $p->get_price();
+		return $price > 0 ? round( $price / 3, 2 ) : 0.0;
+	}
+
+	/**
+	 * Un precio de renovación que no se usa: se anota en el registro del servidor (una vez por producto y petición) y en
+	 * el gancho digitalisimo_hosting_log; la renovación se cobra al precio del producto, como sin precio propio.
+	 */
+	private static function renewal_warn( $pid, $why ) {
+		static $seen = array();
+		if ( isset( $seen[ $pid ] ) ) return;
+		$seen[ $pid ] = true;
+		$msg = 'DIGITALÍSIMO Hosting: el precio de renovación del producto #' . (int) $pid . ' (' . self::META_RENEWAL . ') ' . $why . ': se ignora y la renovación usa el precio del producto.';
+		if ( function_exists( 'do_action' ) ) do_action( 'digitalisimo_hosting_log', $msg, (int) $pid );
+		error_log( $msg ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+	}
+
+	/**
+	 * Lo que se cobra al renovar, como importe SIN IVA de la línea del pedido (WooCommerce le suma el IVA): el precio de
+	 * renovación o null. Se toma siempre sin IVA, aunque la tienda capture sus precios con IVA: así nunca se cobra de menos.
+	 */
+	public static function renewal_charge( $id ) { return self::renewal_price( $id ); }
+
+	/**
+	 * El precio de renovación como lo ve el comprador, según los ajustes de impuestos de WooCommerce (pedido del propietario
+	 * del 2026-11-27: «muestra el monto final»): con IVA si el sitio muestra los precios con impuestos
+	 * (woocommerce_tax_display_shop para el buscador, woocommerce_tax_display_cart para el carrito, el pedido y los avisos),
+	 * sin IVA si dice «excl». El impuesto es el de la clase de impuesto del producto y la ubicación del cliente
+	 * (woocommerce_tax_based_on), como cualquier precio de WooCommerce. $context: shop o cart. null sin precio propio.
+	 */
+	public static function renewal_display( $id, $context = 'shop' ) {
+		$price = self::renewal_price( $id );
+		if ( null === $price ) return null;
+		$p = self::product( $id );
+		if ( ! $p ) return $price;
+		$context = 'cart' === $context ? 'cart' : 'shop';
+		// La tienda captura sin IVA (como digitalisimo.lat): la función de WooCommerce hace todo (clase, ubicación, incl/excl).
+		if ( 'yes' !== get_option( 'woocommerce_prices_include_tax' ) && function_exists( 'wc_get_price_to_display' ) ) return round( (float) wc_get_price_to_display( $p, array( 'price' => $price, 'qty' => 1, 'display_context' => $context ) ), 2 );
+		// Una tienda que captura CON IVA: la meta sigue siendo sin IVA, así que el IVA se suma aparte si se muestra «incl».
+		$taxes = function_exists( 'wc_tax_enabled' ) ? wc_tax_enabled() : 'yes' === get_option( 'woocommerce_calc_taxes' );
+		if ( ! $taxes || 'incl' !== get_option( 'woocommerce_tax_display_' . $context, 'excl' ) || ! class_exists( 'WC_Tax' ) ) return $price;
+		$tax = array_sum( (array) WC_Tax::calc_tax( $price, WC_Tax::get_rates( method_exists( $p, 'get_tax_class' ) ? $p->get_tax_class() : '' ), false ) );
+		return round( $price + (float) $tax, 2 );
+	}
+
 	// ── Lo que es cada producto ───────────────────────────────────────────────────────────────────────────────────
 
 	private static function product( $id ) { return $id && function_exists( 'wc_get_product' ) ? wc_get_product( (int) $id ) : null; }
