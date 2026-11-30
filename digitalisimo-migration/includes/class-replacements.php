@@ -49,6 +49,8 @@ final class Replacements {
 	const THEME      = 'digitalisimo-theme';
 	const THEME_URI  = 'https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-theme';
 	const HELLO      = 'hello-elementor';
+	/** Tema Porto (sus widgets, cabecera, pie, tienda y kit los convierte Legacy\Porto en la tarea de contenido). */
+	const PORTO      = 'porto';
 
 	/** Grupos de `Retire` (familia de Elementor) => fila del mapa. */
 	const ELEMENTS_GROUPS = array(
@@ -230,7 +232,7 @@ final class Replacements {
 			}
 		}
 		if ( $theme_row ) {
-			// El paso desde Hello convierte su cabecera y su pie en plantillas del Theme Builder de Elements.
+			// El paso desde Hello (o desde Porto) convierte su cabecera y su pie en plantillas del Theme Builder de Elements.
 			$needs['digitalisimo-elements'] = true;
 		}
 		return array_values( array_filter( self::ORDER, static function ( $slug ) use ( $needs ) {
@@ -279,7 +281,7 @@ final class Replacements {
 		$theme = self::theme_state();
 		return array(
 			'rows'  => $rows,
-			'needs' => self::needs( $rows, $theme['hello'] ),
+			'needs' => self::needs( $rows, $theme['hello'] || $theme['porto'] ),
 			'theme' => $theme,
 		);
 	}
@@ -319,7 +321,9 @@ final class Replacements {
 			'name'       => function_exists( 'wp_get_theme' ) ? (string) wp_get_theme()->get( 'Name' ) : $stylesheet,
 			'own'        => $own,
 			'hello'      => ! $own && self::HELLO === $template,
-			'child'      => ! $own && self::HELLO === $template && $stylesheet !== $template,
+			// Porto o un hijo suyo: se cambia al tema propio cuando su conversión de este sitio dejó cabecera y pie.
+			'porto'      => ! $own && self::PORTO === $template,
+			'child'      => ! $own && in_array( $template, array( self::HELLO, self::PORTO ), true ) && $stylesheet !== $template,
 		);
 	}
 
