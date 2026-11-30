@@ -719,7 +719,12 @@ final class Full {
 			$state['checks'] = array();
 			foreach ( array_slice( self::targets( $state ), 0, self::VERIFY_SITES ) as $site_id ) {
 				$urls = self::on_site( $site_id, array( Front::class, 'urls' ) );
-				foreach ( empty( $state['network'] ) ? $urls : array_slice( $urls, 0, 2 ) as $url ) {
+				$urls = empty( $state['network'] ) ? $urls : array_slice( $urls, 0, 2 );
+				// Con Porto, además la tienda y una ficha de producto: Migrar las pasa a plantillas propias al cambiar de tema.
+				$urls = array_values( array_unique( array_merge( $urls, (array) self::on_site( $site_id, static function () {
+					return Replacements::PORTO === (string) get_template() ? Front::store_urls() : array();
+				} ) ) ) );
+				foreach ( $urls as $url ) {
 					$state['checks'][] = array( (int) $site_id, (string) $url );
 				}
 			}
@@ -2454,6 +2459,14 @@ final class Full {
 				if ( $pre ) {
 					list( $styled, $why ) = Front::compare_styles( $pre, $after, ! empty( $state['theme'][ $site_id ]['porto'] ) ? Replacements::PORTO . ( ! empty( $state['theme'][ $site_id ]['child'] ) ? ':' . (string) $state['theme'][ $site_id ]['from'] : '' ) : '' );
 					if ( false === $styled ) {
+						list( $ok, $reason ) = array( false, $why );
+					}
+				}
+				if ( true === $ok && ! empty( $state['theme'][ $site_id ]['porto'] ) ) {
+					// Desde Porto el pie es una plantilla nueva (de sus áreas de widgets o de su constructor de plantillas): su
+					// texto se compara aparte, porque en una página larga perderlo entero no baja el total del 80 %.
+					list( $footed, $why ) = Front::compare_footer( $before, $after );
+					if ( false === $footed ) {
 						list( $ok, $reason ) = array( false, $why );
 					}
 				}

@@ -43,6 +43,30 @@ final class Front {
 	}
 
 	/**
+	 * La tienda y una ficha de producto del sitio en curso (la publicada que cambió hace menos), sin contraseña. Migrar las
+	 * compara además de la portada y las páginas cuando cambia desde Porto, que pinta las dos con plantillas propias.
+	 */
+	public static function store_urls() {
+		$urls = array();
+		if ( function_exists( 'wc_get_page_id' ) && function_exists( 'wc_get_page_permalink' ) && wc_get_page_id( 'shop' ) > 0 ) {
+			$shop = (string) wc_get_page_permalink( 'shop' );
+			if ( '' !== $shop ) {
+				$urls[] = $shop;
+			}
+		}
+		if ( function_exists( 'get_posts' ) && function_exists( 'post_type_exists' ) && post_type_exists( 'product' ) ) {
+			$ids = get_posts( array( 'post_type' => 'product', 'post_status' => 'publish', 'numberposts' => 1, 'orderby' => 'modified', 'order' => 'DESC', 'fields' => 'ids', 'has_password' => false, 'suppress_filters' => true ) );
+			foreach ( (array) $ids as $id ) {
+				$link = get_permalink( (int) $id );
+				if ( is_string( $link ) && '' !== $link ) {
+					$urls[] = $link;
+				}
+			}
+		}
+		return array_values( array_unique( $urls ) );
+	}
+
+	/**
 	 * Pide una URL pública, sin sesión, saltando cachés de página (parámetro único, cabeceras y la cookie de un
 	 * comentarista, que las cachés de página habituales no sirven desde caché) y siguiendo a mano hasta 3 redirecciones
 	 * del mismo sitio. Una redirección al acceso (wp-login.php, wp-admin) no se sigue: devuelve [código, '', 'login'].
@@ -96,17 +120,121 @@ final class Front {
 		foreach ( self::FATAL as $needle ) {
 			$fatal = $fatal || false !== stripos( $body, $needle );
 		}
-		$text = preg_replace( '#<head\b.*?</head>#is', ' ', $body );
-		$text = preg_replace( '#<(script|style|noscript|svg|template)\b.*?</\1>#is', ' ', (string) $text );
-		$text = html_entity_decode( wp_strip_all_tags( (string) $text ), ENT_QUOTES, 'UTF-8' );
+		$text   = preg_replace( '#<head\b.*?</head>#is', ' ', $body );
+		$text   = preg_replace( '#<(script|style|noscript|svg|template)\b.*?</\1>#is', ' ', (string) $text );
+		$footer = self::words( self::footer_html( (string) $text ) );
+		// Los relacionados, las ventas dirigidas y las cruzadas cambian en cada visita (WooCommerce los elige al azar): no
+		// cuentan, ni antes ni después (staging de una tienda con Porto, 2026-11-30: la ficha daba 79 % por ellos).
+		$words  = self::words( self::drop_random( (string) $text ) );
+		preg_match_all( '#/wp-content/themes/([A-Za-z0-9._-]+)/#', $body, $themes );
+		return array( 'status' => (int) $status, 'fatal' => $fatal, 'themes' => array_values( array_unique( $themes[1] ) ), 'words' => $limit > 0 ? array_slice( $words, 0, (int) $limit ) : $words, 'styles' => self::styles( $body ), 'footer' => $limit > 0 ? array_slice( $footer, 0, (int) min( self::FOOTER_WORDS, $limit ) ) : $footer );
+	}
+
+	/** Palabras guardadas del pie por URL. */
+	const FOOTER_WORDS = 120;
+
+	/** Palabras visibles (3 letras o más, en minúsculas, sin repetir) de un HTML, en un orden sin sesgo (hash). Pura. */
+	public static function words( $html ) {
+		// Cada etiqueta separa palabras: «días</p><p>Cita» son dos, se pinte el HTML con saltos de línea o sin ellos.
+		$text = html_entity_decode( wp_strip_all_tags( (string) preg_replace( '#<[^>]*>#', ' ', (string) $html ) ), ENT_QUOTES, 'UTF-8' );
 		$text = function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
 		preg_match_all( '/[\p{L}\p{N}]{3,}/u', $text, $match );
 		$words = array_values( array_unique( $match[0] ) );
 		usort( $words, static function ( $a, $b ) {
 			return strcmp( md5( $a ), md5( $b ) );
 		} );
-		preg_match_all( '#/wp-content/themes/([A-Za-z0-9._-]+)/#', $body, $themes );
-		return array( 'status' => (int) $status, 'fatal' => $fatal, 'themes' => array_values( array_unique( $themes[1] ) ), 'words' => $limit > 0 ? array_slice( $words, 0, (int) $limit ) : $words, 'styles' => self::styles( $body ) );
+		return $words;
+	}
+
+	/**
+	 * El pie del sitio: el primer `<footer>` con id o clase `footer`, `site-footer` o `elementor-location-footer` (Porto,
+	 * Hello y el tema propio, y el pie del Theme Builder) o, si no hay, el último `<footer>`; '' si no hay ninguno. Los
+	 * `<footer>` de dentro (de una entrada o de una cita) no lo cortan. Pura.
+	 */
+	public static function footer_html( $html ) {
+		$html = (string) $html;
+		if ( ! preg_match_all( '#<footer\b([^>]*)>#i', $html, $tags, PREG_OFFSET_CAPTURE | PREG_SET_ORDER ) ) {
+			return '';
+		}
+		$pick = null;
+		foreach ( $tags as $tag ) {
+			$attrs = (string) $tag[1][0];
+			if ( preg_match( '#\bid=(["\'])(footer|site-footer)\1#i', $attrs ) || ( preg_match( '#\bclass=(["\'])(.*?)\1#is', $attrs, $c ) && array_intersect( preg_split( '/\s+/', strtolower( trim( $c[2] ) ) ), array( 'footer', 'site-footer', 'elementor-location-footer' ) ) ) ) {
+				$pick = $tag;
+				break;
+			}
+		}
+		if ( null === $pick ) {
+			// Sin marca: el último que no esté dentro de otro.
+			$pick = end( $tags );
+			foreach ( array_reverse( $tags ) as $tag ) {
+				$before = substr( $html, 0, (int) $tag[0][1] );
+				if ( substr_count( strtolower( $before ), '<footer' ) === substr_count( strtolower( $before ), '</footer' ) ) {
+					$pick = $tag;
+					break;
+				}
+			}
+		}
+		$start = (int) $pick[0][1] + strlen( (string) $pick[0][0] );
+		$end   = self::close_of( $html, 'footer', $start );
+		return substr( $html, $start, max( 0, $end - $start ) );
+	}
+
+	/** Posición del cierre de la etiqueta `$tag` abierta justo antes de `$from` (contando las del mismo nombre de dentro). */
+	private static function close_of( $html, $tag, $from ) {
+		$depth = 1;
+		if ( preg_match_all( '#<(/?)' . preg_quote( (string) $tag, '#' ) . '\b[^>]*>#i', (string) $html, $m, PREG_OFFSET_CAPTURE | PREG_SET_ORDER, (int) $from ) ) {
+			foreach ( $m as $hit ) {
+				$depth += '/' === $hit[1][0] ? -1 : 1;
+				if ( 0 === $depth ) {
+					return (int) $hit[0][1];
+				}
+			}
+		}
+		return strlen( (string) $html );
+	}
+
+	/** Clases de los bloques que WooCommerce llena al azar en cada visita. */
+	const RANDOM_BLOCKS = array( 'related', 'upsells', 'up-sells', 'cross-sells' );
+
+	/** El HTML sin los bloques de relacionados, ventas dirigidas y ventas cruzadas (`<div|section class="related products">`…). Pura. */
+	public static function drop_random( $html ) {
+		$html = (string) $html;
+		$at   = 0;
+		$guard = 0;
+		while ( $guard++ < 50 && preg_match( '#<(div|section|aside)\b[^>]*\bclass=(["\'])([^"\']*)\2[^>]*>#i', $html, $m, PREG_OFFSET_CAPTURE, $at ) ) {
+			$tokens = preg_split( '/\s+/', strtolower( trim( (string) $m[3][0] ) ) );
+			$start  = (int) $m[0][1];
+			$open   = $start + strlen( (string) $m[0][0] );
+			if ( ! array_intersect( $tokens, self::RANDOM_BLOCKS ) || ( ! in_array( 'products', $tokens, true ) && ! in_array( 'cross-sells', $tokens, true ) ) ) {
+				$at = $open;
+				--$guard;
+				continue;
+			}
+			$end  = self::close_of( $html, strtolower( (string) $m[1][0] ), $open );
+			$html = substr( $html, 0, $start ) . ' ' . (string) substr( $html, $end );
+			$at   = $start;
+		}
+		return $html;
+	}
+
+	/**
+	 * ¿Conserva el pie su texto? Pura: compara las palabras del pie de antes (`footer` de fingerprint()) con las del pie de
+	 * después. null si antes no había un pie con texto que comparar (menos de 3 palabras). [ok|null, motivo].
+	 *
+	 * @return array{0:?bool,1:string}
+	 */
+	public static function compare_footer( array $before, array $after ) {
+		$old = (array) ( $before['footer'] ?? array() );
+		if ( count( $old ) < 3 ) {
+			return array( null, '' );
+		}
+		$kept  = count( array_intersect( $old, (array) ( $after['footer'] ?? array() ) ) );
+		$share = $kept / count( $old );
+		if ( $share < self::OVERLAP ) {
+			return array( false, sprintf( 'El pie de página sólo conserva el %d %% del texto que tenía.', (int) floor( $share * 100 ) ) );
+		}
+		return array( true, '' );
 	}
 
 	/**
