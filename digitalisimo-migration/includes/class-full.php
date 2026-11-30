@@ -323,7 +323,7 @@ final class Full {
 		if ( ! defined( 'DISALLOW_FILE_EDIT' ) || ! DISALLOW_FILE_EDIT ) {
 			return false;
 		}
-		return function_exists( 'wp_is_file_mod_allowed' ) ? (bool) wp_is_file_mod_allowed( 'capability_edit_themes' ) : ! ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS );
+		return function_exists( 'wp_is_file_mod_allowed' ) ? ( wp_is_file_mod_allowed( 'capability_edit_themes' ) && wp_is_file_mod_allowed( 'capability_update_core' ) ) : ! ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS );
 	}
 
 	/** ¿Sabe el Tools cargado activar el hijo con DISALLOW_FILE_EDIT? (sin la regla, cualquiera con la vía de Migrar). */
@@ -1454,7 +1454,7 @@ final class Full {
 			'old_tools' => 'la versión de DIGITALÍSIMO Tools instalada no puede activarlo y la de la Release no se pudo instalar',
 			'changed'   => 'una persona desactivó o cambió su fragmento en DIGITALÍSIMO Tools, y Migrar no deshace esa decisión: si quieres que ese PHP corra con el tema DIGITALÍSIMO, actívalo tú en DIGITALÍSIMO Tools → Código PHP y Migrar lo llevará en la siguiente pasada',
 			'failed'    => 'DIGITALÍSIMO Tools ya lo detuvo antes por un error de PHP',
-			'blocked'   => self::file_edit_only() ? 'con DISALLOW_FILE_EDIT, DIGITALÍSIMO Tools sólo activa el functions.php del hijo tal como está en disco, y en disco ya no era el que se importó (cambió mientras corría Migrar); la pasada siguiente lo vuelve a leer' : 'este servidor no deja modificar archivos (DISALLOW_FILE_MODS en wp-config.php) y con esa regla DIGITALÍSIMO Tools no activa código PHP; DISALLOW_FILE_EDIT sola no lo impide: sin DISALLOW_FILE_MODS, Migrar lo activa en la pasada siguiente',
+			'blocked'   => self::file_edit_only() ? 'con DISALLOW_FILE_EDIT, DIGITALÍSIMO Tools sólo activa el functions.php del hijo tal como lo lee de disco el tema DIGITALÍSIMO, y esa lectura no dio el código importado (el archivo cambió mientras corría Migrar, o el tema DIGITALÍSIMO instalado no pudo leer esa carpeta)' : 'este servidor no deja modificar archivos (DISALLOW_FILE_MODS en wp-config.php) y con esa regla DIGITALÍSIMO Tools no activa código PHP; DISALLOW_FILE_EDIT sola no lo impide: sin DISALLOW_FILE_MODS, Migrar lo activa en la pasada siguiente',
 			'reduced'   => 'Código PHP de DIGITALÍSIMO Tools está en modo seguro',
 			'check'     => 'la revisión de DIGITALÍSIMO Tools encontró un error en ese código',
 			'error'     => 'DIGITALÍSIMO Tools no pudo activarlo (otra acción sobre los fragmentos estaba en curso o no cabe en sus topes)',
@@ -2863,6 +2863,12 @@ final class Full {
 					} );
 					if ( ! $alive ) {
 						$reason = $keep( 'su PHP ya no está activo en DIGITALÍSIMO Tools (el guardián lo pausó o se desactivó)' );
+						break;
+					}
+					if ( self::file_edit_only() ) {
+						// Revisión crítica (2026-11-30): con DISALLOW_FILE_EDIT el editor de Código PHP está cerrado; si su PHP se
+						// pausa o se desactiva, la única manera de volver a correrlo sin tocar wp-config.php es el hijo.
+						$reason = $keep( 'con DISALLOW_FILE_EDIT en wp-config.php el editor de Código PHP está cerrado y, si su PHP se detiene, volver a este tema es la forma de recuperarlo' );
 						break;
 					}
 				}

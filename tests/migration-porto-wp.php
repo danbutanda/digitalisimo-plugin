@@ -50,7 +50,7 @@ function delete_option( $k ) { unset( $GLOBALS['OPT'][ $k ] ); return true; }
 function get_posts( $a ) {
 	$out = array();
 	foreach ( $GLOBALS['META'] as $id => $m ) {
-		if ( isset( $a['meta_key'] ) && isset( $m[ $a['meta_key'] ] ) && ( ! isset( $a['meta_value'] ) || $m[ $a['meta_key'] ] === $a['meta_value'] ) ) {
+		if ( isset( $a['meta_key'] ) && isset( $m[ $a['meta_key'] ] ) && ( ! isset( $a['meta_value'] ) || ( isset( $a['meta_compare'] ) ? (float) $m[ $a['meta_key'] ] > (float) $a['meta_value'] : $m[ $a['meta_key'] ] === $a['meta_value'] ) ) ) {
 			$out[] = $id;
 		}
 	}

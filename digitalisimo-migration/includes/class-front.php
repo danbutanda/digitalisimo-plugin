@@ -147,36 +147,47 @@ final class Front {
 	}
 
 	/**
-	 * El pie del sitio: el primer `<footer>` con id o clase `footer`, `site-footer` o `elementor-location-footer` (Porto,
-	 * Hello y el tema propio, y el pie del Theme Builder) o, si no hay, el último `<footer>`; '' si no hay ninguno. Los
-	 * `<footer>` de dentro (de una entrada o de una cita) no lo cortan. Pura.
+	 * El pie del sitio: el primer `<footer>` con id o clase `footer`, `site-footer` o `elementor-location-footer` (Hello,
+	 * el tema propio, el constructor de Porto y el pie del Theme Builder) o `<div id="footer">` (el pie clásico de Porto,
+	 * `footer/footer_N.php`) o un `<div>` del Theme Builder (`elementor-location-footer`); si no hay ninguno, el último
+	 * `<footer>`; '' si no hay. Lo de dentro (el `<footer>` de una entrada o de una cita) no lo corta. Pura.
 	 */
 	public static function footer_html( $html ) {
 		$html = (string) $html;
-		if ( ! preg_match_all( '#<footer\b([^>]*)>#i', $html, $tags, PREG_OFFSET_CAPTURE | PREG_SET_ORDER ) ) {
+		if ( ! preg_match_all( '#<(footer|div)\b([^>]*)>#i', $html, $tags, PREG_OFFSET_CAPTURE | PREG_SET_ORDER ) ) {
 			return '';
 		}
-		$pick = null;
+		$pick  = null;
+		$plain = array();
 		foreach ( $tags as $tag ) {
-			$attrs = (string) $tag[1][0];
-			if ( preg_match( '#\bid=(["\'])(footer|site-footer)\1#i', $attrs ) || ( preg_match( '#\bclass=(["\'])(.*?)\1#is', $attrs, $c ) && array_intersect( preg_split( '/\s+/', strtolower( trim( $c[2] ) ) ), array( 'footer', 'site-footer', 'elementor-location-footer' ) ) ) ) {
+			$name  = strtolower( (string) $tag[1][0] );
+			$attrs = (string) $tag[2][0];
+			$id    = preg_match( '#\bid=(["\'])(.*?)\1#i', $attrs, $i ) ? strtolower( trim( $i[2] ) ) : '';
+			$class = preg_match( '#\bclass=(["\'])(.*?)\1#is', $attrs, $c ) ? preg_split( '/\s+/', strtolower( trim( $c[2] ) ) ) : array();
+			if ( 'footer' === $name ? ( in_array( $id, array( 'footer', 'site-footer' ), true ) || array_intersect( $class, array( 'footer', 'site-footer', 'elementor-location-footer' ) ) ) : ( 'footer' === $id || in_array( 'elementor-location-footer', $class, true ) ) ) {
 				$pick = $tag;
 				break;
 			}
+			if ( 'footer' === $name ) {
+				$plain[] = $tag;
+			}
 		}
-		if ( null === $pick ) {
-			// Sin marca: el último que no esté dentro de otro.
-			$pick = end( $tags );
-			foreach ( array_reverse( $tags ) as $tag ) {
-				$before = substr( $html, 0, (int) $tag[0][1] );
-				if ( substr_count( strtolower( $before ), '<footer' ) === substr_count( strtolower( $before ), '</footer' ) ) {
+		if ( null === $pick && $plain ) {
+			// Sin marca: el último `<footer>` que no esté dentro de otro.
+			$pick = end( $plain );
+			foreach ( array_reverse( $plain ) as $tag ) {
+				$before = strtolower( substr( $html, 0, (int) $tag[0][1] ) );
+				if ( substr_count( $before, '<footer' ) === substr_count( $before, '</footer' ) ) {
 					$pick = $tag;
 					break;
 				}
 			}
 		}
+		if ( null === $pick ) {
+			return '';
+		}
 		$start = (int) $pick[0][1] + strlen( (string) $pick[0][0] );
-		$end   = self::close_of( $html, 'footer', $start );
+		$end   = self::close_of( $html, strtolower( (string) $pick[1][0] ), $start );
 		return substr( $html, $start, max( 0, $end - $start ) );
 	}
 

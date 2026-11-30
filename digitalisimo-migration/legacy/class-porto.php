@@ -1039,7 +1039,8 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		$conds = function_exists( 'get_theme_mod' ) ? get_theme_mod( 'builder_conditions' ) : array();
 		$foot  = is_array( $conds ) && is_array( $conds['footer'] ?? null ) ? $conds['footer'] : array();
 		$over  = false;
-		foreach ( array_slice( (array) get_posts( array( 'post_type' => 'any', 'post_status' => 'any', 'numberposts' => 50, 'fields' => 'ids', 'meta_key' => '_porto_builder_footer', 'no_found_rows' => true, 'suppress_filters' => true ) ), 0, 50 ) as $pid ) { // phpcs:ignore WordPress.DB.SlowDBQuery
+		// Sólo las que eligen un pie (id > 0): Porto deja el metadato vacío al quitarlo.
+		foreach ( (array) get_posts( array( 'post_type' => 'any', 'post_status' => 'any', 'numberposts' => 1, 'fields' => 'ids', 'meta_key' => '_porto_builder_footer', 'meta_value' => '0', 'meta_compare' => '>', 'meta_type' => 'NUMERIC', 'no_found_rows' => true, 'suppress_filters' => true ) ) as $pid ) { // phpcs:ignore WordPress.DB.SlowDBQuery
 			$over = $over || (int) get_post_meta( (int) $pid, '_porto_builder_footer', true ) > 0;
 		}
 		if ( ! $over && function_exists( 'get_terms' ) ) {

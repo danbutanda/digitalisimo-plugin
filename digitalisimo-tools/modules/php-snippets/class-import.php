@@ -187,7 +187,8 @@ final class Import {
 	 */
 	private static function on_disk( $slug, $hash ) {
 		$slug = (string) $slug;
-		if ( '' === $slug || 1 !== preg_match( '/^[A-Za-z0-9._-]{1,100}$/D', $slug ) || ! function_exists( 'wp_get_theme' ) || ! function_exists( 'digitalisimo_theme_child_php_code' ) || ! function_exists( 'digitalisimo_theme_child_wrap_php' ) ) return false;
+		// El patrón del tema propio (digitalisimo_theme_child_slug_ok()): sin «/» ni punto inicial, nunca «.» ni «..».
+		if ( '' === $slug || 1 !== preg_match( '/^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,99}$/D', $slug ) || ! function_exists( 'wp_get_theme' ) || ! function_exists( 'digitalisimo_theme_child_php_code' ) || ! function_exists( 'digitalisimo_theme_child_wrap_php' ) ) return false;
 		$child = wp_get_theme( $slug );
 		if ( ! is_object( $child ) || ! $child->exists() || $slug !== (string) $child->get_stylesheet() || $slug === (string) $child->get_template() ) return false;
 		$code = (string) digitalisimo_theme_child_php_code( $child );
