@@ -247,6 +247,8 @@ class Digitalisimo_Hosting {
 		if ( is_multisite() && ! get_option( self::STORE_NOTICE ) && self::store_changed() ) update_option( self::STORE_NOTICE, 1, false );
 		$saved = isset( $_POST['digitalisimo_hosting_save'] ) && check_admin_referer( 'digitalisimo_hosting_save' );
 		if ( $saved ) self::save( false );
+		// Las secciones de otros archivos (la renovación automática con Mercado Pago) guardan lo suyo con el mismo nonce.
+		if ( $saved ) do_action( 'digitalisimo_hosting_settings_save' );
 		self::form( false, $saved );
 	}
 	public static function network_page() {
@@ -301,6 +303,7 @@ class Digitalisimo_Hosting {
 			echo '<p class="description">Los planes son los productos marcados como «Hosting» en su editor, con su paquete de Webuzo y su periodo de cobro (ver «Compra de hosting»). La lista de servicios está en WooCommerce → Servicios de hosting.</p>';
 			self::field( 'webuzo_user_prefix', 'Prefijo de los usuarios de Webuzo', $o, 'text', 'Opcional, sólo letras y números (por ejemplo «prueba» para un ensayo).' );
 			self::field( 'grace_days', 'Días de gracia antes de suspender', $o, 'number', 'Días después del vencimiento sin pago antes de suspender la cuenta en Webuzo. En los planes mensuales son 5 como máximo y en los trimestrales 15 (que la gracia no se coma el periodo).' );
+			do_action( 'digitalisimo_hosting_settings_sections', $o );
 			echo '<h2>Precios de dominios</h2>';
 			self::check( 'pricing_enabled', 'Actualizar a diario el precio de cada producto de dominio con el costo de Namecheap y el tipo de cambio', $o );
 			echo '<p class="description">Precio sin IVA = costo × (1 + colchón) × (1 + margen) ÷ (1 − comisión × (1 + IVA)), con el costo mayor entre registro y renovación. La pasarela cobra su comisión sobre el total con IVA; así el margen se cumple después de pagarla. Si una consulta falla, no se cambia ningún precio y se te avisa. Historial en WooCommerce → Servicios de hosting.</p>';

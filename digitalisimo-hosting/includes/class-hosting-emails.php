@@ -104,7 +104,7 @@ if ( class_exists( 'WC_Email' ) && ! class_exists( 'Digitalisimo_Hosting_Email_A
 			$this->id             = 'digitalisimo_hosting_renewal';
 			$this->customer_email = true;
 			$this->title          = 'Renovación de hosting (DIGITALÍSIMO)';
-			$this->description    = 'Avisos al cliente: su servicio vence pronto (30 y 7 días antes; en un plan mensual 7 y 3, en uno trimestral 15 y 7; el dominio, 30 y 7), con el enlace para pagar la renovación; se suspendió por falta de pago o quedó renovado.';
+			$this->description    = 'Avisos al cliente: su servicio vence pronto (30 y 7 días antes; en un plan mensual 10 y 3, en uno trimestral 15 y 7; el dominio, 30 y 7), con el enlace para pagar la renovación; se suspendió por falta de pago o quedó renovado.';
 			$this->placeholders   = array( '{domain}' => '', '{aviso}' => '' );
 			parent::__construct();
 		}
@@ -155,6 +155,8 @@ if ( class_exists( 'WC_Email' ) && ! class_exists( 'Digitalisimo_Hosting_Email_A
 			do_action( 'woocommerce_email_header', $this->get_heading(), $this );
 			echo '<p>' . esc_html( $this->message() ) . '</p>';
 			if ( ! empty( $this->data['pay_url'] ) ) echo '<p><a class="button" href="' . esc_url( $this->data['pay_url'] ) . '">Pagar la renovación</a></p><p>' . esc_html( $this->data['pay_url'] ) . '</p>';
+			// La invitación (opcional) a la renovación automática con tarjeta.
+			echo wp_kses_post( (string) apply_filters( 'digitalisimo_hosting_renewal_email_extra', '', $this->object, $this->data, false ) );
 			$extra = $this->get_additional_content();
 			if ( $extra ) echo wp_kses_post( wpautop( wptexturize( $extra ) ) );
 			do_action( 'woocommerce_email_footer', $this );
@@ -164,6 +166,7 @@ if ( class_exists( 'WC_Email' ) && ! class_exists( 'Digitalisimo_Hosting_Email_A
 		public function get_content_plain() {
 			$out = strtoupper( $this->get_heading() ) . "\n\n" . $this->message() . "\n";
 			if ( ! empty( $this->data['pay_url'] ) ) $out .= "\nPagar la renovación: " . $this->data['pay_url'] . "\n";
+			$out .= (string) apply_filters( 'digitalisimo_hosting_renewal_email_extra', '', $this->object, $this->data, true );
 			$extra = $this->get_additional_content();
 			if ( $extra ) $out .= "\n" . wp_strip_all_tags( wptexturize( $extra ) ) . "\n";
 			return $out;

@@ -17,7 +17,7 @@ defined( 'ABSPATH' ) || exit;
  * faltan o un error de la API dejan el pedido «en espera» con su nota y un correo al administrador.
  *
  * Cada servicio (dominio + plan) queda como una entrada privada `digi_hosting_service` con su vencimiento. A diario:
- * aviso al cliente antes de vencer (30 y 7 días; en un plan mensual 7 y 3, en uno trimestral 15 y 7) con un pedido de
+ * aviso al cliente antes de vencer (30 y 7 días; en un plan mensual 10 y 3, en uno trimestral 15 y 7) con un pedido de
  * renovación que paga con el enlace de pago de WooCommerce; suspensión en Webuzo a los N días de gracia sin pago (como
  * mucho 5 en el mensual y 15 en el trimestral); al pagarse, reactivación y otro periodo del plan (un mes, tres, seis, un
  * año, dos o tres). El dominio es siempre anual: si vence en otra fecha que el hosting, tiene su propio pedido de
@@ -75,6 +75,7 @@ class Digitalisimo_Hosting_Provisioning {
 		add_action( 'admin_notices', array( __CLASS__, 'admin_notice' ) );
 		if ( class_exists( 'Digitalisimo_Hosting_Services_Page' ) ) Digitalisimo_Hosting_Services_Page::init();
 		if ( class_exists( 'Digitalisimo_Hosting_Pricing' ) ) Digitalisimo_Hosting_Pricing::init();
+		if ( class_exists( 'Digitalisimo_Hosting_Subscriptions' ) ) Digitalisimo_Hosting_Subscriptions::init();
 	}
 
 	/** Servicios: entradas privadas, sin pantalla propia de WordPress (la lista vive en WooCommerce → Servicios de hosting). */
@@ -548,10 +549,15 @@ class Digitalisimo_Hosting_Provisioning {
 		return gmmktime( (int) gmdate( 'G', $ts ), (int) gmdate( 'i', $ts ), (int) gmdate( 's', $ts ), $nm, min( (int) gmdate( 'j', $ts ), $last ), $ny );
 	}
 
-	/** Días de los dos avisos antes de vencer, según el periodo: mensual 7 y 3; trimestral 15 y 7; los demás 30 y 7. */
+	/**
+	 * Días de los dos avisos antes de vencer, según el periodo: mensual 10 y 3; trimestral 15 y 7; los demás 30 y 7. El
+	 * mensual avisa (y crea su pedido) 10 días antes para que alcance a pagarse en efectivo (cambio del dueño del
+	 * 2026-11-29: todos los periodos se pueden renovar a mano con cualquier forma de pago): la ficha de OXXO vale 3 días y
+	 * Mercado Pago acredita el efectivo en 1 a 2 días hábiles (hasta 4 naturales con fin de semana), más la gracia de 5.
+	 */
 	public static function notice_days( $months ) {
 		$months = (int) $months;
-		if ( 1 === $months ) return array( 7, 3 );
+		if ( 1 === $months ) return array( 10, 3 );
 		if ( 3 === $months ) return array( 15, 7 );
 		return array( 30, 7 );
 	}
@@ -1514,6 +1520,8 @@ class Digitalisimo_Hosting_Provisioning {
 		// Un dominio más del pedido dado de baja ya no detiene el pedido: se revisa si queda algo pendiente para completarlo.
 		if ( self::is_extra( $id ) && self::on() ) { $o = wc_get_order( (int) self::svc( $id, 'order' ) ); if ( $o ) self::maybe_complete( $o ); }
 		foreach ( array( 'renewal_order', 'domain_renewal_order' ) as $slot ) { $r = wc_get_order( (int) self::svc( $id, $slot ) ); if ( $r ) $r->add_order_note( 'DIGITALÍSIMO Hosting: el servicio se dio de baja; esta renovación ya no aplica.' ); }
+		// La renovación automática cancela sus suscripciones en Mercado Pago (no se cobra algo dado de baja).
+		do_action( 'digitalisimo_hosting_service_cancelled', $id );
 		return true;
 	}
 
@@ -1574,6 +1582,9 @@ class Digitalisimo_Hosting_Provisioning {
 		}
 		// Reactivado a mano por el administrador: se respeta su prórroga (visible en Servicios de hosting).
 		if ( (int) self::svc( $id, 'reprieve_until' ) > $now ) return;
+		// La renovación automática (Digitalisimo_Hosting_Subscriptions) todavía cobra este periodo, o cayó a pago con enlace
+		// hace menos de la gracia: no se suspende aún.
+		if ( apply_filters( 'digitalisimo_hosting_hold_suspension', false, $id, $now ) ) return;
 		if ( 'active' === $status && $now > $expires + ( $hosting ? self::grace_for( $period, $grace ) : $grace ) * DAY_IN_SECONDS ) {
 			if ( self::svc( $id, 'webuzo_user' ) ) { self::svc_set( $id, array( 'suspend_reason' => 'auto', 'suspend_for' => $expires ) ); self::enqueue( self::HOOK_SUSPEND, $id ); }
 			else { self::svc_set( $id, array( 'status' => 'expired' ) ); self::svc_log( $id, 'Vencido sin pago (dominio sin hosting).' ); }
@@ -1606,6 +1617,9 @@ class Digitalisimo_Hosting_Provisioning {
 
 	/** $what: hosting (el plan, con su periodo) o domain (el dominio, un año). */
 	private static function send_renewal( $order, $id, $type, $what = 'hosting', $expires = 0 ) {
+		// Un periodo que cobra la renovación automática lleva su propio aviso (cuándo y cuánto se carga, sin enlace de pago).
+		$pre = apply_filters( 'digitalisimo_hosting_pre_send_renewal', null, $order, $id, $type, $what, $expires );
+		if ( null !== $pre ) return (bool) $pre;
 		$email = self::email( 'Digitalisimo_Hosting_Email_Renewal' );
 		if ( ! $email || ! $email->is_enabled() ) return false;
 		$hosting = 'domain' !== $what && self::has_hosting( $id );
@@ -1794,6 +1808,8 @@ class Digitalisimo_Hosting_Provisioning {
 			self::svc_set( $id, array( 'domain_pending_order' => 0 ) );
 			$state['done'] = time(); unset( $state['attempts'], $state['blocked_noted'] );
 			$order->update_meta_data( self::META_RENEW, $state ); $order->save();
+			// La renovación automática mueve su siguiente cobro si este periodo se pagó por otro lado (enlace).
+			do_action( 'digitalisimo_hosting_renewed', $id, $order );
 			$email = self::email( 'Digitalisimo_Hosting_Email_Renewal' );
 			if ( $email && $email->is_enabled() ) $email->trigger( $order, array( 'type' => 'renewed', 'what' => 'domain', 'domain' => (string) self::svc( $id, 'domain' ), 'expires' => (int) $state['extended'], 'pay_url' => '', 'grace' => 0 ) );
 			if ( in_array( self::db_order_status( $order ), array( 'processing', 'on-hold' ), true ) ) $order->update_status( 'completed', 'DIGITALÍSIMO Hosting: dominio renovado hasta el ' . self::date( (int) $state['extended'] ) . '.' );
@@ -1898,6 +1914,8 @@ class Digitalisimo_Hosting_Provisioning {
 			self::svc_set( $id, array( 'domain_pending_order' => 0 ) );
 			$state['done'] = time(); unset( $state['attempts'], $state['blocked_noted'] );
 			$order->update_meta_data( self::META_RENEW, $state ); $order->save();
+			// La renovación automática mueve su siguiente cobro si este periodo se pagó por otro lado (enlace).
+			do_action( 'digitalisimo_hosting_renewed', $id, $order );
 			$email = self::email( 'Digitalisimo_Hosting_Email_Renewal' );
 			if ( $email && $email->is_enabled() ) $email->trigger( $order, array( 'type' => 'renewed', 'domain' => (string) self::svc( $id, 'domain' ), 'expires' => (int) $state['extended'], 'pay_url' => '', 'grace' => 0 ) );
 			if ( in_array( self::db_order_status( $order ), array( 'processing', 'on-hold' ), true ) ) $order->update_status( 'completed', 'DIGITALÍSIMO Hosting: renovado hasta el ' . self::date( (int) $state['extended'] ) . '.' );

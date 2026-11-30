@@ -72,7 +72,7 @@ class Digitalisimo_Hosting_Services_Page {
 
 	private static function table( array $ids ) {
 		$P = 'Digitalisimo_Hosting_Provisioning';
-		echo '<table class="widefat striped"><thead><tr><th>Cliente</th><th>Dominio</th><th>Plan</th><th>Cuenta Webuzo</th><th>Vencimiento</th><th>Estado</th><th>Pedido</th><th>Acciones</th></tr></thead><tbody>';
+		echo '<table class="widefat striped"><thead><tr><th>Cliente</th><th>Dominio</th><th>Plan</th><th>Cuenta Webuzo</th><th>Vencimiento</th><th>Estado</th><th>Cobro</th><th>Pedido</th><th>Acciones</th></tr></thead><tbody>';
 		foreach ( array_reverse( $ids ) as $id ) {
 			$status = (string) $P::svc( $id, 'status' );
 			$expires = (int) $P::svc( $id, 'expires' );
@@ -89,6 +89,8 @@ class Digitalisimo_Hosting_Services_Page {
 			$dd = $P::domain_due( $id );
 			echo '<td>' . esc_html( $expires ? $P::date( $expires ) : '—' ) . ( $dd && $P::has_hosting( $id ) && abs( $dd - $expires ) >= 2 * DAY_IN_SECONDS ? '<br><span class="description">' . esc_html( 'Dominio: ' . $P::date( $dd ) ) . '</span>' : '' ) . ( $reprieve > time() ? '<br><span class="description">' . esc_html( 'Prórroga (reactivado a mano) hasta el ' . $P::date( $reprieve ) ) . '</span>' : '' ) . '</td>';
 			echo '<td><strong>' . esc_html( self::status_label( $status ) ) . '</strong>' . ( '' !== $error ? '<br><span class="description">' . esc_html( $error ) . '</span>' : '' ) . ( $P::svc( $id, 'transfer_pending' ) ? '<br><span class="description">Transferencia de dominio pendiente: hazla en ' . esc_html( class_exists( 'Digitalisimo_Hosting_Registrars' ) ? Digitalisimo_Hosting_Registrars::label( Digitalisimo_Hosting_Registrars::of_service( $id ) ) : 'Namecheap' ) . ' con el código EPP del pedido («Ver código EPP»). Se marca sola al llegar a la cuenta.</span>' : '' ) . '</td>';
+			// Cómo renueva: automática con tarjeta (Mercado Pago) o manual con enlace de pago.
+			echo '<td>'; if ( class_exists( 'Digitalisimo_Hosting_Subscriptions' ) ) Digitalisimo_Hosting_Subscriptions::admin_cell( $id ); else echo esc_html( 'Manual (enlace de pago)' ); echo '</td>';
 			echo '<td>' . ( $order_id ? '<a href="' . esc_url( self::order_url( $order_id ) ) . '">#' . $order_id . '</a>' : '—' ) . ( $renewal ? '<br><span class="description">Renovación <a href="' . esc_url( self::order_url( $renewal ) ) . '">#' . $renewal . '</a></span>' : '' ) . ( (int) $P::svc( $id, 'domain_renewal_order' ) ? '<br><span class="description">Renovación del dominio <a href="' . esc_url( self::order_url( (int) $P::svc( $id, 'domain_renewal_order' ) ) ) . '">#' . (int) $P::svc( $id, 'domain_renewal_order' ) . '</a></span>' : '' ) . '</td>';
 			echo '<td>';
 			$renewal_pending = 'cancelled' !== $status && $P::renewal_pending( $id );
@@ -98,10 +100,12 @@ class Digitalisimo_Hosting_Services_Page {
 			if ( '' !== $user && 'suspended' === $status ) self::button( 'unsuspend', $id, 'Reactivar' );
 			if ( '' !== $user && $P::svc( $id, 'pass' ) && 'cancelled' !== $status ) self::button( 'resend', $id, 'Reenviar accesos' );
 			if ( 'cancelled' !== $status && $P::can_manual_payment() ) echo '<a class="button button-small" style="margin:0 4px 4px 0" href="' . esc_url( admin_url( 'admin.php?page=' . self::SLUG . '&manual=' . (int) $id ) ) . '">Registrar pago manual</a>';
+			if ( class_exists( 'Digitalisimo_Hosting_Subscriptions' ) ) Digitalisimo_Hosting_Subscriptions::admin_buttons( $id );
 			if ( 'cancelled' !== $status ) self::button( 'cancel', $id, 'Dar de baja', '¿Dar de baja ' . $P::svc( $id, 'domain' ) . '? Deja de renovarse y de suspenderse solo. No borra nada en Webuzo ni en el registrador del dominio.' );
 			echo '</td></tr>';
 		}
 		echo '</tbody></table>';
+		if ( class_exists( 'Digitalisimo_Hosting_Subscriptions' ) ) Digitalisimo_Hosting_Subscriptions::admin_footer();
 	}
 
 	/**
