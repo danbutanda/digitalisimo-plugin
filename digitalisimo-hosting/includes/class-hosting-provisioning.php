@@ -1815,7 +1815,7 @@ class Digitalisimo_Hosting_Provisioning {
 	/**
 	 * Por qué un pedido de renovación ya no se puede re-preciar ('' si se puede): no está «pendiente», tiene forma de pago
 	 * (WooCommerce la guarda antes de llamar a la pasarela; una ficha de OXXO o SPEI la deja puesta), número de
-	 * transacción, fecha de pago o un pago confirmado. Todo leído de la BASE (segunda revisión, N3): wc_get_order() puede
+	 * transacción, fecha de pago, un pago confirmado o un pago manual registrado. Todo leído de la BASE (segunda revisión, N3): wc_get_order() puede
 	 * devolver la copia que esta misma petición cargó antes. Lo que diga la copia en memoria también cuenta.
 	 */
 	private static function payment_started( $order ) {
@@ -1824,6 +1824,10 @@ class Digitalisimo_Hosting_Provisioning {
 		$method = '' !== $db['method'] ? $db['method'] : (string) $order->get_payment_method();
 		if ( '' !== $method ) return 'el cliente ya empezó a pagarlo (' . $method . ')';
 		if ( '' !== $db['txn'] || $db['paid'] || '' !== (string) $order->get_transaction_id() || $order->get_date_paid() || self::renewal_confirmed( $order ) ) return 'ya tiene un pago';
+		// Un pago manual registrado en el pedido es un cobro fuera de la tienda: aunque un administrador lo regrese a
+		// «pendiente» sin forma de pago, lo anotado como cobrado no se borra ni el pedido se re-precia (revisión crítica
+		// final, sospecha menor de N5).
+		if ( $order->get_meta( '_digitalisimo_manual_payment' ) ) return 'tiene un pago manual registrado';
 		return '';
 	}
 
