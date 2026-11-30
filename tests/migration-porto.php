@@ -215,7 +215,11 @@ list( $shop ) = Porto::shop_document( $sb, $wid, array( 'product-archive-layout'
 $body = $shop[0]['elements'];
 check( 2 === count( $body ) && 25 === $body[0]['settings']['_column_size'] && 75 === $body[1]['settings']['_column_size'], 'tienda: barra a la izquierda (25 %) y productos (75 %)' );
 check( 'wp-widget-woocommerce_product_categories' === $body[0]['elements'][0]['widgetType'] && 'color' === $body[0]['elements'][1]['settings']['wp']['attribute'] && 2 === count( $body[0]['elements'] ), 'barra con los widgets de Porto (los inexistentes se saltan)' );
-check( 'wc-archive-products' === $body[1]['elements'][0]['widgetType'] && 'yes' === $body[1]['elements'][0]['settings']['allow_order'], 'productos con orden (las columnas, del catálogo de WooCommerce)' );
+$list = $body[1]['elements'][0];
+check( 'woocommerce-products' === $list['widgetType'] && 'current_query' === $list['settings']['query_post_type'] && 'yes' === $list['settings']['allow_order'] && 'yes' === $list['settings']['paginate'] && 'yes' === $list['settings']['show_result_count'] && '4' === $list['settings']['columns'], 'productos del archivo (consulta actual) con orden, recuento, paginación y las columnas de Porto' );
+check( 'yes' === $list['settings']['digitalisimo_wc_custom'] && in_array( 'quickview', $list['settings']['digitalisimo_wc_parts'], true ) && array( 'image', 'title', 'rating', 'price', 'cart', 'badge' ) === array_slice( $list['settings']['digitalisimo_wc_parts'], 0, 6 ), 'tienda: «Vista rápida» de Porto con la parte de los Productos de Elements, y las demás partes de siempre' );
+list( $shop_nq ) = Porto::shop_document( $sb, $wid, array( 'product-archive-layout' => 'left-sidebar', 'product-quickview' => '' ) );
+check( ! isset( $shop_nq[0]['elements'][1]['elements'][0]['settings']['digitalisimo_wc_parts'] ), 'sin la vista rápida en Porto, sin la parte' );
 list( $shop2 ) = Porto::shop_document( $sb, $wid, array( 'product-archive-layout' => 'right-sidebar' ) );
 check( 75 === $shop2[0]['elements'][0]['settings']['_column_size'], 'barra a la derecha' );
 check( 1 === count( $shop ) && false === strpos( json_encode( $shop ), 'archive-title' ) && false === strpos( json_encode( $shop ), 'breadcrumb' ), 'tienda sin migas ni título (Porto no los pinta)' );
@@ -259,6 +263,39 @@ check( method_exists( Porto::class, 'rating_html' ) && '<b>x</b>' === Porto::rat
 check( method_exists( Porto::class, 'category_html' ) && '<span class="digi-porto-cat-list"><a href="http://example.test/c/bombas/">Bombas</a>, <a href="http://example.test/c/x/">X &amp; Y</a></span>' === Porto::category_html( array( array( 'Bombas', 'http://example.test/c/bombas/' ), array( 'X & Y', 'http://example.test/c/x/' ) ) ), 'tarjetas: categorías arriba del título, escapadas' );
 check( method_exists( Porto::class, 'front_settings' ) && array( 'rating' => true, 'category' => true ) === Porto::front_settings( array( 'woo-show-rating' => '1' ) ) && array( 'rating' => false, 'category' => true ) === Porto::front_settings( array( 'woo-show-rating' => '' ) ), 'ajustes de las tarjetas desde las opciones de Porto' );
 
+/*
+ * Segunda tanda (2026-11-30). Cada una fallaba antes de su arreglo:
+ * - la categoría de la tarjeta, dentro del enlace del producto: un enlace dentro de otro y el navegador la sacaba de su
+ *   etiqueta (salía con el color de enlace del kit, no con el gris de Porto);
+ * - la «Vista rápida» de Porto en los Productos convertidos;
+ * - el pie hecho con el constructor de plantillas de Porto (Porto Builder).
+ */
+check( method_exists( Porto::class, 'card_category_html' ) && '</a><span class="digi-porto-cat-list">x</span><a href="http://example.test/p/">' === Porto::card_category_html( '<span class="digi-porto-cat-list">x</span>', '<a href="http://example.test/p/">' ), 'tarjetas: la categoría cierra el enlace del producto y lo vuelve a abrir' );
+check( method_exists( Porto::class, 'card_category_html' ) && 'x' === Porto::card_category_html( 'x' ) && '' === Porto::card_category_html( '', '<a>' ), 'sin enlace abierto, tal cual; sin categorías, nada' );
+check( false !== strpos( Porto::PORTO_CSS, '.digi-porto-cat-list{' ) && false !== strpos( Porto::PORTO_CSS, 'opacity:.8' ) && false !== strpos( Porto::PORTO_CSS, '.digi-porto-cat-list a,.digi-porto-cat-list a:visited{display:inline;margin:0;font-size:inherit!important;color:inherit!important}' ), 'la categoría hereda el gris de Porto (#777 con opacidad, como su .category-list)' );
+check( false === strpos( Porto::PORTO_CSS, '.product_list_widget li{text-transform:none;display:flex' ) && false !== strpos( Porto::PORTO_CSS, '.digi-porto-sidebar .product_list_widget img{float:left' ), 'destacados de la barra: imagen a la izquierda y el nombre en el resto del ancho (sin columnas flexibles que lo parten)' );
+check( false !== strpos( Porto::PORTO_CSS, '.digi-qv__open' ) && false !== strpos( Porto::PORTO_CSS, 'margin-top:calc(100% - 30px)' ), 'vista rápida como la barra de Porto al pie de la imagen' );
+$pq = array( w( 'pq', 'porto_products', array( 'columns' => 4, 'count' => array( 'size' => 4 ) ) ) );
+list( $opq ) = Porto::convert_elements( $pq, $ctx + array( 'porto' => array() ) );
+check( 'woocommerce-products' === $opq[0]['widgetType'] && 'yes' === ( $opq[0]['settings']['digitalisimo_wc_custom'] ?? '' ) && in_array( 'quickview', (array) ( $opq[0]['settings']['digitalisimo_wc_parts'] ?? array() ), true ), 'productos de Porto: con su «Vista rápida» (encendida por defecto en Porto)' );
+list( $opq2 ) = Porto::convert_elements( $pq, $ctx + array( 'porto' => array( 'product-quickview' => '0' ) ) );
+check( ! isset( $opq2[0]['settings']['digitalisimo_wc_parts'] ), 'apagada en Porto: sin la parte' );
+
+check( method_exists( Porto::class, 'builder_footer' ), 'existe builder_footer()' );
+if ( method_exists( Porto::class, 'builder_footer' ) ) {
+	check( null === Porto::builder_footer( array(), false, null, '' ) && null === Porto::builder_footer( array( 'all' => '' ), false, null, '' ), 'sin pie del constructor: null (se usan las áreas de widgets)' );
+	$bdata = array( array( 'id' => 'bf', 'elType' => 'section', 'settings' => array(), 'elements' => array( array( 'id' => 'bc', 'elType' => 'column', 'settings' => array(), 'elements' => array( w( 'bt', 'text-editor', array( 'editor' => '<p>Ferretería</p>' ) ), w( 'bb', 'porto_button', array( 'title' => 'CONTACTO' ) ) ) ) ) ) );
+	list( $bdoc, $bnotes ) = Porto::builder_footer( array( 'all' => 77 ), false, $bdata, 'publish', $ctx );
+	check( 'bf' === $bdoc[0]['id'] && 'text-editor' === $bdoc[0]['elements'][0]['elements'][0]['widgetType'] && 'button' === $bdoc[0]['elements'][0]['elements'][1]['widgetType'] && false !== strpos( implode( ' ', $bnotes ), 'plantilla 77' ), 'pie del constructor para todo el sitio: pasa tal cual, con los widgets de Porto convertidos' );
+	list( $bdoc2, $bn2 ) = Porto::builder_footer( array( 'all' => 77, 'single/page' => 78 ), false, $bdata, 'publish', $ctx );
+	list( $bdoc3 ) = Porto::builder_footer( array( 'all' => 77 ), true, $bdata, 'publish', $ctx );
+	check( array() === $bdoc2 && array() === $bdoc3 && false !== strpos( implode( ' ', $bn2 ), 'se queda en Porto' ), 'con un pie distinto por página o categoría: vacío (el tema se queda en Porto) y lo dice' );
+	list( $bdoc4, $bn4 ) = Porto::builder_footer( array( 'all' => 77 ), false, array( w( 'u', 'porto_hb_logo', array() ) ), 'publish', $ctx );
+	list( $bdoc5 ) = Porto::builder_footer( array( 'all' => 77 ), false, $bdata, 'draft', $ctx );
+	list( $bdoc6 ) = Porto::builder_footer( array( 'all' => 77 ), false, null, 'publish', $ctx );
+	check( array() === $bdoc4 && false !== strpos( implode( ' ', $bn4 ), 'porto_hb_logo' ) && array() === $bdoc5 && array() === $bdoc6, 'con widgets de Porto sin equivalente, sin publicar o sin contenido del editor: vacío' );
+}
+
 /* Nunca mezclar sitios: una imagen de las opciones de Porto sólo se usa si es de este sitio. */
 check( method_exists( Porto::class, 'local_media' ), 'existe local_media()' );
 if ( method_exists( Porto::class, 'local_media' ) ) {
@@ -277,7 +314,8 @@ if ( method_exists( Porto::class, 'local_media' ) ) {
 /* Staging (2026-11-30): ajustes que el widget de PRO no declara no pasan al propio; se informaban como perdidos. */
 list( $shop3 ) = Porto::shop_document( $sb, $wid, array( 'product-archive-layout' => 'left-sidebar', 'shop-product-cols' => 4 ) );
 $arch = $shop3[0]['elements'][1]['elements'][0]['settings'];
-check( ! isset( $arch['columns'] ) && ! isset( $arch['rows'] ) && ! isset( $arch['columns_mobile'] ), 'Productos del archivo sin columns/rows (PRO no los declara: salen de WooCommerce)' );
+// Segunda tanda: la lista es «Productos» con la consulta actual, que sí declara columnas y filas (las del catálogo).
+check( '4' === $arch['columns'] && '3' === $arch['rows'] && ! isset( $arch['columns_mobile'] ), 'Productos con la consulta actual: columnas y filas del catálogo de Porto (las que el widget declara), móvil por CSS' );
 check( method_exists( Porto::class, 'catalog_settings' ) && array( 'woocommerce_catalog_columns' => 4, 'woocommerce_catalog_rows' => 5 ) === Porto::catalog_settings( array( 'shop-product-cols' => '4', 'category-item' => '20,40,80' ) ), 'columnas y filas de la tienda de Porto → ajustes del catálogo de WooCommerce (20 por página en 4 columnas)' );
 check( method_exists( Porto::class, 'catalog_settings' ) && array( 'woocommerce_catalog_columns' => 3, 'woocommerce_catalog_rows' => 4 ) === Porto::catalog_settings( array( 'shop-product-cols' => '3', 'category-item' => '12' ) ), '12 por página en 3 columnas' );
 check( false !== strpos( Porto::PORTO_CSS, '.digi-porto-shop ul.products' ) && false !== strpos( Porto::PORTO_CSS, 'repeat(2,' ), 'tienda: dos columnas en móvil, como Porto' );

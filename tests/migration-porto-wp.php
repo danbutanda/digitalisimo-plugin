@@ -77,6 +77,10 @@ function wp_upload_dir() { return array( 'basedir' => '/no-existe', 'baseurl' =>
 function get_theme_mod( $k ) { $m = get_option( 'theme_mods_' . get_stylesheet() ); return is_array( $m ) && isset( $m[ $k ] ) ? $m[ $k ] : false; }
 function set_theme_mod( $k, $v ) { $m = get_option( 'theme_mods_' . get_stylesheet() ); $m = is_array( $m ) ? $m : array(); $m[ $k ] = $v; update_option( 'theme_mods_' . get_stylesheet(), $m ); }
 function remove_theme_mod( $k ) { $m = get_option( 'theme_mods_' . get_stylesheet() ); unset( $m[ $k ] ); update_option( 'theme_mods_' . get_stylesheet(), $m ); }
+function get_the_terms( $id, $tax ) { return 5 === (int) $id && 'product_cat' === $tax ? array( (object) array( 'name' => 'Bombas', 'slug' => 'bombas' ) ) : false; }
+function get_term_link( $t ) { return 'http://example.test/c/' . $t->slug . '/'; }
+function has_action( $hook, $cb = false ) { return in_array( $hook . ':' . $cb, (array) ( $GLOBALS['ACTIONS'] ?? array() ), true ) ? 10 : false; }
+function woocommerce_template_loop_product_link_open() { echo '<a href="http://example.test/p/" class="woocommerce-LoopProduct-link">'; }
 function home_url( $p = '' ) { return ( $GLOBALS['HOME'] ?? 'http://example.test' ) . $p; }
 function get_template() { return $GLOBALS['TEMPLATE']; }
 function get_stylesheet() { return $GLOBALS['TEMPLATE']; }
@@ -304,6 +308,43 @@ $GLOBALS['HOME'] = 'http://clon.example';
 Porto::revert_site();
 check( is_array( get_option( Porto::STATE ) ), 'N4: el estado de otra dirección no se borra' );
 unset( $GLOBALS['HOME'] );
+
+/*
+ * Segunda tanda (2026-11-30), cada una fallaba antes de su arreglo.
+ * Pie hecho con el constructor de plantillas de Porto: es el que se ve (las áreas de widgets del pie no se pintan).
+ */
+$GLOBALS['TEMPLATE'] = 'porto';
+$bf = array( array( 'id' => 'bf1', 'elType' => 'section', 'settings' => array(), 'elements' => array( array( 'id' => 'bc1', 'elType' => 'column', 'settings' => array(), 'elements' => array( array( 'id' => 'bt1', 'elType' => 'widget', 'widgetType' => 'text-editor', 'settings' => array( 'editor' => '<p>Pie del constructor</p>' ), 'elements' => array() ) ) ) ) ) );
+$GLOBALS['TYPES'][500]                       = 'porto_builder';
+$GLOBALS['STATUS'][500]                      = 'publish';
+$GLOBALS['META'][500]['_elementor_data']     = json_encode( $bf );
+$GLOBALS['OPT']['theme_mods_porto']['builder_conditions'] = array( 'footer' => array( 'all' => 500 ) );
+$GLOBALS['OPT']['widget_text']               = array( 3 => array( 'title' => 'Contacto', 'text' => 'Calle 1' ) );
+$GLOBALS['OPT']['sidebars_widgets']          = array( 'footer-column-1' => array( 'text-3' ) );
+$rep = Porto::apply_site( false, false, false, $ctx );
+$st  = get_option( Porto::STATE );
+$fd  = (string) get_post_meta( $st['footer'], '_elementor_data', true );
+check( false !== strpos( $fd, 'Pie del constructor' ) && false === strpos( $fd, 'Calle 1' ) && Porto::ready() && false !== strpos( implode( ' ', $rep['notes'] ), 'plantilla 500' ), 'el pie del constructor de Porto pasa a la plantilla de pie, no el de las áreas de widgets: ' . $fd );
+$GLOBALS['META'][900]['_porto_builder_footer'] = '501'; // Una página con otro pie.
+$rep = Porto::apply_site( false, false, false, $ctx );
+check( ! Porto::ready() && '[]' === (string) get_post_meta( $st['footer'], '_elementor_data', true ) && false !== strpos( implode( ' ', $rep['notes'] ), 'se queda en Porto' ), 'con un pie distinto en una página: el pie queda vacío y el tema se queda en Porto' );
+unset( $GLOBALS['META'][900], $GLOBALS['OPT']['theme_mods_porto']['builder_conditions'] );
+Porto::apply_site( false, false, false, $ctx );
+check( false !== strpos( (string) get_post_meta( $st['footer'], '_elementor_data', true ), 'Calle 1' ) && Porto::ready(), 'sin el constructor, el pie vuelve a salir de las áreas de widgets' );
+
+/* Categoría de la tarjeta fuera del enlace del producto (salía con el color de enlace del kit, no con el gris de Porto). */
+$GLOBALS['product'] = new class() {
+	public function get_id() { return 5; }
+};
+$GLOBALS['ACTIONS'] = array( 'woocommerce_before_shop_loop_item:woocommerce_template_loop_product_link_open', 'woocommerce_after_shop_loop_item:woocommerce_template_loop_product_link_close' );
+ob_start();
+Porto::card_category();
+$html = (string) ob_get_clean();
+check( '</a><span class="digi-porto-cat-list"><a href="http://example.test/c/bombas/">Bombas</a></span><a href="http://example.test/p/" class="woocommerce-LoopProduct-link">' === $html, 'la categoría cierra el enlace del producto y lo vuelve a abrir: ' . $html );
+$GLOBALS['ACTIONS'] = array();
+ob_start();
+Porto::card_category();
+check( '<span class="digi-porto-cat-list"><a href="http://example.test/c/bombas/">Bombas</a></span>' === (string) ob_get_clean(), 'sin el enlace de WooCommerce en el bucle, tal cual' );
 
 echo $fails ? "FALLA: $fails de " . ( $ok + $fails ) . "\n" : "OK: $ok comprobaciones\n";
 exit( $fails ? 1 : 0 );
