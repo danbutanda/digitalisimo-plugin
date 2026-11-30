@@ -496,7 +496,11 @@ $_GET['digitalisimo_elements_original'] = '9.9.9/motor/assets/css/frontend.min.c
 $h_ok  = method_exists( Package::class, 'response_headers' ) ? Package::response_headers( '9.9.9/motor/assets/css/frontend.min.css', array( 'text/css', 'x' ) ) : array();
 $h_old = method_exists( Package::class, 'response_headers' ) ? Package::response_headers( 'zzz/motor/assets/css/frontend.min.css', array( 'text/css', 'x' ) ) : array();
 check( 0 === strpos( Package::stream_url( 'motor/assets/a.css' ), 'https://ensayo.test/wp-admin/admin-ajax.php?' ) && ( ! method_exists( Package::class, 'stream_request' ) ? false : ! Package::stream_request() ), 'K9 (F3-2) los originales por PHP van por admin-ajax.php; en una página (sin DOING_AJAX) el parámetro se ignora', Package::stream_url( 'motor/assets/a.css' ) );
-check( in_array( 'Cache-Control: public, max-age=31536000, immutable', $h_ok, true ) && ! preg_grep( '/immutable/', $h_old ) && in_array( 'Cache-Control: public, max-age=300', $h_old, true ), 'K9 (F3-2) `immutable` sólo si la versión de la URL es la instalada', array( $h_ok, $h_old ) );
+check( in_array( 'Cache-Control: private, max-age=31536000, immutable', $h_ok, true ) && ! preg_grep( '/immutable/', $h_old ) && in_array( 'Cache-Control: private, max-age=300', $h_old, true ), 'K9 (F3-2, F3-3 N-5) `immutable` sólo si la versión de la URL es la instalada, y `private` (admin-ajax nunca en una caché compartida)', array( $h_ok, $h_old ) );
+$h_gz = Package::response_headers( '9.9.9/motor/assets/css/frontend.min.css', array( 'text/css', 'x' ), true );
+check( ! preg_grep( '/^Content-Length/', $h_gz ) && preg_grep( '/^Content-Length: 1$/', Package::response_headers( '9.9.9/motor/assets/css/frontend.min.css', array( 'text/css', 'x' ), false ) ), 'K9 (F3-3, N-5) Content-Length sólo si nadie comprime la salida', $h_gz );
+$r6 = Package::original_response( '9.9.9/motor/assets//shapes/wave.svg' );
+check( is_array( $r6 ) && 'image/svg+xml' === $r6[0], 'K9 (F3-3, N-6) la doble barra que arma el JS del núcleo (urls.assets + \'/shapes/…\') se colapsa', $r6 );
 unset( $_GET['digitalisimo_elements_original'] );
 $serve_src = (string) file_get_contents( $pl . '/modules/digitalisimo-marca/class-package.php' );
 check( false !== strpos( $serve_src, "header_remove( 'Set-Cookie' )" ), 'K9 (F3-2) `serve()` quita las cookies que otro plugin haya puesto antes' );
@@ -523,6 +527,12 @@ Package::reset( null, 'off' );
 Package::resolve();
 $h = Package::health();
 check( 'recommended' === $h['status'] && false !== strpos( $h['description'], 'salen por PHP' ), 'K9 (P-1) «Salud del sitio»: se ve igual pero más lento (recomendado, no crítico)', $h );
+$GLOBALS['http'] = static function ( $url ) {
+	return false !== strpos( $url, 'admin-ajax.php' ) ? 403 : 200;
+};
+$h5 = Package::health();
+unset( $GLOBALS['http'] );
+check( 'critical' === $h5['status'] && false !== strpos( $h5['description'], 'admin-ajax.php' ) && false !== strpos( $h5['description'], 'robots.txt' ), 'K9 (F3-3, N-5) «Salud del sitio» avisa si /wp-admin/ restringido deja los originales por PHP en 403', $h5 );
 delete_option( Package::FAIL_OPTION );
 // B-2: cerrojo abandonado (> 10 min): se toma y se despliega; los temporales huérfanos se borran.
 @mkdir( $base . '.lock', 0755, true );

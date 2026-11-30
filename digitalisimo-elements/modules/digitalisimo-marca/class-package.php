@@ -681,6 +681,22 @@ final class Package {
 		return $ajax . '?' . self::STREAM_PARAM . '=' . rawurlencode( self::version() ) . '/' . $path;
 	}
 
+	/**
+	 * «Salud del sitio» con los originales por PHP: ¿el servidor deja pedirlos? (revisión F3-3, N-5: un `/wp-admin/`
+	 * restringido por IP o contraseña sin excepción para `admin-ajax.php`). '' si responde o no se sabe; si no, el código.
+	 */
+	public static function ajax_check(): string {
+		if ( ! function_exists( 'wp_remote_get' ) || ! function_exists( 'wp_remote_retrieve_response_code' ) ) {
+			return '';
+		}
+		$res = wp_remote_get( self::stream_url( 'motor/assets/js/frontend.min.js' ), array( 'timeout' => 5, 'redirection' => 0, 'sslverify' => false ) );
+		if ( function_exists( 'is_wp_error' ) && is_wp_error( $res ) ) {
+			return '';
+		}
+		$code = (int) wp_remote_retrieve_response_code( $res );
+		return in_array( $code, array( 401, 403, 429 ), true ) ? 'HTTP ' . $code . ' en admin-ajax.php' : '';
+	}
+
 	/** ¿Pide esta petición un original por PHP? Sólo en admin-ajax.php: en una página el parámetro se ignora. */
 	public static function stream_request(): bool {
 		return defined( 'DOING_AJAX' ) && DOING_AJAX && isset( $_GET[ self::STREAM_PARAM ] ) && is_string( $_GET[ self::STREAM_PARAM ] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
@@ -695,6 +711,8 @@ final class Package {
 	 */
 	public static function original_response( string $raw ): ?array {
 		$raw = (string) preg_replace( '/[?#].*$/s', '', rawurldecode( $raw ) );
+		// El JS del núcleo arma a veces `urls.assets + '/shapes/…'` (doble barra): se colapsa (revisión F3-3, N-6).
+		$raw = (string) preg_replace( '#/{2,}#', '/', $raw );
 		if ( false !== strpbrk( $raw, "\\\0" ) || ! preg_match( '#^[0-9A-Za-z.]+/((?:motor|p)/.+)$#', $raw, $m ) || preg_match( '#(^|/)\.{1,2}(/|$)|//#', $m[1] ) ) {
 			return null;
 		}
@@ -796,22 +814,33 @@ final class Package {
 	}
 
 	/**
-	 * Cabeceras de la respuesta de `serve()`: sin cookies; un año en caché (`immutable`) sólo si la versión de la URL es
-	 * la instalada (una página en caché de otra versión recibe el archivo de ésta, por cinco minutos); 404 sin caché.
+	 * Cabeceras de la respuesta de `serve()`: sin cookies; `private` (revisión F3-3, N-5: `admin-ajax.php` siempre
+	 * respondía sin caché, y una caché compartida que ignore la consulta no debe guardar ahí un CSS), un año con
+	 * `immutable` sólo si la versión de la URL es la instalada (otra versión, cinco minutos); `Content-Length` sólo si
+	 * nadie comprime la salida (con `ob_gzhandler` o `zlib.output_compression` no coincidiría); 404 sin caché.
 	 *
 	 * @return string[]
 	 */
-	public static function response_headers( string $raw, ?array $res ): array {
+	public static function response_headers( string $raw, ?array $res, ?bool $compressing = null ): array {
 		$headers = array( 'X-Content-Type-Options: nosniff' );
 		if ( null === $res ) {
 			$headers[] = 'Cache-Control: no-store';
 			return $headers;
 		}
-		$version   = (string) strtok( rawurldecode( $raw ), '/' );
-		$headers[] = 'Content-Type: ' . $res[0];
-		$headers[] = 'Content-Length: ' . strlen( $res[1] );
-		$headers[] = $version === self::version() ? 'Cache-Control: public, max-age=31536000, immutable' : 'Cache-Control: public, max-age=300';
+		$compressing = null === $compressing ? self::compressing() : $compressing;
+		$version     = (string) strtok( rawurldecode( $raw ), '/' );
+		$headers[]   = 'Content-Type: ' . $res[0];
+		if ( ! $compressing ) {
+			$headers[] = 'Content-Length: ' . strlen( $res[1] );
+		}
+		$headers[] = $version === self::version() ? 'Cache-Control: private, max-age=31536000, immutable' : 'Cache-Control: private, max-age=300';
 		return $headers;
+	}
+
+	/** ¿Comprime alguien la salida? (un `ob_gzhandler` abierto por otro plugin o la compresión de zlib) */
+	private static function compressing(): bool {
+		$zlib = strtolower( (string) ini_get( 'zlib.output_compression' ) );
+		return in_array( 'ob_gzhandler', (array) ob_list_handlers(), true ) || ( '' !== $zlib && '0' !== $zlib && 'off' !== $zlib );
 	}
 
 	/**
@@ -1525,6 +1554,9 @@ final class Package {
 				$lines[] = 'A la copia de los archivos originales del constructor le faltan archivos (alguien los borró): se vuelve a preparar en la próxima visita.';
 			} elseif ( self::deployed() ) {
 				$lines[] = 'Los archivos originales del constructor están listos en ' . self::base()['dir'] . '.';
+			} elseif ( '' !== ( $blocked = self::ajax_check() ) ) {
+				$status  = 'critical';
+				$lines[] = 'Los archivos originales del constructor no están copiados en uploads y el servidor no deja pedirlos por PHP (' . $blocked . '): las páginas pueden salir sin estilos. Si /wp-admin/ está restringido por IP o contraseña, abre una excepción para /wp-admin/admin-ajax.php (y en robots.txt, «Allow: /wp-admin/admin-ajax.php»).';
 			} else {
 				$status  = 'recommended';
 				$lines[] = 'Los archivos originales del constructor todavía no están copiados en uploads: el sitio se ve igual, pero salen por PHP y las páginas cargan más lento. ' . ( $f['fails'] ? 'Último error: ' . $f['error'] . '.' : 'Se preparan después de la próxima visita.' );
