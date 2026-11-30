@@ -215,6 +215,22 @@ class Cart extends Base {
 			);
 
 			$this->add_control(
+				'coupon_placeholder_text',
+				[
+					'label' => esc_html__( 'Texto del campo', 'pro-elements' ),
+					'type' => Controls_Manager::TEXT,
+					'dynamic' => [
+						'active' => true,
+					],
+					'placeholder' => esc_html__( 'Código de cupón', 'pro-elements' ),
+					'default' => esc_html__( 'Código de cupón', 'pro-elements' ),
+					'condition' => [
+						'section_coupon_display' => 'yes',
+					],
+				]
+			);
+
+			$this->add_control(
 				'apply_coupon_heading',
 				[
 					'type' => Controls_Manager::HEADING,
@@ -2328,7 +2344,7 @@ class Cart extends Base {
 			'Cart totals' => isset( $instance['totals_section_title'] ) ? $instance['totals_section_title'] : '',
 			'Proceed to checkout' => isset( $instance['checkout_button_text'] ) ? $instance['checkout_button_text'] : '',
 			'Update' => isset( $instance['update_shipping_button_text'] ) ? $instance['update_shipping_button_text'] : '',
-			'Apply coupon' => isset( $instance['apply_coupon_button_text'] ) ? $instance['apply_coupon_button_text'] : '',
+			'Apply coupon' => $this->coupon_text( 'apply_coupon_button_text' ),
 		];
 	}
 
@@ -2356,9 +2372,8 @@ class Cart extends Base {
 	private function render_woocommerce_cart_coupon_form() {
 		$settings = $this->get_settings_for_display();
 		$button_classes = [ 'button', 'digi-cart__apply-coupon' ];
-		// Textos fijos: en lo convertido, los de PRO con su dominio (`from_pro()`); en lo nuevo, los de WooCommerce.
-		$pro            = $this->from_pro();
-		$coupon_text    = isset( $settings['apply_coupon_button_text'] ) && '' !== (string) $settings['apply_coupon_button_text'] ? (string) $settings['apply_coupon_button_text'] : ( $pro ? __( 'Apply coupon', 'elementor-pro' ) : __( 'Apply coupon', 'woocommerce' ) ); // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- el texto de PRO (cart.php) o el de WooCommerce.
+		// Los textos, de los controles (también en lo convertido: el carrito de PRO ya los pinta así).
+		$coupon_text    = $this->coupon_text( 'apply_coupon_button_text' );
 		if ( $settings['forms_buttons_hover_animation'] ) {
 			$button_classes[] = 'elementor-animation-' . $settings['forms_buttons_hover_animation'];
 		}
@@ -2373,7 +2388,7 @@ class Cart extends Base {
 		<div class="coupon digi-cart__section shop_table">
 			<div class="form-row coupon-col">
 				<div class="coupon-col-start">
-					<input type="text" name="coupon_code" class="input-text" id="coupon_code" value="" placeholder="<?php echo $pro ? esc_attr__( 'Coupon code', 'elementor-pro' ) : esc_attr__( 'Coupon code', 'woocommerce' ); // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- el texto de PRO (cart.php) o el de WooCommerce. ?>" />
+					<input type="text" name="coupon_code" class="input-text" id="coupon_code" value="" placeholder="<?php echo esc_attr( $this->coupon_text( 'coupon_placeholder_text' ) ); ?>" />
 				</div>
 				<div class="coupon-col-end">
 					<button <?php $this->print_render_attribute_string( 'button_coupon' ); ?> value="<?php echo esc_attr( $coupon_text ); ?>"><?php echo esc_html( $coupon_text ); ?></button>

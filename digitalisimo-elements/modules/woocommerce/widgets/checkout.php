@@ -3222,7 +3222,7 @@ class Checkout extends Base_Widget {
 			[
 				'label' => esc_html__( 'Section Title', 'elementor-pro' ),
 				'type' => Controls_Manager::TEXT,
-				'default' => esc_html__( 'Have a coupon?', 'elementor-pro' ),
+				'default' => esc_html__( '¿Tienes un cupón?', 'pro-elements' ),
 				'dynamic' => [
 					'active' => true,
 				],
@@ -3237,7 +3237,38 @@ class Checkout extends Base_Widget {
 			[
 				'label' => esc_html__( 'Link Text', 'elementor-pro' ),
 				'type' => Controls_Manager::TEXT,
-				'default' => esc_html__( 'Click here to enter your coupon code', 'elementor-pro' ),
+				'default' => esc_html__( 'Haz clic aquí para introducir tu código de cupón', 'pro-elements' ),
+				'dynamic' => [
+					'active' => true,
+				],
+				'condition' => [
+					'coupon_section_display' => 'yes',
+				],
+			]
+		);
+
+		// DIGITALÍSIMO: la descripción y el marcador del formulario del cupón, que antes eran textos fijos en inglés.
+		$this->add_control(
+			'coupon_description_text',
+			[
+				'label' => esc_html__( 'Descripción', 'pro-elements' ),
+				'type' => Controls_Manager::TEXT,
+				'default' => esc_html__( 'Si tienes un código de cupón, aplícalo abajo.', 'pro-elements' ),
+				'dynamic' => [
+					'active' => true,
+				],
+				'condition' => [
+					'coupon_section_display' => 'yes',
+				],
+			]
+		);
+
+		$this->add_control(
+			'coupon_placeholder_text',
+			[
+				'label' => esc_html__( 'Texto del campo', 'pro-elements' ),
+				'type' => Controls_Manager::TEXT,
+				'default' => esc_html__( 'Código de cupón', 'pro-elements' ),
 				'dynamic' => [
 					'active' => true,
 				],
@@ -3281,6 +3312,22 @@ class Checkout extends Base_Widget {
 				'type' => Controls_Manager::HEADING,
 				'label' => esc_html__( 'Apply Button', 'elementor-pro' ),
 				'separator' => 'before',
+				'condition' => [
+					'coupon_section_display' => 'yes',
+				],
+			]
+		);
+
+		// DIGITALÍSIMO: el texto del botón del cupón, que antes era fijo en inglés.
+		$this->add_control(
+			'coupon_button_text',
+			[
+				'label' => esc_html__( 'Texto', 'pro-elements' ),
+				'type' => Controls_Manager::TEXT,
+				'default' => esc_html__( 'Aplicar', 'pro-elements' ),
+				'dynamic' => [
+					'active' => true,
+				],
 				'condition' => [
 					'coupon_section_display' => 'yes',
 				],
@@ -3861,8 +3908,8 @@ class Checkout extends Base_Widget {
 			'Ship to a different address?' => isset( $instance['shipping_details_section_title'] ) ? $instance['shipping_details_section_title'] : '',
 			'Additional information' => isset( $instance['additional_information_section_title'] ) ? $instance['additional_information_section_title'] : '',
 			'Your order' => isset( $instance['order_summary_section_title'] ) ? $instance['order_summary_section_title'] : '',
-			'Have a coupon?' => isset( $instance['coupon_section_title_text'] ) ? $instance['coupon_section_title_text'] : '',
-			'Click here to enter your coupon code' => isset( $instance['coupon_section_title_link_text'] ) ? $instance['coupon_section_title_link_text'] : '',
+			'Have a coupon?' => $this->coupon_text( 'coupon_section_title_text' ),
+			'Click here to enter your coupon code' => $this->coupon_text( 'coupon_section_title_link_text' ),
 			'Returning customer?' => isset( $instance['returning_customer_section_title'] ) ? $instance['returning_customer_section_title'] : '',
 			'Click here to login' => isset( $instance['returning_customer_link_text'] ) ? $instance['returning_customer_link_text'] : '',
 			'Create an account?' => isset( $instance['create_account_text'] ) ? $instance['create_account_text'] : '',
@@ -4082,18 +4129,19 @@ class Checkout extends Base_Widget {
 				'type' => 'submit',
 			]
 		);
+		// DIGITALÍSIMO: los textos salen de los controles (antes, fijos en inglés y sin pasar por el filtro de textos).
 		?>
 		<div class="e-coupon-box">
-			<p class="e-woocommerce-coupon-nudge e-checkout-secondary-title"><?php echo esc_html__( 'Have a coupon?', 'elementor-pro' ); ?> <a href="#" class="e-show-coupon-form"><?php echo esc_html__( 'Click here to enter your coupon code', 'elementor-pro' ); ?></a></p>
+			<p class="e-woocommerce-coupon-nudge e-checkout-secondary-title"><?php echo esc_html( $this->coupon_text( 'coupon_section_title_text' ) ); ?> <a href="#" class="e-show-coupon-form"><?php echo esc_html( $this->coupon_text( 'coupon_section_title_link_text' ) ); ?></a></p>
 			<div class="e-coupon-anchor" style="display:none">
-				<label class="e-coupon-anchor-description"><?php echo esc_html__( 'If you have a coupon code, please apply it below.', 'elementor-pro' ); ?></label>
+				<label class="e-coupon-anchor-description"><?php echo esc_html( $this->coupon_text( 'coupon_description_text' ) ); ?></label>
 				<div class="form-row">
 					<div class="coupon-container-grid">
 						<div class="col coupon-col-1 ">
-							<input type="text" name="coupon_code" class="input-text" placeholder="<?php echo esc_attr__( 'Coupon code', 'elementor-pro' ); ?>" id="coupon_code" value="" />
+							<input type="text" name="coupon_code" class="input-text" placeholder="<?php echo esc_attr( $this->coupon_text( 'coupon_placeholder_text' ) ); ?>" id="coupon_code" value="" />
 						</div>
 						<div class="col coupon-col-2">
-							<button <?php $this->print_render_attribute_string( 'button_coupon' ); ?>><?php echo esc_html__( 'Apply', 'elementor-pro' ); ?></button>
+							<button <?php $this->print_render_attribute_string( 'button_coupon' ); ?>><?php echo esc_html( $this->coupon_text( 'coupon_button_text' ) ); ?></button>
 						</div>
 					</div>
 				</div>

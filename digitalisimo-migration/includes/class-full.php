@@ -432,7 +432,7 @@ final class Full {
 	public static function wp_too_old( array $plan ) {
 		global $wp_version;
 		$need = array_intersect_key( Replacements::REQUIRES_WP, array_flip( (array) ( $plan['needs'] ?? array() ) ) );
-		if ( ! empty( $plan['theme']['hello'] ) ) {
+		if ( ! empty( $plan['theme']['hello'] ) || ! empty( $plan['theme']['porto'] ) ) {
 			$need[ Replacements::THEME ] = Replacements::REQUIRES_WP[ Replacements::THEME ];
 		}
 		$min = '0';
@@ -1389,7 +1389,11 @@ final class Full {
 		if ( ! empty( $theme['own'] ) ) {
 			return array( false, 'El tema DIGITALÍSIMO ya está activo.' );
 		}
-		if ( empty( $theme['hello'] ) ) {
+		if ( ! empty( $theme['porto'] ) && empty( $facts['porto'] ) ) {
+			// Porto: sólo con su cabecera y su pie ya convertidos en plantillas por la tarea de contenido de este mismo sitio.
+			return array( false, sprintf( 'El tema activo («%s») es Porto, pero su cabecera y su pie no pasaron a plantillas de DIGITALÍSIMO Elements (Porto usa una cabecera predefinida, no la de su constructor, o la conversión de Porto no terminó): sin ellas el sitio se quedaría sin cabecera. Se queda %s.', (string) $theme['name'], (string) $theme['name'] ) );
+		}
+		if ( empty( $theme['hello'] ) && empty( $theme['porto'] ) ) {
 			return array( false, sprintf( 'El tema activo («%s») no es Hello Elementor ni un hijo suyo: el tema DIGITALÍSIMO reproduce a Hello, así que con este tema cambiaría lo que se ve. Se queda %s.', (string) $theme['name'], (string) $theme['name'] ) );
 		}
 		if ( empty( $facts['builder'] ) ) {
@@ -1420,7 +1424,7 @@ final class Full {
 		if ( in_array( $activate, array( 'activated', 'active', 'after_switch' ), true ) ) {
 			return array( true, '' );
 		}
-		$intro    = sprintf( 'El tema hijo de Hello («%s») tiene PHP propio en su functions.php (%s), que con el tema DIGITALÍSIMO corre desde Código PHP de DIGITALÍSIMO Tools.', $name, (string) $child['blockers'] );
+		$intro    = sprintf( 'El tema hijo de ' . ( ! empty( $theme['porto'] ) ? 'Porto' : 'Hello' ) . ' («%s») tiene PHP propio en su functions.php (%s), que con el tema DIGITALÍSIMO corre desde Código PHP de DIGITALÍSIMO Tools.', $name, (string) $child['blockers'] );
 		$imported = (string) ( $child['imported'] ?? '' );
 		$why      = array(
 			'nocaps'    => 'quien pulsó Migrar no puede activar código PHP en este sitio (le faltan los permisos edit_themes y unfiltered_html; en un sitio individual suele ser DISALLOW_FILE_EDIT en wp-config.php)',
@@ -1458,11 +1462,35 @@ final class Full {
 			$conflict = $conflict || ( 'pro' === $info['group'] && ( $info['site'] || $info['network'] ) );
 		}
 		return array(
+			// Porto: la conversión de este sitio (su dirección) dejó la cabecera y el pie como plantillas (Legacy\Porto::ready()).
+			'porto'    => Replacements::PORTO === (string) get_template() && self::porto() && \Digitalisimo\Elements\Legacy\Porto::ready(),
 			'builder'  => class_exists( '\\ElementorPro\\Modules\\ThemeBuilder\\Module' ) && Replacements::is_active( Replacements::own_file( 'digitalisimo-elements' ) ),
 			'conflict' => $conflict,
 			// Con el tema propio ya instalado basta con poder cambiar de tema (switch_themes); si falta, también instalarlo.
 			'can'      => ! empty( $state['caps']['switch'] ?? $state['caps']['themes'] ) && ( ! empty( $state['caps']['themes'] ) || wp_get_theme( Replacements::THEME )->exists() ),
 		);
+	}
+
+	/** Carga el convertidor de Porto (Legacy\Porto, de este mismo plugin) si hace falta. */
+	public static function porto() {
+		if ( ! class_exists( '\\Digitalisimo\\Elements\\Legacy\\Porto', false ) && is_readable( DIGITALISIMO_MIGRATION_DIR . 'legacy/class-porto.php' ) ) {
+			require_once DIGITALISIMO_MIGRATION_DIR . 'legacy/class-porto.php';
+		}
+		return class_exists( '\\Digitalisimo\\Elements\\Legacy\\Porto', false );
+	}
+
+	/**
+	 * Publica (o devuelve a borrador) lo que convirtió Porto en el sitio $site_id: Migrar lo publica justo después de
+	 * cambiar al tema propio y lo retira si vuelve a Porto. Devuelve los avisos.
+	 */
+	private static function porto_live( array $state, $site_id, $on ) {
+		$notes = (array) self::on_site( (int) $site_id, static function () use ( $on ) {
+			return self::porto() ? \Digitalisimo\Elements\Legacy\Porto::live( (bool) $on ) : array();
+		} );
+		foreach ( $notes as $note ) {
+			$state = self::note( $state, (string) $note );
+		}
+		return $state;
 	}
 
 	/**
@@ -1687,9 +1715,11 @@ final class Full {
 		$facts               = self::on_site( $site_id, static function () use ( $state ) {
 			return self::child_facts( $state );
 		} );
-		$theme               = array( 'own' => false, 'hello' => true, 'child' => true, 'name' => $state['theme'][ $site_id ]['name'] );
+		$porto               = ! empty( $state['theme'][ $site_id ]['porto'] );
+		$theme               = array( 'own' => false, 'hello' => ! $porto, 'porto' => $porto, 'child' => true, 'name' => $state['theme'][ $site_id ]['name'] );
 		$facts['tools_error'] = (string) ( $state['tools_error'] ?? '' );
-		list( $ok, $reason ) = self::theme_safety( $theme, array( 'builder' => true, 'conflict' => false, 'can' => true, 'child' => $facts ) );
+		// La conversión de Porto se comprobó al planear y se vuelve a comprobar justo antes del cambio: aquí sólo el hijo.
+		list( $ok, $reason ) = self::theme_safety( $theme, array( 'builder' => true, 'conflict' => false, 'can' => true, 'porto' => true, 'child' => $facts ) );
 		$state['theme'][ $site_id ]['child_facts'] = array_intersect_key( $facts, array_flip( array( 'blockers', 'files', 'risks', 'covered', 'carried', 'tools', 'tools_old', 'filter', 'wrap', 'imported', 'activate', 'hash', 'hello_paths' ) ) );
 		if ( in_array( (string) ( $facts['activate'] ?? '' ), array( 'activated', 'active' ), true ) ) {
 			// 'active' sólo vuelve si lo activó Migrar (una pasada que murió antes de guardar el estado).
@@ -1714,7 +1744,7 @@ final class Full {
 					$theme = Replacements::theme_state();
 					// El hijo se lee después, con el tema propio instalado: aquí sólo lo demás.
 					list( $ok, $reason ) = self::theme_safety( array( 'child' => false ) + $theme, self::theme_facts( $state ) );
-					return array( 'from' => $theme['stylesheet'], 'name' => $theme['name'], 'hello' => ! empty( $theme['hello'] ), 'child' => ! empty( $theme['child'] ), 'own' => ! empty( $theme['own'] ), 'safe' => $ok, 'reason' => $reason );
+					return array( 'from' => $theme['stylesheet'], 'name' => $theme['name'], 'hello' => ! empty( $theme['hello'] ), 'porto' => ! empty( $theme['porto'] ), 'child' => ! empty( $theme['child'] ), 'own' => ! empty( $theme['own'] ), 'safe' => $ok, 'reason' => $reason );
 				} );
 				if ( $row['safe'] && ! self::site_verifiable( $state, (int) $site_id ) ) {
 					// Sin una portada legible antes de empezar (un servidor que no puede pedirse a sí mismo), el cambio no
@@ -1805,6 +1835,15 @@ final class Full {
 				$already[] = (int) $site_id;
 				continue;
 			}
+			if ( ! empty( $row['porto'] ) && ! self::on_site( (int) $site_id, static function () {
+				return self::porto() && \Digitalisimo\Elements\Legacy\Porto::ready();
+			} ) ) {
+				// Justo antes del cambio: la cabecera y el pie convertidos de Porto siguen ahí (nadie los borró entre vueltas).
+				list( , $why ) = self::theme_safety( array( 'own' => false, 'porto' => true, 'name' => $row['name'] ), array( 'porto' => false ) );
+				$state['theme'][ $site_id ]['safe']   = false;
+				$state['theme'][ $site_id ]['reason'] = $why;
+				continue;
+			}
 			if ( ! empty( $row['child'] ) ) {
 				// Las huellas pueden tomar varias vueltas: justo antes del cambio, el hijo se vuelve a leer (el fragmento de
 				// Tools pudo desactivarse o pausarse, o el hijo cambiar).
@@ -1826,6 +1865,10 @@ final class Full {
 		}
 		$state = self::drop_snippets( $state, array_merge( $safe, $already ) );
 		foreach ( $already as $site_id ) {
+			if ( ! empty( $state['theme'][ $site_id ]['porto'] ) ) {
+				// Cambiado desde Porto en una vuelta que murió antes de publicar lo convertido: se publica ahora.
+				$state = self::porto_live( $state, (int) $site_id, true );
+			}
 			$facts = (array) ( $state['theme'][ $site_id ]['child_facts'] ?? array() );
 			if ( 'after_switch' === (string) ( $facts['activate'] ?? '' ) && empty( $state['theme'][ $site_id ]['snippet'] ) ) {
 				$state = self::activate_after_switch( $state, (int) $site_id, $facts );
@@ -1854,6 +1897,11 @@ final class Full {
 			// Guardado enseguida, antes de nada más (activar el fragmento firma, revisa y manda correos): si la petición muere
 			// o algo lanza, la vuelta siguiente y la vuelta atrás saben que este sitio ya cambió y desde qué tema.
 			self::store( $state );
+			if ( ! empty( $state['theme'][ $site_id ]['porto'] ) ) {
+				// Desde Porto: su cabecera, su pie, su tienda, su ficha y su JS convertidos se publican ya con el tema propio,
+				// y su CSS adicional pasa al tema propio (la verificación compara después que se pinte igual).
+				$state = self::porto_live( $state, (int) $site_id, true );
+			}
 			$facts = (array) ( $state['theme'][ $site_id ]['child_facts'] ?? array() );
 			if ( 'after_switch' === (string) ( $facts['activate'] ?? '' ) ) {
 				$state = self::activate_after_switch( $state, (int) $site_id, $facts );
@@ -2023,8 +2071,11 @@ final class Full {
 			}
 			self::switch_theme_to( (string) $row['from'] );
 		} );
+		if ( ! empty( $row['porto'] ) ) {
+			$state = self::porto_live( $state, (int) $site_id, false );
+		}
 		$facts['activate']   = $got;
-		list( , $reason )    = self::theme_safety( array( 'own' => false, 'hello' => true, 'child' => true, 'name' => (string) $row['name'] ), array( 'builder' => true, 'conflict' => false, 'can' => true, 'child' => array( 'analyzed' => true, 'covered' => false ) + $facts ) );
+		list( , $reason )    = self::theme_safety( array( 'own' => false, 'hello' => empty( $row['porto'] ), 'porto' => ! empty( $row['porto'] ), 'child' => true, 'name' => (string) $row['name'] ), array( 'builder' => true, 'conflict' => false, 'can' => true, 'porto' => true, 'child' => array( 'analyzed' => true, 'covered' => false ) + $facts ) );
 		$state['theme'][ $site_id ]['switched'] = false;
 		$state['theme'][ $site_id ]['safe']     = false;
 		$state['theme'][ $site_id ]['reason']   = $reason;
@@ -2381,7 +2432,7 @@ final class Full {
 				// Con el tema cambiado, además se pinta lo mismo que justo antes del cambio (hojas, CSS adicional, kit).
 				$pre = self::get_snap( $state, 'pre|' . $site_id . '|' . $url );
 				if ( $pre ) {
-					list( $styled, $why ) = Front::compare_styles( $pre, $after );
+					list( $styled, $why ) = Front::compare_styles( $pre, $after, ! empty( $state['theme'][ $site_id ]['porto'] ) ? Replacements::PORTO . ( ! empty( $state['theme'][ $site_id ]['child'] ) ? ':' . (string) $state['theme'][ $site_id ]['from'] : '' ) : '' );
 					if ( false === $styled ) {
 						list( $ok, $reason ) = array( false, $why );
 					}
@@ -2503,6 +2554,10 @@ final class Full {
 			$state['theme'][ $site_id ]['switched'] = false;
 			$state['theme'][ $site_id ]['reverted'] = true;
 			$state['theme'][ $site_id ]['reason']   = sprintf( $reason, (string) $row['name'] );
+			if ( ! empty( $row['porto'] ) ) {
+				// De vuelta en Porto: lo convertido vuelve a borrador y Porto pinta otra vez su cabecera, su pie y su tienda.
+				$state = self::porto_live( $state, (int) $site_id, false );
+			}
 			if ( '' !== $why ) {
 				$state = self::note( $state, sprintf( 'Se volvió a %s, pero algo que corre al cambiar de tema dio un error: %s.', (string) $row['name'], rtrim( $why, '. ' ) ) );
 			}
@@ -2870,6 +2925,13 @@ final class Full {
 
 	/** Hello se borra si se reemplazó y ya nadie lo usa: ningún sitio lo tiene activo ni hay un tema hijo suyo instalado. */
 	private static function cleanup_theme( array $state ) {
+		foreach ( (array) $state['theme'] as $row ) {
+			if ( ! empty( $row['porto'] ) && ! empty( $row['switched'] ) ) {
+				// Porto es un tema de pago que no viene en la Release: se queda instalado para poder volver a él.
+				$state['kept'][ Replacements::PORTO ] = 'se queda instalado, sin activar (con el tema DIGITALÍSIMO no se carga), junto con su tema hijo: es un tema de pago que no viene en la Release y con él se puede volver atrás.';
+				break;
+			}
+		}
 		if ( ! empty( $state['deleting_theme'] ) ) {
 			// Un retiro que se cortó a mitad: la carpeta apartada vuelve a su sitio; si ya no está ninguna, se borró.
 			$slug = (string) $state['deleting_theme'];
@@ -3219,7 +3281,7 @@ final class Full {
 		$off  = array();
 		$same = array();
 		foreach ( (array) $state['kept'] as $key => $reason ) {
-			$label = $rows[ $key ]['label'] ?? ( 'hello-elementor' === $key ? 'Hello Elementor' : ( 0 === strpos( (string) $key, 'child:' ) ? 'Tema hijo ' . substr( (string) $key, 6 ) : $key ) );
+			$label = $rows[ $key ]['label'] ?? ( 'hello-elementor' === $key ? 'Hello Elementor' : ( Replacements::PORTO === $key ? 'Porto' : ( 0 === strpos( (string) $key, 'child:' ) ? 'Tema hijo ' . substr( (string) $key, 6 ) : $key ) ) );
 			if ( isset( $rows[ $key ] ) && ! empty( $rows[ $key ]['active'] ) && ! Replacements::active_files( array_keys( (array) $rows[ $key ]['files'] ), $network ) ) {
 				$off[ (string) $reason ][] = $label;
 			} else {

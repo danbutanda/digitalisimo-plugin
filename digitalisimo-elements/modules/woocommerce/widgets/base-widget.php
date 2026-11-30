@@ -11,11 +11,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // Exit if accessed directly.
 }
 
+// DIGITALÍSIMO: textos del cupón, comunes a los widgets de PRO y a los propios.
+require_once __DIR__ . '/../../digitalisimo-woo/class-coupon-texts.php';
+
 abstract class Base_Widget extends \ElementorPro\Base\Base_Widget {
 
 	use Product_Id_Trait;
 
 	protected $gettext_modifications;
+
+	/** DIGITALÍSIMO: textos del cupón con el dominio `elementor-pro` que el filtro de textos sí sustituye. */
+	const COUPON_GETTEXT = [ 'Apply coupon', 'Have a coupon?', 'Click here to enter your coupon code' ];
 
 	public function get_categories() {
 		return [ 'woocommerce-elements-single' ];
@@ -140,14 +146,33 @@ abstract class Base_Widget extends \ElementorPro\Base\Base_Widget {
 	 * @return string
 	 */
 	public function filter_gettext( $translation, $text, $domain ) {
-		if ( 'woocommerce' !== $domain && 'pro-elements' !== $domain ) {
+		// DIGITALÍSIMO: también los textos del cupón que pinta el propio widget con el dominio `elementor-pro` («Apply
+		// coupon», «Have a coupon?»…). Antes sólo miraba `woocommerce` y `pro-elements`, así que lo configurado en esos
+		// controles nunca se veía. Los demás textos de ese dominio («Returning customer?»…) siguen como antes: sus
+		// valores guardados nunca se vieron y aparecerían o desaparecerían de golpe al actualizar.
+		if ( 'woocommerce' !== $domain && 'pro-elements' !== $domain && ( 'elementor-pro' !== $domain || ! in_array( $text, self::COUPON_GETTEXT, true ) ) ) {
 			return $translation;
 		}
 
 		if ( ! isset( $this->gettext_modifications ) ) {
+			// DIGITALÍSIMO: la lista se asigna antes de rellenarla. Al rellenarla se traducen textos (`coupon_text()`) y
+			// cada traducción vuelve a pasar por este filtro: sin la lista ya puesta, se llamaba otra vez a
+			// `init_gettext_modifications()` sin fin y el carrito y el pago caían por memoria.
+			$this->gettext_modifications = [];
 			$this->init_gettext_modifications();
 		}
 
 		return array_key_exists( $text, $this->gettext_modifications ) ? $this->gettext_modifications[ $text ] : $translation;
+	}
+
+	/**
+	 * DIGITALÍSIMO: texto de un control del cupón (carrito y finalizar compra) listo para pintar (`Coupon_Texts::text()`:
+	 * vacío o igual al texto por defecto de antes, el del idioma del sitio; cualquier otro valor se respeta). Sin escapar.
+	 *
+	 * @param string $key Control.
+	 * @return string
+	 */
+	protected function coupon_text( $key ) {
+		return \Digitalisimo\Elements\Woo\Coupon_Texts::text( $key, $this->get_settings_for_display( $key ) );
 	}
 }

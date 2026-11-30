@@ -432,7 +432,8 @@ namespace {
 
 	/* ================================================================ 4. La etapa pro y Migrar completo, y --revert */
 	$stages = Runner::STAGES;
-	$check( array_search( 'pro', $stages, true ) === array_search( 'aliases', $stages, true ) + 1 && array_search( 'pro_css', $stages, true ) === array_search( 'pro', $stages, true ) + 1 && array_search( 'retire_late', $stages, true ) === array_search( 'pro_css', $stages, true ) + 1 && in_array( 'pro', Runner::LOOP_STAGES, true ) && in_array( 'pro_css', Runner::LOOP_STAGES, true ), 'Las etapas pro y pro_css van entre aliases y retire_late y recorren documentos.' );
+	// Entre los alias y PRO va el tema Porto (lo que produce pasa a widgets propios en la misma pasada).
+	$check( array_search( 'porto', $stages, true ) === array_search( 'aliases', $stages, true ) + 1 && array_search( 'pro', $stages, true ) === array_search( 'porto', $stages, true ) + 1 && array_search( 'pro_css', $stages, true ) === array_search( 'pro', $stages, true ) + 1 && array_search( 'retire_late', $stages, true ) === array_search( 'pro_css', $stages, true ) + 1 && in_array( 'pro', Runner::LOOP_STAGES, true ) && in_array( 'pro_css', Runner::LOOP_STAGES, true ), 'Las etapas porto, pro y pro_css van entre aliases y retire_late y recorren documentos.' );
 	fresh();
 	Registry::set( 'blockquote', pilot_map() );
 	Registry::set( 'form', null ); // El formulario del popup es el ejemplo de widget sin mapa, aunque C6 ya tenga el suyo.

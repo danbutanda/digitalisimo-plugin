@@ -47,6 +47,15 @@ final class Cli {
 	 * aparte, y si Migrar lo convierte a un widget propio o queda pendiente de su familia. Sirve para ordenar las
 	 * familias por uso real.
 	 *
+	 * [--porto]
+	 * : Tema Porto: convierte los widgets `porto_*` con equivalente (botón, caja de información, título con subtítulo,
+	 * productos y categorías), crea la cabecera (desde su constructor) y el pie (desde sus áreas de widgets) como
+	 * plantillas del Theme Builder y pasa colores, fuentes y ancho al kit. Copia de cada documento antes de escribir.
+	 * Con --dry-run sólo informa; con --revert lo deshace.
+	 *
+	 * [--dry-run]
+	 * : Con --porto: informa sin escribir.
+	 *
 	 * [--format=<format>]
 	 * : Con --pro: `table` (por defecto) o `json`.
 	 * ---
@@ -68,6 +77,7 @@ final class Cli {
 	 *     wp digitalisimo-migration --pro --url=https://sitio.example/
 	 *     wp digitalisimo-migration --pro --format=json --url=https://sitio.example/
 	 *     wp digitalisimo-migration --pro --network --format=json
+	 *     wp digitalisimo-migration --porto --dry-run --url=https://sitio.example/
 	 */
 	public function __invoke( $args, $assoc ) {
 		if ( ! empty( $assoc['run'] ) ) {
@@ -83,6 +93,29 @@ final class Cli {
 				return;
 			}
 			empty( $assoc['network'] ) ? self::run_site() : self::run_network();
+			return;
+		}
+		if ( ! empty( $assoc['porto'] ) ) {
+			require_once __DIR__ . '/class-porto.php';
+			if ( ! empty( $assoc['revert'] ) ) {
+				if ( '' !== Porto::alien() ) {
+					\WP_CLI::error( Porto::alien() );
+				}
+				if ( empty( $assoc['force'] ) && '' !== Porto::revert_refusal() ) {
+					\WP_CLI::error( Porto::revert_refusal() );
+				}
+				\WP_CLI::success( sprintf( 'Porto: %d documentos devueltos a su copia.', Porto::revert( ! empty( $assoc['force'] ) ) ) );
+				return;
+			}
+			if ( ! Porto::present() ) {
+				\WP_CLI::error( 'Este sitio no tiene rastro del tema Porto (ni activo ni sus opciones).' );
+			}
+			$result = Porto::apply( ! empty( $assoc['dry-run'] ) );
+			if ( ! empty( $result['refused'] ) ) {
+				\WP_CLI::error( (string) $result['refused'] );
+			}
+			unset( $result['refused'] );
+			\WP_CLI::line( (string) wp_json_encode( $result, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
 			return;
 		}
 		if ( ! empty( $assoc['pro'] ) ) {
@@ -135,6 +168,9 @@ final class Cli {
 		}
 		if ( ! empty( $assoc['revert'] ) ) {
 			$result = Runner::revert( ! empty( $assoc['force'] ) );
+			if ( $result['refused'] && ! empty( $result['porto'] ) ) {
+				\WP_CLI::error( (string) $result['porto'] );
+			}
 			if ( $result['refused'] ) {
 				\WP_CLI::error( 'Restaurar exige Element Pack activo en este sitio o en la red: sin él, el sitio se quedaría sin la cabecera y el pie de Element Pack. Actívalo y vuelve a ejecutar la orden, o usa --force.' );
 			}

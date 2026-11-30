@@ -61,8 +61,9 @@ if ( 'yes' === $digi_co_option( 'woocommerce_enable_signup_and_login_from_checko
 	$digi_co_defaults['create_account_text'] = $digi_co_t( 'Create an account?' );
 }
 if ( function_exists( 'wc_coupons_enabled' ) && wc_coupons_enabled() ) {
-	$digi_co_defaults['coupon_section_title_text']      = $digi_co_t( 'Have a coupon?' );
-	$digi_co_defaults['coupon_section_title_link_text'] = $digi_co_t( 'Click here to enter your coupon code' );
+	// Los del cupón: los de PRO por defecto, que ya son los españoles propios (modules/woocommerce/widgets/checkout.php).
+	$digi_co_defaults['coupon_section_title_text']      = function_exists( 'esc_html__' ) ? esc_html__( '¿Tienes un cupón?', 'pro-elements' ) : '¿Tienes un cupón?';
+	$digi_co_defaults['coupon_section_title_link_text'] = function_exists( 'esc_html__' ) ? esc_html__( 'Haz clic aquí para introducir tu código de cupón', 'pro-elements' ) : 'Haz clic aquí para introducir tu código de cupón';
 }
 $digi_co_fields    = array(
 	'keep' => array( 'field_key', 'field_label', 'label', 'placeholder', 'default', 'repeater_state' ),
@@ -103,10 +104,13 @@ return array(
 		'coupon_border_type',
 		'coupon_border_width',
 		'coupon_button_alignment',
+		'coupon_button_text',
+		'coupon_description_text',
 		'coupon_hover_links_color',
 		'coupon_margin',
 		'coupon_normal_links_color',
 		'coupon_padding',
+		'coupon_placeholder_text',
 		'coupon_secondary_title_color',
 		'coupon_section_display',
 		'coupon_section_title_link_text',
@@ -341,17 +345,14 @@ return array(
 	'approx'    => array(
 		'returning_customer_section_title' => 'PRO ofrecía el título de «¿Ya eres cliente?», pero pintaba siempre su texto por defecto: lo convertido pinta ese texto, como PRO. Para usar el texto que tenía guardado, escríbelo otra vez en el control.',
 		'returning_customer_link_text'     => 'PRO ofrecía el texto del enlace de acceso, pero pintaba siempre el suyo por defecto: lo convertido pinta ese texto, como PRO. Para usar el texto que tenía guardado, escríbelo otra vez en el control.',
-		'coupon_section_title_text'        => 'PRO ofrecía el título de «¿Tienes un cupón?», pero pintaba siempre su texto por defecto: lo convertido pinta ese texto, como PRO. Para usar el texto que tenía guardado, escríbelo otra vez en el control.',
-		'coupon_section_title_link_text'   => 'PRO ofrecía el texto del enlace del cupón, pero pintaba siempre el suyo por defecto: lo convertido pinta ese texto, como PRO. Para usar el texto que tenía guardado, escríbelo otra vez en el control.',
 	),
-	// PRO pintaba estos cuatro textos con su propio dominio y su filtro de textos sólo miraba otros, así que lo guardado
-	// (también un valor dinámico) nunca se veía: lo convertido lleva el texto que PRO pintaba. `approx` lo informa.
+	// PRO pinta los dos textos de «¿Ya eres cliente?» con su propio dominio y su filtro de textos no los sustituye (sólo
+	// los del cupón), así que lo guardado (también un valor dinámico) nunca se ve: lo convertido lleva el texto que PRO
+	// pinta. `approx` lo informa. Los del cupón pasan tal cual: el Checkout de PRO ya pinta lo guardado.
 	'filter'    => static function ( array $out ) use ( $digi_co_t ) {
 		$texts = array(
 			'returning_customer_section_title' => 'Returning customer?',
 			'returning_customer_link_text'     => 'Click here to login',
-			'coupon_section_title_text'        => 'Have a coupon?',
-			'coupon_section_title_link_text'   => 'Click here to enter your coupon code',
 		);
 		foreach ( $texts as $key => $text ) {
 			if ( array_key_exists( $key, $out ) ) {

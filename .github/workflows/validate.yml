@@ -218,6 +218,8 @@ jobs:
           php tests/migration-conditions-repair.php
           php tests/migration-runner.php
           php tests/migration-full.php
+          php tests/migration-porto.php
+          php tests/migration-porto-wp.php
           php tests/same-site-guard.php
           php tests/tools-cache-salt.php
           php tests/tools-rest-cache.php
@@ -322,6 +324,8 @@ jobs:
           php tests/hosting-settings-save.php
           php tests/hosting-provision.php
           php tests/hosting-renewal.php
+          # Renovación automática con Mercado Pago (suscripciones): firma del webhook, cobros, rechazos, cancelación y montos.
+          php tests/hosting-subscriptions.php
           php tests/hosting-services.php
           php tests/hosting-services-screen.php
           php tests/hosting-pricing.php
@@ -601,6 +605,8 @@ jobs:
           # Aviso de cabeceras y pies que repiten mucho texto o títulos en cada página (B1, misma auditoría).
           php tests/elements-global-weight.php
           php tests/elements-mcp-preview-site.php
+          # Enlace de vista previa del MCP: contenido más reciente, vigencia de 24 h y seguridad del token.
+          php tests/elements-mcp-preview-link.php
           php tests/elements-kit-woo-refs.php
           php tests/elements-f7b-module.php
           php tests/elements-f7b-usages.php

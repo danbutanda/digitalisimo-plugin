@@ -20,7 +20,8 @@ return array(
 	'panel'    => 'hide',
 	'defaults' => array(
 		'update_cart_button_text'     => $digi_cart_t( 'Update Cart' ),
-		'apply_coupon_button_text'    => $digi_cart_t( 'Apply coupon' ),
+		// El texto del cupón: el de PRO por defecto, que ya es el español propio (modules/woocommerce/widgets/cart.php).
+		'apply_coupon_button_text'    => function_exists( 'esc_html__' ) ? esc_html__( 'Aplicar cupón', 'pro-elements' ) : 'Aplicar cupón',
 		'totals_section_title'        => $digi_cart_t( 'Cart Totals' ),
 		'update_shipping_button_text' => $digi_cart_t( 'Update' ),
 		'checkout_button_text'        => $digi_cart_t( 'Proceed to Checkout' ),
@@ -32,6 +33,7 @@ return array(
 		'update_cart_button_text',
 		'update_cart_button_alignment',
 		'section_coupon_display',
+		'coupon_placeholder_text',
 		'totals_section_title',
 		'totals_section_title_alignment',
 		'update_shipping_button_text',
@@ -126,19 +128,7 @@ return array(
 		'apply_coupon_button_text',
 		'apply_coupon_button_alignment',
 	),
-	'approx'   => array(
-		'apply_coupon_button_text' => 'PRO ofrecía el texto de «Aplicar cupón», pero pintaba siempre su texto por defecto: lo convertido pinta ese texto, como PRO. Para usar el texto que tenía guardado, escríbelo otra vez en el control.',
-	),
-	// PRO pintaba «Apply coupon» con su propio dominio y su filtro de textos sólo miraba otros, así que lo guardado (también
-	// un valor dinámico) nunca se veía: lo convertido lleva el texto que PRO pintaba. `approx` lo informa.
-	'filter'   => static function ( array $out ) use ( $digi_cart_t ) {
-		$out['apply_coupon_button_text'] = $digi_cart_t( 'Apply coupon' );
-		unset( $out['__dynamic__']['apply_coupon_button_text'] );
-		if ( isset( $out['__dynamic__'] ) && array() === $out['__dynamic__'] ) {
-			unset( $out['__dynamic__'] );
-		}
-		return $out;
-	},
+	// El texto de «Aplicar cupón» (y el marcador del campo) pasa tal cual: el carrito de PRO ya pinta lo guardado.
 	'groups'   => array(
 		'section_normal_box_shadow' => 'section_normal_box_shadow',
 		'sections_titles_typography' => 'sections_titles_typography',

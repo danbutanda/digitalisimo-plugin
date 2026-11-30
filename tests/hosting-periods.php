@@ -5,7 +5,7 @@
 // Antes, cualquier variación vencía a un año y cada renovación sumaba otro año: quien compraba el mensual recibía un año
 // y al renovar pagaba el precio mensual por otro año completo. Aquí, un plan variable con variaciones mensual, anual y
 // trianual (el periodo en `_digitalisimo_hosting_period`):
-//   1. mensual: vence en un mes; avisos a 7 y 3 días; el pedido de renovación lleva la MISMA variación con su precio;
+//   1. mensual: vence en un mes; avisos a 10 y 3 días (para que alcance a pagarse en efectivo, 2026-11-29); el pedido de renovación lleva la MISMA variación con su precio;
 //      al pagar suma un mes; la gracia es de 5 días como mucho; el dominio sigue anual y se renueva aparte;
 //   2. anual: vence en un año, junto con el dominio (un solo pedido de renovación, como siempre);
 //   3. trianual: vence en 36 meses y la renovación suma 36 meses; el dominio (anual) tiene su propio pedido, que sólo
@@ -43,13 +43,13 @@ check( near( $exp, strtotime( '+1 month', $t0 ) ), 'Mensual: la compra vence en 
 check( 71 === (int) $P::svc( $s, 'hosting_product' ) && 1 === (int) $P::svc( $s, 'period' ), 'El servicio guarda la variación mensual y su periodo' );
 check( near( $P::domain_due( $s ), strtotime( '+1 year', $t0 ) ) && isset( $GLOBALS['nc']['domains']['mensual.com'] ), 'El dominio se registra por un año aunque el hosting sea mensual' );
 $GLOBALS['mails'] = array();
-$P::daily( $exp - 8 * DAY_IN_SECONDS );
-check( ! $P::svc( $s, 'renewal_order' ) && ! $GLOBALS['mails'], 'Mensual: a 8 días todavía no hay pedido ni aviso' );
-$P::daily( $exp - 6 * DAY_IN_SECONDS );
+$P::daily( $exp - 11 * DAY_IN_SECONDS );
+check( ! $P::svc( $s, 'renewal_order' ) && ! $GLOBALS['mails'], 'Mensual: a 11 días todavía no hay pedido ni aviso' );
+$P::daily( $exp - 9 * DAY_IN_SECONDS );
 $r = wc_get_order( (int) $P::svc( $s, 'renewal_order' ) );
 check( $r && array( 71 ) === line_ids( $r ) && 150.0 === (float) $r->total, 'Mensual: el pedido de renovación lleva la misma variación mensual con su precio (150), sin el dominio' );
 $m = mails_to( 'ana@' . $GLOBALS['dom'] );
-check( 1 === count( $m ) && 'Tu hosting vence en 7 días: mensual.com' === $m[0]['subject'] && false !== strpos( $m[0]['body'], '(mensual)' ) && false !== strpos( $m[0]['body'], 'se suspende 5 días después' ), 'Mensual: primer aviso a 7 días, dice el periodo y la gracia del mensual (5 días)' );
+check( 1 === count( $m ) && 'Tu hosting vence en 10 días: mensual.com' === $m[0]['subject'] && false !== strpos( $m[0]['body'], '(mensual)' ) && false !== strpos( $m[0]['body'], 'se suspende 5 días después' ), 'Mensual: primer aviso a 10 días (alcanza para OXXO o depósito), dice el periodo y la gracia del mensual (5 días)' );
 $P::daily( $exp - 2 * DAY_IN_SECONDS );
 $m = mails_to( 'ana@' . $GLOBALS['dom'] );
 check( 2 === count( $m ) && 'Tu hosting vence en 3 días: mensual.com' === $m[1]['subject'], 'Mensual: segundo aviso a 3 días' );
@@ -58,7 +58,7 @@ $exp2 = (int) $P::svc( $s, 'expires' );
 check( 'completed' === $r->get_status() && near( $exp2, strtotime( '+1 month', $exp ) ), 'Mensual: al pagar la renovación suma UN mes (' . ymd( $exp ) . ' → ' . ymd( $exp2 ) . ')' );
 check( near( $P::domain_due( $s ), strtotime( '+1 year', $t0 ) ), 'Mensual: renovar el hosting no toca el vencimiento del dominio' );
 // La gracia del mensual: 5 días como mucho (el ajuste dice 7).
-$P::daily( $exp2 - 6 * DAY_IN_SECONDS );
+$P::daily( $exp2 - 9 * DAY_IN_SECONDS );
 $GLOBALS['queue'] = array();
 $P::daily( $exp2 + 4 * DAY_IN_SECONDS );
 check( ! $GLOBALS['queue'] && 'active' === $P::svc( $s, 'status' ), 'Mensual: dentro de los 5 días de gracia no se suspende' );
