@@ -294,6 +294,8 @@ add_action( 'init', static function () {
 			wc_load_cart();
 			$pay = static function ( $id, array $post ) {
 				global $wp;
+				// Cada «Pagar» es una petición nueva: el aviso de error de la anterior (términos) no debe frenar el pago.
+				wc_clear_notices();
 				$o = wc_get_order( $id );
 				$wp->query_vars['order-pay'] = $id;
 				$_GET['key'] = $o->get_order_key();
@@ -303,6 +305,7 @@ add_action( 'init', static function () {
 				$level = ob_get_level();
 				try { WC_Form_Handler::pay_action(); } catch ( Digi_HC_Redirect $e ) {} // el éxito redirige y sale: aquí no
 				while ( ob_get_level() > $level ) ob_end_clean();
+				$GLOBALS['digi_hc_pay_notices'] = wp_list_pluck( wc_get_notices( 'error' ), 'notice' );
 				remove_filter( 'wp_redirect', $stop, 1 );
 				$_POST = $_REQUEST = array(); unset( $_GET['key'] );
 			};
@@ -313,7 +316,7 @@ add_action( 'init', static function () {
 			$pay( $o4, array( 'payment_method' => 'cheque', 'terms' => 'on' ) );
 			$cobrado = new ReflectionMethod( $P, 'charged_for_domain' ); $cobrado->setAccessible( true );
 			$t = wc_get_order( $o4 ); $line = null; foreach ( $t->get_items() as $i ) { $line = $i; break; }
-			$out['intento'] = $snap( $o4 ) + array( 'method' => $t->get_payment_method(), 'charged' => $t->get_meta( '_digitalisimo_domain_charged' ), 'cobrado' => $line ? (float) $cobrado->invoke( null, $t, $line ) : null );
+			$out['intento'] = $snap( $o4 ) + array( 'method' => $t->get_payment_method(), 'charged' => $t->get_meta( '_digitalisimo_domain_charged' ), 'cobrado' => $line ? (float) $cobrado->invoke( null, $t, $line ) : null, 'avisos' => $GLOBALS['digi_hc_pay_notices'] ?? array() );
 			// N3: la forma de pago escrita en la base por otra petición (la ficha) mientras esta petición tiene el pedido en
 			// su caché: la relectura debe verla.
 			update_post_meta( $com, $K, '450' );
