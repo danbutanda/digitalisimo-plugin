@@ -345,17 +345,17 @@ class Digitalisimo_Hosting_Subscriptions {
 	 * para seguir aceptando las cuotas que ya la traían. La instalación anterior, si sigue viva, ve una referencia que no
 	 * es suya y deja de aplicarla (ronda 4, N1 de fondo).
 	 */
-	private static function take_ownership( $id, $part ) {
+	private static function take_ownership( $id, $part, $force = false ) {
 		$sub = self::sub( $id, $part );
 		$want = self::ref( $id, $part );
-		if ( ! $sub || $want === (string) ( $sub['ref'] ?? '' ) ) return 'ok';
+		if ( ! $sub || ( ! $force && $want === (string) ( $sub['ref'] ?? '' ) ) ) return 'ok';
 		$r = self::api()->update_preapproval( (string) $sub['id'], array( 'external_reference' => $want ), Digitalisimo_Hosting_MercadoPago::idem( 'owner|' . $sub['id'] . '|' . $want ) );
 		if ( 'ok' !== $r['kind'] ) {
 			// Ya cancelada allá: nada que tomar (la conciliación lo anota).
 			if ( 'api' === $r['kind'] ) { $g = self::api()->get_preapproval( (string) $sub['id'] ); if ( 'ok' === $g['kind'] && 'canceled' === ( $g['data']['status'] ?? '' ) ) return 'ok'; }
 			return $r['kind'];
 		}
-		$old = array_values( array_unique( array_filter( array_merge( (array) ( $sub['old_refs'] ?? array() ), array( (string) ( $sub['ref'] ?? '' ) ) ) ) ) );
+		$old = array_values( array_diff( array_unique( array_filter( array_merge( (array) ( $sub['old_refs'] ?? array() ), array( (string) ( $sub['ref'] ?? '' ) ) ) ) ), array( $want ) ) );
 		$sub['old_refs'] = array_slice( $old, -10 ); $sub['ref'] = $want;
 		self::save_sub( $id, $part, $sub );
 		return 'ok';
@@ -915,8 +915,10 @@ class Digitalisimo_Hosting_Subscriptions {
 		// Una suscripción de 1.0.41 no guardaba su referencia: se toma de Mercado Pago si es de este servicio (R4).
 		if ( $cur && empty( $cur['ref'] ) && '' !== $ref && preg_match( '/^dhs-([0-9a-f]{6})-' . (int) $id . '-' . preg_quote( $part, '/' ) . '$/', $ref, $km ) && in_array( $km[1], self::known_keys(), true ) ) { $cur['ref'] = $ref; self::save_sub( $id, $part, $cur ); }
 		$expect = (string) ( $cur['ref'] ?? self::ref( $id, $part ) );
-		// Las referencias anteriores de ESTA suscripción (antes de tomarla al confirmar la dirección) siguen valiendo.
+		// Las referencias anteriores de ESTA suscripción (antes de tomarla al confirmar la dirección) siguen valiendo, y las de
+		// cualquier clave de este sitio para este servicio y parte (una de 1.0.41 no guardaba «ref»): es nuestra por su id.
 		$accept = array_merge( array( $expect ), array_map( 'strval', (array) ( $cur['old_refs'] ?? array() ) ) );
+		foreach ( self::known_keys() as $kk ) $accept[] = 'dhs-' . $kk . '-' . (int) $id . '-' . $part;
 		if ( '' !== $ref && ! in_array( $ref, $accept, true ) ) { self::log( $id, 'la cuota ' . sanitize_text_field( (string) ( $ap['id'] ?? '' ) ) . ' trae otra referencia («' . sanitize_text_field( substr( $ref, 0, 40 ) ) . '»): no se aplica.' ); return 'ok'; }
 		$status = (string) ( $ap['status'] ?? '' );
 		$pay = (array) ( $ap['payment'] ?? array() );
@@ -1224,6 +1226,24 @@ class Digitalisimo_Hosting_Subscriptions {
 		$P::alert_admin( 'cobro automático no logrado: ' . self::svc( $id, 'domain' ), 'El cobro automático de ' . self::svc( $id, 'domain' ) . ' (vence el ' . self::date( $due ) . ') no se logró: ' . $why . '. Se le mandó al cliente el enlace de pago' . ( $order ? ' del pedido #' . $order->get_id() : '' ) . ' con todas las formas de pago.' );
 	}
 
+	/**
+	 * «Sincronizar» en una suscripción que otra instalación tomó: si ESTE es el sitio real (alguien confirmó la dirección en
+	 * una copia), la recupera: vuelve a poner en Mercado Pago la referencia de aquí y la atiende otra vez.
+	 */
+	public static function reclaim( $id ) {
+		$msg = '';
+		foreach ( self::subs( $id ) as $part => $sub ) {
+			if ( 'moved' !== ( $sub['status'] ?? '' ) ) continue;
+			$sub['status'] = 'authorized'; unset( $sub['moved'] );
+			self::save_sub( $id, $part, $sub );
+			$k = self::take_ownership( $id, $part, true );
+			if ( 'ok' !== $k ) { $sub['status'] = 'moved'; self::save_sub( $id, $part, $sub ); $msg .= 'No se pudo recuperar la suscripción (' . $k . '). '; continue; }
+			self::log( $id, 'la suscripción del ' . $part . ' se recuperó desde esta instalación («Sincronizar»).' );
+			$msg .= 'Suscripción recuperada para esta instalación. ';
+		}
+		return $msg;
+	}
+
 	/** El estado de una suscripción leído de la API. Cancelada o pausada por fuera: vuelve a manual (avisando). */
 	public static function sync_by_id( $sub_id ) {
 		$loc = self::locate( $sub_id );
@@ -1252,7 +1272,7 @@ class Digitalisimo_Hosting_Subscriptions {
 			$sub['status'] = 'moved'; $sub['moved'] = time();
 			self::save_sub( $id, $part, $sub );
 			self::log( $id, 'la suscripción del ' . $part . ' la tomó otra instalación (confirmó su dirección): aquí ya no se aplica ni se cobra nada.' );
-			$P::alert_admin( 'URGENTE: otra instalación tomó la renovación automática de ' . self::svc( $id, 'domain' ), 'Otra instalación de este sitio confirmó su dirección y tomó la suscripción de Mercado Pago de ' . self::svc( $id, 'domain' ) . '. Esta instalación (' . self::site_ident() . ') ya no aplica sus cobros, no le pide pagar al cliente ni lo suspende por esa parte. Si esta es una copia o la instalación vieja, apágala o quita aquí las credenciales de Mercado Pago. Si ESTE es el sitio real, alguien confirmó la dirección en una copia: revisa cuál instalación debe atender los cobros.' );
+			$P::alert_admin( 'URGENTE: otra instalación tomó la renovación automática de ' . self::svc( $id, 'domain' ), 'Otra instalación de este sitio confirmó su dirección y tomó la suscripción de Mercado Pago de ' . self::svc( $id, 'domain' ) . '. Esta instalación (' . self::site_ident() . ') ya no aplica sus cobros, no le pide pagar al cliente ni lo suspende por esa parte. Si esta es una copia o la instalación vieja, apágala o quita aquí las credenciales de Mercado Pago. Si ESTE es el sitio real, alguien confirmó la dirección en una copia: apaga esa copia y pulsa aquí «Sincronizar con Mercado Pago» en el servicio (WooCommerce → Servicios de hosting) para recuperarla.' );
 			return;
 		}
 		if ( 'moved' === $was ) { self::save_sub( $id, $part, $sub ); return; }
@@ -1627,7 +1647,7 @@ class Digitalisimo_Hosting_Subscriptions {
 	}
 
 	public static function on_blocked( $code ) {
-		Digitalisimo_Hosting_Provisioning::alert_admin( 'Mercado Pago rechazó el access token', 'Mercado Pago respondió HTTP ' . (int) $code . ' con el access token de la renovación automática. Se detuvieron todas las llamadas (ningún cobro nuevo, ninguna consulta) hasta que guardes un token correcto en Digitalisimo → Hosting → Renovación automática.' );
+		Digitalisimo_Hosting_Provisioning::alert_admin( 'Mercado Pago rechazó el access token', 'Mercado Pago respondió HTTP ' . (int) $code . ' con el access token de la renovación automática. Se detuvieron todas las llamadas (ningún cobro nuevo, ninguna consulta) hasta que haya un token correcto: ' . ( self::official() ? 'revisa las credenciales del plugin de Mercado Pago (WooCommerce → Ajustes → Pagos → Mercado Pago) y, ya corregidas, marca «Ya corregí la causa» en Digitalisimo → Hosting → Renovación automática.' : 'guárdalo en Digitalisimo → Hosting → Renovación automática.' ) );
 	}
 
 	// ── Ganchos en la renovación de siempre ─────────────────────────────────────────────────────────────────────
@@ -1956,7 +1976,7 @@ class Digitalisimo_Hosting_Subscriptions {
 			$msg = $n . ' invitaciones enviadas.';
 		} else {
 			if ( ! $P::is_service( $id ) ) wp_die( 'Servicio no encontrado.', 404 );
-			if ( 'sync' === $op ) { self::reconcile( $id ); $msg = 'Sincronizado con Mercado Pago.'; }
+			if ( 'sync' === $op ) { $msg = self::reclaim( $id ) . 'Sincronizado con Mercado Pago.'; self::reconcile( $id ); }
 			elseif ( 'invite' === $op ) $msg = self::invite( $id ) ? 'Invitación enviada.' : 'No se pudo enviar la invitación.';
 			else { $r = self::deactivate( $id, 'el administrador' ); $msg = $r['message']; }
 			$P::svc_log( $id, 'Acción manual «' . $op . '» de renovación automática.' );
