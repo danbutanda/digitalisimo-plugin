@@ -7,9 +7,13 @@
  *   también en el mismo segundo; si no, la página) en una instantánea marcada con la huella de su contenido, que se
  *   reutiliza (también con barras invertidas en los ajustes, que se copian sin perderse); el autoguardado más nuevo de
  *   otra persona no se pinta: se avisa en `notice`. Un enlace emitido no cambia con ediciones posteriores.
- * - Historial: las instantáneas vigentes no cuentan contra el límite de revisiones (`wp_revisions_to_keep`), no se
- *   podan (`pre_delete_post`, salvo al borrar la página) y se borran al vencer; una instantánea no es la «última
- *   revisión» con la que WordPress decide si la página cambió.
+ * - Historial: las instantáneas no se podan mientras valen (`pre_delete_post`, salvo al borrar la página) y se borran
+ *   al vencer; una instantánea no es la «última revisión» con la que WordPress decide si la página cambió.
+ * - Poda de WordPress (segunda revisión, N1–N3), con `wp_save_post_revision()` reproducido: una instantánea, vigente o
+ *   vencida, nunca desplaza una revisión real (el enlace vence y luego hay un guardado real; límite por tipo de entrada
+ *   `wp_page_revisions_to_keep`), y con las revisiones apagadas un enlace no las enciende. También en WordPress < 6.2
+ *   (sin `wp_save_post_revision_revisions_before_deletion`). Si no se puede guardar la instantánea, `revision_failed`
+ *   y ningún sello en la revisión del núcleo (N4).
  * - Vigencia: 24 h por defecto, `expires_in_minutes` entre 5 minutos y 7 días (24 h para quien no puede publicar);
  *   valores no finitos dan 24 h sin avisos.
  * - Revocación: cada enlace queda sellado en su instantánea y `post_for()` exige el sello; retirar la página (borrador,
@@ -17,13 +21,26 @@
  * - Seguridad: firma alterada, otra página, revisión de otra página, caducado, caducidad más allá del tope (quitado de la
  *   petición antes del núcleo), sin sello y persona sin permiso (ni revisión nueva ni enlace rehecho).
  * - Revisiones apagadas: el enlace sale igual (el núcleo daba `revision_failed`). Caché de página apagada en la petición.
+ * Con SEGUIR=1 no se detiene en la primera falla: las lista todas (para ver qué falla con el código anterior).
  */
 namespace {
 	error_reporting( E_ALL );
 	define( 'ABSPATH', __DIR__ . '/' );
 	$checks = 0;
-	function check( $ok, $m ) { global $checks; if ( ! $ok ) { fwrite( STDERR, "FALLA: $m\n" ); exit( 1 ); } $checks++; }
-	$GLOBALS['pl'] = array( 'posts' => array(), 'meta' => array(), 'can' => array( 'edit_post' => true, 'publish_pages' => true ), 'user' => 1, 'next' => 500, 'put' => array(), 'actions' => array(), 'deleted' => array() );
+	$failed = 0;
+	function check( $ok, $m ) {
+		global $checks, $failed;
+		if ( ! $ok ) {
+			fwrite( STDERR, "FALLA: $m\n" );
+			if ( ! getenv( 'SEGUIR' ) ) {
+				exit( 1 );
+			}
+			$failed++;
+			return;
+		}
+		$checks++;
+	}
+	$GLOBALS['pl'] = array( 'posts' => array(), 'meta' => array(), 'can' => array( 'edit_post' => true, 'publish_pages' => true ), 'user' => 1, 'next' => 500, 'put' => array(), 'actions' => array(), 'deleted' => array(), 'hooks' => array(), 'keep' => -1, 'put_fail' => false );
 	function is_multisite() { return false; }
 	function get_current_blog_id() { return 1; }
 	function get_current_user_id() { return $GLOBALS['pl']['user']; }
@@ -33,8 +50,29 @@ namespace {
 	function wp_unslash( $v ) { return is_array( $v ) ? array_map( 'wp_unslash', $v ) : ( is_string( $v ) ? stripslashes( $v ) : $v ); }
 	function wp_slash( $v ) { return is_array( $v ) ? array_map( 'wp_slash', $v ) : ( is_string( $v ) ? addslashes( $v ) : $v ); }
 	function normalize_whitespace( $s ) { return trim( preg_replace( '/\s+/', ' ', (string) $s ) ); }
-	function add_action( ...$a ) { return true; }
-	function add_filter( ...$a ) { return true; }
+	// Ganchos como WordPress: se guardan por prioridad y `apply_filters()` los corre en orden con sus argumentos aceptados.
+	function add_filter( $hook, $cb, $prio = 10, $accepted = 1 ) { $GLOBALS['pl']['hooks'][ $hook ][ $prio ][] = array( $cb, $accepted ); return true; }
+	function add_action( $hook, $cb, $prio = 10, $accepted = 1 ) { return add_filter( $hook, $cb, $prio, $accepted ); }
+	function apply_filters( $hook, $value, ...$args ) {
+		$all = $GLOBALS['pl']['hooks'][ $hook ] ?? array();
+		ksort( $all );
+		foreach ( $all as $callbacks ) {
+			foreach ( $callbacks as list( $cb, $accepted ) ) {
+				$value = call_user_func_array( $cb, array_slice( array_merge( array( $value ), $args ), 0, max( 1, (int) $accepted ) ) );
+			}
+		}
+		return $value;
+	}
+	function has_hook( $hook, $cb ) {
+		foreach ( $GLOBALS['pl']['hooks'][ $hook ] ?? array() as $callbacks ) {
+			foreach ( $callbacks as list( $c ) ) {
+				if ( $c === $cb ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
 	function do_action( $hook, ...$a ) { $GLOBALS['pl']['actions'][] = $hook; }
 	function home_url( $p = '' ) { return 'https://sitio.test' . $p; }
 	function add_query_arg( $k, $v, $url ) { return $url . ( false === strpos( $url, '?' ) ? '?' : '&' ) . $k . '=' . $v; }
@@ -96,6 +134,9 @@ namespace {
 	 * metas del núcleo, que pierde las barras invertidas de los ajustes (`copy_elementor_meta()`).
 	 */
 	function _wp_put_post_revision( $post ) {
+		if ( $GLOBALS['pl']['put_fail'] ) {
+			return 0; // Error de la base de datos.
+		}
 		$id = ++$GLOBALS['pl']['next'];
 		$GLOBALS['pl']['posts'][ $id ] = (object) array( 'ID' => $id, 'post_type' => 'revision', 'post_parent' => (int) $post['ID'], 'post_author' => get_current_user_id(), 'post_name' => $post['ID'] . '-revision-v1', 'post_title' => $post['post_title'], 'post_content' => $post['post_content'], 'post_excerpt' => $post['post_excerpt'], 'post_modified_gmt' => $post['post_modified_gmt'] );
 		foreach ( $GLOBALS['pl']['meta'][ (int) $post['ID'] ] ?? array() as $k => $values ) {
@@ -104,16 +145,53 @@ namespace {
 		$GLOBALS['pl']['put'][] = $id;
 		return $id;
 	}
-	/** `$wpdb` mínimo para el recuento de `keep_count()`: instantáneas vigentes de una página. */
+	/**
+	 * Como `wp_save_post_revision()` de WordPress tras un guardado real que cambió la página: si las revisiones están
+	 * encendidas (`wp_revisions_to_keep` y después `wp_{$post_type}_revisions_to_keep`, distinto de 0) guarda una y poda
+	 * las más viejas hasta dejar el límite (en 6.2+, sobre la lista que deja
+	 * `wp_save_post_revision_revisions_before_deletion`; los autoguardados cuentan pero no se borran). El límite base es
+	 * `$GLOBALS['pl']['keep']` (`WP_POST_REVISIONS`).
+	 */
+	function save_like_wordpress( $post_id ) {
+		$post = get_post( $post_id );
+		$keep = static function () use ( $post ) {
+			$num = apply_filters( 'wp_revisions_to_keep', $GLOBALS['pl']['keep'], $post );
+			return (int) apply_filters( "wp_{$post->post_type}_revisions_to_keep", $num, $post );
+		};
+		if ( 0 === $keep() ) {
+			return null; // `wp_revisions_enabled()` falso: ninguna revisión.
+		}
+		$return = _wp_put_post_revision( (array) $post );
+		$num    = $keep();
+		if ( $num < 0 ) {
+			return $return;
+		}
+		$revisions = array_values( array_reverse( wp_get_post_revisions( $post_id ), true ) );
+		if ( version_compare( $GLOBALS['wp_version'], '6.2', '>=' ) ) {
+			$revisions = apply_filters( 'wp_save_post_revision_revisions_before_deletion', $revisions, $post_id );
+		}
+		$delete = count( $revisions ) - $num;
+		if ( $delete < 1 ) {
+			return $return;
+		}
+		foreach ( array_slice( $revisions, 0, $delete ) as $revision ) {
+			if ( false === strpos( $revision->post_name, 'autosave' ) ) {
+				wp_delete_post_revision( $revision->ID );
+			}
+		}
+		return $return;
+	}
+	/** `$wpdb` mínimo para el recuento de `keep_count()`: instantáneas de una página (sólo las vigentes si se pide `ahora`). */
 	$GLOBALS['wpdb'] = new class() {
 		public $posts = 'wp_posts';
 		public $postmeta = 'wp_postmeta';
 		public function prepare( $q, ...$a ) { return $a; }
 		public function get_var( $a ) {
-			list( $parent, $key, $now ) = $a;
+			list( $parent, $key ) = $a;
+			$now = $a[2] ?? PHP_INT_MIN;
 			$n = 0;
 			foreach ( $GLOBALS['pl']['posts'] as $p ) {
-				if ( 'revision' === $p->post_type && (int) $p->post_parent === (int) $parent && (int) ( $GLOBALS['pl']['meta'][ $p->ID ][ $key ][0] ?? 0 ) >= $now ) {
+				if ( 'revision' === $p->post_type && (int) $p->post_parent === (int) $parent && isset( $GLOBALS['pl']['meta'][ $p->ID ][ $key ][0] ) && (int) $GLOBALS['pl']['meta'][ $p->ID ][ $key ][0] >= $now ) {
 					$n++;
 				}
 			}
@@ -238,9 +316,7 @@ namespace {
 	check( 'Sin ajustes' === $text( $claims['revision_id'] ) && ! metadata_exists( 'post', $claims['revision_id'], '_elementor_page_settings' ), 'La instantánea del autoguardado no hereda ajustes de página que él no tiene.' );
 
 	// 3. Historial (I1).
-	$live = count( $snaps( 90 ) );
 	$page = get_post( 90 );
-	check( 3 + $live === Preview_Link::keep_count( 3, $page ) && -1 === Preview_Link::keep_count( -1, $page ) && 0 + $live === Preview_Link::keep_count( 0, $page ), "Las $live instantáneas vigentes no cuentan contra el límite de revisiones." );
 	check( false === Preview_Link::protect( null, get_post( $frozen ) ) && null === Preview_Link::protect( null, get_post( 93 ) ) && null === Preview_Link::protect( null, $page ), 'Una instantánea vigente no se poda; una revisión normal o la página, sí.' );
 	update_metadata( 'post', $first, Preview_Link::SNAPSHOT_UNTIL, time() - 5 );
 	check( null === Preview_Link::protect( null, get_post( $first ) ), 'Una instantánea vencida ya no se protege.' );
@@ -255,6 +331,105 @@ namespace {
 	$GLOBALS['pl']['posts'][90]->post_title = 'Otro título';
 	check( true === Preview_Link::has_changed( false, $snap, get_post( 90 ) ) && false === Preview_Link::has_changed( false, get_post( 93 ), get_post( 90 ) ), 'Con cambios frente a la última real, sí; sin instantánea, lo de WordPress tal cual.' );
 	$GLOBALS['pl']['posts'][90]->post_title = 'Página';
+
+	// 3b. La poda de WordPress (segunda revisión, N1–N4), con los ganchos que registra `init()` en WordPress 6.8.
+	$GLOBALS['wp_version'] = '6.8';
+	$GLOBALS['pl']['hooks'] = array();
+	Preview_Link::reset();
+	Preview_Link::init();
+	$alive = static function ( array $ids ) { return array_values( array_filter( $ids, static function ( $id ) { return null !== get_post( $id ); } ) ); };
+	// Página con sus revisiones reales R1, R2 y R3 (R3 es lo publicado antes del agente) y tres enlaces del agente.
+	$history = static function ( $page ) use ( $post, $run, &$core ) {
+		$post( $page, 0, 'poda-' . $page, 'R3', '2026-11-20 10:00:00' );
+		$post( $page + 1, $page, $page . '-revision-v1', 'R1', '2026-11-18 10:00:00' );
+		$post( $page + 2, $page, $page . '-revision-v1', 'R2', '2026-11-19 10:00:00' );
+		$post( $page + 3, $page, $page . '-revision-v1', 'R3', '2026-11-20 10:00:00' );
+		$core['rev'] = $page + 3;
+		$links       = array();
+		foreach ( array( 1, 2, 3 ) as $n ) {
+			$post( $page + 9, $page, $page . '-autosave-v1', "Agente $n", "2026-11-21 1$n:00:00", 1 );
+			$links[] = $run( array( 'post_id' => $page ) );
+		}
+		// El agente descarta su autoguardado (no cuenta en la poda: así el resultado es el de un sitio sin enlaces).
+		unset( $GLOBALS['pl']['posts'][ $page + 9 ], $GLOBALS['pl']['meta'][ $page + 9 ] );
+		return $links;
+	};
+	// Guardado real de la dueña (R4): la página cambia y WordPress guarda y poda.
+	$real = static function ( $page ) {
+		$GLOBALS['pl']['posts'][ $page ]->post_modified_gmt = '2026-11-22 10:00:00';
+		$GLOBALS['pl']['meta'][ $page ]['_elementor_data']  = array( '[{"t":"R4"}]' );
+		return save_like_wordpress( $page );
+	};
+	$expire = static function ( $page ) use ( $snaps ) {
+		foreach ( $snaps( $page ) as $id ) {
+			update_metadata( 'post', $id, Preview_Link::SNAPSHOT_UNTIL, time() - 10 );
+		}
+	};
+	// N1: límite de 3; los enlaces vencen (nadie pide otro) y después hay un guardado real.
+	$GLOBALS['pl']['keep'] = 3;
+	$history( 200 );
+	check( 3 === count( $snaps( 200 ) ), 'N1: tres enlaces del agente, tres instantáneas.' );
+	$expire( 200 );
+	$r4 = $real( 200 );
+	check( array( 202, 203, $r4 ) === $alive( array( 201, 202, 203, $r4 ) ), 'N1: el enlace vence y luego hay un guardado real: las revisiones reales R2 y R3 sobreviven junto a R4 (como sin enlaces); sólo R1 se poda.' );
+	check( array() === $snaps( 200 ), 'N1: y las instantáneas vencidas se borran en esa poda (no quedan borradores del agente con «Restaurar»).' );
+	// Mientras valen, tampoco desplazan revisiones reales.
+	$history( 205 );
+	$r4 = $real( 205 );
+	check( array( 207, 208, $r4 ) === $alive( array( 206, 207, 208, $r4 ) ) && 3 === count( $snaps( 205 ) ), 'Enlaces vigentes y un guardado real: R2, R3 y R4 sobreviven y las tres instantáneas siguen.' );
+	// N2: límite por tipo de entrada (`wp_page_revisions_to_keep` = 3, después del general) con tres enlaces vigentes.
+	$GLOBALS['pl']['keep'] = -1;
+	add_filter( 'wp_page_revisions_to_keep', static function () { return 3; } );
+	$links = $history( 210 );
+	$r4    = $real( 210 );
+	check( array( 212, 213, $r4 ) === $alive( array( 211, 212, 213, $r4 ) ), 'N2: con un límite por tipo de entrada, las revisiones reales R2 y R3 sobreviven junto a R4.' );
+	check( 3 === count( $snaps( 210 ) ) && 210 === Preview_Link::post_for( $token( end( $links ) ) ), 'N2: y las instantáneas vigentes siguen, con sus enlaces.' );
+	$expire( 210 );
+	$GLOBALS['pl']['posts'][210]->post_modified_gmt = '2026-11-23 10:00:00';
+	$GLOBALS['pl']['meta'][210]['_elementor_data']  = array( '[{"t":"R5"}]' );
+	$r5 = save_like_wordpress( 210 );
+	check( array( 213, $r4, $r5 ) === $alive( array( 212, 213, $r4, $r5 ) ) && array() === $snaps( 210 ), 'N2: al vencer, otro guardado las borra y poda sólo la revisión real más vieja.' );
+	unset( $GLOBALS['pl']['hooks']['wp_page_revisions_to_keep'] );
+	// N3: revisiones apagadas (WP_POST_REVISIONS = 0) con un enlace vigente: un guardado real no crea revisiones.
+	$GLOBALS['pl']['keep'] = 0;
+	$post( 220, 0, 'apagadas', 'Publicada', '2026-11-20 10:00:00' );
+	$post( 229, 220, '220-autosave-v1', 'Agente', '2026-11-21 10:00:00', 1 );
+	$core['rev'] = 229;
+	$out         = $run( array( 'post_id' => 220 ) );
+	$before      = count( $GLOBALS['pl']['put'] );
+	check( is_array( $out ) && 1 === count( $snaps( 220 ) ), 'N3: con las revisiones apagadas el enlace sale con su instantánea.' );
+	check( null === $real( 220 ) && count( $GLOBALS['pl']['put'] ) === $before, 'N3: un enlace vigente no enciende las revisiones: el guardado real no crea ninguna.' );
+	$GLOBALS['pl']['keep'] = -1;
+	// N4: si no se puede guardar la instantánea, `revision_failed`; nunca la revisión del núcleo (aquí, el autoguardado
+	// de otra persona: «la última revisión por número»), y sin sello.
+	$post( 230, 0, 'fallo', 'Publicada', '2026-11-20 10:00:00' );
+	$post( 231, 230, '230-autosave-v1', 'Ajeno', '2026-11-21 10:00:00', 2 );
+	$core['rev']                 = 231;
+	$GLOBALS['pl']['put_fail']   = true;
+	$out                         = $run( array( 'post_id' => 230 ) );
+	$GLOBALS['pl']['put_fail']   = false;
+	check( $out instanceof WP_Error && 'revision_failed' === $out->code, 'N4: si _wp_put_post_revision() falla, el enlace da revision_failed (no usa la revisión del núcleo).' );
+	check( array() === get_metadata( 'post', 231, Preview_Link::SITE_META, false ) && array() === $snaps( 230 ), 'N4: y el autoguardado ajeno que dio el núcleo no queda sellado.' );
+	// Los ganchos de WordPress 6.2+: la poda pasa por el filtro; el límite no se toca (revisiones apagadas siguen apagadas).
+	check( has_hook( 'wp_save_post_revision_revisions_before_deletion', array( Preview_Link::class, 'before_pruning' ) ) && ! has_hook( 'wp_revisions_to_keep', array( Preview_Link::class, 'keep_count' ) ), 'WordPress 6.2+: init() registra el filtro de antes de la poda y no cambia el límite de revisiones.' );
+	// WordPress < 6.2 (sin el filtro de antes de la poda): el límite cuenta todas las instantáneas, vigentes o vencidas.
+	$GLOBALS['wp_version'] = '6.1';
+	$GLOBALS['pl']['hooks'] = array();
+	Preview_Link::reset();
+	Preview_Link::init();
+	check( has_hook( 'wp_revisions_to_keep', array( Preview_Link::class, 'keep_count' ) ), 'WordPress < 6.2: init() corrige el límite de revisiones.' );
+	$GLOBALS['pl']['keep'] = 3;
+	$history( 240 );
+	$expire( 240 );
+	$r4 = $real( 240 );
+	check( array( 242, 243, $r4 ) === $alive( array( 241, 242, 243, $r4 ) ), 'WordPress < 6.2: el enlace vence y luego hay un guardado real: R2, R3 y R4 sobreviven.' );
+	$page240 = get_post( 240 );
+	check( 0 === Preview_Link::keep_count( 0, $page240 ) && -1 === Preview_Link::keep_count( -1, $page240 ) && 3 + count( $snaps( 240 ) ) === Preview_Link::keep_count( 3, $page240 ), 'WordPress < 6.2: con las revisiones apagadas o sin límite, el valor tal cual; con límite, más las instantáneas.' );
+	$GLOBALS['pl']['keep'] = -1;
+	$GLOBALS['wp_version'] = '6.8';
+	$GLOBALS['pl']['hooks'] = array();
+	Preview_Link::reset();
+	Preview_Link::init();
 
 	// 4. Revocación (I3).
 	$out = $run( array( 'post_id' => 90 ) );
@@ -327,5 +502,9 @@ namespace {
 	check( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE && in_array( 'litespeed_control_set_nocache', $GLOBALS['pl']['actions'], true ), 'La petición del enlace no se guarda en la caché de página (DONOTCACHEPAGE y LiteSpeed).' );
 	check( false !== strpos( (string) file_get_contents( __DIR__ . '/../digitalisimo-elements/modules/digitalisimo-mcp/class-preview-link.php' ), "self::no_page_cache();" ), 'request() la apaga en cuanto el token es válido.' );
 
-	echo "Elements, enlace de vista previa (contenido de quien lo pide, historial, vigencia, revocación, seguridad y caché): $checks comprobaciones correctas.\n";
+	if ( $failed ) {
+		fwrite( STDERR, "$failed fallas, $checks comprobaciones correctas.\n" );
+		exit( 1 );
+	}
+	echo "Elements, enlace de vista previa (contenido de quien lo pide, historial y poda, vigencia, revocación, seguridad y caché): $checks comprobaciones correctas.\n";
 }

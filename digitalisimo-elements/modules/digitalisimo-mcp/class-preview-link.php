@@ -31,7 +31,8 @@ defined( 'ABSPATH' ) || exit;
  *
  * Al emitirlo (`wrap_ability()`, `finish()`): la instantánea es el contenido más reciente de quien lo pide (su
  * autoguardado si es tan nuevo o más que la página, o la página: `snapshot()`), congelado en una revisión marcada que
- * se reutiliza por su huella, no cuenta contra el límite de revisiones, no se poda mientras vale y se borra al vencer;
+ * se reutiliza por su huella, nunca cuenta contra el límite de revisiones ni desplaza revisiones reales (tampoco con
+ * un límite por tipo de entrada: `before_pruning()`), no se poda mientras vale y se borra al vencer;
  * el enlace dura 24 h por defecto (`expires_in_minutes`, de 5 minutos a 7 días; 24 h para quien no puede publicar) y
  * queda sellado en la instantánea: deja de valer al revocarlo, al retirar la página (borrador, privada, papelera…) o al pasar del tope
  * (`too_far()`). La respuesta del enlace no se guarda en las cachés de página (`no_page_cache()`).
@@ -113,7 +114,10 @@ final class Preview_Link {
 		add_filter( 'wp_register_ability_args', array( __CLASS__, 'wrap_ability' ), PHP_INT_MAX, 2 );
 		add_action( 'shutdown', array( __CLASS__, 'shutdown' ), 0 );
 		add_action( 'transition_post_status', array( __CLASS__, 'on_status' ), 10, 3 );
-		add_filter( 'wp_revisions_to_keep', array( __CLASS__, 'keep_count' ), PHP_INT_MAX, 2 );
+		add_filter( 'wp_save_post_revision_revisions_before_deletion', array( __CLASS__, 'before_pruning' ), PHP_INT_MAX, 2 );
+		if ( ! self::prunes_by_filter() ) {
+			add_filter( 'wp_revisions_to_keep', array( __CLASS__, 'keep_count' ), PHP_INT_MAX, 2 );
+		}
 		add_filter( 'pre_delete_post', array( __CLASS__, 'protect' ), 10, 3 );
 		add_action( 'before_delete_post', array( __CLASS__, 'deleting' ), 10, 1 );
 		add_filter( 'wp_save_post_revision_post_has_changed', array( __CLASS__, 'has_changed' ), 10, 3 );
@@ -408,11 +412,10 @@ final class Preview_Link {
 		self::purge( $post_id );
 		$expires  = time() + 60 * self::minutes( $input[ self::TTL_ARG ] ?? null, self::can_publish( $post ) ? self::TTL_MAX : self::TTL_DEFAULT );
 		$revision = self::snapshot( $post_id, $expires );
+		// Sin instantánea propia, nunca la revisión del núcleo: puede ser el autoguardado de otra persona (cambia con cada
+		// edición) y, sin `SNAPSHOT_UNTIL`, ni `revoke()` ni `on_status()` le quitarían el sello.
 		if ( $revision <= 0 ) {
-			if ( (int) $result['revision_id'] <= 0 ) {
-				return new \WP_Error( 'revision_failed', 'Could not create a preview snapshot for this post.', array( 'status' => 500 ) );
-			}
-			$revision = (int) $result['revision_id'];
+			return new \WP_Error( 'revision_failed', 'Could not create a preview snapshot for this post.', array( 'status' => 500 ) );
 		}
 		$arg  = Css_Sync::key( 'token' );
 		$base = isset( $result['url'] ) && is_string( $result['url'] ) && '' !== $result['url'] ? remove_query_arg( $arg, $result['url'] ) : home_url( '/' );
@@ -462,7 +465,7 @@ final class Preview_Link {
 	 * el propio autoguardado (que cambia con cada edición y se borra al publicar). La instantánea es una revisión marcada
 	 * (`SNAPSHOT_HASH` con la huella del contenido, `SNAPSHOT_UNTIL` con su vigencia): se reutiliza la que ya guarda ese
 	 * contenido (y se alarga su vigencia), no cuenta contra el límite de revisiones ni se poda mientras vale
-	 * (`keep_count()`, `protect()`) y se borra al vencer (`purge()`). 0 si no se pudo.
+	 * (`before_pruning()`, `protect()`) y se borra al vencer (`purge()`, `before_pruning()`). 0 si no se pudo.
 	 */
 	public static function snapshot( int $post_id, int $until ): int {
 		$post = get_post( $post_id );
@@ -576,17 +579,60 @@ final class Preview_Link {
 		self::revoke( (int) $post->ID );
 	}
 
-	/** `wp_revisions_to_keep`: las instantáneas vigentes no cuentan contra el límite de revisiones de la página. */
+	/**
+	 * `wp_save_post_revision_revisions_before_deletion` (WordPress 6.2+), la lista que poda `wp_save_post_revision()`
+	 * tras un guardado (de la más vieja a la más nueva; borra las primeras hasta dejar el límite): las instantáneas salen
+	 * de la lista, así que nunca cuentan contra el límite ni ocupan el sitio de una revisión real, sea cual sea el filtro
+	 * que lo fijó (`wp_revisions_to_keep` o `wp_{$post_type}_revisions_to_keep`, que va después). Las vigentes se quedan;
+	 * las vencidas (o revocadas) se borran aquí mismo. Sin esto, una instantánea vencida, más nueva que las revisiones
+	 * reales, hacía que la poda se llevara las reales (lo publicado antes del agente) y dejara borradores del agente.
+	 *
+	 * @param mixed $revisions Revisiones de la página (también los autoguardados).
+	 * @param int   $post_id   La página.
+	 */
+	public static function before_pruning( $revisions, $post_id = 0 ) {
+		if ( ! is_array( $revisions ) ) {
+			return $revisions;
+		}
+		$now  = time();
+		$kept = array();
+		foreach ( $revisions as $revision ) {
+			$until = self::until( $revision );
+			if ( $until <= 0 ) {
+				$kept[] = $revision;
+			} elseif ( $until < $now && function_exists( 'wp_delete_post_revision' ) ) {
+				wp_delete_post_revision( (int) $revision->ID );
+			}
+		}
+		return $kept;
+	}
+
+	/**
+	 * ¿Pasa la poda de revisiones por `wp_save_post_revision_revisions_before_deletion` (WordPress 6.2+)? Sin versión
+	 * conocida, sí (el plugin pide 6.8 y el MCP, la API de habilidades de 6.9).
+	 */
+	public static function prunes_by_filter(): bool {
+		$version = isset( $GLOBALS['wp_version'] ) && is_string( $GLOBALS['wp_version'] ) ? $GLOBALS['wp_version'] : '';
+		return '' === $version || version_compare( $version, '6.2', '>=' );
+	}
+
+	/**
+	 * `wp_revisions_to_keep`, sólo en WordPress < 6.2 (sin `before_pruning()`): el límite más todas las instantáneas de la
+	 * página, vigentes o vencidas, para que la poda nunca quite por ellas una revisión real. Las vencidas que caen en la
+	 * poda se borran (dejan una revisión real de más, nunca de menos) y las demás, al emitir otro enlace (`purge()`). Un
+	 * límite por tipo de entrada (`wp_{$post_type}_revisions_to_keep`, después de éste) no se corrige aquí. Con las
+	 * revisiones apagadas (0) o sin límite (-1), el valor tal cual: un enlace no las enciende.
+	 */
 	public static function keep_count( $num, $post = null ) {
-		if ( ! is_numeric( $num ) || (int) $num < 0 || ! is_object( $post ) || empty( $post->ID ) ) {
+		if ( ! is_numeric( $num ) || (int) $num <= 0 || ! is_object( $post ) || empty( $post->ID ) ) {
 			return $num;
 		}
 		global $wpdb;
 		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
 			return $num;
 		}
-		$live = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID WHERE p.post_parent = %d AND p.post_type = 'revision' AND m.meta_key = %s AND CAST(m.meta_value AS SIGNED) >= %d", (int) $post->ID, self::SNAPSHOT_UNTIL, time() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		return (int) $num + $live;
+		$snapshots = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT p.ID) FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID WHERE p.post_parent = %d AND p.post_type = 'revision' AND m.meta_key = %s", (int) $post->ID, self::SNAPSHOT_UNTIL ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return (int) $num + $snapshots;
 	}
 
 	/**
