@@ -1226,7 +1226,8 @@ final class Package {
 	/**
 	 * ¿Queda la marca propia EN VIGOR en todos los sitios de la red? (estado de cada sitio: con su valor propio o heredado
 	 * de la red, y ni bloqueada por complementos ni no disponible). Con más de `$limit` sitios no se recorre y se responde
-	 * que no: los originales se quedan. Sin paquete transformado no hay originales que retirar: responde que no sin recorrer
+	 * que no: los originales se quedan. Sólo lee: la lista de complementos en caché de cada sitio, sin calcularla ni
+	 * escribirla (un sitio sin ella cuenta como apagado). Sin paquete transformado no hay originales que retirar: responde que no sin recorrer
 	 * la red (cada `Toggle::status()` escribiría el transitorio de complementos en cada sitio).
 	 */
 	public static function network_all_on( int $limit = 500 ): bool {
@@ -1249,7 +1250,9 @@ final class Package {
 			switch_to_blog( (int) $id );
 			Toggle::reset();
 			// El estado en vigor, no sólo el valor guardado (I-5): bloqueada o no disponible, el sitio usa los originales.
-			$all = 'on' === Toggle::status()['state'];
+			// Sólo con la lista de complementos que el sitio ya tiene en caché: recorrer la red no la calcula ni escribe un
+			// transitorio en cada sitio; un sitio sin la lista cuenta como apagado (los originales se quedan).
+			$all = 'on' === Toggle::status( false, true )['state'];
 			restore_current_blog();
 			if ( ! $all ) {
 				break;

@@ -91,10 +91,15 @@ check( array() === $trace, 'K1 ningún archivo que se pueda pedir por URL lleva 
 function apply_filters( $t, $v ) {
 	return isset( $GLOBALS['filters'][ $t ] ) ? $GLOBALS['filters'][ $t ] : $v;
 }
+$GLOBALS['transient_writes'] = 0;
 function get_transient( $k ) {
-	return false;
+	return $GLOBALS['transients'][ $GLOBALS['blog'] ?? 1 ][ $k ] ?? false;
 }
-function set_transient() {
+function set_transient( $k, $v = null, $t = 0 ) {
+	if ( ! empty( $GLOBALS['multisite'] ) ) {
+		$GLOBALS['transient_writes']++;
+		$GLOBALS['transients'][ $GLOBALS['blog'] ?? 1 ][ $k ] = $v;
+	}
 	return true;
 }
 function get_file_data() {
@@ -310,6 +315,15 @@ $GLOBALS['blogs']     = array(
 );
 check( Package::deploy() && false === Package::remove_originals() && ! is_file( $base . '/.retirar' ), 'K7 en una red con un sitio apagado, los originales se quedan' );
 $GLOBALS['blogs'][2][ \Digitalisimo\Elements\Marca\Toggle::OPTION ] = array( 'mode' => 'on' );
+// Recorrer la red sólo lee la lista de complementos en caché de cada sitio (revisión F3): nunca la calcula ni la escribe.
+$GLOBALS['transients']       = array();
+$GLOBALS['transient_writes'] = 0;
+$GLOBALS['filters']['digitalisimo_elements_marca_editor_ready'] = true;
+check( false === Package::remove_originals() && 0 === $GLOBALS['transient_writes'] && ! is_file( $base . '/.retirar' ), 'K7 (F3) recorrer la red no escribe el transitorio de complementos en cada sitio; sin la lista en caché, el sitio cuenta como apagado', $GLOBALS['transient_writes'] );
+$key7 = md5( '#digitalisimo-theme|digitalisimo-theme' );
+foreach ( array( 1, 2 ) as $b7 ) {
+	$GLOBALS['transients'][ $b7 ][ \Digitalisimo\Elements\Marca\Addons::CACHE ] = array( 'key' => $key7, 'list' => array() );
+}
 $GLOBALS['filters']['digitalisimo_elements_marca_editor_ready'] = false;
 check( false === Package::remove_originals() && ! is_file( $base . '/.retirar' ), 'K7 (I-5) con todos en «on» pero la marca no disponible (paquete sin el editor validado), se quedan' );
 $GLOBALS['filters']['digitalisimo_elements_marca_editor_ready'] = true;
