@@ -94,8 +94,16 @@ class Digitalisimo_Hosting_Charger_Automatic implements Digitalisimo_Hosting_Cha
 	public function id() { return 'automatic'; }
 	public function store_driven() { return true; }
 
-	/** ¿Se puede elegir? Sólo con la constante en wp-config.php (el permiso de Mercado Pago ya concedido). */
+	/** ¿La constante está en wp-config.php (el permiso de Mercado Pago ya concedido)? */
 	public static function allowed() { return defined( 'DIGITALISIMO_MP_AUTOMATIC_PAYMENTS' ) && DIGITALISIMO_MP_AUTOMATIC_PAYMENTS; }
+
+	/**
+	 * ¿Esta versión puede cobrar con Pagos automáticos? Todavía NO: la respuesta de /v1/orders (estado `processed`, el pago
+	 * con id de la orden y no de /v1/payments) no se ha verificado en sandbox, y aplicar un cobro sin confirmarlo es cobrar
+	 * sin renovar (revisión final, A4). Hasta entonces la vía queda cerrada aunque se defina la constante.
+	 */
+	const VERIFIED = false;
+	public static function usable() { return self::VERIFIED && self::allowed(); }
 
 	public function enroll( array $plan, $token ) {
 		$c = $this->api->create_customer( array( 'email' => (string) $plan['email'] ), Digitalisimo_Hosting_MercadoPago::idem( 'customer|' . $plan['ref'] . '|' . $plan['email'] ) );

@@ -60,6 +60,9 @@ check( ! $S::on() && array() === $S::subs( $s ) && 'manual' === $S::billing( $s 
 $exp = (int) $P::svc( $s, 'expires' );
 $r = $S::activate( $s, array( 'main' => mp_token() ) );
 check( ! $r['ok'] && 503 === $r['status'] && ! $GLOBALS['mp']['calls'], 'Apagada, activar no llama a Mercado Pago' );
+$GLOBALS['mails'] = array();
+$res = $S::account_action( new Digi_Test_REST_Request( array( 'service' => $s, 'op' => 'cancel' ) ) );
+check( 503 === $res->status && '' === (string) $P::svc( $s, 'billing' ) && ! mails_to( 'ana@anual.com' ), 'Apagada, la REST de Mi cuenta no hace nada: ni correo ni meta (revisión final, M2)' );
 $S::store( array( 'enabled' => 1, 'mode' => 'test', 'test_access_token' => $GLOBALS['mp']['token'], 'test_public_key' => 'TEST-pub-abc', 'webhook_secret' => SECRET ) );
 check( $S::on() && $GLOBALS['mp']['token'] === $S::access_token() && SECRET === $S::webhook_secret(), 'Encendida con su access token y su clave secreta' );
 $raw = json_encode( get_option( $S::OPTION ) );
@@ -91,7 +94,7 @@ check( 200 === $res->status && $res->data['ok'], 'El dueño la activa desde Mi c
 $c = mp_calls( 'POST', '/preapproval' );
 $b = $c[0]['body'];
 check( 1 === count( $c ) && $c[0]['auth_ok'] && ! $c[0]['in_url'] && '' !== $c[0]['idem'], 'Una sola suscripción, con el token en la cabecera (nunca en la URL) y clave de idempotencia' );
-check( 'authorized' === $b['status'] && $tok === $b['card_token_id'] && 'ana@anual.com' === $b['payer_email'] && 'dhs-' . $s . '-main' === $b['external_reference'] && 12 === $b['auto_recurring']['frequency'] && 'months' === $b['auto_recurring']['frequency_type'] && 2330.44 === $b['auto_recurring']['transaction_amount'] && 'MXN' === $b['auto_recurring']['currency_id'], 'POST /preapproval: autorizada con la tarjeta, el correo de facturación, la referencia del servicio, cada 12 meses y 2,330.44 MXN' );
+check( 'authorized' === $b['status'] && $tok === $b['card_token_id'] && 'ana@anual.com' === $b['payer_email'] && $S::ref( $s, 'main' ) === $b['external_reference'] && 12 === $b['auto_recurring']['frequency'] && 'months' === $b['auto_recurring']['frequency_type'] && 2330.44 === $b['auto_recurring']['transaction_amount'] && 'MXN' === $b['auto_recurring']['currency_id'], 'POST /preapproval: autorizada con la tarjeta, el correo de facturación, la referencia del servicio, cada 12 meses y 2,330.44 MXN' );
 check( near( strtotime( $b['auto_recurring']['start_date'] ), $exp - 12 * DAY_IN_SECONDS ) && strtotime( $b['auto_recurring']['end_date'] ) > strtotime( '+9 years' ), 'El primer cobro 12 días antes del vencimiento (con fecha de fin, sin la cual Mercado Pago ignora la de inicio)' );
 check( 'auto' === $S::billing( $s ) && 'Visa •••• 4242' === $S::card_text( $s ), 'El servicio renueva solo con Visa •••• 4242 (sólo marca y últimos 4)' );
 $m = last_mail( 'ana@anual.com' );
@@ -221,7 +224,7 @@ check( $r['ok'] && $before + 1 === count( $pre ) && isset( $r['errors']['domain'
 check( ! $S::covers( $sm, 'domain', $P::domain_due( $sm ) ) && $S::covers( $sm, 'main', (int) $P::svc( $sm, 'expires' ) ), 'El dominio sigue con enlace hasta activarlo' );
 $r = $S::activate( $sm, array( 'domain' => mp_token() ) );
 $pre = mp_calls( 'POST', '/preapproval' );
-check( $r['ok'] && $before + 2 === count( $pre ) && 12 === end( $pre )['body']['auto_recurring']['frequency'] && 590.44 === end( $pre )['body']['auto_recurring']['transaction_amount'] && 'dhs-' . $sm . '-domain' === end( $pre )['body']['external_reference'], 'Después, el dominio: su propia suscripción anual con su precio de renovación' );
+check( $r['ok'] && $before + 2 === count( $pre ) && 12 === end( $pre )['body']['auto_recurring']['frequency'] && 590.44 === end( $pre )['body']['auto_recurring']['transaction_amount'] && $S::ref( $sm, 'domain' ) === end( $pre )['body']['external_reference'], 'Después, el dominio: su propia suscripción anual con su precio de renovación' );
 $st = buy( 73, 'trianual.com' );
 $pt = $S::parts( $st );
 check( 12 === $pt['main']['freq'] && 72 === $pt['main']['products']['hosting_product'] && 1740.0 === $S::estimate( $st, 'main' ) && isset( $pt['domain'] ), 'Trianual: renueva cada año a la tarifa anual (1,740.00 con IVA), con el dominio aparte' );
@@ -290,9 +293,9 @@ check( false !== strpos( $page, 'anual.com' ) && 'TEST-pub-abc' === $GLOBALS['lo
 $GLOBALS['mp']['mode'] = 'auth';
 $n = count( $GLOBALS['mp']['calls'] );
 $S::reconcile( $sa );
-check( $n + 1 === count( $GLOBALS['mp']['calls'] ) && Digitalisimo_Hosting_MercadoPago::from_settings()->stopped() && preg_grep( '/Mercado Pago rechazó el access token/', array_column( mails_to( 'admin@tienda.test' ), 'subject' ) ), 'Un 401 detiene todo y avisa al dueño' );
+check( $n + 2 === count( $GLOBALS['mp']['calls'] ) && '/users/me' === end( $GLOBALS['mp']['calls'] )['path'] && Digitalisimo_Hosting_MercadoPago::from_settings()->stopped() && preg_grep( '/Mercado Pago rechazó el access token/', array_column( mails_to( 'admin@tienda.test' ), 'subject' ) ), 'Un 401 detiene todo y avisa al dueño' );
 $S::reconcile( $sa ); $S::daily(); $S::activate( buy( 72, 'otro401.com' ), array( 'main' => mp_token() ) );
-check( $n + 1 === count( $GLOBALS['mp']['calls'] ), 'Con la parada, ninguna llamada más (ni la conciliación ni un alta): nunca se reintenta con una clave mala' );
+check( $n + 2 === count( $GLOBALS['mp']['calls'] ), 'Con la parada, ninguna llamada más (ni la conciliación ni un alta): nunca se reintenta con una clave mala' );
 $GLOBALS['mp']['mode'] = '';
 $S::store( array( 'unblock' => 1 ) );
 check( ! Digitalisimo_Hosting_MercadoPago::from_settings()->stopped(), '«Ya corregí la causa» quita la parada' );
@@ -321,8 +324,9 @@ $S::store( array( 'charger' => 'automatic' ) );
 check( 'preapproval' === $S::settings()['charger'] && 'preapproval' === $S::charger()->id(), 'Sin la constante DIGITALISIMO_MP_AUTOMATIC_PAYMENTS no se puede elegir Pagos automáticos' );
 define( 'DIGITALISIMO_MP_AUTOMATIC_PAYMENTS', true );
 $S::store( array( 'charger' => 'automatic' ) );
-check( 'automatic' === $S::charger()->id() && $S::charger()->store_driven(), 'Con la constante (permiso de Mercado Pago concedido), sí' );
-$r = $S::charger()->charge( array( 'customer' => '1234-cust', 'card' => '9876', 'method' => 'visa' ), 2330.44, 'MXN', 'dhs-1-main', Digitalisimo_Hosting_MercadoPago::idem( 'x' ) );
+ob_start(); $S::settings_section(); $html = ob_get_clean();
+check( 'preapproval' === $S::charger()->id() && 'preapproval' === $S::settings()['charger'] && false !== strpos( $html, 'todavía no aplica sus cobros' ) && ! Digitalisimo_Hosting_Charger_Automatic::usable(), 'Con la constante tampoco: esta versión no aplica los cobros de /v1/orders, así que la vía queda cerrada y se dice (revisión final, A4)' );
+$r = ( new Digitalisimo_Hosting_Charger_Automatic( $S::api() ) )->charge( array( 'customer' => '1234-cust', 'card' => '9876', 'method' => 'visa' ), 2330.44, 'MXN', 'dhs-1-main', Digitalisimo_Hosting_MercadoPago::idem( 'x' ) );
 $o = end( $GLOBALS['mp']['orders'] ); $call = end( $GLOBALS['mp']['calls'] );
 check( 'ok' === $r['kind'] && '2330.44' === $o['total_amount'] && '1234-cust' === $o['payer']['customer_id'] && 'merchant' === $o['transactions']['payments'][0]['stored_credential']['payment_initiator'] && '' !== $call['idem'], 'El cobro de Pagos automáticos va a /v1/orders iniciado por el comercio, con clave de idempotencia' );
 $S::store( array( 'charger' => 'preapproval' ) );
@@ -336,10 +340,10 @@ $sl = buy( 72, 'perdida.com' );
 $GLOBALS['mp']['mode'] = 'lose_create';
 $r1 = $S::activate( $sl, array( 'main' => mp_token() ) );
 $r2 = $S::activate( $sl, array( 'main' => mp_token() ) );
-$mine = array_filter( $GLOBALS['mp']['pre'], function ( $x ) use ( $sl ) { return 'dhs-' . $sl . '-main' === $x['external_reference']; } );
+$mine = array_filter( $GLOBALS['mp']['pre'], function ( $x ) use ( $sl, $S ) { return $S::ref( $sl, 'main' ) === $x['external_reference']; } );
 check( ! $r1['ok'] && $r2['ok'] && 1 === count( $mine ) && key( $mine ) === $S::sub( $sl, 'main' )['id'], 'Si la respuesta al crear se pierde, el segundo intento adopta la suscripción que Mercado Pago ya creó (nunca dos)' );
 $dupid = '2c938084dupdupdupdupdupdupdup0001';
-$GLOBALS['mp']['pre'][ $dupid ] = array( 'id' => $dupid, 'collector_id' => 999, 'status' => 'authorized', 'external_reference' => 'dhs-' . $sl . '-main', 'auto_recurring' => array( 'frequency' => 12, 'transaction_amount' => 2330.44, 'currency_id' => 'MXN' ), 'next_payment_date' => mp_iso( time() ) );
+$GLOBALS['mp']['pre'][ $dupid ] = array( 'id' => $dupid, 'collector_id' => 999, 'status' => 'authorized', 'external_reference' => $S::ref( $sl, 'main' ), 'auto_recurring' => array( 'frequency' => 12, 'transaction_amount' => 2330.44, 'currency_id' => 'MXN' ), 'next_payment_date' => mp_iso( time() ) );
 $orph = mp_ap( $dupid, 'approved', 'processed', 2330.44, time() );
 $n_orders = count( $GLOBALS['orders'] );
 mp_webhook( 'subscription_authorized_payment', $orph, SECRET ); digi_run_queue();
@@ -363,5 +367,107 @@ $ccall = count( mp_calls( 'PUT', '/preapproval' ) );
 $GLOBALS['mp']['pre'][ $S::sub( $sd, 'main' )['id'] ]['status'] = 'canceled';
 $rd = $S::deactivate( $sd, 'la prueba' );
 check( $rd['ok'] && 'manual' === $S::billing( $sd ), 'Cancelar una suscripción que Mercado Pago ya tenía cancelada (400) se confirma con una consulta y no deja nada vivo' );
+
+// ── 17. Revisión final: índice perdido, API sin respuesta, fechas en el borde, autoservicio, pausas y demás ──────
+// A1: con el índice perdido, la cuota de la suscripción PROPIA se aplica (nunca se cancela ni se reembolsa).
+$sx = buy( 72, 'indice.com' );
+$ex = (int) $P::svc( $sx, 'expires' );
+$S::activate( $sx, array( 'main' => mp_token() ) );
+$subx = $S::sub( $sx, 'main' );
+delete_option( $S::INDEX );
+$apx = mp_ap( $subx['id'], 'approved', 'processed', null, $ex - 12 * DAY_IN_SECONDS );
+$nref = count( $GLOBALS['mp']['refunds'] );
+mp_webhook( 'subscription_authorized_payment', $apx, SECRET ); digi_run_queue();
+check( 'authorized' === $GLOBALS['mp']['pre'][ $subx['id'] ]['status'] && $nref === count( $GLOBALS['mp']['refunds'] ) && near( (int) $P::svc( $sx, 'expires' ), strtotime( '+1 year', $ex ) ) && array( $sx, 'main' ) === $S::locate( $subx['id'] ), 'Con el índice perdido, la cuota de la suscripción vigente se aplica (se busca en los servicios y se repone el índice), sin cancelar ni reembolsar (A1)' );
+// A2: Mercado Pago cobró pero la API contesta 401: nada se le pide al cliente, se avisa al dueño y se retiene.
+$sr = buy( 72, 'rotado.com' );
+$er = (int) $P::svc( $sr, 'expires' );
+$S::activate( $sr, array( 'main' => mp_token() ) );
+mp_ap( $S::sub( $sr, 'main' )['id'], 'approved', 'processed', null, $er - 12 * DAY_IN_SECONDS );
+$GLOBALS['mp']['mode'] = 'auth'; $GLOBALS['mails'] = array();
+$S::reconcile( $sr, $er - 12 * DAY_IN_SECONDS + 11 * DAY_IN_SECONDS + 60 );
+check( ! mails_to( 'ana@rotado.com' ) && ! $S::fallback_of( $sr, 'main' ) && preg_grep( '/no se pudo consultar a Mercado Pago: rotado\.com/', array_column( mails_to( 'admin@tienda.test' ), 'subject' ) ) && $S::hold( false, $sr, $er + 8 * DAY_IN_SECONDS ), 'Si la API no contesta bien, no se concluye «no llegó cobro»: ni enlace al cliente ni caída a manual; aviso al dueño y la suspensión se retiene (A2)' );
+$GLOBALS['mp']['mode'] = ''; $S::store( array( 'unblock' => 1 ) );
+$S::reconcile( $sr, $er - 12 * DAY_IN_SECONDS + 11 * DAY_IN_SECONDS + 120 ); digi_run_queue();
+check( near( (int) $P::svc( $sr, 'expires' ), strtotime( '+1 year', $er ) ) && ! $S::fallback_of( $sr, 'main' ), 'Al volver la API, la conciliación aplica el cobro que sí llegó' );
+// A3: mensual con día de cobro 31, la suscripción con su ancla de febrero: el cobro del 25-mar a cualquier hora se aplica.
+$s5 = buy( 71, 'dia31.com' );
+$P::svc_set( $s5, array( 'started' => gmmktime( 15, 0, 0, 1, 31, 2027 ), 'expires' => gmmktime( 15, 0, 0, 3, 31, 2027 ) ) );
+$S::activate( $s5, array( 'main' => mp_token(), 'domain' => mp_token() ) );
+$all = $S::subs( $s5 ); $all['main']['days'] = 3; $P::svc_set( $s5, array( 'mp_subs' => $all ) );
+$ok5 = true;
+foreach ( array( gmmktime( 15, 0, 0, 3, 25, 2027 ), gmmktime( 14, 59, 59, 3, 25, 2027 ), gmmktime( 0, 0, 0, 3, 25, 2027 ), gmmktime( 0, 0, 0, 3, 20, 2027 ) ) as $debit ) {
+	$apd = mp_ap( $all['main']['id'], 'approved', 'processed', null, $debit );
+	$nref = count( $GLOBALS['mp']['refunds'] );
+	$S::process_ap_id( $apd ); digi_run_queue();
+	if ( count( $GLOBALS['mp']['refunds'] ) > $nref || (int) $P::svc( $s5, 'expires' ) <= gmmktime( 15, 0, 0, 3, 31, 2027 ) ) $ok5 = false;
+	$P::svc_set( $s5, array( 'expires' => gmmktime( 15, 0, 0, 3, 31, 2027 ), 'renewal_order' => 0 ) );
+}
+check( $ok5, 'Un cobro días antes de lo esperado (ancla de Mercado Pago, cualquier hora) se aplica: la holgura es de 10 días de calendario, nunca se reembolsa en el borde (A3)' );
+// M1: «Ofrecer» apagado con una suscripción viva: el cliente sigue viendo, cambiando la tarjeta y cancelando.
+$S::store( array( 'enabled' => 0 ) );
+$GLOBALS['user_id'] = 7;
+ob_start(); $S::account_page(); $page = ob_get_clean();
+$menu = $S::menu_items( array( 'dashboard' => 'Escritorio', 'customer-logout' => 'Salir' ) );
+$rc = $S::account_action( new Digi_Test_REST_Request( array( 'service' => $sr, 'op' => 'card', 'tokens' => array( 'main' => mp_token() ) ) ) );
+check( false !== strpos( $page, 'rotado.com' ) && false !== strpos( $page, 'Cambiar tarjeta' ) && false === strpos( $page, 'data-op="activate"' ) && isset( $menu[ $S::ENDPOINT ] ) && 200 === $rc->status, 'Apagada para clientes nuevos, quien tiene una suscripción viva conserva Mis servicios, cambiar la tarjeta y cancelar; nadie puede activar (M1)' );
+$S::store( array( 'enabled' => 1 ) );
+// M4: pausada y reanudada desde la cuenta de Mercado Pago del cliente.
+$pid4 = $S::sub( $sr, 'main' )['id'];
+$GLOBALS['mp']['pre'][ $pid4 ]['status'] = 'paused'; $S::sync_by_id( $pid4 );
+$v4 = $S::view( $sr );
+check( 'paused' === $S::sub( $sr, 'main' )['status'] && 'auto' === $S::billing( $sr ) && false !== strpos( $v4['billing_text'], 'en pausa' ) && ! $S::covers( $sr, 'main', (int) $P::svc( $sr, 'expires' ) ), 'Pausada en Mercado Pago: el cliente la ve «en pausa» (y puede cancelarla) y el periodo se paga con enlace (M4)' );
+$GLOBALS['mp']['pre'][ $pid4 ]['status'] = 'authorized'; $S::sync_by_id( $pid4 );
+check( 'authorized' === $S::sub( $sr, 'main' )['status'] && 'auto' === $S::billing( $sr ) && $S::covers( $sr, 'main', (int) $P::svc( $sr, 'expires' ) ), 'Reanudada allá: vuelve a cobrarse sola y se ve así (M4)' );
+// M3: un mensual que ya recibió «vence en 7 días» de la versión anterior no recibe además «vence en 10 días».
+$s3 = buy( 71, 'avisos.com' );
+$e3 = (int) $P::svc( $s3, 'expires' );
+$P::renewal_order( $s3 );
+$P::svc_set( $s3, array( 'notices' => array( 'cycle' => $e3, 'sent' => array( '7' ) ) ) );
+$GLOBALS['mails'] = array();
+$P::daily( $e3 - 5 * DAY_IN_SECONDS );
+check( ! preg_grep( '/vence en 10 días/', array_column( mails_to( 'ana@avisos.com' ), 'subject' ) ), 'Tras cambiar el aviso del mensual de 7 a 10 días, no se repite el primer aviso con el número equivocado (M3)' );
+// Reembolso que falla en una duplicada: el dueño recibe «REEMBOLSA a mano».
+$dup2 = '2c938084dupdupdupdupdupdupdup0002';
+$GLOBALS['mp']['pre'][ $dup2 ] = array( 'id' => $dup2, 'collector_id' => 999, 'status' => 'authorized', 'external_reference' => $S::ref( $sx, 'main' ), 'auto_recurring' => array( 'frequency' => 12, 'transaction_amount' => 2330.44, 'currency_id' => 'MXN' ), 'next_payment_date' => mp_iso( time() ) );
+$apf = mp_ap( $dup2, 'approved', 'processed', 2330.44, time() );
+$GLOBALS['mp']['refund_fail'] = true;
+mp_webhook( 'subscription_authorized_payment', $apf, SECRET ); digi_run_queue();
+$GLOBALS['mp']['refund_fail'] = false;
+check( preg_grep( '/^\[Tienda\] DIGITALÍSIMO Hosting: REEMBOLSA a mano: suscripción duplicada/', array_column( mails_to( 'admin@tienda.test' ), 'subject' ) ), 'Si el reembolso de una duplicada falla, el dueño recibe «REEMBOLSA a mano» con el número de pago' );
+// 403 con «token» en el texto, o un 401 de UNA operación con el token bueno: no detienen la integración.
+$GLOBALS['mp']['mode'] = 'token403';
+$S::activate( buy( 72, 'tarjeta403.com' ), array( 'main' => mp_token() ) );
+$GLOBALS['mp']['mode'] = 'card401';
+$S::activate( buy( 72, 'tarjeta401.com' ), array( 'main' => mp_token() ) );
+$GLOBALS['mp']['mode'] = '';
+check( ! Digitalisimo_Hosting_MercadoPago::from_settings()->stopped(), 'Un 403 (aunque diga «token») o un 401 de una sola operación con el token bueno (GET /users/me lo confirma) no detienen a todos' );
+// Servicio vencido hace más de un periodo: el primer cobro siempre en el futuro.
+$sp = buy( 71, 'pasado.com' );
+$P::svc_set( $sp, array( 'expires' => time() - 40 * DAY_IN_SECONDS ) );
+$S::activate( $sp, array( 'main' => mp_token(), 'domain' => mp_token() ) );
+$pp = array_values( array_filter( mp_calls( 'POST', '/preapproval' ), function ( $c ) use ( $S, $sp ) { return $S::ref( $sp, 'main' ) === $c['body']['external_reference']; } ) );
+check( $pp && strtotime( $pp[0]['body']['auto_recurring']['start_date'] ) > time(), 'Un servicio vencido hace más de un periodo no manda start_date en el pasado' );
+// Adopción tras una respuesta perdida: se pone la tarjeta que el cliente acaba de escribir.
+$sa2 = buy( 72, 'adopta.com' );
+$GLOBALS['mp']['mode'] = 'lose_create';
+$S::activate( $sa2, array( 'main' => mp_token() ) );
+$tok2 = mp_token();
+$S::activate( $sa2, array( 'main' => $tok2 ) );
+$puts2 = array_filter( mp_calls( 'PUT', '/preapproval/' . $S::sub( $sa2, 'main' )['id'] ), function ( $c ) use ( $tok2 ) { return $tok2 === ( $c['body']['card_token_id'] ?? '' ); } );
+check( 1 === count( $puts2 ), 'Al adoptar la suscripción que Mercado Pago ya había creado, se le pone la tarjeta nueva (PUT card_token_id)' );
+// Identidad del sitio: un clon (otra dirección) no concilia ni aplica nada, y el escritorio lo dice.
+update_option( 'home', 'https://copia.tienda.test' );
+$nc = count( $GLOBALS['mp']['calls'] );
+$S::daily(); $S::reconcile( $sx );
+$_GET = array( 'page' => 'digitalisimo-hosting' ); ob_start(); $S::admin_notice(); $notice = ob_get_clean(); $_GET = array();
+check( ! $S::working() && $nc === count( $GLOBALS['mp']['calls'] ) && false !== strpos( $notice, 'la dirección del sitio cambió' ) && 0 === strpos( $S::ref( 1, 'main' ), 'dhs-' ) && 1 === preg_match( '/^dhs-[0-9a-f]{6}-1-main$/', $S::ref( 1, 'main' ) ), 'Con otra dirección (un clon), no se llama a Mercado Pago ni se aplica nada; la referencia lleva la identidad del sitio' );
+delete_option( 'home' );
+// Quitar el token con suscripciones vivas: el escritorio lo dice.
+$tok_bak = $GLOBALS['mp']['token'];
+$S::store( array( 'test_access_token' => '', 'test_access_token_remove' => 1 ) );
+$_GET = array( 'page' => 'digitalisimo-hosting-services' ); ob_start(); $S::admin_notice(); $notice = ob_get_clean(); $_GET = array();
+check( false !== strpos( $notice, 'no hay access token de prueba y hay renovaciones automáticas vivas' ), 'Quitar el token con suscripciones vivas se avisa en el escritorio' );
+$S::store( array( 'test_access_token' => $tok_bak ) );
 
 echo "OK: renovación automática con Mercado Pago ({$GLOBALS['checks']} comprobaciones)\n";

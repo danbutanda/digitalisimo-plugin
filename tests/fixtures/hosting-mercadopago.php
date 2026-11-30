@@ -72,9 +72,12 @@ add_filter( 'pre_http_request', function ( $pre, $args, $url ) {
 	$auth = (string) ( $args['headers']['Authorization'] ?? '' );
 	$m['calls'][] = array( 'method' => $method, 'path' => $path, 'body' => $body, 'idem' => (string) ( $args['headers']['X-Idempotency-Key'] ?? '' ), 'auth_ok' => 'Bearer ' . $m['token'] === $auth, 'in_url' => false !== strpos( $url, $m['token'] ) );
 	if ( $m['timeout'] > 0 ) { $m['timeout']--; return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' ); }
+	if ( 'token403' === $m['mode'] ) return mp_json( array( 'message' => 'invalid card_token_id', 'error' => 'forbidden', 'status' => 403 ), 403 );
+	if ( 'card401' === $m['mode'] && '/users/me' !== parse_url( $path, PHP_URL_PATH ) ) return mp_json( array( 'message' => 'unauthorized', 'status' => 401 ), 401 );
 	if ( 'policy403' === $m['mode'] ) return mp_json( array( 'message' => 'PA_UNAUTHORIZED_RESULT_FROM_POLICIES', 'error' => 'forbidden', 'status' => 403 ), 403 );
 	if ( 'auth' === $m['mode'] || 'Bearer ' . $m['token'] !== $auth ) return mp_json( array( 'message' => 'invalid access token', 'error' => 'unauthorized', 'status' => 401 ), 401 );
 	$q = array(); parse_str( (string) parse_url( $url, PHP_URL_QUERY ), $q );
+	if ( 'GET' === $method && '/users/me' === parse_url( $path, PHP_URL_PATH ) ) return mp_json( array( 'id' => 999, 'site_id' => 'MLM' ) );
 	$p = (string) parse_url( $path, PHP_URL_PATH );
 	if ( 'POST' === $method && '/preapproval' === $p ) {
 		$tok = (string) ( $body['card_token_id'] ?? '' );
@@ -102,6 +105,7 @@ add_filter( 'pre_http_request', function ( $pre, $args, $url ) {
 	if ( 'GET' === $method && '/authorized_payments/search' === $p ) return mp_json( array( 'paging' => array( 'offset' => 0, 'limit' => 50 ), 'results' => array_values( array_filter( $m['ap'], function ( $a ) use ( $q ) { return $a['preapproval_id'] === ( $q['preapproval_id'] ?? '' ); } ) ) ) );
 	if ( 'GET' === $method && preg_match( '#^/authorized_payments/(\d+)$#', $p, $mm ) ) return isset( $m['ap'][ $mm[1] ] ) ? mp_json( $m['ap'][ $mm[1] ] ) : mp_json( array( 'message' => 'not found' ), 404 );
 	if ( 'GET' === $method && preg_match( '#^/v1/payments/(\d+)$#', $p, $mm ) ) return isset( $m['pay'][ $mm[1] ] ) ? mp_json( $m['pay'][ $mm[1] ] ) : mp_json( array( 'message' => 'not found' ), 404 );
+	if ( 'POST' === $method && preg_match( '#^/v1/payments/(\d+)/refunds$#', $p, $mm ) && ! empty( $m['refund_fail'] ) ) return mp_json( array( 'message' => 'refund not allowed', 'status' => 400 ), 400 );
 	if ( 'POST' === $method && preg_match( '#^/v1/payments/(\d+)/refunds$#', $p, $mm ) ) { $m['refunds'][] = $mm[1]; $m['pay'][ $mm[1] ]['status'] = 'refunded'; return mp_json( array( 'id' => 1, 'payment_id' => (int) $mm[1], 'status' => 'approved' ), 201 ); }
 	if ( 'GET' === $method && preg_match( '#^/v1/card_tokens/(\w+)$#', $p, $mm ) ) return isset( $m['tokens'][ $mm[1] ] ) ? mp_json( $m['tokens'][ $mm[1] ] ) : mp_json( array( 'message' => 'not found' ), 404 );
 	if ( 'POST' === $method && '/v1/customers' === $p ) return mp_json( array( 'id' => '1234-cust', 'email' => $body['email'] ), 201 );

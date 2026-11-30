@@ -141,7 +141,8 @@ add_filter( 'pre_http_request', static function ( $pre, $args, $url ) {
 	$m['calls'][] = array( 'method' => $method, 'path' => $path, 'body' => $body, 'idem' => (string) ( $args['headers']['X-Idempotency-Key'] ?? '' ), 'auth_ok' => $auth_ok, 'in_url' => '' !== $m['token'] && false !== strpos( $url, $m['token'] ) );
 	$res = static function ( $data, $code = 200 ) { return array( 'response' => array( 'code' => $code, 'message' => 'OK' ), 'body' => wp_json_encode( $data ), 'headers' => array(), 'cookies' => array(), 'filename' => null ); };
 	$out = $res( array( 'message' => 'unknown route' ), 404 );
-	if ( ! $auth_ok ) $out = $res( array( 'message' => 'invalid access token', 'status' => 401 ), 401 );
+	if ( $auth_ok && 'GET' === $method && '/users/me' === $p ) $out = $res( array( 'id' => 999 ) );
+	elseif ( ! $auth_ok ) $out = $res( array( 'message' => 'invalid access token', 'status' => 401 ), 401 );
 	elseif ( 'POST' === $method && '/preapproval' === $p ) {
 		$tok = (string) ( $body['card_token_id'] ?? '' );
 		if ( ! isset( $m['tokens'][ $tok ] ) || isset( $m['used'][ $tok ] ) ) $out = $res( array( 'message' => 'Invalid card token', 'status' => 400 ), 400 );

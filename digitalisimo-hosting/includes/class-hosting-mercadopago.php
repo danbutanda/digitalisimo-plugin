@@ -71,15 +71,19 @@ class Digitalisimo_Hosting_MercadoPago {
 		if ( is_wp_error( $r ) ) return self::out( 'net', 'Mercado Pago no respondió: ' . $r->get_error_message() );
 		$code = (int) wp_remote_retrieve_response_code( $r );
 		$json = json_decode( (string) wp_remote_retrieve_body( $r ), true );
-		// Un 401 es el token; un 403 también puede ser una política antifraude de UNA operación (p. ej.
-		// PA_UNAUTHORIZED_RESULT_FROM_POLICIES): sólo detiene todo si dice que el token no vale (revisión crítica, 8).
-		$text = strtolower( wp_json_encode( $json ) );
-		if ( 403 === $code && false === strpos( $text, 'token' ) && false === strpos( $text, 'unauthorized_access' ) && false === strpos( $text, 'invalid_credentials' ) ) return self::out( 'api', 'Mercado Pago rechazó la operación (HTTP 403): ' . self::error_text( $json ), $json, $code );
-		if ( 401 === $code || 403 === $code ) {
+		// Sólo un 401 confirmado detiene todo: un 403 (política antifraude, una tarjeta) o un 401 de UNA operación no deben
+		// parar a todos los clientes. Se confirma con una consulta que sólo depende del token (GET /users/me) (revisión final).
+		if ( 401 === $code && '/users/me' !== $path ) {
+			$me = wp_remote_request( self::BASE . '/users/me', array( 'method' => 'GET', 'timeout' => self::TIMEOUT, 'redirection' => 0, 'headers' => array( 'Authorization' => 'Bearer ' . $this->token, 'Accept' => 'application/json' ) ) );
+			$mc = is_wp_error( $me ) ? 0 : (int) wp_remote_retrieve_response_code( $me );
+			if ( 401 !== $mc && 403 !== $mc ) return self::out( 0 === $mc ? 'net' : 'api', 'Mercado Pago rechazó la operación (HTTP 401): ' . self::error_text( $json ), $json, $code );
+		}
+		if ( 401 === $code ) {
 			update_option( self::STOP, array( 'fp' => $this->fingerprint(), 't' => time(), 'code' => $code ), false );
 			if ( function_exists( 'do_action' ) ) do_action( 'digitalisimo_hosting_mp_blocked', $code );
 			return self::out( 'auth', 'Mercado Pago rechazó el access token (HTTP ' . $code . '): se detuvieron todos los cobros automáticos hasta que guardes uno correcto.', null, $code );
 		}
+		if ( 403 === $code ) return self::out( 'api', 'Mercado Pago rechazó la operación (HTTP 403): ' . self::error_text( $json ), $json, $code );
 		if ( 429 === $code || $code >= 500 || 0 === $code ) return self::out( 'net', 'Mercado Pago no pudo atender la petición (HTTP ' . $code . '); se reintenta más tarde.', null, $code );
 		if ( $code >= 400 ) return self::out( 'api', 'Mercado Pago respondió un error (HTTP ' . $code . '): ' . self::error_text( $json ), $json, $code );
 		if ( ! is_array( $json ) ) return self::out( 'data', 'La respuesta de Mercado Pago no se entiende (HTTP ' . $code . ').', null, $code );

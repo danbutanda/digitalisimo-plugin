@@ -1602,7 +1602,10 @@ class Digitalisimo_Hosting_Provisioning {
 		}
 		$sent = self::svc( $id, 'notices' ); $sent = is_array( $sent ) && (int) ( $sent['cycle'] ?? 0 ) === $expires ? $sent : array( 'cycle' => $expires, 'sent' => array() );
 		$type = '';
-		if ( $days > $second && ! in_array( (string) $first, $sent['sent'], true ) ) $type = (string) $first;
+		// El primer aviso cuenta como enviado si en este periodo ya salió otro primer aviso (los días cambian entre versiones:
+		// el mensual pasó de 7 a 10); así no se repite con otro número (revisión final, M3).
+		$first_sent = in_array( (string) $first, $sent['sent'], true ) || (bool) array_filter( $sent['sent'], function ( $x ) use ( $second ) { return ctype_digit( (string) $x ) && (int) $x > (int) $second; } );
+		if ( $days > $second && ! $first_sent ) $type = (string) $first;
 		elseif ( $days <= $second && $days >= 0 && ! in_array( (string) $second, $sent['sent'], true ) ) $type = (string) $second;
 		if ( $type ) {
 			$sent['sent'][] = $type; self::svc_set( $id, array( 'notices' => $sent ) );
