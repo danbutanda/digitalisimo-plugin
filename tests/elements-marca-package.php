@@ -163,6 +163,9 @@ function content_url( $p = '' ) {
 function plugins_url( $p = '', $f = '' ) {
 	return 'https://ensayo.test/wp-content/plugins/digitalisimo-elements' . ( '' !== $p ? '/' . ltrim( $p, '/' ) : '' );
 }
+function admin_url( $p = '' ) {
+	return 'https://ensayo.test/wp-admin/' . ltrim( $p, '/' );
+}
 function home_url( $p = '' ) {
 	return 'https://ensayo.test/' . ltrim( $p, '/' );
 }
@@ -421,7 +424,7 @@ flock( $held, LOCK_EX );
 $t0 = microtime( true );
 Package::resolve();
 $waited = microtime( true ) - $t0;
-$st     = 'https://ensayo.test/?digitalisimo_elements_original=9.9.9/';
+$st     = 'https://ensayo.test/wp-admin/admin-ajax.php?digitalisimo_elements_original=9.9.9/';
 $css    = Package::map_url( $u . 'motor/assets/lib/eicons/css/elementor-icons.min.css?ver=5' );
 check( Package::fallback() && 'off' === Package::mode() && $st . 'motor/assets/lib/eicons/css/elementor-icons.min.css&ver=5' === $css, 'K9 (P-1) sin originales desplegados: la marca sigue apagada y el original que cambió sale por PHP', $css );
 check( ! \Digitalisimo\Elements\Marca\Front_Layer::on() && ! \Digitalisimo\Elements\Marca\Toggle::active(), 'K9 (P-1) en ese respaldo no corre la capa del front (ni la del editor): nada de marca sin guardas' );
@@ -437,7 +440,7 @@ while ( ob_get_level() > $lv ) {
 check( $started9, 'K9 (P-1) el búfer de la marca apagada corre también sin la copia desplegada (antes no, y el HTML pedía los assets transformados)' );
 $cfg = 'var c = {"urls":{"assets":"https:\\/\\/ensayo.test\\/wp-content\\/plugins\\/digitalisimo-elements\\/motor\\/assets\\/"}};<link href="https://ensayo.test/wp-content/plugins/digitalisimo-elements/motor/assets/css/frontend.min.css?ver=1"><img src="https://ensayo.test/wp-content/plugins/digitalisimo-elements/motor/assets/images/x.png">';
 $off = Package::off_urls( $cfg );
-check( false !== strpos( $off, '"assets":"https:\\/\\/ensayo.test\\/?digitalisimo_elements_original=9.9.9\\/motor\\/assets\\/"' ) && false !== strpos( $off, 'href="' . $st . 'motor/assets/css/frontend.min.css?ver=1"' ) && false !== strpos( $off, 'src="' . $u . 'motor/assets/images/x.png"' ), 'K9 (P-1) la configuración (urls.assets, de donde webpack arma sus trozos) y lo que cambió, por PHP; lo demás igual', $off );
+check( false !== strpos( $off, '"assets":"https:\\/\\/ensayo.test\\/wp-admin\\/admin-ajax.php?digitalisimo_elements_original=9.9.9\\/motor\\/assets\\/"' ) && false !== strpos( $off, 'href="' . $st . 'motor/assets/css/frontend.min.css?ver=1"' ) && false !== strpos( $off, 'src="' . $u . 'motor/assets/images/x.png"' ), 'K9 (P-1) la configuración (urls.assets, de donde webpack arma sus trozos) y lo que cambió, por PHP; lo demás igual', $off );
 // Lo que sirve por PHP: los originales, con los url() relativos resueltos, y sólo la lista cerrada.
 $r = Package::original_response( '9.9.9/motor/assets/css/frontend.min.css' );
 check( is_array( $r ) && 0 === strpos( $r[0], 'text/css' ) && '.elementor-widget{color:red}.elementor-kit-1 a{background:url(' . $u . 'motor/assets/images/x.png)}' === $r[1], 'K9 (P-1) sirve el original del núcleo con su url() relativo al plugin', $r );
@@ -454,6 +457,15 @@ foreach ( array( '9.9.9/motor/elementor.php', '9.9.9/motor/assets/lib/eicons/css
 	}
 }
 check( array() === $deny, 'K9 (P-1) nunca PHP, nombres publicados, rutas con .., otras carpetas ni tipos que no son assets', $deny );
+// Revisión F3-2 (hallazgo 2): en admin-ajax, nunca en una página; sin cookies; un año en caché sólo con la versión instalada.
+$_GET['digitalisimo_elements_original'] = '9.9.9/motor/assets/css/frontend.min.css';
+$h_ok  = method_exists( Package::class, 'response_headers' ) ? Package::response_headers( '9.9.9/motor/assets/css/frontend.min.css', array( 'text/css', 'x' ) ) : array();
+$h_old = method_exists( Package::class, 'response_headers' ) ? Package::response_headers( 'zzz/motor/assets/css/frontend.min.css', array( 'text/css', 'x' ) ) : array();
+check( 0 === strpos( Package::stream_url( 'motor/assets/a.css' ), 'https://ensayo.test/wp-admin/admin-ajax.php?' ) && ( ! method_exists( Package::class, 'stream_request' ) ? false : ! Package::stream_request() ), 'K9 (F3-2) los originales por PHP van por admin-ajax.php; en una página (sin DOING_AJAX) el parámetro se ignora', Package::stream_url( 'motor/assets/a.css' ) );
+check( in_array( 'Cache-Control: public, max-age=31536000, immutable', $h_ok, true ) && ! preg_grep( '/immutable/', $h_old ) && in_array( 'Cache-Control: public, max-age=300', $h_old, true ), 'K9 (F3-2) `immutable` sólo si la versión de la URL es la instalada', array( $h_ok, $h_old ) );
+unset( $_GET['digitalisimo_elements_original'] );
+$serve_src = (string) file_get_contents( $pl . '/modules/digitalisimo-marca/class-package.php' );
+check( false !== strpos( $serve_src, "header_remove( 'Set-Cookie' )" ), 'K9 (F3-2) `serve()` quita las cookies que otro plugin haya puesto antes' );
 // El despliegue se hace después de responder, y una vez listo las URL vuelven a la copia desplegada.
 flock( $held, LOCK_UN );
 fclose( $held );

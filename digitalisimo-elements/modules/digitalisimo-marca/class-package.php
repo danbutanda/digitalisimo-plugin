@@ -186,8 +186,8 @@ final class Package {
 		}
 		$done = true;
 		// Un original pedido por URL mientras no están desplegados (P-1): se sirve y la petición termina aquí.
-		if ( isset( $_GET[ self::STREAM_PARAM ] ) && is_string( $_GET[ self::STREAM_PARAM ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- archivo público del paquete, lista cerrada.
-			self::serve( (string) $_GET[ self::STREAM_PARAM ] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- se valida contra el índice y el árbol.
+		if ( self::stream_request() ) {
+			self::serve( (string) $_GET[ self::STREAM_PARAM ] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput -- archivo público del paquete, lista cerrada.
 		}
 		self::resolve();
 		// Antes de `init` sin la lista de complementos en caché, la marca se decide «apagada» (I-4): se arma la lista
@@ -557,11 +557,20 @@ final class Package {
 		return array_key_exists( $rel, self::index() );
 	}
 
-	/** URL con la que el paquete sirve un original por PHP (`serve()`). */
+	/**
+	 * URL con la que el paquete sirve un original por PHP (`serve()`): en `admin-ajax.php`, que no es una página (una
+	 * caché que no mire la consulta nunca guarda un CSS como la portada, revisión F3-2) y que las cachés de página y los
+	 * CDN ya no guardan. La ruta va al final de la consulta: webpack le suma el nombre de sus trozos.
+	 */
 	public static function stream_url( string $rel ): string {
-		$home = function_exists( 'home_url' ) ? home_url( '/' ) : '/';
+		$ajax = function_exists( 'admin_url' ) ? admin_url( 'admin-ajax.php' ) : '/wp-admin/admin-ajax.php';
 		$path = implode( '/', array_map( 'rawurlencode', explode( '/', $rel ) ) );
-		return $home . '?' . self::STREAM_PARAM . '=' . rawurlencode( self::version() ) . '/' . $path;
+		return $ajax . '?' . self::STREAM_PARAM . '=' . rawurlencode( self::version() ) . '/' . $path;
+	}
+
+	/** ¿Pide esta petición un original por PHP? Sólo en admin-ajax.php: en una página el parámetro se ignora. */
+	public static function stream_request(): bool {
+		return defined( 'DOING_AJAX' ) && DOING_AJAX && isset( $_GET[ self::STREAM_PARAM ] ) && is_string( $_GET[ self::STREAM_PARAM ] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 	}
 
 	/**
@@ -634,21 +643,39 @@ final class Package {
 	}
 
 	/**
+	 * Cabeceras de la respuesta de `serve()`: sin cookies; un año en caché (`immutable`) sólo si la versión de la URL es
+	 * la instalada (una página en caché de otra versión recibe el archivo de ésta, por cinco minutos); 404 sin caché.
+	 *
+	 * @return string[]
+	 */
+	public static function response_headers( string $raw, ?array $res ): array {
+		$headers = array( 'X-Content-Type-Options: nosniff' );
+		if ( null === $res ) {
+			$headers[] = 'Cache-Control: no-store';
+			return $headers;
+		}
+		$version   = (string) strtok( rawurldecode( $raw ), '/' );
+		$headers[] = 'Content-Type: ' . $res[0];
+		$headers[] = 'Content-Length: ' . strlen( $res[1] );
+		$headers[] = $version === self::version() ? 'Cache-Control: public, max-age=31536000, immutable' : 'Cache-Control: public, max-age=300';
+		return $headers;
+	}
+
+	/**
 	 * Responde un original pedido por URL y termina la petición (sólo con la marca apagada: encendida no hacen falta y
-	 * no se exponen). Las URL llevan la versión: se guardan en caché un año.
+	 * no se exponen).
 	 */
 	public static function serve( string $raw ): void {
 		$res = 'off' === self::mode() ? self::original_response( $raw ) : null;
 		if ( ! headers_sent() ) {
-			header( 'X-Content-Type-Options: nosniff' );
-			if ( null === $res ) {
-				header( 'Cache-Control: no-store' );
-				http_response_code( 404 );
-			} else {
-				header( 'Content-Type: ' . $res[0] );
-				header( 'Content-Length: ' . strlen( $res[1] ) );
-				header( 'Cache-Control: public, max-age=31536000, immutable' );
+			header_remove( 'Set-Cookie' );
+			header_remove( 'Cache-Control' );
+			header_remove( 'Expires' );
+			header_remove( 'Pragma' );
+			foreach ( self::response_headers( $raw, $res ) as $header ) {
+				header( $header );
 			}
+			http_response_code( null === $res ? 404 : 200 );
 		}
 		echo null === $res ? '' : $res[1]; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- archivo del paquete.
 		exit;
