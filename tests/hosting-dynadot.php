@@ -437,9 +437,23 @@ $r = $sb->set_dns( 'digitalisimo-sbx-11300019', 'com', array( 'jon.quicns.cloud'
 $ns = dd_calls( 'set_ns' )[0]['params'] ?? array();
 check( 'ok' === $r['kind'] && array( 'server_list', 'add_ns', 'add_ns', 'set_ns' ) === dd_cmds() && 'jon.quicns.cloud' === ( $ns['ns0'] ?? '' ) && 'lisa.quicns.org' === ( $ns['ns1'] ?? '' ), 'D12 sandbox: server_list (ServerList[] con ServerName), add_ns de los que faltan y set_ns «success»' );
 $GLOBALS['dd']['calls'] = array();
-$GLOBALS['dd']['replay']['add_ns'] = 'sandbox-add_ns-repetido';
+$GLOBALS['dd']['replay']['add_ns'] = array( 'sandbox-add_ns-repetido', 'sandbox-add_ns-lisa' );
 $r = $sb->set_dns( 'digitalisimo-sbx-11300019', 'com', array( 'jon.quicns.cloud', 'lisa.quicns.org' ) );
 check( 'ok' === $r['kind'] && array( 'server_list', 'add_ns', 'add_ns', 'set_ns' ) === dd_cmds(), 'D12 sandbox: add_ns «… already exists.» no detiene los nameservers (se sigue con el siguiente y con set_ns)' );
+// El «ya existe» de OTRO nameserver no vale: al pedir lisa, «jon… already exists» detiene (sin set_ns).
+$GLOBALS['dd']['calls'] = array();
+$GLOBALS['dd']['replay'] = array( 'server_list' => 'sandbox-server_list', 'add_ns' => array( 'sandbox-add_ns', 'sandbox-add_ns-repetido' ), 'set_ns' => 'sandbox-set_ns' );
+$r = $sb->set_dns( 'digitalisimo-sbx-11300019', 'com', array( 'jon.quicns.cloud', 'lisa.quicns.org' ) );
+check( 'ok' !== $r['kind'] && 0 === dd_count( 'set_ns' ) && false !== strpos( $r['message'], 'jon.quicns.cloud' ), 'D12 add_ns: «jon.quicns.cloud already exists» al pedir lisa.quicns.org NO se toma como hecho' );
+// Un host con palabras que classify() lee como clave, saldo o espera: el «ya existe» se reconoce antes de mirar kind.
+foreach ( array( 'ns1.ip-dns.net' => 'auth', 'fundacion.org' => 'funds', 'balance.mx' => 'funds', 'busyhost.net' => 'transient', 'Jon.QuicNS.Cloud.' => 'api' ) as $host => $kind ) {
+	$ask = rtrim( strtolower( $host ), '.' );
+	$GLOBALS['dd']['calls'] = array();
+	$GLOBALS['dd']['replay'] = array( 'server_list' => 'sandbox-server_list', 'add_ns' => array( array( 'ResponseCode' => '-1', 'Status' => 'error', 'Error' => 'The name server "' . $host . '" already exists.' ) ), 'set_ns' => 'sandbox-set_ns' );
+	$alone = Digitalisimo_Hosting_Dynadot::classify( digi_json( array( 'AddNsResponse' => array( 'ResponseCode' => '-1', 'Status' => 'error', 'Error' => 'The name server "' . $host . '" already exists.' ) ) ) )['kind'];
+	$r = $sb->set_dns( 'digitalisimo-sbx-11300019', 'com', array( $ask ) );
+	check( $kind === $alone && 'ok' === $r['kind'] && array( 'server_list', 'add_ns', 'set_ns' ) === dd_cmds(), 'D12 add_ns: «' . $host . ' already exists» (classify lo da por «' . $alone . '») sigue a set_ns' );
+}
 $GLOBALS['dd']['replay'] = array( 'renew' => 'sandbox-renew' );
 $r = $sb->renew( $sbd, 1 );
 check( 'ok' === $r['kind'] && 'renew' === dd_calls( 'renew' )[0]['cmd'] && '1' === ( dd_calls( 'renew' )[0]['params']['no_renew_if_late_renew_fee_needed'] ?? '' ), 'D12 sandbox: renew «success» (ResponseCode como texto "0") sin recargo por renovación tardía' );

@@ -367,6 +367,18 @@ class Digitalisimo_Hosting_Dynadot implements Digitalisimo_Hosting_Registrar {
 		return $r;
 	}
 
+	/**
+	 * ¿add_ns contestó que ESE nameserver ya está en la cuenta? Respuesta real del sandbox (2026-11-30): ResponseCode "-1" y
+	 * «The name server "jon.quicns.cloud" already exists.». Pasa si server_list no lo listó igual; no es un error y se sigue
+	 * a set_ns. Sólo vale si el host del texto es el pedido (sin distinguir mayúsculas ni el punto final): un «ya existe»
+	 * de otro nombre no confirma nada.
+	 */
+	private static function ns_exists( array $r, $ns ) {
+		$error = is_array( $r['data'] ?? null ) ? (string) ( $r['data']['Error'] ?? '' ) : '';
+		if ( ! preg_match( '/name\s*server\s+["\'\x{201C}]?([^"\'\x{201D}\s]+?)["\'\x{201D}]?\s+already\s+exists/iu', $error, $m ) ) return false;
+		return rtrim( strtolower( $m[1] ), '.' ) === rtrim( strtolower( trim( (string) $ns ) ), '.' );
+	}
+
 	/** Apunta el dominio a los nameservers: los que faltan se agregan a la cuenta (add_ns) y después set_ns. */
 	public function set_dns( $sld, $tld, array $nameservers ) {
 		$domain = $sld . '.' . $tld;
@@ -380,9 +392,9 @@ class Digitalisimo_Hosting_Dynadot implements Digitalisimo_Hosting_Registrar {
 		foreach ( $nameservers as $ns ) {
 			if ( in_array( $ns, $have, true ) ) continue;
 			$add = $this->call( 'add_ns', array( 'host' => $ns ) );
-			// Ya estaba en la cuenta aunque server_list no lo listara así (respuesta real del sandbox del 2026-11-30:
-			// «The name server "jon.quicns.cloud" already exists.», ResponseCode "-1"): no es un error, se sigue a set_ns.
-			if ( 'api' === $add['kind'] && preg_match( '/already exists/i', (string) $add['message'] ) ) continue;
+			// Antes de mirar kind: classify() busca palabras en todo el texto y el nombre del host puede llevarlas
+			// (ns1.ip-dns.net sería «auth», fundacion.org «funds», busyhost.net «transient»).
+			if ( self::ns_exists( $add, $ns ) ) continue;
 			if ( 'ok' !== $add['kind'] ) return $add;
 		}
 		$params = array( 'domain' => $domain );
