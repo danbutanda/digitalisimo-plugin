@@ -8,7 +8,7 @@
 //       ahí y el dominio nuevo del carrito se registra aparte (con aviso al guardar); un pedido de antes sigue igual;
 //   I2  el pago de la Store API se reconoce por lo que despachó WordPress (_method, X-HTTP-Method-Override, /batch);
 //   I3  con un dominio nuevo, la Store API no deja pagar sin los datos del titular;
-//   M1  límites del precio de renovación (50 a 100000 pesos), con aviso en el registro; M4 países sin código postal;
+//   M1  límites del precio de renovación (50 a 100000 pesos), con aviso en el registro; M4 países que ocultan el código postal;
 //   M5  el teléfono dice qué sobra (+52 1, 044, 01); M7 «Precio de renovación hoy» en el pedido; I4 el panel de «Cambiar»
 //       con su clase propia y «Cancelar».
 // Uso: php tests/hosting-carrito-revision.php
@@ -54,9 +54,10 @@ $o = buy( array( array( 14693, '' ), array( 20, 'ficha.com' ) ), 'ana@ficha.com'
 $s = (int) $o->get_meta( '_digitalisimo_service' );
 $r = renewal_for( $s, 29 );
 check( $r && 300.0 === line_total( $r, 20 ), 'B1: el pedido de renovación nace con el dominio a 300' );
-// El cliente genera la ficha por 300: WooCommerce guarda la forma de pago y el pedido sigue «pendiente».
-$r->method = 'woo-mercado-pago-ticket';
+// El cliente genera la ficha por 300: WooCommerce guarda la forma de pago, la pasarela acepta y el pedido sigue «pendiente».
 do_action( 'woocommerce_before_pay_action', $r );
+$r->method = 'woo-mercado-pago-ticket';
+apply_filters( 'woocommerce_payment_successful_result', array( 'result' => 'success', 'redirect' => '' ), $r->id );
 // El registrador sube y el monitor pone 900 antes del aviso de 7 días.
 $GLOBALS['nc']['price']['com'] = $dear; renewal_meta( 20, '900' );
 renewal_for( $s, 6 );
@@ -84,7 +85,7 @@ $r3 = renewal_for( $s3, 29 );
 renewal_meta( 20, '900' );
 renewal_for( $s3, 6 );
 check( 900.0 === line_total( $r3, 20 ), 'B1: sin pago iniciado, el aviso de 7 días pone el pedido al día (900)' );
-$r3->method = 'stripe'; do_action( 'woocommerce_before_pay_action', $r3 );
+do_action( 'woocommerce_before_pay_action', $r3 ); $r3->method = 'stripe'; apply_filters( 'woocommerce_payment_successful_result', array( 'result' => 'success', 'redirect' => '' ), $r3->id );
 $renews = digi_nc_count( 'namecheap.domains.renew' );
 $r3->update_status( 'processing' ); digi_run_queue();
 check( $renews + 1 === digi_nc_count( 'namecheap.domains.renew' ) && 'completed' === $r3->get_status(), 'B1: pagado a 900, el freno ve lo cobrado (900) y renueva: ' . $r3->get_status() );
@@ -111,11 +112,14 @@ $res = $P::manual_payment( $s5, array( 'months' => 1, 'method' => 'cash', 'renew
 check( ! is_wp_error( $res ) && 450.0 === line_total( $r5, 20 ), 'M3: el pago manual que agrega el dominio lo pone a su precio de renovación (450), no a 300: ' . var_export( line_total( $r5, 20 ), true ) . ( is_wp_error( $res ) ? ' ' . $res->get_error_message() : '' ) );
 
 // ── M1. Límites del precio de renovación ────────────────────────────────────────────────────────────────────────
+// Los límites fijos, con un dominio barato (60): el mínimo relativo (la tercera parte, 20) no estorba aquí.
+digi_product( 23, 'Dominio .xyz', 60 ); digi_domain( 23, '.xyz' );
 foreach ( array( '0.5' => null, '1' => null, '49.99' => null, '100000.01' => null, '99999999999' => null, '50' => 50.0, '100000' => 100000.0 ) as $raw => $want ) {
-	renewal_meta( 20, (string) $raw );
-	check( $want === $Pr::renewal_price( 20 ), 'M1: «' . $raw . '» → ' . var_export( $want, true ) );
+	renewal_meta( 23, (string) $raw );
+	check( $want === $Pr::renewal_price( 23 ), 'M1: «' . $raw . '» → ' . var_export( $want, true ) );
 }
-check( (bool) preg_grep( '/precio de renovación del producto #20 .*fuera de 50 a 100000/', $GLOBALS['logged'] ), 'M1: una meta fuera de los límites queda anotada en el registro' );
+check( (bool) preg_grep( '/precio de renovación del producto #23 .*fuera de 50 a 100000/', $GLOBALS['logged'] ), 'M1: una meta fuera de los límites queda anotada en el registro' );
+renewal_meta( 23, '' );
 renewal_meta( 22, 'mil doscientos' ); digi_product( 22, 'Dominio .net', 280 ); digi_domain( 22, '.net' );
 check( null === $Pr::renewal_price( 22 ) && preg_grep( '/#22 .*no es un número/', $GLOBALS['logged'] ), 'M1: una meta que no se entiende también se anota (antes se ignoraba en silencio)' );
 renewal_meta( 20, '' );

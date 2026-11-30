@@ -96,6 +96,11 @@ class Digitalisimo_Hosting_Products {
 			if ( ! preg_match( '/^\d+(\.\d{1,4})?$/', $v ) ) { self::renewal_warn( (int) $pid, '«' . substr( $v, 0, 40 ) . '» no es un número' ); continue; }
 			// Límites de cordura (revisión crítica, M1): un error de captura no se cobra.
 			if ( (float) $v < self::RENEWAL_MIN || (float) $v > self::RENEWAL_MAX ) { self::renewal_warn( (int) $pid, $v . ' está fuera de ' . self::RENEWAL_MIN . ' a ' . self::RENEWAL_MAX ); continue; }
+			// Y contra el precio del producto (segunda revisión, M1): menos de un tercio es un dígito de menos («60» para un
+			// .com de 300). Hacia arriba no se limita: hay extensiones con el primer año en oferta que renuevan a 30 veces
+			// su precio (un .online a 0.98 USD renueva a ~30 USD).
+			$floor = self::renewal_floor( $id );
+			if ( $floor > 0 && (float) $v < $floor ) { self::renewal_warn( (int) $pid, $v . ' es menos de la tercera parte del precio del producto (' . round( $floor * 3, 2 ) . ')' ); continue; }
 			return round( (float) $v, 2 );
 		}
 		return null;
@@ -104,6 +109,15 @@ class Digitalisimo_Hosting_Products {
 	/** Lo que se acepta como precio de renovación (pesos, sin IVA): fuera de eso es un error de captura y se ignora. */
 	const RENEWAL_MIN = 50;
 	const RENEWAL_MAX = 100000;
+
+	/** El mínimo relativo: la tercera parte del precio normal del producto que se renueva (0 si no tiene precio). */
+	private static function renewal_floor( $id ) {
+		$p = self::product( $id );
+		if ( ! $p ) return 0.0;
+		$price = method_exists( $p, 'get_regular_price' ) ? (float) $p->get_regular_price() : 0.0;
+		if ( $price <= 0 && method_exists( $p, 'get_price' ) ) $price = (float) $p->get_price();
+		return $price > 0 ? round( $price / 3, 2 ) : 0.0;
+	}
 
 	/**
 	 * Un precio de renovación que no se usa: se anota en el registro del servidor (una vez por producto y petición) y en
