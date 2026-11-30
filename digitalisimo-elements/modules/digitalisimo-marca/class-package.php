@@ -699,7 +699,7 @@ final class Package {
 			if ( ! $stream ) {
 				return $base . '/' . $rel . $query;
 			}
-			return self::changed( $rel ) ? self::stream_url( $rel ) . str_replace( '?', '&', $query ) : $url;
+			return self::changed( $rel ) ? self::stream_url( $rel ) . str_replace( '?', '&', $query ) : $head . $rel . $query;
 		}
 		if ( 0 === strpos( $rel, 'motor' ) || ! array_key_exists( $rel, self::index() ) ) {
 			return $url;

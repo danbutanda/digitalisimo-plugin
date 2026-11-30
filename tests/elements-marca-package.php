@@ -364,7 +364,7 @@ $st     = 'https://ensayo.test/?digitalisimo_elements_original=9.9.9/';
 $css    = Package::map_url( $u . 'motor/assets/lib/eicons/css/elementor-icons.min.css?ver=5' );
 check( Package::fallback() && 'off' === Package::mode() && $st . 'motor/assets/lib/eicons/css/elementor-icons.min.css&ver=5' === $css, 'K9 (P-1) sin originales desplegados: la marca sigue apagada y el original que cambió sale por PHP', $css );
 check( ! \Digitalisimo\Elements\Marca\Front_Layer::on() && ! \Digitalisimo\Elements\Marca\Toggle::active(), 'K9 (P-1) en ese respaldo no corre la capa del front (ni la del editor): nada de marca sin guardas' );
-check( $u . 'motor/assets/images/x.png' === Package::map_url( $u . 'motor/assets/images/x.png' ) && $st . 'p/assets/css/widget-x.min.css' === Package::map_url( $u . 'assets/css/widget-x.min.css' ) && $u . 'assets/js/ok.js' === Package::map_url( $u . 'assets/js/ok.js' ), 'K9 (P-1) lo que no cambió sale del plugin; lo cambiado de PRO, por PHP' );
+check( $u . 'motor/assets/images/x.png' === Package::map_url( $u . 'motor/assets/images/x.png' ) && $u . 'motor/assets/images/x.png?v=2' === Package::map_url( $u . 'elementor/assets/images/x.png?v=2' ) && $st . 'p/assets/css/widget-x.min.css' === Package::map_url( $u . 'assets/css/widget-x.min.css' ) && $u . 'assets/js/ok.js' === Package::map_url( $u . 'assets/js/ok.js' ), 'K9 (P-1) lo que no cambió sale del plugin; lo cambiado de PRO, por PHP' );
 check( $waited < 1, 'K9 (P-1) no espera a la otra petición (antes, 3 s en cada petición)', round( $waited, 2 ) );
 $GLOBALS['pagenow'] = 'index.php';
 $lv = ob_get_level();
