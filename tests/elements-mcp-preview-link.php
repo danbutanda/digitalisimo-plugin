@@ -14,6 +14,9 @@
  *   `wp_page_revisions_to_keep`), y con las revisiones apagadas un enlace no las enciende. También en WordPress < 6.2
  *   (sin `wp_save_post_revision_revisions_before_deletion`). Si no se puede guardar la instantánea, `revision_failed`
  *   y ningún sello en la revisión del núcleo (N4).
+ * - Pendientes menores de la revisión breve: con revisiones ilimitadas (WordPress nunca poda) una tarea diaria borra por
+ *   lotes sólo las instantáneas vencidas o revocadas, y se quita cuando no queda ninguna; si `put()` no guarda la
+ *   vigencia (o la huella), la revisión se deshace; el camino de respaldo de `finish()` da un error y no sella nada.
  * - Vigencia: 24 h por defecto, `expires_in_minutes` entre 5 minutos y 7 días (24 h para quien no puede publicar);
  *   valores no finitos dan 24 h sin avisos.
  * - Revocación: cada enlace queda sellado en su instantánea y `post_for()` exige el sello; retirar la página (borrador,
@@ -108,7 +111,18 @@ namespace {
 	}
 	function metadata_exists( $type, $id, $key ) { return isset( $GLOBALS['pl']['meta'][ (int) $id ][ $key ] ); }
 	// Como WordPress: lo que se guarda pierde una capa de barras (`wp_unslash()`).
-	function add_metadata( $type, $id, $key, $value, $unique = false ) { $GLOBALS['pl']['meta'][ (int) $id ][ $key ][] = wp_unslash( $value ); return true; }
+	function add_metadata( $type, $id, $key, $value, $unique = false ) {
+		if ( in_array( $key, $GLOBALS['pl']['meta_fail'] ?? array(), true ) ) {
+			return false; // Error de la base de datos al guardar esa meta.
+		}
+		$GLOBALS['pl']['meta'][ (int) $id ][ $key ][] = wp_unslash( $value );
+		return true;
+	}
+	// Cron de WordPress: eventos por gancho (hora y recurrencia).
+	function wp_next_scheduled( $hook ) { return isset( $GLOBALS['pl']['cron'][ $hook ] ) ? $GLOBALS['pl']['cron'][ $hook ]['at'] : false; }
+	function wp_schedule_event( $at, $recurrence, $hook ) { $GLOBALS['pl']['cron'][ $hook ] = array( 'at' => $at, 'every' => $recurrence ); return true; }
+	function wp_schedule_single_event( $at, $hook ) { $GLOBALS['pl']['cron_single'][ $hook ][] = $at; return true; }
+	function wp_clear_scheduled_hook( $hook ) { unset( $GLOBALS['pl']['cron'][ $hook ], $GLOBALS['pl']['cron_single'][ $hook ] ); return 1; }
 	function update_metadata( $type, $id, $key, $value ) { $GLOBALS['pl']['meta'][ (int) $id ][ $key ] = array( wp_unslash( $value ) ); return true; }
 	function delete_metadata( $type, $id, $key, $value = '' ) {
 		if ( '' === $value ) {
@@ -196,6 +210,18 @@ namespace {
 				}
 			}
 			return $n;
+		}
+		public function get_col( $a ) {
+			list( $key, $now, $after, $limit ) = $a;
+			$ids = array();
+			foreach ( $GLOBALS['pl']['posts'] as $p ) {
+				if ( 'revision' === $p->post_type && $p->ID > $after && isset( $GLOBALS['pl']['meta'][ $p->ID ][ $key ][0] ) && (int) $GLOBALS['pl']['meta'][ $p->ID ][ $key ][0] < $now ) {
+					$ids[] = $p->ID;
+				}
+			}
+			sort( $ids );
+			$GLOBALS['pl']['queries'] = ( $GLOBALS['pl']['queries'] ?? 0 ) + 1;
+			return array_map( 'strval', array_slice( $ids, 0, (int) $limit ) );
 		}
 	};
 }
@@ -431,6 +457,68 @@ namespace {
 	Preview_Link::reset();
 	Preview_Link::init();
 
+	// 3c. Pendientes menores de la revisión breve.
+	$hook = defined( Preview_Link::class . '::CLEANUP_HOOK' ) ? constant( Preview_Link::class . '::CLEANUP_HOOK' ) : 'sin-gancho';
+	$GLOBALS['pl']['cron'] = array();
+	$clean = static function ( ...$a ) { return method_exists( Preview_Link::class, 'cleanup' ) ? Preview_Link::cleanup( ...$a ) : -1; };
+	// Las vencidas que dejaron las secciones anteriores se quitan antes, para contar sólo las de aquí.
+	foreach ( array_keys( $GLOBALS['pl']['posts'] ) as $id ) {
+		$until = (int) get_metadata( 'post', $id, Preview_Link::SNAPSHOT_UNTIL, true );
+		if ( $until > 0 && $until < time() ) {
+			wp_delete_post_revision( $id );
+		}
+	}
+	// Revisiones ilimitadas (WP_POST_REVISIONS = true): WordPress nunca poda, así que las vencidas se borran por cron.
+	$GLOBALS['pl']['keep'] = -1;
+	$links = $history( 250 );
+	$s250  = $snaps( 250 );
+	check( has_hook( $hook, array( Preview_Link::class, 'cleanup' ) ) && 'daily' === ( $GLOBALS['pl']['cron'][ $hook ]['every'] ?? '' ), 'Limpieza: init() engancha la tarea y emitir un enlace la programa una vez al día.' );
+	$r4 = $real( 250 );
+	check( 3 === count( $snaps( 250 ) ) && array( 251, 252, 253, $r4 ) === $alive( array( 251, 252, 253, $r4 ) ), 'Sin límite de revisiones: WordPress no poda nada (tampoco las instantáneas).' );
+	update_metadata( 'post', $s250[0], Preview_Link::SNAPSHOT_UNTIL, time() - 10 );
+	update_metadata( 'post', $s250[1], Preview_Link::SNAPSHOT_UNTIL, time() - 10 );
+	$post( 256, 0, 'otra-pagina', 'Otra', '2026-11-20 10:00:00' );
+	$run( array( 'post_id' => 256 ) );
+	$s256 = $snaps( 256 );
+	Preview_Link::revoke( 256 );
+	// Por lotes: uno de 2 y una sola vuelta deja trabajo pendiente y se vuelve a programar en un rato.
+	$GLOBALS['pl']['cron_single'] = array();
+	$n1 = $clean( 2, 1 );
+	check( 2 === $n1 && 1 === count( $alive( array_merge( array( $s250[0], $s250[1] ), $s256 ) ) ) && ! empty( $GLOBALS['pl']['cron_single'][ $hook ] ), 'Limpieza por lotes: borra un lote y, si quedan, se programa otra vuelta.', array( $n1, $GLOBALS['pl']['cron_single'] ) );
+	$n2 = $clean();
+	check( 1 === $n2 && array() === $alive( array_merge( array( $s250[0], $s250[1] ), $s256 ) ) && array( $s250[2] ) === $alive( array( $s250[2] ) ) && array( 251, 252, 253, $r4 ) === $alive( array( 251, 252, 253, $r4 ) ), 'Limpieza: sólo las instantáneas vencidas o revocadas; las vigentes y las revisiones reales se quedan.' );
+	check( array( $s250[2] ) === $alive( array( $s250[2] ) ) && 250 === Preview_Link::post_for( $token( $links[0] ) ) && isset( $GLOBALS['pl']['cron'][ $hook ] ), 'Limpieza: el enlace vigente sigue valiendo y la tarea sigue programada mientras haya instantáneas.' );
+	// Vencen todas las del sitio (también las de las páginas de antes).
+	foreach ( array_keys( $GLOBALS['pl']['posts'] ) as $id ) {
+		if ( metadata_exists( 'post', $id, Preview_Link::SNAPSHOT_UNTIL ) ) {
+			update_metadata( 'post', $id, Preview_Link::SNAPSHOT_UNTIL, time() - 10 );
+		}
+	}
+	$clean();
+	$left = array_values( array_filter( array_keys( $GLOBALS['pl']['posts'] ), static function ( $id ) { return metadata_exists( 'post', $id, Preview_Link::SNAPSHOT_UNTIL ); } ) );
+	check( array() === $left && ! isset( $GLOBALS['pl']['cron'][ $hook ] ), 'Limpieza: sin instantáneas en el sitio, la tarea se quita (vuelve con el siguiente enlace).' );
+	// `put()`: si no queda guardada la vigencia (o la huella), la revisión se deshace y el enlace da revision_failed.
+	foreach ( array( Preview_Link::SNAPSHOT_UNTIL, Preview_Link::SNAPSHOT_HASH ) as $key ) {
+		$post( 260, 0, 'vigencia', 'Publicada', '2026-11-20 10:00:00' );
+		$post( 261, 260, '260-autosave-v1', 'Ajeno', '2026-11-21 10:00:00', 2 );
+		$core['rev']                = 261;
+		$before                     = count( $GLOBALS['pl']['put'] );
+		$GLOBALS['pl']['meta_fail'] = array( $key );
+		$out                        = $run( array( 'post_id' => 260 ) );
+		$GLOBALS['pl']['meta_fail'] = array();
+		$made                       = array_slice( $GLOBALS['pl']['put'], $before );
+		check( $out instanceof WP_Error && 'revision_failed' === $out->code && 1 === count( $made ) && null === get_post( $made[0] ) && array() === get_metadata( 'post', 261, Preview_Link::SITE_META, false ), "put(): si no se guarda $key, la revisión se deshace, revision_failed y ningún sello." );
+	}
+	// El camino de respaldo de `finish()` (la página ya no existe, falta la clase del token…) da un error y nunca sella
+	// la revisión que dio el núcleo (aquí, el autoguardado de otra persona).
+	$GLOBALS['pl']['posts'][262] = clone get_post( 261 );
+	$GLOBALS['pl']['posts'][262]->ID = 262;
+	$GLOBALS['pl']['posts'][262]->post_parent = 9999;
+	$core['rev'] = 262;
+	$out         = $run( array( 'post_id' => 9999 ) );
+	check( $out instanceof WP_Error && array() === get_metadata( 'post', 262, Preview_Link::SITE_META, false ), 'finish() de respaldo: error, sin sellar la revisión del núcleo.' );
+	$GLOBALS['pl']['keep'] = -1;
+
 	// 4. Revocación (I3).
 	$out = $run( array( 'post_id' => 90 ) );
 	$t1  = $token( $out );
@@ -481,8 +569,9 @@ namespace {
 	$before = count( $GLOBALS['pl']['put'] );
 	$out    = $run( array( 'post_id' => 90, 'expires_in_minutes' => 600 ) );
 	check( $out instanceof WP_Error && 'rest_cannot_edit' === $out->code && count( $GLOBALS['pl']['put'] ) === $before, 'Sin permiso de editar la página: el error del núcleo, sin revisión nueva.' );
-	$kept = array( 'url' => 'https://sitio.test/?elementor_preview_token=nucleo', 'post_id' => 90, 'revision_id' => 91, 'expires_at_unix' => 1 );
-	check( $kept === Preview_Link::finish( $kept, array( 'expires_in_minutes' => 600 ) ) && count( $GLOBALS['pl']['put'] ) === $before, 'finish() no rehace el enlace ni crea revisiones para quien no puede editar la página.' );
+	$kept = array( 'url' => 'https://sitio.test/?elementor_preview_token=nucleo', 'post_id' => 90, 'revision_id' => 91, 'expires_at_unix' => time() + 300 );
+	$fin  = Preview_Link::finish( $kept, array( 'expires_in_minutes' => 600 ) );
+	check( $fin instanceof WP_Error && count( $GLOBALS['pl']['put'] ) === $before, 'finish() no rehace el enlace ni crea revisiones para quien no puede editar la página (y no devuelve el del núcleo).' );
 	$core['fail'] = true;
 	$out          = $run( array( 'post_id' => 90 ) );
 	check( $out instanceof WP_Error && 'rest_cannot_edit' === $out->code, 'Sin permiso y sin revisiones: el error del núcleo.' );
