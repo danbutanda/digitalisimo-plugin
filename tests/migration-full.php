@@ -572,8 +572,10 @@ namespace Digitalisimo\Elements\Legacy {
 			if ( ! empty( $GLOBALS['t']['porto_state'] ) ) {
 				// La etapa «porto» de la tarea de contenido: cabecera, pie y tienda en borrador, con la dirección del sitio.
 				update_option( 'digitalisimo_porto_converted', $GLOBALS['t']['porto_state'] );
-				foreach ( array( 'header', 'footer', 'shop' ) as $piece ) {
-					$GLOBALS['t']['post_status'][ (int) $GLOBALS['t']['porto_state'][ $piece ] ] = 'draft';
+				foreach ( array( 'header' => 'header', 'footer' => 'footer', 'shop' => 'product-archive' ) as $piece => $type ) {
+					$id                                  = (int) $GLOBALS['t']['porto_state'][ $piece ];
+					$GLOBALS['t']['post_status'][ $id ] = 'draft';
+					$GLOBALS['t']['post_meta'][ $id ]   = array( '_digitalisimo_porto_made' => $type, '_elementor_data' => '[{"id":"s1","elType":"section"}]' );
 				}
 				$GLOBALS['t']['log'][] = 'content:porto';
 			}
@@ -2164,7 +2166,7 @@ switch ( $scenario ) {
 		$GLOBALS['t']['custom_css'][ $from ] = '.tp{color:blue}';
 		$home = 'theme_porto_other_site' === $scenario ? 'https://otro-sitio.example/' : 'http://example.test/';
 		if ( 'theme_porto_not_ready' !== $scenario ) {
-			$GLOBALS['t']['porto_state'] = array( 'home' => $home, 'header' => 101, 'footer' => 102, 'shop' => 103, 'product' => 0, 'script' => 0, 'live' => false );
+			$GLOBALS['t']['porto_state'] = array( 'home' => $home, 'stylesheet' => $from, 'header' => 101, 'footer' => 102, 'shop' => 103, 'product' => 0, 'script' => 0, 'live' => false );
 		}
 		if ( 'theme_porto_gone' === $scenario ) {
 			$GLOBALS['t']['gone_posts'] = array( 102 ); // Alguien borró el pie convertido antes del cambio.

@@ -482,9 +482,14 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 	public static function local_media( array $img, $home, $attachment_url = null ) {
 		$id  = (int) ( $img['id'] ?? 0 );
 		$url = (string) ( $img['url'] ?? '' );
+		$rel = static function ( $u ) {
+			$at = strpos( (string) $u, '/uploads/' );
+			return false === $at ? '' : (string) preg_replace( '/[?#].*$/', '', substr( (string) $u, $at + 9 ) );
+		};
 		if ( $id > 0 && is_callable( $attachment_url ) ) {
 			$here = (string) call_user_func( $attachment_url, $id );
-			if ( '' !== $here ) {
+			// El id sólo vale si su archivo es el mismo que guardó Porto (unas opciones de una demo traen ids de otro sitio).
+			if ( '' !== $here && ( '' === $rel( $url ) || $rel( $here ) === $rel( $url ) ) ) {
 				return array( 'id' => $id, 'url' => $here );
 			}
 		}
@@ -563,7 +568,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		if ( $cats ) {
 			$html .= '<select name="product_cat" class="digi-porto-search-cat" aria-label="Categoría"><option value="">Todas las categorías</option>';
 			foreach ( $cats as $c ) {
-				$html .= '<option value="' . $e( $c[0] ?? '' ) . '">' . str_repeat( '&nbsp;&nbsp;&nbsp;', max( 0, (int) ( $c[2] ?? 0 ) ) ) . $e( $c[1] ?? '' ) . '</option>';
+				$html .= '<option value="' . $e( $c[0] ?? '' ) . '">' . str_repeat( '&nbsp;&nbsp;&nbsp;', max( 0, (int) ( $c[2] ?? 0 ) ) ) . htmlspecialchars( (string) ( $c[1] ?? '' ), ENT_QUOTES, 'UTF-8', false ) . '</option>';
 			}
 			$html .= '</select>';
 		}
@@ -575,18 +580,22 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		$atts     = is_array( $atts ) ? $atts : array();
 		$settings = get_option( self::FRONT );
 		$cats     = array();
-		$walk     = static function ( $parent, $depth ) use ( &$walk, &$cats, $atts ) {
-			$terms = get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => true, 'parent' => (int) $parent, 'orderby' => 'name' ) );
-			foreach ( is_array( $terms ) ? $terms : array() as $t ) {
+		// Una sola consulta: el árbol se arma aquí.
+		$terms    = taxonomy_exists( 'product_cat' ) ? get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => true, 'orderby' => 'name' ) ) : array();
+		$children = array();
+		foreach ( is_array( $terms ) ? $terms : array() as $t ) {
+			$children[ (int) $t->parent ][] = $t;
+		}
+		$sub  = '1' === (string) ( $atts['sub'] ?? '1' );
+		$walk = static function ( $parent, $depth ) use ( &$walk, &$cats, $children, $sub ) {
+			foreach ( $children[ $parent ] ?? array() as $t ) {
 				$cats[] = array( (string) $t->slug, (string) $t->name, $depth );
-				if ( '1' === (string) ( $atts['sub'] ?? '1' ) && $depth < 3 ) {
+				if ( $sub && $depth < 3 ) {
 					$walk( (int) $t->term_id, $depth + 1 );
 				}
 			}
 		};
-		if ( taxonomy_exists( 'product_cat' ) ) {
-			$walk( 0, 0 );
-		}
+		$walk( 0, 0 );
 		return self::search_html( home_url( '/' ), (string) ( $settings['search']['placeholder'] ?? '' ), $cats );
 	}
 
@@ -594,7 +603,8 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 	public static function category_html( array $terms ) {
 		$links = array();
 		foreach ( $terms as $t ) {
-			$links[] = '<a href="' . htmlspecialchars( (string) ( $t[1] ?? '' ), ENT_QUOTES, 'UTF-8' ) . '">' . htmlspecialchars( (string) ( $t[0] ?? '' ), ENT_QUOTES, 'UTF-8' ) . '</a>';
+			// Los nombres llegan como los guarda WordPress (`&amp;`): sin volver a escapar lo ya escapado.
+			$links[] = '<a href="' . htmlspecialchars( (string) ( $t[1] ?? '' ), ENT_QUOTES, 'UTF-8' ) . '">' . htmlspecialchars( (string) ( $t[0] ?? '' ), ENT_QUOTES, 'UTF-8', false ) . '</a>';
 		}
 		return $links ? '<span class="digi-porto-cat-list">' . implode( ', ', $links ) . '</span>' : '';
 	}
@@ -1163,6 +1173,10 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 	const BACKUP_TIME = '_digitalisimo_porto_backup_time';
 	/** Huella (md5) del `_elementor_data` que escribió la conversión: si cambió después, volver atrás no lo pisa (salvo forzar). */
 	const MARK = '_digitalisimo_porto_mark';
+	/** '1' si la copia de Porto es la original (no había copia de la migración de contenido al convertir), '0' si no. */
+	const FIRST = '_digitalisimo_porto_first';
+	/** Marca F8 de la migración de contenido (Migration::F8_MARK): la huella de lo que escribió, que --revert compara. */
+	const EP_F8 = '_digitalisimo_ep_f8';
 	/** Copia de los documentos de la migración de contenido (Migration::BACKUP, `{time, data}` en JSON). */
 	const EP_BACKUP = '_digitalisimo_ep_backup';
 	/** Lo que la conversión crea, por clave de STATE. */
@@ -1184,8 +1198,10 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 	}
 
 	/**
-	 * Convierte un documento. Guarda antes su copia (una vez: la más antigua manda), su hora y la huella de lo escrito.
-	 * Devuelve el informe del documento (con `written`), o null si no tenía nada que convertir.
+	 * Convierte un documento. La primera vez guarda su copia, su hora y si es la copia más antigua (`FIRST`: aún no había
+	 * copia de la migración de contenido), que decide la vuelta atrás sin depender del reloj. La huella de lo escrito
+	 * (`MARK`) y la marca F8 de la migración de contenido se ponen al día sólo si nadie editó el documento desde la
+	 * escritura anterior: así --revert sigue sabiendo qué no debe pisar. Devuelve el informe (con `written`) o null.
 	 */
 	public static function convert_document( $post_id, array $ctx, $dry = false ) {
 		$post_id = (int) $post_id;
@@ -1204,11 +1220,21 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		}
 		$json = (string) wp_json_encode( $new );
 		if ( '' === (string) get_post_meta( $post_id, self::BACKUP, true ) ) {
-			update_post_meta( $post_id, self::BACKUP, wp_slash( $raw ) );
+			update_post_meta( $post_id, self::FIRST, '' === (string) get_post_meta( $post_id, self::EP_BACKUP, true ) ? '1' : '0' );
 			update_post_meta( $post_id, self::BACKUP_TIME, time() );
+			update_post_meta( $post_id, self::BACKUP, wp_slash( $raw ) );
 		}
+		$mark = (string) get_post_meta( $post_id, self::MARK, true );
 		update_post_meta( $post_id, '_elementor_data', wp_slash( $json ) );
-		update_post_meta( $post_id, self::MARK, md5( $json ) );
+		if ( '' === $mark || md5( $raw ) === $mark ) {
+			update_post_meta( $post_id, self::MARK, md5( $json ) );
+		}
+		// Como Aliases (Playground P9): la marca F8 de la migración de contenido sigue a lo que escribe la misma tarea.
+		$f8 = json_decode( (string) get_post_meta( $post_id, self::EP_F8, true ), true );
+		if ( is_array( $f8 ) && md5( $raw ) === (string) ( $f8['hash'] ?? '' ) ) {
+			$f8['hash'] = md5( $json );
+			update_post_meta( $post_id, self::EP_F8, wp_slash( (string) wp_json_encode( $f8 ) ) );
+		}
 		delete_post_meta( $post_id, '_elementor_css' );
 		delete_post_meta( $post_id, '_elementor_element_cache' );
 		$r['written'] = true;
@@ -1217,8 +1243,8 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 
 	/**
 	 * Convierte todos los documentos y las piezas del sitio (`wp digitalisimo-migration --porto`). Con `$dry` no escribe
-	 * nada. Desde la línea de órdenes las plantillas quedan publicadas; Migrar las deja en borrador y las publica al
-	 * cambiar al tema propio (live()).
+	 * nada. Desde la línea de órdenes lo convertido queda publicado (live()); Migrar lo deja en borrador y lo publica al
+	 * cambiar al tema propio.
 	 *
 	 * @return array informe.
 	 */
@@ -1255,30 +1281,31 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 	}
 
 	/**
-	 * Piezas del sitio: cabecera, pie, tienda y ficha de producto como plantillas del Theme Builder (en borrador si
-	 * `$live` es false), el fragmento de JS, colores, fuentes, ancho y CSS en el kit activo, el style.css del hijo de
-	 * Porto y las tarjetas de producto. Guarda en STATE lo creado con la dirección de este sitio. `$user`: quien pulsó
-	 * Migrar (el fragmento de JS sólo conserva su `<script>` guardado por alguien con `unfiltered_html`).
+	 * Piezas del sitio, sólo con Porto activo (un sitio que ya no lo usa no recibe nada de Porto, aunque queden sus
+	 * opciones): cabecera, pie, tienda y ficha de producto como plantillas del Theme Builder y el fragmento de JS, en
+	 * borrador salvo `$live`. El kit, el catálogo, el logo y las tarjetas NO se tocan aquí: los pone live( true ) al
+	 * cambiar al tema propio y los quita live( false ). Guarda en STATE lo creado, la dirección de este sitio y el tema
+	 * del que viene. `$user`: quien pulsó Migrar (el `<script>` del fragmento sólo se conserva guardado por alguien con
+	 * `unfiltered_html`).
 	 *
 	 * @return array informe (header, footer, shop, product, script, kit, notes).
 	 */
 	public static function apply_site( $dry = false, $live = false, $carousel = false, $ctx = null, $user = 0 ) {
-		global $wpdb;
 		$alien = $dry ? '' : self::alien();
 		if ( '' !== $alien ) {
 			return array( 'refused' => $alien, 'notes' => array() );
 		}
+		$report = array( 'header' => 0, 'footer' => 0, 'kit' => 0, 'notes' => array() );
+		if ( 'porto' !== get_template() ) {
+			$report['notes'][] = 'El tema activo no es Porto: no se crean cabecera, pie ni kit desde las opciones de Porto que quedaron en el sitio.';
+			return $report;
+		}
 		$ctx    = is_array( $ctx ) ? $ctx : self::context();
 		$porto  = (array) $ctx['porto'];
 		$status = $live ? 'publish' : 'draft';
-		$report = array( 'header' => 0, 'footer' => 0, 'kit' => 0, 'notes' => array() );
 		if ( ! $porto ) {
 			$report['notes'][] = 'Este sitio no tiene opciones de Porto: no hay cabecera, pie ni kit que traer.';
 			return $report;
-		}
-		// Un carrusel convertido en una pasada anterior también necesita su CSS (por si alguien lo quitó del kit).
-		if ( ! $carousel && $wpdb->get_var( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key = '_elementor_data' AND meta_value LIKE '%digi-porto-carousel%' LIMIT 1" ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			$carousel = true;
 		}
 		$layouts = get_option( 'porto_header_builder_layouts' );
 		$builder = get_option( 'porto_header_builder' );
@@ -1295,17 +1322,6 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			$widgets[ $base ] = (array) get_option( 'widget_' . $base, array() );
 		}
 		$sidebars = (array) get_option( 'sidebars_widgets', array() );
-		if ( empty( $sidebars['footer-column-1'] ) && empty( $sidebars['footer-column-2'] ) && empty( $sidebars['footer-column-3'] ) && empty( $sidebars['footer-column-4'] ) ) {
-			// Tras cambiar de tema, WordPress guarda las áreas de widgets del tema anterior en sus theme_mods (de este sitio).
-			foreach ( array_unique( array_merge( array( (string) get_option( 'stylesheet' ) ), array_keys( function_exists( 'wp_get_themes' ) ? wp_get_themes() : array() ), array( 'porto' ) ) ) as $name ) {
-				$mods = get_option( 'theme_mods_' . $name );
-				$old  = is_array( $mods ) && is_array( $mods['sidebars_widgets']['data'] ?? null ) ? $mods['sidebars_widgets']['data'] : array();
-				if ( ! empty( $old['footer-column-1'] ) || ! empty( $old['footer-column-2'] ) || ! empty( $old['footer-column-3'] ) || ! empty( $old['footer-column-4'] ) ) {
-					$sidebars = $old;
-					break;
-				}
-			}
-		}
 		foreach ( $sidebars as $area => $list ) {
 			foreach ( (array) $list as $wid ) {
 				if ( preg_match( '/^(.+)-\d+$/', (string) $wid, $m ) && ! isset( $widgets[ $m[1] ] ) ) {
@@ -1313,18 +1329,9 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 				}
 			}
 		}
-		$catalog = array();
 		if ( class_exists( 'WooCommerce' ) ) {
 			$shop = self::shop_document( $sidebars, $widgets, $porto );
 			if ( $shop ) {
-				if ( ! $dry ) {
-					// Copia de los ajustes del catálogo de antes (la primera vez), para volver atrás.
-					$prev = get_option( self::STATE );
-					foreach ( self::catalog_settings( $porto ) as $opt => $value ) {
-						$catalog[ $opt ] = is_array( $prev ) && array_key_exists( $opt, (array) ( $prev['catalog'] ?? array() ) ) ? $prev['catalog'][ $opt ] : get_option( $opt, null );
-						update_option( $opt, $value );
-					}
-				}
 				$report['notes'] = array_merge( $report['notes'], $shop[1] );
 				$report['shop']  = $dry ? count( $shop[0] ) : self::template( 'product-archive', 'Tienda (desde Porto)', $shop[0], 'include/product_archive', $status );
 			}
@@ -1337,83 +1344,34 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		if ( ! $dry && post_type_exists( 'elementor_snippet' ) ) {
 			$report['script'] = self::snippet( $status, (int) $user );
 		}
-		$kit    = self::kit_settings( $porto );
-		$kit_id = (int) get_option( 'elementor_active_kit' );
-		if ( $kit_id ) {
-			$report['kit'] = count( $kit );
-			if ( ! $dry ) {
-				$cur = get_post_meta( $kit_id, '_elementor_page_settings', true );
-				$cur = is_array( $cur ) ? $cur : array();
-				if ( ! get_post_meta( $kit_id, self::BACKUP, true ) ) {
-					update_post_meta( $kit_id, self::BACKUP, wp_slash( wp_json_encode( $cur ) ) );
-				}
-				$css = (string) ( $cur['custom_css'] ?? '' );
-				if ( false === strpos( $css, 'Utilidades de Porto' ) ) {
-					$css .= "\n" . self::PORTO_CSS;
-				}
-				if ( $carousel && false === strpos( $css, 'digi-porto-carousel' ) ) {
-					$css .= "\n" . self::CAROUSEL_CSS;
-				}
-				$up    = function_exists( 'wp_upload_dir' ) ? wp_upload_dir( null, false ) : array();
-				$fonts = ! empty( $up['basedir'] ) ? rtrim( (string) $up['basedir'], '/' ) . '/redux/custom-fonts/fonts.css' : '';
-				if ( '' !== $fonts && is_readable( $fonts ) && filesize( $fonts ) <= 262144 && false === strpos( $css, 'Fuentes propias de Porto' ) ) {
-					// Las fuentes propias de Porto (Redux) sólo se cargan con Porto: pasan al kit con direcciones de este sitio.
-					$base  = rtrim( (string) $up['basedir'], '/' ) . '/';
-					$faces = self::redux_fonts_css( (string) file_get_contents( $fonts ), (string) $up['baseurl'], static function ( $rel ) use ( $base ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-						return is_file( $base . $rel );
-					} );
-					if ( '' !== $faces ) {
-						$css              .= "\n/* Fuentes propias de Porto (Redux), con los archivos de este sitio (DIGITALÍSIMO Migración) */\n" . $faces;
-						$report['notes'][] = 'Las fuentes propias de Porto pasaron al CSS del kit, con los archivos de este sitio.';
-					}
-				}
-				foreach ( self::child_styles() as $slug => $rules ) {
-					// El style.css del hijo de Porto: con el tema propio no se carga, así que sus reglas pasan al kit (una vez).
-					$mark = '/* style.css de ' . $slug . ' (hijo de Porto), copiado por DIGITALÍSIMO Migración */';
-					if ( false === strpos( $css, $mark ) ) {
-						$css              .= "\n" . $mark . "\n" . $rules;
-						$report['notes'][] = sprintf( 'Las reglas del style.css de «%s» pasaron al CSS del kit.', $slug );
-					}
-				}
-				$kit['custom_css'] = trim( $css );
-				update_post_meta( $kit_id, '_elementor_page_settings', array_merge( $cur, $kit ) );
-				delete_post_meta( $kit_id, '_elementor_css' );
-			}
-		}
-		$logo = is_array( $porto['logo'] ?? null ) ? self::local_media( $porto['logo'], (string) $ctx['home'], $ctx['attachment_url'] ?? null ) : null;
-		if ( $logo && $logo['id'] && ! $dry && ! get_theme_mod( 'custom_logo' ) ) {
-			set_theme_mod( 'custom_logo', (int) $logo['id'] );
-		}
+		$report['kit'] = count( self::kit_settings( $porto ) );
 		if ( ! $dry ) {
-			update_option( self::FRONT, self::front_settings( $porto ), true );
-			$state = array( 'home' => (string) home_url( '/' ), 'time' => time(), 'live' => $live, 'catalog' => $catalog );
+			$state = get_option( self::STATE );
+			$state = is_array( $state ) && (string) ( $state['home'] ?? '' ) === (string) home_url( '/' ) ? $state : array();
+			$state = array_merge( $state, array( 'home' => (string) home_url( '/' ), 'time' => time(), 'stylesheet' => (string) get_stylesheet(), 'carousel' => (bool) $carousel || ! empty( $state['carousel'] ) ) );
 			foreach ( self::PIECES as $piece ) {
 				$state[ $piece ] = (int) ( $report[ $piece ] ?? 0 );
 			}
 			update_option( self::STATE, $state, false );
 			if ( $live ) {
-				$report['notes'] = array_merge( $report['notes'], self::carry_custom_css() );
+				$report['notes'] = array_merge( $report['notes'], self::live( true ) );
 			}
 		}
 		$report['notes'] = array_values( array_unique( $report['notes'] ) );
 		return $report;
 	}
 
-	/** Reglas del style.css de cada hijo de Porto instalado en este sitio (sin la cabecera del tema), por carpeta. */
-	public static function child_styles() {
-		$out = array();
-		foreach ( function_exists( 'wp_get_themes' ) ? wp_get_themes() : array() as $slug => $theme ) {
-			if ( 'porto' !== $theme->get_template() || 'porto' === (string) $slug ) {
-				continue;
-			}
-			$file = rtrim( (string) $theme->get_stylesheet_directory(), '/' ) . '/style.css';
-			$css  = is_readable( $file ) && filesize( $file ) <= 262144 ? (string) file_get_contents( $file ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-			$css  = self::child_rules( $css );
-			if ( '' !== $css ) {
-				$out[ (string) $slug ] = $css;
-			}
+	/** Reglas del style.css del hijo de Porto `$slug` (el tema del que viene ESTE sitio), sin su cabecera; '' si no hay. */
+	public static function child_styles( $slug ) {
+		if ( '' === (string) $slug || 'porto' === (string) $slug || ! function_exists( 'wp_get_theme' ) ) {
+			return '';
 		}
-		return $out;
+		$theme = wp_get_theme( (string) $slug );
+		if ( ! $theme->exists() || 'porto' !== $theme->get_template() ) {
+			return '';
+		}
+		$file = rtrim( (string) $theme->get_stylesheet_directory(), '/' ) . '/style.css';
+		return self::child_rules( is_readable( $file ) && filesize( $file ) <= 262144 ? (string) file_get_contents( $file ) : '' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 	}
 
 	/** El style.css de un tema sin su comentario de cabecera (`Theme Name:`…) ni espacios: '' si sólo traía eso. Pura. */
@@ -1424,44 +1382,27 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 	}
 
 	/**
-	 * El CSS adicional del Personalizador va por tema: el del hijo de Porto (o de Porto) se pierde al cambiar de tema. Con
-	 * el tema activo ya distinto de Porto, se copia tal cual si el activo no tiene ninguno (la verificación de Migrar
-	 * compara que sea el mismo) o se añade con su marca si ya tenía otro. Sólo temas de este sitio. Devuelve avisos.
+	 * El CSS adicional del Personalizador va por tema: el del tema del que viene el sitio (`$from`, el que lo pintaba; no
+	 * otro hijo de Porto instalado) se pierde al cambiar. Con el tema activo ya distinto de Porto, se copia tal cual si el
+	 * activo no tiene ninguno (la verificación de Migrar compara que sea el mismo) o se añade con su marca. Avisos.
 	 */
-	public static function carry_custom_css() {
-		if ( ! function_exists( 'wp_get_custom_css' ) || 'porto' === get_template() || '' !== self::alien() ) {
+	public static function carry_custom_css( $from ) {
+		if ( '' === (string) $from || ! function_exists( 'wp_get_custom_css' ) || 'porto' === get_template() || '' !== self::alien() ) {
 			return array();
 		}
-		$notes = array();
-		$from  = array();
-		$state = get_option( 'digitalisimo_theme_switch' );
-		$last  = is_array( $state ) ? (string) ( $state['last']['stylesheet'] ?? '' ) : '';
-		foreach ( function_exists( 'wp_get_themes' ) ? wp_get_themes() : array() as $slug => $theme ) {
-			if ( 'porto' === $theme->get_template() ) {
-				$from[ (string) $slug ] = true;
-			}
+		$css  = (string) wp_get_custom_css( (string) $from );
+		$prev = (string) wp_get_custom_css();
+		if ( '' === trim( $css ) || false !== strpos( $prev, trim( $css ) ) ) {
+			return array();
 		}
-		// Primero el tema del que se vino (el que pintaba el sitio).
-		$order = array_keys( $from );
-		usort( $order, static function ( $a, $b ) use ( $last ) {
-			return ( $b === $last ) <=> ( $a === $last );
-		} );
-		foreach ( $order as $slug ) {
-			$css  = (string) wp_get_custom_css( $slug );
-			$prev = (string) wp_get_custom_css();
-			if ( '' === trim( $css ) || false !== strpos( $prev, trim( $css ) ) ) {
-				continue;
-			}
-			$write = '' === trim( $prev ) ? $css : $prev . "\n/* CSS adicional de " . $slug . ' (Porto), copiado por DIGITALÍSIMO Migración */' . "\n" . $css;
-			wp_update_custom_css_post( $write );
-			$notes[] = sprintf( 'El CSS adicional de «%s» pasó al tema activo.', $slug );
-		}
-		return $notes;
+		$write = '' === trim( $prev ) ? $css : $prev . "\n/* CSS adicional de " . $from . ' (Porto), copiado por DIGITALÍSIMO Migración */' . "\n" . $css;
+		wp_update_custom_css_post( $write );
+		return array( sprintf( 'El CSS adicional de «%s» pasó al tema activo.', $from ) );
 	}
 
 	/**
 	 * ¿Puede cambiarse ya de Porto al tema propio? La conversión de este mismo sitio (su dirección, nunca la de otro) dejó
-	 * la cabecera y el pie como plantillas que siguen existiendo.
+	 * la cabecera y el pie como plantillas suyas, con contenido.
 	 */
 	public static function ready() {
 		$state = get_option( self::STATE );
@@ -1469,36 +1410,228 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			return false;
 		}
 		foreach ( array( 'header', 'footer' ) as $piece ) {
-			$id = (int) ( $state[ $piece ] ?? 0 );
-			if ( $id <= 0 || in_array( get_post_status( $id ), array( false, 'trash' ), true ) ) {
+			$id = self::piece( $state, $piece );
+			if ( ! $id || strlen( trim( (string) get_post_meta( $id, '_elementor_data', true ) ) ) <= 2 ) {
 				return false;
 			}
 		}
 		return true;
 	}
 
+	/** Id de una pieza de STATE sólo si sigue existiendo y la creó esta conversión (su marca MADE), si no 0. */
+	private static function piece( array $state, $piece ) {
+		$id   = (int) ( $state[ $piece ] ?? 0 );
+		$type = array( 'header' => 'header', 'footer' => 'footer', 'shop' => 'product-archive', 'product' => 'product', 'script' => 'script' )[ $piece ] ?? '';
+		return $id > 0 && ! in_array( get_post_status( $id ), array( false, 'trash' ), true ) && $type === (string) get_post_meta( $id, self::MADE, true ) ? $id : 0;
+	}
+
 	/**
-	 * Publica (`$on`) o devuelve a borrador las plantillas y el fragmento de JS de la conversión, y rehace la caché de
-	 * condiciones. Migrar las publica justo después de cambiar al tema propio y las retira si vuelve a Porto (Porto pinta
-	 * su cabecera, su pie, su tienda y su ficha). Con el tema propio, además, trae el CSS adicional del hijo.
+	 * Publica (`$on`) o devuelve a borrador lo que convirtió Porto en ESTE sitio, y pone o quita lo que sólo vale con el
+	 * tema propio: kit, catálogo de WooCommerce, logo y tarjetas. Migrar lo llama justo después de cambiar al tema propio y
+	 * al volver a Porto (Porto pinta entonces su cabecera, su pie, su tienda y su ficha, y el sitio queda como antes). Sin
+	 * nada si STATE es de otra dirección o la caché da otro sitio. Devuelve avisos.
 	 *
-	 * @return string[] avisos.
+	 * @return string[]
 	 */
 	public static function live( $on ) {
 		$state = get_option( self::STATE );
-		if ( ! is_array( $state ) || '' !== self::alien() ) {
+		if ( ! is_array( $state ) || (string) ( $state['home'] ?? '' ) !== (string) home_url( '/' ) || '' !== self::alien() ) {
 			return array();
 		}
 		foreach ( self::PIECES as $piece ) {
-			$id = (int) ( $state[ $piece ] ?? 0 );
-			if ( $id > 0 && ! in_array( get_post_status( $id ), array( false, 'trash' ), true ) ) {
+			$id = self::piece( $state, $piece );
+			if ( $id ) {
 				wp_update_post( array( 'ID' => $id, 'post_status' => $on ? 'publish' : 'draft' ) );
 			}
 		}
+		$notes = array();
+		// La intención se guarda antes de escribir: si la petición muere a mitad, la vuelta siguiente sabe qué deshacer.
 		$state['live'] = (bool) $on;
 		update_option( self::STATE, $state, false );
+		if ( $on ) {
+			$porto = self::porto_settings();
+			$state = self::put_kit( $state, $porto, $notes );
+			$state = self::put_catalog( $state, $porto );
+			$logo  = is_array( $porto['logo'] ?? null ) ? self::local_media( $porto['logo'], (string) home_url( '/' ), self::attachment_url() ) : null;
+			if ( $logo && $logo['id'] && ! get_theme_mod( 'custom_logo' ) ) {
+				set_theme_mod( 'custom_logo', (int) $logo['id'] );
+				$state['logo'] = (int) $logo['id'];
+			}
+			update_option( self::FRONT, self::front_settings( $porto ), true );
+			$notes = array_merge( $notes, self::carry_custom_css( (string) ( $state['stylesheet'] ?? '' ) ) );
+		} else {
+			$state = self::drop_kit( $state );
+			$state = self::drop_catalog( $state );
+			if ( ! empty( $state['logo'] ) && (int) get_theme_mod( 'custom_logo' ) === (int) $state['logo'] ) {
+				remove_theme_mod( 'custom_logo' );
+			}
+			unset( $state['logo'] );
+			delete_option( self::FRONT );
+		}
+		update_option( self::STATE, $state, false );
 		self::conditions_cache();
-		return $on ? self::carry_custom_css() : array();
+		return $notes;
+	}
+
+	/** Dirección de un adjunto de este sitio ('' si no lo es), para local_media(). */
+	private static function attachment_url() {
+		return static function ( $id ) {
+			return 'attachment' === get_post_type( (int) $id ) ? (string) wp_get_attachment_url( (int) $id ) : '';
+		};
+	}
+
+	/** Marcas del bloque de CSS que la conversión añade al kit (se quita entero al volver atrás). */
+	const CSS_BEGIN = '/* DIGITALÍSIMO Migración: Porto (inicio; se quita al volver a Porto) */';
+	const CSS_END   = '/* DIGITALÍSIMO Migración: Porto (fin) */';
+
+	/**
+	 * Fusiona listas de ajustes globales (`system_colors`, `system_typography`) por `_id`: lo de Porto sustituye a su
+	 * igual y lo demás del kit se conserva. Pura.
+	 */
+	public static function merge_by_id( array $current, array $ours ) {
+		$out = array();
+		$ids = array();
+		foreach ( $ours as $row ) {
+			$ids[ (string) ( $row['_id'] ?? '' ) ] = $row;
+		}
+		foreach ( $current as $row ) {
+			$id    = (string) ( is_array( $row ) ? ( $row['_id'] ?? '' ) : '' );
+			$out[] = isset( $ids[ $id ] ) ? $ids[ $id ] : $row;
+			unset( $ids[ $id ] );
+		}
+		return array_merge( $out, array_values( $ids ) );
+	}
+
+	/**
+	 * Kit con lo de Porto. Por clave: anota lo de antes (la primera vez) y lo escrito; una clave que una persona cambió
+	 * después de una escritura anterior no se pisa. El CSS va en un bloque con sus marcas. Sin copias en metas del kit.
+	 */
+	private static function put_kit( array $state, array $porto, array &$notes ) {
+		global $wpdb;
+		$kit_id = (int) get_option( 'elementor_active_kit' );
+		if ( ! $kit_id || ! $porto ) {
+			return $state;
+		}
+		$cur  = get_post_meta( $kit_id, '_elementor_page_settings', true );
+		$cur  = is_array( $cur ) ? $cur : array();
+		$kit  = self::kit_settings( $porto );
+		$prev = (array) ( $state['kit'] ?? array() );
+		$rec  = array( 'id' => $kit_id, 'before' => (array) ( $prev['before'] ?? array() ), 'written' => (array) ( $prev['written'] ?? array() ) );
+		foreach ( array( 'system_colors', 'system_typography' ) as $list ) {
+			if ( isset( $kit[ $list ] ) ) {
+				$kit[ $list ] = self::merge_by_id( is_array( $cur[ $list ] ?? null ) ? $cur[ $list ] : array(), $kit[ $list ] );
+			}
+		}
+		foreach ( $kit as $key => $value ) {
+			if ( array_key_exists( $key, $rec['written'] ) && ( $cur[ $key ] ?? null ) !== $rec['written'][ $key ] ) {
+				continue; // Una persona lo cambió después de la escritura anterior.
+			}
+			if ( ! array_key_exists( $key, $rec['before'] ) ) {
+				$rec['before'][ $key ] = array_key_exists( $key, $cur ) ? array( 'v' => $cur[ $key ] ) : null;
+			}
+			$cur[ $key ]            = $value;
+			$rec['written'][ $key ] = $value;
+		}
+		$css = (string) ( $cur['custom_css'] ?? '' );
+		if ( false === strpos( $css, self::CSS_BEGIN ) ) {
+			$block = self::PORTO_CSS;
+			if ( ! empty( $state['carousel'] ) || $wpdb->get_var( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key = '_elementor_data' AND meta_value LIKE '%digi-porto-carousel%' LIMIT 1" ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$block .= "\n" . self::CAROUSEL_CSS;
+			}
+			$up    = function_exists( 'wp_upload_dir' ) ? wp_upload_dir( null, false ) : array();
+			$fonts = ! empty( $up['basedir'] ) ? rtrim( (string) $up['basedir'], '/' ) . '/redux/custom-fonts/fonts.css' : '';
+			if ( '' !== $fonts && is_readable( $fonts ) && filesize( $fonts ) <= 262144 ) {
+				// Las fuentes propias de Porto (Redux) sólo se cargan con Porto: pasan al kit con direcciones de este sitio.
+				$base  = rtrim( (string) $up['basedir'], '/' ) . '/';
+				$faces = self::redux_fonts_css( (string) file_get_contents( $fonts ), (string) $up['baseurl'], static function ( $rel ) use ( $base ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+					return is_file( $base . $rel );
+				} );
+				if ( '' !== $faces ) {
+					$block  .= "\n/* Fuentes propias de Porto (Redux), con los archivos de este sitio */\n" . $faces;
+					$notes[] = 'Las fuentes propias de Porto pasaron al CSS del kit, con los archivos de este sitio.';
+				}
+			}
+			$child = self::child_styles( (string) ( $state['stylesheet'] ?? '' ) );
+			if ( '' !== $child ) {
+				// El style.css del hijo de Porto del que viene este sitio: con el tema propio no se carga.
+				$block  .= "\n/* style.css de " . $state['stylesheet'] . " (hijo de Porto) */\n" . $child;
+				$notes[] = sprintf( 'Las reglas del style.css de «%s» pasaron al CSS del kit.', $state['stylesheet'] );
+			}
+			$cur['custom_css'] = trim( $css . "\n" . self::CSS_BEGIN . "\n" . $block . "\n" . self::CSS_END );
+		}
+		update_post_meta( $kit_id, '_elementor_page_settings', wp_slash( $cur ) );
+		delete_post_meta( $kit_id, '_elementor_css' );
+		$state['kit'] = $rec;
+		update_option( self::STATE, $state, false );
+		return $state;
+	}
+
+	/** Quita del kit lo que puso put_kit(): cada clave que sigue como se escribió vuelve a la de antes; el bloque de CSS se quita. */
+	private static function drop_kit( array $state ) {
+		$rec    = (array) ( $state['kit'] ?? array() );
+		$kit_id = (int) ( $rec['id'] ?? 0 );
+		if ( ! $kit_id ) {
+			return $state;
+		}
+		$cur = get_post_meta( $kit_id, '_elementor_page_settings', true );
+		$cur = is_array( $cur ) ? $cur : array();
+		foreach ( (array) ( $rec['written'] ?? array() ) as $key => $value ) {
+			if ( ( $cur[ $key ] ?? null ) !== $value ) {
+				continue; // Cambiado después por una persona: se queda.
+			}
+			$before = $rec['before'][ $key ] ?? null;
+			if ( is_array( $before ) && array_key_exists( 'v', $before ) ) {
+				$cur[ $key ] = $before['v'];
+			} else {
+				unset( $cur[ $key ] );
+			}
+		}
+		$css = (string) ( $cur['custom_css'] ?? '' );
+		$at  = strpos( $css, self::CSS_BEGIN );
+		$end = false === $at ? false : strpos( $css, self::CSS_END, $at );
+		if ( false !== $at && false !== $end ) {
+			$cur['custom_css'] = trim( substr( $css, 0, $at ) . substr( $css, $end + strlen( self::CSS_END ) ) );
+		}
+		update_post_meta( $kit_id, '_elementor_page_settings', wp_slash( $cur ) );
+		delete_post_meta( $kit_id, '_elementor_css' );
+		unset( $state['kit'] );
+		return $state;
+	}
+
+	/** Catálogo de WooCommerce de la tienda de Porto, con lo de antes guardado en STATE antes de escribir. */
+	private static function put_catalog( array $state, array $porto ) {
+		if ( ! class_exists( 'WooCommerce' ) || ! self::piece( $state, 'shop' ) ) {
+			return $state;
+		}
+		$want = self::catalog_settings( $porto );
+		$rec  = (array) ( $state['catalog'] ?? array() );
+		foreach ( $want as $opt => $value ) {
+			if ( ! array_key_exists( $opt, (array) ( $rec['before'] ?? array() ) ) ) {
+				$had                    = get_option( $opt, null );
+				$rec['before'][ $opt ] = null === $had ? null : array( 'v' => $had );
+			}
+		}
+		$rec['written']   = $want;
+		$state['catalog'] = $rec;
+		update_option( self::STATE, $state, false );
+		foreach ( $want as $opt => $value ) {
+			update_option( $opt, $value );
+		}
+		return $state;
+	}
+
+	/** Devuelve el catálogo de WooCommerce a lo de antes, salvo lo que una persona cambió después. */
+	private static function drop_catalog( array $state ) {
+		$rec = (array) ( $state['catalog'] ?? array() );
+		foreach ( (array) ( $rec['written'] ?? array() ) as $opt => $value ) {
+			if ( (string) get_option( $opt, '' ) !== (string) $value ) {
+				continue;
+			}
+			$before = $rec['before'][ $opt ] ?? null;
+			is_array( $before ) && array_key_exists( 'v', $before ) ? update_option( $opt, $before['v'] ) : delete_option( $opt );
+		}
+		unset( $state['catalog'] );
+		return $state;
 	}
 
 	/** Crea (una sola vez) una plantilla del Theme Builder con su condición (por defecto «todo el sitio»). Devuelve su id. */
@@ -1519,7 +1652,8 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			self::conditions_cache();
 			return $id;
 		}
-		$id = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => $status, 'post_title' => $title ), true );
+		// La marca va en la misma inserción: una petición que muere justo después no deja una plantilla sin dueño.
+		$id = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => $status, 'post_title' => $title, 'meta_input' => array( self::MADE => $type ) ), true );
 		if ( is_wp_error( $id ) ) {
 			return 0;
 		}
@@ -1536,32 +1670,40 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 
 	/**
 	 * Caché de condiciones del Theme Builder: va por ubicación (header, footer, archive, single), no por tipo de plantilla,
-	 * y sólo con las publicadas. Se regenera con la API de Elements; sin ella, se rehace la parte de las plantillas de
-	 * esta conversión con el mismo mapa de tipo → ubicación.
+	 * y sólo con las publicadas. Se regenera con la API de Elements salvo dentro de switch_to_blog() (sus documentos van
+	 * por id sin distinguir sitio); entonces, y sin esa API, se rehace a mano la parte de las plantillas de esta
+	 * conversión con el mismo mapa de tipo → ubicación. Un fallo aquí no corta la tarea.
 	 */
 	private static function conditions_cache() {
-		$module = '\\ElementorPro\\Modules\\ThemeBuilder\\Module';
-		if ( class_exists( $module ) && method_exists( $module, 'instance' ) ) {
-			$manager = $module::instance()->get_conditions_manager();
-			if ( method_exists( $manager, 'get_cache' ) && method_exists( $manager->get_cache(), 'regenerate' ) ) {
-				$manager->get_cache()->regenerate();
-				return;
+		try {
+			$module   = '\\ElementorPro\\Modules\\ThemeBuilder\\Module';
+			$switched = function_exists( 'ms_is_switched' ) && ms_is_switched();
+			if ( ! $switched && class_exists( $module ) && method_exists( $module, 'instance' ) ) {
+				$manager = $module::instance()->get_conditions_manager();
+				if ( method_exists( $manager, 'get_cache' ) && method_exists( $manager->get_cache(), 'regenerate' ) ) {
+					$manager->get_cache()->regenerate();
+					return;
+				}
+			}
+			$conds = get_option( 'elementor_pro_theme_builder_conditions' );
+			$conds = is_array( $conds ) ? $conds : array();
+			$ids   = get_posts( array( 'post_type' => 'elementor_library', 'post_status' => 'any', 'numberposts' => -1, 'fields' => 'ids', 'meta_key' => self::MADE ) ); // phpcs:ignore WordPress.DB.SlowDBQuery
+			foreach ( array_map( 'intval', (array) $ids ) as $id ) {
+				$type     = (string) get_post_meta( $id, self::MADE, true );
+				$location = array( 'product-archive' => 'archive', 'archive' => 'archive', 'product' => 'single', 'single-post' => 'single', 'single-page' => 'single', 'single' => 'single' )[ $type ] ?? $type;
+				foreach ( array_keys( $conds ) as $loc ) {
+					unset( $conds[ $loc ][ $id ] );
+				}
+				if ( 'publish' === get_post_status( $id ) ) {
+					$conds[ $location ][ $id ] = (array) get_post_meta( $id, '_elementor_conditions', true );
+				}
+			}
+			update_option( 'elementor_pro_theme_builder_conditions', array_filter( $conds ) );
+		} catch ( \Throwable $e ) {
+			if ( function_exists( 'error_log' ) ) {
+				error_log( 'DIGITALÍSIMO Migración (Porto): no se pudo rehacer la caché de condiciones: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 			}
 		}
-		$conds = get_option( 'elementor_pro_theme_builder_conditions' );
-		$conds = is_array( $conds ) ? $conds : array();
-		$ids   = get_posts( array( 'post_type' => 'elementor_library', 'post_status' => 'any', 'numberposts' => -1, 'fields' => 'ids', 'meta_key' => self::MADE ) ); // phpcs:ignore WordPress.DB.SlowDBQuery
-		foreach ( array_map( 'intval', (array) $ids ) as $id ) {
-			$type     = (string) get_post_meta( $id, self::MADE, true );
-			$location = array( 'product-archive' => 'archive', 'archive' => 'archive', 'product' => 'single', 'single-post' => 'single', 'single-page' => 'single', 'single' => 'single' )[ $type ] ?? $type;
-			foreach ( array_keys( $conds ) as $loc ) {
-				unset( $conds[ $loc ][ $id ] );
-			}
-			if ( 'publish' === get_post_status( $id ) ) {
-				$conds[ $location ][ $id ] = (array) get_post_meta( $id, '_elementor_conditions', true );
-			}
-		}
-		update_option( 'elementor_pro_theme_builder_conditions', array_filter( $conds ) );
 	}
 
 	/**
@@ -1577,7 +1719,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			wp_set_current_user( $user );
 		}
 		try {
-			$id = $found ? (int) $found[0] : wp_insert_post( array( 'post_type' => 'elementor_snippet', 'post_status' => $status, 'post_title' => 'Carruseles y buscador (desde Porto)' ), true );
+			$id = $found ? (int) $found[0] : wp_insert_post( array( 'post_type' => 'elementor_snippet', 'post_status' => $status, 'post_title' => 'Carruseles y buscador (desde Porto)', 'meta_input' => array( self::MADE => 'script' ) ), true );
 			if ( is_wp_error( $id ) || ! $id ) {
 				return 0;
 			}
@@ -1597,30 +1739,21 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 	}
 
 	/**
-	 * Documentos convertidos cuya copia de Porto debe ganar al volver atrás: los que no tienen copia de la migración de
-	 * contenido o la tienen más nueva que la de Porto (la copia más antigua es el original). Se calcula ANTES de que la
-	 * migración de contenido devuelva las suyas.
+	 * Documentos convertidos cuya copia de Porto es el original (`FIRST`: cuando se convirtieron no había copia de la
+	 * migración de contenido): ésos los devuelve Porto. Los demás los devuelve la migración de contenido con su copia, que
+	 * es más antigua. Sin relojes: dos etapas en el mismo segundo no confunden el orden.
 	 *
 	 * @return int[]
 	 */
 	public static function revert_plan() {
 		global $wpdb;
-		$out = array();
-		foreach ( array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s", self::BACKUP ) ) ) as $post_id ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			if ( (int) get_option( 'elementor_active_kit' ) === $post_id ) {
-				continue;
-			}
-			$ep = json_decode( (string) get_post_meta( $post_id, self::EP_BACKUP, true ), true );
-			if ( ! is_array( $ep ) || (int) ( $ep['time'] ?? 0 ) > (int) get_post_meta( $post_id, self::BACKUP_TIME, true ) ) {
-				$out[] = $post_id;
-			}
-		}
-		return $out;
+		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value = '1'", self::FIRST ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	}
 
 	/**
-	 * Devuelve a su copia los documentos de `$ids` (revert_plan()) salvo los que alguien editó después de convertirlos
-	 * (salvo `$force`), y borra la copia de Porto de los demás (ya los devolvió la migración de contenido).
+	 * Devuelve a su copia los documentos de `$ids` (revert_plan()), salvo los que alguien editó después de convertirlos
+	 * (salvo `$force`). La copia de Porto de los demás sólo se borra si la migración de contenido ya devolvió el suyo (su
+	 * copia ya no está); si lo omitió por editado, la de Porto se queda.
 	 *
 	 * @return array{documents:int,skipped:int[]}
 	 */
@@ -1628,11 +1761,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		global $wpdb;
 		$out = array( 'documents' => 0, 'skipped' => array() );
 		$all = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s", self::BACKUP ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$kit = (int) get_option( 'elementor_active_kit' );
 		foreach ( $all as $post_id ) {
-			if ( $kit === $post_id ) {
-				continue;
-			}
 			if ( in_array( $post_id, $ids, true ) ) {
 				$cur  = (string) get_post_meta( $post_id, '_elementor_data', true );
 				$mark = (string) get_post_meta( $post_id, self::MARK, true );
@@ -1646,40 +1775,49 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 				delete_post_meta( $post_id, '_elementor_css' );
 				delete_post_meta( $post_id, '_elementor_element_cache' );
 				++$out['documents'];
+			} elseif ( '' !== (string) get_post_meta( $post_id, self::EP_BACKUP, true ) ) {
+				continue; // La migración de contenido no lo devolvió (editado): la copia de Porto se queda.
 			}
-			delete_post_meta( $post_id, self::BACKUP );
-			delete_post_meta( $post_id, self::BACKUP_TIME );
-			delete_post_meta( $post_id, self::MARK );
+			foreach ( array( self::BACKUP, self::BACKUP_TIME, self::MARK, self::FIRST ) as $key ) {
+				delete_post_meta( $post_id, $key );
+			}
 		}
 		return $out;
 	}
 
-	/** Deshace las piezas del sitio: kit de antes, plantillas y fragmento en borrador, sin tarjetas ni estado. */
+	/**
+	 * ¿Se negaría --revert? Con lo de Porto convertido y un tema activo que ya no es Porto, devolver los widgets `porto_*`
+	 * y pasar a borrador la cabecera y el pie dejaría el sitio sin ellos. '' si se puede.
+	 */
+	public static function revert_refusal() {
+		$state = get_option( self::STATE );
+		if ( is_array( $state ) && 'porto' !== get_template() ) {
+			return 'El tema activo ya no es Porto: devolver los widgets de Porto y retirar la cabecera y el pie convertidos dejaría el sitio sin ellos. Vuelve antes a Porto (o al tema hijo de Porto) o usa --force.';
+		}
+		return '';
+	}
+
+	/** Deshace las piezas del sitio: lo de live() (kit, catálogo, logo y tarjetas), plantillas y fragmento en borrador y el estado. */
 	public static function revert_site() {
-		$kit = (int) get_option( 'elementor_active_kit' );
-		$raw = $kit ? (string) get_post_meta( $kit, self::BACKUP, true ) : '';
-		if ( '' !== $raw ) {
-			$prev = json_decode( $raw, true );
-			update_post_meta( $kit, '_elementor_page_settings', is_array( $prev ) ? $prev : array() );
-			delete_post_meta( $kit, self::BACKUP );
-			delete_post_meta( $kit, '_elementor_css' );
+		if ( '' !== self::alien() ) {
+			return false;
+		}
+		$state = get_option( self::STATE );
+		if ( is_array( $state ) && (string) ( $state['home'] ?? '' ) === (string) home_url( '/' ) ) {
+			self::live( false );
 		}
 		foreach ( get_posts( array( 'post_type' => array( 'elementor_library', 'elementor_snippet' ), 'post_status' => 'any', 'numberposts' => -1, 'fields' => 'ids', 'meta_key' => self::MADE ) ) as $id ) { // phpcs:ignore WordPress.DB.SlowDBQuery
 			wp_update_post( array( 'ID' => $id, 'post_status' => 'draft' ) );
 		}
 		self::conditions_cache();
-		$state = get_option( self::STATE );
-		foreach ( is_array( $state ) ? (array) ( $state['catalog'] ?? array() ) : array() as $opt => $value ) {
-			null === $value ? delete_option( $opt ) : update_option( $opt, $value );
-		}
 		delete_option( self::FRONT );
 		delete_option( self::STATE );
-		return '' !== $raw;
+		return true;
 	}
 
 	/** `wp digitalisimo-migration --porto --revert`: documentos (sólo los que esta conversión tocó primero) y sitio. */
 	public static function revert( $force = false ) {
-		if ( '' !== self::alien() ) {
+		if ( '' !== self::alien() || ( ! $force && '' !== self::revert_refusal() ) ) {
 			return 0;
 		}
 		$n = self::revert_documents( self::revert_plan(), $force )['documents'];

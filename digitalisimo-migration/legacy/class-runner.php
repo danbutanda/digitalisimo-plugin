@@ -1121,7 +1121,8 @@ final class Runner {
 
 	/** Tras los alias: el tema Porto si el sitio lo tiene (lo que produce pasa en esta misma pasada a widgets propios), y PRO. */
 	private static function after_aliases( array $state ) {
-		if ( self::has( 'Porto', 'present' ) && Porto::present() ) {
+		// Con Porto activo, o con widgets de Porto en algún documento (unas opciones de Porto que quedaron no bastan).
+		if ( self::has( 'Porto', 'present' ) && Porto::present() && ( 'porto' === get_template() || Porto::documents( 0, 1 ) ) ) {
 			return self::next( $state, 'porto', count( Porto::documents() ) );
 		}
 		return self::next( $state, 'pro', self::pro_total() );
@@ -1156,7 +1157,8 @@ final class Runner {
 		if ( ! $complete || count( $batch ) >= self::BATCH ) {
 			return $state;
 		}
-		$site = Porto::apply_site( false, false, ! empty( $state['porto_carousel'] ), $ctx, (int) ( $state['user'] ?? 0 ) );
+		// Las piezas del sitio sólo con Porto activo (apply_site() también lo exige).
+		$site = 'porto' === get_template() ? Porto::apply_site( false, false, ! empty( $state['porto_carousel'] ), $ctx, (int) ( $state['user'] ?? 0 ) ) : array();
 		foreach ( (array) ( $site['notes'] ?? array() ) as $note ) {
 			$state['porto_notes'][ md5( $note ) ] = $note;
 		}
@@ -2095,6 +2097,12 @@ final class Runner {
 	public static function revert( bool $force = false ): array {
 		self::load();
 		$out = array( 'refused' => false, 'documents' => 0, 'skipped' => 0, 'codes' => array() );
+		if ( ! $force && self::has( 'Porto', 'revert_refusal' ) && '' !== Porto::revert_refusal() ) {
+			// Desde Porto y ya con el tema propio: sin Porto, lo devuelto no pintaría cabecera ni pie.
+			$out['refused'] = true;
+			$out['porto']   = Porto::revert_refusal();
+			return $out;
+		}
 		if ( ! $force && ! Retire::group_active( 'element-pack', 'any' ) && Retire::group_installed( 'element-pack' ) ) {
 			$out['refused']  = true;
 			$out['codes'][] = array( 'core.revert_refused', array() );
@@ -2124,7 +2132,7 @@ final class Runner {
 		}
 		// Tema Porto: qué documentos devuelve su copia (la más antigua manda), calculado antes de que la migración de
 		// contenido devuelva las suyas.
-		$porto = self::has( 'Porto', 'revert_plan' ) ? Porto::revert_plan() : null;
+		$porto = self::has( 'Porto', 'revert_plan' ) && '' === Porto::alien() ? Porto::revert_plan() : null;
 		$touched = array();
 		foreach ( array_unique( array_merge( Migration::backups(), Migration::page_backups() ) ) as $post_id ) {
 			$post_id = (int) $post_id;

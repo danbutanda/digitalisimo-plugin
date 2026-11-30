@@ -101,6 +101,9 @@ final class Cli {
 				if ( '' !== Porto::alien() ) {
 					\WP_CLI::error( Porto::alien() );
 				}
+				if ( empty( $assoc['force'] ) && '' !== Porto::revert_refusal() ) {
+					\WP_CLI::error( Porto::revert_refusal() );
+				}
 				\WP_CLI::success( sprintf( 'Porto: %d documentos devueltos a su copia.', Porto::revert( ! empty( $assoc['force'] ) ) ) );
 				return;
 			}
@@ -165,6 +168,9 @@ final class Cli {
 		}
 		if ( ! empty( $assoc['revert'] ) ) {
 			$result = Runner::revert( ! empty( $assoc['force'] ) );
+			if ( $result['refused'] && ! empty( $result['porto'] ) ) {
+				\WP_CLI::error( (string) $result['porto'] );
+			}
 			if ( $result['refused'] ) {
 				\WP_CLI::error( 'Restaurar exige Element Pack activo en este sitio o en la red: sin él, el sitio se quedaría sin la cabecera y el pie de Element Pack. Actívalo y vuelve a ejecutar la orden, o usa --force.' );
 			}
