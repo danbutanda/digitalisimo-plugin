@@ -82,6 +82,16 @@ add_filter(
 	},
 	99
 );
+// Cuántas revisiones se escribieron por página (opción `digi_pv_puts_<id>`): una revisión creada y podada en el mismo
+// guardado no queda en `state`, pero sí aquí.
+add_action(
+	'_wp_put_post_revision',
+	static function ( $revision_id, $post_id = 0 ) {
+		update_option( 'digi_pv_puts_' . (int) $post_id, 1 + (int) get_option( 'digi_pv_puts_' . (int) $post_id, 0 ), false );
+	},
+	10,
+	2
+);
 add_filter( 'wp_is_application_passwords_available', '__return_true' );
 
 function digi_pv_out( array $data, int $status = 200 ) {
@@ -314,7 +324,7 @@ add_action(
 						$revs[] = $row;
 					}
 				}
-				digi_pv_out( array( 'status' => get_post_status( $id ), 'permalink' => get_permalink( $id ), 'modified' => get_post( $id )->post_modified_gmt, 'text' => digi_pv_text( $id ), 'assets' => get_post_meta( $id, '_elementor_page_assets', true ), 'autosaves' => $autos, 'revisions' => $revs ) );
+				digi_pv_out( array( 'status' => get_post_status( $id ), 'permalink' => get_permalink( $id ), 'modified' => get_post( $id )->post_modified_gmt, 'text' => digi_pv_text( $id ), 'assets' => get_post_meta( $id, '_elementor_page_assets', true ), 'autosaves' => $autos, 'revisions' => $revs, 'puts' => (int) get_option( 'digi_pv_puts_' . $id, 0 ) ) );
 				break;
 		}
 		digi_pv_out( array( 'error' => 'paso desconocido' ), 400 );

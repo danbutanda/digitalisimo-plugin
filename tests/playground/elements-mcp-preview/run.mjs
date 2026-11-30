@@ -453,10 +453,11 @@ async function main() {
   p = l5.url ? await view(l5.url) : { title: '' };
   check('R5-no-revisions', !l5.r.isError && p.title === 'Pendiente R5', 'revisiones apagadas: el enlace sale y pinta lo pendiente', l5.r.text.slice(0, 300));
   // N3: con el enlace vigente, un guardado real no crea revisiones (el enlace no las enciende).
-  const off = real(await probe('state', String(r5))).length;
+  // Se cuentan las revisiones escritas (una creada y podada en el mismo guardado no queda en la lista).
+  const st5 = await probe('state', String(r5));
   await probe('set', `realsave|${r5}|Guardado R5`);
   st = await probe('state', String(r5));
-  check('R5-stays-off', real(st).length === off, `revisiones apagadas y un enlace vigente: un guardado real no crea revisiones (${off} → ${real(st).length})`, JSON.stringify(st.revisions));
+  check('R5-stays-off', real(st).length === real(st5).length && st.puts === st5.puts, `revisiones apagadas y un enlace vigente: un guardado real no escribe revisiones (${st5.puts} → ${st.puts} escritas)`, JSON.stringify(st.revisions));
   await probe('set', 'keep|');
   // R6 (N4): si no se puede guardar la instantánea, el enlace da revision_failed; nunca usa ni sella la revisión que
   // dio el núcleo (aquí, «la última por número»: el autoguardado de la editora).
