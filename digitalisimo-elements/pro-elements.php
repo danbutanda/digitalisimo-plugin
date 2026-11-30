@@ -46,9 +46,6 @@ require_once __DIR__ . '/modules/digitalisimo-marca/class-editor-layer.php';
 register_activation_hook( __FILE__, array( 'Digitalisimo_Elements_Core', 'activate' ) );
 // La lista de opciones que se piden juntas es una caché: se borra al desactivar.
 register_deactivation_hook( __FILE__, array( 'Digitalisimo_Elements_Admin_Load', 'deactivate' ) );
-// Paquete transformado: al desactivar se borran los originales desplegados en uploads (en una red, sólo al desactivarlo
-// en toda la red). Con el paquete de siempre no hay nada que borrar.
-register_deactivation_hook( __FILE__, array( 'Digitalisimo\\Elements\\Marca\\Package', 'deactivate' ) );
 add_action( 'admin_notices', array( 'Digitalisimo_Elements_Core', 'external_notice' ) );
 add_action( 'network_admin_notices', array( 'Digitalisimo_Elements_Core', 'external_notice' ) );
 add_action( 'admin_notices', array( 'Digitalisimo_Elements_Core', 'duplicate_copies_notice' ) );
