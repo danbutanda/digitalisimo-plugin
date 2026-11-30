@@ -89,15 +89,19 @@ final class Porto {
 	}
 
 	/**
-	 * JS mínimo que reemplaza el de Porto (fragmento de Código propio de Elements, al final del body): flechas y paso
-	 * automático de los carruseles de sección y el buscador de la cabecera como icono que se abre.
+	 * JS mínimo que reemplaza el de Porto (fragmento de Código propio de Elements, al final del body): flechas, puntos y
+	 * paso automático de los carruseles de sección, el buscador de la cabecera como icono que se abre, las subcategorías
+	 * plegables de la barra de la tienda y, en móvil, el botón «Filtrar» que abre esa barra como panel lateral.
 	 */
-	const PORTO_JS = '<script>/* DIGITALÍSIMO Migración: carruseles de Porto y buscador como icono */
+	const PORTO_JS = '<script>/* DIGITALÍSIMO Migración: carruseles de Porto, buscador como icono, barra de la tienda */
 (function(){function car(s){var c=s.querySelector(".elementor-container");if(!c||s.getAttribute("data-digi-car"))return;s.setAttribute("data-digi-car","1");var m=s.className.match(/digi-porto-autoplay-(\\d+)/),ms=m?parseInt(m[1],10):5000;function to(x){c.scrollTo({left:x,behavior:"smooth"});setTimeout(function(){if(Math.abs(c.scrollLeft-x)>4)c.scrollLeft=x;},700);}function go(d){var w=c.clientWidth,max=c.scrollWidth-w;if(d>0&&c.scrollLeft>=max-2)to(0);else if(d<0&&c.scrollLeft<=2)to(max);else to(Math.min(max,Math.max(0,Math.round(c.scrollLeft/w+d)*w)));}
 if(s.className.indexOf("digi-porto-nonav")<0){["prev","next"].forEach(function(k){var b=document.createElement("button");b.type="button";b.className="digi-porto-nav digi-porto-nav--"+k;b.setAttribute("aria-label",k==="prev"?"Anterior":"Siguiente");b.innerHTML=k==="prev"?"&#8249;":"&#8250;";b.addEventListener("click",function(){go(k==="prev"?-1:1);});s.appendChild(b);});}
+if(s.className.indexOf("digi-porto-dots")>=0){var nav=document.createElement("div");nav.className="digi-porto-dots-nav";s.appendChild(nav);var dots=function(){var n=Math.max(1,Math.round(c.scrollWidth/Math.max(1,c.clientWidth))),i;if(nav.children.length!==n){nav.innerHTML="";for(i=0;i<n;i++){(function(i){var d=document.createElement("button");d.type="button";d.setAttribute("aria-label","Diapositiva "+(i+1));d.addEventListener("click",function(){to(Math.min(c.scrollWidth-c.clientWidth,i*c.clientWidth));});nav.appendChild(d);})(i);}}var a=Math.round(c.scrollLeft/Math.max(1,c.clientWidth));for(i=0;i<nav.children.length;i++)nav.children[i].className=i===a?"is-active":"";nav.style.display=n>1?"":"none";};c.addEventListener("scroll",function(){dots();},{passive:true});window.addEventListener("resize",dots);dots();setTimeout(dots,1500);}
 var t=null,hold=false;s.addEventListener("mouseenter",function(){hold=true;});s.addEventListener("mouseleave",function(){hold=false;});if(ms>0)t=setInterval(function(){if(!hold&&!document.hidden&&c.scrollWidth>c.clientWidth+2)go(1);},ms);}
 function srch(w){var f=w.querySelector("form"),i=w.querySelector(".search-field"),b=w.querySelector("button");if(!f||!i||!b)return;b.addEventListener("click",function(e){if(!w.classList.contains("is-open")||!i.value){e.preventDefault();w.classList.add("is-open");i.focus();}});document.addEventListener("click",function(e){if(!w.contains(e.target))w.classList.remove("is-open");});}
-function ini(){document.querySelectorAll(".digi-porto-carousel").forEach(car);document.querySelectorAll(".digi-porto-header .widget_product_search").forEach(srch);}
+function cats(li){if(li.getAttribute("data-digi-tg"))return;li.setAttribute("data-digi-tg","1");var open=/(^|\\s)current-cat(-parent|-ancestor)?(\\s|$)/.test(li.className),t=document.createElement("span");if(!open)li.classList.add("digi-closed");t.className="digi-porto-toggle";t.setAttribute("role","button");t.setAttribute("tabindex","0");t.setAttribute("aria-label","Subcategorías");t.setAttribute("aria-expanded",open?"true":"false");var flip=function(e){e.preventDefault();var shut=li.classList.toggle("digi-closed");t.setAttribute("aria-expanded",shut?"false":"true");};t.addEventListener("click",flip);t.addEventListener("keydown",function(e){if(e.key==="Enter"||e.key===" ")flip(e);});var ul=li.querySelector("ul.children");li.insertBefore(t,ul);}
+function filt(sh){var sb=sh.querySelector(".digi-porto-sidebar");if(!sb||sh.getAttribute("data-digi-f"))return;sh.setAttribute("data-digi-f","1");var b=document.createElement("button"),ov=document.createElement("div"),main=sb.nextElementSibling||sb.previousElementSibling,wrap=main&&main.querySelector(".elementor-widget-wrap");b.type="button";b.className="digi-porto-filter";b.textContent="Filtrar";b.setAttribute("aria-expanded","false");ov.className="digi-porto-filter-overlay";var set=function(o){document.body.classList.toggle("digi-porto-filter-open",o);b.setAttribute("aria-expanded",o?"true":"false");};b.addEventListener("click",function(){set(!document.body.classList.contains("digi-porto-filter-open"));});ov.addEventListener("click",function(){set(false);});document.addEventListener("keydown",function(e){if(e.key==="Escape")set(false);});(wrap||sh).insertBefore(b,(wrap||sh).firstChild);document.body.appendChild(ov);}
+function ini(){document.querySelectorAll(".digi-porto-carousel").forEach(car);document.querySelectorAll(".digi-porto-header .widget_product_search").forEach(srch);document.querySelectorAll(".digi-porto-sidebar li.cat-parent").forEach(cats);document.querySelectorAll(".digi-porto-shop").forEach(filt);}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",ini);else ini();})();</script>';
 
 	/** CSS de los carruseles de sección de Porto convertidos (se añade una vez al CSS del kit). */
@@ -111,6 +115,8 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 .digi-porto-carousel{position:relative}
 .digi-porto-nav{position:absolute;top:50%;z-index:5;width:40px;height:40px;margin-top:-20px;border:0;border-radius:50%;background:rgba(255,255,255,.85);color:#222529;font-size:22px;line-height:40px;text-align:center;cursor:pointer;transition:opacity .2s;padding:0}
 .digi-porto-nav--prev{left:10px}.digi-porto-nav--next{right:10px}
+.digi-porto-dots-nav{position:absolute;left:0;right:0;bottom:15px;z-index:5;display:flex;justify-content:center;gap:8px}
+.digi-porto-dots-nav button{width:10px;height:10px;min-height:0;padding:0;border:0;border-radius:50%;background:rgba(0,0,0,.25);cursor:pointer}.digi-porto-dots-nav button.is-active{background:#222529}
 @media (hover:hover){.digi-porto-carousel .digi-porto-nav{opacity:0}.digi-porto-carousel:hover .digi-porto-nav{opacity:1}}';
 
 	/** Utilidades de espaciado de Porto (Bootstrap) que usan las clases de Avanzado, y el mosaico de categorías de Porto. */
@@ -134,7 +140,15 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 .digi-porto-sidebar .woocommerce-widget-layered-nav-list li a{display:inline-block;padding:4px 8px;border:1px solid #e7e7e7;font-size:11px}.digi-porto-sidebar .woocommerce-widget-layered-nav-list .count{display:none}
 .digi-porto-sidebar .product_list_widget li{text-transform:none;display:flex;gap:10px;align-items:center}.digi-porto-sidebar .product_list_widget img{width:60px!important;height:auto;margin:0!important}
 .digi-porto-shop ul.products li.product{text-align:center;min-width:0;overflow:hidden}
-@media (max-width:767px){.digi-porto-shop .digi-porto-sidebar{order:2}}
+.digi-porto-sidebar li.cat-parent{position:relative;padding-right:24px}
+.digi-porto-toggle{position:absolute;right:0;top:2px;width:20px;height:20px;line-height:20px;text-align:center;cursor:pointer;color:#777;font-size:14px}
+.digi-porto-toggle::before{content:"−"}.digi-closed .digi-porto-toggle::before{content:"+"}.digi-closed ul.children{display:none}
+.digi-porto-filter{display:none}
+@media (max-width:767px){.digi-porto-filter{display:inline-flex;align-items:center;margin:0 0 15px;padding:8px 14px;border:1px solid #e7e7e7;background:#fff;color:#222529;font-size:12px;font-weight:600;text-transform:uppercase;cursor:pointer}.digi-porto-shop .digi-porto-sidebar{position:fixed!important;top:0;left:0;bottom:0;z-index:9999;width:300px!important;max-width:85vw;background:#fff;overflow-y:auto;padding:20px!important;transform:translateX(-100%);transition:transform .25s;box-shadow:0 0 20px rgba(0,0,0,.15)}.digi-porto-filter-open .digi-porto-shop .digi-porto-sidebar{transform:none}.digi-porto-filter-open .digi-porto-filter-overlay{position:fixed;top:0;right:0;bottom:0;left:0;z-index:9998;background:rgba(0,0,0,.4)}}
+.digi-porto-cat-list{display:block;margin-bottom:4px;font-size:10px;text-transform:uppercase;color:#777}.digi-porto-cat-list a{color:inherit}
+.digi-porto-shop ul.products li.product .star-rating,.digi-porto-product ul.products li.product .star-rating{float:none;margin:4px auto!important;font-size:11px}
+.digi-porto-summary{position:relative}.digi-porto-summary .product_title{padding-right:70px}
+.digi-porto-product-nav{position:absolute!important;top:0;right:0;width:auto!important;z-index:2}.digi-porto-product-nav .elementor-post-navigation{gap:6px}
 .digi-porto-shop ul.products li.product img{aspect-ratio:1/1;object-fit:contain;width:100%}
 .digi-porto-shop ul.products li.product .woocommerce-loop-product__title{font-size:13px!important;font-weight:400;color:#222529;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .digi-porto-shop ul.products li.product .price,.digi-porto-product .price{color:#444!important;font-weight:600}
@@ -165,7 +179,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 	/**
 	 * Sección marcada por Porto como carrusel (`as_param` = carousel, cada columna una diapositiva, `items` visibles):
 	 * pasa a una fila con desplazamiento horizontal por CSS (se pinta sin Porto y sin la función de contenedores) y el
-	 * mismo número de diapositivas visibles; flechas y paso automático los pone PORTO_JS. Los puntos de Porto no se reproducen.
+	 * mismo número de diapositivas visibles; flechas, puntos y paso automático los pone PORTO_JS.
 	 */
 	private static function carousel_section( array $el, array &$report ) {
 		$s     = (array) $el['settings'];
@@ -176,10 +190,12 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		}
 		$auto  = (int) ( $el['settings']['autoplay_timeout'] ?? 5000 );
 		$extra = ' digi-porto-autoplay-' . ( 'no' === ( $el['settings']['autoplay'] ?? '' ) ? 0 : max( 1000, $auto ) ) . ( 'yes' === ( $el['settings']['show_nav'] ?? 'yes' ) ? '' : ' digi-porto-nonav' );
+		// Porto pinta los puntos por defecto (el editor no guarda `show_dots` mientras siga en «sí»).
+		$extra .= 'yes' === (string) ( $el['settings']['show_dots'] ?? 'yes' ) ? ' digi-porto-dots' : '';
 		$s['css_classes']   = trim( (string) ( $s['css_classes'] ?? '' ) . ' digi-porto-carousel digi-porto-carousel--' . $items . $extra );
 		$el['settings']     = $s;
 		$report['carousel'] = true;
-		$report['notes'][]  = 'Sección en carrusel de Porto: pasa a diapositivas con desplazamiento horizontal, flechas y paso automático (mismo número visible).';
+		$report['notes'][]  = 'Sección en carrusel de Porto: pasa a diapositivas con desplazamiento horizontal, flechas, puntos y paso automático (mismo número visible).';
 		return $el;
 	}
 
@@ -453,6 +469,98 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		return preg_match( '/(px|rem|em|%|vh|vw)\s*$/', (string) $v, $m ) ? $m[1] : 'px';
 	}
 
+	/**
+	 * Regla «nunca mezclar sitios» para las imágenes que vienen de las opciones de Porto: con un adjunto de este sitio, su
+	 * dirección de aquí; sin él, la dirección guardada sólo si es de este dominio. Si apunta a otro sitio (opciones
+	 * copiadas de otra instalación o de una demo), null: no se copia. `$attachment_url` recibe el id y devuelve la
+	 * dirección del adjunto ('' si no existe). Pura.
+	 *
+	 * @return array{id:int,url:string}|null
+	 */
+	public static function local_media( array $img, $home, $attachment_url = null ) {
+		$id  = (int) ( $img['id'] ?? 0 );
+		$url = (string) ( $img['url'] ?? '' );
+		if ( $id > 0 && is_callable( $attachment_url ) ) {
+			$here = (string) call_user_func( $attachment_url, $id );
+			if ( '' !== $here ) {
+				return array( 'id' => $id, 'url' => $here );
+			}
+		}
+		$host = static function ( $u ) {
+			$h = parse_url( (string) $u, PHP_URL_HOST ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- también sin WordPress.
+			return is_string( $h ) ? strtolower( $h ) : '';
+		};
+		if ( '' !== $url && '' !== $host( $home ) && $host( $url ) === $host( $home ) ) {
+			// Sin forma de comprobar el adjunto (lo puro), el id se conserva; con ella y sin adjunto aquí, se descarta.
+			return array( 'id' => is_callable( $attachment_url ) ? 0 : $id, 'url' => $url );
+		}
+		return null;
+	}
+
+	/* ------------------------------------------------------------------ Tarjetas de producto (front, con el tema propio) */
+
+	/** Opción (con carga automática) que enciende las tarjetas de Porto con el tema propio: `rating`, `category`. */
+	const FRONT = 'digitalisimo_porto_front';
+
+	/** Lo que Porto pinta en cada tarjeta de producto, según sus opciones. Pura. */
+	public static function front_settings( array $porto ) {
+		return array(
+			'rating'   => ! isset( $porto['woo-show-rating'] ) || ! empty( $porto['woo-show-rating'] ),
+			'category' => true,
+		);
+	}
+
+	/** Estrellas de la tarjeta: Porto las pinta vacías aunque nadie haya valorado el producto. Pura. */
+	public static function rating_html( $html, $rating = 0, $count = 0 ) {
+		if ( '' !== trim( (string) $html ) || (float) $rating > 0 ) {
+			return $html;
+		}
+		return '<div class="star-rating" role="img" aria-label="Sin valoraciones"><span style="width:0%"></span></div>';
+	}
+
+	/** Categorías de la tarjeta (lista de [nombre, dirección]), arriba del título como en Porto. Pura. */
+	public static function category_html( array $terms ) {
+		$links = array();
+		foreach ( $terms as $t ) {
+			$links[] = '<a href="' . htmlspecialchars( (string) ( $t[1] ?? '' ), ENT_QUOTES, 'UTF-8' ) . '">' . htmlspecialchars( (string) ( $t[0] ?? '' ), ENT_QUOTES, 'UTF-8' ) . '</a>';
+		}
+		return $links ? '<span class="digi-porto-cat-list">' . implode( ', ', $links ) . '</span>' : '';
+	}
+
+	/**
+	 * Engancha las tarjetas de Porto: sólo con la opción que deja la conversión y con un tema activo que ya no es Porto
+	 * (Porto las pinta él). Lo llama el arranque de Migración con la opción ya en `alloptions` (sin consultas de más).
+	 */
+	public static function front_init( $settings ) {
+		$settings = is_array( $settings ) ? $settings : array();
+		if ( ! $settings || 'porto' === get_template() ) {
+			return;
+		}
+		if ( ! empty( $settings['rating'] ) ) {
+			add_filter( 'woocommerce_product_get_rating_html', array( __CLASS__, 'rating_html' ), 20, 3 );
+		}
+		if ( ! empty( $settings['category'] ) ) {
+			add_action( 'woocommerce_shop_loop_item_title', array( __CLASS__, 'card_category' ), 5 );
+		}
+	}
+
+	/** Imprime las categorías del producto en curso del bucle de WooCommerce. */
+	public static function card_category() {
+		global $product;
+		if ( ! is_object( $product ) || ! method_exists( $product, 'get_id' ) ) {
+			return;
+		}
+		$terms = get_the_terms( (int) $product->get_id(), 'product_cat' );
+		$out   = array();
+		foreach ( is_array( $terms ) ? $terms : array() as $t ) {
+			$link = get_term_link( $t );
+			if ( ! is_wp_error( $link ) ) {
+				$out[] = array( (string) $t->name, (string) $link );
+			}
+		}
+		echo self::category_html( $out ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escapado en category_html().
+	}
+
 	/* ------------------------------------------------------------------ Kit (puro) */
 
 	/**
@@ -623,7 +731,13 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 				$logo = array( 'align' => 'left' );
 				// El logo de Porto va explícito: el del widget de PRO sale de una etiqueta dinámica que el propio no hereda.
 				if ( is_array( $porto['logo'] ?? null ) && ! empty( $porto['logo']['url'] ) ) {
-					$logo['image'] = array( 'id' => (int) ( $porto['logo']['id'] ?? 0 ), 'url' => (string) $porto['logo']['url'] );
+					// Nunca mezclar sitios: sólo una imagen de este sitio (su adjunto o su dominio).
+					$img = self::local_media( $porto['logo'], (string) ( $ctx['home'] ?? '' ), $ctx['attachment_url'] ?? null );
+					if ( $img ) {
+						$logo['image'] = $img;
+					} else {
+						$notes[] = sprintf( 'Cabecera de Porto: el logo de sus opciones apunta a otro sitio (%s) y no es un adjunto de éste; no se copió (el widget usa el logo del sitio).', (string) $porto['logo']['url'] );
+					}
 				}
 				// Con contenedor ancho (≥ 1200 px) Porto usa «logo-width-wide» en escritorio.
 				$desk = (int) ( $porto['container-width'] ?? 0 ) >= 1200 && (int) ( $porto['logo-width-wide'] ?? 0 ) > 0 ? 'logo-width-wide' : 'logo-width';
@@ -690,7 +804,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 	 *
 	 * @return array{0:array,1:array} datos y avisos.
 	 */
-	public static function footer_document( array $sidebars, array $widgets, array $porto, array $media = array() ) {
+	public static function footer_document( array $sidebars, array $widgets, array $porto, array $ctx = array() ) {
 		$notes = array();
 		$cols  = array();
 		for ( $i = 1; $i <= 4; $i++ ) {
@@ -743,7 +857,12 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			$bottom[] = self::make( substr( md5( 'ftr-copy' ), 0, 7 ), 'text-editor', $text );
 		}
 		if ( ! empty( $porto['footer-payments'] ) && is_array( $porto['footer-payments-image'] ?? null ) && ! empty( $porto['footer-payments-image']['url'] ) ) {
-			$bottom[] = self::make( substr( md5( 'ftr-pay' ), 0, 7 ), 'image', array( 'image' => array( 'url' => (string) $porto['footer-payments-image']['url'], 'id' => (int) ( $porto['footer-payments-image']['id'] ?? 0 ) ), 'align' => 'center' ) );
+			$img = self::local_media( $porto['footer-payments-image'], (string) ( $ctx['home'] ?? '' ), $ctx['attachment_url'] ?? null );
+			if ( $img ) {
+				$bottom[] = self::make( substr( md5( 'ftr-pay' ), 0, 7 ), 'image', array( 'image' => $img, 'align' => 'center' ) );
+			} else {
+				$notes[] = sprintf( 'Pie de Porto: la imagen de los logos de pago apunta a otro sitio (%s) y no es un adjunto de éste; no se copió.', (string) $porto['footer-payments-image']['url'] );
+			}
 		}
 		if ( $bottom ) {
 			$bset = array( 'layout' => 'boxed', 'gap' => 'default', 'padding' => array( 'unit' => 'px', 'top' => '15', 'right' => '0', 'bottom' => '15', 'left' => '0', 'isLinked' => false ) );
@@ -846,7 +965,12 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			return self::make( substr( md5( 'prod-' . $seed ), 0, 7 ), $type, $set );
 		};
 		// El título va con su etiqueta dinámica explícita: la de PRO es un valor por defecto que el widget propio no hereda.
-		$right = array( $w( 'title', 'woocommerce-product-title', array( 'header_size' => 'h1', '__dynamic__' => array( 'title' => '[elementor-tag id="' . substr( md5( 'prod-title-tag' ), 0, 7 ) . '" name="woocommerce-product-title-tag" settings="%7B%7D"]' ) ) ) );
+		$right = array();
+		if ( ! isset( $porto['product-nav'] ) || ! empty( $porto['product-nav'] ) ) {
+			// Anterior/siguiente de Porto: dos flechas arriba a la derecha del resumen, sin textos.
+			$right[] = $w( 'nav', 'post-navigation', array( 'show_label' => '', 'show_title' => '', 'show_borders' => '', 'arrow' => 'fa fa-angle-left', '_css_classes' => 'digi-porto-product-nav' ) );
+		}
+		$right[] = $w( 'title', 'woocommerce-product-title', array( 'header_size' => 'h1', '__dynamic__' => array( 'title' => '[elementor-tag id="' . substr( md5( 'prod-title-tag' ), 0, 7 ) . '" name="woocommerce-product-title-tag" settings="%7B%7D"]' ) ) );
 		if ( ! empty( $porto['product-review'] ) || ! isset( $porto['product-review'] ) ) {
 			$right[] = $w( 'rating', 'woocommerce-product-rating' );
 		}
@@ -938,7 +1062,11 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			}
 		}
 		$account = function_exists( 'wc_get_page_id' ) && wc_get_page_id( 'myaccount' ) > 0 ? (string) get_permalink( wc_get_page_id( 'myaccount' ) ) : '';
-		return array( 'palette' => $palette, 'terms' => $terms, 'menus' => $locs, 'porto' => $porto, 'account_url' => $account );
+		// Nunca mezclar sitios: las imágenes de las opciones de Porto sólo valen si son adjuntos o direcciones de este sitio.
+		$attachment = static function ( $id ) {
+			return 'attachment' === get_post_type( (int) $id ) ? (string) wp_get_attachment_url( (int) $id ) : '';
+		};
+		return array( 'palette' => $palette, 'terms' => $terms, 'menus' => $locs, 'porto' => $porto, 'account_url' => $account, 'home' => (string) home_url( '/' ), 'attachment_url' => $attachment );
 	}
 
 	/**
@@ -1032,7 +1160,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			if ( ! $dry && post_type_exists( 'elementor_snippet' ) ) {
 				$report['script'] = self::snippet();
 			}
-			list( $doc, $notes ) = self::footer_document( $sidebars, $widgets, $porto );
+			list( $doc, $notes ) = self::footer_document( $sidebars, $widgets, $porto, $ctx );
 			$report['notes']     = array_merge( $report['notes'], $notes );
 			$report['footer']    = $dry ? count( $doc ) : self::template( 'footer', 'Pie (desde Porto)', $doc );
 			$kit                 = self::kit_settings( $porto );

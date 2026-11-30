@@ -161,7 +161,7 @@ $layout = array(
 	'mobile_main_left'  => '[{"logo":""}]',
 	'mobile_main_right' => '[{"search-form":""},{"mini-cart":""},{"menu-icon":""}]',
 );
-list( $hdr, $hn ) = Porto::header_document( $layout, array( 'menus' => array( 'main_menu' => 12, 'top_nav' => 13 ), 'account_url' => 'http://example.test/mi-cuenta/', 'porto' => array( 'menu-login-pos' => 'top_nav', 'search-type' => 'product', 'logo' => array( 'url' => 'http://example.test/logo.png', 'id' => '5' ), 'logo-width' => 170, 'logo-width-mobile' => 135, 'header-top-bg-color' => '#f4f4f4' ) ) );
+list( $hdr, $hn ) = Porto::header_document( $layout, array( 'home' => 'http://example.test', 'menus' => array( 'main_menu' => 12, 'top_nav' => 13 ), 'account_url' => 'http://example.test/mi-cuenta/', 'porto' => array( 'menu-login-pos' => 'top_nav', 'search-type' => 'product', 'logo' => array( 'url' => 'http://example.test/logo.png', 'id' => '5' ), 'logo-width' => 170, 'logo-width-mobile' => 135, 'header-top-bg-color' => '#f4f4f4' ) ) );
 check( 3 === count( $hdr ), 'tres filas: superior, principal y principal móvil: ' . count( $hdr ) );
 $types = array();
 array_walk_recursive( $hdr, static function ( $v, $k ) use ( &$types ) {
@@ -227,9 +227,52 @@ array_walk_recursive( $prod, static function ( $v, $k ) use ( &$pt ) {
 		$pt[] = $v;
 	}
 } );
-check( array( 'woocommerce-product-images', 'woocommerce-product-title', 'woocommerce-product-rating', 'woocommerce-product-price', 'woocommerce-product-short-description', 'woocommerce-product-add-to-cart', 'woocommerce-product-meta', 'share-buttons', 'woocommerce-product-data-tabs', 'woocommerce-product-upsell', 'woocommerce-product-related' ) === $pt, 'ficha de producto en el orden de Porto: ' . implode( ',', $pt ) );
+check( array( 'woocommerce-product-images', 'post-navigation', 'woocommerce-product-title', 'woocommerce-product-rating', 'woocommerce-product-price', 'woocommerce-product-short-description', 'woocommerce-product-add-to-cart', 'woocommerce-product-meta', 'share-buttons', 'woocommerce-product-data-tabs', 'woocommerce-product-upsell', 'woocommerce-product-related' ) === $pt, 'ficha de producto en el orden de Porto: ' . implode( ',', $pt ) );
 check( 50 === $prod[0]['elements'][0]['settings']['_column_size'] && '5' === $prod[2]['elements'][0]['elements'][1]['settings']['columns'], 'galería y resumen 50/50; relacionados en 5 columnas' );
-check( false !== strpos( $prod[0]['elements'][1]['elements'][0]['settings']['__dynamic__']['title'], 'name="woocommerce-product-title-tag"' ), 'título del producto con su etiqueta dinámica explícita' );
+check( false !== strpos( $prod[0]['elements'][1]['elements'][1]['settings']['__dynamic__']['title'], 'name="woocommerce-product-title-tag"' ), 'título del producto con su etiqueta dinámica explícita' );
+
+/*
+ * Pendientes del staging (2026-11-30): puntos del carrusel, anterior/siguiente en la ficha, subcategorías plegables y
+ * botón «Filtrar» en móvil, estrellas y categoría en cada tarjeta. Cada uno fallaba antes de su arreglo.
+ */
+$dots = array( array( 'id' => 'hd', 'elType' => 'section', 'settings' => array( 'as_param' => 'carousel', 'items' => 1 ), 'elements' => array() ) );
+list( $o5 ) = Porto::convert_elements( $dots, $ctx );
+check( false !== strpos( $o5[0]['settings']['css_classes'], 'digi-porto-dots' ), 'carrusel sin show_dots guardado (Porto los pinta por defecto) → con puntos' );
+$nodots = array( array( 'id' => 'hn', 'elType' => 'section', 'settings' => array( 'as_param' => 'carousel', 'show_dots' => '' ), 'elements' => array() ) );
+list( $o6 ) = Porto::convert_elements( $nodots, $ctx );
+check( false === strpos( $o6[0]['settings']['css_classes'], 'digi-porto-dots' ), 'carrusel con los puntos apagados → sin puntos' );
+check( false !== strpos( Porto::PORTO_JS, 'digi-porto-dots-nav' ) && false !== strpos( Porto::CAROUSEL_CSS, '.digi-porto-dots-nav' ), 'JS y CSS de los puntos' );
+
+list( $prod2 ) = Porto::product_document( array() );
+$summary = $prod2[0]['elements'][1]['elements'];
+check( 'post-navigation' === $summary[0]['widgetType'] && false !== strpos( (string) $summary[0]['settings']['_css_classes'], 'digi-porto-product-nav' ), 'ficha: anterior/siguiente de Porto arriba del resumen (product-nav activo por defecto)' );
+check( '' === $summary[0]['settings']['show_title'] && '' === $summary[0]['settings']['show_label'], 'anterior/siguiente sólo con flechas, como Porto' );
+list( $prod3 ) = Porto::product_document( array( 'product-nav' => '' ) );
+check( 'post-navigation' !== $prod3[0]['elements'][1]['elements'][0]['widgetType'], 'sin product-nav en Porto, sin navegación' );
+
+check( false !== strpos( Porto::PORTO_JS, 'cat-parent' ) && false !== strpos( Porto::PORTO_JS, 'digi-closed' ) && false !== strpos( Porto::PORTO_CSS, '.digi-closed ul.children' ), 'subcategorías plegables en la barra (JS y CSS)' );
+check( false !== strpos( Porto::PORTO_JS, 'digi-porto-filter' ) && false !== strpos( Porto::PORTO_CSS, '.digi-porto-filter' ) && false !== strpos( Porto::PORTO_CSS, 'digi-porto-filter-open' ), 'botón «Filtrar» que abre la barra en móvil' );
+check( false === strpos( Porto::PORTO_JS, "'" ) && false === strpos( Porto::PORTO_CSS, '>' ) && false === strpos( Porto::CAROUSEL_CSS, '>' ), 'JS y CSS siguen sin comillas simples ni >' );
+
+check( method_exists( Porto::class, 'rating_html' ) && false !== strpos( (string) Porto::rating_html( '', 0.0, 0 ), 'star-rating' ) && false !== strpos( (string) Porto::rating_html( '', 0.0, 0 ), 'width:0%' ), 'tarjetas: estrellas vacías aunque no haya valoraciones (woo-show-rating)' );
+check( method_exists( Porto::class, 'rating_html' ) && '<b>x</b>' === Porto::rating_html( '<b>x</b>', 4.0, 2 ), 'con valoraciones, las estrellas de WooCommerce' );
+check( method_exists( Porto::class, 'category_html' ) && '<span class="digi-porto-cat-list"><a href="http://example.test/c/bombas/">Bombas</a>, <a href="http://example.test/c/x/">X &amp; Y</a></span>' === Porto::category_html( array( array( 'Bombas', 'http://example.test/c/bombas/' ), array( 'X & Y', 'http://example.test/c/x/' ) ) ), 'tarjetas: categorías arriba del título, escapadas' );
+check( method_exists( Porto::class, 'front_settings' ) && array( 'rating' => true, 'category' => true ) === Porto::front_settings( array( 'woo-show-rating' => '1' ) ) && array( 'rating' => false, 'category' => true ) === Porto::front_settings( array( 'woo-show-rating' => '' ) ), 'ajustes de las tarjetas desde las opciones de Porto' );
+
+/* Nunca mezclar sitios: una imagen de las opciones de Porto sólo se usa si es de este sitio. */
+check( method_exists( Porto::class, 'local_media' ), 'existe local_media()' );
+if ( method_exists( Porto::class, 'local_media' ) ) {
+	$att = static function ( $id ) {
+		return 5 === $id ? 'http://example.test/wp-content/uploads/logo.png' : '';
+	};
+	check( array( 'id' => 5, 'url' => 'http://example.test/wp-content/uploads/logo.png' ) === Porto::local_media( array( 'id' => '5', 'url' => 'https://otro-sitio.example/logo.png' ), 'http://example.test', $att ), 'con adjunto en este sitio, su dirección de aquí (nunca la de otro sitio)' );
+	check( array( 'id' => 0, 'url' => 'http://example.test/wp-content/uploads/x.png' ) === Porto::local_media( array( 'id' => '9', 'url' => 'http://example.test/wp-content/uploads/x.png' ), 'http://example.test', $att ), 'sin adjunto pero en este dominio, se usa' );
+	check( null === Porto::local_media( array( 'id' => '9', 'url' => 'https://otro-sitio.example/x.png' ), 'http://example.test', $att ), 'de otro dominio y sin adjunto aquí: no se copia' );
+	list( $hdr2, $hn2 ) = Porto::header_document( array( 'main_left' => '[{"logo":""}]' ), array( 'home' => 'http://example.test', 'attachment_url' => $att, 'porto' => array( 'logo' => array( 'url' => 'https://otro-sitio.example/logo.png', 'id' => '77' ) ) ) );
+	check( ! isset( $hdr2[0]['elements'][0]['elements'][0]['settings']['image'] ) && false !== strpos( implode( ' ', $hn2 ), 'otro sitio' ), 'logo de otro sitio: no se copia y se informa' );
+	list( $ftr2, $fn2 ) = Porto::footer_document( array(), array(), array( 'footer-payments' => '1', 'footer-payments-image' => array( 'url' => 'https://otro-sitio.example/pagos.png', 'id' => 0 ) ), array( 'home' => 'http://example.test', 'attachment_url' => $att ) );
+	check( false === strpos( json_encode( $ftr2 ), 'otro-sitio' ) && false !== strpos( implode( ' ', $fn2 ), 'otro sitio' ), 'logos de pago de otro sitio: no se copian y se informa' );
+}
 
 echo $fails ? "FALLA: $fails de " . ( $ok + $fails ) . "\n" : "OK: $ok comprobaciones\n";
 exit( $fails ? 1 : 0 );
