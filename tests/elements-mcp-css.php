@@ -262,6 +262,24 @@ namespace {
 		$GLOBALS['mc']['site'][ $name ] = $value;
 		return true;
 	}
+	// Metas de las revisiones (el sello de cada enlace emitido, `Preview_Link::stamp()`).
+	function get_metadata( $type, $id, $key = '', $single = false ) {
+		$l = $GLOBALS['mc']['rmeta'][ (int) $id ][ $key ] ?? array();
+		return $single ? ( $l[0] ?? '' ) : $l;
+	}
+	function add_metadata( $type, $id, $key, $value, $unique = false ) {
+		$GLOBALS['mc']['rmeta'][ (int) $id ][ $key ][] = $value;
+		return true;
+	}
+	function delete_metadata( $type, $id, $key, $value = '' ) {
+		$GLOBALS['mc']['rmeta'][ (int) $id ][ $key ] = '' === $value ? array() : array_values( array_diff( (array) ( $GLOBALS['mc']['rmeta'][ (int) $id ][ $key ] ?? array() ), array( $value ) ) );
+		return true;
+	}
+	/** Un enlace como lo emite la herramienta: firmado y sellado en su revisión. */
+	function mc_token( $post, $revision, $expires, $secret ) {
+		\Digitalisimo\Elements\Mcp\Preview_Link::stamp( $revision, $expires );
+		return \Elementor\Modules\Mcp\Preview\Preview_Token::encode( $post, $revision, $expires, $secret );
+	}
 	function delete_post_meta( $id, $key ) {
 		$GLOBALS['mc']['deleted'][] = $id . ':' . $key;
 		return true;
@@ -622,7 +640,7 @@ namespace {
 	$v->validate( array( 'local', 90, 'frontend', 'mobile' ), array( 'should_exist' => true ) );
 	$v->validate( array( 'component-styles-related-posts', '90' ), array( 7 ) );
 	$stored = $GLOBALS['mc']['options'];
-	$_GET['elementor_preview_token'] = Preview_Token::encode( 90, 91, time() + 300, $secret );
+	$_GET['elementor_preview_token'] = mc_token( 90, 91, time() + 300, $secret );
 	check( 'disable' !== get_option( 'elementor_element_cache_ttl', '' ), 'antes del enlace, la caché HTML del documento funciona' );
 	do_action( 'parse_request', null );
 	check( 'disable' === get_option( 'elementor_element_cache_ttl', '' ), 'durante el enlace firmado, la caché HTML del documento está apagada (no se lee ni se guarda)' );
@@ -648,7 +666,7 @@ namespace {
 	// Un borrador: sus hojas se invalidan antes y después (la instantánea se pinta con su CSS; nadie guarda su HTML).
 	mc_reset();
 	$posts();
-	$_GET['elementor_preview_token'] = Preview_Token::encode( 93, 94, time() + 300, $secret );
+	$_GET['elementor_preview_token'] = mc_token( 93, 94, time() + 300, $secret );
 	do_action( 'parse_request', null );
 	check( array( 'local/93', 'global/93' ) === mc_cleared( 93 )['clears'] && 'disable' === get_option( 'elementor_element_cache_ttl', '' ) && false === mc_preview_state()['live'], 'borrador: sus hojas se invalidan antes de pintar y la caché HTML se apaga' );
 	mc_seed( 93 );
@@ -656,10 +674,10 @@ namespace {
 	check( array( 'local/93', 'global/93' ) === mc_cleared( 93 )['clears'] && 0 === mc_cleared( 93 )['html'], 'borrador: y otra vez al terminar, sin tocar su caché HTML' );
 	foreach ( array(
 		'firma ajena'          => Preview_Token::encode( 90, 91, time() + 300, 'otro secreto' ),
-		'vencido'              => Preview_Token::encode( 90, 91, time() - 1, $secret ),
-		'revisión de otra'     => Preview_Token::encode( 90, 92, time() + 300, $secret ),
-		'no es revisión'       => Preview_Token::encode( 90, 93, time() + 300, $secret ),
-		'revisión inexistente' => Preview_Token::encode( 90, 999, time() + 300, $secret ),
+		'vencido'              => mc_token( 90, 91, time() - 1, $secret ),
+		'revisión de otra'     => mc_token( 90, 92, time() + 300, $secret ),
+		'no es revisión'       => mc_token( 90, 93, time() + 300, $secret ),
+		'revisión inexistente' => mc_token( 90, 999, time() + 300, $secret ),
 		'basura'               => 'no.es-un-token',
 		'vacío'                => '',
 	) as $label => $token ) {
@@ -673,7 +691,7 @@ namespace {
 	}
 	mc_reset();
 	$posts();
-	$_GET['elementor_preview_token'] = array( Preview_Token::encode( 90, 91, time() + 300, $secret ) );
+	$_GET['elementor_preview_token'] = array( mc_token( 90, 91, time() + 300, $secret ) );
 	do_action( 'parse_request', null );
 	check( mc_untouched( 90 ) && 0 === mc_preview_state()['post'], 'un token que no es texto se ignora' );
 	do_action( 'shutdown' );
@@ -913,7 +931,7 @@ namespace {
 	$roots  = method_exists( '\\Digitalisimo\\Elements\\Mcp\\Preview_Link', 'sandboxed' ) ? \Digitalisimo\Elements\Mcp\Preview_Link::sandboxed() : array();
 	check( 1 === preg_match( "/return \\\$key \\? self::STYLES_KEY \\. '_' \\. \\\$key : self::STYLES_KEY;/", $global_src ), 'el núcleo compone las raíces de relaciones como global_<clave> (atomic-global-styles.php)' );
 	check( array( 'elementor_atomic_cache_validity__local', 'elementor_atomic_cache_validity__global', 'elementor_atomic_cache_validity__global_related', 'elementor_atomic_cache_validity__global_related-reverse', 'elementor_atomic_cache_validity__component-styles-related-posts' ) === $roots, 'van en memoria las cinco opciones de validez que escribe el render de una página · ' . implode( ',', $roots ) );
-	$_GET['elementor_preview_token'] = Preview_Token::encode( 95, 96, time() + 300, Preview_Token::secret() );
+	$_GET['elementor_preview_token'] = mc_token( 95, 96, time() + 300, Preview_Token::secret() );
 	do_action( 'parse_request', null );
 	check( $v->is_valid( array( 'local', 95, 'frontend', 'desktop' ) ) && $v->is_valid( array( 'global', 95, 'frontend', 'desktop' ) ), 'dentro de la petición firmada la página está congelada (lecturas de la copia en memoria)' );
 	check( $stored === $GLOBALS['mc']['options'], 'lo guardado no cambia al congelar: un visitante simultáneo ve las hojas de 95 inválidas y las regenera con sus datos' );
@@ -972,7 +990,7 @@ namespace {
 	);
 	$GLOBALS['mc']['elements'][102] = array( array( 'elType' => 'e-flexbox', 'settings' => array( 'classes' => array( 'value' => array( 'g-boton' ) ) ), 'styles' => array( 'e-comp-1' => array( 'id' => 'e-comp-1', 'type' => 'class', 'variants' => array( array( 'meta' => array(), 'props' => array( 'gap' => '2px' ) ) ) ) ) ) );
 	add_filter( 'elementor/document/related_posts', static function ( $related, $post_id = 0 ) { return 100 === (int) $post_id ? array_merge( $related, array( 102 ) ) : $related; }, 10, 2 );
-	$_GET['elementor_preview_token'] = Preview_Token::encode( 100, 101, time() + 300, Preview_Token::secret() );
+	$_GET['elementor_preview_token'] = mc_token( 100, 101, time() + 300, Preview_Token::secret() );
 	do_action( 'parse_request', null );
 	foreach ( array( 'local', 'global' ) as $root ) {
 		foreach ( array( 'desktop', 'tablet', 'mobile' ) as $bp ) {
@@ -1016,7 +1034,7 @@ namespace {
 		return apply_filters( $filter, null, $id, $key, 'valor', $flag );
 	};
 	check( null === $meta( 'update_post_metadata', 105, '_elementor_css' ), 'fuera del enlace firmado, las metas de la página se guardan como siempre' );
-	$_GET['elementor_preview_token'] = Preview_Token::encode( 105, 106, time() + 300, Preview_Token::secret() );
+	$_GET['elementor_preview_token'] = mc_token( 105, 106, time() + 300, Preview_Token::secret() );
 	do_action( 'parse_request', null );
 	check( array( array( 'status' => 'empty' ) ) === apply_filters( 'get_post_metadata', null, 105, '_elementor_css', true ), '_elementor_css de la página se lee «empty»: Post_CSS del núcleo no sirve ni regenera post-105.css' );
 	check( array( '' ) === apply_filters( 'get_post_metadata', null, 105, '_elementor_page_assets', true ), '_elementor_page_assets de la página se lee vacío: los assets se calculan con la instantánea' );
@@ -1050,7 +1068,7 @@ namespace {
 	do_action( 'shutdown' );
 	check( null === $meta( 'update_post_metadata', 105, '_elementor_css' ) && null === apply_filters( 'get_post_metadata', null, 105, '_elementor_css', true ), 'al terminar, las metas de la página vuelven a leerse y guardarse como siempre' );
 	// Un borrador sigue como antes (sus hojas se invalidan; nadie guarda su HTML).
-	$_GET['elementor_preview_token'] = Preview_Token::encode( 107, 108, time() + 300, Preview_Token::secret() );
+	$_GET['elementor_preview_token'] = mc_token( 107, 108, time() + 300, Preview_Token::secret() );
 	do_action( 'parse_request', null );
 	check( null === $meta( 'update_post_metadata', 107, '_elementor_css' ), 'el enlace de un borrador no cambia cómo se guardan sus metas' );
 	do_action( 'shutdown' );

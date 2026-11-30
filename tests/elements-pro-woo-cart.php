@@ -30,9 +30,12 @@ namespace {
 	}
 	// Traducciones de prueba por idioma y dominio (`c_wp['tr'][ idioma ][ dominio ][ texto ]`); sin ellas, el texto tal cual.
 	function c_tr( $t, $d ) { return $GLOBALS['c_wp']['tr'][ $GLOBALS['c_wp']['locale'] ][ $d ][ $t ] ?? $t; }
-	function esc_html__( $t, $d = '' ) { return c_tr( $t, $d ); }
-	function esc_attr__( $t, $d = '' ) { return c_tr( $t, $d ); }
-	function __( $t, $d = '' ) { return c_tr( $t, $d ); }
+	// Como WordPress (`translate()`): toda traducción pasa por el filtro `gettext` (B1 de la revisión crítica: con los
+	// stubs sin el filtro no se veía la recursión del filtro de textos del widget).
+	function esc_html__( $t, $d = '' ) { return apply_filters( 'gettext', c_tr( $t, $d ), $t, $d ); }
+	function esc_attr__( $t, $d = '' ) { return apply_filters( 'gettext', c_tr( $t, $d ), $t, $d ); }
+	function __( $t, $d = '' ) { return apply_filters( 'gettext', c_tr( $t, $d ), $t, $d ); }
+	function determine_locale() { return $GLOBALS['c_wp']['locale']; }
 	function get_locale() { return 'es_ES'; }
 	function switch_to_locale( $l ) {
 		if ( $l === $GLOBALS['c_wp']['locale'] ) {
@@ -245,8 +248,12 @@ namespace {
 
 	// 1. Controles: mismo orden, secciones, pestañas, tipo, valores, condiciones y selectores.
 	c_check( $pro->order === $own->order, 'El mismo orden de secciones, pestañas, controles y grupos que PRO.' );
-	c_check( 128 === count( $own->controls ) && 35 === count( $own->groups ), 'Los 128 controles y 35 grupos de PRO (' . count( $own->controls ) . ', ' . count( $own->groups ) . ').' );
+	c_check( 129 === count( $own->controls ) && 35 === count( $own->groups ), 'Los 129 controles y 35 grupos de PRO (' . count( $own->controls ) . ', ' . count( $own->groups ) . ').' );
 	$texts = array( 'update_cart_button_text', 'apply_coupon_button_text', 'totals_section_title', 'update_shipping_button_text', 'checkout_button_text' );
+	// Cupón (punto 8 del dueño, 2026-11-27): los textos por defecto del carrito de PRO, en español, iguales a los propios,
+	// y el marcador del campo como control (antes, fijo en inglés).
+	c_check( 'Aplicar cupón' === $pro->controls['apply_coupon_button_text']['default'] && 'Aplicar cupón' === $own->controls['apply_coupon_button_text']['default'], 'Cupón: «Aplicar cupón» por defecto en PRO y en el propio.' );
+	c_check( isset( $pro->controls['coupon_placeholder_text'] ) && 'Código de cupón' === $pro->controls['coupon_placeholder_text']['default'] && 'Código de cupón' === $own->controls['coupon_placeholder_text']['default'] && array( 'section_coupon_display' => 'yes' ) === $pro->controls['coupon_placeholder_text']['condition'] && ! empty( $pro->controls['coupon_placeholder_text']['dynamic']['active'] ), 'Cupón: control del marcador del campo («Código de cupón», dinámico, con el cupón a la vista) en PRO y en el propio.' );
 	$compare = array( 'type', 'default', 'tablet_default', 'mobile_default', 'condition', 'conditions', 'range', 'size_units', 'min', 'max', 'step', 'separator', 'responsive', 'frontend_available', 'render_type', 'return_value', 'multiple', 'label_block', 'show_label', 'dynamic', 'device_args', 'autocomplete' );
 	foreach ( $pro->controls as $name => $p ) {
 		$o = $own->controls[ $name ] ?? null;
@@ -331,16 +338,18 @@ namespace {
 		$inner = substr( $b, strlen( '<div class="digi-cart">' ), -6 );
 		// PRO envuelve los mensajes de envío desde su módulo (aquí no carga); el propio, con su clase de descripción.
 		$inner = str_replace( '<span class="digi-cart__content">Estimación</span>', 'Estimación', $inner );
-		// El botón del cupón: PRO lo pinta siempre con «Apply coupon» (el dominio de su texto no es el que filtra); el propio,
-		// con el texto del control, que por defecto en lo convertido es el mismo.
-		$a = str_replace( 'value="Apply coupon">Apply coupon<', 'value="' . ( $settings['apply_coupon_button_text'] ?? 'Apply coupon' ) . '">' . ( $settings['apply_coupon_button_text'] ?? 'Apply coupon' ) . '<', $a );
+		// El botón y el marcador del cupón: los dos, con el texto de sus controles (antes PRO pintaba siempre «Apply coupon»).
+		if ( $coupons && $count > 0 && '' !== ( $settings['section_coupon_display'] ?? 'yes' ) ) {
+			$want = $settings['apply_coupon_button_text'] ?? 'Aplicar cupón';
+			c_check( str_contains( $a, 'value="' . $want . '">' . $want . '<' ) && str_contains( $a, 'placeholder="Código de cupón"' ) && ! str_contains( $a, 'Apply coupon' ) && ! str_contains( $a, 'Coupon code' ), "$label: PRO pinta el botón y el marcador del cupón con sus controles, en español." );
+		}
 		c_check( $norm( $own_css( $a ) ) === $norm( $inner ), "$label: la misma estructura que PRO.\nPRO: " . $norm( $own_css( $a ) ) . "\nPropio: " . $norm( $inner ) );
 		c_check( $hooks_before == $GLOBALS['c_wp']['hooks'] || $label, "$label: los ganchos se quitan." ); // phpcs:ignore
 	}
 	$GLOBALS['c_wp']['coupons'] = true;
 	$GLOBALS['c_wp']['count']   = 2;
 	$html = $render( $own, $map['defaults'] + $defaults( $own ) );
-	c_check( str_contains( $html, 'digi-cart__column digi-cart__column--start' ) && str_contains( $html, 'digi-cart__sticky' ) && str_contains( $html, 'digi-cart__apply-coupon' ) && str_contains( $html, 'placeholder="Coupon code"' ) && ! str_contains( $html, 'Ventas cruzadas' ) && str_contains( $html, '>Proceed to Checkout<' ), 'Columnas, cupón propio (en español), sin ventas cruzadas y el texto del control en el botón de pago.' );
+	c_check( str_contains( $html, 'digi-cart__column digi-cart__column--start' ) && str_contains( $html, 'digi-cart__sticky' ) && str_contains( $html, 'digi-cart__apply-coupon' ) && str_contains( $html, 'placeholder="Código de cupón"' ) && ! str_contains( $html, 'Ventas cruzadas' ) && str_contains( $html, '>Proceed to Checkout<' ), 'Columnas, cupón propio (en español), sin ventas cruzadas y el texto del control en el botón de pago.' );
 	$own_texts = $render( $own, $defaults( $own ) );
 	c_check( str_contains( $own_texts, '>Finalizar compra<' ) && str_contains( $own_texts, '>Actualizar carrito<' ) && str_contains( $own_texts, '>Totales del carrito<' ), 'Un carrito propio nuevo, con los textos en español.' );
 	c_check( str_contains( $own_texts, '<span class="digi-cart__content">Estimación</span>' ), 'Los mensajes de envío llevan la clase de las descripciones.' );
@@ -454,15 +463,51 @@ namespace {
 		c_check( ! preg_match( "/'[^'\\n]*\\s[^'\\n]*\\b(Elementor|Divi|Bricks|YITH)\\b[^'\\n]*'/", $source ), "$file: ninguna frase visible con marcas ajenas." );
 	}
 
-	// Textos fijos que no son controles (c7#6): en lo convertido de PRO (la marca del traductor), el marcador de posición y la
-	// reserva de «Apply coupon» con el dominio de PRO; en lo nuevo, con el de WooCommerce. Con una traducción de WooCommerce
-	// y ninguna de PRO, como en un sitio en español que venía de PRO: PRO pintaba «Coupon code» y el nuevo, la de WooCommerce.
-	$GLOBALS['c_wp']['tr'] = array( 'es_ES' => array( 'woocommerce' => array( 'Coupon code' => 'Código de cupón', 'Apply coupon' => 'Aplicar cupón' ) ) );
-	$fresh = $render( $own, array( 'apply_coupon_button_text' => '' ) + $defaults( $own ) );
-	$moved = $render( $own, array( 'apply_coupon_button_text' => '', '_digitalisimo_pro' => 'woocommerce-cart' ) + $defaults( $own ) );
-	c_check( str_contains( $fresh, 'placeholder="Código de cupón"' ) && str_contains( $fresh, '>Aplicar cupón<' ), 'Carrito nuevo: el marcador del cupón y la reserva del botón, de WooCommerce.' );
-	c_check( str_contains( $moved, 'placeholder="Coupon code"' ) && str_contains( $moved, '>Apply coupon<' ) && ! str_contains( $moved, 'Código de cupón' ), 'Carrito convertido de PRO: el marcador del cupón y la reserva del botón, de PRO (su dominio).' );
-	$GLOBALS['c_wp']['tr'] = array();
+	// Textos del cupón (punto 8 del dueño, 2026-11-27): en PRO y en el propio (nuevo o convertido) salen de los controles.
+	// Vacíos, o con el texto inglés que PRO traía antes por defecto (lo guardaba la conversión), se pinta el español; lo
+	// demás se respeta tal cual, también en el marcador del campo, que antes era fijo.
+	foreach ( array( 'PRO' => $pro, 'propio' => $own ) as $who => $widget ) {
+		foreach ( array( 'nuevo' => array(), 'convertido' => array( '_digitalisimo_pro' => 'woocommerce-cart' ) ) as $kind => $mark ) {
+			$base = $mark + $defaults( $widget );
+			$html = $render( $widget, array( 'apply_coupon_button_text' => 'Canjear', 'coupon_placeholder_text' => 'Tu código' ) + $base );
+			c_check( str_contains( $html, 'value="Canjear">Canjear<' ) && str_contains( $html, 'placeholder="Tu código"' ), "Cupón ($who, $kind): pinta los textos configurados." );
+			foreach ( array( 'vacíos' => '', 'en inglés de antes' => null ) as $case => $value ) {
+				$html = $render( $widget, array( 'apply_coupon_button_text' => $value ?? 'Apply coupon', 'coupon_placeholder_text' => $value ?? 'Coupon code' ) + $base );
+				c_check( str_contains( $html, 'value="Aplicar cupón">Aplicar cupón<' ) && str_contains( $html, 'placeholder="Código de cupón"' ) && ! str_contains( $html, 'Apply coupon' ) && ! str_contains( $html, 'Coupon code' ), "Cupón ($who, $kind): con los textos $case, el español por defecto." );
+			}
+		}
+	}
+	// La causa: el filtro de textos de PRO no miraba el dominio `elementor-pro` de los textos que pinta el propio widget.
+	$pro->settings = array( 'apply_coupon_button_text' => 'Canjear' ) + $defaults( $pro );
+	digi_test_accessible( new ReflectionProperty( $pro, 'gettext_modifications' ) )->setValue( $pro, null );
+	c_check( 'Canjear' === $pro->filter_gettext( 'Apply coupon', 'Apply coupon', 'elementor-pro' ) && 'Canjear' === $pro->filter_gettext( 'Aplicar cupón', 'Apply coupon', 'woocommerce' ) && 'Otro' === $pro->filter_gettext( 'Otro', 'Otro', 'elementor-pro' ), 'filter_gettext de PRO: también el dominio elementor-pro (el de sus textos).' );
+	$pro->settings = array( 'apply_coupon_button_text' => '' ) + $defaults( $pro );
+	digi_test_accessible( new ReflectionProperty( $pro, 'gettext_modifications' ) )->setValue( $pro, null );
+	c_check( 'Aplicar cupón' === $pro->filter_gettext( 'Apply coupon', 'Apply coupon', 'elementor-pro' ), 'filter_gettext de PRO: el texto del cupón vacío deja el español por defecto (no un botón vacío).' );
+	digi_test_accessible( new ReflectionProperty( $pro, 'gettext_modifications' ) )->setValue( $pro, null );
+	// B1: con el filtro puesto, la primera traducción rellena la lista de textos, que traduce los del cupón: no vuelve a
+	// entrar sin fin (antes, memoria agotada al pintar el carrito con WordPress real).
+	foreach ( array( 'PRO' => $pro, 'propio' => $own ) as $who => $widget ) {
+		$widget->settings = $defaults( $widget );
+		digi_test_accessible( new ReflectionProperty( $widget, 'gettext_modifications' ) )->setValue( $widget, null );
+		add_filter( 'gettext', array( $widget, 'filter_gettext' ), 20, 3 );
+		$depth = 0;
+		add_filter( 'gettext', $count = static function ( $t ) use ( &$depth ) { $depth++; return $t; }, 1, 3 );
+		$got = __( 'Apply coupon', 'woocommerce' );
+		remove_filter( 'gettext', array( $widget, 'filter_gettext' ), 20 );
+		remove_filter( 'gettext', $count, 1 );
+		c_check( 'Aplicar cupón' === $got && $depth < 20, "B1 ($who): la primera traducción con el filtro puesto no entra en bucle ($depth traducciones) y da «Aplicar cupón»." );
+		digi_test_accessible( new ReflectionProperty( $widget, 'gettext_modifications' ) )->setValue( $widget, null );
+	}
+	// M6: en un sitio en inglés, por defecto y con el inglés guardado, el inglés de siempre; lo demás, tal cual.
+	$GLOBALS['c_wp']['locale'] = 'en_US';
+	foreach ( array( 'PRO' => $pro, 'propio' => $own ) as $who => $widget ) {
+		$html = $render( $widget, $defaults( $widget ) );
+		c_check( str_contains( $html, 'value="Apply coupon">Apply coupon<' ) && str_contains( $html, 'placeholder="Coupon code"' ), "Cupón ($who, sitio en inglés): por defecto, «Apply coupon» y «Coupon code»." );
+		$html = $render( $widget, array( 'apply_coupon_button_text' => 'Apply coupon', 'coupon_placeholder_text' => 'Promo' ) + $defaults( $widget ) );
+		c_check( str_contains( $html, '>Apply coupon<' ) && str_contains( $html, 'placeholder="Promo"' ), "Cupón ($who, sitio en inglés): el inglés guardado se respeta." );
+	}
+	$GLOBALS['c_wp']['locale'] = 'es_ES';
 
 	// 6. Conversión de ajustes reales.
 	require $el . 'modules/digitalisimo-convert/class-module.php';
@@ -505,21 +550,21 @@ namespace {
 	c_check( 'Proceed to Checkout' === ( $tree[0]['elements'][0]['settings']['checkout_button_text'] ?? '' ) || isset( $out['settings']['__dynamic__']['checkout_button_text'] ), 'Los textos y los dinámicos siguen en su clave.' );
 	c_check( array( 'sections_title_color' => 'globals/colors?id=primary', 'sections_titles_typography_typography' => 'globals/typography?id=primary' ) === $out['settings']['__globals__'], 'Los globales siguen en su clave.' );
 
-	// «Apply coupon» (c7#7): PRO lo pintaba siempre con su texto (su filtro de textos no miraba su dominio), así que lo
-	// convertido lleva ese texto aunque el sitio guardara otro (también un valor dinámico), y el informe lo anota.
-	list( $out7, $codes7 ) = \Digitalisimo\Elements\Convert\Translator::translate( array( 'apply_coupon_button_text' => 'Canjear', 'update_cart_button_text' => 'Recalcular', '__dynamic__' => array( 'apply_coupon_button_text' => '[elementor-tag id="y" name="site-title"]' ) ), $map );
-	c_check( 'Apply coupon' === $out7['apply_coupon_button_text'] && 'Recalcular' === $out7['update_cart_button_text'] && ! isset( $out7['__dynamic__'] ), 'El texto de «Aplicar cupón» que PRO no aplicaba pasa al de PRO (también sin el dinámico); los demás textos se conservan.' );
-	c_check( in_array( 'pro.approx apply_coupon_button_text', array_map( static function ( $c ) { return $c['code'] . ' ' . $c['key']; }, $codes7 ), true ), 'El informe anota el texto de «Aplicar cupón» en «Aproximado».' );
+	// «Aplicar cupón» (punto 8 del dueño, 2026-11-27): PRO ya pinta lo guardado, así que lo convertido lo conserva (también
+	// un valor dinámico y el marcador del campo) y el informe no anota nada.
+	list( $out7, $codes7 ) = \Digitalisimo\Elements\Convert\Translator::translate( array( 'apply_coupon_button_text' => 'Canjear', 'coupon_placeholder_text' => 'Tu código', 'update_cart_button_text' => 'Recalcular', '__dynamic__' => array( 'apply_coupon_button_text' => '[elementor-tag id="y" name="site-title"]' ) ), $map );
+	c_check( 'Canjear' === $out7['apply_coupon_button_text'] && 'Tu código' === $out7['coupon_placeholder_text'] && 'Recalcular' === $out7['update_cart_button_text'] && isset( $out7['__dynamic__']['apply_coupon_button_text'] ), 'Los textos del cupón guardados (y su dinámico) pasan tal cual a lo convertido.' );
+	c_check( ! preg_grep( '/^pro\.approx/', array_column( $codes7, 'code' ) ), 'El informe no anota el texto del cupón como aproximado.' );
 	list( , $codes7 ) = \Digitalisimo\Elements\Convert\Translator::translate( array(), $map );
 	c_check( ! $codes7, 'Sin texto guardado, nada que anotar.' );
 
 	// Idioma de los textos que completa el mapa (c7#8): se cargan en el del sitio (el que veían sus visitantes con PRO),
 	// no en el de quien convierte; después vuelve el de esa persona.
 	$GLOBALS['c_wp']['locale'] = 'en_US';
-	$GLOBALS['c_wp']['tr']     = array( 'es_ES' => array( 'elementor-pro' => array( 'Apply coupon' => 'Aplicar cupón (PRO)' ) ) );
+	$GLOBALS['c_wp']['tr']     = array( 'es_ES' => array( 'elementor-pro' => array( 'Update Cart' => 'Actualizar carrito (PRO)' ) ) );
 	\Digitalisimo\Elements\Convert\Registry::reset();
 	$loaded = \Digitalisimo\Elements\Convert\Registry::map( 'woocommerce-cart' );
-	c_check( null !== $loaded && 'Aplicar cupón (PRO)' === $loaded['defaults']['apply_coupon_button_text'], 'Los textos de PRO del mapa, en el idioma del sitio aunque la persona use otro: ' . ( $loaded['defaults']['apply_coupon_button_text'] ?? '' ) );
+	c_check( null !== $loaded && 'Actualizar carrito (PRO)' === $loaded['defaults']['update_cart_button_text'], 'Los textos de PRO del mapa, en el idioma del sitio aunque la persona use otro: ' . ( $loaded['defaults']['update_cart_button_text'] ?? '' ) );
 	c_check( 'en_US' === $GLOBALS['c_wp']['locale'] && array() === $GLOBALS['c_wp']['stack'], 'Tras cargar el mapa vuelve el idioma de la persona.' );
 	$GLOBALS['c_wp']['locale'] = 'es_ES';
 	$GLOBALS['c_wp']['tr']     = array();
