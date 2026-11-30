@@ -368,14 +368,57 @@ final class Package {
 		return $ok;
 	}
 
+	/** Tamaño de bloque del búfer de la marca apagada: la respuesta sale por partes, nunca entera en memoria (I-7). */
+	const CHUNK = 65536;
+	/** @var string el final de un bloque que puede ser el comienzo de una URL: va con el bloque siguiente */
+	private static $carry = '';
+	/** @var bool|null ¿la respuesta en curso es texto? */
+	private static $textual = null;
+
 	public static function start_off_buffer(): void {
-		if ( ! self::deployed() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+		// También sin la copia desplegada (P-1): entonces las URL de lo que cambió van por PHP.
+		if ( 'off' !== self::mode() || self::cli() ) {
 			return;
 		}
 		if ( in_array( (string) ( $GLOBALS['pagenow'] ?? '' ), self::OFF_SKIP, true ) ) {
 			return;
 		}
-		ob_start( array( __CLASS__, 'off_urls' ) );
+		self::$carry   = '';
+		self::$textual = null;
+		ob_start( array( __CLASS__, 'off_chunk' ), self::CHUNK );
+	}
+
+	/**
+	 * El búfer por bloques (I-7): cada bloque sale en cuanto llega a `CHUNK`, salvo su final desde el último separador
+	 * (comillas, espacio, `<`, `>`, paréntesis), que puede ser una URL cortada y va con el bloque siguiente. Una URL o la
+	 * palabra enmascarada nunca llevan separadores. Una respuesta que no es texto sale tal cual.
+	 */
+	public static function off_chunk( $buffer, $phase = PHP_OUTPUT_HANDLER_FINAL ) {
+		if ( $phase & PHP_OUTPUT_HANDLER_START ) {
+			self::$carry   = '';
+			self::$textual = null;
+		}
+		$text        = self::$carry . (string) $buffer;
+		self::$carry = '';
+		if ( $phase & PHP_OUTPUT_HANDLER_CLEAN ) {
+			// ob_clean: se descarta lo que había en el búfer, pero lo guardado de un bloque anterior ya era salida.
+			self::$carry = substr( $text, 0, strlen( $text ) - strlen( (string) $buffer ) );
+			return '';
+		}
+		if ( null === self::$textual ) {
+			self::$textual = self::textual_response();
+		}
+		if ( ! self::$textual || '' === $text ) {
+			return $text;
+		}
+		if ( ! ( $phase & ( PHP_OUTPUT_HANDLER_FINAL | PHP_OUTPUT_HANDLER_FLUSH ) ) ) {
+			$tail = strcspn( strrev( $text ), " \t\r\n\"'<>()" );
+			if ( $tail > 0 && $tail <= self::CHUNK ) {
+				self::$carry = substr( $text, -$tail );
+				$text        = (string) substr( $text, 0, -$tail );
+			}
+		}
+		return self::off_text( $text );
 	}
 
 	/**
@@ -420,12 +463,8 @@ final class Package {
 			return $out;
 		}
 		$from = self::plugin_url() . 'motor/assets/';
-		if ( ! self::streaming() ) {
-			$to = self::base()['url'] . '/motor/assets/';
-			return str_replace( array( $from, str_replace( '/', '\\/', $from ) ), array( $to, str_replace( '/', '\\/', $to ) ), $out );
-		}
-		// Sin los originales desplegados (P-1): cada URL de un archivo que cambió, y la carpeta suelta (`urls.assets`, de
-		// donde webpack arma sus trozos), por PHP; lo que no cambió sale del plugin como siempre.
+		// Cada URL de un archivo que cambió, y la carpeta suelta (`urls.assets`, de donde webpack arma sus trozos), a los
+		// originales (la copia desplegada o, sin ella, por PHP, P-1); lo que no cambió es igual en el plugin y sale de ahí.
 		foreach ( array( false, true ) as $escaped ) {
 			$prefix = $escaped ? str_replace( '/', '\\/', $from ) : $from;
 			if ( false === strpos( $out, $prefix ) ) {
@@ -435,13 +474,18 @@ final class Package {
 				'#' . preg_quote( $prefix, '#' ) . '((?:[A-Za-z0-9._~%@+-]|' . ( $escaped ? '\\\\/' : '/' ) . ')*)#',
 				static function ( $m ) use ( $escaped ) {
 					$rel = 'motor/assets/' . ( $escaped ? str_replace( '\\/', '/', $m[1] ) : $m[1] );
-					$url = '' === $m[1] || '/' === substr( $rel, -1 ) || self::changed( $rel ) ? self::stream_url( $rel ) : self::plugin_url() . $rel;
+					$url = '' === $m[1] || '/' === substr( $rel, -1 ) || self::changed( $rel ) ? self::origin_url( $rel ) : self::plugin_url() . $rel;
 					return $escaped ? str_replace( '/', '\\/', $url ) : $url;
 				},
 				$out
 			);
 		}
 		return $out;
+	}
+
+	/** URL del original de `$rel` (`motor/…` o `p/…`): en la copia desplegada o, sin ella, por PHP. */
+	private static function origin_url( string $rel ): string {
+		return self::streaming() ? self::stream_url( $rel ) : self::base()['url'] . '/' . $rel;
 	}
 
 	/** ¿Salen los originales por PHP en esta petición? (marca apagada sin la copia desplegada) */

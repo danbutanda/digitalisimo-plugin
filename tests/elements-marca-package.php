@@ -196,9 +196,10 @@ check( $u0 === Package::map_url( $u0 ), 'K3 y su URL nunca apunta a uploads' );
 foreach ( $exec as $rel ) {
 	unlink( $pl . '/' . $rel );
 }
-$cfg = 'var c = {"urls":{"assets":"https:\\/\\/ensayo.test\\/wp-content\\/plugins\\/digitalisimo-elements\\/motor\\/assets\\/"}};<script src="https://ensayo.test/wp-content/plugins/digitalisimo-elements/motor/assets/js/x.js">';
+$cfg = 'var c = {"urls":{"assets":"https:\\/\\/ensayo.test\\/wp-content\\/plugins\\/digitalisimo-elements\\/motor\\/assets\\/"}};<script src="https://ensayo.test/wp-content/plugins/digitalisimo-elements/motor/assets/js/frontend.min.js"><img src="https://ensayo.test/wp-content/plugins/digitalisimo-elements/motor/assets/images/x.png">';
 $off = Package::off_urls( $cfg );
-check( false !== strpos( $off, 'uploads\\/digitalisimo-elements\\/base-9.9.9\\/motor\\/assets\\/' ) && false !== strpos( $off, 'uploads/digitalisimo-elements/base-9.9.9/motor/assets/js/x.js' ), 'K3 con la marca apagada, la configuración (urls.assets, también con \\/) apunta a los originales', $off );
+check( false !== strpos( $off, 'uploads\\/digitalisimo-elements\\/base-9.9.9\\/motor\\/assets\\/' ) && false !== strpos( $off, 'uploads/digitalisimo-elements/base-9.9.9/motor/assets/js/frontend.min.js' ), 'K3 con la marca apagada, la configuración (urls.assets, también con \\/) y lo que cambió apuntan a los originales', $off );
+check( false !== strpos( $off, 'src="https://ensayo.test/wp-content/plugins/digitalisimo-elements/motor/assets/images/x.png"' ), 'K3 lo que no cambió (igual en el plugin) sale del plugin: nada que reescribir en el contenido', $off );
 $base = Package::base()['dir'];
 check( false !== strpos( $base, '/uploads/digitalisimo-elements/base-9.9.9' ) && '.elementor-widget{color:red}.elementor-kit-1 a{background:url(../images/x.png)}' === @file_get_contents( $base . '/motor/assets/css/frontend.min.css' ) && is_file( $base . '/motor/assets/lib/eicons/css/elementor-icons.min.css' ) && is_file( $base . '/motor/assets/images/x.png' ) && is_file( $base . '/motor/assets/lib/eicons/fonts/eicons.woff2' ) && ! is_file( $base . '/motor/elementor.php' ), 'K3 el árbol del núcleo sin PHP, con los originales y lo que no cambió' );
 check( '.elementor-x{background:url(https://ensayo.test/wp-content/plugins/digitalisimo-elements/assets/images/y.png)}' === @file_get_contents( $base . '/p/assets/css/widget-x.min.css' ), 'K3 los originales de PRO con sus url() hacia el plugin', @file_get_contents( $base . '/p/assets/css/widget-x.min.css' ) );
@@ -217,6 +218,23 @@ check( $level === ob_get_level(), 'K3 (I-7) sin búfer en admin-post, async-uplo
 $GLOBALS['pagenow'] = 'index.php';
 Package::start_off_buffer();
 check( $level + 1 === ob_get_level(), 'K3 (I-7) en las demás pantallas, sí' );
+$bs = ob_get_status();
+check( ( $bs['chunk_size'] ?? 0 ) > 0, 'K3 (I-7, revisión F3) el búfer sale por bloques, nunca la respuesta entera en memoria', $bs );
+// Una respuesta grande: el búfer nunca crece más allá de un bloque, y una URL cortada entre dos bloques se reescribe igual.
+$big   = 0;
+$link  = '<link href="' . $u . 'motor/assets/css/frontend.min.css?ver=1">';
+$parts = array( str_repeat( 'a', 65530 ) . ' ' . substr( $link, 0, 40 ), substr( $link, 40 ), str_repeat( ' b', 50000 ), str_repeat( 'c', 1000 ) . '&#101;lementor-shape' );
+ob_start();
+ob_start( array( Package::class, 'off_chunk' ), Package::CHUNK );
+foreach ( array_merge( $parts, $parts, $parts ) as $piece ) {
+	echo $piece; // phpcs:ignore
+	$big = max( $big, (int) ob_get_length() );
+}
+ob_end_flush();
+$got  = (string) ob_get_clean();
+$want = Package::off_text( implode( '', array_merge( $parts, $parts, $parts ) ) );
+check( $want === $got && 3 === substr_count( $got, Package::base()['url'] . '/motor/assets/css/frontend.min.css?ver=1' ) && 3 === substr_count( $got, 'elementor-shape' ), 'K3 (I-7) por bloques: el mismo resultado que de una vez, también con la URL cortada entre bloques', strlen( $got ) . ' / ' . strlen( $want ) );
+check( $big < 3 * Package::CHUNK, 'K3 (I-7) el búfer nunca junta la respuesta entera', $big );
 ob_end_clean();
 check( ! Package::textual_response( array( 'Content-Type: application/octet-stream' ) ) && ! Package::textual_response( array( 'Content-Type: application/json', 'Content-Disposition: attachment; filename=dg-1.json' ) ) && Package::textual_response( array( 'Content-Type: application/json; charset=UTF-8' ) ) && Package::textual_response( array( 'Content-Type: text/html; charset=UTF-8' ) ) && Package::textual_response( array() ), 'K3 (I-7) sólo se reescriben respuestas de texto (HTML, JSON, JS, XML), nunca un adjunto ni un binario' );
 
@@ -297,6 +315,14 @@ check( Package::fallback() && 'off' === Package::mode() && $st . 'motor/assets/l
 check( ! \Digitalisimo\Elements\Marca\Front_Layer::on() && ! \Digitalisimo\Elements\Marca\Toggle::active(), 'K9 (P-1) en ese respaldo no corre la capa del front (ni la del editor): nada de marca sin guardas' );
 check( $u . 'motor/assets/images/x.png' === Package::map_url( $u . 'motor/assets/images/x.png' ) && $st . 'p/assets/css/widget-x.min.css' === Package::map_url( $u . 'assets/css/widget-x.min.css' ) && $u . 'assets/js/ok.js' === Package::map_url( $u . 'assets/js/ok.js' ), 'K9 (P-1) lo que no cambió sale del plugin; lo cambiado de PRO, por PHP' );
 check( $waited < 1, 'K9 (P-1) no espera a la otra petición (antes, 3 s en cada petición)', round( $waited, 2 ) );
+$GLOBALS['pagenow'] = 'index.php';
+$lv = ob_get_level();
+Package::start_off_buffer();
+$started9 = ob_get_level() === $lv + 1;
+while ( ob_get_level() > $lv ) {
+	ob_end_clean();
+}
+check( $started9, 'K9 (P-1) el búfer de la marca apagada corre también sin la copia desplegada (antes no, y el HTML pedía los assets transformados)' );
 $cfg = 'var c = {"urls":{"assets":"https:\\/\\/ensayo.test\\/wp-content\\/plugins\\/digitalisimo-elements\\/motor\\/assets\\/"}};<link href="https://ensayo.test/wp-content/plugins/digitalisimo-elements/motor/assets/css/frontend.min.css?ver=1"><img src="https://ensayo.test/wp-content/plugins/digitalisimo-elements/motor/assets/images/x.png">';
 $off = Package::off_urls( $cfg );
 check( false !== strpos( $off, '"assets":"https:\\/\\/ensayo.test\\/?digitalisimo_elements_original=9.9.9\\/motor\\/assets\\/"' ) && false !== strpos( $off, 'href="' . $st . 'motor/assets/css/frontend.min.css?ver=1"' ) && false !== strpos( $off, 'src="' . $u . 'motor/assets/images/x.png"' ), 'K9 (P-1) la configuración (urls.assets, de donde webpack arma sus trozos) y lo que cambió, por PHP; lo demás igual', $off );
