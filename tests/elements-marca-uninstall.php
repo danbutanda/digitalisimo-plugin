@@ -103,6 +103,9 @@ $seed    = static function () use ( $content, $files ) {
 		file_put_contents( $content . '/uploads/digitalisimo-elements/' . $rel, 'x' );
 	}
 	file_put_contents( $content . '/uploads/digitalisimo-elements/base-1.0.lock', '' );
+	// Una copia con una subcarpeta ilegible: la desinstalación sigue sin error fatal (revisión F3-3, N-7).
+	@mkdir( $content . '/uploads/digitalisimo-elements/base-1.2/x/y', 0777, true );
+	@chmod( $content . '/uploads/digitalisimo-elements/base-1.2/x', 0000 );
 	// Un enlace simbólico con nombre de copia: se ignora (ni se sigue ni se borra lo que apunta).
 	@mkdir( $content . '/fuera', 0777, true );
 	file_put_contents( $content . '/fuera/no-borrar.txt', 'x' );
@@ -120,6 +123,7 @@ $left    = static function () use ( $content ) {
 $run = static function ( $mode ) use ( $content, $seed ) {
 	$seed();
 	$out = shell_exec( 'DG_UNINSTALL_CONTENT=' . escapeshellarg( $content ) . ' ' . escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( __FILE__ ) . ' ' . $mode . ' 2>&1' );
+	exec( 'chmod -R u+rwx ' . escapeshellarg( $content ) . ' 2>/dev/null' );
 	$row = json_decode( trim( (string) $out ), true );
 	return is_array( $row ) ? $row : (string) $out;
 };
@@ -128,8 +132,9 @@ $keep = array( 'elementor_cpt_support', 'digitalisimo_elements_front' );
 $solo = $run( '--sitio' );
 check( is_array( $solo ) && $keep === $solo['db'][1], 'U1 en un sitio suelto se borran la marca, la cuenta del MCP viejo, el despliegue y el transitorio; lo demás se conserva', $solo );
 check( is_array( $solo ) && array( 'otra' ) === $solo['crons'][1], 'U1 y la tarea de limpieza de la marca (no las demás)', $solo );
-check( array( 'base-2.0', 'base-otro/z.css', 'css/post-1.css', 'otro.txt' ) === $left() && is_file( $content . '/fuera/no-borrar.txt' ), 'U1 (P-5) y las carpetas de originales desplegados (base-<número>…), sus temporales y cerrojos; nada más de uploads ni lo que apunta un enlace', $left() );
+check( array( 'base-2.0', 'base-otro/z.css', 'css/post-1.css', 'otro.txt' ) === array_values( array_filter( $left(), static function ( $r ) { return 0 !== strpos( $r, 'base-1.2' ); } ) ) && is_file( $content . '/fuera/no-borrar.txt' ), 'U1 (P-5) y las carpetas de originales desplegados (base-<número>…), sus temporales y cerrojos; nada más de uploads ni lo que apunta un enlace', $left() );
 
+check( is_array( $solo ), 'U4 (F3-3, N-7) una subcarpeta ilegible en la copia no deja la desinstalación con un error fatal', $solo );
 $red = $run( '--red' );
 check( is_array( $red ) && $keep === $red['db'][1] && $keep === $red['db'][2], 'U2 en una red, en cada sitio', $red );
 check( is_array( $red ) && array( 'digitalisimo_elements_front_defaults' ) === $red['site'], 'U2 y la opción de red de la marca (la de otros ajustes de red, no)', $red );

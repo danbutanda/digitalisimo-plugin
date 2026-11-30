@@ -794,6 +794,37 @@ Package::deploy_later();
 check( Package::deployed() && ! is_file( $base . '/.sin-http' ) && 0 === Package::failure()['fails'], 'K13 cuando el servidor ya los sirve, se usa la copia' );
 unset( $GLOBALS['http'] );
 
+// K14: revisión F3-3, N-7. ----------------------------------------------------------------------------------------------
+delete_option( Package::FAIL_OPTION );
+Package::remove_all();
+// Una subcarpeta ilegible en la copia no da un error fatal al desactivar.
+@mkdir( $up . '/base-9.9.5/a/b', 0777, true );
+chmod( $up . '/base-9.9.5/a', 0000 );
+try {
+	Package::remove_all();
+	$ok14 = true;
+} catch ( \Throwable $e ) {
+	$ok14 = get_class( $e ) . ': ' . $e->getMessage();
+}
+chmod( $up . '/base-9.9.5/a', 0755 );
+Package::rmdir( $up . '/base-9.9.5' );
+check( true === $ok14, 'K14 (N-7) una subcarpeta ilegible en la copia no da un error fatal al desactivar', $ok14 );
+// Sólo base-<número>…: la limpieza y el retiro no tocan otras carpetas con ese prefijo.
+@mkdir( $up . '/base-otro.tmp-1-x', 0777, true );
+touch( $up . '/base-otro.tmp-1-x', time() - 7200 );
+@mkdir( $up . '/base-otra', 0777, true );
+Package::cleanup();
+Package::retire_others( '' );
+check( is_dir( $up . '/base-otro.tmp-1-x' ) && ! is_file( $up . '/base-otra/.retirar' ), 'K14 (N-7) cleanup() y retire_others() sólo tocan base-<número>…', glob( $up . '/base-otr*/*' ) );
+Package::rmdir( $up . '/base-otro.tmp-1-x' );
+@unlink( $up . '/base-otra/.retirar' );
+@rmdir( $up . '/base-otra' );
+// El contenido del constructor se corrige al pintarse (si otro búfer junta la página con ob_get_clean, el nuestro no corre).
+Package::reset( null, 'off' );
+$c14 = method_exists( Package::class, 'off_content' ) ? Package::off_content( '<img src="' . $u . 'elementor/assets/images/x.png">' ) : '';
+check( '<img src="' . $u . 'motor/assets/images/x.png">' === $c14, 'K14 (N-7) elementor/frontend/the_content: una URL guardada con elementor/assets/ sale con motor/', $c14 );
+
+
 // K11: revisión F3, P-5. ------------------------------------------------------------------------------------------------
 delete_option( Package::FAIL_OPTION );
 Package::remove_all();

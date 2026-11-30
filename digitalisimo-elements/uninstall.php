@@ -32,9 +32,14 @@ function digitalisimo_elements_marca_uninstall_files() {
 			continue;
 		}
 		if ( is_dir( $path ) ) {
-			$it = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $path, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST );
-			foreach ( $it as $f ) {
-				$f->isDir() && ! $f->isLink() ? @rmdir( (string) $f ) : @unlink( (string) $f ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			// Una subcarpeta ilegible no deja la desinstalación a medias con un error fatal: se sigue con lo demás.
+			try {
+				$it = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $path, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST );
+				foreach ( $it as $f ) {
+					$f->isDir() && ! $f->isLink() ? @rmdir( (string) $f ) : @unlink( (string) $f ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				}
+			} catch ( Throwable $e ) {
+				continue;
 			}
 			@rmdir( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		} elseif ( '.lock' === substr( $path, -5 ) ) {

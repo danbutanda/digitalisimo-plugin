@@ -124,13 +124,14 @@ final class Package {
 				$parts[ $i ] = 'motor';
 				continue;
 			}
-			$parts[ $i ] = (string) preg_replace_callback(
+			$done        = preg_replace_callback(
 				'/elementor/i',
 				static function ( $m ) {
 					return 'E' === $m[0][0] ? 'Dg' : Transform::P;
 				},
 				$seg
 			);
+			$parts[ $i ] = is_string( $done ) ? $done : $seg;
 		}
 		return implode( '/', $parts );
 	}
@@ -222,6 +223,9 @@ final class Package {
 				add_filter( $hook, array( __CLASS__, 'off_settings' ), 999 );
 			}
 			add_action( 'template_redirect', array( __CLASS__, 'start_off_buffer' ), 0 );
+			// El contenido del constructor también al pintarse: si otro búfer de más arriba junta la página con
+			// `ob_get_clean()` (el fragmento «final_output»), PHP no la pasa por el nuestro (revisión F3-3, N-7).
+			add_filter( 'elementor/frontend/the_content', array( __CLASS__, 'off_content' ), 999 );
 			// La API REST no pasa por el búfer (P-3): lo que arma con `ELEMENTOR_ASSETS_URL` también va a los originales.
 			add_filter( 'rest_pre_echo_response', array( __CLASS__, 'off_rest' ), 999, 3 );
 		}
@@ -261,8 +265,9 @@ final class Package {
 	 * las pruebas.
 	 */
 	private static function cli(): bool {
-		// Sin método HTTP: Playground (php-wasm) también dice `cli`, pero atiende peticiones web.
-		$cli = ( defined( 'WP_CLI' ) && WP_CLI ) || ( in_array( PHP_SAPI, array( 'cli', 'phpdbg' ), true ) && empty( $_SERVER['REQUEST_METHOD'] ) );
+		// Sin método HTTP, con cualquier SAPI (también `php-cgi` desde el cron, revisión F3-3); Playground (php-wasm) dice
+		// `cli` pero atiende peticiones web y sí lo tiene.
+		$cli = ( defined( 'WP_CLI' ) && WP_CLI ) || empty( $_SERVER['REQUEST_METHOD'] );
 		return function_exists( 'apply_filters' ) ? (bool) apply_filters( 'digitalisimo_elements_marca_cli', $cli ) : $cli;
 	}
 
@@ -517,6 +522,11 @@ final class Package {
 	/** @var bool ¿ya empezó el búfer de esta petición? (guarda de reentrada) */
 	private static $buffer = false;
 
+	/** `elementor/frontend/the_content`: las URL del contenido pintado (la de la imagen de relleno guardada, etc.). */
+	public static function off_content( $content ) {
+		return is_string( $content ) && 'off' === self::mode() && ! ( function_exists( 'is_admin' ) && is_admin() ) ? self::off_text( $content ) : $content;
+	}
+
 	/** `elementor/frontend/assets_url`: la carpeta de los originales (copia desplegada o por PHP). */
 	public static function off_assets_url( $url ) {
 		return is_string( $url ) && 'off' === self::mode() ? self::off_text( $url ) : $url;
@@ -592,7 +602,7 @@ final class Package {
 			if ( false === strpos( $out, $prefix ) ) {
 				continue;
 			}
-			$out = (string) preg_replace_callback(
+			$new = preg_replace_callback(
 				'#' . preg_quote( $prefix, '#' ) . '((?:[A-Za-z0-9._~%@+-]|' . ( $escaped ? '\\\\/' : '/' ) . ')*)#',
 				static function ( $m ) use ( $escaped ) {
 					$rel = 'motor/assets/' . ( $escaped ? str_replace( '\\/', '/', $m[1] ) : $m[1] );
@@ -601,6 +611,8 @@ final class Package {
 				},
 				$out
 			);
+			// Si PCRE falla (límite de retroceso en una página enorme), la página sale como estaba, nunca en blanco.
+			$out = is_string( $new ) ? $new : $out;
 		}
 		return $out;
 	}
@@ -802,7 +814,7 @@ final class Package {
 
 	/** Cambia cada url() relativo de una hoja (`$original`: su ruta) por lo que devuelve `$resolve( ruta normalizada )`. */
 	private static function rewrite_css( string $css, string $original, callable $resolve ): string {
-		return (string) preg_replace_callback(
+		$out = preg_replace_callback(
 			'#url\(\s*([\'"]?)(?!data:|https?:|//|\#|/)([^\'")]+)\1\s*\)#i',
 			static function ( $m ) use ( $original, $resolve ) {
 				$path = explode( '?', $m[2], 2 );
@@ -811,6 +823,7 @@ final class Package {
 			},
 			$css
 		);
+		return is_string( $out ) ? $out : $css;
 	}
 
 	/**
@@ -1164,7 +1177,7 @@ final class Package {
 		$now  = $now ?? time();
 		$mine = self::base( $version )['dir'] . '.tmp-';
 		$up   = dirname( self::base( $version )['dir'] );
-		foreach ( array_merge( (array) glob( $up . '/base-*.tmp-*', GLOB_ONLYDIR ), (array) glob( $up . '/base-*.borrar-*', GLOB_ONLYDIR ) ) as $orphan ) {
+		foreach ( array_merge( (array) glob( $up . '/base-[0-9]*.tmp-*', GLOB_ONLYDIR ), (array) glob( $up . '/base-[0-9]*.borrar-*', GLOB_ONLYDIR ) ) as $orphan ) {
 			$orphan = (string) $orphan;
 			if ( 0 === strpos( $orphan, $mine ) || $now - (int) @filemtime( $orphan ) > self::STALE_TMP ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 				self::rmdir( $orphan );
@@ -1230,7 +1243,7 @@ final class Package {
 	public static function retire_others( string $keep = '', ?int $now = null ): void {
 		$now  = $now ?? time();
 		$wait = false;
-		foreach ( (array) glob( dirname( self::base()['dir'] ) . '/base-*', GLOB_ONLYDIR ) as $dir ) {
+		foreach ( (array) glob( dirname( self::base()['dir'] ) . '/base-[0-9]*', GLOB_ONLYDIR ) as $dir ) {
 			$dir = (string) $dir;
 			if ( $dir === $keep || preg_match( '/\.(tmp|borrar)-[\w-]+$/', $dir ) ) {
 				continue;
@@ -1277,12 +1290,12 @@ final class Package {
 		$wait = false;
 		// Temporales de un despliegue cortado hace más de una hora (el que está en curso es reciente).
 		$up = dirname( self::base()['dir'] );
-		foreach ( array_merge( (array) glob( $up . '/base-*.tmp-*', GLOB_ONLYDIR ), (array) glob( $up . '/base-*.borrar-*', GLOB_ONLYDIR ) ) as $orphan ) {
+		foreach ( array_merge( (array) glob( $up . '/base-[0-9]*.tmp-*', GLOB_ONLYDIR ), (array) glob( $up . '/base-[0-9]*.borrar-*', GLOB_ONLYDIR ) ) as $orphan ) {
 			if ( $now - (int) @filemtime( (string) $orphan ) > self::STALE_TMP ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 				self::rmdir( (string) $orphan );
 			}
 		}
-		foreach ( (array) glob( $up . '/base-*/.retirar' ) as $mark ) {
+		foreach ( (array) glob( $up . '/base-[0-9]*/.retirar' ) as $mark ) {
 			$dir = dirname( (string) $mark );
 			if ( preg_match( '/\.(tmp|borrar)-[\w-]+$/', $dir ) ) {
 				continue;
@@ -1357,9 +1370,14 @@ final class Package {
 		if ( ! is_dir( $dir ) ) {
 			return;
 		}
-		$it = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
-		foreach ( $it as $f ) {
-			$f->isDir() && ! $f->isLink() ? @rmdir( (string) $f ) : @unlink( (string) $f ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		// Una subcarpeta ilegible lanza una excepción del iterador: nunca un error fatal al desactivar (revisión F3-3, N-7).
+		try {
+			$it = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
+			foreach ( $it as $f ) {
+				$f->isDir() && ! $f->isLink() ? @rmdir( (string) $f ) : @unlink( (string) $f ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			}
+		} catch ( \Throwable $e ) {
+			return;
 		}
 		@rmdir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 	}
