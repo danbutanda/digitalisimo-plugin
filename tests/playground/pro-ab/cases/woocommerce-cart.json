@@ -119,7 +119,7 @@
    }
   },
   "cart-apply-text": {
-   "title": "Texto propio de «Aplicar cupón»: PRO pinta siempre el suyo y lo convertido también",
+   "title": "Texto propio de «Aplicar cupón»: PRO y lo convertido pintan el configurado",
    "widget": "woocommerce-cart",
    "context": "cart",
    "settings": {

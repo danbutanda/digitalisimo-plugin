@@ -3265,6 +3265,36 @@ class Checkout extends Base {
 			]
 		);
 
+		$this->add_control(
+			'coupon_description_text',
+			[
+				'label' => esc_html__( 'Descripción', 'pro-elements' ),
+				'type' => Controls_Manager::TEXT,
+				'default' => esc_html__( 'Si tienes un código de cupón, aplícalo abajo.', 'pro-elements' ),
+				'dynamic' => [
+					'active' => true,
+				],
+				'condition' => [
+					'coupon_section_display' => 'yes',
+				],
+			]
+		);
+
+		$this->add_control(
+			'coupon_placeholder_text',
+			[
+				'label' => esc_html__( 'Texto del campo', 'pro-elements' ),
+				'type' => Controls_Manager::TEXT,
+				'default' => esc_html__( 'Código de cupón', 'pro-elements' ),
+				'dynamic' => [
+					'active' => true,
+				],
+				'condition' => [
+					'coupon_section_display' => 'yes',
+				],
+			]
+		);
+
 		$this->add_responsive_control(
 			'coupon_alignment',
 			[
@@ -3299,6 +3329,21 @@ class Checkout extends Base {
 				'type' => Controls_Manager::HEADING,
 				'label' => esc_html__( 'Botón Aplicar', 'pro-elements' ),
 				'separator' => 'before',
+				'condition' => [
+					'coupon_section_display' => 'yes',
+				],
+			]
+		);
+
+		$this->add_control(
+			'coupon_button_text',
+			[
+				'label' => esc_html__( 'Texto', 'pro-elements' ),
+				'type' => Controls_Manager::TEXT,
+				'default' => esc_html__( 'Aplicar', 'pro-elements' ),
+				'dynamic' => [
+					'active' => true,
+				],
 				'condition' => [
 					'coupon_section_display' => 'yes',
 				],
@@ -4087,22 +4132,21 @@ class Checkout extends Base {
 				'type'  => 'submit',
 			)
 		);
-		// Textos fijos: en lo convertido, los de PRO con su msgid y su dominio (`from_pro()`); en lo nuevo, los propios.
-		$pro   = $this->from_pro();
-		$title = isset( $settings['coupon_section_title_text'] ) ? $settings['coupon_section_title_text'] : ( $pro ? esc_html__( 'Have a coupon?', 'elementor-pro' ) : esc_html__( '¿Tienes un cupón?', 'pro-elements' ) ); // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- texto de PRO (checkout.php) en lo convertido.
-		$link  = isset( $settings['coupon_section_title_link_text'] ) ? $settings['coupon_section_title_link_text'] : ( $pro ? esc_html__( 'Click here to enter your coupon code', 'elementor-pro' ) : esc_html__( 'Haz clic aquí para introducir tu código de cupón', 'pro-elements' ) ); // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- texto de PRO (checkout.php) en lo convertido.
+		// Los textos, de los controles (también en lo convertido: el Checkout de PRO ya los pinta así).
+		$title = $this->coupon_text( 'coupon_section_title_text' );
+		$link  = $this->coupon_text( 'coupon_section_title_link_text' );
 		?>
 		<div class="digi-co__coupon">
 			<p class="digi-co__coupon-nudge digi-co__secondary"><?php echo esc_html( $title ); ?> <a href="#<?php echo esc_attr( $panel ); ?>" role="button" class="digi-co__show-coupon" aria-controls="<?php echo esc_attr( $panel ); ?>" aria-expanded="<?php echo $editor ? 'true' : 'false'; ?>"><?php echo esc_html( $link ); ?></a></p>
 			<div class="digi-co__coupon-form" id="<?php echo esc_attr( $panel ); ?>"<?php echo $editor ? '' : ' hidden'; ?>>
-				<label class="digi-co__coupon-desc" for="coupon_code"><?php echo $pro ? esc_html__( 'If you have a coupon code, please apply it below.', 'elementor-pro' ) : esc_html__( 'Si tienes un código de cupón, aplícalo abajo.', 'pro-elements' ); // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- texto de PRO (checkout.php) en lo convertido. ?></label>
+				<label class="digi-co__coupon-desc" for="coupon_code"><?php echo esc_html( $this->coupon_text( 'coupon_description_text' ) ); ?></label>
 				<div class="form-row">
 					<div class="coupon-container-grid">
 						<div class="col coupon-col-1 ">
-							<input type="text" name="coupon_code" class="input-text" placeholder="<?php echo $pro ? esc_attr__( 'Coupon code', 'elementor-pro' ) : esc_attr__( 'Código de cupón', 'pro-elements' ); // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- texto de PRO (checkout.php) en lo convertido. ?>" id="coupon_code" value="" />
+							<input type="text" name="coupon_code" class="input-text" placeholder="<?php echo esc_attr( $this->coupon_text( 'coupon_placeholder_text' ) ); ?>" id="coupon_code" value="" />
 						</div>
 						<div class="col coupon-col-2">
-							<button <?php $this->print_render_attribute_string( 'button_coupon' ); ?>><?php echo $pro ? esc_html__( 'Apply', 'elementor-pro' ) : esc_html__( 'Aplicar', 'pro-elements' ); // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- texto de PRO (checkout.php) en lo convertido. ?></button>
+							<button <?php $this->print_render_attribute_string( 'button_coupon' ); ?>><?php echo esc_html( $this->coupon_text( 'coupon_button_text' ) ); ?></button>
 						</div>
 					</div>
 				</div>

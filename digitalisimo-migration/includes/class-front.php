@@ -154,15 +154,21 @@ final class Front {
 	 * de después. Las hojas de Hello deben tener su equivalente del tema propio; todas las demás (también las del tema
 	 * hijo, que el tema propio vuelve a cargar desde su carpeta), los bloques de estilo con id que no son de Hello, el
 	 * CSS adicional y la clase del kit, seguir ahí. Devuelve [ok|null, motivo]; null si antes no había huella de estilo.
+	 * Con `$from` = 'porto' o 'porto:<carpeta del hijo>' (cambio desde Porto o un hijo suyo), las hojas y los bloques de Porto, de su hijo, de
+	 * porto-functionality y de sus estilos generados se esperan fuera: lo que pintaban ya lo pintan las plantillas, el
+	 * kit y el CSS que dejó la conversión de Porto. Lo demás se compara igual.
 	 *
 	 * @return array{0:?bool,1:string}
 	 */
-	public static function compare_styles( array $before, array $after ) {
+	public static function compare_styles( array $before, array $after, $from = '' ) {
 		$was = (array) ( $before['styles'] ?? array() );
 		if ( ! $was || (int) ( $before['status'] ?? 0 ) < 200 || (int) ( $before['status'] ?? 0 ) >= 300 ) {
 			return array( null, 'Justo antes de cambiar el tema no se pudo leer cómo se pintaba.' );
 		}
 		$now     = (array) ( $after['styles'] ?? array() );
+		// `porto` o `porto:<carpeta del hijo>`.
+		$porto   = 0 === strpos( (string) $from, 'porto' );
+		$dirs    = $porto ? array_values( array_filter( array_slice( explode( ':', (string) $from ), 1 ) ) ) : array();
 		$ids     = array();
 		$paths   = array();
 		$pairs   = array();
@@ -189,6 +195,9 @@ final class Front {
 			if ( false !== strpos( $path, '/themes/hello-elementor/' ) ) {
 				continue; // Otro archivo de Hello sin equivalente declarado: lo informa la paridad del tema.
 			}
+			if ( $porto && self::porto_sheet( $id, $path, $dirs ) ) {
+				continue;
+			}
 			// El mismo handle con otra ruta (p. ej. una hoja del hijo que ahora apunta a la carpeta del tema propio) no es
 			// la misma hoja: sólo valen el mismo par handle y ruta o, sin handle, la misma ruta.
 			if ( isset( $pairs[ $id . '|' . $path ] ) || ( '' === $id && isset( $paths[ $path ] ) ) ) {
@@ -212,7 +221,12 @@ final class Front {
 			return array( false, sprintf( 'Después de cambiar el tema faltan hojas de estilo que se cargaban antes: %s.', implode( ', ', array_slice( $missing, 0, 5 ) ) ) );
 		}
 		$hello_inline = array( 'hello-elementor-inline-css', 'hello-elementor-theme-style-inline-css', 'hello-elementor-header-footer-inline-css' );
-		$gone         = array_values( array_diff( array_filter( (array) ( $was['inline'] ?? array() ), static function ( $id ) use ( $hello_inline ) {
+		$gone         = array_values( array_diff( array_filter( (array) ( $was['inline'] ?? array() ), static function ( $id ) use ( $hello_inline, $porto ) {
+			if ( $porto && 1 === preg_match( '/^(porto|styles-child|classic-theme-styles|wp-block-library-theme)/i', (string) $id ) ) {
+				// Bloques de Porto (variables, estilos dinámicos, constructor), que sustituye la conversión, y los del núcleo que
+				// dependen del tema: los de un tema clásico sin theme.json y los de `wp-block-styles`, que Porto declara.
+				return false;
+			}
 			return ! in_array( (string) $id, $hello_inline, true ); // Sólo los de Hello: el bloque de un hijo sí cuenta.
 		} ), (array) ( $now['inline'] ?? array() ) ) );
 		if ( in_array( 'wp-custom-css', $gone, true ) ) {
@@ -228,6 +242,24 @@ final class Front {
 			return array( false, sprintf( 'Después de cambiar el tema el kit del constructor (colores y tipografías globales) no se aplica igual (%s → %s).', '' !== (string) ( $was['kit'] ?? '' ) ? $was['kit'] : 'ninguno', '' !== (string) ( $now['kit'] ?? '' ) ? $now['kit'] : 'ninguno' ) );
 		}
 		return array( true, '' );
+	}
+
+	/**
+	 * ¿Es una hoja de Porto? Por su ruta (el tema, cualquier hijo cuyo `Template` sea porto en `$child_dirs`, los estilos
+	 * que genera en uploads/porto_styles, sus fuentes propias de Redux, que la conversión lleva al kit, y el plugin
+	 * porto-functionality, y las fuentes de Google del kit, que la conversión cambia por las de Porto al cambiar de tema) o
+	 * por su handle (porto-*, styles-child, redux-custom-fonts, elementor-gf-*). Pura.
+	 */
+	public static function porto_sheet( $id, $path, array $child_dirs = array() ) {
+		if ( 1 === preg_match( '#/themes/porto/|/uploads/porto_styles/|/uploads/redux/custom-fonts/|/uploads/elementor/google-fonts/|/plugins/porto-functionality/#i', (string) $path ) || 1 === preg_match( '/^(porto|styles-child|redux-custom-fonts|classic-theme-styles|wp-block-library-theme|elementor-gf-)/i', (string) $id ) ) {
+			return true;
+		}
+		foreach ( $child_dirs as $dir ) {
+			if ( '' !== (string) $dir && false !== strpos( (string) $path, '/themes/' . $dir . '/' ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Huella de una URL (con `error` si no respondió y `login` si redirige al acceso). Con $limit 0, todas las palabras. */

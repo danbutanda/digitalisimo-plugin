@@ -8,6 +8,9 @@ use Elementor\Controls_Stack;
 
 defined( 'ABSPATH' ) || exit;
 
+// DIGITALÍSIMO: textos del cupón, comunes a los widgets de PRO y a los propios.
+require_once __DIR__ . '/../class-coupon-texts.php';
+
 /**
  * Base de los widgets de tienda de C7 (frentes N y O, `docs/pro/c7.md`): listados y archivo, carrito, pago, cuenta,
  * resumen de la compra, carrito del menú y páginas de la tienda. Repite las utilidades que los widgets de PRO heredan de
@@ -171,8 +174,19 @@ abstract class Base extends Widget {
 			return $translation;
 		}
 		if ( ! isset( $this->gettext_modifications ) ) {
+			// La lista se asigna antes de rellenarla: al rellenarla se traducen textos (`coupon_text()`) que vuelven a
+			// pasar por este filtro; sin ella ya puesta, se rellenaba otra vez sin fin.
+			$this->gettext_modifications = array();
 			$this->init_gettext_modifications();
 		}
 		return array_key_exists( $text, $this->gettext_modifications ) ? $this->gettext_modifications[ $text ] : $translation;
+	}
+
+	/**
+	 * Texto de un control del cupón (carrito y finalizar compra) listo para pintar, como `coupon_text()` de la base de
+	 * PRO (`Coupon_Texts::text()`). Sin escapar.
+	 */
+	protected function coupon_text( string $key ): string {
+		return \Digitalisimo\Elements\Woo\Coupon_Texts::text( $key, $this->get_settings_for_display( $key ) );
 	}
 }

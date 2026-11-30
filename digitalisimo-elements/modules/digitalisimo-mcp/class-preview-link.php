@@ -28,6 +28,14 @@ defined( 'ABSPATH' ) || exit;
  *   `Post_Preview` del editor); sus assets se calculan con la instantánea sin guardarse;
  * - si es un borrador (nadie guarda su HTML), sus hojas y su lista de componentes se invalidan antes y después: la
  *   instantánea se pinta con su CSS y la siguiente visita lo regenera.
+ *
+ * Al emitirlo (`wrap_ability()`, `finish()`): la instantánea es el contenido más reciente de quien lo pide (su
+ * autoguardado si es tan nuevo o más que la página, o la página: `snapshot()`), congelado en una revisión marcada que
+ * se reutiliza por su huella, nunca cuenta contra el límite de revisiones ni desplaza revisiones reales (tampoco con
+ * un límite por tipo de entrada: `before_pruning()`), no se poda mientras vale y se borra al vencer;
+ * el enlace dura 24 h por defecto (`expires_in_minutes`, de 5 minutos a 7 días; 24 h para quien no puede publicar) y
+ * queda sellado en la instantánea: deja de valer al revocarlo, al retirar la página (borrador, privada, papelera…) o al pasar del tope
+ * (`too_far()`). La respuesta del enlace no se guarda en las cachés de página (`no_page_cache()`).
  */
 final class Preview_Link {
 	const CONTEXT     = 'frontend';
@@ -38,15 +46,32 @@ final class Preview_Link {
 	/** Prioridad de `parse_request`: después del manejador de enlaces firmados del núcleo (1). */
 	const PRIORITY    = 2;
 	/**
-	 * En una red, el sitio que emitió el enlace: meta de la revisión de la instantánea (`create-preview-link` la crea o
-	 * reutiliza en ese sitio). El token del núcleo no lleva el sitio y su firma usa la sal de toda la red, así que un
-	 * enlace de un sitio valdría en otro donde coincidan el número de la página y el de la revisión.
+	 * Sello de cada enlace emitido en la revisión de su instantánea: `<sitio>:<caducidad>`. `post_for()` lo exige, así que
+	 * revocar un enlace es quitar su sello (`revoke()`). El token del núcleo no lleva el sitio y su firma usa la sal de
+	 * toda la red: sin el sello, un enlace de un sitio valdría en otro donde coincidan la página y la revisión.
 	 */
 	const SITE_META   = '_digitalisimo_preview_site';
+	/** Huella del contenido de una instantánea (`fingerprint()`): se reutiliza la que ya lo guarda. */
+	const SNAPSHOT_HASH  = '_digitalisimo_preview_hash';
+	/** Vigencia de una instantánea (Unix): hasta entonces no cuenta contra el límite de revisiones ni se poda. */
+	const SNAPSHOT_UNTIL = '_digitalisimo_preview_until';
+	/** Parámetro para revocar los enlaces anteriores de la página al emitir uno nuevo. */
+	const REVOKE_ARG     = 'revoke_previous_links';
 	/** La herramienta del núcleo que emite los enlaces. */
 	const ABILITY     = 'elementor/create-preview-link';
 	/** Prioridad de `parse_request` del candado de sitio: antes del manejador del núcleo (1). */
 	const SITE_PRIORITY = 0;
+	/**
+	 * Vigencia del enlace en minutos: 24 h por defecto (el núcleo daba 5 minutos, poco para revisarlo), el parámetro
+	 * `expires_in_minutes` de la herramienta la cambia entre 5 minutos y 7 días (fuera de ese rango se ajusta al borde).
+	 * Un token con una caducidad más lejana que el tope no se acepta (`site_guard()`).
+	 */
+	const TTL_ARG     = 'expires_in_minutes';
+	const TTL_DEFAULT = 1440;
+	const TTL_MIN     = 5;
+	const TTL_MAX     = 10080;
+	/** Metas de la instantánea que se comparan para reutilizar una revisión ya guardada en lugar de crear otra. */
+	const SNAPSHOT_META = array( '_elementor_data', '_elementor_page_settings', '_elementor_edit_mode', '_elementor_template_type' );
 	/** Metas de la página que el render del núcleo escribe como caché (CSS de página, assets, HTML, uso de clases). */
 	const META_PREFIX = '_elementor_';
 	/** Raíces de las hojas atómicas del núcleo en el orden en que se registran (`base` 10, `default` 15, `global` 20, `local` 30). */
@@ -75,6 +100,9 @@ final class Preview_Link {
 	/** @var bool */
 	private static $post_printed = false;
 
+	/** @var array<int, bool> Páginas que se están borrando (sus instantáneas se borran con ellas). */
+	private static $deleting = array();
+
 	/** Idempotente. */
 	public static function init(): void {
 		if ( self::$initialized || ! function_exists( 'add_action' ) ) {
@@ -85,6 +113,14 @@ final class Preview_Link {
 		add_action( 'parse_request', array( __CLASS__, 'request' ), self::PRIORITY );
 		add_filter( 'wp_register_ability_args', array( __CLASS__, 'wrap_ability' ), PHP_INT_MAX, 2 );
 		add_action( 'shutdown', array( __CLASS__, 'shutdown' ), 0 );
+		add_action( 'transition_post_status', array( __CLASS__, 'on_status' ), 10, 3 );
+		add_filter( 'wp_save_post_revision_revisions_before_deletion', array( __CLASS__, 'before_pruning' ), PHP_INT_MAX, 2 );
+		if ( ! self::prunes_by_filter() ) {
+			add_filter( 'wp_revisions_to_keep', array( __CLASS__, 'keep_count' ), PHP_INT_MAX, 2 );
+		}
+		add_filter( 'pre_delete_post', array( __CLASS__, 'protect' ), 10, 3 );
+		add_action( 'before_delete_post', array( __CLASS__, 'deleting' ), 10, 1 );
+		add_filter( 'wp_save_post_revision_post_has_changed', array( __CLASS__, 'has_changed' ), 10, 3 );
 	}
 
 	/** `parse_request` 2 (el manejador del núcleo va en 1), antes de la consulta y del render. */
@@ -101,6 +137,7 @@ final class Preview_Link {
 		}
 		self::$post = $id;
 		self::$live = in_array( get_post_status( $id ), self::LIVE, true );
+		self::no_page_cache();
 		add_filter( 'pre_option_' . self::TTL_OPTION, array( __CLASS__, 'no_html_cache' ) );
 		if ( self::$live ) {
 			self::sandbox( true );
@@ -241,24 +278,74 @@ final class Preview_Link {
 		}
 	}
 
+	/**
+	 * La respuesta de un enlace firmado no se guarda en la caché de página (`DONOTCACHEPAGE`, que respetan la mayoría de
+	 * los plugins de caché, y LiteSpeed por su acción y su cabecera): si se guardara, la instantánea se seguiría sirviendo
+	 * tras caducar o revocarse el enlace.
+	 */
+	private static function no_page_cache(): void {
+		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
+			define( 'DONOTCACHEPAGE', true );
+		}
+		if ( function_exists( 'do_action' ) ) {
+			do_action( 'litespeed_control_set_nocache', 'enlace de vista previa de DIGITALÍSIMO Elements' );
+		}
+		if ( ! headers_sent() ) {
+			header( 'X-LiteSpeed-Cache-Control: no-cache' );
+		}
+	}
+
 	/** La caché HTML del documento, apagada durante el enlace firmado. */
 	public static function no_html_cache() {
 		return 'disable';
 	}
 
 	/**
-	 * `wp_register_ability_args`: tras emitir un enlace, marca su revisión con el sitio que lo emitió (sólo en una red).
-	 * No cambia lo que devuelve la herramienta.
+	 * `wp_register_ability_args` de `create-preview-link`: los parámetros `expires_in_minutes` y `revoke_previous_links`
+	 * en su esquema, los textos de la herramienta coherentes con un enlace que se puede revisar durante su vigencia y,
+	 * tras emitir el enlace (el núcleo ya comprobó la página y el permiso de editarla), `finish()` lo rehace sobre la
+	 * instantánea del contenido más reciente, con su vigencia y su sello.
 	 */
 	public static function wrap_ability( $args, $name = '' ) {
 		if ( self::ABILITY !== $name || ! is_array( $args ) || empty( $args['execute_callback'] ) || ! is_callable( $args['execute_callback'] ) ) {
 			return $args;
 		}
+		$schema = isset( $args['input_schema'] ) && is_array( $args['input_schema'] ) ? $args['input_schema'] : array( 'type' => 'object' );
+		$schema['properties'] = ( isset( $schema['properties'] ) && is_array( $schema['properties'] ) ? $schema['properties'] : array() ) + array(
+			self::TTL_ARG    => array(
+				'type'        => 'integer',
+				'description' => sprintf( 'How long the link stays valid, in minutes. Default %1$d (24 hours); values are clamped to %2$d–%3$d (7 days), or to %1$d for people who cannot publish the post.', self::TTL_DEFAULT, self::TTL_MIN, self::TTL_MAX ),
+			),
+			self::REVOKE_ARG => array(
+				'type'        => 'boolean',
+				'description' => 'Revoke every preview link issued before for this post (they stop working at once) before issuing the new one.',
+			),
+		);
+		$args['input_schema'] = $schema;
+		if ( isset( $args['output_schema']['properties']['url'] ) && is_array( $args['output_schema']['properties']['url'] ) ) {
+			$args['output_schema']['properties']['url']['description'] = 'Anonymous preview URL of a frozen snapshot of the newest content. Valid until expires_at (24 hours by default), or until the post is unpublished, made private or trashed, or the link is revoked. It may be shared with the site owner for review; anyone holding it sees that snapshot. For people who can log in, prefer edit_url.';
+		}
+		$args['output_schema']['properties']['notice'] = array(
+			'type'        => 'string',
+			'description' => 'Present when another person has a newer autosave of this post that the link does not show.',
+		);
+		if ( isset( $args['description'] ) && is_string( $args['description'] ) ) {
+			$args['description'] .= "\n\n# DIGITALÍSIMO Elements\nThis replaces the notes above about sharing and lifetime. The link renders your newest content (your own autosave when it is newer than the post: pending MCP edits on a published page, exactly what publish-document would publish; otherwise the post itself), frozen in a protected revision. It lasts 24 hours by default (`expires_in_minutes`, up to 7 days; 24 hours for people who cannot publish) and stops working when the post is unpublished, made private or trashed, or with `revoke_previous_links`. You may share `url` with the site owner so they can review the page while it lasts; anyone holding it sees that snapshot.";
+		}
 		$inner                    = $args['execute_callback'];
 		$args['execute_callback'] = static function ( ...$params ) use ( $inner ) {
+			$input  = isset( $params[0] ) && is_array( $params[0] ) ? $params[0] : array();
 			$result = call_user_func_array( $inner, $params );
+			// Sitio con las revisiones apagadas: el núcleo no puede guardar una y devuelve `revision_failed` (después de
+			// validar la página y el permiso). La instantánea propia no depende de ellas.
+			if ( is_object( $result ) && function_exists( 'is_wp_error' ) && is_wp_error( $result ) && 'revision_failed' === $result->get_error_code() ) {
+				$result = self::without_revisions( $result, $input );
+			}
 			if ( is_array( $result ) && ! empty( $result['revision_id'] ) ) {
-				self::stamp( (int) $result['revision_id'], (int) ( $result['expires_at_unix'] ?? 0 ) );
+				$result = self::finish( $result, $input );
+				if ( is_array( $result ) ) {
+					self::stamp( (int) $result['revision_id'], (int) ( $result['expires_at_unix'] ?? 0 ) );
+				}
 			}
 			return $result;
 		};
@@ -266,15 +353,338 @@ final class Preview_Link {
 	}
 
 	/**
-	 * Anota en la revisión (en una red) el enlace emitido: `<sitio>:<caducidad>`, una fila por enlace; las vencidas de
-	 * este sitio se quitan. Con la caducidad, el enlace de un sitio no vale en otro aunque los dos hayan emitido enlaces
-	 * de la misma página y revisión (un clon). `add_metadata()`: `add_post_meta()` iría a su página.
+	 * Con las revisiones apagadas, la respuesta que habría dado el núcleo (sin revisión: la pone `finish()`), si la página
+	 * existe, es del constructor y la persona puede editarla; si no, el error del núcleo tal cual.
 	 */
-	public static function stamp( int $revision_id, int $expires ): void {
-		if ( $revision_id <= 0 || $expires <= 0 || ! function_exists( 'is_multisite' ) || ! is_multisite() ) {
+	private static function without_revisions( $error, array $input ) {
+		$post_id = isset( $input['post_id'] ) ? (int) $input['post_id'] : 0;
+		if ( $post_id <= 0 || ! get_post( $post_id ) || ! current_user_can( 'edit_post', $post_id ) || ! class_exists( 'Elementor\\Plugin' ) ) {
+			return $error;
+		}
+		$document = \Elementor\Plugin::$instance->documents->get( $post_id );
+		if ( ! $document || ! $document->is_built_with_elementor() ) {
+			return $error;
+		}
+		return array(
+			'url'         => home_url( '/' ),
+			'edit_url'    => $document->get_edit_url(),
+			'post_id'     => $post_id,
+			'revision_id' => -1,
+		);
+	}
+
+	/** Minutos de vigencia pedidos (`expires_in_minutes`), ajustados al rango (o a `$max`); sin número finito, 24 h. */
+	public static function minutes( $value, int $max = self::TTL_MAX ): int {
+		$max = max( self::TTL_MIN, min( self::TTL_MAX, $max ) );
+		if ( ! is_numeric( $value ) || ! is_finite( (float) $value ) ) {
+			return min( self::TTL_DEFAULT, $max );
+		}
+		$value = (float) $value;
+		return (int) ( $value <= self::TTL_MIN ? self::TTL_MIN : ( $value >= $max ? $max : round( $value ) ) );
+	}
+
+	/** ¿Puede la persona publicar ese tipo de entrada? Si no, su tope de vigencia es de 24 h. */
+	private static function can_publish( $post ): bool {
+		$type = function_exists( 'get_post_type_object' ) ? get_post_type_object( $post->post_type ) : null;
+		$cap  = $type && isset( $type->cap->publish_posts ) ? $type->cap->publish_posts : 'publish_posts';
+		return (bool) current_user_can( $cap );
+	}
+
+	/**
+	 * El enlace que emitió el núcleo, rehecho: la revisión es la instantánea del contenido más reciente (`snapshot()`),
+	 * la caducidad la pedida (con tope) y, si otra persona tiene un autoguardado más nuevo, `notice` lo dice. El token
+	 * sigue siendo el del núcleo (`Preview_Token`, firmado con la sal del sitio sobre la página, la revisión y la
+	 * caducidad). Si algo falta (o la persona ya no puede editar la página), el del núcleo tal cual.
+	 *
+	 * @param array<string, mixed> $result Lo que devolvió la herramienta del núcleo.
+	 * @param array<string, mixed> $input  Lo que recibió.
+	 */
+	public static function finish( array $result, array $input ) {
+		$class   = self::TOKEN_CLASS;
+		$post_id = isset( $result['post_id'] ) ? (int) $result['post_id'] : 0;
+		$post    = $post_id > 0 ? get_post( $post_id ) : null;
+		if ( ! $post || ! class_exists( $class ) || ! method_exists( $class, 'encode' ) || ! method_exists( $class, 'secret' ) || ! function_exists( 'current_user_can' ) || ! current_user_can( 'edit_post', $post_id ) ) {
+			return $result;
+		}
+		if ( ! empty( $input[ self::REVOKE_ARG ] ) ) {
+			self::revoke( $post_id );
+		}
+		self::purge( $post_id );
+		$expires  = time() + 60 * self::minutes( $input[ self::TTL_ARG ] ?? null, self::can_publish( $post ) ? self::TTL_MAX : self::TTL_DEFAULT );
+		$revision = self::snapshot( $post_id, $expires );
+		// Sin instantánea propia, nunca la revisión del núcleo: puede ser el autoguardado de otra persona (cambia con cada
+		// edición) y, sin `SNAPSHOT_UNTIL`, ni `revoke()` ni `on_status()` le quitarían el sello.
+		if ( $revision <= 0 ) {
+			return new \WP_Error( 'revision_failed', 'Could not create a preview snapshot for this post.', array( 'status' => 500 ) );
+		}
+		$arg  = Css_Sync::key( 'token' );
+		$base = isset( $result['url'] ) && is_string( $result['url'] ) && '' !== $result['url'] ? remove_query_arg( $arg, $result['url'] ) : home_url( '/' );
+
+		$result['url']             = add_query_arg( $arg, $class::encode( $post_id, $revision, $expires, $class::secret() ), $base );
+		$result['revision_id']     = $revision;
+		$result['expires_at']      = gmdate( 'c', $expires );
+		$result['expires_at_unix'] = $expires;
+		$other                     = self::other_autosave( $post );
+		if ( $other ) {
+			$result['notice'] = sprintf( 'Another person (user %1$d) has a newer autosave of this post (%2$s UTC) that this link does not show; publish-document would not publish it either.', (int) $other->post_author, $other->post_modified_gmt );
+		}
+		return $result;
+	}
+
+	/** El autoguardado de quien pide el enlace, si es tan nuevo o más que la página (como `publish-document`), o null. */
+	private static function own_autosave( $post ) {
+		if ( ! function_exists( 'wp_get_post_autosave' ) ) {
+			return null;
+		}
+		$autosave = wp_get_post_autosave( (int) $post->ID, (int) get_current_user_id() );
+		return $autosave && (string) $autosave->post_modified_gmt >= (string) $post->post_modified_gmt ? $autosave : null;
+	}
+
+	/** El autoguardado más nuevo de otra persona, si es más nuevo que la página y que el propio, o null. */
+	private static function other_autosave( $post ) {
+		$own    = self::own_autosave( $post );
+		$limit  = $own ? (string) $own->post_modified_gmt : (string) $post->post_modified_gmt;
+		$newest = null;
+		foreach ( self::children( (int) $post->ID ) as $row ) {
+			if ( wp_is_post_autosave( $row ) && (int) $row->post_author !== (int) get_current_user_id() && (string) $row->post_modified_gmt > $limit && ( ! $newest || (string) $row->post_modified_gmt > (string) $newest->post_modified_gmt ) ) {
+				$newest = $row;
+			}
+		}
+		return $newest;
+	}
+
+	/** Las revisiones (también los autoguardados) de la página, sin mirar si las revisiones están encendidas. */
+	private static function children( int $post_id ): array {
+		return function_exists( 'wp_get_post_revisions' ) ? array_values( array_filter( (array) wp_get_post_revisions( $post_id, array( 'check_enabled' => false ) ), 'is_object' ) ) : array();
+	}
+
+	/**
+	 * La revisión que congela el contenido más reciente de la página: el autoguardado de quien pide el enlace si es tan
+	 * nuevo o más que ella (lo que publicaría `publish-document`) o, si no, la página misma. El núcleo tomaba la última
+	 * revisión por número: un autoguardado viejo, una revisión de lo publicado más nueva que el autoguardado pendiente o
+	 * el propio autoguardado (que cambia con cada edición y se borra al publicar). La instantánea es una revisión marcada
+	 * (`SNAPSHOT_HASH` con la huella del contenido, `SNAPSHOT_UNTIL` con su vigencia): se reutiliza la que ya guarda ese
+	 * contenido (y se alarga su vigencia), no cuenta contra el límite de revisiones ni se poda mientras vale
+	 * (`before_pruning()`, `protect()`) y se borra al vencer (`purge()`, `before_pruning()`). 0 si no se pudo.
+	 */
+	public static function snapshot( int $post_id, int $until ): int {
+		$post = get_post( $post_id );
+		if ( ! $post || 'revision' === $post->post_type ) {
+			return 0;
+		}
+		$source = self::own_autosave( $post ) ?: $post;
+		$hash   = self::fingerprint( $source );
+		foreach ( self::children( $post_id ) as $row ) {
+			if ( ! wp_is_post_autosave( $row ) && $hash === (string) get_metadata( 'post', (int) $row->ID, self::SNAPSHOT_HASH, true ) ) {
+				if ( (int) get_metadata( 'post', (int) $row->ID, self::SNAPSHOT_UNTIL, true ) < $until ) {
+					update_metadata( 'post', (int) $row->ID, self::SNAPSHOT_UNTIL, $until );
+				}
+				return (int) $row->ID;
+			}
+		}
+		return self::put( $post, $source, $hash, $until );
+	}
+
+	/** Huella del contenido de una entrada (página o autoguardado): sus campos y sus metas del constructor. */
+	public static function fingerprint( $row ): string {
+		$parts = array( (string) $row->post_title, (string) $row->post_content, (string) $row->post_excerpt );
+		foreach ( self::SNAPSHOT_META as $key ) {
+			$parts[] = get_metadata( 'post', (int) $row->ID, $key, false );
+		}
+		return md5( serialize( $parts ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- sólo para la huella.
+	}
+
+	/**
+	 * Una revisión nueva de la página con los campos de `$source` (`_wp_put_post_revision()`, como
+	 * `wp_save_post_revision()`) y sus metas del constructor copiadas sin perder nada (la copia del núcleo quita las
+	 * barras invertidas de los ajustes: `content:"\f101"` salía `content:"f101"`), marcada como instantánea. 0 si no se pudo.
+	 */
+	private static function put( $post, $source, string $hash, int $until ): int {
+		if ( ! function_exists( '_wp_put_post_revision' ) ) {
+			return 0;
+		}
+		$id = _wp_put_post_revision(
+			array(
+				'ID'                => (int) $post->ID,
+				'post_title'        => $source->post_title,
+				'post_content'      => $source->post_content,
+				'post_excerpt'      => $source->post_excerpt,
+				'post_modified'     => $source->post_modified,
+				'post_modified_gmt' => $source->post_modified_gmt,
+			)
+		);
+		if ( ! is_numeric( $id ) || (int) $id <= 0 ) {
+			return 0;
+		}
+		$id = (int) $id;
+		foreach ( array_keys( (array) get_metadata( 'post', $id ) ) as $key ) {
+			if ( self::copied( (string) $key ) ) {
+				delete_metadata( 'post', $id, (string) $key );
+			}
+		}
+		foreach ( array_keys( (array) get_metadata( 'post', (int) $source->ID ) ) as $key ) {
+			if ( ! self::copied( (string) $key ) ) {
+				continue;
+			}
+			foreach ( (array) get_metadata( 'post', (int) $source->ID, (string) $key, false ) as $value ) {
+				add_metadata( 'post', $id, (string) $key, wp_slash( $value ) );
+			}
+		}
+		add_metadata( 'post', $id, self::SNAPSHOT_HASH, $hash, true );
+		add_metadata( 'post', $id, self::SNAPSHOT_UNTIL, $until, true );
+		return $id;
+	}
+
+	/** ¿Se copia esta meta a la instantánea? Las del constructor y la plantilla de la página, como el núcleo. */
+	private static function copied( string $key ): bool {
+		return 0 === strpos( $key, '_elementor' ) || in_array( $key, array( '_wp_page_template', '_thumbnail_id' ), true );
+	}
+
+	/** Vigencia de una instantánea (0 si la revisión no es una). */
+	private static function until( $revision ): int {
+		return is_object( $revision ) && 'revision' === $revision->post_type ? (int) get_metadata( 'post', (int) $revision->ID, self::SNAPSHOT_UNTIL, true ) : 0;
+	}
+
+	/** Borra las instantáneas vencidas de la página. */
+	public static function purge( int $post_id ): void {
+		foreach ( self::children( $post_id ) as $row ) {
+			$until = self::until( $row );
+			if ( $until > 0 && $until < time() && function_exists( 'wp_delete_post_revision' ) ) {
+				wp_delete_post_revision( (int) $row->ID );
+			}
+		}
+	}
+
+	/**
+	 * Revoca los enlaces de la página: quita los sellos de sus instantáneas (`post_for()` los exige) y las da por
+	 * vencidas (la siguiente emisión o la poda de WordPress las borran).
+	 */
+	public static function revoke( int $post_id ): void {
+		foreach ( self::children( $post_id ) as $row ) {
+			if ( self::until( $row ) > 0 ) {
+				delete_metadata( 'post', (int) $row->ID, self::SITE_META );
+				update_metadata( 'post', (int) $row->ID, self::SNAPSHOT_UNTIL, time() - 1 );
+			}
+		}
+	}
+
+	/**
+	 * `transition_post_status`: si la página pasa a un estado que la retira o la oculta (borrador, pendiente, programada,
+	 * privada, papelera), sus enlaces dejan de valer. Publicarla no los revoca (no oculta nada).
+	 */
+	public static function on_status( $new_status, $old_status, $post ): void {
+		if ( $new_status === $old_status || ! in_array( $new_status, array( 'draft', 'pending', 'future', 'private', 'trash' ), true ) || ! is_object( $post ) || 'revision' === ( $post->post_type ?? '' ) || 'auto-draft' === $old_status ) {
 			return;
 		}
-		$blog = (string) get_current_blog_id();
+		self::revoke( (int) $post->ID );
+	}
+
+	/**
+	 * `wp_save_post_revision_revisions_before_deletion` (WordPress 6.2+), la lista que poda `wp_save_post_revision()`
+	 * tras un guardado (de la más vieja a la más nueva; borra las primeras hasta dejar el límite): las instantáneas salen
+	 * de la lista, así que nunca cuentan contra el límite ni ocupan el sitio de una revisión real, sea cual sea el filtro
+	 * que lo fijó (`wp_revisions_to_keep` o `wp_{$post_type}_revisions_to_keep`, que va después). Las vigentes se quedan;
+	 * las vencidas (o revocadas) se borran aquí mismo. Sin esto, una instantánea vencida, más nueva que las revisiones
+	 * reales, hacía que la poda se llevara las reales (lo publicado antes del agente) y dejara borradores del agente.
+	 *
+	 * @param mixed $revisions Revisiones de la página (también los autoguardados).
+	 * @param int   $post_id   La página.
+	 */
+	public static function before_pruning( $revisions, $post_id = 0 ) {
+		if ( ! is_array( $revisions ) ) {
+			return $revisions;
+		}
+		$now  = time();
+		$kept = array();
+		foreach ( $revisions as $revision ) {
+			$until = self::until( $revision );
+			if ( $until <= 0 ) {
+				$kept[] = $revision;
+			} elseif ( $until < $now && function_exists( 'wp_delete_post_revision' ) ) {
+				wp_delete_post_revision( (int) $revision->ID );
+			}
+		}
+		return $kept;
+	}
+
+	/**
+	 * ¿Pasa la poda de revisiones por `wp_save_post_revision_revisions_before_deletion` (WordPress 6.2+)? Sin versión
+	 * conocida, sí (el plugin pide 6.8 y el MCP, la API de habilidades de 6.9).
+	 */
+	public static function prunes_by_filter(): bool {
+		$version = isset( $GLOBALS['wp_version'] ) && is_string( $GLOBALS['wp_version'] ) ? $GLOBALS['wp_version'] : '';
+		return '' === $version || version_compare( $version, '6.2', '>=' );
+	}
+
+	/**
+	 * `wp_revisions_to_keep`, sólo en WordPress < 6.2 (sin `before_pruning()`): el límite más todas las instantáneas de la
+	 * página, vigentes o vencidas, para que la poda nunca quite por ellas una revisión real. Las vencidas que caen en la
+	 * poda se borran (dejan una revisión real de más, nunca de menos) y las demás, al emitir otro enlace (`purge()`). Un
+	 * límite por tipo de entrada (`wp_{$post_type}_revisions_to_keep`, después de éste) no se corrige aquí. Con las
+	 * revisiones apagadas (0) o sin límite (-1), el valor tal cual: un enlace no las enciende.
+	 */
+	public static function keep_count( $num, $post = null ) {
+		if ( ! is_numeric( $num ) || (int) $num <= 0 || ! is_object( $post ) || empty( $post->ID ) ) {
+			return $num;
+		}
+		global $wpdb;
+		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
+			return $num;
+		}
+		$snapshots = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT p.ID) FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID WHERE p.post_parent = %d AND p.post_type = 'revision' AND m.meta_key = %s", (int) $post->ID, self::SNAPSHOT_UNTIL ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return (int) $num + $snapshots;
+	}
+
+	/**
+	 * `pre_delete_post`: una instantánea vigente no se borra (la poda de revisiones de WordPress, un limpiador), salvo
+	 * al borrar su página.
+	 */
+	public static function protect( $delete, $post = null, $force = false ) {
+		if ( null !== $delete || ! is_object( $post ) || self::until( $post ) < time() || isset( self::$deleting[ (int) $post->post_parent ] ) ) {
+			return $delete;
+		}
+		return false;
+	}
+
+	/** `before_delete_post`: al borrar una página, sus instantáneas se borran con ella. */
+	public static function deleting( $post_id ): void {
+		self::$deleting[ (int) $post_id ] = true;
+	}
+
+	/**
+	 * `wp_save_post_revision_post_has_changed`: una instantánea no es la «última revisión» con la que WordPress compara
+	 * la página al guardar (era el autoguardado y cada guardado o emisión creaba una copia de lo publicado): se compara
+	 * con la última revisión que no es una instantánea.
+	 */
+	public static function has_changed( $changed, $latest = null, $post = null ) {
+		if ( ! is_object( $latest ) || ! is_object( $post ) || self::until( $latest ) <= 0 ) {
+			return $changed;
+		}
+		foreach ( self::children( (int) $post->ID ) as $row ) {
+			if ( wp_is_post_autosave( $row ) || self::until( $row ) > 0 ) {
+				continue;
+			}
+			foreach ( array( 'post_title', 'post_content', 'post_excerpt' ) as $field ) {
+				if ( normalize_whitespace( (string) $post->$field ) !== normalize_whitespace( (string) $row->$field ) ) {
+					return true;
+				}
+			}
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Sella en la instantánea el enlace emitido: `<sitio>:<caducidad>`, una fila por enlace; las vencidas de este sitio
+	 * se quitan. `post_for()` exige el sello: revocar es quitarlo, y en una red el enlace de un sitio no vale en otro
+	 * aunque los dos hayan emitido enlaces de la misma página y revisión (un clon). `add_metadata()`: `add_post_meta()`
+	 * iría a su página.
+	 */
+	public static function stamp( int $revision_id, int $expires ): void {
+		if ( $revision_id <= 0 || $expires <= 0 ) {
+			return;
+		}
+		$blog = (string) self::blog();
 		foreach ( (array) get_metadata( 'post', $revision_id, self::SITE_META, false ) as $mark ) {
 			list( $site, $until ) = array_pad( explode( ':', (string) $mark, 2 ), 2, '0' );
 			if ( $site === $blog && (int) $until < time() ) {
@@ -284,28 +694,36 @@ final class Preview_Link {
 		add_metadata( 'post', $revision_id, self::SITE_META, $blog . ':' . $expires );
 	}
 
-	/** ¿Emitió este sitio el enlace de esa revisión con esa caducidad? Fuera de una red, siempre. */
+	/** El sitio actual (1 fuera de una red). */
+	private static function blog(): int {
+		return function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 1;
+	}
+
+	/** ¿Selló este sitio el enlace de esa revisión con esa caducidad (y no se revocó)? */
 	public static function same_site( int $revision_id, int $expires ): bool {
-		if ( ! function_exists( 'is_multisite' ) || ! is_multisite() ) {
-			return true;
-		}
-		return in_array( get_current_blog_id() . ':' . $expires, array_map( 'strval', (array) get_metadata( 'post', $revision_id, self::SITE_META, false ) ), true );
+		return in_array( self::blog() . ':' . $expires, array_map( 'strval', (array) get_metadata( 'post', $revision_id, self::SITE_META, false ) ), true );
 	}
 
 	/**
-	 * `parse_request` 0, antes del manejador del núcleo: en una red, un enlace con firma válida emitido en otro sitio se
-	 * quita de la petición, así ni el núcleo ni esta clase pintan la instantánea (la página se ve como para cualquiera).
+	 * `parse_request` 0, antes del manejador del núcleo: un enlace con firma válida se quita de la petición (ni el núcleo
+	 * ni esta clase pintan la instantánea: la página se ve como para cualquiera) si su caducidad pasa del tope
+	 * (`too_far()`) o si no lleva el sello de este sitio (revocado, o emitido en otro sitio de la red).
 	 */
 	public static function site_guard( $wp = null ): void {
 		$arg = Css_Sync::key( 'token' );
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- el enlace lleva su propio token firmado.
-		if ( '' === $arg || ! isset( $_GET[ $arg ] ) || ! is_string( $_GET[ $arg ] ) || ! function_exists( 'is_multisite' ) || ! is_multisite() ) {
+		if ( '' === $arg || ! isset( $_GET[ $arg ] ) || ! is_string( $_GET[ $arg ] ) ) {
 			return;
 		}
-		$claims = self::claims( sanitize_text_field( wp_unslash( $_GET[ $arg ] ) ) );
-		if ( null !== $claims && ! self::same_site( (int) ( $claims['revision_id'] ?? 0 ), (int) ( $claims['expires_at'] ?? 0 ) ) ) {
+		$claims = self::claims( sanitize_text_field( wp_unslash( $_GET[ $arg ] ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( null !== $claims && ( self::too_far( $claims ) || ! self::same_site( (int) ( $claims['revision_id'] ?? 0 ), (int) ( $claims['expires_at'] ?? 0 ) ) ) ) {
 			unset( $_GET[ $arg ], $_REQUEST[ $arg ] );
 		}
+	}
+
+	/** ¿Caduca el token más allá del tope de vigencia (7 días y 5 minutos de margen)? Ninguno emitido aquí lo hace. */
+	public static function too_far( array $claims ): bool {
+		return (int) ( $claims['expires_at'] ?? 0 ) > time() + 60 * ( self::TTL_MAX + 5 );
 	}
 
 	/** Los datos de un token con firma válida y vigente, o null. */
@@ -318,14 +736,13 @@ final class Preview_Link {
 		return is_array( $claims ) && ! $class::is_expired( $claims, time() ) ? $claims : null;
 	}
 
-	/** La página de un token válido (firma, vigencia, revisión de esa página y, en una red, emitido en este sitio), o 0. */
+	/**
+	 * La página de un token válido (firma, vigencia dentro del tope, revisión de esa página y sello de este sitio sin
+	 * revocar), o 0.
+	 */
 	public static function post_for( string $raw ): int {
-		$class = self::TOKEN_CLASS;
-		if ( ! class_exists( $class ) || ! method_exists( $class, 'decode' ) || ! method_exists( $class, 'secret' ) || ! method_exists( $class, 'is_expired' ) ) {
-			return 0;
-		}
-		$claims = $class::decode( $raw, $class::secret() );
-		if ( ! is_array( $claims ) || $class::is_expired( $claims, time() ) ) {
+		$claims = self::claims( $raw );
+		if ( null === $claims || self::too_far( $claims ) ) {
 			return 0;
 		}
 		$id       = isset( $claims['post_id'] ) ? (int) $claims['post_id'] : 0;
@@ -562,6 +979,7 @@ final class Preview_Link {
 	/** Para las pruebas. */
 	public static function reset(): void {
 		self::$initialized = false;
+		self::$deleting    = array();
 		self::$post        = 0;
 		self::$live        = false;
 		self::$memory       = array();
