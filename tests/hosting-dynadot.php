@@ -391,6 +391,17 @@ check( 0 === strpos( Digitalisimo_Hosting_Dynadot::endpoint(), 'https://api.dyna
 define( 'DIGITALISIMO_DYNADOT_SANDBOX', true );
 Digitalisimo_Hosting_Registrars::make( 'dynadot' )->check( 'prueba.mx' );
 check( end( $GLOBALS['dd']['calls'] )['sandbox'], 'D10 con DIGITALISIMO_DYNADOT_SANDBOX todo va a api-sandbox.dynadot.com (para una prueba real controlada con la «Sandbox Key»)' );
+// Respuesta REAL del sandbox (2026-11-29) con una clave que no es la «Sandbox Key»: otro envoltorio («Response», no
+// «GetAccountBalanceResponse») y sin Status. Tiene que ser «auth» en todos los comandos: nunca saldo 0, ni «libre», ni
+// «no es nuestro» (domain_info), que dejarían seguir una venta con una clave rechazada.
+$sb = Digitalisimo_Hosting_Registrars::make( 'dynadot' );
+replay( 'sandbox-invalid-key' );
+$b = $sb->balance();
+check( 'auth' === $b['kind'] && ! isset( $b['value'] ) && 'Dynadot: invalid key' === $b['message'] && end( $GLOBALS['dd']['calls'] )['sandbox'], 'D10 sandbox real: «invalid key» en {"Response":{…}} sin Status es «auth» en el saldo (no saldo 0)' );
+check( 'auth' === $sb->check( 'prueba.mx' )['kind'], 'D10 sandbox real: «invalid key» es «auth» en la búsqueda' );
+$i = $sb->info( 'google.com' );
+check( 'auth' === $i['kind'] && ! isset( $i['ours'] ), 'D10 sandbox real: «invalid key» en domain_info detiene («auth»), no lo da por ajeno' );
+$GLOBALS['dd']['replay'] = '';
 
 echo "hosting-dynadot: {$GLOBALS['checks']} comprobaciones, todo bien\n";
 }
