@@ -64,7 +64,8 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 
 	/** Las de escritura y las de los ajustes globales (`Digitalisimo_Integrations_SEO_Settings_Abilities`), con su propia anotación. */
 	public static function register() {
-		foreach ( array_merge( self::definitions(), Digitalisimo_Integrations_SEO_Settings_Abilities::definitions() ) as $name => $d ) {
+		$settings = class_exists( 'Digitalisimo_Integrations_SEO_Settings_Abilities' ) ? Digitalisimo_Integrations_SEO_Settings_Abilities::definitions() : array();
+		foreach ( array_merge( self::definitions(), $settings ) as $name => $d ) {
 			wp_register_ability( Digitalisimo_Integrations_SEO_Abilities::CATEGORY . '/' . $name, array(
 				'label'               => $d[0],
 				'description'         => $d[1],
