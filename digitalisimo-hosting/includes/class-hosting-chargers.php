@@ -65,7 +65,7 @@ class Digitalisimo_Hosting_Charger_Preapproval implements Digitalisimo_Hosting_C
 
 	public function cancel( array $sub ) { return $this->api->update_preapproval( $sub['id'], array( 'status' => 'canceled' ), Digitalisimo_Hosting_MercadoPago::idem( 'cancel|' . $sub['id'] ) ); }
 
-	public function set_amount( array $sub, $amount, $currency ) { return $this->api->update_preapproval( $sub['id'], array( 'auto_recurring' => array( 'transaction_amount' => round( (float) $amount, 2 ), 'currency_id' => (string) $currency ) ), Digitalisimo_Hosting_MercadoPago::idem( 'amount|' . $sub['id'] . '|' . round( (float) $amount, 2 ) ) ); }
+	public function set_amount( array $sub, $amount, $currency ) { return $this->api->update_preapproval( $sub['id'], array( 'auto_recurring' => array( 'transaction_amount' => round( (float) $amount, 2 ), 'currency_id' => (string) $currency ) ), Digitalisimo_Hosting_MercadoPago::idem( 'amount|' . $sub['id'] . '|' . round( (float) $amount, 2 ) . '|' . gmdate( 'Y-m-d' ) ) ); }
 
 	/**
 	 * Mueve la fecha del siguiente cobro (tras un pago manual o por enlace del mismo periodo). La referencia pública de

@@ -5,7 +5,8 @@
  * referencia pública (POST/GET/PUT /preapproval, GET /authorized_payments/{id} y /search, GET /v1/payments/{id}, POST
  * /v1/payments/{id}/refunds, GET /v1/card_tokens/{id}, POST /v1/customers, /cards y /v1/orders). Nada sale de la
  * máquina. Estado en $GLOBALS['mp']; cada llamada anotada en $GLOBALS['mp']['calls'] SIN el token (sólo si coincidía).
- * Modos: 'auth' (401), timeout N (las próximas N no llegan), move_ok (si PUT acepta start_date).
+ * Modos: 'auth' (401), 'policy403' (403 de una política antifraude), 'lose_create' (crea la suscripción y la respuesta se
+ * pierde), timeout N (las próximas N no llegan), move_ok (si PUT acepta start_date).
  */
 if ( ! function_exists( 'wp_remote_request' ) ) {
 	function wp_remote_request( $url, $args = array() ) {
@@ -71,6 +72,7 @@ add_filter( 'pre_http_request', function ( $pre, $args, $url ) {
 	$auth = (string) ( $args['headers']['Authorization'] ?? '' );
 	$m['calls'][] = array( 'method' => $method, 'path' => $path, 'body' => $body, 'idem' => (string) ( $args['headers']['X-Idempotency-Key'] ?? '' ), 'auth_ok' => 'Bearer ' . $m['token'] === $auth, 'in_url' => false !== strpos( $url, $m['token'] ) );
 	if ( $m['timeout'] > 0 ) { $m['timeout']--; return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' ); }
+	if ( 'policy403' === $m['mode'] ) return mp_json( array( 'message' => 'PA_UNAUTHORIZED_RESULT_FROM_POLICIES', 'error' => 'forbidden', 'status' => 403 ), 403 );
 	if ( 'auth' === $m['mode'] || 'Bearer ' . $m['token'] !== $auth ) return mp_json( array( 'message' => 'invalid access token', 'error' => 'unauthorized', 'status' => 401 ), 401 );
 	$q = array(); parse_str( (string) parse_url( $url, PHP_URL_QUERY ), $q );
 	$p = (string) parse_url( $path, PHP_URL_PATH );
@@ -80,8 +82,10 @@ add_filter( 'pre_http_request', function ( $pre, $args, $url ) {
 		$m['used'][ $tok ] = true;
 		$id = '2c938084' . substr( md5( 'pre' . ( ++$m['n'] ) ), 0, 24 );
 		$m['pre'][ $id ] = array( 'id' => $id, 'payer_id' => 555, 'collector_id' => 999, 'application_id' => 123, 'status' => 'authorized', 'reason' => $body['reason'], 'external_reference' => $body['external_reference'], 'date_created' => mp_iso( time() ), 'init_point' => 'https://www.mercadopago.com.mx/subscriptions/checkout?preapproval_id=' . $id, 'auto_recurring' => $body['auto_recurring'], 'next_payment_date' => $body['auto_recurring']['start_date'], 'payment_method_id' => 'visa', 'card_id' => 1234567, 'summarized' => array( 'quotas' => null, 'charged_quantity' => 0, 'semaphore' => 'green' ) );
+		if ( 'lose_create' === $m['mode'] ) { $m['mode'] = ''; return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' ); } // Mercado Pago la creó; la respuesta se perdió
 		return mp_json( $m['pre'][ $id ], 201 );
 	}
+	if ( 'GET' === $method && '/preapproval/search' === $p ) return mp_json( array( 'paging' => array( 'offset' => 0, 'limit' => 50 ), 'results' => array_values( array_filter( $m['pre'], function ( $x ) use ( $q ) { return $x['external_reference'] === ( $q['external_reference'] ?? '§' ); } ) ) ) );
 	if ( preg_match( '#^/preapproval/([A-Za-z0-9]+)$#', $p, $mm ) ) {
 		if ( ! isset( $m['pre'][ $mm[1] ] ) ) return mp_json( array( 'message' => 'not found', 'status' => 404 ), 404 );
 		if ( 'GET' === $method ) return mp_json( $m['pre'][ $mm[1] ] );

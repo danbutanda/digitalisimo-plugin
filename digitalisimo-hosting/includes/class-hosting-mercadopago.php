@@ -71,6 +71,10 @@ class Digitalisimo_Hosting_MercadoPago {
 		if ( is_wp_error( $r ) ) return self::out( 'net', 'Mercado Pago no respondió: ' . $r->get_error_message() );
 		$code = (int) wp_remote_retrieve_response_code( $r );
 		$json = json_decode( (string) wp_remote_retrieve_body( $r ), true );
+		// Un 401 es el token; un 403 también puede ser una política antifraude de UNA operación (p. ej.
+		// PA_UNAUTHORIZED_RESULT_FROM_POLICIES): sólo detiene todo si dice que el token no vale (revisión crítica, 8).
+		$text = strtolower( wp_json_encode( $json ) );
+		if ( 403 === $code && false === strpos( $text, 'token' ) && false === strpos( $text, 'unauthorized_access' ) && false === strpos( $text, 'invalid_credentials' ) ) return self::out( 'api', 'Mercado Pago rechazó la operación (HTTP 403): ' . self::error_text( $json ), $json, $code );
 		if ( 401 === $code || 403 === $code ) {
 			update_option( self::STOP, array( 'fp' => $this->fingerprint(), 't' => time(), 'code' => $code ), false );
 			if ( function_exists( 'do_action' ) ) do_action( 'digitalisimo_hosting_mp_blocked', $code );
@@ -97,6 +101,8 @@ class Digitalisimo_Hosting_MercadoPago {
 	// ── Suscripciones (preapproval) ─────────────────────────────────────────────────────────────────────────────
 
 	public function create_preapproval( array $body, $idem ) { return $this->request( 'POST', '/preapproval', $body, $idem ); }
+	/** Las suscripciones de una referencia nuestra (dhs-{servicio}-{parte}): para no crear dos si una respuesta se perdió. */
+	public function search_preapprovals( $external_reference ) { return preg_match( '/^[A-Za-z0-9_-]{1,64}$/', (string) $external_reference ) ? $this->request( 'GET', '/preapproval/search?' . http_build_query( array( 'external_reference' => (string) $external_reference, 'limit' => 50 ) ) ) : self::bad_id(); }
 	public function get_preapproval( $id ) { $p = $this->id_path( '/preapproval/', $id ); return $p ? $this->request( 'GET', $p ) : self::bad_id(); }
 	public function update_preapproval( $id, array $body, $idem ) { $p = $this->id_path( '/preapproval/', $id ); return $p ? $this->request( 'PUT', $p, $body, $idem ) : self::bad_id(); }
 

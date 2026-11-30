@@ -151,6 +151,8 @@ add_filter( 'pre_http_request', static function ( $pre, $args, $url ) {
 			$m['pre'][ $id ] = array( 'id' => $id, 'collector_id' => 999, 'status' => 'authorized', 'reason' => $body['reason'], 'external_reference' => $body['external_reference'], 'payer_email' => $body['payer_email'], 'auto_recurring' => $body['auto_recurring'], 'next_payment_date' => $body['auto_recurring']['start_date'], 'payment_method_id' => 'visa', 'summarized' => array( 'semaphore' => 'green' ) );
 			$out = $res( $m['pre'][ $id ], 201 );
 		}
+	} elseif ( 'GET' === $method && '/preapproval/search' === $p ) {
+		$out = $res( array( 'results' => array_values( array_filter( $m['pre'], static function ( $x ) use ( $q ) { return $x['external_reference'] === ( $q['external_reference'] ?? '§' ); } ) ) ) );
 	} elseif ( preg_match( '#^/preapproval/(\w+)$#', $p, $mm ) && isset( $m['pre'][ $mm[1] ] ) ) {
 		if ( 'PUT' === $method ) { foreach ( array( 'status' ) as $k ) if ( isset( $body[ $k ] ) ) $m['pre'][ $mm[1] ][ $k ] = $body[ $k ]; if ( isset( $body['auto_recurring']['start_date'] ) ) $m['pre'][ $mm[1] ]['next_payment_date'] = $body['auto_recurring']['start_date']; if ( isset( $body['auto_recurring']['transaction_amount'] ) ) $m['pre'][ $mm[1] ]['auto_recurring']['transaction_amount'] = $body['auto_recurring']['transaction_amount']; }
 		$out = $res( $m['pre'][ $mm[1] ] );
