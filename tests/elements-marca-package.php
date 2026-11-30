@@ -671,6 +671,15 @@ $e12 = Package::ensure();
 Package::deploy_later();
 $GLOBALS['cli'] = false;
 check( false === $e12 && ! Package::deployed(), 'K12 (F3-2) desde la línea de órdenes sin WP-CLI (cron del sistema) tampoco se copia', $e12 );
+// Playground (php-wasm) dice PHP_SAPI cli pero atiende peticiones web: ahí sí se copia.
+unset( $GLOBALS['cli'] );
+$_SERVER['REQUEST_METHOD'] = 'GET';
+Package::reset( null, 'off' );
+$e12b = Package::ensure();
+unset( $_SERVER['REQUEST_METHOD'] );
+$GLOBALS['cli'] = false;
+check( true === $e12b && Package::deployed(), 'K12 (F3-2) con una petición web (Playground dice PHP_SAPI cli) sí se copia', $e12b );
+Package::remove_all();
 // El cerrojo ocupado sin un despliegue anotado cuenta como fallo tras 3 veces (antes: por PHP para siempre, sin aviso).
 @mkdir( $up, 0755, true );
 $h12 = fopen( $base . '.lock', 'c' );

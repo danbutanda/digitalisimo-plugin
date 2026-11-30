@@ -261,7 +261,8 @@ final class Package {
 	 * las pruebas.
 	 */
 	private static function cli(): bool {
-		$cli = ( defined( 'WP_CLI' ) && WP_CLI ) || in_array( PHP_SAPI, array( 'cli', 'phpdbg' ), true );
+		// Sin método HTTP: Playground (php-wasm) también dice `cli`, pero atiende peticiones web.
+		$cli = ( defined( 'WP_CLI' ) && WP_CLI ) || ( in_array( PHP_SAPI, array( 'cli', 'phpdbg' ), true ) && empty( $_SERVER['REQUEST_METHOD'] ) );
 		return function_exists( 'apply_filters' ) ? (bool) apply_filters( 'digitalisimo_elements_marca_cli', $cli ) : $cli;
 	}
 
