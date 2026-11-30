@@ -552,15 +552,26 @@ class Digitalisimo_Hosting_Provisioning {
 	/**
 	 * $ts más $months meses. Un múltiplo de 12 son años exactos (como siempre); los demás conservan el día del mes y, si
 	 * el mes siguiente es más corto, se quedan en su último día (31 de enero + 1 mes = 28 o 29 de febrero, no 3 de marzo).
+	 * $day: el día de cobro del servicio (el de su alta). Si $ts quedó en el último día de un mes más corto (28 de febrero
+	 * de un servicio del 30), el mes siguiente vuelve a ese día (30 de marzo, no 28): sin eso el ciclo se corría para
+	 * siempre, el cliente perdía esos días y el hosting dejaba de vencer con su dominio (un servicio del 30 o 31 vencía
+	 * el 28 en el mes 12 y el dominio el 30). Un vencimiento que no está en el último día de su mes no se mueve.
 	 */
-	public static function add_months( $ts, $months ) {
+	public static function add_months( $ts, $months, $day = 0 ) {
 		$ts = (int) $ts; $months = max( 1, (int) $months );
 		if ( 0 === $months % 12 ) return (int) strtotime( '+' . ( $months / 12 ) . ' year', $ts );
 		$y = (int) gmdate( 'Y', $ts ); $m = (int) gmdate( 'n', $ts ); $d = (int) gmdate( 'j', $ts );
+		if ( (int) $day > $d && $d === (int) gmdate( 't', $ts ) ) $d = min( 31, (int) $day );
 		$total = $m - 1 + $months;
 		$ny = $y + intdiv( $total, 12 ); $nm = $total % 12 + 1;
 		$last = (int) gmdate( 't', gmmktime( 0, 0, 0, $nm, 1, $ny ) );
 		return gmmktime( (int) gmdate( 'G', $ts ), (int) gmdate( 'i', $ts ), (int) gmdate( 's', $ts ), $nm, min( $d, $last ), $ny );
+	}
+
+	/** El día de cobro de un servicio: el del mes en que se dio de alta (0 si no se sabe). */
+	public static function billing_day( $id ) {
+		$started = (int) self::svc( $id, 'started' );
+		return $started > 0 ? (int) gmdate( 'j', $started ) : 0;
 	}
 
 	/** $ts menos $months meses (lo inverso de add_months()). */
@@ -2096,7 +2107,7 @@ class Digitalisimo_Hosting_Provisioning {
 				// El hosting suma su periodo (el de la variación que se pagó: un mes, tres, seis, uno, dos o tres años); sin
 				// hosting, el servicio es el dominio y suma un año.
 				$period = $hosting ? (int) $parts['period'] : 12 * $years;
-				$new = self::add_months( $old ? $old : time(), $period );
+				$new = self::add_months( $old ? $old : time(), $period, self::billing_day( $id ) );
 				$extra = $hosting ? array( 'period' => $period ) : array();
 				// Sin hosting, el vencimiento ES el del dominio (ya renovado: $dstop es null aquí).
 				if ( ! $hosting && ! empty( $parts['domain'] ) ) { $extra += array( 'domain_expires' => $new, 'domain_lapsed' => 0 ); $state['domain_extended'] = $new; }
@@ -2251,7 +2262,7 @@ class Digitalisimo_Hosting_Provisioning {
 		$hosting = self::has_hosting( $id );
 		$months = Digitalisimo_Hosting_Products::period_months( $months ) && ( $hosting || 0 === (int) $months % 12 ) ? (int) $months : ( $hosting ? self::service_period( $id ) : 12 );
 		$expires = (int) self::svc( $id, 'expires' );
-		$new = self::add_months( $expires ? $expires : time(), $months );
+		$new = self::add_months( $expires ? $expires : time(), $months, self::billing_day( $id ) );
 		$dd = self::domain_due( $id );
 		$out = array( 'months' => $months, 'from' => $expires, 'to' => $new, 'domain_due' => $dd, 'renew_domain' => false, 'cost' => null, 'balance' => null, 'registrar' => '', 'warning' => '' );
 		if ( ! $dd || ! self::svc( $id, 'domain_registered' ) ) return $out;
@@ -2392,7 +2403,7 @@ class Digitalisimo_Hosting_Provisioning {
 			$new = $old;
 			if ( $hosting || $domain_ok ) {
 				// Sólo el dominio y renovado por el administrador: vence lo que dice el registrador (comprobado arriba).
-				$new = ! $hosting && 'elsewhere' === $domain_result ? (int) $registrar_due : self::add_months( $old ? $old : time(), $months );
+				$new = ! $hosting && 'elsewhere' === $domain_result ? (int) $registrar_due : self::add_months( $old ? $old : time(), $months, self::billing_day( $id ) );
 				self::cancel_suspension( $id, 'pago manual registrado por ' . $user );
 				$set = array( 'expires' => $new, 'renewal_order' => 0, 'last_renewal_order' => $order->get_id(), 'notices' => array(), 'error' => '', 'reprieve_until' => 0, 'manual_paid_until' => $new );
 				if ( ! $manual_susp ) $set += array( 'suspend_reason' => '', 'suspend_for' => 0 );

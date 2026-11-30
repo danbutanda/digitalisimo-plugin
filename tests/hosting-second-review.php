@@ -214,6 +214,36 @@ $n = digi_nc_count( 'namecheap.domains.renew' ); $due = $P::domain_due( $s ); $G
 $dro->update_status( 'processing' ); digi_run_queue( true, 200 );
 check( $n === digi_nc_count( 'namecheap.domains.renew' ) && $due === $P::domain_due( $s ) && admin_mails() && false !== strpos( admin_mails()[0]['body'], 'ya se renovó con otro pedido' ), 'N4 si el pedido cancelado del dominio llega pagado igual, no se renueva dos veces: se avisa para reembolsarlo' );
 
+// ── N4 con fechas fijas: fin de mes y diciembre ─────────────────────────────────────────────────────────────────
+// El caso de arriba usa la fecha de hoy: alta el 30 o el 31 (UTC) hacía que el mensual se quedara en el 28 desde febrero
+// (add_months() desde el vencimiento anterior) y en el mes 12 venciera 2 o 3 días antes que el dominio: el pedido del
+// dominio ya no se juntaba. Aquí el alta va a fechas fijas (futuras, para que nada cuente como vencido).
+check( '2027-02-28' === ymd( $P::add_months( gmmktime( 10, 0, 0, 1, 30, 2027 ), 1, 30 ) ) && '2027-03-30' === ymd( $P::add_months( gmmktime( 10, 0, 0, 2, 28, 2027 ), 1, 30 ) ) && '2027-03-28' === ymd( $P::add_months( gmmktime( 10, 0, 0, 2, 28, 2027 ), 1 ) ), 'N4 fechas: el 28 de febrero de un servicio del 30 sigue el 30 de marzo (sin día de cobro, el 28 como antes)' );
+check( '2027-05-31' === ymd( $P::add_months( gmmktime( 10, 0, 0, 4, 30, 2027 ), 1, 31 ) ) && '2027-04-30' === ymd( $P::add_months( gmmktime( 10, 0, 0, 3, 31, 2027 ), 1, 31 ) ) && '2028-01-31' === ymd( $P::add_months( gmmktime( 10, 0, 0, 12, 31, 2027 ), 1, 31 ) ) && '2027-01-15' === ymd( $P::add_months( gmmktime( 10, 0, 0, 12, 15, 2026 ), 1, 15 ) ), 'N4 fechas: los meses de 30 días, el cambio de año y un día cualquiera de diciembre' );
+check( '2027-03-15' === ymd( $P::add_months( gmmktime( 10, 0, 0, 2, 15, 2027 ), 1, 30 ) ), 'N4 fechas: un vencimiento que no quedó en el último día de su mes no se mueve' );
+$fixed = array( '2026-12-15', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-30', '2027-01-31', '2027-03-31' );
+foreach ( $fixed as $k => $day ) {
+	store();
+	$dom = 'fijo' . $k . '.com';
+	$o = paid( array( new Digi_Test_Item( 71, 'Plan Nube' ), new Digi_Test_Item( 20, 'Dominio .com', 1, array( 'Dominio' => $dom ) ) ), 'ana@' . $dom );
+	$s = (int) $o->get_meta( '_digitalisimo_service' );
+	// El alta, movida a la fecha fija: el hosting a un mes y el dominio a un año, aquí y en el registrador simulado.
+	list( $yy, $mm, $dd0 ) = array_map( 'intval', explode( '-', $day ) );
+	$start = gmmktime( 10, 0, 0, $mm, $dd0, $yy );
+	$P::svc_set( $s, array( 'started' => $start, 'expires' => $P::add_months( $start, 1 ), 'domain_expires' => strtotime( '+1 year', $start ) ) );
+	$GLOBALS['nc']['domains'][ $dom ] = strtotime( '+1 year', $start );
+	for ( $i = 1; $i <= 10; $i++ ) { $P::daily( (int) $P::svc( $s, 'expires' ) - 6 * DAY_IN_SECONDS ); wc_get_order( (int) $P::svc( $s, 'renewal_order' ) )->update_status( 'processing' ); digi_run_queue( true, 200 ); }
+	$exp = (int) $P::svc( $s, 'expires' ); $dd = $P::domain_due( $s );
+	$P::daily( $exp - 6 * DAY_IN_SECONDS ); $r11 = wc_get_order( (int) $P::svc( $s, 'renewal_order' ) );
+	$P::daily( $dd - 29 * DAY_IN_SECONDS ); $dro = wc_get_order( (int) $P::svc( $s, 'domain_renewal_order' ) );
+	$r11->update_status( 'processing' ); digi_run_queue( true, 200 );
+	$P::daily( (int) $P::svc( $s, 'expires' ) - 6 * DAY_IN_SECONDS ); $r12 = wc_get_order( (int) $P::svc( $s, 'renewal_order' ) );
+	check( same_day( (int) $P::svc( $s, 'expires' ), $dd ) && $dro && 'cancelled' === $dro->get_status() && array( 71, 20 ) === line_ids( $r12 ), 'N4 alta el ' . $day . ': en el mes 12 el hosting vence con el dominio (' . ymd( $P::svc( $s, 'expires' ) ) . ' / ' . ymd( $dd ) . ') y se cobran juntos · ' . json_encode( line_ids( $r12 ) ) . ( $dro ? ' #' . $dro->get_id() . ' ' . $dro->get_status() : '' ) );
+	$n = digi_nc_count( 'namecheap.domains.renew' );
+	$r12->update_status( 'processing' ); digi_run_queue( true, 200 );
+	check( $n + 1 === digi_nc_count( 'namecheap.domains.renew' ) && same_day( $GLOBALS['nc']['domains'][ $dom ], $P::domain_due( $s ) ) && ymd( $P::svc( $s, 'expires' ) ) === ymd( $P::add_months( $start, 13, $dd0 ) ), 'N4 alta el ' . $day . ': pagado el mes 12, el dominio se renueva una vez y el hosting sigue en su día (' . ymd( $P::svc( $s, 'expires' ) ) . ')' );
+}
+
 // ── N5. «Ya lo renové yo» se comprueba en el registrador ──────────────────────────────────────────────────────
 store();
 $o = paid( array( new Digi_Test_Item( 20, 'Dominio .com', 1, array( 'Dominio' => 'dijoquesi.com' ) ) ), 'ana@dijoquesi.com' );
