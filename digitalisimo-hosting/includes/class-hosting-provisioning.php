@@ -1608,10 +1608,11 @@ class Digitalisimo_Hosting_Provisioning {
 		if ( $days > $second && ! $first_sent ) $type = (string) $first;
 		elseif ( $days <= $second && $days >= 0 && ! in_array( (string) $second, $sent['sent'], true ) ) $type = (string) $second;
 		if ( $type ) {
-			$sent['sent'][] = $type; self::svc_set( $id, array( 'notices' => $sent ) );
 			self::sync_renewal_price( $renewal, $id );
 			$ok = self::send_renewal( $renewal, $id, $type );
-			$renewal->add_order_note( 'DIGITALÍSIMO Hosting: aviso de vencimiento (' . $type . ' días) ' . ( $ok ? 'enviado' : 'no enviado (correo desactivado o falló)' ) . ' a ' . self::svc( $id, 'email' ) . '.' );
+			// Un aviso retenido (renovación automática con la dirección del sitio sin confirmar) no se anota como enviado.
+			if ( 'held' !== $ok ) { $sent['sent'][] = $type; self::svc_set( $id, array( 'notices' => $sent ) ); }
+			if ( 'held' !== $ok ) $renewal->add_order_note( 'DIGITALÍSIMO Hosting: aviso de vencimiento (' . $type . ' días) ' . ( $ok ? 'enviado' : 'no enviado (correo desactivado o falló)' ) . ' a ' . self::svc( $id, 'email' ) . '.' );
 		}
 		// El dominio va en este pedido (vence el mismo día) y no se pagó: al pasar la gracia se avisa al dueño, como cuando
 		// tiene su propio pedido (el aviso del dominio no se pierde al cobrarlo junto con el hosting; N4).
@@ -1644,10 +1645,10 @@ class Digitalisimo_Hosting_Provisioning {
 		if ( $days > 7 && ! in_array( '30', $sent['sent'], true ) ) $type = '30';
 		elseif ( $days <= 7 && $days >= 0 && ! in_array( '7', $sent['sent'], true ) ) $type = '7';
 		if ( $type ) {
-			$sent['sent'][] = $type; self::svc_set( $id, array( 'domain_notices' => $sent ) );
 			self::sync_renewal_price( $r, $id );
 			$ok = self::send_renewal( $r, $id, $type, 'domain', $due );
-			$r->add_order_note( 'DIGITALÍSIMO Hosting: aviso de vencimiento del dominio (' . $type . ' días) ' . ( $ok ? 'enviado' : 'no enviado (correo desactivado o falló)' ) . ' a ' . self::svc( $id, 'email' ) . '.' );
+			if ( 'held' !== $ok ) { $sent['sent'][] = $type; self::svc_set( $id, array( 'domain_notices' => $sent ) ); }
+			if ( 'held' !== $ok ) $r->add_order_note( 'DIGITALÍSIMO Hosting: aviso de vencimiento del dominio (' . $type . ' días) ' . ( $ok ? 'enviado' : 'no enviado (correo desactivado o falló)' ) . ' a ' . self::svc( $id, 'email' ) . '.' );
 		}
 		if ( $now > $due + $grace * DAY_IN_SECONDS && (int) self::svc( $id, 'domain_lapsed' ) !== $due ) {
 			self::svc_set( $id, array( 'domain_lapsed' => $due ) );
@@ -1660,6 +1661,7 @@ class Digitalisimo_Hosting_Provisioning {
 	private static function send_renewal( $order, $id, $type, $what = 'hosting', $expires = 0 ) {
 		// Un periodo que cobra la renovación automática lleva su propio aviso (cuándo y cuánto se carga, sin enlace de pago).
 		$pre = apply_filters( 'digitalisimo_hosting_pre_send_renewal', null, $order, $id, $type, $what, $expires );
+		if ( 'held' === $pre ) return 'held';
 		if ( null !== $pre ) return (bool) $pre;
 		$email = self::email( 'Digitalisimo_Hosting_Email_Renewal' );
 		if ( ! $email || ! $email->is_enabled() ) return false;

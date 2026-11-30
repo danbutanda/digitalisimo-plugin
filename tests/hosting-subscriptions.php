@@ -476,7 +476,7 @@ $S::store( array( 'test_access_token' => $tok_bak ) );
 $GLOBALS['user_id'] = 7;
 // N1: la identidad es el host (sin esquema ni www); un dominio nuevo con suscripciones vivas espera confirmación.
 update_option( 'home', 'http://tienda.test' );
-$S::store( array( 'confirm_site' => 1 ) );
+$S::store( array( 'confirm_site' => $S::site_ident() ) );
 update_option( 'home', 'https://www.tienda.test' );
 check( ! $S::site_moved() && $S::working(), 'Pasar de http a https o agregar «www» no cambia la identidad del sitio (N1)' );
 $sn = buy( 72, 'mudanza.com' );
@@ -493,8 +493,8 @@ check( $S::site_moved() && ! mails_to( 'ana@mudanza.com' ) && $S::hold( false, $
 $S::store( array( 'days_before' => 12 ) );
 check( $S::site_moved(), 'Guardar los ajustes no adopta en silencio la dirección nueva con suscripciones vivas (N1)' );
 ob_start(); $S::settings_section(); $html = ob_get_clean();
-check( false !== strpos( $html, 'Confirmo que este es el sitio real' ) && false !== strpos( $html, 'nuevo-dominio.test' ), 'Los ajustes piden la confirmación explícita con la dirección nueva (N1)' );
-$S::store( array( 'confirm_site' => 1 ) );
+check( false !== strpos( $html, 'Confirmar la dirección' ) && false !== strpos( $html, 'nuevo-dominio.test' ) && false !== strpos( $html, 'quita el access token' ), 'Los ajustes piden la confirmación explícita (escribiendo la dirección nueva) y dicen qué hacer si es una copia (N1, R6)' );
+$S::store( array( 'confirm_site' => $S::site_ident() ) );
 mp_webhook( 'subscription_authorized_payment', $apn, SECRET ); digi_run_queue();
 check( ! $S::site_moved() && near( (int) $P::svc( $sn, 'expires' ), strtotime( '+1 year', $en ) ) && ! in_array( (string) $GLOBALS['mp']['ap'][ $apn ]['payment']['id'], $GLOBALS['mp']['refunds'], true ), 'Confirmada la dirección, el cobro que Mercado Pago hizo se aplica contra la referencia con que nació la suscripción (N1)' );
 // Clon (otra dirección sin confirmar): no cancela ni cambia montos.
@@ -563,5 +563,116 @@ check( $S::fallback_of( $sp2, 'main' ) && $S::covers( $sp2, 'domain', $P::domain
 // subs_alive() sin el índice.
 delete_option( $S::INDEX );
 check( $S::subs_alive(), 'Sin el índice, se sabe igual que hay suscripciones vivas' );
+
+// ── 19. Revisión final 3: copias en el mismo host, confirmar tarde, cuotas acumuladas, clave de 1.0.41, avisos ───────
+$GLOBALS['nc']['balance'] += 2000; // muchas compras de prueba: que no falte saldo en el registrador simulado
+update_option( 'home', 'https://tienda.test' );
+$S::store( array( 'confirm_site' => $S::site_ident() ) );
+$GLOBALS['mp']['refunds'] = array();
+// R1: una copia en una subcarpeta, en otro puerto o en /wp del mismo host se detecta como otra dirección.
+$moved_all = true;
+foreach ( array( 'https://tienda.test/staging', 'http://tienda.test:8080/copia', 'https://www.tienda.test/wp' ) as $h ) { update_option( 'home', $h ); if ( ! $S::site_moved() || $S::working() ) $moved_all = false; }
+update_option( 'home', 'https://tienda.test' );
+check( $moved_all && ! $S::site_moved(), 'Una copia en una subcarpeta, en otro puerto o en /wp del mismo host es otra dirección (R1)' );
+$sa1 = buy( 72, 'subdir.com' ); $S::activate( $sa1, array( 'main' => mp_token() ) );
+$ida1 = $S::sub( $sa1, 'main' )['id'];
+update_option( 'home', 'https://tienda.test/staging' );
+$GLOBALS['mails'] = array(); delete_option( 'digitalisimo_hosting_mp_move_alert' );
+$P::cancel_service( $sa1 ); digi_run_queue();
+$sub_bajas = array_values( array_filter( mails_to( 'admin@tienda.test' ), function ( $m ) { return false !== strpos( $m['subject'], 'subdir.com' ); } ) );
+check( 'authorized' === $GLOBALS['mp']['pre'][ $ida1 ]['status'] && $sub_bajas && false !== strpos( $sub_bajas[0]['body'], 'no hagas nada en Mercado Pago' ) && false === strpos( $sub_bajas[0]['subject'], 'cancela a mano' ), 'En la copia, una baja de prueba no toca la suscripción real y el aviso no pide cancelarla a mano (R1, R7)' );
+$S::store( array( 'confirm_site' => 1 ) );
+check( $S::site_moved(), 'Marcar una casilla ya no confirma: hay que escribir la dirección (R6)' );
+$S::daily();
+$um = array_values( array_filter( mails_to( 'admin@tienda.test' ), function ( $m ) { return false !== strpos( $m['subject'], 'cambio de dirección' ); } ) );
+check( $um && false !== strpos( $um[0]['body'], 'quita aquí el access token' ) && false !== strpos( $um[0]['body'], 'admin.php?page=digitalisimo-hosting' ), 'El correo URGENTE dice «si es una copia, quita aquí el access token» con el enlace (R6)' );
+$GLOBALS['user_id'] = 7;
+ob_start(); $S::account_page(); $page = ob_get_clean();
+$rcard = $S::account_action( new Digi_Test_REST_Request( array( 'service' => $sn, 'op' => 'card', 'tokens' => array( 'main' => mp_token() ) ) ) );
+check( false !== strpos( $page, 'mudanza.com' ) && false !== strpos( $page, 'data-op="cancel"' ) && false === strpos( $page, 'data-op="card"' ) && 503 === $rcard->status, 'Con la dirección sin confirmar, Mi cuenta sigue visible y deja cancelar, pero no cambiar la tarjeta' );
+update_option( 'home', 'https://tienda.test' );
+// R3: dos cuotas mensuales acumuladas mientras la dirección estuvo sin confirmar: se aplican las dos, ninguna se reembolsa.
+$sm2 = buy( 71, 'dosmeses.com' ); $S::activate( $sm2, array( 'main' => mp_token(), 'domain' => mp_token() ) );
+$e0 = (int) $P::svc( $sm2, 'expires' ); $idm = $S::sub( $sm2, 'main' )['id'];
+$e1 = $P::add_months( $e0, 1, $P::billing_day( $sm2 ) );
+update_option( 'home', 'https://dos-meses.test' );
+$ap1 = mp_ap( $idm, 'approved', 'processed', null, $e0 - 3 * DAY_IN_SECONDS );
+$ap2 = mp_ap( $idm, 'approved', 'processed', null, $e1 - 3 * DAY_IN_SECONDS );
+$GLOBALS['mails'] = array();
+$S::store( array( 'confirm_site' => $S::site_ident() ) );
+digi_run_queue();
+$S::reconcile( $sm2 ); digi_run_queue();
+check( ! array_intersect( array( (string) $GLOBALS['mp']['ap'][ $ap1 ]['payment']['id'], (string) $GLOBALS['mp']['ap'][ $ap2 ]['payment']['id'] ), $GLOBALS['mp']['refunds'] ) && (int) $P::svc( $sm2, 'expires' ) >= $P::add_months( $e1, 1, $P::billing_day( $sm2 ) ) - DAY_IN_SECONDS && ! preg_grep( '/Paga tu renovación/', array_column( mails_to( 'ana@dosmeses.com' ), 'subject' ) ), 'Dos cuotas acumuladas: una por pasada, las dos se aplican y ninguna se reembolsa ni se pide pagar (R3)' );
+// R5: con fallas de red o 5xx, el dueño se entera a partir de 2 días y URGENTE a los 15.
+$sn5 = buy( 72, 'sinred.com' ); $S::activate( $sn5, array( 'main' => mp_token() ) );
+$GLOBALS['mails'] = array(); $GLOBALS['mp']['timeout'] = 9999;
+$S::reconcile( $sn5 );
+check( ! preg_grep( '/no se pudo consultar/', array_column( mails_to( 'admin@tienda.test' ), 'subject' ) ), 'Un corte de red de un día no manda correo' );
+$t = $S::troubles( $sn5 ); $t['main']['since'] = time() - 3 * DAY_IN_SECONDS; $t['main']['alerted'] = 0; $P::svc_set( $sn5, array( 'mp_trouble' => $t ) );
+$S::reconcile( $sn5 );
+$t = $S::troubles( $sn5 ); $t['main']['since'] = time() - 16 * DAY_IN_SECONDS; $t['main']['alerted'] = 0; $P::svc_set( $sn5, array( 'mp_trouble' => $t ) );
+$S::reconcile( $sn5 );
+$GLOBALS['mp']['timeout'] = 0;
+$subs5 = array_column( mails_to( 'admin@tienda.test' ), 'subject' );
+check( preg_grep( '/^\[Tienda\] DIGITALÍSIMO Hosting: no se pudo consultar a Mercado Pago: sinred\.com/', $subs5 ) && preg_grep( '/URGENTE: no se pudo consultar a Mercado Pago: sinred\.com/', $subs5 ), 'Con fallas de red o 5xx el dueño recibe aviso a los 2 días y URGENTE a los 15 (R5)' );
+// R4: una suscripción nacida con 1.0.41 (clave con esquema, sin «ref») sigue funcionando sin mudanza.
+$su = buy( 72, 'vieja.com' ); $S::activate( $su, array( 'main' => mp_token() ) );
+$eu = (int) $P::svc( $su, 'expires' );
+update_option( 'home', 'https://tienda.test' ); // la misma dirección de siempre
+$oldkey = substr( md5( 'https://tienda.test' ), 0, 6 );
+$o = get_option( $S::OPTION ); $o['site'] = $oldkey; unset( $o['site_host'] ); update_option( $S::OPTION, $o, false );
+$subu = $S::sub( $su, 'main' ); unset( $subu['ref'] ); $all = $S::subs( $su ); $all['main'] = $subu; $P::svc_set( $su, array( 'mp_subs' => $all ) );
+$GLOBALS['mp']['pre'][ $subu['id'] ]['external_reference'] = 'dhs-' . $oldkey . '-' . $su . '-main';
+$wk = ! $S::site_moved() && $S::working();
+$apu = mp_ap( $subu['id'], 'approved', 'processed', null, $eu - 12 * DAY_IN_SECONDS );
+mp_webhook( 'subscription_authorized_payment', $apu, SECRET ); digi_run_queue();
+check( $wk && near( (int) $P::svc( $su, 'expires' ), strtotime( '+1 year', $eu ) ) && 'dhs-' . $oldkey . '-' . $su . '-main' === $S::sub( $su, 'main' )['ref'], 'Con la clave de 1.0.41 no hay «mudanza», el cobro se aplica y la referencia se rellena desde Mercado Pago (R4) · ' . json_encode( array( $wk, gmdate( 'Y-m-d', $eu ), gmdate( 'Y-m-d', (int) $P::svc( $su, 'expires' ) ), $S::sub( $su, 'main' )['ref'] ?? null, array_slice( (array) $P::svc( $su, 'log' ), -3 ) ) ) );
+// R2: mudanza confirmada tarde. tarde.com ya cobrado; pausa.com pausada por el cliente: avisos retenidos sin anotar,
+// al confirmar se concilia en el mismo guardado y nadie se suspende sin haber recibido un enlace.
+$sg = buy( 72, 'tarde.com' ); $S::activate( $sg, array( 'main' => mp_token() ) );
+$sh = buy( 72, 'pausa.com' ); $S::activate( $sh, array( 'main' => mp_token() ) );
+$eg = (int) $P::svc( $sg, 'expires' ); $idg = $S::sub( $sg, 'main' )['id'];
+$idh = $S::sub( $sh, 'main' )['id'];
+$GLOBALS['mp']['pre'][ $idh ]['status'] = 'paused'; $S::sync_by_id( $idh );
+update_option( 'home', 'https://mudado.test' );
+mp_ap( $idg, 'approved', 'processed', null, $eg - 12 * DAY_IN_SECONDS );
+$GLOBALS['mails'] = array(); $GLOBALS['queue'] = array();
+$P::daily( $eg - 29 * DAY_IN_SECONDS ); $P::daily( $eg - 6 * DAY_IN_SECONDS ); $P::daily( $eg + 10 * DAY_IN_SECONDS );
+check( empty( $P::svc( $sh, 'notices' )['sent'] ) && ! array_filter( svcq( 'digitalisimo_hosting_suspend' ), function ( $q ) use ( $sg, $sh ) { return in_array( $q['args'][0], array( $sg, $sh ), true ); } ) && ! mails_to( 'ana@pausa.com' ), 'Con la dirección sin confirmar los avisos se retienen SIN anotarlos como enviados, y nadie se suspende (R2) · ' . json_encode( array( $P::svc( $sh, 'notices' ), array_map( function ( $q ) { return array( $q['hook'], $q['args'] ); }, svcq( 'digitalisimo_hosting_suspend' ) ), array_column( mails_to( 'ana@pausa.com' ), 'subject' ), $sg, $sh, $S::site_moved(), $S::has_live( $sh ), $S::billing( $sh ) ) ) );
+$S::store( array( 'confirm_site' => $S::site_ident() ) );
+digi_run_queue();
+$GLOBALS['queue'] = array();
+$P::daily( $eg + 10 * DAY_IN_SECONDS + 3600 );
+// (En el calendario de la prueba la revisión corre un año adelante; la gracia del pausado empieza al confirmar, hoy.)
+check( ! array_filter( $GLOBALS['queue'], function ( $q ) use ( $sg ) { return 'digitalisimo_hosting_suspend' === $q['hook'] && $sg === $q['args'][0]; } ) && near( (int) $P::svc( $sg, 'expires' ), strtotime( '+1 year', $eg ) ) && preg_grep( '/Paga tu renovación: pausa\.com/', array_column( mails_to( 'ana@pausa.com' ), 'subject' ) ) && $S::hold( false, $sh, time() + DAY_IN_SECONDS ), 'Al confirmar se concilia en el mismo guardado: el cobrado se renueva y no se suspende; el pausado recibe su enlace y su gracia empieza ahora (R2)' );
+// Confirmar después de 45 días: la cuota vieja se aplica, no se le pide pagar al cliente.
+$sv = buy( 72, 'cuarentaycinco.com' ); $S::activate( $sv, array( 'main' => mp_token() ) );
+$ev = time() - 35 * DAY_IN_SECONDS; $P::svc_set( $sv, array( 'expires' => $ev, 'domain_expires' => $ev ) );
+update_option( 'home', 'https://mudado-otra-vez.test' );
+mp_ap( $S::sub( $sv, 'main' )['id'], 'approved', 'processed', null, $ev - 12 * DAY_IN_SECONDS );
+$GLOBALS['mails'] = array();
+$S::store( array( 'confirm_site' => $S::site_ident() ) ); digi_run_queue();
+check( near( (int) $P::svc( $sv, 'expires' ), strtotime( '+1 year', $ev ) ) && ! preg_grep( '/Paga tu renovación/', array_column( mails_to( 'ana@cuarentaycinco.com' ), 'subject' ) ), 'Confirmada la dirección más de 45 días después, la cuota vieja se aplica y no se pide pagar' );
+// Suscripción perdida con la clave vieja tras una mudanza confirmada: se adopta y se aplica (no sólo un correo).
+$sl2 = buy( 72, 'perdida2.com' );
+$el2 = (int) $P::svc( $sl2, 'expires' );
+$oldk = $S::settings()['site_history'][ count( $S::settings()['site_history'] ) - 1 ];
+$lostid = '2c938084lostlostlostlostlost0003';
+$GLOBALS['mp']['pre'][ $lostid ] = array( 'id' => $lostid, 'collector_id' => 999, 'status' => 'authorized', 'external_reference' => 'dhs-' . $oldk . '-' . $sl2 . '-main', 'auto_recurring' => array( 'frequency' => 12, 'transaction_amount' => 2330.44, 'currency_id' => 'MXN' ), 'next_payment_date' => mp_iso( $el2 - 12 * DAY_IN_SECONDS ) );
+$apl = mp_ap( $lostid, 'approved', 'processed', 2330.44, $el2 - 12 * DAY_IN_SECONDS );
+mp_webhook( 'subscription_authorized_payment', $apl, SECRET ); digi_run_queue();
+check( $lostid === ( $S::sub( $sl2, 'main' )['id'] ?? '' ) && near( (int) $P::svc( $sl2, 'expires' ), strtotime( '+1 year', $el2 ) ), 'Una suscripción perdida con la clave de la dirección anterior se adopta y su cobro se aplica' );
+// Baja con una suscripción que nunca se puede cancelar (otro modo, 404): tras 14 días, un último aviso y se deja de insistir.
+$sx4 = buy( 72, 'otromodo.com' ); $S::activate( $sx4, array( 'main' => mp_token() ) );
+$idx4 = $S::sub( $sx4, 'main' )['id']; $keep = $GLOBALS['mp']['pre'][ $idx4 ]; unset( $GLOBALS['mp']['pre'][ $idx4 ] );
+$P::cancel_service( $sx4 ); digi_run_queue();
+$P::svc_set( $sx4, array( 'mp_cancel_tries' => array( 'first' => time() - 15 * DAY_IN_SECONDS, 'final' => 0 ), 'mp_cancel_alert' => 0 ) );
+$GLOBALS['mails'] = array();
+$S::daily();
+$P::svc_set( $sx4, array( 'mp_cancel_alert' => 0 ) );
+$S::daily();
+$fin = array_values( array_filter( mails_to( 'admin@tienda.test' ), function ( $m ) { return false !== strpos( $m['subject'], 'otromodo.com' ); } ) );
+$GLOBALS['mp']['pre'][ $idx4 ] = $keep;
+check( 1 === count( $fin ) && 0 === strpos( $fin[0]['subject'], '[Tienda] DIGITALÍSIMO Hosting: ÚLTIMO AVISO' ), 'Una baja que nunca se puede cancelar (404 permanente) manda un último aviso y deja de insistir' );
 
 echo "OK: renovación automática con Mercado Pago ({$GLOBALS['checks']} comprobaciones)\n";
