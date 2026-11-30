@@ -40,7 +40,8 @@
 		if (close) { form.hidden = true; current = null; return; }
 		if (open) {
 			var box = open.closest('.dh-svc');
-			current = { box: box, op: open.getAttribute('data-op'), service: box.getAttribute('data-service'), parts: (box.getAttribute('data-parts') || 'main').split(',').filter(Boolean) };
+			// Un botón puede pedir sólo algunas partes (p. ej. el dominio que faltó en un alta parcial).
+			current = { box: box, op: open.getAttribute('data-op'), service: box.getAttribute('data-service'), parts: (open.getAttribute('data-parts') || box.getAttribute('data-parts') || 'main').split(',').filter(Boolean) };
 			box.appendChild(form);
 			form.hidden = false;
 			say(form.querySelector('.dh-form-msg'), '');

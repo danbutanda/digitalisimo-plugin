@@ -1317,6 +1317,8 @@ class Digitalisimo_Hosting_Subscriptions {
 			'billing' => $auto ? 'auto' : 'manual',
 			'billing_text' => $auto ? ( $next ? 'Automática con ' . self::card_text( $id ) . '. Próximo cargo: ' . implode( '; ', $next ) : 'Automática en pausa (desde tu cuenta de Mercado Pago): mientras siga así, cada periodo se paga con el enlace del aviso.' ) : 'Con enlace de pago: te avisamos antes de cada vencimiento y pagas con la forma que prefieras.',
 			'parts' => array_keys( array_filter( $parts, function ( $i ) { return '' === $i['blocked']; } ) ),
+			// Las partes sin suscripción autorizada (tras un alta parcial, p. ej. el dominio): se pueden activar después.
+			'missing' => array_values( array_filter( array_keys( array_filter( $parts, function ( $i ) { return '' === $i['blocked']; } ) ), function ( $p ) use ( $id ) { $x = self::sub( $id, $p ); return ! $x || 'authorized' !== ( $x['status'] ?? '' ); } ) ),
 			'blocked' => implode( ' ', array_filter( array_column( $parts, 'blocked' ) ) ),
 			'pay_url' => $pay,
 		);
@@ -1337,6 +1339,7 @@ class Digitalisimo_Hosting_Subscriptions {
 			echo '<p>';
 			if ( '' !== $v['pay_url'] ) echo '<a class="button" href="' . esc_url( $v['pay_url'] ) . '">Pagar la renovación</a> ';
 			if ( 'manual' === $v['billing'] && $v['parts'] && self::on() ) echo '<button type="button" class="button dh-open" data-op="activate">Activar renovación automática</button> ';
+			if ( 'auto' === $v['billing'] && $v['missing'] && self::on() ) echo '<button type="button" class="button dh-open" data-op="activate" data-parts="' . esc_attr( implode( ',', $v['missing'] ) ) . '">Activar también la renovación automática del ' . esc_html( in_array( 'domain', $v['missing'], true ) ? 'dominio' : 'hosting' ) . '</button> ';
 			if ( 'auto' === $v['billing'] || self::has_live( $id ) ) echo '<button type="button" class="button dh-open" data-op="card">Cambiar tarjeta</button> <button type="button" class="button dh-cancel" data-op="cancel">Pagar con enlace en lugar de automática</button>';
 			echo '</p><p class="dh-msg" role="status" aria-live="polite"></p></section>';
 		}

@@ -222,6 +222,8 @@ $r = $S::activate( $sm, array( 'main' => mp_token() ) );
 $pre = mp_calls( 'POST', '/preapproval' );
 check( $r['ok'] && $before + 1 === count( $pre ) && isset( $r['errors']['domain'] ) && 1 === end( $pre )['body']['auto_recurring']['frequency'] && near( strtotime( end( $pre )['body']['auto_recurring']['start_date'] ), (int) $P::svc( $sm, 'expires' ) - 3 * DAY_IN_SECONDS ), 'Sin el token del dominio se activa sólo el hosting (cada mes, 3 días antes del vencimiento) y se dice qué faltó' );
 check( ! $S::covers( $sm, 'domain', $P::domain_due( $sm ) ) && $S::covers( $sm, 'main', (int) $P::svc( $sm, 'expires' ) ), 'El dominio sigue con enlace hasta activarlo' );
+ob_start(); $S::account_page(); $page = ob_get_clean();
+check( false !== strpos( $page, 'data-op="activate" data-parts="domain">Activar también la renovación automática del dominio' ), 'Mi cuenta ofrece activar después la parte que faltó (sólo esa)' );
 $r = $S::activate( $sm, array( 'domain' => mp_token() ) );
 $pre = mp_calls( 'POST', '/preapproval' );
 check( $r['ok'] && $before + 2 === count( $pre ) && 12 === end( $pre )['body']['auto_recurring']['frequency'] && 590.44 === end( $pre )['body']['auto_recurring']['transaction_amount'] && $S::ref( $sm, 'domain' ) === end( $pre )['body']['external_reference'], 'Después, el dominio: su propia suscripción anual con su precio de renovación' );
