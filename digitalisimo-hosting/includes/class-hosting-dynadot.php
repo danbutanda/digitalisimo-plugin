@@ -22,6 +22,11 @@ require_once __DIR__ . '/class-hosting-registrars.php';
  *                         un año; ResponseCode entero 0 (en search y balance llega como texto "0"/"-1").
  * Las respuestas reales de búsqueda, saldo y precios (prueba de sólo lectura del 2026-11-27, autorizada por el dueño)
  * están grabadas en tests/fixtures/dynadot/.
+ * Respuestas reales del sandbox (2026-11-30, api-sandbox.dynadot.com con la «Sandbox Key»), grabadas en
+ * tests/fixtures/dynadot/sandbox-*.json: create_contact da ContactId ENTERO (4107, no "0"); register y domain_info dan
+ * Expiration en milisegundos (entero en register, texto en domain_info y renew); ResponseCode llega como entero 0 o
+ * texto "0"/"-1" según el comando; una clave rechazada llega como {"Response":{"ResponseCode":"-1","Error":"invalid key"}}
+ * (sin Status); add_ns de un nameserver que ya está contesta «… already exists.».
  *  - domain_info          domain: DomainInfo con Name, Expiration y Registration en milisegundos.
  *  - create_contact       name, email, phonecc, phonenum, address1, address2, city, state, zip, country, organization:
  *                         CreateContactContent.ContactId (el titular del cliente; sin él, Dynadot usaría el contacto
@@ -375,6 +380,9 @@ class Digitalisimo_Hosting_Dynadot implements Digitalisimo_Hosting_Registrar {
 		foreach ( $nameservers as $ns ) {
 			if ( in_array( $ns, $have, true ) ) continue;
 			$add = $this->call( 'add_ns', array( 'host' => $ns ) );
+			// Ya estaba en la cuenta aunque server_list no lo listara así (respuesta real del sandbox del 2026-11-30:
+			// «The name server "jon.quicns.cloud" already exists.», ResponseCode "-1"): no es un error, se sigue a set_ns.
+			if ( 'api' === $add['kind'] && preg_match( '/already exists/i', (string) $add['message'] ) ) continue;
 			if ( 'ok' !== $add['kind'] ) return $add;
 		}
 		$params = array( 'domain' => $domain );
