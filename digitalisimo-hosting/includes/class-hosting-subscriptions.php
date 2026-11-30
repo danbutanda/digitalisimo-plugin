@@ -1359,7 +1359,7 @@ class Digitalisimo_Hosting_Subscriptions {
 			if ( ! self::subs( $id ) ) continue;
 			try {
 				if ( self::confirming( $id ) ) { $c = (array) self::svc( $id, 'mp_confirm' ); if ( (int) ( $c['next'] ?? 0 ) <= $now ) { self::run_confirm( $id ); $n++; } continue; }
-				if ( 'cancelled' === self::svc( $id, 'status' ) ) { if ( self::has_live( $id ) ) { self::sweep_cancelled( $id ); $n++; } continue; }
+				if ( 'cancelled' === self::svc( $id, 'status' ) ) { if ( self::sweepable( $id ) ) { self::sweep_cancelled( $id ); $n++; } continue; }
 				if ( self::near_charge( $id, $now ) || self::later_hold( $id ) ) { self::reconcile( $id, $now ); $n++; }
 			} catch ( Throwable $e ) { $P::svc_log( $id, 'Renovación automática: error en la revisión de cada hora: ' . $e->getMessage() ); }
 		}
@@ -1369,6 +1369,9 @@ class Digitalisimo_Hosting_Subscriptions {
 	 * Un servicio dado de baja con su suscripción todavía viva (Mercado Pago no confirmó la cancelación): lo que cobre se
 	 * concilia y se reembolsa (sin pedirle nada al cliente) y se reintenta cancelar (revisión final 2, N5; ronda 4, N5).
 	 */
+	/** Con suscripción viva y sin el «último aviso» (tras 14 días sin poder cancelarla ya no se insiste). */
+	private static function sweepable( $id ) { $ct = self::svc( $id, 'mp_cancel_tries' ); return self::has_live( $id ) && ! ( is_array( $ct ) && ! empty( $ct['final'] ) ); }
+
 	private static function sweep_cancelled( $id ) {
 		foreach ( self::subs( $id ) as $part => $sub ) if ( in_array( (string) ( $sub['status'] ?? '' ), array( 'authorized', 'paused', 'pending' ), true ) ) self::reconcile_part( $id, $part );
 		$ct = self::svc( $id, 'mp_cancel_tries' );
@@ -1385,7 +1388,7 @@ class Digitalisimo_Hosting_Subscriptions {
 			try {
 				if ( self::confirming( $id ) ) continue; // lo atiende su propia conciliación (y la revisión de cada hora)
 				// Un servicio dado de baja cuya suscripción no se pudo cancelar: se concilia (reembolsos) y se reintenta cancelar.
-				if ( 'cancelled' === self::svc( $id, 'status' ) ) { if ( self::has_live( $id ) ) self::sweep_cancelled( $id ); continue; }
+				if ( 'cancelled' === self::svc( $id, 'status' ) ) { if ( self::sweepable( $id ) ) self::sweep_cancelled( $id ); continue; }
 				if ( self::subs( $id ) ) self::reconcile( $id, $now );
 				if ( self::on() ) self::maybe_invite( $id );
 			} catch ( Throwable $e ) { $P::svc_log( $id, 'Renovación automática: error en la revisión diaria: ' . $e->getMessage() ); }
