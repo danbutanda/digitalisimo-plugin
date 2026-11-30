@@ -212,6 +212,32 @@ check( is_array( $r ) && serialize( $GLOBALS['opt'][ $S ] ) !== $snapshot, 'Escr
 $A::revert_settings( array( 'change_id' => $r['change_id'] ) );
 check( serialize( $GLOBALS['opt'][ $S ] ) === $snapshot, 'Revert restaura byte a byte (claves nuevas quitadas, existentes en su lugar).' );
 
+// 7b. Lo que no es una imagen de la biblioteca (aunque esté bajo las subidas) se rechaza; una miniatura que existe, no.
+$up = wp_get_upload_dir()['basedir'];
+@mkdir( $up . '/2026/11', 0777, true ); file_put_contents( $up . '/2026/11/logo-51-300x300.png', 'x' );
+foreach ( array( 'https://cliente.test/wp-content/uploads/elementor/css/post-1.css', 'https://cliente.test/wp-content/uploads/2026/11/no-existe.png', 'https://cliente.test/wp-content/uploads/../wp-config.png' ) as $url ) check( is_wp_error( $A::update_settings( array( 'seo_default_image' => $url ) ) ), "No es una imagen de la biblioteca: $url" );
+$reset();
+$r = $A::update_settings( array( 'seo_default_image' => 'https://cliente.test/wp-content/uploads/2026/11/logo-51-300x300.png' ) );
+check( is_array( $r ) && 'https://cliente.test/wp-content/uploads/2026/11/logo-51-300x300.png' === $GLOBALS['opt'][ $S ]['seo_default_image'], 'Una miniatura que existe en la biblioteca sí: ' . json_encode( $r ) );
+// Sin perfiles guardados, el sitio publica los del texto antiguo: combinar parte de ésos (no los pierde).
+$reset();
+$GLOBALS['opt'][ $S ]['seo_social_profiles'] = array(); $GLOBALS['opt'][ $S ]['seo_knowledge_urls'] = "https://facebook.com/viejo\nhttps://instagram.com/viejo\nhttps://blog.otro.test/";
+$r = $A::update_settings( array( 'seo_social_profiles' => array( 'google_business' => 'https://g.page/cliente' ) ) );
+check( array( 'facebook' => 'https://facebook.com/viejo', 'instagram' => 'https://instagram.com/viejo', 'google_business' => 'https://g.page/cliente' ) === $GLOBALS['opt'][ $S ]['seo_social_profiles'] && in_array( 'https://facebook.com/viejo', Digitalisimo_Integrations_Social_Profiles::all_urls(), true ) && in_array( 'https://blog.otro.test/', Digitalisimo_Integrations_Social_Profiles::all_urls(), true ), 'Los perfiles del texto antiguo siguen publicándose: ' . json_encode( $GLOBALS['opt'][ $S ]['seo_social_profiles'] ) );
+// Listas largas sin recorte (el panel guarda la lista completa) y el 404 no vacía la caché de página.
+$reset();
+$r = $A::update_settings( array( 'sitemap_exclude_ids' => range( 1, 300 ) ) );
+check( 300 === count( explode( ',', $GLOBALS['opt'][ $S ]['sitemap_exclude_ids'] ) ), 'Sin recortar a 200 IDs.' );
+check( is_wp_error( $A::update_settings( array( 'sitemap_exclude_ids' => '1, dos' ) ) ), 'Un ID que no es número se rechaza.' );
+$r = $A::update_settings( array( 'seo_404_limit' => 2000 ) );
+check( array() === $r['cache']['page_cache'] && 0 === $GLOBALS['purged'], 'Cambiar sólo el monitor 404 no vacía la caché de página.' );
+check( is_array( $A::update_settings( array( 'seo_breadcrumbs' => 'false' ) ) ) && 0 === $GLOBALS['opt'][ $S ]['seo_breadcrumbs'], 'Un booleano como texto «false» vale.' );
+// Sitio que nunca guardó ajustes: el revert vuelve a dejar la opción sin existir.
+$reset(); unset( $GLOBALS['opt'][ $S ] );
+$r = $A::update_settings( array( 'seo_site_name' => 'Nuevo' ) );
+$A::revert_settings( array( 'change_id' => $r['change_id'] ) );
+check( ! array_key_exists( $S, $GLOBALS['opt'] ), 'La opción que no existía vuelve a no existir.' );
+
 // 8. Sin cambios reales no se escribe ni se registra nada.
 $reset();
 $r = $A::update_settings( array( 'seo_site_name' => 'Cliente', 'seo_404_enabled' => false ) );
@@ -233,6 +259,10 @@ $snapshot_net = serialize( $GLOBALS['site_opt'] );
 $r = $A::update_settings( array( 'seo_title_page' => '%title% %sep% %sitename%', 'seo_breadcrumbs_home_label' => 'Portada' ) );
 check( array( 'seo_title_page' ) === $r['skipped_inherited'] && array( 'seo_breadcrumbs_home_label' ) === $r['changed'] && '%title%' === $GLOBALS['opt'][ $S ]['seo_title_page'], 'Lo heredado no se escribe; lo demás sí: ' . json_encode( $r ) );
 check( 'inherits_network' === end( $r['warnings'] )['code'], 'Y se avisa.' );
+check( in_array( 'inherits_network_unset', array_map( function( $w ) { return $w['code']; }, $r['warnings'] ), true ), 'Lo que hereda sin valor de red se escribe y avisa que la red podría taparlo.' );
+// En una red, una imagen de la biblioteca de otro sitio («uploads/sites/2/») se rechaza aunque comparta dominio.
+$r4 = $A::update_settings( array( 'seo_logo' => 'https://cliente.test/wp-content/uploads/sites/2/2026/11/logo.png' ) );
+check( is_wp_error( $r4 ) && false !== strpos( $r4->get_error_message(), 'otro sitio' ), 'Biblioteca de otro sitio de la red: rechazada.' );
 $r2 = $A::update_settings( array( 'seo_title_page' => '%title% %sep% %sitename%' ) );
 check( null === $r2['change_id'] && array( 'seo_title_page' ) === $r2['skipped_inherited'], 'Sólo heredadas: no escribe nada.' );
 $inherit_before = get_option( 'digitalisimo_seo_network_inherit', 'ausente' );
@@ -240,7 +270,7 @@ $r3 = $A::update_settings( array( 'seo_title_page' => '%title% %sep% %sitename%'
 check( '%title% %sep% %sitename%' === $GLOBALS['opt'][ $S ]['seo_title_page'] && 0 === $GLOBALS['opt']['digitalisimo_seo_network_inherit']['seo_title_page'] && array( 'seo_title_page' ) === $r3['stopped_inheriting'], 'Con stop_inheriting, este sitio deja de heredar y usa el suyo.' );
 check( '%title% · Red' === $r3['changes']['seo_title_page']['before'], 'El antes es lo que se veía (de la red).' );
 $A::revert_settings( array( 'change_id' => $r3['change_id'] ) );
-check( '%title%' === $GLOBALS['opt'][ $S ]['seo_title_page'] && 'ausente' === $inherit_before && array() === $GLOBALS['opt']['digitalisimo_seo_network_inherit'], 'Revert devuelve también la herencia.' );
+check( '%title%' === $GLOBALS['opt'][ $S ]['seo_title_page'] && 'ausente' === $inherit_before && ! array_key_exists( 'digitalisimo_seo_network_inherit', $GLOBALS['opt'] ), 'Revert devuelve también la herencia (la opción que no existía vuelve a no existir).' );
 check( serialize( $GLOBALS['site_opt'] ) === $snapshot_net && ! preg_grep( '/^site:/', $GLOBALS['writes'] ), 'La opción de red nunca se escribe.' );
 
 echo "Ajustes globales de SEO por MCP: lectura sin secretos, combinación, lista blanca, historial, revert exacto, cachés y red.\n";
