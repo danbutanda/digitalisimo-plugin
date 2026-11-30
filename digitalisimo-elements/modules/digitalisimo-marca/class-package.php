@@ -1058,7 +1058,12 @@ final class Package {
 		}
 	}
 
-	/** En la copia de una hoja de PRO o de un módulo, los url() relativos apuntan al plugin (o a otra copia). */
+	/**
+	 * En la copia de una hoja de PRO o de un módulo, los url() relativos apuntan al plugin (o a otra copia). La copia es
+	 * de toda la instalación (en una red, de todos los sitios): las URL van sin el dominio (P-4), así cada sitio las pide
+	 * a su propio dominio y un cambio de dominio no las deja viejas. Sólo si el plugin y la copia están en dominios
+	 * distintos (una CDN para uno de los dos) van enteras.
+	 */
 	private static function absolute_urls( string $css, string $original, ?string $base = null ): string {
 		$plugin = self::plugin_url();
 		$base   = null === $base ? self::base()['url'] : $base;
@@ -1067,9 +1072,18 @@ final class Package {
 			$css,
 			$original,
 			static function ( $target ) use ( $plugin, $base, $index ) {
-				return array_key_exists( $target, $index ) ? $base . '/p/' . $target : $plugin . $target;
+				return self::site_relative( array_key_exists( $target, $index ) ? $base . '/p/' . $target : $plugin . $target, $base );
 			}
 		);
+	}
+
+	/** `$url` sin esquema ni dominio si es del mismo dominio que `$ref` (donde se sirve la hoja). */
+	public static function site_relative( string $url, string $ref ): string {
+		$origin = static function ( $u ) {
+			return preg_match( '#^(?:https?:)?//[^/]+#i', $u, $m ) ? strtolower( (string) preg_replace( '#^https?:#i', '', $m[0] ) ) : '';
+		};
+		$host = $origin( $url );
+		return '' !== $host && $host === $origin( $ref ) ? (string) preg_replace( '#^(?:https?:)?//[^/]+#i', '', $url ) : $url;
 	}
 
 	private static function normalize( string $path ): string {
