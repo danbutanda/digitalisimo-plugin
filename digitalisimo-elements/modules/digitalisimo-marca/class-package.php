@@ -845,6 +845,12 @@ final class Package {
 		if ( 'off' !== self::mode() ) {
 			return $url;
 		}
+		// Una carpeta (`…/motor/`, la de `Digitalisimo_Elements_Core::asset_paths()`) nunca se mapea: con ella se arman URL
+		// que se guardan en `_elementor_data` y el 301 de las URL del plugin Elementor, y la carpeta de la copia lleva la
+		// versión y se borra al actualizar (revisión F3-3, N-2). Sólo los archivos van a los originales.
+		if ( '' === $rel || '/' === substr( $rel, -1 ) || 'motor' === $rel ) {
+			return $head . $rel . $query;
+		}
 		// Sin la copia desplegada (P-1), lo que cambió sale del paquete por PHP y lo demás del plugin, como siempre.
 		$stream = self::streaming();
 		$base   = self::base()['url'];
