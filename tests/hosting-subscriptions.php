@@ -981,9 +981,9 @@ $idr5 = $S::sub( $sr5, 'main' )['id']; $er5 = (int) $P::svc( $sr5, 'expires' );
 update_option( 'home', 'https://casa-ref.test' );
 mp_ap( $idr5, 'approved', 'processed', null, $er5 - 12 * DAY_IN_SECONDS );
 $GLOBALS['mp']['ref_fail'] = true; $GLOBALS['mails'] = array();
-$S::store( array( 'confirm_site' => $S::site_ident() ) ); digi_run_queue();
+$S::store( array( 'confirm_site' => $S::site_ident() ) ); digi_run_queue( true, 2000 );
 $GLOBALS['mp']['ref_fail'] = false;
-check( near( (int) $P::svc( $sr5, 'expires' ), strtotime( '+1 year', $er5 ) ) && ! $S::confirming( $sr5 ) && preg_grep( '/revisa la instalación anterior: ref-rechazada\.com/', subjects( 'admin@tienda.test' ) ), 'Si Mercado Pago no acepta la referencia nueva, los cobros se aplican igual y se avisa al dueño (revisión final 5, sospechado)' );
+check( near( (int) $P::svc( $sr5, 'expires' ), strtotime( '+1 year', $er5 ) ) && ! $S::confirming( $sr5 ) && preg_grep( '/revisa la instalación anterior: ref-rechazada\.com/', subjects( 'admin@tienda.test' ) ), 'Si Mercado Pago no acepta la referencia nueva, los cobros se aplican igual y se avisa al dueño (revisión final 5, sospechado) · ' . json_encode( array( gmdate( 'Y-m-d', $er5 ), gmdate( 'Y-m-d', (int) $P::svc( $sr5, 'expires' ) ), $S::confirming( $sr5 ), $P::svc( $sr5, 'mp_confirm' ), subjects( 'admin@tienda.test' ), array_slice( (array) $P::svc( $sr5, 'log' ), -4 ), $S::troubles( $sr5 ) ), JSON_UNESCAPED_UNICODE ) );
 $home5 = get_option( 'home' );
 // Sospechado: un pago manual retenido de hace más de 90 días ya no evita el reembolso de un duplicado.
 $sm5 = buy( 72, 'manual-viejo.com' ); $S::activate( $sm5, array( 'main' => mp_token() ) );

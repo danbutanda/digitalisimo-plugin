@@ -12,9 +12,9 @@
 //      extiende un año y renueva el dominio una sola vez; el mismo aviso otra vez no duplica
 //   M  Mi cuenta → Mis servicios: la dueña ve su tarjeta y el botón, otra clienta no ve nada; al navegador sólo la clave
 //      pública
-//   O  con el plugin oficial de Mercado Pago cargado y con sus credenciales (sin claves propias ni webhook): los ajustes
-//      sólo dicen qué cuenta usan, el alta va con su token, al navegador su clave pública, y la revisión de cada hora
-//      (WP-Cron) aplica el cobro sin webhook
+//   O  con el plugin oficial de Mercado Pago cargado y con sus credenciales (sin claves propias ni webhook): en su modo
+//      prueba una clienta no puede activar (403); en producción los ajustes sólo dicen qué cuenta usan, el alta va con su
+//      token, al navegador su clave pública, y la revisión de cada hora (WP-Cron) aplica el cobro sin webhook
 // Escribe <dir>/result.txt y result.json; sale 1 si algo falla. Uso: node run.mjs <puerto> <host> <dir>
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -130,14 +130,18 @@ try {
   check(!all.includes(secrets().mp_token) && !all.includes(secrets().mp_secret), 'El token y la clave secreta no aparecen en notas, correos ni el servicio');
 
   start('Plugin oficial de Mercado Pago, sin webhook');
-  const off = await probe('official');
-  const st = await probe('official_state');
-  check(!off.raw_has_token && st.official && st.on && !st.live && st.public_key_is_official && st.hourly && !st.secret, 'Con el plugin oficial cargado y con credenciales: usa su cuenta y su modo, nada se copia a la opción propia y está programada la revisión de cada hora', JSON.stringify({ off, st }));
-  const set2 = await probe('settings');
-  check(set2.html.includes('Usando la cuenta del plugin de Mercado Pago (prueba · México)') && !set2.html.includes('hosting_mp[test_access_token]') && !set2.html.includes('hosting_mp[mode]') && !set2.html.includes(secrets().mp_token) && !set2.html.includes('TEST-pub-oficial'), 'Digitalisimo → Hosting sólo dice qué cuenta usa (sin campos de claves ni las claves)', set2.html.slice(set2.html.indexOf('Renovación automática (Mercado Pago)'), set2.html.indexOf('Renovación automática (Mercado Pago)') + 900));
+  let off = await probe('official', { mode: 'test' });
   const buy2 = await probe('buy', { plan, com, domain: 'oficial.com', customer: ana });
   await probe('run');
   const svc2 = (await probe('state', { id: buy2.order })).order.service;
+  a = await probe('action', { as: ana, svc: svc2, op: 'activate', tok: (await probe('token')).token });
+  const tmine = await probe('account', { as: ana });
+  check(a.status === 403 && !tmine.html.includes('Activar renovación automática'), 'En modo prueba del plugin oficial una clienta no ve ni puede activar la renovación automática (403)', JSON.stringify(a));
+  off = await probe('official', { mode: 'live' });
+  const st = await probe('official_state');
+  check(!off.raw_has_token && st.official && st.on && st.live && st.public_key_is_official && st.hourly && !st.secret, 'Con el plugin oficial cargado y con credenciales: usa su cuenta y su modo, nada se copia a la opción propia y está programada la revisión de cada hora', JSON.stringify({ off, st }));
+  const set2 = await probe('settings');
+  check(set2.html.includes('Usando la cuenta del plugin de Mercado Pago (producción · México)') && !set2.html.includes('hosting_mp[test_access_token]') && !set2.html.includes('hosting_mp[mode]') && !set2.html.includes(secrets().mp_token) && !set2.html.includes('TEST-pub-oficial') && !set2.html.includes('APP_USR-pub-oficial'), 'Digitalisimo → Hosting sólo dice qué cuenta usa (sin campos de claves ni las claves)', set2.html.slice(set2.html.indexOf('Renovación automática (Mercado Pago)'), set2.html.indexOf('Renovación automática (Mercado Pago)') + 900));
   const t2 = (await probe('token')).token;
   const n0 = (await probe('state', {})).mp_calls.length;
   a = await probe('action', { as: ana, svc: svc2, op: 'activate', tok: t2 });
@@ -145,7 +149,7 @@ try {
   const calls2 = s.mp_calls.slice(n0);
   check(a.status === 200 && a.data.ok && calls2.length && calls2.every((c) => c.auth_ok && !c.in_url), 'El alta va a Mercado Pago con el access token del plugin oficial (sólo en la cabecera)', JSON.stringify({ a, calls2 }));
   const mine2 = await probe('account', { as: ana });
-  check(mine2.localized.includes('TEST-pub-oficial') && !mine2.localized.includes(secrets().mp_token), 'Al navegador va la clave pública del plugin oficial, nunca su access token', mine2.localized.slice(0, 300));
+  check(mine2.localized.includes('APP_USR-pub-oficial') && !mine2.localized.includes(secrets().mp_token), 'Al navegador va la clave pública del plugin oficial, nunca su access token', mine2.localized.slice(0, 300));
   const exp2 = Number(s.service.expires);
   const ap2 = await probe('ap', { pre: s.subs.main.id });
   await probe('hourly', { now: String(exp2 - 12 * 86400 + 3600) });
