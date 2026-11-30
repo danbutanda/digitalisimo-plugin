@@ -6,6 +6,9 @@
 //      revisión más nueva que él), la página si su autoguardado es viejo, y un enlace ya emitido sigue mostrando su
 //      instantánea aunque el autoguardado cambie o se publique
 //   B  vigencia: 24 h por defecto, `expires_in_minutes` con tope de 7 días y mínimo de 5 minutos
+//   R  historial y revocación (revisiones críticas): las instantáneas no desplazan revisiones reales (vigentes o
+//      vencidas, también con un límite por tipo de entrada), no encienden revisiones apagadas, y si no se pueden
+//      guardar el enlace da revision_failed sin sellar la revisión del núcleo
 //   S  seguridad: token alterado, token de otra página, autora sin permiso sobre la página, cabeceras privadas
 // Escribe <dir>/result.txt y result.json; sale 1 si algo falla. Con EXPECT_FAIL=1 (código anterior) sale 0 sólo si
 // fallan exactamente las comprobaciones de BEFORE_FIX.
@@ -375,7 +378,35 @@ async function main() {
     p = await view(lk.url);
     check(`R1-link-${n}`, p.title === `Pendiente R1 ${n}`, `tras un guardado real, el enlace ${n} sigue pintando su instantánea`, `«${p.title}» · ${JSON.stringify((await probe('state', String(r1))).revisions)}`);
   }
+  // R1 (segunda revisión, N1): los tres enlaces vencen (nadie pide otro) y después la dueña guarda: las revisiones
+  // reales más nuevas (R2, R3) sobreviven junto a R4, como sin enlaces, y las instantáneas vencidas se borran.
+  const real = (s) => s.revisions.filter((r) => !r.snapshot);
+  const e1 = (await probe('page', 'publish|Real E1')).id;
+  for (const t of ['Real E2', 'Real E3']) await probe('set', `realsave|${e1}|${t}`);
+  const realE = real(await probe('state', String(e1))).map((r) => r.id);
+  for (const n of [1, 2, 3]) { await probe('live', `${e1}|Agente E${n}`); await link(e1); }
+  st = await probe('state', String(e1));
+  check('R1-expire-setup', st.revisions.filter((r) => r.snapshot).length === 3 && realE.every((id) => st.revisions.some((r) => r.id === id)), `límite 3: revisiones reales ${realE.join(', ')} y tres instantáneas`, JSON.stringify(st.revisions));
+  await probe('set', `expire|${e1}`);
+  await probe('set', `realsave|${e1}|Real E4`);
+  st = await probe('state', String(e1));
+  check('R1-expire-real', realE.length >= 2 && realE.slice(-2).every((id) => real(st).some((r) => r.id === id)) && real(st).some((r) => r.text === 'Real E4') && real(st).length === 3, `el enlace vence y luego hay un guardado real: las revisiones reales ${realE.slice(-2).join(', ')} sobreviven junto a la nueva`, JSON.stringify(st.revisions));
+  check('R1-expire-gone', st.revisions.every((r) => !r.snapshot), 'y las instantáneas vencidas se borran en esa poda', JSON.stringify(st.revisions));
   await probe('set', 'keep|');
+  // R1 (N2): sin límite general y con un límite de 3 para las páginas (wp_page_revisions_to_keep), tres enlaces vigentes
+  // y un guardado real: las revisiones reales más nuevas sobreviven y los enlaces siguen valiendo.
+  await probe('set', 'typekeep|3');
+  const t1 = (await probe('page', 'publish|Real T1')).id;
+  for (const t of ['Real T2', 'Real T3']) await probe('set', `realsave|${t1}|${t}`);
+  const realT = real(await probe('state', String(t1))).map((r) => r.id);
+  const linksT = [];
+  for (const n of [1, 2, 3]) { await probe('live', `${t1}|Agente T${n}`); linksT.push(await link(t1)); }
+  await probe('set', `realsave|${t1}|Real T4`);
+  st = await probe('state', String(t1));
+  check('R1-type-real', realT.length >= 2 && realT.slice(-2).every((id) => real(st).some((r) => r.id === id)) && real(st).some((r) => r.text === 'Real T4') && real(st).length === 3, `límite por tipo de entrada: las revisiones reales ${realT.slice(-2).join(', ')} sobreviven junto a la nueva`, JSON.stringify(st.revisions));
+  p = await view(linksT[2].url);
+  check('R1-type-links', st.revisions.filter((r) => r.snapshot).length === 3 && p.title === 'Agente T3', 'y las tres instantáneas vigentes siguen, con sus enlaces', `«${p.title}» · ${JSON.stringify(st.revisions)}`);
+  await probe('set', 'typekeep|');
   // R2 (I2): el autoguardado más nuevo de otra persona no se pinta; se avisa.
   const r2 = (await probe('page', 'publish|Publicada R2')).id;
   await probe('autosave', `${r2}|ADMIN R2|mas`);
@@ -418,7 +449,22 @@ async function main() {
   const l5 = await link(r5);
   p = l5.url ? await view(l5.url) : { title: '' };
   check('R5-no-revisions', !l5.r.isError && p.title === 'Pendiente R5', 'revisiones apagadas: el enlace sale y pinta lo pendiente', l5.r.text.slice(0, 300));
+  // N3: con el enlace vigente, un guardado real no crea revisiones (el enlace no las enciende).
+  const off = real(await probe('state', String(r5))).length;
+  await probe('set', `realsave|${r5}|Guardado R5`);
+  st = await probe('state', String(r5));
+  check('R5-stays-off', real(st).length === off, `revisiones apagadas y un enlace vigente: un guardado real no crea revisiones (${off} → ${real(st).length})`, JSON.stringify(st.revisions));
   await probe('set', 'keep|');
+  // R6 (N4): si no se puede guardar la instantánea, el enlace da revision_failed; nunca usa ni sella la revisión que
+  // dio el núcleo (aquí, «la última por número»: el autoguardado de la editora).
+  const r6 = (await probe('page', 'publish|Publicada R6')).id;
+  await probe('autosave', `${r6}|EDITORA R6|mas|editora`);
+  await probe('set', 'putfail|1');
+  const l6 = await link(r6);
+  await probe('set', 'putfail|');
+  st = await probe('state', String(r6));
+  check('R6-put-failed', l6.r.isError && !l6.url && /revision_failed|preview snapshot/i.test(l6.r.text), 'si no se puede guardar la instantánea: error revision_failed, sin enlace', l6.r.text.slice(0, 300));
+  check('R6-no-seal', st.autosaves.concat(st.revisions).every((r) => !r.sealed), 'y ninguna revisión ni autoguardado queda sellado', JSON.stringify({ autosaves: st.autosaves, revisions: st.revisions }));
 
   // -----------------------------------------------------------------------------------------------------------------
   start('S Seguridad');

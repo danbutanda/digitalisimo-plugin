@@ -9,7 +9,8 @@
  *   una cuenta regresiva —con `sin`, ninguna— y un botón); `autosave` (`id|texto|vieja`: autoguardado de la administradora como lo guarda el
  *   editor, con otro texto; con `vieja`, una hora anterior a la página); `save` (`id|texto[|sin]`: la página se guarda como en el editor);
  *   `live` (`id|texto`: la página cambia su texto sin borrar el autoguardado, como al guardarla otra persona); `revision` (`id`: una revisión forzada de la página tal
- *   cual, más nueva que su autoguardado), `set` (límite de revisiones, estado, CSS con barra invertida, guardado normal)
+ *   cual, más nueva que su autoguardado), `set` (límite de revisiones general y de páginas, fallo al guardar revisiones,
+ *   vencimiento de las instantáneas, estado, CSS con barra invertida, guardado normal)
  *   y `state` (`id`: estado, autoguardados, revisiones y texto de cada uno).
  * Los avisos de PHP del módulo propio (modules/digitalisimo-mcp/) van a /digi-probe/php-errors.log.
  */
@@ -55,6 +56,31 @@ add_filter(
 		return '' === $keep ? $num : (int) $keep;
 	},
 	10
+);
+// Límite por tipo de entrada (opción `digi_pv_typekeep`; vacía: ninguno), como el de un tema o plugin: va después del general.
+add_filter(
+	'wp_page_revisions_to_keep',
+	static function ( $num ) {
+		$keep = get_option( 'digi_pv_typekeep', '' );
+		return '' === $keep ? $num : (int) $keep;
+	}
+);
+// Con la opción `digi_pv_putfail`, guardar una revisión falla (como un error de la base de datos; los autoguardados no) y
+// la página no cuenta como cambiada: la herramienta del núcleo toma «la última revisión por número».
+add_filter(
+	'wp_insert_post_empty_content',
+	static function ( $empty, $postarr ) {
+		return get_option( 'digi_pv_putfail' ) && 'revision' === ( $postarr['post_type'] ?? '' ) && false === strpos( (string) ( $postarr['post_name'] ?? '' ), 'autosave' ) ? true : $empty;
+	},
+	10,
+	2
+);
+add_filter(
+	'wp_save_post_revision_post_has_changed',
+	static function ( $changed ) {
+		return get_option( 'digi_pv_putfail' ) ? false : $changed;
+	},
+	99
 );
 add_filter( 'wp_is_application_passwords_available', '__return_true' );
 
@@ -247,12 +273,24 @@ add_action(
 				}
 				digi_pv_out( array( 'front' => (int) $front, 'header' => (int) $header, 'permalink' => get_permalink( $front ) ) );
 				break;
-			// `keep|<n>` (límite de revisiones; vacío lo quita), `status|<id>|<estado>`, `css|<id>` (ajustes de página con una
-			// barra invertida: `content:"\f101"`), `realsave|<id>|<texto>` (un guardado normal de la página por el editor).
+			// `keep|<n>` (límite de revisiones; vacío lo quita), `typekeep|<n>` (límite de las páginas), `putfail|1` (guardar
+			// una revisión falla; vacío lo quita), `expire|<id>` (las instantáneas de la página vencen, como pasadas 24 h),
+			// `status|<id>|<estado>`, `css|<id>` (ajustes de página con una barra invertida: `content:"\f101"`),
+			// `realsave|<id>|<texto>` (un guardado normal de la página por el editor).
 			case 'set':
 				wp_set_current_user( $admin->ID );
 				if ( 'keep' === $parts[0] ) {
 					'' === ( $parts[1] ?? '' ) ? delete_option( 'digi_pv_keep' ) : update_option( 'digi_pv_keep', (int) $parts[1] );
+				} elseif ( 'typekeep' === $parts[0] ) {
+					'' === ( $parts[1] ?? '' ) ? delete_option( 'digi_pv_typekeep' ) : update_option( 'digi_pv_typekeep', (int) $parts[1] );
+				} elseif ( 'putfail' === $parts[0] ) {
+					'' === ( $parts[1] ?? '' ) ? delete_option( 'digi_pv_putfail' ) : update_option( 'digi_pv_putfail', 1 );
+				} elseif ( 'expire' === $parts[0] ) {
+					foreach ( get_children( array( 'post_parent' => absint( $parts[1] ), 'post_type' => 'revision', 'post_status' => 'inherit' ) ) as $child ) {
+						if ( metadata_exists( 'post', $child->ID, '_digitalisimo_preview_until' ) ) {
+							update_metadata( 'post', $child->ID, '_digitalisimo_preview_until', time() - 10 );
+						}
+					}
 				} elseif ( 'status' === $parts[0] ) {
 					wp_update_post( array( 'ID' => absint( $parts[1] ), 'post_status' => sanitize_key( $parts[2] ) ) );
 				} elseif ( 'css' === $parts[0] ) {
@@ -269,7 +307,7 @@ add_action(
 				$autos = array();
 				$revs  = array();
 				foreach ( get_children( array( 'post_parent' => $id, 'post_type' => 'revision', 'post_status' => 'inherit', 'orderby' => 'ID', 'order' => 'ASC' ) ) as $child ) {
-					$row = array( 'id' => (int) $child->ID, 'modified' => $child->post_modified_gmt, 'text' => digi_pv_text( (int) $child->ID ), 'author' => (int) $child->post_author, 'snapshot' => (int) get_metadata( 'post', $child->ID, '_digitalisimo_preview_until', true ), 'css' => get_metadata( 'post', $child->ID, '_elementor_page_settings', true ) );
+					$row = array( 'id' => (int) $child->ID, 'modified' => $child->post_modified_gmt, 'text' => digi_pv_text( (int) $child->ID ), 'author' => (int) $child->post_author, 'snapshot' => (int) get_metadata( 'post', $child->ID, '_digitalisimo_preview_until', true ), 'sealed' => count( (array) get_metadata( 'post', $child->ID, '_digitalisimo_preview_site', false ) ), 'css' => get_metadata( 'post', $child->ID, '_elementor_page_settings', true ) );
 					if ( wp_is_post_autosave( $child ) ) {
 						$autos[] = $row;
 					} else {
