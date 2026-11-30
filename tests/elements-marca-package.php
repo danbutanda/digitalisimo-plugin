@@ -275,7 +275,9 @@ $up = dirname( $base );
 // B-1: otra petición tiene el cerrojo (está desplegando): ésta espera unos segundos y, si no terminó, NO sirve el HTML
 // original con los assets transformados: corre con las copias transformadas y la capa (coherentes), sin caché.
 Package::reset( null, 'off' );
-@mkdir( $base . '.lock', 0755, true );
+@mkdir( $up, 0755, true );
+$held = fopen( $base . '.lock', 'c' );
+flock( $held, LOCK_EX );
 $t0 = microtime( true );
 Package::resolve();
 $waited = microtime( true ) - $t0;
@@ -290,13 +292,15 @@ exec( '(' . $bg . ') > /dev/null 2>&1 &' );
 Package::resolve();
 check( ! Package::fallback() && 'off' === Package::mode() && Package::deployed(), 'K9 (B-1) si la otra petición termina mientras espera, usa los originales desplegados' );
 Package::rmdir( $base );
-@rmdir( $base . '.lock' );
+flock( $held, LOCK_UN );
+fclose( $held );
+@unlink( $base . '.lock' );
 // B-2: cerrojo abandonado (> 10 min): se toma y se despliega; los temporales huérfanos se borran.
 @mkdir( $base . '.lock', 0755, true );
 touch( $base . '.lock', time() - 700 );
 @mkdir( $up . '/base-9.9.9.tmp-99999/motor', 0755, true );
 Package::reset( null, 'off' );
-check( Package::deploy() && Package::deployed() && ! is_dir( $base . '.lock' ) && ! is_dir( $up . '/base-9.9.9.tmp-99999' ), 'K9 (B-2) un cerrojo abandonado se toma y el temporal huérfano se borra' );
+check( Package::deploy() && Package::deployed() && ! is_dir( $base . '.lock' ) && ! is_dir( $up . '/base-9.9.9.tmp-99999' ), 'K9 (B-2) un cerrojo abandonado (carpeta de la versión anterior) se toma y el temporal huérfano se borra' );
 Package::rmdir( $base );
 // B-2: original dañado: falla en el primer error, sin restos, anotado con espera creciente y sin reintentar enseguida.
 $orig  = $pl . '/marca/originales.php';
@@ -332,9 +336,106 @@ file_put_contents( $pl . '/pro-elements.php', "<?php\n/**\n * Plugin Name: DIGIT
 Package::after_update( null, array( 'type' => 'plugin', 'action' => 'update', 'plugins' => array( 'otro/otro.php' ) ) );
 check( ! is_dir( $up . '/base-9.9.10' ), 'K9 (B-3) la actualización de otro plugin no despliega nada' );
 Package::after_update( null, array( 'type' => 'plugin', 'action' => 'update', 'plugins' => array( 'digitalisimo-elements/pro-elements.php' ) ) );
-check( is_file( $up . '/base-9.9.10/.listo' ) && '9.9.10' === trim( (string) file_get_contents( $up . '/base-9.9.10/.listo' ) ) && is_file( $up . '/base-9.9.9/.retirar' ), 'K9 (B-3) se despliega la versión nueva (leída del disco) y la anterior queda para retirar' );
+check( is_file( $up . '/base-9.9.10/.listo' ) && '9.9.10' === ( json_decode( (string) file_get_contents( $up . '/base-9.9.10/.listo' ), true )['version'] ?? '' ) && is_file( $up . '/base-9.9.9/.retirar' ), 'K9 (B-3) se despliega la versión nueva (leída del disco) y la anterior queda para retirar' );
 Package::cleanup( time() + Package::RETIRE_AFTER );
 check( ! is_dir( $up . '/base-9.9.9' ) && is_dir( $up . '/base-9.9.10' ), 'K9 (B-3) un día después la anterior se borra; la nueva queda' );
+
+// K10: revisión F3, P-2 (cerrojos colgados y doble toma). -------------------------------------------------------------
+delete_option( Package::FAIL_OPTION );
+foreach ( (array) glob( $up . '/base-*' ) as $d ) {
+	is_dir( $d ) ? Package::rmdir( $d ) : unlink( $d );
+}
+$m10 = static function ( $name, $args = array() ) {
+	if ( ! method_exists( Package::class, $name ) ) {
+		return 'sin ' . $name;
+	}
+	$r = new ReflectionMethod( Package::class, $name );
+	$r->setAccessible( true );
+	return $r->invokeArgs( null, $args );
+};
+// (a) Una petición que muere a medio despliegue (tiempo o memoria: nada lo atrapa). Se simula en otro proceso PHP que
+// termina en seco en cuanto el despliegue escribe su primera opción.
+$child = $tmp . '/muere.php';
+$state = $tmp . '/opciones.json';
+file_put_contents( $child, '<?php
+define( "ABSPATH", __DIR__ . "/" ); define( "DIGITALISIMO_ELEMENTS_VERSION", "9.9.9" ); define( "HOUR_IN_SECONDS", 3600 );
+define( "WP_CONTENT_DIR", ' . var_export( WP_CONTENT_DIR, true ) . ' );
+$GLOBALS["o"] = is_file( ' . var_export( $state, true ) . ' ) ? json_decode( file_get_contents( ' . var_export( $state, true ) . ' ), true ) : array();
+function apply_filters( $t, $v ) { return $v; } function add_filter() {} function add_action() {} function did_action( $t ) { return 1; }
+function get_transient( $k ) { return false; } function set_transient() { return true; } function is_multisite() { return false; }
+function get_option( $k, $d = false ) { return $GLOBALS["o"][ $k ] ?? $d; }
+function update_option( $k, $v, $a = null ) { $GLOBALS["o"][ $k ] = $v; file_put_contents( ' . var_export( $state, true ) . ', json_encode( $GLOBALS["o"] ) ); echo "muere"; exit( 9 ); }
+function delete_option( $k ) { unset( $GLOBALS["o"][ $k ] ); return true; }
+function wp_next_scheduled( $h ) { return false; } function wp_schedule_single_event() { return true; }
+function content_url( $p = "" ) { return "https://ensayo.test/wp-content/" . $p; }
+function plugins_url( $p = "", $f = "" ) { return "https://ensayo.test/wp-content/plugins/digitalisimo-elements"; }
+function trailingslashit( $s ) { return rtrim( $s, "/" ) . "/"; }
+final class Digitalisimo_Elements_Core { public static function bundled() { return true; } }
+foreach ( array( "class-map.php", "class-addons.php", "class-toggle.php", "class-transform.php", "class-package.php" ) as $f ) { require ' . var_export( $pl, true ) . ' . "/modules/digitalisimo-marca/" . $f; }
+\Digitalisimo\Elements\Marca\Package::reset( null, "off" );
+$ok = \Digitalisimo\Elements\Marca\Package::deploy();
+echo $ok ? "terminó" : "falló";
+' );
+$said = (string) shell_exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $child ) . ' 2>&1' );
+$GLOBALS['options'] = is_file( $state ) ? (array) json_decode( (string) file_get_contents( $state ), true ) : array();
+$f10 = Package::failure();
+check( 'muere' === trim( $said ) && 1 === $f10['fails'] && false !== strpos( $f10['error'], 'no terminó' ) && ! Package::deployed(), 'K10 (P-2a) un despliegue que muere a medias queda anotado como fallo («no terminó»)', array( $said, $f10 ) );
+Package::reset( null, 'off' );
+check( Package::in_backoff() && false === Package::ensure(), 'K10 (P-2a) y las peticiones siguientes no reintentan ni esperan: espera creciente' );
+$h10 = @fopen( $base . '.lock', 'c' );
+check( $h10 && flock( $h10, LOCK_EX | LOCK_NB ), 'K10 (P-2a) el cerrojo del proceso que murió quedó libre (lo suelta el sistema, no hay que esperar 10 minutos)' );
+// (b) Con el cerrojo en manos de otra petición viva, ésta no lo toma ni toca su temporal.
+@mkdir( $base . '.tmp-1-vivo/motor', 0755, true );
+delete_option( Package::FAIL_OPTION );
+Package::reset( null, 'off' );
+check( false === Package::deploy() && 'cerrojo' === Package::$error && is_dir( $base . '.tmp-1-vivo' ), 'K10 (P-2b) con el cerrojo de otra petición viva: no lo toma ni borra su temporal', Package::$error );
+if ( $h10 ) {
+	flock( $h10, LOCK_UN );
+	fclose( $h10 );
+}
+// Un temporal reciente de OTRA versión (otra petición la despliega ahora) no se borra; uno viejo, sí; los de esta versión
+// (con el cerrojo en mano), sí.
+@mkdir( $up . '/base-9.9.8.tmp-2-vivo/motor', 0755, true );
+@mkdir( $up . '/base-9.9.7.tmp-3-muerto/motor', 0755, true );
+touch( $up . '/base-9.9.7.tmp-3-muerto', time() - 7200 );
+check( Package::deploy() && is_dir( $up . '/base-9.9.8.tmp-2-vivo' ) && ! is_dir( $up . '/base-9.9.7.tmp-3-muerto' ) && ! is_dir( $base . '.tmp-1-vivo' ), 'K10 (P-2b) sólo se borran los temporales muertos: los de esta versión y los viejos; nunca uno reciente de otra versión' );
+Package::rmdir( $up . '/base-9.9.8.tmp-2-vivo' );
+$stamp = json_decode( (string) @file_get_contents( $base . '/.listo' ), true );
+check( is_array( $stamp ) && $stamp['files'] > 5 && $stamp['bytes'] > 0 && true === $m10( 'deployed_ok' ), 'K10 (P-2b) `.listo` lleva el recuento de lo desplegado y la copia lo cumple', $stamp );
+// Validación antes de `.listo`: una copia a la que le falta un archivo del índice no se da por lista.
+$expected10 = array( 'motor/assets/css/frontend.min.css' => 10 );
+@mkdir( $tmp . '/val/motor/assets/css', 0755, true );
+file_put_contents( $tmp . '/val/motor/assets/css/frontend.min.css', '0123456789' );
+$v10 = $m10( 'verify', array( $tmp . '/val', $expected10 ) );
+check( is_string( $v10 ) && false !== strpos( $v10, 'no se copió' ), 'K10 (P-2b) validar contra el índice: lo que falta se detecta antes de escribir `.listo`', $v10 );
+$all10 = array();
+foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $base, FilesystemIterator::SKIP_DOTS ) ) as $f ) {
+	$rel = substr( (string) $f, strlen( $base ) + 1 );
+	if ( '.listo' !== $rel ) {
+		$all10[ $rel ] = $f->getSize();
+	}
+}
+$v10b = $m10( 'verify', array( $base, $all10 ) );
+unlink( $base . '/motor/assets/images/x.png' );
+$v10c = $m10( 'verify', array( $base, $all10 ) );
+check( '' === $v10b && is_string( $v10c ) && false !== strpos( $v10c, 'faltan 1' ), 'K10 (P-2b) una copia entera pasa; con un archivo menos, no', array( $v10b, $v10c ) );
+// Una copia ya desplegada a la que alguien le borró un archivo: «Salud del sitio» lo ve y se vuelve a desplegar.
+check( false === $m10( 'deployed_ok' ) && ! Package::deployed(), 'K10 (P-2b) la copia desplegada incompleta se detecta y se quita `.listo` (nada de 404 permanentes)' );
+check( Package::deploy() && is_file( $base . '/motor/assets/images/x.png' ) && true === $m10( 'deployed_ok' ), 'K10 (P-2b) y la petición siguiente la vuelve a desplegar entera' );
+// P-5: `cleanup()` no borra una carpeta que una petición está desmarcando (las dos con el cerrojo de la versión).
+file_put_contents( $base . '/.retirar', (string) ( time() - Package::RETIRE_AFTER - 10 ) );
+$h10 = fopen( $base . '.lock', 'c' );
+flock( $h10, LOCK_EX );
+Package::cleanup();
+$kept = is_dir( $base );
+flock( $h10, LOCK_UN );
+fclose( $h10 );
+check( $kept, 'K10 (P-5) con el cerrojo de la versión en otra petición (que la desmarca), la limpieza no la borra' );
+Package::reset( null, 'off' );
+check( Package::deploy() && ! is_file( $base . '/.retirar' ) && Package::deployed(), 'K10 (P-5) la petición la desmarca y vuelve a estar en uso' );
+file_put_contents( $base . '/.retirar', (string) ( time() - Package::RETIRE_AFTER - 10 ) );
+Package::cleanup();
+check( ! is_dir( $base ) && array() === glob( $up . '/base-*.borrar-*' ), 'K10 (P-5) sin nadie que la use, la limpieza la borra' );
 
 exec( 'chmod -R u+w ' . escapeshellarg( $tmp ) . '; rm -rf ' . escapeshellarg( $tmp ) );
 echo "\n$GLOBALS[fails] fallos de $GLOBALS[checks] comprobaciones\n";

@@ -14,14 +14,20 @@ defined( 'ABSPATH' ) || exit;
  *   carpeta de nombre neutro de la instalación, `uploads/digitalisimo-elements/base-<versión>/` (el árbol completo del
  *   núcleo sin PHP, con los originales donde cambiaron, y `p/` con los originales de PRO y de los módulos), y las URL
  *   del núcleo (`ELEMENTOR_URL`, por `plugins_url`) y de cada archivo cambiado apuntan ahí: el sitio funciona como hoy.
- *   Se despliega al actualizar (`upgrader_process_complete`, con la versión NUEVA leída del disco), al activar y, si
- *   falta, en la primera petición (con cerrojo, en una carpeta temporal que se cambia de una vez). Las carpetas de otras
- *   versiones y las de un sitio que enciende la marca no se borran enseguida: quedan marcadas (`.retirar`) y se borran
- *   un día después (las páginas en caché las siguen pidiendo), y al encender la marca se purgan las cachés conocidas.
- * - Mientras los originales no están (otra petición los está desplegando y no terminó en unos segundos, o el despliegue
- *   falló), la petición NO sirve el HTML original con los assets transformados (B-1 de la revisión F2): corre con las
- *   copias transformadas y la capa de marca (`fallback()`, coherente con lo publicado), sin caché de página. Un fallo
- *   queda anotado con espera creciente entre intentos, se avisa en el escritorio y en «Salud del sitio».
+ *   Se despliega al actualizar (`upgrader_process_complete`, con la versión NUEVA leída del disco) y, si falta, después
+ *   de responder la primera petición web que lo necesita (`deploy_later()`, en `shutdown`). Nunca desde WP-CLI (P-5: corrido
+ *   como root dejaría carpetas que el servidor web no puede borrar). Con un cerrojo `flock` (el sistema lo suelta si la
+ *   petición muere, P-2), en una carpeta temporal única que se valida contra el índice antes de marcarla lista y se
+ *   cambia de una vez. Las carpetas de otras versiones y las de un sitio que enciende la marca no se borran enseguida:
+ *   quedan marcadas (`.retirar`) y se borran un día después (las páginas en caché las siguen pidiendo), y al encender la
+ *   marca se purgan las cachés conocidas.
+ * - Mientras los originales no están desplegados (se están desplegando, el despliegue falló o `uploads` no se puede
+ *   escribir), la petición sigue con la marca APAGADA y los originales salen del propio paquete por PHP
+ *   (`?digitalisimo_elements_original=<versión>/<ruta>`, `serve()`): sólo los archivos que cambiaron; lo que no cambió sale
+ *   del plugin como siempre. Así nunca se sirve el HTML original con los assets transformados (B-1) ni la marca encendida
+ *   sin sus guardas (P-1: complementos de terceros, capa del editor sin validar). Un fallo queda anotado con espera
+ *   creciente entre intentos (también un intento que se cortó por tiempo o memoria) y se avisa en el escritorio y en
+ *   «Salud del sitio».
  * - Sin el paquete transformado (el repositorio, o el ZIP de siempre), nada de esto corre.
  * El modo se decide una sola vez por petición, al cargar Elements (antes que el núcleo calcule `ELEMENTOR_URL`), y es el
  * que usan después la capa del front, la del editor y `Toggle::active()` (I-4).
@@ -32,13 +38,36 @@ final class Package {
 	const FAIL_OPTION = 'digitalisimo_elements_marca_despliegue';
 	/** Una carpeta marcada para retirar se borra pasado este tiempo (segundos). */
 	const RETIRE_AFTER = 86400;
+	/** Parámetro de la URL con la que el paquete sirve un original por PHP mientras no están desplegados (P-1). */
+	const STREAM_PARAM = 'digitalisimo_elements_original';
+	/** Motivo anotado al empezar un despliegue: si la petición muere a medias, queda como fallo (P-2). */
+	const RUNNING = 'el despliegue no terminó (la petición se cortó por tiempo o por memoria)';
+	/** Un temporal de otra versión sin tocar por más de esto (segundos) es de un despliegue que murió. */
+	const STALE_TMP = 3600;
 	/** Cuánto espera una petición a que otra termine de desplegar (segundos). */
 	const WAIT = 3.0;
+	/** Extensiones de lo que se puede servir o desplegar de `p/` (PRO y módulos) y su tipo. */
+	const TYPES = array(
+		'css'   => 'text/css; charset=UTF-8',
+		'js'    => 'application/javascript; charset=UTF-8',
+		'json'  => 'application/json; charset=UTF-8',
+		'svg'   => 'image/svg+xml',
+		'png'   => 'image/png',
+		'jpg'   => 'image/jpeg',
+		'jpeg'  => 'image/jpeg',
+		'gif'   => 'image/gif',
+		'webp'  => 'image/webp',
+		'woff'  => 'font/woff',
+		'woff2' => 'font/woff2',
+		'ttf'   => 'font/ttf',
+		'otf'   => 'font/otf',
+		'eot'   => 'application/vnd.ms-fontobject',
+	);
 	const CLEANUP_HOOK = 'digitalisimo_elements_marca_limpiar';
 	/** Lo que un servidor web podría ejecutar como PHP: nunca se despliega en uploads ni se sirve desde ahí. */
 	const EXECUTABLE = '/\.(php\d*|phtml|phar|pht|phps)$/i';
 
-	/** @var bool la petición corre con las copias transformadas porque faltan los originales */
+	/** @var bool marca apagada sin los originales desplegados: salen del paquete por PHP (`serve()`) */
 	private static $fallback = false;
 	/** @var string motivo del último fallo de deploy() en esta petición */
 	public static $error = '';
@@ -69,8 +98,9 @@ final class Package {
 	public static function reset( ?array $index = null, ?string $mode = null, bool $fallback = false ): void {
 		self::$index    = $index;
 		self::$mode     = $mode;
-		self::$entries  = null;
-		self::$fallback = $fallback;
+		self::$entries   = null;
+		self::$published = null;
+		self::$fallback  = $fallback;
 		self::$error    = '';
 	}
 
@@ -261,21 +291,82 @@ final class Package {
 		return $f['fails'] > 0 && $f['version'] === self::version() && ( $now ?? time() ) < $f['at'] + self::backoff( $f['fails'] );
 	}
 
-	private static function record_failure( string $version, string $error ): void {
+	/**
+	 * Anota un fallo. `$counted`: el intento ya se contó al empezar (`start_attempt()`), sólo cambia el motivo.
+	 */
+	private static function record_failure( string $version, string $error, bool $counted = false ): void {
 		if ( ! function_exists( 'update_option' ) ) {
 			return;
 		}
-		$f = self::failure();
+		$f     = self::failure();
+		$fails = $f['version'] === $version ? $f['fails'] : 0;
 		update_option(
 			self::FAIL_OPTION,
 			array(
 				'version' => $version,
-				'fails'   => $f['version'] === $version ? $f['fails'] + 1 : 1,
+				'fails'   => $counted ? max( 1, $fails ) : $fails + 1,
 				'at'      => time(),
 				'error'   => substr( $error, 0, 300 ),
 			),
 			false
 		);
+	}
+
+	/**
+	 * Antes de desplegar se anota el intento como un fallo «no terminó» (P-2): si la petición muere por tiempo o por
+	 * memoria (nada lo atrapa), cuenta como fallo, las demás peticiones no reintentan enseguida (espera creciente) y se
+	 * avisa. Al terminar bien se borra; si falla con un motivo, se cambia el motivo sin contarlo dos veces.
+	 */
+	private static function start_attempt( string $version ): void {
+		self::record_failure( $version, self::RUNNING );
+	}
+
+	/**
+	 * El cerrojo de una versión: `flock` sobre `base-<versión>.lock`, que el sistema suelta solo si la petición muere
+	 * (P-2: ni cerrojos colgados ni dos peticiones que toman a la vez uno «vencido»). El archivo no se borra nunca (borrarlo
+	 * dejaría a otra petición con un cerrojo sobre un archivo que ya no es el de todos).
+	 *
+	 * @return resource|null|false el cerrojo; null si otra petición lo tiene; false si no se puede crear el archivo.
+	 */
+	private static function lock( string $version, bool $wait = false ) {
+		$file = self::base( $version )['dir'] . '.lock';
+		if ( is_dir( $file ) ) {
+			@rmdir( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- el cerrojo de carpeta de versiones anteriores.
+		}
+		$h = @fopen( $file, 'c' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+		if ( ! $h ) {
+			return false;
+		}
+		if ( ! flock( $h, $wait ? LOCK_EX : LOCK_EX | LOCK_NB ) ) {
+			fclose( $h ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+			return null;
+		}
+		return $h;
+	}
+
+	/** @param resource $h */
+	private static function unlock( $h ): void {
+		flock( $h, LOCK_UN );
+		fclose( $h ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+	}
+
+	/**
+	 * Una carpeta desplegada y marcada para retirar vuelve a estar en uso (otro sitio de la red apagó la marca): se
+	 * desmarca con el cerrojo de su versión, así `cleanup()` no la borra entre medio (P-5).
+	 */
+	private static function unretire( string $version ): bool {
+		$h = self::lock( $version );
+		if ( ! $h ) {
+			return false;
+		}
+		$base = self::base( $version );
+		clearstatcache();
+		$ok = is_file( $base['dir'] . '/.listo' );
+		if ( $ok && is_file( $base['dir'] . '/.retirar' ) ) {
+			@unlink( $base['dir'] . '/.retirar' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		}
+		self::unlock( $h );
+		return $ok;
 	}
 
 	public static function start_off_buffer(): void {
@@ -462,10 +553,12 @@ final class Package {
 	}
 
 	/**
-	 * Despliega los originales (una vez por versión, con cerrojo): el árbol del núcleo sin PHP ni idiomas, con el original
-	 * donde el paquete lo transformó, y `p/` con los originales de PRO y de los módulos. Escribe en una carpeta temporal y
-	 * la cambia de una vez (nadie ve una carpeta a medias). Se corta en el primer error, que queda anotado (espera
-	 * creciente antes del siguiente intento). Tras desplegar, las carpetas de otras versiones quedan para retirar.
+	 * Despliega los originales (una vez por versión, con cerrojo `flock`): el árbol del núcleo sin PHP ni idiomas, con el
+	 * original donde el paquete lo transformó, y `p/` con los originales de PRO y de los módulos. Escribe en una carpeta
+	 * temporal única, la valida contra el índice (cada archivo esperado, con su tamaño, y nada de más) y sólo entonces la
+	 * marca lista (`.listo`, con el recuento) y la cambia de una vez: nadie ve un árbol a medias (P-2). Se corta en el
+	 * primer error, que queda anotado (espera creciente antes del siguiente intento); un intento que muere también queda
+	 * anotado (`start_attempt()`). Tras desplegar, las carpetas de otras versiones quedan para retirar.
 	 * Devuelve si quedó desplegado; si no, el motivo en `$error` (`cerrojo`: otra petición está desplegando).
 	 */
 	public static function deploy( ?string $version = null ): bool {
@@ -476,59 +569,56 @@ final class Package {
 		$version = null === $version ? self::version() : $version;
 		$base    = self::base( $version );
 		if ( is_file( $base['dir'] . '/.listo' ) ) {
-			if ( is_file( $base['dir'] . '/.retirar' ) ) {
-				@unlink( $base['dir'] . '/.retirar' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- vuelve a estar en uso.
-			}
-			return true;
+			return is_file( $base['dir'] . '/.retirar' ) ? self::unretire( $version ) : true;
 		}
-		$lock = $base['dir'] . '.lock';
-		if ( ! is_dir( dirname( $lock ) ) && ! @mkdir( dirname( $lock ), 0755, true ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-			self::$error = 'no se puede escribir en ' . dirname( $lock );
+		if ( ! is_dir( dirname( $base['dir'] ) ) && ! @mkdir( dirname( $base['dir'] ), 0755, true ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			self::$error = 'no se puede escribir en ' . dirname( $base['dir'] );
 			self::record_failure( $version, self::$error );
 			return false;
 		}
-		if ( ! @mkdir( $lock, 0755 ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- el cerrojo: otra petición ya despliega.
-			clearstatcache();
-			$stale = is_dir( $lock ) && time() - (int) @filemtime( $lock ) > 600; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-			// Un cerrojo abandonado (petición cortada) se quita y se toma; si no se puede crear, es que no hay permiso.
-			if ( ! ( $stale ? @rmdir( $lock ) && @mkdir( $lock, 0755 ) : false ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-				if ( is_dir( $lock ) && ! $stale ) {
-					self::$error = 'cerrojo';
-				} else {
-					self::$error = 'no se puede escribir en ' . dirname( $lock );
-					self::record_failure( $version, self::$error );
-				}
-				return false;
-			}
+		$lock = self::lock( $version );
+		if ( null === $lock ) {
+			self::$error = 'cerrojo';
+			return false;
 		}
-		// Con el cerrojo nadie más despliega: las carpetas temporales que queden son de peticiones cortadas.
-		foreach ( (array) glob( dirname( $base['dir'] ) . '/base-*.tmp-*', GLOB_ONLYDIR ) as $orphan ) {
-			self::rmdir( (string) $orphan );
+		if ( false === $lock ) {
+			self::$error = 'no se puede escribir en ' . dirname( $base['dir'] );
+			self::record_failure( $version, self::$error );
+			return false;
 		}
-		$tmp = $base['dir'] . '.tmp-' . getmypid();
-		$ok  = true;
+		clearstatcache();
+		if ( is_file( $base['dir'] . '/.listo' ) ) { // otra petición terminó mientras ésta llegaba al cerrojo.
+			self::unlock( $lock );
+			return true;
+		}
+		self::start_attempt( $version );
+		self::remove_orphans( $version );
+		$tmp      = $base['dir'] . '.tmp-' . getmypid() . '-' . self::token();
+		$expected = array();
+		$ok       = true;
 		try {
-			$published = array_flip( array_filter( self::index(), 'is_string' ) );
+			$published = self::published();
 			$plugin    = self::plugin_dir();
 			$iterator  = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $plugin . '/motor', \FilesystemIterator::SKIP_DOTS ) );
 			foreach ( $iterator as $file ) {
-				$rel = 'motor/' . str_replace( '\\', '/', substr( (string) $file, strlen( $plugin . '/motor/' ) ) );
+				$rel      = 'motor/' . str_replace( '\\', '/', substr( (string) $file, strlen( $plugin . '/motor/' ) ) );
 				$original = $published[ $rel ] ?? $rel;
 				// Sin nada que un servidor pueda ejecutar (`.php`, `.PHP`, `.phtml`, `.phar`, `.php7`…), por el nombre
 				// publicado o por el original.
 				if ( preg_match( self::EXECUTABLE, $rel ) || preg_match( self::EXECUTABLE, $original ) || 0 === strpos( $rel, 'motor/languages/' ) ) {
 					continue;
 				}
-				$data     = isset( $published[ $rel ] ) ? self::original( $original ) : @file_get_contents( (string) $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions, WordPress.PHP.NoSilencedErrors.Discouraged
+				$data = isset( $published[ $rel ] ) ? self::original( $original ) : @file_get_contents( (string) $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions, WordPress.PHP.NoSilencedErrors.Discouraged
 				if ( null === $data || false === $data ) {
 					throw new \RuntimeException( 'original dañado o ilegible: ' . $original );
 				}
 				if ( ! self::write( $tmp . '/' . $original, (string) $data ) ) {
 					throw new \RuntimeException( 'no se pudo escribir ' . $original . ' (¿permisos o disco lleno?)' );
 				}
+				$expected[ $original ] = strlen( (string) $data );
 			}
 			foreach ( self::index() as $original => $new ) {
-				if ( 0 === strpos( $original, 'motor/' ) || ! preg_match( '/\.(css|js|svg|json|woff2?|ttf|eot|png|jpe?g|gif|webp)$/i', $original ) ) {
+				if ( ! self::deployable_extra( $original ) ) {
 					continue;
 				}
 				$data = self::original( $original );
@@ -541,11 +631,17 @@ final class Package {
 				if ( ! self::write( $tmp . '/p/' . $original, $data ) ) {
 					throw new \RuntimeException( 'no se pudo escribir ' . $original . ' (¿permisos o disco lleno?)' );
 				}
+				$expected[ 'p/' . $original ] = strlen( $data );
 			}
-			if ( false === file_put_contents( $tmp . '/.listo', $version ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions
+			$problem = self::verify( $tmp, $expected );
+			if ( '' !== $problem ) {
+				throw new \RuntimeException( 'la copia quedó incompleta: ' . $problem );
+			}
+			$stamp = (string) json_encode( array( 'version' => $version, 'files' => count( $expected ), 'bytes' => array_sum( $expected ) ) );
+			if ( false === file_put_contents( $tmp . '/.listo', $stamp ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions
 				throw new \RuntimeException( 'no se pudo escribir .listo' );
 			}
-			self::rmdir( $base['dir'] );
+			self::rmdir( $base['dir'] ); // lo que dejó un despliegue anterior sin terminar (no tiene .listo).
 			if ( ! @rename( $tmp, $base['dir'] ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 				throw new \RuntimeException( 'no se pudo mover la carpeta temporal a ' . $base['dir'] );
 			}
@@ -555,15 +651,110 @@ final class Package {
 		}
 		if ( ! $ok ) {
 			self::rmdir( $tmp );
-			self::record_failure( $version, self::$error );
+			self::record_failure( $version, self::$error, true );
 		} else {
 			if ( function_exists( 'delete_option' ) && '' !== self::failure()['version'] ) {
 				delete_option( self::FAIL_OPTION );
 			}
 			self::retire_others( $base['dir'] );
 		}
-		@rmdir( $lock ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		self::unlock( $lock );
 		return $ok;
+	}
+
+	/** Lo que va a `p/`: originales de PRO y de los módulos con una extensión que se sirve. */
+	private static function deployable_extra( string $original ): bool {
+		return 0 !== strpos( $original, 'motor/' ) && (bool) preg_match( '/\.(css|js|svg|json|woff2?|ttf|eot|png|jpe?g|gif|webp)$/i', $original );
+	}
+
+	/** @var array|null ruta publicada → original (sólo lo que el paquete publicó con otro nombre o transformado) */
+	private static $published = null;
+
+	/** @return array<string,string> */
+	private static function published(): array {
+		if ( null === self::$published ) {
+			self::$published = array_flip( array_filter( self::index(), 'is_string' ) );
+		}
+		return self::$published;
+	}
+
+	private static function token(): string {
+		try {
+			return bin2hex( random_bytes( 4 ) );
+		} catch ( \Throwable $e ) {
+			return (string) mt_rand( 100000, 999999 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.rand_mt_rand
+		}
+	}
+
+	/**
+	 * Temporales que dejó un despliegue que murió (P-2): los de esta versión (con su cerrojo en mano nadie más escribe
+	 * ahí) y, de otras versiones, sólo los viejos (otra versión puede estar desplegando ahora mismo).
+	 */
+	private static function remove_orphans( string $version, ?int $now = null ): void {
+		$now  = $now ?? time();
+		$mine = self::base( $version )['dir'] . '.tmp-';
+		$up   = dirname( self::base( $version )['dir'] );
+		foreach ( array_merge( (array) glob( $up . '/base-*.tmp-*', GLOB_ONLYDIR ), (array) glob( $up . '/base-*.borrar-*', GLOB_ONLYDIR ) ) as $orphan ) {
+			$orphan = (string) $orphan;
+			if ( 0 === strpos( $orphan, $mine ) || $now - (int) @filemtime( $orphan ) > self::STALE_TMP ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				self::rmdir( $orphan );
+			}
+		}
+	}
+
+	/**
+	 * La carpeta tiene exactamente lo esperado (ruta → tamaño), y lo esperado cubre el índice: cada original publicado del
+	 * núcleo (salvo PHP e idiomas) y cada original de PRO y de los módulos que se sirve. '' si está bien; si no, qué falta.
+	 */
+	private static function verify( string $dir, array $expected ): string {
+		foreach ( self::index() as $original => $new ) {
+			if ( 0 === strpos( $original, 'motor/' ) ? is_string( $new ) && ! preg_match( self::EXECUTABLE, $original ) && ! preg_match( self::EXECUTABLE, $new ) && 0 !== strpos( $original, 'motor/languages/' ) && ! isset( $expected[ $original ] ) : self::deployable_extra( $original ) && ! isset( $expected[ 'p/' . $original ] ) ) {
+				return 'no se copió ' . $original;
+			}
+		}
+		$count = 0;
+		if ( is_dir( $dir ) ) {
+			$it = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ) );
+			foreach ( $it as $f ) {
+				$rel = str_replace( '\\', '/', substr( (string) $f, strlen( $dir ) + 1 ) );
+				if ( '.listo' === $rel || '.retirar' === $rel ) {
+					continue;
+				}
+				if ( ! isset( $expected[ $rel ] ) || $f->getSize() !== $expected[ $rel ] ) {
+					return ( isset( $expected[ $rel ] ) ? 'tamaño distinto en ' : 'sobra ' ) . $rel;
+				}
+				++$count;
+			}
+		}
+		return count( $expected ) === $count ? '' : 'faltan ' . ( count( $expected ) - $count ) . ' archivos';
+	}
+
+	/**
+	 * ¿La carpeta desplegada sigue entera? (lo comprueba «Salud del sitio» contra el recuento de `.listo`). Si no, se
+	 * quita `.listo` y la petición siguiente la vuelve a desplegar (mientras tanto, los originales salen por PHP).
+	 *
+	 * @return bool|null null si no hay recuento que comparar (despliegue de una versión anterior o sin desplegar).
+	 */
+	public static function deployed_ok(): ?bool {
+		$dir   = self::base()['dir'];
+		$stamp = json_decode( (string) @file_get_contents( $dir . '/.listo' ), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+		if ( ! is_array( $stamp ) || ! isset( $stamp['files'], $stamp['bytes'] ) ) {
+			return null;
+		}
+		$files = 0;
+		$bytes = 0;
+		$it    = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ) );
+		foreach ( $it as $f ) {
+			if ( ! in_array( $f->getFilename(), array( '.listo', '.retirar' ), true ) || dirname( (string) $f ) !== $dir ) {
+				++$files;
+				$bytes += (int) $f->getSize();
+			}
+		}
+		if ( (int) $stamp['files'] === $files && (int) $stamp['bytes'] === $bytes ) {
+			return true;
+		}
+		@unlink( $dir . '/.listo' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		return false;
 	}
 
 	/**
@@ -575,7 +766,7 @@ final class Package {
 		$wait = false;
 		foreach ( (array) glob( dirname( self::base()['dir'] ) . '/base-*', GLOB_ONLYDIR ) as $dir ) {
 			$dir = (string) $dir;
-			if ( $dir === $keep || preg_match( '/\.(tmp-\d+|lock)$/', $dir ) ) {
+			if ( $dir === $keep || preg_match( '/\.(tmp|borrar)-[\w-]+$/', $dir ) ) {
 				continue;
 			}
 			$mark = $dir . '/.retirar';
@@ -597,18 +788,35 @@ final class Package {
 	public static function cleanup( ?int $now = null ): void {
 		$now  = $now ?? time();
 		$wait = false;
-		// Temporales de un despliegue cortado hace más de una hora (el que está en curso lleva su cerrojo y es reciente).
-		foreach ( (array) glob( dirname( self::base()['dir'] ) . '/base-*.tmp-*', GLOB_ONLYDIR ) as $orphan ) {
-			if ( $now - (int) @filemtime( (string) $orphan ) > 3600 ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		// Temporales de un despliegue cortado hace más de una hora (el que está en curso es reciente).
+		$up = dirname( self::base()['dir'] );
+		foreach ( array_merge( (array) glob( $up . '/base-*.tmp-*', GLOB_ONLYDIR ), (array) glob( $up . '/base-*.borrar-*', GLOB_ONLYDIR ) ) as $orphan ) {
+			if ( $now - (int) @filemtime( (string) $orphan ) > self::STALE_TMP ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 				self::rmdir( (string) $orphan );
 			}
 		}
-		foreach ( (array) glob( dirname( self::base()['dir'] ) . '/base-*/.retirar' ) as $mark ) {
-			if ( $now - (int) @file_get_contents( (string) $mark ) >= self::RETIRE_AFTER ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
-				self::rmdir( dirname( (string) $mark ) );
-			} else {
-				$wait = true;
+		foreach ( (array) glob( $up . '/base-*/.retirar' ) as $mark ) {
+			$dir = dirname( (string) $mark );
+			if ( preg_match( '/\.(tmp|borrar)-[\w-]+$/', $dir ) ) {
+				continue;
 			}
+			if ( $now - (int) @file_get_contents( (string) $mark ) < self::RETIRE_AFTER ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+				$wait = true;
+				continue;
+			}
+			// Con el cerrojo de su versión y mirando otra vez la marca: una petición que la vuelve a usar la desmarca con el
+			// mismo cerrojo (`unretire()`), así nunca se borra una carpeta en uso (P-5). Se aparta de una vez antes de borrarla.
+			$h = self::lock( substr( basename( $dir ), strlen( basename( self::BASE ) ) ) );
+			if ( ! $h ) {
+				$wait = true;
+				continue;
+			}
+			clearstatcache();
+			if ( is_file( (string) $mark ) ) {
+				$gone = $dir . '.borrar-' . self::token();
+				self::rmdir( @rename( $dir, $gone ) ? $gone : $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			}
+			self::unlock( $h );
 		}
 		if ( $wait && function_exists( 'wp_schedule_single_event' ) ) {
 			wp_schedule_single_event( $now + 3600, self::CLEANUP_HOOK );
@@ -800,7 +1008,10 @@ final class Package {
 		$status = 'good';
 		$lines  = array();
 		if ( 'off' === self::mode() || self::$fallback ) {
-			if ( self::deployed() ) {
+			if ( self::deployed() && false === self::deployed_ok() ) {
+				$status  = 'critical';
+				$lines[] = 'A la copia de los archivos originales del constructor le faltan archivos (alguien los borró): se vuelve a preparar en la próxima visita.';
+			} elseif ( self::deployed() ) {
 				$lines[] = 'Los archivos originales del constructor están listos en ' . self::base()['dir'] . '.';
 			} else {
 				$status  = 'critical';
