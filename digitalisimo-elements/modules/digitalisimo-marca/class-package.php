@@ -98,6 +98,7 @@ final class Package {
 		self::$mode     = $mode;
 		self::$entries   = null;
 		self::$published = null;
+		self::$buffer    = false;
 		self::$fallback  = $fallback;
 		self::$error    = '';
 	}
@@ -206,12 +207,17 @@ final class Package {
 		add_filter( 'load_translation_file', array( __CLASS__, 'php_translation_file' ), 10, 2 );
 		add_action( 'upgrader_process_complete', array( __CLASS__, 'after_update' ), 20, 2 );
 		// Marca apagada: el núcleo calcula ELEMENTOR_URL al incluirse (antes de este filtro), así que lo que arma con
-		// `urls.assets` de su configuración (los trozos de webpack, las librerías) apuntaría a las copias transformadas.
-		// La salida del front, del escritorio y de AJAX lleva la URL de los originales desplegados.
+		// `urls.assets` de su configuración (los trozos de webpack, las librerías) apuntaría a las copias transformadas. Se
+		// corrige en su origen, en la configuración del front, del escritorio, del editor y de la consola (revisión F3-2):
+		// así el escritorio y admin-ajax no necesitan búfer (lo que el editor vuelve a guardar no se reescribe). El HTML del
+		// front pasa además por un búfer entero (URL sueltas y la palabra enmascarada).
 		if ( 'off' === self::mode() ) {
+			add_filter( 'elementor/frontend/assets_url', array( __CLASS__, 'off_assets_url' ), 999 );
+			foreach ( array( 'elementor/frontend/localize_settings', 'elementor/common/localize_settings', 'elementor/editor/localize_settings', 'elementor/admin/localize_settings' ) as $hook ) {
+				add_filter( $hook, array( __CLASS__, 'off_settings' ), 999 );
+			}
 			add_action( 'template_redirect', array( __CLASS__, 'start_off_buffer' ), 0 );
-			add_action( 'admin_init', array( __CLASS__, 'start_off_buffer' ), PHP_INT_MIN );
-			// La API REST no pasa por esos búferes (P-3): lo que arma con `ELEMENTOR_ASSETS_URL` también va a los originales.
+			// La API REST no pasa por el búfer (P-3): lo que arma con `ELEMENTOR_ASSETS_URL` también va a los originales.
 			add_filter( 'rest_pre_echo_response', array( __CLASS__, 'off_rest' ), 999, 3 );
 		}
 		// El JS transformado abre la vista previa del editor con `dg-preview` (D-12): se traduce antes de que el núcleo
@@ -377,57 +383,45 @@ final class Package {
 		return $ok;
 	}
 
-	/** Tamaño de bloque del búfer de la marca apagada: la respuesta sale por partes, nunca entera en memoria (I-7). */
-	const CHUNK = 65536;
-	/** @var string el final de un bloque que puede ser el comienzo de una URL: va con el bloque siguiente */
-	private static $carry = '';
-	/** @var bool|null ¿la respuesta en curso es texto? */
-	private static $textual = null;
-
+	/**
+	 * El búfer de la marca apagada, sólo en el front y uno por petición, entero (revisión F3-2: por bloques desordenaba y
+	 * perdía bytes cuando otro búfer de más arriba junta la página en `shutdown`, con búferes anidados y con
+	 * `ob_end_clean`). El escritorio y admin-ajax no llevan búfer: lo que necesitan (`urls.assets`) se corrige en su
+	 * origen (`off_settings()`), y así nada de lo que el editor vuelve a guardar se reescribe.
+	 */
 	public static function start_off_buffer(): void {
 		// También sin la copia desplegada (P-1): entonces las URL de lo que cambió van por PHP.
-		if ( 'off' !== self::mode() || self::cli() ) {
+		if ( self::$buffer || 'off' !== self::mode() || self::cli() || ( function_exists( 'is_admin' ) && is_admin() ) || ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) ) {
 			return;
 		}
 		if ( in_array( (string) ( $GLOBALS['pagenow'] ?? '' ), self::OFF_SKIP, true ) ) {
 			return;
 		}
-		self::$carry   = '';
-		self::$textual = null;
-		ob_start( array( __CLASS__, 'off_chunk' ), self::CHUNK );
+		self::$buffer = true;
+		ob_start( array( __CLASS__, 'off_urls' ) );
+	}
+
+	/** @var bool ¿ya empezó el búfer de esta petición? (guarda de reentrada) */
+	private static $buffer = false;
+
+	/** `elementor/frontend/assets_url`: la carpeta de los originales (copia desplegada o por PHP). */
+	public static function off_assets_url( $url ) {
+		return is_string( $url ) && 'off' === self::mode() ? self::off_text( $url ) : $url;
 	}
 
 	/**
-	 * El búfer por bloques (I-7): cada bloque sale en cuanto llega a `CHUNK`, salvo su final desde el último separador
-	 * (comillas, espacio, `<`, `>`, paréntesis), que puede ser una URL cortada y va con el bloque siguiente. Una URL o la
-	 * palabra enmascarada nunca llevan separadores. Una respuesta que no es texto sale tal cual.
+	 * Configuración del núcleo para el JS (`urls`): sus URL de `…/motor/assets/` (la carpeta, de donde webpack arma sus
+	 * trozos, y los archivos que cambiaron) a los originales. Sólo `urls`: el resto (documentos, ajustes) es del cliente.
+	 *
+	 * @param mixed $settings
+	 * @return mixed
 	 */
-	public static function off_chunk( $buffer, $phase = PHP_OUTPUT_HANDLER_FINAL ) {
-		if ( $phase & PHP_OUTPUT_HANDLER_START ) {
-			self::$carry   = '';
-			self::$textual = null;
+	public static function off_settings( $settings ) {
+		if ( 'off' !== self::mode() || ! is_array( $settings ) || ! isset( $settings['urls'] ) || '' === self::plugin_url() ) {
+			return $settings;
 		}
-		$text        = self::$carry . (string) $buffer;
-		self::$carry = '';
-		if ( $phase & PHP_OUTPUT_HANDLER_CLEAN ) {
-			// ob_clean: se descarta lo que había en el búfer, pero lo guardado de un bloque anterior ya era salida.
-			self::$carry = substr( $text, 0, strlen( $text ) - strlen( (string) $buffer ) );
-			return '';
-		}
-		if ( null === self::$textual ) {
-			self::$textual = self::textual_response();
-		}
-		if ( ! self::$textual || '' === $text ) {
-			return $text;
-		}
-		if ( ! ( $phase & ( PHP_OUTPUT_HANDLER_FINAL | PHP_OUTPUT_HANDLER_FLUSH ) ) ) {
-			$tail = strcspn( strrev( $text ), " \t\r\n\"'<>()" );
-			if ( $tail > 0 && $tail <= self::CHUNK ) {
-				self::$carry = substr( $text, -$tail );
-				$text        = (string) substr( $text, 0, -$tail );
-			}
-		}
-		return self::off_text( $text );
+		$settings['urls'] = self::off_deep( $settings['urls'], self::plugin_url() . 'motor/assets/', 0 );
+		return $settings;
 	}
 
 	/**
@@ -468,10 +462,16 @@ final class Package {
 		if ( false !== strpos( $out, '&#101;lementor' ) ) {
 			$out = str_replace( '&#101;lementor', 'elementor', $out );
 		}
+		$from = self::plugin_url() . 'motor/assets/';
+		// URL guardadas con la carpeta del repositorio (`…/elementor/assets/`, p. ej. la imagen de relleno en
+		// `_elementor_data`): en el paquete la carpeta es `motor/` (revisión F3-2).
+		$legacy = self::plugin_url() . 'elementor/assets/';
+		if ( '' !== self::plugin_url() && ( false !== strpos( $out, $legacy ) || false !== strpos( $out, str_replace( '/', '\\/', $legacy ) ) ) ) {
+			$out = str_replace( array( $legacy, str_replace( '/', '\\/', $legacy ) ), array( $from, str_replace( '/', '\\/', $from ) ), $out );
+		}
 		if ( false === strpos( $out, 'motor' ) ) {
 			return $out;
 		}
-		$from = self::plugin_url() . 'motor/assets/';
 		// Cada URL de un archivo que cambió, y la carpeta suelta (`urls.assets`, de donde webpack arma sus trozos), a los
 		// originales (la copia desplegada o, sin ella, por PHP, P-1); lo que no cambió es igual en el plugin y sale de ahí.
 		foreach ( array( false, true ) as $escaped ) {

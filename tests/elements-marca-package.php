@@ -172,6 +172,12 @@ function current_user_can( $c ) {
 function esc_html( $s ) {
 	return $s;
 }
+function is_admin() {
+	return ! empty( $GLOBALS['is_admin'] );
+}
+function wp_doing_ajax() {
+	return false;
+}
 function trailingslashit( $s ) {
 	return rtrim( $s, '/' ) . '/';
 }
@@ -252,24 +258,79 @@ check( $level === ob_get_level(), 'K3 (I-7) sin búfer en admin-post, async-uplo
 $GLOBALS['pagenow'] = 'index.php';
 Package::start_off_buffer();
 check( $level + 1 === ob_get_level(), 'K3 (I-7) en las demás pantallas, sí' );
-$bs = ob_get_status();
-check( ( $bs['chunk_size'] ?? 0 ) > 0, 'K3 (I-7, revisión F3) el búfer sale por bloques, nunca la respuesta entera en memoria', $bs );
-// Una respuesta grande: el búfer nunca crece más allá de un bloque, y una URL cortada entre dos bloques se reescribe igual.
-$big   = 0;
-$link  = '<link href="' . $u . 'motor/assets/css/frontend.min.css?ver=1">';
-$parts = array( str_repeat( 'a', 65530 ) . ' ' . substr( $link, 0, 40 ), substr( $link, 40 ), str_repeat( ' b', 50000 ), str_repeat( 'c', 1000 ) . '&#101;lementor-shape' );
-ob_start();
-ob_start( array( Package::class, 'off_chunk' ), Package::CHUNK );
-foreach ( array_merge( $parts, $parts, $parts ) as $piece ) {
-	echo $piece; // phpcs:ignore
-	$big = max( $big, (int) ob_get_length() );
-}
-ob_end_flush();
-$got  = (string) ob_get_clean();
-$want = Package::off_text( implode( '', array_merge( $parts, $parts, $parts ) ) );
-check( $want === $got && 3 === substr_count( $got, Package::base()['url'] . '/motor/assets/css/frontend.min.css?ver=1' ) && 3 === substr_count( $got, 'elementor-shape' ), 'K3 (I-7) por bloques: el mismo resultado que de una vez, también con la URL cortada entre bloques', strlen( $got ) . ' / ' . strlen( $want ) );
-check( $big < 3 * Package::CHUNK, 'K3 (I-7) el búfer nunca junta la respuesta entera', $big );
 ob_end_clean();
+// Revisión F3-2 (hallazgo 1, sondas del revisor): el búfer nunca desordena ni pierde bytes.
+$page = '<html><head>INICIO</head><body><link href="' . $u . 'motor/assets/css/frontend.min.css?ver=1">';
+for ( $i = 0; strlen( $page ) < 200000; $i++ ) {
+	$page .= '<p>parrafo ' . $i . '</p>' . "\n";
+}
+$page .= 'FINAL</body></html>';
+$want = Package::off_text( $page );
+$run1 = static function ( $start ) use ( $page ) {
+	ob_start();
+	$base = ob_get_level();
+	ob_start(); // el fragmento «final_output» de un tema o plugin: ob_start() al cargar…
+	$start();
+	foreach ( str_split( $page, 777 ) as $p ) {
+		echo $p; // phpcs:ignore
+	}
+	$final  = ''; // …y en shutdown, prioridad 0, junta los niveles con ob_get_clean().
+	$levels = ob_get_level() - $base;
+	for ( $i = 0; $i < $levels; $i++ ) {
+		$final .= ob_get_clean();
+	}
+	echo $final; // phpcs:ignore
+	return (string) ob_get_clean();
+};
+$GLOBALS['pagenow'] = 'index.php';
+Package::reset( null, 'off' );
+$out1 = $run1( static function () { Package::start_off_buffer(); } );
+// ob_get_clean() devuelve el búfer sin pasar por su manejador (así es PHP): la página sale entera y en orden, tal cual;
+// lo que importa (`urls.assets`, los scripts y hojas encolados) ya se corrigió en su origen.
+check( $page === $out1 || $want === $out1, 'K3 (F3-2) con el fragmento «final_output» (ob_get_clean por niveles en shutdown), la página sale entera y en orden', strlen( $page ) . ' / ' . strlen( $out1 ) . ' · ' . substr( $out1, 0, 40 ) );
+ob_start();
+Package::reset( null, 'off' );
+Package::start_off_buffer();
+echo $page; // phpcs:ignore
+ob_end_flush();
+$out2 = (string) ob_get_clean();
+check( $want === $out2, 'K3 (F3-2) sin nadie arriba, la página entera pasa por el búfer y sale reescrita' );
+// template_redirect y admin_init en la misma petición (o el gancho disparado dos veces): un solo búfer.
+Package::reset( null, 'off' );
+$lv = ob_get_level();
+Package::start_off_buffer();
+Package::start_off_buffer();
+$nested = ob_get_level() - $lv;
+while ( ob_get_level() > $lv ) {
+	ob_end_clean();
+}
+check( 1 === $nested, 'K3 (F3-2) guarda de reentrada: nunca dos búferes de la marca anidados', $nested );
+// ob_end_clean de quien está arriba descarta todo, como con cualquier búfer entero (nada de restos sueltos).
+Package::reset( null, 'off' );
+ob_start();
+Package::start_off_buffer();
+echo str_repeat( 'a ', 40000 ) . str_repeat( 'X', 20 ); // phpcs:ignore
+ob_end_clean();
+echo 'FIN'; // phpcs:ignore
+$c = (string) ob_get_clean();
+check( 'FIN' === $c, 'K3 (F3-2) ob_end_clean tras escribir más de 64 KB: no quedan bytes sueltos', strlen( $c ) );
+// El escritorio y admin-ajax no llevan búfer (lo que el editor vuelve a guardar no se reescribe): `urls.assets` se
+// corrige en la configuración del núcleo.
+Package::reset( null, 'off' );
+$GLOBALS['is_admin'] = true;
+$lv = ob_get_level();
+Package::start_off_buffer();
+$adm = ob_get_level() - $lv;
+while ( ob_get_level() > $lv ) {
+	ob_end_clean();
+}
+$GLOBALS['is_admin'] = false;
+$cfg5 = method_exists( Package::class, 'off_settings' ) ? Package::off_settings( array( 'urls' => array( 'assets' => $u . 'motor/assets/', 'ajaxurl' => 'https://ensayo.test/wp-admin/admin-ajax.php' ), 'document' => array( 'img' => $u . 'motor/assets/css/frontend.min.css' ) ) ) : array();
+check( 0 === $adm && ( $cfg5['urls']['assets'] ?? '' ) === Package::base()['url'] . '/motor/assets/' && $u . 'motor/assets/css/frontend.min.css' === ( $cfg5['document']['img'] ?? '' ), 'K3 (F3-2, punto 5) sin búfer en el escritorio ni en admin-ajax; `urls` de la configuración a los originales, y nada más de la configuración', array( $adm, $cfg5 ) );
+check( method_exists( Package::class, 'off_assets_url' ) && Package::base()['url'] . '/motor/assets/' === Package::off_assets_url( $u . 'motor/assets/' ), 'K3 (F3-2) `elementor/frontend/assets_url`: la carpeta de los originales' );
+// URL guardadas con la carpeta del repositorio (`…/elementor/assets/` en `_elementor_data`): en el paquete es `motor/`.
+$leg = Package::off_text( '<img src="' . $u . 'elementor/assets/images/x.png"><link href="' . $u . 'elementor/assets/css/frontend.min.css">' );
+check( false !== strpos( $leg, 'src="' . $u . 'motor/assets/images/x.png"' ) && false !== strpos( $leg, Package::base()['url'] . '/motor/assets/css/frontend.min.css' ), 'K3 (F3-2) una URL guardada con `elementor/assets/` sale con `motor/` (o a los originales si cambió), nunca 404', $leg );
 check( ! Package::textual_response( array( 'Content-Type: application/octet-stream' ) ) && ! Package::textual_response( array( 'Content-Type: application/json', 'Content-Disposition: attachment; filename=dg-1.json' ) ) && Package::textual_response( array( 'Content-Type: application/json; charset=UTF-8' ) ) && Package::textual_response( array( 'Content-Type: text/html; charset=UTF-8' ) ) && Package::textual_response( array() ), 'K3 (I-7) sólo se reescriben respuestas de texto (HTML, JSON, JS, XML), nunca un adjunto ni un binario' );
 
 // K4 -------------------------------------------------------------------------------------------------------------------
