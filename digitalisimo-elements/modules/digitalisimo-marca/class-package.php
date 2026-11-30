@@ -204,6 +204,8 @@ final class Package {
 		if ( 'off' === self::mode() ) {
 			add_action( 'template_redirect', array( __CLASS__, 'start_off_buffer' ), 0 );
 			add_action( 'admin_init', array( __CLASS__, 'start_off_buffer' ), PHP_INT_MIN );
+			// La API REST no pasa por esos búferes (P-3): lo que arma con `ELEMENTOR_ASSETS_URL` también va a los originales.
+			add_filter( 'rest_pre_echo_response', array( __CLASS__, 'off_rest' ), 999, 3 );
 		}
 		// El JS transformado abre la vista previa del editor con `dg-preview` (D-12): se traduce antes de que el núcleo
 		// mire la petición.
@@ -486,6 +488,56 @@ final class Package {
 	/** URL del original de `$rel` (`motor/…` o `p/…`): en la copia desplegada o, sin ella, por PHP. */
 	private static function origin_url( string $rel ): string {
 		return self::streaming() ? self::stream_url( $rel ) : self::base()['url'] . '/' . $rel;
+	}
+
+	/**
+	 * Respuestas REST con la marca apagada (P-3): cada cadena con una URL de `…/motor/assets/` que cambió va a los
+	 * originales, como en el HTML. Nunca con `context=edit` (datos en bruto que el cliente vuelve a guardar: no se escribe
+	 * en su contenido una URL de uploads), y la palabra enmascarada no se toca (es contenido del cliente).
+	 *
+	 * @param mixed $result
+	 * @param mixed $server
+	 * @param mixed $request
+	 * @return mixed
+	 */
+	public static function off_rest( $result, $server = null, $request = null ) {
+		if ( 'off' !== self::mode() || ( is_object( $request ) && method_exists( $request, 'get_param' ) && 'edit' === $request->get_param( 'context' ) ) ) {
+			return $result;
+		}
+		$from = self::plugin_url() . 'motor/assets/';
+		return '' === self::plugin_url() ? $result : self::off_deep( $result, $from, 0 );
+	}
+
+	/**
+	 * @param mixed $value
+	 * @return mixed
+	 */
+	private static function off_deep( $value, string $from, int $depth ) {
+		if ( is_string( $value ) ) {
+			return false !== strpos( $value, $from ) || false !== strpos( $value, str_replace( '/', '\\/', $from ) ) ? self::off_urls_only( $value ) : $value;
+		}
+		if ( $depth > 64 ) {
+			return $value;
+		}
+		if ( is_array( $value ) ) {
+			foreach ( $value as $key => $item ) {
+				$value[ $key ] = self::off_deep( $item, $from, $depth + 1 );
+			}
+		} elseif ( $value instanceof \stdClass ) {
+			foreach ( get_object_vars( $value ) as $key => $item ) {
+				$value->$key = self::off_deep( $item, $from, $depth + 1 );
+			}
+		}
+		return $value;
+	}
+
+	/** `off_text()` sin devolver la palabra enmascarada. */
+	private static function off_urls_only( string $text ): string {
+		$parts = explode( '&#101;lementor', $text );
+		foreach ( $parts as $i => $part ) {
+			$parts[ $i ] = self::off_text( $part );
+		}
+		return implode( '&#101;lementor', $parts );
 	}
 
 	/** ¿Salen los originales por PHP en esta petición? (marca apagada sin la copia desplegada) */

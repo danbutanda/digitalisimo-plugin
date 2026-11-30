@@ -200,6 +200,30 @@ $cfg = 'var c = {"urls":{"assets":"https:\\/\\/ensayo.test\\/wp-content\\/plugin
 $off = Package::off_urls( $cfg );
 check( false !== strpos( $off, 'uploads\\/digitalisimo-elements\\/base-9.9.9\\/motor\\/assets\\/' ) && false !== strpos( $off, 'uploads/digitalisimo-elements/base-9.9.9/motor/assets/js/frontend.min.js' ), 'K3 con la marca apagada, la configuración (urls.assets, también con \\/) y lo que cambió apuntan a los originales', $off );
 check( false !== strpos( $off, 'src="https://ensayo.test/wp-content/plugins/digitalisimo-elements/motor/assets/images/x.png"' ), 'K3 lo que no cambió (igual en el plugin) sale del plugin: nada que reescribir en el contenido', $off );
+// P-3 (revisión F3): la API REST no pasa por el búfer; lo que arma con ELEMENTOR_ASSETS_URL también va a los originales.
+$u = 'https://ensayo.test/wp-content/plugins/digitalisimo-elements/';
+$view = new class() {
+	public function get_param( $k ) {
+		return 'view';
+	}
+};
+$edit = new class() {
+	public function get_param( $k ) {
+		return 'edit';
+	}
+};
+$rest = array(
+	'icono'  => $u . 'motor/assets/css/frontend.min.css',
+	'obj'    => (object) array( 'js' => array( $u . 'motor/assets/js/frontend.min.js' ) ),
+	'igual'  => $u . 'motor/assets/images/x.png',
+	'n'      => 5,
+	'cliente' => '<svg class="&#101;lementor-x">',
+);
+$r3 = method_exists( Package::class, 'off_rest' ) ? Package::off_rest( $rest, null, $view ) : $rest;
+$b3 = Package::base()['url'];
+check( $b3 . '/motor/assets/css/frontend.min.css' === $r3['icono'] && array( $b3 . '/motor/assets/js/frontend.min.js' ) === $r3['obj']->js && $u . 'motor/assets/images/x.png' === $r3['igual'] && 5 === $r3['n'] && '<svg class="&#101;lementor-x">' === $r3['cliente'], 'K3 (P-3) REST con la marca apagada: las URL de lo que cambió, a los originales (también en objetos); lo demás y el contenido, igual', $r3 );
+$e3 = method_exists( Package::class, 'off_rest' ) ? Package::off_rest( array( 'icono' => $u . 'motor/assets/css/frontend.min.css' ), null, $edit ) : null;
+check( is_array( $e3 ) && $u . 'motor/assets/css/frontend.min.css' === $e3['icono'], 'K3 (P-3) con context=edit (datos que se vuelven a guardar) no se toca nada' );
 $base = Package::base()['dir'];
 check( false !== strpos( $base, '/uploads/digitalisimo-elements/base-9.9.9' ) && '.elementor-widget{color:red}.elementor-kit-1 a{background:url(../images/x.png)}' === @file_get_contents( $base . '/motor/assets/css/frontend.min.css' ) && is_file( $base . '/motor/assets/lib/eicons/css/elementor-icons.min.css' ) && is_file( $base . '/motor/assets/images/x.png' ) && is_file( $base . '/motor/assets/lib/eicons/fonts/eicons.woff2' ) && ! is_file( $base . '/motor/elementor.php' ), 'K3 el árbol del núcleo sin PHP, con los originales y lo que no cambió' );
 check( '.elementor-x{background:url(https://ensayo.test/wp-content/plugins/digitalisimo-elements/assets/images/y.png)}' === @file_get_contents( $base . '/p/assets/css/widget-x.min.css' ), 'K3 los originales de PRO con sus url() hacia el plugin', @file_get_contents( $base . '/p/assets/css/widget-x.min.css' ) );
