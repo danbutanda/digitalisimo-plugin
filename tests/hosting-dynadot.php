@@ -13,7 +13,8 @@
 //   D6  «Probar conexión» consulta el saldo (nonce y permiso);
 //   D7  la herramienta MCP de ajustes lee y cambia el registrador, nunca la clave;
 //   D8  Namecheap sin cambios con los ajustes de siempre (ni una llamada a Dynadot);
-//   D9  precios diarios con el costo del registrador de cada extensión.
+//   D9  precios diarios con el costo del registrador de cada extensión;
+//   D12 la batería real del sandbox de Dynadot (2026-11-30) grabada como respuestas.
 // Uso: php tests/hosting-dynadot.php
 namespace Automattic\WooCommerce\StoreApi\Exceptions {
 	class RouteException extends \Exception {
@@ -391,6 +392,72 @@ check( 0 === strpos( Digitalisimo_Hosting_Dynadot::endpoint(), 'https://api.dyna
 define( 'DIGITALISIMO_DYNADOT_SANDBOX', true );
 Digitalisimo_Hosting_Registrars::make( 'dynadot' )->check( 'prueba.mx' );
 check( end( $GLOBALS['dd']['calls'] )['sandbox'], 'D10 con DIGITALISIMO_DYNADOT_SANDBOX todo va a api-sandbox.dynadot.com (para una prueba real controlada con la «Sandbox Key»)' );
+// Respuesta REAL del sandbox (2026-11-29) con una clave que no es la «Sandbox Key»: otro envoltorio («Response», no
+// «GetAccountBalanceResponse») y sin Status. Tiene que ser «auth» en todos los comandos: nunca saldo 0, ni «libre», ni
+// «no es nuestro» (domain_info), que dejarían seguir una venta con una clave rechazada.
+$sb = Digitalisimo_Hosting_Registrars::make( 'dynadot' );
+replay( 'sandbox-invalid-key' );
+$b = $sb->balance();
+check( 'auth' === $b['kind'] && ! isset( $b['value'] ) && 'Dynadot: invalid key' === $b['message'] && end( $GLOBALS['dd']['calls'] )['sandbox'], 'D10 sandbox real: «invalid key» en {"Response":{…}} sin Status es «auth» en el saldo (no saldo 0)' );
+check( 'auth' === $sb->check( 'prueba.mx' )['kind'], 'D10 sandbox real: «invalid key» es «auth» en la búsqueda' );
+$i = $sb->info( 'google.com' );
+check( 'auth' === $i['kind'] && ! isset( $i['ours'] ), 'D10 sandbox real: «invalid key» en domain_info detiene («auth»), no lo da por ajeno' );
+$GLOBALS['dd']['replay'] = '';
+
+// ── D12. Batería REAL en el sandbox de Dynadot (2026-11-30, api-sandbox.dynadot.com con la «Sandbox Key», sin la clave) ─
+// Cada comando contesta con su respuesta grabada en tests/fixtures/dynadot/sandbox-*.json (tld_price recortado a 5
+// extensiones). Sigue definida DIGITALISIMO_DYNADOT_SANDBOX (D10).
+store();
+$sb = Digitalisimo_Hosting_Registrars::make( 'dynadot' );
+$sbd = 'digitalisimo-sbx-11300019.com';
+$GLOBALS['dd']['replay'] = array( 'get_account_balance' => 'sandbox-balance', 'tld_price' => 'sandbox-tld_price', 'search' => 'sandbox-search-libre' );
+$b = $sb->balance();
+check( 'ok' === $b['kind'] && 10000.0 === $b['value'] && end( $GLOBALS['dd']['calls'] )['sandbox'], 'D12 sandbox: saldo de prueba 10000.00 USD (ResponseCode entero 0, BalanceList con 10 monedas)' );
+$r = $sb->check( $sbd );
+check( 'ok' === $r['kind'] && true === $r['available'] && false === $r['premium'] && 30.0 === $r['register_usd'] && 50.0 === $r['renew_usd'], 'D12 sandbox: .com libre a 30.00 y renovación 50.00, igual que su tld_price (no premium)' );
+check( 79.0 === $sb->price( 'com', 'TRANSFER' )['value'] && 20.0 === $sb->price( 'lat', 'REGISTER' )['value'] && 72.0 === $sb->price( 'com.mx', 'TRANSFER' )['value'], 'D12 sandbox: tld_price real (Register, Renew, Transfer por extensión)' );
+$GLOBALS['dd']['replay']['search'] = 'sandbox-search-ocupado';
+$r = $sb->check( 'google.com' );
+check( 'ok' === $r['kind'] && false === $r['available'], 'D12 sandbox: google.com ocupado (Available «no», sin Price)' );
+$GLOBALS['dd']['replay'] = array( 'create_contact' => 'sandbox-create_contact', 'register' => 'sandbox-register' );
+$contact = array( 'FirstName' => 'Prueba', 'LastName' => 'Sandbox', 'OrganizationName' => 'Digitalisimo Pruebas', 'EmailAddress' => 'prueba@example.com', 'Phone' => '+52.8440000000', 'Address1' => 'Calle Falsa 123', 'City' => 'Saltillo', 'StateProvince' => 'Coahuila', 'PostalCode' => '25000', 'Country' => 'MX' );
+$r = $sb->create( $sbd, $contact, 1 );
+$reg = dd_calls( 'register' )[0]['params'] ?? array();
+check( 'ok' === $r['kind'] && '4107' === $r['contact_id'] && 1827555615 === $r['expires'], 'D12 sandbox: create_contact da ContactId ENTERO 4107 (no 0) y register «success» con Expiration en milisegundos' );
+check( '4107' === ( $reg['registrant_contact'] ?? '' ) && '4107' === ( $reg['admin_contact'] ?? '' ) && '4107' === ( $reg['technical_contact'] ?? '' ) && '4107' === ( $reg['billing_contact'] ?? '' ) && 'USD' === ( $reg['currency'] ?? '' ), 'D12 sandbox: el registro lleva el contacto del cliente en los cuatro papeles' );
+$GLOBALS['dd']['replay'] = array( 'domain_info' => 'sandbox-domain_info-propio' );
+$i = $sb->info( $sbd );
+check( 'ok' === $i['kind'] && true === $i['ours'] && 1827555615 === $i['expires'] && 1796019615 === $i['created'], 'D12 sandbox: domain_info del registrado (Expiration y Registration en milisegundos, como texto)' );
+$GLOBALS['dd']['replay'] = array( 'domain_info' => 'sandbox-domain_info-ajeno' );
+$i = $sb->info( 'google.com' );
+check( 'ok' === $i['kind'] && false === $i['ours'], 'D12 sandbox: domain_info de un ajeno («could not find domain in your account») no es nuestro' );
+$GLOBALS['dd']['calls'] = array();
+$GLOBALS['dd']['replay'] = array( 'server_list' => 'sandbox-server_list', 'add_ns' => 'sandbox-add_ns', 'set_ns' => 'sandbox-set_ns' );
+$r = $sb->set_dns( 'digitalisimo-sbx-11300019', 'com', array( 'jon.quicns.cloud', 'lisa.quicns.org' ) );
+$ns = dd_calls( 'set_ns' )[0]['params'] ?? array();
+check( 'ok' === $r['kind'] && array( 'server_list', 'add_ns', 'add_ns', 'set_ns' ) === dd_cmds() && 'jon.quicns.cloud' === ( $ns['ns0'] ?? '' ) && 'lisa.quicns.org' === ( $ns['ns1'] ?? '' ), 'D12 sandbox: server_list (ServerList[] con ServerName), add_ns de los que faltan y set_ns «success»' );
+$GLOBALS['dd']['calls'] = array();
+$GLOBALS['dd']['replay']['add_ns'] = array( 'sandbox-add_ns-repetido', 'sandbox-add_ns-lisa' );
+$r = $sb->set_dns( 'digitalisimo-sbx-11300019', 'com', array( 'jon.quicns.cloud', 'lisa.quicns.org' ) );
+check( 'ok' === $r['kind'] && array( 'server_list', 'add_ns', 'add_ns', 'set_ns' ) === dd_cmds(), 'D12 sandbox: add_ns «… already exists.» no detiene los nameservers (se sigue con el siguiente y con set_ns)' );
+// El «ya existe» de OTRO nameserver no vale: al pedir lisa, «jon… already exists» detiene (sin set_ns).
+$GLOBALS['dd']['calls'] = array();
+$GLOBALS['dd']['replay'] = array( 'server_list' => 'sandbox-server_list', 'add_ns' => array( 'sandbox-add_ns', 'sandbox-add_ns-repetido' ), 'set_ns' => 'sandbox-set_ns' );
+$r = $sb->set_dns( 'digitalisimo-sbx-11300019', 'com', array( 'jon.quicns.cloud', 'lisa.quicns.org' ) );
+check( 'ok' !== $r['kind'] && 0 === dd_count( 'set_ns' ) && false !== strpos( $r['message'], 'jon.quicns.cloud' ), 'D12 add_ns: «jon.quicns.cloud already exists» al pedir lisa.quicns.org NO se toma como hecho' );
+// Un host con palabras que classify() lee como clave, saldo o espera: el «ya existe» se reconoce antes de mirar kind.
+foreach ( array( 'ns1.ip-dns.net' => 'auth', 'fundacion.org' => 'funds', 'balance.mx' => 'funds', 'busyhost.net' => 'transient', 'Jon.QuicNS.Cloud.' => 'api' ) as $host => $kind ) {
+	$ask = rtrim( strtolower( $host ), '.' );
+	$GLOBALS['dd']['calls'] = array();
+	$GLOBALS['dd']['replay'] = array( 'server_list' => 'sandbox-server_list', 'add_ns' => array( array( 'ResponseCode' => '-1', 'Status' => 'error', 'Error' => 'The name server "' . $host . '" already exists.' ) ), 'set_ns' => 'sandbox-set_ns' );
+	$alone = Digitalisimo_Hosting_Dynadot::classify( digi_json( array( 'AddNsResponse' => array( 'ResponseCode' => '-1', 'Status' => 'error', 'Error' => 'The name server "' . $host . '" already exists.' ) ) ) )['kind'];
+	$r = $sb->set_dns( 'digitalisimo-sbx-11300019', 'com', array( $ask ) );
+	check( $kind === $alone && 'ok' === $r['kind'] && array( 'server_list', 'add_ns', 'set_ns' ) === dd_cmds(), 'D12 add_ns: «' . $host . ' already exists» (classify lo da por «' . $alone . '») sigue a set_ns' );
+}
+$GLOBALS['dd']['replay'] = array( 'renew' => 'sandbox-renew' );
+$r = $sb->renew( $sbd, 1 );
+check( 'ok' === $r['kind'] && 'renew' === dd_calls( 'renew' )[0]['cmd'] && '1' === ( dd_calls( 'renew' )[0]['params']['no_renew_if_late_renew_fee_needed'] ?? '' ), 'D12 sandbox: renew «success» (ResponseCode como texto "0") sin recargo por renovación tardía' );
+$GLOBALS['dd']['replay'] = '';
 
 echo "hosting-dynadot: {$GLOBALS['checks']} comprobaciones, todo bien\n";
 }

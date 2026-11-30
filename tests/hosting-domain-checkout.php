@@ -91,7 +91,7 @@ check( $k && 'miempresa.com' === WC()->cart->cart_contents[ $k ]['digitalisimo_d
 update_option( 'digitalisimo_hosting_options', array( 'require_domain_hosting' => 1 ) + get_option( 'digitalisimo_hosting_options' ) );
 check( ! errors(), 'Con «Exigir dominio y hosting juntos», quien ya tiene dominio tampoco queda bloqueado' );
 $ok_items = Digitalisimo_Hosting::cart_item_data( array(), WC()->cart->cart_contents[ $k ] );
-check( 'Dominio (ya lo tengo)' === $ok_items[0]['name'], 'El carrito lo muestra como «Dominio (ya lo tengo)»' );
+check( 'Dominio' === $ok_items[0]['name'] && 'miempresa.com (ya lo tienes)' === $ok_items[0]['value'], 'El carrito lo muestra como «Dominio: miempresa.com (ya lo tienes)»' );
 cart_reset();
 $k = add_to_cart( 14693, array( 'digitalisimo_domain_mode' => 'new', 'digitalisimo_domain' => 'libre-del-todo.com' ), true );
 check( $k && ! isset( WC()->cart->cart_contents[ $k ]['digitalisimo_domain'] ) && preg_grep( '/Elige el dominio de tu plan/', errors() ), '«Dominio nuevo» con texto en el campo de «ya tengo»: se ignora (la línea no lleva dominio y sigue pidiendo el dominio nuevo)' );

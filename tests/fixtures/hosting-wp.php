@@ -217,6 +217,11 @@ class Digi_Test_Item {
 	/** Con una variación ($pid de una variación), el producto es su padre y la variación queda aparte, como en WooCommerce. */
 	public function __construct( $pid, $name, $qty = 1, $meta = array(), $total = null ) { $p = $GLOBALS['products'][ $pid ] ?? null; if ( $p && $p->parent ) { $this->variation = $pid; $pid = $p->parent; } $this->product = $pid; $this->name = $name; $this->qty = $qty; $this->meta = $meta; $this->total = null !== $total ? $total : ( $p ? (float) $p->price * $qty : 0 ); }
 	public function get_total() { return $this->total; }
+	/** Como WC_Order_Item_Product: el importe de la línea se puede cambiar (precio de renovación de hoy). */
+	public $subtotal = null;
+	public function set_total( $t ) { $this->total = (float) $t; } public function set_subtotal( $t ) { $this->subtotal = (float) $t; }
+	/** El IVA de la línea, como lo calcula WooCommerce ($GLOBALS['tax_rate'], 0 por omisión). */
+	public function get_total_tax() { return round( (float) $this->total * (float) ( $GLOBALS['tax_rate'] ?? 0 ), 2 ); }
 	public function get_product_id() { return $this->product; } public function get_variation_id() { return $this->variation; }
 	public function get_quantity() { return $this->qty; } public function get_name() { return $this->name; }
 	public function get_meta( $k ) { return $this->meta[ $k ] ?? ''; }
@@ -254,7 +259,8 @@ class WC_Order {
 	public function get_address( $t ) { return $this->billing; }
 	public function set_address( $a, $t ) { $this->billing = $a; }
 	public function get_item( $id ) { return $this->items[ $id - 1 ] ?? false; }
-	public function add_product( $p, $qty ) { $this->items[] = new Digi_Test_Item( $p->get_id(), $p->get_name(), $qty ); $this->total += (float) $p->get_price(); end( $this->items ); return key( $this->items ) + 1; }
+	/** Como WC_Order::add_product(): con $args['total'] la línea lleva ese importe (sin IVA) en lugar del precio del producto. */
+	public function add_product( $p, $qty, $args = array() ) { $total = isset( $args['total'] ) ? (float) $args['total'] : null; $this->items[] = new Digi_Test_Item( $p->get_id(), $p->get_name(), $qty, array(), $total ); $this->total += null !== $total ? $total : (float) $p->get_price(); end( $this->items ); return key( $this->items ) + 1; }
 	/** Como WC_Order::remove_item(): quita la línea (la clave de get_items()) y su importe del total. */
 	public function remove_item( $key ) { if ( ! isset( $this->items[ $key ] ) ) return false; $this->total -= (float) $this->items[ $key ]->get_total(); unset( $this->items[ $key ] ); return true; }
 	public function set_payment_method( $m ) { $this->method = (string) $m; }
@@ -281,9 +287,13 @@ function digi_order( array $items, array $billing = array() ) {
 class Digi_Test_Countries {
 	public function get_states( $cc ) { return 'MX' === $cc ? array( 'JA' => 'Jalisco', 'CX' => 'Ciudad de M&eacute;xico' ) : array(); }
 	public function get_country_calling_code( $cc ) { return array( 'MX' => '+52', 'US' => '+1' )[ $cc ] ?? ''; }
+	/** Como WooCommerce: Bolivia no usa código postal (oculto y no obligatorio). */
+	public function get_country_locale() { return array( 'BO' => array( 'postcode' => array( 'required' => false, 'hidden' => true ) ) ); }
 }
 class Digi_Test_Mailer { private $emails = null; public function get_emails() { if ( null === $this->emails ) $this->emails = apply_filters( 'woocommerce_email_classes', array() ); return $this->emails; } }
-class Digi_Test_WC { public $countries; public $cart = null; private $mailer; public function __construct() { $this->countries = new Digi_Test_Countries(); $this->mailer = new Digi_Test_Mailer(); } public function mailer() { return $this->mailer; } }
+/** Las formas de pago disponibles (objetos con id y order_button_text), pasadas por su filtro como en WooCommerce. */
+class Digi_Test_Gateways { public $list = array(); public function get_available_payment_gateways() { return apply_filters( 'woocommerce_available_payment_gateways', $this->list ); } }
+class Digi_Test_WC { public $countries; public $cart = null; private $mailer; public $gateways; public $store_api = false; public function __construct() { $this->countries = new Digi_Test_Countries(); $this->mailer = new Digi_Test_Mailer(); $this->gateways = new Digi_Test_Gateways(); } public function mailer() { return $this->mailer; } public function payment_gateways() { return $this->gateways; } public function is_store_api_request() { return $this->store_api; } }
 function WC() { static $wc = null; if ( ! $wc ) $wc = new Digi_Test_WC(); return $wc; }
 class WC_Email {
 	public $id; public $title; public $description; public $customer_email = false; public $placeholders = array(); public $recipient; public $object; public $enabled = 'yes';

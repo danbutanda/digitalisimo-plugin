@@ -185,9 +185,16 @@ check( abs( (int) get_option( 'digitalisimo_hosting_options' )['provision_since'
 class Digi_Test_Cart2 { public function get_cart() { return array( 'a' => array( 'product_id' => 20 ) ); } }
 WC()->cart = new Digi_Test_Cart2();
 $fields = array( 'billing' => array( 'billing_first_name' => array( 'label' => 'Nombre' ), 'billing_address_1' => array( 'label' => 'Dirección' ), 'billing_city' => array( 'label' => 'Ciudad' ) ) );
+// Pedido del propietario del 2026-11-27: un dominio nuevo se registra a nombre del cliente aunque la venta automática esté
+// apagada (se registra a mano con esos datos): con un dominio en el carrito, el pago pide los datos del titular siempre.
 digi_store_settings( array( 'simplify_checkout' => 1, 'provision_enabled' => 0 ) );
 $out = Digitalisimo_Hosting::checkout_fields( $fields );
-check( ! isset( $out['billing']['billing_address_1'] ), 'Con la venta automática apagada, instalar no agrega campos al pago' );
+check( ! empty( $out['billing']['billing_address_1']['required'] ), 'Con la venta automática apagada y un dominio nuevo en el carrito, también se pide la dirección del titular' );
+class Digi_Test_Cart3 { public function get_cart() { return array( 'a' => array( 'product_id' => 14693 ) ); } }
+WC()->cart = new Digi_Test_Cart3();
+$out = Digitalisimo_Hosting::checkout_fields( $fields );
+check( ! isset( $out['billing']['billing_address_1'] ) && isset( $out['billing']['billing_first_name'] ), 'Sin dominio nuevo en el carrito, el pago sigue simplificado' );
+WC()->cart = new Digi_Test_Cart2();
 digi_store_settings( array( 'simplify_checkout' => 1 ) );
 $out = Digitalisimo_Hosting::checkout_fields( $fields );
 check( ! empty( $out['billing']['billing_address_1']['required'] ), 'Encendida y con un dominio en el carrito, se pide la dirección del titular' );
