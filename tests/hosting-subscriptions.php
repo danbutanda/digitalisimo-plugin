@@ -303,6 +303,8 @@ $S::store( array( 'unblock' => 1 ) );
 check( ! Digitalisimo_Hosting_MercadoPago::from_settings()->stopped(), '«Ya corregí la causa» quita la parada' );
 
 // ── 14. Invitaciones y la línea del aviso con enlace ────────────────────────────────────────────────────────────
+// En producción: en modo prueba no se invita a clientes (revisión final 6, 5).
+$S::store( array( 'mode' => 'live', 'live_access_token' => $GLOBALS['mp']['token'], 'live_public_key' => 'APP_USR-pub' ) );
 $GLOBALS['mails'] = array();
 $old = buy( 72, 'viejo.com' );
 $P::svc_set( $old, array( 'created' => 1 ) ); // un cliente de antes de encender la renovación automática
@@ -320,6 +322,9 @@ try { $S::admin_handle(); } catch ( Digi_Test_Redirect $e ) {}
 $_POST = array();
 $inv_old = function () { return count( array_filter( mails_to( 'ana@viejo.com' ), function ( $m ) { return false !== strpos( $m['subject'], 'se renueve solo' ); } ) ); };
 check( 1 === count( array_filter( mails_to( 'ana@nuevo.com' ), function ( $m ) { return false !== strpos( $m['subject'], 'se renueve solo' ); } ) ) && 1 === $inv_old(), 'Los clientes de antes se invitan desde el panel («Invitar a todos»), una vez; a quien ya se invitó no se le repite' );
+
+$S::store( array( 'mode' => 'test', 'live_access_token' => '', 'live_access_token_remove' => 1, 'live_public_key' => '' ) );
+check( ! $S::live() && ! $S::inviting(), 'En modo prueba no se invita a clientes' );
 
 // ── 15. Pagos automáticos: preparado, apagado sin la constante ──────────────────────────────────────────────────
 $S::store( array( 'charger' => 'automatic' ) );

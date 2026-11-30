@@ -238,7 +238,8 @@ add_action( 'init', static function () {
 			break;
 		case 'mp':
 			$sec = json_decode( (string) file_get_contents( DIGI_HP_DIR . '/secrets.json' ), true );
-			$S::store( array( 'enabled' => 1, 'mode' => 'test', 'test_access_token' => $sec['mp_token'], 'test_public_key' => 'TEST-pub-ensayo', 'webhook_secret' => $sec['mp_secret'] ) );
+			// En producción: en modo prueba el alta es sólo para administradores (revisión final 6, 5), y la clienta del ensayo no lo es.
+			$S::store( array( 'enabled' => 1, 'mode' => 'live', 'live_access_token' => $sec['mp_token'], 'live_public_key' => 'APP_USR-pub-ensayo', 'webhook_secret' => $sec['mp_secret'] ) );
 			$out['on'] = $S::on();
 			$out['raw_has_token'] = false !== strpos( wp_json_encode( get_option( $S::OPTION ) ), $sec['mp_token'] );
 			$out['query_vars'] = array_keys( WC()->query->get_query_vars() );
@@ -251,7 +252,7 @@ add_action( 'init', static function () {
 			update_option( '_mp_access_token_test', $sec['mp_token'] ); update_option( '_mp_public_key_test', 'TEST-pub-oficial' );
 			update_option( '_mp_access_token_prod', $sec['mp_token'] ); update_option( '_mp_public_key_prod', 'APP_USR-pub-oficial' );
 			update_option( 'checkbox_checkout_test_mode', 'live' === ( $_GET['mode'] ?? '' ) ? 'no' : 'yes' ); update_option( '_site_id_v1', 'MLM' );
-			$S::store( array( 'test_access_token' => '', 'test_access_token_remove' => 1, 'test_public_key' => '', 'webhook_secret' => '', 'webhook_secret_remove' => 1 ) );
+			$S::store( array( 'live_access_token' => '', 'live_access_token_remove' => 1, 'live_public_key' => '', 'webhook_secret' => '', 'webhook_secret_remove' => 1 ) );
 			$out['loaded'] = defined( 'MP_PLUGIN_FILE' ); // en esta petición todavía no: la sonda lo define al cargar
 			$out['raw_has_token'] = false !== strpos( wp_json_encode( get_option( $S::OPTION ) ), $sec['mp_token'] );
 			break;

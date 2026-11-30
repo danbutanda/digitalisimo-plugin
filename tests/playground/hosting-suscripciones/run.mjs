@@ -123,7 +123,7 @@ try {
   start('Mi cuenta → Mis servicios');
   const mine = await probe('account', { as: ana });
   check(mine.html.includes('renueva.com') && mine.html.includes('Visa •••• 4242') && mine.html.includes('Cambiar tarjeta') && Object.values(mine.menu).includes('Mis servicios'), 'La dueña ve su servicio, su tarjeta, «Cambiar tarjeta» y el menú «Mis servicios»', mine.html.slice(0, 600));
-  check(mine.localized.includes('TEST-pub-ensayo') && !mine.localized.includes(secrets().mp_token), 'Al navegador va la clave pública, nunca el access token', mine.localized.slice(0, 300));
+  check(mine.localized.includes('APP_USR-pub-ensayo') && !mine.localized.includes(secrets().mp_token), 'Al navegador va la clave pública, nunca el access token', mine.localized.slice(0, 300));
   const other = await probe('account', { as: beto });
   check(!other.html.includes('renueva.com'), 'Otra clienta no ve servicios ajenos');
   const all = JSON.stringify(await probe('state', { svc, id: rid }));
