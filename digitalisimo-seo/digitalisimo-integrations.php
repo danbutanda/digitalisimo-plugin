@@ -51,6 +51,7 @@ function digitalisimo_integrations_classes() {
 		'Digitalisimo_Integrations_SEO_Bulk'                 => 'includes/class-seo-bulk.php',
 		'Digitalisimo_Integrations_SEO_Abilities'            => 'includes/class-seo-abilities.php',
 		'Digitalisimo_Integrations_SEO_Abilities_Write'      => 'includes/class-seo-abilities-write.php',
+		'Digitalisimo_Integrations_SEO_Settings_Abilities'   => 'includes/class-seo-settings-abilities.php',
 		'Digitalisimo_Integrations_SEO_Feed'                 => 'includes/class-seo-feed.php',
 		'Digitalisimo_Integrations_Video'                    => 'includes/class-video.php',
 		'Digitalisimo_Integrations_Media_Repair'             => 'includes/class-media-repair.php',

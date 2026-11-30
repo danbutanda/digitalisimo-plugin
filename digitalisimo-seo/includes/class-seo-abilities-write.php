@@ -24,6 +24,8 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 		'schema'    => array( 'seo_abilities_write_schema', 'Schema y datos de marca' ),
 		'index'     => array( 'seo_abilities_write_index', 'Sitemap e indexación' ),
 		'redirects' => array( 'seo_abilities_write_redirects', 'Redirecciones' ),
+		// Sin interruptor retirado: nació con el acceso total (update-settings y revert-settings, 2026-11-30).
+		'settings'  => array( '', 'Ajustes globales' ),
 	);
 	/** Campo de update-post-seo => parte que lo gobierna. */
 	const FIELD_PART = array( 'title' => 'meta', 'description' => 'meta', 'keywords' => 'meta', 'social_title' => 'meta', 'social_description' => 'meta', 'breadcrumb_title' => 'meta', 'schema_type' => 'schema', 'canonical' => 'index', 'noindex' => 'index', 'nofollow' => 'index' );
@@ -60,8 +62,9 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 		);
 	}
 
+	/** Las de escritura y las de los ajustes globales (`Digitalisimo_Integrations_SEO_Settings_Abilities`), con su propia anotación. */
 	public static function register() {
-		foreach ( self::definitions() as $name => $d ) {
+		foreach ( array_merge( self::definitions(), Digitalisimo_Integrations_SEO_Settings_Abilities::definitions() ) as $name => $d ) {
 			wp_register_ability( Digitalisimo_Integrations_SEO_Abilities::CATEGORY . '/' . $name, array(
 				'label'               => $d[0],
 				'description'         => $d[1],
@@ -171,7 +174,7 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 	public static function log( $ability, $object, $id, array $changes ) {
 		$by_part = array();
 		foreach ( $changes as $field => $pair ) {
-			$part = 'create-redirection' === $ability ? 'redirects' : ( self::FIELD_PART[ $field ] ?? '' );
+			$part = 'create-redirection' === $ability ? 'redirects' : ( 'settings' === $object ? 'settings' : ( self::FIELD_PART[ $field ] ?? '' ) );
 			if ( '' === $part ) continue;
 			$clip = function( $v ) { $v = (string) $v; return function_exists( 'mb_substr' ) ? mb_substr( $v, 0, 160, 'UTF-8' ) : substr( $v, 0, 160 ); };
 			$by_part[ $part ][ $field ] = array( $clip( $pair[0] ), $clip( $pair[1] ) );
@@ -202,7 +205,7 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 			echo '<table class="widefat striped"><thead><tr><th>Fecha</th><th>Quién</th><th>Vía</th><th>Sobre</th><th>Cambio</th></tr></thead><tbody>';
 			foreach ( $rows as $row ) {
 				$user  = (int) ( $row['user'] ?? 0 ) ? get_userdata( (int) $row['user'] ) : null;
-				$what  = 'post' === ( $row['object'] ?? '' ) ? ( get_the_title( (int) $row['id'] ) ?: '#' . (int) $row['id'] ) : 'Redirección #' . (int) ( $row['id'] ?? 0 );
+				$what  = 'post' === ( $row['object'] ?? '' ) ? ( get_the_title( (int) $row['id'] ) ?: '#' . (int) $row['id'] ) : ( 'settings' === ( $row['object'] ?? '' ) ? 'Ajustes globales' : 'Redirección #' . (int) ( $row['id'] ?? 0 ) );
 				$parts = array();
 				foreach ( (array) ( $row['fields'] ?? array() ) as $field => $pair ) $parts[] = $field . ': «' . (string) ( $pair[0] ?? '' ) . '» → «' . (string) ( $pair[1] ?? '' ) . '»';
 				echo '<tr><td>' . esc_html( wp_date( 'Y-m-d H:i', (int) ( $row['time'] ?? 0 ) ) ) . '</td><td>' . esc_html( $user ? $user->display_name : '—' ) . '</td><td>' . esc_html( 'assistant' === ( $row['via'] ?? '' ) ? 'Asistente' : 'Cliente MCP' ) . '</td><td>' . esc_html( $what ) . '</td><td>' . esc_html( implode( ' · ', $parts ) ) . '</td></tr>';
