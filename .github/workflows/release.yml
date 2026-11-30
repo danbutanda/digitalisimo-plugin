@@ -373,6 +373,7 @@ jobs:
           php tests/hosting-cart-plan.php
           php tests/hosting-carrito-revision.php
           php tests/hosting-carrito-revision-2.php
+          php tests/hosting-titular-pedido-existente.php
           php tests/backups-sftp.php
           php tests/backups-sftp-phpseclib.php
           php tests/backups-sftp-keys.php
