@@ -27,6 +27,10 @@ require_once __DIR__ . '/includes/class-hosting-registrars.php';
 require_once __DIR__ . '/includes/class-hosting-dynadot.php';
 require_once __DIR__ . '/includes/class-hosting-pricing.php';
 require_once __DIR__ . '/includes/class-hosting-provisioning.php';
+// Renovación automática con Mercado Pago (suscripciones; apagada de fábrica): cliente de la API, cobradores y lógica.
+require_once __DIR__ . '/includes/class-hosting-mercadopago.php';
+require_once __DIR__ . '/includes/class-hosting-chargers.php';
+require_once __DIR__ . '/includes/class-hosting-subscriptions.php';
 require_once __DIR__ . '/includes/class-hosting-services-page.php';
 require_once __DIR__ . '/includes/class-hosting-finder.php';
 require_once __DIR__ . '/includes/class-digitalisimo-updater.php';
