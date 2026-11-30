@@ -676,6 +676,8 @@ class Digitalisimo_Hosting {
 		// Un plan va siempre de a uno (WooCommerce no deja subir su cantidad).
 		add_filter( 'woocommerce_is_sold_individually', array( __CLASS__, 'maybe_sold_individually' ), 10, 2 );
 		add_filter( 'woocommerce_checkout_fields', array( __CLASS__, 'maybe_checkout_fields' ) );
+		// El código postal donde WooCommerce lo muestra como opcional: obligatorio con un dominio nuevo (segunda revisión, N4).
+		add_filter( 'woocommerce_get_country_locale', array( __CLASS__, 'maybe_country_locale' ) );
 		// Los datos del titular de un dominio nuevo: dirección completa y teléfono con lada que el registrador acepte.
 		add_action( 'woocommerce_after_checkout_validation', array( __CLASS__, 'maybe_validate_holder' ), 10, 2 );
 		// Lo mismo al pagar por la Store API (pago de bloques o una petición directa; revisión crítica, I3).
@@ -694,6 +696,7 @@ class Digitalisimo_Hosting {
 	public static function maybe_after_add( $key, $product_id = 0, $quantity = 1, $variation_id = 0, $variation = array(), $data = array() ) { if ( self::on() ) self::keep_first_plan( (string) $key ); }
 	public static function maybe_sold_individually( $sold, $product = null ) { return ! $sold && is_object( $product ) && method_exists( $product, 'get_id' ) && self::on() && self::is_hosting( (int) $product->get_id() ) ? true : $sold; }
 	public static function maybe_checkout_fields( $fields ) { return self::on( 'simplify_checkout' ) ? self::checkout_fields( $fields ) : $fields; }
+	public static function maybe_country_locale( $locale ) { return self::on() ? self::country_locale( $locale ) : $locale; }
 	public static function maybe_validate_holder( $data, $errors = null ) { if ( self::on() ) self::validate_holder( (array) $data, $errors ); }
 	/**
 	 * Store API: al pagar (POST) con un dominio nuevo en el carrito, los datos del titular del pedido pasan por la misma
@@ -702,6 +705,9 @@ class Digitalisimo_Hosting {
 	public static function maybe_validate_holder_store( $order, $request = null ) {
 		if ( ! self::on() || ! is_object( $order ) ) return;
 		if ( is_object( $request ) && method_exists( $request, 'get_method' ) && 'POST' !== strtoupper( (string) $request->get_method() ) ) return;
+		// Pagar un pedido que ya existe (…/checkout/<id>, p. ej. una renovación) no es comprar lo del carrito: la validación
+		// decide con el carrito de la sesión, que nada tiene que ver con ese pedido (segunda revisión, N5).
+		if ( is_object( $request ) && method_exists( $request, 'get_route' ) && preg_match( '#/checkout/\d+/?$#', (string) $request->get_route() ) ) return;
 		$data = array();
 		foreach ( array( 'first_name', 'last_name', 'address_1', 'city', 'state', 'postcode', 'country', 'phone' ) as $f ) { $g = 'get_billing_' . $f; $data[ 'billing_' . $f ] = is_callable( array( $order, $g ) ) ? (string) $order->$g() : ''; }
 		$c = new class() { public $msgs = array(); public function add( $code, $msg ) { $this->msgs[] = $msg; } };
@@ -819,9 +825,12 @@ class Digitalisimo_Hosting {
 			$billing = (array) ( $fields['billing'] ?? array() );
 			foreach ( self::HOLDER_FIELDS as $key => $def ) {
 				$wc = isset( $billing[ $key ] ) && is_array( $billing[ $key ] ) ? $billing[ $key ] : array();
-				// El estado sigue lo que WooCommerce decide por país (hay países sin estados); lo demás, siempre obligatorio.
-				// El estado y el código postal siguen lo que WooCommerce decide por país (hay países sin estados o sin código postal).
-				$required = in_array( $key, array( 'billing_state', 'billing_postcode' ), true ) && array_key_exists( 'required', $wc ) ? (bool) $wc['required'] : true;
+				// El estado sigue lo que WooCommerce decide por país (hay países sin estados). El código postal se pide siempre
+				// que se vea, aunque WooCommerce lo marque opcional (el registro lo exige: REQUIRED_CONTACT); sólo donde
+				// WooCommerce lo oculta deja de pedirse (segunda revisión, N4). Lo demás, siempre obligatorio.
+				if ( 'billing_state' === $key ) $required = array_key_exists( 'required', $wc ) ? (bool) $wc['required'] : true;
+				elseif ( 'billing_postcode' === $key ) $required = empty( $wc['hidden'] );
+				else $required = true;
 				$keep[ $key ] = array( 'required' => $required, 'label' => $def[0], 'priority' => $def[1] ) + $wc + ( isset( $def[2] ) ? array( 'type' => $def[2] ) : array() ) + array( 'class' => array( 'form-row-wide' ) );
 			}
 		}
@@ -843,6 +852,25 @@ class Digitalisimo_Hosting {
 		'billing_state'     => array( 'Estado', 80, 'state' ),
 		'billing_postcode'  => array( 'Código postal', 90 ),
 	);
+	/** ¿WooCommerce oculta el código postal en ese país (p. ej. Bolivia)? Ahí no hay dónde escribirlo. */
+	private static function postcode_hidden( $country ) {
+		if ( '' === (string) $country || ! function_exists( 'WC' ) || ! isset( WC()->countries ) || ! method_exists( WC()->countries, 'get_country_locale' ) ) return false;
+		$locale = (array) ( WC()->countries->get_country_locale()[ $country ]['postcode'] ?? array() );
+		return ! empty( $locale['hidden'] );
+	}
+	/**
+	 * Con un dominio nuevo en el carrito, el código postal se marca obligatorio en los países donde WooCommerce lo muestra
+	 * como opcional (Colombia, Guatemala…): así el formulario (clásico y de bloques) dice lo mismo que la validación.
+	 * Donde WooCommerce lo oculta no se toca.
+	 */
+	public static function country_locale( $locale ) {
+		if ( ! is_array( $locale ) || ! self::cart_has_domain() ) return $locale;
+		foreach ( $locale as $cc => $fields ) {
+			$pc = is_array( $fields ) && isset( $fields['postcode'] ) && is_array( $fields['postcode'] ) ? $fields['postcode'] : null;
+			if ( $pc && array_key_exists( 'required', $pc ) && ! $pc['required'] && empty( $pc['hidden'] ) ) $locale[ $cc ]['postcode']['required'] = true;
+		}
+		return $locale;
+	}
 	/** ¿Hay en el carrito un dominio nuevo que se registra a nombre del cliente? */
 	private static function cart_has_domain() {
 		if ( ! function_exists( 'WC' ) || ! isset( WC()->cart ) || ! WC()->cart ) return false;
@@ -863,9 +891,9 @@ class Digitalisimo_Hosting {
 		// Un nombre con espacio («Ana López») ya trae el apellido, como lo separa el registro.
 		if ( '' === $last && false === strpos( $first, ' ' ) ) $missing[] = 'apellidos';
 		$country = strtoupper( trim( (string) ( $data['billing_country'] ?? '' ) ) );
-		// Código postal: donde WooCommerce no lo pide (o lo oculta) para ese país, tampoco aquí.
-		$locale = $country && function_exists( 'WC' ) && isset( WC()->countries ) && method_exists( WC()->countries, 'get_country_locale' ) ? (array) ( WC()->countries->get_country_locale()[ $country ]['postcode'] ?? array() ) : array();
-		$need_cp = ! ( ( array_key_exists( 'required', $locale ) && ! $locale['required'] ) || ! empty( $locale['hidden'] ) );
+		// Código postal: el registro lo exige (REQUIRED_CONTACT), así que se pide siempre que WooCommerce lo muestre, aunque
+		// lo marque opcional; sólo donde lo oculta para ese país deja de pedirse (segunda revisión, N4).
+		$need_cp = ! self::postcode_hidden( $country );
 		foreach ( array( 'billing_address_1' => 'dirección', 'billing_city' => 'ciudad', 'billing_postcode' => 'código postal', 'billing_country' => 'país' ) as $key => $label ) if ( ( 'billing_postcode' !== $key || $need_cp ) && '' === trim( (string) ( $data[ $key ] ?? '' ) ) ) $missing[] = $label;
 		// El estado sólo donde el país tiene estados (México sí).
 		$states = $country && function_exists( 'WC' ) && isset( WC()->countries ) && method_exists( WC()->countries, 'get_states' ) ? WC()->countries->get_states( $country ) : array();
