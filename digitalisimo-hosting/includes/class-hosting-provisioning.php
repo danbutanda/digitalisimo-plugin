@@ -57,9 +57,14 @@ class Digitalisimo_Hosting_Provisioning {
 		add_action( 'init', array( __CLASS__, 'register' ) );
 		add_action( 'init', array( __CLASS__, 'migrate_domain_expires' ), 30 );
 		add_action( 'before_woocommerce_init', array( __CLASS__, 'declare_compat' ) );
-		// Lo cobrado por el dominio de una renovación, para el freno de pérdida: el importe de su línea cuando el cliente
-		// empieza a pagar (página de pago del pedido, pago de bloques) y cuando el pedido queda pagado o en espera.
-		foreach ( array( 'woocommerce_before_pay_action', 'woocommerce_store_api_checkout_order_processed', 'woocommerce_order_status_on-hold', 'woocommerce_order_status_processing', 'woocommerce_order_status_completed' ) as $hook ) add_action( $hook, array( __CLASS__, 'snapshot_charge' ), 5 );
+		// Lo cobrado por el dominio de una renovación, para el freno de pérdida: el importe de su línea cuando la pasarela
+		// aceptó cobrarlo (página de pago del pedido, pago de bloques) y cuando el pedido queda pagado o en espera. Un
+		// intento que no llega a la pasarela (términos sin marcar, forma de pago inválida) no se anota (segunda revisión, N1).
+		foreach ( array( 'woocommerce_order_status_on-hold', 'woocommerce_order_status_processing', 'woocommerce_order_status_completed' ) as $hook ) add_action( $hook, array( __CLASS__, 'snapshot_charge' ), 5 );
+		add_action( 'woocommerce_before_pay_action', array( __CLASS__, 'pay_started' ), 5 );
+		add_action( 'woocommerce_store_api_checkout_order_processed', array( __CLASS__, 'pay_started' ), 5 );
+		add_filter( 'woocommerce_payment_successful_result', array( __CLASS__, 'pay_accepted' ), 5, 2 );
+		add_action( 'woocommerce_rest_checkout_process_payment_with_context', array( __CLASS__, 'pay_accepted_store' ), 1000, 2 );
 		add_action( 'woocommerce_order_status_processing', array( __CLASS__, 'paid' ), 20 );
 		add_action( 'woocommerce_order_status_completed', array( __CLASS__, 'paid' ), 20 );
 		add_action( 'woocommerce_order_status_refunded', array( __CLASS__, 'refunded' ), 20 );
@@ -1681,24 +1686,71 @@ class Digitalisimo_Hosting_Provisioning {
 	/** Lo que valía la línea del dominio de una renovación cada vez que el cliente empezó a pagar o el pedido quedó pagado. */
 	const META_DOMAIN_CHARGED = '_digitalisimo_domain_charged';
 
-	/** Anota el importe de la línea del dominio de un pedido de renovación al empezar a pagarlo y al quedar pagado. */
-	public static function snapshot_charge( $order ) {
+	/**
+	 * Anota el importe de la línea del dominio de un pedido de renovación al quedar pagado o en espera, y los $extra
+	 * (lo que vio el pago al empezar, pay_accepted()).
+	 */
+	public static function snapshot_charge( $order, array $extra = array() ) {
 		$order = is_object( $order ) ? $order : ( function_exists( 'wc_get_order' ) ? wc_get_order( (int) $order ) : null );
 		if ( ! $order || ! method_exists( $order, 'get_meta' ) ) return;
 		$id = (int) $order->get_meta( self::META_RENEWAL );
 		$item = $id ? self::domain_line( $order, $id ) : null;
 		if ( ! $item ) return;
-		$v = round( (float) $item->get_total(), 2 );
 		$h = self::amounts( $order, self::META_DOMAIN_CHARGED );
-		foreach ( $h as $x ) if ( abs( $x - $v ) < 0.005 ) return;
-		$h[] = $v;
+		$before = count( $h );
+		foreach ( array_merge( array( (float) $item->get_total() ), $extra ) as $v ) {
+			$v = round( (float) $v, 2 );
+			if ( $v <= 0 ) continue;
+			$seen = false;
+			foreach ( $h as $x ) if ( abs( $x - $v ) < 0.005 ) $seen = true;
+			if ( ! $seen ) $h[] = $v;
+		}
+		if ( count( $h ) === $before ) return;
 		$order->update_meta_data( self::META_DOMAIN_CHARGED, $h ); $order->save();
+	}
+
+	/** Lo que valía la línea del dominio de cada pedido de renovación al empezar a pagarlo en esta petición (id => importe). */
+	private static $paying = array();
+
+	/**
+	 * El cliente pulsó «Pagar» (página de pago del pedido o pago de bloques): se recuerda, sólo en memoria, el importe de
+	 * la línea del dominio que verá la pasarela. Se anota cuando la pasarela acepta el pago (pay_accepted()); antes no,
+	 * porque WooCommerce dispara este gancho antes de revisar los términos y la forma de pago (segunda revisión, N1).
+	 */
+	public static function pay_started( $order ) {
+		if ( ! is_object( $order ) || ! method_exists( $order, 'get_meta' ) ) return;
+		$id = (int) $order->get_meta( self::META_RENEWAL );
+		$item = $id ? self::domain_line( $order, $id ) : null;
+		if ( $item ) self::$paying[ (int) $order->get_id() ] = round( (float) $item->get_total(), 2 );
+	}
+
+	/**
+	 * La pasarela aceptó el pago del pedido (página de pago o pago clásico: woocommerce_payment_successful_result): ya hay
+	 * un cobro en curso (una ficha de OXXO o SPEI, una preferencia de Mercado Pago, un cargo con tarjeta), por el importe
+	 * que vio al empezar. Se anota ese importe y el de la línea de hoy (el menor manda en el freno).
+	 */
+	public static function pay_accepted( $result, $order_id = 0 ) {
+		$order_id = (int) $order_id;
+		if ( $order_id && isset( self::$paying[ $order_id ] ) ) {
+			$seen = self::$paying[ $order_id ];
+			unset( self::$paying[ $order_id ] );
+			self::snapshot_charge( $order_id, array( $seen ) );
+		}
+		return $result;
+	}
+
+	/** Lo mismo por la Store API: el resultado del pago con estado «success» o «pending» (el cobro quedó en curso). */
+	public static function pay_accepted_store( $context, $result = null ) {
+		// PaymentContext y PaymentResult guardan esto en propiedades protegidas con un __get (sin __isset).
+		$order = is_object( $context ) && property_exists( $context, 'order' ) ? $context->order : null;
+		$status = is_object( $result ) && method_exists( $result, 'get_status' ) ? (string) $result->get_status() : '';
+		if ( $order && is_object( $order ) && in_array( $status, array( 'success', 'pending' ), true ) ) self::pay_accepted( null, (int) $order->get_id() );
 	}
 
 	/**
 	 * Lo COBRADO por el dominio, para el freno de pérdida (revisión crítica, B1): el importe más bajo que tenía su línea
-	 * cuando el cliente empezó a pagar o cuando el pedido quedó pagado (una ficha de OXXO o SPEI se genera por el importe de
-	 * ese momento), y nunca más que la línea de hoy. Sin anotaciones (un pedido de antes), la línea de hoy.
+	 * cuando la pasarela aceptó el pago o cuando el pedido quedó pagado (una ficha de OXXO o SPEI se genera por el importe
+	 * de ese momento), y nunca más que la línea de hoy. Sin anotaciones (un pedido de antes), la línea de hoy.
 	 */
 	private static function charged_for_domain( $order, $item ) {
 		$now = method_exists( $item, 'get_total' ) ? (float) $item->get_total() : 0.0;
@@ -1725,18 +1777,21 @@ class Digitalisimo_Hosting_Provisioning {
 		$old = (float) $item->get_total();
 		if ( abs( $old - $want ) < 0.005 ) return;
 		$hist = self::amounts( $fresh, self::META_DOMAIN_CHARGES );
-		$method = (string) $fresh->get_payment_method();
-		$why = '';
-		if ( 'pending' !== self::db_order_status( $fresh ) || 'pending' !== $fresh->get_status() ) $why = 'ya no está pendiente';
-		elseif ( '' !== $method ) $why = 'el cliente ya empezó a pagarlo (' . $method . ')';
-		elseif ( '' !== (string) $fresh->get_transaction_id() || $fresh->get_date_paid() || self::renewal_confirmed( $fresh ) ) $why = 'ya tiene un pago';
-		elseif ( ! $hist ) $why = 'se creó antes de que el plugin anotara su precio';
-		elseif ( abs( $old - end( $hist ) ) >= 0.005 ) $why = 'el precio de la línea se cambió a mano';
+		$why = self::payment_started( $fresh );
+		if ( '' === $why && ! $hist ) $why = 'se creó antes de que el plugin anotara su precio';
+		elseif ( '' === $why && abs( $old - end( $hist ) ) >= 0.005 ) $why = 'el precio de la línea se cambió a mano';
 		$domain = (string) self::svc( $id, 'domain' );
-		if ( '' !== $why ) {
+		$skip = function ( $why ) use ( $fresh, $domain, $want, $old ) {
 			self::note_once( $fresh, 'resync_' . md5( $why . '|' . $want ), 'el precio de renovación de ' . $domain . ' hoy es ' . number_format( $want, 2, '.', ',' ) . ' (sin IVA) y el pedido sigue en ' . number_format( $old, 2, '.', ',' ) . ': no se actualizó porque ' . $why . '. El freno de pérdida revisa lo cobrado antes de renovar.' );
-			return;
-		}
+		};
+		if ( '' !== $why ) { $skip( $why ); return; }
+		// Nadie empezó a pagarlo: lo anotado como cobrado viene de un intento que no llegó a la pasarela o de un estado que
+		// se revirtió, y frenaría para siempre la renovación pagada al precio nuevo (segunda revisión, N1). Se borra ANTES
+		// de cambiar la línea y se vuelve a revisar la base: si un pago empezó entretanto, la línea no cambia (y ese pago
+		// anota lo suyo al aceptarlo la pasarela).
+		if ( self::amounts( $fresh, self::META_DOMAIN_CHARGED ) ) { $fresh->delete_meta_data( self::META_DOMAIN_CHARGED ); $fresh->save(); }
+		$why = self::payment_started( $fresh );
+		if ( '' !== $why ) { $skip( $why ); return; }
 		$item->set_subtotal( $want ); $item->set_total( $want ); $item->save();
 		$hist[] = $want;
 		$fresh->update_meta_data( self::META_DOMAIN_CHARGES, $hist );
@@ -1744,6 +1799,46 @@ class Digitalisimo_Hosting_Provisioning {
 		$text = 'el precio de renovación del dominio ' . $domain . ' cambió de ' . number_format( $old, 2, '.', ',' ) . ' a ' . number_format( $want, 2, '.', ',' ) . ' (sin IVA) y el pedido se actualizó antes del aviso.';
 		$fresh->add_order_note( 'DIGITALÍSIMO Hosting: ' . $text );
 		self::svc_log( $id, 'Pedido de renovación #' . $fresh->get_id() . ': ' . $text );
+	}
+
+	/**
+	 * Por qué un pedido de renovación ya no se puede re-preciar ('' si se puede): no está «pendiente», tiene forma de pago
+	 * (WooCommerce la guarda antes de llamar a la pasarela; una ficha de OXXO o SPEI la deja puesta), número de
+	 * transacción, fecha de pago o un pago confirmado. Todo leído de la BASE (segunda revisión, N3): wc_get_order() puede
+	 * devolver la copia que esta misma petición cargó antes. Lo que diga la copia en memoria también cuenta.
+	 */
+	private static function payment_started( $order ) {
+		if ( 'pending' !== self::db_order_status( $order ) || 'pending' !== $order->get_status() ) return 'ya no está pendiente';
+		$db = self::db_payment( $order );
+		$method = '' !== $db['method'] ? $db['method'] : (string) $order->get_payment_method();
+		if ( '' !== $method ) return 'el cliente ya empezó a pagarlo (' . $method . ')';
+		if ( '' !== $db['txn'] || $db['paid'] || '' !== (string) $order->get_transaction_id() || $order->get_date_paid() || self::renewal_confirmed( $order ) ) return 'ya tiene un pago';
+		return '';
+	}
+
+	/**
+	 * La forma de pago, el número de transacción y la fecha de pago del pedido directo de la base: la tabla de pedidos de
+	 * WooCommerce (HPOS) o las metas de la entrada. Sin $wpdb (pruebas), vacíos (manda la copia en memoria).
+	 */
+	private static function db_payment( $order ) {
+		global $wpdb;
+		$out = array( 'method' => '', 'txn' => '', 'paid' => false );
+		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_var' ) ) return $out;
+		$id = (int) $order->get_id();
+		$hpos = class_exists( '\Automattic\WooCommerce\Utilities\OrderUtil' ) && \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
+		if ( $hpos ) {
+			$out['method'] = (string) $wpdb->get_var( $wpdb->prepare( "SELECT payment_method FROM {$wpdb->prefix}wc_orders WHERE id = %d", $id ) );
+			$out['txn'] = (string) $wpdb->get_var( $wpdb->prepare( "SELECT transaction_id FROM {$wpdb->prefix}wc_orders WHERE id = %d", $id ) );
+			$paid = (string) $wpdb->get_var( $wpdb->prepare( "SELECT date_paid_gmt FROM {$wpdb->prefix}wc_order_operational_data WHERE order_id = %d", $id ) );
+		} else {
+			$meta = function ( $key ) use ( $wpdb, $id ) { return (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id DESC LIMIT 1", $id, $key ) ); };
+			$out['method'] = $meta( '_payment_method' );
+			$out['txn'] = $meta( '_transaction_id' );
+			$paid = $meta( '_date_paid' );
+		}
+		$out['method'] = trim( $out['method'] ); $out['txn'] = trim( $out['txn'] );
+		$out['paid'] = '' !== trim( $paid ) && '0' !== trim( $paid ) && 0 !== strpos( trim( $paid ), '0000-00-00' );
+		return $out;
 	}
 
 	/** ¿El pedido trae la línea del producto (o variación) $pid? */
