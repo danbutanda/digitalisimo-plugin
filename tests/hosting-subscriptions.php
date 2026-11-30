@@ -754,6 +754,8 @@ $S::store( array( 'webhook_secret' => SECRET ) );
 $GLOBALS['queue'] = array();
 $rw = mp_webhook( 'subscription_preapproval', $idw, SECRET );
 check( 200 === $rw->status && svcq( $S::HOOK_EVENT ), 'Con clave secreta, el webhook sigue como mejora opcional' );
+$n0 = count( $GLOBALS['mp']['calls'] ); $S::hourly();
+check( ! array_filter( array_slice( $GLOBALS['mp']['calls'], $n0 ), function ( $c ) use ( $idx4 ) { return false !== strpos( $c['path'], $idx4 ); } ), 'Una baja que ya recibió el último aviso (no se pudo cancelar en 14 días) no se consulta cada hora' );
 digi_run_queue();
 ob_start(); $S::settings_section(); $html = ob_get_clean();
 check( false !== strpos( $html, 'Opcional: avisos inmediatos (webhook)' ) && false !== strpos( $html, 'cada hora' ) && false === strpos( $html, 'Sin ella los avisos se rechazan' ), 'Los ajustes dicen que el webhook es opcional y que la revisión es cada hora' );
