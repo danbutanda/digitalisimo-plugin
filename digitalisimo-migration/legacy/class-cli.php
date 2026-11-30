@@ -98,13 +98,21 @@ final class Cli {
 		if ( ! empty( $assoc['porto'] ) ) {
 			require_once __DIR__ . '/class-porto.php';
 			if ( ! empty( $assoc['revert'] ) ) {
-				\WP_CLI::success( sprintf( 'Porto: %d documentos devueltos a su copia.', Porto::revert() ) );
+				if ( '' !== Porto::alien() ) {
+					\WP_CLI::error( Porto::alien() );
+				}
+				\WP_CLI::success( sprintf( 'Porto: %d documentos devueltos a su copia.', Porto::revert( ! empty( $assoc['force'] ) ) ) );
 				return;
 			}
 			if ( ! Porto::present() ) {
 				\WP_CLI::error( 'Este sitio no tiene rastro del tema Porto (ni activo ni sus opciones).' );
 			}
-			\WP_CLI::line( (string) wp_json_encode( Porto::apply( ! empty( $assoc['dry-run'] ) ), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
+			$result = Porto::apply( ! empty( $assoc['dry-run'] ) );
+			if ( ! empty( $result['refused'] ) ) {
+				\WP_CLI::error( (string) $result['refused'] );
+			}
+			unset( $result['refused'] );
+			\WP_CLI::line( (string) wp_json_encode( $result, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
 			return;
 		}
 		if ( ! empty( $assoc['pro'] ) ) {
