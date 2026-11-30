@@ -9,7 +9,7 @@
  * petición que empieza con él activo, como en un sitio real.
  */
 if ( '' === (string) ( $argv[1] ?? '' ) ) {
-	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
+	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
 	$failed    = 0;
 	foreach ( $scenarios as $scenario ) {
 		$out = array();
@@ -92,7 +92,7 @@ function is_main_site() { return 1 === blog(); }
 function get_main_site_id() { return 1; }
 function get_current_blog_id() { return blog(); }
 function get_current_user_id() { return 1; }
-function current_user_can( $cap ) { return true; }
+function current_user_can( $cap ) { return ! in_array( $cap, (array) ( $GLOBALS['t']['no_caps'] ?? array() ), true ); }
 function is_super_admin() { return true; }
 function wp_generate_password( $n = 12, $s = true ) { return substr( bin2hex( random_bytes( 16 ) ), 0, $n ); }
 function apply_filters( $tag, $value, ...$args ) {
@@ -2147,6 +2147,7 @@ switch ( $scenario ) {
 
 	case 'theme_porto':
 	case 'theme_porto_child':
+	case 'theme_porto_child_file_edit':
 	case 'theme_porto_not_ready':
 	case 'theme_porto_other_site':
 	case 'theme_porto_revert':
@@ -2156,13 +2157,25 @@ switch ( $scenario ) {
 		// el CSS adicional del hijo y verifica. Si algo no responde igual, vuelve a Porto y las retira.
 		$GLOBALS['t']['themes']['porto'] = array( 'Name' => 'Porto', 'Version' => '6.1.2' );
 		$from = 'porto';
-		if ( 'theme_porto_child' === $scenario ) {
+		if ( 'theme_porto_child_file_edit' === $scenario ) {
+			// DISALLOW_FILE_EDIT en wp-config.php (staging de una tienda con Porto, 2026-11-30): el núcleo quita edit_themes a
+			// todos y antes Migrar se quedaba en el hijo («nocaps»). Quien puede instalar y cambiar temas y Tools, que
+			// comprueba el disco, lo activan en el mismo clic; la constante no se toca.
+			define( 'DISALLOW_FILE_EDIT', true );
+			$GLOBALS['t']['no_caps'] = array( 'edit_themes' );
+		}
+		if ( in_array( $scenario, array( 'theme_porto_child', 'theme_porto_child_file_edit' ), true ) ) {
 			$GLOBALS['t']['themes']['porto-child'] = array( 'Name' => 'Porto Child', 'Template' => 'porto', 'Version' => '1.0' );
 			@mkdir( TMP . '/themes/porto-child', 0777, true );
 			file_put_contents( TMP . '/themes/porto-child/style.css', "/*\nTheme Name: Porto Child\nTemplate: porto\n*/\n" );
 			file_put_contents( TMP . '/themes/porto-child/functions.php', "<?php\nadd_action( 'wp_head', function () {\n\techo '<style>.x{color:red}</style>';\n} );\n" );
 			$from = 'porto-child';
 			tools_auto();
+			if ( 'theme_porto_child_file_edit' === $scenario ) {
+				$GLOBALS['t']['filters']['digitalisimo_tools_php_import_file_edit'][] = static function () {
+					return true;
+				};
+			}
 		}
 		update_option( 'template', 'porto' );
 		update_option( 'stylesheet', $from );
@@ -2181,7 +2194,7 @@ switch ( $scenario ) {
 		$last = Full::last( false );
 		$row  = (array) ( $last['theme'][1] ?? array() );
 		check( isset( $GLOBALS['t']['themes']['porto'] ), 'Porto nunca se borra (tema de pago, para poder volver).' );
-		if ( in_array( $scenario, array( 'theme_porto', 'theme_porto_child' ), true ) ) {
+		if ( in_array( $scenario, array( 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit' ), true ) ) {
 			check( 'digitalisimo-theme' === get_option( 'stylesheet' ) && ! empty( $row['switched'] ) && ! empty( $last['verified'] ) && '' === $last['failed'], 'Desde Porto, un solo Migrar termina con el tema propio y verificado: ' . json_encode( $row, JSON_UNESCAPED_UNICODE ) . ' ' . json_encode( $last['verify'] ?? null, JSON_UNESCAPED_UNICODE ) );
 			check( position( 'content:porto' ) > -1 && position( 'content:porto' ) < position( 'switch_theme:digitalisimo-theme' ), 'La conversión de Porto va en la tarea de contenido, antes del cambio.' );
 			foreach ( array( 101, 102, 103 ) as $id ) {
@@ -2190,7 +2203,10 @@ switch ( $scenario ) {
 			check( '.tp{color:blue}' === ( $GLOBALS['t']['custom_css']['digitalisimo-theme'] ?? '' ), 'El CSS adicional de ' . $from . ' pasa tal cual al tema propio (la verificación lo compara).' );
 			check( false !== strpos( (string) ( $last['kept']['porto'] ?? '' ), 'se queda instalado' ) && false !== strpos( Full::text( Full::render( false, $last ) ), 'Porto: se queda instalado' ), 'El informe dice que Porto se queda instalado y por qué.' );
 			check( ! logged( 'delete_theme:porto' ), 'Ni Porto ni su hijo se borran.' );
-			if ( 'theme_porto_child' === $scenario ) {
+			if ( 'theme_porto_child' !== $scenario && 'theme_porto_child_file_edit' === $scenario ) {
+				check( defined( 'DISALLOW_FILE_EDIT' ) && ! current_user_can( 'edit_themes' ) && ! empty( $last['caps']['code'] ), 'Con DISALLOW_FILE_EDIT, quien instala y cambia temas puede activar el PHP del hijo: ' . json_encode( $last['caps'] ?? null ) );
+			}
+			if ( in_array( $scenario, array( 'theme_porto_child', 'theme_porto_child_file_edit' ), true ) ) {
 				check( ! empty( $GLOBALS['t']['snippet_on'] ) && in_array( 'snippet_activate:digitalisimo-theme:porto-child', $GLOBALS['t']['log'], true ), 'El functions.php del hijo de Porto queda activo en Tools con el tema propio.' );
 				check( isset( $GLOBALS['t']['themes']['porto-child'] ), 'El hijo de Porto se queda instalado.' );
 			}

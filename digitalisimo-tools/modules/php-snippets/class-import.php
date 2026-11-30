@@ -32,6 +32,8 @@ final class Import {
 	const DEACTIVATE = 'digitalisimo_tools_php_deactivate_import';
 	/** Volver a traer del tema hijo un importado borrado o cambiado en Tools, desde Migración (ver reset_import()). */
 	const RESET = 'digitalisimo_tools_php_reset_import';
+	/** Lo registra este Tools: sabe activar el hijo con DISALLOW_FILE_EDIT (sin DISALLOW_FILE_MODS) comprobando el disco. */
+	const FILE_EDIT = 'digitalisimo_tools_php_import_file_edit';
 	/** Único origen que puede activarse sin la casilla: el functions.php del tema hijo que traslada el tema propio. */
 	const CHILD_SOURCE = 'digitalisimo-theme';
 	/** Marca con autoload: el índice del sitio ya existe y `…_ready` ya se disparó. */
@@ -46,6 +48,7 @@ final class Import {
 		add_filter( self::ACTIVATE, array( __CLASS__, 'activate_import' ), 10, 3 );
 		add_filter( self::DEACTIVATE, array( __CLASS__, 'deactivate_import' ), 10, 3 );
 		add_filter( self::RESET, array( __CLASS__, 'reset_import' ), 10, 2 );
+		add_filter( self::FILE_EDIT, array( __CLASS__, 'file_edit' ) );
 		add_action( 'admin_init', array( __CLASS__, 'ready' ) );
 	}
 
@@ -106,13 +109,17 @@ final class Import {
 	 * («quedamos que migrar debe hacer todo, haz que haga todo; solo quiero migrar y que quede todo perfecto con tecnología
 	 * DIGITALÍSIMO plugins»): no es código nuevo, es el que ya corría en el sitio a través del hijo, y va dentro de la
 	 * condición que sólo lo deja correr con el tema propio activo. Sólo si el código es exactamente el que se importó
-	 * (`origin.code_hash`: nadie lo editó ni hay conflicto), la revisión sin ejecutar no lo bloquea, la edición no está
-	 * cerrada en el servidor (DISALLOW_FILE_EDIT) ni en modo seguro, y cabe en los topes. Lo firma y lo activa
+	 * (`origin.code_hash`: nadie lo editó ni hay conflicto), la revisión sin ejecutar no lo bloquea, no está en modo seguro,
+	 * el servidor deja modificar archivos (DISALLOW_FILE_MODS cierra todo) y cabe en los topes. Con DISALLOW_FILE_EDIT sólo
+	 * (el editor de archivos cerrado, pero instalar temas y plugins abierto) también, porque no edita ni añade código:
+	 * Tools vuelve a leer el functions.php del hijo de disco con el tema propio instalado y sólo activa si su envoltura es
+	 * exactamente el código guardado (on_disk()); quien puede instalar un tema ya puede poner ese mismo PHP, y el editor
+	 * de Código PHP sigue cerrado (sólo desactivar o detener). Lo firma y lo activa
 	 * Store::activate(), el mismo paso final de «Guardar y activar»; desde ahí lo vigila el guardián como a cualquier otro
 	 * (un error fatal atribuido lo desactiva). La prueba con el código corriendo es la de Migrar: la primera petición con
 	 * el tema propio no puede dar un 500 ni un error de PHP, el fragmento debe seguir activo y la portada pintarse igual;
 	 * si no, Migrar vuelve al hijo y lo desactiva (deactivate_import()). Quién puede hacerlo lo decide Migrar (edit_themes
-	 * + unfiltered_html de quien pulsó). Devuelve 'activated', 'active' (ese código ya estaba activo) o el motivo:
+	 * + unfiltered_html de quien pulsó; con DISALLOW_FILE_EDIT, install_themes + switch_themes + unfiltered_html). Devuelve 'activated', 'active' (ese código ya estaba activo) o el motivo:
 	 * 'missing', 'changed', 'mismatch' (no es el functions.php que hay en disco), 'signature' (el borrador no lleva la firma de
 	 * la importación), 'failed', 'blocked', 'reduced', 'check', 'error'. Sólo activa un importado en «sin revisar»: uno que
 	 * alguien desactivó a mano o que el guardián detuvo por un error no se vuelve a activar solo. La vuelta atrás de Migrar
@@ -127,7 +134,10 @@ final class Import {
 		unset( $result );
 		$key = (string) $key;
 		if ( 0 !== strpos( $key, self::CHILD_SOURCE . ':' ) ) return 'missing';
-		if ( Access::editing_blocked() ) return 'blocked';
+		// Con DISALLOW_FILE_MODS (o `file_mod_allowed` cerrado) nada; con DISALLOW_FILE_EDIT sólo, el código se comprueba
+		// contra el disco más abajo.
+		$file_edit = Access::editing_blocked();
+		if ( $file_edit && ! Access::file_edit_only() ) return 'blocked';
 		if ( Access::reduced() ) return 'reduced';
 		$by    = absint( is_array( $context ) ? ( $context['by'] ?? 0 ) : 0 );
 		$want  = is_array( $context ) ? (string) ( $context['hash'] ?? '' ) : '';
@@ -140,6 +150,8 @@ final class Import {
 		$hash = hash( 'sha256', $item['code'] );
 		// El código debe ser el functions.php del hijo tal como está ahora en disco (Migrar lo recalcula y pasa su hash).
 		if ( 1 !== preg_match( '/^[0-9a-f]{64}$/D', $want ) || ! hash_equals( $want, $hash ) ) return 'mismatch';
+		// DISALLOW_FILE_EDIT: Tools no se fía del hash que le pasan; lo recalcula del functions.php en disco.
+		if ( $file_edit && ! self::on_disk( substr( $key, strlen( self::CHILD_SOURCE ) + 1 ), $hash ) ) return 'blocked';
 		$run   = Store::run( 'site' );
 		$state = Store::state( 'site', $found, $index, $run );
 		// Ya activo con ese código y por Migrar (la marca `migration`): una pasada que se repite lo reconoce como suyo.
@@ -165,6 +177,28 @@ final class Import {
 		}
 		self::mail_activation( $by, (string) $meta['title'] );
 		return 'activated';
+	}
+
+	/**
+	 * ¿Es $hash el código que el tema propio instalado saca ahora del functions.php del hijo `$slug` en disco? La misma
+	 * lectura y la misma envoltura que la importación (digitalisimo_theme_child_php_code() y _wrap_php(), del tema propio,
+	 * que Migrar ya cargó): sin ellas, con otra carpeta, sin hijo o con otro contenido, false. Sólo la usa la activación
+	 * con DISALLOW_FILE_EDIT, para no depender de lo que diga quien llama ni de lo que haya en la base de datos.
+	 */
+	private static function on_disk( $slug, $hash ) {
+		$slug = (string) $slug;
+		if ( '' === $slug || 1 !== preg_match( '/^[A-Za-z0-9._-]{1,100}$/D', $slug ) || ! function_exists( 'wp_get_theme' ) || ! function_exists( 'digitalisimo_theme_child_php_code' ) || ! function_exists( 'digitalisimo_theme_child_wrap_php' ) ) return false;
+		$child = wp_get_theme( $slug );
+		if ( ! is_object( $child ) || ! $child->exists() || $slug !== (string) $child->get_stylesheet() || $slug === (string) $child->get_template() ) return false;
+		$code = (string) digitalisimo_theme_child_php_code( $child );
+		if ( '' === $code || "\0" === $code ) return false;
+		$wrap = function_exists( 'digitalisimo_theme_child_ctx' ) ? digitalisimo_theme_child_wrap_php( $code, (string) $child->get( 'Name' ), $slug, digitalisimo_theme_child_ctx( $child ) ) : digitalisimo_theme_child_wrap_php( $code, (string) $child->get( 'Name' ) );
+		return hash_equals( (string) $hash, hash( 'sha256', '' !== (string) $wrap ? (string) $wrap : $code ) );
+	}
+
+	/** Migrar pregunta con has_filter( FILE_EDIT ) si este Tools sabe activar el hijo con DISALLOW_FILE_EDIT. */
+	public static function file_edit() {
+		return true;
 	}
 
 	/**

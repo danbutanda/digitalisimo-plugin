@@ -1548,6 +1548,53 @@ PHPCODE;
 	define( 'DISALLOW_FILE_EDIT', true );
 	check( $A::editing_blocked(), 'DISALLOW_FILE_EDIT bloquea la edición' );
 
+	// Con DISALLOW_FILE_EDIT sólo (staging de una tienda con Porto, 2026-11-30: Migrar no cambiaba de tema porque Tools no
+	// activaba el functions.php del hijo), Migrar lo activa si Tools, leyendo el disco con las funciones del tema propio,
+	// obtiene exactamente el código guardado. El editor de Código PHP sigue cerrado. Antes del arreglo daba 'blocked'.
+	reset_world();
+	users_world();
+	$I::init();
+	$GLOBALS['t']['caps'] = array( 'unfiltered_html', 'manage_options', 'manage_network_options', 'install_themes', 'switch_themes' ); // El núcleo quita edit_themes.
+	$GLOBALS['t']['disk'] = array( 'hijo' => "<?php\nadd_action( 'wp_head', function () { echo '<style>.x{color:red}</style>'; } );\n", 'padre' => "<?php\n// tema padre\n" );
+	if ( ! class_exists( 'Digi_Test_Theme', false ) ) {
+		class Digi_Test_Theme {
+			public $slug;
+			public function __construct( $slug ) { $this->slug = (string) $slug; }
+			public function exists() { return isset( $GLOBALS['t']['disk'][ $this->slug ] ); }
+			public function get_stylesheet() { return $this->slug; }
+			public function get_template() { return 'padre'; }
+			public function get( $k ) { return 'Name' === $k ? ucfirst( $this->slug ) : ''; }
+		}
+	}
+	if ( ! function_exists( 'wp_get_theme' ) ) {
+		function wp_get_theme( $slug = '' ) { return new Digi_Test_Theme( $slug ); }
+	}
+	if ( ! function_exists( 'digitalisimo_theme_child_php_code' ) ) {
+		function digitalisimo_theme_child_php_code( $child ) { return (string) ( $GLOBALS['t']['disk'][ $child->slug ] ?? '' ); }
+	}
+	if ( ! function_exists( 'digitalisimo_theme_child_wrap_php' ) ) {
+		function digitalisimo_theme_child_wrap_php( $code, $name, $slug = '', array $ctx = array() ) { return "<?php\nif ( function_exists( 'digitalisimo_theme_parity' ) ) {\n" . substr( (string) $code, 6 ) . "}\n"; }
+	}
+	$wrapped = digitalisimo_theme_child_wrap_php( $GLOBALS['t']['disk']['hijo'], 'Hijo' );
+	foreach ( array( 'hijo', 'padre' ) as $slug ) {
+		apply_filters( $I::FILTER, null, array( array( 'title' => 'PHP del tema hijo ' . $slug, 'code' => 'hijo' === $slug ? $wrapped : $GLOBALS['t']['disk']['padre'], 'original' => '', 'origin' => array( 'source' => 'digitalisimo-theme', 'id' => $slug, 'hash' => 'child-' . $slug ) ) ), array() );
+	}
+	$cid = '';
+	foreach ( $S::index( 'site' )['items'] as $k => $meta ) if ( 'digitalisimo-theme:hijo' === $meta['origin_key'] ) $cid = (string) $k;
+	$fe = array( 'hash' => hash( 'sha256', $wrapped ), 'by' => 1 );
+	check( $A::file_edit_only() && ! empty( $GLOBALS['t']['hooks'][ $I::FILE_EDIT ] ), 'DISALLOW_FILE_EDIT sin DISALLOW_FILE_MODS: Tools lo reconoce y Migrar puede preguntarlo' );
+	check( 'blocked' === $D::mode( 'site' ) && 403 === $D::dispatch( post_for( 'prepare', 'new', array( 'code_b64' => base64_encode( "<?php\n" ) ) ), true )['status'], 'el editor de Código PHP sigue cerrado' );
+	$GLOBALS['t']['disk']['hijo'] .= "// cambiado en disco\n";
+	check( 'blocked' === apply_filters( $I::ACTIVATE, null, 'digitalisimo-theme:hijo', $fe ) && 'review' === $S::state( 'site', $cid ), 'si el functions.php en disco ya no es el importado, no se activa (aunque quien llama diga el hash guardado)' );
+	$GLOBALS['t']['disk']['hijo'] = substr( $GLOBALS['t']['disk']['hijo'], 0, -strlen( "// cambiado en disco\n" ) );
+	add_filter( 'file_mod_allowed', function () { return false; } );
+	check( ! $A::file_edit_only() && 'blocked' === apply_filters( $I::ACTIVATE, null, 'digitalisimo-theme:hijo', $fe ) && 'review' === $S::state( 'site', $cid ), 'con DISALLOW_FILE_MODS (o file_mod_allowed cerrado) tampoco' );
+	$GLOBALS['t']['hooks']['file_mod_allowed'] = array();
+	check( 'blocked' === apply_filters( $I::ACTIVATE, null, 'digitalisimo-theme:padre', array( 'hash' => hash( 'sha256', $GLOBALS['t']['disk']['padre'] ) ) ), 'un tema que no es hijo no se activa por esta vía' );
+	$got = apply_filters( $I::ACTIVATE, null, 'digitalisimo-theme:hijo', $fe );
+	check( 'activated' === $got && 'active' === $S::state( 'site', $cid ) && 'digitalisimo-theme' === ( $S::run( 'site' )['items'][ $cid ]['theme'] ?? '' ), 'con el disco igual, se activa firmado y sólo para el tema propio: ' . var_export( $got, true ) );
+	check( true === apply_filters( $I::DEACTIVATE, false, 'digitalisimo-theme:hijo', $fe ) && 'review' === $S::state( 'site', $cid ), 'y la vuelta atrás lo deja sin revisar, como estaba' );
+
 	array_map( 'unlink', glob( $root . '/*.log' ) );
 	@rmdir( $root . '/wp-includes' );
 	@rmdir( $root );
