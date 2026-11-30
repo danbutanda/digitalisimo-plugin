@@ -83,6 +83,8 @@ add_filter( 'pre_http_request', static function ( $pre, $args, $url ) {
 	return digi_hc_xml( '<Error Number="1010000">Unknown command</Error>', false );
 }, 10, 3 );
 
+/** Corta la redirección de un pago aceptado (pay_action sale con exit) sin que la atrape el catch (Exception) de WooCommerce. */
+class Digi_HC_Redirect extends Error {}
 function digi_hc_out( array $data, int $status = 200 ) { status_header( $status ); header( 'Content-Type: application/json; charset=utf-8' ); echo wp_json_encode( $data ); exit; }
 
 add_action( 'init', static function () {
@@ -285,6 +287,45 @@ add_action( 'init', static function () {
 			list( $s3, $o3 ) = $mk( 'r-ficha.com' );
 			$f = wc_get_order( $o3 ); $f->set_payment_method( 'woo-mercado-pago-ticket' ); $f->save();
 			update_post_meta( $com, $K, '900' ); $sync->invoke( null, wc_get_order( $o3 ), $s3 ); $out['ficha'] = $snap( $o3 );
+			// N1 (segunda revisión): «Pagar» sin marcar los términos con el pay_action REAL de WooCommerce (dispara
+			// woocommerce_before_pay_action y regresa sin forma de pago); sube el precio; el cliente paga con cheque.
+			update_post_meta( $com, $K, '450' );
+			list( $s4, $o4 ) = $mk( 'r-intento.com' );
+			wc_load_cart();
+			$pay = static function ( $id, array $post ) {
+				global $wp;
+				$o = wc_get_order( $id );
+				$wp->query_vars['order-pay'] = $id;
+				$_GET['key'] = $o->get_order_key();
+				$_POST = $_REQUEST = array( 'woocommerce_pay' => 1, 'woocommerce-pay-nonce' => wp_create_nonce( 'woocommerce-pay' ), 'terms-field' => 1 ) + $post;
+				$stop = static function () { throw new Digi_HC_Redirect(); };
+				add_filter( 'wp_redirect', $stop, 1 );
+				$level = ob_get_level();
+				try { WC_Form_Handler::pay_action(); } catch ( Digi_HC_Redirect $e ) {} // el éxito redirige y sale: aquí no
+				while ( ob_get_level() > $level ) ob_end_clean();
+				remove_filter( 'wp_redirect', $stop, 1 );
+				$_POST = $_REQUEST = array(); unset( $_GET['key'] );
+			};
+			$pay( $o4, array( 'payment_method' => 'cheque' ) );
+			$t = wc_get_order( $o4 );
+			$out['intento_terminos'] = array( 'method' => $t->get_payment_method(), 'charged' => $t->get_meta( '_digitalisimo_domain_charged' ) );
+			update_post_meta( $com, $K, '520' ); $sync->invoke( null, wc_get_order( $o4 ), $s4 );
+			$pay( $o4, array( 'payment_method' => 'cheque', 'terms' => 'on' ) );
+			$cobrado = new ReflectionMethod( $P, 'charged_for_domain' ); $cobrado->setAccessible( true );
+			$t = wc_get_order( $o4 ); $line = null; foreach ( $t->get_items() as $i ) { $line = $i; break; }
+			$out['intento'] = $snap( $o4 ) + array( 'method' => $t->get_payment_method(), 'charged' => $t->get_meta( '_digitalisimo_domain_charged' ), 'cobrado' => $line ? (float) $cobrado->invoke( null, $t, $line ) : null );
+			// N3: la forma de pago escrita en la base por otra petición (la ficha) mientras esta petición tiene el pedido en
+			// su caché: la relectura debe verla.
+			update_post_meta( $com, $K, '450' );
+			list( $s5, $o5 ) = $mk( 'r-cache.com' );
+			$cached = wc_get_order( $o5 ); $cached->get_payment_method();
+			global $wpdb;
+			$hpos = class_exists( '\Automattic\WooCommerce\Utilities\OrderUtil' ) && \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
+			if ( $hpos ) $wpdb->update( $wpdb->prefix . 'wc_orders', array( 'payment_method' => 'woo-mercado-pago-ticket' ), array( 'id' => $o5 ) );
+			if ( $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = '_payment_method'", $o5 ) ) ) $wpdb->update( $wpdb->postmeta, array( 'meta_value' => 'woo-mercado-pago-ticket' ), array( 'post_id' => $o5, 'meta_key' => '_payment_method' ) );
+			elseif ( ! $hpos ) $wpdb->insert( $wpdb->postmeta, array( 'post_id' => $o5, 'meta_key' => '_payment_method', 'meta_value' => 'woo-mercado-pago-ticket' ) );
+			update_post_meta( $com, $K, '900' ); $sync->invoke( null, $cached, $s5 );
+			$out['cache'] = $snap( $o5 ) + array( 'hpos' => $hpos, 'en_cache' => wc_get_order( $o5 )->get_payment_method() );
 			update_post_meta( $com, $K, '450' );
 			digi_hc_out( $out );
 		case 'cheque':

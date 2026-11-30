@@ -365,6 +365,10 @@ try {
     check(R.normal?.lines?.[0] === 520 && R.normal?.total > 520, 'B1: un pedido de renovación pendiente sin pago iniciado se pone al día (450 → 520, con IVA en el total)', JSON.stringify(R.normal));
     check(R.pagado?.lines?.[0] === 450 && R.pagado?.status === 'processing', 'B1: un pedido que se pagó después de cargarlo no se re-precia (se relee de la base)', JSON.stringify(R.pagado));
     check(R.ficha?.lines?.[0] === 450 && (R.ficha?.notes || []).some((n) => /ya empezó a pagarlo/.test(n)), 'B1: un pedido con la ficha de Mercado Pago generada (pendiente con forma de pago) no se re-precia, con nota', JSON.stringify(R.ficha).slice(0, 400));
+    // Segunda revisión: N1 con el pay_action real (términos sin marcar) y N3 con el pedido en la caché de la petición.
+    check(R.intento_terminos && R.intento_terminos.method === '' && !R.intento_terminos.charged, 'N1: «Pagar» sin marcar los términos (pay_action real) no anota nada como cobrado', JSON.stringify(R.intento_terminos));
+    check(R.intento?.lines?.[0] === 520 && R.intento?.status === 'on-hold' && R.intento?.cobrado === 520, 'N1: puesto al día a 520 y pagado con cheque: lo cobrado para el freno es 520, no el 450 del intento fallido', JSON.stringify(R.intento).slice(0, 500));
+    check(R.cache?.lines?.[0] === 450 && (R.cache?.notes || []).some((n) => /ya empezó a pagarlo/.test(n)), `N3: con la forma de pago ya escrita en la base y el pedido viejo en la caché (${R.cache?.hpos ? 'HPOS' : 'tabla clásica'}), no se re-precia`, JSON.stringify(R.cache).slice(0, 500));
     const raw = (method, path, headers = {}, body) => request(method, path, { headers, body });
     const storeH = async () => { const c = await request('GET', '/?rest_route=/wc/store/v1/cart'); return { Nonce: c.headers.nonce, 'Cart-Token': c.headers['cart-token'] }; };
     const address = (over = {}) => ({ first_name: 'Ana', last_name: 'López', company: '', address_1: 'Av. Juárez 100', address_2: '', city: 'Guadalajara', state: 'JA', postcode: '44100', country: 'MX', email: 'ana@cliente.test', phone: '33 1234 5678', ...over });
@@ -388,7 +392,8 @@ try {
       await raw('POST', `/?rest_route=/wc/store/v1/cart/add-item&domain_name=r${Math.random().toString(36).slice(2, 9)}.com`, h, { id: N.com, quantity: 1 });
       await raw('POST', '/?rest_route=/wc/store/v1/cart/add-item', h, { id: plan, quantity: 1 });
       r = await raw('POST', '/?rest_route=/wc/store/v1/checkout', h, payload(over));
-      check(!r.json?.order_id && r.status >= 400 && /tel[eé]fono/i.test(r.text), `I3: Store API con dominio nuevo y ${label}: no se paga`, `${r.status} ${r.text.slice(0, 300)}`);
+      // El mensaje se lee del JSON ya decodificado: el texto crudo trae «tel\u00e9fono» escapado (segunda revisión, N6).
+      check(!r.json?.order_id && r.status >= 400 && /tel[eé]fono/i.test(r.json?.message || ''), `I3: Store API con dominio nuevo y ${label}: no se paga`, `${r.status} ${r.json?.message || r.text.slice(0, 300)}`);
     }
     h = await storeH();
     await raw('POST', `/?rest_route=/wc/store/v1/cart/add-item&domain_name=r${Math.random().toString(36).slice(2, 9)}.com`, h, { id: N.com, quantity: 1 });
