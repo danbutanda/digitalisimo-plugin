@@ -101,7 +101,7 @@
    ]
   },
   "co-coupon-texts": {
-   "title": "Finalizar compra · textos propios del cupón: PRO pinta siempre los suyos y lo convertido también",
+   "title": "Finalizar compra · textos propios del cupón: PRO y lo convertido pintan los configurados",
    "widget": "woocommerce-checkout-page",
    "context": "checkout",
    "settings": {
@@ -122,7 +122,7 @@
   {
    "widget": "woocommerce-checkout-page",
    "kind": "nombre",
-   "match": "(^|\\] )(perdido link|nuevo button) «(Click here to enter your coupon code|Click here to login)»$",
+   "match": "(^|\\] )(perdido link|nuevo button) «(Click here to enter your coupon code|Haz clic aquí para introducir tu código de cupón|Ábrelo aquí|Click here to login)»$",
    "reason": "Conmutador del cupón y del acceso con papel de botón, aria-expanded y aria-controls (PRO: enlace a «#» sin estado): mismo enlace y mismo aspecto, otro rol accesible."
   },
   {
