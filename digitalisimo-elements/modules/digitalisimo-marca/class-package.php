@@ -282,50 +282,77 @@ final class Package {
 			@litespeed_finish_request(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		}
 		@ignore_user_abort( true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-		if ( is_file( $dir . '/.sin-http' ) ? self::in_backoff() : ! self::ensure() ) {
+		if ( ! is_file( $dir . '/.sin-http' ) ) {
+			// La copia nueva se comprueba por HTTP dentro de deploy(), antes de darla por lista.
+			if ( self::ensure() && self::deployed() ) {
+				self::purge_caches();
+			}
 			return;
 		}
-		// Que el servidor sirva lo copiado (un `uploads` endurecido puede negar JS, JSON o SVG): si no, se sigue por PHP.
-		$problem = self::http_check();
+		// Una copia que el servidor no servía: tras la espera se vuelve a comprobar.
+		if ( self::in_backoff() ) {
+			return;
+		}
+		$stamp   = json_decode( (string) @file_get_contents( $dir . '/.listo' ), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+		$problem = self::http_check( array_keys( is_array( $stamp ) && is_array( $stamp['list'] ?? null ) ? $stamp['list'] : array() ), self::base()['url'] );
 		if ( '' !== $problem ) {
 			@file_put_contents( $dir . '/.sin-http', $problem ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
 			self::record_failure( self::version(), 'el servidor no sirve los archivos copiados en uploads (' . $problem . ')' );
 			return;
 		}
-		if ( is_file( $dir . '/.sin-http' ) ) {
-			@unlink( $dir . '/.sin-http' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-			if ( function_exists( 'delete_option' ) ) {
-				delete_option( self::FAIL_OPTION );
-			}
+		@unlink( $dir . '/.sin-http' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		if ( function_exists( 'delete_option' ) ) {
+			delete_option( self::FAIL_OPTION );
 		}
 		self::purge_caches();
 	}
 
+	/** Lo que se pide por HTTP para saber si el servidor sirve la copia: archivos que el front carga y su tipo. */
+	const HTTP_PROBES = array(
+		'js'   => array( 'motor/assets/js/frontend.min.js', '#javascript|ecmascript#i' ),
+		'css'  => array( 'motor/assets/css/frontend.min.css', '#text/css#i' ),
+		'svg'  => array( 'motor/assets/shapes/', '#image/svg\+xml#i' ),
+		'json' => array( 'motor/assets/', '#json#i' ),
+	);
+
 	/**
-	 * Pide por HTTP un archivo copiado de cada tipo (JS, CSS, SVG, JSON). '' si responden 200 o si no se puede saber (el
-	 * sitio no se llama a sí mismo); si no, el primero que falló y su código.
+	 * Pide por HTTP, bajo `$url` (la carpeta de la copia), un archivo de cada tipo de `motor/assets/` que el front carga
+	 * de verdad (revisión F3-3, N-3): `frontend.min.js`, `frontend.min.css`, un separador SVG y un JSON de `motor/assets/`.
+	 * Mira también el tipo: un 200 con `text/plain` y `nosniff` no ejecuta el JS. '' si responden bien o si no se puede
+	 * saber (el sitio no se llama a sí mismo, o responde 5xx o una redirección: un sitio en mantenimiento no manda a toda
+	 * la red por PHP); si no, el primero que falló.
+	 *
+	 * @param string[] $list rutas de la copia
 	 */
-	public static function http_check(): string {
+	public static function http_check( array $list, string $url ): string {
 		if ( ! function_exists( 'wp_remote_get' ) || ! function_exists( 'wp_remote_retrieve_response_code' ) ) {
 			return '';
 		}
-		$base  = self::base();
-		$stamp = json_decode( (string) @file_get_contents( $base['dir'] . '/.listo' ), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
 		$picks = array();
-		foreach ( array_keys( is_array( $stamp ) && is_array( $stamp['list'] ?? null ) ? $stamp['list'] : array() ) as $rel ) {
-			$ext = strtolower( (string) pathinfo( (string) $rel, PATHINFO_EXTENSION ) );
-			if ( in_array( $ext, array( 'js', 'css', 'svg', 'json' ), true ) && ! isset( $picks[ $ext ] ) ) {
-				$picks[ $ext ] = (string) $rel;
+		foreach ( self::HTTP_PROBES as $ext => $probe ) {
+			foreach ( $list as $rel ) {
+				$rel = (string) $rel;
+				if ( ( $rel === $probe[0] || ( '/' === substr( $probe[0], -1 ) && 0 === strpos( $rel, $probe[0] ) && strtolower( (string) pathinfo( $rel, PATHINFO_EXTENSION ) ) === $ext ) ) ) {
+					$picks[ $ext ] = $rel;
+					break;
+				}
 			}
 		}
-		foreach ( $picks as $rel ) {
-			$res = wp_remote_get( $base['url'] . '/' . implode( '/', array_map( 'rawurlencode', explode( '/', $rel ) ) ), array( 'timeout' => 5, 'redirection' => 2, 'sslverify' => false ) );
+		foreach ( $picks as $ext => $rel ) {
+			$res = wp_remote_get( $url . '/' . implode( '/', array_map( 'rawurlencode', explode( '/', $rel ) ) ), array( 'timeout' => 5, 'redirection' => 0, 'sslverify' => false ) );
 			if ( function_exists( 'is_wp_error' ) && is_wp_error( $res ) ) {
 				continue;
 			}
 			$code = (int) wp_remote_retrieve_response_code( $res );
-			if ( 200 !== $code ) {
+			if ( in_array( $code, array( 401, 403, 404, 406, 410, 415 ), true ) ) {
 				return 'HTTP ' . $code . ' en ' . $rel;
+			}
+			if ( 200 !== $code ) {
+				continue; // 5xx, redirección: no se sabe.
+			}
+			$type = function_exists( 'wp_remote_retrieve_header' ) ? (string) wp_remote_retrieve_header( $res, 'content-type' ) : '';
+			if ( '' !== $type && ! preg_match( self::HTTP_PROBES[ $ext ][1], $type ) ) {
+				return 'tipo ' . $type . ' en ' . $rel;
 			}
 		}
 		return '';
@@ -997,6 +1024,7 @@ final class Package {
 		self::remove_orphans( $version );
 		$tmp      = $base['dir'] . '.tmp-' . getmypid() . '-' . self::token();
 		$expected = array();
+		$http     = '';
 		$ok       = true;
 		try {
 			$published = self::published();
@@ -1039,6 +1067,13 @@ final class Package {
 			if ( '' !== $problem ) {
 				throw new \RuntimeException( 'la copia quedó incompleta: ' . $problem );
 			}
+			// Antes de darla por lista, que el servidor la sirva (revisión F3-3, N-1 y N-4: también al actualizar, y nadie
+			// la usa antes de comprobarla): se piden por HTTP los archivos de la carpeta temporal, que está en la misma
+			// carpeta de uploads. Si no, la copia queda con `.sin-http` y los originales siguen saliendo por PHP.
+			$http = self::http_check( array_keys( $expected ), dirname( $base['url'] ) . '/' . basename( $tmp ) );
+			if ( '' !== $http && false === file_put_contents( $tmp . '/.sin-http', $http ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions
+				throw new \RuntimeException( 'no se pudo escribir .sin-http' );
+			}
 			$stamp = (string) json_encode( array( 'version' => $version, 'files' => count( $expected ), 'bytes' => array_sum( $expected ), 'list' => $expected ), JSON_UNESCAPED_SLASHES );
 			if ( false === file_put_contents( $tmp . '/.listo', $stamp ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions
 				throw new \RuntimeException( 'no se pudo escribir .listo' );
@@ -1054,6 +1089,10 @@ final class Package {
 		if ( ! $ok ) {
 			self::rmdir( $tmp );
 			self::record_failure( $version, self::$error, true );
+		} elseif ( '' !== $http ) {
+			self::$error = 'el servidor no sirve los archivos copiados en uploads (' . $http . ')';
+			self::record_failure( $version, self::$error, true );
+			self::retire_others( $base['dir'] );
 		} else {
 			if ( function_exists( 'delete_option' ) && '' !== self::failure()['version'] ) {
 				delete_option( self::FAIL_OPTION );

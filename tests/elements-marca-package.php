@@ -170,7 +170,11 @@ function plugins_url( $p = '', $f = '' ) {
 }
 function wp_remote_get( $url, $args = array() ) {
 	$GLOBALS['http_log'][] = $url;
-	return array( 'code' => isset( $GLOBALS['http'] ) ? (int) call_user_func( $GLOBALS['http'], $url ) : 200 );
+	$r = isset( $GLOBALS['http'] ) ? call_user_func( $GLOBALS['http'], $url ) : 200;
+	return is_array( $r ) ? $r : array( 'code' => (int) $r );
+}
+function wp_remote_retrieve_header( $r, $h ) {
+	return $r['type'] ?? '';
 }
 function wp_remote_retrieve_response_code( $r ) {
 	return $r['code'] ?? 0;
@@ -732,7 +736,8 @@ check( is_file( $tmp . '/fuera/no-borrar.txt' ) && is_dir( $up . '/base-otro' ) 
 @unlink( $up . '/base-9.9.1' );
 @rmdir( $up . '/base-otro' );
 
-// K13: revisión F3-2, fuera del diff: la copia se comprueba por HTTP (un uploads endurecido que niega JS, JSON o SVG).
+// K13: revisión F3-2 y F3-3 (N-1, N-3, N-4): la copia se comprueba por HTTP antes de darla por lista, también al
+// actualizar, con archivos que el front carga y su tipo.
 delete_option( Package::FAIL_OPTION );
 Package::remove_all();
 $GLOBALS['http_log'] = array();
@@ -740,18 +745,43 @@ $GLOBALS['http']     = static function ( $url ) {
 	return preg_match( '/\.js$/', $url ) ? 403 : 200;
 };
 Package::reset( null, 'off' );
-Package::deploy_later();
-$f13 = Package::failure();
+Package::deploy();
+$f13   = Package::failure();
+$tmp13 = array_values( preg_grep( '#/base-9\.9\.9\.tmp-[^/]+/motor/assets/js/frontend\.min\.js$#', $GLOBALS['http_log'] ) );
 Package::reset( null, 'off' );
 Package::resolve();
-check( is_file( $base . '/.listo' ) && ! Package::deployed() && Package::fallback() && false !== strpos( $f13['error'], 'HTTP 403' ) && 0 === strpos( Package::map_url( $u . 'motor/assets/css/frontend.min.css' ), 'https://ensayo.test/wp-admin/admin-ajax.php?' ), 'K13 (F3-2) si el servidor no sirve lo copiado (403 a los .js), se sigue por PHP y queda anotado con el motivo', array( $f13, $GLOBALS['http_log'] ) );
+check( is_file( $base . '/.listo' ) && is_file( $base . '/.sin-http' ) && ! Package::deployed() && Package::fallback() && false !== strpos( $f13['error'], 'HTTP 403' ) && 0 === strpos( Package::map_url( $u . 'motor/assets/css/frontend.min.css' ), 'https://ensayo.test/wp-admin/admin-ajax.php?' ), 'K13 (N-4) deploy() comprueba la copia por HTTP antes de darla por lista: con 403 a los .js nunca se usa y queda anotado', array( $f13, $GLOBALS['http_log'] ) );
+check( 1 === count( $tmp13 ), 'K13 (N-3, N-4) pidió motor/assets/js/frontend.min.js de la carpeta temporal (antes de `.listo`)', $GLOBALS['http_log'] );
+// Al actualizar también (N-1): after_update() despliega la versión nueva y la comprueba igual.
+Package::remove_all();
+delete_option( Package::FAIL_OPTION );
+Package::reset( null, 'off' );
+Package::after_update( null, array( 'type' => 'plugin', 'action' => 'update', 'plugins' => array( 'digitalisimo-elements/pro-elements.php' ) ) );
+$nv = Package::disk_version();
+check( is_file( $up . '/base-' . $nv . '/.listo' ) && is_file( $up . '/base-' . $nv . '/.sin-http' ), 'K13 (N-1) al actualizar, la copia nueva también se comprueba por HTTP y no se usa si el servidor no la sirve', $nv );
+// Un 200 con otro tipo (text/plain con nosniff: el navegador no ejecuta el JS) tampoco sirve.
+Package::remove_all();
+delete_option( Package::FAIL_OPTION );
+$GLOBALS['http'] = static function ( $url ) {
+	return array( 'code' => 200, 'type' => preg_match( '/\.js$/', $url ) ? 'text/plain' : ( preg_match( '/\.css$/', $url ) ? 'text/css' : 'image/svg+xml' ) );
+};
+Package::reset( null, 'off' );
+Package::deploy();
+check( ! Package::deployed() && false !== strpos( Package::failure()['error'], 'text/plain' ), 'K13 (N-3) un 200 con text/plain para el JS no cuenta como servido', Package::failure() );
+// Sólo archivos de motor/assets/ que el front carga: un vendor/ negado no cuenta; un 5xx no se sabe (no manda a todos por PHP).
+$GLOBALS['http'] = static function ( $url ) {
+	return false !== strpos( $url, '/vendor/' ) ? 403 : ( false !== strpos( $url, '.css' ) ? 503 : 200 );
+};
+$c13 = Package::http_check( array( 'motor/vendor/composer/installed.json', 'motor/turbo.json', 'motor/assets/js/frontend.min.js', 'motor/assets/css/frontend.min.css' ), 'https://ensayo.test/x' );
+check( '' === $c13, 'K13 (N-3) no se piden archivos fuera de motor/assets/ ni cuenta un 503', array( $c13, $GLOBALS['http_log'] ) );
+// Cuando el servidor ya los sirve, tras la espera se usa la copia.
 $GLOBALS['http'] = static function ( $url ) {
 	return 200;
 };
 delete_option( Package::FAIL_OPTION ); // pasó la espera
 Package::reset( null, 'off' );
 Package::deploy_later();
-check( Package::deployed() && ! is_file( $base . '/.sin-http' ) && 0 === Package::failure()['fails'], 'K13 (F3-2) cuando el servidor ya los sirve, se usa la copia' );
+check( Package::deployed() && ! is_file( $base . '/.sin-http' ) && 0 === Package::failure()['fails'], 'K13 cuando el servidor ya los sirve, se usa la copia' );
 unset( $GLOBALS['http'] );
 
 // K11: revisión F3, P-5. ------------------------------------------------------------------------------------------------
