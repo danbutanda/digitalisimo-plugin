@@ -134,7 +134,9 @@ const declarations = new Map();
   if (/^ \* (Woo|Author URI|Plugin URI):/m.test(source) || /woocommerce\.com|woo\.com/.test(source.slice(0, source.indexOf('*/')))) throw new Error('La cabecera de DIGITALÍSIMO Tienda no lleva la cabecera «Woo:» ni enlaces de terceros.');
   if (readFileSync(join(storeModule.dir, 'COPYING'), 'utf8') !== readFileSync(join(elementsModule.dir, 'COPYING'), 'utf8')) throw new Error('COPYING de DIGITALÍSIMO Tienda debe ser el texto completo de la GPL v3.');
   const listing = execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8' });
-  for (const required of ['digitalisimo-store.php', 'COPYING', 'license.txt', 'NOTICES.md', 'DIGITALISIMO_CHANGES.md', 'includes/class-digitalisimo-updater.php', 'includes/class-digitalisimo-notices.php', 'includes/class-digitalisimo-same-site.php', 'includes/class-modules.php', 'includes/class-originals.php', 'includes/class-conditions.php', 'assets/js/update-in-place.js', 'digitalisimo-ui/digitalisimo-ui.php', 'modules/rules/module.php', 'modules/invoice/module.php', 'modules/invoice/data/sat-catalogs.php']) if (!listing.includes(`${storeModule.dir}/${required}`)) throw new Error(`Falta ${required} en DIGITALÍSIMO Tienda`);
+  for (const required of ['digitalisimo-store.php', 'COPYING', 'license.txt', 'NOTICES.md', 'DIGITALISIMO_CHANGES.md', 'includes/class-digitalisimo-updater.php', 'includes/class-digitalisimo-notices.php', 'includes/class-digitalisimo-same-site.php', 'includes/class-modules.php', 'includes/class-originals.php', 'includes/class-conditions.php', 'assets/js/update-in-place.js', 'digitalisimo-ui/digitalisimo-ui.php', 'modules/rules/module.php']) if (!listing.includes(`${storeModule.dir}/${required}`)) throw new Error(`Falta ${required} en DIGITALÍSIMO Tienda`);
+  // El CFDI no va en los plugins (decisión del dueño del 2026-11-30: lo hará en una app aparte).
+  if (/\/(invoice|cfdi)(\/|-|\.)/i.test(listing)) throw new Error('DIGITALÍSIMO Tienda no lleva nada de CFDI.');
   if (listing.includes('.DS_Store') || /(^|\/)(vendor\/automattic|vendor\/woocommerce|woocommerce-[a-z-]+\.php)$/m.test(listing)) throw new Error('DIGITALÍSIMO Tienda no debe llevar archivos de sistema, archivos principales de los originales ni su vendor.');
   walk(storeModule.dir);
 }
@@ -212,7 +214,7 @@ for (const file of phpFiles) {
   for (const match of source.matchAll(/^[ \t]*(?:(?:abstract|final|readonly)[ \t]+)*class[ \t]+([A-Za-z_][A-Za-z0-9_]*)/gm)) {
     const name = namespace ? `${namespace}\\${match[1]}` : match[1];
     if (!declarations.has(name)) declarations.set(name, []);
-    declarations.get(name).push({ file, guarded: source.includes(`class_exists( '${match[1]}' )`) || source.includes(`class_exists('${match[1]}')`) });
+    declarations.get(name).push({ file, guarded: source.includes(`class_exists( '${match[1]}' )`) || source.includes(`class_exists( '${match[1]}', false )`) || source.includes(`class_exists('${match[1]}')`) });
   }
 }
 for (const [name, records] of declarations) {
