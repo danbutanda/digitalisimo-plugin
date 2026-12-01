@@ -11,7 +11,7 @@ class Digitalisimo_Integrations_SEO_AI_LLMS_Tools {
 	public static function search() {
 		check_ajax_referer( 'digitalisimo_llms_search', 'nonce' ); if ( ! current_user_can( 'manage_options' ) ) wp_send_json_error( array( 'message' => 'No autorizado.' ), 403 );
 		$query = sanitize_text_field( wp_unslash( $_GET['q'] ?? '' ) ); $posts = get_posts( array( 's' => $query, 'post_type' => get_post_types( array( 'public' => true ), 'names' ), 'post_status' => 'publish', 'posts_per_page' => 15, 'orderby' => 'modified', 'order' => 'DESC' ) ); $items = array();
-		foreach ( $posts as $post ) { $robots = (array) get_post_meta( $post->ID, 'digitalisimo_seo_robots', true ); if ( in_array( 'noindex', $robots, true ) ) continue; $items[] = array( 'title' => get_the_title( $post ), 'url' => get_permalink( $post ), 'modified' => get_the_modified_date( 'Y-m-d', $post ) ); }
+		foreach ( $posts as $post ) { $robots = (array) get_post_meta( $post->ID, 'digitalisimo_seo_robots', true ); if ( in_array( 'noindex', $robots, true ) || '1' === (string) get_post_meta( $post->ID, 'digitalisimo_seo_noindex', true ) ) continue; $items[] = array( 'title' => get_the_title( $post ), 'url' => get_permalink( $post ), 'modified' => get_the_modified_date( 'Y-m-d', $post ) ); }
 		wp_send_json_success( $items );
 	}
 	public static function page() {

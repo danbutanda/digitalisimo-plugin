@@ -193,6 +193,8 @@ class Digitalisimo_Integrations_LLMS {
 
 	private static function indexable( $post ) {
 		if ( post_password_required( $post ) ) return false;
+		// La meta noindex es la que escriben el editor y los importadores; robots es la antigua.
+		if ( '1' === (string) get_post_meta( $post->ID, 'digitalisimo_seo_noindex', true ) ) return false;
 		$robots = (array) get_post_meta( $post->ID, 'digitalisimo_seo_robots', true );
 		return ! in_array( 'noindex', $robots, true );
 	}

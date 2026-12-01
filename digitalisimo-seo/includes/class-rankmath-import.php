@@ -520,8 +520,8 @@ class Digitalisimo_Integrations_RankMath_Import {
 		return true;
 	}
 
-	/** Las mismas reglas que el formulario del sitio para cada clave que el importador escribe. */
-	private static function sanitize_options( array $set, array $site ) {
+	/** Las mismas reglas que el formulario del sitio para cada clave que el importador escribe (también las usa el de Yoast). */
+	public static function sanitize_options( array $set, array $site ) {
 		$out = array();
 		foreach ( $set as $key => $value ) {
 			switch ( $key ) {
@@ -595,12 +595,26 @@ class Digitalisimo_Integrations_RankMath_Import {
 					$out[ $key ] = sanitize_textarea_field( $value );
 					break;
 				default:
-					if ( in_array( $key, array_keys( Digitalisimo_Integrations_Verification::engines() ), true ) ) { if ( '' !== ( $code = Digitalisimo_Integrations_Verification::sanitize_code( $value ) ) ) $out[ $key ] = $code; }
+					// Las plantillas, como en el formulario: sanitize_text_field() quita los «%xx» hexadecimales y rompía
+					// %description%, %date% y %category% (quedaban «scription%», «te%», «tegory%»).
+					if ( in_array( $key, Digitalisimo_Integrations_Settings::template_keys(), true ) ) $out[ $key ] = Digitalisimo_Integrations_Settings::sanitize_template( $value, 0 === strpos( $key, 'seo_description_' ) );
+					elseif ( in_array( $key, array_keys( Digitalisimo_Integrations_Verification::engines() ), true ) ) { if ( '' !== ( $code = Digitalisimo_Integrations_Verification::sanitize_code( $value ) ) ) $out[ $key ] = $code; }
 					elseif ( is_int( $value ) ) $out[ $key ] = $value ? 1 : 0;
 					else $out[ $key ] = sanitize_text_field( $value );
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * Valor saneado de una meta propia de contenido o término (lo usan los dos importadores). Título y descripción, también
+	 * los sociales, son plantillas: sanitize_textarea_field() quita los «%xx» hexadecimales y rompía %category%, %date% y
+	 * %description%; se sanean como en el editor.
+	 */
+	public static function clean_meta( $key, $value ) {
+		if ( in_array( $key, array( 'canonical', 'social_image' ), true ) ) return esc_url_raw( $value );
+		if ( in_array( $key, array( 'title', 'description', 'social_title', 'social_description' ), true ) && class_exists( 'Digitalisimo_Integrations_Settings' ) ) return Digitalisimo_Integrations_Settings::sanitize_template( $value, true );
+		return sanitize_textarea_field( $value );
 	}
 
 	/** Metas de un objeto: las de Rank Math y las propias (sin prefijo), desserializadas. */
@@ -631,7 +645,7 @@ class Digitalisimo_Integrations_RankMath_Import {
 			}
 			foreach ( array( 'isbn', 'mpn' ) as $kind ) if ( isset( $result['set'][ $kind ] ) ) self::count( $job, 'identifiers' );
 			foreach ( $result['set'] as $key => $value ) {
-				$value = in_array( $key, array( 'canonical', 'social_image' ), true ) ? esc_url_raw( $value ) : sanitize_textarea_field( $value );
+				$value = self::clean_meta( $key, $value );
 				if ( '' === $value ) continue;
 				update_post_meta( $id, 'digitalisimo_seo_' . $key, $value );
 			}
@@ -667,7 +681,7 @@ class Digitalisimo_Integrations_RankMath_Import {
 		foreach ( $ids as $id ) {
 			list( $rm, $current ) = self::split_meta( (array) get_term_meta( $id ) );
 			$result = self::map_term( $rm, $current, $ctx );
-			foreach ( $result['set'] as $key => $value ) update_term_meta( $id, 'digitalisimo_seo_' . $key, sanitize_textarea_field( $value ) );
+			foreach ( $result['set'] as $key => $value ) update_term_meta( $id, 'digitalisimo_seo_' . $key, self::clean_meta( $key, $value ) );
 			if ( $result['set'] ) self::count( $job, 'terms' );
 			self::note( $job, $result['notes'], 'term:' . $id );
 			$job['cursor'] = $id;

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: DIGITALÍSIMO SEO
  * Description: SEO técnico, estrategia de contenidos y SEO AI para Digitalisimo.
- * Version: 1.0.269
+ * Version: 1.0.270
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-seo
  * Requires at least: 6.0
  * Requires PHP: 7.4
@@ -12,7 +12,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'DIGITALISIMO_INTEGRATIONS_VERSION', '1.0.269' );
+define( 'DIGITALISIMO_INTEGRATIONS_VERSION', '1.0.270' );
 define( 'DIGITALISIMO_INTEGRATIONS_FILE', __FILE__ );
 define( 'DIGITALISIMO_INTEGRATIONS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'DIGITALISIMO_INTEGRATIONS_URL', plugin_dir_url( __FILE__ ) );
@@ -46,6 +46,7 @@ function digitalisimo_integrations_classes() {
 		'Digitalisimo_Integrations_SEO_Cleanup'              => 'includes/class-seo-cleanup.php',
 		'Digitalisimo_Integrations_Verification'             => 'includes/class-verification.php',
 		'Digitalisimo_Integrations_RankMath_Import'          => 'includes/class-rankmath-import.php',
+		'Digitalisimo_Integrations_Yoast_Import'             => 'includes/class-yoast-import.php',
 		'Digitalisimo_Integrations_Links'                    => 'includes/class-links.php',
 		'Digitalisimo_Integrations_Content_Analysis'         => 'includes/class-content-analysis.php',
 		'Digitalisimo_Integrations_SEO_Bulk'                 => 'includes/class-seo-bulk.php',
@@ -204,6 +205,7 @@ function digitalisimo_integrations_boot() {
 		digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_Index_Hygiene' );
 		digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_Verification' );
 		digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_RankMath_Import' );
+		digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_Yoast_Import' );
 		digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_Links' );
 		digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_Content_Analysis' );
 		digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_SEO_Bulk' );
@@ -221,6 +223,7 @@ function digitalisimo_integrations_boot() {
 		// La importación de red (Red → SEO → Importar) no depende del SEO propio del sitio principal, que es el sitio en curso
 		// de admin-post.php: sin esto, con el principal apagado, el botón de la red no tenía quien lo recibiera.
 		add_action( 'admin_post_digitalisimo_seo_rankmath_import_network', array( 'Digitalisimo_Integrations_RankMath_Import', 'handle_network' ) );
+		add_action( 'admin_post_digitalisimo_seo_yoast_import_network', array( 'Digitalisimo_Integrations_Yoast_Import', 'handle_network' ) );
 	}
 	digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_Robots' );
 	// La política robots pertenece a SEO y funciona aunque AI y Chatbot no esté instalado.
