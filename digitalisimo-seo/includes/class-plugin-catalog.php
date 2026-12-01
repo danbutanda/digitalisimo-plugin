@@ -75,7 +75,7 @@ final class Digitalisimo_Plugin_Catalog {
 
 	/**
 	 * ¿Se cumple el requisito de un plugin del catálogo? Hoy sólo existe «woocommerce» (DIGITALÍSIMO Tienda): WooCommerce
-	 * activo en este sitio o en toda la red, por su archivo principal `woocommerce.php` (en cualquier carpeta).
+	 * activo en este sitio o en toda la red, en su carpeta `woocommerce/` (la que exige «Requires Plugins: woocommerce»).
 	 */
 	private static function requirement_met( $plugin ) {
 		if ( empty( $plugin[3] ) ) return true;
@@ -87,7 +87,7 @@ final class Digitalisimo_Plugin_Catalog {
 			$wide   = get_site_option( 'active_sitewide_plugins', array() );
 			$active = array_merge( $active, is_array( $wide ) ? array_keys( $wide ) : array() );
 		}
-		foreach ( $active as $file ) if ( 1 === preg_match( '#^[^/]+/woocommerce\.php$#', (string) $file ) ) return true;
+		foreach ( $active as $file ) if ( 'woocommerce/woocommerce.php' === (string) $file ) return true;
 		return false;
 	}
 

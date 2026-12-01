@@ -27,6 +27,7 @@ final class Runtime {
 		add_action( 'woocommerce_before_checkout_form', array( __CLASS__, 'debug_box' ), 5 );
 		add_action( 'woocommerce_before_cart', array( __CLASS__, 'debug_box' ), 5 );
 		add_action( 'woocommerce_blocks_loaded', array( __CLASS__, 'store_api_data' ) );
+		add_action( 'woocommerce_after_checkout_form', array( __CLASS__, 'refresh_on_payment_change' ) );
 		if ( did_action( 'woocommerce_blocks_loaded' ) ) {
 			self::store_api_data();
 		}
@@ -91,8 +92,8 @@ final class Runtime {
 	}
 
 	/**
-	 * Huella de los paquetes: la versión de las reglas, la forma de pago elegida y el tipo de cliente (lo que las reglas
-	 * de envío pueden mirar fuera del paquete).
+	 * Huella de los paquetes: la versión de las reglas, la forma de pago elegida, la dirección de facturación y el tipo
+	 * de cliente (lo que las reglas de envío pueden mirar fuera del paquete).
 	 *
 	 * @param array $packages Paquetes.
 	 * @return array
@@ -102,7 +103,11 @@ final class Runtime {
 			return $packages;
 		}
 		$payment = function_exists( 'WC' ) && WC()->session ? (string) WC()->session->get( 'chosen_payment_method', '' ) : '';
-		$stamp   = md5( Rules::version() . '|' . $payment . '|' . implode( ',', Context::customer() ) );
+		$billing = '';
+		if ( function_exists( 'WC' ) && WC()->customer ) {
+			$billing = WC()->customer->get_billing_country() . ':' . WC()->customer->get_billing_state() . ':' . WC()->customer->get_billing_postcode();
+		}
+		$stamp = md5( Rules::version() . '|' . $payment . '|' . $billing . '|' . implode( ',', Context::customer() ) );
 		foreach ( $packages as $key => $package ) {
 			if ( is_array( $package ) ) {
 				$packages[ $key ]['digitalisimo_store_rules'] = $stamp;
@@ -128,7 +133,10 @@ final class Runtime {
 			'shipping' => $different ? array( 'country' => $data['shipping_country'] ?? '', 'state' => $data['shipping_state'] ?? '', 'postcode' => $data['shipping_postcode'] ?? '' ) : array( 'country' => $data['billing_country'] ?? '', 'state' => $data['billing_state'] ?? '', 'postcode' => $data['billing_postcode'] ?? '' ),
 			'payment'  => $data['payment_method'] ?? '',
 		);
-		foreach ( self::blocked( Context::from_cart( $overrides ) ) as $block ) {
+		if ( ! self::needs_shipping() ) {
+			return;
+		}
+		foreach ( self::blocked( Context::from_cart( $overrides, true ) ) as $block ) {
 			$errors->add( 'digitalisimo_store_destination', esc_html( $block['message'] ) );
 		}
 	}
@@ -143,7 +151,10 @@ final class Runtime {
 		if ( ! self::applies() || ! is_object( $errors ) ) {
 			return;
 		}
-		$ctx = Context::from_cart();
+		if ( ! self::needs_shipping() ) {
+			return;
+		}
+		$ctx = Context::from_cart( array(), true );
 		if ( empty( $ctx['shipping']['country'] ) && empty( $ctx['billing']['country'] ) ) {
 			return;
 		}
@@ -152,10 +163,33 @@ final class Runtime {
 		}
 	}
 
+	/** Un destino bloqueado sólo frena pedidos que se envían (no los de productos digitales o virtuales). */
+	private static function needs_shipping() {
+		return function_exists( 'WC' ) && WC()->cart && is_callable( array( WC()->cart, 'needs_shipping' ) ) ? (bool) WC()->cart->needs_shipping() : true;
+	}
+
 	private static function blocked( array $ctx ) {
 		$blocked                    = Engine::blocked( Rules::active(), $ctx );
 		self::$trace['destination'] = $blocked;
 		return $blocked;
+	}
+
+	/**
+	 * Pago clásico: WooCommerce no vuelve a calcular el envío al cambiar la forma de pago. Si alguna regla de envío mira
+	 * la forma de pago, se pide el recálculo (JavaScript legible, sólo en esa página).
+	 */
+	public static function refresh_on_payment_change() {
+		foreach ( Rules::active() as $rule ) {
+			if ( 'shipping' !== $rule['target'] ) {
+				continue;
+			}
+			foreach ( $rule['conditions'] as $condition ) {
+				if ( 'payment' === $condition['type'] ) {
+					echo "<script>jQuery(function($){ $(document.body).on('change', 'input[name=\"payment_method\"]', function(){ $(document.body).trigger('update_checkout'); }); });</script>\n";
+					return;
+				}
+			}
+		}
 	}
 
 	/** ¿Ve el depurador quien hace esta petición? */

@@ -36,10 +36,10 @@ Esta sección manda sobre lo que diga el resto del documento, que se escribió a
 **Lo que trae la fase 1** (rama `tienda/fase-1`). El motor de condiciones y las reglas se escribieron desde cero
 (`includes/class-conditions.php` y `modules/rules/`), sin copiar código de Conditional Shipping and Payments: era más
 corto que portar sus 12 000 líneas y deja el motor puro y probado con PHP 7.4 a 8.5. Del original se toma la idea y se
-lee su formato guardado para importarlo. Condiciones: total o subtotal con o sin IVA; código postal por rangos,
+lee su formato guardado para importarlo. Condiciones: total o subtotal con o sin IVA (en reglas de pago, el total es lo que se paga; en las de envío y destino, el de los productos tras descuentos, porque WooCommerce cotiza el envío antes de tener el total); código postal por rangos,
 prefijos y listas pegadas (de envío, o de facturación si no hay otra); estado o país (`MX:NL`, `MX`); zona de envío;
 categoría y producto (`in`, `not-in` y «sólo hay de»); tipo de cliente (sin cuenta, con cuenta o por rol); forma de pago
-y envío elegidos. Acciones: ocultar, «mostrar sólo si» y bloquear un destino con mensaje. Se aplica con los filtros de
+y envío elegidos. Acciones: ocultar, «mostrar sólo si» y bloquear un destino con mensaje (sólo en pedidos que se envían). Los envíos se eligen por método (`flat_rate`), instancia (`skydropx:5`, que abarca las tarifas que genera), ID exacto o comodín (`*fedex*`). El cambio en un clic desde el original avisa cuántas reglas quedaron apagadas o no se pudieron traer, y si el original está activado en toda la red pide a quien administra la red que lo confirme, porque lo desactiva en todos los sitios. Se aplica con los filtros de
 WooCommerce, que respetan el pago clásico y la Store API, con la versión de las reglas en la huella de los paquetes de
 envío para que no se usen tarifas viejas. Tiene depurador (sólo para quien administra la tienda), papelera de 30 días,
 registro de cambios con deshacer, «Probar una compra» y las herramientas MCP `digitalisimo-store/modules` y

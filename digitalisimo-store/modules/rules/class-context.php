@@ -11,10 +11,13 @@ final class Context {
 	/**
 	 * Contexto del carrito actual.
 	 *
-	 * @param array $overrides Datos que ganan (lo enviado en el pago clásico antes de guardarse en el cliente).
+	 * @param array $overrides  Datos que ganan (lo enviado en el pago clásico antes de guardarse en el cliente).
+	 * @param bool  $goods_only El total sin envío ni cargos: el de los productos tras descuentos (reglas de envío y de
+	 *                          destino). WooCommerce calcula el envío antes que el total, así que mientras se cotiza el
+	 *                          envío el total del carrito todavía vale 0; los productos ya están calculados.
 	 * @return array
 	 */
-	public static function from_cart( array $overrides = array() ) {
+	public static function from_cart( array $overrides = array(), $goods_only = false ) {
 		$ctx = array(
 			'total'            => 0.0,
 			'total_excl'       => 0.0,
@@ -32,8 +35,13 @@ final class Context {
 		$wc = function_exists( 'WC' ) ? WC() : null;
 		if ( $wc && isset( $wc->cart ) && is_object( $wc->cart ) ) {
 			$cart                 = $wc->cart;
-			$ctx['total']         = (float) $cart->get_total( 'edit' );
-			$ctx['total_excl']    = $ctx['total'] - (float) $cart->get_total_tax();
+			if ( $goods_only ) {
+				$ctx['total_excl'] = (float) $cart->get_cart_contents_total();
+				$ctx['total']      = $ctx['total_excl'] + (float) $cart->get_cart_contents_tax();
+			} else {
+				$ctx['total']      = (float) $cart->get_total( 'edit' );
+				$ctx['total_excl'] = $ctx['total'] - (float) $cart->get_total_tax();
+			}
 			$ctx['subtotal_excl'] = (float) $cart->get_subtotal();
 			$ctx['subtotal']      = $ctx['subtotal_excl'] + (float) $cart->get_subtotal_tax();
 			foreach ( $cart->get_cart() as $item ) {
@@ -70,7 +78,7 @@ final class Context {
 	 * @return array
 	 */
 	public static function from_package( array $package ) {
-		$ctx = self::from_cart();
+		$ctx = self::from_cart( array(), true );
 		if ( ! empty( $package['destination'] ) && is_array( $package['destination'] ) ) {
 			$destination     = $package['destination'];
 			$ctx['shipping'] = array(
@@ -94,7 +102,8 @@ final class Context {
 			'total'            => (float) $order->get_total( 'edit' ),
 			'total_excl'       => (float) $order->get_total( 'edit' ) - (float) $order->get_total_tax( 'edit' ),
 			'subtotal_excl'    => (float) $order->get_subtotal(),
-			'subtotal'         => (float) $order->get_subtotal() + (float) $order->get_cart_tax(),
+			// Subtotal antes de descuentos con IVA: el IVA de los productos ya viene con el descuento, se le regresa.
+			'subtotal'         => (float) $order->get_subtotal() + (float) $order->get_cart_tax() + (float) $order->get_discount_tax(),
 			'billing'          => array( 'country' => (string) $order->get_billing_country(), 'state' => (string) $order->get_billing_state(), 'postcode' => (string) $order->get_billing_postcode() ),
 			'shipping'         => array( 'country' => (string) $order->get_shipping_country(), 'state' => (string) $order->get_shipping_state(), 'postcode' => (string) $order->get_shipping_postcode() ),
 			'categories'       => array(),

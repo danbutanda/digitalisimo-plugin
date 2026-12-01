@@ -1,7 +1,7 @@
 <?php
 /**
- * Pestaña «Reglas de pago y envío» de Digitalisimo → Tienda: lista, alta y edición (hasta 6 condiciones por regla en
- * el formulario; por el MCP, hasta 20), papelera, deshacer, depurador, importación desde el original y «Probar una
+ * Pestaña «Reglas de pago y envío» de Digitalisimo → Tienda: lista, alta y edición (seis filas de condiciones, o las
+ * que tenga la regla más una; hasta 20), papelera, deshacer, depurador, importación desde el original y «Probar una
  * compra» (la simulación). Formularios HTML con nonce y `manage_woocommerce`; sin JavaScript compilado.
  */
 namespace Digitalisimo\Store\Rules;
@@ -247,7 +247,9 @@ final class Admin {
 		echo '<tr><th>Condiciones</th><td><select name="match"><option value="all"' . selected( $rule['match'], 'all', false ) . '>Que se cumplan todas</option><option value="any"' . selected( $rule['match'], 'any', false ) . '>Que se cumpla alguna</option></select>';
 		echo '<p class="description">Códigos postales: uno por línea o separados por coma; rangos 64000-64999 y prefijos 64*. Estados: MX:NL (o MX para todo el país). Montos en pesos. Tipo de cliente: guest, registered o role:nombre.</p><table class="widefat"><tbody>';
 		$conditions = array_values( (array) $rule['conditions'] );
-		for ( $i = 0; $i < self::ROWS; $i++ ) {
+		// Tantas filas como condiciones tenga la regla (más una libre): guardar nunca recorta las que vienen del MCP.
+		$rows = max( self::ROWS, count( $conditions ) + 1 );
+		for ( $i = 0; $i < $rows; $i++ ) {
 			$c = isset( $conditions[ $i ] ) ? $conditions[ $i ] : array( 'type' => '', 'op' => '', 'value' => '', 'field' => 'shipping', 'tax' => 'incl' );
 			echo '<tr><td><select name="conditions[' . (int) $i . '][type]"><option value="">—</option>';
 			foreach ( $catalog['condition_types'] as $type => $def ) {

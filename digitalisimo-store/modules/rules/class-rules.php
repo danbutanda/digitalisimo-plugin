@@ -58,7 +58,9 @@ final class Rules {
 			$rules[ $rule['id'] ] = $rule;
 		}
 		self::$cache = $rules;
-		if ( $purged ) {
+		// La purga escribe sólo en el escritorio: en la tienda, una visita no debe cambiar la versión de las reglas (eso
+		// invalida las tarifas en caché) ni pisar una edición que ocurra al mismo tiempo.
+		if ( $purged && function_exists( 'is_admin' ) && is_admin() && ! wp_doing_ajax() ) {
 			self::write( $rules );
 		}
 		return $rules;
@@ -93,7 +95,8 @@ final class Rules {
 		$items = array();
 		if ( 'destination' !== $target ) {
 			foreach ( Conditions::split( isset( $raw['items'] ) ? $raw['items'] : array() ) as $item ) {
-				if ( ! preg_match( '/^[A-Za-z0-9_.-]{1,80}(:\d{1,10})?$/', $item ) ) {
+				// ID exacto, método, instancia («skydropx:5», «table_rate:3:1») o comodín («*fedex*»).
+				if ( ! preg_match( '/^[A-Za-z0-9_.:*-]{1,120}$/', $item ) || '*' === $item ) {
 					return array( null, sprintf( '«%s» no es un ID de forma de pago o de envío.', $item ) );
 				}
 				$items[] = $item;
@@ -157,7 +160,8 @@ final class Rules {
 	 * @return array|\WP_Error
 	 */
 	public static function create( array $data, $dry_run = false ) {
-		unset( $data['id'], $data['deleted'], $data['created'], $data['updated'] );
+		// El origen sólo lo pone la importación (Rules::add_many): una regla a mano con «csp:…» haría que se saltara la real.
+		unset( $data['id'], $data['deleted'], $data['created'], $data['updated'], $data['source'] );
 		list( $rule, $error ) = self::normalize( $data );
 		if ( ! $rule ) {
 			return new \WP_Error( 'digitalisimo_store_rule_invalid', $error, array( 'status' => 400 ) );
@@ -293,9 +297,18 @@ final class Rules {
 			if ( ! empty( $change['undone'] ) ) {
 				return new \WP_Error( 'digitalisimo_store_rule_undone', 'Ese cambio ya se deshizo.', array( 'status' => 409 ) );
 			}
-			$rules = self::all();
+			$rules   = self::all();
+			$current = isset( $rules[ $change['rule'] ] ) ? $rules[ $change['rule'] ] : null;
+			// Sólo si la regla sigue como la dejó ese cambio: si cambió después, deshacer pisaría lo más nuevo.
+			if ( array_key_exists( 'after', $change ) && self::fingerprint( $current ) !== self::fingerprint( $change['after'] ) ) {
+				return new \WP_Error( 'digitalisimo_store_rule_changed', 'La regla cambió después de ese cambio: deshaz primero los cambios más nuevos.', array( 'status' => 409 ) );
+			}
 			if ( null === $change['before'] ) {
-				unset( $rules[ $change['rule'] ] );
+				// Deshacer una creación la manda a la papelera (30 días), no la borra.
+				if ( null === $current ) {
+					return new \WP_Error( 'digitalisimo_store_rule_missing', 'Esa regla ya no existe.', array( 'status' => 404 ) );
+				}
+				$rules[ $change['rule'] ]['deleted'] = time();
 			} else {
 				list( $before ) = self::normalize( $change['before'], $change['rule'] );
 				if ( ! $before ) {
@@ -306,9 +319,21 @@ final class Rules {
 			self::write( $rules );
 			$changes[ $i ]['undone'] = time();
 			self::save_option( self::CHANGES, $changes );
+			// El propio deshacer queda en el registro (y se puede deshacer).
+			self::log_change( 'undo', $change['rule'], $current );
 			return array( 'ok' => true, 'undone' => $change_id, 'rule' => isset( $rules[ $change['rule'] ] ) ? $rules[ $change['rule'] ] : null );
 		}
 		return new \WP_Error( 'digitalisimo_store_rule_change_missing', 'No existe ese cambio.', array( 'status' => 404 ) );
+	}
+
+	/** Huella de una regla para comparar estados (sin la fecha de edición). */
+	private static function fingerprint( $rule ) {
+		if ( ! is_array( $rule ) ) {
+			return 'none';
+		}
+		unset( $rule['updated'] );
+		ksort( $rule );
+		return md5( serialize( $rule ) );
 	}
 
 	/** Registro de cambios, del más nuevo al más viejo. */
@@ -356,6 +381,8 @@ final class Rules {
 	}
 
 	private static function log_change( $action, $rule_id, $before ) {
+		$rules   = self::all();
+		$after   = isset( $rules[ $rule_id ] ) ? $rules[ $rule_id ] : null;
 		$changes = self::changes();
 		array_unshift(
 			$changes,
@@ -366,6 +393,7 @@ final class Rules {
 				'action' => $action,
 				'rule'   => $rule_id,
 				'before' => $before,
+				'after'  => $after,
 				'undone' => 0,
 			)
 		);

@@ -10,7 +10,10 @@
  * - Cada regla importada lleva su origen (`csp:<tipo>:<n>` o `csp:p<producto>:<tipo>:<n>`): repetir la importación no
  *   duplica nada, y una corrida cortada a la mitad no deja nada a medias (se escribe todo de una vez).
  * - Lo que no tiene equivalente (condiciones de cupones, fechas, existencias, membresías, suscripciones de otros…) no
- *   se pierde en silencio: la regla entra APAGADA y la respuesta lista qué no se pudo traer, para revisarla.
+ *   se pierde en silencio: la regla entra APAGADA y la respuesta lista qué no se pudo traer, para revisarla; una regla
+ *   que no se puede traer en absoluto sale en `lost` con su motivo.
+ * - Límites conocidos: la idempotencia va por la posición de cada regla en el original (si se borra una de en medio y
+ *   se vuelve a importar, las siguientes se toman por ya importadas); el subtotal se trae «con IVA».
  */
 namespace Digitalisimo\Store\Rules;
 
@@ -21,6 +24,8 @@ defined( 'ABSPATH' ) || exit;
 final class Csp_Import {
 	const OPTION = 'wccsp_restrictions_global_settings';
 	const META   = '_wccsp_restrictions';
+	/** Productos con reglas propias que se leen por corrida (si hay más, la respuesta lo dice). */
+	const PRODUCTS_MAX = 2000;
 
 	/** ¿Hay algo que importar? */
 	public static function available() {
@@ -34,7 +39,8 @@ final class Csp_Import {
 	/**
 	 * Plan: las reglas que se crearían (y las que ya están), sin escribir nada.
 	 *
-	 * @return array array( 'rules' => array( regla limpia + 'notes' ), 'skipped' => n ya importadas )
+	 * @return array array( 'rules' => array( regla limpia + 'notes' ), 'skipped' => n ya importadas, 'lost' => las que no
+	 *               se pudieron traer con su motivo, 'truncated' => si hubo más productos con reglas de los que se leen )
 	 */
 	public static function plan() {
 		$existing = array();
@@ -45,6 +51,7 @@ final class Csp_Import {
 		}
 		$out     = array();
 		$skipped = 0;
+		$lost    = array();
 		$global  = get_option( self::OPTION, array() );
 		foreach ( is_array( $global ) ? $global : array() as $type => $list ) {
 			foreach ( is_array( $list ) ? array_values( $list ) : array() as $n => $raw ) {
@@ -54,12 +61,16 @@ final class Csp_Import {
 					continue;
 				}
 				$rule = self::convert( (string) $type, is_array( $raw ) ? $raw : array(), $source, 0 );
-				if ( $rule ) {
+				if ( is_array( $rule ) ) {
 					$out[] = $rule;
+				} elseif ( is_string( $rule ) ) {
+					$lost[] = array( 'source' => $source, 'reason' => $rule );
 				}
 			}
 		}
-		foreach ( self::product_ids( 500 ) as $product_id ) {
+		$products  = self::product_ids( self::PRODUCTS_MAX + 1 );
+		$truncated = count( $products ) > self::PRODUCTS_MAX;
+		foreach ( array_slice( $products, 0, self::PRODUCTS_MAX ) as $product_id ) {
 			$meta = get_post_meta( $product_id, self::META, true );
 			foreach ( is_array( $meta ) ? array_values( $meta ) : array() as $n => $raw ) {
 				$type   = is_array( $raw ) && isset( $raw['restriction_id'] ) ? (string) $raw['restriction_id'] : '';
@@ -69,12 +80,14 @@ final class Csp_Import {
 					continue;
 				}
 				$rule = self::convert( $type, is_array( $raw ) ? $raw : array(), $source, $product_id );
-				if ( $rule ) {
+				if ( is_array( $rule ) ) {
 					$out[] = $rule;
+				} elseif ( is_string( $rule ) ) {
+					$lost[] = array( 'source' => $source, 'reason' => $rule );
 				}
 			}
 		}
-		return array( 'rules' => $out, 'skipped' => $skipped );
+		return array( 'rules' => $out, 'skipped' => $skipped, 'lost' => $lost, 'truncated' => $truncated );
 	}
 
 	/**
@@ -96,13 +109,17 @@ final class Csp_Import {
 		}
 		$ids = $dry_run ? array() : Rules::add_many( $clean );
 		return array(
-			'ok'         => true,
-			'dry_run'    => (bool) $dry_run,
-			'created'    => $dry_run ? count( $clean ) : count( $ids ),
-			'ids'        => $ids,
-			'skipped'    => $plan['skipped'],
-			'disabled'   => count( array_filter( $clean, function ( $rule ) { return ! $rule['enabled']; } ) ),
-			'review'     => $notes,
+			'ok'          => true,
+			'dry_run'     => (bool) $dry_run,
+			'created'     => $dry_run ? count( $clean ) : count( $ids ),
+			'ids'         => $ids,
+			'skipped'     => $plan['skipped'],
+			'disabled'    => count( array_filter( $clean, function ( $rule ) { return ! $rule['enabled']; } ) ),
+			'review'      => $notes,
+			// Lo que no entró: reglas que no se pudieron traer, el tope de reglas y los productos sin leer.
+			'lost'        => $plan['lost'],
+			'not_created' => $dry_run ? 0 : count( $clean ) - count( $ids ),
+			'truncated'   => $plan['truncated'],
 		);
 	}
 
@@ -138,15 +155,15 @@ final class Csp_Import {
 				$rule['action'] = 'block';
 				$places         = self::places( isset( $raw['countries'] ) ? (array) $raw['countries'] : array(), isset( $raw['states'] ) ? (array) $raw['states'] : array() );
 				if ( ! $places ) {
-					return null;
+					return 'Restricción de destinos sin países.';
 				}
 				$conditions[] = array( 'type' => 'state', 'op' => 'in', 'value' => $places, 'field' => 'shipping' );
 				break;
 			default:
-				return null;
+				return sprintf( 'Tipo de regla sin equivalente: %s.', '' !== $type ? $type : 'desconocido' );
 		}
 		if ( 'destination' !== $rule['target'] && ! $rule['items'] ) {
-			return null;
+			return 'La regla no elige ninguna forma de pago ni envío.';
 		}
 		if ( $product_id > 0 ) {
 			$conditions[] = array( 'type' => 'product', 'op' => 'in', 'value' => array( $product_id ) );
@@ -170,12 +187,12 @@ final class Csp_Import {
 			$rule['enabled']    = false;
 			$rule['conditions'] = array();
 			if ( 'destination' === $rule['target'] ) {
-				return null;
+				return 'Destino sin condiciones válidas: ' . $error;
 			}
-			$rule['action']        = 'hide';
-			list( $clean, $error ) = Rules::normalize( $rule );
+			$rule['action']          = 'hide';
+			list( $clean, $second )  = Rules::normalize( $rule );
 			if ( ! $clean ) {
-				return null;
+				return $second;
 			}
 		}
 		if ( $notes ) {

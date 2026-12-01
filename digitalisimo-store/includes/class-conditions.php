@@ -11,7 +11,9 @@
  * Payments (GPL v3) y puede leer su formato para importarlo (ver modules/rules/class-csp-import.php).
  *
  * Contexto (todas las claves son opcionales):
- * - total, total_excl, subtotal, subtotal_excl: montos del carrito con y sin IVA (números).
+ * - total, total_excl, subtotal, subtotal_excl: montos del carrito con y sin IVA (números). En las reglas de pago,
+ *   «total» es lo que se paga (con envío); en las de envío y destino, el de los productos tras descuentos, sin envío
+ *   (WooCommerce calcula el envío antes que el total).
  * - shipping / billing: array( 'country' => 'MX', 'state' => 'NL', 'postcode' => '64000' ).
  * - zone: ID de la zona de envío del primer paquete.
  * - categories, products: IDs en el carrito (los productos incluyen el padre de cada variación).
@@ -357,7 +359,12 @@ final class Conditions {
 	}
 
 	/**
-	 * ¿Un método (pago o envío) coincide con la lista? «flat_rate» abarca todas sus instancias («flat_rate:3»).
+	 * ¿Un método (pago o envío) coincide con la lista? Cada elemento de la lista puede ser:
+	 * - el ID exacto («flat_rate:3», «table_rate:3:1», «skydropx:5_fedex_express»);
+	 * - el método, que abarca todas sus instancias («flat_rate» → «flat_rate:3»);
+	 * - una instancia, que abarca las tarifas que genera («skydropx:5» → «skydropx:5_fedex_express», «table_rate:3» →
+	 *   «table_rate:3:1»);
+	 * - un comodín con «*» («*fedex*»), como los admitía el plugin original.
 	 *
 	 * @param string   $id    ID del método o de la tarifa.
 	 * @param string[] $items Lista de la regla.
@@ -365,11 +372,22 @@ final class Conditions {
 	 */
 	public static function item_matches( $id, array $items ) {
 		$id = (string) $id;
-		if ( in_array( $id, $items, true ) ) {
-			return true;
+		foreach ( $items as $item ) {
+			$item = (string) $item;
+			if ( '' === $item ) {
+				continue;
+			}
+			if ( $id === $item || 0 === strpos( $id, $item . ':' ) ) {
+				return true;
+			}
+			if ( false !== strpos( $item, ':' ) && 0 === strpos( $id, $item . '_' ) ) {
+				return true;
+			}
+			if ( false !== strpos( $item, '*' ) && preg_match( '/^' . str_replace( '\\*', '.*', preg_quote( $item, '/' ) ) . '$/', $id ) ) {
+				return true;
+			}
 		}
-		$method = strstr( $id, ':', true );
-		return false !== $method && in_array( $method, $items, true );
+		return false;
 	}
 
 	private static function compare( $amount, $op, $limit ) {

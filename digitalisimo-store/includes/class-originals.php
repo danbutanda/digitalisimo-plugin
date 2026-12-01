@@ -53,6 +53,9 @@ final class Originals {
 	/** @var array|null módulo => archivo activo del original ('' si no hay). */
 	private static $found = null;
 
+	/** @var array Cabeceras ya leídas en esta petición (archivo => texto). */
+	private static $heads = array();
+
 	public static function reset() {
 		self::$found = null;
 	}
@@ -120,7 +123,10 @@ final class Originals {
 		if ( ! $spec['woo'] || ! defined( 'WP_PLUGIN_DIR' ) || ! preg_match( '/woo|wc-|commerce/i', $file ) || ! $exists ) {
 			return false;
 		}
-		$head = (string) file_get_contents( WP_PLUGIN_DIR . '/' . $file, false, null, 0, 8192 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- sólo la cabecera.
+		if ( ! isset( self::$heads[ $file ] ) ) {
+			self::$heads[ $file ] = (string) file_get_contents( WP_PLUGIN_DIR . '/' . $file, false, null, 0, 8192 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- sólo la cabecera, una vez por petición.
+		}
+		$head = self::$heads[ $file ];
 		foreach ( $spec['woo'] as $id ) {
 			if ( preg_match( '/^[ \t\/*#@]*Woo:\s*' . preg_quote( $id, '/' ) . ':/mi', $head ) ) {
 				return true;
@@ -176,8 +182,21 @@ final class Originals {
 			);
 			$button = '';
 			if ( ! empty( $defs[ $module ]['switch'] ) ) {
-				$url    = wp_nonce_url( add_query_arg( array( 'action' => self::SWITCH_ACTION, 'module' => $module ), admin_url( 'admin-post.php' ) ), self::SWITCH_ACTION . '_' . $module );
-				$button = ' <a class="button button-primary" href="' . esc_url( $url ) . '">' . esc_html( sprintf( 'Usar DIGITALÍSIMO Tienda para %s', $name ) ) . '</a>';
+				$args = array( 'action' => self::SWITCH_ACTION, 'module' => $module );
+				if ( self::network_wide( $file ) ) {
+					// Activado en toda la red: desactivarlo lo apaga en todos los sitios. Sólo quien administra la red, avisado.
+					if ( current_user_can( 'manage_network_plugins' ) ) {
+						$args['network'] = 1;
+						$button          = ' ' . esc_html__( 'Está activado en toda la red: el cambio lo desactiva en todos los sitios, y los demás sitios dejan de tener sus reglas hasta que enciendan el módulo.', 'digitalisimo-store' );
+					} else {
+						$text .= ' ' . esc_html__( 'Está activado en toda la red: pide el cambio a quien administra la red.', 'digitalisimo-store' );
+						$args  = array();
+					}
+				}
+				if ( $args ) {
+					$url     = wp_nonce_url( add_query_arg( $args, admin_url( 'admin-post.php' ) ), self::SWITCH_ACTION . '_' . $module );
+					$button .= ' <a class="button button-primary" href="' . esc_url( $url ) . '">' . esc_html( sprintf( 'Usar DIGITALÍSIMO Tienda para %s', $name ) ) . '</a>';
+				}
 			}
 			$content = '<p>' . $text . $button . '</p>';
 			if ( class_exists( 'Digitalisimo_Notices' ) ) {
@@ -188,7 +207,12 @@ final class Originals {
 			$module = sanitize_key( wp_unslash( $_GET['digitalisimo_store_switched'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			$defs   = Modules::definitions();
 			if ( isset( $defs[ $module ] ) ) {
-				\Digitalisimo_Notices::show( \Digitalisimo_Notices::site( 'store-switched-' . $module ), 'success', '<p>' . esc_html( sprintf( 'Listo: %s ya trabaja con DIGITALÍSIMO Tienda. El plugin original quedó desactivado, con sus datos intactos.', $defs[ $module ]['name'] ) ) . '</p>', array( 'hash' => (string) time(), 'cap' => 'activate_plugins' ) );
+				$summary = get_transient( 'digitalisimo_store_switched_' . get_current_user_id() );
+				$extra   = '';
+				if ( is_array( $summary ) && ( ! empty( $summary['disabled'] ) || ! empty( $summary['lost'] ) ) ) {
+					$extra = ' ' . sprintf( 'Revisa las reglas: %d quedaron apagadas porque traían algo sin equivalente y %d no se pudieron traer (ya no se aplican, porque el original quedó desactivado).', (int) $summary['disabled'], (int) $summary['lost'] );
+				}
+				\Digitalisimo_Notices::show( \Digitalisimo_Notices::site( 'store-switched-' . $module ), $extra ? 'warning' : 'success', '<p>' . esc_html( sprintf( 'Listo: %s ya trabaja con DIGITALÍSIMO Tienda. El plugin original quedó desactivado, con sus datos intactos.', $defs[ $module ]['name'] ) . $extra ) . ( $extra ? ' <a href="' . esc_url( admin_url( 'admin.php?page=' . Admin::SLUG . '&tab=' . $module ) ) . '">' . esc_html__( 'Ver las reglas', 'digitalisimo-store' ) . '</a>' : '' ) . '</p>', array( 'hash' => (string) time(), 'cap' => 'activate_plugins' ) );
 			}
 		}
 	}
@@ -197,15 +221,27 @@ final class Originals {
 	 * El cambio en un clic: adopta o importa los datos del original, lo desactiva en el mismo ámbito y enciende el
 	 * módulo. No borra el original ni sus datos.
 	 *
-	 * @param string $module Módulo.
+	 * Si el original está activado en toda la red, desactivarlo lo apaga en todos los sitios: hace falta confirmarlo
+	 * ($network) y poder administrar los plugins de la red.
+	 *
+	 * @param string $module  Módulo.
+	 * @param bool   $network Confirmado que se desactiva en toda la red.
 	 * @return array|\WP_Error
 	 */
-	public static function switch_module( $module ) {
+	public static function switch_module( $module, $network = false ) {
 		$defs = Modules::definitions();
 		if ( empty( $defs[ $module ]['switch'] ) || empty( $defs[ $module ]['available'] ) ) {
 			return new \WP_Error( 'digitalisimo_store_switch', 'Ese módulo todavía no puede tomar el lugar de su original.', array( 'status' => 400 ) );
 		}
 		$file = self::active( $module );
+		if ( '' !== $file && self::network_wide( $file ) ) {
+			if ( ! current_user_can( 'manage_network_plugins' ) ) {
+				return new \WP_Error( 'digitalisimo_store_switch_network', 'El original está activado en toda la red: el cambio lo haría quien administra la red, porque lo desactiva en todos los sitios.', array( 'status' => 403 ) );
+			}
+			if ( ! $network ) {
+				return new \WP_Error( 'digitalisimo_store_switch_network', 'El original está activado en toda la red: el cambio lo desactiva en todos los sitios. Confírmalo para seguir.', array( 'status' => 409 ) );
+			}
+		}
 		$adopted = call_user_func( $defs[ $module ]['switch'] );
 		if ( is_wp_error( $adopted ) ) {
 			return $adopted;
@@ -230,10 +266,12 @@ final class Originals {
 			wp_die( esc_html__( 'No tienes permiso para cambiar plugins.', 'digitalisimo-store' ), 403 );
 		}
 		check_admin_referer( self::SWITCH_ACTION . '_' . $module );
-		$result = self::switch_module( $module );
+		$result = self::switch_module( $module, ! empty( $_GET['network'] ) );
 		if ( is_wp_error( $result ) ) {
 			wp_die( esc_html( $result->get_error_message() ) );
 		}
+		$adopted = is_array( $result['adopted'] ) ? $result['adopted'] : array();
+		set_transient( 'digitalisimo_store_switched_' . get_current_user_id(), array( 'disabled' => (int) ( $adopted['disabled'] ?? 0 ), 'lost' => count( (array) ( $adopted['lost'] ?? array() ) ) + (int) ( $adopted['not_created'] ?? 0 ) ), 10 * MINUTE_IN_SECONDS );
 		wp_safe_redirect( add_query_arg( array( 'page' => Admin::SLUG, 'digitalisimo_store_switched' => $module ), admin_url( 'admin.php' ) ) );
 		exit;
 	}
@@ -263,7 +301,17 @@ final class Originals {
 		$blocked = self::blocked_files();
 		$defs    = Modules::definitions();
 		foreach ( $files as $file ) {
-			$base = basename( str_replace( '\\', '/', $file ) );
+			$file = str_replace( '\\', '/', $file );
+			$base = basename( $file );
+			if ( ! isset( $blocked[ $base ] ) ) {
+				// Una copia renombrada se reconoce por su cabecera «Woo:».
+				$map = self::map();
+				foreach ( Modules::enabled() as $module ) {
+					if ( isset( $map[ $module ] ) && $map[ $module ]['woo'] && self::is_original( $file, array( 'files' => array(), 'woo' => $map[ $module ]['woo'] ) ) ) {
+						$blocked[ $base ] = $module;
+					}
+				}
+			}
 			if ( isset( $blocked[ $base ] ) ) {
 				wp_die(
 					'<p>' . esc_html( sprintf( 'No se activó %1$s: DIGITALÍSIMO Tienda ya hace esto con su módulo «%2$s». Si prefieres el original, apaga primero ese módulo en Digitalisimo → Tienda.', $base, $defs[ $blocked[ $base ] ]['name'] ) ) . '</p><p><a href="' . esc_url( self_admin_url( 'plugins.php' ) ) . '">' . esc_html__( 'Volver a Plugins', 'digitalisimo-store' ) . '</a></p>',
