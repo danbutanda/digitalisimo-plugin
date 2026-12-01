@@ -1,5 +1,12 @@
 # DIGITALÍSIMO Elements 4.3.0.191
 
+- @NEXT_ELEMENTS@ (DIGITALÍSIMO Tienda, fase 2, en el MCP; docs/TIENDA.md §4.5): `modules/digitalisimo-store/` suma dos herramientas, cada una sólo con su módulo de Tienda encendido y despierto; ningún archivo de `elementor/` se toca.
+  1. **`digitalisimo-store/addons`** (`edit_products`): grupos de complementos (list, get, create, update que combina, delete a la papelera, restore), los complementos propios de un producto (assign, con exclude_global), undo, changes y simulate (precio por pieza y total del renglón sin tocar ningún carrito). Categorías por nombre o clave.
+  2. **`digitalisimo-store/codes`** (`edit_shop_orders`; sus ajustes, `manage_woocommerce`): lookup (por código o pedido), checkin y checkout (una sola vez), complete, regenerate (exige `confirm`: el código impreso deja de servir) y settings.
+  3. El ejecutor llama a la API de cada módulo de Tienda; la bitácora anota el grupo (`g…`), el producto (`p…`) o el pedido (`o…`), nunca el código de un pedido ni valores.
+
+  Pruebas: `tests/elements-store-mcp.php` (en `validate.yml` y `release.yml`; PHP 7.4, 8.2 y 8.5) suma los casos de las dos herramientas.
+
 - 4.3.0.211 (DIGITALÍSIMO Tienda en el MCP, docs/TIENDA.md §4.5): módulo nuevo `modules/digitalisimo-store/` con el patrón de `modules/digitalisimo-hosting/`, cargado desde `pro-elements.php`; ningún archivo de `elementor/` se toca.
   1. **`digitalisimo-store/modules`** (`manage_woocommerce`): list, enable y disable de los módulos de Tienda (apagar uno con elementos en uso exige `confirm`) y log.
   2. **`digitalisimo-store/rules`** (`manage_woocommerce`, sólo con el módulo de reglas encendido y despierto): list, get, create, update (combina), delete (papelera 30 días), restore, undo, changes, simulate, import (desde el plugin de pagos y envíos condicionales) y settings (depurador). La validación y el guardado viven en Tienda; aquí el contrato, el permiso y una bitácora propia sin valores, además de la única del MCP. Escrituras con `dry_run` (anunciado en `meta.digitalisimo.dry_run`).
