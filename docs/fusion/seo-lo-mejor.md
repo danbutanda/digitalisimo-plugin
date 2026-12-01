@@ -186,5 +186,5 @@ fila del roadmap, y se escribe primero la prueba que falla.
 
 | Fase | Estado |
 |---|---|
-| 1 | Implementada en la rama `seo/lo-mejor` (fila del roadmap con `@NEXT_SEO@`): `Digitalisimo_Integrations_Yoast_Import` en SEO → Importar y en la pestaña Importar de la red; `import_legacy()` pasa cada contenido de Yoast por el mismo mapeo, así que «Migrar» ya trae todas las metas de cada contenido. Migración todavía deja Yoast activo cuando hay términos, verificación, base de categorías o Premium (`yoast_gaps()`): retirarlo es la fase 2b, porque borra plugins y necesita su revisión crítica |
+| 1 | Implementada en la rama `seo/lo-mejor` (fila del roadmap con `1.0.270`): `Digitalisimo_Integrations_Yoast_Import` en SEO → Importar y en la pestaña Importar de la red; `import_legacy()` pasa cada contenido de Yoast por el mismo mapeo, así que «Migrar» ya trae todas las metas de cada contenido. Migración todavía deja Yoast activo cuando hay términos, verificación, base de categorías o Premium (`yoast_gaps()`): retirarlo es la fase 2b, porque borra plugins y necesita su revisión crítica |
 | 2–5 | Pendientes |
