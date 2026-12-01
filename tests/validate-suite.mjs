@@ -13,6 +13,9 @@ const modules = [
 const toolsModule = { dir: 'digitalisimo-tools', file: 'digitalisimo-tools.php', zip: 'digitalisimo-tools-1.0.52.zip', version: '1.0.52' };
 const elementsModule = { dir: 'digitalisimo-elements', file: 'pro-elements.php', zip: 'digitalisimo-elements-4.3.0.209.zip', version: '4.3.0.209' };
 const migrationModule = { dir: 'digitalisimo-migration', file: 'digitalisimo-migration.php', zip: 'digitalisimo-migration-1.0.44.zip', version: '1.0.44' };
+// DIGITALÍSIMO Tienda: extensiones de la tienda en un solo plugin con módulos, todos apagados de fábrica (docs/TIENDA.md).
+// Público como los demás: en los catálogos y en «Instalar todos» cuando WooCommerce está activo.
+const storeModule = { dir: 'digitalisimo-store', file: 'digitalisimo-store.php', zip: 'digitalisimo-store-1.0.0.zip', version: '1.0.0' };
 const themeModule = { dir: 'digitalisimo-theme', file: 'style.css', zip: 'digitalisimo-theme-1.0.3.zip', version: '1.0.3' };
 const webpModule = readFileSync('digitalisimo-tools/modules/class-media-webp.php', 'utf8');
 const toolsMenu = readFileSync('digitalisimo-tools/modules/elementor-network-templates/class-network-admin.php', 'utf8');
@@ -21,7 +24,7 @@ if (!webpModule.includes('type="button" id="digitalisimo-webp-start"') || !webpM
 if (!webpModule.includes("wp_update_post( $change, true )") || !webpModule.includes('update_attached_file( $attachment_id, $saved[\'path\'] )') || !webpModule.includes('wp_generate_attachment_metadata( $attachment_id, $saved[\'path\'] )') || !webpModule.includes('wp_update_attachment_metadata( $attachment_id, $metadata )') || !webpModule.includes('wp_unique_filename') || !webpModule.includes('self::clear_errors( $network, $site_id )') || webpModule.includes("array( 'key' => self::META_DONE, 'compare' => 'NOT EXISTS' )")) throw new Error('WebP debe actualizar el adjunto real y volver a procesar los JPG/PNG marcados por versiones anteriores.');
 if (!webpModule.includes("add_filter( 'display_media_states'") || !webpModule.includes("add_filter( 'wp_prepare_attachment_for_js'") || !webpModule.includes('self::META_DONE, true') || !webpModule.includes('wp_normalize_path( $file ) === wp_normalize_path( $optimized_file )') || !webpModule.includes("'image/webp' === get_post_mime_type")) throw new Error('La etiqueta de optimización debe identificar sólo adjuntos WebP convertidos por Tools.');
 if (!toolsMenu.includes('self::network_context() ? network_admin_url') || !toolsMenu.includes('self::context_field()') || !toolsBootstrap.includes('Network_Admin::init(); if ( ! is_multisite() ) return;')) throw new Error('Tools debe conservar el contexto y ofrecer WebP en WordPress individual.');
-for (const directory of ['digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting']) if (!readFileSync(join(directory, 'includes/class-digitalisimo-updater.php'), 'utf8').includes('digitalisimo_context')) throw new Error(`El actualizador de ${directory} debe conservar el contexto de origen.`);
+for (const directory of ['digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-store']) if (!readFileSync(join(directory, 'includes/class-digitalisimo-updater.php'), 'utf8').includes('digitalisimo_context')) throw new Error(`El actualizador de ${directory} debe conservar el contexto de origen.`);
 const phpFiles = [];
 function walk(dir) {
   for (const entry of readdirSync(dir)) {
@@ -118,6 +121,24 @@ const declarations = new Map();
   if (listing.split('\n').some((entry) => /(^|\/)bdthemes-element-pack(\/|$)/i.test(entry)) || listing.includes('.DS_Store')) throw new Error('DIGITALÍSIMO Migración no debe contener la copia de referencia ni archivos de sistema.');
 }
 {
+  // DIGITALÍSIMO Tienda: la GPL v3 completa, los avisos de los orígenes (NOTICES.md), la lista de cambios y su
+  // actualizador propio; requiere WooCommerce y su cabecera no lleva la marca, los enlaces ni el actualizador de terceros.
+  const main = join(storeModule.dir, storeModule.file);
+  const zip = join(packageDir, storeModule.zip);
+  if (!existsSync(main) || !existsSync(zip)) throw new Error(`Falta ${main} o ${zip}`);
+  const source = readFileSync(main, 'utf8');
+  const field = (name) => source.match(new RegExp(`^ \\* ${name}: (.*?)\\s*$`, 'm'))?.[1];
+  const expected = { 'Plugin Name': 'DIGITALÍSIMO Tienda', Version: storeModule.version, 'Update URI': 'https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-store', 'Requires Plugins': 'woocommerce', 'Requires PHP': '7.4', 'WC requires at least': '11.1', 'Text Domain': 'digitalisimo-store', License: 'GPL-3.0' };
+  for (const [name, value] of Object.entries(expected)) if (field(name) !== value) throw new Error(`Cabecera «${name}» de DIGITALÍSIMO Tienda: se esperaba ${value} y hay ${field(name) ?? 'nada'}`);
+  if (!new RegExp(`define\\( 'DIGITALISIMO_STORE_VERSION', '${storeModule.version.replace(/\./g, '\\.')}' \\);`).test(source)) throw new Error('DIGITALISIMO_STORE_VERSION debe coincidir con la versión de la cabecera.');
+  if (/^ \* (Woo|Author URI|Plugin URI):/m.test(source) || /woocommerce\.com|woo\.com/.test(source.slice(0, source.indexOf('*/')))) throw new Error('La cabecera de DIGITALÍSIMO Tienda no lleva la cabecera «Woo:» ni enlaces de terceros.');
+  if (readFileSync(join(storeModule.dir, 'COPYING'), 'utf8') !== readFileSync(join(elementsModule.dir, 'COPYING'), 'utf8')) throw new Error('COPYING de DIGITALÍSIMO Tienda debe ser el texto completo de la GPL v3.');
+  const listing = execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8' });
+  for (const required of ['digitalisimo-store.php', 'COPYING', 'license.txt', 'NOTICES.md', 'DIGITALISIMO_CHANGES.md', 'includes/class-digitalisimo-updater.php', 'includes/class-digitalisimo-notices.php', 'includes/class-digitalisimo-same-site.php', 'includes/class-modules.php', 'includes/class-originals.php', 'includes/class-conditions.php', 'assets/js/update-in-place.js', 'digitalisimo-ui/digitalisimo-ui.php', 'modules/rules/module.php', 'modules/invoice/module.php', 'modules/invoice/data/sat-catalogs.php']) if (!listing.includes(`${storeModule.dir}/${required}`)) throw new Error(`Falta ${required} en DIGITALÍSIMO Tienda`);
+  if (listing.includes('.DS_Store') || /(^|\/)(vendor\/automattic|vendor\/woocommerce|woocommerce-[a-z-]+\.php)$/m.test(listing)) throw new Error('DIGITALÍSIMO Tienda no debe llevar archivos de sistema, archivos principales de los originales ni su vendor.');
+  walk(storeModule.dir);
+}
+{
   // Tema DIGITALÍSIMO: clásico y sin padre, con su actualizador propio. No lleva el controlador de actualizaciones de los
   // plugins ni el diseño compartido (no tiene pantallas ni JavaScript), así que queda fuera de los dos bucles siguientes.
   const main = join(themeModule.dir, themeModule.file);
@@ -147,7 +168,7 @@ const declarations = new Map();
 // Cada módulo debe llevar el mismo controlador probado; así una Release parcial
 // no puede perder la actualización en la propia pantalla Plugins.
 const inlineUpdater = readFileSync('digitalisimo-elements/assets/js/update-in-place.js', 'utf8');
-for (const module of [...modules, toolsModule, elementsModule, migrationModule]) {
+for (const module of [...modules, toolsModule, elementsModule, migrationModule, storeModule]) {
   const zip = join(packageDir, module.zip);
   const asset = 'assets/js/update-in-place.js';
   const packaged = execFileSync('unzip', ['-p', zip, `${module.folder ?? module.dir}/${asset}`], { encoding: 'utf8' });
@@ -157,7 +178,7 @@ for (const module of [...modules, toolsModule, elementsModule, migrationModule])
 // que se instala solo conserva el estilo y una Release parcial no deja dos variantes.
 for (const shared of ['digitalisimo-ui/digitalisimo-ui.php', 'digitalisimo-ui/digitalisimo-ui.css']) {
   const reference = readFileSync(`digitalisimo-elements/${shared}`, 'utf8');
-  for (const module of [...modules, toolsModule, elementsModule, migrationModule]) {
+  for (const module of [...modules, toolsModule, elementsModule, migrationModule, storeModule]) {
     const packaged = execFileSync('unzip', ['-p', join(packageDir, module.zip), `${module.folder ?? module.dir}/${shared}`], { encoding: 'utf8' });
     if (packaged !== reference || readFileSync(`${module.dir}/${shared}`, 'utf8') !== reference) throw new Error(`Diseño compartido ausente o distinto (${shared}) en ${module.zip}`);
     if (!/require_once [^;]*'\/?digitalisimo-ui\/digitalisimo-ui\.php';/.test(readFileSync(join(module.dir, module.file), 'utf8'))) throw new Error(`${module.dir} debe cargar el diseño compartido.`);
@@ -179,7 +200,7 @@ function collectPhp(dir) {
     else if (filename.endsWith('.php')) inventoryFiles.push(filename);
   }
 }
-for (const module of [...modules, toolsModule, elementsModule, migrationModule, themeModule]) collectPhp(module.dir);
+for (const module of [...modules, toolsModule, elementsModule, migrationModule, storeModule, themeModule]) collectPhp(module.dir);
 for (const file of inventoryFiles) {
   if (/delete_(?:site_)?transient\s*\(\s*['"]update_(?:plugins|themes)['"]/.test(readFileSync(file, 'utf8'))) throw new Error(`${file} borra el inventario global de actualizaciones`);
 }
@@ -377,4 +398,4 @@ if (!chatbotMcpArticles.includes("'post_status' => 'draft'")) throw new Error('E
 if (seoAiTools.some((source) => source.includes("add_submenu_page( 'digitalisimo'"))) throw new Error('Una herramienta SEO AI sigue expuesta como submenú lateral');
 if (coreFiles.some((source) => !source.includes("remove_submenu_page( 'digitalisimo', 'digitalisimo' )"))) throw new Error('El submenú automático Digitalisimo no se oculta en todos los módulos');
 
-console.log(`Suite validada: ${modules.length + 3} módulos y 1 tema, ${phpFiles.length} archivos PHP base, ${inventoryFiles.length} sin borrar el inventario de actualizaciones, sin clases duplicadas no protegidas.`);
+console.log(`Suite validada: ${modules.length + 4} módulos y 1 tema, ${phpFiles.length} archivos PHP base, ${inventoryFiles.length} sin borrar el inventario de actualizaciones, sin clases duplicadas no protegidas.`);

@@ -19,7 +19,7 @@ function ss_check( $ok, $message ) {
 /* ------------------------------------------------------------------ Estático */
 
 $skip = array( '/digitalisimo-elements/elementor/', '/vendor/', '/node_modules/' );
-$own  = array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-theme', 'digitalisimo-elements-installer' );
+$own  = array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store', 'digitalisimo-theme', 'digitalisimo-elements-installer' );
 $calls = array();
 foreach ( $own as $dir ) {
 	if ( ! is_dir( $root . '/' . $dir ) ) continue;
@@ -49,22 +49,23 @@ $isolated = array();
 foreach ( $calls as $i => $call ) {
 	if ( 1 === preg_match( '#/includes/class-digitalisimo-same-site\.php:\d+$#', $call ) ) { $isolated[] = $call; unset( $calls[ $i ] ); }
 }
-ss_check( 3 === count( $isolated ), 'El candado debe vaciar la caché sólo en su rama aislada (una vez por copia): ' . implode( ', ', $isolated ) );
+ss_check( 4 === count( $isolated ), 'El candado debe vaciar la caché sólo en su rama aislada (una vez por copia): ' . implode( ', ', $isolated ) );
 ss_check( false !== strpos( (string) file_get_contents( $root . '/digitalisimo-backups/includes/class-digitalisimo-same-site.php' ), "if ( self::selective_flush() && function_exists( 'wp_cache_flush' ) ) {" ), 'El vaciado del candado debe ir sólo con un vaciado selectivo de verdad (N4).' );
 ss_check( ! $calls, 'Quedan llamadas a wp_cache_flush() (vacía la caché global, compartida con otros sitios): ' . implode( ', ', $calls ) );
 
 $copies = array();
-foreach ( array( 'digitalisimo-backups', 'digitalisimo-migration', 'digitalisimo-tools' ) as $dir ) {
+foreach ( array( 'digitalisimo-backups', 'digitalisimo-migration', 'digitalisimo-tools', 'digitalisimo-store' ) as $dir ) {
 	$path = $root . '/' . $dir . '/includes/class-digitalisimo-same-site.php';
 	ss_check( is_file( $path ), "Falta la copia del candado en {$dir}." );
 	$copies[ $dir ] = is_file( $path ) ? (string) file_get_contents( $path ) : '';
 }
-ss_check( 1 === count( array_unique( $copies ) ), 'Las copias de class-digitalisimo-same-site.php de Backups, Migración y Tools deben ser idénticas.' );
+ss_check( 1 === count( array_unique( $copies ) ), 'Las copias de class-digitalisimo-same-site.php de Backups, Migración, Tools y Tienda deben ser idénticas.' );
 $loaders = array(
 	'digitalisimo-backups/digitalisimo-backups.php'     => "includes/class-digitalisimo-same-site.php",
 	'digitalisimo-backups/includes/class-backups.php'   => "class-digitalisimo-same-site.php",
 	'digitalisimo-migration/digitalisimo-migration.php' => "includes/class-digitalisimo-same-site.php",
 	'digitalisimo-tools/digitalisimo-tools.php'         => "includes/class-digitalisimo-same-site.php",
+	'digitalisimo-store/digitalisimo-store.php' => "includes/class-digitalisimo-same-site.php",
 );
 foreach ( $loaders as $file => $needle ) ss_check( false !== strpos( (string) file_get_contents( $root . '/' . $file ), $needle ), "{$file} debe cargar el candado «mismo sitio»." );
 $full = (string) file_get_contents( $root . '/digitalisimo-migration/includes/class-full.php' );

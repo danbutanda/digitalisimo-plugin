@@ -43,13 +43,14 @@ $copies = array(
 	'digitalisimo-tools/includes/class-digitalisimo-notices.php',
 	'digitalisimo-elements/digitalisimo-notices.php',
 	'digitalisimo-migration/includes/class-digitalisimo-notices.php',
+	'digitalisimo-store/includes/class-digitalisimo-notices.php',
 );
 $texts = array();
 foreach ( $copies as $copy ) {
 	an_check( is_file( $root . '/' . $copy ), "Falta la copia del ayudante de avisos: {$copy}." );
 	$texts[ $copy ] = is_file( $root . '/' . $copy ) ? (string) file_get_contents( $root . '/' . $copy ) : '';
 }
-an_check( 1 === count( array_unique( $texts ) ), 'Las siete copias del ayudante de avisos deben ser idénticas.' );
+an_check( 1 === count( array_unique( $texts ) ), 'Las ocho copias del ayudante de avisos deben ser idénticas.' );
 $loaders = array(
 	'digitalisimo-seo/digitalisimo-integrations.php'    => "includes/class-digitalisimo-notices.php",
 	'digitalisimo-ia-tools/digitalisimo-chatbot.php'    => "includes/class-digitalisimo-notices.php",
@@ -59,6 +60,7 @@ $loaders = array(
 	'digitalisimo-tools/digitalisimo-tools.php'         => "includes/class-digitalisimo-notices.php",
 	'digitalisimo-elements/pro-elements.php'            => "digitalisimo-notices.php",
 	'digitalisimo-migration/digitalisimo-migration.php' => "includes/class-digitalisimo-notices.php",
+	'digitalisimo-store/digitalisimo-store.php' => "includes/class-digitalisimo-notices.php",
 );
 foreach ( $loaders as $file => $needle ) an_check( false !== strpos( (string) @file_get_contents( $root . '/' . $file ), $needle ), "{$file} debe cargar el ayudante de avisos." );
 $elements = (string) @file_get_contents( $root . '/digitalisimo-elements/pro-elements.php' );
@@ -66,7 +68,7 @@ an_check( false !== strpos( $elements, 'digitalisimo-notices.php' ) && strpos( $
 
 /* ------------------------------------------------------------------ Estático: avisos con la X y wp-header-end */
 
-$own  = array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-theme', 'digitalisimo-elements-installer' );
+$own  = array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store', 'digitalisimo-theme', 'digitalisimo-elements-installer' );
 $skip = array( '/digitalisimo-elements/elementor/', '/vendor/', '/node_modules/' );
 // Avisos que siguen sin X, a propósito: la franja de estado de la pantalla de Backups (el lugar donde esa información
 // queda siempre a la vista, como «Salud del sitio») y el error que sustituye a esa pantalla cuando el almacén no se puede

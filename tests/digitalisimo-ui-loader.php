@@ -19,13 +19,13 @@ namespace {
 	function wp_style_is( $handle, $list = 'enqueued' ) { return 'registered' === $list ? isset( $GLOBALS['t']['registered'][ $handle ] ) : in_array( $handle, $GLOBALS['t']['enqueued'], true ); }
 	function wp_enqueue_style( $handle ) { $GLOBALS['t']['enqueued'][] = $handle; }
 
-	$modules = array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration' );
+	$modules = array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store' );
 	foreach ( $modules as $module ) {
 		require __DIR__ . '/../' . $module . '/digitalisimo-ui/digitalisimo-ui.php';
 	}
-	check_ui( 1 === count( $GLOBALS['t']['hooks']['admin_enqueue_scripts'] ) && 1 === count( $GLOBALS['t']['hooks']['admin_body_class'] ) && 5 === $GLOBALS['t']['hooks']['admin_enqueue_scripts'][0][1], 'Con los siete plugins activos, el estilo se engancha una sola vez y antes que las hojas propias.' );
+	check_ui( 1 === count( $GLOBALS['t']['hooks']['admin_enqueue_scripts'] ) && 1 === count( $GLOBALS['t']['hooks']['admin_body_class'] ) && 5 === $GLOBALS['t']['hooks']['admin_enqueue_scripts'][0][1], 'Con los ocho plugins activos, el estilo se engancha una sola vez y antes que las hojas propias.' );
 	$version = array_key_last( $GLOBALS['digitalisimo_ui_copies'] );
-	check_ui( 1 === count( $GLOBALS['digitalisimo_ui_copies'] ) && preg_match( '/^\d+\.\d+\.\d+$/', (string) $version ), 'Las siete copias anuncian la misma versión.' );
+	check_ui( 1 === count( $GLOBALS['digitalisimo_ui_copies'] ) && preg_match( '/^\d+\.\d+\.\d+$/', (string) $version ), 'Las ocho copias anuncian la misma versión.' );
 
 	// Sin init todavía, ninguna hoja propia declara la dependencia (WordPress la descartaría si no se registra).
 	check_ui( array() === digitalisimo_ui_dependency(), 'Antes de init no se ofrece una dependencia sin registrar.' );

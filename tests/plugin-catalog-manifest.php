@@ -57,7 +57,7 @@ function api( $plugins ) {
 	foreach ( $plugins as $slug => $version ) $assets[] = array( 'name' => $slug . '-' . $version . '.zip', 'browser_download_url' => download_url( $slug, $version, 'api' ) );
 	return array( 'code' => 200, 'body' => json_encode( array( array( 'draft' => false, 'prerelease' => false, 'html_url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases/tag/api', 'assets' => $assets ) ) ) );
 }
-$slugs = array( 'digitalisimo-seo' => '1.0.224', 'digitalisimo-ia-tools' => '1.0.54', 'digitalisimo-hosting' => '1.0.25', 'digitalisimo-backups' => '1.0.52', 'digitalisimo-tools' => '1.0.28', 'digitalisimo-elements' => '4.3.0.142', 'digitalisimo-migration' => '1.0.8' );
+$slugs = array( 'digitalisimo-seo' => '1.0.224', 'digitalisimo-ia-tools' => '1.0.54', 'digitalisimo-hosting' => '1.0.25', 'digitalisimo-backups' => '1.0.52', 'digitalisimo-tools' => '1.0.28', 'digitalisimo-elements' => '4.3.0.142', 'digitalisimo-migration' => '1.0.8', 'digitalisimo-store' => '1.0.0' );
 $api_versions = array_map( function ( $version ) { return $version . '.9'; }, $slugs );
 // Los dos catálogos ofrecen los plugins del índice, también DIGITALÍSIMO Migración (pedido del propietario del
 // 2026-11-13: «no veo el plugin de migración»), con su archivo real en los sitios. DIGITALÍSIMO Hosting no: es privado
@@ -68,9 +68,13 @@ $seo_catalog = catalog_entries( 'Digitalisimo_Plugin_Catalog', 'plugins' );
 check_catalog( 'digitalisimo-migration/digitalisimo-migration.php' === ( $tools_catalog['digitalisimo-migration']['file'] ?? '' ), 'El catálogo de Tools debe ofrecer DIGITALÍSIMO Migración.' );
 check_catalog( 'digitalisimo-migration/digitalisimo-migration.php' === ( $seo_catalog['digitalisimo-migration'][1] ?? '' ), 'El catálogo de SEO debe ofrecer DIGITALÍSIMO Migración.' );
 $offered = array_values( array_diff( array_keys( $slugs ), array( 'digitalisimo-hosting' ) ) );
-check_catalog( $offered == array_values( array_intersect( array_keys( $slugs ), array_keys( $tools_catalog ) ) ) && 6 === count( $tools_catalog ), 'El catálogo de Tools debe listar los seis plugins públicos del índice.' );
-check_catalog( $offered == array_values( array_intersect( array_keys( $slugs ), array_keys( $seo_catalog ) ) ) && 6 === count( $seo_catalog ), 'El catálogo de SEO debe listar los seis plugins públicos del índice.' );
+check_catalog( $offered == array_values( array_intersect( array_keys( $slugs ), array_keys( $tools_catalog ) ) ) && 7 === count( $tools_catalog ), 'El catálogo de Tools debe listar los siete plugins públicos del índice.' );
+check_catalog( $offered == array_values( array_intersect( array_keys( $slugs ), array_keys( $seo_catalog ) ) ) && 7 === count( $seo_catalog ), 'El catálogo de SEO debe listar los siete plugins públicos del índice.' );
 check_catalog( ! isset( $tools_catalog['digitalisimo-hosting'] ) && ! isset( $seo_catalog['digitalisimo-hosting'] ), 'Hosting es privado: ningún catálogo lo ofrece.' );
+// DIGITALÍSIMO Tienda es público (decisión del dueño del 2026-11-30, docs/TIENDA.md D2): los dos catálogos lo ofrecen
+// con su archivo real y marcan que requiere WooCommerce.
+check_catalog( 'digitalisimo-store/digitalisimo-store.php' === ( $tools_catalog['digitalisimo-store']['file'] ?? '' ) && 'woocommerce' === ( $tools_catalog['digitalisimo-store']['requires'] ?? '' ), 'El catálogo de Tools debe ofrecer DIGITALÍSIMO Tienda, con WooCommerce como requisito.' );
+check_catalog( 'digitalisimo-store/digitalisimo-store.php' === ( $seo_catalog['digitalisimo-store'][1] ?? '' ) && 'woocommerce' === ( $seo_catalog['digitalisimo-store'][3] ?? '' ), 'El catálogo de SEO debe ofrecer DIGITALÍSIMO Tienda, con WooCommerce como requisito.' );
 $catalogs = array(
 	'Digitalisimo_Plugin_Catalog' => array( Digitalisimo_Plugin_Catalog::CACHE_KEY, Digitalisimo_Plugin_Catalog::LAST_KNOWN ),
 	'Digitalisimo\\Tools\\Plugin_Catalog' => array( \Digitalisimo\Tools\Plugin_Catalog::CACHE, \Digitalisimo\Tools\Plugin_Catalog::LAST_KNOWN ),
@@ -85,6 +89,7 @@ foreach ( $catalogs as $class => list( $cache_key, $last_known ) ) {
 	foreach ( $slugs as $slug => $version ) check_catalog( ( $index[ $slug ]['version'] ?? '' ) === $version && ( $index[ $slug ]['package'] ?? '' ) === download_url( $slug, $version ), $label . ': ' . $slug . ' debe salir del índice de la Release.' );
 	check_catalog( 1 === count( $calls ) && false !== strpos( $calls[0], '/releases/latest/download/digitalisimo-plugins.json' ) && 0 === api_calls(), $label . ': sin consultar la API de GitHub.' );
 	check_catalog( $slugs['digitalisimo-hosting'] === ( $cache['digitalisimo_plugins_manifest']['plugins']['digitalisimo-hosting']['version'] ?? '' ), $label . ': el índice compartido conserva Hosting para su actualizador.' );
+	check_catalog( $slugs['digitalisimo-store'] === ( $cache['digitalisimo_plugins_manifest']['plugins']['digitalisimo-store']['version'] ?? '' ), $label . ': el índice compartido conserva Tienda para su actualizador.' );
 	check_catalog( ( $site_options[ $last_known ] ?? array() ) === $index, $label . ': debe recordar el último índice encontrado.' );
 	// 2. La caché propia y el índice compartido evitan nuevas descargas.
 	check_catalog( releases( $class ) === $index && 1 === count( $calls ), $label . ': la caché propia evita descargas.' );
