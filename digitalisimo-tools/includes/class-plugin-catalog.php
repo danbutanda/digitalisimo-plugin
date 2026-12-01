@@ -54,8 +54,22 @@ final class Plugin_Catalog {
 		'digitalisimo-backups' => array( 'name' => 'DIGITALÍSIMO Backups', 'file' => 'digitalisimo-backups/digitalisimo-backups.php', 'description' => 'Respaldos de sitio y red.' ),
 		'digitalisimo-tools' => array( 'name' => 'DIGITALÍSIMO Tools', 'file' => 'digitalisimo-tools/digitalisimo-tools.php', 'description' => 'Herramientas internas, plantillas de red, WebP, ajustes del sitio y código PHP propio.' ),
 		'digitalisimo-elements' => array( 'name' => 'DIGITALÍSIMO Elements', 'file' => 'digitalisimo-elements/pro-elements.php', 'description' => 'Constructor visual completo: editor, funciones avanzadas, kits, plantillas y widgets propios.' ),
+		'digitalisimo-store' => array( 'name' => 'DIGITALÍSIMO Tienda', 'file' => 'digitalisimo-store/digitalisimo-store.php', 'description' => 'Lo que le falta a la tienda, en módulos que enciendes por separado (todos apagados de fábrica): reglas de pago y envío por monto, código postal, estado y tipo de cliente, y más en cada versión.', 'requires' => 'woocommerce' ),
 		'digitalisimo-migration' => array( 'name' => 'DIGITALÍSIMO Migración', 'file' => 'digitalisimo-migration/digitalisimo-migration.php', 'description' => 'Migra un sitio o una red a DIGITALÍSIMO con un botón: respalda, instala los plugins DIGITALÍSIMO que reemplazan a los del sitio (Elementor, Element Pack, Rank Math, Yoast, UpdraftPlus…), importa, cambia al tema DIGITALÍSIMO si es seguro y limpia lo reemplazado. Desinstálalo al terminar.' ),
 	); }
+	/**
+	 * ¿Se cumple el requisito de un plugin del catálogo? Hoy sólo existe «woocommerce» (DIGITALÍSIMO Tienda): WooCommerce
+	 * activo en este sitio o en toda la red, por su archivo principal `woocommerce.php` (en cualquier carpeta).
+	 */
+	private static function requirement_met( $plugin ) {
+		if ( empty( $plugin['requires'] ) ) return true;
+		if ( 'woocommerce' !== $plugin['requires'] ) return false;
+		if ( class_exists( 'WooCommerce', false ) ) return true;
+		$active = get_option( 'active_plugins', array() ); $active = is_array( $active ) ? $active : array();
+		if ( is_multisite() ) { $wide = get_site_option( 'active_sitewide_plugins', array() ); $active = array_merge( $active, is_array( $wide ) ? array_keys( $wide ) : array() ); }
+		foreach ( $active as $file ) if ( 1 === preg_match( '#^[^/]+/woocommerce\.php$#', (string) $file ) ) return true;
+		return false;
+	}
 	private static function releases() {
 		$cached = get_site_transient( self::CACHE ); if ( false !== $cached ) return (array) $cached;
 		// Cada plugin con entrada válida en el índice la usa; sólo si alguno del catálogo queda sin entrada se completa con la API, de respaldo.
@@ -79,12 +93,12 @@ final class Plugin_Catalog {
 	}
 	public static function page() {
 		if ( ! self::can_manage() ) return; $releases = self::releases(); echo '<div class="wrap"><h1>Plugins · Digitalisimo</h1><hr class="wp-header-end"><p>Instala módulos publicados de Digitalisimo sin descargar ni subir ZIPs manualmente.</p>'; self::install_all_box( $releases ); echo '<table class="widefat striped"><thead><tr><th>Plugin</th><th>Descripción</th><th>Versión publicada</th><th>Estado</th><th>Acción</th></tr></thead><tbody>';
-		foreach ( self::catalog() as $slug => $plugin ) { $installed = file_exists( WP_PLUGIN_DIR . '/' . $plugin['file'] ); $release = $releases[ $slug ] ?? array(); echo '<tr><td><strong>' . esc_html( $plugin['name'] ) . '</strong></td><td>' . esc_html( $plugin['description'] ) . '</td><td>' . esc_html( $release['version'] ?? 'Sin Release publicada' ) . '</td><td>' . ( $installed ? 'Instalado' : 'Disponible' ) . '</td><td>'; if ( ! $installed && ! empty( $release['package'] ) ) { $url = wp_nonce_url( add_query_arg( array( 'action' => self::ACTION, 'slug' => $slug, 'digitalisimo_context' => is_network_admin() ? 'network' : 'site' ), admin_url( 'admin-post.php' ) ), self::ACTION . '_' . $slug ); echo '<a class="button button-primary" href="' . esc_url( $url ) . '">Instalar</a>'; } elseif ( $installed ) echo '<a class="button" href="' . esc_url( is_network_admin() ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' ) ) . '">Ver plugin</a>'; else echo 'Pendiente de publicar'; echo '</td></tr>'; }
+		foreach ( self::catalog() as $slug => $plugin ) { $installed = file_exists( WP_PLUGIN_DIR . '/' . $plugin['file'] ); $release = $releases[ $slug ] ?? array(); $met = self::requirement_met( $plugin ); echo '<tr><td><strong>' . esc_html( $plugin['name'] ) . '</strong></td><td>' . esc_html( $plugin['description'] ) . '</td><td>' . esc_html( $release['version'] ?? 'Sin Release publicada' ) . '</td><td>' . ( $installed ? 'Instalado' : ( $met ? 'Disponible' : 'Requiere WooCommerce' ) ) . '</td><td>'; if ( ! $installed && ! $met ) { echo 'Requiere WooCommerce'; } elseif ( ! $installed && ! empty( $release['package'] ) ) { $url = wp_nonce_url( add_query_arg( array( 'action' => self::ACTION, 'slug' => $slug, 'digitalisimo_context' => is_network_admin() ? 'network' : 'site' ), admin_url( 'admin-post.php' ) ), self::ACTION . '_' . $slug ); echo '<a class="button button-primary" href="' . esc_url( $url ) . '">Instalar</a>'; } elseif ( $installed ) echo '<a class="button" href="' . esc_url( is_network_admin() ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' ) ) . '">Ver plugin</a>'; else echo 'Pendiente de publicar'; echo '</td></tr>'; }
 		echo '</tbody></table>'; do_action( 'digitalisimo_plugin_catalog_after', is_network_admin() ? 'network' : 'site' ); echo '</div>';
 	}
-	/** Plugins del catálogo que faltan y tienen paquete publicado, en el orden del catálogo (Elements antes que Migración, que lo necesita), sin los ya intentados. */
+	/** Plugins del catálogo que faltan, tienen paquete publicado y cumplen su requisito (Tienda, con WooCommerce activo), en el orden del catálogo (Elements antes que Migración, que lo necesita), sin los ya intentados. */
 	private static function missing( $releases, $skip = array() ) {
-		$missing = array(); foreach ( self::catalog() as $slug => $plugin ) if ( ! in_array( $slug, $skip, true ) && ! file_exists( WP_PLUGIN_DIR . '/' . $plugin['file'] ) && ! empty( $releases[ $slug ]['package'] ) ) $missing[] = $slug;
+		$missing = array(); foreach ( self::catalog() as $slug => $plugin ) if ( ! in_array( $slug, $skip, true ) && ! file_exists( WP_PLUGIN_DIR . '/' . $plugin['file'] ) && ! empty( $releases[ $slug ]['package'] ) && self::requirement_met( $plugin ) ) $missing[] = $slug;
 		return $missing;
 	}
 	/** Plugins ya intentados en esta corrida de «Instalar todos»: sólo slugs del catálogo, sin repetir; así la cadena siempre termina. */
@@ -118,7 +132,7 @@ final class Plugin_Catalog {
 		wp_safe_redirect( self::install_all_url( $network, $tried ) ); exit;
 	}
 	public static function install() {
-		$slug = sanitize_key( $_GET['slug'] ?? '' ); if ( ! self::can_manage() ) wp_die( esc_html__( 'No autorizado.', 'digitalisimo-tools' ) ); check_admin_referer( self::ACTION . '_' . $slug ); $plugin = self::catalog()[ $slug ] ?? null; $release = self::releases()[ $slug ] ?? null; if ( ! $plugin || empty( $release['package'] ) ) wp_die( esc_html__( 'El paquete solicitado no está disponible.', 'digitalisimo-tools' ) );
+		$slug = sanitize_key( $_GET['slug'] ?? '' ); if ( ! self::can_manage() ) wp_die( esc_html__( 'No autorizado.', 'digitalisimo-tools' ) ); check_admin_referer( self::ACTION . '_' . $slug ); $plugin = self::catalog()[ $slug ] ?? null; $release = self::releases()[ $slug ] ?? null; if ( ! $plugin || empty( $release['package'] ) ) wp_die( esc_html__( 'El paquete solicitado no está disponible.', 'digitalisimo-tools' ) ); if ( ! self::requirement_met( $plugin ) ) wp_die( esc_html( $plugin['name'] . ' requiere WooCommerce activo: actívalo primero y vuelve a intentarlo.' ) );
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php'; require_once ABSPATH . 'wp-admin/includes/file.php'; $upgrader = new \Plugin_Upgrader( new \Automatic_Upgrader_Skin() ); $result = $upgrader->install( $release['package'] ); if ( is_wp_error( $result ) || ! $result ) wp_die( esc_html__( 'No se pudo instalar el plugin.', 'digitalisimo-tools' ) ); wp_safe_redirect( is_multisite() && 'network' === sanitize_key( wp_unslash( $_GET['digitalisimo_context'] ?? '' ) ) ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' ) ); exit;
 	}
 }

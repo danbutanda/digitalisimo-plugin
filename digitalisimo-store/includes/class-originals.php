@@ -1,0 +1,286 @@
+<?php
+/**
+ * Convivencia con los plugins originales de cada módulo (docs/TIENDA.md §3.2).
+ *
+ * Las clases de Tienda tienen nombres propios, así que nunca hay un error fatal con un original activo; pero los dos
+ * procesarían lo mismo (formas de pago ocultas dos veces, correos o tareas dobles). Por eso, mientras el original de un
+ * módulo está activo, ese módulo se queda DORMIDO aunque esté encendido; los demás siguen. El aviso ofrece el cambio en
+ * un clic (adoptar o importar sus datos, desactivar el original en el mismo ámbito y encender el módulo, sin borrar
+ * nada), y con el módulo encendido el original no se deja activar desde Plugins.
+ *
+ * La detección lee los plugins activos de la base (los del sitio y, en una red, los de toda la red), antes de cargar
+ * nada del módulo: por el nombre del archivo principal en cualquier carpeta (también las erratas de los originales) o
+ * por la cabecera «Woo: <id>:» de una copia renombrada. Este archivo no carga nada de WooCommerce.
+ */
+namespace Digitalisimo\Store;
+
+defined( 'ABSPATH' ) || exit;
+
+final class Originals {
+	const SWITCH_ACTION = 'digitalisimo_store_switch';
+
+	/**
+	 * Archivos principales y IDs de la cabecera «Woo:» de cada original, por módulo.
+	 *
+	 * @return array módulo => array( 'files' => string[], 'woo' => string[] )
+	 */
+	public static function map() {
+		$map = array(
+			'rules'         => array( 'files' => array( 'woocommerce-conditional-shipping-and-payments.php' ), 'woo' => array( '680253' ) ),
+			'subscriptions' => array( 'files' => array( 'woocommerce-subscriptions.php', 'digitalisimo-subscriptions.php' ), 'woo' => array( '27147' ) ),
+			'addons'        => array( 'files' => array( 'woocommerce-product-addons.php' ), 'woo' => array( '18618' ) ),
+			'codes'         => array( 'files' => array( 'woocommerce-order-barcodes.php' ), 'woo' => array( '391708' ) ),
+			'offers'        => array( 'files' => array( 'wpfnl.php', 'wpfnl-pro.php' ), 'woo' => array() ),
+			'onepage'       => array( 'files' => array( 'woocommerce-one-page-checkout.php' ), 'woo' => array( '527886' ) ),
+			'campaigns'     => array( 'files' => array( 'woocommerce-coupon-campaigns.php' ), 'woo' => array( '506329' ) ),
+			'deferred'      => array( 'files' => array( 'woocommerce-deposits.php', 'woocommmerce-deposits.php', 'woocommerce-pre-orders.php' ), 'woo' => array( '977087', '178477' ) ),
+			'giftcards'     => array( 'files' => array( 'woocommerce-gift-cards.php' ), 'woo' => array( '5571998' ) ),
+			'funnels'       => array( 'files' => array( 'wpfnl.php', 'wpfnl-pro.php', 'wpfnl-pro-gb.php', 'wpfunnels-pro-lms.php' ), 'woo' => array() ),
+		);
+		// Los plugins de nicho declaran el original de sus módulos (sin pisar los propios).
+		$extra = function_exists( 'apply_filters' ) ? apply_filters( 'digitalisimo_store_originals', array() ) : array();
+		foreach ( is_array( $extra ) ? $extra : array() as $module => $spec ) {
+			if ( is_string( $module ) && ! isset( $map[ $module ] ) && is_array( $spec ) ) {
+				$map[ $module ] = array(
+					'files' => array_values( array_filter( isset( $spec['files'] ) ? (array) $spec['files'] : array(), 'is_string' ) ),
+					'woo'   => array_values( array_map( 'strval', isset( $spec['woo'] ) ? (array) $spec['woo'] : array() ) ),
+				);
+			}
+		}
+		return $map;
+	}
+
+	/** @var array|null módulo => archivo activo del original ('' si no hay). */
+	private static $found = null;
+
+	public static function reset() {
+		self::$found = null;
+	}
+
+	/**
+	 * Archivo (relativo a la carpeta de plugins) del original activo de un módulo, o ''.
+	 *
+	 * @param string $module Módulo.
+	 * @return string
+	 */
+	public static function active( $module ) {
+		if ( null === self::$found ) {
+			self::$found = array();
+			$plugins     = self::active_plugins();
+			foreach ( self::map() as $id => $spec ) {
+				self::$found[ $id ] = '';
+				foreach ( $plugins as $file ) {
+					if ( self::is_original( $file, $spec ) ) {
+						self::$found[ $id ] = $file;
+						break;
+					}
+				}
+			}
+		}
+		return isset( self::$found[ $module ] ) ? self::$found[ $module ] : '';
+	}
+
+	/** Plugins activos de esta petición: los del sitio y, en una red, los de toda la red. */
+	public static function active_plugins() {
+		$plugins = array();
+		$site    = function_exists( 'get_option' ) ? get_option( 'active_plugins', array() ) : array();
+		foreach ( is_array( $site ) ? $site : array() as $file ) {
+			$plugins[] = str_replace( '\\', '/', (string) $file );
+		}
+		if ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'get_site_option' ) ) {
+			$wide = get_site_option( 'active_sitewide_plugins', array() );
+			foreach ( is_array( $wide ) ? array_keys( $wide ) : array() as $file ) {
+				$plugins[] = str_replace( '\\', '/', (string) $file );
+			}
+		}
+		return array_values( array_unique( $plugins ) );
+	}
+
+	/** ¿Está ese original activo en toda la red? */
+	public static function network_wide( $file ) {
+		if ( '' === $file || ! function_exists( 'is_multisite' ) || ! is_multisite() ) {
+			return false;
+		}
+		$wide = get_site_option( 'active_sitewide_plugins', array() );
+		return is_array( $wide ) && isset( $wide[ $file ] );
+	}
+
+	/**
+	 * ¿Es este archivo el original del módulo? Nunca Tienda misma. Un archivo activo que ya no existe no cuenta
+	 * (WordPress no lo carga).
+	 */
+	private static function is_original( $file, array $spec ) {
+		if ( '' === $file || ( defined( 'DIGITALISIMO_STORE_FILE' ) && function_exists( 'plugin_basename' ) && plugin_basename( DIGITALISIMO_STORE_FILE ) === $file ) ) {
+			return false;
+		}
+		$exists = ! defined( 'WP_PLUGIN_DIR' ) || is_file( WP_PLUGIN_DIR . '/' . $file );
+		if ( in_array( basename( $file ), $spec['files'], true ) ) {
+			return $exists;
+		}
+		if ( ! $spec['woo'] || ! defined( 'WP_PLUGIN_DIR' ) || ! preg_match( '/woo|wc-|commerce/i', $file ) || ! $exists ) {
+			return false;
+		}
+		$head = (string) file_get_contents( WP_PLUGIN_DIR . '/' . $file, false, null, 0, 8192 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- sólo la cabecera.
+		foreach ( $spec['woo'] as $id ) {
+			if ( preg_match( '/^[ \t\/*#@]*Woo:\s*' . preg_quote( $id, '/' ) . ':/mi', $head ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Nombre del original instalado (de su propia cabecera), para el aviso. */
+	public static function name( $file ) {
+		if ( '' === $file || ! defined( 'WP_PLUGIN_DIR' ) || ! function_exists( 'get_file_data' ) || ! is_file( WP_PLUGIN_DIR . '/' . $file ) ) {
+			return $file;
+		}
+		$data = get_file_data( WP_PLUGIN_DIR . '/' . $file, array( 'Name' => 'Plugin Name' ) );
+		return '' !== $data['Name'] ? $data['Name'] : $file;
+	}
+
+	/* ---------------------------------------------------------------- Escritorio */
+
+	public static function init() {
+		add_action( 'admin_notices', array( __CLASS__, 'notices' ) );
+		add_action( 'network_admin_notices', array( __CLASS__, 'notices' ) );
+		add_action( 'admin_post_' . self::SWITCH_ACTION, array( __CLASS__, 'handle_switch' ) );
+		add_action( 'load-plugins.php', array( __CLASS__, 'intercept_activation' ) );
+		add_filter( 'plugin_action_links', array( __CLASS__, 'action_links' ), 20, 2 );
+		add_filter( 'network_admin_plugin_action_links', array( __CLASS__, 'action_links' ), 20, 2 );
+	}
+
+	/** Módulos encendidos y dormidos por su original, con el archivo del original. */
+	public static function sleeping() {
+		$out = array();
+		foreach ( Modules::enabled() as $module ) {
+			$file = self::active( $module );
+			if ( '' !== $file ) {
+				$out[ $module ] = $file;
+			}
+		}
+		return $out;
+	}
+
+	public static function notices() {
+		if ( ! current_user_can( 'activate_plugins' ) ) {
+			return;
+		}
+		foreach ( self::sleeping() as $module => $file ) {
+			$defs = Modules::definitions();
+			$name = isset( $defs[ $module ] ) ? $defs[ $module ]['name'] : $module;
+			$text = sprintf(
+				/* translators: 1: módulo, 2: plugin original */
+				esc_html__( '%1$s está encendido pero dormido: %2$s sigue activo y los dos harían lo mismo. Con un clic Tienda trae sus datos, lo desactiva (sin borrar nada) y empieza a trabajar.', 'digitalisimo-store' ),
+				'<strong>' . esc_html( $name ) . '</strong>',
+				'<strong>' . esc_html( self::name( $file ) ) . '</strong>'
+			);
+			$button = '';
+			if ( ! empty( $defs[ $module ]['switch'] ) ) {
+				$url    = wp_nonce_url( add_query_arg( array( 'action' => self::SWITCH_ACTION, 'module' => $module ), admin_url( 'admin-post.php' ) ), self::SWITCH_ACTION . '_' . $module );
+				$button = ' <a class="button button-primary" href="' . esc_url( $url ) . '">' . esc_html( sprintf( 'Usar DIGITALÍSIMO Tienda para %s', $name ) ) . '</a>';
+			}
+			$content = '<p>' . $text . $button . '</p>';
+			if ( class_exists( 'Digitalisimo_Notices' ) ) {
+				\Digitalisimo_Notices::show( \Digitalisimo_Notices::site( 'store-sleeping-' . $module ), 'warning', $content, array( 'hash' => md5( $file ), 'cap' => 'activate_plugins' ) );
+			}
+		}
+		if ( isset( $_GET['digitalisimo_store_switched'] ) && class_exists( 'Digitalisimo_Notices' ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- sólo muestra el resultado.
+			$module = sanitize_key( wp_unslash( $_GET['digitalisimo_store_switched'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$defs   = Modules::definitions();
+			if ( isset( $defs[ $module ] ) ) {
+				\Digitalisimo_Notices::show( \Digitalisimo_Notices::site( 'store-switched-' . $module ), 'success', '<p>' . esc_html( sprintf( 'Listo: %s ya trabaja con DIGITALÍSIMO Tienda. El plugin original quedó desactivado, con sus datos intactos.', $defs[ $module ]['name'] ) ) . '</p>', array( 'hash' => (string) time(), 'cap' => 'activate_plugins' ) );
+			}
+		}
+	}
+
+	/**
+	 * El cambio en un clic: adopta o importa los datos del original, lo desactiva en el mismo ámbito y enciende el
+	 * módulo. No borra el original ni sus datos.
+	 *
+	 * @param string $module Módulo.
+	 * @return array|\WP_Error
+	 */
+	public static function switch_module( $module ) {
+		$defs = Modules::definitions();
+		if ( empty( $defs[ $module ]['switch'] ) || empty( $defs[ $module ]['available'] ) ) {
+			return new \WP_Error( 'digitalisimo_store_switch', 'Ese módulo todavía no puede tomar el lugar de su original.', array( 'status' => 400 ) );
+		}
+		$file = self::active( $module );
+		$adopted = call_user_func( $defs[ $module ]['switch'] );
+		if ( is_wp_error( $adopted ) ) {
+			return $adopted;
+		}
+		if ( '' !== $file ) {
+			if ( ! function_exists( 'deactivate_plugins' ) ) {
+				require_once ABSPATH . 'wp-admin/includes/plugin.php';
+			}
+			deactivate_plugins( $file, false, self::network_wide( $file ) );
+		}
+		self::reset();
+		$enabled = Modules::enable( $module );
+		if ( is_wp_error( $enabled ) ) {
+			return $enabled;
+		}
+		return array( 'ok' => true, 'module' => $module, 'deactivated' => $file, 'adopted' => $adopted );
+	}
+
+	public static function handle_switch() {
+		$module = isset( $_GET['module'] ) ? sanitize_key( wp_unslash( $_GET['module'] ) ) : '';
+		if ( ! current_user_can( 'activate_plugins' ) || ! current_user_can( 'manage_woocommerce' ) ) {
+			wp_die( esc_html__( 'No tienes permiso para cambiar plugins.', 'digitalisimo-store' ), 403 );
+		}
+		check_admin_referer( self::SWITCH_ACTION . '_' . $module );
+		$result = self::switch_module( $module );
+		if ( is_wp_error( $result ) ) {
+			wp_die( esc_html( $result->get_error_message() ) );
+		}
+		wp_safe_redirect( add_query_arg( array( 'page' => Admin::SLUG, 'digitalisimo_store_switched' => $module ), admin_url( 'admin.php' ) ) );
+		exit;
+	}
+
+	/** Originales de los módulos encendidos (los que no se dejan activar). */
+	private static function blocked_files() {
+		$blocked = array();
+		$map     = self::map();
+		foreach ( Modules::enabled() as $module ) {
+			foreach ( isset( $map[ $module ] ) ? $map[ $module ]['files'] : array() as $name ) {
+				$blocked[ $name ] = $module;
+			}
+		}
+		return $blocked;
+	}
+
+	/** Plugins: activar el original de un módulo encendido se explica y no se hace. */
+	public static function intercept_activation() {
+		$action = isset( $_REQUEST['action'] ) ? sanitize_key( wp_unslash( $_REQUEST['action'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- WordPress comprueba el nonce después; aquí sólo se detiene.
+		if ( '-1' === $action || '' === $action ) {
+			$action = isset( $_REQUEST['action2'] ) ? sanitize_key( wp_unslash( $_REQUEST['action2'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		}
+		if ( ! in_array( $action, array( 'activate', 'activate-selected' ), true ) ) {
+			return;
+		}
+		$files   = 'activate' === $action ? array( isset( $_REQUEST['plugin'] ) ? (string) wp_unslash( $_REQUEST['plugin'] ) : '' ) : array_map( 'strval', (array) ( isset( $_REQUEST['checked'] ) ? wp_unslash( $_REQUEST['checked'] ) : array() ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- rutas de plugins, sólo se comparan.
+		$blocked = self::blocked_files();
+		$defs    = Modules::definitions();
+		foreach ( $files as $file ) {
+			$base = basename( str_replace( '\\', '/', $file ) );
+			if ( isset( $blocked[ $base ] ) ) {
+				wp_die(
+					'<p>' . esc_html( sprintf( 'No se activó %1$s: DIGITALÍSIMO Tienda ya hace esto con su módulo «%2$s». Si prefieres el original, apaga primero ese módulo en Digitalisimo → Tienda.', $base, $defs[ $blocked[ $base ] ]['name'] ) ) . '</p><p><a href="' . esc_url( self_admin_url( 'plugins.php' ) ) . '">' . esc_html__( 'Volver a Plugins', 'digitalisimo-store' ) . '</a></p>',
+					esc_html__( 'Ya lo hace DIGITALÍSIMO Tienda', 'digitalisimo-store' ),
+					array( 'response' => 200 )
+				);
+			}
+		}
+	}
+
+	/** En la fila del original, «Activar» se cambia por la explicación. */
+	public static function action_links( $links, $file ) {
+		$blocked = self::blocked_files();
+		$base    = basename( str_replace( '\\', '/', (string) $file ) );
+		if ( isset( $blocked[ $base ] ) && is_array( $links ) && isset( $links['activate'] ) ) {
+			$links['activate'] = '<span>' . esc_html__( 'Ya lo hace DIGITALÍSIMO Tienda', 'digitalisimo-store' ) . '</span>';
+		}
+		return $links;
+	}
+}

@@ -67,8 +67,28 @@ final class Digitalisimo_Plugin_Catalog {
 			'digitalisimo-seo' => array( 'DIGITALÍSIMO SEO', 'digitalisimo-seo/digitalisimo-integrations.php', 'SEO técnico, schema, contenido y SEO AI.' ),
 			'digitalisimo-tools' => array( 'DIGITALÍSIMO Tools', 'digitalisimo-tools/digitalisimo-tools.php', 'Herramientas internas, plantillas de red, WebP y ajustes del sitio.' ),
 			'digitalisimo-elements' => array( 'DIGITALÍSIMO Elements', 'digitalisimo-elements/pro-elements.php', 'Constructor visual completo: editor, funciones avanzadas, kits, plantillas y widgets propios.' ),
+			// Cuarto valor: requisito. DIGITALÍSIMO Tienda sólo se ofrece para instalar con WooCommerce activo.
+			'digitalisimo-store' => array( 'DIGITALÍSIMO Tienda', 'digitalisimo-store/digitalisimo-store.php', 'Lo que le falta a la tienda, en módulos que enciendes por separado (todos apagados de fábrica): reglas de pago y envío por monto, código postal, estado y tipo de cliente, y más en cada versión.', 'woocommerce' ),
 			'digitalisimo-migration' => array( 'DIGITALÍSIMO Migración', 'digitalisimo-migration/digitalisimo-migration.php', 'Migra un sitio o una red a DIGITALÍSIMO con un botón: respalda, instala los plugins DIGITALÍSIMO que reemplazan a los del sitio (Elementor, Element Pack, Rank Math, Yoast, UpdraftPlus…), importa, cambia al tema DIGITALÍSIMO si es seguro y limpia lo reemplazado. Desinstálalo al terminar.' ),
 		);
+	}
+
+	/**
+	 * ¿Se cumple el requisito de un plugin del catálogo? Hoy sólo existe «woocommerce» (DIGITALÍSIMO Tienda): WooCommerce
+	 * activo en este sitio o en toda la red, por su archivo principal `woocommerce.php` (en cualquier carpeta).
+	 */
+	private static function requirement_met( $plugin ) {
+		if ( empty( $plugin[3] ) ) return true;
+		if ( 'woocommerce' !== $plugin[3] ) return false;
+		if ( class_exists( 'WooCommerce', false ) ) return true;
+		$active = get_option( 'active_plugins', array() );
+		$active = is_array( $active ) ? $active : array();
+		if ( is_multisite() ) {
+			$wide   = get_site_option( 'active_sitewide_plugins', array() );
+			$active = array_merge( $active, is_array( $wide ) ? array_keys( $wide ) : array() );
+		}
+		foreach ( $active as $file ) if ( 1 === preg_match( '#^[^/]+/woocommerce\.php$#', (string) $file ) ) return true;
+		return false;
 	}
 
 	private static function releases() {
@@ -146,8 +166,10 @@ final class Digitalisimo_Plugin_Catalog {
 		echo '<table class="widefat striped"><thead><tr><th>Plugin</th><th>Descripción</th><th>Instalada</th><th>Publicada</th><th>Estado</th><th>Acción</th></tr></thead><tbody>';
 		foreach ( self::plugins() as $slug => $plugin ) {
 			$installed = self::installed_version( $plugin[1] ); $release = $releases[ $slug ] ?? array(); $available = $release['version'] ?? ''; $update = $installed && $available && version_compare( $available, $installed, '>' );
-			echo '<tr><td><strong>' . esc_html( $plugin[0] ) . '</strong></td><td>' . esc_html( $plugin[2] ) . '</td><td>' . esc_html( $installed ?: '—' ) . '</td><td>' . esc_html( $available ?: 'Sin release' ) . '</td><td>' . esc_html( ! $installed ? 'Disponible' : ( $update ? 'Actualización disponible' : 'Actualizado' ) ) . '</td><td>';
-			if ( ! $installed && ! empty( $release['package'] ) && self::can_manage() ) echo '<a class="button button-primary" href="' . esc_url( self::action_url( self::INSTALL_ACTION, $slug ) ) . '">Instalar</a>';
+			$met = self::requirement_met( $plugin );
+			echo '<tr><td><strong>' . esc_html( $plugin[0] ) . '</strong></td><td>' . esc_html( $plugin[2] ) . '</td><td>' . esc_html( $installed ?: '—' ) . '</td><td>' . esc_html( $available ?: 'Sin release' ) . '</td><td>' . esc_html( ! $installed ? ( $met ? 'Disponible' : 'Requiere WooCommerce' ) : ( $update ? 'Actualización disponible' : 'Actualizado' ) ) . '</td><td>';
+			if ( ! $installed && ! $met ) echo 'Requiere WooCommerce';
+			elseif ( ! $installed && ! empty( $release['package'] ) && self::can_manage() ) echo '<a class="button button-primary" href="' . esc_url( self::action_url( self::INSTALL_ACTION, $slug ) ) . '">Instalar</a>';
 			elseif ( $update && self::can_manage() ) echo '<a class="button button-primary" href="' . esc_url( self::action_url( self::UPDATE_ACTION, $slug ) ) . '">Actualizar plugin</a>';
 			elseif ( ! self::can_manage() && ( ! $installed || $update ) ) echo 'Disponible para administrador'; else echo '—';
 			echo '</td></tr>';
@@ -162,7 +184,7 @@ final class Digitalisimo_Plugin_Catalog {
 	private static function missing( $releases, $skip = array() ) {
 		$missing = array();
 		foreach ( self::plugins() as $slug => $plugin ) {
-			if ( in_array( $slug, $skip, true ) || file_exists( WP_PLUGIN_DIR . '/' . $plugin[1] ) || empty( $releases[ $slug ]['package'] ) ) continue;
+			if ( in_array( $slug, $skip, true ) || file_exists( WP_PLUGIN_DIR . '/' . $plugin[1] ) || empty( $releases[ $slug ]['package'] ) || ! self::requirement_met( $plugin ) ) continue;
 			$missing[] = $slug;
 		}
 		return $missing;
@@ -236,6 +258,7 @@ final class Digitalisimo_Plugin_Catalog {
 	}
 	public static function install() {
 		if ( ! self::can_manage() ) wp_die( 'No autorizado.' ); check_admin_referer( self::INSTALL_ACTION . '_' . sanitize_key( $_GET['slug'] ?? '' ) ); list( $plugin, $release ) = self::request_plugin();
+		if ( ! self::requirement_met( $plugin ) ) wp_die( esc_html( $plugin[0] . ' requiere WooCommerce activo: actívalo primero y vuelve a intentarlo.' ) );
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php'; require_once ABSPATH . 'wp-admin/includes/file.php'; $result = ( new Plugin_Upgrader( new Automatic_Upgrader_Skin() ) )->install( $release['package'] );
 		if ( is_wp_error( $result ) || ! $result ) wp_die( 'No se pudo instalar el plugin.' ); self::redirect();
 	}
