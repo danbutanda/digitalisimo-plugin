@@ -90,7 +90,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         if ('galeria' !== key) check(`D1b-${biz}-${key}`, new Set(p.signature).size >= Math.min(3, p.sections), `«${key}» de ${biz} no repite la misma sección`, JSON.stringify(p.signature));
       }
       check(`D2-${biz}`, 0 === st.repeated.length, `${biz}: ninguna foto se repite en el sitio`, `repetidas ${JSON.stringify(st.repeated)}`);
-      check(`D2b-${biz}`, 0 === st.unused.length, `${biz}: todas las fotos que subió la persona se usan`, `sin usar ${JSON.stringify(st.unused)}`);
+      if (st.logos_as_photos) {
+        const inSections = Object.values(st.pages).reduce((n, p) => n + p.images.length, 0);
+        check(`D12-${biz}`, 0 === inSections, `${biz}: con sólo logos subidos como fotos (caso danielbutanda.com), ninguna sección lleva un logo`, JSON.stringify(Object.fromEntries(Object.entries(st.pages).map(([k, p]) => [k, p.images]))));
+      } else check(`D2b-${biz}`, 0 === st.unused.length, `${biz}: todas las fotos que subió la persona se usan`, `sin usar ${JSON.stringify(st.unused)}`);
       check(`D3-${biz}`, st.kit > 0 && st.kit !== st.base.kit && 'publish' !== st.kit_status, `${biz}: un kit global NUEVO para este sitio, sin activar hasta publicar (kit ${st.kit}, el del sitio ${st.base.kit}, estado ${st.kit_status})`);
       check(`D3b-${biz}`, st.old_kit_same && st.active_kit === st.base.kit, `${biz}: el kit que ya tenía el sitio sigue igual y activo mientras es borrador`);
       // Vista previa de cada página (como la persona).
@@ -113,6 +116,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const pubd = await visit(pv, ps.home, `${biz}-2-publicado`, 1280);
       const pubm = await visit(pv, ps.home, `${biz}-2-publicado-movil`, 390);
       log(`publicado: encabezado ${pubd.header} · pie ${pubd.footer} · kit ${pubd.kit} (activo ${ps.active_kit})`);
+      // Checklist de la lección 11 (lo que se puede comprobar solo) en la portada publicada, como visitante.
+      const meta = await pv.evaluate(() => ({ title: document.title, desc: (document.querySelector('meta[name="description"]') || {}).content || '', og: (document.querySelector('meta[property="og:title"]') || {}).content || '', icon: !!document.querySelector('link[rel~="icon"]'), links: [...document.querySelectorAll('a[href]')].map((a) => ({ href: a.href, target: a.target, text: a.innerText.trim().slice(0, 40) })) }));
+      check(`L11a-${biz}`, meta.title && meta.desc && meta.og, `${biz}: título, descripción y vista previa para redes en la portada`, JSON.stringify({ t: meta.title, d: meta.desc, o: meta.og }));
+      check(`L11b-${biz}`, meta.icon, `${biz}: icono del sitio (favicon)`);
+      const bad = [];
+      for (const l of meta.links) {
+        const u = new URL(l.href);
+        if (u.host === host) { if (u.pathname.startsWith('/wp-admin') || u.hash) continue; const res = await request('GET', u.pathname + u.search); if (res.status >= 400) bad.push(`${l.href} → ${res.status}`); }
+        else if (/^https?:$/.test(u.protocol) && '_blank' !== l.target) bad.push(`${l.href} sin abrir aparte`);
+      }
+      check(`L11c-${biz}`, 0 === bad.length, `${biz}: cada enlace de la portada lleva a una página que existe y los de fuera abren aparte`, bad.slice(0, 8).join(' | '));
       check(`D6-${biz}`, pubd.header === ps.header && pubd.footer === ps.footer, `${biz}: publicado, el visitante ve el encabezado y el pie NUEVOS`, JSON.stringify(pubd));
       check(`D6b-${biz}`, ps.kit > 0 && ps.active_kit === ps.kit && pubd.kit === ps.kit, `${biz}: publicado, el kit nuevo queda activo (activo ${ps.active_kit}, en la página ${pubd.kit})`);
       check(`D6c-${biz}`, ps.old_kit_same, `${biz}: el kit anterior se guarda sin cambios para poder volver`);

@@ -73,7 +73,20 @@ try {
 			$label( $im, $f['short'], 60, 190, 3, function ( $s ) { return imagecolorallocate( $s, 255, 255, 255 ); } );
 			$photos[] = $save( $im, $slug . '-foto-' . $i, 'image/jpeg' );
 		}
-		$ready['biz'][ $slug ] = array( 'logo' => $logo, 'photos' => $photos );
+		// El caso de danielbutanda.com: versiones del logo y el ícono (con transparencia) subidas como «fotos».
+		if ( ! empty( $f['logos_as_photos'] ) ) {
+			foreach ( array( 'logo-horizontal-light' => array( 255, 255, 255 ), 'logo-horizontal-dark' => array( 17, 17, 17 ), 'icono-wordpress-dark-512' => array( 17, 17, 17 ) ) as $name => $rgb ) {
+				$w  = false !== strpos( $name, 'icono' ) ? 512 : 800;
+				$im = imagecreatetruecolor( $w, false !== strpos( $name, 'icono' ) ? 512 : 300 );
+				imagesavealpha( $im, true );
+				imagealphablending( $im, false );
+				imagefill( $im, 0, 0, imagecolorallocatealpha( $im, 0, 0, 0, 127 ) );
+				imagealphablending( $im, true );
+				imagefilledellipse( $im, 150, 150, 220, 220, imagecolorallocate( $im, $rgb[0], $rgb[1], $rgb[2] ) );
+				$photos[] = $save( $im, 'despacho-' . $name, 'image/png' );
+			}
+		}
+		$ready['biz'][ $slug ] = array( 'logo' => $logo, 'photos' => $photos, 'portrait' => ! empty( $f['portrait'] ) ? $photos[0] : 0, 'logos_as_photos' => ! empty( $f['logos_as_photos'] ) );
 	}
 	update_option(
 		'digitalisimo_ai_options',

@@ -1186,13 +1186,6 @@ final class Digitalisimo_AI_Site_Builder {
 		if ( '' !== trim( (string) $profile['tagline'] ) || in_array( $tag, $default, true ) ) {
 			update_option( 'blogdescription', Digitalisimo_AI_Site_Profile::tagline( $profile ) );
 		}
-		// Sin logo: el icono del sitio con la inicial sobre el color principal (si no había uno).
-		if ( ! $profile['logo'] && ! get_option( 'site_icon' ) ) {
-			$icon = self::initial_icon( $profile );
-			if ( $icon ) {
-				update_option( 'site_icon', $icon );
-			}
-		}
 		if ( $profile['logo'] && function_exists( 'set_theme_mod' ) ) {
 			// El logo del tema: la versión que contrasta con el encabezado (blanco).
 			$main = Digitalisimo_AI_Site_Profile::logo_for( $profile, '#FFFFFF' );
@@ -1203,6 +1196,13 @@ final class Digitalisimo_AI_Site_Builder {
 				if ( ! get_option( 'site_icon' ) && is_array( $meta ) && ! empty( $meta['width'] ) && (int) $meta['width'] === (int) ( $meta['height'] ?? 0 ) && (int) $meta['width'] >= 512 ) {
 					update_option( 'site_icon', (int) $cand );
 				}
+			}
+		}
+		// Sin logo ni icono cuadrado: el icono del sitio con la inicial sobre su color (si no había uno).
+		if ( ! get_option( 'site_icon' ) ) {
+			$icon = self::initial_icon( $profile );
+			if ( $icon ) {
+				update_option( 'site_icon', $icon );
 			}
 		}
 		if ( ! empty( $r['pages']['inicio'] ) ) {

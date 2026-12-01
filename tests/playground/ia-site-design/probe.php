@@ -151,6 +151,8 @@ function digi_sd_stats() {
 		'home'     => home_url( '/' ),
 		'status'   => $build['status'] ?? '',
 		'notes'    => $build['notes'] ?? array(),
+		'logos_as_photos' => ! empty( $ready['biz'][ $biz ]['logos_as_photos'] ),
+		'level'    => class_exists( 'Digitalisimo_AI_Site_Profile' ) && method_exists( 'Digitalisimo_AI_Site_Profile', 'level' ) ? Digitalisimo_AI_Site_Profile::level( Digitalisimo_AI_Site_Profile::get() ) : '',
 	);
 }
 
@@ -219,6 +221,7 @@ add_action(
 				$p   = $fx['profile'];
 				$p['logo']   = (int) $ready['biz'][ $biz ]['logo'];
 				$p['images'] = $ready['biz'][ $biz ]['photos'];
+				$p['portrait'] = (int) ( $ready['biz'][ $biz ]['portrait'] ?? 0 );
 				update_option( 'digi_sd_biz', $biz, false );
 				Digitalisimo_AI_Site_Profile::save( $p );
 				$t0 = microtime( true );
