@@ -1,0 +1,210 @@
+<?php
+/**
+ * Fase 1 de docs/fusion/seo-lo-mejor.md: el importador de Yoast SEO y Yoast SEO Premium traduce sus datos (contenidos,
+ * términos, ajustes y redirecciones) sin pisar lo editado en DIGITALÍSIMO SEO, y sus fases escriben lo traducido.
+ */
+define( 'ABSPATH', __DIR__ );
+function is_serialized( $data ) { return is_string( $data ) && preg_match( '/^(a|O|s|i|b|d|N):/', trim( $data ) ); }
+function sanitize_key( $value ) { return strtolower( preg_replace( '/[^a-z0-9_-]/i', '', (string) $value ) ); }
+function absint( $value ) { return abs( (int) $value ); }
+function add_action() {}
+require __DIR__ . '/../digitalisimo-seo/includes/class-seo-variables.php';
+require __DIR__ . '/../digitalisimo-seo/includes/class-rankmath-import.php';
+require __DIR__ . '/../digitalisimo-seo/includes/class-yoast-import.php';
+function check( $condition, $message ) { if ( ! $condition ) throw new RuntimeException( $message ); }
+$y   = Digitalisimo_Integrations_Yoast_Import::class;
+$ctx = array( 'keyword_max' => 3 );
+
+// Plantillas: las variables de Yoast (%%x%%) pasan a las propias (%x%); nunca quedan signos sueltos.
+check( array( '%title% %page% %sep% %sitename%', array() ) === $y::translate_template( '%%title%% %%page%% %%sep%% %%sitename%%' ), 'Las variables comunes se traducen.' );
+check( array( '%term% | %description% %search_query% %customfield(precio)% %category% %tags% %date(Y)%', array() ) === $y::translate_template( '%%term_title%% | %%category_description%% %%searchphrase%% %%cf_precio%% %%ct_category%% %%tag%% %%post_year%%' ), 'Los alias, los campos personalizados y la fecha con formato se traducen.' );
+check( array( '%title% %sep% %sitename%', array( 'wc_price' ) ) === $y::translate_template( '%%title%% %%sep%% %%wc_price%% %%sep%% %%sitename%%' ), 'Una variable sin destino se quita sin dejar dos separadores seguidos.' );
+check( array( '%title%', array( 'pagetotal' ) ) === $y::translate_template( '%%title%% %%sep%% %%pagetotal%%' ), 'El separador que queda en un extremo sobra.' );
+check( array( 'Plomería 24 h en Monterrey', array() ) === $y::translate_template( 'Plomería 24 h en Monterrey' ), 'Un texto sin variables sale tal cual.' );
+check( array( '50% de descuento %sep% %sitename%', array() ) === $y::translate_template( '50% de descuento %%sep%% %%sitename%%' ), 'Un % suelto del texto se conserva.' );
+
+// Keywords: la principal primero y las adicionales de Premium (JSON), sin repetir y hasta el máximo del sitio.
+check( 'macetas,macetas de barro,jardín' === $y::focus_keywords( 'macetas', '[{"keyword":"macetas de barro","score":"good"},{"keyword":"Macetas"},{"keyword":"jardín"},{"keyword":"otra"}]', 3 ), 'Keywords adicionales de Premium.' );
+check( 'uno dos' === $y::focus_keywords( '', array( array( 'focuskw' => 'uno, dos' ) ), 5 ), 'El formato antiguo y una coma dentro de una keyword no la parten en dos.' );
+check( '' === $y::focus_keywords( '', 'basura', 5 ), 'Un JSON ilegible no importa nada.' );
+
+// Contenidos.
+$meta = array(
+	'_yoast_wpseo_title'                => '%%title%% %%sep%% %%sitename%%',
+	'_yoast_wpseo_metadesc'             => 'Destapamos caños en %%cf_ciudad%%',
+	'_yoast_wpseo_focuskw'              => 'plomero',
+	'_yoast_wpseo_focuskeywords'        => '[{"keyword":"plomero urgente"}]',
+	'_yoast_wpseo_canonical'            => 'https://sitio.test/c/',
+	'_yoast_wpseo_meta-robots-noindex'  => '1',
+	'_yoast_wpseo_meta-robots-nofollow' => '1',
+	'_yoast_wpseo_meta-robots-adv'      => 'noimageindex,nosnippet',
+	'_yoast_wpseo_is_cornerstone'       => '1',
+	'_yoast_wpseo_opengraph-title'      => 'Social',
+	'_yoast_wpseo_opengraph-image'      => 'https://sitio.test/a.jpg',
+	'_yoast_wpseo_twitter-title'        => 'Otro',
+	'_yoast_wpseo_bctitle'              => 'Miga',
+	'_yoast_wpseo_primary_category'     => '12',
+	'_yoast_wpseo_primary_product_cat'  => '0',
+	'_yoast_wpseo_schema_article_type'  => 'BlogPosting',
+	'_yoast_wpseo_redirect'             => 'https://sitio.test/nueva/',
+	'_yoast_wpseo_keywordsynonyms'      => '["fontanero"]',
+	'_yoast_wpseo_linkdex'              => '80',
+);
+$post = $y::map_post( $meta, array(), $ctx );
+$set  = $post['set'];
+check( '%title% %sep% %sitename%' === $set['title'] && 'Destapamos caños en %customfield(ciudad)%' === $set['description'], 'Título y descripción se importan traducidos.' );
+check( 'plomero,plomero urgente' === $set['keywords'] && 'https://sitio.test/c/' === $set['canonical'], 'Keywords y canonical.' );
+check( '1' === $set['noindex'] && '1' === $set['nofollow'] && '1' === $set['noimageindex'] && '1' === $set['nosnippet'] && ! isset( $set['noarchive'] ), 'Los robots se traducen uno a uno.' );
+check( 'on' === $set['pillar'] && 'Social' === $set['social_title'] && 'https://sitio.test/a.jpg' === $set['social_image'] && 'Miga' === $set['breadcrumb_title'], 'Pilar, social y miga.' );
+check( '12' === $set['primary_category'] && ! isset( $set['primary_product_cat'] ), 'La categoría principal se guarda por taxonomía; 0 no es una categoría.' );
+check( 'Article' === $set['schema_type'] && 'https://sitio.test/nueva/' === $set['_redirect'], 'Artículo y redirección del contenido.' );
+check( ! isset( $set['linkdex'] ) && ! isset( $set['score'] ), 'Las puntuaciones de Yoast no se copian.' );
+foreach ( array( 'twitter_differs', 'synonyms' ) as $note ) check( in_array( $note, $post['notes'], true ), 'Falta la nota ' . $note );
+
+$edited = $y::map_post( $meta, array( 'title' => 'Mío', 'keywords' => 'propia', 'noindex' => '', 'schema_type' => 'WebPage', 'social_title' => 'S', 'primary_category' => '3' ), $ctx );
+foreach ( array( 'title', 'keywords', 'noindex', 'nofollow', 'schema_type', 'social_title', 'primary_category' ) as $key ) check( ! isset( $edited['set'][ $key ] ), 'Nunca se pisa lo editado: ' . $key );
+check( ! isset( $y::map_post( array( '_yoast_wpseo_meta-robots-noindex' => '1' ), array( 'robots' => array( 'noindex' ) ), $ctx )['set']['noindex'] ), 'Los robots de una importación anterior también son una decisión tomada.' );
+check( array() === $y::map_post( array( '_yoast_wpseo_meta-robots-noindex' => '2', '_yoast_wpseo_is_cornerstone' => 'false' ), array(), $ctx )['set'], '«Indexar» explícito y un cornerstone en false no escriben nada.' );
+$tw = $y::map_post( array( '_yoast_wpseo_twitter-title' => 'Solo X', '_yoast_wpseo_twitter-image' => 'https://sitio.test/x.jpg' ), array(), $ctx );
+check( 'Solo X' === $tw['set']['social_title'] && 'https://sitio.test/x.jpg' === $tw['set']['social_image'] && ! in_array( 'twitter_differs', $tw['notes'], true ), 'Sin datos de Facebook se usan los de X.' );
+check( 'FAQPage' === $y::map_post( array( '_yoast_wpseo_schema_page_type' => 'FAQPage', '_yoast_wpseo_schema_article_type' => 'Article' ), array(), $ctx )['set']['schema_type'], 'Una página de preguntas frecuentes gana al artículo.' );
+$contact = $y::map_post( array( '_yoast_wpseo_schema_page_type' => 'ContactPage' ), array(), $ctx );
+check( ! isset( $contact['set']['schema_type'] ) && in_array( 'schema_other', $contact['notes'], true ), 'Un tipo de página sin equivalente se informa.' );
+check( array( 'pillar' => 'on' ) === $y::map_post( array( '_yoast_wpseo_is_cornerstone' => 'true' ), array(), $ctx )['set'], 'El cornerstone antiguo («true») también es pilar.' );
+
+// Términos (wpseo_taxonomy_meta[taxonomía][id]).
+$term = $y::map_term( array( 'wpseo_title' => '%%term_title%% %%sep%% %%sitename%%', 'wpseo_desc' => 'Todo de %%term_title%%', 'wpseo_noindex' => 'noindex', 'wpseo_bctitle' => 'Zapatos', 'wpseo_canonical' => 'https://x.test/', 'wpseo_opengraph-title' => 'S' ), array(), $ctx );
+check( array( 'title' => '%term% %sep% %sitename%', 'description' => 'Todo de %term%', 'noindex' => '1', 'breadcrumb_title' => 'Zapatos' ) === $term['set'], 'El término se importa: ' . json_encode( $term['set'] ) );
+foreach ( array( 'term_canonical', 'term_social' ) as $note ) check( in_array( $note, $term['notes'], true ), 'Falta la nota ' . $note );
+check( array() === $y::map_term( array( 'wpseo_noindex' => 'index' ), array(), $ctx )['set'] && array() === $y::map_term( array( 'wpseo_title' => 'x', 'wpseo_noindex' => 'noindex' ), array( 'title' => 'y', 'noindex' => '' ), $ctx )['set'], '«index» no escribe nada y lo editado en el término no se pisa.' );
+
+// Ajustes del sitio (wpseo_titles, wpseo y wpseo_social).
+$defaults = array( 'seo_separator' => '|', 'noindex_authors' => 1, 'noindex_date_archives' => 1, 'seo_title_post' => '%title% %sep% %sitename%', 'seo_title_page' => '%title%', 'seo_organization_name' => '', 'seo_redirect_attachments' => 1, 'seo_strip_category_base' => 0, 'seo_breadcrumbs_separator' => '›', 'seo_breadcrumbs_archive_format' => 'Archivo de %s' );
+$site     = array( 'seo_organization_name' => 'Ya editado' );
+$yo       = array(
+	'titles' => array(
+		'separator' => 'sc-ndash', 'website_name' => 'Plomería Sol', 'company_or_person' => 'company', 'company_name' => 'Plomería Sol SA', 'company_logo' => 'https://sitio.test/logo.png', 'org-email' => 'hola@sitio.test',
+		'title-home-wpseo' => '%%sitename%% %%page%% %%sep%% %%sitedesc%%', 'metadesc-home-wpseo' => '', 'title-post' => '%%title%% %%page%% %%sep%% %%sitename%%', 'metadesc-post' => '',
+		'title-page' => '%%title%% %%sep%% %%sitename%%', 'title-tax-category' => '%%term_title%% %%sep%% %%sitename%%', 'metadesc-tax-category' => '%%term_description%%',
+		'title-author-wpseo' => '%%name%%, autor en %%sitename%%', 'title-archive-wpseo' => '%%date%% %%sep%% %%sitename%%', 'title-search-wpseo' => 'Buscaste %%searchphrase%%', 'title-404-wpseo' => 'No existe',
+		'title-servicio' => '%%title%% en %%cf_ciudad%%', 'metadesc-servicio' => '%%excerpt%%', 'title-ptarchive-servicio' => 'Servicios %%sep%% %%sitename%%', 'title-attachment' => '%%title%%',
+		'title-tax-post_tag' => 'Etiqueta %%term_title%%', 'metadesc-tax-product_cat' => '%%term_description%%', 'social-title-author-wpseo' => '%%name%%',
+		'noindex-author-wpseo' => false, 'noindex-archive-wpseo' => true, 'noindex-servicio' => true, 'noindex-attachment' => true, 'noindex-tax-post_tag' => true, 'noindex-author-noposts-wpseo' => true,
+		'disable-author' => false, 'disable-date' => true, 'disable-attachment' => true, 'stripcategorybase' => true,
+		'breadcrumbs-enable' => false, 'breadcrumbs-sep' => '&raquo;', 'breadcrumbs-home' => 'Inicio del sitio', 'breadcrumbs-archiveprefix' => 'Archivo de', 'breadcrumbs-searchprefix' => '', 'breadcrumbs-404crumb' => 'No encontrado', 'breadcrumbs-display-blog-page' => false, 'breadcrumbs-prefix' => '',
+	),
+	'main'   => array( 'googleverify' => 'gcode', 'msverify' => 'bcode', 'ahrefsverify' => 'acode', 'index_now_key' => 'k' ),
+	'social' => array( 'pinterestverify' => 'pcode', 'og_default_image' => 'https://sitio.test/og.jpg', 'twitter_site' => 'plomeriasol', 'twitter_card_type' => 'summary', 'facebook_site' => 'https://facebook.com/plomeriasol', 'instagram_url' => 'https://instagram.com/plomeriasol', 'other_social_urls' => array( 'https://www.tiktok.com/@plomeriasol', '' ) ),
+);
+$opt = $y::map_options( $yo, $site, $defaults, $ctx + array( 'addons' => array( 'Local SEO' ) ) );
+$set = $opt['set'];
+check( '–' === $set['seo_separator'] && 'Plomería Sol' === $set['seo_site_name'] && 'Organization' === $set['seo_organization_type'], 'Separador, nombre del sitio y tipo de entidad.' );
+check( ! isset( $set['seo_organization_name'] ) && in_array( 'option_kept', $opt['notes'], true ), 'Un ajuste personalizado se conserva.' );
+check( 'https://sitio.test/logo.png' === $set['seo_logo'] && 'hola@sitio.test' === $set['seo_organization_email'], 'Logo y correo de la organización.' );
+check( '%sitename% %page% %sep% %sitedesc%' === $set['seo_title_home'] && ! isset( $set['seo_description_home'] ) && ! isset( $set['seo_description_post'] ), 'La portada se importa y una plantilla vacía no.' );
+check( '%title% %page% %sep% %sitename%' === $set['seo_title_post'] && '%title% %sep% %sitename%' === $set['seo_title_page'] && '%term% %sep% %sitename%' === $set['seo_title_taxonomy'] && '%description%' === $set['seo_description_taxonomy'] && '%name%, autor en %sitename%' === $set['seo_title_author'], 'Plantillas comunes traducidas.' );
+check( array( 'servicio' => array( 'title' => '%title% en %customfield(ciudad)%', 'description' => '%excerpt%', 'archive_title' => 'Servicios %sep% %sitename%' ) ) == $set['_type_templates'], 'Plantillas por tipo (sin adjuntos): ' . json_encode( $set['_type_templates'] ) );
+check( array( 'post_tag' => array( 'title' => 'Etiqueta %term%' ), 'product_cat' => array( 'description' => '%description%' ) ) == $set['_tax_templates'], 'Plantillas por taxonomía: ' . json_encode( $set['_tax_templates'] ) );
+check( 0 === $set['noindex_authors'] && 1 === $set['noindex_date_archives'] && 1 === $set['seo_disable_date_archives'] && 0 === $set['seo_disable_author_archives'] && 1 === $set['seo_redirect_attachments'] && 1 === $set['seo_strip_category_base'], 'Robots de archivos, archivos desactivados, adjuntos y base de categorías.' );
+check( '»' === $set['seo_breadcrumbs_separator'] && 'Inicio del sitio' === $set['seo_breadcrumbs_home_label'] && 'Archivo de %s' === $set['seo_breadcrumbs_archive_format'] && ! isset( $set['seo_breadcrumbs_search_format'] ) && 'No encontrado' === $set['seo_breadcrumbs_404_label'] && 0 === $set['seo_breadcrumbs_blog_page'], 'Migas.' );
+check( ! isset( $set['seo_breadcrumbs'] ), 'Las migas de Yoast apagadas no apagan el BreadcrumbList (Yoast lo publica siempre).' );
+check( 'gcode' === $set['seo_verify_google'] && 'bcode' === $set['seo_verify_bing'] && 'pcode' === $set['seo_verify_pinterest'], 'Verificación de buscadores.' );
+check( 'https://sitio.test/og.jpg' === $set['seo_default_image'] && '@plomeriasol' === $set['seo_twitter_user'] && 'summary' === $set['seo_twitter_card'], 'Imagen social, X y tarjeta.' );
+check( array( 'https://facebook.com/plomeriasol', 'https://instagram.com/plomeriasol', 'https://www.tiktok.com/@plomeriasol', 'https://x.com/plomeriasol' ) === $set['_profiles'], 'Perfiles oficiales: ' . json_encode( $set['_profiles'] ) );
+foreach ( array( 'type_noindex', 'ahrefs_verify', 'indexnow_key', 'addons' ) as $note ) check( in_array( $note, $opt['notes'], true ), 'Falta la nota ' . $note );
+$star = $y::map_options( array( 'titles' => array( 'separator' => 'sc-star' ) ), array(), $defaults, $ctx );
+check( ! isset( $star['set']['seo_separator'] ) && in_array( 'separator', $star['notes'], true ), 'Un separador sin equivalente no se importa y se informa.' );
+$person = $y::map_options( array( 'titles' => array( 'company_or_person' => 'person', 'company_name' => 'X', 'company_logo' => 'https://sitio.test/l.png' ) ), array(), $defaults, $ctx );
+check( 'Person' === $person['set']['seo_organization_type'] && ! isset( $person['set']['seo_organization_name'] ) && ! isset( $person['set']['seo_logo'] ) && in_array( 'person', $person['notes'], true ), 'Una persona no hereda el nombre ni el logo de la empresa.' );
+check( ! isset( $y::map_options( array( 'titles' => array( 'breadcrumbs-home' => 'Home', 'breadcrumbs-archiveprefix' => 'Archives for' ) ), array(), $defaults, $ctx )['set']['seo_breadcrumbs_home_label'] ), 'Los textos por defecto de Yoast en inglés no se importan.' );
+
+// Redirecciones de Yoast Premium.
+$r = $y::map_redirection( array( 'origin' => 'vieja-pagina', 'url' => 'nueva-pagina', 'type' => 301, 'format' => 'plain' ), '/', true );
+check( array( array( 'pattern' => 'vieja-pagina', 'comparison' => 'exact', 'ignore' => '' ) ) === $r['sources'] && '/nueva-pagina/' === $r['url_to'] && 301 === $r['header_code'] && 'yoast' === $r['origin'] && 'yoast:' . md5( 'plain|vieja-pagina' ) === $r['import_key'], 'Redirección simple: ' . json_encode( $r ) );
+$rx = $y::map_redirection( array( 'origin' => '^/blog/(.*)$', 'url' => '/articulos/$1', 'type' => '302', 'format' => 'regex' ), '/', true );
+check( '^blog/(.*)$' === $rx['sources'][0]['pattern'] && 'regex' === $rx['sources'][0]['comparison'] && '/articulos/$1' === $rx['url_to'] && 302 === $rx['header_code'], 'Una regex con ^/ se adapta a las rutas sin barra inicial: ' . json_encode( $rx ) );
+check( '^x/(.*)' === $y::map_redirection( array( 'origin' => '^\/x/(.*)', 'url' => 'y', 'type' => 301, 'format' => 'regex' ) )['sources'][0]['pattern'] && 'x/' === $y::map_redirection( array( 'origin' => '/x/', 'url' => 'y', 'type' => 301, 'format' => 'regex' ) )['sources'][0]['pattern'], 'Una regex con ^\/ o con / al inicio también se adapta.' );
+$gone = $y::map_redirection( array( 'origin' => 'borrada', 'url' => 'algo', 'type' => 410, 'format' => 'plain' ) );
+check( 410 === $gone['header_code'] && '' === $gone['url_to'], 'Un 410 no lleva destino.' );
+check( null === $y::map_redirection( array( 'origin' => 'a', 'url' => 'b', 'type' => 418, 'format' => 'plain' ) ) && null === $y::map_redirection( array( 'origin' => '', 'url' => 'b', 'type' => 301 ) ) && null === $y::map_redirection( array( 'origin' => 'a', 'url' => '', 'type' => 301 ) ), 'Código, origen o destino inválidos no se importan.' );
+check( null === $y::map_redirection( array( 'origin' => "a\nb", 'url' => 'b', 'type' => 301 ) ) && null === $y::map_redirection( array( 'origin' => 'a', 'url' => 'javascript:alert(1)', 'type' => 301 ) ), 'Caracteres de control o un esquema que no es http no se importan.' );
+check( 'https://otro.test/x' === $y::map_redirection( array( 'origin' => 'a', 'url' => 'https://otro.test/x', 'type' => 301 ) )['url_to'], 'Un destino absoluto se conserva.' );
+check( '/nueva/' === $y::map_redirection( array( 'origin' => 'a', 'url' => 'sub/nueva', 'type' => 301 ), '/sub/', true )['url_to'] && '/archivo.pdf' === $y::map_redirection( array( 'origin' => 'a', 'url' => 'archivo.pdf', 'type' => 301 ), '/', true )['url_to'] && '/nueva' === $y::map_redirection( array( 'origin' => 'a', 'url' => 'nueva', 'type' => 301 ), '/', false )['url_to'], 'Destino relativo: sin la subcarpeta del sitio y con barra final sólo si los enlaces la llevan.' );
+$rows = $y::redirect_rows( array( 'base' => array( array( 'origin' => 'a', 'url' => 'b', 'type' => 301, 'format' => 'plain' ), 'basura' ), 'plain' => array( 'viejo' => array( 'url' => 'x', 'type' => 302 ) ) ) );
+check( 1 === count( $rows ) && 'a' === $rows[0]['origin'], 'La lista activa manda sobre el formato antiguo.' );
+$rows = $y::redirect_rows( array( 'base' => null, 'plain' => array( 'viejo' => array( 'url' => 'x', 'type' => 302 ) ), 'regex' => array( '^r/(.*)' => array( 'url' => 'y/$1', 'type' => 301 ) ) ) );
+check( array( array( 'origin' => 'viejo', 'url' => 'x', 'type' => 302, 'format' => 'plain' ), array( 'origin' => '^r/(.*)', 'url' => 'y/$1', 'type' => 301, 'format' => 'regex' ) ) === $rows, 'Sin lista activa se lee el formato antiguo: ' . json_encode( $rows ) );
+
+/* ---------------------------------------------------------------------- */
+/* Fases contra un WordPress de mentira: lo traducido llega a las metas.   */
+/* ---------------------------------------------------------------------- */
+
+$GLOBALS['pm'] = array(
+	5 => array( '_yoast_wpseo_title' => '%%title%% %%sep%% %%sitename%%', '_yoast_wpseo_meta-robots-noindex' => '1', '_yoast_wpseo_redirect' => 'https://sitio.test/destino/' ),
+	6 => array( '_yoast_wpseo_metadesc' => 'Descripción', 'digitalisimo_seo_description' => 'Mía' ),
+	7 => array( 'otra' => 'x' ),
+);
+$GLOBALS['tm']   = array( 3 => array() );
+$GLOBALS['opt']  = array(
+	'wpseo_taxonomy_meta'          => array( 'category' => array( 3 => array( 'wpseo_title' => '%%term_title%% en oferta', 'wpseo_noindex' => 'noindex' ), 99 => array( 'wpseo_title' => 'Borrado' ) ) ),
+	'wpseo-premium-redirects-base' => array( array( 'origin' => 'vieja', 'url' => 'nueva', 'type' => 301, 'format' => 'plain' ), array( 'origin' => 'mala', 'url' => '', 'type' => 301, 'format' => 'plain' ) ),
+	'permalink_structure'          => '/%postname%/',
+);
+$GLOBALS['saved'] = array();
+function get_post_meta( $id, $key = '', $single = false ) { $all = $GLOBALS['pm'][ $id ] ?? array(); if ( '' === $key ) { return array_map( function( $v ) { return array( $v ); }, $all ); } return $all[ $key ] ?? ''; }
+function update_post_meta( $id, $key, $value ) { $GLOBALS['pm'][ $id ][ $key ] = $value; return true; }
+function get_term_meta( $id, $key = '', $single = false ) { $all = $GLOBALS['tm'][ $id ] ?? array(); if ( '' === $key ) { return array_map( function( $v ) { return array( $v ); }, $all ); } return $all[ $key ] ?? ''; }
+function update_term_meta( $id, $key, $value ) { $GLOBALS['tm'][ $id ][ $key ] = $value; return true; }
+function get_term( $id ) { return isset( $GLOBALS['tm'][ $id ] ) ? (object) array( 'term_id' => $id ) : null; }
+function is_wp_error( $x ) { return $x instanceof WP_Error; }
+class WP_Error { public function __construct( $c = '', $m = '' ) {} }
+function update_meta_cache() {}
+function get_option( $key, $default = false ) { return $GLOBALS['opt'][ $key ] ?? $default; }
+function esc_url_raw( $url ) { return preg_match( '#^https?://#', (string) $url ) ? (string) $url : ''; }
+function sanitize_textarea_field( $s ) { return trim( strip_tags( (string) $s ) ); }
+function get_post_status( $id ) { return 'publish'; }
+function get_permalink( $id ) { return 'https://sitio.test/entrada-' . $id . '/'; }
+function home_url( $path = '' ) { return 'https://sitio.test' . $path; }
+function wp_parse_url( $url, $part = -1 ) { return parse_url( $url, $part ); }
+class Digitalisimo_Integrations_Redirections {
+	public static $refreshed = 0;
+	public static function table() { return 'wp_digitalisimo_redirections'; }
+	public static function maybe_install() {}
+	public static function refresh_index() { self::$refreshed++; }
+	public static function relative( $uri, $home_path = '/' ) { return array( trim( (string) parse_url( $uri, PHP_URL_PATH ), '/' ), '' ); }
+	public static function save( array $data, $id = 0, $refresh = true ) { if ( '' === $data['url_to'] && ! in_array( $data['header_code'], array( 410, 451 ), true ) ) return new WP_Error(); $GLOBALS['saved'][ $data['import_key'] ] = $data; return 1; }
+}
+final class Fake_Wpdb {
+	public $postmeta = 'wp_postmeta';
+	public function esc_like( $s ) { return addcslashes( $s, '_%\\' ); }
+	public function prepare( $sql, ...$args ) { $i = 0; return preg_replace_callback( '/%[sd]/', function( $m ) use ( $args, &$i ) { $v = $args[ $i++ ]; return '%d' === $m[0] ? (string) (int) $v : "'" . $v . "'"; }, $sql ); }
+	public function get_col( $sql ) {
+		$after = preg_match( '/post_id > (\d+)/', $sql, $m ) ? (int) $m[1] : 0;
+		$ids   = array();
+		foreach ( $GLOBALS['pm'] as $id => $meta ) foreach ( array_keys( $meta ) as $key ) if ( $id > $after && 0 === strpos( $key, '_yoast_wpseo_' ) ) { $ids[] = $id; break; }
+		return $ids;
+	}
+	public function get_var( $sql ) { return preg_match( "/import_key = '([^']*)'/", $sql, $m ) && isset( $GLOBALS['saved'][ $m[1] ] ) ? 1 : null; }
+}
+$GLOBALS['wpdb'] = new Fake_Wpdb();
+
+$job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
+check( true === $y::phase_posts( $job ), 'Los contenidos caben en un lote.' );
+check( '%title% %sep% %sitename%' === $GLOBALS['pm'][5]['digitalisimo_seo_title'] && '1' === $GLOBALS['pm'][5]['digitalisimo_seo_noindex'], 'La fase de contenidos escribe lo traducido.' );
+check( 'Mía' === $GLOBALS['pm'][6]['digitalisimo_seo_description'], 'La fase de contenidos no pisa lo editado.' );
+check( isset( $GLOBALS['saved']['yoast-post:5'] ) && 'entrada-5' === $GLOBALS['saved']['yoast-post:5']['sources'][0]['pattern'] && 'https://sitio.test/destino/' === $GLOBALS['saved']['yoast-post:5']['url_to'], 'La redirección del contenido sale de su URL.' );
+check( 1 === $job['done']['posts'] && 1 === $job['done']['redirections'] && ! empty( $job['refresh'] ), 'Recuentos de la fase de contenidos: ' . json_encode( $job ) );
+$again = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
+$y::phase_posts( $again );
+check( empty( $again['done']['posts'] ) && isset( $again['notes']['redirect_existing'] ), 'Repetir la importación no duplica nada: ' . json_encode( $again ) );
+
+$job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
+check( true === $y::phase_terms( $job ), 'Los términos caben en un lote.' );
+check( '%term% en oferta' === $GLOBALS['tm'][3]['digitalisimo_seo_title'] && '1' === $GLOBALS['tm'][3]['digitalisimo_seo_noindex'] && ! isset( $GLOBALS['tm'][99] ), 'La fase de términos escribe lo traducido y salta los términos que ya no existen.' );
+
+$job = array( 'cursor' => 0, 'done' => array(), 'notes' => array(), 'refresh' => 1 );
+check( true === $y::phase_redirections( $job ), 'Las redirecciones caben en un lote.' );
+check( isset( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|vieja' ) ] ) && '/nueva/' === $GLOBALS['saved'][ 'yoast:' . md5( 'plain|vieja' ) ]['url_to'] && 1 === $job['done']['redirections'] && isset( $job['notes']['redirect_invalid'] ), 'La fase de redirecciones importa las válidas e informa las inválidas: ' . json_encode( $job ) );
+check( 1 === Digitalisimo_Integrations_Redirections::$refreshed, 'El índice de redirecciones se rehace una vez al terminar.' );
+
+echo "Importador de Yoast SEO: plantillas, contenidos, términos, ajustes, redirecciones y fases correctos.\n";
