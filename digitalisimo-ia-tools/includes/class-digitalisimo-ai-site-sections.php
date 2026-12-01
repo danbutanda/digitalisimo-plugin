@@ -118,6 +118,10 @@ final class Digitalisimo_AI_Site_Sections {
 				return ( $rank[ $a['name'] ] ?? 90 ) - ( $rank[ $b['name'] ] ?? 90 );
 			}
 		);
+		// Esencial: la quinta sección de Inicio es sólo para la galería de las fotos que sobran.
+		if ( 'esencial' === $level && 'inicio' === $this->page && ! in_array( 'galeria', array_column( $out, 'name' ), true ) ) {
+			$max = min( $max, 4 );
+		}
 		for ( $i = count( $out ) - 1; count( $out ) > $max && $i >= 0; $i-- ) {
 			if ( ! in_array( $out[ $i ]['name'], Digitalisimo_AI_Site_Design::KEEP, true ) ) {
 				array_splice( $out, $i, 1 );
@@ -125,8 +129,32 @@ final class Digitalisimo_AI_Site_Sections {
 		}
 		// Si aún sobran (nivel Esencial), se quitan del final hacia atrás, menos la portada y el cierre.
 		for ( $i = count( $out ) - 2; count( $out ) > $max && $i > 0; $i-- ) {
-			if ( ! in_array( $out[ $i ]['name'], array( 'hero', 'page_hero', 'cta', 'detalle', 'legal' ), true ) ) {
+			if ( ! in_array( $out[ $i ]['name'], array( 'hero', 'page_hero', 'cta', 'detalle', 'legal', 'galeria' ), true ) ) {
 				array_splice( $out, $i, 1 );
+			}
+		}
+		$out = array_values( $out );
+		// Las fotos de las secciones que no entraron (por datos o por el recorte del nivel) pasan a la galería de esta
+		// página: ninguna foto de la persona se queda fuera ni se repite.
+		$kept  = array_column( $out, 'name' );
+		$shown = Digitalisimo_AI_Site_Layout::photos( $out );
+		$extra = array();
+		foreach ( (array) $this->ctx['images'] as $slot => $id ) {
+			if ( $id && ! in_array( (int) $id, $shown, true ) && ! in_array( (int) $id, array_map( 'intval', (array) $this->ctx['gallery'] ), true ) ) {
+				$extra[] = (int) $id;
+			}
+		}
+		if ( $extra ) {
+			$this->ctx['gallery'] = array_values( array_merge( (array) $this->ctx['gallery'], $extra ) );
+			$gal = $this->section( 'galeria' );
+			if ( $gal ) {
+				$at = array_search( 'galeria', $kept, true );
+				if ( false !== $at ) {
+					$out[ $at ] = $gal;
+				} else {
+					$last = end( $out );
+					array_splice( $out, $last && 'cta' === ( $last['name'] ?? '' ) ? count( $out ) - 1 : count( $out ), 0, array( $gal ) );
+				}
 			}
 		}
 		return array_values( $out );

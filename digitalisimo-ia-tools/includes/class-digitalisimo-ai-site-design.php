@@ -30,7 +30,8 @@ final class Digitalisimo_AI_Site_Design {
 	 * privacidad son cortas en todos los niveles.
 	 */
 	const LEVEL_SIZE = array(
-		'esencial'  => array( 'inicio' => array( 4, 4 ), 'sales' => array( 3, 4 ), '*' => array( 3, 4 ) ),
+		// En Inicio cabe una quinta sección: la galería con las fotos que sobran (ninguna foto se queda fuera).
+		'esencial'  => array( 'inicio' => array( 4, 5 ), 'sales' => array( 3, 4 ), '*' => array( 3, 4 ) ),
 		'completo'  => array( 'inicio' => array( 8, 12 ), 'sales' => array( 7, 10 ), '*' => array( 6, 8 ) ),
 		'detallado' => array( 'inicio' => array( 10, 14 ), 'sales' => array( 9, 12 ), '*' => array( 8, 12 ) ),
 	);
