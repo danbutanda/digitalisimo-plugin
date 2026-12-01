@@ -198,10 +198,16 @@ try {
   const page1 = await request('GET', productPath, { jar: pjar });
   check(page1.text.includes('data-digitalisimo-addons') && page1.text.includes(`name="${ad.fields.Grabado.field}"`) && page1.text.includes('Papel de regalo'), 'La ficha muestra los complementos del producto y los del grupo', page1.text.slice(0, 300));
   const noReq = await request('POST', productPath, { jar: pjar, form: { 'add-to-cart': String(seed.product), quantity: '1', [ad.fields['Tamaño'].field]: '1' } });
-  let cartPage = await request('GET', `/?page_id=${seed.pages.cart}`, { jar: pjar });
+  // La página del carrito puede redirigir a su enlace permanente: se sigue una vez.
+  const getCart = async () => {
+    let res = await request('GET', `/?page_id=${seed.pages.cart}`, { jar: pjar });
+    if ([301, 302].includes(res.status) && res.headers.location) { const u = new URL(res.headers.location); res = await request('GET', u.pathname + u.search, { jar: pjar }); }
+    return res;
+  };
+  let cartPage = await getCart();
   check(/Grabado/.test(noReq.text) && /obligatorio/.test(noReq.text) && !/Taladro de prueba/.test(cartPage.text.split('woocommerce-cart-form')[1] || ''), 'Ficha clásica sin lo obligatorio: no se agrega y dice qué falta', noReq.text.match(/woocommerce-error[\s\S]{0,300}/)?.[0] || noReq.status);
   await request('POST', productPath, { jar: pjar, form: { 'add-to-cart': String(seed.product), quantity: '2', [ad.fields.Grabado.field]: 'Feliz cumple', [ad.fields['Tamaño'].field]: '1', [`${ad.fields.Envoltura.field}[]`]: '0' } });
-  cartPage = await request('GET', `/?page_id=${seed.pages.cart}`, { jar: pjar });
+  cartPage = await getCart();
   check(/Feliz cumple/.test(cartPage.text) && /Papel de regalo/.test(cartPage.text) && /1,225\.00/.test(cartPage.text), 'Carrito clásico: lo elegido bajo el producto y $1,225.00 por pieza ($1,000 + $100 + 10 % + $50 entre 2)', `${cartPage.status} ${cartPage.headers.location || ''} ${(cartPage.text.match(/(woocommerce-cart-form|wp-block-woocommerce-cart|cart-empty)[\s\S]{0,1500}/)?.[0] || cartPage.text.slice(0, 400)).replace(/\s+/g, ' ').slice(0, 700)}`);
   const cpage = await request('GET', new URL(seed.checkout_url).pathname + (new URL(seed.checkout_url).search || ''), { jar: pjar });
   const rNonce = (cpage.text.match(/"update_order_review_nonce":"([a-f0-9]+)"/) || [])[1];
