@@ -9,6 +9,9 @@
  */
 if ( ! defined( 'ABSPATH' ) ) exit;
 const DIGI_HP_DIR = '/digi-probe';
+// Doble del plugin oficial «Mercado Pago payments for WooCommerce»: cargado, define MP_PLUGIN_FILE (como su 8.x); sus
+// credenciales y su modo van en sus opciones de siempre (paso `official`).
+if ( get_option( 'digi_hp_official' ) && ! defined( 'MP_PLUGIN_FILE' ) ) define( 'MP_PLUGIN_FILE', DIGI_HP_DIR . '/woocommerce-mercadopago.php' );
 
 register_shutdown_function( static function () {
 	$e = error_get_last();
@@ -239,6 +242,25 @@ add_action( 'init', static function () {
 			$out['on'] = $S::on();
 			$out['raw_has_token'] = false !== strpos( wp_json_encode( get_option( $S::OPTION ) ), $sec['mp_token'] );
 			$out['query_vars'] = array_keys( WC()->query->get_query_vars() );
+			break;
+		case 'official':
+			// El plugin oficial cargado y con sus credenciales de prueba; las propias se quitan.
+			$sec = json_decode( (string) file_get_contents( DIGI_HP_DIR . '/secrets.json' ), true );
+			update_option( 'digi_hp_official', 1, false );
+			update_option( '_mp_access_token_test', $sec['mp_token'] ); update_option( '_mp_public_key_test', 'TEST-pub-oficial' );
+			update_option( 'checkbox_checkout_test_mode', 'yes' ); update_option( '_site_id_v1', 'MLM' );
+			$S::store( array( 'test_access_token' => '', 'test_access_token_remove' => 1, 'test_public_key' => '', 'webhook_secret' => '', 'webhook_secret_remove' => 1 ) );
+			$out['loaded'] = defined( 'MP_PLUGIN_FILE' ); // en esta petición todavía no: la sonda lo define al cargar
+			$out['raw_has_token'] = false !== strpos( wp_json_encode( get_option( $S::OPTION ) ), $sec['mp_token'] );
+			break;
+		case 'official_state':
+			$out['official'] = $S::official(); $out['on'] = $S::on(); $out['live'] = $S::live(); $out['public_key_is_official'] = 'TEST-pub-oficial' === $S::public_key();
+			$out['hourly'] = (bool) wp_next_scheduled( $S::HOOK_HOURLY ); $out['secret'] = '' !== $S::webhook_secret();
+			break;
+		case 'hourly':
+			// La revisión de cada hora (la que corre WP-Cron), a la hora indicada.
+			$S::hourly( absint( $_GET['now'] ?? 0 ) ?: null );
+			$out['ok'] = true;
 			break;
 		case 'token':
 			$m = digi_mp(); $t = 'tok' . wp_generate_password( 12, false, false ); $m['tokens'][ $t ] = array( 'id' => $t, 'last_four_digits' => '4242', 'expiration_month' => 11, 'expiration_year' => 2030 ); digi_mp_save( $m );

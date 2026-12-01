@@ -58,7 +58,7 @@ function mp_ap( $pre, $pay_status, $status = 'processed', $amount = null, $debit
 	$apid = (string) ( 70000 + $n );
 	$amount = null !== $amount ? $amount : $p['auto_recurring']['transaction_amount'];
 	$debit = null !== $debit ? $debit : strtotime( $p['next_payment_date'] );
-	$m['pay'][ $pid ] = $extra['payment'] ?? array( 'id' => (int) $pid, 'status' => $pay_status, 'status_detail' => 'approved' === $pay_status ? 'accredited' : 'cc_rejected_insufficient_amount', 'transaction_amount' => $amount, 'currency_id' => 'MXN', 'live_mode' => false, 'collector_id' => 999, 'metadata' => array( 'preapproval_id' => $pre ) );
+	$m['pay'][ $pid ] = $extra['payment'] ?? array( 'id' => (int) $pid, 'status' => $pay_status, 'status_detail' => 'approved' === $pay_status ? 'accredited' : 'cc_rejected_insufficient_amount', 'transaction_amount' => $amount, 'currency_id' => 'MXN', 'live_mode' => false, 'collector_id' => 999, 'metadata' => array( 'preapproval_id' => $pre ), 'payer' => array( 'email' => (string) ( $p['payer_email'] ?? '' ) ) );
 	$m['ap'][ $apid ] = array( 'id' => (int) $apid, 'preapproval_id' => $pre, 'type' => 'online', 'status' => $status, 'external_reference' => $p['external_reference'], 'transaction_amount' => $amount, 'currency_id' => 'MXN', 'debit_date' => mp_iso( $debit ), 'retry_attempt' => 'recycling' === $status ? 1 : 0, 'payment' => array( 'id' => (int) $pid, 'status' => $pay_status, 'status_detail' => $m['pay'][ $pid ]['status_detail'] ) );
 	if ( 'processed' === $status ) { $f = (int) $p['auto_recurring']['frequency']; $m['pre'][ $pre ]['next_payment_date'] = mp_iso( Digitalisimo_Hosting_Provisioning::add_months( strtotime( $p['next_payment_date'] ), $f ) ); }
 	return $apid;
@@ -87,7 +87,7 @@ add_filter( 'pre_http_request', function ( $pre, $args, $url ) {
 		if ( ! isset( $m['tokens'][ $tok ] ) || isset( $m['used'][ $tok ] ) ) return mp_json( array( 'message' => 'Invalid card token', 'error' => 'bad_request', 'status' => 400, 'cause' => array( array( 'description' => 'card_token_id inválido o ya usado' ) ) ), 400 );
 		$m['used'][ $tok ] = true;
 		$id = '2c938084' . substr( md5( 'pre' . ( ++$m['n'] ) ), 0, 24 );
-		$m['pre'][ $id ] = array( 'id' => $id, 'payer_id' => 555, 'collector_id' => 999, 'application_id' => 123, 'status' => 'authorized', 'reason' => $body['reason'], 'external_reference' => $body['external_reference'], 'date_created' => mp_iso( time() ), 'init_point' => 'https://www.mercadopago.com.mx/subscriptions/checkout?preapproval_id=' . $id, 'auto_recurring' => $body['auto_recurring'], 'next_payment_date' => $body['auto_recurring']['start_date'], 'payment_method_id' => 'visa', 'card_id' => 1234567, 'summarized' => array( 'quotas' => null, 'charged_quantity' => 0, 'semaphore' => 'green' ) );
+		$m['pre'][ $id ] = array( 'id' => $id, 'payer_id' => 555, 'collector_id' => 999, 'application_id' => 123, 'status' => 'authorized', 'reason' => $body['reason'], 'payer_email' => $body['payer_email'] ?? '', 'external_reference' => $body['external_reference'], 'date_created' => mp_iso( time() ), 'init_point' => 'https://www.mercadopago.com.mx/subscriptions/checkout?preapproval_id=' . $id, 'auto_recurring' => $body['auto_recurring'], 'next_payment_date' => $body['auto_recurring']['start_date'], 'payment_method_id' => 'visa', 'card_id' => 1234567, 'summarized' => array( 'quotas' => null, 'charged_quantity' => 0, 'semaphore' => 'green' ) );
 		if ( 'lose_create' === $m['mode'] ) { $m['mode'] = ''; return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' ); } // Mercado Pago la creó; la respuesta se perdió
 		return mp_json( $m['pre'][ $id ], 201 );
 	}
@@ -100,6 +100,7 @@ add_filter( 'pre_http_request', function ( $pre, $args, $url ) {
 			if ( 'canceled' === $x['status'] ) return mp_json( array( 'message' => 'You can not modify a cancelled preapproval', 'status' => 400 ), 400 );
 			if ( isset( $body['auto_recurring']['start_date'] ) ) { if ( ! $m['move_ok'] ) return mp_json( array( 'message' => 'start_date can not be modified', 'status' => 400 ), 400 ); $x['next_payment_date'] = $body['auto_recurring']['start_date']; }
 			if ( isset( $body['status'] ) ) $x['status'] = $body['status'];
+			if ( isset( $body['external_reference'] ) ) $x['external_reference'] = (string) $body['external_reference'];
 			if ( isset( $body['card_token_id'] ) ) { if ( ! isset( $m['tokens'][ $body['card_token_id'] ] ) || isset( $m['used'][ $body['card_token_id'] ] ) ) return mp_json( array( 'message' => 'Invalid card token', 'status' => 400 ), 400 ); $m['used'][ $body['card_token_id'] ] = true; }
 			if ( isset( $body['auto_recurring']['transaction_amount'] ) ) $x['auto_recurring']['transaction_amount'] = $body['auto_recurring']['transaction_amount'];
 			return mp_json( $x );

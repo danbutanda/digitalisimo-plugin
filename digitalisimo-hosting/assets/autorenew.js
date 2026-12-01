@@ -51,8 +51,11 @@
 		if (cancel) {
 			var b = cancel.closest('.dh-svc');
 			if (!window.confirm(cfg.confirmCancel)) return;
+			var data = { op: 'cancel', service: b.getAttribute('data-service') };
+			// Sitio en revisión (¿una copia?): cancelar aquí cancela la suscripción real; se pide una segunda confirmación.
+			if (cfg.moved) { if (!window.confirm(cfg.confirmCancelMoved)) return; data.confirm_moved = 1; }
 			cancel.disabled = true;
-			post({ op: 'cancel', service: b.getAttribute('data-service') }).then(function (r) {
+			post(data).then(function (r) {
 				say(b.querySelector('.dh-msg'), r.message, !r.ok);
 				if (r.ok) setTimeout(function () { window.location.reload(); }, 1500); else cancel.disabled = false;
 			});
