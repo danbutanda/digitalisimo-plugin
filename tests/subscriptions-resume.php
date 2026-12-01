@@ -19,7 +19,11 @@ function as_next_scheduled_action( $hook, $args = null, $group = '' ) { foreach 
 function wp_kses_post( $s ) { return $s; } function wp_date( $f, $t ) { return gmdate( 'Y-m-d', (int) $t ); } function wp_json_encode( $v ) { return json_encode( $v ); } function wp_get_referer() { return false; }
 final class WCS_Action_Scheduler {
 	public $updated = array();
-	public function update_status( $subscription, $new, $old ) { $this->updated[] = $subscription->get_id(); }
+	// Como el real: desprograma el cobro pendiente cuya hora no es la del próximo pago (y reprograma las fechas futuras).
+	public function update_status( $subscription, $new, $old ) {
+		$this->updated[] = $subscription->get_id();
+		foreach ( $GLOBALS['t']['actions'] as $id => $a ) if ( 'woocommerce_scheduled_subscription_payment' === $a['hook'] && (int) ( $a['args']['subscription_id'] ?? 0 ) === (int) $subscription->get_id() && (int) $a['at'] !== (int) $subscription->get_time( 'next_payment' ) ) unset( $GLOBALS['t']['actions'][ $id ] );
+	}
 	public function get_scheduled_action_identity( $subscription, $type ) {
 		$hooks = array( 'next_payment' => 'woocommerce_scheduled_subscription_payment', 'trial_end' => 'woocommerce_scheduled_subscription_trial_end', 'end' => $subscription->has_status( 'pending-cancel' ) ? 'woocommerce_scheduled_subscription_end_of_prepaid_term' : 'woocommerce_scheduled_subscription_expiration' );
 		return array( 'hook' => $hooks[ $type ], 'args' => array( 'subscription_id' => $subscription->get_id() ) );
@@ -87,6 +91,13 @@ as_schedule_single_action( $now - DAY_IN_SECONDS, 'woocommerce_scheduled_subscri
 $GLOBALS['t']['actions'][ max( array_keys( $GLOBALS['t']['actions'] ) ) ]['status'] = 'complete';
 RS::batch( 0, $since );
 digi_check( array() === $payments( $inside->get_id() ) && in_array( $inside->get_id(), RS::overdue(), true ), 'Si el original atendió tareas después del apagado, ni lo de la ventana se cobra solo: se lista.' );
+// Las que el propio módulo atiende después de reencender no cuentan (la puesta al día no se anula sola).
+$GLOBALS['t']['actions'] = array();
+delete_option( RS::OVERDUE );
+as_schedule_single_action( $now + 5, 'woocommerce_scheduled_subscription_payment', array( 'subscription_id' => 998 ), 'wc_subscription_scheduled_event' );
+$GLOBALS['t']['actions'][ max( array_keys( $GLOBALS['t']['actions'] ) ) ]['status'] = 'complete';
+RS::batch( 0, $since, $now - 60 );
+digi_check( 1 === count( $payments( $inside->get_id() ) ), 'Una tarea que el propio módulo completó tras reencender no anula la ventana.' );
 $GLOBALS['t']['actions'] = array();
 delete_option( RS::OVERDUE );
 RS::batch( 0, $since );
@@ -111,6 +122,8 @@ $extra = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_pa
 RS::batch( $late->get_id(), $since ); // La lista crece después de que el dueño la vio.
 digi_check( in_array( $extra->get_id(), RS::overdue(), true ), '(Llega una más a la lista.)' );
 digi_check( 1 === RS::decide( 'charge', $shown['hash'] ) && 1 === count( $payments( $late->get_id() ) ) && array() === $payments( $extra->get_id() ) && array( $extra->get_id() ) === RS::overdue(), 'Cobrar: sólo las que vio el dueño (con su nota); la que llegó después sigue en la lista.' );
+RS::batch( 0, 0 ); // Otra revisión mientras el cobro aprobado espera su turno escalonado.
+digi_check( 1 === count( $payments( $late->get_id() ) ) && ! in_array( $late->get_id(), RS::overdue(), true ), 'Una revisión nueva no cancela un cobro que el dueño ya aprobó (ni lo vuelve a listar).' );
 $fresh();
 $a = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now - 5 * DAY_IN_SECONDS ) ) );
 RS::batch( 0, 0 );

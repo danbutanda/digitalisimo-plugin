@@ -323,6 +323,26 @@ digi_check( 'blocked' === Modules::state( 'subscriptions' ), '(Detenido por PayP
 $GLOBALS['wpdb']->answers = array();
 unset( $GLOBALS['t']['transients']['digitalisimo_subscriptions_not_ready'] );
 digi_check( 'on' === Modules::state( 'subscriptions' ) && 0 === get_option( 'digitalisimo_subscriptions_resume' )['since'], 'Al salir de «detenido», la marca sin ventana: lo atrasado se lista.' );
+// Revisión final 1: una marca vieja CON ventana que quedó pendiente mientras estuvo detenido no sobrevive a la salida.
+update_option( 'digitalisimo_subscriptions_resume', array( 'at' => time() - 99, 'since' => time() - 999 ) );
+$GLOBALS['wpdb']->answers = array( "m.meta_key = '_payment_method' AND m.meta_value = 'paypal'" => '1' );
+delete_option( 'digitalisimo_subscriptions_ready' );
+unset( $GLOBALS['t']['transients']['digitalisimo_subscriptions_not_ready'] );
+digi_check( 'blocked' === Modules::state( 'subscriptions' ), '(Detenido otra vez, con una marca vieja con ventana pendiente.)' );
+$GLOBALS['wpdb']->answers = array();
+unset( $GLOBALS['t']['transients']['digitalisimo_subscriptions_not_ready'] );
+digi_check( 'on' === Modules::state( 'subscriptions' ) && 0 === get_option( 'digitalisimo_subscriptions_resume' )['since'], 'Al salir de «detenido», una marca vieja con ventana queda sin ventana (nada se cobra solo).' );
+// Activar el original con una marca pendiente con ventana también la deja sin ventana.
+update_option( 'digitalisimo_subscriptions_resume', array( 'at' => time() - 99, 'since' => time() - 999 ) );
+Modules::original_activated( $ORIGINAL );
+digi_check( 0 === get_option( 'digitalisimo_subscriptions_resume' )['since'], 'Activar el original deja sin ventana una marca pendiente.' );
+// Revisión final 6: la salida por PayPal sólo como salida de «detenido» por PayPal.
+$_REQUEST['_wpnonce'] = md5( Modules::PAYPAL_ACTION );
+$GLOBALS['t']['caps'] = array( 'manage_woocommerce' => true, 'manage_options' => true );
+$GLOBALS['t']['died'] = null;
+try { Modules::handle_paypal_manual(); } catch ( RuntimeException $e ) {}
+digi_check( null !== $GLOBALS['t']['died'] && empty( $GLOBALS['t']['post_meta'] ?? array() ), 'Con el módulo trabajando, un enlace viejo de la salida por PayPal no cambia nada.' );
+unset( $_REQUEST['_wpnonce'] );
 
 /* ---------------------------------------------------------------- Revisión crítica 2: PayPal manual y la salida de «detenido» */
 $GLOBALS['wpdb']->log = array();
@@ -360,6 +380,11 @@ $GLOBALS['t']['caps'] = array( 'manage_woocommerce' => true, 'activate_plugins' 
 digi_check( Modules::can_toggle( 'subscriptions' ), 'Quien puede activar plugins, sí.' );
 $GLOBALS['t']['caps'] = array( 'manage_options' => true );
 digi_check( Modules::can_toggle( 'subscriptions' ), 'Y quien administra el sitio.' );
+$GLOBALS['t']['caps'] = array( 'manage_options' => true, 'manage_woocommerce' => true );
+$sites( array( 'woocommerce/woocommerce.php', 'digitalisimo-store/digitalisimo-store.php', $ORIGINAL ) );
+$html = $notice();
+digi_check( false !== strpos( $html, 'dormido' ) && false !== strpos( $html, 'action=digitalisimo_store_switch' ), 'Revisión final 5: quien administra el sitio (sin menú de Plugins) ve el aviso de dormido y el cambio, coherente con encender.' );
+$sites( array( 'woocommerce/woocommerce.php', 'digitalisimo-store/digitalisimo-store.php' ) );
 
 /* ---------------------------------------------------------------- Revisión crítica 5: activar o desactivar Tienda en la red */
 $GLOBALS['t']['multisite'] = true;
@@ -368,10 +393,13 @@ $GLOBALS['t']['blogs'] = array(
 	2 => array( 'blogname' => 'Sucursal', 'active_plugins' => array( 'woocommerce/woocommerce.php' ), Modules::OPTION => array( 'subscriptions' ), 'woocommerce_subscriptions_is_active' => true ),
 	3 => array( 'blogname' => 'Sin módulo', 'active_plugins' => array( 'woocommerce/woocommerce.php' ), Modules::OPTION => array( 'rules' ) ),
 );
+$GLOBALS['t']['blogs'][4] = array( 'blogname' => 'Detenido', 'active_plugins' => array( 'woocommerce/woocommerce.php' ), Modules::OPTION => array( 'subscriptions' ), 'wcs_plugin_version' => '8.5.0', 'digitalisimo_subscriptions_resume' => array( 'at' => 1, 'since' => 0 ) );
 Modules::plugin_deactivated( true );
+digi_check( ! isset( $GLOBALS['t']['blogs'][4]['digitalisimo_subscriptions_stopped_at'] ), 'Revisión final 1: en la red, un sitio detenido (nunca trabajó) no recibe hora de apagado aunque el módulo esté cargado en el sitio desde el que se desactiva.' );
 digi_check( 0 < (int) ( $GLOBALS['t']['blogs'][1]['digitalisimo_subscriptions_stopped_at'] ?? 0 ) && 0 < (int) ( $GLOBALS['t']['blogs'][2]['digitalisimo_subscriptions_stopped_at'] ?? 0 ) && ! isset( $GLOBALS['t']['blogs'][2]['woocommerce_subscriptions_is_active'] ) && ! isset( $GLOBALS['t']['blogs'][3]['digitalisimo_subscriptions_stopped_at'] ), 'Desactivada en toda la red, cada sitio con Suscripciones guarda la hora del apagado y deja de contarlo como activo.' );
 Modules::plugin_activated( true );
 digi_check( is_array( $GLOBALS['t']['blogs'][1]['digitalisimo_subscriptions_resume'] ?? null ) && is_array( $GLOBALS['t']['blogs'][2]['digitalisimo_subscriptions_resume'] ?? null ) && ! isset( $GLOBALS['t']['blogs'][3]['digitalisimo_subscriptions_resume'] ), 'Activada en toda la red, cada sitio con Suscripciones recibe su marca de puesta al día.' );
 digi_check( 0 < $GLOBALS['t']['blogs'][2]['digitalisimo_subscriptions_resume']['since'], 'Con la hora de su propio apagado.' );
+digi_check( 0 === $GLOBALS['t']['blogs'][4]['digitalisimo_subscriptions_resume']['since'], 'Y el sitio detenido, sin ventana: la primera vez que trabaje ahí sólo lista.' );
 $GLOBALS['t']['multisite'] = false;
 digi_done( 'Convivencia del módulo Suscripciones' );

@@ -151,7 +151,7 @@ final class Digi_WPDB {
 $GLOBALS['wpdb'] = new Digi_WPDB();
 
 /* ---------------------------------------------------------------- Action Scheduler */
-final class Digi_Action { public $args; public $hook; public $at; public function __construct( $hook, $args, $at ) { $this->hook = $hook; $this->args = $args; $this->at = $at; } public function get_args() { return $this->args; } }
+final class Digi_Action { public $args; public $hook; public $at; public function __construct( $hook, $args, $at ) { $this->hook = $hook; $this->args = $args; $this->at = $at; } public function get_args() { return $this->args; } public function get_schedule() { $at = $this->at; return new class( $at ) { private $at; public function __construct( $at ) { $this->at = $at; } public function get_date() { return new DateTime( '@' . (int) $this->at ); } }; } }
 function as_schedule_single_action( $at, $hook, $args = array(), $group = '' ) { $id = $GLOBALS['t']['next_action']++; $GLOBALS['t']['actions'][ $id ] = array( 'hook' => $hook, 'args' => $args, 'at' => $at, 'group' => $group ); return $id; }
 function as_has_scheduled_action( $hook, $args = null, $group = '' ) { foreach ( $GLOBALS['t']['actions'] as $a ) if ( $a['hook'] === $hook && ( null === $args || $a['args'] == $args ) ) return true; return false; } // phpcs:ignore Universal.Operators.StrictComparisons
 function as_unschedule_all_actions( $hook, $args = null, $group = '' ) { foreach ( $GLOBALS['t']['actions'] as $id => $a ) if ( $a['hook'] === $hook && ( null === $args || $a['args'] == $args ) ) unset( $GLOBALS['t']['actions'][ $id ] ); } // phpcs:ignore Universal.Operators.StrictComparisons
