@@ -361,6 +361,7 @@ return array(
 		array( 'f', 'query_vars', 'vars', 10, 1, '**' ),
 		array( 'a', 'init', 'rewrites', 10, 1, '**' ),
 		array( 'a', 'template_redirect', 'endpoint', 10, 1, '**' ),
+		array( 'a', 'admin_init', 'ensure_rewrite', 10, 1, '**' ),
 	) ),
 	'Digitalisimo_Integrations_SEO_AI' => array( 'hooks' => array(
 		array( 'a', 'admin_menu', 'menu', 30, 1, '**' ),

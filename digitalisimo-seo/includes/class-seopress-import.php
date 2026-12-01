@@ -98,6 +98,7 @@ class Digitalisimo_Integrations_SEOPress_Import {
 			'redirect_stale'           => 'SEOPress (o su módulo de redirecciones) está desactivado: sus redirecciones se importaron inactivas (tampoco las servía); actívalas si siguen vigentes.',
 			'redirect_unpublished'     => 'Contenidos sin publicar con una redirección de SEOPress: no se importa hasta que se publiquen.',
 			'redirect_network'         => 'Redirecciones de contenidos y términos importadas desde la red: impórtalas desde la pantalla de cada sitio.',
+			'redirect_params'          => 'Redirecciones que en SEOPress sólo valían sin parámetros (o los quitaban): DIGITALÍSIMO también redirige la dirección con parámetros y los pasa al destino.',
 			'log_404'                  => 'Registro de páginas no encontradas de SEOPress PRO: no se importa (DIGITALÍSIMO lleva el suyo en SEO → Monitor 404).',
 		);
 	}
@@ -389,7 +390,7 @@ class Digitalisimo_Integrations_SEOPress_Import {
 	 * comparación con «/ruta?query»); si no es segura entra inactiva. Sólo entra activa si SEOPress la servía (activa, para
 	 * todos o para visitantes, con el módulo encendido) y su destino es de este sitio; si no, inactiva con `_note`.
 	 *
-	 * @param array $row {id, origin, to, code, enabled, regex, logged, category}.
+	 * @param array $row {id, origin, to, code, enabled, regex, logged, param, category}.
 	 * @param array $ctx `home_path`, `home_host`, `slash`, `serving` (SEOPress PRO servía sus redirecciones).
 	 */
 	public static function map_redirection( array $row, array $ctx = array() ) {
@@ -426,6 +427,10 @@ class Digitalisimo_Integrations_SEOPress_Import {
 			'category'    => (string) ( $row['category'] ?? '' ),
 		);
 		if ( '' !== $note ) $data['_note'] = $note;
+		// SEOPress: «exact_match» (o sin valor) sólo redirigía sin parámetros y «without_param» los quitaba; aquí la regla
+		// también vale con parámetros y los pasa al destino. Sólo se informa: es más amplia, no distinta.
+		$param = (string) ( $row['param'] ?? '' );
+		if ( ! $regex && ( 'without_param' === $param || ( in_array( $param, array( '', 'exact_match' ), true ) && false === strpos( $origin, '?' ) ) ) ) $data['_info'] = 'redirect_params';
 		return $data;
 	}
 
@@ -476,8 +481,9 @@ class Digitalisimo_Integrations_SEOPress_Import {
 	/** Si SEOPress PRO servía sus redirecciones: PRO y SEOPress activos y su módulo de redirecciones encendido. */
 	public static function serving() {
 		if ( ! self::active() || ! self::plugin_active( self::PRO ) ) return false;
+		// Como SEOPress PRO: su módulo de redirecciones sólo funciona con el interruptor en '1'.
 		$toggle = get_option( 'seopress_toggle', array() );
-		return ! is_array( $toggle ) || ! isset( $toggle['toggle-404'] ) || '1' === (string) $toggle['toggle-404'];
+		return is_array( $toggle ) && '1' === (string) ( $toggle['toggle-404'] ?? '' );
 	}
 
 	private static function ctx() {
@@ -507,6 +513,12 @@ class Digitalisimo_Integrations_SEOPress_Import {
 
 	/** Si las metas del objeto traen datos de otro plugin SEO (Rank Math o Yoast). */
 	private static function other_plugin( array $all ) { return (bool) preg_grep( '/^(rank_math_|_yoast_wpseo_)/', array_map( 'strval', array_keys( $all ) ) ); }
+
+	/** Si Yoast guardó datos de este término: viven en la opción `wpseo_taxonomy_meta[taxonomía][id]`, no en sus metas. */
+	private static function yoast_term( $term_id ) {
+		foreach ( (array) get_option( 'wpseo_taxonomy_meta', array() ) as $terms ) if ( is_array( $terms ) && isset( $terms[ (int) $term_id ] ) ) return true;
+		return false;
+	}
 
 	private static function mark( array $all ) { $mark = $all[ self::DONE_META ] ?? ''; return (string) ( is_array( $mark ) ? ( $mark[0] ?? '' ) : $mark ); }
 
@@ -581,8 +593,9 @@ class Digitalisimo_Integrations_SEOPress_Import {
 			update_post_meta( $post_id, 'digitalisimo_seo_' . $key, $value );
 			$written++;
 		}
-		// Sin marca si algo quedó pendiente: la redirección desde la red, o robots y canonical omitidos por viejos.
-		if ( ! array_intersect( array( 'redirect_network', 'stale_skipped' ), $result['notes'] ) ) update_post_meta( $post_id, self::DONE_META, $print );
+		// Sin marca si algo quedó pendiente: la redirección desde la red o de un borrador (se trae al publicarlo), o robots y
+		// canonical omitidos por viejos.
+		if ( ! array_intersect( array( 'redirect_network', 'redirect_unpublished', 'stale_skipped' ), $result['notes'] ) ) update_post_meta( $post_id, self::DONE_META, $print );
 		return array( 'written' => $written, 'redirected' => $redirected, 'activated' => $activated, 'notes' => array_values( array_unique( $result['notes'] ) ) );
 	}
 
@@ -593,7 +606,7 @@ class Digitalisimo_Integrations_SEOPress_Import {
 		$print = self::fingerprint( $s );
 		$ctx   = $ctx ? $ctx : self::ctx();
 		if ( empty( $ctx['force'] ) && $print === self::mark( $all ) ) return array( 'written' => 0, 'redirected' => false, 'activated' => false, 'notes' => array(), 'skipped' => true );
-		$ctx['stale'] = empty( $ctx['active'] ) && self::other_plugin( $all );
+		$ctx['stale'] = empty( $ctx['active'] ) && ( self::other_plugin( $all ) || self::yoast_term( $term_id ) );
 		$result     = self::map_term( $s, $current, $ctx );
 		$redirected = false;
 		$activated  = false;
@@ -800,6 +813,7 @@ class Digitalisimo_Integrations_SEOPress_Import {
 					'enabled'  => self::yes( get_post_meta( $id, self::PREFIX . 'redirections_enabled', true ) ),
 					'regex'    => self::yes( get_post_meta( $id, self::PREFIX . 'redirections_enabled_regex', true ) ),
 					'logged'   => (string) get_post_meta( $id, self::PREFIX . 'redirections_logged_status', true ),
+					'param'    => (string) get_post_meta( $id, self::PREFIX . 'redirections_param', true ),
 					'category' => is_array( $terms ) && $terms ? (string) reset( $terms ) : '',
 				);
 				$data  = self::map_redirection( $row, $ctx );
@@ -809,13 +823,15 @@ class Digitalisimo_Integrations_SEOPress_Import {
 				if ( isset( $keys[ $data['import_key'] ] ) || self::import_key_exists( $data['import_key'] ) ) { self::note( $job, array( 'redirect_existing' ) ); continue; }
 				if ( Digitalisimo_Integrations_Redirections::origin_taken( $data['sources'][0] ) ) { self::note( $job, array( 'redirect_origin_taken' ), $where ); continue; }
 				$review = $data['_note'] ?? '';
-				unset( $data['_note'] );
+				$info   = $data['_info'] ?? '';
+				unset( $data['_note'], $data['_info'] );
 				$saved = Digitalisimo_Integrations_Redirections::save( $data, 0, false );
 				if ( is_wp_error( $saved ) ) { self::note( $job, array( 'redirect_invalid' ), $where ); continue; }
 				$keys[ $data['import_key'] ] = 1;
 				self::count( $job, 'redirections' );
 				if ( 'active' === $data['status'] ) $job['refresh'] = 1;
 				if ( $review ) self::note( $job, array( $review ), $where );
+				if ( $info ) self::note( $job, array( $info ), $where );
 			}
 			if ( $logs ) $job['notes']['log_404']['count'] = (int) ( $job['notes']['log_404']['count'] ?? 0 ) + $logs;
 			update_option( self::KEYS, $keys, false );

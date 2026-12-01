@@ -26,6 +26,7 @@ class Digitalisimo_Integrations_IndexNow {
 		add_filter( 'query_vars', array( __CLASS__, 'vars' ) );
 		add_action( 'init', array( __CLASS__, 'rewrites' ) );
 		add_action( 'template_redirect', array( __CLASS__, 'endpoint' ) );
+		add_action( 'admin_init', array( __CLASS__, 'ensure_rewrite' ) );
 	}
 
 	private static function get( $key, $default = '' ) { return Digitalisimo_Integrations_Settings::get( $key, $default ); }
@@ -123,6 +124,17 @@ class Digitalisimo_Integrations_IndexNow {
 		if ( '' !== $key ) add_rewrite_rule( '^' . preg_quote( $key, '/' ) . '\\.txt$', 'index.php?' . self::VAR_KEY . '=' . rawurlencode( $key ), 'top' );
 	}
 	public static function refresh_rewrites() { self::rewrites(); flush_rewrite_rules(); }
+	/**
+	 * Si las reglas guardadas no traen el archivo de la clave (un sitio que lo dejó encendido y quitó IA Tools, o reglas
+	 * regeneradas sin este módulo), se regeneran una vez desde el escritorio; nunca durante una visita pública.
+	 */
+	public static function ensure_rewrite() {
+		$key = (string) self::get( 'seo_ai_indexnow_key' );
+		if ( '' === $key ) return;
+		$rules = get_option( 'rewrite_rules' );
+		if ( is_array( $rules ) && isset( $rules[ '^' . preg_quote( $key, '/' ) . '\\.txt$' ] ) ) return;
+		self::refresh_rewrites();
+	}
 	public static function vars( $vars ) { $vars[] = self::VAR_KEY; return $vars; }
 	public static function endpoint() {
 		$key = (string) get_query_var( self::VAR_KEY );
