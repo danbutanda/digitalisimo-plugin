@@ -217,4 +217,104 @@ $_SERVER['REMOTE_ADDR'] = '203.0.113.9';
 $allowed = 0;
 for ( $i = 0; $i < 25; $i++ ) { if ( \Digitalisimo\Store\Addons\Uploads::allow() ) $allowed++; }
 store_check( \Digitalisimo\Store\Addons\Uploads::MAX_PER_HOUR === $allowed, 'R7: cada visitante sube hasta el tope por hora.' );
+
+// 10. Revisión crítica (REVISION-FASE-2.md; fallan con el código anterior).
+// A2 · Lo que el módulo no entiende no se pierde: se lee lo que se pueda (precio negativo del dueño, muchas opciones, HTML
+// permitido), lo incompatible queda marcado y guardado tal cual, y escribir conserva las claves desconocidas.
+$many = array(); for ( $i = 0; $i < 120; $i++ ) $many[] = array( 'label' => 'Opción ' . $i, 'price' => $i, 'mi_opcion' => 'x' . $i );
+$raw70 = array(
+	array( 'id' => 701, 'name' => 'Descuento', 'type' => 'custom_text', 'price' => -20, 'adjust_price' => 1, 'description' => '<strong>Hola</strong> <script>x</script>', 'description_enable' => 1, 'mi_clave' => 'consérvame' ),
+	array( 'id' => 702, 'name' => 'Muchas', 'type' => 'checkbox', 'options' => $many ),
+	array( 'id' => 703, 'name' => 'De otro plugin', 'type' => 'tipo_que_no_existe', 'otro' => array( 1, 2 ) ),
+);
+$GLOBALS['store_products'][70] = new Store_Test_Meta_Product( 70, '500', array( 99 ), array( '_product_addons' => $raw70, '_product_addons_exclude_global' => '1' ) );
+Groups::reset();
+$read = Groups::product_addons( 70 );
+store_check( 2 === count( $read ) && -20.0 === $read[0]['price'] && 120 === count( $read[1]['options'] ) && false !== strpos( $read[0]['description'], '<strong>Hola</strong>' ) && false === strpos( $read[0]['description'], '<script>' ), 'A2: se lee el precio negativo del dueño, las 120 opciones y el HTML permitido.' );
+$bad = Groups::incompatible( $GLOBALS['store_products'][70]->meta['_product_addons'] );
+store_check( 1 === count( $bad ) && 'De otro plugin' === $bad[0]['name'], 'A2: lo que no se entiende queda marcado como no compatible.' );
+$edit = $read; $edit[0]['name'] = 'Descuento especial';
+$set  = Groups::set_product( 70, $edit );
+$stored = $GLOBALS['store_products'][70]->meta['_product_addons'];
+$by = array(); foreach ( $stored as $entry ) $by[ $entry['id'] ] = $entry;
+store_check( ! is_wp_error( $set ) && 'Descuento especial' === $by[701]['name'] && 'consérvame' === $by[701]['mi_clave'] && 120 === count( $by[702]['options'] ) && 'x7' === $by[702]['options'][7]['mi_opcion'] && isset( $by[703] ) && array( 1, 2 ) === $by[703]['otro'], 'A2: al guardar se conservan las claves desconocidas, las 120 opciones y el complemento no compatible.' );
+Groups::undo( Groups::changes()[0]['change_id'] );
+store_check( $raw70 === $GLOBALS['store_products'][70]->meta['_product_addons'], 'A2: deshacer deja lo guardado exactamente como estaba.' );
+$GLOBALS['wp']['posts_meta'][ $all['id'] ]['_product_addons'][] = array( 'id' => 704, 'name' => 'Raro', 'type' => 'otro_tipo' );
+Groups::reset();
+Groups::save_group( array( 'name' => 'Para todos (editado)' ), $all['id'] );
+Groups::save_group( array( 'addons' => Groups::group( $all['id'] )['addons'] ), $all['id'] );
+store_check( in_array( 704, array_column( get_post_meta( $all['id'], '_product_addons', true ), 'id' ), true ), 'A2: en los grupos tampoco se pierde lo no compatible.' );
+// M3 · IDs repetidos entre grupos: cada complemento con su ID y su field_name en la ficha, y se cobra el elegido.
+$g1 = Groups::save_group( array( 'name' => 'G1', 'all_products' => true, 'addons' => array() ) );
+$g2 = Groups::save_group( array( 'name' => 'G2', 'all_products' => true, 'addons' => array() ) );
+update_post_meta( $g1['id'], '_product_addons', array( array( 'id' => 555, 'name' => 'Caja', 'type' => 'multiple_choice', 'options' => array( array( 'label' => 'Chica', 'price' => 10 ) ) ) ) );
+update_post_meta( $g2['id'], '_product_addons', array( array( 'id' => 555, 'name' => 'Bolsa', 'type' => 'multiple_choice', 'options' => array( array( 'label' => 'Grande', 'price' => 90 ) ) ) ) );
+Groups::reset();
+$list = Groups::for_product( 8 );
+$ids = array_column( $list, 'id' ); $names = array_column( $list, 'field_name' );
+store_check( count( $ids ) === count( array_unique( $ids ) ) && count( $names ) === count( array_unique( $names ) ), 'M3: en la ficha, IDs y field_name únicos aunque dos grupos repitan un ID.' );
+$bolsa = null; foreach ( $list as $a ) if ( 'Bolsa' === $a['name'] ) $bolsa = $a;
+$_POST = array( 'addon-' . $bolsa['field_name'] => '0' );
+$data = Cart::add_cart_item_data( array(), 8 );
+$picked = array(); foreach ( $data['addons'] as $e ) $picked[ $e['name'] ] = $e['price'];
+store_check( array( 'Bolsa' => 90.0 ) === $picked, 'M3: se cobra la opción del complemento elegido, no la del otro grupo.' );
+$_POST = array();
+$copy = Api::run( 'create', array( 'group' => array( 'name' => 'Copia', 'all_products' => true, 'addons' => array( array( 'id' => 555, 'name' => 'Otra', 'type' => 'custom_text' ) ) ) ) );
+store_check( 555 !== $copy['group']['addons'][0]['id'], 'M3: el MCP renueva el ID que llega al crear un grupo.' );
+foreach ( array( $g1['id'], $g2['id'], $copy['group']['id'] ) as $gid ) Groups::delete_group( $gid );
+// M5 · Si el original apagó las restricciones, el mínimo y el máximo guardados no cuentan.
+list( $free ) = Fields::normalize( array( 'id' => 9, 'name' => 'Nota', 'type' => 'custom_text', 'restrictions' => 0, 'min' => 0, 'max' => 3 ), 0, false );
+store_check( 1 === count( Fields::entries( $free, 'Texto largo de verdad' ) ), 'M5: con restrictions 0, el máximo del original no se aplica.' );
+// B2 · Si otro plugin pide no ajustar el precio (renovación con precio fijo), no se toca.
+add_filter( 'woocommerce_product_addons_adjust_price', function () { return false; } );
+$fixed = Cart::from_session( array( 'data' => store_test_fresh( 7 ), 'quantity' => 1, 'product_id' => 7 ), $session );
+remove_all_filters( 'woocommerce_product_addons_adjust_price' );
+store_check( '1000' === (string) $fixed['data']->get_price(), 'B2: el filtro woocommerce_product_addons_adjust_price en false deja el precio como está.' );
+// B3 · restore y undo con dry_run no escriben.
+Groups::delete_group( $cakes['id'] );
+$changes = count( Groups::changes() );
+$dry = Api::run( 'restore', array( 'group_id' => $cakes['id'], 'dry_run' => true ) );
+store_check( true === $dry['dry_run'] && 'trash' === Groups::group( $cakes['id'] )['status'], 'B3: restore con dry_run no saca el grupo de la papelera.' );
+$dry = Api::run( 'undo', array( 'change_id' => Groups::changes()[0]['change_id'], 'dry_run' => true ) );
+store_check( true === $dry['dry_run'] && 'trash' === Groups::group( $cakes['id'] )['status'] && $changes === count( Groups::changes() ) && empty( Groups::changes()[0]['undone'] ), 'B3: undo con dry_run no deshace nada.' );
+// M4 · Subidas: el tope cuenta por sesión (una oficina detrás del mismo proxy no se bloquea entre sí) y hay otro mayor por dirección.
+$_SERVER['REMOTE_ADDR'] = '192.0.2.50';
+$ok = 0;
+foreach ( array( 'cliente-a', 'cliente-b' ) as $customer ) { WC()->session->customer_id = $customer; for ( $i = 0; $i < 21; $i++ ) { if ( \Digitalisimo\Store\Addons\Uploads::allow() ) $ok++; } }
+store_check( 2 * \Digitalisimo\Store\Addons\Uploads::MAX_PER_HOUR === $ok, 'M4: dos clientes detrás de la misma dirección suben cada uno su tope.' );
+WC()->session->customer_id = '';
+// B4 · Archivos subidos: entran en exportar y borrar datos personales, y los huérfanos de más de 7 días se limpian.
+$updir = ABSPATH . 'uploads';
+function wp_upload_dir() { return array( 'basedir' => ABSPATH . 'uploads', 'baseurl' => 'https://tienda.test/wp-content/uploads' ); }
+foreach ( array( 'viejo-con-pedido', 'viejo-huerfano', 'nuevo-huerfano' ) as $folder ) { @mkdir( "$updir/digitalisimo-complementos/$folder", 0777, true ); file_put_contents( "$updir/digitalisimo-complementos/$folder/a.png", 'x' ); }
+touch( "$updir/digitalisimo-complementos/viejo-con-pedido", time() - 10 * DAY_IN_SECONDS );
+touch( "$updir/digitalisimo-complementos/viejo-huerfano", time() - 10 * DAY_IN_SECONDS );
+$GLOBALS['store_db']['item_meta_values'] = array( 'https://tienda.test/wp-content/uploads/digitalisimo-complementos/viejo-con-pedido/a.png' );
+\Digitalisimo\Store\Addons\Uploads::cleanup();
+store_check( is_dir( "$updir/digitalisimo-complementos/viejo-con-pedido" ) && ! is_dir( "$updir/digitalisimo-complementos/viejo-huerfano" ) && is_dir( "$updir/digitalisimo-complementos/nuevo-huerfano" ), 'B4: se borra sólo la carpeta de más de 7 días que ningún pedido usa.' );
+$fitem = new Store_Test_Item( 'Taza', 1, 7 );
+$furl  = 'https://tienda.test/wp-content/uploads/digitalisimo-complementos/viejo-con-pedido/a.png';
+$fitem->add_meta_data( 'Foto', $furl );
+$fitem->add_meta_data( '_pao_ids', array( array( 'key' => 'Foto', 'value' => $furl, 'raw_value' => $furl, 'field_type' => 'file_upload', 'id' => 1 ) ) );
+store_test_order( 80, 'completed' ); $GLOBALS['store_db']['orders'][80]['email'] = 'ana@example.test'; $GLOBALS['store_db']['orders'][80]['items'] = array( $fitem );
+$export = \Digitalisimo\Store\Addons\Uploads::export( 'ana@example.test' );
+store_check( 1 === count( $export['data'] ) && false !== strpos( wp_json_encode( $export['data'] ), 'viejo-con-pedido' ) && true === $export['done'], 'B4: exportar datos personales incluye el archivo del pedido.' );
+$erase = \Digitalisimo\Store\Addons\Uploads::erase( 'ana@example.test' );
+store_check( 1 === $erase['items_removed'] && ! file_exists( "$updir/digitalisimo-complementos/viejo-con-pedido/a.png" ) && false === strpos( wp_json_encode( $fitem->meta ), 'viejo-con-pedido' ), 'B4: borrar datos personales borra el archivo y su dirección del pedido.' );
+// M2 · La ficha muestra los complementos con el IVA como se muestra la tienda.
+require DIGITALISIMO_STORE_DIR . 'modules/addons/class-display.php';
+function wc_get_price_to_display( $product, $args = array() ) { return round( 1.16 * (float) ( $args['price'] ?? $product->get_price() ), 2 ); }
+function wc_get_price_decimals() { return 2; }
+function get_woocommerce_currency_symbol() { return '$'; }
+function wc_get_price_thousand_separator() { return ','; }
+function wc_get_price_decimal_separator() { return '.'; }
+function wc_format_localized_decimal( $v ) { return (string) $v; }
+function wp_enqueue_style( $h ) {}
+function wp_kses_post( $t ) { return preg_replace( '#<script[^>]*>.*?</script>#is', '', (string) $t ); }
+function wp_get_attachment_image( $id, $size ) { return ''; }
+$GLOBALS['product'] = $GLOBALS['store_products'][7];
+Groups::reset();
+ob_start(); \Digitalisimo\Store\Addons\Display::fields(); $page = ob_get_clean();
+store_check( false !== strpos( $page, 'data-base="1160"' ) && false !== strpos( $page, '+$174.00' ), 'M2: la ficha muestra el grabado de $150 como $174.00 con IVA, sobre un precio con IVA.' );
 store_done( 'Complementos de producto' );

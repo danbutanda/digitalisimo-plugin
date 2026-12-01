@@ -145,6 +145,7 @@ ob_start(); Runtime::email( wc_get_order( 30 ), false, false ); $mail_unpaid = o
 ob_start(); Runtime::email( wc_get_order( 31 ), false, false ); $mail = ob_get_clean();
 ob_start(); Runtime::email( wc_get_order( 31 ), false, true ); $plain = ob_get_clean();
 store_check( '' === $mail_unpaid && false !== strpos( $mail, 'digitalisimo_codigo=' . $code ) && false !== strpos( $mail, '<img' ) && false !== strpos( $plain, $code ) && false === strpos( $plain, '<' ), 'Correo: imagen con su dirección (o el código en texto plano); nada si no está pagado.' );
+$GLOBALS['store_db']['orders'][31]['customer'] = 1; // Su dueño, con sesión.
 ob_start(); Runtime::account( wc_get_order( 31 ) ); Runtime::thankyou( 31 ); $page = ob_get_clean();
 store_check( 1 === substr_count( $page, '<svg' ) && false !== strpos( $page, $code ), 'Mi cuenta y gracias: el SVG una sola vez por página.' );
 Codes::save_settings( array( 'paid_only' => false, 'emails' => false ) );
@@ -198,11 +199,55 @@ foreach ( array( 'yes', 'no' ) as $hpos ) {
 $_SERVER['REMOTE_ADDR'] = '198.51.100.7';
 $status = array();
 for ( $i = 0; $i < Runtime::MAX_MISSES + 2; $i++ ) { $status[] = Runtime::image_status( 'NOEXISTE' . $i . 'AAA' ); }
-store_check( 404 === $status[0] && 429 === end( $status ) && 429 === Runtime::image_status( $look['code'] ), 'R11: tras muchos códigos inexistentes, la imagen responde 429 (también a uno bueno).' );
+store_check( 404 === $status[0] && 429 === end( $status ) && 200 === Runtime::image_status( $look['code'] ), 'R11: tras muchos códigos inexistentes, la imagen responde 429 a los que no existen (uno bueno sigue en 200: sólo cuentan los fallos).' );
 $_SERVER['REMOTE_ADDR'] = '198.51.100.8';
 store_check( 200 === Runtime::image_status( $look['code'] ), 'R11: a otro visitante, la imagen de un código bueno sí.' );
 // R12 · Los códigos que el original dejaba escribir a mano (con espacios o puntos) se siguen encontrando.
 update_option( 'woocommerce_custom_orders_table_enabled', 'yes' );
 store_test_order( 52, 'processing', array( '_barcode_text' => 'PED 123.45' ) );
 store_check( 52 === Codes::find_order( 'PED 123.45' ) && 0 === Codes::find_order( "x\n<script>" ), 'R12: un código escrito a mano en el original se encuentra; uno con caracteres raros no.' );
+
+// 9. Revisión crítica (REVISION-FASE-2.md; fallan con el código anterior).
+// A1 · Suscripciones no copia el código ni la entrada a la suscripción ni a las renovaciones; un pedido que comparte el
+// código de otro más viejo recibe uno nuevo.
+Runtime::reset(); Runtime::init();
+$copied = apply_filters( 'wc_subscriptions_object_data', array( '_barcode_text' => 'ABC', '_checked_in' => 'yes', '_billing_email' => 'a@b.c' ), null, null, 'renewal_order' );
+store_check( array( '_billing_email' => 'a@b.c' ) === $copied, 'A1: el código y la entrada no se copian a suscripciones ni renovaciones.' );
+store_test_order( 60, 'processing', array( '_barcode_text' => 'COMPARTIDO23' ) );
+store_test_order( 61, 'processing', array( '_barcode_text' => 'COMPARTIDO23' ) );
+$renewal = Codes::ensure( wc_get_order( 61 ) );
+store_check( 'COMPARTIDO23' !== $renewal && 12 === strlen( $renewal ) && 60 === Codes::find_order( 'COMPARTIDO23' ) && 61 === Codes::find_order( $renewal ), 'A1: la renovación que heredó el código recibe uno nuevo y el del pedido original sigue sirviendo.' );
+store_check( 'COMPARTIDO23' === Codes::ensure( wc_get_order( 60 ) ), 'A1: el pedido más viejo conserva su código.' );
+// M1 · El código sólo lo ve su dueño con sesión o quien llega a «gracias» con la clave del pedido (no la página de rastreo).
+Codes::save_settings( array( 'paid_only' => true, 'emails' => true, 'account' => true ) );
+store_test_order( 62, 'processing' );
+$GLOBALS['wp']['user'] = 0;
+ob_start(); Runtime::account( wc_get_order( 62 ) ); $tracking = ob_get_clean();
+$_GET['key'] = 'wc_order_clave62';
+ob_start(); Runtime::account( wc_get_order( 62 ) ); $thanks = ob_get_clean();
+unset( $_GET['key'] );
+store_check( '' === $tracking && false !== strpos( $thanks, '<svg' ), 'M1: sin sesión ni clave (rastreo de pedidos) no se ve; con la clave del pedido, sí.' );
+$GLOBALS['wp']['user'] = 7;
+store_test_order( 63, 'processing' ); $GLOBALS['store_db']['orders'][63]['customer'] = 8;
+ob_start(); Runtime::account( wc_get_order( 63 ) ); $other = ob_get_clean();
+$GLOBALS['store_db']['orders'][63]['customer'] = 7;
+ob_start(); Runtime::account( wc_get_order( 63 ) ); $own = ob_get_clean();
+$GLOBALS['wp']['user'] = 1;
+store_check( '' === $other && false !== strpos( $own, '<svg' ), 'M1: con sesión, sólo el dueño del pedido.' );
+// B1 · Un código heredado raro (acentos, muy largo) no rompe el correo ni la página: se muestra sólo el texto.
+Codes::save_settings( array( 'type' => 'code128' ) );
+store_test_order( 64, 'processing', array( '_barcode_text' => 'Pedido ñ uno' ) );
+$GLOBALS['store_db']['orders'][64]['customer'] = 1;
+$html = Runtime::block( wc_get_order( 64 ), false );
+store_check( false !== strpos( $html, 'Pedido ñ uno' ) && false === strpos( $html, '<svg' ), 'B1: un código que no se puede dibujar se muestra como texto.' );
+Codes::save_settings( array( 'type' => 'qr' ) );
+store_test_order( 65, 'processing', array( '_barcode_text' => str_repeat( 'a', 300 ) ) );
+store_check( false !== strpos( Runtime::block( wc_get_order( 65 ), false ), str_repeat( 'a', 300 ) ), 'B1: también uno que no cabe en el QR.' );
+// B3 · La simulación no escribe: consultar por pedido sin código no lo crea.
+store_test_order( 66, 'processing' );
+$dry = Api::run( 'lookup', array( 'order_id' => 66, 'dry_run' => true ) );
+store_check( true === $dry['dry_run'] && ! isset( $GLOBALS['store_db']['orders_meta'][66]['_barcode_text'] ), 'B3: lookup con dry_run no crea el código.' );
+// B5 · El escáner dice la forma de pago.
+$GLOBALS['store_db']['orders'][60]['payment'] = 'Pago contra entrega';
+store_check( 'Pago contra entrega' === Codes::scan( 'COMPARTIDO23', 'lookup' )['order']['payment'], 'B5: el resumen del escáner trae la forma de pago.' );
 store_done( 'Códigos QR por pedido' );

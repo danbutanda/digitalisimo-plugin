@@ -127,7 +127,7 @@ class Store_Test_Customer {
 	public $billing = array( 'country' => 'MX', 'state' => '', 'postcode' => '' ), $shipping = array( 'country' => '', 'state' => '', 'postcode' => '' );
 	public function __call( $name, $args ) { if ( preg_match( '/^get_(billing|shipping)_(country|state|postcode)$/', $name, $m ) ) return $this->{$m[1]}[ $m[2] ]; return ''; }
 }
-class Store_Test_Session { public $data = array(); public function get( $key, $default = null ) { return $this->data[ $key ] ?? $default; } public function set( $key, $value ) { $this->data[ $key ] = $value; } }
+class Store_Test_Session { public $data = array(); public $customer_id = ''; public function get( $key, $default = null ) { return $this->data[ $key ] ?? $default; } public function set( $key, $value ) { $this->data[ $key ] = $value; } public function get_customer_id() { return $this->customer_id; } }
 class Store_Test_WC { public $cart, $customer, $session, $gateways; public function payment_gateways() { return $this->gateways; } }
 $GLOBALS['store_wc'] = new Store_Test_WC();
 $GLOBALS['store_wc']->cart     = new Store_Test_Cart();

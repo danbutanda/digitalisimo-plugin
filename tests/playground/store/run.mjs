@@ -279,7 +279,7 @@ try {
   const re = await probe('resave', { id: o1.json?.order_id });
   check(re.code === i1.code && 'completed' === re.status, 'Guardar, reanudar y completar el pedido no cambia su código', JSON.stringify(re));
   const rd = await probe('render', { id: o1.json?.order_id });
-  check(1 === rd.thankyou_svg && rd.thankyou_code, 'Gracias: el código una sola vez', JSON.stringify(rd).slice(0, 200));
+  check(1 === rd.thankyou_svg && rd.thankyou_code && 0 === rd.tracking_svg, 'Gracias (con la clave del pedido): el código una sola vez; sin la clave (rastreo), no', JSON.stringify(rd).slice(0, 200));
   check(/data-digitalisimo-scanner/.test(rd.scanner) && /value="checkin" selected/.test(rd.alias), 'El escáner y su alias [scan_barcode] (con la acción elegida)', `${String(rd.scanner).slice(0, 200)}`);
   check(/<svg/.test(rd.box || '') && /digitalisimo_code_checked/.test(rd.box || '') && rd.tab_codes > 0 && rd.tab_addons_html, 'Escritorio: el cuadro del pedido y las pestañas Códigos y Complementos', JSON.stringify({ tab_codes: rd.tab_codes, tab_addons: rd.tab_addons_html }));
   const guest = await probe('render', { id: o1.json?.order_id, user: 0 });

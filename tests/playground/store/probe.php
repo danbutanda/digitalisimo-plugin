@@ -228,7 +228,12 @@ function digi_store_step( $step ) {
 			$order = wc_get_order( absint( $_GET['id'] ?? 0 ) );
 			wp_set_current_user( absint( $_GET['user'] ?? 1 ) );
 			$out = array();
+			// La página de gracias llega con la clave del pedido (sin ella, como en el rastreo de pedidos, no se ve el código).
+			ob_start(); wc_get_template( 'checkout/thankyou.php', array( 'order' => $order ) ); $nokey = ob_get_clean();
+			$out['tracking_svg'] = substr_count( $nokey, '<svg' );
+			$_GET['key'] = $order->get_order_key();
 			ob_start(); wc_get_template( 'checkout/thankyou.php', array( 'order' => $order ) ); $html = ob_get_clean();
+			unset( $_GET['key'] );
 			$out['thankyou_svg'] = substr_count( $html, '<svg' );
 			$out['thankyou_code'] = $order && false !== strpos( $html, (string) $order->get_meta( '_barcode_text' ) );
 			$out['scanner'] = do_shortcode( '[digitalisimo_escaner_codigos]' );

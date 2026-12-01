@@ -48,6 +48,11 @@ class Store_Test_Wpdb {
 			$this->check_table( $query );
 			return $db['orders_meta'][ (int) $m[1] ][ $v[0] ] ?? null;
 		}
+		if ( false !== strpos( $query, 'woocommerce_order_itemmeta' ) ) {
+			$n = 0;
+			foreach ( $GLOBALS['store_db']['item_meta_values'] ?? array() as $value ) if ( false !== strpos( $value, $v[0] ? trim( $v[0], '%' ) : '' ) ) $n++;
+			return $n;
+		}
 		if ( preg_match( '/^SELECT (?:status FROM wp_wc_orders WHERE id|post_status FROM wp_posts WHERE ID) = (\d+)/', $query, $m ) ) {
 			$this->check_table( $query );
 			return isset( $db['orders'][ (int) $m[1] ] ) ? 'wc-' . $db['orders'][ (int) $m[1] ]['status'] : null;
@@ -90,6 +95,8 @@ class Store_Test_Item {
 	public function get_product_id() { return $this->product_id; }
 	public function add_meta_data( $key, $value ) { $this->meta[] = array( $key, $value ); }
 	public function get_meta( $key, $single = true ) { foreach ( $this->meta as $m ) if ( $m[0] === $key ) return $m[1]; return ''; }
+	public function update_meta_data( $key, $value ) { foreach ( $this->meta as $i => $m ) if ( $m[0] === $key ) { $this->meta[ $i ][1] = $value; return; } $this->meta[] = array( $key, $value ); }
+	public function save() { return 1; }
 }
 class Store_Test_Order {
 	public $id, $meta;
@@ -104,7 +111,10 @@ class Store_Test_Order {
 	public function is_paid() { return in_array( $this->get_status(), array( 'processing', 'completed' ), true ); }
 	public function update_status( $status, $note = '' ) { $GLOBALS['store_db']['orders'][ $this->id ]['status'] = $status; if ( $note ) $this->add_order_note( $note ); }
 	public function add_order_note( $note ) { $GLOBALS['store_db']['orders'][ $this->id ]['notes'][] = $note; }
-	public function get_items() { return array( new Store_Test_Item( 'Taladro', 2 ) ); }
+	public function get_items() { return $GLOBALS['store_db']['orders'][ $this->id ]['items'] ?? array( new Store_Test_Item( 'Taladro', 2 ) ); }
+	public function get_customer_id() { return (int) ( $GLOBALS['store_db']['orders'][ $this->id ]['customer'] ?? 0 ); }
+	public function get_order_key() { return 'wc_order_clave' . $this->id; }
+	public function get_payment_method_title() { return $GLOBALS['store_db']['orders'][ $this->id ]['payment'] ?? 'Transferencia'; }
 	public function get_billing_first_name() { return 'Ana'; }
 	public function get_billing_last_name() { return 'Pérez'; }
 	public function get_order_number() { return (string) $this->id; }
@@ -115,6 +125,8 @@ function store_test_order( $id, $status = 'processing', $meta = array() ) {
 	$GLOBALS['store_db']['orders_meta'][ $id ] = $meta;
 	return new Store_Test_Order( $id );
 }
+function is_user_logged_in() { return get_current_user_id() > 0; }
+function wc_get_orders( $args ) { $out = array(); foreach ( $GLOBALS['store_db']['orders'] as $id => $o ) if ( ! isset( $args['billing_email'] ) || ( $o['email'] ?? '' ) === $args['billing_email'] ) $out[] = new Store_Test_Order( $id ); return $out; }
 function wc_get_order( $id ) { $id = is_object( $id ) ? $id->get_id() : (int) $id; return isset( $GLOBALS['store_db']['orders'][ $id ] ) ? new Store_Test_Order( $id ) : false; }
 
 // Productos con metas y precios.
