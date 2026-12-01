@@ -33,7 +33,8 @@ store_check( ! isset( $defs['invoice'] ) && ! isset( $defs['cfdi'] ) && ! isset(
 store_check( array() === Modules::enabled() && 'off' === Modules::state( 'rules' ), 'De fábrica todos están apagados.' );
 Modules::load();
 store_check( ! Modules::is_loaded( 'rules' ) && ! class_exists( 'Digitalisimo\\Store\\Rules\\Runtime', false ), 'Apagado, el módulo no carga nada.' );
-store_check( 'unavailable' === Modules::state( 'addons' ) && is_wp_error( Modules::enable( 'addons' ) ) && array() === Modules::enabled(), 'Un módulo «próximamente» no se enciende.' );
+store_check( 'unavailable' === Modules::state( 'offers' ) && is_wp_error( Modules::enable( 'offers' ) ) && array() === Modules::enabled(), 'Un módulo «próximamente» no se enciende.' );
+store_check( $defs['addons']['available'] && $defs['codes']['available'] && 'off' === Modules::state( 'addons' ) && 'off' === Modules::state( 'codes' ), 'Complementos y Códigos ya están en esta versión (fase 2), apagados de fábrica.' );
 store_check( 'off' === Modules::state( 'subscriptions' ) && $defs['subscriptions']['available'], 'Suscripciones ya está en esta versión, apagado de fábrica.' );
 store_check( is_wp_error( Modules::enable( 'nada' ) ) && is_wp_error( Modules::enable( 'invoice' ) ), 'Un módulo desconocido (también «invoice») no se enciende.' );
 
@@ -56,7 +57,7 @@ store_check( Modules::is_loaded( 'rules' ) && class_exists( 'Digitalisimo\\Store
 store_test_activate_plugin( 'woocommerce-conditional-shipping-and-payments/woocommerce-conditional-shipping-and-payments.php' );
 Originals::reset();
 store_check( 'sleeping' === Modules::state( 'rules' ) && array( 'rules' => 'woocommerce-conditional-shipping-and-payments/woocommerce-conditional-shipping-and-payments.php' ) === Originals::sleeping(), 'Con el original activo, el módulo duerme.' );
-store_check( '' === Originals::active( 'addons' ) && 'unavailable' === Modules::state( 'addons' ), 'Los demás módulos no se ven afectados.' );
+store_check( '' === Originals::active( 'addons' ) && 'off' === Modules::state( 'addons' ), 'Los demás módulos no se ven afectados.' );
 unlink( WP_PLUGIN_DIR . '/woocommerce-conditional-shipping-and-payments/woocommerce-conditional-shipping-and-payments.php' ); Originals::reset();
 store_check( 'on' === Modules::state( 'rules' ), 'Un original activo pero borrado por FTP no duerme al módulo.' );
 update_option( 'active_plugins', array() );
@@ -84,7 +85,7 @@ $switch = Originals::switch_module( 'rules', true );
 store_check( is_array( $switch ) && 'csp/woocommerce-conditional-shipping-and-payments.php' === $switch['deactivated'] && 1 === $switch['adopted']['created'], 'El clic importa la regla y desactiva el original.' );
 store_check( array( array( 'csp/woocommerce-conditional-shipping-and-payments.php', true ) ) === $GLOBALS['wp']['deactivated'], 'Lo desactiva en la red, donde estaba activo.' );
 store_check( 'on' === Modules::state( 'rules' ) && is_file( WP_PLUGIN_DIR . '/csp/woocommerce-conditional-shipping-and-payments.php' ) && false !== get_option( 'wccsp_restrictions_global_settings' ), 'El módulo queda encendido; el original y sus datos siguen ahí.' );
-store_check( is_wp_error( Originals::switch_module( 'addons' ) ), 'Un módulo «próximamente» no ofrece el cambio.' );
+store_check( is_wp_error( Originals::switch_module( 'offers' ) ), 'Un módulo «próximamente» no ofrece el cambio.' );
 $GLOBALS['wp']['multisite'] = false;
 
 // 5. Activar el original con el módulo encendido se detiene y se explica.
@@ -135,4 +136,28 @@ Plugin::announce();
 store_check( 1 === $GLOBALS['niche_loaded'] && Modules::is_loaded( 'bookings' ) && array( Plugin::API_VERSION ) === $announced, 'En plugins_loaded se carga el módulo del nicho y Tienda avisa con la versión de su API.' );
 store_test_activate_plugin( 'woocommerce-bookings/woocommerce-bookings.php' ); Originals::reset();
 store_check( 'sleeping' === Modules::state( 'bookings' ), 'El módulo de un nicho también duerme con su original activo.' );
+
+// 7. Fase 2: Complementos y Códigos duermen con su original (por archivo o por la cabecera «Woo:») y el cambio en un clic
+// usa los mismos datos (Códigos además toma el tipo y los colores del original).
+$GLOBALS['wp']['multisite'] = false;
+update_option( 'active_plugins', array() ); Originals::reset();
+Modules::enable( 'addons' ); Modules::enable( 'codes' );
+store_check( 'on' === Modules::state( 'addons' ) && 'on' === Modules::state( 'codes' ), 'Complementos y Códigos se encienden.' );
+store_test_activate_plugin( 'woocommerce-product-addons/woocommerce-product-addons.php' );
+store_test_activate_plugin( 'barcodes-copia/main.php', " * Woo: 391708:abc\n" ); Originals::reset();
+store_check( 'sleeping' === Modules::state( 'addons' ) && 'sleeping' === Modules::state( 'codes' ) && 'on' === Modules::state( 'rules' ), 'Duermen con su original (por su archivo y por su cabecera «Woo:»); los demás siguen.' );
+$_REQUEST = array( 'action' => 'activate', 'plugin' => 'woocommerce-order-barcodes/woocommerce-order-barcodes.php' ); $died = '';
+try { Originals::intercept_activation(); } catch ( Died $e ) { $died = $e->getMessage(); }
+store_check( false !== strpos( $died, 'Códigos QR por pedido' ), 'Con Códigos encendido, el original no se deja activar.' );
+update_option( 'wc_order_barcodes_type', 'qr' );
+update_option( 'wc_order_barcodes_colours', array( 'foreground' => '#222222', 'background' => '#eeeeee' ) );
+$switch = Originals::switch_module( 'codes' );
+store_check( is_array( $switch ) && 'barcodes-copia/main.php' === $switch['deactivated'] && 'adopted' === $switch['adopted']['settings'] && 'on' === Modules::state( 'codes' ), 'El cambio desde el original de códigos lo desactiva y adopta su tipo y sus colores.' );
+$codes = get_option( 'digitalisimo_store_codes' );
+store_check( is_array( $codes ) && 'qr' === $codes['type'] && '#222222' === $codes['foreground'] && false === $codes['paid_only'], 'Los ajustes adoptados quedan en la opción del módulo.' );
+$switch = Originals::switch_module( 'addons' );
+store_check( is_array( $switch ) && 'same-data' === $switch['adopted']['adopted'] && 'on' === Modules::state( 'addons' ) && '' === Originals::active( 'addons' ), 'El cambio desde el original de complementos usa los mismos datos.' );
+store_check( 0 === Modules::live_addons(), 'Sin base de datos, nada en uso (no truena).' );
+Modules::load();
+store_check( Modules::is_loaded( 'addons' ) && Modules::is_loaded( 'codes' ) && class_exists( 'Digitalisimo\\Store\\Addons\\Cart', false ) && class_exists( 'Digitalisimo\\Store\\Codes\\Codes', false ), 'Encendidos y despiertos, se cargan.' );
 store_done( 'Registro de módulos, convivencia con los originales y ganchos para los nichos' );

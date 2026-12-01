@@ -98,7 +98,7 @@ function deactivate_plugins( $plugins, $silent = false, $network_wide = null ) {
 	}
 }
 function get_post_meta( $id, $key, $single = false ) { return $GLOBALS['wp']['posts_meta'][ $id ][ $key ] ?? ''; }
-function get_posts( $args ) { $out = array(); foreach ( $GLOBALS['wp']['posts_meta'] as $id => $meta ) if ( isset( $meta[ $args['meta_key'] ] ) ) $out[] = $id; return array_slice( $out, 0, $args['posts_per_page'] ); }
+function get_posts( $args ) { if ( isset( $args['post_type'] ) && function_exists( 'store_test_get_posts' ) ) return store_test_get_posts( $args ); $out = array(); foreach ( $GLOBALS['wp']['posts_meta'] as $id => $meta ) if ( isset( $meta[ $args['meta_key'] ] ) ) $out[] = $id; return array_slice( $out, 0, $args['posts_per_page'] ); }
 
 /** Un plugin «instalado y activo» en la carpeta temporal (para simular los originales). */
 function store_test_activate_plugin( $file, $header = '', $network = false ) {
@@ -136,7 +136,7 @@ $GLOBALS['store_wc']->session  = new Store_Test_Session();
 $GLOBALS['store_wc']->gateways = new Store_Test_Gateways();
 foreach ( array( 'bacs', 'cod', 'spei', 'card' ) as $gateway_id ) $GLOBALS['store_wc']->gateways->list[ $gateway_id ] = new Store_Test_Gateway( $gateway_id );
 function WC() { return $GLOBALS['store_wc']; } // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.FunctionNameInvalid -- la de WooCommerce.
-function wc_get_product( $id ) { return new Store_Test_Product( $id, array( 77 ) ); }
+function wc_get_product( $id ) { if ( isset( $GLOBALS['store_products'][ $id ] ) ) return $GLOBALS['store_products'][ $id ]; if ( ! empty( $GLOBALS['store_products_only'] ) ) return false; return new Store_Test_Product( $id, array( 77 ) ); }
 function get_query_var( $key ) { return 0; }
 function get_transient( $key ) { return $GLOBALS['wp']['options'][ '_transient_' . $key ] ?? false; }
 function set_transient( $key, $value, $ttl = 0 ) { $GLOBALS['wp']['options'][ '_transient_' . $key ] = $value; return true; }
