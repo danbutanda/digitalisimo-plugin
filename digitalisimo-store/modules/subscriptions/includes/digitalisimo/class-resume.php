@@ -41,7 +41,7 @@ final class Resume {
 	const TRUNCATED = 'digitalisimo_subscriptions_overdue_truncated';
 
 	public static function init() {
-		add_action( self::HOOK, array( __CLASS__, 'batch' ), 10, 2 );
+		add_action( self::HOOK, array( __CLASS__, 'batch' ), 10, 3 );
 		add_action( 'init', array( __CLASS__, 'maybe_start' ), 30 );
 		add_action( 'admin_notices', array( __CLASS__, 'notice' ) );
 		add_action( 'admin_post_' . self::ACTION, array( __CLASS__, 'handle' ) );
@@ -55,13 +55,14 @@ final class Resume {
 		}
 		delete_option( self::OPTION );
 		$since = is_array( $mark ) && isset( $mark['since'] ) ? (int) $mark['since'] : 0;
+		$at    = is_array( $mark ) && isset( $mark['at'] ) ? (int) $mark['at'] : time();
 		Manual_Renewal::queue_backfill();
 		if ( as_has_scheduled_action( self::HOOK, null, Manual_Renewal::GROUP ) ) {
 			// Ya había una revisión en curso (dos marcas seguidas): se reinicia sin ventana, sólo para listar.
 			as_unschedule_all_actions( self::HOOK, null, Manual_Renewal::GROUP );
 			$since = 0;
 		}
-		as_schedule_single_action( time() + 30, self::HOOK, array( 0, $since ), Manual_Renewal::GROUP );
+		as_schedule_single_action( time() + 30, self::HOOK, array( 0, $since, $at ), Manual_Renewal::GROUP );
 	}
 
 	/**
@@ -87,10 +88,11 @@ final class Resume {
 	 *
 	 * @param int $after Último ID visto.
 	 * @param int $since Hora del apagado (0: no se sabe, como en el primer encendido o tras el cambio en un clic).
+	 * @param int $at    Hora del reencendido (lo que el propio módulo atienda después no cuenta como «el original trabajó»).
 	 * @return int Tareas vencidas que se programaron en esta tanda (las que no cobran nada, más los cobros dentro de la
 	 *             ventana del apagado).
 	 */
-	public static function batch( $after = 0, $since = 0 ) {
+	public static function batch( $after = 0, $since = 0, $at = 0 ) {
 		if ( ! Manual_Renewal::safe_site() || ! class_exists( 'WC_Subscriptions_Core_Plugin' ) ) {
 			return 0;
 		}
@@ -99,7 +101,8 @@ final class Resume {
 			return 0;
 		}
 		$since = max( 0, (int) $since );
-		if ( $since > 0 && self::others_ran_since( $since ) ) {
+		$at    = (int) $at > 0 ? (int) $at : time();
+		if ( $since > 0 && self::others_ran_since( $since, $at ) ) {
 			// Alguien atendió tareas de suscripciones después del apagado (el original): la ventana no vale, sólo se lista.
 			$since = 0;
 		}
@@ -112,15 +115,27 @@ final class Resume {
 				continue;
 			}
 			$status = $subscription->get_status();
-			// Las fechas futuras, como al cambiar de estado (sólo agrega o corrige; no duplica).
-			$scheduler->update_status( $subscription, $status, $status );
-			$now = time();
+			$now    = time();
+			$due    = (int) $subscription->get_time( 'next_payment' );
+			if ( 'active' === $status && $due > 0 && $due <= $now ) {
+				// Atrasada: no se pasa por update_status(), que desprogramaría un cobro ya aprobado y escalonado (su hora no es
+				// la del vencimiento). Sólo se reponen sus otras fechas futuras que falten.
+				foreach ( array( 'trial_end', 'end' ) as $date_type ) {
+					$time = (int) $subscription->get_time( $date_type );
+					if ( $time > $now && self::missing( $scheduler, $subscription, $date_type ) ) {
+						$identity = $scheduler->get_scheduled_action_identity( $subscription, $date_type );
+						$scheduler->schedule_action_add_only( $time, $identity );
+					}
+				}
+			} else {
+				// Las fechas futuras, como al cambiar de estado (sólo agrega o corrige; no duplica).
+				$scheduler->update_status( $subscription, $status, $status );
+			}
 			// El vencimiento no cobra: termina o expira la suscripción.
 			$end = (int) $subscription->get_time( 'end' );
 			if ( $end > 0 && $end <= $now && self::missing( $scheduler, $subscription, 'end' ) ) {
 				$queued += self::schedule( $scheduler, $subscription, 'end', $queued ) ? 1 : 0;
 			}
-			$due = (int) $subscription->get_time( 'next_payment' );
 			if ( 'active' !== $status || $subscription->is_manual() || $due <= 0 || $due > $now || ! self::missing( $scheduler, $subscription, 'next_payment' ) ) {
 				continue;
 			}
@@ -136,19 +151,21 @@ final class Resume {
 			self::remember( $overdue );
 		}
 		if ( 50 <= count( $ids ) && function_exists( 'as_schedule_single_action' ) ) {
-			as_schedule_single_action( time() + 10, self::HOOK, array( (int) end( $ids ), $since ), Manual_Renewal::GROUP );
+			as_schedule_single_action( time() + 10, self::HOOK, array( (int) end( $ids ), $since, $at ), Manual_Renewal::GROUP );
 		}
 		return $queued;
 	}
 
 	/**
-	 * ¿Corrió alguna tarea de suscripciones después de $since? Con el módulo apagado nadie debía atenderlas: si alguna se
-	 * completó, el original trabajó en ese rato y lo que dejó atrasado no se cobra solo.
+	 * ¿Corrió alguna tarea de suscripciones programada entre el apagado ($since) y el reencendido ($at)? Con el módulo
+	 * apagado nadie debía atenderlas (fallaban): si alguna se completó, el original trabajó en ese rato y lo que dejó
+	 * atrasado no se cobra solo. Las que el propio módulo programa y atiende después de reencender no cuentan.
 	 *
 	 * @param int $since Hora del apagado.
+	 * @param int $at    Hora del reencendido.
 	 * @return bool
 	 */
-	private static function others_ran_since( $since ) {
+	private static function others_ran_since( $since, $at ) {
 		if ( ! function_exists( 'as_get_scheduled_actions' ) ) {
 			return true;
 		}
@@ -158,11 +175,20 @@ final class Resume {
 				'status'       => 'complete',
 				'date'         => gmdate( 'Y-m-d H:i:s', (int) $since ),
 				'date_compare' => '>=',
+				'orderby'      => 'date',
+				'order'        => 'ASC',
 				'per_page'     => 1,
-			),
-			'ids'
+			)
 		);
-		return ! empty( $done );
+		foreach ( (array) $done as $action ) {
+			$schedule = is_object( $action ) && is_callable( array( $action, 'get_schedule' ) ) ? $action->get_schedule() : null;
+			$date     = is_object( $schedule ) && is_callable( array( $schedule, 'get_date' ) ) ? $schedule->get_date() : null;
+			// Sin fecha legible, se toma como que sí corrió (lo seguro: sólo se lista).
+			if ( ! $date instanceof \DateTimeInterface || $date->getTimestamp() < (int) $at ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** ¿Le falta la tarea pendiente de esa fecha? */

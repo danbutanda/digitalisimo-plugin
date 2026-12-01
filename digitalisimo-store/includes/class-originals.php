@@ -222,7 +222,7 @@ final class Originals {
 	}
 
 	public static function notices() {
-		if ( ! current_user_can( 'activate_plugins' ) ) {
+		if ( ! Modules::can_manage_plugins() ) {
 			return;
 		}
 		foreach ( self::sleeping() as $module => $file ) {
@@ -264,7 +264,7 @@ final class Originals {
 			}
 			$content = '<p>' . $text . $button . '</p>';
 			if ( class_exists( 'Digitalisimo_Notices' ) ) {
-				\Digitalisimo_Notices::show( \Digitalisimo_Notices::site( 'store-sleeping-' . $module ), 'warning', $content, array( 'hash' => md5( $file ), 'cap' => 'activate_plugins' ) );
+				\Digitalisimo_Notices::show( \Digitalisimo_Notices::site( 'store-sleeping-' . $module ), 'warning', $content, array( 'hash' => md5( $file ), 'cap' => 'manage_woocommerce' ) );
 			}
 		}
 		// Encendidos y despiertos, pero detenidos: no pueden trabajar en este sitio (por ejemplo, datos que no se pueden usar).
@@ -274,12 +274,12 @@ final class Originals {
 			}
 			$defs = Modules::definitions();
 			$text = sprintf( '%1$s está encendido pero detenido: no se carga en este sitio. %2$s', '<strong>' . esc_html( $defs[ $module ]['name'] ) . '</strong>', esc_html( Modules::reason( $module ) ) );
-			if ( 'subscriptions' === $module && false !== strpos( Modules::reason( $module ), 'PayPal' ) && current_user_can( 'activate_plugins' ) && current_user_can( 'manage_woocommerce' ) ) {
+			if ( 'subscriptions' === $module && false !== strpos( Modules::reason( $module ), 'PayPal' ) && Modules::can_manage_plugins() && current_user_can( 'manage_woocommerce' ) ) {
 				// La salida, sin editar la base: confirmado que ya se cancelaron en PayPal, pasan a renovación manual con enlace.
 				$url   = wp_nonce_url( add_query_arg( array( 'action' => Modules::PAYPAL_ACTION ), admin_url( 'admin-post.php' ) ), Modules::PAYPAL_ACTION );
 				$text .= ' <a class="button" href="' . esc_url( $url ) . '" onclick="return confirm(' . esc_attr( wp_json_encode( 'Confirma que ya cancelaste esas suscripciones en PayPal: si no, PayPal seguiría cobrando además de los pedidos con enlace. ¿Pasarlas a renovación manual?' ) ) . ');">' . esc_html__( 'Ya las cancelé en PayPal: pasarlas a renovación manual con enlace', 'digitalisimo-store' ) . '</a>';
 			}
-			\Digitalisimo_Notices::show( \Digitalisimo_Notices::site( 'store-blocked-' . $module ), 'error', '<p>' . $text . '</p>', array( 'hash' => md5( Modules::reason( $module ) ), 'cap' => 'activate_plugins' ) );
+			\Digitalisimo_Notices::show( \Digitalisimo_Notices::site( 'store-blocked-' . $module ), 'error', '<p>' . $text . '</p>', array( 'hash' => md5( Modules::reason( $module ) ), 'cap' => 'manage_woocommerce' ) );
 		}
 		if ( isset( $_GET['digitalisimo_store_switched'] ) && class_exists( 'Digitalisimo_Notices' ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- sólo muestra el resultado.
 			$module = sanitize_key( wp_unslash( $_GET['digitalisimo_store_switched'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
@@ -290,7 +290,7 @@ final class Originals {
 				if ( is_array( $summary ) && ( ! empty( $summary['disabled'] ) || ! empty( $summary['lost'] ) ) ) {
 					$extra = ' ' . sprintf( 'Revisa las reglas: %d quedaron apagadas porque traían algo sin equivalente y %d no se pudieron traer (ya no se aplican, porque el original quedó desactivado).', (int) $summary['disabled'], (int) $summary['lost'] );
 				}
-				\Digitalisimo_Notices::show( \Digitalisimo_Notices::site( 'store-switched-' . $module ), $extra ? 'warning' : 'success', '<p>' . esc_html( sprintf( 'Listo: %s ya trabaja con DIGITALÍSIMO Tienda. El plugin original quedó desactivado, con sus datos intactos.', $defs[ $module ]['name'] ) . $extra ) . ( $extra ? ' <a href="' . esc_url( admin_url( 'admin.php?page=' . Admin::SLUG . '&tab=' . $module ) ) . '">' . esc_html__( 'Ver las reglas', 'digitalisimo-store' ) . '</a>' : '' ) . '</p>', array( 'hash' => (string) time(), 'cap' => 'activate_plugins' ) );
+				\Digitalisimo_Notices::show( \Digitalisimo_Notices::site( 'store-switched-' . $module ), $extra ? 'warning' : 'success', '<p>' . esc_html( sprintf( 'Listo: %s ya trabaja con DIGITALÍSIMO Tienda. El plugin original quedó desactivado, con sus datos intactos.', $defs[ $module ]['name'] ) . $extra ) . ( $extra ? ' <a href="' . esc_url( admin_url( 'admin.php?page=' . Admin::SLUG . '&tab=' . $module ) ) . '">' . esc_html__( 'Ver las reglas', 'digitalisimo-store' ) . '</a>' : '' ) . '</p>', array( 'hash' => (string) time(), 'cap' => 'manage_woocommerce' ) );
 			}
 		}
 	}
@@ -356,7 +356,7 @@ final class Originals {
 
 	public static function handle_switch() {
 		$module = isset( $_GET['module'] ) ? sanitize_key( wp_unslash( $_GET['module'] ) ) : '';
-		if ( ! current_user_can( 'activate_plugins' ) || ! current_user_can( 'manage_woocommerce' ) ) {
+		if ( ! Modules::can_manage_plugins() || ! current_user_can( 'manage_woocommerce' ) ) {
 			wp_die( esc_html__( 'No tienes permiso para cambiar plugins.', 'digitalisimo-store' ), 403 );
 		}
 		check_admin_referer( self::SWITCH_ACTION . '_' . $module );

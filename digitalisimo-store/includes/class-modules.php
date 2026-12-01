@@ -201,10 +201,20 @@ final class Modules {
 	 * @param string $id Módulo.
 	 * @return bool
 	 */
+	public static function can_manage_plugins() {
+		return current_user_can( 'activate_plugins' ) || current_user_can( 'manage_options' );
+	}
+
+	/**
+	 * ¿Puede la persona actual encender o apagar este módulo? (ver arriba)
+	 *
+	 * @param string $id Módulo.
+	 * @return bool
+	 */
 	public static function can_toggle( $id ) {
 		$defs = self::definitions();
 		if ( isset( $defs[ $id ] ) && ! empty( $defs[ $id ]['plugin_cap'] ) ) {
-			return current_user_can( 'activate_plugins' ) || current_user_can( 'manage_options' );
+			return self::can_manage_plugins();
 		}
 		return current_user_can( 'manage_woocommerce' );
 	}
@@ -443,6 +453,12 @@ final class Modules {
 		}
 		self::each_site( $network_wide, static function () {
 			delete_option( 'digitalisimo_subscriptions_stopped_at' );
+			// Una marca pendiente con ventana tampoco vale ya: lo que el original deje atrasado sólo se lista.
+			$mark = get_option( 'digitalisimo_subscriptions_resume' );
+			if ( is_array( $mark ) && ! empty( $mark['since'] ) ) {
+				$mark['since'] = 0;
+				update_option( 'digitalisimo_subscriptions_resume', $mark, false );
+			}
 		} );
 	}
 
@@ -562,9 +578,8 @@ final class Modules {
 			if ( get_option( 'digitalisimo_subscriptions_was_blocked' ) ) {
 				// Sale de «detenido»: lo que venció mientras tanto se lista (nada se cobra solo).
 				delete_option( 'digitalisimo_subscriptions_was_blocked' );
-				if ( ! get_option( 'digitalisimo_subscriptions_resume' ) ) {
-					self::mark_resume( true );
-				}
+				// Siempre sin ventana: una marca vieja con ventana no sobrevive al tiempo detenido.
+				self::mark_resume( true );
 			}
 		}
 		return $problem;
@@ -686,6 +701,16 @@ final class Modules {
 			}
 			// También en la tabla de entradas (sin HPOS es la única; con la sincronización, la copia).
 			update_post_meta( $id, '_requires_manual_renewal', 'true' );
+			// Caché de pedidos (con caché de objetos se leería un rato como automática).
+			if ( function_exists( 'clean_post_cache' ) ) {
+				clean_post_cache( $id );
+			}
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $id, 'orders' );
+			}
+			if ( function_exists( 'wc_get_container' ) && class_exists( '\\Automattic\\WooCommerce\\Caches\\OrderCache' ) ) {
+				wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->remove( $id );
+			}
 		}
 		delete_option( 'digitalisimo_subscriptions_ready' );
 		delete_transient( 'digitalisimo_subscriptions_not_ready' );
@@ -694,10 +719,14 @@ final class Modules {
 
 	/** admin-post de la salida de «detenido» por PayPal. */
 	public static function handle_paypal_manual() {
-		if ( ! current_user_can( 'activate_plugins' ) || ! current_user_can( 'manage_woocommerce' ) ) {
+		if ( ! self::can_manage_plugins() || ! current_user_can( 'manage_woocommerce' ) ) {
 			wp_die( esc_html__( 'No tienes permiso para cambiar suscripciones.', 'digitalisimo-store' ), 403 );
 		}
 		check_admin_referer( self::PAYPAL_ACTION );
+		if ( 'blocked' !== self::state( 'subscriptions' ) || false === strpos( self::reason( 'subscriptions' ), 'PayPal' ) ) {
+			// Sólo como salida de «detenido» por PayPal (un enlace viejo no cambia nada).
+			wp_die( esc_html__( 'Suscripciones no está detenido por PayPal: no hay nada que cambiar.', 'digitalisimo-store' ), 409 );
+		}
 		self::subscriptions_paypal_to_manual();
 		wp_safe_redirect( add_query_arg( array( 'page' => Admin::SLUG ), admin_url( 'admin.php' ) ) );
 		exit;
@@ -736,7 +765,8 @@ final class Modules {
 		// ¿Trabajaba? (cargado en esta petición o, en otro sitio de la red, encendido y despierto). Si no, no hay apagado
 		// que medir: al volver será como un primer encendido (sólo se lista).
 		$was     = null !== self::$was ? self::$was : ( self::is_enabled( 'subscriptions' ) ? self::state( 'subscriptions' ) : 'off' );
-		$running = self::is_loaded( 'subscriptions' ) || 'on' === $was;
+		// Sólo por el estado del sitio (is_loaded() es de la petición: en una red, otro sitio pudo estar detenido).
+		$running = 'on' === $was;
 		delete_option( 'woocommerce_subscriptions_is_active' );
 		delete_option( 'rewrite_rules' );
 		// La hora del apagado: al volver se pone al día sólo lo que venció desde ahora (lo de antes se le pregunta al dueño).

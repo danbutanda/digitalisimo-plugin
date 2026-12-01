@@ -70,24 +70,48 @@ final class Runtime {
 
 	/**
 	 * El pedido que se está pagando en «Pagar pedido», o 0: la página clásica (`order-pay`) o la ruta de la Store API
-	 * `wc/store/v1/checkout/{id}` (ahí no hay variable de consulta y, sin esto, las reglas mirarían el carrito de la
-	 * sesión en lugar del pedido).
+	 * `wc/store/v1/checkout/{id}` (ahí no hay variable de consulta; sin esto, las reglas mirarían el carrito de la sesión).
+	 * Sólo con la clave del pedido (`key`) válida: un ID cualquiera en la URL no cambia las reglas de un carrito.
 	 *
+	 * @param string|null $route Ruta REST (por omisión, la de esta petición).
+	 * @param string|null $key   Clave enviada (por omisión, la de esta petición).
 	 * @return int
 	 */
-	public static function paying_order_id() {
-		$order_id = function_exists( 'get_query_var' ) ? absint( get_query_var( 'order-pay' ) ) : 0;
-		if ( $order_id ) {
+	public static function paying_order_id( $route = null, $key = null ) {
+		if ( null === $route ) {
+			$route = isset( $GLOBALS['wp'] ) && is_object( $GLOBALS['wp'] ) && isset( $GLOBALS['wp']->query_vars['rest_route'] ) ? (string) $GLOBALS['wp']->query_vars['rest_route'] : '';
+		}
+		$order_id = 0;
+		if ( preg_match( '#^/wc/store(?:/v\d+)?/checkout/(\d+)/?$#', (string) $route, $m ) ) {
+			$order_id = absint( $m[1] );
+		} elseif ( function_exists( 'get_query_var' ) ) {
+			$order_id = absint( get_query_var( 'order-pay' ) );
+		}
+		if ( ! $order_id || ! function_exists( 'wc_get_order' ) ) {
+			return 0;
+		}
+		$order = wc_get_order( $order_id );
+		if ( ! $order || ! is_callable( array( $order, 'get_order_key' ) ) ) {
+			return 0;
+		}
+		$key = null === $key ? self::request_key() : (string) $key;
+		if ( '' !== $key && hash_equals( (string) $order->get_order_key(), $key ) ) {
 			return $order_id;
 		}
-		$route = isset( $GLOBALS['wp']->query_vars['rest_route'] ) ? (string) $GLOBALS['wp']->query_vars['rest_route'] : '';
-		if ( '' === $route && isset( $_SERVER['REQUEST_URI'] ) ) {
-			$route = (string) wp_unslash( $_SERVER['REQUEST_URI'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sólo se compara con la ruta.
+		// Sin clave, sólo si el pedido es de quien tiene la sesión iniciada (como lo deja pagar WooCommerce).
+		$owner = is_callable( array( $order, 'get_customer_id' ) ) ? (int) $order->get_customer_id() : 0;
+		return $owner > 0 && function_exists( 'get_current_user_id' ) && get_current_user_id() === $owner ? $order_id : 0;
+	}
+
+	/** La clave del pedido que trae la petición (la página de pago la lleva en la URL; la Store API, en el cuerpo). */
+	private static function request_key() {
+		foreach ( array( $_GET, $_POST ) as $source ) { // phpcs:ignore WordPress.Security.NonceVerification -- sólo se compara con la clave del pedido.
+			if ( isset( $source['key'] ) && is_string( $source['key'] ) ) {
+				return sanitize_text_field( wp_unslash( $source['key'] ) );
+			}
 		}
-		if ( preg_match( '#/wc/store(?:/v\d+)?/checkout/(\d+)(?:[/?]|$)#', rawurldecode( $route ), $m ) ) {
-			return absint( $m[1] );
-		}
-		return 0;
+		$body = function_exists( 'defined' ) && defined( 'REST_REQUEST' ) && REST_REQUEST ? json_decode( (string) file_get_contents( 'php://input' ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- el cuerpo JSON de la Store API.
+		return is_array( $body ) && isset( $body['key'] ) && is_string( $body['key'] ) ? sanitize_text_field( $body['key'] ) : '';
 	}
 
 	/**
