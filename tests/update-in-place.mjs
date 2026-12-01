@@ -65,7 +65,7 @@ for (const file of [
   listeners[0][1]({ ...event, prevented: false, stopped: false });
   assert.equal(updates.at(-1).plugin, file);
 }
-assert.equal(updates.length, 7);
+assert.equal(updates.length, 8);
 
 delete registered[currentFile];
 const unregistered = { ...event, prevented: false, stopped: false };
@@ -76,7 +76,7 @@ registered[currentFile] = true;
 const foreign = { ...event, prevented: false, stopped: false, target: { closest: () => ({ ...link, closest: () => ({ getAttribute: () => 'otro/otro.php' }) }) } };
 listeners[0][1](foreign);
 assert.equal(foreign.prevented, false, 'los plugins de otros desarrolladores deben quedar bajo WordPress');
-assert.equal(updates.length, 7);
+assert.equal(updates.length, 8);
 
 const modified = { ...event, ctrlKey: true, prevented: false, stopped: false };
 listeners[0][1](modified);

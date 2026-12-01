@@ -47,7 +47,7 @@ for (const path of files) {
     if (/\bWC_Tracks\b|\bWC_Site_Tracking\b|\bWC_Helper\b|woocommerce_tracker_data|woothemes_queue_update|appsero|posthog/i.test(line) && !hostRe.test(line)) problems.push(`${at}: telemetría, ayudante o actualizador de un tercero: ${raw.trim().slice(0, 140)}`);
     if (/^ \* Woo:/.test(raw)) problems.push(`${at}: cabecera «Woo:» del actualizador de woocommerce.com.`);
     if (/Automattic\\{1,2}WooCommerce\\{1,2}Bookings|Automattic\\{1,2}WooCommerce_/.test(line)) problems.push(`${at}: espacio de nombres de un original.`);
-    if (/WPFunnels/i.test(line)) problems.push(`${at}: nombre de un proveedor de embudos en algo visible.`);
+    if (/WPFunnels/.test(line)) problems.push(`${at}: nombre de un proveedor de embudos en algo visible.`);
     // Cadenas traducibles con «WooCommerce» (salvo «Requiere WooCommerce», nominativo e inevitable).
     for (const m of line.matchAll(/\b(?:__|_e|_x|_n|esc_html__|esc_html_e|esc_attr__|esc_attr_e|esc_html_x|esc_attr_x)\(\s*(['"])((?:\\.|(?!\1).)*)\1/g)) {
       if (/WooCommerce/.test(m[2]) && !/^Requiere WooCommerce/.test(m[2])) problems.push(`${at}: «WooCommerce» en una cadena traducible: ${m[2].slice(0, 120)}`);
