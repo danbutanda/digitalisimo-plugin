@@ -94,7 +94,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const inSections = Object.values(st.pages).reduce((n, p) => n + p.images.length, 0);
         check(`D12-${biz}`, 0 === inSections, `${biz}: con sólo logos subidos como fotos (caso danielbutanda.com), ninguna sección lleva un logo`, JSON.stringify(Object.fromEntries(Object.entries(st.pages).map(([k, p]) => [k, p.images]))));
       } else check(`D2b-${biz}`, 0 === st.unused.length, `${biz}: todas las fotos que subió la persona se usan`, `sin usar ${JSON.stringify(st.unused)}`);
-      check(`D3-${biz}`, st.kit > 0 && st.kit !== st.base.kit && 'publish' !== st.kit_status, `${biz}: un kit global NUEVO para este sitio, sin activar hasta publicar (kit ${st.kit}, el del sitio ${st.base.kit}, estado ${st.kit_status})`);
+      check(`D3-${biz}`, st.kit > 0 && st.kit !== st.base.kit && st.active_kit !== st.kit, `${biz}: un kit global NUEVO para este sitio, sin activar hasta publicar (kit ${st.kit}, el del sitio ${st.base.kit}, activo ${st.active_kit})`);
       check(`D3b-${biz}`, st.old_kit_same && st.active_kit === st.base.kit, `${biz}: el kit que ya tenía el sitio sigue igual y activo mientras es borrador`);
       // Vista previa de cada página (como la persona).
       const prev = {};

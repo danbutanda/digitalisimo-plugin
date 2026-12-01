@@ -159,6 +159,11 @@ function digi_sd_stats() {
 function digi_sd_reset() {
 	global $wpdb;
 	$build = get_option( 'digitalisimo_ai_site_build', array() );
+	// Primero el kit de antes como activo: Elementor no deja borrar el kit activo (wp_die).
+	$base0 = get_option( 'digi_sd_base', array() );
+	if ( ! empty( $base0['kit'] ) ) {
+		update_option( 'elementor_active_kit', (int) $base0['kit'] );
+	}
 	$ids   = $wpdb->get_col( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_digitalisimo_ai_site'" );
 	foreach ( $ids as $id ) {
 		wp_delete_post( (int) $id, true );

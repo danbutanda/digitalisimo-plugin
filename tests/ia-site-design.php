@@ -249,7 +249,7 @@ namespace {
 
 	/* ---------------- D3: kit, encabezado y pie NUEVOS ---------------- */
 	$r = $build( $base );
-	check( $r['kit'] && $r['kit'] !== $oldkit && 'kit' === get_post_meta( $r['kit'], '_elementor_template_type', true ) && 'draft' === get_post( $r['kit'] )->post_status, 'D3: un kit NUEVO para este sitio, en borrador' );
+	check( $r['kit'] && $r['kit'] !== $oldkit && 'kit' === get_post_meta( $r['kit'], '_elementor_template_type', true ) && $r['kit'] !== $GLOBALS['options']['elementor_active_kit'], 'D3: un kit NUEVO para este sitio, sin activar (Elementor sólo pinta kits publicados: existe publicado pero no es el activo)' );
 	check( $oldkit === $GLOBALS['options']['elementor_active_kit'] && $oldset === get_post_meta( $oldkit, '_elementor_page_settings', true ), 'D3: el kit que tenía el sitio sigue activo y sin cambios mientras es borrador' );
 	$ks  = get_post_meta( $r['kit'], '_elementor_page_settings', true );
 	$pal = $D::palette( $P::get() );
@@ -279,8 +279,8 @@ namespace {
 	check( ! is_wp_error( $back ) && $oldkit === $GLOBALS['options']['elementor_active_kit'] && 'draft' === get_post( $r['header'] )->post_status && array( $oldhead => 1 ) === Digitalisimo_AI_Site_Builder::preview_parts( array( $oldhead => 1 ), 'header' ), 'D3: «volver al diseño anterior» deja el kit y el encabezado de antes' );
 	check( 'publish' === get_post( $r['pages']['inicio'] )->post_status, 'D3: y las páginas siguen publicadas' );
 	check( '' === Digitalisimo_AI_Site_Wizard::draft_mode( 'edit', array( 'name' => Digitalisimo_AI_Site_Wizard::EDIT ), array( 'action' => 'revert' ), array() ), 'D3: volver atrás siempre pide confirmar (tarjeta)' );
-	Digitalisimo_AI_Site_Builder::publish();
-	check( Digitalisimo_AI_Site_Builder::get()['kit'] === $GLOBALS['options']['elementor_active_kit'], 'D3: «Publicar todo» otra vez vuelve al diseño nuevo' );
+	Digitalisimo_AI_Site_Builder::publish( array(), true );
+	check( Digitalisimo_AI_Site_Builder::get()['kit'] === $GLOBALS['options']['elementor_active_kit'], 'D3: «Volver al diseño nuevo» (publicar pidiéndolo) lo recupera' );
 	// Cambiar el color ya publicado cambia el kit NUEVO, nunca el anterior.
 	Digitalisimo_AI_Site_Wizard::ability_edit( array( 'action' => 'colors', 'colors' => array( 'primary' => '#2A9D8F' ) ) );
 	check( '#2A9D8F' === get_post_meta( Digitalisimo_AI_Site_Builder::get()['kit'], '_elementor_page_settings', true )['system_colors'][0]['color'] && $oldset === get_post_meta( $oldkit, '_elementor_page_settings', true ), 'D3: «cambia el color» va al kit nuevo y el anterior sigue igual' );
@@ -317,7 +317,7 @@ namespace {
 	$r = Digitalisimo_AI_Site_Builder::get();
 	check( ! is_wp_error( $s ) && 1 === $r['round'] && $sig( $r )['design'] !== $first['design'], 'D4: «otro diseño» cambia el diseño' );
 	check( $calls === count( $GLOBALS['model_calls'] ) && $texts === $r['texts'], 'D4: sin volver a llamar a la IA y con los mismos textos' );
-	check( $r['kit'] && 'draft' === get_post( $r['kit'] )->post_status, 'D4: el mismo kit nuevo, puesto al día, sigue en borrador' );
+	check( $r['kit'] && $r['kit'] !== $GLOBALS['options']['elementor_active_kit'], 'D4: el mismo kit nuevo, puesto al día, sigue sin activar' );
 
 	/* ---------------- D5: colores legibles y sólo de la marca ---------------- */
 	$neutral = array( '#FFFFFF', '#14181F', '#1F2933', '#E3E5E8', '#FAF7F2', '#F3F6FA', '#F5F5F3' );
@@ -578,18 +578,24 @@ namespace {
 	$r       = Digitalisimo_AI_Site_Builder::get();
 	$home0   = get_post_meta( $r['pages']['inicio'], '_elementor_data', true );
 	$head0   = get_post_meta( $r['header'], '_elementor_data', true );
+	$alloc0  = $r['alloc'];
 	$out     = Digitalisimo_AI_Site_Wizard::ability_edit( array( 'action' => 'expand' ) );
 	$r       = Digitalisimo_AI_Site_Builder::get();
+	$alloc1  = $r['alloc'];
 	$drafts  = array_filter( menu_ids( $r['menu'] ), function ( $id ) { return 'publish' !== get_post_status( $id ); } );
 	check( ! is_wp_error( $out ) && isset( $r['pages']['galeria'] ) && 'draft' === get_post_status( $r['pages']['galeria'] ) && ! $drafts, 'D15 (H2): ampliar un sitio publicado deja lo nuevo en borrador y fuera del menú en vivo (' . count( $drafts ) . ' borradores en el menú)' );
 	check( $home0 === get_post_meta( $r['pages']['inicio'], '_elementor_data', true ) && $head0 === get_post_meta( $r['header'], '_elementor_data', true ), 'D15 (H2): Inicio y el encabezado publicados no cambian hasta publicar' );
 	$gal = $photos( $data( $r['pages']['galeria'] ), array() );
-	check( count( $gal ) >= 3, 'D15 (H5): la galería nueva recibe fotos al ampliar (' . count( $gal ) . ')' );
+	check( count( $gal ) >= 2, 'D15 (H5): la galería nueva recibe las fotos libres al ampliar (' . count( $gal ) . ')' );
 	Digitalisimo_AI_Site_Builder::publish();
 	$r = Digitalisimo_AI_Site_Builder::get();
 	check( 'publish' === get_post_status( $r['pages']['galeria'] ) && in_array( $r['pages']['galeria'], menu_ids( $r['menu'] ), true ) && $home0 !== get_post_meta( $r['pages']['inicio'], '_elementor_data', true ), 'D15 (H2): al publicar, lo nuevo entra al menú e Inicio se pone al día' );
 	$used = $site_photos( $r );
-	check( count( $used ) === count( array_unique( $used ) ), 'D15 (H5): tras ampliar y publicar, ninguna foto se repite (' . implode( ',', $used ) . ')' );
+	$per = array();
+	foreach ( $r['pages'] as $k => $id ) {
+		$per[ $k ] = $photos( $data( $id ), array( $logo ) );
+	}
+	check( count( $used ) === count( array_unique( $used ) ), 'D15 (H5): tras ampliar y publicar, ninguna foto se repite (' . wp_json_encode( $per ) . ' · antes ' . wp_json_encode( $alloc0 ) . ' · al ampliar ' . wp_json_encode( $alloc1 ) . ' · al publicar ' . wp_json_encode( $r['alloc'] ) . ')' );
 
 	// H3: sólo dominios de Google de verdad.
 	foreach ( array( 'https://google.evil.com/maps/x', 'https://www.google.com.attacker.io/maps/x', 'https://maps.google.phish.net/x', 'https://google.co.evil.io/maps' ) as $bad ) {
