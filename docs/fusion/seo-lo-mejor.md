@@ -101,7 +101,7 @@ L (una semana o más).
 | 5 | **Formas de palabra y keywords adicionales**: plurales y género, y cada keyword secundaria analizada | «Plomero en Monterrey» debe encontrar «plomeros»; las secundarias ya se guardan y no se usan | S–M |
 | 6 | **Varias sucursales**: cada una con dirección, horario, teléfono y mapa sin clave, en su página y en el schema | Negocios con varias sucursales (clínicas, refaccionarias, franquicias) | L |
 | 7 | **IndexNow sin IA Tools** | Es gratis y hoy sólo funciona si IA Tools está instalado | S |
-| 8 | **Exportar redirecciones a `.htaccess`** (LiteSpeed y OpenLiteSpeed, también Apache) | Para sitios grandes o al cambiar de dominio; Yoast Premium lo tiene. Nuestros servidores usan OpenLiteSpeed (decisión del 2026-12-01: sin otros formatos) | S |
+| 8 | **Exportar redirecciones a `.htaccess`** (LiteSpeed y OpenLiteSpeed, también Apache) | Para sitios grandes o al cambiar de dominio; Yoast Premium lo tiene. Nuestros servidores usan OpenLiteSpeed 1.8.5 (decisión del 2026-12-01: sin otros formatos). Pendiente: ver «Exportar a .htaccess: pendiente» | M |
 | 9 | **Importador de Schema Pro y Schema Premium** a plantillas con condiciones (`seo_schema_templates`) | Sitios que usaban esos plugins pierden su schema al retirarlos | M |
 | 10 | **Search Console dentro de WordPress** (consultas, posiciones, inspección de URL) | Lo que más pide un dueño para ver resultados; requiere OAuth y un proyecto de Google del sitio (confirmar con el dueño, D-0060) | L |
 
@@ -187,5 +187,29 @@ fila del roadmap, y se escribe primero la prueba que falla.
 | Fase | Estado |
 |---|---|
 | 1 | Implementada en la rama `seo/lo-mejor` (fila del roadmap con `1.0.270`): `Digitalisimo_Integrations_Yoast_Import` en SEO → Importar y en la pestaña Importar de la red; `import_legacy()` pasa cada contenido de Yoast por el mismo mapeo, así que «Migrar» ya trae todas las metas de cada contenido. Migración todavía deja Yoast activo cuando hay términos, verificación, base de categorías o Premium (`yoast_gaps()`): retirarlo es la fase 2b, porque borra plugins y necesita su revisión crítica |
-| 2 | Implementada en la rama `seo/fase-2` (fila del roadmap con `@NEXT_SEO@`): `Digitalisimo_Integrations_SEOPress_Import` en SEO → Importar y en la pestaña Importar de la red, con las mismas reglas que el de Yoast (cola por lotes con cerrojo, huella por contenido y término, nunca pisa lo editado, robots sólo cuenta como decisión si vale 1, datos viejos con SEOPress desactivado, informe); sus redirecciones (`seopress_404`) y las propias de cada contenido y término entran activas sólo si SEOPress las servía y van a este sitio, y las dudosas o hacia otro dominio entran inactivas con nota. IndexNow pasa a `Digitalisimo_Integrations_IndexNow`, que funciona sin IA Tools (pantalla en SEO → Indexación → IndexNow). SEO → Redirecciones exporta las reglas activas como texto para el `.htaccess` (LiteSpeed y OpenLiteSpeed, compatible con Apache): sólo destinos fijos (sin capturas), con 301 y 302, nunca en el escritorio, el acceso, la REST ni la ruta privada, sin cadenas ni bucles, y sólo RewriteEngine, RewriteCond y RewriteRule con R, L, NE y NC; lo demás se queda en WordPress con su motivo (revisión 1 de la fase 2). `import_legacy()` («Migrar») todavía no trae SEOPress: es parte de la fase 2b |
+| 2 | Implementada en la rama `seo/fase-2` (fila del roadmap con `@NEXT_SEO@`): `Digitalisimo_Integrations_SEOPress_Import` en SEO → Importar y en la pestaña Importar de la red, con las mismas reglas que el de Yoast (cola por lotes con cerrojo, huella por contenido y término, nunca pisa lo editado, robots sólo cuenta como decisión si vale 1, datos viejos con SEOPress desactivado, informe); sus redirecciones (`seopress_404`) y las propias de cada contenido y término entran activas sólo si SEOPress las servía y van a este sitio, y las dudosas o hacia otro dominio entran inactivas con nota. IndexNow pasa a `Digitalisimo_Integrations_IndexNow`, que funciona sin IA Tools (pantalla en SEO → Indexación → IndexNow). La exportación de redirecciones a `.htaccess` salió de esta versión (revisión 2; ver «Exportar a .htaccess: pendiente»). `import_legacy()` («Migrar») todavía no trae SEOPress: es parte de la fase 2b |
 | 2b–5 | Pendientes |
+
+## Exportar a .htaccess: pendiente
+
+Salió de la fase 2 por decisión del 2026-12-01 (revisión 2 de la rama `seo/fase-2`): sin pantalla, botón ni texto. El
+código puro (`Digitalisimo_Integrations_Redirections::server_rules()`, `server_line()` y `server_skip_labels()`) se
+quedó sin nada que lo llame y su prueba vive fuera de la CI, en `tests/pendientes/seo-redirect-export.php`. Se retoma
+cuando se pueda probar en un OpenLiteSpeed real de staging (producción sirve OpenLiteSpeed 1.8.5; Apache está instalado
+pero apagado).
+
+Ya resuelto en la revisión 1: sólo destinos fijos (una captura podía llevar CR LF a `Location`), exclusiones del
+escritorio, `wp-login.php`, la REST, XML-RPC y la ruta privada, cadenas y bucles contra todas las reglas activas, regex
+sólo sin barra final y sólo `RewriteEngine`, `RewriteCond` y `RewriteRule` con `R=301/302`, `L`, `NE` y `NC`.
+
+Falta (revisión 2):
+
+| Gravedad | Hallazgo | Arreglo propuesto |
+|---|---|---|
+| Alto | Una regla que casa con `index.php` redirige todo el sitio en la segunda pasada de mod_rewrite, tras `RewriteRule . /index.php` de WordPress (por ejemplo «termina en .php» → /); las condiciones de REST y acceso no protegen en esa pasada | Dejar en WordPress cualquier patrón que case con `index.php` |
+| Alto | Las reglas alcanzan archivos reales: subidas, `wp-comments-post.php`, `wp-cron.php`, `.well-known/acme-challenge` | `RewriteCond %{REQUEST_FILENAME} !-f` y `!-d` antes de cada regla |
+| Alto (red) | Sin `HTTP_HOST` ni prefijo de carpeta, las reglas de un subsitio afectan a todos los sitios de la red | Condición de host y carpeta por sitio, o no ofrecerla en redes |
+| Medio | Una regla exportada tapa a otra que se queda en WordPress y allí gana (410 exacta frente a «empieza por», regex reciente frente a prefijo antiguo, exacta programada) | Exportar sólo si ninguna regla que se queda en WordPress puede ganarle a la misma petición |
+| Medio | No se probó en OpenLiteSpeed real (escape `\%` en el destino) | Prueba en staging con OpenLiteSpeed 1.8.5 |
+| Bajo | Costo cuadrático de la detección de cadenas (2000 reglas: 3,8 s); destino relativo frente a `home_url()`; origen duplicado con `NC`; ruta privada no ASCII; «(1 reglas)» | — |
+
