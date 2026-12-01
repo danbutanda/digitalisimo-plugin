@@ -124,8 +124,8 @@ check( ! isset( $y::map_options( array( 'titles' => array( 'breadcrumbs-home' =>
 $r = $y::map_redirection( array( 'origin' => 'vieja-pagina', 'url' => 'nueva-pagina', 'type' => 301, 'format' => 'plain' ), '/', true );
 check( array( array( 'pattern' => 'vieja-pagina', 'comparison' => 'exact', 'ignore' => '' ) ) === $r['sources'] && '/nueva-pagina/' === $r['url_to'] && 301 === $r['header_code'] && 'yoast' === $r['origin'] && 'yoast:' . md5( 'plain|vieja-pagina' ) === $r['import_key'], 'Redirección simple: ' . json_encode( $r ) );
 $rx = $y::map_redirection( array( 'origin' => '^/blog/(.*)$', 'url' => '/articulos/$1', 'type' => '302', 'format' => 'regex' ), '/', true );
-check( '^blog/(.*)$' === $rx['sources'][0]['pattern'] && 'regex' === $rx['sources'][0]['comparison'] && '/articulos/$1' === $rx['url_to'] && 302 === $rx['header_code'], 'Una regex con ^/ se adapta a las rutas sin barra inicial: ' . json_encode( $rx ) );
-check( '^x/(.*)' === $y::map_redirection( array( 'origin' => '^\/x/(.*)', 'url' => 'y', 'type' => 301, 'format' => 'regex' ) )['sources'][0]['pattern'], 'Una regex con ^\/ al inicio también se adapta.' );
+check( '^blog(?:/(.*))?$' === $rx['sources'][0]['pattern'] && 'regex' === $rx['sources'][0]['comparison'] && '/articulos/$1' === $rx['url_to'] && 302 === $rx['header_code'], 'Una regex con ^/ se adapta a las rutas sin barra inicial: ' . json_encode( $rx ) );
+check( '^x(?:/(.*)|$)' === $y::map_redirection( array( 'origin' => '^\/x/(.*)', 'url' => 'y', 'type' => 301, 'format' => 'regex' ) )['sources'][0]['pattern'], 'Una regex con ^\/ al inicio también se adapta.' );
 $gone = $y::map_redirection( array( 'origin' => 'borrada', 'url' => 'algo', 'type' => 410, 'format' => 'plain' ) );
 check( 410 === $gone['header_code'] && '' === $gone['url_to'], 'Un 410 no lleva destino.' );
 check( null === $y::map_redirection( array( 'origin' => 'a', 'url' => 'b', 'type' => 418, 'format' => 'plain' ) ) && null === $y::map_redirection( array( 'origin' => '', 'url' => 'b', 'type' => 301 ) ) && null === $y::map_redirection( array( 'origin' => 'a', 'url' => '', 'type' => 301 ) ), 'Código, origen o destino inválidos no se importan.' );
@@ -205,6 +205,7 @@ check( 'inactive' === $y::map_redirection( array( 'origin' => '^/otra/blog/(.*)'
 $m10 = $rgx( '^/buscar/\?q=(.*)$', '/?s=$1' );
 check( 'active' === $m10['status'] && $hit( $m10, 'buscar?q=tubo', $c ) && 'tubo' === $c[1], 'Una regex con la query coincide con «ruta?query»: ' . json_encode( $m10 ) );
 check( 'inactive' === $rgx( '/$', '/x/' )['status'], 'Una regex que queda vacía al traducirse entra inactiva.' );
+check( 'active' === $rgx( '^/(en|fr)/(.*)$', '/$2' )['status'] && 'active' === $rgx( '^/[a|b]/x', '/y/' )['status'], 'Una alternativa dentro de un grupo o una clase no es dudosa (sólo la de primer nivel).' );
 check( 'active' === $rgx( '^/(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)$', '/x/$10' )['status'], 'Las referencias de dos dígitos cuentan como tales.' );
 
 // N5. Con Yoast inactivo no se importa ningún ajuste, tampoco los que el sitio nunca guardó (pueden ser viejos).
