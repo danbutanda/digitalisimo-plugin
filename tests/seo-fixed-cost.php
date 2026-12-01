@@ -32,7 +32,7 @@ const DIGI_LAZY = array(
 	'Digitalisimo_Integrations_SEO_Feed', 'Digitalisimo_Integrations_Video', 'Digitalisimo_Integrations_URL_Bases',
 	'Digitalisimo_Integrations_Product_Identifiers', 'Digitalisimo_Integrations_SEO_Abilities', 'Digitalisimo_Integrations_SEO_Abilities_Write',
 	'Digitalisimo_Integrations_Brand_Check', 'Digitalisimo_Integrations_Site_Analysis', 'Digitalisimo_Integrations_SEO_Cleanup',
-	'Digitalisimo_Integrations_Robots', 'Digitalisimo_Integrations_SEO_AI_Crawler_Tools', 'Digitalisimo_Integrations_SEO_AI',
+	'Digitalisimo_Integrations_Robots', 'Digitalisimo_Integrations_SEO_AI_Crawler_Tools', 'Digitalisimo_Integrations_IndexNow', 'Digitalisimo_Integrations_SEO_AI',
 	'Digitalisimo_Integrations_SEO_AI_Crawler_Verifier', 'Digitalisimo_Integrations_SEO_AI_Audit_Tools', 'Digitalisimo_Integrations_SEO_AI_LLMS_Tools',
 	'Digitalisimo_Integrations_SEO_AI_IndexNow_Tools', 'Digitalisimo_Integrations_SEO_AI_Referral_Tools', 'Digitalisimo_Integrations_SEO_AI_Entities_Tools',
 	'Digitalisimo_Integrations_Editorial', 'Digitalisimo_Admin_UI',
@@ -144,6 +144,14 @@ foreach ( $expected as $class => $entry ) foreach ( $entry['hooks'] as $h ) if (
 if ( $current !== $expected ) fail( 'includes/lazy-hooks.php no corresponde a los init() de los módulos: regenéralo con php tests/seo-fixed-cost.php --write.' );
 foreach ( $runs as $ctx => $run ) foreach ( (array) $run['parity'] as $class => $diff ) fail( "En $ctx, $class registra con el arranque otra cosa que con init(): $diff" );
 
+// IndexNow sin IA Tools: con IndexNow encendido el arranque registra el envío en todos los contextos, con y sin IA Tools.
+foreach ( $runs as $ctx => $run ) {
+	$hooks = array_map( function( $h ) { return $h[1] . ' ' . $h[2]; }, (array) ( $run['indexnow'] ?? array() ) );
+	foreach ( array( 'save_post Digitalisimo_Integrations_IndexNow::queue_post', 'digitalisimo_seo_ai_indexnow Digitalisimo_Integrations_IndexNow::send', 'template_redirect Digitalisimo_Integrations_IndexNow::endpoint' ) as $need ) {
+		if ( ! in_array( $need, $hooks, true ) ) fail( "En $ctx (" . ( DIGI_CONTEXTS[ $ctx ]['ia'] ? 'con' : 'sin' ) . " IA Tools) el arranque no registra IndexNow: falta $need." );
+	}
+}
+
 // 3. Mapa del autoloader completo.
 foreach ( $runs as $run ) { foreach ( (array) $run['map_errors'] as $e ) fail( $e ); break; }
 
@@ -187,7 +195,8 @@ function digi_child( $seo, $ctx ) {
 	function plugin_dir_path( $f ) { return dirname( $f ) . '/'; } function plugin_dir_url( $f ) { return 'https://sitio.test/wp-content/plugins/' . basename( dirname( $f ) ) . '/'; }
 	function plugin_basename( $f ) { return basename( dirname( $f ) ) . '/' . basename( $f ); }
 	function wp_normalize_path( $p ) { return str_replace( '\\', '/', (string) $p ); }
-	function get_option( $k, $d = false ) { return 'digitalisimo_integrations_options' === $k ? array( 'enable_seo' => 1 ) : $d; }
+	// IndexNow encendido: sus ganchos se registran también sin IA Tools (fase 2 de docs/fusion/seo-lo-mejor.md).
+	function get_option( $k, $d = false ) { return 'digitalisimo_integrations_options' === $k ? array( 'enable_seo' => 1, 'seo_ai_indexnow_enabled' => 1 ) : $d; }
 	function get_site_option( $k, $d = false ) { return $d; }
 	function get_transient() { return false; } function get_site_transient() { return false; }
 	// Sólo cuentan las lecturas del puente (la del actualizador compartido es de la rama de los actualizadores).
@@ -252,5 +261,6 @@ function digi_child( $seo, $ctx ) {
 		}
 	}
 
-	echo 'DIGI-JSON ' . json_encode( array( 'loaded' => $loaded, 'loaded_kb' => (int) round( $kb / 1024 ), 'init' => $init, 'parity' => $parity, 'map_errors' => $errors, 'bridge_header_reads' => $GLOBALS['digi_header_reads'], 'boot_hooks' => count( $boot_hooks ) ) ) . "\n";
+	$indexnow = array_values( array_filter( $boot_hooks, function( $h ) { return 0 === strpos( $h[2], 'Digitalisimo_Integrations_IndexNow::' ); } ) );
+	echo 'DIGI-JSON ' . json_encode( array( 'indexnow' => $indexnow, 'loaded' => $loaded, 'loaded_kb' => (int) round( $kb / 1024 ), 'init' => $init, 'parity' => $parity, 'map_errors' => $errors, 'bridge_header_reads' => $GLOBALS['digi_header_reads'], 'boot_hooks' => count( $boot_hooks ) ) ) . "\n";
 }
