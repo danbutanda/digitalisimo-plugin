@@ -65,6 +65,7 @@ $edited = $y::map_post( $meta, array( 'title' => 'Mío', 'keywords' => 'propia',
 foreach ( array( 'title', 'keywords', 'noindex', 'nofollow', 'schema_type', 'social_title', 'primary_category' ) as $key ) check( ! isset( $edited['set'][ $key ] ), 'Nunca se pisa lo editado: ' . $key );
 check( ! isset( $y::map_post( array( '_yoast_wpseo_meta-robots-noindex' => '1' ), array( 'robots' => array( 'noindex' ) ), $ctx )['set']['noindex'] ), 'Los robots de una importación anterior también son una decisión tomada.' );
 check( array() === $y::map_post( array( '_yoast_wpseo_meta-robots-noindex' => '2', '_yoast_wpseo_is_cornerstone' => 'false' ), array(), $ctx )['set'], '«Indexar» explícito y un cornerstone en false no escriben nada.' );
+check( array() === $y::map_post( array( '_yoast_wpseo_meta-robots-nofollow' => '1', '_yoast_wpseo_meta-robots-adv' => 'noarchive' ), array( 'nofollow' => '1' ), $ctx )['set'], 'Una importación anterior que sólo trajo nofollow no se repite (idempotente).' );
 $tw = $y::map_post( array( '_yoast_wpseo_twitter-title' => 'Solo X', '_yoast_wpseo_twitter-image' => 'https://sitio.test/x.jpg' ), array(), $ctx );
 check( 'Solo X' === $tw['set']['social_title'] && 'https://sitio.test/x.jpg' === $tw['set']['social_image'] && ! in_array( 'twitter_differs', $tw['notes'], true ), 'Sin datos de Facebook se usan los de X.' );
 check( 'FAQPage' === $y::map_post( array( '_yoast_wpseo_schema_page_type' => 'FAQPage', '_yoast_wpseo_schema_article_type' => 'Article' ), array(), $ctx )['set']['schema_type'], 'Una página de preguntas frecuentes gana al artículo.' );
@@ -161,7 +162,9 @@ class WP_Error { public function __construct( $c = '', $m = '' ) {} }
 function update_meta_cache() {}
 function get_option( $key, $default = false ) { return $GLOBALS['opt'][ $key ] ?? $default; }
 function esc_url_raw( $url ) { return preg_match( '#^https?://#', (string) $url ) ? (string) $url : ''; }
-function sanitize_textarea_field( $s ) { return trim( strip_tags( (string) $s ) ); }
+/** Como en WordPress: sin etiquetas y sin octetos «%xx» (lo que rompía %description% al importar). */
+function sanitize_textarea_field( $s ) { $s = strip_tags( (string) $s ); while ( preg_match( '/%[a-f0-9]{2}/i', $s, $m ) ) $s = str_replace( $m[0], '', $s ); return trim( $s ); }
+function sanitize_text_field( $s ) { return preg_replace( '/[\r\n\t ]+/', ' ', sanitize_textarea_field( $s ) ); }
 function get_post_status( $id ) { return 'publish'; }
 function get_permalink( $id ) { return 'https://sitio.test/entrada-' . $id . '/'; }
 function home_url( $path = '' ) { return 'https://sitio.test' . $path; }
@@ -206,5 +209,15 @@ $job = array( 'cursor' => 0, 'done' => array(), 'notes' => array(), 'refresh' =>
 check( true === $y::phase_redirections( $job ), 'Las redirecciones caben en un lote.' );
 check( isset( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|vieja' ) ] ) && '/nueva/' === $GLOBALS['saved'][ 'yoast:' . md5( 'plain|vieja' ) ]['url_to'] && 1 === $job['done']['redirections'] && isset( $job['notes']['redirect_invalid'] ), 'La fase de redirecciones importa las válidas e informa las inválidas: ' . json_encode( $job ) );
 check( 1 === Digitalisimo_Integrations_Redirections::$refreshed, 'El índice de redirecciones se rehace una vez al terminar.' );
+
+// Ajustes saneados con las reglas del formulario (las del importador de Rank Math, que comparten los dos importadores).
+require __DIR__ . '/../digitalisimo-seo/includes/class-settings.php';
+require __DIR__ . '/../digitalisimo-seo/includes/class-verification.php';
+$clean = Digitalisimo_Integrations_RankMath_Import::sanitize_options( array( 'seo_description_taxonomy' => '%description%', 'seo_title_post' => '%date(Y)% %category% %title%', 'seo_site_name' => 'Plomería <b>Sol</b>', 'noindex_authors' => 0 ), array() );
+check( '%description%' === $clean['seo_description_taxonomy'] && '%date(Y)% %category% %title%' === $clean['seo_title_post'], 'Las plantillas importadas conservan %description%, %date% y %category%: ' . json_encode( $clean, JSON_UNESCAPED_UNICODE ) );
+check( 'Plomería Sol' === $clean['seo_site_name'] && 0 === $clean['noindex_authors'], 'El resto de los ajustes se sanea como antes.' );
+$GLOBALS['pm'][8] = array( '_yoast_wpseo_title' => '%%title%% en %%category%%', '_yoast_wpseo_metadesc' => '%%date%% · %%category_description%%' );
+$y::import_post( 8, $ctx );
+check( '%title% en %category%' === $GLOBALS['pm'][8]['digitalisimo_seo_title'] && '%date% · %description%' === $GLOBALS['pm'][8]['digitalisimo_seo_description'], 'El título y la descripción de un contenido conservan sus variables al sanearse: ' . json_encode( $GLOBALS['pm'][8], JSON_UNESCAPED_UNICODE ) );
 
 echo "Importador de Yoast SEO: plantillas, contenidos, términos, ajustes, redirecciones y fases correctos.\n";

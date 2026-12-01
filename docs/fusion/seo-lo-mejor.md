@@ -181,3 +181,10 @@ fila del roadmap, y se escribe primero la prueba que falla.
 | **3** | Análisis en español: legibilidad, formas de palabra y keywords adicionales | `tests/seo-content-analysis.php` con textos en español de referencia |
 | **4** | Varias sucursales (página, shortcode, schema por sucursal, mapa sin clave) e importadores de Schema Pro y Schema Premium | Pruebas de schema por sucursal contra el vocabulario y de plantillas importadas |
 | **5** | Search Console en WordPress, alertas por correo, rol «Gestor SEO» | Sólo tras la confirmación del dueño para Google (D-0060) |
+
+## Estado
+
+| Fase | Estado |
+|---|---|
+| 1 | Implementada en la rama `seo/lo-mejor` (fila del roadmap con `@NEXT_SEO@`): `Digitalisimo_Integrations_Yoast_Import` en SEO → Importar y en la pestaña Importar de la red; `import_legacy()` pasa cada contenido de Yoast por el mismo mapeo, así que «Migrar» ya trae todas las metas de cada contenido. Migración todavía deja Yoast activo cuando hay términos, verificación, base de categorías o Premium (`yoast_gaps()`): retirarlo es la fase 2b, porque borra plugins y necesita su revisión crítica |
+| 2–5 | Pendientes |
