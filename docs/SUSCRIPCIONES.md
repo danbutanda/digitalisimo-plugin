@@ -205,10 +205,26 @@ y la opción `woocommerce_subscriptions_is_active`).
   las mismas reglas de antes: datos de 9.0 a 9.4.2; con suscripciones vivas de PayPal Standard o Reference no se ofrece;
   Regalos, All Products for Subscriptions y Descargas se dicen y hay que aceptarlo; se desactiva el original en su
   ámbito sin borrarlo y queda la marca para confirmar las tareas programadas en la carga siguiente. En una red con el
-  original activado en toda ella, sólo quien administra la red, confirmándolo, y con Tienda y el módulo encendidos en
-  cada sitio (antes se exigía el plugin activado en toda la red).
+  original activado en toda ella, sólo quien administra la red, confirmándolo, con Tienda y el módulo encendidos en cada
+  sitio activo y con datos que el módulo puede usar en cada uno (antes se exigía el plugin activado en toda la red); con
+  más de 500 sitios no se ofrece. Si el original sigue activo en otro ámbito, el cambio no se da por hecho.
+- **Detenido.** Encendido y sin el original, el módulo sólo se carga con datos que puede usar (9.0 a 9.4.2 y sin
+  suscripciones vivas de PayPal Standard o Reference), también si el original se desactivó a mano sin el botón. Si no,
+  queda «detenido» con su motivo en el aviso, en Digitalisimo → Tienda → Módulos y en el MCP. Lo comprobado se recuerda
+  por versión de datos (el motivo, diez minutos); encender el módulo lo vuelve a revisar.
 - **Apagar el módulo** hace lo que hacía desactivar el plugin (borra `woocommerce_subscriptions_is_active` y regenera las
-  direcciones de Mi cuenta) y, con suscripciones vivas, pide confirmarlo: dejarían de renovarse y de avisar.
+  direcciones de Mi cuenta) y, con suscripciones vivas, pide confirmarlo. Dormido no toca nada (esas opciones son del
+  original). Desactivar Tienda hace lo mismo con sus módulos cargados, y Plugins pide confirmarlo si hay suscripciones
+  vivas.
+- **Puesta al día** (`Resume`). Mientras el módulo está apagado, Action Scheduler da por fallidas las tareas que vencen
+  sin quien las atienda y no las repite. Al encenderlo, o al activar Tienda con él encendido, se reprograman las fechas
+  futuras con el programador del núcleo, y un cobro, un fin de prueba o un vencimiento que pasó sin tarea se programa
+  ya, escalonado (uno cada 30 segundos), por tandas de 50; las renovaciones manuales vuelven a programar su pedido
+  anticipado. Una renovación automática se cobra entonces, como si la tarea hubiera corrido tarde.
+- **El plugin aparte** `digitalisimo-subscriptions` (si alguien lo instaló a mano) cuenta como original: el módulo duerme,
+  Tienda no carga su clase de convivencia encima de la del plugin aparte, y el cambio en un clic lo desactiva.
+- **Copia renombrada:** Tienda lee la cabecera `Woo:` de todos los plugins activos (guardada mientras no cambie la lista
+  de activos), en cualquier carpeta.
 - **Compatibilidad declarada** con HPOS y el pago de bloques: la declara Tienda (WooCommerce sólo acepta el archivo de un
   plugin).
 - **Se queda igual:** el dominio de texto `digitalisimo-subscriptions` (su traducción es_MX revisada a mano está en
