@@ -70,6 +70,7 @@ function digitalisimo_integrations_classes() {
 		'Digitalisimo_Integrations_SEO_Audit_Hub'            => 'includes/class-seo-audit-hub.php',
 		'Digitalisimo_Integrations_SEO_AI_LLMS_Tools'        => 'includes/class-seo-ai-llms-tools.php',
 		'Digitalisimo_Integrations_SEO_AI_IndexNow_Tools'    => 'includes/class-seo-ai-indexnow-tools.php',
+		'Digitalisimo_Integrations_IndexNow'                 => 'includes/class-indexnow.php',
 		'Digitalisimo_Integrations_SEO_AI_Referral_Tools'    => 'includes/class-seo-ai-referral-tools.php',
 		'Digitalisimo_Integrations_SEO_AI_Entities_Tools'    => 'includes/class-seo-ai-entities-tools.php',
 		'Digitalisimo_SEO_AI_Client'                         => 'includes/class-seo-ai-client.php',
@@ -232,13 +233,16 @@ function digitalisimo_integrations_boot() {
 	// La política robots pertenece a SEO y funciona aunque AI y Chatbot no esté instalado.
 	add_filter( 'robots_txt', array( 'Digitalisimo_Integrations_SEO_AI', 'robots' ), 70, 2 );
 	digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_SEO_AI_Crawler_Tools' );
+	// IndexNow es de SEO y funciona sin IA Tools (antes vivía en SEO AI). Sus ganchos sólo se registran encendido: apagado
+	// no envían nada. Su pantalla se abre desde SEO → Indexación.
+	if ( Digitalisimo_Integrations_Settings::get( 'seo_ai_indexnow_enabled' ) ) digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_IndexNow' );
+	digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_SEO_AI_IndexNow_Tools' );
 	// SEO AI usa el motor y los proveedores del módulo AI y Chatbot.
 	if ( class_exists( 'Digitalisimo_AI' ) ) {
 		digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_SEO_AI' );
 		digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_SEO_AI_Crawler_Verifier' );
 		digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_SEO_AI_Audit_Tools' );
 		digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_SEO_AI_LLMS_Tools' );
-		digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_SEO_AI_IndexNow_Tools' );
 		digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_SEO_AI_Referral_Tools' );
 		digitalisimo_integrations_lazy( 'Digitalisimo_Integrations_SEO_AI_Entities_Tools' );
 	}
