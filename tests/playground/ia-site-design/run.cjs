@@ -86,7 +86,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       report.biz[biz] = { build: st, seconds: built.seconds };
       log(`construido en ${built.seconds} s · páginas ${Object.entries(st.pages).map(([k, p]) => `${k}:${p.sections} secciones/${p.images.length} fotos`).join(', ')} · repetidas ${JSON.stringify(st.repeated)} · sin usar ${JSON.stringify(st.unused)} · kit ${st.kit || '(el del sitio)'} · encabezado ${st.header} · pie ${st.footer}`);
       for (const [key, p] of Object.entries(st.pages)) {
-        check(`D1-${biz}-${key}`, p.sections >= ('inicio' === key ? 6 : 3), `«${key}» de ${biz} es una página completa (${p.sections} secciones; mínimo ${'inicio' === key ? 6 : 3})`, JSON.stringify(p.signature));
+        const min = 'esencial' === st.level ? ('inicio' === key ? 4 : 3) : ('inicio' === key ? 6 : 3);
+        check(`D1-${biz}-${key}`, p.sections >= min, `«${key}» de ${biz} es una página completa (${p.sections} secciones; mínimo ${min} en «${st.level || 'completo'}»)`, JSON.stringify(p.signature));
         if ('galeria' !== key) check(`D1b-${biz}-${key}`, new Set(p.signature).size >= Math.min(3, p.sections), `«${key}» de ${biz} no repite la misma sección`, JSON.stringify(p.signature));
       }
       check(`D2-${biz}`, 0 === st.repeated.length, `${biz}: ninguna foto se repite en el sitio`, `repetidas ${JSON.stringify(st.repeated)}`);
