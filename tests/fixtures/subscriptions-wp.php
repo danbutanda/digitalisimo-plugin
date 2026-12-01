@@ -203,7 +203,7 @@ class WC_Subscription extends WC_Order {
 $GLOBALS['t']['orders'] = array();
 function wc_get_order( $id ) { return $GLOBALS['t']['orders'][ (int) $id ] ?? false; }
 function wcs_get_subscription( $id ) { $o = $GLOBALS['t']['orders'][ (int) $id ] ?? false; return $o instanceof WC_Subscription ? $o : false; }
-function wcs_get_subscriptions( $args = array() ) { $out = array(); foreach ( $GLOBALS['t']['orders'] as $id => $o ) if ( $o instanceof WC_Subscription && ( empty( $args['subscription_status'] ) || $o->status === $args['subscription_status'] ) ) $out[ $id ] = $o; return array_slice( $out, (int) ( $args['offset'] ?? 0 ), $args['subscriptions_per_page'] ?? null, true ); }
+function wcs_get_subscriptions( $args = array() ) { $out = array(); foreach ( $GLOBALS['t']['orders'] as $id => $o ) if ( $o instanceof WC_Subscription && ( empty( $args['subscription_status'] ) || in_array( $o->status, (array) $args['subscription_status'], true ) ) ) $out[ $id ] = $o; return array_slice( $out, (int) ( $args['offset'] ?? 0 ), $args['subscriptions_per_page'] ?? null, true ); }
 function wcs_create_renewal_order( $sub ) {
 	if ( ! empty( $GLOBALS['t']['fail_create'] ) ) return new WP_Error( 'x', 'no' );
 	$id    = $GLOBALS['t']['next_post']++;

@@ -139,6 +139,7 @@ function wc_get_product( $id ) { return new Store_Test_Product( $id, array( 77 )
 function get_query_var( $key ) { return 0; }
 function get_transient( $key ) { return $GLOBALS['wp']['options'][ '_transient_' . $key ] ?? false; }
 function set_transient( $key, $value, $ttl = 0 ) { $GLOBALS['wp']['options'][ '_transient_' . $key ] = $value; return true; }
+function delete_transient( $key ) { unset( $GLOBALS['wp']['options'][ '_transient_' . $key ] ); return true; }
 
 $GLOBALS['store_failures'] = 0;
 function store_check( $ok, $message ) { if ( ! $ok ) { $GLOBALS['store_failures']++; fwrite( STDERR, "FALLA: $message\n" ); } }

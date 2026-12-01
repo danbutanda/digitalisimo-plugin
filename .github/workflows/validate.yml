@@ -623,6 +623,8 @@ jobs:
           php tests/store-modules.php
           php tests/subscriptions-coexistence.php
           php tests/subscriptions-manual-renewal.php
+          php tests/subscriptions-resume.php
+          php tests/subscriptions-standalone.php
           node tests/subscriptions-vendor-static.mjs
           node tests/subscriptions-blocks.mjs
           php tests/elements-sales-product.php
