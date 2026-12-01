@@ -25,9 +25,29 @@ final class Digitalisimo_AI_Site_Layout {
 	private $used = array();
 	/** @var string containers|sections */
 	private $variant;
+	/** @var array{headings:string,body:string} */
+	private $fonts;
 
-	public function __construct( $variant = '' ) {
+	/** Tamaños de los títulos por nivel (escritorio, teléfono). */
+	const HEADING_SIZES = array( 'h1' => array( 44, 32 ), 'h2' => array( 32, 26 ), 'h3' => array( 22, 20 ), 'h4' => array( 18, 18 ), 'p' => array( 24, 20 ) );
+
+	/**
+	 * Los títulos llevan su tamaño por nivel con la letra de títulos del perfil (un global de tipografía del kit no deja
+	 * poner tamaños distintos por nivel); el texto, los botones y el menú usan los globales del kit.
+	 */
+	public function __construct( $variant = '', array $fonts = array() ) {
 		$this->variant = 'sections' === $variant ? 'sections' : 'containers';
+		$this->fonts   = array_merge( array( 'headings' => 'Poppins', 'body' => 'Open Sans' ), $fonts );
+	}
+
+	private function heading_font( array &$s, $level, $prefix = 'typography' ) {
+		$size                                = self::HEADING_SIZES[ $level ] ?? self::HEADING_SIZES['h2'];
+		$s[ $prefix . '_typography' ]        = 'custom';
+		$s[ $prefix . '_font_family' ]       = $this->fonts['headings'];
+		$s[ $prefix . '_font_weight' ]       = '700';
+		$s[ $prefix . '_font_size' ]         = self::px( $size[0] );
+		$s[ $prefix . '_font_size_mobile' ]  = self::px( $size[1] );
+		$s[ $prefix . '_line_height' ]       = array( 'unit' => 'em', 'size' => 1.2, 'sizes' => array() );
 	}
 
 	/** La variante del sitio: contenedores con el experimento del constructor encendido (lo normal en Elements 4.3). */
@@ -375,7 +395,7 @@ final class Digitalisimo_AI_Site_Layout {
 				}
 				$s = array( 'title' => esc_html( $item['text'] ), 'header_size' => $item['level'] ?? 'h2' );
 				self::color( $s, 'title_color', $dark ? 'white' : ( 'h1' === ( $item['level'] ?? '' ) ? 'primary' : 'secondary' ) );
-				self::font( $s, 'primary' );
+				$this->heading_font( $s, $item['level'] ?? 'h2' );
 				if ( ! empty( $item['link'] ) ) {
 					$s['link'] = self::link( $item['link'] );
 				}
@@ -452,7 +472,7 @@ final class Digitalisimo_AI_Site_Layout {
 					self::color( $s, 'primary_color', 'accent' );
 					self::color( $s, 'title_color', 'secondary' );
 					self::color( $s, 'description_color', 'text' );
-					self::font( $s, 'primary', 'title_typography' );
+					$this->heading_font( $s, 'h3', 'title_typography' );
 					self::font( $s, 'text', 'description_typography' );
 					$boxes[] = $this->el( 'icon-box', $s );
 				}
@@ -483,7 +503,7 @@ final class Digitalisimo_AI_Site_Layout {
 				self::color( $s, 'color_menu_item', 'secondary' );
 				self::color( $s, 'color_menu_item_hover', 'primary' );
 				self::color( $s, 'pointer_color_menu_item_hover', 'accent' );
-				self::font( $s, 'secondary', 'menu_typography' );
+				self::font( $s, 'accent', 'menu_typography' );
 				return $this->el( 'nav-menu', $s );
 			case 'social':
 				$rows = array();

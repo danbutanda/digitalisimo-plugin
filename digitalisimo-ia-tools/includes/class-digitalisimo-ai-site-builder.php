@@ -321,7 +321,7 @@ final class Digitalisimo_AI_Site_Builder {
 		update_post_meta( $id, self::PAGE_META, $key );
 		update_post_meta( $id, Digitalisimo_AI_Assistant_Tools::DRAFT_META, (int) get_current_user_id() );
 		if ( self::elementor() ) {
-			self::save_elementor( $id, ( new Digitalisimo_AI_Site_Layout( Digitalisimo_AI_Site_Layout::variant() ) )->elementor( $spec ), array( 'template' => 'elementor_header_footer', 'hide_title' => 'yes' ) );
+			self::save_elementor( $id, ( new Digitalisimo_AI_Site_Layout( Digitalisimo_AI_Site_Layout::variant(), Digitalisimo_AI_Site_Profile::fonts( $profile ) ) )->elementor( $spec ), array( 'template' => 'elementor_header_footer', 'hide_title' => 'yes' ) );
 		}
 		self::stamp( $id );
 		$r['pages'][ $key ] = $id;
@@ -444,7 +444,7 @@ final class Digitalisimo_AI_Site_Builder {
 				}
 			}
 		}
-		self::save_elementor( $id, ( new Digitalisimo_AI_Site_Layout( Digitalisimo_AI_Site_Layout::variant() ) )->elementor( $spec ), array() );
+		self::save_elementor( $id, ( new Digitalisimo_AI_Site_Layout( Digitalisimo_AI_Site_Layout::variant(), Digitalisimo_AI_Site_Profile::fonts( $profile ) ) )->elementor( $spec ), array() );
 		update_post_meta( $id, self::PAGE_META, $part );
 		update_post_meta( $id, Digitalisimo_AI_Assistant_Tools::DRAFT_META, (int) get_current_user_id() );
 		self::conditions( $id );
@@ -884,8 +884,12 @@ final class Digitalisimo_AI_Site_Builder {
 		$create  = false;
 		switch ( $action ) {
 			case 'colors':
-			case 'fonts':
 				$site = ! empty( $r['published'] );
+				break;
+			case 'fonts':
+				// Los títulos llevan la letra en cada página: se rehacen todas (y el kit, si ya está publicado).
+				$site = ! empty( $r['published'] );
+				$ids  = array_merge( array_values( array_map( 'intval', (array) $r['pages'] ) ), array( (int) ( $r['header'] ?? 0 ), (int) ( $r['footer'] ?? 0 ) ) );
 				break;
 			case 'add_page':
 				$create = empty( $r['pages'][ $page ] ) || ! get_post( (int) $r['pages'][ $page ] );
@@ -960,6 +964,9 @@ final class Digitalisimo_AI_Site_Builder {
 						}
 					}
 					$done[] = 'colors' === $action ? 'los colores' : 'las tipografías';
+					if ( 'fonts' === $action ) {
+						$redo = array_merge( array_keys( (array) $r['pages'] ), array( 'header', 'footer' ) );
+					}
 					break;
 				case 'add_page':
 					if ( ! isset( Digitalisimo_AI_Site_Profile::PAGES[ $page ] ) || 'inicio' === $page ) {

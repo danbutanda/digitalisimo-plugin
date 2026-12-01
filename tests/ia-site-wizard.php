@@ -213,7 +213,7 @@ namespace {
 	foreach ( array( 'lorem', 'ipsum', 'placeholder', 'Ejemplo', 'testimonio', 'años de experiencia', 'Starter', 'Astra', 'ZipWP', 'pexels', 'unsplash' ) as $bad ) {
 		check( false === stripos( $all, $bad ), "W4: nada de «{$bad}» en el sitio" );
 	}
-	foreach ( array( 'Plomería Hidalgo', 'Torreón', 'Reparación de fugas', 'Quiero cotizar', 'https:\/\/wa.me\/528717654321', 'globals\/colors?id=primary', 'globals\/typography?id=primary', '"widgetType":"icon-box"', '"widgetType":"toggle"', '"widgetType":"image-gallery"', '¿Cuál es su horario?' ) as $good ) {
+	foreach ( array( 'Plomería Hidalgo', 'Torreón', 'Reparación de fugas', 'Quiero cotizar', 'https:\/\/wa.me\/528717654321', 'globals\/colors?id=primary', 'globals\/typography?id=text', '"typography_font_family":"Poppins"', '"widgetType":"icon-box"', '"widgetType":"toggle"', '"widgetType":"image-gallery"', '¿Cuál es su horario?' ) as $good ) {
 		check( false !== strpos( $all, $good ), "W4: el sitio lleva «{$good}»" );
 	}
 	$home = json_decode( (string) get_post_meta( $r['pages']['inicio'], '_elementor_data', true ), true );
@@ -438,6 +438,11 @@ namespace {
 	check( 0 === strpos( $card['text'], 'Voy a cambiar los colores de tu sitio. Ya está publicado: el cambio se verá enseguida.' ), 'W8: la tarjeta en llano (' . $card['text'] . ')' );
 	$W::ability_edit( array( 'action' => 'colors', 'colors' => array( 'primary' => '#123456' ) ) );
 	check( '#123456' === $GLOBALS['meta'][ $kit ]['_elementor_page_settings']['system_colors'][0]['color'], 'W8: confirmado, el color cambia en el kit' );
+	$contactBefore = get_post_meta( $r['pages']['contacto'], '_elementor_data', true );
+	check( '' === $draft( array( 'action' => 'fonts', 'fonts' => array( 'headings' => 'Montserrat' ) ) ), 'W8: ya publicado, cambiar la letra pide tarjeta' );
+	$W::ability_edit( array( 'action' => 'fonts', 'fonts' => array( 'headings' => 'Montserrat' ) ) );
+	check( false !== strpos( get_post_meta( $r['pages']['servicios'], '_elementor_data', true ), '"typography_font_family":"Montserrat"' ) && 'Montserrat' === $GLOBALS['meta'][ $kit ]['_elementor_page_settings']['system_typography'][0]['typography_font_family'], 'W8: confirmada, la letra de los títulos cambia en las páginas y en el kit' );
+	check( $contactBefore === get_post_meta( $r['pages']['contacto'], '_elementor_data', true ), 'W8: la página con cambios a mano no se rehace por la letra' );
 	check( is_wp_error( $B::start( false ) ), 'W8: un sitio publicado no se vuelve a construir encima (se corrige con el Asistente)' );
 
 	/* ---------------- W10: permisos ---------------- */
