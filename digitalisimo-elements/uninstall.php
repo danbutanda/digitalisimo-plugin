@@ -7,6 +7,8 @@
  * - el transitorio de complementos de terceros: `digitalisimo_elements_marca_addons`;
  * - del paquete transformado, el registro de despliegues fallidos (`digitalisimo_elements_marca_despliegue`) y su tarea
  *   de limpieza programada (`digitalisimo_elements_marca_limpiar`);
+ * - la tarea diaria que borra las instantáneas vencidas del enlace de vista previa del MCP
+ *   (`digitalisimo_elements_preview_limpiar`);
  * - la carpeta de originales desplegados del paquete transformado (`uploads/digitalisimo-elements/base-*`, una por
  *   instalación, ~30 MB por versión), con sus temporales y cerrojos. Nada más de esa carpeta.
  * Lo demás (páginas, plantillas, ajustes del constructor y de Elements) se conserva, como siempre: volver a instalar el
@@ -21,6 +23,7 @@ function digitalisimo_elements_marca_uninstall_site() {
 	}
 	delete_transient( 'digitalisimo_elements_marca_addons' );
 	wp_clear_scheduled_hook( 'digitalisimo_elements_marca_limpiar' );
+	wp_clear_scheduled_hook( 'digitalisimo_elements_preview_limpiar' );
 }
 
 /** Las carpetas `base-*` de los originales desplegados, sus temporales y sus cerrojos (de la instalación). */

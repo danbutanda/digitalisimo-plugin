@@ -27,6 +27,8 @@ class Digitalisimo_Integrations_SEO_Abilities {
 		$tools = is_array( $tools ) ? $tools : array();
 		foreach ( array_keys( self::definitions() ) as $name ) $tools[] = self::CATEGORY . '/' . $name;
 		if ( class_exists( 'Digitalisimo_Integrations_SEO_Abilities_Write' ) ) foreach ( array_keys( Digitalisimo_Integrations_SEO_Abilities_Write::definitions() ) as $name ) $tools[] = self::CATEGORY . '/' . $name;
+		// Ajustes globales (get-settings, update-settings y revert-settings, 2026-11-30).
+		if ( class_exists( 'Digitalisimo_Integrations_SEO_Settings_Abilities' ) ) foreach ( array_keys( Digitalisimo_Integrations_SEO_Settings_Abilities::definitions() ) as $name ) $tools[] = self::CATEGORY . '/' . $name;
 		return array_values( array_unique( $tools ) );
 	}
 
