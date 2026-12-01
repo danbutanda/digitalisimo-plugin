@@ -37,6 +37,7 @@ final class Digitalisimo_AI_Usage {
 		'automation' => 'Automatizaciones',
 		'assistant'  => 'Asistente IA',
 		'learning'   => 'Aprendizaje del sitio',
+		'site_wizard' => 'Sitio desde cero',
 		'images'     => 'Imágenes',
 		'knowledge'  => 'Base de conocimiento',
 		'other'      => 'Otra función',

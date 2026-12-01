@@ -272,6 +272,7 @@ final class Digitalisimo_AI_Usage_Admin {
 		'ecommerce'  => 'Textos de productos y de la tienda.',
 		'automation' => 'Tareas automáticas que usan la IA.',
 		'learning'   => 'Cuando el Asistente estudia tu sitio («Entrenar con mi sitio web») o repasa lo que le enseñaste.',
+		'site_wizard' => 'Los textos de tu sitio cuando lo creas paso a paso («Crear mi sitio»).',
 		'images'     => 'Imágenes creadas con IA.',
 		'knowledge'  => 'Preparar y buscar en los documentos que le diste al chatbot.',
 		'other'      => 'Otras llamadas hechas con las claves de IA Tools.',

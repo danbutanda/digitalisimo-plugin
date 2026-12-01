@@ -440,6 +440,17 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * @param int[] $drafts IDs de los borradores que creó esta conversación.
 	 */
 	public static function draft_mode( array $entry, $input, array $drafts ) {
+		$mode = self::base_draft_mode( $entry, $input, $drafts );
+		/**
+		 * Otra herramienta que sabe si lo que toca es sólo un borrador suyo (p. ej. las correcciones de «Crear mi sitio»,
+		 * Digitalisimo_AI_Site_Wizard::draft_mode()): `create`, `edit` o '' (la tarjeta). El servidor lo decide con la
+		 * entrada ya preparada y el estado real, nunca por lo que diga el modelo.
+		 */
+		$mode = (string) apply_filters( 'digitalisimo_ai_assistant_draft_mode', $mode, $entry, is_array( $input ) ? $input : array(), $drafts );
+		return in_array( $mode, array( 'create', 'edit' ), true ) ? $mode : '';
+	}
+
+	private static function base_draft_mode( array $entry, $input, array $drafts ) {
 		$name  = (string) $entry['name'];
 		$input = is_array( $input ) ? $input : array();
 		if ( in_array( $name, (array) apply_filters( 'digitalisimo_ai_assistant_draft_creators', self::DRAFT_CREATORS ), true ) ) {
