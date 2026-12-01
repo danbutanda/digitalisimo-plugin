@@ -33,7 +33,8 @@ store_check( ! isset( $defs['invoice'] ) && ! isset( $defs['cfdi'] ) && ! isset(
 store_check( array() === Modules::enabled() && 'off' === Modules::state( 'rules' ), 'De fábrica todos están apagados.' );
 Modules::load();
 store_check( ! Modules::is_loaded( 'rules' ) && ! class_exists( 'Digitalisimo\\Store\\Rules\\Runtime', false ), 'Apagado, el módulo no carga nada.' );
-store_check( 'unavailable' === Modules::state( 'subscriptions' ) && is_wp_error( Modules::enable( 'subscriptions' ) ) && array() === Modules::enabled(), 'Un módulo «próximamente» no se enciende.' );
+store_check( 'unavailable' === Modules::state( 'addons' ) && is_wp_error( Modules::enable( 'addons' ) ) && array() === Modules::enabled(), 'Un módulo «próximamente» no se enciende.' );
+store_check( 'off' === Modules::state( 'subscriptions' ) && $defs['subscriptions']['available'], 'Suscripciones ya está en esta versión, apagado de fábrica.' );
 store_check( is_wp_error( Modules::enable( 'nada' ) ) && is_wp_error( Modules::enable( 'invoice' ) ), 'Un módulo desconocido (también «invoice») no se enciende.' );
 
 // 2. Encender y apagar.

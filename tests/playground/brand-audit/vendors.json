@@ -2,7 +2,7 @@
   "_comentario": "Lista única de dominios de los plugins de origen. La leen run.cjs (navegador), probe-http.php (servidor) y tests/elements-vendor-static.mjs (código). La clasificación es siempre por host, nunca por identificadores internos.",
   "hosts": ["elementor.com", "elementor.cloud", "elementor.red", "elementor.io", "mxpnl.com", "proelements.org", "bdthemes.com", "bdthemes.co", "elementpack.pro", "primeslider.pro"],
   "storeHosts": ["woocommerce.com", "woo.com", "getwpfunnels.com", "rextheme.com", "appsero.com", "posthog.com"],
-  "_storeHosts": "Dominios de los orígenes de DIGITALÍSIMO Tienda (extensiones de WooCommerce y embudos, docs/TIENDA.md §1.4). Sólo los lee tests/store-vendor-static.mjs sobre digitalisimo-store/: WooCommerce enlaza a algunos en sus propias pantallas, así que no van en «hosts».",
+  "_storeHosts": "Dominios de los orígenes de DIGITALÍSIMO Tienda (extensiones de WooCommerce y embudos, docs/TIENDA.md §1.4). Sólo los leen tests/store-vendor-static.mjs sobre digitalisimo-store/ y tests/subscriptions-vendor-static.mjs sobre su módulo Suscripciones (modules/subscriptions/): WooCommerce enlaza a algunos en sus propias pantallas, así que no van en «hosts».",
   "future": ["elegantthemes.com", "muffingroup.com", "generatepress.com", "gpsites.co", "bricksbuilder.io"],
   "callerHosts": {
     "mixpanel.com": { "caller": "digitalisimo-elements/(elementor|assets|core|modules)/", "motivo": "telemetría del núcleo (api-eu/api-js); otros plugins pueden usar Mixpanel por su cuenta" }

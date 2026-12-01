@@ -1,0 +1,202 @@
+<?php
+/**
+ * Convivencia del módulo «Suscripciones» de DIGITALÍSIMO Tienda con el WooCommerce Subscriptions original
+ * (docs/SUSCRIPCIONES.md, 1.5, y docs/TIENDA.md §3.2), con WordPress simulado:
+ *  - el original se reconoce por su archivo en cualquier carpeta o por la cabecera «Woo: 27147:» de una copia
+ *    renombrada, activo en el sitio o en toda la red; nunca Tienda ni otros; uno borrado por FTP no cuenta;
+ *  - el módulo viene apagado; encendido con el original activo queda dormido y no declara ninguna clase del núcleo (nada
+ *    de «Cannot declare class»), tampoco si se pide su arranque directo;
+ *  - el aviso de Tienda ofrece el cambio en un clic sólo con datos de 9.0 a 9.4.2 y sin suscripciones vivas de PayPal
+ *    Standard o Reference; lo que deja de funcionar (Regalos, All Products, descargas) se dice y hay que aceptarlo;
+ *  - el cambio desactiva el original en su ámbito (sin borrarlo), enciende el módulo y deja la marca para confirmar las
+ *    tareas programadas; en una red, sólo quien la administra, confirmándolo y con el módulo encendido en cada sitio;
+ *  - con el módulo encendido, el original no se deja activar desde Plugins;
+ *  - apagar el módulo con suscripciones vivas pide confirmar, y apagarlo hace lo que hacía la desactivación del original.
+ * Falla sin el código: el módulo no existe.
+ */
+define( 'DIGI_SUBS_NO_CONSTANTS', true );
+require __DIR__ . '/fixtures/subscriptions-wp.php';
+define( 'DIGITALISIMO_STORE_DIR', dirname( __DIR__ ) . '/digitalisimo-store/' );
+define( 'DIGITALISIMO_STORE_FILE', WP_PLUGIN_DIR . '/digitalisimo-store/digitalisimo-store.php' );
+define( 'DIGITALISIMO_STORE_VERSION', '1.0.0' );
+$module = DIGITALISIMO_STORE_DIR . 'modules/subscriptions/module.php';
+
+@mkdir( WP_PLUGIN_DIR . '/copia-subscriptions-vieja', 0777, true );
+file_put_contents( WP_PLUGIN_DIR . '/copia-subscriptions-vieja/principal.php', "<?php\n/**\n * Plugin Name: WooCommerce Subscriptions\n * Woo: 27147:6115e6d7e297b623a169fdcf5728b224\n */\n" );
+@mkdir( WP_PLUGIN_DIR . '/otro-subscriptions', 0777, true );
+file_put_contents( WP_PLUGIN_DIR . '/otro-subscriptions/otro.php', "<?php\n/**\n * Plugin Name: Otro de suscripciones\n */\n" );
+foreach ( array( 'woocommerce-subscriptions', 'suscripciones-1.2' ) as $folder ) { @mkdir( WP_PLUGIN_DIR . '/' . $folder, 0777, true ); file_put_contents( WP_PLUGIN_DIR . '/' . $folder . '/woocommerce-subscriptions.php', "<?php\n" ); }
+register_shutdown_function( static function () { foreach ( glob( WP_PLUGIN_DIR . '/*/*.php' ) as $f ) @unlink( $f ); foreach ( glob( WP_PLUGIN_DIR . '/*' ) as $d ) @rmdir( $d ); @rmdir( WP_PLUGIN_DIR ); } );
+
+// Lo que usan los avisos y la red.
+function wp_register_style() {} function wp_style_is() { return false; } function wp_enqueue_style() {} function plugins_url( $p = '', $f = '' ) { return 'https://tienda.test/' . $p; }
+function is_admin() { return true; } function wp_doing_ajax() { return false; } function get_current_screen() { return null; }
+function get_user_meta() { return ''; } function update_user_meta() { return true; } function wp_create_nonce( $a ) { return md5( $a ); }
+function wp_json_encode( $v ) { return json_encode( $v ); } function get_current_network_id() { return 1; }
+function self_admin_url( $p = '' ) { return admin_url( $p ); }
+$GLOBALS['t']['blogs'] = array();
+function get_sites( $args = array() ) { return array_keys( $GLOBALS['t']['blogs'] ); }
+function get_blog_option( $id, $key, $default = false ) { return $GLOBALS['t']['blogs'][ $id ][ $key ] ?? $default; }
+
+require_once DIGITALISIMO_STORE_DIR . 'digitalisimo-ui/digitalisimo-ui.php';
+require_once DIGITALISIMO_STORE_DIR . 'includes/class-digitalisimo-notices.php';
+foreach ( array( 'originals', 'modules' ) as $part ) require_once DIGITALISIMO_STORE_DIR . 'includes/class-' . $part . '.php';
+require_once DIGITALISIMO_STORE_DIR . 'modules/subscriptions/includes/digitalisimo/class-coexistence.php';
+use Digitalisimo\Subscriptions\Coexistence as C;
+use Digitalisimo\Store\Modules;
+use Digitalisimo\Store\Originals;
+
+$sites = static function ( array $active ) {
+	$GLOBALS['t']['options']['active_plugins'] = $active;
+	C::reset();
+	Originals::reset();
+};
+$notice = static function () {
+	ob_start();
+	Originals::notices();
+	return (string) ob_get_clean();
+};
+$switch = static function ( $network = false, $confirm = false ) {
+	$GLOBALS['t']['deactivated'] = array();
+	C::reset();
+	Originals::reset();
+	$result = Originals::switch_module( 'subscriptions', $network, $confirm );
+	C::reset();
+	Originals::reset();
+	return $result;
+};
+$ORIGINAL = 'woocommerce-subscriptions/woocommerce-subscriptions.php';
+
+/* ---------------------------------------------------------------- Reconocer el original */
+digi_check( C::is_original( $ORIGINAL ) && C::is_original( 'suscripciones-1.2/woocommerce-subscriptions.php' ), 'El original se reconoce por su archivo en cualquier carpeta.' );
+digi_check( C::is_original( 'copia-subscriptions-vieja/principal.php' ), 'Y una copia renombrada, por la cabecera «Woo: 27147:».' );
+digi_check( ! C::is_original( 'digitalisimo-store/digitalisimo-store.php' ) && ! C::is_original( 'otro-subscriptions/otro.php' ) && ! C::is_original( 'woocommerce/woocommerce.php' ), 'Nunca Tienda ni otros.' );
+digi_check( ! C::is_original( 'borrado-por-ftp/woocommerce-subscriptions.php' ), 'Un original activo cuyo archivo ya no existe no cuenta (WordPress no lo carga).' );
+
+$sites( array( 'woocommerce/woocommerce.php', 'digitalisimo-store/digitalisimo-store.php' ) );
+digi_check( ! C::original_active() && '' === Originals::active( 'subscriptions' ), 'Sin el original, no hay convivencia que resolver.' );
+$sites( array( 'woocommerce/woocommerce.php', 'digitalisimo-store/digitalisimo-store.php', $ORIGINAL ) );
+digi_check( C::original_active() && $ORIGINAL === Originals::active( 'subscriptions' ) && ! Originals::network_wide( $ORIGINAL ), 'Activo en el sitio: lo ven el módulo y Tienda.' );
+$sites( array( 'woocommerce/woocommerce.php', 'digitalisimo-store/digitalisimo-store.php', 'copia-subscriptions-vieja/principal.php' ) );
+digi_check( C::original_active() && 'copia-subscriptions-vieja/principal.php' === Originals::active( 'subscriptions' ), 'Tienda también reconoce la copia renombrada (su carpeta sólo dice «subscriptions»).' );
+$sites( array( 'woocommerce/woocommerce.php', 'borrado-por-ftp/woocommerce-subscriptions.php' ) );
+digi_check( '' === Originals::active( 'subscriptions' ), 'Para Tienda, un original borrado por FTP tampoco cuenta.' );
+$GLOBALS['t']['multisite'] = true;
+$GLOBALS['t']['site_options']['active_sitewide_plugins'] = array( 'copia-subscriptions-vieja/principal.php' => time() );
+$sites( array( 'woocommerce/woocommerce.php' ) );
+digi_check( C::original_active() && C::original_network_wide() && Originals::network_wide( Originals::active( 'subscriptions' ) ), 'Activo en toda la red (también una copia renombrada).' );
+$GLOBALS['t']['multisite'] = false;
+$GLOBALS['t']['site_options'] = array();
+
+/* ---------------------------------------------------------------- Apagado de fábrica y dormido */
+$defs = Modules::definitions();
+digi_check( $defs['subscriptions']['available'] && is_callable( $defs['subscriptions']['switch'] ) && is_callable( $defs['subscriptions']['live'] ), 'Suscripciones ya es un módulo disponible de Tienda, con cambio en un clic.' );
+digi_check( array() === Modules::enabled() && 'off' === Modules::state( 'subscriptions' ), 'De fábrica está apagado.' );
+$sites( array( 'woocommerce/woocommerce.php', 'digitalisimo-store/digitalisimo-store.php', $ORIGINAL ) );
+$enabled = Modules::enable( 'subscriptions' );
+digi_check( is_array( $enabled ) && 'sleeping' === $enabled['state'] && true === $enabled['original_active'], 'Encenderlo con el original activo lo deja dormido.' );
+$classes = get_declared_classes();
+Modules::load();
+digi_check( ! Modules::is_loaded( 'subscriptions' ) && ! class_exists( 'WC_Subscriptions', false ) && ! function_exists( 'digitalisimo_subscriptions_autoload' ) && array() === array_diff( get_declared_classes(), $classes ), 'Dormido, Tienda no carga el módulo: ninguna clase del núcleo ni el cargador.' );
+$loaded = require $module;
+digi_check( false === $loaded && ! class_exists( 'WC_Subscriptions', false ) && ! function_exists( 'digitalisimo_subscriptions_autoload' ) && ! defined( 'DIGITALISIMO_SUBSCRIPTIONS_FILE' ), 'Su arranque, pedido directo con el original activo, tampoco declara nada (devuelve false).' );
+
+/* ---------------------------------------------------------------- El aviso y el cambio: datos que se pueden usar */
+$GLOBALS['t']['caps'] = array( 'activate_plugins' => true, 'manage_woocommerce' => true );
+$GLOBALS['t']['options']['wcs_plugin_version'] = '8.5.0';
+$html = $notice();
+digi_check( false !== strpos( $html, 'dormido' ) && false !== strpos( $html, 'Primero actualiza el original' ) && false === strpos( $html, 'action=digitalisimo_store_switch' ) && false !== strpos( $html, 'is-dismissible' ), 'Con datos de antes de 9.0, el aviso (con la X) pide actualizar el original y no ofrece el botón.' );
+$r = $switch();
+digi_check( is_wp_error( $r ) && 'digitalisimo_store_switch_blocked' === $r->get_error_code() && array() === $GLOBALS['t']['deactivated'], 'Y el cambio no desactiva nada.' );
+$GLOBALS['t']['options']['wcs_plugin_version'] = '9.5.0';
+$r = $switch();
+digi_check( is_wp_error( $r ) && false !== strpos( $r->get_error_message(), 'más nueva' ) && array() === $GLOBALS['t']['deactivated'], 'Datos de un original más nuevo que 9.4.2: no se cambia.' );
+unset( $GLOBALS['t']['options']['wcs_plugin_version'] );
+$GLOBALS['t']['options']['woocommerce_subscriptions_active_version'] = '3.0.0';
+$r = $switch();
+digi_check( is_wp_error( $r ) && array() === $GLOBALS['t']['deactivated'], 'Datos de antes de 7.7 (sin versión del plugin): tampoco.' );
+unset( $GLOBALS['t']['options']['woocommerce_subscriptions_active_version'] );
+$GLOBALS['t']['options']['wcs_plugin_version'] = '9.4.2';
+
+$GLOBALS['wpdb']->answers = array( "m.meta_key = '_payment_method' AND m.meta_value = 'paypal'" => '2' );
+$html = $notice();
+$r    = $switch();
+digi_check( false !== strpos( $html, 'PayPal' ) && false === strpos( $html, 'action=digitalisimo_store_switch' ) && is_wp_error( $r ) && array() === $GLOBALS['t']['deactivated'], 'Con suscripciones vivas de PayPal Standard o Reference: se explica y el cambio no se hace (PayPal seguiría cobrando sin que nadie lo atienda).' );
+$GLOBALS['t']['options']['woocommerce_custom_orders_table_enabled'] = 'yes';
+$GLOBALS['wpdb']->answers = array( "type = 'shop_subscription' AND payment_method = 'paypal'" => '1' );
+digi_check( is_wp_error( $switch() ), 'También con HPOS (tablas de pedidos de WooCommerce).' );
+unset( $GLOBALS['t']['options']['woocommerce_custom_orders_table_enabled'] );
+$GLOBALS['wpdb']->answers = array();
+
+/* ---------------------------------------------------------------- Lo que deja de funcionar se acepta */
+$GLOBALS['t']['options']['woocommerce_subscriptions_gifting_enable_gifting'] = 'yes';
+$html = $notice();
+digi_check( false !== strpos( $html, 'suscripciones de regalo' ) && false !== strpos( $html, 'confirm=1' ) && false !== strpos( $html, 'Entiendo' ), 'Con Regalos encendido, el aviso dice qué deja de funcionar y el botón lo acepta.' );
+$r = $switch();
+digi_check( is_wp_error( $r ) && 'digitalisimo_store_switch_confirm' === $r->get_error_code() && array() === $GLOBALS['t']['deactivated'], 'Sin aceptarlo, no se hace el cambio.' );
+unset( $GLOBALS['t']['options']['woocommerce_subscriptions_gifting_enable_gifting'] );
+$GLOBALS['wpdb']->answers = array( "meta_key = '_wcsatt_schemes'" => '1' );
+digi_check( false !== strpos( $notice(), 'All Products for Subscriptions' ), 'Los planes en productos normales también se avisan.' );
+$GLOBALS['wpdb']->answers = array( "meta_key = '_subscription_downloads_ids'" => '1' );
+digi_check( false !== strpos( $notice(), 'descargas ligadas a suscripciones' ), 'Y las descargas por suscripción.' );
+$GLOBALS['wpdb']->answers = array();
+
+/* ---------------------------------------------------------------- El cambio en el sitio */
+$html = $notice();
+digi_check( false !== strpos( $html, 'action=digitalisimo_store_switch' ) && false !== strpos( $html, 'module=subscriptions' ) && false === strpos( $html, 'confirm=1' ), 'Con datos de 9.4.2 y nada que se pierda, el aviso trae el botón del cambio.' );
+$GLOBALS['t']['actions'] = array();
+as_schedule_single_action( time() + DAY_IN_SECONDS, 'woocommerce_scheduled_subscription_payment', array( 'subscription_id' => 7 ), 'wc_subscription_scheduled_event' );
+$r = $switch();
+digi_check( is_array( $r ) && $ORIGINAL === $r['deactivated'] && array( array( array( $ORIGINAL ), false ) ) === $GLOBALS['t']['deactivated'], 'El cambio desactiva el original en el sitio.' );
+digi_check( ! in_array( $ORIGINAL, get_option( 'active_plugins' ), true ) && is_file( WP_PLUGIN_DIR . '/' . $ORIGINAL ) && 'on' === Modules::state( 'subscriptions' ), 'El original queda inactivo, no borrado, y el módulo despierta.' );
+$mark = get_option( C::SWITCHED_OPTION );
+digi_check( is_array( $mark ) && $ORIGINAL === $mark['from'] && '9.4.2' === $mark['version'] && 1 === $r['adopted']['pending'] && 'same-data' === $r['adopted']['adopted'], 'Deja la marca para confirmar las tareas programadas en la carga siguiente (los datos son los mismos: no se importa nada).' );
+
+/* ---------------------------------------------------------------- Con el módulo encendido, el original no se activa */
+$links = Originals::action_links( array( 'activate' => '<a href="x">Activar</a>', 'delete' => '<a>Borrar</a>' ), $ORIGINAL );
+digi_check( false === strpos( $links['activate'], '<a' ) && isset( $links['delete'] ), 'En Plugins, «Activar» del original se cambia por la explicación (se puede borrar).' );
+$_REQUEST = array( 'action' => 'activate', 'plugin' => $ORIGINAL );
+$GLOBALS['t']['died'] = null;
+try { Originals::intercept_activation(); } catch ( RuntimeException $e ) {}
+digi_check( null !== $GLOBALS['t']['died'] && false !== strpos( (string) $GLOBALS['t']['died'], 'Suscripciones' ), 'Activarlo desde Plugins se detiene y se explica.' );
+$_REQUEST = array( 'action' => 'activate', 'plugin' => 'copia-subscriptions-vieja/principal.php' );
+$GLOBALS['t']['died'] = null;
+try { Originals::intercept_activation(); } catch ( RuntimeException $e ) {}
+digi_check( null !== $GLOBALS['t']['died'], 'También una copia renombrada.' );
+$_REQUEST = array();
+
+/* ---------------------------------------------------------------- En una red */
+$GLOBALS['t']['multisite'] = true;
+$GLOBALS['t']['site_options']['active_sitewide_plugins'] = array( $ORIGINAL => time() );
+$ready = array( 'active_plugins' => array( 'digitalisimo-store/digitalisimo-store.php' ), Modules::OPTION => array( 'rules', 'subscriptions' ) );
+$GLOBALS['t']['blogs'] = array( 1 => array( 'blogname' => 'Principal' ) + $ready, 2 => array( 'blogname' => 'Sucursal' ) + $ready );
+$r = $switch( true );
+digi_check( is_wp_error( $r ) && 'digitalisimo_store_switch_network' === $r->get_error_code() && array() === $GLOBALS['t']['deactivated'], 'Activo en la red: un administrador de sitio no lo desactiva en toda la red.' );
+$GLOBALS['t']['caps']['manage_network_plugins'] = true;
+$GLOBALS['t']['blogs'][2] = array( 'blogname' => 'Sucursal', 'active_plugins' => array() );
+$r = $switch( true );
+digi_check( is_wp_error( $r ) && false !== strpos( $r->get_error_message(), 'Sucursal' ) && false === strpos( $r->get_error_message(), 'Principal' ) && array() === $GLOBALS['t']['deactivated'], 'Un sitio sin Tienda con Suscripciones encendido se quedaría sin renovaciones: no se hace, y se dice cuál.' );
+$GLOBALS['t']['blogs'][2] = array( 'blogname' => 'Sucursal', 'active_plugins' => array( 'digitalisimo-store/digitalisimo-store.php' ), Modules::OPTION => array( 'rules' ) );
+digi_check( is_wp_error( $switch( true ) ), 'Con Tienda activo pero el módulo apagado, tampoco.' );
+$GLOBALS['t']['blogs'][2] = array( 'blogname' => 'Sucursal' ) + $ready;
+$r = $switch( false );
+digi_check( is_wp_error( $r ) && 'digitalisimo_store_switch_network' === $r->get_error_code() && array() === $GLOBALS['t']['deactivated'], 'Con todos listos, hace falta confirmar que se desactiva en toda la red.' );
+$r = $switch( true );
+digi_check( is_array( $r ) && array( array( array( $ORIGINAL ), true ) ) === $GLOBALS['t']['deactivated'] && empty( $GLOBALS['t']['site_options']['active_sitewide_plugins'] ), 'Confirmado, se desactiva el original en toda la red.' );
+$GLOBALS['t']['multisite'] = false;
+$GLOBALS['t']['site_options'] = array();
+
+/* ---------------------------------------------------------------- Apagar el módulo */
+$sites( array( 'woocommerce/woocommerce.php', 'digitalisimo-store/digitalisimo-store.php' ) );
+$GLOBALS['t']['options']['woocommerce_subscriptions_is_active'] = true;
+$GLOBALS['t']['options']['rewrite_rules'] = array( 'mi-cuenta/suscripciones/?$' => 'index.php' );
+$GLOBALS['wpdb']->answers = array( "post_type = 'shop_subscription' AND post_status IN ('wc-active'" => '3' );
+digi_check( 3 === C::live() && 3 === Modules::live_subscriptions(), 'Cuenta las suscripciones vivas sin cargar el módulo.' );
+$r = Modules::disable( 'subscriptions' );
+digi_check( is_wp_error( $r ) && 'digitalisimo_store_module_live' === $r->get_error_code() && false !== strpos( $r->get_error_message(), 'dejan de renovarse' ) && Modules::is_enabled( 'subscriptions' ), 'Con suscripciones vivas, apagarlo pide confirmar (dejarían de renovarse).' );
+$r = Modules::disable( 'subscriptions', true );
+digi_check( is_array( $r ) && ! Modules::is_enabled( 'subscriptions' ) && ! isset( $GLOBALS['t']['options']['woocommerce_subscriptions_is_active'] ) && ! isset( $GLOBALS['t']['options']['rewrite_rules'] ), 'Confirmado, se apaga como se desactivaba el original: deja de contar como activo y Mi cuenta se regenera sin sus direcciones.' );
+$GLOBALS['t']['options']['woocommerce_custom_orders_table_enabled'] = 'yes';
+$GLOBALS['wpdb']->answers = array( "type = 'shop_subscription' AND status IN ('wc-active'" => '5' );
+digi_check( 5 === C::live(), 'También cuenta con HPOS.' );
+digi_done( 'Convivencia del módulo Suscripciones' );

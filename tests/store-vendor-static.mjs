@@ -34,6 +34,9 @@ const problems = [];
 for (const path of files) {
   const rel = relative(BASE, path).split('\\').join('/');
   if (SHARED.has(rel)) continue;
+  // El módulo Suscripciones es un derivado de WooCommerce Subscriptions con su propio dominio de texto y los avisos de
+  // autor del original: lo revisa tests/subscriptions-vendor-static.mjs con sus reglas (y los mismos dominios).
+  if (rel.startsWith('modules/subscriptions/')) continue;
   if (/\.min\.js$/.test(rel)) { problems.push(`${rel}: JavaScript minificado (sólo JS legible, sin compilar).`); continue; }
   if (!/\.(php|js|css|json|txt|md|html)$/.test(rel) && rel !== 'COPYING') continue;
   const text = readFileSync(path, 'utf8');
