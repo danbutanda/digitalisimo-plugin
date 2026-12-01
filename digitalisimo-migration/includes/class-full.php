@@ -329,6 +329,7 @@ final class Full {
 	/**
 	 * Interruptor del dueño: `define( 'DIGITALISIMO_MIGRATION_CHILD_PHP', 'off' );` en wp-config.php apaga la activación
 	 * del PHP del hijo con DISALLOW_FILE_EDIT (Tools lee la misma constante): Migrar se queda en el hijo y lo dice.
+	 * Sólo aplica con DISALLOW_FILE_EDIT y sólo acepta 'off' (cualquier otro valor no cambia nada).
 	 */
 	public static function child_php_off() {
 		return defined( 'DIGITALISIMO_MIGRATION_CHILD_PHP' ) && 'off' === strtolower( trim( (string) constant( 'DIGITALISIMO_MIGRATION_CHILD_PHP' ) ) );

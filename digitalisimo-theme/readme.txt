@@ -36,8 +36,9 @@ y en Actualizaciones; sólo se instalan solas si activas la actualización autom
 
 = 1.0.4 =
 * Con el functions.php del tema hijo corriendo en Código PHP de DIGITALÍSIMO Tools, las rutas de disco que puede
-  incluir (get_theme_file_path(), __FILE__, la carpeta del hijo) nunca salen de la copia de sus archivos en uploads:
-  ahí sólo van hojas, fuentes e imágenes, y un .php puesto en uploads no se carga como si fuera del tema.
+  incluir (get_theme_file_path(), __FILE__, get_stylesheet_directory() y __DIR__) nunca apuntan a la copia de sus
+  archivos en uploads: ahí sólo van hojas, fuentes e imágenes, y un .php puesto en uploads no se carga como si fuera
+  del tema. Las direcciones públicas (hojas, imágenes) siguen sirviéndose desde la copia.
 
 = 1.0.3 =
 * Con la caché de objetos de este servidor devolviendo los datos de otro sitio (Redis, Memcached o LSMCD compartidos sin

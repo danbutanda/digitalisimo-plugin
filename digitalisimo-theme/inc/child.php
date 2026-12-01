@@ -1087,7 +1087,8 @@ function digitalisimo_theme_child_locate( $slug, $file = '', $code = false ) {
 
 /** get_stylesheet_directory() del hijo en su fragmento de Código PHP (la envoltura lo reescribe así). */
 function digitalisimo_theme_child_dir( $slug ) {
-	return digitalisimo_theme_child_locate( $slug )[0];
+	// También __DIR__ del hijo: una ruta de disco que su PHP puede incluir nunca es la copia en uploads.
+	return digitalisimo_theme_child_locate( $slug, '', true )[0];
 }
 
 /** get_stylesheet_directory_uri() del hijo en su fragmento. */

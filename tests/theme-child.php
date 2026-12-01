@@ -587,6 +587,9 @@ unlink( $c2 . '/inc/plantado.php' );
 check( 0 !== strpos( digitalisimo_theme_child_file_path( 'hijo2', 'inc/plantado.php' ), $base ), 'Ni aunque el hijo ya no lo tenga: nunca un .php de uploads.' );
 rename( $c2, $c2 . '-borrado' );
 check( 0 !== strpos( digitalisimo_theme_child_file_path( 'hijo2', 'inc/plantado.php' ), $base ) && 0 !== strpos( digitalisimo_theme_child_file_path( 'hijo2' ), $base ), 'Sin la carpeta del hijo, tampoco: ni el .php ni la carpeta como ruta de disco.' );
+// get_stylesheet_directory() y __DIR__ del hijo (digitalisimo_theme_child_dir()): `require __DIR__ . '/inc/x.php'` nunca
+// cae en la copia de uploads; la dirección pública (_dir_uri) sí puede servirse desde la copia.
+check( 0 !== strpos( digitalisimo_theme_child_dir( 'hijo2' ), $base ), 'La carpeta del hijo como ruta de disco nunca es la copia en uploads: ' . digitalisimo_theme_child_dir( 'hijo2' ) );
 unlink( $base . '/hijo2/inc/plantado.php' );
 @rmdir( $base . '/hijo2/inc' );
 rename( $GLOBALS['root'] . '/hello-elementor', $GLOBALS['root'] . '/hello-borrado' );
