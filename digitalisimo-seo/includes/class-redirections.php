@@ -737,191 +737,144 @@ class Digitalisimo_Integrations_Redirections {
 	}
 
 	/* ------------------------------------------------------------------ */
-	/* Reglas del servidor (fase 2 de docs/fusion/seo-lo-mejor.md).         */
+	/* Reglas para .htaccess (fase 2 de docs/fusion/seo-lo-mejor.md).      */
 	/* ------------------------------------------------------------------ */
 
-	const SERVER_FORMATS = array( 'apache' => 'Apache (.htaccess)', 'nginx' => 'nginx' );
-
-	/** Por qué una regla activa no pasa a las reglas del servidor (sigue sirviéndola WordPress). */
+	/**
+	 * Por qué una regla activa no pasa al .htaccess (sigue sirviéndola WordPress). Revisión 1 de la fase 2: sólo pasan las
+	 * que el servidor lleva al mismo destino que WordPress, sin capturas ni bucles y fuera del escritorio.
+	 */
 	public static function server_skip_labels() {
 		return array(
 			'scheduled' => 'Programadas (con fecha de inicio o de fin): el servidor no sabe de fechas.',
 			'query'     => 'Con parámetros en el origen («?…»): el servidor no los compara igual.',
-			'regex'     => 'Expresiones regulares que no se pueden pasar con certeza (miran los parámetros, usan referencias de dos dígitos o más de nueve grupos, o llevan comillas o secuencias que la configuración interpreta).',
-			'host'      => 'Destinos cuyo dominio lo pondría una captura: sólo WordPress valida ese dominio.',
-			'loop'      => 'El destino coincide con su propio origen: en el servidor sería un bucle.',
-			'chars'     => 'Orígenes o destinos con espacios, comillas u otros caracteres que la configuración no admite.',
+			'code'      => 'Respuestas 307, 410 y 451: el .htaccess sólo lleva 301 y 302, que todos estos servidores entienden igual.',
+			'captures'  => 'Usan «$» en el destino ($1, $2…): sólo WordPress arma ese destino con seguridad.',
+			'regex'     => 'Expresiones regulares que no se pueden pasar con certeza (miran los parámetros o llevan comillas, «\\\\», espacios o verbos de PCRE).',
+			'loop'      => 'Llevan a una dirección que otra regla (o ella misma) vuelve a redirigir: WordPress lo resuelve en un salto o corta el bucle; el servidor no.',
+			'slug'      => 'Creadas al cambiar un enlace: WordPress sólo las aplica mientras la dirección vieja no exista; el servidor las aplicaría siempre.',
+			'chars'     => 'Orígenes o destinos con espacios, comillas, «\\» u otros caracteres que el .htaccess no admite.',
 		);
 	}
 
-	/** Si un patrón termina en un «$» que no está escapado. */
-	private static function ends_anchored( $pattern ) {
-		return '$' === substr( (string) $pattern, -1 ) && 0 === strspn( strrev( substr( (string) $pattern, 0, -1 ) ), '\\' ) % 2;
-	}
-
 	/**
-	 * Recorre una regex fuera de las clases de caracteres: cuenta sus grupos de captura, dice si tiene una alternativa de
-	 * primer nivel y cambia cada «^» por `$caret` (pura).
+	 * Una regla como línea de .htaccess (patrón relativo a la carpeta del sitio, destino y banderas), o el motivo por el que
+	 * se queda en WordPress (pura). El destino es siempre fijo: ninguna parte de la petición llega a la cabecera Location.
 	 *
-	 * @return array{0:string,1:int,2:bool} Patrón, grupos y alternativa de primer nivel.
+	 * Las rutas propias no llevan barras en los extremos y el .htaccess ve la petición tal cual: una ruta exacta o «termina
+	 * en» admite la barra final («/?$»); una regex sólo se aplica a peticiones sin barra final (con ella, la atiende
+	 * WordPress), así el servidor nunca redirige algo que WordPress no redirigiría o llevaría a otro sitio.
+	 *
+	 * @return array{pattern?:string,to?:string,flags?:string[],regex?:bool,skip?:string}
 	 */
-	private static function scan_regex( $pattern, $caret = '^' ) {
-		$pattern = (string) $pattern;
-		$out     = '';
-		$groups  = 0;
-		$depth   = 0;
-		$alt     = false;
-		for ( $i = 0, $len = strlen( $pattern ); $i < $len; $i++ ) {
-			$c = $pattern[ $i ];
-			if ( '\\' === $c ) { $out .= $c . ( $pattern[ $i + 1 ] ?? '' ); $i++; continue; }
-			if ( '[' === $c ) {
-				// Clase: hasta su «]» de cierre (un «]» justo al abrir, también tras «^», es literal).
-				$j = $i + 1;
-				if ( '^' === ( $pattern[ $j ] ?? '' ) ) $j++;
-				if ( ']' === ( $pattern[ $j ] ?? '' ) ) $j++;
-				while ( $j < $len && ']' !== $pattern[ $j ] ) $j += '\\' === $pattern[ $j ] ? 2 : 1;
-				$out .= substr( $pattern, $i, $j - $i + 1 );
-				$i    = $j;
-				continue;
-			}
-			if ( '(' === $c ) {
-				$depth++;
-				$next = substr( $pattern, $i + 1, 3 );
-				if ( '?' !== ( $next[0] ?? '' ) || preg_match( '/^\?(P?<[A-Za-z_]|\')/', $next ) ) $groups++;
-			} elseif ( ')' === $c ) $depth = max( 0, $depth - 1 );
-			elseif ( '|' === $c && 0 === $depth ) $alt = true;
-			elseif ( '^' === $c ) { $out .= $caret; continue; }
-			$out .= $c;
-		}
-		return array( $out, $groups, $alt );
-	}
-
-	/**
-	 * Una regla como texto de Apache o nginx, o el motivo por el que no se puede (pura).
-	 *
-	 * Las rutas propias no llevan barras en los extremos y la regla del servidor ve la petición tal cual: un patrón con
-	 * «$» final admite la barra final («/?$»); uno sin él y sin destino de Yoast o SEOPress conserva lo que sigue a la
-	 * coincidencia (un grupo más al final, como `destination()`). La query de la petición pasa al destino si éste no trae
-	 * una, igual que en WordPress. En Apache el patrón es relativo a la carpeta del sitio (el .htaccess de su raíz); en
-	 * nginx, la ruta completa con la subcarpeta.
-	 *
-	 * @return array{line?:string,skip?:string}
-	 */
-	public static function server_line( array $source, array $rule, $format, $home_path = '/', $home_host = '' ) {
+	public static function server_line( array $source, array $rule, $home_path = '/', $home_host = '' ) {
 		$code    = (int) ( $rule['header_code'] ?? 301 );
 		$to      = (string) ( $rule['url_to'] ?? '' );
 		$pattern = (string) ( $source['pattern'] ?? '' );
 		$cmp     = (string) ( $source['comparison'] ?? 'exact' );
-		$ci      = 'case' === ( $source['ignore'] ?? '' );
-		$base    = trim( (string) $home_path, '/' );
-		$prefix  = '' === $base ? '/' : '/' . $base . '/';
-		$gone    = in_array( $code, array( 410, 451 ), true );
-		if ( ! $gone && '' === $to ) return array( 'skip' => 'chars' );
-		if ( preg_match( '/[\s"\'\x00-\x1F\x7F]/', $to ) ) return array( 'skip' => 'chars' );
-		if ( 'regex' !== $cmp ) {
-			$literal = trim( $pattern, '/' );
-			if ( false !== strpos( $literal, '?' ) ) return array( 'skip' => 'query' );
-			if ( '' === $literal || preg_match( '/[\s"\'\\\\\x00-\x1F\x7F]/', $literal ) ) return array( 'skip' => 'chars' );
-			// Un destino de este sitio que vuelve a cumplir el origen sería un bucle en el servidor.
-			if ( ! $gone ) {
-				$host = (string) parse_url( $to, PHP_URL_HOST );
-				if ( '' === $host || strtolower( $host ) === strtolower( (string) $home_host ) ) {
-					list( $dest_path ) = self::relative( $to, $home_path );
-					if ( self::compare( $source, $dest_path ) ) return array( 'skip' => 'loop' );
-				}
-			}
-			$q   = preg_quote( $literal, '#' );
-			$rel = array( 'exact' => '^' . $q . '/?$', 'start' => '^' . $q, 'end' => $q . '/?$', 'contains' => $q );
-			$rel = $rel[ $cmp ] ?? null;
-			$ngx   = array( 'exact' => '^' . preg_quote( $prefix, '#' ) . $q . '/?$', 'start' => '^' . preg_quote( $prefix, '#' ) . $q, 'end' => '^' . preg_quote( $prefix, '#' ) . '.*' . $q . '/?$', 'contains' => '^' . preg_quote( $prefix, '#' ) . '.*' . $q );
-			$ngx   = $ngx[ $cmp ] ?? null;
-			if ( null === $rel ) return array( 'skip' => 'chars' );
+		if ( 'slug' === ( $rule['origin'] ?? '' ) ) return array( 'skip' => 'slug' );
+		if ( 'regex' !== $cmp && false !== strpos( trim( $pattern, '/' ), '?' ) ) return array( 'skip' => 'query' );
+		if ( ! in_array( $code, array( 301, 302 ), true ) ) return array( 'skip' => 'code' );
+		if ( '' === $to || preg_match( '/[\s"\'\\\\\x00-\x1F\x7F]/', $to ) ) return array( 'skip' => 'chars' );
+		if ( false !== strpos( $to, '$' ) ) return array( 'skip' => 'captures' );
+		if ( 'regex' === $cmp ) {
+			if ( preg_match( '/[\s"\'\x00-\x1F\x7F]/', $pattern ) || false !== strpos( $pattern, '\\\\' ) || false !== strpos( $pattern, '\\?' ) || false !== strpos( $pattern, '\\Q' ) || 0 === strpos( $pattern, '(*' ) || in_array( substr( $pattern, 0, 1 ), array( '!', '' ), true ) ) return array( 'skip' => 'regex' );
+			$out = $pattern;
 		} else {
-			// Lo que sólo coincide con los parámetros, referencias de dos dígitos (Apache y nginx admiten $1…$9) y un
-			// dominio puesto por una captura se quedan en WordPress.
-			// Lo que sólo coincide con los parámetros, una alternativa de primer nivel, más de nueve grupos o referencias de
-			// dos dígitos (Apache y nginx sólo admiten $1…$9) se quedan en WordPress; también un dominio puesto por una captura.
-			list( , $groups, $alt ) = self::scan_regex( $pattern );
-			if ( $alt || $groups > 9 || false !== strpos( $pattern, '\\?' ) || false !== strpos( $pattern, '\\Q' ) || preg_match( '/\$\d{2}/', $to ) || '!' === substr( $pattern, 0, 1 ) || preg_match( '/\s/', $pattern ) ) return array( 'skip' => 'regex' );
-			if ( preg_match( '#^https?://([^/?\#]*)#i', $to, $auth ) && false !== strpos( $auth[1], '$' ) ) return array( 'skip' => 'host' );
-			if ( self::ends_anchored( $pattern ) ) {
-				$pattern = substr( $pattern, 0, -1 ) . '/?$';
-			} elseif ( ! $gone && ! in_array( $rule['origin'] ?? '', array( 'yoast', 'seopress' ), true ) ) {
-				// Lo que sigue a la coincidencia pasa al destino, como en WordPress: un grupo más al final.
-				if ( $groups + 1 > 9 ) return array( 'skip' => 'regex' );
-				$pattern = '(?:' . $pattern . ')(.*?)/?$';
-				$to     .= '$' . ( $groups + 1 );
-			}
-			$rel = $pattern;
-			// nginx ve la ruta completa: «^» pasa a ser «justo después de la carpeta del sitio» (lookbehind de largo fijo).
-			$ngx = '^' . preg_quote( $prefix, '#' ) . '.*?(?:' . self::scan_regex( $pattern, '(?<=^' . preg_quote( $prefix, '#' ) . ')' )[0] . ')';
+			$literal = trim( $pattern, '/' );
+			if ( '' === $literal || preg_match( '/[\s"\'\\\\\x00-\x1F\x7F]/', $literal ) ) return array( 'skip' => 'chars' );
+			$q   = preg_quote( $literal, '#' );
+			$map = array( 'exact' => '^' . $q . '/?$', 'start' => '^' . $q, 'end' => $q . '/?$', 'contains' => $q );
+			if ( ! isset( $map[ $cmp ] ) ) return array( 'skip' => 'chars' );
+			$out = $map[ $cmp ];
 		}
+		if ( false === @preg_match( self::regex( $out ), '' ) ) return array( 'skip' => 'regex' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
 		// Un destino del sitio es relativo a la portada: el servidor necesita la ruta completa.
-		if ( ! $gone && '/' === substr( $to, 0, 1 ) && '/' !== $prefix ) $to = rtrim( $prefix, '/' ) . $to;
-		$query = ! $gone && false === strpos( $to, '?' );
-		if ( 'nginx' === $format ) {
-			// nginx interpreta «\\», «\t», «\n», «\r» y las comillas dentro de una cadena, y «$nombre» en el destino.
-			if ( preg_match( '/["\']|\\\\[\\\\tnr\'"]/', $ngx ) ) return array( 'skip' => 'regex' );
-			if ( preg_match( '/\$(?!\d)/', $to ) || false !== strpos( $to, '\\' ) ) return array( 'skip' => 'chars' );
-			$return = $gone ? (string) $code : $code . ' "' . $to . ( $query ? '$is_args$args' : '' ) . '"';
-			return array( 'line' => 'location ' . ( $ci ? '~*' : '~' ) . ' "' . $ngx . '" { return ' . $return . '; }' );
-		}
-		$flags = $ci ? array( 'NC' ) : array();
-		if ( 410 === $code ) return array( 'line' => 'RewriteRule ' . $rel . ' - [' . implode( ',', array_merge( $flags, array( 'G' ) ) ) . ']' );
-		if ( 451 === $code ) return array( 'line' => 'RewriteRule ' . $rel . ' - [' . implode( ',', array_merge( $flags, array( 'R=451', 'L' ) ) ) . ']' );
-		// «%N» en la sustitución es una referencia de RewriteCond: un «%» del destino (p. ej. %C3%B1) se escapa; NE evita
-		// que Apache lo vuelva a codificar.
-		return array( 'line' => 'RewriteRule ' . $rel . ' ' . str_replace( '%', '\\%', $to ) . ' [' . implode( ',', array_merge( array( 'R=' . $code, 'L', 'NE' ), $flags ) ) . ']' );
+		$base = trim( (string) $home_path, '/' );
+		if ( '/' === substr( $to, 0, 1 ) && '' !== $base ) $to = '/' . $base . $to;
+		$flags = array( 'R=' . $code, 'L', 'NE' );
+		if ( 'case' === ( $source['ignore'] ?? '' ) ) $flags[] = 'NC';
+		return array( 'pattern' => $out, 'to' => $to, 'flags' => $flags, 'regex' => 'regex' === $cmp );
 	}
 
 	/**
-	 * Reglas activas como texto para copiar en Apache o nginx (pura). Mismo orden que `find()`: primero los orígenes
-	 * exactos y después los patrones, cada grupo en el orden del índice (las reglas recién actualizadas primero). Nunca
-	 * escribe archivos del servidor.
+	 * Reglas activas como texto para el .htaccess de la carpeta del sitio (pura). Sólo usa RewriteEngine, RewriteCond y
+	 * RewriteRule con R=301/302, L, NE y NC, que entienden Apache, LiteSpeed y OpenLiteSpeed. Mismo orden que `find()`:
+	 * primero los orígenes exactos y después los patrones, en el orden del índice. Cada regla lleva antes sus condiciones:
+	 * nunca toca el escritorio, el acceso, la REST, XML-RPC ni la ruta privada (lo que WordPress tampoco redirige). Una regla
+	 * cuyo destino vuelve a cumplir alguna regla exportada (cadena o bucle) se queda en WordPress. Nunca escribe archivos.
 	 *
-	 * @param array $rows Filas de la tabla (id, sources, url_to, header_code, origin, status, starts, ends).
+	 * @param array $rows  Filas de la tabla (id, sources, url_to, header_code, origin, status, starts, ends).
+	 * @param array $guard `rest` (prefijo de la REST) y `private` (ruta privada de acceso, o vacío).
 	 * @return array{text:string,count:int,skipped:array<int,array{id:int,reason:string}>}
 	 */
-	public static function server_rules( array $rows, $format, $home_path = '/', $home_host = '' ) {
-		$format  = isset( self::SERVER_FORMATS[ $format ] ) ? $format : 'apache';
-		$lines   = array();
-		$skipped = array();
-		$seen    = array();
+	public static function server_rules( array $rows, $home_path = '/', $home_host = '', array $guard = array() ) {
+		$candidates = array();
+		$skipped    = array();
+		$seen       = array();
+		$skip       = function( $id, $reason ) use ( &$skipped, &$seen ) { if ( ! isset( $seen[ $id . ':' . $reason ] ) ) $skipped[] = array( 'id' => $id, 'reason' => $reason ); $seen[ $id . ':' . $reason ] = true; };
 		foreach ( array( true, false ) as $exact ) {
 			foreach ( $rows as $row ) {
 				if ( 'active' !== ( $row['status'] ?? 'active' ) ) continue;
 				$id      = (int) ( $row['id'] ?? 0 );
 				$sources = is_array( $row['sources'] ?? null ) ? $row['sources'] : (array) json_decode( (string) ( $row['sources'] ?? '' ), true );
-				if ( ! empty( $row['starts'] ) || ! empty( $row['ends'] ) ) {
-					if ( $exact ) $skipped[] = array( 'id' => $id, 'reason' => 'scheduled' );
-					continue;
-				}
+				if ( ! empty( $row['starts'] ) || ! empty( $row['ends'] ) ) { if ( $exact ) $skip( $id, 'scheduled' ); continue; }
 				foreach ( $sources as $source ) {
 					if ( ! is_array( $source ) || ( 'exact' === ( $source['comparison'] ?? '' ) ) !== $exact ) continue;
-					$out = self::server_line( $source, $row, $format, $home_path, $home_host );
-					if ( isset( $out['skip'] ) ) { if ( ! isset( $seen[ $id . $out['skip'] ] ) ) $skipped[] = array( 'id' => $id, 'reason' => $out['skip'] ); $seen[ $id . $out['skip'] ] = true; continue; }
-					$lines[] = $out['line'];
+					$line = self::server_line( $source, $row, $home_path, $home_host );
+					if ( isset( $line['skip'] ) ) { $skip( $id, $line['skip'] ); continue; }
+					$candidates[] = $line + array( 'id' => $id, 'dest' => (string) ( $row['url_to'] ?? '' ) );
 				}
 			}
 		}
-		$head = 'apache' === $format
-			? array( '# Redirecciones exportadas el ' . gmdate( 'Y-m-d' ) . ' (' . count( $lines ) . ' reglas).', '# Pégalas en el .htaccess de la carpeta del sitio, antes del bloque de WordPress.' )
-			: array( '# Redirecciones exportadas el ' . gmdate( 'Y-m-d' ) . ' (' . count( $lines ) . ' reglas).', '# Pégalas dentro del bloque server { } del sitio, antes de location / { }.' );
-		$body = 'apache' === $format && $lines ? array_merge( array( '<IfModule mod_rewrite.c>', 'RewriteEngine On' ), $lines, array( '</IfModule>' ) ) : $lines;
-		return array( 'text' => implode( "\n", array_merge( $head, $body ) ) . "\n", 'count' => count( $lines ), 'skipped' => $skipped );
+		// Cadenas y bucles: el destino de este sitio no puede cumplir ninguna regla activa (tampoco las que se quedan en
+		// WordPress: WordPress seguiría la cadena hasta el final y el servidor se quedaría en el primer salto) ni, con la barra
+		// final que ve el servidor, ninguna regla exportada.
+		$index = self::build_index( array_values( array_filter( $rows, function( $row ) { return 'active' === ( $row['status'] ?? 'active' ) && is_string( $row['sources'] ?? null ); } ) ) );
+		$lines = array();
+		foreach ( $candidates as $line ) {
+			$host = (string) parse_url( $line['dest'], PHP_URL_HOST );
+			if ( '' === $host || strtolower( $host ) === strtolower( (string) $home_host ) ) {
+				list( $path, $query ) = self::relative( $line['dest'], $home_path );
+				if ( '' !== $path && self::find( $index, $path, $query ) ) { $skip( $line['id'], 'loop' ); continue; }
+				foreach ( $candidates as $other ) {
+					$regex = self::regex( $other['pattern'], in_array( 'NC', $other['flags'], true ) );
+					if ( 1 === @preg_match( $regex, $path ) || 1 === @preg_match( $regex, $path . '/' ) ) { $skip( $line['id'], 'loop' ); continue 2; } // phpcs:ignore WordPress.PHP.NoSilencedErrors
+				}
+			}
+			$lines[] = $line;
+		}
+		$base    = trim( (string) $home_path, '/' );
+		$prefix  = '' === $base ? '' : preg_quote( $base, '#' ) . '/';
+		$private = trim( (string) ( $guard['private'] ?? '' ), '/' );
+		$own     = array( preg_quote( trim( (string) ( $guard['rest'] ?? 'wp-json' ), '/' ) ?: 'wp-json', '#' ), 'xmlrpc\.php' );
+		if ( '' !== $private && preg_match( '#^[A-Za-z0-9._/-]+$#', $private ) ) $own[] = preg_quote( $private, '#' );
+		$conds = array( 'RewriteCond %{REQUEST_URI} !(^|/)(wp-admin|wp-login\.php)(/|$)', 'RewriteCond %{REQUEST_URI} !^/' . $prefix . '(' . implode( '|', $own ) . ')(/|$)' );
+		$text  = array( '# Redirecciones exportadas el ' . gmdate( 'Y-m-d' ) . ' (' . count( $lines ) . ' reglas).', '# Pégalas en el .htaccess de la carpeta del sitio, antes del bloque de WordPress.' );
+		if ( $lines ) $text[] = 'RewriteEngine On';
+		foreach ( $lines as $line ) {
+			foreach ( $conds as $cond ) $text[] = $cond;
+			// Una regex compara la ruta sin barras: con la barra final de la petición, la atiende WordPress.
+			if ( $line['regex'] ) $text[] = 'RewriteCond %{REQUEST_URI} !/$';
+			// «%N» en la sustitución es una referencia de RewriteCond: un «%» del destino (p. ej. %C3%B1) se escapa; NE evita
+			// que el servidor lo vuelva a codificar.
+			$text[] = 'RewriteRule ' . $line['pattern'] . ' ' . str_replace( '%', '\\%', $line['to'] ) . ' [' . implode( ',', $line['flags'] ) . ']';
+		}
+		return array( 'text' => implode( "\n", $text ) . "\n", 'count' => count( $lines ), 'skipped' => $skipped );
 	}
 
-	/** Bloque «Reglas del servidor» del gestor: sólo muestra el texto para copiar. */
+	/** Bloque «Reglas para .htaccess» del gestor: sólo muestra el texto para copiar. */
 	private static function render_server_rules() {
 		global $wpdb;
-		$format = sanitize_key( $_GET['server_rules'] ?? '' ); // phpcs:ignore WordPress.Security.NonceVerification
-		echo '<p>Exportar las reglas activas para el servidor: <a class="button" href="' . esc_url( self::page_url( array( 'server_rules' => 'apache' ) ) ) . '#digitalisimo-server-rules">Apache (.htaccess)</a> <a class="button" href="' . esc_url( self::page_url( array( 'server_rules' => 'nginx' ) ) ) . '#digitalisimo-server-rules">nginx</a></p>';
-		if ( ! isset( self::SERVER_FORMATS[ $format ] ) ) return;
-		$rows = (array) $wpdb->get_results( 'SELECT id, sources, url_to, header_code, origin, status, starts, ends FROM ' . self::table() . " WHERE status = 'active' ORDER BY updated DESC, id DESC", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-		$out  = self::server_rules( $rows, $format, (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) );
-		echo '<h3 id="digitalisimo-server-rules">Reglas para ' . esc_html( self::SERVER_FORMATS[ $format ] ) . ' (' . esc_html( number_format_i18n( $out['count'] ) ) . ')</h3>';
-		echo '<p class="description">Sólo es texto para copiar: DIGITALÍSIMO no escribe ningún archivo del servidor. Con las reglas en el servidor la redirección ocurre antes de WordPress, así que esas visitas ya no se cuentan aquí, y lo que cambies después hay que volver a exportarlo. Las 301 de un cambio de enlace se aplican siempre, aunque otra página ocupe después esa dirección.</p>';
-		echo '<textarea readonly class="large-text code" rows="' . esc_attr( min( 30, max( 6, $out['count'] + 6 ) ) ) . '" onclick="this.select()">' . esc_textarea( $out['text'] ) . '</textarea>';
+		echo '<p><a class="button" href="' . esc_url( self::page_url( array( 'server_rules' => 'htaccess' ) ) ) . '#digitalisimo-server-rules">Reglas para .htaccess (LiteSpeed y OpenLiteSpeed)</a></p>';
+		if ( 'htaccess' !== sanitize_key( $_GET['server_rules'] ?? '' ) ) return; // phpcs:ignore WordPress.Security.NonceVerification
+		$rows  = (array) $wpdb->get_results( 'SELECT id, sources, url_to, header_code, origin, status, starts, ends FROM ' . self::table() . " WHERE status = 'active' ORDER BY updated DESC, id DESC", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$guard = array( 'rest' => function_exists( 'rest_get_url_prefix' ) ? rest_get_url_prefix() : 'wp-json', 'private' => self::private_login_path() );
+		$out   = self::server_rules( $rows, (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ), $guard );
+		echo '<h3 id="digitalisimo-server-rules">Reglas para .htaccess (LiteSpeed y OpenLiteSpeed) · ' . esc_html( number_format_i18n( $out['count'] ) ) . '</h3>';
+		echo '<p class="description">Sólo es texto para copiar: DIGITALÍSIMO no escribe ningún archivo del servidor. También sirven en Apache. Con las reglas en el servidor la redirección ocurre antes de WordPress, así que esas visitas ya no se cuentan aquí, y lo que cambies después hay que volver a exportarlo. Nunca tocan el escritorio, el acceso ni la REST.</p>';
+		echo '<p class="description">En OpenLiteSpeed, después de pegar las reglas reinicia el servidor web para que se apliquen.</p>';
+		echo '<textarea readonly class="large-text code" rows="' . esc_attr( min( 30, max( 6, 4 * $out['count'] + 4 ) ) ) . '" onclick="this.select()">' . esc_textarea( $out['text'] ) . '</textarea>';
 		if ( ! $out['skipped'] ) return;
 		$labels = self::server_skip_labels();
 		$by     = array();
