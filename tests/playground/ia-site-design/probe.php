@@ -159,7 +159,9 @@ function digi_sd_stats() {
 function digi_sd_reset() {
 	global $wpdb;
 	$build = get_option( 'digitalisimo_ai_site_build', array() );
-	// Primero el kit de antes como activo: Elementor no deja borrar el kit activo (wp_die).
+	// Elementor pide confirmar antes de borrar cualquier kit (wp_die) salvo con force_delete_kit; y primero el de antes
+	// vuelve a ser el activo.
+	$_GET['force_delete_kit'] = 1; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 	$base0 = get_option( 'digi_sd_base', array() );
 	if ( ! empty( $base0['kit'] ) ) {
 		update_option( 'elementor_active_kit', (int) $base0['kit'] );
