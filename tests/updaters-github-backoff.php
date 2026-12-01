@@ -66,7 +66,7 @@ function wp_remote_get( $url, $args = array() ) {
 	if ( 'down' === $GLOBALS['net'] ) return array( 'code' => 503, 'body' => '' );
 	if ( false !== strpos( $url, 'api.github.com' ) ) return array( 'code' => 200, 'body' => '[]' );
 	$plugins = array();
-	foreach ( array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration' ) as $slug ) $plugins[ $slug ] = array( 'version' => '9.0.0', 'url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases/download/v9/' . $slug . '-9.0.0.zip' );
+	foreach ( array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store' ) as $slug ) $plugins[ $slug ] = array( 'version' => '9.0.0', 'url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases/download/v9/' . $slug . '-9.0.0.zip' );
 	return array( 'code' => 200, 'body' => json_encode( array( 'tag' => 'v9', 'release_url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases/tag/v9', 'plugins' => $plugins, 'themes' => array( 'digitalisimo-theme' => array( 'version' => '9.0.0', 'url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases/download/v9/digitalisimo-theme-9.0.0.zip' ) ) ) ) );
 }
 function is_wp_error() { return false; }
@@ -213,7 +213,7 @@ unset( $GLOBALS['t']['digitalisimo_plugins_manifest_retry'], $GLOBALS['t']['digi
 $zip = function ( $slug, $v ) { return 'https://github.com/danbutanda/digitalisimo-plugin/releases/download/v/' . $slug . '-' . $v . '.zip'; };
 $manifest_with = function ( $v ) use ( $zip ) {
 	$plugins = array();
-	foreach ( array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration' ) as $slug ) $plugins[ $slug ] = array( 'version' => $v, 'url' => $zip( $slug, $v ) );
+	foreach ( array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store' ) as $slug ) $plugins[ $slug ] = array( 'version' => $v, 'url' => $zip( $slug, $v ) );
 	return array( 'release_url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases', 'plugins' => $plugins, 'themes' => array( 'digitalisimo-theme' => array( 'version' => $v, 'url' => $zip( 'digitalisimo-theme', $v ) ) ) );
 };
 $known_all = function ( $v ) use ( $zip ) {

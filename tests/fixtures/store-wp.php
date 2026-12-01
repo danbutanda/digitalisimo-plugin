@@ -112,8 +112,11 @@ class Store_Test_Gateway { public $enabled = 'yes'; public $id; public function 
 class Store_Test_Gateways { public $list = array(); public function payment_gateways() { return $this->list; } public function get_available_payment_gateways() { return apply_filters( 'woocommerce_available_payment_gateways', $this->list ); } }
 class Store_Test_Product { public $id, $parent, $cats; public function __construct( $id, $cats, $parent = 0 ) { $this->id = $id; $this->cats = $cats; $this->parent = $parent; } public function get_id() { return $this->id; } public function get_parent_id() { return $this->parent; } public function get_category_ids() { return $this->cats; } }
 class Store_Test_Cart {
-	public $total = 0.0, $tax = 0.0, $subtotal = 0.0, $subtotal_tax = 0.0, $items = array();
+	public $total = 0.0, $tax = 0.0, $subtotal = 0.0, $subtotal_tax = 0.0, $items = array(), $contents_total = 0.0, $contents_tax = 0.0, $shipping = true;
 	public function get_total( $context = 'view' ) { return $this->total; }
+	public function get_cart_contents_total() { return $this->contents_total; }
+	public function get_cart_contents_tax() { return $this->contents_tax; }
+	public function needs_shipping() { return $this->shipping; }
 	public function get_total_tax() { return $this->tax; }
 	public function get_subtotal() { return $this->subtotal; }
 	public function get_subtotal_tax() { return $this->subtotal_tax; }
@@ -134,6 +137,8 @@ foreach ( array( 'bacs', 'cod', 'spei', 'card' ) as $gateway_id ) $GLOBALS['stor
 function WC() { return $GLOBALS['store_wc']; } // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.FunctionNameInvalid -- la de WooCommerce.
 function wc_get_product( $id ) { return new Store_Test_Product( $id, array( 77 ) ); }
 function get_query_var( $key ) { return 0; }
+function get_transient( $key ) { return $GLOBALS['wp']['options'][ '_transient_' . $key ] ?? false; }
+function set_transient( $key, $value, $ttl = 0 ) { $GLOBALS['wp']['options'][ '_transient_' . $key ] = $value; return true; }
 
 $GLOBALS['store_failures'] = 0;
 function store_check( $ok, $message ) { if ( ! $ok ) { $GLOBALS['store_failures']++; fwrite( STDERR, "FALLA: $message\n" ); } }

@@ -60,12 +60,20 @@ store_check( 'restore' === $changes[0]['action'] && 'delete' === $changes[1]['ac
 $undo = Rules::undo( $changes[ count( $changes ) - 2 ]['id'] ); // el update del nombre
 store_check( is_array( $undo ) && 'Contra entrega local' === Rules::all()[ $cod['id'] ]['name'], 'undo de un update regresa la versión anterior.' );
 store_check( is_wp_error( Rules::undo( $changes[ count( $changes ) - 2 ]['id'] ) ), 'Un cambio no se deshace dos veces.' );
+store_check( 'undo' === Rules::changes()[0]['action'], 'El propio deshacer queda en el registro.' );
 $undo_create = Rules::undo( Rules::changes()[ count( Rules::changes() ) - 1 ]['id'] ); // el create de contra entrega
-store_check( is_array( $undo_create ) && ! isset( Rules::all()[ $cod['id'] ] ), 'undo de un create quita la regla.' );
+store_check( is_array( $undo_create ) && Rules::all()[ $cod['id'] ]['deleted'] > 0 && 1 === count( Rules::active() ), 'undo de un create manda la regla a la papelera (no la borra).' );
+$spei_change = null; foreach ( Rules::changes() as $change ) if ( 'create' === $change['action'] && $change['rule'] === $spei['id'] ) $spei_change = $change['id'];
+Rules::update( $spei['id'], array( 'name' => 'SPEI editado después' ) );
+$late = Rules::undo( $spei_change );
+store_check( is_wp_error( $late ) && 'digitalisimo_store_rule_changed' === $late->get_error_code() && 'SPEI editado después' === Rules::all()[ $spei['id'] ]['name'], 'Deshacer no pisa una edición posterior.' );
+$sourced = Rules::create( array( 'target' => 'payment', 'items' => array( 'bacs' ), 'source' => 'csp:pay:0' ) );
+store_check( '' === $sourced['source'], 'Una regla creada a mano no puede hacerse pasar por importada.' );
+Rules::delete( $sourced['id'] );
 $old = Rules::create( array( 'target' => 'payment', 'items' => array( 'bacs' ) ) );
 Rules::delete( $old['id'] );
 $opt = get_option( Rules::OPTION ); $opt[ $old['id'] ]['deleted'] = time() - 31 * DAY_IN_SECONDS; update_option( Rules::OPTION, $opt ); Rules::reset();
-store_check( ! isset( Rules::all()[ $old['id'] ] ) && ! isset( get_option( Rules::OPTION )[ $old['id'] ] ), 'A los 30 días la regla de la papelera se borra de verdad.' );
+store_check( ! isset( Rules::all()[ $old['id'] ] ) && isset( get_option( Rules::OPTION )[ $old['id'] ] ), 'A los 30 días la regla de la papelera ya no cuenta; en la tienda no se escribe nada.' );
 
 // 5. Ganchos de la tienda con el WooCommerce simulado.
 $cod = Rules::create( array( 'target' => 'payment', 'action' => 'show', 'items' => array( 'cod' ), 'conditions' => array( array( 'type' => 'postcode', 'op' => 'in', 'value' => '64000-64999' ) ) ) );
@@ -76,8 +84,14 @@ $list = Runtime::gateways( $wc->gateways->list );
 store_check( array( 'bacs', 'card' ) === array_keys( $list ), 'Pago (CDMX, $1,500): sólo transferencia y tarjeta.' );
 $wc->customer->billing['postcode'] = '64010';
 store_check( array( 'bacs', 'cod', 'card' ) === array_keys( Runtime::gateways( $wc->gateways->list ) ), 'Pago (Monterrey, $1,500): contra entrega visible; SPEI no.' );
+// (La regla vencida de antes ya salió de la opción con el primer guardado: cualquier escritura la deja fuera.)
+store_check( ! isset( get_option( Rules::OPTION )[ $old['id'] ] ), 'Una regla vencida de la papelera sale de la opción con el siguiente guardado.' );
+$old = Rules::create( array( 'target' => 'payment', 'items' => array( 'bacs' ) ) ); Rules::delete( $old['id'] );
+$opt = get_option( Rules::OPTION ); $opt[ $old['id'] ]['deleted'] = time() - 31 * DAY_IN_SECONDS; update_option( Rules::OPTION, $opt ); Rules::reset();
 $GLOBALS['wp']['admin'] = true;
 store_check( 4 === count( Runtime::gateways( $wc->gateways->list ) ), 'En el escritorio (ajustes de pagos) no se oculta nada.' );
+Rules::reset(); Rules::all();
+store_check( ! isset( get_option( Rules::OPTION )[ $old['id'] ] ), 'En el escritorio, la regla vencida de la papelera se borra de verdad.' );
 $GLOBALS['wp']['ajax'] = true;
 store_check( 3 === count( Runtime::gateways( $wc->gateways->list ) ), 'En AJAX del pago clásico sí se filtra.' );
 $GLOBALS['wp']['admin'] = false; $GLOBALS['wp']['ajax'] = false;
@@ -89,6 +103,20 @@ $kept = Runtime::rates( $rates, array( 'destination' => array( 'country' => 'MX'
 store_check( array( 'local_pickup:4' ) === array_keys( $kept ), 'Envío a Jalisco: tarifa fija oculta.' );
 $kept = Runtime::rates( $rates, array( 'destination' => array( 'country' => 'MX', 'state' => 'NL', 'postcode' => '64000' ) ) );
 store_check( 2 === count( $kept ), 'Envío a Nuevo León: las dos tarifas.' );
+// Mientras WooCommerce cotiza el envío, el total del carrito todavía vale 0: la regla de envío mira los productos.
+$wc->cart->total = 0.0; $wc->cart->tax = 0.0; $wc->cart->contents_total = 1034.48; $wc->cart->contents_tax = 165.52;
+$free = Rules::create( array( 'target' => 'shipping', 'action' => 'show', 'items' => array( 'free_shipping' ), 'conditions' => array( array( 'type' => 'cart_total', 'op' => 'gte', 'value' => 999 ) ) ) );
+$kept = Runtime::rates( array( 'free_shipping:1' => $rate( 'free_shipping:1' ) ), array( 'destination' => array( 'country' => 'MX', 'state' => 'NL', 'postcode' => '64000' ) ) );
+store_check( isset( $kept['free_shipping:1'] ), 'Envío gratis desde $999: con $1,200 en productos se ve, aunque el total aún sea 0.' );
+$wc->cart->contents_total = 431.03; $wc->cart->contents_tax = 68.97;
+$kept = Runtime::rates( array( 'free_shipping:1' => $rate( 'free_shipping:1' ) ), array( 'destination' => array( 'country' => 'MX', 'state' => 'NL', 'postcode' => '64000' ) ) );
+store_check( ! isset( $kept['free_shipping:1'] ), 'Con $500 en productos, el envío gratis no se ve.' );
+Rules::delete( $free['id'] );
+$wc->cart->total = 1500.0; $wc->cart->tax = 206.9;
+$skx = Rules::create( array( 'target' => 'shipping', 'items' => array( 'skydropx:5' ), 'conditions' => array( array( 'type' => 'state', 'op' => 'in', 'value' => 'MX:NL' ) ) ) );
+$kept = Runtime::rates( array( 'skydropx:5_fedex_express' => $rate( 'skydropx:5_fedex_express' ), 'local_pickup:4' => $rate( 'local_pickup:4' ) ), array( 'destination' => array( 'country' => 'MX', 'state' => 'NL', 'postcode' => '64000' ) ) );
+store_check( array( 'local_pickup:4' ) === array_keys( $kept ), 'Una regla sobre la instancia skydropx:5 oculta sus tarifas con sufijo.' );
+Rules::delete( $skx['id'] );
 
 $stamp = Runtime::packages( array( array( 'contents' => array() ) ) )[0]['digitalisimo_store_rules'];
 $wc->session->set( 'chosen_payment_method', 'cod' );
@@ -96,6 +124,9 @@ $stamp_cod = Runtime::packages( array( array( 'contents' => array() ) ) )[0]['di
 Rules::update( $ship['id'], array( 'name' => 'otra' ) );
 $stamp_new = Runtime::packages( array( array( 'contents' => array() ) ) )[0]['digitalisimo_store_rules'];
 store_check( $stamp !== $stamp_cod && $stamp_cod !== $stamp_new && 32 === strlen( $stamp ), 'La huella del paquete cambia con la forma de pago y con cada guardado (WooCommerce recalcula las tarifas).' );
+$wc->customer->billing['postcode'] = '64020';
+store_check( $stamp_new !== Runtime::packages( array( array( 'contents' => array() ) ) )[0]['digitalisimo_store_rules'], 'La huella cambia con la dirección de facturación (que las reglas de envío pueden mirar).' );
+$wc->customer->billing['postcode'] = '64010';
 $wc->session->set( 'chosen_payment_method', '' );
 
 $block = Rules::create( array( 'target' => 'destination', 'conditions' => array( array( 'type' => 'postcode', 'op' => 'in', 'value' => '22*' ) ), 'message' => 'No enviamos a Tijuana.' ) );
@@ -109,6 +140,12 @@ $wc->customer->billing['postcode'] = '22500';
 $errors = new WP_Error();
 Runtime::store_api_errors( $errors, null );
 store_check( 'digitalisimo_store_destination' === $errors->get_error_code(), 'Pago de bloques: error del carrito de la Store API con el destino bloqueado.' );
+$wc->cart->shipping = false;
+$errors = new WP_Error();
+Runtime::store_api_errors( $errors, null );
+Runtime::classic_validation( array( 'billing_country' => 'MX', 'billing_postcode' => '22010' ), $errors );
+store_check( ! $errors->has_errors(), 'Un pedido sin envío (productos digitales) no se bloquea por el destino.' );
+$wc->cart->shipping = true;
 $wc->customer->billing['postcode'] = '64010';
 
 // 6. Depurador: sólo con el ajuste y sólo para quien administra la tienda.
@@ -129,6 +166,7 @@ $csp = array(
 	),
 	'shipping_methods'   => array( array( 'enabled' => 'no', 'methods' => array( 'flat_rate:3' ), 'conditions' => array( array( 'condition_id' => 'billing_country', 'modifier' => 'in', 'value' => array( 'MX' ), 'states' => array( 'MX' => array( 'NL' ) ) ) ) ) ),
 	'shipping_countries' => array( array( 'countries' => array( 'US', 'MX' ), 'states' => array( 'MX' => array( 'BC' ) ), 'message' => 'No enviamos a {excluded_destination}.' ) ),
+	'otra_cosa'          => array( array( 'x' => 1 ) ),
 );
 update_option( 'wccsp_restrictions_global_settings', $csp );
 $GLOBALS['wp']['posts_meta'][ 42 ] = array( '_wccsp_restrictions' => array( array( 'restriction_id' => 'payment_gateways', 'gateways' => array( 'card' ) ) ) );
@@ -143,6 +181,7 @@ $by = array(); foreach ( $imported as $rule ) $by[ $rule['source'] ] = $rule;
 store_check( $by['csp:pay:0']['enabled'] && 'hide' === $by['csp:pay:0']['action'] && 'not-in' === $by['csp:pay:0']['conditions'][0]['op'] && array( '64000-64999' ) === $by['csp:pay:0']['conditions'][0]['value'], 'Ocultar contra entrega fuera de 64000…64999: importada tal cual y encendida.' );
 store_check( ! $by['csp:pay:1']['enabled'] && 1 === count( $by['csp:pay:1']['conditions'] ) && 'lt' === $by['csp:pay:1']['conditions'][0]['op'], 'La regla con una condición sin equivalente (cupón) entra apagada, con lo que sí se pudo traer.' );
 store_check( 1 === count( $run['review'] ) && 'csp:pay:1' === $run['review'][0]['source'], 'La respuesta lista lo que hay que revisar.' );
+store_check( 1 === count( $run['lost'] ) && 'csp:x:0' === $run['lost'][0]['source'] && false !== strpos( $run['lost'][0]['reason'], 'otra_cosa' ) && 0 === $run['not_created'] && false === $run['truncated'], 'Lo que no se puede traer en absoluto sale en «lost» con su motivo (nada se pierde en silencio).' );
 store_check( ! $by['csp:ship:0']['enabled'] && array( 'MX:NL' ) === $by['csp:ship:0']['conditions'][0]['value'], 'Una regla apagada en el original llega apagada; país y estado como MX:NL.' );
 store_check( 'destination' === $by['csp:dest:0']['target'] && array( 'US:*', 'MX:BC' ) === $by['csp:dest:0']['conditions'][0]['value'] && 'No enviamos a .' === $by['csp:dest:0']['message'], 'Destinos: todo EE. UU. y Baja California, sin las etiquetas del original en el mensaje.' );
 store_check( isset( $by['csp:p42:pay:0'] ) && 'product' === $by['csp:p42:pay:0']['conditions'][0]['type'] && array( 42 ) === $by['csp:p42:pay:0']['conditions'][0]['value'], 'La regla de un producto lleva la condición «producto en el carrito».' );

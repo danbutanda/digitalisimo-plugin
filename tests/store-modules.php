@@ -71,7 +71,13 @@ store_check( 'sleeping' === Modules::state( 'rules' ) && Originals::network_wide
 
 // 4. El cambio en un clic: importa, desactiva en el mismo ámbito (la red) y deja el módulo encendido.
 update_option( 'wccsp_restrictions_global_settings', array( 'payment_gateways' => array( array( 'gateways' => array( 'cod' ), 'conditions' => array( array( 'condition_id' => 'cart_total', 'modifier' => 'gte', 'value' => '9000' ) ) ) ) ) );
-$switch = Originals::switch_module( 'rules' );
+// Activado en toda la red: desactivarlo lo apaga en todos los sitios, así que hace falta poder administrar la red y confirmarlo.
+$denied = Originals::switch_module( 'rules', true );
+store_check( is_wp_error( $denied ) && 'digitalisimo_store_switch_network' === $denied->get_error_code() && array() === $GLOBALS['wp']['deactivated'], 'Un administrador de sitio no desactiva el original de toda la red.' );
+$GLOBALS['wp']['caps'][] = 'manage_network_plugins';
+$unconfirmed = Originals::switch_module( 'rules' );
+store_check( is_wp_error( $unconfirmed ) && array() === $GLOBALS['wp']['deactivated'] && 2 === count( get_option( 'digitalisimo_store_rules' ) ), 'Sin confirmar que se apaga en toda la red, no se hace nada (ni se importa).' );
+$switch = Originals::switch_module( 'rules', true );
 store_check( is_array( $switch ) && 'csp/woocommerce-conditional-shipping-and-payments.php' === $switch['deactivated'] && 1 === $switch['adopted']['created'], 'El clic importa la regla y desactiva el original.' );
 store_check( array( array( 'csp/woocommerce-conditional-shipping-and-payments.php', true ) ) === $GLOBALS['wp']['deactivated'], 'Lo desactiva en la red, donde estaba activo.' );
 store_check( 'on' === Modules::state( 'rules' ) && is_file( WP_PLUGIN_DIR . '/csp/woocommerce-conditional-shipping-and-payments.php' ) && false !== get_option( 'wccsp_restrictions_global_settings' ), 'El módulo queda encendido; el original y sus datos siguen ahí.' );
@@ -88,6 +94,11 @@ store_check( '' !== $died, 'También en la activación en lote (action2).' );
 $_REQUEST = array( 'action' => 'activate', 'plugin' => 'akismet/akismet.php' ); $died = '';
 try { Originals::intercept_activation(); } catch ( Died $e ) { $died = $e->getMessage(); }
 store_check( '' === $died, 'Otro plugin se activa normal.' );
+store_test_activate_plugin( 'renombrado-woo/principal.php', " * Woo: 680253:abc\n" );
+$GLOBALS['wp']['options']['active_plugins'] = array_values( array_diff( get_option( 'active_plugins' ), array( 'renombrado-woo/principal.php' ) ) ); Originals::reset();
+$_REQUEST = array( 'action' => 'activate', 'plugin' => 'renombrado-woo/principal.php' ); $died = '';
+try { Originals::intercept_activation(); } catch ( Died $e ) { $died = $e->getMessage(); }
+store_check( '' !== $died, 'Una copia renombrada (con la cabecera Woo:) tampoco se deja activar.' );
 $links = Originals::action_links( array( 'activate' => '<a>Activar</a>', 'delete' => '<a>Borrar</a>' ), 'csp/woocommerce-conditional-shipping-and-payments.php' );
 store_check( false !== strpos( $links['activate'], 'Ya lo hace DIGITALÍSIMO Tienda' ) && isset( $links['delete'] ), 'En Plugins, «Activar» del original se cambia por la explicación.' );
 Modules::disable( 'rules', true );

@@ -108,6 +108,15 @@ $b = Engine::blocked( array( $block ), ctx( array( 'shipping' => array( 'postcod
 store_check( 1 === count( $b ) && 'No enviamos a Baja California.' === $b[0]['message'], 'CP 23400 (prefijo 23*): bloqueado con el mensaje.' );
 store_check( array() === Engine::blocked( array( $block ), ctx() ), 'CP 64000: no se bloquea.' );
 
+// 8b. Tarifas con sufijo (Skydropx, tablas de tarifas) y comodines, como las admitía el original.
+store_check( C::item_matches( 'skydropx:5_fedex_express', array( 'skydropx:5' ) ) && C::item_matches( 'table_rate:3:1', array( 'table_rate:3' ) ) && C::item_matches( 'legacy_flat_rate:express', array( 'legacy_flat_rate' ) ), 'Una instancia abarca las tarifas que genera (skydropx:5 → skydropx:5_fedex_express; table_rate:3 → table_rate:3:1).' );
+store_check( C::item_matches( 'skydropx:5_fedex_express', array( '*fedex*' ) ) && ! C::item_matches( 'skydropx:5_dhl', array( '*fedex*' ) ), 'Comodín «*fedex*».' );
+store_check( ! C::item_matches( 'flat_rate_custom:1', array( 'flat_rate' ) ) && ! C::item_matches( 'skydropx:50_x', array( 'skydropx:5' ) ) && ! C::item_matches( 'cod', array( 'co' ) ), 'Sin falsos parecidos (flat_rate no abarca flat_rate_custom; skydropx:5 no abarca skydropx:50).' );
+$wild = rule( array( 'target' => 'shipping', 'items' => array( '*fedex*', 'table_rate:3:1' ), 'conditions' => array( array( 'type' => 'state', 'op' => 'in', 'value' => 'MX:BC' ) ) ) );
+store_check( array( '*fedex*', 'table_rate:3:1' ) === $wild['items'], 'Una regla acepta comodines e IDs de tres partes.' );
+list( $star ) = Rules::normalize( array( 'target' => 'payment', 'items' => array( '*' ) ) );
+store_check( null === $star, 'Un «*» solo (todas las formas de pago) no se acepta.' );
+
 // 9. Entradas malas: errores claros y nada a medias.
 $bad = array(
 	'tipo desconocido'       => array( 'target' => 'payment', 'items' => array( 'cod' ), 'conditions' => array( array( 'type' => 'luna', 'op' => 'in', 'value' => 'x' ) ) ),
