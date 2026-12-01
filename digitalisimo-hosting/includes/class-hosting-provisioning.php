@@ -1919,12 +1919,18 @@ class Digitalisimo_Hosting_Provisioning {
 
 	/** Un segundo pedido pagado del mismo periodo: no extiende; reembolso automático si se puede, si no aviso al dueño. */
 	private static function duplicate_period( $order, array $state, $id, $for ) {
+		// Si quien extendió ese periodo fue un pago manual, no se reembolsa solo: el dueño pudo registrar justo este cobro
+		// (revisión final 9, B). Se avisa para que decida.
+		$me = self::svc( $id, 'manual_extended' );
+		$by_manual = is_array( $me ) && abs( (int) ( $me['for'] ?? 0 ) - (int) $for ) < 2 * DAY_IN_SECONDS && (int) ( $me['order'] ?? 0 ) !== (int) $order->get_id();
+		$refunded = $by_manual ? false : (bool) apply_filters( 'digitalisimo_hosting_refund_duplicate_period', false, $order, $id );
+		$order->add_order_note( 'DIGITALÍSIMO Hosting: el periodo que vencía el ' . self::date( $for ) . ' ya lo pagó otro pedido' . ( $by_manual ? ' (un pago manual, #' . (int) $me['order'] . ')' : '' ) . ': éste no extiende el servicio. ' . ( $refunded ? 'Se reembolsó solo.' : ( $by_manual ? 'Si el pago manual era este mismo dinero, no hagas nada; si fue otro pago, reembolsa uno.' : 'Reembólsalo.' ) ) );
+		self::svc_log( $id, 'El pedido #' . $order->get_id() . ' paga un periodo ya pagado (vencía el ' . self::date( $for ) . '): no se extiende' . ( $refunded ? ' y se reembolsó.' : ( $by_manual ? '; coincide con un pago manual: decide el dueño.' : '; falta reembolsarlo.' ) ) );
+		if ( $by_manual ) self::alert_admin( 'revisa un pago y un pago manual del mismo periodo: ' . self::svc( $id, 'domain' ), 'El pedido #' . $order->get_id() . ' de ' . self::svc( $id, 'domain' ) . ' paga el periodo que vencía el ' . self::date( $for ) . ', que ya extendió tu pago manual del pedido #' . (int) $me['order'] . '. No se extendió otra vez ni se reembolsó solo: si el pago manual representa este mismo cobro, no hagas nada; si el cliente pagó dos veces, reembolsa uno.' . "\n\n" . self::order_link( $order ) );
+		else self::alert_admin( ( $refunded ? 'pago duplicado reembolsado: ' : 'REEMBOLSA un pago duplicado: ' ) . self::svc( $id, 'domain' ), 'El pedido #' . $order->get_id() . ' de ' . self::svc( $id, 'domain' ) . ' paga el periodo que vencía el ' . self::date( $for ) . ', que otro pedido ya pagó y extendió. No se extendió otra vez. ' . ( $refunded ? 'Se reembolsó solo.' : 'Devuélvelo desde la pasarela con la que se pagó (o regístralo como saldo a favor del cliente).' ) . "\n\n" . self::order_link( $order ) );
+		// Al final, ya reembolsado y avisado: un corte antes deja el pedido para reintentar (el reembolso es idempotente).
 		$state['done'] = time(); $state['duplicate'] = time();
 		$order->update_meta_data( self::META_RENEW, $state ); $order->save();
-		$refunded = (bool) apply_filters( 'digitalisimo_hosting_refund_duplicate_period', false, $order, $id );
-		$order->add_order_note( 'DIGITALÍSIMO Hosting: el periodo que vencía el ' . self::date( $for ) . ' ya lo pagó otro pedido: éste no extiende el servicio. ' . ( $refunded ? 'Se reembolsó solo.' : 'Reembólsalo.' ) );
-		self::svc_log( $id, 'El pedido #' . $order->get_id() . ' paga un periodo ya pagado (vencía el ' . self::date( $for ) . '): no se extiende' . ( $refunded ? ' y se reembolsó.' : '; falta reembolsarlo.' ) );
-		self::alert_admin( ( $refunded ? 'pago duplicado reembolsado: ' : 'REEMBOLSA un pago duplicado: ' ) . self::svc( $id, 'domain' ), 'El pedido #' . $order->get_id() . ' de ' . self::svc( $id, 'domain' ) . ' paga el periodo que vencía el ' . self::date( $for ) . ', que otro pedido ya pagó y extendió. No se extendió otra vez. ' . ( $refunded ? 'Se reembolsó solo.' : 'Devuélvelo desde la pasarela con la que se pagó (o regístralo como saldo a favor del cliente).' ) . "\n\n" . self::order_link( $order ) );
 	}
 
 	/** El producto del servicio, o null con el aviso (ya no existe). */
@@ -2487,6 +2493,9 @@ class Digitalisimo_Hosting_Provisioning {
 			array_unshift( $log, $entry + array( 'from' => $old, 'to' => $new, 'domain_renewal' => $domain_result ) );
 			update_option( self::MANUAL_LOG, array_slice( $log, 0, 200 ), false );
 			self::svc_log( $id, $text . ' Pedido #' . $order->get_id() . '.' );
+			// Qué periodo extendió a mano: si después llega otro pedido pagado del mismo periodo (p. ej. el de un cobro
+			// automático cuya renovación seguía en cola), no se reembolsa solo: ese pago manual pudo ser ese mismo dinero.
+			if ( $new !== $old ) self::svc_set( $id, array( 'manual_extended' => array( 'for' => (int) $old, 'order' => (int) $order->get_id(), 't' => time() ) ) );
 			$result = array( 'ok' => true, 'duplicate' => false, 'service' => $id, 'order' => (int) $order->get_id(), 'from' => self::date( $old ), 'expires' => self::date( $new ), 'months' => $months, 'method' => $method, 'amount' => $amount, 'domain_renewal' => $domain_result, 'message' => $text );
 			$seen = self::svc( $id, 'manual_keys' ); $seen = is_array( $seen ) ? $seen : array();
 			$seen[ $key ] = array( 't' => time(), 'state' => 'done', 'result' => $result );

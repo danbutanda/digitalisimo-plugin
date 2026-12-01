@@ -186,6 +186,23 @@ class Digitalisimo_Hosting_Charger_WC implements Digitalisimo_Hosting_Charger {
 
 	public function usable() { return isset( self::available()[ $this->gateway ] ); }
 
+	/**
+	 * ¿La pasarela está en su modo de prueba (sandbox)? Sus cobros no son reales, pero la renovación sí lo sería. Se mira la
+	 * opción de prueba más común de las pasarelas de WooCommerce (testmode, sandbox, test_mode, environment, mode) y el
+	 * filtro `digitalisimo_hosting_gateway_sandbox`.
+	 */
+	public function in_sandbox() {
+		$pg = function_exists( 'WC' ) && WC() && method_exists( WC(), 'payment_gateways' ) ? WC()->payment_gateways() : null;
+		$gws = $pg && method_exists( $pg, 'payment_gateways' ) ? (array) $pg->payment_gateways() : array();
+		$gw = $gws[ $this->gateway ] ?? null;
+		$sb = false;
+		if ( is_object( $gw ) && method_exists( $gw, 'get_option' ) ) {
+			foreach ( array( 'testmode', 'sandbox', 'test_mode', 'sandbox_mode' ) as $k ) if ( 'yes' === $gw->get_option( $k ) ) $sb = true;
+			foreach ( array( 'environment', 'mode' ) as $k ) if ( in_array( strtolower( (string) $gw->get_option( $k ) ), array( 'sandbox', 'test', 'testing' ), true ) ) $sb = true;
+		}
+		return function_exists( 'apply_filters' ) ? (bool) apply_filters( 'digitalisimo_hosting_gateway_sandbox', $sb, $this->gateway ) : $sb;
+	}
+
 	/** Las tarjetas guardadas del cliente en esta pasarela: id => array( brand, last4, exp ). */
 	public function tokens_of( $user_id ) {
 		$out = array();
