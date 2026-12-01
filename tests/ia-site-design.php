@@ -524,7 +524,7 @@ namespace {
 	$ic1 = $img( 'daniel-butanda-icono-wordpress-dark-512' );
 	$r   = $build( array_merge( $base, array( 'logo' => $lg2, 'images' => array( $lg1, $lg2, $ic1 ), 'logos' => array() ) ) );
 	$pp  = $P::get();
-	check( array() === $pp['images'] && in_array( $lg1, $pp['logos'], true ) && in_array( $ic1, $pp['logos'], true ), 'D12: logos e íconos subidos como fotos pasan a los logos (caso de danielbutanda.com)' );
+	check( array() === $pp['images'] && in_array( $lg1, $pp['found_logos'], true ) && in_array( $ic1, $pp['found_logos'], true ), 'D12: logos e íconos subidos como fotos se apartan (caso de danielbutanda.com)' );
 	check( array() === $site_photos( $r ), 'D12: con sólo logos, ninguna sección lleva un logo ni un ícono' );
 	$r = $build( array_merge( $base, array( 'logo' => $lg2, 'images' => array_merge( array( $lg1 ), array_slice( $fotos, 0, 3 ) ) ) ) );
 	$used = $site_photos( $r );
@@ -619,7 +619,7 @@ namespace {
 	$ico = wp_insert_post( array( 'post_type' => 'attachment', 'post_mime_type' => 'image/png', 'post_title' => 'edificio-iconico', 'post_status' => 'inherit' ) );
 	$pl  = wp_insert_post( array( 'post_type' => 'attachment', 'post_mime_type' => 'image/png', 'post_title' => 'logo-blanco', 'post_status' => 'inherit' ) );
 	$sv  = $P::sanitize( array( 'logo' => 0, 'images' => array( $jpg, $ico, $pl ) ) );
-	check( in_array( $jpg, $sv['images'], true ) && in_array( $ico, $sv['images'], true ) && in_array( $pl, $sv['logos'], true ) && 0 === $sv['logo'], 'D15 (H6): una foto JPG o «icónica» sigue siendo foto; un PNG «logo-…» pasa a logos sin volverse el logo del sitio' );
+	check( in_array( $jpg, $sv['images'], true ) && in_array( $ico, $sv['images'], true ) && in_array( $pl, $sv['found_logos'], true ) && 0 === $sv['logo'], 'D15 (H6): una foto JPG o «icónica» sigue siendo foto; un PNG «logo-…» pasa a logos sin volverse el logo del sitio' );
 
 	// H7: volver atrás sin kit anterior lo dice.
 	unset( $GLOBALS['options']['elementor_active_kit'] );
