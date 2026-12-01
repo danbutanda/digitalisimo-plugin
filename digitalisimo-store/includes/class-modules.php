@@ -95,6 +95,7 @@ final class Modules {
 				'depends'     => array(),
 				'available'   => true,
 				'switch'      => array( __CLASS__, 'switch_codes' ),
+				'notes'       => array( __CLASS__, 'codes_notes' ),
 			),
 			'offers'        => array( 'name' => 'Ofertas', 'description' => 'Oferta en el carrito (en el mismo pedido) y oferta tras la compra con su propio pago.', 'origin' => 'Embudos (parte de ofertas)', 'depends' => array(), 'available' => false ),
 			'onepage'       => array( 'name' => 'Pago en una página', 'description' => 'Elegir, agregar y pagar en la misma página.', 'origin' => 'One Page Checkout', 'depends' => array(), 'available' => false ),
@@ -394,6 +395,21 @@ final class Modules {
 	/** Cambio en un clic desde Product Add-Ons: los datos son los mismos; no hay nada que importar. */
 	public static function switch_addons() {
 		return array( 'ok' => true, 'adopted' => 'same-data', 'live' => self::live_addons() );
+	}
+
+	/**
+	 * Antes del cambio desde Order Barcodes: Box Office arma los códigos de sus boletos con el original; desactivarlo los
+	 * dejaría sin código. Mientras Box Office esté activo, el cambio no se ofrece.
+	 *
+	 * @return array{blocked: string, confirm: string}
+	 */
+	public static function codes_notes() {
+		foreach ( Originals::active_plugins() as $file ) {
+			if ( 'woocommerce-box-office.php' === basename( $file ) ) {
+				return array( 'blocked' => 'Box Office está activo y arma los códigos de sus boletos con el plugin original de códigos: si se desactiva, los boletos se quedan sin código. Mantén el original mientras uses Box Office.', 'confirm' => '' );
+			}
+		}
+		return array( 'blocked' => '', 'confirm' => '' );
 	}
 
 	/** Cambio en un clic desde Order Barcodes: los códigos son los mismos; se toman su tipo y sus colores. */

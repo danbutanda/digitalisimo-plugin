@@ -80,10 +80,13 @@ final class Codes {
 		return $code;
 	}
 
-	/** Limpia lo que llega de un lector o de una persona (espacios, minúsculas). */
+	/**
+	 * Limpia lo que llega de un lector o de una persona: sin espacios a los lados; sólo caracteres ASCII imprimibles (el
+	 * original dejaba escribir el código a mano, con espacios o puntos).
+	 */
 	public static function clean( $code ) {
 		$code = trim( (string) $code );
-		return preg_match( '/^[A-Za-z0-9_-]{4,64}$/', $code ) ? $code : '';
+		return preg_match( '/^[\x20-\x7E]{4,64}$/', $code ) ? $code : '';
 	}
 
 	/* ---------------------------------------------------------------- Base de datos */
@@ -139,6 +142,20 @@ final class Codes {
 			return (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->prefix}wc_orders_meta WHERE order_id = %d AND meta_key = %s ORDER BY id DESC LIMIT 1", $order_id, $key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		}
 		return (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id DESC LIMIT 1", $order_id, $key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+
+	/** Estado del pedido leído directo de la base (sin el prefijo «wc-»), o ''. */
+	public static function stored_status( $order_id ) {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) ) {
+			return '';
+		}
+		if ( self::hpos() ) {
+			$status = (string) $wpdb->get_var( $wpdb->prepare( "SELECT status FROM {$wpdb->prefix}wc_orders WHERE id = %d", $order_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		} else {
+			$status = (string) $wpdb->get_var( $wpdb->prepare( "SELECT post_status FROM {$wpdb->posts} WHERE ID = %d", $order_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		}
+		return 0 === strpos( $status, 'wc-' ) ? substr( $status, 3 ) : $status;
 	}
 
 	/* ---------------------------------------------------------------- Código del pedido */
@@ -249,7 +266,9 @@ final class Codes {
 		$who    = is_object( $user ) && ! empty( $user->display_name ) ? $user->display_name : 'el escáner';
 		$result = 'done';
 		if ( 'complete' === $action ) {
-			if ( 'completed' === $order->get_status() ) {
+			// Dentro del candado manda lo guardado: otro escáner pudo completarlo después de cargar este pedido.
+			$stored = self::stored_status( $order_id );
+			if ( 'completed' === $order->get_status() || 'completed' === $stored ) {
 				$result  = 'already';
 				$message = 'Este pedido ya estaba completado.';
 			} else {

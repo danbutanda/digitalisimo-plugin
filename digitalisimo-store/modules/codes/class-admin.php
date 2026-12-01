@@ -107,7 +107,7 @@ final class Admin {
 		foreach ( array( '' => 'Sin registrar', 'yes' => 'Dentro (entró)', 'no' => 'Salió' ) as $value => $label ) {
 			echo '<option value="' . esc_attr( $value ) . '"' . selected( $checked, $value, false ) . '>' . esc_html( $label ) . '</option>';
 		}
-		echo '</select></p>';
+		echo '</select><input type="hidden" name="digitalisimo_code_checked_was" value="' . esc_attr( $checked ) . '"></p>';
 		if ( ! Codes::visible( $order ) ) {
 			echo '<p class="description">' . esc_html__( 'El cliente todavía no lo ve: el pedido no está pagado.', 'digitalisimo-store' ) . '</p>';
 		}
@@ -124,6 +124,12 @@ final class Admin {
 			return;
 		}
 		$value = sanitize_key( wp_unslash( $_POST['digitalisimo_code_checked'] ) );
+		$was   = isset( $_POST['digitalisimo_code_checked_was'] ) ? sanitize_key( wp_unslash( $_POST['digitalisimo_code_checked_was'] ) ) : '';
+		// Sólo si la persona cambió la lista: si el escáner registró algo mientras el pedido estaba abierto, guardar el
+		// pedido por otra razón no lo borra.
+		if ( $value === $was ) {
+			return;
+		}
 		$order = wc_get_order( $order_id );
 		if ( ! $order || ! in_array( $value, array( '', 'yes', 'no' ), true ) || $value === (string) $order->get_meta( Codes::CHECKED ) ) {
 			return;

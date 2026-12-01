@@ -107,15 +107,40 @@ final class Runtime {
 		}
 	}
 
+	/** Códigos inexistentes que un visitante puede pedir en 10 minutos antes de que la imagen deje de responderle. */
+	const MAX_MISSES = 20;
+
+	/**
+	 * Qué responde la imagen de un código: 200 si existe, 404 si no, 429 si este visitante ya probó demasiados códigos que
+	 * no existen (la imagen no sirve para adivinar códigos uno por uno; los del original eran la hora en hexadecimal).
+	 *
+	 * @param string $code Código ya limpio.
+	 * @return int
+	 */
+	public static function image_status( $code ) {
+		$ip     = isset( $_SERVER['REMOTE_ADDR'] ) ? (string) wp_unslash( $_SERVER['REMOTE_ADDR'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sólo se usa su huella.
+		$key    = 'digitalisimo_store_code_misses_' . md5( $ip );
+		$misses = (int) get_transient( $key );
+		if ( $misses >= self::MAX_MISSES ) {
+			return 429;
+		}
+		if ( '' !== $code && Codes::find_order( $code ) ) {
+			return 200;
+		}
+		set_transient( $key, $misses + 1, 10 * MINUTE_IN_SECONDS );
+		return 404;
+	}
+
 	/** Imagen PNG del código: sólo responde a un código que existe (nunca a un número de pedido). */
 	public static function image() {
 		$param = isset( $_GET['digitalisimo_codigo'] ) ? 'digitalisimo_codigo' : ( isset( $_GET['wc_barcode'] ) ? 'wc_barcode' : '' ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- imagen pública del propio código.
 		if ( '' === $param ) {
 			return;
 		}
-		$code = Codes::clean( wp_unslash( $_GET[ $param ] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Codes::clean sólo deja [A-Za-z0-9_-].
-		if ( '' === $code || ! Codes::find_order( $code ) ) {
-			status_header( 404 );
+		$code   = Codes::clean( wp_unslash( $_GET[ $param ] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Codes::clean sólo deja ASCII imprimible.
+		$status = self::image_status( $code );
+		if ( 200 !== $status ) {
+			status_header( $status );
 			exit;
 		}
 		$settings = Codes::settings();
