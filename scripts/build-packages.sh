@@ -47,7 +47,7 @@ check_theme_package() {
 }
 
 # Instalador de DIGITALÍSIMO Elements: un ZIP sin versión en el nombre (digitalisimo-elements-installer.zip), para el
-# enlace permanente releases/latest/download/… de cada Release. No es uno de los siete plugins: no entra en la lista
+# enlace permanente releases/latest/download/… de cada Release. No es uno de los ocho plugins: no entra en la lista
 # por defecto (sólo con su slug), ni en el índice ni en verify-release como paquete versionado. Su guarda exige la
 # carpeta y el archivo principal, nada fuera de la carpeta, menos de 1 MiB y ningún dominio de un producto de origen
 # (tests/playground/brand-audit/vendors.json); si algo falla, borra el ZIP.
@@ -166,7 +166,7 @@ build_package() {
 
 packages=("${@:2}")
 if (( ${#packages[@]} == 0 )); then
-  packages=(digitalisimo-seo digitalisimo-ia-tools digitalisimo-hosting digitalisimo-backups digitalisimo-tools digitalisimo-elements digitalisimo-migration digitalisimo-theme)
+  packages=(digitalisimo-seo digitalisimo-ia-tools digitalisimo-hosting digitalisimo-backups digitalisimo-tools digitalisimo-elements digitalisimo-migration digitalisimo-store digitalisimo-theme)
 fi
 
 for package in "${packages[@]}"; do
@@ -178,6 +178,7 @@ for package in "${packages[@]}"; do
     digitalisimo-tools) build_package digitalisimo-tools digitalisimo-tools.php "$package" ;;
     digitalisimo-elements) build_package digitalisimo-elements pro-elements.php "$package" ;;
     digitalisimo-migration) build_package digitalisimo-migration digitalisimo-migration.php "$package" ;;
+    digitalisimo-store) build_package digitalisimo-store digitalisimo-store.php "$package" ;;
     digitalisimo-theme) build_package digitalisimo-theme style.css "$package" ;;
     digitalisimo-elements-installer) build_installer ;;
     *) echo "Módulo desconocido: $package" >&2; exit 1 ;;
