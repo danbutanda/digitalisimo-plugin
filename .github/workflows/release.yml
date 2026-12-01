@@ -536,7 +536,6 @@ jobs:
           php tests/seo-sitemap-images.php
           php tests/seo-redirections.php
           php tests/seo-redirect-chains.php
-          php tests/seo-redirect-export.php
           php tests/seo-404-buffer.php
           php tests/seo-rankmath-import.php
           php tests/seo-yoast-import.php

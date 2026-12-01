@@ -1,5 +1,9 @@
 <?php
 /**
+ * PENDIENTE de la fase siguiente (revisión 2 de la fase 2): la exportación salió de esta versión y esta prueba no corre en
+ * la CI. Antes de volver a activarla hay que cubrir los hallazgos anotados en docs/fusion/seo-lo-mejor.md y probar en un
+ * OpenLiteSpeed real de staging.
+ *
  * Fase 2 de docs/fusion/seo-lo-mejor.md: exportar las redirecciones activas como reglas de .htaccess (Apache, LiteSpeed y
  * OpenLiteSpeed), sólo como texto para copiar.
  *
@@ -18,7 +22,7 @@ function absint( $value ) { return abs( (int) $value ); }
 function wp_parse_url( $url, $component = -1 ) { return parse_url( $url, $component ); }
 function add_action() {}
 class Digitalisimo_Integrations_SEO_Resolver { public static function option( $key, $default = null ) { return $default; } }
-require __DIR__ . '/../digitalisimo-seo/includes/class-redirections.php';
+require __DIR__ . '/../../digitalisimo-seo/includes/class-redirections.php';
 function check( $condition, $message ) { if ( ! $condition ) throw new RuntimeException( $message ); }
 $r     = Digitalisimo_Integrations_Redirections::class;
 $guard = array( 'rest' => 'wp-json', 'private' => 'acceso-secreto' );
@@ -141,7 +145,7 @@ $mw   = array(); foreach ( $move['skipped'] as $skip ) $mw[ $skip['id'] ] = $ski
 check( array( 1 => 'loop', 22 => 'captures' ) === $mw && 0 === $move['count'], 'Mudanza con capturas: nada pasa al servidor: ' . json_encode( $mw ) );
 
 // Sólo muestra texto: el gestor no escribe archivos del servidor.
-$src = file_get_contents( __DIR__ . '/../digitalisimo-seo/includes/class-redirections.php' );
-check( ! preg_match( '/\b(file_put_contents|fopen\s*\([^)]*[\'"][wa]|insert_with_markers|save_mod_rewrite_rules)\b/', substr( $src, strpos( $src, 'Reglas del servidor' ), strpos( $src, '/* CSV.' ) - strpos( $src, 'Reglas del servidor' ) ) ), 'La exportación no escribe archivos del servidor.' );
+$src = file_get_contents( __DIR__ . '/../../digitalisimo-seo/includes/class-redirections.php' );
+check( ! preg_match( '/\b(file_put_contents|fopen\s*\([^)]*[\'"][wa]|insert_with_markers|save_mod_rewrite_rules)\b/', substr( $src, strpos( $src, 'Reglas para .htaccess' ), strpos( $src, '/* CSV.' ) - strpos( $src, 'Reglas para .htaccess' ) ) ), 'La exportación no escribe archivos del servidor.' );
 
 echo "Reglas de .htaccess: sin capturas, sin bucles, sin tocar el escritorio y con el mismo destino que WordPress ($served peticiones atendidas por el servidor).\n";

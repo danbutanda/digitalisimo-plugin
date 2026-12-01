@@ -740,6 +740,13 @@ class Digitalisimo_Integrations_Redirections {
 	/* Reglas para .htaccess (fase 2 de docs/fusion/seo-lo-mejor.md).      */
 	/* ------------------------------------------------------------------ */
 
+	/*
+	 * PENDIENTE (revisión 2 de la fase 2): sin pantalla, botón ni texto en esta versión. Se retoma cuando se pueda probar
+	 * en un OpenLiteSpeed real de staging; los hallazgos que faltan (segunda pasada tras index.php, archivos reales, red,
+	 * reglas que tapan a otras que se quedan en WordPress, escape «\%») están en docs/fusion/seo-lo-mejor.md. Nada llama a
+	 * estas funciones fuera de tests/seo-redirect-export.php.
+	 */
+
 	/**
 	 * Por qué una regla activa no pasa al .htaccess (sigue sirviéndola WordPress). Revisión 1 de la fase 2: sólo pasan las
 	 * que el servidor lleva al mismo destino que WordPress, sin capturas ni bucles y fuera del escritorio.
@@ -861,31 +868,6 @@ class Digitalisimo_Integrations_Redirections {
 			$text[] = 'RewriteRule ' . $line['pattern'] . ' ' . str_replace( '%', '\\%', $line['to'] ) . ' [' . implode( ',', $line['flags'] ) . ']';
 		}
 		return array( 'text' => implode( "\n", $text ) . "\n", 'count' => count( $lines ), 'skipped' => $skipped );
-	}
-
-	/** Bloque «Reglas para .htaccess» del gestor: sólo muestra el texto para copiar. */
-	private static function render_server_rules() {
-		global $wpdb;
-		echo '<p><a class="button" href="' . esc_url( self::page_url( array( 'server_rules' => 'htaccess' ) ) ) . '#digitalisimo-server-rules">Reglas para .htaccess (LiteSpeed y OpenLiteSpeed)</a></p>';
-		if ( 'htaccess' !== sanitize_key( $_GET['server_rules'] ?? '' ) ) return; // phpcs:ignore WordPress.Security.NonceVerification
-		$rows  = (array) $wpdb->get_results( 'SELECT id, sources, url_to, header_code, origin, status, starts, ends FROM ' . self::table() . " WHERE status = 'active' ORDER BY updated DESC, id DESC", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-		$guard = array( 'rest' => function_exists( 'rest_get_url_prefix' ) ? rest_get_url_prefix() : 'wp-json', 'private' => self::private_login_path() );
-		$out   = self::server_rules( $rows, (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ), $guard );
-		echo '<h3 id="digitalisimo-server-rules">Reglas para .htaccess (LiteSpeed y OpenLiteSpeed) · ' . esc_html( number_format_i18n( $out['count'] ) ) . '</h3>';
-		echo '<p class="description">Sólo es texto para copiar: DIGITALÍSIMO no escribe ningún archivo del servidor. También sirven en Apache. Con las reglas en el servidor la redirección ocurre antes de WordPress, así que esas visitas ya no se cuentan aquí, y lo que cambies después hay que volver a exportarlo. Nunca tocan el escritorio, el acceso ni la REST.</p>';
-		echo '<p class="description">En OpenLiteSpeed, después de pegar las reglas reinicia el servidor web para que se apliquen.</p>';
-		echo '<textarea readonly class="large-text code" rows="' . esc_attr( min( 30, max( 6, 4 * $out['count'] + 4 ) ) ) . '" onclick="this.select()">' . esc_textarea( $out['text'] ) . '</textarea>';
-		if ( ! $out['skipped'] ) return;
-		$labels = self::server_skip_labels();
-		$by     = array();
-		foreach ( $out['skipped'] as $skip ) $by[ $skip['reason'] ][] = $skip['id'];
-		echo '<p>Estas reglas se quedan en WordPress (no se pueden pasar con certeza):</p><ul>';
-		foreach ( $by as $reason => $ids ) {
-			$links = array();
-			foreach ( array_slice( $ids, 0, 20 ) as $rid ) $links[] = '<a href="' . esc_url( self::page_url( array( 'edit' => (int) $rid ) ) ) . '">#' . (int) $rid . '</a>';
-			echo '<li>' . esc_html( $labels[ $reason ] ?? $reason ) . ' ' . implode( ' ', $links ) . ( count( $ids ) > 20 ? ' …' : '' ) . '</li>'; // phpcs:ignore WordPress.Security.EscapeOutput
-		}
-		echo '</ul>';
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -1093,7 +1075,6 @@ class Digitalisimo_Integrations_Redirections {
 		if ( $categories ) { echo '<select name="category" aria-label="Categoría"><option value="">Todas las categorías</option>'; foreach ( $categories as $category ) echo '<option value="' . esc_attr( $category ) . '" ' . selected( $filter, $category, false ) . '>' . esc_html( $category ) . '</option>'; echo '</select> '; }
 		echo '<button class="button">Buscar</button></form>';
 		echo '<p><a class="button" href="' . esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=digitalisimo_seo_redirect_export' ), 'digitalisimo_seo_redirect_export' ) ) . '">Exportar CSV</a></p>';
-		self::render_server_rules();
 		echo '<form method="post" enctype="multipart/form-data" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="digitalisimo_seo_redirect_import">';
 		wp_nonce_field( 'digitalisimo_seo_redirect_import' );
 		echo '<label>Importar CSV <input type="file" name="digitalisimo_redirect_csv" accept=".csv,text/csv" required></label> <button class="button">Importar</button><p class="description">Columnas: id, source, matching, destination, type, category, status, ignore, starts, ends (fechas en GMT). Acepta el CSV exportado por Rank Math. Un origen exacto que ya existe no se duplica.</p></form>';
