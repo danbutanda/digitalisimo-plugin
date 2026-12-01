@@ -120,7 +120,7 @@ final class Originals {
 		if ( in_array( basename( $file ), $spec['files'], true ) ) {
 			return $exists;
 		}
-		if ( ! $spec['woo'] || ! defined( 'WP_PLUGIN_DIR' ) || ! preg_match( '/woo|wc-|commerce/i', $file ) || ! $exists ) {
+		if ( ! $spec['woo'] || ! defined( 'WP_PLUGIN_DIR' ) || ! preg_match( '/woo|wc-|commerce|subscription/i', $file ) || ! $exists ) {
 			return false;
 		}
 		if ( ! isset( self::$heads[ $file ] ) ) {
@@ -181,13 +181,22 @@ final class Originals {
 				'<strong>' . esc_html( self::name( $file ) ) . '</strong>'
 			);
 			$button = '';
-			if ( ! empty( $defs[ $module ]['switch'] ) ) {
+			$notes  = self::notes( $module );
+			if ( '' !== $notes['blocked'] ) {
+				// Lo que impide el cambio se dice y no se ofrece el botón.
+				$text .= ' ' . esc_html( $notes['blocked'] );
+			} elseif ( ! empty( $defs[ $module ]['switch'] ) ) {
 				$args = array( 'action' => self::SWITCH_ACTION, 'module' => $module );
+				if ( '' !== $notes['confirm'] ) {
+					// Lo que deja de funcionar se dice antes y el botón lo acepta.
+					$text           .= ' ' . esc_html( $notes['confirm'] );
+					$args['confirm'] = 1;
+				}
 				if ( self::network_wide( $file ) ) {
 					// Activado en toda la red: desactivarlo lo apaga en todos los sitios. Sólo quien administra la red, avisado.
 					if ( current_user_can( 'manage_network_plugins' ) ) {
 						$args['network'] = 1;
-						$button          = ' ' . esc_html__( 'Está activado en toda la red: el cambio lo desactiva en todos los sitios, y los demás sitios dejan de tener sus reglas hasta que enciendan el módulo.', 'digitalisimo-store' );
+						$button          = ' ' . esc_html__( 'Está activado en toda la red: el cambio lo desactiva en todos los sitios, y los demás sitios pierden lo que hacía hasta que enciendan el módulo.', 'digitalisimo-store' );
 					} else {
 						$text .= ' ' . esc_html__( 'Está activado en toda la red: pide el cambio a quien administra la red.', 'digitalisimo-store' );
 						$args  = array();
@@ -195,7 +204,8 @@ final class Originals {
 				}
 				if ( $args ) {
 					$url     = wp_nonce_url( add_query_arg( $args, admin_url( 'admin-post.php' ) ), self::SWITCH_ACTION . '_' . $module );
-					$button .= ' <a class="button button-primary" href="' . esc_url( $url ) . '">' . esc_html( sprintf( 'Usar DIGITALÍSIMO Tienda para %s', $name ) ) . '</a>';
+					$label   = empty( $args['confirm'] ) ? sprintf( 'Usar DIGITALÍSIMO Tienda para %s', $name ) : sprintf( 'Entiendo: usar DIGITALÍSIMO Tienda para %s', $name );
+					$button .= ' <a class="button button-primary" href="' . esc_url( $url ) . '">' . esc_html( $label ) . '</a>';
 				}
 			}
 			$content = '<p>' . $text . $button . '</p>';
@@ -224,14 +234,25 @@ final class Originals {
 	 * Si el original está activado en toda la red, desactivarlo lo apaga en todos los sitios: hace falta confirmarlo
 	 * ($network) y poder administrar los plugins de la red.
 	 *
+	 * Lo que el módulo dice antes del cambio (notes) manda: un motivo para no hacerlo lo impide, y lo que deja de
+	 * funcionar hay que aceptarlo ($confirm).
+	 *
 	 * @param string $module  Módulo.
 	 * @param bool   $network Confirmado que se desactiva en toda la red.
+	 * @param bool   $confirm Aceptado lo que deja de funcionar.
 	 * @return array|\WP_Error
 	 */
-	public static function switch_module( $module, $network = false ) {
+	public static function switch_module( $module, $network = false, $confirm = false ) {
 		$defs = Modules::definitions();
 		if ( empty( $defs[ $module ]['switch'] ) || empty( $defs[ $module ]['available'] ) ) {
 			return new \WP_Error( 'digitalisimo_store_switch', 'Ese módulo todavía no puede tomar el lugar de su original.', array( 'status' => 400 ) );
+		}
+		$notes = self::notes( $module );
+		if ( '' !== $notes['blocked'] ) {
+			return new \WP_Error( 'digitalisimo_store_switch_blocked', 'No se hizo el cambio: ' . $notes['blocked'], array( 'status' => 409 ) );
+		}
+		if ( '' !== $notes['confirm'] && ! $confirm ) {
+			return new \WP_Error( 'digitalisimo_store_switch_confirm', 'No se hizo el cambio: ' . $notes['confirm'] . ' Acéptalo para seguir.', array( 'status' => 409 ) );
 		}
 		$file = self::active( $module );
 		if ( '' !== $file && self::network_wide( $file ) ) {
@@ -266,7 +287,7 @@ final class Originals {
 			wp_die( esc_html__( 'No tienes permiso para cambiar plugins.', 'digitalisimo-store' ), 403 );
 		}
 		check_admin_referer( self::SWITCH_ACTION . '_' . $module );
-		$result = self::switch_module( $module, ! empty( $_GET['network'] ) );
+		$result = self::switch_module( $module, ! empty( $_GET['network'] ), ! empty( $_GET['confirm'] ) );
 		if ( is_wp_error( $result ) ) {
 			wp_die( esc_html( $result->get_error_message() ) );
 		}
@@ -274,6 +295,21 @@ final class Originals {
 		set_transient( 'digitalisimo_store_switched_' . get_current_user_id(), array( 'disabled' => (int) ( $adopted['disabled'] ?? 0 ), 'lost' => count( (array) ( $adopted['lost'] ?? array() ) ) + (int) ( $adopted['not_created'] ?? 0 ) ), 10 * MINUTE_IN_SECONDS );
 		wp_safe_redirect( add_query_arg( array( 'page' => Admin::SLUG, 'digitalisimo_store_switched' => $module ), admin_url( 'admin.php' ) ) );
 		exit;
+	}
+
+	/**
+	 * Lo que el módulo dice antes del cambio desde su original.
+	 *
+	 * @param string $module Módulo.
+	 * @return array{blocked: string, confirm: string}
+	 */
+	public static function notes( $module ) {
+		$defs  = Modules::definitions();
+		$notes = isset( $defs[ $module ] ) && $defs[ $module ]['notes'] ? call_user_func( $defs[ $module ]['notes'] ) : array();
+		return array(
+			'blocked' => isset( $notes['blocked'] ) ? (string) $notes['blocked'] : '',
+			'confirm' => isset( $notes['confirm'] ) ? (string) $notes['confirm'] : '',
+		);
 	}
 
 	/** Originales de los módulos encendidos (los que no se dejan activar). */

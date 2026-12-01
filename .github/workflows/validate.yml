@@ -621,6 +621,10 @@ jobs:
           php tests/store-conditions.php
           php tests/store-rules.php
           php tests/store-modules.php
+          php tests/subscriptions-coexistence.php
+          php tests/subscriptions-manual-renewal.php
+          node tests/subscriptions-vendor-static.mjs
+          node tests/subscriptions-blocks.mjs
           php tests/elements-sales-product.php
           # La landing con la identidad del sitio y la oferta de tienda (caso plomerito 3).
           php tests/elements-sales-brand.php
@@ -720,3 +724,23 @@ jobs:
         # scripts/ci-php74-pendientes.txt: pruebas que aún no corren en 7.4, cada una con su causa; deben seguir
         # fallando, y la que ya pase hace fallar el trabajo para que la lista sólo se acorte.
         run: node scripts/ci-php-suite.mjs .github/workflows/validate.yml --pendientes scripts/ci-php74-pendientes.txt
+
+  php85:
+    # DIGITALÍSIMO Tienda (con su módulo Suscripciones) declara PHP 7.4 a 8.5 (docs/TIENDA.md, docs/SUSCRIPCIONES.md §4):
+    # sintaxis de su carpeta con PHP 8.5 y sus pruebas PHP, que deben correr sin avisos de obsolescencia.
+    name: PHP 8.5 (Tienda)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+      - name: Validar sintaxis PHP 8.5 de Tienda
+        run: find digitalisimo-store -name '*.php' -print0 | xargs -0 -r -n1 php -l
+      - name: Pruebas PHP de Tienda y Suscripciones con PHP 8.5
+        run: |
+          for test in tests/store-*.php tests/subscriptions-*.php tests/elements-store-mcp.php; do
+            out="$(php -d error_reporting=-1 -d display_errors=1 "$test" 2>&1)" || { echo "$out"; exit 1; }
+            if grep -qE 'Deprecated|Warning|Notice' <<<"$out"; then echo "$out"; exit 1; fi
+            echo "$out" | tail -1
+          done
