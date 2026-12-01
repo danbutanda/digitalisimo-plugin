@@ -15,7 +15,7 @@ class Digitalisimo_Integrations_IndexNow {
 	const HOOK     = 'digitalisimo_seo_ai_indexnow';
 	const ENDPOINT = 'https://api.indexnow.org/indexnow';
 	const VAR_KEY  = 'digitalisimo_indexnow_key';
-	/** Clave cuya regla ya se regeneró desde el escritorio. */
+	/** «clave|huella de las reglas» ya revisada desde el escritorio. */
 	const FLUSHED  = 'digitalisimo_seo_indexnow_rewrite';
 	/** Direcciones por envío (la API admite hasta 10 000; un lote corto falla menos). */
 	const BATCH = 100;
@@ -37,21 +37,15 @@ class Digitalisimo_Integrations_IndexNow {
 	public static function site_public() { return '0' !== (string) get_option( 'blog_public', '1' ); }
 
 	/**
-	 * Si un contenido se puede anunciar: publicado, de un tipo visible y sin noindex (el suyo o, en páginas, «Slugs noindex»
-	 * e «IDs noindex» del sitio, como en el <head>).
+	 * Si un contenido se puede anunciar: publicado, de un tipo visible y sin noindex, con la misma decisión que el <head>
+	 * (`Digitalisimo_Integrations_SEO_Suite::post_noindex()`: su meta, la lista antigua de robots, «Slugs noindex», «IDs
+	 * noindex» y las páginas que el sitio saca solo del índice).
 	 */
 	public static function announceable( $post ) {
 		if ( ! $post || 'publish' !== ( $post->post_status ?? '' ) || wp_is_post_revision( $post->ID ) ) return false;
 		if ( function_exists( 'is_post_type_viewable' ) && ! is_post_type_viewable( $post->post_type ) ) return false;
-		if ( '1' === (string) get_post_meta( $post->ID, 'digitalisimo_seo_noindex', true ) ) return false;
-		if ( 'page' === ( $post->post_type ?? '' ) ) {
-			$ids = array_filter( array_map( 'absint', preg_split( '/[\s,]+/', (string) self::get( 'noindex_page_ids', '' ) ) ) );
-			if ( in_array( (int) $post->ID, $ids, true ) ) return false;
-			$slug  = function( $value ) { return function_exists( 'sanitize_title' ) ? sanitize_title( $value ) : strtolower( trim( (string) $value ) ); };
-			$slugs = array_filter( array_map( $slug, preg_split( '/\r\n|\r|\n/', (string) self::get( 'noindex_page_slugs', '' ) ) ) );
-			if ( '' !== (string) ( $post->post_name ?? '' ) && in_array( $slug( $post->post_name ), $slugs, true ) ) return false;
-		}
-		return true;
+		if ( class_exists( 'Digitalisimo_Integrations_SEO_Suite' ) ) return ! Digitalisimo_Integrations_SEO_Suite::post_noindex( $post->ID );
+		return '1' !== (string) get_post_meta( $post->ID, 'digitalisimo_seo_noindex', true );
 	}
 
 	/** Encola una dirección (sin repetirla con la misma acción) y programa el envío. `$manual`: aunque el envío automático esté apagado. */
@@ -145,12 +139,14 @@ class Digitalisimo_Integrations_IndexNow {
 	 */
 	public static function ensure_rewrite() {
 		$key = (string) self::get( 'seo_ai_indexnow_key' );
-		// Con enlaces simples no hay reglas que regenerar; y cada clave se regenera una sola vez (otro plugin podría no
-		// guardar la regla y esto no debe regenerar en cada visita al escritorio).
-		if ( '' === $key || '' === (string) get_option( 'permalink_structure', '' ) || get_option( self::FLUSHED ) === $key ) return;
+		// Con enlaces simples no hay reglas que regenerar.
+		if ( '' === $key || '' === (string) get_option( 'permalink_structure', '' ) ) return;
+		// Se recuerda la clave y una huella de las reglas: mientras no cambien no se vuelve a mirar; si cambiaron (otro
+		// plugin, o se regeneraron con IndexNow apagado) y falta la regla, se repara.
 		$rules = get_option( 'rewrite_rules' );
-		if ( ! ( is_array( $rules ) && isset( $rules[ '^' . preg_quote( $key, '/' ) . '\\.txt$' ] ) ) ) self::refresh_rewrites();
-		update_option( self::FLUSHED, $key, false );
+		if ( get_option( self::FLUSHED ) === $key . '|' . md5( serialize( $rules ) ) ) return;
+		if ( ! ( is_array( $rules ) && isset( $rules[ '^' . preg_quote( $key, '/' ) . '\\.txt$' ] ) ) ) { self::refresh_rewrites(); $rules = get_option( 'rewrite_rules' ); }
+		update_option( self::FLUSHED, $key . '|' . md5( serialize( $rules ) ), false );
 	}
 	public static function vars( $vars ) { $vars[] = self::VAR_KEY; return $vars; }
 	public static function endpoint() {
