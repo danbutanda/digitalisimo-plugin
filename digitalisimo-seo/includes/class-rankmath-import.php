@@ -520,8 +520,8 @@ class Digitalisimo_Integrations_RankMath_Import {
 		return true;
 	}
 
-	/** Las mismas reglas que el formulario del sitio para cada clave que el importador escribe. */
-	private static function sanitize_options( array $set, array $site ) {
+	/** Las mismas reglas que el formulario del sitio para cada clave que el importador escribe (también las usa el de Yoast). */
+	public static function sanitize_options( array $set, array $site ) {
 		$out = array();
 		foreach ( $set as $key => $value ) {
 			switch ( $key ) {
@@ -595,7 +595,10 @@ class Digitalisimo_Integrations_RankMath_Import {
 					$out[ $key ] = sanitize_textarea_field( $value );
 					break;
 				default:
-					if ( in_array( $key, array_keys( Digitalisimo_Integrations_Verification::engines() ), true ) ) { if ( '' !== ( $code = Digitalisimo_Integrations_Verification::sanitize_code( $value ) ) ) $out[ $key ] = $code; }
+					// Las plantillas, como en el formulario: sanitize_text_field() quita los «%xx» hexadecimales y rompía
+					// %description%, %date% y %category% (quedaban «scription%», «te%», «tegory%»).
+					if ( in_array( $key, Digitalisimo_Integrations_Settings::template_keys(), true ) ) $out[ $key ] = Digitalisimo_Integrations_Settings::sanitize_template( $value, 0 === strpos( $key, 'seo_description_' ) );
+					elseif ( in_array( $key, array_keys( Digitalisimo_Integrations_Verification::engines() ), true ) ) { if ( '' !== ( $code = Digitalisimo_Integrations_Verification::sanitize_code( $value ) ) ) $out[ $key ] = $code; }
 					elseif ( is_int( $value ) ) $out[ $key ] = $value ? 1 : 0;
 					else $out[ $key ] = sanitize_text_field( $value );
 			}
