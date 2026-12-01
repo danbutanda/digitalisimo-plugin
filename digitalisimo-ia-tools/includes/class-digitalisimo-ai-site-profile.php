@@ -24,12 +24,56 @@ final class Digitalisimo_AI_Site_Profile {
 		'landing'  => 'Página de venta',
 	);
 
+	/**
+	 * Qué tipo de sitio es (primer paso): cada uno con sus giros, preguntas, recetas, tono y tipo para Google.
+	 * Empresa (negocios y comercios), Personal (una persona) e Institución (organizaciones, escuelas y entidades públicas).
+	 */
+	const CLASSES = array(
+		'empresa'        => array( 'Empresa', 'Negocios y comercios: servicios o productos, equipo, sucursales y horario.' ),
+		'personal'       => array( 'Personal', 'Una persona: profesional independiente, blog, portafolio o conferencias.' ),
+		'institucion'    => array( 'Institución', 'Organizaciones sin fines de lucro, escuelas y entidades públicas.' ),
+	);
+
 	const TONES = array(
 		'cercano'     => 'Cercano y amable',
 		'profesional' => 'Profesional y serio',
 		'alegre'      => 'Alegre y con energía',
 		'elegante'    => 'Elegante',
 	);
+
+	/**
+	 * Qué tan completo sale el sitio (`nivel`; en pantalla, «¿Qué tan completo quieres tu sitio?»). Nunca se dice
+	 * «extensión» a la persona. Cada nivel: nombre, frase, qué incluye y el ícono de su tarjeta.
+	 */
+	const LEVELS = array(
+		'esencial'  => array( 'Esencial', 'Lo indispensable para estar en línea rápido.', 'Unas 4 o 5 páginas (Inicio, Servicios, Conócenos y Contacto), 3 o 4 secciones por página y textos breves.', 'bolt' ),
+		'completo'  => array( 'Completo', 'Un sitio que vende: cada página guía a tu cliente hasta contactarte.', 'De 6 a 9 páginas según tu giro y de 6 a 8 secciones por página. Inicio y Servicios como página de venta: promesa, para quién es, beneficios, cómo funciona, oferta, preguntas, llamados a la acción y contacto.', 'star' ),
+		'detallado' => array( 'Detallado', 'Toda la información para resolver dudas y aparecer en los buscadores.', 'De 10 a 14 páginas: una por cada servicio, galería, preguntas amplias, aviso de privacidad y 3 artículos para tu blog; de 8 a 12 secciones por página y textos largos con subtítulos.', 'book' ),
+	);
+	const LEVEL_ORDER = array( 'esencial', 'completo', 'detallado' );
+
+	/** El nivel del sitio (o de una página, si se amplió sólo ésa). */
+	public static function level( array $p, $page = '' ) {
+		$level = isset( self::LEVELS[ (string) ( $p['nivel'] ?? '' ) ] ) ? (string) $p['nivel'] : 'completo';
+		if ( '' !== $page && isset( self::LEVELS[ (string) ( $p['page_levels'][ $page ] ?? '' ) ] ) && array_search( $p['page_levels'][ $page ], self::LEVEL_ORDER, true ) > array_search( $level, self::LEVEL_ORDER, true ) ) {
+			return (string) $p['page_levels'][ $page ];
+		}
+		return $level;
+	}
+
+	/** El siguiente nivel («Ampliar sitio web»), o '' si ya es el más completo. */
+	public static function next_level( $level ) {
+		$i = array_search( $level, self::LEVEL_ORDER, true );
+		return false !== $i && isset( self::LEVEL_ORDER[ $i + 1 ] ) ? self::LEVEL_ORDER[ $i + 1 ] : '';
+	}
+
+	/** El nombre que se ve de una página (las de cada servicio llevan el nombre del servicio). */
+	public static function page_label( $key, array $p ) {
+		if ( 0 === strpos( (string) $key, 'servicio-' ) ) {
+			return (string) ( $p['offers'][ (int) substr( $key, 9 ) - 1 ] ?? 'Servicio' );
+		}
+		return 'inicio' === $key ? 'Inicio' : ( self::PAGES[ $key ] ?? (string) $key );
+	}
 
 	/** Páginas que se pueden pedir (la portada siempre va). */
 	const PAGES = array(
@@ -41,7 +85,19 @@ final class Digitalisimo_AI_Site_Profile {
 		'galeria'   => 'Galería',
 		'citas'     => 'Agenda tu cita',
 		'preguntas' => 'Preguntas frecuentes',
+		'tramites'  => 'Trámites y servicios',
+		'programas' => 'Programas',
+		'transparencia' => 'Transparencia',
+		'noticias'  => 'Noticias y comunicados',
+		'convocatorias' => 'Convocatorias',
+		'agenda'    => 'Agenda',
+		'blog'      => 'Blog',
+		'proyectos' => 'Proyectos',
+		'admisiones' => 'Admisiones',
+		'donar'     => 'Cómo ayudar',
 		'contacto'  => 'Contacto',
+		'politicas' => 'Aviso de privacidad',
+		'mapa'      => 'Mapa del sitio',
 	);
 
 	/** Redes con un campo cada una (como Social_Profiles de SEO) y el dominio que se acepta. */
@@ -93,11 +149,28 @@ final class Digitalisimo_AI_Site_Profile {
 			'hotel'       => array( 'Hotel u hospedaje', 'info', array( 'nosotros', 'galeria', 'precios', 'contacto' ), array( 'Habitaciones', 'Desayuno incluido', 'Estacionamiento', 'Eventos' ), 'Hotel', 'Quiero reservar' ),
 			'abogado'     => array( 'Abogado o despacho', 'services', array( 'nosotros', 'servicios', 'preguntas', 'contacto' ), array( 'Asesoría legal', 'Derecho familiar', 'Derecho laboral', 'Trámites' ), 'LegalService', 'Quiero asesoría' ),
 			'agencia'     => array( 'Agencia o consultoría', 'info', array( 'nosotros', 'servicios', 'contacto' ), array( 'Asesoría', 'Diseño', 'Marketing', 'Capacitación' ), 'ProfessionalService', 'Quiero cotizar' ),
+			'contable'    => array( 'Contador o despacho contable', 'services', array( 'nosotros', 'servicios', 'preguntas', 'contacto' ), array( 'Contabilidad mensual', 'Declaraciones', 'Nómina', 'Facturación' ), 'AccountingService', 'Quiero asesoría' ),
+			'construccion' => array( 'Construcción o remodelación', 'services', array( 'nosotros', 'servicios', 'galeria', 'contacto' ), array( 'Construcción', 'Remodelación', 'Acabados', 'Impermeabilización' ), 'HomeAndConstructionBusiness', 'Quiero cotizar' ),
+			'industria'   => array( 'Industria o manufactura', 'info', array( 'nosotros', 'servicios', 'galeria', 'contacto' ), array( 'Fabricación', 'Maquinados', 'Mantenimiento industrial', 'Venta a empresas' ), 'LocalBusiness', 'Quiero cotizar' ),
+			'tienda'      => array( 'Tienda o comercio', 'store', array( 'tienda', 'nosotros', 'contacto' ), array( 'Productos de temporada', 'Ofertas', 'Envíos', 'Pedidos especiales' ), 'Store', 'Quiero comprar' ),
+			'tecnologia'  => array( 'Tecnología o software', 'info', array( 'nosotros', 'servicios', 'preguntas', 'contacto' ), array( 'Desarrollo de software', 'Soporte técnico', 'Redes', 'Consultoría' ), 'ProfessionalService', 'Quiero cotizar' ),
+			'turismo'     => array( 'Turismo o agencia de viajes', 'info', array( 'nosotros', 'servicios', 'galeria', 'contacto' ), array( 'Paquetes', 'Tours', 'Reservaciones', 'Viajes de grupo' ), 'TravelAgency', 'Quiero reservar' ),
 			'otro'        => array( 'Otro', 'info', array( 'nosotros', 'servicios', 'contacto' ), array(), 'LocalBusiness', 'Quiero más información' ),
+			// Personal.
+			'independiente' => array( 'Profesional independiente', 'services', array( 'nosotros', 'servicios', 'citas', 'contacto' ), array( 'Consultoría', 'Asesoría', 'Sesiones en línea', 'Talleres' ), 'Person', 'Quiero agendar' ),
+			'blog'        => array( 'Blog', 'info', array( 'nosotros', 'blog', 'contacto' ), array( 'Artículos', 'Guías', 'Recursos', 'Boletín' ), 'Person', 'Quiero leer más' ),
+			'portafolio'  => array( 'Proyecto personal o portafolio', 'info', array( 'nosotros', 'proyectos', 'contacto' ), array( 'Proyectos', 'Diseño', 'Desarrollo', 'Colaboraciones' ), 'Person', 'Quiero colaborar' ),
+			'conferencista' => array( 'Creador de contenido o conferencista', 'info', array( 'nosotros', 'servicios', 'galeria', 'contacto' ), array( 'Conferencias', 'Talleres', 'Colaboraciones con marcas', 'Entrevistas' ), 'Person', 'Quiero contratarte' ),
+			// Institución.
+			'entidad'     => array( 'Entidad pública (municipio, dependencia u organismo)', 'info', array( 'nosotros', 'tramites', 'transparencia', 'noticias', 'convocatorias', 'contacto' ), array( 'Pago de predial', 'Licencias', 'Constancias', 'Atención ciudadana' ), 'GovernmentOrganization', 'Quiero hacer un trámite' ),
+			'ong'         => array( 'Asociación u organización sin fines de lucro', 'info', array( 'nosotros', 'servicios', 'donar', 'contacto' ), array( 'Programas', 'Voluntariado', 'Donaciones', 'Alianzas' ), 'NGO', 'Quiero ayudar' ),
 		);
+		// El tipo de sitio de cada giro (Empresa si no se dice otro).
+		$class = array( 'independiente' => 'personal', 'blog' => 'personal', 'portafolio' => 'personal', 'conferencista' => 'personal', 'ong' => 'institucion', 'escuela' => 'institucion', 'entidad' => 'institucion' );
+		$g['escuela'] = array( 'Escuela o institución educativa', 'services', array( 'nosotros', 'servicios', 'admisiones', 'galeria', 'contacto' ), array( 'Preescolar', 'Primaria', 'Secundaria', 'Cursos' ), 'EducationalOrganization', 'Quiero informes' );
 		$out = array();
 		foreach ( $g as $key => $row ) {
-			$out[ $key ] = array( 'label' => $row[0], 'type' => $row[1], 'pages' => $row[2], 'offers' => $row[3], 'schema' => $row[4], 'cta' => $row[5] );
+			$out[ $key ] = array( 'label' => $row[0], 'type' => $row[1], 'pages' => $row[2], 'offers' => $row[3], 'schema' => $row[4], 'cta' => $row[5], 'clase' => $class[ $key ] ?? 'empresa' );
 		}
 		return (array) apply_filters( 'digitalisimo_ai_site_giros', $out );
 	}
@@ -121,8 +194,16 @@ final class Digitalisimo_AI_Site_Profile {
 	public static function defaults() {
 		return array(
 			'name'      => '',
+			'site_name' => '',
+			'tagline'   => '',
 			'giro'      => '',
 			'giro_text' => '',
+			'clase'     => '',
+			'sells_online' => 0,
+			'portrait'  => 0,
+			'achievements' => array(),
+			'impact'    => array(),
+			'donate_url' => '',
 			'about'     => '',
 			'offers'    => array(),
 			'city'      => '',
@@ -136,12 +217,20 @@ final class Digitalisimo_AI_Site_Profile {
 			'hours'     => array(),
 			'social'    => array(),
 			'logo'      => 0,
+			'logos'     => array(),
+			'maps_url'  => '',
+			'maps_place' => '',
 			'colors'    => array(),
 			'fonts'     => array(),
 			'images'    => array(),
 			'site_type' => '',
 			'pages'     => array(),
 			'tone'      => 'cercano',
+			'testimonials' => array(),
+			'guarantee' => '',
+			'nivel'     => 'completo',
+			'page_levels' => array(),
+			'team'      => array(),
 			'updated'   => 0,
 		);
 	}
@@ -153,7 +242,12 @@ final class Digitalisimo_AI_Site_Profile {
 
 	/** Guarda (combinando con lo guardado: sólo cambia lo que llega) y devuelve el perfil saneado. */
 	public static function save( array $input ) {
-		$profile            = self::sanitize( array_merge( self::get(), $input ) );
+		$old = self::get();
+		// La dirección de Maps se resuelve una sola vez, al cambiar (nunca al pintar el sitio).
+		if ( array_key_exists( 'maps_url', $input ) && self::maps_url( $input['maps_url'] ) !== (string) $old['maps_url'] ) {
+			$input['maps_place'] = self::resolve_maps( $input['maps_url'] );
+		}
+		$profile            = self::sanitize( array_merge( $old, $input ) );
 		$profile['updated'] = time();
 		// Con logo y sin colores elegidos, los colores del logo (regla «colores sólo de la paleta de la marca»), no los
 		// de base del tono.
@@ -191,6 +285,30 @@ final class Digitalisimo_AI_Site_Profile {
 		$p['name']      = $text( $in['name'] ?? '', 80 );
 		$p['giro']      = isset( $giros[ (string) ( $in['giro'] ?? '' ) ] ) ? (string) $in['giro'] : '';
 		$p['giro_text'] = $text( $in['giro_text'] ?? '', 80 );
+		$p['site_name'] = $text( $in['site_name'] ?? '', 80 );
+		$p['clase']     = isset( self::CLASSES[ (string) ( $in['clase'] ?? '' ) ] ) ? (string) $in['clase'] : (string) ( $giros[ $p['giro'] ]['clase'] ?? '' );
+		$p['sells_online'] = ! empty( $in['sells_online'] ) ? 1 : 0;
+		// La foto de la persona (sitio personal): SÍ va en secciones (el logo nunca).
+		$p['portrait']  = self::image_id( $in['portrait'] ?? 0 );
+		$ach            = $in['achievements'] ?? '';
+		$lines          = is_array( $ach ) ? $ach : preg_split( '/[\r\n]+/', is_scalar( $ach ) ? (string) $ach : '' );
+		foreach ( $lines as $line ) {
+			$line = $text( $line, 120 );
+			if ( '' !== $line && count( $p['achievements'] ) < 8 ) {
+				$p['achievements'][] = $line;
+			}
+		}
+		// Impacto (institución): «número — qué», sólo lo que escribió la persona.
+		$p['impact']    = self::pairs( $in['impact'] ?? array(), 'number', 'text', 20, 80, 4 );
+		$donate         = $in['donate_url'] ?? '';
+		$donate         = trim( is_scalar( $donate ) ? (string) $donate : '' );
+		$p['donate_url'] = 0 === stripos( $donate, 'https://' ) && wp_parse_url( $donate, PHP_URL_HOST ) ? esc_url_raw( $donate ) : '';
+		$p['maps_url']  = self::maps_url( $in['maps_url'] ?? '' );
+		// El lugar resuelto del enlace de Maps («lat,lng» o el nombre): sólo letras, números y lo de unas coordenadas.
+		$place          = $in['maps_place'] ?? '';
+		$place          = is_scalar( $place ) ? (string) $place : '';
+		$p['maps_place'] = '' !== $p['maps_url'] ? mb_substr( (string) preg_replace( '/[^\p{L}\p{N} ,.\-#&\'+]/u', '', sanitize_text_field( $place ) ), 0, 160 ) : '';
+		$p['tagline']   = $text( $in['tagline'] ?? '', 160 );
 		$about          = $in['about'] ?? '';
 		$about          = is_scalar( $about ) ? sanitize_textarea_field( (string) $about ) : '';
 		$p['about']     = function_exists( 'mb_substr' ) ? mb_substr( $about, 0, 600 ) : substr( $about, 0, 600 );
@@ -234,11 +352,32 @@ final class Digitalisimo_AI_Site_Profile {
 				$p['fonts'][ $role ] = substr( trim( $font ), 0, 40 );
 			}
 		}
+		// Logos (encabezado, pie, icono del sitio y datos para Google) aparte de las fotos y materiales del negocio (las
+		// únicas que van en secciones). Un logo que llegó entre las fotos (el mismo archivo, «logo» o «icono» en el
+		// nombre, SVG, o una imagen con transparencia de pocas dimensiones) pasa a los logos: nunca va en una sección.
+		foreach ( array_merge( array( $p['logo'] ), (array) ( $in['logos'] ?? array() ) ) as $id ) {
+			$id = self::image_id( $id );
+			if ( $id && ! in_array( $id, $p['logos'], true ) && count( $p['logos'] ) < 6 ) {
+				$p['logos'][] = $id;
+			}
+		}
 		foreach ( (array) ( $in['images'] ?? array() ) as $id ) {
 			$id = self::image_id( $id );
-			if ( $id && ! in_array( $id, $p['images'], true ) && count( $p['images'] ) < 24 ) {
+			if ( ! $id || in_array( $id, $p['images'], true ) || in_array( $id, $p['logos'], true ) ) {
+				continue;
+			}
+			if ( self::looks_like_logo( $id, $p['logos'] ) ) {
+				if ( count( $p['logos'] ) < 6 ) {
+					$p['logos'][] = $id;
+				}
+				continue;
+			}
+			if ( count( $p['images'] ) < 24 ) {
 				$p['images'][] = $id;
 			}
+		}
+		if ( ! $p['logo'] && $p['logos'] ) {
+			$p['logo'] = $p['logos'][0];
 		}
 		$p['site_type'] = isset( self::SITE_TYPES[ (string) ( $in['site_type'] ?? '' ) ] ) ? (string) $in['site_type'] : '';
 		foreach ( (array) ( $in['pages'] ?? array() ) as $page ) {
@@ -247,8 +386,45 @@ final class Digitalisimo_AI_Site_Profile {
 			}
 		}
 		$p['tone']    = isset( self::TONES[ (string) ( $in['tone'] ?? '' ) ] ) ? (string) $in['tone'] : 'cercano';
+		// Testimonios y equipo: sólo lo que escribió la persona (nunca los escribe la IA). Cada línea «texto — nombre» o
+		// «nombre — puesto», o la lista ya armada.
+		$p['testimonials'] = self::pairs( $in['testimonials'] ?? array(), 'text', 'name', 300, 60, 6 );
+		$p['team']         = self::pairs( $in['team'] ?? array(), 'name', 'role', 60, 60, 8 );
+		// La garantía o compromiso SÓLO si la persona la escribe (nunca la inventa la IA).
+		$p['guarantee'] = $text( $in['guarantee'] ?? '', 300 );
+		$p['nivel']     = isset( self::LEVELS[ (string) ( $in['nivel'] ?? '' ) ] ) ? (string) $in['nivel'] : 'completo';
+		foreach ( (array) ( $in['page_levels'] ?? array() ) as $page => $lvl ) {
+			if ( is_string( $page ) && preg_match( '/^[a-z0-9-]{2,20}$/', $page ) && isset( self::LEVELS[ (string) $lvl ] ) ) {
+				$p['page_levels'][ $page ] = (string) $lvl;
+			}
+		}
 		$p['updated'] = (int) ( $in['updated'] ?? 0 );
 		return $p;
+	}
+
+	/** Pares escritos por la persona (testimonios o equipo): «primero — segundo» por línea, o una lista. */
+	private static function pairs( $in, $a, $b, $max_a, $max_b, $limit ) {
+		$rows = is_array( $in ) ? $in : preg_split( '/[\r\n]+/', is_scalar( $in ) ? (string) $in : '' );
+		$out  = array();
+		$cut  = function ( $v, $max ) {
+			$v = sanitize_text_field( is_scalar( $v ) ? (string) $v : '' );
+			$v = function_exists( 'mb_substr' ) ? mb_substr( $v, 0, $max ) : substr( $v, 0, $max );
+			return trim( (string) preg_replace( '/^[\s\-—–|"“”«»]+|[\s\-—–|"“”«»]+$/u', '', $v ) );
+		};
+		foreach ( $rows as $row ) {
+			if ( is_array( $row ) ) {
+				$first  = $cut( $row[ $a ] ?? '', $max_a );
+				$second = $cut( $row[ $b ] ?? '', $max_b );
+			} else {
+				$parts  = preg_split( '/\s+[—–-]\s+|\s*\|\s*/u', (string) $row, 2 );
+				$first  = $cut( $parts[0] ?? '', $max_a );
+				$second = $cut( $parts[1] ?? '', $max_b );
+			}
+			if ( '' !== $first && '' !== $second && count( $out ) < $limit ) {
+				$out[] = array( $a => $first, $b => $second );
+			}
+		}
+		return $out;
 	}
 
 	private static function digits( $v ) {
@@ -292,6 +468,129 @@ final class Digitalisimo_AI_Site_Profile {
 			return 0;
 		}
 		return current_user_can( 'edit_post', $id ) || current_user_can( 'upload_files' ) ? $id : 0;
+	}
+
+	/**
+	 * ¿Es un logo o un icono y no una foto? El mismo archivo que un logo, «logo», «icono», «isotipo» o «favicon» en el
+	 * nombre, un SVG, o una imagen con transparencia de pocas dimensiones (una foto no trae fondo transparente).
+	 */
+	public static function looks_like_logo( $id, array $logos = array() ) {
+		$post = get_post( (int) $id );
+		if ( ! $post ) {
+			return false;
+		}
+		$file = function_exists( 'get_attached_file' ) ? (string) get_attached_file( (int) $id ) : '';
+		$name = strtolower( remove_accents( (string) $post->post_title . ' ' . basename( $file ) ) );
+		if ( preg_match( '/\b(logo|logotipo|isotipo|imagotipo|icono|icon|favicon|site-?icon)/', str_replace( array( '_', '-' ), ' ', $name ) . ' ' . $name ) || 'image/svg+xml' === (string) $post->post_mime_type ) {
+			return true;
+		}
+		if ( '' !== $file && is_readable( $file ) ) {
+			$hash = md5_file( $file );
+			foreach ( $logos as $logo ) {
+				$other = function_exists( 'get_attached_file' ) ? (string) get_attached_file( (int) $logo ) : '';
+				if ( '' !== $other && is_readable( $other ) && md5_file( $other ) === $hash ) {
+					return true;
+				}
+			}
+			return self::transparent_small( $file );
+		}
+		return false;
+	}
+
+	/** Una imagen con transparencia y de pocas dimensiones (lo típico de un logo o un icono). */
+	private static function transparent_small( $file ) {
+		if ( ! function_exists( 'imagecreatefromstring' ) || filesize( $file ) > 4 * MB_IN_BYTES ) {
+			return false;
+		}
+		$size = @getimagesize( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		if ( ! $size || max( (int) $size[0], (int) $size[1] ) > 1600 ) {
+			return false;
+		}
+		$img = @imagecreatefromstring( (string) file_get_contents( $file ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		if ( ! $img ) {
+			return false;
+		}
+		$w      = imagesx( $img );
+		$h      = imagesy( $img );
+		$clear  = 0;
+		$total  = 0;
+		for ( $x = 0; $x < $w; $x += max( 1, (int) ( $w / 24 ) ) ) {
+			for ( $y = 0; $y < $h; $y += max( 1, (int) ( $h / 24 ) ) ) {
+				$total++;
+				if ( ( ( imagecolorat( $img, $x, $y ) >> 24 ) & 0x7F ) > 100 ) {
+					$clear++;
+				}
+			}
+		}
+		imagedestroy( $img );
+		return $total > 0 && $clear / $total > 0.15;
+	}
+
+	/** Lo claro de un logo (0 oscuro, 1 claro): la luminancia media de sus píxeles visibles; se guarda en el adjunto. */
+	public static function logo_lightness( $id ) {
+		$id    = (int) $id;
+		$saved = get_post_meta( $id, '_digitalisimo_logo_light', true );
+		if ( '' !== $saved && is_numeric( $saved ) ) {
+			return (float) $saved;
+		}
+		$file = function_exists( 'get_attached_file' ) ? (string) get_attached_file( $id ) : '';
+		$lum  = 0.2;
+		if ( '' !== $file && is_readable( $file ) && function_exists( 'imagecreatefromstring' ) && filesize( $file ) < 8 * MB_IN_BYTES ) {
+			$img = @imagecreatefromstring( (string) file_get_contents( $file ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+			if ( $img ) {
+				$sum = 0.0;
+				$n   = 0;
+				$w   = imagesx( $img );
+				$h   = imagesy( $img );
+				for ( $x = 0; $x < $w; $x += max( 1, (int) ( $w / 40 ) ) ) {
+					for ( $y = 0; $y < $h; $y += max( 1, (int) ( $h / 40 ) ) ) {
+						$c = imagecolorat( $img, $x, $y );
+						if ( ( ( $c >> 24 ) & 0x7F ) > 80 ) {
+							continue;
+						}
+						$hex = sprintf( '#%02X%02X%02X', ( $c >> 16 ) & 0xFF, ( $c >> 8 ) & 0xFF, $c & 0xFF );
+						if ( '#FFFFFF' === $hex && ! imageistruecolor( $img ) ) {
+							continue;
+						}
+						$sum += self::luminance( $hex );
+						$n++;
+					}
+				}
+				imagedestroy( $img );
+				$lum = $n ? $sum / $n : $lum;
+			}
+		}
+		update_post_meta( $id, '_digitalisimo_logo_light', round( $lum, 3 ) );
+		return $lum;
+	}
+
+	/**
+	 * El logo para un fondo: el más ancho (horizontal) que contraste con ese fondo (oscuro sobre claro, claro sobre
+	 * oscuro). `plate` dice si hace falta una placa blanca porque no hay versión clara para un fondo oscuro.
+	 *
+	 * @return array{id:int,plate:bool}
+	 */
+	public static function logo_for( array $p, $bg = '#FFFFFF' ) {
+		$logos = array_values( array_unique( array_filter( array_map( 'intval', array_merge( array( (int) $p['logo'] ), (array) ( $p['logos'] ?? array() ) ) ) ) ) );
+		if ( ! $logos ) {
+			return array( 'id' => 0, 'plate' => false );
+		}
+		$dark_bg = self::luminance( self::color( $bg ) ? self::color( $bg ) : '#FFFFFF' ) < 0.4;
+		$best    = 0;
+		$score   = -INF;
+		foreach ( $logos as $id ) {
+			$meta  = function_exists( 'wp_get_attachment_metadata' ) ? (array) wp_get_attachment_metadata( $id ) : array();
+			$wide  = ! empty( $meta['width'] ) && ! empty( $meta['height'] ) && $meta['width'] > $meta['height'] * 1.3 ? 1 : 0;
+			$light = self::logo_lightness( $id );
+			$fit   = $dark_bg ? $light : 1 - $light;
+			$s     = $fit * 2 + $wide + ( $id === (int) $p['logo'] ? 0.1 : 0 );
+			if ( $s > $score ) {
+				$score = $s;
+				$best  = $id;
+			}
+		}
+		$light = self::logo_lightness( $best );
+		return array( 'id' => $best, 'plate' => $dark_bg && $light < 0.5 );
 	}
 
 	/** El horario en el formato de DIGITALÍSIMO SEO Local: día => state (open|closed|always), from, to. */
@@ -353,6 +652,98 @@ final class Digitalisimo_AI_Site_Profile {
 		return $lines;
 	}
 
+	/** Dominios de Google que se aceptan para la ficha del negocio en Maps. */
+	const MAPS_HOSTS = '/^(maps\.google\.[a-z.]+|(www\.)?google\.[a-z.]+|maps\.app\.goo\.gl|goo\.gl|g\.page|share\.google)$/';
+
+	/** La dirección de Google Maps del negocio: https y de Google (en google.* sólo /maps; en goo.gl sólo /maps); si no, ''. */
+	public static function maps_url( $url ) {
+		$url = trim( is_scalar( $url ) ? (string) $url : '' );
+		if ( '' === $url ) {
+			return '';
+		}
+		$parts = wp_parse_url( $url );
+		$host  = strtolower( (string) ( $parts['host'] ?? '' ) );
+		$path  = (string) ( $parts['path'] ?? '' );
+		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || ! preg_match( self::MAPS_HOSTS, $host ) ) {
+			return '';
+		}
+		if ( preg_match( '/^(www\.)?google\./', $host ) && 0 !== strpos( $path, '/maps' ) ) {
+			return '';
+		}
+		if ( 'goo.gl' === $host && 0 !== strpos( $path, '/maps' ) ) {
+			return '';
+		}
+		return esc_url_raw( 'https://' . $host . $path . ( isset( $parts['query'] ) ? '?' . $parts['query'] : '' ) );
+	}
+
+	/** El lugar dentro de una dirección larga de Maps: coordenadas (@lat,lng o !3d…!4d…) o el nombre de /place/. */
+	public static function maps_place_of( $url ) {
+		$url = rawurldecode( (string) $url );
+		if ( preg_match( '/!3d(-?\d{1,3}\.\d+)!4d(-?\d{1,3}\.\d+)/', $url, $m ) || preg_match( '/@(-?\d{1,3}\.\d+),(-?\d{1,3}\.\d+)/', $url, $m ) ) {
+			return $m[1] . ',' . $m[2];
+		}
+		if ( preg_match( '#/place/([^/@?]+)#', $url, $m ) ) {
+			return trim( str_replace( '+', ' ', $m[1] ) );
+		}
+		$query = array();
+		parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
+		return isset( $query['q'] ) && is_string( $query['q'] ) ? trim( $query['q'] ) : '';
+	}
+
+	/**
+	 * Resuelve UNA vez en el servidor el enlace corto de Maps (maps.app.goo.gl, goo.gl/maps, g.page, share.google)
+	 * siguiendo sus redirecciones (máximo 5 saltos, tiempo corto, sólo dominios de Google) y devuelve el lugar; '' si no
+	 * se puede (el mapa usa entonces la dirección).
+	 */
+	public static function resolve_maps( $url ) {
+		$url = self::maps_url( $url );
+		for ( $i = 0; $i < 5 && '' !== $url; $i++ ) {
+			$place = self::maps_place_of( $url );
+			if ( '' !== $place ) {
+				return $place;
+			}
+			if ( ! function_exists( 'wp_safe_remote_head' ) ) {
+				return '';
+			}
+			$res = wp_safe_remote_head( $url, array( 'timeout' => 4, 'redirection' => 0 ) );
+			if ( is_wp_error( $res ) ) {
+				return '';
+			}
+			$next = function_exists( 'wp_remote_retrieve_header' ) ? (string) wp_remote_retrieve_header( $res, 'location' ) : (string) ( $res['headers']['location'] ?? '' );
+			if ( '' === $next ) {
+				return '';
+			}
+			$host = strtolower( (string) wp_parse_url( $next, PHP_URL_HOST ) );
+			if ( 'https' !== strtolower( (string) wp_parse_url( $next, PHP_URL_SCHEME ) ) || ! preg_match( self::MAPS_HOSTS, $host ) ) {
+				return '';
+			}
+			$url = $next;
+		}
+		return '';
+	}
+
+	/** Lo que se busca en el mapa: el lugar de su ficha o, si no, la dirección. */
+	public static function map_query( array $p ) {
+		if ( '' !== (string) ( $p['maps_place'] ?? '' ) ) {
+			$place = (string) $p['maps_place'];
+			return preg_match( '/^-?\d/', $place ) ? $place : trim( $place . ( '' !== $p['address'] ? ', ' . self::address_line( $p ) : '' ) );
+		}
+		return '' !== (string) $p['address'] ? self::address_line( $p ) : '';
+	}
+
+	/** El nombre del sitio (el que escribió la persona; si no, el del negocio). */
+	public static function site_name( array $p ) {
+		return '' !== trim( (string) ( $p['site_name'] ?? '' ) ) ? (string) $p['site_name'] : (string) $p['name'];
+	}
+
+	/** La descripción corta del sitio: la que escribió la persona o la sugerida por el giro («Dentista en Torreón»). */
+	public static function tagline( array $p ) {
+		if ( '' !== trim( (string) ( $p['tagline'] ?? '' ) ) ) {
+			return (string) $p['tagline'];
+		}
+		return trim( self::giro_label( $p ) . ( '' !== (string) $p['city'] ? ' en ' . $p['city'] : '' ) );
+	}
+
 	/** La etiqueta del giro (la escrita por la persona si eligió «Otro»). */
 	public static function giro_label( array $p ) {
 		$giros = self::giros();
@@ -362,8 +753,21 @@ final class Digitalisimo_AI_Site_Profile {
 		return isset( $giros[ $p['giro'] ] ) ? (string) $giros[ $p['giro'] ]['label'] : (string) $p['giro_text'];
 	}
 
+	/** El tipo de sitio (empresa, marca personal o institución): el elegido o el de su giro. */
+	public static function clase( array $p ) {
+		if ( isset( self::CLASSES[ (string) ( $p['clase'] ?? '' ) ] ) ) {
+			return (string) $p['clase'];
+		}
+		$giros = self::giros();
+		return (string) ( $giros[ (string) ( $p['giro'] ?? '' ) ]['clase'] ?? 'empresa' );
+	}
+
 	/** El tipo de sitio efectivo (el elegido o el sugerido por el giro). */
 	public static function site_type( array $p ) {
+		// Una empresa que vende en línea sale con tienda.
+		if ( 'empresa' === self::clase( $p ) && ! empty( $p['sells_online'] ) ) {
+			return 'store';
+		}
 		if ( '' !== (string) $p['site_type'] ) {
 			return (string) $p['site_type'];
 		}
@@ -371,25 +775,56 @@ final class Digitalisimo_AI_Site_Profile {
 		return isset( $giros[ $p['giro'] ] ) ? (string) $giros[ $p['giro'] ]['type'] : 'info';
 	}
 
-	/** Las páginas que se van a construir, en orden: Inicio, las elegidas (o las sugeridas) y Contacto al final. */
+	/**
+	 * Las páginas que se van a construir, en orden: Inicio, las del nivel (las elegidas o las del giro, completadas con
+	 * las que pide el nivel) y Contacto al final. Esencial: Inicio, Servicios, Conócenos y Contacto (y Tienda si vende).
+	 * Completo: las del giro más Servicios, Conócenos, Preguntas y Contacto. Detallado: además Galería, Precios, Agenda
+	 * (si da citas), una página por servicio (hasta 4) y el aviso de privacidad.
+	 */
 	public static function pages( array $p ) {
 		$type = self::site_type( $p );
 		if ( 'landing' === $type ) {
 			return array( 'inicio' );
 		}
+		$level  = self::level( $p );
 		$giros  = self::giros();
 		$chosen = $p['pages'] ? $p['pages'] : (array) ( $giros[ $p['giro'] ]['pages'] ?? array( 'nosotros', 'contacto' ) );
+		if ( $p['pages'] ) {
+			// Las que la persona marcó a mano, tal cual (el nivel sólo agrega las páginas de cada servicio en Detallado).
+			if ( 'services' === $type && ! in_array( 'servicios', $chosen, true ) && 'entidad' !== $p['giro'] ) {
+				array_unshift( $chosen, 'servicios' );
+			}
+		} elseif ( 'esencial' === $level ) {
+			$chosen = array( 'entidad' === $p['giro'] ? 'tramites' : 'servicios', 'nosotros', 'contacto' );
+		} else {
+			$chosen = array_merge( $chosen, array( 'entidad' === $p['giro'] ? 'tramites' : 'servicios', 'nosotros', 'preguntas', 'contacto' ) );
+			if ( 'detallado' === $level ) {
+				$clase  = self::clase( $p );
+				$more   = 'entidad' === $p['giro'] ? array( 'programas', 'agenda', 'mapa', 'politicas' ) : ( 'institucion' === $clase ? array( 'galeria', 'politicas' ) : array( 'galeria', 'precios', 'politicas' ) );
+				$chosen = array_merge( $chosen, $more, 'services' === $type && 'institucion' !== $clase ? array( 'citas' ) : array() );
+			}
+		}
 		if ( 'store' === $type && ! in_array( 'tienda', $chosen, true ) ) {
 			array_unshift( $chosen, 'tienda' );
 		}
-		if ( 'services' === $type && ! in_array( 'servicios', $chosen, true ) ) {
-			array_unshift( $chosen, 'servicios' );
+		$out = array( 'inicio' );
+		foreach ( array_keys( self::PAGES ) as $key ) {
+			if ( 'inicio' === $key || ! in_array( $key, $chosen, true ) ) {
+				continue;
+			}
+			$out[] = $key;
+			// Detallado: una página por servicio, justo después de Servicios.
+			if ( 'servicios' === $key && 'detallado' === $level ) {
+				foreach ( array_slice( (array) $p['offers'], 0, 4 ) as $i => $offer ) {
+					$out[] = 'servicio-' . ( $i + 1 );
+				}
+			}
 		}
-		$order = array_keys( self::PAGES );
-		$out   = array( 'inicio' );
-		foreach ( $order as $key ) {
-			if ( 'inicio' !== $key && in_array( $key, $chosen, true ) ) {
-				$out[] = $key;
+		// Contacto al final y el aviso de privacidad después.
+		foreach ( array( 'contacto', 'politicas', 'mapa' ) as $last ) {
+			if ( in_array( $last, $out, true ) ) {
+				$out   = array_values( array_diff( $out, array( $last ) ) );
+				$out[] = $last;
 			}
 		}
 		return $out;
@@ -444,6 +879,9 @@ final class Digitalisimo_AI_Site_Profile {
 		return array_filter(
 			array(
 				'nombre'       => $p['name'],
+				'tipo'         => self::CLASSES[ self::clase( $p ) ][0] ?? '',
+				'que_tan_completo' => self::LEVELS[ self::level( $p ) ][0] ?? '',
+				'nombre_del_sitio' => self::site_name( $p ),
 				'giro'         => self::giro_label( $p ),
 				'descripcion'  => $p['about'],
 				'ofrece'       => $p['offers'],
@@ -647,13 +1085,18 @@ final class Digitalisimo_AI_Site_Profile {
 		$cc      = (string) ( self::COUNTRIES[ $p['country'] ][1] ?? '' );
 		$social  = is_array( $current['seo_social_profiles'] ?? null ) ? $current['seo_social_profiles'] : array();
 		$want_social = $p['social'];
+		// La ficha de Google Maps como perfil oficial de Google Business (sameAs), si la persona no tiene ya otro.
+		if ( '' !== (string) $p['maps_url'] && empty( $want_social['google_business'] ) ) {
+			$want_social['google_business'] = $p['maps_url'];
+		}
 		if ( '' !== self::whatsapp_url( $p ) ) {
 			$want_social['whatsapp'] = self::whatsapp_url( $p );
 		}
 		$desc = (string) ( $texts['seo']['inicio']['descripcion'] ?? '' );
+		$desc = '' !== $desc ? $desc : self::tagline( $p );
 		$want = array(
 			'seo_organization_name'  => $p['name'],
-			'seo_site_name'          => $p['name'],
+			'seo_site_name'          => self::site_name( $p ),
 			'seo_organization_email' => $p['email'],
 			'seo_logo'               => esc_url_raw( $logo ),
 			'seo_default_image'      => esc_url_raw( $image ),
@@ -661,7 +1104,9 @@ final class Digitalisimo_AI_Site_Profile {
 			'seo_title_home'         => '' !== $p['city'] ? '%sitename% %sep% ' . self::giro_label( $p ) . ' en ' . $p['city'] : '%sitename% %sep% ' . self::giro_label( $p ),
 			'seo_description_home'   => $desc,
 			'seo_local_enabled'      => ( '' !== $p['address'] || '' !== $p['phone'] ) ? 1 : 0,
-			'seo_local_type'         => (string) ( $giros[ $p['giro'] ]['schema'] ?? 'LocalBusiness' ),
+			'seo_local_type'         => in_array( (string) ( $giros[ $p['giro'] ]['schema'] ?? '' ), array( 'Person', 'NGO', 'EducationalOrganization', 'GovernmentOrganization' ), true ) ? 'LocalBusiness' : ( 'store' === self::site_type( $p ) && 'LocalBusiness' === ( $giros[ $p['giro'] ]['schema'] ?? '' ) ? 'Store' : (string) ( $giros[ $p['giro'] ]['schema'] ?? 'LocalBusiness' ) ),
+			// Quién está detrás para Google: una persona (sitio personal), una ONG, una escuela o una organización.
+			'seo_organization_type'  => 'personal' === self::clase( $p ) ? 'Person' : ( in_array( (string) ( $giros[ $p['giro'] ]['schema'] ?? '' ), array( 'NGO', 'EducationalOrganization', 'GovernmentOrganization' ), true ) ? (string) $giros[ $p['giro'] ]['schema'] : 'Organization' ),
 			'seo_local_name'         => $p['name'],
 			'seo_local_address'      => $p['address'],
 			'seo_local_city'         => $p['city'],
@@ -673,7 +1118,7 @@ final class Digitalisimo_AI_Site_Profile {
 			'seo_local_schedule'     => $p['hours'],
 		);
 		$changed = array();
-		$defaults = array( 'seo_local_enabled' => 0, 'seo_local_type' => 'LocalBusiness', 'seo_local_country' => 'MX' );
+		$defaults = array( 'seo_local_enabled' => 0, 'seo_local_type' => 'LocalBusiness', 'seo_local_country' => 'MX', 'seo_organization_type' => 'Organization' );
 		foreach ( $want as $key => $value ) {
 			$empty = '' === $value || array() === $value || 0 === $value;
 			$now   = $current[ $key ] ?? '';

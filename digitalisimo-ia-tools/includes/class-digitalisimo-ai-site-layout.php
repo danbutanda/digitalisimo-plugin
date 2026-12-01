@@ -2,52 +2,43 @@
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Las plantillas fijas del sitio desde cero (docs/ASSISTANT.md, «Sitio desde cero»): cada página, la cabecera y el pie
- * como una lista de secciones (spec()), que se pinta en Elementor (elementor(), con los widgets clásicos de
- * DIGITALÍSIMO Elements y los colores y tipografías GLOBALES del kit, así un cambio de color no reescribe las páginas) o,
- * sin Elementor, en HTML con bloques del editor (html()). La estructura nunca la escribe el modelo: sólo sus textos
- * (Digitalisimo_AI_Site_Texts).
+ * Pinta el sitio desde cero (docs/ASSISTANT.md, «Sitio desde cero»): cada página, el encabezado y el pie son una lista
+ * de secciones (las arma Digitalisimo_AI_Site_Sections con la receta del giro y el estilo de
+ * Digitalisimo_AI_Site_Design) que aquí se convierten en contenedores de Elementor con los widgets de DIGITALÍSIMO
+ * Elements (elementor()) o, sin Elementor, en bloques del editor (html()). La estructura nunca la escribe el modelo.
  *
- * Una sección: `bg` (white|light|primary|secondary), `cols` (1 o 2) e `items`. Un ítem: heading (text, level),
- * text (text, párrafos con línea en blanco), button (text, url), image (id, alt, slot), list (items: text, url, icon),
- * cards (items: title, text), gallery (ids), faq (items: q, a), products (limit), social (urls).
+ * Una sección es un nodo `kind: section` y dentro hay cajas (`kind: box`) y widgets (`type`). Nodo: `dir` (row|column),
+ * `children`, `bg` (rol de color: white, light, primary, secondary, accent, dark), `gradient` ([rol, rol]), `image`
+ * (foto de fondo) con `overlay` (rol) y `opacity`, `width`/`width_tablet`/`width_mobile` (%), `card` (tarjeta con el
+ * estilo del sitio), `pad`, `gap`, `align`, `justify`, `center`, `min_height` (vh en secciones, px en cajas),
+ * `narrow` (ancho de lectura), `hide_mobile`. Widgets: heading, eyebrow, text, button, buttons, image, logo, icon,
+ * number, list, cards (compatibilidad), counter, testimonial, map, price_list, gallery, carousel, faq, products, social,
+ * menu, divider.
+ *
+ * Todos los colores son GLOBALES del kit nuevo del sitio (`globals/colors?id=primary`, `…?id=digi_light`…): cambiar un
+ * color sólo cambia el kit. Qué color va sobre cada fondo lo decide la paleta (contraste WCAG en Site_Design).
  */
 final class Digitalisimo_AI_Site_Layout {
-	/** Las piezas de cada página que tienen imagen (para «otra foto en el inicio»). */
-	const SLOTS = array(
-		'inicio'   => array( 'portada' => 0, 'presentacion' => 1 ),
-		'nosotros' => array( 'principal' => 2 ),
-		'citas'    => array( 'principal' => 3 ),
-		'contacto' => array( 'principal' => 4 ),
-	);
-
 	/** @var array<string,bool> */
 	private $used = array();
 	/** @var string containers|sections */
 	private $variant;
 	/** @var array{headings:string,body:string} */
 	private $fonts;
+	/** @var array El estilo del sitio (Site_Design::style()). */
+	private $style;
 
-	/** Tamaños de los títulos por nivel (escritorio, teléfono). */
-	const HEADING_SIZES = array( 'h1' => array( 44, 32 ), 'h2' => array( 32, 26 ), 'h3' => array( 22, 20 ), 'h4' => array( 18, 18 ), 'p' => array( 24, 20 ) );
+	/** Tamaños de los títulos por nivel (escritorio, teléfono) y escala. */
+	const HEADING_SIZES = array( 'h1' => array( 48, 34 ), 'h2' => array( 36, 28 ), 'h3' => array( 22, 20 ), 'h4' => array( 18, 18 ), 'p' => array( 24, 20 ) );
+	const SCALE         = array( 'normal' => 1.0, 'grande' => 1.12, 'compacta' => 0.92 );
 
-	/**
-	 * Los títulos llevan su tamaño por nivel con la letra de títulos del perfil (un global de tipografía del kit no deja
-	 * poner tamaños distintos por nivel); el texto, los botones y el menú usan los globales del kit.
-	 */
-	public function __construct( $variant = '', array $fonts = array() ) {
+	/** Fondos sobre los que el texto es el «sobre-color» de la paleta. */
+	const SURFACES = array( 'primary', 'secondary', 'accent', 'dark' );
+
+	public function __construct( $variant = '', array $fonts = array(), array $style = array() ) {
 		$this->variant = 'sections' === $variant ? 'sections' : 'containers';
-		$this->fonts   = array_merge( array( 'headings' => 'Poppins', 'body' => 'Open Sans' ), $fonts );
-	}
-
-	private function heading_font( array &$s, $level, $prefix = 'typography' ) {
-		$size                                = self::HEADING_SIZES[ $level ] ?? self::HEADING_SIZES['h2'];
-		$s[ $prefix . '_typography' ]        = 'custom';
-		$s[ $prefix . '_font_family' ]       = $this->fonts['headings'];
-		$s[ $prefix . '_font_weight' ]       = '700';
-		$s[ $prefix . '_font_size' ]         = self::px( $size[0] );
-		$s[ $prefix . '_font_size_mobile' ]  = self::px( $size[1] );
-		$s[ $prefix . '_line_height' ]       = array( 'unit' => 'em', 'size' => 1.2, 'sizes' => array() );
+		$this->fonts   = array_merge( array( 'headings' => 'Poppins', 'body' => 'Open Sans' ), $style['fonts'] ?? array(), $fonts );
+		$this->style   = $style + array( 'radius' => 12, 'button_radius' => 12, 'cards' => 'soft', 'space' => 88, 'scale' => 'normal', 'upper' => false, 'palette' => array() );
 	}
 
 	/** La variante del sitio: contenedores con el experimento del constructor encendido (lo normal en Elements 4.3). */
@@ -61,7 +52,7 @@ final class Digitalisimo_AI_Site_Layout {
 	}
 
 	/* ------------------------------------------------------------------ */
-	/* Qué lleva cada página.                                               */
+	/* Qué lleva cada página (Site_Sections).                               */
 	/* ------------------------------------------------------------------ */
 
 	/**
@@ -69,169 +60,35 @@ final class Digitalisimo_AI_Site_Layout {
 	 *
 	 * @param string $key     inicio, nosotros, servicios, tienda, precios, galeria, citas, preguntas, contacto.
 	 * @param array  $profile El perfil saneado.
-	 * @param array  $texts   Los textos de esa página.
-	 * @param array  $ctx     `images` (slot => id elegido), `urls` (página => URL), `store` (WooCommerce activo).
+	 * @param array  $texts   Todos los textos (o sólo los de esa página, como antes).
+	 * @param array  $ctx     `style`, `images` (lugar => foto), `gallery` (fotos de la galería), `urls`, `store`, `all`.
 	 */
 	public static function spec( $key, array $profile, array $texts, array $ctx = array() ) {
-		$t      = $texts;
-		$images = self::images_for( $key, $profile, (array) ( $ctx['images'] ?? array() ) );
-		$cta    = self::cta( $profile, $t['boton'] ?? '', (array) ( $ctx['urls'] ?? array() ) );
-		$out    = array();
-		switch ( $key ) {
-			case 'inicio':
-				$hero = array( array( 'type' => 'heading', 'text' => $t['titulo'] ?? $profile['name'], 'level' => 'h1' ) );
-				if ( '' !== (string) ( $t['subtitulo'] ?? '' ) ) {
-					$hero[] = array( 'type' => 'text', 'text' => $t['subtitulo'] );
-				}
-				$hero[] = $cta;
-				$out[]  = self::section( $hero, isset( $images['portada'] ) ? array( self::image( $images['portada'], $profile['name'], 'portada' ) ) : array(), 'light' );
-				$intro  = array( array( 'type' => 'heading', 'text' => $t['intro_titulo'] ?? '', 'level' => 'h2' ), array( 'type' => 'text', 'text' => $t['intro'] ?? '' ) );
-				$out[]  = self::section( isset( $images['presentacion'] ) ? array( self::image( $images['presentacion'], $profile['name'], 'presentacion' ) ) : array(), $intro, 'white' );
-				if ( ! empty( $t['beneficios'] ) ) {
-					$out[] = self::section(
-						array(
-							array( 'type' => 'heading', 'text' => $t['beneficios_titulo'] ?? '', 'level' => 'h2' ),
-							array( 'type' => 'list', 'items' => array_map( function ( $b ) { return array( 'text' => $b, 'icon' => 'check' ); }, (array) $t['beneficios'] ) ),
-						),
-						array(),
-						'light'
-					);
-				}
-				if ( $profile['offers'] && 'store' !== Digitalisimo_AI_Site_Profile::site_type( $profile ) ) {
-					$out[] = self::section(
-						array(
-							array( 'type' => 'heading', 'text' => 'Lo que hacemos', 'level' => 'h2' ),
-							array( 'type' => 'cards', 'items' => array_map( function ( $o ) { return array( 'title' => $o, 'text' => '' ); }, $profile['offers'] ) ),
-						),
-						array(),
-						'white'
-					);
-				}
-				if ( ! empty( $ctx['store'] ) && 'store' === Digitalisimo_AI_Site_Profile::site_type( $profile ) ) {
-					$out[] = self::section( array( array( 'type' => 'heading', 'text' => 'Lo más nuevo', 'level' => 'h2' ), array( 'type' => 'products', 'limit' => 8 ) ), array(), 'white' );
-				}
-				if ( count( $profile['images'] ) > 2 ) {
-					$out[] = self::section( array( array( 'type' => 'gallery', 'ids' => array_slice( $profile['images'], 2, 6 ) ) ), array(), 'white' );
-				}
-				$out[] = self::section( array( array( 'type' => 'heading', 'text' => $t['cta_titulo'] ?? '', 'level' => 'h2' ), array( 'type' => 'text', 'text' => $t['cta_texto'] ?? '' ), $cta ), array(), 'primary' );
-				break;
-			case 'nosotros':
-				$out[] = self::section( array( array( 'type' => 'heading', 'text' => $t['titulo'] ?? '', 'level' => 'h1' ), array( 'type' => 'text', 'text' => $t['texto'] ?? '' ), $cta ), isset( $images['principal'] ) ? array( self::image( $images['principal'], $profile['name'], 'principal' ) ) : array(), 'white' );
-				break;
-			case 'servicios':
-				$items = array();
-				foreach ( (array) ( $t['items'] ?? array() ) as $item ) {
-					$items[] = array( 'title' => (string) $item['nombre'], 'text' => (string) ( $item['texto'] ?? '' ) );
-				}
-				$out[] = self::section( array( array( 'type' => 'heading', 'text' => $t['titulo'] ?? '', 'level' => 'h1' ), array( 'type' => 'text', 'text' => $t['intro'] ?? '' ) ), array(), 'light' );
-				if ( $items ) {
-					$out[] = self::section( array( array( 'type' => 'cards', 'items' => $items ) ), array(), 'white' );
-				}
-				$out[] = self::section( array( $cta ), array(), 'white' );
-				break;
-			case 'tienda':
-				$head  = array( array( 'type' => 'heading', 'text' => $t['titulo'] ?? '', 'level' => 'h1' ), array( 'type' => 'text', 'text' => $t['intro'] ?? '' ) );
-				$out[] = self::section( $head, array(), 'light' );
-				$out[] = self::section( ! empty( $ctx['store'] ) ? array( array( 'type' => 'products', 'limit' => 12 ) ) : array( $cta ), array(), 'white' );
-				break;
-			case 'precios':
-				$list = array_map( function ( $o ) { return array( 'text' => $o, 'icon' => 'check' ); }, $profile['offers'] );
-				$main = array( array( 'type' => 'heading', 'text' => $t['titulo'] ?? '', 'level' => 'h1' ), array( 'type' => 'text', 'text' => $t['intro'] ?? '' ) );
-				if ( ! empty( $t['items'] ) ) {
-					$main[] = array( 'type' => 'cards', 'items' => (array) $t['items'] );
-				} elseif ( $list ) {
-					$main[] = array( 'type' => 'list', 'items' => $list );
-				}
-				$main[] = $cta;
-				$out[]  = self::section( $main, array(), 'white' );
-				break;
-			case 'galeria':
-				$out[] = self::section( array( array( 'type' => 'heading', 'text' => $t['titulo'] ?? '', 'level' => 'h1' ), array( 'type' => 'text', 'text' => $t['intro'] ?? '' ) ), array(), 'light' );
-				if ( $profile['images'] ) {
-					$out[] = self::section( array( array( 'type' => 'gallery', 'ids' => $profile['images'] ) ), array(), 'white' );
-				}
-				break;
-			case 'citas':
-				$main  = array( array( 'type' => 'heading', 'text' => $t['titulo'] ?? '', 'level' => 'h1' ), array( 'type' => 'text', 'text' => $t['intro'] ?? '' ) );
-				$hours = Digitalisimo_AI_Site_Profile::hours_lines( $profile['hours'] );
-				if ( $hours ) {
-					$main[] = array( 'type' => 'list', 'items' => array_map( function ( $h ) { return array( 'text' => $h, 'icon' => 'clock' ); }, $hours ) );
-				}
-				$main[] = $cta;
-				$out[]  = self::section( $main, isset( $images['principal'] ) ? array( self::image( $images['principal'], $profile['name'], 'principal' ) ) : array(), 'white' );
-				break;
-			case 'preguntas':
-				$out[] = self::section( array( array( 'type' => 'heading', 'text' => $t['titulo'] ?? '', 'level' => 'h1' ), array( 'type' => 'faq', 'items' => (array) ( $t['items'] ?? array() ) ), $cta ), array(), 'white' );
-				break;
-			case 'contacto':
-				$main  = array( array( 'type' => 'heading', 'text' => $t['titulo'] ?? '', 'level' => 'h1' ), array( 'type' => 'text', 'text' => $t['intro'] ?? '' ) );
-				$ways  = self::contact_list( $profile );
-				if ( $ways ) {
-					$main[] = array( 'type' => 'list', 'items' => $ways );
-				}
-				$hours = Digitalisimo_AI_Site_Profile::hours_lines( $profile['hours'] );
-				if ( $hours ) {
-					$main[] = array( 'type' => 'heading', 'text' => 'Horario', 'level' => 'h3' );
-					$main[] = array( 'type' => 'list', 'items' => array_map( function ( $h ) { return array( 'text' => $h, 'icon' => 'clock' ); }, $hours ) );
-				}
-				if ( 'button' === $cta['type'] && '' !== $profile['whatsapp'] ) {
-					$main[] = $cta;
-				}
-				$out[] = self::section( $main, isset( $images['principal'] ) ? array( self::image( $images['principal'], $profile['name'], 'principal' ) ) : array(), 'white' );
-				break;
-		}
-		return array_values( array_filter( $out ) );
+		return Digitalisimo_AI_Site_Sections::page( $key, $profile, $texts, $ctx );
 	}
 
-	/** La cabecera: el logo (siempre, si hay; si no, el nombre), el menú y el botón principal. */
 	public static function header_spec( array $profile, $menu_slug, array $ctx = array() ) {
-		$brand = $profile['logo'] ? array( 'type' => 'logo', 'id' => (int) $profile['logo'], 'alt' => $profile['name'] ) : array( 'type' => 'heading', 'text' => $profile['name'], 'level' => 'p', 'link' => home_url( '/' ) );
-		$cta   = self::cta( $profile, '', (array) ( $ctx['urls'] ?? array() ) );
-		return array( array( 'bg' => 'white', 'row' => true, 'items' => array( $brand, array( 'type' => 'menu', 'menu' => (string) $menu_slug ), $cta ) ) );
+		return Digitalisimo_AI_Site_Sections::header( $profile, (string) $menu_slug, $ctx );
 	}
 
-	/** El pie: quién es, cómo contactar, horario y redes, y el aviso de derechos. */
-	public static function footer_spec( array $profile, array $texts = array() ) {
-		$first = array( $profile['logo'] ? array( 'type' => 'logo', 'id' => (int) $profile['logo'], 'alt' => $profile['name'] ) : array( 'type' => 'heading', 'text' => $profile['name'], 'level' => 'p' ) );
-		$about = '' !== trim( $profile['about'] ) ? Digitalisimo_AI_Site_Texts::clean( $profile['about'], 160 ) : '';
-		if ( '' !== $about ) {
-			$first[] = array( 'type' => 'text', 'text' => $about );
-		}
-		$second = array( array( 'type' => 'heading', 'text' => 'Contacto', 'level' => 'h4' ) );
-		$ways   = self::contact_list( $profile );
-		if ( $ways ) {
-			$second[] = array( 'type' => 'list', 'items' => $ways );
-		}
-		$third = array();
-		$hours = Digitalisimo_AI_Site_Profile::hours_lines( $profile['hours'] );
-		if ( $hours ) {
-			$third[] = array( 'type' => 'heading', 'text' => 'Horario', 'level' => 'h4' );
-			$third[] = array( 'type' => 'list', 'items' => array_map( function ( $h ) { return array( 'text' => $h, 'icon' => 'clock' ); }, $hours ) );
-		}
-		if ( $profile['social'] ) {
-			$third[] = array( 'type' => 'social', 'urls' => $profile['social'] );
-		}
-		$cols = array_values( array_filter( array( $first, count( $second ) > 1 ? $second : array(), $third ) ) );
-		return array(
-			array( 'bg' => 'secondary', 'columns' => $cols ),
-			array( 'bg' => 'secondary', 'items' => array( array( 'type' => 'text', 'text' => '© ' . gmdate( 'Y' ) . ' ' . $profile['name'] . '.', 'small' => true ) ) ),
-		);
+	public static function footer_spec( array $profile, array $texts = array(), array $ctx = array() ) {
+		return Digitalisimo_AI_Site_Sections::footer( $profile, $texts, $ctx );
 	}
 
 	/** Teléfono, WhatsApp, correo y dirección, con su enlace. */
 	public static function contact_list( array $p ) {
 		$out = array();
 		if ( '' !== $p['whatsapp'] ) {
-			$out[] = array( 'text' => 'WhatsApp: ' . $p['whatsapp'], 'url' => Digitalisimo_AI_Site_Profile::whatsapp_url( $p ), 'icon' => 'whatsapp' );
+			$out[] = array( 'text' => 'WhatsApp: ' . $p['whatsapp'], 'url' => Digitalisimo_AI_Site_Profile::whatsapp_url( $p ), 'icon' => 'whatsapp', 'label' => 'WhatsApp', 'value' => $p['whatsapp'] );
 		}
 		if ( '' !== $p['phone'] ) {
-			$out[] = array( 'text' => 'Teléfono: ' . $p['phone'], 'url' => 'tel:+' . Digitalisimo_AI_Site_Profile::phone_full( $p ), 'icon' => 'phone' );
+			$out[] = array( 'text' => 'Teléfono: ' . $p['phone'], 'url' => 'tel:+' . Digitalisimo_AI_Site_Profile::phone_full( $p ), 'icon' => 'phone', 'label' => 'Teléfono', 'value' => $p['phone'] );
 		}
 		if ( '' !== $p['email'] ) {
-			$out[] = array( 'text' => $p['email'], 'url' => 'mailto:' . $p['email'], 'icon' => 'email' );
+			$out[] = array( 'text' => $p['email'], 'url' => 'mailto:' . $p['email'], 'icon' => 'email', 'label' => 'Correo', 'value' => $p['email'] );
 		}
 		if ( '' !== $p['address'] ) {
-			$out[] = array( 'text' => Digitalisimo_AI_Site_Profile::address_line( $p ), 'icon' => 'pin' );
+			$out[] = array( 'text' => Digitalisimo_AI_Site_Profile::address_line( $p ), 'icon' => 'pin', 'label' => 'Dirección', 'value' => Digitalisimo_AI_Site_Profile::address_line( $p ) );
 		}
 		return $out;
 	}
@@ -260,41 +117,6 @@ final class Digitalisimo_AI_Site_Layout {
 		return function_exists( 'mb_strtolower' ) ? mb_strtolower( (string) $t ) : strtolower( (string) $t );
 	}
 
-	/** Qué imagen va en cada pieza: la elegida para esa pieza o, por orden, las de la persona (nunca de otro sitio). */
-	public static function images_for( $key, array $profile, array $chosen ) {
-		$out = array();
-		foreach ( self::SLOTS[ $key ] ?? array() as $slot => $index ) {
-			$id = (int) ( $chosen[ $slot ] ?? 0 );
-			if ( ! $id && $profile['images'] ) {
-				$id = (int) ( $profile['images'][ $index ] ?? $profile['images'][ $index % count( $profile['images'] ) ] );
-				if ( 'presentacion' === $slot && count( $profile['images'] ) < 2 ) {
-					$id = 0;
-				}
-			}
-			if ( $id ) {
-				$out[ $slot ] = $id;
-			}
-		}
-		return $out;
-	}
-
-	private static function image( $id, $alt, $slot ) {
-		return array( 'type' => 'image', 'id' => (int) $id, 'alt' => (string) $alt, 'slot' => $slot );
-	}
-
-	/** Una sección de una o dos columnas (sin columnas vacías). */
-	private static function section( array $left, array $right, $bg ) {
-		$left  = array_values( array_filter( $left ) );
-		$right = array_values( array_filter( $right ) );
-		if ( ! $left && ! $right ) {
-			return array();
-		}
-		if ( $left && $right ) {
-			return array( 'bg' => $bg, 'columns' => array( $left, $right ) );
-		}
-		return array( 'bg' => $bg, 'items' => $left ? $left : $right );
-	}
-
 	/* ------------------------------------------------------------------ */
 	/* Elementor.                                                           */
 	/* ------------------------------------------------------------------ */
@@ -303,26 +125,278 @@ final class Digitalisimo_AI_Site_Layout {
 	public function elementor( array $spec ) {
 		$out = array();
 		foreach ( $spec as $section ) {
-			$dark = in_array( $section['bg'] ?? 'white', array( 'primary', 'secondary' ), true );
-			if ( ! empty( $section['columns'] ) ) {
-				$cols = array();
-				foreach ( $section['columns'] as $col ) {
-					$cols[] = $this->widgets( $col, $dark );
-				}
-				$out[] = $this->wrap( $cols, $section, true );
-			} else {
-				$out[] = $this->wrap( array( $this->widgets( (array) ( $section['items'] ?? array() ), $dark ) ), $section, false );
+			$section = self::normalize( $section );
+			if ( ! $section ) {
+				continue;
+			}
+			$node = 'containers' === $this->variant ? $this->container( $section, 'light', true ) : $this->classic( $section );
+			if ( $node ) {
+				$out[] = $node;
 			}
 		}
 		return $out;
 	}
 
-	private function widgets( array $items, $dark ) {
+	/** Lo de antes (`columns`/`items`/`row`) como nodos. */
+	private static function normalize( $s ) {
+		if ( ! is_array( $s ) || ! $s ) {
+			return array();
+		}
+		if ( isset( $s['kind'] ) ) {
+			return $s;
+		}
+		if ( ! empty( $s['columns'] ) ) {
+			$cols = array();
+			foreach ( $s['columns'] as $col ) {
+				$cols[] = array( 'kind' => 'box', 'dir' => 'column', 'width' => round( 100 / max( 1, count( $s['columns'] ) ) - 2, 2 ), 'width_mobile' => 100, 'children' => $col );
+			}
+			return array( 'kind' => 'section', 'bg' => $s['bg'] ?? 'white', 'dir' => 'row', 'children' => $cols );
+		}
+		return array( 'kind' => 'section', 'bg' => $s['bg'] ?? 'white', 'dir' => empty( $s['row'] ) ? 'column' : 'row', 'row' => ! empty( $s['row'] ), 'center' => empty( $s['row'] ), 'children' => (array) ( $s['items'] ?? array() ) );
+	}
+
+	/** El fondo de un nodo: devuelve la superficie que ve el texto de dentro (light o un rol oscuro). */
+	private function surface( array $node, $parent ) {
+		if ( ! empty( $node['image'] ) ) {
+			return 'dark';
+		}
+		if ( ! empty( $node['gradient'] ) ) {
+			return 'dark';
+		}
+		$bg = (string) ( $node['bg'] ?? '' );
+		if ( in_array( $bg, self::SURFACES, true ) ) {
+			return $this->on( $bg ) === 'white' ? $bg : 'light-on-' . $bg;
+		}
+		if ( in_array( $bg, array( 'white', 'light' ), true ) || ! empty( $node['card'] ) ) {
+			return 'light';
+		}
+		return $parent;
+	}
+
+	/** ¿El texto sobre este rol es blanco? (según la paleta; sin paleta, los oscuros sí). */
+	private function on( $role ) {
+		$p = (array) $this->style['palette'];
+		if ( ! $p ) {
+			return 'white';
+		}
+		$on = (string) ( $p[ 'on_' . $role ] ?? '#FFFFFF' );
+		return '#FFFFFF' === strtoupper( $on ) ? 'white' : 'ink';
+	}
+
+	private function is_dark( $surface ) {
+		return in_array( $surface, self::SURFACES, true );
+	}
+
+	/** El rol del texto sobre una superficie. */
+	private function fg( $surface, $kind = 'text' ) {
+		if ( $this->is_dark( $surface ) ) {
+			return 'dark' === $surface ? 'on_dark' : 'on_' . $surface;
+		}
+		if ( 0 === strpos( (string) $surface, 'light-on-' ) ) {
+			return 'on_' . substr( $surface, 9 );
+		}
+		return 'heading' === $kind ? 'heading' : 'text';
+	}
+
+	private function container( array $node, $parent, $top ) {
+		$surface  = $this->surface( $node, $parent );
+		$children = array();
+		foreach ( (array) ( $node['children'] ?? array() ) as $child ) {
+			if ( ! is_array( $child ) || ! $child ) {
+				continue;
+			}
+			if ( isset( $child['kind'] ) ) {
+				$el = $this->container( $child, $surface, false );
+			} else {
+				$el = $this->widget_of( $child, $surface );
+			}
+			if ( $el ) {
+				$children[] = $el;
+			}
+		}
+		if ( ! $children ) {
+			return null;
+		}
+		$s   = array();
+		$dir = 'row' === ( $node['dir'] ?? 'column' ) ? 'row' : 'column';
+		if ( $top ) {
+			$pad  = (int) ( $node['pad'] ?? ( ! empty( $node['row'] ) ? 14 : $this->style['space'] ) );
+			$side = 24;
+			$s['padding']        = self::box( $pad, $side );
+			$s['padding_mobile'] = self::box( ! empty( $node['row'] ) ? 10 : max( 44, (int) round( $pad * 0.6 ) ), 18 );
+			$s['content_width']  = empty( $node['full'] ) ? 'boxed' : 'full';
+			if ( ! empty( $node['narrow'] ) ) {
+				$s['boxed_width'] = self::px( 860 );
+			}
+		} else {
+			$s['content_width'] = 'full';
+			if ( isset( $node['pad'] ) ) {
+				$s['padding']        = self::box( (int) $node['pad'], (int) $node['pad'] );
+				$s['padding_mobile'] = self::box( min( 24, (int) $node['pad'] ), min( 20, (int) $node['pad'] ) );
+			}
+		}
+		$s['flex_direction'] = $dir;
+		if ( 'row' === $dir ) {
+			$s['flex_direction_mobile'] = ! empty( $node['row'] ) ? 'row' : 'column';
+			$s['flex_wrap']             = ! empty( $node['wrap'] ) ? 'wrap' : ( ! empty( $node['row'] ) ? 'nowrap' : 'wrap' );
+			$s['flex_align_items']      = $node['align'] ?? 'center';
+			if ( ! empty( $node['reverse_mobile'] ) ) {
+				$s['flex_direction_mobile'] = 'column-reverse';
+			}
+		} else {
+			$s['flex_align_items'] = ! empty( $node['center'] ) ? 'center' : ( $node['align'] ?? 'stretch' );
+		}
+		if ( ! empty( $node['justify'] ) ) {
+			$s['flex_justify_content'] = $node['justify'];
+		} elseif ( 'column' === $dir && ! empty( $node['center'] ) ) {
+			$s['flex_justify_content'] = 'center';
+		}
+		$gap = (int) ( $node['gap'] ?? ( 'row' === $dir ? 32 : 16 ) );
+		$s['flex_gap'] = array( 'unit' => 'px', 'size' => $gap, 'column' => (string) $gap, 'row' => (string) $gap, 'isLinked' => true );
+		foreach ( array( 'width', 'width_tablet', 'width_mobile' ) as $w ) {
+			if ( isset( $node[ $w ] ) ) {
+				$s[ $w ] = array( 'unit' => '%', 'size' => (float) $node[ $w ], 'sizes' => array() );
+			}
+		}
+		if ( isset( $node['width'] ) && ! isset( $node['width_mobile'] ) ) {
+			$s['width_mobile'] = array( 'unit' => '%', 'size' => 100, 'sizes' => array() );
+		}
+		if ( ! empty( $node['center'] ) ) {
+			$s['text_align'] = 'center';
+		}
+		if ( ! empty( $node['min_height'] ) ) {
+			$s['min_height']        = array( 'unit' => $top ? 'vh' : 'px', 'size' => (int) $node['min_height'], 'sizes' => array() );
+			$s['min_height_mobile'] = array( 'unit' => $top ? 'vh' : 'px', 'size' => $top ? (int) round( $node['min_height'] * 0.8 ) : (int) $node['min_height'], 'sizes' => array() );
+		}
+		$this->background( $s, $node );
+		if ( ! empty( $node['card'] ) ) {
+			$this->card( $s, (string) ( $node['card_on'] ?? $parent ) );
+		} elseif ( isset( $node['radius'] ) ) {
+			$s['border_radius'] = self::corners( (int) $node['radius'] );
+		}
+		if ( ! empty( $node['hide_mobile'] ) ) {
+			$s['hide_mobile'] = 'hidden-mobile';
+		}
+		if ( ! empty( $node['name'] ) ) {
+			// La sección y su variante como clases (para las pruebas y para quien quiera darle estilo).
+			$clean            = function ( $v ) {
+				return preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $v );
+			};
+			$s['css_classes'] = 'dsw-' . $clean( $node['name'] ) . ( ! empty( $node['variant'] ) ? ' dsw-v-' . $clean( $node['variant'] ) : '' );
+		}
+		// En la cabecera, el botón no cabe en el teléfono (va en la portada); el logo y el menú siempre.
+		if ( ! empty( $node['row'] ) && $top ) {
+			foreach ( $children as $i => $w ) {
+				if ( 'button' === ( $w['widgetType'] ?? '' ) ) {
+					$children[ $i ]['settings']['hide_mobile'] = 'hidden-mobile';
+				}
+			}
+		}
+		return array( 'id' => $this->id(), 'elType' => 'container', 'settings' => $s, 'elements' => $children, 'isInner' => ! $top );
+	}
+
+	/** Fondo: color global, degradado entre dos globales o foto con un velo del color oscuro. */
+	private function background( array &$s, array $node ) {
+		if ( ! empty( $node['image'] ) ) {
+			$id                         = (int) $node['image'];
+			$s['background_background'] = 'classic';
+			$s['background_image']      = array( 'url' => function_exists( 'wp_get_attachment_url' ) ? (string) wp_get_attachment_url( $id ) : '', 'id' => $id, 'size' => '', 'source' => 'library' );
+			$s['background_position']   = 'center center';
+			$s['background_size']       = 'cover';
+			$s['background_repeat']     = 'no-repeat';
+			$s['background_overlay_background'] = 'classic';
+			$s['background_overlay_color']      = '';
+			$s['__globals__']['background_overlay_color'] = 'globals/colors?id=' . Digitalisimo_AI_Site_Design::color_id( $node['overlay'] ?? 'dark' );
+			$s['background_overlay_opacity']    = array( 'unit' => 'px', 'size' => (float) ( $node['opacity'] ?? 0.62 ), 'sizes' => array() );
+			return;
+		}
+		if ( ! empty( $node['gradient'] ) ) {
+			list( $a, $b )                = $node['gradient'];
+			$s['background_background']  = 'gradient';
+			$s['background_color']       = '';
+			$s['background_color_b']     = '';
+			$s['__globals__']['background_color']   = 'globals/colors?id=' . Digitalisimo_AI_Site_Design::color_id( $a );
+			$s['__globals__']['background_color_b'] = 'globals/colors?id=' . Digitalisimo_AI_Site_Design::color_id( $b );
+			$s['background_gradient_angle'] = array( 'unit' => 'deg', 'size' => (int) ( $node['angle'] ?? 135 ), 'sizes' => array() );
+			return;
+		}
+		$bg = (string) ( $node['bg'] ?? '' );
+		if ( '' !== $bg && 'none' !== $bg ) {
+			$s['background_background']               = 'classic';
+			$s['background_color']                    = '';
+			$s['__globals__']['background_color']     = 'globals/colors?id=' . Digitalisimo_AI_Site_Design::color_id( $bg );
+		}
+	}
+
+	/** Una tarjeta con el estilo del sitio: sombra suave, marcada, borde o plana. */
+	private function card( array &$s, $on ) {
+		$r                  = (int) $this->style['radius'];
+		$s['border_radius'] = self::corners( $r );
+		$style              = (string) $this->style['cards'];
+		if ( ! isset( $s['background_background'] ) ) {
+			$s['background_background']           = 'classic';
+			$s['background_color']                = '';
+			$s['__globals__']['background_color'] = 'globals/colors?id=' . Digitalisimo_AI_Site_Design::color_id( 'none' === $style && 'light' !== $on ? 'light' : 'white' );
+		}
+		if ( 'soft' === $style || 'lifted' === $style ) {
+			$s['box_shadow_box_shadow_type'] = 'yes';
+			$s['box_shadow_box_shadow']      = 'soft' === $style
+				? array( 'horizontal' => 0, 'vertical' => 8, 'blur' => 28, 'spread' => 0, 'color' => 'rgba(16,24,40,0.08)' )
+				: array( 'horizontal' => 0, 'vertical' => 18, 'blur' => 40, 'spread' => -6, 'color' => 'rgba(16,24,40,0.18)' );
+		} elseif ( 'outline' === $style ) {
+			$s['border_border']                   = 'solid';
+			$s['border_width']                    = self::box( 1, 1 );
+			$s['border_color']                    = '';
+			$s['__globals__']['border_color']     = 'globals/colors?id=digi_border';
+		}
+		if ( ! isset( $s['padding'] ) ) {
+			$s['padding']        = self::box( 32, 28 );
+			$s['padding_mobile'] = self::box( 24, 20 );
+		}
+	}
+
+	/** Secciones clásicas (sitios sin contenedores): sección > columnas > widgets (lo más hondo se aplana). */
+	private function classic( array $section ) {
+		$surface = $this->surface( $section, 'light' );
+		$cols    = array();
+		$parts   = 'row' === ( $section['dir'] ?? 'column' ) ? (array) $section['children'] : array( array( 'kind' => 'box', 'children' => (array) $section['children'] ) );
+		foreach ( $parts as $part ) {
+			$widgets = array();
+			foreach ( self::flatten( isset( $part['kind'] ) ? $part : array( 'kind' => 'box', 'children' => array( $part ) ) ) as $item ) {
+				$w = $this->widget_of( $item, $surface );
+				if ( $w ) {
+					$widgets[] = $w;
+				}
+			}
+			if ( $widgets ) {
+				$cols[] = $widgets;
+			}
+		}
+		if ( ! $cols ) {
+			return null;
+		}
+		$s = array( 'padding' => self::box( (int) ( $section['pad'] ?? $this->style['space'] ), 20 ), 'padding_mobile' => self::box( 44, 16 ) );
+		$this->background( $s, $section );
+		$count = count( $cols );
+		$out   = array();
+		foreach ( $cols as $widgets ) {
+			$out[] = array( 'id' => $this->id(), 'elType' => 'column', 'settings' => array( '_column_size' => (int) floor( 100 / $count ), '_inline_size' => null ), 'elements' => $widgets, 'isInner' => false );
+		}
+		$s += array( 'content_width' => self::px( 1200 ), 'structure' => $count > 1 ? (string) ( min( $count, 6 ) * 10 ) : '' );
+		return array( 'id' => $this->id(), 'elType' => 'section', 'settings' => $s, 'elements' => $out, 'isInner' => false );
+	}
+
+	/** Los widgets de un árbol, en orden. */
+	public static function flatten( array $node ) {
 		$out = array();
-		foreach ( $items as $item ) {
-			$w = $this->widget_of( $item, $dark );
-			if ( $w ) {
-				$out[] = $w;
+		foreach ( (array) ( $node['children'] ?? array() ) as $child ) {
+			if ( ! is_array( $child ) || ! $child ) {
+				continue;
+			}
+			if ( isset( $child['kind'] ) ) {
+				$out = array_merge( $out, self::flatten( $child ) );
+			} else {
+				$out[] = $child;
 			}
 		}
 		return $out;
@@ -345,18 +419,33 @@ final class Digitalisimo_AI_Site_Layout {
 		return array( 'unit' => 'px', 'top' => (string) $t, 'right' => (string) $r, 'bottom' => (string) $t, 'left' => (string) $r, 'isLinked' => $t === $r );
 	}
 
-	/** Un color del kit (global) o, en fondo oscuro, blanco. */
+	private static function corners( $r ) {
+		return array( 'unit' => 'px', 'top' => (string) $r, 'right' => (string) $r, 'bottom' => (string) $r, 'left' => (string) $r, 'isLinked' => true );
+	}
+
+	/** Un color global del kit. */
 	private static function color( array &$s, $key, $role ) {
-		if ( 'white' === $role ) {
-			$s[ $key ] = '#FFFFFF';
-			return;
-		}
 		$s[ $key ]                = '';
-		$s['__globals__'][ $key ] = 'globals/colors?id=' . $role;
+		$s['__globals__'][ $key ] = 'globals/colors?id=' . Digitalisimo_AI_Site_Design::color_id( $role );
 	}
 
 	private static function font( array &$s, $role, $prefix = 'typography' ) {
 		$s['__globals__'][ $prefix . '_typography' ] = 'globals/typography?id=' . $role;
+	}
+
+	private function heading_font( array &$s, $level, $prefix = 'typography', $size = 0 ) {
+		$sizes = self::HEADING_SIZES[ $level ] ?? self::HEADING_SIZES['h2'];
+		$k     = self::SCALE[ $this->style['scale'] ] ?? 1.0;
+		$s[ $prefix . '_typography' ]       = 'custom';
+		$s[ $prefix . '_font_family' ]      = $this->fonts['headings'];
+		$s[ $prefix . '_font_weight' ]      = '700';
+		$s[ $prefix . '_font_size' ]        = self::px( $size ? $size : (int) round( $sizes[0] * ( in_array( $level, array( 'h1', 'h2' ), true ) ? $k : 1 ) ) );
+		$s[ $prefix . '_font_size_mobile' ] = self::px( $size ? min( $size, 40 ) : $sizes[1] );
+		$s[ $prefix . '_line_height' ]      = array( 'unit' => 'em', 'size' => 1.18, 'sizes' => array() );
+		if ( ! empty( $this->style['upper'] ) && in_array( $level, array( 'h1', 'h2' ), true ) ) {
+			$s[ $prefix . '_text_transform' ] = 'uppercase';
+			$s[ $prefix . '_letter_spacing' ] = array( 'unit' => 'px', 'size' => 0.5, 'sizes' => array() );
+		}
 	}
 
 	private static function link( $url ) {
@@ -374,6 +463,43 @@ final class Digitalisimo_AI_Site_Layout {
 		'phone'    => array( 'fas fa-phone-alt', 'fa-solid' ),
 		'email'    => array( 'far fa-envelope', 'fa-regular' ),
 		'pin'      => array( 'fas fa-map-marker-alt', 'fa-solid' ),
+		'star'     => array( 'fas fa-star', 'fa-solid' ),
+		'heart'    => array( 'fas fa-heart', 'fa-solid' ),
+		'user'     => array( 'fas fa-user', 'fa-solid' ),
+		'users'    => array( 'fas fa-users', 'fa-solid' ),
+		'calendar' => array( 'far fa-calendar-check', 'fa-regular' ),
+		'comment'  => array( 'far fa-comments', 'fa-regular' ),
+		'quote'    => array( 'fas fa-quote-left', 'fa-solid' ),
+		'medkit'   => array( 'fas fa-stethoscope', 'fa-solid' ),
+		'tooth'    => array( 'fas fa-tooth', 'fa-solid' ),
+		'paw'      => array( 'fas fa-paw', 'fa-solid' ),
+		'utensils' => array( 'fas fa-utensils', 'fa-solid' ),
+		'mug'      => array( 'fas fa-mug-hot', 'fa-solid' ),
+		'cut'      => array( 'fas fa-cut', 'fa-solid' ),
+		'spa'      => array( 'fas fa-spa', 'fa-solid' ),
+		'balance'  => array( 'fas fa-balance-scale', 'fa-solid' ),
+		'briefcase' => array( 'fas fa-briefcase', 'fa-solid' ),
+		'file'     => array( 'far fa-file-alt', 'fa-regular' ),
+		'hardhat'  => array( 'fas fa-hard-hat', 'fa-solid' ),
+		'tools'    => array( 'fas fa-tools', 'fa-solid' ),
+		'truck'    => array( 'fas fa-truck', 'fa-solid' ),
+		'bag'      => array( 'fas fa-shopping-bag', 'fa-solid' ),
+		'tag'      => array( 'fas fa-tag', 'fa-solid' ),
+		'book'     => array( 'fas fa-book-open', 'fa-solid' ),
+		'graduate' => array( 'fas fa-graduation-cap', 'fa-solid' ),
+		'home'     => array( 'fas fa-home', 'fa-solid' ),
+		'wrench'   => array( 'fas fa-wrench', 'fa-solid' ),
+		'bed'      => array( 'fas fa-bed', 'fa-solid' ),
+		'map'      => array( 'fas fa-map-marked-alt', 'fa-solid' ),
+		'laptop'   => array( 'fas fa-laptop-code', 'fa-solid' ),
+		'chip'     => array( 'fas fa-microchip', 'fa-solid' ),
+		'dumbbell' => array( 'fas fa-dumbbell', 'fa-solid' ),
+		'bolt'     => array( 'fas fa-bolt', 'fa-solid' ),
+		'shield'   => array( 'fas fa-shield-alt', 'fa-solid' ),
+		'handshake' => array( 'far fa-handshake', 'fa-regular' ),
+		'leaf'     => array( 'fas fa-leaf', 'fa-solid' ),
+		'arrow'    => array( 'fas fa-arrow-right', 'fa-solid' ),
+		'link'     => array( 'fas fa-link', 'fa-solid' ),
 	);
 
 	const SOCIAL_ICONS = array(
@@ -384,24 +510,75 @@ final class Digitalisimo_AI_Site_Layout {
 		'x'               => 'fab fa-twitter',
 		'linkedin'        => 'fab fa-linkedin-in',
 		'google_business' => 'fab fa-google',
+		'google_maps'     => 'fas fa-map-marker-alt',
 	);
 
-	private function widget_of( array $item, $dark ) {
-		$fg = $dark ? 'white' : 'text';
+	private static function icon( $name ) {
+		$i = self::ICONS[ $name ] ?? self::ICONS['check'];
+		return array( 'value' => $i[0], 'library' => $i[1] );
+	}
+
+	private function widget_of( array $item, $surface ) {
+		$dark    = $this->is_dark( $surface ) || 0 === strpos( (string) $surface, 'light-on-' );
+		$fg      = $this->fg( $surface );
+		$head    = $this->fg( $surface, 'heading' );
+		$align   = (string) ( $item['align'] ?? '' );
+		$set_align = function ( array &$s, $key = 'align' ) use ( $align ) {
+			if ( '' !== $align ) {
+				$s[ $key ] = $align;
+			}
+		};
 		switch ( $item['type'] ?? '' ) {
 			case 'heading':
-				if ( '' === trim( (string) $item['text'] ) ) {
+				if ( '' === trim( (string) ( $item['text'] ?? '' ) ) ) {
 					return null;
 				}
-				$s = array( 'title' => esc_html( $item['text'] ), 'header_size' => $item['level'] ?? 'h2' );
-				self::color( $s, 'title_color', $dark ? 'white' : ( 'h1' === ( $item['level'] ?? '' ) ? 'primary' : 'secondary' ) );
-				$this->heading_font( $s, $item['level'] ?? 'h2' );
+				$level = $item['level'] ?? 'h2';
+				$s     = array( 'title' => esc_html( $item['text'] ), 'header_size' => $level );
+				self::color( $s, 'title_color', $item['color'] ?? $head );
+				$this->heading_font( $s, $level, 'typography', (int) ( $item['size'] ?? 0 ) );
+				$set_align( $s );
 				if ( ! empty( $item['link'] ) ) {
 					$s['link'] = self::link( $item['link'] );
 				}
 				return $this->el( 'heading', $s );
+			case 'wordmark':
+				// Sin logo: el nombre del sitio como logotipo tipográfico (letra de títulos del kit, gruesa, con su color),
+				// también en el teléfono.
+				$s = array( 'title' => esc_html( (string) $item['text'] ), 'header_size' => 'p', 'link' => self::link( (string) ( $item['link'] ?? home_url( '/' ) ) ) );
+				self::color( $s, 'title_color', $dark ? $fg : 'heading' );
+				$s['typography_typography']       = 'custom';
+				$s['typography_font_family']      = $this->fonts['headings'];
+				$s['typography_font_weight']      = '800';
+				$s['typography_font_size']        = self::px( 26 );
+				$s['typography_font_size_mobile'] = self::px( 20 );
+				$s['typography_letter_spacing']   = array( 'unit' => 'px', 'size' => -0.5, 'sizes' => array() );
+				$s['typography_line_height']      = array( 'unit' => 'em', 'size' => 1, 'sizes' => array() );
+				$s['_css_classes']                = 'dsw-wordmark';
+				$set_align( $s );
+				return $this->el( 'heading', $s );
+			case 'eyebrow':
+				if ( '' === trim( (string) ( $item['text'] ?? '' ) ) ) {
+					return null;
+				}
+				$s = array( 'title' => esc_html( $item['text'] ), 'header_size' => 'p' );
+				self::color( $s, 'title_color', $dark ? $fg : 'heading' );
+				$s['typography_typography']       = 'custom';
+				$s['typography_font_family']      = $this->fonts['body'];
+				$s['typography_font_weight']      = '700';
+				$s['typography_font_size']        = self::px( 14 );
+				$s['typography_text_transform']   = 'uppercase';
+				$s['typography_letter_spacing']   = array( 'unit' => 'px', 'size' => 2, 'sizes' => array() );
+				$set_align( $s );
+				return $this->el( 'heading', $s );
+			case 'number':
+				$s = array( 'title' => esc_html( (string) $item['text'] ), 'header_size' => 'p' );
+				self::color( $s, 'title_color', $dark ? $fg : 'button' );
+				$this->heading_font( $s, 'h1', 'typography', (int) ( $item['size'] ?? 44 ) );
+				$set_align( $s );
+				return $this->el( 'heading', $s );
 			case 'text':
-				if ( '' === trim( (string) $item['text'] ) ) {
+				if ( '' === trim( (string) ( $item['text'] ?? '' ) ) ) {
 					return null;
 				}
 				$s = array( 'editor' => self::paragraphs( $item['text'] ) );
@@ -410,48 +587,114 @@ final class Digitalisimo_AI_Site_Layout {
 				if ( ! empty( $item['small'] ) ) {
 					$s['align'] = 'center';
 				}
+				if ( ! empty( $item['lead'] ) ) {
+					unset( $s['__globals__']['typography_typography'] );
+					$s['typography_typography']  = 'custom';
+					$s['typography_font_family'] = $this->fonts['body'];
+					$s['typography_font_size']   = self::px( 20 );
+					$s['typography_font_size_mobile'] = self::px( 18 );
+					$s['typography_line_height'] = array( 'unit' => 'em', 'size' => 1.6, 'sizes' => array() );
+				}
+				$set_align( $s );
 				return $this->el( 'text-editor', $s );
 			case 'button':
-				$s = array( 'text' => esc_html( $item['text'] ), 'link' => self::link( $item['url'] ), 'size' => 'md', 'border_radius' => self::box( 8 ) );
-				self::color( $s, 'background_color', $dark ? 'white' : 'accent' );
-				self::color( $s, 'button_text_color', $dark ? 'primary' : 'white' );
+				if ( empty( $item['url'] ) || '' === trim( (string) ( $item['text'] ?? '' ) ) ) {
+					return null;
+				}
+				$r = (int) $this->style['button_radius'];
+				$s = array( 'text' => esc_html( $item['text'] ), 'link' => self::link( $item['url'] ), 'size' => $item['size'] ?? 'md', 'border_radius' => self::corners( $r ) );
+				$outline = 'outline' === ( $item['variant'] ?? '' );
+				if ( $outline ) {
+					$s['background_color']   = 'transparent';
+					$s['border_border']      = 'solid';
+					$s['border_width']       = self::box( 2, 2 );
+					self::color( $s, 'border_color', $dark ? $fg : 'heading' );
+					self::color( $s, 'button_text_color', $dark ? $fg : 'heading' );
+				} elseif ( $dark ) {
+					self::color( $s, 'background_color', 'white' );
+					self::color( $s, 'button_text_color', 'heading' );
+				} else {
+					self::color( $s, 'background_color', 'button' );
+					self::color( $s, 'button_text_color', 'on_button' );
+				}
+				self::color( $s, 'button_background_hover_color', $dark ? 'light' : 'dark' );
+				self::color( $s, 'hover_color', $dark ? 'heading' : 'on_dark' );
 				self::font( $s, 'accent' );
+				$s['text_padding'] = self::box( 16, 30 );
+				if ( ! empty( $item['icon'] ) ) {
+					$s['selected_icon'] = self::icon( $item['icon'] );
+					$s['icon_align']    = 'row';
+					$s['icon_indent']   = self::px( 8 );
+				}
+				$set_align( $s );
 				return $this->el( 'button', $s );
 			case 'image':
 			case 'logo':
-				$id  = (int) $item['id'];
+				$id  = (int) ( $item['id'] ?? 0 );
 				$url = function_exists( 'wp_get_attachment_url' ) ? (string) wp_get_attachment_url( $id ) : '';
-				$s   = array(
-					'image'      => array( 'url' => $url, 'id' => $id, 'alt' => (string) $item['alt'], 'source' => 'library' ),
+				if ( ! $id ) {
+					return null;
+				}
+				$s = array(
+					'image'      => array( 'url' => $url, 'id' => $id, 'alt' => (string) ( $item['alt'] ?? '' ), 'source' => 'library' ),
 					'image_size' => 'logo' === $item['type'] ? 'medium' : 'large',
 				);
 				if ( 'logo' === $item['type'] ) {
-					$s['width']   = array( 'unit' => 'px', 'size' => 160, 'sizes' => array() );
-					$s['align']   = 'left';
-					$s['link_to'] = 'custom';
-					$s['link']    = self::link( home_url( '/' ) );
+					// El logo siempre se ve: también en el teléfono (sólo más chico).
+					$s['width']        = array( 'unit' => 'px', 'size' => (int) ( $item['width'] ?? 170 ), 'sizes' => array() );
+					$s['width_mobile'] = array( 'unit' => 'px', 'size' => (int) ( $item['width_mobile'] ?? 130 ), 'sizes' => array() );
+					$s['align']        = $item['align'] ?? 'left';
+					$s['link_to']      = 'custom';
+					$s['link']         = self::link( home_url( '/' ) );
 				} else {
-					$s['image_border_radius'] = self::box( 12 );
+					$s['width']               = array( 'unit' => '%', 'size' => 100, 'sizes' => array() );
+					$s['image_border_radius'] = self::corners( isset( $item['radius'] ) ? (int) $item['radius'] : (int) $this->style['radius'] );
+					if ( ! empty( $item['height'] ) ) {
+						$s['height']        = array( 'unit' => 'px', 'size' => (int) $item['height'], 'sizes' => array() );
+						$s['height_mobile'] = array( 'unit' => 'px', 'size' => min( 300, (int) $item['height'] ), 'sizes' => array() );
+						$s['object-fit']    = 'cover';
+					}
+					if ( ! empty( $item['shadow'] ) && in_array( $this->style['cards'], array( 'soft', 'lifted' ), true ) ) {
+						$s['image_box_shadow_box_shadow_type'] = 'yes';
+						$s['image_box_shadow_box_shadow']      = array( 'horizontal' => 0, 'vertical' => 20, 'blur' => 50, 'spread' => -10, 'color' => 'rgba(16,24,40,0.25)' );
+					}
 				}
 				return $this->el( 'image', $s );
+			case 'icon':
+				$s = array( 'selected_icon' => self::icon( $item['icon'] ?? 'star' ), 'view' => $item['view'] ?? 'stacked', 'shape' => 'circle', 'size' => self::px( (int) ( $item['size'] ?? 40 ) ), 'icon_padding' => self::px( (int) round( ( $item['size'] ?? 40 ) * 0.5 ) ) );
+				self::color( $s, 'primary_color', $dark ? 'white' : 'button' );
+				self::color( $s, 'secondary_color', $dark ? 'heading' : 'on_button' );
+				$set_align( $s );
+				return $this->el( 'icon', $s );
+			case 'divider':
+				$s = array( 'width' => array( 'unit' => 'px', 'size' => 64, 'sizes' => array() ), 'weight' => self::px( 4 ), 'align' => $align ? $align : 'left', 'gap' => self::px( 4 ) );
+				self::color( $s, 'color', $dark ? $fg : 'button' );
+				return $this->el( 'divider', $s );
 			case 'list':
 				$rows = array();
-				foreach ( (array) $item['items'] as $row ) {
-					$icon   = self::ICONS[ $row['icon'] ?? 'check' ] ?? self::ICONS['check'];
-					$r      = array( '_id' => $this->id(), 'text' => esc_html( (string) $row['text'] ), 'selected_icon' => array( 'value' => $icon[0], 'library' => $icon[1] ) );
+				foreach ( (array) ( $item['items'] ?? array() ) as $row ) {
+					if ( '' === trim( (string) ( $row['text'] ?? '' ) ) ) {
+						continue;
+					}
+					$r = array( '_id' => $this->id(), 'text' => esc_html( (string) $row['text'] ), 'selected_icon' => self::icon( $row['icon'] ?? 'check' ) );
 					if ( ! empty( $row['url'] ) ) {
 						$r['link'] = self::link( $row['url'] );
 					}
 					$rows[] = $r;
 				}
-				$s = array( 'icon_list' => $rows );
-				self::color( $s, 'icon_color', $dark ? 'white' : 'accent' );
+				$s = array( 'icon_list' => $rows, 'space_between' => self::px( 10 ), 'icon_size' => self::px( 18 ) );
+				if ( ! empty( $item['inline'] ) ) {
+					$s['view'] = 'inline';
+				}
+				self::color( $s, 'icon_color', $dark ? $fg : 'button' );
 				self::color( $s, 'text_color', $fg );
 				self::font( $s, 'text', 'icon_typography' );
+				$set_align( $s, 'icon_align' );
 				return $rows ? $this->el( 'icon-list', $s ) : null;
 			case 'cards':
-				$rows = array();
-				foreach ( (array) $item['items'] as $row ) {
+				// Compatibilidad: una cuadrícula de cajas con icono, título y texto.
+				$boxes = array();
+				foreach ( (array) ( $item['items'] ?? array() ) as $row ) {
 					$title = (string) ( $row['title'] ?? $row['nombre'] ?? '' );
 					if ( '' === $title ) {
 						continue;
@@ -460,60 +703,120 @@ final class Digitalisimo_AI_Site_Layout {
 					if ( ! empty( $row['price'] ) || ! empty( $row['precio'] ) ) {
 						$text = trim( (string) ( $row['price'] ?? $row['precio'] ) . ( '' !== $text ? ' · ' . $text : '' ) );
 					}
-					$rows[] = array( 'title' => $title, 'text' => $text );
+					$boxes[] = array( 'kind' => 'box', 'card' => true, 'width' => 31, 'width_tablet' => 47, 'children' => array( array( 'type' => 'icon_box', 'icon' => $row['icon'] ?? 'check', 'title' => $title, 'text' => $text ) ) );
 				}
-				if ( ! $rows ) {
+				return $boxes ? $this->container( array( 'kind' => 'box', 'dir' => 'row', 'wrap' => true, 'justify' => 'center', 'gap' => 24, 'children' => $boxes ), $surface, false ) : null;
+			case 'icon_box':
+				$s = array( 'title_text' => esc_html( (string) $item['title'] ), 'description_text' => esc_html( (string) ( $item['text'] ?? '' ) ), 'selected_icon' => self::icon( $item['icon'] ?? 'check' ), 'position' => $item['position'] ?? 'top', 'title_size' => 'h3', 'view' => $item['view'] ?? 'stacked', 'shape' => 'circle', 'icon_size' => self::px( 26 ), 'icon_padding' => self::px( 16 ) );
+				if ( ! empty( $item['url'] ) ) {
+					$s['link'] = self::link( $item['url'] );
+				}
+				self::color( $s, 'primary_color', $dark ? 'white' : 'button' );
+				self::color( $s, 'secondary_color', $dark ? 'heading' : 'on_button' );
+				self::color( $s, 'title_color', $head );
+				self::color( $s, 'description_color', $fg );
+				$this->heading_font( $s, 'h3', 'title_typography' );
+				self::font( $s, 'text', 'description_typography' );
+				$s['text_align'] = $item['align'] ?? ( 'left' === ( $item['position'] ?? 'top' ) ? 'left' : 'center' );
+				return $this->el( 'icon-box', $s );
+			case 'image_box':
+				$id = (int) ( $item['id'] ?? 0 );
+				$s  = array( 'image' => array( 'url' => $id && function_exists( 'wp_get_attachment_url' ) ? (string) wp_get_attachment_url( $id ) : '', 'id' => $id, 'alt' => (string) ( $item['alt'] ?? '' ), 'source' => 'library' ), 'thumbnail_size' => 'medium_large', 'title_text' => esc_html( (string) $item['title'] ), 'description_text' => esc_html( (string) ( $item['text'] ?? '' ) ), 'position' => 'top', 'title_size' => 'h3', 'image_size' => array( 'unit' => '%', 'size' => 100, 'sizes' => array() ), 'image_border_radius' => self::corners( (int) $this->style['radius'] ) );
+				self::color( $s, 'title_color', $head );
+				self::color( $s, 'description_color', $fg );
+				$this->heading_font( $s, 'h3', 'title_typography' );
+				self::font( $s, 'text', 'description_typography' );
+				$s['text_align'] = 'left';
+				return $this->el( 'image-box', $s );
+			case 'counter':
+				$s = array( 'starting_number' => 0, 'ending_number' => (int) $item['number'], 'suffix' => (string) ( $item['suffix'] ?? '' ), 'title' => esc_html( (string) $item['title'] ), 'thousand_separator' => '' );
+				self::color( $s, 'number_color', $dark ? $fg : 'heading' );
+				self::color( $s, 'title_color', $fg );
+				$this->heading_font( $s, 'h1', 'typography_number', 52 );
+				self::font( $s, 'text', 'typography_title' );
+				return $this->el( 'counter', $s );
+			case 'testimonial':
+				$s = array( 'testimonial_content' => esc_html( (string) $item['text'] ), 'testimonial_name' => esc_html( (string) $item['name'] ), 'testimonial_job' => esc_html( (string) ( $item['role'] ?? '' ) ), 'testimonial_alignment' => $item['align'] ?? 'left', 'testimonial_image_position' => 'aside' );
+				self::color( $s, 'content_content_color', $fg );
+				self::color( $s, 'name_text_color', $head );
+				self::color( $s, 'job_text_color', $fg );
+				self::font( $s, 'text', 'content_typography' );
+				return $this->el( 'testimonial', $s );
+			case 'map':
+				// Mapa con la dirección, sin clave de API (el widget de mapas del constructor).
+				if ( '' === trim( (string) ( $item['address'] ?? '' ) ) ) {
 					return null;
 				}
-				// Una cuadrícula de cajas (icono, título y texto): un contenedor por caja dentro de la columna.
-				$boxes = array();
-				foreach ( $rows as $row ) {
-					$s = array( 'title_text' => esc_html( $row['title'] ), 'description_text' => esc_html( $row['text'] ), 'selected_icon' => array( 'value' => self::ICONS['check'][0], 'library' => self::ICONS['check'][1] ), 'position' => 'top', 'title_size' => 'h3' );
-					self::color( $s, 'primary_color', 'accent' );
-					self::color( $s, 'title_color', 'secondary' );
-					self::color( $s, 'description_color', 'text' );
-					$this->heading_font( $s, 'h3', 'title_typography' );
-					self::font( $s, 'text', 'description_typography' );
-					$boxes[] = $this->el( 'icon-box', $s );
+				return $this->el( 'google_maps', array( 'address' => (string) $item['address'], 'zoom' => array( 'unit' => 'px', 'size' => 15, 'sizes' => array() ), 'height' => array( 'unit' => 'px', 'size' => (int) ( $item['height'] ?? 380 ), 'sizes' => array() ), 'height_mobile' => array( 'unit' => 'px', 'size' => 280, 'sizes' => array() ), '_border_radius' => self::corners( (int) $this->style['radius'] ), '_css_classes' => 'dsw-map' ) );
+			case 'price_list':
+				$rows = array();
+				foreach ( (array) ( $item['items'] ?? array() ) as $row ) {
+					$rows[] = array( '_id' => $this->id(), 'title' => esc_html( (string) $row['nombre'] ), 'item_description' => esc_html( (string) ( $row['texto'] ?? '' ) ), 'price' => esc_html( (string) ( $row['precio'] ?? '' ) ), 'link' => array( 'url' => '' ) );
 				}
-				return $this->grid( $boxes );
+				$s = array( 'price_list' => $rows );
+				self::color( $s, 'heading_color', $head );
+				self::color( $s, 'price_color', 'heading' );
+				self::color( $s, 'description_color', $fg );
+				self::color( $s, 'separator_color', 'border' );
+				$this->heading_font( $s, 'h3', 'heading_typography' );
+				return $rows ? $this->el( 'price-list', $s ) : null;
 			case 'gallery':
 				$gallery = array();
-				foreach ( (array) $item['ids'] as $id ) {
+				foreach ( (array) ( $item['ids'] ?? array() ) as $id ) {
 					$url = function_exists( 'wp_get_attachment_url' ) ? (string) wp_get_attachment_url( (int) $id ) : '';
 					if ( '' !== $url ) {
 						$gallery[] = array( 'id' => (int) $id, 'url' => $url );
 					}
 				}
-				return $gallery ? $this->el( 'image-gallery', array( 'wp_gallery' => $gallery, 'thumbnail_size' => 'medium_large', 'gallery_columns' => (string) min( 3, count( $gallery ) ), 'gallery_link' => 'file', 'open_lightbox' => 'yes' ) ) : null;
+				$cols = (int) min( (int) ( $item['cols'] ?? 3 ), max( 1, count( $gallery ) ) );
+				return $gallery ? $this->el( 'image-gallery', array( 'wp_gallery' => $gallery, 'thumbnail_size' => 'medium_large', 'gallery_columns' => (string) $cols, 'gallery_columns_mobile' => '1', 'gallery_link' => 'file', 'open_lightbox' => 'yes', 'image_spacing' => 'custom', 'image_spacing_custom' => self::px( 12 ), 'image_border_radius' => self::corners( (int) $this->style['radius'] ) ) ) : null;
+			case 'carousel':
+				$slides = array();
+				foreach ( (array) ( $item['ids'] ?? array() ) as $id ) {
+					$url = function_exists( 'wp_get_attachment_url' ) ? (string) wp_get_attachment_url( (int) $id ) : '';
+					if ( '' !== $url ) {
+						$slides[] = array( 'id' => (int) $id, 'url' => $url );
+					}
+				}
+				return $slides ? $this->el( 'image-carousel', array( 'carousel' => $slides, 'thumbnail_size' => 'medium_large', 'slides_to_show' => (string) min( 3, count( $slides ) ), 'slides_to_show_mobile' => '1', 'navigation' => 'both', 'autoplay' => 'no', 'image_stretch' => 'yes', 'image_spacing_custom' => self::px( 16 ), 'image_border_radius' => self::corners( (int) $this->style['radius'] ) ) ) : null;
 			case 'faq':
 				$tabs = array();
-				foreach ( (array) $item['items'] as $qa ) {
+				foreach ( (array) ( $item['items'] ?? array() ) as $qa ) {
 					$tabs[] = array( '_id' => $this->id(), 'tab_title' => esc_html( (string) $qa['pregunta'] ), 'tab_content' => self::paragraphs( (string) $qa['respuesta'] ) );
 				}
-				$s = array( 'tabs' => $tabs );
-				self::color( $s, 'title_color', 'secondary' );
-				self::color( $s, 'tab_active_color', 'accent' );
-				self::color( $s, 'content_color', 'text' );
+				$s = array( 'tabs' => $tabs, 'border_width' => self::px( 1 ) );
+				self::color( $s, 'title_color', $head );
+				self::color( $s, 'tab_active_color', 'button' );
+				self::color( $s, 'content_color', $fg );
+				self::color( $s, 'border_color', 'border' );
+				$this->heading_font( $s, 'h4', 'title_typography' );
 				return $tabs ? $this->el( 'toggle', $s ) : null;
+			case 'posts':
+				// Las entradas más recientes del sitio (tarjetas del constructor).
+				$s = array( '_skin' => 'cards', 'cards_columns' => '3', 'cards_columns_mobile' => '1', 'cards_posts_per_page' => (int) ( $item['limit'] ?? 3 ), 'cards_show_excerpt' => 'yes', 'cards_meta_data' => array( 'date' ), 'cards_read_more_text' => 'Leer más', 'nothing_found_message' => 'Pronto habrá publicaciones aquí.' );
+				return $this->el( 'posts', $s );
 			case 'products':
 				return $this->el( 'shortcode', array( 'shortcode' => '[products limit="' . (int) $item['limit'] . '" columns="4" orderby="date" order="DESC"' . ( $item['limit'] > 8 ? ' paginate="true"' : '' ) . ']' ) );
 			case 'menu':
-				$s = array( 'menu' => (string) $item['menu'], 'layout' => 'horizontal', 'align_items' => 'center', 'pointer' => 'underline', 'dropdown' => 'tablet', 'full_width' => 'stretch', 'toggle' => 'burger' );
-				self::color( $s, 'color_menu_item', 'secondary' );
-				self::color( $s, 'color_menu_item_hover', 'primary' );
-				self::color( $s, 'pointer_color_menu_item_hover', 'accent' );
+				$s = array( 'menu' => (string) $item['menu'], 'layout' => 'horizontal', 'align_items' => $item['align'] ?? 'center', 'pointer' => 'underline', 'dropdown' => 'tablet', 'full_width' => 'stretch', 'toggle' => 'burger', 'toggle_align' => 'right' );
+				self::color( $s, 'color_menu_item', $dark ? $fg : 'heading' );
+				self::color( $s, 'color_menu_item_hover', $dark ? $fg : 'button' );
+				self::color( $s, 'pointer_color_menu_item_hover', $dark ? $fg : 'button' );
+				self::color( $s, 'toggle_color', $dark ? $fg : 'heading' );
 				self::font( $s, 'accent', 'menu_typography' );
 				return $this->el( 'nav-menu', $s );
 			case 'social':
 				$rows = array();
 				foreach ( (array) $item['urls'] as $net => $url ) {
-					$rows[] = array( '_id' => $this->id(), 'social_icon' => array( 'value' => self::SOCIAL_ICONS[ $net ] ?? 'fas fa-link', 'library' => 'fa-brands' ), 'link' => self::link( $url ) );
+					$icon   = self::SOCIAL_ICONS[ $net ] ?? 'fas fa-link';
+					$rows[] = array( '_id' => $this->id(), 'social_icon' => array( 'value' => $icon, 'library' => 0 === strpos( $icon, 'fab' ) ? 'fa-brands' : 'fa-solid' ), 'link' => self::link( $url ) );
 				}
-				$s = array( 'social_icon_list' => $rows, 'icon_color' => 'custom', 'shape' => 'circle', 'align' => 'left' );
-				self::color( $s, 'icon_primary_color', 'white' );
-				self::color( $s, 'icon_secondary_color', 'secondary' );
+				$s = array( 'social_icon_list' => $rows, 'icon_color' => 'custom', 'shape' => 'circle', 'align' => $align ? $align : 'left', 'icon_size' => self::px( 16 ) );
+				self::color( $s, 'icon_primary_color', $dark ? 'white' : 'button' );
+				self::color( $s, 'icon_secondary_color', $dark ? 'heading' : 'on_button' );
 				return $rows ? $this->el( 'social-icons', $s ) : null;
+			case 'spacer':
+				return $this->el( 'spacer', array( 'space' => self::px( (int) ( $item['size'] ?? 24 ) ) ) );
 		}
 		return null;
 	}
@@ -529,93 +832,6 @@ final class Digitalisimo_AI_Site_Layout {
 		return implode( '', $out );
 	}
 
-	/** Una fila de cajas que se acomoda: 3 por fila, 2 en tableta y 1 en el teléfono. */
-	private function grid( array $boxes ) {
-		if ( 'containers' !== $this->variant ) {
-			$cols = array();
-			foreach ( $boxes as $box ) {
-				$cols[] = array( 'id' => $this->id(), 'elType' => 'column', 'settings' => array( '_column_size' => 33, '_inline_size' => null ), 'elements' => array( $box ), 'isInner' => true );
-			}
-			return array( 'id' => $this->id(), 'elType' => 'section', 'settings' => array( 'gap' => 'default' ), 'elements' => $cols, 'isInner' => true );
-		}
-		$cells = array();
-		foreach ( $boxes as $box ) {
-			$cells[] = array(
-				'id'       => $this->id(),
-				'elType'   => 'container',
-				'settings' => array(
-					'content_width'  => 'full',
-					'flex_direction' => 'column',
-					'width'          => array( 'unit' => '%', 'size' => 31, 'sizes' => array() ),
-					'width_tablet'   => array( 'unit' => '%', 'size' => 47, 'sizes' => array() ),
-					'width_mobile'   => array( 'unit' => '%', 'size' => 100, 'sizes' => array() ),
-					'padding'        => self::box( 16 ),
-				),
-				'elements' => array( $box ),
-				'isInner'  => true,
-			);
-		}
-		return array(
-			'id'       => $this->id(),
-			'elType'   => 'container',
-			'settings' => array( 'content_width' => 'full', 'flex_direction' => 'row', 'flex_wrap' => 'wrap', 'flex_gap' => array( 'unit' => 'px', 'size' => 20, 'column' => '20', 'row' => '20', 'isLinked' => true ), 'flex_justify_content' => 'center' ),
-			'elements' => $cells,
-			'isInner'  => true,
-		);
-	}
-
-	/** Una sección con su fondo y sus columnas (contenedores o secciones clásicas). */
-	private function wrap( array $columns, array $section, $split ) {
-		$bg  = $section['bg'] ?? 'white';
-		$row = ! empty( $section['row'] );
-		$s   = array( 'padding' => $row ? self::box( 12, 20 ) : self::box( 64, 20 ), 'padding_mobile' => $row ? self::box( 10, 16 ) : self::box( 40, 16 ) );
-		if ( 'light' === $bg ) {
-			$s['background_background'] = 'classic';
-			$s['background_color']      = '#F6F7F9';
-		} elseif ( in_array( $bg, array( 'primary', 'secondary' ), true ) ) {
-			$s['background_background']                = 'classic';
-			$s['background_color']                     = '';
-			$s['__globals__']['background_color']      = 'globals/colors?id=' . $bg;
-		}
-		$count = count( $columns );
-		if ( 'containers' === $this->variant ) {
-			if ( $row ) {
-				// La cabecera: logo, menú y botón en una fila.
-				$s += array( 'content_width' => 'boxed', 'flex_direction' => 'row', 'flex_align_items' => 'center', 'flex_justify_content' => 'space-between', 'flex_wrap' => 'nowrap', 'flex_wrap_mobile' => 'wrap' );
-				// En el teléfono: logo y menú (hamburguesa); el botón del encabezado se oculta (va en la portada).
-				foreach ( $columns[0] as $i => $w ) {
-					if ( 'button' === ( $w['widgetType'] ?? '' ) ) {
-						$columns[0][ $i ]['settings']['hide_mobile'] = 'hidden-mobile';
-					}
-				}
-				return array( 'id' => $this->id(), 'elType' => 'container', 'settings' => $s, 'elements' => $columns[0], 'isInner' => false );
-			}
-			if ( 1 === $count ) {
-				$s += array( 'content_width' => 'boxed', 'flex_direction' => 'column', 'flex_align_items' => $split ? 'stretch' : 'center', 'flex_gap' => array( 'unit' => 'px', 'size' => 16, 'column' => '16', 'row' => '16', 'isLinked' => true ) );
-				return array( 'id' => $this->id(), 'elType' => 'container', 'settings' => $s, 'elements' => $columns[0], 'isInner' => false );
-			}
-			$width = round( 100 / $count - 2, 2 );
-			$cells = array();
-			foreach ( $columns as $col ) {
-				$cells[] = array(
-					'id'       => $this->id(),
-					'elType'   => 'container',
-					'settings' => array( 'content_width' => 'full', 'flex_direction' => 'column', 'flex_justify_content' => 'center', 'width' => array( 'unit' => '%', 'size' => $width, 'sizes' => array() ), 'width_mobile' => array( 'unit' => '%', 'size' => 100, 'sizes' => array() ), 'flex_gap' => array( 'unit' => 'px', 'size' => 14, 'column' => '14', 'row' => '14', 'isLinked' => true ) ),
-					'elements' => $col,
-					'isInner'  => true,
-				);
-			}
-			$s += array( 'content_width' => 'boxed', 'flex_direction' => 'row', 'flex_direction_mobile' => 'column', 'flex_wrap' => 'wrap', 'flex_align_items' => 'center', 'flex_gap' => array( 'unit' => 'px', 'size' => 32, 'column' => '32', 'row' => '32', 'isLinked' => true ) );
-			return array( 'id' => $this->id(), 'elType' => 'container', 'settings' => $s, 'elements' => $cells, 'isInner' => false );
-		}
-		$cols = array();
-		foreach ( $columns as $col ) {
-			$cols[] = array( 'id' => $this->id(), 'elType' => 'column', 'settings' => array( '_column_size' => (int) floor( 100 / max( 1, $count ) ), '_inline_size' => null ), 'elements' => $col, 'isInner' => false );
-		}
-		$s += array( 'content_width' => self::px( 1140 ), 'structure' => $count > 1 ? (string) ( $count * 10 ) : '' );
-		return array( 'id' => $this->id(), 'elType' => 'section', 'settings' => $s, 'elements' => $cols, 'isInner' => false );
-	}
-
 	/* ------------------------------------------------------------------ */
 	/* Sin Elementor: bloques del editor.                                   */
 	/* ------------------------------------------------------------------ */
@@ -624,12 +840,13 @@ final class Digitalisimo_AI_Site_Layout {
 	public static function html( array $spec ) {
 		$out = '';
 		foreach ( $spec as $section ) {
-			$parts = ! empty( $section['columns'] ) ? $section['columns'] : array( (array) ( $section['items'] ?? array() ) );
+			$section = self::normalize( $section );
+			if ( ! $section ) {
+				continue;
+			}
 			$inner = '';
-			foreach ( $parts as $col ) {
-				foreach ( $col as $item ) {
-					$inner .= self::html_item( $item );
-				}
+			foreach ( self::flatten( $section ) as $item ) {
+				$inner .= self::html_item( $item );
 			}
 			if ( '' !== $inner ) {
 				$out .= "<!-- wp:group -->\n<div class=\"wp-block-group\">" . $inner . "</div>\n<!-- /wp:group -->\n\n";
@@ -643,6 +860,8 @@ final class Digitalisimo_AI_Site_Layout {
 			case 'heading':
 				$level = in_array( $item['level'] ?? 'h2', array( 'h1', 'h2', 'h3', 'h4' ), true ) ? $item['level'] : 'h2';
 				return '' === trim( (string) $item['text'] ) ? '' : '<!-- wp:heading {"level":' . (int) substr( $level, 1 ) . '} --><' . $level . ' class="wp-block-heading">' . esc_html( $item['text'] ) . '</' . $level . '><!-- /wp:heading -->';
+			case 'eyebrow':
+				return '' === trim( (string) ( $item['text'] ?? '' ) ) ? '' : '<!-- wp:paragraph --><p><strong>' . esc_html( $item['text'] ) . '</strong></p><!-- /wp:paragraph -->';
 			case 'text':
 				$out = '';
 				foreach ( preg_split( '/\n\s*\n/', (string) $item['text'] ) as $p ) {
@@ -652,10 +871,10 @@ final class Digitalisimo_AI_Site_Layout {
 				}
 				return $out;
 			case 'button':
-				return '<!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="' . esc_url( $item['url'] ) . '">' . esc_html( $item['text'] ) . '</a></div><!-- /wp:button --></div><!-- /wp:buttons -->';
+				return empty( $item['url'] ) ? '' : '<!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="' . esc_url( $item['url'] ) . '">' . esc_html( $item['text'] ) . '</a></div><!-- /wp:button --></div><!-- /wp:buttons -->';
 			case 'image':
-				$url = function_exists( 'wp_get_attachment_url' ) ? (string) wp_get_attachment_url( (int) $item['id'] ) : '';
-				return '' === $url ? '' : '<!-- wp:image {"id":' . (int) $item['id'] . '} --><figure class="wp-block-image"><img src="' . esc_url( $url ) . '" alt="' . esc_attr( $item['alt'] ) . '" class="wp-image-' . (int) $item['id'] . '"/></figure><!-- /wp:image -->';
+				$url = function_exists( 'wp_get_attachment_url' ) ? (string) wp_get_attachment_url( (int) ( $item['id'] ?? 0 ) ) : '';
+				return '' === $url ? '' : '<!-- wp:image {"id":' . (int) $item['id'] . '} --><figure class="wp-block-image"><img src="' . esc_url( $url ) . '" alt="' . esc_attr( (string) ( $item['alt'] ?? '' ) ) . '" class="wp-image-' . (int) $item['id'] . '"/></figure><!-- /wp:image -->';
 			case 'list':
 				$li = '';
 				foreach ( (array) $item['items'] as $row ) {
@@ -666,13 +885,24 @@ final class Digitalisimo_AI_Site_Layout {
 			case 'cards':
 				$out = '';
 				foreach ( (array) $item['items'] as $row ) {
-					$title = (string) ( $row['title'] ?? $row['nombre'] ?? '' );
-					$text  = (string) ( $row['text'] ?? $row['texto'] ?? '' );
-					if ( '' !== $title ) {
-						$out .= '<!-- wp:heading {"level":3} --><h3 class="wp-block-heading">' . esc_html( $title ) . '</h3><!-- /wp:heading -->' . ( '' !== $text ? '<!-- wp:paragraph --><p>' . esc_html( $text ) . '</p><!-- /wp:paragraph -->' : '' );
-					}
+					$out .= self::html_item( array( 'type' => 'icon_box', 'title' => (string) ( $row['title'] ?? $row['nombre'] ?? '' ), 'text' => (string) ( $row['text'] ?? $row['texto'] ?? '' ) ) );
 				}
 				return $out;
+			case 'icon_box':
+			case 'image_box':
+				$title = (string) ( $item['title'] ?? '' );
+				$text  = (string) ( $item['text'] ?? '' );
+				return '' === $title ? '' : '<!-- wp:heading {"level":3} --><h3 class="wp-block-heading">' . esc_html( $title ) . '</h3><!-- /wp:heading -->' . ( '' !== $text ? '<!-- wp:paragraph --><p>' . esc_html( $text ) . '</p><!-- /wp:paragraph -->' : '' );
+			case 'counter':
+				return '<!-- wp:paragraph --><p><strong>' . (int) $item['number'] . esc_html( (string) ( $item['suffix'] ?? '' ) ) . '</strong> ' . esc_html( (string) $item['title'] ) . '</p><!-- /wp:paragraph -->';
+			case 'testimonial':
+				return '<!-- wp:quote --><blockquote class="wp-block-quote"><p>' . esc_html( (string) $item['text'] ) . '</p><cite>' . esc_html( (string) $item['name'] ) . '</cite></blockquote><!-- /wp:quote -->';
+			case 'price_list':
+				$li = '';
+				foreach ( (array) $item['items'] as $row ) {
+					$li .= '<li>' . esc_html( trim( (string) $row['nombre'] . ' · ' . (string) ( $row['precio'] ?? '' ), ' ·' ) ) . '</li>';
+				}
+				return '<!-- wp:list --><ul class="wp-block-list">' . $li . '</ul><!-- /wp:list -->';
 			case 'faq':
 				$out = '';
 				foreach ( (array) $item['items'] as $qa ) {
@@ -680,6 +910,7 @@ final class Digitalisimo_AI_Site_Layout {
 				}
 				return $out;
 			case 'gallery':
+			case 'carousel':
 				$out = '';
 				foreach ( (array) $item['ids'] as $id ) {
 					$out .= self::html_item( array( 'type' => 'image', 'id' => $id, 'alt' => '' ) );
@@ -697,11 +928,37 @@ final class Digitalisimo_AI_Site_Layout {
 		array_walk_recursive(
 			$spec,
 			function ( $v, $k ) use ( &$out ) {
-				if ( is_string( $v ) && in_array( $k, array( 'text', 'title', 'pregunta', 'respuesta', 'nombre', 'texto' ), true ) ) {
+				if ( is_string( $v ) && in_array( $k, array( 'text', 'title', 'pregunta', 'respuesta', 'nombre', 'texto', 'name', 'role', 'precio' ), true ) ) {
 					$out[] = $v;
 				}
 			}
 		);
 		return implode( "\n", $out );
+	}
+
+	/** Las fotos (adjuntos) que usa una lista de secciones, en orden y con repetidas (para comprobar que no se repiten). */
+	public static function photos( array $spec ) {
+		$out  = array();
+		$walk = function ( $node ) use ( &$walk, &$out ) {
+			if ( ! is_array( $node ) ) {
+				return;
+			}
+			if ( ! empty( $node['image'] ) && isset( $node['kind'] ) ) {
+				$out[] = (int) $node['image'];
+			}
+			if ( in_array( $node['type'] ?? '', array( 'image', 'image_box' ), true ) && ! empty( $node['id'] ) ) {
+				$out[] = (int) $node['id'];
+			}
+			if ( in_array( $node['type'] ?? '', array( 'gallery', 'carousel' ), true ) ) {
+				$out = array_merge( $out, array_map( 'intval', (array) $node['ids'] ) );
+			}
+			foreach ( (array) ( $node['children'] ?? array() ) as $child ) {
+				$walk( $child );
+			}
+		};
+		foreach ( $spec as $section ) {
+			$walk( $section );
+		}
+		return $out;
 	}
 }
