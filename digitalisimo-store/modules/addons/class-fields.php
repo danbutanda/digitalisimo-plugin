@@ -49,7 +49,7 @@ final class Fields {
 	 * @param mixed $raw Campo.
 	 * @return array
 	 */
-	public static function normalize( $raw ) {
+	public static function normalize( $raw, $fallback_id = 0 ) {
 		$raw = is_object( $raw ) ? json_decode( wp_json_encode( $raw ), true ) : $raw;
 		if ( ! is_array( $raw ) ) {
 			return array( null, 'Cada complemento debe ser un objeto con name y type.' );
@@ -70,7 +70,8 @@ final class Fields {
 		}
 		$price_type = isset( $raw['price_type'] ) && in_array( $raw['price_type'], self::PRICE_TYPES, true ) ? $raw['price_type'] : 'quantity_based';
 		$addon      = array(
-			'id'                 => isset( $raw['id'] ) && is_numeric( $raw['id'] ) && (float) $raw['id'] > 0 ? (int) $raw['id'] : self::new_id(),
+			// Sin ID (datos viejos del original): uno fijo por su lugar, para que el campo se llame igual en cada petición.
+			'id'                 => isset( $raw['id'] ) && is_numeric( $raw['id'] ) && (float) $raw['id'] > 0 ? (int) $raw['id'] : ( $fallback_id > 0 ? (int) $fallback_id : self::new_id() ),
 			'name'               => $name,
 			'title_format'       => isset( $raw['title_format'] ) && in_array( $raw['title_format'], array( 'label', 'heading', 'hide' ), true ) ? $raw['title_format'] : 'label',
 			'description_enable' => ! empty( $raw['description_enable'] ) || ( ! isset( $raw['description_enable'] ) && ! empty( $raw['description'] ) ) ? 1 : 0,
@@ -85,13 +86,13 @@ final class Fields {
 			'restrictions_type'  => isset( $raw['restrictions_type'] ) && in_array( $raw['restrictions_type'], self::RESTRICT, true ) ? $raw['restrictions_type'] : 'any_text',
 			'adjust_price'       => ! empty( $raw['adjust_price'] ) || ( ! isset( $raw['adjust_price'] ) && isset( $raw['price'] ) && (float) $raw['price'] ) ? 1 : 0,
 			'price_type'         => 'custom_price' === $type ? 'quantity_based' : $price_type,
-			'price'              => self::money( isset( $raw['price'] ) ? $raw['price'] : 0, true ),
+			'price'              => self::money( isset( $raw['price'] ) ? $raw['price'] : 0, false ),
 			'min'                => isset( $raw['min'] ) && is_numeric( $raw['min'] ) ? max( 0, 0 + $raw['min'] ) : 0,
 			'max'                => isset( $raw['max'] ) && is_numeric( $raw['max'] ) ? max( 0, 0 + $raw['max'] ) : 0,
 			'default'            => isset( $raw['default'] ) && is_scalar( $raw['default'] ) ? (string) $raw['default'] : '',
 		);
 		if ( null === $addon['price'] ) {
-			return array( null, sprintf( '«%s»: el precio debe ser un número.', $name ) );
+			return array( null, sprintf( '«%s»: el precio debe ser un número sin negativos (un descuento va en una opción).', $name ) );
 		}
 		if ( in_array( $type, array( 'multiple_choice', 'checkbox' ), true ) ) {
 			$options = array();
@@ -204,6 +205,29 @@ final class Fields {
 	public static function slug( $label ) {
 		$slug = function_exists( 'sanitize_title' ) ? sanitize_title( $label ) : strtolower( preg_replace( '/[^A-Za-z0-9]+/', '-', $label ) );
 		return strtolower( trim( $slug, '-' ) );
+	}
+
+	/**
+	 * La opción guardada (carrito, pedido): por su nombre exacto y, si no, por su clave. Nunca por su posición: una opción
+	 * que se llama «2» es la que se llama «2».
+	 *
+	 * @return int|null Índice.
+	 */
+	public static function label_index( array $addon, $label ) {
+		if ( ! isset( $addon['options'] ) || ! is_scalar( $label ) ) {
+			return null;
+		}
+		foreach ( $addon['options'] as $i => $option ) {
+			if ( (string) $label === $option['label'] ) {
+				return (int) $i;
+			}
+		}
+		foreach ( $addon['options'] as $i => $option ) {
+			if ( strtolower( (string) $label ) === self::slug( $option['label'] ) ) {
+				return (int) $i;
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -332,7 +356,7 @@ final class Fields {
 					return self::error( sprintf( '«%s»: elige una fecha válida.', $name ) );
 				}
 				$shown = function_exists( 'date_i18n' ) ? date_i18n( get_option( 'date_format', 'Y-m-d' ), (int) gmmktime( 12, 0, 0, (int) $m[2], (int) $m[3], (int) $m[1] ) ) : $date;
-				return array( array_merge( $base, array( 'value' => $shown, 'price' => $adjust ? (float) $addon['price'] : 0.0 ) ) );
+				return array( array_merge( $base, array( 'value' => $shown, 'raw' => $date, 'price' => $adjust ? (float) $addon['price'] : 0.0 ) ) );
 			case 'file_upload':
 				$url = (string) $values[0];
 				if ( ! preg_match( '#^https?://#i', $url ) ) {

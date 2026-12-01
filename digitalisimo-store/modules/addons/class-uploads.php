@@ -13,6 +13,21 @@ final class Uploads {
 	const MAX_BYTES = 10485760;
 	const MIMES     = array( 'jpg|jpeg|jpe' => 'image/jpeg', 'png' => 'image/png', 'gif' => 'image/gif', 'webp' => 'image/webp', 'pdf' => 'application/pdf' );
 
+	/** Archivos que un visitante puede subir por hora (un formulario no puede llenar el disco). */
+	const MAX_PER_HOUR = 20;
+
+	/** ¿Puede este visitante subir otro archivo? Cuenta la subida. */
+	public static function allow() {
+		$ip  = isset( $_SERVER['REMOTE_ADDR'] ) ? (string) wp_unslash( $_SERVER['REMOTE_ADDR'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sólo se usa su huella.
+		$key = 'digitalisimo_store_uploads_' . md5( $ip );
+		$n   = (int) get_transient( $key );
+		if ( $n >= self::MAX_PER_HOUR ) {
+			return false;
+		}
+		set_transient( $key, $n + 1, HOUR_IN_SECONDS );
+		return true;
+	}
+
 	/** @var string Carpeta al azar de esta subida. */
 	private static $folder = '';
 

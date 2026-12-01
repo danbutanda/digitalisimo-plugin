@@ -65,13 +65,19 @@ final class Groups {
 		if ( ! $product ) {
 			return array();
 		}
-		return self::clean_list( $product->get_meta( self::META ) );
+		return self::clean_list( $product->get_meta( self::META ), 'p' . $product_id );
 	}
 
-	private static function clean_list( $raw ) {
+	/**
+	 * Limpia una lista guardada. Un campo sin ID (datos viejos del original) recibe uno fijo por su dueño y su lugar.
+	 *
+	 * @param mixed  $raw   Lista.
+	 * @param string $owner Dueño (p<producto> o g<grupo>).
+	 */
+	private static function clean_list( $raw, $owner = '' ) {
 		$out = array();
-		foreach ( is_array( $raw ) ? $raw : array() as $addon ) {
-			list( $clean ) = Fields::normalize( $addon );
+		foreach ( is_array( $raw ) ? array_values( $raw ) : array() as $position => $addon ) {
+			list( $clean ) = Fields::normalize( $addon, 1 + ( crc32( $owner . '|' . $position . '|' . ( is_array( $addon ) && isset( $addon['name'] ) && is_scalar( $addon['name'] ) ? $addon['name'] : '' ) ) % 2147483647 ) );
 			if ( $clean ) {
 				$out[] = $clean;
 			}
@@ -116,7 +122,7 @@ final class Groups {
 			'priority'     => (int) get_post_meta( $post->ID, '_priority', true ),
 			'all_products' => '1' === (string) get_post_meta( $post->ID, '_all_products', true ),
 			'categories'   => is_array( $terms ) ? array_map( 'intval', $terms ) : array(),
-			'addons'       => self::clean_list( get_post_meta( $post->ID, self::META, true ) ),
+			'addons'       => self::clean_list( get_post_meta( $post->ID, self::META, true ), 'g' . $post->ID ),
 			'status'       => (string) $post->post_status,
 		);
 	}

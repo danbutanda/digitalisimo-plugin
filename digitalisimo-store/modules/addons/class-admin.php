@@ -54,6 +54,10 @@ final class Admin {
 		$p = 'digitalisimo_addons[' . $i . ']';
 		echo '<fieldset class="digitalisimo-addon-block" style="border:1px solid #c3c4c7;padding:12px;margin:0 0 12px;background:#fff">';
 		echo '<input type="hidden" name="' . esc_attr( $p ) . '[id]" value="' . esc_attr( $addon['id'] ) . '">';
+		// Lo que el editor no muestra se conserva tal cual al guardar.
+		foreach ( array( 'placeholder', 'default', 'title_format' ) as $keep ) {
+			echo '<input type="hidden" name="' . esc_attr( $p ) . '[' . esc_attr( $keep ) . ']" value="' . esc_attr( isset( $addon[ $keep ] ) ? $addon[ $keep ] : '' ) . '">';
+		}
 		echo '<p><label>' . esc_html__( 'Nombre que ve el cliente', 'digitalisimo-store' ) . '<br><input type="text" class="regular-text" name="' . esc_attr( $p ) . '[name]" value="' . esc_attr( $addon['name'] ) . '"></label></p>';
 		echo '<p><label>' . esc_html__( 'Tipo', 'digitalisimo-store' ) . '<br><select name="' . esc_attr( $p ) . '[type]" data-addon-type>';
 		foreach ( Fields::TYPE_LABELS as $value => $label ) {
@@ -87,11 +91,12 @@ final class Admin {
 	}
 
 	private static function option_row( array $option, $i, $j ) {
-		$option += array( 'label' => '', 'price' => '', 'price_type' => 'quantity_based', 'image' => '' );
+		$option += array( 'label' => '', 'price' => '', 'price_type' => 'quantity_based', 'image' => '', 'visibility' => 1 );
 		$p = 'digitalisimo_addons[' . $i . '][options][' . $j . ']';
 		echo '<p class="digitalisimo-addon-option"><input type="text" placeholder="' . esc_attr__( 'Nombre de la opción', 'digitalisimo-store' ) . '" name="' . esc_attr( $p ) . '[label]" value="' . esc_attr( $option['label'] ) . '"> <input type="text" inputmode="decimal" size="8" placeholder="' . esc_attr__( 'Precio', 'digitalisimo-store' ) . '" name="' . esc_attr( $p ) . '[price]" value="' . esc_attr( '' !== $option['price'] && 0.0 !== (float) $option['price'] ? $option['price'] : '' ) . '"> ';
 		self::price_type_select( $p . '[price_type]', $option['price_type'] );
-		echo '<input type="hidden" name="' . esc_attr( $p ) . '[image]" value="' . esc_attr( $option['image'] ) . '"> <button type="button" class="button-link button-link-delete" data-remove-option aria-label="' . esc_attr__( 'Quitar opción', 'digitalisimo-store' ) . '">×</button></p>';
+		$visible = ! isset( $option['visibility'] ) || ( 0 !== $option['visibility'] && '0' !== $option['visibility'] );
+		echo '<input type="hidden" name="' . esc_attr( $p ) . '[image]" value="' . esc_attr( $option['image'] ) . '"><input type="hidden" name="' . esc_attr( $p ) . '[visibility]" value="' . ( $visible ? '1' : '0' ) . '" data-visibility> <label><input type="checkbox" data-visibility-toggle' . ( $visible ? '' : ' checked' ) . '> ' . esc_html__( 'Oculta', 'digitalisimo-store' ) . '</label> <button type="button" class="button-link button-link-delete" data-remove-option aria-label="' . esc_attr__( 'Quitar opción', 'digitalisimo-store' ) . '">×</button></p>';
 	}
 
 	private static function price_type_select( $name, $current ) {

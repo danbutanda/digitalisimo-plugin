@@ -36,6 +36,10 @@
 
     editor.addEventListener('change', function (event) {
       if (event.target.matches('[data-addon-type]')) refresh(event.target.closest('.digitalisimo-addon-block'));
+      if (event.target.matches('[data-visibility-toggle]')) {
+        var hidden = event.target.closest('.digitalisimo-addon-option').querySelector('[data-visibility]');
+        if (hidden) hidden.value = event.target.checked ? '0' : '1';
+      }
     });
     editor.addEventListener('click', function (event) {
       var target = event.target;

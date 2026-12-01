@@ -60,26 +60,57 @@ final class Cart {
 	 * @return array
 	 * @throws \Exception Con el motivo, si algo no es válido (WooCommerce lo muestra; la Store API responde 400).
 	 */
+	/** Claves de Suscripciones con las que el renglón ya trae su precio y sus datos (renovación y volver a suscribirse). */
+	const SUBSCRIPTION_KEYS = array( 'subscription_renewal', 'subscription_resubscribe' );
+
+	private static function is_subscription_copy( array $data ) {
+		foreach ( self::SUBSCRIPTION_KEYS as $key ) {
+			if ( isset( $data[ $key ] ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	public static function add_cart_item_data( $cart_item_data, $product_id, $variation_id = 0 ) {
 		$cart_item_data = is_array( $cart_item_data ) ? $cart_item_data : array();
+		if ( self::is_subscription_copy( $cart_item_data ) ) {
+			// Una renovación ya trae el precio con sus complementos y sus datos del renglón: no se piden ni se cobran otra vez.
+			return $cart_item_data;
+		}
 		$addons         = Groups::for_product( $product_id );
 		$input          = isset( $cart_item_data[ self::INPUT ] ) && is_array( $cart_item_data[ self::INPUT ] ) ? $cart_item_data[ self::INPUT ] : null;
 		unset( $cart_item_data[ self::INPUT ] );
 		if ( ! $addons ) {
 			return $cart_item_data;
 		}
-		if ( null === $input ) {
+		$classic = null === $input;
+		if ( $classic ) {
 			$input = self::posted( $addons );
 		}
 		$entries = array();
-		foreach ( $addons as $addon ) {
-			$value  = isset( $input[ $addon['field_name'] ] ) ? $input[ $addon['field_name'] ] : '';
-			$result = Fields::entries( $addon, $value );
-			if ( is_wp_error( $result ) ) {
-				self::fail( $result->get_error_message() );
+		// Primero todo lo que no es archivo: un archivo sólo se sube si lo demás es válido.
+		foreach ( array( false, true ) as $files ) {
+			foreach ( $addons as $addon ) {
+				if ( ( 'file_upload' === $addon['type'] ) !== $files ) {
+					continue;
+				}
+				if ( $files && $classic ) {
+					$input[ $addon['field_name'] ] = self::upload( $addon );
+				}
+				$value  = isset( $input[ $addon['field_name'] ] ) ? $input[ $addon['field_name'] ] : '';
+				$result = Fields::entries( $addon, $value );
+				if ( is_wp_error( $result ) ) {
+					self::fail( $result->get_error_message() );
+				}
+				$entries[ $addon['field_name'] ] = $result;
 			}
-			$entries = array_merge( $entries, $result );
 		}
+		$ordered = array();
+		foreach ( $addons as $addon ) {
+			$ordered = array_merge( $ordered, isset( $entries[ $addon['field_name'] ] ) ? $entries[ $addon['field_name'] ] : array() );
+		}
+		$entries = $ordered;
 		$cart_item_data['addons'] = $entries;
 		return $cart_item_data;
 	}
@@ -95,9 +126,6 @@ final class Cart {
 		foreach ( $addons as $addon ) {
 			$key = 'addon-' . $addon['field_name'];
 			if ( 'file_upload' === $addon['type'] ) {
-				if ( ! empty( $_FILES[ $key ]['name'] ) ) {
-					$out[ $addon['field_name'] ] = Uploads::handle( $addon, $_FILES[ $key ] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Uploads valida tipo y tamaño.
-				}
 				continue;
 			}
 			if ( isset( $source[ $key ] ) ) {
@@ -106,6 +134,20 @@ final class Cart {
 		}
 		// phpcs:enable WordPress.Security.NonceVerification
 		return $out;
+	}
+
+	/** Sube el archivo del campo (formulario clásico de la ficha), con el tope por visitante. */
+	private static function upload( array $addon ) {
+		// phpcs:disable WordPress.Security.NonceVerification -- el formulario de la ficha de WooCommerce no lleva nonce.
+		$key = 'addon-' . $addon['field_name'];
+		if ( empty( $_FILES[ $key ]['name'] ) ) {
+			return '';
+		}
+		if ( ! Uploads::allow() ) {
+			self::fail( 'Subiste demasiados archivos en poco tiempo: espera un rato e intenta otra vez.' );
+		}
+		return Uploads::handle( $addon, $_FILES[ $key ] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Uploads valida tipo y tamaño.
+		// phpcs:enable WordPress.Security.NonceVerification
 	}
 
 	private static function fail( $message ) {
@@ -226,7 +268,7 @@ final class Cart {
 			}
 			$addon = $by_id[ (string) $entry['id'] ];
 			if ( isset( $addon['options'] ) ) {
-				$index = Fields::option_index( $addon, isset( $entry['value'] ) ? $entry['value'] : '' );
+				$index = Fields::label_index( $addon, isset( $entry['value'] ) ? $entry['value'] : '' );
 				if ( null !== $index ) {
 					$entries[ $i ]['price']      = (float) $addon['options'][ $index ]['price'];
 					$entries[ $i ]['price_type'] = $addon['options'][ $index ]['price_type'];
@@ -260,23 +302,34 @@ final class Cart {
 			return $data;
 		}
 		foreach ( $item['addons'] as $entry ) {
-			$data[] = array( 'name' => $entry['name'], 'value' => self::display( $entry, isset( $item['addons_price_before_calc'] ) ? (float) $item['addons_price_before_calc'] : 0.0 ) );
+			$data[] = array( 'name' => $entry['name'], 'value' => self::display( $entry, isset( $item['addons_price_before_calc'] ) ? (float) $item['addons_price_before_calc'] : 0.0, isset( $item['data'] ) ? $item['data'] : null ) );
 		}
 		return $data;
 	}
 
+	/** Un monto como lo muestra la tienda en el carrito (con o sin IVA, según sus ajustes y el IVA del producto). */
+	private static function shown_amount( $amount, $product ) {
+		if ( ! is_object( $product ) || ! function_exists( 'wc_get_price_including_tax' ) || ! function_exists( 'wc_tax_enabled' ) || ! wc_tax_enabled() || 0.0 === (float) $amount ) {
+			return (float) $amount;
+		}
+		$sign  = $amount < 0 ? -1 : 1;
+		$args  = array( 'qty' => 1, 'price' => abs( (float) $amount ) );
+		$value = 'incl' === get_option( 'woocommerce_tax_display_cart' ) ? wc_get_price_including_tax( $product, $args ) : wc_get_price_excluding_tax( $product, $args );
+		return $sign * (float) $value;
+	}
+
 	/** Valor con su precio, como lo ve el cliente: «Envoltura (+$50.00)». */
-	public static function display( array $entry, $base ) {
+	public static function display( array $entry, $base, $product = null ) {
 		$amount = isset( $entry['price'] ) ? (float) $entry['price'] : 0.0;
 		$type   = isset( $entry['price_type'] ) ? $entry['price_type'] : 'quantity_based';
 		if ( 'custom_price' === ( isset( $entry['field_type'] ) ? $entry['field_type'] : '' ) ) {
-			return wp_strip_all_tags( wc_price( $amount ) );
+			return wp_strip_all_tags( html_entity_decode( wc_price( self::shown_amount( $amount, $product ) ), ENT_QUOTES, 'UTF-8' ) );
 		}
 		$value = (string) $entry['value'];
 		if ( 0.0 === $amount ) {
 			return $value;
 		}
-		$money = wp_strip_all_tags( html_entity_decode( wc_price( 'percentage_based' === $type ? $base * $amount / 100 : $amount ), ENT_QUOTES, 'UTF-8' ) );
+		$money = wp_strip_all_tags( html_entity_decode( wc_price( self::shown_amount( 'percentage_based' === $type ? $base * $amount / 100 : $amount, $product ) ), ENT_QUOTES, 'UTF-8' ) );
 		$sign  = $amount < 0 ? '' : '+';
 		$note  = 'flat_fee' === $type ? ' por renglón' : '';
 		return sprintf( '%1$s (%2$s%3$s%4$s)', $value, $sign, $money, $note );
@@ -301,7 +354,7 @@ final class Cart {
 			if ( ! is_array( $entry ) || ! isset( $entry['name'] ) ) {
 				continue;
 			}
-			$shown = self::display( $entry, $base );
+			$shown = self::display( $entry, $base, isset( $values['data'] ) ? $values['data'] : null );
 			$item->add_meta_data( $entry['name'], $shown );
 			$line   = Fields::line_amount( $entry, $base, $quantity );
 			$total += $line;
@@ -309,7 +362,7 @@ final class Cart {
 				'key'        => $entry['name'],
 				'value'      => $shown,
 				'id'         => $entry['id'],
-				'raw_value'  => 'custom_price' === ( isset( $entry['field_type'] ) ? $entry['field_type'] : '' ) ? (float) $entry['price'] : $entry['value'],
+				'raw_value'  => 'custom_price' === ( isset( $entry['field_type'] ) ? $entry['field_type'] : '' ) ? (float) $entry['price'] : ( isset( $entry['raw'] ) ? $entry['raw'] : $entry['value'] ),
 				'raw_price'  => (float) $entry['price'],
 				'price_type' => isset( $entry['price_type'] ) ? $entry['price_type'] : 'quantity_based',
 				'field_type' => isset( $entry['field_type'] ) ? $entry['field_type'] : '',
@@ -321,7 +374,18 @@ final class Cart {
 
 	/** «Pedir de nuevo»: lo elegido vuelve (y se valida otra vez con los campos de hoy). */
 	public static function order_again( $cart_item_data, $item, $order = null ) {
+		$cart_item_data = is_array( $cart_item_data ) ? $cart_item_data : array();
+		if ( self::is_subscription_copy( $cart_item_data ) ) {
+			// Renovación: Suscripciones ya copia el precio y los datos del renglón (con sus complementos).
+			return $cart_item_data;
+		}
 		$ids = is_object( $item ) && method_exists( $item, 'get_meta' ) ? $item->get_meta( '_pao_ids', true ) : array();
+		if ( isset( $cart_item_data['subscription_initial_payment']['custom_line_item_meta']['_pao_ids'] ) ) {
+			// Primer pago de una suscripción: Suscripciones no respeta el precio del pedido; los complementos se vuelven a
+			// poner (y a cobrar) desde aquí, y no se copian dos veces en el renglón.
+			$ids = $cart_item_data['subscription_initial_payment']['custom_line_item_meta']['_pao_ids'];
+			unset( $cart_item_data['subscription_initial_payment']['custom_line_item_meta']['_pao_ids'], $cart_item_data['subscription_initial_payment']['custom_line_item_meta']['_pao_total'] );
+		}
 		if ( ! is_array( $ids ) || ! $ids ) {
 			return $cart_item_data;
 		}
@@ -333,6 +397,15 @@ final class Cart {
 					continue;
 				}
 				$value = isset( $saved['raw_value'] ) ? $saved['raw_value'] : ( isset( $saved['value'] ) ? $saved['value'] : '' );
+				if ( isset( $addon['options'] ) ) {
+					// Lo guardado es el nombre de la opción; el formulario espera su número.
+					$index = Fields::label_index( $addon, $value );
+					$value = null === $index ? $value : (string) $index;
+				} elseif ( 'datepicker' === $addon['type'] && is_scalar( $value ) && ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', (string) $value ) ) {
+					// Un pedido viejo guarda la marca de tiempo o la fecha con formato.
+					$time  = is_numeric( $value ) ? (int) $value : strtotime( (string) $value );
+					$value = $time ? gmdate( 'Y-m-d', $time ) : $value;
+				}
 				if ( 'checkbox' === $addon['type'] ) {
 					$input[ $addon['field_name'] ][] = $value;
 				} else {
