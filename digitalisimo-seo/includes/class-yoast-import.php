@@ -428,12 +428,14 @@ class Digitalisimo_Integrations_Yoast_Import {
 		$lead     = 0 === strpos( $body, '\\/' ) ? 2 : ( 0 === strpos( $body, '/' ) ? 1 : 0 );
 		if ( $lead ) $body = substr( $body, $lead );
 		elseif ( $anchored ) $certain = false;
-		// En un sitio en subcarpeta Yoast ve «/sub/x/» y la ruta propia, «x»: la subcarpeta del patrón anclado se quita.
+		// Una «/» o un «^/» inicial dentro de un grupo («(/blog)/…», «(?:^/a|^/b)») no se puede adaptar.
+		if ( ! $lead && preg_match( '#^\((\?:)?\^?\\\\?/#', $body ) ) $certain = false;
+		// En un sitio en subcarpeta no se sabe si Yoast compara con «/sub/x/» o con «/x/»: se quita la subcarpeta si el patrón
+		// la trae, pero la regla entra inactiva para que el dueño la pruebe.
 		$base = trim( (string) $home_path, '/' );
-		if ( '' !== $base && $anchored && $lead ) {
-			$prefix = '';
-			foreach ( array( $base . '/', str_replace( '/', '\\/', $base ) . '\\/' ) as $candidate ) if ( 0 === strpos( $body, $candidate ) ) $prefix = $candidate;
-			if ( '' !== $prefix ) $body = substr( $body, strlen( $prefix ) ); else $certain = false;
+		if ( '' !== $base ) {
+			$certain = false;
+			foreach ( array( $base . '/', str_replace( '/', '\\/', $base ) . '\\/' ) as $candidate ) if ( $anchored && $lead && 0 === strpos( $body, $candidate ) ) { $body = substr( $body, strlen( $candidate ) ); break; }
 		}
 		// Final: la ruta propia nunca lleva barra final, así que «/blog/(.*)» debe cubrir también «blog» (el índice de la
 		// sección, que en Yoast era «/blog/» con $1 vacío) y «/x/» cubre «x».
@@ -558,9 +560,9 @@ class Digitalisimo_Integrations_Yoast_Import {
 	/** Valor saneado para una meta propia: el mismo saneado que el importador de Rank Math (plantillas como en el editor). */
 	private static function clean( $key, $value ) { return Digitalisimo_Integrations_RankMath_Import::clean_meta( $key, $value ); }
 
-	/** Huella de unas metas de Yoast (sin las puntuaciones, que Yoast recalcula solo). */
+	/** Huella de unas metas de Yoast, sin lo que Yoast recalcula solo (puntuaciones, tiempo de lectura, sello de WordProof). */
 	public static function fingerprint( array $values ) {
-		foreach ( array_keys( $values ) as $key ) if ( preg_match( '/(linkdex|content_score|estimated-reading|inclusive_language|wordproof|_score)$/', (string) $key ) ) unset( $values[ $key ] );
+		foreach ( array_keys( $values ) as $key ) if ( preg_match( '/(linkdex|_score|estimated-reading-time-minutes|wordproof_timestamp)$/', (string) $key ) ) unset( $values[ $key ] );
 		ksort( $values );
 		return md5( serialize( $values ) );
 	}
@@ -639,7 +641,9 @@ class Digitalisimo_Integrations_Yoast_Import {
 			$written++;
 		}
 		// Si la redirección quedó pendiente por correr desde la red, la pantalla del sitio debe poder retomarla.
-		if ( ! in_array( 'redirect_network', $result['notes'], true ) ) update_post_meta( $post_id, self::DONE_META, $print );
+		// Sin marca si algo quedó pendiente: la redirección desde la red, o robots y canonical omitidos por viejos (al activar
+		// Yoast, otra importación los trae).
+		if ( ! array_intersect( array( 'redirect_network', 'stale_skipped' ), $result['notes'] ) ) update_post_meta( $post_id, self::DONE_META, $print );
 		return array( 'written' => $written, 'redirected' => $redirected, 'notes' => $result['notes'] );
 	}
 
