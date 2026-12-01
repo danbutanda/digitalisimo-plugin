@@ -267,7 +267,7 @@ interruptor está en Digitalisimo → Tienda → Módulos, con tarjetas, depende
 | Id | Módulo | Viene de | Depende de | Estado |
 | --- | --- | --- | --- | --- |
 | `rules` | Reglas de pago y envío (con «dividir en paquetes» después) | Idea de CSP y de ASP, código propio | — | **Hecho** en la fase 1 |
-| `subscriptions` | Suscripciones | WooCommerce Subscriptions (rama `subscriptions/fase-1`) | — | Por mover |
+| `subscriptions` | Suscripciones | WooCommerce Subscriptions (sus mismos datos) | — | Hecho (2026-12-01) |
 | `addons` | Complementos de producto | Product Add-Ons | — | Próximamente |
 | `codes` | Códigos QR por pedido y escaneo | Order Barcodes | — | Próximamente |
 | `offers` | Ofertas (en el carrito y tras la compra) | Parte de ofertas de WPFunnels y Pro | — | Próximamente |
@@ -287,8 +287,10 @@ sin las copias compartidas que Tienda ya trae (diseño, avisos, candado «mismo 
 `available` en `Modules::definitions()` y su original ya está en `Originals::map()`: WooCommerce Subscriptions
 (`woocommerce-subscriptions.php` o la cabecera `Woo: 27147:`) y el plugin aparte `digitalisimo-subscriptions.php`, si
 alguien lo instaló a mano; con cualquiera de los dos activo el módulo duerme (sus clases se llaman igual que las del
-original y no pueden cargarse juntas). Su dominio de texto, su traducción y su prueba estática pasan a los de Tienda.
-Los demás lo usan así:
+original y no pueden cargarse juntas). **Hecho el 2026-12-01** (detalle en `docs/SUSCRIPCIONES.md` §1.6): conserva su
+dominio de texto `digitalisimo-subscriptions`, su traducción revisada a mano y su prueba estática, y antes del cambio en
+un clic el módulo le dice a Tienda lo que lo impide (datos fuera de 9.0 a 9.4.2, PayPal vivo, sitios de la red sin el
+módulo) o lo que hay que aceptar (Regalos, All Products, descargas). Los demás lo usan así:
 
 - **Anticipos y planes de pago** (`deferred`): con Suscripciones encendido, un plan de pagos se vuelve una suscripción
   con número fijo de cobros (manuales con enlace, o automáticos con la preaprobación de Mercado Pago); sin él, cada

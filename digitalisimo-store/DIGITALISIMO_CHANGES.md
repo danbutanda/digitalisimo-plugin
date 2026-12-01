@@ -14,3 +14,7 @@ orígenes y sus avisos están en `NOTICES.md`; el diseño, en `docs/TIENDA.md` d
   país, zona de envío, categoría, producto, tipo de cliente, forma de pago y envío elegidos), ocultar o mostrar formas
   de pago y envíos, destinos bloqueados con mensaje, depurador, extensión de la Store API e importador de las reglas
   guardadas por el original (lee sus datos; no los cambia).
+- Módulo «Suscripciones» (2026-12-01): derivado de WooCommerce Subscriptions 9.4.2 (© 2025 WooCommerce, GPL v3), traído
+  de la rama `subscriptions/fase-1` a `modules/subscriptions/`. Sus propios avisos (`COPYING`, `license.txt`,
+  `DIGITALISIMO_CHANGES.md` con qué se quitó y qué se cambió) están en esa carpeta. Apagado de fábrica; duerme con el
+  original activo, y el cambio en un clic de Tienda usa sus mismos datos.

@@ -10,6 +10,22 @@ repositorio), quita lo de la lista, aplica los cambios mecánicos y el parche `s
 (los cambios a mano) y genera el mapa de clases. `scripts/subscriptions-import.sh check` comprueba que el árbol del plugin
 es exactamente el que produce la importación.
 
+## Dentro de DIGITALÍSIMO Tienda (2026-12-01, sin publicar)
+
+Desde el 2026-12-01 es el módulo «Suscripciones» de DIGITALÍSIMO Tienda: vive en `digitalisimo-store/modules/subscriptions/`,
+viene apagado de fábrica y se enciende en Digitalisimo → Tienda → Módulos. Ya no es un plugin aparte.
+
+- El archivo principal propio pasa a ser `module.php` (lo carga Tienda); conserva el aviso de copyright del original y
+  la licencia. Las copias compartidas (diseño, avisos, candado «mismo sitio» y actualizador) las trae Tienda.
+- La convivencia con el original la reparte con Tienda: el aviso, el botón del cambio en un clic y el bloqueo del
+  original en Plugins son de Tienda; aquí quedan reconocerlo antes de cargar una clase, saber si sus datos se pueden
+  usar, contar las suscripciones vivas y confirmar las tareas programadas tras el cambio. En una red con el original
+  activado en toda ella, el cambio exige el módulo encendido en cada sitio.
+- La compatibilidad con HPOS y con el pago de bloques la declara Tienda.
+- La traducción del JavaScript se nombra con su ruta dentro de Tienda (`modules/subscriptions/assets/...`).
+- Apagar el módulo hace lo que hacía desactivar el plugin (borra `woocommerce_subscriptions_is_active` y regenera las
+  direcciones de Mi cuenta); con suscripciones vivas pide confirmarlo.
+
 ## 1.0.0 (2026-11-30, sin publicar)
 
 ### Se quitó
@@ -86,6 +102,7 @@ Los datos son los mismos, pero lo propio de este plugin no lo entiende el origin
    cobro para esa fecha. Suspéndelas (on-hold) o registra su pago antes del cambio.
 3. **Datos de 9.0 o 9.1.** Este plugin no corre las partes de 9.2.0 de Descargas y Regalos, así que deja
    `wcs_plugin_version` como estaba: el original las corre al volver.
-4. **Sitio que empezó con este plugin.** Borra la opción `woocommerce_subscriptions_is_active` antes de activar el
-   original, para que corra su instalación (la tabla de Descargas).
-5. Desactiva DIGITALÍSIMO Suscripciones y activa el original. Las metas `_digitalisimo_*` quedan sin uso y no estorban.
+4. **Sitio que empezó con este módulo.** Apagar el módulo ya borra la opción `woocommerce_subscriptions_is_active`,
+   así el original corre su instalación (la tabla de Descargas) al activarse.
+5. Apaga el módulo Suscripciones en Digitalisimo → Tienda → Módulos y activa el original (con el módulo encendido,
+   Tienda no lo deja activar). Las metas `_digitalisimo_*` quedan sin uso y no estorban.
