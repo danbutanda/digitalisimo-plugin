@@ -648,5 +648,40 @@ namespace {
 	$st = is_object( $st ) && method_exists( $st, 'get_data' ) ? $st->get_data() : (array) $st;
 	check( 'completo' === $P::level( $P::get() ) && false !== strpos( (string) ( $st['notice'] ?? '' ), 'Ampliar sitio web' ) && false !== strpos( (string) ( $st['notice'] ?? '' ), 'Google Maps' ), 'D15 (H9): ya publicado, cambiar el nivel ofrece «Ampliar sitio web» y el aviso de Maps se conserva (' . ( $st['notice'] ?? '' ) . ')' );
 
+
+	/* ---------------- D16: revisión 2 (N1–N6) ---------------- */
+	// N1: ampliar un sitio publicado con las páginas marcadas a mano (sin páginas nuevas) deja algo que publicar.
+	$r = $build( array_merge( $base, array( 'nivel' => 'esencial', 'pages' => array( 'servicios', 'contacto' ) ) ) );
+	Digitalisimo_AI_Site_Builder::publish();
+	$before = count( $data( $r['pages']['inicio'] ) );
+	Digitalisimo_AI_Site_Wizard::ability_edit( array( 'action' => 'expand' ) );
+	$sum = Digitalisimo_AI_Site_Builder::summary();
+	check( $sum['pending'] > 0 && ! empty( $sum['can_publish'] ), 'D16 (N1): ampliar sin páginas nuevas deja «Publicar» a la vista (pendientes ' . $sum['pending'] . ')' );
+	Digitalisimo_AI_Site_Wizard::ability_publish( array( 'pages' => array( $r['pages']['servicios'] ) ) );
+	$r = Digitalisimo_AI_Site_Builder::get();
+	check( empty( $r['pending'] ) && count( $data( $r['pages']['inicio'] ) ) > $before, 'D16 (N1): publicar (también sólo algunas páginas) aplica lo pendiente' );
+	// N2: el kit nuevo no hereda globales, nombre, logo ni CSS del anterior que pisen el diseño.
+	$GLOBALS['meta'][ $oldkit ]['_elementor_page_settings'] = array_merge( $oldset, array( '__globals__' => array( 'body_color' => 'globals/colors?id=viejo', 'button_background_color' => 'globals/colors?id=viejo', 'mi_control' => 'globals/colors?id=mio' ), 'site_name' => 'Sitio viejo', 'site_logo' => array( 'id' => 9 ), 'custom_css' => 'body{color:red}' ) );
+	$r  = $build( $base );
+	$ks = get_post_meta( $r['kit'], '_elementor_page_settings', true );
+	check( empty( $ks['__globals__']['body_color'] ) && empty( $ks['__globals__']['button_background_color'] ) && 'globals/colors?id=mio' === ( $ks['__globals__']['mi_control'] ?? '' ) && ! isset( $ks['site_name'] ) && ! isset( $ks['site_logo'] ) && ! isset( $ks['custom_css'] ), 'D16 (N2): el kit nuevo no hereda globales que pisen el diseño, ni nombre, logo ni CSS del anterior' );
+	$GLOBALS['meta'][ $oldkit ]['_elementor_page_settings'] = $oldset;
+	// N4: volver a crear respeta la foto elegida a mano sin repetirla.
+	$r = $build( $base );
+	Digitalisimo_AI_Site_Wizard::ability_edit( array( 'action' => 'image', 'page' => 'inicio', 'slot' => 'portada', 'image_id' => $base['images'][4] ) );
+	Digitalisimo_AI_Site_Builder::run_all( false );
+	$used = $site_photos( Digitalisimo_AI_Site_Builder::get() );
+	check( count( $used ) === count( array_unique( $used ) ), 'D16 (N4): volver a crear con una foto elegida a mano no la repite (' . implode( ',', $used ) . ')' );
+	// N5: un logo detectado entre las fotos nunca se usa como logo.
+	$found = wp_insert_post( array( 'post_type' => 'attachment', 'post_mime_type' => 'image/png', 'post_title' => 'logo-detectado', 'post_status' => 'inherit' ) );
+	$sv    = $P::sanitize( array_merge( $base, array( 'logo' => $logo, 'images' => array( $found ) ) ) );
+	check( ! in_array( $found, $sv['images'], true ) && ! in_array( $found, $sv['logos'], true ) && $logo === $P::logo_for( $sv, '#14181F' )['id'], 'D16 (N5): lo detectado entre las fotos no va en secciones ni se elige como logo' );
+	// N6: «Sobre mí» también en el pie y en los botones de Inicio.
+	$r = $build( array_merge( $base, array( 'clase' => 'personal', 'giro' => 'independiente', 'name' => 'Laura Fe', 'pages' => array() ) ) );
+	$all = get_post_meta( $r['footer'], '_elementor_data', true ) . get_post_meta( $r['pages']['inicio'], '_elementor_data', true );
+	check( false === strpos( $all, 'Conócenos' ) && false === strpos( $all, 'Conócenos' ), 'D16 (N6): un sitio personal no dice «Conócenos» en el pie ni en los botones' );
+	$card = Digitalisimo_AI_Site_Wizard::card( array(), Digitalisimo_AI_Site_Wizard::EDIT, array( 'action' => 'text', 'page' => 'nosotros', 'field' => 'titulo', 'value' => 'x' ) );
+	check( false !== strpos( $card['text'], 'Sobre mí' ), 'D16 (N6): la tarjeta del Asistente también dice «Sobre mí» (' . $card['text'] . ')' );
+
 	echo "OK: {$checks} comprobaciones del diseño de «Crear mi sitio»\n";
 }
