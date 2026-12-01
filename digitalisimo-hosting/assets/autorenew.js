@@ -45,7 +45,7 @@
 			box.appendChild(form);
 			form.hidden = false;
 			say(form.querySelector('.dh-form-msg'), '');
-			mount();
+			if (cfg.charger !== 'wc') mount();
 			return;
 		}
 		if (cancel) {
@@ -64,6 +64,20 @@
 
 	form.addEventListener('submit', function (e) {
 		e.preventDefault();
+		// Con una pasarela de WooCommerce: la tarjeta guardada elegida sirve para todas las partes del servicio.
+		if (cfg.charger === 'wc') {
+			if (!current) return;
+			var sel = document.getElementById('dh-wc-token');
+			var wmsg = form.querySelector('.dh-form-msg');
+			if (!sel || !sel.value) { say(wmsg, 'Elige una tarjeta.', true); return; }
+			var wtokens = {};
+			current.parts.forEach(function (part) { wtokens[part] = sel.value; });
+			post({ op: current.op, service: current.service, tokens: wtokens }).then(function (r) {
+				say(wmsg, r.message, !r.ok);
+				if (r.ok) setTimeout(function () { window.location.reload(); }, 1500);
+			});
+			return;
+		}
 		if (!current || !mount()) return;
 		var msg = form.querySelector('.dh-form-msg');
 		var holder = (document.getElementById('dh-holder').value || '').trim();

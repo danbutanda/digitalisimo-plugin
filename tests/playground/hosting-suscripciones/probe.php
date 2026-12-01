@@ -238,7 +238,8 @@ add_action( 'init', static function () {
 			break;
 		case 'mp':
 			$sec = json_decode( (string) file_get_contents( DIGI_HP_DIR . '/secrets.json' ), true );
-			$S::store( array( 'enabled' => 1, 'mode' => 'test', 'test_access_token' => $sec['mp_token'], 'test_public_key' => 'TEST-pub-ensayo', 'webhook_secret' => $sec['mp_secret'] ) );
+			// En producción: en modo prueba el alta es sólo para administradores (revisión final 6, 5), y la clienta del ensayo no lo es.
+			$S::store( array( 'enabled' => 1, 'mode' => 'live', 'live_access_token' => $sec['mp_token'], 'live_public_key' => 'APP_USR-pub-ensayo', 'webhook_secret' => $sec['mp_secret'] ) );
 			$out['on'] = $S::on();
 			$out['raw_has_token'] = false !== strpos( wp_json_encode( get_option( $S::OPTION ) ), $sec['mp_token'] );
 			$out['query_vars'] = array_keys( WC()->query->get_query_vars() );
@@ -247,14 +248,16 @@ add_action( 'init', static function () {
 			// El plugin oficial cargado y con sus credenciales de prueba; las propias se quitan.
 			$sec = json_decode( (string) file_get_contents( DIGI_HP_DIR . '/secrets.json' ), true );
 			update_option( 'digi_hp_official', 1, false );
+			// Las dos credenciales como las deja su vinculación; el modo lo elige el ensayo (`mode=live|test`).
 			update_option( '_mp_access_token_test', $sec['mp_token'] ); update_option( '_mp_public_key_test', 'TEST-pub-oficial' );
-			update_option( 'checkbox_checkout_test_mode', 'yes' ); update_option( '_site_id_v1', 'MLM' );
-			$S::store( array( 'test_access_token' => '', 'test_access_token_remove' => 1, 'test_public_key' => '', 'webhook_secret' => '', 'webhook_secret_remove' => 1 ) );
+			update_option( '_mp_access_token_prod', $sec['mp_token'] ); update_option( '_mp_public_key_prod', 'APP_USR-pub-oficial' );
+			update_option( 'checkbox_checkout_test_mode', 'live' === ( $_GET['mode'] ?? '' ) ? 'no' : 'yes' ); update_option( '_site_id_v1', 'MLM' );
+			$S::store( array( 'live_access_token' => '', 'live_access_token_remove' => 1, 'live_public_key' => '', 'webhook_secret' => '', 'webhook_secret_remove' => 1 ) );
 			$out['loaded'] = defined( 'MP_PLUGIN_FILE' ); // en esta petición todavía no: la sonda lo define al cargar
 			$out['raw_has_token'] = false !== strpos( wp_json_encode( get_option( $S::OPTION ) ), $sec['mp_token'] );
 			break;
 		case 'official_state':
-			$out['official'] = $S::official(); $out['on'] = $S::on(); $out['live'] = $S::live(); $out['public_key_is_official'] = 'TEST-pub-oficial' === $S::public_key();
+			$out['official'] = $S::official(); $out['on'] = $S::on(); $out['live'] = $S::live(); $out['public_key_is_official'] = in_array( $S::public_key(), array( 'TEST-pub-oficial', 'APP_USR-pub-oficial' ), true );
 			$out['hourly'] = (bool) wp_next_scheduled( $S::HOOK_HOURLY ); $out['secret'] = '' !== $S::webhook_secret();
 			break;
 		case 'hourly':
@@ -278,7 +281,7 @@ add_action( 'init', static function () {
 			$m = digi_mp(); $pre = sanitize_text_field( $_GET['pre'] ?? '' ); $sp = $m['pre'][ $pre ];
 			$n = ++$m['n']; $pid = (string) ( 90000 + $n ); $apid = (string) ( 70000 + $n );
 			$amount = (float) $sp['auto_recurring']['transaction_amount'];
-			$m['pay'][ $pid ] = array( 'id' => (int) $pid, 'status' => 'approved', 'status_detail' => 'accredited', 'transaction_amount' => $amount, 'currency_id' => 'MXN', 'live_mode' => false, 'collector_id' => 999, 'metadata' => array( 'preapproval_id' => $pre ) );
+			$m['pay'][ $pid ] = array( 'id' => (int) $pid, 'status' => 'approved', 'status_detail' => 'accredited', 'transaction_amount' => $amount, 'currency_id' => 'MXN', 'live_mode' => $S::live(), 'collector_id' => 999, 'metadata' => array( 'preapproval_id' => $pre ) );
 			$m['ap'][ $apid ] = array( 'id' => (int) $apid, 'preapproval_id' => $pre, 'status' => 'processed', 'external_reference' => $sp['external_reference'], 'debit_date' => $sp['next_payment_date'], 'transaction_amount' => $amount, 'currency_id' => 'MXN', 'payment' => array( 'id' => (int) $pid, 'status' => 'approved', 'status_detail' => 'accredited' ) );
 			digi_mp_save( $m );
 			$out['ap'] = $apid; $out['payment'] = $pid;

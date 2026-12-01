@@ -40,6 +40,8 @@ class Digitalisimo_Hosting_Provisioning {
 	const META_RENEW     = '_digitalisimo_renew';
 	/** El vencimiento del dominio que cubre un pedido de renovación (el que tenía el servicio al crearlo). */
 	const META_DOMAIN_FOR = '_digitalisimo_domain_for';
+	/** El vencimiento del hosting que paga un pedido de renovación: dos pedidos del mismo periodo no lo extienden dos veces. */
+	const META_HOSTING_FOR = '_digitalisimo_hosting_for';
 	/** Qué renueva un pedido de renovación: array( hosting => bool, domain => bool, period => meses del hosting ). */
 	const META_PARTS     = '_digitalisimo_renew_parts';
 	/** Lo detenido por una clave rechazada de Webuzo: se vuelve a encolar al guardar una clave nueva. */
@@ -1908,10 +1910,27 @@ class Digitalisimo_Hosting_Provisioning {
 		$order->update_meta_data( self::META_PARTS, $parts );
 		// El vencimiento del dominio que paga este pedido: si otro pedido ya lo renovó, éste no lo renueva otra vez.
 		$order->update_meta_data( self::META_DOMAIN_FOR, self::domain_due( $id ) );
+		if ( ! empty( $parts['hosting'] ) ) $order->update_meta_data( self::META_HOSTING_FOR, (int) self::svc( $id, 'expires' ) );
 		$order->calculate_totals();
 		$order->save();
 		$order->add_order_note( 'DIGITALÍSIMO Hosting: renovación de ' . self::svc( $id, 'domain' ) . ': ' . $label . '.' );
 		return $order;
+	}
+
+	/** Un segundo pedido pagado del mismo periodo: no extiende; reembolso automático si se puede, si no aviso al dueño. */
+	private static function duplicate_period( $order, array $state, $id, $for ) {
+		// Si quien extendió ese periodo fue un pago manual, no se reembolsa solo: el dueño pudo registrar justo este cobro
+		// (revisión final 9, B). Se avisa para que decida.
+		$me = self::svc( $id, 'manual_extended' );
+		$by_manual = is_array( $me ) && abs( (int) ( $me['for'] ?? 0 ) - (int) $for ) < 2 * DAY_IN_SECONDS && (int) ( $me['order'] ?? 0 ) !== (int) $order->get_id();
+		$refunded = $by_manual ? false : (bool) apply_filters( 'digitalisimo_hosting_refund_duplicate_period', false, $order, $id );
+		$order->add_order_note( 'DIGITALÍSIMO Hosting: el periodo que vencía el ' . self::date( $for ) . ' ya lo pagó otro pedido' . ( $by_manual ? ' (un pago manual, #' . (int) $me['order'] . ')' : '' ) . ': éste no extiende el servicio. ' . ( $refunded ? 'Se reembolsó solo.' : ( $by_manual ? 'Si el pago manual era este mismo dinero, no hagas nada; si fue otro pago, reembolsa uno.' : 'Reembólsalo.' ) ) );
+		self::svc_log( $id, 'El pedido #' . $order->get_id() . ' paga un periodo ya pagado (vencía el ' . self::date( $for ) . '): no se extiende' . ( $refunded ? ' y se reembolsó.' : ( $by_manual ? '; coincide con un pago manual: decide el dueño.' : '; falta reembolsarlo.' ) ) );
+		if ( $by_manual ) self::alert_admin( 'revisa un pago y un pago manual del mismo periodo: ' . self::svc( $id, 'domain' ), 'El pedido #' . $order->get_id() . ' de ' . self::svc( $id, 'domain' ) . ' paga el periodo que vencía el ' . self::date( $for ) . ', que ya extendió tu pago manual del pedido #' . (int) $me['order'] . '. No se extendió otra vez ni se reembolsó solo: si el pago manual representa este mismo cobro, no hagas nada; si el cliente pagó dos veces, reembolsa uno.' . "\n\n" . self::order_link( $order ) );
+		else self::alert_admin( ( $refunded ? 'pago duplicado reembolsado: ' : 'REEMBOLSA un pago duplicado: ' ) . self::svc( $id, 'domain' ), 'El pedido #' . $order->get_id() . ' de ' . self::svc( $id, 'domain' ) . ' paga el periodo que vencía el ' . self::date( $for ) . ', que otro pedido ya pagó y extendió. No se extendió otra vez. ' . ( $refunded ? 'Se reembolsó solo.' : 'Devuélvelo desde la pasarela con la que se pagó (o regístralo como saldo a favor del cliente).' ) . "\n\n" . self::order_link( $order ) );
+		// Al final, ya reembolsado y avisado: un corte antes deja el pedido para reintentar (el reembolso es idempotente).
+		$state['done'] = time(); $state['duplicate'] = time();
+		$order->update_meta_data( self::META_RENEW, $state ); $order->save();
 	}
 
 	/** El producto del servicio, o null con el aviso (ya no existe). */
@@ -2083,6 +2102,10 @@ class Digitalisimo_Hosting_Provisioning {
 		$parts = self::order_parts( $order, $id );
 		// Sólo el dominio de un servicio con hosting (vencen en fechas distintas): su propio camino, sin tocar el hosting.
 		if ( empty( $parts['hosting'] ) && self::has_hosting( $id ) ) { self::run_renew_domain( $order, $state, $id ); return; }
+		// Otro pedido ya pagó y extendió el periodo que éste paga (enlace y pasarela, o dos pasarelas): éste no lo extiende
+		// otra vez; se reembolsa si se puede (un cobro automático de Mercado Pago) o se avisa al dueño (revisión final 8, 2).
+		$for = (int) $order->get_meta( self::META_HOSTING_FOR );
+		if ( ! empty( $parts['hosting'] ) && $for && empty( $state['extended'] ) && (int) self::svc( $id, 'expires' ) > $for + 2 * DAY_IN_SECONDS ) { self::duplicate_period( $order, $state, $id, $for ); return; }
 		try {
 			// El dominio y el hosting por separado: si el dominio no se puede renovar (saldo, costo, error de Namecheap), el
 			// cliente que pagó igual recupera su hosting y su periodo; sólo el dominio queda en espera con aviso.
@@ -2470,6 +2493,9 @@ class Digitalisimo_Hosting_Provisioning {
 			array_unshift( $log, $entry + array( 'from' => $old, 'to' => $new, 'domain_renewal' => $domain_result ) );
 			update_option( self::MANUAL_LOG, array_slice( $log, 0, 200 ), false );
 			self::svc_log( $id, $text . ' Pedido #' . $order->get_id() . '.' );
+			// Qué periodo extendió a mano: si después llega otro pedido pagado del mismo periodo (p. ej. el de un cobro
+			// automático cuya renovación seguía en cola), no se reembolsa solo: ese pago manual pudo ser ese mismo dinero.
+			if ( $new !== $old ) self::svc_set( $id, array( 'manual_extended' => array( 'for' => (int) $old, 'order' => (int) $order->get_id(), 't' => time() ) ) );
 			$result = array( 'ok' => true, 'duplicate' => false, 'service' => $id, 'order' => (int) $order->get_id(), 'from' => self::date( $old ), 'expires' => self::date( $new ), 'months' => $months, 'method' => $method, 'amount' => $amount, 'domain_renewal' => $domain_result, 'message' => $text );
 			$seen = self::svc( $id, 'manual_keys' ); $seen = is_array( $seen ) ? $seen : array();
 			$seen[ $key ] = array( 't' => time(), 'state' => 'done', 'result' => $result );
