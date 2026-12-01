@@ -816,7 +816,12 @@ costaba decenas de llamadas por sitio y dependía de que el modelo no rompiera l
 **Lo que se construye (todo en borrador).** Las páginas con los widgets clásicos de DIGITALÍSIMO Elements (encabezado,
 texto, botón, imagen, lista con iconos, cajas, galería, preguntas plegables y la cuadrícula de productos de WooCommerce
 en la tienda) en contenedores (o secciones si el sitio no los usa), con la plantilla «encabezado y pie del sitio», y
-**los colores y tipografías GLOBALES del kit** (`globals/colors?id=primary`…): «cambia el color» no reescribe las páginas.
+**los colores GLOBALES del kit** (`globals/colors?id=primary`…): «cambia el color» no reescribe las páginas. El
+texto, los botones y el menú usan las tipografías globales del kit; los títulos llevan la letra de títulos del perfil con
+su tamaño por nivel (h1 44/32 px, h2 32/26, h3 22/20), porque un global no deja tamaños distintos por nivel: «cambia la
+letra» rehace las páginas que no tienen cambios a mano (y el kit si ya está publicado). Al construir, cada página se
+marca como hecha con el constructor (`set_is_built_with_elementor()`, como el kit de ventas; sin eso el sitio pintaba
+el contenido de respaldo, lo vio el ensayo de Playground).
 El contenido de respaldo en bloques del editor queda en `post_content` (y es la página entera si Elements no está
 activo), y la descripción para Google en el extracto. El encabezado (logo —o el nombre si no hay logo—, menú y botón) y
 el pie (logo, contacto con sus enlaces, horario, redes y derechos) son plantillas del constructor de temas en borrador
@@ -889,13 +894,13 @@ giro, la construcción por lotes con avance y reanudable, y lo que se ajusta al 
 ubicaciones del menú, kit activo). No se tomó: su IA en servidores ajenos con cuenta obligatoria, las imágenes de
 bancos externos, la telemetría, el contenido de muestra ni nada de su marca.
 
-**Pruebas.** `tests/ia-site-wizard.php` (PHP 7.4, 8.2 y 8.5; 199 comprobaciones, W1–W10: perfil, colores del logo,
+**Pruebas.** `tests/ia-site-wizard.php` (PHP 7.4, 8.2 y 8.5; 203 comprobaciones, W1–W10: perfil, colores del logo,
 costo, construir sin y con IA con el doble del modelo, vista previa, publicar, correcciones, Asistente, permisos y los hallazgos de la revisión adversarial C1, C2 e I1–I12; falla
 con el código de main: `ia-wizard-reports/con-codigo-de-main.txt`) y `tests/ia-site-wizard-ui.mjs` (47: la pantalla con
 un React mínimo y un fetch simulado), en la CI. `tests/playground/ia-site-wizard.sh`: un WordPress vacío en Playground
 con Elements, IA Tools, SEO y el tema, el modelo simulado por la sonda en `api.anthropic.com` y Chrome recorriendo la
-pantalla, dos correcciones por el Asistente, «Publicar todo» y la portada como visitante a 1 280 y 390 px; fuera de la
-CI, en la PC.
+pantalla, dos correcciones por el Asistente, «Publicar todo» y la portada como visitante a 1 280 y 390 px (35
+comprobaciones, todas bien); fuera de la CI, en la PC.
 
 ## Pendiente
 

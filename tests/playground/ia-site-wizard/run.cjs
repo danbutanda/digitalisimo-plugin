@@ -46,6 +46,14 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     await probe('login');
     page = await browser.newPage();
     page.setDefaultTimeout(120000);
+    page.setDefaultNavigationTimeout(600000);
+    // Sin red hacia fuera (como el servidor del ensayo): lo externo (las tipografías de Google que pide el constructor)
+    // se corta en el acto; si no, con la red caída la página nunca termina de cargar.
+    const offline = async (p, list) => {
+      await p.setRequestInterception(true);
+      p.on('request', (r) => { const u = new URL(r.url()); if (['127.0.0.1', 'localhost'].includes(u.hostname) || 'data:' === u.protocol || 'blob:' === u.protocol) { r.continue(); } else { if (list) list.push(u.hostname); r.abort(); } });
+    };
+    await offline(page);
     page.on('console', (m) => { if ('error' === m.type()) consoleErrors.push(m.text()); });
     page.on('pageerror', (e) => consoleErrors.push(e.message));
     await page.setCookie(...Object.entries(cookies).map(([name, value]) => ({ name, value: decodeURIComponent(value), url: base })));
@@ -88,7 +96,7 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     /* W1: la pantalla en un WordPress vacío */
     await page.setViewport({ width: 1280, height: 900 });
     let t0 = Date.now();
-    await page.goto(wizard, { waitUntil: 'networkidle2', timeout: 180000 });
+    await page.goto(wizard, { waitUntil: 'networkidle2', timeout: 600000 });
     await waitText('Nombre de tu negocio');
     check('W1.1', true, `la pantalla «Crear mi sitio» abre en ${Math.round((Date.now() - t0) / 1000)} s`);
     const menu = await page.evaluate(() => [...document.querySelectorAll('#adminmenu a')].map((a) => a.textContent.trim()));
@@ -165,7 +173,7 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     stage = 'vista previa';
     const preview = `${base}/?page_id=${s.pages.inicio.id}&preview=true`;
     await page.setViewport({ width: 1280, height: 900 });
-    await page.goto(preview, { waitUntil: 'networkidle2', timeout: 180000 });
+    await page.goto(preview, { waitUntil: 'networkidle2', timeout: 600000 });
     const pv = await page.evaluate(() => {
       const head = document.querySelector('.elementor-location-header');
       const foot = document.querySelector('.elementor-location-footer');
@@ -188,7 +196,7 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     check('W5.5', 'Plomería en Torreón sin sorpresas' === pv.h1.trim(), 'el título de la portada', pv.h1);
     await page.screenshot({ path: `${dir}/4-vista-previa.png`, fullPage: true });
     await page.setViewport({ width: 390, height: 844, isMobile: true });
-    await page.goto(preview, { waitUntil: 'networkidle2', timeout: 180000 });
+    await page.goto(preview, { waitUntil: 'networkidle2', timeout: 600000 });
     check('W5.6', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'la vista previa a 390 px no se sale de lado');
     await page.screenshot({ path: `${dir}/4-vista-previa-movil.png`, fullPage: true });
 
@@ -213,7 +221,7 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     /* W7: publicar todo con un clic (tras confirmar) */
     await page.setViewport({ width: 1280, height: 900 });
     stage = 'publicar';
-    await page.goto(wizard, { waitUntil: 'networkidle2', timeout: 180000 });
+    await page.goto(wizard, { waitUntil: 'networkidle2', timeout: 600000 });
     await waitText('Publicar todo');
     await clickText('Publicar todo');
     check('W7.1', (await bodyText()).includes('Desde ese momento cualquiera lo puede ver.'), 'publicar pide confirmar');
@@ -232,9 +240,10 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     const ctx = await browser.createBrowserContext();
     const visitor = await ctx.newPage();
     const external = [];
-    visitor.on('request', (r) => { const u = new URL(r.url()); if (!['127.0.0.1', 'localhost'].includes(u.hostname)) external.push(u.hostname); });
+    visitor.setDefaultNavigationTimeout(600000);
+    await offline(visitor, external);
     await visitor.setViewport({ width: 1280, height: 900 });
-    const res = await visitor.goto(`${base}/`, { waitUntil: 'networkidle2', timeout: 180000 });
+    const res = await visitor.goto(`${base}/`, { waitUntil: 'networkidle2', timeout: 600000 });
     const home = await visitor.evaluate(() => ({ built: !!document.querySelector('[data-elementor-type="wp-page"] a.elementor-button'), h1: (document.querySelector('h1') || {}).textContent || '', logo: !!document.querySelector('.elementor-location-header img[src*="logo-plomeria-hidalgo"]'), menu: [...document.querySelectorAll('.elementor-location-header nav a')].map((a) => a.textContent.trim()), footer: (document.querySelector('.elementor-location-footer') || {}).innerHTML || '', text: document.body.innerText }));
     check('W8.0', home.built, 'la portada pública se pinta con el constructor');
     check('W8.1', 200 === res.status() && 'Plomería en Torreón sin sorpresas' === home.h1.trim() && home.logo, 'la portada pública con el título y el logo en el encabezado', JSON.stringify(home).slice(0, 500));
@@ -242,7 +251,7 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     check('W8.3', !/lorem|ipsum|placeholder|starter|zipwp|astra/i.test(home.text), 'sin textos de muestra ni rastro de servicios ajenos');
     await visitor.screenshot({ path: `${dir}/6-portada.png`, fullPage: true });
     await visitor.setViewport({ width: 390, height: 844, isMobile: true });
-    await visitor.goto(`${base}/`, { waitUntil: 'networkidle2', timeout: 180000 });
+    await visitor.goto(`${base}/`, { waitUntil: 'networkidle2', timeout: 600000 });
     check('W8.4', await visitor.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'la portada a 390 px no se sale de lado');
     await visitor.screenshot({ path: `${dir}/6-portada-movil.png`, fullPage: true });
     log(`· peticiones del visitante fuera del sitio (informe; las tipografías del constructor): ${[...new Set(external)].join(', ') || 'ninguna'}`);
