@@ -411,3 +411,4 @@
 }
 /* Teléfonos (≤ 26rem): sin el título en la barra, para que IA, funciones y apariencia quepan enteros. */
 @media (max-width: 26rem) { .dga-root .dga-title { display: none; } .dga-root .dga-top { justify-content: space-between; } }
+.dga-root a.dga-suggestion { text-decoration: none; }

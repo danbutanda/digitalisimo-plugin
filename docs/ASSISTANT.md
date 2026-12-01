@@ -760,7 +760,151 @@ Se eligió Haiku 5.5: el más barato y sin fallas del criterio con las instrucci
 y 12 menos que Sonnet). Con Haiku, la conversación se compacta antes de que la petición entera pase de unos 85 000
 tokens (`PRICE_TOKENS`), porque arriba de 100 000 toda la petición cuesta 5 veces más. No hizo falta combinar modelos.
 
+## Sitio desde cero («Crear mi sitio»)
+
+Pedido del dueño (2026-11-30): «constrúyelo para poder hacer un sitio de cero [en un WordPress nuevo] con un tipo wizard
+para cargar la información del negocio básica, imágenes y lo que se desea hacer, súper sencillo para que el usuario lo
+cree fácil y lo vaya corrigiendo ya creado con el mismo asistente». Y del mismo día: que use Elementor (DIGITALÍSIMO
+Elements y el tema DIGITALÍSIMO) y tome lo mejor de un plugin popular de referencia sin depender de servicios ajenos.
+
+**La pantalla** (`admin.php?page=digitalisimo-site-wizard`, submenú «Crear mi sitio» de «Asistente IA»; sólo
+`manage_options` y `edit_pages`, porque toca el sitio entero; también la ofrece la bienvenida del Asistente y el modelo
+da su enlace). Un script con `wp.element` sin compilar (`assets/site-wizard/wizard.js` y `wizard.css`, acotada a
+`.dsw-root`, tokens de `digitalisimo-ui`), en español y pensada para el teléfono (controles de 44 px, letra de 16 px, sin
+desborde a 390 px). Seis pasos, todo opcional salvo el nombre y el giro:
+
+1. **Tu negocio**: nombre, giro (16 opciones con lo que suele ofrecer cada uno como sugerencias que se marcan, más lo que
+   se escriba; hasta 8), dos líneas de qué hace, ciudad, estado y país.
+2. **Contacto**: WhatsApp (el botón principal del sitio abre ese chat con un saludo), teléfono, correo, dirección y código
+   postal, horario con un clic («Lunes a viernes, 9 a 6», «… y sábado, 9 a 2», «24 horas», día por día o sin horario; el
+   formato es el de DIGITALÍSIMO SEO Local) y redes (un campo por red, plegado).
+3. **Logo y colores**: el logo se sube o se elige con el selector de medios de WordPress (siempre de la biblioteca del
+   sitio, nunca una dirección de otro sitio) y va siempre en el encabezado; sus colores se leen del archivo con GD
+   (`Site_Profile::file_colors()`: sin blancos ni transparentes, del más presente al menos) y se proponen hasta tres
+   paletas **sólo con esos colores** (y un casi negro para el texto si el logo no trae uno oscuro legible); sin logo, una
+   paleta por tono. «Elegir cada color» y la letra (cuatro pares por tono).
+4. **Fotos**: varias, de la biblioteca o subidas en el mismo selector; la primera va en la portada.
+5. **Tu sitio**: tipo (informativo, tienda en línea, citas y servicios, página de venta), páginas con casillas
+   (marcadas las del giro; Inicio siempre; tienda y servicios según el tipo) y el tono (cercano, profesional, alegre,
+   elegante).
+6. **Crear**: lo que se va a crear y **cuánto cuesta antes de gastar** (regla D-0060): «Crear mi sitio con IA — cuesta
+   menos de un centavo de dólar (una sola consulta a la IA de DIGITALÍSIMO)» o «Crear mi sitio sin IA — gratis». Sin la
+   IA conectada sólo se ofrece la gratuita.
+
+Después, el avance paso a paso («Escribiendo los textos de tu sitio…», «Creando la página «Servicios»…») y la lista con
+«Ver» (vista previa aparte) y «Editar» de cada página, «Publicar todo» (pide confirmar: «Desde ese momento cualquiera lo
+puede ver»), «Corregir con el Asistente» (conversación nueva con el pedido escrito) y «Cambiar mis datos y volver a
+crear» (rehace sólo lo que no tiene cambios a mano). Ya publicado, la pantalla sólo guarda los datos (también para
+Google) y las páginas se corrigen con el Asistente.
+
+**Plan barato (estructura fija, IA sólo para textos).** La estructura de cada página es una plantilla en PHP
+(`class-digitalisimo-ai-site-layout.php`: portada con título, subtítulo, botón y foto; presentación; «por qué
+elegirnos»; lo que ofrece; galería; llamada final; y Conócenos, Servicios, Tienda, Precios, Galería, Agenda tu cita,
+Preguntas frecuentes y Contacto) y el modelo fijo del Asistente escribe sólo los textos en **una** llamada sin
+herramientas, esfuerzo bajo, sin caché y con tope de 4 000 tokens de salida (`class-digitalisimo-ai-site-texts.php`),
+con el perfil como DATO. Medido con el precio de Haiku 5.5 de «Uso de IA»: unos mil tokens de entrada y 1 700 de
+salida para seis páginas ≈ 0,001 US$ (se muestra con margen). Pasa por el cupo diario y el candado del Asistente
+(`Guard::spend()`), se registra en «Uso de IA» como «Sitio desde cero» y en la bitácora de tokens. Lo que devuelve se
+limpia campo por campo (`Texts::clean()`): sin HTML, con topes, y si trae una cifra inventada (años, clientes,
+porcentajes, precios), testimonios, «garantizado», «número 1» o lorem ipsum, ese texto se cambia por el de base; el
+subtítulo que repite al título se quita; un botón que no es «Quiero…» vuelve al del giro; el modelo describe lo que la
+persona ofrece pero no agrega servicios; las preguntas frecuentes sólo con respuestas de los datos. **Sin IA** (o sin
+cupo, o si falla) los textos de base salen de los datos reales (nombre, giro, ciudad, lo que ofrece, contacto, horario):
+nunca de muestra. Se eligió así porque la alternativa (que el Asistente arme cada página con el constructor por MCP)
+costaba decenas de llamadas por sitio y dependía de que el modelo no rompiera la estructura.
+
+**Lo que se construye (todo en borrador).** Las páginas con los widgets clásicos de DIGITALÍSIMO Elements (encabezado,
+texto, botón, imagen, lista con iconos, cajas, galería, preguntas plegables y la cuadrícula de productos de WooCommerce
+en la tienda) en contenedores (o secciones si el sitio no los usa), con la plantilla «encabezado y pie del sitio», y
+**los colores GLOBALES del kit** (`globals/colors?id=primary`…): «cambia el color» no reescribe las páginas. El
+texto, los botones y el menú usan las tipografías globales del kit; los títulos llevan la letra de títulos del perfil con
+su tamaño por nivel (h1 44/32 px, h2 32/26, h3 22/20), porque un global no deja tamaños distintos por nivel: «cambia la
+letra» rehace las páginas que no tienen cambios a mano (y el kit si ya está publicado). Al construir, cada página se
+marca como hecha con el constructor (`set_is_built_with_elementor()`, como el kit de ventas; sin eso el sitio pintaba
+el contenido de respaldo, lo vio el ensayo de Playground).
+El contenido de respaldo en bloques del editor queda en `post_content` (y es la página entera si Elements no está
+activo), y la descripción para Google en el extracto. El encabezado (logo —o el nombre si no hay logo—, menú y botón) y
+el pie (logo, contacto con sus enlaces, horario, redes y derechos) son plantillas del constructor de temas en borrador
+con la condición «todo el sitio»; el menú se crea sin ubicación. Cada documento lleva la marca del Asistente
+(`_digitalisimo_ai_assistant_draft` con la persona), su clave (`_digitalisimo_ai_site`) y dos huellas: la del Asistente
+(sólo `_elementor_data`) y una propia (`_digitalisimo_ai_site_stamp`: datos del constructor, contenido del editor de
+bloques, título y extracto), así un cambio a mano sin Elementor, o sólo en el título, también cuenta como «con cambios
+a mano». Publicar no renueva la huella de lo que ya tenía cambios a mano. Volver a crear reusa las páginas; las que
+salieron del plan van a la papelera si siguen como las dejó el asistente, o se quedan (fuera del registro y del menú, y
+se dice) si tienen cambios a mano. Se construye por
+pasos (textos, encabezado, pie, una página por paso, menú: una petición corta cada uno, como un importador por lotes;
+si se corta, sigue donde quedó) bajo el candado `site-build`. Nada de lo que ya había en el sitio se toca.
+
+**Vista previa.** Mientras el sitio no se publica, quien puede editar una página del asistente la ve con el encabezado
+y el pie en borrador (filtro `digitalisimo_elements_theme_builder_priorities` de Elements, sólo en esas páginas) y con
+los colores y tipografías elegidos encima de los del kit (`<style id="digitalisimo-site-preview">` con las variables
+`--e-global-*`). El kit no cambia hasta publicar.
+
+**Publicar todo** (`Site_Builder::publish()`, la pantalla o `digitalisimo-ia/site-publish` con tarjeta): publica las
+páginas en borrador, el encabezado y el pie (con sus condiciones), pone el menú en la ubicación principal del tema (las demás, sólo si estaban vacías; en vivo el menú sólo lleva páginas
+publicadas y una página entra al publicarla), Inicio como portada (publicar algunas páginas la primera vez incluye
+siempre la portada), el nombre del sitio (y el lema si sigue el de fábrica), el logo del tema (y el icono si el logo es cuadrado y de
+512 px o más, y no había uno), los colores y tipografías en el kit activo (sólo el color o la familia de cada global del sistema; tamaños,
+interlineado y globales propios se conservan; sólo la primera vez o cuando se piden otros colores o letras), los
+datos de DIGITALÍSIMO SEO y, si es tienda, lo básico de WooCommerce (país y moneda si siguen de fábrica y no hay
+pedidos, dirección de la tienda si está vacía, sus páginas) **sin crear productos**. Antes guarda lo que había
+(`previous`: nombre, lema, portada, logo, icono, ubicaciones, kit y SEO). Un sitio publicado no se vuelve a construir
+encima: se corrige con el Asistente.
+
+**Perfil del negocio** (`Digitalisimo_AI_Site_Profile`, opción del sitio `digitalisimo_ai_site_profile` sin carga
+automática): lo usan el constructor, el Asistente (`digitalisimo-ia/site-profile`) y SEO. `seo_sync()` escribe en
+`digitalisimo_integrations_options` el nombre de la organización y del sitio, el correo, el logo, la imagen social (la
+primera foto), la plantilla del título de la portada («%sitename% %sep% giro en ciudad»), su descripción, el negocio
+local (tipo de schema.org por giro: Plumber, Dentist, Restaurant…, dirección, ciudad, estado, CP, país, lada y teléfono,
+horario) y los perfiles con el WhatsApp; **sólo una clave vacía (o con el valor de fábrica de SEO si el asistente nunca la escribió) o que aún tiene lo que el
+asistente escribió la vez anterior** (huellas en `digitalisimo_ai_site_profile_seo`): lo que la persona cambió en SEO
+nunca se pisa (un negocio local apagado a mano no se vuelve a encender) y un dato que se quita del perfil se quita
+también de lo que puso el asistente. Corre al publicar y, ya publicado, cada vez que se guardan los datos en la
+pantalla, que también deja al día el kit, el nombre, el logo, el encabezado, el pie y las páginas con el contacto (lo
+que no tiene cambios a mano). Con logo y sin colores elegidos, se guardan los del logo (nunca los de base del tono). Sin SEO instalado no escribe nada. Lo que se sanea: textos
+con `sanitize_text_field()`, correo con `is_email()`, teléfonos sólo dígitos, redes sólo https a su propio dominio y sin
+usuario, colores `#RRGGBB`, imágenes sólo adjuntos de imagen de esta biblioteca.
+
+**Corregir con el Asistente, sobre lo hecho.** Las instrucciones fijas dicen cuándo dar el enlace de «Crear mi sitio» y
+cómo corregir; la parte variable (`digitalisimo_ai_assistant_context`) trae lo creado como DATO (cada página con su
+clave, número, estado y si tiene cambios a mano). Tres Abilities públicas para MCP (categoría `digitalisimo-ia`, y en el
+servidor de Elements):
+
+| Ability | Clase | Qué hace |
+|---|---|---|
+| `digitalisimo-ia/site-profile` | lectura | el perfil, colores, tipografías, imágenes, lo creado, las piezas con foto y `wizard_url` |
+| `digitalisimo-ia/site-edit` | cambio; **borrador** sin tarjeta mientras todo lo que toca sea borrador del asistente de esta persona sin cambios a mano y no cambie nada publicado | `colors`, `fonts`, `add_page` (con `texts` sólo con lo que dijo la persona, p. ej. sus precios), `text` (un campo de una página), `image` (la foto de una pieza: `portada`/`presentacion` en Inicio, `principal` en las demás; sólo de la biblioteca), `rebuild`, `contact` (datos de contacto: rehace contacto, citas, inicio, preguntas, encabezado y pie) |
+| `digitalisimo-ia/site-publish` | cambio (tarjeta) | publicar todo o las páginas indicadas |
+
+La clase la decide el servidor: el filtro nuevo `digitalisimo_ai_assistant_draft_mode` (Tools::draft_mode()) devuelve
+`edit`/`create` para `site-edit` sólo con lo que dice `Site_Builder::affected()` y `Tools::own_draft()`; ya publicado,
+«cambia el color» y un texto de una página publicada van a la tarjeta, en llano («Voy a cambiar los colores de tu sitio,
+que ya está publicado. Lo que tenga cambios tuyos hechos a mano no se toca.», filtro nuevo
+`digitalisimo_ai_assistant_card`), y una página nueva sigue siendo un borrador nuevo (entra al menú al publicarla; un encabezado ya publicado no se rehace
+sin publicar). Una página con cambios a mano no se pisa: queda como está y el resultado lo dice; si la persona pide
+rehacerla encima, va `overwrite` y siempre con tarjeta («Voy a … encima de los cambios que hiciste a mano»). Un texto
+que no pasa las reglas (cifras o promesas sin comprobar, un botón que no dice «Quiero…», un subtítulo que repite al
+título) no se aplica ni cuenta como cambio, y el resultado lo dice en llano. Redes y horario se combinan con lo
+guardado. Sólo cambia la página tocada. Sin precio conocido del modelo, la pantalla no adivina: dice que no puede
+calcular el costo (`estimate()['known']`).
+
+**De la referencia** (un plugin popular de plantillas de inicio con asistente de IA, estudiado sin ejecutarlo; GPL v2,
+no se copió código): se tomó el orden corto de preguntas (nombre, giro, descripción, contacto, imágenes), valores por
+giro, la construcción por lotes con avance y reanudable, y lo que se ajusta al importar (nombre, logo, portada,
+ubicaciones del menú, kit activo). No se tomó: su IA en servidores ajenos con cuenta obligatoria, las imágenes de
+bancos externos, la telemetría, el contenido de muestra ni nada de su marca.
+
+**Pruebas.** `tests/ia-site-wizard.php` (PHP 7.4, 8.2 y 8.5; 203 comprobaciones, W1–W10: perfil, colores del logo,
+costo, construir sin y con IA con el doble del modelo, vista previa, publicar, correcciones, Asistente, permisos y los hallazgos de la revisión adversarial C1, C2 e I1–I12; falla
+con el código de main: `ia-wizard-reports/con-codigo-de-main.txt`) y `tests/ia-site-wizard-ui.mjs` (47: la pantalla con
+un React mínimo y un fetch simulado), en la CI. `tests/playground/ia-site-wizard.sh`: un WordPress vacío en Playground
+con Elements, IA Tools, SEO y el tema, el modelo simulado por la sonda en `api.anthropic.com` y Chrome recorriendo la
+pantalla, dos correcciones por el Asistente, «Publicar todo» y la portada como visitante a 1 280 y 390 px (35
+comprobaciones, todas bien); fuera de la CI, en la PC.
+
 ## Pendiente
+
+- «Crear mi sitio»: instalar WooCommerce desde la propia pantalla cuando se elige tienda (hoy se avisa y la tienda queda lista para cuando se active); deshacer la publicación con la copia guardada (`previous`); una página de ubicación con mapa (sin servicios de mapas externos); si PHP se corta justo después de que responde la IA de los textos, el reintento la vuelve a llamar (una consulta más); las tipografías del kit las carga el constructor como siempre (de Google Fonts, salvo que el sitio las tenga locales).
 
 - Resultados compactos (resumen, paginación y enlace) en lugar del recorte a 12 KB.
 - Dejar que el dueño elija el modelo del Asistente cuando él lo pague (hoy lo paga DIGITALÍSIMO y es fijo).

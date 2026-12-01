@@ -32,7 +32,8 @@ defined( 'ABSPATH' ) || exit;
  * Al emitirlo (`wrap_ability()`, `finish()`): la instantánea es el contenido más reciente de quien lo pide (su
  * autoguardado si es tan nuevo o más que la página, o la página: `snapshot()`), congelado en una revisión marcada que
  * se reutiliza por su huella, nunca cuenta contra el límite de revisiones ni desplaza revisiones reales (tampoco con
- * un límite por tipo de entrada: `before_pruning()`), no se poda mientras vale y se borra al vencer;
+ * un límite por tipo de entrada: `before_pruning()`), no se poda mientras vale y se borra al vencer (también en un sitio
+ * con revisiones ilimitadas, donde WordPress nunca poda: una tarea diaria, `cleanup()`, las borra por lotes);
  * el enlace dura 24 h por defecto (`expires_in_minutes`, de 5 minutos a 7 días; 24 h para quien no puede publicar) y
  * queda sellado en la instantánea: deja de valer al revocarlo, al retirar la página (borrador, privada, papelera…) o al pasar del tope
  * (`too_far()`). La respuesta del enlace no se guarda en las cachés de página (`no_page_cache()`).
@@ -55,6 +56,15 @@ final class Preview_Link {
 	const SNAPSHOT_HASH  = '_digitalisimo_preview_hash';
 	/** Vigencia de una instantánea (Unix): hasta entonces no cuenta contra el límite de revisiones ni se poda. */
 	const SNAPSHOT_UNTIL = '_digitalisimo_preview_until';
+	/**
+	 * Tarea diaria que borra las instantáneas vencidas o revocadas de todo el sitio (`cleanup()`): con las revisiones
+	 * ilimitadas (`WP_POST_REVISIONS = true`) WordPress nunca poda y `purge()` sólo corre al emitir otro enlace de la misma
+	 * página. Se programa al emitir un enlace y se quita cuando no queda ninguna instantánea.
+	 */
+	const CLEANUP_HOOK   = 'digitalisimo_elements_preview_limpiar';
+	/** Instantáneas por lote y lotes por vuelta de la limpieza; si quedan más, otra vuelta en unos minutos. */
+	const CLEANUP_BATCH  = 100;
+	const CLEANUP_ROUNDS = 10;
 	/** Parámetro para revocar los enlaces anteriores de la página al emitir uno nuevo. */
 	const REVOKE_ARG     = 'revoke_previous_links';
 	/** La herramienta del núcleo que emite los enlaces. */
@@ -121,6 +131,7 @@ final class Preview_Link {
 		add_filter( 'pre_delete_post', array( __CLASS__, 'protect' ), 10, 3 );
 		add_action( 'before_delete_post', array( __CLASS__, 'deleting' ), 10, 1 );
 		add_filter( 'wp_save_post_revision_post_has_changed', array( __CLASS__, 'has_changed' ), 10, 3 );
+		add_action( self::CLEANUP_HOOK, array( __CLASS__, 'cleanup' ), 10, 0 );
 	}
 
 	/** `parse_request` 2 (el manejador del núcleo va en 1), antes de la consulta y del render. */
@@ -403,8 +414,13 @@ final class Preview_Link {
 		$class   = self::TOKEN_CLASS;
 		$post_id = isset( $result['post_id'] ) ? (int) $result['post_id'] : 0;
 		$post    = $post_id > 0 ? get_post( $post_id ) : null;
-		if ( ! $post || ! class_exists( $class ) || ! method_exists( $class, 'encode' ) || ! method_exists( $class, 'secret' ) || ! function_exists( 'current_user_can' ) || ! current_user_can( 'edit_post', $post_id ) ) {
-			return $result;
+		// Sin lo necesario para rehacerlo, un error: nunca el enlace del núcleo, que `wrap_ability()` sellaría sobre su
+		// revisión (la última por número, quizá el autoguardado de otra persona, sin vigencia que la revoque).
+		if ( $post && function_exists( 'current_user_can' ) && ! current_user_can( 'edit_post', $post_id ) ) {
+			return new \WP_Error( 'rest_cannot_edit', 'Sorry, you are not allowed to edit this post.', array( 'status' => 403 ) );
+		}
+		if ( ! $post || ! class_exists( $class ) || ! method_exists( $class, 'encode' ) || ! method_exists( $class, 'secret' ) || ! function_exists( 'current_user_can' ) ) {
+			return new \WP_Error( 'preview_link_unavailable', 'Could not issue a preview link for this post.', array( 'status' => 500 ) );
 		}
 		if ( ! empty( $input[ self::REVOKE_ARG ] ) ) {
 			self::revoke( $post_id );
@@ -417,6 +433,7 @@ final class Preview_Link {
 		if ( $revision <= 0 ) {
 			return new \WP_Error( 'revision_failed', 'Could not create a preview snapshot for this post.', array( 'status' => 500 ) );
 		}
+		self::schedule();
 		$arg  = Css_Sync::key( 'token' );
 		$base = isset( $result['url'] ) && is_string( $result['url'] ) && '' !== $result['url'] ? remove_query_arg( $arg, $result['url'] ) : home_url( '/' );
 
@@ -530,8 +547,16 @@ final class Preview_Link {
 				add_metadata( 'post', $id, (string) $key, wp_slash( $value ) );
 			}
 		}
-		add_metadata( 'post', $id, self::SNAPSHOT_HASH, $hash, true );
-		add_metadata( 'post', $id, self::SNAPSHOT_UNTIL, $until, true );
+		// Sin la huella y la vigencia guardadas no es una instantánea: sería una revisión más del historial (contaría contra
+		// el límite y nadie la borraría al vencer). Se deshace.
+		$saved = add_metadata( 'post', $id, self::SNAPSHOT_HASH, $hash, true ) && add_metadata( 'post', $id, self::SNAPSHOT_UNTIL, $until, true );
+		if ( ! $saved || (int) get_metadata( 'post', $id, self::SNAPSHOT_UNTIL, true ) !== $until ) {
+			delete_metadata( 'post', $id, self::SNAPSHOT_UNTIL );
+			if ( function_exists( 'wp_delete_post_revision' ) ) {
+				wp_delete_post_revision( $id );
+			}
+			return 0;
+		}
 		return $id;
 	}
 
@@ -553,6 +578,65 @@ final class Preview_Link {
 				wp_delete_post_revision( (int) $row->ID );
 			}
 		}
+	}
+
+	/** Programa la limpieza diaria (`cleanup()`) si no lo está. */
+	public static function schedule(): void {
+		if ( function_exists( 'wp_next_scheduled' ) && function_exists( 'wp_schedule_event' ) && ! wp_next_scheduled( self::CLEANUP_HOOK ) ) {
+			wp_schedule_event( time() + 86400, 'daily', self::CLEANUP_HOOK );
+		}
+	}
+
+	/**
+	 * La tarea diaria: borra las instantáneas vencidas o revocadas de todo el sitio (sólo las que tienen
+	 * `SNAPSHOT_UNTIL` vencido; las revisiones reales y las vigentes no se tocan), por lotes de `$batch` y hasta `$rounds`
+	 * lotes; si quedan más, otra vuelta en unos minutos. Sin ninguna instantánea en el sitio, la tarea se quita (vuelve
+	 * con el siguiente enlace). Devuelve cuántas borró.
+	 */
+	public static function cleanup( int $batch = self::CLEANUP_BATCH, int $rounds = self::CLEANUP_ROUNDS ): int {
+		if ( ! function_exists( 'wp_delete_post_revision' ) ) {
+			return 0;
+		}
+		$batch   = max( 1, $batch );
+		$now     = time();
+		$after   = 0;
+		$deleted = 0;
+		$full    = false;
+		for ( $round = 0; $round < max( 1, $rounds ); $round++ ) {
+			$ids = self::snapshot_ids( $now, $after, $batch );
+			foreach ( $ids as $id ) {
+				$after = max( $after, $id );
+				if ( wp_delete_post_revision( $id ) ) {
+					$deleted++;
+				}
+			}
+			$full = count( $ids ) >= $batch;
+			if ( ! $full ) {
+				break;
+			}
+		}
+		if ( $full ) {
+			if ( function_exists( 'wp_schedule_single_event' ) ) {
+				wp_schedule_single_event( time() + 300, self::CLEANUP_HOOK );
+			}
+		} elseif ( array() === self::snapshot_ids( PHP_INT_MAX, 0, 1 ) && function_exists( 'wp_clear_scheduled_hook' ) ) {
+			wp_clear_scheduled_hook( self::CLEANUP_HOOK );
+		}
+		return $deleted;
+	}
+
+	/**
+	 * Instantáneas del sitio con vigencia anterior a `$before`, de número mayor que `$after`, en orden, como mucho `$limit`.
+	 *
+	 * @return int[]
+	 */
+	private static function snapshot_ids( int $before, int $after, int $limit ): array {
+		global $wpdb;
+		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
+			return array();
+		}
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT p.ID FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID WHERE p.post_type = 'revision' AND m.meta_key = %s AND CAST(m.meta_value AS SIGNED) > 0 AND CAST(m.meta_value AS SIGNED) < %d AND p.post_name NOT LIKE '%%-autosave-v1' AND p.ID > %d ORDER BY p.ID ASC LIMIT %d", self::SNAPSHOT_UNTIL, $before, $after, $limit ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return array_map( 'intval', (array) $ids );
 	}
 
 	/**
