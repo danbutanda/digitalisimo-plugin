@@ -1421,4 +1421,73 @@ $S::reconcile( $u8 );
 $GLOBALS['mp']['timeout'] = 9999; $S::reconcile( $u8, $eu8 - 12 * DAY_IN_SECONDS + 12 * DAY_IN_SECONDS ); $GLOBALS['mp']['timeout'] = 0;
 check( 'odd' === ( $S::troubles( $u8 )['main']['kind'] ?? '' ) && ! $S::fallback_of( $u8, 'main' ), 'Un problema de red después no pisa el «cobro que no cuadra»: no se le pide pagar al cliente cobrado' );
 
+// ── 27. Revisión final 9 ─────────────────────────────────────────────────────────────────────────────────────────
+// A: alta tardía (el periodo en curso se paga con enlace) y sin credenciales: ese periodo no se retiene.
+$a9 = buy( 72, 'tardia9.com' );
+$ea9 = time() + 7 * DAY_IN_SECONDS; $P::svc_set( $a9, array( 'expires' => $ea9, 'domain_expires' => $ea9 ) );
+$S::activate( $a9, array( 'main' => mp_token() ) );
+$late = (int) ( $S::sub( $a9, 'main' )['first_due'] ?? 0 ) > $ea9 + 2 * DAY_IN_SECONDS;
+no_token(); $GLOBALS['mails'] = array(); $GLOBALS['queue'] = array();
+$P::daily( time() );
+$notice9 = preg_grep( '/vence en/', subjects( 'ana@tardia9.com' ) );
+$GLOBALS['queue'] = array(); $P::daily( $ea9 + 9 * DAY_IN_SECONDS );
+with_token();
+check( $late && $notice9 && sus_of( $a9 ), 'A: con un alta tardía y sin credenciales, el periodo en curso (que no cobra Mercado Pago) recibe sus avisos con enlace y se suspende como siempre' );
+// B: Mercado Pago cobra, su renovación sigue en cola y el dueño registra el pago a mano: no se reembolsa solo.
+$b9 = buy( 72, 'manual-cola9.com' ); $S::activate( $b9, array( 'main' => mp_token() ) ); $idb9 = $S::sub( $b9, 'main' )['id']; $eb9 = (int) $P::svc( $b9, 'expires' );
+$apb9 = mp_ap( $idb9, 'approved', 'processed', null, $eb9 - 12 * DAY_IN_SECONDS );
+$GLOBALS['queue'] = array();
+$S::process_ap_id( $apb9 );
+$held_q = $GLOBALS['queue']; $GLOBALS['queue'] = array();
+$_POST = array(); $mb9 = $P::manual_payment( $b9, array( 'months' => 12, 'method' => 'transfer', 'key' => 'kb9' ) );
+$GLOBALS['queue'] = array_merge( $GLOBALS['queue'], $held_q );
+$GLOBALS['mp']['refunds'] = array(); $GLOBALS['mails'] = array();
+digi_run_queue( true, 300 );
+check( ! is_wp_error( $mb9 ) && ! in_array( (string) $GLOBALS['mp']['ap'][ $apb9 ]['payment']['id'], $GLOBALS['mp']['refunds'], true ) && near( (int) $P::svc( $b9, 'expires' ), strtotime( '+1 year', $eb9 ) ) && admin_mail( 'revisa un pago y un pago manual del mismo periodo: manual-cola9.com' ), 'B: si el periodo lo extendió un pago manual, el cobro automático del mismo periodo no se reembolsa solo: se avisa al dueño' );
+// C: con pasarela, una instalación que no es la que cobra: correo URGENTE diario, no ofrece altas ni promete cargos.
+$S::store( array( 'charger' => 'wc:fakepay', 'wc_tested' => 1 ) );
+$c9 = buy( 72, 'instalacion9.com' ); $S::activate( $c9, array( 'main' => '501' ) );
+$idf9 = function () { return 'otra-base-de-datos'; };
+add_filter( 'digitalisimo_hosting_install_id', $idf9 );
+$GLOBALS['mails'] = array(); delete_option( 'digitalisimo_hosting_mp_install_alert' );
+$S::daily(); $S::daily();
+$urg9 = array_values( array_filter( mails_to( 'admin@tienda.test' ), function ( $m ) { return false !== strpos( $m['subject'], 'la pasarela no está cobrando' ); } ) );
+$v9 = $S::view( $c9 ); $on9 = $S::on();
+$S::store( array( 'charger' => 'preapproval' ) );
+ob_start(); $S::settings_section(); $hs9 = ob_get_clean();
+$S::store( array( 'charger' => 'wc:fakepay' ) );
+remove_filter( 'digitalisimo_hosting_install_id', $idf9 );
+check( 1 === count( $urg9 ) && false !== strpos( $urg9[0]['subject'], 'URGENTE' ) && ! $on9 && false === strpos( $v9['billing_text'], 'Próximo cargo' ) && false !== strpos( $hs9, 'Esta instalación es la que cobra con la pasarela' ), 'C: si esta instalación no es la que cobra: correo URGENTE diario, sin altas nuevas, Mi cuenta no promete un cargo y la casilla aparece aunque el cobrador haya vuelto a Mercado Pago' );
+// D: con pasarela, el aviso anuncia el total real del pedido y la fecha correcta cuando la tarifa cambia con el pedido ya fijo.
+$d9 = buy( 72, 'tarifa9.com' ); $S::activate( $d9, array( 'main' => '501' ) );
+$ed9 = time() + 35 * DAY_IN_SECONDS; $P::svc_set( $d9, array( 'expires' => $ed9, 'domain_expires' => $ed9 ) ); setsub( $d9, 'main', array( 'first_due' => $ed9 ) );
+$od9 = $P::renewal_order( $d9 ); $tot9 = round( (float) $od9->get_total(), 2 );
+update_post_meta( 20, '_digitalisimo_precio_renovacion', '709' );
+$GLOBALS['mails'] = array();
+$S::store_cycle( $d9 );
+$S::pre_send( null, $od9, $d9, '30', 'hosting', $ed9 );
+update_post_meta( 20, '_digitalisimo_precio_renovacion', '509' );
+$chg9 = array_values( array_filter( mails_to( 'ana@tarifa9.com' ), function ( $m ) { return 0 === strpos( $m['subject'], 'Cambio en el monto' ); } ) );
+$nx9 = array_values( array_filter( mails_to( 'ana@tarifa9.com' ), function ( $m ) { return 0 === strpos( $m['subject'], 'Próximo cargo' ); } ) );
+check( $chg9 && false !== strpos( $chg9[0]['body'], 'el cargo de este periodo sigue siendo de ' . $S::money( $tot9 ) ) && $nx9 && false !== strpos( $nx9[0]['body'], $S::money( $tot9 ) ), 'D: con pasarela, si la tarifa cambia con el pedido del periodo ya fijo, el correo dice que este cargo sigue igual y el «Próximo cargo» anuncia el total real del pedido' );
+// La pasarela en su modo de prueba (sandbox): no se puede marcar «probada» y sigue sólo para administradores.
+$S::store( array( 'wc_tested' => 0 ) );
+$sbf = function () { return true; };
+add_filter( 'digitalisimo_hosting_gateway_sandbox', $sbf );
+$S::store( array( 'wc_tested' => 1 ) );
+ob_start(); $S::settings_section(); $hsb = ob_get_clean();
+$gate_sb = $S::test_gate();
+remove_filter( 'digitalisimo_hosting_gateway_sandbox', $sbf );
+check( $gate_sb && empty( $S::settings()['wc_tested']['fakepay'] ) && false !== strpos( $hsb, 'modo de prueba (sandbox)' ), 'Con la pasarela en su modo de prueba no se puede marcar como probada (sigue sólo para administradores) y los ajustes lo advierten' );
+$S::store( array( 'charger' => 'preapproval' ) ); with_token();
+// Con 401 sostenido también: el enlace al vencer y un recordatorio antes de suspender.
+$e9 = buy( 72, 'cuatrocientos-uno9.com' ); $S::activate( $e9, array( 'main' => mp_token() ) );
+$ee9 = time() - HOUR_IN_SECONDS; $P::svc_set( $e9, array( 'expires' => $ee9, 'domain_expires' => $ee9 ) ); setsub( $e9, 'main', array( 'first_due' => $ee9 ) );
+$GLOBALS['mp']['mode'] = 'auth'; $S::reconcile( $e9 ); $GLOBALS['mails'] = array(); $GLOBALS['queue'] = array();
+$P::daily( time() );
+$fb9 = $S::fallback_of( $e9, 'main' );
+$S::hold( false, $e9, (int) $fb9['at'] + 6 * DAY_IN_SECONDS );
+$GLOBALS['mp']['mode'] = ''; $S::store( array( 'unblock' => 1 ) );
+check( preg_grep( '/Paga tu renovación: cuatrocientos-uno9\.com/', subjects( 'ana@cuatrocientos-uno9.com' ) ) && preg_grep( '/Recordatorio: paga tu renovación: cuatrocientos-uno9\.com/', subjects( 'ana@cuatrocientos-uno9.com' ) ) && ! sus_of( $e9 ), 'Con un 401 sostenido, el enlace sale al vencer y hay un recordatorio antes de suspender (como sin credenciales)' );
+
 echo "OK: renovación automática con Mercado Pago ({$GLOBALS['checks']} comprobaciones)\n";
