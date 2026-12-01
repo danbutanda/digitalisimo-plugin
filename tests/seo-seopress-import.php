@@ -141,6 +141,11 @@ foreach ( array( 'https:///otro.test/x', 'http:/otro.test/x', 'https:\\\\otro.te
 	check( $sp::external( $odd, 'sitio.test' ), 'external() lo reconoce: ' . $odd );
 }
 check( ! $sp::external( '/local/', 'sitio.test' ) && ! $sp::external( 'https://SITIO.test/x', 'sitio.test' ), 'Rutas del sitio y el propio dominio no son externos.' );
+// Revisión 3: «//sitio.test/x» es del propio dominio: entra activa como ruta del sitio; «//otro.test» sigue sin importarse.
+check( ! $sp::external( '//sitio.test/x', 'sitio.test' ) && $sp::external( '//otro.test/x', 'sitio.test' ), 'Un destino relativo al protocolo se juzga por su host.' );
+$own = $rr( array( 'origin' => 'propio', 'to' => '//sitio.test/x/' ) );
+check( $own && 'active' === $own['status'] && '/x/' === $own['url_to'] && ! isset( $own['_note'] ), 'Un destino //sitio.test/x/ entra activo como /x/: ' . json_encode( $own ) );
+check( null === $rr( array( 'origin' => 'ajeno', 'to' => '//otro.test/x' ) ), 'Un destino //otro.test sigue sin importarse.' );
 check( 'redirect_logged_in' === $rr( array( 'origin' => 'a', 'to' => '/b/', 'logged' => 'only_logged_in' ) )['_note'] && 'active' === $rr( array( 'origin' => 'a', 'to' => '/b/', 'logged' => 'only_not_logged_in' ) )['status'] && 'active' === $rr( array( 'origin' => 'a', 'to' => '/b/', 'logged' => '' ) )['status'], 'Sólo para conectados: inactiva; para visitantes o sin estado (exacta): activa.' );
 check( 'redirect_stale' === $rr( array( 'origin' => 'a', 'to' => '/b/' ), array( 'serving' => false ) )['_note'], 'SEOPress PRO o su módulo apagados: inactiva y con nota.' );
 $gone = $rr( array( 'origin' => 'borrada', 'to' => 'algo', 'code' => 410 ) );

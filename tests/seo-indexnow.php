@@ -33,7 +33,13 @@ function wp_list_pluck( $list, $field ) { return array_map( function( $row ) use
 function is_wp_error( $x ) { return false; }
 function wp_remote_post( $url, $args ) { $GLOBALS['http'][] = array( $url, $args ); return array( 'code' => $GLOBALS['status'] ); }
 function wp_remote_retrieve_response_code( $response ) { return $response['code']; }
+function get_post_field( $field, $id ) { $p = $GLOBALS['posts'][ (int) $id ] ?? null; return $p ? (string) ( $p->$field ?? '' ) : ''; }
+function sanitize_title( $value ) { return strtolower( trim( preg_replace( '/[^a-z0-9]+/i', '-', (string) $value ), '-' ) ); }
+// Páginas técnicas o con shortcodes sin resolver que el sitio ya saca del índice (Index_Hygiene::auto_noindex).
+class Digitalisimo_Integrations_Index_Hygiene { public static function auto_noindex( $id ) { return in_array( (int) $id, $GLOBALS['hygiene'] ?? array(), true ); } }
 require __DIR__ . '/../digitalisimo-seo/includes/class-indexnow.php';
+// La misma decisión de noindex que el <head> (Digitalisimo_Integrations_SEO_Suite::post_noindex()).
+require __DIR__ . '/../digitalisimo-seo/includes/class-seo-suite.php';
 $in = Digitalisimo_Integrations_IndexNow::class;
 check( ! class_exists( 'Digitalisimo_AI', false ) && ! class_exists( 'Digitalisimo_Integrations_SEO_AI', false ), 'La prueba corre sin IA Tools ni SEO AI.' );
 
@@ -124,13 +130,30 @@ $post( 41 ); $in::on_delete( 41 );
 check( $before === count( $queue() ), 'Cerrado a buscadores: ni lo retirado se encola.' );
 $GLOBALS['opt']['blog_public'] = '1';
 
-// Revisión 2: «Slugs noindex» e «IDs noindex» del sitio también sacan un contenido del anuncio.
-// Como en el <head> (class-seo.php): sólo páginas; IDs separados por comas y slugs uno por línea.
-$GLOBALS['set']['noindex_page_ids'] = '42, 43';
+// Revisiones 2 y 3: lo que el <head> publica como noindex no se anuncia. Es la misma función que el <head>
+// (SEO_Suite::post_noindex(), class-seo-suite.php): «Slugs noindex» e «IDs noindex» en cualquier contenido singular (no
+// sólo páginas), la meta noindex propia y la lista antigua de robots, y las páginas que Index_Hygiene saca del índice.
+$GLOBALS['set']['noindex_page_ids'] = '42,43';
 $GLOBALS['set']['noindex_page_slugs'] = "otra\ngracias";
 $p44 = $post( 44, 'page' ); $p44->post_name = 'gracias';
-check( ! $in::announceable( $post( 42, 'page' ) ) && ! $in::announceable( $p44 ) && $in::announceable( $post( 45, 'page' ) ), 'Las páginas noindex por ID y por slug no se anuncian.' );
+$p46 = $post( 46, 'post' ); $p46->post_name = 'gracias';
+check( ! $in::announceable( $post( 42, 'page' ) ) && ! $in::announceable( $post( 43, 'post' ) ) && ! $in::announceable( $p44 ) && ! $in::announceable( $p46 ) && $in::announceable( $post( 45, 'page' ) ), 'Los noindex por ID y por slug no se anuncian, sea página o entrada.' );
 $GLOBALS['set']['noindex_page_ids'] = ''; $GLOBALS['set']['noindex_page_slugs'] = '';
+$GLOBALS['meta'][47]['digitalisimo_seo_robots'] = array( 'noindex' );
+$GLOBALS['hygiene'] = array( 48 );
+check( ! $in::announceable( $post( 47 ) ) && ! $in::announceable( $post( 48, 'page' ) ) && $in::announceable( $post( 49 ) ), 'La lista antigua de robots y las páginas que el sitio saca solo del índice tampoco.' );
+$GLOBALS['hygiene'] = array();
+
+// Revisión 3: si la regla del archivo de la clave se pierde mientras IndexNow está apagado (las reglas cambiaron), al
+// volver al escritorio se repara aunque esa clave ya se hubiera regenerado antes.
+$GLOBALS['set']['seo_ai_indexnow_key'] = 'otra456';
+$GLOBALS['opt']['rewrite_rules'] = array( '^llms\\.txt$' => 'index.php?digitalisimo_llms=1', 'otro/?$' => 'index.php?x=1' );
+$antes_regenerar = $GLOBALS['flushed'];
+$in::ensure_rewrite();
+check( $antes_regenerar + 1 === $GLOBALS['flushed'], 'Una regla perdida con las reglas cambiadas se vuelve a regenerar.' );
+$in::ensure_rewrite();
+check( $antes_regenerar + 1 === $GLOBALS['flushed'], 'Sin otro cambio en las reglas no se regenera de nuevo.' );
+$GLOBALS['set']['seo_ai_indexnow_key'] = 'clave123';
 
 
 // La pantalla de IndexNow y el envío ya no dependen de SEO AI.

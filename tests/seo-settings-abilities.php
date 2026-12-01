@@ -58,6 +58,7 @@ function get_post( $id ) {
 		51 => array( 'ID' => 51, 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_title' => 'logo grande' ),
 		10 => array( 'ID' => 10, 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Borrador' ),
 		11 => array( 'ID' => 11, 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Tienda' ),
+		12 => array( 'ID' => 12, 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Catálogo' ),
 	);
 	return isset( $posts[ (int) $id ] ) ? (object) $posts[ (int) $id ] : null;
 }
@@ -263,11 +264,27 @@ check( 1 === count( $shutdown ), 'Cambiar la tienda programa la regeneración al
 $GLOBALS['opt']['woocommerce_queue_flush_rewrite_rules'] = 'no';
 $GLOBALS['opt']['rewrite_rules'] = array( 'shop/?$' => 'index.php?post_type=product' );
 $GLOBALS['cache_deleted'] = array();
+$GLOBALS['actions'] = array();
 call_user_func( $shutdown[0][1] );
+check( in_array( 'digitalisimo_seo_settings_purged', $GLOBALS['actions'], true ), 'Revisión 3: tras borrar las reglas se vuelve a vaciar la caché de página (la de antes se llenaba con el slug viejo).' );
 check( 'yes' === $GLOBALS['opt']['woocommerce_queue_flush_rewrite_rules'] && ! isset( $GLOBALS['opt']['rewrite_rules'] ), 'Al final de la petición la cola vuelve a «yes» y las reglas guardadas se borran (se regeneran en la siguiente).' );
 check( in_array( 'options:alloptions', $GLOBALS['cache_deleted'], true ) && in_array( 'options:woocommerce_queue_flush_rewrite_rules', $GLOBALS['cache_deleted'], true ), 'Y la caché de objetos de esas opciones se vacía: ' . json_encode( $GLOBALS['cache_deleted'] ) );
 $arch = $r['shop_archive'] ?? array();
 check( 'tienda' === ( $arch['expected'] ?? '' ) && 'shop' === ( $arch['current'] ?? '' ) && false !== strpos( (string) ( $arch['message'] ?? '' ), '/shop/' ), 'La respuesta avisa que el archivo de productos sigue en el slug viejo: ' . json_encode( $arch, JSON_UNESCAPED_UNICODE ) );
+// Revisión 3: la comprobación real es get-settings, que mira si en las reglas guardadas está el archivo esperado.
+$GLOBALS['opt']['permalink_structure'] = '/%postname%/';
+$GLOBALS['opt']['rewrite_rules'] = array( 'shop/?$' => 'index.php?post_type=product' );
+$info = $A::get_settings()['groups']['store']['settings']['shop_page_id'];
+check( false !== strpos( (string) ( $info['problem'] ?? '' ), '/tienda/' ), 'get-settings avisa que las reglas guardadas aún no tienen /tienda/: ' . json_encode( $info, JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['opt']['rewrite_rules'] = array( 'tienda/?$' => 'index.php?post_type=product' );
+check( ! isset( $A::get_settings()['groups']['store']['settings']['shop_page_id']['problem'] ), 'Con /tienda/ en las reglas no hay aviso.' );
+// Sin archivo de productos registrado (sin WooCommerce o sin soporte), la respuesta no dice dónde queda.
+$GLOBALS['product_archive'] = '';
+$GLOBALS['hooks'] = array();
+$quiet = $A::update_settings( array( 'shop_page_id' => 12 ) );
+check( false === strpos( (string) ( $quiet['shop_archive']['message'] ?? '' ), 'queda en' ) && empty( $quiet['shop_archive']['pending'] ), 'Sin archivo registrado no se afirma dónde queda: ' . json_encode( $quiet['shop_archive'] ?? null, JSON_UNESCAPED_UNICODE ) );
+$A::revert_settings( array( 'change_id' => $quiet['change_id'] ) );
+unset( $GLOBALS['product_archive'] );
 $GLOBALS['hooks'] = array();
 $back = $A::revert_settings( array( 'change_id' => $r['change_id'] ) );
 check( '5925' === $GLOBALS['opt']['woocommerce_shop_page_id'], 'Y la deshace.' );
