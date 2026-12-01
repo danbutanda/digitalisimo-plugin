@@ -32,12 +32,23 @@ final class Runtime {
 		add_action( 'woocommerce_email_after_order_table', array( __CLASS__, 'email' ), 5, 4 );
 		add_action( 'woocommerce_order_details_after_order_table', array( __CLASS__, 'account' ), 5, 1 );
 		add_action( 'woocommerce_thankyou', array( __CLASS__, 'thankyou' ), 20, 1 );
+		// Suscripciones (el módulo o el original) copia las metas del pedido a la suscripción y a cada renovación: el código
+		// y la entrada son de ESTE pedido y no se copian.
+		add_filter( 'wc_subscriptions_object_data', array( __CLASS__, 'subscription_data' ), 10, 1 );
 		add_action( 'init', array( __CLASS__, 'image' ), 5 );
 		add_action( 'rest_api_init', array( __CLASS__, 'rest' ) );
 		add_shortcode( self::SHORTCODE, array( __CLASS__, 'scanner' ) );
 		if ( ! shortcode_exists( 'scan_barcode' ) ) {
 			add_shortcode( 'scan_barcode', array( __CLASS__, 'scanner' ) );
 		}
+	}
+
+	/** Quita el código y la entrada de lo que Suscripciones copia de un pedido a otro. */
+	public static function subscription_data( $data ) {
+		if ( is_array( $data ) ) {
+			unset( $data[ Codes::META ], $data[ Codes::CHECKED ] );
+		}
+		return $data;
 	}
 
 	/** Crea el código del pedido (si no tiene). Acepta el ID o el pedido. */
@@ -58,14 +69,40 @@ final class Runtime {
 		}
 		$settings = Codes::settings();
 		$label    = sprintf( ( 'qr' === $settings['type'] ? 'Código QR' : 'Código de barras' ) . ' del pedido %s', $order->get_order_number() );
-		$art      = $image
-			? '<img src="' . esc_url( Codes::image_url( $code ) ) . '" alt="' . esc_attr( $label ) . '" style="display:inline-block;border:0;max-width:100%;height:auto;margin:0" width="' . ( 'qr' === $settings['type'] ? 174 : 300 ) . '">'
-			: Image::svg( $code, $settings['type'], $settings['foreground'], $settings['background'], $label );
+		$art      = '';
+		// Un código heredado que no se puede dibujar (acentos, muy largo) se muestra sólo como texto.
+		if ( self::drawable( $code, $settings['type'] ) ) {
+			$art = $image
+				? '<img src="' . esc_url( Codes::image_url( $code ) ) . '" alt="' . esc_attr( $label ) . '" style="display:inline-block;border:0;max-width:100%;height:auto;margin:0" width="' . ( 'qr' === $settings['type'] ? 174 : 300 ) . '">'
+				: self::svg( $code, $settings, $label );
+		}
 		return '<div class="digitalisimo-store-code" style="text-align:center;margin:16px 0;padding:12px;background:' . esc_attr( $settings['background'] ) . '">'
 			. '<p style="margin:0 0 8px;font-weight:600">' . esc_html__( 'Tu código del pedido', 'digitalisimo-store' ) . '</p>'
 			. $art
 			. '<p style="margin:8px 0 0;font-family:monospace;font-size:16px;letter-spacing:2px;color:' . esc_attr( $settings['foreground'] ) . '">' . esc_html( $code ) . '</p>'
 			. '<p style="margin:4px 0 0;font-size:13px">' . esc_html__( 'Muéstralo al recoger tu pedido o al entrar.', 'digitalisimo-store' ) . '</p></div>';
+	}
+
+	/** ¿Se puede dibujar este código? (y la imagen, que sólo responde a códigos limpios). */
+	public static function drawable( $code, $type ) {
+		if ( Codes::clean( $code ) !== $code ) {
+			return false;
+		}
+		try {
+			Image::grid( $code, $type );
+			return true;
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+	}
+
+	/** SVG del código, o '' si no se puede dibujar. */
+	public static function svg( $code, array $settings, $label ) {
+		try {
+			return Image::svg( $code, $settings['type'], $settings['foreground'], $settings['background'], $label );
+		} catch ( \Throwable $e ) {
+			return '';
+		}
 	}
 
 	/**
@@ -92,7 +129,7 @@ final class Runtime {
 
 	/** Mi cuenta → Ver pedido (y la página de gracias clásica, que usa el mismo detalle). */
 	public static function account( $order ) {
-		if ( ! is_object( $order ) || ! Codes::settings()['account'] || ! Codes::visible( $order ) || in_array( (int) $order->get_id(), self::$shown, true ) ) {
+		if ( ! is_object( $order ) || ! Codes::settings()['account'] || ! Codes::visible( $order ) || in_array( (int) $order->get_id(), self::$shown, true ) || ! Codes::viewer_owns( $order ) ) {
 			return;
 		}
 		self::$shown[] = (int) $order->get_id();
@@ -120,12 +157,14 @@ final class Runtime {
 	public static function image_status( $code ) {
 		$ip     = isset( $_SERVER['REMOTE_ADDR'] ) ? (string) wp_unslash( $_SERVER['REMOTE_ADDR'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sólo se usa su huella.
 		$key    = 'digitalisimo_store_code_misses_' . md5( $ip );
+		// Un código que existe responde siempre (los clientes detrás del mismo proxy no se bloquean entre sí): sólo los
+		// intentos fallidos cuentan, y tras muchos, los inexistentes reciben 429.
+		if ( '' !== $code && Codes::find_order( $code ) ) {
+			return 200;
+		}
 		$misses = (int) get_transient( $key );
 		if ( $misses >= self::MAX_MISSES ) {
 			return 429;
-		}
-		if ( '' !== $code && Codes::find_order( $code ) ) {
-			return 200;
 		}
 		set_transient( $key, $misses + 1, 10 * MINUTE_IN_SECONDS );
 		return 404;
@@ -144,7 +183,12 @@ final class Runtime {
 			exit;
 		}
 		$settings = Codes::settings();
-		$png      = Image::png( $code, $settings['type'], $settings['foreground'], $settings['background'] );
+		try {
+			$png = Image::png( $code, $settings['type'], $settings['foreground'], $settings['background'] );
+		} catch ( \Throwable $e ) {
+			status_header( 404 );
+			exit;
+		}
 		if ( ! headers_sent() ) {
 			header( 'Content-Type: image/png' );
 			header( 'Content-Length: ' . strlen( $png ) );

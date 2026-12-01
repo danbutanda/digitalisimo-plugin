@@ -100,7 +100,7 @@ final class Admin {
 			return;
 		}
 		$settings = Codes::settings();
-		echo '<div style="text-align:center">' . Image::svg( $code, $settings['type'], $settings['foreground'], $settings['background'], 'Código del pedido' ) . '<p style="font-family:monospace;font-size:14px">' . esc_html( $code ) . '</p></div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- SVG armado y escapado en Image.
+		echo '<div style="text-align:center">' . Runtime::svg( $code, $settings, 'Código del pedido' ) . '<p style="font-family:monospace;font-size:14px">' . esc_html( $code ) . '</p></div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- SVG armado y escapado en Image.
 		$checked = (string) $order->get_meta( Codes::CHECKED );
 		wp_nonce_field( self::NONCE, self::NONCE );
 		echo '<p><label for="digi-code-checked">' . esc_html__( 'Entrada', 'digitalisimo-store' ) . '</label><br><select id="digi-code-checked" name="digitalisimo_code_checked">';

@@ -31,13 +31,17 @@ final class Api {
 				return new \WP_Error( 'digitalisimo_store_codes_order', 'No existe ese pedido.', array( 'status' => 404 ) );
 			}
 			if ( 'lookup' === $action ) {
-				$code = Codes::ensure( $order );
+				// Simulación: sólo lee (no crea el código si todavía no tiene).
+				$code = $dry ? (string) $order->get_meta( Codes::META ) : Codes::ensure( $order );
+				if ( $dry ) {
+					return array( 'ok' => true, 'dry_run' => true, 'action' => 'lookup', 'result' => 'found', 'code' => $code, 'visible_to_customer' => Codes::visible( $order ), 'order' => Codes::summary( $order ) );
+				}
 				return array( 'ok' => true, 'action' => 'lookup', 'result' => 'found', 'code' => $code, 'visible_to_customer' => Codes::visible( $order ), 'order' => Codes::summary( $order ) );
 			}
 			if ( 'regenerate' === $action ) {
 				return self::regenerate( $order, ! empty( $input['confirm'] ), $dry );
 			}
-			$code = Codes::ensure( $order );
+			$code = $dry ? (string) $order->get_meta( Codes::META ) : Codes::ensure( $order );
 		}
 		if ( 'regenerate' === $action ) {
 			$order_id = Codes::find_order( $code );

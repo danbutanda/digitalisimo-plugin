@@ -172,10 +172,17 @@ final class Codes {
 			return '';
 		}
 		$code = (string) $order->get_meta( self::META );
+		$id   = (int) $order->get_id();
 		if ( '' !== $code ) {
-			return $code;
+			// Una renovación o un pedido copiado de otro puede traer el código de ese otro (Suscripciones copia las metas):
+			// el pedido más viejo lo conserva y éste recibe uno propio.
+			$shared = self::find_orders( $code );
+			if ( count( $shared ) < 2 || min( $shared ) === $id || ! in_array( $id, $shared, true ) ) {
+				return $code;
+			}
+			$fresh = self::regenerate( $order, false );
+			return is_wp_error( $fresh ) ? $code : $fresh;
 		}
-		$id    = (int) $order->get_id();
 		$token = Lock::acquire( 'code_' . $id, 30 );
 		if ( '' === $token ) {
 			return '';
@@ -203,7 +210,7 @@ final class Codes {
 	 * @param \WC_Order $order Pedido.
 	 * @return string|\WP_Error
 	 */
-	public static function regenerate( $order ) {
+	public static function regenerate( $order, $note = true ) {
 		$id    = (int) $order->get_id();
 		$token = Lock::acquire( 'code_' . $id, 30 );
 		if ( '' === $token ) {
@@ -215,10 +222,22 @@ final class Codes {
 		$order->update_meta_data( self::META, $code );
 		$order->save_meta_data();
 		if ( method_exists( $order, 'add_order_note' ) ) {
-			$order->add_order_note( 'Se cambió el código del pedido: el anterior ya no sirve.' );
+			$order->add_order_note( $note ? 'Se cambió el código del pedido: el anterior ya no sirve.' : 'El pedido traía el código de otro pedido (copiado de una suscripción): recibió uno propio.' );
 		}
 		Lock::release( 'code_' . $id, $token );
 		return $code;
+	}
+
+	/**
+	 * ¿Es esta persona quien hizo el pedido? Su dueño con sesión, o quien llega con la clave del pedido (la página de
+	 * gracias). La página de rastreo (sólo número y correo) no basta: el código abre la puerta.
+	 */
+	public static function viewer_owns( $order ) {
+		if ( function_exists( 'is_user_logged_in' ) && is_user_logged_in() && method_exists( $order, 'get_customer_id' ) && (int) $order->get_customer_id() > 0 && (int) $order->get_customer_id() === (int) get_current_user_id() ) {
+			return true;
+		}
+		$key = isset( $_GET['key'] ) && is_string( $_GET['key'] ) ? (string) wp_unslash( $_GET['key'] ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sólo se compara.
+		return '' !== $key && method_exists( $order, 'get_order_key' ) && hash_equals( (string) $order->get_order_key(), $key );
 	}
 
 	/** ¿Puede el cliente ver su código? (pagado, o siempre si el dueño lo eligió). */
@@ -311,6 +330,7 @@ final class Codes {
 			'customer'     => trim( $order->get_billing_first_name() . ' ' . ( '' !== $last ? ( function_exists( 'mb_substr' ) ? mb_substr( $last, 0, 1 ) : substr( $last, 0, 1 ) ) . '.' : '' ) ),
 			'items'        => $items,
 			'checked_in'   => 'yes' === $checked ? 'dentro' : ( 'no' === $checked ? 'salió' : 'sin registrar' ),
+			'payment'      => method_exists( $order, 'get_payment_method_title' ) ? wp_strip_all_tags( (string) $order->get_payment_method_title() ) : '',
 		);
 	}
 
