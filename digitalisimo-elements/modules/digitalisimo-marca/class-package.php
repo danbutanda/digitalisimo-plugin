@@ -204,6 +204,7 @@ final class Package {
 		add_action( 'admin_notices', array( __CLASS__, 'notice' ) );
 		add_action( 'network_admin_notices', array( __CLASS__, 'notice' ) );
 		add_filter( 'site_status_tests', array( __CLASS__, 'health_tests' ) );
+		add_action( 'rest_api_init', array( __CLASS__, 'rest_routes' ) );
 		add_filter( 'plugins_url', array( __CLASS__, 'plugins_url' ), 1, 3 );
 		add_filter( 'style_loader_src', array( __CLASS__, 'asset_src' ), 1 );
 		add_filter( 'script_loader_src', array( __CLASS__, 'asset_src' ), 1 );
@@ -317,7 +318,9 @@ final class Package {
 		'js'   => array( 'motor/assets/js/frontend.min.js', '#javascript|ecmascript#i' ),
 		'css'  => array( 'motor/assets/css/frontend.min.css', '#text/css#i' ),
 		'svg'  => array( 'motor/assets/shapes/', '#image/svg\+xml#i' ),
-		'json' => array( 'motor/assets/', '#json#i' ),
+		// Un JSON lo pide el front con fetch y lo lee sea cual sea su tipo: también vale `text/plain` (Apache sin el tipo
+		// de .json). Una página de error con 200 (`text/html`), no.
+		'json' => array( 'motor/assets/', '#json|text/plain#i' ),
 	);
 
 	/**
@@ -355,12 +358,25 @@ final class Package {
 			if ( 200 !== $code ) {
 				continue; // 5xx, redirección: no se sabe.
 			}
-			$type = function_exists( 'wp_remote_retrieve_header' ) ? (string) wp_remote_retrieve_header( $res, 'content-type' ) : '';
+			$type = function_exists( 'wp_remote_retrieve_header' ) ? self::last_header( wp_remote_retrieve_header( $res, 'content-type' ) ) : '';
 			if ( '' !== $type && ! preg_match( self::HTTP_PROBES[ $ext ][1], $type ) ) {
 				return 'tipo ' . $type . ' en ' . $rel;
 			}
 		}
 		return '';
+	}
+
+	/**
+	 * Una cabecera de `wp_remote_retrieve_header()`: con la cabecera repetida es una lista, y el navegador se queda con la
+	 * última.
+	 *
+	 * @param mixed $value
+	 */
+	private static function last_header( $value ): string {
+		if ( is_array( $value ) ) {
+			$value = array() === $value ? '' : end( $value );
+		}
+		return is_scalar( $value ) ? trim( (string) $value ) : '';
 	}
 
 	/** Despliega si no hay un fallo reciente (espera creciente). `cerrojo`: otra petición lo está haciendo. */
@@ -522,9 +538,30 @@ final class Package {
 	/** @var bool ¿ya empezó el búfer de esta petición? (guarda de reentrada) */
 	private static $buffer = false;
 
-	/** `elementor/frontend/the_content`: las URL del contenido pintado (la de la imagen de relleno guardada, etc.). */
+	/**
+	 * `elementor/frontend/the_content`: las URL del contenido pintado (la de la imagen de relleno guardada, etc.). Menos
+	 * dentro del transformador de componentes (revisión breve de la ronda 3): lo que pinta un componente va a la caché de
+	 * elementos (`_elementor_element_cache`, 24 h) y la carpeta `base-<versión>` se borra al actualizar; el filtro del
+	 * documento entero (`Frontend::get_builder_content()`) corre después sobre todo, también lo que sale de esa caché.
+	 */
 	public static function off_content( $content ) {
-		return is_string( $content ) && 'off' === self::mode() && ! ( function_exists( 'is_admin' ) && is_admin() ) ? self::off_text( $content ) : $content;
+		if ( ! is_string( $content ) || 'off' !== self::mode() || ( function_exists( 'is_admin' ) && is_admin() ) || self::in_component() ) {
+			return $content;
+		}
+		return self::off_text( $content );
+	}
+
+	/** Clase del núcleo que pinta un componente y pasa su HTML por `elementor/frontend/the_content`. */
+	const COMPONENT_TRANSFORMER = 'Elementor\\Modules\\Components\\Transformers\\Component_Instance_Transformer';
+
+	/** ¿Llega el filtro desde el transformador de componentes? (unos pocos marcos: el filtro, `apply_filters` y él) */
+	private static function in_component(): bool {
+		foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 8 ) as $frame ) { // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace
+			if ( isset( $frame['class'] ) && self::COMPONENT_TRANSFORMER === ltrim( (string) $frame['class'], '\\' ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** `elementor/frontend/assets_url`: la carpeta de los originales (copia desplegada o por PHP). */
@@ -933,6 +970,24 @@ final class Package {
 			return $url;
 		}
 		return $stream ? self::stream_url( 'p/' . $rel ) . str_replace( '?', '&', $query ) : $base . '/p/' . $rel . $query;
+	}
+
+	/**
+	 * La redirección de una URL del plugin Elementor (`Digitalisimo_Elements_Core::redirect_old_asset()`), ya pasada a la
+	 * ruta del núcleo incluido (`…/motor/<archivo>`): si el paquete transformado cambió ese archivo (o lo publicó con otro
+	 * nombre), la URL que le toca según el modo (`map_url()`: con la marca apagada, su original en la copia desplegada o
+	 * por PHP; encendida, el nombre publicado), para un 302. El 301 de siempre llevaba a la copia transformada con la marca
+	 * apagada, y se queda en las cachés del navegador y de los CDN (revisión breve de la ronda 3). '' si no cambió, si no
+	 * se publica o con el paquete de siempre: el 301 de siempre.
+	 */
+	public static function old_asset_url( string $path ): string {
+		$mark = '/plugins/' . basename( self::plugin_dir() ) . '/motor/';
+		$pos  = strpos( $path, $mark );
+		if ( '' === self::mode() || false === $pos ) {
+			return '';
+		}
+		$rel = 'motor/' . substr( $path, $pos + strlen( $mark ) );
+		return self::changed( $rel ) && null !== self::index()[ $rel ] ? self::map_url( $path ) : '';
 	}
 
 	/** Traducciones JSON de scripts del núcleo: el paquete las publica renombradas (`dg-<idioma>-<md5>.json`). */
@@ -1548,15 +1603,43 @@ final class Package {
 		}
 	}
 
-	/** «Salud del sitio»: los originales desplegados y la huella del paquete. */
+	/** Ruta REST de la prueba de «Salud del sitio» (`digitalisimo-elements/v1` + esto). */
+	const HEALTH_ROUTE = '/salud-archivos';
+
+	/**
+	 * «Salud del sitio»: los originales desplegados y la huella del paquete. Prueba asíncrona por REST (revisión breve de
+	 * la ronda 3): sin la copia desplegada pide un archivo por HTTP (`ajax_check()`, hasta 5 s) y la huella puede leer
+	 * todo el paquete, así que no se corre al cargar la pantalla. `async_direct_test` la corre de una vez (WP-CLI).
+	 */
 	public static function health_tests( $tests ) {
 		if ( is_array( $tests ) ) {
-			$tests['direct']['digitalisimo_elements_marca_paquete'] = array(
-				'label' => 'Archivos del constructor de DIGITALÍSIMO Elements',
-				'test'  => array( __CLASS__, 'health' ),
+			$url = function_exists( 'rest_url' ) ? rest_url( 'digitalisimo-elements/v1' . self::HEALTH_ROUTE ) : '';
+			$tests['async']['digitalisimo_elements_marca_paquete'] = array(
+				'label'             => 'Archivos del constructor de DIGITALÍSIMO Elements',
+				'test'              => $url,
+				'has_rest'          => true,
+				'async_direct_test' => array( __CLASS__, 'health' ),
 			);
 		}
 		return $tests;
+	}
+
+	/** `rest_api_init`: la ruta de la prueba, sólo para quien puede ver «Salud del sitio». */
+	public static function rest_routes(): void {
+		if ( ! function_exists( 'register_rest_route' ) ) {
+			return;
+		}
+		register_rest_route(
+			'digitalisimo-elements/v1',
+			self::HEALTH_ROUTE,
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( __CLASS__, 'health' ),
+				'permission_callback' => static function () {
+					return function_exists( 'current_user_can' ) && current_user_can( 'view_site_health_checks' );
+				},
+			)
+		);
 	}
 
 	/** @return array resultado de «Salud del sitio» */

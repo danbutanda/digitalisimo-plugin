@@ -253,6 +253,11 @@ return array(
 		array( 'a', 'admin_post_digitalisimo_seo_rankmath_import', 'handle_start', 10, 1, '**' ),
 		array( 'a', 'admin_post_digitalisimo_seo_rankmath_import_network', 'handle_network', 10, 1, '**' ),
 	) ),
+	'Digitalisimo_Integrations_Yoast_Import' => array( 'hooks' => array(
+		array( 'a', 'digitalisimo_seo_yoast_batch', 'run_batch', 10, 1, '**' ),
+		array( 'a', 'admin_post_digitalisimo_seo_yoast_import', 'handle_start', 10, 1, '**' ),
+		array( 'a', 'admin_post_digitalisimo_seo_yoast_import_network', 'handle_network', 10, 1, '**' ),
+	) ),
 	'Digitalisimo_Integrations_Links' => array( 'hooks' => array(
 		array( 'a', 'admin_init', 'admin_init', 10, 1, '**' ),
 		array( 'a', 'wp_after_insert_post', 'after_save', 20, 4, '**' ),

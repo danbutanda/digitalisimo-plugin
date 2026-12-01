@@ -9,7 +9,7 @@
  * petición que empieza con él activo, como en un sitio real.
  */
 if ( '' === (string) ( $argv[1] ?? '' ) ) {
-	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
+	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_file_edit', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit', 'theme_porto_child_file_edit_nocaps', 'theme_porto_child_php_off', 'theme_porto_old_baseline', 'theme_porto_footer_lost', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
 	$failed    = 0;
 	foreach ( $scenarios as $scenario ) {
 		$out = array();
@@ -92,7 +92,7 @@ function is_main_site() { return 1 === blog(); }
 function get_main_site_id() { return 1; }
 function get_current_blog_id() { return blog(); }
 function get_current_user_id() { return 1; }
-function current_user_can( $cap ) { return true; }
+function current_user_can( $cap ) { return ! in_array( $cap, (array) ( $GLOBALS['t']['no_caps'] ?? array() ), true ); }
 function is_super_admin() { return true; }
 function wp_generate_password( $n = 12, $s = true ) { return substr( bin2hex( random_bytes( 16 ) ), 0, $n ); }
 function apply_filters( $tag, $value, ...$args ) {
@@ -132,7 +132,7 @@ function wp_using_ext_object_cache() { return ! empty( $GLOBALS['t']['ext_cache'
 /** Lo que la caché de objetos tiene en `alloptions` (aquí, las opciones del sitio en curso). */
 function wp_load_alloptions() { return $GLOBALS['t']['options'][ blog() ] ?? array(); }
 function home_url( $path = '' ) { return 'http://example.test' . ( 1 === blog() ? '' : '/dos' ) . $path; }
-function get_posts( $args ) { return array( 10 ); }
+function get_posts( $args ) { return 'product' === ( $args['post_type'] ?? '' ) ? array( 11 ) : array( 10 ); }
 function get_permalink( $id ) { return is_object( $id ) ? home_url( '/' . $id->post_name . '/' ) : home_url( $GLOBALS['t']['permalinks'][ (int) $id ] ?? '/sobre/' ); }
 /** Autores por slug (`authors`: slug => ID) para author-<nombre>.php. */
 function get_user_by( $field, $value ) { $id = 'id' === $field ? (int) $value : (int) ( $GLOBALS['t']['authors'][ $value ] ?? 0 ); return $id ? (object) array( 'ID' => $id ) : false; }
@@ -147,7 +147,7 @@ function get_post_meta( $id, $key = '', $single = false ) { return $GLOBALS['t']
 function wp_get_custom_css( $stylesheet = '' ) { return (string) ( $GLOBALS['t']['custom_css'][ '' === $stylesheet ? get_stylesheet() : $stylesheet ] ?? '' ); }
 function wp_update_custom_css_post( $css, $args = array() ) { $GLOBALS['t']['custom_css'][ get_stylesheet() ] = (string) $css; $GLOBALS['t']['log'][] = 'custom_css:' . get_stylesheet(); return (object) array( 'ID' => 9 ); }
 function post_type_exists( $type ) { return in_array( $type, array( 'post', 'page' ), true ) || in_array( $type, (array) ( $GLOBALS['t']['post_types'] ?? array() ), true ); }
-function add_query_arg( $k, $v, $url ) { return $url; }
+function add_query_arg( $k, $v = null, $url = null ) { return is_array( $k ) ? $v . ( false === strpos( (string) $v, '?' ) ? '?' : '&' ) . http_build_query( $k ) : $url; }
 function wp_strip_all_tags( $s ) { return strip_tags( (string) $s ); }
 function esc_html( $s ) { return htmlspecialchars( (string) $s, ENT_QUOTES ); }
 function esc_attr( $s ) { return esc_html( $s ); }
@@ -681,7 +681,7 @@ function tools_installed( $version = '1.0.40', $old = true ) {
 	$GLOBALS['t']['plugins'][ Full::TOOLS_FILE ]['Version'] = $version;
 	$old ? tools_here() : tools_auto();
 }
-$page = '<html><head><title>T</title></head><body><header>Vivero Las Flores</header><main>Plantas de interior, macetas artesanales y envíos a toda la ciudad cada semana</main><footer>Contacto y horarios</footer></body></html>';
+$page = '<html><head><title>T</title></head><body><header>Vivero Las Flores</header><main>Plantas de interior, macetas artesanales y envíos a toda la ciudad cada semana</main><footer>Contacto, horarios y sucursales del vivero</footer></body></html>';
 /**
  * La portada de cada sitio (el 2 vive en /dos): enlaza la hoja del tema activo de ese sitio. Modos: `break` (error con el
  * tema propio), `maintenance` (todas las URL dan la misma página), `cached` (siempre el HTML de antes, con Hello) y
@@ -736,6 +736,16 @@ Front::$fetcher = static function ( $url ) use ( $page ) {
 	}
 	if ( ! empty( $GLOBALS['t']['fatal_text'] ) && false === strpos( $url, 'sobre' ) ) {
 		$page = str_replace( '<main>', '<main>Cómo arreglar un Fatal error en WordPress. ', $page ); // Una entrada, no un error.
+	}
+	if ( ! empty( $GLOBALS['t']['minified'] ) ) {
+		// HTML minificado: cada palabra del contenido en su propia etiqueta, sin espacios entre ellas.
+		$page = (string) preg_replace_callback( '#<main>(.*?)</main>#', static function ( $m ) {
+			return '<main><span>' . str_replace( ' ', '</span><span>', $m[1] ) . '</span></main>';
+		}, $page );
+	}
+	if ( ! empty( $GLOBALS['t']['footer_lost'] ) && 'digitalisimo-theme' === $theme ) {
+		// El pie que pinta el tema propio ya no es el de Porto (sólo queda «Contacto»): el resto de la página sigue igual.
+		$page = str_replace( '<footer>Contacto, horarios y sucursales del vivero</footer>', '<footer>Contacto</footer>', $page );
 	}
 	$body = ! empty( $GLOBALS['t']['changed'] ) ? str_replace( 'Plantas de interior, macetas artesanales y envíos a toda la ciudad cada semana', 'Página distinta con otro contenido completamente nuevo y ajeno', $page ) : $page;
 	// Cada página tiene además su propio texto (si no, todas iguales parecerían una página de mantenimiento).
@@ -958,6 +968,49 @@ switch ( $scenario ) {
 		check( true === Front::compare_styles( $gf_before, $porto_after, 'porto' )[0], 'Desde Porto, las fuentes del kit de antes (Roboto de Elementor) se esperan fuera: el kit toma las de Porto al cambiar (staging, 2026-11-30).' );
 		check( false === Front::compare_styles( $gf_before, $porto_after )[0], 'Desde Hello, una fuente del kit que falta sigue contando.' );
 		check( true === Front::compare_styles( $porto_before, $porto_after, 'porto:porto-child' )[0], 'Desde Porto (y su hijo), sus hojas y bloques se esperan fuera: ' . Front::compare_styles( $porto_before, $porto_after, 'porto:porto-child' )[1] );
+		// Ficha de producto (staging de una tienda con Porto, 2026-11-30): los relacionados cambian en cada visita y daban 79 %.
+		$card    = static function ( $names ) {
+			return '<ul class="products">' . implode( '', array_map( static function ( $n ) { return '<li class="product"><h2>' . $n . '</h2><div class="star-rating"></div></li>'; }, $names ) ) . '</ul>';
+		};
+		$prod_a  = '<html><body><main><h1>Bomba sumergible inoxidable</h1><p>Caudal alto para cisternas profundas y pozos</p><div class="related products"><div class="x"><h2>Relacionados</h2>' . $card( array( 'Tinaco negro', 'Llave esfera', 'Codo cobre', 'Tubo galvanizado', 'Malla sombra' ) ) . '</div></div><section class="up-sells upsells products">' . $card( array( 'Filtro arena' ) ) . '</section></main><footer id="footer" class="footer"><p>Ferretería abierta siete días</p><footer class="quote">Cita interna</footer><p>Envíos nacionales garantizados</p></footer></body></html>';
+		$prod_b  = str_replace( array( 'Tinaco negro', 'Llave esfera', 'Codo cobre', 'Tubo galvanizado', 'Malla sombra', 'Filtro arena' ), array( 'Cemento gris', 'Varilla corrugada', 'Pintura vinílica', 'Brocha ancha', 'Taladro percutor', 'Lija agua' ), $prod_a );
+		check( true === Front::compare( Front::fingerprint( 200, $prod_a ), Front::fingerprint( 200, $prod_b, 0 ) )[0] && false === strpos( Front::drop_random( $prod_a ), 'Tinaco' ) && false !== strpos( Front::drop_random( $prod_a ), 'Caudal alto' ), 'Relacionados y ventas dirigidas al azar no cuentan; lo demás de la ficha sí.' );
+		$foot_a = Front::fingerprint( 200, $prod_a );
+		check( array( 'abierta', 'cita', 'días', 'envíos', 'ferretería', 'garantizados', 'interna', 'nacionales', 'siete' ) === ( static function ( $w ) { sort( $w ); return $w; } )( $foot_a['footer'] ), 'El pie del sitio es el <footer id="footer"> entero (con un <footer> de dentro): ' . implode( ' ', $foot_a['footer'] ) );
+		$foot_b = Front::fingerprint( 200, str_replace( '<footer id="footer" class="footer"><p>Ferretería abierta siete días</p>', '<footer data-elementor-type="footer" class="elementor elementor-102 elementor-location-footer"><p>Ferretería</p>', $prod_a ), 0 );
+		check( false === Front::compare_footer( $foot_a, $foot_b )[0] && false !== strpos( Front::compare_footer( $foot_a, $foot_b )[1], 'pie de página' ) && true === Front::compare( $foot_a, $foot_b )[0], 'Un pie que pierde texto falla aunque la página entera pase: ' . Front::compare_footer( $foot_a, $foot_b )[1] );
+		check( true === Front::compare_footer( $foot_a, Front::fingerprint( 200, str_replace( '<footer id="footer" class="footer">', '<footer class="elementor elementor-102 elementor-location-footer">', $prod_a ), 0 ) )[0], 'El mismo texto en el pie del Theme Builder pasa.' );
+		check( null === Front::compare_footer( Front::fingerprint( 200, '<body><main>Hola mundo</main></body>' ), $foot_b )[0], 'Sin pie antes, no se compara.' );
+		// Revisión crítica (2026-11-30): `data-id="footer"` no es el pie; un bloque de relacionados sin cierre no se lleva el
+		// resto de la página; en una red, la tienda y la ficha salen de las opciones del sitio conmutado, por id.
+		$dataid = Front::fingerprint( 200, '<body><div data-id="footer"><p>Menú lateral fijo</p></div><main>Contenido</main><footer class="site-footer"><p>Pie verdadero aquí</p></footer></body>' );
+		$w      = $dataid['footer'];
+		sort( $w );
+		check( array( 'aquí', 'pie', 'verdadero' ) === $w, 'data-id="footer" no es el pie: ' . implode( ' ', $w ) );
+		$cut = Front::drop_random( '<main><p>Antes del bloque</p><div class="related products"><p>Relacionado' );
+		check( false !== strpos( $cut, 'Antes del bloque' ) && false !== strpos( Front::drop_random( '<div class="related products"><p>Sin cierre</p><p>Lo demás de la ficha</p>' ), 'Lo demás de la ficha' ), 'Un bloque de relacionados sin cierre se deja: nunca se descarta el resto.' );
+		if ( ! function_exists( 'ms_is_switched' ) ) {
+			function ms_is_switched() { return ! empty( $GLOBALS['t']['ms_switched'] ); }
+		}
+		update_option( 'woocommerce_shop_page_id', 7 );
+		update_option( 'active_plugins', array( 'woocommerce/woocommerce.php' ) );
+		$GLOBALS['t']['ms_switched'] = true;
+		$net_urls                    = Front::store_urls();
+		$GLOBALS['t']['ms_switched'] = false;
+		update_option( 'active_plugins', array() );
+		check( array( 'http://example.test/?page_id=7', 'http://example.test/?post_type=product&p=11' ) === $net_urls, 'En una red (sitio conmutado), la tienda y la ficha por id, desde las opciones de ese sitio: ' . implode( ', ', $net_urls ) );
+		check( array() === Front::store_urls(), 'Sin WooCommerce activo en ese sitio, ni tienda ni ficha.' );
+		// El formato de la huella: una referencia sin `v` se compara con su regla (HTML minificado: 77 % falso).
+		$mini   = '<body><main><span>Bombas</span><span>sumergibles</span><span>filtros</span><span>arena</span><span>clorantes</span></main><p>Envío gratis nacional</p></body>';
+		$old_fp = Front::fingerprint( 200, $mini, 400, 1 );
+		check( 1 === Front::format( $old_fp ) && 2 === Front::format( Front::fingerprint( 200, $mini ) ) && ! isset( $old_fp['footer'] ), 'La huella lleva su formato; la de la regla anterior no tiene pie.' );
+		check( true === Front::compare( $old_fp, Front::fingerprint( 200, $mini, 0, Front::format( $old_fp ) ) )[0] && false === Front::compare( $old_fp, Front::fingerprint( 200, $mini, 0 ) )[0], 'Con la regla de la referencia responde igual; con la de ahora daría un falso «no responde igual».' );
+		// El pie clásico de Porto es un <div id="footer"> (footer/footer_N.php), no un <footer> (revisión crítica, 2026-11-30).
+		$classic = Front::fingerprint( 200, '<body><main><article><footer class="entry-footer">Publicado ayer</footer></article></main><div class="footer-wrapper"><div id="footer" class="footer footer-1"><div class="container"><div class="row"><p>Horario lunes sábado</p></div></div><div class="footer-bottom"><p>Derechos reservados ferretería</p></div></div></div><div class="panel-overlay">Menú móvil</div></body>' );
+		$w = $classic['footer'];
+		sort( $w );
+		check( array( 'derechos', 'ferretería', 'horario', 'lunes', 'reservados', 'sábado' ) === $w, 'Pie clásico de Porto: el <div id="footer"> entero, sin el <footer> de la entrada ni lo de después: ' . implode( ' ', $w ) );
+		check( true === Front::compare_footer( $classic, Front::fingerprint( 200, '<body><main>x</main><footer data-elementor-type="footer" class="elementor elementor-9 elementor-location-footer"><div class="e-con"><p>Horario lunes sábado</p><p>Derechos reservados ferretería</p></div></footer></body>', 0 ) )[0], 'Del pie clásico de Porto a la plantilla de pie de Elements con el mismo texto: pasa.' );
 		$porto_lost   = Front::fingerprint( 200, str_replace( 'elementor-post-5-css', 'x', (string) str_replace( 'post-5.css', 'otro.css', '<html><head><link rel="stylesheet" href="http://example.test/wp-content/themes/digitalisimo-theme/style.css"><link rel=\'stylesheet\' id=\'elementor-post-5-css\' href=\'http://example.test/wp-content/uploads/elementor/css/post-5.css\' /><style id="wp-custom-css">.tp{}</style></head><body class="elementor-kit-5">Texto</body></html>' ) ) );
 		check( false === Front::compare_styles( $porto_before, $porto_lost, 'porto:porto-child' )[0], 'Desde Porto, una hoja que no es de Porto sigue contando.' );
 		check( Full::theme_safety( $hijo, $ready + array( 'child' => array( 'analyzed' => true, 'blockers' => 'x', 'covered' => true ) ) )[0], 'Con ese PHP ya activo en Tools, el hijo puede cambiar.' );
@@ -1799,6 +1852,24 @@ switch ( $scenario ) {
 		check( logged( 'refs:post_content:plain' ) && logged( 'refs:meta_value:json' ) && logged( 'refs:option_value:url' ) && ! is_dir( TMP . '/themes/hello-hijo' . Full::RETIRING ) && empty( $last['deleting_theme'] ), 'Antes busca enlaces a su carpeta en el contenido, los datos y las opciones, y no deja nada apartado.' );
 		break;
 
+	case 'theme_child_retire_file_edit':
+		// Revisión crítica (2026-11-30): con DISALLOW_FILE_EDIT el PHP del hijo pasa a Tools y el tema cambia, pero el hijo no
+		// se borra: con el editor de Código PHP cerrado, volver al hijo es la forma de recuperar su PHP si se detiene.
+		define( 'DISALLOW_FILE_EDIT', true );
+		$GLOBALS['t']['no_caps'] = array( 'edit_themes' );
+		child_theme( 'hello-hijo', 'Hello Hijo', PHP_CHILD );
+		$GLOBALS['t']['child_sheet'] = 'hello-hijo';
+		$GLOBALS['t']['carry']       = true;
+		tools_auto();
+		$GLOBALS['t']['filters']['digitalisimo_tools_php_import_file_edit'][] = static function () {
+			return true;
+		};
+		drive();
+		$last = Full::last( false );
+		check( 'digitalisimo-theme' === get_option( 'stylesheet' ) && ! empty( $last['verified'] ) && ! empty( $GLOBALS['t']['snippet_on'] ), 'Con DISALLOW_FILE_EDIT cambia, verifica y su PHP corre en Tools.' );
+		check( isset( $GLOBALS['t']['themes']['hello-hijo'] ) && ! logged( 'delete_theme:hello-hijo' ) && false !== strpos( (string) ( $last['kept']['child:hello-hijo'] ?? '' ), 'DISALLOW_FILE_EDIT' ), 'El hijo se queda y el informe dice por qué: ' . json_encode( $last['kept'], JSON_UNESCAPED_UNICODE ) );
+		break;
+
 	case 'theme_child_retire_kept':
 		// El tema propio todavía carga las hojas desde la carpeta del hijo: el hijo y Hello se quedan, con el motivo.
 		child_theme( 'hello-hijo', 'Hello Hijo', PHP_CHILD );
@@ -2147,6 +2218,11 @@ switch ( $scenario ) {
 
 	case 'theme_porto':
 	case 'theme_porto_child':
+	case 'theme_porto_child_file_edit':
+	case 'theme_porto_child_file_edit_nocaps':
+	case 'theme_porto_child_php_off':
+	case 'theme_porto_old_baseline':
+	case 'theme_porto_footer_lost':
 	case 'theme_porto_not_ready':
 	case 'theme_porto_other_site':
 	case 'theme_porto_revert':
@@ -2156,13 +2232,36 @@ switch ( $scenario ) {
 		// el CSS adicional del hijo y verifica. Si algo no responde igual, vuelve a Porto y las retira.
 		$GLOBALS['t']['themes']['porto'] = array( 'Name' => 'Porto', 'Version' => '6.1.2' );
 		$from = 'porto';
-		if ( 'theme_porto_child' === $scenario ) {
+		$file_edit = in_array( $scenario, array( 'theme_porto_child_file_edit', 'theme_porto_child_file_edit_nocaps', 'theme_porto_child_php_off' ), true );
+		if ( $file_edit ) {
+			// DISALLOW_FILE_EDIT en wp-config.php (staging de una tienda con Porto, 2026-11-30): el núcleo quita edit_themes a
+			// todos y antes Migrar se quedaba en el hijo («nocaps»). Quien puede instalar y cambiar temas y Tools, que
+			// comprueba el disco, lo activan en el mismo clic; la constante no se toca.
+			define( 'DISALLOW_FILE_EDIT', true );
+			// Sin install_themes (revisión crítica, 2026-11-30): no puede activarlo; con el interruptor del dueño, nadie.
+			$GLOBALS['t']['no_caps'] = 'theme_porto_child_file_edit_nocaps' === $scenario ? array( 'edit_themes', 'install_themes' ) : array( 'edit_themes' );
+			if ( 'theme_porto_child_php_off' === $scenario ) {
+				define( 'DIGITALISIMO_MIGRATION_CHILD_PHP', 'off' );
+			}
+			if ( 'theme_porto_child_file_edit_nocaps' === $scenario ) {
+				// Sin install_themes no se instala el tema propio: ya está instalado (la prueba es del PHP del hijo).
+				@mkdir( TMP . '/themes', 0777, true );
+				@symlink( dirname( __DIR__ ) . '/digitalisimo-theme', TMP . '/themes/digitalisimo-theme' );
+				$GLOBALS['t']['themes']['digitalisimo-theme'] = array( 'Name' => 'DIGITALÍSIMO', 'UpdateURI' => Replacements::THEME_URI, 'Version' => '1.0.3' );
+			}
+		}
+		if ( 'theme_porto_child' === $scenario || $file_edit ) {
 			$GLOBALS['t']['themes']['porto-child'] = array( 'Name' => 'Porto Child', 'Template' => 'porto', 'Version' => '1.0' );
 			@mkdir( TMP . '/themes/porto-child', 0777, true );
 			file_put_contents( TMP . '/themes/porto-child/style.css', "/*\nTheme Name: Porto Child\nTemplate: porto\n*/\n" );
 			file_put_contents( TMP . '/themes/porto-child/functions.php', "<?php\nadd_action( 'wp_head', function () {\n\techo '<style>.x{color:red}</style>';\n} );\n" );
 			$from = 'porto-child';
 			tools_auto();
+			if ( $file_edit ) {
+				$GLOBALS['t']['filters']['digitalisimo_tools_php_import_file_edit'][] = static function () {
+					return true;
+				};
+			}
 		}
 		update_option( 'template', 'porto' );
 		update_option( 'stylesheet', $from );
@@ -2177,23 +2276,60 @@ switch ( $scenario ) {
 		if ( 'theme_porto_revert' === $scenario ) {
 			$GLOBALS['t']['break'] = true; // Con el tema propio, la portada da un error.
 		}
+		if ( 'theme_porto_footer_lost' === $scenario ) {
+			$GLOBALS['t']['footer_lost'] = true; // Con el tema propio, el pie pierde casi todo su texto (la página, el 16 %).
+		}
+		// Una tienda: Migrar compara también la tienda y una ficha de producto (staging de una tienda con Porto, 2026-11-30).
+		// Todo sale de las opciones del sitio (en una red, el conmutado), no de lo registrado en la petición.
+		$GLOBALS['t']['permalinks'][11] = '/producto/bomba/';
+		$GLOBALS['t']['permalinks'][7]  = '/tienda/';
+		update_option( 'woocommerce_shop_page_id', 7 );
+		update_option( 'active_plugins', array_merge( (array) get_option( 'active_plugins', array() ), array( 'woocommerce/woocommerce.php' ) ) );
+		if ( 'theme_porto_old_baseline' === $scenario ) {
+			// Una pasada anterior (Migración 1.0.44, huellas sin `v`) dejó el sitio a medias y su referencia: con HTML
+			// minificado, la regla de ahora (cada etiqueta separa palabras) daba un falso «no responde igual».
+			$GLOBALS['t']['minified'] = true;
+			$old_snap                 = Front::$fetcher;
+			$home_body                = $old_snap( 'http://example.test/' );
+			$legacy                   = Front::fingerprint( $home_body[0], $home_body[1], 400, 1 );
+			$started                  = 500;
+			update_option( Full::BASELINE, array( 'started' => $started, 'at' => $started, 'version' => '1.0.44', 'altered' => true, 'checks' => array( array( 1, 'http://example.test/' ) ) ), false );
+			update_option( 'digitalisimo_migration_full_snap_' . md5( $started . '|1|http://example.test/' ), $legacy, false );
+		}
 		drive();
 		$last = Full::last( false );
 		$row  = (array) ( $last['theme'][1] ?? array() );
 		check( isset( $GLOBALS['t']['themes']['porto'] ), 'Porto nunca se borra (tema de pago, para poder volver).' );
-		if ( in_array( $scenario, array( 'theme_porto', 'theme_porto_child' ), true ) ) {
+		if ( in_array( $scenario, array( 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit' ), true ) ) {
 			check( 'digitalisimo-theme' === get_option( 'stylesheet' ) && ! empty( $row['switched'] ) && ! empty( $last['verified'] ) && '' === $last['failed'], 'Desde Porto, un solo Migrar termina con el tema propio y verificado: ' . json_encode( $row, JSON_UNESCAPED_UNICODE ) . ' ' . json_encode( $last['verify'] ?? null, JSON_UNESCAPED_UNICODE ) );
 			check( position( 'content:porto' ) > -1 && position( 'content:porto' ) < position( 'switch_theme:digitalisimo-theme' ), 'La conversión de Porto va en la tarea de contenido, antes del cambio.' );
+			$compared = array_column( (array) ( $last['verify'] ?? array() ), 'url' );
+			check( in_array( 'http://example.test/tienda/', $compared, true ) && in_array( 'http://example.test/producto/bomba/', $compared, true ), 'Desde Porto también se comparan la tienda y una ficha de producto: ' . implode( ', ', $compared ) );
 			foreach ( array( 101, 102, 103 ) as $id ) {
 				check( position( 'post_status:' . $id . ':publish' ) > position( 'switch_theme:digitalisimo-theme' ), "La plantilla {$id} se publica justo después del cambio de tema." );
 			}
 			check( '.tp{color:blue}' === ( $GLOBALS['t']['custom_css']['digitalisimo-theme'] ?? '' ), 'El CSS adicional de ' . $from . ' pasa tal cual al tema propio (la verificación lo compara).' );
 			check( false !== strpos( (string) ( $last['kept']['porto'] ?? '' ), 'se queda instalado' ) && false !== strpos( Full::text( Full::render( false, $last ) ), 'Porto: se queda instalado' ), 'El informe dice que Porto se queda instalado y por qué.' );
 			check( ! logged( 'delete_theme:porto' ), 'Ni Porto ni su hijo se borran.' );
-			if ( 'theme_porto_child' === $scenario ) {
+			if ( 'theme_porto_child' !== $scenario && 'theme_porto_child_file_edit' === $scenario ) {
+				check( defined( 'DISALLOW_FILE_EDIT' ) && ! current_user_can( 'edit_themes' ) && ! empty( $last['caps']['code'] ), 'Con DISALLOW_FILE_EDIT, quien instala y cambia temas puede activar el PHP del hijo: ' . json_encode( $last['caps'] ?? null ) );
+			}
+			if ( in_array( $scenario, array( 'theme_porto_child', 'theme_porto_child_file_edit' ), true ) ) {
 				check( ! empty( $GLOBALS['t']['snippet_on'] ) && in_array( 'snippet_activate:digitalisimo-theme:porto-child', $GLOBALS['t']['log'], true ), 'El functions.php del hijo de Porto queda activo en Tools con el tema propio.' );
 				check( isset( $GLOBALS['t']['themes']['porto-child'] ), 'El hijo de Porto se queda instalado.' );
 			}
+		} elseif ( in_array( $scenario, array( 'theme_porto_child_file_edit_nocaps', 'theme_porto_child_php_off' ), true ) ) {
+			$why = (string) ( $row['reason'] ?? '' );
+			check( 'porto-child' === get_option( 'stylesheet' ) && empty( $row['switched'] ) && empty( $GLOBALS['t']['snippet_on'] ) && false !== strpos( $why, 'theme_porto_child_php_off' === $scenario ? 'DIGITALISIMO_MIGRATION_CHILD_PHP' : 'quien pulsó Migrar no puede activar código PHP' ), 'Con DISALLOW_FILE_EDIT ' . ( 'theme_porto_child_php_off' === $scenario ? 'y el interruptor en «off»' : 'y sin install_themes' ) . ', el PHP del hijo no se activa y se queda en el hijo con el motivo: ' . $why );
+		} elseif ( 'theme_porto_old_baseline' === $scenario ) {
+			$notes = implode( ' | ', (array) ( $last['notes'] ?? array() ) );
+			check( 'digitalisimo-theme' === get_option( 'stylesheet' ) && ! empty( $last['verified'] ), 'Con la referencia de una versión anterior y HTML minificado, se compara con la regla de entonces: cambia y verifica: ' . json_encode( $last['verify'] ?? null, JSON_UNESCAPED_UNICODE ) );
+			check( false !== strpos( $notes, 'versión anterior' ) && false !== strpos( $notes, 'pie no tiene referencia' ) && false !== strpos( $notes, 'ni la tienda ni una ficha' ), 'Y nunca en silencio: dice que el pie, la tienda y la ficha no se compararon: ' . $notes );
+		} elseif ( 'theme_porto_footer_lost' === $scenario ) {
+			$why = implode( ' | ', array_column( array_filter( (array) ( $last['verify'] ?? array() ), static function ( $v ) { return empty( $v['ok'] ); } ), 'reason' ) );
+			check( 'porto' === get_option( 'stylesheet' ) && ! empty( $row['reverted'] ) && false !== strpos( $why, 'El pie de página sólo conserva el 20 %' ), 'El pie de Porto no se pinta igual (aunque la página conserve el 84 % del texto): vuelve a Porto y lo dice: ' . $why );
+			check( position( 'post_status:102:draft' ) > position( 'post_status:102:publish' ), 'De vuelta en Porto, el pie convertido vuelve a borrador.' );
+			nothing_deleted();
 		} elseif ( 'theme_porto_revert' === $scenario ) {
 			check( 'porto' === get_option( 'stylesheet' ) && ! empty( $row['reverted'] ), 'La portada no responde igual: vuelve a Porto.' );
 			check( position( 'post_status:101:draft' ) > position( 'post_status:101:publish' ) && position( 'post_status:102:draft' ) > position( 'post_status:102:publish' ), 'De vuelta en Porto, lo convertido vuelve a borrador (Porto pinta su cabecera y su pie).' );

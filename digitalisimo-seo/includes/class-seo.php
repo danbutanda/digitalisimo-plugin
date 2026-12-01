@@ -95,15 +95,19 @@ class Digitalisimo_Integrations_SEO {
 		wp_safe_redirect( add_query_arg( array( 'page' => 'digitalisimo-seo', 'seo_imported' => $result['imported'], 'seo_found' => $result['found'], 'seo_source' => $source ), admin_url( 'admin.php' ) ) );
 		exit;
 	}
-	/** Metas de origen de cada importador: campo => clave propia, y las especiales (noindex y contenido pilar). */
+	/**
+	 * Metas de origen de cada importador: campo => clave propia, y las especiales (noindex y contenido pilar). Las de Yoast
+	 * sólo sirven para encontrar los contenidos: cada uno pasa por el importador completo de Yoast.
+	 */
 	private static function legacy_maps( $provider ) {
-		return 'rankmath' === $provider
-			? array( array( 'rank_math_title' => 'title', 'rank_math_description' => 'description', 'rank_math_focus_keyword' => 'keywords', 'rank_math_canonical_url' => 'canonical' ), array( 'rank_math_robots', 'rank_math_pillar_content' ) )
-			: array( array( '_yoast_wpseo_title' => 'title', '_yoast_wpseo_metadesc' => 'description', '_yoast_wpseo_focuskw' => 'keywords', '_yoast_wpseo_canonical' => 'canonical' ), array( '_yoast_wpseo_meta-robots-noindex', '_yoast_wpseo_is_cornerstone' ) );
+		if ( 'rankmath' === $provider ) return array( array( 'rank_math_title' => 'title', 'rank_math_description' => 'description', 'rank_math_focus_keyword' => 'keywords', 'rank_math_canonical_url' => 'canonical' ), array( 'rank_math_robots', 'rank_math_pillar_content' ) );
+		return array( array(), array_map( function( $key ) { return Digitalisimo_Integrations_Yoast_Import::PREFIX . $key; }, Digitalisimo_Integrations_Yoast_Import::POST_KEYS ) );
 	}
 	/**
-	 * Importa título SEO, meta descripción, palabra clave, canonical, noindex y contenido pilar desde Rank Math o Yoast SEO
-	 * (aunque estén desactivados), sin pisar nunca un valor ya guardado en DIGITALÍSIMO SEO: es idempotente. Sin pantalla,
+	 * Importa título SEO, meta descripción, palabra clave, canonical, noindex y contenido pilar desde Rank Math, y todas las
+	 * metas de cada contenido desde Yoast SEO con su importador completo (plantillas traducidas, Open Graph, robots, migas,
+	 * categoría principal, tipo de schema y la redirección de Premium), aunque estén desactivados, sin pisar nunca un valor
+	 * ya guardado en DIGITALÍSIMO SEO: es idempotente. Sin pantalla,
 	 * para el botón de arriba y para «Migrar» de DIGITALÍSIMO Migración. Con $limit, por lotes ordenados por ID a partir de
 	 * $after (de un solo origen); `next` es el último ID visto y `done`, si no queda nada. Los contenidos se buscan con una
 	 * consulta directa a `postmeta`, sin filtros: un plugin multilingüe (WPML) u otro filtro de consultas no esconde ninguno.
@@ -115,6 +119,7 @@ class Digitalisimo_Integrations_SEO {
 		$found = 0;
 		$next = (int) $after;
 		$done = true;
+		$redirected = false;
 		foreach ( array_values( array_intersect( array( 'rankmath', 'yoast' ), $sources ) ) as $provider ) {
 			global $wpdb;
 			list( $map, $special ) = self::legacy_maps( $provider );
@@ -125,6 +130,12 @@ class Digitalisimo_Integrations_SEO {
 			if ( $limit > 0 && count( $ids ) >= (int) $limit ) $done = false;
 			foreach ( $ids as $id ) {
 				$next = max( $next, (int) $id );
+				if ( 'yoast' === $provider ) {
+					$result     = Digitalisimo_Integrations_Yoast_Import::import_post( $id );
+					$imported  += $result['written'] + ( $result['redirected'] ? 1 : 0 );
+					$redirected = $redirected || $result['redirected'];
+					continue;
+				}
 				foreach ( $map as $from => $to ) {
 					$value = get_post_meta( $id, $from, true );
 					$target = self::key( $to );
@@ -132,18 +143,15 @@ class Digitalisimo_Integrations_SEO {
 				}
 				$robots = self::key( 'robots' );
 				$pillar = self::key( 'pillar' );
-				if ( 'rankmath' === $provider ) {
-					$legacy_robots = get_post_meta( $id, 'rank_math_robots', true );
-					$noindex = in_array( 'noindex', (array) $legacy_robots, true ) || false !== stripos( (string) $legacy_robots, 'noindex' );
-					$is_pillar = 'on' === get_post_meta( $id, 'rank_math_pillar_content', true );
-				} else {
-					$noindex = '1' === (string) get_post_meta( $id, '_yoast_wpseo_meta-robots-noindex', true );
-					$is_pillar = '1' === (string) get_post_meta( $id, '_yoast_wpseo_is_cornerstone', true );
-				}
+				$legacy_robots = get_post_meta( $id, 'rank_math_robots', true );
+				$noindex = in_array( 'noindex', (array) $legacy_robots, true ) || false !== stripos( (string) $legacy_robots, 'noindex' );
+				$is_pillar = 'on' === get_post_meta( $id, 'rank_math_pillar_content', true );
 				if ( $noindex && ! get_post_meta( $id, $robots, true ) ) { update_post_meta( $id, $robots, array( 'noindex' ) ); $imported++; }
 				if ( $is_pillar && ! get_post_meta( $id, $pillar, true ) ) { update_post_meta( $id, $pillar, 'on' ); $imported++; }
 			}
 		}
+		// Las redirecciones de cada contenido se guardan sin rehacer el índice: se rehace una vez por lote.
+		if ( $redirected && class_exists( 'Digitalisimo_Integrations_Redirections' ) ) Digitalisimo_Integrations_Redirections::refresh_index();
 		if ( $done ) update_option( 'digitalisimo_seo_legacy_imported', time(), false );
 		return array( 'imported' => $imported, 'found' => $found, 'next' => $next, 'done' => $done );
 	}
@@ -169,8 +177,10 @@ class Digitalisimo_Integrations_SEO {
 	private static function post_keywords( $post_id ) {
 		$sources = array();
 		$known = array( 'Digitalisimo' => get_post_meta( $post_id, self::key( 'keywords' ), true ), 'Rank Math' => get_post_meta( $post_id, 'rank_math_focus_keyword', true ), 'Yoast SEO' => get_post_meta( $post_id, '_yoast_wpseo_focuskw', true ) );
+		// Las adicionales de Yoast Premium son un JSON con «keyword» (antes, una lista con «focuskw»).
 		$yoast_multiple = get_post_meta( $post_id, '_yoast_wpseo_focuskeywords', true );
-		if ( is_array( $yoast_multiple ) ) { $values = array(); foreach ( $yoast_multiple as $item ) { if ( is_array( $item ) && ! empty( $item['focuskw'] ) ) $values[] = $item['focuskw']; elseif ( is_string( $item ) ) $values[] = $item; } if ( $values ) $known['Yoast SEO'] = array_merge( self::keyword_list( $known['Yoast SEO'] ), $values ); }
+		$yoast_multiple = is_string( $yoast_multiple ) ? json_decode( $yoast_multiple, true ) : $yoast_multiple;
+		if ( is_array( $yoast_multiple ) ) { $values = array(); foreach ( $yoast_multiple as $item ) { if ( is_array( $item ) && ! empty( $item['keyword'] ) ) $values[] = $item['keyword']; elseif ( is_array( $item ) && ! empty( $item['focuskw'] ) ) $values[] = $item['focuskw']; elseif ( is_string( $item ) ) $values[] = $item; } if ( $values ) $known['Yoast SEO'] = array_merge( self::keyword_list( $known['Yoast SEO'] ), $values ); }
 		foreach ( $known as $source => $value ) { $keywords = self::keyword_list( $value ); if ( $keywords ) $sources[ $source ] = $keywords; }
 		return $sources;
 	}

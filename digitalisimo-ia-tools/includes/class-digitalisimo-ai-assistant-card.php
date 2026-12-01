@@ -167,7 +167,9 @@ final class Digitalisimo_AI_Assistant_Card {
 		$name  = (string) ( $entry['name'] ?? '' );
 		$card  = null;
 		try {
-			$card = self::template( $name, $input, is_array( $simulation ) ? $simulation : null );
+			// Una herramienta que sabe decir en llano lo que hará (p. ej. publicar «Crear mi sitio»); si no, la plantilla.
+			$card = apply_filters( 'digitalisimo_ai_assistant_card', null, $name, $input );
+			$card = is_array( $card ) ? $card : self::template( $name, $input, is_array( $simulation ) ? $simulation : null );
 		} catch ( \Throwable $e ) {
 			$card = null;
 		}

@@ -3,7 +3,7 @@ Contributors: digitalisimo
 Requires at least: 6.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.3
+Stable tag: 1.0.4
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -33,6 +33,12 @@ Las actualizaciones llegan desde las Releases del repositorio danbutanda/digital
 y en Actualizaciones; sólo se instalan solas si activas la actualización automática del tema.
 
 == Changelog ==
+
+= 1.0.4 =
+* Con el functions.php del tema hijo corriendo en Código PHP de DIGITALÍSIMO Tools, las rutas de disco que puede
+  incluir (get_theme_file_path(), __FILE__, get_stylesheet_directory() y __DIR__) nunca apuntan a la copia de sus
+  archivos en uploads: ahí sólo van hojas, fuentes e imágenes, y un .php puesto en uploads no se carga como si fuera
+  del tema. Las direcciones públicas (hojas, imágenes) siguen sirviéndose desde la copia.
 
 = 1.0.3 =
 * Con la caché de objetos de este servidor devolviendo los datos de otro sitio (Redis, Memcached o LSMCD compartidos sin
