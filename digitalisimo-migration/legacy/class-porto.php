@@ -138,14 +138,18 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 .digi-porto-sidebar .widget-title,.digi-porto-sidebar h5{font-size:14px;font-weight:700;color:#222529;padding-bottom:10px;border-bottom:1px solid #e7e7e7;margin-bottom:12px}
 .digi-porto-sidebar .woocommerce-widget-layered-nav-list li{display:inline-block;margin:0 4px 6px 0;padding:0;text-transform:none}
 .digi-porto-sidebar .woocommerce-widget-layered-nav-list li a{display:inline-block;padding:4px 8px;border:1px solid #e7e7e7;font-size:11px}.digi-porto-sidebar .woocommerce-widget-layered-nav-list .count{display:none}
-.digi-porto-sidebar .product_list_widget li{text-transform:none;display:flex;gap:10px;align-items:center}.digi-porto-sidebar .product_list_widget img{width:60px!important;height:auto;margin:0!important}
+.digi-porto-sidebar .product_list_widget li{display:block;overflow:hidden;padding:0 0 12px;text-transform:none;font-size:13px;line-height:1.4}.digi-porto-sidebar .product_list_widget li a{display:block;color:#222529}.digi-porto-sidebar .product_list_widget img{float:left!important;width:60px!important;height:auto;margin:0 12px 0 0!important}.digi-porto-sidebar .product_list_widget .product-title{display:block;overflow-wrap:normal;word-break:normal}.digi-porto-sidebar .product_list_widget .star-rating{margin:4px 0;font-size:11px}
 .digi-porto-shop ul.products li.product{text-align:center;min-width:0;overflow:hidden}
 .digi-porto-sidebar li.cat-parent{position:relative;padding-right:24px}
 .digi-porto-toggle{position:absolute;right:0;top:2px;width:20px;height:20px;line-height:20px;text-align:center;cursor:pointer;color:#777;font-size:14px}
 .digi-porto-toggle::before{content:"−"}.digi-closed .digi-porto-toggle::before{content:"+"}.digi-closed ul.children{display:none}
 .digi-porto-filter{display:none}
 @media (max-width:767px){.digi-porto-shop ul.products{grid-template-columns:repeat(2,minmax(0,1fr))!important}.digi-porto-filter{display:inline-flex;align-items:center;margin:0 0 15px;padding:8px 14px;border:1px solid #e7e7e7!important;background:#fff!important;color:#222529!important;border-radius:0!important;font-size:12px;font-weight:600;text-transform:uppercase;cursor:pointer}.digi-porto-shop .digi-porto-sidebar{position:fixed!important;top:0;left:0;bottom:0;z-index:9999;width:300px!important;max-width:85vw;background:#fff;overflow-y:auto;padding:20px!important;transform:translateX(-100%);transition:transform .25s;box-shadow:0 0 20px rgba(0,0,0,.15)}.digi-porto-filter-open .digi-porto-shop .digi-porto-sidebar{transform:none}.digi-porto-filter-open .digi-porto-filter-overlay{position:fixed;top:0;right:0;bottom:0;left:0;z-index:9998;background:rgba(0,0,0,.4)}}
-.digi-porto-cat-list,.digi-porto-cat-list a{display:block;margin-bottom:4px;font-size:10px!important;line-height:1.4;text-transform:uppercase;color:#777!important}.digi-porto-cat-list a{display:inline;margin:0}
+.digi-porto-cat-list{display:block;margin-bottom:4px;font-size:10px!important;line-height:1.7;text-transform:uppercase;color:#777!important;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.digi-porto-cat-list a,.digi-porto-cat-list a:visited{display:inline;margin:0;font-size:inherit!important;color:inherit!important}.digi-porto-cat-list a:hover{color:#222529!important}
+.digi-porto-shop ul.products li.product,.digi-porto-product ul.products li.product{position:relative}
+.digi-porto-shop li.product .digi-qv__open,.digi-porto-product li.product .digi-qv__open{position:absolute;top:0;left:0;right:0;z-index:3;margin-top:calc(100% - 30px);display:block;height:30px;line-height:30px;background:#2b2b2d;color:#fff!important;font-size:11px;font-weight:600;text-transform:uppercase;text-align:center;text-decoration:none;opacity:0;transition:opacity .2s}
+.digi-porto-shop li.product:hover .digi-qv__open,.digi-porto-shop li.product .digi-qv__open:focus,.digi-porto-product li.product:hover .digi-qv__open,.digi-porto-product li.product .digi-qv__open:focus{opacity:.9}
+@media (hover:none){.digi-porto-shop li.product .digi-qv__open,.digi-porto-product li.product .digi-qv__open{display:none}}
 .digi-porto-shop ul.products li.product .star-rating,.digi-porto-product ul.products li.product .star-rating{float:none;margin:4px auto!important;font-size:11px}
 .digi-porto-summary{position:relative}.digi-porto-summary .product_title{padding-right:70px}
 .digi-porto-product-nav{position:absolute!important;top:0;right:0;width:auto!important;z-index:2}.digi-porto-product-nav .elementor-post-navigation{gap:6px}
@@ -424,7 +428,18 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		if ( in_array( (string) ( $s['view'] ?? '' ), array( 'products-slider', 'slider' ), true ) ) {
 			$report['notes'][] = 'Productos de Porto en carrusel: pasan a cuadrícula (mismo número de columnas y productos).';
 		}
-		return $out;
+		return $out + self::card_parts( (array) ( $ctx['porto'] ?? array() ) );
+	}
+
+	/**
+	 * «Vista rápida» de Porto en las tarjetas (`product-quickview`, encendida por defecto) → la parte `quickview` de los
+	 * Productos de DIGITALÍSIMO Elements (su diálogo con la ficha y el carrito), con las demás partes de siempre. Pura.
+	 */
+	public static function card_parts( array $porto ) {
+		if ( isset( $porto['product-quickview'] ) && empty( $porto['product-quickview'] ) ) {
+			return array();
+		}
+		return array( 'digitalisimo_wc_custom' => 'yes', 'digitalisimo_wc_parts' => array( 'image', 'title', 'rating', 'price', 'cart', 'badge', 'quickview' ) );
 	}
 
 	private static function categories( array $s ) {
@@ -643,7 +658,27 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 				$out[] = array( (string) $t->name, (string) $link );
 			}
 		}
-		echo self::category_html( $out ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escapado en category_html().
+		// El enlace del producto (WooCommerce lo abre en woocommerce_before_shop_loop_item y lo cierra en
+		// woocommerce_after_shop_loop_item) sigue abierto aquí: un enlace dentro de otro no es HTML válido y el navegador
+		// saca los de la categoría de su etiqueta (salían con el color de enlace del kit, no con el gris de Porto).
+		$open = null;
+		if ( function_exists( 'woocommerce_template_loop_product_link_open' ) && false !== has_action( 'woocommerce_before_shop_loop_item', 'woocommerce_template_loop_product_link_open' ) && false !== has_action( 'woocommerce_after_shop_loop_item', 'woocommerce_template_loop_product_link_close' ) ) {
+			ob_start();
+			woocommerce_template_loop_product_link_open();
+			$open = (string) ob_get_clean();
+		}
+		echo self::card_category_html( self::category_html( $out ), $open ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escapado en category_html(); $open es el enlace de WooCommerce.
+	}
+
+	/**
+	 * Las categorías de la tarjeta fuera del enlace del producto: con `$link_open` (el `<a>` que abre WooCommerce), lo
+	 * cierra antes y lo vuelve a abrir después, así el título y lo demás siguen siendo enlace. Pura.
+	 */
+	public static function card_category_html( $html, $link_open = null ) {
+		if ( '' === (string) $html ) {
+			return '';
+		}
+		return null === $link_open || '' === trim( (string) $link_open ) ? (string) $html : '</a>' . $html . $link_open;
 	}
 
 	/* ------------------------------------------------------------------ Kit (puro) */
@@ -968,6 +1003,73 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		return array( $rows, array_values( array_unique( $notes ) ) );
 	}
 
+	/**
+	 * Pie hecho con el constructor de plantillas de Porto (Porto Builder, tipo `footer`): Porto lo elige por condiciones
+	 * (`builder_conditions['footer']` de los ajustes del tema; `all` = todo el sitio) o por página o categoría (metadatos
+	 * `_porto_builder_footer` / `_porto_builder_single_footer`), y entonces no pinta sus áreas de widgets. Pura: recibe las
+	 * condiciones de pie con valor, si hay alguna por página o categoría (`$overrides`), el `_elementor_data` ya
+	 * decodificado de la plantilla de `all` y su estado. null si Porto no usa su constructor para el pie. Si sí, sólo con
+	 * una plantilla para todo el sitio, publicada, hecha con el editor y sin widgets de Porto sin equivalente, sus
+	 * elementos pasan tal cual (con los de Porto convertidos); si no, el pie queda vacío (el tema se queda en Porto) y el
+	 * aviso dice por qué.
+	 *
+	 * @return array{0:array,1:array}|null datos y avisos.
+	 */
+	public static function builder_footer( array $conditions, $overrides, $data, $status, array $ctx = array() ) {
+		$conditions = array_filter( $conditions );
+		if ( ! $conditions && ! $overrides ) {
+			return null;
+		}
+		$id = (int) ( $conditions['all'] ?? 0 );
+		if ( $overrides || array_diff( array_keys( $conditions ), array( 'all' ) ) ) {
+			return array( array(), array( 'Pie de Porto hecho con su constructor de plantillas y con un pie distinto por página o por categoría: no hay un solo pie que pasar a la plantilla y el tema se queda en Porto.' ) );
+		}
+		if ( 'publish' !== (string) $status || ! is_array( $data ) || ! $data ) {
+			return array( array(), array( sprintf( 'Pie de Porto hecho con su constructor de plantillas (plantilla %d), sin contenido del editor que pasar: el tema se queda en Porto.', $id ) ) );
+		}
+		list( $out, $rep ) = self::convert_elements( $data, $ctx );
+		if ( ! empty( $rep['kept'] ) ) {
+			return array( array(), array( sprintf( 'Pie de Porto hecho con su constructor de plantillas (plantilla %d), con widgets de Porto sin equivalente (%s): el tema se queda en Porto.', $id, implode( ', ', array_keys( $rep['kept'] ) ) ) ) );
+		}
+		return array( $out, array_values( array_unique( array_merge( array( sprintf( 'Pie de Porto hecho con su constructor de plantillas (plantilla %d): pasa tal cual a la plantilla de pie.', $id ) ), (array) ( $rep['notes'] ?? array() ) ) ) ) );
+	}
+
+	/**
+	 * Una plantilla de esta conversión que alguien editó después no se rehace (template()): nunca en silencio. Si lo que
+	 * se quería escribir no es lo que tiene, el aviso lo dice; el pie además se compara al cambiar de tema
+	 * (Front::compare_footer()), así que uno que ya no es el de Porto (p. ej. su constructor de plantillas) vuelve a Porto.
+	 *
+	 * @return string[]
+	 */
+	private static function edited_note( $piece, $what, $id, $doc, $builder ) {
+		$json = is_array( $doc ) ? (string) wp_json_encode( $doc ) : '';
+		// Lo que se quería escribir ya es lo que esta conversión escribió la otra vez (`_hash`): lo que cambió después (la
+		// etapa de PRO a widgets propios, o una persona) no deja nada de Porto sin pasar. Sólo avisa si hay algo nuevo.
+		if ( $id < 1 || '' === $json || md5( $json ) === (string) get_post_meta( $id, self::MADE . '_hash', true ) || (string) get_post_meta( $id, '_elementor_data', true ) === $json ) {
+			return array();
+		}
+		return array( sprintf( '%s de Porto ya existía y alguien editó su plantilla después (%d): se conservó lo editado y no se rehizo%s.', $what, $id, $builder ? ' con el pie del constructor de plantillas de Porto; al cambiar de tema se compara el pie y, si no responde igual, vuelve a Porto' : '' ) );
+	}
+
+	/** Lee del sitio en curso el pie del constructor de Porto para builder_footer(); null si Porto no lo usa. */
+	private static function builder_footer_site( array $ctx ) {
+		$conds = function_exists( 'get_theme_mod' ) ? get_theme_mod( 'builder_conditions' ) : array();
+		$foot  = is_array( $conds ) && is_array( $conds['footer'] ?? null ) ? $conds['footer'] : array();
+		$over  = false;
+		// Sólo las que eligen un pie (id > 0): Porto deja el metadato vacío al quitarlo.
+		foreach ( (array) get_posts( array( 'post_type' => 'any', 'post_status' => 'any', 'numberposts' => 1, 'fields' => 'ids', 'meta_key' => '_porto_builder_footer', 'meta_value' => '0', 'meta_compare' => '>', 'meta_type' => 'NUMERIC', 'no_found_rows' => true, 'suppress_filters' => true ) ) as $pid ) { // phpcs:ignore WordPress.DB.SlowDBQuery
+			$over = $over || (int) get_post_meta( (int) $pid, '_porto_builder_footer', true ) > 0;
+		}
+		if ( ! $over && function_exists( 'get_terms' ) ) {
+			$terms = get_terms( array( 'hide_empty' => false, 'fields' => 'ids', 'number' => 1, 'meta_query' => array( 'relation' => 'OR', array( 'key' => '_porto_builder_footer', 'value' => '0', 'compare' => '>', 'type' => 'NUMERIC' ), array( 'key' => '_porto_builder_single_footer', 'value' => '0', 'compare' => '>', 'type' => 'NUMERIC' ) ) ) ); // phpcs:ignore WordPress.DB.SlowDBQuery
+			$over  = is_array( $terms ) && (bool) $terms;
+		}
+		$id   = (int) ( $foot['all'] ?? 0 );
+		$raw  = $id > 0 && 'porto_builder' === get_post_type( $id ) ? get_post_meta( $id, '_elementor_data', true ) : '';
+		$data = is_array( $raw ) ? $raw : json_decode( (string) $raw, true );
+		return self::builder_footer( $foot, $over, $data, $id > 0 && 'porto_builder' === get_post_type( $id ) ? (string) get_post_status( $id ) : '', $ctx );
+	}
+
 	private static function footer_widget( $base, array $inst, $seed, array &$notes ) {
 		$out   = array();
 		$title = trim( (string) ( $inst['title'] ?? '' ) );
@@ -1023,12 +1125,18 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			}
 			$side[] = self::make( substr( md5( 'shop-' . $wid ), 0, 7 ), 'wp-widget-' . $m[1], array( 'wp' => $widgets[ $m[1] ][ (int) $m[2] ], '_margin' => array( 'unit' => 'px', 'top' => '0', 'right' => '0', 'bottom' => '30', 'left' => '0', 'isLinked' => false ) ) );
 		}
-		// Columnas y filas: el widget de PRO no las tiene, salen del catálogo de WooCommerce (catalog_settings()).
-		$list = self::make( substr( md5( 'shop-products' ), 0, 7 ), 'wc-archive-products', array(
+		// Los Productos con la consulta actual (los del archivo, con su paginación, como «Productos del archivo»): así llevan
+		// la «Vista rápida» de Porto con la parte de los Productos de Elements, que el widget del archivo no tiene. Los
+		// productos por página salen del catálogo de WooCommerce (catalog_settings()); las columnas, también aquí.
+		$cat  = self::catalog_settings( $porto );
+		$list = self::make( substr( md5( 'shop-products' ), 0, 7 ), 'woocommerce-products', array(
+			'query_post_type'   => 'current_query',
+			'columns'           => (string) $cat['woocommerce_catalog_columns'],
+			'rows'              => (string) $cat['woocommerce_catalog_rows'],
 			'paginate'          => 'yes',
 			'allow_order'       => 'yes',
 			'show_result_count' => 'yes',
-		) );
+		) + self::card_parts( $porto ) );
 		$bar    = self::column( 'shop-side', 25, $side, array( 'css_classes' => 'digi-porto-sidebar', '_inline_size_mobile' => 100 ) );
 		$main   = self::column( 'shop-main', 75, array( $list ), array( '_inline_size_mobile' => 100 ) );
 		if ( ! $side ) {
@@ -1301,6 +1409,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			return array( 'refused' => $alien, 'notes' => array() );
 		}
 		$report = array( 'header' => 0, 'footer' => 0, 'kit' => 0, 'notes' => array() );
+		$made   = array();
 		if ( 'porto' !== get_template() ) {
 			$report['notes'][] = 'El tema activo no es Porto: no se crean cabecera, pie ni kit desde las opciones de Porto que quedaron en el sitio.';
 			return $report;
@@ -1318,6 +1427,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		if ( 'header_builder' === ( $porto['header-type-select'] ?? '' ) && is_array( $layouts ) && isset( $layouts[ $sel ]['elements'] ) ) {
 			list( $doc, $notes ) = self::header_document( (array) $layouts[ $sel ]['elements'], $ctx );
 			$report['notes']     = array_merge( $report['notes'], $notes );
+			$made['header']      = $doc;
 			$report['header']    = $dry ? count( $doc ) : self::template( 'header', 'Cabecera (desde Porto)', $doc, 'include/general', $status );
 		} else {
 			$report['notes'][] = 'Cabecera de Porto: usa uno de sus diseños predefinidos (no el constructor); no se convirtió y el tema se queda en Porto.';
@@ -1338,14 +1448,25 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			$shop = self::shop_document( $sidebars, $widgets, $porto );
 			if ( $shop ) {
 				$report['notes'] = array_merge( $report['notes'], $shop[1] );
+				$made['shop']    = $shop[0];
 				$report['shop']  = $dry ? count( $shop[0] ) : self::template( 'product-archive', 'Tienda (desde Porto)', $shop[0], 'include/product_archive', $status );
 			}
 			$prod              = self::product_document( $porto );
+			$made['product']   = $prod[0];
 			$report['product'] = $dry ? count( $prod[0] ) : self::template( 'product', 'Producto (desde Porto)', $prod[0], 'include/product', $status );
 		}
-		list( $doc, $notes ) = self::footer_document( $sidebars, $widgets, $porto, $ctx );
+		// Un pie hecho con el constructor de plantillas de Porto (Porto Builder) es el que se ve: las áreas de widgets del
+		// pie no se pintan. Si no se puede pasar tal cual, el pie queda vacío y el tema se queda en Porto (ready()).
+		$built               = self::builder_footer_site( $ctx );
+		list( $doc, $notes ) = null !== $built ? $built : self::footer_document( $sidebars, $widgets, $porto, $ctx );
 		$report['notes']     = array_merge( $report['notes'], $notes );
+		$made['footer']      = $doc;
 		$report['footer']    = $dry ? count( $doc ) : self::template( 'footer', 'Pie (desde Porto)', $doc, 'include/general', $status );
+		if ( ! $dry ) {
+			foreach ( array( 'header' => 'La cabecera convertida', 'shop' => 'La tienda convertida', 'product' => 'La ficha de producto convertida', 'footer' => 'El pie convertido' ) as $piece => $what ) {
+				$report['notes'] = array_merge( $report['notes'], self::edited_note( $piece, $what, (int) ( $report[ $piece ] ?? 0 ), $made[ $piece ] ?? null, null !== $built && 'footer' === $piece ) );
+			}
+		}
 		if ( ! $dry && post_type_exists( 'elementor_snippet' ) ) {
 			$report['script'] = self::snippet( $status, (int) $user );
 		}

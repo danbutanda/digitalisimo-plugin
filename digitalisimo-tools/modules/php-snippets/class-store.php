@@ -1576,6 +1576,16 @@ final class Access {
 		return function_exists( 'wp_is_file_mod_allowed' ) ? ! wp_is_file_mod_allowed( 'capability_edit_themes' ) : ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS );
 	}
 
+	/**
+	 * La edición está cerrada sólo por DISALLOW_FILE_EDIT: el servidor sí deja modificar archivos (instalar temas y
+	 * plugins). Única vía que abre: activar el functions.php del hijo comprobado contra el disco (Import::activate_import()).
+	 */
+	public static function file_edit_only() {
+		if ( ! defined( 'DISALLOW_FILE_EDIT' ) || ! DISALLOW_FILE_EDIT ) return false;
+		// Los dos contextos del núcleo: el del editor y el de instalar temas (`install_themes` usa capability_update_core).
+		return function_exists( 'wp_is_file_mod_allowed' ) ? ( wp_is_file_mod_allowed( 'capability_edit_themes' ) && wp_is_file_mod_allowed( 'capability_update_core' ) ) : ! ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS );
+	}
+
 	/** Modo reducido: el Runner omitió los fragmentos por la constante o por la cookie de rescate. */
 	public static function reduced() {
 		return Runner::reduced();

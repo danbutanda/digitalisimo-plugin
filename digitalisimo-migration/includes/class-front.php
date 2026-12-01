@@ -43,6 +43,36 @@ final class Front {
 	}
 
 	/**
+	 * La tienda y una ficha de producto del sitio en curso (la publicada que cambió hace menos), sin contraseña. Migrar las
+	 * compara además de la portada y las páginas cuando cambia desde Porto, que pinta las dos con plantillas propias.
+	 */
+	public static function store_urls() {
+		// En una red, Migrar corre con el sitio conmutado (switch_to_blog()): los tipos de entrada y las reglas de enlaces
+		// registrados en esta petición son los del sitio principal. Todo sale de las opciones del sitio en curso y, con el
+		// sitio conmutado, las direcciones van por id (WordPress redirige a la buena y fetch() sigue la redirección).
+		$switched = function_exists( 'ms_is_switched' ) && ms_is_switched();
+		$active   = (array) get_option( 'active_plugins', array() );
+		$network  = function_exists( 'is_multisite' ) && is_multisite() ? (array) get_site_option( 'active_sitewide_plugins', array() ) : array();
+		$woo      = in_array( 'woocommerce/woocommerce.php', $active, true ) || isset( $network['woocommerce/woocommerce.php'] ) || ( ! $switched && class_exists( 'WooCommerce', false ) );
+		if ( ! $woo ) {
+			return array();
+		}
+		$urls = array();
+		$shop = (int) get_option( 'woocommerce_shop_page_id' );
+		if ( $shop > 0 && 'publish' === get_post_status( $shop ) ) {
+			$urls[] = $switched ? add_query_arg( array( 'page_id' => $shop ), home_url( '/' ) ) : (string) get_permalink( $shop );
+		}
+		$ids = get_posts( array( 'post_type' => 'product', 'post_status' => 'publish', 'numberposts' => 1, 'orderby' => 'modified', 'order' => 'DESC', 'fields' => 'ids', 'has_password' => false, 'suppress_filters' => true ) );
+		foreach ( (array) $ids as $id ) {
+			$link = $switched ? add_query_arg( array( 'post_type' => 'product', 'p' => (int) $id ), home_url( '/' ) ) : get_permalink( (int) $id );
+			if ( is_string( $link ) && '' !== $link ) {
+				$urls[] = $link;
+			}
+		}
+		return array_values( array_unique( array_filter( $urls ) ) );
+	}
+
+	/**
 	 * Pide una URL pública, sin sesión, saltando cachés de página (parámetro único, cabeceras y la cookie de un
 	 * comentarista, que las cachés de página habituales no sirven desde caché) y siguiendo a mano hasta 3 redirecciones
 	 * del mismo sitio. Una redirección al acceso (wp-login.php, wp-admin) no se sigue: devuelve [código, '', 'login'].
@@ -90,23 +120,167 @@ final class Front {
 	 * del cuerpo. Con $limit, una muestra de ese tamaño sin sesgo (por el hash de cada palabra, no por orden alfabético);
 	 * con 0, todas. Pura.
 	 */
-	public static function fingerprint( $status, $body, $limit = self::WORDS ) {
+	public static function fingerprint( $status, $body, $limit = self::WORDS, $format = self::FORMAT ) {
 		$body  = (string) $body;
 		$fatal = false;
 		foreach ( self::FATAL as $needle ) {
 			$fatal = $fatal || false !== stripos( $body, $needle );
 		}
-		$text = preg_replace( '#<head\b.*?</head>#is', ' ', $body );
-		$text = preg_replace( '#<(script|style|noscript|svg|template)\b.*?</\1>#is', ' ', (string) $text );
-		$text = html_entity_decode( wp_strip_all_tags( (string) $text ), ENT_QUOTES, 'UTF-8' );
+		$text   = preg_replace( '#<head\b.*?</head>#is', ' ', $body );
+		$text   = preg_replace( '#<(script|style|noscript|svg|template)\b.*?</\1>#is', ' ', (string) $text );
+		preg_match_all( '#/wp-content/themes/([A-Za-z0-9._-]+)/#', $body, $themes );
+		if ( (int) $format < self::FORMAT ) {
+			// La regla de las huellas sin `v` (hasta Migración 1.0.44): las etiquetas no separaban palabras, contaban los
+			// relacionados y no había pie. Sólo para comparar con una referencia guardada con ella.
+			$text  = html_entity_decode( wp_strip_all_tags( (string) $text ), ENT_QUOTES, 'UTF-8' );
+			$text  = function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
+			preg_match_all( '/[\p{L}\p{N}]{3,}/u', $text, $match );
+			$words = array_values( array_unique( $match[0] ) );
+			usort( $words, static function ( $a, $b ) {
+				return strcmp( md5( $a ), md5( $b ) );
+			} );
+			return array( 'status' => (int) $status, 'fatal' => $fatal, 'themes' => array_values( array_unique( $themes[1] ) ), 'words' => $limit > 0 ? array_slice( $words, 0, (int) $limit ) : $words, 'styles' => self::styles( $body ) );
+		}
+		$footer = self::words( self::footer_html( (string) $text ) );
+		// Los relacionados, las ventas dirigidas y las cruzadas cambian en cada visita (WooCommerce los elige al azar): no
+		// cuentan, ni antes ni después (staging de una tienda con Porto, 2026-11-30: la ficha daba 79 % por ellos).
+		$words  = self::words( self::drop_random( (string) $text ) );
+		return array( 'v' => self::FORMAT, 'status' => (int) $status, 'fatal' => $fatal, 'themes' => array_values( array_unique( $themes[1] ) ), 'words' => $limit > 0 ? array_slice( $words, 0, (int) $limit ) : $words, 'styles' => self::styles( $body ), 'footer' => $limit > 0 ? array_slice( $footer, 0, (int) min( self::FOOTER_WORDS, $limit ) ) : $footer );
+	}
+
+	/**
+	 * Formato de la huella de texto (`v`): 2 = cada etiqueta separa palabras, sin relacionados al azar y con el pie
+	 * (Migración, segunda tanda de Porto). Una huella sin `v` es de la regla anterior (format() la reconoce).
+	 */
+	const FORMAT = 2;
+
+	/** Formato de una huella guardada (1 si no lo lleva: la regla de antes). Pura. */
+	public static function format( array $snapshot ) {
+		return max( 1, (int) ( $snapshot['v'] ?? 1 ) );
+	}
+
+	/** Palabras guardadas del pie por URL. */
+	const FOOTER_WORDS = 120;
+
+	/** Palabras visibles (3 letras o más, en minúsculas, sin repetir) de un HTML, en un orden sin sesgo (hash). Pura. */
+	public static function words( $html ) {
+		// Cada etiqueta separa palabras: «días</p><p>Cita» son dos, se pinte el HTML con saltos de línea o sin ellos.
+		$text = html_entity_decode( wp_strip_all_tags( (string) preg_replace( '#<[^>]*>#', ' ', (string) $html ) ), ENT_QUOTES, 'UTF-8' );
 		$text = function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
 		preg_match_all( '/[\p{L}\p{N}]{3,}/u', $text, $match );
 		$words = array_values( array_unique( $match[0] ) );
 		usort( $words, static function ( $a, $b ) {
 			return strcmp( md5( $a ), md5( $b ) );
 		} );
-		preg_match_all( '#/wp-content/themes/([A-Za-z0-9._-]+)/#', $body, $themes );
-		return array( 'status' => (int) $status, 'fatal' => $fatal, 'themes' => array_values( array_unique( $themes[1] ) ), 'words' => $limit > 0 ? array_slice( $words, 0, (int) $limit ) : $words, 'styles' => self::styles( $body ) );
+		return $words;
+	}
+
+	/**
+	 * El pie del sitio: el primer `<footer>` con id o clase `footer`, `site-footer` o `elementor-location-footer` (Hello,
+	 * el tema propio, el constructor de Porto y el pie del Theme Builder) o `<div id="footer">` (el pie clásico de Porto,
+	 * `footer/footer_N.php`) o un `<div>` del Theme Builder (`elementor-location-footer`); si no hay ninguno, el último
+	 * `<footer>`; '' si no hay. Lo de dentro (el `<footer>` de una entrada o de una cita) no lo corta. Pura.
+	 */
+	public static function footer_html( $html ) {
+		$html = (string) $html;
+		if ( ! preg_match_all( '#<(footer|div)\b([^>]*)>#i', $html, $tags, PREG_OFFSET_CAPTURE | PREG_SET_ORDER ) ) {
+			return '';
+		}
+		$pick  = null;
+		$plain = array();
+		foreach ( $tags as $tag ) {
+			$name  = strtolower( (string) $tag[1][0] );
+			$attrs = (string) $tag[2][0];
+			// `(?<![\w-])`: ni `data-id` ni `data-class` (revisión crítica, 2026-11-30).
+			$id    = preg_match( '#(?<![\w-])id=(["\'])(.*?)\1#i', $attrs, $i ) ? strtolower( trim( $i[2] ) ) : '';
+			$class = preg_match( '#(?<![\w-])class=(["\'])(.*?)\1#is', $attrs, $c ) ? preg_split( '/\s+/', strtolower( trim( $c[2] ) ) ) : array();
+			if ( 'footer' === $name ? ( in_array( $id, array( 'footer', 'site-footer' ), true ) || array_intersect( $class, array( 'footer', 'site-footer', 'elementor-location-footer' ) ) ) : ( 'footer' === $id || in_array( 'elementor-location-footer', $class, true ) ) ) {
+				$pick = $tag;
+				break;
+			}
+			if ( 'footer' === $name ) {
+				$plain[] = $tag;
+			}
+		}
+		if ( null === $pick && $plain ) {
+			// Sin marca: el último `<footer>` que no esté dentro de otro.
+			$pick = end( $plain );
+			foreach ( array_reverse( $plain ) as $tag ) {
+				$before = strtolower( substr( $html, 0, (int) $tag[0][1] ) );
+				if ( substr_count( $before, '<footer' ) === substr_count( $before, '</footer' ) ) {
+					$pick = $tag;
+					break;
+				}
+			}
+		}
+		if ( null === $pick ) {
+			return '';
+		}
+		$start = (int) $pick[0][1] + strlen( (string) $pick[0][0] );
+		$end   = self::close_of( $html, strtolower( (string) $pick[1][0] ), $start );
+		return substr( $html, $start, max( 0, $end - $start ) );
+	}
+
+	/** Posición del cierre de la etiqueta `$tag` abierta justo antes de `$from` (contando las del mismo nombre de dentro). */
+	private static function close_of( $html, $tag, $from, $to_end = true ) {
+		$depth = 1;
+		if ( preg_match_all( '#<(/?)' . preg_quote( (string) $tag, '#' ) . '\b[^>]*>#i', (string) $html, $m, PREG_OFFSET_CAPTURE | PREG_SET_ORDER, (int) $from ) ) {
+			foreach ( $m as $hit ) {
+				$depth += '/' === $hit[1][0] ? -1 : 1;
+				if ( 0 === $depth ) {
+					return (int) $hit[0][1];
+				}
+			}
+		}
+		return $to_end ? strlen( (string) $html ) : -1;
+	}
+
+	/** Clases de los bloques que WooCommerce llena al azar en cada visita. */
+	const RANDOM_BLOCKS = array( 'related', 'upsells', 'up-sells', 'cross-sells' );
+
+	/** El HTML sin los bloques de relacionados, ventas dirigidas y ventas cruzadas (`<div|section class="related products">`…). Pura. */
+	public static function drop_random( $html ) {
+		$html = (string) $html;
+		$at   = 0;
+		$guard = 0;
+		while ( $guard++ < 50 && preg_match( '#<(div|section|aside)\b[^>]*(?<![\w-])class=(["\'])([^"\']*)\2[^>]*>#i', $html, $m, PREG_OFFSET_CAPTURE, $at ) ) {
+			$tokens = preg_split( '/\s+/', strtolower( trim( (string) $m[3][0] ) ) );
+			$start  = (int) $m[0][1];
+			$open   = $start + strlen( (string) $m[0][0] );
+			if ( ! array_intersect( $tokens, self::RANDOM_BLOCKS ) || ( ! in_array( 'products', $tokens, true ) && ! in_array( 'cross-sells', $tokens, true ) ) ) {
+				$at = $open;
+				--$guard;
+				continue;
+			}
+			$end = self::close_of( $html, strtolower( (string) $m[1][0] ), $open, false );
+			if ( $end < 0 ) {
+				// Sin su cierre (HTML cortado o mal formado): se deja tal cual, nunca se descarta el resto de la página.
+				$at = $open;
+				continue;
+			}
+			$html = substr( $html, 0, $start ) . ' ' . (string) substr( $html, $end );
+			$at   = $start;
+		}
+		return $html;
+	}
+
+	/**
+	 * ¿Conserva el pie su texto? Pura: compara las palabras del pie de antes (`footer` de fingerprint()) con las del pie de
+	 * después. null si antes no había un pie con texto que comparar (menos de 3 palabras). [ok|null, motivo].
+	 *
+	 * @return array{0:?bool,1:string}
+	 */
+	public static function compare_footer( array $before, array $after ) {
+		$old = (array) ( $before['footer'] ?? array() );
+		if ( count( $old ) < 3 ) {
+			return array( null, '' );
+		}
+		$kept  = count( array_intersect( $old, (array) ( $after['footer'] ?? array() ) ) );
+		$share = $kept / count( $old );
+		if ( $share < self::OVERLAP ) {
+			return array( false, sprintf( 'El pie de página sólo conserva el %d %% del texto que tenía.', (int) floor( $share * 100 ) ) );
+		}
+		return array( true, '' );
 	}
 
 	/**
@@ -263,12 +437,12 @@ final class Front {
 	}
 
 	/** Huella de una URL (con `error` si no respondió y `login` si redirige al acceso). Con $limit 0, todas las palabras. */
-	public static function snapshot( $url, $limit = self::WORDS ) {
+	public static function snapshot( $url, $limit = self::WORDS, $format = self::FORMAT ) {
 		$result = self::fetch( $url );
 		if ( is_wp_error( $result ) ) {
 			return array( 'status' => 0, 'fatal' => false, 'words' => array(), 'error' => $result->get_error_message() );
 		}
-		return self::fingerprint( $result[0], $result[1], $limit ) + ( 'login' === ( $result[2] ?? '' ) ? array( 'login' => true ) : array() );
+		return self::fingerprint( $result[0], $result[1], $limit, $format ) + ( 'login' === ( $result[2] ?? '' ) ? array( 'login' => true ) : array() );
 	}
 
 	/**

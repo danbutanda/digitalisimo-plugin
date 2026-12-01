@@ -1054,7 +1054,7 @@ function digitalisimo_theme_child_copy_fresh( $copy, $source ) {
  * Dónde vive un archivo del hijo (o, con $file '', su carpeta): en la copia si está completa, si no en la carpeta del
  * hijo; un archivo que el hijo no tiene se busca en Hello (como get_theme_file_uri()). [ruta, dirección].
  */
-function digitalisimo_theme_child_locate( $slug, $file = '' ) {
+function digitalisimo_theme_child_locate( $slug, $file = '', $code = false ) {
 	$slug = (string) $slug;
 	$file = ltrim( (string) $file, '/' );
 	if ( ! digitalisimo_theme_child_slug_ok( $slug ) || false !== strpos( $file, '..' ) ) {
@@ -1067,7 +1067,9 @@ function digitalisimo_theme_child_locate( $slug, $file = '' ) {
 	foreach ( array( $slug, $parent ) as $theme ) {
 		$source = get_theme_root( $theme ) . '/' . $theme;
 		// La copia sólo si está al día: la carpeta, sólo sin el hijo; un archivo, si el del hijo no es más nuevo.
-		if ( $ready && ( '' === $file ? ! is_dir( $source ) : digitalisimo_theme_child_copy_fresh( digitalisimo_theme_child_copy_dir( $theme ) . '/' . $file, $source . '/' . $file ) ) ) {
+		// Una ruta que el PHP del hijo puede incluir (`$code`) nunca sale de la copia en uploads: ahí sólo van hojas,
+		// fuentes e imágenes, y un .php puesto en uploads no debe poder cargarse como si fuera del tema.
+		if ( ! $code && $ready && ( '' === $file ? ! is_dir( $source ) : digitalisimo_theme_child_copy_fresh( digitalisimo_theme_child_copy_dir( $theme ) . '/' . $file, $source . '/' . $file ) ) ) {
 			$places[] = array( digitalisimo_theme_child_copy_dir( $theme ), digitalisimo_theme_child_copy_dir( $theme, true ) );
 		}
 		$places[] = array( $source, get_theme_root_uri( $theme ) . '/' . $theme );
@@ -1085,7 +1087,8 @@ function digitalisimo_theme_child_locate( $slug, $file = '' ) {
 
 /** get_stylesheet_directory() del hijo en su fragmento de Código PHP (la envoltura lo reescribe así). */
 function digitalisimo_theme_child_dir( $slug ) {
-	return digitalisimo_theme_child_locate( $slug )[0];
+	// También __DIR__ del hijo: una ruta de disco que su PHP puede incluir nunca es la copia en uploads.
+	return digitalisimo_theme_child_locate( $slug, '', true )[0];
 }
 
 /** get_stylesheet_directory_uri() del hijo en su fragmento. */
@@ -1100,7 +1103,8 @@ function digitalisimo_theme_child_file_uri( $slug, $file = '' ) {
 
 /** get_theme_file_path() (y __FILE__, con functions.php) del hijo en su fragmento. */
 function digitalisimo_theme_child_file_path( $slug, $file = '' ) {
-	return digitalisimo_theme_child_locate( $slug, $file )[0];
+	// Una ruta del disco puede acabar en include/require: sólo desde la copia los tipos que se copian (nunca PHP).
+	return digitalisimo_theme_child_locate( $slug, $file, '' === (string) $file || ! digitalisimo_theme_child_copy_ext( (string) $file ) )[0];
 }
 
 /* ------------------------------------------------------------------ Copia de los archivos del hijo en uploads */

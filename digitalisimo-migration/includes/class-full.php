@@ -308,9 +308,36 @@ final class Full {
 		}
 		if ( $network ) {
 			$super = is_super_admin() && current_user_can( 'manage_network_plugins' );
-			return array( 'install' => $super && current_user_can( 'install_plugins' ), 'activate' => $super, 'delete' => $super && current_user_can( 'delete_plugins' ), 'switch' => $super && current_user_can( 'manage_network_themes' ), 'themes' => $super && current_user_can( 'manage_network_themes' ) && current_user_can( 'install_themes' ), 'update_themes' => $super && current_user_can( 'update_themes' ), 'code' => $super && current_user_can( 'edit_themes' ) && current_user_can( 'unfiltered_html' ), 'delete_themes' => $super && current_user_can( 'delete_themes' ) );
+			return array( 'install' => $super && current_user_can( 'install_plugins' ), 'activate' => $super, 'delete' => $super && current_user_can( 'delete_plugins' ), 'switch' => $super && current_user_can( 'manage_network_themes' ), 'themes' => $super && current_user_can( 'manage_network_themes' ) && current_user_can( 'install_themes' ), 'update_themes' => $super && current_user_can( 'update_themes' ), 'code' => $super && current_user_can( 'unfiltered_html' ) && ( current_user_can( 'edit_themes' ) || ( self::file_edit_only() && current_user_can( 'install_themes' ) && current_user_can( 'manage_network_themes' ) ) ), 'delete_themes' => $super && current_user_can( 'delete_themes' ) );
 		}
-		return array( 'install' => current_user_can( 'install_plugins' ), 'activate' => current_user_can( 'activate_plugins' ), 'delete' => current_user_can( 'delete_plugins' ), 'switch' => current_user_can( 'switch_themes' ), 'themes' => current_user_can( 'switch_themes' ) && current_user_can( 'install_themes' ), 'update_themes' => current_user_can( 'update_themes' ), 'code' => current_user_can( 'edit_themes' ) && current_user_can( 'unfiltered_html' ), 'delete_themes' => current_user_can( 'delete_themes' ) );
+		return array( 'install' => current_user_can( 'install_plugins' ), 'activate' => current_user_can( 'activate_plugins' ), 'delete' => current_user_can( 'delete_plugins' ), 'switch' => current_user_can( 'switch_themes' ), 'themes' => current_user_can( 'switch_themes' ) && current_user_can( 'install_themes' ), 'update_themes' => current_user_can( 'update_themes' ), 'code' => current_user_can( 'unfiltered_html' ) && ( current_user_can( 'edit_themes' ) || ( self::file_edit_only() && current_user_can( 'install_themes' ) && current_user_can( 'switch_themes' ) ) ), 'delete_themes' => current_user_can( 'delete_themes' ) );
+	}
+
+	/**
+	 * La edición de código está cerrada sólo por DISALLOW_FILE_EDIT (el servidor deja instalar temas y plugins). Con esa
+	 * regla el núcleo quita `edit_themes` a todos, pero quien puede instalar un tema ya puede poner su PHP: activar el
+	 * functions.php del hijo (el mismo que ya corría) lo permiten `install_themes` + cambiar de tema + `unfiltered_html`, y
+	 * DIGITALÍSIMO Tools lo comprueba contra el disco antes de activarlo. La constante no se toca.
+	 */
+	public static function file_edit_only() {
+		if ( ! defined( 'DISALLOW_FILE_EDIT' ) || ! DISALLOW_FILE_EDIT ) {
+			return false;
+		}
+		return function_exists( 'wp_is_file_mod_allowed' ) ? ( wp_is_file_mod_allowed( 'capability_edit_themes' ) && wp_is_file_mod_allowed( 'capability_update_core' ) ) : ! ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS );
+	}
+
+	/**
+	 * Interruptor del dueño: `define( 'DIGITALISIMO_MIGRATION_CHILD_PHP', 'off' );` en wp-config.php apaga la activación
+	 * del PHP del hijo con DISALLOW_FILE_EDIT (Tools lee la misma constante): Migrar se queda en el hijo y lo dice.
+	 * Sólo aplica con DISALLOW_FILE_EDIT y sólo acepta 'off' (cualquier otro valor no cambia nada).
+	 */
+	public static function child_php_off() {
+		return defined( 'DIGITALISIMO_MIGRATION_CHILD_PHP' ) && 'off' === strtolower( trim( (string) constant( 'DIGITALISIMO_MIGRATION_CHILD_PHP' ) ) );
+	}
+
+	/** ¿Sabe el Tools cargado activar el hijo con DISALLOW_FILE_EDIT? (sin la regla, cualquiera con la vía de Migrar). */
+	private static function tools_file_edit() {
+		return ! self::file_edit_only() || has_filter( self::SNIPPET_FILE_EDIT );
 	}
 
 	/** ¿Deja el servidor modificar archivos? (DISALLOW_FILE_MODS y su filtro). */
@@ -701,7 +728,12 @@ final class Full {
 			$state['checks'] = array();
 			foreach ( array_slice( self::targets( $state ), 0, self::VERIFY_SITES ) as $site_id ) {
 				$urls = self::on_site( $site_id, array( Front::class, 'urls' ) );
-				foreach ( empty( $state['network'] ) ? $urls : array_slice( $urls, 0, 2 ) as $url ) {
+				$urls = empty( $state['network'] ) ? $urls : array_slice( $urls, 0, 2 );
+				// Con Porto, además la tienda y una ficha de producto: Migrar las pasa a plantillas propias al cambiar de tema.
+				$urls = array_values( array_unique( array_merge( $urls, (array) self::on_site( $site_id, static function () {
+					return Replacements::PORTO === (string) get_template() ? Front::store_urls() : array();
+				} ) ) ) );
+				foreach ( $urls as $url ) {
 					$state['checks'][] = array( (int) $site_id, (string) $url );
 				}
 			}
@@ -1427,11 +1459,12 @@ final class Full {
 		$intro    = sprintf( 'El tema hijo de ' . ( ! empty( $theme['porto'] ) ? 'Porto' : 'Hello' ) . ' («%s») tiene PHP propio en su functions.php (%s), que con el tema DIGITALÍSIMO corre desde Código PHP de DIGITALÍSIMO Tools.', $name, (string) $child['blockers'] );
 		$imported = (string) ( $child['imported'] ?? '' );
 		$why      = array(
-			'nocaps'    => 'quien pulsó Migrar no puede activar código PHP en este sitio (le faltan los permisos edit_themes y unfiltered_html; en un sitio individual suele ser DISALLOW_FILE_EDIT en wp-config.php)',
+			'nocaps'    => 'quien pulsó Migrar no puede activar código PHP en este sitio (le falta unfiltered_html, o edit_themes; con DISALLOW_FILE_EDIT en wp-config.php basta con poder instalar y cambiar temas)',
 			'old_tools' => 'la versión de DIGITALÍSIMO Tools instalada no puede activarlo y la de la Release no se pudo instalar',
+			'off'       => 'con DISALLOW_FILE_EDIT en wp-config.php, DIGITALISIMO_MIGRATION_CHILD_PHP en «off» apaga que Migrar active ese PHP',
 			'changed'   => 'una persona desactivó o cambió su fragmento en DIGITALÍSIMO Tools, y Migrar no deshace esa decisión: si quieres que ese PHP corra con el tema DIGITALÍSIMO, actívalo tú en DIGITALÍSIMO Tools → Código PHP y Migrar lo llevará en la siguiente pasada',
 			'failed'    => 'DIGITALÍSIMO Tools ya lo detuvo antes por un error de PHP',
-			'blocked'   => 'este servidor cierra la edición de código (DISALLOW_FILE_EDIT o DISALLOW_FILE_MODS) y DIGITALÍSIMO Tools no activa código PHP con esa regla',
+			'blocked'   => self::file_edit_only() ? 'con DISALLOW_FILE_EDIT, DIGITALÍSIMO Tools sólo activa el functions.php del hijo tal como lo lee de disco el tema DIGITALÍSIMO, y esa lectura no dio el código importado (el archivo cambió mientras corría Migrar, o el tema DIGITALÍSIMO instalado no pudo leer esa carpeta)' : 'este servidor no deja modificar archivos (DISALLOW_FILE_MODS en wp-config.php) y con esa regla DIGITALÍSIMO Tools no activa código PHP; DISALLOW_FILE_EDIT sola no lo impide: sin DISALLOW_FILE_MODS, Migrar lo activa en la pasada siguiente',
 			'reduced'   => 'Código PHP de DIGITALÍSIMO Tools está en modo seguro',
 			'check'     => 'la revisión de DIGITALÍSIMO Tools encontró un error en ese código',
 			'error'     => 'DIGITALÍSIMO Tools no pudo activarlo (otra acción sobre los fragmentos estaba en curso o no cabe en sus topes)',
@@ -1517,6 +1550,8 @@ final class Full {
 	const SNIPPET_DEACTIVATE = 'digitalisimo_tools_php_deactivate_import';
 	/** Filtro de Tools (Import::reset_import()): vuelve a dejar importable un functions.php del hijo borrado o cambiado. */
 	const SNIPPET_RESET      = 'digitalisimo_tools_php_reset_import';
+	/** Filtro que registra Tools (Import::FILE_EDIT) cuando sabe activar el hijo con DISALLOW_FILE_EDIT. */
+	const SNIPPET_FILE_EDIT  = 'digitalisimo_tools_php_import_file_edit';
 
 	/** Sufijo de la carpeta del hijo mientras se comprueba el sitio sin ella, justo antes de borrarlo. */
 	const RETIRING = '.digitalisimo-retiring';
@@ -1607,9 +1642,11 @@ final class Full {
 			// del tema propio, ya ahora (con el hijo activo no hace nada); sin ella, justo después del cambio de tema y en la
 			// misma petición, antes de que ninguna otra corra con los dos a la vez. La prueba con el código corriendo es la de
 			// verify, que vuelve atrás y lo desactiva si la portada no responde igual.
-			if ( empty( $state['caps']['code'] ) ) {
+			if ( self::file_edit_only() && self::child_php_off() ) {
+				$activate = 'off';
+			} elseif ( empty( $state['caps']['code'] ) ) {
 				$activate = 'nocaps';
-			} elseif ( ! has_filter( self::SNIPPET_ACTIVATE ) ) {
+			} elseif ( ! has_filter( self::SNIPPET_ACTIVATE ) || ! self::tools_file_edit() ) {
 				$activate = 'old_tools';
 			} elseif ( '' === $wrap ) {
 				$activate = 'after_switch';
@@ -1636,7 +1673,7 @@ final class Full {
 			'imported' => $imported,
 			'activate' => $activate,
 			// Tools sin lo que Migrar usa: hay que ponerlo al día (ensure_tools()).
-			'tools_old' => $tools && ( ! has_filter( self::SNIPPET_ACTIVATE ) || ! has_filter( self::SNIPPET_RESET ) ),
+			'tools_old' => $tools && ( ! has_filter( self::SNIPPET_ACTIVATE ) || ! has_filter( self::SNIPPET_RESET ) || ! self::tools_file_edit() ),
 			'hash'     => $hash,
 			// Constantes de ruta de Hello (HELLO_THEME_PATH, *_URL…): con ellas, el PHP del hijo puede leer la carpeta de
 			// Hello, así que Hello no se borra.
@@ -1959,9 +1996,11 @@ final class Full {
 			$imported = has_filter( 'digitalisimo_tools_php_import' ) ? (string) digitalisimo_theme_child_import_php( $child, array( 'risks' => array() ) + $plan ) : '';
 			if ( ! in_array( $imported, array( 'created', 'updated', 'unchanged' ), true ) ) {
 				$got = '' === $imported ? ( Replacements::is_active( self::TOOLS_FILE ) ? 'missing' : 'no_tools' ) : $imported;
+			} elseif ( self::file_edit_only() && self::child_php_off() ) {
+				$got = 'off';
 			} elseif ( empty( $state['caps']['code'] ) ) {
 				$got = 'nocaps';
-			} elseif ( ! has_filter( self::SNIPPET_ACTIVATE ) ) {
+			} elseif ( ! has_filter( self::SNIPPET_ACTIVATE ) || ! self::tools_file_edit() ) {
 				$got = 'old_tools';
 			} else {
 				$got = self::activate_snippet( $state, self::snippet_key( $slug ), $hash );
@@ -2324,6 +2363,19 @@ final class Full {
 		return array( 'urls' => (array) ( $found['urls'] ?? array() ), 'missed' => (array) ( $found['unresolved'] ?? array() ) );
 	}
 
+	/** ¿Compara la pasada la tienda o una ficha de ese sitio? (una referencia anterior puede no tenerlas). */
+	private static function checks_have_store( array $state, $site_id ) {
+		$store = (array) self::on_site( (int) $site_id, static function () {
+			return Front::store_urls();
+		} );
+		foreach ( (array) $state['checks'] as $check ) {
+			if ( (int) $check[0] === (int) $site_id && in_array( (string) $check[1], $store, true ) ) {
+				return true;
+			}
+		}
+		return ! $store;
+	}
+
 	/** ¿Es el tema propio el activo en ese sitio? (leído de la base: lo pudo escribir otra petición). */
 	private static function own_active( $site_id ) {
 		return (bool) self::on_site( (int) $site_id, static function () {
@@ -2426,7 +2478,16 @@ final class Full {
 			$before                = self::get_snap( $state, $site_id . '|' . $url );
 			// Tras cambiar de tema, el HTML de después debe enlazar el tema nuevo (si no, viene de una caché).
 			$switched              = ! empty( $state['theme'][ $site_id ]['switched'] );
-			$after                 = Front::snapshot( $url, 0 );
+			// La huella de después, con la misma regla que la de antes: una referencia guardada por una versión anterior
+			// (sin `v`) se compara con su regla de entonces, nunca con la de ahora (revisión crítica, 2026-11-30: con HTML
+			// minificado daba un 77 % falso y volvía al tema anterior).
+			$format                = $before ? Front::format( $before ) : Front::FORMAT;
+			$after                 = Front::snapshot( $url, 0, $format );
+			if ( $format < Front::FORMAT && $switched && ! empty( $state['theme'][ $site_id ]['porto'] ) && empty( $state['old_format_noted'] ) ) {
+				// Nunca en silencio: esa referencia no tiene el pie ni (si era de antes) la tienda ni la ficha.
+				$state['old_format_noted'] = true;
+				$state                     = self::note( $state, 'La referencia de antes de migrar es de una versión anterior de DIGITALÍSIMO Migración: se comparó el texto con la regla de entonces, pero el pie no tiene referencia y no se comparó aparte' . ( self::checks_have_store( $state, (int) $site_id ) ? '' : ', ni la tienda ni una ficha de producto' ) . '. Si el sitio de ahora ya es la referencia buena, «migra tomando el sitio de ahora como referencia» lo compara todo.' );
+			}
 			list( $ok, $reason )   = Front::compare( $before, $after, $switched ? Replacements::THEME : '' );
 			if ( $switched && true === $ok ) {
 				// Con el tema cambiado, además se pinta lo mismo que justo antes del cambio (hojas, CSS adicional, kit).
@@ -2434,6 +2495,14 @@ final class Full {
 				if ( $pre ) {
 					list( $styled, $why ) = Front::compare_styles( $pre, $after, ! empty( $state['theme'][ $site_id ]['porto'] ) ? Replacements::PORTO . ( ! empty( $state['theme'][ $site_id ]['child'] ) ? ':' . (string) $state['theme'][ $site_id ]['from'] : '' ) : '' );
 					if ( false === $styled ) {
+						list( $ok, $reason ) = array( false, $why );
+					}
+				}
+				if ( true === $ok && ! empty( $state['theme'][ $site_id ]['porto'] ) ) {
+					// Desde Porto el pie es una plantilla nueva (de sus áreas de widgets o de su constructor de plantillas): su
+					// texto se compara aparte, porque en una página larga perderlo entero no baja el total del 80 %.
+					list( $footed, $why ) = Front::compare_footer( $before, $after );
+					if ( false === $footed ) {
 						list( $ok, $reason ) = array( false, $why );
 					}
 				}
@@ -2830,6 +2899,12 @@ final class Full {
 					} );
 					if ( ! $alive ) {
 						$reason = $keep( 'su PHP ya no está activo en DIGITALÍSIMO Tools (el guardián lo pausó o se desactivó)' );
+						break;
+					}
+					if ( self::file_edit_only() ) {
+						// Revisión crítica (2026-11-30): con DISALLOW_FILE_EDIT el editor de Código PHP está cerrado; si su PHP se
+						// pausa o se desactiva, la única manera de volver a correrlo sin tocar wp-config.php es el hijo.
+						$reason = $keep( 'con DISALLOW_FILE_EDIT en wp-config.php el editor de Código PHP está cerrado y, si su PHP se detiene, volver a este tema es la forma de recuperarlo' );
 						break;
 					}
 				}
