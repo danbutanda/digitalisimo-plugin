@@ -234,6 +234,13 @@ y la opción `woocommerce_subscriptions_is_active`).
   encender el módulo; «pago con enlace» sólo se ofrece con la renovación manual encendida y es para los ciclos
   siguientes también. Si la lista se llena (1000), al decidir se vuelve a revisar sin ventana. Riesgo heredado del
   original: si WooCommerce (y con él Action Scheduler) se apaga, las tareas quedan pendientes y corren al volver.
+  Revisión final (2026-12-01): salir de «detenido» deja siempre la marca sin ventana (también si había una vieja con
+  ventana); la hora del apagado depende del estado del sitio, no de lo cargado en la petición (en una red, un sitio
+  detenido no la recibe); activar el original deja sin ventana una marca pendiente; sólo anulan la ventana las tareas
+  completadas entre el apagado y el reencendido (no las del propio módulo después); una suscripción atrasada no pasa por
+  `update_status()`, así una revisión nueva no cancela un cobro ya aprobado; los avisos, el cambio en un clic y la salida
+  por PayPal piden `activate_plugins` o `manage_options`, como encender; la salida por PayPal limpia la caché de pedidos y
+  sólo corre si el módulo sigue detenido por PayPal.
 - **PayPal y la salida de «detenido».** El conteo de PayPal deja fuera las suscripciones de renovación manual (sólo
   guardan el método con que se pagaron). Con PayPal automático vivo, el aviso de «detenido» ofrece la salida sin editar la
   base: confirmado que se cancelaron en PayPal, pasan a renovación manual con enlace.
