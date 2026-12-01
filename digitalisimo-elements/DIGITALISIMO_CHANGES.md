@@ -1,5 +1,12 @@
 # DIGITALÍSIMO Elements 4.3.0.191
 
+- @NEXT_ELEMENTS@ (DIGITALÍSIMO Tienda en el MCP, docs/TIENDA.md §4.5): módulo nuevo `modules/digitalisimo-store/` con el patrón de `modules/digitalisimo-hosting/`, cargado desde `pro-elements.php`; ningún archivo de `elementor/` se toca.
+  1. **`digitalisimo-store/modules`** (`manage_woocommerce`): list, enable y disable de los módulos de Tienda (apagar uno con elementos en uso exige `confirm`) y log.
+  2. **`digitalisimo-store/rules`** (`manage_woocommerce`, sólo con el módulo de reglas encendido y despierto): list, get, create, update (combina), delete (papelera 30 días), restore, undo, changes, simulate, import (desde el plugin de pagos y envíos condicionales) y settings (depurador). La validación y el guardado viven en Tienda; aquí el contrato, el permiso y una bitácora propia sin valores, además de la única del MCP. Escrituras con `dry_run` (anunciado en `meta.digitalisimo.dry_run`).
+  3. Sin DIGITALÍSIMO Tienda, ninguna de las dos existe.
+
+  Pruebas: `tests/elements-store-mcp.php` (nueva, en `validate.yml` y `release.yml`; PHP 7.4, 8.2 y 8.5) falla con el código anterior (el módulo no existe).
+
 - Marca propia, fases 1 y 2 (`docs/MARCA_PROPIA.md`; versión al publicar): ningún archivo de `elementor/` se toca. En el código derivado de PRO:
   1. Menú del carrito (`modules/woocommerce/module.php`, sólo `menu_cart_fragments()`): los fragmentos pasan por el filtro `digitalisimo_elements_marca_html` antes de `wp_send_json()`; sin la marca propia en vigor el filtro los devuelve igual.
   2. Las reseñas de Google (`modules/digitalisimo-widgets/class-google-reviews-service.php`, propio): lo mismo con su HTML.

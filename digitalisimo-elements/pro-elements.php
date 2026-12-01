@@ -205,6 +205,9 @@ function pro_elements_load_plugin_func() {
 	// DIGITALÍSIMO Hosting en el MCP (docs/ELEMENTS_MCP_HOSTING.md): ajustes y productos de dominio, sólo con Hosting cargado.
 	require_once __DIR__ . '/modules/digitalisimo-hosting/class-module.php';
 	\Digitalisimo\Elements\Hosting\Module::init();
+	// DIGITALÍSIMO Tienda en el MCP (módulos y reglas de pago y envío): sólo existe con Tienda cargado.
+	require_once __DIR__ . '/modules/digitalisimo-store/class-module.php';
+	\Digitalisimo\Elements\Store\Module::init();
 }
 
 function pro_elements_compare_major_version( $left, $right, $operator ) {
