@@ -37,7 +37,7 @@ function svcq( $hook ) { return array_values( array_filter( $GLOBALS['queue'], f
 function buy( $variation, $domain ) {
 	$o = digi_order( array( new Digi_Test_Item( $variation, 'Plan Nube' ), new Digi_Test_Item( 20, 'Dominio .com', 1, array( 'Dominio' => $domain ) ) ), array( 'email' => 'ana@' . $domain ) );
 	$o->update_status( 'processing' ); digi_run_queue();
-	check( 'completed' === $o->get_status(), "El pedido de $domain se entrega" );
+	check( 'completed' === $o->get_status(), "El pedido de $domain se entrega · " . json_encode( array( $o->get_status(), array_slice( (array) $o->notes, -4 ), $GLOBALS['nc']['balance'] ?? null ), JSON_UNESCAPED_UNICODE ) );
 	return (int) $o->get_meta( '_digitalisimo_service' );
 }
 const SECRET = 'clave-secreta-del-webhook-0123456789';
@@ -394,8 +394,9 @@ mp_ap( $S::sub( $sr, 'main' )['id'], 'approved', 'processed', null, $er - 12 * D
 $GLOBALS['mp']['mode'] = 'auth'; $GLOBALS['mails'] = array();
 $S::reconcile( $sr, $er - 12 * DAY_IN_SECONDS + 10 * DAY_IN_SECONDS );
 check( ! mails_to( 'ana@rotado.com' ) && ! $S::fallback_of( $sr, 'main' ) && preg_grep( '/no se pudo consultar a Mercado Pago: rotado\.com/', array_column( mails_to( 'admin@tienda.test' ), 'subject' ) ) && $S::hold( false, $sr, $er + 8 * DAY_IN_SECONDS ), 'Si la API no contesta bien dentro de la ventana de reintentos, no se concluye «no llegó cobro»: ni enlace al cliente ni caída a manual; aviso al dueño y la suspensión se retiene (A2)' );
-// Decisión del dueño (ronda 7): cerrada la ventana sin poder consultar, el cliente recibe el enlace con todas las formas de pago.
-$S::reconcile( $sr, $er - 12 * DAY_IN_SECONDS + 11 * DAY_IN_SECONDS + 60 );
+// Decisión del dueño (ronda 7): cerrada la ventana sin poder consultar, el cliente recibe el enlace con todas las formas de
+// pago, no antes de su vencimiento (revisión final 9).
+$S::reconcile( $sr, $er + 60 );
 check( preg_grep( '/Paga tu renovación: rotado\.com/', array_column( mails_to( 'ana@rotado.com' ), 'subject' ) ) && $S::fallback_of( $sr, 'main' ), 'Cerrada la ventana sin poder consultar (401), se ofrece el enlace con todas las formas de pago (decisión del dueño)' );
 $GLOBALS['mp']['mode'] = ''; $S::store( array( 'unblock' => 1 ) );
 $S::reconcile( $sr, $er - 12 * DAY_IN_SECONDS + 11 * DAY_IN_SECONDS + 120 ); digi_run_queue();
@@ -521,8 +522,9 @@ mp_ap( $S::sub( $s2b, 'main' )['id'], 'approved', 'processed', null, $e2b - 12 *
 $GLOBALS['mp']['pay500'] = true; $GLOBALS['mails'] = array();
 $S::reconcile( $s2b, $e2b - 12 * DAY_IN_SECONDS + 10 * DAY_IN_SECONDS );
 check( ! $S::fallback_of( $s2b, 'main' ) && ! mails_to( 'ana@pago500.com' ) && isset( $S::troubles( $s2b )['main'] ), 'Si la consulta del pago falla dentro de la ventana de reintentos, no cae a manual ni se pide pagar; queda anotado el problema (N2)' );
-// Decisión del dueño (ronda 7): cerrada la ventana y sin poder consultar, se ofrece el enlace con todas las formas de pago.
-$S::reconcile( $s2b, $e2b - 12 * DAY_IN_SECONDS + 11 * DAY_IN_SECONDS + 60 );
+// Decisión del dueño (ronda 7): cerrada la ventana y sin poder consultar, se ofrece el enlace con todas las formas de pago
+// (no antes del vencimiento; revisión final 9).
+$S::reconcile( $s2b, $e2b + 60 );
 $GLOBALS['mp']['pay500'] = false;
 $pm = array_values( array_filter( mails_to( 'ana@pago500.com' ), function ( $m ) { return 0 === strpos( $m['subject'], 'Paga tu renovación' ); } ) );
 check( $S::fallback_of( $s2b, 'main' ) && $pm && false !== strpos( $pm[0]['body'], 'no podemos confirmar el cobro automático' ) && false !== strpos( $pm[0]['body'], 'devolvemos el cargo duplicado' ), 'Cerrada la ventana sin poder consultar, el cliente recibe el enlace con todas las formas de pago y la promesa del reembolso si se duplica (decisión del dueño)' );
@@ -1397,7 +1399,7 @@ $S::store( array( 'charging_here' => 1 ) );
 $S::store_cycle( $y8 ); digi_run_queue( true, 300 );
 remove_filter( 'digitalisimo_hosting_install_id', $idf );
 $S::store( array( 'charging_here' => 1 ) );
-check( 0 === $copy8 && false !== strpos( $nt8, 'cambió de servidor o de carpeta' ) && count( $GLOBALS['fakepay']['calls'] ) - $ny >= 1, 'Una copia en la misma dirección (otro servidor) no cobra con la pasarela hasta que el dueño marque que ésa es la que cobra' );
+check( 0 === $copy8 && false !== strpos( $nt8, 'cambió de base de datos o de carpeta' ) && count( $GLOBALS['fakepay']['calls'] ) - $ny >= 1, 'Una copia en la misma dirección (otro servidor) no cobra con la pasarela hasta que el dueño marque que ésa es la que cobra' );
 // Partes mezcladas: la principal con pasarela manda la suspensión aunque el dominio sea de Mercado Pago sin credenciales.
 $k8 = buy( 72, 'mezclado8.com' ); $ek8 = time() - 2 * DAY_IN_SECONDS;
 $P::svc_set( $k8, array( 'billing' => 'auto', 'expires' => $ek8, 'domain_expires' => $ek8 + 100 * DAY_IN_SECONDS, 'mp_subs' => array( 'main' => array( 'type' => 'wc', 'gateway' => 'fakepay', 'token' => 501, 'id' => 'wc-mezcla', 'status' => 'authorized', 'first_due' => $ek8, 'days' => 12, 'amount' => 1740, 'user' => 7 ), 'domain' => array( 'type' => 'preapproval', 'id' => '2c938084mezclamezclamezcla000001', 'status' => 'authorized', 'mode' => 'test', 'first_due' => $ek8 + 100 * DAY_IN_SECONDS, 'days' => 12, 'amount' => 590 ) ) ) );
@@ -1422,6 +1424,7 @@ $GLOBALS['mp']['timeout'] = 9999; $S::reconcile( $u8, $eu8 - 12 * DAY_IN_SECONDS
 check( 'odd' === ( $S::troubles( $u8 )['main']['kind'] ?? '' ) && ! $S::fallback_of( $u8, 'main' ), 'Un problema de red después no pisa el «cobro que no cuadra»: no se le pide pagar al cliente cobrado' );
 
 // ── 27. Revisión final 9 ─────────────────────────────────────────────────────────────────────────────────────────
+$GLOBALS['nc']['balance'] += 5000; // muchas compras de prueba: que no falte saldo en el registrador simulado
 // A: alta tardía (el periodo en curso se paga con enlace) y sin credenciales: ese periodo no se retiene.
 $a9 = buy( 72, 'tardia9.com' );
 $ea9 = time() + 7 * DAY_IN_SECONDS; $P::svc_set( $a9, array( 'expires' => $ea9, 'domain_expires' => $ea9 ) );
@@ -1459,7 +1462,8 @@ $S::store( array( 'charger' => 'wc:fakepay' ) );
 remove_filter( 'digitalisimo_hosting_install_id', $idf9 );
 check( 1 === count( $urg9 ) && false !== strpos( $urg9[0]['subject'], 'URGENTE' ) && ! $on9 && false === strpos( $v9['billing_text'], 'Próximo cargo' ) && false !== strpos( $hs9, 'Esta instalación es la que cobra con la pasarela' ), 'C: si esta instalación no es la que cobra: correo URGENTE diario, sin altas nuevas, Mi cuenta no promete un cargo y la casilla aparece aunque el cobrador haya vuelto a Mercado Pago' );
 // D: con pasarela, el aviso anuncia el total real del pedido y la fecha correcta cuando la tarifa cambia con el pedido ya fijo.
-$d9 = buy( 72, 'tarifa9.com' ); $S::activate( $d9, array( 'main' => '501' ) );
+digi_run_queue( true, 3000 ); // la cola acumulada de las pruebas anteriores, para que la compra se aprovisione
+$d9 = buy( 72, 'monto-real9.com' ); $S::activate( $d9, array( 'main' => '501' ) );
 $ed9 = time() + 35 * DAY_IN_SECONDS; $P::svc_set( $d9, array( 'expires' => $ed9, 'domain_expires' => $ed9 ) ); setsub( $d9, 'main', array( 'first_due' => $ed9 ) );
 $od9 = $P::renewal_order( $d9 ); $tot9 = round( (float) $od9->get_total(), 2 );
 update_post_meta( 20, '_digitalisimo_precio_renovacion', '709' );
@@ -1467,8 +1471,8 @@ $GLOBALS['mails'] = array();
 $S::store_cycle( $d9 );
 $S::pre_send( null, $od9, $d9, '30', 'hosting', $ed9 );
 update_post_meta( 20, '_digitalisimo_precio_renovacion', '509' );
-$chg9 = array_values( array_filter( mails_to( 'ana@tarifa9.com' ), function ( $m ) { return 0 === strpos( $m['subject'], 'Cambio en el monto' ); } ) );
-$nx9 = array_values( array_filter( mails_to( 'ana@tarifa9.com' ), function ( $m ) { return 0 === strpos( $m['subject'], 'Próximo cargo' ); } ) );
+$chg9 = array_values( array_filter( mails_to( 'ana@monto-real9.com' ), function ( $m ) { return 0 === strpos( $m['subject'], 'Cambio en el monto' ); } ) );
+$nx9 = array_values( array_filter( mails_to( 'ana@monto-real9.com' ), function ( $m ) { return 0 === strpos( $m['subject'], 'Próximo cargo' ); } ) );
 check( $chg9 && false !== strpos( $chg9[0]['body'], 'el cargo de este periodo sigue siendo de ' . $S::money( $tot9 ) ) && $nx9 && false !== strpos( $nx9[0]['body'], $S::money( $tot9 ) ), 'D: con pasarela, si la tarifa cambia con el pedido del periodo ya fijo, el correo dice que este cargo sigue igual y el «Próximo cargo» anuncia el total real del pedido' );
 // La pasarela en su modo de prueba (sandbox): no se puede marcar «probada» y sigue sólo para administradores.
 $S::store( array( 'wc_tested' => 0 ) );
@@ -1483,11 +1487,11 @@ $S::store( array( 'charger' => 'preapproval' ) ); with_token();
 // Con 401 sostenido también: el enlace al vencer y un recordatorio antes de suspender.
 $e9 = buy( 72, 'cuatrocientos-uno9.com' ); $S::activate( $e9, array( 'main' => mp_token() ) );
 $ee9 = time() - HOUR_IN_SECONDS; $P::svc_set( $e9, array( 'expires' => $ee9, 'domain_expires' => $ee9 ) ); setsub( $e9, 'main', array( 'first_due' => $ee9 ) );
-$GLOBALS['mp']['mode'] = 'auth'; $S::reconcile( $e9 ); $GLOBALS['mails'] = array(); $GLOBALS['queue'] = array();
+$GLOBALS['mails'] = array(); $GLOBALS['queue'] = array(); $GLOBALS['mp']['mode'] = 'auth'; $S::reconcile( $e9 );
 $P::daily( time() );
 $fb9 = $S::fallback_of( $e9, 'main' );
-$S::hold( false, $e9, (int) $fb9['at'] + 6 * DAY_IN_SECONDS );
+$S::hold( false, $e9, (int) ( $fb9['at'] ?? time() ) + 6 * DAY_IN_SECONDS );
 $GLOBALS['mp']['mode'] = ''; $S::store( array( 'unblock' => 1 ) );
-check( preg_grep( '/Paga tu renovación: cuatrocientos-uno9\.com/', subjects( 'ana@cuatrocientos-uno9.com' ) ) && preg_grep( '/Recordatorio: paga tu renovación: cuatrocientos-uno9\.com/', subjects( 'ana@cuatrocientos-uno9.com' ) ) && ! sus_of( $e9 ), 'Con un 401 sostenido, el enlace sale al vencer y hay un recordatorio antes de suspender (como sin credenciales)' );
+check( preg_grep( '/Paga tu renovación: cuatrocientos-uno9\.com/', subjects( 'ana@cuatrocientos-uno9.com' ) ) && preg_grep( '/Recordatorio: paga tu renovación: cuatrocientos-uno9\.com/', subjects( 'ana@cuatrocientos-uno9.com' ) ) && ! sus_of( $e9 ), 'Con un 401 sostenido, el enlace sale al vencer y hay un recordatorio antes de suspender (como sin credenciales) · ' . json_encode( array( subjects( 'ana@cuatrocientos-uno9.com' ), count( sus_of( $e9 ) ), $fb9, $S::troubles( $e9 ), array_slice( (array) $P::svc( $e9, 'log' ), -4 ) ), JSON_UNESCAPED_UNICODE ) );
 
 echo "OK: renovación automática con Mercado Pago ({$GLOBALS['checks']} comprobaciones)\n";
