@@ -217,22 +217,30 @@ class Digitalisimo_Integrations_Redirections {
 	}
 
 	/**
-	 * Destino final de una coincidencia; con regex admite referencias $1…$9 al origen. El destino se arma con las capturas,
-	 * nunca con el resto de la petición (preg_replace sobre la URI arrastraba lo que la regex no cubría: con «blog/(.*)»,
-	 * GET /https://otro.test/blog/x terminaba en https://otro.test//noticias/x). El dominio lo fija la regla: una captura
-	 * nunca lleva a otro sitio. '' si no se puede armar (no se redirige).
+	 * Destino final de una coincidencia; con regex admite referencias $1…$99 al origen. El destino se arma con las capturas
+	 * y, como en Rank Math, conserva lo que sigue a la coincidencia («producto-(\d+)» → /p/$1 lleva /producto-12/ficha a
+	 * /p/12/ficha); lo que la precede ya no (preg_replace sobre la URI lo arrastraba: con «blog/(.*)», GET
+	 * /https://otro.test/blog/x terminaba en https://otro.test//noticias/x). Las importadas de Yoast sólo sustituyen
+	 * capturas, como Yoast. El dominio lo fija la regla: una captura sólo puede poner un subdominio de ese dominio
+	 * («https://$1.sitio.test/»). '' si no se puede armar (no se redirige).
 	 */
 	public static function destination( array $match ) {
 		$to = (string) $match['rule']['u'];
 		if ( 'regex' !== $match['source']['comparison'] || ! preg_match( '/\$\d/', $to ) ) return $to;
-		if ( 1 !== @preg_match( self::regex( $match['source']['pattern'], 'case' === ( $match['source']['ignore'] ?? '' ) ), (string) $match['uri'], $groups ) ) return ''; // phpcs:ignore WordPress.PHP.NoSilencedErrors
-		$out = (string) preg_replace_callback( '/\$(\d)/', function( $m ) use ( $groups ) { return (string) ( $groups[ (int) $m[1] ] ?? '' ); }, $to );
+		$uri = (string) $match['uri'];
+		if ( 1 !== @preg_match( self::regex( $match['source']['pattern'], 'case' === ( $match['source']['ignore'] ?? '' ) ), $uri, $groups, PREG_OFFSET_CAPTURE ) ) return ''; // phpcs:ignore WordPress.PHP.NoSilencedErrors
+		$out = (string) preg_replace_callback( '/\$(\d{1,2})/', function( $m ) use ( $groups ) { return isset( $groups[ (int) $m[1] ] ) && $groups[ (int) $m[1] ][1] >= 0 ? (string) $groups[ (int) $m[1] ][0] : ''; }, $to );
+		if ( 'yoast' !== ( $match['rule']['o'] ?? '' ) ) $out .= (string) substr( $uri, $groups[0][1] + strlen( $groups[0][0] ) );
 		if ( preg_match( '#^https?://#i', $to ) ) {
-			$host = strtolower( (string) parse_url( (string) preg_replace( '/\$\d/', 'x', $to ), PHP_URL_HOST ) );
-			return '' !== $host && strtolower( (string) parse_url( $out, PHP_URL_HOST ) ) === $host ? $out : '';
+			$host = strtolower( (string) parse_url( (string) preg_replace( '/\$\d{1,2}/', '', $to ), PHP_URL_HOST ) );
+			$got  = strtolower( (string) parse_url( $out, PHP_URL_HOST ) );
+			if ( '' === $got || '' === $host ) return '';
+			if ( $got === $host ) return $out;
+			return '.' === $host[0] && strlen( $got ) > strlen( $host ) && substr( $got, -strlen( $host ) ) === $host ? $out : '';
 		}
-		// Ruta del sitio: «//otro.test» o «/\otro.test» los navegadores los abren como otro dominio.
-		return '/' . ltrim( $out, '/\\' );
+		// Ruta del sitio: «//otro.test» o «/\otro.test» los navegadores los abren como otro dominio, también con un tabulador
+		// o un salto de línea en medio (los quitan antes de leer la URL).
+		return '/' . ltrim( (string) preg_replace( '/[\x00-\x1F\x7F]+/', '', $out ), '/\\' );
 	}
 
 	/**
@@ -436,10 +444,9 @@ class Digitalisimo_Integrations_Redirections {
 			self::send( self::sanitize_target( $fallback ), self::fallback_code(), $path, '' );
 			return;
 		}
-		global $wpdb;
-		$wpdb->query( $wpdb->prepare( 'UPDATE ' . self::table() . ' SET hits = hits + 1, last_accessed = %s WHERE id = %d', current_time( 'mysql', true ), (int) $match['rule']['i'] ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$code = (int) $match['rule']['c'];
 		if ( in_array( $code, array( 410, 451 ), true ) ) {
+			self::hit( $match );
 			global $wp_query;
 			if ( $wp_query ) $wp_query->set_404();
 			status_header( $code );
@@ -449,7 +456,14 @@ class Digitalisimo_Integrations_Redirections {
 		$home_path = (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH );
 		$to = self::follow( $index, self::destination( $match ), $path, (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ), $home_path, function( $p ) { return (bool) url_to_postid( home_url( '/' . $p . '/' ) ); } );
 		if ( '' === $to ) return; // Bucle entre reglas: mejor un 404 que una redirección infinita.
+		// La visita cuenta sólo si la regla redirige: un destino que no se pudo armar no la hace parecer activa.
+		self::hit( $match );
 		self::send( $to, $code, $path, $query );
+	}
+
+	private static function hit( array $match ) {
+		global $wpdb;
+		$wpdb->query( $wpdb->prepare( 'UPDATE ' . self::table() . ' SET hits = hits + 1, last_accessed = %s WHERE id = %d', current_time( 'mysql', true ), (int) $match['rule']['i'] ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	}
 
 	/**

@@ -71,6 +71,7 @@ check( 'https://sitio.test/q/a' === $rx( '^p/(.*)$', 'https://sitio.test/q/$1', 
 check( 'https://shop.test/a/b' === $rx( '^tienda(/.*)?$', 'https://shop.test$1', 'tienda/a/b' ) && 'https://shop.test' === $rx( '^tienda(/.*)?$', 'https://shop.test$1', 'tienda' ), 'Captura pegada al dominio.' );
 foreach ( array( '.evil.com', '@evil.com', ':80@evil.com' ) as $bad ) check( '' === $rx( '^p/(.*)$', 'https://sitio.test$1', 'p/' . $bad ), 'Una captura no cambia el dominio: ' . $bad );
 check( 'https://en.sitio.test/hola' === $rx( '^(en|fr)/(.*)$', 'https://$1.sitio.test/$2', 'en/hola' ) && '' === $rx( '^(.*)/x$', 'https://$1.sitio.test/', 'evil.com?/x' ), 'Un subdominio desde una captura sólo dentro del dominio de la regla.' );
+check( '/evil.com' === $rx( '^ir/(.*)$', '/$1', "ir/\t/evil.com" ), 'Un carácter de control en una captura no deja la ruta como //otro-dominio (los navegadores quitan el tabulador).' );
 check( '/x/j' === $rx( '^(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)$', '/x/$10', 'abcdefghij' ), 'Referencias de dos dígitos.' );
 // N3: el resto de la URL después de la coincidencia se conserva (como Rank Math); lo de antes, no (era la redirección abierta).
 check( '/p/12/ficha' === $rx( 'producto-(\d+)', '/p/$1', 'producto-12/ficha' ) && '/noticias/123/comentarios' === $rx( 'blog/(\d+)', '/noticias/$1', 'blog/123/comentarios' ), 'Regex sin ancla final: se conserva el resto de la URL.' );
