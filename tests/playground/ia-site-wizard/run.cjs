@@ -177,8 +177,10 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
         style: !!document.getElementById('digitalisimo-site-preview'),
         primary: getComputedStyle(document.body).getPropertyValue('--e-global-color-primary').trim(),
         h1: (document.querySelector('h1') || {}).textContent || '',
+        built: !!document.querySelector('[data-elementor-type="wp-page"] .elementor-widget-heading') && !!document.querySelector('[data-elementor-type="wp-page"] a.elementor-button'),
       };
     });
+    check('W5.0', pv.built, 'la página se pinta con el constructor (no con el contenido de respaldo)');
     check('W5.1', pv.header && /logo-plomeria-hidalgo/.test(pv.logo), 'la vista previa lleva el encabezado con el logo', JSON.stringify(pv).slice(0, 600));
     check('W5.2', pv.menu.includes('Servicios') && pv.menu.includes('Contacto'), 'y el menú con las páginas', pv.menu.join(' | '));
     check('W5.3', /tel:\+528711234567/.test(pv.footer) && /mailto:hola@plomeriahidalgo\.mx/.test(pv.footer), 'el pie con el teléfono y el correo');
@@ -233,7 +235,8 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     visitor.on('request', (r) => { const u = new URL(r.url()); if (!['127.0.0.1', 'localhost'].includes(u.hostname)) external.push(u.hostname); });
     await visitor.setViewport({ width: 1280, height: 900 });
     const res = await visitor.goto(`${base}/`, { waitUntil: 'networkidle2', timeout: 180000 });
-    const home = await visitor.evaluate(() => ({ h1: (document.querySelector('h1') || {}).textContent || '', logo: !!document.querySelector('.elementor-location-header img[src*="logo-plomeria-hidalgo"]'), menu: [...document.querySelectorAll('.elementor-location-header nav a')].map((a) => a.textContent.trim()), footer: (document.querySelector('.elementor-location-footer') || {}).innerHTML || '', text: document.body.innerText }));
+    const home = await visitor.evaluate(() => ({ built: !!document.querySelector('[data-elementor-type="wp-page"] a.elementor-button'), h1: (document.querySelector('h1') || {}).textContent || '', logo: !!document.querySelector('.elementor-location-header img[src*="logo-plomeria-hidalgo"]'), menu: [...document.querySelectorAll('.elementor-location-header nav a')].map((a) => a.textContent.trim()), footer: (document.querySelector('.elementor-location-footer') || {}).innerHTML || '', text: document.body.innerText }));
+    check('W8.0', home.built, 'la portada pública se pinta con el constructor');
     check('W8.1', 200 === res.status() && 'Plomería en Torreón sin sorpresas' === home.h1.trim() && home.logo, 'la portada pública con el título y el logo en el encabezado', JSON.stringify(home).slice(0, 500));
     check('W8.2', home.menu.includes('Precios') && /tel:\+528711234567/.test(home.footer), 'el menú con la página nueva y el pie con el teléfono', home.menu.join(' | '));
     check('W8.3', !/lorem|ipsum|placeholder|starter|zipwp|astra/i.test(home.text), 'sin textos de muestra ni rastro de servicios ajenos');

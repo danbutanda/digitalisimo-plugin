@@ -375,8 +375,20 @@ final class Digitalisimo_AI_Site_Builder {
 			try {
 				$doc = \Elementor\Plugin::$instance->documents->get( $id, false );
 				if ( $doc ) {
-					$doc->save( array( 'elements' => $elements, 'settings' => $settings ) );
-					return;
+					// Como el kit de ventas (Pages::create()): marcada como hecha con el constructor (si no, el sitio pinta
+					// el contenido de respaldo) y la plantilla por los ajustes del documento, aparte de los elementos.
+					if ( method_exists( $doc, 'set_is_built_with_elementor' ) ) {
+						$doc->set_is_built_with_elementor( true );
+					}
+					$data = array( 'elements' => $elements );
+					if ( $settings && method_exists( $doc, 'update_settings' ) ) {
+						$doc->update_settings( $settings );
+					} elseif ( $settings ) {
+						$data['settings'] = $settings;
+					}
+					if ( false !== $doc->save( $data ) ) {
+						return;
+					}
 				}
 			} catch ( \Throwable $e ) {
 				unset( $e ); // Sigue con las metas.
