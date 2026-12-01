@@ -1,17 +1,49 @@
 # DIGITALÍSIMO Tienda · diseño
 
-Estado: **diseño, sin implementar** (2026-11-30). Nada de esto está en el código todavía.
+Estado: **fases 0 y 1 implementadas** en la rama `tienda/fase-1`, sin publicar (2026-11-30): el plugin, su empaquetado y
+CI, el registro de módulos y el módulo «Reglas de pago y envío». Lo demás sigue en diseño.
 
 Pedido del dueño del 2026-11-30: partir de todas las extensiones de WooCommerce que subió a
 `reference/plugins/woocommerce/` y hacer una sola cosa nuestra, más robusta. Son trece: Bookings, Accommodation
 Bookings, Product Add-Ons, Gift Cards, Deposits, Pre-Orders, Conditional Shipping and Payments, Advanced Shipping
-Packages, One Page Checkout, Box Office, Product Vendors, Coupon Campaigns y Order Barcodes. A eso se suma lo mexicano
-que ninguna trae: los datos de factura CFDI en el pago.
+Packages, One Page Checkout, Box Office, Product Vendors, Coupon Campaigns y Order Barcodes.
 
 Aclaración del dueño del mismo día: Tienda es **público** como los demás plugins (catálogos, plugin.digitalisimo.net e
 «Instalar todos» cuando WooCommerce está activo); sólo Hosting es privado. Además debe cubrir **todas** las extensiones
 de referencia, incluidas Product Vendors y las cuatro de `reference/plugins/embudos/` (WPFunnels, WPFunnels Pro, Global
 Funnel y LMS Funnel), con todos los módulos diseñados y en orden de valor para México.
+
+## Reparto final del dueño (2026-11-30)
+
+Esta sección manda sobre lo que diga el resto del documento, que se escribió antes del reparto.
+
+- **DIGITALÍSIMO Tienda es el único plugin nuevo** (el octavo) y es «nuestro Woo». Lleva **sólo** estos módulos, todos
+  apagados de fábrica: suscripciones (`subscriptions`), reglas de pago y envío (`rules`, que más adelante suma la
+  acción «dividir en paquetes» en vez de un módulo `packages` aparte), complementos de producto (`addons`), códigos QR
+  por pedido (`codes`), ofertas (`offers`), pago en una página (`onepage`), campañas de cupones (`campaigns`), anticipos
+  y preventas (`deferred`), tarjetas de regalo (`giftcards`) y embudos (`funnels`, sobre `offers`).
+- **Suscripciones es un módulo de Tienda**, no un plugin aparte. El código de la rama `subscriptions/fase-1`
+  (derivado de WooCommerce Subscriptions con la API `wcs_*` por dentro y la convivencia con el original) se mueve a
+  `digitalisimo-store/modules/subscriptions/` cuando su agente termine los arreglos de la revisión (ver §2.3).
+- **Fuera de Tienda:**
+  - **CFDI**: no se hace en los plugins; el dueño lo hará en una app aparte. No hay módulo `invoice`.
+  - **Cobro con Mercado Pago, OXXO y SPEI**: lo hace el plugin oficial de Mercado Pago; el cobrador automático de la
+    preaprobación vive en el módulo Suscripciones de Tienda. No hay plugin de pagos propio.
+  - **Nichos**, cada uno su propio plugin que exige Tienda: DIGITALÍSIMO Reservas (con hospedaje), DIGITALÍSIMO Boletos
+    y DIGITALÍSIMO Vendedores (después), y los que vengan. No se construyen ahora; Tienda deja los ganchos (§2.4).
+- **Fase 1 de Tienda = fase 0 + reglas de pago y envío.**
+
+**Lo que trae la fase 1** (rama `tienda/fase-1`). El motor de condiciones y las reglas se escribieron desde cero
+(`includes/class-conditions.php` y `modules/rules/`), sin copiar código de Conditional Shipping and Payments: era más
+corto que portar sus 12 000 líneas y deja el motor puro y probado con PHP 7.4 a 8.5. Del original se toma la idea y se
+lee su formato guardado para importarlo. Condiciones: total o subtotal con o sin IVA; código postal por rangos,
+prefijos y listas pegadas (de envío, o de facturación si no hay otra); estado o país (`MX:NL`, `MX`); zona de envío;
+categoría y producto (`in`, `not-in` y «sólo hay de»); tipo de cliente (sin cuenta, con cuenta o por rol); forma de pago
+y envío elegidos. Acciones: ocultar, «mostrar sólo si» y bloquear un destino con mensaje. Se aplica con los filtros de
+WooCommerce, que respetan el pago clásico y la Store API, con la versión de las reglas en la huella de los paquetes de
+envío para que no se usen tarifas viejas. Tiene depurador (sólo para quien administra la tienda), papelera de 30 días,
+registro de cambios con deshacer, «Probar una compra» y las herramientas MCP `digitalisimo-store/modules` y
+`digitalisimo-store/rules` en el módulo `digitalisimo-elements/modules/digitalisimo-store/` de Elements.
 
 Fuentes leídas (sin ejecutar nada):
 
@@ -61,9 +93,8 @@ Fuentes leídas (sin ejecutar nada):
   El plan de pagos automático se hace con la preaprobación de Mercado Pago a través de DIGITALÍSIMO Suscripciones, que no
   pide permiso.
 - **Primero lo de más valor en México.** La fase 1 trae las reglas de pago y envío (por monto, zona, estado y código
-  postal) y los datos de factura CFDI con validación. Es publicable sola. El timbrado con un PAC cuesta por factura y
-  queda fuera hasta que el dueño lo apruebe (D-0060). Los embudos completos y el multivendedor van al final, porque son
-  lo más grande y lo que menos clientes mexicanos piden hoy. Están diseñados enteros y entran en el plan.
+  postal). Es publicable sola. Los embudos completos van al final, porque son lo más grande y lo que menos clientes
+  mexicanos piden hoy. Reservas, boletos y vendedores pasan a sus propios plugins de nicho (ver el reparto final).
 - **Plan en once fases (0 a 10)**: unos 86 a 111 días de trabajo, contando las revisiones. Lo primero útil se publica
   al cerrar la fase 1, en el catálogo público.
 
@@ -112,7 +143,7 @@ Es la misma tabla de `docs/SUSCRIPCIONES.md` §1.2, aplicada a dieciséis oríge
 
 | Obligación | Qué hace el plugin |
 | --- | --- |
-| Distribuir la obra derivada bajo la GPL v3 (§5c) | Cabecera `License: GPL-3.0` y `License URI`. Lo propio (CFDI, motor de reglas mexicano, ofertas) entra con la misma licencia. |
+| Distribuir la obra derivada bajo la GPL v3 (§5c) | Cabecera `License: GPL-3.0` y `License URI`. Lo propio (motor de reglas mexicano, ofertas) entra con la misma licencia. |
 | Entregar el texto de la licencia (§4) | `COPYING` con la GPL v3 completa y `license.txt`, como Elements. Para tc-lib-barcode, su `LICENSE` LGPL v3 en su carpeta `vendor/`. Para php-rrule, si se queda, su `LICENSE` MIT. |
 | Conservar los avisos (§4) | `NOTICES.md` en la raíz con una fila por origen: «Basado en WooCommerce Bookings 3.17.0, © 2026 WooCommerce, GPL v3», y así las doce. Los `@copyright`, `@author` y avisos de cabecera de cada archivo que se queda **no se borran**. El `@package` puede cambiar, pero el autor se queda. Las bibliotecas MIT, BSD y LGPL conservan su aviso por dentro. |
 | Avisos de modificación con fecha (§5a) | `DIGITALISIMO_CHANGES.md` con la versión base de cada origen, qué se quitó, qué se cambió y desde cuándo. Cada archivo modificado lleva `Modificado por DIGITALÍSIMO, AAAA-MM-DD` en su docblock. |
@@ -226,20 +257,40 @@ Apagado, no engancha nada y sus datos quedan intactos. Si al apagarlo hay datos 
 tarjetas, anticipos con saldo pendiente o preventas sin liberar), la pantalla dice cuántos son y pide confirmar. El
 interruptor está en Digitalisimo → Tienda → Módulos, con tarjetas, dependencias y estado.
 
-| Id | Módulo | Viene de | Depende de |
-| --- | --- | --- | --- |
-| `rules` | Reglas de pago y envío | CSP + condiciones mexicanas propias | — |
-| `invoice` | Factura (datos CFDI) | Propio | — |
-| `addons` | Complementos de producto | Product Add-Ons | — |
-| `codes` | Códigos por pedido y escaneo | Order Barcodes | — |
-| `offers` | Ofertas y campañas (oferta en el carrito, tras la compra, oferta menor, pago en una página y campañas) | Coupon Campaigns, One Page Checkout y la parte de ofertas de WPFunnels y Pro | — |
-| `deferred` | Cobro diferido (anticipos y preventas) | Deposits + Pre-Orders | — (usa Suscripciones si está) |
-| `giftcards` | Tarjetas de regalo | Gift Cards | — |
-| `packages` | Paquetes de envío | Propio (idea de ASP) | `rules` |
-| `bookings` | Reservas y hospedaje | Bookings + Accommodation | — (usa `addons` y `deferred` si están) |
-| `tickets` | Boletos | Box Office | `codes` (usa `addons` si está) |
-| `funnels` | Embudos (pasos, editor, rutas, A/B, embudo global, automatizaciones, cursos y analítica por paso) | WPFunnels, Pro, Global Funnel y LMS Funnel | `offers` |
-| `vendors` | Vendedores (multivendedor) | Product Vendors | — (usa `bookings` si está) |
+| Id | Módulo | Viene de | Depende de | Estado |
+| --- | --- | --- | --- | --- |
+| `rules` | Reglas de pago y envío (con «dividir en paquetes» después) | Idea de CSP y de ASP, código propio | — | **Hecho** en la fase 1 |
+| `subscriptions` | Suscripciones | WooCommerce Subscriptions (rama `subscriptions/fase-1`) | — | Por mover |
+| `addons` | Complementos de producto | Product Add-Ons | — | Próximamente |
+| `codes` | Códigos QR por pedido y escaneo | Order Barcodes | — | Próximamente |
+| `offers` | Ofertas (en el carrito y tras la compra) | Parte de ofertas de WPFunnels y Pro | — | Próximamente |
+| `onepage` | Pago en una página | One Page Checkout | — | Próximamente |
+| `campaigns` | Campañas de cupones | Coupon Campaigns | — | Próximamente |
+| `deferred` | Anticipos y preventas | Deposits + Pre-Orders | — (usa `subscriptions` si está) | Próximamente |
+| `giftcards` | Tarjetas de regalo | Gift Cards | — | Próximamente |
+| `funnels` | Embudos (pasos, editor, rutas, A/B, embudo global, automatizaciones, cursos y analítica por paso) | WPFunnels, Pro, Global Funnel y LMS Funnel | `offers` | Próximamente |
+
+Un módulo «próximamente» sale en la pantalla con su tarjeta y no se puede encender. El arranque de cada módulo se carga
+al cargar Tienda (no en `plugins_loaded`), así un módulo que se engancha temprano, como Suscripciones, puede hacerlo como
+el original; el arranque sólo registra ganchos y no llama a WooCommerce al cargarse.
+
+**Cómo entra Suscripciones.** Su carpeta `digitalisimo-subscriptions/` pasa a `digitalisimo-store/modules/subscriptions/`
+con un `module.php` que hace lo que hoy hace su archivo principal (el cargador de clases, la convivencia y el arranque),
+sin las copias compartidas que Tienda ya trae (diseño, avisos, candado «mismo sitio» y actualizador). Se marca
+`available` en `Modules::definitions()` y su original ya está en `Originals::map()`: WooCommerce Subscriptions
+(`woocommerce-subscriptions.php` o la cabecera `Woo: 27147:`) y el plugin aparte `digitalisimo-subscriptions.php`, si
+alguien lo instaló a mano; con cualquiera de los dos activo el módulo duerme (sus clases se llaman igual que las del
+original y no pueden cargarse juntas). Su dominio de texto, su traducción y su prueba estática pasan a los de Tienda.
+Los demás lo usan así:
+
+- **Anticipos y planes de pago** (`deferred`): con Suscripciones encendido, un plan de pagos se vuelve una suscripción
+  con número fijo de cobros (manuales con enlace, o automáticos con la preaprobación de Mercado Pago); sin él, cada
+  cuota es un pedido con enlace.
+- **«Registrar pago manual»** de Suscripciones sirve también para el saldo de un anticipo y para lo pagado en el
+  mostrador, con la misma clave contra duplicados.
+- **Renovaciones de Hosting**: DIGITALÍSIMO Hosting renueva sus servicios con las suscripciones de este módulo (pedido
+  de renovación con enlace, o el cobrador automático de la preaprobación de Mercado Pago que vive aquí).
+- Los productos `subscription` pueden llevar complementos y estar en preventa.
 
 Servicios comunes en `includes/`:
 
@@ -252,41 +303,25 @@ Servicios comunes en `includes/`:
 - los correos sobre `WC_Email`;
 - la bitácora de cada módulo para el MCP.
 
-Lo nuevo y mexicano, el módulo `invoice`, se describe aquí porque no viene de ninguna extensión:
+### 2.4 Plugins de nicho sobre Tienda
 
-- **Campos.** «¿Requieres factura?» y, al marcarlo:
-  - RFC;
-  - nombre o razón social, como aparece en la Constancia de Situación Fiscal;
-  - régimen fiscal (catálogo `c_RegimenFiscal`);
-  - uso del CFDI (catálogo `c_UsoCFDI`);
-  - código postal del domicilio fiscal;
-  - correo para la factura (opcional).
+DIGITALÍSIMO Reservas (con hospedaje), DIGITALÍSIMO Boletos y DIGITALÍSIMO Vendedores serán plugins aparte que exigen
+Tienda (`Requires Plugins: woocommerce, digitalisimo-store`). Lo diseñado aquí para `bookings`, `tickets` y `vendors`
+sirve de base para cada uno. Tienda les deja estos ganchos (prueba `tests/store-modules.php`):
 
-  Se guardan en el cliente para la próxima compra y en el pedido como metas `_digitalisimo_cfdi_*`, por la API de
-  pedidos de WooCommerce (HPOS).
-- **Validación en el servidor**, en el pago clásico y en el de bloques:
-  - formato del RFC: 12 caracteres para persona moral y 13 para física, con letras, fecha y homoclave;
-  - el dígito verificador, que da aviso y no bloquea (ver 7);
-  - que el régimen corresponda al tipo de persona;
-  - que el uso del CFDI sea válido para ese régimen, según la matriz del catálogo;
-  - que el código postal tenga 5 dígitos y exista en `c_CodigoPostal`;
-  - los RFC genéricos: `XAXX010101000` para público en general, con régimen 616 y uso S01, y `XEXX010101000` para
-    extranjeros.
-
-  La razón social se pasa a mayúsculas y se avisa si trae «S.A. de C.V.», que CFDI 4.0 no lleva, pero no se bloquea.
-- **Catálogos.** Los catálogos del SAT van como datos versionados en el plugin, con su fecha. Son públicos y gratis.
-- **Pago de bloques.** Usa la API de campos adicionales del pago de WooCommerce
-  (`woocommerce_register_additional_checkout_field`, con validación en PHP), así que no hace falta JS compilado. En el
-  pago clásico se usan `woocommerce_checkout_fields` y `woocommerce_after_checkout_validation`.
-- **Dónde se ve.** En el pedido del escritorio, en el correo al dueño, en Mi cuenta y en una exportación CSV por periodo
-  para el contador. La exportación también lista los pedidos **sin** factura, para la factura global de público en
-  general. Hay una ficha por pedido con botones de «copiar» para llenar el facturador gratuito del SAT, y se puede
-  adjuntar a mano el PDF y el XML que el dueño timbre por su cuenta, para enviarlos al cliente.
-- **Lo que se adelanta para el timbrado**, sin hacerlo: la forma de pago y el método se derivan de la pasarela (PUE si
-  ya está pagado, PPD en planes de pago). Los anticipos y el saldo quedan relacionados para el CFDI de anticipo.
-- **Privacidad.** Exportador y borrador de datos personales de WordPress. Los datos fiscales nunca entran en la
-  bitácora.
-- **El timbrado con PAC no se hace** (D7).
+- `digitalisimo_store_module_definitions` (filtro): el nicho agrega sus módulos con `name`, `description`, `file` (ruta
+  absoluta de su arranque), `depends` (módulos de Tienda o suyos), `live` (cuántos datos vivos tiene, para pedir
+  confirmación al apagar) y `switch` (el cambio en un clic desde su original). No puede pisar un módulo propio, su id
+  se valida y, si depende de algo que no existe, no se enciende.
+- `digitalisimo_store_originals` (filtro): los archivos y los ids `Woo:` de su original, para dormir mientras esté
+  activo y para no dejarlo activar con el módulo encendido.
+- Sus módulos aparecen en Digitalisimo → Tienda → Módulos y en `digitalisimo-store/modules` del MCP, se encienden por
+  sitio igual que los propios y se cargan en `plugins_loaded` (prioridad 5), cuando ya cargaron todos los plugins.
+- `digitalisimo_store_loaded` (acción, prioridad 6) avisa que Tienda está lista y pasa `Plugin::API_VERSION` (hoy 1;
+  sube sólo si un gancho cambia de forma incompatible). Un nicho que no recibe el aviso no hace nada.
+- `digitalisimo_store_admin_tabs` (filtro): la pestaña de cada módulo en la pantalla de Tienda.
+- El motor de condiciones (`Digitalisimo\Store\Conditions`) es puro y público: un nicho puede evaluar condiciones con
+  el mismo formato que las reglas.
 
 ## 3. Compatibilidad y convivencia
 
@@ -375,7 +410,7 @@ necesario que mire una clase del original, se agrega una fachada mínima sólo p
   hace DIGITALÍSIMO Tienda (son los mismos datos)». `load-plugins.php` intercepta `activate` y `activate-selected` y lo
   explica. Por WP-CLI no hay error fatal, así que se avisa al cargar y el módulo se duerme.
 - **De vuelta.** Si alguien apaga el módulo y activa el original, éste encuentra sus datos. Lo único nuestro que no
-  entendería son las metas `_digitalisimo_*` (factura, claves de idempotencia, enlaces de pago posterior), que se quedan
+  entendería son las metas `_digitalisimo_*` (claves de idempotencia, enlaces de pago posterior), que se quedan
   sin uso. Antes de apagar un módulo con trabajo pendiente (recordatorios, liberaciones o envíos de tarjetas
   programados), se avisa: el original los atenderá, porque los nombres de las tareas son los mismos.
 
@@ -424,7 +459,6 @@ versión.
 | Pago en una página | `offers` | Une la lista de productos con el widget de pago. |
 | Cuenta regresiva de preventa | `deferred` | Reusa el contador de Elements. |
 | Escáner de códigos | `codes` y `tickets` | Página de escaneo con la cámara o con un lector que escribe como teclado. |
-| Datos de factura | `invoice` | Para un pago armado con Elements. Si el pago es el de WooCommerce, los campos aparecen solos. |
 | Pasos de embudo: pago del embudo, oferta, oferta menor y gracias (con resumen del pedido, datos de facturación y de envío) | `funnels` | Cada paso es una página de Elements. Las plantillas de partida son las del kit de ventas, no las remotas del original. Etiquetas dinámicas para el producto, el precio y el tiempo restante del descuento. |
 | Registro de vendedor, lista de vendedores y ficha del vendedor | `vendors` | Sustituyen los shortcodes `wcpv_registration`, `wcpv_vendor_list` y `wcpv_vendor_details`, que quedan como alias. |
 
@@ -465,9 +499,9 @@ Ninguna prueba llama a Mercado Pago: se usa el doble que ya existe (`tests/fixtu
 dinero real cuesta la comisión de cada cobro (3.49 % + IVA + $4 con tarjeta en Checkout, según la página citada en la
 investigación de Hosting) y se pide confirmar con el monto antes (D-0060).
 
-### 4.3 DIGITALÍSIMO Suscripciones
+### 4.3 Módulo Suscripciones
 
-Tienda **no requiere** Suscripciones. Si está activo:
+Suscripciones es un módulo de Tienda (ver el reparto final y §2.3). Ningún otro módulo lo exige. Si está encendido:
 
 - los planes de pago del anticipo pueden volverse suscripciones con número fijo de cobros (manuales con enlace, o
   automáticos con la preaprobación de Mercado Pago);
@@ -476,7 +510,7 @@ Tienda **no requiere** Suscripciones. Si está activo:
 - los productos `subscription` pueden llevar complementos y estar en preventa. Pre-Orders ya contempla el tipo
   `subscription`.
 
-Las dos usan el mismo candado, la misma copia de `Digitalisimo_Same_Site` y la misma regla de «pagado».
+Todos los módulos usan el mismo candado, la misma copia de `Digitalisimo_Same_Site` y la misma regla de «pagado».
 
 ### 4.4 Skydropx
 
@@ -510,7 +544,6 @@ la tienda. Si Tienda o el módulo están apagados, la herramienta no existe. La 
 | --- | --- | --- | --- |
 | `digitalisimo-store/modules` | `list`, `enable`, `disable` | `manage_woocommerce` | Apagar con datos vivos exige `confirm: true` y responde cuántos son. |
 | `digitalisimo-store/rules` | `list`, `get`, `create`, `update`, `delete`, `simulate` (carrito, código postal y monto → qué pagos y envíos se verían y por qué), `import` (CSP) | `manage_woocommerce` | `delete` deja la regla apagada 30 días antes de borrarla. Se puede deshacer. |
-| `digitalisimo-store/invoice` | `settings`, `order_get`, `order_update`, `export` (periodo), `pending` (pedidos que pidieron factura y no la tienen), `mark_issued` (folio o UUID que el dueño timbró por su cuenta) | `edit_shop_orders` y `manage_woocommerce` para los ajustes | Datos personales: nunca en la bitácora ni en `changes`. `export` devuelve un enlace temporal, no los datos en la respuesta. |
 | `digitalisimo-store/addons` | grupos (`list`, `create`, `update`, `delete`) y asignación a productos | `edit_products` | Se puede deshacer. |
 | `digitalisimo-store/codes` | `lookup`, `checkin`, `checkout`, `regenerate` | `edit_shop_orders` | `regenerate` exige `confirm`, porque invalida el código impreso. |
 | `digitalisimo-store/offers` | ofertas y campañas (CRUD), `stats` | `manage_woocommerce` y `view_woocommerce_reports` para `stats` | — |
@@ -534,7 +567,6 @@ y la simulación. Se agregan atajos y ejemplos en español llano, sin jerga (reg
 - «que contra entrega salga sólo en Monterrey» → `rules/simulate` y luego `create`;
 - «¿qué reservas hay mañana?» → `bookings/list`;
 - «hazle una tarjeta de regalo de $500 a Ana para el viernes» → `giftcards/issue`;
-- «¿quién pidió factura este mes?» → `invoice/pending`.
 
 Todo pasa por la capacidad de quien chatea.
 
@@ -547,7 +579,7 @@ Todo pasa por la capacidad de quien chatea.
 | Idempotencia del dinero y de lo emitido | Claves `_digitalisimo_key` buscadas dentro del candado antes de crear:<br>• una tarjeta por línea y unidad;<br>• un boleto por asistente;<br>• un pedido de saldo por cuota del plan;<br>• una liberación por preventa (se conserva la marca del original);<br>• un pedido hijo por oferta aceptada;<br>• un código por pedido. | Doble ejecución simultánea, reintento de Action Scheduler tras una muerte a la mitad y doble clic. |
 | Saldo de tarjeta atómico | El canje descuenta con un UPDATE condicional (`saldo = saldo - x WHERE saldo >= x`) y una fila de actividad con clave única por pedido. El reembolso es simétrico. Nunca se lee, se resta en PHP y se escribe. | Dos pedidos simultáneos con la misma tarjeta y saldo para uno solo. |
 | HPOS de verdad | Los originales mezclan `get_post_meta` y `update_post_meta` con pedidos: Pre-Orders 15 y 12, Add-Ons 23 y 7 (parte son productos), Deposits 7, Coupon Campaigns 11, y el rastreador de CSP con SQL sobre `wp_postmeta`. Todo acceso a pedidos pasa por la API de WooCommerce. Se declara `custom_order_tables` en todo, y `cart_checkout_blocks` sólo cuando cada módulo pasa su prueba de bloques. | Playground con HPOS encendido, apagado y con sincronización. |
-| Pago de bloques | One Page Checkout y Bookings no lo soportan, y Deposits, Pre-Orders y Box Office no lo declaran. Cada módulo trae su extensión de la Store API (PHP) y su JS legible. Los datos CFDI usan la API de campos adicionales. Las reglas filtran pagos y envíos con los mismos filtros, que la Store API respeta. | Cada módulo, en pago clásico y de bloques. |
+| Pago de bloques | One Page Checkout y Bookings no lo soportan, y Deposits, Pre-Orders y Box Office no lo declaran. Cada módulo trae su extensión de la Store API (PHP) y su JS legible. Las reglas filtran pagos y envíos con los mismos filtros, que la Store API respeta. | Cada módulo, en pago clásico y de bloques. |
 | Mismo sitio y copias | En una copia del sitio, un recordatorio de reserva, el envío de una tarjeta, un aviso de saldo o la liberación de una preventa le escribirían a clientes reales. Toda tarea que manda correos o crea pedidos pasa por `Digitalisimo_Same_Site` y por la identidad del sitio de Suscripciones (copia = retener y avisar al dueño). | `tests/same-site-guard.php` con la copia nueva, y una copia del sitio que no manda nada. |
 | Envíos masivos | Box Office manda correos por boleto desde el cron, y la liberación de preventas va en lote. Todo va en tandas de Action Scheduler (grupo `digitalisimo-store`), con tope por pasada, candado global por tanda y reanudación. | Muerte a la mitad de una tanda, y nada se manda dos veces. |
 | Detección frágil | One Page Checkout detecta el pago con un *backtrace*. El widget nuevo usa los ganchos públicos. | — |
@@ -578,9 +610,9 @@ Cada arreglo lleva una prueba que falla con el código anterior. Las corridas pe
 | D2 | **Catálogo público o privado** | **Decidido por el dueño (2026-11-30): público**, como los demás plugins. Va en los catálogos, en plugin.digitalisimo.net y en «Instalar todos» **cuando WooCommerce está activo** (sin WooCommerce, el catálogo lo muestra con «Requiere WooCommerce» y no lo instala). Sólo Hosting es privado. |
 | D3 | **Un plugin con módulos o varios plugins** | Uno, con módulos encendibles y **todos apagados de fábrica**. Una pantalla inicial pregunta cuáles encender. Como entra en «Instalar todos», apagado de fábrica es lo que evita sorpresas en tiendas que no lo pidieron. Doce plugins serían doce actualizadores y doce entradas en la Release. |
 | D4 | **Compatibilidad** | Los datos iguales y los nombres de PHP propios (3.1). Cada módulo duerme mientras su original esté activo y ofrece el cambio en un clic, que no borra nada (3.2). |
-| D5 | **Orden de los módulos** | Todos se hacen (pedido del dueño). Orden por valor para México: 1) Reglas de pago y envío + Factura CFDI. 2) Complementos + Códigos. 3) Ofertas y campañas. 4) Cobro diferido + Tarjetas de regalo. 5) Paquetes con Skydropx. 6) Reservas y hospedaje. 7) Boletos. 8) Embudos. 9) Automatizaciones y cursos. 10) Vendedores. Es el orden de la brecha del roadmap, con la factura adelantada porque es lo mexicano que nadie trae, y con lo más grande y menos pedido al final. |
-| D6 | **Product Vendors** | **Decidido por el dueño: entra**, como módulo `vendors` en la última fase. Sin PayPal Payouts. De fábrica, comisiones calculadas y pagos a vendedores por transferencia registrados a mano. El cobro dividido es D16. |
-| D7 | **Timbrado con PAC** | **Fuera** hasta que lo apruebes. Cobra por factura. **No sé el precio vigente**: suele venderse por paquetes de timbres y se cotiza antes de cualquier alta. Mientras tanto, gratis: los datos validados, la ficha para copiar al facturador gratuito del SAT, la exportación para tu contador y adjuntar a mano el PDF y el XML. |
+| D5 | **Orden de los módulos** | **Decidido por el dueño (reparto final del 2026-11-30)**: 1) Reglas de pago y envío (hecho). 2) Suscripciones (mover su rama). 3) Complementos + Códigos QR. 4) Ofertas, pago en una página y campañas. 5) Anticipos y preventas + Tarjetas de regalo. 6) Dividir en paquetes con Skydropx (dentro de Reglas). 7) Embudos. 8) Automatizaciones y cursos. Reservas, boletos y vendedores van en sus plugins de nicho. |
+| D6 | **Product Vendors** | **Decidido por el dueño: plugin de nicho aparte, después** (DIGITALÍSIMO Vendedores, exige Tienda; §2.4). Sin PayPal Payouts. De fábrica, comisiones calculadas y pagos a vendedores por transferencia registrados a mano. El cobro dividido es D16. |
+| D7 | **Factura CFDI y timbrado** | **Decidido por el dueño: fuera de los plugins.** Lo hará en una app aparte. Tienda no pide ni guarda datos fiscales. |
 | D8 | **«Pagos automáticos» de Mercado Pago** | No es necesario para nada de este diseño. Habilitaría el cobro de un clic tras la compra, la preventa cobrada al liberar y el saldo automático sin Suscripciones. No tiene costo fijo conocido, pero pide autorización comercial. Pedirlo sólo si las ventas lo justifican. |
 | D9 | **Google Calendar en reservas** | Fuera al inicio: el original depende de un servidor de Woo. Gratis: el enlace ICS (el cliente y el dueño lo agregan a su calendario). Más adelante, conexión con una app de Google del propio dueño (gratuita dentro de las cuotas de Google, sin intermediario). |
 | D10 | **Tratamiento fiscal de anticipos y tarjetas de regalo** | Consultar a tu contador si la tarjeta lleva IVA al venderse o al canjearse, y cómo se factura el anticipo. El módulo deja las dos opciones configurables y no decide por ti. |
@@ -601,21 +633,21 @@ un PAC de verdad.
 | Fase | Contenido | Pruebas que fallan antes | Estimación | ¿Se publica algo útil? |
 | --- | --- | --- | --- | --- |
 | **0 · Plugin nuevo** | Carpeta, archivo principal, actualizador, registro de módulos con su pantalla, `COPYING`, `license.txt`, `NOTICES.md`, `DIGITALISIMO_CHANGES.md`, copias de `digitalisimo-ui/`, `Digitalisimo_Notices` y `Digitalisimo_Same_Site`, la prueba estática de marca y el módulo vacío de Elements. Los guiones de empaquetado pasan a un plugin más. Si la fase 0 de Suscripciones ya pasó de siete a una lista única, aquí sólo se agrega una fila. | `release-manifest` y `verify-release` con el plugin nuevo; el catálogo y plugin.digitalisimo.net lo ofrecen, e «Instalar todos» lo instala sólo con WooCommerce activo (`plugin-catalog-install-all.php`, D2); `updater-real-folder`; copias idénticas; `store-vendor-static.mjs`. | 2 días (1 si Suscripciones ya hizo su fase 0) | No: sólo infraestructura. |
-| **1 · Reglas + Factura** | `rules`: el motor de condiciones portado de CSP con las condiciones mexicanas (código postal por rangos, prefijos y listas pegadas; estado; zona de envío; «pide factura»; monto con o sin IVA), ocultar o mostrar pagos y envíos, bloquear destinos con motivo, depurador, Store API, importador de CSP y su herramienta MCP. `invoice`: campos, validación, catálogos, pago clásico y de bloques, pedido, correo, Mi cuenta, exportación, ficha para el facturador del SAT, privacidad y MCP. | Contra entrega oculto fuera del CP 64000–64999 y visible dentro; SPEI sólo desde $5 000; reglas en pago clásico y de bloques; importación de CSP con un original falso. RFC de física y de moral, genéricos, régimen que no corresponde, uso no permitido, CP inexistente, y los datos en el pedido con HPOS encendido y apagado. PHP 7.4, 8.2 y 8.5. | 7 a 9 días | **Sí, en el catálogo público.** Es lo de más valor para México. Antes se prueba en una tienda nuestra. |
+| **1 · Reglas de pago y envío** | `rules`: motor de condiciones propio (montos con o sin IVA; código postal por rangos, prefijos y listas pegadas; estado o país; zona de envío; categoría; producto; tipo de cliente; forma de pago y envío elegidos), ocultar o mostrar pagos y envíos, bloquear destinos con motivo, depurador, extensión de la Store API, papelera de 30 días y deshacer, importador de CSP, pantalla con «Probar una compra» y sus herramientas MCP (`digitalisimo-store/modules` y `digitalisimo-store/rules`, en Elements). | Contra entrega oculto fuera del CP 64000–64999 y visible dentro; SPEI sólo desde $5 000; reglas en pago clásico y de bloques (Playground con WooCommerce 11.2.1, HPOS encendido y apagado); importación de CSP con un original falso, repetida y cortada; módulos apagados de fábrica; dormido con el original y cambio en un clic. PHP 7.4, 8.2 y 8.5. | 7 a 9 días | **Sí, en el catálogo público.** Es lo de más valor para México. Antes se prueba en una tienda nuestra. |
 | **2 · Complementos + Códigos** | `addons` portado (grupos globales, precios, Store API y edición en pedido). `codes`: código por pedido, imagen con tc-lib, correos, Mi cuenta, página de escaneo y lector de teclado propio. Widgets de Elements para la ficha y el escáner. | Precio con complementos en carrito, pedido e IVA; grupos globales; un código único por pedido aunque se guarde dos veces; escaneo que marca entrada una sola vez; adopción con originales falsos. | 7 a 9 días | Sí. |
 | **3 · Ofertas y campañas** | Oferta en el carrito (misma línea de pedido), oferta tras la compra con pedido hijo y su botón de pago, pago en una página (widget y shortcode alias), campañas de cupones y un informe por campaña y por oferta. | La oferta en el carrito entra en el mismo pedido con OXXO y con tarjeta; un hijo por aceptación aunque haya doble clic; el padre con ficha OXXO no cambia de monto; el alias `woocommerce_one_page_checkout` dibuja el widget. | 6 a 8 días | Sí. |
 | **4 · Cobro diferido + Tarjetas de regalo** | `deferred`: anticipo, planes, saldo con enlace y recordatorios, preventa con «cobrar al pedir» o «pagar al liberar», liberación en lote y enganche con Suscripciones si está. `giftcards`: emisión al pagar, entrega programada, canje atómico, saldo en la cuenta, reembolso a la tarjeta, vencimiento y CSV. MCP de los dos. | Saldo pagado con OXXO (`on-hold` no libera nada; `processing` sí); un pedido de saldo por cuota con dos crons a la vez; liberación en lote cortada a la mitad; dos canjes simultáneos con saldo para uno; tarjeta no emitida con OXXO pendiente; copia del sitio que no manda tarjetas ni recordatorios. | 10 a 12 días, con dos rondas de `revisor-critico` | Sí. |
 | **5 · Paquetes con Skydropx** | `packages`: la acción «dividir», el método por paquete, la envoltura de carrito temporal para Skydropx, el importador de ASP y `simulate`. | Dos paquetes cotizan cada uno sus artículos y no el carrito entero; sin envoltura no se ofrece Skydropx en un carrito dividido; importación de ASP con un original falso. | 3 a 4 días | Sí. |
-| **6 · Reservas y hospedaje** | El núcleo de Bookings portado y recortado (sin Google, telemetría, v2 ni bloques), el modo hospedaje, el formulario de reserva propio (el JS de 250 KB reescrito), el calendario del escritorio, el candado por franja, los recordatorios por el vigía, el ICS, la confirmación manual con enlace y su MCP. | Último lugar con dos pagos simultáneos; apartado que caduca a los 60 minutos y con la ficha OXXO; entrada y salida con tarifas por fecha; adopción de reservas de un Bookings falso con sus tareas pendientes atendidas una vez; pago clásico y de bloques; red con dos sitios. | 14 a 18 días, con `revisor` y `revisor-critico` para la adopción | Sí. |
-| **7 · Boletos** | `tickets` sobre `codes`: asistentes, campos, Mis boletos, contenido privado, correos en tandas y check-in. | Un boleto por asistente aunque el pedido se procese dos veces; correos en tandas que no se repiten; check-in de un código de otro sitio rechazado. | 4 a 6 días | Sí. |
+| **6 · Reservas y hospedaje** | **Pasa a su plugin de nicho** (DIGITALÍSIMO Reservas, Boletos o Vendedores, que exige Tienda; §2.4). Lo que sigue queda como su diseño. El núcleo de Bookings portado y recortado (sin Google, telemetría, v2 ni bloques), el modo hospedaje, el formulario de reserva propio (el JS de 250 KB reescrito), el calendario del escritorio, el candado por franja, los recordatorios por el vigía, el ICS, la confirmación manual con enlace y su MCP. | Último lugar con dos pagos simultáneos; apartado que caduca a los 60 minutos y con la ficha OXXO; entrada y salida con tarifas por fecha; adopción de reservas de un Bookings falso con sus tareas pendientes atendidas una vez; pago clásico y de bloques; red con dos sitios. | 14 a 18 días, con `revisor` y `revisor-critico` para la adopción | Sí. |
+| **7 · Boletos** | **Pasa a su plugin de nicho** (DIGITALÍSIMO Reservas, Boletos o Vendedores, que exige Tienda; §2.4). Lo que sigue queda como su diseño. `tickets` sobre `codes`: asistentes, campos, Mis boletos, contenido privado, correos en tandas y check-in. | Un boleto por asistente aunque el pedido se procese dos veces; correos en tandas que no se repiten; check-in de un código de otro sitio rechazado. | 4 a 6 días | Sí. |
 | **8 · Embudos** | `funnels`: modelo de embudo y paso (adoptando `wpfunnels` y `wpfunnel_steps`), pago propio del embudo, oferta y oferta menor como pasos (sobre Ofertas), gracias con bloques de pedido, descuento por tiempo, rutas condicionales, A/B, embudo global, editor de pasos con ramas (D14), analítica por paso e informe, widgets de Elements y MCP. | Embudo de landing → pago → oferta → oferta menor → gracias con OXXO y con tarjeta; rama «si rechaza»; variante A/B estable por visitante con caché de página; embudo global que se aplica sólo a lo que cumple su condición; adopción de un WPFunnels falso con sus pedidos hijos. | 14 a 18 días | Sí. |
 | **9 · Automatizaciones y cursos** | Motor de disparadores (pedido pagado, oferta aceptada o rechazada, paso visto, carrito abandonado en un embudo) y acciones (las de los formularios de Elements, webhook firmado, etiqueta o nota en el pedido, inscribir en curso con LearnDash, Creator LMS, Tutor LMS o LifterLMS si están, D15). Tareas en Action Scheduler con idempotencia por evento. | Un evento dispara una sola vez aunque se reintente; webhook con firma; `test` que no manda nada; inscripción en curso con un LMS simulado; copia del sitio que no dispara nada. | 7 a 9 días | Sí. |
-| **10 · Vendedores y cierre** | `vendors`: alta y aprobación, roles, panel, comisiones por vendedor, producto o variación, envío por producto, reportes, pagos registrados a mano y reservas de vendedores. Las filas de Migración (D13). La red con paridad de ajustes. | Comisión una sola vez por línea con reembolsos parciales; el vendedor no ve pedidos ni clientes de otro (pantalla, REST y MCP); adopción de un Vendors falso; Migración que reemplaza cada original con respaldo. | 12 a 16 días, con `revisor-critico` | Sí. Es la versión completa. |
+| **10 · Vendedores y cierre** | **Pasa a su plugin de nicho** (DIGITALÍSIMO Reservas, Boletos o Vendedores, que exige Tienda; §2.4). Lo que sigue queda como su diseño. `vendors`: alta y aprobación, roles, panel, comisiones por vendedor, producto o variación, envío por producto, reportes, pagos registrados a mano y reservas de vendedores. Las filas de Migración (D13). La red con paridad de ajustes. | Comisión una sola vez por línea con reembolsos parciales; el vendedor no ve pedidos ni clientes de otro (pantalla, REST y MCP); adopción de un Vendors falso; Migración que reemplaza cada original con respaldo. | 12 a 16 días, con `revisor-critico` | Sí. Es la versión completa. |
 
 En total son **86 a 111 días de trabajo** de la fase 0 a la 10, contando las revisiones. En calendario, unas 18 a 23
 semanas si se trabaja una fase a la vez. Cada fase publica una versión nueva del mismo plugin, así que lo de más valor
 llega antes y los embudos y el multivendedor no frenan nada. Lo primero útil sale **al cerrar la fase 1**: reglas de
-pago y envío más factura, en unos 9 a 11 días desde el arranque. La fase 0 puede empezar ya, y conviene hacerla después
+pago y envío. La fase 0 puede empezar ya, y conviene hacerla después
 de la fase 0 de Suscripciones, que generaliza los guiones de siete plugins.
 
 Riesgos:
@@ -631,10 +663,6 @@ Riesgos:
 
 ## 8. Pendientes de verificar al empezar
 
-- La API de campos adicionales del pago en WooCommerce 11.2.1: claves de meta que escribe, validación cruzada entre
-  campos (régimen contra uso), visibilidad condicionada a «¿Requieres factura?», y cómo sale en correos y en el pedido.
-  Fase 1.
-- El algoritmo del dígito verificador del RFC contra RFC reales del dueño. Hasta comprobarlo, sólo avisa y no bloquea.
 - Los ids de las pasarelas del plugin oficial de Mercado Pago 8.x en México (tarjeta, Checkout Pro, OXXO y otras en
   efectivo, SPEI si lo ofrece) para las condiciones de `rules`, y si el pedido trae la fecha de vencimiento de la ficha
   OXXO. Se lee su ZIP público sin activarlo.
