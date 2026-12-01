@@ -241,6 +241,13 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 		elseif ( ! $post || 'page' !== $post->post_type ) $row['problem'] = 'La página ' . $id . ' ya no existe.';
 		elseif ( 'publish' !== $post->post_status ) $row['problem'] = 'La página ' . $id . ' no está publicada (' . $post->post_status . ').';
 		if ( $post && 'page' === $post->post_type ) $row['page'] = array( 'title' => (string) $post->post_title, 'status' => (string) $post->post_status, 'url' => function_exists( 'get_permalink' ) ? (string) get_permalink( $post ) : '' );
+		// La comprobación real tras cambiar la tienda: el archivo de productos sólo se mueve cuando las reglas guardadas
+		// traen su dirección («tienda/?$»). Con las reglas vacías (se regeneran en la siguiente visita) no se avisa aún.
+		if ( ! isset( $row['problem'] ) && $row['woocommerce'] && '' !== (string) get_option( 'permalink_structure', '' ) && function_exists( 'get_page_uri' ) ) {
+			$expected = urldecode( (string) get_page_uri( $id ) );
+			$rules    = get_option( 'rewrite_rules' );
+			if ( '' !== $expected && is_array( $rules ) && $rules && ! isset( $rules[ $expected . '/?$' ] ) ) $row['problem'] = sprintf( 'Las direcciones de la tienda no están al día: las reglas guardadas no tienen /%s/, así que el archivo de productos sigue en otra dirección. Abre el sitio una vez o guarda Ajustes → Enlaces permanentes.', $expected );
+		}
 		return $row;
 	}
 
@@ -737,14 +744,10 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 		$type    = function_exists( 'get_post_type_object' ) ? get_post_type_object( 'product' ) : null;
 		$current = $type && is_string( $type->has_archive ?? null ) ? (string) $type->has_archive : '';
 		$pending = '' !== $current && $current !== $expected;
-		return array(
-			'expected' => $expected,
-			'current'  => $current,
-			'pending'  => $pending,
-			'message'  => $pending
-				? sprintf( 'En esta petición el archivo de productos sigue en /%1$s/: las direcciones se regeneran en la siguiente visita y pasa a /%2$s/. Si al abrir el sitio sigue en /%1$s/, guarda Ajustes → Enlaces permanentes.', $current, $expected )
-				: sprintf( 'El archivo de productos queda en /%s/.', $expected ),
-		);
+		if ( '' === $current ) $message = 'No hay un archivo de productos registrado (WooCommerce inactivo o sin archivo): no hay direcciones de la tienda que mover.';
+		elseif ( $pending ) $message = sprintf( 'En esta petición el archivo de productos sigue en /%1$s/: las direcciones se regeneran en la siguiente visita y pasa a /%2$s/. Para comprobarlo, vuelve a leer los ajustes (get-settings avisa si /%2$s/ aún no está en las reglas) o abre el sitio; si sigue en /%1$s/, guarda Ajustes → Enlaces permanentes.', $current, $expected );
+		else $message = sprintf( 'El archivo de productos queda en /%s/.', $expected );
+		return array( 'expected' => $expected, 'current' => $current, 'pending' => $pending, 'message' => $message );
 	}
 
 	/** Al final de la petición: vuelve a pedir la regeneración, vacía la caché de objetos de esas opciones y borra las reglas. */
@@ -752,6 +755,8 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 		delete_option( 'rewrite_rules' );
 		update_option( 'woocommerce_queue_flush_rewrite_rules', 'yes' );
 		if ( function_exists( 'wp_cache_delete' ) ) foreach ( array( 'woocommerce_queue_flush_rewrite_rules', 'rewrite_rules', 'alloptions', 'notoptions' ) as $key ) wp_cache_delete( $key, 'options' );
+		// La caché de página vaciada antes (after_change) pudo llenarse en esta misma petición con el slug viejo.
+		self::purge_page_cache();
 	}
 
 	/** Purga la caché de página de los plugins de caché conocidos que estén activos; devuelve cuáles. */
