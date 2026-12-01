@@ -237,6 +237,11 @@ add_action(
 				$s = Digitalisimo_AI_Site_Builder::publish();
 				wp_send_json( array( 'summary' => is_wp_error( $s ) ? $s->get_error_message() : $s, 'stats' => digi_sd_stats() ) );
 			}
+			if ( 'expand' === $what ) {
+				// «Ampliar sitio web» (como lo hace el Asistente: todos los pasos seguidos, sin IA).
+				$s = Digitalisimo_AI_Site_Wizard::ability_edit( array( 'action' => 'expand' ) );
+				wp_send_json( array( 'ok' => ! is_wp_error( $s ), 'summary' => is_wp_error( $s ) ? $s->get_error_message() : $s, 'stats' => digi_sd_stats() ) );
+			}
 			if ( 'revert' === $what ) {
 				$s = method_exists( 'Digitalisimo_AI_Site_Builder', 'revert_design' ) ? Digitalisimo_AI_Site_Builder::revert_design() : new WP_Error( 'no', 'El plugin no sabe volver al diseño anterior.' );
 				wp_send_json( array( 'ok' => ! is_wp_error( $s ), 'summary' => is_wp_error( $s ) ? $s->get_error_message() : $s, 'stats' => digi_sd_stats() ) );

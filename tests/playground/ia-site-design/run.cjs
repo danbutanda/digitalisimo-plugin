@@ -131,6 +131,26 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       check(`D6b-${biz}`, ps.kit > 0 && ps.active_kit === ps.kit && pubd.kit === ps.kit, `${biz}: publicado, el kit nuevo queda activo (activo ${ps.active_kit}, en la página ${pubd.kit})`);
       check(`D6c-${biz}`, ps.old_kit_same, `${biz}: el kit anterior se guarda sin cambios para poder volver`);
       check(`D5b-${biz}`, pubm.logo && !pubm.overflow, `${biz}: publicado, en el teléfono el logo se ve y nada se desborda`, JSON.stringify(pubm));
+      if (process.env.EXPAND) {
+        // «Ampliar sitio web» sobre el sitio publicado: lo nuevo en borrador, nada roto para quien visita.
+        const homeBefore = await pv.evaluate(() => document.body.innerHTML.length);
+        const ex = await probe('expand');
+        const es = ex.stats;
+        const after = await visit(pv, ps.home, `${biz}-4-ampliado-sin-publicar`, 1280);
+        const links = await pv.evaluate(() => [...document.querySelectorAll('a[href]')].map((a) => a.href));
+        const broken = [];
+        for (const href of links) { const u = new URL(href); if (u.host === host && !u.hash && !u.pathname.startsWith('/wp-admin')) { const res = await request('GET', u.pathname + u.search); if (res.status >= 400) broken.push(`${href} → ${res.status}`); } }
+        const newDrafts = Object.entries(es.pages).filter(([, p]) => 'draft' === p.status).map(([k]) => k);
+        check(`E1-${biz}`, ex.ok && newDrafts.length > 0, `${biz}: «Ampliar sitio web» agrega páginas en borrador (${newDrafts.join(', ')})`, JSON.stringify(ex.summary).slice(0, 300));
+        check(`E2-${biz}`, 0 === broken.length && after.header === ps.header, `${biz}: mientras tanto, la portada publicada no enlaza a borradores (ningún enlace roto)`, broken.join(' | '));
+        const pub2 = await probe('publish');
+        const fin = await visit(pv, ps.home, `${biz}-5-ampliado-publicado`, 1280);
+        const st2 = pub2.stats;
+        const shown = await pv.evaluate(() => document.body.innerText);
+        check(`E3-${biz}`, Object.values(st2.pages).every((p) => 'publish' === p.status) && 0 === st2.repeated.length, `${biz}: al publicar, todo queda publicado y ninguna foto se repite`, JSON.stringify(st2.repeated));
+        check(`E4-${biz}`, Object.entries(st2.pages).filter(([k]) => newDrafts.includes(k)).every(([, p]) => p.sections >= 3), `${biz}: las páginas nuevas son completas`);
+        log(`ampliado: ${JSON.stringify(Object.fromEntries(Object.entries(st2.pages).map(([k, p]) => [k, p.sections])))} · portada ${homeBefore} → ${shown.length}`);
+      }
       if ('con-kit' === scenario) {
         const old = ps.old_parts;
         check(`D7-${biz}`, old.header && 'publish' === old.header.status && old.footer && 'publish' === old.footer.status, `${biz}: el encabezado y el pie DIGITALÍSIMO anteriores siguen guardados (no se borran ni se pisan)`, JSON.stringify(old));
