@@ -200,7 +200,7 @@ check( 'active' === $m7['status'] && $hit( $m7, 'blog' ) && $hit( $m7, 'blog/hol
 $m8 = $rgx( '^/old/.*', '/nuevo/' );
 check( 'active' === $m8['status'] && $hit( $m8, 'old' ) && $hit( $m8, 'old/x' ) && ! $hit( $m8, 'older' ), '«/old/.*» cubre «/old/»: ' . json_encode( $m8 ) );
 $m9 = $y::map_redirection( array( 'origin' => '^/sub/blog/(.*)', 'url' => '/noticias/$1', 'type' => 301, 'format' => 'regex' ), '/sub/', true );
-check( 'active' === $m9['status'] && $hit( $m9, 'blog/x' ), 'En un sitio en subcarpeta, la subcarpeta del patrón se quita (la ruta propia no la lleva): ' . json_encode( $m9 ) );
+check( 'inactive' === $m9['status'] && 'redirect_regex_review' === ( $m9['_note'] ?? '' ) && $hit( $m9, 'blog/x' ), 'En un sitio en subcarpeta no se adivina cómo compara Yoast: la regex entra inactiva y con nota: ' . json_encode( $m9 ) );
 check( 'inactive' === $y::map_redirection( array( 'origin' => '^/otra/blog/(.*)', 'url' => '/n/$1', 'type' => 301, 'format' => 'regex' ), '/sub/', true )['status'], 'Un ^/ con otra carpeta en un sitio en subcarpeta nunca coincidía: entra inactiva.' );
 $m10 = $rgx( '^/buscar/\?q=(.*)$', '/?s=$1' );
 check( 'active' === $m10['status'] && $hit( $m10, 'buscar?q=tubo', $c ) && 'tubo' === $c[1], 'Una regex con la query coincide con «ruta?query»: ' . json_encode( $m10 ) );
@@ -216,6 +216,11 @@ check( array() === $none['set'] && in_array( 'options_stale', $none['notes'], tr
 $rk = $y::map_post( array( '_yoast_wpseo_meta-robots-noindex' => '1' ), array( 'nofollow' => '1', 'noindex' => '' ), $ctx );
 check( ! isset( $rk['set']['noindex'] ) && in_array( 'robots_kept', $rk['notes'], true ), 'Robots propios que bloquean los de Yoast se informan: ' . json_encode( $rk ) );
 check( ! in_array( 'robots_kept', $y::map_post( array( '_yoast_wpseo_meta-robots-noindex' => '1' ), array( 'noindex' => '1' ), $ctx )['notes'], true ), 'Sin diferencia no hay nota.' );
+
+// Revisión final: una / o un ^/ inicial dentro de un grupo no se puede traducir: inactiva.
+check( 'inactive' === $rgx( '(/blog)/(.*)', '/n/$2' )['status'] && 'inactive' === $rgx( '(?:^/a|^/b)/x', '/y/' )['status'], 'Barra inicial dentro de un grupo.' );
+// La huella no cambia por los datos que Yoast recalcula solo.
+check( $y::fingerprint( array( '_yoast_wpseo_title' => 'a' ) ) === $y::fingerprint( array( '_yoast_wpseo_title' => 'a', '_yoast_wpseo_estimated-reading-time-minutes' => '3', '_yoast_wpseo_wordproof_timestamp' => '1', '_yoast_wpseo_linkdex' => '80' ) ), 'La huella ignora tiempo de lectura, WordProof y puntuaciones.' );
 
 // Reintento: tras cinco lotes seguidos sin avanzar (un fatal en el mismo contenido) el trabajo se detiene con su error.
 check( $y::give_up( array( 'stuck' => 5 ) ) && ! $y::give_up( array( 'stuck' => 4 ) ) && ! $y::give_up( array() ), 'Tope de reintentos.' );
@@ -338,5 +343,10 @@ check( '%category% %date% %description%' === $rmc::clean_meta( 'title', '%catego
 $GLOBALS['pm'][8] = array( '_yoast_wpseo_title' => '%%title%% en %%category%%', '_yoast_wpseo_metadesc' => '%%date%% · %%category_description%%' );
 $y::import_post( 8, $ctx );
 check( '%title% en %category%' === $GLOBALS['pm'][8]['digitalisimo_seo_title'] && '%date% · %description%' === $GLOBALS['pm'][8]['digitalisimo_seo_description'], 'El título y la descripción de un contenido conservan sus variables al sanearse: ' . json_encode( $GLOBALS['pm'][8], JSON_UNESCAPED_UNICODE ) );
+
+// Revisión final: si se omitieron robots o canonical por viejos, no se marca: al activar Yoast se pueden importar.
+$GLOBALS['pm'][11] = array( '_yoast_wpseo_meta-robots-noindex' => '1', 'rank_math_title' => 'RM' );
+$y::import_post( 11, $ctx );
+check( ! isset( $GLOBALS['pm'][11][ $y::DONE_META ] ), 'Sin marca cuando hubo datos omitidos por viejos.' );
 
 echo "Importador de Yoast SEO: plantillas, contenidos, términos, ajustes, redirecciones y fases correctos.\n";
