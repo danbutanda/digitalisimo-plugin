@@ -72,10 +72,16 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     };
     const fill = async (id, value) => { await page.click(`#${id}`, { clickCount: 3 }); await page.keyboard.press('Backspace'); await page.type(`#${id}`, value); };
     const pickInModal = async (titles) => {
-      // WordPress abre la pestaña de subir si la biblioteca aún no cargó: se pasa a la biblioteca, como una persona.
-      await page.waitForFunction(() => [...document.querySelectorAll('.media-modal')].some((m) => m.getClientRects().length > 0), { timeout: 60000 });
-      await page.evaluate(() => { const modal = [...document.querySelectorAll('.media-modal')].find((m) => m.getClientRects().length > 0); const tab = modal.querySelector('#menu-item-browse, .media-router button:nth-child(2)'); if (tab) tab.click(); });
-      await page.waitForFunction(() => [...document.querySelectorAll('.media-modal')].some((m) => m.getClientRects().length > 0 && m.querySelector('li.attachment')), { timeout: 60000 });
+      // WordPress abre la pestaña de subir si la biblioteca aún no cargó: se pasa a la biblioteca, como una persona, y se
+      // espera a que cargue (con la PC cargada, la consulta de la biblioteca tarda).
+      await page.waitForFunction(() => [...document.querySelectorAll('.media-modal')].some((m) => m.getClientRects().length > 0), { timeout: 120000 });
+      const until = Date.now() + 6 * 60 * 1000;
+      for (;;) {
+        const n = await page.evaluate(() => { const modal = [...document.querySelectorAll('.media-modal')].find((m) => m.getClientRects().length > 0); if (!modal) return -1; const items = modal.querySelectorAll('li.attachment').length; if (!items) { const tab = modal.querySelector('#menu-item-browse, .media-router button:nth-child(2)'); if (tab && 'true' !== tab.getAttribute('aria-selected')) tab.click(); } return items; });
+        if (n > 0) break;
+        if (Date.now() > until) throw new Error('la biblioteca del selector de medios no cargó');
+        await new Promise((r) => setTimeout(r, 3000));
+      }
       for (const title of titles) {
         const ok = await page.evaluate((t) => {
           const modal = [...document.querySelectorAll('.media-modal')].find((m) => m.getClientRects().length > 0);
