@@ -28,6 +28,14 @@ final class Modules {
 	/** @var string[] Módulos cargados en esta petición. */
 	private static $loaded = array();
 
+	/** @var array Notas de Suscripciones ya calculadas en esta petición (por archivo del original). */
+	private static $notes = array();
+
+	/** Olvida lo calculado en esta petición (tras activar o desactivar plugins, y en las pruebas). */
+	public static function forget() {
+		self::$notes = array();
+	}
+
 	/**
 	 * Los módulos, en orden de valor para México (reparto del dueño del 2026-11-30).
 	 *
@@ -35,9 +43,10 @@ final class Modules {
 	 * - switch: el cambio en un clic desde el original (adopta o importa sus datos).
 	 * - notes: lo que hay que saber antes del cambio: array( 'blocked' => motivo para no ofrecerlo, 'confirm' => lo que
 	 *   se pierde y hay que aceptar ); '' si nada.
-	 * - disabled: lo que corre al apagarlo (como la desactivación de un plugin).
+	 * - disabled: lo que corre al apagarlo (como la desactivación de un plugin), también al desactivar Tienda.
+	 * - ready: '' si puede trabajar en este sitio, o por qué no (el módulo queda «detenido» y no se carga).
 	 *
-	 * @return array id => array( name, description, origin, depends, available, live, switch, notes, disabled )
+	 * @return array id => array( name, description, origin, depends, available, live, switch, notes, disabled, ready )
 	 */
 	public static function definitions() {
 		$defs = array(
@@ -60,6 +69,7 @@ final class Modules {
 				'switch'      => array( __CLASS__, 'switch_subscriptions' ),
 				'notes'       => array( __CLASS__, 'subscriptions_notes' ),
 				'disabled'    => array( __CLASS__, 'subscriptions_disabled' ),
+				'ready'       => array( __CLASS__, 'subscriptions_ready' ),
 			),
 			'addons'        => array( 'name' => 'Complementos de producto', 'description' => 'Campos extra con costo en la ficha del producto: casillas, listas, texto, archivo y fecha.', 'origin' => 'Product Add-Ons', 'depends' => array(), 'available' => false ),
 			'codes'         => array( 'name' => 'Códigos QR por pedido', 'description' => 'Un código único por pedido en el correo y en Mi cuenta, con página de escaneo.', 'origin' => 'Order Barcodes', 'depends' => array(), 'available' => false ),
@@ -89,11 +99,12 @@ final class Modules {
 					'switch'      => isset( $def['switch'] ) && is_callable( $def['switch'] ) ? $def['switch'] : null,
 					'notes'       => isset( $def['notes'] ) && is_callable( $def['notes'] ) ? $def['notes'] : null,
 					'disabled'    => isset( $def['disabled'] ) && is_callable( $def['disabled'] ) ? $def['disabled'] : null,
+					'ready'       => isset( $def['ready'] ) && is_callable( $def['ready'] ) ? $def['ready'] : null,
 				);
 			}
 		}
 		foreach ( $defs as $id => $def ) {
-			$defs[ $id ] += array( 'live' => null, 'switch' => null, 'notes' => null, 'disabled' => null, 'file' => '' );
+			$defs[ $id ] += array( 'live' => null, 'switch' => null, 'notes' => null, 'disabled' => null, 'ready' => null, 'file' => '' );
 			foreach ( $defs[ $id ]['depends'] as $dependency ) {
 				if ( ! isset( $defs[ $dependency ] ) ) {
 					$defs[ $id ]['available'] = false;
@@ -127,7 +138,7 @@ final class Modules {
 
 	/**
 	 * Estado de un módulo: unavailable (próximamente), off, sleeping (su original está activo), waiting (falta una
-	 * dependencia) u on.
+	 * dependencia), blocked (encendido, pero no puede trabajar en este sitio: reason() dice por qué) u on.
 	 */
 	public static function state( $id ) {
 		$defs = self::definitions();
@@ -145,7 +156,18 @@ final class Modules {
 				return 'waiting';
 			}
 		}
-		return 'on';
+		return '' !== self::reason( $id ) ? 'blocked' : 'on';
+	}
+
+	/**
+	 * Por qué un módulo encendido y despierto no puede trabajar en este sitio, o ''.
+	 *
+	 * @param string $id Módulo.
+	 * @return string
+	 */
+	public static function reason( $id ) {
+		$defs = self::definitions();
+		return isset( $defs[ $id ] ) && $defs[ $id ]['ready'] ? (string) call_user_func( $defs[ $id ]['ready'] ) : '';
 	}
 
 	/**
@@ -200,8 +222,16 @@ final class Modules {
 		if ( $changed && ! $dry_run ) {
 			$enabled[] = $id;
 			self::save( $enabled );
+			if ( 'subscriptions' === $id ) {
+				// Lo que venció mientras estaba apagado se pone al día en la primera carga con el módulo, y los datos se
+				// vuelven a revisar (pudieron cambiar mientras tanto: el original, otra versión, PayPal).
+				update_option( 'digitalisimo_subscriptions_resume', time(), false );
+				delete_option( 'digitalisimo_subscriptions_ready' );
+				delete_transient( 'digitalisimo_subscriptions_not_ready' );
+			}
 		}
-		return array( 'ok' => true, 'module' => $id, 'changed' => $changed, 'dry_run' => (bool) $dry_run, 'state' => $dry_run ? ( $changed ? 'on' : self::state( $id ) ) : self::state( $id ), 'original_active' => '' !== Originals::active( $id ) );
+		$state = $dry_run ? ( $changed ? 'on' : self::state( $id ) ) : self::state( $id );
+		return array( 'ok' => true, 'module' => $id, 'changed' => $changed, 'dry_run' => (bool) $dry_run, 'state' => $state, 'reason' => 'blocked' === $state ? self::reason( $id ) : '', 'original_active' => '' !== Originals::active( $id ) );
 	}
 
 	/**
@@ -223,11 +253,12 @@ final class Modules {
 				return new \WP_Error( 'digitalisimo_store_module_dependent', sprintf( 'Primero apaga «%s», que necesita a «%s».', $defs[ $other ]['name'], $defs[ $id ]['name'] ), array( 'status' => 400 ) );
 			}
 		}
-		$live = $defs[ $id ]['live'] ? (int) call_user_func( $defs[ $id ]['live'] ) : 0;
+		// Dormido o detenido no aplica nada: apagarlo no cambia nada que haya que confirmar.
+		$live = $defs[ $id ]['live'] && in_array( self::state( $id ), array( 'on', 'waiting' ), true ) ? (int) call_user_func( $defs[ $id ]['live'] ) : 0;
 		$enabled = self::enabled();
 		$changed = in_array( $id, $enabled, true );
 		if ( $changed && $live > 0 && ! $confirm ) {
-			$what = array( 'rules' => 'reglas encendidas', 'subscriptions' => 'suscripciones vivas, que dejan de renovarse y de avisar' );
+			$what = array( 'rules' => 'reglas encendidas', 'subscriptions' => 'suscripciones vivas: mientras esté apagado no se renuevan ni se avisan; al volver a encenderlo se ponen al día' );
 			return new \WP_Error( 'digitalisimo_store_module_live', sprintf( '«%s» tiene %d elemento(s) en uso (%s). Al apagarlo dejan de aplicarse, aunque no se borran. Confirma para apagarlo.', $defs[ $id ]['name'], $live, isset( $what[ $id ] ) ? $what[ $id ] : 'datos vivos' ), array( 'status' => 409, 'live' => $live ) );
 		}
 		if ( $changed && ! $dry_run ) {
@@ -253,7 +284,8 @@ final class Modules {
 				'state'       => self::state( $id ),
 				'depends'     => $def['depends'],
 				'original'    => '' !== $original ? Originals::name( $original ) : '',
-				'live'        => $def['live'] && self::is_enabled( $id ) ? (int) call_user_func( $def['live'] ) : 0,
+				'reason'      => self::is_enabled( $id ) && '' === $original ? self::reason( $id ) : '',
+				'live'        => $def['live'] && in_array( self::state( $id ), array( 'on', 'waiting' ), true ) ? (int) call_user_func( $def['live'] ) : 0,
 			);
 		}
 		return $out;
@@ -287,56 +319,149 @@ final class Modules {
 		return Rules\Csp_Import::run();
 	}
 
-	/* ---------------------------------------------------------------- Suscripciones */
+	/* ---------------------------------------------------------------- Al activar o desactivar Tienda */
 
-	/** La convivencia del módulo de Suscripciones (se carga sola: no declara nada del original). */
-	private static function subscriptions_coexistence() {
-		require_once DIGITALISIMO_STORE_DIR . 'modules/subscriptions/includes/digitalisimo/class-coexistence.php';
-		return \Digitalisimo\Subscriptions\Coexistence::class;
+	/** Activar Tienda con Suscripciones encendido: lo que venció mientras estuvo desactivada se pone al día. */
+	public static function plugin_activated() {
+		if ( self::is_enabled( 'subscriptions' ) ) {
+			update_option( 'digitalisimo_subscriptions_resume', time(), false );
+		}
 	}
 
-	/** Suscripciones vivas (sin cargar el módulo: lee la base). */
-	public static function live_subscriptions() {
-		$coexistence = self::subscriptions_coexistence();
-		return $coexistence::live();
+	/** Desactivar Tienda es apagar sus módulos cargados: corre lo de cada uno (como la desactivación de su plugin). */
+	public static function plugin_deactivated() {
+		$defs = self::definitions();
+		foreach ( self::$loaded as $id ) {
+			if ( isset( $defs[ $id ] ) && $defs[ $id ]['disabled'] ) {
+				call_user_func( $defs[ $id ]['disabled'] );
+			}
+		}
+	}
+
+	/* ---------------------------------------------------------------- Suscripciones */
+
+	/**
+	 * La convivencia del módulo de Suscripciones (se carga sola: no declara nada del original), o null si la clase que
+	 * existe es la del plugin aparte DIGITALÍSIMO Suscripciones (activo en este sitio: otra versión, con otros métodos).
+	 *
+	 * @return string|null
+	 */
+	private static function subscriptions_coexistence() {
+		$class = 'Digitalisimo\\Subscriptions\\Coexistence';
+		$file  = DIGITALISIMO_STORE_DIR . 'modules/subscriptions/includes/digitalisimo/class-coexistence.php';
+		if ( ! class_exists( $class, false ) ) {
+			require_once $file;
+			return $class;
+		}
+		$reflection = new \ReflectionClass( $class );
+		return realpath( (string) $reflection->getFileName() ) === realpath( $file ) ? $class : null;
 	}
 
 	/**
-	 * Antes del cambio desde WooCommerce Subscriptions: los datos se usan tal cual, así que deben ser de una versión que
-	 * el módulo entiende (9.0 a 9.4.2); con suscripciones vivas de PayPal Standard o Reference no se ofrece (PayPal
-	 * seguiría cobrando por su lado, o nadie cobraría); en una red, con el original activado en toda ella, cada sitio
-	 * debe tener Tienda con Suscripciones encendido (si no, se quedaría sin quien renueve). Regalos, All Products for
-	 * Subscriptions y las descargas por suscripción no vienen: se dice y se pide aceptarlo.
+	 * Suscripciones vivas (sin cargar el módulo: lee la base).
+	 *
+	 * @param string $prefix Prefijo de tablas (un sitio de la red); vacío: el de este sitio.
+	 * @return int
+	 */
+	public static function live_subscriptions( $prefix = '' ) {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) ) {
+			return 0;
+		}
+		$prefix = '' !== $prefix ? $prefix : $wpdb->prefix;
+		$live   = "'wc-active','wc-on-hold','wc-pending-cancel','wc-pending'";
+		if ( 'yes' === get_option( 'woocommerce_custom_orders_table_enabled', 'no' ) ) {
+			return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$prefix}wc_orders WHERE type = 'shop_subscription' AND status IN ({$live})" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery -- nombres fijos.
+		}
+		return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$prefix}posts WHERE post_type = 'shop_subscription' AND post_status IN ({$live})" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery -- nombres fijos.
+	}
+
+	/**
+	 * Lo que impide usar los datos de suscripciones de ESTE sitio, o '': datos de una versión que el módulo no entiende
+	 * (antes de 9.0 o después de 9.4.2) o suscripciones vivas de PayPal Standard o Reference (PayPal seguiría cobrando, o
+	 * nadie cobraría, sin que nadie lo atienda).
+	 *
+	 * @param string $coexistence Clase de la convivencia del módulo.
+	 * @return string
+	 */
+	private static function data_problem( $coexistence ) {
+		$version = $coexistence::original_data_version();
+		if ( '' !== $version && version_compare( $version, $coexistence::MAX_ORIGINAL_VERSION, '>' ) ) {
+			return sprintf( 'Los datos de las suscripciones son de la versión %1$s del original, más nueva que la %2$s en la que se basa el módulo: no se usan, para no leerlos mal.', $version, $coexistence::MAX_ORIGINAL_VERSION );
+		}
+		if ( ! $coexistence::data_supported() ) {
+			return sprintf( 'Los datos de las suscripciones son de una versión del original anterior a la %s: primero actualiza el original (él debe poner al día sus datos).', $coexistence::MIN_ORIGINAL_VERSION );
+		}
+		$unsupported = $coexistence::unsupported();
+		if ( $unsupported['paypal'] > 0 ) {
+			return sprintf( '%d suscripción(es) viva(s) se cobran con PayPal Standard o PayPal Reference Transactions, que el módulo no trae: PayPal seguiría cobrando (o nadie cobraría) sin que nadie lo atienda. Pásalas a otra forma de pago, o cancélalas en PayPal.', $unsupported['paypal'] );
+		}
+		return '';
+	}
+
+	/**
+	 * ¿Puede trabajar el módulo en este sitio? Las mismas reglas que el cambio en un clic, también cuando el original se
+	 * desactivó a mano o se fue antes de encender el módulo. Lo caro (contar PayPal) se recuerda por versión de datos.
+	 *
+	 * @return string '' o por qué no.
+	 */
+	public static function subscriptions_ready() {
+		$coexistence = self::subscriptions_coexistence();
+		if ( null === $coexistence ) {
+			return 'El plugin aparte DIGITALÍSIMO Suscripciones está activo en este sitio: desactívalo (usa los mismos datos).';
+		}
+		$version = $coexistence::original_data_version();
+		if ( $coexistence::data_supported() && ( '' === $version || get_option( 'digitalisimo_subscriptions_ready', '' ) === $version ) ) {
+			return '';
+		}
+		// Detenido se recuerda diez minutos (no se cuenta PayPal en cada visita a la tienda); listo, por versión de datos.
+		$cached = get_transient( 'digitalisimo_subscriptions_not_ready' );
+		if ( is_array( $cached ) && isset( $cached['version'], $cached['problem'] ) && $cached['version'] === $version ) {
+			return (string) $cached['problem'];
+		}
+		$problem = self::data_problem( $coexistence );
+		if ( '' !== $problem ) {
+			set_transient( 'digitalisimo_subscriptions_not_ready', array( 'version' => $version, 'problem' => $problem ), 10 * MINUTE_IN_SECONDS );
+		} elseif ( '' !== $version ) {
+			update_option( 'digitalisimo_subscriptions_ready', $version, true );
+		}
+		return $problem;
+	}
+
+	/**
+	 * Antes del cambio desde WooCommerce Subscriptions (o desde el plugin aparte DIGITALÍSIMO Suscripciones): los datos se
+	 * usan tal cual, así que valen las reglas de data_problem(), en este sitio y, con el original activado en toda la red,
+	 * en cada sitio de la red, que además debe tener Tienda con Suscripciones encendido (si no, se quedaría sin quien
+	 * renueve). Regalos, All Products for Subscriptions y las descargas por suscripción no vienen: se dice y se acepta.
 	 *
 	 * @return array{blocked: string, confirm: string}
 	 */
 	public static function subscriptions_notes() {
+		$out   = array( 'blocked' => '', 'confirm' => '' );
+		$file  = Originals::active( 'subscriptions' );
+		$cache = &self::$notes;
+		if ( isset( $cache[ $file ] ) ) {
+			return $cache[ $file ];
+		}
 		$coexistence = self::subscriptions_coexistence();
+		if ( null === $coexistence ) {
+			// El original es el plugin aparte, que ya es este mismo código con los mismos datos: nada que revisar.
+			return $cache[ $file ] = $out;
+		}
 		$coexistence::reset();
-		$out     = array( 'blocked' => '', 'confirm' => '' );
-		$version = $coexistence::original_data_version();
-		if ( '' !== $version && version_compare( $version, $coexistence::MAX_ORIGINAL_VERSION, '>' ) ) {
-			$out['blocked'] = sprintf( 'Los datos de las suscripciones son de la versión %1$s del original, más nueva que la %2$s en la que se basa el módulo: el cambio no se ofrece, para no leerlos mal.', $version, $coexistence::MAX_ORIGINAL_VERSION );
-			return $out;
+		$out['blocked'] = self::data_problem( $coexistence );
+		if ( '' !== $out['blocked'] ) {
+			return $cache[ $file ] = $out;
 		}
-		if ( ! $coexistence::data_supported() ) {
-			$out['blocked'] = sprintf( 'Primero actualiza el original a la versión %s o más nueva: él debe poner al día sus datos antes del cambio.', $coexistence::MIN_ORIGINAL_VERSION );
-			return $out;
-		}
-		$unsupported = $coexistence::unsupported();
-		if ( $unsupported['paypal'] > 0 ) {
-			$out['blocked'] = sprintf( '%d suscripción(es) viva(s) se cobran con PayPal Standard o PayPal Reference Transactions, que el módulo no trae: PayPal seguiría cobrando (o nadie cobraría) sin que nadie lo atienda. Pásalas a otra forma de pago, o cancélalas en PayPal, antes del cambio.', $unsupported['paypal'] );
-			return $out;
-		}
-		$file = Originals::active( 'subscriptions' );
 		if ( '' !== $file && Originals::network_wide( $file ) ) {
-			$missing = self::sites_without( 'subscriptions' );
-			if ( $missing ) {
-				$out['blocked'] = sprintf( 'El original está activado en toda la red: desactivarlo dejaría sin renovaciones a los sitios que no tienen Suscripciones encendido en DIGITALÍSIMO Tienda. Enciéndelo primero en: %s.', implode( ', ', $missing ) );
-				return $out;
+			$missing = self::network_problems( $coexistence );
+			if ( '' !== $missing ) {
+				$out['blocked'] = $missing;
+				return $cache[ $file ] = $out;
 			}
 		}
-		$lost = array();
+		$unsupported = $coexistence::unsupported();
+		$lost        = array();
 		if ( $unsupported['gifting'] ) {
 			$lost[] = 'suscripciones de regalo';
 		}
@@ -349,32 +474,53 @@ final class Modules {
 		if ( $lost ) {
 			$out['confirm'] = sprintf( 'Este sitio usa funciones del original que el módulo no trae y que dejarán de funcionar: %s.', implode( ', ', $lost ) );
 		}
-		return $out;
+		return $cache[ $file ] = $out;
 	}
 
 	/**
-	 * Sitios de la red (hasta 500, por nombre o dirección) sin Tienda activo o sin el módulo encendido.
+	 * Con el original activado en toda la red: los sitios (activos, sin los archivados, marcados como spam o borrados) sin
+	 * Tienda activo, sin el módulo encendido o con datos que el módulo no puede usar. Más de 500 sitios no se revisan uno
+	 * por uno: el cambio se hace desde cada sitio.
 	 *
-	 * @param string $module Módulo.
-	 * @return string[]
+	 * @param string $coexistence Clase de la convivencia del módulo.
+	 * @return string '' o por qué no.
 	 */
-	private static function sites_without( $module ) {
-		if ( ! function_exists( 'get_sites' ) || ! function_exists( 'get_blog_option' ) ) {
-			return array();
+	private static function network_problems( $coexistence ) {
+		if ( ! function_exists( 'get_sites' ) || ! function_exists( 'get_blog_option' ) || ! function_exists( 'switch_to_blog' ) ) {
+			return '';
+		}
+		$query = array( 'archived' => 0, 'spam' => 0, 'deleted' => 0 );
+		if ( (int) get_sites( $query + array( 'count' => true ) ) > 500 ) {
+			return 'El original está activado en toda la red y la red tiene más de 500 sitios: desactívalo de la red sólo cuando cada sitio tenga Tienda con Suscripciones encendido.';
 		}
 		$store   = function_exists( 'plugin_basename' ) && defined( 'DIGITALISIMO_STORE_FILE' ) ? plugin_basename( DIGITALISIMO_STORE_FILE ) : 'digitalisimo-store/digitalisimo-store.php';
 		$wide    = get_site_option( 'active_sitewide_plugins', array() );
 		$network = is_array( $wide ) && isset( $wide[ $store ] );
 		$missing = array();
-		foreach ( (array) get_sites( array( 'number' => 500, 'fields' => 'ids' ) ) as $site ) {
+		$data    = array();
+		foreach ( (array) get_sites( $query + array( 'number' => 500, 'fields' => 'ids' ) ) as $site ) {
+			$name    = (string) get_blog_option( $site, 'blogname', '' );
+			$name    = '' !== $name ? $name : '#' . (int) $site;
 			$active  = $network || in_array( $store, (array) get_blog_option( $site, 'active_plugins', array() ), true );
-			$enabled = in_array( $module, (array) get_blog_option( $site, self::OPTION, array() ), true );
+			$enabled = in_array( 'subscriptions', (array) get_blog_option( $site, self::OPTION, array() ), true );
 			if ( ! $active || ! $enabled ) {
-				$name      = (string) get_blog_option( $site, 'blogname', '' );
-				$missing[] = '' !== $name ? $name : '#' . (int) $site;
+				$missing[] = $name;
+				continue;
+			}
+			switch_to_blog( $site );
+			$problem = self::data_problem( $coexistence );
+			restore_current_blog();
+			if ( '' !== $problem ) {
+				$data[] = $name . ': ' . $problem;
 			}
 		}
-		return $missing;
+		if ( $missing ) {
+			return sprintf( 'El original está activado en toda la red: desactivarlo dejaría sin renovaciones a los sitios que no tienen Suscripciones encendido en DIGITALÍSIMO Tienda. Enciéndelo primero en: %s.', implode( ', ', $missing ) );
+		}
+		if ( $data ) {
+			return 'El original está activado en toda la red y hay sitios con datos que el módulo no puede usar. ' . implode( ' ', $data );
+		}
+		return '';
 	}
 
 	/**
@@ -383,18 +529,27 @@ final class Modules {
 	 */
 	public static function switch_subscriptions() {
 		$coexistence = self::subscriptions_coexistence();
-		$coexistence::reset();
-		$file = Originals::active( 'subscriptions' );
-		update_option( $coexistence::SWITCHED_OPTION, array( 'time' => time(), 'from' => $file, 'version' => $coexistence::original_data_version(), 'network' => '' !== $file && Originals::network_wide( $file ) ), false );
-		return array( 'ok' => true, 'adopted' => 'same-data', 'pending' => $coexistence::pending_actions() );
+		$file        = Originals::active( 'subscriptions' );
+		$mark        = array( 'time' => time(), 'from' => $file, 'version' => (string) get_option( 'wcs_plugin_version', '' ), 'network' => '' !== $file && Originals::network_wide( $file ) );
+		update_option( 'digitalisimo_subscriptions_switched', $mark, false );
+		$pending = 0;
+		if ( null !== $coexistence ) {
+			$coexistence::reset();
+			$pending = $coexistence::pending_actions();
+		}
+		return array( 'ok' => true, 'adopted' => 'same-data', 'pending' => $pending );
 	}
 
 	/**
-	 * Al apagar Suscripciones, lo que hacía la desactivación del original: el módulo deja de contar como activo (al
-	 * volver a encenderlo, sus valores de fábrica y sus direcciones de Mi cuenta se revisan otra vez) y las direcciones
-	 * de Mi cuenta se regeneran sin las suyas en la carga siguiente.
+	 * Al apagar Suscripciones (o desactivar Tienda con él cargado), lo que hacía la desactivación del original: deja de
+	 * contar como activo (al volver, sus valores de fábrica y sus direcciones de Mi cuenta se revisan otra vez) y las
+	 * direcciones de Mi cuenta se regeneran sin las suyas en la carga siguiente. Dormido no toca nada: esas opciones son
+	 * del original, que sigue activo.
 	 */
 	public static function subscriptions_disabled() {
+		if ( '' !== Originals::active( 'subscriptions' ) ) {
+			return;
+		}
 		delete_option( 'woocommerce_subscriptions_is_active' );
 		delete_option( 'rewrite_rules' );
 		if ( self::is_loaded( 'subscriptions' ) ) {

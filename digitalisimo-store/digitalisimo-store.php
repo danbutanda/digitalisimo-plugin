@@ -34,4 +34,10 @@ require_once DIGITALISIMO_STORE_DIR . 'includes/class-admin.php';
 require_once DIGITALISIMO_STORE_DIR . 'includes/class-plugin.php';
 // El actualizador se registra siempre, también con todos los módulos apagados o dormidos.
 add_action( 'plugins_loaded', function () { Digitalisimo_Updater::register( DIGITALISIMO_STORE_FILE, DIGITALISIMO_STORE_VERSION, 'digitalisimo-store' ); } );
+// Desactivar Tienda apaga sus módulos cargados (lo de cada uno corre, como la desactivación de su plugin); activarla con
+// Suscripciones encendido pone al día lo que venció mientras estuvo desactivada.
+if ( function_exists( 'register_activation_hook' ) ) {
+	register_activation_hook( __FILE__, array( \Digitalisimo\Store\Modules::class, 'plugin_activated' ) );
+	register_deactivation_hook( __FILE__, array( \Digitalisimo\Store\Modules::class, 'plugin_deactivated' ) );
+}
 \Digitalisimo\Store\Plugin::boot();

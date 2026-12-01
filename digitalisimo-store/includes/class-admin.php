@@ -66,11 +66,14 @@ final class Admin {
 		}
 		echo '<p>' . esc_html__( 'Cada módulo se enciende por separado. Todos vienen apagados: encender uno no cambia nada más de la tienda, y apagarlo no borra sus datos.', 'digitalisimo-store' ) . '</p>';
 		echo '<div class="digitalisimo-store-modules" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px">';
-		$labels = array( 'on' => 'Encendido', 'off' => 'Apagado', 'sleeping' => 'Dormido: el plugin original sigue activo', 'waiting' => 'Esperando a otro módulo', 'unavailable' => 'Próximamente' );
+		$labels = array( 'on' => 'Encendido', 'off' => 'Apagado', 'sleeping' => 'Dormido: el plugin original sigue activo', 'waiting' => 'Esperando a otro módulo', 'blocked' => 'Detenido: no puede trabajar en este sitio', 'unavailable' => 'Próximamente' );
 		foreach ( Modules::overview() as $module ) {
 			echo '<div class="card" style="max-width:none;margin:0"><h2>' . esc_html( $module['name'] ) . '</h2><p>' . esc_html( $module['description'] ) . '</p><p><strong>' . esc_html( $labels[ $module['state'] ] ) . '</strong>';
 			if ( $module['original'] ) {
 				echo '<br>' . esc_html( sprintf( 'Activo ahora: %s.', $module['original'] ) );
+			}
+			if ( '' !== $module['reason'] ) {
+				echo '<br>' . esc_html( $module['reason'] );
 			}
 			if ( $module['depends'] ) {
 				$defs  = Modules::definitions();
@@ -86,7 +89,8 @@ final class Admin {
 				wp_nonce_field( self::ACTION );
 				echo '<input type="hidden" name="action" value="' . esc_attr( self::ACTION ) . '"><input type="hidden" name="module" value="' . esc_attr( $module['id'] ) . '"><input type="hidden" name="do" value="' . ( $module['enabled'] ? 'disable' : 'enable' ) . '">';
 				if ( $module['enabled'] && $module['live'] > 0 ) {
-					echo '<p><label><input type="checkbox" name="confirm" value="1"> ' . esc_html( sprintf( 'Sí, apagarlo aunque tenga %d en uso (dejan de aplicarse; no se borran).', $module['live'] ) ) . '</label></p>';
+					$what = 'subscriptions' === $module['id'] ? 'Sí, apagarlo aunque tenga %d suscripciones vivas (mientras esté apagado no se renuevan ni se avisan; no se borran, y al volver a encenderlo se ponen al día).' : 'Sí, apagarlo aunque tenga %d en uso (dejan de aplicarse; no se borran).';
+					echo '<p><label><input type="checkbox" name="confirm" value="1"> ' . esc_html( sprintf( $what, $module['live'] ) ) . '</label></p>';
 				}
 				echo '<button type="submit" class="button ' . ( $module['enabled'] ? 'button-secondary' : 'button-primary' ) . '">' . esc_html( $module['enabled'] ? 'Apagar' : 'Encender' ) . '</button>';
 				if ( 'on' === $module['state'] && isset( self::tabs()[ $module['id'] ] ) ) {

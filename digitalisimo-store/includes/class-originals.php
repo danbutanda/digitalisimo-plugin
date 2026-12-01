@@ -53,11 +53,17 @@ final class Originals {
 	/** @var array|null módulo => archivo activo del original ('' si no hay). */
 	private static $found = null;
 
-	/** @var array Cabeceras ya leídas en esta petición (archivo => texto). */
+	/** @var array IDs «Woo:» ya leídos en esta petición (archivo => string[]). */
 	private static $heads = array();
+
+	/** Opción con los IDs «Woo:» de los plugins activos (se renueva al cambiar la lista). */
+	const WOO_CACHE = 'digitalisimo_store_woo_headers';
 
 	public static function reset() {
 		self::$found = null;
+		if ( class_exists( __NAMESPACE__ . '\\Modules', false ) ) {
+			Modules::forget();
+		}
 	}
 
 	/**
@@ -120,19 +126,53 @@ final class Originals {
 		if ( in_array( basename( $file ), $spec['files'], true ) ) {
 			return $exists;
 		}
-		if ( ! $spec['woo'] || ! defined( 'WP_PLUGIN_DIR' ) || ! preg_match( '/woo|wc-|commerce|subscription/i', $file ) || ! $exists ) {
+		if ( ! $spec['woo'] || ! defined( 'WP_PLUGIN_DIR' ) || ! $exists ) {
 			return false;
 		}
+		// Una copia renombrada (en cualquier carpeta, con cualquier nombre) se reconoce por su cabecera «Woo:».
+		return (bool) array_intersect( $spec['woo'], self::woo_ids( $file ) );
+	}
+
+	/**
+	 * IDs de la cabecera «Woo: <id>:» de un plugin. Los de los plugins activos se guardan en una opción y se vuelven a leer
+	 * sólo cuando cambia la lista de activos (así no se lee la cabecera de cada plugin en cada visita); los demás (un
+	 * plugin que se va a activar), una vez por petición.
+	 *
+	 * @param string $file Ruta relativa a la carpeta de plugins.
+	 * @return string[]
+	 */
+	private static function woo_ids( $file ) {
 		if ( ! isset( self::$heads[ $file ] ) ) {
-			self::$heads[ $file ] = (string) file_get_contents( WP_PLUGIN_DIR . '/' . $file, false, null, 0, 8192 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- sólo la cabecera, una vez por petición.
-		}
-		$head = self::$heads[ $file ];
-		foreach ( $spec['woo'] as $id ) {
-			if ( preg_match( '/^[ \t\/*#@]*Woo:\s*' . preg_quote( $id, '/' ) . ':/mi', $head ) ) {
-				return true;
+			$active = self::active_plugins();
+			$key    = md5( implode( "\n", $active ) );
+			$saved  = function_exists( 'get_option' ) ? get_option( self::WOO_CACHE, array() ) : array();
+			if ( in_array( $file, $active, true ) && is_array( $saved ) && isset( $saved['key'], $saved['ids'] ) && $saved['key'] === $key && is_array( $saved['ids'] ) ) {
+				self::$heads += $saved['ids'];
+			}
+			if ( ! isset( self::$heads[ $file ] ) ) {
+				self::$heads[ $file ] = self::read_woo_ids( $file );
+				if ( in_array( $file, $active, true ) && function_exists( 'update_option' ) ) {
+					$ids = array();
+					foreach ( $active as $plugin ) {
+						$ids[ $plugin ] = isset( self::$heads[ $plugin ] ) ? self::$heads[ $plugin ] : self::read_woo_ids( $plugin );
+					}
+					self::$heads += $ids;
+					update_option( self::WOO_CACHE, array( 'key' => $key, 'ids' => $ids ), true );
+				}
 			}
 		}
-		return false;
+		return self::$heads[ $file ];
+	}
+
+	/** Lee los IDs «Woo:» de los primeros 8 KB de un plugin. */
+	private static function read_woo_ids( $file ) {
+		$path = WP_PLUGIN_DIR . '/' . $file;
+		if ( ! is_file( $path ) || ! is_readable( $path ) ) {
+			return array();
+		}
+		$head = (string) file_get_contents( $path, false, null, 0, 8192 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- sólo la cabecera.
+		preg_match_all( '/^[ \t\/*#@]*Woo:\s*(\d+):/mi', $head, $m );
+		return array_values( array_unique( $m[1] ) );
 	}
 
 	/** Nombre del original instalado (de su propia cabecera), para el aviso. */
@@ -213,6 +253,15 @@ final class Originals {
 				\Digitalisimo_Notices::show( \Digitalisimo_Notices::site( 'store-sleeping-' . $module ), 'warning', $content, array( 'hash' => md5( $file ), 'cap' => 'activate_plugins' ) );
 			}
 		}
+		// Encendidos y despiertos, pero detenidos: no pueden trabajar en este sitio (por ejemplo, datos que no se pueden usar).
+		foreach ( Modules::enabled() as $module ) {
+			if ( isset( self::sleeping()[ $module ] ) || 'blocked' !== Modules::state( $module ) || ! class_exists( 'Digitalisimo_Notices' ) ) {
+				continue;
+			}
+			$defs = Modules::definitions();
+			$text = sprintf( '%1$s está encendido pero detenido: no se carga en este sitio. %2$s', '<strong>' . esc_html( $defs[ $module ]['name'] ) . '</strong>', esc_html( Modules::reason( $module ) ) );
+			\Digitalisimo_Notices::show( \Digitalisimo_Notices::site( 'store-blocked-' . $module ), 'error', '<p>' . $text . '</p>', array( 'hash' => md5( Modules::reason( $module ) ), 'cap' => 'activate_plugins' ) );
+		}
 		if ( isset( $_GET['digitalisimo_store_switched'] ) && class_exists( 'Digitalisimo_Notices' ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- sólo muestra el resultado.
 			$module = sanitize_key( wp_unslash( $_GET['digitalisimo_store_switched'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			$defs   = Modules::definitions();
@@ -274,6 +323,11 @@ final class Originals {
 			deactivate_plugins( $file, false, self::network_wide( $file ) );
 		}
 		self::reset();
+		$still = self::active( $module );
+		if ( '' !== $still ) {
+			// Por ejemplo, activado a la vez en la red y en el sitio: sigue activo en el otro ámbito.
+			return new \WP_Error( 'digitalisimo_store_switch_failed', sprintf( 'No se pudo desactivar %s (puede estar activado también en la red o en este sitio): desactívalo desde Plugins y vuelve a intentarlo.', self::name( $still ) ), array( 'status' => 409 ) );
+		}
 		$enabled = Modules::enable( $module );
 		if ( is_wp_error( $enabled ) ) {
 			return $enabled;

@@ -21,12 +21,15 @@ if ( class_exists( 'WC_Subscriptions', false ) ) {
 	return false;
 }
 
-require_once __DIR__ . '/includes/digitalisimo/class-coexistence.php';
+if ( ! class_exists( 'Digitalisimo\\Subscriptions\\Coexistence', false ) ) {
+	require_once __DIR__ . '/includes/digitalisimo/class-coexistence.php';
+}
 if ( Digitalisimo\Subscriptions\Coexistence::original_active() ) {
 	return false;
 }
 
-defined( 'DIGITALISIMO_SUBSCRIPTIONS_VERSION' ) || define( 'DIGITALISIMO_SUBSCRIPTIONS_VERSION', defined( 'DIGITALISIMO_STORE_VERSION' ) ? DIGITALISIMO_STORE_VERSION : '1.0.0' );
+// Versión propia del módulo (la de sus datos y sus rutinas de actualización), aparte de la de Tienda.
+defined( 'DIGITALISIMO_SUBSCRIPTIONS_VERSION' ) || define( 'DIGITALISIMO_SUBSCRIPTIONS_VERSION', '1.0.0' );
 defined( 'DIGITALISIMO_SUBSCRIPTIONS_FILE' ) || define( 'DIGITALISIMO_SUBSCRIPTIONS_FILE', __FILE__ );
 defined( 'DIGITALISIMO_SUBSCRIPTIONS_DIR' ) || define( 'DIGITALISIMO_SUBSCRIPTIONS_DIR', __DIR__ . '/' );
 

@@ -27,7 +27,30 @@ final class Plugin {
 		if ( is_admin() ) {
 			Admin::init();
 			Originals::init();
+			if ( function_exists( 'plugin_basename' ) ) {
+				add_filter( 'plugin_action_links_' . plugin_basename( DIGITALISIMO_STORE_FILE ), array( __CLASS__, 'deactivate_warning' ) );
+				add_filter( 'network_admin_plugin_action_links_' . plugin_basename( DIGITALISIMO_STORE_FILE ), array( __CLASS__, 'deactivate_warning' ) );
+			}
 		}
+	}
+
+	/**
+	 * Plugins: con suscripciones vivas, «Desactivar» Tienda pide confirmarlo (mientras esté desactivada no se renuevan ni
+	 * se avisan; al volver se ponen al día).
+	 *
+	 * @param string[] $links Enlaces de la fila de Tienda.
+	 * @return string[]
+	 */
+	public static function deactivate_warning( $links ) {
+		if ( ! is_array( $links ) || ! isset( $links['deactivate'] ) || ! Modules::is_loaded( 'subscriptions' ) ) {
+			return $links;
+		}
+		$live = Modules::live_subscriptions();
+		if ( $live > 0 ) {
+			$message             = sprintf( 'Hay %d suscripciones vivas: mientras DIGITALÍSIMO Tienda esté desactivado no se renuevan ni se avisan (no se borran; al volver a activarlo se ponen al día). ¿Desactivarlo?', $live );
+			$links['deactivate'] = preg_replace( '/^<a /', '<a onclick="return confirm(' . esc_attr( wp_json_encode( $message ) ) . ');" ', (string) $links['deactivate'], 1 );
+		}
+		return $links;
 	}
 
 	/**

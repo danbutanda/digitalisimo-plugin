@@ -80,6 +80,7 @@ final class Plugin {
 		Coexistence::guard();
 		Endpoints::init();
 		Manual_Renewal::init();
+		Resume::init();
 		Manual_Payment::init();
 		Admin_Page::init();
 		add_action( 'init', array( __CLASS__, 'maybe_upgrade' ), 20 );

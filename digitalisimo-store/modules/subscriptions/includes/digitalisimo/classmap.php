@@ -45,6 +45,7 @@ return array(
 	'digitalisimo\\subscriptions\\manual_payment' => 'includes/digitalisimo/class-manual-payment.php',
 	'digitalisimo\\subscriptions\\manual_renewal' => 'includes/digitalisimo/class-manual-renewal.php',
 	'digitalisimo\\subscriptions\\plugin' => 'includes/digitalisimo/class-plugin.php',
+	'digitalisimo\\subscriptions\\resume' => 'includes/digitalisimo/class-resume.php',
 	'digitalisimo\\subscriptions\\settings' => 'src/Settings.php',
 	'wc_order_item_pending_switch' => 'includes/switching/class-wc-order-item-pending-switch.php',
 	'wc_product_subscription' => 'includes/core/class-wc-product-subscription.php',
