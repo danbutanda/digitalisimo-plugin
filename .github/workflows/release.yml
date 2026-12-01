@@ -538,6 +538,7 @@ jobs:
           php tests/seo-404-buffer.php
           php tests/seo-rankmath-import.php
           php tests/seo-yoast-import.php
+          php tests/seo-seopress-import.php
           php tests/seo-breadcrumbs.php
           php tests/seo-links.php
           php tests/seo-content-analysis.php

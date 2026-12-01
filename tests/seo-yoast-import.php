@@ -348,5 +348,9 @@ check( '%title% en %category%' === $GLOBALS['pm'][8]['digitalisimo_seo_title'] &
 $GLOBALS['pm'][11] = array( '_yoast_wpseo_meta-robots-noindex' => '1', 'rank_math_title' => 'RM' );
 $y::import_post( 11, $ctx );
 check( ! isset( $GLOBALS['pm'][11][ $y::DONE_META ] ), 'Sin marca cuando hubo datos omitidos por viejos.' );
+// Fase 2: los datos de SEOPress también hacen viejos los robots de Yoast con Yoast desactivado.
+$GLOBALS['pm'][13] = array( '_yoast_wpseo_meta-robots-noindex' => '1', '_seopress_titles_title' => 'SP' );
+$y::import_post( 13, $ctx );
+check( ! isset( $GLOBALS['pm'][13]['digitalisimo_seo_noindex'] ) && ! isset( $GLOBALS['pm'][13][ $y::DONE_META ] ), 'Con datos de SEOPress y Yoast desactivado, el noindex de Yoast no se importa.' );
 
 echo "Importador de Yoast SEO: plantillas, contenidos, términos, ajustes, redirecciones y fases correctos.\n";

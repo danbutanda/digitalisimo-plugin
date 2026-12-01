@@ -83,6 +83,7 @@ check( '/x/j' === $rx( '^(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)$', '/x/$10', 'abcdefghij
 check( '/p/12/ficha' === $rx( 'producto-(\d+)', '/p/$1', 'producto-12/ficha' ) && '/noticias/123/comentarios' === $rx( 'blog/(\d+)', '/noticias/$1', 'blog/123/comentarios' ), 'Regex sin ancla final: se conserva el resto de la URL.' );
 $yo = array( 'pattern' => 'producto-(\d+)', 'comparison' => 'regex', 'ignore' => '' );
 check( '/p/12' === $r::destination( array( 'rule' => array( 'u' => '/p/$1', 'o' => 'yoast' ), 'source' => $yo, 'uri' => 'producto-12/ficha' ) ), 'Las de Yoast sólo sustituyen capturas, como Yoast.' );
+check( '/p/12' === $r::destination( array( 'rule' => array( 'u' => '/p/$1', 'o' => 'seopress' ), 'source' => $yo, 'uri' => 'producto-12/ficha' ) ), 'Las de SEOPress también (SEOPress sólo sustituye capturas).' );
 // El contador de visitas sólo sube si la regla redirige (antes subía aunque el destino no se pudiera armar).
 $src = file_get_contents( __DIR__ . '/../digitalisimo-seo/includes/class-redirections.php' );
 check( strpos( $src, 'SET hits = hits + 1' ) > strpos( $src, "if ( '' === \$to ) return; // Bucle" ), 'El contador sube después de comprobar que hay destino.' );
