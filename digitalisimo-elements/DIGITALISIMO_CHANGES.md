@@ -1,6 +1,6 @@
 # DIGITALÍSIMO Elements 4.3.0.191
 
-- @NEXT_ELEMENTS@ (DIGITALÍSIMO Tienda en el MCP, docs/TIENDA.md §4.5): módulo nuevo `modules/digitalisimo-store/` con el patrón de `modules/digitalisimo-hosting/`, cargado desde `pro-elements.php`; ningún archivo de `elementor/` se toca.
+- 4.3.0.211 (DIGITALÍSIMO Tienda en el MCP, docs/TIENDA.md §4.5): módulo nuevo `modules/digitalisimo-store/` con el patrón de `modules/digitalisimo-hosting/`, cargado desde `pro-elements.php`; ningún archivo de `elementor/` se toca.
   1. **`digitalisimo-store/modules`** (`manage_woocommerce`): list, enable y disable de los módulos de Tienda (apagar uno con elementos en uso exige `confirm`) y log.
   2. **`digitalisimo-store/rules`** (`manage_woocommerce`, sólo con el módulo de reglas encendido y despierto): list, get, create, update (combina), delete (papelera 30 días), restore, undo, changes, simulate, import (desde el plugin de pagos y envíos condicionales) y settings (depurador). La validación y el guardado viven en Tienda; aquí el contrato, el permiso y una bitácora propia sin valores, además de la única del MCP. Escrituras con `dry_run` (anunciado en `meta.digitalisimo.dry_run`).
   3. Sin DIGITALÍSIMO Tienda, ninguna de las dos existe.
