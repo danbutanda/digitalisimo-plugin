@@ -24,6 +24,9 @@ final class Plugin {
 		Modules::load();
 		add_action( 'plugins_loaded', array( Modules::class, 'load_external' ), 5 );
 		add_action( 'plugins_loaded', array( __CLASS__, 'announce' ), 6 );
+		// El original de un módulo se activa o se desactiva (también por WP-CLI): cuenta para la puesta al día.
+		add_action( 'activated_plugin', array( Modules::class, 'original_activated' ), 10, 2 );
+		add_action( 'deactivated_plugin', array( Modules::class, 'original_deactivated' ), 10, 2 );
 		if ( is_admin() ) {
 			Admin::init();
 			Originals::init();

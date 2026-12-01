@@ -32,6 +32,9 @@ final class Modules {
 	/** @var string[] Módulos cargados en esta petición. */
 	private static $loaded = array();
 
+	/** @var string|null Estado del módulo justo antes de apagarlo (para lo que corre al apagarlo). */
+	private static $was = null;
+
 	/** @var array Notas de Suscripciones ya calculadas en esta petición (por archivo del original). */
 	private static $notes = array();
 
@@ -298,10 +301,12 @@ final class Modules {
 			return new \WP_Error( 'digitalisimo_store_module_live', sprintf( '«%s» tiene %d elemento(s) en uso (%s). Al apagarlo dejan de aplicarse, aunque no se borran. Confirma para apagarlo.', $defs[ $id ]['name'], $live, isset( $what[ $id ] ) ? $what[ $id ] : 'datos vivos' ), array( 'status' => 409, 'live' => $live ) );
 		}
 		if ( $changed && ! $dry_run ) {
+			self::$was = self::state( $id );
 			self::save( array_values( array_diff( $enabled, array( $id ) ) ) );
 			if ( $defs[ $id ]['disabled'] ) {
 				call_user_func( $defs[ $id ]['disabled'] );
 			}
+			self::$was = null;
 		}
 		return array( 'ok' => true, 'module' => $id, 'changed' => $changed, 'dry_run' => (bool) $dry_run, 'live' => $live );
 	}
@@ -409,10 +414,56 @@ final class Modules {
 		}
 	}
 
-	/** Marca de puesta al día para la primera carga con el módulo, con la hora del último apagado (0 si no la hay). */
-	private static function mark_resume() {
-		update_option( 'digitalisimo_subscriptions_resume', array( 'at' => time(), 'since' => (int) get_option( 'digitalisimo_subscriptions_stopped_at', 0 ) ), false );
+	/**
+	 * Marca de puesta al día para la primera carga con el módulo, con la hora del último apagado: sólo lo que venció desde
+	 * entonces puede cobrarse solo. Sin hora válida (primer encendido, el original trabajó en medio) va 0: sólo se lista.
+	 *
+	 * @param bool $safe_only Forzar 0 (tras el cambio en un clic o al despertar: lo atrasado es del original).
+	 */
+	private static function mark_resume( $safe_only = false ) {
+		$since = $safe_only ? 0 : (int) get_option( 'digitalisimo_subscriptions_stopped_at', 0 );
+		if ( get_option( 'woocommerce_subscriptions_is_active', false ) ) {
+			// Al apagarse el módulo la borra; si está, el original la volvió a poner: trabajó en medio.
+			$since = 0;
+		}
+		update_option( 'digitalisimo_subscriptions_resume', array( 'at' => time(), 'since' => $since ), false );
 		delete_option( 'digitalisimo_subscriptions_stopped_at' );
+	}
+
+	/**
+	 * Se activó un plugin: si es el original de Suscripciones, la hora del último apagado ya no vale (lo que el original
+	 * deje atrasado no se cobra solo al volver).
+	 *
+	 * @param string $plugin       Archivo del plugin.
+	 * @param bool   $network_wide En toda la red.
+	 */
+	public static function original_activated( $plugin, $network_wide = false ) {
+		if ( ! Originals::is_original_of( 'subscriptions', (string) $plugin ) ) {
+			return;
+		}
+		self::each_site( $network_wide, static function () {
+			delete_option( 'digitalisimo_subscriptions_stopped_at' );
+		} );
+	}
+
+	/**
+	 * Se desactivó el original de Suscripciones (a mano o con el cambio): donde el módulo esté encendido despierta, y lo que
+	 * el original dejó atrasado sólo se lista (nunca se cobra solo).
+	 *
+	 * @param string $plugin       Archivo del plugin.
+	 * @param bool   $network_wide En toda la red.
+	 */
+	public static function original_deactivated( $plugin, $network_wide = false ) {
+		if ( ! Originals::is_original_of( 'subscriptions', (string) $plugin ) ) {
+			return;
+		}
+		self::each_site( $network_wide, static function () {
+			if ( self::is_enabled( 'subscriptions' ) ) {
+				self::mark_resume( true );
+			} else {
+				delete_option( 'digitalisimo_subscriptions_stopped_at' );
+			}
+		} );
 	}
 
 	/* ---------------------------------------------------------------- Suscripciones */
@@ -503,8 +554,18 @@ final class Modules {
 		$problem = self::data_problem( $coexistence );
 		if ( '' !== $problem ) {
 			set_transient( 'digitalisimo_subscriptions_not_ready', array( 'version' => $version, 'problem' => $problem ), 10 * MINUTE_IN_SECONDS );
-		} elseif ( '' !== $version ) {
-			update_option( 'digitalisimo_subscriptions_ready', $version, true );
+			update_option( 'digitalisimo_subscriptions_was_blocked', 1, false );
+		} else {
+			if ( '' !== $version ) {
+				update_option( 'digitalisimo_subscriptions_ready', $version, true );
+			}
+			if ( get_option( 'digitalisimo_subscriptions_was_blocked' ) ) {
+				// Sale de «detenido»: lo que venció mientras tanto se lista (nada se cobra solo).
+				delete_option( 'digitalisimo_subscriptions_was_blocked' );
+				if ( ! get_option( 'digitalisimo_subscriptions_resume' ) ) {
+					self::mark_resume( true );
+				}
+			}
 		}
 		return $problem;
 	}
@@ -651,6 +712,8 @@ final class Modules {
 		$file        = Originals::active( 'subscriptions' );
 		$mark        = array( 'time' => time(), 'from' => $file, 'version' => (string) get_option( 'wcs_plugin_version', '' ), 'network' => '' !== $file && Originals::network_wide( $file ) );
 		update_option( 'digitalisimo_subscriptions_switched', $mark, false );
+		// Lo que el original dejó atrasado no se cobra solo: se lista y decide el dueño.
+		self::mark_resume( true );
 		$pending = 0;
 		if ( null !== $coexistence ) {
 			$coexistence::reset();
@@ -667,12 +730,21 @@ final class Modules {
 	 */
 	public static function subscriptions_disabled() {
 		if ( '' !== Originals::active( 'subscriptions' ) ) {
+			delete_option( 'digitalisimo_subscriptions_stopped_at' );
 			return;
 		}
+		// ¿Trabajaba? (cargado en esta petición o, en otro sitio de la red, encendido y despierto). Si no, no hay apagado
+		// que medir: al volver será como un primer encendido (sólo se lista).
+		$was     = null !== self::$was ? self::$was : ( self::is_enabled( 'subscriptions' ) ? self::state( 'subscriptions' ) : 'off' );
+		$running = self::is_loaded( 'subscriptions' ) || 'on' === $was;
 		delete_option( 'woocommerce_subscriptions_is_active' );
 		delete_option( 'rewrite_rules' );
 		// La hora del apagado: al volver se pone al día sólo lo que venció desde ahora (lo de antes se le pregunta al dueño).
-		update_option( 'digitalisimo_subscriptions_stopped_at', time(), false );
+		if ( $running ) {
+			update_option( 'digitalisimo_subscriptions_stopped_at', time(), false );
+		} else {
+			delete_option( 'digitalisimo_subscriptions_stopped_at' );
+		}
 		if ( self::is_loaded( 'subscriptions' ) ) {
 			do_action( 'woocommerce_subscriptions_deactivated' );
 		}

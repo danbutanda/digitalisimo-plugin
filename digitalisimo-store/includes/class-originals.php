@@ -175,6 +175,19 @@ final class Originals {
 		return array_values( array_unique( $m[1] ) );
 	}
 
+	/**
+	 * ¿Es ese archivo de plugin un original del módulo (por su nombre o su cabecera «Woo:»)?
+	 *
+	 * @param string $module Módulo.
+	 * @param string $file   Ruta relativa a la carpeta de plugins.
+	 * @return bool
+	 */
+	public static function is_original_of( $module, $file ) {
+		$map  = self::map();
+		$file = str_replace( '\\', '/', (string) $file );
+		return isset( $map[ $module ] ) && '' !== $file && self::is_original( $file, $map[ $module ] );
+	}
+
 	/** Nombre del original instalado (de su propia cabecera), para el aviso. */
 	public static function name( $file ) {
 		if ( '' === $file || ! defined( 'WP_PLUGIN_DIR' ) || ! function_exists( 'get_file_data' ) || ! is_file( WP_PLUGIN_DIR . '/' . $file ) ) {

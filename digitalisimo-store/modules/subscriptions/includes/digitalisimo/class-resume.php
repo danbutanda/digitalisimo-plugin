@@ -33,8 +33,12 @@ final class Resume {
 	const HOOK    = 'digitalisimo_subscriptions_resume';
 	/** Acción de admin-post de la decisión del dueño. */
 	const ACTION = 'digitalisimo_subscriptions_overdue';
-	/** Tope de la lista (lo demás se dice como «y más»). */
+	/** Tope de la lista; si se llena, al decidir se vuelve a revisar (sin cobrar) para listar el resto. */
 	const MAX_OVERDUE = 1000;
+	/** La lista que vio el dueño (la decisión vale sólo para esas): array( hash, ids ). */
+	const SHOWN = 'digitalisimo_subscriptions_overdue_shown';
+	/** La lista se llenó: al decidir, se vuelve a revisar. */
+	const TRUNCATED = 'digitalisimo_subscriptions_overdue_truncated';
 
 	public static function init() {
 		add_action( self::HOOK, array( __CLASS__, 'batch' ), 10, 2 );
@@ -52,9 +56,12 @@ final class Resume {
 		delete_option( self::OPTION );
 		$since = is_array( $mark ) && isset( $mark['since'] ) ? (int) $mark['since'] : 0;
 		Manual_Renewal::queue_backfill();
-		if ( ! as_has_scheduled_action( self::HOOK, null, Manual_Renewal::GROUP ) ) {
-			as_schedule_single_action( time() + 30, self::HOOK, array( 0, $since ), Manual_Renewal::GROUP );
+		if ( as_has_scheduled_action( self::HOOK, null, Manual_Renewal::GROUP ) ) {
+			// Ya había una revisión en curso (dos marcas seguidas): se reinicia sin ventana, sólo para listar.
+			as_unschedule_all_actions( self::HOOK, null, Manual_Renewal::GROUP );
+			$since = 0;
 		}
+		as_schedule_single_action( time() + 30, self::HOOK, array( 0, $since ), Manual_Renewal::GROUP );
 	}
 
 	/**
@@ -91,7 +98,11 @@ final class Resume {
 		if ( ! $scheduler instanceof \WCS_Action_Scheduler ) {
 			return 0;
 		}
-		$since   = max( 0, (int) $since );
+		$since = max( 0, (int) $since );
+		if ( $since > 0 && self::others_ran_since( $since ) ) {
+			// Alguien atendió tareas de suscripciones después del apagado (el original): la ventana no vale, sólo se lista.
+			$since = 0;
+		}
 		$ids     = self::ids_after( $after, 50 );
 		$queued  = 0;
 		$overdue = array();
@@ -130,6 +141,30 @@ final class Resume {
 		return $queued;
 	}
 
+	/**
+	 * ¿Corrió alguna tarea de suscripciones después de $since? Con el módulo apagado nadie debía atenderlas: si alguna se
+	 * completó, el original trabajó en ese rato y lo que dejó atrasado no se cobra solo.
+	 *
+	 * @param int $since Hora del apagado.
+	 * @return bool
+	 */
+	private static function others_ran_since( $since ) {
+		if ( ! function_exists( 'as_get_scheduled_actions' ) ) {
+			return true;
+		}
+		$done = as_get_scheduled_actions(
+			array(
+				'group'        => 'wc_subscription_scheduled_event',
+				'status'       => 'complete',
+				'date'         => gmdate( 'Y-m-d H:i:s', (int) $since ),
+				'date_compare' => '>=',
+				'per_page'     => 1,
+			),
+			'ids'
+		);
+		return ! empty( $done );
+	}
+
 	/** ¿Le falta la tarea pendiente de esa fecha? */
 	private static function missing( $scheduler, $subscription, $date_type ) {
 		$identity = $scheduler->get_scheduled_action_identity( $subscription, $date_type );
@@ -145,6 +180,9 @@ final class Resume {
 	/** Agrega IDs a la lista que espera la decisión del dueño. */
 	private static function remember( array $ids ) {
 		$list = array_values( array_unique( array_merge( self::overdue(), array_map( 'intval', $ids ) ) ) );
+		if ( count( $list ) > self::MAX_OVERDUE ) {
+			update_option( self::TRUNCATED, 1, false );
+		}
 		update_option( self::OVERDUE, array_slice( $list, 0, self::MAX_OVERDUE ), false );
 	}
 
@@ -177,9 +215,19 @@ final class Resume {
 		return $out;
 	}
 
+	/** ¿Puede la persona actual decidir cobros? Lo mismo que encender el módulo, y administrar la tienda. */
+	public static function can_decide() {
+		return current_user_can( 'manage_woocommerce' ) && ( current_user_can( 'activate_plugins' ) || current_user_can( 'manage_options' ) );
+	}
+
 	/** Aviso al dueño: cobros automáticos atrasados que no se cobran solos. */
 	public static function notice() {
-		if ( ! self::overdue() || ! current_user_can( 'manage_woocommerce' ) ) {
+		if ( ! self::overdue() || ! self::can_decide() ) {
+			return;
+		}
+		if ( function_exists( 'as_has_scheduled_action' ) && as_has_scheduled_action( self::HOOK, null, Manual_Renewal::GROUP ) ) {
+			// La revisión sigue: no se ofrece decidir sobre una lista que todavía crece.
+			echo '<div class="notice notice-info"><p>' . esc_html( 'Suscripciones está revisando las renovaciones atrasadas. Cuando termine, aquí verás la lista para decidir; no se cobra nada sin que lo decidas.' ) . '</p></div>';
 			return;
 		}
 		$pending = self::pending();
@@ -187,44 +235,57 @@ final class Resume {
 			delete_option( self::OVERDUE );
 			return;
 		}
+		$ids  = array_keys( $pending );
+		$hash = md5( implode( ',', $ids ) );
+		update_option( self::SHOWN, array( 'hash' => $hash, 'ids' => $ids ), false );
 		$items = array();
 		foreach ( array_slice( $pending, 0, 20, true ) as $id => $subscription ) {
-			$items[] = '<li><a href="' . esc_url( $subscription->get_edit_order_url() ) . '">#' . (int) $id . '</a> · ' . esc_html( date_i18n( wc_date_format(), (int) $subscription->get_time( 'next_payment' ) ) ) . ' · ' . wp_kses_post( wc_price( $subscription->get_total(), array( 'currency' => $subscription->get_currency() ) ) ) . '</li>';
+			$items[] = '<li><a href="' . esc_url( $subscription->get_edit_order_url() ) . '">#' . (int) $id . '</a> · ' . esc_html( wp_date( wc_date_format(), (int) $subscription->get_time( 'next_payment' ) ) ) . ' · ' . wp_kses_post( wc_price( $subscription->get_total(), array( 'currency' => $subscription->get_currency() ) ) ) . '</li>';
 		}
 		$more = count( $pending ) > 20 ? '<li>' . esc_html( sprintf( 'y %d más', count( $pending ) - 20 ) ) . '</li>' : '';
-		$url  = static function ( $do ) {
-			return wp_nonce_url( add_query_arg( array( 'action' => self::ACTION, 'do' => $do ), admin_url( 'admin-post.php' ) ), self::ACTION );
+		$url  = static function ( $do ) use ( $hash ) {
+			return wp_nonce_url( add_query_arg( array( 'action' => self::ACTION, 'do' => $do, 'list' => $hash ), admin_url( 'admin-post.php' ) ), self::ACTION . '_' . $do . '_' . $hash );
 		};
 		$html  = '<p><strong>' . esc_html( sprintf( 'Hay %d suscripción(es) con cobro automático atrasado que no se cobró.', count( $pending ) ) ) . '</strong> ';
-		$html .= esc_html( 'Vencieron antes de encender Suscripciones (o del cambio desde el original), o tienen más de un periodo de atraso. No se cobra nada sin que lo decidas.' ) . '</p><ul style="list-style:disc;margin-left:2em">' . implode( '', $items ) . $more . '</ul><p>';
-		$html .= '<a class="button button-primary" href="' . esc_url( $url( 'charge' ) ) . '" onclick="return confirm(' . esc_attr( wp_json_encode( 'Se cobrará una renovación a cada una con su forma de pago guardada. ¿Seguir?' ) ) . ');">' . esc_html( 'Cobrar ahora con su forma de pago' ) . '</a> ';
-		$html .= '<a class="button" href="' . esc_url( $url( 'link' ) ) . '">' . esc_html( 'Mandar el pago con enlace (todas las formas de pago)' ) . '</a> ';
+		$html .= esc_html( 'Vencieron antes de encender Suscripciones (o del cambio desde el original), o tienen más de un periodo de atraso. No se cobra nada sin que lo decidas, y lo que decidas vale sólo para esta lista.' ) . '</p><ul style="list-style:disc;margin-left:2em">' . implode( '', $items ) . $more . '</ul><p>';
+		$html .= '<a class="button button-primary" href="' . esc_url( $url( 'charge' ) ) . '" onclick="return confirm(' . esc_attr( wp_json_encode( sprintf( 'Se cobrará una renovación a cada una de las %d con su forma de pago guardada. ¿Seguir?', count( $pending ) ) ) ) . ');">' . esc_html( 'Cobrar ahora con su forma de pago' ) . '</a> ';
+		if ( Manual_Renewal::enabled() ) {
+			$html .= '<a class="button" href="' . esc_url( $url( 'link' ) ) . '" onclick="return confirm(' . esc_attr( wp_json_encode( 'Pasan a renovación manual: reciben un pedido con enlace de pago (todas las formas de pago) para esta renovación y las siguientes, y su tarjeta ya no se cobra sola. ¿Seguir?' ) ) . ');">' . esc_html( 'Mandar el pago con enlace (todas las formas de pago)' ) . '</a> ';
+		}
 		$html .= '<a class="button-link" href="' . esc_url( $url( 'dismiss' ) ) . '">' . esc_html( 'Dejarlas así' ) . '</a></p>';
 		echo '<div class="notice notice-warning">' . $html . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escapado arriba.
 	}
 
 	/** admin-post: la decisión del dueño sobre los cobros atrasados. */
 	public static function handle() {
-		if ( ! current_user_can( 'manage_woocommerce' ) ) {
-			wp_die( esc_html( 'No tienes permiso para cobrar suscripciones.' ), 403 );
+		if ( ! self::can_decide() ) {
+			wp_die( esc_html( 'No tienes permiso para decidir cobros de suscripciones.' ), 403 );
 		}
-		check_admin_referer( self::ACTION );
-		$do = isset( $_GET['do'] ) ? sanitize_key( wp_unslash( $_GET['do'] ) ) : '';
-		self::decide( $do );
+		$do   = isset( $_GET['do'] ) ? sanitize_key( wp_unslash( $_GET['do'] ) ) : '';
+		$hash = isset( $_GET['list'] ) ? sanitize_key( wp_unslash( $_GET['list'] ) ) : '';
+		check_admin_referer( self::ACTION . '_' . $do . '_' . $hash );
+		self::decide( $do, $hash );
 		wp_safe_redirect( wp_get_referer() ? wp_get_referer() : admin_url() );
 		exit;
 	}
 
 	/**
-	 * Aplica la decisión: charge (cobra cada una con su forma de pago, escalonado), link (pasa cada una a renovación
-	 * manual: su pedido con enlace de pago, que admite todas las formas de pago) o dismiss (las deja así).
+	 * Aplica la decisión sobre la lista que vio el dueño ($hash): charge (cobra cada una con su forma de pago, escalonado),
+	 * link (pasan a renovación manual: su pedido con enlace de pago, que admite todas las formas de pago, ahora y en los
+	 * ciclos siguientes) o dismiss (las deja así). Sólo las de esa lista que sigan pendientes.
 	 *
-	 * @param string $do Decisión.
+	 * @param string $do   Decisión.
+	 * @param string $hash Huella de la lista mostrada.
 	 * @return int Cuántas se atendieron.
 	 */
-	public static function decide( $do ) {
-		$pending = self::pending();
+	public static function decide( $do, $hash ) {
+		$shown = get_option( self::SHOWN );
+		if ( ! is_array( $shown ) || ! isset( $shown['hash'], $shown['ids'] ) || ! hash_equals( (string) $shown['hash'], (string) $hash ) ) {
+			return 0;
+		}
+		$pending = array_intersect_key( self::pending(), array_flip( array_map( 'intval', (array) $shown['ids'] ) ) );
 		$done    = 0;
+		$left    = array();
 		if ( 'charge' === $do && class_exists( 'WC_Subscriptions_Core_Plugin' ) ) {
 			$scheduler = \WC_Subscriptions_Core_Plugin::instance()->get_scheduler();
 			foreach ( $pending as $subscription ) {
@@ -234,9 +295,15 @@ final class Resume {
 				}
 			}
 		} elseif ( 'link' === $do ) {
-			foreach ( $pending as $subscription ) {
+			foreach ( $pending as $id => $subscription ) {
 				$subscription->set_requires_manual_renewal( true );
-				$subscription->add_order_note( 'DIGITALÍSIMO Suscripciones: la renovación atrasada pasa a pago con enlace (el dueño lo decidió).' );
+				if ( ! Manual_Renewal::applies( $subscription ) ) {
+					// La renovación manual no la atendería (apagada o total 0): se queda como estaba y en la lista.
+					$subscription->set_requires_manual_renewal( false );
+					$left[] = (int) $id;
+					continue;
+				}
+				$subscription->add_order_note( 'DIGITALÍSIMO Suscripciones: pasa a renovación manual con enlace de pago, ahora y en los ciclos siguientes (el dueño lo decidió).' );
 				$subscription->save();
 				Manual_Renewal::schedule( $subscription );
 				$done++;
@@ -244,7 +311,20 @@ final class Resume {
 		} elseif ( 'dismiss' !== $do ) {
 			return 0;
 		}
-		delete_option( self::OVERDUE );
+		// Quedan en la lista las que siguen pendientes y no se decidieron ahora (más las que no se pudieron pasar a enlace).
+		$rest = array_values( array_diff( array_keys( self::pending() ), array_keys( $pending ) ) );
+		$rest = array_values( array_unique( array_merge( $rest, $left ) ) );
+		if ( $rest ) {
+			update_option( self::OVERDUE, $rest, false );
+		} else {
+			delete_option( self::OVERDUE );
+		}
+		delete_option( self::SHOWN );
+		if ( get_option( self::TRUNCATED ) && function_exists( 'as_schedule_single_action' ) ) {
+			// La lista se había llenado: se vuelve a revisar para listar el resto (sin ventana: no se cobra nada solo).
+			delete_option( self::TRUNCATED );
+			as_schedule_single_action( time() + 30, self::HOOK, array( 0, 0 ), Manual_Renewal::GROUP );
+		}
 		return 'dismiss' === $do ? count( $pending ) : $done;
 	}
 }
