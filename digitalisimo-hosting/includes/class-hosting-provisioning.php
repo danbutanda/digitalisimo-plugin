@@ -40,6 +40,8 @@ class Digitalisimo_Hosting_Provisioning {
 	const META_RENEW     = '_digitalisimo_renew';
 	/** El vencimiento del dominio que cubre un pedido de renovación (el que tenía el servicio al crearlo). */
 	const META_DOMAIN_FOR = '_digitalisimo_domain_for';
+	/** El vencimiento del hosting que paga un pedido de renovación: dos pedidos del mismo periodo no lo extienden dos veces. */
+	const META_HOSTING_FOR = '_digitalisimo_hosting_for';
 	/** Qué renueva un pedido de renovación: array( hosting => bool, domain => bool, period => meses del hosting ). */
 	const META_PARTS     = '_digitalisimo_renew_parts';
 	/** Lo detenido por una clave rechazada de Webuzo: se vuelve a encolar al guardar una clave nueva. */
@@ -1908,10 +1910,21 @@ class Digitalisimo_Hosting_Provisioning {
 		$order->update_meta_data( self::META_PARTS, $parts );
 		// El vencimiento del dominio que paga este pedido: si otro pedido ya lo renovó, éste no lo renueva otra vez.
 		$order->update_meta_data( self::META_DOMAIN_FOR, self::domain_due( $id ) );
+		if ( ! empty( $parts['hosting'] ) ) $order->update_meta_data( self::META_HOSTING_FOR, (int) self::svc( $id, 'expires' ) );
 		$order->calculate_totals();
 		$order->save();
 		$order->add_order_note( 'DIGITALÍSIMO Hosting: renovación de ' . self::svc( $id, 'domain' ) . ': ' . $label . '.' );
 		return $order;
+	}
+
+	/** Un segundo pedido pagado del mismo periodo: no extiende; reembolso automático si se puede, si no aviso al dueño. */
+	private static function duplicate_period( $order, array $state, $id, $for ) {
+		$state['done'] = time(); $state['duplicate'] = time();
+		$order->update_meta_data( self::META_RENEW, $state ); $order->save();
+		$refunded = (bool) apply_filters( 'digitalisimo_hosting_refund_duplicate_period', false, $order, $id );
+		$order->add_order_note( 'DIGITALÍSIMO Hosting: el periodo que vencía el ' . self::date( $for ) . ' ya lo pagó otro pedido: éste no extiende el servicio. ' . ( $refunded ? 'Se reembolsó solo.' : 'Reembólsalo.' ) );
+		self::svc_log( $id, 'El pedido #' . $order->get_id() . ' paga un periodo ya pagado (vencía el ' . self::date( $for ) . '): no se extiende' . ( $refunded ? ' y se reembolsó.' : '; falta reembolsarlo.' ) );
+		self::alert_admin( ( $refunded ? 'pago duplicado reembolsado: ' : 'REEMBOLSA un pago duplicado: ' ) . self::svc( $id, 'domain' ), 'El pedido #' . $order->get_id() . ' de ' . self::svc( $id, 'domain' ) . ' paga el periodo que vencía el ' . self::date( $for ) . ', que otro pedido ya pagó y extendió. No se extendió otra vez. ' . ( $refunded ? 'Se reembolsó solo.' : 'Devuélvelo desde la pasarela con la que se pagó (o regístralo como saldo a favor del cliente).' ) . "\n\n" . self::order_link( $order ) );
 	}
 
 	/** El producto del servicio, o null con el aviso (ya no existe). */
@@ -2083,6 +2096,10 @@ class Digitalisimo_Hosting_Provisioning {
 		$parts = self::order_parts( $order, $id );
 		// Sólo el dominio de un servicio con hosting (vencen en fechas distintas): su propio camino, sin tocar el hosting.
 		if ( empty( $parts['hosting'] ) && self::has_hosting( $id ) ) { self::run_renew_domain( $order, $state, $id ); return; }
+		// Otro pedido ya pagó y extendió el periodo que éste paga (enlace y pasarela, o dos pasarelas): éste no lo extiende
+		// otra vez; se reembolsa si se puede (un cobro automático de Mercado Pago) o se avisa al dueño (revisión final 8, 2).
+		$for = (int) $order->get_meta( self::META_HOSTING_FOR );
+		if ( ! empty( $parts['hosting'] ) && $for && empty( $state['extended'] ) && (int) self::svc( $id, 'expires' ) > $for + 2 * DAY_IN_SECONDS ) { self::duplicate_period( $order, $state, $id, $for ); return; }
 		try {
 			// El dominio y el hosting por separado: si el dominio no se puede renovar (saldo, costo, error de Namecheap), el
 			// cliente que pagó igual recupera su hosting y su periodo; sólo el dominio queda en espera con aviso.

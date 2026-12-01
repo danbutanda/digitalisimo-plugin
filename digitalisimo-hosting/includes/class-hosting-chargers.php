@@ -233,7 +233,10 @@ class Digitalisimo_Hosting_Charger_WC implements Digitalisimo_Hosting_Charger {
 		if ( method_exists( $order, 'save' ) ) $order->save();
 		do_action( 'woocommerce_scheduled_subscription_payment_' . $this->gateway, (float) $order->get_total(), $order );
 		$fresh = function_exists( 'wc_get_order' ) ? wc_get_order( $order->get_id() ) : $order;
-		$paid = $fresh && ( ! $fresh->needs_payment() || ( method_exists( $fresh, 'is_paid' ) && $fresh->is_paid() ) );
-		return $paid ? array( 'kind' => 'ok', 'message' => '', 'data' => array(), 'code' => 200 ) : array( 'kind' => 'declined', 'message' => 'La pasarela no cobró el pedido.', 'data' => null, 'code' => 0 );
+		// Cobrado = «procesando» o «completado» (is_paid). «En espera» es una pasarela asíncrona que todavía no confirma: ni
+		// cobrado ni rechazado (no se reintenta; revisión final 8).
+		if ( $fresh && method_exists( $fresh, 'is_paid' ) && $fresh->is_paid() ) return array( 'kind' => 'ok', 'message' => '', 'data' => array(), 'code' => 200 );
+		if ( $fresh && 'on-hold' === $fresh->get_status() ) return array( 'kind' => 'pending', 'message' => 'La pasarela dejó el pedido en espera.', 'data' => null, 'code' => 0 );
+		return array( 'kind' => 'declined', 'message' => 'La pasarela no cobró el pedido.', 'data' => null, 'code' => 0 );
 	}
 }
