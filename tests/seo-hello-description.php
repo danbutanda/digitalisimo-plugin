@@ -38,6 +38,9 @@ function do_action( $hook, ...$args ) {
 function has_hello() { foreach ( $GLOBALS['hooks']['wp_head'] ?? array() as $callbacks ) if ( in_array( 'hello_elementor_add_description_meta_tag', $callbacks, true ) ) return true; return false; }
 function add_shortcode() {}
 function is_multisite() { return false; }
+// El catálogo mira si WooCommerce está activo (para ofrecer DIGITALÍSIMO Tienda).
+if ( ! function_exists( 'get_option' ) ) { function get_option( $key, $default = false ) { return $default; } }
+if ( ! function_exists( 'get_site_option' ) ) { function get_site_option( $key, $default = false ) { return $default; } }
 function is_admin() { return false; }
 function is_feed() { return false; }
 function is_paged() { return false; }
