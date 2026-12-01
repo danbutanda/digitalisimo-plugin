@@ -797,48 +797,53 @@ puede ver»), «Corregir con el Asistente» (conversación nueva con el pedido e
 crear» (rehace sólo lo que no tiene cambios a mano). Ya publicado, la pantalla sólo guarda los datos (también para
 Google) y las páginas se corrigen con el Asistente.
 
-**Plan barato (estructura fija, IA sólo para textos).** La estructura de cada página es una plantilla en PHP
-(`class-digitalisimo-ai-site-layout.php`: portada con título, subtítulo, botón y foto; presentación; «por qué
-elegirnos»; lo que ofrece; galería; llamada final; y Conócenos, Servicios, Tienda, Precios, Galería, Agenda tu cita,
-Preguntas frecuentes y Contacto) y el modelo fijo del Asistente escribe sólo los textos en **una** llamada sin
-herramientas, esfuerzo bajo, sin caché y con tope de 4 000 tokens de salida (`class-digitalisimo-ai-site-texts.php`),
-con el perfil como DATO. Medido con el precio de Haiku 5.5 de «Uso de IA»: unos mil tokens de entrada y 1 700 de
-salida para seis páginas ≈ 0,001 US$ (se muestra con margen). Pasa por el cupo diario y el candado del Asistente
-(`Guard::spend()`), se registra en «Uso de IA» como «Sitio desde cero» y en la bitácora de tokens. Lo que devuelve se
-limpia campo por campo (`Texts::clean()`): sin HTML, con topes, y si trae una cifra inventada (años, clientes,
-porcentajes, precios), testimonios, «garantizado», «número 1» o lorem ipsum, ese texto se cambia por el de base; el
-subtítulo que repite al título se quita; un botón que no es «Quiero…» vuelve al del giro; el modelo describe lo que la
-persona ofrece pero no agrega servicios; las preguntas frecuentes sólo con respuestas de los datos. **Sin IA** (o sin
-cupo, o si falla) los textos de base salen de los datos reales (nombre, giro, ciudad, lo que ofrece, contacto, horario):
-nunca de muestra. Se eligió así porque la alternativa (que el Asistente arme cada página con el constructor por MCP)
-costaba decenas de llamadas por sitio y dependía de que el modelo no rompiera la estructura.
+**El diseño (2026-12-01, «Crear mi sitio» 2).** Queja del dueño: «me hizo home con una sola imagen, y así con todas
+las demás, y usó el diseño de digitalisimo, no me creó nada nuevo»; quiere «sitios web modernos, nuevos, diferentes y
+completamente adaptados al giro». (Parte de lo que vio fue una redirección de Webuzo hacia digitalisimo.lat; el ensayo
+de Playground confirmó lo demás: páginas interiores de una sola sección, fotos repetidas por módulo y el kit del sitio
+parchado.) Ahora:
 
-**Lo que se construye (todo en borrador).** Las páginas con los widgets clásicos de DIGITALÍSIMO Elements (encabezado,
-texto, botón, imagen, lista con iconos, cajas, galería, preguntas plegables y la cuadrícula de productos de WooCommerce
-en la tienda) en contenedores (o secciones si el sitio no los usa), con la plantilla «encabezado y pie del sitio», y
-**los colores GLOBALES del kit** (`globals/colors?id=primary`…): «cambia el color» no reescribe las páginas. El
-texto, los botones y el menú usan las tipografías globales del kit; los títulos llevan la letra de títulos del perfil con
-su tamaño por nivel (h1 44/32 px, h2 32/26, h3 22/20), porque un global no deja tamaños distintos por nivel: «cambia la
-letra» rehace las páginas que no tienen cambios a mano (y el kit si ya está publicado). Al construir, cada página se
-marca como hecha con el constructor (`set_is_built_with_elementor()`, como el kit de ventas; sin eso el sitio pintaba
-el contenido de respaldo, lo vio el ensayo de Playground).
-El contenido de respaldo en bloques del editor queda en `post_content` (y es la página entera si Elements no está
-activo), y la descripción para Google en el extracto. El encabezado (logo —o el nombre si no hay logo—, menú y botón) y
-el pie (logo, contacto con sus enlaces, horario, redes y derechos) son plantillas del constructor de temas en borrador
-con la condición «todo el sitio»; el menú se crea sin ubicación. Cada documento lleva la marca del Asistente
-(`_digitalisimo_ai_assistant_draft` con la persona), su clave (`_digitalisimo_ai_site`) y dos huellas: la del Asistente
-(sólo `_elementor_data`) y una propia (`_digitalisimo_ai_site_stamp`: datos del constructor, contenido del editor de
-bloques, título y extracto), así un cambio a mano sin Elementor, o sólo en el título, también cuenta como «con cambios
-a mano». Publicar no renueva la huella de lo que ya tenía cambios a mano. Volver a crear reusa las páginas; las que
-salieron del plan van a la papelera si siguen como las dejó el asistente, o se quedan (fuera del registro y del menú, y
-se dice) si tienen cambios a mano. Se construye por
-pasos (textos, encabezado, pie, una página por paso, menú: una petición corta cada uno, como un importador por lotes;
-si se corta, sigue donde quedó) bajo el candado `site-build`. Nada de lo que ya había en el sitio se toca.
-
-**Vista previa.** Mientras el sitio no se publica, quien puede editar una página del asistente la ve con el encabezado
-y el pie en borrador (filtro `digitalisimo_elements_theme_builder_priorities` de Elements, sólo en esas páginas) y con
-los colores y tipografías elegidos encima de los del kit (`<style id="digitalisimo-site-preview">` con las variables
-`--e-global-*`). El kit no cambia hasta publicar.
+- **Tipo de sitio y giro.** Primer paso: Empresa (negocios y comercios; «¿Vendes productos en línea?» la deja con
+  tienda), Personal (profesional independiente, blog, portafolio, creador o conferencista: su foto en la portada,
+  «Sobre mí», trayectoria) o Institución (asociación sin fines de lucro, escuela, entidad pública: lenguaje
+  institucional, sin venta; la entidad pública con trámites, transparencia, noticias, convocatorias, accesos rápidos,
+  letra grande y sin carruseles automáticos). Para Google: Organization/LocalBusiness/Store, Person, NGO,
+  EducationalOrganization o GovernmentOrganization (`seo_organization_type`, sin pisar lo que la persona cambió).
+- **«¿Qué tan completo quieres tu sitio?»** (`nivel`; nunca «extensión» ante la persona): Esencial (4 o 5 páginas, 3 o
+  4 secciones), Completo (recomendado: 6 a 9 páginas, 6 a 8 secciones, Inicio y Servicios como página de venta) y
+  Detallado (10 a 14 páginas: una por servicio, galería, preguntas, aviso de privacidad y 3 artículos del blog en
+  borrador; 8 a 12 secciones). Cada tarjeta dice su costo con IA y la opción gratis. «Ampliar sitio web» sube al
+  siguiente nivel (o sólo una página: «haz Servicios más detallada», `page_levels`) agregando páginas y secciones sin
+  rehacer lo editado a mano.
+- **Recetas y orden de venta** (`class-digitalisimo-ai-site-design.php`): cada familia de giros arma su portada con
+  otras secciones; todas van en el orden de una página de venta (cerebro, `oficio/ventas-en-linea.md`, el de la
+  plantilla «venta completa» del kit `digitalisimo-sales` de Elements; la prueba lo compara con su manifiesto): promesa,
+  para quién es, quién está detrás, beneficios, cifras reales, prueba social, qué es, cómo funciona, equipo, galería,
+  oferta (el precio sólo si la persona lo dio), garantía (sólo si la escribió), preguntas, ubicación y contacto, cierre;
+  el botón principal se repite. El kit de ventas no se copia: sus plantillas llevan textos guía entre corchetes para
+  llenar a mano; aquí se reutiliza su orden y su guía.
+- **Variedad con semilla** (nombre, giro y ciudad, más «Ver otro diseño»): variante de cada sección (portada partida,
+  con foto y velo, con degradado o centrada; beneficios en fila, a la izquierda o en banda oscura; servicios en
+  tarjetas, con foto o numerados…), pareja tipográfica, esquinas, sombras, espacio y escala. El modelo puede elegir
+  variantes (`diseno`, salida estructurada: lo que no existe se ignora). «Ver otro diseño» no vuelve a pedir textos.
+- **Colores**: los de la marca más neutros (blanco, casi blanco y casi negro), con el texto de cada fondo decidido por
+  contraste WCAG (4,5:1 texto, 3:1 botones e íconos); todo con colores GLOBALES del kit nuevo (`digi_*`).
+- **Fotos**: `Site_Design::allocate()` reparte TODAS las fotos de la persona sin repetir ninguna (portada, la principal
+  de cada página, lo secundario y el resto a la galería); sin fotos, degradados, formas e íconos de la paleta; nunca
+  fotos ajenas ni de bancos. Cambiar una foto intercambia lugares para que no se repita.
+- **Logos aparte** (caso de danielbutanda.com: subió dos logos y dos íconos y salieron como fotos repetidas): `logos`
+  va sólo en encabezado, pie, icono del sitio y SEO; un logo entre las fotos (mismo archivo, «logo»/«icono» en el
+  nombre, SVG o PNG con transparencia de pocas dimensiones) pasa a los logos. Se elige la versión clara u oscura según
+  el fondo; sin logo, el nombre del sitio como logotipo tipográfico y un icono con la inicial.
+- **Kit, encabezado y pie NUEVOS**: un kit global propio en borrador (la vista previa lo usa por
+  `pre_option_elementor_active_kit` sólo en las páginas del asistente); al publicar queda activo y el encabezado y el
+  pie nuevos ganan (prioridad manual y `digitalisimo_ai_site_design_active`); lo anterior se guarda sin tocar
+  (`previous_design`) y «Volver al diseño anterior» lo restablece.
+- **Nombre y descripción del sitio** se preguntan en el primer paso (con lo que ya tenía el sitio a la vista) y van a
+  Ajustes generales y a SEO. **Google Maps**: el enlace (sólo https y de Google) se resuelve una vez en el servidor
+  (máximo 5 saltos, sólo Google) a sus coordenadas o su lugar para el mapa sin clave; «Cómo llegar», ícono en el pie
+  y perfil de Google Business en SEO.
+- **Costo** (D-0060): una consulta al modelo fijo, con el costo de cada nivel antes de crear; gratis siempre posible.
 
 **Publicar todo** (`Site_Builder::publish()`, la pantalla o `digitalisimo-ia/site-publish` con tarjeta): publica las
 páginas en borrador, el encabezado y el pie (con sus condiciones), pone el menú en la ubicación principal del tema (las demás, sólo si estaban vacías; en vivo el menú sólo lleva páginas
