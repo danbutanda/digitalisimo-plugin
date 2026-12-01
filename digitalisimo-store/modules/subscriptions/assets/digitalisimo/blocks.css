@@ -1,0 +1,26 @@
+/*
+ * DIGITALÍSIMO Suscripciones · carrito y pago de bloques: el total recurrente bajo el total del pedido. Hoja propia y
+ * legible (la del original venía compilada y sin fuente).
+ */
+.digitalisimo-subscriptions-recurring-totals {
+	border-top: 1px solid rgba(0, 0, 0, 0.11);
+	margin-top: 8px;
+	padding-top: 8px;
+}
+
+.digitalisimo-subscriptions-recurring {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	padding: 4px 0;
+}
+
+.digitalisimo-subscriptions-recurring .wc-block-components-totals-item__label {
+	font-weight: 600;
+}
+
+.digitalisimo-subscriptions-recurring__details {
+	flex-basis: 100%;
+	font-size: 0.875em;
+	opacity: 0.8;
+}
