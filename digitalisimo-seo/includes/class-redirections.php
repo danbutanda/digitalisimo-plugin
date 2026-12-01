@@ -232,15 +232,53 @@ class Digitalisimo_Integrations_Redirections {
 		$out = (string) preg_replace_callback( '/\$(\d{1,2})/', function( $m ) use ( $groups ) { return isset( $groups[ (int) $m[1] ] ) && $groups[ (int) $m[1] ][1] >= 0 ? (string) $groups[ (int) $m[1] ][0] : ''; }, $to );
 		if ( 'yoast' !== ( $match['rule']['o'] ?? '' ) ) $out .= (string) substr( $uri, $groups[0][1] + strlen( $groups[0][0] ) );
 		if ( preg_match( '#^https?://#i', $to ) ) {
-			$host = strtolower( (string) parse_url( (string) preg_replace( '/\$\d{1,2}/', '', $to ), PHP_URL_HOST ) );
-			$got  = strtolower( (string) parse_url( $out, PHP_URL_HOST ) );
-			if ( '' === $got || '' === $host ) return '';
-			if ( $got === $host ) return $out;
-			return '.' === $host[0] && strlen( $got ) > strlen( $host ) && substr( $got, -strlen( $host ) ) === $host ? $out : '';
+			// La autoridad se lee a mano: parse_url() y el navegador no la leen igual con «\» o «@» (el navegador toma «\»
+			// por «/»: «https://otro.test\.sitio.test/» iba a otro.test). Sólo letras, dígitos, «.», «-», UTF-8 y un puerto.
+			$authority = self::authority( $out );
+			if ( ! preg_match( '/^[A-Za-z0-9.\-\x80-\xff]+(:\d{1,5})?$/', $authority ) ) return '';
+			$got = strtolower( (string) preg_replace( '/:\d+$/', '', $authority ) );
+			if ( in_array( '', explode( '.', $got ), true ) || preg_match( '/(^|\.)-|-(\.|$)/', $got ) ) return ''; // Etiqueta vacía (captura vacía) o mal formada.
+			$template = strtolower( (string) preg_replace( '/:\d+$/', '', self::authority( $to ) ) );
+			if ( $got === (string) preg_replace( '/\$\d{1,2}/', '', $template ) ) return $out;
+			$own = self::own_domain( $template );
+			return '' !== $own && substr( $got, -strlen( $own ) ) === $own ? $out : '';
 		}
 		// Ruta del sitio: «//otro.test» o «/\otro.test» los navegadores los abren como otro dominio, también con un tabulador
 		// o un salto de línea en medio (los quitan antes de leer la URL).
 		return '/' . ltrim( (string) preg_replace( '/[\x00-\x1F\x7F]+/', '', $out ), '/\\' );
+	}
+
+	/** Autoridad de una URL http(s): hasta la primera «/», «?» o «#». Una «\\» queda dentro, y el host la rechaza. */
+	private static function authority( $url ) {
+		return preg_match( '#^https?://([^/?\#]*)#i', (string) $url, $m ) ? $m[1] : '';
+	}
+
+	/**
+	 * Dominio propio de una plantilla con capturas en el host: lo que sigue a la última referencia, desde su primer punto
+	 * («$1-cdn.sitio.test» → «.sitio.test»), con al menos dos etiquetas. '' si la captura pondría el dominio.
+	 */
+	private static function own_domain( $host ) {
+		if ( ! preg_match_all( '/\$\d{1,2}/', (string) $host, $refs, PREG_OFFSET_CAPTURE ) ) return '';
+		$last = end( $refs[0] );
+		$tail = (string) substr( (string) $host, $last[1] + strlen( $last[0] ) );
+		$dot  = strpos( $tail, '.' );
+		if ( false === $dot ) return '';
+		$own = substr( $tail, $dot );
+		return preg_match( '/^\.[a-z0-9\x80-\xff-]+\.[a-z0-9\x80-\xff.-]+$/', $own ) ? $own : '';
+	}
+
+	/**
+	 * Si un destino con capturas ya no redirige desde la revisión de seguridad: el host lo pondría una captura
+	 * («https://$1», «https://digitalisimo.$1/»). Se marca en la lista de reglas para que el dueño la corrija.
+	 */
+	public static function template_risky( $to ) {
+		$to = (string) $to;
+		if ( ! preg_match( '#^https?://#i', $to ) || ! preg_match( '/\$\d/', self::authority( $to ) ) ) return false;
+		$host = strtolower( (string) preg_replace( '/:\d+$/', '', self::authority( $to ) ) );
+		if ( '' !== self::own_domain( $host ) ) return false;
+		// «https://shop.test$1»: la captura empieza la ruta; vale si sin ella queda un dominio completo.
+		$fixed = (string) preg_replace( '/\$\d{1,2}/', '', $host );
+		return ! ( preg_match( '/\$\d{1,2}$/', $host ) && preg_match( '/^[a-z0-9\x80-\xff-]+(\.[a-z0-9\x80-\xff-]+)+$/', $fixed ) );
 	}
 
 	/**
@@ -917,7 +955,7 @@ class Digitalisimo_Integrations_Redirections {
 			if ( $active && $starts > time() ) $label = 'Programada';
 			elseif ( $active && $ends && $ends <= time() ) $label = 'Vencida';
 			$when = ( $starts ? 'desde ' . get_date_from_gmt( $row['starts'], 'Y-m-d H:i' ) . ' ' : '' ) . ( $ends ? 'hasta ' . get_date_from_gmt( $row['ends'], 'Y-m-d H:i' ) : '' );
-			echo '<tr><td>' . self::describe_sources( $sources ) . '<br><span class="description">' . esc_html( $origins[ $row['origin'] ] ?? $row['origin'] ) . ( '' !== $row['category'] ? ' · ' . esc_html( $row['category'] ) : '' ) . '</span></td><td>' . ( '' !== $row['url_to'] ? '<code>' . esc_html( $row['url_to'] ) . '</code>' : '—' ) . '</td><td>' . esc_html( $row['header_code'] ) . '</td><td><span class="digitalisimo-effective-state ' . ( 'Activa' === $label ? 'is-active' : 'is-inactive' ) . '">' . esc_html( $label ) . '</span>' . ( '' !== $when ? '<br><span class="description">' . esc_html( trim( $when ) ) . '</span>' : '' ) . '</td><td>' . esc_html( number_format_i18n( (int) $row['hits'] ) ) . '</td><td>' . esc_html( $row['last_accessed'] ? get_date_from_gmt( $row['last_accessed'], 'Y-m-d H:i' ) : '—' ) . '</td><td>';
+			echo '<tr><td>' . self::describe_sources( $sources ) . '<br><span class="description">' . esc_html( $origins[ $row['origin'] ] ?? $row['origin'] ) . ( '' !== $row['category'] ? ' · ' . esc_html( $row['category'] ) : '' ) . '</span></td><td>' . ( '' !== $row['url_to'] ? '<code>' . esc_html( $row['url_to'] ) . '</code>' . ( self::template_risky( $row['url_to'] ) ? '<br><span class="description" style="color:#b32d2e">No redirige: una captura pondría el dominio del destino. Escribe el dominio completo (por ejemplo https://$1.tusitio.com/).</span>' : '' ) : '—' ) . '</td><td>' . esc_html( $row['header_code'] ) . '</td><td><span class="digitalisimo-effective-state ' . ( 'Activa' === $label ? 'is-active' : 'is-inactive' ) . '">' . esc_html( $label ) . '</span>' . ( '' !== $when ? '<br><span class="description">' . esc_html( trim( $when ) ) . '</span>' : '' ) . '</td><td>' . esc_html( number_format_i18n( (int) $row['hits'] ) ) . '</td><td>' . esc_html( $row['last_accessed'] ? get_date_from_gmt( $row['last_accessed'], 'Y-m-d H:i' ) : '—' ) . '</td><td>';
 			echo '<a href="' . esc_url( self::page_url( array( 'edit' => $row['id'] ) ) ) . '">Editar</a> · <a href="' . esc_url( self::action_url( (int) $row['id'], $active ? 'deactivate' : 'activate' ) ) . '">' . ( $active ? 'Desactivar' : 'Activar' ) . '</a> · <a href="' . esc_url( self::action_url( (int) $row['id'], 'delete' ) ) . '" onclick="return confirm(\'¿Borrar esta redirección?\')">Borrar</a></td></tr>';
 		}
 		echo '</tbody></table>';
