@@ -31,6 +31,13 @@ Esta sección manda sobre lo que diga el resto del documento, que se escribió a
     preaprobación vive en el módulo Suscripciones de Tienda. No hay plugin de pagos propio.
   - **Nichos**, cada uno su propio plugin que exige Tienda: DIGITALÍSIMO Reservas (con hospedaje), DIGITALÍSIMO Boletos
     y DIGITALÍSIMO Vendedores (después), y los que vengan. No se construyen ahora; Tienda deja los ganchos (§2.4).
+- **Principio para todo Tienda (regla del dueño del 2026-11-30): los productos y servicios no se limitan a un pago ni
+  a una plataforma.** Ningún módulo (suscripciones, anticipos, preventas, ofertas, tarjetas de regalo, embudos) depende
+  de una sola pasarela: siempre funciona con cualquier forma de pago activa en la tienda (tarjeta, OXXO, SPEI,
+  transferencia, depósito y otras pasarelas). Lo que necesita cobro automático usa cualquier pasarela con soporte
+  recurrente, con Mercado Pago como una más; si no hay ninguna, cae a pago por enlace (el pedido pendiente con su botón
+  de pagar, que sirve con cualquier método). Las reglas de pago y envío sólo muestran u ocultan las formas de pago que
+  el dueño eligió; nunca exigen una en particular.
 - **Fase 1 de Tienda = fase 0 + reglas de pago y envío.**
 
 **Lo que trae la fase 1** (rama `tienda/fase-1`). El motor de condiciones y las reglas se escribieron desde cero
