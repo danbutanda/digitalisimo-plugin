@@ -49,8 +49,8 @@ final class Runtime {
 		if ( ! is_array( $gateways ) || ! $gateways || ! self::applies() ) {
 			return $gateways;
 		}
-		$ctx = null;
-		$order_id = function_exists( 'get_query_var' ) ? absint( get_query_var( 'order-pay' ) ) : 0;
+		$ctx      = null;
+		$order_id = self::paying_order_id();
 		if ( $order_id && function_exists( 'wc_get_order' ) ) {
 			$order = wc_get_order( $order_id );
 			if ( $order ) {
@@ -66,6 +66,28 @@ final class Runtime {
 			unset( $gateways[ $id ] );
 		}
 		return $gateways;
+	}
+
+	/**
+	 * El pedido que se está pagando en «Pagar pedido», o 0: la página clásica (`order-pay`) o la ruta de la Store API
+	 * `wc/store/v1/checkout/{id}` (ahí no hay variable de consulta y, sin esto, las reglas mirarían el carrito de la
+	 * sesión en lugar del pedido).
+	 *
+	 * @return int
+	 */
+	public static function paying_order_id() {
+		$order_id = function_exists( 'get_query_var' ) ? absint( get_query_var( 'order-pay' ) ) : 0;
+		if ( $order_id ) {
+			return $order_id;
+		}
+		$route = isset( $GLOBALS['wp']->query_vars['rest_route'] ) ? (string) $GLOBALS['wp']->query_vars['rest_route'] : '';
+		if ( '' === $route && isset( $_SERVER['REQUEST_URI'] ) ) {
+			$route = (string) wp_unslash( $_SERVER['REQUEST_URI'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sólo se compara con la ruta.
+		}
+		if ( preg_match( '#/wc/store(?:/v\d+)?/checkout/(\d+)(?:[/?]|$)#', rawurldecode( $route ), $m ) ) {
+			return absint( $m[1] );
+		}
+		return 0;
 	}
 
 	/**

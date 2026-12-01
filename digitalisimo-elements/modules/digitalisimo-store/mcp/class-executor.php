@@ -60,6 +60,9 @@ final class Executor {
 				return self::log_page( (int) ( $input['page'] ?? 1 ), (int) ( $input['per_page'] ?? 20 ) );
 			}
 			$module = isset( $input['module'] ) && is_string( $input['module'] ) ? $input['module'] : '';
+			if ( ! \Digitalisimo\Store\Modules::can_toggle( $module ) ) {
+				return new \WP_Error( 'digitalisimo_store_module_capability', 'Encender o apagar este módulo es como activar o desactivar un plugin: hace falta poder activar plugins o administrar el sitio.', array( 'status' => 403 ) );
+			}
 			$result = 'enable' === $action ? \Digitalisimo\Store\Modules::enable( $module, $dry ) : \Digitalisimo\Store\Modules::disable( $module, ! empty( $input['confirm'] ), $dry );
 			self::log( $tool, $action, $module, $dry, is_wp_error( $result ) ? 'error' : 'ok', is_wp_error( $result ) ? $result->get_error_code() : '' );
 			return $result;

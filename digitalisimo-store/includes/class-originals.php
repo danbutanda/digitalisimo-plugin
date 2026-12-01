@@ -190,6 +190,7 @@ final class Originals {
 		add_action( 'admin_notices', array( __CLASS__, 'notices' ) );
 		add_action( 'network_admin_notices', array( __CLASS__, 'notices' ) );
 		add_action( 'admin_post_' . self::SWITCH_ACTION, array( __CLASS__, 'handle_switch' ) );
+		add_action( 'admin_post_' . Modules::PAYPAL_ACTION, array( Modules::class, 'handle_paypal_manual' ) );
 		add_action( 'load-plugins.php', array( __CLASS__, 'intercept_activation' ) );
 		add_filter( 'plugin_action_links', array( __CLASS__, 'action_links' ), 20, 2 );
 		add_filter( 'network_admin_plugin_action_links', array( __CLASS__, 'action_links' ), 20, 2 );
@@ -260,6 +261,11 @@ final class Originals {
 			}
 			$defs = Modules::definitions();
 			$text = sprintf( '%1$s está encendido pero detenido: no se carga en este sitio. %2$s', '<strong>' . esc_html( $defs[ $module ]['name'] ) . '</strong>', esc_html( Modules::reason( $module ) ) );
+			if ( 'subscriptions' === $module && false !== strpos( Modules::reason( $module ), 'PayPal' ) && current_user_can( 'activate_plugins' ) && current_user_can( 'manage_woocommerce' ) ) {
+				// La salida, sin editar la base: confirmado que ya se cancelaron en PayPal, pasan a renovación manual con enlace.
+				$url   = wp_nonce_url( add_query_arg( array( 'action' => Modules::PAYPAL_ACTION ), admin_url( 'admin-post.php' ) ), Modules::PAYPAL_ACTION );
+				$text .= ' <a class="button" href="' . esc_url( $url ) . '" onclick="return confirm(' . esc_attr( wp_json_encode( 'Confirma que ya cancelaste esas suscripciones en PayPal: si no, PayPal seguiría cobrando además de los pedidos con enlace. ¿Pasarlas a renovación manual?' ) ) . ');">' . esc_html__( 'Ya las cancelé en PayPal: pasarlas a renovación manual con enlace', 'digitalisimo-store' ) . '</a>';
+			}
 			\Digitalisimo_Notices::show( \Digitalisimo_Notices::site( 'store-blocked-' . $module ), 'error', '<p>' . $text . '</p>', array( 'hash' => md5( Modules::reason( $module ) ), 'cap' => 'activate_plugins' ) );
 		}
 		if ( isset( $_GET['digitalisimo_store_switched'] ) && class_exists( 'Digitalisimo_Notices' ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- sólo muestra el resultado.

@@ -1,52 +1,89 @@
 <?php
 /**
- * Puesta al día al volver a encender el módulo (o a activar Tienda con el módulo encendido).
+ * Puesta al día al volver a encender el módulo (o al activar Tienda con él encendido), sin cobrar nada que el dueño no
+ * haya visto.
  *
- * Mientras el módulo está apagado nadie atiende las tareas programadas de las suscripciones: Action Scheduler marca
- * como fallida la que vence sin quien la atienda y no la repite. Al volver, Tienda deja la marca OPTION y aquí, por
- * tandas de 50 suscripciones activas o por cancelar:
- *  - se vuelven a programar sus fechas futuras con el programador del núcleo (lo mismo que hace al cambiar de estado);
- *  - un cobro, un fin de prueba o un vencimiento que pasó mientras estaba apagado y no tiene tarea pendiente se programa
- *    ya, escalonado (uno cada 30 segundos), con la misma tarea que habría corrido: una renovación manual pasa por su
- *    pedido y su gracia, y una automática se cobra con su pasarela, como si la tarea hubiera corrido tarde;
- *  - las renovaciones manuales vuelven a programar su pedido anticipado y sus avisos (Manual_Renewal::queue_backfill()).
- * Un reintento de pago vencido no se repite (lo decide la pasarela). En una copia del sitio no hace nada.
+ * Mientras el módulo está apagado nadie atiende las tareas programadas de las suscripciones: Action Scheduler marca como
+ * fallida la que vence sin quien la atienda y no la repite. Tienda guarda la hora del apagado (STOPPED) y, al volver,
+ * deja la marca OPTION con esa hora (`since`). Aquí, por tandas de 50 suscripciones activas o por cancelar, en orden de
+ * ID (una que cambia de estado a media puesta al día no corre la ventana):
+ *  - las fechas futuras se vuelven a programar con el programador del núcleo (no duplica ni cobra);
+ *  - un vencimiento («end») que pasó sin tarea se programa ya (no cobra: termina o expira la suscripción);
+ *  - un cobro automático que venció DENTRO de la ventana del apagado y con menos de un periodo de atraso se programa ya,
+ *    escalonado: es lo que habría corrido;
+ *  - cualquier otro cobro automático atrasado (el primer encendido, tras el cambio en un clic, uno de antes del apagado o
+ *    con más de un periodo de atraso) NO se cobra solo: queda en la lista OVERDUE y el aviso le pregunta al dueño si
+ *    cobrarlo con su forma de pago, pasarlo a pago con enlace (que admite todas las formas de pago) o dejarlo así;
+ *  - las de renovación manual no se tocan aquí: su pedido anticipado y sus avisos los vuelve a programar
+ *    Manual_Renewal::queue_backfill() (sin facturas repetidas) y su gracia vencida la atiende el barrido diario;
+ *  - un fin de prueba pasado es el estado normal de una suscripción que tuvo prueba: no se repite.
+ * En una copia del sitio no hace nada.
  */
 namespace Digitalisimo\Subscriptions;
 
 defined( 'ABSPATH' ) || exit;
 
 final class Resume {
-	/** Marca que deja Tienda al encender el módulo o al activarse con él encendido. */
+	/** Marca que deja Tienda al encender el módulo o al activarse con él encendido: array( at, since ). */
 	const OPTION = 'digitalisimo_subscriptions_resume';
-	const HOOK   = 'digitalisimo_subscriptions_resume';
-	/** Fechas vencidas que se ponen al día (el reintento de pago no). */
-	const PAST = array( 'next_payment', 'trial_end', 'end' );
+	/** Hora del último apagado del módulo (o de la desactivación de Tienda con él encendido). */
+	const STOPPED = 'digitalisimo_subscriptions_stopped_at';
+	/** Suscripciones con cobro automático atrasado que esperan la decisión del dueño (IDs). */
+	const OVERDUE = 'digitalisimo_subscriptions_overdue';
+	const HOOK    = 'digitalisimo_subscriptions_resume';
+	/** Acción de admin-post de la decisión del dueño. */
+	const ACTION = 'digitalisimo_subscriptions_overdue';
+	/** Tope de la lista (lo demás se dice como «y más»). */
+	const MAX_OVERDUE = 1000;
 
 	public static function init() {
-		add_action( self::HOOK, array( __CLASS__, 'batch' ), 10, 1 );
+		add_action( self::HOOK, array( __CLASS__, 'batch' ), 10, 2 );
 		add_action( 'init', array( __CLASS__, 'maybe_start' ), 30 );
+		add_action( 'admin_notices', array( __CLASS__, 'notice' ) );
+		add_action( 'admin_post_' . self::ACTION, array( __CLASS__, 'handle' ) );
 	}
 
 	/** Con la marca puesta, arranca la puesta al día (una vez). */
 	public static function maybe_start() {
-		if ( ! get_option( self::OPTION ) || ! function_exists( 'as_schedule_single_action' ) || ! Manual_Renewal::safe_site() ) {
+		$mark = get_option( self::OPTION );
+		if ( ! $mark || ! function_exists( 'as_schedule_single_action' ) || ! Manual_Renewal::safe_site() ) {
 			return;
 		}
 		delete_option( self::OPTION );
+		$since = is_array( $mark ) && isset( $mark['since'] ) ? (int) $mark['since'] : 0;
 		Manual_Renewal::queue_backfill();
 		if ( ! as_has_scheduled_action( self::HOOK, null, Manual_Renewal::GROUP ) ) {
-			as_schedule_single_action( time() + 30, self::HOOK, array( 0 ), Manual_Renewal::GROUP );
+			as_schedule_single_action( time() + 30, self::HOOK, array( 0, $since ), Manual_Renewal::GROUP );
 		}
 	}
 
 	/**
-	 * Una tanda de 50 suscripciones, y la siguiente si hace falta.
+	 * IDs de suscripciones activas o por cancelar con ID mayor que $after, en orden (directo de la base, para que la tanda
+	 * no dependa de que el conjunto cambie mientras se recorre).
 	 *
-	 * @param int $offset Desde cuál.
-	 * @return int Tareas vencidas que se programaron en esta tanda.
+	 * @param int $after Último ID visto.
+	 * @param int $limit Cuántos.
+	 * @return int[]
 	 */
-	public static function batch( $offset = 0 ) {
+	public static function ids_after( $after, $limit = 50 ) {
+		global $wpdb;
+		if ( 'yes' === get_option( 'woocommerce_custom_orders_table_enabled', 'no' ) ) {
+			$sql = "SELECT id FROM {$wpdb->prefix}wc_orders WHERE type = 'shop_subscription' AND status IN ('wc-active','wc-pending-cancel') AND id > %d ORDER BY id ASC LIMIT %d";
+		} else {
+			$sql = "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'shop_subscription' AND post_status IN ('wc-active','wc-pending-cancel') AND ID > %d ORDER BY ID ASC LIMIT %d";
+		}
+		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( $sql, (int) $after, (int) $limit ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery -- nombres fijos, valores preparados.
+	}
+
+	/**
+	 * Una tanda de 50 suscripciones desde el ID $after, y la siguiente si hace falta.
+	 *
+	 * @param int $after Último ID visto.
+	 * @param int $since Hora del apagado (0: no se sabe, como en el primer encendido o tras el cambio en un clic).
+	 * @return int Tareas vencidas que se programaron en esta tanda (las que no cobran nada, más los cobros dentro de la
+	 *             ventana del apagado).
+	 */
+	public static function batch( $after = 0, $since = 0 ) {
 		if ( ! Manual_Renewal::safe_site() || ! class_exists( 'WC_Subscriptions_Core_Plugin' ) ) {
 			return 0;
 		}
@@ -54,40 +91,160 @@ final class Resume {
 		if ( ! $scheduler instanceof \WCS_Action_Scheduler ) {
 			return 0;
 		}
-		$offset        = max( 0, (int) $offset );
-		$subscriptions = wcs_get_subscriptions(
-			array(
-				'subscription_status'    => array( 'active', 'pending-cancel' ),
-				'subscriptions_per_page' => 50,
-				'offset'                 => $offset,
-			)
-		);
-		$queued = 0;
-		foreach ( $subscriptions as $subscription ) {
+		$since   = max( 0, (int) $since );
+		$ids     = self::ids_after( $after, 50 );
+		$queued  = 0;
+		$overdue = array();
+		foreach ( $ids as $id ) {
+			$subscription = wcs_get_subscription( $id );
+			if ( ! $subscription || ! $subscription->has_status( array( 'active', 'pending-cancel' ) ) ) {
+				continue;
+			}
 			$status = $subscription->get_status();
 			// Las fechas futuras, como al cambiar de estado (sólo agrega o corrige; no duplica).
 			$scheduler->update_status( $subscription, $status, $status );
-			foreach ( self::PAST as $date_type ) {
-				$time = (int) $subscription->get_time( $date_type );
-				if ( $time <= 0 || $time > time() ) {
-					continue;
-				}
-				if ( 'end' !== $date_type && 'active' !== $status ) {
-					continue;
-				}
-				$identity = $scheduler->get_scheduled_action_identity( $subscription, $date_type );
-				if ( ! $identity || false !== as_next_scheduled_action( $identity['hook'], $identity['args'] ) ) {
-					continue;
-				}
-				// Escalonado: una cada 30 segundos, no todas a la vez.
-				if ( $scheduler->schedule_action_add_only( time() + 60 + ( $offset + $queued ) * 30, $identity ) ) {
-					$queued++;
-				}
+			$now = time();
+			// El vencimiento no cobra: termina o expira la suscripción.
+			$end = (int) $subscription->get_time( 'end' );
+			if ( $end > 0 && $end <= $now && self::missing( $scheduler, $subscription, 'end' ) ) {
+				$queued += self::schedule( $scheduler, $subscription, 'end', $queued ) ? 1 : 0;
+			}
+			$due = (int) $subscription->get_time( 'next_payment' );
+			if ( 'active' !== $status || $subscription->is_manual() || $due <= 0 || $due > $now || ! self::missing( $scheduler, $subscription, 'next_payment' ) ) {
+				continue;
+			}
+			$in_window   = $since > 0 && $due >= $since;
+			$one_period  = wcs_add_time( $subscription->get_billing_interval(), $subscription->get_billing_period(), $due ) > $now;
+			if ( $in_window && $one_period ) {
+				$queued += self::schedule( $scheduler, $subscription, 'next_payment', $queued ) ? 1 : 0;
+			} else {
+				$overdue[] = (int) $subscription->get_id();
 			}
 		}
-		if ( 50 <= count( $subscriptions ) && function_exists( 'as_schedule_single_action' ) ) {
-			as_schedule_single_action( time() + 10, self::HOOK, array( $offset + 50 ), Manual_Renewal::GROUP );
+		if ( $overdue ) {
+			self::remember( $overdue );
+		}
+		if ( 50 <= count( $ids ) && function_exists( 'as_schedule_single_action' ) ) {
+			as_schedule_single_action( time() + 10, self::HOOK, array( (int) end( $ids ), $since ), Manual_Renewal::GROUP );
 		}
 		return $queued;
+	}
+
+	/** ¿Le falta la tarea pendiente de esa fecha? */
+	private static function missing( $scheduler, $subscription, $date_type ) {
+		$identity = $scheduler->get_scheduled_action_identity( $subscription, $date_type );
+		return $identity && false === as_next_scheduled_action( $identity['hook'], $identity['args'] );
+	}
+
+	/** Programa ya (escalonado: una cada 30 segundos) la tarea vencida de esa fecha. */
+	private static function schedule( $scheduler, $subscription, $date_type, $index ) {
+		$identity = $scheduler->get_scheduled_action_identity( $subscription, $date_type );
+		return $identity && $scheduler->schedule_action_add_only( time() + 60 + (int) $index * 30, $identity ) > 0;
+	}
+
+	/** Agrega IDs a la lista que espera la decisión del dueño. */
+	private static function remember( array $ids ) {
+		$list = array_values( array_unique( array_merge( self::overdue(), array_map( 'intval', $ids ) ) ) );
+		update_option( self::OVERDUE, array_slice( $list, 0, self::MAX_OVERDUE ), false );
+	}
+
+	/** @return int[] */
+	public static function overdue() {
+		$list = get_option( self::OVERDUE, array() );
+		return is_array( $list ) ? array_values( array_filter( array_map( 'intval', $list ) ) ) : array();
+	}
+
+	/**
+	 * Lo que la lista sigue teniendo pendiente: activa, automática, con el cobro vencido y sin tarea (una que ya se cobró,
+	 * se pagó a mano o se canceló sale sola).
+	 *
+	 * @return \WC_Subscription[]
+	 */
+	public static function pending() {
+		$out       = array();
+		$scheduler = class_exists( 'WC_Subscriptions_Core_Plugin' ) ? \WC_Subscriptions_Core_Plugin::instance()->get_scheduler() : null;
+		foreach ( self::overdue() as $id ) {
+			$subscription = wcs_get_subscription( $id );
+			if ( ! $subscription || ! $subscription->has_status( 'active' ) || $subscription->is_manual() ) {
+				continue;
+			}
+			$due = (int) $subscription->get_time( 'next_payment' );
+			if ( $due <= 0 || $due > time() || ( $scheduler instanceof \WCS_Action_Scheduler && ! self::missing( $scheduler, $subscription, 'next_payment' ) ) ) {
+				continue;
+			}
+			$out[ $id ] = $subscription;
+		}
+		return $out;
+	}
+
+	/** Aviso al dueño: cobros automáticos atrasados que no se cobran solos. */
+	public static function notice() {
+		if ( ! self::overdue() || ! current_user_can( 'manage_woocommerce' ) ) {
+			return;
+		}
+		$pending = self::pending();
+		if ( ! $pending ) {
+			delete_option( self::OVERDUE );
+			return;
+		}
+		$items = array();
+		foreach ( array_slice( $pending, 0, 20, true ) as $id => $subscription ) {
+			$items[] = '<li><a href="' . esc_url( $subscription->get_edit_order_url() ) . '">#' . (int) $id . '</a> · ' . esc_html( date_i18n( wc_date_format(), (int) $subscription->get_time( 'next_payment' ) ) ) . ' · ' . wp_kses_post( wc_price( $subscription->get_total(), array( 'currency' => $subscription->get_currency() ) ) ) . '</li>';
+		}
+		$more = count( $pending ) > 20 ? '<li>' . esc_html( sprintf( 'y %d más', count( $pending ) - 20 ) ) . '</li>' : '';
+		$url  = static function ( $do ) {
+			return wp_nonce_url( add_query_arg( array( 'action' => self::ACTION, 'do' => $do ), admin_url( 'admin-post.php' ) ), self::ACTION );
+		};
+		$html  = '<p><strong>' . esc_html( sprintf( 'Hay %d suscripción(es) con cobro automático atrasado que no se cobró.', count( $pending ) ) ) . '</strong> ';
+		$html .= esc_html( 'Vencieron antes de encender Suscripciones (o del cambio desde el original), o tienen más de un periodo de atraso. No se cobra nada sin que lo decidas.' ) . '</p><ul style="list-style:disc;margin-left:2em">' . implode( '', $items ) . $more . '</ul><p>';
+		$html .= '<a class="button button-primary" href="' . esc_url( $url( 'charge' ) ) . '" onclick="return confirm(' . esc_attr( wp_json_encode( 'Se cobrará una renovación a cada una con su forma de pago guardada. ¿Seguir?' ) ) . ');">' . esc_html( 'Cobrar ahora con su forma de pago' ) . '</a> ';
+		$html .= '<a class="button" href="' . esc_url( $url( 'link' ) ) . '">' . esc_html( 'Mandar el pago con enlace (todas las formas de pago)' ) . '</a> ';
+		$html .= '<a class="button-link" href="' . esc_url( $url( 'dismiss' ) ) . '">' . esc_html( 'Dejarlas así' ) . '</a></p>';
+		echo '<div class="notice notice-warning">' . $html . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escapado arriba.
+	}
+
+	/** admin-post: la decisión del dueño sobre los cobros atrasados. */
+	public static function handle() {
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			wp_die( esc_html( 'No tienes permiso para cobrar suscripciones.' ), 403 );
+		}
+		check_admin_referer( self::ACTION );
+		$do = isset( $_GET['do'] ) ? sanitize_key( wp_unslash( $_GET['do'] ) ) : '';
+		self::decide( $do );
+		wp_safe_redirect( wp_get_referer() ? wp_get_referer() : admin_url() );
+		exit;
+	}
+
+	/**
+	 * Aplica la decisión: charge (cobra cada una con su forma de pago, escalonado), link (pasa cada una a renovación
+	 * manual: su pedido con enlace de pago, que admite todas las formas de pago) o dismiss (las deja así).
+	 *
+	 * @param string $do Decisión.
+	 * @return int Cuántas se atendieron.
+	 */
+	public static function decide( $do ) {
+		$pending = self::pending();
+		$done    = 0;
+		if ( 'charge' === $do && class_exists( 'WC_Subscriptions_Core_Plugin' ) ) {
+			$scheduler = \WC_Subscriptions_Core_Plugin::instance()->get_scheduler();
+			foreach ( $pending as $subscription ) {
+				if ( $scheduler instanceof \WCS_Action_Scheduler && self::schedule( $scheduler, $subscription, 'next_payment', $done ) ) {
+					$subscription->add_order_note( 'DIGITALÍSIMO Suscripciones: el dueño pidió cobrar la renovación atrasada.' );
+					$done++;
+				}
+			}
+		} elseif ( 'link' === $do ) {
+			foreach ( $pending as $subscription ) {
+				$subscription->set_requires_manual_renewal( true );
+				$subscription->add_order_note( 'DIGITALÍSIMO Suscripciones: la renovación atrasada pasa a pago con enlace (el dueño lo decidió).' );
+				$subscription->save();
+				Manual_Renewal::schedule( $subscription );
+				$done++;
+			}
+		} elseif ( 'dismiss' !== $do ) {
+			return 0;
+		}
+		delete_option( self::OVERDUE );
+		return 'dismiss' === $do ? count( $pending ) : $done;
 	}
 }

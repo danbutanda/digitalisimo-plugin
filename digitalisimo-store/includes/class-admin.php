@@ -89,7 +89,7 @@ final class Admin {
 				wp_nonce_field( self::ACTION );
 				echo '<input type="hidden" name="action" value="' . esc_attr( self::ACTION ) . '"><input type="hidden" name="module" value="' . esc_attr( $module['id'] ) . '"><input type="hidden" name="do" value="' . ( $module['enabled'] ? 'disable' : 'enable' ) . '">';
 				if ( $module['enabled'] && $module['live'] > 0 ) {
-					$what = 'subscriptions' === $module['id'] ? 'Sí, apagarlo aunque tenga %d suscripciones vivas (mientras esté apagado no se renuevan ni se avisan; no se borran, y al volver a encenderlo se ponen al día).' : 'Sí, apagarlo aunque tenga %d en uso (dejan de aplicarse; no se borran).';
+					$what = 'subscriptions' === $module['id'] ? 'Sí, apagarlo aunque tenga %d suscripciones vivas. Mientras esté apagado no se renuevan ni se avisan (no se borran); al volver a encenderlo se cobra solo lo que venza en ese rato con menos de un periodo de atraso, y lo demás se te pregunta. Si vas a volver a WooCommerce Subscriptions, antes registra el pago o cancela los pedidos anticipados pendientes y suspende o cobra las suscripciones en gracia.' : 'Sí, apagarlo aunque tenga %d en uso (dejan de aplicarse; no se borran).';
 					echo '<p><label><input type="checkbox" name="confirm" value="1"> ' . esc_html( sprintf( $what, $module['live'] ) ) . '</label></p>';
 				}
 				echo '<button type="submit" class="button ' . ( $module['enabled'] ? 'button-secondary' : 'button-primary' ) . '">' . esc_html( $module['enabled'] ? 'Apagar' : 'Encender' ) . '</button>';
@@ -110,6 +110,9 @@ final class Admin {
 		check_admin_referer( self::ACTION );
 		$module = isset( $_POST['module'] ) ? sanitize_key( wp_unslash( $_POST['module'] ) ) : '';
 		$do     = isset( $_POST['do'] ) ? sanitize_key( wp_unslash( $_POST['do'] ) ) : '';
+		if ( ! Modules::can_toggle( $module ) ) {
+			wp_die( esc_html__( 'Encender o apagar este módulo es como activar o desactivar un plugin: pídeselo a quien administra el sitio.', 'digitalisimo-store' ), 403 );
+		}
 		$result = 'disable' === $do ? Modules::disable( $module, ! empty( $_POST['confirm'] ) ) : Modules::enable( $module );
 		$defs   = Modules::definitions();
 		$name   = isset( $defs[ $module ] ) ? $defs[ $module ]['name'] : $module;

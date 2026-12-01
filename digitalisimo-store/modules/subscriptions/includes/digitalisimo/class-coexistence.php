@@ -165,18 +165,43 @@ final class Coexistence {
 		if ( ! is_object( $wpdb ) ) {
 			return $out;
 		}
-		$ended = "'" . implode( "','", array_map( 'esc_sql', self::ENDED ) ) . "'";
-		$hpos  = 'yes' === get_option( 'woocommerce_custom_orders_table_enabled', 'no' );
-		$table = $wpdb->prefix . 'wc_orders';
-		if ( $hpos ) {
-			$out['paypal'] = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE type = 'shop_subscription' AND payment_method = 'paypal' AND status NOT IN ({$ended})" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery -- nombres fijos.
-		} else {
-			$out['paypal'] = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = '_payment_method' AND m.meta_value = 'paypal' WHERE p.post_type = 'shop_subscription' AND p.post_status NOT IN ({$ended})" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
-		}
+		$hpos          = 'yes' === get_option( 'woocommerce_custom_orders_table_enabled', 'no' );
+		$out['paypal'] = (int) $wpdb->get_var( 'SELECT COUNT(*) ' . self::paypal_sql() ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery -- nombres fijos.
 		$out['gifting']   = 'yes' === get_option( 'woocommerce_subscriptions_gifting_enable_gifting', 'no' ) || (bool) $wpdb->get_var( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key = '_recipient_user' LIMIT 1" ) || ( $hpos && (bool) $wpdb->get_var( "SELECT 1 FROM {$wpdb->prefix}wc_orders_meta WHERE meta_key = '_recipient_user' LIMIT 1" ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$out['apfs']      = ! empty( get_option( 'wcsatt_subscribe_to_cart_schemes', array() ) ) || (bool) $wpdb->get_var( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key = '_wcsatt_schemes' AND meta_value NOT IN ('', 'a:0:{}') LIMIT 1" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$out['downloads'] = 'yes' === get_option( 'woocommerce_subscriptions_enable_downloadable_file_linking', 'no' ) || (bool) $wpdb->get_var( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key = '_subscription_downloads_ids' AND meta_value NOT IN ('', 'a:0:{}') LIMIT 1" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		return $out;
+	}
+
+	/**
+	 * FROM y WHERE de las suscripciones vivas con PayPal Standard o Reference y renovación AUTOMÁTICA (una de renovación
+	 * manual con el PayPal de WooCommerce sólo guarda el método con que se pagó: no la cobra PayPal por su lado).
+	 *
+	 * @return string
+	 */
+	private static function paypal_sql() {
+		global $wpdb;
+		$ended = "'" . implode( "','", array_map( 'esc_sql', self::ENDED ) ) . "'";
+		if ( 'yes' === get_option( 'woocommerce_custom_orders_table_enabled', 'no' ) ) {
+			$table = $wpdb->prefix . 'wc_orders';
+			$meta  = $wpdb->prefix . 'wc_orders_meta';
+			return "FROM {$table} o WHERE o.type = 'shop_subscription' AND o.payment_method = 'paypal' AND o.status NOT IN ({$ended}) AND NOT EXISTS (SELECT 1 FROM {$meta} om WHERE om.order_id = o.id AND om.meta_key = '_requires_manual_renewal' AND om.meta_value = 'true')";
+		}
+		return "FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = '_payment_method' AND m.meta_value = 'paypal' WHERE p.post_type = 'shop_subscription' AND p.post_status NOT IN ({$ended}) AND NOT EXISTS (SELECT 1 FROM {$wpdb->postmeta} mm WHERE mm.post_id = p.ID AND mm.meta_key = '_requires_manual_renewal' AND mm.meta_value = 'true')";
+	}
+
+	/**
+	 * IDs de esas suscripciones (para pasarlas a renovación manual, la salida de «detenido»).
+	 *
+	 * @return int[]
+	 */
+	public static function paypal_ids() {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) ) {
+			return array();
+		}
+		$column = 'yes' === get_option( 'woocommerce_custom_orders_table_enabled', 'no' ) ? 'o.id' : 'p.ID';
+		return array_map( 'intval', (array) $wpdb->get_col( "SELECT {$column} " . self::paypal_sql() ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery -- nombres fijos.
 	}
 
 	/* ---------------------------------------------------------------- Activo */

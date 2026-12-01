@@ -24,6 +24,10 @@ defined( 'ABSPATH' ) || exit;
 
 final class Modules {
 	const OPTION = 'digitalisimo_store_modules';
+	/** WordPress mínimo del módulo Suscripciones (el de WooCommerce Subscriptions 9.4.2, del que deriva). */
+	const SUBSCRIPTIONS_WP = '7.0';
+	/** Acción de admin-post: pasar a renovación manual las suscripciones de PayPal (salida de «detenido»). */
+	const PAYPAL_ACTION = 'digitalisimo_store_subscriptions_paypal_manual';
 
 	/** @var string[] Módulos cargados en esta petición. */
 	private static $loaded = array();
@@ -70,6 +74,7 @@ final class Modules {
 				'notes'       => array( __CLASS__, 'subscriptions_notes' ),
 				'disabled'    => array( __CLASS__, 'subscriptions_disabled' ),
 				'ready'       => array( __CLASS__, 'subscriptions_ready' ),
+				'plugin_cap'  => true,
 			),
 			'addons'        => array( 'name' => 'Complementos de producto', 'description' => 'Campos extra con costo en la ficha del producto: casillas, listas, texto, archivo y fecha.', 'origin' => 'Product Add-Ons', 'depends' => array(), 'available' => false ),
 			'codes'         => array( 'name' => 'Códigos QR por pedido', 'description' => 'Un código único por pedido en el correo y en Mi cuenta, con página de escaneo.', 'origin' => 'Order Barcodes', 'depends' => array(), 'available' => false ),
@@ -104,7 +109,7 @@ final class Modules {
 			}
 		}
 		foreach ( $defs as $id => $def ) {
-			$defs[ $id ] += array( 'live' => null, 'switch' => null, 'notes' => null, 'disabled' => null, 'ready' => null, 'file' => '' );
+			$defs[ $id ] += array( 'live' => null, 'switch' => null, 'notes' => null, 'disabled' => null, 'ready' => null, 'plugin_cap' => false, 'file' => '' );
 			foreach ( $defs[ $id ]['depends'] as $dependency ) {
 				if ( ! isset( $defs[ $dependency ] ) ) {
 					$defs[ $id ]['available'] = false;
@@ -166,8 +171,39 @@ final class Modules {
 	 * @return string
 	 */
 	public static function reason( $id ) {
+		if ( ! self::woocommerce_active() ) {
+			// Sin WooCommerce Tienda se queda quieta: ningún módulo se carga (y WooCommerce se puede desactivar).
+			return 'Requiere WooCommerce activo en este sitio.';
+		}
 		$defs = self::definitions();
 		return isset( $defs[ $id ] ) && $defs[ $id ]['ready'] ? (string) call_user_func( $defs[ $id ]['ready'] ) : '';
+	}
+
+	/**
+	 * ¿Está WooCommerce activo en este sitio (o en la red)? Tienda carga antes que WooCommerce, así que se mira la lista de
+	 * plugins activos, como hace WordPress.
+	 */
+	public static function woocommerce_active() {
+		if ( class_exists( 'WooCommerce', false ) ) {
+			return true;
+		}
+		return in_array( 'woocommerce/woocommerce.php', Originals::active_plugins(), true );
+	}
+
+	/**
+	 * ¿Puede la persona actual encender o apagar este módulo? Los que valen como activar un plugin (Suscripciones: cobra,
+	 * renueva y cambia la retención de stock) piden poder activar plugins o administrar el sitio; los demás, administrar la
+	 * tienda.
+	 *
+	 * @param string $id Módulo.
+	 * @return bool
+	 */
+	public static function can_toggle( $id ) {
+		$defs = self::definitions();
+		if ( isset( $defs[ $id ] ) && ! empty( $defs[ $id ]['plugin_cap'] ) ) {
+			return current_user_can( 'activate_plugins' ) || current_user_can( 'manage_options' );
+		}
+		return current_user_can( 'manage_woocommerce' );
 	}
 
 	/**
@@ -225,7 +261,7 @@ final class Modules {
 			if ( 'subscriptions' === $id ) {
 				// Lo que venció mientras estaba apagado se pone al día en la primera carga con el módulo, y los datos se
 				// vuelven a revisar (pudieron cambiar mientras tanto: el original, otra versión, PayPal).
-				update_option( 'digitalisimo_subscriptions_resume', time(), false );
+				self::mark_resume();
 				delete_option( 'digitalisimo_subscriptions_ready' );
 				delete_transient( 'digitalisimo_subscriptions_not_ready' );
 			}
@@ -258,7 +294,7 @@ final class Modules {
 		$enabled = self::enabled();
 		$changed = in_array( $id, $enabled, true );
 		if ( $changed && $live > 0 && ! $confirm ) {
-			$what = array( 'rules' => 'reglas encendidas', 'subscriptions' => 'suscripciones vivas: mientras esté apagado no se renuevan ni se avisan; al volver a encenderlo se ponen al día' );
+			$what = array( 'rules' => 'reglas encendidas', 'subscriptions' => 'suscripciones vivas: mientras esté apagado no se renuevan ni se avisan (no se borran). Al volver a encenderlo se cobra solo lo que venza en ese rato con menos de un periodo de atraso; lo demás se te pregunta. Si vas a volver a WooCommerce Subscriptions, antes registra el pago o cancela los pedidos anticipados pendientes y suspende o cobra las suscripciones en gracia (el original no los entiende)' );
 			return new \WP_Error( 'digitalisimo_store_module_live', sprintf( '«%s» tiene %d elemento(s) en uso (%s). Al apagarlo dejan de aplicarse, aunque no se borran. Confirma para apagarlo.', $defs[ $id ]['name'], $live, isset( $what[ $id ] ) ? $what[ $id ] : 'datos vivos' ), array( 'status' => 409, 'live' => $live ) );
 		}
 		if ( $changed && ! $dry_run ) {
@@ -321,21 +357,62 @@ final class Modules {
 
 	/* ---------------------------------------------------------------- Al activar o desactivar Tienda */
 
-	/** Activar Tienda con Suscripciones encendido: lo que venció mientras estuvo desactivada se pone al día. */
-	public static function plugin_activated() {
-		if ( self::is_enabled( 'subscriptions' ) ) {
-			update_option( 'digitalisimo_subscriptions_resume', time(), false );
+	/**
+	 * Activar Tienda con Suscripciones encendido: lo que venció mientras estuvo desactivada se pone al día. Activada en toda
+	 * la red, en cada sitio que tenga el módulo encendido.
+	 *
+	 * @param bool $network_wide Activada en toda la red.
+	 */
+	public static function plugin_activated( $network_wide = false ) {
+		self::each_site( $network_wide, static function () {
+			if ( self::is_enabled( 'subscriptions' ) ) {
+				self::mark_resume();
+			}
+		} );
+	}
+
+	/**
+	 * Desactivar Tienda es apagar sus módulos: corre lo de cada uno (como la desactivación de su plugin) y Suscripciones
+	 * guarda la hora, para que al volver se ponga al día sólo lo que venció en ese rato. Desactivada en toda la red, en cada
+	 * sitio que tenga módulos encendidos.
+	 *
+	 * @param bool $network_wide Desactivada en toda la red.
+	 */
+	public static function plugin_deactivated( $network_wide = false ) {
+		self::each_site( $network_wide, static function () {
+			$defs = self::definitions();
+			Originals::reset();
+			foreach ( self::enabled() as $id ) {
+				if ( $defs[ $id ]['disabled'] && '' === Originals::active( $id ) ) {
+					call_user_func( $defs[ $id ]['disabled'] );
+				}
+			}
+		} );
+		Originals::reset();
+	}
+
+	/**
+	 * Corre $callback en este sitio o, si es en toda la red, en cada sitio activo de la red (hasta 1000).
+	 *
+	 * @param bool     $network_wide En toda la red.
+	 * @param callable $callback     Lo que corre en cada sitio.
+	 */
+	private static function each_site( $network_wide, $callback ) {
+		if ( ! $network_wide || ! function_exists( 'is_multisite' ) || ! is_multisite() || ! function_exists( 'get_sites' ) ) {
+			call_user_func( $callback );
+			return;
+		}
+		foreach ( (array) get_sites( array( 'archived' => 0, 'spam' => 0, 'deleted' => 0, 'number' => 1000, 'fields' => 'ids' ) ) as $site ) {
+			switch_to_blog( $site );
+			call_user_func( $callback );
+			restore_current_blog();
 		}
 	}
 
-	/** Desactivar Tienda es apagar sus módulos cargados: corre lo de cada uno (como la desactivación de su plugin). */
-	public static function plugin_deactivated() {
-		$defs = self::definitions();
-		foreach ( self::$loaded as $id ) {
-			if ( isset( $defs[ $id ] ) && $defs[ $id ]['disabled'] ) {
-				call_user_func( $defs[ $id ]['disabled'] );
-			}
-		}
+	/** Marca de puesta al día para la primera carga con el módulo, con la hora del último apagado (0 si no la hay). */
+	private static function mark_resume() {
+		update_option( 'digitalisimo_subscriptions_resume', array( 'at' => time(), 'since' => (int) get_option( 'digitalisimo_subscriptions_stopped_at', 0 ) ), false );
+		delete_option( 'digitalisimo_subscriptions_stopped_at' );
 	}
 
 	/* ---------------------------------------------------------------- Suscripciones */
@@ -390,11 +467,11 @@ final class Modules {
 			return sprintf( 'Los datos de las suscripciones son de la versión %1$s del original, más nueva que la %2$s en la que se basa el módulo: no se usan, para no leerlos mal.', $version, $coexistence::MAX_ORIGINAL_VERSION );
 		}
 		if ( ! $coexistence::data_supported() ) {
-			return sprintf( 'Los datos de las suscripciones son de una versión del original anterior a la %s: primero actualiza el original (él debe poner al día sus datos).', $coexistence::MIN_ORIGINAL_VERSION );
+			return sprintf( 'Los datos de las suscripciones son de una versión del original anterior a la %s: primero actualiza el original (él debe poner al día sus datos; si el módulo está encendido, apágalo antes de activar el original y vuelve al cambio en un clic).', $coexistence::MIN_ORIGINAL_VERSION );
 		}
 		$unsupported = $coexistence::unsupported();
 		if ( $unsupported['paypal'] > 0 ) {
-			return sprintf( '%d suscripción(es) viva(s) se cobran con PayPal Standard o PayPal Reference Transactions, que el módulo no trae: PayPal seguiría cobrando (o nadie cobraría) sin que nadie lo atienda. Pásalas a otra forma de pago, o cancélalas en PayPal.', $unsupported['paypal'] );
+			return sprintf( '%d suscripción(es) viva(s) con renovación automática se cobran con PayPal Standard o PayPal Reference Transactions, que el módulo no trae: PayPal seguiría cobrando (o nadie cobraría) sin que nadie lo atienda. Cancélalas en PayPal y pásalas a renovación manual con enlace.', $unsupported['paypal'] );
 		}
 		return '';
 	}
@@ -406,6 +483,10 @@ final class Modules {
 	 * @return string '' o por qué no.
 	 */
 	public static function subscriptions_ready() {
+		$wp = isset( $GLOBALS['wp_version'] ) ? (string) $GLOBALS['wp_version'] : '';
+		if ( '' !== $wp && version_compare( $wp, self::SUBSCRIPTIONS_WP, '<' ) ) {
+			return sprintf( 'Suscripciones necesita WordPress %1$s o más nuevo (este sitio tiene %2$s).', self::SUBSCRIPTIONS_WP, $wp );
+		}
 		$coexistence = self::subscriptions_coexistence();
 		if ( null === $coexistence ) {
 			return 'El plugin aparte DIGITALÍSIMO Suscripciones está activo en este sitio: desactívalo (usa los mismos datos).';
@@ -524,6 +605,44 @@ final class Modules {
 	}
 
 	/**
+	 * Salida de «detenido» por PayPal sin editar la base: el dueño confirma que ya las canceló en PayPal y pasan a
+	 * renovación manual (su pedido con enlace de pago, que admite todas las formas de pago). Sólo las vivas con PayPal y
+	 * renovación automática; el resto no se toca.
+	 *
+	 * @return int Cuántas pasaron.
+	 */
+	public static function subscriptions_paypal_to_manual() {
+		global $wpdb;
+		$coexistence = self::subscriptions_coexistence();
+		if ( null === $coexistence || ! is_object( $wpdb ) ) {
+			return 0;
+		}
+		$ids = $coexistence::paypal_ids();
+		foreach ( $ids as $id ) {
+			if ( 'yes' === get_option( 'woocommerce_custom_orders_table_enabled', 'no' ) ) {
+				$wpdb->delete( $wpdb->prefix . 'wc_orders_meta', array( 'order_id' => $id, 'meta_key' => '_requires_manual_renewal' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.SlowDBQuery
+				$wpdb->insert( $wpdb->prefix . 'wc_orders_meta', array( 'order_id' => $id, 'meta_key' => '_requires_manual_renewal', 'meta_value' => 'true' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.SlowDBQuery
+			}
+			// También en la tabla de entradas (sin HPOS es la única; con la sincronización, la copia).
+			update_post_meta( $id, '_requires_manual_renewal', 'true' );
+		}
+		delete_option( 'digitalisimo_subscriptions_ready' );
+		delete_transient( 'digitalisimo_subscriptions_not_ready' );
+		return count( $ids );
+	}
+
+	/** admin-post de la salida de «detenido» por PayPal. */
+	public static function handle_paypal_manual() {
+		if ( ! current_user_can( 'activate_plugins' ) || ! current_user_can( 'manage_woocommerce' ) ) {
+			wp_die( esc_html__( 'No tienes permiso para cambiar suscripciones.', 'digitalisimo-store' ), 403 );
+		}
+		check_admin_referer( self::PAYPAL_ACTION );
+		self::subscriptions_paypal_to_manual();
+		wp_safe_redirect( add_query_arg( array( 'page' => Admin::SLUG ), admin_url( 'admin.php' ) ) );
+		exit;
+	}
+
+	/**
 	 * El cambio en un clic desde WooCommerce Subscriptions: no hay nada que importar (los datos son los mismos). Deja la
 	 * marca para que la primera carga con el módulo confirme que las tareas programadas siguen atendidas.
 	 */
@@ -552,6 +671,8 @@ final class Modules {
 		}
 		delete_option( 'woocommerce_subscriptions_is_active' );
 		delete_option( 'rewrite_rules' );
+		// La hora del apagado: al volver se pone al día sólo lo que venció desde ahora (lo de antes se le pregunta al dueño).
+		update_option( 'digitalisimo_subscriptions_stopped_at', time(), false );
 		if ( self::is_loaded( 'subscriptions' ) ) {
 			do_action( 'woocommerce_subscriptions_deactivated' );
 		}
