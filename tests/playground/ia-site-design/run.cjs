@@ -132,7 +132,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       check(`D6b-${biz}`, ps.kit > 0 && ps.active_kit === ps.kit && pubd.kit === ps.kit, `${biz}: publicado, el kit nuevo queda activo (activo ${ps.active_kit}, en la página ${pubd.kit})`);
       check(`D6c-${biz}`, ps.old_kit_same, `${biz}: el kit anterior se guarda sin cambios para poder volver`);
       check(`D5b-${biz}`, pubm.logo && !pubm.overflow, `${biz}: publicado, en el teléfono el logo se ve y nada se desborda`, JSON.stringify(pubm));
-      if (process.env.EXPAND) {
+      if (process.env.EXPAND && ('1' === process.env.EXPAND || process.env.EXPAND.split(/\s+/).includes(biz))) {
         // «Ampliar sitio web» sobre el sitio publicado: lo nuevo en borrador, nada roto para quien visita.
         const homeBefore = await pv.evaluate(() => document.body.innerHTML.length);
         const ex = await probe('expand');
