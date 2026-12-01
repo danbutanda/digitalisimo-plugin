@@ -35,4 +35,8 @@ orígenes y sus avisos están en `NOTICES.md`; el diseño, en `docs/TIENDA.md` d
   entrada y salida en `_checked_in` registradas una sola vez, nada sin pagar, escáner para lector de teclado o cámara,
   imagen también por la dirección del original (`?wc_barcode=`) y el alias `[scan_barcode]`.
 - Candado común `includes/class-lock.php` (INSERT IGNORE con token y caducidad).
-
+- Revisión crítica (2026-12-01): lo guardado de complementos se lee sin recortar y al guardar nunca se pierde lo que el
+  módulo no entiende (queda marcado «no compatible») ni las claves desconocidas; IDs únicos entre grupos; la ficha con
+  IVA; los archivos subidos entran en exportar y borrar datos personales y se limpian los huérfanos de más de 7 días. El
+  código del pedido no se copia a suscripciones ni renovaciones y sólo lo ve el dueño con sesión o con la clave del
+  pedido; un código heredado que no se puede dibujar se muestra como texto.
