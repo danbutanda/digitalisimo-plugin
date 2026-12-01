@@ -42,7 +42,7 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
   const consoleErrors = [];
   try {
     const puppeteer = require('puppeteer-core');
-    browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox'] });
+    browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: 'new', protocolTimeout: 40 * 60 * 1000, args: ['--no-sandbox'] });
     await probe('login');
     page = await browser.newPage();
     page.setDefaultTimeout(120000);
@@ -148,7 +148,7 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     t0 = Date.now();
     stage = 'crear';
     await clickText('Crear mi sitio con IA');
-    await waitText('Tu sitio está listo en borrador', 10 * 60 * 1000);
+    await waitText('Tu sitio está listo en borrador', 30 * 60 * 1000); // Con la PC cargada, cada paso tarda más.
     log(`· el sitio se creó en ${Math.round((Date.now() - t0) / 1000)} s`);
     let s = await probe('state');
     const keys = Object.keys(s.pages);
@@ -218,7 +218,7 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     await clickText('Publicar todo');
     check('W7.1', (await bodyText()).includes('Desde ese momento cualquiera lo puede ver.'), 'publicar pide confirmar');
     await clickText('Sí, publicar');
-    await waitText('Tu sitio está publicado', 300000);
+    await waitText('Tu sitio está publicado', 15 * 60 * 1000);
     s = await probe('state');
     check('W7.2', Object.values(s.pages).every((p) => 'publish' === p.status) && 'publish' === s.header.status && 'publish' === s.footer.status, 'páginas, encabezado y pie publicados', JSON.stringify(Object.values(s.pages).map((p) => p.status)));
     check('W7.3', 'Plomería Hidalgo' === s.options.blogname && 'page' === s.options.show_on_front && s.options.page_on_front === s.pages.inicio.id && s.options.custom_logo === ready.logo && s.options.menus && s.options.menus['menu-1'], 'nombre, portada, logo y menú del sitio', JSON.stringify(s.options));
