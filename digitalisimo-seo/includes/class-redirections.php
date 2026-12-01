@@ -216,14 +216,42 @@ class Digitalisimo_Integrations_Redirections {
 		return null;
 	}
 
-	/** Destino final de una coincidencia; con regex admite referencias $1…$9 al origen. */
+	/**
+	 * Destino final de una coincidencia; con regex admite referencias $1…$9 al origen. El destino se arma con las capturas,
+	 * nunca con el resto de la petición (preg_replace sobre la URI arrastraba lo que la regex no cubría: con «blog/(.*)»,
+	 * GET /https://otro.test/blog/x terminaba en https://otro.test//noticias/x). El dominio lo fija la regla: una captura
+	 * nunca lleva a otro sitio. '' si no se puede armar (no se redirige).
+	 */
 	public static function destination( array $match ) {
 		$to = (string) $match['rule']['u'];
-		if ( 'regex' === $match['source']['comparison'] && preg_match( '/\$\d/', $to ) ) {
-			$to = (string) @preg_replace( self::regex( $match['source']['pattern'], 'case' === $match['source']['ignore'] ), $to, $match['uri'] ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
-			if ( '' !== $to && ! preg_match( '#^(https?:)?/#i', $to ) ) $to = '/' . $to;
+		if ( 'regex' !== $match['source']['comparison'] || ! preg_match( '/\$\d/', $to ) ) return $to;
+		if ( 1 !== @preg_match( self::regex( $match['source']['pattern'], 'case' === ( $match['source']['ignore'] ?? '' ) ), (string) $match['uri'], $groups ) ) return ''; // phpcs:ignore WordPress.PHP.NoSilencedErrors
+		$out = (string) preg_replace_callback( '/\$(\d)/', function( $m ) use ( $groups ) { return (string) ( $groups[ (int) $m[1] ] ?? '' ); }, $to );
+		if ( preg_match( '#^https?://#i', $to ) ) {
+			$host = strtolower( (string) parse_url( (string) preg_replace( '/\$\d/', 'x', $to ), PHP_URL_HOST ) );
+			return '' !== $host && strtolower( (string) parse_url( $out, PHP_URL_HOST ) ) === $host ? $out : '';
 		}
-		return $to;
+		// Ruta del sitio: «//otro.test» o «/\otro.test» los navegadores los abren como otro dominio.
+		return '/' . ltrim( $out, '/\\' );
+	}
+
+	/**
+	 * Si otra regla (activa o inactiva) ya tiene este origen: un importador no crea una segunda que le gane por ser más
+	 * reciente. Las exactas se comparan sin distinguir mayúsculas; las demás, con su comparación.
+	 */
+	public static function origin_taken( array $source ) {
+		global $wpdb;
+		$clean = self::sanitize_source( $source, (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) );
+		if ( ! $clean ) return false;
+		$like = '%' . $wpdb->esc_like( '"pattern":' . wp_json_encode( $clean['pattern'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) ) . '%';
+		foreach ( (array) $wpdb->get_results( $wpdb->prepare( 'SELECT sources FROM ' . self::table() . " WHERE status IN ('active','inactive') AND sources LIKE %s", $like ), ARRAY_A ) as $row ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			foreach ( (array) json_decode( (string) $row['sources'], true ) as $other ) {
+				if ( ! is_array( $other ) || ( $other['comparison'] ?? '' ) !== $clean['comparison'] ) continue;
+				$a = (string) ( $other['pattern'] ?? '' );
+				if ( 'exact' === $clean['comparison'] ? strtolower( trim( $a, '/' ) ) === strtolower( $clean['pattern'] ) : $a === $clean['pattern'] ) return true;
+			}
+		}
+		return false;
 	}
 
 	/**
