@@ -1,0 +1,4094 @@
+--- a/includes/api/class-wc-rest-subscription-system-status-manager.php
++++ b/includes/api/class-wc-rest-subscription-system-status-manager.php
+@@ -83,10 +83,6 @@
+ 		foreach ( WC()->payment_gateways->get_available_payment_gateways() as $gateway_id => $gateway ) {
+ 			// Some gateways include array keys. For consistency, only send the values.
+ 			$gateway_features[ $gateway_id ] = array_values( (array) apply_filters( 'woocommerce_subscriptions_payment_gateway_features_list', $gateway->supports, $gateway ) );
+-
+-			if ( 'paypal' === $gateway_id && WCS_PayPal::are_reference_transactions_enabled() ) {
+-				$gateway_features[ $gateway_id ][] = 'paypal_reference_transactions';
+-			}
+ 		}
+ 
+ 		return $gateway_features;
+--- a/includes/class-wcs-api.php
++++ b/includes/class-wcs-api.php
+@@ -32,11 +32,7 @@
+ 	 */
+ 	public static function includes( $wc_api_classes ) {
+ 
+-		if ( ! defined( 'WC_API_REQUEST_VERSION' ) || 3 == WC_API_REQUEST_VERSION ) {
+-			array_push( $wc_api_classes, 'WC_API_Subscriptions' );
+-			array_push( $wc_api_classes, 'WC_API_Subscriptions_Customers' );
+-		}
+-
++		// DIGITALÍSIMO: sin la API REST legacy (sólo wc/v3).
+ 		return $wc_api_classes;
+ 	}
+ 
+@@ -51,20 +47,11 @@
+ 			return;
+ 		}
+ 
++		// DIGITALÍSIMO: sólo wc/v3 (sin legacy, v1, v2 ni las rutas de planes de All Products for Subscriptions).
+ 		$endpoint_classes = array(
+-			// V1
+-			'WC_REST_Subscriptions_V1_Controller',
+-			'WC_REST_Subscription_Notes_V1_Controller',
+-			// V2
+-			'WC_REST_Subscriptions_V2_Controller',
+-			'WC_REST_Subscription_Notes_V2_Controller',
+-			// V3 (latest)
+ 			'WC_REST_Subscriptions_Controller',
+ 			'WC_REST_Subscription_notes_Controller',
+ 			'WC_REST_Subscriptions_Settings_Option_Controller',
+-			// APFS
+-			'WCS_ATT_REST_Plans_Controller',
+-			'WCS_ATT_REST_Product_Plans_Controller',
+ 		);
+ 
+ 		foreach ( $endpoint_classes as $class ) {
+--- a/includes/class-wcs-manual-renewal-manager.php
++++ b/includes/class-wcs-manual-renewal-manager.php
+@@ -33,7 +33,7 @@
+ 				'desc' => sprintf(
+ 					/* translators: %1$s: a "Learn more" documentation link. */
+ 					__( 'Configure renewal payment options for subscribers. %1$s', 'digitalisimo-subscriptions' ),
+-					\Digitalisimo\Subscriptions\Internal\Admin\Settings\Settings_Layout::learn_more_link( 'https://woocommerce.com/document/subscriptions/store-manager-guide/#renewals' )
++					\Digitalisimo\Subscriptions\Internal\Admin\Settings\Settings_Layout::learn_more_link( '' )
+ 				),
+ 				'id'   => WC_Subscriptions_Admin::$option_prefix . '_renewal_options',
+ 			),
+--- a/includes/class-wcs-subscriber-role-manager.php
++++ b/includes/class-wcs-subscriber-role-manager.php
+@@ -43,7 +43,7 @@
+ 				'desc' => sprintf(
+ 					/* translators: %1$s: a "Learn more" documentation link. */
+ 					__( 'Choose the default roles to assign to active and inactive subscribers. %1$s', 'digitalisimo-subscriptions' ),
+-					\Digitalisimo\Subscriptions\Internal\Admin\Settings\Settings_Layout::learn_more_link( 'https://woocommerce.com/document/subscriptions/store-manager-guide/#subscriber-roles' )
++					\Digitalisimo\Subscriptions\Internal\Admin\Settings\Settings_Layout::learn_more_link( '' )
+ 				),
+ 				'id'   => WC_Subscriptions_Admin::$option_prefix . '_role_options',
+ 			),
+--- a/includes/class-wc-subscriptions-cli.php
++++ b/includes/class-wc-subscriptions-cli.php
+@@ -15,8 +15,6 @@
+ 	public function __construct() {
+ 		WP_CLI::add_hook( 'before_invoke:wc shop_order subscriptions create', [ $this, 'abort_create_subscriptions_from_order' ] );
+ 
+-		WP_CLI::add_command( 'wc-subs generate', \Digitalisimo\Subscriptions\Internal\CLI\Test_Data\Generate_Command::class );
+-		WP_CLI::add_command( 'wc-subs purge-test', \Digitalisimo\Subscriptions\Internal\CLI\Test_Data\Purge_Command::class );
+ 	}
+ 
+ 	/**
+--- a/includes/class-wc-subscriptions-dependency-manager.php
++++ b/includes/class-wc-subscriptions-dependency-manager.php
+@@ -321,9 +321,12 @@
+ 		}
+ 
+ 		if ( $admin_notice_content ) {
+-			echo '<div class="error">';
+-			echo '<p>' . wp_kses_post( $admin_notice_content ) . '</p>';
+-			echo '</div>';
++			// DIGITALÍSIMO: por el ayudante común (con la X; vuelve al día si el problema sigue).
++			if ( class_exists( 'Digitalisimo_Notices' ) ) {
++				Digitalisimo_Notices::show( Digitalisimo_Notices::site( 'subscriptions-dependencies' ), 'error', '<p>' . wp_kses_post( $admin_notice_content ) . '</p>', array( 'hash' => (string) $this->minimum_supported_wc_version, 'cap' => 'activate_plugins' ) );
++			} else {
++				echo '<div class="notice notice-error is-dismissible"><p>' . wp_kses_post( $admin_notice_content ) . '</p></div>';
++			}
+ 		}
+ 	}
+ }
+--- a/includes/class-wc-subscriptions.php
++++ b/includes/class-wc-subscriptions.php
+@@ -1,19 +1,11 @@
+ <?php
+ /**
+- * Plugin Name: WooCommerce Subscriptions
+- * Plugin URI: https://www.woocommerce.com/products/woocommerce-subscriptions/
+- * Description: Sell products and services with recurring payments in your WooCommerce Store.
+- * Author: WooCommerce
+- * Author URI: https://woocommerce.com/
+- * Version: 9.4.2
+- * Requires Plugins: woocommerce
++ * The main subscriptions class (antes en woocommerce-subscriptions.php, el archivo principal del original).
+  *
+- * Requires at least: 7.0
+- * Requires PHP: 7.4
+- *
+- * WC requires at least: 11.1
+- * WC tested up to: 11.3
++ * DIGITALÍSIMO: el archivo principal es digitalisimo-subscriptions.php, que decide si este código se carga (convivencia
++ * con el original) y arranca el plugin con Digitalisimo\Subscriptions\Plugin. Aquí queda sólo la clase.
+  *
++ * Original: WooCommerce Subscriptions 9.4.2.
+  * License: GNU General Public License v3.0
+  * License URI: http://www.gnu.org/licenses/gpl-3.0.html
+  * Copyright: © 2025 WooCommerce
+@@ -21,54 +13,9 @@
+  * @package WooCommerce Subscriptions
+  * @author  WooCommerce.
+  * @since   1.0
+- * Woo: 27147:6115e6d7e297b623a169fdcf5728b224
+-
+- */
+-
+-require_once __DIR__ . '/vendor/autoload.php';
+-require_once __DIR__ . '/includes/class-wc-subscriptions-dependency-manager.php';
+-$dependency_manager = new WC_Subscriptions_Dependency_Manager( WC_Subscriptions::$wc_minimum_supported_version );
+-
+-// Clear the cached WooCommerce version whenever the active plugin lists change. This closes the stale-cache window
+-// on manual deactivation and on the classic updater's silent deactivate_plugins( $plugin, true ), which skips the
+-// deactivation hooks but still updates the option. Registered before the dependency gate below so the listeners are
+-// attached even on requests where the gate fails. On multisite, the network-wide listener only clears the transient
+-// of the site the request runs on; other subsites keep their cached version until the 1h TTL expires, and stay safe
+-// in the meantime because the dependency manager re-checks WooCommerce presence on every request before trusting it.
+-add_action( 'update_option_active_plugins', [ $dependency_manager, 'delete_woocommerce_active_version_cache' ] );
+-add_action( 'update_site_option_active_sitewide_plugins', [ $dependency_manager, 'delete_woocommerce_active_version_cache' ] );
+-
+-// Check the dependencies before loading the plugin. If the dependencies are not met, display an admin notice and exit
+-if ( ! $dependency_manager->has_valid_dependencies() ) {
+-	add_action( 'admin_notices', [ $dependency_manager, 'display_dependency_admin_notice' ] );
+-	return;
+-}
+-
+-/**
+- * Declare plugin compatibility with WooCommerce HPOS.
+- *
+- * @since 4.9.0
+  */
+-add_action(
+-	'before_woocommerce_init',
+-	function () {
+-		if ( class_exists( '\Automattic\WooCommerce\Utilities\FeaturesUtil' ) ) {
+-			\Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility( 'custom_order_tables', __FILE__, true );
+-		}
+-	}
+-);
+-
+-add_action(
+-	'woocommerce_init',
+-	function () {
+-		// Overrides the WooCommerce version to the WC()->version.
+-		// This prevents the wrong version being stored in the transient during a WooCommerce core downgrade.
+-		set_transient( WC_Subscriptions_Dependency_Manager::WC_ACTIVE_VERSION_TRANSIENT, WC()->version, HOUR_IN_SECONDS );
+-	}
+-);
+ 
+-// Subscribe to automated translations.
+-add_filter( 'woocommerce_translations_updates_for_woocommerce-subscriptions', '__return_true' );
++defined( 'ABSPATH' ) || exit;
+ 
+ /**
+  * The main subscriptions class.
+@@ -89,14 +36,14 @@
+ 	public static $activation_transient = 'woocommerce_subscriptions_activated';
+ 
+ 	/** @var string */
+-	public static $plugin_file = __FILE__;
++	public static $plugin_file = DIGITALISIMO_SUBSCRIPTIONS_FILE; // DIGITALÍSIMO: el archivo principal propio, no este.
+ 
+ 	/**
+ 	 * The version this install reports and stores.
+ 	 *
+ 	 * During a release candidate this deliberately differs from the `Version:` plugin header
+ 	 * above: the header carries the `-rcN` suffix, this does not. The header is what WordPress
+-	 * and the WooCommerce.com updater compare, so it has to sort below the final release or a
++	 * and the original's updater compare, so it has to sort below the final release or a
+ 	 * tester is never offered the update. This value is what
+ 	 * {@see WC_Subscriptions_Upgrader::upgrade_complete()} writes into the `wcs_plugin_version`
+ 	 * option, and every upgrade routine gates on that option - carrying `-rcN` here would make
+@@ -185,15 +132,3 @@
+  *
+  * P2 post can be found at https://wp.me/paJDYF-1uJ.
+  */
+-if ( ! function_exists( 'add_woocommerce_inbox_variant' ) ) {
+-	function add_woocommerce_inbox_variant() {
+-		$config_name = 'woocommerce_inbox_variant_assignment';
+-		if ( false === get_option( $config_name, false ) ) {
+-			update_option( $config_name, wp_rand( 1, 12 ) );
+-		}
+-	}
+-}
+-add_action( 'woocommerce_subscriptions_upgraded', 'add_woocommerce_inbox_variant', 10 );
+-register_activation_hook( __FILE__, 'add_woocommerce_inbox_variant' );
+-
+-WC_Subscriptions::init();
+--- a/includes/class-wc-subscriptions-plugin.php
++++ b/includes/class-wc-subscriptions-plugin.php
+@@ -8,8 +8,6 @@
+ 
+ defined( 'ABSPATH' ) || exit;
+ 
+-use Digitalisimo\Subscriptions\Internal\Products\BulkActions;
+-use Digitalisimo\Subscriptions\Internal\Telemetry\Events as WC_Tracks_Events;
+ use Digitalisimo\Subscriptions\Internal\Queue_Management\Manager as Queue_Management;
+ use Digitalisimo\Subscriptions\Settings;
+ 
+@@ -29,7 +27,6 @@
+ 		$this->add_cart_handler( new WCS_Cart_Switch() );
+ 		WCS_Manual_Renewal_Manager::init();
+ 
+-		( new \Digitalisimo\Subscriptions\Internal\HealthCheck\Bootstrap() )->register();
+ 		( new Queue_Management() )->setup();
+ 		WCS_Customer_Suspension_Manager::init();
+ 		WCS_Drip_Downloads_Manager::init();
+@@ -39,9 +36,6 @@
+ 		WCS_Limited_Recurring_Coupon_Manager::init();
+ 		WCS_Call_To_Action_Button_Text_Manager::init();
+ 		WCS_Subscriber_Role_Manager::init();
+-		WCS_Upgrade_Notice_Manager::init();
+-		WCS_Admin_Assets::init();
+-		BulkActions::init();
+ 
+ 		/*
+ 		 * Skip the classic renderer when a plugin update or rollback replaced the files on disk after
+@@ -52,19 +46,11 @@
+ 			\Digitalisimo\Subscriptions\Internal\Admin\Settings\Classic_Renderer::init();
+ 		}
+ 
+-		$tracks_events = new WC_Tracks_Events();
+-		$tracks_events->setup();
+-
+ 		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+ 			new WC_Subscriptions_CLI();
+ 		}
+ 
+-		add_action( 'admin_enqueue_scripts', array( $this, 'maybe_show_welcome_message' ) );
+-		add_action( 'plugins_loaded', array( $this, 'init_apfs' ) );
+-		add_action( 'plugins_loaded', array( $this, 'init_gifting' ) );
+-		add_action( 'plugins_loaded', array( $this, 'init_downloads' ) );
+ 		add_action( 'plugins_loaded', array( \Digitalisimo\Subscriptions\Internal\Abilities\Abilities_Registrar::class, 'init' ), 100 );
+-		add_action( 'admin_notices', array( WC_Subscription_Downloads_Settings::class, 'add_notice_about_bundled_feature' ) );
+ 	}
+ 
+ 	/**
+@@ -79,32 +65,13 @@
+ 		WCS_API::init();
+ 		new WCS_Auth();
+ 		WCS_Webhooks::init();
+-		new WCS_Admin_Reports();
+-		new WCS_Report_Cache_Manager();
+ 
+-		if ( class_exists( 'WCS_Early_Renewal' ) ) {
+-			$notice = new WCS_Admin_Notice( 'error' );
++		WCS_Early_Renewal_Manager::init();
++
++		require_once $this->get_plugin_directory( 'includes/early-renewal/wcs-early-renewal-functions.php' );
+ 
+-			// translators: 1-2: opening/closing <b> tags, 3: Subscriptions version.
+-			$notice->set_simple_content( sprintf( __( '%1$sWarning!%2$s We can see the %1$sDIGITALÍSIMO Suscripciones Early Renewal%2$s plugin is active. Version %3$s of %1$sDIGITALÍSIMO Suscripciones%2$s comes with that plugin\'s functionality packaged into the core plugin. Please deactivate DIGITALÍSIMO Suscripciones Early Renewal to avoid any conflicts.', 'digitalisimo-subscriptions' ), '<b>', '</b>', $this->get_plugin_version() ) ); // get_plugin_version() is used here to report the correct WCS version.
+-			$notice->set_actions(
+-				array(
+-					array(
+-						'name' => __( 'Installed Plugins', 'digitalisimo-subscriptions' ),
+-						'url'  => admin_url( 'plugins.php' ),
+-					),
+-				)
+-			);
+-
+-			$notice->display();
+-		} else {
+-			WCS_Early_Renewal_Manager::init();
+-
+-			require_once $this->get_plugin_directory( 'includes/early-renewal/wcs-early-renewal-functions.php' );
+-
+-			if ( WCS_Early_Renewal_Manager::is_early_renewal_enabled() ) {
+-				$this->add_cart_handler( new WCS_Cart_Early_Renewal() );
+-			}
++		if ( WCS_Early_Renewal_Manager::is_early_renewal_enabled() ) {
++			$this->add_cart_handler( new WCS_Cart_Early_Renewal() );
+ 		}
+ 	}
+ 
+@@ -193,246 +160,4 @@
+ 	public function settings() {
+ 		return Settings::instance();
+ 	}
+-
+-
+-	/**
+-	 * Adds welcome message after activating the plugin
+-	 *
+-	 * Does nothing since 9.1.0. The notice's "Add a Subscription Product" button led to the legacy
+-	 * product-type walkthrough, which has been inert since 9.0.0 made the "Simple subscription" and
+-	 * "Variable subscription" product types opt-in and off by default. The notice only rendered on a
+-	 * store with no legacy subscription products, which is exactly the case where neither type is
+-	 * available. admin_installed_notice() is left in place for a replacement onboarding flow.
+-	 *
+-	 * @see https://linear.app/a8c/issue/WOOSUBS-1849
+-	 */
+-	public function maybe_show_welcome_message() {
+-		// No-op. The welcome notice is retired, see the docblock above.
+-	}
+-
+-	/**
+-	 * Outputs a welcome message. Called when the Subscriptions extension is activated.
+-	 *
+-	 * @since 1.0
+-	 */
+-	public function admin_installed_notice() {
+-		?>
+-		<div id="message" class="updated woocommerce-message wc-connect woocommerce-subscriptions-activated">
+-			<div class="squeezer">
+-				<h4>
+-					<?php
+-					echo wp_kses(
+-						sprintf(
+-							// translators: $1-$2: opening and closing <strong> tags, $3-$4: opening and closing <em> tags.
+-							__(
+-								'%1$sDIGITALÍSIMO Suscripciones Installed%2$s &#8211; %3$sYou\'re ready to start selling subscriptions!%4$s',
+-								'digitalisimo-subscriptions'
+-							),
+-							'<strong>',
+-							'</strong>',
+-							'<em>',
+-							'</em>'
+-						),
+-						[
+-							'strong' => true,
+-							'em'     => true,
+-						]
+-					);
+-					?>
+-				</h4>
+-
+-				<p class="submit">
+-					<a href="<?php echo esc_url( WC_Subscriptions_Admin::add_subscription_url() ); ?>" class="button button-primary"><?php esc_html_e( 'Add a Subscription Product', 'digitalisimo-subscriptions' ); ?></a>
+-					<a href="<?php echo esc_url( WC_Subscriptions_Admin::settings_tab_url() ); ?>" class="docs button button-primary"><?php esc_html_e( 'Settings', 'digitalisimo-subscriptions' ); ?></a>
+-					<a href="https://twitter.com/share" class="twitter-share-button" data-url="http://www.woocommerce.com/products/woocommerce-subscriptions/" data-text="Woot! I can sell subscriptions with #WooCommerce" data-via="WooCommerce" data-size="large">Tweet</a>
+-					<script>!function(d,s,id){var js,fjs=d.getElementsByTagName(s)[0];if(!d.getElementById(id)){js=d.createElement(s);js.id=id;js.src="//platform.twitter.com/widgets.js";fjs.parentNode.insertBefore(js,fjs);}}(document,"script","twitter-wjs");</script>
+-				</p>
+-			</div>
+-		</div>
+-		<?php
+-	}
+-
+-	/**
+-	 * Attempts to initialize APFS (All Products for Subscriptions) functionality.
+-	 *
+-	 * By the time `plugins_loaded` fires, WordPress has already included every active plugin file.
+-	 * If the standalone APFS plugin is active, its top-level `function WCS_ATT()` declaration will
+-	 * have executed during file inclusion - so `function_exists( 'WCS_ATT' )` is a reliable check.
+-	 *
+-	 * The `is_plugin_being_activated` fallback covers the single request where a merchant activates
+-	 * the standalone plugin: WordPress calls `activate_plugin()` after `plugins_loaded`, so the
+-	 * standalone file has not been included yet and `function_exists` would be false. Without this
+-	 * check the standalone's unconditional `function WCS_ATT()` declaration would redeclare-fatal.
+-	 */
+-	public function init_apfs() {
+-		if (
+-			$this->is_plugin_being_activated( 'woocommerce-all-products-for-subscriptions' )
+-			|| function_exists( 'WCS_ATT' )
+-		) {
+-			// Standalone APFS is active or being activated. Still show the
+-			// Subscription Plans welcome announcement so the merchant sees the
+-			// migration prompt even without the bundled code path.
+-			add_action(
+-				'admin_init',
+-				function () {
+-					if ( ! class_exists( 'WCS_ATT_Admin_Welcome_Announcement' ) ) {
+-						return;
+-					}
+-
+-					if ( WCS_ATT_Admin_Welcome_Announcement::is_welcome_announcement_dismissed() ) {
+-						return;
+-					}
+-
+-					WCS_ATT_Admin_Welcome_Announcement::init();
+-				},
+-				5
+-			);
+-			return;
+-		}
+-
+-		// Declare the legacy global function used by internal APFS code and
+-		// third-party integrations.  PHPStan does not support inner named
+-		// functions (phpstan/phpstan#165), so we load a dedicated file.
+-		require_once $this->get_plugin_directory( 'includes/apfs/wcs-att-global-function.php' );
+-
+-		$GLOBALS['woocommerce_subscribe_all_the_things'] = WCS_ATT();
+-	}
+-
+-	/**
+-	 * Attempts to initialize gifting functionality.
+-	 *
+-	 * Before doing this, the method tries to determine if the standalone WooCommerce Gifting plugin is active and has
+-	 * already loaded (if the standalone plugin is active, we do not proceed). To accomplish this, this method expects
+-	 * to run during plugins_loaded at priority 20 (whereas the equivalent code from the standalone plugin will run at
+-	 * priority 11).
+-	 */
+-	public function init_gifting() {
+-		if ( ! WCSG_Admin_Welcome_Announcement::is_welcome_announcement_dismissed() ) {
+-			WCSG_Admin_Welcome_Announcement::init();
+-		}
+-
+-		if (
+-			$this->is_plugin_being_activated( 'woocommerce-subscriptions-gifting' )
+-			|| function_exists( 'wcsg_load' )
+-		) {
+-			return;
+-		}
+-
+-		$gifting_includes = trailingslashit( $this->get_plugin_directory( 'includes/gifting' ) );
+-
+-		require_once $gifting_includes . 'wcsg-compatibility-functions.php';
+-
+-		WCSG_Admin_Order::init();
+-		WCSG_Product::init();
+-		WCSG_Cart::init();
+-		WCSG_Checkout::init();
+-		WCSG_Recipient_Management::init();
+-		WCSG_Recipient_Details::init();
+-		WCSG_Email::init();
+-		WCSG_Download_Handler::init();
+-		WCSG_Admin::init();
+-		WCSG_Recipient_Addresses::init();
+-		WCSG_Template_Loader::init();
+-		WCSG_Admin_System_Status::init();
+-
+-		add_action(
+-			'init',
+-			function () {
+-				new WCSG_Privacy();
+-			}
+-		);
+-
+-		WCS_Gifting::init();
+-	}
+-
+-	/**
+-	 * Attempts to initialize additional downloads functionality.
+-	 *
+-	 * This functionality makes it possible to link downloadable products with a subscription
+-	 * product. Purchasers of the subscription product then automatically get access to the files associated with downloadable product.
+-	 *
+-	 * Previously, this functionality existed as a standalone plugin (WooCommerce Subscription Downnloads) and so,
+-	 * before initializing, we try to determine if the standalone plugin is active and has already loaded (if it is
+-	 * active, we do not proceed).
+-	 */
+-	public function init_downloads() {
+-		if (
+-			$this->is_plugin_being_activated( 'woocommerce-subscription-downloads' )
+-			|| class_exists( WC_Subscription_Downloads::class, false )
+-		) {
+-			if ( class_exists( WC_Subscription_Downloads::class, false ) ) {
+-				// Will show the welcome announcement if the standalone plugin is active and the welcome announcement has not been dismissed.
+-				if ( ! WC_Subscription_Downloads_Admin_Welcome_Announcement::is_welcome_announcement_dismissed() ) {
+-					WC_Subscription_Downloads_Admin_Welcome_Announcement::init();
+-				}
+-			}
+-
+-			return;
+-		}
+-
+-		WC_Subscription_Downloads::setup();
+-	}
+-
+-	/**
+-	 * Tries to determine if the specified plugin is being activated.
+-	 *
+-	 * The provided plugin slug can be either the complete relative plugin path (ie, 'plugin-slug/plugin-slug.php') or
+-	 * just a part of the path (ie, 'plugin-slug'). So long as the plugin which is actually being activated contains
+-	 * that string, then we consider ourselves to have a match and will return true.
+-	 *
+-	 * Therefore, consider with care how precise you need to be: something highly specific like our first example will
+-	 * fail if the plugin directory has been renamed. A shorter fragment, on the other hand, will potentially match the
+-	 * wrong plugin.
+-	 *
+-	 * This method is only useful as a means of detecting when a plugin is activated through 'conventional' means (via
+-	 * the plugin admin screen, or via WP CLI), but it will not provide protection if, for example, third party code
+-	 * makes its own arbitrary calls to activate_plugin().
+-	 *
+-	 * @param string $plugin_slug Plugin slug.
+-	 *
+-	 * @return bool
+-	 */
+-	private function is_plugin_being_activated( string $plugin_slug ): bool {
+-		// Try to determine if a plugin is in the process of being activated via the plugin admin screen.
+-		// phpcs:disable WordPress.Security.NonceVerification.Recommended
+-		$action = isset( $_REQUEST['action'] ) ? wc_clean( wp_unslash( $_REQUEST['action'] ) ) : '';
+-		// phpcs:disable WordPress.Security.NonceVerification.Recommended
+-		$plugin = isset( $_REQUEST['plugin'] ) ? wc_clean( wp_unslash( $_REQUEST['plugin'] ) ) : '';
+-
+-		if (
+-			'activate' === $action
+-			&& str_contains( $plugin, $plugin_slug )
+-		) {
+-			return true;
+-		}
+-
+-		// Try to determine if a plugin is being activated via WP CLI.
+-		if ( class_exists( WP_CLI::class ) ) {
+-			// Note that flags such as `--no-color` are filtered out of this array.
+-			$args = WP_CLI::get_runner()->arguments;
+-
+-			if ( ! is_countable( $args ) ) {
+-				return false;
+-			}
+-
+-			if (
+-				( count( $args ) < 3
+-				|| 'plugin' !== $args[0]
+-				|| 'activate' !== $args[1] )
+-			) {
+-				return false;
+-			}
+-
+-			// The remaining arguments are the list of plugin slugs to be activated.
+-			$plugins_to_be_activated = array_slice( $args, 2 );
+-
+-			foreach ( $plugins_to_be_activated as $plugin ) {
+-				if ( str_contains( $plugin, $plugin_slug ) ) {
+-					return true;
+-				}
+-			}
+-		}
+-
+-		return false;
+-	}
+ }
+--- a/includes/class-wcs-webhooks.php
++++ b/includes/class-wcs-webhooks.php
+@@ -131,27 +131,10 @@
+ 			wp_set_current_user( $webhook->get_user_id() ); // phpcs:ignore Generic.PHP.ForbiddenFunctions.Discouraged -- user ID can only be provided by WC_Webhook::get_user_id() which is the webhook author's ID.
+ 
+ 			switch ( $webhook->get_api_version() ) {
++				// DIGITALÍSIMO: las versiones legacy, v1 y v2 de la API no vienen en el plugin; todo webhook usa v3.
+ 				case 'legacy_v3':
+-
+-					// @phpstan-ignore-next-line Ignore legacy referencies.
+-					if ( is_null( wc()->api ) ) {
+-						throw new \Exception( 'The Legacy REST API plugin is not installed on this site. More information: https://developer.woocommerce.com/2023/10/03/the-legacy-rest-api-will-move-to-a-dedicated-extension-in-woocommerce-9-0/ ' );
+-					}
+-
+-					WC()->api->WC_API_Subscriptions->register_routes( array() );
+-					$payload = WC()->api->WC_API_Subscriptions->get_subscription( $resource_id );
+-					break;
+ 				case 'wp_api_v1':
+ 				case 'wp_api_v2':
+-					// There is no v2 subscritpion endpoint support so they fall back to v1.
+-					$request    = new WP_REST_Request( 'GET' );
+-					$controller = new WC_REST_Subscriptions_V1_Controller();
+-
+-					$request->set_param( 'id', $resource_id );
+-					$result  = $controller->get_item( $request );
+-					$payload = isset( $result->data ) ? $result->data : array();
+-
+-					break;
+ 				case 'wp_api_v3':
+ 					$payload = WCS_API::get_wc_api_endpoint_data( "/wc/v3/subscriptions/{$resource_id}" );
+ 					break;
+--- a/includes/core/admin/class-wcs-admin-post-types.php
++++ b/includes/core/admin/class-wcs-admin-post-types.php
+@@ -501,9 +501,9 @@
+ 			 * Note: The wcs_help_tip() call below is not escaped here because the contents of the tip is escaped in the function via wc_help_tip() which uses esc_attr().
+ 			 */
+ 			echo sprintf(
+-				'<div class="%1$s"><a href="%2$s">%3$s</a></div>',
++				'<div class="%1$s">%3$s</div>',
+ 				'wcs-unknown-order-info-wrapper',
+-				esc_url( 'https://woocommerce.com/document/subscriptions/store-manager-guide/#section-19' ),
++				'',
+ 				// translators: Placeholder is a <br> HTML tag.
+ 				wcs_help_tip( sprintf( __( "This subscription couldn't be loaded from the database. %s Click to learn more.", 'digitalisimo-subscriptions' ), '<br>' ) ) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+ 			);
+--- a/includes/core/admin/class-wcs-admin-system-status.php
++++ b/includes/core/admin/class-wcs-admin-system-status.php
+@@ -84,7 +84,6 @@
+ 		self::set_library_version( $subscriptions_data );
+ 		self::set_theme_overrides( $subscriptions_data );
+ 		self::set_subscription_statuses( $subscriptions_data );
+-		self::set_woocommerce_account_data( $subscriptions_data );
+ 
+ 		// Subscriptions by Payment Gateway
+ 		self::set_subscriptions_by_payment_gateway( $subscriptions_by_payment_gateway_data );
+@@ -204,7 +203,7 @@
+ 				$debug_data['wcs_theme_overrides'] += array(
+ 					'mark_icon' => 'warning',
+ 					// translators: placeholders are opening/closing tags linking to documentation on outdated templates.
+-					'note'      => sprintf( __( '%1$sLearn how to update%2$s', 'digitalisimo-subscriptions' ), '<a href="https://developer.woocommerce.com/docs/how-to-fix-outdated-woocommerce-templates/" target="_blank">', '</a>' ),
++					'note'      => sprintf( __( '%1$sLearn how to update%2$s', 'digitalisimo-subscriptions' ), '', '' ),
+ 				);
+ 			}
+ 		}
+@@ -278,49 +277,6 @@
+ 	}
+ 
+ 	/**
+-	 * Include information about whether the store is linked to a WooCommerce account and whether they have an active WCS product key.
+-	 */
+-	private static function set_woocommerce_account_data( &$debug_data ) {
+-
+-		if ( ! class_exists( 'WC_Helper' ) ) {
+-			return;
+-		}
+-
+-		$woocommerce_account_auth      = WC_Helper_Options::get( 'auth' );
+-		$woocommerce_account_connected = ! empty( $woocommerce_account_auth );
+-
+-		$debug_data['wcs_woocommerce_account_connected'] = array(
+-			'name'    => _x( 'WooCommerce Account Connected', 'label for the system status page', 'digitalisimo-subscriptions' ),
+-			'label'   => 'WooCommerce Account Connected',
+-			'note'    => $woocommerce_account_connected ? 'Yes' : 'No',
+-			'success' => $woocommerce_account_connected,
+-		);
+-
+-		if ( ! $woocommerce_account_connected ) {
+-			return;
+-		}
+-
+-		// Check for an active WooCommerce Subscriptions product key
+-		$woocommerce_account_subscriptions = WC_Helper::get_subscriptions();
+-		$site_id                           = absint( $woocommerce_account_auth['site_id'] );
+-		$has_active_product_key            = false;
+-
+-		foreach ( $woocommerce_account_subscriptions as $subscription ) {
+-			if ( isset( $subscription['product_id'] ) && self::WCS_PRODUCT_ID === $subscription['product_id'] ) {
+-				$has_active_product_key = in_array( $site_id, $subscription['connections'], false ); // phpcs:ignore WordPress.PHP.StrictInArray.FoundNonStrictFalse -- In case the value from $subscription['connections'] is a string.
+-				break;
+-			}
+-		}
+-
+-		$debug_data['wcs_active_product_key'] = array(
+-			'name'    => _x( 'Active Product Key', 'label for the system status page', 'digitalisimo-subscriptions' ),
+-			'label'   => 'Active Product Key',
+-			'note'    => $has_active_product_key ? 'Yes' : 'No',
+-			'success' => $has_active_product_key,
+-		);
+-	}
+-
+-	/**
+ 	 * Add a breakdown of subscriptions per payment gateway.
+ 	 */
+ 	private static function set_subscriptions_by_payment_gateway( &$debug_data ) {
+@@ -366,18 +322,6 @@
+ 				'label' => $gateway->method_title,
+ 				'data'  => (array) apply_filters( 'woocommerce_subscriptions_payment_gateway_features_list', $gateway->supports, $gateway ),
+ 			);
+-
+-			if ( 'paypal' === $gateway_id ) {
+-				$are_reference_transactions_enabled = WCS_PayPal::are_reference_transactions_enabled();
+-
+-				$debug_data['wcs_paypal_reference_transactions'] = array(
+-					'name'      => _x( 'PayPal Reference Transactions Enabled', 'label for the system status page', 'digitalisimo-subscriptions' ),
+-					'label'     => 'PayPal Reference Transactions Enabled',
+-					'mark_icon' => $are_reference_transactions_enabled ? 'yes' : 'warning',
+-					'note'      => $are_reference_transactions_enabled ? 'Yes' : 'No',
+-					'success'   => $are_reference_transactions_enabled,
+-				);
+-			}
+ 		}
+ 	}
+ 
+--- a/includes/core/admin/class-wc-subscriptions-admin.php
++++ b/includes/core/admin/class-wc-subscriptions-admin.php
+@@ -270,11 +270,8 @@
+ 	 */
+ 	public static function add_subscription_product_creation_settings( $settings ) {
+ 
+-		$section_desc = sprintf(
+-			/* translators: %1$s: a "Learn more" documentation link. */
+-			__( 'Enable these product types only if you have existing subscription products that rely on them. The recommended approach is to use Subscription plans for Simple and Variable products. Disabling these legacy options won\'t affect your existing products. %1$s', 'digitalisimo-subscriptions' ),
+-			\Digitalisimo\Subscriptions\Internal\Admin\Settings\Settings_Layout::learn_more_link( 'https://woocommerce.com/document/subscriptions/store-manager-guide/#subscription-product-creation' )
+-		);
++		// DIGITALÍSIMO: sin los planes de All Products for Subscriptions, estos tipos son la forma de vender suscripciones.
++		$section_desc = __( 'Product types offered when creating a product. Disabling them does not affect existing products.', 'digitalisimo-subscriptions' );
+ 
+ 		$product_creation_settings = array(
+ 			array(
+@@ -1869,14 +1866,14 @@
+ 
+ 			// Display an error notice if we can't find the subscription.
+ 			if ( ! $subscription ) {
+-				echo '<div id="moderated" class="error"><p>';
++				echo '<div id="moderated" class="error is-dismissible"><p>';
+ 				// translators: placeholder is a subscription ID.
+ 				printf( esc_html__( 'We can\'t find a subscription with ID #%d. Perhaps it was deleted?', 'digitalisimo-subscriptions' ), esc_html( $subscription_id ) );
+ 				echo '</p></div>';
+ 				return;
+ 			}
+ 
+-			echo '<div class="updated dismiss-subscriptions-search"><p>';
++			echo '<div class="updated is-dismissible dismiss-subscriptions-search"><p>';
+ 			// translators: placeholders are opening link tag, ID of sub, and closing link tag
+ 			printf( esc_html__( 'Showing orders for %1$sSubscription %2$s%3$s', 'digitalisimo-subscriptions' ), '<a href="' . esc_url( wcs_get_edit_post_link( $subscription ) ) . '">', esc_html( $subscription->get_order_number() ), '</a>' );
+ 			echo '</p>';
+@@ -2180,8 +2177,7 @@
+ 		$payment_gateways_handler       = WC_Subscriptions_Core_Plugin::instance()->get_gateways_handler_class();
+ 
+ 		if ( ! $payment_gateways_handler::one_gateway_supports( 'subscriptions' ) ) {
+-			// translators: $1-2: opening and closing tags of a link that takes to Woo marketplace / Stripe product page
+-			$available_gateways_description = sprintf( __( 'No payment gateways capable of processing automatic subscription payments are enabled. If you would like to process automatic payments, we recommend %1$sWooPayments%2$s.', 'digitalisimo-subscriptions' ), '<strong><a href="https://woocommerce.com/payments/">', '</a></strong>' );
++			$available_gateways_description = __( 'No payment gateways capable of processing automatic subscription payments are enabled.', 'digitalisimo-subscriptions' );
+ 		}
+ 
+ 		$recurring_payment_settings = apply_filters(
+@@ -2196,7 +2192,7 @@
+ 
+ 				array(
+ 					// translators: placeholders are opening and closing link tags
+-					'desc' => sprintf( __( 'Payment gateways which don\'t support automatic recurring payments can be used to process %1$smanual subscription renewal payments%2$s.', 'digitalisimo-subscriptions' ), '<a href="https://woocommerce.com/document/subscriptions/renewal-process/">', '</a>' ),
++					'desc' => sprintf( __( 'Payment gateways which don\'t support automatic recurring payments can be used to process %1$smanual subscription renewal payments%2$s.', 'digitalisimo-subscriptions' ), '', '' ),
+ 					'id'   => self::$option_prefix . '_payment_gateways_additional',
+ 					'type' => 'informational',
+ 				),
+--- a/includes/core/admin/meta-boxes/views/html-unknown-related-orders-row.php
++++ b/includes/core/admin/meta-boxes/views/html-unknown-related-orders-row.php
+@@ -18,7 +18,7 @@
+ 		echo sprintf( esc_html_x( '#%s', 'hash before order number', 'digitalisimo-subscriptions' ), esc_html( $order_id ) );
+ 		?>
+ 		<div class="wcs-unknown-order-info-wrapper">
+-			<a href="https://woocommerce.com/document/subscriptions/orders/#why-are-some-orders-in-the-related-orders-table-not-linking-to-the-order">
++			<span>
+ 				<?php // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+ 				echo wcs_help_tip(
+ 					sprintf( // Translators: The %1 placeholder is the translated order relationship ("Parent Order"), %2 placeholder is a <br> HTML tag.
+@@ -28,7 +28,7 @@
+ 					)
+ 				);
+ 				?>
+-			</a>
++			</span>
+ 		</div>
+ 	</td>
+ 	<td><?php echo esc_html( $relationship ); ?></td>
+--- a/includes/core/class-wcs-blocks-integration.php
++++ b/includes/core/class-wcs-blocks-integration.php
+@@ -8,6 +8,9 @@
+  * @since   1.0.0 - Migrated from WooCommerce Subscriptions v3.1.0
+  */
+ class WCS_Blocks_Integration implements IntegrationInterface {
++
++	/** Handle propio del script del carrito y el pago de bloques. */
++	const SCRIPT_HANDLE = 'digitalisimo-subscriptions-blocks';
+ 	/**
+ 	 * The name of the integration.
+ 	 *
+@@ -21,27 +24,20 @@
+ 	 * When called invokes any initialization/setup for the integration.
+ 	 */
+ 	public function initialize() {
+-		$script_path = 'build/index.js';
+-
+-		$script_url = \WC_Subscriptions_Core_Plugin::instance()->get_subscriptions_core_directory_url( $script_path );
+-
+-		$script_asset_path = \WC_Subscriptions_Plugin::instance()->get_plugin_directory( 'build/index.asset.php' );
+-		$script_asset      = file_exists( $script_asset_path )
+-			? require $script_asset_path
+-			: array(
+-				'dependencies' => array(),
+-				'version'      => self::get_file_version( $script_asset_path ),
+-			);
++		// DIGITALÍSIMO: JavaScript propio y legible, sin compilación (el compilado del original, build/index.js, no
++		// traía fuente y no se distribuye).
++		$script_path = 'assets/digitalisimo/blocks.js';
++		$script_url  = \WC_Subscriptions_Core_Plugin::instance()->get_subscriptions_core_directory_url( $script_path );
+ 
+ 		wp_register_script(
+-			'wc-blocks-integration',
++			self::SCRIPT_HANDLE,
+ 			$script_url,
+-			$script_asset['dependencies'],
+-			$script_asset['version'],
++			array( 'wc-blocks-checkout', 'wc-price-format', 'wc-settings', 'wp-data', 'wp-element', 'wp-i18n', 'wp-plugins' ),
++			self::get_file_version( \WC_Subscriptions_Plugin::instance()->get_plugin_directory( $script_path ) ),
+ 			true
+ 		);
+ 		wp_set_script_translations(
+-			'wc-blocks-integration',
++			self::SCRIPT_HANDLE,
+ 			'digitalisimo-subscriptions',
+ 			\WC_Subscriptions_Plugin::instance()->get_plugin_directory( 'languages' )
+ 		);
+@@ -53,7 +49,7 @@
+ 	 * @return string[]
+ 	 */
+ 	public function get_script_handles() {
+-		return array( 'wc-blocks-integration' );
++		return array( self::SCRIPT_HANDLE );
+ 	}
+ 
+ 	/**
+@@ -62,7 +58,7 @@
+ 	 * @return string[]
+ 	 */
+ 	public function get_editor_script_handles() {
+-		return array( 'wc-blocks-integration' );
++		return array( self::SCRIPT_HANDLE );
+ 	}
+ 
+ 	/**
+@@ -87,7 +83,7 @@
+ 		if ( defined( 'SCRIPT_DEBUG' ) && SCRIPT_DEBUG && file_exists( $file ) ) {
+ 			return filemtime( $file );
+ 		}
+-		return \WC_Subscriptions_Core_Plugin::instance()->get_library_version();
++		return defined( 'DIGITALISIMO_SUBSCRIPTIONS_VERSION' ) ? DIGITALISIMO_SUBSCRIPTIONS_VERSION : \WC_Subscriptions_Core_Plugin::instance()->get_library_version();
+ 	}
+ 
+ 	/**
+--- a/includes/core/class-wcs-cart-renewal.php
++++ b/includes/core/class-wcs-cart-renewal.php
+@@ -233,7 +233,8 @@
+ 					do_action( 'wcs_before_renewal_setup_cart_subscription', $subscription, $order );
+ 
+ 					// Check if order/subscription can be paid for
+-					if ( ! $subscription->has_status( array( 'on-hold', 'pending' ) ) ) {
++					// DIGITALÍSIMO: filtro para que el pedido de renovación anticipado se pague con la suscripción activa.
++					if ( ! apply_filters( 'digitalisimo_subscriptions_renewal_order_payable', $subscription->has_status( array( 'on-hold', 'pending' ) ), $subscription, $order ) ) {
+ 						wc_add_notice( __( 'This order can no longer be paid because the corresponding subscription does not require payment at this time.', 'digitalisimo-subscriptions' ), 'error' );
+ 					} else {
+ 						// Add the existing subscription items to the cart
+@@ -1002,7 +1003,8 @@
+ 			$subscriptions = wcs_get_subscriptions_for_renewal_order( $order );
+ 
+ 			foreach ( $subscriptions as $subscription ) {
+-				if ( ! $subscription->has_status( array( 'on-hold', 'pending' ) ) ) {
++				// DIGITALÍSIMO: el mismo filtro que maybe_setup_cart() (pedido anticipado con la suscripción activa).
++				if ( ! apply_filters( 'digitalisimo_subscriptions_renewal_order_payable', $subscription->has_status( array( 'on-hold', 'pending' ) ), $subscription, $order ) ) {
+ 					unset( $actions['pay'] );
+ 					break;
+ 				}
+--- a/includes/core/class-wcs-failed-scheduled-action-manager.php
++++ b/includes/core/class-wcs-failed-scheduled-action-manager.php
+@@ -228,11 +228,6 @@
+ 				'url'   => wp_nonce_url( add_query_arg( 'wcs_scheduled_action_timeout_error_notice', 'ignore' ), 'wcs_scheduled_action_timeout_error_notice', '_wcsnonce' ),
+ 				'class' => 'button',
+ 			),
+-			array(
+-				'name'  => __( 'Learn more', 'digitalisimo-subscriptions' ),
+-				'url'   => 'https://woocommerce.com/document/subscriptions/scheduled-action-errors/',
+-				'class' => 'button button-primary',
+-			),
+ 		) );
+ 		$notice->display();
+ 	}
+--- a/includes/core/class-wcs-limiter.php
++++ b/includes/core/class-wcs-limiter.php
+@@ -81,7 +81,7 @@
+ 				'class'       => 'wc-enhanced-select',
+ 				'label'       => __( 'Limit subscription', 'digitalisimo-subscriptions' ),
+ 				// translators: placeholders are opening and closing link tags
+-				'description' => sprintf( __( 'Only allow a customer to have one subscription to this product. %1$sLearn more%2$s.', 'digitalisimo-subscriptions' ), '<a href="https://woocommerce.com/document/subscriptions/creating-subscription-products/#limit-subscriptions">', '</a>' ),
++				'description' => sprintf( __( 'Only allow a customer to have one subscription to this product. %1$sLearn more%2$s.', 'digitalisimo-subscriptions' ), '', '' ),
+ 				'options'     => array(
+ 					'no'     => __( 'Do not limit', 'digitalisimo-subscriptions' ),
+ 					'active' => __( 'Limit to one active subscription', 'digitalisimo-subscriptions' ),
+--- a/includes/core/class-wcs-staging.php
++++ b/includes/core/class-wcs-staging.php
+@@ -129,8 +129,8 @@
+ 						esc_html__( 'It looks like this site has moved or is a duplicate site. %1$sDIGITALÍSIMO Suscripciones%2$s has disabled automatic payments and subscription related emails on this site to prevent duplicate payments from a staging or test environment. %1$sDIGITALÍSIMO Suscripciones%2$s considers %5$s%7$s%6$s to be the site\'s URL. %3$sLearn more &raquo;%4$s.', 'digitalisimo-subscriptions' ),
+ 						'<strong>',
+ 						'</strong>',
+-						'<a href="https://docs.woocommerce.com/document/subscriptions-handles-staging-sites/" target="_blank">',
+-						'</a>',
++						'',
++						'',
+ 						'<a href="' . esc_url( self::get_site_url_from_source( 'subscriptions_install' ) ) . '" target="_blank">',
+ 						'</a>',
+ 						esc_url( self::get_site_url_from_source( 'subscriptions_install' ) )
+--- a/includes/core/class-wc-subscriptions-core-plugin.php
++++ b/includes/core/class-wc-subscriptions-core-plugin.php
+@@ -116,7 +116,7 @@
+ 	protected function includes() {
+ 		// Load function files.
+ 		require_once $this->get_subscriptions_core_directory( 'wcs-functions.php' );
+-		require_once $this->get_subscriptions_core_directory( 'gateways/paypal/includes/wcs-paypal-functions.php' );
++		// DIGITALÍSIMO: sin PayPal Standard; wcs_is_paypal_api_page() queda en wcs-functions.php.
+ 	}
+ 
+ 	/**
+@@ -139,8 +139,6 @@
+ 		WC_Subscriptions_Addresses::init();
+ 		WC_Subscriptions_Change_Payment_Gateway::init();
+ 		$payment_gateways_handler::init();
+-		WCS_PayPal_Standard_Change_Payment_Method::init();
+-		WC_Subscriptions_Tracker::init();
+ 		WCS_Upgrade_Logger::init();
+ 		$this->add_cart_handler( new WCS_Cart_Renewal() );
+ 		$this->add_cart_handler( new WCS_Cart_Resubscribe() );
+@@ -158,7 +156,6 @@
+ 
+ 		add_action( 'init', array( 'WC_Subscriptions_Synchroniser', 'init' ) );
+ 		add_action( 'after_setup_theme', array( 'WC_Subscriptions_Upgrader', 'init' ), 11 );
+-		add_action( 'init', array( 'WC_PayPal_Standard_Subscriptions', 'init' ), 11 );
+ 
+ 		// Attach the callback to load version dependant classes.
+ 		add_action( 'plugins_loaded', array( $this, 'init_version_dependant_classes' ) );
+@@ -260,7 +257,6 @@
+ 
+ 		// Add the "Settings | Documentation" links on the Plugins administration screen
+ 		add_filter( 'plugin_action_links_' . plugin_basename( $this->get_plugin_file() ), array( $this, 'add_plugin_action_links' ) );
+-		add_action( 'in_plugin_update_message-' . plugin_basename( $this->get_plugin_file() ), array( $this, 'update_notice' ), 10, 2 );
+ 
+ 		add_action( 'init', array( $this, 'activate_plugin' ) );
+ 
+@@ -539,22 +535,11 @@
+ 				WC_Subscriptions_Admin::add_default_settings();
+ 			}
+ 
+-			// if this is the first time activating WooCommerce Subscription we want to enable PayPal debugging by default.
+-			if ( '0' == get_option( WC_Subscriptions_Admin::$option_prefix . '_previous_version', '0' ) && false == get_option( WC_Subscriptions_Admin::$option_prefix . '_paypal_debugging_default_set', false ) ) {
+-				$paypal_settings          = get_option( 'woocommerce_paypal_settings' );
+-				$paypal_settings['debug'] = 'yes';
+-				update_option( 'woocommerce_paypal_settings', $paypal_settings );
+-				update_option( WC_Subscriptions_Admin::$option_prefix . '_paypal_debugging_default_set', 'true' );
+-			}
+-
+ 			// Enable customer notifications by default for new stores.
+ 			if ( '0' === get_option( WC_Subscriptions_Admin::$option_prefix . '_previous_version', '0' ) && 'no' === get_option( WC_Subscriptions_Admin::$option_prefix . WC_Subscriptions_Email_Notifications::$switch_setting_string, 'no' ) ) {
+ 				update_option( WC_Subscriptions_Admin::$option_prefix . WC_Subscriptions_Email_Notifications::$switch_setting_string, 'yes' );
+ 			}
+ 
+-			// Setup downloads table.
+-			WC_Subscription_Downloads::install();
+-
+ 			update_option( WC_Subscriptions_Admin::$option_prefix . '_is_active', true );
+ 
+ 			set_transient( $this->get_activation_transient(), true, 60 * 60 );
+@@ -576,9 +561,8 @@
+ 	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v4.0.0
+ 	 */
+ 	public function load_plugin_textdomain() {
+-		$plugin_rel_path = apply_filters( 'woocommerce_subscriptions_translation_file_rel_path', $this->get_subscriptions_core_directory() . '/languages' );
+-
+-		// Then check for a language file in /wp-content/plugins/woocommerce-subscriptions/languages/ (this will be overridden by any file already loaded)
++		// DIGITALÍSIMO: la traducción viaja en languages/ del plugin (es_MX revisada a mano); ver Digitalisimo\Subscriptions\Plugin::mofile().
++		$plugin_rel_path = apply_filters( 'woocommerce_subscriptions_translation_file_rel_path', dirname( plugin_basename( WC_Subscriptions::$plugin_file ) ) . '/languages' );
+ 		load_plugin_textdomain( 'digitalisimo-subscriptions', false, $plugin_rel_path );
+ 	}
+ 
+@@ -593,37 +577,12 @@
+ 	public function add_plugin_action_links( $links ) {
+ 		$plugin_links = array(
+ 			'<a href="' . WC_Subscriptions_Admin::settings_tab_url() . '">' . __( 'Settings', 'digitalisimo-subscriptions' ) . '</a>',
+-			'<a href="http://docs.woocommerce.com/document/subscriptions/">' . _x( 'Docs', 'short for documents', 'digitalisimo-subscriptions' ) . '</a>',
+-			'<a href="https://woocommerce.com/my-account/marketplace-ticket-form/">' . __( 'Support', 'digitalisimo-subscriptions' ) . '</a>',
+ 		);
+ 
+ 		return array_merge( $plugin_links, $links );
+ 	}
+ 
+ 	/**
+-	 * Displays an upgrade notice for stores upgrading to 2.0.0.
+-	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v4.0.0
+-	 *
+-	 * @param array $plugin_data Information about the plugin.
+-	 * @param array $r response from the server about the new version.
+-	 */
+-	public function update_notice( $plugin_data, $r ) {
+-
+-		// Bail if the update notice is not relevant (new version is not yet 2.0 or we're already on 2.0)
+-		if ( version_compare( '2.0.0', $plugin_data['new_version'], '>' ) || version_compare( '2.0.0', $plugin_data['Version'], '<=' ) ) {
+-			return;
+-		}
+-
+-		$update_notice = '<div class="wc_plugin_upgrade_notice">';
+-		// translators: placeholders are opening and closing tags. Leads to docs on upgrading WooCommerce Subscriptions
+-		$update_notice .= sprintf( __( 'Warning! Version 2.0 is a major update to the DIGITALÍSIMO Suscripciones extension. Before updating, please create a backup, update all WooCommerce extensions and test all plugins, custom code and payment gateways with version 2.0 on a staging site. %1$sLearn more about updating older versions of DIGITALÍSIMO Suscripciones &raquo;%2$s', 'digitalisimo-subscriptions' ), '<a href="https://woocommerce.com/document/upgrade-instructions/">', '</a>' );
+-		$update_notice .= '</div> ';
+-
+-		echo wp_kses_post( $update_notice );
+-	}
+-
+-	/**
+ 	 * Sets up the Blocks integration class.
+ 	 *
+ 	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v4.0.0
+--- a/includes/core/class-wc-subscriptions-email-notifications.php
++++ b/includes/core/class-wc-subscriptions-email-notifications.php
+@@ -284,7 +284,7 @@
+ 				'desc' => sprintf(
+ 					/* translators: %1$s: a "Learn more" documentation link. */
+ 					__( 'Notify subscribers before their subscription renews, expires, or their free trial ends. %1$s', 'digitalisimo-subscriptions' ),
+-					\Digitalisimo\Subscriptions\Internal\Admin\Settings\Settings_Layout::learn_more_link( 'https://woocommerce.com/document/subscriptions/store-manager-guide/#subscription-notifications' )
++					\Digitalisimo\Subscriptions\Internal\Admin\Settings\Settings_Layout::learn_more_link( '' )
+ 				),
+ 			],
+ 			[
+--- a/includes/core/class-wc-subscriptions-frontend-scripts.php
++++ b/includes/core/class-wc-subscriptions-frontend-scripts.php
+@@ -97,21 +97,13 @@
+ 				)
+ 			)
+ 		) {
++			// DIGITALÍSIMO: hoja propia del carrito y el pago de bloques (la compilada del original no traía fuente).
+ 			$styles['wcs-blocks-integration'] = array(
+-				'src'     => \WC_Subscriptions_Core_Plugin::instance()->get_subscriptions_core_directory_url( 'build/index.css' ),
++				'src'     => \WC_Subscriptions_Core_Plugin::instance()->get_subscriptions_core_directory_url( 'assets/digitalisimo/blocks.css' ),
+ 				'deps'    => 'wc-checkout',
+-				'version' => WCS_Blocks_Integration::get_file_version( \WC_Subscriptions_Plugin::instance()->get_plugin_directory( 'build/index.css' ) ),
++				'version' => WCS_Blocks_Integration::get_file_version( \WC_Subscriptions_Plugin::instance()->get_plugin_directory( 'assets/digitalisimo/blocks.css' ) ),
+ 				'media'   => 'all',
+ 			);
+-
+-			if ( WCSG_Admin::is_gifting_enabled() ) {
+-				$styles['wcsg-blocks-integration'] = array(
+-					'src'     => \WC_Subscriptions_Core_Plugin::instance()->get_subscriptions_core_directory_url( 'build/wcsg-blocks-integration.css' ),
+-					'deps'    => 'wc-checkout',
+-					'version' => WCS_Blocks_Integration::get_file_version( \WC_Subscriptions_Plugin::instance()->get_plugin_directory( 'build/wcsg-blocks-integration.css' ) ),
+-					'media'   => 'all',
+-				);
+-			}
+ 		}
+ 
+ 		return $styles;
+--- a/includes/core/class-wc-subscriptions-manager.php
++++ b/includes/core/class-wc-subscriptions-manager.php
+@@ -117,6 +117,17 @@
+ 	 */
+ 	public static function prepare_renewal( $subscription_id ) {
+ 
++		/**
++		 * DIGITALÍSIMO: una renovación manual con pedido anticipado y gracia (Digitalisimo\Subscriptions\Manual_Renewal) no
++		 * se suspende el día del vencimiento ni crea otro pedido: su módulo ya la atendió.
++		 *
++		 * @param bool $skip            Saltarse la preparación de la renovación.
++		 * @param int  $subscription_id Suscripción.
++		 */
++		if ( apply_filters( 'digitalisimo_subscriptions_skip_prepare_renewal', false, $subscription_id ) ) {
++			return;
++		}
++
+ 		$order_note = _x( 'Subscription renewal payment due:', 'used in order note as reason for why subscription status changed', 'digitalisimo-subscriptions' );
+ 
+ 		$renewal_order = self::process_renewal( $subscription_id, 'active', $order_note );
+@@ -1084,7 +1095,7 @@
+ 			foreach ( $subscriptions as $subscription ) {
+ 				$subscription_number = $subscription->get_order_number();
+ 
+-				if ( WCS_Gifting::is_gifted_subscription( $subscription ) ) {
++				if ( class_exists( 'WCS_Gifting' ) && WCS_Gifting::is_gifted_subscription( $subscription ) ) {
+ 					// translators: %s is the email address of the recipient.
+ 					$message = sprintf( __( 'The gifted subscription moved to the purchaser after the recipient user with email address %s was deleted.', 'digitalisimo-subscriptions' ), $subscription->get_meta( '_recipient_user_email_address' ) );
+ 
+@@ -2471,15 +2482,15 @@
+ 
+ 		if ( ! wp_verify_nonce( wc_clean( wp_unslash( $_POST['wcs_nonce'] ) ), 'digitalisimo-subscriptions' ) ) {
+ 
+-			$response['message'] = '<div class="error">' . __( 'Invalid security token, please reload the page and try again.', 'digitalisimo-subscriptions' ) . '</div>';
++			$response['message'] = '<div class="error inline">' . __( 'Invalid security token, please reload the page and try again.', 'digitalisimo-subscriptions' ) . '</div>';
+ 
+ 		} elseif ( ! current_user_can( 'manage_woocommerce' ) ) {
+ 
+-			$response['message'] = '<div class="error">' . __( 'Only store managers can edit payment dates.', 'digitalisimo-subscriptions' ) . '</div>';
++			$response['message'] = '<div class="error inline">' . __( 'Only store managers can edit payment dates.', 'digitalisimo-subscriptions' ) . '</div>';
+ 
+ 		} elseif ( empty( $_POST['wcs_day'] ) || empty( $_POST['wcs_month'] ) || empty( $_POST['wcs_year'] ) ) {
+ 
+-			$response['message'] = '<div class="error">' . __( 'Please enter all date fields.', 'digitalisimo-subscriptions' ) . '</div>';
++			$response['message'] = '<div class="error inline">' . __( 'Please enter all date fields.', 'digitalisimo-subscriptions' ) . '</div>';
+ 
+ 		} else {
+ 
+@@ -2488,7 +2499,7 @@
+ 
+ 			if ( is_wp_error( $new_payment_timestamp ) ) {
+ 
+-				$response['message'] = sprintf( '<div class="error">%s</div>', $new_payment_timestamp->get_error_message() );
++				$response['message'] = sprintf( '<div class="error inline">%s</div>', $new_payment_timestamp->get_error_message() );
+ 
+ 			} else {
+ 
+@@ -2504,7 +2515,7 @@
+ 				}
+ 
+ 				$response['status']        = 'success';
+-				$response['message']       = '<div class="updated">' . __( 'Date Changed', 'digitalisimo-subscriptions' ) . '</div>';
++				$response['message']       = '<div class="updated inline">' . __( 'Date Changed', 'digitalisimo-subscriptions' ) . '</div>';
+ 				$response['dateToDisplay'] = $date_to_display;
+ 				$response['timestamp']     = $new_payment_timestamp_user_time;
+ 
+--- a/includes/core/class-wc-subscriptions-product.php
++++ b/includes/core/class-wc-subscriptions-product.php
+@@ -761,9 +761,7 @@
+ 		// nothing to migrate - there is no storewide default left to consult, so the product is not giftable.
+ 		// Until then it still inherits, which is what keeps giftability unchanged before the 9.2.0 upgrade has
+ 		// run and while the migration is in flight.
+-		if ( WCS_Plugin_Upgrade_9_2_0::has_gifting_migration_settled() ) {
+-			return false;
+-		}
++		// DIGITALÍSIMO: sin Regalos ni su migración; sólo el plugin de Regalos aparte, si existe, decide.
+ 
+ 		// The standalone Gifting extension ships its own WCSG_Admin, which may not carry this check.
+ 		if ( method_exists( 'WCSG_Admin', 'is_gifting_enabled_for_all_products' ) ) {
+--- a/includes/core/class-wc-subscriptions-renewal-order.php
++++ b/includes/core/class-wc-subscriptions-renewal-order.php
+@@ -123,7 +123,8 @@
+ 				if ( $is_failed_renewal_order ) {
+ 					do_action( 'woocommerce_subscriptions_paid_for_failed_renewal_order', wc_get_order( $order_id ), $subscription );
+ 				}
+-			} elseif ( 'failed' === $orders_new_status && wcs_is_order_last_renewal_of_subscription( $order, $subscription ) ) {
++			} elseif ( 'failed' === $orders_new_status && wcs_is_order_last_renewal_of_subscription( $order, $subscription ) && apply_filters( 'digitalisimo_subscriptions_fail_subscription_for_order', true, $subscription, $order ) ) {
++				// DIGITALÍSIMO: el filtro deja que un pedido de renovación anticipado falle sin suspender antes del vencimiento.
+ 				// We will suspend the subscription if the latest renewal order fails.
+ 				$subscription->payment_failed();
+ 			}
+--- a/includes/core/class-wc-subscriptions-synchroniser.php
++++ b/includes/core/class-wc-subscriptions-synchroniser.php
+@@ -396,7 +396,7 @@
+ 	 */
+ 	public static function proration_validation_error_notice() {
+ 		?>
+-		<div class="notice notice-error">
++		<div class="notice notice-error is-dismissible">
+ 			<p><?php esc_html_e( 'Choose at least one product type to prorate under Billing date alignment.', 'digitalisimo-subscriptions' ); ?></p>
+ 		</div>
+ 		<?php
+@@ -422,7 +422,7 @@
+ 				'desc' => sprintf(
+ 					/* translators: %1$s: a "Learn more" documentation link. */
+ 					_x( 'Choose how the first charge is handled for subscription products with aligned billing dates. %1$s.', 'used in the general subscription options page', 'digitalisimo-subscriptions' ),
+-					\Digitalisimo\Subscriptions\Internal\Admin\Settings\Settings_Layout::learn_more_link( 'https://woocommerce.com/document/subscriptions/store-manager-guide/#billing-date-alignment' )
++					\Digitalisimo\Subscriptions\Internal\Admin\Settings\Settings_Layout::learn_more_link( '' )
+ 				),
+ 				'id'   => self::$setting_id_section_title,
+ 			),
+--- a/includes/core/deprecated/deprecation-handlers/class-wc-subscriptions-deprecation-handler.php
++++ b/includes/core/deprecated/deprecation-handlers/class-wc-subscriptions-deprecation-handler.php
+@@ -270,7 +270,7 @@
+ 			// translators: placeholder is Subscriptions version number.
+ 			echo sprintf( esc_html__( 'Warning! You are running version %s of DIGITALÍSIMO Suscripciones plugin code but your database has been upgraded to Subscriptions version 2.0. This will cause major problems on your store.', 'digitalisimo-subscriptions' ), esc_html( self::$version ) ) . '<br />';
+ 			// translators: opening/closing <a> tags - linked to ticket form.
+-			echo sprintf( esc_html__( 'Please upgrade the DIGITALÍSIMO Suscripciones plugin to version 2.0 or newer immediately. If you need assistance, after upgrading to Subscriptions v2.0, please %1$sopen a support ticket%2$s.', 'digitalisimo-subscriptions' ), '<a href="https://woocommerce.com/my-account/marketplace-ticket-form/">', '</a>' );
++			echo sprintf( esc_html__( 'Please upgrade the DIGITALÍSIMO Suscripciones plugin to version 2.0 or newer immediately. If you need assistance, after upgrading to Subscriptions v2.0, please %1$sopen a support ticket%2$s.', 'digitalisimo-subscriptions' ), '', '' );
+ 			echo '</div> ';
+ 		}
+ 	}
+--- a/includes/core/gateways/class-wc-subscriptions-core-payment-gateways.php
++++ b/includes/core/gateways/class-wc-subscriptions-core-payment-gateways.php
+@@ -22,8 +22,6 @@
+ 	public static function init() {
+ 		self::$is_displaying_mini_cart = false;
+ 
+-		add_action( 'init', array( get_called_class(), 'init_paypal' ), 5 ); // run before default priority 10 in case the site is using ALTERNATE_WP_CRON to avoid https://core.trac.wordpress.org/ticket/24160.
+-
+ 		add_filter( 'woocommerce_available_payment_gateways', array( get_called_class(), 'get_available_payment_gateways' ) );
+ 
+ 		add_filter( 'woocommerce_no_available_payment_methods_message', array( get_called_class(), 'no_available_payment_methods_message' ) );
+@@ -44,7 +42,7 @@
+ 	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v2.0
+ 	 */
+ 	public static function init_paypal() {
+-		WCS_PayPal::init();
++		// DIGITALÍSIMO: PayPal Standard y Reference Transactions no vienen en el plugin (docs/SUSCRIPCIONES.md, D5).
+ 	}
+ 
+ 	/**
+@@ -173,7 +171,7 @@
+ 		if ( WC_Subscriptions_Cart::cart_contains_subscription() && ! wcs_is_manual_renewal_enabled() ) {
+ 			if ( current_user_can( 'manage_woocommerce' ) ) {
+ 				// translators: 1-2: opening/closing tags - link to documentation.
+-				$no_gateways_message = sprintf( __( 'Sorry, it seems there are no available payment methods which support subscriptions. Please see %1$sEnabling Payment Gateways for Subscriptions%2$s if you require assistance.', 'digitalisimo-subscriptions' ), '<a href="https://woocommerce.com/document/subscriptions/payment-gateways/enabling-payment-gateways-for-subscriptions/">', '</a>' );
++				$no_gateways_message = sprintf( __( 'Sorry, it seems there are no available payment methods which support subscriptions. Please see %1$sEnabling Payment Gateways for Subscriptions%2$s if you require assistance.', 'digitalisimo-subscriptions' ), '', '' );
+ 			} else {
+ 				$no_gateways_message = __( 'Sorry, it seems there are no available payment methods which support subscriptions. Please contact us if you require assistance or wish to make alternate arrangements.', 'digitalisimo-subscriptions' );
+ 			}
+--- a/includes/core/privacy/class-wcs-privacy.php
++++ b/includes/core/privacy/class-wcs-privacy.php
+@@ -30,18 +30,9 @@
+ 	protected static $doing_user_inactivity_query = false;
+ 
+ 	/**
+-	 * Health Check privacy eraser.
+-	 *
+-	 * @var \Digitalisimo\Subscriptions\Internal\HealthCheck\PrivacyEraser
+-	 */
+-	protected $health_check_privacy_eraser;
+-
+-	/**
+ 	 * WCS_Privacy constructor.
+ 	 */
+ 	public function __construct() {
+-		$this->health_check_privacy_eraser = new \Digitalisimo\Subscriptions\Internal\HealthCheck\PrivacyEraser();
+-
+ 		if ( ! self::$background_process ) {
+ 			self::$background_process = new WCS_Privacy_Background_Updater();
+ 		}
+@@ -61,7 +52,6 @@
+ 		$this->add_exporter( 'woocommerce-subscriptions-data', __( 'Subscriptions Data', 'digitalisimo-subscriptions' ), array( 'WCS_Privacy_Exporters', 'subscription_data_exporter' ) );
+ 
+ 		// Prune Health Check candidate data when the customer's source subscription data is erased.
+-		$this->add_eraser( 'woocommerce-subscriptions-health-check-data', __( 'Subscriptions Health Check Data', 'digitalisimo-subscriptions' ), array( $this->health_check_privacy_eraser, 'erase_by_email' ) );
+ 		$this->add_eraser( 'woocommerce-subscriptions-data', __( 'Subscriptions Data', 'digitalisimo-subscriptions' ), array( 'WCS_Privacy_Erasers', 'subscription_data_eraser' ) );
+ 	}
+ 
+@@ -75,7 +65,6 @@
+ 		add_filter( 'woocommerce_subscription_bulk_actions', array( __CLASS__, 'add_privacy_bulk_action' ) );
+ 		add_action( 'load-edit.php', array( __CLASS__, 'process_bulk_action' ) );
+ 		add_action( 'woocommerce_remove_subscription_personal_data', array( 'WCS_Privacy_Erasers', 'remove_subscription_personal_data' ), 10, 2 );
+-		add_action( 'woocommerce_privacy_before_remove_subscription_personal_data', array( $this->health_check_privacy_eraser, 'erase_for_subscription' ) );
+ 		add_action( 'admin_notices', array( __CLASS__, 'bulk_admin_notices' ) );
+ 
+ 		add_filter( 'woocommerce_account_settings', array( __CLASS__, 'add_caveat_to_order_data_retention_settings' ) );
+@@ -118,9 +107,7 @@
+ 		'<h3>' . __( 'What we collect and store', 'digitalisimo-subscriptions' ) . '</h3>' .
+ 		'<p>' . __( 'For the purposes of processing recurring subscription payments, we store the customer\'s name, billing address, shipping address, email address, phone number and credit card/payment details.', 'digitalisimo-subscriptions' ) . '</p>' .
+ 		'<h3>' . __( 'What we share with others', 'digitalisimo-subscriptions' ) . '</h3>' .
+-		'<p>' . __( 'What personal information your store shares with external sources depends on which third-party payment processor plugins you are using to collect subscription payments. We recommend that you consult with their privacy policies to inform this section of your privacy policy.', 'digitalisimo-subscriptions' ) . '</p>' .
+-		// translators: placeholders are opening and closing link tags, linking to additional privacy policy documentation.
+-		'<p>' . sprintf( __( 'If you are using PayPal Standard or PayPal Reference transactions please see the %1$sPayPal Privacy Policy%2$s for more details.', 'digitalisimo-subscriptions' ), '<a href="https://www.paypal.com/us/webapps/mpp/ua/privacy-full">', '</a>' ) . '</p>';
++		'<p>' . __( 'What personal information your store shares with external sources depends on which third-party payment processor plugins you are using to collect subscription payments. We recommend that you consult with their privacy policies to inform this section of your privacy policy.', 'digitalisimo-subscriptions' ) . '</p>';
+ 	}
+ 
+ 	/**
+@@ -253,7 +240,7 @@
+ 		$changed = isset( $_REQUEST['changed'] ) ? absint( $_REQUEST['changed'] ) : 0;
+ 		// translators: %d: number of subscriptions affected.
+ 		$message = sprintf( _n( 'Removed personal data from %d subscription.', 'Removed personal data from %d subscriptions.', $changed, 'digitalisimo-subscriptions' ), number_format_i18n( $changed ) );
+-		echo '<div class="updated"><p>' . esc_html( $message ) . '</p></div>';
++		echo '<div class="updated is-dismissible"><p>' . esc_html( $message ) . '</p></div>';
+ 	}
+ 
+ 	/**
+--- a/includes/core/upgrades/class-wcs-plugin-upgrade-9-2-0.php
++++ b/includes/core/upgrades/class-wcs-plugin-upgrade-9-2-0.php
+@@ -15,148 +15,9 @@
+ class WCS_Plugin_Upgrade_9_2_0 {
+ 
+ 	/**
+-	 * The cron hook used to schedule batches of the gifting product migration.
+-	 *
+-	 * @var string
+-	 */
+-	private const GIFTING_CRON_HOOK = 'woocommerce_subscriptions_migrate_gifting_products';
+-
+-	/**
+-	 * The option name used to track the last product ID processed by the gifting migration.
+-	 *
+-	 * @var string
+-	 */
+-	private const GIFTING_TRACKING_OPTION = 'woocommerce_subscriptions_gifting_migration_last_product_id';
+-
+-	/**
+-	 * The option name used to store the total number of products the gifting migration will process.
+-	 *
+-	 * Doubles as the in-progress flag: it is set the moment the migration is scheduled and deleted when the
+-	 * final batch completes. See {@see self::is_gifting_migration_in_progress()}.
+-	 *
+-	 * @var string
+-	 */
+-	private const GIFTING_TOTAL_OPTION = 'woocommerce_subscriptions_gifting_migration_total';
+-
+-	/**
+-	 * The option name used to track how many products the gifting migration has processed so far.
+-	 *
+-	 * Used as the numerator for the admin progress notice.
+-	 *
+-	 * @var string
+-	 */
+-	private const GIFTING_MIGRATED_COUNT_OPTION = 'woocommerce_subscriptions_gifting_migration_migrated_count';
+-
+-	/**
+-	 * The option name used to count products the gifting migration could not write.
+-	 *
+-	 * Belongs to the run in flight: reset when a run starts, incremented as each failure happens. Mirrors
+-	 * {@see WCS_Upgrade_9_0_0}'s tally for the APFS migration, with one deliberate difference - a failure
+-	 * here does not hold the migration open. The run completes and the count is reported to the merchant
+-	 * instead, because the products that failed are exactly the ones needing a manual look or a bulk edit,
+-	 * and leaving the migration permanently unfinished would also leave every new product inheriting the
+-	 * storewide default.
+-	 *
+-	 * @var string
+-	 */
+-	private const GIFTING_FAILURE_COUNT_OPTION = 'woocommerce_subscriptions_gifting_migration_failures';
+-
+-	/**
+-	 * The option name holding the highest post ID the gifting migration will consider.
+-	 *
+-	 * Captured when the run is scheduled. Without a ceiling the candidate set grows as the run proceeds, so
+-	 * a product created after the upgrade but before the final batch would be swept up and have the legacy
+-	 * storewide default written onto it - the opposite of the rule that products created from 9.2.0 start
+-	 * with gifting off. It also keeps the progress denominator from measuring a moving target.
+-	 *
+-	 * @var string
+-	 */
+-	private const GIFTING_MAX_ID_OPTION = 'woocommerce_subscriptions_gifting_migration_max_id';
+-
+-	/**
+-	 * The option name used to flag that the gifting migration has finished.
+-	 *
+-	 * Set when the final batch completes and drives the dismissible completion notice. Deleted when the
+-	 * merchant dismisses that notice.
+-	 *
+-	 * @var string
+-	 */
+-	private const GIFTING_COMPLETE_OPTION = 'woocommerce_subscriptions_gifting_migration_complete';
+-
+-	/**
+-	 * The option name used to record that the storewide gifting default has been resolved for this store.
+-	 *
+-	 * This is what retires the read-time storewide fallback in
+-	 * {@see WC_Subscriptions_Product::is_gifting_enabled_for_product()}. "Has this store been settled?" is
+-	 * the question the resolver actually needs: unlike "is a migration running?", which reads false both
+-	 * before a run starts and after it ends, this is false only while the store's gifting values are still
+-	 * unresolved. So every way the migration can fail to run - the window before the 9.2.0 upgrade fires, a
+-	 * scheduling error, Action Scheduler being unavailable, a run that stalls partway - leaves the fallback
+-	 * in place rather than silently switching gifting off storewide.
+-	 *
+-	 * Lifecycle: set when the migration finishes, or immediately when there is nothing to migrate. It is
+-	 * **not** write-once. Scheduling a run clears it again (see {@see self::maybe_schedule_gifting_migration()}),
+-	 * so a store recovering from a skip re-applies the fallback for the duration of that run and is settled
+-	 * again when it completes. Ordinary upgrades never hit that path - the option is absent to begin with -
+-	 * but code reasoning about this flag must not assume it can only ever go false to true.
+-	 *
+-	 * Autoloaded, unlike the progress options: it is read on storefront paths through
+-	 * {@see WCSG_Product::is_giftable()}, whereas the progress options are written every batch and read only
+-	 * by the admin notice.
+-	 *
+-	 * @var string
+-	 */
+-	private const GIFTING_SETTLED_OPTION = 'woocommerce_subscriptions_gifting_migration_settled';
+-
+-	/**
+-	 * The number of products the gifting migration processes per batch.
+-	 *
+-	 * @var int
+-	 */
+-	private static $gifting_batch_size = 50;
+-
+-	/**
+-	 * Initialize hooks for the upgrade class.
+-	 *
+-	 * @since 9.2.0
++	 * DIGITALÍSIMO: sin la tabla de Descargas ni la migración de Regalos (no vienen en el plugin).
+ 	 */
+ 	public static function init() {
+-		add_action( self::GIFTING_CRON_HOOK, array( __CLASS__, 'migrate_gifting_products_batch' ) );
+-		add_action( 'admin_notices', array( __CLASS__, 'display_gifting_migration_notice' ) );
+-	}
+-
+-	/**
+-	 * Ensure the subscription downloads mapping table exists.
+-	 *
+-	 * The table was previously only created on plugin activation, so stores that
+-	 * updated from a pre-8.1.0 version without deactivating and reactivating never
+-	 * got it, and enabling the downloadable file sharing setting failed silently.
+-	 * The table is created unconditionally (whether or not the feature is enabled)
+-	 * to keep the repair simple; an unused empty table is an accepted trade-off.
+-	 *
+-	 * @since 9.2.0
+-	 */
+-	public static function maybe_create_subscription_downloads_table() {
+-
+-		WCS_Upgrade_Logger::add( 'Ensuring the subscription downloads table exists...' );
+-
+-		// The standalone WooCommerce Subscription Downloads plugin bundles its own
+-		// WC_Subscription_Downloads_Install class without ensure_table_exists(). That class is
+-		// only included during the standalone plugin's activation request, but guard against it
+-		// being the loaded one to avoid a fatal; on every other request this check autoloads
+-		// the class bundled with Subscriptions and passes.
+-		if ( ! method_exists( 'WC_Subscription_Downloads_Install', 'ensure_table_exists' ) ) {
+-			WCS_Upgrade_Logger::add( 'The standalone Subscription Downloads plugin install class is loaded, skipping...' );
+-			return;
+-		}
+-
+-		$table_exists = WC_Subscription_Downloads_Install::ensure_table_exists();
+-
+-		if ( $table_exists ) {
+-			WCS_Upgrade_Logger::add( 'Subscription downloads table verified present.' );
+-		} else {
+-			WCS_Upgrade_Logger::add( 'WARNING: subscription downloads table is still missing after dbDelta. Check the DB user can CREATE tables.' );
+-		}
+ 	}
+ 
+ 	/**
+@@ -235,594 +96,4 @@
+ 
+ 		WCS_Upgrade_Logger::add( 'Stored "Upgrade or Downgrade" as the switch button text: the store had no saved value and was showing that pre-9.2.0 default, which 9.2.0 changed to "Switch" for unsaved values. Change the label under WooCommerce > Settings > Subscriptions.' );
+ 	}
+-
+-	/**
+-	 * Schedule the gifting product migration, if the store has a storewide default to materialize.
+-	 *
+-	 * The 9.2.0 redesign removes the "enabled/disabled for all products" storewide default and the per-product
+-	 * "use global setting" indirection along with it. Products that were following that indirection have to end
+-	 * up carrying the value they effectively had, or an upgrade would silently change their giftability.
+-	 *
+-	 * Only an "enabled for all products" store has anything to materialize: everywhere else a product without an
+-	 * explicit value already resolves to gifting off, which is what it resolves to after the migration too. When
+-	 * there is nothing to migrate the in-progress flag is never set, so the read-time fallback in
+-	 * {@see WC_Subscriptions_Product::is_gifting_enabled_for_product()} resolves to false straight away.
+-	 *
+-	 * @since 9.2.0
+-	 */
+-	public static function maybe_schedule_gifting_migration() {
+-		// Both skips below are deliberate, so they settle the store: there is nothing to materialize, and the
+-		// storewide fallback should retire just as it does after a completed run. Without this a skipped store
+-		// would keep inheriting the storewide default forever, which is the pre-redesign behaviour rather than
+-		// the one migration.md §3b decided on.
+-		if ( ! self::is_gifting_enabled() ) {
+-			WCS_Upgrade_Logger::add( 'Gifting is not enabled. Skipping the gifting product migration.' );
+-			self::settle_gifting_migration();
+-			return;
+-		}
+-
+-		if ( ! self::is_gifting_enabled_for_all_products() ) {
+-			WCS_Upgrade_Logger::add( 'Gifting is not enabled for all products. Skipping the gifting product migration.' );
+-			self::settle_gifting_migration();
+-			return;
+-		}
+-
+-		// Guard against re-scheduling a migration that is already running. `0` is a valid "started, total not
+-		// yet counted" value, so check for the option's absence rather than for a falsy value.
+-		$total = get_option( self::GIFTING_TOTAL_OPTION, false );
+-
+-		if ( false !== $total ) {
+-			WCS_Upgrade_Logger::add( 'The gifting product migration is already in progress. Skipping.' );
+-			return;
+-		}
+-
+-		// The ceiling survives a completed run, so its presence is also the record that a run has happened on
+-		// this store at all - the progress options are all cleared at completion, leaving nothing else to tell
+-		// a finished store from one that was skipped at upgrade time. Both look settled with no total.
+-		$is_first_run = ( (int) get_option( self::GIFTING_MAX_ID_OPTION, 0 ) ) < 1;
+-
+-		// Unique: the total-option guard above is check-then-act, so two requests racing through this routine
+-		// before the stored plugin version is bumped (two admin tabs, or admin vs. cron/REST/CLI) could both
+-		// pass it. The unique flag is the real claim - Action Scheduler enforces it as one atomic conditional
+-		// INSERT, so exactly one racer gets a non-zero action id, and every state write below runs only for
+-		// that winner. A stalled loser therefore cannot rewind a live run's cursor or counters. The batch
+-		// handler's own reschedule must NOT pass unique: it blocks on a running action too, and the current
+-		// action is still running when the next one is scheduled.
+-		$action_id = as_schedule_single_action( time() + 5, self::GIFTING_CRON_HOOK, array(), '', true );
+-
+-		if ( ! $action_id ) {
+-			// Action Scheduler returns 0 when it is not initialised, when `pre_as_schedule_single_action` lets
+-			// a plugin short-circuit it, or when a concurrent request already scheduled the action (the unique
+-			// flag above). No migration state was written by this request, so nothing claims to be in progress
+-			// and product gifting keeps resolving exactly as before this call - this log is where support
+-			// looks first, so it must not claim this request scheduled or started anything.
+-			WCS_Upgrade_Logger::add( 'WARNING: did not schedule the first gifting product migration batch - Action Scheduler unavailable, short-circuited, or a concurrent request already scheduled it. This request recorded no migration state; unless a batch was scheduled elsewhere, re-run the scheduler once Action Scheduler is available.' );
+-			return;
+-		}
+-
+-		// State writes below belong to the winner of the unique INSERT above; the batch is five seconds out,
+-		// leaving ample headroom before it reads any of them.
+-		if ( $is_first_run ) {
+-			// First run here. Freeze the candidate set - a cheap PRIMARY lookup, and any product created from
+-			// now on has a higher ID, so it is excluded by construction rather than by inspecting its meta.
+-			global $wpdb;
+-			update_option( self::GIFTING_MAX_ID_OPTION, (int) $wpdb->get_var( "SELECT MAX(ID) FROM {$wpdb->posts}" ), 'no' );
+-
+-			// A run is starting on a store whose gifting values are not resolved yet, so it is no longer
+-			// settled: the storewide fallback has to cover the run. This is the recovery path for a store that
+-			// was skipped at upgrade time and settled then.
+-			delete_option( self::GIFTING_SETTLED_OPTION );
+-		}
+-
+-		// Re-running after a completed migration deliberately keeps both the original ceiling and the settled
+-		// flag. Re-capturing the ceiling would pull in every product created since - products that correctly
+-		// carry no gifting value under the new rule - and write the legacy storewide default onto them
+-		// permanently. Un-settling would hand those same products the fallback for the duration of the run.
+-		// Neither is what a re-run is for: it exists to finish products the first run left behind, and those
+-		// are all below the original ceiling.
+-
+-		// Mark the migration as started. The total is left at the `0` "pending" sentinel and counted on the
+-		// first batch instead, keeping the full-catalog count query off the synchronous upgrade request.
+-		update_option( self::GIFTING_TOTAL_OPTION, 0, 'no' );
+-		update_option( self::GIFTING_MIGRATED_COUNT_OPTION, 0, 'no' );
+-		delete_option( self::GIFTING_TRACKING_OPTION );
+-		delete_option( self::GIFTING_FAILURE_COUNT_OPTION );
+-
+-		WCS_Upgrade_Logger::add( 'Scheduled the first gifting product migration batch.' );
+-	}
+-
+-	/**
+-	 * Whether the gifting product migration is currently in progress.
+-	 *
+-	 * True from the moment the migration is scheduled (the total option is set) until the final batch
+-	 * completes and deletes it. False on a store where the migration was never needed.
+-	 *
+-	 * @since 9.2.0
+-	 *
+-	 * @return bool
+-	 */
+-	public static function is_gifting_migration_in_progress() {
+-		return false !== get_option( self::GIFTING_TOTAL_OPTION, false );
+-	}
+-
+-	/**
+-	 * Whether the storewide gifting default has been resolved for this store.
+-	 *
+-	 * Drives the read-time fallback: until this is true, a product with no explicit gifting value still
+-	 * inherits the storewide default, exactly as it did before 9.2.0.
+-	 *
+-	 * @since 9.2.0
+-	 *
+-	 * @return bool
+-	 */
+-	public static function has_gifting_migration_settled() {
+-		return 'yes' === get_option( self::GIFTING_SETTLED_OPTION, 'no' );
+-	}
+-
+-	/**
+-	 * Record that the storewide gifting default has been resolved for this store.
+-	 *
+-	 * Autoloaded because the resolver reads it on storefront requests. Written with `update_option()` rather
+-	 * than `add_option()` so re-settling an already-settled store is a harmless no-op.
+-	 *
+-	 * @since 9.2.0
+-	 */
+-	private static function settle_gifting_migration() {
+-		update_option( self::GIFTING_SETTLED_OPTION, 'yes', 'yes' );
+-	}
+-
+-	/**
+-	 * Process a batch of products for the gifting migration.
+-	 *
+-	 * Writes the storewide default being migrated ("enabled") onto every giftable product that does not
+-	 * already carry an explicit value. The value is materialized into `_subscription_gifting` itself rather
+-	 * than a parallel field, so a store that downgrades reads it back unchanged.
+-	 *
+-	 * @since 9.2.0
+-	 */
+-	public static function migrate_gifting_products_batch() {
+-		// A stray action firing after the run finished must not restart it: that would re-enable the read-time
+-		// storewide fallback on a store that has already resolved every product.
+-		if ( ! self::is_gifting_migration_in_progress() ) {
+-			WCS_Upgrade_Logger::add( 'No gifting product migration is running. Skipping the batch.' );
+-			return;
+-		}
+-
+-		$last_product_id = (int) get_option( self::GIFTING_TRACKING_OPTION, 0 );
+-		$total           = (int) get_option( self::GIFTING_TOTAL_OPTION, 0 );
+-
+-		// Capture the fixed denominator for the progress notice on the first batch. On the first run the total
+-		// option is still the `0` "pending" sentinel.
+-		if ( 0 === $last_product_id && 0 === $total ) {
+-			$count = self::count_gifting_products_to_migrate();
+-
+-			if ( null === $count ) {
+-				self::pause_gifting_migration_batch( 'count the products to migrate', $last_product_id );
+-				return;
+-			}
+-
+-			update_option( self::GIFTING_TOTAL_OPTION, $count, 'no' );
+-		}
+-
+-		$product_ids = self::get_gifting_products_to_migrate( $last_product_id );
+-
+-		if ( null === $product_ids ) {
+-			self::pause_gifting_migration_batch( 'fetch the next batch of products', $last_product_id );
+-			return;
+-		}
+-
+-		$migrated_count = (int) get_option( self::GIFTING_MIGRATED_COUNT_OPTION, 0 );
+-		$failure_count  = (int) get_option( self::GIFTING_FAILURE_COUNT_OPTION, 0 );
+-		$written_count  = 0;
+-		$skipped_count  = 0;
+-		$batch_failures = 0;
+-
+-		foreach ( $product_ids as $product_id ) {
+-			$failed = false;
+-
+-			try {
+-				$product = wc_get_product( $product_id );
+-
+-				if ( ! $product ) {
+-					// Counts as a failure, not a skip: the row matched the candidate query, so something is
+-					// there, but it could not be instantiated - corrupt data, or a product type whose plugin is
+-					// inactive, which is how a bundle or composite behaves when its extension is switched off.
+-					// Its giftability was never evaluated, so the merchant needs it in the reported count.
+-					$failed = true;
+-
+-					WCS_Upgrade_Logger::add( sprintf( 'Product %d could not be loaded. Skipping gifting migration for it.', $product_id ) );
+-				} elseif ( self::is_product_giftable_eligible( $product ) ) {
+-					// A direct meta write, not `$product->save()`: a full CRUD save fires
+-					// `woocommerce_update_product` per product, which WooCommerce maps to the `product.updated`
+-					// webhook topic and Jetpack Sync / lookup-table / indexer listeners consume - one delivery
+-					// per giftable product, catalogue-wide, on top of the batch chain itself. The variation
+-					// save and the bulk edit's variation leg write this meta the same direct way; the
+-					// product-level bulk edit stays on the full CRUD save because its selection is
+-					// merchant-bounded, unlike this catalogue-wide sweep.
+-					update_post_meta( $product_id, '_subscription_gifting', 'enabled' );
+-					++$written_count;
+-				} else {
+-					// A product that cannot be gifted never inherited the storewide default, so leaving it
+-					// without an explicit value keeps it resolving to gifting off, exactly as it does today.
+-					// Counted rather than logged per product: the candidate query matches every product and
+-					// variation without an explicit value, so on a catalogue of any size this is the common
+-					// case and a line each would bury the failures that matter.
+-					++$skipped_count;
+-				}
+-			} catch ( Throwable $e ) {
+-				// Throwable, not Exception: the meta write fires WordPress's meta hooks (added_post_meta /
+-				// updated_post_meta), and `wc_get_product()` resolves the class through the
+-				// `woocommerce_product_class` filter - a strictly-typed third-party callback on either can
+-				// raise a TypeError. That is an
+-				// Error, it would escape an Exception-only catch, and because the cursor below would never
+-				// advance the whole run would stop on that one product with no way to restart it.
+-				$failed = true;
+-
+-				WCS_Upgrade_Logger::add( sprintf( 'Error migrating gifting for product %d: %s. Continuing with next product.', $product_id, $e->getMessage() ) );
+-			}
+-
+-			// The cursor always advances, past failures included, so a bad product cannot stall the run.
+-			update_option( self::GIFTING_TRACKING_OPTION, $product_id, 'no' );
+-			update_option( self::GIFTING_MIGRATED_COUNT_OPTION, ++$migrated_count, 'no' );
+-
+-			if ( $failed ) {
+-				update_option( self::GIFTING_FAILURE_COUNT_OPTION, ++$failure_count, 'no' );
+-				++$batch_failures;
+-			}
+-		}
+-
+-		if ( count( $product_ids ) === self::$gifting_batch_size ) {
+-			WCS_Upgrade_Logger::add( sprintf( 'Gifting migration batch complete. %d of %d products enabled, %d not giftable, %d failed. Scheduling next batch.', $written_count, count( $product_ids ), $skipped_count, $batch_failures ) );
+-
+-			// Due immediately rather than a minute out: the chain only ever has one action pending, so it takes
+-			// a single slot per queue pass and cannot crowd out time-critical renewal actions no matter how
+-			// large the catalogue. A fixed delay just adds idle time - at 50 products a minute a six-figure
+-			// catalogue would sit under the progress notice for more than a day.
+-			$next_batch_id = as_schedule_single_action( time(), self::GIFTING_CRON_HOOK );
+-
+-			if ( ! $next_batch_id ) {
+-				WCS_Upgrade_Logger::add( 'WARNING: could not schedule the next gifting product migration batch. The run is paused at the cursor above, with the storewide default still applying.' );
+-			}
+-
+-			return;
+-		}
+-
+-		WCS_Upgrade_Logger::add( sprintf( 'Gifting product migration complete. Final batch: %d of %d products enabled, %d not giftable, %d failed.', $written_count, count( $product_ids ), $skipped_count, $batch_failures ) );
+-
+-		if ( $failure_count > 0 ) {
+-			// The run still completes. Holding it open would keep the storewide fallback alive for every new
+-			// product too, which is a broader change than the failures warrant; the merchant is told the count
+-			// instead so the affected products can be checked and fixed with the gifting bulk edit.
+-			WCS_Upgrade_Logger::add( sprintf( 'Gifting product migration finished with %d failure(s). Each is logged above with its product ID; those products keep no explicit gifting value.', $failure_count ) );
+-		}
+-
+-		// Migration finished. Settling the store is what retires the read-time storewide fallback, so products
+-		// without an explicit value resolve to gifting off from here on.
+-		self::settle_gifting_migration();
+-
+-		// Clearing the total is still load-bearing, for the notice rather than for the read rule: the progress
+-		// notice renders while it holds a count, so leaving it would pin the store at "12 of 40 migrated" and
+-		// the completion notice would never appear. It also closes the run to `is_gifting_migration_in_progress()`,
+-		// which is what makes a stray action arriving later return early instead of recounting.
+-		delete_option( self::GIFTING_TOTAL_OPTION );
+-
+-		// Housekeeping. Nothing reads these once the run is over; they are removed so a finished migration does
+-		// not leave rows behind on every store.
+-		delete_option( self::GIFTING_TRACKING_OPTION );
+-		delete_option( self::GIFTING_MIGRATED_COUNT_OPTION );
+-
+-		// The ceiling is deliberately kept. It is what a later re-run reuses instead of capturing a new one,
+-		// and its presence is how {@see self::maybe_schedule_gifting_migration()} tells a completed store from
+-		// one that was skipped at upgrade time.
+-
+-		// The failure tally deliberately survives: the completion notice reports it, and dismissing that
+-		// notice is what clears it.
+-
+-		// Report completion when the run actually walked something, so a store with an empty catalogue stays
+-		// silent. Note this counts products *processed*, not written: a catalogue with no giftable products in
+-		// it still reports completion. That is deliberate for now - the notice says the migration finished, not
+-		// that anything changed. Gating on a written count would need one, since $written_count is per batch,
+-		// and that only becomes worth adding if the notice is ever asked to report how many products it
+-		// updated.
+-		if ( $migrated_count > 0 ) {
+-			update_option( self::GIFTING_COMPLETE_OPTION, 'yes', 'no' );
+-		}
+-	}
+-
+-	/**
+-	 * Log a database failure and leave the gifting migration run open at its current cursor.
+-	 *
+-	 * A failed query returns the same empty result as a finished catalogue, so without this path a transient
+-	 * database failure mid-run would read as end-of-data and settle the store - permanently switching gifting
+-	 * off for every product the run never reached. Pausing deliberately writes nothing: the failing connection
+-	 * makes any database write just as unreliable, and the run being open is by itself what keeps the
+-	 * storewide fallback applying and the progress notice visible. The log - file-based, so it survives the
+-	 * database failure - carries what support needs: the error, the cursor the run stopped at, and how to
+-	 * resume it.
+-	 *
+-	 * @since 9.2.0
+-	 *
+-	 * @param string $failed_step     Which query failed, for the log line.
+-	 * @param int    $last_product_id The cursor the run is paused at.
+-	 */
+-	private static function pause_gifting_migration_batch( $failed_step, $last_product_id ) {
+-		global $wpdb;
+-
+-		WCS_Upgrade_Logger::add(
+-			sprintf(
+-				'ERROR: the gifting product migration could not %1$s: %2$s. Pausing the run at product ID cursor %3$d. The store stays unsettled, so the storewide gifting default keeps applying and the progress notice remains. To resume from the cursor once the database is healthy, schedule a new "%4$s" action.',
+-				$failed_step,
+-				'' !== $wpdb->last_error ? $wpdb->last_error : 'unknown database error',
+-				$last_product_id,
+-				self::GIFTING_CRON_HOOK
+-			)
+-		);
+-	}
+-
+-	/**
+-	 * Display an admin notice reporting the gifting migration status.
+-	 *
+-	 * Four states. While a run is open it shows a progress notice, in one of two forms: "preparing" before
+-	 * the first batch has counted the catalogue, and a counted "X of Y" once it has. Once the final batch
+-	 * completes it shows a dismissible "finished" notice, which reports the failure count when the run
+-	 * recorded any. Dismissing clears the completion flag and the tally.
+-	 *
+-	 * @since 9.2.0
+-	 */
+-	public static function display_gifting_migration_notice() {
+-		if ( ! current_user_can( 'activate_plugins' ) ) {
+-			return;
+-		}
+-
+-		// Handle dismissal of the completion notice.
+-		if ( isset( $_GET['_wcsnonce'], $_GET['woocommerce_subscriptions_dismiss_gifting_migration_notice'] ) // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+-			&& wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['_wcsnonce'] ) ), 'woocommerce_subscriptions_dismiss_gifting_migration_notice' ) ) {
+-			delete_option( self::GIFTING_COMPLETE_OPTION );
+-			delete_option( self::GIFTING_FAILURE_COUNT_OPTION );
+-			return;
+-		}
+-
+-		// Gate on the run being open rather than on the total being positive. The total is written as a `0`
+-		// sentinel when the run is scheduled and only replaced with the real count by the first batch, so a
+-		// positive-total check shows nothing at all in between - and if Action Scheduler never gets to that
+-		// first batch, nothing ever. The store is unsettled for that whole time, so the merchant should see it.
+-		if ( self::is_gifting_migration_in_progress() ) {
+-			$total  = (int) get_option( self::GIFTING_TOTAL_OPTION, 0 );
+-			$notice = new WCS_Admin_Notice( 'notice notice-info' );
+-
+-			if ( $total < 1 ) {
+-				// Scheduled, not yet counted. No denominator to report, and dividing by it would fatal.
+-				$notice->set_simple_content(
+-					__( 'DIGITALÍSIMO Suscripciones is preparing to migrate your existing product data. This runs in the background — please don\'t downgrade Subscriptions until it finishes.', 'digitalisimo-subscriptions' )
+-				);
+-				$notice->display();
+-				return;
+-			}
+-
+-			$migrated = min( (int) get_option( self::GIFTING_MIGRATED_COUNT_OPTION, 0 ), $total );
+-			$percent  = (int) floor( ( $migrated / $total ) * 100 );
+-
+-			$notice->set_simple_content(
+-				sprintf(
+-					/* translators: 1: number of products migrated, 2: total number of products, 3: percentage complete. */
+-					__( 'DIGITALÍSIMO Suscripciones is migrating your existing product data. %1$s of %2$s products migrated (%3$d%%). This runs in the background — please don\'t downgrade Subscriptions until it finishes.', 'digitalisimo-subscriptions' ),
+-					number_format_i18n( $migrated ),
+-					number_format_i18n( $total ),
+-					$percent
+-				)
+-			);
+-			$notice->display();
+-			return;
+-		}
+-
+-		// Migration finished - show a dismissible completion notice.
+-		if ( 'yes' !== get_option( self::GIFTING_COMPLETE_OPTION ) ) {
+-			return;
+-		}
+-
+-		$dismiss_url   = wp_nonce_url( add_query_arg( 'woocommerce_subscriptions_dismiss_gifting_migration_notice', '1' ), 'woocommerce_subscriptions_dismiss_gifting_migration_notice', '_wcsnonce' );
+-		$failure_count = (int) get_option( self::GIFTING_FAILURE_COUNT_OPTION, 0 );
+-
+-		if ( $failure_count > 0 ) {
+-			// Those products kept whatever gifting value they had when the write failed, which may not be the one
+-			// the migration intended. Naming the count and linking the log is what lets the merchant check them,
+-			// since the per-product detail only exists there.
+-			$log_url = admin_url( 'admin.php?page=wc-status&tab=logs&source=' . WCS_Upgrade_Logger::$handle );
+-
+-			$notice = new WCS_Admin_Notice( 'notice notice-warning is-dismissible', array(), $dismiss_url );
+-			$notice->set_simple_content(
+-				sprintf(
+-					/* translators: 1: number of products that could not be migrated, 2: opening link tag to the migration logs, 3: closing link tag. */
+-					_n(
+-						'DIGITALÍSIMO Suscripciones has finished migrating your existing product data. %1$s product could not be migrated. Please update this product manually. %2$sReview logs%3$s',
+-						'DIGITALÍSIMO Suscripciones has finished migrating your existing product data. %1$s products could not be migrated. Please update these products manually. %2$sReview logs%3$s',
+-						$failure_count,
+-						'digitalisimo-subscriptions'
+-					),
+-					number_format_i18n( $failure_count ),
+-					'<a href="' . esc_url( $log_url ) . '">',
+-					'</a>'
+-				)
+-			);
+-			$notice->display();
+-			return;
+-		}
+-
+-		$notice = new WCS_Admin_Notice( 'notice notice-success is-dismissible', array(), $dismiss_url );
+-		$notice->set_simple_content( __( 'DIGITALÍSIMO Suscripciones has finished migrating your existing product data.', 'digitalisimo-subscriptions' ) );
+-		$notice->display();
+-	}
+-
+-	/**
+-	 * Get the next batch of product IDs to consider for the gifting migration.
+-	 *
+-	 * Products carrying an explicit `enabled`/`disabled` value are excluded: they already express a choice, and
+-	 * anything else stored there is not one, so it is migrated like an unset value. Variations are still
+-	 * selected by the query, but only variable subscription variations are migrated - every other variation
+-	 * resolves gifting through its parent and is skipped per product by
+-	 * {@see self::is_product_giftable_eligible()}.
+-	 *
+-	 * Whether each candidate can actually be gifted depends on its subscription plans, which cannot be resolved
+-	 * in SQL, so that check happens per product in {@see self::is_product_giftable_eligible()}.
+-	 *
+-	 * @since 9.2.0
+-	 *
+-	 * @param int $last_product_id The last product ID that was processed.
+-	 * @return int[]|null Array of product IDs, or null when the query failed and no answer exists.
+-	 */
+-	private static function get_gifting_products_to_migrate( $last_product_id ) {
+-		global $wpdb;
+-
+-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+-		$product_ids = $wpdb->get_col(
+-			$wpdb->prepare(
+-				"SELECT p.ID
+-				FROM {$wpdb->posts} p
+-				WHERE p.post_type IN ( 'product', 'product_variation' )
+-				AND p.post_status != 'auto-draft'
+-				AND p.ID > %d
+-				AND p.ID <= %d
+-				AND NOT EXISTS (
+-					SELECT 1 FROM {$wpdb->postmeta} pm
+-					WHERE pm.post_id = p.ID
+-					AND pm.meta_key = '_subscription_gifting'
+-					AND pm.meta_value IN ( 'enabled', 'disabled' )
+-				)
+-				ORDER BY p.ID ASC
+-				LIMIT %d",
+-				$last_product_id,
+-				self::get_gifting_migration_max_id(),
+-				self::$gifting_batch_size
+-			)
+-		);
+-		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+-
+-		// A failed query returns the same empty array as a finished catalogue. The caller must be able to
+-		// tell them apart - treating a failure as end-of-data would settle the store as a false success.
+-		if ( '' !== $wpdb->last_error ) {
+-			return null;
+-		}
+-
+-		return array_map( 'absint', $product_ids );
+-	}
+-
+-	/**
+-	 * Count the products the gifting migration will process.
+-	 *
+-	 * Mirrors the criteria used by {@see self::get_gifting_products_to_migrate()} (minus the ID cursor and batch
+-	 * limit) so the progress notice's denominator matches what the batches iterate over. Captured once at the
+-	 * start of the run because the candidate set shrinks as products gain an explicit value.
+-	 *
+-	 * @since 9.2.0
+-	 *
+-	 * @return int|null The count, or null when the query failed and no answer exists.
+-	 */
+-	private static function count_gifting_products_to_migrate() {
+-		global $wpdb;
+-
+-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+-		$count = $wpdb->get_var(
+-			$wpdb->prepare(
+-				"SELECT COUNT(p.ID)
+-				FROM {$wpdb->posts} p
+-				WHERE p.post_type IN ( 'product', 'product_variation' )
+-				AND p.post_status != 'auto-draft'
+-				AND p.ID <= %d
+-				AND NOT EXISTS (
+-					SELECT 1 FROM {$wpdb->postmeta} pm
+-					WHERE pm.post_id = p.ID
+-					AND pm.meta_key = '_subscription_gifting'
+-					AND pm.meta_value IN ( 'enabled', 'disabled' )
+-				)",
+-				self::get_gifting_migration_max_id()
+-			)
+-		);
+-		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+-
+-		// A failed query and an empty catalogue both come back as a falsy value; only the former must pause
+-		// the run instead of being stored as the progress denominator.
+-		if ( '' !== $wpdb->last_error ) {
+-			return null;
+-		}
+-
+-		return (int) $count;
+-	}
+-
+-	/**
+-	 * The highest post ID this run will consider.
+-	 *
+-	 * Falls back to PHP_INT_MAX rather than 0 if the option is somehow missing: an absent ceiling migrates
+-	 * more than intended, while a zero ceiling would silently match nothing and report the run complete.
+-	 *
+-	 * @since 9.2.0
+-	 *
+-	 * @return int
+-	 */
+-	private static function get_gifting_migration_max_id() {
+-		$max_id = (int) get_option( self::GIFTING_MAX_ID_OPTION, 0 );
+-
+-		return $max_id > 0 ? $max_id : PHP_INT_MAX;
+-	}
+-
+-	/**
+-	 * Whether a product is one the gifting feature can apply to.
+-	 *
+-	 * Mirrors the eligibility half of {@see WCSG_Product::is_giftable()}: subscription product types, plus
+-	 * products purchasable through a subscription plan. Only these ever consulted the storewide default, so
+-	 * only these have a value to materialize.
+-	 *
+-	 * @since 9.2.0
+-	 *
+-	 * @param WC_Product $product The product to check.
+-	 * @return bool
+-	 */
+-	private static function is_product_giftable_eligible( $product ) {
+-		if ( WC_Subscriptions_Product::is_subscription( $product ) ) {
+-			return true;
+-		}
+-
+-		// Only variable subscription variations carry a per-variation gifting value, and those are subscription
+-		// types ('subscription_variation') caught above. A plain variation resolves gifting through its
+-		// parent, so the migration must write the parent row and leave the variation alone - a stamped
+-		// variation row would be dead data at best, and would shadow the parent's setting on stores running
+-		// code that read variation meta directly. The exact-type comparison is deliberate: get_parent_id()
+-		// alone is not a variation test (core stores post_parent for every product type, and a plan product
+-		// with a stray post_parent must stay eligible on its own), and is_type( 'variation' ) is aliased by
+-		// WC_Product_Subscription_Variation to answer true as well. Mirrors
+-		// WC_Subscriptions_Product::is_gifting_enabled_for_product(); change both together.
+-		if ( 'variation' === $product->get_type() ) {
+-			return false;
+-		}
+-
+-		// The standalone Gifting extension ships its own WCSG_Product without the subscription plans check.
+-		if ( ! method_exists( 'WCSG_Product', 'product_has_subscription_plans' ) ) {
+-			return false;
+-		}
+-
+-		return WCSG_Product::product_has_subscription_plans( $product );
+-	}
+-
+-	/**
+-	 * Whether the gifting feature is enabled storewide.
+-	 *
+-	 * The standalone Gifting extension can provide an older WCSG_Admin without the integrated feature API.
+-	 *
+-	 * @since 9.2.0
+-	 *
+-	 * @return bool
+-	 */
+-	private static function is_gifting_enabled() {
+-		return method_exists( 'WCSG_Admin', 'is_gifting_enabled' ) && WCSG_Admin::is_gifting_enabled();
+-	}
+-
+-	/**
+-	 * Whether the legacy storewide default enables gifting for all products.
+-	 *
+-	 * @since 9.2.0
+-	 *
+-	 * @return bool
+-	 */
+-	private static function is_gifting_enabled_for_all_products() {
+-		return method_exists( 'WCSG_Admin', 'is_gifting_enabled_for_all_products' ) && WCSG_Admin::is_gifting_enabled_for_all_products();
+-	}
+ }
+--- a/includes/core/upgrades/class-wc-subscriptions-upgrader.php
++++ b/includes/core/upgrades/class-wc-subscriptions-upgrader.php
+@@ -19,19 +19,29 @@
+  * @version     1.0.0 - Migrated from WooCommerce Subscriptions v2.0.0
+  * @since       1.0.0 - Migrated from WooCommerce Subscriptions v1.2
+  * @since       7.7.0 Added support for upgrades based on the plugin version number, as opposed to the core library version number.
++ *
++ * DIGITALÍSIMO: sólo quedan la instalación nueva y las rutinas de 9.0.0 y 9.2.0. Un sitio que trae datos de
++ * WooCommerce Subscriptions anterior a 9.0 debe actualizar primero el original (docs/SUSCRIPCIONES.md, 1.5): las
++ * actualizaciones de datos anteriores no vienen en este plugin.
+  */
+ class WC_Subscriptions_Upgrader {
+ 	/**
++	 * DIGITALÍSIMO: hasta qué versión corrieron aquí las rutinas (aparte de wcs_plugin_version, que es un dato compartido
++	 * con el original y sólo sube hasta donde las rutinas corrieron enteras).
++	 */
++	const UPGRADED_OPTION = 'digitalisimo_subscriptions_wcs_upgraded';
++
++	/**
+ 	 * @var   string The database-persisted version number of the Subscriptions Core framework. Retained to support historic migrations.
+ 	 * @since 7.7.0
+ 	 */
+-	private static string $stored_core_library_version;
++	private static string $stored_core_library_version = '0';
+ 
+ 	/**
+ 	 * @var   string The database-persisted version number of WooCommerce Subscriptions.
+ 	 * @since 7.7.0
+ 	 */
+-	private static string $stored_plugin_version;
++	private static string $stored_plugin_version = '0';
+ 
+ 	/**
+ 	 * Indicates if plugin upgrade routines should potentially be triggered.
+@@ -42,12 +52,12 @@
+ 	private static bool $plugin_upgrades_may_be_needed = false;
+ 
+ 	/**
+-	 * @var string The minimum supported version that this class can upgrade from.
++	 * @var string The minimum plugin version whose data this plugin can upgrade (DIGITALÍSIMO: 9.0).
+ 	 */
+-	private static $minimum_supported_version = '3.0';
++	private static $minimum_supported_version = '9.0.0';
+ 
+ 	/**
+-	 * Indicates if core library upgrade routines should potentially be triggered.
++	 * Indicates if core library upgrades are needed (only the first install, in this plugin).
+ 	 *
+ 	 * @var   bool
+ 	 * @since 7.7.0
+@@ -55,22 +65,12 @@
+ 	private static bool $core_library_upgrades_may_be_needed = false;
+ 
+ 	/**
+-	 * @var array An array of WCS_Background_Updater objects used to run upgrade scripts in the background.
+-	 */
+-	protected static $background_updaters = array();
+-
+-
+-	/**
+ 	 * Deprecated variables.
+ 	 *
+ 	 * @deprecated subscriptions-core 7.7.0
+ 	 */
+ 	public static $is_wc_version_2 = false;
+ 	public static $updated_to_wc_2_0;
+-	private static $upgrade_limit_subscriptions;
+-	private static $about_page_url;
+-	private static $old_subscription_count = null;
+-	private static $upgrade_limit_hooks;
+ 
+ 	/**
+ 	 * Hooks upgrade function to init.
+@@ -80,18 +80,11 @@
+ 	public static function init() {
+ 		self::$stored_core_library_version         = (string) get_option( WC_Subscriptions_Admin::$option_prefix . '_active_version', '0' );
+ 		self::$stored_plugin_version               = (string) get_option( WC_Subscriptions::PLUGIN_VERSION_OPTION_NAME, '0' );
+-		self::$about_page_url                      = admin_url( 'admin.php?page=wc-admin' );
+-		self::$plugin_upgrades_may_be_needed       = version_compare( self::$stored_plugin_version, WC_Subscriptions::$version, '<' );
++		self::$plugin_upgrades_may_be_needed       = version_compare( self::$stored_plugin_version, WC_Subscriptions::$version, '<' ) && WC_Subscriptions::$version !== get_option( self::UPGRADED_OPTION, '' );
+ 		self::$core_library_upgrades_may_be_needed = version_compare( self::$stored_core_library_version, WC_Subscriptions_Core_Plugin::instance()->get_library_version(), '<' );
+ 
+-		// Show warning that upgrades are no longer supported.
+-		if ( '0' !== self::$stored_core_library_version && version_compare( self::$stored_core_library_version, self::$minimum_supported_version, '<=' ) ) {
+-			add_action(
+-				'admin_notices',
+-				function () {
+-					self::show_unsupported_upgrade_path_notice();
+-				}
+-			);
++		if ( self::is_unsupported_upgrade_path() ) {
++			add_action( 'admin_notices', array( __CLASS__, 'show_unsupported_upgrade_path_notice' ) );
+ 			return;
+ 		}
+ 
+@@ -100,13 +93,23 @@
+ 			add_action( 'wp_loaded', [ __CLASS__, 'upgrade' ], 11 );
+ 		}
+ 
+-		add_action( 'init', [ __CLASS__, 'initialise_background_updaters' ], 0 );
+-
+ 		WCS_Upgrade_9_0_0::init();
+ 		WCS_Plugin_Upgrade_9_2_0::init();
+ 	}
+ 
+ 	/**
++	 * DIGITALÍSIMO: data from WooCommerce Subscriptions older than 9.0 is not upgraded here.
++	 *
++	 * @return bool
++	 */
++	public static function is_unsupported_upgrade_path() {
++		if ( '0' === self::$stored_core_library_version ) {
++			return false; // First install.
++		}
++		return '0' === self::$stored_plugin_version || version_compare( self::$stored_plugin_version, self::$minimum_supported_version, '<' );
++	}
++
++	/**
+ 	 * Checks which upgrades need to run and calls the necessary functions for that upgrade.
+ 	 *
+ 	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v1.2
+@@ -118,10 +121,6 @@
+ 		/**
+ 		 * Runs before the plugin upgrade process begins.
+ 		 *
+-		 * Note that, since 7.7.0, the plugin version and active plugin version are the values we are most intereted in.
+-		 * The core library and active core library version numbers are retained to support migrations from historic
+-		 * versions of the plugin.
+-		 *
+ 		 * @since 7.7.0 Added $plugin_version and $active_plugin_version.
+ 		 *
+ 		 * @param string $core_library_version        The current Subscriptions Core library version number.
+@@ -134,11 +133,11 @@
+ 			WC_Subscriptions_Core_Plugin::instance()->get_library_version(),
+ 			self::$stored_core_library_version,
+ 			WC_Subscriptions::$version,
+-			self::$stored_plugin_version,
++			self::$stored_plugin_version
+ 		);
+ 
+-		if ( self::$core_library_upgrades_may_be_needed ) {
+-			self::legacy_core_library_upgrades();
++		if ( '0' === self::$stored_core_library_version ) {
++			self::first_install();
+ 		}
+ 
+ 		if ( self::$plugin_upgrades_may_be_needed ) {
+@@ -149,117 +148,44 @@
+ 	}
+ 
+ 	/**
+-	 * This method contains migrations for changes introduced before WooCommerce Subscriptions 7.7.0.
+-	 *
+-	 * The version numbers tested here are core library version numbers. For any new migrations or upgrade routines,
+-	 * we should use the actual plugin version number. This boils down to one simple rule:
+-	 *
+-	 * ⚠️ New migrations/upgrade routines should not be added to this method.
++	 * First install: the defaults the original set when its stored core library version was still 0.
+ 	 *
+ 	 * @return void
+ 	 */
+-	private static function legacy_core_library_upgrades(): void {
+-		global $wpdb;
+-
+-		if ( '0' === self::$stored_core_library_version ) {
+-			// Update the hold stock notification to be one week (if it's still at the default 60 minutes) to prevent cancelling subscriptions using manual renewals and payment methods that can take more than 1 hour (i.e. PayPal eCheck)
+-			$hold_stock_duration = get_option( 'woocommerce_hold_stock_minutes' );
++	private static function first_install(): void {
++		// Update the hold stock notification to be one week (if it's still at the default 60 minutes) to prevent cancelling subscriptions using manual renewals and payment methods that can take more than 1 hour.
++		$hold_stock_duration = get_option( 'woocommerce_hold_stock_minutes' );
+ 
+-			if ( 60 == $hold_stock_duration ) {
+-				update_option( 'woocommerce_hold_stock_minutes', 60 * 24 * 7 );
+-			}
+-
+-			// Allow products & subscriptions to be purchased in the same transaction
+-			update_option( 'woocommerce_subscriptions_multiple_purchase', 'yes' );
+-
+-			// Keep track of site url to prevent duplicate payments from staging sites, first added in 1.3.8 & updated with 1.4.2 to work with WP Engine staging sites
+-			WCS_Staging::set_duplicate_site_url_lock();
+-
+-			// Upon installing for the first time, enable or disable PayPal Standard for Subscriptions.
+-			WCS_PayPal::set_enabled_for_subscriptions_default();
+-		}
+-
+-		// Delete old subscription period string ranges transients.
+-		if ( version_compare( self::$stored_core_library_version, '3.0.10', '<' ) ) {
+-			$deleted_rows = $wpdb->query( "DELETE FROM {$wpdb->options} WHERE `option_name` LIKE '_transient_timeout_wcs-sub-ranges-%' OR `option_name` LIKE '_transient_wcs-sub-ranges-%'" );
+-		}
+-
+-		// When upgrading from version 3.0.12, delete `switch_totals_calc_base_length` meta from product post meta as it was saved rather than set in memory.
+-		if ( version_compare( self::$stored_core_library_version, '3.0.12', '==' ) ) {
+-			$deleted_rows = $wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE `meta_key` = '_switch_totals_calc_base_length'" );
+-		}
+-
+-		if ( version_compare( self::$stored_core_library_version, '3.1.0', '<' ) ) {
+-			// Upon upgrading to 3.1.0 from a version after 3.0.10, repair subscriptions _subtracted_base_location_tax line item meta.
+-			if ( version_compare( self::$stored_core_library_version, '3.0.10', '>=' ) ) {
+-				self::$background_updaters['3.1']['subtracted_base_tax_repair']->schedule_repair();
+-			}
+-
+-			WCS_Upgrade_3_1_0::migrate_subscription_webhooks_using_api_version_3();
++		if ( 60 == $hold_stock_duration ) { // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual
++			update_option( 'woocommerce_hold_stock_minutes', 60 * 24 * 7 );
+ 		}
+ 
+-		if ( version_compare( self::$stored_core_library_version, '6.8.0', '<' ) ) {
+-			// Upon upgrading to 6.8.0 delete the 'wcs_cleanup_big_logs' WP Cron job that is no longer used.
+-			wp_unschedule_hook( 'wcs_cleanup_big_logs' );
+-		}
+-
+-		if ( version_compare( self::$stored_core_library_version, '8.0.0', '<' ) ) {
+-			// As of Subscriptions 7.2.0 (Core 8.0.0), admin notices are stored one transient per-user.
+-			delete_transient( '_wcs_admin_notices' );
+-		}
++		// Allow products & subscriptions to be purchased in the same transaction
++		update_option( 'woocommerce_subscriptions_multiple_purchase', 'yes' );
+ 
+-		if ( version_compare( self::$stored_core_library_version, '8.3.0', '<' ) ) {
+-			WCS_Upgrade_8_3_0::migrate_subscription_email_templates();
+-		}
++		// Keep track of site url to prevent duplicate payments from staging sites.
++		WCS_Staging::set_duplicate_site_url_lock();
+ 	}
+ 
+ 	/**
+-	 * Plugin upgrades should be triggered from this method.
+-	 *
+-	 * Here is an example of doing some work when the user updates to 8.0.0:
+-	 *
+-	 *     if ( version_compare( self::$stored_plugin_version, '8.0.0', '<' ) ) {
+-	 *         self::do_something_when_updating_to_8_0_0();
+-	 *     }
++	 * Plugin upgrades (9.0.0 and 9.2.0; the older ones are not included in this plugin).
+ 	 *
+ 	 * @return void
+ 	 */
+ 	private static function plugin_upgrades(): void {
+-		// Enable Gifting by default if the Gifting plugin is enabled.
+-		if ( version_compare( self::$stored_plugin_version, '7.8.0', '<' ) ) {
+-			WCS_Plugin_Upgrade_7_8_0::check_gifting_plugin_is_enabled();
+-		}
+-
+-		if ( version_compare( self::$stored_plugin_version, '8.3.0', '<' ) ) {
+-			WCS_Plugin_Upgrade_8_3_0::check_downloads_plugin_is_enabled();
+-		}
+-
+-		if ( version_compare( self::$stored_plugin_version, '8.5.0', '<' ) ) {
+-			WCS_Plugin_Upgrade_8_5_0::maybe_enable_downloads_line_items();
+-		}
+-
+ 		if ( version_compare( self::$stored_plugin_version, '9.0.0', '<' ) ) {
+ 			WCS_Upgrade_9_0_0::maybe_migrate_proration_option();
+ 			WCS_Upgrade_9_0_0::maybe_enable_subscription_product_types();
+-			WCS_Upgrade_9_0_0::log_apfs_products_migration_status();
+ 		}
+ 
+ 		if ( version_compare( self::$stored_plugin_version, '9.2.0', '<' ) ) {
+-			// The renewal-option normalization runs first: the 9.2.0 read path enforces the
+-			// manual/automatic pairing from the moment the new files are live, so this cheap
+-			// option write must not wait behind the slower steps (table creation, migration
+-			// scheduling) - or be lost entirely if one of them fatals mid-request.
+ 			WCS_Plugin_Upgrade_9_2_0::maybe_normalize_manual_renewal_options();
+ 
+-			// A first install (no stored core library version, as in legacy_core_library_upgrades()) starts
+-			// on the new switch button default; only a store updating from an earlier version was showing
+-			// the old one.
++			// A first install starts on the new switch button default; only a store updating from an earlier version was
++			// showing the old one.
+ 			if ( '0' !== self::$stored_core_library_version ) {
+ 				WCS_Plugin_Upgrade_9_2_0::maybe_preserve_switch_button_text();
+ 			}
+-
+-			WCS_Plugin_Upgrade_9_2_0::maybe_create_subscription_downloads_table();
+-			WCS_Plugin_Upgrade_9_2_0::maybe_schedule_gifting_migration();
+ 		}
+ 	}
+ 
+@@ -270,15 +196,12 @@
+ 	 */
+ 	public static function upgrade_complete() {
+ 		update_option( WC_Subscriptions_Admin::$option_prefix . '_active_version', WC_Subscriptions_Core_Plugin::instance()->get_library_version() );
+-		update_option( WC_Subscriptions::PLUGIN_VERSION_OPTION_NAME, WC_Subscriptions::$version );
++		update_option( WC_Subscriptions::PLUGIN_VERSION_OPTION_NAME, self::version_to_store() );
++		update_option( self::UPGRADED_OPTION, WC_Subscriptions::$version );
+ 
+ 		/**
+ 		 * Runs after plugin upgrades have been set in motion.
+ 		 *
+-		 * Note that, since 7.7.0, the plugin version and active plugin version are the values we are most interested in.
+-		 * The core library and active core library version numbers are retained only to support migrations from historic
+-		 * versions of the plugin.
+-		 *
+ 		 * @since 7.7.0 Added $plugin_version and $active_plugin_version.
+ 		 *
+ 		 * @param string $core_library_version        The current Subscriptions Core library version number.
+@@ -291,801 +214,65 @@
+ 			WC_Subscriptions_Core_Plugin::instance()->get_library_version(),
+ 			self::$stored_core_library_version,
+ 			WC_Subscriptions::$version,
+-			self::$stored_plugin_version,
++			self::$stored_plugin_version
+ 		);
+ 	}
+ 
+ 	/**
+-	 * Load and initialise the background updaters.
++	 * DIGITALÍSIMO: la versión de datos que se anota para el original. Con datos de 9.0 o 9.1, las partes de 9.2.0 de
++	 * Descargas (su tabla) y de Regalos (la migración de productos) no corren aquí: se deja la versión que había, para que
++	 * el original las corra si se vuelve a él (docs/SUSCRIPCIONES.md, «De vuelta»).
+ 	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v2.4.0
++	 * @return string
+ 	 */
+-	public static function initialise_background_updaters() {
+-		$logger = new WC_Logger();
+-		self::$background_updaters['3.1']['subtracted_base_tax_repair'] = new WCS_Repair_Subtracted_Base_Tax_Line_Item_Meta( $logger );
+-
+-		// Init the updaters
+-		foreach ( self::$background_updaters as $version => $updaters ) {
+-			foreach ( $updaters as $updater ) {
+-				$updater->init();
+-			}
++	public static function version_to_store() {
++		if ( '0' !== self::$stored_plugin_version && version_compare( self::$stored_plugin_version, '9.2.0', '<' ) ) {
++			return self::$stored_plugin_version;
+ 		}
++		return WC_Subscriptions::$version;
+ 	}
+ 
+ 	/**
+-	 * Repair a single item's subtracted base tax meta.
++	 * Load and initialise the background updaters (none left in this plugin).
+ 	 *
+-	 * @since 3.1.0
+-	 * @param int $item_id The ID of the item which needs repairing.
++	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v2.4.0
+ 	 */
+-	public static function repair_subtracted_base_taxes( $item_id ) {
+-		if ( ! isset( self::$background_updaters['3.1']['subtracted_base_tax_repair'] ) ) {
+-			return;
+-		}
+-
+-		self::$background_updaters['3.1']['subtracted_base_tax_repair']->repair_item( $item_id );
++	public static function initialise_background_updaters() {
+ 	}
+ 
+ 	/**
+-	 * Show an admin notice if the store is upgrading from a Subscriptions version that's no longer supported.
++	 * Repair a single item's subtracted base tax meta (a 3.1.0 repair; nothing to do for stores on 9.0 or later).
+ 	 *
+-	 * @since 7.7.0
++	 * @since 3.1.0
++	 * @param int $item_id The ID of the item which needs repairing.
+ 	 */
+-	private static function show_unsupported_upgrade_path_notice() {
+-		echo '<div class="notice notice-error"><p>' .
+-			esc_html(
+-				__(
+-					'A database upgrade is required to use Subscriptions. Upgrades from the previously installed version is no longer supported. You will need to install an older version of DIGITALÍSIMO Suscripciones or WooCommerce Payments to proceed with the upgrade before you can use a newer version.',
+-					'digitalisimo-subscriptions'
+-				)
+-			) .
+-		'</p></div>';
++	public static function repair_subtracted_base_taxes( $item_id ) {
+ 	}
+ 
+-	/* Deprecated Functions */
+-
+ 	/**
+-	 * Handles the WC 3.5.0 upgrade routine that moves customer IDs from post metadata to the 'post_author' column.
++	 * Show an admin notice if the store has data from a Subscriptions version this plugin cannot upgrade.
+ 	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v2.4.0
+-	 * @deprecated 1.0.0 - Migrated from WooCommerce Subscriptions v2.5.0
++	 * @since 7.7.0
+ 	 */
+-	public static function maybe_update_subscription_post_author() {
+-		wcs_deprecated_function( __METHOD__, '2.5.0' );
+-
+-		if ( version_compare( WC()->version, '3.5.0', '<' ) ) {
++	public static function show_unsupported_upgrade_path_notice() {
++		if ( ! current_user_can( 'activate_plugins' ) ) {
+ 			return;
+ 		}
+-
+-		// If WC hasn't run the update routine yet we can hook into theirs to update subscriptions, otherwise we'll need to schedule our own update.
+-		if ( version_compare( get_option( 'woocommerce_db_version' ), '3.5.0', '<' ) ) {
+-			self::$background_updaters['2.4']['subscription_post_author']->hook_into_wc_350_update();
+-		} elseif ( version_compare( self::$stored_core_library_version, '2.4.0', '<' ) ) {
+-			self::$background_updaters['2.4']['subscription_post_author']->schedule_repair();
++		$message = __( 'DIGITALÍSIMO Subscriptions cannot use this store\'s subscription data yet: it comes from a version older than 9.0 of the original plugin. Reactivate the original plugin, update it to version 9.0 or later so it upgrades its data, and then switch back to DIGITALÍSIMO Subscriptions.', 'digitalisimo-subscriptions' );
++		if ( class_exists( 'Digitalisimo_Notices' ) ) {
++			Digitalisimo_Notices::show( Digitalisimo_Notices::site( 'subscriptions-old-data' ), 'error', '<p>' . esc_html( $message ) . '</p>', array( 'hash' => self::$stored_core_library_version . '|' . self::$stored_plugin_version, 'cap' => 'activate_plugins' ) );
+ 		}
+ 	}
+ 
+-	/**
+-	 * Used to check if a user ID is greater than the last user upgraded to version 1.4.
+-	 *
+-	 * Needs to be a separate function so that it can use a static variable (and therefore avoid calling get_option() thousands
+-	 * of times when iterating over thousands of users).
+-	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v1.4
+-	 */
+-	public static function is_user_upgraded_to_1_4( $user_id ) {
+-		_deprecated_function( __METHOD__, '2.0', 'WCS_Upgrade_1_4::is_user_upgraded( $user_id )' );
+-		return WCS_Upgrade_1_4::is_user_upgraded( $user_id );
+-	}
++	/* Deprecated Functions */
+ 
+ 	/**
+-	 * Display an admin notice if the database version is greater than the active version of the plugin by at least one minor release (eg 1.1 and 1.0).
++	 * Display an admin notice if the database version is greater than the active version of the plugin.
+ 	 *
+ 	 * @since 2.3.0
+ 	 * @deprecated 1.2.0
+ 	 */
+ 	public static function maybe_add_downgrade_notice() {
+ 		wcs_deprecated_function( __METHOD__, '1.2.0' );
+-
+-		// If there's no downgrade, exit early. self::$active_version is a bit of a misnomer here but in an upgrade context it refers to the database version of the plugin.
+-		if ( ! version_compare( wcs_get_minor_version_string( self::$stored_core_library_version ), wcs_get_minor_version_string( WC_Subscriptions_Core_Plugin::instance()->get_library_version() ), '>' ) ) {
+-			return;
+-		}
+-
+-		$admin_notice = new WCS_Admin_Notice( 'error' );
+-		$admin_notice->set_simple_content(
+-			sprintf(
+-				// translators: 1-2: opening/closing <strong> tags, 3: active version of Subscriptions, 4: current version of Subscriptions, 5-6: opening/closing tags linked to ticket form, 7-8: opening/closing tags linked to documentation.
+-				esc_html__( '%1$sWarning!%2$s It appears that you have downgraded %1$sDIGITALÍSIMO Suscripciones%2$s from %3$s to %4$s. Downgrading the plugin in this way may cause issues. Please update to %3$s or higher, or %5$sopen a new support ticket%6$s for further assistance. %7$sLearn more &raquo;%8$s', 'digitalisimo-subscriptions' ),
+-				'<strong>',
+-				'</strong>',
+-				'<code>' . self::$stored_core_library_version . '</code>',
+-				'<code>' . WC_Subscriptions_Core_Plugin::instance()->get_library_version() . '</code>',
+-				'<a href="https://woocommerce.com/my-account/marketplace-ticket-form/" target="_blank">',
+-				'</a>',
+-				'<a href="https://woocommerce.com/document/subscriptions/upgrade-instructions/#section-12" target="_blank">',
+-				'</a>'
+-			)
+-		);
+-
+-		$admin_notice->display();
+-	}
+-
+-	/**
+-	 * Deprecated functions.
+-	 */
+-
+-	/**
+-	 * Set limits on the number of items to upgrade at any one time based on the size of the site.
+-	 *
+-	 * The size of subscription at the time the upgrade is started is used to determine the batch size.
+-	 *
+-	 * @deprecated subscriptions-core 7.7.0 - Upgrade limits were used when the upgrade process used AJAX.
+-	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v2.0
+-	 */
+-	protected static function set_upgrade_limits() {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		$total_initial_subscription_count = self::get_total_subscription_count( true );
+-
+-		if ( $total_initial_subscription_count > 5000 ) {
+-			$base_upgrade_limit = 20;
+-		} elseif ( $total_initial_subscription_count > 1500 ) {
+-			$base_upgrade_limit = 30;
+-		} else {
+-			$base_upgrade_limit = 50;
+-		}
+-
+-		self::$upgrade_limit_hooks         = apply_filters( 'woocommerce_subscriptions_hooks_to_upgrade', $base_upgrade_limit * 5 );
+-		self::$upgrade_limit_subscriptions = apply_filters( 'woocommerce_subscriptions_to_upgrade', $base_upgrade_limit );
+-	}
+-
+-	/**
+-	 * Try to block WP-Cron until upgrading finishes. spawn_cron() will only let us steal the lock for 10 minutes into the future, so
+-	 * we can actually only block it for 9 minutes confidently. But as long as the upgrade process continues, the lock will remain.
+-	 *
+-	 * @deprecated subscriptions-core 7.7.0 Cron lock was required for more intensive upgrades prior to v3.0
+-	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v2.0
+-	 */
+-	protected static function set_cron_lock() {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-		delete_transient( 'doing_cron' );
+-		set_transient( 'doing_cron', sprintf( '%.22F', 9 * MINUTE_IN_SECONDS + microtime( true ) ), 0 );
+-	}
+-
+-	/**
+-	 * Redirect to the Subscriptions major version Welcome/About page for major version updates.
+-	 *
+-	 * @deprecated subscriptions-core 7.7.0
+-	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v2.1
+-	 */
+-	public static function maybe_redirect_after_upgrade_complete( $current_version, $previously_active_version ) {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		if ( version_compare( $previously_active_version, '2.1.0', '<' ) && version_compare( $current_version, '2.1.0', '>=' ) && version_compare( $current_version, '2.2.0', '<' ) ) {
+-			wp_safe_redirect( self::$about_page_url );
+-			exit();
+-		}
+-	}
+-
+-	/**
+-	 * Add support for quantities for subscriptions.
+-	 * Update all current subscription wp_cron tasks to the new action-scheduler system.
+-	 *
+-	 * @deprecated subscriptions-core 7.7.0
+-	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v2.0
+-	 */
+-	private static function ajax_upgrade_handler() {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		$_GET['wcs_upgrade_step'] = ( ! isset( $_GET['wcs_upgrade_step'] ) ) ? 0 : wc_clean( wp_unslash( $_GET['wcs_upgrade_step'] ) );
+-
+-		switch ( (int) $_GET['wcs_upgrade_step'] ) {
+-			case 1:
+-				self::display_database_upgrade_helper();
+-				break;
+-			case 3: // keep a way to circumvent the upgrade routine just in case
+-				self::upgrade_complete();
+-				wp_safe_redirect( self::$about_page_url );
+-				break;
+-			case 0:
+-			default:
+-				wp_safe_redirect( admin_url( 'admin.php?wcs_upgrade_step=1' ) );
+-				break;
+-		}
+-
+-		exit();
+-	}
+-
+-	/**
+-	 * Move scheduled subscription hooks out of wp-cron and into the new Action Scheduler.
+-	 *
+-	 * Also set all existing subscriptions to "sold individually" to maintain previous behavior
+-	 * for existing subscription products before the subscription quantities feature was enabled..
+-	 *
+-	 * @deprecated subscriptions-core 7.7.0 - This function is only used when upgrading from versions less than v3.0.
+-	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v1.5
+-	 */
+-	public static function ajax_upgrade() {
+-		global $wpdb;
+-		wcs_deprecated_function( __METHOD__, 'subscription-core 7.7.0' );
+-
+-		check_admin_referer( 'wcs_upgrade_process', 'nonce' );
+-
+-		self::set_upgrade_limits();
+-
+-		WCS_Upgrade_Logger::add( sprintf( 'Starting upgrade step: %s', wc_clean( wp_unslash( $_POST['upgrade_step'] ) ) ) );
+-
+-		if ( ini_get( 'max_execution_time' ) < 600 ) {
+-			@set_time_limit( 600 );
+-		}
+-
+-		@ini_set( 'memory_limit', apply_filters( 'admin_memory_limit', WP_MAX_MEMORY_LIMIT ) );
+-
+-		update_option( 'wc_subscriptions_is_upgrading', gmdate( 'U' ) + 60 * 2 );
+-
+-		switch ( $_POST['upgrade_step'] ) {
+-
+-			case 'really_old_version':
+-				$upgraded_versions = self::upgrade_really_old_versions();
+-				$results           = array(
+-					// translators: placeholder is a list of version numbers (e.g. "1.3 & 1.4 & 1.5")
+-					'message' => sprintf( __( 'Database updated to version %s', 'digitalisimo-subscriptions' ), $upgraded_versions ),
+-				);
+-				break;
+-
+-			case 'products':
+-				$upgraded_product_count = WCS_Upgrade_1_5::upgrade_products();
+-				$results                = array(
+-					// translators: placeholder is number of upgraded subscriptions
+-					'message' => sprintf( _x( 'Marked %s subscription products as "sold individually".', 'used in the subscriptions upgrader', 'digitalisimo-subscriptions' ), $upgraded_product_count ),
+-				);
+-				break;
+-
+-			case 'hooks':
+-				$upgraded_hook_count = WCS_Upgrade_1_5::upgrade_hooks( self::$upgrade_limit_hooks );
+-				$results             = array(
+-					'upgraded_count' => $upgraded_hook_count,
+-					// translators: 1$: number of action scheduler hooks upgraded, 2$: "{execution_time}", will be replaced on front end with actual time
+-					'message'        => sprintf( __( 'Migrated %1$s subscription related hooks to the new scheduler (in %2$s seconds).', 'digitalisimo-subscriptions' ), $upgraded_hook_count, '{execution_time}' ),
+-				);
+-				break;
+-
+-			case 'subscriptions':
+-				try {
+-
+-					$upgraded_subscriptions = WCS_Upgrade_2_0::upgrade_subscriptions( self::$upgrade_limit_subscriptions );
+-
+-					$results = array(
+-						'upgraded_count' => $upgraded_subscriptions,
+-						// translators: 1$: number of subscriptions upgraded, 2$: "{execution_time}", will be replaced on front end with actual time it took
+-						'message'        => sprintf( __( 'Migrated %1$s subscriptions to the new structure (in %2$s seconds).', 'digitalisimo-subscriptions' ), $upgraded_subscriptions, '{execution_time}' ),
+-						'status'         => 'success',
+-						// translators: placeholder is "{time_left}", will be replaced on front end with actual time
+-						'time_message'   => sprintf( _x( 'Estimated time left (minutes:seconds): %s', 'Message that gets sent to front end.', 'digitalisimo-subscriptions' ), '{time_left}' ),
+-					);
+-
+-				} catch ( Exception $e ) {
+-
+-					WCS_Upgrade_Logger::add( sprintf( 'Error on upgrade step: %s. Error: %s', wc_clean( wp_unslash( $_POST['upgrade_step'] ) ), $e->getMessage() ) );
+-
+-					$results = array(
+-						'upgraded_count' => 0,
+-						// translators: 1$: error message, 2$: opening link tag, 3$: closing link tag, 4$: break tag
+-						'message'        => sprintf( __( 'Unable to upgrade subscriptions.%4$sError: %1$s%4$sPlease refresh the page and try again. If problem persists, %2$scontact support%3$s.', 'digitalisimo-subscriptions' ), '<code>' . $e->getMessage() . '</code>', '<a href="' . esc_url( 'https://woocommerce.com/my-account/create-a-ticket/' ) . '">', '</a>', '<br />' ),
+-						'status'         => 'error',
+-					);
+-				}
+-
+-				break;
+-
+-			case 'subscription_dates_repair':
+-				$subscription_ids_to_repair = WCS_Repair_2_0_2::get_subscriptions_to_repair( self::$upgrade_limit_subscriptions );
+-
+-				try {
+-
+-					$subscription_counts = WCS_Repair_2_0_2::maybe_repair_subscriptions( $subscription_ids_to_repair );
+-
+-					// translators: placeholder is the number of subscriptions repaired
+-					$repair_incorrect = sprintf( _x( 'Repaired %d subscriptions with incorrect dates, line tax data or missing customer notes.', 'Repair message that gets sent to front end.', 'digitalisimo-subscriptions' ), $subscription_counts['repaired_count'] );
+-
+-					$repair_not_needed = '';
+-
+-					if ( $subscription_counts['unrepaired_count'] > 0 ) {
+-						// translators: placeholder is number of subscriptions that were checked and did not need repairs. There's a space at the beginning!
+-						$repair_not_needed = sprintf( _nx( ' %d other subscription was checked and did not need any repairs.', '%d other subscriptions were checked and did not need any repairs.', $subscription_counts['unrepaired_count'], 'Repair message that gets sent to front end.', 'digitalisimo-subscriptions' ), $subscription_counts['unrepaired_count'] );
+-					}
+-
+-					// translators: placeholder is "{execution_time}", which will be replaced on front end with actual time
+-					$repair_time = sprintf( _x( '(in %s seconds)', 'Repair message that gets sent to front end.', 'digitalisimo-subscriptions' ), '{execution_time}' );
+-
+-					// translators: $1: "Repaired x subs with incorrect dates...", $2: "X others were checked and no repair needed", $3: "(in X seconds)". Ordering for RTL languages.
+-					$repair_message = sprintf( _x( '%1$s%2$s %3$s', 'The assembled repair message that gets sent to front end.', 'digitalisimo-subscriptions' ), $repair_incorrect, $repair_not_needed, $repair_time );
+-
+-					$results = array(
+-						'repaired_count'   => $subscription_counts['repaired_count'],
+-						'unrepaired_count' => $subscription_counts['unrepaired_count'],
+-						'message'          => $repair_message,
+-						'status'           => 'success',
+-						// translators: placeholder is "{time_left}", will be replaced on front end with actual time
+-						'time_message'     => sprintf( _x( 'Estimated time left (minutes:seconds): %s', 'Message that gets sent to front end.', 'digitalisimo-subscriptions' ), '{time_left}' ),
+-					);
+-
+-				} catch ( Exception $e ) {
+-
+-					WCS_Upgrade_Logger::add( sprintf( 'Error on upgrade step: %s. Error: %s', wc_clean( wp_unslash( $_POST['upgrade_step'] ) ), $e->getMessage() ) );
+-
+-					$results = array(
+-						'repaired_count'   => 0,
+-						'unrepaired_count' => 0,
+-						// translators: 1$: error message, 2$: opening link tag, 3$: closing link tag, 4$: break tag
+-						'message'          => sprintf( _x( 'Unable to repair subscriptions.%4$sError: %1$s%4$sPlease refresh the page and try again. If problem persists, %2$scontact support%3$s.', 'Error message that gets sent to front end when upgrading Subscriptions', 'digitalisimo-subscriptions' ), '<code>' . $e->getMessage() . '</code>', '<a href="' . esc_url( 'https://woocommerce.com/my-account/create-a-ticket/' ) . '">', '</a>', '<br />' ),
+-						'status'           => 'error',
+-					);
+-				}
+-
+-				break;
+-		}
+-
+-		if ( 'subscriptions' == $_POST['upgrade_step'] && 0 === self::get_total_subscription_count_query() ) {
+-
+-			self::upgrade_complete();
+-
+-		} elseif ( 'subscription_dates_repair' == $_POST['upgrade_step'] ) {
+-
+-			$subscriptions_to_repair = WCS_Repair_2_0_2::get_subscriptions_to_repair( self::$upgrade_limit_subscriptions );
+-
+-			if ( empty( $subscriptions_to_repair ) ) {
+-				self::upgrade_complete();
+-			}
+-		}
+-
+-		WCS_Upgrade_Logger::add( sprintf( 'Completed upgrade step: %s', wc_clean( wp_unslash( $_POST['upgrade_step'] ) ) ) );
+-
+-		header( 'Content-Type: application/json; charset=utf-8' );
+-		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+-		echo wcs_json_encode( $results );
+-		exit();
+-	}
+-
+-	/**
+-	 * Handle upgrades for really old versions.
+-	 *
+-	 * @deprecated subscriptions-core 7.7.0
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v2.0
+-	 */
+-	private static function upgrade_really_old_versions() {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		if ( '0' !== self::$stored_core_library_version && version_compare( self::$stored_core_library_version, '1.2', '<' ) ) {
+-			WCS_Upgrade_1_2::init();
+-			self::generate_renewal_orders();
+-			update_option( WC_Subscriptions_Admin::$option_prefix . '_active_version', '1.2' );
+-			$upgraded_versions = '1.2, ';
+-		}
+-
+-		// Add Variable Subscription product type term
+-		if ( '0' !== self::$stored_core_library_version && version_compare( self::$stored_core_library_version, '1.3', '<' ) ) {
+-			WCS_Upgrade_1_3::init();
+-			update_option( WC_Subscriptions_Admin::$option_prefix . '_active_version', '1.3' );
+-			$upgraded_versions .= '1.3 & ';
+-		}
+-
+-		// Moving subscription meta out of user meta and into item meta
+-		if ( '0' !== self::$stored_core_library_version && version_compare( self::$stored_core_library_version, '1.4', '<' ) ) {
+-			WCS_Upgrade_1_4::init();
+-			update_option( WC_Subscriptions_Admin::$option_prefix . '_active_version', '1.4' );
+-			$upgraded_versions .= '1.4.';
+-		}
+-
+-		return $upgraded_versions;
+-	}
+-
+-	/**
+-	 * Version 1.2 introduced child renewal orders to keep a record of each completed subscription
+-	 * payment. Before 1.2, these orders did not exist, so this function creates them.
+-	 *
+-	 * @deprecated subscriptions-core 7.7.0
+-	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v1.2
+-	 */
+-	private static function generate_renewal_orders() {
+-		global $wpdb;
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		$woocommerce = WC();
+-
+-		$subscriptions_grouped_by_user = WC_Subscriptions_Manager::get_all_users_subscriptions();
+-
+-		// Don't send any order emails
+-		$email_actions = array( 'woocommerce_low_stock', 'woocommerce_no_stock', 'woocommerce_product_on_backorder', 'woocommerce_order_status_pending_to_processing', 'woocommerce_order_status_pending_to_completed', 'woocommerce_order_status_pending_to_on-hold', 'woocommerce_order_status_failed_to_processing', 'woocommerce_order_status_failed_to_completed', 'woocommerce_order_status_pending_to_processing', 'woocommerce_order_status_pending_to_on-hold', 'woocommerce_order_status_completed', 'woocommerce_new_customer_note' );
+-		foreach ( $email_actions as $action ) {
+-			remove_action( $action, array( &$woocommerce, 'send_transactional_email' ) );
+-		}
+-
+-		remove_action( 'woocommerce_payment_complete', 'WC_Subscriptions_Renewal_Order::maybe_record_renewal_order_payment', 10, 1 );
+-
+-		foreach ( $subscriptions_grouped_by_user as $user_id => $users_subscriptions ) {
+-			foreach ( $users_subscriptions as $subscription_key => $subscription ) {
+-				$order_post = get_post( $subscription['order_id'] );
+-
+-				if ( isset( $subscription['completed_payments'] ) && count( $subscription['completed_payments'] ) > 0 && null != $order_post ) {
+-					foreach ( $subscription['completed_payments'] as $payment_date ) {
+-
+-						$existing_renewal_order = $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_date_gmt = %s AND post_parent = %d AND post_type = 'shop_order'", $payment_date, $subscription['order_id'] ) );
+-
+-						// If a renewal order exists on this date, don't generate another one
+-						if ( null !== $existing_renewal_order ) {
+-							continue;
+-						}
+-
+-						$renewal_order_id = WC_Subscriptions_Renewal_Order::generate_renewal_order( $subscription['order_id'], $subscription['product_id'], array( 'new_order_role' => 'child' ) );
+-
+-						if ( $renewal_order_id ) {
+-
+-							// Mark the order as paid
+-							$renewal_order = wc_get_order( $renewal_order_id );
+-
+-							$renewal_order->payment_complete();
+-
+-							// Avoid creating 100s "processing" orders
+-							$renewal_order->update_status( 'completed' );
+-
+-							// Set correct dates on the order
+-							$renewal_order = array(
+-								'ID'            => $renewal_order_id,
+-								'post_date'     => $payment_date,
+-								'post_date_gmt' => $payment_date,
+-							);
+-							wp_update_post( $renewal_order );
+-
+-							update_post_meta( $renewal_order_id, '_paid_date', $payment_date );
+-							update_post_meta( $renewal_order_id, '_completed_date', $payment_date );
+-
+-						}
+-					}
+-				}
+-			}
+-		}
+-	}
+-
+-	/**
+-	 * Let the site administrator know we are upgrading the database and provide a confirmation is complete.
+-	 *
+-	 * This is important to avoid the possibility of a database not upgrading correctly, but the site continuing
+-	 * to function without any remedy.
+-	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v1.2
+-	 */
+-	public static function display_database_upgrade_helper() {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		wp_register_style( 'wcs-upgrade', WC_Subscriptions_Core_Plugin::instance()->get_subscriptions_core_directory_url( 'assets/css/wcs-upgrade.css' ) );
+-		wp_register_script( 'wcs-upgrade', WC_Subscriptions_Core_Plugin::instance()->get_subscriptions_core_directory_url( 'assets/js/wcs-upgrade.js' ), 'jquery' );
+-
+-		$subscription_count = 0;
+-
+-		$script_data = array(
+-			'really_old_version' => 'false',
+-			'upgrade_to_1_5'     => false,
+-			'upgrade_to_2_0'     => false,
+-			'repair_2_0'         => false,
+-			'hooks_per_request'  => self::$upgrade_limit_hooks,
+-			'ajax_url'           => admin_url( 'admin-ajax.php' ),
+-			'upgrade_nonce'      => wp_create_nonce( 'wcs_upgrade_process' ),
+-			'subscription_count' => $subscription_count,
+-		);
+-
+-		wp_localize_script( 'wcs-upgrade', 'wcs_update_script_data', $script_data );
+-
+-		// Can't get subscription count with database structure < 1.4
+-		if ( 'false' == $script_data['really_old_version'] ) {
+-
+-			// The base duration is 50 subscriptions per minute (i.e. approximately 60 seconds per batch of 50)
+-			$estimated_duration = ceil( $subscription_count / 50 );
+-
+-			// Large sites take about 2-3x as long (i.e. approximately 80 seconds per batch of 35)
+-			if ( $subscription_count > 5000 ) {
+-				$estimated_duration *= 3;
+-			}
+-
+-			// And really large sites take around 5-6x as long (i.e. approximately 100 seconds per batch of 25)
+-			if ( $subscription_count > 10000 ) {
+-				$estimated_duration *= 2;
+-			}
+-		}
+-
+-		$about_page_url = self::$about_page_url;
+-
+-		@header( 'Content-Type: ' . get_option( 'html_type' ) . '; charset=' . get_option( 'blog_charset' ) );
+-		include_once __DIR__ . '/templates/wcs-upgrade.php';
+-		WCS_Upgrade_Logger::add( 'Loaded database upgrade helper' );
+-	}
+-
+-	/**
+-	 * Let the site administrator know we are upgrading the database already to prevent duplicate processes running the
+-	 * upgrade. Also provides some useful diagnostic information, like how long before the site admin can restart the
+-	 * upgrade process, and how many subscriptions per request can typically be updated given the amount of memory
+-	 * allocated to PHP.
+-	 *
+-	 * @deprecated subscriptions-core 7.7.0 - We know longer use a notice or pages to display upgrade progress.
+-	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v1.4
+-	 */
+-	public static function upgrade_in_progress_notice() {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		include_once __DIR__ . '/templates/wcs-upgrade-in-progress.php';
+-		WCS_Upgrade_Logger::add( 'Loaded database upgrade in progress notice...' );
+-	}
+-
+-	/**
+-	 * Display the Subscriptions welcome/about page after successfully upgrading to the latest version.
+-	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v1.4
+-	 */
+-	public static function updated_welcome_page() {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		$about_page = add_dashboard_page( __( 'Welcome to DIGITALÍSIMO Suscripciones 2.1', 'digitalisimo-subscriptions' ), __( 'About DIGITALÍSIMO Suscripciones', 'digitalisimo-subscriptions' ), 'manage_options', 'wcs-about', __CLASS__ . '::about_screen' );
+-		add_action( 'admin_print_styles-' . $about_page, __CLASS__ . '::admin_css' );
+-		add_action( 'admin_head', __CLASS__ . '::admin_head' );
+-	}
+-
+-	/**
+-	 * admin_css function.
+-	 *
+-	 * @return void
+-	 */
+-	public static function admin_css() {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		wp_enqueue_style( 'woocommerce-subscriptions-about', WC_Subscriptions_Core_Plugin::instance()->get_subscriptions_core_directory_url( 'assets/css/about.css' ), array(), self::$stored_core_library_version );
+-	}
+-
+-	/**
+-	 * Add styles just for this page, and remove dashboard page links.
+-	 *
+-	 * @return void
+-	 */
+-	public static function admin_head() {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-		remove_submenu_page( 'index.php', 'wcs-about' );
+-	}
+-
+-	/**
+-	 * Output the about screen.
+-	 */
+-	public static function about_screen() {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		$active_version = self::$stored_core_library_version;
+-		$settings_page  = admin_url( 'admin.php?page=wc-settings&tab=subscriptions' );
+-
+-		include_once __DIR__ . '/templates/wcs-about.php';
+-	}
+-
+-	/**
+-	 * In v2.0 and newer, it's possible to simply use wp_count_posts( 'shop_subscription' ) to count subscriptions,
+-	 * but not in v1.5, because a subscription data is still stored in order item meta. This function queries the
+-	 * v1.5 database structure.
+-	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v2.0
+-	 */
+-	private static function get_total_subscription_count( $initial = false ) {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		if ( $initial ) {
+-
+-			$subscription_count = get_option( 'wcs_upgrade_initial_total_subscription_count', false );
+-
+-			if ( false === $subscription_count ) {
+-				$subscription_count = self::get_total_subscription_count();
+-				update_option( 'wcs_upgrade_initial_total_subscription_count', $subscription_count );
+-			}
+-		} else {
+-
+-			if ( null === self::$old_subscription_count ) {
+-				self::$old_subscription_count = self::get_total_subscription_count_query();
+-			}
+-
+-			$subscription_count = self::$old_subscription_count;
+-		}
+-
+-		return $subscription_count;
+-	}
+-
+-	/**
+-	 * Returns the number of subscriptions left in the 1.5 structure
+-	 * @return integer number of 1.5 subscriptions left
+-	 */
+-	private static function get_total_subscription_count_query() {
+-		global $wpdb;
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		$query = self::get_subscription_query();
+-
+-		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+-		$wpdb->get_results( $query );
+-
+-		return $wpdb->num_rows;
+-	}
+-
+-	/**
+-	 * Single source of truth for the query
+-	 * @param  integer $limit the number of subscriptions to get
+-	 * @return string        SQL query of what we need
+-	 */
+-	public static function get_subscription_query( $batch_size = null ) {
+-		global $wpdb;
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		if ( null === $batch_size ) {
+-			$select = 'SELECT DISTINCT items.order_item_id';
+-			$limit  = '';
+-		} else {
+-			$select = 'SELECT meta.*, items.*';
+-			$limit  = sprintf( ' LIMIT 0, %d', $batch_size );
+-		}
+-
+-		$query = sprintf(
+-			"%s FROM `{$wpdb->prefix}woocommerce_order_itemmeta` AS meta
+-				LEFT JOIN `{$wpdb->prefix}woocommerce_order_items` AS items USING (order_item_id)
+-				LEFT JOIN (
+-					SELECT a.order_item_id FROM `{$wpdb->prefix}woocommerce_order_itemmeta` AS a
+-					LEFT JOIN (
+-						SELECT `{$wpdb->prefix}woocommerce_order_itemmeta`.order_item_id FROM `{$wpdb->prefix}woocommerce_order_itemmeta`
+-						WHERE `{$wpdb->prefix}woocommerce_order_itemmeta`.meta_key = '_subscription_status'
+-					) AS s
+-					USING (order_item_id)
+-					WHERE 1=1
+-					AND a.order_item_id = s.order_item_id
+-					AND a.meta_key = '_subscription_start_date'
+-					ORDER BY CASE WHEN CAST(a.meta_value AS DATETIME) IS NULL THEN 1 ELSE 0 END, CAST(a.meta_value AS DATETIME) ASC
+-					%s
+-				) AS a3 USING (order_item_id)
+-				WHERE meta.meta_key REGEXP '_subscription_(.*)|_product_id|_variation_id'
+-				AND meta.order_item_id = a3.order_item_id
+-				AND items.order_item_id IS NOT NULL",
+-			$select,
+-			$limit
+-		);
+-
+-		return $query;
+-	}
+-
+-	/**
+-	 * Check if the database has some data that was migrated from 1.5 to 2.0
+-	 *
+-	 * @return bool True if it detects some v1.5 migrated data, otherwise false
+-	 */
+-	protected static function migrated_subscription_count() {
+-		global $wpdb;
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		$migrated_subscription_count = $wpdb->get_var(
+-			"SELECT COUNT(DISTINCT `post_id`) FROM $wpdb->postmeta
+-			 WHERE `meta_key` LIKE '%wcs\_migrated%'"
+-		);
+-
+-		return $migrated_subscription_count;
+-	}
+-
+-
+-	/**
+-	 * While the upgrade is in progress, we need to block IPN messages to avoid renewals failing to process correctly.
+-	 *
+-	 * PayPal will retry the IPNs for up to a day or two until it has a successful request, so the store will continue to receive
+-	 * IPN messages during the upgrade process, then once it is completed, the IPN will be successfully processed.
+-	 *
+-	 * The method returns a 409 Conflict HTTP response code to indicate that the IPN is conflicting with the upgrader.
+-	 *
+-	 * @deprecated subscriptions-core 7.7.0 - We no lock down the store during subscription upgrades so we don't need to block IPNs.
+-	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v2.0
+-	 */
+-	public static function maybe_block_paypal_ipn() {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		if ( false !== get_option( 'wc_subscriptions_is_upgrading', false ) ) {
+-			WCS_Upgrade_Logger::add( '*** PayPal IPN Request blocked: ' . print_r( wp_unslash( $_POST ), true ) ); // No CSRF needed as it's from outside
+-			wp_die( 'PayPal IPN Request Failure', 'PayPal IPN', array( 'response' => 409 ) );
+-		}
+-	}
+-
+-	/**
+-	 * Run the end of prepaid term repair script.
+-	 * @deprecated subscriptions-core 7.7.0
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v2.2.7
+-	 */
+-	public static function repair_end_of_prepaid_term_actions() {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-		WCS_Upgrade_2_2_7::repair_pending_cancelled_subscriptions();
+-	}
+-
+-	/**
+-	 * Repair subscriptions with missing contains_synced_subscription post meta.
+-	 * @deprecated subscriptions-core 7.7.0
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v2.2.9
+-	 */
+-	public static function repair_subscription_contains_sync_meta() {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-		WCS_Upgrade_2_2_9::repair_subscriptions_containing_synced_variations();
+-	}
+-
+-	/**
+-	 * When updating WC to a version after 3.0 from a version prior to 3.0, schedule the repair script to add address indexes.
+-	 *
+-	 * @deprecated subscriptions-core 7.7.0 - Upgrading from before WC 3.0 is not supported.
+-	 *
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v2.3.0
+-	 */
+-	public static function maybe_add_subscription_address_indexes() {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		$woocommerce_active_version   = WC()->version;
+-		$woocommerce_database_version = get_option( 'woocommerce_version' );
+-
+-		if ( $woocommerce_active_version !== $woocommerce_database_version && version_compare( $woocommerce_active_version, '3.0', '>=' ) && version_compare( $woocommerce_database_version, '3.0', '<' ) ) {
+-			$logger             = new WC_Logger();
+-			$background_updater = new WCS_Repair_Subscription_Address_Indexes( $logger );
+-			$background_updater->init();
+-			$background_updater->schedule_repair();
+-		}
+-	}
+-
+-	/**
+-	 * Display an admin notice if the site had customer subscription and/or subscription renewal order cached data stored in the options table
+-	 * and was using an external object cache at the time of updating to 2.3.3.
+-	 *
+-	 * Under these circumstances, there is a chance that the persistent caches introduced in 2.3 could contain invalid data.
+-	 *
+-	 * @see https://github.com/Prospress/woocommerce-subscriptions/issues/2822 for more details.
+-	 * @since 1.0.0 - Migrated from WooCommerce Subscriptions v2.3.3
+-	 * @deprecated subscriptions-core 7.7.0
+-	 */
+-	public static function maybe_display_external_object_cache_warning() {
+-		wcs_deprecated_function( __METHOD__, 'subscriptions-core 7.7.0' );
+-
+-		$option_name = 'wcs_display_2_3_3_warning';
+-		$nonce       = '_wcsnonce';
+-		$action      = 'wcs_external_cache_warning';
+-
+-		// First, check if the notice is being dismissed.
+-		if ( isset( $_GET[ $action ], $_GET[ $nonce ] ) && wp_verify_nonce( wc_clean( wp_unslash( $_GET[ $nonce ] ) ), $action ) ) {
+-			delete_option( $option_name );
+-			return;
+-		}
+-
+-		if ( 'yes' !== get_option( $option_name ) ) {
+-			return;
+-		}
+-
+-		$admin_notice = new WCS_Admin_Notice( 'error' );
+-		$admin_notice->set_simple_content(
+-			sprintf(
+-				// translators: 1-2: opening/closing <strong> tags, 3-4: opening/closing tags linked to ticket form.
+-				esc_html__( '%1$sWarning!%2$s We discovered an issue in %1$sDIGITALÍSIMO Suscripciones 2.3.0 - 2.3.2%2$s that may cause your subscription renewal order and customer subscription caches to contain invalid data. For information about how to update the cached data, please %3$sopen a new support ticket%4$s.', 'digitalisimo-subscriptions' ),
+-				'<strong>',
+-				'</strong>',
+-				'<a href="https://woocommerce.com/my-account/marketplace-ticket-form/" target="_blank">',
+-				'</a>'
+-			)
+-		);
+-		$admin_notice->set_actions(
+-			array(
+-				array(
+-					'name' => 'Dismiss',
+-					'url'  => wp_nonce_url( add_query_arg( $action, 'dismiss' ), $action, $nonce ),
+-				),
+-			)
+-		);
+-
+-		$admin_notice->display();
+ 	}
+ }
+--- a/includes/core/upgrades/class-wcs-upgrade-9-0-0.php
++++ b/includes/core/upgrades/class-wcs-upgrade-9-0-0.php
+@@ -12,190 +12,9 @@
+ class WCS_Upgrade_9_0_0 {
+ 
+ 	/**
+-	 * The cron hook used to schedule batch migrations of APFS products.
+-	 *
+-	 * @var string
+-	 */
+-	private static $cron_hook = 'woocommerce_subscriptions_migrate_apfs_products';
+-
+-	/**
+-	 * The number of products to process per batch.
+-	 *
+-	 * @var int
+-	 */
+-	private static $batch_size = 50;
+-
+-	/**
+-	 * The option name used to track the last migrated product ID.
+-	 *
+-	 * @var string
+-	 */
+-	private static $tracking_option = 'woocommerce_subscriptions_9_0_0_last_migrated_product_id';
+-
+-	/**
+-	 * The option name used to store the total number of products to migrate.
+-	 *
+-	 * Captured once when the migration starts and used as the denominator for the
+-	 * admin progress notice.
+-	 *
+-	 * @var string
+-	 */
+-	private static $total_option = 'woocommerce_subscriptions_9_0_0_migration_total';
+-
+-	/**
+-	 * The option name used to track how many products have been processed so far.
+-	 *
+-	 * Used as the numerator for the admin progress notice.
+-	 *
+-	 * @var string
+-	 */
+-	private static $migrated_count_option = 'woocommerce_subscriptions_9_0_0_migrated_count';
+-
+-	/**
+-	 * The option name used to tally the products a run could not migrate.
+-	 *
+-	 * Written as each failure happens and cleared when a run starts. Unlike the other progress
+-	 * options it deliberately survives completion: the completion notice reads it to report how many
+-	 * products the run could not migrate, and dismissing that notice is what clears it.
+-	 *
+-	 * @var string
+-	 */
+-	private static $failure_count_option = 'woocommerce_subscriptions_9_0_0_migration_failures';
+-
+-	/**
+-	 * The option name used to flag that the migration has finished.
+-	 *
+-	 * Set when the final batch completes and drives the dismissible completion notice.
+-	 * Deleted when the merchant dismisses that notice.
+-	 *
+-	 * @var string
+-	 */
+-	private static $complete_option = 'woocommerce_subscriptions_9_0_0_migration_complete';
+-
+-	/**
+-	 * The standalone APFS plugin basename.
+-	 *
+-	 * @var string
+-	 */
+-	private static $apfs_plugin_basename = 'woocommerce-all-products-for-subscriptions/woocommerce-all-products-for-subscriptions.php';
+-
+-	/**
+-	 * Initialize hooks for the upgrade class.
+-	 *
+-	 * Registers the cron callback and the standalone APFS plugin deactivation hook.
+-	 *
+-	 * @since 9.0.0
++	 * DIGITALÍSIMO: sin la migración de productos de All Products for Subscriptions (no viene en el plugin).
+ 	 */
+ 	public static function init() {
+-		add_action( self::$cron_hook, array( __CLASS__, 'migrate_apfs_products_batch' ) );
+-
+-		// Hook into standalone APFS plugin deactivation to trigger migration.
+-		add_action( 'deactivated_plugin', array( __CLASS__, 'on_apfs_plugin_deactivated' ) );
+-
+-		// Prevent the standalone APFS plugin from being activated — its functionality is now part of Subscriptions.
+-		add_action( 'admin_init', array( __CLASS__, 'block_apfs_plugin_activation' ) );
+-
+-		// Display the product migration progress notice while the migration is running.
+-		add_action( 'admin_notices', array( __CLASS__, 'display_migration_progress_notice' ) );
+-
+-		// While the migration is running, resolve not-yet-migrated products using the standalone
+-		// plugin's own rules so they display exactly as they did before it was deactivated,
+-		// until each product's batch writes its permanent mode.
+-		add_filter( 'woocommerce_subscriptions_pre_product_subscription_scheme_mode', array( __CLASS__, 'maybe_emulate_standalone_scheme_mode' ), 10, 2 );
+-	}
+-
+-	/**
+-	 * While the APFS migration is in progress, resolve a product's scheme mode with the standalone
+-	 * plugin's rules instead of the core meta-based resolution.
+-	 *
+-	 * Core reads the mode from the `_wcsatt_schemes_status` / `_wcsatt_storewide_selection_mode`
+-	 * meta keys, which the standalone plugin never wrote and does not honor — so a product carrying
+-	 * stale/core-only meta could display differently than it did under the standalone. To keep the
+-	 * catalog stable during the migration window, we emulate the standalone read
+-	 * (`WCS_ATT_Product_Schemes::get_subscription_schemes()`) until each product's batch writes its
+-	 * permanent mode. Once the migration completes (the total option is deleted) this filter becomes
+-	 * inert and normal core resolution resumes.
+-	 *
+-	 * @since 9.0.1
+-	 *
+-	 * @param string|null     $mode    The pre-resolved mode (null unless another callback set it).
+-	 * @param WC_Product|null $product The product being resolved.
+-	 * @return string|null A WCS_ATT_Scheme::MODE_* constant to force, or the incoming value otherwise.
+-	 */
+-	public static function maybe_emulate_standalone_scheme_mode( $mode, $product = null ) {
+-		if ( ! ( $product instanceof WC_Product ) || ! self::is_migration_in_progress() ) {
+-			return $mode;
+-		}
+-
+-		return self::standalone_scheme_mode( $product );
+-	}
+-
+-	/**
+-	 * Resolve a product's scheme mode using the standalone APFS plugin's rules.
+-	 *
+-	 * Mirrors the standalone `WCS_ATT_Product_Schemes::get_subscription_schemes()` resolution:
+-	 * a product is one-time when explicitly disabled; uses its own custom plans when it has any;
+-	 * otherwise inherits storewide plans when they exist and the product is category-eligible,
+-	 * falling back to one-time. Deliberately ignores the core-only `_wcsatt_schemes_status` and
+-	 * `_wcsatt_storewide_selection_mode` keys so the result matches the standalone exactly.
+-	 *
+-	 * @since 9.0.1
+-	 *
+-	 * @param WC_Product $product The product to resolve.
+-	 * @return string A WCS_ATT_Scheme::MODE_* constant.
+-	 */
+-	private static function standalone_scheme_mode( $product ) {
+-		// Variations inherit their configuration from the parent, matching the standalone.
+-		$source = $product;
+-
+-		if ( $product->is_type( 'variation' ) ) {
+-			$parent = wc_get_product( $product->get_parent_id() );
+-
+-			if ( $parent instanceof WC_Product ) {
+-				$source = $parent;
+-			}
+-		}
+-
+-		// Explicitly disabled → one-time only.
+-		if ( 'yes' === $source->get_meta( '_wcsatt_disabled', true ) ) {
+-			return WCS_ATT_Scheme::MODE_DISABLE;
+-		}
+-
+-		// Has its own custom plans → override.
+-		$schemes = $source->get_meta( '_wcsatt_schemes', true );
+-
+-		if ( ! empty( $schemes ) && is_array( $schemes ) ) {
+-			return WCS_ATT_Scheme::MODE_OVERRIDE;
+-		}
+-
+-		// No custom plans → inherit storewide plans if they exist and the product qualifies.
+-		$global_schemes = get_option( 'wcsatt_subscribe_to_cart_schemes', array() );
+-
+-		if ( empty( $global_schemes ) || ! is_array( $global_schemes ) ) {
+-			return WCS_ATT_Scheme::MODE_DISABLE;
+-		}
+-
+-		$categories = get_option( 'wcsatt_subscribe_to_cart_categories', array() );
+-
+-		if ( ! is_array( $categories ) ) {
+-			$categories = array();
+-		}
+-
+-		return self::should_inherit_storewide_plans( $product, $categories ) ? WCS_ATT_Scheme::MODE_INHERIT : WCS_ATT_Scheme::MODE_DISABLE;
+-	}
+-
+-	/**
+-	 * Whether the APFS product migration is currently in progress.
+-	 *
+-	 * True from the moment the migration is scheduled (the total option is set) until the
+-	 * final batch completes and deletes it.
+-	 *
+-	 * @since 9.0.1
+-	 *
+-	 * @return bool
+-	 */
+-	private static function is_migration_in_progress() {
+-		return false !== get_option( self::$total_option, false );
+ 	}
+ 
+ 	/**
+@@ -246,192 +65,6 @@
+ 	}
+ 
+ 	/**
+-	 * Entry point for the APFS product migration.
+-	 *
+-	 * Checks whether the standalone APFS plugin was previously active and is now disabled.
+-	 * If so, triggers the batch migration immediately. If the plugin is still active,
+-	 * migration is deferred to the `on_apfs_plugin_deactivated()` hook — this ensures the
+-	 * category restrictions are read at the moment the merchant disables APFS, not at
+-	 * upgrade time (when they may still modify categories).
+-	 *
+-	 * @since 9.0.0
+-	 */
+-	public static function log_apfs_products_migration_status() {
+-		// Check if standalone APFS had storewide subscription plans configured.
+-		// If this option doesn't exist, the merchant was not using storewide plans — no migration needed.
+-		$global_schemes = get_option( 'wcsatt_subscribe_to_cart_schemes' );
+-
+-		if ( false === $global_schemes ) {
+-			WCS_Upgrade_Logger::add( 'No storewide subscription plans found (wcsatt_subscribe_to_cart_schemes option not found). Skipping product migration.' );
+-			return;
+-		}
+-
+-		// Only migrate if the standalone APFS plugin was actually active.
+-		// If it was not active, the merchant was not using storewide subscription plans.
+-		if ( ! self::is_apfs_plugin_active() ) {
+-			WCS_Upgrade_Logger::add( 'Standalone APFS plugin is not active. Skipping product migration.' );
+-			return;
+-		}
+-
+-		// Plugin is active — defer migration to plugin deactivation.
+-		// The merchant may still modify category restrictions while APFS is active.
+-		WCS_Upgrade_Logger::add( 'Standalone APFS plugin is active. Product migration will run when the plugin is deactivated.' );
+-	}
+-
+-	/**
+-	 * Schedule the next batch of APFS product migrations via Action Scheduler.
+-	 *
+-	 * @since 9.0.0
+-	 *
+-	 */
+-	private static function schedule_apfs_migration() {
+-		as_schedule_single_action( time() + MINUTE_IN_SECONDS, self::$cron_hook );
+-		WCS_Upgrade_Logger::add( 'Scheduled next APFS product migration batch.' );
+-	}
+-
+-	/**
+-	 * Process a batch of products for APFS migration.
+-	 *
+-	 * Reads the category restriction list once, then queries for products that have no
+-	 * APFS configuration and assigns the appropriate subscription scheme mode based on
+-	 * category membership.
+-	 *
+-	 * A product that raises an error is logged, counted as a failure and skipped — one bad product
+-	 * must not stall the whole run. The run still completes when it reaches the end of the catalog:
+-	 * a product that failed before its mode was written is left at the default (sell one-time only),
+-	 * and the merchant is told how many failed through the completion notice, with a link to the log
+-	 * that names them.
+-	 *
+-	 * Although this class belongs to a shipped release, this method is a persisted Action Scheduler
+-	 * callback that keeps running on any store whose migration has not finished yet, so it is
+-	 * maintained in place rather than frozen like a one-shot upgrade routine.
+-	 *
+-	 * @since 9.0.0
+-	 */
+-	public static function migrate_apfs_products_batch() {
+-
+-		WCS_Upgrade_Logger::add( 'Starting batch migration of APFS products.' );
+-
+-		$categories      = get_option( 'wcsatt_subscribe_to_cart_categories', array() );
+-		$last_product_id = (int) get_option( self::$tracking_option, 0 );
+-
+-		if ( ! is_array( $categories ) ) {
+-			$categories = array();
+-		}
+-
+-		// A cursor of zero means this is the first batch of a run, so the failure tally belongs to
+-		// the run about to start rather than to whatever ran before it.
+-		if ( 0 === $last_product_id ) {
+-			delete_option( self::$failure_count_option );
+-		}
+-
+-		// Capture the fixed denominator for the progress notice on the first batch. Deferred to here
+-		// (rather than plugin deactivation) so the full-catalog count query stays off the synchronous
+-		// deactivation request. On the first run the total option is still the `0` "pending" sentinel.
+-		if ( 0 === $last_product_id && 0 === (int) get_option( self::$total_option, 0 ) ) {
+-			update_option( self::$total_option, self::count_products_to_migrate(), 'no' );
+-		}
+-
+-		// Query products that have no _wcsatt_schemes_status meta and no legacy APFS meta.
+-		$products = self::get_products_to_migrate( $last_product_id );
+-
+-		$processed_count = 0;
+-		$migrated_count  = (int) get_option( self::$migrated_count_option, 0 );
+-		$failure_count   = (int) get_option( self::$failure_count_option, 0 );
+-
+-		foreach ( $products as $product_id ) {
+-			$failed = false;
+-
+-			try {
+-				$product = wc_get_product( $product_id );
+-
+-				if ( ! $product ) {
+-					WCS_Upgrade_Logger::add( sprintf( 'Product %d could not be loaded. Skipping.', $product_id ) );
+-				} elseif ( WCS_ATT_Product::has_subscription_config( $product, false ) ) {
+-					// Safety net: skip products with legacy APFS meta (already filtered by the SQL query).
+-					WCS_Upgrade_Logger::add( sprintf( 'Product %d already has subscription configuration. Skipping.', $product_id ) );
+-				} elseif ( ! self::should_inherit_storewide_plans( $product, $categories ) ) {
+-					// Product doesn't qualify — `disable` is already the default mode, no write needed.
+-					WCS_Upgrade_Logger::add( sprintf( 'Product %d does not match category restrictions. Skipping (default is sell one-time only).', $product_id ) );
+-				} else {
+-					WCS_ATT_Product::set_subscription_scheme_mode( $product, WCS_ATT_Scheme::MODE_INHERIT );
+-					$product->save();
+-					WCS_Upgrade_Logger::add( sprintf( 'Product %d migrated to mode: %s.', $product_id, WCS_ATT_Scheme::MODE_INHERIT ) );
+-				}
+-			} catch ( Throwable $e ) {
+-				// Catch Throwable, not Exception: a PHP Error raised by one product (an incompatible
+-				// class, a bad callback on save) is not an Exception, so it used to escape the loop
+-				// before the cursor was written — Action Scheduler marked the action failed, no
+-				// further batch was scheduled, and the migration stopped dead on that product.
+-				$failed = true;
+-
+-				WCS_Upgrade_Logger::add(
+-					sprintf(
+-						'Error migrating product %1$d: %2$s: %3$s in %4$s on line %5$d. Skipping this product and continuing with the next.',
+-						$product_id,
+-						get_class( $e ),
+-						$e->getMessage(),
+-						$e->getFile(),
+-						$e->getLine()
+-					)
+-				);
+-			}
+-
+-			// The cursor always advances, including past a product that failed, so the batch cannot
+-			// stall on it. Failures are counted separately so they are never mistaken for progress.
+-			update_option( self::$tracking_option, $product_id, 'no' );
+-
+-			if ( $failed ) {
+-				update_option( self::$failure_count_option, ++$failure_count, 'no' );
+-			} else {
+-				update_option( self::$migrated_count_option, ++$migrated_count, 'no' );
+-			}
+-
+-			++$processed_count;
+-		}
+-
+-		// Schedule next batch if we processed a full batch, otherwise we are done.
+-		if ( count( $products ) === self::$batch_size ) {
+-			WCS_Upgrade_Logger::add( sprintf( 'Batch complete. Processed %d products. Scheduling next batch.', $processed_count ) );
+-			self::schedule_apfs_migration();
+-			return;
+-		}
+-
+-		WCS_Upgrade_Logger::add( sprintf( 'APFS product migration complete. Processed %d products in final batch.', $processed_count ) );
+-
+-		if ( $failure_count > 0 ) {
+-			// The run still completes. Holding it open would keep the standalone emulation answering for
+-			// every product on the store, overriding the mode the product edit screen writes catalog-wide
+-			// for as long as one product stays broken; the merchant is told the count instead so the
+-			// affected products can be set up by hand.
+-			WCS_Upgrade_Logger::add(
+-				sprintf(
+-					'APFS product migration finished with %1$d failure(s) (%2$d migrated). Each is logged above with its product ID. Check each one: a product that failed before its mode was written sells one-time only until it is set up by hand.',
+-					$failure_count,
+-					$migrated_count
+-				)
+-			);
+-		}
+-
+-		// Migration finished — clear the tracking and progress options so the notice stops showing.
+-		// Deleting the total is also what retires the pre-resolution filter, so every product resolves
+-		// from its own meta from here on.
+-		delete_option( self::$tracking_option );
+-		delete_option( self::$total_option );
+-		delete_option( self::$migrated_count_option );
+-
+-		// The failure tally deliberately survives: the completion notice reports it, and dismissing
+-		// that notice is what clears it.
+-
+-		// Flag completion so the dismissible "finished" notice is shown, but only if the run actually
+-		// processed products (avoids a "finished" notice when there was nothing to do). A run in which
+-		// everything failed has migrated nothing, and the merchant needs to hear about that too.
+-		if ( $migrated_count > 0 || $failure_count > 0 ) {
+-			update_option( self::$complete_option, 'yes', 'no' );
+-		}
+-	}
+-
+-	/**
+ 	 * Enable subscription product type creation settings if matching products exist.
+ 	 *
+ 	 * Checks if the store has any simple subscription or variable subscription products
+@@ -475,306 +108,4 @@
+ 
+ 		WCS_Upgrade_Logger::add( 'Subscription product type settings migration complete.' );
+ 	}
+-
+-	/**
+-	 * Handle standalone APFS plugin deactivation.
+-	 *
+-	 * Hooked to `deactivated_plugin`. Checks if the deactivated plugin is the
+-	 * standalone APFS plugin, then triggers the batch migration. Category restrictions
+-	 * are read at this point to reflect the merchant's final configuration.
+-	 *
+-	 * @since 9.0.0
+-	 *
+-	 * @param string $plugin The plugin basename that was deactivated.
+-	 */
+-	public static function on_apfs_plugin_deactivated( $plugin = '' ) {
+-		if ( self::$apfs_plugin_basename !== $plugin ) {
+-			return;
+-		}
+-
+-		// Guard: only run if the merchant had storewide subscription plans configured.
+-		if ( false === get_option( 'wcsatt_subscribe_to_cart_schemes' ) ) {
+-			return;
+-		}
+-
+-		WCS_Upgrade_Logger::add( 'Standalone APFS plugin deactivated. Triggering product migration with current category restrictions.' );
+-
+-		// Mark the migration as started. The total is left at the `0` "pending" sentinel and computed
+-		// on the first batch instead — this keeps the full-catalog count query off the synchronous
+-		// deactivation request, which could otherwise time out on very large catalogs. Guard against
+-		// re-triggering mid-migration (0 is a valid "already started" value, so check for `false`).
+-		if ( false === get_option( self::$total_option, false ) ) {
+-			update_option( self::$total_option, 0, 'no' );
+-			update_option( self::$migrated_count_option, 0, 'no' );
+-		}
+-
+-		// Schedule the first batch with a short delay to avoid conflicts with old APFS classes still loaded.
+-		as_schedule_single_action( time() + 5, self::$cron_hook );
+-
+-		WCS_Upgrade_Logger::add( 'Scheduled first APFS product migration batch.' );
+-	}
+-
+-	/**
+-	 * Block the standalone APFS plugin from being activated.
+-	 *
+-	 * Hooked to `admin_init` to intercept the activation request before WordPress
+-	 * sandbox-scrapes the plugin file. This prevents fatal errors.
+-	 *
+-	 * @since 9.0.0
+-	 */
+-	public static function block_apfs_plugin_activation() {
+-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+-		if ( ! isset( $_GET['action'], $_GET['plugin'] ) || 'activate' !== $_GET['action'] ) {
+-			return;
+-		}
+-
+-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+-		$plugin = sanitize_text_field( wp_unslash( $_GET['plugin'] ) );
+-
+-		if ( self::$apfs_plugin_basename !== $plugin ) {
+-			return;
+-		}
+-
+-		wp_die(
+-			esc_html__( "The WooCommerce All Products for Subscriptions plugin can't be activated because it isn't compatible with DIGITALÍSIMO Suscripciones 9.0. All Products features are now included with DIGITALÍSIMO Suscripciones. You can uninstall this plugin.", 'digitalisimo-subscriptions' ),
+-			esc_html__( 'Plugin Activation Error', 'digitalisimo-subscriptions' ),
+-			array(
+-				'link_text' => esc_html__( 'Back to Plugins', 'digitalisimo-subscriptions' ),
+-				'link_url'  => esc_url( admin_url( 'plugins.php' ) ),
+-				'response'  => 200,
+-			)
+-		);
+-	}
+-
+-	/**
+-	 * Get the next batch of product IDs to migrate.
+-	 *
+-	 * Queries for products with ID greater than the last migrated product ID that do
+-	 * not have `_wcsatt_schemes_status` meta set. Additionally excludes products with
+-	 * any legacy APFS meta keys.
+-	 *
+-	 * Only top-level products (`post_type = 'product'`) are queried — variations inherit
+-	 * their subscription scheme mode from the parent at runtime, so they must not be
+-	 * migrated independently.
+-	 *
+-	 * @since 9.0.0
+-	 *
+-	 * @param int $last_product_id The last product ID that was migrated.
+-	 * @return array Array of product IDs.
+-	 */
+-	private static function get_products_to_migrate( $last_product_id ) {
+-		global $wpdb;
+-
+-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+-		$product_ids = $wpdb->get_col(
+-			$wpdb->prepare(
+-				"SELECT DISTINCT p.ID
+-				FROM {$wpdb->posts} p
+-				WHERE p.post_type = 'product'
+-				AND p.post_status != 'auto-draft'
+-				AND p.ID > %d
+-				AND NOT EXISTS (
+-					SELECT 1 FROM {$wpdb->postmeta} pm
+-					WHERE pm.post_id = p.ID AND pm.meta_key = '_wcsatt_schemes_status'
+-				)
+-				AND NOT EXISTS (
+-					SELECT 1 FROM {$wpdb->postmeta} pm2
+-					WHERE pm2.post_id = p.ID AND pm2.meta_key = '_wcsatt_disabled'
+-				)
+-				AND NOT EXISTS (
+-					SELECT 1 FROM {$wpdb->postmeta} pm3
+-					WHERE pm3.post_id = p.ID AND pm3.meta_key = '_wcsatt_schemes'
+-				)
+-				AND NOT EXISTS (
+-					SELECT 1 FROM {$wpdb->postmeta} pm4
+-					WHERE pm4.post_id = p.ID AND pm4.meta_key = '_wcsatt_storewide_selection_mode'
+-				)
+-				ORDER BY p.ID ASC
+-				LIMIT %d",
+-				$last_product_id,
+-				self::$batch_size
+-			)
+-		);
+-		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+-
+-		return array_map( 'absint', $product_ids );
+-	}
+-
+-	/**
+-	 * Count the total number of products that will be migrated.
+-	 *
+-	 * Mirrors the criteria used by `get_products_to_migrate()` (minus the ID cursor and
+-	 * batch limit) so the progress notice's denominator matches exactly what the batches
+-	 * iterate over. Captured once at the start of the run because the eligible set shrinks
+-	 * as products gain the `_wcsatt_schemes_status` meta.
+-	 *
+-	 * @since 9.0.1
+-	 *
+-	 * @return int The number of products to migrate.
+-	 */
+-	private static function count_products_to_migrate() {
+-		global $wpdb;
+-
+-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+-		$count = $wpdb->get_var(
+-			"SELECT COUNT(DISTINCT p.ID)
+-			FROM {$wpdb->posts} p
+-			WHERE p.post_type = 'product'
+-			AND p.post_status != 'auto-draft'
+-			AND NOT EXISTS (
+-				SELECT 1 FROM {$wpdb->postmeta} pm
+-				WHERE pm.post_id = p.ID AND pm.meta_key = '_wcsatt_schemes_status'
+-			)
+-			AND NOT EXISTS (
+-				SELECT 1 FROM {$wpdb->postmeta} pm2
+-				WHERE pm2.post_id = p.ID AND pm2.meta_key = '_wcsatt_disabled'
+-			)
+-			AND NOT EXISTS (
+-				SELECT 1 FROM {$wpdb->postmeta} pm3
+-				WHERE pm3.post_id = p.ID AND pm3.meta_key = '_wcsatt_schemes'
+-			)
+-			AND NOT EXISTS (
+-				SELECT 1 FROM {$wpdb->postmeta} pm4
+-				WHERE pm4.post_id = p.ID AND pm4.meta_key = '_wcsatt_storewide_selection_mode'
+-			)"
+-		);
+-		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+-
+-		return (int) $count;
+-	}
+-
+-	/**
+-	 * Display an admin notice reporting the product migration status.
+-	 *
+-	 * While the migration is running (the total option is set) it shows a progress notice.
+-	 * Once the final batch completes it shows a dismissible "finished" notice, which reports the
+-	 * failure count with a link to the log when the run recorded any. Dismissing clears the
+-	 * completion flag and the tally.
+-	 *
+-	 * @since 9.0.1
+-	 */
+-	public static function display_migration_progress_notice() {
+-		if ( ! current_user_can( 'activate_plugins' ) ) {
+-			return;
+-		}
+-
+-		// Handle dismissal of the completion notice.
+-		if ( isset( $_GET['_wcsnonce'], $_GET['woocommerce_subscriptions_dismiss_apfs_migration_notice'] ) // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+-			&& wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['_wcsnonce'] ) ), 'woocommerce_subscriptions_dismiss_apfs_migration_notice' ) ) {
+-			delete_option( self::$complete_option );
+-			delete_option( self::$failure_count_option );
+-			return;
+-		}
+-
+-		$total = (int) get_option( self::$total_option, 0 );
+-
+-		// Migration in progress — show the progress notice.
+-		if ( $total > 0 ) {
+-			$migrated = min( (int) get_option( self::$migrated_count_option, 0 ), $total );
+-			$percent  = (int) floor( ( $migrated / $total ) * 100 );
+-
+-			$notice = new WCS_Admin_Notice( 'notice notice-info' );
+-			$notice->set_simple_content(
+-				sprintf(
+-					/* translators: 1: number of products migrated, 2: total number of products, 3: percentage complete. */
+-					__( 'DIGITALÍSIMO Suscripciones is migrating your existing product data. %1$s of %2$s products migrated (%3$d%%). This runs in the background — please don\'t downgrade Subscriptions until it finishes.', 'digitalisimo-subscriptions' ),
+-					number_format_i18n( $migrated ),
+-					number_format_i18n( $total ),
+-					$percent
+-				)
+-			);
+-			$notice->display();
+-			return;
+-		}
+-
+-		// Migration finished — show a dismissible completion notice.
+-		if ( 'yes' !== get_option( self::$complete_option ) ) {
+-			return;
+-		}
+-
+-		$dismiss_url   = wp_nonce_url( add_query_arg( 'woocommerce_subscriptions_dismiss_apfs_migration_notice', '1' ), 'woocommerce_subscriptions_dismiss_apfs_migration_notice', '_wcsnonce' );
+-		$failure_count = (int) get_option( self::$failure_count_option, 0 );
+-
+-		if ( $failure_count > 0 ) {
+-			// A product that failed before its mode was written now sells one-time only; one that failed
+-			// after (a callback throwing on save) is migrated but tallied all the same. Naming the count
+-			// and linking the log is what lets the merchant check them, since the per-product detail only
+-			// exists there.
+-			$log_url = admin_url( 'admin.php?page=wc-status&tab=logs&source=' . WCS_Upgrade_Logger::$handle );
+-
+-			$notice = new WCS_Admin_Notice( 'notice notice-warning', array(), $dismiss_url );
+-			$notice->set_simple_content(
+-				sprintf(
+-					/* translators: 1: number of products that could not be migrated, 2: opening link tag to the migration logs, 3: closing link tag. */
+-					_n(
+-						'DIGITALÍSIMO Suscripciones has finished migrating your existing product data. %1$s product could not be migrated. Please update this product manually. %2$sReview logs%3$s',
+-						'DIGITALÍSIMO Suscripciones has finished migrating your existing product data. %1$s products could not be migrated. Please update these products manually. %2$sReview logs%3$s',
+-						$failure_count,
+-						'digitalisimo-subscriptions'
+-					),
+-					number_format_i18n( $failure_count ),
+-					'<a href="' . esc_url( $log_url ) . '">',
+-					'</a>'
+-				)
+-			);
+-			$notice->display();
+-			return;
+-		}
+-
+-		$notice = new WCS_Admin_Notice( 'notice notice-success', array(), $dismiss_url );
+-		$notice->set_simple_content( __( 'DIGITALÍSIMO Suscripciones has finished migrating your existing product data.', 'digitalisimo-subscriptions' ) );
+-		$notice->display();
+-	}
+-
+-	/**
+-	 * Determine whether a product should inherit storewide subscription plans.
+-	 *
+-	 * If the category restriction list is empty, all products qualify. If the list has
+-	 * entries, only products belonging to at least one listed category qualify.
+-	 * Products that don't qualify are left at the default `disable` mode (no write needed).
+-	 *
+-	 * @since 9.0.0
+-	 *
+-	 * @param WC_Product $product    The product to check.
+-	 * @param array      $categories Array of category IDs from the APFS category restriction setting.
+-	 * @return bool True if the product should be set to `inherit` mode.
+-	 */
+-	private static function should_inherit_storewide_plans( $product, $categories ) {
+-		// No category restrictions — all products inherit storewide plans.
+-		if ( empty( $categories ) ) {
+-			return true;
+-		}
+-
+-		// Get the product's category IDs.
+-		$product_category_ids = $product->get_category_ids();
+-
+-		// For variations, also check the parent product categories.
+-		if ( $product->is_type( 'variation' ) ) {
+-			$parent = wc_get_product( $product->get_parent_id() );
+-			if ( $parent ) {
+-				$product_category_ids = array_merge( $product_category_ids, $parent->get_category_ids() );
+-				$product_category_ids = array_unique( $product_category_ids );
+-			}
+-		}
+-
+-		// Check if product belongs to any of the restricted categories.
+-		$matching_categories = array_intersect( $product_category_ids, array_map( 'absint', $categories ) );
+-
+-		return ! empty( $matching_categories );
+-	}
+-
+-	/**
+-	 * Check if the standalone APFS plugin is currently active.
+-	 *
+-	 * @since 9.0.0
+-	 *
+-	 * @return bool True if the standalone APFS plugin is active.
+-	 */
+-	private static function is_apfs_plugin_active() {
+-		if ( ! function_exists( 'is_plugin_active' ) ) {
+-			include_once ABSPATH . 'wp-admin/includes/plugin.php';
+-		}
+-
+-		return is_plugin_active( self::$apfs_plugin_basename );
+-	}
+ }
+--- a/includes/core/wcs-functions.php
++++ b/includes/core/wcs-functions.php
+@@ -1160,3 +1160,17 @@
+ 
+ 	return ! empty( $_POST['_wcsnonce'] ) && wp_verify_nonce( wc_clean( wp_unslash( $_POST['_wcsnonce'] ) ), 'wcs_subscription_settings' );
+ }
++
++if ( ! function_exists( 'wcs_is_paypal_api_page' ) ) {
++	/**
++	 * Check if the $_SERVER global has PayPal WC-API endpoint URL slug in its 'REQUEST_URI' value.
++	 *
++	 * DIGITALÍSIMO: PayPal Standard ya no viene en el plugin, pero esta función pública se conserva (la usan el validador
++	 * del carrito y terceros) con el mismo comportamiento que en wcs-paypal-functions.php.
++	 *
++	 * @return bool
++	 **/
++	function wcs_is_paypal_api_page() {
++		return ( false !== strpos( wc_clean( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ) ), 'wc-api/wcs_paypal' ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
++	}
++}
+--- a/includes/core/wcs-order-functions.php
++++ b/includes/core/wcs-order-functions.php
+@@ -1080,7 +1080,7 @@
+  *
+  * Used by the orders/<id>/subscriptions REST API endpoint to group order items into subscriptions.
+  *
+- * @see https://woocommerce.com/document/subscriptions/develop/multiple-subscriptions/#section-3
++ * @see (guía del original)
+  *
+  * @param WC_Order_Item_Product $item         The order item to generate the key for.
+  * @param int                   $renewal_time The timestamp of the first renewal payment.
+--- a/includes/core/wcs-product-functions.php
++++ b/includes/core/wcs-product-functions.php
+@@ -444,7 +444,7 @@
+  * Used in a frontend cart and checkout context to group items by a recurring cart key for use in generating recurring carts.
+  * Used by the orders/<id>/subscriptions REST API endpoint to group order items into subscriptions.
+  *
+- * @see https://woocommerce.com/document/subscriptions/develop/multiple-subscriptions/#section-3
++ * @see (guía del original)
+  *
+  * @param WC_Product $product      The product to generate the key for.
+  * @param int        $renewal_time The timestamp of the first renewal payment.
+--- a/includes/gateways/class-wc-subscriptions-payment-gateways.php
++++ b/includes/gateways/class-wc-subscriptions-payment-gateways.php
+@@ -140,19 +140,15 @@
+ 	 * @return bool
+ 	 */
+ 	public static function gateway_supports_subscriptions( $gateway ) {
+-		return ( is_array( $gateway->supports ) && in_array( 'subscriptions', $gateway->supports, true ) ) || 'paypal' === $gateway->id;
++		// DIGITALÍSIMO: sin PayPal Standard propio, el «paypal» de WooCommerce sólo cuenta si declara 'subscriptions'.
++		return is_array( $gateway->supports ) && in_array( 'subscriptions', $gateway->supports, true );
+ 	}
+ 
+ 	/**
+ 	 * Add links to find additional payment gateways to information after the Settings->Payments->Payment Methods table.
+ 	 */
+ 	public static function add_recurring_payment_gateway_information( $settings, $option_prefix ) {
+-		$settings[] = array(
+-			// translators: $1-$2: opening and closing tags. Link to documents->payment gateways, 3$-4$: opening and closing tags. Link to WooCommerce extensions shop page
+-			'desc' => sprintf( __( 'Find new gateways that %1$ssupport automatic subscription payments%2$s in the official %3$sWooCommerce Marketplace%4$s.', 'digitalisimo-subscriptions' ), '<a href="' . esc_url( 'https://woocommerce.com/document/subscriptions/payment-gateways/' ) . '">', '</a>', '<a href="' . esc_url( 'http://www.woocommerce.com/product-category/woocommerce-extensions/' ) . '">', '</a>' ),
+-			'id'   => $option_prefix . '_payment_gateways_additional',
+-			'type' => 'informational',
+-		);
++		// DIGITALÍSIMO: sin la recomendación de pasarelas del mercado del original.
+ 		return $settings;
+ 	}
+ }
+--- a/includes/payment-retry/admin/class-wcs-retry-admin.php
++++ b/includes/payment-retry/admin/class-wcs-retry-admin.php
+@@ -184,7 +184,7 @@
+ 				'type'     => 'checkbox',
+ 				'class'    => \Digitalisimo\Subscriptions\Internal\Admin\Settings\Classic_Renderer::CLASS_HIDE_CHECKBOX_TITLE,
+ 				// translators: 1,2: opening/closing link tags (to documentation).
+-				'desc_tip' => sprintf( __( 'Automatically retry failed recurring payments when a subscriber\'s payment method is temporarily declined. %1$sLearn more%2$s.', 'digitalisimo-subscriptions' ), '<a href="https://woocommerce.com/document/subscriptions/failed-payment-retry/">', '</a>' ),
++				'desc_tip' => sprintf( __( 'Automatically retry failed recurring payments when a subscriber\'s payment method is temporarily declined. %1$sLearn more%2$s.', 'digitalisimo-subscriptions' ), '', '' ),
+ 			),
+ 		) );
+ 
+--- a/includes/switching/class-wcs-switch-cart-item.php
++++ b/includes/switching/class-wcs-switch-cart-item.php
+@@ -475,7 +475,7 @@
+ 	 * - Because they are already 5 days into the subscription, that $70 is fully absorbed at the new price and no time is 'owed'.
+ 	 * - The subscription starts today and the customer pays full price.
+ 	 *
+-	 * @see https://woocommerce.com/document/subscriptions/switching-guide/switching-process-and-costs/#upgrades
++	 * @see (guía del original)
+ 	 * @see WCS_Switch_Totals_Calculator::reduce_prepaid_term()
+ 	 *
+ 	 * @since 3.0.7
+--- a/includes/switching/class-wc-subscriptions-switcher.php
++++ b/includes/switching/class-wc-subscriptions-switcher.php
+@@ -448,7 +448,7 @@
+ 				'desc' => sprintf(
+ 					/* translators: %1$s: a "Learn more" documentation link. */
+ 					__( 'Allow subscribers to switch products in their subscriptions. %1$s', 'digitalisimo-subscriptions' ),
+-					Settings_Layout::learn_more_link( 'https://woocommerce.com/document/subscriptions/store-manager-guide/#switching' )
++					Settings_Layout::learn_more_link( '' )
+ 				),
+ 				'id'   => WC_Subscriptions_Admin::$option_prefix . '_switch_settings',
+ 			),
+@@ -749,7 +749,7 @@
+ 	 */
+ 	public static function switch_proration_validation_error_notice() {
+ 		?>
+-		<div class="notice notice-error">
++		<div class="notice notice-error is-dismissible">
+ 			<p><?php esc_html_e( 'Select at least one subscription product type when a switching proration option is chosen. Your previous proration setting was kept.', 'digitalisimo-subscriptions' ); ?></p>
+ 		</div>
+ 		<?php
+--- a/src/Internal/Abilities/Abilities_Registrar.php
++++ b/src/Internal/Abilities/Abilities_Registrar.php
+@@ -66,7 +66,6 @@
+ 		Domain\Get_Subscription_Related_Orders::class,
+ 		Domain\Get_Order_Subscriptions::class,
+ 		Domain\Get_Subscription_Notes::class,
+-		Domain\Get_Gifted_Subscriptions::class,
+ 	];
+ 
+ 	/**
+--- a/src/Internal/Admin/Settings/Classic_Renderer.php
++++ b/src/Internal/Admin/Settings/Classic_Renderer.php
+@@ -324,22 +324,12 @@
+ 			return;
+ 		}
+ 
+-		$version    = WC_Subscriptions::$version;
+-		$asset_path = \WC_Subscriptions_Plugin::instance()->get_plugin_directory( 'build/settings-classic.asset.php' );
+-
+-		if ( file_exists( $asset_path ) ) {
+-			$asset = require $asset_path;
+-
+-			if ( isset( $asset['version'] ) ) {
+-				$version = $asset['version'];
+-			}
+-		}
+-
++		// DIGITALÍSIMO: hoja propia y legible en lugar de la compilada del original (sin fuente en el paquete).
+ 		wp_enqueue_style(
+ 			self::STYLE_HANDLE,
+-			plugins_url( 'build/style-settings-classic.css', WC_Subscriptions::$plugin_file ),
++			plugins_url( 'assets/digitalisimo/settings-classic.css', WC_Subscriptions::$plugin_file ),
+ 			array( 'woocommerce_subscriptions_admin' ),
+-			$version
++			defined( 'DIGITALISIMO_SUBSCRIPTIONS_VERSION' ) ? DIGITALISIMO_SUBSCRIPTIONS_VERSION : WC_Subscriptions::$version
+ 		);
+ 	}
+ 
+--- a/src/Internal/Admin/Settings/Settings_Layout.php
++++ b/src/Internal/Admin/Settings/Settings_Layout.php
+@@ -166,6 +166,11 @@
+ 	 * @return string
+ 	 */
+ 	public static function learn_more_link( string $url ): string {
++		// DIGITALÍSIMO: sin enlaces a la documentación del original; sin dirección, no hay enlace.
++		if ( '' === $url ) {
++			return '';
++		}
++
+ 		return sprintf(
+ 			'<a class="components-external-link" href="%1$s" target="_blank" rel="external noreferrer noopener" aria-label="%3$s"><span class="components-external-link__contents">%2$s</span> <span class="components-external-link__icon" aria-hidden="true">&#8599;&#xFE0E;</span></a>',
+ 			esc_url( $url ),
+@@ -358,7 +363,7 @@
+ 				'desc'   => sprintf(
+ 					/* translators: %1$s: a "Learn more" documentation link. */
+ 					__( 'Automatically retry failed recurring payments when a subscriber\'s payment method is temporarily declined. %1$s', 'digitalisimo-subscriptions' ),
+-					self::learn_more_link( 'https://woocommerce.com/document/subscriptions/store-manager-guide/#payment-recovery' )
++					self::learn_more_link( '' )
+ 				),
+ 				'fields' => array(
+ 					// Structural: the section description above carries the retry explanation, so the
+--- a/src/Internal/Queue_Management/Manager.php
++++ b/src/Internal/Queue_Management/Manager.php
+@@ -73,17 +73,12 @@
+ 	 */
+ 	public function setup(): void {
+ 		( new Settings() )->setup();
+-		( new External_Trigger_Settings() )->setup();
+ 
+ 		if ( $this->is_dedicated_queue_enabled() ) {
+ 			$this->setup_dedicated_queue();
+ 			$this->setup_queue_isolator();
+ 			$this->setup_concurrent_batches_booster();
+ 		}
+-
+-		if ( $this->is_external_trigger_enabled() ) {
+-			$this->setup_external_trigger();
+-		}
+ 	}
+ 
+ 	/**
+@@ -111,15 +106,6 @@
+ 	}
+ 
+ 	/**
+-	 * Whether the merchant has opted into the external-trigger endpoint.
+-	 *
+-	 * @return bool
+-	 */
+-	private function is_external_trigger_enabled(): bool {
+-		return 'yes' === get_option( External_Trigger_Settings::OPTION_ENABLED, 'no' );
+-	}
+-
+-	/**
+ 	 * Build the Dedicated_Queue from current option values and engage its hooks. The instance itself is not
+ 	 * retained here — once `setup()` is called, the instance stays alive via its bound hook callbacks. Those
+ 	 * stay registered when the queue stands down: it sets a flag and then invokes the persistence-failure callback.
+@@ -145,17 +131,6 @@
+ 	}
+ 
+ 	/**
+-	 * Stand up the external-trigger REST endpoint, scoped to the same subscription group used by the
+-	 * dedicated-queue feature. The instance is not retained here — once `setup()` is called, it stays alive
+-	 * via its bound hook callbacks.
+-	 *
+-	 * @return void
+-	 */
+-	private function setup_external_trigger(): void {
+-		( new External_Trigger_Endpoint( array( WCS_Action_Scheduler::ACTION_GROUP ) ) )->setup();
+-	}
+-
+-	/**
+ 	 * Stand up the Queue_Isolator with the same subscription group scope as the other features.
+ 	 *
+ 	 * @return void
+--- a/src/Internal/Queue_Management/Settings.php
++++ b/src/Internal/Queue_Management/Settings.php
+@@ -122,6 +122,11 @@
+ 				'type'     => 'checkbox',
+ 				'class'    => \Digitalisimo\Subscriptions\Internal\Admin\Settings\Classic_Renderer::CLASS_HIDE_CHECKBOX_TITLE,
+ 			),
++			// DIGITALÍSIMO: sin el disparador externo (superficie pública con token en la URL), esta sección se cierra aquí.
++			array(
++				'type' => 'sectionend',
++				'id'   => self::SECTION_ID,
++			),
+ 		);
+ 
+ 		return array_merge( $settings, $section );
+--- a/src/Internal/Settings/Registry.php
++++ b/src/Internal/Settings/Registry.php
+@@ -37,7 +37,6 @@
+ 		$registry = new self();
+ 
+ 		Switching_Definitions::register( $registry );
+-		Gifting_Definitions::register( $registry );
+ 		// Only sections whose redesigned controls decompose stored options register here. The
+ 		// Renewals, Suspensions and Add to Subscription definitions were retired when those
+ 		// sections were fully harmonized at source (their controls read and write real options).
+--- a/src/Internal/Settings/Settings_Ui_Feature_Flag.php
++++ b/src/Internal/Settings/Settings_Ui_Feature_Flag.php
+@@ -24,6 +24,10 @@
+ 	 * @return bool
+ 	 */
+ 	public function is_active(): bool {
++		// DIGITALÍSIMO: el renderizador experimental depende de un JavaScript compilado sin fuente (build/settings-ui.js),
++		// que no se distribuye; los ajustes siempre usan el renderizador clásico.
++		return false;
++
+ 		// The experimental renderer is a code-only opt-in. The value is a sentinel string rather than a
+ 		// boolean so that enabling it is a deliberate, eyes-open act: a stray `true`/`1` or even `'off'`
+ 		// cannot switch it on - the value must name the acknowledgement exactly.
+--- a/templates/admin/html-failed-scheduled-action-notice.php
++++ b/templates/admin/html-failed-scheduled-action-notice.php
+@@ -29,8 +29,8 @@
+ 			count( $failed_scheduled_actions ),
+ 			'digitalisimo-subscriptions'
+ 		) ),
+-		'<a href="https://woocommerce.com/document/subscriptions/scheduled-action-errors/" target="_blank">',
+-		'</a>'
++		'',
++		''
+ 	)?>
+ </p>
+ <?php echo esc_html( _n( 'Affected event:', 'Affected events:', count( $failed_scheduled_actions ) , 'digitalisimo-subscriptions' ) ); ?>
+--- a/templates/admin/html-variation-price.php
++++ b/templates/admin/html-variation-price.php
+@@ -103,7 +103,7 @@
+ // plans (APFS) manage gifting once at the product level (Subscriptions panel), so their variations omit it —
+ // and save_product_variation() ignores their (non-subscription) variations anyway. The parent-type flag is
+ // resolved once per request by the calling method (variable_subscription_pricing_fields).
+-if ( WCSG_Admin::is_gifting_enabled() && ! empty( $is_variable_subscription_parent ) ) {
++if ( method_exists( 'WCSG_Admin', 'is_gifting_enabled' ) && WCSG_Admin::is_gifting_enabled() && ! empty( $is_variable_subscription_parent ) ) {
+ 	// A single checkbox whose initial state reflects the variation's resolved giftability, keyed to the
+ 	// variation's own creation date rather than the parent's - the resolver is passed the variation object, the
+ 	// same one runtime is_giftable() resolves with. Saving materializes this into explicit variation meta.
