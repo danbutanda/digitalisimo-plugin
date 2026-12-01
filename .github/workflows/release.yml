@@ -639,6 +639,10 @@ jobs:
           node tests/elements-sales-kit.mjs
           php tests/elements-sales-mcp.php
           php tests/elements-hosting-mcp.php
+          php tests/elements-store-mcp.php
+          php tests/store-conditions.php
+          php tests/store-rules.php
+          php tests/store-modules.php
           php tests/elements-sales-product.php
           # La landing con la identidad del sitio y la oferta de tienda (caso plomerito 3).
           php tests/elements-sales-brand.php

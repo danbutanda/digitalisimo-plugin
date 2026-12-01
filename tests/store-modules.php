@@ -1,0 +1,124 @@
+<?php
+/**
+ * Registro de módulos y convivencia de DIGITALÍSIMO Tienda (docs/TIENDA.md §2.3 y §3.2), con WordPress simulado:
+ * - todos los módulos apagados de fábrica; encender, apagar, dependencias, «próximamente» y apagar con reglas
+ *   encendidas sólo con confirmación; un módulo apagado no se carga;
+ * - con el original activo (un plugin falso con su archivo o con la cabecera «Woo:» en otra carpeta, en el sitio o en
+ *   toda la red) el módulo duerme y los demás siguen; un original borrado por FTP no cuenta;
+ * - el cambio en un clic importa las reglas, desactiva el original en su mismo ámbito y enciende el módulo, sin borrar
+ *   los datos del original; activar el original con el módulo encendido se detiene y se explica;
+ * - los plugins de nicho agregan sus módulos y originales con filtros, sin pisar los propios, y se cargan en
+ *   plugins_loaded; Tienda los avisa con `digitalisimo_store_loaded`;
+ * - el CFDI no es un módulo de Tienda (decisión del dueño del 2026-11-30).
+ * Falla sin el código: los archivos no existen.
+ */
+require __DIR__ . '/fixtures/store-wp.php';
+define( 'DIGITALISIMO_STORE_DIR', realpath( __DIR__ . '/../digitalisimo-store' ) . '/' );
+define( 'DIGITALISIMO_STORE_FILE', WP_PLUGIN_DIR . '/digitalisimo-store/digitalisimo-store.php' );
+foreach ( array( 'conditions', 'originals', 'modules', 'admin', 'plugin' ) as $part ) require DIGITALISIMO_STORE_DIR . 'includes/class-' . $part . '.php';
+
+use Digitalisimo\Store\Modules;
+use Digitalisimo\Store\Originals;
+use Digitalisimo\Store\Plugin;
+
+class Died extends Exception {}
+function wp_die( $message = '', $title = '', $args = array() ) { throw new Died( strip_tags( (string) $message ) ); }
+function self_admin_url( $path = '' ) { return 'https://example.test/wp-admin/' . $path; }
+function admin_url( $path = '' ) { return 'https://example.test/wp-admin/' . $path; }
+
+// 1. De fábrica: todo apagado, nada cargado; el CFDI no existe como módulo.
+$defs = Modules::definitions();
+store_check( array( 'rules', 'subscriptions', 'addons', 'codes', 'offers', 'onepage', 'campaigns', 'deferred', 'giftcards', 'funnels' ) === array_keys( $defs ), 'Los módulos de Tienda son los del reparto del dueño, en su orden.' );
+store_check( ! isset( $defs['invoice'] ) && ! isset( $defs['cfdi'] ) && ! isset( $defs['bookings'] ) && ! isset( $defs['tickets'] ) && ! isset( $defs['vendors'] ) && ! isset( $defs['packages'] ), 'Ni CFDI, ni reservas, ni boletos, ni vendedores son módulos de Tienda.' );
+store_check( array() === Modules::enabled() && 'off' === Modules::state( 'rules' ), 'De fábrica todos están apagados.' );
+Modules::load();
+store_check( ! Modules::is_loaded( 'rules' ) && ! class_exists( 'Digitalisimo\\Store\\Rules\\Runtime', false ), 'Apagado, el módulo no carga nada.' );
+store_check( 'unavailable' === Modules::state( 'subscriptions' ) && is_wp_error( Modules::enable( 'subscriptions' ) ) && array() === Modules::enabled(), 'Un módulo «próximamente» no se enciende.' );
+store_check( is_wp_error( Modules::enable( 'nada' ) ) && is_wp_error( Modules::enable( 'invoice' ) ), 'Un módulo desconocido (también «invoice») no se enciende.' );
+
+// 2. Encender y apagar.
+$dry = Modules::enable( 'rules', true );
+store_check( $dry['changed'] && array() === Modules::enabled(), 'enable con dry_run no cambia nada.' );
+$on = Modules::enable( 'rules' );
+store_check( $on['changed'] && 'on' === $on['state'] && array( 'rules' ) === get_option( Modules::OPTION ), 'enable guarda el módulo encendido en la opción del sitio.' );
+store_check( ! Modules::enable( 'rules' )['changed'], 'Encender dos veces no duplica.' );
+update_option( 'digitalisimo_store_rules', array( 'rabcdefg1' => array( 'enabled' => true, 'target' => 'payment' ), 'rabcdefg2' => array( 'enabled' => true, 'deleted' => time() ) ) );
+$off = Modules::disable( 'rules' );
+store_check( is_wp_error( $off ) && 'digitalisimo_store_module_live' === $off->get_error_code() && 1 === $off->get_error_data()['live'] && Modules::is_enabled( 'rules' ), 'Apagar con una regla encendida exige confirmar y dice cuántas son.' );
+$off = Modules::disable( 'rules', true );
+store_check( ! is_wp_error( $off ) && $off['changed'] && ! Modules::is_enabled( 'rules' ) && isset( get_option( 'digitalisimo_store_rules' )['rabcdefg1'] ), 'Con confirmación se apaga y las reglas no se borran.' );
+Modules::enable( 'rules' );
+Modules::load();
+store_check( Modules::is_loaded( 'rules' ) && class_exists( 'Digitalisimo\\Store\\Rules\\Runtime', false ), 'Encendido, el módulo se carga.' );
+
+// 3. Dormido con el original activo; un original borrado no cuenta; detección por la cabecera «Woo:».
+store_test_activate_plugin( 'woocommerce-conditional-shipping-and-payments/woocommerce-conditional-shipping-and-payments.php' );
+Originals::reset();
+store_check( 'sleeping' === Modules::state( 'rules' ) && array( 'rules' => 'woocommerce-conditional-shipping-and-payments/woocommerce-conditional-shipping-and-payments.php' ) === Originals::sleeping(), 'Con el original activo, el módulo duerme.' );
+store_check( '' === Originals::active( 'addons' ) && 'unavailable' === Modules::state( 'addons' ), 'Los demás módulos no se ven afectados.' );
+unlink( WP_PLUGIN_DIR . '/woocommerce-conditional-shipping-and-payments/woocommerce-conditional-shipping-and-payments.php' ); Originals::reset();
+store_check( 'on' === Modules::state( 'rules' ), 'Un original activo pero borrado por FTP no duerme al módulo.' );
+update_option( 'active_plugins', array() );
+store_test_activate_plugin( 'mi-woo-copia/principal.php', " * Woo: 680253:abcdef\n" ); Originals::reset();
+store_check( 'mi-woo-copia/principal.php' === Originals::active( 'rules' ), 'Una copia renombrada se reconoce por su cabecera «Woo: 680253:».' );
+update_option( 'active_plugins', array() );
+store_test_activate_plugin( 'otro-plugin/principal.php', " * Woo: 680253:abcdef\n" ); Originals::reset();
+store_check( '' === Originals::active( 'rules' ), 'La cabecera sólo se lee en carpetas que parecen de la tienda (barato en cada carga).' );
+update_option( 'active_plugins', array() );
+$GLOBALS['wp']['multisite'] = true;
+store_test_activate_plugin( 'csp/woocommerce-conditional-shipping-and-payments.php', '', true ); Originals::reset();
+store_check( 'sleeping' === Modules::state( 'rules' ) && Originals::network_wide( 'csp/woocommerce-conditional-shipping-and-payments.php' ), 'Activo en toda la red, también duerme.' );
+
+// 4. El cambio en un clic: importa, desactiva en el mismo ámbito (la red) y deja el módulo encendido.
+update_option( 'wccsp_restrictions_global_settings', array( 'payment_gateways' => array( array( 'gateways' => array( 'cod' ), 'conditions' => array( array( 'condition_id' => 'cart_total', 'modifier' => 'gte', 'value' => '9000' ) ) ) ) ) );
+$switch = Originals::switch_module( 'rules' );
+store_check( is_array( $switch ) && 'csp/woocommerce-conditional-shipping-and-payments.php' === $switch['deactivated'] && 1 === $switch['adopted']['created'], 'El clic importa la regla y desactiva el original.' );
+store_check( array( array( 'csp/woocommerce-conditional-shipping-and-payments.php', true ) ) === $GLOBALS['wp']['deactivated'], 'Lo desactiva en la red, donde estaba activo.' );
+store_check( 'on' === Modules::state( 'rules' ) && is_file( WP_PLUGIN_DIR . '/csp/woocommerce-conditional-shipping-and-payments.php' ) && false !== get_option( 'wccsp_restrictions_global_settings' ), 'El módulo queda encendido; el original y sus datos siguen ahí.' );
+store_check( is_wp_error( Originals::switch_module( 'addons' ) ), 'Un módulo «próximamente» no ofrece el cambio.' );
+$GLOBALS['wp']['multisite'] = false;
+
+// 5. Activar el original con el módulo encendido se detiene y se explica.
+$_REQUEST = array( 'action' => 'activate', 'plugin' => 'csp/woocommerce-conditional-shipping-and-payments.php' ); $died = '';
+try { Originals::intercept_activation(); } catch ( Died $e ) { $died = $e->getMessage(); }
+store_check( false !== strpos( $died, 'Reglas de pago y envío' ) && false !== strpos( $died, 'apaga primero' ), 'Activar el original se detiene con la explicación.' );
+$_REQUEST = array( 'action' => '-1', 'action2' => 'activate-selected', 'checked' => array( 'akismet/akismet.php', 'x/woocommerce-conditional-shipping-and-payments.php' ) ); $died = '';
+try { Originals::intercept_activation(); } catch ( Died $e ) { $died = $e->getMessage(); }
+store_check( '' !== $died, 'También en la activación en lote (action2).' );
+$_REQUEST = array( 'action' => 'activate', 'plugin' => 'akismet/akismet.php' ); $died = '';
+try { Originals::intercept_activation(); } catch ( Died $e ) { $died = $e->getMessage(); }
+store_check( '' === $died, 'Otro plugin se activa normal.' );
+$links = Originals::action_links( array( 'activate' => '<a>Activar</a>', 'delete' => '<a>Borrar</a>' ), 'csp/woocommerce-conditional-shipping-and-payments.php' );
+store_check( false !== strpos( $links['activate'], 'Ya lo hace DIGITALÍSIMO Tienda' ) && isset( $links['delete'] ), 'En Plugins, «Activar» del original se cambia por la explicación.' );
+Modules::disable( 'rules', true );
+$_REQUEST = array( 'action' => 'activate', 'plugin' => 'csp/woocommerce-conditional-shipping-and-payments.php' ); $died = '';
+try { Originals::intercept_activation(); } catch ( Died $e ) { $died = $e->getMessage(); }
+store_check( '' === $died, 'Con el módulo apagado, el original se puede volver a activar (la vuelta).' );
+Modules::enable( 'rules' );
+
+// 6. Plugins de nicho: sus módulos y originales por filtro, sin pisar los propios; carga en plugins_loaded y aviso.
+$niche_file = ABSPATH . 'reservas-modulo.php';
+file_put_contents( $niche_file, "<?php\n\$GLOBALS['niche_loaded'] = ( \$GLOBALS['niche_loaded'] ?? 0 ) + 1;\n" );
+add_filter( 'digitalisimo_store_module_definitions', function ( $defs ) use ( $niche_file ) {
+	$defs['bookings'] = array( 'name' => 'Reservas', 'description' => 'De DIGITALÍSIMO Reservas.', 'file' => $niche_file );
+	$defs['rules']    = array( 'name' => 'Pisado', 'file' => $niche_file );
+	$defs['bad id!']  = array( 'name' => 'Malo', 'file' => $niche_file );
+	$defs['tickets']  = array( 'name' => 'Boletos', 'file' => $niche_file, 'depends' => array( 'no_existe' ) );
+	return $defs;
+} );
+add_filter( 'digitalisimo_store_originals', function ( $map ) { $map['bookings'] = array( 'files' => array( 'woocommerce-bookings.php' ), 'woo' => array( '390890' ) ); $map['rules'] = array( 'files' => array( 'x.php' ) ); return $map; } );
+$defs = Modules::definitions();
+store_check( isset( $defs['bookings'] ) && 'Reglas de pago y envío' === $defs['rules']['name'] && ! isset( $defs['bad id!'] ), 'Un nicho agrega su módulo, no pisa uno propio y su id se valida.' );
+store_check( false === $defs['tickets']['available'] && is_wp_error( Modules::enable( 'tickets' ) ), 'Un módulo de nicho que depende de algo inexistente no se enciende.' );
+store_check( array( 'woocommerce-conditional-shipping-and-payments.php' ) === Originals::map()['rules']['files'] && isset( Originals::map()['bookings'] ), 'Un nicho declara el original de su módulo sin pisar los propios.' );
+Modules::enable( 'bookings' );
+Modules::load();
+store_check( empty( $GLOBALS['niche_loaded'] ), 'El módulo de un nicho no se carga junto con los propios.' );
+$announced = array();
+add_action( 'digitalisimo_store_loaded', function ( $version ) use ( &$announced ) { $announced[] = $version; } );
+Modules::load_external();
+Plugin::announce();
+store_check( 1 === $GLOBALS['niche_loaded'] && Modules::is_loaded( 'bookings' ) && array( Plugin::API_VERSION ) === $announced, 'En plugins_loaded se carga el módulo del nicho y Tienda avisa con la versión de su API.' );
+store_test_activate_plugin( 'woocommerce-bookings/woocommerce-bookings.php' ); Originals::reset();
+store_check( 'sleeping' === Modules::state( 'bookings' ), 'El módulo de un nicho también duerme con su original activo.' );
+store_done( 'Registro de módulos, convivencia con los originales y ganchos para los nichos' );
