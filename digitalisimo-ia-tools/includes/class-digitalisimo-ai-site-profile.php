@@ -72,6 +72,9 @@ final class Digitalisimo_AI_Site_Profile {
 		if ( 0 === strpos( (string) $key, 'servicio-' ) ) {
 			return (string) ( $p['offers'][ (int) substr( $key, 9 ) - 1 ] ?? 'Servicio' );
 		}
+		if ( 'nosotros' === $key && 'personal' === self::clase( $p ) ) {
+			return 'Sobre mí';
+		}
 		return 'inicio' === $key ? 'Inicio' : ( self::PAGES[ $key ] ?? (string) $key );
 	}
 
@@ -108,7 +111,7 @@ final class Digitalisimo_AI_Site_Profile {
 		'youtube'         => array( 'YouTube', '/(^|\.)youtube\.com$|^youtu\.be$/' ),
 		'x'               => array( 'X', '/(^|\.)x\.com$|(^|\.)twitter\.com$/' ),
 		'linkedin'        => array( 'LinkedIn', '/(^|\.)linkedin\.com$/' ),
-		'google_business' => array( 'Google (tu negocio)', '/(^|\.)google\.[a-z.]+$|^g\.page$|^maps\.app\.goo\.gl$|^goo\.gl$/' ),
+		'google_business' => array( 'Google (tu negocio)', '/^((maps|business)\.)?google\.(com|[a-z]{2}|com?\.[a-z]{2})$|^g\.page$|^maps\.app\.goo\.gl$|^goo\.gl$|^share\.google$/' ),
 	);
 
 	const DAYS = array( 'mon' => 'Lunes', 'tue' => 'Martes', 'wed' => 'Miércoles', 'thu' => 'Jueves', 'fri' => 'Viernes', 'sat' => 'Sábado', 'sun' => 'Domingo' );
@@ -376,8 +379,15 @@ final class Digitalisimo_AI_Site_Profile {
 				$p['images'][] = $id;
 			}
 		}
-		if ( ! $p['logo'] && $p['logos'] ) {
-			$p['logo'] = $p['logos'][0];
+		// Sin logo, sólo se toma como logo uno que la persona subió como logo (nunca uno detectado entre las fotos).
+		if ( ! $p['logo'] ) {
+			foreach ( (array) ( $in['logos'] ?? array() ) as $given ) {
+				$given = self::image_id( $given );
+				if ( $given && in_array( $given, $p['logos'], true ) ) {
+					$p['logo'] = $given;
+					break;
+				}
+			}
 		}
 		$p['site_type'] = isset( self::SITE_TYPES[ (string) ( $in['site_type'] ?? '' ) ] ) ? (string) $in['site_type'] : '';
 		foreach ( (array) ( $in['pages'] ?? array() ) as $page ) {
@@ -481,7 +491,12 @@ final class Digitalisimo_AI_Site_Profile {
 		}
 		$file = function_exists( 'get_attached_file' ) ? (string) get_attached_file( (int) $id ) : '';
 		$name = strtolower( remove_accents( (string) $post->post_title . ' ' . basename( $file ) ) );
-		if ( preg_match( '/\b(logo|logotipo|isotipo|imagotipo|icono|icon|favicon|site-?icon)/', str_replace( array( '_', '-' ), ' ', $name ) . ' ' . $name ) || 'image/svg+xml' === (string) $post->post_mime_type ) {
+		$mime = (string) $post->post_mime_type;
+		if ( 'image/svg+xml' === $mime ) {
+			return true;
+		}
+		// Por el nombre sólo en formatos de logo (PNG, WebP, GIF): una foto JPG «fachada-con-logo» sigue siendo foto.
+		if ( 'image/jpeg' !== $mime && preg_match( '/\b(logo|logotipo|isotipo|imagotipo|icono|icon|favicon|siteicon)\b/', str_replace( array( '_', '-', '.' ), ' ', $name ) ) ) {
 			return true;
 		}
 		if ( '' !== $file && is_readable( $file ) ) {
@@ -522,7 +537,7 @@ final class Digitalisimo_AI_Site_Profile {
 				}
 			}
 		}
-		imagedestroy( $img );
+		self::free( $img );
 		return $total > 0 && $clear / $total > 0.15;
 	}
 
@@ -556,7 +571,7 @@ final class Digitalisimo_AI_Site_Profile {
 						$n++;
 					}
 				}
-				imagedestroy( $img );
+				self::free( $img );
 				$lum = $n ? $sum / $n : $lum;
 			}
 		}
@@ -591,6 +606,13 @@ final class Digitalisimo_AI_Site_Profile {
 		}
 		$light = self::logo_lightness( $best );
 		return array( 'id' => $best, 'plate' => $dark_bg && $light < 0.5 );
+	}
+
+	/** Libera una imagen de GD (en PHP 8 se libera sola y imagedestroy() está obsoleta). */
+	public static function free( $img ) {
+		if ( PHP_VERSION_ID < 80000 && $img ) {
+			imagedestroy( $img ); // phpcs:ignore PHPCompatibility
+		}
 	}
 
 	/** El horario en el formato de DIGITALÍSIMO SEO Local: día => state (open|closed|always), from, to. */
@@ -653,7 +675,7 @@ final class Digitalisimo_AI_Site_Profile {
 	}
 
 	/** Dominios de Google que se aceptan para la ficha del negocio en Maps. */
-	const MAPS_HOSTS = '/^(maps\.google\.[a-z.]+|(www\.)?google\.[a-z.]+|maps\.app\.goo\.gl|goo\.gl|g\.page|share\.google)$/';
+	const MAPS_HOSTS = '/^((maps|www)\.)?google\.(com|[a-z]{2}|com?\.[a-z]{2})$|^maps\.app\.goo\.gl$|^goo\.gl$|^g\.page$|^share\.google$/';
 
 	/** La dirección de Google Maps del negocio: https y de Google (en google.* sólo /maps; en goo.gl sólo /maps); si no, ''. */
 	public static function maps_url( $url ) {
@@ -954,8 +976,8 @@ final class Digitalisimo_AI_Site_Profile {
 				}
 			}
 		}
-		imagedestroy( $small );
-		imagedestroy( $img );
+		self::free( $small );
+		self::free( $img );
 		$pick = function ( array $groups ) {
 			uasort(
 				$groups,

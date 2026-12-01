@@ -343,7 +343,8 @@
 		return h( 'div', { className: 'dsw-step' },
 			h( 'p', { className: 'dsw-lead' }, published ? ( draft ? 'Tu sitio está publicado. Tienes ' + draft + ( 1 === draft ? ' página' : ' páginas' ) + ' en borrador.' : 'Tu sitio está publicado.' ) : 'Tu sitio está listo en borrador. Revísalo y, cuando te guste, publícalo con un clic.' ),
 			build.notes && build.notes.length ? h( 'p', { className: 'dsw-note' }, build.notes.join( ' ' ) ) : null,
-			build.design ? h( 'p', { className: 'dsw-help' }, 'Tu diseño: ' + build.design + ' Colores de tu logo, encabezado y pie nuevos, sólo para este sitio.' ) : null,
+			build.design ? h( 'p', { className: 'dsw-help' }, 'Tu diseño: ' + build.design + ( build.has_logo ? ' Colores de tu logo, encabezado y pie nuevos, sólo para este sitio.' : ' Encabezado y pie nuevos, sólo para este sitio.' ) ) : null,
+			build.pending ? h( 'p', { className: 'dsw-note' }, 'Las páginas nuevas están en borrador. Inicio, tu encabezado, tu pie y el menú se ponen al día cuando publiques; mientras, tu sitio se ve como antes.' ) : null,
 			h( 'ul', { className: 'dsw-pages' }, build.pages.map( ( pg ) => h( 'li', { key: pg.key },
 				h( 'span', { className: 'dsw-page-title' }, pg.title, h( 'small', null, ' · ' + pg.status ) ),
 				h( 'a', { className: 'dsw-link', href: pg.preview, target: '_blank', rel: 'noopener' }, 'Ver' ),
@@ -360,6 +361,7 @@
 				! published ? h( 'button', { type: 'button', className: 'dsw-button dsw-secondary', disabled: busy, onClick: onRedesign }, 'Ver otro diseño (gratis)' ) : null,
 				build.expand && build.expand.level ? h( 'button', { type: 'button', className: 'dsw-button dsw-secondary', disabled: busy, onClick: () => onExpand( false ), title: 'Agrega páginas y secciones sin rehacer lo que ya tienes' }, 'Ampliar sitio web a «' + build.expand.label + '» (gratis)' ) : null,
 				build.expand && build.expand.level && build.expand.available ? h( 'button', { type: 'button', className: 'dsw-button dsw-ghost', disabled: busy, onClick: () => onExpand( true ) }, 'Ampliar con textos de IA (' + ( false === build.expand.known ? 'costo por confirmar' : build.expand.text ) + ')' ) : null,
+				published && build.reverted && ! build.active ? h( 'button', { type: 'button', className: 'dsw-button dsw-secondary', disabled: busy, onClick: () => onPublish( true ) }, 'Volver al diseño nuevo' ) : null,
 				build.can_revert ? h( 'button', { type: 'button', className: 'dsw-button dsw-ghost', disabled: busy, onClick: onRevert }, 'Volver al diseño anterior' ) : null,
 				! published ? h( 'button', { type: 'button', className: 'dsw-button dsw-ghost', onClick: onEdit }, 'Cambiar mis datos y volver a crear' ) : h( 'button', { type: 'button', className: 'dsw-button dsw-ghost', onClick: onEdit }, 'Ver o cambiar mis datos' ) ),
 			h( 'p', { className: 'dsw-help' }, 'Para cambiar algo («cambia el color», «agrega una página de precios», «otra foto en el inicio»), pídeselo al Asistente: corrige sobre lo que ya está hecho.' ) );
@@ -457,6 +459,10 @@
 		};
 		// «Ampliar sitio web»: sube al siguiente nivel sin rehacer lo que ya existe (con su costo antes, o gratis).
 		const expand = ( ai ) => {
+			const b0 = s.build || {};
+			if ( b0.published && ! window.confirm( 'Vamos a agregar páginas y secciones a tu sitio. Lo nuevo queda en borrador y tu sitio publicado no cambia: Inicio, tu encabezado, tu pie y el menú se ponen al día cuando pulses «Publicar». Lo que cambiaste a mano no se toca. ¿Seguimos?' ) ) {
+				return;
+			}
 			setError( '' );
 			setBusy( true );
 			api( 'expand', { ai } ).then( ( b ) => {
@@ -470,10 +476,10 @@
 			setError( '' );
 			api( 'revert', {} ).then( ( b ) => { setNotice( b.note || '' ); setS( ( prev ) => Object.assign( {}, prev, { build: b } ) ); } ).catch( ( e ) => setError( e.message ) ).then( () => setBusy( false ) );
 		};
-		const publish = () => {
+		const publish = ( design ) => {
 			setBusy( true );
 			setError( '' );
-			api( 'publish', {} ).then( ( b ) => setS( ( prev ) => Object.assign( {}, prev, { build: b } ) ) ).catch( ( e ) => setError( e.message ) ).then( () => setBusy( false ) );
+			api( 'publish', true === design ? { design: true } : {} ).then( ( b ) => setS( ( prev ) => Object.assign( {}, prev, { build: b } ) ) ).catch( ( e ) => setError( e.message ) ).then( () => setBusy( false ) );
 		};
 
 		if ( ! s || ! p ) {

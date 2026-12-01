@@ -484,6 +484,26 @@ final class Digitalisimo_AI_Site_Design {
 		return $out;
 	}
 
+	/**
+	 * El kit nuevo parte de los ajustes del kit que ya tenía el sitio y sólo cambia lo del diseño: así las páginas que no
+	 * hizo el asistente conservan sus colores y letras propios (`custom_*` por su id) y los cortes del teléfono y la
+	 * tableta (`viewport_*`, `active_breakpoints`).
+	 */
+	public static function merge_kit( array $base, array $design ) {
+		$out = array_merge( $base, $design );
+		foreach ( array( 'custom_colors', 'custom_typography' ) as $list ) {
+			$mine = array_column( (array) ( $design[ $list ] ?? array() ), '_id' );
+			$keep = array_values( array_filter( (array) ( $base[ $list ] ?? array() ), function ( $row ) use ( $mine ) { return is_array( $row ) && ! in_array( $row['_id'] ?? '', $mine, true ); } ) );
+			$out[ $list ] = array_merge( $keep, (array) ( $design[ $list ] ?? array() ) );
+		}
+		foreach ( $base as $key => $value ) {
+			if ( 0 === strpos( (string) $key, 'viewport_' ) || 'active_breakpoints' === $key ) {
+				$out[ $key ] = $value;
+			}
+		}
+		return $out;
+	}
+
 	/* ------------------------------------------------------------------ */
 	/* Recetas.                                                             */
 	/* ------------------------------------------------------------------ */
@@ -594,7 +614,7 @@ final class Digitalisimo_AI_Site_Design {
 	 *
 	 * @return array{slots:array<string,array<string,int>>,gallery:array<string,int[]>}
 	 */
-	public static function allocate( array $plan, array $profile, array $style ) {
+	public static function allocate( array $plan, array $profile, array $style, array $fixed = array() ) {
 		// Sólo fotos y materiales del negocio: un logo o icono nunca va en una sección, galería ni fondo.
 		$logos  = array_map( 'intval', array_merge( array( (int) ( $profile['logo'] ?? 0 ) ), (array) ( $profile['logos'] ?? array() ) ) );
 		$photos = array_values( array_diff( array_unique( array_map( 'intval', (array) $profile['images'] ) ), $logos ) );
@@ -602,7 +622,23 @@ final class Digitalisimo_AI_Site_Design {
 		if ( ! empty( $profile['portrait'] ) && ! in_array( (int) $profile['portrait'], $logos, true ) ) {
 			$photos = array_values( array_unique( array_merge( array( (int) $profile['portrait'] ), $photos ) ) );
 		}
-		$slots  = self::slots( $plan, $profile, $style );
+		// Al ampliar: lo que ya tienen las páginas que existen se queda (`$fixed`); sólo lo libre va a los lugares nuevos.
+		$taken = array();
+		foreach ( (array) ( $fixed['slots'] ?? array() ) as $list ) {
+			$taken = array_merge( $taken, array_values( array_map( 'intval', (array) $list ) ) ); // Por valor: «principal» se repite entre páginas.
+		}
+		foreach ( (array) ( $fixed['gallery'] ?? array() ) as $list ) {
+			$taken = array_merge( $taken, array_values( array_map( 'intval', (array) $list ) ) ); // Por valor: «principal» se repite entre páginas.
+		}
+		$photos = array_values( array_diff( $photos, $taken ) );
+		$slots  = array_values(
+			array_filter(
+				self::slots( $plan, $profile, $style ),
+				function ( $s ) use ( $fixed ) {
+					return empty( $fixed['slots'][ $s[0] ][ $s[1] ] );
+				}
+			)
+		);
 		usort(
 			$slots,
 			function ( $a, $b ) {
@@ -619,7 +655,7 @@ final class Digitalisimo_AI_Site_Design {
 		if ( count( $rest ) + count( $cards ) > $budget ) {
 			$slots = array_values( $rest );
 		}
-		$out = array( 'slots' => array(), 'gallery' => array() );
+		$out = array( 'slots' => (array) ( $fixed['slots'] ?? array() ), 'gallery' => (array) ( $fixed['gallery'] ?? array() ) );
 		$i   = 0;
 		foreach ( $slots as $s ) {
 			if ( $i >= $budget ) {
@@ -629,7 +665,7 @@ final class Digitalisimo_AI_Site_Design {
 		}
 		$left = array_slice( $photos, $i );
 		if ( $left ) {
-			$out['gallery'][ $gallery ] = $left;
+			$out['gallery'][ $gallery ] = array_values( array_merge( (array) ( $out['gallery'][ $gallery ] ?? array() ), $left ) );
 		}
 		return $out;
 	}
