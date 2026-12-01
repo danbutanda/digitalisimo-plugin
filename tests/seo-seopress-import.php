@@ -158,7 +158,7 @@ $GLOBALS['pm'] = array(
 	9  => array( '_seopress_redirections_enabled' => 'yes', '_seopress_redirections_type' => '302', '_seopress_redirections_value' => 'https://otro.test/x' ),
 	11 => array( '_seopress_robots_index' => 'yes', '_yoast_wpseo_title' => 'Y' ),
 	// Reglas y registro de SEOPress PRO: sus metas no son de un contenido.
-	50 => array( '_seopress_redirections_type' => '301', '_seopress_redirections_value' => 'https://sitio.test/nueva/', '_seopress_redirections_enabled' => 'yes', '_seopress_redirections_logged_status' => 'both' ),
+	50 => array( '_seopress_redirections_type' => '301', '_seopress_redirections_value' => 'https://sitio.test/nueva/', '_seopress_redirections_enabled' => 'yes', '_seopress_redirections_logged_status' => 'both', '_seopress_redirections_param' => 'exact_match' ),
 	51 => array( '_seopress_redirections_type' => '301', '_seopress_redirections_value' => 'https://sitio.test/n/$1', '_seopress_redirections_enabled' => 'yes', '_seopress_redirections_enabled_regex' => 'yes', '_seopress_redirections_logged_status' => 'both' ),
 	52 => array( 'seopress_404_count' => '3' ),
 	53 => array( '_seopress_redirections_type' => '301', '_seopress_redirections_value' => 'https://sitio.test/z/', '_seopress_redirections_logged_status' => 'both' ),
@@ -167,7 +167,7 @@ $GLOBALS['pm'] = array(
 $GLOBALS['types'] = array( 5 => 'post', 6 => 'page', 7 => 'post', 9 => 'post', 11 => 'post', 50 => 'seopress_404', 51 => 'seopress_404', 52 => 'seopress_404', 53 => 'seopress_404', 54 => 'seopress_404' );
 $GLOBALS['titles'] = array( 50 => 'vieja/', 51 => '^/blog/(.*)$', 52 => 'no-existe', 53 => 'apagada', 54 => 'ocupada' );
 $GLOBALS['tm']   = array( 3 => array( '_seopress_titles_title' => '%%term_title%% en oferta', '_seopress_robots_index' => 'yes' ), 4 => array( 'otra' => 'x' ) );
-$GLOBALS['opt']  = array( 'permalink_structure' => '/%postname%/', 'active_plugins' => array( 'wp-seopress/seopress.php', 'wp-seopress-pro/seopress-pro.php' ) );
+$GLOBALS['opt']  = array( 'seopress_toggle' => array( 'toggle-404' => '1' ), 'permalink_structure' => '/%postname%/', 'active_plugins' => array( 'wp-seopress/seopress.php', 'wp-seopress-pro/seopress-pro.php' ) );
 $GLOBALS['saved'] = array();
 function get_post_meta( $id, $key = '', $single = false ) { $all = $GLOBALS['pm'][ $id ] ?? array(); if ( '' === $key ) { return array_map( function( $v ) { return array( $v ); }, $all ); } return $all[ $key ] ?? ''; }
 function update_post_meta( $id, $key, $value ) { $GLOBALS['pm'][ $id ][ $key ] = $value; return true; }
@@ -187,7 +187,7 @@ function is_multisite() { return false; }
 function esc_url_raw( $url ) { return preg_match( '#^https?://#', (string) $url ) ? (string) $url : ''; }
 function sanitize_textarea_field( $s ) { $s = strip_tags( (string) $s ); while ( preg_match( '/%[a-f0-9]{2}/i', $s, $m ) ) $s = str_replace( $m[0], '', $s ); return trim( $s ); }
 function sanitize_text_field( $s ) { return preg_replace( '/[\r\n\t ]+/', ' ', sanitize_textarea_field( $s ) ); }
-function get_post_status( $id ) { return 'publish'; }
+function get_post_status( $id ) { return $GLOBALS['status'][ $id ] ?? 'publish'; }
 function get_permalink( $id ) { return 'https://sitio.test/entrada-' . $id . '/'; }
 function home_url( $path = '' ) { return 'https://sitio.test' . $path; }
 function wp_parse_url( $url, $part = -1 ) { return parse_url( $url, $part ); }
@@ -285,5 +285,52 @@ $GLOBALS['titles'][55] = 'sin-pro'; $GLOBALS['types'][55] = 'seopress_404'; $GLO
 $job = array( 'cursor' => 54, 'done' => array(), 'notes' => array() );
 $sp::phase_redirections( $job );
 check( 'inactive' === ( $GLOBALS['saved'][ 'seopress:' . md5( 'plain|sin-pro' ) ]['status'] ?? '' ) && isset( $job['notes']['redirect_stale'] ), 'Sin SEOPress PRO activo las reglas de la lista entran inactivas.' );
+
+
+/* ---------------------------------------------------------------------- */
+/* Revisión 1 de la fase 2 (seo-f2-reports/REVISION-1.md).                 */
+/* ---------------------------------------------------------------------- */
+
+// Un borrador con redirección no se marca como importado: al publicarlo, «Volver a importar» trae su redirección.
+$GLOBALS['opt']['active_plugins'] = array( 'wp-seopress/seopress.php', 'wp-seopress-pro/seopress-pro.php' );
+$GLOBALS['pm'][60] = array( '_seopress_redirections_enabled' => 'yes', '_seopress_redirections_type' => '301', '_seopress_redirections_value' => '/destino-borrador/' );
+$GLOBALS['types'][60] = 'post'; $GLOBALS['status'][60] = 'draft';
+$draft = array( 'cursor' => 59, 'done' => array(), 'notes' => array() );
+$sp::phase_posts( $draft );
+check( isset( $draft['notes']['redirect_unpublished'] ) && ! isset( $GLOBALS['pm'][60][ $sp::DONE_META ] ), 'Un borrador con redirección no queda marcado: ' . json_encode( $draft ) );
+$GLOBALS['status'][60] = 'publish';
+$draft = array( 'cursor' => 59, 'done' => array(), 'notes' => array() );
+$sp::phase_posts( $draft );
+check( isset( $GLOBALS['saved']['seopress-post:60'] ) && isset( $GLOBALS['pm'][60][ $sp::DONE_META ] ), 'Ya publicado, la siguiente importación trae su redirección.' );
+
+// SEOPress PRO sólo servía sus redirecciones con su módulo en '1': sin el interruptor entran inactivas.
+unset( $GLOBALS['opt']['seopress_toggle'] );
+$GLOBALS['titles'][61] = 'sin-interruptor'; $GLOBALS['types'][61] = 'seopress_404'; $GLOBALS['pm'][61] = $GLOBALS['pm'][54];
+$job = array( 'cursor' => 60, 'done' => array(), 'notes' => array() );
+$sp::phase_redirections( $job );
+check( 'inactive' === ( $GLOBALS['saved'][ 'seopress:' . md5( 'plain|sin-interruptor' ) ]['status'] ?? '' ) && isset( $job['notes']['redirect_stale'] ), 'Sin toggle-404 en 1 las reglas entran inactivas: ' . json_encode( $job ) );
+$GLOBALS['opt']['seopress_toggle'] = array( 'toggle-404' => '0' );
+check( ! $sp::serving(), 'Con el módulo apagado tampoco se servían.' );
+$GLOBALS['opt']['seopress_toggle'] = array( 'toggle-404' => '1' );
+check( $sp::serving(), 'Con el módulo en 1, sí.' );
+
+// Los datos de términos de Yoast viven en la opción wpseo_taxonomy_meta: con SEOPress inactivo hacen viejos sus robots.
+$GLOBALS['opt']['active_plugins'] = array();
+$GLOBALS['opt']['wpseo_taxonomy_meta'] = array( 'category' => array( 8 => array( 'wpseo_noindex' => 'index' ) ) );
+$GLOBALS['tm'][8] = array( '_seopress_robots_index' => 'yes', '_seopress_titles_title' => 'T8' );
+$sp::import_term( 8 );
+check( ! isset( $GLOBALS['tm'][8]['digitalisimo_seo_noindex'] ) && 'T8' === ( $GLOBALS['tm'][8]['digitalisimo_seo_title'] ?? '' ) && ! isset( $GLOBALS['tm'][8][ $sp::DONE_META ] ), 'Términos con datos de Yoast y SEOPress inactivo: robots viejos fuera y sin marca.' );
+$GLOBALS['opt']['active_plugins'] = array( 'wp-seopress/seopress.php', 'wp-seopress-pro/seopress-pro.php' );
+
+// Parámetros: SEOPress sólo redirigía la dirección exacta sin parámetros («exact_match») o los quitaba; DIGITALÍSIMO también
+// redirige con parámetros y los pasa al destino: se informa.
+$params = $sp::map_redirection( array( 'id' => 1, 'origin' => 'a', 'to' => '/b/', 'code' => 301, 'enabled' => true, 'regex' => false, 'logged' => 'both', 'param' => 'exact_match' ), array( 'home_path' => '/', 'home_host' => 'sitio.test', 'slash' => true, 'serving' => true ) );
+check( 'active' === $params['status'] && 'redirect_params' === ( $params['_info'] ?? '' ), 'exact_match se importa activa y con nota informativa: ' . json_encode( $params ) );
+check( ! isset( $sp::map_redirection( array( 'id' => 1, 'origin' => 'a', 'to' => '/b/', 'code' => 301, 'enabled' => true, 'logged' => 'both', 'param' => 'with_ignored_param' ), array( 'home_host' => 'sitio.test', 'serving' => true ) )['_info'] ), 'with_ignored_param se comporta igual: sin nota.' );
+check( isset( $sp::note_labels()['redirect_params'] ), 'La nota de parámetros tiene su texto.' );
+$GLOBALS['titles'][62] = 'con-parametros'; $GLOBALS['types'][62] = 'seopress_404'; $GLOBALS['pm'][62] = $GLOBALS['pm'][50];
+$job = array( 'cursor' => 61, 'done' => array(), 'notes' => array() );
+$sp::phase_redirections( $job );
+check( isset( $job['notes']['redirect_params'] ), 'La fase lee _seopress_redirections_param y lo informa: ' . json_encode( $job ) );
 
 echo "Importador de SEOPress: plantillas, contenidos, términos, ajustes, redirecciones y fases correctos.\n";

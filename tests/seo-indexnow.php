@@ -89,6 +89,21 @@ $in::queue_url( 'https://sitio.test/sin-clave/', 'update', true );
 $in::send();
 check( $calls === count( $GLOBALS['http'] ), 'Sin clave no se envía nada.' );
 
+// Revisión 1: un sitio que lo dejó encendido y quitó IA Tools puede no tener guardada la regla del archivo de la clave;
+// el escritorio la regenera una sola vez (nunca durante una visita pública).
+$GLOBALS['set']['seo_ai_indexnow_key'] = 'clave123';
+$GLOBALS['flushed'] = 0;
+function add_rewrite_rule() {} function flush_rewrite_rules() { $GLOBALS['flushed']++; }
+$GLOBALS['opt']['rewrite_rules'] = array( '^llms\\.txt$' => 'index.php?digitalisimo_llms=1' );
+$in::ensure_rewrite();
+check( 1 === $GLOBALS['flushed'], 'Sin la regla de la clave guardada se regeneran las reglas.' );
+$GLOBALS['opt']['rewrite_rules']['^clave123\\.txt$'] = 'index.php?digitalisimo_indexnow_key=clave123';
+$in::ensure_rewrite();
+check( 1 === $GLOBALS['flushed'], 'Con la regla guardada no se vuelve a regenerar.' );
+$GLOBALS['set']['seo_ai_indexnow_key'] = '';
+$in::ensure_rewrite();
+check( 1 === $GLOBALS['flushed'], 'Sin clave no hay nada que regenerar.' );
+
 // La pantalla de IndexNow y el envío ya no dependen de SEO AI.
 $boot = file_get_contents( __DIR__ . '/../digitalisimo-seo/digitalisimo-integrations.php' );
 $ai   = strpos( $boot, "if ( class_exists( 'Digitalisimo_AI' ) ) {" );

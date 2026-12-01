@@ -1,8 +1,13 @@
 <?php
 /**
- * Fase 2 de docs/fusion/seo-lo-mejor.md: exportar las redirecciones activas como reglas de Apache (.htaccess) y nginx,
- * sólo como texto para copiar. Las reglas exportadas llevan cada petición al mismo destino que WordPress (se simula
- * cada servidor con las mismas peticiones) y lo que no se puede pasar con certeza se queda en WordPress con su motivo.
+ * Fase 2 de docs/fusion/seo-lo-mejor.md: exportar las redirecciones activas como reglas de .htaccess (Apache, LiteSpeed y
+ * OpenLiteSpeed), sólo como texto para copiar.
+ *
+ * Revisión 1 (seo-f2-reports/REVISION-1.md): sólo se exportan reglas con destino fijo (nunca capturas: una captura podía
+ * llevar CR LF a la cabecera Location), nunca alcanzan lo que WordPress no redirige (escritorio, acceso, REST y la ruta
+ * privada), nunca forman bucles ni cadenas, y el servidor sólo redirige una petición si WordPress la llevaría al mismo
+ * destino (si no, la deja pasar y la atiende WordPress). Sólo directivas que OpenLiteSpeed entiende: RewriteEngine,
+ * RewriteCond y RewriteRule con R=301/302, L, NE y NC. Se simula el servidor con las mismas peticiones.
  */
 define( 'ABSPATH', __DIR__ );
 function wp_strip_all_tags( $text ) { return trim( strip_tags( (string) $text ) ); }
@@ -15,7 +20,8 @@ function add_action() {}
 class Digitalisimo_Integrations_SEO_Resolver { public static function option( $key, $default = null ) { return $default; } }
 require __DIR__ . '/../digitalisimo-seo/includes/class-redirections.php';
 function check( $condition, $message ) { if ( ! $condition ) throw new RuntimeException( $message ); }
-$r = Digitalisimo_Integrations_Redirections::class;
+$r     = Digitalisimo_Integrations_Redirections::class;
+$guard = array( 'rest' => 'wp-json', 'private' => 'acceso-secreto' );
 
 $rule = function( $id, $pattern, $cmp, $to, $code = 301, array $extra = array() ) {
 	return $extra + array( 'id' => $id, 'sources' => json_encode( array( array( 'pattern' => $pattern, 'comparison' => $cmp, 'ignore' => $extra['ignore'] ?? '' ) ) ), 'url_to' => $to, 'header_code' => $code, 'origin' => 'manual', 'status' => 'active', 'starts' => null, 'ends' => null );
@@ -24,120 +30,118 @@ $rows = array(
 	$rule( 1, 'vieja', 'exact', '/nueva/' ),
 	$rule( 2, 'Promo', 'exact', 'https://sitio.test/ofertas/', 302, array( 'ignore' => 'case' ) ),
 	$rule( 3, 'tienda', 'start', '/productos/', 307 ),
-	$rule( 4, '^blog/(\d+)/(.*)$', 'regex', '/articulos/$2' ),
-	$rule( 5, 'producto-(\d+)', 'regex', '/p/$1' ),
-	$rule( 6, '^old(?:/(.*))?$', 'regex', '/new/$1', 301, array( 'origin' => 'yoast' ) ),
-	$rule( 7, 'borrada', 'exact', '', 410 ),
-	$rule( 8, 'legal', 'exact', '', 451 ),
-	$rule( 9, 'temporal', 'exact', '/x/', 301, array( 'starts' => '2030-01-01 00:00:00' ) ),
-	$rule( 10, 'con?x=1', 'exact', '/y/' ),
-	$rule( 11, '^go/(.*)$', 'regex', 'https://$1/' ),
-	$rule( 12, '^(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)$', 'regex', '/x/$10' ),
-	$rule( 13, 'bucle', 'start', '/bucle-nuevo/' ),
-	$rule( 14, 'cupon', 'contains', '/ofertas/?ref=cupon' ),
-	$rule( 15, '^a1|^b1', 'regex', '/z/' ),
-	$rule( 16, 'catalogo.pdf', 'end', '/descargas/catalogo/' ),
-	$rule( 17, 'apagada', 'exact', '/w/', 301, array( 'status' => 'inactive' ) ),
-	$rule( 18, 'cafe', 'exact', '/caf%C3%A9/' ),
-	$rule( 19, '^Seccion/([a-z]+)$', 'regex', '/s/$1', 301, array( 'ignore' => 'case' ) ),
+	$rule( 4, '^producto-viejo', 'regex', '/nuevo/' ),
+	$rule( 5, '^blog/(.*)$', 'regex', '/x/$1.html' ),
+	$rule( 6, '^cat/([^/]+)$', 'regex', '/c/$1' ),
+	$rule( 7, '^docs/(.*)$', 'regex', '/noticias/$1/' ),
+	$rule( 8, 'a', 'exact', '/b/' ),
+	$rule( 9, 'b', 'exact', '/a/' ),
+	$rule( 10, '^item', 'regex', '/items/' ),
+	$rule( 11, 'oferta', 'exact', '/precio-$1/' ),
+	$rule( 12, 'admin', 'contains', '/panel/' ),
+	$rule( 13, 'borrada', 'exact', '', 410 ),
+	$rule( 14, 'legal', 'exact', '', 451 ),
+	$rule( 15, 'temporal', 'exact', '/x/', 301, array( 'starts' => '2030-01-01 00:00:00' ) ),
+	$rule( 16, 'con?x=1', 'exact', '/y/' ),
+	$rule( 17, 'renombrada', 'exact', '/nueva-direccion/', 301, array( 'origin' => 'slug' ) ),
+	$rule( 18, '(*UTF8)xyz', 'regex', '/z/' ),
+	$rule( 19, '^a\\\\b', 'regex', '/y/' ),
+	$rule( 20, 'c', 'exact', '/d/' ),
+	$rule( 21, 'd', 'exact', '/e/' ),
+	$rule( 23, 'secreto', 'contains', '/publico/' ),
+	$rule( 24, 'cafe', 'exact', '/caf%C3%A9/' ),
+	$rule( 25, '^Seccion/[a-z]+$', 'regex', '/s/', 301, array( 'ignore' => 'catalogo' === 'x' ? '' : 'case' ) ),
+	$rule( 26, '"foo', 'regex', '/q/' ),
+	$rule( 27, 'catalogo.pdf', 'end', '/descargas/catalogo/' ),
+	$rule( 28, 'apagada', 'exact', '/w/', 301, array( 'status' => 'inactive' ) ),
 );
 
-// Apache: el texto y su orden (exactas primero, como en WordPress).
-$apache = $r::server_rules( $rows, 'apache', '/', 'sitio.test' );
-$lines  = explode( "\n", trim( $apache['text'] ) );
-foreach ( array(
-	'RewriteRule ^vieja/?$ /nueva/ [R=301,L,NE]',
-	'RewriteRule ^Promo/?$ https://sitio.test/ofertas/ [R=302,L,NE,NC]',
-	'RewriteRule ^borrada/?$ - [G]',
-	'RewriteRule ^legal/?$ - [R=451,L]',
-	'RewriteRule ^cafe/?$ /caf\%C3\%A9/ [R=301,L,NE]',
-	'RewriteRule ^tienda /productos/ [R=307,L,NE]',
-	'RewriteRule ^blog/(\d+)/(.*)/?$ /articulos/$2 [R=301,L,NE]',
-	'RewriteRule (?:producto-(\d+))(.*?)/?$ /p/$1$2 [R=301,L,NE]',
-	'RewriteRule ^old(?:/(.*))?/?$ /new/$1 [R=301,L,NE]',
-	'RewriteRule cupon /ofertas/?ref=cupon [R=301,L,NE]',
-	'RewriteRule catalogo\.pdf/?$ /descargas/catalogo/ [R=301,L,NE]',
-) as $line ) check( in_array( $line, $lines, true ), 'Falta la regla de Apache «' . $line . '» en: ' . $apache['text'] );
-check( array_search( 'RewriteRule ^cafe/?$ /caf\%C3\%A9/ [R=301,L,NE]', $lines, true ) < array_search( 'RewriteRule ^tienda /productos/ [R=307,L,NE]', $lines, true ), 'Las exactas van antes que los patrones.' );
-check( '<IfModule mod_rewrite.c>' === $lines[2] && 'RewriteEngine On' === $lines[3] && '</IfModule>' === end( $lines ) && 0 === strpos( $lines[0], '#' ), 'Bloque de Apache con comentarios arriba: ' . $apache['text'] );
-check( false === strpos( $apache['text'], 'apagada' ) && false === strpos( $apache['text'], 'temporal' ), 'Ni inactivas ni programadas.' );
-$reasons = array();
-foreach ( $apache['skipped'] as $skip ) $reasons[ $skip['id'] ] = $skip['reason'];
-check( array( 9 => 'scheduled', 10 => 'query', 11 => 'host', 12 => 'regex', 13 => 'loop', 15 => 'regex' ) == $reasons, 'Lo que se queda en WordPress, con su motivo: ' . json_encode( $reasons ) );
-check( 12 === $apache['count'], 'Reglas exportadas: ' . $apache['count'] );
-check( 6 === count( $r::server_skip_labels() ), 'Cada motivo tiene su texto.' );
+$out     = $r::server_rules( $rows, '/', 'sitio.test', $guard );
+$why     = array(); foreach ( $out['skipped'] as $skip ) $why[ $skip['id'] ] = $skip['reason']; ksort( $why );
+$want    = array( 3 => 'code', 5 => 'captures', 6 => 'captures', 7 => 'captures', 8 => 'loop', 9 => 'loop', 10 => 'loop', 11 => 'captures', 13 => 'code', 14 => 'code', 15 => 'scheduled', 16 => 'query', 17 => 'slug', 18 => 'regex', 19 => 'regex', 20 => 'loop', 26 => 'regex' );
+check( $want === $why, 'Lo que se queda en WordPress, con su motivo: ' . json_encode( $why ) );
+check( 9 === $out['count'], 'Reglas exportadas: ' . $out['count'] . "\n" . $out['text'] );
+foreach ( $want as $reason ) check( isset( $r::server_skip_labels()[ $reason ] ), 'Cada motivo tiene su texto: ' . $reason );
 
-// nginx.
-$nginx = $r::server_rules( $rows, 'nginx', '/', 'sitio.test' );
-$nl    = explode( "\n", trim( $nginx['text'] ) );
-foreach ( array(
-	'location ~ "^/vieja/?$" { return 301 "/nueva/$is_args$args"; }',
-	'location ~* "^/Promo/?$" { return 302 "https://sitio.test/ofertas/$is_args$args"; }',
-	'location ~ "^/borrada/?$" { return 410; }',
-	'location ~ "^/legal/?$" { return 451; }',
-	'location ~ "^/tienda" { return 307 "/productos/$is_args$args"; }',
-	'location ~ "^/.*cupon" { return 301 "/ofertas/?ref=cupon"; }',
-	'location ~ "^/cafe/?$" { return 301 "/caf%C3%A9/$is_args$args"; }',
-) as $line ) check( in_array( $line, $nl, true ), 'Falta la regla de nginx «' . $line . '» en: ' . $nginx['text'] );
-check( 12 === $nginx['count'] && false === strpos( $nginx['text'], 'IfModule' ), 'nginx sin bloque de Apache.' );
+// Nunca sale una captura ni un carácter de control: sin $n no hay nada de la petición en la cabecera Location.
+check( ! preg_match( '/\$\d/', $out['text'] ) && ! preg_match( '/[\x00-\x08\x0B-\x1F\x7F]/', $out['text'] ), 'Ningún destino exportado usa capturas: ' . $out['text'] );
+// Sólo el subconjunto de mod_rewrite que entiende OpenLiteSpeed.
+$al = explode( "\n", trim( $out['text'] ) );
+foreach ( $al as $line ) {
+	if ( '' === $line || '#' === $line[0] ) continue;
+	check( 'RewriteEngine On' === $line || 0 === strpos( $line, 'RewriteCond %{REQUEST_URI} ' ) || 0 === strpos( $line, 'RewriteRule ' ), 'Directiva fuera de RewriteEngine, RewriteCond y RewriteRule: ' . $line );
+	if ( preg_match( '/\[([^\]]*)\]$/', $line, $f ) ) foreach ( explode( ',', $f[1] ) as $flag ) check( in_array( $flag, array( 'R=301', 'R=302', 'L', 'NE', 'NC', 'QSA' ), true ), 'Bandera que OpenLiteSpeed no entiende: ' . $flag );
+}
+check( false === strpos( $out['text'], 'IfModule' ) && 0 === strpos( $al[0], '#' ) && in_array( 'RewriteEngine On', $al, true ), 'Comentarios arriba y RewriteEngine On: ' . $out['text'] );
+check( (bool) preg_grep( '#^RewriteRule \^vieja/\?\$ /nueva/ \[R=301,L,NE\]$#', $al ) && (bool) preg_grep( '#^RewriteRule \^Promo/\?\$ https://sitio\.test/ofertas/ \[R=302,L,NE,NC\]$#', $al ) && (bool) preg_grep( '#/caf\\\\%C3\\\\%A9/ \[R=301,L,NE\]$#', $al ), 'Reglas: ' . $out['text'] );
+$exact_at = array_keys( preg_grep( '#vieja/#', $al ) )[0];
+$regex_at = array_keys( preg_grep( '#producto-viejo#', $al ) )[0];
+check( $exact_at < $regex_at, 'Las exactas van antes que los patrones, como en WordPress.' );
 
-// Sitio en subcarpeta: Apache es relativo a la carpeta del sitio; nginx ve la ruta completa; los destinos llevan la carpeta.
-$sub = $r::server_rules( array( $rows[0], $rows[3] ), 'apache', '/sub/', 'sitio.test' );
-check( false !== strpos( $sub['text'], 'RewriteRule ^vieja/?$ /sub/nueva/ [R=301,L,NE]' ) && false !== strpos( $sub['text'], 'RewriteRule ^blog/(\d+)/(.*)/?$ /sub/articulos/$2 [R=301,L,NE]' ), 'Apache en subcarpeta: ' . $sub['text'] );
-$subn = $r::server_rules( array( $rows[0], $rows[3] ), 'nginx', '/sub/', 'sitio.test' );
-check( false !== strpos( $subn['text'], 'location ~ "^/sub/vieja/?$" { return 301 "/sub/nueva/$is_args$args"; }' ), 'nginx en subcarpeta: ' . $subn['text'] );
-check( preg_match( '/location ~ "([^"]+)"/', explode( "\n", trim( $subn['text'] ) )[3], $m ) && 1 === preg_match( '@' . $m[1] . '@', '/sub/blog/1/hola', $c ) && 'hola' === $c[2] && 0 === preg_match( '@' . $m[1] . '@', '/sub/otra/blog/1/hola' ) && 0 === preg_match( '@' . $m[1] . '@', '/blog/1/hola' ), 'Un «^» de la regla es el inicio de la ruta del sitio, no de la URL: ' . $m[1] );
-
-// Lo que la configuración no admite.
-$bad = $r::server_rules( array( $rule( 30, 'con espacio', 'exact', '/x/' ), $rule( 31, 'a', 'exact', '/x"y/' ), $rule( 32, '^r/(.*)$', 'regex', '/s/$1/$sid' ), $rule( 33, '^q\\\\d$', 'regex', '/t/' ) ), 'nginx', '/', 'sitio.test' );
-$why = array();
-foreach ( $bad['skipped'] as $skip ) $why[ $skip['id'] ] = $skip['reason'];
-check( array( 30 => 'chars', 31 => 'chars', 32 => 'chars', 33 => 'regex' ) == $why && 0 === $bad['count'], 'Espacios, comillas, «$nombre» en el destino y «\\\\» en nginx se quedan en WordPress: ' . json_encode( $why ) );
-
-/* ---------------------------------------------------------------------- */
-/* Simulación: cada servidor lleva cada petición al mismo destino que WP.  */
-/* ---------------------------------------------------------------------- */
-
-$index = $r::build_index( array_filter( $rows, function( $row ) { return 'active' === $row['status']; } ) );
-$skipped_ids = array_keys( $reasons );
-$wordpress = function( $path ) use ( $r, $index, $skipped_ids ) {
-	$match = $r::find( $index, trim( $path, '/' ), '' );
-	if ( ! $match || in_array( (int) $match['rule']['i'], $skipped_ids, true ) ) return null;
+// Simulación: WordPress (find + destination + follow, sin lo que skip_request exime) frente a cada servidor.
+$index  = $r::build_index( array_filter( $rows, function( $row ) { return 'active' === $row['status']; } ) );
+$exempt = function( $path ) use ( $guard ) { return (bool) preg_match( '#(^|/)(wp-admin|wp-login\.php)(/|$)|^/(' . $guard['rest'] . '|' . $guard['private'] . '|xmlrpc\.php)(/|$)#', $path ); };
+$wordpress = function( $path ) use ( $r, $index, $exempt ) {
+	if ( $exempt( $path ) ) return null;
+	$rel   = trim( $path, '/' );
+	$match = $r::find( $index, $rel, '' );
+	if ( ! $match ) return null;
+	if ( 'slug' === ( $match['rule']['o'] ?? '' ) ) return null; // Sólo si la dirección vieja da 404: aquí no se sabe.
 	$code = (int) $match['rule']['c'];
-	return $code . ' ' . ( in_array( $code, array( 410, 451 ), true ) ? '' : rtrim( $r::destination( $match ), '/' ) );
+	if ( in_array( $code, array( 410, 451 ), true ) ) return $code . ' ';
+	$to = $r::follow( $index, $r::destination( $match ), $rel, 'sitio.test', '/', null );
+	return '' === $to ? 'bucle' : $code . ' ' . $to;
 };
-$apache_sim = function( $path ) use ( $lines ) {
-	$rel = ltrim( $path, '/' );
-	foreach ( $lines as $line ) {
+$apache_sim = function( $path ) use ( $al ) {
+	$rel   = ltrim( $path, '/' );
+	$conds = array();
+	foreach ( $al as $line ) {
+		if ( preg_match( '/^RewriteCond %\{REQUEST_URI\} (!?)(\S+)$/', $line, $c ) ) { $conds[] = $c; continue; }
 		if ( ! preg_match( '/^RewriteRule (\S+) (\S+) \[([^\]]*)\]$/', $line, $p ) ) continue;
+		$pass = true;
+		foreach ( $conds as $c ) { $hit = 1 === preg_match( '@' . str_replace( '@', '\\@', $c[2] ) . '@', $path ); if ( $hit === ( '!' === $c[1] ) ) $pass = false; }
+		$conds = array(); // Una condición sólo vale para la regla que sigue.
+		if ( ! $pass ) continue;
 		$flags = explode( ',', $p[3] );
-		if ( 1 !== preg_match( '@' . str_replace( '@', '\\@', $p[1] ) . '@' . ( in_array( 'NC', $flags, true ) ? 'i' : '' ), $rel, $m ) ) continue;
+		$match = @preg_match( '@' . str_replace( '@', '\\@', $p[1] ) . '@' . ( in_array( 'NC', $flags, true ) ? 'i' : '' ), $rel );
+		if ( false === $match ) throw new RuntimeException( 'Regex inválida: ' . $p[1] );
+		if ( 1 !== $match ) continue;
 		$status = preg_grep( '/^R=/', $flags );
-		$status = $status ? (int) substr( (string) reset( $status ), 2 ) : 0;
-		if ( '-' === $p[2] ) return ( in_array( 'G', $flags, true ) ? 410 : $status ) . ' ';
-		$dest = preg_replace_callback( '/\$(\d)/', function( $d ) use ( $m ) { return $m[ (int) $d[1] ] ?? ''; }, $p[2] );
-		return $status . ' ' . rtrim( str_replace( '\\%', '%', $dest ), '/' );
+		return (int) substr( (string) reset( $status ), 2 ) . ' ' . str_replace( '\\%', '%', $p[2] );
 	}
 	return null;
 };
-$nginx_sim = function( $path ) use ( $nl ) {
-	foreach ( $nl as $line ) {
-		if ( ! preg_match( '/^location (~\*?) "(.*)" \{ return (\d+)(?: "(.*)")?; \}$/', $line, $p ) ) continue;
-		if ( 1 !== preg_match( '@' . str_replace( '@', '\\@', $p[2] ) . '@' . ( '~*' === $p[1] ? 'i' : '' ), $path, $m ) ) continue;
-		$dest = preg_replace_callback( '/\$(\d)/', function( $d ) use ( $m ) { return $m[ (int) $d[1] ] ?? ''; }, str_replace( '$is_args$args', '', $p[4] ?? '' ) );
-		return $p[3] . ' ' . rtrim( $dest, '/' );
-	}
-	return null;
-};
-$requests = array( '/vieja', '/vieja/', '/VIEJA', '/promo/', '/PROMO', '/tienda/abc', '/tiendas', '/blog/12/hola', '/blog/12/hola/', '/blog/x/hola', '/producto-12/ficha', '/x/producto-5', '/producto-7', '/old', '/old/a/b', '/older', '/borrada', '/legal/', '/nada', '/micupon/x', '/x/catalogo.pdf', '/cafe', '/seccion/Abc', '/SECCION/abc', '/seccion/a1', '/a1', '/go/otro.test' );
+$requests = array( '/vieja', '/vieja/', '/VIEJA', '/promo/', '/PROMO', '/tienda/abc', '/tiendas', '/producto-viejo/ficha', '/producto-viejo/ficha/', '/producto-viejo-2', '/producto-viejo-2/', '/blog/hola/', '/blog/hola', '/cat/x', "/cat/x\r\nSet-Cookie: a=b", '/docs/a/b/', '/a/', '/b', '/item', '/items/', '/oferta/', '/borrada', '/legal/', '/nada', '/c/', '/d', '/renombrada/', '/wp-admin/', '/wp-admin/admin.php', '/sub/wp-admin/x', '/wp-login.php', '/wp-json/wp/v2/posts', '/xmlrpc.php', '/acceso-secreto/', '/acceso-secreto/x', '/mi-secreto', '/cafe', '/seccion/abc', '/SECCION/abc', '/seccion/abc/', '/x/catalogo.pdf', '/"foo', '/administracion' );
+$served = 0;
 foreach ( $requests as $path ) {
 	$want = $wordpress( $path );
-	check( $want === $apache_sim( $path ), "Apache lleva $path a «" . var_export( $apache_sim( $path ), true ) . '» y WordPress a «' . var_export( $want, true ) . '».' );
-	check( $want === $nginx_sim( $path ), "nginx lleva $path a «" . var_export( $nginx_sim( $path ), true ) . '» y WordPress a «' . var_export( $want, true ) . '».' );
+	$got  = $apache_sim( $path );
+	if ( null === $got ) continue; // La petición pasa y la atiende WordPress.
+	$served++;
+	check( $got === $want, 'El servidor lleva ' . json_encode( $path ) . ' a «' . $got . '» y WordPress a «' . var_export( $want, true ) . '».' );
+	$next = explode( ' ', $got, 2 )[1];
+	if ( '/' === $next[0] ) check( null === $apache_sim( strtok( $next, '?' ) ), "El servidor encadenaría $path → $next con otra regla." );
 }
+foreach ( array( '/vieja/', '/promo/', '/producto-viejo/ficha', '/d', '/cafe', '/seccion/abc', '/x/catalogo.pdf', '/administracion' ) as $path ) check( null !== $apache_sim( $path ), "El servidor debe atender $path." );
+foreach ( array( '/wp-admin/', '/wp-admin/admin.php', '/sub/wp-admin/x', '/wp-login.php', '/wp-json/wp/v2/posts', '/xmlrpc.php', '/acceso-secreto/x', '/mi-secreto' ) as $path ) {
+	if ( '/mi-secreto' === $path ) { check( null !== $apache_sim( $path ), 'Una regla que contiene la palabra de la ruta privada sigue sirviendo fuera de ella.' ); continue; }
+	check( null === $apache_sim( $path ), "El servidor nunca debe tocar $path." );
+}
+check( null === $apache_sim( '/producto-viejo/ficha/' ) && null === $apache_sim( '/seccion/abc/' ), 'Una regex con la barra final de la petición se deja a WordPress (compara la ruta sin barras).' );
+
+// Sitio en subcarpeta: el .htaccess está en la carpeta del sitio (rutas relativas a ella); las condiciones ven la ruta
+// completa y los destinos del sitio llevan la carpeta.
+$sub = $r::server_rules( array( $rows[0], $rows[3] ), '/sub/', 'sitio.test', $guard );
+check( false !== strpos( $sub['text'], 'RewriteRule ^vieja/?$ /sub/nueva/ [R=301,L,NE]' ) && false !== strpos( $sub['text'], '!^/sub/(' ), 'Subcarpeta: ' . $sub['text'] );
+
+// Una regla que se queda en WordPress también cuenta para las cadenas: con una mudanza «^(.*)$» → otro dominio, WordPress
+// lleva /vieja hasta el dominio nuevo; el servidor se quedaría en /nueva/. Se queda en WordPress.
+$move = $r::server_rules( array( $rows[0], $rule( 22, '^(.*)$', 'regex', 'https://nuevo.test/$1' ) ), '/', 'sitio.test', $guard );
+$mw   = array(); foreach ( $move['skipped'] as $skip ) $mw[ $skip['id'] ] = $skip['reason']; ksort( $mw );
+check( array( 1 => 'loop', 22 => 'captures' ) === $mw && 0 === $move['count'], 'Mudanza con capturas: nada pasa al servidor: ' . json_encode( $mw ) );
 
 // Sólo muestra texto: el gestor no escribe archivos del servidor.
 $src = file_get_contents( __DIR__ . '/../digitalisimo-seo/includes/class-redirections.php' );
 check( ! preg_match( '/\b(file_put_contents|fopen\s*\([^)]*[\'"][wa]|insert_with_markers|save_mod_rewrite_rules)\b/', substr( $src, strpos( $src, 'Reglas del servidor' ), strpos( $src, '/* CSV.' ) - strpos( $src, 'Reglas del servidor' ) ) ), 'La exportación no escribe archivos del servidor.' );
 
-echo "Reglas del servidor: Apache y nginx llevan cada petición al mismo destino que WordPress.\n";
+echo "Reglas de .htaccess: sin capturas, sin bucles, sin tocar el escritorio y con el mismo destino que WordPress ($served peticiones atendidas por el servidor).\n";
