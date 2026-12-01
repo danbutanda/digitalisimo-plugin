@@ -31,6 +31,12 @@ Esta sección manda sobre lo que diga el resto del documento, que se escribió a
     preaprobación vive en el módulo Suscripciones de Tienda. No hay plugin de pagos propio.
   - **Nichos**, cada uno su propio plugin que exige Tienda: DIGITALÍSIMO Reservas (con hospedaje), DIGITALÍSIMO Boletos
     y DIGITALÍSIMO Vendedores (después), y los que vengan. No se construyen ahora; Tienda deja los ganchos (§2.4).
+- **Sin WooCommerce no hace nada** (revisión crítica del 2026-12-01). Tienda no declara `Requires Plugins: woocommerce`
+(con esa cabecera, WordPress no deja desactivar WooCommerce mientras Tienda esté activa): sin WooCommerce activo ningún
+módulo se carga y su estado es «detenido» con el motivo. Pide WordPress 6.0 como los demás plugins; el módulo
+Suscripciones exige 7.0 (como WooCommerce Subscriptions 9.4.2 y WooCommerce 11.2) y, en un sitio más viejo, queda
+detenido con el motivo.
+
 - **Principio para todo Tienda (regla del dueño del 2026-11-30): los productos y servicios no se limitan a un pago ni
   a una plataforma.** Ningún módulo (suscripciones, anticipos, preventas, ofertas, tarjetas de regalo, embudos) depende
   de una sola pasarela: siempre funciona con cualquier forma de pago activa en la tienda (tarjeta, OXXO, SPEI,
@@ -152,7 +158,7 @@ Es la misma tabla de `docs/SUSCRIPCIONES.md` §1.2, aplicada a dieciséis oríge
 | --- | --- |
 | Distribuir la obra derivada bajo la GPL v3 (§5c) | Cabecera `License: GPL-3.0` y `License URI`. Lo propio (motor de reglas mexicano, ofertas) entra con la misma licencia. |
 | Entregar el texto de la licencia (§4) | `COPYING` con la GPL v3 completa y `license.txt`, como Elements. Para tc-lib-barcode, su `LICENSE` LGPL v3 en su carpeta `vendor/`. Para php-rrule, si se queda, su `LICENSE` MIT. |
-| Conservar los avisos (§4) | `NOTICES.md` en la raíz con una fila por origen: «Basado en WooCommerce Bookings 3.17.0, © 2026 WooCommerce, GPL v3», y así las doce. Los `@copyright`, `@author` y avisos de cabecera de cada archivo que se queda **no se borran**. El `@package` puede cambiar, pero el autor se queda. Las bibliotecas MIT, BSD y LGPL conservan su aviso por dentro. |
+| Conservar los avisos (§4) | `NOTICES.md` en la raíz con una fila por origen **con código incluido** (revisión crítica del 2026-12-01: los orígenes sin código todavía no se listan, para no anticipar de dónde saldrá cada módulo). «Basado en WooCommerce Bookings 3.17.0, © 2026 WooCommerce, GPL v3», y así las doce. Los `@copyright`, `@author` y avisos de cabecera de cada archivo que se queda **no se borran**. El `@package` puede cambiar, pero el autor se queda. Las bibliotecas MIT, BSD y LGPL conservan su aviso por dentro. |
 | Avisos de modificación con fecha (§5a) | `DIGITALISIMO_CHANGES.md` con la versión base de cada origen, qué se quitó, qué se cambió y desde cuándo. Cada archivo modificado lleva `Modificado por DIGITALÍSIMO, AAAA-MM-DD` en su docblock. |
 | Fuente correspondiente de lo compilado (§6) | Ningún JS compilado sin su fuente entra al paquete (ver 1.3). Lo que haga falta se reescribe en JS legible con `wp.element` y los globales de WooCommerce (`wc.blocksCheckout`, `wc.wcSettings`), sin compilación, como el Asistente de IA Tools. |
 | Sin restricciones añadidas (§7, §10) | Sin claves de licencia, sin activación y sin bloqueo por dominio. |
@@ -551,7 +557,7 @@ la tienda. Si Tienda o el módulo están apagados, la herramienta no existe. La 
 
 | Herramienta | Acciones | Capacidad | Guardas |
 | --- | --- | --- | --- |
-| `digitalisimo-store/modules` | `list`, `enable`, `disable` | `manage_woocommerce` | Apagar con datos vivos exige `confirm: true` y responde cuántos son. |
+| `digitalisimo-store/modules` | `list`, `enable`, `disable` | `manage_woocommerce`; encender o apagar Suscripciones, además `activate_plugins` o `manage_options` (es como activar un plugin) | Apagar con datos vivos exige `confirm: true` y responde cuántos son. |
 | `digitalisimo-store/rules` | `list`, `get`, `create`, `update`, `delete`, `simulate` (carrito, código postal y monto → qué pagos y envíos se verían y por qué), `import` (CSP) | `manage_woocommerce` | `delete` deja la regla apagada 30 días antes de borrarla. Se puede deshacer. |
 | `digitalisimo-store/addons` | grupos (`list`, `create`, `update`, `delete`) y asignación a productos | `edit_products` | Se puede deshacer. |
 | `digitalisimo-store/codes` | `lookup`, `checkin`, `checkout`, `regenerate` | `edit_shop_orders` | `regenerate` exige `confirm`, porque invalida el código impreso. |

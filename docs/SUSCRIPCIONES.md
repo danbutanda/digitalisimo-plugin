@@ -216,11 +216,21 @@ y la opción `woocommerce_subscriptions_is_active`).
   direcciones de Mi cuenta) y, con suscripciones vivas, pide confirmarlo. Dormido no toca nada (esas opciones son del
   original). Desactivar Tienda hace lo mismo con sus módulos cargados, y Plugins pide confirmarlo si hay suscripciones
   vivas.
-- **Puesta al día** (`Resume`). Mientras el módulo está apagado, Action Scheduler da por fallidas las tareas que vencen
-  sin quien las atienda y no las repite. Al encenderlo, o al activar Tienda con él encendido, se reprograman las fechas
-  futuras con el programador del núcleo, y un cobro, un fin de prueba o un vencimiento que pasó sin tarea se programa
-  ya, escalonado (uno cada 30 segundos), por tandas de 50; las renovaciones manuales vuelven a programar su pedido
-  anticipado. Una renovación automática se cobra entonces, como si la tarea hubiera corrido tarde.
+- **Puesta al día** (`Resume`, revisión crítica del 2026-12-01: nunca se cobra solo lo que el dueño no vio). Mientras el
+  módulo está apagado, Action Scheduler da por fallidas las tareas que vencen sin quien las atienda. Tienda guarda la
+  hora del apagado (al apagar el módulo o desactivar Tienda, también en toda la red) y, al volver, deja la marca con esa
+  hora. Entonces, recorriendo por ID, se reprograman las fechas futuras con el programador del núcleo; un vencimiento
+  pasado se pone al día (no cobra); un cobro automático que venció **dentro de la ventana del apagado y con menos de un
+  periodo de atraso** se cobra (es lo que habría corrido). Cualquier otro cobro automático atrasado (primer encendido,
+  tras el cambio en un clic, de antes del apagado o con más de un periodo) no se cobra: queda en una lista y el aviso le
+  pregunta al dueño si cobrarlo con su forma de pago, mandar el pago con enlace (pasa a renovación manual, que admite
+  todas las formas de pago) o dejarlo así. Las de renovación manual no se tocan ahí (su pedido con enlace lo programa el
+  relleno, sin facturas repetidas) y un fin de prueba pasado no se repite.
+- **PayPal y la salida de «detenido».** El conteo de PayPal deja fuera las suscripciones de renovación manual (sólo
+  guardan el método con que se pagaron). Con PayPal automático vivo, el aviso de «detenido» ofrece la salida sin editar la
+  base: confirmado que se cancelaron en PayPal, pasan a renovación manual con enlace.
+- **Permisos.** Encender o apagar Suscripciones pide poder activar plugins o administrar el sitio (es como activar un
+  plugin), en la pantalla y en el MCP; el resto de los módulos, administrar la tienda.
 - **El plugin aparte** `digitalisimo-subscriptions` (si alguien lo instaló a mano) cuenta como original: el módulo duerme,
   Tienda no carga su clase de convivencia encima de la del plugin aparte, y el cambio en un clic lo desactiva.
 - **Copia renombrada:** Tienda lee la cabecera `Woo:` de todos los plugins activos (guardada mientras no cambie la lista
