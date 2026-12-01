@@ -313,6 +313,8 @@ jobs:
           php tests/ia-assistant-aprende.php
           node tests/ia-assistant-aprende-ui.mjs
           php tests/ia-assistant-cache.php
+          php tests/ia-site-wizard.php
+          node tests/ia-site-wizard-ui.mjs
           php tests/performance-runtime.php
           php tests/performance-diagnostics.php
           php tests/performance-cache.php
@@ -539,6 +541,7 @@ jobs:
           php tests/seo-abilities.php
           php tests/seo-abilities-write.php
           php tests/seo-abilities-parts.php
+          php tests/seo-settings-abilities.php
           php tests/seo-schema-templates.php
           php tests/seo-feed.php
           php tests/seo-template-sanitize.php

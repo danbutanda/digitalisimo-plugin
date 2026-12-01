@@ -309,7 +309,18 @@ final class Digitalisimo_Elements_Core {
 			return;
 		}
 		$relative = substr( $path, strlen( $old ) );
-		if ( false !== strpos( $relative, '..' ) || ! preg_match( '/\.(?:png|jpe?g|gif|svg|webp|css|js|json|woff2?|ttf|eot|mp4)$/i', $relative ) || ! is_file( self::dir() . $relative ) ) {
+		if ( false !== strpos( $relative, '..' ) || ! preg_match( '/\.(?:png|jpe?g|gif|svg|webp|css|js|json|woff2?|ttf|eot|mp4)$/i', $relative ) ) {
+			return;
+		}
+		// Paquete transformado de la marca propia: lo que cambió va con 302 a la URL que le toca según el modo (con la marca
+		// apagada, su original; nunca un 301 a la copia transformada, que se queda en las cachés). `wp_redirect`: la URL la
+		// arma el plugin (uploads o admin-ajax, que pueden ir por otro dominio) para un archivo de su lista cerrada.
+		$changed = class_exists( '\\Digitalisimo\\Elements\\Marca\\Package', false ) ? \Digitalisimo\Elements\Marca\Package::old_asset_url( $new . $relative ) : '';
+		if ( '' !== $changed ) {
+			wp_redirect( $changed, 302 ); // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- URL propia, lista cerrada.
+			exit;
+		}
+		if ( ! is_file( self::dir() . $relative ) ) {
 			return;
 		}
 		wp_safe_redirect( $new . $relative, 301 );

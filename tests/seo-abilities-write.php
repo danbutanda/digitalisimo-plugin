@@ -8,6 +8,7 @@ function esc_url_raw( $v, $p = null ) { return preg_match( '#^https?://#i', (str
 require __DIR__ . '/../digitalisimo-seo/includes/class-settings.php';
 require __DIR__ . '/../digitalisimo-seo/includes/class-seo-abilities-write.php';
 require __DIR__ . '/../digitalisimo-seo/includes/class-seo-abilities.php';
+require __DIR__ . '/../digitalisimo-seo/includes/class-seo-settings-abilities.php';
 function check( $condition, $message ) { if ( ! $condition ) throw new RuntimeException( $message ); }
 $w    = Digitalisimo_Integrations_SEO_Abilities_Write::class;
 $defs = $w::definitions();
@@ -26,5 +27,5 @@ check( array( '', 'uno,dos,tres' ) === $changes['keywords'], 'Keywords únicas, 
 check( array() === $w::changes( array( 'title' => 'Igual' ), array( 'title' => 'Igual' ) ), 'Repetir el mismo valor no registra nada (idempotente).' );
 // En el servidor MCP del sitio (el que enseña «Mostrar el prompt para vincular»): lectura y escritura, sin interruptores.
 $tools = Digitalisimo_Integrations_SEO_Abilities::server_tools( array( 'elementor/otra' ) );
-check( 12 === count( $tools ) && 'elementor/otra' === $tools[0] && in_array( 'digitalisimo-seo/update-post-seo', $tools, true ) && in_array( 'digitalisimo-seo/create-redirection', $tools, true ) && in_array( 'digitalisimo-seo/get-post-seo', $tools, true ), 'Las once abilities de SEO en el servidor MCP del sitio: ' . json_encode( $tools ) );
+check( 15 === count( $tools ) && 'elementor/otra' === $tools[0] && in_array( 'digitalisimo-seo/update-post-seo', $tools, true ) && in_array( 'digitalisimo-seo/create-redirection', $tools, true ) && in_array( 'digitalisimo-seo/get-post-seo', $tools, true ), 'Las catorce abilities de SEO (con las de ajustes globales) en el servidor MCP del sitio: ' . json_encode( $tools ) );
 echo "Abilities de escritura: permisos, saneado del editor e historial.\n";
