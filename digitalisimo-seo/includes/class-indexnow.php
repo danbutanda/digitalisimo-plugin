@@ -15,6 +15,8 @@ class Digitalisimo_Integrations_IndexNow {
 	const HOOK     = 'digitalisimo_seo_ai_indexnow';
 	const ENDPOINT = 'https://api.indexnow.org/indexnow';
 	const VAR_KEY  = 'digitalisimo_indexnow_key';
+	/** Clave cuya regla ya se regeneró desde el escritorio. */
+	const FLUSHED  = 'digitalisimo_seo_indexnow_rewrite';
 	/** Direcciones por envío (la API admite hasta 10 000; un lote corto falla menos). */
 	const BATCH = 100;
 
@@ -31,17 +33,30 @@ class Digitalisimo_Integrations_IndexNow {
 
 	private static function get( $key, $default = '' ) { return Digitalisimo_Integrations_Settings::get( $key, $default ); }
 
-	/** Si un contenido se puede anunciar: publicado, de un tipo visible, sin noindex y en un sitio abierto a buscadores. */
+	/** Si el sitio está abierto a los buscadores: cerrado (Ajustes → Lectura) no se anuncia nada, tampoco lo retirado. */
+	public static function site_public() { return '0' !== (string) get_option( 'blog_public', '1' ); }
+
+	/**
+	 * Si un contenido se puede anunciar: publicado, de un tipo visible y sin noindex (el suyo o, en páginas, «Slugs noindex»
+	 * e «IDs noindex» del sitio, como en el <head>).
+	 */
 	public static function announceable( $post ) {
 		if ( ! $post || 'publish' !== ( $post->post_status ?? '' ) || wp_is_post_revision( $post->ID ) ) return false;
 		if ( function_exists( 'is_post_type_viewable' ) && ! is_post_type_viewable( $post->post_type ) ) return false;
-		if ( '0' === (string) get_option( 'blog_public', '1' ) ) return false;
-		return '1' !== (string) get_post_meta( $post->ID, 'digitalisimo_seo_noindex', true );
+		if ( '1' === (string) get_post_meta( $post->ID, 'digitalisimo_seo_noindex', true ) ) return false;
+		if ( 'page' === ( $post->post_type ?? '' ) ) {
+			$ids = array_filter( array_map( 'absint', preg_split( '/[\s,]+/', (string) self::get( 'noindex_page_ids', '' ) ) ) );
+			if ( in_array( (int) $post->ID, $ids, true ) ) return false;
+			$slug  = function( $value ) { return function_exists( 'sanitize_title' ) ? sanitize_title( $value ) : strtolower( trim( (string) $value ) ); };
+			$slugs = array_filter( array_map( $slug, preg_split( '/\r\n|\r|\n/', (string) self::get( 'noindex_page_slugs', '' ) ) ) );
+			if ( '' !== (string) ( $post->post_name ?? '' ) && in_array( $slug( $post->post_name ), $slugs, true ) ) return false;
+		}
+		return true;
 	}
 
 	/** Encola una dirección (sin repetirla con la misma acción) y programa el envío. `$manual`: aunque el envío automático esté apagado. */
 	public static function queue_url( $url, $action, $manual = false ) {
-		if ( ! self::get( 'seo_ai_indexnow_enabled' ) || ( ! self::get( 'seo_ai_indexnow_auto' ) && ! $manual ) || ! $url ) return;
+		if ( ! self::get( 'seo_ai_indexnow_enabled' ) || ( ! self::get( 'seo_ai_indexnow_auto' ) && ! $manual ) || ! $url || ! self::site_public() ) return;
 		$queue = (array) get_option( self::QUEUE, array() );
 		foreach ( $queue as $item ) if ( isset( $item['url'] ) && $item['url'] === $url && ( $item['action'] ?? '' ) === $action ) return;
 		$queue[] = array( 'url' => esc_url_raw( $url ), 'action' => sanitize_key( $action ), 'tries' => 0, 'not_before' => time() );
@@ -78,7 +93,7 @@ class Digitalisimo_Integrations_IndexNow {
 		$queue = (array) get_option( self::QUEUE, array() );
 		if ( ! $queue ) return;
 		$key = (string) self::get( 'seo_ai_indexnow_key' );
-		if ( '' === $key ) return;
+		if ( '' === $key || ! self::site_public() ) return; // Cerrado a buscadores: la cola espera a que se abra.
 		$now     = time();
 		$ready   = array();
 		$pending = array();
@@ -130,10 +145,12 @@ class Digitalisimo_Integrations_IndexNow {
 	 */
 	public static function ensure_rewrite() {
 		$key = (string) self::get( 'seo_ai_indexnow_key' );
-		if ( '' === $key ) return;
+		// Con enlaces simples no hay reglas que regenerar; y cada clave se regenera una sola vez (otro plugin podría no
+		// guardar la regla y esto no debe regenerar en cada visita al escritorio).
+		if ( '' === $key || '' === (string) get_option( 'permalink_structure', '' ) || get_option( self::FLUSHED ) === $key ) return;
 		$rules = get_option( 'rewrite_rules' );
-		if ( is_array( $rules ) && isset( $rules[ '^' . preg_quote( $key, '/' ) . '\\.txt$' ] ) ) return;
-		self::refresh_rewrites();
+		if ( ! ( is_array( $rules ) && isset( $rules[ '^' . preg_quote( $key, '/' ) . '\\.txt$' ] ) ) ) self::refresh_rewrites();
+		update_option( self::FLUSHED, $key, false );
 	}
 	public static function vars( $vars ) { $vars[] = self::VAR_KEY; return $vars; }
 	public static function endpoint() {

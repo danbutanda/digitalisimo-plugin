@@ -360,10 +360,17 @@ class Digitalisimo_Integrations_SEOPress_Import {
 		return array( 'set' => $set, 'notes' => array_values( array_unique( $notes ) ) );
 	}
 
-	/** Si un destino es de otro dominio que el del sitio (un destino relativo nunca lo es). */
+	/**
+	 * Si un destino es de otro dominio que el del sitio. Un destino con esquema cuyo host no se lee con certeza
+	 * («https:///otro.test/x», «https:\\otro.test») lo abre el navegador como otro dominio: también es externo. Sólo una ruta
+	 * del sitio («/x/») no lo es.
+	 */
 	public static function external( $to, $home_host ) {
-		$host = (string) parse_url( (string) $to, PHP_URL_HOST );
-		return '' !== $host && strtolower( $host ) !== strtolower( (string) $home_host );
+		$to = (string) $to;
+		if ( ! preg_match( '#^[a-z][a-z0-9+.-]*:#i', $to ) && 0 !== strpos( $to, '//' ) && 0 !== strpos( $to, '\\' ) ) return false;
+		if ( ! preg_match( '#^https?://([^/?\#\\\\@]+)(?:[/?\#]|$)#i', $to, $m ) ) return true;
+		$host = strtolower( (string) preg_replace( '/:\d+$/', '', $m[1] ) );
+		return $host !== strtolower( (string) $home_host );
 	}
 
 	/**

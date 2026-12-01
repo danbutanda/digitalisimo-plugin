@@ -595,7 +595,7 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 			'brand_check'        => self::brand_diff( $brand_before, self::brand_warnings() ),
 			'cache'              => $cache,
 			'revert'             => 'revert-settings con change_id «' . $id . '» deja todo como estaba.',
-		);
+		) + ( isset( $cache['shop_archive'] ) ? array( 'shop_archive' => $cache['shop_archive'] ) : array() );
 	}
 
 	public static function revert_settings( $input ) {
@@ -647,7 +647,7 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 		$changes = array();
 		foreach ( $keys as $key ) $changes[ $key ] = array( 'before' => $effective_before[ $key ], 'after' => self::effective( $key ) );
 		self::log( 'revert-settings', $changes );
-		return array( 'change_id' => $id, 'restored' => $keys, 'changes' => $changes, 'forced_over' => $conflicts, 'brand_check' => self::brand_diff( $brand_before, self::brand_warnings() ), 'cache' => $cache );
+		return array( 'change_id' => $id, 'restored' => $keys, 'changes' => $changes, 'forced_over' => $conflicts, 'brand_check' => self::brand_diff( $brand_before, self::brand_warnings() ), 'cache' => $cache ) + ( isset( $cache['shop_archive'] ) ? array( 'shop_archive' => $cache['shop_archive'] ) : array() );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -713,12 +713,45 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 		if ( class_exists( 'Digitalisimo_Integrations_Performance_Cache' ) ) { Digitalisimo_Integrations_Performance_Cache::invalidate(); $out['object_cache'] = true; }
 		if ( array_intersect( $keys, array( 'seo_ai_llms_enabled', 'seo_ai_llms_mode', 'seo_ai_llms_urls', 'seo_ai_llms_manual' ) ) && class_exists( 'Digitalisimo_Integrations_LLMS' ) ) { Digitalisimo_Integrations_LLMS::forget(); update_option( 'digitalisimo_seo_ai_llms_regenerated', time(), false ); }
 		if ( in_array( 'seo_404_enabled', $keys, true ) && class_exists( 'Digitalisimo_Integrations_404_Monitor' ) ) Digitalisimo_Integrations_404_Monitor::maybe_install();
-		if ( in_array( self::SHOP_KEY, $keys, true ) ) update_option( 'woocommerce_queue_flush_rewrite_rules', 'yes' );
+		if ( in_array( self::SHOP_KEY, $keys, true ) ) $out['shop_archive'] = self::shop_rewrite();
 		// El monitor 404 no cambia ninguna página: no hace falta vaciar la caché de página.
 		$out['page_cache'] = array_diff( $keys, array( 'seo_404_enabled', 'seo_404_limit', 'seo_404_retention', 'seo_404_exclude', 'seo_404_ignore_query' ) ) ? self::purge_page_cache() : array();
 		if ( class_exists( 'Digitalisimo_Integrations_Brand_Check' ) ) { Digitalisimo_Integrations_Brand_Check::refresh(); $out['brand_check'] = true; }
 		$out['site_analysis'] = self::rerun_analysis();
 		return $out;
+	}
+
+	/**
+	 * La página de la tienda cambió: WooCommerce sólo mueve el archivo de productos al regenerar las reglas. En el .lat
+	 * (2026-12-01) no se regeneraban: la cola se consumía en la misma petición con el tipo de producto ya registrado con el
+	 * slug viejo, o la caché de objetos no veía el cambio. Se pide aquí y otra vez al final de la petición (prioridad
+	 * máxima), se vacía la caché de esas opciones y se borran las reglas guardadas: WordPress las regenera en la siguiente
+	 * petición, ya con el slug nuevo. Devuelve dónde queda el archivo y si en esta petición sigue en el viejo.
+	 */
+	private static function shop_rewrite() {
+		update_option( 'woocommerce_queue_flush_rewrite_rules', 'yes' );
+		add_action( 'shutdown', array( __CLASS__, 'flush_shop_rules' ), PHP_INT_MAX );
+		$shop     = (int) get_option( self::SHOP_OPTION, 0 );
+		$expected = $shop && function_exists( 'get_page_uri' ) ? urldecode( (string) get_page_uri( $shop ) ) : '';
+		if ( '' === $expected ) $expected = 'shop'; // Sin página, WooCommerce usa «shop».
+		$type    = function_exists( 'get_post_type_object' ) ? get_post_type_object( 'product' ) : null;
+		$current = $type && is_string( $type->has_archive ?? null ) ? (string) $type->has_archive : '';
+		$pending = '' !== $current && $current !== $expected;
+		return array(
+			'expected' => $expected,
+			'current'  => $current,
+			'pending'  => $pending,
+			'message'  => $pending
+				? sprintf( 'En esta petición el archivo de productos sigue en /%1$s/: las direcciones se regeneran en la siguiente visita y pasa a /%2$s/. Si al abrir el sitio sigue en /%1$s/, guarda Ajustes → Enlaces permanentes.', $current, $expected )
+				: sprintf( 'El archivo de productos queda en /%s/.', $expected ),
+		);
+	}
+
+	/** Al final de la petición: vuelve a pedir la regeneración, vacía la caché de objetos de esas opciones y borra las reglas. */
+	public static function flush_shop_rules() {
+		delete_option( 'rewrite_rules' );
+		update_option( 'woocommerce_queue_flush_rewrite_rules', 'yes' );
+		if ( function_exists( 'wp_cache_delete' ) ) foreach ( array( 'woocommerce_queue_flush_rewrite_rules', 'rewrite_rules', 'alloptions', 'notoptions' ) as $key ) wp_cache_delete( $key, 'options' );
 	}
 
 	/** Purga la caché de página de los plugins de caché conocidos que estén activos; devuelve cuáles. */
