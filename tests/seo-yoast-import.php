@@ -77,7 +77,7 @@ check( array( 'pillar' => 'on' ) === $y::map_post( array( '_yoast_wpseo_is_corne
 $term = $y::map_term( array( 'wpseo_title' => '%%term_title%% %%sep%% %%sitename%%', 'wpseo_desc' => 'Todo de %%term_title%%', 'wpseo_noindex' => 'noindex', 'wpseo_bctitle' => 'Zapatos', 'wpseo_canonical' => 'https://x.test/', 'wpseo_opengraph-title' => 'S' ), array(), $ctx );
 check( array( 'title' => '%term% %sep% %sitename%', 'description' => 'Todo de %term%', 'noindex' => '1', 'breadcrumb_title' => 'Zapatos' ) === $term['set'], 'El término se importa: ' . json_encode( $term['set'] ) );
 foreach ( array( 'term_canonical', 'term_social' ) as $note ) check( in_array( $note, $term['notes'], true ), 'Falta la nota ' . $note );
-check( array() === $y::map_term( array( 'wpseo_noindex' => 'index' ), array(), $ctx )['set'] && array() === $y::map_term( array( 'wpseo_title' => 'x', 'wpseo_noindex' => 'noindex' ), array( 'title' => 'y', 'noindex' => '' ), $ctx )['set'], '«index» no escribe nada y lo editado en el término no se pisa.' );
+check( array() === $y::map_term( array( 'wpseo_noindex' => 'index' ), array(), $ctx )['set'] && array() === $y::map_term( array( 'wpseo_title' => 'x', 'wpseo_noindex' => 'noindex' ), array( 'title' => 'y', 'noindex' => '1' ), $ctx )['set'], '«index» no escribe nada y lo editado en el término no se pisa.' );
 
 // Ajustes del sitio (wpseo_titles, wpseo y wpseo_social).
 $defaults = array( 'seo_separator' => '|', 'noindex_authors' => 1, 'noindex_date_archives' => 1, 'seo_title_post' => '%title% %sep% %sitename%', 'seo_title_page' => '%title%', 'seo_organization_name' => '', 'seo_redirect_attachments' => 1, 'seo_strip_category_base' => 0, 'seo_breadcrumbs_separator' => '›', 'seo_breadcrumbs_archive_format' => 'Archivo de %s' );
@@ -264,9 +264,15 @@ $job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
 check( true === $y::phase_terms( $job ), 'Los términos caben en un lote.' );
 check( '%term% en oferta' === $GLOBALS['tm'][3]['digitalisimo_seo_title'] && '1' === $GLOBALS['tm'][3]['digitalisimo_seo_noindex'] && ! isset( $GLOBALS['tm'][99] ), 'La fase de términos escribe lo traducido y salta los términos que ya no existen.' );
 
+check( '1' === ( $y::map_term( array( 'wpseo_noindex' => 'noindex' ), array( 'noindex' => '' ), $ctx )['set']['noindex'] ?? '' ), 'El noindex vacío que guarda el editor del término no bloquea el de Yoast.' );
+$GLOBALS['tm'][3]['digitalisimo_seo_title'] = '';
+$job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
+$y::phase_terms( $job );
+check( '' === $GLOBALS['tm'][3]['digitalisimo_seo_title'], 'Volver a importar no rellena el término que el dueño vació.' );
+
 $job = array( 'cursor' => 0, 'done' => array(), 'notes' => array(), 'refresh' => 1 );
 check( true === $y::phase_redirections( $job ), 'Las redirecciones caben en un lote.' );
-check( isset( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|vieja' ) ] ) && '/nueva/' === $GLOBALS['saved'][ 'yoast:' . md5( 'plain|vieja' ) ]['url_to'] && 1 === $job['done']['redirections'] && isset( $job['notes']['redirect_invalid'] ), 'La fase de redirecciones importa las válidas e informa las inválidas: ' . json_encode( $job ) );
+check( isset( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|vieja' ) ] ) && '/nueva/' === $GLOBALS['saved'][ 'yoast:' . md5( 'plain|vieja' ) ]['url_to'] && 2 === $job['done']['redirections'] && isset( $job['notes']['redirect_invalid'] ), 'La fase de redirecciones importa las válidas e informa las inválidas: ' . json_encode( $job ) );
 check( 1 === Digitalisimo_Integrations_Redirections::$refreshed, 'El índice de redirecciones se rehace una vez al terminar.' );
 check( ! isset( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|ocupada' ) ] ) && isset( $job['notes']['redirect_origin_taken'] ), 'No se crea una regla con un origen que ya tiene otra regla.' );
 $doubt = $GLOBALS['saved'][ 'yoast:' . md5( 'regex|^blog/(.*)' ) ] ?? null;

@@ -20,6 +20,12 @@ class Digitalisimo_Integrations_Yoast_Import {
 	const BUDGET = 20;
 	const PHASES = array( 'options', 'posts', 'terms', 'redirections', 'done' );
 	const PREFIX = '_yoast_wpseo_';
+	/** Marca de un contenido ya importado: volver a importar no rellena lo que el dueño vació después. */
+	const DONE_META = '_digitalisimo_seo_yoast_done';
+	/** Claves de las redirecciones ya importadas: volver a importar no recrea las que el dueño borró. */
+	const KEYS = 'digitalisimo_seo_yoast_keys';
+	/** Plugins de Yoast cuyo estado decide si sus datos son los vigentes. */
+	const PLUGINS = array( 'wordpress-seo/wp-seo.php', 'wordpress-seo-premium/wp-seo-premium.php' );
 
 	/** Metas de contenido que el importador sin pantalla busca. */
 	const POST_KEYS = array( 'title', 'metadesc', 'focuskw', 'focuskeywords', 'canonical', 'meta-robots-noindex', 'meta-robots-nofollow', 'meta-robots-adv', 'is_cornerstone', 'opengraph-title', 'opengraph-description', 'opengraph-image', 'twitter-title', 'twitter-description', 'twitter-image', 'bctitle', 'schema_page_type', 'schema_article_type', 'redirect', 'primary_category', 'primary_product_cat' );
@@ -73,7 +79,16 @@ class Digitalisimo_Integrations_Yoast_Import {
 			'redirect_invalid'     => 'Redirecciones con un origen o destino inválido (por ejemplo una expresión regular rota o un código no admitido): no se importan.',
 			'redirect_existing'    => 'Redirecciones ya importadas antes (se omitieron).',
 			'redirect_unpublished' => 'Contenidos sin publicar con una redirección de Yoast: no se importa hasta que se publiquen.',
-			'option_kept'          => 'Ajustes que ya estaban personalizados en DIGITALÍSIMO (se conservaron).',
+			'option_kept'          => 'Ajustes ya guardados en DIGITALÍSIMO (se conservaron). Con Yoast desactivado sus ajustes pueden ser viejos, así que tampoco se importan sobre los valores por defecto.',
+			'option_inherited'     => 'Ajustes que este sitio hereda de la red: se conservó el de la red.',
+			'tax_noindex'          => 'Taxonomías o archivos de tipo que Yoast ocultaba de Google: DIGITALÍSIMO SEO no tiene ese ajuste; marca noindex en cada categoría o etiqueta que deba seguir oculta.',
+			'social_vars'          => 'Títulos o descripciones sociales con variables: no se importan (DIGITALÍSIMO usa el título y la descripción SEO).',
+			'stale_skipped'        => 'Contenidos con datos de Rank Math y Yoast desactivado: sus robots y su canonical de Yoast pueden ser viejos y no se importaron.',
+			'redirect_regex_review'=> 'Redirecciones con una expresión regular que no se pudo traducir con certeza: se importaron inactivas; revísalas en SEO → Redirecciones antes de activarlas.',
+			'redirect_post_review' => 'Contenidos con una redirección propia de Yoast (función antigua): se importó inactiva; actívala en SEO → Redirecciones si sigue vigente.',
+			'redirect_external'    => 'Contenidos con una redirección de Yoast a otro dominio: no se importa (Yoast tampoco la seguía).',
+			'redirect_origin_taken'=> 'Redirecciones con un origen que ya tiene otra regla en DIGITALÍSIMO: se conservó la existente.',
+			'redirect_network'     => 'Redirecciones de contenidos importadas desde la red: impórtalas desde la pantalla de cada sitio.',
 		);
 	}
 
@@ -134,15 +149,20 @@ class Digitalisimo_Integrations_Yoast_Import {
 	 *
 	 * @param array $y       Metas de Yoast (clave completa `_yoast_wpseo_*` => valor).
 	 * @param array $current Metas actuales de DIGITALÍSIMO sin prefijo (ausente si la meta no existe).
+	 * @param array $ctx     `keyword_max`; `stale`: Yoast inactivo y el contenido con datos de Rank Math, así que sus robots
+	 *                       y su canonical pueden ser viejos y no se importan.
 	 * @return array{set:array,notes:string[]} `set['_redirect']` es el destino de la redirección del contenido.
 	 */
 	public static function map_post( array $y, array $current, array $ctx = array() ) {
 		$set   = array();
 		$notes = array();
+		$stale = ! empty( $ctx['stale'] );
 		$get   = function( $key ) use ( $y ) { return self::text( $y, self::PREFIX . $key ); };
 		$empty = function( $key ) use ( $current ) { return ! isset( $current[ $key ] ) || '' === $current[ $key ] || array() === $current[ $key ]; };
 		foreach ( array( 'title' => 'title', 'metadesc' => 'description' ) as $from => $to ) {
-			if ( '' === $get( $from ) || ! $empty( $to ) ) continue;
+			// Un valor igual al de Yoast con «%%» lo dejó crudo una importación anterior (Migrar antes de la fase 1): se repara.
+			$raw = isset( $current[ $to ] ) && is_string( $current[ $to ] ) && false !== strpos( $current[ $to ], '%%' ) && $current[ $to ] === $get( $from );
+			if ( '' === $get( $from ) || ( ! $empty( $to ) && ! $raw ) ) continue;
 			list( $text, $unknown ) = self::translate_template( $get( $from ) );
 			if ( $unknown ) $notes[] = 'title_vars';
 			if ( '' !== $text ) $set[ $to ] = $text;
@@ -151,14 +171,23 @@ class Digitalisimo_Integrations_Yoast_Import {
 			$keywords = self::focus_keywords( $get( 'focuskw' ), $y[ self::PREFIX . 'focuskeywords' ] ?? '', $ctx['keyword_max'] ?? 5 );
 			if ( '' !== $keywords ) $set['keywords'] = $keywords;
 		}
-		if ( '' !== $get( 'canonical' ) && $empty( 'canonical' ) ) $set['canonical'] = $get( 'canonical' );
-		// Una meta de robots ya guardada (aunque sea vacía), o la de una importación anterior, es una decisión del sitio: el
-		// editor guarda las cinco a la vez, y una importación que sólo trajo nofollow no debe volver a escribirlo.
-		if ( ! array_intersect( array( 'noindex', 'nofollow', 'noarchive', 'noimageindex', 'nosnippet', 'robots' ), array_keys( $current ) ) ) {
-			if ( '1' === $get( 'meta-robots-noindex' ) ) $set['noindex'] = '1';
-			if ( '1' === $get( 'meta-robots-nofollow' ) ) $set['nofollow'] = '1';
-			$advanced = array_map( 'trim', explode( ',', strtolower( $get( 'meta-robots-adv' ) ) ) );
-			foreach ( array( 'noimageindex', 'noarchive', 'nosnippet' ) as $flag ) if ( in_array( $flag, $advanced, true ) ) $set[ $flag ] = '1';
+		if ( '' !== $get( 'canonical' ) && $empty( 'canonical' ) ) {
+			if ( $stale ) $notes[] = 'stale_skipped'; else $set['canonical'] = $get( 'canonical' );
+		}
+		// Una meta de robots en 1, o la lista antigua con algo, es una decisión del sitio (también la de una importación
+		// anterior que sólo trajo nofollow). Las vacías no: el editor guarda las cinco en cada guardado.
+		$decided = false;
+		foreach ( array( 'noindex', 'nofollow', 'noarchive', 'noimageindex', 'nosnippet' ) as $flag ) {
+			if ( isset( $current[ $flag ] ) && is_scalar( $current[ $flag ] ) && '1' === (string) $current[ $flag ] ) $decided = true;
+		}
+		$decided = $decided || ( is_array( $current['robots'] ?? null ) && array_filter( $current['robots'] ) ) || ( is_string( $current['robots'] ?? null ) && '' !== trim( $current['robots'] ) );
+		$robots  = array();
+		if ( '1' === $get( 'meta-robots-noindex' ) ) $robots['noindex'] = '1';
+		if ( '1' === $get( 'meta-robots-nofollow' ) ) $robots['nofollow'] = '1';
+		$advanced = array_map( 'trim', explode( ',', strtolower( $get( 'meta-robots-adv' ) ) ) );
+		foreach ( array( 'noimageindex', 'noarchive', 'nosnippet' ) as $flag ) if ( in_array( $flag, $advanced, true ) ) $robots[ $flag ] = '1';
+		if ( $robots && ! $decided ) {
+			if ( $stale ) $notes[] = 'stale_skipped'; else $set += $robots;
 		}
 		if ( in_array( $get( 'is_cornerstone' ), array( '1', 'true' ), true ) && $empty( 'pillar' ) ) $set['pillar'] = 'on';
 		// Un solo juego social: el de Facebook, o el de X si no hay de Facebook (Yoast toma el de Facebook para X).
@@ -167,6 +196,8 @@ class Digitalisimo_Integrations_Yoast_Import {
 			$x        = $get( 'twitter-' . $from );
 			if ( '' !== $facebook && '' !== $x && $facebook !== $x ) $notes[] = 'twitter_differs';
 			$value = '' !== $facebook ? $facebook : $x;
+			// El front publica los textos sociales tal cual: con variables no se importan y manda el título SEO.
+			if ( 'image' !== $from && false !== strpos( $value, '%%' ) ) { $notes[] = 'social_vars'; continue; }
 			if ( '' !== $value && $empty( $to ) ) $set[ $to ] = $value;
 		}
 		if ( '' !== $get( 'bctitle' ) && $empty( 'breadcrumb_title' ) ) $set['breadcrumb_title'] = $get( 'bctitle' );
@@ -200,7 +231,8 @@ class Digitalisimo_Integrations_Yoast_Import {
 			if ( $unknown ) $notes[] = 'title_vars';
 			if ( '' !== $text ) $set[ $to ] = $text;
 		}
-		if ( 'noindex' === self::text( $y, 'wpseo_noindex' ) && ! array_key_exists( 'noindex', $current ) ) $set['noindex'] = '1';
+		// Como en los contenidos: sólo un noindex en 1 es una decisión del sitio (el editor del término guarda '' al desmarcar).
+		if ( 'noindex' === self::text( $y, 'wpseo_noindex' ) && '1' !== (string) ( is_scalar( $current['noindex'] ?? '' ) ? ( $current['noindex'] ?? '' ) : '' ) ) $set['noindex'] = '1';
 		if ( '' !== self::text( $y, 'wpseo_bctitle' ) && $empty( 'breadcrumb_title' ) ) $set['breadcrumb_title'] = self::text( $y, 'wpseo_bctitle' );
 		if ( '' !== self::text( $y, 'wpseo_canonical' ) ) $notes[] = 'term_canonical';
 		foreach ( array( 'wpseo_opengraph-title', 'wpseo_opengraph-description', 'wpseo_opengraph-image', 'wpseo_twitter-title', 'wpseo_twitter-description', 'wpseo_twitter-image' ) as $key ) {
@@ -277,8 +309,9 @@ class Digitalisimo_Integrations_Yoast_Import {
 		if ( $taxes ) $want['_tax_templates'] = $taxes;
 		foreach ( $t as $key => $value ) {
 			if ( ! preg_match( '/^noindex-([a-z0-9_-]+)$/', (string) $key, $m ) || ! self::flag( $value ) ) continue;
-			if ( in_array( $m[1], array( 'author-wpseo', 'author-noposts-wpseo', 'archive-wpseo', 'subpages-wpseo', 'attachment' ), true ) || 0 === strpos( $m[1], 'tax-' ) || 0 === strpos( $m[1], 'ptarchive-' ) ) continue;
-			$notes[] = 'type_noindex';
+			if ( in_array( $m[1], array( 'author-wpseo', 'author-noposts-wpseo', 'archive-wpseo', 'subpages-wpseo', 'attachment' ), true ) ) continue;
+			// Por taxonomía y por archivo de tipo tampoco hay ajuste propio (sólo «Etiquetas vacías»): se informa.
+			$notes[] = 0 === strpos( $m[1], 'tax-' ) || 0 === strpos( $m[1], 'ptarchive-' ) ? 'tax_noindex' : 'type_noindex';
 		}
 		foreach ( array( 'noindex-author-wpseo' => 'noindex_authors', 'noindex-archive-wpseo' => 'noindex_date_archives', 'disable-author' => 'seo_disable_author_archives', 'disable-date' => 'seo_disable_date_archives', 'disable-attachment' => 'seo_redirect_attachments', 'stripcategorybase' => 'seo_strip_category_base', 'breadcrumbs-display-blog-page' => 'seo_breadcrumbs_blog_page' ) as $from => $to ) {
 			if ( array_key_exists( $from, $t ) ) $want[ $to ] = self::flag( $t[ $from ] ) ? 1 : 0;
@@ -312,11 +345,15 @@ class Digitalisimo_Integrations_Yoast_Import {
 		if ( $profiles ) $want['_profiles'] = $profiles;
 		if ( ! empty( $ctx['addons'] ) ) $notes[] = 'addons';
 
+		// Un ajuste que el sitio no tiene se importa. Uno guardado se conserva, salvo si está en su valor por defecto y Yoast
+		// sigue activo: entonces lo vigente en el sitio es lo de Yoast. Con Yoast inactivo sus ajustes pueden ser viejos.
 		$set = array();
 		foreach ( $want as $key => $value ) {
 			if ( in_array( $key, array( '_profiles', '_type_templates', '_tax_templates' ), true ) ) { $set[ $key ] = $value; continue; }
-			$edited = array_key_exists( $key, $site ) && (string) $site[ $key ] !== (string) ( $defaults[ $key ] ?? '' ) && (string) $site[ $key ] !== (string) $value;
-			if ( $edited ) { $notes[] = 'option_kept'; continue; }
+			if ( ! array_key_exists( $key, $site ) ) { $set[ $key ] = $value; continue; }
+			if ( (string) $site[ $key ] === (string) $value ) continue;
+			$default = (string) $site[ $key ] === (string) ( $defaults[ $key ] ?? '' );
+			if ( ! $default || empty( $ctx['yoast_active'] ) ) { $notes[] = 'option_kept'; continue; }
 			$set[ $key ] = $value;
 		}
 		return array( 'set' => $set, 'notes' => array_values( array_unique( $notes ) ) );
@@ -339,11 +376,48 @@ class Digitalisimo_Integrations_Yoast_Import {
 	}
 
 	/**
+	 * Traduce una regex de Yoast Premium, que se compara con la petición entera («/blog/x/»), a la tabla propia, que la
+	 * compara con la ruta sin barras de los extremos («blog/x»). `^/` pasa a `^`; una `/` inicial sin ancla es un límite de
+	 * segmento (`(?:^|/)`: «/blog/» no debe coincidir con «/microblog/»); `/$` final pasa a `/?$` y una `/` final sin
+	 * ancla, a `(?:/|$)`; `(?i)` inicial pasa a «sin distinguir mayúsculas».
+	 *
+	 * @return array{0:string,1:string,2:bool} Patrón, `ignore` y si la traducción es segura. Con alternativas (`|`), otras
+	 *                                         banderas, un `^` sin barra (Yoast nunca lo hacía coincidir) o más referencias en
+	 *                                         el destino que grupos, no lo es: la regla entra inactiva.
+	 */
+	public static function translate_regex( $pattern, $target = '' ) {
+		$pattern = (string) $pattern;
+		$ignore  = '';
+		$certain = true;
+		if ( preg_match( '/^\(\?([a-zA-Z]+)\)/', $pattern, $flags ) ) {
+			if ( 'i' === $flags[1] ) $ignore = 'case'; else $certain = false;
+			$pattern = substr( $pattern, strlen( $flags[0] ) );
+		}
+		if ( false !== strpos( $pattern, '|' ) ) $certain = false;
+		// Barra inicial, también escapada («\/»).
+		$anchored = '^' === substr( $pattern, 0, 1 );
+		$body     = $anchored ? substr( $pattern, 1 ) : $pattern;
+		$lead     = 0 === strpos( $body, '\\/' ) ? 2 : ( 0 === strpos( $body, '/' ) ? 1 : 0 );
+		if ( $lead ) $body = substr( $body, $lead );
+		elseif ( $anchored ) $certain = false;
+		// Barra final: la ruta propia nunca la lleva.
+		$end = '';
+		foreach ( array( '\\/?$' => '/?$', '/?$' => '/?$', '\\/$' => '/?$', '/$' => '/?$', '\\/' => '(?:/|$)', '/' => '(?:/|$)' ) as $tail => $replace ) {
+			$len = strlen( $tail );
+			if ( strlen( $body ) > $len && substr( $body, -$len ) === $tail && '\\' !== substr( $body, -$len - 1, 1 ) ) { $body = substr( $body, 0, -$len ); $end = $replace; break; }
+		}
+		$pattern = ( $anchored ? '^' : ( $lead ? '(?:^|/)' : '' ) ) . $body . $end;
+		$groups  = preg_match_all( '/(?<!\\\\)\((?!\?)/', $pattern );
+		if ( preg_match_all( '/\$(\d)/', (string) $target, $refs ) && max( array_map( 'intval', $refs[1] ) ) > $groups ) $certain = false;
+		return array( $pattern, $ignore, $certain );
+	}
+
+	/**
 	 * Datos de una redirección de Yoast para `Digitalisimo_Integrations_Redirections::save()`, o null.
 	 *
-	 * Yoast compara una regex con la petición entera («/blog/x»); la tabla propia, con la ruta sin barras de los extremos
-	 * («blog/x»): un `^/` del principio se adapta. Un destino relativo de Yoast se resuelve con la portada y sin la
-	 * subcarpeta del sitio, y lleva barra final si los enlaces del sitio la llevan.
+	 * Una regex se traduce con `translate_regex()`; si no es segura entra inactiva y con `_note` (el dueño la revisa). Un
+	 * destino relativo de Yoast se resuelve con la portada y sin la subcarpeta del sitio, y lleva barra final si los
+	 * enlaces del sitio la llevan.
 	 *
 	 * @param array  $row       {origin, url, type, format}.
 	 * @param string $home_path Ruta de la portada («/» o «/sub/»).
@@ -354,9 +428,12 @@ class Digitalisimo_Integrations_Yoast_Import {
 		if ( ! in_array( $type, array( 301, 302, 307, 410, 451 ), true ) ) return null;
 		$origin = trim( (string) ( $row['origin'] ?? '' ) );
 		if ( '' === $origin || preg_match( '/[\x00-\x1F\x7F]/', $origin ) ) return null;
-		$regex = 'regex' === ( $row['format'] ?? 'plain' );
-		if ( $regex ) $origin = (string) preg_replace( '#^(\^?)\\\\?/#', '$1', $origin );
-		$to = trim( (string) ( $row['url'] ?? '' ) );
+		$regex   = 'regex' === ( $row['format'] ?? 'plain' );
+		$key     = 'yoast:' . md5( ( $regex ? 'regex' : 'plain' ) . '|' . $origin );
+		$ignore  = '';
+		$certain = true;
+		$to      = trim( (string) ( $row['url'] ?? '' ) );
+		if ( $regex ) list( $origin, $ignore, $certain ) = self::translate_regex( $origin, $to );
 		if ( in_array( $type, array( 410, 451 ), true ) ) {
 			$to = '';
 		} elseif ( '' === $to || preg_match( '/[\x00-\x1F\x7F]/', $to ) ) {
@@ -369,14 +446,16 @@ class Digitalisimo_Integrations_Yoast_Import {
 			if ( $slash && '' !== $path && ! preg_match( '/[?#$]|\.[a-z0-9]{1,5}$/i', $path ) ) $path = rtrim( $path, '/' ) . '/';
 			$to = '/' . $path;
 		}
-		return array(
-			'sources'     => array( array( 'pattern' => $origin, 'comparison' => $regex ? 'regex' : 'exact', 'ignore' => '' ) ),
+		$data = array(
+			'sources'     => array( array( 'pattern' => $origin, 'comparison' => $regex ? 'regex' : 'exact', 'ignore' => $ignore ) ),
 			'url_to'      => $to,
 			'header_code' => $type,
-			'status'      => 'active',
+			'status'      => $certain ? 'active' : 'inactive',
 			'origin'      => 'yoast',
-			'import_key'  => 'yoast:' . md5( ( $regex ? 'regex' : 'plain' ) . '|' . $origin ),
+			'import_key'  => $key,
 		);
+		if ( ! $certain ) $data['_note'] = 'redirect_regex_review';
+		return $data;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -385,7 +464,39 @@ class Digitalisimo_Integrations_Yoast_Import {
 
 	private static function ctx() {
 		$max = class_exists( 'Digitalisimo_Integrations_SEO_Resolver' ) ? (int) Digitalisimo_Integrations_SEO_Resolver::option( 'keyword_max_count', 5 ) : 5;
-		return array( 'keyword_max' => $max > 0 ? $max : 5 );
+		return array( 'keyword_max' => $max > 0 ? $max : 5, 'yoast_active' => self::yoast_active() );
+	}
+
+	/** Si Yoast SEO (o Premium) está activo en el sitio actual: sus datos son los vigentes. Lee opciones, también en red. */
+	public static function yoast_active() {
+		if ( ! function_exists( 'get_option' ) ) return false;
+		if ( array_intersect( self::PLUGINS, (array) get_option( 'active_plugins', array() ) ) ) return true;
+		if ( function_exists( 'is_multisite' ) && is_multisite() ) {
+			$network = (array) get_site_option( 'active_sitewide_plugins', array() );
+			foreach ( self::PLUGINS as $plugin ) if ( isset( $network[ $plugin ] ) ) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Si la red debe encolar un sitio: con datos de Yoast, y Yoast activo o sin datos propios ni de Rank Math. Un residuo
+	 * de Yoast en un sitio que ya pasó a otro plugin pisaría el estado vigente (pura).
+	 */
+	public static function should_queue( $any, $yoast_active, $own_data, $rankmath_data ) {
+		return (bool) $any && ( $yoast_active || ( ! $own_data && ! $rankmath_data ) );
+	}
+
+	/** Si un trabajo en curso lleva cinco minutos sin avanzar (un corte a mitad de lote): se reprograma (pura). */
+	public static function stalled( array $job, $now ) {
+		return 'running' === ( $job['status'] ?? '' ) && (int) $now - (int) ( $job['tick'] ?? 0 ) > 5 * 60;
+	}
+
+	/** Si el sitio ya tiene metas propias con valor o datos de Rank Math. */
+	private static function site_data() {
+		global $wpdb;
+		$own = (bool) $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key LIKE %s AND meta_value <> '' LIMIT 1", $wpdb->esc_like( 'digitalisimo_seo_' ) . '%' ) );
+		$rm  = (bool) $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key LIKE %s LIMIT 1", $wpdb->esc_like( 'rank_math_' ) . '%' ) ) || (bool) get_option( 'rank-math-options-general' );
+		return array( 'own' => $own, 'rankmath' => $rm );
 	}
 
 	/** Metas de un objeto: las de Yoast (con su clave completa) y las propias (sin prefijo), desserializadas. */
@@ -400,15 +511,13 @@ class Digitalisimo_Integrations_Yoast_Import {
 		return array( $y, $current );
 	}
 
-	/**
-	 * Valor saneado para una meta propia. El título y la descripción son plantillas: sanitize_text_field() quita los «%xx»
-	 * hexadecimales y rompería %description%, %date% o %category%; se sanean como en Ajustes.
-	 */
-	private static function clean( $key, $value ) {
-		if ( in_array( $key, array( 'canonical', 'social_image' ), true ) ) return esc_url_raw( $value );
-		if ( in_array( $key, array( 'title', 'description' ), true ) && class_exists( 'Digitalisimo_Integrations_Settings' ) ) return Digitalisimo_Integrations_Settings::sanitize_template( $value, 'description' === $key );
-		return sanitize_textarea_field( $value );
-	}
+	/** Valor saneado para una meta propia: el mismo saneado que el importador de Rank Math (plantillas como en el editor). */
+	private static function clean( $key, $value ) { return Digitalisimo_Integrations_RankMath_Import::clean_meta( $key, $value ); }
+
+	/** Texto corto para los ejemplos del informe, sin cortar un carácter UTF-8 a la mitad. */
+	private static function excerpt( $text ) { return function_exists( 'mb_substr' ) ? mb_substr( (string) $text, 0, 80, 'UTF-8' ) : substr( (string) $text, 0, 80 ); }
+
+	private static function known_keys() { $keys = get_option( self::KEYS, array() ); return is_array( $keys ) ? $keys : array(); }
 
 	private static function home_path() { return (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ); }
 
@@ -417,31 +526,52 @@ class Digitalisimo_Integrations_Yoast_Import {
 		return (bool) $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . Digitalisimo_Integrations_Redirections::table() . ' WHERE import_key = %s', $key ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	}
 
-	/** 301 desde la URL de un contenido publicado a su destino de Yoast. true, o el código de la nota. */
+	/**
+	 * 301 inactiva desde la URL de un contenido publicado a su destino de Yoast. Es una función antigua de Yoast (el campo
+	 * ya no existe), así que el dato puede ser viejo: entra inactiva y el dueño la activa. true, o el código de la nota.
+	 */
 	private static function post_redirect( $post_id, $target ) {
 		if ( 'publish' !== get_post_status( $post_id ) ) return 'redirect_unpublished';
+		// Desde la red (switch_to_blog) get_permalink() puede calcular mal la dirección de tipos propios.
+		if ( function_exists( 'ms_is_switched' ) && ms_is_switched() ) return 'redirect_network';
+		// Yoast la seguía con wp_safe_redirect(): a otro dominio no salía.
+		$host = (string) wp_parse_url( (string) $target, PHP_URL_HOST );
+		if ( '' !== $host && strtolower( $host ) !== strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) ) ) return 'redirect_external';
 		list( $path ) = Digitalisimo_Integrations_Redirections::relative( (string) get_permalink( $post_id ), self::home_path() );
 		if ( '' === $path ) return 'redirect_invalid'; // La portada nunca es un origen.
-		$key = 'yoast-post:' . (int) $post_id;
-		if ( self::import_key_exists( $key ) ) return 'redirect_existing';
+		$key  = 'yoast-post:' . (int) $post_id;
+		$keys = self::known_keys();
+		if ( isset( $keys[ $key ] ) || self::import_key_exists( $key ) ) return 'redirect_existing';
+		$source = array( 'pattern' => $path, 'comparison' => 'exact' );
+		if ( Digitalisimo_Integrations_Redirections::origin_taken( $source ) ) return 'redirect_origin_taken';
 		Digitalisimo_Integrations_Redirections::maybe_install();
-		$saved = Digitalisimo_Integrations_Redirections::save( array( 'sources' => array( array( 'pattern' => $path, 'comparison' => 'exact' ) ), 'url_to' => (string) $target, 'header_code' => 301, 'origin' => 'yoast', 'import_key' => $key ), 0, false );
-		return is_wp_error( $saved ) ? 'redirect_invalid' : true;
+		$saved = Digitalisimo_Integrations_Redirections::save( array( 'sources' => array( $source ), 'url_to' => (string) $target, 'header_code' => 301, 'status' => 'inactive', 'origin' => 'yoast', 'import_key' => $key ), 0, false );
+		if ( is_wp_error( $saved ) ) return 'redirect_invalid';
+		$keys[ $key ] = 1;
+		update_option( self::KEYS, $keys, false );
+		return true;
 	}
 
 	/**
 	 * Importa las metas de Yoast de un contenido. Lo usa la fase de contenidos y el importador sin pantalla de
 	 * `Digitalisimo_Integrations_SEO::import_legacy()` («Migrar» de DIGITALÍSIMO Migración).
 	 *
+	 * Un contenido se importa una sola vez (meta `DONE_META`): volver a importar no rellena lo que el dueño vació. Con Yoast
+	 * inactivo y datos de Rank Math en el contenido, sus robots y su canonical de Yoast pueden ser viejos (`stale`).
+	 *
 	 * @return array{written:int,redirected:bool,notes:string[]} Metas escritas, si creó la redirección y notas.
 	 */
 	public static function import_post( $post_id, array $ctx = array() ) {
-		list( $y, $current ) = self::split_meta( (array) get_post_meta( $post_id ) );
-		$result     = self::map_post( $y, $current, $ctx ? $ctx : self::ctx() );
+		$all = (array) get_post_meta( $post_id );
+		if ( ! empty( $all[ self::DONE_META ] ) ) return array( 'written' => 0, 'redirected' => false, 'notes' => array() );
+		list( $y, $current ) = self::split_meta( $all );
+		$ctx = $ctx ? $ctx : self::ctx();
+		$ctx['stale'] = empty( $ctx['yoast_active'] ) && (bool) preg_grep( '/^rank_math_/', array_map( 'strval', array_keys( $all ) ) );
+		$result     = self::map_post( $y, $current, $ctx );
 		$redirected = false;
 		if ( isset( $result['set']['_redirect'] ) ) {
 			$done = self::post_redirect( $post_id, $result['set']['_redirect'] );
-			if ( true === $done ) $redirected = true; else $result['notes'][] = $done;
+			if ( true === $done ) { $redirected = true; $result['notes'][] = 'redirect_post_review'; } else $result['notes'][] = $done;
 			unset( $result['set']['_redirect'] );
 		}
 		$written = 0;
@@ -451,6 +581,8 @@ class Digitalisimo_Integrations_Yoast_Import {
 			update_post_meta( $post_id, 'digitalisimo_seo_' . $key, $value );
 			$written++;
 		}
+		// Si la redirección quedó pendiente por correr desde la red, la pantalla del sitio debe poder retomarla.
+		if ( ! in_array( 'redirect_network', $result['notes'], true ) ) update_post_meta( $post_id, self::DONE_META, (string) time() );
 		return array( 'written' => $written, 'redirected' => $redirected, 'notes' => $result['notes'] );
 	}
 
@@ -509,6 +641,9 @@ class Digitalisimo_Integrations_Yoast_Import {
 		if ( 'running' !== ( $job['status'] ?? '' ) ) return;
 		$token = self::lock();
 		if ( ! $token ) return;
+		// Si la petición se corta a mitad de lote, este evento la retoma (el cerrojo caduca antes).
+		wp_clear_scheduled_hook( self::HOOK );
+		wp_schedule_single_event( time() + 3 * MINUTE_IN_SECONDS, self::HOOK );
 		$started = time();
 		try {
 			while ( 'done' !== $job['phase'] && time() - $started < self::BUDGET ) {
@@ -516,9 +651,11 @@ class Digitalisimo_Integrations_Yoast_Import {
 				if ( $finished ) { $next = array_search( $job['phase'], self::PHASES, true ) + 1; $job['phase'] = self::PHASES[ $next ]; $job['cursor'] = 0; }
 				self::save_job( $job );
 			}
+			wp_clear_scheduled_hook( self::HOOK );
 			if ( 'done' === $job['phase'] ) { $job['status'] = 'done'; $job['finished'] = time(); self::save_job( $job ); }
 			else wp_schedule_single_event( time() + 5, self::HOOK );
 		} catch ( Throwable $error ) {
+			wp_clear_scheduled_hook( self::HOOK );
 			$job['status'] = 'error';
 			$job['error']  = $error->getMessage();
 			self::save_job( $job );
@@ -536,11 +673,11 @@ class Digitalisimo_Integrations_Yoast_Import {
 		$result = self::map_options( $yo, $site, Digitalisimo_Integrations_Settings::defaults(), array( 'addons' => $addons ) + self::ctx() );
 		// Las mismas reglas que el formulario del sitio (las del importador de Rank Math, que escribe las mismas claves).
 		$clean   = Digitalisimo_Integrations_RankMath_Import::sanitize_options( $result['set'], $site );
-		$inherit = (array) get_option( 'digitalisimo_seo_network_inherit', array() );
+		$network = is_multisite() ? (array) get_site_option( Digitalisimo_Integrations_Settings::OPTION, array() ) : array();
 		foreach ( $clean as $key => $value ) {
+			// Lo que el sitio hereda de la red lo decide la red: el importador no rompe esa herencia.
+			if ( is_multisite() && array_key_exists( $key, $network ) && Digitalisimo_Integrations_SEO_Resolver::inherits_network( $key ) ) { $result['notes'][] = 'option_inherited'; unset( $clean[ $key ] ); continue; }
 			$site[ $key ] = $value;
-			// En una red, el valor importado es una personalización del sitio: deja de heredar ese ajuste.
-			if ( is_multisite() ) $inherit[ $key ] = 0;
 			self::count( $job, 'options' );
 		}
 		if ( $clean ) {
@@ -551,9 +688,8 @@ class Digitalisimo_Integrations_Yoast_Import {
 			unset( $wp_filter[ $hook ] );
 			update_option( Digitalisimo_Integrations_Settings::OPTION, $site, true );
 			if ( $saved ) $wp_filter[ $hook ] = $saved;
-			if ( is_multisite() ) update_option( 'digitalisimo_seo_network_inherit', $inherit, false );
 		}
-		self::note( $job, $result['notes'] );
+		self::note( $job, array_values( array_unique( $result['notes'] ) ) );
 		return true;
 	}
 
@@ -566,7 +702,7 @@ class Digitalisimo_Integrations_Yoast_Import {
 		foreach ( $ids as $id ) {
 			$result = self::import_post( $id, $ctx );
 			if ( $result['written'] ) self::count( $job, 'posts' );
-			if ( $result['redirected'] ) { self::count( $job, 'redirections' ); $job['refresh'] = 1; }
+			if ( $result['redirected'] ) self::count( $job, 'redirections' );
 			self::note( $job, $result['notes'], (string) $id );
 			$job['cursor'] = $id;
 		}
@@ -585,9 +721,12 @@ class Digitalisimo_Integrations_Yoast_Import {
 			list( $term_id, $values ) = $pair;
 			$term = get_term( $term_id );
 			if ( ! $term || is_wp_error( $term ) ) continue; // Un término borrado deja su fila en la opción de Yoast.
-			list( , $current ) = self::split_meta( (array) get_term_meta( $term_id ) );
+			$all = (array) get_term_meta( $term_id );
+			if ( ! empty( $all[ self::DONE_META ] ) ) continue; // Ya importado: no se rellena lo que el dueño vació.
+			list( , $current ) = self::split_meta( $all );
 			$result = self::map_term( $values, $current, $ctx );
 			foreach ( $result['set'] as $key => $value ) update_term_meta( $term_id, 'digitalisimo_seo_' . $key, self::clean( $key, $value ) );
+			update_term_meta( $term_id, self::DONE_META, (string) time() );
 			if ( $result['set'] ) self::count( $job, 'terms' );
 			self::note( $job, $result['notes'], 'term:' . $term_id );
 		}
@@ -597,23 +736,28 @@ class Digitalisimo_Integrations_Yoast_Import {
 
 	public static function phase_redirections( array &$job ) {
 		$rows = self::redirect_rows( self::redirect_options() );
-		if ( ! $rows ) {
-			if ( ! empty( $job['refresh'] ) ) Digitalisimo_Integrations_Redirections::refresh_index();
-			return true;
-		}
+		if ( ! $rows ) return true; // Las redirecciones de contenidos entran inactivas: no hace falta rehacer el índice.
 		Digitalisimo_Integrations_Redirections::maybe_install();
 		$home  = self::home_path();
 		$slash = '/' === substr( (string) get_option( 'permalink_structure' ), -1 );
 		$slice = array_slice( $rows, (int) $job['cursor'], self::BATCH );
+		$keys  = self::known_keys();
 		foreach ( $slice as $row ) {
 			$data  = self::map_redirection( $row, $home, $slash );
-			$where = substr( (string) ( $row['origin'] ?? '' ), 0, 80 );
+			$where = self::excerpt( $row['origin'] ?? '' );
 			if ( ! $data ) { self::note( $job, array( 'redirect_invalid' ), $where ); continue; }
-			if ( self::import_key_exists( $data['import_key'] ) ) { self::note( $job, array( 'redirect_existing' ) ); continue; }
+			// Ya importada, aunque el dueño la haya borrado después: no se recrea.
+			if ( isset( $keys[ $data['import_key'] ] ) || self::import_key_exists( $data['import_key'] ) ) { self::note( $job, array( 'redirect_existing' ) ); continue; }
+			if ( Digitalisimo_Integrations_Redirections::origin_taken( $data['sources'][0] ) ) { self::note( $job, array( 'redirect_origin_taken' ), $where ); continue; }
+			$review = $data['_note'] ?? '';
+			unset( $data['_note'] );
 			$saved = Digitalisimo_Integrations_Redirections::save( $data, 0, false );
-			if ( is_wp_error( $saved ) ) self::note( $job, array( 'redirect_invalid' ), $where );
-			else self::count( $job, 'redirections' );
+			if ( is_wp_error( $saved ) ) { self::note( $job, array( 'redirect_invalid' ), $where ); continue; }
+			$keys[ $data['import_key'] ] = 1;
+			self::count( $job, 'redirections' );
+			if ( $review ) self::note( $job, array( $review ), $where );
 		}
+		update_option( self::KEYS, $keys, false );
 		$job['cursor'] = (int) $job['cursor'] + count( $slice );
 		$finished      = $job['cursor'] >= count( $rows );
 		if ( $finished ) Digitalisimo_Integrations_Redirections::refresh_index();
@@ -635,13 +779,22 @@ class Digitalisimo_Integrations_Yoast_Import {
 	/** En una red encola cada sitio con datos de Yoast; cada uno se importa en sus propias peticiones. */
 	public static function handle_network() {
 		if ( ! is_multisite() || ! current_user_can( 'manage_network_options' ) || ! is_super_admin() || ! check_admin_referer( 'digitalisimo_seo_yoast_network', 'digitalisimo_yoast_nonce' ) ) wp_die( 'No autorizado.' );
-		$queued = 0;
+		$queued  = 0;
+		$skipped = 0;
 		foreach ( get_sites( array( 'number' => 0, 'fields' => 'ids' ) ) as $site_id ) {
 			switch_to_blog( (int) $site_id );
-			if ( self::detect()['any'] && 'running' !== ( self::job()['status'] ?? '' ) ) { self::start(); $queued++; }
+			$job = self::job();
+			if ( self::stalled( $job, time() ) ) {
+				wp_clear_scheduled_hook( self::HOOK );
+				wp_schedule_single_event( time(), self::HOOK );
+				$queued++;
+			} elseif ( 'running' !== ( $job['status'] ?? '' ) && self::detect()['any'] ) {
+				$data = self::site_data();
+				if ( self::should_queue( true, self::yoast_active(), $data['own'], $data['rankmath'] ) ) { self::start(); $queued++; } else $skipped++;
+			}
 			restore_current_blog();
 		}
-		wp_safe_redirect( network_admin_url( 'admin.php?page=digitalisimo-network-seo&tab=import&yoast_queued=' . $queued ) );
+		wp_safe_redirect( network_admin_url( 'admin.php?page=digitalisimo-network-seo&tab=import&yoast_queued=' . $queued . '&yoast_skipped=' . $skipped ) );
 		exit;
 	}
 
@@ -659,6 +812,10 @@ class Digitalisimo_Integrations_Yoast_Import {
 		// Si el cron del sitio no avanza, la pantalla empuja un lote.
 		if ( 'running' === ( $job['status'] ?? '' ) && time() - (int) ( $job['tick'] ?? 0 ) > MINUTE_IN_SECONDS ) { self::run_batch(); $job = self::job(); }
 		$found = self::detect();
+		if ( $found['any'] && 'running' !== ( $job['status'] ?? '' ) && ! self::yoast_active() ) {
+			$data = self::site_data();
+			if ( $data['own'] || $data['rankmath'] ) echo '<div class="notice notice-warning inline"><p>Yoast SEO está desactivado y este sitio ya tiene datos de SEO propios o de Rank Math: lo que guardó Yoast puede ser viejo. El importador nunca pisa lo editado, no trae robots ni canonical de los contenidos con datos de Rank Math y deja inactivas las redirecciones de contenidos; revisa el informe al terminar.</p></div>';
+		}
 		echo '<h2>Importar desde Yoast SEO</h2><p>Trae a DIGITALÍSIMO SEO los datos que Yoast SEO y Yoast SEO Premium guardaron en este sitio, aunque estén desactivados: títulos y descripciones (con sus variables traducidas), keywords, canonical, robots, datos sociales, migas, categoría principal, categorías y etiquetas, plantillas de títulos, identidad, verificación de buscadores, perfiles sociales y redirecciones. Nunca sobrescribe lo que ya editaste aquí y se puede repetir sin duplicar nada. Lo que no tiene equivalente queda en el informe.</p>';
 		echo '<table class="widefat striped" style="max-width:640px"><tbody><tr><th>Contenidos con datos de Yoast</th><td>' . esc_html( number_format_i18n( $found['posts'] ) ) . '</td></tr><tr><th>Categorías y etiquetas</th><td>' . esc_html( number_format_i18n( $found['terms'] ) ) . '</td></tr><tr><th>Ajustes generales</th><td>' . ( $found['options'] ? 'Sí' : 'No' ) . '</td></tr><tr><th>Redirecciones</th><td>' . esc_html( number_format_i18n( $found['redirections'] ) ) . '</td></tr><tr><th>Estado</th><td>' . esc_html( self::status_label( $job ) ) . '</td></tr></tbody></table>';
 		if ( 'running' === ( $job['status'] ?? '' ) ) echo '<p class="description">La importación sigue en segundo plano. Recarga esta pantalla para ver el avance.</p>';
@@ -683,7 +840,8 @@ class Digitalisimo_Integrations_Yoast_Import {
 	public static function render_network() {
 		$queued = isset( $_GET['yoast_queued'] ) ? absint( $_GET['yoast_queued'] ) : null; // phpcs:ignore WordPress.Security.NonceVerification
 		echo '<tr><td colspan="2"><h2>Yoast SEO</h2>';
-		if ( null !== $queued ) echo '<div class="notice notice-success is-dismissible"><p>' . esc_html( sprintf( 'Importación de Yoast SEO encolada en %d sitios. Cada sitio avanza con su propio cron.', $queued ) ) . '</p></div>';
+		$skipped = isset( $_GET['yoast_skipped'] ) ? absint( $_GET['yoast_skipped'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification
+		if ( null !== $queued ) echo '<div class="notice notice-success is-dismissible"><p>' . esc_html( sprintf( 'Importación de Yoast SEO encolada en %d sitios. Cada sitio avanza con su propio cron.', $queued ) ) . ( $skipped ? ' ' . esc_html( sprintf( 'Se omitieron %d sitios con Yoast desactivado y datos propios o de Rank Math: sus datos de Yoast pueden ser viejos; impórtalos desde la pantalla de cada sitio si hace falta.', $skipped ) ) : '' ) . '</p></div>';
 		echo '<p>Importa en cada sitio de la red los datos de Yoast SEO que guardó ese sitio. Cada sitio sólo modifica sus propios datos y nunca sobrescribe lo que ya personalizó.</p>';
 		$url = wp_nonce_url( add_query_arg( 'action', 'digitalisimo_seo_yoast_import_network', admin_url( 'admin-post.php' ) ), 'digitalisimo_seo_yoast_network', 'digitalisimo_yoast_nonce' );
 		echo '<p><button type="submit" class="button button-primary" formaction="' . esc_url( $url ) . '" formnovalidate>Importar Yoast SEO en todos los sitios</button></p>';
