@@ -189,6 +189,14 @@ function home_url( $p = '' ) {
 	return 'https://ensayo.test/' . ltrim( $p, '/' );
 }
 function current_user_can( $c ) {
+	$GLOBALS['caps_asked'][] = $c;
+	return true;
+}
+function rest_url( $p = '' ) {
+	return 'https://ensayo.test/wp-json/' . ltrim( $p, '/' );
+}
+function register_rest_route( $ns, $route, $args = array() ) {
+	$GLOBALS['rest_routes'][ $ns . $route ] = $args;
 	return true;
 }
 function esc_html( $s ) {
@@ -823,6 +831,96 @@ Package::rmdir( $up . '/base-otro.tmp-1-x' );
 Package::reset( null, 'off' );
 $c14 = method_exists( Package::class, 'off_content' ) ? Package::off_content( '<img src="' . $u . 'elementor/assets/images/x.png">' ) : '';
 check( '<img src="' . $u . 'motor/assets/images/x.png">' === $c14, 'K14 (N-7) elementor/frontend/the_content: una URL guardada con elementor/assets/ sale con motor/', $c14 );
+
+
+// K15: pendientes menores tras la revisión breve de la ronda 3. ---------------------------------------------------------
+delete_option( Package::FAIL_OPTION );
+Package::remove_all();
+unset( $GLOBALS['http'] );
+Package::reset( null, 'off' );
+Package::deploy();
+// Un JSON servido como text/plain (Apache sin el tipo de .json): el front lo pide con fetch y lo lee igual, así que la
+// copia sí sirve; un JSON servido como HTML (una página de error con 200), no.
+$list15 = array( 'motor/assets/js/frontend.min.js', 'motor/assets/css/frontend.min.css', 'motor/assets/shapes/wave.svg', 'motor/assets/data/x.json' );
+$type15 = static function ( $json ) {
+	return static function ( $url ) use ( $json ) {
+		return array( 'code' => 200, 'type' => preg_match( '/\.json$/', $url ) ? $json : ( preg_match( '/\.js$/', $url ) ? 'application/javascript' : ( preg_match( '/\.css$/', $url ) ? 'text/css' : 'image/svg+xml' ) ) );
+	};
+};
+$GLOBALS['http'] = $type15( 'text/plain; charset=UTF-8' );
+$j15 = Package::http_check( $list15, 'https://ensayo.test/x' );
+$GLOBALS['http'] = $type15( 'text/html; charset=UTF-8' );
+$h15 = Package::http_check( $list15, 'https://ensayo.test/x' );
+check( '' === $j15 && false !== strpos( $h15, 'text/html' ), 'K15 un JSON servido como text/plain no deja la copia sin usar (.sin-http); como text/html, sí', array( $j15, $h15 ) );
+// `wp_remote_retrieve_header()` devuelve una lista si la cabecera viene repetida: cuenta la última (la que usa el
+// navegador), sin avisos de PHP.
+$list_check = static function ( array $types ) use ( $list15 ) {
+	$GLOBALS['http'] = static function ( $url ) use ( $types ) {
+		return array( 'code' => 200, 'type' => preg_match( '/\.js$/', $url ) ? $types : ( preg_match( '/\.css$/', $url ) ? 'text/css' : ( preg_match( '/\.json$/', $url ) ? 'application/json' : 'image/svg+xml' ) ) );
+	};
+	set_error_handler( static function ( $no, $msg ) {
+		throw new \ErrorException( $msg );
+	} );
+	try {
+		return Package::http_check( $list15, 'https://ensayo.test/x' );
+	} catch ( \Throwable $e ) {
+		return 'aviso: ' . $e->getMessage();
+	} finally {
+		restore_error_handler();
+	}
+};
+$l15a = $list_check( array( 'text/plain', 'application/javascript' ) );
+$l15b = $list_check( array( 'application/javascript', 'text/plain' ) );
+check( '' === $l15a && false !== strpos( $l15b, 'tipo text/plain' ), 'K15 con la cabecera Content-Type repetida (una lista), cuenta la última y sin avisos de PHP', array( $l15a, $l15b ) );
+unset( $GLOBALS['http'] );
+// 301 de las URL del plugin Elementor (`redirect_old_asset()`): con la marca apagada, un archivo que el paquete cambió
+// va con 302 a su original (map_url), nunca con 301 a la copia transformada; lo que no cambió sigue con el 301 de siempre.
+$p15  = '/wp-content/plugins/digitalisimo-elements/motor/';
+$b15  = Package::base()['url'];
+$o15  = static function ( $path ) {
+	return method_exists( Package::class, 'old_asset_url' ) ? Package::old_asset_url( $path ) : 'sin old_asset_url()';
+};
+Package::reset( null, 'off' );
+$r15 = array(
+	'css'    => $o15( $p15 . 'assets/css/frontend.min.css' ),
+	'nombre' => $o15( $p15 . 'assets/lib/eicons/css/elementor-icons.min.css' ),
+	'igual'  => $o15( $p15 . 'assets/images/x.png' ),
+	'nada'   => $o15( $p15 . 'assets/js/frontend.js' ),
+);
+check( Package::deployed() && $b15 . '/motor/assets/css/frontend.min.css' === $r15['css'] && $b15 . '/motor/assets/lib/eicons/css/elementor-icons.min.css' === $r15['nombre'] && '' === $r15['igual'] && '' === $r15['nada'], 'K15 (N-2) con la marca apagada, lo que el paquete cambió (también renombrado) va a su original; lo que no cambió, al 301 de siempre', $r15 );
+Package::reset( null, 'off', true );
+$s15 = $o15( $p15 . 'assets/css/frontend.min.css' );
+Package::reset( null, 'on' );
+$n15 = $o15( $p15 . 'assets/lib/eicons/css/elementor-icons.min.css' );
+Package::reset( null, '' );
+$z15 = $o15( $p15 . 'assets/css/frontend.min.css' );
+check( 0 === strpos( $s15, 'https://ensayo.test/wp-admin/admin-ajax.php?' ) && $p15 . 'assets/lib/eicons/css/dg-icons.min.css' === $n15 && '' === $z15, 'K15 (N-2) sin la copia, por PHP; con la marca encendida, el nombre publicado; con el paquete de siempre, nada cambia', array( $s15, $n15, $z15 ) );
+$core15 = (string) file_get_contents( $repo . '/digitalisimo-elements/digitalisimo-core.php' );
+check( false !== strpos( $core15, 'Package::old_asset_url(' ) && 1 === preg_match( '/wp_redirect\(\s*\$changed,\s*302\s*\)/', $core15 ), 'K15 (N-2) redirect_old_asset() manda con 302 lo que el paquete cambió' );
+// «Salud del sitio»: la prueba pide un archivo por HTTP (hasta 5 s): va como prueba asíncrona, por REST.
+Package::reset( null, 'off' );
+$t15 = Package::health_tests( array( 'direct' => array(), 'async' => array() ) );
+$a15 = $t15['async']['digitalisimo_elements_marca_paquete'] ?? array();
+check( ! isset( $t15['direct']['digitalisimo_elements_marca_paquete'] ) && ! empty( $a15['has_rest'] ) && 'https://ensayo.test/wp-json/digitalisimo-elements/v1/salud-archivos' === ( $a15['test'] ?? '' ) && is_callable( $a15['async_direct_test'] ?? null ), 'K15 «Salud del sitio» corre la prueba de los archivos como asíncrona (REST), no en la carga de la pantalla', $t15 );
+$GLOBALS['rest_routes'] = array();
+$GLOBALS['caps_asked']  = array();
+if ( method_exists( Package::class, 'rest_routes' ) ) {
+	Package::rest_routes();
+}
+$route15 = $GLOBALS['rest_routes']['digitalisimo-elements/v1/salud-archivos'] ?? array();
+$perm15  = isset( $route15['permission_callback'] ) && is_callable( $route15['permission_callback'] ) ? call_user_func( $route15['permission_callback'] ) : null;
+$res15   = isset( $route15['callback'] ) && is_callable( $route15['callback'] ) ? call_user_func( $route15['callback'] ) : null;
+check( true === $perm15 && array( 'view_site_health_checks' ) === $GLOBALS['caps_asked'] && 'GET' === ( $route15['methods'] ?? '' ) && is_array( $res15 ) && 'digitalisimo_elements_marca_paquete' === ( $res15['test'] ?? '' ), 'K15 la ruta REST de la prueba: sólo para quien ve «Salud del sitio», y devuelve su resultado', array( $route15, $GLOBALS['caps_asked'] ) );
+// `off_content` dentro del transformador de componentes: lo que pinta va a la caché de elementos (24 h) y la carpeta
+// `base-<versión>` se borra al actualizar. Ahí no se toca (el filtro del documento entero corre después, sin caché).
+$cls15 = $tmp . '/componente.php';
+file_put_contents( $cls15, '<?php namespace Elementor\Modules\Components\Transformers; final class Component_Instance_Transformer { public function render( $c ) { return \Digitalisimo\Elements\Marca\Package::off_content( $c ); } }' );
+require $cls15;
+$html15 = '<link href="' . $u . 'motor/assets/css/frontend.min.css">';
+Package::reset( null, 'off' );
+$in15  = ( new \Elementor\Modules\Components\Transformers\Component_Instance_Transformer() )->render( $html15 );
+$out15 = Package::off_content( $html15 );
+check( $html15 === $in15 && false !== strpos( $out15, '/base-9.9.9/motor/assets/css/frontend.min.css' ), 'K15 off_content no escribe la URL de base-<versión> en lo que pinta un componente (va a la caché de elementos); fuera de él, sí', array( $in15, $out15 ) );
 
 
 // K11: revisión F3, P-5. ------------------------------------------------------------------------------------------------
