@@ -26,7 +26,7 @@ function get_posts( $args ) {
 }
 function get_permalink( $post ) { $id = is_object( $post ) ? $post->ID : $post; return home_url( '/p' . $id . '/' ); }
 function get_the_title( $post ) { $id = is_object( $post ) ? $post->ID : $post; $all = site()['pages'] + site()['posts']; return htmlspecialchars( $all[ $id ] ?? '', ENT_QUOTES ); }
-function get_post_meta( $id, $key ) { if ( 'digitalisimo_seo_description' === $key ) return $id === site()['front'] ? site()['front_meta'] : ''; return in_array( $id, site()['noindex'], true ) ? array( 'noindex' ) : ''; }
+function get_post_meta( $id, $key ) { if ( 'digitalisimo_seo_description' === $key ) return $id === site()['front'] ? site()['front_meta'] : ''; if ( 'digitalisimo_seo_noindex' === $key ) return in_array( $id, site()['noindex_meta'] ?? array(), true ) ? '1' : ''; return in_array( $id, site()['noindex'], true ) ? array( 'noindex' ) : ''; }
 function post_password_required( $post ) { return false; }
 function url_to_postid( $url ) { return preg_match( '~/p(\d+)/$~', $url, $m ) ? (int) $m[1] : 0; }
 function esc_url_raw( $v ) { return filter_var( trim( (string) $v ), FILTER_VALIDATE_URL ) ? trim( (string) $v ) : ''; }
@@ -72,6 +72,9 @@ $text = $l::automatic();
 check( false !== strpos( $text, "- [Inicio](https://uno.test/): Marketing & SEO en México\n- [Contacto](https://uno.test/p11/)\n" ) && 1 === substr_count( $text, 'p11' ), 'Una página publicada elegida se lista una vez.' );
 foreach ( array( 'p12' => 'noindex', 'p14' => 'borrador', 'otro.test' => 'otro dominio', '#x' => 'ancla', 'no-existe' => 'inexistente' ) as $needle => $why ) check( false === strpos( $text, $needle ), 'No se lista una página ' . $why . '.' );
 check( false !== strpos( $text, "## Optional\n\n- [Sitemap XML](https://uno.test/sitemap.xml)" ) && 2 === $l::sections( $text ), 'El sitemap se enlaza si está activo.' );
+$GLOBALS['sites'][1]['noindex_meta'] = array( 11 );
+check( false === strpos( $l::automatic(), 'p11' ), 'Una página con la meta noindex (la que escriben el editor y los importadores) no se lista.' );
+$GLOBALS['sites'][1]['noindex_meta'] = array();
 check( "https://uno.test/p11/" === $l::sanitize_urls( "https://uno.test/p11/\njavascript:alert(1)\nftp://x.test/\nhttps://uno.test/p11/" ), 'Sólo URLs http(s) únicas.' );
 
 // Sin descripción no se inventa texto; cada sitio usa sus datos y su home_url (subdirectorio).

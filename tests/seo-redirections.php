@@ -58,6 +58,35 @@ check( array( 5, '/ofertas/' ) === $find( 'verano/PROMOCION' ), 'Contiene, sin d
 check( array( 4, '/con-query/' ) === $find( 'solo', 'utm=1' ), 'Si la ruta sola no coincide se prueba con la query.' );
 check( null === $find( 'nada/que/ver' ), 'Sin coincidencia no hay redirección.' );
 
+// Destino de una regex (revisión 1 de seo/lo-mejor): se arma con las capturas, no con el resto de la petición, y una
+// regla nunca lleva a otro dominio por lo que traiga la URL pedida (antes: GET /https://evil.com/blog/x → evil.com).
+$rx = function( $pattern, $to, $uri ) use ( $r ) { $s = array( 'pattern' => $pattern, 'comparison' => 'regex', 'ignore' => '' ); return $r::compare( $s, $uri ) ? $r::destination( array( 'rule' => array( 'u' => $to ), 'source' => $s, 'uri' => $uri ) ) : null; };
+check( '/noticias/hola' === $rx( 'blog/(.*)', '/noticias/$1', 'tienda/blog/hola' ), 'El prefijo de la petición no se arrastra al destino.' );
+check( '/noticias/x' === $rx( 'blog/(.*)', '/noticias/$1', 'https://evil.com/blog/x' ), 'Una petición con otro dominio en la ruta no redirige fuera.' );
+check( '/evil.com/x' === $rx( '^ir/(.*)$', '/$1', 'ir//evil.com/x' ) && '/evil.com' === $rx( '^ir/(.*)$', '/$1', 'ir/\\evil.com' ), 'Una captura no convierte la ruta en //otro-dominio.' );
+check( '' === $rx( '^ir/(.*)$', 'https://$1', 'ir/evil.com' ) && '' === $rx( '^p/(.*)$', 'https://sitio.test$1', 'p/@evil.com' ), 'El dominio lo fija la regla, nunca una captura.' );
+check( 'https://sitio.test/q/a' === $rx( '^p/(.*)$', 'https://sitio.test/q/$1', 'p/a' ), 'Un destino absoluto con capturas en la ruta sí se arma.' );
+
+// Revisión 2: una captura pegada al dominio de la regla sigue funcionando, y lo que cambiaría el dominio no.
+check( 'https://shop.test/a/b' === $rx( '^tienda(/.*)?$', 'https://shop.test$1', 'tienda/a/b' ) && 'https://shop.test' === $rx( '^tienda(/.*)?$', 'https://shop.test$1', 'tienda' ), 'Captura pegada al dominio.' );
+foreach ( array( '.evil.com', '@evil.com', ':80@evil.com' ) as $bad ) check( '' === $rx( '^p/(.*)$', 'https://sitio.test$1', 'p/' . $bad ), 'Una captura no cambia el dominio: ' . $bad );
+check( 'https://en.sitio.test/hola' === $rx( '^(en|fr)/(.*)$', 'https://$1.sitio.test/$2', 'en/hola' ) && '' === $rx( '^(.*)/x$', 'https://$1.sitio.test/', 'evil.com?/x' ), 'Un subdominio desde una captura sólo dentro del dominio de la regla.' );
+check( '/evil.com' === $rx( '^ir/(.*)$', '/$1', "ir/\t/evil.com" ), 'Un carácter de control en una captura no deja la ruta como //otro-dominio (los navegadores quitan el tabulador).' );
+// Revisión final: el host del resultado sólo con letras, dígitos, «.», «-» y UTF-8 (el navegador lee «\» como «/», así que
+// «https://evil.com\.sitio.test/» iba a evil.com), etiquetas no vacías, y el dominio propio de la regla al final.
+check( '' === $rx( '^(.*)/x$', 'https://$1.sitio.test/', 'evil.com\\/x' ) && '' === $rx( '^(.*)/x$', 'https://$1.sitio.test/', "a\tb/x" ) && '' === $rx( '^p/(.*)$', 'https://sitio.test$1', 'p/\\@evil.com' ), 'Un host con «\\», controles o «@» no redirige.' );
+check( 'https://a.b.sitio.test/c' === $rx( '^(\w+)/(\w+)/(.*)$', 'https://$1.$2.sitio.test/$3', 'a/b/c' ) && 'https://img-cdn.sitio.test/x' === $rx( '^(\w+)/(.*)$', 'https://$1-cdn.sitio.test/$2', 'img/x' ) && 'https://www.mx.sitio.test/x' === $rx( '^(\w+)/(.*)$', 'https://www.$1.sitio.test/$2', 'mx/x' ), 'Subdominios armados con varias capturas dentro del dominio de la regla.' );
+check( '' === $rx( '^s/(.*)$', 'https://$1.sitio.test/', 's/' ) && '' === $rx( '^(.*)/(.*)$', 'https://digitalisimo.$1/$2', 'com/x' ), 'Una captura vacía en el subdominio, o un dominio que pone la captura, no redirige.' );
+check( $r::template_risky( 'https://digitalisimo.$1/$2' ) && $r::template_risky( 'https://$1' ) && ! $r::template_risky( 'https://$1.sitio.test/' ) && ! $r::template_risky( 'https://shop.test$1' ) && ! $r::template_risky( '/p/$1' ) && ! $r::template_risky( 'https://otro.test/x' ), 'Las plantillas que ya no redirigen se reconocen para marcarlas en la lista.' );
+check( '/x/j' === $rx( '^(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)$', '/x/$10', 'abcdefghij' ), 'Referencias de dos dígitos.' );
+// N3: el resto de la URL después de la coincidencia se conserva (como Rank Math); lo de antes, no (era la redirección abierta).
+check( '/p/12/ficha' === $rx( 'producto-(\d+)', '/p/$1', 'producto-12/ficha' ) && '/noticias/123/comentarios' === $rx( 'blog/(\d+)', '/noticias/$1', 'blog/123/comentarios' ), 'Regex sin ancla final: se conserva el resto de la URL.' );
+$yo = array( 'pattern' => 'producto-(\d+)', 'comparison' => 'regex', 'ignore' => '' );
+check( '/p/12' === $r::destination( array( 'rule' => array( 'u' => '/p/$1', 'o' => 'yoast' ), 'source' => $yo, 'uri' => 'producto-12/ficha' ) ), 'Las de Yoast sólo sustituyen capturas, como Yoast.' );
+// El contador de visitas sólo sube si la regla redirige (antes subía aunque el destino no se pudiera armar).
+$src = file_get_contents( __DIR__ . '/../digitalisimo-seo/includes/class-redirections.php' );
+check( strpos( $src, 'SET hits = hits + 1' ) > strpos( $src, "if ( '' === \$to ) return; // Bucle" ), 'El contador sube después de comprobar que hay destino.' );
+
 // 404: qué se registra.
 $m = Digitalisimo_Integrations_404_Monitor::class;
 check( '/falta' === $m::loggable( '/falta?utm=1', '', true ), 'Ignorar la query registra la ruta sola.' );
