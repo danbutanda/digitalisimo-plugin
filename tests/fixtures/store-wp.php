@@ -34,6 +34,7 @@ $GLOBALS['wp'] = array(
 $GLOBALS['wp_php_notices'] = array();
 set_error_handler( function ( $no, $str, $file, $line ) { $GLOBALS['wp_php_notices'][] = $str . ' @ ' . basename( $file ) . ':' . $line; return true; } );
 
+if ( ! class_exists( 'WooCommerce', false ) ) { class WooCommerce {} } // WooCommerce activo (Tienda se duerme sin él).
 class WP_Error {
 	public $errors = array();
 	public $error_data = array();

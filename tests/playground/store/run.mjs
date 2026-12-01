@@ -118,6 +118,20 @@ try {
   await setCustomer(c.jar, '06600', 'DF');
   out = await store('checkout', c.jar, 'POST', { billing_address: address('06600', 'DF'), shipping_address: address('06600', 'DF'), payment_method: 'cod' });
   check(400 <= out.status && !out.json?.order_id, 'Contra entrega en la CDMX: la Store API rechaza el pago', `${out.status} ${out.text.slice(0, 300)}`);
+  // «Pagar pedido» por la Store API (checkout/{id}): las reglas miran el pedido, no el carrito de la sesión.
+  const payOrder = async (postcode, state, sessionPostcode, sessionState, method) => {
+    const po = await probe('pending_order', { product: seed.product, postcode, state });
+    const pc = await newCart(seed.product);
+    await setCustomer(pc.jar, sessionPostcode, sessionState);
+    const r = await store(`checkout/${po.id}`, pc.jar, 'POST', { key: po.key, billing_email: 'ana@example.test', billing_address: address(postcode, state), payment_method: method });
+    return { po, r };
+  };
+  let pay = await payOrder('06600', 'DF', '64000', 'NL', 'cod');
+  check(pay.po.id > 0 && 400 <= pay.r.status && !pay.r.json?.order_id, 'Pagar pedido (Store API) de la CDMX con contra entrega: se rechaza aunque la sesión diga Monterrey', `${pay.r.status} ${pay.r.text.slice(0, 300)}`);
+  pay = await payOrder('06600', 'DF', '64000', 'NL', 'bacs');
+  check(200 === pay.r.status && pay.r.json?.order_id === pay.po.id, 'Pagar pedido (Store API) de la CDMX con transferencia: se paga', `${pay.r.status} ${pay.r.text.slice(0, 300)}`);
+  pay = await payOrder('64000', 'NL', '06600', 'DF', 'cod');
+  check(200 === pay.r.status && pay.r.json?.order_id === pay.po.id, 'Pagar pedido (Store API) de Monterrey con contra entrega: se paga aunque la sesión diga CDMX', `${pay.r.status} ${pay.r.text.slice(0, 300)}`);
   c = await newCart(seed.product);
   await setCustomer(c.jar, '22000', 'BC');
   out = await store('checkout', c.jar, 'POST', { billing_address: address('22000', 'BC'), shipping_address: address('22000', 'BC'), payment_method: 'bacs' });

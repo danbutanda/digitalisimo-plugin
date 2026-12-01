@@ -193,4 +193,13 @@ Rules::reset();
 $opt = get_option( Rules::OPTION ); $keep = $by['csp:pay:0']; $opt[ $keep['id'] ] = $keep; update_option( Rules::OPTION, $opt ); Rules::reset();
 $resume = Csp_Import::run();
 store_check( 4 === $resume['created'] && 1 === $resume['skipped'] && 5 === count( array_filter( Rules::all(), function ( $rule ) { return 0 === strpos( $rule['source'], 'csp:' ); } ) ), 'Tras una corrida a medias, la siguiente trae sólo lo que faltaba.' );
+// «Pagar pedido» por la Store API (checkout/{id}): no hay variable de consulta; las reglas deben mirar el pedido, no el carrito.
+$_SERVER['REQUEST_URI'] = '/?rest_route=%2Fwc%2Fstore%2Fv1%2Fcheckout%2F321';
+$by_uri = Runtime::paying_order_id();
+$_SERVER['REQUEST_URI'] = '/wp-json/wc/store/v1/checkout/55/';
+$pretty = Runtime::paying_order_id();
+$_SERVER['REQUEST_URI'] = '/wp-json/wc/store/v1/checkout';
+$plain = Runtime::paying_order_id();
+unset( $_SERVER['REQUEST_URI'] );
+store_check( 321 === $by_uri && 55 === $pretty && 0 === $plain, '«Pagar pedido» por la Store API (checkout/{id}) se reconoce: las reglas miran ese pedido, no el carrito de la sesión.' );
 store_done( 'Reglas de pago y envío (guardado, ganchos de la tienda e importación)' );

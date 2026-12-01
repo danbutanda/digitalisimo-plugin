@@ -123,7 +123,25 @@ final class Digi_WPDB {
 	public $prefix  = 'wp_';
 	public $posts   = 'wp_posts';
 	public $postmeta = 'wp_postmeta';
+	/** Columnas: los IDs de suscripciones activas o por cancelar después de uno (paginación por ID), o una respuesta fija. */
+	public function get_col( $prepared ) {
+		$decoded = json_decode( (string) $prepared, true );
+		if ( is_array( $decoded ) && false !== strpos( (string) $decoded[0], 'shop_subscription' ) ) {
+			list( $after, $limit ) = $decoded[1];
+			$ids = array();
+			foreach ( $GLOBALS['t']['orders'] as $id => $o ) if ( $o instanceof WC_Subscription && in_array( $o->status, array( 'active', 'pending-cancel' ), true ) && $id > $after ) $ids[] = $id;
+			sort( $ids );
+			return array_slice( $ids, 0, (int) $limit );
+		}
+		foreach ( $this->answers as $fragment => $value ) if ( false !== strpos( (string) $prepared, $fragment ) ) return (array) $value;
+		return array();
+	}
+	public $writes = array();
+	public function insert( $table, $data ) { $this->writes[] = array( 'insert', $table, $data ); return 1; }
+	public function delete( $table, $where ) { $this->writes[] = array( 'delete', $table, $where ); return 1; }
+	public $log = array();
 	public function get_var( $prepared ) {
+		$this->log[] = (string) $prepared;
 		$decoded = json_decode( (string) $prepared, true );
 		if ( is_array( $decoded ) ) return $this->rows[ $decoded[1][0] ] ?? null;
 		foreach ( $this->answers as $fragment => $value ) if ( false !== strpos( (string) $prepared, $fragment ) ) return $value;
@@ -199,6 +217,7 @@ class WC_Subscription extends WC_Order {
 		do_action( 'woocommerce_subscription_renewal_payment_complete', $this, $order );
 	}
 	public function get_edit_order_url() { return admin_url( 'post.php?post=' . $this->id . '&action=edit' ); }
+	public function set_requires_manual_renewal( $manual ) { $this->manual = (bool) $manual; }
 }
 $GLOBALS['t']['orders'] = array();
 function wc_get_order( $id ) { return $GLOBALS['t']['orders'][ (int) $id ] ?? false; }

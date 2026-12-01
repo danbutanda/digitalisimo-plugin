@@ -128,8 +128,11 @@ const declarations = new Map();
   if (!existsSync(main) || !existsSync(zip)) throw new Error(`Falta ${main} o ${zip}`);
   const source = readFileSync(main, 'utf8');
   const field = (name) => source.match(new RegExp(`^ \\* ${name}: (.*?)\\s*$`, 'm'))?.[1];
-  const expected = { 'Plugin Name': 'DIGITALÍSIMO Tienda', Version: storeModule.version, 'Update URI': 'https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-store', 'Requires Plugins': 'woocommerce', 'Requires PHP': '7.4', 'WC requires at least': '11.1', 'Text Domain': 'digitalisimo-store', License: 'GPL-3.0' };
+  const expected = { 'Plugin Name': 'DIGITALÍSIMO Tienda', Version: storeModule.version, 'Update URI': 'https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-store', 'Requires at least': '6.0', 'Requires PHP': '7.4', 'WC requires at least': '11.1', 'Text Domain': 'digitalisimo-store', License: 'GPL-3.0' };
   for (const [name, value] of Object.entries(expected)) if (field(name) !== value) throw new Error(`Cabecera «${name}» de DIGITALÍSIMO Tienda: se esperaba ${value} y hay ${field(name) ?? 'nada'}`);
+  // Sin «Requires Plugins»: con WooCommerce como requisito, WordPress no deja desactivar WooCommerce mientras Tienda esté
+  // activa. Tienda se queda quieta sola sin WooCommerce.
+  if (/^ \* Requires Plugins:/m.test(source)) throw new Error('DIGITALÍSIMO Tienda no declara «Requires Plugins»: se queda quieta sola sin WooCommerce.');
   if (!new RegExp(`define\\( 'DIGITALISIMO_STORE_VERSION', '${storeModule.version.replace(/\./g, '\\.')}' \\);`).test(source)) throw new Error('DIGITALISIMO_STORE_VERSION debe coincidir con la versión de la cabecera.');
   if (/^ \* (Woo|Author URI|Plugin URI):/m.test(source) || /woocommerce\.com|woo\.com/.test(source.slice(0, source.indexOf('*/')))) throw new Error('La cabecera de DIGITALÍSIMO Tienda no lleva la cabecera «Woo:» ni enlaces de terceros.');
   if (readFileSync(join(storeModule.dir, 'COPYING'), 'utf8') !== readFileSync(join(elementsModule.dir, 'COPYING'), 'utf8')) throw new Error('COPYING de DIGITALÍSIMO Tienda debe ser el texto completo de la GPL v3.');

@@ -1,19 +1,22 @@
 <?php
 /**
  * Puesta al día al volver a encender el módulo Suscripciones (o a activar Tienda con él encendido), con WordPress,
- * WooCommerce y Action Scheduler simulados: mientras estuvo apagado, Action Scheduler dio por fallidas las tareas que
- * vencieron sin quien las atendiera y no las repite. Al volver:
- *  - la marca arranca la puesta al día una vez (y el relleno de las renovaciones manuales);
- *  - las fechas futuras se reprograman con el programador del núcleo;
- *  - un cobro, un fin de prueba o un vencimiento que pasó sin tarea pendiente se programa ya, escalonado; uno que sí
- *    tiene su tarea no se duplica; una suspendida o cancelada no se toca; una por cancelar sólo pone al día su fin;
- *  - por tandas de 50; en una copia del sitio (staging) no hace nada.
+ * WooCommerce y Action Scheduler simulados. Mientras estuvo apagado, Action Scheduler dio por fallidas las tareas que
+ * vencieron sin quien las atendiera. Al volver NUNCA se cobra solo nada que el dueño no haya visto:
+ *  - en el primer encendido (o tras el cambio en un clic: no se sabe desde cuándo están atrasadas), ningún cobro
+ *    automático atrasado se programa: quedan en una lista y el aviso pregunta (cobrar, pasar a pago con enlace o dejar);
+ *  - tras un apagado, sólo se cobra lo que venció DENTRO de la ventana y con menos de un periodo de atraso; lo de antes o
+ *    más atrasado, a la lista;
+ *  - las de renovación manual no se tocan (su pedido con enlace lo programa el relleno, sin facturas repetidas);
+ *  - un fin de prueba pasado no se repite; un vencimiento («end») sí se pone al día (no cobra);
+ *  - se recorre por ID: una suscripción que cambia de estado a media puesta al día no corre la ventana;
+ *  - en una copia del sitio (staging) no hace nada.
  * Falla sin el código: el módulo no existe.
  */
 require __DIR__ . '/fixtures/subscriptions-wp.php';
 final class WCS_Staging { public static $dup = false; public static function is_duplicate_site() { return self::$dup; } }
 function as_next_scheduled_action( $hook, $args = null, $group = '' ) { foreach ( $GLOBALS['t']['actions'] as $a ) if ( $a['hook'] === $hook && ( null === $args || $a['args'] == $args ) ) return $a['at']; return false; } // phpcs:ignore Universal.Operators.StrictComparisons
-// El programador del núcleo, con lo que usa la puesta al día (sus fechas futuras las reprograma update_status()).
+function wp_kses_post( $s ) { return $s; } function wp_json_encode( $v ) { return json_encode( $v ); } function wp_get_referer() { return false; }
 final class WCS_Action_Scheduler {
 	public $updated = array();
 	public function update_status( $subscription, $new, $old ) { $this->updated[] = $subscription->get_id(); }
@@ -31,52 +34,79 @@ use Digitalisimo\Subscriptions\Resume as RS;
 WC_Subscriptions_Core_Plugin::$scheduler = new WCS_Action_Scheduler();
 RS::init();
 $now = time();
-// Tareas de un gancho para una suscripción (sus argumentos van con nombre: subscription_id).
 $by = static function ( $hook, $id ) { return array_values( array_filter( digi_actions( $hook ), static function ( $a ) use ( $id ) { return (int) ( $a['args']['subscription_id'] ?? 0 ) === (int) $id; } ) ); };
 $payments = static function ( $id ) use ( $by ) { return $by( 'woocommerce_scheduled_subscription_payment', $id ); };
+$fresh = static function () { $GLOBALS['t']['actions'] = array(); $GLOBALS['t']['orders'] = array(); delete_option( RS::OVERDUE ); WC_Subscriptions_Core_Plugin::$scheduler = new WCS_Action_Scheduler(); };
 
-// Sin la marca, nada.
+// Sin la marca, nada; en una copia del sitio, nada (y la marca se guarda).
 RS::maybe_start();
 digi_check( array() === digi_actions( RS::HOOK ), 'Sin la marca de Tienda no se pone nada al día.' );
-
-$missed   = digi_subscription( array( 'dates' => array( 'next_payment' => $now - 2 * DAY_IN_SECONDS ) ) );
-$kept     = digi_subscription( array( 'dates' => array( 'next_payment' => $now - DAY_IN_SECONDS ) ) );
-as_schedule_single_action( $now + 600, 'woocommerce_scheduled_subscription_payment', array( 'subscription_id' => $kept->get_id() ), 'wc_subscription_scheduled_event' );
-$future   = digi_subscription( array( 'dates' => array( 'next_payment' => $now + 9 * DAY_IN_SECONDS ) ) );
-$held     = digi_subscription( array( 'status' => 'on-hold', 'dates' => array( 'next_payment' => $now - 3 * DAY_IN_SECONDS ) ) );
-$ending   = digi_subscription( array( 'status' => 'pending-cancel', 'dates' => array( 'next_payment' => $now - DAY_IN_SECONDS, 'end' => $now - HOUR_IN_SECONDS ) ) );
-$trial    = digi_subscription( array( 'dates' => array( 'trial_end' => $now - HOUR_IN_SECONDS, 'next_payment' => $now + DAY_IN_SECONDS ) ) );
-
-// En una copia del sitio, nada.
-update_option( RS::OPTION, $now );
+update_option( RS::OPTION, array( 'at' => $now, 'since' => 0 ) );
 WCS_Staging::$dup = true;
 RS::maybe_start();
-digi_check( array() === digi_actions( RS::HOOK ) && false !== get_option( RS::OPTION, false ) && 0 === RS::batch( 0 ), 'En una copia del sitio (staging) no se pone nada al día ni se gasta la marca.' );
+digi_check( array() === digi_actions( RS::HOOK ) && false !== get_option( RS::OPTION, false ) && 0 === RS::batch( 0, 0 ), 'En una copia del sitio (staging) no se pone nada al día ni se gasta la marca.' );
 WCS_Staging::$dup = false;
-
 RS::maybe_start();
-digi_check( 1 === count( digi_actions( RS::HOOK ) ) && false === get_option( RS::OPTION, false ) && 1 === count( digi_actions( 'digitalisimo_subscriptions_backfill' ) ), 'La marca arranca la puesta al día una vez (y el relleno de las renovaciones manuales).' );
-RS::maybe_start();
-digi_check( 1 === count( digi_actions( RS::HOOK ) ), 'Una segunda carga no la repite.' );
+$start = digi_actions( RS::HOOK );
+digi_check( 1 === count( $start ) && array( 0, 0 ) === $start[0]['args'] && false === get_option( RS::OPTION, false ) && 1 === count( digi_actions( 'digitalisimo_subscriptions_backfill' ) ), 'La marca arranca la puesta al día una vez, con la hora del apagado (0: no se sabe), y el relleno de las manuales.' );
 
-$queued = RS::batch( 0 );
-$scheduler = WC_Subscriptions_Core_Plugin::$scheduler;
-digi_check( in_array( $future->get_id(), $scheduler->updated, true ) && in_array( $ending->get_id(), $scheduler->updated, true ) && ! in_array( $held->get_id(), $scheduler->updated, true ), 'Las fechas futuras de las activas y por cancelar se reprograman con el programador del núcleo (las suspendidas no).' );
-$missed_payment = $payments( $missed->get_id() );
-digi_check( 1 === count( $missed_payment ) && $missed_payment[0]['at'] > $now && $missed_payment[0]['at'] <= $now + 300, 'El cobro que venció mientras estaba apagado se programa ya (pronto, no en el pasado).' );
+/* ---------------------------------------------------------------- Primer encendido: nada se cobra solo */
+$fresh();
+$auto     = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now - 40 * DAY_IN_SECONDS ) ) );
+$auto2    = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now - HOUR_IN_SECONDS ) ) );
+$manual   = digi_subscription( array( 'manual' => true, 'dates' => array( 'next_payment' => $now - 3 * DAY_IN_SECONDS ) ) );
+$future   = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now + 9 * DAY_IN_SECONDS ) ) );
+$trial    = digi_subscription( array( 'manual' => false, 'dates' => array( 'trial_end' => $now - 30 * DAY_IN_SECONDS, 'next_payment' => $now + DAY_IN_SECONDS ) ) );
+$ending   = digi_subscription( array( 'status' => 'pending-cancel', 'manual' => false, 'dates' => array( 'next_payment' => $now - DAY_IN_SECONDS, 'end' => $now - HOUR_IN_SECONDS ) ) );
+$expiring = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now + DAY_IN_SECONDS, 'end' => $now - HOUR_IN_SECONDS ) ) );
+$queued   = RS::batch( 0, 0 );
+digi_check( array() === $payments( $auto->get_id() ) && array() === $payments( $auto2->get_id() ), 'Primer encendido (o tras el cambio en un clic): ningún cobro automático atrasado se programa solo, ni el de hace una hora.' );
+digi_check( array( $auto->get_id(), $auto2->get_id() ) === RS::overdue(), 'Quedan en la lista para que el dueño decida.' );
+digi_check( array() === $payments( $manual->get_id() ) && ! in_array( $manual->get_id(), RS::overdue(), true ), 'Una de renovación manual no se toca aquí (su pedido con enlace lo programa el relleno: sin facturas repetidas).' );
+digi_check( array() === $by( 'woocommerce_scheduled_subscription_trial_end', $trial->get_id() ), 'Un fin de prueba pasado no se repite.' );
+digi_check( 1 === count( $by( 'woocommerce_scheduled_subscription_end_of_prepaid_term', $ending->get_id() ) ) && 1 === count( $by( 'woocommerce_scheduled_subscription_expiration', $expiring->get_id() ) ) && 2 === $queued, 'Un vencimiento pasado sí se pone al día (no cobra: termina o expira).' );
+digi_check( in_array( $future->get_id(), WC_Subscriptions_Core_Plugin::$scheduler->updated, true ), 'Las fechas futuras se reprograman con el programador del núcleo.' );
+
+/* ---------------------------------------------------------------- Tras un apagado: sólo la ventana y un periodo */
+$fresh();
+$since   = $now - 3 * DAY_IN_SECONDS;
+$inside  = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now - DAY_IN_SECONDS ) ) );
+$before  = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now - 10 * DAY_IN_SECONDS ) ) );
+$late    = digi_subscription( array( 'manual' => false, 'period' => 'day', 'dates' => array( 'next_payment' => $now - 2 * DAY_IN_SECONDS ) ) );
+$kept    = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now - DAY_IN_SECONDS ) ) );
+as_schedule_single_action( $now + 600, 'woocommerce_scheduled_subscription_payment', array( 'subscription_id' => $kept->get_id() ), 'wc_subscription_scheduled_event' );
+RS::batch( 0, $since );
+$charge = $payments( $inside->get_id() );
+digi_check( 1 === count( $charge ) && $charge[0]['at'] > $now && $charge[0]['at'] <= $now + 300, 'Lo que venció dentro de la ventana del apagado, con menos de un periodo de atraso, se cobra ya (es lo que habría corrido).' );
+digi_check( array() === $payments( $before->get_id() ) && array() === $payments( $late->get_id() ) && array( $before->get_id(), $late->get_id() ) === RS::overdue(), 'Lo que venció antes del apagado, o con más de un periodo de atraso, no se cobra: a la lista.' );
 digi_check( 1 === count( $payments( $kept->get_id() ) ), 'Un cobro que sí tiene su tarea no se duplica.' );
-digi_check( array() === $payments( $held->get_id() ) && array() === $payments( $ending->get_id() ) && array() === $payments( $future->get_id() ), 'Ni una suspendida, ni el cobro de una por cancelar, ni una fecha futura se programan como vencidos.' );
-$prepaid = $by( 'woocommerce_scheduled_subscription_end_of_prepaid_term', $ending->get_id() );
-$trials  = $by( 'woocommerce_scheduled_subscription_trial_end', $trial->get_id() );
-digi_check( 1 === count( $prepaid ) && 1 === count( $trials ) && 3 === $queued, 'El fin de una por cancelar y un fin de prueba vencidos también se ponen al día (tres en total).' );
-$times = array( $missed_payment[0]['at'], $prepaid[0]['at'], $trials[0]['at'] );
-digi_check( count( array_unique( $times ) ) === 3, 'Escalonados: no todos a la vez.' );
-digi_check( 0 === RS::batch( 0 ), 'Otra pasada no programa nada más.' );
 
-// Por tandas de 50.
-for ( $i = 0; $i < 55; $i++ ) digi_subscription( array( 'dates' => array( 'next_payment' => $now + DAY_IN_SECONDS ) ) );
-$GLOBALS['t']['actions'] = array_filter( $GLOBALS['t']['actions'], static function ( $a ) { return RS::HOOK !== $a['hook']; } );
-RS::batch( 0 );
+/* ---------------------------------------------------------------- La decisión del dueño */
+$list = RS::pending();
+digi_check( array( $before->get_id(), $late->get_id() ) === array_keys( $list ), 'La lista muestra las que siguen pendientes.' );
+$before->dates['next_payment'] = $now + 20 * DAY_IN_SECONDS; // Se pagó por otro lado mientras tanto.
+digi_check( array( $late->get_id() ) === array_keys( RS::pending() ), 'Una que ya se cobró o se pagó sale sola de la lista.' );
+ob_start(); $GLOBALS['t']['caps'] = array( 'manage_woocommerce' => true ); RS::notice(); $html = (string) ob_get_clean();
+digi_check( false !== strpos( $html, 'No se cobra nada sin que lo decidas' ) && false !== strpos( $html, 'do=charge' ) && false !== strpos( $html, 'do=link' ) && false !== strpos( $html, 'do=dismiss' ) && false !== strpos( $html, '#' . $late->get_id() ), 'El aviso lista las suscripciones y ofrece cobrar, mandar el pago con enlace o dejarlas así.' );
+digi_check( 1 === RS::decide( 'charge' ) && 1 === count( $payments( $late->get_id() ) ) && array() === RS::overdue(), 'Cobrar: se programa el cobro de cada una (con su nota) y la lista se vacía.' );
+$fresh();
+$a = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now - 5 * DAY_IN_SECONDS ) ) );
+RS::batch( 0, 0 );
+digi_check( 1 === RS::decide( 'link' ) && $a->is_manual() && array() === $payments( $a->get_id() ) && false !== strpos( implode( ' ', $a->notes ), 'pago con enlace' ), 'Pago con enlace: pasa a renovación manual (todas las formas de pago), sin cobrar la tarjeta.' );
+$fresh();
+digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now - 5 * DAY_IN_SECONDS ) ) );
+RS::batch( 0, 0 );
+digi_check( 1 === RS::decide( 'dismiss' ) && array() === RS::overdue() && array() === digi_actions( 'woocommerce_scheduled_subscription_payment' ), 'Dejarlas así: no se cobra nada y la lista se vacía.' );
+
+/* ---------------------------------------------------------------- Por ID, por tandas */
+$fresh();
+$subs = array();
+for ( $i = 0; $i < 55; $i++ ) $subs[] = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now + DAY_IN_SECONDS ) ) );
+RS::batch( 0, $since );
 $next = digi_actions( RS::HOOK );
-digi_check( 1 === count( $next ) && array( 50 ) === $next[0]['args'], 'Con más de 50, la siguiente tanda se programa.' );
+digi_check( 1 === count( $next ) && array( $subs[49]->get_id(), $since ) === $next[0]['args'], 'Con más de 50, la siguiente tanda sigue desde el último ID visto (y lleva la hora del apagado).' );
+$subs[3]->status = 'cancelled'; // Cambia de estado a media puesta al día.
+WC_Subscriptions_Core_Plugin::$scheduler->updated = array();
+RS::batch( $subs[49]->get_id(), $since );
+digi_check( array_map( static function ( $s ) { return $s->get_id(); }, array_slice( $subs, 50 ) ) === WC_Subscriptions_Core_Plugin::$scheduler->updated, 'La segunda tanda recorre exactamente las que faltaban (ninguna se salta aunque otra cambió de estado).' );
 digi_done( 'Puesta al día del módulo Suscripciones' );

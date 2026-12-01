@@ -103,6 +103,22 @@ function digi_store_step( $step ) {
 			$out = array();
 			foreach ( $rules as $rule ) $out[] = call_user_func( array( $api, 'run' ), 'create', array( 'rule' => $rule ) );
 			return array( 'created' => $out );
+		case 'pending_order':
+			// Un pedido pendiente de un invitado, para «Pagar pedido» por la Store API (checkout/{id}).
+			$order = wc_create_order();
+			$order->add_product( wc_get_product( absint( $_GET['product'] ?? 0 ) ), 1 );
+			$order->set_billing_email( 'ana@example.test' );
+			$order->set_billing_first_name( 'Ana' );
+			$order->set_billing_country( 'MX' );
+			$order->set_billing_state( sanitize_text_field( wp_unslash( $_GET['state'] ?? 'DF' ) ) );
+			$order->set_billing_postcode( sanitize_text_field( wp_unslash( $_GET['postcode'] ?? '06600' ) ) );
+			$order->set_shipping_country( 'MX' );
+			$order->set_shipping_state( $order->get_billing_state() );
+			$order->set_shipping_postcode( $order->get_billing_postcode() );
+			$order->calculate_totals();
+			$order->set_status( 'pending' );
+			$order->save();
+			return array( 'id' => $order->get_id(), 'key' => $order->get_order_key(), 'total' => $order->get_total() );
 		case 'order':
 			$order = wc_get_order( absint( $_GET['id'] ?? 0 ) );
 			return $order ? array( 'status' => $order->get_status(), 'payment' => $order->get_payment_method(), 'postcode' => $order->get_billing_postcode(), 'total' => $order->get_total(), 'type' => get_class( $order ) ) : array( 'missing' => true );

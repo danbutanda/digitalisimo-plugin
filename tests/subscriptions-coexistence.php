@@ -46,12 +46,14 @@ function get_blog_option( $id, $key, $default = false ) { return $GLOBALS['t']['
 // Cambiar de sitio: sus opciones y su prefijo de tablas.
 $GLOBALS['t']['blog_stack'] = array();
 function switch_to_blog( $id ) {
-	$GLOBALS['t']['blog_stack'][] = array( $GLOBALS['t']['options'], $GLOBALS['wpdb']->prefix );
+	$GLOBALS['t']['blog_stack'][] = array( $GLOBALS['t']['options'], $GLOBALS['wpdb']->prefix, $id );
 	$GLOBALS['t']['options'] = $GLOBALS['t']['blogs'][ $id ];
 	$GLOBALS['wpdb']->prefix = 'wp_' . $id . '_'; $GLOBALS['wpdb']->posts = 'wp_' . $id . '_posts'; $GLOBALS['wpdb']->postmeta = 'wp_' . $id . '_postmeta';
 }
 function restore_current_blog() {
-	list( $GLOBALS['t']['options'], $prefix ) = array_pop( $GLOBALS['t']['blog_stack'] );
+	list( $options, $prefix, $id ) = array_pop( $GLOBALS['t']['blog_stack'] );
+	$GLOBALS['t']['blogs'][ $id ] = $GLOBALS['t']['options']; // Lo escrito en ese sitio se queda en ese sitio.
+	$GLOBALS['t']['options'] = $options;
 	$GLOBALS['wpdb']->prefix = $prefix; $GLOBALS['wpdb']->posts = $prefix . 'posts'; $GLOBALS['wpdb']->postmeta = $prefix . 'postmeta';
 }
 
@@ -145,7 +147,7 @@ $html = $notice();
 $r    = $switch();
 digi_check( false !== strpos( $html, 'PayPal' ) && false === strpos( $html, 'action=digitalisimo_store_switch' ) && is_wp_error( $r ) && array() === $GLOBALS['t']['deactivated'], 'Con suscripciones vivas de PayPal Standard o Reference: se explica y el cambio no se hace (PayPal seguiría cobrando sin que nadie lo atienda).' );
 $GLOBALS['t']['options']['woocommerce_custom_orders_table_enabled'] = 'yes';
-$GLOBALS['wpdb']->answers = array( "type = 'shop_subscription' AND payment_method = 'paypal'" => '1' );
+$GLOBALS['wpdb']->answers = array( "o.type = 'shop_subscription' AND o.payment_method = 'paypal'" => '1' );
 digi_check( is_wp_error( $switch() ), 'También con HPOS (tablas de pedidos de WooCommerce).' );
 unset( $GLOBALS['t']['options']['woocommerce_custom_orders_table_enabled'] );
 $GLOBALS['wpdb']->answers = array();
@@ -243,7 +245,7 @@ $GLOBALS['wpdb']->answers = array( "post_type = 'shop_subscription' AND post_sta
 $r = Modules::disable( 'subscriptions' );
 digi_check( is_array( $r ) && 0 === $r['live'] && true === get_option( 'woocommerce_subscriptions_is_active' ), 'Dormido, se apaga sin confirmar y sin tocar las opciones del original.' );
 Modules::enable( 'subscriptions' );
-digi_check( 0 < (int) get_option( 'digitalisimo_subscriptions_resume' ) && false === get_option( 'digitalisimo_subscriptions_ready' ), 'Encenderlo deja la marca para poner al día lo que venció mientras estaba apagado, y olvida lo comprobado (los datos pudieron cambiar).' );
+digi_check( is_array( get_option( 'digitalisimo_subscriptions_resume' ) ) && 0 === get_option( 'digitalisimo_subscriptions_resume' )['since'] && false === get_option( 'digitalisimo_subscriptions_ready' ), 'Encenderlo deja la marca para poner al día lo que venció mientras estaba apagado, y olvida lo comprobado (los datos pudieron cambiar).' );
 $sites( array( 'woocommerce/woocommerce.php', 'digitalisimo-store/digitalisimo-store.php' ) );
 // El original deja de estar: el módulo trabaja (y puede apagarse con sus suscripciones vivas).
 $switch_old = $GLOBALS['t']['options']['active_plugins'];
@@ -263,7 +265,7 @@ $GLOBALS['t']['options']['rewrite_rules'] = array( 'mi-cuenta/suscripciones/?$' 
 $GLOBALS['wpdb']->answers = array( "post_type = 'shop_subscription' AND post_status IN ('wc-active'" => '3' );
 digi_check( 3 === C::live() && 3 === Modules::live_subscriptions(), 'Cuenta las suscripciones vivas sin cargar el módulo.' );
 Modules::plugin_activated();
-digi_check( 0 < (int) get_option( 'digitalisimo_subscriptions_resume' ), 'Activar Tienda con el módulo encendido también deja la marca de la puesta al día.' );
+digi_check( is_array( get_option( 'digitalisimo_subscriptions_resume' ) ), 'Activar Tienda con el módulo encendido también deja la marca de la puesta al día.' );
 $r = Modules::disable( 'subscriptions' );
 digi_check( is_wp_error( $r ) && 'digitalisimo_store_module_live' === $r->get_error_code() && false !== strpos( $r->get_error_message(), 'no se renuevan' ) && false !== strpos( $r->get_error_message(), 'se ponen al día' ) && Modules::is_enabled( 'subscriptions' ), 'Con suscripciones vivas, apagarlo pide confirmar (mientras esté apagado no se renuevan; al volver se ponen al día).' );
 $r = Modules::disable( 'subscriptions', true );
@@ -271,4 +273,67 @@ digi_check( is_array( $r ) && ! Modules::is_enabled( 'subscriptions' ) && ! isse
 $GLOBALS['t']['options']['woocommerce_custom_orders_table_enabled'] = 'yes';
 $GLOBALS['wpdb']->answers = array( "type = 'shop_subscription' AND status IN ('wc-active'" => '5' );
 digi_check( 5 === C::live(), 'También cuenta con HPOS.' );
+unset( $GLOBALS['t']['options']['woocommerce_custom_orders_table_enabled'] );
+$GLOBALS['wpdb']->answers = array();
+
+/* ---------------------------------------------------------------- Revisión crítica 1: la hora del apagado */
+$sites( array( 'woocommerce/woocommerce.php', 'digitalisimo-store/digitalisimo-store.php' ) );
+Modules::enable( 'subscriptions' );
+Modules::disable( 'subscriptions', true );
+$stopped = (int) get_option( 'digitalisimo_subscriptions_stopped_at' );
+digi_check( $stopped > 0, 'Apagarlo (despierto) guarda la hora del apagado.' );
+Modules::enable( 'subscriptions' );
+$mark = get_option( 'digitalisimo_subscriptions_resume' );
+digi_check( is_array( $mark ) && $stopped === $mark['since'] && false === get_option( 'digitalisimo_subscriptions_stopped_at' ), 'Al volver a encenderlo, la marca lleva esa hora (sólo lo que venció desde entonces puede cobrarse solo).' );
+
+/* ---------------------------------------------------------------- Revisión crítica 2: PayPal manual y la salida de «detenido» */
+$GLOBALS['wpdb']->log = array();
+C::unsupported();
+$paypal_sql = implode( ' ', array_filter( $GLOBALS['wpdb']->log, static function ( $q ) { return false !== strpos( $q, "'paypal'" ); } ) );
+digi_check( false !== strpos( $paypal_sql, "_requires_manual_renewal' AND mm.meta_value = 'true'" ), 'El conteo de PayPal deja fuera las de renovación manual (sólo guardan el método con que se pagó; PayPal no las cobra).' );
+$GLOBALS['t']['options']['woocommerce_custom_orders_table_enabled'] = 'yes';
+$GLOBALS['wpdb']->log = array();
+C::unsupported();
+$paypal_sql = implode( ' ', array_filter( $GLOBALS['wpdb']->log, static function ( $q ) { return false !== strpos( $q, "'paypal'" ); } ) );
+digi_check( false !== strpos( $paypal_sql, "om.meta_key = '_requires_manual_renewal' AND om.meta_value = 'true'" ), 'También con HPOS.' );
+unset( $GLOBALS['t']['options']['woocommerce_custom_orders_table_enabled'] );
+$GLOBALS['t']['post_meta'] = array();
+function update_post_meta( $id, $key, $value ) { $GLOBALS['t']['post_meta'][ $id ][ $key ] = $value; return true; }
+$GLOBALS['wpdb']->answers = array( 'SELECT p.ID FROM' => array( 7, 8 ) );
+update_option( 'digitalisimo_subscriptions_ready', '9.4.2' );
+$moved = Modules::subscriptions_paypal_to_manual();
+digi_check( 2 === $moved && 'true' === $GLOBALS['t']['post_meta'][7]['_requires_manual_renewal'] && 'true' === $GLOBALS['t']['post_meta'][8]['_requires_manual_renewal'] && false === get_option( 'digitalisimo_subscriptions_ready' ), 'La salida de «detenido»: confirmado que se cancelaron en PayPal, pasan a renovación manual sin editar la base, y los datos se vuelven a revisar.' );
+$GLOBALS['wpdb']->answers = array();
+
+/* ---------------------------------------------------------------- Revisión crítica 7 y 8: sin WooCommerce, WordPress */
+$sites( array( 'digitalisimo-store/digitalisimo-store.php' ) );
+digi_check( 'blocked' === Modules::state( 'subscriptions' ) && false !== strpos( Modules::reason( 'subscriptions' ), 'Requiere WooCommerce' ), 'Sin WooCommerce activo, Tienda se queda quieta (y WooCommerce se puede desactivar: no hay «Requires Plugins»).' );
+$sites( array( 'woocommerce/woocommerce.php', 'digitalisimo-store/digitalisimo-store.php' ) );
+$GLOBALS['wp_version'] = '6.9.1';
+digi_check( 'blocked' === Modules::state( 'subscriptions' ) && false !== strpos( Modules::reason( 'subscriptions' ), 'WordPress 7.0' ), 'Suscripciones necesita WordPress 7.0 (como el original); Tienda se instala desde 6.0.' );
+$GLOBALS['wp_version'] = '7.0.1';
+digi_check( 'on' === Modules::state( 'subscriptions' ), 'Con WordPress 7.0 o más, trabaja.' );
+unset( $GLOBALS['wp_version'] );
+
+/* ---------------------------------------------------------------- Revisión crítica 9: permisos */
+$GLOBALS['t']['caps'] = array( 'manage_woocommerce' => true );
+digi_check( ! Modules::can_toggle( 'subscriptions' ) && Modules::can_toggle( 'rules' ), 'Un gestor de tienda enciende reglas, pero no Suscripciones (es como activar un plugin).' );
+$GLOBALS['t']['caps'] = array( 'manage_woocommerce' => true, 'activate_plugins' => true );
+digi_check( Modules::can_toggle( 'subscriptions' ), 'Quien puede activar plugins, sí.' );
+$GLOBALS['t']['caps'] = array( 'manage_options' => true );
+digi_check( Modules::can_toggle( 'subscriptions' ), 'Y quien administra el sitio.' );
+
+/* ---------------------------------------------------------------- Revisión crítica 5: activar o desactivar Tienda en la red */
+$GLOBALS['t']['multisite'] = true;
+$GLOBALS['t']['blogs'] = array(
+	1 => array( 'blogname' => 'Principal', 'active_plugins' => array( 'woocommerce/woocommerce.php' ), Modules::OPTION => array( 'subscriptions' ) ),
+	2 => array( 'blogname' => 'Sucursal', 'active_plugins' => array( 'woocommerce/woocommerce.php' ), Modules::OPTION => array( 'subscriptions' ), 'woocommerce_subscriptions_is_active' => true ),
+	3 => array( 'blogname' => 'Sin módulo', 'active_plugins' => array( 'woocommerce/woocommerce.php' ), Modules::OPTION => array( 'rules' ) ),
+);
+Modules::plugin_deactivated( true );
+digi_check( 0 < (int) ( $GLOBALS['t']['blogs'][1]['digitalisimo_subscriptions_stopped_at'] ?? 0 ) && 0 < (int) ( $GLOBALS['t']['blogs'][2]['digitalisimo_subscriptions_stopped_at'] ?? 0 ) && ! isset( $GLOBALS['t']['blogs'][2]['woocommerce_subscriptions_is_active'] ) && ! isset( $GLOBALS['t']['blogs'][3]['digitalisimo_subscriptions_stopped_at'] ), 'Desactivada en toda la red, cada sitio con Suscripciones guarda la hora del apagado y deja de contarlo como activo.' );
+Modules::plugin_activated( true );
+digi_check( is_array( $GLOBALS['t']['blogs'][1]['digitalisimo_subscriptions_resume'] ?? null ) && is_array( $GLOBALS['t']['blogs'][2]['digitalisimo_subscriptions_resume'] ?? null ) && ! isset( $GLOBALS['t']['blogs'][3]['digitalisimo_subscriptions_resume'] ), 'Activada en toda la red, cada sitio con Suscripciones recibe su marca de puesta al día.' );
+digi_check( 0 < $GLOBALS['t']['blogs'][2]['digitalisimo_subscriptions_resume']['since'], 'Con la hora de su propio apagado.' );
+$GLOBALS['t']['multisite'] = false;
 digi_done( 'Convivencia del módulo Suscripciones' );
