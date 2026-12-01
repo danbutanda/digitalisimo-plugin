@@ -160,13 +160,16 @@ final class Digitalisimo_AI_Site_Wizard {
 	public static function rest_profile( $request ) {
 		$input = (array) $request->get_json_params();
 		$input = is_array( $input['profile'] ?? null ) ? $input['profile'] : $input;
-		Digitalisimo_AI_Site_Profile::save( $input );
-		// Ya publicado: lo que cambió de contacto pasa a SEO (sin pisar lo que se cambió allá a mano).
+		$old   = Digitalisimo_AI_Site_Profile::get();
+		$new   = Digitalisimo_AI_Site_Profile::save( $input );
+		$state = self::state();
+		// Ya publicado, «Guardar mis datos» deja al día el sitio (lo que no tiene cambios a mano) y SEO.
 		$build = Digitalisimo_AI_Site_Builder::get();
 		if ( ! empty( $build['published'] ) ) {
-			Digitalisimo_AI_Site_Profile::seo_sync( Digitalisimo_AI_Site_Profile::get(), (array) ( $build['texts'] ?? array() ) );
+			$state['notice'] = Digitalisimo_AI_Site_Builder::after_profile_change( $old, $new );
+			$state['build']  = Digitalisimo_AI_Site_Builder::summary();
 		}
-		return rest_ensure_response( self::state() );
+		return rest_ensure_response( $state );
 	}
 
 	/** Los colores del logo y hasta tres paletas con ellos (más las de base por tono). */
@@ -232,6 +235,7 @@ final class Digitalisimo_AI_Site_Wizard {
 						'fonts'    => array( 'type' => 'object', 'properties' => array( 'headings' => array( 'type' => 'string' ), 'body' => array( 'type' => 'string' ) ) ),
 						'texts'    => array( 'type' => 'object' ),
 						'profile'  => array( 'type' => 'object' ),
+						'overwrite' => array( 'type' => 'boolean', 'description' => 'Sólo si la persona pidió rehacer encima de sus cambios hechos a mano (lo confirma en pantalla).' ),
 					),
 					'additionalProperties' => false,
 				),
@@ -316,11 +320,11 @@ final class Digitalisimo_AI_Site_Wizard {
 		}
 		$input = is_array( $input ) ? $input : array();
 		$a     = Digitalisimo_AI_Site_Builder::affected( $input );
-		if ( $a['site'] ) {
+		if ( $a['site'] || ! empty( $input['overwrite'] ) ) {
 			return '';
 		}
 		foreach ( $a['ids'] as $id ) {
-			if ( ! Digitalisimo_AI_Assistant_Tools::own_draft( (int) $id, (array) $drafts ) ) {
+			if ( ! Digitalisimo_AI_Site_Builder::own_clean_draft( (int) $id ) ) {
 				// El encabezado ya publicado no se rehace para una página nueva: eso pasa al publicarla.
 				if ( 'add_page' === ( $input['action'] ?? '' ) && 'header' === get_post_meta( (int) $id, Digitalisimo_AI_Site_Builder::PAGE_META, true ) && 'draft' !== get_post_status( (int) $id ) ) {
 					continue;
@@ -336,23 +340,28 @@ final class Digitalisimo_AI_Site_Wizard {
 		$input = is_array( $input ) ? $input : array();
 		if ( self::PUBLISH === $name ) {
 			$build = Digitalisimo_AI_Site_Builder::summary();
+			$only  = array_map( 'intval', (array) ( $input['pages'] ?? array() ) );
 			$n     = count(
 				array_filter(
 					$build['pages'],
-					function ( $p ) {
-						return 'borrador' === $p['status'];
+					function ( $p ) use ( $only, $build ) {
+						return 'borrador' === $p['status'] && ( ! $only || in_array( (int) $p['id'], $only, true ) || ( empty( $build['published'] ) && 'inicio' === $p['key'] ) );
 					}
 				)
 			);
-			$what = empty( $build['published'] ) ? 'con tu encabezado, tu pie, tu menú, tus colores y tus datos para Google' : '';
-			return array( 'text' => 'Voy a publicar tu sitio: ' . $n . ( 1 === $n ? ' página' : ' páginas' ) . ( '' !== $what ? ', ' . $what : '' ) . '. Desde ese momento cualquiera lo puede ver.' );
+			$what = empty( $build['published'] ) ? ' con tu encabezado, tu pie y tu menú, y va a cambiar el nombre del sitio, su portada, su logo, sus colores y letras y tus datos para Google' : '';
+			return array( 'text' => 'Voy a publicar ' . $n . ( 1 === $n ? ' página' : ' páginas' ) . ' de tu sitio' . $what . '. Desde ese momento cualquiera lo puede ver.' );
 		}
 		if ( self::EDIT === $name ) {
 			$labels = array( 'colors' => 'cambiar los colores de tu sitio', 'fonts' => 'cambiar las tipografías de tu sitio', 'add_page' => 'agregar una página', 'text' => 'cambiar un texto', 'image' => 'cambiar una foto', 'rebuild' => 'rehacer una página', 'contact' => 'actualizar tus datos de contacto en tu sitio' );
 			$page   = (string) ( $input['page'] ?? '' );
 			$where  = isset( Digitalisimo_AI_Site_Profile::PAGES[ $page ] ) ? ' en «' . ( 'inicio' === $page ? 'Inicio' : Digitalisimo_AI_Site_Profile::PAGES[ $page ] ) . '»' : '';
-			$text   = 'Voy a ' . ( $labels[ $input['action'] ?? '' ] ?? 'corregir tu sitio' ) . $where . ', que ya está publicado';
-			return array( 'text' => $text . '. Lo que tenga cambios tuyos hechos a mano no se toca.' );
+			$a      = Digitalisimo_AI_Site_Builder::affected( $input );
+			$text   = 'Voy a ' . ( $labels[ $input['action'] ?? '' ] ?? 'corregir tu sitio' ) . $where;
+			if ( ! empty( $input['overwrite'] ) ) {
+				return array( 'text' => $text . ' encima de los cambios que hiciste a mano.' . ( $a['live'] ? ' Ya está publicado: el cambio se verá enseguida.' : '' ) );
+			}
+			return array( 'text' => $text . '.' . ( $a['live'] ? ' Ya está publicado: el cambio se verá enseguida.' : '' ) . ' Lo que tenga cambios tuyos hechos a mano no se toca.' );
 		}
 		return $card;
 	}

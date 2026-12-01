@@ -43,7 +43,9 @@ namespace {
 	function delete_option( $k ) { unset( $GLOBALS['options'][ $k ] ); return true; }
 	function wp_create_nav_menu( $name ) { $id = $GLOBALS['next_id']++; $GLOBALS['navmenus'][ $id ] = (object) array( 'term_id' => $id, 'name' => $name, 'slug' => sanitize_title( $name ) ); return $id; }
 	function wp_get_nav_menu_object( $m ) { foreach ( $GLOBALS['navmenus'] ?? array() as $o ) if ( $o->term_id === $m || $o->name === $m ) return $o; return false; }
-	function wp_update_nav_menu_item( $menu, $item, $data ) { $GLOBALS['menu_items'][ $menu ][] = (object) array( 'object_id' => (int) $data['menu-item-object-id'], 'title' => $data['menu-item-title'] ); return count( $GLOBALS['menu_items'][ $menu ] ); }
+	function wp_update_nav_menu_item( $menu, $item, $data ) { $id = wp_insert_post( array( 'post_type' => 'nav_menu_item', 'post_status' => 'publish', 'post_title' => $data['menu-item-title'] ) ); $GLOBALS['menu_items'][ $menu ][] = (object) array( 'ID' => $id, 'object_id' => (int) $data['menu-item-object-id'], 'title' => $data['menu-item-title'] ); return $id; }
+	function menu_ids( $menu ) { return array_values( array_map( function ( $i ) { return $i->object_id; }, array_filter( $GLOBALS['menu_items'][ $menu ] ?? array(), function ( $i ) { return isset( $GLOBALS['posts'][ $i->ID ] ); } ) ) ); }
+	function wp_trash_post( $id ) { $GLOBALS['posts'][ $id ]->post_status = 'trash'; return $GLOBALS['posts'][ $id ]; }
 	function is_singular() { return ! empty( $GLOBALS['singular'] ); }
 	function get_queried_object_id() { return (int) ( $GLOBALS['singular'] ?? 0 ); }
 	function get_current_blog_id() { return 1; }
@@ -152,7 +154,6 @@ namespace {
 		imagedestroy( $im );
 		$GLOBALS['files'][ $logo ] = $file;
 		$colors = $P::logo_colors( $logo );
-		@unlink( $file );
 		check( count( $colors ) >= 2, 'W2: el logo da al menos sus dos colores (' . implode( ',', $colors ) . ')' );
 		check( ! in_array( '#FFFFFF', $colors, true ), 'W2: el fondo blanco no cuenta como color de la marca' );
 		$near = function ( $hex, $want ) { $a = sscanf( $hex, '#%02x%02x%02x' ); $b = sscanf( $want, '#%02x%02x%02x' ); return abs( $a[0] - $b[0] ) + abs( $a[1] - $b[1] ) + abs( $a[2] - $b[2] ) < 30; };
@@ -165,6 +166,9 @@ namespace {
 			}
 		}
 		check( '#0A3D62' !== $palettes[0]['text'] || $P::contrast( $palettes[0]['text'], '#FFFFFF' ) >= 7, 'W2: el texto es legible sobre blanco' );
+		$withlogo = $P::save( array( 'colors' => array() ) );
+		check( $withlogo['colors'] && $near( $withlogo['colors']['primary'], '#0A3D62' ), 'W2 (I1): con logo y sin elegir, quedan guardados los colores del logo (no los de base del tono)' );
+		@unlink( $file );
 	} else {
 		echo "AVISO: sin GD, W2 no se prueba aquí.\n";
 	}
@@ -179,6 +183,11 @@ namespace {
 	$GLOBALS['options']['digitalisimo_ai_options'] = array();
 	check( false === $B::estimate( $P::get() )['available'], 'W3: sin IA conectada, se ofrece construir gratis' );
 	$GLOBALS['options']['digitalisimo_ai_options'] = $keep;
+	add_filter( 'digitalisimo_ai_assistant_model', function ( $m ) { return empty( $GLOBALS['unknown_model'] ) ? $m : array_merge( $m, array( 'model' => 'claude-haiku-9-9' ) ); } );
+	$GLOBALS['unknown_model'] = true;
+	$unk = $B::estimate( $P::get() );
+	$GLOBALS['unknown_model'] = false;
+	check( false === $unk['known'] && false === strpos( $unk['text'], 'centavo' ), 'W3 (I10): sin precio conocido no dice «menos de un centavo»: dice que no lo puede calcular (' . $unk['text'] . ')' );
 
 	/* ---------------- W4: construir sin IA ---------------- */
 	$GLOBALS['options']['elementor_active_kit'] = $kit = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => 'Kit' ) );
@@ -217,10 +226,22 @@ namespace {
 	check( false !== strpos( $hdata, '"widgetType":"image"' ) && false !== strpos( $hdata, '"id":' . $logo ) && false !== strpos( $hdata, '"widgetType":"nav-menu"' ), 'W4: el encabezado lleva el logo (siempre) y el menú' );
 	$fdata = (string) get_post_meta( $footer, '_elementor_data', true );
 	check( 'footer' === get_post_meta( $footer, '_elementor_template_type', true ) && false !== strpos( $fdata, 'tel:+528711234567' ) && false !== strpos( $fdata, 'mailto:hola@plomeriahidalgo.mx' ) && false !== strpos( $fdata, 'Lunes y martes' ) && false !== strpos( $fdata, 'facebook.com' ), 'W4: el pie lleva teléfono, correo, horario y redes' );
-	$items = array_map( function ( $i ) { return $i->object_id; }, $GLOBALS['menu_items'][ $r['menu'] ] ?? array() );
-	check( array_values( $r['pages'] ) === $items, 'W4: el menú lleva las páginas en orden' );
+	check( array_values( $r['pages'] ) === menu_ids( $r['menu'] ), 'W4: el menú lleva las páginas en orden' );
 	check( $before === array( $GLOBALS['options']['blogname'], $GLOBALS['options']['show_on_front'], $GLOBALS['theme_mods'] ?? array(), $GLOBALS['meta'][ $kit ], $GLOBALS['options']['digitalisimo_integrations_options'] ), 'W4: el nombre, la portada, el logo, el kit y SEO no cambian hasta publicar' );
 	check( 'publish' === get_post( $page0 )->post_status, 'W4: lo que ya había en el sitio no se toca' );
+
+	// I5: al volver a crear sin «Galería», su borrador limpio va a la papelera y sale del registro y del menú; una página
+	// con cambios a mano se queda, fuera del menú, y se dice.
+	$gal  = $r['pages']['galeria'];
+	$preg = $r['pages']['preguntas'];
+	$GLOBALS['posts'][ $preg ]->post_content .= ' (retocado a mano)';
+	$P::save( array( 'pages' => array( 'servicios', 'contacto' ) ) );
+	$s2 = $B::run_all( false );
+	$r2 = $B::get();
+	check( 'trash' === get_post( $gal )->post_status && ! isset( $r2['pages']['galeria'] ) && ! in_array( $gal, menu_ids( $r2['menu'] ), true ), 'W4 (I5): una página que salió del plan va a la papelera y sale del menú' );
+	check( 'draft' === get_post( $preg )->post_status && ! isset( $r2['pages']['preguntas'] ) && ! in_array( $preg, menu_ids( $r2['menu'] ), true ) && false !== strpos( implode( ' ', $s2['notes'] ), 'tiene cambios tuyos' ), 'W4 (I5): la que tiene cambios a mano se queda, fuera del menú, y se dice' );
+	check( $r['pages']['servicios'] === $r2['pages']['servicios'], 'W4: volver a crear reusa las páginas (sin duplicados)' );
+	$P::save( array( 'pages' => array( 'servicios', 'galeria', 'preguntas', 'contacto' ) ) );
 
 	/* ---------------- W5: con IA (modelo simulado) ---------------- */
 	$GLOBALS['reply'] = wp_json_encode(
@@ -320,6 +341,29 @@ namespace {
 	check( false !== strpos( (string) ( $out['note'] ?? '' ), 'cambios hechos a mano' ), 'W8: y se dice en llano' );
 	check( false !== strpos( get_post_meta( $r['footer'], '_elementor_data', true ), 'tel:+528719998877' ), 'W8: el pie lleva el teléfono nuevo' );
 
+	// C1: un cambio hecho a mano sólo en el editor de bloques (sin tocar los datos del constructor) también cuenta.
+	$GLOBALS['posts'][ $r['pages']['galeria'] ]->post_content .= '<p>Mi texto.</p>';
+	check( '' === $draft( array( 'action' => 'text', 'page' => 'galeria', 'field' => 'titulo', 'value' => 'Fotos' ) ), 'W8 (C1): un cambio a mano en el editor de bloques pide tarjeta' );
+	$W::ability_edit( array( 'action' => 'text', 'page' => 'galeria', 'field' => 'titulo', 'value' => 'Fotos' ) );
+	check( false !== strpos( get_post( $r['pages']['galeria'] )->post_content, 'Mi texto.' ), 'W8 (C1): y no se pisa' );
+	check( '' === $draft( array( 'action' => 'text', 'page' => 'galeria', 'field' => 'titulo', 'value' => 'Fotos', 'overwrite' => true ) ), 'W8 (I7): rehacer encima de lo hecho a mano siempre va a la tarjeta' );
+	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::EDIT ], array( 'action' => 'text', 'page' => 'galeria', 'overwrite' => true ), 'write' );
+	check( false !== strpos( $card['text'], 'encima de los cambios que hiciste a mano' ), 'W8 (I7): y la tarjeta lo dice' );
+	$W::ability_edit( array( 'action' => 'text', 'page' => 'galeria', 'field' => 'titulo', 'value' => 'Fotos', 'overwrite' => true ) );
+	check( false === strpos( get_post( $r['pages']['galeria'] )->post_content, 'Mi texto.' ) && false !== strpos( get_post( $r['pages']['galeria'] )->post_content, 'Fotos' ), 'W8 (I7): confirmado, sí se rehace encima' );
+	// I7: un texto que no pasa las reglas no se cuenta como cambio.
+	$snapHome = get_post_meta( $r['pages']['inicio'], '_elementor_data', true );
+	$out = $W::ability_edit( array( 'action' => 'text', 'page' => 'inicio', 'field' => 'boton', 'value' => 'Contáctanos' ) );
+	check( array( 'boton' ) === $out['rejected'] && false !== strpos( $out['note_rejected'], 'No cambié el botón' ) && $snapHome === get_post_meta( $r['pages']['inicio'], '_elementor_data', true ), 'W8 (I7): un botón que no dice «Quiero…» no se aplica y se dice' );
+	$out = $W::ability_edit( array( 'action' => 'text', 'page' => 'inicio', 'field' => 'intro', 'value' => 'Más de 10 años en Torreón.' ) );
+	check( array( 'intro' ) === $out['rejected'] && ! in_array( 'Inicio', $out['changed'], true ), 'W8 (I7): una cifra que no se puede comprobar no se aplica ni se cuenta como cambio' );
+	// I8: «agrega mi Instagram» no borra Facebook.
+	$W::ability_edit( array( 'action' => 'contact', 'profile' => array( 'social' => array( 'instagram' => 'https://instagram.com/plomeriahidalgo' ) ) ) );
+	check( array( 'facebook', 'instagram' ) === array_keys( $P::get()['social'] ), 'W8 (I8): las redes se combinan con las que ya había' );
+	// C2: el encabezado retocado a mano antes de publicar sigue siendo «con cambios a mano» después.
+	$hdata = get_post_meta( $r['header'], '_elementor_data', true );
+	update_post_meta( $r['header'], '_elementor_data', str_replace( '"size":160', '"size":120', $hdata ) );
+
 	/* ---------------- W9: el Asistente ---------------- */
 	$sys = Digitalisimo_AI_Assistant::system_prompt();
 	foreach ( array( '[Crear mi sitio paso a paso](URL)', 'digitalisimo-ia/site-edit', 'sin rehacer todo', 'action add_page con page precios', 'sólo cuando ella lo pida' ) as $piece ) {
@@ -333,8 +377,24 @@ namespace {
 
 	/* ---------------- W7: publicar todo ---------------- */
 	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::PUBLISH ], array(), 'write' );
-	check( 0 === strpos( $card['text'], 'Voy a publicar tu sitio: 6 páginas' ) && false === $card['ack'], 'W7: la tarjeta de publicar en una frase llana' );
+	check( 0 === strpos( $card['text'], 'Voy a publicar 6 páginas de tu sitio con tu encabezado' ) && false !== strpos( $card['text'], 'el nombre del sitio, su portada, su logo' ) && false === $card['ack'], 'W7: la tarjeta de publicar dice en llano todo lo que cambia (' . $card['text'] . ')' );
+	$GLOBALS['theme_mods']['nav_menu_locations'] = array( 'menu-2' => 77 ); // Un menú del pie que ya existía.
+	$GLOBALS['meta'][ $kit ]['_elementor_page_settings']['system_typography'] = array( array( '_id' => 'primary', 'title' => 'Primary', 'typography_font_size' => array( 'unit' => 'px', 'size' => 44 ) ) );
+	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::PUBLISH ], array( 'pages' => array( $r['pages']['servicios'] ) ), 'write' );
+	check( 0 === strpos( $card['text'], 'Voy a publicar 2 páginas' ), 'W7 (I4): la tarjeta cuenta las páginas pedidas (y la portada, la primera vez)' );
+	$pub = $W::ability_publish( array( 'pages' => array( $r['pages']['servicios'] ) ) );
+	check( 'publish' === get_post( $r['pages']['inicio'] )->post_status && 'publish' === get_post( $r['pages']['servicios'] )->post_status && 'draft' === get_post( $r['pages']['contacto'] )->post_status, 'W7 (I4): publicar algunas páginas la primera vez publica también la portada' );
+	check( ! in_array( $r['pages']['contacto'], menu_ids( $r['menu'] ), true ) && in_array( $r['pages']['servicios'], menu_ids( $r['menu'] ), true ), 'W7 (I4): en vivo, el menú no enlaza borradores' );
+	check( 'edited' === ( $B::rebuildable( $r['header'] ) ? 'clean' : 'edited' ), 'W7 (C2): publicar no vuelve «del asistente» el encabezado retocado a mano' );
+	// Como WordPress: los elementos de menú borrados ya no salen en wp_get_nav_menu_items().
+	foreach ( $GLOBALS['menu_items'] as $m => $list ) {
+		$GLOBALS['menu_items'][ $m ] = array_values( array_filter( $list, function ( $i ) { return isset( $GLOBALS['posts'][ $i->ID ] ); } ) );
+	}
+	$GLOBALS['meta'][ $kit ]['_elementor_page_settings']['system_colors'][0]['color'] = '#ABCDEF'; // La persona lo cambia en el kit.
 	$pub = $W::ability_publish( array() );
+	check( '#ABCDEF' === $GLOBALS['meta'][ $kit ]['_elementor_page_settings']['system_colors'][0]['color'], 'W7 (I2): publicar más páginas después no vuelve a escribir el kit' );
+	$GLOBALS['meta'][ $kit ]['_elementor_page_settings']['system_colors'][0]['color'] = $P::palette( $P::get() )['primary'];
+	check( in_array( $r['pages']['contacto'], menu_ids( $r['menu'] ), true ), 'W7 (I4): al publicarla, la página entra al menú' );
 	$r   = $B::get();
 	check( ! is_wp_error( $pub ) && 'published' === $r['status'] && $r['published'] > 0, 'W7: queda publicado' );
 	foreach ( $r['pages'] as $key => $id ) {
@@ -343,11 +403,11 @@ namespace {
 	check( 'publish' === get_post( $r['header'] )->post_status && 'publish' === get_post( $r['footer'] )->post_status, 'W7: el encabezado y el pie publicados' );
 	check( 'Plomería Hidalgo' === $GLOBALS['options']['blogname'] && 'Plomería y servicios del hogar en Torreón' === $GLOBALS['options']['blogdescription'], 'W7: el nombre y el lema del sitio' );
 	check( 'page' === $GLOBALS['options']['show_on_front'] && $r['pages']['inicio'] === $GLOBALS['options']['page_on_front'], 'W7: Inicio es la portada' );
-	check( $logo === $GLOBALS['theme_mods']['custom_logo'] && array( 'menu-1' => $r['menu'], 'menu-2' => $r['menu'] ) === $GLOBALS['theme_mods']['nav_menu_locations'], 'W7: el logo del tema y el menú en sus ubicaciones' );
+	check( $logo === $GLOBALS['theme_mods']['custom_logo'] && $r['menu'] === $GLOBALS['theme_mods']['nav_menu_locations']['menu-1'] && 77 === $GLOBALS['theme_mods']['nav_menu_locations']['menu-2'], 'W7 (I3): el logo del tema y el menú en la ubicación principal; el menú del pie que ya había se queda' );
 	check( $logo === $GLOBALS['options']['site_icon'], 'W7: un logo cuadrado grande también es el icono del sitio' );
 	$ks = $GLOBALS['meta'][ $kit ]['_elementor_page_settings'];
 	check( array( 'primary', 'secondary', 'text', 'accent' ) === array_column( $ks['system_colors'], '_id' ) && $P::palette( $P::get() )['primary'] === $ks['system_colors'][0]['color'], 'W7: los colores en el kit global' );
-	check( 'Poppins' === $ks['system_typography'][0]['typography_font_family'], 'W7: las tipografías en el kit global' );
+	check( 'Poppins' === $ks['system_typography'][0]['typography_font_family'] && 44 === $ks['system_typography'][0]['typography_font_size']['size'], 'W7 (I2): las tipografías en el kit global, sin perder el tamaño que ya tenía' );
 	$seo = $GLOBALS['options']['digitalisimo_integrations_options'];
 	check( 'Plomería Hidalgo' === $seo['seo_organization_name'] && 'Plumber' === $seo['seo_local_type'] && 'Torreón' === $seo['seo_local_city'] && '+52' === $seo['seo_local_phone_cc'] && 1 === $seo['seo_local_enabled'], 'W7: SEO recibe el nombre y el negocio local (NAP)' );
 	check( 'seo@otro.mx' === $seo['seo_organization_email'], 'W7: lo que la persona ya tenía en SEO no se pisa' );
@@ -359,13 +419,23 @@ namespace {
 	$P::seo_sync( $P::save( array( 'city' => 'Lerdo' ) ) );
 	check( 'Gómez Palacio' === $GLOBALS['options']['digitalisimo_integrations_options']['seo_local_city'], 'W7: un cambio hecho en SEO a mano se respeta' );
 	$P::save( array( 'city' => 'Torreón' ) );
+	$GLOBALS['options']['digitalisimo_integrations_options']['seo_local_enabled'] = 0; // La persona apaga el negocio local.
+	$P::seo_sync( $P::get() );
+	check( 0 === $GLOBALS['options']['digitalisimo_integrations_options']['seo_local_enabled'], 'W7 (I12): lo que la persona apagó en SEO no se vuelve a encender' );
+	$P::seo_sync( $P::save( array( 'email' => '', 'phone' => '' ) ) );
+	check( '' === $GLOBALS['options']['digitalisimo_integrations_options']['seo_local_phone'], 'W7 (I12): un dato que se quitó del perfil también se quita de lo que puso el asistente' );
+	$P::save( array( 'email' => 'hola@plomeriahidalgo.mx', 'phone' => '8719998877' ) );
+	// C2: el encabezado retocado a mano no se pisa al cambiar el contacto ya publicado.
+	$hbefore = get_post_meta( $r['header'], '_elementor_data', true );
+	$W::ability_edit( array( 'action' => 'contact', 'profile' => array( 'phone' => '8710001122' ) ) );
+	check( $hbefore === get_post_meta( $r['header'], '_elementor_data', true ), 'W8 (C2): el encabezado con cambios a mano sigue igual tras publicar y cambiar el contacto' );
 
 	/* ---------------- W8 (ya publicado): con tarjeta ---------------- */
 	check( '' === $draft( array( 'action' => 'colors', 'colors' => array( 'primary' => '#123456' ) ) ), 'W8: ya publicado, «cambia el color» pide tarjeta' );
 	check( '' === $draft( array( 'action' => 'text', 'page' => 'inicio', 'field' => 'titulo', 'value' => 'X' ) ), 'W8: un texto de una página publicada pide tarjeta' );
 	check( 'create' === $draft( array( 'action' => 'add_page', 'page' => 'citas' ) ), 'W8: una página nueva sigue siendo un borrador nuevo' );
 	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::EDIT ], array( 'action' => 'colors', 'colors' => array( 'primary' => '#123456' ) ), 'write' );
-	check( 0 === strpos( $card['text'], 'Voy a cambiar los colores de tu sitio, que ya está publicado' ), 'W8: la tarjeta en llano' );
+	check( 0 === strpos( $card['text'], 'Voy a cambiar los colores de tu sitio. Ya está publicado: el cambio se verá enseguida.' ), 'W8: la tarjeta en llano (' . $card['text'] . ')' );
 	$W::ability_edit( array( 'action' => 'colors', 'colors' => array( 'primary' => '#123456' ) ) );
 	check( '#123456' === $GLOBALS['meta'][ $kit ]['_elementor_page_settings']['system_colors'][0]['color'], 'W8: confirmado, el color cambia en el kit' );
 	check( is_wp_error( $B::start( false ) ), 'W8: un sitio publicado no se vuelve a construir encima (se corrige con el Asistente)' );

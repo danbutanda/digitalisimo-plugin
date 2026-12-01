@@ -361,7 +361,7 @@ final class Digitalisimo_AI_Site_Layout {
 		'instagram'       => 'fab fa-instagram',
 		'tiktok'          => 'fab fa-tiktok',
 		'youtube'         => 'fab fa-youtube',
-		'x'               => 'fab fa-x-twitter',
+		'x'               => 'fab fa-twitter',
 		'linkedin'        => 'fab fa-linkedin-in',
 		'google_business' => 'fab fa-google',
 	);
@@ -561,7 +561,13 @@ final class Digitalisimo_AI_Site_Layout {
 		if ( 'containers' === $this->variant ) {
 			if ( $row ) {
 				// La cabecera: logo, menú y botón en una fila.
-				$s += array( 'content_width' => 'boxed', 'flex_direction' => 'row', 'flex_align_items' => 'center', 'flex_justify_content' => 'space-between', 'flex_wrap' => 'nowrap' );
+				$s += array( 'content_width' => 'boxed', 'flex_direction' => 'row', 'flex_align_items' => 'center', 'flex_justify_content' => 'space-between', 'flex_wrap' => 'nowrap', 'flex_wrap_mobile' => 'wrap' );
+				// En el teléfono: logo y menú (hamburguesa); el botón del encabezado se oculta (va en la portada).
+				foreach ( $columns[0] as $i => $w ) {
+					if ( 'button' === ( $w['widgetType'] ?? '' ) ) {
+						$columns[0][ $i ]['settings']['hide_mobile'] = 'hidden-mobile';
+					}
+				}
 				return array( 'id' => $this->id(), 'elType' => 'container', 'settings' => $s, 'elements' => $columns[0], 'isInner' => false );
 			}
 			if ( 1 === $count ) {

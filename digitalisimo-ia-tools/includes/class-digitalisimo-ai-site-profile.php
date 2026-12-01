@@ -68,7 +68,7 @@ final class Digitalisimo_AI_Site_Profile {
 		'ES' => array( 'España', '+34', 'EUR' ),
 		'GT' => array( 'Guatemala', '+502', 'GTQ' ),
 		'EC' => array( 'Ecuador', '+593', 'USD' ),
-		'DO' => array( 'República Dominicana', '+1809', 'DOP' ),
+		'DO' => array( 'República Dominicana', '+1', 'DOP' ),
 		'CR' => array( 'Costa Rica', '+506', 'CRC' ),
 	);
 
@@ -155,6 +155,14 @@ final class Digitalisimo_AI_Site_Profile {
 	public static function save( array $input ) {
 		$profile            = self::sanitize( array_merge( self::get(), $input ) );
 		$profile['updated'] = time();
+		// Con logo y sin colores elegidos, los colores del logo (regla «colores sólo de la paleta de la marca»), no los
+		// de base del tono.
+		if ( $profile['logo'] && ! $profile['colors'] ) {
+			$palettes = self::palettes_from( self::logo_colors( $profile['logo'] ) );
+			if ( $palettes ) {
+				$profile['colors'] = array_intersect_key( $palettes[0], array_flip( array( 'primary', 'secondary', 'accent', 'text' ) ) );
+			}
+		}
 		update_option( self::OPTION, $profile, false );
 		do_action( 'digitalisimo_ai_site_profile_saved', $profile );
 		return $profile;
@@ -665,14 +673,17 @@ final class Digitalisimo_AI_Site_Profile {
 			'seo_local_schedule'     => $p['hours'],
 		);
 		$changed = array();
+		$defaults = array( 'seo_local_enabled' => 0, 'seo_local_type' => 'LocalBusiness', 'seo_local_country' => 'MX' );
 		foreach ( $want as $key => $value ) {
-			$empty = $value === '' || $value === array() || 0 === $value;
-			if ( $empty ) {
-				continue;
+			$empty = '' === $value || array() === $value || 0 === $value;
+			$now   = $current[ $key ] ?? '';
+			$ours  = array_key_exists( $key, $written ) && md5( wp_json_encode( $now ) ) === $written[ $key ];
+			// «Libre»: vacío, o con el valor de fábrica de SEO mientras este asistente nunca lo escribió (si la persona apagó
+			// el negocio local o eligió el tipo a mano después, ya no es libre: no se vuelve a encender).
+			$free = ( '' === $now || array() === $now || null === $now || ( array_key_exists( $key, $defaults ) && $defaults[ $key ] === $now ) ) && ! array_key_exists( $key, $written );
+			if ( $empty && ! $ours ) {
+				continue; // Lo vacío sólo borra lo que puso este asistente (p. ej. un teléfono que se quitó del perfil).
 			}
-			$now  = $current[ $key ] ?? '';
-			$ours = array_key_exists( $key, $written ) && md5( wp_json_encode( $now ) ) === $written[ $key ];
-			$free = '' === $now || array() === $now || null === $now || ( 'seo_local_enabled' === $key && ! $now ) || ( 'seo_local_type' === $key && 'LocalBusiness' === $now ) || ( 'seo_local_country' === $key && 'MX' === $now && ! array_key_exists( $key, $written ) );
 			if ( ( $free || $ours ) && $now !== $value ) {
 				$current[ $key ] = $value;
 				$changed[]       = $key;

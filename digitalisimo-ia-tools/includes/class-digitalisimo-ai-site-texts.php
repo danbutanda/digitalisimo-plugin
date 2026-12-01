@@ -219,7 +219,7 @@ final class Digitalisimo_AI_Site_Texts {
 	 * Los textos de base: frases hechas con los datos reales (nombre, giro, ciudad, lo que ofrece, contacto, horario).
 	 * Nada inventado: lo que no hay no se menciona.
 	 */
-	public static function fallback( array $p ) {
+	public static function fallback( array $p, ?array $extra = null ) {
 		$name   = (string) $p['name'];
 		$giro   = Digitalisimo_AI_Site_Profile::giro_label( $p );
 		$city   = (string) $p['city'];
@@ -309,6 +309,8 @@ final class Digitalisimo_AI_Site_Texts {
 			'seo'       => array(),
 		);
 		$pages = Digitalisimo_AI_Site_Profile::pages( $p );
+		// Una página que se agrega después (también en una página de venta, que sólo tiene Inicio) trae sus textos.
+		$pages = array_values( array_unique( array_merge( $pages, (array) $extra ) ) );
 		foreach ( array_keys( $texts ) as $key ) {
 			if ( 'seo' !== $key && ! in_array( $key, $pages, true ) ) {
 				unset( $texts[ $key ] );
@@ -346,7 +348,7 @@ final class Digitalisimo_AI_Site_Texts {
 			if ( '' !== $p['email'] ) {
 				$ways[] = 'por correo a ' . $p['email'];
 			}
-			$out[] = array( 'pregunta' => '¿Cómo los contacto?', 'respuesta' => 'Puedes escribirnos o llamarnos ' . self::join( $ways ) . '.' );
+			$out[] = array( 'pregunta' => '¿Cómo me comunico?', 'respuesta' => 'Puedes escribirnos o llamarnos ' . self::join( $ways ) . '.' );
 		}
 		if ( $p['offers'] ) {
 			$out[] = array( 'pregunta' => '¿Qué ofrecen?', 'respuesta' => self::join( $p['offers'] ) . '.' );

@@ -138,7 +138,7 @@ await click('Lunes a viernes, 9 a 6, y sábado, 9 a 2');
 await click('Siguiente');
 const hours = calls.filter((c) => 'profile' === c.path).pop().body.profile.hours;
 ok('open' === hours.mon.state && '18:00' === hours.fri.to && '14:00' === hours.sat.to && 'closed' === hours.sun.state, 'U3: el horario elegido con un clic va en el formato de SEO');
-ok(/Subir o elegir tu logo/.test(text(tree)) && /Va siempre en el encabezado/.test(text(tree)), 'U3: el logo, que siempre va en el encabezado');
+ok(/Elegir o subir el logo/.test(text(tree)) && /Va siempre en el encabezado/.test(text(tree)), 'U3: el logo, que siempre va en el encabezado');
 await click(/Sugerida \(profesional/);
 await click('Siguiente');
 ok('#0F3D5C' === calls.filter((c) => 'profile' === c.path).pop().body.profile.colors.primary, 'U3: la paleta elegida se guarda');

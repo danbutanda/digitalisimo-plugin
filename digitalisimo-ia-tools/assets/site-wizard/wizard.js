@@ -196,12 +196,21 @@
 				return;
 			}
 			setLoading( true );
-			api( 'palettes', { logo: p.logo } ).then( ( r ) => setFromLogo( r.palettes || [] ) ).catch( () => setFromLogo( [] ) ).then( () => setLoading( false ) );
+			api( 'palettes', { logo: p.logo } ).then( ( r ) => {
+				const list = r.palettes || [];
+				setFromLogo( list );
+				// Sin colores elegidos, los del logo quedan elegidos de verdad (no sólo marcados en pantalla).
+				if ( list[ 0 ] && ( ! p.colors || ! p.colors.primary ) ) {
+					set( { colors: { primary: list[ 0 ].primary, secondary: list[ 0 ].secondary, accent: list[ 0 ].accent, text: list[ 0 ].text } } );
+				}
+			} ).catch( () => setFromLogo( [] ) ).then( () => setLoading( false ) );
 		}, [ p.logo ] );
 		const tonePalettes = Object.keys( s.palettes ).map( ( tone ) => ( { name: 'Sugerida (' + ( s.tones[ tone ] || tone ).toLowerCase() + ')', primary: s.palettes[ tone ][ 0 ], secondary: s.palettes[ tone ][ 1 ], accent: s.palettes[ tone ][ 2 ], text: s.palettes[ tone ][ 3 ] } ) );
 		const all = fromLogo.length ? fromLogo : tonePalettes;
-		const current = Object.assign( {}, all[ 0 ] || {}, p.colors || {} );
-		const same = ( a ) => [ 'primary', 'secondary', 'accent', 'text' ].every( ( r ) => ( a[ r ] || '' ).toUpperCase() === ( current[ r ] || '' ).toUpperCase() );
+		const chosen = p.colors && ! Array.isArray( p.colors ) ? p.colors : {};
+		const current = Object.assign( {}, all[ 0 ] || {}, chosen );
+		// Marcada sólo la paleta que de verdad está guardada.
+		const same = ( a ) => !! chosen.primary && [ 'primary', 'secondary', 'accent', 'text' ].every( ( r ) => ( a[ r ] || '' ).toUpperCase() === ( chosen[ r ] || '' ).toUpperCase() );
 		const fonts = s.fonts;
 		const fontsNow = Object.assign( { headings: ( fonts[ p.tone || 'cercano' ] || fonts.cercano )[ 0 ], body: ( fonts[ p.tone || 'cercano' ] || fonts.cercano )[ 1 ] }, p.fonts || {} );
 		return h( 'div', { className: 'dsw-step' },
@@ -209,7 +218,7 @@
 				h( 'span', { className: 'dsw-label' }, 'Tu logo' ),
 				h( 'div', { className: 'dsw-logo-row' },
 					logo ? h( Thumb, Object.assign( {}, logo, { onRemove: () => set( { logo: 0, colors: {} } ) } ) ) : null,
-					h( 'button', { type: 'button', className: 'dsw-button dsw-secondary', onClick: () => pickMedia( false, ( list ) => { if ( list[ 0 ] ) { addImages( list ); set( { logo: list[ 0 ].id, colors: {} } ); } } ) }, logo ? 'Cambiar el logo' : 'Subir o elegir tu logo' ) ),
+					h( 'button', { type: 'button', className: 'dsw-button dsw-secondary', onClick: () => pickMedia( false, ( list ) => { if ( list[ 0 ] ) { addImages( list ); set( { logo: list[ 0 ].id, colors: {} } ); } } ) }, logo ? 'Cambiar el logo' : 'Elegir o subir el logo' ) ),
 				h( 'p', { className: 'dsw-help' }, 'Va siempre en el encabezado de tu sitio. Con tu logo, te proponemos colores sacados de él.' ) ),
 			h( 'fieldset', { className: 'dsw-field' },
 				h( 'legend', null, loading ? 'Buscando los colores de tu logo…' : ( fromLogo.length ? 'Colores de tu logo' : 'Colores' ) ),
@@ -261,7 +270,7 @@
 			h( 'ul', { className: 'dsw-plan' }, ( s.plan || [] ).map( ( k ) => h( 'li', { key: k }, s.pages[ k ] ) ) ),
 			est.available ? h( 'div', { className: 'dsw-option' },
 				h( 'strong', null, 'Con textos escritos por la IA para tu negocio' ),
-				h( 'span', null, 'Cuesta ' + est.text + ' (una sola consulta a la IA de DIGITALÍSIMO).' ),
+				h( 'span', null, false === est.known ? 'Es una sola consulta a la IA de DIGITALÍSIMO, pero ahora no puedo calcular cuánto cuesta.' : 'Cuesta ' + est.text + ' (una sola consulta a la IA de DIGITALÍSIMO).' ),
 				h( 'button', { type: 'button', className: 'dsw-button dsw-primary', disabled: busy, onClick: () => onBuild( true ) }, 'Crear mi sitio con IA' ) ) : null,
 			h( 'div', { className: 'dsw-option' },
 				h( 'strong', null, est.available ? 'Sin IA' : 'Con textos hechos con tus datos' ),
@@ -310,6 +319,7 @@
 		const [ error, setError ] = useState( '' );
 		const [ busy, setBusy ] = useState( false );
 		const [ view, setView ] = useState( 'steps' );
+		const [ notice, setNotice ] = useState( '' );
 		const head = useRef( null );
 
 		const load = ( data ) => {
@@ -409,12 +419,13 @@
 					h( 'h1', { tabIndex: -1, ref: head }, title ) ) ),
 			'steps' === view ? h( 'ol', { className: 'dsw-steps', 'aria-label': 'Pasos' }, STEPS.map( ( name, i ) => h( 'li', { key: name, className: i === step ? 'is-current' : ( i < step ? 'is-done' : '' ), 'aria-current': i === step ? 'step' : undefined }, h( 'span', { className: 'dsw-step-num' }, i + 1 ), h( 'span', { className: 'dsw-step-name' }, name ) ) ) ) : null,
 			error ? h( 'p', { className: 'dsw-error', role: 'alert' }, error ) : null,
+			notice && 'done' === view ? h( 'p', { className: 'dsw-note', role: 'status' }, notice ) : null,
 			published && 'steps' === view ? h( 'p', { className: 'dsw-note' }, 'Tu sitio ya está publicado: aquí guardas tus datos (también para Google). Para cambiar las páginas, pídeselo al Asistente.' ) : null,
 			body,
 			'steps' === view ? h( 'nav', { className: 'dsw-nav' },
 				step > 0 ? h( 'button', { type: 'button', className: 'dsw-button dsw-ghost', onClick: back }, 'Atrás' ) : h( 'span' ),
 				step < STEPS.length - 1 ? h( 'button', { type: 'button', className: 'dsw-button dsw-primary', disabled: busy, onClick: next }, step === 0 && ! published ? 'Empezar' : 'Siguiente' )
-					: ( published ? h( 'button', { type: 'button', className: 'dsw-button dsw-primary', disabled: busy, onClick: () => { setBusy( true ); save().then( () => setView( 'done' ) ).catch( ( e ) => setError( e.message ) ).then( () => setBusy( false ) ); } }, 'Guardar mis datos' ) : h( 'span' ) ) ) : null );
+					: ( published ? h( 'button', { type: 'button', className: 'dsw-button dsw-primary', disabled: busy, onClick: () => { setBusy( true ); save().then( ( data ) => { setNotice( data && data.notice ? data.notice : '' ); setView( 'done' ); } ).catch( ( e ) => setError( e.message ) ).then( () => setBusy( false ) ); } }, 'Guardar mis datos' ) : h( 'span' ) ) ) : null );
 	}
 
 	if ( wpEl.createRoot ) {
