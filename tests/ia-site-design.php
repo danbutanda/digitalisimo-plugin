@@ -683,5 +683,10 @@ namespace {
 	$card = Digitalisimo_AI_Site_Wizard::card( array(), Digitalisimo_AI_Site_Wizard::EDIT, array( 'action' => 'text', 'page' => 'nosotros', 'field' => 'titulo', 'value' => 'x' ) );
 	check( false !== strpos( $card['text'], 'Sobre mí' ), 'D16 (N6): la tarjeta del Asistente también dice «Sobre mí» (' . $card['text'] . ')' );
 
+	// Esencial con muchas fotos: ninguna se queda fuera (la galería de Inicio entra aunque sea la quinta sección).
+	$r    = $build( array_merge( $base, array( 'nivel' => 'esencial', 'pages' => array(), 'images' => $fotos ) ) );
+	$used = $site_photos( $r );
+	check( array() === array_values( array_diff( $fotos, $used ) ) && count( $used ) === count( array_unique( $used ) ), 'D16: «Esencial» con 7 fotos las usa todas sin repetir (sin usar: ' . implode( ',', array_diff( $fotos, $used ) ) . ')' );
+
 	echo "OK: {$checks} comprobaciones del diseño de «Crear mi sitio»\n";
 }
