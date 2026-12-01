@@ -220,8 +220,8 @@ class Digitalisimo_Integrations_Redirections {
 	 * Destino final de una coincidencia; con regex admite referencias $1…$99 al origen. El destino se arma con las capturas
 	 * y, como en Rank Math, conserva lo que sigue a la coincidencia («producto-(\d+)» → /p/$1 lleva /producto-12/ficha a
 	 * /p/12/ficha); lo que la precede ya no (preg_replace sobre la URI lo arrastraba: con «blog/(.*)», GET
-	 * /https://otro.test/blog/x terminaba en https://otro.test//noticias/x). Las importadas de Yoast sólo sustituyen
-	 * capturas, como Yoast. El dominio lo fija la regla: una captura sólo puede poner un subdominio de ese dominio
+	 * /https://otro.test/blog/x terminaba en https://otro.test//noticias/x). Las importadas de Yoast y de SEOPress sólo
+	 * sustituyen capturas, como ellos. El dominio lo fija la regla: una captura sólo puede poner un subdominio de ese dominio
 	 * («https://$1.sitio.test/»). '' si no se puede armar (no se redirige).
 	 */
 	public static function destination( array $match ) {
@@ -230,7 +230,7 @@ class Digitalisimo_Integrations_Redirections {
 		$uri = (string) $match['uri'];
 		if ( 1 !== @preg_match( self::regex( $match['source']['pattern'], 'case' === ( $match['source']['ignore'] ?? '' ) ), $uri, $groups, PREG_OFFSET_CAPTURE ) ) return ''; // phpcs:ignore WordPress.PHP.NoSilencedErrors
 		$out = (string) preg_replace_callback( '/\$(\d{1,2})/', function( $m ) use ( $groups ) { return isset( $groups[ (int) $m[1] ] ) && $groups[ (int) $m[1] ][1] >= 0 ? (string) $groups[ (int) $m[1] ][0] : ''; }, $to );
-		if ( 'yoast' !== ( $match['rule']['o'] ?? '' ) ) $out .= (string) substr( $uri, $groups[0][1] + strlen( $groups[0][0] ) );
+		if ( ! in_array( $match['rule']['o'] ?? '', array( 'yoast', 'seopress' ), true ) ) $out .= (string) substr( $uri, $groups[0][1] + strlen( $groups[0][0] ) );
 		if ( preg_match( '#^https?://#i', $to ) ) {
 			// La autoridad se lee a mano: parse_url() y el navegador no la leen igual con «\» o «@» (el navegador toma «\»
 			// por «/»: «https://otro.test\.sitio.test/» iba a otro.test). Sólo letras, dígitos, «.», «-», UTF-8 y un puerto.
@@ -945,7 +945,7 @@ class Digitalisimo_Integrations_Redirections {
 		wp_nonce_field( 'digitalisimo_seo_redirect_import' );
 		echo '<label>Importar CSV <input type="file" name="digitalisimo_redirect_csv" accept=".csv,text/csv" required></label> <button class="button">Importar</button><p class="description">Columnas: id, source, matching, destination, type, category, status, ignore, starts, ends (fechas en GMT). Acepta el CSV exportado por Rank Math. Un origen exacto que ya existe no se duplica.</p></form>';
 		if ( ! $rows ) { echo '<p class="description">' . ( '' !== $search ? 'Ninguna redirección coincide con la búsqueda.' : 'Aún no hay redirecciones en este sitio.' ) . '</p>'; return; }
-		$origins = array( 'manual' => 'Manual', 'slug' => 'Cambio de enlace', 'rankmath' => 'Importada', '404' => 'Desde 404', 'csv' => 'Desde CSV', 'ability' => 'Agente de IA' );
+		$origins = array( 'manual' => 'Manual', 'slug' => 'Cambio de enlace', 'rankmath' => 'Importada', 'yoast' => 'Importada', 'seopress' => 'Importada', '404' => 'Desde 404', 'csv' => 'Desde CSV', 'ability' => 'Agente de IA' );
 		echo '<table class="widefat striped"><thead><tr><th>Origen</th><th>Destino</th><th>Respuesta</th><th>Estado</th><th>Visitas</th><th>Último acceso</th><th>Acciones</th></tr></thead><tbody>';
 		foreach ( $rows as $row ) {
 			$sources = json_decode( (string) $row['sources'], true ) ?: array();

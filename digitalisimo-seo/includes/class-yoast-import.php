@@ -87,7 +87,7 @@ class Digitalisimo_Integrations_Yoast_Import {
 			'option_inherited'     => 'Ajustes que este sitio hereda de la red: se conservó el de la red.',
 			'tax_noindex'          => 'Taxonomías o archivos de tipo que Yoast ocultaba de Google: DIGITALÍSIMO SEO no tiene ese ajuste; marca noindex en cada categoría o etiqueta que deba seguir oculta.',
 			'social_vars'          => 'Títulos o descripciones sociales con variables: no se importan (DIGITALÍSIMO usa el título y la descripción SEO).',
-			'stale_skipped'        => 'Contenidos con datos de Rank Math y Yoast desactivado: sus robots y su canonical de Yoast pueden ser viejos y no se importaron.',
+			'stale_skipped'        => 'Contenidos con datos de otro plugin SEO (Rank Math o SEOPress) y Yoast desactivado: sus robots y su canonical de Yoast pueden ser viejos y no se importaron.',
 			'redirect_regex_review'=> 'Redirecciones con una expresión regular que no se pudo traducir con certeza: se importaron inactivas; revísalas en SEO → Redirecciones antes de activarlas.',
 			'redirect_post_review' => 'Contenidos con una redirección propia de Yoast (función antigua): se importó inactiva; actívala en SEO → Redirecciones si sigue vigente.',
 			'redirect_external'    => 'Contenidos con una redirección de Yoast a otro dominio: no se importa (Yoast tampoco la seguía).',
@@ -106,11 +106,22 @@ class Digitalisimo_Integrations_Yoast_Import {
 	 * @return array{0:string,1:string[]} Texto traducido y variables quitadas por no tener equivalente.
 	 */
 	public static function translate_template( $template ) {
+		return self::translate_with( $template, self::VARIABLES, 'cf_' );
+	}
+
+	/**
+	 * Traduce una plantilla con variables `%%x%%` (Yoast, SEOPress) con el mapa de variables de su plugin; `%%<prefijo>campo%%`
+	 * es un campo personalizado. Lo comparten los importadores.
+	 *
+	 * @return array{0:string,1:string[]} Texto traducido y variables quitadas por no tener equivalente.
+	 */
+	public static function translate_with( $template, array $variables, $custom_field_prefix ) {
 		$unknown = array();
-		$text    = preg_replace_callback( '/%%([a-z0-9_-]+)%%/i', function( $m ) use ( &$unknown ) {
+		$prefix  = (string) $custom_field_prefix;
+		$text    = preg_replace_callback( '/%%([a-z0-9_-]+)%%/i', function( $m ) use ( &$unknown, $variables, $prefix ) {
 			$name = strtolower( $m[1] );
-			if ( isset( self::VARIABLES[ $name ] ) ) return self::VARIABLES[ $name ];
-			if ( 0 === strpos( $name, 'cf_' ) && strlen( $m[1] ) > 3 ) return '%customfield(' . substr( $m[1], 3 ) . ')%';
+			if ( isset( $variables[ $name ] ) ) return $variables[ $name ];
+			if ( '' !== $prefix && 0 === strpos( $name, $prefix ) && strlen( $m[1] ) > strlen( $prefix ) ) return '%customfield(' . substr( $m[1], strlen( $prefix ) ) . ')%';
 			$unknown[ $name ] = true;
 			return '';
 		}, (string) $template );
@@ -525,7 +536,7 @@ class Digitalisimo_Integrations_Yoast_Import {
 	}
 
 	/**
-	 * Si la red debe encolar un sitio: con datos de Yoast, y Yoast activo o sin datos propios ni de Rank Math. Un residuo
+	 * Si la red debe encolar un sitio: con datos de Yoast, y Yoast activo o sin datos propios ni de otro plugin SEO. Un residuo
 	 * de Yoast en un sitio que ya pasó a otro plugin pisaría el estado vigente (pura).
 	 */
 	public static function should_queue( $any, $yoast_active, $own_data, $rankmath_data ) {
@@ -537,11 +548,11 @@ class Digitalisimo_Integrations_Yoast_Import {
 		return 'running' === ( $job['status'] ?? '' ) && (int) $now - (int) ( $job['tick'] ?? 0 ) > 5 * 60;
 	}
 
-	/** Si el sitio ya tiene metas propias con valor o datos de Rank Math. */
+	/** Si el sitio ya tiene metas propias con valor, o datos de otro plugin SEO (Rank Math o SEOPress). */
 	private static function site_data() {
 		global $wpdb;
 		$own = (bool) $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key LIKE %s AND meta_value <> '' LIMIT 1", $wpdb->esc_like( 'digitalisimo_seo_' ) . '%' ) );
-		$rm  = (bool) $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key LIKE %s LIMIT 1", $wpdb->esc_like( 'rank_math_' ) . '%' ) ) || (bool) get_option( 'rank-math-options-general' );
+		$rm  = (bool) $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key LIKE %s OR meta_key LIKE %s LIMIT 1", $wpdb->esc_like( 'rank_math_' ) . '%', $wpdb->esc_like( '_seopress_' ) . '%' ) ) || (bool) get_option( 'rank-math-options-general' ) || (bool) get_option( 'seopress_titles_option_name' );
 		return array( 'own' => $own, 'rankmath' => $rm );
 	}
 
@@ -614,7 +625,7 @@ class Digitalisimo_Integrations_Yoast_Import {
 	 *
 	 * La meta `DONE_META` guarda la huella de las metas de Yoast importadas: mientras no cambien, volver a importar no
 	 * rellena lo que el dueño vació (`skipped`); si cambiaron en Yoast, o con `force`, se importa de nuevo. Con Yoast
-	 * inactivo y datos de Rank Math en el contenido, sus robots y su canonical de Yoast pueden ser viejos (`stale`).
+	 * inactivo y datos de otro plugin SEO en el contenido, sus robots y su canonical de Yoast pueden ser viejos (`stale`).
 	 *
 	 * @return array{written:int,redirected:bool,notes:string[]} Metas escritas, si creó la redirección y notas.
 	 */
@@ -625,7 +636,7 @@ class Digitalisimo_Integrations_Yoast_Import {
 		$mark  = $all[ self::DONE_META ] ?? '';
 		$ctx   = $ctx ? $ctx : self::ctx();
 		if ( empty( $ctx['force'] ) && $print === (string) ( is_array( $mark ) ? ( $mark[0] ?? '' ) : $mark ) ) return array( 'written' => 0, 'redirected' => false, 'notes' => array(), 'skipped' => true );
-		$ctx['stale'] = empty( $ctx['yoast_active'] ) && (bool) preg_grep( '/^rank_math_/', array_map( 'strval', array_keys( $all ) ) );
+		$ctx['stale'] = empty( $ctx['yoast_active'] ) && (bool) preg_grep( '/^(rank_math_|_seopress_)/', array_map( 'strval', array_keys( $all ) ) );
 		$result     = self::map_post( $y, $current, $ctx );
 		$redirected = false;
 		if ( isset( $result['set']['_redirect'] ) ) {
@@ -894,7 +905,7 @@ class Digitalisimo_Integrations_Yoast_Import {
 		$found = self::detect();
 		if ( $found['any'] && 'running' !== ( $job['status'] ?? '' ) && ! self::yoast_active() ) {
 			$data = self::site_data();
-			echo '<div class="notice notice-warning inline"><p>Yoast SEO está desactivado, así que lo que guardó puede ser viejo. Con Yoast desactivado el importador no trae ningún ajuste del sitio, importa inactivas todas las redirecciones (las de Premium y las de contenidos)' . ( $data['own'] || $data['rankmath'] ? ', no trae robots ni canonical de los contenidos con datos de Rank Math' : '' ) . ' y nunca pisa lo editado. Si Yoast es lo vigente, actívalo antes de importar. Revisa el informe al terminar.</p></div>';
+			echo '<div class="notice notice-warning inline"><p>Yoast SEO está desactivado, así que lo que guardó puede ser viejo. Con Yoast desactivado el importador no trae ningún ajuste del sitio, importa inactivas todas las redirecciones (las de Premium y las de contenidos)' . ( $data['own'] || $data['rankmath'] ? ', no trae robots ni canonical de los contenidos con datos de otro plugin SEO' : '' ) . ' y nunca pisa lo editado. Si Yoast es lo vigente, actívalo antes de importar. Revisa el informe al terminar.</p></div>';
 		}
 		echo '<h2>Importar desde Yoast SEO</h2><p>Trae a DIGITALÍSIMO SEO los datos que Yoast SEO y Yoast SEO Premium guardaron en este sitio, aunque estén desactivados: títulos y descripciones (con sus variables traducidas), keywords, canonical, robots, datos sociales, migas, categoría principal, categorías y etiquetas, plantillas de títulos, identidad, verificación de buscadores, perfiles sociales y redirecciones. Nunca sobrescribe lo que ya editaste aquí y se puede repetir sin duplicar nada. Lo que no tiene equivalente queda en el informe.</p>';
 		echo '<table class="widefat striped" style="max-width:640px"><tbody><tr><th>Contenidos con datos de Yoast</th><td>' . esc_html( number_format_i18n( $found['posts'] ) ) . '</td></tr><tr><th>Categorías y etiquetas</th><td>' . esc_html( number_format_i18n( $found['terms'] ) ) . '</td></tr><tr><th>Ajustes generales</th><td>' . ( $found['options'] ? 'Sí' : 'No' ) . '</td></tr><tr><th>Redirecciones</th><td>' . esc_html( number_format_i18n( $found['redirections'] ) ) . '</td></tr><tr><th>Estado</th><td>' . esc_html( self::status_label( $job ) ) . '</td></tr></tbody></table>';
@@ -922,7 +933,7 @@ class Digitalisimo_Integrations_Yoast_Import {
 		$queued = isset( $_GET['yoast_queued'] ) ? absint( $_GET['yoast_queued'] ) : null; // phpcs:ignore WordPress.Security.NonceVerification
 		echo '<tr><td colspan="2"><h2>Yoast SEO</h2>';
 		$skipped = isset( $_GET['yoast_skipped'] ) ? absint( $_GET['yoast_skipped'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification
-		if ( null !== $queued ) echo '<div class="notice notice-success is-dismissible"><p>' . esc_html( sprintf( 'Importación de Yoast SEO encolada en %d sitios. Cada sitio avanza con su propio cron.', $queued ) ) . ( $skipped ? ' ' . esc_html( sprintf( 'Se omitieron %d sitios con Yoast desactivado y datos propios o de Rank Math: sus datos de Yoast pueden ser viejos; impórtalos desde la pantalla de cada sitio si hace falta.', $skipped ) ) : '' ) . '</p></div>';
+		if ( null !== $queued ) echo '<div class="notice notice-success is-dismissible"><p>' . esc_html( sprintf( 'Importación de Yoast SEO encolada en %d sitios. Cada sitio avanza con su propio cron.', $queued ) ) . ( $skipped ? ' ' . esc_html( sprintf( 'Se omitieron %d sitios con Yoast desactivado y datos propios o de otro plugin SEO: sus datos de Yoast pueden ser viejos; impórtalos desde la pantalla de cada sitio si hace falta.', $skipped ) ) : '' ) . '</p></div>';
 		echo '<p>Importa en cada sitio de la red los datos de Yoast SEO que guardó ese sitio. Cada sitio sólo modifica sus propios datos y nunca sobrescribe lo que ya personalizó.</p>';
 		$url = wp_nonce_url( add_query_arg( 'action', 'digitalisimo_seo_yoast_import_network', admin_url( 'admin-post.php' ) ), 'digitalisimo_seo_yoast_network', 'digitalisimo_yoast_nonce' );
 		echo '<p><button type="submit" class="button button-primary" formaction="' . esc_url( $url ) . '" formnovalidate>Importar Yoast SEO en todos los sitios</button></p>';
