@@ -67,6 +67,19 @@ check( '/evil.com/x' === $rx( '^ir/(.*)$', '/$1', 'ir//evil.com/x' ) && '/evil.c
 check( '' === $rx( '^ir/(.*)$', 'https://$1', 'ir/evil.com' ) && '' === $rx( '^p/(.*)$', 'https://sitio.test$1', 'p/@evil.com' ), 'El dominio lo fija la regla, nunca una captura.' );
 check( 'https://sitio.test/q/a' === $rx( '^p/(.*)$', 'https://sitio.test/q/$1', 'p/a' ), 'Un destino absoluto con capturas en la ruta sí se arma.' );
 
+// Revisión 2: una captura pegada al dominio de la regla sigue funcionando, y lo que cambiaría el dominio no.
+check( 'https://shop.test/a/b' === $rx( '^tienda(/.*)?$', 'https://shop.test$1', 'tienda/a/b' ) && 'https://shop.test' === $rx( '^tienda(/.*)?$', 'https://shop.test$1', 'tienda' ), 'Captura pegada al dominio.' );
+foreach ( array( '.evil.com', '@evil.com', ':80@evil.com' ) as $bad ) check( '' === $rx( '^p/(.*)$', 'https://sitio.test$1', 'p/' . $bad ), 'Una captura no cambia el dominio: ' . $bad );
+check( 'https://en.sitio.test/hola' === $rx( '^(en|fr)/(.*)$', 'https://$1.sitio.test/$2', 'en/hola' ) && '' === $rx( '^(.*)/x$', 'https://$1.sitio.test/', 'evil.com?/x' ), 'Un subdominio desde una captura sólo dentro del dominio de la regla.' );
+check( '/x/j' === $rx( '^(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)$', '/x/$10', 'abcdefghij' ), 'Referencias de dos dígitos.' );
+// N3: el resto de la URL después de la coincidencia se conserva (como Rank Math); lo de antes, no (era la redirección abierta).
+check( '/p/12/ficha' === $rx( 'producto-(\d+)', '/p/$1', 'producto-12/ficha' ) && '/noticias/123/comentarios' === $rx( 'blog/(\d+)', '/noticias/$1', 'blog/123/comentarios' ), 'Regex sin ancla final: se conserva el resto de la URL.' );
+$yo = array( 'pattern' => 'producto-(\d+)', 'comparison' => 'regex', 'ignore' => '' );
+check( '/p/12' === $r::destination( array( 'rule' => array( 'u' => '/p/$1', 'o' => 'yoast' ), 'source' => $yo, 'uri' => 'producto-12/ficha' ) ), 'Las de Yoast sólo sustituyen capturas, como Yoast.' );
+// El contador de visitas sólo sube si la regla redirige (antes subía aunque el destino no se pudiera armar).
+$src = file_get_contents( __DIR__ . '/../digitalisimo-seo/includes/class-redirections.php' );
+check( strpos( $src, 'SET hits = hits + 1' ) > strpos( $src, "if ( '' === \$to ) return; // Bucle" ), 'El contador sube después de comprobar que hay destino.' );
+
 // 404: qué se registra.
 $m = Digitalisimo_Integrations_404_Monitor::class;
 check( '/falta' === $m::loggable( '/falta?utm=1', '', true ), 'Ignorar la query registra la ruta sola.' );
