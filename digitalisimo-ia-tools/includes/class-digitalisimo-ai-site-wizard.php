@@ -184,7 +184,7 @@ final class Digitalisimo_AI_Site_Wizard {
 		if ( '' !== trim( (string) ( $input['maps_url'] ?? '' ) ) && '' === $new['maps_url'] ) {
 			$notes[] = 'El enlace de Google Maps no se guardó: debe empezar con https:// y ser de Google Maps (por ejemplo, https://maps.app.goo.gl/…). Cópialo con «Compartir» en tu ficha de Google.';
 		}
-		$moved = array_intersect( array_map( 'intval', (array) ( $input['images'] ?? array() ) ), array_map( 'intval', (array) $new['logos'] ) );
+		$moved = array_intersect( array_map( 'intval', (array) ( $input['images'] ?? array() ) ), array_map( 'intval', array_merge( (array) $new['logos'], (array) $new['found_logos'] ) ) );
 		if ( $moved ) {
 			$notes[] = 1 === count( $moved ) ? 'Una de tus fotos parece un logo: la usamos sólo en el encabezado y el pie, nunca como foto.' : count( $moved ) . ' de tus fotos parecen logos: las usamos sólo en el encabezado y el pie, nunca como fotos.';
 		}
@@ -415,7 +415,7 @@ final class Digitalisimo_AI_Site_Wizard {
 				)
 			);
 			$what = empty( $build['published'] ) ? ' con tu encabezado, tu pie y tu menú, y va a cambiar el nombre del sitio, su portada, su logo, sus colores y letras y tus datos para Google' : '';
-			if ( ! empty( $input['design'] ) ) {
+			if ( ! empty( $input['design'] ) && ! empty( $build['reverted'] ) && empty( $build['active'] ) ) {
 				return array( 'text' => 'Voy a volver a poner el diseño nuevo de tu sitio (sus colores, su letra, su encabezado y su pie)' . ( $n ? ' y a publicar ' . $n . ( 1 === $n ? ' página' : ' páginas' ) : '' ) . '. Desde ese momento cualquiera lo ve.' );
 			}
 			return array( 'text' => 'Voy a publicar ' . $n . ( 1 === $n ? ' página' : ' páginas' ) . ' de tu sitio' . $what . '. Desde ese momento cualquiera lo puede ver.' );
@@ -423,7 +423,7 @@ final class Digitalisimo_AI_Site_Wizard {
 		if ( self::EDIT === $name ) {
 			$labels = array( 'colors' => 'cambiar los colores de tu sitio', 'fonts' => 'cambiar las tipografías de tu sitio', 'add_page' => 'agregar una página', 'text' => 'cambiar un texto', 'image' => 'cambiar una foto', 'rebuild' => 'rehacer una página', 'contact' => 'actualizar tus datos de contacto en tu sitio', 'redesign' => 'probar otro diseño para tu sitio', 'revert' => 'volver al diseño que tenía tu sitio antes (colores, letra, encabezado y pie)', 'expand' => 'ampliar tu sitio web con más páginas y secciones' );
 			$page   = (string) ( $input['page'] ?? '' );
-			$where  = isset( Digitalisimo_AI_Site_Profile::PAGES[ $page ] ) ? ' en «' . ( 'inicio' === $page ? 'Inicio' : Digitalisimo_AI_Site_Profile::PAGES[ $page ] ) . '»' : '';
+			$where  = isset( Digitalisimo_AI_Site_Profile::PAGES[ $page ] ) || 0 === strpos( $page, 'servicio-' ) ? ' en «' . Digitalisimo_AI_Site_Profile::page_label( $page, Digitalisimo_AI_Site_Profile::get() ) . '»' : '';
 			$a      = Digitalisimo_AI_Site_Builder::affected( $input );
 			$text   = 'Voy a ' . ( $labels[ $input['action'] ?? '' ] ?? 'corregir tu sitio' ) . $where;
 			if ( ! empty( $input['overwrite'] ) ) {

@@ -490,7 +490,13 @@ final class Digitalisimo_AI_Site_Design {
 	 * tableta (`viewport_*`, `active_breakpoints`).
 	 */
 	public static function merge_kit( array $base, array $design ) {
-		$out = array_merge( $base, $design );
+		// Del kit anterior no se heredan su nombre, logo, icono ni CSS propio, ni los globales de lo que pinta el diseño
+		// (un global gana al valor y pisaría los colores y la letra nuevos).
+		foreach ( array( 'site_name', 'site_description', 'site_logo', 'site_favicon', 'custom_css' ) as $key ) {
+			unset( $base[ $key ] );
+		}
+		$base = self::strip_globals( $base, array_keys( $design ) );
+		$out  = array_merge( $base, $design );
 		foreach ( array( 'custom_colors', 'custom_typography' ) as $list ) {
 			$mine = array_column( (array) ( $design[ $list ] ?? array() ), '_id' );
 			$keep = array_values( array_filter( (array) ( $base[ $list ] ?? array() ), function ( $row ) use ( $mine ) { return is_array( $row ) && ! in_array( $row['_id'] ?? '', $mine, true ); } ) );
@@ -502,6 +508,19 @@ final class Digitalisimo_AI_Site_Design {
 			}
 		}
 		return $out;
+	}
+
+	/** Quita los globales (`__globals__`) de los controles que escribe el diseño: cuerpo, enlaces, botones, h1–h3 y tipografías. */
+	public static function strip_globals( array $settings, array $keys ) {
+		if ( empty( $settings['__globals__'] ) || ! is_array( $settings['__globals__'] ) ) {
+			return $settings;
+		}
+		foreach ( array_keys( $settings['__globals__'] ) as $control ) {
+			if ( in_array( $control, $keys, true ) || preg_match( '/^(body_|link_|button_|h[1-3]_)|_typography$/', (string) $control ) ) {
+				unset( $settings['__globals__'][ $control ] );
+			}
+		}
+		return $settings;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -616,7 +635,7 @@ final class Digitalisimo_AI_Site_Design {
 	 */
 	public static function allocate( array $plan, array $profile, array $style, array $fixed = array() ) {
 		// Sólo fotos y materiales del negocio: un logo o icono nunca va en una sección, galería ni fondo.
-		$logos  = array_map( 'intval', array_merge( array( (int) ( $profile['logo'] ?? 0 ) ), (array) ( $profile['logos'] ?? array() ) ) );
+		$logos  = array_map( 'intval', array_merge( array( (int) ( $profile['logo'] ?? 0 ) ), (array) ( $profile['logos'] ?? array() ), (array) ( $profile['found_logos'] ?? array() ) ) );
 		$photos = array_values( array_diff( array_unique( array_map( 'intval', (array) $profile['images'] ) ), $logos ) );
 		// Sitio personal: la foto de la persona va primero (la portada).
 		if ( ! empty( $profile['portrait'] ) && ! in_array( (int) $profile['portrait'], $logos, true ) ) {

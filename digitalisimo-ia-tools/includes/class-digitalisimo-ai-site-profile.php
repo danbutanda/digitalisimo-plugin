@@ -221,6 +221,7 @@ final class Digitalisimo_AI_Site_Profile {
 			'social'    => array(),
 			'logo'      => 0,
 			'logos'     => array(),
+			'found_logos' => array(),
 			'maps_url'  => '',
 			'maps_place' => '',
 			'colors'    => array(),
@@ -370,8 +371,10 @@ final class Digitalisimo_AI_Site_Profile {
 				continue;
 			}
 			if ( self::looks_like_logo( $id, $p['logos'] ) ) {
-				if ( count( $p['logos'] ) < 6 ) {
-					$p['logos'][] = $id;
+				// Detectado entre las fotos: nunca va en secciones, pero tampoco se elige como logo (sólo lo que la
+				// persona subió en el paso del logo).
+				if ( ! in_array( $id, $p['found_logos'], true ) && count( $p['found_logos'] ) < 12 ) {
+					$p['found_logos'][] = $id;
 				}
 				continue;
 			}

@@ -365,7 +365,8 @@ final class Digitalisimo_AI_Site_Builder {
 				$r['choices'] = (array) ( $t['choices'] ?? array() );
 			} elseif ( 'design' === $step ) {
 				$style       = self::style( $r, $profile );
-				$r['alloc']  = Digitalisimo_AI_Site_Design::allocate( Digitalisimo_AI_Site_Profile::pages( $profile ), $profile, $style );
+				// Las fotos que la persona eligió a mano quedan fijas: el reparto no las repite en otro lugar.
+				$r['alloc']  = Digitalisimo_AI_Site_Design::allocate( Digitalisimo_AI_Site_Profile::pages( $profile ), $profile, $style, array( 'slots' => (array) ( $r['images'] ?? array() ) ) );
 				$r['design'] = array( 'family' => $style['family'], 'variant' => $style['variant'], 'fonts' => $style['fonts'], 'radius' => $style['radius'], 'cards' => $style['cards'], 'seed' => $style['seed'], 'round' => $style['round'] );
 			} elseif ( 'regrid' === $step ) {
 				// Al ampliar: las fotos libres van a los lugares nuevos; lo que ya tienen las páginas que existen se queda
@@ -1022,6 +1023,8 @@ final class Digitalisimo_AI_Site_Builder {
 			'round'     => (int) ( $r['round'] ?? 0 ),
 			'active'    => ! empty( $r['design_active'] ),
 			'can_revert' => ! empty( $r['published'] ) && ! empty( $r['design_active'] ) && ! empty( $r['previous_design'] ),
+			// Hay algo que publicar: páginas en borrador o lo que «Ampliar sitio web» dejó pendiente en un sitio publicado.
+			'can_publish' => empty( $r['published'] ) || ! empty( $r['pending'] ) || (bool) array_filter( array_map( 'intval', (array) ( $r['pages'] ?? array() ) ), function ( $id ) { return 'draft' === get_post_status( $id ); } ),
 		);
 	}
 
@@ -1196,7 +1199,7 @@ final class Digitalisimo_AI_Site_Builder {
 			}
 			// Lo que «Ampliar sitio web» dejó pendiente en un sitio publicado (Inicio, encabezado, pie y las páginas con más
 			// secciones) se pone al día al publicarlo todo, ya con los enlaces a las páginas nuevas publicadas.
-			if ( ! $only && ! empty( $r['pending'] ) ) {
+			if ( ! empty( $r['pending'] ) ) {
 				foreach ( (array) $r['pending'] as $key ) {
 					if ( in_array( $key, array( 'header', 'footer' ), true ) ) {
 						$r = self::save_part( $r, $profile, $key );
@@ -1347,7 +1350,7 @@ final class Digitalisimo_AI_Site_Builder {
 		}
 		$patch = array_intersect_key( $all, array_flip( $keys ) );
 		$old   = get_post_meta( $id, '_elementor_page_settings', true );
-		$old   = is_array( $old ) ? $old : array();
+		$old   = Digitalisimo_AI_Site_Design::strip_globals( is_array( $old ) ? $old : array(), array_keys( $patch ) );
 		// Colores y tipografías del sistema: sólo el color (o la familia) de cada uno; lo demás que tengan se queda.
 		foreach ( array( 'system_colors', 'custom_colors', 'system_typography' ) as $list ) {
 			if ( isset( $patch[ $list ] ) && is_array( $old[ $list ] ?? null ) ) {
@@ -1367,7 +1370,7 @@ final class Digitalisimo_AI_Site_Builder {
 				$patch[ $list ] = $merged;
 			}
 		}
-		self::kit_save( $id, $patch, false );
+		self::kit_save( $id, array_merge( $old, $patch ), true );
 		return true;
 	}
 

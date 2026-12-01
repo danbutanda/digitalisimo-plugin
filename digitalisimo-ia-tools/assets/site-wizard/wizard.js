@@ -344,13 +344,13 @@
 			h( 'p', { className: 'dsw-lead' }, published ? ( draft ? 'Tu sitio está publicado. Tienes ' + draft + ( 1 === draft ? ' página' : ' páginas' ) + ' en borrador.' : 'Tu sitio está publicado.' ) : 'Tu sitio está listo en borrador. Revísalo y, cuando te guste, publícalo con un clic.' ),
 			build.notes && build.notes.length ? h( 'p', { className: 'dsw-note' }, build.notes.join( ' ' ) ) : null,
 			build.design ? h( 'p', { className: 'dsw-help' }, 'Tu diseño: ' + build.design + ( build.has_logo ? ' Colores de tu logo, encabezado y pie nuevos, sólo para este sitio.' : ' Encabezado y pie nuevos, sólo para este sitio.' ) ) : null,
-			build.pending ? h( 'p', { className: 'dsw-note' }, 'Las páginas nuevas están en borrador. Inicio, tu encabezado, tu pie y el menú se ponen al día cuando publiques; mientras, tu sitio se ve como antes.' ) : null,
+			build.pending ? h( 'p', { className: 'dsw-note' }, 'Lo nuevo de tu sitio está listo, pero todavía no se ve: quien visita tu sitio lo sigue viendo como antes. Pulsa «Publicar» para que aparezcan las páginas y secciones nuevas y se pongan al día Inicio, tu encabezado, tu pie y el menú.' ) : null,
 			h( 'ul', { className: 'dsw-pages' }, build.pages.map( ( pg ) => h( 'li', { key: pg.key },
 				h( 'span', { className: 'dsw-page-title' }, pg.title, h( 'small', null, ' · ' + pg.status ) ),
 				h( 'a', { className: 'dsw-link', href: pg.preview, target: '_blank', rel: 'noopener' }, 'Ver' ),
 				h( 'a', { className: 'dsw-link', href: pg.edit }, 'Editar' ) ) ) ),
 			h( 'div', { className: 'dsw-actions' },
-				! published || draft ? ( ask
+				! published || draft || build.pending ? ( ask
 					? h( 'div', { className: 'dsw-confirm', role: 'alertdialog', 'aria-label': 'Publicar' },
 						h( 'span', null, '¿Publicar ' + ( published ? 'las páginas en borrador' : 'todo tu sitio' ) + '? Desde ese momento cualquiera lo puede ver.' ),
 						h( 'button', { type: 'button', className: 'dsw-button dsw-primary', disabled: busy, onClick: () => { setAsk( false ); onPublish(); } }, 'Sí, publicar' ),
@@ -361,7 +361,7 @@
 				! published ? h( 'button', { type: 'button', className: 'dsw-button dsw-secondary', disabled: busy, onClick: onRedesign }, 'Ver otro diseño (gratis)' ) : null,
 				build.expand && build.expand.level ? h( 'button', { type: 'button', className: 'dsw-button dsw-secondary', disabled: busy, onClick: () => onExpand( false ), title: 'Agrega páginas y secciones sin rehacer lo que ya tienes' }, 'Ampliar sitio web a «' + build.expand.label + '» (gratis)' ) : null,
 				build.expand && build.expand.level && build.expand.available ? h( 'button', { type: 'button', className: 'dsw-button dsw-ghost', disabled: busy, onClick: () => onExpand( true ) }, 'Ampliar con textos de IA (' + ( false === build.expand.known ? 'costo por confirmar' : build.expand.text ) + ')' ) : null,
-				published && build.reverted && ! build.active ? h( 'button', { type: 'button', className: 'dsw-button dsw-secondary', disabled: busy, onClick: () => onPublish( true ) }, 'Volver al diseño nuevo' ) : null,
+				published && build.reverted && ! build.active ? h( 'button', { type: 'button', className: 'dsw-button dsw-secondary', disabled: busy, onClick: () => { if ( window.confirm( '¿Volver al diseño nuevo? Tu sitio vuelve a usar los colores, la letra, el encabezado y el pie nuevos' + ( draft ? ' y se publican ' + draft + ( 1 === draft ? ' página que está' : ' páginas que están' ) + ' en borrador' : '' ) + '. Desde ese momento cualquiera lo puede ver.' ) ) { onPublish( true ); } } }, 'Volver al diseño nuevo' ) : null,
 				build.can_revert ? h( 'button', { type: 'button', className: 'dsw-button dsw-ghost', disabled: busy, onClick: onRevert }, 'Volver al diseño anterior' ) : null,
 				! published ? h( 'button', { type: 'button', className: 'dsw-button dsw-ghost', onClick: onEdit }, 'Cambiar mis datos y volver a crear' ) : h( 'button', { type: 'button', className: 'dsw-button dsw-ghost', onClick: onEdit }, 'Ver o cambiar mis datos' ) ),
 			h( 'p', { className: 'dsw-help' }, 'Para cambiar algo («cambia el color», «agrega una página de precios», «otra foto en el inicio»), pídeselo al Asistente: corrige sobre lo que ya está hecho.' ) );

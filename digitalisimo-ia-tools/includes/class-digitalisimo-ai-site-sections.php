@@ -282,7 +282,7 @@ final class Digitalisimo_AI_Site_Sections {
 		$eye   = $this->t( 'eyebrow', $this->p['name'] );
 		$sub   = $this->t( 'subtitulo' );
 		$cta   = $this->cta_button( $this->t( 'boton' ), array( 'size' => 'lg' ) );
-		$more  = $this->page_button( isset( $this->ctx['urls']['servicios'] ) ? 'servicios' : 'nosotros', isset( $this->ctx['urls']['servicios'] ) ? 'Ver servicios' : 'Conócenos' );
+		$more  = $this->page_button( isset( $this->ctx['urls']['servicios'] ) ? 'servicios' : 'nosotros', isset( $this->ctx['urls']['servicios'] ) ? 'Ver servicios' : Digitalisimo_AI_Site_Profile::page_label( 'nosotros', $this->p ) );
 		$text  = function ( $align ) use ( $title, $eye, $sub, $cta, $more ) {
 			return array(
 				array( 'type' => 'eyebrow', 'text' => $eye, 'align' => $align ),
@@ -406,7 +406,7 @@ final class Digitalisimo_AI_Site_Sections {
 		if ( $hours ) {
 			$facts[] = array( 'text' => $hours[0], 'icon' => 'clock' );
 		}
-		$button = $home ? $this->page_button( 'nosotros', 'Conócenos', 'outline' ) : $this->cta_button();
+		$button = $home ? $this->page_button( 'nosotros', Digitalisimo_AI_Site_Profile::page_label( 'nosotros', $this->p ), 'outline' ) : $this->cta_button();
 		$who    = 'personal' === Digitalisimo_AI_Site_Profile::clase( $this->p ) ? 'Sobre mí' : 'Quiénes somos';
 		$copy   = array_merge( $this->head( $home ? $who : $this->p['name'], $title, '', 'left', $home ? 'h2' : 'h2' ), array( array( 'type' => 'text', 'text' => $text ), $facts ? array( 'type' => 'list', 'items' => $facts ) : null, $button ) );
 		if ( ! $img || 'quote' === $v ) {
@@ -893,7 +893,7 @@ final class Digitalisimo_AI_Site_Sections {
 		$hours = Digitalisimo_AI_Site_Profile::hours_lines( $profile['hours'] );
 		$links = array();
 		foreach ( (array) ( $ctx['urls'] ?? array() ) as $key => $url ) {
-			$links[] = array( 'text' => 'inicio' === $key ? 'Inicio' : ( Digitalisimo_AI_Site_Profile::PAGES[ $key ] ?? $key ), 'url' => $url, 'icon' => 'arrow' );
+			$links[] = array( 'text' => Digitalisimo_AI_Site_Profile::page_label( $key, $profile ), 'url' => $url, 'icon' => 'arrow' );
 		}
 		// Sobre el fondo oscuro, la versión clara del logo; si no hay, el logo va en una placa blanca para que se vea.
 		$dark  = (string) ( $self->style['palette']['dark'] ?? '#14181F' );
