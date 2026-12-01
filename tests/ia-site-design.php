@@ -90,6 +90,10 @@ namespace {
 		2
 	);
 
+	// Redirecciones simuladas de Google Maps (nunca la red).
+	function wp_safe_remote_head( $url, $args = array() ) { return array( 'headers' => array( 'location' => $GLOBALS['redirects'][ $url ] ?? '' ) ); }
+	function wp_remote_retrieve_header( $res, $h ) { return $res['headers'][ $h ] ?? ''; }
+	if ( ! function_exists( 'wp_delete_nav_menu' ) ) { function wp_delete_nav_menu( $m ) { return true; } }
 	$D = 'Digitalisimo_AI_Site_Design';
 	$L = 'Digitalisimo_AI_Site_Layout';
 
@@ -392,6 +396,162 @@ namespace {
 	check( count( $homes ) >= 10 && count( array_unique( $homes ) ) >= 8, 'D8: cada familia de giros arma su portada con otras secciones (' . count( array_unique( $homes ) ) . ' de ' . count( $homes ) . ')' );
 	$tienda = $build( array_merge( $base, array( 'giro' => 'ropa', 'name' => 'Moda Luna', 'offers' => array( 'Blusas', 'Vestidos' ), 'pages' => array() ) ) );
 	check( isset( $tienda['pages']['tienda'] ) && false !== strpos( get_post_meta( $tienda['pages']['tienda'], '_elementor_data', true ), 'Blusas' ), 'D8: una tienda sin WooCommerce muestra lo que vende (sin productos de muestra)' );
+
+
+	/* ---------------- D9: tipos de sitio, subtipos y su tipo para Google ---------------- */
+	$cases = array(
+		'restaurante'   => array( 'empresa', 'Organization', 'Restaurant' ),
+		'independiente' => array( 'personal', 'Person', null ),
+		'blog'          => array( 'personal', 'Person', null ),
+		'portafolio'    => array( 'personal', 'Person', null ),
+		'conferencista' => array( 'personal', 'Person', null ),
+		'ong'           => array( 'institucion', 'NGO', null ),
+		'escuela'       => array( 'institucion', 'EducationalOrganization', null ),
+		'entidad'       => array( 'institucion', 'GovernmentOrganization', null ),
+	);
+	foreach ( $cases as $giro => $want ) {
+		$GLOBALS['options']['digitalisimo_integrations_options'] = array();
+		unset( $GLOBALS['options']['digitalisimo_ai_site_profile_seo'] );
+		$r = $build( array_merge( $base, array( 'giro' => $giro, 'name' => 'Caso ' . $giro, 'offers' => array( 'Uno', 'Dos', 'Tres' ), 'impact' => "120 — familias apoyadas\n8 — programas", 'donate_url' => 'https://pagos.example.org/donar', 'achievements' => "Conferencia en Monterrey 2025\nLibro publicado" ) ) );
+		check( $want[0] === $P::clase( $P::get() ), "D9: «{$giro}» es de tipo {$want[0]}" );
+		foreach ( $r['pages'] as $key => $id ) {
+			list( $min, $max ) = $D::size( $key, $P::get() );
+			$n = count( $data( $id ) );
+			check( $n >= $min && $n <= $max, "D9: «{$giro}» · «{$key}» con {$n} secciones (de {$min} a {$max})" );
+		}
+		Digitalisimo_AI_Site_Builder::publish();
+		$seo = $GLOBALS['options']['digitalisimo_integrations_options'];
+		check( $want[1] === ( $seo['seo_organization_type'] ?? '' ), "D9: «{$giro}» se declara ante Google como {$want[1]} (" . ( $seo['seo_organization_type'] ?? '' ) . ')' );
+		if ( $want[2] ) {
+			check( $want[2] === $seo['seo_local_type'], "D9: «{$giro}» como negocio local {$want[2]}" );
+		}
+		$home = implode( ',', $names( $data( $r['pages']['inicio'] ) ) );
+		if ( 'personal' === $want[0] && 'blog' !== $giro ) {
+			check( false !== strpos( $home, 'dsw-trayectoria' ), "D9: «{$giro}» lleva su trayectoria" );
+		}
+		if ( 'ong' === $giro ) {
+			check( false !== strpos( $home, 'dsw-impacto' ) && false !== strpos( $home, 'dsw-donar' ) && false === strpos( $home, 'dsw-oferta' ), 'D9: la ONG lleva su impacto y cómo donar, sin oferta de venta' );
+		}
+		if ( 'entidad' === $giro ) {
+			check( isset( $r['pages']['tramites'], $r['pages']['transparencia'], $r['pages']['noticias'], $r['pages']['convocatorias'] ) && false !== strpos( $home, 'dsw-accesos' ), 'D9: la entidad pública lleva trámites, transparencia, noticias, convocatorias y accesos rápidos' );
+			$all = '';
+			foreach ( $r['pages'] as $id ) {
+				$all .= get_post_meta( $id, '_elementor_data', true );
+			}
+			check( false === strpos( $all, 'dsw-oferta' ) && false === strpos( $all, 'dsw-garantia' ) && false === strpos( $all, '"autoplay":"yes"' ) && 'grande' === $D::style( $P::get() )['scale'], 'D9: entidad pública sin venta ni carruseles automáticos y con letra grande' );
+		}
+	}
+	$shop = $build( array_merge( $base, array( 'giro' => 'tienda', 'clase' => 'empresa', 'sells_online' => 1, 'name' => 'Abarrotes Luz', 'offers' => array( 'Despensa', 'Limpieza' ), 'pages' => array() ) ) );
+	check( 'store' === $P::site_type( $P::get() ) && isset( $shop['pages']['tienda'] ), 'D9: «Empresa» que vende en línea sale con tienda' );
+
+	/* ---------------- D10: qué tan completo (nivel) y «Ampliar sitio web» ---------------- */
+	$counts = array();
+	foreach ( array( 'esencial', 'completo', 'detallado' ) as $lvl ) {
+		$r = $build( array_merge( $base, array( 'nivel' => $lvl, 'pages' => array() ) ) );
+		$counts[ $lvl ] = count( $r['pages'] );
+		foreach ( $r['pages'] as $key => $id ) {
+			list( $min, $max ) = $D::size( $key, $P::get() );
+			$n = count( $data( $id ) );
+			check( $n >= $min && $n <= $max, "D10: «{$lvl}» · «{$key}»: {$n} secciones (de {$min} a {$max})" );
+		}
+		if ( 'detallado' === $lvl ) {
+			check( isset( $r['pages']['servicio-1'], $r['pages']['politicas'] ) && 3 === count( $r['posts'] ?? array() ) && 'draft' === get_post( $r['posts'][0] )->post_status, 'D10: «Detallado» lleva una página por servicio, el aviso de privacidad y 3 artículos del blog en borrador' );
+		}
+	}
+	check( $counts['esencial'] >= 4 && $counts['esencial'] <= 5 && $counts['completo'] >= 6 && $counts['completo'] <= 9 && $counts['detallado'] >= 10 && $counts['detallado'] <= 14, 'D10: páginas por nivel (' . wp_json_encode( $counts ) . ')' );
+	$r       = $build( array_merge( $base, array( 'nivel' => 'esencial', 'pages' => array() ) ) );
+	$GLOBALS['meta'][ $r['pages']['nosotros'] ]['_elementor_data'] = '[{"id":"mano","elType":"container","elements":[]}]';
+	$before  = count( $data( $r['pages']['servicios'] ) );
+	$est     = Digitalisimo_AI_Site_Builder::summary()['expand'];
+	check( 'completo' === $est['level'] && isset( $est['text'] ), 'D10: «Ampliar sitio web» dice a qué nivel sube y su costo antes' );
+	$out = Digitalisimo_AI_Site_Wizard::ability_edit( array( 'action' => 'expand' ) );
+	$r   = Digitalisimo_AI_Site_Builder::get();
+	check( ! is_wp_error( $out ) && 'completo' === $P::level( $P::get() ) && isset( $r['pages']['preguntas'] ) && count( $data( $r['pages']['servicios'] ) ) > $before, 'D10: «Ampliar sitio web» agrega páginas y secciones' );
+	check( '[{"id":"mano","elType":"container","elements":[]}]' === get_post_meta( $r['pages']['nosotros'], '_elementor_data', true ), 'D10: sin pisar lo editado a mano' );
+	Digitalisimo_AI_Site_Wizard::ability_edit( array( 'action' => 'expand', 'page' => 'servicios' ) );
+	check( 'detallado' === $P::level( $P::get(), 'servicios' ) && 'completo' === $P::level( $P::get() ), 'D10: «haz Servicios más detallada» sube sólo esa página' );
+
+	/* ---------------- D11: checklist de página de venta (lección 11 y el orden del cerebro) ---------------- */
+	$r     = $build( array_merge( $base, array( 'pages' => array(), 'guarantee' => 'Si algo no te queda claro, te lo explicamos otra vez sin costo.', 'testimonials' => 'Me atendieron muy bien — Ana López' ) ) );
+	$cta   = Digitalisimo_AI_Site_Layout::cta( $P::get(), '', array() )['url'];
+	foreach ( array( 'inicio', 'servicios' ) as $key ) {
+		$d    = $data( $r['pages'][ $key ] );
+		$kind = array_map( function ( $n ) { return preg_replace( '/^dsw-(\S+).*$/', '$1', $n ); }, $names( $d ) );
+		foreach ( array( 'servicios', 'proceso', 'oferta', 'garantia', 'faq', 'testimonios' ) as $need ) {
+			check( in_array( $need, $kind, true ), "D11: «{$key}» como página de venta lleva «{$need}» (" . implode( ',', $kind ) . ')' );
+		}
+		$rank = array_flip( $D::ORDER );
+		$pos  = array_map( function ( $k ) use ( $rank ) { return $rank[ $k ] ?? 90; }, $kind );
+		$sorted = $pos;
+		sort( $sorted );
+		check( $pos === $sorted, "D11: «{$key}» respeta el orden de una página de venta" );
+		$buttons = array_values( array_filter( $widgets( $d ), function ( $w ) { return 'button' === $w['widgetType']; } ) );
+		$main    = array_filter( $buttons, function ( $w ) use ( $cta ) { return $cta === ( $w['settings']['link']['url'] ?? '' ); } );
+		check( count( $main ) >= 3, "D11: «{$key}» repite el llamado a la acción (" . count( $main ) . ')' );
+		foreach ( $buttons as $b ) {
+			$url  = (string) ( $b['settings']['link']['url'] ?? '' );
+			$text = (string) $b['settings']['text'];
+			check( '' !== $url && '#' !== $url, "D11: el botón «{$text}» lleva a algún lado" );
+			check( 0 !== strpos( $url, 'http' ) || 0 === strpos( $url, home_url( '/' ) ) || 'on' === $b['settings']['link']['is_external'], "D11: «{$text}» abre aparte cuando sale del sitio" );
+			check( ! preg_match( '/^quiero\b.*\btus?\b/iu', $text ), "D11: «{$text}» en una sola persona" );
+		}
+		$heads = $widgets( $d );
+		for ( $i = 0; $i + 1 < count( $heads ); $i++ ) {
+			if ( 'heading' === $heads[ $i ]['widgetType'] && 'text-editor' === $heads[ $i + 1 ]['widgetType'] ) {
+				check( ! Digitalisimo_AI_Site_Texts::repeats( $heads[ $i ]['settings']['title'], wp_strip_all_tags( $heads[ $i + 1 ]['settings']['editor'] ) ), "D11: el texto bajo «{$heads[ $i ]['settings']['title']}» no lo repite" );
+			}
+		}
+	}
+	// El orden es el de la plantilla «venta completa» del kit de ventas de Elements (se reutiliza, no se duplica).
+	$manifest = dirname( __DIR__ ) . '/digitalisimo-elements/modules/digitalisimo-sales/templates/manifest.json';
+	if ( is_readable( $manifest ) ) {
+		$blocks = array_map( function ( $b ) { return (string) ( $b['title'] ?? $b['name'] ?? '' ); }, json_decode( (string) file_get_contents( $manifest ), true )['templates'][0]['blocks'] );
+		$map    = array( 'La portada: la promesa' => 'hero', 'Quién está detrás, corto' => 'about', '¿Te imaginas…?' => 'beneficios', 'Funciona para gente como tú' => 'testimonios', 'Qué es' => 'servicios', 'Temario' => 'proceso', 'La oferta' => 'oferta', 'Garantía y actualización' => 'garantia', 'Preguntas frecuentes' => 'faq', 'WhatsApp con una cara' => 'contacto', 'Cierre' => 'cta' );
+		$seq    = array();
+		foreach ( $blocks as $title ) {
+			if ( isset( $map[ $title ] ) ) {
+				$seq[] = array_search( $map[ $title ], $D::ORDER, true );
+			}
+		}
+		$sorted = $seq;
+		sort( $sorted );
+		check( count( $seq ) >= 10 && $seq === $sorted, 'D11: el orden de las secciones es el de la plantilla «venta completa» del kit de ventas' );
+	}
+
+	/* ---------------- D12: logos nunca como fotos ---------------- */
+	$lg1 = $img( 'daniel-butanda-logo-horizontal-light' );
+	$lg2 = $img( 'daniel-butanda-logo-horizontal-dark' );
+	$ic1 = $img( 'daniel-butanda-icono-wordpress-dark-512' );
+	$r   = $build( array_merge( $base, array( 'logo' => $lg2, 'images' => array( $lg1, $lg2, $ic1 ), 'logos' => array() ) ) );
+	$pp  = $P::get();
+	check( array() === $pp['images'] && in_array( $lg1, $pp['logos'], true ) && in_array( $ic1, $pp['logos'], true ), 'D12: logos e íconos subidos como fotos pasan a los logos (caso de danielbutanda.com)' );
+	check( array() === $site_photos( $r ), 'D12: con sólo logos, ninguna sección lleva un logo ni un ícono' );
+	$r = $build( array_merge( $base, array( 'logo' => $lg2, 'images' => array_merge( array( $lg1 ), array_slice( $fotos, 0, 3 ) ) ) ) );
+	$used = $site_photos( $r );
+	check( ! in_array( $lg1, $used, true ) && 3 === count( $used ) && 3 === count( array_unique( $used ) ), 'D12: con logos y fotos, sólo las fotos van en secciones y ninguna se repite' );
+
+	/* ---------------- D13: Google Maps ---------------- */
+	$GLOBALS['redirects'] = array( 'https://maps.app.goo.gl/AbC123' => 'https://www.google.com/maps/place/Cl%C3%ADnica+Santa+Fe/@25.5428,-103.4068,17z/data=!3d25.5428!4d-103.4068' );
+	check( '' === $P::maps_url( 'http://maps.app.goo.gl/x' ) && '' === $P::maps_url( 'https://evil.example/maps' ) && '' === $P::maps_url( 'https://www.google.com/search?q=x' ) && '' !== $P::maps_url( 'https://share.google/abc' ), 'D13: sólo https y de Google Maps' );
+	$r = $build( array_merge( $base, array( 'maps_url' => 'https://maps.app.goo.gl/AbC123' ) ) );
+	check( '25.5428,-103.4068' === $P::get()['maps_place'], 'D13: el enlace corto se resuelve una vez (redirecciones simuladas) a sus coordenadas (' . $P::get()['maps_place'] . ')' );
+	$all = '';
+	foreach ( $r['pages'] as $id ) {
+		$all .= get_post_meta( $id, '_elementor_data', true );
+	}
+	check( false !== strpos( $all, '"address":"25.5428,-103.4068"' ) && false !== strpos( $all, 'mo llegar' ) && false !== strpos( get_post_meta( $r['footer'], '_elementor_data', true ), 'fa-map-marker-alt' ), 'D13: el mapa muestra su ficha, con «Cómo llegar» y el ícono de Maps en el pie' );
+	$GLOBALS['options']['digitalisimo_integrations_options'] = array();
+	unset( $GLOBALS['options']['digitalisimo_ai_site_profile_seo'] );
+	Digitalisimo_AI_Site_Builder::publish();
+	check( 'https://maps.app.goo.gl/AbC123' === ( $GLOBALS['options']['digitalisimo_integrations_options']['seo_social_profiles']['google_business'] ?? '' ), 'D13: en SEO, como perfil de Google Business' );
+
+	/* ---------------- D14: nombre, descripción y sin logo ---------------- */
+	$GLOBALS['options']['site_icon'] = 0;
+	$r = $build( array_merge( $base, array( 'logo' => 0, 'logos' => array(), 'site_name' => 'Santa Fe Salud', 'tagline' => 'Consulta médica familiar en Torreón' ) ) );
+	$hd = get_post_meta( $r['header'], '_elementor_data', true );
+	check( false !== strpos( $hd, 'Santa Fe Salud' ) && false !== strpos( $hd, 'dsw-wordmark' ) && false === strpos( $hd, '"hide_mobile"' . ':"hidden-mobile","title":"Santa' ), 'D14: sin logo, el encabezado lleva el nombre del sitio como logotipo (también en el teléfono)' );
+	Digitalisimo_AI_Site_Builder::publish();
+	check( 'Santa Fe Salud' === $GLOBALS['options']['blogname'] && 'Consulta médica familiar en Torreón' === $GLOBALS['options']['blogdescription'], 'D14: el nombre y la descripción del sitio quedan en Ajustes generales' );
 
 	echo "OK: {$checks} comprobaciones del diseño de «Crear mi sitio»\n";
 }

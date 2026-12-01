@@ -123,6 +123,12 @@ final class Digitalisimo_AI_Site_Sections {
 				array_splice( $out, $i, 1 );
 			}
 		}
+		// Si aún sobran (nivel Esencial), se quitan del final hacia atrás, menos la portada y el cierre.
+		for ( $i = count( $out ) - 2; count( $out ) > $max && $i > 0; $i-- ) {
+			if ( ! in_array( $out[ $i ]['name'], array( 'hero', 'page_hero', 'cta', 'detalle', 'legal' ), true ) ) {
+				array_splice( $out, $i, 1 );
+			}
+		}
 		return array_values( $out );
 	}
 

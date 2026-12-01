@@ -318,6 +318,7 @@ jobs:
           node tests/ia-assistant-aprende-ui.mjs
           php tests/ia-assistant-cache.php
           php tests/ia-site-wizard.php
+          php tests/ia-site-design.php
           node tests/ia-site-wizard-ui.mjs
           php tests/performance-runtime.php
           php tests/performance-diagnostics.php

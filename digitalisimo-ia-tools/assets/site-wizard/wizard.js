@@ -201,7 +201,7 @@
 							h( 'select', { key: 't', 'aria-label': s.days[ d ] + ': cierra', value: row.to || '18:00', onChange: ( e ) => setDay( d, { to: e.target.value } ) }, TIMES.map( ( t ) => h( 'option', { key: t, value: t }, t ) ) ),
 						] : null );
 				} ) ) : null ),
-			h( Field, { name: 'maps_url', label: 'Tu ubicación en Google Maps', type: 'url', inputMode: 'url', value: p.maps_url || '', onChange: ( v ) => set( { maps_url: v } ), placeholder: 'https://maps.app.goo.gl/…', help: 'Opcional. En Google Maps abre tu negocio, toca «Compartir» y copia el enlace. Lo usamos para el mapa de tu sitio, el botón «Cómo llegar» y Google.' } ),
+			h( Field, { name: 'maps_url', label: 'Tu ubicación en Google Maps', type: 'url', inputMode: 'url', value: p.maps_url || '', onChange: ( v ) => set( { maps_url: v } ), placeholder: 'maps.app.goo.gl/…', help: 'Opcional. En Google Maps abre tu negocio, toca «Compartir» y copia el enlace. Lo usamos para el mapa de tu sitio, el botón «Cómo llegar» y Google.' } ),
 			h( 'details', { className: 'dsw-more' },
 				h( 'summary', null, 'Redes sociales (opcional)' ),
 				h( 'div', { className: 'dsw-grid' }, Object.keys( s.social ).map( ( key ) => h( Field, { key, name: 'social-' + key, label: s.social[ key ], type: 'url', inputMode: 'url', value: ( p.social || {} )[ key ] || '', onChange: ( v ) => set( { social: Object.assign( {}, p.social || {}, { [ key ]: v } ) } ), placeholder: 'Dirección de tu perfil' } ) ) ) ) );

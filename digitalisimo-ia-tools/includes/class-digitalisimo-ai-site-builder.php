@@ -376,8 +376,13 @@ final class Digitalisimo_AI_Site_Builder {
 			} elseif ( 'menu' === $step ) {
 				$r = self::ensure_menu( $r, $profile );
 				$r = self::sync_menu( $r );
-				// El encabezado vuelve a pintarse con las direcciones reales de Contacto y Tienda.
+				// El encabezado, el pie y la portada vuelven a pintarse con las direcciones reales de las demás páginas
+				// (botones a Servicios, accesos rápidos, enlaces del pie); lo editado a mano no se toca.
 				$r = self::save_part( $r, $profile, 'header' );
+				$r = self::save_part( $r, $profile, 'footer' );
+				if ( ! empty( $r['pages']['inicio'] ) && self::rebuildable( (int) $r['pages']['inicio'] ) ) {
+					$r = self::save_page( $r, $profile, 'inicio' );
+				}
 			}
 			$r['cursor'] = (int) $r['cursor'] + 1;
 			if ( $r['cursor'] >= count( $r['steps'] ) ) {
