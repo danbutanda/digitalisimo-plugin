@@ -15,7 +15,10 @@
 define( 'ABSPATH', __DIR__ );
 define( 'DAY_IN_SECONDS', 86400 ); define( 'HOUR_IN_SECONDS', 3600 ); define( 'MINUTE_IN_SECONDS', 60 ); define( 'WEEK_IN_SECONDS', 604800 );
 $GLOBALS['opt'] = array(); $GLOBALS['site_opt'] = array(); $GLOBALS['multi'] = false; $GLOBALS['caps'] = null; $GLOBALS['writes'] = array(); $GLOBALS['actions'] = array(); $GLOBALS['events'] = array(); $GLOBALS['purged'] = 0;
-function add_action() {} function add_filter() {}
+function add_action( $h = '', $cb = null, $p = 10 ) { $GLOBALS['hooks'][] = array( $h, $cb, $p ); } function add_filter() {}
+function wp_cache_delete( $k, $g = '' ) { $GLOBALS['cache_deleted'][] = $g . ':' . $k; return true; }
+function get_page_uri( $id ) { return array( 11 => 'tienda', 5925 => 'shop' )[ (int) $id ] ?? ''; }
+function get_post_type_object( $t ) { return 'product' === $t ? (object) array( 'has_archive' => $GLOBALS['product_archive'] ?? 'shop' ) : null; }
 function apply_filters( $h, $v ) { return $v; }
 function do_action( $h, ...$a ) { $GLOBALS['actions'][] = $h; }
 function has_action( $h ) { return false; }
@@ -251,8 +254,24 @@ check( is_wp_error( $A::update_settings( array( 'shop_page_id' => 5925 ) ) ) && 
 check( false !== strpos( json_encode( $A::get_settings()['groups']['store'], JSON_UNESCAPED_UNICODE ), 'ya no existe' ), 'get-settings avisa que la página de la tienda ya no existe.' );
 $r = $A::update_settings( array( 'shop_page_id' => 11 ) );
 check( is_array( $r ) && '11' === $GLOBALS['opt']['woocommerce_shop_page_id'] && 'yes' === $GLOBALS['opt']['woocommerce_queue_flush_rewrite_rules'], 'Cambia la página de la tienda (con su tipo) y pide renovar los enlaces.' );
-$A::revert_settings( array( 'change_id' => $r['change_id'] ) );
+// Revisión 2 (bug en el .lat del 2026-12-01): la cola de WooCommerce se consumía en la misma petición con el tipo de
+// producto ya registrado con el slug viejo (o la caché de objetos no veía el cambio) y las direcciones no se regeneraban.
+// Al final de la petición se vuelve a pedir la regeneración, se vacía la caché de objetos de esas opciones y se borran las
+// reglas guardadas; la respuesta avisa que el archivo de productos sigue en el slug viejo hasta la siguiente petición.
+$shutdown = array_values( array_filter( (array) ( $GLOBALS['hooks'] ?? array() ), function( $h ) { return 'shutdown' === $h[0] && PHP_INT_MAX === $h[2]; } ) );
+check( 1 === count( $shutdown ), 'Cambiar la tienda programa la regeneración al final de la petición, con prioridad máxima.' );
+$GLOBALS['opt']['woocommerce_queue_flush_rewrite_rules'] = 'no';
+$GLOBALS['opt']['rewrite_rules'] = array( 'shop/?$' => 'index.php?post_type=product' );
+$GLOBALS['cache_deleted'] = array();
+call_user_func( $shutdown[0][1] );
+check( 'yes' === $GLOBALS['opt']['woocommerce_queue_flush_rewrite_rules'] && ! isset( $GLOBALS['opt']['rewrite_rules'] ), 'Al final de la petición la cola vuelve a «yes» y las reglas guardadas se borran (se regeneran en la siguiente).' );
+check( in_array( 'options:alloptions', $GLOBALS['cache_deleted'], true ) && in_array( 'options:woocommerce_queue_flush_rewrite_rules', $GLOBALS['cache_deleted'], true ), 'Y la caché de objetos de esas opciones se vacía: ' . json_encode( $GLOBALS['cache_deleted'] ) );
+$arch = $r['shop_archive'] ?? array();
+check( 'tienda' === ( $arch['expected'] ?? '' ) && 'shop' === ( $arch['current'] ?? '' ) && false !== strpos( (string) ( $arch['message'] ?? '' ), '/shop/' ), 'La respuesta avisa que el archivo de productos sigue en el slug viejo: ' . json_encode( $arch, JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['hooks'] = array();
+$back = $A::revert_settings( array( 'change_id' => $r['change_id'] ) );
 check( '5925' === $GLOBALS['opt']['woocommerce_shop_page_id'], 'Y la deshace.' );
+check( 1 === count( array_filter( $GLOBALS['hooks'], function( $h ) { return 'shutdown' === $h[0] && PHP_INT_MAX === $h[2]; } ) ) && 'shop' === ( $back['shop_archive']['expected'] ?? '' ), 'Deshacer también regenera las direcciones y lo informa: ' . json_encode( $back['shop_archive'] ?? null ) );
 
 // 10. Multisitio: lo heredado de la red se avisa y no se escribe; la red nunca se toca; stop_inheriting y su revert.
 $reset( true, array( 'seo_title_page' => '%title% · Red', 'seo_404_limit' => 3000 ) );

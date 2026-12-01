@@ -134,6 +134,13 @@ check( 'inactive' === $doubt['status'] && 'redirect_regex_review' === $doubt['_n
 $ext = $rr( array( 'origin' => 'tienda', 'to' => 'https://otra-tienda.test/' ) );
 check( 'inactive' === $ext['status'] && 'redirect_external_review' === $ext['_note'] && 'https://otra-tienda.test/' === $ext['url_to'], 'Ninguna redirección importada sale activa a otro host: ' . json_encode( $ext ) );
 check( 'redirect_disabled' === $rr( array( 'origin' => 'a', 'to' => '/b/', 'enabled' => false ) )['_note'] && 'redirect_disabled' === $rr( array( 'origin' => '^/a', 'to' => '/b/', 'regex' => true, 'logged' => '' ) )['_note'], 'Desactivada, o regex sin estado de sesión (SEOPress no la servía): inactiva.' );
+// Revisión 2: un http(s) sin host legible lo abre el navegador como otro dominio: es externo.
+foreach ( array( 'https:///otro.test/x', 'http:/otro.test/x', 'https:\\\\otro.test/x' ) as $odd ) {
+	$o = $rr( array( 'origin' => 'raro', 'to' => $odd ) );
+	check( null === $o || ( 'inactive' === $o['status'] && 'redirect_external_review' === ( $o['_note'] ?? '' ) ), 'Un destino «' . $odd . '» nunca entra activo: ' . json_encode( $o ) );
+	check( $sp::external( $odd, 'sitio.test' ), 'external() lo reconoce: ' . $odd );
+}
+check( ! $sp::external( '/local/', 'sitio.test' ) && ! $sp::external( 'https://SITIO.test/x', 'sitio.test' ), 'Rutas del sitio y el propio dominio no son externos.' );
 check( 'redirect_logged_in' === $rr( array( 'origin' => 'a', 'to' => '/b/', 'logged' => 'only_logged_in' ) )['_note'] && 'active' === $rr( array( 'origin' => 'a', 'to' => '/b/', 'logged' => 'only_not_logged_in' ) )['status'] && 'active' === $rr( array( 'origin' => 'a', 'to' => '/b/', 'logged' => '' ) )['status'], 'Sólo para conectados: inactiva; para visitantes o sin estado (exacta): activa.' );
 check( 'redirect_stale' === $rr( array( 'origin' => 'a', 'to' => '/b/' ), array( 'serving' => false ) )['_note'], 'SEOPress PRO o su módulo apagados: inactiva y con nota.' );
 $gone = $rr( array( 'origin' => 'borrada', 'to' => 'algo', 'code' => 410 ) );

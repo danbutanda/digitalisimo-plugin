@@ -23,6 +23,7 @@ function wp_is_post_revision( $id ) { return false; }
 function is_post_type_viewable( $type ) { return in_array( $type, array( 'post', 'page', 'product' ), true ); }
 function esc_url_raw( $url ) { return (string) $url; }
 function sanitize_key( $value ) { return strtolower( preg_replace( '/[^a-z0-9_-]/i', '', (string) $value ) ); }
+function absint( $value ) { return abs( (int) $value ); }
 function wp_next_scheduled( $hook ) { return $GLOBALS['sched'][ $hook ] ?? false; }
 function wp_schedule_single_event( $time, $hook ) { $GLOBALS['sched'][ $hook ] = $time; return true; }
 function home_url( $path = '' ) { return 'https://sitio.test' . $path; }
@@ -93,6 +94,7 @@ check( $calls === count( $GLOBALS['http'] ), 'Sin clave no se envía nada.' );
 // el escritorio la regenera una sola vez (nunca durante una visita pública).
 $GLOBALS['set']['seo_ai_indexnow_key'] = 'clave123';
 $GLOBALS['flushed'] = 0;
+$GLOBALS['opt']['permalink_structure'] = '/%postname%/';
 function add_rewrite_rule() {} function flush_rewrite_rules() { $GLOBALS['flushed']++; }
 $GLOBALS['opt']['rewrite_rules'] = array( '^llms\\.txt$' => 'index.php?digitalisimo_llms=1' );
 $in::ensure_rewrite();
@@ -103,6 +105,33 @@ check( 1 === $GLOBALS['flushed'], 'Con la regla guardada no se vuelve a regenera
 $GLOBALS['set']['seo_ai_indexnow_key'] = '';
 $in::ensure_rewrite();
 check( 1 === $GLOBALS['flushed'], 'Sin clave no hay nada que regenerar.' );
+// Revisión 2: con enlaces simples no hay reglas que regenerar, y lo ya regenerado no se repite aunque no aparezca la regla.
+$GLOBALS['set']['seo_ai_indexnow_key'] = 'otra456';
+$GLOBALS['opt']['permalink_structure'] = '';
+$in::ensure_rewrite();
+check( 1 === $GLOBALS['flushed'], 'Con enlaces simples no se regenera nada.' );
+$GLOBALS['opt']['permalink_structure'] = '/%postname%/';
+$in::ensure_rewrite();
+$in::ensure_rewrite();
+check( 2 === $GLOBALS['flushed'], 'Una clave nueva se regenera una sola vez aunque otra cosa no guarde la regla: ' . $GLOBALS['flushed'] );
+$GLOBALS['set']['seo_ai_indexnow_key'] = 'clave123';
+
+// Revisión 2: un sitio cerrado a los buscadores no anuncia nada, tampoco lo retirado (el aviso de la pantalla lo dice).
+$GLOBALS['opt']['blog_public'] = '0';
+$before = count( $queue() );
+$in::status_change( 'draft', 'publish', $post( 40 ) );
+$post( 41 ); $in::on_delete( 41 );
+check( $before === count( $queue() ), 'Cerrado a buscadores: ni lo retirado se encola.' );
+$GLOBALS['opt']['blog_public'] = '1';
+
+// Revisión 2: «Slugs noindex» e «IDs noindex» del sitio también sacan un contenido del anuncio.
+// Como en el <head> (class-seo.php): sólo páginas; IDs separados por comas y slugs uno por línea.
+$GLOBALS['set']['noindex_page_ids'] = '42, 43';
+$GLOBALS['set']['noindex_page_slugs'] = "otra\ngracias";
+$p44 = $post( 44, 'page' ); $p44->post_name = 'gracias';
+check( ! $in::announceable( $post( 42, 'page' ) ) && ! $in::announceable( $p44 ) && $in::announceable( $post( 45, 'page' ) ), 'Las páginas noindex por ID y por slug no se anuncian.' );
+$GLOBALS['set']['noindex_page_ids'] = ''; $GLOBALS['set']['noindex_page_slugs'] = '';
+
 
 // La pantalla de IndexNow y el envío ya no dependen de SEO AI.
 $boot = file_get_contents( __DIR__ . '/../digitalisimo-seo/digitalisimo-integrations.php' );
