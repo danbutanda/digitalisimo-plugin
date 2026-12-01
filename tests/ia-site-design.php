@@ -553,5 +553,94 @@ namespace {
 	Digitalisimo_AI_Site_Builder::publish();
 	check( 'Santa Fe Salud' === $GLOBALS['options']['blogname'] && 'Consulta médica familiar en Torreón' === $GLOBALS['options']['blogdescription'], 'D14: el nombre y la descripción del sitio quedan en Ajustes generales' );
 
+
+	/* ---------------- D15: revisión W2-1 (H1–H9) ---------------- */
+	if ( ! class_exists( 'Digi_Req', false ) ) {
+		eval( 'class Digi_Req extends WP_REST_Request { private $json; public function __construct( array $json ) { parent::__construct( $json ); $this->json = $json; } public function get_json_params() { return $this->json; } }' ); // phpcs:ignore
+	}
+	// H1: publicar una página después de «Volver al diseño anterior» no vuelve a poner el diseño nuevo.
+	$r = $build( $base );
+	Digitalisimo_AI_Site_Builder::publish();
+	Digitalisimo_AI_Site_Wizard::ability_edit( array( 'action' => 'revert' ) );
+	Digitalisimo_AI_Site_Wizard::ability_edit( array( 'action' => 'add_page', 'page' => 'precios', 'texts' => array( 'titulo' => 'Precios' ) ) );
+	$r   = Digitalisimo_AI_Site_Builder::get();
+	Digitalisimo_AI_Site_Wizard::ability_publish( array( 'pages' => array( $r['pages']['precios'] ) ) );
+	$r   = Digitalisimo_AI_Site_Builder::get();
+	check( $oldkit === $GLOBALS['options']['elementor_active_kit'] && 'draft' === get_post( $r['header'] )->post_status && 'publish' === get_post( $r['pages']['precios'] )->post_status, 'D15 (H1): publicar una página tras volver al diseño anterior no reactiva el kit, el encabezado ni el pie nuevos' );
+	$card = Digitalisimo_AI_Site_Wizard::card( array(), Digitalisimo_AI_Site_Wizard::PUBLISH, array( 'design' => true ) );
+	check( false !== strpos( $card['text'], 'diseño nuevo' ), 'D15 (H1): volver al diseño nuevo es explícito y la tarjeta lo dice (' . $card['text'] . ')' );
+	Digitalisimo_AI_Site_Wizard::ability_publish( array( 'design' => true ) );
+	check( Digitalisimo_AI_Site_Builder::get()['kit'] === $GLOBALS['options']['elementor_active_kit'], 'D15 (H1): con la petición explícita, el diseño nuevo vuelve' );
+
+	// H2: ampliar un sitio publicado no mete borradores al menú en vivo ni cambia lo publicado hasta publicar.
+	$r = $build( array_merge( $base, array( 'giro' => 'restaurante', 'nivel' => 'esencial', 'pages' => array(), 'images' => $fotos ) ) );
+	Digitalisimo_AI_Site_Builder::publish();
+	$r       = Digitalisimo_AI_Site_Builder::get();
+	$home0   = get_post_meta( $r['pages']['inicio'], '_elementor_data', true );
+	$head0   = get_post_meta( $r['header'], '_elementor_data', true );
+	$out     = Digitalisimo_AI_Site_Wizard::ability_edit( array( 'action' => 'expand' ) );
+	$r       = Digitalisimo_AI_Site_Builder::get();
+	$drafts  = array_filter( menu_ids( $r['menu'] ), function ( $id ) { return 'publish' !== get_post_status( $id ); } );
+	check( ! is_wp_error( $out ) && isset( $r['pages']['galeria'] ) && 'draft' === get_post_status( $r['pages']['galeria'] ) && ! $drafts, 'D15 (H2): ampliar un sitio publicado deja lo nuevo en borrador y fuera del menú en vivo (' . count( $drafts ) . ' borradores en el menú)' );
+	check( $home0 === get_post_meta( $r['pages']['inicio'], '_elementor_data', true ) && $head0 === get_post_meta( $r['header'], '_elementor_data', true ), 'D15 (H2): Inicio y el encabezado publicados no cambian hasta publicar' );
+	$gal = $photos( $data( $r['pages']['galeria'] ), array() );
+	check( count( $gal ) >= 3, 'D15 (H5): la galería nueva recibe fotos al ampliar (' . count( $gal ) . ')' );
+	Digitalisimo_AI_Site_Builder::publish();
+	$r = Digitalisimo_AI_Site_Builder::get();
+	check( 'publish' === get_post_status( $r['pages']['galeria'] ) && in_array( $r['pages']['galeria'], menu_ids( $r['menu'] ), true ) && $home0 !== get_post_meta( $r['pages']['inicio'], '_elementor_data', true ), 'D15 (H2): al publicar, lo nuevo entra al menú e Inicio se pone al día' );
+	$used = $site_photos( $r );
+	check( count( $used ) === count( array_unique( $used ) ), 'D15 (H5): tras ampliar y publicar, ninguna foto se repite (' . implode( ',', $used ) . ')' );
+
+	// H3: sólo dominios de Google de verdad.
+	foreach ( array( 'https://google.evil.com/maps/x', 'https://www.google.com.attacker.io/maps/x', 'https://maps.google.phish.net/x', 'https://google.co.evil.io/maps' ) as $bad ) {
+		check( '' === $P::maps_url( $bad ), "D15 (H3): «{$bad}» no se acepta" );
+	}
+	check( '' !== $P::maps_url( 'https://www.google.com.mx/maps/place/x' ) && '' !== $P::maps_url( 'https://maps.google.com/?q=x' ) && '' !== $P::maps_url( 'https://goo.gl/maps/abc' ), 'D15 (H3): los de Google sí' );
+	$sv = $P::sanitize( array( 'social' => array( 'google_business' => 'https://google.evil.com/x' ) ) );
+	check( empty( $sv['social']['google_business'] ), 'D15 (H3): tampoco como perfil de Google Business' );
+
+	// H4: el kit nuevo conserva lo que no es del diseño (colores y letras propios, cortes del teléfono).
+	$GLOBALS['meta'][ $oldkit ]['_elementor_page_settings'] = array_merge( $oldset, array( 'custom_colors' => array( array( '_id' => 'abc123', 'title' => 'Mío', 'color' => '#123456' ) ), 'custom_typography' => array( array( '_id' => 't1', 'title' => 'Mía', 'typography_font_family' => 'Lora' ) ), 'viewport_md' => 800 ) );
+	$keep_old = $GLOBALS['meta'][ $oldkit ]['_elementor_page_settings'];
+	$r  = $build( $base );
+	$ks = get_post_meta( $r['kit'], '_elementor_page_settings', true );
+	check( in_array( 'abc123', array_column( $ks['custom_colors'], '_id' ), true ) && in_array( 't1', array_column( $ks['custom_typography'], '_id' ), true ) && 800 === (int) $ks['viewport_md'] && '#0F7C8C' === $ks['system_colors'][0]['color'], 'D15 (H4): el kit nuevo parte del anterior y sólo cambia lo del diseño' );
+	check( $keep_old === get_post_meta( $oldkit, '_elementor_page_settings', true ), 'D15 (H4): y el anterior sigue igual' );
+	$GLOBALS['meta'][ $oldkit ]['_elementor_page_settings'] = $oldset;
+
+	// H6: una foto con «logo» en el nombre no se vuelve el logo; sin logo, nada detectado se promueve.
+	$jpg = wp_insert_post( array( 'post_type' => 'attachment', 'post_mime_type' => 'image/jpeg', 'post_title' => 'fachada-con-logo', 'post_status' => 'inherit' ) );
+	$ico = wp_insert_post( array( 'post_type' => 'attachment', 'post_mime_type' => 'image/png', 'post_title' => 'edificio-iconico', 'post_status' => 'inherit' ) );
+	$pl  = wp_insert_post( array( 'post_type' => 'attachment', 'post_mime_type' => 'image/png', 'post_title' => 'logo-blanco', 'post_status' => 'inherit' ) );
+	$sv  = $P::sanitize( array( 'logo' => 0, 'images' => array( $jpg, $ico, $pl ) ) );
+	check( in_array( $jpg, $sv['images'], true ) && in_array( $ico, $sv['images'], true ) && in_array( $pl, $sv['logos'], true ) && 0 === $sv['logo'], 'D15 (H6): una foto JPG o «icónica» sigue siendo foto; un PNG «logo-…» pasa a logos sin volverse el logo del sitio' );
+
+	// H7: volver atrás sin kit anterior lo dice.
+	unset( $GLOBALS['options']['elementor_active_kit'] );
+	foreach ( array( 'digitalisimo_ai_site_build', 'digitalisimo_ai_site_profile', 'digitalisimo_ai_site_design_active' ) as $o ) {
+		unset( $GLOBALS['options'][ $o ] );
+	}
+	$P::save( $base );
+	Digitalisimo_AI_Site_Builder::run_all( false );
+	Digitalisimo_AI_Site_Builder::publish();
+	$back = Digitalisimo_AI_Site_Builder::revert_design();
+	check( ! is_wp_error( $back ) && false !== strpos( $back['note'], 'no tenía' ), 'D15 (H7): sin kit anterior, dice que los colores y la letra se quedan (' . ( is_wp_error( $back ) ? $back->get_error_message() : $back['note'] ) . ')' );
+	$GLOBALS['options']['elementor_active_kit'] = $oldkit;
+
+	// H8: «Ver otro diseño» conserva las fotos elegidas a mano.
+	$r = $build( $base );
+	Digitalisimo_AI_Site_Wizard::ability_edit( array( 'action' => 'image', 'page' => 'inicio', 'slot' => 'portada', 'image_id' => $base['images'][5] ) );
+	Digitalisimo_AI_Site_Wizard::ability_edit( array( 'action' => 'redesign' ) );
+	$r = Digitalisimo_AI_Site_Builder::get();
+	check( $base['images'][5] === (int) ( $r['images']['inicio']['portada'] ?? 0 ), 'D15 (H8): «Ver otro diseño» conserva la foto que la persona eligió' );
+
+	// H9: «Sobre mí» en un sitio personal; el nivel no cambia sin ampliar ya publicado; el aviso de Maps no se pierde.
+	$r = $build( array_merge( $base, array( 'clase' => 'personal', 'giro' => 'independiente', 'name' => 'Laura Fe', 'pages' => array() ) ) );
+	check( 'Sobre mí' === get_post( $r['pages']['nosotros'] )->post_title, 'D15 (H9): en un sitio personal la página se llama «Sobre mí»' );
+	Digitalisimo_AI_Site_Builder::publish();
+	$st = Digitalisimo_AI_Site_Wizard::rest_profile( new Digi_Req( array( 'profile' => array( 'nivel' => 'detallado', 'maps_url' => 'https://google.evil.com/maps' ) ) ) );
+	$st = is_object( $st ) && method_exists( $st, 'get_data' ) ? $st->get_data() : (array) $st;
+	check( 'completo' === $P::level( $P::get() ) && false !== strpos( (string) ( $st['notice'] ?? '' ), 'Ampliar sitio web' ) && false !== strpos( (string) ( $st['notice'] ?? '' ), 'Google Maps' ), 'D15 (H9): ya publicado, cambiar el nivel ofrece «Ampliar sitio web» y el aviso de Maps se conserva (' . ( $st['notice'] ?? '' ) . ')' );
+
 	echo "OK: {$checks} comprobaciones del diseño de «Crear mi sitio»\n";
 }
