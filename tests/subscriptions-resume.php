@@ -52,7 +52,7 @@ digi_check( array() === digi_actions( RS::HOOK ) && false !== get_option( RS::OP
 WCS_Staging::$dup = false;
 RS::maybe_start();
 $start = digi_actions( RS::HOOK );
-digi_check( 1 === count( $start ) && array( 0, 0 ) === $start[0]['args'] && false === get_option( RS::OPTION, false ) && 1 === count( digi_actions( 'digitalisimo_subscriptions_backfill' ) ), 'La marca arranca la puesta al día una vez, con la hora del apagado (0: no se sabe), y el relleno de las manuales.' );
+digi_check( 1 === count( $start ) && array( 0, 0, $now ) === $start[0]['args'] && false === get_option( RS::OPTION, false ) && 1 === count( digi_actions( 'digitalisimo_subscriptions_backfill' ) ), 'La marca arranca la puesta al día una vez, con la hora del apagado (0: no se sabe) y la del reencendido, y el relleno de las manuales.' );
 
 /* ---------------------------------------------------------------- Primer encendido: nada se cobra solo */
 $fresh();
@@ -154,9 +154,9 @@ digi_check( 1 === count( $again ) && array( 0, 0 ) === $again[0]['args'] && fals
 $fresh();
 $subs = array();
 for ( $i = 0; $i < 55; $i++ ) $subs[] = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now + DAY_IN_SECONDS ) ) );
-RS::batch( 0, $since );
+RS::batch( 0, $since, $now );
 $next = digi_actions( RS::HOOK );
-digi_check( 1 === count( $next ) && array( $subs[49]->get_id(), $since ) === $next[0]['args'], 'Con más de 50, la siguiente tanda sigue desde el último ID visto (y lleva la hora del apagado).' );
+digi_check( 1 === count( $next ) && array( $subs[49]->get_id(), $since, $now ) === array_map( 'intval', $next[0]['args'] ), 'Con más de 50, la siguiente tanda sigue desde el último ID visto (y lleva la hora del apagado).' );
 $subs[3]->status = 'cancelled'; // Cambia de estado a media puesta al día.
 WC_Subscriptions_Core_Plugin::$scheduler->updated = array();
 RS::batch( $subs[49]->get_id(), $since );
