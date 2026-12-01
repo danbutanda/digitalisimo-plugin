@@ -174,4 +174,35 @@ $look = Api::run( 'lookup', array( 'order_id' => 31 ) );
 store_check( $new['code'] === $look['code'] && 31 === $look['order']['id'], 'lookup por pedido devuelve su código.' );
 $set = Api::run( 'settings', array( 'settings' => (object) array( 'type' => 'code128' ) ) );
 store_check( 'code128' === $set['settings']['type'] && 'code128' === Codes::settings()['type'], 'settings cambia el tipo.' );
+
+// 8. Hallazgos de la revisión adversarial (fallan con el código anterior).
+// R6 · Guardar el pedido sin tocar la entrada no borra la que registró el escáner mientras tanto.
+require DIGITALISIMO_STORE_DIR . 'modules/codes/class-admin.php';
+function wp_verify_nonce( $nonce, $action ) { return 'ok' === $nonce; }
+$GLOBALS['wp']['caps'][] = 'edit_shop_orders';
+store_test_order( 50, 'processing', array( '_checked_in' => 'yes' ) );
+$_POST = array( \Digitalisimo\Store\Codes\Admin::NONCE => 'ok', 'digitalisimo_code_checked' => '', 'digitalisimo_code_checked_was' => '' );
+\Digitalisimo\Store\Codes\Admin::save_box( 50 );
+store_check( 'yes' === ( $GLOBALS['store_db']['orders_meta'][50]['_checked_in'] ?? '' ), 'R6: guardar el pedido con la entrada como se veía no borra la que llegó después.' );
+$_POST['digitalisimo_code_checked'] = 'no';
+\Digitalisimo\Store\Codes\Admin::save_box( 50 );
+store_check( 'no' === $GLOBALS['store_db']['orders_meta'][50]['_checked_in'], 'R6: cambiarla a mano sí se guarda.' );
+// R8 · Completar mira el estado guardado (dentro del candado), no el del pedido cargado antes.
+foreach ( array( 'yes', 'no' ) as $hpos ) {
+	update_option( 'woocommerce_custom_orders_table_enabled', $hpos );
+	store_test_order( 51, 'processing' );
+	$GLOBALS['store_db']['orders'][51]['status'] = 'completed';
+	store_check( 'completed' === Codes::stored_status( 51 ), "R8 (HPOS {$hpos}): el estado se lee de la base." );
+}
+// R11 · La imagen no sirve para probar códigos uno por uno: tras varios intentos fallidos, se detiene.
+$_SERVER['REMOTE_ADDR'] = '198.51.100.7';
+$status = array();
+for ( $i = 0; $i < Runtime::MAX_MISSES + 2; $i++ ) { $status[] = Runtime::image_status( 'NOEXISTE' . $i . 'AAA' ); }
+store_check( 404 === $status[0] && 429 === end( $status ) && 429 === Runtime::image_status( $look['code'] ), 'R11: tras muchos códigos inexistentes, la imagen responde 429 (también a uno bueno).' );
+$_SERVER['REMOTE_ADDR'] = '198.51.100.8';
+store_check( 200 === Runtime::image_status( $look['code'] ), 'R11: a otro visitante, la imagen de un código bueno sí.' );
+// R12 · Los códigos que el original dejaba escribir a mano (con espacios o puntos) se siguen encontrando.
+update_option( 'woocommerce_custom_orders_table_enabled', 'yes' );
+store_test_order( 52, 'processing', array( '_barcode_text' => 'PED 123.45' ) );
+store_check( 52 === Codes::find_order( 'PED 123.45' ) && 0 === Codes::find_order( "x\n<script>" ), 'R12: un código escrito a mano en el original se encuentra; uno con caracteres raros no.' );
 store_done( 'Códigos QR por pedido' );

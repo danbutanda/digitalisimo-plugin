@@ -202,7 +202,7 @@ try {
   check(/Grabado/.test(noReq.text) && /obligatorio/.test(noReq.text) && !/Taladro de prueba/.test(cartPage.text.split('woocommerce-cart-form')[1] || ''), 'Ficha clásica sin lo obligatorio: no se agrega y dice qué falta', noReq.text.match(/woocommerce-error[\s\S]{0,300}/)?.[0] || noReq.status);
   await request('POST', productPath, { jar: pjar, form: { 'add-to-cart': String(seed.product), quantity: '2', [ad.fields.Grabado.field]: 'Feliz cumple', [ad.fields['Tamaño'].field]: '1', [`${ad.fields.Envoltura.field}[]`]: '0' } });
   cartPage = await request('GET', `/?page_id=${seed.pages.cart}`, { jar: pjar });
-  check(/Feliz cumple/.test(cartPage.text) && /Papel de regalo/.test(cartPage.text) && /1,225\.00/.test(cartPage.text), 'Carrito clásico: lo elegido bajo el producto y $1,225.00 por pieza ($1,000 + $100 + 10 % + $50 entre 2)', (cartPage.text.match(/woocommerce-cart-form[\s\S]{0,1500}/)?.[0] || '').replace(/\s+/g, ' ').slice(0, 600));
+  check(/Feliz cumple/.test(cartPage.text) && /Papel de regalo/.test(cartPage.text) && /1,225\.00/.test(cartPage.text), 'Carrito clásico: lo elegido bajo el producto y $1,225.00 por pieza ($1,000 + $100 + 10 % + $50 entre 2)', `${cartPage.status} ${cartPage.headers.location || ''} ${(cartPage.text.match(/(woocommerce-cart-form|wp-block-woocommerce-cart|cart-empty)[\s\S]{0,1500}/)?.[0] || cartPage.text.slice(0, 400)).replace(/\s+/g, ' ').slice(0, 700)}`);
   const cpage = await request('GET', new URL(seed.checkout_url).pathname + (new URL(seed.checkout_url).search || ''), { jar: pjar });
   const rNonce = (cpage.text.match(/"update_order_review_nonce":"([a-f0-9]+)"/) || [])[1];
   const cNonce = (cpage.text.match(/name="woocommerce-process-checkout-nonce" value="([a-f0-9]+)"/) || [])[1];

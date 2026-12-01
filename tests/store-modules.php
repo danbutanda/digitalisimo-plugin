@@ -158,6 +158,14 @@ store_check( is_array( $codes ) && 'qr' === $codes['type'] && '#222222' === $cod
 $switch = Originals::switch_module( 'addons' );
 store_check( is_array( $switch ) && 'same-data' === $switch['adopted']['adopted'] && 'on' === Modules::state( 'addons' ) && '' === Originals::active( 'addons' ), 'El cambio desde el original de complementos usa los mismos datos.' );
 store_check( 0 === Modules::live_addons(), 'Sin base de datos, nada en uso (no truena).' );
+// Revisión: con Box Office activo, sus boletos dependen del original de códigos; el cambio no se ofrece.
+Modules::disable( 'codes' );
+store_test_activate_plugin( 'woocommerce-order-barcodes/woocommerce-order-barcodes.php' );
+store_test_activate_plugin( 'woocommerce-box-office/woocommerce-box-office.php' );
+Modules::enable( 'codes' ); Originals::reset();
+$blocked = Originals::switch_module( 'codes' );
+store_check( is_wp_error( $blocked ) && 'digitalisimo_store_switch_blocked' === $blocked->get_error_code() && false !== strpos( $blocked->get_error_message(), 'Box Office' ) && '' !== Originals::active( 'codes' ), 'Con Box Office activo, el cambio desde el original de códigos se explica y no se hace.' );
+update_option( 'active_plugins', array_values( array_diff( get_option( 'active_plugins' ), array( 'woocommerce-order-barcodes/woocommerce-order-barcodes.php', 'woocommerce-box-office/woocommerce-box-office.php' ) ) ) ); Originals::reset();
 Modules::load();
 store_check( Modules::is_loaded( 'addons' ) && Modules::is_loaded( 'codes' ) && class_exists( 'Digitalisimo\\Store\\Addons\\Cart', false ) && class_exists( 'Digitalisimo\\Store\\Codes\\Codes', false ), 'Encendidos y despiertos, se cargan.' );
 store_done( 'Registro de módulos, convivencia con los originales y ganchos para los nichos' );

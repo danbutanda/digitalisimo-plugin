@@ -48,6 +48,10 @@ class Store_Test_Wpdb {
 			$this->check_table( $query );
 			return $db['orders_meta'][ (int) $m[1] ][ $v[0] ] ?? null;
 		}
+		if ( preg_match( '/^SELECT (?:status FROM wp_wc_orders WHERE id|post_status FROM wp_posts WHERE ID) = (\d+)/', $query, $m ) ) {
+			$this->check_table( $query );
+			return isset( $db['orders'][ (int) $m[1] ] ) ? 'wc-' . $db['orders'][ (int) $m[1] ]['status'] : null;
+		}
 		if ( false !== strpos( $query, "post_type = 'global_product_addon' AND post_status = 'publish'" ) ) {
 			return count( array_filter( $db['posts'], function ( $p ) { return 'global_product_addon' === $p->post_type && 'publish' === $p->post_status; } ) );
 		}

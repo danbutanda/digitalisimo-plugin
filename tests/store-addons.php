@@ -161,4 +161,60 @@ $list = Api::run( 'list', array() );
 store_check( 2 === $list['total'] && isset( $list['types']['checkbox'] ), 'list: los grupos y los tipos en español.' );
 $created = Api::run( 'create', array( 'group' => (object) array( 'name' => 'Velas', 'categories' => 'velas', 'addons' => array( (object) array( 'name' => 'Mecha', 'type' => 'checkbox', 'options' => array( 'Larga' ) ) ) ), 'dry_run' => true ) );
 store_check( true === $created['dry_run'] && array( 31 ) === $created['group']['categories'] && 2 === count( Groups::groups() ), 'create con dry_run (categoría por su clave) no guarda.' );
+
+// 9. Hallazgos de la revisión adversarial (fallan con el código anterior).
+// R1 · Opciones que se llaman con números: lo guardado es el nombre; al recargar el carrito no se lee como posición.
+$GLOBALS['store_products'][60] = new Store_Test_Meta_Product( 60, '1000', array( 99 ), array( '_product_addons' => array( array( 'id' => 601, 'name' => 'Años de garantía', 'type' => 'multiple_choice', 'options' => array( array( 'label' => '3', 'price' => 300 ), array( 'label' => '2', 'price' => 200 ), array( 'label' => '1', 'price' => 100 ) ) ) ), '_product_addons_exclude_global' => '1' ) );
+Groups::reset();
+$repriced = Cart::reprice( array( array( 'id' => 601, 'name' => 'Años de garantía', 'value' => '2', 'price' => 999, 'price_type' => 'quantity_based' ) ), 60 );
+store_check( 200.0 === $repriced[0]['price'], 'R1: la opción «2» guardada vale $200 al recargar el carrito (no la posición 2).' );
+$line = new Store_Test_Item( 'Garantía', 1, 60 );
+$line->add_meta_data( '_pao_ids', array( array( 'key' => 'Años de garantía', 'value' => '2', 'id' => 601, 'raw_value' => '2', 'raw_price' => 200, 'price_type' => 'quantity_based' ) ) );
+$_POST = array();
+$redo = Cart::add_cart_item_data( Cart::order_again( array(), $line ), 60 );
+store_check( '2' === $redo['addons'][0]['value'] && 200.0 === $redo['addons'][0]['price'], 'R1: «Pedir de nuevo» trae la opción «2», no la de la posición 2.' );
+// R2 · Renovaciones de suscripciones: los complementos ya vienen en el precio y en los datos del renglón.
+$renewal = array( 'subscription_renewal' => array( 'renewal_order_id' => 5, 'custom_line_item_meta' => array( '_pao_ids' => array() ) ) );
+store_check( $renewal === Cart::order_again( $renewal, $line ), 'R2: «Pedir de nuevo» de una renovación no vuelve a poner los complementos.' );
+$kept = Cart::add_cart_item_data( $renewal, 7 );
+store_check( ! isset( $kept['addons'] ) && isset( $kept['subscription_renewal'] ), 'R2: el carrito de una renovación no exige ni cobra otra vez los complementos.' );
+// R3 · Complementos del original sin ID: el mismo field_name en cada petición.
+$GLOBALS['wp']['posts_meta'][ $all['id'] ]['_product_addons'][] = array( 'name' => 'Sin ID', 'type' => 'custom_text' );
+Groups::reset(); $first = array_column( Groups::for_product( 8 ), 'field_name', 'name' );
+Groups::reset(); $second = array_column( Groups::for_product( 8 ), 'field_name', 'name' );
+store_check( isset( $first['Sin ID'] ) && $first['Sin ID'] === $second['Sin ID'], 'R3: un complemento sin ID conserva su field_name entre peticiones.' );
+// R4 · El editor no pierde las opciones ocultas ni lo que no muestra (texto de ayuda y valor inicial).
+require DIGITALISIMO_STORE_DIR . 'modules/addons/class-admin.php';
+function wp_enqueue_script( $h ) {}
+function esc_attr__( $t, $d = '' ) { return esc_attr( $t ); }
+function checked( $a, $b = true, $echo = true ) { return (string) $a === (string) $b ? ' checked' : ''; }
+function selected( $a, $b = true, $echo = true ) { return (string) $a === (string) $b ? ' selected' : ''; }
+list( $hidden ) = Fields::normalize( array( 'id' => 77, 'name' => 'Color', 'type' => 'multiple_choice', 'placeholder' => 'Elige', 'default' => '1', 'options' => array( array( 'label' => 'Rojo', 'price' => 0, 'visibility' => 0 ), array( 'label' => 'Azul', 'price' => 0 ) ) ) );
+ob_start(); \Digitalisimo\Store\Addons\Admin::editor( array( $hidden ) ); $html = ob_get_clean();
+preg_match_all( '/name="digitalisimo_addons\[0\](?:\[options\]\[(\d+)\]\[([a-z_]+)\]|\[([a-z_]+)\])" value="([^"]*)"/', $html, $m, PREG_SET_ORDER );
+$posted = array();
+foreach ( $m as $field ) { if ( '' !== $field[1] ) { $posted[0]['options'][ $field[1] ][ $field[2] ] = $field[4]; } else { $posted[0][ $field[3] ] = $field[4]; } }
+$posted[0]['name'] = 'Color'; $posted[0]['type'] = 'multiple_choice';
+list( $saved ) = Fields::normalize_list( \Digitalisimo\Store\Addons\Admin::from_post( $posted ) );
+store_check( is_array( $saved ) && 0 === $saved[0]['options'][0]['visibility'] && 1 === $saved[0]['options'][1]['visibility'] && 'Elige' === $saved[0]['placeholder'] && '1' === $saved[0]['default'], 'R4: guardar el producto conserva la opción oculta, el texto de ayuda y el valor inicial.' );
+// R5 · «Pedir de nuevo» con una fecha (también la que guardó el original, ya con formato).
+list( $date ) = Fields::normalize( array( 'id' => 6, 'name' => 'Entrega', 'type' => 'datepicker' ) );
+$date['field_name'] = '61-0';
+$GLOBALS['store_products'][61] = new Store_Test_Meta_Product( 61, '100', array( 99 ), array( '_product_addons' => array( $date ), '_product_addons_exclude_global' => '1' ) );
+Groups::reset();
+$entry = Fields::entries( $date, '2026-12-24' );
+$dline = new Store_Test_Item( 'Pastel', 1, 61 );
+Cart::order_line_item( $dline, 'k', array( 'addons' => $entry, 'addons_price_before_calc' => 100.0 ) );
+store_check( '2026-12-24' === $dline->get_meta( '_pao_ids' )[0]['raw_value'], 'R5: la fecha se guarda en el pedido como AAAA-MM-DD.' );
+$old = new Store_Test_Item( 'Pastel', 1, 61 );
+$old->add_meta_data( '_pao_ids', array( array( 'key' => 'Entrega', 'value' => 'December 24, 2026', 'id' => 6, 'raw_value' => 'December 24, 2026' ) ) );
+$redo = Cart::add_cart_item_data( Cart::order_again( array(), $old ), 61 );
+store_check( 1 === count( $redo['addons'] ), 'R5: «Pedir de nuevo» acepta la fecha con formato de un pedido viejo.' );
+// R10 · El precio de un campo no puede ser negativo (sólo el de una opción: un descuento).
+store_check( null === Fields::normalize( array( 'name' => 'Velas', 'type' => 'input_multiplier', 'price' => -10 ) )[0] && is_array( Fields::normalize( array( 'name' => 'Talla', 'type' => 'multiple_choice', 'options' => array( array( 'label' => 'Chica', 'price' => -10 ) ) ) )[0] ), 'R10: precio negativo sólo en opciones.' );
+// R7 · Archivos: tope de subidas por visitante.
+$_SERVER['REMOTE_ADDR'] = '203.0.113.9';
+$allowed = 0;
+for ( $i = 0; $i < 25; $i++ ) { if ( \Digitalisimo\Store\Addons\Uploads::allow() ) $allowed++; }
+store_check( \Digitalisimo\Store\Addons\Uploads::MAX_PER_HOUR === $allowed, 'R7: cada visitante sube hasta el tope por hora.' );
 store_done( 'Complementos de producto' );
