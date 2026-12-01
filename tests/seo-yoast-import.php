@@ -61,7 +61,7 @@ check( 'Article' === $set['schema_type'] && 'https://sitio.test/nueva/' === $set
 check( ! isset( $set['linkdex'] ) && ! isset( $set['score'] ), 'Las puntuaciones de Yoast no se copian.' );
 foreach ( array( 'twitter_differs', 'synonyms' ) as $note ) check( in_array( $note, $post['notes'], true ), 'Falta la nota ' . $note );
 
-$edited = $y::map_post( $meta, array( 'title' => 'Mío', 'keywords' => 'propia', 'noindex' => '', 'schema_type' => 'WebPage', 'social_title' => 'S', 'primary_category' => '3' ), $ctx );
+$edited = $y::map_post( $meta, array( 'title' => 'Mío', 'keywords' => 'propia', 'noindex' => '1', 'schema_type' => 'WebPage', 'social_title' => 'S', 'primary_category' => '3' ), $ctx );
 foreach ( array( 'title', 'keywords', 'noindex', 'nofollow', 'schema_type', 'social_title', 'primary_category' ) as $key ) check( ! isset( $edited['set'][ $key ] ), 'Nunca se pisa lo editado: ' . $key );
 check( ! isset( $y::map_post( array( '_yoast_wpseo_meta-robots-noindex' => '1' ), array( 'robots' => array( 'noindex' ) ), $ctx )['set']['noindex'] ), 'Los robots de una importación anterior también son una decisión tomada.' );
 check( array() === $y::map_post( array( '_yoast_wpseo_meta-robots-noindex' => '2', '_yoast_wpseo_is_cornerstone' => 'false' ), array(), $ctx )['set'], '«Indexar» explícito y un cornerstone en false no escriben nada.' );
@@ -112,7 +112,7 @@ check( ! isset( $set['seo_breadcrumbs'] ), 'Las migas de Yoast apagadas no apaga
 check( 'gcode' === $set['seo_verify_google'] && 'bcode' === $set['seo_verify_bing'] && 'pcode' === $set['seo_verify_pinterest'], 'Verificación de buscadores.' );
 check( 'https://sitio.test/og.jpg' === $set['seo_default_image'] && '@plomeriasol' === $set['seo_twitter_user'] && 'summary' === $set['seo_twitter_card'], 'Imagen social, X y tarjeta.' );
 check( array( 'https://facebook.com/plomeriasol', 'https://instagram.com/plomeriasol', 'https://www.tiktok.com/@plomeriasol', 'https://x.com/plomeriasol' ) === $set['_profiles'], 'Perfiles oficiales: ' . json_encode( $set['_profiles'] ) );
-foreach ( array( 'type_noindex', 'ahrefs_verify', 'indexnow_key', 'addons' ) as $note ) check( in_array( $note, $opt['notes'], true ), 'Falta la nota ' . $note );
+foreach ( array( 'type_noindex', 'tax_noindex', 'ahrefs_verify', 'indexnow_key', 'addons' ) as $note ) check( in_array( $note, $opt['notes'], true ), 'Falta la nota ' . $note );
 $star = $y::map_options( array( 'titles' => array( 'separator' => 'sc-star' ) ), array(), $defaults, $ctx );
 check( ! isset( $star['set']['seo_separator'] ) && in_array( 'separator', $star['notes'], true ), 'Un separador sin equivalente no se importa y se informa.' );
 $person = $y::map_options( array( 'titles' => array( 'company_or_person' => 'person', 'company_name' => 'X', 'company_logo' => 'https://sitio.test/l.png' ) ), array(), $defaults, $ctx );
@@ -124,7 +124,7 @@ $r = $y::map_redirection( array( 'origin' => 'vieja-pagina', 'url' => 'nueva-pag
 check( array( array( 'pattern' => 'vieja-pagina', 'comparison' => 'exact', 'ignore' => '' ) ) === $r['sources'] && '/nueva-pagina/' === $r['url_to'] && 301 === $r['header_code'] && 'yoast' === $r['origin'] && 'yoast:' . md5( 'plain|vieja-pagina' ) === $r['import_key'], 'Redirección simple: ' . json_encode( $r ) );
 $rx = $y::map_redirection( array( 'origin' => '^/blog/(.*)$', 'url' => '/articulos/$1', 'type' => '302', 'format' => 'regex' ), '/', true );
 check( '^blog/(.*)$' === $rx['sources'][0]['pattern'] && 'regex' === $rx['sources'][0]['comparison'] && '/articulos/$1' === $rx['url_to'] && 302 === $rx['header_code'], 'Una regex con ^/ se adapta a las rutas sin barra inicial: ' . json_encode( $rx ) );
-check( '^x/(.*)' === $y::map_redirection( array( 'origin' => '^\/x/(.*)', 'url' => 'y', 'type' => 301, 'format' => 'regex' ) )['sources'][0]['pattern'] && 'x/' === $y::map_redirection( array( 'origin' => '/x/', 'url' => 'y', 'type' => 301, 'format' => 'regex' ) )['sources'][0]['pattern'], 'Una regex con ^\/ o con / al inicio también se adapta.' );
+check( '^x/(.*)' === $y::map_redirection( array( 'origin' => '^\/x/(.*)', 'url' => 'y', 'type' => 301, 'format' => 'regex' ) )['sources'][0]['pattern'], 'Una regex con ^\/ al inicio también se adapta.' );
 $gone = $y::map_redirection( array( 'origin' => 'borrada', 'url' => 'algo', 'type' => 410, 'format' => 'plain' ) );
 check( 410 === $gone['header_code'] && '' === $gone['url_to'], 'Un 410 no lleva destino.' );
 check( null === $y::map_redirection( array( 'origin' => 'a', 'url' => 'b', 'type' => 418, 'format' => 'plain' ) ) && null === $y::map_redirection( array( 'origin' => '', 'url' => 'b', 'type' => 301 ) ) && null === $y::map_redirection( array( 'origin' => 'a', 'url' => '', 'type' => 301 ) ), 'Código, origen o destino inválidos no se importan.' );
@@ -137,6 +137,57 @@ $rows = $y::redirect_rows( array( 'base' => null, 'plain' => array( 'viejo' => a
 check( array( array( 'origin' => 'viejo', 'url' => 'x', 'type' => 302, 'format' => 'plain' ), array( 'origin' => '^r/(.*)', 'url' => 'y/$1', 'type' => 301, 'format' => 'regex' ) ) === $rows, 'Sin lista activa se lee el formato antiguo: ' . json_encode( $rows ) );
 
 /* ---------------------------------------------------------------------- */
+/* Revisión 1 (seo-lo-mejor-reports/REVISION-1.md).                        */
+/* ---------------------------------------------------------------------- */
+
+// 1. Una regex de Yoast Premium se compara con la petición entera («/blog/x/»); la propia, con la ruta sin barras de los
+// extremos («blog/x»). La traducción conserva su semántica; lo que no se traduce con certeza entra inactivo y con nota.
+$rgx = function( $origin, $target = '/n/$1' ) use ( $y ) { return $y::map_redirection( array( 'origin' => $origin, 'url' => $target, 'type' => 301, 'format' => 'regex' ), '/', true ); };
+$hit = function( array $data, $path, &$c = null ) { return 1 === preg_match( '@' . str_replace( '@', '\\@', $data['sources'][0]['pattern'] ) . '@' . ( 'case' === $data['sources'][0]['ignore'] ? 'i' : '' ), $path, $c ); };
+$m1 = $rgx( '/blog/(.*)', '/noticias/$1' );
+check( 'active' === $m1['status'] && $hit( $m1, 'blog/hola' ) && $hit( $m1, 'tienda/blog/hola', $c ) && 'hola' === $c[1] && ! $hit( $m1, 'microblog/hola' ), 'Una / inicial sin ancla es un límite de segmento: no se quita (/microblog/ no coincide): ' . json_encode( $m1 ) );
+$m2 = $rgx( '^/categoria/(.*)/$', '/temas/$1/' );
+check( 'active' === $m2['status'] && $hit( $m2, 'categoria/plomeria', $c ) && 'plomeria' === $c[1], 'Un /$ final coincide con la ruta propia, que no lleva barra final: ' . json_encode( $m2 ) );
+$m3 = $rgx( '(?i)^/Promo', '/ofertas/' );
+check( 'active' === $m3['status'] && 'case' === $m3['sources'][0]['ignore'] && $hit( $m3, 'promo-verano' ), '(?i) al inicio pasa a «sin distinguir mayúsculas»: ' . json_encode( $m3 ) );
+$m4 = $rgx( '/x/' );
+check( $hit( $m4, 'x' ) && $hit( $m4, 'a/x/b' ) && ! $hit( $m4, 'xy' ) && ! $hit( $m4, 'ax' ), 'Una / final sin ancla también es un límite de segmento: ' . json_encode( $m4 ) );
+$m5 = $rgx( '^/viejo/?$', '/nuevo/' );
+check( 'active' === $m5['status'] && $hit( $m5, 'viejo' ) && ! $hit( $m5, 'viejo/x' ), 'Un /?$ final se conserva: ' . json_encode( $m5 ) );
+foreach ( array( '^blog/(.*)', '/a|/b', '(?x)^/a', '^/a/(.*)' ) as $doubt ) {
+	$d = '^/a/(.*)' === $doubt ? $rgx( $doubt, '/b/$2' ) : $rgx( $doubt );
+	check( 'inactive' === $d['status'] && 'redirect_regex_review' === ( $d['_note'] ?? '' ), 'Una regex que no se traduce con certeza entra inactiva y con nota: ' . $doubt . ' · ' . json_encode( $d ) );
+}
+check( 'active' === $y::map_redirection( array( 'origin' => 'vieja', 'url' => 'nueva', 'type' => 301, 'format' => 'plain' ) )['status'], 'Una redirección simple entra activa.' );
+
+// 2. Las cinco metas de robots vacías que guarda el editor no son una decisión del sitio: el noindex de Yoast se importa.
+$ed = $y::map_post( array( '_yoast_wpseo_meta-robots-noindex' => '1', '_yoast_wpseo_meta-robots-nofollow' => '1' ), array( 'noindex' => '', 'nofollow' => '', 'noarchive' => '', 'noimageindex' => '', 'nosnippet' => '' ), $ctx );
+check( '1' === ( $ed['set']['noindex'] ?? '' ) && '1' === ( $ed['set']['nofollow'] ?? '' ), 'Robots vacíos del editor no bloquean el noindex de Yoast: ' . json_encode( $ed ) );
+check( '1' === ( $y::map_post( array( '_yoast_wpseo_meta-robots-noindex' => '1' ), array( 'robots' => array() ), $ctx )['set']['noindex'] ?? '' ), 'Una meta robots antigua vacía tampoco.' );
+
+// 3. Datos viejos: con Yoast inactivo y el contenido con datos de Rank Math, sus robots y su canonical no se importan.
+$old = $y::map_post( array( '_yoast_wpseo_meta-robots-noindex' => '1', '_yoast_wpseo_canonical' => 'https://sitio.test/c/', '_yoast_wpseo_title' => 'T' ), array(), $ctx + array( 'stale' => true ) );
+check( ! isset( $old['set']['noindex'] ) && ! isset( $old['set']['canonical'] ) && 'T' === ( $old['set']['title'] ?? '' ) && in_array( 'stale_skipped', $old['notes'], true ), 'Robots y canonical viejos no pisan el estado vigente: ' . json_encode( $old ) );
+$raw = $y::map_post( array( '_yoast_wpseo_title' => '%%title%% %%sep%% %%sitename%%' ), array( 'title' => '%%title%% %%sep%% %%sitename%%' ), $ctx );
+check( '%title% %sep% %sitename%' === ( $raw['set']['title'] ?? '' ), 'Un título que una importación anterior dejó con %%title%% crudo se repara: ' . json_encode( $raw ) );
+$keep = $y::map_options( array( 'titles' => array( 'noindex-author-wpseo' => false, 'disable-attachment' => false ) ), array( 'noindex_authors' => 1, 'seo_redirect_attachments' => 1 ), $defaults, $ctx );
+check( ! isset( $keep['set']['noindex_authors'] ) && ! isset( $keep['set']['seo_redirect_attachments'] ) && in_array( 'option_kept', $keep['notes'], true ), 'Con Yoast inactivo, un ajuste guardado en su valor por defecto no se pisa: ' . json_encode( $keep ) );
+$live = $y::map_options( array( 'titles' => array( 'noindex-author-wpseo' => false, 'disable-attachment' => false ) ), array( 'noindex_authors' => 1, 'seo_redirect_attachments' => 1 ), $defaults, $ctx + array( 'yoast_active' => true ) );
+check( 0 === ( $live['set']['noindex_authors'] ?? null ) && 0 === ( $live['set']['seo_redirect_attachments'] ?? null ), 'Con Yoast activo sus ajustes vigentes sí se importan sobre los valores por defecto: ' . json_encode( $live ) );
+check( $y::should_queue( true, true, true, true ) && $y::should_queue( true, false, false, false ) && ! $y::should_queue( true, false, true, false ) && ! $y::should_queue( true, false, false, true ) && ! $y::should_queue( false, true, false, false ), 'La red sólo encola sitios con Yoast activo o sin datos propios ni de Rank Math.' );
+
+// 4. El noindex por taxonomía y por archivo de tipo no tiene destino: se informa.
+$tax = $y::map_options( array( 'titles' => array( 'noindex-ptarchive-servicio' => true ) ), array(), $defaults, $ctx );
+check( in_array( 'tax_noindex', $tax['notes'], true ), 'El noindex de un archivo de tipo se informa.' );
+
+// 5. Los textos sociales no admiten variables en el front: con variables no se importan (manda el título SEO) y se informa.
+$sv = $y::map_post( array( '_yoast_wpseo_opengraph-title' => '%%title%% %%sep%% %%category%%', '_yoast_wpseo_opengraph-description' => '%%excerpt%%', '_yoast_wpseo_opengraph-image' => 'https://sitio.test/i.jpg' ), array(), $ctx );
+check( ! isset( $sv['set']['social_title'] ) && ! isset( $sv['set']['social_description'] ) && 'https://sitio.test/i.jpg' === ( $sv['set']['social_image'] ?? '' ) && in_array( 'social_vars', $sv['notes'], true ), 'Textos sociales con variables: ' . json_encode( $sv ) );
+
+// 7. Un trabajo sin avance en cinco minutos se considera detenido (la red y la pantalla lo reprograman).
+check( $y::stalled( array( 'status' => 'running', 'tick' => 1000 ), 1301 ) && ! $y::stalled( array( 'status' => 'running', 'tick' => 1000 ), 1100 ) && ! $y::stalled( array( 'status' => 'done', 'tick' => 0 ), 5000 ), 'Trabajo detenido.' );
+
+/* ---------------------------------------------------------------------- */
 /* Fases contra un WordPress de mentira: lo traducido llega a las metas.   */
 /* ---------------------------------------------------------------------- */
 
@@ -144,11 +195,12 @@ $GLOBALS['pm'] = array(
 	5 => array( '_yoast_wpseo_title' => '%%title%% %%sep%% %%sitename%%', '_yoast_wpseo_meta-robots-noindex' => '1', '_yoast_wpseo_redirect' => 'https://sitio.test/destino/' ),
 	6 => array( '_yoast_wpseo_metadesc' => 'Descripción', 'digitalisimo_seo_description' => 'Mía' ),
 	7 => array( 'otra' => 'x' ),
+	9 => array( '_yoast_wpseo_redirect' => 'https://otro.test/x' ),
 );
 $GLOBALS['tm']   = array( 3 => array() );
 $GLOBALS['opt']  = array(
 	'wpseo_taxonomy_meta'          => array( 'category' => array( 3 => array( 'wpseo_title' => '%%term_title%% en oferta', 'wpseo_noindex' => 'noindex' ), 99 => array( 'wpseo_title' => 'Borrado' ) ) ),
-	'wpseo-premium-redirects-base' => array( array( 'origin' => 'vieja', 'url' => 'nueva', 'type' => 301, 'format' => 'plain' ), array( 'origin' => 'mala', 'url' => '', 'type' => 301, 'format' => 'plain' ) ),
+	'wpseo-premium-redirects-base' => array( array( 'origin' => 'vieja', 'url' => 'nueva', 'type' => 301, 'format' => 'plain' ), array( 'origin' => 'mala', 'url' => '', 'type' => 301, 'format' => 'plain' ), array( 'origin' => 'ocupada', 'url' => 'otra', 'type' => 301, 'format' => 'plain' ), array( 'origin' => '^blog/(.*)', 'url' => '/n/$1', 'type' => 301, 'format' => 'regex' ), array( 'origin' => str_repeat( 'a', 79 ) . 'ñandú', 'url' => '', 'type' => 301, 'format' => 'plain' ) ),
 	'permalink_structure'          => '/%postname%/',
 );
 $GLOBALS['saved'] = array();
@@ -160,6 +212,7 @@ function get_term( $id ) { return isset( $GLOBALS['tm'][ $id ] ) ? (object) arra
 function is_wp_error( $x ) { return $x instanceof WP_Error; }
 class WP_Error { public function __construct( $c = '', $m = '' ) {} }
 function update_meta_cache() {}
+function update_option( $key, $value, $autoload = null ) { $GLOBALS['opt'][ $key ] = $value; return true; }
 function get_option( $key, $default = false ) { return $GLOBALS['opt'][ $key ] ?? $default; }
 function esc_url_raw( $url ) { return preg_match( '#^https?://#', (string) $url ) ? (string) $url : ''; }
 /** Como en WordPress: sin etiquetas y sin octetos «%xx» (lo que rompía %description% al importar). */
@@ -174,6 +227,7 @@ class Digitalisimo_Integrations_Redirections {
 	public static function table() { return 'wp_digitalisimo_redirections'; }
 	public static function maybe_install() {}
 	public static function refresh_index() { self::$refreshed++; }
+	public static function origin_taken( array $source ) { return 'ocupada' === $source['pattern']; }
 	public static function relative( $uri, $home_path = '/' ) { return array( trim( (string) parse_url( $uri, PHP_URL_PATH ), '/' ), '' ); }
 	public static function save( array $data, $id = 0, $refresh = true ) { if ( '' === $data['url_to'] && ! in_array( $data['header_code'], array( 410, 451 ), true ) ) return new WP_Error(); $GLOBALS['saved'][ $data['import_key'] ] = $data; return 1; }
 }
@@ -196,10 +250,15 @@ check( true === $y::phase_posts( $job ), 'Los contenidos caben en un lote.' );
 check( '%title% %sep% %sitename%' === $GLOBALS['pm'][5]['digitalisimo_seo_title'] && '1' === $GLOBALS['pm'][5]['digitalisimo_seo_noindex'], 'La fase de contenidos escribe lo traducido.' );
 check( 'Mía' === $GLOBALS['pm'][6]['digitalisimo_seo_description'], 'La fase de contenidos no pisa lo editado.' );
 check( isset( $GLOBALS['saved']['yoast-post:5'] ) && 'entrada-5' === $GLOBALS['saved']['yoast-post:5']['sources'][0]['pattern'] && 'https://sitio.test/destino/' === $GLOBALS['saved']['yoast-post:5']['url_to'], 'La redirección del contenido sale de su URL.' );
-check( 1 === $job['done']['posts'] && 1 === $job['done']['redirections'] && ! empty( $job['refresh'] ), 'Recuentos de la fase de contenidos: ' . json_encode( $job ) );
+check( 'inactive' === ( $GLOBALS['saved']['yoast-post:5']['status'] ?? '' ) && isset( $job['notes']['redirect_post_review'] ), 'La redirección de un contenido (Yoast ya no la usa) entra inactiva y con nota: ' . json_encode( $GLOBALS['saved']['yoast-post:5'] ?? null ) );
+check( ! isset( $GLOBALS['saved']['yoast-post:9'] ) && isset( $job['notes']['redirect_external'] ), 'Una redirección de contenido a otro dominio no se importa (Yoast la frenaba con wp_safe_redirect).' );
+check( 1 === $job['done']['posts'] && 1 === $job['done']['redirections'], 'Recuentos de la fase de contenidos: ' . json_encode( $job ) );
+unset( $GLOBALS['saved']['yoast-post:5'] );
+$GLOBALS['pm'][5]['digitalisimo_seo_title'] = '';
 $again = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
 $y::phase_posts( $again );
-check( empty( $again['done']['posts'] ) && isset( $again['notes']['redirect_existing'] ), 'Repetir la importación no duplica nada: ' . json_encode( $again ) );
+check( '' === $GLOBALS['pm'][5]['digitalisimo_seo_title'] && ! isset( $GLOBALS['saved']['yoast-post:5'] ), 'Volver a importar no rellena lo que el dueño vació ni recrea la redirección que borró.' );
+check( empty( $again['done']['posts'] ), 'Repetir la importación no duplica nada: ' . json_encode( $again ) );
 
 $job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
 check( true === $y::phase_terms( $job ), 'Los términos caben en un lote.' );
@@ -209,6 +268,14 @@ $job = array( 'cursor' => 0, 'done' => array(), 'notes' => array(), 'refresh' =>
 check( true === $y::phase_redirections( $job ), 'Las redirecciones caben en un lote.' );
 check( isset( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|vieja' ) ] ) && '/nueva/' === $GLOBALS['saved'][ 'yoast:' . md5( 'plain|vieja' ) ]['url_to'] && 1 === $job['done']['redirections'] && isset( $job['notes']['redirect_invalid'] ), 'La fase de redirecciones importa las válidas e informa las inválidas: ' . json_encode( $job ) );
 check( 1 === Digitalisimo_Integrations_Redirections::$refreshed, 'El índice de redirecciones se rehace una vez al terminar.' );
+check( ! isset( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|ocupada' ) ] ) && isset( $job['notes']['redirect_origin_taken'] ), 'No se crea una regla con un origen que ya tiene otra regla.' );
+$doubt = $GLOBALS['saved'][ 'yoast:' . md5( 'regex|^blog/(.*)' ) ] ?? null;
+check( $doubt && 'inactive' === $doubt['status'] && ! isset( $doubt['_note'] ) && isset( $job['notes']['redirect_regex_review'] ), 'Una regex dudosa se guarda inactiva y se informa: ' . json_encode( $doubt ) );
+check( mb_check_encoding( implode( '', (array) ( $job['notes']['redirect_invalid']['where'] ?? array() ) ), 'UTF-8' ), 'Los ejemplos del informe no cortan un carácter UTF-8 a la mitad.' );
+unset( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|vieja' ) ] );
+$job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
+$y::phase_redirections( $job );
+check( ! isset( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|vieja' ) ] ), 'Volver a importar no recrea una redirección que el dueño borró.' );
 
 // Ajustes saneados con las reglas del formulario (las del importador de Rank Math, que comparten los dos importadores).
 require __DIR__ . '/../digitalisimo-seo/includes/class-settings.php';
@@ -216,6 +283,9 @@ require __DIR__ . '/../digitalisimo-seo/includes/class-verification.php';
 $clean = Digitalisimo_Integrations_RankMath_Import::sanitize_options( array( 'seo_description_taxonomy' => '%description%', 'seo_title_post' => '%date(Y)% %category% %title%', 'seo_site_name' => 'Plomería <b>Sol</b>', 'noindex_authors' => 0 ), array() );
 check( '%description%' === $clean['seo_description_taxonomy'] && '%date(Y)% %category% %title%' === $clean['seo_title_post'], 'Las plantillas importadas conservan %description%, %date% y %category%: ' . json_encode( $clean, JSON_UNESCAPED_UNICODE ) );
 check( 'Plomería Sol' === $clean['seo_site_name'] && 0 === $clean['noindex_authors'], 'El resto de los ajustes se sanea como antes.' );
+// 6. Rank Math también: título y descripción por contenido y por término conservan %category%, %date% y %description%.
+$rmc = Digitalisimo_Integrations_RankMath_Import::class;
+check( '%category% %date% %description%' === $rmc::clean_meta( 'title', '%category% %date% %description%' ) && '%description%' === $rmc::clean_meta( 'description', '%description%' ) && 'https://sitio.test/a' === $rmc::clean_meta( 'canonical', 'https://sitio.test/a' ), 'El saneado de las metas de Rank Math conserva las variables.' );
 $GLOBALS['pm'][8] = array( '_yoast_wpseo_title' => '%%title%% en %%category%%', '_yoast_wpseo_metadesc' => '%%date%% · %%category_description%%' );
 $y::import_post( 8, $ctx );
 check( '%title% en %category%' === $GLOBALS['pm'][8]['digitalisimo_seo_title'] && '%date% · %description%' === $GLOBALS['pm'][8]['digitalisimo_seo_description'], 'El título y la descripción de un contenido conservan sus variables al sanearse: ' . json_encode( $GLOBALS['pm'][8], JSON_UNESCAPED_UNICODE ) );

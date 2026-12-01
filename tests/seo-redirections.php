@@ -58,6 +58,15 @@ check( array( 5, '/ofertas/' ) === $find( 'verano/PROMOCION' ), 'Contiene, sin d
 check( array( 4, '/con-query/' ) === $find( 'solo', 'utm=1' ), 'Si la ruta sola no coincide se prueba con la query.' );
 check( null === $find( 'nada/que/ver' ), 'Sin coincidencia no hay redirección.' );
 
+// Destino de una regex (revisión 1 de seo/lo-mejor): se arma con las capturas, no con el resto de la petición, y una
+// regla nunca lleva a otro dominio por lo que traiga la URL pedida (antes: GET /https://evil.com/blog/x → evil.com).
+$rx = function( $pattern, $to, $uri ) use ( $r ) { $s = array( 'pattern' => $pattern, 'comparison' => 'regex', 'ignore' => '' ); return $r::compare( $s, $uri ) ? $r::destination( array( 'rule' => array( 'u' => $to ), 'source' => $s, 'uri' => $uri ) ) : null; };
+check( '/noticias/hola' === $rx( 'blog/(.*)', '/noticias/$1', 'tienda/blog/hola' ), 'El prefijo de la petición no se arrastra al destino.' );
+check( '/noticias/x' === $rx( 'blog/(.*)', '/noticias/$1', 'https://evil.com/blog/x' ), 'Una petición con otro dominio en la ruta no redirige fuera.' );
+check( '/evil.com/x' === $rx( '^ir/(.*)$', '/$1', 'ir//evil.com/x' ) && '/evil.com' === $rx( '^ir/(.*)$', '/$1', 'ir/\\evil.com' ), 'Una captura no convierte la ruta en //otro-dominio.' );
+check( '' === $rx( '^ir/(.*)$', 'https://$1', 'ir/evil.com' ) && '' === $rx( '^p/(.*)$', 'https://sitio.test$1', 'p/@evil.com' ), 'El dominio lo fija la regla, nunca una captura.' );
+check( 'https://sitio.test/q/a' === $rx( '^p/(.*)$', 'https://sitio.test/q/$1', 'p/a' ), 'Un destino absoluto con capturas en la ruta sí se arma.' );
+
 // 404: qué se registra.
 $m = Digitalisimo_Integrations_404_Monitor::class;
 check( '/falta' === $m::loggable( '/falta?utm=1', '', true ), 'Ignorar la query registra la ruta sola.' );

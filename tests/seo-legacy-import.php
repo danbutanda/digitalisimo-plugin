@@ -121,6 +121,12 @@ $check( ! empty( $GLOBALS['options']['digitalisimo_seo_legacy_imported'] ), 'Al 
 $again = Digitalisimo_Integrations_SEO::import_legacy( array( 'yoast' ) );
 $check( 0 === $again['imported'] && 4 === $again['found'] && $again['done'], 'Una segunda pasada no importa nada: ' . json_encode( $again ) );
 
+// Un contenido guardado con el editor tiene las cinco metas de robots vacías: el noindex de Yoast se importa igual.
+$GLOBALS['meta'][16] = array( '_yoast_wpseo_meta-robots-noindex' => '1', 'digitalisimo_seo_noindex' => '', 'digitalisimo_seo_nofollow' => '', 'digitalisimo_seo_noarchive' => '', 'digitalisimo_seo_noimageindex' => '', 'digitalisimo_seo_nosnippet' => '' );
+Digitalisimo_Integrations_SEO::import_legacy( array( 'yoast' ), 14, 5 );
+$check( '1' === ( $GLOBALS['meta'][16]['digitalisimo_seo_noindex'] ?? '' ), 'Migrar: robots vacíos del editor no impiden el noindex de Yoast.' );
+unset( $GLOBALS['meta'][16] );
+
 // Rank Math, sin lotes (el botón de la pantalla).
 $rm = Digitalisimo_Integrations_SEO::import_legacy( array( 'rankmath' ) );
 $check( 'Título RM 20' === $GLOBALS['meta'][20]['digitalisimo_seo_title'] && array( 'noindex' ) === $GLOBALS['meta'][20]['digitalisimo_seo_robots'] && 'on' === $GLOBALS['meta'][20]['digitalisimo_seo_pillar'] && $rm['done'], 'Rank Math: título, noindex y pilar.' );
