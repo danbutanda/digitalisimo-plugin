@@ -68,21 +68,82 @@ final class Groups {
 		return self::clean_list( $product->get_meta( self::META ), 'p' . $product_id );
 	}
 
+	/** ID fijo de un campo guardado sin ID: por su dueño, su lugar y su nombre. */
+	private static function fallback_id( $owner, $position, $entry ) {
+		$name = is_array( $entry ) && isset( $entry['name'] ) && is_scalar( $entry['name'] ) ? (string) $entry['name'] : '';
+		return 1 + ( crc32( $owner . '|' . $position . '|' . $name ) % 2147483647 );
+	}
+
 	/**
-	 * Limpia una lista guardada. Un campo sin ID (datos viejos del original) recibe uno fijo por su dueño y su lugar.
+	 * Lee una lista guardada sin perder nada: los campos que se entienden, limpios (sin recortar), y los que no.
 	 *
-	 * @param mixed  $raw   Lista.
+	 * @param mixed  $raw   Lista guardada.
 	 * @param string $owner Dueño (p<producto> o g<grupo>).
+	 * @return array array( campos, no compatibles: array( position, name, reason ) )
 	 */
-	private static function clean_list( $raw, $owner = '' ) {
-		$out = array();
-		foreach ( is_array( $raw ) ? array_values( $raw ) : array() as $position => $addon ) {
-			list( $clean ) = Fields::normalize( $addon, 1 + ( crc32( $owner . '|' . $position . '|' . ( is_array( $addon ) && isset( $addon['name'] ) && is_scalar( $addon['name'] ) ? $addon['name'] : '' ) ) % 2147483647 ) );
+	public static function read_list( $raw, $owner = '' ) {
+		$ok  = array();
+		$bad = array();
+		foreach ( is_array( $raw ) ? array_values( $raw ) : array() as $position => $entry ) {
+			list( $clean, $error ) = Fields::normalize( $entry, self::fallback_id( $owner, $position, $entry ), false );
 			if ( $clean ) {
-				$out[] = $clean;
+				$ok[] = $clean;
+			} else {
+				$bad[] = array( 'position' => $position, 'name' => is_array( $entry ) && isset( $entry['name'] ) && is_scalar( $entry['name'] ) ? (string) $entry['name'] : '', 'reason' => $error );
 			}
 		}
-		return $out;
+		return array( $ok, $bad );
+	}
+
+	private static function clean_list( $raw, $owner = '' ) {
+		return self::read_list( $raw, $owner )[0];
+	}
+
+	/** Lo guardado que el módulo no entiende (se conserva tal cual y se marca «no compatible»). */
+	public static function incompatible( $raw, $owner = '' ) {
+		return self::read_list( $raw, $owner )[1];
+	}
+
+	/**
+	 * Lo que se guarda: los campos nuevos sobre lo que ya estaba (cada campo y cada opción conservan sus claves
+	 * desconocidas) y, al final, lo que el módulo no entiende, tal cual. Nunca se pierde lo que no se pudo leer.
+	 *
+	 * @param array  $clean  Campos limpios que quedan (de la pantalla o del MCP).
+	 * @param mixed  $stored Lista guardada.
+	 * @param string $owner  Dueño.
+	 * @return array
+	 */
+	private static function merge_for_write( array $clean, $stored, $owner ) {
+		$by_id = array();
+		$keep  = array();
+		foreach ( is_array( $stored ) ? array_values( $stored ) : array() as $position => $entry ) {
+			list( $read ) = Fields::normalize( $entry, self::fallback_id( $owner, $position, $entry ), false );
+			if ( $read ) {
+				$by_id[ (string) $read['id'] ] = $entry;
+			} else {
+				$keep[] = $entry;
+			}
+		}
+		$out = array();
+		foreach ( $clean as $addon ) {
+			$base   = isset( $by_id[ (string) $addon['id'] ] ) ? $by_id[ (string) $addon['id'] ] : array();
+			$merged = array_merge( $base, $addon );
+			if ( isset( $addon['options'], $base['options'] ) && is_array( $base['options'] ) ) {
+				$old = array();
+				foreach ( $base['options'] as $option ) {
+					if ( is_array( $option ) && isset( $option['label'] ) && is_scalar( $option['label'] ) && ! isset( $old[ trim( wp_strip_all_tags( (string) $option['label'] ) ) ] ) ) {
+						$old[ trim( wp_strip_all_tags( (string) $option['label'] ) ) ] = $option;
+					}
+				}
+				foreach ( $addon['options'] as $i => $option ) {
+					if ( isset( $old[ $option['label'] ] ) ) {
+						$merged['options'][ $i ] = array_merge( $old[ $option['label'] ], $option );
+					}
+				}
+			}
+			$out[] = $merged;
+		}
+		return array_merge( $out, $keep );
 	}
 
 	/**
@@ -123,6 +184,7 @@ final class Groups {
 			'all_products' => '1' === (string) get_post_meta( $post->ID, '_all_products', true ),
 			'categories'   => is_array( $terms ) ? array_map( 'intval', $terms ) : array(),
 			'addons'       => self::clean_list( get_post_meta( $post->ID, self::META, true ), 'g' . $post->ID ),
+			'incompatible' => self::incompatible( get_post_meta( $post->ID, self::META, true ), 'g' . $post->ID ),
 			'status'       => (string) $post->post_status,
 		);
 	}
@@ -156,24 +218,28 @@ final class Groups {
 				if ( ! $group['all_products'] && ! array_intersect( $group['categories'], $categories ) ) {
 					continue;
 				}
-				foreach ( $group['addons'] as &$addon ) {
-					$addon['field_name'] = $prefix . $addon['id'];
-				}
-				unset( $addon );
 				$raw[ $group['priority'] ][ 'g' . $group['id'] ] = $group['addons'];
 			}
 		}
 		ksort( $raw );
 		$out     = array();
 		$counter = 0;
+		$seen    = array();
 		foreach ( $raw as $groups ) {
-			foreach ( $groups as $addons ) {
+			foreach ( $groups as $key => $addons ) {
 				foreach ( $addons as $addon ) {
-					if ( empty( $addon['field_name'] ) ) {
-						$addon['field_name'] = $prefix . $counter;
-						$counter++;
+					// Dos grupos (o el producto y un grupo) pueden repetir un ID: el segundo recibe uno fijo propio, para que
+					// el formulario, la Store API y el carrito nunca confundan uno con otro.
+					if ( isset( $seen[ (string) $addon['id'] ] ) ) {
+						$addon['id'] = 1 + ( crc32( $key . '|' . $addon['id'] ) % 2147483647 );
+						while ( isset( $seen[ (string) $addon['id'] ] ) ) {
+							$addon['id'] = 1 + ( crc32( $key . '|' . $addon['id'] ) % 2147483647 );
+						}
 					}
-					$out[] = $addon;
+					$seen[ (string) $addon['id'] ] = true;
+					// Los de un grupo se llaman por su ID (como el original); los del producto, numerados.
+					$addon['field_name'] = 'own' === $key ? $prefix . $counter++ : $prefix . $addon['id'];
+					$out[]               = $addon;
 				}
 			}
 		}
@@ -200,7 +266,12 @@ final class Groups {
 		} elseif ( count( self::groups() ) >= self::MAX_GROUPS ) {
 			return new \WP_Error( 'digitalisimo_store_addons_group_limit', 'Ya hay demasiados grupos de complementos: borra alguno antes.', array( 'status' => 400 ) );
 		}
-		$group = $before ? $before : array( 'id' => 0, 'name' => '', 'priority' => 10, 'all_products' => false, 'categories' => array(), 'addons' => array(), 'status' => 'publish' );
+		$group  = $before ? $before : array( 'id' => 0, 'name' => '', 'priority' => 10, 'all_products' => false, 'categories' => array(), 'addons' => array(), 'status' => 'publish' );
+		$stored = $before ? get_post_meta( $before['id'], self::META, true ) : array();
+		$write  = $stored;
+		if ( $before ) {
+			$before['raw_addons'] = $stored;
+		}
 		if ( isset( $data['name'] ) ) {
 			$group['name'] = trim( wp_strip_all_tags( (string) $data['name'] ) );
 		}
@@ -226,6 +297,7 @@ final class Groups {
 				return new \WP_Error( 'digitalisimo_store_addon_invalid', $error, array( 'status' => 400 ) );
 			}
 			$group['addons'] = $addons;
+			$write           = self::merge_for_write( $addons, $stored, 'g' . $group['id'] );
 		}
 		if ( ! $group['all_products'] && ! $group['categories'] ) {
 			return new \WP_Error( 'digitalisimo_store_addons_group_scope', 'Elige a qué productos aplica: a todos o a una o más categorías.', array( 'status' => 400 ) );
@@ -244,14 +316,20 @@ final class Groups {
 			return new \WP_Error( 'digitalisimo_store_addons_group_save', 'No se pudo guardar el grupo.', array( 'status' => 500 ) );
 		}
 		$group['id'] = (int) $saved;
-		self::write_group_meta( $group );
+		self::write_group_meta( $group, $write );
 		self::log_change( $before ? 'update' : 'create', 'group', $group['id'], $before );
 		self::reset();
 		return self::group( $group['id'] );
 	}
 
-	private static function write_group_meta( array $group ) {
-		update_post_meta( $group['id'], self::META, $group['addons'] );
+	/**
+	 * Guarda los datos de un grupo. La lista se guarda tal cual llega en $raw (lo guardado combinado con lo nuevo).
+	 *
+	 * @param array      $group Grupo.
+	 * @param mixed|null $raw   Lista que se guarda (null: la limpia del grupo).
+	 */
+	private static function write_group_meta( array $group, $raw = null ) {
+		update_post_meta( $group['id'], self::META, null !== $raw ? ( is_array( $raw ) ? $raw : array() ) : $group['addons'] );
 		update_post_meta( $group['id'], '_priority', $group['priority'] );
 		update_post_meta( $group['id'], '_all_products', $group['all_products'] ? '1' : '0' );
 		wp_set_object_terms( $group['id'], $group['all_products'] ? array() : $group['categories'], 'product_cat' );
@@ -291,20 +369,23 @@ final class Groups {
 			return $group;
 		}
 		wp_trash_post( $group['id'] );
-		self::log_change( 'delete', 'group', $group['id'], $group );
+		self::log_change( 'delete', 'group', $group['id'], $group + array( 'raw_addons' => get_post_meta( $group['id'], self::META, true ) ) );
 		self::reset();
 		return self::group( $group['id'] );
 	}
 
 	/** Saca un grupo de la papelera. */
-	public static function restore_group( $id ) {
+	public static function restore_group( $id, $dry_run = false ) {
 		$group = self::group( (int) $id );
 		if ( ! $group || 'trash' !== $group['status'] ) {
 			return new \WP_Error( 'digitalisimo_store_addons_group_missing', 'Ese grupo no está en la papelera.', array( 'status' => 404 ) );
 		}
+		if ( $dry_run ) {
+			return array_merge( $group, array( 'status' => 'publish' ) );
+		}
 		wp_untrash_post( $group['id'] );
 		wp_update_post( array( 'ID' => $group['id'], 'post_status' => 'publish' ) );
-		self::log_change( 'restore', 'group', $group['id'], $group );
+		self::log_change( 'restore', 'group', $group['id'], $group + array( 'raw_addons' => get_post_meta( $group['id'], self::META, true ) ) );
 		self::reset();
 		return self::group( $group['id'] );
 	}
@@ -323,31 +404,39 @@ final class Groups {
 		if ( ! $product || ( method_exists( $product, 'is_type' ) && $product->is_type( 'variation' ) ) ) {
 			return new \WP_Error( 'digitalisimo_store_addons_product', 'No existe ese producto (los complementos van en el producto, no en sus variaciones).', array( 'status' => 404 ) );
 		}
-		$before = array( 'addons' => self::product_addons( $product->get_id() ), 'exclude_global' => '1' === (string) $product->get_meta( self::EXCLUDE ) );
-		$after  = $before;
+		$stored  = $product->get_meta( self::META );
+		$exclude = '1' === (string) $product->get_meta( self::EXCLUDE );
+		$before  = array( 'raw' => $stored, 'exclude_global' => $exclude );
+		$write   = $stored;
+		$clean   = self::product_addons( $product->get_id() );
 		if ( null !== $addons ) {
 			list( $clean, $error ) = Fields::normalize_list( $addons );
 			if ( null === $clean ) {
 				return new \WP_Error( 'digitalisimo_store_addon_invalid', $error, array( 'status' => 400 ) );
 			}
-			$after['addons'] = $clean;
+			$write = self::merge_for_write( $clean, $stored, 'p' . $product->get_id() );
 		}
-		if ( null !== $exclude_global ) {
-			$after['exclude_global'] = (bool) $exclude_global;
-		}
-		$result = array( 'product_id' => (int) $product->get_id(), 'addons' => $after['addons'], 'exclude_global' => $after['exclude_global'] );
-		if ( $dry_run || $after === $before ) {
+		$after_exclude = null !== $exclude_global ? (bool) $exclude_global : $exclude;
+		$result        = array( 'product_id' => (int) $product->get_id(), 'addons' => $clean, 'exclude_global' => $after_exclude, 'incompatible' => self::incompatible( $write, 'p' . $product->get_id() ) );
+		if ( $dry_run || ( $write === $stored && $after_exclude === $exclude ) ) {
 			return $result;
 		}
-		self::write_product( $product, $after );
+		self::write_product( $product, array( 'raw' => $write, 'exclude_global' => $after_exclude ) );
 		self::log_change( 'assign', 'product', (int) $product->get_id(), $before );
 		self::reset();
 		return $result;
 	}
 
+	/**
+	 * Guarda los complementos de un producto tal cual (lo combinado o, al deshacer, lo que había).
+	 *
+	 * @param \WC_Product $product Producto.
+	 * @param array       $state   raw (lista guardada; las entradas viejas del registro traen addons) y exclude_global.
+	 */
 	private static function write_product( $product, array $state ) {
-		if ( $state['addons'] ) {
-			$product->update_meta_data( self::META, $state['addons'] );
+		$raw = array_key_exists( 'raw', $state ) ? $state['raw'] : ( isset( $state['addons'] ) ? $state['addons'] : array() );
+		if ( is_array( $raw ) ? $raw : ( '' !== (string) $raw ) ) {
+			$product->update_meta_data( self::META, $raw );
 		} else {
 			$product->delete_meta_data( self::META );
 		}
@@ -396,7 +485,7 @@ final class Groups {
 	 * @param string $change_id Cambio.
 	 * @return array|\WP_Error
 	 */
-	public static function undo( $change_id ) {
+	public static function undo( $change_id, $dry_run = false ) {
 		$changes = (array) get_option( self::CHANGES, array() );
 		foreach ( $changes as $i => $change ) {
 			if ( ! is_array( $change ) || ! isset( $change['id'] ) || $change['id'] !== $change_id ) {
@@ -404,6 +493,9 @@ final class Groups {
 			}
 			if ( ! empty( $change['undone'] ) ) {
 				return new \WP_Error( 'digitalisimo_store_addons_undone', 'Ese cambio ya se deshizo.', array( 'status' => 409 ) );
+			}
+			if ( $dry_run ) {
+				return array( 'ok' => true, 'dry_run' => true, 'would_undo' => $change_id, 'kind' => $change['kind'], 'object' => (int) $change['object'], 'action' => $change['action'] );
 			}
 			if ( 'product' === $change['kind'] ) {
 				$product = wc_get_product( (int) $change['object'] );
@@ -422,7 +514,7 @@ final class Groups {
 					wp_untrash_post( (int) $change['object'] );
 				}
 				wp_update_post( array( 'ID' => (int) $change['object'], 'post_title' => $before['name'], 'post_status' => 'restore' === $change['action'] ? 'trash' : 'publish' ) );
-				self::write_group_meta( $before );
+				self::write_group_meta( $before, array_key_exists( 'raw_addons', $before ) ? $before['raw_addons'] : null );
 			}
 			$changes[ $i ]['undone'] = time();
 			update_option( self::CHANGES, $changes, false );

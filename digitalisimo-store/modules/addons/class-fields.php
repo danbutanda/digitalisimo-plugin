@@ -22,8 +22,9 @@ final class Fields {
 	const RESTRICT    = array( 'any_text', 'only_letters', 'only_numbers', 'only_letters_numbers', 'email' );
 	/** Ningún monto de un complemento pasa de esto (ni negativo para lo que escribe el cliente). */
 	const MAX_PRICE = 1000000000;
-	const MAX_ADDONS  = 60;
-	const MAX_OPTIONS = 100;
+	const MAX_ADDONS  = 200;
+	/** Opciones por campo al escribir desde la pantalla o el MCP (al leer lo guardado no hay tope). */
+	const MAX_OPTIONS = 500;
 
 	/** Etiquetas en español para el escritorio y el MCP. */
 	const TYPE_LABELS = array(
@@ -46,10 +47,17 @@ final class Fields {
 	/**
 	 * Limpia un campo (del original, de la pantalla o del MCP). Devuelve array( campo, '' ) o array( null, motivo ).
 	 *
-	 * @param mixed $raw Campo.
+	 * Al leer lo guardado ($strict false) se acepta todo lo que el dueño puso (precios negativos, cualquier cantidad de
+	 * opciones, textos largos): lo que se lee no se recorta. Lo que llega de la pantalla o del MCP ($strict true) tiene
+	 * topes y no admite un precio negativo en «cantidad» (multiplicado por lo que escriba el cliente, dejaría gratis el
+	 * producto). Sólo un tipo desconocido o un campo sin nombre no se pueden leer: Groups los conserva tal cual.
+	 *
+	 * @param mixed $raw         Campo.
+	 * @param int   $fallback_id ID fijo si no trae uno (datos viejos del original).
+	 * @param bool  $strict      Lo que llega para guardarse (con topes) o lo ya guardado (sin recortar).
 	 * @return array
 	 */
-	public static function normalize( $raw, $fallback_id = 0 ) {
+	public static function normalize( $raw, $fallback_id = 0, $strict = true ) {
 		$raw = is_object( $raw ) ? json_decode( wp_json_encode( $raw ), true ) : $raw;
 		if ( ! is_array( $raw ) ) {
 			return array( null, 'Cada complemento debe ser un objeto con name y type.' );
@@ -64,7 +72,8 @@ final class Fields {
 		if ( ! in_array( $type, self::TYPES, true ) ) {
 			return array( null, sprintf( 'Tipo de complemento no válido: «%s». Usa: %s.', $type, implode( ', ', self::TYPES ) ) );
 		}
-		$name = isset( $raw['name'] ) && is_scalar( $raw['name'] ) ? self::text( (string) $raw['name'], 120 ) : '';
+		$cut  = $strict ? 120 : 0;
+		$name = isset( $raw['name'] ) && is_scalar( $raw['name'] ) ? self::text( (string) $raw['name'], $cut ) : '';
 		if ( '' === $name ) {
 			return array( null, 'Cada complemento necesita un nombre (name).' );
 		}
@@ -75,35 +84,36 @@ final class Fields {
 			'name'               => $name,
 			'title_format'       => isset( $raw['title_format'] ) && in_array( $raw['title_format'], array( 'label', 'heading', 'hide' ), true ) ? $raw['title_format'] : 'label',
 			'description_enable' => ! empty( $raw['description_enable'] ) || ( ! isset( $raw['description_enable'] ) && ! empty( $raw['description'] ) ) ? 1 : 0,
-			'description'        => isset( $raw['description'] ) && is_scalar( $raw['description'] ) ? self::text( (string) $raw['description'], 1000 ) : '',
+			'description'        => isset( $raw['description'] ) && is_scalar( $raw['description'] ) ? self::html( (string) $raw['description'] ) : '',
 			'placeholder_enable' => ! empty( $raw['placeholder'] ) ? 1 : 0,
-			'placeholder'        => isset( $raw['placeholder'] ) && is_scalar( $raw['placeholder'] ) ? self::text( (string) $raw['placeholder'], 120 ) : '',
+			'placeholder'        => isset( $raw['placeholder'] ) && is_scalar( $raw['placeholder'] ) ? self::text( (string) $raw['placeholder'], $cut ) : '',
 			'type'               => $type,
 			'display'            => 'multiple_choice' === $type ? ( '' !== $display ? $display : 'select' ) : '',
 			'position'           => isset( $raw['position'] ) ? max( 0, (int) $raw['position'] ) : 0,
 			'required'           => 'heading' !== $type && ! empty( $raw['required'] ) && 'no' !== $raw['required'] ? 1 : 0,
-			'restrictions'       => ! empty( $raw['restrictions'] ) || isset( $raw['min'] ) || isset( $raw['max'] ) ? 1 : 0,
+			// Si la clave existe (datos del original o de la pantalla), manda; si no, un mínimo o máximo la encienden.
+			'restrictions'       => array_key_exists( 'restrictions', $raw ) ? ( ! empty( $raw['restrictions'] ) ? 1 : 0 ) : ( isset( $raw['min'] ) || isset( $raw['max'] ) ? 1 : 0 ),
 			'restrictions_type'  => isset( $raw['restrictions_type'] ) && in_array( $raw['restrictions_type'], self::RESTRICT, true ) ? $raw['restrictions_type'] : 'any_text',
 			'adjust_price'       => ! empty( $raw['adjust_price'] ) || ( ! isset( $raw['adjust_price'] ) && isset( $raw['price'] ) && (float) $raw['price'] ) ? 1 : 0,
 			'price_type'         => 'custom_price' === $type ? 'quantity_based' : $price_type,
-			'price'              => self::money( isset( $raw['price'] ) ? $raw['price'] : 0, false ),
+			'price'              => self::money( isset( $raw['price'] ) ? $raw['price'] : 0, ! $strict || 'input_multiplier' !== $type ),
 			'min'                => isset( $raw['min'] ) && is_numeric( $raw['min'] ) ? max( 0, 0 + $raw['min'] ) : 0,
 			'max'                => isset( $raw['max'] ) && is_numeric( $raw['max'] ) ? max( 0, 0 + $raw['max'] ) : 0,
 			'default'            => isset( $raw['default'] ) && is_scalar( $raw['default'] ) ? (string) $raw['default'] : '',
 		);
 		if ( null === $addon['price'] ) {
-			return array( null, sprintf( '«%s»: el precio debe ser un número sin negativos (un descuento va en una opción).', $name ) );
+			return array( null, 'input_multiplier' === $type ? sprintf( '«%s»: el precio de una cantidad no puede ser negativo (el cliente podría dejar gratis el producto).', $name ) : sprintf( '«%s»: el precio debe ser un número.', $name ) );
 		}
 		if ( in_array( $type, array( 'multiple_choice', 'checkbox' ), true ) ) {
 			$options = array();
 			$list    = isset( $raw['options'] ) && is_array( $raw['options'] ) ? array_values( $raw['options'] ) : array();
-			if ( count( $list ) > self::MAX_OPTIONS ) {
+			if ( $strict && count( $list ) > self::MAX_OPTIONS ) {
 				return array( null, sprintf( '«%s»: hasta %d opciones.', $name, self::MAX_OPTIONS ) );
 			}
 			foreach ( $list as $option ) {
 				$option = is_object( $option ) ? (array) $option : $option;
 				$option = is_scalar( $option ) ? array( 'label' => (string) $option ) : $option;
-				$label  = is_array( $option ) && isset( $option['label'] ) && is_scalar( $option['label'] ) ? self::text( (string) $option['label'], 120 ) : '';
+				$label  = is_array( $option ) && isset( $option['label'] ) && is_scalar( $option['label'] ) ? self::text( (string) $option['label'], $cut ) : '';
 				if ( '' === $label ) {
 					continue;
 				}
@@ -196,9 +206,18 @@ final class Fields {
 		return round( $value, 6 );
 	}
 
+	/** Texto sin etiquetas; con $length > 0, recortado. */
 	private static function text( $text, $length ) {
 		$text = trim( wp_strip_all_tags( $text ) );
+		if ( $length <= 0 ) {
+			return $text;
+		}
 		return function_exists( 'mb_substr' ) ? mb_substr( $text, 0, $length ) : substr( $text, 0, $length );
+	}
+
+	/** Descripción con el HTML que WordPress permite en una entrada (enlaces, negritas, listas). */
+	private static function html( $text ) {
+		return trim( function_exists( 'wp_kses_post' ) ? wp_kses_post( $text ) : wp_strip_all_tags( $text ) );
 	}
 
 	/** Clave corta de una opción para formularios viejos (la del original: su nombre en minúsculas y con guiones). */
@@ -337,7 +356,9 @@ final class Fields {
 				if ( 0 === $number ) {
 					return ! empty( $addon['required'] ) ? self::error( sprintf( '«%s» es obligatorio.', $name ) ) : array();
 				}
-				return array( array_merge( $base, array( 'value' => $number, 'price' => $adjust ? round( (float) $addon['price'] * $number, 6 ) : 0.0 ) ) );
+				// Un descuento por pieza guardado (datos viejos) sólo cuenta con un máximo: si no, se podría dejar gratis el producto.
+				$per = $adjust && ( (float) $addon['price'] >= 0 || $addon['max'] > 0 ) ? (float) $addon['price'] : 0.0;
+				return array( array_merge( $base, array( 'value' => $number, 'price' => round( $per * $number, 6 ) ) ) );
 			case 'custom_price':
 				$amount = self::money( $values[0], false );
 				if ( null === $amount ) {

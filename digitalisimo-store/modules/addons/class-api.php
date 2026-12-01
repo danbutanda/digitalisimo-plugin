@@ -30,34 +30,63 @@ final class Api {
 					if ( ! $p ) {
 						return new \WP_Error( 'digitalisimo_store_addons_product', 'No existe ese producto.', array( 'status' => 404 ) );
 					}
-					return array( 'ok' => true, 'product_id' => $product, 'addons' => Groups::product_addons( $product ), 'exclude_global' => '1' === (string) $p->get_meta( Groups::EXCLUDE ), 'effective' => Groups::for_product( $product ) );
+					return array( 'ok' => true, 'product_id' => $product, 'addons' => Groups::product_addons( $product ), 'incompatible' => Groups::incompatible( $p->get_meta( Groups::META ), 'p' . $product ), 'exclude_global' => '1' === (string) $p->get_meta( Groups::EXCLUDE ), 'effective' => Groups::for_product( $product ) );
 				}
 				$found = Groups::group( $group_id );
 				return $found ? array( 'ok' => true, 'group' => $found ) : new \WP_Error( 'digitalisimo_store_addons_group_missing', 'No existe ese grupo de complementos.', array( 'status' => 404 ) );
 			case 'create':
+				$group = self::fresh_ids( $group, array() );
 				$saved = Groups::save_group( $group, null, $dry );
 				return is_wp_error( $saved ) ? $saved : array( 'ok' => true, 'dry_run' => $dry, 'group' => $saved );
 			case 'update':
-				$saved = Groups::save_group( $group, $group_id, $dry );
+				$current = Groups::group( $group_id );
+				$group   = self::fresh_ids( $group, $current ? array_column( $current['addons'], 'id' ) : array() );
+				$saved   = Groups::save_group( $group, $group_id, $dry );
 				return is_wp_error( $saved ) ? $saved : array( 'ok' => true, 'dry_run' => $dry, 'group' => $saved );
 			case 'delete':
 				$saved = Groups::delete_group( $group_id, $dry );
 				return is_wp_error( $saved ) ? $saved : array( 'ok' => true, 'dry_run' => $dry, 'group' => $saved, 'note' => 'El grupo queda en la papelera de WordPress: se puede restaurar o deshacer.' );
 			case 'restore':
-				$saved = Groups::restore_group( $group_id );
-				return is_wp_error( $saved ) ? $saved : array( 'ok' => true, 'group' => $saved );
+				$saved = Groups::restore_group( $group_id, $dry );
+				return is_wp_error( $saved ) ? $saved : array( 'ok' => true, 'dry_run' => $dry, 'group' => $saved );
 			case 'assign':
 				$addons = array_key_exists( 'addons', $input ) ? ( is_object( $input['addons'] ) ? json_decode( wp_json_encode( $input['addons'] ), true ) : $input['addons'] ) : null;
+				if ( is_array( $addons ) ) {
+					$addons = self::fresh_ids( array( 'addons' => $addons ), array_column( Groups::product_addons( $product ), 'id' ) )['addons'];
+				}
 				$saved  = Groups::set_product( $product, $addons, array_key_exists( 'exclude_global', $input ) ? (bool) $input['exclude_global'] : null, $dry );
 				return is_wp_error( $saved ) ? $saved : array( 'ok' => true, 'dry_run' => $dry ) + $saved;
 			case 'undo':
-				return Groups::undo( isset( $input['change_id'] ) && is_string( $input['change_id'] ) ? $input['change_id'] : '' );
+				return Groups::undo( isset( $input['change_id'] ) && is_string( $input['change_id'] ) ? $input['change_id'] : '', $dry );
 			case 'changes':
 				return array( 'ok' => true, 'changes' => Groups::changes() );
 			case 'simulate':
 				return self::simulate( $product, isset( $input['selections'] ) ? $input['selections'] : array(), isset( $input['quantity'] ) ? max( 1, (int) $input['quantity'] ) : 1 );
 		}
 		return new \WP_Error( 'digitalisimo_store_addons_action', 'Acción no válida.', array( 'status' => 400 ) );
+	}
+
+	/**
+	 * Los complementos que llegan por el MCP conservan su ID sólo si ya era de ese grupo o producto; si no (copiado de otro
+	 * grupo, por ejemplo), reciben uno nuevo: dos complementos con el mismo ID se confundirían en el carrito.
+	 *
+	 * @param array $data Grupo (con addons) o array( 'addons' => … ).
+	 * @param array $own  IDs que ya son suyos.
+	 * @return array
+	 */
+	private static function fresh_ids( array $data, array $own ) {
+		if ( ! isset( $data['addons'] ) || ! is_array( $data['addons'] ) ) {
+			return $data;
+		}
+		$own = array_map( 'strval', $own );
+		foreach ( $data['addons'] as $i => $addon ) {
+			$addon = is_object( $addon ) ? json_decode( wp_json_encode( $addon ), true ) : $addon;
+			if ( is_array( $addon ) && isset( $addon['id'] ) && ! in_array( (string) $addon['id'], $own, true ) ) {
+				unset( $addon['id'] );
+			}
+			$data['addons'][ $i ] = $addon;
+		}
+		return $data;
 	}
 
 	/**

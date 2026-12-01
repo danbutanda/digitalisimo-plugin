@@ -13,19 +13,154 @@ final class Uploads {
 	const MAX_BYTES = 10485760;
 	const MIMES     = array( 'jpg|jpeg|jpe' => 'image/jpeg', 'png' => 'image/png', 'gif' => 'image/gif', 'webp' => 'image/webp', 'pdf' => 'application/pdf' );
 
-	/** Archivos que un visitante puede subir por hora (un formulario no puede llenar el disco). */
+	/** Archivos que un cliente (su sesión de la tienda) puede subir por hora. */
 	const MAX_PER_HOUR = 20;
+	/** Archivos por hora desde una misma dirección (una oficina detrás de un proxy comparte la suya). */
+	const MAX_PER_ADDRESS = 200;
+	/** Días que se guarda un archivo que ningún pedido usa (se subió y el cliente no compró). */
+	const ORPHAN_DAYS = 7;
+	const CLEANUP_HOOK = 'digitalisimo_store_addons_cleanup';
 
-	/** ¿Puede este visitante subir otro archivo? Cuenta la subida. */
+	/**
+	 * ¿Puede este cliente subir otro archivo? Cuenta la subida por su sesión de la tienda (o, sin sesión, por su dirección)
+	 * y, además, por su dirección con un tope mayor.
+	 */
 	public static function allow() {
-		$ip  = isset( $_SERVER['REMOTE_ADDR'] ) ? (string) wp_unslash( $_SERVER['REMOTE_ADDR'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sólo se usa su huella.
-		$key = 'digitalisimo_store_uploads_' . md5( $ip );
-		$n   = (int) get_transient( $key );
-		if ( $n >= self::MAX_PER_HOUR ) {
-			return false;
+		$ip      = isset( $_SERVER['REMOTE_ADDR'] ) ? (string) wp_unslash( $_SERVER['REMOTE_ADDR'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sólo se usa su huella.
+		$session = function_exists( 'WC' ) && WC() && isset( WC()->session ) && is_object( WC()->session ) && method_exists( WC()->session, 'get_customer_id' ) ? (string) WC()->session->get_customer_id() : '';
+		$keys    = array( 'digitalisimo_store_uploads_' . md5( '' !== $session ? 's|' . $session : 'ip|' . $ip ) => self::MAX_PER_HOUR );
+		if ( '' !== $session ) {
+			$keys[ 'digitalisimo_store_uploads_' . md5( 'ip|' . $ip ) ] = self::MAX_PER_ADDRESS;
 		}
-		set_transient( $key, $n + 1, HOUR_IN_SECONDS );
+		foreach ( $keys as $key => $max ) {
+			if ( (int) get_transient( $key ) >= $max ) {
+				return false;
+			}
+		}
+		foreach ( $keys as $key => $max ) {
+			set_transient( $key, (int) get_transient( $key ) + 1, HOUR_IN_SECONDS );
+		}
 		return true;
+	}
+
+	/** Carpeta base de las subidas. */
+	private static function base() {
+		$dirs = wp_upload_dir();
+		return array( rtrim( $dirs['basedir'], '/' ) . '/' . self::DIR, rtrim( $dirs['baseurl'], '/' ) . '/' . self::DIR );
+	}
+
+	/**
+	 * Tarea diaria: borra las carpetas de subidas de más de ORPHAN_DAYS días que ningún renglón de pedido usa (el cliente
+	 * subió el archivo y no compró). Lo de un pedido no se toca.
+	 *
+	 * @return int Carpetas borradas.
+	 */
+	public static function cleanup() {
+		global $wpdb;
+		list( $dir ) = self::base();
+		if ( ! is_dir( $dir ) || ! is_object( $wpdb ) ) {
+			return 0;
+		}
+		$deleted = 0;
+		foreach ( (array) scandir( $dir ) as $name ) {
+			$folder = $dir . '/' . $name;
+			if ( ! preg_match( '/^[A-Za-z0-9_-]{1,64}$/', (string) $name ) || ! is_dir( $folder ) || filemtime( $folder ) > time() - self::ORPHAN_DAYS * DAY_IN_SECONDS ) {
+				continue;
+			}
+			$used = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}woocommerce_order_itemmeta WHERE meta_value LIKE %s", '%' . self::DIR . '/' . $name . '/%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			if ( $used ) {
+				continue;
+			}
+			foreach ( (array) scandir( $folder ) as $file ) {
+				if ( is_file( $folder . '/' . $file ) ) {
+					unlink( $folder . '/' . $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+				}
+			}
+			if ( @rmdir( $folder ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
+				$deleted++;
+			}
+		}
+		return $deleted;
+	}
+
+	/** Archivos subidos en los pedidos de un correo: array( pedido, renglón, nombre, dirección ). */
+	private static function files_of( $email ) {
+		$out = array();
+		if ( ! function_exists( 'wc_get_orders' ) || '' === (string) $email ) {
+			return $out;
+		}
+		foreach ( (array) wc_get_orders( array( 'billing_email' => $email, 'limit' => -1, 'type' => 'shop_order' ) ) as $order ) {
+			foreach ( $order->get_items() as $item ) {
+				$ids = $item->get_meta( '_pao_ids', true );
+				foreach ( is_array( $ids ) ? $ids : array() as $index => $entry ) {
+					if ( is_array( $entry ) && 'file_upload' === ( isset( $entry['field_type'] ) ? $entry['field_type'] : '' ) && isset( $entry['value'] ) && false !== strpos( (string) $entry['value'], '/' . self::DIR . '/' ) ) {
+						$out[] = array( $order, $item, $index, $entry );
+					}
+				}
+			}
+		}
+		return $out;
+	}
+
+	/** Exportar datos personales (Herramientas → Exportar datos personales): los archivos que subió el cliente. */
+	public static function export( $email, $page = 1 ) {
+		$data = array();
+		foreach ( self::files_of( $email ) as $found ) {
+			list( $order, $item, $index, $entry ) = $found;
+			$data[] = array(
+				'group_id'    => 'digitalisimo-store-addons',
+				'group_label' => 'Archivos de complementos',
+				'item_id'     => 'pedido-' . $order->get_id() . '-' . $index,
+				'data'        => array(
+					array( 'name' => 'Pedido', 'value' => (string) $order->get_order_number() ),
+					array( 'name' => isset( $entry['key'] ) ? (string) $entry['key'] : 'Archivo', 'value' => (string) $entry['value'] ),
+				),
+			);
+		}
+		return array( 'data' => $data, 'done' => true );
+	}
+
+	/** Borrar datos personales: borra los archivos y quita su dirección del pedido. */
+	public static function erase( $email, $page = 1 ) {
+		list( $dir, $url ) = self::base();
+		$removed = 0;
+		foreach ( self::files_of( $email ) as $found ) {
+			list( $order, $item, $index, $entry ) = $found;
+			$value = (string) $entry['value'];
+			if ( 0 === strpos( $value, $url . '/' ) ) {
+				$path = realpath( $dir . '/' . substr( $value, strlen( $url ) + 1 ) );
+				if ( $path && 0 === strpos( $path, realpath( $dir ) . '/' ) && is_file( $path ) ) {
+					unlink( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+				}
+			}
+			$gone = '(archivo borrado)';
+			$ids  = $item->get_meta( '_pao_ids', true );
+			$ids[ $index ]['value']     = $gone;
+			$ids[ $index ]['raw_value'] = $gone;
+			$item->update_meta_data( '_pao_ids', $ids );
+			if ( isset( $entry['key'] ) ) {
+				$item->update_meta_data( (string) $entry['key'], $gone );
+			}
+			$item->save();
+			$removed++;
+		}
+		return array( 'items_removed' => $removed, 'items_retained' => 0, 'messages' => array(), 'done' => true );
+	}
+
+	/** Registra el exportador y el borrador de datos personales y la limpieza diaria. */
+	public static function init() {
+		add_filter( 'wp_privacy_personal_data_exporters', static function ( $list ) {
+			$list['digitalisimo-store-addons'] = array( 'exporter_friendly_name' => 'Archivos de complementos (DIGITALÍSIMO Tienda)', 'callback' => array( __CLASS__, 'export' ) );
+			return $list;
+		} );
+		add_filter( 'wp_privacy_personal_data_erasers', static function ( $list ) {
+			$list['digitalisimo-store-addons'] = array( 'eraser_friendly_name' => 'Archivos de complementos (DIGITALÍSIMO Tienda)', 'callback' => array( __CLASS__, 'erase' ) );
+			return $list;
+		} );
+		add_action( self::CLEANUP_HOOK, array( __CLASS__, 'cleanup' ) );
+		if ( function_exists( 'wp_next_scheduled' ) && ! wp_next_scheduled( self::CLEANUP_HOOK ) ) {
+			wp_schedule_event( time() + HOUR_IN_SECONDS, 'daily', self::CLEANUP_HOOK );
+		}
 	}
 
 	/** @var string Carpeta al azar de esta subida. */

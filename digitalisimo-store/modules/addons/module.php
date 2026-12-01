@@ -16,6 +16,7 @@ require_once __DIR__ . '/class-api.php';
 require_once __DIR__ . '/class-admin.php';
 
 add_action( 'init', array( \Digitalisimo\Store\Addons\Groups::class, 'register' ), 20 );
+add_action( 'init', array( \Digitalisimo\Store\Addons\Uploads::class, 'init' ), 20 );
 add_action( 'woocommerce_loaded', array( \Digitalisimo\Store\Addons\Cart::class, 'init' ) );
 add_action( 'woocommerce_loaded', array( \Digitalisimo\Store\Addons\Display::class, 'init' ) );
 if ( did_action( 'woocommerce_loaded' ) ) {

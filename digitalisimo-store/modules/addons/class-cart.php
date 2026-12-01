@@ -226,6 +226,11 @@ final class Cart {
 		if ( empty( $item['addons'] ) || ! isset( $item['data'] ) || ! is_object( $item['data'] ) || ! isset( $item['addons_price_before_calc'] ) ) {
 			return $item;
 		}
+		// El mismo filtro del original: otro plugin (por ejemplo, Suscripciones en una renovación con su precio fijo) puede
+		// pedir que el precio no se toque.
+		if ( ! apply_filters( 'woocommerce_product_addons_adjust_price', true, $item ) ) {
+			return $item;
+		}
 		$quantity = isset( $item['quantity'] ) ? max( 1, (int) $item['quantity'] ) : 1;
 		$item['data']->set_price( Fields::unit_price( $item['addons_price_before_calc'], $item['addons'], $quantity ) );
 		if ( ! empty( $item['addons_has_regular'] ) ) {

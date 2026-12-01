@@ -38,7 +38,8 @@
       if (!input || !input.value) return;
       if (type === 'custom_price') { extra += (parseFloat(input.value) || 0) * quantity; return; }
       var price = field.getAttribute('data-price');
-      if (type === 'input_multiplier') { extra += (parseFloat(price) || 0) * (parseInt(input.value, 10) || 0) * quantity; return; }
+      // Cantidad: su precio por cada unidad que escribe el cliente, cobrado según su forma (por pieza, una vez o porcentaje).
+      if (type === 'input_multiplier') price = (parseFloat(price) || 0) * (parseInt(input.value, 10) || 0);
       extra += priceOf(price, field.getAttribute('data-price-type'), base, quantity);
     });
     box.querySelector('.digitalisimo-addons-extra').textContent = format(box, extra);
@@ -47,8 +48,16 @@
 
   document.querySelectorAll('[data-digitalisimo-addons]').forEach(function (box) {
     var form = box.closest('form') || box;
+    var initial = box.getAttribute('data-base');
     form.addEventListener('change', function () { update(box); });
     form.addEventListener('input', function () { update(box); });
+    // Producto variable: el precio base es el de la variación elegida (WooCommerce avisa con sus eventos de jQuery).
+    if (window.jQuery) {
+      window.jQuery(form).on('found_variation', function (event, variation) {
+        if (variation && variation.display_price !== undefined) box.setAttribute('data-base', variation.display_price);
+        update(box);
+      }).on('reset_data', function () { box.setAttribute('data-base', initial); update(box); });
+    }
     update(box);
   });
 })();
