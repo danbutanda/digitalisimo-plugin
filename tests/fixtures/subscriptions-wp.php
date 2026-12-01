@@ -160,6 +160,7 @@ function as_get_scheduled_actions( $query = array(), $return = 'objects' ) {
 	foreach ( $GLOBALS['t']['actions'] as $id => $a ) {
 		if ( isset( $query['hook'] ) && $a['hook'] !== $query['hook'] ) continue;
 		if ( isset( $query['group'] ) && $a['group'] !== $query['group'] ) continue;
+		if ( isset( $query['status'] ) && $query['status'] !== ( $a['status'] ?? 'pending' ) ) continue;
 		$out[ $id ] = 'ids' === $return ? $id : new Digi_Action( $a['hook'], $a['args'], $a['at'] );
 	}
 	return 'ids' === $return ? array_values( $out ) : $out;

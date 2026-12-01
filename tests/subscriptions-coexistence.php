@@ -175,6 +175,7 @@ digi_check( is_array( $r ) && $ORIGINAL === $r['deactivated'] && array( array( a
 digi_check( ! in_array( $ORIGINAL, get_option( 'active_plugins' ), true ) && is_file( WP_PLUGIN_DIR . '/' . $ORIGINAL ) && 'on' === Modules::state( 'subscriptions' ), 'El original queda inactivo, no borrado, y el módulo despierta.' );
 $mark = get_option( C::SWITCHED_OPTION );
 digi_check( is_array( $mark ) && $ORIGINAL === $mark['from'] && '9.4.2' === $mark['version'] && 1 === $r['adopted']['pending'] && 'same-data' === $r['adopted']['adopted'], 'Deja la marca para confirmar las tareas programadas en la carga siguiente (los datos son los mismos: no se importa nada).' );
+digi_check( 0 === get_option( 'digitalisimo_subscriptions_resume' )['since'], 'Tras el cambio en un clic, lo que el original dejó atrasado no se cobra solo: la marca no lleva ventana.' );
 
 /* ---------------------------------------------------------------- Con el módulo encendido, el original no se activa */
 $links = Originals::action_links( array( 'activate' => '<a href="x">Activar</a>', 'delete' => '<a>Borrar</a>' ), $ORIGINAL );
@@ -285,6 +286,43 @@ digi_check( $stopped > 0, 'Apagarlo (despierto) guarda la hora del apagado.' );
 Modules::enable( 'subscriptions' );
 $mark = get_option( 'digitalisimo_subscriptions_resume' );
 digi_check( is_array( $mark ) && $stopped === $mark['since'] && false === get_option( 'digitalisimo_subscriptions_stopped_at' ), 'Al volver a encenderlo, la marca lleva esa hora (sólo lo que venció desde entonces puede cobrarse solo).' );
+
+// Activar el original (por ejemplo, para volver a él) invalida la hora: lo que él deje atrasado no se cobra solo al volver.
+Modules::disable( 'subscriptions', true );
+digi_check( 0 < (int) get_option( 'digitalisimo_subscriptions_stopped_at' ), '(Apagado de nuevo: hay hora.)' );
+Modules::original_activated( 'otro-subscriptions/otro.php' );
+digi_check( 0 < (int) get_option( 'digitalisimo_subscriptions_stopped_at' ), 'Activar otro plugin no la toca.' );
+Modules::original_activated( $ORIGINAL );
+digi_check( false === get_option( 'digitalisimo_subscriptions_stopped_at' ), 'Activar el original la borra.' );
+Modules::enable( 'subscriptions' );
+digi_check( 0 === get_option( 'digitalisimo_subscriptions_resume' )['since'], 'Y al volver a encender, sólo se lista (sin ventana).' );
+// Desactivar el original con el módulo encendido (a mano o con el cambio): despierta, y lo atrasado sólo se lista.
+update_option( 'digitalisimo_subscriptions_resume', array( 'at' => 1, 'since' => 123 ) );
+Modules::original_deactivated( $ORIGINAL );
+digi_check( 0 === get_option( 'digitalisimo_subscriptions_resume' )['since'], 'Desactivar el original con el módulo encendido deja la marca sin ventana.' );
+Modules::disable( 'subscriptions', true );
+digi_check( 0 < (int) get_option( 'digitalisimo_subscriptions_stopped_at' ) && false === get_option( 'woocommerce_subscriptions_is_active' ), '(Apagado: hay hora y ya no cuenta como activo.)' );
+update_option( 'woocommerce_subscriptions_is_active', true ); // El original corrió en medio (sin que Tienda lo viera) y la volvió a poner.
+Modules::enable( 'subscriptions' );
+digi_check( 0 === get_option( 'digitalisimo_subscriptions_resume' )['since'], 'Si el original volvió a marcarse activo en medio, no hay ventana.' );
+delete_option( 'woocommerce_subscriptions_is_active' );
+// Apagar el módulo detenido (nunca trabajó) no deja hora: al volver será como un primer encendido.
+$GLOBALS['wp_version'] = '6.9';
+digi_check( 'blocked' === Modules::state( 'subscriptions' ), '(Detenido.)' );
+Modules::disable( 'subscriptions', true );
+digi_check( false === get_option( 'digitalisimo_subscriptions_stopped_at' ), 'Apagarlo detenido no deja hora del apagado.' );
+Modules::enable( 'subscriptions' );
+digi_check( 0 === get_option( 'digitalisimo_subscriptions_resume' )['since'], 'Y al encenderlo otra vez, sólo se lista.' );
+// Salir de «detenido» sin apagarlo: lo que venció mientras tanto se lista (nada se cobra solo).
+delete_option( 'digitalisimo_subscriptions_resume' );
+$GLOBALS['wpdb']->answers = array( "m.meta_key = '_payment_method' AND m.meta_value = 'paypal'" => '1' );
+unset( $GLOBALS['wp_version'] );
+delete_option( 'digitalisimo_subscriptions_ready' );
+unset( $GLOBALS['t']['transients']['digitalisimo_subscriptions_not_ready'] );
+digi_check( 'blocked' === Modules::state( 'subscriptions' ), '(Detenido por PayPal.)' );
+$GLOBALS['wpdb']->answers = array();
+unset( $GLOBALS['t']['transients']['digitalisimo_subscriptions_not_ready'] );
+digi_check( 'on' === Modules::state( 'subscriptions' ) && 0 === get_option( 'digitalisimo_subscriptions_resume' )['since'], 'Al salir de «detenido», la marca sin ventana: lo atrasado se lista.' );
 
 /* ---------------------------------------------------------------- Revisión crítica 2: PayPal manual y la salida de «detenido» */
 $GLOBALS['wpdb']->log = array();

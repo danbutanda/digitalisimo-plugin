@@ -16,7 +16,7 @@
 require __DIR__ . '/fixtures/subscriptions-wp.php';
 final class WCS_Staging { public static $dup = false; public static function is_duplicate_site() { return self::$dup; } }
 function as_next_scheduled_action( $hook, $args = null, $group = '' ) { foreach ( $GLOBALS['t']['actions'] as $a ) if ( $a['hook'] === $hook && ( null === $args || $a['args'] == $args ) ) return $a['at']; return false; } // phpcs:ignore Universal.Operators.StrictComparisons
-function wp_kses_post( $s ) { return $s; } function wp_json_encode( $v ) { return json_encode( $v ); } function wp_get_referer() { return false; }
+function wp_kses_post( $s ) { return $s; } function wp_date( $f, $t ) { return gmdate( 'Y-m-d', (int) $t ); } function wp_json_encode( $v ) { return json_encode( $v ); } function wp_get_referer() { return false; }
 final class WCS_Action_Scheduler {
 	public $updated = array();
 	public function update_status( $subscription, $new, $old ) { $this->updated[] = $subscription->get_id(); }
@@ -80,6 +80,16 @@ $charge = $payments( $inside->get_id() );
 digi_check( 1 === count( $charge ) && $charge[0]['at'] > $now && $charge[0]['at'] <= $now + 300, 'Lo que venció dentro de la ventana del apagado, con menos de un periodo de atraso, se cobra ya (es lo que habría corrido).' );
 digi_check( array() === $payments( $before->get_id() ) && array() === $payments( $late->get_id() ) && array( $before->get_id(), $late->get_id() ) === RS::overdue(), 'Lo que venció antes del apagado, o con más de un periodo de atraso, no se cobra: a la lista.' );
 digi_check( 1 === count( $payments( $kept->get_id() ) ), 'Un cobro que sí tiene su tarea no se duplica.' );
+// Si después del apagado se completó alguna tarea de suscripciones (el original trabajó en medio), la ventana no vale.
+$GLOBALS['t']['actions'] = array();
+delete_option( RS::OVERDUE );
+as_schedule_single_action( $now - DAY_IN_SECONDS, 'woocommerce_scheduled_subscription_payment', array( 'subscription_id' => 999 ), 'wc_subscription_scheduled_event' );
+$GLOBALS['t']['actions'][ max( array_keys( $GLOBALS['t']['actions'] ) ) ]['status'] = 'complete';
+RS::batch( 0, $since );
+digi_check( array() === $payments( $inside->get_id() ) && in_array( $inside->get_id(), RS::overdue(), true ), 'Si el original atendió tareas después del apagado, ni lo de la ventana se cobra solo: se lista.' );
+$GLOBALS['t']['actions'] = array();
+delete_option( RS::OVERDUE );
+RS::batch( 0, $since );
 
 /* ---------------------------------------------------------------- La decisión del dueño */
 $list = RS::pending();
@@ -87,16 +97,45 @@ digi_check( array( $before->get_id(), $late->get_id() ) === array_keys( $list ),
 $before->dates['next_payment'] = $now + 20 * DAY_IN_SECONDS; // Se pagó por otro lado mientras tanto.
 digi_check( array( $late->get_id() ) === array_keys( RS::pending() ), 'Una que ya se cobró o se pagó sale sola de la lista.' );
 ob_start(); $GLOBALS['t']['caps'] = array( 'manage_woocommerce' => true ); RS::notice(); $html = (string) ob_get_clean();
+digi_check( '' === $html, 'Un gestor de tienda no decide cobros (pide lo mismo que encender el módulo).' );
+$GLOBALS['t']['caps'] = array( 'manage_woocommerce' => true, 'activate_plugins' => true );
+as_schedule_single_action( $now + 30, RS::HOOK, array( 50, $since ), 'digitalisimo-subscriptions' );
+ob_start(); RS::notice(); $html = (string) ob_get_clean();
+digi_check( false !== strpos( $html, 'está revisando' ) && false === strpos( $html, 'do=charge' ), 'Mientras la revisión sigue, no se ofrece decidir (la lista todavía crece).' );
+as_unschedule_all_actions( RS::HOOK );
+ob_start(); RS::notice(); $html = (string) ob_get_clean();
+$shown = get_option( RS::SHOWN );
 digi_check( false !== strpos( $html, 'No se cobra nada sin que lo decidas' ) && false !== strpos( $html, 'do=charge' ) && false !== strpos( $html, 'do=link' ) && false !== strpos( $html, 'do=dismiss' ) && false !== strpos( $html, '#' . $late->get_id() ), 'El aviso lista las suscripciones y ofrece cobrar, mandar el pago con enlace o dejarlas así.' );
-digi_check( 1 === RS::decide( 'charge' ) && 1 === count( $payments( $late->get_id() ) ) && array() === RS::overdue(), 'Cobrar: se programa el cobro de cada una (con su nota) y la lista se vacía.' );
+digi_check( 0 === RS::decide( 'charge', 'otra-lista' ) && array() === $payments( $late->get_id() ), 'Una decisión sobre otra lista (no la que vio el dueño) no hace nada.' );
+$extra = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now - 20 * DAY_IN_SECONDS ) ) );
+RS::batch( $late->get_id(), $since ); // La lista crece después de que el dueño la vio.
+digi_check( in_array( $extra->get_id(), RS::overdue(), true ), '(Llega una más a la lista.)' );
+digi_check( 1 === RS::decide( 'charge', $shown['hash'] ) && 1 === count( $payments( $late->get_id() ) ) && array() === $payments( $extra->get_id() ) && array( $extra->get_id() ) === RS::overdue(), 'Cobrar: sólo las que vio el dueño (con su nota); la que llegó después sigue en la lista.' );
 $fresh();
 $a = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now - 5 * DAY_IN_SECONDS ) ) );
 RS::batch( 0, 0 );
-digi_check( 1 === RS::decide( 'link' ) && $a->is_manual() && array() === $payments( $a->get_id() ) && false !== strpos( implode( ' ', $a->notes ), 'pago con enlace' ), 'Pago con enlace: pasa a renovación manual (todas las formas de pago), sin cobrar la tarjeta.' );
+ob_start(); RS::notice(); ob_end_clean();
+digi_check( 1 === RS::decide( 'link', get_option( RS::SHOWN )['hash'] ) && $a->is_manual() && array() === $payments( $a->get_id() ) && false !== strpos( implode( ' ', $a->notes ), 'pago con enlace' ), 'Pago con enlace: pasa a renovación manual (todas las formas de pago), sin cobrar la tarjeta.' );
 $fresh();
 digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now - 5 * DAY_IN_SECONDS ) ) );
 RS::batch( 0, 0 );
-digi_check( 1 === RS::decide( 'dismiss' ) && array() === RS::overdue() && array() === digi_actions( 'woocommerce_scheduled_subscription_payment' ), 'Dejarlas así: no se cobra nada y la lista se vacía.' );
+ob_start(); RS::notice(); ob_end_clean();
+digi_check( 1 === RS::decide( 'dismiss', get_option( RS::SHOWN )['hash'] ) && array() === RS::overdue() && array() === digi_actions( 'woocommerce_scheduled_subscription_payment' ), 'Dejarlas así: no se cobra nada y la lista se vacía.' );
+
+// Pago con enlace con la renovación manual apagada: no la atendería nadie; se queda como estaba y en la lista.
+$fresh();
+update_option( 'digitalisimo_subscriptions_manual_renewal', 'no' );
+$b = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now - 5 * DAY_IN_SECONDS ) ) );
+RS::batch( 0, 0 );
+ob_start(); RS::notice(); $html = (string) ob_get_clean();
+digi_check( false === strpos( $html, 'do=link' ) && 0 === RS::decide( 'link', get_option( RS::SHOWN )['hash'] ) && ! $b->is_manual() && array( $b->get_id() ) === RS::overdue(), 'Con la renovación manual apagada no se ofrece el pago con enlace, y si se pide no deja la suscripción sin quien la renueve.' );
+delete_option( 'digitalisimo_subscriptions_manual_renewal' );
+// Una lista llena (más de 1000): al decidir se vuelve a revisar, sin ventana, para listar el resto.
+update_option( RS::TRUNCATED, 1 );
+ob_start(); RS::notice(); ob_end_clean();
+RS::decide( 'dismiss', get_option( RS::SHOWN )['hash'] );
+$again = digi_actions( RS::HOOK );
+digi_check( 1 === count( $again ) && array( 0, 0 ) === $again[0]['args'] && false === get_option( RS::TRUNCATED ), 'Si la lista se llenó, al decidir se vuelve a revisar (sin cobrar) para listar el resto.' );
 
 /* ---------------------------------------------------------------- Por ID, por tandas */
 $fresh();
