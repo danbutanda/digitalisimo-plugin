@@ -40,6 +40,7 @@ function set_site_transient( $k, $v, $ttl = 0 ) { $GLOBALS['t'][ $k ] = $v; $GLO
 function delete_site_transient( $k ) { unset( $GLOBALS['t'][ $k ] ); return true; }
 function delete_transient( $k ) { unset( $GLOBALS['t'][ $k ] ); return true; }
 function get_site_option( $k, $d = false ) { return $GLOBALS['o'][ $k ] ?? $d; }
+if ( ! function_exists( 'get_option' ) ) { function get_option( $k, $d = false ) { return $GLOBALS['o'][ $k ] ?? $d; } } // El catálogo mira si WooCommerce está activo (DIGITALÍSIMO Tienda).
 function update_site_option( $k, $v ) { $GLOBALS['o'][ $k ] = $v; return true; }
 function wp_doing_cron() { return $GLOBALS['cron']; }
 function current_user_can() { return $GLOBALS['caps'] ?? true; }
