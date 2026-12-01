@@ -744,7 +744,7 @@ class Digitalisimo_Integrations_Redirections {
 	 * PENDIENTE (revisión 2 de la fase 2): sin pantalla, botón ni texto en esta versión. Se retoma cuando se pueda probar
 	 * en un OpenLiteSpeed real de staging; los hallazgos que faltan (segunda pasada tras index.php, archivos reales, red,
 	 * reglas que tapan a otras que se quedan en WordPress, escape «\%») están en docs/fusion/seo-lo-mejor.md. Nada llama a
-	 * estas funciones fuera de tests/seo-redirect-export.php.
+	 * estas funciones fuera de tests/pendientes/seo-redirect-export.php.
 	 */
 
 	/**

@@ -367,6 +367,7 @@ class Digitalisimo_Integrations_SEOPress_Import {
 	 */
 	public static function external( $to, $home_host ) {
 		$to = (string) $to;
+		if ( 0 === strpos( $to, '//' ) ) $to = 'https:' . $to; // Relativo al protocolo: se juzga por su host.
 		if ( ! preg_match( '#^[a-z][a-z0-9+.-]*:#i', $to ) && 0 !== strpos( $to, '//' ) && 0 !== strpos( $to, '\\' ) ) return false;
 		if ( ! preg_match( '#^https?://([^/?\#\\\\@]+)(?:[/?\#]|$)#i', $to, $m ) ) return true;
 		$host = strtolower( (string) preg_replace( '/:\d+$/', '', $m[1] ) );
@@ -377,8 +378,10 @@ class Digitalisimo_Integrations_SEOPress_Import {
 	 * Destino de SEOPress listo para la tabla propia: los relativos se resuelven con la portada, sin la subcarpeta del sitio
 	 * y con la barra final de los enlaces; un esquema que no es http(s) o `//otro` no es válido. '' si no es válido.
 	 */
-	private static function target( $to, $home_path, $slash ) {
+	private static function target( $to, $home_path, $slash, $home_host = '' ) {
 		$to = trim( (string) $to );
+		// «//sitio.test/x» es del propio dominio: una ruta del sitio. «//otro» sigue sin valer.
+		if ( 0 === strpos( $to, '//' ) && '' !== (string) $home_host && ! self::external( $to, $home_host ) ) $to = (string) preg_replace( '#^//[^/?\#]*#', '', $to );
 		if ( '' === $to || preg_match( '/[\x00-\x1F\x7F]/', $to ) ) return '';
 		if ( preg_match( '#^https?://#i', $to ) ) return $to;
 		if ( preg_match( '#^[a-z][a-z0-9+.-]*:#i', $to ) || 0 === strpos( $to, '//' ) || 0 === strpos( $to, '\\' ) ) return '';
@@ -411,7 +414,7 @@ class Digitalisimo_Integrations_SEOPress_Import {
 		$certain = true;
 		if ( in_array( $code, array( 410, 451 ), true ) ) $to = '';
 		else {
-			$to = self::target( $to, $home, ! empty( $ctx['slash'] ) );
+			$to = self::target( $to, $home, ! empty( $ctx['slash'] ), (string) ( $ctx['home_host'] ?? '' ) );
 			if ( '' === $to ) return null;
 		}
 		$pattern = $origin;
@@ -548,7 +551,7 @@ class Digitalisimo_Integrations_SEOPress_Import {
 	private static function own_rule( $key, $url, array $redirect, array $ctx, &$status ) {
 		if ( function_exists( 'ms_is_switched' ) && ms_is_switched() ) return 'redirect_network';
 		if ( ! in_array( (int) $redirect['code'], array( 301, 302, 307 ), true ) ) return 'redirect_invalid';
-		$to = self::target( $redirect['to'], self::home_path(), '/' === substr( (string) get_option( 'permalink_structure' ), -1 ) );
+		$to = self::target( $redirect['to'], self::home_path(), '/' === substr( (string) get_option( 'permalink_structure' ), -1 ), self::home_host() );
 		if ( '' === $to ) return 'redirect_invalid';
 		list( $path ) = Digitalisimo_Integrations_Redirections::relative( (string) $url, self::home_path() );
 		if ( '' === $path ) return 'redirect_invalid'; // La portada nunca es un origen.
