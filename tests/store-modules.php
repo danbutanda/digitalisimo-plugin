@@ -64,7 +64,9 @@ store_test_activate_plugin( 'mi-woo-copia/principal.php', " * Woo: 680253:abcdef
 store_check( 'mi-woo-copia/principal.php' === Originals::active( 'rules' ), 'Una copia renombrada se reconoce por su cabecera «Woo: 680253:».' );
 update_option( 'active_plugins', array() );
 store_test_activate_plugin( 'otro-plugin/principal.php', " * Woo: 680253:abcdef\n" ); Originals::reset();
-store_check( '' === Originals::active( 'rules' ), 'La cabecera sólo se lee en carpetas que parecen de la tienda (barato en cada carga).' );
+store_check( 'otro-plugin/principal.php' === Originals::active( 'rules' ), 'Una copia renombrada se reconoce en cualquier carpeta (con un nombre cualquiera sus clases podrían chocar con las del módulo).' );
+$saved = get_option( Originals::WOO_CACHE );
+store_check( is_array( $saved ) && array( '680253' ) === $saved['ids']['otro-plugin/principal.php'], 'Las cabeceras «Woo:» de los activos se guardan: se vuelven a leer sólo cuando cambia la lista de activos (barato en cada carga).' );
 update_option( 'active_plugins', array() );
 $GLOBALS['wp']['multisite'] = true;
 store_test_activate_plugin( 'csp/woocommerce-conditional-shipping-and-payments.php', '', true ); Originals::reset();
