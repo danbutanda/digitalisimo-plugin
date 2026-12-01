@@ -8,4 +8,6 @@ en `DIGITALISIMO_CHANGES.md`.
 | --- | --- | --- | --- |
 | Suscripciones (`subscriptions`) | WooCommerce Subscriptions 9.4.2 | © 2025 WooCommerce, GPL v3 | `modules/subscriptions/`, con su propio `COPYING`, `license.txt` y `DIGITALISIMO_CHANGES.md` y el aviso de copyright en `module.php`. |
 
-El módulo «Reglas de pago y envío» es código propio de DIGITALÍSIMO (no incluye código de terceros).
+Los módulos «Reglas de pago y envío», «Complementos de producto» y «Códigos QR por pedido» son código propio de DIGITALÍSIMO
+(no incluyen código de terceros): de sus originales toman la idea y leen su mismo formato de datos para que un sitio
+pueda pasar de uno a otro sin migrar nada. El generador de códigos QR y Code 128 también es propio (sin bibliotecas).

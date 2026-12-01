@@ -1,7 +1,8 @@
 # DIGITALÍSIMO Tienda · diseño
 
-Estado: **fases 0 y 1 implementadas** en la rama `tienda/fase-1`, sin publicar (2026-11-30): el plugin, su empaquetado y
-CI, el registro de módulos y el módulo «Reglas de pago y envío». Lo demás sigue en diseño.
+Estado: **fases 0 y 1 publicadas** (Tienda 1.0.0, `v2026.12.01.546`: el plugin, su empaquetado y CI, el registro de
+módulos, «Reglas de pago y envío» y el módulo Suscripciones). **Fase 2 implementada** en la rama `tienda/fase-2`, sin
+publicar (2026-12-01): «Complementos de producto» y «Códigos QR por pedido» con su MCP. Lo demás sigue en diseño.
 
 Pedido del dueño del 2026-11-30: partir de todas las extensiones de WooCommerce que subió a
 `reference/plugins/woocommerce/` y hacer una sola cosa nuestra, más robusta. Son trece: Bookings, Accommodation
@@ -57,6 +58,38 @@ WooCommerce, que respetan el pago clásico y la Store API, con la versión de la
 envío para que no se usen tarifas viejas. Tiene depurador (sólo para quien administra la tienda), papelera de 30 días,
 registro de cambios con deshacer, «Probar una compra» y las herramientas MCP `digitalisimo-store/modules` y
 `digitalisimo-store/rules` en el módulo `digitalisimo-elements/modules/digitalisimo-store/` de Elements.
+
+**Lo que trae la fase 2** (rama `tienda/fase-2`, 2026-12-01). Como en la fase 1, los dos módulos se escribieron desde
+cero sin copiar código de los originales (más corto que portar y limpiar sus 20 000 y 2 500 líneas, y sin rastro de
+terceros), pero **con sus mismos datos**, así que el cambio en un clic no migra nada y se puede volver:
+
+- **Complementos de producto** (`modules/addons/`): elegir una opción (lista, botones o imágenes), casillas, texto corto y
+  largo (con mínimo, máximo y «sólo letras/números/correo»), cantidad que multiplica su precio, monto que pone el cliente,
+  fecha, archivo (imagen o PDF, sólo desde la ficha) y título. Cobro por pieza, una vez por renglón o porcentaje del
+  precio; se suma al precio del producto y lleva su IVA. Por producto (pestaña «Complementos» del editor) o en grupos
+  para toda la tienda o por categoría (Digitalisimo → Tienda → Complementos, categorías elegidas por su nombre), con
+  papelera y deshacer. Ficha (también la de Elements: su widget «Añadir al carrito» usa `woocommerce_template_single_add_to_cart`,
+  así que el gancho `woocommerce_before_add_to_cart_button` llega), total en vivo, carrito, pago clásico y de bloques
+  (Store API con `addons_configuration` {ID: valor}, como el original), pedido (`_pao_ids` y `_pao_total`), correos, Mi
+  cuenta y «Pedir de nuevo». Datos: `_product_addons`, `_product_addons_exclude_global` y `global_product_addon` (con
+  `_priority`, `_all_products` y las categorías). Robustez: el precio se recalcula con los campos de hoy al cargar el
+  carrito y antes de cada total (un precio viejo o manipulado en la sesión no llega al pago); montos del cliente sin
+  negativos ni absurdos; en la lista de productos, uno con complementos lleva a su ficha («Elegir opciones»).
+- **Códigos QR por pedido** (`modules/codes/`): generador propio de QR (ISO/IEC 18004, nivel M, versiones 1 a 10, las
+  ocho máscaras) y Code 128, PNG escrito a mano (sin GD) para los correos y SVG para la página; no hizo falta
+  tc-lib-barcode. Un código único y aleatorio por pedido en `_barcode_text` (12 caracteres sin 0/O ni 1/I), creado una
+  sola vez con el candado común (`includes/class-lock.php`); entrada y salida en `_checked_in` una sola vez y con nota
+  en el pedido; nada se registra ni se completa sin pagar; el cliente lo ve sólo pagado (ajustable; con cualquier forma
+  de pago). Correos (imagen o texto plano), gracias y Mi cuenta; imagen en `?digitalisimo_codigo=` y también en
+  `?wc_barcode=` (correos que mandó el original); escáner `[digitalisimo_escaner_codigos]` (alias `[scan_barcode]`) con
+  lector de teclado y cámara (BarcodeDetector), por la ruta REST `digitalisimo-store/v1/codes/scan` (quien gestiona
+  pedidos); cuadro «Código del pedido» en el escritorio. El cambio en un clic adopta su tipo y sus colores (Data Matrix
+  pasa a QR; Code 39 y 93 a Code 128).
+- **MCP** (Elements): `digitalisimo-store/addons` (`edit_products`) y `digitalisimo-store/codes` (`edit_shop_orders`; sus
+  ajustes, `manage_woocommerce`), cada una sólo con su módulo encendido.
+- Pendiente para después: los widgets propios de Elements para la ficha y el escáner (hoy sirven el widget «Añadir al
+  carrito» y el shortcode en el widget de shortcode), la edición de complementos en un pedido ya hecho desde el
+  escritorio y el informe de cuántos códigos se escanearon.
 
 Fuentes leídas (sin ejecutar nada):
 
@@ -274,8 +307,8 @@ interruptor está en Digitalisimo → Tienda → Módulos, con tarjetas, depende
 | --- | --- | --- | --- | --- |
 | `rules` | Reglas de pago y envío (con «dividir en paquetes» después) | Idea de CSP y de ASP, código propio | — | **Hecho** en la fase 1 |
 | `subscriptions` | Suscripciones | WooCommerce Subscriptions (sus mismos datos) | — | Hecho (2026-12-01) |
-| `addons` | Complementos de producto | Product Add-Ons | — | Próximamente |
-| `codes` | Códigos QR por pedido y escaneo | Order Barcodes | — | Próximamente |
+| `addons` | Complementos de producto | Idea de Product Add-Ons, código propio (sus mismos datos) | — | **Hecho** en la fase 2 |
+| `codes` | Códigos QR por pedido y escaneo | Idea de Order Barcodes, código propio (sus mismos datos) | — | **Hecho** en la fase 2 |
 | `offers` | Ofertas (en el carrito y tras la compra) | Parte de ofertas de WPFunnels y Pro | — | Próximamente |
 | `onepage` | Pago en una página | One Page Checkout | — | Próximamente |
 | `campaigns` | Campañas de cupones | Coupon Campaigns | — | Próximamente |
@@ -559,8 +592,8 @@ la tienda. Si Tienda o el módulo están apagados, la herramienta no existe. La 
 | --- | --- | --- | --- |
 | `digitalisimo-store/modules` | `list`, `enable`, `disable` | `manage_woocommerce`; encender o apagar Suscripciones, además `activate_plugins` o `manage_options` (es como activar un plugin) | Apagar con datos vivos exige `confirm: true` y responde cuántos son. |
 | `digitalisimo-store/rules` | `list`, `get`, `create`, `update`, `delete`, `simulate` (carrito, código postal y monto → qué pagos y envíos se verían y por qué), `import` (CSP) | `manage_woocommerce` | `delete` deja la regla apagada 30 días antes de borrarla. Se puede deshacer. |
-| `digitalisimo-store/addons` | grupos (`list`, `create`, `update`, `delete`) y asignación a productos | `edit_products` | Se puede deshacer. |
-| `digitalisimo-store/codes` | `lookup`, `checkin`, `checkout`, `regenerate` | `edit_shop_orders` | `regenerate` exige `confirm`, porque invalida el código impreso. |
+| `digitalisimo-store/addons` | grupos (`list`, `get`, `create`, `update`, `delete`, `restore`), `assign` (los de un producto), `undo`, `changes`, `simulate` | `edit_products` | Se puede deshacer. |
+| `digitalisimo-store/codes` | `lookup`, `checkin`, `checkout`, `complete`, `regenerate`, `settings` | `edit_shop_orders` (ajustes: `manage_woocommerce`) | `regenerate` exige `confirm`, porque invalida el código impreso. Nada se registra sin pagar. La bitácora nunca guarda el código. |
 | `digitalisimo-store/offers` | ofertas y campañas (CRUD), `stats` | `manage_woocommerce` y `view_woocommerce_reports` para `stats` | — |
 | `digitalisimo-store/deferred` | anticipo por producto, planes (CRUD), `pending` (saldos), `remind`, `manual_payment`, `release` (uno o en lote), `reschedule` (nueva fecha de preventa) | `edit_shop_orders` | `release` en lote y `reschedule` (avisan a clientes) exigen `confirm`. `manual_payment` usa la clave contra duplicados. Nunca mueve dinero en una pasarela. |
 | `digitalisimo-store/giftcards` | `list`, `get`, `issue` (monto, destinatario, fecha), `adjust` (con motivo), `disable`, `activity`, `export` | `manage_woocommerce` | **Códigos enmascarados** (sólo los 4 últimos) en respuestas y registros, salvo `issue`, que lo devuelve una vez. `adjust` lleva motivo obligatorio y se puede deshacer si no se ha usado el saldo después. |
@@ -681,14 +714,16 @@ Riesgos:
 - Los ids de las pasarelas del plugin oficial de Mercado Pago 8.x en México (tarjeta, Checkout Pro, OXXO y otras en
   efectivo, SPEI si lo ofrece) para las condiciones de `rules`, y si el pedido trae la fecha de vencimiento de la ficha
   OXXO. Se lee su ZIP público sin activarlo.
-- Si el widget «Añadir al carrito» de Elements llama a `woocommerce_before_add_to_cart_button` (4.1).
+- ~~Si el widget «Añadir al carrito» de Elements llama a `woocommerce_before_add_to_cart_button` (4.1).~~ Sí: llama a
+  `woocommerce_template_single_add_to_cart` (fase 2).
 - La API de marketplace de Mercado Pago (`marketplace_fee` con OAuth del vendedor) en el sandbox, gratis, antes de
   decidir D16.
 - Qué guarda WPFunnels en cada meta `_wpfnl_*` de rutas y A/B, para el convertidor de la fase 8, con datos sembrados
   por su propio código en Playground (sin activar su licencia ni su telemetría: se corta la salida a internet).
 - Si la envoltura de carrito temporal de `Skydropx_Cart` sirve para el cotizador por paquete sin tocar la sesión del
   cliente (4.4).
-- Qué recorta tc-lib-barcode sin romper QR y Code 128, para bajar su 1,6 MB.
+- ~~Qué recorta tc-lib-barcode sin romper QR y Code 128, para bajar su 1,6 MB.~~ No hace falta: la fase 2 trae su propio
+  generador de QR y Code 128.
 - Si php-rrule sigue haciendo falta sin Google Calendar: el gestor de reglas de Bookings lo usa en
   `class-wc-product-booking-rule-manager.php:1570-1586`. Fase 6.
 - Si algún sitio nuestro usa hoy alguna de las trece extensiones. Eso decide el orden de la adopción y si hace falta el

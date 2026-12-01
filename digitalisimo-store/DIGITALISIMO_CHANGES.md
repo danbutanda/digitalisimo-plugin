@@ -18,3 +18,21 @@ orígenes y sus avisos están en `NOTICES.md`; el diseño, en `docs/TIENDA.md` d
   de la rama `subscriptions/fase-1` a `modules/subscriptions/`. Sus propios avisos (`COPYING`, `license.txt`,
   `DIGITALISIMO_CHANGES.md` con qué se quitó y qué se cambió) están en esa carpeta. Apagado de fábrica; duerme con el
   original activo, y el cambio en un clic de Tienda usa sus mismos datos.
+
+## Fase 2 (2026-12-01, versión al publicar)
+
+- Módulo «Complementos de producto» (`modules/addons/`), escrito por DIGITALÍSIMO sin código de Product Add-Ons: campos
+  extra con costo (elegir una opción, casillas, texto, cantidad, monto libre, fecha, archivo y título) por producto o en
+  grupos para toda la tienda o por categoría; precio por pieza, una vez por renglón o porcentaje, con el IVA del
+  producto; carrito, pago clásico y de bloques (Store API con `addons_configuration`), pedido, correos, Mi cuenta y
+  «Pedir de nuevo». Usa los mismos datos del original (`_product_addons`, `_product_addons_exclude_global`,
+  `global_product_addon` y, en el pedido, `_pao_ids` y `_pao_total`). Más robusto: el precio se vuelve a calcular con
+  los campos de hoy al cargar el carrito (un precio viejo o manipulado no llega al pago), los montos que escribe el
+  cliente no pueden ser negativos ni absurdos, y cada cambio de grupos o productos se puede deshacer.
+- Módulo «Códigos QR por pedido» (`modules/codes/`), escrito por DIGITALÍSIMO sin código de Order Barcodes ni de sus
+  bibliotecas: generador propio de QR (nivel M, versiones 1 a 10) y Code 128, PNG sin GD para los correos y SVG para la
+  página; un código único por pedido en `_barcode_text` (el mismo dato del original) creado una sola vez con candado,
+  entrada y salida en `_checked_in` registradas una sola vez, nada sin pagar, escáner para lector de teclado o cámara,
+  imagen también por la dirección del original (`?wc_barcode=`) y el alias `[scan_barcode]`.
+- Candado común `includes/class-lock.php` (INSERT IGNORE con token y caducidad).
+
