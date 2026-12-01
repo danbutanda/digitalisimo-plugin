@@ -1034,6 +1034,23 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		return array( $out, array_values( array_unique( array_merge( array( sprintf( 'Pie de Porto hecho con su constructor de plantillas (plantilla %d): pasa tal cual a la plantilla de pie.', $id ) ), (array) ( $rep['notes'] ?? array() ) ) ) ) );
 	}
 
+	/**
+	 * Una plantilla de esta conversión que alguien editó después no se rehace (template()): nunca en silencio. Si lo que
+	 * se quería escribir no es lo que tiene, el aviso lo dice; el pie además se compara al cambiar de tema
+	 * (Front::compare_footer()), así que uno que ya no es el de Porto (p. ej. su constructor de plantillas) vuelve a Porto.
+	 *
+	 * @return string[]
+	 */
+	private static function edited_note( $piece, $what, $id, $doc, $builder ) {
+		$json = is_array( $doc ) ? (string) wp_json_encode( $doc ) : '';
+		// Lo que se quería escribir ya es lo que esta conversión escribió la otra vez (`_hash`): lo que cambió después (la
+		// etapa de PRO a widgets propios, o una persona) no deja nada de Porto sin pasar. Sólo avisa si hay algo nuevo.
+		if ( $id < 1 || '' === $json || md5( $json ) === (string) get_post_meta( $id, self::MADE . '_hash', true ) || (string) get_post_meta( $id, '_elementor_data', true ) === $json ) {
+			return array();
+		}
+		return array( sprintf( '%s de Porto ya existía y alguien editó su plantilla después (%d): se conservó lo editado y no se rehizo%s.', $what, $id, $builder ? ' con el pie del constructor de plantillas de Porto; al cambiar de tema se compara el pie y, si no responde igual, vuelve a Porto' : '' ) );
+	}
+
 	/** Lee del sitio en curso el pie del constructor de Porto para builder_footer(); null si Porto no lo usa. */
 	private static function builder_footer_site( array $ctx ) {
 		$conds = function_exists( 'get_theme_mod' ) ? get_theme_mod( 'builder_conditions' ) : array();
@@ -1392,6 +1409,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			return array( 'refused' => $alien, 'notes' => array() );
 		}
 		$report = array( 'header' => 0, 'footer' => 0, 'kit' => 0, 'notes' => array() );
+		$made   = array();
 		if ( 'porto' !== get_template() ) {
 			$report['notes'][] = 'El tema activo no es Porto: no se crean cabecera, pie ni kit desde las opciones de Porto que quedaron en el sitio.';
 			return $report;
@@ -1409,6 +1427,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		if ( 'header_builder' === ( $porto['header-type-select'] ?? '' ) && is_array( $layouts ) && isset( $layouts[ $sel ]['elements'] ) ) {
 			list( $doc, $notes ) = self::header_document( (array) $layouts[ $sel ]['elements'], $ctx );
 			$report['notes']     = array_merge( $report['notes'], $notes );
+			$made['header']      = $doc;
 			$report['header']    = $dry ? count( $doc ) : self::template( 'header', 'Cabecera (desde Porto)', $doc, 'include/general', $status );
 		} else {
 			$report['notes'][] = 'Cabecera de Porto: usa uno de sus diseños predefinidos (no el constructor); no se convirtió y el tema se queda en Porto.';
@@ -1429,9 +1448,11 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 			$shop = self::shop_document( $sidebars, $widgets, $porto );
 			if ( $shop ) {
 				$report['notes'] = array_merge( $report['notes'], $shop[1] );
+				$made['shop']    = $shop[0];
 				$report['shop']  = $dry ? count( $shop[0] ) : self::template( 'product-archive', 'Tienda (desde Porto)', $shop[0], 'include/product_archive', $status );
 			}
 			$prod              = self::product_document( $porto );
+			$made['product']   = $prod[0];
 			$report['product'] = $dry ? count( $prod[0] ) : self::template( 'product', 'Producto (desde Porto)', $prod[0], 'include/product', $status );
 		}
 		// Un pie hecho con el constructor de plantillas de Porto (Porto Builder) es el que se ve: las áreas de widgets del
@@ -1439,7 +1460,13 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 		$built               = self::builder_footer_site( $ctx );
 		list( $doc, $notes ) = null !== $built ? $built : self::footer_document( $sidebars, $widgets, $porto, $ctx );
 		$report['notes']     = array_merge( $report['notes'], $notes );
+		$made['footer']      = $doc;
 		$report['footer']    = $dry ? count( $doc ) : self::template( 'footer', 'Pie (desde Porto)', $doc, 'include/general', $status );
+		if ( ! $dry ) {
+			foreach ( array( 'header' => 'La cabecera convertida', 'shop' => 'La tienda convertida', 'product' => 'La ficha de producto convertida', 'footer' => 'El pie convertido' ) as $piece => $what ) {
+				$report['notes'] = array_merge( $report['notes'], self::edited_note( $piece, $what, (int) ( $report[ $piece ] ?? 0 ), $made[ $piece ] ?? null, null !== $built && 'footer' === $piece ) );
+			}
+		}
 		if ( ! $dry && post_type_exists( 'elementor_snippet' ) ) {
 			$report['script'] = self::snippet( $status, (int) $user );
 		}

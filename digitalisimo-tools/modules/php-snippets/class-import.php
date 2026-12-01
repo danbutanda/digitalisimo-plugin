@@ -137,9 +137,12 @@ final class Import {
 		// Con DISALLOW_FILE_MODS (o `file_mod_allowed` cerrado) nada; con DISALLOW_FILE_EDIT sólo, el código se comprueba
 		// contra el disco más abajo.
 		$file_edit = Access::editing_blocked();
-		if ( $file_edit && ! Access::file_edit_only() ) return 'blocked';
+		if ( $file_edit && ( ! Access::file_edit_only() || self::child_php_off() ) ) return 'blocked';
 		if ( Access::reduced() ) return 'reduced';
 		$by    = absint( is_array( $context ) ? ( $context['by'] ?? 0 ) : 0 );
+		// Con DISALLOW_FILE_EDIT, Tools no se fía sólo de Migrar: quien pulsó tiene que poder instalar temas y poner HTML
+		// sin filtrar (revisión crítica, 2026-11-30). Sin usuario (WP-Cron o WP-CLI sin --user) lo decide Migrar.
+		if ( $file_edit && $by > 0 && ( ! function_exists( 'user_can' ) || ! user_can( $by, 'install_themes' ) || ! user_can( $by, 'unfiltered_html' ) ) ) return 'nocaps';
 		$want  = is_array( $context ) ? (string) ( $context['hash'] ?? '' ) : '';
 		$found = self::find( $key );
 		if ( '' === $found ) return 'missing';
@@ -195,6 +198,14 @@ final class Import {
 		if ( '' === $code || "\0" === $code ) return false;
 		$wrap = function_exists( 'digitalisimo_theme_child_ctx' ) ? digitalisimo_theme_child_wrap_php( $code, (string) $child->get( 'Name' ), $slug, digitalisimo_theme_child_ctx( $child ) ) : digitalisimo_theme_child_wrap_php( $code, (string) $child->get( 'Name' ) );
 		return hash_equals( (string) $hash, hash( 'sha256', '' !== (string) $wrap ? (string) $wrap : $code ) );
+	}
+
+	/**
+	 * Interruptor del dueño: `define( 'DIGITALISIMO_MIGRATION_CHILD_PHP', 'off' );` en wp-config.php apaga la activación
+	 * del PHP del hijo con DISALLOW_FILE_EDIT (la misma constante la lee Migrar).
+	 */
+	public static function child_php_off() {
+		return defined( 'DIGITALISIMO_MIGRATION_CHILD_PHP' ) && 'off' === strtolower( trim( (string) constant( 'DIGITALISIMO_MIGRATION_CHILD_PHP' ) ) );
 	}
 
 	/** Migrar pregunta con has_filter( FILE_EDIT ) si este Tools sabe activar el hijo con DISALLOW_FILE_EDIT. */

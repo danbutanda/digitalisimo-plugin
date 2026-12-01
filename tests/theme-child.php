@@ -577,7 +577,18 @@ check( ! digitalisimo_theme_child_assets_copied( $why ) && false !== strpos( imp
 check( 'copied' === digitalisimo_theme_child_copy_assets()['status'] && digitalisimo_theme_child_assets_copied() && 'body{color:blue}' === file_get_contents( $base . '/hijo2/style.css' ) && ! is_file( $base . '/hijo2/fonts/a.woff2' ), 'Se rehace de una vez (sin lo que ya no se usa).' );
 file_put_contents( $c2 . '/style.css', "body{background:url( 'img/fondo.png' )}" );
 digitalisimo_theme_child_copy_assets();
+// Revisión crítica (2026-11-30): un .php en la copia de uploads nunca se resuelve como archivo del hijo (lo incluiría su PHP).
+@mkdir( $base . '/hijo2/inc', 0777, true );
+file_put_contents( $base . '/hijo2/inc/plantado.php', '<?php evil();' );
+@mkdir( $c2 . '/inc', 0777, true );
+file_put_contents( $c2 . '/inc/plantado.php', '<?php // del hijo' );
+check( $c2 . '/inc/plantado.php' === digitalisimo_theme_child_file_path( 'hijo2', 'inc/plantado.php' ), 'Un .php del hijo sale de su carpeta, no de la copia: ' . digitalisimo_theme_child_file_path( 'hijo2', 'inc/plantado.php' ) );
+unlink( $c2 . '/inc/plantado.php' );
+check( 0 !== strpos( digitalisimo_theme_child_file_path( 'hijo2', 'inc/plantado.php' ), $base ), 'Ni aunque el hijo ya no lo tenga: nunca un .php de uploads.' );
 rename( $c2, $c2 . '-borrado' );
+check( 0 !== strpos( digitalisimo_theme_child_file_path( 'hijo2', 'inc/plantado.php' ), $base ) && 0 !== strpos( digitalisimo_theme_child_file_path( 'hijo2' ), $base ), 'Sin la carpeta del hijo, tampoco: ni el .php ni la carpeta como ruta de disco.' );
+unlink( $base . '/hijo2/inc/plantado.php' );
+@rmdir( $base . '/hijo2/inc' );
 rename( $GLOBALS['root'] . '/hello-elementor', $GLOBALS['root'] . '/hello-borrado' );
 check( digitalisimo_theme_child_assets_copied( $why ) && 'unchanged' === digitalisimo_theme_child_copy_assets()['status'], 'Sin el hijo ni Hello, la copia intacta sigue valiendo: ' . json_encode( $why ) );
 check( 'https://sitio.test/wp-content/uploads/digitalisimo-theme/child/hijo2/style.css' === digitalisimo_theme_child_asset_url( $saved2, $saved2['assets'][0] ), 'Sin el hijo, el tema sigue sirviendo su hoja desde la copia.' );

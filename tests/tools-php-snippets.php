@@ -1581,7 +1581,10 @@ PHPCODE;
 	}
 	$cid = '';
 	foreach ( $S::index( 'site' )['items'] as $k => $meta ) if ( 'digitalisimo-theme:hijo' === $meta['origin_key'] ) $cid = (string) $k;
-	$fe = array( 'hash' => hash( 'sha256', $wrapped ), 'by' => 1 );
+	// Revisión crítica (2026-11-30): con la constante, quien pulsó tiene que poder instalar temas y poner HTML sin filtrar.
+	$GLOBALS['t']['users'][3] = array( 'ID' => 3, 'display_name' => 'Ina', 'user_login' => 'ina', 'user_email' => 'ina@sitio.test', 'roles' => array( 'administrator' ), 'caps' => array( 'install_themes', 'unfiltered_html' ) );
+	$fe = array( 'hash' => hash( 'sha256', $wrapped ), 'by' => 3 );
+	check( 'nocaps' === apply_filters( $I::ACTIVATE, null, 'digitalisimo-theme:hijo', array( 'by' => 1 ) + $fe ) && 'nocaps' === apply_filters( $I::ACTIVATE, null, 'digitalisimo-theme:hijo', array( 'by' => 2 ) + $fe ) && 'review' === $S::state( 'site', $cid ), 'con DISALLOW_FILE_EDIT, quien no puede instalar temas (o sin unfiltered_html) no lo activa aunque Migrar lo pida' );
 	check( $A::file_edit_only() && ! empty( $GLOBALS['t']['hooks'][ $I::FILE_EDIT ] ), 'DISALLOW_FILE_EDIT sin DISALLOW_FILE_MODS: Tools lo reconoce y Migrar puede preguntarlo' );
 	check( 'blocked' === $D::mode( 'site' ) && 403 === $D::dispatch( post_for( 'prepare', 'new', array( 'code_b64' => base64_encode( "<?php\n" ) ) ), true )['status'], 'el editor de Código PHP sigue cerrado' );
 	$GLOBALS['t']['disk']['hijo'] .= "// cambiado en disco\n";
@@ -1594,6 +1597,9 @@ PHPCODE;
 	$got = apply_filters( $I::ACTIVATE, null, 'digitalisimo-theme:hijo', $fe );
 	check( 'activated' === $got && 'active' === $S::state( 'site', $cid ) && 'digitalisimo-theme' === ( $S::run( 'site' )['items'][ $cid ]['theme'] ?? '' ), 'con el disco igual, se activa firmado y sólo para el tema propio: ' . var_export( $got, true ) );
 	check( true === apply_filters( $I::DEACTIVATE, false, 'digitalisimo-theme:hijo', $fe ) && 'review' === $S::state( 'site', $cid ), 'y la vuelta atrás lo deja sin revisar, como estaba' );
+	// Interruptor del dueño: DIGITALISIMO_MIGRATION_CHILD_PHP en «off» lo apaga.
+	define( 'DIGITALISIMO_MIGRATION_CHILD_PHP', 'off' );
+	check( $I::child_php_off() && 'blocked' === apply_filters( $I::ACTIVATE, null, 'digitalisimo-theme:hijo', $fe ) && 'review' === $S::state( 'site', $cid ), 'con DIGITALISIMO_MIGRATION_CHILD_PHP en «off», tampoco' );
 
 	array_map( 'unlink', glob( $root . '/*.log' ) );
 	@rmdir( $root . '/wp-includes' );

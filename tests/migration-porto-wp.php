@@ -325,6 +325,13 @@ $rep = Porto::apply_site( false, false, false, $ctx );
 $st  = get_option( Porto::STATE );
 $fd  = (string) get_post_meta( $st['footer'], '_elementor_data', true );
 check( false !== strpos( $fd, 'Pie del constructor' ) && false === strpos( $fd, 'Calle 1' ) && Porto::ready() && false !== strpos( implode( ' ', $rep['notes'] ), 'plantilla 500' ), 'el pie del constructor de Porto pasa a la plantilla de pie, no el de las áreas de widgets: ' . $fd );
+// Revisión crítica (2026-11-30): si alguien editó la plantilla de pie, el pie nuevo del constructor no se ignora en silencio.
+$GLOBALS['META'][ $st['footer'] ]['_elementor_data'] = '[{"id":"ed","elType":"section","settings":{},"elements":[]}]';
+$GLOBALS['META'][500]['_elementor_data']             = str_replace( 'Pie del constructor', 'Pie nuevo del constructor', json_encode( $bf ) );
+$rep = Porto::apply_site( false, false, false, $ctx );
+check( '[{"id":"ed","elType":"section","settings":{},"elements":[]}]' === get_post_meta( $st['footer'], '_elementor_data', true ) && false !== strpos( implode( ' ', $rep['notes'] ), 'El pie convertido de Porto ya existía' ) && false !== strpos( implode( ' ', $rep['notes'] ), 'constructor de plantillas de Porto' ), 'pie editado: se conserva y el aviso lo dice (al cambiar de tema se compara el pie): ' . implode( ' | ', $rep['notes'] ) );
+$GLOBALS['META'][500]['_elementor_data']             = json_encode( $bf );
+$GLOBALS['META'][ $st['footer'] ]['_elementor_data'] = $fd; // Como estaba: la conversión vuelve a poder rehacerla.
 $GLOBALS['META'][900]['_porto_builder_footer'] = '501'; // Una página con otro pie.
 $rep = Porto::apply_site( false, false, false, $ctx );
 check( ! Porto::ready() && '[]' === (string) get_post_meta( $st['footer'], '_elementor_data', true ) && false !== strpos( implode( ' ', $rep['notes'] ), 'se queda en Porto' ), 'con un pie distinto en una página: el pie queda vacío y el tema se queda en Porto' );

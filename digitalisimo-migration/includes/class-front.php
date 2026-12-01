@@ -47,23 +47,29 @@ final class Front {
 	 * compara además de la portada y las páginas cuando cambia desde Porto, que pinta las dos con plantillas propias.
 	 */
 	public static function store_urls() {
+		// En una red, Migrar corre con el sitio conmutado (switch_to_blog()): los tipos de entrada y las reglas de enlaces
+		// registrados en esta petición son los del sitio principal. Todo sale de las opciones del sitio en curso y, con el
+		// sitio conmutado, las direcciones van por id (WordPress redirige a la buena y fetch() sigue la redirección).
+		$switched = function_exists( 'ms_is_switched' ) && ms_is_switched();
+		$active   = (array) get_option( 'active_plugins', array() );
+		$network  = function_exists( 'is_multisite' ) && is_multisite() ? (array) get_site_option( 'active_sitewide_plugins', array() ) : array();
+		$woo      = in_array( 'woocommerce/woocommerce.php', $active, true ) || isset( $network['woocommerce/woocommerce.php'] ) || ( ! $switched && class_exists( 'WooCommerce', false ) );
+		if ( ! $woo ) {
+			return array();
+		}
 		$urls = array();
-		if ( function_exists( 'wc_get_page_id' ) && function_exists( 'wc_get_page_permalink' ) && wc_get_page_id( 'shop' ) > 0 ) {
-			$shop = (string) wc_get_page_permalink( 'shop' );
-			if ( '' !== $shop ) {
-				$urls[] = $shop;
+		$shop = (int) get_option( 'woocommerce_shop_page_id' );
+		if ( $shop > 0 && 'publish' === get_post_status( $shop ) ) {
+			$urls[] = $switched ? add_query_arg( array( 'page_id' => $shop ), home_url( '/' ) ) : (string) get_permalink( $shop );
+		}
+		$ids = get_posts( array( 'post_type' => 'product', 'post_status' => 'publish', 'numberposts' => 1, 'orderby' => 'modified', 'order' => 'DESC', 'fields' => 'ids', 'has_password' => false, 'suppress_filters' => true ) );
+		foreach ( (array) $ids as $id ) {
+			$link = $switched ? add_query_arg( array( 'post_type' => 'product', 'p' => (int) $id ), home_url( '/' ) ) : get_permalink( (int) $id );
+			if ( is_string( $link ) && '' !== $link ) {
+				$urls[] = $link;
 			}
 		}
-		if ( function_exists( 'get_posts' ) && function_exists( 'post_type_exists' ) && post_type_exists( 'product' ) ) {
-			$ids = get_posts( array( 'post_type' => 'product', 'post_status' => 'publish', 'numberposts' => 1, 'orderby' => 'modified', 'order' => 'DESC', 'fields' => 'ids', 'has_password' => false, 'suppress_filters' => true ) );
-			foreach ( (array) $ids as $id ) {
-				$link = get_permalink( (int) $id );
-				if ( is_string( $link ) && '' !== $link ) {
-					$urls[] = $link;
-				}
-			}
-		}
-		return array_values( array_unique( $urls ) );
+		return array_values( array_unique( array_filter( $urls ) ) );
 	}
 
 	/**
@@ -114,7 +120,7 @@ final class Front {
 	 * del cuerpo. Con $limit, una muestra de ese tamaño sin sesgo (por el hash de cada palabra, no por orden alfabético);
 	 * con 0, todas. Pura.
 	 */
-	public static function fingerprint( $status, $body, $limit = self::WORDS ) {
+	public static function fingerprint( $status, $body, $limit = self::WORDS, $format = self::FORMAT ) {
 		$body  = (string) $body;
 		$fatal = false;
 		foreach ( self::FATAL as $needle ) {
@@ -122,12 +128,35 @@ final class Front {
 		}
 		$text   = preg_replace( '#<head\b.*?</head>#is', ' ', $body );
 		$text   = preg_replace( '#<(script|style|noscript|svg|template)\b.*?</\1>#is', ' ', (string) $text );
+		preg_match_all( '#/wp-content/themes/([A-Za-z0-9._-]+)/#', $body, $themes );
+		if ( (int) $format < self::FORMAT ) {
+			// La regla de las huellas sin `v` (hasta Migración 1.0.44): las etiquetas no separaban palabras, contaban los
+			// relacionados y no había pie. Sólo para comparar con una referencia guardada con ella.
+			$text  = html_entity_decode( wp_strip_all_tags( (string) $text ), ENT_QUOTES, 'UTF-8' );
+			$text  = function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
+			preg_match_all( '/[\p{L}\p{N}]{3,}/u', $text, $match );
+			$words = array_values( array_unique( $match[0] ) );
+			usort( $words, static function ( $a, $b ) {
+				return strcmp( md5( $a ), md5( $b ) );
+			} );
+			return array( 'status' => (int) $status, 'fatal' => $fatal, 'themes' => array_values( array_unique( $themes[1] ) ), 'words' => $limit > 0 ? array_slice( $words, 0, (int) $limit ) : $words, 'styles' => self::styles( $body ) );
+		}
 		$footer = self::words( self::footer_html( (string) $text ) );
 		// Los relacionados, las ventas dirigidas y las cruzadas cambian en cada visita (WooCommerce los elige al azar): no
 		// cuentan, ni antes ni después (staging de una tienda con Porto, 2026-11-30: la ficha daba 79 % por ellos).
 		$words  = self::words( self::drop_random( (string) $text ) );
-		preg_match_all( '#/wp-content/themes/([A-Za-z0-9._-]+)/#', $body, $themes );
-		return array( 'status' => (int) $status, 'fatal' => $fatal, 'themes' => array_values( array_unique( $themes[1] ) ), 'words' => $limit > 0 ? array_slice( $words, 0, (int) $limit ) : $words, 'styles' => self::styles( $body ), 'footer' => $limit > 0 ? array_slice( $footer, 0, (int) min( self::FOOTER_WORDS, $limit ) ) : $footer );
+		return array( 'v' => self::FORMAT, 'status' => (int) $status, 'fatal' => $fatal, 'themes' => array_values( array_unique( $themes[1] ) ), 'words' => $limit > 0 ? array_slice( $words, 0, (int) $limit ) : $words, 'styles' => self::styles( $body ), 'footer' => $limit > 0 ? array_slice( $footer, 0, (int) min( self::FOOTER_WORDS, $limit ) ) : $footer );
+	}
+
+	/**
+	 * Formato de la huella de texto (`v`): 2 = cada etiqueta separa palabras, sin relacionados al azar y con el pie
+	 * (Migración, segunda tanda de Porto). Una huella sin `v` es de la regla anterior (format() la reconoce).
+	 */
+	const FORMAT = 2;
+
+	/** Formato de una huella guardada (1 si no lo lleva: la regla de antes). Pura. */
+	public static function format( array $snapshot ) {
+		return max( 1, (int) ( $snapshot['v'] ?? 1 ) );
 	}
 
 	/** Palabras guardadas del pie por URL. */
@@ -162,8 +191,9 @@ final class Front {
 		foreach ( $tags as $tag ) {
 			$name  = strtolower( (string) $tag[1][0] );
 			$attrs = (string) $tag[2][0];
-			$id    = preg_match( '#\bid=(["\'])(.*?)\1#i', $attrs, $i ) ? strtolower( trim( $i[2] ) ) : '';
-			$class = preg_match( '#\bclass=(["\'])(.*?)\1#is', $attrs, $c ) ? preg_split( '/\s+/', strtolower( trim( $c[2] ) ) ) : array();
+			// `(?<![\w-])`: ni `data-id` ni `data-class` (revisión crítica, 2026-11-30).
+			$id    = preg_match( '#(?<![\w-])id=(["\'])(.*?)\1#i', $attrs, $i ) ? strtolower( trim( $i[2] ) ) : '';
+			$class = preg_match( '#(?<![\w-])class=(["\'])(.*?)\1#is', $attrs, $c ) ? preg_split( '/\s+/', strtolower( trim( $c[2] ) ) ) : array();
 			if ( 'footer' === $name ? ( in_array( $id, array( 'footer', 'site-footer' ), true ) || array_intersect( $class, array( 'footer', 'site-footer', 'elementor-location-footer' ) ) ) : ( 'footer' === $id || in_array( 'elementor-location-footer', $class, true ) ) ) {
 				$pick = $tag;
 				break;
@@ -192,7 +222,7 @@ final class Front {
 	}
 
 	/** Posición del cierre de la etiqueta `$tag` abierta justo antes de `$from` (contando las del mismo nombre de dentro). */
-	private static function close_of( $html, $tag, $from ) {
+	private static function close_of( $html, $tag, $from, $to_end = true ) {
 		$depth = 1;
 		if ( preg_match_all( '#<(/?)' . preg_quote( (string) $tag, '#' ) . '\b[^>]*>#i', (string) $html, $m, PREG_OFFSET_CAPTURE | PREG_SET_ORDER, (int) $from ) ) {
 			foreach ( $m as $hit ) {
@@ -202,7 +232,7 @@ final class Front {
 				}
 			}
 		}
-		return strlen( (string) $html );
+		return $to_end ? strlen( (string) $html ) : -1;
 	}
 
 	/** Clases de los bloques que WooCommerce llena al azar en cada visita. */
@@ -213,7 +243,7 @@ final class Front {
 		$html = (string) $html;
 		$at   = 0;
 		$guard = 0;
-		while ( $guard++ < 50 && preg_match( '#<(div|section|aside)\b[^>]*\bclass=(["\'])([^"\']*)\2[^>]*>#i', $html, $m, PREG_OFFSET_CAPTURE, $at ) ) {
+		while ( $guard++ < 50 && preg_match( '#<(div|section|aside)\b[^>]*(?<![\w-])class=(["\'])([^"\']*)\2[^>]*>#i', $html, $m, PREG_OFFSET_CAPTURE, $at ) ) {
 			$tokens = preg_split( '/\s+/', strtolower( trim( (string) $m[3][0] ) ) );
 			$start  = (int) $m[0][1];
 			$open   = $start + strlen( (string) $m[0][0] );
@@ -222,7 +252,12 @@ final class Front {
 				--$guard;
 				continue;
 			}
-			$end  = self::close_of( $html, strtolower( (string) $m[1][0] ), $open );
+			$end = self::close_of( $html, strtolower( (string) $m[1][0] ), $open, false );
+			if ( $end < 0 ) {
+				// Sin su cierre (HTML cortado o mal formado): se deja tal cual, nunca se descarta el resto de la página.
+				$at = $open;
+				continue;
+			}
 			$html = substr( $html, 0, $start ) . ' ' . (string) substr( $html, $end );
 			$at   = $start;
 		}
@@ -402,12 +437,12 @@ final class Front {
 	}
 
 	/** Huella de una URL (con `error` si no respondió y `login` si redirige al acceso). Con $limit 0, todas las palabras. */
-	public static function snapshot( $url, $limit = self::WORDS ) {
+	public static function snapshot( $url, $limit = self::WORDS, $format = self::FORMAT ) {
 		$result = self::fetch( $url );
 		if ( is_wp_error( $result ) ) {
 			return array( 'status' => 0, 'fatal' => false, 'words' => array(), 'error' => $result->get_error_message() );
 		}
-		return self::fingerprint( $result[0], $result[1], $limit ) + ( 'login' === ( $result[2] ?? '' ) ? array( 'login' => true ) : array() );
+		return self::fingerprint( $result[0], $result[1], $limit, $format ) + ( 'login' === ( $result[2] ?? '' ) ? array( 'login' => true ) : array() );
 	}
 
 	/**
