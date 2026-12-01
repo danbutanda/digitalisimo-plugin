@@ -37,12 +37,14 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
 
 (async () => {
   let browser;
+  let page;
+  let stage = 'inicio';
   const consoleErrors = [];
   try {
     const puppeteer = require('puppeteer-core');
     browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox'] });
     await probe('login');
-    const page = await browser.newPage();
+    page = await browser.newPage();
     page.setDefaultTimeout(120000);
     page.on('console', (m) => { if ('error' === m.type()) consoleErrors.push(m.text()); });
     page.on('pageerror', (e) => consoleErrors.push(e.message));
@@ -62,6 +64,9 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     };
     const fill = async (id, value) => { await page.click(`#${id}`, { clickCount: 3 }); await page.keyboard.press('Backspace'); await page.type(`#${id}`, value); };
     const pickInModal = async (titles) => {
+      // WordPress abre la pestaña de subir si la biblioteca aún no cargó: se pasa a la biblioteca, como una persona.
+      await page.waitForFunction(() => [...document.querySelectorAll('.media-modal')].some((m) => m.getClientRects().length > 0), { timeout: 60000 });
+      await page.evaluate(() => { const modal = [...document.querySelectorAll('.media-modal')].find((m) => m.getClientRects().length > 0); const tab = modal.querySelector('#menu-item-browse, .media-router button:nth-child(2)'); if (tab) tab.click(); });
       await page.waitForFunction(() => [...document.querySelectorAll('.media-modal')].some((m) => m.getClientRects().length > 0 && m.querySelector('li.attachment')), { timeout: 60000 });
       for (const title of titles) {
         const ok = await page.evaluate((t) => {
@@ -113,14 +118,17 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     await clickText('Lunes a viernes, 9 a 6, y sábado, 9 a 2');
     await clickText('Siguiente');
     await waitText('Elegir o subir el logo');
+    stage = 'logo';
     await clickText('Elegir o subir el logo');
     await pickInModal(['logo-plomeria-hidalgo']);
+    stage = 'paletas';
     await waitText('Los colores de tu logo', 60000);
     check('W2.1', true, 'con el logo de la biblioteca, propone paletas con sus colores');
     await page.evaluate(() => { const b = [...document.querySelectorAll('.dsw-palette')].find((x) => x.textContent.includes('Los colores de tu logo')); b.click(); });
     await new Promise((r) => setTimeout(r, 300));
     await clickText('Siguiente');
     await waitText('Subir o elegir fotos');
+    stage = 'fotos';
     await clickText('Subir o elegir fotos');
     await pickInModal(['fachada', 'taller', 'equipo', 'trabajo']);
     const thumbs = await page.evaluate(() => document.querySelectorAll('.dsw-thumbs .dsw-thumb img').length);
@@ -138,6 +146,7 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
 
     /* W4: crear (una llamada simulada) */
     t0 = Date.now();
+    stage = 'crear';
     await clickText('Crear mi sitio con IA');
     await waitText('Tu sitio está listo en borrador', 10 * 60 * 1000);
     log(`· el sitio se creó en ${Math.round((Date.now() - t0) / 1000)} s`);
@@ -153,6 +162,7 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     await shot('3-listo-movil', 390);
 
     /* W5: la vista previa */
+    stage = 'vista previa';
     const preview = `${base}/?page_id=${s.pages.inicio.id}&preview=true`;
     await page.setViewport({ width: 1280, height: 900 });
     await page.goto(preview, { waitUntil: 'networkidle2', timeout: 180000 });
@@ -181,6 +191,7 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     await page.screenshot({ path: `${dir}/4-vista-previa-movil.png`, fullPage: true });
 
     /* W6: corregir con el Asistente, sobre lo hecho */
+    stage = 'asistente';
     const n = await probe('nonces');
     const asis = async (message, conversation) => (await request('POST', '/wp-json/digitalisimo-ai/v1/assistant/message', { headers: { 'X-WP-Nonce': n.rest, 'X-Digitalisimo-Assistant': n.assistant }, body: { message, conversation } })).json;
     const r1 = await asis('agrega una página de precios: destape de drenaje desde $450 e instalación de calentador en $1,200');
@@ -188,7 +199,8 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     check('W6.1', r1 && !(r1.events || []).some((e) => 'confirm' === e.type) && s.pages.precios && 'draft' === s.pages.precios.status && s.pages.precios.data.includes('Desde $450'), '«agrega una página de precios» crea su borrador sin tarjeta, con los precios dichos', JSON.stringify(r1).slice(0, 600));
     const homeBefore = s.pages.inicio.data;
     const servicesBefore = s.pages.servicios.data;
-    const r2 = await asis('pon otra foto en el inicio', r1 && r1.conversation);
+    const conv = r1 && r1.conversation && 'object' === typeof r1.conversation ? r1.conversation.id : (r1 && r1.conversation);
+    const r2 = await asis('pon otra foto en el inicio', conv);
     s = await probe('state');
     const last = ready.photos[ready.photos.length - 1];
     check('W6.2', r2 && !(r2.events || []).some((e) => 'confirm' === e.type) && s.pages.inicio.data !== homeBefore && s.pages.inicio.data.includes(`"id":${last}`), '«otra foto en el inicio» cambia la portada sin tarjeta', JSON.stringify(r2).slice(0, 400));
@@ -198,6 +210,7 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
 
     /* W7: publicar todo con un clic (tras confirmar) */
     await page.setViewport({ width: 1280, height: 900 });
+    stage = 'publicar';
     await page.goto(wizard, { waitUntil: 'networkidle2', timeout: 180000 });
     await waitText('Publicar todo');
     await clickText('Publicar todo');
@@ -213,6 +226,7 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     await shot('5-publicado', 1280);
 
     /* W8: la portada como visitante */
+    stage = 'visitante';
     const ctx = await browser.createBrowserContext();
     const visitor = await ctx.newPage();
     const external = [];
@@ -232,7 +246,12 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     check('W9.1', !consoleErrors.filter((e) => !/favicon|net::ERR_|Failed to load resource/.test(e)).length, 'la pantalla sin errores de JavaScript', consoleErrors.join(' | '));
     fs.writeFileSync(`${dir}/state.json`, JSON.stringify(s, null, 1));
   } catch (e) {
-    check('X', false, 'el ensayo terminó sin errores', e.stack || e.message);
+    let diag = '';
+    try {
+      diag = JSON.stringify(await page.evaluate(() => ({ url: location.href, wpMedia: !!(window.wp && window.wp.media), modals: [...document.querySelectorAll('.media-modal')].map((m) => ({ rects: m.getClientRects().length, items: m.querySelectorAll('li.attachment').length, labels: [...m.querySelectorAll('li.attachment')].slice(0, 6).map((a) => a.getAttribute('aria-label')) })), text: document.body.innerText.slice(0, 600) })));
+      await page.screenshot({ path: `${dir}/fallo.png`, fullPage: true });
+    } catch { /* sin página */ }
+    check('X', false, `el ensayo terminó sin errores (etapa: ${stage})`, `${e.message} · ${diag} · consola: ${consoleErrors.join(' | ')}`);
   } finally {
     if (browser) await browser.close().catch(() => {});
     fs.writeFileSync(`${dir}/result.json`, JSON.stringify({ checks: results.length, failures, results }, null, 1));
