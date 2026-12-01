@@ -1243,7 +1243,7 @@ if ( ! class_exists( 'WC_Payment_Token' ) ) {
 $GLOBALS['wc_tokens'] = array( 501 => new WC_Payment_Token( 501, 'fakepay', 7, '1881', 'mastercard' ), 502 => new WC_Payment_Token( 502, 'otrapasarela', 7 ), 503 => new WC_Payment_Token( 503, 'fakepay', 8 ) );
 add_filter( 'digitalisimo_hosting_recurring_gateways', function ( $g ) { $g['fakepay'] = 'FakePay'; return $g; } );
 $GLOBALS['fakepay'] = array( 'ok' => true, 'calls' => array() );
-add_action( 'woocommerce_scheduled_subscription_payment_fakepay', function ( $amount, $order ) { $GLOBALS['fakepay']['calls'][] = array( (float) $amount, $order->get_id(), $order->get_payment_method() ); if ( $GLOBALS['fakepay']['ok'] ) $order->payment_complete( 'fp-' . $order->get_id() ); else $order->update_status( 'failed' ); }, 10, 2 );
+add_action( 'woocommerce_scheduled_subscription_payment_fakepay', function ( $amount, $order ) { $GLOBALS['fakepay']['calls'][] = array( (float) $amount, $order->get_id(), $order->get_payment_method() ); $mode = $GLOBALS['fakepay']['mode'] ?? ''; if ( 'hold' === $mode ) { $order->update_status( 'on-hold' ); return; } if ( 'throw' === $mode ) throw new RuntimeException( 'timeout de la pasarela' ); if ( $GLOBALS['fakepay']['ok'] ) $order->payment_complete( 'fp-' . $order->get_id() ); else $order->update_status( 'failed' ); }, 10, 2 );
 $ch = $S::chargers();
 $S::store( array( 'charger' => 'wc:fakepay' ) );
 check( isset( $ch['preapproval'], $ch['wc:fakepay'] ) && 'wc:fakepay' === $S::settings()['charger'] && ! $S::uses_mp() && $S::on(), 'Los ajustes ofrecen Mercado Pago y cualquier pasarela con cobro recurrente; elegida una pasarela, la renovación automática no depende de Mercado Pago' );
@@ -1287,5 +1287,138 @@ update_option( 'home', $home7 );
 $r8 = $S::deactivate( $w8, 'el cliente' );
 check( 0 === $copy_calls && $r8['ok'] && 'manual' === $S::billing( $w8 ), 'Con la dirección sin confirmar una pasarela no cobra; y volver a pago con enlace funciona sin Mercado Pago' );
 $S::store( array( 'charger' => 'preapproval' ) ); with_token();
+
+// ── 26. Revisión final 8 y el enlace al VENCIMIENTO sin credenciales ─────────────────────────────────────────────────
+// Decisión (coordinador, con la regla del dueño): sin credenciales, el enlace sale al llegar el vencimiento (no en la fecha
+// de cobro de Mercado Pago), con un recordatorio antes de suspender; un cobro posterior de ese periodo se reembolsa solo.
+$z8 = buy( 72, 'vencimiento8.com' ); $S::activate( $z8, array( 'main' => mp_token() ) ); $idz8 = $S::sub( $z8, 'main' )['id'];
+$ez8 = time() + 5 * DAY_IN_SECONDS; $P::svc_set( $z8, array( 'expires' => $ez8, 'domain_expires' => $ez8 ) ); setsub( $z8, 'main', array( 'first_due' => $ez8 ) );
+no_token(); $GLOBALS['mails'] = array(); $GLOBALS['queue'] = array();
+$P::daily( time() );
+$before_due = ! preg_grep( '/Paga tu renovación: vencimiento8\.com/', subjects( 'ana@vencimiento8.com' ) );
+$ez8 = time() - HOUR_IN_SECONDS; $P::svc_set( $z8, array( 'expires' => $ez8, 'domain_expires' => $ez8 ) ); setsub( $z8, 'main', array( 'first_due' => $ez8 ) );
+$P::daily( time() );
+$at_due = preg_grep( '/Paga tu renovación: vencimiento8\.com/', subjects( 'ana@vencimiento8.com' ) );
+$fb8 = $S::fallback_of( $z8, 'main' );
+$S::hold( false, $z8, (int) $fb8['at'] + 6 * DAY_IN_SECONDS );
+$S::hold( false, $z8, (int) $fb8['at'] + 6 * DAY_IN_SECONDS + 60 );
+$rem = array_values( preg_grep( '/Recordatorio: paga tu renovación: vencimiento8\.com/', subjects( 'ana@vencimiento8.com' ) ) );
+$apz8 = mp_ap( $idz8, 'approved', 'processed', null, time() - 12 * DAY_IN_SECONDS );
+$o8 = $P::renewal_order( $z8 ); $o8->update_status( 'processing' ); digi_run_queue( true, 300 );
+$GLOBALS['mp']['refunds'] = array();
+with_token(); $S::daily(); digi_run_queue( true, 3000 );
+check( $before_due && $at_due && 1 === count( $rem ) && in_array( (string) $GLOBALS['mp']['ap'][ $apz8 ]['payment']['id'], $GLOBALS['mp']['refunds'], true ), 'Sin credenciales, el enlace sale al llegar el vencimiento (no antes), hay UN recordatorio antes de suspender, y el cobro de Mercado Pago de ese periodo pagado por enlace se reembolsa al volver' );
+// 1: lo que cobra una suscripción reemplazada se concilia antes de cancelarla.
+$q8 = buy( 72, 'reemplazada8.com' ); $S::activate( $q8, array( 'main' => mp_token() ) ); $idq8 = $S::sub( $q8, 'main' )['id']; $eq8 = (int) $P::svc( $q8, 'expires' );
+no_token(); $S::detach( $q8 ); with_token();
+$keep8 = $GLOBALS['mp']['pre'][ $idq8 ]; unset( $GLOBALS['mp']['pre'][ $idq8 ] );
+$S::activate( $q8, array( 'main' => mp_token() ) );
+$GLOBALS['mp']['pre'][ $idq8 ] = $keep8;
+$apq8 = mp_ap( $idq8, 'approved', 'processed', null, $eq8 - 12 * DAY_IN_SECONDS );
+$GLOBALS['mp']['refunds'] = array();
+$S::hourly(); digi_run_queue( true, 3000 ); $S::daily(); digi_run_queue( true, 3000 );
+check( $S::claimed( (string) $apq8 ) && 'canceled' === $GLOBALS['mp']['pre'][ $idq8 ]['status'] && ( near( (int) $P::svc( $q8, 'expires' ), strtotime( '+1 year', $eq8 ) ) || in_array( (string) $GLOBALS['mp']['ap'][ $apq8 ]['payment']['id'], $GLOBALS['mp']['refunds'], true ) ), '1: el cobro de una suscripción reemplazada se concilia (se aplica o se reembolsa) antes de cancelarla' );
+// Pasarela de nuevo (sin credenciales de Mercado Pago).
+no_token(); $S::store( array( 'charger' => 'wc:fakepay' ) ); $GLOBALS['fakepay'] = array( 'ok' => true, 'calls' => array(), 'mode' => '' );
+// 3: una pasarela sin probar sólo se ofrece a quien administra la tienda; marcada «probada», a todos.
+$g8 = buy( 72, 'gate8.com' ); $GLOBALS['user_id'] = 7;
+$GLOBALS['caps'] = array( 'read' );
+ob_start(); $S::account_page(); $pg8 = ob_get_clean();
+$rg8 = $S::account_action( new Digi_Test_REST_Request( array( 'service' => $g8, 'op' => 'activate', 'tokens' => array( 'main' => '501' ) ) ) );
+$inv8 = $S::inviting();
+unset( $GLOBALS['caps'] );
+$S::store( array( 'wc_tested' => 1 ) );
+$GLOBALS['caps'] = array( 'read' );
+$rg8b = $S::account_action( new Digi_Test_REST_Request( array( 'service' => $g8, 'op' => 'activate', 'tokens' => array( 'main' => '501' ) ) ) );
+unset( $GLOBALS['caps'] );
+check( $S::test_gate() === false && 403 === $rg8->status && ! $inv8 && false === strpos( $pg8, 'data-op="activate">Activar renovación automática' ) && 200 === $rg8b->status && $S::inviting(), '3: una pasarela sin marcar como probada sólo se ofrece a administradores y sin invitaciones; marcada, a todos' );
+// 6: el botón «sólo en el sitio» no aparece en suscripciones de pasarela.
+ob_start(); $S::admin_buttons( $g8 ); $bt8 = ob_get_clean();
+check( false === strpos( $bt8, 'sólo en el sitio' ) && ! $S::detach( $g8 ), '6: «Pasar a pago con enlace (sólo en el sitio)» no se ofrece ni separa suscripciones de pasarela' );
+// 4: con pasarela y sin credenciales de Mercado Pago, un cambio de tarifa se avisa.
+$GLOBALS['mails'] = array();
+update_post_meta( 20, '_digitalisimo_precio_renovacion', '609' );
+$S::store_cycle( $g8 ); $S::daily();
+update_post_meta( 20, '_digitalisimo_precio_renovacion', '509' );
+check( preg_grep( '/Cambio en el monto de tu renovación: gate8\.com/', subjects( 'ana@gate8.com' ) ), '4: con una pasarela (sin Mercado Pago) el cambio de tarifa también se avisa al cliente' );
+// 2: tras un rechazo, el reintento usa el MISMO pedido (el del enlace del correo): nunca dos pedidos del mismo periodo.
+$P::svc_set( $g8, array( 'expires' => time() + 11 * DAY_IN_SECONDS, 'domain_expires' => time() + 11 * DAY_IN_SECONDS ) ); setsub( $g8, 'main', array( 'first_due' => time() + 11 * DAY_IN_SECONDS, 'amount' => (float) $S::estimate( $g8, 'main' ) ) );
+$eg8 = (int) $P::svc( $g8, 'expires' );
+$GLOBALS['fakepay']['ok'] = false; $GLOBALS['mails'] = array();
+$S::store_cycle( $g8 );
+$oa = (int) $P::svc( $g8, 'renewal_order' ); $oa_o = wc_get_order( $oa );
+$st_a = $oa_o ? $oa_o->get_status() : '';
+$same = $P::renewal_order( $g8 ) && $oa === $P::renewal_order( $g8 )->get_id();
+setsub( $g8, 'main', array( 'tries' => array( 'cycle' => $eg8, 'n' => 1, 'last' => time() - DAY_IN_SECONDS, 'order' => $oa ) ) );
+$GLOBALS['fakepay']['ok'] = true;
+$S::store_cycle( $g8 ); digi_run_queue( true, 300 );
+$calls8 = array_column( $GLOBALS['fakepay']['calls'], 1 );
+check( 'pending' === $st_a && $same && 2 === count( array_filter( $calls8, function ( $c ) use ( $oa ) { return $oa === $c; } ) ) && near( (int) $P::svc( $g8, 'expires' ), strtotime( '+1 year', $eg8 ) ), '2: tras un rechazo el pedido sigue «pendiente» (el del enlace) y el reintento cobra ese mismo pedido' );
+// 2: si se pagan dos pedidos del mismo periodo, el segundo no extiende y se avisa para reembolsar.
+$d8 = buy( 72, 'doble8.com' );
+$ed8 = (int) $P::svc( $d8, 'expires' );
+$P::svc_set( $d8, array( 'expires' => time() + 20 * DAY_IN_SECONDS, 'domain_expires' => time() + 20 * DAY_IN_SECONDS ) ); $ed8 = (int) $P::svc( $d8, 'expires' );
+$oA = $P::renewal_order( $d8 ); $P::svc_set( $d8, array( 'renewal_order' => 0 ) ); $oB = $P::renewal_order( $d8 );
+$GLOBALS['mails'] = array();
+$oA->payment_complete( 'pagoA' ); digi_run_queue( true, 300 );
+$after_a = (int) $P::svc( $d8, 'expires' );
+$oB->payment_complete( 'pagoB' ); digi_run_queue( true, 300 );
+check( $oA->get_id() !== $oB->get_id() && near( $after_a, strtotime( '+1 year', $ed8 ) ) && $after_a === (int) $P::svc( $d8, 'expires' ) && admin_mail( 'pago duplicado' ), '2: dos pedidos pagados del mismo periodo no extienden dos veces: el segundo se detiene y se avisa para reembolsar' );
+// Sospechados de la pasarela: candado, asíncrona «en espera», excepción tras cobrar y copia en la MISMA dirección.
+$h8 = buy( 72, 'asinc8.com' ); $S::activate( $h8, array( 'main' => '501' ) );
+$P::svc_set( $h8, array( 'expires' => time() + 11 * DAY_IN_SECONDS, 'domain_expires' => time() + 11 * DAY_IN_SECONDS ) ); setsub( $h8, 'main', array( 'first_due' => time() + 11 * DAY_IN_SECONDS ) );
+add_option( 'dh_mp_lock_charge' . $h8, time() ); $nc8 = count( $GLOBALS['fakepay']['calls'] );
+$S::store_cycle( $h8 ); $locked8 = $nc8 === count( $GLOBALS['fakepay']['calls'] );
+delete_option( 'dh_mp_lock_charge' . $h8 );
+$GLOBALS['fakepay']['mode'] = 'hold';
+$S::store_cycle( $h8 );
+$eh8 = (int) $P::svc( $h8, 'expires' );
+setsub( $h8, 'main', array( 'tries' => array_merge( (array) $S::sub( $h8, 'main' )['tries'], array( 'last' => 0 ) ) ) );
+$S::store_cycle( $h8 ); $GLOBALS['mails'] = array();
+$S::store_cycle( $h8, $eh8 - 12 * DAY_IN_SECONDS + 12 * DAY_IN_SECONDS );
+$hold_calls = count( $GLOBALS['fakepay']['calls'] ) - $nc8;
+check( $locked8 && 1 === $hold_calls && ! preg_grep( '/Paga tu renovación/', subjects( 'ana@asinc8.com' ) ) && admin_mail( 'revisa un cobro con pasarela: asinc8.com' ), 'Pasarela: con candado no cobra dos procesos a la vez; «en espera» sin confirmar no se reintenta ni pide pagar (se avisa al dueño)' );
+$GLOBALS['fakepay']['mode'] = 'throw';
+$x8 = buy( 72, 'excepcion8.com' ); $S::activate( $x8, array( 'main' => '501' ) );
+$P::svc_set( $x8, array( 'expires' => time() + 11 * DAY_IN_SECONDS, 'domain_expires' => time() + 11 * DAY_IN_SECONDS ) ); setsub( $x8, 'main', array( 'first_due' => time() + 11 * DAY_IN_SECONDS ) );
+$nx = count( $GLOBALS['fakepay']['calls'] );
+$S::store_cycle( $x8 ); setsub( $x8, 'main', array( 'tries' => array_merge( (array) $S::sub( $x8, 'main' )['tries'], array( 'last' => 0 ) ) ) ); $S::store_cycle( $x8 );
+check( 1 === count( $GLOBALS['fakepay']['calls'] ) - $nx && admin_mail( 'revisa un cobro con pasarela: excepcion8.com' ), 'Pasarela: si falla a medias (excepción) no se reintenta a ciegas; se avisa al dueño' );
+$GLOBALS['fakepay']['mode'] = '';
+$y8 = buy( 72, 'misma-direccion8.com' ); $S::activate( $y8, array( 'main' => '501' ) );
+$P::svc_set( $y8, array( 'expires' => time() + 11 * DAY_IN_SECONDS, 'domain_expires' => time() + 11 * DAY_IN_SECONDS ) ); setsub( $y8, 'main', array( 'first_due' => time() + 11 * DAY_IN_SECONDS ) );
+$idf = function () { return 'otro-servidor'; };
+add_filter( 'digitalisimo_hosting_install_id', $idf );
+$ny = count( $GLOBALS['fakepay']['calls'] );
+$S::daily(); $S::store_cycle( $y8 );
+$copy8 = count( $GLOBALS['fakepay']['calls'] ) - $ny;
+$_GET = array( 'page' => 'digitalisimo-hosting' ); ob_start(); $S::admin_notice(); $nt8 = ob_get_clean(); $_GET = array();
+$S::store( array( 'charging_here' => 1 ) );
+$S::store_cycle( $y8 ); digi_run_queue( true, 300 );
+remove_filter( 'digitalisimo_hosting_install_id', $idf );
+$S::store( array( 'charging_here' => 1 ) );
+check( 0 === $copy8 && false !== strpos( $nt8, 'cambió de servidor o de carpeta' ) && count( $GLOBALS['fakepay']['calls'] ) - $ny >= 1, 'Una copia en la misma dirección (otro servidor) no cobra con la pasarela hasta que el dueño marque que ésa es la que cobra' );
+// Partes mezcladas: la principal con pasarela manda la suspensión aunque el dominio sea de Mercado Pago sin credenciales.
+$k8 = buy( 72, 'mezclado8.com' ); $ek8 = time() - 2 * DAY_IN_SECONDS;
+$P::svc_set( $k8, array( 'billing' => 'auto', 'expires' => $ek8, 'domain_expires' => $ek8 + 100 * DAY_IN_SECONDS, 'mp_subs' => array( 'main' => array( 'type' => 'wc', 'gateway' => 'fakepay', 'token' => 501, 'id' => 'wc-mezcla', 'status' => 'authorized', 'first_due' => $ek8, 'days' => 12, 'amount' => 1740, 'user' => 7 ), 'domain' => array( 'type' => 'preapproval', 'id' => '2c938084mezclamezclamezcla000001', 'status' => 'authorized', 'mode' => 'test', 'first_due' => $ek8 + 100 * DAY_IN_SECONDS, 'days' => 12, 'amount' => 590 ) ) ) );
+check( $S::hold( false, $k8, time() ), 'Partes mezcladas: con la principal en una pasarela, su ventana de reintentos manda aunque el dominio sea de Mercado Pago sin credenciales' );
+$S::store( array( 'charger' => 'preapproval' ) ); with_token();
+// 5: tras un 401 sostenido, al corregir el token se concilia sin límite (también lo de más de 45 días).
+$t8 = buy( 72, 'cuatrocientos-uno8.com' ); $S::activate( $t8, array( 'main' => mp_token() ) ); $idt8 = $S::sub( $t8, 'main' )['id'];
+$et8 = time() - 38 * DAY_IN_SECONDS; $P::svc_set( $t8, array( 'expires' => $et8, 'domain_expires' => $et8 ) ); setsub( $t8, 'main', array( 'first_due' => $et8 ) );
+mp_ap( $idt8, 'approved', 'processed', null, $et8 - 12 * DAY_IN_SECONDS );
+delete_option( $S::NO_TOKEN_SINCE );
+$GLOBALS['mp']['mode'] = 'auth'; $S::reconcile( $t8 ); $S::daily();
+$stopped8 = (bool) Digitalisimo_Hosting_MercadoPago::from_settings()->stopped() && (bool) get_option( $S::NO_TOKEN_SINCE );
+$GLOBALS['mp']['mode'] = ''; $S::store( array( 'unblock' => 1 ) );
+$S::daily(); digi_run_queue( true, 3000 );
+check( $stopped8 && near( (int) $P::svc( $t8, 'expires' ), strtotime( '+1 year', $et8 ) ), '5: tras un 401 sostenido, al corregir el token se concilia sin límite de antigüedad' );
+// Un problema de red no pisa un cobro que no cuadra.
+$u8 = buy( 72, 'odd-net8.com' ); $S::activate( $u8, array( 'main' => mp_token() ) ); $idu8 = $S::sub( $u8, 'main' )['id']; $eu8 = (int) $P::svc( $u8, 'expires' );
+$apu8 = mp_ap( $idu8, 'approved', 'processed', null, $eu8 - 12 * DAY_IN_SECONDS );
+$GLOBALS['mp']['pay'][ (string) $GLOBALS['mp']['ap'][ $apu8 ]['payment']['id'] ]['currency_id'] = 'USD';
+$S::reconcile( $u8 );
+$GLOBALS['mp']['timeout'] = 9999; $S::reconcile( $u8, $eu8 - 12 * DAY_IN_SECONDS + 12 * DAY_IN_SECONDS ); $GLOBALS['mp']['timeout'] = 0;
+check( 'odd' === ( $S::troubles( $u8 )['main']['kind'] ?? '' ) && ! $S::fallback_of( $u8, 'main' ), 'Un problema de red después no pisa el «cobro que no cuadra»: no se le pide pagar al cliente cobrado' );
 
 echo "OK: renovación automática con Mercado Pago ({$GLOBALS['checks']} comprobaciones)\n";
