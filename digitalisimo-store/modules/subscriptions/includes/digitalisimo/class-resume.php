@@ -227,7 +227,7 @@ final class Resume {
 		}
 		if ( function_exists( 'as_has_scheduled_action' ) && as_has_scheduled_action( self::HOOK, null, Manual_Renewal::GROUP ) ) {
 			// La revisión sigue: no se ofrece decidir sobre una lista que todavía crece.
-			echo '<div class="notice notice-info"><p>' . esc_html( 'Suscripciones está revisando las renovaciones atrasadas. Cuando termine, aquí verás la lista para decidir; no se cobra nada sin que lo decidas.' ) . '</p></div>';
+			self::show( 'subscriptions-overdue-checking', 'info', '<p>' . esc_html( 'Suscripciones está revisando las renovaciones atrasadas. Cuando termine, aquí verás la lista para decidir; no se cobra nada sin que lo decidas.' ) . '</p>', 'checking' );
 			return;
 		}
 		$pending = self::pending();
@@ -253,7 +253,16 @@ final class Resume {
 			$html .= '<a class="button" href="' . esc_url( $url( 'link' ) ) . '" onclick="return confirm(' . esc_attr( wp_json_encode( 'Pasan a renovación manual: reciben un pedido con enlace de pago (todas las formas de pago) para esta renovación y las siguientes, y su tarjeta ya no se cobra sola. ¿Seguir?' ) ) . ');">' . esc_html( 'Mandar el pago con enlace (todas las formas de pago)' ) . '</a> ';
 		}
 		$html .= '<a class="button-link" href="' . esc_url( $url( 'dismiss' ) ) . '">' . esc_html( 'Dejarlas así' ) . '</a></p>';
-		echo '<div class="notice notice-warning">' . $html . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escapado arriba.
+		self::show( 'subscriptions-overdue', 'warning', $html, $hash );
+	}
+
+	/** Un aviso global con la X (el ayudante común; cerrado, vuelve si cambia la lista). */
+	private static function show( $id, $type, $html, $hash ) {
+		if ( class_exists( 'Digitalisimo_Notices' ) ) {
+			\Digitalisimo_Notices::show( \Digitalisimo_Notices::site( $id ), $type, $html, array( 'hash' => (string) $hash, 'cap' => 'manage_woocommerce' ) );
+		} else {
+			echo '<div class="notice notice-' . esc_attr( $type ) . ' is-dismissible">' . $html . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escapado arriba.
+		}
 	}
 
 	/** admin-post: la decisión del dueño sobre los cobros atrasados. */

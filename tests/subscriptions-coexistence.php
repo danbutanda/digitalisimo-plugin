@@ -268,7 +268,7 @@ digi_check( 3 === C::live() && 3 === Modules::live_subscriptions(), 'Cuenta las 
 Modules::plugin_activated();
 digi_check( is_array( get_option( 'digitalisimo_subscriptions_resume' ) ), 'Activar Tienda con el módulo encendido también deja la marca de la puesta al día.' );
 $r = Modules::disable( 'subscriptions' );
-digi_check( is_wp_error( $r ) && 'digitalisimo_store_module_live' === $r->get_error_code() && false !== strpos( $r->get_error_message(), 'no se renuevan' ) && false !== strpos( $r->get_error_message(), 'se ponen al día' ) && Modules::is_enabled( 'subscriptions' ), 'Con suscripciones vivas, apagarlo pide confirmar (mientras esté apagado no se renuevan; al volver se ponen al día).' );
+digi_check( is_wp_error( $r ) && 'digitalisimo_store_module_live' === $r->get_error_code() && false !== strpos( $r->get_error_message(), 'no se renuevan' ) && false !== strpos( $r->get_error_message(), 'se te pregunta' ) && false !== strpos( $r->get_error_message(), 'WooCommerce Subscriptions' ) && Modules::is_enabled( 'subscriptions' ), 'Con suscripciones vivas, apagarlo pide confirmar y dice qué pasa (no se renuevan; al volver, lo atrasado se pregunta) y los pasos de la vuelta al original.' );
 $r = Modules::disable( 'subscriptions', true );
 digi_check( is_array( $r ) && ! Modules::is_enabled( 'subscriptions' ) && ! isset( $GLOBALS['t']['options']['woocommerce_subscriptions_is_active'] ) && ! isset( $GLOBALS['t']['options']['rewrite_rules'] ), 'Confirmado, se apaga como se desactivaba el original: deja de contar como activo y Mi cuenta se regenera sin sus direcciones.' );
 $GLOBALS['t']['options']['woocommerce_custom_orders_table_enabled'] = 'yes';

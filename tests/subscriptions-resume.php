@@ -115,7 +115,7 @@ $fresh();
 $a = digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now - 5 * DAY_IN_SECONDS ) ) );
 RS::batch( 0, 0 );
 ob_start(); RS::notice(); ob_end_clean();
-digi_check( 1 === RS::decide( 'link', get_option( RS::SHOWN )['hash'] ) && $a->is_manual() && array() === $payments( $a->get_id() ) && false !== strpos( implode( ' ', $a->notes ), 'pago con enlace' ), 'Pago con enlace: pasa a renovación manual (todas las formas de pago), sin cobrar la tarjeta.' );
+digi_check( 1 === RS::decide( 'link', get_option( RS::SHOWN )['hash'] ) && $a->is_manual() && array() === $payments( $a->get_id() ) && false !== strpos( implode( ' ', $a->notes ), 'enlace de pago' ), 'Pago con enlace: pasa a renovación manual (todas las formas de pago), sin cobrar la tarjeta.' );
 $fresh();
 digi_subscription( array( 'manual' => false, 'dates' => array( 'next_payment' => $now - 5 * DAY_IN_SECONDS ) ) );
 RS::batch( 0, 0 );
