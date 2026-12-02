@@ -159,15 +159,27 @@ $c77 = After::accept( wc_get_order( 77 ), $after['id'] );
 $GLOBALS['store_db']['orders'][77]['status'] = 'refunded';
 do_action( 'woocommerce_order_status_refunded', 77 );
 store_check( 'cancelled' === $GLOBALS['store_db']['orders'][ $c77->get_id() ]['status'], 'B4: el padre reembolsado cancela el hijo pendiente de pago.' );
-// B4: una petición cortada dejó un hijo de $0 sin renglones (con su clave): el siguiente clic lo limpia y crea el bueno.
+// B4: una petición cortada dejó un hijo de $0 sin renglones (con su clave; la meta como TEXTO, como la guarda MySQL): el
+// siguiente clic lo limpia y crea el bueno. Revisión 2: antes respondía «ya no está disponible» porque el hijo roto contaba
+// como aceptado, y nunca se reparaba.
 $made( 78 );
 $broken = wc_create_order( array( 'created_via' => 'digitalisimo-offer' ) );
 $broken->update_meta_data( Offers::CHILD_KEY, '78:' . $after['id'] );
-$broken->update_meta_data( Offers::CHILD_PARENT, 78 );
+$broken->update_meta_data( Offers::CHILD_PARENT, '78' );
 $broken->update_meta_data( Offers::CHILD_OFFER, $after['id'] );
 $broken->save_meta_data();
+$GLOBALS['store_db']['orders'][ $broken->get_id() ]['created'] = time() - 60;
 $fixed = After::accept( wc_get_order( 78 ), $after['id'] );
-store_check( is_object( $fixed ) && 450.0 === $fixed->get_total() && false === wc_get_order( $broken->get_id() ), 'B4: un hijo de $0 que quedó a medias se borra y se crea uno completo ($450): nunca se manda a pagar $0.' );
+store_check( ! is_wp_error( $fixed ) && is_object( $fixed ) && 450.0 === $fixed->get_total() && false === wc_get_order( $broken->get_id() ), 'B4: un hijo de $0 que quedó a medias (hace un minuto) se borra y se crea uno completo ($450): nunca se manda a pagar $0.' );
+// Revisión 2: uno a medias de hace un instante puede ser la otra petición del doble clic trabajando: no se borra.
+$made( 81 );
+$young = wc_create_order( array( 'created_via' => 'digitalisimo-offer' ) );
+$young->update_meta_data( Offers::CHILD_KEY, '81:' . $after['id'] );
+$young->update_meta_data( Offers::CHILD_PARENT, '81' );
+$young->update_meta_data( Offers::CHILD_OFFER, $after['id'] );
+$young->save_meta_data();
+$wait = After::accept( wc_get_order( 81 ), $after['id'] );
+store_check( is_wp_error( $wait ) && 'digitalisimo_store_offer_busy' === $wait->get_error_code() && false !== wc_get_order( $young->get_id() ), 'Revisión 2: un hijo a medias recién creado no se borra: se pide esperar (es la otra petición del doble clic).' );
 // B4: un ID de reembolso no truena (ni se le ofrece nada).
 store_test_order( 79, 'completed', array() );
 $GLOBALS['store_db']['orders'][79]['type'] = 'shop_order_refund';
@@ -177,8 +189,26 @@ $made( 80 );
 After::decline( wc_get_order( 80 ), 'ofnoexiste1' );
 After::decline( wc_get_order( 80 ), $offer['id'] );
 store_check( ! isset( $GLOBALS['store_db']['orders_meta'][80][ Offers::PARENT_DECLINED ] ) && false === get_option( Offers::STATS ), 'B1: «No, gracias» con una oferta que no existe o que no es tras la compra no escribe nada.' );
+// Revisión 2 · 4: un producto que ya no sirve como oferta (pasó a ser de suscripción) deja de ofrecerse.
+$GLOBALS['store_products'][31] = new Store_Test_Meta_Product( 31, '100', array() );
+$o31 = Offers::save( array( 'name' => 'Cambia de tipo', 'type' => 'cart', 'product_id' => 31 ) );
+$GLOBALS['store_products'][31]->type = 'subscription';
+store_check( is_array( $o31 ) && null === Offers::product( $o31 ), 'Revisión 2: un producto que dejó de ser simple ya no se ofrece.' );
+// Revisión 2 · 5: el padre a la papelera o borrado cancela su hijo pendiente.
+foreach ( array( 'woocommerce_trash_order' => 82, 'woocommerce_before_delete_order' => 83 ) as $hook => $pid ) {
+	$made( $pid );
+	$kid = After::accept( wc_get_order( $pid ), $after['id'] );
+	do_action( $hook, $pid, wc_get_order( $pid ) );
+	store_check( is_object( $kid ) && 'cancelled' === $GLOBALS['store_db']['orders'][ $kid->get_id() ]['status'], "Revisión 2: con {$hook}, el hijo pendiente se cancela." );
+}
 // B6: el precio usa get_price() con sus filtros (precios por rol, otra moneda), igual que el carrito.
 class Filtered_Product extends Store_Test_Meta_Product { public function get_price( $context = 'view' ) { return 'view' === $context ? 400 : $this->price; } }
 $GLOBALS['store_products'][12] = new Filtered_Product( 12, '500', array() );
 store_check( 360.0 === Offers::unit_price( $after ), 'B6: el precio de la oferta parte del precio que ve el cliente ($400 con sus filtros, menos 10 %).' );
+// Revisión 2 · 2: en el carrito el renglón parte del precio guardado ('edit'): la tienda le vuelve a aplicar sus filtros al
+// mostrarlo y cobrarlo, y aplicarlos dos veces daría otro precio.
+$GLOBALS['store_products'][13] = new Filtered_Product( 13, '500', array() );
+$c13 = Offers::save( array( 'name' => 'Filtrada', 'type' => 'cart', 'product_id' => 13, 'discount_type' => 'percent', 'discount_value' => 10 ) );
+$line13 = Cart::add_cart_item( array( 'product_id' => 13, 'variation_id' => 0, 'quantity' => 1, 'data' => store_test_fresh( 13 ), Cart::KEY => $c13['id'] ) );
+store_check( 450.0 === (float) $line13['data']->get_price( 'edit' ), 'Revisión 2: en el carrito la oferta parte del precio guardado ($500 − 10 % = $450): los filtros los pone la tienda una sola vez.' );
 store_done( 'Ofertas (revisión crítica)' );

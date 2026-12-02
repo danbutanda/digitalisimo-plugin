@@ -182,6 +182,19 @@ $first = is_array( $saved ) ? reset( $saved ) : array();
 store_check( false === $first['enabled'] && 'percent' === $first['discount_type'] && 10.0 === (float) $first['discount_value'] && 'step:901:0' === $first['source'] && 0 === Modules::live_offers(), 'La oferta traída queda apagada (allá sólo salía en su embudo) y recuerda de dónde vino.' );
 $again = \Digitalisimo\Store\Offers\Import::run();
 store_check( 0 === $again['created'] && 1 === $again['kept'] && 1 === count( get_option( 'digitalisimo_store_offers' ) ), 'Repetir no la duplica.' );
+// Revisión 2 · 6: si alguno de los archivos del original está activo en la red (aquí el Pro), sólo quien administra la red
+// puede hacer el cambio: el aviso no ofrece el botón.
+$GLOBALS['wp']['multisite'] = true;
+update_option( 'active_plugins', array( 'wpfunnels/wpfnl.php' ) );
+$GLOBALS['wp']['site_options']['active_sitewide_plugins'] = array( 'wpfunnels-pro/wpfnl-pro.php' => time() ); Originals::reset();
+$caps = $GLOBALS['wp']['caps'];
+$GLOBALS['wp']['caps'] = array_values( array_diff( $caps, array( 'manage_network_plugins' ) ) );
+Digitalisimo_Notices::$shown = array();
+Originals::notices();
+$shown = Digitalisimo_Notices::$shown['store-sleeping-offers'] ?? '';
+store_check( false !== strpos( $shown, 'quien administra la red' ) && false === strpos( $shown, 'button-primary' ), 'Revisión 2: con el Pro activo en la red, el aviso no ofrece el botón a quien no administra la red.' );
+$GLOBALS['wp']['caps'] = $caps;
+update_option( 'active_plugins', array() ); $GLOBALS['wp']['site_options']['active_sitewide_plugins'] = array(); $GLOBALS['wp']['multisite'] = false; Originals::reset();
 \Digitalisimo\Store\Offers\Offers::save( array( 'enabled' => true ), key( $saved ) );
 $off = Modules::disable( 'offers' );
 store_check( is_wp_error( $off ) && 'digitalisimo_store_module_live' === $off->get_error_code() && 1 === Modules::live_offers() && Modules::is_enabled( 'offers' ), 'Apagar Ofertas con una oferta encendida pide confirmar.' );

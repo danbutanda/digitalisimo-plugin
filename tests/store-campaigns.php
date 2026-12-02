@@ -164,7 +164,7 @@ $GLOBALS['store_db']['termmeta'][ $otono ]['_digitalisimo_campaign_used'] = '0';
 $old = campaign_order( 430, array( 'otono' => 10 ) );
 Campaigns::claim( $old );
 $old->save_meta_data();
-$GLOBALS['store_db']['orders'][430]['created'] = time() - 3 * DAY_IN_SECONDS;
+$GLOBALS['store_db']['orders'][430]['created'] = time() - 4 * DAY_IN_SECONDS;
 $fresh = campaign_order( 431, array( 'otono' => 10 ) );
 Campaigns::claim( $fresh );
 $fresh->save_meta_data();
@@ -179,6 +179,20 @@ store_check( 3 === campaign_used( $otono ), 'Preparación: tres pedidos pendient
 $released = Campaigns::expire_holds();
 store_check( 1 === $released && 2 === campaign_used( $otono ) && ! isset( $GLOBALS['store_db']['orders_meta'][430]['_digitalisimo_campaigns_claimed'] ) && 1 === count( $GLOBALS['store_db']['orders'][430]['notes'] ), 'M1: el pendiente de hace 3 días suelta su uso (con nota); el reciente y la ficha que todavía no vence lo conservan.' );
 store_check( 0 === Campaigns::expire_holds(), 'M1: repetir no suelta nada más.' );
+// Revisión 2 · 3: el plazo de fábrica es de 72 horas, y la ficha de Mercado Pago (OXXO y demás efectivo) vale los días que
+// diga su ajuste (de fábrica 3): mientras no venza, conserva su uso.
+$GLOBALS['store_db']['orders'][431]['created'] = time() - 60 * HOUR_IN_SECONDS;
+$mp = campaign_order( 435, array( 'otono' => 10 ), 'on-hold' );
+$GLOBALS['store_db']['termmeta'][ $otono ]['_digitalisimo_campaign_limit'] = '9';
+Campaigns::claim( $mp );
+$mp->set_payment_method( 'woo-mercado-pago-ticket' );
+$mp->save_meta_data();
+$GLOBALS['store_db']['orders'][435]['created'] = time() - 4 * DAY_IN_SECONDS;
+update_option( 'woocommerce_woo-mercado-pago-ticket_settings', array( 'date_expiration' => '5' ) );
+$GLOBALS['store_db']['termmeta'][ $otono ]['_digitalisimo_campaign_limit'] = '2';
+store_check( 0 === Campaigns::expire_holds() && isset( $GLOBALS['store_db']['orders_meta'][435]['_digitalisimo_campaigns_claimed'] ) && isset( $GLOBALS['store_db']['orders_meta'][431]['_digitalisimo_campaigns_claimed'] ), 'Revisión 2: con 60 horas no se suelta (72 de fábrica), ni la ficha de Mercado Pago de hace 4 días que vale 5.' );
+update_option( 'woocommerce_woo-mercado-pago-ticket_settings', array( 'date_expiration' => '2' ) );
+store_check( 1 === Campaigns::expire_holds() && ! isset( $GLOBALS['store_db']['orders_meta'][435]['_digitalisimo_campaigns_claimed'] ), 'Revisión 2: vencida su ficha (2 días más uno de margen), la de Mercado Pago lo suelta.' );
 update_option( 'digitalisimo_store_campaigns_hold_hours', 1 );
 $GLOBALS['store_db']['orders'][431]['created'] = time() - 2 * HOUR_IN_SECONDS;
 store_check( 1 === Campaigns::expire_holds() && 1 === campaign_used( $otono ), 'M1: las horas son configurables (1 hora).' );
