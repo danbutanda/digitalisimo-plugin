@@ -54,7 +54,7 @@ class Digitalisimo_Integrations_SEO_Resolver { public static function option( $k
  * escrituras y opciones; `last_update`, las columnas de la última escritura.
  */
 final class Fake_Wpdb {
-	public $prefix = 'wp_', $options = 'wp_options', $insert_id = 0, $rows = array(), $auto = 0, $lock = '1', $fail = '', $last_update = array();
+	public $prefix = 'wp_', $options = 'wp_options', $dbname = 'cliente_uno', $insert_id = 0, $rows = array(), $auto = 0, $lock = '1', $fail = '', $last_update = array(), $lock_names = array();
 	const COLUMNS = array( 'id' => 0, 'sources' => '', 'url_to' => '', 'header_code' => 301, 'hits' => 0, 'status' => 'active', 'origin' => 'manual', 'import_key' => '', 'category' => '', 'starts' => null, 'ends' => null, 'created' => '0000-00-00 00:00:00', 'updated' => '0000-00-00 00:00:00', 'last_accessed' => null );
 	public function get_charset_collate() { return ''; }
 	public function esc_like( $s ) { return addcslashes( (string) $s, '_%\\' ); }
@@ -93,7 +93,7 @@ final class Fake_Wpdb {
 	public function get_results( $sql, $o = null ) { return $this->select( $sql ); }
 	public function get_row( $sql, $o = null ) { $r = $this->select( $sql ); return $r ? $r[0] : null; }
 	public function get_var( $sql ) {
-		if ( false !== strpos( $sql, 'GET_LOCK' ) ) { if ( '1' === $this->lock ) $GLOBALS['seq'][] = 'lock'; return $this->lock; }
+		if ( false !== strpos( $sql, 'GET_LOCK' ) ) { if ( preg_match( "/GET_LOCK\\( '([^']*)'/", $sql, $n ) ) $this->lock_names[] = $n[1]; if ( '1' === $this->lock ) $GLOBALS['seq'][] = 'lock'; return $this->lock; }
 		return false !== strpos( $sql, 'COUNT(*)' ) ? count( $this->select( preg_replace( '/LIMIT .*$/', '', $sql ) ) ) : null;
 	}
 	public function get_col( $sql ) {
@@ -356,6 +356,13 @@ check( true === ( $W::create_redirection( array( 'source' => '/k4/', 'target' =>
 $db->lock = '1=1'; // Lo que responde el SQLite de Playground a GET_LOCK.
 check( true === ( $W::create_redirection( array( 'source' => '/k5/', 'target' => '/k5-destino/' ) )['created'] ?? false ), 'El SQLite de Playground («1=1») también.' );
 $db->lock = '1';
+// El nombre del candado es único por base de datos (en un mismo MySQL, muchos sitios comparten el prefijo wp_).
+$db->lock_names = array();
+$W::update_redirection( array( 'id' => $k2, 'target' => '/k2-a/' ) );
+$db->dbname = 'cliente_dos';
+$W::update_redirection( array( 'id' => $k2, 'target' => '/k2-b/' ) );
+$db->dbname = 'cliente_uno';
+check( 2 === count( $db->lock_names ) && $db->lock_names[0] !== $db->lock_names[1] && strlen( $db->lock_names[0] ) <= 64, 'Dos bases con el mismo prefijo no comparten candado: ' . json_encode( $db->lock_names ) );
 
 // 9.2 Respaldos de borrados aparte: 90 días, no se pierden tras muchos cambios; cuántos quedan.
 $keep = $W::create_redirection( array( 'source' => '/conservar/', 'target' => '/conservar-destino/' ) )['id'];
@@ -369,6 +376,10 @@ $old = 'digitalisimo_seo_redirect_undo_delete_red_20250101000000_abcdef01';
 $GLOBALS['opt'][ $old ] = array( 'id' => 'red_20250101000000_abcdef01', 'kind' => 'delete', 'rule' => 1, 'before' => array( 'id' => 1 ), 'reverted' => 0 );
 $W::delete_redirection( array( 'id' => $busy ) );
 check( ! array_key_exists( $old, $GLOBALS['opt'] ), 'Los respaldos de borrados de más de 90 días se descartan.' );
+$GLOBALS['opt'][ $old ] = array( 'id' => 'red_20250101000000_abcdef01', 'kind' => 'delete', 'rule' => 1, 'before' => array( 'id' => 1 ), 'reverted' => 0 );
+$W::create_redirection( array( 'source' => '/poda/', 'target' => '/poda-destino/' ) );
+check( ! array_key_exists( $old, $GLOBALS['opt'] ), 'Y también al crear o cambiar, no sólo al borrar.' );
+check( false !== strpos( $W::definitions()['delete-redirection'][1], 'uno nuevo' ) && false !== strpos( $W::definitions()['revert-redirection'][1], 'al deshacer un borrado no' ), 'Las descripciones no prometen el mismo id ni undo_change_id al deshacer un borrado.' );
 
 // 9.3 dry_run y force como cadenas o números; update y create no se anuncian idempotentes (REST usa POST con JSON).
 $dr = $W::create_redirection( array( 'source' => '/dry/', 'target' => '/dry-a/' ) )['id'];
