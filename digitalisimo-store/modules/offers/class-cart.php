@@ -187,6 +187,8 @@ final class Cart {
 
 	public static function add_cart_item( $item ) {
 		if ( isset( $item[ self::KEY ] ) ) {
+			// La oferta va sin complementos (revisión crítica A2): su precio es el de la oferta, nada más.
+			unset( $item['addons'] );
 			$offer = Offers::get( (string) $item[ self::KEY ] );
 			if ( $offer && isset( $item['data'] ) && is_object( $item['data'] ) ) {
 				$item['data']->set_price( Offers::discounted( self::base_price( $item ), $offer ) );
@@ -199,7 +201,7 @@ final class Cart {
 	private static function base_price( array $item ) {
 		$id      = ! empty( $item['variation_id'] ) ? (int) $item['variation_id'] : ( isset( $item['product_id'] ) ? (int) $item['product_id'] : 0 );
 		$product = $id && function_exists( 'wc_get_product' ) ? wc_get_product( $id ) : null;
-		return $product ? (float) $product->get_price( 'edit' ) : 0.0;
+		return $product ? (float) $product->get_price() : 0.0;
 	}
 
 	/**
@@ -209,6 +211,10 @@ final class Cart {
 	 */
 	public static function before_totals( $cart ) {
 		if ( self::$busy || ! is_object( $cart ) || ! method_exists( $cart, 'get_cart' ) ) {
+			return;
+		}
+		if ( ! empty( $cart->recurring_cart_key ) ) {
+			// Una copia del carrito que arma Suscripciones para calcular renovaciones: no se toca (revisión crítica A5).
 			return;
 		}
 		self::$busy = true;
@@ -226,6 +232,12 @@ final class Cart {
 				continue;
 			}
 			$seen[ $offer['id'] ] = true;
+			if ( ! empty( $item['addons'] ) && method_exists( $cart, 'get_cart_contents' ) && method_exists( $cart, 'set_cart_contents' ) ) {
+				// Complementos colados en el renglón de la oferta (por la sesión u otro plugin): fuera (A2).
+				$contents = $cart->get_cart_contents();
+				unset( $contents[ $key ]['addons'] );
+				$cart->set_cart_contents( $contents );
+			}
 			if ( (int) $item['quantity'] !== (int) $offer['quantity'] ) {
 				$cart->set_quantity( $key, $offer['quantity'], false );
 			}

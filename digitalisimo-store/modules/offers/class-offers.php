@@ -141,8 +141,8 @@ final class Offers {
 		if ( ! $product ) {
 			return self::error( 'Elige el producto que se ofrece (product_id): ese producto no existe.' );
 		}
-		if ( method_exists( $product, 'is_type' ) && ( $product->is_type( 'variable' ) || $product->is_type( 'grouped' ) || $product->is_type( 'external' ) ) ) {
-			return self::error( 'Ofrece un producto simple o una variación concreta (no el producto variable, agrupado o externo).' );
+		if ( ! self::offerable( $product ) ) {
+			return self::error( 'Ofrece un producto simple o una variación concreta de un producto variable (no un producto variable, agrupado, externo, de reserva ni de suscripción).' );
 		}
 		if ( self::required_addons( $product_id ) ) {
 			return self::error( 'Ese producto tiene complementos obligatorios que el cliente debe elegir en su ficha: no sirve como oferta de un clic.' );
@@ -209,6 +209,27 @@ final class Offers {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * ¿Sirve como oferta? Lista blanca (revisión crítica A5): un producto simple o una variación de un producto variable;
+	 * nada que Suscripciones marque como suscripción (también sus variables y variaciones).
+	 */
+	public static function offerable( $product ) {
+		if ( ! is_object( $product ) || ! method_exists( $product, 'is_type' ) ) {
+			return false;
+		}
+		if ( class_exists( 'WC_Subscriptions_Product' ) && method_exists( 'WC_Subscriptions_Product', 'is_subscription' ) && \WC_Subscriptions_Product::is_subscription( $product ) ) {
+			return false;
+		}
+		if ( $product->is_type( 'simple' ) ) {
+			return true;
+		}
+		if ( ! $product->is_type( 'variation' ) ) {
+			return false;
+		}
+		$parent = $product->get_parent_id() && function_exists( 'wc_get_product' ) ? wc_get_product( $product->get_parent_id() ) : null;
+		return is_object( $parent ) && method_exists( $parent, 'is_type' ) && $parent->is_type( 'variable' );
 	}
 
 	private static function error( $message ) {
@@ -331,7 +352,8 @@ final class Offers {
 		if ( ! $product ) {
 			return 0.0;
 		}
-		$base = (float) $product->get_price( 'edit' );
+		// El precio que ve el cliente, con sus filtros (precios por rol, otra moneda…), como el del carrito (revisión B6).
+		$base = (float) $product->get_price();
 		return self::discounted( $base, $offer );
 	}
 
@@ -454,6 +476,34 @@ final class Offers {
 		return $ids ? min( $ids ) : 0;
 	}
 
+	/**
+	 * Los hijos de ofertas de un pedido, leídos de la base (su meta `_digitalisimo_offer_parent`; revisión crítica B4): otra
+	 * petición pudo crear uno con el padre ya cargado aquí.
+	 *
+	 * @param int $parent_id Pedido padre.
+	 * @return array ID del hijo => ID de la oferta
+	 */
+	public static function children( $parent_id ) {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! (int) $parent_id ) {
+			return array();
+		}
+		$value = (string) (int) $parent_id;
+		if ( self::hpos() ) {
+			$ids = $wpdb->get_col( $wpdb->prepare( "SELECT m.order_id FROM {$wpdb->prefix}wc_orders_meta m INNER JOIN {$wpdb->prefix}wc_orders o ON o.id = m.order_id WHERE m.meta_key = %s AND BINARY m.meta_value = %s AND o.type = 'shop_order' AND o.status <> 'trash' LIMIT 50", self::CHILD_PARENT, $value ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		} else {
+			$ids = $wpdb->get_col( $wpdb->prepare( "SELECT m.post_id FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = %s AND BINARY m.meta_value = %s AND p.post_type = 'shop_order' AND p.post_status <> 'trash' LIMIT 50", self::CHILD_PARENT, $value ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		}
+		$out = array();
+		foreach ( array_unique( array_map( 'intval', (array) $ids ) ) as $id ) {
+			$child = function_exists( 'wc_get_order' ) ? wc_get_order( $id ) : null;
+			if ( $child ) {
+				$out[ $id ] = (string) $child->get_meta( self::CHILD_OFFER );
+			}
+		}
+		return $out;
+	}
+
 	/** Suma uno a «no, gracias» de una oferta (para el informe). */
 	public static function count_declined( $offer_id ) {
 		$stats = get_option( self::STATS, array() );
@@ -466,7 +516,7 @@ final class Offers {
 	public static function public_view( array $offer, $product = null ) {
 		$product = is_object( $product ) ? $product : self::product( $offer );
 		$unit    = $product ? self::unit_price( $offer, $product ) : 0.0;
-		$regular = $product ? (float) $product->get_price( 'edit' ) : 0.0;
+		$regular = $product ? (float) $product->get_price() : 0.0;
 		return array(
 			'id'          => $offer['id'],
 			'type'        => $offer['type'],

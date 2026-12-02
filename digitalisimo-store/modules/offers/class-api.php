@@ -71,7 +71,7 @@ final class Api {
 			}
 			$quantity = is_array( $row ) && isset( $row['quantity'] ) ? max( 1, (int) $row['quantity'] ) : 1;
 			$parent   = method_exists( $product, 'get_parent_id' ) && $product->get_parent_id() ? (int) $product->get_parent_id() : $id;
-			$lines[]  = array( 'product' => $parent, 'variation' => $parent !== $id ? $id : 0, 'categories' => Offers::categories( $parent ), 'total' => (float) $product->get_price( 'edit' ) * $quantity );
+			$lines[]  = array( 'product' => $parent, 'variation' => $parent !== $id ? $id : 0, 'categories' => Offers::categories( $parent ), 'total' => (float) $product->get_price() * $quantity );
 		}
 		if ( isset( $cart['total'] ) && is_numeric( $cart['total'] ) && $lines ) {
 			// Un total dado manda sobre la suma de los precios (por ejemplo, con descuentos).
