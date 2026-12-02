@@ -36,6 +36,8 @@ final class After {
 	const WINDOW = DAY_IN_SECONDS;
 	/** Gracia de la tienda para ver el pedido de un invitado sin verificar su correo (la misma de WooCommerce). */
 	const GUEST_GRACE = 600;
+	/** Un hijo a medias se repara sólo pasados estos segundos (antes puede ser la otra petición del doble clic). */
+	const REPAIR_AFTER = 15;
 
 	/** @var bool */
 	private static $initialized = false;
@@ -53,6 +55,9 @@ final class After {
 		add_action( 'woocommerce_order_status_cancelled', array( __CLASS__, 'parent_gone' ), 20, 1 );
 		add_action( 'woocommerce_order_status_failed', array( __CLASS__, 'parent_gone' ), 20, 1 );
 		add_action( 'woocommerce_order_status_refunded', array( __CLASS__, 'parent_gone' ), 20, 1 );
+		// El padre a la papelera o borrado (revisión 2): su hijo pendiente de pago también se cancela.
+		add_action( 'woocommerce_trash_order', array( __CLASS__, 'parent_gone' ), 20, 1 );
+		add_action( 'woocommerce_before_delete_order', array( __CLASS__, 'parent_gone' ), 20, 1 );
 		if ( function_exists( 'add_shortcode' ) ) {
 			add_shortcode( self::SHORTCODE, array( __CLASS__, 'shortcode' ) );
 		}
@@ -120,10 +125,11 @@ final class After {
 	 * La oferta tras la compra que le toca a este pedido, o null: la primera encendida que aplica a sus productos, que no
 	 * se aceptó ni se rechazó ya y cuyo producto se puede comprar hoy.
 	 *
-	 * @param \WC_Order $order Pedido padre.
+	 * @param \WC_Order $order  Pedido padre.
+	 * @param string    $ignore Oferta cuyo hijo (a medias) no cuenta como aceptado: el que se va a reparar.
 	 * @return array|null
 	 */
-	public static function offer_for( $order ) {
+	public static function offer_for( $order, $ignore = '' ) {
 		if ( ! self::is_order( $order ) || self::is_child( $order ) || in_array( $order->get_status(), self::NO_OFFER_STATUSES, true ) ) {
 			return null;
 		}
@@ -138,7 +144,7 @@ final class After {
 		$declined = $order->get_meta( Offers::PARENT_DECLINED );
 		$lines    = Offers::order_lines( $order );
 		foreach ( Offers::active( 'after' ) as $offer ) {
-			if ( in_array( $offer['id'], $children, true ) || ( is_array( $declined ) && in_array( $offer['id'], $declined, true ) ) ) {
+			if ( ( $offer['id'] !== $ignore && in_array( $offer['id'], $children, true ) ) || ( is_array( $declined ) && in_array( $offer['id'], $declined, true ) ) ) {
 				continue;
 			}
 			// Sólo pedidos hechos después de crear la oferta (B2).
@@ -224,7 +230,9 @@ final class After {
 		if ( $existing && self::usable( $existing ) ) {
 			return wc_get_order( $existing );
 		}
-		$offer = self::offer_for( $parent );
+		// Con un hijo a medias de esta misma oferta, la oferta sigue en pie: se va al candado a esperar o a repararlo
+		// (revisión 2: antes el hijo roto la daba por aceptada y respondía «ya no está disponible» para siempre).
+		$offer = self::offer_for( $parent, $existing ? $offer_id : '' );
 		if ( ! $offer || $offer['id'] !== $offer_id ) {
 			return new \WP_Error( 'digitalisimo_store_offer_gone', __( 'Esta oferta ya no está disponible.', 'digitalisimo-store' ), array( 'status' => 409 ) );
 		}
@@ -247,9 +255,15 @@ final class After {
 				return wc_get_order( $existing );
 			}
 			if ( $existing ) {
-				// Una petición cortada dejó el hijo a medias (sin renglón, en $0): se borra y se crea completo (B4). Nunca se
+				// Una petición cortada dejó el hijo a medias (sin renglón, en $0): pasados unos segundos se borra y se crea
+				// completo (B4); recién creado puede ser la otra petición del doble clic, así que se pide esperar. Nunca se
 				// manda a pagar un pedido de $0, que se completaría sin cobrar.
 				$broken = wc_get_order( $existing );
+				$date   = $broken && method_exists( $broken, 'get_date_created' ) ? $broken->get_date_created() : null;
+				$age    = is_object( $date ) ? time() - (int) $date->getTimestamp() : self::REPAIR_AFTER;
+				if ( $age < self::REPAIR_AFTER ) {
+					return new \WP_Error( 'digitalisimo_store_offer_busy', __( 'Tu pedido de la oferta se está creando: espera unos segundos y vuelve a intentarlo.', 'digitalisimo-store' ), array( 'status' => 409 ) );
+				}
 				if ( $broken ) {
 					$broken->delete( true );
 				}
