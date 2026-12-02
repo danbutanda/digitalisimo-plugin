@@ -311,20 +311,24 @@ final class Digitalisimo_AI_Site_Layout {
 			return;
 		}
 		if ( ! empty( $node['gradient'] ) ) {
-			list( $a, $b ) = $node['gradient'];
-			$pal           = (array) $this->style['palette'];
-			// Elementor no pinta un degradado con colores globales (la captura lo mostró en blanco): van los colores
-			// reales de la paleta; sin paleta, el primero como fondo liso global.
+			// Robusto: debajo, el fondo oscuro LISO de la paleta (global; siempre se pinta y deja leer el texto claro);
+			// encima, el degradado como velo, con su tipo y sus paradas explícitos (sin «gradient_type», Elementor no
+			// escribe la regla del degradado: en Chrome la banda salía transparente, texto blanco sobre blanco).
+			list( $a, $b )                        = $node['gradient'];
+			$s['background_background']           = 'classic';
+			$s['background_color']                = '';
+			$s['__globals__']['background_color'] = 'globals/colors?id=' . Digitalisimo_AI_Site_Design::color_id( $a );
+			$pal = (array) $this->style['palette'];
 			if ( ! empty( $pal[ $a ] ) && ! empty( $pal[ $b ] ) ) {
-				$s['background_background'] = 'gradient';
-				$s['background_color']      = $pal[ $a ];
-				$s['background_color_b']    = $pal[ $b ];
-			} else {
-				$s['background_background']           = 'classic';
-				$s['background_color']                = '';
-				$s['__globals__']['background_color'] = 'globals/colors?id=' . Digitalisimo_AI_Site_Design::color_id( $a );
+				$s['background_overlay_background']     = 'gradient';
+				$s['background_overlay_gradient_type']  = 'linear';
+				$s['background_overlay_color']          = $pal[ $a ];
+				$s['background_overlay_color_stop']     = array( 'unit' => '%', 'size' => 0, 'sizes' => array() );
+				$s['background_overlay_color_b']        = $pal[ $b ];
+				$s['background_overlay_color_b_stop']   = array( 'unit' => '%', 'size' => 100, 'sizes' => array() );
+				$s['background_overlay_gradient_angle'] = array( 'unit' => 'deg', 'size' => (int) ( $node['angle'] ?? 135 ), 'sizes' => array() );
+				$s['background_overlay_opacity']        = array( 'unit' => 'px', 'size' => 1, 'sizes' => array() );
 			}
-			$s['background_gradient_angle'] = array( 'unit' => 'deg', 'size' => (int) ( $node['angle'] ?? 135 ), 'sizes' => array() );
 			return;
 		}
 		$bg = (string) ( $node['bg'] ?? '' );
