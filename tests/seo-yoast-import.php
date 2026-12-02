@@ -268,6 +268,9 @@ class Digitalisimo_Integrations_Redirections {
 	public static function origin_taken( array $source ) { return 'ocupada' === $source['pattern']; }
 	public static function relative( $uri, $home_path = '/' ) { return array( trim( (string) parse_url( $uri, PHP_URL_PATH ), '/' ), '' ); }
 	public static function save( array $data, $id = 0, $refresh = true ) { if ( '' === $data['url_to'] && ! in_array( $data['header_code'], array( 410, 451 ), true ) ) return new WP_Error(); $GLOBALS['saved'][ $data['import_key'] ] = $data; return 1; }
+	/** Fase 2b: reglas que DIGITALÍSIMO SEO sirve (por clave de importación). */
+	public static $serving = array();
+	public static function serves( $import_key, array $source ) { return ! empty( self::$serving[ $import_key ] ); }
 }
 final class Fake_Wpdb {
 	public $postmeta = 'wp_postmeta';
@@ -352,5 +355,39 @@ check( ! isset( $GLOBALS['pm'][11][ $y::DONE_META ] ), 'Sin marca cuando hubo da
 $GLOBALS['pm'][13] = array( '_yoast_wpseo_meta-robots-noindex' => '1', '_seopress_titles_title' => 'SP' );
 $y::import_post( 13, $ctx );
 check( ! isset( $GLOBALS['pm'][13]['digitalisimo_seo_noindex'] ) && ! isset( $GLOBALS['pm'][13][ $y::DONE_META ] ), 'Con datos de SEOPress y Yoast desactivado, el noindex de Yoast no se importa.' );
+
+// Fase 2b (DIGITALÍSIMO Migración retira Yoast): lo que dejaría de publicarse igual al retirarlo, con los valores
+// efectivos de DIGITALÍSIMO SEO (sitio → red → defecto). Vacío = se puede retirar sin cambiar nada para Google.
+$yo   = array( 'titles' => array( 'stripcategorybase' => true ), 'main' => array( 'googleverify' => 'g-1', 'msverify' => '<meta name="msvalidate.01" content="b-1" />', 'ahrefsverify' => 'a-1' ), 'social' => array( 'pinterestverify' => 'p-1' ) );
+$ours = array( 'seo_verify_google' => 'g-1', 'seo_verify_bing' => 'b-1', 'seo_verify_pinterest' => 'p-1', 'seo_strip_category_base' => 1, 'seo_redirect_enabled' => 1 );
+$ok   = array( 'served' => true, 'missing' => array() );
+check( array() === $y::retire_gaps_from( $yo, $ours, $ok ), 'Con todo importado igual, retirar Yoast no cambia nada (Ahrefs no bloquea: va al informe): ' . json_encode( $y::retire_gaps_from( $yo, $ours, $ok ), JSON_UNESCAPED_UNICODE ) );
+$gaps = $y::retire_gaps_from( $yo, array( 'seo_verify_google' => 'otro' ) + $ours, $ok );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'Google' ) && false === strpos( $gaps[0], 'Bing' ), 'Un código de verificación distinto (editado o heredado de la red) no deja retirar Yoast: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+$gaps = $y::retire_gaps_from( $yo, array( 'seo_strip_category_base' => 0 ) + $ours, $ok );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'base de las categorías' ), 'Si DIGITALÍSIMO SEO no quita la base de las categorías como Yoast, sus URL cambiarían: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+$gaps = $y::retire_gaps_from( array( 'titles' => array() ) + $yo, $ours, $ok );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'base de las categorías' ), 'Y al revés: si la red le hace quitar la base que Yoast dejaba, también: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+$gaps = $y::retire_gaps_from( $yo, $ours, array( 'served' => true, 'missing' => array( 'vieja', '^blog/(.*)' ) ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], '2 redirecciones' ) && false !== strpos( $gaps[0], 'vieja' ), 'Las redirecciones de Premium que no quedaron activas no dejan retirarlo: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+$gaps = $y::retire_gaps_from( $yo, array( 'seo_redirect_enabled' => 0 ) + $ours, $ok );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'apagad' ), 'Con las redirecciones de DIGITALÍSIMO SEO apagadas, las de Premium dejarían de funcionar: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+check( array() === $y::retire_gaps_from( $yo, array( 'seo_redirect_enabled' => 0 ) + $ours, array( 'served' => false, 'missing' => array() ) ), 'Sin Premium sirviendo redirecciones, el módulo apagado no importa.' );
+
+// La misma pregunta contra el sitio: Yoast inactivo no publica nada; con Premium activo cuenta cada redirección.
+// (PHP declara la clase al cargar el archivo: antes de esta línea contesta los valores por defecto.)
+class Digitalisimo_Integrations_SEO_Resolver { public static function option( $key, $fallback = null ) { $ours = $GLOBALS['ours'] ?? array(); return array_key_exists( $key, $ours ) ? $ours[ $key ] : $fallback; } }
+Digitalisimo_Integrations_Redirections::$serving = array();
+$GLOBALS['ours'] = $ours;
+$GLOBALS['opt']  = array( 'wpseo_titles' => $yo['titles'], 'wpseo' => $yo['main'], 'wpseo_social' => $yo['social'], 'permalink_structure' => '/%postname%/', 'wpseo-premium-redirects-base' => array( array( 'origin' => 'vieja', 'url' => 'nueva', 'type' => 301, 'format' => 'plain' ), array( 'origin' => 'mala', 'url' => '', 'type' => 301, 'format' => 'plain' ) ) );
+check( array() === $y::retire_gaps(), 'Con Yoast inactivo no hay nada que cambie al retirarlo.' );
+$GLOBALS['opt']['active_plugins'] = array( 'wordpress-seo/wp-seo.php', 'wordpress-seo-premium/wp-seo-premium.php' );
+$gaps = $y::retire_gaps();
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], '1 redirecci' ) && false !== strpos( $gaps[0], 'vieja' ), 'Con Premium activo, una redirección suya que DIGITALÍSIMO SEO no sirve no deja retirarlo (la inválida, que Premium tampoco servía, no cuenta): ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+Digitalisimo_Integrations_Redirections::$serving[ 'yoast:' . md5( 'plain|vieja' ) ] = true;
+check( array() === $y::retire_gaps(), 'Ya activa en DIGITALÍSIMO SEO, se puede retirar: ' . json_encode( $y::retire_gaps(), JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['opt']['active_plugins'] = array( 'wordpress-seo/wp-seo.php' );
+Digitalisimo_Integrations_Redirections::$serving = array();
+check( array() === $y::retire_gaps(), 'Sin Premium activo sus redirecciones no se servían: no cuentan.' );
 
 echo "Importador de Yoast SEO: plantillas, contenidos, términos, ajustes, redirecciones y fases correctos.\n";

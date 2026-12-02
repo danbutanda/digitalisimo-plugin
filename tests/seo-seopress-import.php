@@ -211,6 +211,9 @@ class Digitalisimo_Integrations_Redirections {
 	public static function origin_taken( array $source ) { return 'ocupada' === $source['pattern']; }
 	public static function relative( $uri, $home_path = '/' ) { return array( trim( (string) parse_url( $uri, PHP_URL_PATH ), '/' ), '' ); }
 	public static function save( array $data, $id = 0, $refresh = true ) { if ( '' === $data['url_to'] && ! in_array( $data['header_code'], array( 410, 451 ), true ) ) return new WP_Error(); $GLOBALS['saved'][ $data['import_key'] ] = $data; return 1; }
+	/** Fase 2b: reglas que DIGITALÍSIMO SEO sirve (por clave de importación). */
+	public static $serving = array();
+	public static function serves( $import_key, array $source ) { return ! empty( self::$serving[ $import_key ] ); }
 }
 final class Fake_Wpdb {
 	public $postmeta = 'wp_postmeta', $posts = 'wp_posts', $termmeta = 'wp_termmeta', $options = 'wp_options';
@@ -344,5 +347,57 @@ $GLOBALS['titles'][62] = 'con-parametros'; $GLOBALS['types'][62] = 'seopress_404
 $job = array( 'cursor' => 61, 'done' => array(), 'notes' => array() );
 $sp::phase_redirections( $job );
 check( isset( $job['notes']['redirect_params'] ), 'La fase lee _seopress_redirections_param y lo informa: ' . json_encode( $job ) );
+
+/* ---------------------------------------------------------------------- */
+/* Fase 2b: DIGITALÍSIMO Migración retira SEOPress sólo si nada cambia.     */
+/* ---------------------------------------------------------------------- */
+
+// La base de las categorías de productos de SEOPress también se importa (como la de Rank Math).
+$woo = $sp::map_options( array( 'advanced' => array( 'seopress_advanced_advanced_product_cat_url' => '1' ) ), array(), $defaults + array( 'seo_strip_product_cat_base' => 0 ), array( 'active' => true ) );
+check( 1 === ( $woo['set']['seo_strip_product_cat_base'] ?? null ) && 0 === ( $woo['set']['seo_strip_category_base'] ?? null ), 'Quitar /product-category/ pasa a DIGITALÍSIMO SEO: ' . json_encode( $woo ) );
+
+$so2  = array( 'advanced' => array( 'seopress_advanced_advanced_google' => 'g-1', 'seopress_advanced_advanced_pinterest' => 'p-1', 'seopress_advanced_advanced_seznam' => 's-1', 'seopress_advanced_advanced_category_url' => '1', 'seopress_advanced_advanced_product_cat_url' => '1' ) );
+$ours = array( 'seo_verify_google' => 'g-1', 'seo_verify_pinterest' => 'p-1', 'seo_strip_category_base' => 1, 'seo_strip_product_cat_base' => 1, 'seo_redirect_enabled' => 1 );
+$ok   = array( 'served' => 3, 'missing' => array() );
+check( array() === $sp::retire_gaps_from( $so2, $ours, $ok, array( 'woo' => true ) ), 'Con todo importado igual, retirar SEOPress no cambia nada (Seznam no bloquea: va al informe).' );
+$gaps = $sp::retire_gaps_from( $so2, array( 'seo_verify_pinterest' => '' ) + $ours, $ok, array( 'woo' => true ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'Pinterest' ), 'Un código de verificación que no quedó igual no deja retirarlo: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+$gaps = $sp::retire_gaps_from( $so2, array( 'seo_strip_category_base' => 0 ) + $ours, $ok, array( 'woo' => true ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'base de las categorías' ), 'La base de las categorías distinta cambiaría URL: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+$gaps = $sp::retire_gaps_from( $so2, array( 'seo_strip_product_cat_base' => 0 ) + $ours, $ok, array( 'woo' => true ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'productos' ), 'La base de las categorías de productos distinta cambiaría URL: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+check( array() === $sp::retire_gaps_from( $so2, array( 'seo_strip_product_cat_base' => 0 ) + $ours, $ok, array( 'woo' => false ) ), 'Sin WooCommerce, la base de productos no publica nada.' );
+$gaps = $sp::retire_gaps_from( $so2, $ours, array( 'served' => 3, 'missing' => array( 'vieja/', 'entrada-5' ) ), array( 'woo' => true ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], '2 redirecciones' ) && false !== strpos( $gaps[0], 'entrada-5' ), 'Las redirecciones que SEOPress servía y no quedaron activas no dejan retirarlo: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+$gaps = $sp::retire_gaps_from( $so2, array( 'seo_redirect_enabled' => 0 ) + $ours, $ok, array( 'woo' => true ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'apagad' ), 'Con las redirecciones de DIGITALÍSIMO SEO apagadas, las de SEOPress dejarían de funcionar.' );
+
+// Contra el sitio: lo que SEOPress servía (lista de PRO con su módulo y las propias de cada contenido) frente a lo activo.
+// (PHP declara la clase al cargar el archivo: antes de esta línea contesta los valores por defecto.)
+class Digitalisimo_Integrations_SEO_Resolver { public static function option( $key, $fallback = null ) { $ours = $GLOBALS['ours'] ?? array(); return array_key_exists( $key, $ours ) ? $ours[ $key ] : $fallback; } }
+Digitalisimo_Integrations_Redirections::$serving = array();
+$GLOBALS['ours'] = array( 'seo_strip_category_base' => 0, 'seo_redirect_enabled' => 1 );
+$GLOBALS['opt']  = array( 'seopress_toggle' => array( 'toggle-404' => '1' ), 'permalink_structure' => '/%postname%/', 'active_plugins' => array() );
+$GLOBALS['pm']    = array(
+	5  => array( '_seopress_redirections_enabled' => 'yes', '_seopress_redirections_type' => '301', '_seopress_redirections_value' => '/destino/' ),
+	6  => array( '_seopress_redirections_enabled' => 'yes', '_seopress_redirections_type' => '301', '_seopress_redirections_value' => '/solo-sesion/', '_seopress_redirections_logged_status' => 'only_logged_in' ),
+	7  => array( '_seopress_redirections_value' => '/apagada/' ),
+	50 => array( '_seopress_redirections_type' => '301', '_seopress_redirections_value' => 'https://sitio.test/nueva/', '_seopress_redirections_enabled' => 'yes', '_seopress_redirections_logged_status' => 'both' ),
+	53 => array( '_seopress_redirections_type' => '301', '_seopress_redirections_value' => 'https://sitio.test/z/', '_seopress_redirections_logged_status' => 'both' ),
+);
+$GLOBALS['types']  = array( 5 => 'post', 6 => 'post', 7 => 'post', 50 => 'seopress_404', 53 => 'seopress_404' );
+$GLOBALS['titles'] = array( 50 => 'vieja/', 53 => 'apagada' );
+$GLOBALS['tm']     = array();
+$GLOBALS['status'] = array();
+check( array() === $sp::retire_gaps(), 'Con SEOPress inactivo no hay nada que cambie al retirarlo.' );
+$GLOBALS['opt']['active_plugins'] = array( 'wp-seopress/seopress.php', 'wp-seopress-pro/seopress-pro.php' );
+$gaps = $sp::retire_gaps();
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], '2 redirecciones' ) && false !== strpos( $gaps[0], 'vieja/' ) && false !== strpos( $gaps[0], 'entrada-5' ) && false === strpos( $gaps[0], 'apagada' ) && false === strpos( $gaps[0], 'entrada-6' ), 'Cuentan la regla de la lista que PRO servía y la propia del contenido; no la desactivada ni la de sólo usuarios conectados: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+Digitalisimo_Integrations_Redirections::$serving[ 'seopress:' . md5( 'plain|vieja/' ) ] = true;
+Digitalisimo_Integrations_Redirections::$serving['seopress-post:5'] = true;
+check( array() === $sp::retire_gaps(), 'Ya activas en DIGITALÍSIMO SEO, se puede retirar: ' . json_encode( $sp::retire_gaps(), JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['opt']['seopress_toggle'] = array( 'toggle-404' => '0' );
+Digitalisimo_Integrations_Redirections::$serving = array( 'seopress-post:5' => true );
+check( array() === $sp::retire_gaps(), 'Con el módulo de redirecciones de PRO apagado, su lista no se servía: no cuenta.' );
 
 echo "Importador de SEOPress: plantillas, contenidos, términos, ajustes, redirecciones y fases correctos.\n";
