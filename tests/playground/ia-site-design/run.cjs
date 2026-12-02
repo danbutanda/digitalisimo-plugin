@@ -68,6 +68,46 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const logo = h ? [...h.querySelectorAll('img')].find((i) => { const r = i.getBoundingClientRect(); return r.width > 20 && r.height > 10 && getComputedStyle(i).visibility !== 'hidden'; }) : null;
       return { header: h ? Number(h.getAttribute('data-elementor-id')) : 0, footer: f ? Number(f.getAttribute('data-elementor-id')) : 0, kit: Number(kit), logo: !!logo, overflow: document.documentElement.scrollWidth > window.innerWidth + 2, text: document.body.innerText.slice(0, 300) };
     });
+    // Contraste real en Chrome (WCAG AA): cada texto contra el fondo que de verdad tiene detrás (color o degradado;
+    // sobre una foto se omite: lleva velo). 4,5:1 texto normal; 3:1 texto grande (24 px o 18,7 px en negrita).
+    const contrast = (page) => page.evaluate(() => {
+      const parse = (c) => { const m = String(c).match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(/[ ,\/]+/).filter(Boolean).map(parseFloat); return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }; };
+      const lum = ({ r, g, b }) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+      const ratio = (a, b) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+      const bgOf = (el) => {
+        for (let e = el; e; e = e.parentElement) {
+          const cs = getComputedStyle(e);
+          if (cs.backgroundImage && 'none' !== cs.backgroundImage) {
+            if (/url\(/.test(cs.backgroundImage)) return { image: true };
+            const cols = [...cs.backgroundImage.matchAll(/rgba?\([^)]+\)/g)].map((m) => parse(m[0])).filter(Boolean);
+            if (cols.length) return { colors: cols, how: 'degradado' };
+          }
+          const c = parse(cs.backgroundColor);
+          if (c && c.a > 0.5) return { colors: [c], how: 'color' };
+        }
+        return { colors: [{ r: 255, g: 255, b: 255 }], how: 'blanco' };
+      };
+      const sel = '[data-elementor-type] .elementor-heading-title, [data-elementor-type] .elementor-widget-text-editor p, [data-elementor-type] .elementor-icon-box-title, [data-elementor-type] .elementor-icon-box-description, [data-elementor-type] .elementor-icon-list-text, [data-elementor-type] .elementor-button-text, [data-elementor-type] .elementor-counter-number-wrapper, [data-elementor-type] .elementor-counter-title, [data-elementor-type] .elementor-testimonial-content, [data-elementor-type] .elementor-price-list-title';
+      const bad = [];
+      let n = 0;
+      for (const el of document.querySelectorAll(sel)) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2 || !el.innerText.trim()) continue;
+        const cs = getComputedStyle(el);
+        const fg = parse(cs.color);
+        const bg = bgOf(el);
+        if (!fg || bg.image) continue;
+        n++;
+        const min = Math.min(...bg.colors.map((c) => ratio(fg, c)));
+        const big = parseFloat(cs.fontSize) >= 24 || (parseFloat(cs.fontSize) >= 18.66 && parseInt(cs.fontWeight, 10) >= 700);
+        if (min < (big ? 3 : 4.5)) {
+          const sec = el.closest('[class*="dsw-"]');
+          bad.push(`${sec ? (sec.className.match(/dsw-[a-z_-]+( dsw-v-[a-z_]+)?/) || [''])[0] : '?'} «${el.innerText.trim().slice(0, 30)}» ${cs.color} sobre ${bg.how} ${bg.colors.map((c) => `rgb(${c.r},${c.g},${c.b})`).join('→')} = ${min.toFixed(2)}:1`);
+        }
+      }
+      const backs = [...document.querySelectorAll('[class*="dsw-"]')].filter((e) => /\bdsw-[a-z_]+\b/.test(e.className) && e.classList.contains('e-con')).map((e) => { const cs = getComputedStyle(e); return `${(e.className.match(/dsw-[a-z_-]+( dsw-v-[a-z_]+)?/) || [''])[0]}: ${cs.backgroundImage !== 'none' ? cs.backgroundImage.slice(0, 90) : cs.backgroundColor}`; });
+      return { n, bad, backs };
+    });
     const visit = async (page, url, name, width) => {
       await page.setViewport({ width, height: width < 600 ? 844 : 900, isMobile: width < 600 });
       await page.goto(url, { waitUntil: 'load' });
@@ -101,6 +141,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const prev = {};
       for (const [key, p] of Object.entries(st.pages)) {
         prev[key] = await visit(pa, p.preview, `${biz}-1-vista-${key}`, 1280);
+        const cx = await contrast(pa);
+        if ('inicio' === key) log(`fondos de la portada: ${cx.backs.join(' | ')}`);
+        check(`C1-${biz}-${key}`, cx.n > 5 && 0 === cx.bad.length, `«${key}» de ${biz}: todo texto se lee sobre su fondo real (WCAG AA, ${cx.n} textos)`, cx.bad.slice(0, 6).join(' || '));
       }
       const mob = await visit(pa, st.pages.inicio.preview, `${biz}-1-vista-inicio-movil`, 390);
       log(`vista previa: encabezado ${prev.inicio.header} · pie ${prev.inicio.footer} · kit ${prev.inicio.kit}`);
