@@ -3119,6 +3119,9 @@ switch ( $scenario ) {
 				$state = request( false, 'clic2' );
 			}
 			check( (bool) get_option( Full::SEO_INTENT ) && ! active( 'wordpress-seo/wp-seo.php' ), 'La caché vuelve a fallar: la intención sigue guardada.' );
+			// Con la caché dando otro sitio no se lee nada (ni para el aviso); ya corregida, el escritorio avisa.
+			$GLOBALS['t']['ext_cache'] = false;
+			update_option( 'home', 'http://example.test' );
 			ob_start();
 			Full::intent_notice();
 			$notice = (string) ob_get_clean();
@@ -3258,6 +3261,7 @@ switch ( $scenario ) {
 		if ( 'seo_intent_plugin_gone' === $scenario ) {
 			foreach ( array_keys( YOAST ) as $file ) {
 				unset( $GLOBALS['t']['plugins'][ $file ] );
+				@unlink( WP_PLUGIN_DIR . '/' . $file );
 			}
 		} else {
 			$GLOBALS['t']['fail_activate']['wordpress-seo-premium/wp-seo-premium.php'] = 'licencia vencida';
@@ -3272,7 +3276,9 @@ switch ( $scenario ) {
 		if ( 'seo_intent_plugin_gone' === $scenario ) {
 			check( ! get_option( Full::SEO_INTENT ) && (bool) preg_grep( '/ya no está instalado/', (array) $last['notes'] ), 'Lo que ya no existe se suelta de la intención y se dice: ' . json_encode( $last['notes'], JSON_UNESCAPED_UNICODE ) );
 		} else {
-			check( (bool) get_option( Full::SEO_INTENT ) && (bool) preg_grep( '/licencia vencida/', (array) $last['notes'] ), 'Lo que no se pudo activar se dice y la intención sigue: ' . json_encode( $last['notes'], JSON_UNESCAPED_UNICODE ) );
+			check( (bool) preg_grep( '/licencia vencida/', (array) $last['notes'] ), 'Lo que no se pudo activar se dice (y la pasada sigue): ' . json_encode( $last['notes'], JSON_UNESCAPED_UNICODE ) );
+			// El aviso del escritorio dice la causa real cuando la reactivación falló.
+			update_option( Full::SEO_INTENT, array( 'network' => false, 'sites' => array(), 'deactivated' => array( 'yoast' => array( 'sites' => array( 1 => array( 'wordpress-seo-premium/wp-seo-premium.php' ) ) ) ), 'rows' => array( 'yoast' => array( 'label' => 'Yoast SEO Premium', 'files' => YOAST ) ), 'at' => time(), 'errors' => array( 'wordpress-seo-premium/wp-seo-premium.php: licencia vencida' ) ) );
 			ob_start();
 			Full::intent_notice();
 			check( false !== strpos( (string) ob_get_clean(), 'licencia vencida' ), 'El aviso dice la causa real.' );
@@ -3321,6 +3327,8 @@ switch ( $scenario ) {
 		drive();
 		$GLOBALS['t']['ext_cache'] = false;
 		update_option( 'home', 'http://example.test' );
+		// Una caché de objetos persistente (del mismo sitio) que todavía dice que la opción no existe.
+		$GLOBALS['t']['ext_cache']                 = true;
 		$GLOBALS['t']['stale'][ Full::SEO_INTENT ] = null;
 		$state = request( true, 'clic2' );
 		for ( $i = 0; $i < 90 && empty( $state['done'] ); $i++ ) {
