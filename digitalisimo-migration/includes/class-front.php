@@ -186,8 +186,10 @@ final class Front {
 		$robots = strtolower( trim( implode( ', ', array_filter( array( $meta( 'robots' ), $meta( 'googlebot' ), $meta( 'bingbot' ) ) ) ) ) );
 		// Firmas de un plugin SEO en el HTML: si siguen después de retirarlo, la respuesta viene de una caché de antes.
 		$signatures = array();
-		foreach ( array( 'yoast' => '#optimized with the Yoast SEO|yoast-schema-graph#i', 'seopress' => '#seopress#i', 'rankmath' => '#Search Engine Optimization by Rank Math|rank-math-schema#i' ) as $plugin => $pattern ) {
-			if ( preg_match( $pattern, $head ) ) { // Sólo el <head>: una entrada que habla de «SEOPress» no es su firma.
+		// Sólo lo suyo: su comentario, su schema o sus archivos (no el nombre de un bloque compatible que registra DIGITALÍSIMO
+		// SEO y sale en los estilos globales, ni una entrada que hable de ellos).
+		foreach ( array( 'yoast' => '#optimized with the Yoast SEO|class=["\']yoast-schema-graph|/plugins/wordpress-seo(-premium)?/#i', 'seopress' => '#/plugins/wp-seopress(-pro)?/|\bid=["\']seopress-#i', 'rankmath' => '#Search Engine Optimization by Rank Math|class=["\']rank-math-schema|/plugins/seo-by-rank-math(-pro)?/#i' ) as $plugin => $pattern ) {
+			if ( preg_match( $pattern, (string) $body ) ) {
 				$signatures[] = $plugin;
 			}
 		}
