@@ -610,6 +610,27 @@ class Digitalisimo_Integrations_Redirections {
 
 	/** Columnas que cambian update-redirection y su deshacer (las visitas y la última visita siguen su curso). */
 	const EDITABLE = array( 'sources', 'url_to', 'header_code', 'status', 'category', 'starts', 'ends' );
+	/** Segundos que una ability espera el candado de escritura de redirecciones. */
+	const LOCK_WAIT = 10;
+
+	/**
+	 * Corre $fn con el candado de escritura de redirecciones (GET_LOCK de MySQL o MariaDB, por sitio): dos abilities a la
+	 * vez nunca se pisan el respaldo, la regla ni el índice. Ocupado más de LOCK_WAIT segundos: error y nada escrito. Una
+	 * base sin candados (SQLite de Playground; GET_LOCK devuelve null) corre sin él.
+	 *
+	 * @return mixed Lo que devuelve $fn, o WP_Error si el candado está ocupado.
+	 */
+	public static function locked( callable $fn ) {
+		global $wpdb;
+		$name = substr( $wpdb->prefix . 'digitalisimo_redirections', 0, 64 );
+		$got  = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, %d )', $name, self::LOCK_WAIT ) );
+		if ( null !== $got && '1' !== (string) $got ) return new WP_Error( 'digitalisimo_seo_redirect_busy', 'Otra escritura de redirecciones está en curso: vuelve a intentarlo en unos segundos. No se cambió nada.', array( 'status' => 409 ) );
+		try {
+			return $fn();
+		} finally {
+			if ( '1' === (string) $got ) $wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $name ) );
+		}
+	}
 
 	/** Fila tal cual está en la tabla (sources en JSON), para guardarla y restaurarla exacta; null si no existe. */
 	public static function raw( $id ) {
@@ -751,8 +772,11 @@ class Digitalisimo_Integrations_Redirections {
 	 * @return array|WP_Error Los avisos, o el motivo del rechazo.
 	 */
 	public static function check_rule( array $sources, $to, $code, $status = 'active', $exclude = 0, $check_origin = true, $check_chain = true ) {
-		$code = (int) $code;
-		$to   = (string) $to;
+		$code  = (int) $code;
+		$to    = (string) $to;
+		$notes = array();
+		// Las rutas se comparan sin la barra inicial: «^/blog» nunca coincide.
+		foreach ( $sources as $source ) if ( 'regex' === ( $source['comparison'] ?? '' ) && preg_match( '#^\^?/#', (string) ( $source['pattern'] ?? '' ) ) ) $notes[] = array( 'code' => 'regex_slash', 'message' => 'La expresión ' . $source['pattern'] . ' empieza con «/», pero las rutas se comparan sin la barra inicial: nunca coincidirá. Quita la barra (por ejemplo ^blog/(.*)$).' );
 		if ( ! in_array( $code, self::CODES, true ) ) return new WP_Error( 'digitalisimo_seo_redirect_code', 'Código no admitido: usa 301, 302, 307, 410 o 451.', array( 'status' => 400 ) );
 		$gone = in_array( $code, array( 410, 451 ), true );
 		if ( $gone && '' !== $to ) return new WP_Error( 'digitalisimo_seo_redirect_target', 'Con 410 o 451 la regla no lleva destino: envía target vacío o no lo envíes.', array( 'status' => 400 ) );
@@ -764,11 +788,11 @@ class Digitalisimo_Integrations_Redirections {
 				if ( $taken ) return new WP_Error( 'digitalisimo_seo_redirect_exists', 'El origen ' . self::label( $source ) . ' ya lo tiene la regla #' . implode( ', #', $taken ) . '. Cambia esa regla o bórrala antes.', array( 'status' => 409, 'ids' => $taken, 'id' => (int) $taken[0] ) );
 			}
 		}
-		if ( $gone || 'active' !== $status || ! $check_chain ) return array();
+		if ( $gone || 'active' !== $status || ! $check_chain ) return $notes;
 		$home_path = (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH );
 		$host      = (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST );
 		$path      = self::own_path( $to, $host, $home_path );
-		if ( null === $path ) return array(); // Otro dominio o un destino con capturas: no se puede seguir.
+		if ( null === $path ) return $notes; // Otro dominio o un destino con capturas: no se puede seguir.
 		$mine = function( $uri ) use ( $sources ) { foreach ( $sources as $source ) if ( self::compare( $source, (string) $uri ) ) return true; return false; };
 		if ( '' !== $path && $mine( $path ) ) return new WP_Error( 'digitalisimo_seo_redirect_loop', 'El destino cumple el propio origen de la regla: se redirigiría a sí misma (bucle).', array( 'status' => 400 ) );
 		$index = self::build_index( self::active_rows( $exclude ) );
@@ -797,39 +821,47 @@ class Digitalisimo_Integrations_Redirections {
 			$p = self::own_path( $rule['u'], $host, $home_path );
 			if ( null !== $p && '' !== $p && $mine( $p ) ) $in[] = (int) $rule['i'];
 		}
-		return $in ? array( array( 'code' => 'chain_in', 'ids' => $in, 'message' => 'La regla #' . implode( ', #', $in ) . ' lleva al origen de ésta: el sitio la sirve en un solo salto, pero conviene cambiar su destino a ' . $to . '.' ) ) : array();
+		if ( $in ) $notes[] = array( 'code' => 'chain_in', 'ids' => $in, 'message' => 'La regla #' . implode( ', #', $in ) . ' lleva al origen de ésta: el sitio la sirve en un solo salto, pero conviene cambiar su destino a ' . $to . '.' );
+		return $notes;
 	}
 
-	/** Cambia columnas de una regla (update-redirection) y rehace el índice. */
+	/** Cambia sólo las columnas dadas de una regla (update-redirection) y rehace el índice. false si no se pudo escribir. */
 	public static function change( $id, array $fields ) {
 		global $wpdb;
 		$fields = array_intersect_key( $fields, array_flip( array_merge( self::EDITABLE, array( 'updated' ) ) ) );
 		$fields['updated'] = $fields['updated'] ?? current_time( 'mysql', true );
-		$done = false !== $wpdb->update( self::table(), $fields, array( 'id' => (int) $id ) );
+		if ( false === $wpdb->update( self::table(), $fields, array( 'id' => (int) $id ) ) ) return false;
 		self::refresh_index();
 		self::review( array(), array( (int) $id ) ); // Revisada: ya no se lista como «por revisar».
-		return $done;
+		return true;
 	}
 
-	/** Borra una regla (delete-redirection) y rehace el índice. */
+	/** Borra una regla (delete-redirection) y rehace el índice. false si no se pudo borrar. */
 	public static function remove( $id ) {
 		global $wpdb;
-		$done = (bool) $wpdb->delete( self::table(), array( 'id' => (int) $id ) );
+		if ( ! $wpdb->delete( self::table(), array( 'id' => (int) $id ) ) ) return false;
 		self::refresh_index();
 		self::review( array(), array( (int) $id ) );
-		return $done;
+		return true;
 	}
 
 	/**
-	 * Deja una regla exactamente como estaba (revert-redirection): con $insert la vuelve a poner entera, con su id, sus
-	 * visitas y sus fechas; si no, restaura sus columnas editables y su fecha de cambio (las visitas de después se quedan).
+	 * Deja una regla exactamente como estaba (revert-redirection): con $insert la vuelve a poner entera, con sus visitas y
+	 * sus fechas, y con su id salvo que $new_id (el suyo lo tiene ya otra regla); si no, restaura sus columnas editables y
+	 * su fecha de cambio (las visitas de después se quedan). Devuelve el id de la regla, o 0 si no se pudo escribir.
 	 */
-	public static function put_back( array $row, $insert ) {
+	public static function put_back( array $row, $insert, $new_id = false ) {
 		global $wpdb;
-		if ( $insert ) $done = (bool) $wpdb->insert( self::table(), $row );
-		else $done = false !== $wpdb->update( self::table(), array_intersect_key( $row, array_flip( array_merge( self::EDITABLE, array( 'updated' ) ) ) ), array( 'id' => (int) $row['id'] ) );
+		if ( $insert ) {
+			if ( $new_id ) unset( $row['id'] );
+			if ( ! $wpdb->insert( self::table(), $row ) ) return 0;
+			$id = $new_id ? (int) $wpdb->insert_id : (int) $row['id'];
+		} else {
+			if ( false === $wpdb->update( self::table(), array_intersect_key( $row, array_flip( array_merge( self::EDITABLE, array( 'updated' ) ) ) ), array( 'id' => (int) $row['id'] ) ) ) return 0;
+			$id = (int) $row['id'];
+		}
 		self::refresh_index();
-		return $done;
+		return $id;
 	}
 
 	/** Origen o destino para un registro: sin usuario:contraseña de la URL ni el valor de los parámetros que parecen secretos. */

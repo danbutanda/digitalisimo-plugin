@@ -14,8 +14,9 @@ defined( 'ABSPATH' ) || exit;
  * Nunca publican, borran ni cambian el texto, el estado o el enlace de un contenido.
  *
  * Redirecciones (pedido del dueño del 2026-12-01): create-redirection, update-redirection, delete-redirection y
- * revert-redirection, con `manage_options`. Cambiar y borrar guardan antes la regla completa en su historial
- * (`REDIRECT_HISTORY`) y devuelven `change_id`; revert-redirection la deja exactamente como estaba. Las validaciones de
+ * revert-redirection, con `manage_options` y bajo un candado de escritura (`Redirections::locked()`). Cambiar y borrar
+ * guardan antes la regla completa en un respaldo propio (una opción por cambio, 90 días; los borrados aparte, hasta 2000),
+ * lo releen y devuelven `change_id`; revert-redirection la deja exactamente como estaba. Las validaciones de
  * crear y cambiar son las mismas (`Redirections::check_rule()`). El registro de cambios guarda orígenes y destinos sin
  * contraseñas de la URL ni valores de parámetros secretos; la bitácora del MCP sólo el id.
  */
@@ -40,9 +41,11 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 	/** Registro de cambios de las abilities de escritura (sin autoload): las últimas LOG_KEEP entradas, con su parte. */
 	const LOG      = 'digitalisimo_seo_ability_log';
 	const LOG_KEEP = 200;
-	/** Historial de cambios y borrados de redirecciones por ability (sin autoload), para revert-redirection. */
-	const REDIRECT_HISTORY = 'digitalisimo_seo_redirect_changes';
-	const REDIRECT_KEEP    = 100;
+	/** Respaldos para revert-redirection: una opción sin autoload por cambio (prefijo + tipo + change_id). */
+	const UNDO_PREFIX = 'digitalisimo_seo_redirect_undo_';
+	/** Días que se guarda cada respaldo (como la bitácora del MCP) y cuántos de cada tipo como mucho. */
+	const UNDO_DAYS = 90;
+	const UNDO_KEEP = array( 'update' => 500, 'delete' => 2000 );
 	/** Columna de la tabla => nombre en las abilities. */
 	const REDIRECT_NAMES = array( 'sources' => 'source', 'url_to' => 'target', 'header_code' => 'code', 'status' => 'status', 'category' => 'category', 'starts' => 'starts', 'ends' => 'ends' );
 
@@ -73,10 +76,10 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 		return array(
 			'update-post-seo'    => array( 'Cambiar los metadatos SEO de un contenido', 'Cambia sólo los campos enviados (título SEO, descripción, keywords, canonical, noindex, nofollow, datos sociales, título de miga, tipo de schema). Exige poder editar ese contenido. Guarda los valores anteriores en el historial del contenido para poder deshacerlo. No cambia el texto, el estado ni el enlace del contenido.', array( 'type' => 'object', 'required' => array( 'post_id' ), 'properties' => $props, 'additionalProperties' => false ), array( __CLASS__, 'update_post_seo' ), array( __CLASS__, 'can_edit' ), array( 'readonly' => false, 'destructive' => false, 'idempotent' => true ) ),
 			'revert-post-seo'    => array( 'Deshacer el último cambio SEO de un contenido', 'Restaura los valores anteriores al último cambio registrado en el historial del contenido (hecho por una ability).', array( 'type' => 'object', 'required' => array( 'post_id' ), 'properties' => array( 'post_id' => $props['post_id'] ), 'additionalProperties' => false ), array( __CLASS__, 'revert_post_seo' ), array( __CLASS__, 'can_edit' ), array( 'readonly' => false, 'destructive' => false, 'idempotent' => false ) ),
-			'create-redirection' => array( 'Crear una redirección', 'Crea una redirección del sitio (301 por defecto). Si el origen ya tiene una regla, por defecto responde error con el id y los datos de la existente, sin tocarla; con if_exists: "update" le pone este destino y este código y la activa (devuelve change_id), y con "return" la devuelve sin cambiarla. Rechaza bucles, cadenas (un destino que ya redirige), expresiones regulares inválidas, destinos cuyo dominio pondría una captura ($1) y 410/451 con destino.', array( 'type' => 'object', 'required' => array( 'source' ), 'properties' => array( 'source' => array( 'type' => 'string', 'maxLength' => 500, 'description' => 'Ruta de origen, como /pagina-anterior/, o la expresión regular con comparison "regex".' ), 'target' => $r_target, 'code' => $r_code, 'comparison' => $r_cmp, 'if_exists' => array( 'type' => 'string', 'enum' => array( 'error', 'update', 'return' ), 'description' => 'Qué hacer si el origen ya tiene regla: "error" (por defecto), "update" o "return".' ) ), 'additionalProperties' => false ), array( __CLASS__, 'create_redirection' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => false, 'idempotent' => true ) ),
-			'update-redirection' => array( 'Cambiar una redirección', 'Cambia una sola regla, elegida por id o por source (su origen tal como lo devuelve get-redirections; si ese origen lo tienen varias reglas, responde error con sus id). Cambia sólo lo que se envía: target (destino), code, status (active o inactive), new_source (nuevo origen) y comparison. Valida igual que create-redirection: sin bucles ni cadenas, expresión regular válida, ningún dominio puesto por una captura, 410/451 sin destino (al pasar a 410 o 451 el destino se quita) y ningún origen que ya tenga otra regla. Guarda la regla anterior y devuelve change_id para deshacerlo con revert-redirection. Con dry_run: true sólo valida y responde el antes y el después, sin guardar.', array( 'type' => 'object', 'properties' => array( 'id' => $r_id, 'source' => array( 'type' => 'string', 'maxLength' => 500, 'description' => 'Origen de la regla a cambiar, como lo devuelve get-redirections (otra forma de elegirla, en lugar de id o junto con id si la regla tiene varios orígenes).' ), 'new_source' => array( 'type' => 'string', 'maxLength' => 500, 'description' => 'Nuevo origen.' ), 'comparison' => $r_cmp, 'target' => $r_target, 'code' => $r_code, 'status' => array( 'type' => 'string', 'enum' => array( 'active', 'inactive' ), 'description' => 'active la aplica; inactive la deja guardada sin aplicarla.' ), 'dry_run' => array( 'type' => 'boolean', 'description' => 'Sólo validar y mostrar el antes y el después, sin guardar.' ) ), 'additionalProperties' => false ), array( __CLASS__, 'update_redirection' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => true, 'idempotent' => true ), array( 'dry_run' => true ) ),
-			'delete-redirection' => array( 'Borrar una redirección', 'Borra la regla id. Antes guarda una copia completa (orígenes, destino, código, estado, visitas, fechas, categoría y programación) y devuelve change_id: revert-redirection la vuelve a poner igual, con el mismo id.', array( 'type' => 'object', 'required' => array( 'id' ), 'properties' => array( 'id' => $r_id ), 'additionalProperties' => false ), array( __CLASS__, 'delete_redirection' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => true, 'idempotent' => false ) ),
-			'revert-redirection' => array( 'Deshacer un cambio de redirección', 'Deshace un update-redirection o un delete-redirection por su change_id: deja la regla exactamente como estaba (una borrada vuelve con el mismo id, sus visitas y sus fechas). Si la regla cambió después, no hace nada y dice qué cambió, salvo force: true. Nunca deja dos reglas con el mismo origen: si otra lo ocupó después, responde error con su id.', array( 'type' => 'object', 'required' => array( 'change_id' ), 'properties' => array( 'change_id' => array( 'type' => 'string', 'maxLength' => 64, 'description' => 'Id del cambio, como «red_3f9a…».' ), 'force' => array( 'type' => 'boolean', 'description' => 'Deshacer aunque la regla haya cambiado después.' ) ), 'additionalProperties' => false ), array( __CLASS__, 'revert_redirection' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => false, 'idempotent' => false ) ),
+			'create-redirection' => array( 'Crear una redirección', 'Crea una redirección del sitio (301 por defecto). Si el origen ya tiene una regla, por defecto responde error con el id y los datos de la existente, sin tocarla; con if_exists: "update" le pone este destino y este código y la activa (devuelve change_id), y con "return" la devuelve sin cambiarla. Rechaza bucles, cadenas (un destino que ya redirige), expresiones regulares inválidas, destinos cuyo dominio pondría una captura ($1) y 410/451 con destino.', array( 'type' => 'object', 'required' => array( 'source' ), 'properties' => array( 'source' => array( 'type' => 'string', 'maxLength' => 500, 'description' => 'Ruta de origen, como /pagina-anterior/, o la expresión regular con comparison "regex".' ), 'target' => $r_target, 'code' => $r_code, 'comparison' => $r_cmp, 'if_exists' => array( 'type' => 'string', 'enum' => array( 'error', 'update', 'return' ), 'description' => 'Qué hacer si el origen ya tiene regla: "error" (por defecto), "update" o "return".' ) ), 'additionalProperties' => false ), array( __CLASS__, 'create_redirection' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => false, 'idempotent' => false ) ),
+			'update-redirection' => array( 'Cambiar una redirección', 'Cambia una sola regla, elegida por id o por source (su origen tal como lo devuelve get-redirections; si ese origen lo tienen varias reglas, responde error con sus id). Cambia sólo lo que se envía: target (destino), code, status (active o inactive), new_source (nuevo origen) y comparison. Valida igual que create-redirection: sin bucles ni cadenas, expresión regular válida, ningún dominio puesto por una captura, 410/451 sin destino (al pasar a 410 o 451 el destino se quita) y ningún origen que ya tenga otra regla. Guarda la regla anterior y devuelve change_id para deshacerlo con revert-redirection. Con dry_run: true sólo valida y responde el antes y el después, sin guardar.', array( 'type' => 'object', 'properties' => array( 'id' => $r_id, 'source' => array( 'type' => 'string', 'maxLength' => 500, 'description' => 'Origen de la regla a cambiar, como lo devuelve get-redirections (otra forma de elegirla, en lugar de id o junto con id si la regla tiene varios orígenes).' ), 'new_source' => array( 'type' => 'string', 'maxLength' => 500, 'description' => 'Nuevo origen.' ), 'comparison' => $r_cmp, 'target' => $r_target, 'code' => $r_code, 'status' => array( 'type' => 'string', 'enum' => array( 'active', 'inactive' ), 'description' => 'active la aplica; inactive la deja guardada sin aplicarla.' ), 'dry_run' => array( 'type' => 'boolean', 'description' => 'Sólo validar y mostrar el antes y el después, sin guardar.' ) ), 'additionalProperties' => false ), array( __CLASS__, 'update_redirection' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => true, 'idempotent' => false ), array( 'dry_run' => true ) ),
+			'delete-redirection' => array( 'Borrar una redirección', 'Borra la regla id. Antes guarda una copia completa (orígenes, destino, código, estado, visitas, fechas, categoría y programación) y devuelve change_id: durante 90 días (hasta los 2000 borrados más recientes) revert-redirection la vuelve a poner igual, con el mismo id. Responde también cuántas copias de borrados quedan (backups).', array( 'type' => 'object', 'required' => array( 'id' ), 'properties' => array( 'id' => $r_id ), 'additionalProperties' => false ), array( __CLASS__, 'delete_redirection' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => true, 'idempotent' => false ) ),
+			'revert-redirection' => array( 'Deshacer un cambio de redirección', 'Deshace un update-redirection o un delete-redirection por su change_id: deja la regla exactamente como estaba (una borrada vuelve con el mismo id, sus visitas y sus fechas). Si la regla cambió después, no hace nada y dice qué cambió, salvo force: true. Nunca deja dos reglas con el mismo origen: si otra lo ocupó después, responde error con su id. Si el id de una regla borrada ya lo tiene otra, vuelve con un id nuevo. Avisa si lo restaurado hace un bucle o una cadena con las reglas de ahora, y devuelve undo_change_id para deshacer el propio deshacer.', array( 'type' => 'object', 'required' => array( 'change_id' ), 'properties' => array( 'change_id' => array( 'type' => 'string', 'maxLength' => 64, 'description' => 'Id del cambio, como «red_3f9a…».' ), 'force' => array( 'type' => 'boolean', 'description' => 'Deshacer aunque la regla haya cambiado después.' ) ), 'additionalProperties' => false ), array( __CLASS__, 'revert_redirection' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => false, 'idempotent' => false ) ),
 		);
 	}
 
@@ -250,9 +253,20 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 
 	private static function home_path() { return (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ); }
 
+	/** Casilla de la entrada como la lee la REST: «true», «1» y 1 valen sí; «false», «0» y '' valen no. */
+	private static function flag( $value ) {
+		if ( function_exists( 'rest_sanitize_boolean' ) ) return (bool) rest_sanitize_boolean( $value );
+		if ( is_string( $value ) ) return ! in_array( strtolower( trim( $value ) ), array( '', 'false', '0' ), true );
+		return (bool) $value;
+	}
+
 	public static function create_redirection( $input ) {
 		$input = is_array( $input ) ? $input : array();
 		if ( ! self::can_manage() ) return self::forbidden();
+		return Digitalisimo_Integrations_Redirections::locked( function() use ( $input ) { return self::create_locked( $input ); } );
+	}
+
+	private static function create_locked( array $input ) {
 		$R         = 'Digitalisimo_Integrations_Redirections';
 		$if_exists = (string) ( $input['if_exists'] ?? 'error' );
 		if ( ! in_array( $if_exists, array( 'error', 'update', 'return' ), true ) ) return new WP_Error( 'digitalisimo_seo_redirect_if_exists', 'if_exists admite "error", "update" o "return".', array( 'status' => 400 ) );
@@ -266,22 +280,33 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 		if ( $existing ) {
 			$id   = (int) $existing[0];
 			$view = $R::view( (array) $R::raw( $id ) );
-			if ( 'return' === $if_exists ) return array( 'id' => $id, 'created' => false, 'rule' => $view );
+			if ( 'return' === $if_exists ) return array( 'id' => $id, 'created' => false, 'rule' => $view ) + ( count( $existing ) > 1 ? array( 'ids' => $existing ) : array() );
+			if ( count( $existing ) > 1 ) {
+				$code_name = 'update' === $if_exists ? 'digitalisimo_seo_redirect_ambiguous' : 'digitalisimo_seo_redirect_exists';
+				return new WP_Error( $code_name, 'El origen ' . $R::label( $source ) . ' ya lo tienen varias reglas (#' . implode( ', #', $existing ) . '). No se cambió nada: elige una y cámbiala con update-redirection y su id.', array( 'status' => 409, 'id' => $id, 'ids' => $existing, 'rules' => array_map( function( $rid ) use ( $R ) { return $R::view( (array) $R::raw( $rid ) ); }, $existing ) ) );
+			}
 			if ( 'update' === $if_exists ) {
 				$change = array( 'id' => $id, 'status' => 'active' );
 				foreach ( array( 'target', 'code' ) as $key ) if ( array_key_exists( $key, $input ) ) $change[ $key ] = $input[ $key ];
-				$result = self::update_redirection( $change );
-				return is_wp_error( $result ) ? $result : array( 'id' => $id, 'created' => false, 'updated' => ! empty( $result['change_id'] ) ) + $result;
+				$result = self::update_locked( $change );
+				if ( is_wp_error( $result ) ) return $result;
+				if ( ! empty( $view['sources'] ) ) {
+					$result['warnings']   = isset( $result['warnings'] ) ? (array) $result['warnings'] : array();
+					$result['warnings'][] = array( 'code' => 'many_sources', 'message' => 'La regla #' . $id . ' tiene ' . count( $view['sources'] ) . ' orígenes (' . implode( ', ', array_column( $view['sources'], 'source' ) ) . '): el destino, el código y el estado valen para todos.' );
+				}
+				return array( 'id' => $id, 'created' => false, 'updated' => ! empty( $result['change_id'] ) ) + $result;
 			}
-			return new WP_Error( 'digitalisimo_seo_redirect_exists', 'Ya existe la regla #' . $id . ' para el origen ' . $view['source'] . ' (destino ' . ( '' !== $view['target'] ? $view['target'] : 'ninguno' ) . ', código ' . $view['code'] . ', ' . ( 'active' === $view['status'] ? 'activa' : 'inactiva' ) . '). No se cambió nada: usa update-redirection con id ' . $id . ', o repite con if_exists: "update".', array( 'status' => 409, 'id' => $id, 'existing' => $view ) );
+			return new WP_Error( 'digitalisimo_seo_redirect_exists', 'Ya existe la regla #' . $id . ' para el origen ' . $view['source'] . ' (destino ' . ( '' !== $view['target'] ? $view['target'] : 'ninguno' ) . ', código ' . $view['code'] . ', ' . ( 'active' === $view['status'] ? 'activa' : 'inactiva' ) . '). No se cambió nada: usa update-redirection con id ' . $id . ', o repite con if_exists: "update".', array( 'status' => 409, 'id' => $id, 'ids' => $existing, 'existing' => $view ) );
 		}
 		$raw = trim( (string) ( $input['target'] ?? '' ) );
 		$to  = $R::sanitize_target( $raw );
 		if ( '' !== $raw && '' === $to ) return new WP_Error( 'digitalisimo_seo_redirect_target', 'El destino debe ser una ruta del sitio (/pagina/) o una URL http(s).', array( 'status' => 400 ) );
 		$check = $R::check_rule( array( $source ), $to, $code, 'active', 0, false );
 		if ( is_wp_error( $check ) ) return $check;
-		$id = $R::save( array( 'sources' => array( $source ), 'url_to' => $to, 'header_code' => $code, 'origin' => 'ability' ) );
+		// save() limpia el origen: recibe el que llegó (limpiarlo dos veces lo decodificaría dos veces: %2520 → %20 → « »).
+		$id = $R::save( array( 'sources' => array( array( 'pattern' => (string) ( $input['source'] ?? '' ), 'comparison' => $comparison ) ), 'url_to' => $to, 'header_code' => $code, 'origin' => 'ability' ) );
 		if ( is_wp_error( $id ) ) return $id;
+		if ( ! $id ) return new WP_Error( 'digitalisimo_seo_redirect_write', 'No se pudo guardar la regla en la base de datos.', array( 'status' => 500 ) );
 		self::log( 'create-redirection', 'redirection', (int) $id, array( 'source' => array( '', $R::label( $source ) ), 'target' => array( '', $to ), 'code' => array( '', (string) $code ) ) );
 		$out = array( 'id' => (int) $id, 'created' => true, 'rule' => $R::view( (array) $R::raw( $id ) ) );
 		if ( $check ) $out['warnings'] = $check;
@@ -321,6 +346,10 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 	public static function update_redirection( $input ) {
 		$input = is_array( $input ) ? $input : array();
 		if ( ! self::can_manage() ) return self::forbidden();
+		return Digitalisimo_Integrations_Redirections::locked( function() use ( $input ) { return self::update_locked( $input ); } );
+	}
+
+	private static function update_locked( array $input ) {
 		$R = 'Digitalisimo_Integrations_Redirections';
 		$R::maybe_install();
 		$picked = self::pick_redirection( $input );
@@ -337,7 +366,14 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 				$slot = 0;
 			}
 			$current = $sources[ $slot ];
-			$clean   = $R::sanitize_source( array( 'pattern' => array_key_exists( 'new_source', $input ) ? (string) $input['new_source'] : $R::label( $current ), 'comparison' => (string) ( $input['comparison'] ?? $current['comparison'] ), 'ignore' => $current['ignore'] ?? '' ), self::home_path() );
+			$cmp     = (string) ( $input['comparison'] ?? $current['comparison'] );
+			if ( array_key_exists( 'new_source', $input ) ) {
+				$clean = $R::sanitize_source( array( 'pattern' => (string) $input['new_source'], 'comparison' => $cmp, 'ignore' => $current['ignore'] ?? '' ), self::home_path() );
+			} else {
+				// Sólo cambia la comparación: el patrón guardado queda tal cual (sin volver a decodificarlo ni ponerle «/»).
+				$pattern = (string) ( $current['pattern'] ?? '' );
+				$clean   = array_key_exists( $cmp, $R::comparisons() ) && '' !== $pattern && ( 'regex' !== $cmp || $R::valid_regex( $pattern ) ) ? array( 'pattern' => $pattern, 'comparison' => $cmp, 'ignore' => 'case' === ( $current['ignore'] ?? '' ) ? 'case' : '' ) : null;
+			}
 			if ( ! $clean ) return new WP_Error( 'digitalisimo_seo_redirect_source', 'El origen está vacío, es la portada o no es válido (una expresión regular rota). No se cambió nada.', array( 'status' => 400 ) );
 			$sources[ $slot ] = $clean;
 		}
@@ -365,13 +401,18 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 		$redirects = (bool) array_intersect( $changed, array( 'sources', 'url_to', 'header_code' ) ) || ( in_array( 'status', $changed, true ) && 'active' === $status );
 		$check     = $redirects ? $R::check_rule( $sources, $to, $code, $status, (int) $row['id'], in_array( 'sources', $changed, true ) ) : array();
 		if ( is_wp_error( $check ) ) return $check;
-		if ( true === ( $input['dry_run'] ?? null ) ) return array( 'dry_run' => true, 'change_id' => null, 'id' => (int) $row['id'], 'changed' => $names, 'before' => $R::view( $row ), 'after' => $R::view( array_merge( $row, $after ) ), 'warnings' => $check, 'message' => 'Simulación: no se guardó nada.' );
+		if ( self::flag( $input['dry_run'] ?? false ) ) return array( 'dry_run' => true, 'change_id' => null, 'id' => (int) $row['id'], 'changed' => $names, 'before' => $R::view( $row ), 'after' => $R::view( array_merge( $row, $after ) ), 'warnings' => $check, 'message' => 'Simulación: no se guardó nada.' );
 
-		// Primero el historial (la regla completa de antes) y después la escritura.
+		// Primero el respaldo (la regla completa de antes, guardado y releído) y después sólo las columnas que cambian.
 		$cid = self::remember_redirection( 'update', $row );
-		$R::change( (int) $row['id'], $after );
+		if ( is_wp_error( $cid ) ) return $cid;
+		if ( ! $R::change( (int) $row['id'], array_intersect_key( $after, array_flip( $changed ) ) ) ) {
+			self::forget_redirection( 'update', $cid );
+			return new WP_Error( 'digitalisimo_seo_redirect_write', 'No se pudo escribir la regla en la base de datos. No se cambió nada.', array( 'status' => 500 ) );
+		}
 		$now = (array) $R::raw( (int) $row['id'] );
-		self::settle_redirection( $cid, $now );
+		self::settle_redirection( 'update', $cid, $now );
+		self::prune_redirections( 'update' );
 		self::log( 'update-redirection', 'redirection', (int) $row['id'], self::redirection_fields( $row, $now ) );
 		return array( 'change_id' => $cid, 'id' => (int) $row['id'], 'changed' => $names, 'before' => $R::view( $row ), 'after' => $R::view( $now ), 'warnings' => $check, 'revert' => 'revert-redirection con change_id «' . $cid . '» la deja como estaba.' );
 	}
@@ -379,93 +420,167 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 	public static function delete_redirection( $input ) {
 		$input = is_array( $input ) ? $input : array();
 		if ( ! self::can_manage() ) return self::forbidden();
-		$R  = 'Digitalisimo_Integrations_Redirections';
+		return Digitalisimo_Integrations_Redirections::locked( function() use ( $input ) { return self::delete_locked( $input ); } );
+	}
+
+	private static function delete_locked( array $input ) {
+		$R   = 'Digitalisimo_Integrations_Redirections';
 		$R::maybe_install();
 		$id  = absint( $input['id'] ?? 0 );
 		$row = $R::raw( $id );
 		if ( ! $row ) return new WP_Error( 'digitalisimo_seo_redirect_not_found', 'No hay una redirección con el id ' . $id . '.', array( 'status' => 404 ) );
+		// Nunca se borra sin el respaldo guardado y releído.
 		$cid = self::remember_redirection( 'delete', $row );
-		$R::remove( $id );
+		if ( is_wp_error( $cid ) ) return $cid;
+		if ( ! $R::remove( $id ) ) {
+			self::forget_redirection( 'delete', $cid );
+			return new WP_Error( 'digitalisimo_seo_redirect_write', 'No se pudo borrar la regla de la base de datos. No se cambió nada.', array( 'status' => 500 ) );
+		}
+		$kept = self::prune_redirections( 'delete' );
 		self::log( 'delete-redirection', 'redirection', $id, self::redirection_fields( $row, null ) );
-		return array( 'change_id' => $cid, 'deleted' => $R::view( $row ), 'revert' => 'revert-redirection con change_id «' . $cid . '» la vuelve a poner igual, con el id ' . $id . '.' );
+		return array( 'change_id' => $cid, 'deleted' => $R::view( $row ), 'backups' => array( 'kept' => $kept, 'days' => self::UNDO_DAYS, 'max' => self::UNDO_KEEP['delete'] ), 'revert' => 'revert-redirection con change_id «' . $cid . '» la vuelve a poner igual, con el id ' . $id . ', durante ' . self::UNDO_DAYS . ' días.' );
 	}
 
 	public static function revert_redirection( $input ) {
 		$input = is_array( $input ) ? $input : array();
 		if ( ! self::can_manage() ) return self::forbidden();
+		return Digitalisimo_Integrations_Redirections::locked( function() use ( $input ) { return self::revert_locked( $input ); } );
+	}
+
+	private static function revert_locked( array $input ) {
 		$R   = 'Digitalisimo_Integrations_Redirections';
 		$cid = is_scalar( $input['change_id'] ?? null ) ? (string) $input['change_id'] : '';
 		if ( ! preg_match( '/^[A-Za-z0-9_-]{1,64}$/', $cid ) ) return new WP_Error( 'digitalisimo_seo_redirect_change', 'change_id no es válido.', array( 'status' => 400 ) );
-		$history = self::redirection_history();
-		$index   = null;
-		foreach ( $history as $i => $entry ) if ( ( $entry['id'] ?? '' ) === $cid ) $index = $i;
-		if ( null === $index ) return new WP_Error( 'digitalisimo_seo_redirect_change', 'No hay un cambio de redirección con ese id (se guardan los ' . self::REDIRECT_KEEP . ' últimos).', array( 'status' => 404 ) );
-		$entry = $history[ $index ];
+		$found = self::find_redirection_change( $cid );
+		if ( ! $found ) return new WP_Error( 'digitalisimo_seo_redirect_change', 'No hay un cambio de redirección con ese id (los cambios se guardan ' . self::UNDO_DAYS . ' días; los borrados, hasta ' . self::UNDO_KEEP['delete'] . ').', array( 'status' => 404 ) );
+		list( $kind, $entry ) = $found;
 		if ( ! empty( $entry['reverted'] ) ) return new WP_Error( 'digitalisimo_seo_redirect_reverted', 'Ese cambio ya se deshizo el ' . gmdate( 'Y-m-d H:i', (int) $entry['reverted'] ) . ' UTC.', array( 'status' => 409 ) );
 		$R::maybe_install();
+		$force     = self::flag( $input['force'] ?? false );
 		$before    = (array) ( $entry['before'] ?? array() );
 		$rid       = (int) ( $entry['rule'] ?? 0 );
-		$deleted   = 'delete' === ( $entry['action'] ?? '' );
+		$deleted   = 'delete' === $kind;
 		$now       = $R::raw( $rid );
+		$same      = $now && (string) ( $now['created'] ?? '' ) === (string) ( $before['created'] ?? '' );
+		$new_id    = false;
 		$conflicts = array();
-		if ( $deleted && $now ) return new WP_Error( 'digitalisimo_seo_redirect_conflict', 'Ya hay una regla con el id #' . $rid . ': no se volvió a poner la borrada.', array( 'status' => 409 ) );
+		if ( $deleted && $now ) {
+			// Su id lo tiene otra regla (el autoincremento se reinició): vuelve con un id nuevo, sin tocar la otra.
+			if ( $same ) return new WP_Error( 'digitalisimo_seo_redirect_conflict', 'La regla #' . $rid . ' ya está puesta otra vez: no hay nada que deshacer.', array( 'status' => 409 ) );
+			$new_id = true;
+		}
 		if ( ! $deleted ) {
 			if ( ! $now ) return new WP_Error( 'digitalisimo_seo_redirect_gone', 'La regla #' . $rid . ' ya no existe. Si se borró con delete-redirection, deshaz ese borrado con su change_id.', array( 'status' => 409 ) );
+			if ( ! $same ) return new WP_Error( 'digitalisimo_seo_redirect_conflict', 'El id #' . $rid . ' ahora es de otra regla (creada el ' . (string) $now['created'] . ' UTC): no se toca, ni con force.', array( 'status' => 409, 'rule' => $R::view( $now ) ) );
 			$after = (array) ( $entry['after'] ?? array() );
 			foreach ( $R::EDITABLE as $key ) if ( (string) ( $now[ $key ] ?? '' ) !== (string) ( $after[ $key ] ?? '' ) ) $conflicts[] = self::REDIRECT_NAMES[ $key ];
-			if ( $conflicts && true !== ( $input['force'] ?? null ) ) return new WP_Error( 'digitalisimo_seo_redirect_conflict', 'No se deshizo nada: la regla #' . $rid . ' cambió después (' . implode( ', ', $conflicts ) . '). Reenvía con force: true para volver de todos modos a como estaba.', array( 'status' => 409, 'conflicts' => $conflicts, 'rule' => $R::view( $now ) ) );
+			if ( $conflicts && ! $force ) return new WP_Error( 'digitalisimo_seo_redirect_conflict', 'No se deshizo nada: la regla #' . $rid . ' cambió después (' . implode( ', ', $conflicts ) . '). Reenvía con force: true para volver de todos modos a como estaba; lo que se pise se podrá recuperar con el change_id que devuelva.', array( 'status' => 409, 'conflicts' => $conflicts, 'rule' => $R::view( $now ) ) );
 		}
 		// Nunca dos reglas con el mismo origen, ni con force.
-		foreach ( array_filter( (array) json_decode( (string) ( $before['sources'] ?? '' ), true ), 'is_array' ) as $source ) {
-			$taken = $R::rules_with_source( $source, $rid );
+		$sources = array_values( array_filter( (array) json_decode( (string) ( $before['sources'] ?? '' ), true ), 'is_array' ) );
+		foreach ( $sources as $source ) {
+			$taken = $R::rules_with_source( $source, $new_id ? 0 : $rid );
 			if ( $taken ) return new WP_Error( 'digitalisimo_seo_redirect_exists', 'No se deshizo nada: el origen ' . $R::label( $source ) . ' lo tiene ahora la regla #' . implode( ', #', $taken ) . '. Cámbiala o bórrala antes.', array( 'status' => 409, 'ids' => $taken, 'id' => (int) $taken[0] ) );
 		}
-		if ( ! $R::put_back( $before, $deleted ) ) return new WP_Error( 'digitalisimo_seo_redirect_write', 'No se pudo escribir la regla en la base de datos.', array( 'status' => 500 ) );
-		$history[ $index ]['reverted']    = time();
-		$history[ $index ]['reverted_by'] = (int) get_current_user_id();
-		self::save_redirection_history( $history );
-		$restored = (array) $R::raw( $rid );
-		self::log( 'revert-redirection', 'redirection', $rid, self::redirection_fields( (array) $now, $restored ) );
-		return array( 'change_id' => $cid, 'id' => $rid, 'restored' => $deleted ? 'deleted' : 'updated', 'rule' => $R::view( $restored ), 'forced_over' => $conflicts );
+		// Lo restaurado se valida como una regla nueva: no se bloquea (es lo que había), pero se avisa de bucles y cadenas.
+		$warnings = array();
+		$check    = $R::check_rule( $sources, (string) ( $before['url_to'] ?? '' ), (int) ( $before['header_code'] ?? 301 ), (string) ( $before['status'] ?? 'active' ), $new_id ? 0 : $rid, false );
+		if ( is_wp_error( $check ) ) $warnings[] = array( 'code' => $check->get_error_code(), 'message' => $check->get_error_message() );
+		else $warnings = $check;
+		// Deshacer un cambio también se puede deshacer (y con force, recupera lo que se pisó).
+		$undo = null;
+		if ( ! $deleted ) {
+			$undo = self::remember_redirection( 'update', (array) $now );
+			if ( is_wp_error( $undo ) ) return $undo;
+		}
+		$id = $R::put_back( $before, $deleted, $new_id );
+		if ( ! $id ) {
+			if ( $undo ) self::forget_redirection( 'update', $undo );
+			return new WP_Error( 'digitalisimo_seo_redirect_write', 'No se pudo escribir la regla en la base de datos. No se cambió nada.', array( 'status' => 500 ) );
+		}
+		$restored = (array) $R::raw( $id );
+		if ( $undo ) { self::settle_redirection( 'update', $undo, $restored ); self::prune_redirections( 'update' ); }
+		$entry['reverted']    = time();
+		$entry['reverted_by'] = (int) get_current_user_id();
+		update_option( self::undo_name( $kind, $cid ), $entry, false );
+		self::log( 'revert-redirection', 'redirection', $id, self::redirection_fields( $deleted ? array() : (array) $now, $restored ) );
+		$out = array( 'change_id' => $cid, 'id' => $id, 'restored' => $deleted ? 'deleted' : 'updated', 'rule' => $R::view( $restored ), 'forced_over' => $conflicts, 'warnings' => $warnings );
+		if ( $new_id ) $out += array( 'new_id' => true, 'message' => 'El id #' . $rid . ' ya lo tenía otra regla: ésta volvió con el id #' . $id . '.' );
+		if ( $undo ) $out['undo_change_id'] = $undo;
+		return $out;
 	}
 
-	/** Historial de cambios de redirecciones (sin autoload). */
-	public static function redirection_history() { $h = get_option( self::REDIRECT_HISTORY, array() ); return is_array( $h ) ? array_values( array_filter( $h, 'is_array' ) ) : array(); }
+	/*
+	 * Respaldos para deshacer: una opción sin autoload por cambio (así dos escrituras nunca se pisan el historial), con la
+	 * fecha en el id para descartar las viejas sin leerlas: `UNDO_PREFIX . tipo . '_' . change_id`. Los cambios y los
+	 * borrados se guardan aparte (muchos cambios nunca se llevan el respaldo de un borrado): UNDO_DAYS días y, como mucho,
+	 * UNDO_KEEP de cada tipo.
+	 */
 
-	private static function save_redirection_history( array $history ) {
-		$history = array_slice( array_values( $history ), -self::REDIRECT_KEEP );
-		if ( false === get_option( self::REDIRECT_HISTORY, false ) ) add_option( self::REDIRECT_HISTORY, $history, '', false ); else update_option( self::REDIRECT_HISTORY, $history, false );
+	private static function undo_name( $kind, $cid ) { return self::UNDO_PREFIX . $kind . '_' . $cid; }
+
+	/** El cambio con ese id: array( tipo, entrada ) o null. */
+	private static function find_redirection_change( $cid ) {
+		foreach ( array_keys( self::UNDO_KEEP ) as $kind ) {
+			$entry = get_option( self::undo_name( $kind, $cid ), null );
+			if ( is_array( $entry ) ) return array( $kind, $entry );
+		}
+		return null;
 	}
 
-	/** Anota la regla completa de antes de cambiarla o borrarla (quién, cuándo y por dónde) y devuelve el id del cambio. */
-	private static function remember_redirection( $action, array $before ) {
-		$id        = 'red_' . substr( md5( uniqid( (string) mt_rand(), true ) ), 0, 16 );
-		$user      = function_exists( 'wp_get_current_user' ) ? wp_get_current_user() : null;
-		$history   = self::redirection_history();
-		$history[] = array(
-			'id'       => $id,
+	/** Guarda la regla completa de antes (quién, cuándo y por dónde), la relee y devuelve el id del cambio o un WP_Error. */
+	private static function remember_redirection( $kind, array $before ) {
+		$cid   = 'red_' . gmdate( 'YmdHis' ) . '_' . substr( md5( uniqid( (string) mt_rand(), true ) ), 0, 8 );
+		$user  = function_exists( 'wp_get_current_user' ) ? wp_get_current_user() : null;
+		$entry = array(
+			'id'       => $cid,
+			'kind'     => $kind,
 			'time'     => time(),
 			'user'     => $user && isset( $user->ID ) ? (int) $user->ID : (int) get_current_user_id(),
 			'login'    => $user && isset( $user->user_login ) ? (string) $user->user_login : '',
-			'via'      => '' !== self::assistant( array( 'update-redirection', 'delete-redirection' ) ) ? 'assistant' : 'mcp',
-			'action'   => $action,
+			'via'      => '' !== self::assistant( array( 'update-redirection', 'delete-redirection', 'revert-redirection' ) ) ? 'assistant' : 'mcp',
 			'rule'     => (int) $before['id'],
 			'before'   => $before,
 			'after'    => null,
 			'reverted' => 0,
 		);
-		self::save_redirection_history( $history );
-		return $id;
+		$name = self::undo_name( $kind, $cid );
+		$ok   = add_option( $name, $entry, '', 'no' );
+		if ( function_exists( 'wp_cache_delete' ) ) wp_cache_delete( $name, 'options' );
+		if ( ! $ok || get_option( $name, null ) != $entry ) { // phpcs:ignore Universal.Operators.StrictComparisons.LooseNotEqual -- la base puede devolver los números como texto.
+			delete_option( $name );
+			return new WP_Error( 'digitalisimo_seo_redirect_backup', 'No se pudo guardar el respaldo de la regla para deshacer: no se cambió nada.', array( 'status' => 500 ) );
+		}
+		return $cid;
 	}
 
 	/** Completa el cambio con la regla como quedó (para notar si alguien la cambió después). */
-	private static function settle_redirection( $cid, array $after ) {
-		$history = self::redirection_history();
-		foreach ( $history as $i => $entry ) if ( ( $entry['id'] ?? '' ) === $cid ) $history[ $i ]['after'] = $after;
-		self::save_redirection_history( $history );
+	private static function settle_redirection( $kind, $cid, array $after ) {
+		$entry = get_option( self::undo_name( $kind, $cid ), null );
+		if ( ! is_array( $entry ) ) return;
+		$entry['after'] = $after;
+		update_option( self::undo_name( $kind, $cid ), $entry, false );
 	}
 
-	/** Lo que cambió entre dos versiones de una regla (null = no existe), para el registro: nombre => array( antes, después ). */
+	private static function forget_redirection( $kind, $cid ) { delete_option( self::undo_name( $kind, $cid ) ); }
+
+	/** Descarta los respaldos de ese tipo de más de UNDO_DAYS días y los que pasan de UNDO_KEEP; devuelve cuántos quedan. */
+	private static function prune_redirections( $kind ) {
+		global $wpdb;
+		$prefix = self::undo_name( $kind, 'red_' );
+		$names  = (array) $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_name ASC", $wpdb->esc_like( $prefix ) . '%' ) );
+		$limit  = gmdate( 'YmdHis', time() - self::UNDO_DAYS * 86400 );
+		$keep   = array();
+		foreach ( $names as $name ) {
+			$stamp = preg_match( '/_red_(\d{14})_/', (string) $name, $m ) ? $m[1] : '';
+			if ( '' !== $stamp && $stamp < $limit ) delete_option( $name ); else $keep[] = $name;
+		}
+		$over = count( $keep ) - (int) self::UNDO_KEEP[ $kind ];
+		for ( $i = 0; $i < $over; $i++ ) delete_option( $keep[ $i ] );
+		return max( 0, count( $keep ) - max( 0, $over ) );
+	}
+
+	/** Lo que cambió entre dos versiones de una regla (vacía = no existe), para el registro: nombre => array( antes, después ). */
 	private static function redirection_fields( array $before, $after ) {
 		$R    = 'Digitalisimo_Integrations_Redirections';
 		$text = function( $row, $key ) use ( $R ) {
