@@ -1067,6 +1067,10 @@ switch ( $scenario ) {
 		$two = Front::fingerprint( 200, '<html><head><title>X</title><meta name="robots" content="max-image-preview:large"><meta name="robots" content="noindex"></head><body><main>Plantas de interior</main></body></html>' );
 		check( false !== strpos( $two['head']['robots'], 'noindex' ), 'Todas las metas robots cuentan: ' . $two['head']['robots'] );
 		check( Front::FORMAT >= 3 && isset( Front::fingerprint( 200, '<body><footer id="footer">Pie</footer></body>', 400, 2 )['footer'] ), 'El formato sube y una huella v2 conserva su regla (con pie).' );
+		// Playground seopress: la firma de un plugin SEO es suya (sus archivos, su comentario), no el nombre de un bloque registrado
+		// por DIGITALÍSIMO SEO en los estilos globales (.wp-block-wpseopress-breadcrumbs).
+		check( ! Front::fingerprint( 200, '<html><head><title>X</title><style id="global-styles-inline-css">.wp-block-wpseopress-breadcrumbs{} .wp-block-yoast-seo-breadcrumbs{}</style></head><body><main>Plantas de interior</main></body></html>' )['head']['signatures'], 'Un bloque compatible registrado no es la firma del plugin.' );
+		check( array( 'seopress' ) === Front::fingerprint( 200, '<html><head><title>X</title><script id="seopress-cookies-js" src="http://example.test/wp-content/plugins/wp-seopress/assets/js/seopress-cookies.min.js"></script></head><body><main>Plantas</main></body></html>' )['head']['signatures'], 'Sus archivos sí lo son.' );
 		// Playground: la redirección importada lleva los parámetros de la petición al destino, y una redirección a la misma
 		// dirección (la que pone una cookie) no es la regla.
 		check( Front::same_path( 'http://example.test/sobre-nosotros/?digitalisimo-migration-check=1', 'https://example.test/sobre-nosotros' ) && ! Front::same_path( 'http://example.test/vieja-pagina/', 'http://example.test/sobre-nosotros/' ), 'Misma dirección sin consulta ni barra final.' );
