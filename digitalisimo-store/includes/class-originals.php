@@ -267,7 +267,12 @@ final class Originals {
 					$text           .= ' ' . esc_html( $notes['confirm'] );
 					$args['confirm'] = 1;
 				}
-				if ( self::network_wide( $file ) ) {
+				$wide = false;
+				foreach ( self::active_all( $module ) as $candidate ) {
+					// Cualquiera de sus archivos activo en la red cuenta (revisión 2: el libre en el sitio y el Pro en la red).
+					$wide = $wide || self::network_wide( $candidate );
+				}
+				if ( $wide ) {
 					// Activado en toda la red: desactivarlo lo apaga en todos los sitios. Sólo quien administra la red, avisado.
 					if ( current_user_can( 'manage_network_plugins' ) ) {
 						$args['network'] = 1;
