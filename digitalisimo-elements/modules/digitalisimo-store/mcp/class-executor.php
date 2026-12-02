@@ -6,8 +6,9 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Ejecuta una herramienta de Tienda: permiso (también aquí, no sólo en `WP_Ability`), la API de DIGITALÍSIMO Tienda y
  * la bitácora de escrituras. La bitácora (`LOG`, opción del sitio sin carga automática, las últimas `LOG_MAX`) lleva
- * fecha UTC, ID del usuario, herramienta, acción, el módulo o el ID de la regla o del cambio, si fue simulación, el
- * resultado y su código: nunca condiciones, montos, códigos postales ni otros valores.
+ * fecha UTC, ID del usuario, herramienta, acción, el módulo o el ID de la regla, del cambio, del grupo (g…), del producto
+ * (p…) o del pedido (o…), si fue simulación, el resultado y su código: nunca condiciones, montos, códigos postales, códigos
+ * de pedido ni otros valores.
  */
 final class Executor {
 	const LOG     = 'digitalisimo_elements_store_mcp_log';
@@ -67,18 +68,47 @@ final class Executor {
 			self::log( $tool, $action, $module, $dry, is_wp_error( $result ) ? 'error' : 'ok', is_wp_error( $result ) ? $result->get_error_code() : '' );
 			return $result;
 		}
-		if ( ! Tools::rules_ready() ) {
-			return new \WP_Error( 'digitalisimo_store_mcp_module_off', 'El módulo «Reglas de pago y envío» está apagado o dormido: enciéndelo con digitalisimo-store/modules (action enable, module rules).', array( 'status' => 409 ) );
+		if ( ! Tools::module_ready( $tool ) ) {
+			$names = array( 'rules' => 'Reglas de pago y envío', 'addons' => 'Complementos de producto', 'codes' => 'Códigos QR por pedido' );
+			return new \WP_Error( 'digitalisimo_store_mcp_module_off', sprintf( 'El módulo «%1$s» está apagado o dormido: enciéndelo con digitalisimo-store/modules (action enable, module %2$s).', $names[ $tool ], Tools::MODULES[ $tool ] ), array( 'status' => 409 ) );
 		}
-		$result = \Digitalisimo\Store\Rules\Api::run( $action, $input );
+		$result = call_user_func( array( Tools::APIS[ $tool ], 'run' ), $action, $input );
 		if ( $write ) {
-			$object = isset( $input['change_id'] ) && is_string( $input['change_id'] ) ? $input['change_id'] : ( isset( $input['rule_id'] ) && is_string( $input['rule_id'] ) ? $input['rule_id'] : '' );
-			if ( '' === $object && is_array( $result ) && isset( $result['rule']['id'] ) && ! $dry ) {
-				$object = (string) $result['rule']['id'];
-			}
-			self::log( $tool, $action, $object, $dry, is_wp_error( $result ) ? 'error' : 'ok', is_wp_error( $result ) ? $result->get_error_code() : '' );
+			self::log( $tool, $action, self::object_of( $tool, $input, $result, $dry ), $dry, is_wp_error( $result ) ? 'error' : 'ok', is_wp_error( $result ) ? $result->get_error_code() : '' );
 		}
 		return $result;
+	}
+
+	/**
+	 * Lo que se anota de una escritura: el ID de la regla, del cambio, del grupo, del producto o del pedido (nunca un
+	 * código de pedido: es lo que abre la puerta).
+	 */
+	private static function object_of( string $tool, array $input, $result, bool $dry ): string {
+		if ( isset( $input['change_id'] ) && is_string( $input['change_id'] ) ) {
+			return $input['change_id'];
+		}
+		if ( 'rules' === $tool ) {
+			if ( isset( $input['rule_id'] ) && is_string( $input['rule_id'] ) ) {
+				return $input['rule_id'];
+			}
+			return is_array( $result ) && isset( $result['rule']['id'] ) && ! $dry ? (string) $result['rule']['id'] : '';
+		}
+		if ( 'addons' === $tool ) {
+			if ( ! empty( $input['group_id'] ) ) {
+				return 'g' . absint( $input['group_id'] );
+			}
+			if ( ! empty( $input['product_id'] ) ) {
+				return 'p' . absint( $input['product_id'] );
+			}
+			return is_array( $result ) && isset( $result['group']['id'] ) && ! $dry ? 'g' . (int) $result['group']['id'] : '';
+		}
+		if ( 'codes' === $tool ) {
+			if ( is_array( $result ) && isset( $result['order']['id'] ) ) {
+				return 'o' . (int) $result['order']['id'];
+			}
+			return ! empty( $input['order_id'] ) ? 'o' . absint( $input['order_id'] ) : '';
+		}
+		return '';
 	}
 
 	/** Una entrada de la bitácora: sólo identificadores con forma conocida, nunca valores. */

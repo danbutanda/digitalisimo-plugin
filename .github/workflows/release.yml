@@ -318,6 +318,7 @@ jobs:
           node tests/ia-assistant-aprende-ui.mjs
           php tests/ia-assistant-cache.php
           php tests/ia-site-wizard.php
+          php tests/ia-site-design.php
           node tests/ia-site-wizard-ui.mjs
           php tests/performance-runtime.php
           php tests/performance-diagnostics.php
@@ -650,6 +651,8 @@ jobs:
           php tests/store-conditions.php
           php tests/store-rules.php
           php tests/store-modules.php
+          php tests/store-addons.php
+          php tests/store-codes.php
           php tests/subscriptions-coexistence.php
           php tests/subscriptions-manual-renewal.php
           php tests/subscriptions-resume.php

@@ -37,6 +37,8 @@ final class Digitalisimo_AI_Site_Wizard {
 		// Vista previa de los borradores con su cabecera, su pie y sus colores (aún sin publicar).
 		add_filter( 'digitalisimo_elements_theme_builder_priorities', array( 'Digitalisimo_AI_Site_Builder', 'preview_parts' ), 20, 2 );
 		add_action( 'wp_head', array( 'Digitalisimo_AI_Site_Builder', 'preview_style' ), 99 );
+		// La vista previa usa el kit NUEVO del sitio (el activo no cambia hasta publicar).
+		add_filter( 'pre_option_elementor_active_kit', array( 'Digitalisimo_AI_Site_Builder', 'preview_kit' ), 20 );
 	}
 
 	public static function can() {
@@ -104,6 +106,9 @@ final class Digitalisimo_AI_Site_Wizard {
 		register_rest_route( $ns, '/site-wizard/build', array( 'methods' => 'POST', 'callback' => array( __CLASS__, 'rest_build' ), 'permission_callback' => $can ) );
 		register_rest_route( $ns, '/site-wizard/step', array( 'methods' => 'POST', 'callback' => array( __CLASS__, 'rest_step' ), 'permission_callback' => $can ) );
 		register_rest_route( $ns, '/site-wizard/publish', array( 'methods' => 'POST', 'callback' => array( __CLASS__, 'rest_publish' ), 'permission_callback' => $can ) );
+		register_rest_route( $ns, '/site-wizard/redesign', array( 'methods' => 'POST', 'callback' => array( __CLASS__, 'rest_redesign' ), 'permission_callback' => $can ) );
+		register_rest_route( $ns, '/site-wizard/expand', array( 'methods' => 'POST', 'callback' => array( __CLASS__, 'rest_expand' ), 'permission_callback' => $can ) );
+		register_rest_route( $ns, '/site-wizard/revert', array( 'methods' => 'POST', 'callback' => array( __CLASS__, 'rest_revert' ), 'permission_callback' => $can ) );
 	}
 
 	public static function permission( $request ) {
@@ -122,7 +127,7 @@ final class Digitalisimo_AI_Site_Wizard {
 		$profile = Digitalisimo_AI_Site_Profile::get();
 		$giros   = Digitalisimo_AI_Site_Profile::giros();
 		$images  = array();
-		foreach ( array_merge( array( $profile['logo'] ), $profile['images'] ) as $id ) {
+		foreach ( array_merge( array( $profile['logo'], $profile['portrait'] ), $profile['logos'], $profile['images'] ) as $id ) {
 			if ( $id ) {
 				$images[ (string) $id ] = self::thumb( (int) $id );
 			}
@@ -141,6 +146,12 @@ final class Digitalisimo_AI_Site_Wizard {
 			'images'    => $images,
 			'plan'      => Digitalisimo_AI_Site_Profile::pages( $profile ),
 			'estimate'  => Digitalisimo_AI_Site_Builder::estimate( $profile ),
+			'levels'    => Digitalisimo_AI_Site_Profile::LEVELS,
+			'classes'   => Digitalisimo_AI_Site_Profile::CLASSES,
+			'plans'     => array_map( function ( $l ) use ( $profile ) { return Digitalisimo_AI_Site_Profile::pages( array_merge( $profile, array( 'nivel' => $l, 'pages' => array() ) ) ); }, array_combine( Digitalisimo_AI_Site_Profile::LEVEL_ORDER, Digitalisimo_AI_Site_Profile::LEVEL_ORDER ) ),
+			'estimates' => array_map( function ( $l ) use ( $profile ) { return Digitalisimo_AI_Site_Builder::estimate( array_merge( $profile, array( 'nivel' => $l ) ) ); }, array_combine( Digitalisimo_AI_Site_Profile::LEVEL_ORDER, Digitalisimo_AI_Site_Profile::LEVEL_ORDER ) ),
+			'expand'    => Digitalisimo_AI_Site_Builder::expand_estimate( $profile ),
+			'site'      => array( 'name' => (string) get_option( 'blogname' ), 'tagline' => (string) get_option( 'blogdescription' ) ),
 			'build'     => Digitalisimo_AI_Site_Builder::summary(),
 			'store'     => Digitalisimo_AI_Site_Builder::woo(),
 			'builder'   => Digitalisimo_AI_Site_Builder::elementor(),
@@ -161,13 +172,29 @@ final class Digitalisimo_AI_Site_Wizard {
 		$input = (array) $request->get_json_params();
 		$input = is_array( $input['profile'] ?? null ) ? $input['profile'] : $input;
 		$old   = Digitalisimo_AI_Site_Profile::get();
+		$build = Digitalisimo_AI_Site_Builder::get();
+		$notes = array();
+		// Ya publicado, el nivel no cambia por aquí (no crearía páginas): se ofrece «Ampliar sitio web».
+		if ( ! empty( $build['published'] ) && isset( $input['nivel'] ) && (string) $input['nivel'] !== (string) $old['nivel'] ) {
+			$notes[]         = 'Tu sitio sigue «' . ( Digitalisimo_AI_Site_Profile::LEVELS[ Digitalisimo_AI_Site_Profile::level( $old ) ][0] ?? '' ) . '»: para hacerlo más completo usa «Ampliar sitio web», que agrega las páginas y secciones.';
+			$input['nivel'] = $old['nivel'];
+		}
 		$new   = Digitalisimo_AI_Site_Profile::save( $input );
 		$state = self::state();
+		if ( '' !== trim( (string) ( $input['maps_url'] ?? '' ) ) && '' === $new['maps_url'] ) {
+			$notes[] = 'El enlace de Google Maps no se guardó: debe empezar con https:// y ser de Google Maps (por ejemplo, https://maps.app.goo.gl/…). Cópialo con «Compartir» en tu ficha de Google.';
+		}
+		$moved = array_intersect( array_map( 'intval', (array) ( $input['images'] ?? array() ) ), array_map( 'intval', array_merge( (array) $new['logos'], (array) $new['found_logos'] ) ) );
+		if ( $moved ) {
+			$notes[] = 1 === count( $moved ) ? 'Una de tus fotos parece un logo: la usamos sólo en el encabezado y el pie, nunca como foto.' : count( $moved ) . ' de tus fotos parecen logos: las usamos sólo en el encabezado y el pie, nunca como fotos.';
+		}
 		// Ya publicado, «Guardar mis datos» deja al día el sitio (lo que no tiene cambios a mano) y SEO.
-		$build = Digitalisimo_AI_Site_Builder::get();
 		if ( ! empty( $build['published'] ) ) {
-			$state['notice'] = Digitalisimo_AI_Site_Builder::after_profile_change( $old, $new );
-			$state['build']  = Digitalisimo_AI_Site_Builder::summary();
+			array_unshift( $notes, Digitalisimo_AI_Site_Builder::after_profile_change( $old, $new ) );
+			$state['build'] = Digitalisimo_AI_Site_Builder::summary();
+		}
+		if ( $notes ) {
+			$state['notice'] = implode( ' ', array_filter( $notes ) );
 		}
 		return rest_ensure_response( $state );
 	}
@@ -189,8 +216,26 @@ final class Digitalisimo_AI_Site_Wizard {
 		return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
 	}
 
-	public static function rest_publish() {
-		$result = Digitalisimo_AI_Site_Builder::publish();
+	public static function rest_publish( $request = null ) {
+		$result = Digitalisimo_AI_Site_Builder::publish( array(), $request && method_exists( $request, 'get_param' ) && rest_sanitize_boolean( $request->get_param( 'design' ) ) );
+		return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
+	}
+
+	/** «Ver otro diseño» (sólo en borrador; no gasta IA): la pantalla sigue con `step` como al crear. */
+	public static function rest_redesign() {
+		$result = Digitalisimo_AI_Site_Builder::redesign();
+		return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
+	}
+
+	/** «Ampliar sitio web» (con o sin IA, con su costo antes en la pantalla): la pantalla sigue con `step`. */
+	public static function rest_expand( $request ) {
+		$result = Digitalisimo_AI_Site_Builder::expand( '', rest_sanitize_boolean( $request->get_param( 'ai' ) ) );
+		return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
+	}
+
+	/** «Volver al diseño anterior» (ya publicado). */
+	public static function rest_revert() {
+		$result = Digitalisimo_AI_Site_Builder::revert_design();
 		return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
 	}
 
@@ -220,13 +265,13 @@ final class Digitalisimo_AI_Site_Wizard {
 			),
 			self::EDIT    => array(
 				'label'               => 'Corregir mi sitio creado paso a paso',
-				'description'         => 'Corrige lo que creó «Crear mi sitio» sin rehacer lo demás. action: colors (colors: primary, secondary, accent, text en #RRGGBB: los de la marca), fonts (fonts: headings, body), add_page (page: nosotros, servicios, tienda, precios, galeria, citas, preguntas o contacto; texts opcional con titulo, intro e items [{nombre, texto, precio}] SÓLO con lo que dijo la persona), text (page, field: titulo, subtitulo, boton, intro, texto…, value), image (page, slot: portada o presentacion en inicio, principal en las demás, image_id de su biblioteca), rebuild (page) o contact (profile: phone, whatsapp, email, address, city, hours, social, about, offers). Lo que está en borrador se corrige directo; lo publicado, con su confirmación. Una página con cambios a mano no se pisa.',
+				'description'         => 'Corrige lo que creó «Crear mi sitio» sin rehacer lo demás. action: colors (colors: primary, secondary, accent, text en #RRGGBB: los de la marca), fonts (fonts: headings, body), add_page (page: nosotros, servicios, tienda, precios, galeria, citas, preguntas o contacto; texts opcional con titulo, intro e items [{nombre, texto, precio}] SÓLO con lo que dijo la persona), text (page, field: titulo, subtitulo, boton, intro, texto…, value), image (page, slot: portada o presentacion en inicio, principal en las demás, image_id de su biblioteca), rebuild (page), contact (profile: phone, whatsapp, email, address, city, hours, social, about, offers, testimonials y team SÓLO con lo que escribió la persona), redesign (otro diseño: otras secciones, letra y forma con los mismos textos, sólo antes de publicar), revert (ya publicado: volver al diseño que tenía el sitio) o expand («Ampliar sitio web»: sube el sitio al siguiente nivel, de Esencial a Completo y de Completo a Detallado, agregando páginas y secciones sin rehacer lo editado a mano; con page, sólo esa página, p. ej. «haz Servicios más detallada»). El nivel del sitio (nivel: esencial, completo o detallado) se llama ante la persona «¿Qué tan completo quieres tu sitio?»: Esencial, Completo o Detallado. Lo que está en borrador se corrige directo; lo publicado, con su confirmación. Una página con cambios a mano no se pisa.',
 				'input_schema'        => array(
 					'type'                 => 'object',
 					'required'             => array( 'action' ),
 					'properties'           => array(
-						'action'   => array( 'type' => 'string', 'enum' => array( 'colors', 'fonts', 'add_page', 'text', 'image', 'rebuild', 'contact' ) ),
-						'page'     => array( 'type' => 'string', 'enum' => array_keys( Digitalisimo_AI_Site_Profile::PAGES ) ),
+						'action'   => array( 'type' => 'string', 'enum' => array( 'colors', 'fonts', 'add_page', 'text', 'image', 'rebuild', 'contact', 'redesign', 'revert', 'expand' ) ),
+						'page'     => array( 'type' => 'string', 'pattern' => '^(inicio|tienda|servicios|nosotros|precios|galeria|citas|preguntas|contacto|politicas|servicio-[1-4])$' ),
 						'field'    => array( 'type' => 'string' ),
 						'value'    => array( 'type' => 'string', 'maxLength' => 1200 ),
 						'slot'     => array( 'type' => 'string' ),
@@ -246,7 +291,7 @@ final class Digitalisimo_AI_Site_Wizard {
 			self::PUBLISH => array(
 				'label'               => 'Publicar mi sitio creado paso a paso',
 				'description'         => 'Publica de una vez lo que creó «Crear mi sitio»: sus páginas en borrador, el encabezado, el pie, el menú, la portada, el nombre y el logo, los colores y tipografías, los datos para Google y, si es tienda, lo básico de WooCommerce (sin productos de muestra). Sólo cuando la persona lo pida.',
-				'input_schema'        => array( 'type' => 'object', 'default' => array(), 'properties' => array( 'pages' => array( 'type' => 'array', 'items' => array( 'type' => 'integer' ), 'description' => 'Sólo estas páginas (por defecto, todas).' ) ), 'additionalProperties' => false ),
+				'input_schema'        => array( 'type' => 'object', 'default' => array(), 'properties' => array( 'pages' => array( 'type' => 'array', 'items' => array( 'type' => 'integer' ), 'description' => 'Sólo estas páginas (por defecto, todas).' ), 'design' => array( 'type' => 'boolean', 'description' => 'Sólo si la persona pidió volver al diseño nuevo después de «Volver al diseño anterior».' ) ), 'additionalProperties' => false ),
 				'execute_callback'    => array( __CLASS__, 'ability_publish' ),
 				'permission_callback' => array( __CLASS__, 'ability_permission' ),
 				'meta'                => $meta( false ),
@@ -271,8 +316,9 @@ final class Digitalisimo_AI_Site_Wizard {
 			$images[] = array( 'image_id' => (int) $id, 'nombre' => get_the_title( $id ) );
 		}
 		$slots = array();
-		foreach ( Digitalisimo_AI_Site_Layout::SLOTS as $page => $list ) {
-			$slots[ $page ] = array_keys( $list );
+		$r     = Digitalisimo_AI_Site_Builder::get();
+		foreach ( Digitalisimo_AI_Site_Profile::pages( $profile ) as $page ) {
+			$slots[ $page ] = array_keys( Digitalisimo_AI_Site_Builder::photo_slots( $r, $profile, $page ) );
 		}
 		return array(
 			'perfil'      => Digitalisimo_AI_Site_Profile::as_data( $profile ),
@@ -287,12 +333,31 @@ final class Digitalisimo_AI_Site_Wizard {
 	}
 
 	public static function ability_edit( $input = null ) {
-		return Digitalisimo_AI_Site_Builder::edit( is_array( $input ) ? $input : array() );
+		$input = is_array( $input ) ? $input : array();
+		if ( 'redesign' === ( $input['action'] ?? '' ) ) {
+			$s = Digitalisimo_AI_Site_Builder::redesign();
+			for ( $i = 0; $i < 40 && ! is_wp_error( $s ) && empty( $s['done'] ); $i++ ) {
+				$s = Digitalisimo_AI_Site_Builder::step();
+			}
+			return $s;
+		}
+		if ( 'expand' === ( $input['action'] ?? '' ) ) {
+			// Desde el Asistente, sin otra consulta a la IA: los textos de lo nuevo salen de los datos.
+			$s = Digitalisimo_AI_Site_Builder::expand( (string) ( $input['page'] ?? '' ), false );
+			for ( $i = 0; $i < 60 && ! is_wp_error( $s ) && empty( $s['done'] ); $i++ ) {
+				$s = Digitalisimo_AI_Site_Builder::step();
+			}
+			return $s;
+		}
+		if ( 'revert' === ( $input['action'] ?? '' ) ) {
+			return Digitalisimo_AI_Site_Builder::revert_design();
+		}
+		return Digitalisimo_AI_Site_Builder::edit( $input );
 	}
 
 	public static function ability_publish( $input = null ) {
 		$input = is_array( $input ) ? $input : array();
-		return Digitalisimo_AI_Site_Builder::publish( array_map( 'intval', (array) ( $input['pages'] ?? array() ) ) );
+		return Digitalisimo_AI_Site_Builder::publish( array_map( 'intval', (array) ( $input['pages'] ?? array() ) ), ! empty( $input['design'] ) );
 	}
 
 	public static function server_tools( $tools ) {
@@ -350,12 +415,15 @@ final class Digitalisimo_AI_Site_Wizard {
 				)
 			);
 			$what = empty( $build['published'] ) ? ' con tu encabezado, tu pie y tu menú, y va a cambiar el nombre del sitio, su portada, su logo, sus colores y letras y tus datos para Google' : '';
+			if ( ! empty( $input['design'] ) && ! empty( $build['reverted'] ) && empty( $build['active'] ) ) {
+				return array( 'text' => 'Voy a volver a poner el diseño nuevo de tu sitio (sus colores, su letra, su encabezado y su pie)' . ( $n ? ' y a publicar ' . $n . ( 1 === $n ? ' página' : ' páginas' ) : '' ) . '. Desde ese momento cualquiera lo ve.' );
+			}
 			return array( 'text' => 'Voy a publicar ' . $n . ( 1 === $n ? ' página' : ' páginas' ) . ' de tu sitio' . $what . '. Desde ese momento cualquiera lo puede ver.' );
 		}
 		if ( self::EDIT === $name ) {
-			$labels = array( 'colors' => 'cambiar los colores de tu sitio', 'fonts' => 'cambiar las tipografías de tu sitio', 'add_page' => 'agregar una página', 'text' => 'cambiar un texto', 'image' => 'cambiar una foto', 'rebuild' => 'rehacer una página', 'contact' => 'actualizar tus datos de contacto en tu sitio' );
+			$labels = array( 'colors' => 'cambiar los colores de tu sitio', 'fonts' => 'cambiar las tipografías de tu sitio', 'add_page' => 'agregar una página', 'text' => 'cambiar un texto', 'image' => 'cambiar una foto', 'rebuild' => 'rehacer una página', 'contact' => 'actualizar tus datos de contacto en tu sitio', 'redesign' => 'probar otro diseño para tu sitio', 'revert' => 'volver al diseño que tenía tu sitio antes (colores, letra, encabezado y pie)', 'expand' => 'ampliar tu sitio web con más páginas y secciones' );
 			$page   = (string) ( $input['page'] ?? '' );
-			$where  = isset( Digitalisimo_AI_Site_Profile::PAGES[ $page ] ) ? ' en «' . ( 'inicio' === $page ? 'Inicio' : Digitalisimo_AI_Site_Profile::PAGES[ $page ] ) . '»' : '';
+			$where  = isset( Digitalisimo_AI_Site_Profile::PAGES[ $page ] ) || 0 === strpos( $page, 'servicio-' ) ? ' en «' . Digitalisimo_AI_Site_Profile::page_label( $page, Digitalisimo_AI_Site_Profile::get() ) . '»' : '';
 			$a      = Digitalisimo_AI_Site_Builder::affected( $input );
 			$text   = 'Voy a ' . ( $labels[ $input['action'] ?? '' ] ?? 'corregir tu sitio' ) . $where;
 			if ( ! empty( $input['overwrite'] ) ) {

@@ -25,8 +25,8 @@ final class Digitalisimo_AI_Site_Builder {
 
 	/** Los textos que se pueden cambiar en cada página (corrección «cambia el título del inicio»). */
 	const FIELDS = array(
-		'inicio'    => array( 'titulo', 'subtitulo', 'boton', 'intro_titulo', 'intro', 'beneficios_titulo', 'cta_titulo', 'cta_texto' ),
-		'nosotros'  => array( 'titulo', 'texto' ),
+		'inicio'    => array( 'titulo', 'subtitulo', 'boton', 'eyebrow', 'intro_titulo', 'intro', 'beneficios_titulo', 'servicios_titulo', 'servicios_intro', 'proceso_titulo', 'galeria_titulo', 'cta_titulo', 'cta_texto' ),
+		'nosotros'  => array( 'titulo', 'texto', 'valores_titulo' ),
 		'servicios' => array( 'titulo', 'intro' ),
 		'tienda'    => array( 'titulo', 'intro' ),
 		'precios'   => array( 'titulo', 'intro' ),
@@ -35,6 +35,11 @@ final class Digitalisimo_AI_Site_Builder {
 		'preguntas' => array( 'titulo' ),
 		'contacto'  => array( 'titulo', 'intro' ),
 	);
+
+	/** Los textos que se pueden cambiar en una página (las de cada servicio: título e introducción). */
+	public static function fields( $page ) {
+		return self::FIELDS[ $page ] ?? ( 0 === strpos( (string) $page, 'servicio-' ) ? array( 'titulo', 'intro' ) : array() );
+	}
 
 	public static function get( $fresh = false ) {
 		if ( $fresh && function_exists( 'wp_cache_delete' ) ) {
@@ -121,17 +126,15 @@ final class Digitalisimo_AI_Site_Builder {
 		if ( ! empty( $old['published'] ) ) {
 			return new WP_Error( 'digitalisimo_site_published', 'Tu sitio ya está publicado: pídele al Asistente IA los cambios que quieras y los hace sobre lo que ya tienes.', array( 'status' => 409 ) );
 		}
-		$steps = array( 'texts', 'header', 'footer' );
-		foreach ( Digitalisimo_AI_Site_Profile::pages( $profile ) as $key ) {
-			$steps[] = 'page:' . $key;
-		}
-		$steps[] = 'menu';
+		$steps = array_merge( array( 'texts' ), self::design_steps( $profile ) );
 		$old     = self::drop_unplanned( $old, Digitalisimo_AI_Site_Profile::pages( $profile ) );
 		$r       = array_merge(
 			array( 'pages' => array(), 'images' => array(), 'header' => 0, 'footer' => 0, 'menu' => 0, 'menu_slug' => '' ),
 			$old,
 			array(
-				'version'   => 1,
+				'version'   => 2,
+				'round'     => (int) ( $old['round'] ?? 0 ),
+				'choices'   => (array) ( $old['choices'] ?? array() ),
 				'user'      => (int) get_current_user_id(),
 				'started'   => time(),
 				'finished'  => 0,
@@ -182,13 +185,158 @@ final class Digitalisimo_AI_Site_Builder {
 		}
 	}
 
+	/** Los pasos del diseño (también para «otro diseño»): reparto de fotos, kit, encabezado, pie, páginas y menú. */
+	private static function design_steps( array $profile ) {
+		$steps = array( 'design', 'kit', 'header', 'footer' );
+		foreach ( Digitalisimo_AI_Site_Profile::pages( $profile ) as $key ) {
+			$steps[] = 'page:' . $key;
+		}
+		$steps[] = 'menu';
+		if ( 'detallado' === Digitalisimo_AI_Site_Profile::level( $profile ) ) {
+			$steps[] = 'blog';
+		}
+		return $steps;
+	}
+
+	/**
+	 * «Otro diseño»: mientras el sitio sea borrador, rehace el diseño con otra semilla (otras variantes, letra, forma y
+	 * reparto de fotos) SIN volver a pedir los textos (no gasta IA). Lo que tiene cambios a mano no se pisa.
+	 */
+	public static function redesign() {
+		$r = self::get();
+		if ( empty( $r['pages'] ) ) {
+			return new WP_Error( 'digitalisimo_site_none', 'Todavía no se ha creado un sitio con «Crear mi sitio».', array( 'status' => 404 ) );
+		}
+		if ( ! empty( $r['published'] ) ) {
+			return new WP_Error( 'digitalisimo_site_published', 'Tu sitio ya está publicado: pídele al Asistente IA los cambios que quieras.', array( 'status' => 409 ) );
+		}
+		if ( 'building' === ( $r['status'] ?? '' ) ) {
+			return new WP_Error( 'digitalisimo_site_busy', 'Tu sitio todavía se está construyendo.', array( 'status' => 409 ) );
+		}
+		$profile         = Digitalisimo_AI_Site_Profile::get();
+		$r['round']      = (int) ( $r['round'] ?? 0 ) + 1;
+		$r['choices']    = array();
+		// Las fotos que la persona eligió a mano se quedan; lo demás se vuelve a repartir con el diseño nuevo.
+		$r['steps']      = self::design_steps( $profile );
+		$r['cursor']     = 0;
+		$r['status']     = 'building';
+		$r['skipped']    = array();
+		self::put( $r );
+		return self::summary( $r );
+	}
+
+	/** El estilo del sitio (Site_Design::style()) con su ronda y lo que eligió el modelo. */
+	public static function style( array $r, array $profile ) {
+		return Digitalisimo_AI_Site_Design::style( $profile, (int) ( $r['round'] ?? 0 ), (array) ( $r['choices'] ?? array() ) );
+	}
+
+	private static function layout( array $r, array $profile ) {
+		$style = self::style( $r, $profile );
+		return new Digitalisimo_AI_Site_Layout( Digitalisimo_AI_Site_Layout::variant(), $style['fonts'], $style );
+	}
+
+	/** Los artículos del blog (nivel Detallado): tres entradas en borrador con los textos (de la IA o de base). */
+	private static function save_posts( array $r, array $profile ) {
+		$posts = (array) ( $r['texts']['blog'] ?? array() );
+		if ( ! $posts ) {
+			$base  = Digitalisimo_AI_Site_Texts::fallback( array_merge( $profile, array( 'nivel' => 'detallado' ) ) );
+			$posts = (array) ( $base['blog'] ?? array() );
+			$r['texts']['blog'] = $posts;
+		}
+		foreach ( array_slice( $posts, 0, 3 ) as $i => $post ) {
+			$id = (int) ( $r['posts'][ $i ] ?? 0 );
+			if ( $id && get_post( $id ) && 'trash' !== get_post( $id )->post_status ) {
+				continue; // Un artículo ya creado no se pisa.
+			}
+			$body = Digitalisimo_AI_Site_Layout::html( array( array( 'items' => array( array( 'type' => 'text', 'text' => (string) $post['texto'] ) ) ) ) );
+			$id   = (int) wp_insert_post( wp_slash( array( 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => (string) $post['titulo'], 'post_content' => wp_kses_post( $body ), 'post_author' => (int) get_current_user_id() ) ), false );
+			if ( $id ) {
+				update_post_meta( $id, self::PAGE_META, 'blog-' . ( $i + 1 ) );
+				update_post_meta( $id, Digitalisimo_AI_Assistant_Tools::DRAFT_META, (int) get_current_user_id() );
+				$r['posts'][ $i ] = $id;
+			}
+		}
+		return $r;
+	}
+
+	/**
+	 * «Ampliar sitio web»: sube el sitio al siguiente nivel (Esencial → Completo → Detallado) o sólo una página
+	 * («haz Servicios más detallada»). Agrega las páginas y secciones que faltan SIN rehacer lo que ya existe: una página
+	 * del asistente sin cambios a mano se vuelve a armar con más secciones (con sus mismos textos y fotos); una con
+	 * cambios a mano no se toca. Si se pide con IA, una sola consulta para los textos de lo nuevo.
+	 */
+	public static function expand( $page = '', $ai = false ) {
+		$r = self::get();
+		if ( empty( $r['pages'] ) ) {
+			return new WP_Error( 'digitalisimo_site_none', 'Todavía no se ha creado un sitio con «Crear mi sitio».', array( 'status' => 404 ) );
+		}
+		if ( 'building' === ( $r['status'] ?? '' ) ) {
+			return new WP_Error( 'digitalisimo_site_busy', 'Tu sitio todavía se está construyendo.', array( 'status' => 409 ) );
+		}
+		$profile = Digitalisimo_AI_Site_Profile::get();
+		$page    = (string) $page;
+		$now     = Digitalisimo_AI_Site_Profile::level( $profile, $page );
+		$next    = Digitalisimo_AI_Site_Profile::next_level( $now );
+		if ( '' === $next ) {
+			return new WP_Error( 'digitalisimo_site_max', '' !== $page ? 'Esa página ya es de las más completas.' : 'Tu sitio ya es «Detallado», el más completo.', array( 'status' => 409 ) );
+		}
+		if ( '' !== $page ) {
+			if ( ! isset( $r['pages'][ $page ] ) ) {
+				return new WP_Error( 'digitalisimo_site_page', 'No encontré esa página entre las que creó el asistente.', array( 'status' => 400 ) );
+			}
+			$levels          = (array) $profile['page_levels'];
+			$levels[ $page ] = $next;
+			$profile         = Digitalisimo_AI_Site_Profile::save( array( 'page_levels' => $levels ) );
+			$steps           = array( 'page:' . $page );
+		} else {
+			$profile = Digitalisimo_AI_Site_Profile::save( array( 'nivel' => $next ) );
+			$steps   = array( 'regrid', 'more' );
+			$pending = array();
+			foreach ( Digitalisimo_AI_Site_Profile::pages( $profile ) as $key ) {
+				$id = (int) ( $r['pages'][ $key ] ?? 0 );
+				// Ya publicado: lo nuevo se arma en borrador y lo publicado (Inicio, las páginas en vivo, el encabezado, el
+				// pie y el menú) no cambia hasta «Publicar»: así nadie ve enlaces a borradores.
+				if ( ! empty( $r['published'] ) && $id && 'publish' === get_post_status( $id ) ) {
+					$pending[] = $key;
+					continue;
+				}
+				$steps[] = 'page:' . $key;
+				if ( ! empty( $r['published'] ) ) {
+					$pending[] = $key;
+				}
+			}
+			if ( ! empty( $r['published'] ) ) {
+				$r['pending'] = array_values( array_unique( array_merge( (array) ( $r['pending'] ?? array() ), $pending, array( 'header', 'footer' ) ) ) );
+			} else {
+				$steps = array_merge( $steps, array( 'menu', 'header', 'footer' ) );
+			}
+			if ( 'detallado' === $next ) {
+				$steps[] = 'blog';
+			}
+		}
+		$r['ai']      = (bool) $ai;
+		$r['steps']   = $steps;
+		$r['cursor']  = 0;
+		$r['status']  = 'building';
+		$r['skipped'] = array();
+		$r['expanded'] = $next;
+		self::put( $r );
+		return self::summary( $r );
+	}
+
+	/** Lo que costaría «Ampliar sitio web» con IA (sólo los textos de lo nuevo, una consulta). */
+	public static function expand_estimate( array $profile ) {
+		$next = Digitalisimo_AI_Site_Profile::next_level( Digitalisimo_AI_Site_Profile::level( $profile ) );
+		return '' === $next ? array() : array( 'level' => $next, 'label' => Digitalisimo_AI_Site_Profile::LEVELS[ $next ][0] ) + self::estimate( array_merge( $profile, array( 'nivel' => $next ) ) );
+	}
+
 	/** Las etiquetas llanas de cada paso. */
 	public static function step_label( $step ) {
 		if ( 0 === strpos( $step, 'page:' ) ) {
 			$key = substr( $step, 5 );
-			return 'Creando la página «' . ( Digitalisimo_AI_Site_Profile::PAGES[ $key ] ?? $key ) . '»';
+			return 'Creando la página «' . Digitalisimo_AI_Site_Profile::page_label( $key, Digitalisimo_AI_Site_Profile::get() ) . '»';
 		}
-		$labels = array( 'texts' => 'Escribiendo los textos de tu sitio', 'header' => 'Armando el encabezado con tu logo y tu menú', 'footer' => 'Armando el pie con tus datos de contacto', 'menu' => 'Ordenando el menú' );
+		$labels = array( 'regrid' => 'Repartiendo tus fotos en lo nuevo', 'blog' => 'Escribiendo los artículos de tu blog', 'more' => 'Escribiendo los textos de lo nuevo', 'texts' => 'Escribiendo los textos de tu sitio', 'design' => 'Eligiendo el diseño y repartiendo tus fotos', 'kit' => 'Preparando tus colores y tu letra', 'header' => 'Armando el encabezado con tu logo y tu menú', 'footer' => 'Armando el pie con tus datos de contacto', 'menu' => 'Ordenando el menú' );
 		return $labels[ $step ] ?? $step;
 	}
 
@@ -213,7 +361,53 @@ final class Digitalisimo_AI_Site_Builder {
 				if ( '' !== $t['note'] ) {
 					$r['notes'][] = $t['note'];
 				}
-				$r['usage'] = $t['usage'];
+				$r['usage']   = $t['usage'];
+				$r['choices'] = (array) ( $t['choices'] ?? array() );
+			} elseif ( 'design' === $step ) {
+				$style       = self::style( $r, $profile );
+				// Las fotos que la persona eligió a mano quedan fijas: el reparto no las repite en otro lugar.
+				$r['alloc']  = Digitalisimo_AI_Site_Design::allocate( Digitalisimo_AI_Site_Profile::pages( $profile ), $profile, $style, array( 'slots' => (array) ( $r['images'] ?? array() ) ) );
+				$r['design'] = array( 'family' => $style['family'], 'variant' => $style['variant'], 'fonts' => $style['fonts'], 'radius' => $style['radius'], 'cards' => $style['cards'], 'seed' => $style['seed'], 'round' => $style['round'] );
+			} elseif ( 'regrid' === $step ) {
+				// Al ampliar: las fotos libres van a los lugares nuevos; lo que ya tienen las páginas que existen se queda
+				// (la galería de Inicio cede sus fotos a una página Galería nueva). Ninguna se repite.
+				$plan  = Digitalisimo_AI_Site_Profile::pages( $profile );
+				$fixed = array( 'slots' => array(), 'gallery' => array() );
+				foreach ( (array) ( $r['alloc']['slots'] ?? array() ) as $page => $list ) {
+					if ( isset( $r['pages'][ $page ] ) ) {
+						$fixed['slots'][ $page ] = $list;
+					}
+				}
+				foreach ( (array) ( $r['alloc']['gallery'] ?? array() ) as $page => $list ) {
+					if ( isset( $r['pages'][ $page ] ) && ! ( 'inicio' === $page && in_array( 'galeria', $plan, true ) && ! isset( $r['pages']['galeria'] ) ) ) {
+						$fixed['gallery'][ $page ] = $list;
+					}
+				}
+				foreach ( (array) ( $r['images'] ?? array() ) as $page => $list ) {
+					foreach ( (array) $list as $slot => $id ) {
+						$fixed['slots'][ $page ][ $slot ] = (int) $id;
+					}
+				}
+				$r['alloc'] = Digitalisimo_AI_Site_Design::allocate( $plan, $profile, self::style( $r, $profile ), $fixed );
+			} elseif ( 'more' === $step ) {
+				// «Ampliar sitio web»: sólo los textos de lo nuevo; lo que ya había se queda como está.
+				$t = Digitalisimo_AI_Site_Texts::generate( $profile, ! empty( $r['ai'] ) );
+				foreach ( $t['texts'] as $key => $value ) {
+					if ( 'seo' === $key ) {
+						foreach ( (array) $value as $page => $seo ) {
+							$r['texts']['seo'][ $page ] = $r['texts']['seo'][ $page ] ?? $seo;
+						}
+						continue;
+					}
+					$r['texts'][ $key ] = is_array( $value ) && is_array( $r['texts'][ $key ] ?? null ) ? $r['texts'][ $key ] + $value : ( $r['texts'][ $key ] ?? $value );
+				}
+				if ( '' !== $t['note'] ) {
+					$r['notes'][] = $t['note'];
+				}
+			} elseif ( 'blog' === $step ) {
+				$r = self::save_posts( $r, $profile );
+			} elseif ( 'kit' === $step ) {
+				$r = self::ensure_kit( $r, $profile );
 			} elseif ( 'header' === $step || 'footer' === $step ) {
 				$r = self::ensure_menu( $r, $profile );
 				$r = self::save_part( $r, $profile, $step );
@@ -222,8 +416,13 @@ final class Digitalisimo_AI_Site_Builder {
 			} elseif ( 'menu' === $step ) {
 				$r = self::ensure_menu( $r, $profile );
 				$r = self::sync_menu( $r );
-				// El encabezado vuelve a pintarse con las direcciones reales de Contacto y Tienda.
+				// El encabezado, el pie y la portada vuelven a pintarse con las direcciones reales de las demás páginas
+				// (botones a Servicios, accesos rápidos, enlaces del pie); lo editado a mano no se toca.
 				$r = self::save_part( $r, $profile, 'header' );
+				$r = self::save_part( $r, $profile, 'footer' );
+				if ( ! empty( $r['pages']['inicio'] ) && self::rebuildable( (int) $r['pages']['inicio'] ) ) {
+					$r = self::save_page( $r, $profile, 'inicio' );
+				}
 			}
 			$r['cursor'] = (int) $r['cursor'] + 1;
 			if ( $r['cursor'] >= count( $r['steps'] ) ) {
@@ -260,16 +459,34 @@ final class Digitalisimo_AI_Site_Builder {
 	/** Las direcciones de las páginas creadas (para botones y menú). */
 	private static function urls( array $r ) {
 		$out = array();
+		// Ya publicado, sólo enlaces a páginas publicadas (un borrador daría 404 a quien visita).
+		$live = ! empty( $r['published'] );
 		foreach ( (array) $r['pages'] as $key => $id ) {
-			if ( get_post( (int) $id ) ) {
+			if ( get_post( (int) $id ) && ( ! $live || 'publish' === get_post_status( (int) $id ) ) ) {
 				$out[ $key ] = get_permalink( (int) $id );
 			}
 		}
 		return $out;
 	}
 
-	private static function ctx( array $r, $key ) {
-		return array( 'images' => (array) ( $r['images'][ $key ] ?? array() ), 'urls' => self::urls( $r ), 'store' => self::woo() );
+	/**
+	 * Lo que necesita una página para pintarse: el estilo, sus fotos (el reparto, con lo que la persona eligió encima),
+	 * las de su galería, las direcciones de las demás páginas y todos los textos.
+	 */
+	private static function ctx( array $r, $key, ?array $profile = null ) {
+		$profile = $profile ?? Digitalisimo_AI_Site_Profile::get();
+		if ( empty( $r['alloc'] ) ) {
+			$r['alloc'] = Digitalisimo_AI_Site_Design::allocate( Digitalisimo_AI_Site_Profile::pages( $profile ), $profile, self::style( $r, $profile ) );
+		}
+		$images = array_merge( (array) ( $r['alloc']['slots'][ $key ] ?? array() ), array_filter( (array) ( $r['images'][ $key ] ?? array() ) ) );
+		return array(
+			'style'   => self::style( $r, $profile ),
+			'images'  => $images,
+			'gallery' => (array) ( $r['alloc']['gallery'][ $key ] ?? array() ),
+			'urls'    => self::urls( $r ),
+			'store'   => self::woo(),
+			'all'     => (array) ( $r['texts'] ?? array() ),
+		);
 	}
 
 	/**
@@ -286,8 +503,8 @@ final class Digitalisimo_AI_Site_Builder {
 				$r['texts']['seo'][ $key ] = $base['seo'][ $key ];
 			}
 		}
-		$spec  = Digitalisimo_AI_Site_Layout::spec( $key, $profile, $texts, self::ctx( $r, $key ) );
-		$title = 'inicio' === $key ? 'Inicio' : ( Digitalisimo_AI_Site_Profile::PAGES[ $key ] ?? ucfirst( $key ) );
+		$spec  = Digitalisimo_AI_Site_Layout::spec( $key, $profile, $texts, self::ctx( $r, $key, $profile ) );
+		$title = Digitalisimo_AI_Site_Profile::page_label( $key, $profile );
 		$id    = (int) ( $r['pages'][ $key ] ?? 0 );
 		$post  = $id ? get_post( $id ) : null;
 		if ( $post && 'trash' === $post->post_status ) {
@@ -297,6 +514,9 @@ final class Digitalisimo_AI_Site_Builder {
 		if ( $post && ! $force && ! self::rebuildable( $id ) ) {
 			$r['skipped'][ $key ] = 'edited';
 			return $r;
+		}
+		if ( 'politicas' === $key && ! $post ) {
+			$r['notes'][] = 'El aviso de privacidad es una base con tus datos: revísalo (o pídele a quien te asesora que lo revise) antes de publicar.';
 		}
 		$excerpt = (string) ( $r['texts']['seo'][ $key ]['descripcion'] ?? '' );
 		$data    = array(
@@ -321,7 +541,7 @@ final class Digitalisimo_AI_Site_Builder {
 		update_post_meta( $id, self::PAGE_META, $key );
 		update_post_meta( $id, Digitalisimo_AI_Assistant_Tools::DRAFT_META, (int) get_current_user_id() );
 		if ( self::elementor() ) {
-			self::save_elementor( $id, ( new Digitalisimo_AI_Site_Layout( Digitalisimo_AI_Site_Layout::variant(), Digitalisimo_AI_Site_Profile::fonts( $profile ) ) )->elementor( $spec ), array( 'template' => 'elementor_header_footer', 'hide_title' => 'yes' ) );
+			self::save_elementor( $id, self::layout( $r, $profile )->elementor( $spec ), array( 'template' => 'elementor_header_footer', 'hide_title' => 'yes' ) );
 		}
 		self::stamp( $id );
 		$r['pages'][ $key ] = $id;
@@ -330,6 +550,9 @@ final class Digitalisimo_AI_Site_Builder {
 	}
 
 	const STAMP_META = '_digitalisimo_ai_site_stamp';
+
+	/** El encabezado y el pie nuevos ya publicados y activos (opción con carga automática: el front no consulta más). */
+	const ACTIVE_OPTION = 'digitalisimo_ai_site_design_active';
 
 	/**
 	 * La huella de lo que dejó el asistente: el contenido del constructor Y el del editor, el título y el extracto (sin
@@ -416,7 +639,8 @@ final class Digitalisimo_AI_Site_Builder {
 		if ( ! self::elementor() ) {
 			return $r; // Sin Elementor, el tema pinta su cabecera (logo y menú) y su pie (menú) al publicar.
 		}
-		$spec = 'header' === $part ? Digitalisimo_AI_Site_Layout::header_spec( $profile, (string) $r['menu_slug'], array( 'urls' => self::urls( $r ) ) ) : Digitalisimo_AI_Site_Layout::footer_spec( $profile, (array) ( $r['texts'] ?? array() ) );
+		$ctx  = array( 'urls' => self::urls( $r ), 'style' => self::style( $r, $profile ), 'all' => (array) ( $r['texts'] ?? array() ) );
+		$spec = 'header' === $part ? Digitalisimo_AI_Site_Layout::header_spec( $profile, (string) $r['menu_slug'], $ctx ) : Digitalisimo_AI_Site_Layout::footer_spec( $profile, (array) ( $r['texts'] ?? array() ), $ctx );
 		$id   = (int) ( $r[ $part ] ?? 0 );
 		if ( $id && get_post( $id ) && 'trash' !== get_post( $id )->post_status && ! $force && ! self::rebuildable( $id ) ) {
 			$r['skipped'][ $part ] = 'edited';
@@ -444,7 +668,7 @@ final class Digitalisimo_AI_Site_Builder {
 				}
 			}
 		}
-		self::save_elementor( $id, ( new Digitalisimo_AI_Site_Layout( Digitalisimo_AI_Site_Layout::variant(), Digitalisimo_AI_Site_Profile::fonts( $profile ) ) )->elementor( $spec ), array() );
+		self::save_elementor( $id, self::layout( $r, $profile )->elementor( $spec ), array() );
 		update_post_meta( $id, self::PAGE_META, $part );
 		update_post_meta( $id, Digitalisimo_AI_Assistant_Tools::DRAFT_META, (int) get_current_user_id() );
 		self::conditions( $id );
@@ -466,6 +690,220 @@ final class Digitalisimo_AI_Site_Builder {
 			}
 		}
 		update_post_meta( $id, '_elementor_conditions', array( 'include/general' ) );
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* El kit global NUEVO del sitio.                                       */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Crea (o pone al día, mientras sea borrador) el kit global NUEVO de este sitio: colores, letras, botones y títulos
+	 * del diseño. Nunca toca el kit que ya tenía el sitio: el nuevo queda en borrador y sólo se activa al «Publicar
+	 * todo»; antes, la vista previa lo usa (preview_kit()).
+	 */
+	public static function ensure_kit( array $r, array $profile ) {
+		if ( ! self::elementor() ) {
+			return $r;
+		}
+		$settings = Digitalisimo_AI_Site_Design::kit_settings( self::style( $r, $profile ) );
+		$id       = (int) ( $r['kit'] ?? 0 );
+		$post     = $id ? get_post( $id ) : null;
+		if ( $post && 'trash' !== $post->post_status && 'kit' === get_post_meta( $id, self::PAGE_META, true ) ) {
+			// Al rehacer: sólo lo del diseño; lo demás que tenga el kit nuevo (lo cambiado a mano) se queda.
+			$now = get_post_meta( $id, '_elementor_page_settings', true );
+			self::kit_save( $id, Digitalisimo_AI_Site_Design::merge_kit( is_array( $now ) ? $now : array(), $settings ), true );
+			return $r;
+		}
+		// Nuevo: parte de los ajustes del kit que ya tenía el sitio (sus colores y letras propios, sus cortes) y cambia
+		// sólo lo del diseño; el kit anterior no se toca.
+		$active = (int) get_option( 'elementor_active_kit', 0 );
+		$old    = $active ? get_post_meta( $active, '_elementor_page_settings', true ) : array();
+		$settings = Digitalisimo_AI_Site_Design::merge_kit( is_array( $old ) ? $old : array(), $settings );
+		$title = 'Diseño de ' . $profile['name'];
+		$id    = 0;
+		if ( class_exists( '\Elementor\Plugin', false ) && isset( \Elementor\Plugin::$instance->kits_manager ) && method_exists( \Elementor\Plugin::$instance->kits_manager, 'create' ) ) {
+			try {
+				// Publicado pero NO activo: Elementor sólo pinta en el frente un kit publicado (también en la vista
+				// previa); mientras no sea el activo, no cambia nada del sitio. Se activa al «Publicar todo».
+				$id = (int) \Elementor\Plugin::$instance->kits_manager->create( array( 'post_title' => $title, 'post_status' => 'publish', 'settings' => $settings ) );
+			} catch ( \Throwable $e ) {
+				$id = 0;
+			}
+		}
+		if ( ! $id ) {
+			$id = (int) wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => $title, 'post_author' => (int) get_current_user_id() ) );
+			if ( ! $id ) {
+				$r['notes'][] = 'No pude preparar los colores y la letra de tu sitio.';
+				return $r;
+			}
+			update_post_meta( $id, '_elementor_template_type', 'kit' );
+			update_post_meta( $id, '_elementor_edit_mode', 'builder' );
+			if ( function_exists( 'wp_set_object_terms' ) ) {
+				wp_set_object_terms( $id, 'kit', 'elementor_library_type' );
+			}
+			update_post_meta( $id, '_elementor_page_settings', $settings );
+		}
+		update_post_meta( $id, self::PAGE_META, 'kit' );
+		update_post_meta( $id, Digitalisimo_AI_Assistant_Tools::DRAFT_META, (int) get_current_user_id() );
+		$r['kit'] = $id;
+		return $r;
+	}
+
+	/** Guarda los ajustes del kit (todos, o combinados con lo que ya tiene si $replace es falso). */
+	private static function kit_save( $id, array $settings, $replace ) {
+		$old = get_post_meta( (int) $id, '_elementor_page_settings', true );
+		$new = $replace || ! is_array( $old ) ? $settings : array_merge( $old, $settings );
+		if ( class_exists( '\Elementor\Plugin', false ) && isset( \Elementor\Plugin::$instance->documents ) ) {
+			try {
+				$doc = \Elementor\Plugin::$instance->documents->get( (int) $id, false );
+				if ( $doc && method_exists( $doc, 'save' ) ) {
+					$doc->save( array( 'settings' => $new ) );
+					return;
+				}
+			} catch ( \Throwable $e ) {
+				unset( $e );
+			}
+		}
+		update_post_meta( (int) $id, '_elementor_page_settings', $new );
+	}
+
+	/** En la vista previa de las páginas del asistente, el kit activo es el nuevo (sin cambiar el del sitio). */
+	public static function preview_kit( $pre ) {
+		static $busy = false;
+		if ( $busy || false !== $pre ) {
+			return $pre;
+		}
+		$busy = true;
+		try {
+			$r = self::get();
+			if ( empty( $r['kit'] ) || ! empty( $r['design_active'] ) || ! self::previewing() ) {
+				return $pre;
+			}
+			$status = get_post_status( (int) $r['kit'] );
+			return $status && 'trash' !== $status ? (int) $r['kit'] : $pre;
+		} finally {
+			$busy = false;
+		}
+	}
+
+	/**
+	 * Al publicar: el kit nuevo pasa a ser el activo y el encabezado y el pie nuevos ganan a los que ya había (prioridad
+	 * manual del constructor de temas y el filtro de prioridades). Lo anterior se guarda (`previous_design`) y no se
+	 * borra ni se cambia, para poder volver (revert_design()).
+	 */
+	private static function apply_design( array $r ) {
+		if ( empty( $r['previous_design'] ) ) {
+			$r['previous_design'] = array( 'kit' => (int) get_option( 'elementor_active_kit', 0 ), 'parts' => self::live_parts() );
+		}
+		$kit = (int) ( $r['kit'] ?? 0 );
+		if ( $kit && get_post( $kit ) ) {
+			if ( 'publish' !== get_post_status( $kit ) ) {
+				wp_update_post( array( 'ID' => $kit, 'post_status' => 'publish' ) );
+			}
+			update_option( 'elementor_active_kit', $kit );
+		}
+		foreach ( array( 'header', 'footer' ) as $part ) {
+			$id = (int) ( $r[ $part ] ?? 0 );
+			if ( $id && get_post( $id ) ) {
+				self::priority( $id, true );
+			}
+		}
+		$r['design_active'] = time();
+		unset( $r['reverted'] );
+		return $r;
+	}
+
+	/** Los encabezados y pies publicados que ya tenía el sitio (para el registro de lo anterior). */
+	private static function live_parts() {
+		global $wpdb;
+		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_col' ) ) {
+			return array();
+		}
+		$out = array();
+		foreach ( array( 'header', 'footer' ) as $part ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- una vez al publicar.
+			$out[ $part ] = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT p.ID FROM {$wpdb->posts} p JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = '_elementor_template_type' WHERE p.post_type = 'elementor_library' AND p.post_status = 'publish' AND m.meta_value = %s", $part ) ) );
+		}
+		return $out;
+	}
+
+	/** Prioridad manual 1 (gana a las demás) en el encabezado o el pie nuevos, o se quita al volver al diseño anterior. */
+	private static function priority( $id, $on ) {
+		$settings = get_post_meta( (int) $id, '_elementor_page_settings', true );
+		$settings = is_array( $settings ) ? $settings : array();
+		if ( $on ) {
+			$settings['digitalisimo_tb_priority'] = 1;
+		} else {
+			unset( $settings['digitalisimo_tb_priority'] );
+		}
+		update_post_meta( (int) $id, '_elementor_page_settings', $settings );
+	}
+
+	/**
+	 * «Volver al diseño anterior» (ya publicado): el kit que tenía el sitio vuelve a ser el activo y el encabezado y el
+	 * pie nuevos pasan a borrador, así vuelven a verse los de antes (que nunca se tocaron). Las páginas siguen igual.
+	 * Se puede volver al nuevo con «Publicar todo».
+	 */
+	public static function revert_design() {
+		$r = self::get();
+		if ( empty( $r['published'] ) || empty( $r['design_active'] ) ) {
+			return new WP_Error( 'digitalisimo_site_no_design', 'Tu sitio no tiene un diseño nuevo publicado que se pueda quitar.', array( 'status' => 409 ) );
+		}
+		$lock = class_exists( 'Digitalisimo_AI_Assistant_Guard' ) ? Digitalisimo_AI_Assistant_Guard::lock( self::LOCK, 300 ) : true;
+		if ( ! $lock ) {
+			return new WP_Error( 'digitalisimo_site_busy', 'Tu sitio se está publicando en este momento; inténtalo en un minuto.', array( 'status' => 409 ) );
+		}
+		try {
+			$r    = self::get( true );
+			$prev = (int) ( $r['previous_design']['kit'] ?? 0 );
+			$kept = ! ( $prev && get_post( $prev ) && 'trash' !== get_post_status( $prev ) );
+			if ( ! $kept ) {
+				update_option( 'elementor_active_kit', $prev );
+			}
+			foreach ( array( 'header', 'footer' ) as $part ) {
+				$id = (int) ( $r[ $part ] ?? 0 );
+				if ( $id && get_post( $id ) ) {
+					$clean = self::rebuildable( $id );
+					self::priority( $id, false );
+					wp_update_post( array( 'ID' => $id, 'post_status' => 'draft' ) );
+					if ( $clean ) {
+						self::stamp( $id );
+					}
+				}
+			}
+			unset( $r['design_active'] );
+			$r['reverted'] = time();
+			delete_option( self::ACTIVE_OPTION );
+			self::put( $r );
+			self::flush_css();
+			$out         = self::summary( $r );
+			$out['note'] = $kept
+				? 'Listo: tu sitio volvió a su encabezado y su pie de antes. Los colores y la letra se quedan como están porque tu sitio no tenía un diseño propio guardado antes. Tus páginas nuevas siguen ahí; con «Volver al diseño nuevo» lo recuperas.'
+				: 'Listo: tu sitio volvió a su diseño anterior (colores, letra, encabezado y pie). Tus páginas nuevas siguen ahí; con «Volver al diseño nuevo» lo recuperas.';
+			return $out;
+		} finally {
+			if ( is_string( $lock ) && class_exists( 'Digitalisimo_AI_Assistant_Guard' ) ) {
+				Digitalisimo_AI_Assistant_Guard::unlock( $lock );
+			}
+		}
+	}
+
+	private static function flush_css() {
+		if ( class_exists( '\Elementor\Plugin', false ) && isset( \Elementor\Plugin::$instance->files_manager ) ) {
+			try {
+				\Elementor\Plugin::$instance->files_manager->clear_cache();
+			} catch ( \Throwable $e ) {
+				unset( $e );
+			}
+		}
+		$module = '\ElementorPro\Modules\ThemeBuilder\Module';
+		if ( class_exists( $module, false ) ) {
+			try {
+				$module::instance()->get_conditions_manager()->get_cache()->regenerate();
+			} catch ( \Throwable $e ) {
+				unset( $e );
+			}
+		}
 	}
 
 	/** El menú principal (sin ubicación hasta publicar). */
@@ -500,27 +938,36 @@ final class Digitalisimo_AI_Site_Builder {
 		}
 		$have = array();
 		foreach ( (array) wp_get_nav_menu_items( $menu, array( 'post_status' => 'any' ) ) as $item ) {
-			$have[ (int) $item->object_id ] = true;
+			$have[ (int) $item->object_id ] = (int) $item->ID;
 		}
-		$order = 1;
-		foreach ( array_keys( Digitalisimo_AI_Site_Profile::PAGES ) as $key ) {
+		$order  = 1;
+		$parent = 0;
+		$keys   = array_values( array_unique( array_merge( Digitalisimo_AI_Site_Profile::pages( Digitalisimo_AI_Site_Profile::get() ), array_keys( (array) $r['pages'] ) ) ) );
+		foreach ( $keys as $key ) {
 			$id = (int) ( $r['pages'][ $key ] ?? 0 );
 			if ( ! $id || ! get_post( $id ) || 'trash' === get_post( $id )->post_status || ( $live && 'publish' !== get_post( $id )->post_status ) ) {
 				continue;
 			}
+			// Las páginas de cada servicio van dentro de «Servicios» en el menú.
+			$child = 0 === strpos( $key, 'servicio-' );
 			if ( empty( $have[ $id ] ) ) {
-				wp_update_nav_menu_item(
+				$item = wp_update_nav_menu_item(
 					$menu,
 					0,
 					array(
-						'menu-item-title'     => 'inicio' === $key ? 'Inicio' : Digitalisimo_AI_Site_Profile::PAGES[ $key ],
+						'menu-item-title'     => Digitalisimo_AI_Site_Profile::page_label( $key, Digitalisimo_AI_Site_Profile::get() ),
 						'menu-item-object'    => 'page',
 						'menu-item-object-id' => $id,
 						'menu-item-type'      => 'post_type',
 						'menu-item-status'    => 'publish',
 						'menu-item-position'  => $order,
+						'menu-item-parent-id' => $child ? $parent : 0,
 					)
 				);
+				$have[ $id ] = is_wp_error( $item ) ? 0 : (int) $item;
+			}
+			if ( 'servicios' === $key ) {
+				$parent = (int) $have[ $id ];
 			}
 			$order++;
 		}
@@ -565,7 +1012,32 @@ final class Digitalisimo_AI_Site_Builder {
 			'skipped'   => (array) ( $r['skipped'] ?? array() ),
 			'published' => (int) ( $r['published'] ?? 0 ),
 			'home'      => isset( $r['pages']['inicio'] ) ? self::preview_url( (int) $r['pages']['inicio'] ) : '',
+			'kit'       => (int) ( $r['kit'] ?? 0 ),
+			'has_logo'  => (bool) Digitalisimo_AI_Site_Profile::get()['logo'],
+			'reverted'  => ! empty( $r['reverted'] ),
+			'pending'   => count( (array) ( $r['pending'] ?? array() ) ),
+			'level'     => Digitalisimo_AI_Site_Profile::level( Digitalisimo_AI_Site_Profile::get() ),
+			'expand'    => in_array( $r['status'] ?? '', array( 'ready', 'published' ), true ) ? self::expand_estimate( Digitalisimo_AI_Site_Profile::get() ) : array(),
+			'posts'     => count( (array) ( $r['posts'] ?? array() ) ),
+			'design'    => self::design_words( $r ),
+			'round'     => (int) ( $r['round'] ?? 0 ),
+			'active'    => ! empty( $r['design_active'] ),
+			'can_revert' => ! empty( $r['published'] ) && ! empty( $r['design_active'] ) && ! empty( $r['previous_design'] ),
+			// Hay algo que publicar: páginas en borrador o lo que «Ampliar sitio web» dejó pendiente en un sitio publicado.
+			'can_publish' => empty( $r['published'] ) || ! empty( $r['pending'] ) || (bool) array_filter( array_map( 'intval', (array) ( $r['pages'] ?? array() ) ), function ( $id ) { return 'draft' === get_post_status( $id ); } ),
 		);
+	}
+
+	/** El diseño en palabras llanas para la pantalla («letra Montserrat y Roboto, esquinas suaves…»). */
+	private static function design_words( array $r ) {
+		if ( empty( $r['design'] ) ) {
+			return '';
+		}
+		$d      = (array) $r['design'];
+		$corner = (int) ( $d['radius'] ?? 0 );
+		$corner = $corner <= 2 ? 'esquinas rectas' : ( $corner <= 10 ? 'esquinas apenas redondeadas' : 'esquinas redondeadas' );
+		$cards  = array( 'soft' => 'tarjetas con sombra suave', 'lifted' => 'tarjetas con sombra marcada', 'outline' => 'tarjetas con borde fino', 'none' => 'tarjetas planas' );
+		return 'Letra ' . ( $d['fonts']['headings'] ?? '' ) . ( ( $d['fonts']['body'] ?? '' ) !== ( $d['fonts']['headings'] ?? '' ) ? ' para títulos y ' . ( $d['fonts']['body'] ?? '' ) . ' para el texto' : '' ) . ', ' . $corner . ' y ' . ( $cards[ $d['cards'] ?? '' ] ?? 'tarjetas' ) . '.';
 	}
 
 	public static function preview_url( $id ) {
@@ -603,7 +1075,16 @@ final class Digitalisimo_AI_Site_Builder {
 
 	/** El constructor de temas sólo usa plantillas publicadas: en la vista previa, la cabecera y el pie en borrador. */
 	public static function preview_parts( $priorities, $location ) {
-		if ( ! in_array( $location, array( 'header', 'footer' ), true ) || ! self::previewing() ) {
+		if ( ! in_array( $location, array( 'header', 'footer' ), true ) ) {
+			return $priorities;
+		}
+		// Publicado: el encabezado y el pie nuevos van primero (ganan a los que ya tenía el sitio, que no se tocan).
+		$active = get_option( self::ACTIVE_OPTION, array() );
+		$live   = is_array( $active ) ? (int) ( $active[ $location ] ?? 0 ) : 0;
+		if ( $live && 'publish' === get_post_status( $live ) ) {
+			return array( $live => 0 ) + (array) $priorities;
+		}
+		if ( ! self::previewing() ) {
 			return $priorities;
 		}
 		$r  = self::get();
@@ -620,18 +1101,20 @@ final class Digitalisimo_AI_Site_Builder {
 			return;
 		}
 		$r = self::get();
-		if ( ! empty( $r['published'] ) ) {
+		// Con kit nuevo, la vista previa ya usa ese kit (preview_kit()); esto sólo queda para un sitio sin kit propio.
+		if ( ! empty( $r['published'] ) || ! empty( $r['kit'] ) ) {
 			return;
 		}
 		echo "<style id=\"digitalisimo-site-preview\">\n" . self::kit_css( Digitalisimo_AI_Site_Profile::get() ) . "</style>\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- colores validados #RRGGBB y fuentes [A-Za-z0-9 ].
 	}
 
 	public static function kit_css( array $profile ) {
-		$c   = Digitalisimo_AI_Site_Profile::palette( $profile );
-		$f   = Digitalisimo_AI_Site_Profile::fonts( $profile );
-		$css = 'body[class*="elementor-kit-"],body{';
+		$style = Digitalisimo_AI_Site_Design::style( $profile, (int) ( self::get()['round'] ?? 0 ) );
+		$c     = $style['palette'];
+		$f     = $style['fonts'];
+		$css   = 'body[class*="elementor-kit-"],body{';
 		foreach ( $c as $role => $hex ) {
-			$css .= '--e-global-color-' . $role . ':' . $hex . ' !important;';
+			$css .= '--e-global-color-' . Digitalisimo_AI_Site_Design::color_id( $role ) . ':' . $hex . ' !important;';
 		}
 		foreach ( array( 'primary' => $f['headings'], 'secondary' => $f['headings'], 'text' => $f['body'], 'accent' => $f['body'] ) as $role => $font ) {
 			$css .= '--e-global-typography-' . $role . '-font-family:"' . $font . '" !important;';
@@ -650,7 +1133,7 @@ final class Digitalisimo_AI_Site_Builder {
 	 *
 	 * @param int[] $only Sólo estas páginas (vacío: todas).
 	 */
-	public static function publish( array $only = array() ) {
+	public static function publish( array $only = array(), $design = false ) {
 		$r = self::get();
 		if ( empty( $r['pages'] ) || 'building' === ( $r['status'] ?? '' ) ) {
 			return new WP_Error( 'digitalisimo_site_not_ready', 'Todavía no hay un sitio listo para publicar.', array( 'status' => 409 ) );
@@ -684,6 +1167,11 @@ final class Digitalisimo_AI_Site_Builder {
 				}
 				$done[] = $key;
 			}
+			foreach ( (array) ( $r['posts'] ?? array() ) as $pid ) {
+				if ( 'draft' === get_post_status( (int) $pid ) && ! $only ) {
+					wp_update_post( array( 'ID' => (int) $pid, 'post_status' => 'publish' ) );
+				}
+			}
 			$r = self::sync_menu( $r, true );
 			// En vivo, el menú sólo lleva páginas publicadas: las que siguen en borrador salen y vuelven al publicarlas.
 			foreach ( (array) $r['pages'] as $key => $id ) {
@@ -691,7 +1179,10 @@ final class Digitalisimo_AI_Site_Builder {
 					self::remove_from_menu( $r, (int) $id );
 				}
 			}
-			if ( $first ) {
+			// El diseño nuevo (kit, encabezado y pie) queda activo; el anterior se guarda sin tocarlo. También al volver a
+			// publicar después de «volver al diseño anterior».
+			// Después de «Volver al diseño anterior», el diseño nuevo sólo vuelve si se pide explícitamente ($design).
+			if ( $first || ( ! empty( $r['reverted'] ) && $design ) ) {
 				foreach ( array( 'header', 'footer' ) as $part ) {
 					$id = (int) ( $r[ $part ] ?? 0 );
 					if ( $id && 'draft' === get_post_status( $id ) ) {
@@ -703,24 +1194,32 @@ final class Digitalisimo_AI_Site_Builder {
 						}
 					}
 				}
+				$r = self::apply_design( $r );
+				update_option( self::ACTIVE_OPTION, array( 'header' => (int) ( $r['header'] ?? 0 ), 'footer' => (int) ( $r['footer'] ?? 0 ) ), true );
+			}
+			// Lo que «Ampliar sitio web» dejó pendiente en un sitio publicado (Inicio, encabezado, pie y las páginas con más
+			// secciones) se pone al día al publicarlo todo, ya con los enlaces a las páginas nuevas publicadas.
+			if ( ! empty( $r['pending'] ) ) {
+				foreach ( (array) $r['pending'] as $key ) {
+					if ( in_array( $key, array( 'header', 'footer' ), true ) ) {
+						$r = self::save_part( $r, $profile, $key );
+					} elseif ( ! empty( $r['pages'][ $key ] ) && self::rebuildable( (int) $r['pages'][ $key ] ) ) {
+						$r = self::save_page( $r, $profile, $key );
+					}
+				}
+				unset( $r['pending'] );
+			}
+			if ( $first ) {
 				self::apply_site( $r, $profile );
 				Digitalisimo_AI_Site_Profile::seo_sync( $profile, (array) ( $r['texts'] ?? array() ) );
 				if ( 'store' === Digitalisimo_AI_Site_Profile::site_type( $profile ) ) {
 					self::woo_basics( $profile );
 				}
-				// El kit sólo la primera vez (después, sólo cuando se piden otros colores o tipografías).
-				self::apply_kit( $profile );
 				$r['published'] = time();
 			}
 			$r['status'] = 'published';
 			self::put( $r );
-			if ( class_exists( '\Elementor\Plugin', false ) && isset( \Elementor\Plugin::$instance->files_manager ) ) {
-				try {
-					\Elementor\Plugin::$instance->files_manager->clear_cache();
-				} catch ( \Throwable $e ) {
-					unset( $e );
-				}
-			}
+			self::flush_css();
 			$summary          = self::summary( $r );
 			$summary['pages_published'] = $done;
 			$summary['url']   = home_url( '/' );
@@ -744,24 +1243,38 @@ final class Digitalisimo_AI_Site_Builder {
 			'site_icon'          => (int) get_option( 'site_icon' ),
 			'nav_menu_locations' => function_exists( 'get_theme_mod' ) ? (array) get_theme_mod( 'nav_menu_locations', array() ) : array(),
 			'kit'                => $kit ? get_post_meta( $kit, '_elementor_page_settings', true ) : array(),
+			'kit_id'             => $kit,
 			'seo'                => get_option( 'digitalisimo_integrations_options', array() ),
 		);
 	}
 
 	/** Nombre, lema, logo, portada y ubicaciones del menú. */
 	private static function apply_site( array $r, array $profile ) {
-		update_option( 'blogname', $profile['name'] );
+		// El nombre y la descripción que la persona confirmó en «Crear mi sitio» (la pantalla le muestra los que ya tenía
+		// el sitio para que los cambie o los deje).
+		update_option( 'blogname', Digitalisimo_AI_Site_Profile::site_name( $profile ) );
 		$tag     = (string) get_option( 'blogdescription' );
 		$default = array( '', 'Just another WordPress site', 'Otro sitio realizado con WordPress', 'Un sitio WordPress más', 'Otro sitio más de WordPress' );
-		if ( in_array( $tag, $default, true ) ) {
-			$giro = Digitalisimo_AI_Site_Profile::giro_label( $profile );
-			update_option( 'blogdescription', trim( $giro . ( '' !== $profile['city'] ? ' en ' . $profile['city'] : '' ) ) );
+		if ( '' !== trim( (string) $profile['tagline'] ) || in_array( $tag, $default, true ) ) {
+			update_option( 'blogdescription', Digitalisimo_AI_Site_Profile::tagline( $profile ) );
 		}
 		if ( $profile['logo'] && function_exists( 'set_theme_mod' ) ) {
-			set_theme_mod( 'custom_logo', (int) $profile['logo'] );
-			$meta = function_exists( 'wp_get_attachment_metadata' ) ? wp_get_attachment_metadata( (int) $profile['logo'] ) : array();
-			if ( ! get_option( 'site_icon' ) && is_array( $meta ) && ! empty( $meta['width'] ) && (int) $meta['width'] === (int) ( $meta['height'] ?? 0 ) && (int) $meta['width'] >= 512 ) {
-				update_option( 'site_icon', (int) $profile['logo'] );
+			// El logo del tema: la versión que contrasta con el encabezado (blanco).
+			$main = Digitalisimo_AI_Site_Profile::logo_for( $profile, '#FFFFFF' );
+			set_theme_mod( 'custom_logo', (int) ( $main['id'] ? $main['id'] : $profile['logo'] ) );
+			// El icono del sitio: el primer logo o icono cuadrado de 512 px o más (si no había uno).
+			foreach ( array_merge( (array) ( $profile['logos'] ?? array() ), array( (int) $profile['logo'] ) ) as $cand ) {
+				$meta = function_exists( 'wp_get_attachment_metadata' ) ? wp_get_attachment_metadata( (int) $cand ) : array();
+				if ( ! get_option( 'site_icon' ) && is_array( $meta ) && ! empty( $meta['width'] ) && (int) $meta['width'] === (int) ( $meta['height'] ?? 0 ) && (int) $meta['width'] >= 512 ) {
+					update_option( 'site_icon', (int) $cand );
+				}
+			}
+		}
+		// Sin logo ni icono cuadrado: el icono del sitio con la inicial sobre su color (si no había uno).
+		if ( ! get_option( 'site_icon' ) ) {
+			$icon = self::initial_icon( $profile );
+			if ( $icon ) {
+				update_option( 'site_icon', $icon );
 			}
 		}
 		if ( ! empty( $r['pages']['inicio'] ) ) {
@@ -782,64 +1295,82 @@ final class Digitalisimo_AI_Site_Builder {
 		}
 	}
 
-	/** Los colores y las tipografías en el kit activo de Elementor (system_colors y system_typography). */
+	/** Un icono de 512 px con la inicial del sitio sobre su color de botón (GD; se guarda en la biblioteca). */
+	public static function initial_icon( array $profile ) {
+		if ( ! function_exists( 'imagecreatetruecolor' ) || ! function_exists( 'wp_upload_dir' ) || ! function_exists( 'wp_insert_attachment' ) ) {
+			return 0;
+		}
+		$pal    = Digitalisimo_AI_Site_Design::palette( $profile );
+		$name   = trim( Digitalisimo_AI_Site_Profile::site_name( $profile ) );
+		$letter = strtoupper( remove_accents( function_exists( 'mb_substr' ) ? mb_substr( $name, 0, 1 ) : substr( $name, 0, 1 ) ) );
+		$letter = preg_match( '/^[A-Z0-9]$/', $letter ) ? $letter : 'S';
+		$small  = imagecreatetruecolor( 16, 16 );
+		list( $r, $g, $b ) = sscanf( $pal['button'], '#%02x%02x%02x' );
+		imagefill( $small, 0, 0, imagecolorallocate( $small, $r, $g, $b ) );
+		list( $r, $g, $b ) = sscanf( $pal['on_button'], '#%02x%02x%02x' );
+		imagestring( $small, 5, 4, 0, $letter, imagecolorallocate( $small, $r, $g, $b ) );
+		$im = imagecreatetruecolor( 512, 512 );
+		imagecopyresampled( $im, $small, 0, 0, 0, 0, 512, 512, 16, 16 );
+		$dir  = wp_upload_dir();
+		$base = 'icono-' . sanitize_title( $name ) . '.png';
+		$file = trailingslashit( $dir['path'] ) . ( function_exists( 'wp_unique_filename' ) ? wp_unique_filename( $dir['path'], $base ) : $base );
+		imagepng( $im, $file );
+		Digitalisimo_AI_Site_Profile::free( $im );
+		Digitalisimo_AI_Site_Profile::free( $small );
+		$id = (int) wp_insert_attachment( array( 'post_mime_type' => 'image/png', 'post_title' => 'Icono de ' . $name, 'post_status' => 'inherit' ), $file );
+		if ( $id ) {
+			if ( ! function_exists( 'wp_generate_attachment_metadata' ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-admin/includes/image.php' ) ) {
+				require_once ABSPATH . 'wp-admin/includes/image.php';
+			}
+			if ( function_exists( 'wp_generate_attachment_metadata' ) ) {
+				wp_update_attachment_metadata( $id, wp_generate_attachment_metadata( $id, $file ) );
+			}
+		}
+		return $id;
+	}
+
+	/**
+	 * Los colores (y los que dependen de ellos: fondo oscuro, botón, texto sobre cada color) o las tipografías en el kit
+	 * NUEVO de este sitio, nunca en el que ya tenía. Sólo esas claves: lo demás del kit (lo que la persona haya cambiado
+	 * en «Ajustes del sitio») se conserva.
+	 */
 	public static function apply_kit( array $profile, array $what = array( 'colors', 'fonts' ) ) {
-		$colors = Digitalisimo_AI_Site_Profile::palette( $profile );
-		$fonts  = Digitalisimo_AI_Site_Profile::fonts( $profile );
-		$names  = array( 'primary' => 'Primario', 'secondary' => 'Secundario', 'text' => 'Texto', 'accent' => 'Acento' );
-		$typo   = array( 'primary' => array( $fonts['headings'], '700' ), 'secondary' => array( $fonts['headings'], '600' ), 'text' => array( $fonts['body'], '400' ), 'accent' => array( $fonts['body'], '600' ) );
-		// Sólo el color (o la familia) de cada global del sistema; lo demás que tenga (tamaños, interlineado, títulos,
-		// globales propios) se conserva.
-		$patch = function ( array $settings ) use ( $colors, $names, $typo, $what ) {
-			$merge = function ( $list, array $want ) {
-				$list = is_array( $list ) ? array_values( $list ) : array();
-				foreach ( $want as $id => $fields ) {
+		$r  = self::get();
+		$id = (int) ( $r['kit'] ?? 0 );
+		if ( ! $id || ! get_post( $id ) ) {
+			return false;
+		}
+		$all  = Digitalisimo_AI_Site_Design::kit_settings( self::style( $r, $profile ) );
+		$keys = array();
+		if ( in_array( 'colors', $what, true ) ) {
+			$keys = array_merge( $keys, array( 'system_colors', 'custom_colors', 'body_color', 'link_normal_color', 'link_hover_color', 'button_text_color', 'button_background_color', 'button_hover_text_color', 'button_hover_background_color', 'h1_color', 'h2_color', 'h3_color' ) );
+		}
+		if ( in_array( 'fonts', $what, true ) ) {
+			$keys = array_merge( $keys, array( 'system_typography', 'body_typography_font_family', 'button_typography_font_family', 'h1_typography_font_family', 'h2_typography_font_family', 'h3_typography_font_family' ) );
+		}
+		$patch = array_intersect_key( $all, array_flip( $keys ) );
+		$old   = get_post_meta( $id, '_elementor_page_settings', true );
+		$old   = Digitalisimo_AI_Site_Design::strip_globals( is_array( $old ) ? $old : array(), array_keys( $patch ) );
+		// Colores y tipografías del sistema: sólo el color (o la familia) de cada uno; lo demás que tengan se queda.
+		foreach ( array( 'system_colors', 'custom_colors', 'system_typography' ) as $list ) {
+			if ( isset( $patch[ $list ] ) && is_array( $old[ $list ] ?? null ) ) {
+				$merged = array_values( $old[ $list ] );
+				foreach ( $patch[ $list ] as $want ) {
 					$found = false;
-					foreach ( $list as $i => $row ) {
-						if ( is_array( $row ) && $id === ( $row['_id'] ?? '' ) ) {
-							$list[ $i ] = array_merge( $row, $fields );
-							$found      = true;
+					foreach ( $merged as $i => $row ) {
+						if ( is_array( $row ) && ( $row['_id'] ?? '' ) === $want['_id'] ) {
+							$merged[ $i ] = array_merge( $row, array_intersect_key( $want, array_flip( array( 'color', 'typography_font_family', 'typography_typography', 'typography_font_weight' ) ) ) );
+							$found        = true;
 						}
 					}
 					if ( ! $found ) {
-						$list[] = array_merge( array( '_id' => $id ), $fields );
+						$merged[] = $want;
 					}
 				}
-				return $list;
-			};
-			if ( in_array( 'colors', $what, true ) ) {
-				$want = array();
-				foreach ( $names as $id => $title ) {
-					$want[ $id ] = array( 'title' => $title, 'color' => $colors[ $id ] );
-				}
-				$settings['system_colors'] = $merge( $settings['system_colors'] ?? array(), $want );
-			}
-			if ( in_array( 'fonts', $what, true ) ) {
-				$want = array();
-				foreach ( $typo as $id => $t ) {
-					$want[ $id ] = array( 'title' => $names[ $id ], 'typography_typography' => 'custom', 'typography_font_family' => $t[0], 'typography_font_weight' => $t[1] );
-				}
-				$settings['system_typography'] = $merge( $settings['system_typography'] ?? array(), $want );
-			}
-			return $settings;
-		};
-		if ( class_exists( '\Elementor\Plugin', false ) && isset( \Elementor\Plugin::$instance->kits_manager ) ) {
-			try {
-				$kit = \Elementor\Plugin::$instance->kits_manager->get_active_kit();
-				if ( $kit && $kit->get_main_id() ) {
-					$kit->save( array( 'settings' => $patch( (array) $kit->get_settings() ) ) );
-					return true;
-				}
-			} catch ( \Throwable $e ) {
-				unset( $e );
+				$patch[ $list ] = $merged;
 			}
 		}
-		$kit = (int) get_option( 'elementor_active_kit', 0 );
-		if ( ! $kit || ! get_post( $kit ) ) {
-			return false;
-		}
-		$settings = get_post_meta( $kit, '_elementor_page_settings', true );
-		update_post_meta( $kit, '_elementor_page_settings', $patch( is_array( $settings ) ? $settings : array() ) );
+		self::kit_save( $id, array_merge( $old, $patch ), true );
 		return true;
 	}
 
@@ -885,6 +1416,7 @@ final class Digitalisimo_AI_Site_Builder {
 		switch ( $action ) {
 			case 'colors':
 				$site = ! empty( $r['published'] );
+				$ids  = array_merge( array_values( array_map( 'intval', (array) $r['pages'] ) ), array( (int) ( $r['header'] ?? 0 ), (int) ( $r['footer'] ?? 0 ) ) );
 				break;
 			case 'fonts':
 				// Los títulos llevan la letra en cada página: se rehacen todas (y el kit, si ya está publicado).
@@ -900,8 +1432,21 @@ final class Digitalisimo_AI_Site_Builder {
 					$ids[] = (int) $r['header']; // El encabezado se rehace para el menú nuevo… sólo si es borrador.
 				}
 				break;
+			case 'redesign':
+				// Otro diseño rehace todo lo del asistente (lo editado a mano se queda); publicado, no se puede.
+				$site = ! empty( $r['published'] );
+				$ids  = array_merge( array_values( array_map( 'intval', (array) $r['pages'] ) ), array( (int) ( $r['header'] ?? 0 ), (int) ( $r['footer'] ?? 0 ) ) );
+				break;
+			case 'revert':
+				$site = true;
+				break;
+			case 'expand':
+				// «Ampliar sitio web» rehace lo del asistente sin cambios a mano (lo editado se queda) y agrega páginas.
+				$site = ! empty( $r['published'] ) && '' === $page;
+				$ids  = '' !== $page ? array( (int) ( $r['pages'][ $page ] ?? 0 ) ) : array_merge( array_values( array_map( 'intval', (array) $r['pages'] ) ), array( (int) ( $r['header'] ?? 0 ), (int) ( $r['footer'] ?? 0 ) ) );
+				break;
 			case 'contact':
-				foreach ( array( 'contacto', 'citas', 'inicio', 'preguntas' ) as $k ) {
+				foreach ( array( 'contacto', 'citas', 'inicio', 'preguntas', 'nosotros' ) as $k ) {
 					if ( ! empty( $r['pages'][ $k ] ) ) {
 						$ids[] = (int) $r['pages'][ $k ];
 					}
@@ -957,16 +1502,14 @@ final class Digitalisimo_AI_Site_Builder {
 					$field   = 'colors' === $action ? 'colors' : 'fonts';
 					$value   = is_array( $input[ $field ] ?? null ) ? $input[ $field ] : array();
 					$profile = Digitalisimo_AI_Site_Profile::save( array( $field => array_merge( (array) $profile[ $field ], $value ) ) );
+					// En el kit NUEVO del sitio (en borrador lo ve la vista previa; publicado, todo el sitio).
+					self::apply_kit( $profile, array( $field ) );
 					if ( ! empty( $r['published'] ) ) {
-						self::apply_kit( $profile, array( $field ) );
-						if ( class_exists( '\Elementor\Plugin', false ) && isset( \Elementor\Plugin::$instance->files_manager ) ) {
-							\Elementor\Plugin::$instance->files_manager->clear_cache();
-						}
+						self::flush_css();
 					}
 					$done[] = 'colors' === $action ? 'los colores' : 'las tipografías';
-					if ( 'fonts' === $action ) {
-						$redo = array_merge( array_keys( (array) $r['pages'] ), array( 'header', 'footer' ) );
-					}
+					// La letra de los títulos y los degradados van en cada página: se rehacen las que no tienen cambios a mano.
+					$redo = array_merge( array_keys( (array) $r['pages'] ), array( 'header', 'footer' ) );
 					break;
 				case 'add_page':
 					if ( ! isset( Digitalisimo_AI_Site_Profile::PAGES[ $page ] ) || 'inicio' === $page ) {
@@ -978,7 +1521,7 @@ final class Digitalisimo_AI_Site_Builder {
 					break;
 				case 'text':
 					$field = (string) ( $input['field'] ?? '' );
-					if ( ! isset( $r['pages'][ $page ] ) || ! in_array( $field, self::FIELDS[ $page ] ?? array(), true ) ) {
+					if ( ! isset( $r['pages'][ $page ] ) || ! in_array( $field, self::fields( $page ), true ) ) {
 						return new WP_Error( 'digitalisimo_site_field', 'No encontré ese texto en esa página.', array( 'status' => 400 ) );
 					}
 					$r = self::set_texts( $r, $page, array( $field => $input['value'] ?? '' ), $rejected );
@@ -989,7 +1532,7 @@ final class Digitalisimo_AI_Site_Builder {
 				case 'image':
 					$slot = (string) ( $input['slot'] ?? '' );
 					$img  = Digitalisimo_AI_Site_Profile::image_id( $input['image_id'] ?? 0 );
-					$slots = Digitalisimo_AI_Site_Layout::SLOTS[ $page ] ?? array();
+					$slots = self::photo_slots( $r, $profile, $page );
 					if ( '' === $slot && $slots ) {
 						$slot = (string) array_key_first( $slots );
 					}
@@ -999,6 +1542,9 @@ final class Digitalisimo_AI_Site_Builder {
 					if ( ! $img ) {
 						return new WP_Error( 'digitalisimo_site_image', 'No encontré esa imagen en tu biblioteca.', array( 'status' => 400 ) );
 					}
+					// Ninguna foto se repite: si la nueva ya estaba en otro lugar, ese lugar se queda con la de antes.
+					$before_img = (int) ( $r['images'][ $page ][ $slot ] ?? $r['alloc']['slots'][ $page ][ $slot ] ?? 0 );
+					$r          = self::swap_photo( $r, $img, $before_img, $page, $slot, $redo );
 					$r['images'][ $page ][ $slot ] = $img;
 					if ( ! in_array( $img, $profile['images'], true ) ) {
 						$profile = Digitalisimo_AI_Site_Profile::save( array( 'images' => array_merge( $profile['images'], array( $img ) ) ) );
@@ -1012,7 +1558,7 @@ final class Digitalisimo_AI_Site_Builder {
 					$redo[] = $page;
 					break;
 				case 'contact':
-					$fields = array_intersect_key( (array) ( $input['profile'] ?? array() ), array_flip( array( 'phone', 'whatsapp', 'email', 'address', 'city', 'region', 'postal', 'hours', 'social', 'about', 'offers' ) ) );
+					$fields = array_intersect_key( (array) ( $input['profile'] ?? array() ), array_flip( array( 'phone', 'whatsapp', 'email', 'address', 'city', 'region', 'postal', 'hours', 'social', 'about', 'offers', 'testimonials', 'team' ) ) );
 					// Redes y horario se combinan con lo guardado («agrega mi Instagram» no borra Facebook); un valor
 					// vacío explícito sí quita esa red o ese día.
 					foreach ( array( 'social', 'hours' ) as $merge ) {
@@ -1021,7 +1567,7 @@ final class Digitalisimo_AI_Site_Builder {
 						}
 					}
 					$profile = Digitalisimo_AI_Site_Profile::save( $fields );
-					foreach ( array( 'contacto', 'citas', 'inicio', 'preguntas' ) as $k ) {
+					foreach ( array( 'contacto', 'citas', 'inicio', 'preguntas', 'nosotros' ) as $k ) {
 						if ( isset( $r['pages'][ $k ] ) ) {
 							if ( 'preguntas' === $k ) {
 								$base = Digitalisimo_AI_Site_Texts::fallback( $profile );
@@ -1123,6 +1669,54 @@ final class Digitalisimo_AI_Site_Builder {
 		return trim( 'Listo: tus datos quedaron al día en tu sitio y en lo que ve Google. ' . $note );
 	}
 
+	/** Los lugares con foto de una página (portada y presentación en Inicio, principal en las demás…). */
+	public static function photo_slots( array $r, array $profile, $page ) {
+		$out = array();
+		foreach ( Digitalisimo_AI_Site_Design::slots( Digitalisimo_AI_Site_Profile::pages( $profile ), $profile, self::style( $r, $profile ) ) as $s ) {
+			if ( $s[0] === $page ) {
+				$out[ $s[1] ] = true;
+			}
+		}
+		return $out;
+	}
+
+	/** Cambia de lugar una foto para que no se repita: donde estaba $img queda $old (o nada). */
+	private static function swap_photo( array $r, $img, $old, $page, $slot, array &$redo ) {
+		foreach ( array( 'images', 'alloc' ) as $where ) {
+			$map = 'alloc' === $where ? (array) ( $r['alloc']['slots'] ?? array() ) : (array) ( $r['images'] ?? array() );
+			foreach ( $map as $p => $list ) {
+				foreach ( (array) $list as $sl => $id ) {
+					if ( (int) $id === (int) $img && ! ( $p === $page && $sl === $slot ) ) {
+						if ( 'alloc' === $where ) {
+							$r['alloc']['slots'][ $p ][ $sl ] = (int) $old;
+						} else {
+							$r['images'][ $p ][ $sl ] = (int) $old;
+						}
+						if ( $p !== $page ) {
+							$redo[] = $p;
+						}
+					}
+				}
+			}
+		}
+		foreach ( (array) ( $r['alloc']['gallery'] ?? array() ) as $p => $ids ) {
+			$i = array_search( (int) $img, array_map( 'intval', (array) $ids ), true );
+			if ( false !== $i ) {
+				if ( $old ) {
+					$r['alloc']['gallery'][ $p ][ $i ] = (int) $old;
+				} else {
+					unset( $r['alloc']['gallery'][ $p ][ $i ] );
+					$r['alloc']['gallery'][ $p ] = array_values( $r['alloc']['gallery'][ $p ] );
+				}
+				if ( $p !== $page ) {
+					$redo[] = $p;
+				}
+			}
+		}
+		$redo = array_values( array_unique( $redo ) );
+		return $r;
+	}
+
 	private static function label( $key ) {
 		if ( 'header' === $key ) {
 			return 'el encabezado';
@@ -1130,7 +1724,7 @@ final class Digitalisimo_AI_Site_Builder {
 		if ( 'footer' === $key ) {
 			return 'el pie';
 		}
-		return 'inicio' === $key ? 'Inicio' : ( Digitalisimo_AI_Site_Profile::PAGES[ $key ] ?? $key );
+		return Digitalisimo_AI_Site_Profile::page_label( $key, Digitalisimo_AI_Site_Profile::get() );
 	}
 
 	/** Textos nuevos de una página, limpios (sin cifras ni testimonios inventados); lo vacío deja el de antes. */
@@ -1144,7 +1738,7 @@ final class Digitalisimo_AI_Site_Builder {
 			}
 		}
 		foreach ( $texts as $field => $value ) {
-			if ( in_array( $field, self::FIELDS[ $page ] ?? array(), true ) ) {
+			if ( in_array( $field, self::fields( $page ), true ) ) {
 				$text = 'texto' === $field ? Digitalisimo_AI_Site_Texts::clean( str_replace( "\n\n", ' ¶ ', (string) $value ), 700 ) : Digitalisimo_AI_Site_Texts::clean( $value, 'intro' === $field ? 400 : 160 );
 				$text = str_replace( ' ¶ ', "\n\n", $text );
 				// Las reglas de redacción también al corregir: el botón en primera persona y el subtítulo sin repetir.
