@@ -4,7 +4,9 @@
  * los correos se capturan (pre_wp_mail) y las pasarelas son las de WooCommerce sin cobro (transferencia, cheque y contra
  * entrega). `?digi_store=<paso>&token=<token>` devuelve JSON: state, seed, rules, order, admin, simulate, csp_seed,
  * fake_original, switch, unfake_original y, para la fase 2 (complementos y códigos): module_on, addons_seed, taxes, order_items,
- * emails, resave, scan, render, fake_originals_f2, switch_f2.
+ * emails, resave, scan, render, fake_originals_f2, switch_f2; para la fase 3 (ofertas, pago en una página y campañas):
+ * offers_seed, order_full, offer_stats, cancel, onepage_seed, campaign_seed, campaign_state, fake_originals_f3, switch_f3 y
+ * states3. Las formas de pago de prueba (OXXO y tarjeta, sin cobro) están en gateways.php.
  */
 if ( ! defined( 'ABSPATH' ) ) exit;
 const DIGI_STORE_DIR = '/digi-probe';
@@ -33,6 +35,9 @@ add_filter( 'pre_http_request', static function ( $pre, $args, $url ) {
 	}
 	return new WP_Error( 'digi_offline', 'Sin red en el ensayo.' );
 }, 1, 3 );
+
+// Formas de pago de prueba (OXXO con ficha y tarjeta), sin salir del sitio.
+add_action( 'plugins_loaded', static function () { require DIGI_STORE_DIR . '/gateways.php'; }, 20 );
 
 add_action( 'init', static function () {
 	if ( ! isset( $_GET['digi_store'] ) ) return;
@@ -272,6 +277,113 @@ function digi_store_step( $step ) {
 			\Digitalisimo\Store\Originals::reset();
 			$out = array();
 			foreach ( array( 'rules', 'addons', 'codes' ) as $module ) $out[ $module ] = array( 'state' => \Digitalisimo\Store\Modules::state( $module ), 'loaded' => \Digitalisimo\Store\Modules::is_loaded( $module ) );
+			return $out;
+		case 'offers_seed':
+			wp_set_current_user( 1 );
+			$make = static function ( $name, $price, $virtual = false ) {
+				$p = new WC_Product_Simple();
+				$p->set_name( $name );
+				$p->set_regular_price( $price );
+				$p->set_status( 'publish' );
+				$p->set_virtual( $virtual );
+				$p->save();
+				return $p->get_id();
+			};
+			$pilas    = $make( 'Pilas de prueba', '200' );
+			$garantia = $make( 'Garantía de prueba', '500', true );
+			$main     = absint( $_GET['product'] ?? 0 );
+			$cart     = \Digitalisimo\Store\Offers\Api::run( 'create', array( 'offer' => array( 'name' => 'Pilas con el taladro', 'type' => 'cart', 'product_id' => $pilas, 'discount_type' => 'percent', 'discount_value' => 20, 'title' => 'Agrega pilas con 20 %', 'triggers' => array( 'products' => array( $main ) ) ) ) );
+			$after    = \Digitalisimo\Store\Offers\Api::run( 'create', array( 'offer' => array( 'name' => 'Garantía tras la compra', 'type' => 'after', 'product_id' => $garantia, 'discount_type' => 'percent', 'discount_value' => 10, 'title' => 'Extiende tu garantía', 'triggers' => array( 'products' => array( $main ) ) ) ) );
+			return array( 'pilas' => $pilas, 'garantia' => $garantia, 'cart' => is_wp_error( $cart ) ? $cart->get_error_message() : $cart['offer']['id'], 'after' => is_wp_error( $after ) ? $after->get_error_message() : $after['offer']['id'] );
+		case 'order_full':
+			$order = wc_get_order( absint( $_GET['id'] ?? 0 ) );
+			if ( ! $order ) return array( 'missing' => true );
+			$items = array();
+			foreach ( $order->get_items() as $item ) {
+				$items[] = array( 'name' => $item->get_name(), 'product' => $item->get_product_id(), 'qty' => $item->get_quantity(), 'subtotal' => (float) $item->get_subtotal(), 'total' => (float) $item->get_total(), 'offer' => (string) $item->get_meta( '_digitalisimo_offer' ), 'bump' => (string) $item->get_meta( '_wpfunnels_order_bump' ), 'upsell' => (string) $item->get_meta( '_wpfunnels_upsell' ) );
+			}
+			$children = $order->get_meta( '_digitalisimo_offer_children' );
+			$by_parent = wc_get_orders( array( 'parent' => $order->get_id(), 'limit' => 20, 'return' => 'ids', 'type' => 'shop_order' ) );
+			return array( 'id' => $order->get_id(), 'status' => $order->get_status(), 'total' => (float) $order->get_total(), 'shipping' => (float) $order->get_shipping_total(), 'payment' => $order->get_payment_method(), 'items' => $items, 'ficha' => (string) $order->get_meta( '_digi_oxxo_ficha' ), 'bumps' => $order->get_meta( '_wpfunnels_order_bump_products' ), 'children' => is_array( $children ) ? $children : array(), 'by_parent' => array_map( 'intval', (array) $by_parent ), 'parent' => $order->get_parent_id(), 'offer_parent' => (string) $order->get_meta( '_wpfunnels_offer_parent_id' ), 'key' => $order->get_order_key(), 'received_url' => $order->get_checkout_order_received_url(), 'coupons' => $order->get_coupon_codes(), 'processed' => (string) $order->get_meta( '_coupons_processed' ), 'campaigns' => array_map( 'intval', (array) wp_get_object_terms( $order->get_id(), 'coupon_campaign', array( 'fields' => 'ids' ) ) ), 'claimed' => $order->get_meta( '_digitalisimo_campaigns_claimed' ) );
+		case 'offer_stats':
+			wp_set_current_user( 1 );
+			return \Digitalisimo\Store\Offers\Api::run( 'stats', array() );
+		case 'cancel':
+			$order = wc_get_order( absint( $_GET['id'] ?? 0 ) );
+			$order->update_status( 'cancelled', 'Cancelado en el ensayo.' );
+			return array( 'status' => wc_get_order( $order->get_id() )->get_status() );
+		case 'onepage_seed':
+			wp_set_current_user( 1 );
+			$ids = array();
+			foreach ( array( 'Café de olla' => '120', 'Pan dulce' => '35', 'Fuera de la página' => '50' ) as $name => $price ) {
+				$p = new WC_Product_Simple();
+				$p->set_name( $name );
+				$p->set_regular_price( $price );
+				$p->set_status( 'publish' );
+				$p->set_virtual( true );
+				$p->save();
+				$ids[] = $p->get_id();
+			}
+			$alias = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Pago en una página (original)', 'post_content' => '[woocommerce_one_page_checkout product_ids="' . $ids[0] . ',' . $ids[1] . '" template="product-table"]' ) );
+			$own   = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Pago en una página (propio)', 'post_content' => '[digitalisimo_pago_una_pagina product_ids="' . $ids[0] . ',' . $ids[1] . '"]' ) );
+			return array( 'products' => $ids, 'alias' => $alias, 'own' => $own, 'alias_url' => get_permalink( $alias ), 'own_url' => get_permalink( $own ) );
+		case 'campaign_seed':
+			wp_set_current_user( 1 );
+			$api    = '\Digitalisimo\Store\Campaigns\Api';
+			$today  = wp_date( 'Y-m-d' );
+			$codes  = array( 'verano10' => array( 'percent', 10 ), 'verano20' => array( 'fixed_cart', 20 ), 'futuro5' => array( 'percent', 5 ), 'viejo5' => array( 'percent', 5 ) );
+			foreach ( $codes as $code => $spec ) {
+				$c = new WC_Coupon();
+				$c->set_code( $code );
+				$c->set_discount_type( $spec[0] );
+				$c->set_amount( $spec[1] );
+				$c->save();
+			}
+			$verano = call_user_func( array( $api, 'run' ), 'create', array( 'campaign' => array( 'name' => 'Verano', 'start' => $today, 'end' => wp_date( 'Y-m-d', time() + 5 * DAY_IN_SECONDS ), 'limit' => 2 ) ) );
+			$futuro = call_user_func( array( $api, 'run' ), 'create', array( 'campaign' => array( 'name' => 'Futuro', 'start' => wp_date( 'Y-m-d', time() + 2 * DAY_IN_SECONDS ) ) ) );
+			$pasada = call_user_func( array( $api, 'run' ), 'create', array( 'campaign' => array( 'name' => 'Pasada', 'end' => wp_date( 'Y-m-d', time() - 2 * DAY_IN_SECONDS ) ) ) );
+			$out    = array();
+			foreach ( array( 'verano' => array( $verano, array( 'VERANO10', 'VERANO20' ) ), 'futuro' => array( $futuro, array( 'FUTURO5' ) ), 'pasada' => array( $pasada, array( 'VIEJO5' ) ) ) as $key => $pair ) {
+				if ( is_wp_error( $pair[0] ) ) return array( 'error' => $pair[0]->get_error_message() );
+				$assigned    = call_user_func( array( $api, 'run' ), 'assign', array( 'campaign_id' => $pair[0]['campaign']['id'], 'coupons' => $pair[1] ) );
+				$out[ $key ] = array( 'id' => $pair[0]['campaign']['id'], 'assigned' => is_wp_error( $assigned ) ? $assigned->get_error_message() : count( $assigned['coupons'] ) );
+			}
+			return $out;
+		case 'campaign_state':
+			wp_set_current_user( 1 );
+			return \Digitalisimo\Store\Campaigns\Api::run( 'stats', array( 'campaign_id' => absint( $_GET['id'] ?? 0 ) ) );
+		case 'fake_originals_f3':
+			$active = (array) get_option( 'active_plugins', array() );
+			foreach ( array( 'woocommerce-one-page-checkout/woocommerce-one-page-checkout.php' => 'Original simulado de pago en una página', 'woocommerce-coupon-campaigns/woocommerce-coupon-campaigns.php' => 'Original simulado de campañas', 'wpfunnels/wpfnl.php' => 'Original simulado de embudos' ) as $file => $name ) {
+				wp_mkdir_p( dirname( WP_PLUGIN_DIR . '/' . $file ) );
+				file_put_contents( WP_PLUGIN_DIR . '/' . $file, "<?php\n/**\n * Plugin Name: {$name}\n */\n" );
+				$active[] = $file;
+			}
+			update_option( 'active_plugins', array_values( array_unique( $active ) ) );
+			$funnel = wp_insert_post( array( 'post_type' => 'wpfunnels', 'post_status' => 'publish', 'post_title' => 'Embudo simulado' ) );
+			$step   = wp_insert_post( array( 'post_type' => 'wpfunnel_steps', 'post_status' => 'publish', 'post_title' => 'Pago del embudo' ) );
+			update_post_meta( $step, 'order-bump-settings', array( array( 'product' => absint( $_GET['product'] ?? 0 ), 'quantity' => 1, 'discountOption' => 'discount-percentage', 'discountValue' => 15, 'isEnabled' => true, 'checkBoxLabel' => 'Agrégalo' ) ) );
+			return array( 'funnel' => $funnel, 'step' => $step );
+		case 'switch_f3':
+			wp_set_current_user( 1 );
+			\Digitalisimo\Store\Originals::reset();
+			$out = array();
+			foreach ( array( 'onepage', 'campaigns' ) as $module ) {
+				$r = \Digitalisimo\Store\Originals::switch_module( $module );
+				$out[ $module ] = is_wp_error( $r ) ? array( 'error' => $r->get_error_message() ) : $r;
+			}
+			$r = \Digitalisimo\Store\Originals::switch_module( 'offers' );
+			$out['offers_unconfirmed'] = is_wp_error( $r ) ? array( 'error' => $r->get_error_code() ) : $r;
+			$r = \Digitalisimo\Store\Originals::switch_module( 'offers', false, true );
+			$out['offers'] = is_wp_error( $r ) ? array( 'error' => $r->get_error_message() ) : $r;
+			$out['active_plugins'] = get_option( 'active_plugins' );
+			$imported = array_values( array_filter( (array) get_option( 'digitalisimo_store_offers', array() ), static function ( $o ) { return ! empty( $o['source'] ); } ) );
+			$out['imported'] = $imported ? array( 'enabled' => (bool) $imported[0]['enabled'], 'discount_type' => $imported[0]['discount_type'], 'discount_value' => (float) $imported[0]['discount_value'] ) : null;
+			return $out;
+		case 'states3':
+			\Digitalisimo\Store\Originals::reset();
+			$out = array();
+			foreach ( array( 'offers', 'onepage', 'campaigns', 'rules' ) as $module ) $out[ $module ] = array( 'state' => \Digitalisimo\Store\Modules::state( $module ), 'loaded' => \Digitalisimo\Store\Modules::is_loaded( $module ) );
 			return $out;
 	}
 	return array( 'error' => 'paso desconocido' );
