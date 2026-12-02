@@ -132,6 +132,16 @@ store_check( 1 === campaign_used( $otono ), 'Si el pedido ya no trae el cupón, 
 Campaigns::release_order( wc_get_order( 405 ) );
 store_check( 3 === campaign_used( $verano ), 'Un pedido que no se pudo crear devuelve sus usos.' );
 
+// Pago de bloques: el pedido (su borrador) toma el último uso y la tienda vuelve a validar el cupón ANTES de guardarlo:
+// ese uso es suyo, no lo rechaza; para otro cliente, sí está agotada.
+Api::run( 'update', array( 'campaign_id' => $otono, 'campaign' => array( 'limit' => 2 ) ) );
+$draft = campaign_order( 420, array( 'otono' => 10 ), 'checkout-draft' );
+WC()->session->set( 'store_api_draft_order', 420 );
+Campaigns::claim( $draft );
+store_check( 2 === campaign_used( $otono ) && '' === campaign_error( 'OTONO' ), 'Bloques: el pedido que tomó el último uso pasa la validación que hace la tienda antes de guardarlo.' );
+WC()->session->set( 'store_api_draft_order', 0 );
+store_check( false !== strpos( campaign_error( 'OTONO' ), 'agotó' ), 'Para otro cliente, la campaña ya está agotada.' );
+
 // 5. Lo que anota el original al pagarse (una sola vez).
 $p = campaign_order( 410, array( 'verano10' => 90 ), 'processing' );
 Campaigns::save_usage_data( 410 );
