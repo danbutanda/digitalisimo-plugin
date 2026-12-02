@@ -622,7 +622,8 @@ class Digitalisimo_Integrations_Redirections {
 	 */
 	public static function locked( callable $fn ) {
 		global $wpdb;
-		$name = substr( $wpdb->prefix . 'digitalisimo_redirections', 0, 64 );
+		// GET_LOCK es de todo el servidor MySQL: el nombre lleva la base, el prefijo y el sitio (en Webuzo muchos comparten wp_).
+		$name = 'digi_redir_' . md5( ( isset( $wpdb->dbname ) ? (string) $wpdb->dbname : ( defined( 'DB_NAME' ) ? DB_NAME : '' ) ) . '|' . $wpdb->prefix . '|' . ( function_exists( 'get_current_blog_id' ) ? get_current_blog_id() : 1 ) );
 		$got  = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, %d )', $name, self::LOCK_WAIT ) );
 		if ( null !== $got && '0' === (string) $got ) return new WP_Error( 'digitalisimo_seo_redirect_busy', 'Otra escritura de redirecciones está en curso: vuelve a intentarlo en unos segundos. No se cambió nada.', array( 'status' => 409 ) );
 		try {
