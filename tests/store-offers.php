@@ -238,6 +238,10 @@ $report = Stats::fold(
 );
 store_check( 3 === $report[ $upd['id'] ]['accepted'] && 2 === $report[ $upd['id'] ]['paid'] && 1 === $report[ $upd['id'] ]['pending'] && 320.0 === $report[ $upd['id'] ]['revenue'], 'En el carrito: 3 aceptadas, 2 pagadas por $320 (la de OXXO en espera no cuenta como pagada).' );
 store_check( 3 === $report[ $after['id'] ]['accepted'] && 1 === $report[ $after['id'] ]['paid'] && 540.0 === $report[ $after['id'] ]['revenue'] && 3 === $report[ $after['id'] ]['declined'] && ! isset( $report['ofdesconocid'] ), 'Tras la compra: 3 aceptadas, 1 pagada por $540, 3 «no, gracias»; lo de ofertas que no existen no se suma.' );
+// Hallazgo del Playground: el renglón del pedido hijo también lleva su oferta; los renglones sólo cuentan para las ofertas
+// en el carrito (los hijos ya cuentan por su pedido).
+$twice = Stats::fold( $offers, array( array( 'offer' => $after['id'], 'status' => 'wc-completed', 'line_count' => 1, 'revenue' => '540' ) ), array( array( 'offer' => $after['id'], 'status' => 'wc-completed', 'order_count' => 1, 'revenue' => '540' ) ), array(), array( 'processing', 'completed' ) );
+store_check( 1 === $twice[ $after['id'] ]['accepted'] && 540.0 === $twice[ $after['id'] ]['revenue'], 'El hijo de una oferta tras la compra cuenta una vez (no también por su renglón).' );
 $GLOBALS['store_db']['results'] = array( "om.meta_key = '_digitalisimo_offer'" => array( array( 'offer' => $upd['id'], 'status' => 'wc-completed', 'line_count' => 1, 'revenue' => '160' ) ), "m.meta_key = '_digitalisimo_offer_id'" => array() );
 $stats = Api::run( 'stats', array() );
 store_check( true === $stats['ok'] && 1 === array_values( array_filter( $stats['offers'], function ( $r ) use ( $upd ) { return $r['id'] === $upd['id']; } ) )[0]['paid'], 'stats lee la base (en la tabla del modo de pedidos en uso).' );
