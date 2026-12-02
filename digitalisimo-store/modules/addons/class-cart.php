@@ -74,6 +74,11 @@ final class Cart {
 
 	public static function add_cart_item_data( $cart_item_data, $product_id, $variation_id = 0 ) {
 		$cart_item_data = is_array( $cart_item_data ) ? $cart_item_data : array();
+		if ( isset( $cart_item_data['digitalisimo_offer'] ) ) {
+			// El renglón de una oferta de Tienda (módulo Ofertas) va sin complementos: lo que el navegador mande no se cobra
+			// ni se regala (revisión crítica de la fase 3, A2).
+			return $cart_item_data;
+		}
 		if ( self::is_subscription_copy( $cart_item_data ) ) {
 			// Una renovación ya trae el precio con sus complementos y sus datos del renglón: no se piden ni se cobran otra vez.
 			return $cart_item_data;
@@ -380,6 +385,11 @@ final class Cart {
 	/** «Pedir de nuevo»: lo elegido vuelve (y se valida otra vez con los campos de hoy). */
 	public static function order_again( $cart_item_data, $item, $order = null ) {
 		$cart_item_data = is_array( $cart_item_data ) ? $cart_item_data : array();
+		if ( isset( $cart_item_data['digitalisimo_offer'] ) ) {
+			// El renglón de una oferta de Tienda (módulo Ofertas) va sin complementos: lo que el navegador mande no se cobra
+			// ni se regala (revisión crítica de la fase 3, A2).
+			return $cart_item_data;
+		}
 		if ( self::is_subscription_copy( $cart_item_data ) ) {
 			// Renovación: Suscripciones ya copia el precio y los datos del renglón (con sus complementos).
 			return $cart_item_data;

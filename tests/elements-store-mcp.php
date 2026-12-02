@@ -176,6 +176,36 @@ namespace {
 	store_check( false === strpos( serialize( log_entries() ), $code ), 'La bitácora nunca guarda el código de un pedido.' );
 	$GLOBALS['wp']['caps'] = array( 'manage_woocommerce' );
 
+	// Fase 3: ofertas y campañas, cada una sólo con su módulo cargado; sus informes, también con view_woocommerce_reports.
+	$off = Executor::run( 'offers', array( 'action' => 'list' ) );
+	store_check( $off instanceof WP_Error && 'digitalisimo_store_mcp_module_off' === $off->get_error_code() && false !== strpos( $off->get_error_message(), 'module offers' ), 'Sin el módulo de ofertas, su herramienta dice cómo encenderlo.' );
+	Executor::run( 'modules', array( 'action' => 'enable', 'module' => 'offers' ) );
+	Executor::run( 'modules', array( 'action' => 'enable', 'module' => 'campaigns' ) );
+	\Digitalisimo\Store\Modules::load();
+	$GLOBALS['wp']['filters'] = array();
+	SMod::reset(); SMod::init(); \Elementor\Plugin::$instance->modules_manager->mcp = null; SMod::boot(); SMod::register_abilities();
+	store_check( array( 'modules', 'rules', 'addons', 'codes', 'offers', 'campaigns' ) === Tools::available() && isset( $GLOBALS['ab']['abilities']['digitalisimo-store/offers'], $GLOBALS['ab']['abilities']['digitalisimo-store/campaigns'] ), 'Con sus módulos encendidos existen digitalisimo-store/offers y digitalisimo-store/campaigns.' );
+	$GLOBALS['store_products'][11] = new Store_Test_Meta_Product( 11, '200' );
+	$GLOBALS['store_products_only'] = true;
+	$offer = array( 'name' => 'Pilas con el taladro', 'type' => 'cart', 'product_id' => 11, 'discount_type' => 'amount', 'discount_value' => 37.5 );
+	$dry   = Executor::run( 'offers', array( 'action' => 'create', 'offer' => $offer, 'dry_run' => true ) );
+	store_check( true === $dry['dry_run'] && 162.5 === $dry['offer']['unit_price'] && array() === \Digitalisimo\Store\Offers\Offers::all( true ), 'offers create con dry_run responde el precio calculado ($200 − $37.50) sin guardar.' );
+	$made = Executor::run( 'offers', array( 'action' => 'create', 'offer' => (object) $offer ) );
+	$oid  = $made['offer']['id'];
+	store_check( 1 === count( \Digitalisimo\Store\Offers\Offers::all() ) && $oid === log_entries()[0]['object'] && 'create' === log_entries()[0]['action'], 'offers create guarda y anota el ID de la oferta.' );
+	$GLOBALS['wp']['caps'] = array( 'view_woocommerce_reports' );
+	$stats = Executor::run( 'offers', array( 'action' => 'stats' ) );
+	$deny  = Executor::run( 'offers', array( 'action' => 'update', 'offer_id' => $oid, 'offer' => array( 'enabled' => false ) ) );
+	store_check( true === $stats['ok'] && $deny instanceof WP_Error && 'digitalisimo_store_mcp_forbidden' === $deny->get_error_code() && \Digitalisimo\Store\Offers\Offers::get( $oid )['enabled'], 'Quien sólo ve informes lee stats pero no cambia ofertas.' );
+	$GLOBALS['wp']['caps'] = array( 'manage_woocommerce' );
+	$camp = Executor::run( 'campaigns', array( 'action' => 'create', 'campaign' => array( 'name' => 'Buen Fin', 'start' => '2026-11-13', 'end' => '2026-11-16', 'limit' => 100 ) ) );
+	store_check( 'c' . $camp['campaign']['id'] === log_entries()[0]['object'] && 100 === $camp['campaign']['limit'], 'campaigns create guarda y anota la campaña (c…).' );
+	$no = Executor::run( 'campaigns', array( 'action' => 'delete', 'campaign_id' => $camp['campaign']['id'] ) );
+	store_check( $no instanceof WP_Error && 'digitalisimo_store_campaign_confirm' === $no->get_error_code() && 'error' === log_entries()[0]['result'], 'campaigns delete sin confirm: error anotado y nada borrado.' );
+	store_check( Executor::run( 'campaigns', array( 'action' => 'list', 'offer_id' => 'x' ) ) instanceof WP_Error && Executor::run( 'offers', array( 'action' => 'list', 'campaign_id' => 1 ) ) instanceof WP_Error, 'Parámetros de la otra herramienta se rechazan.' );
+	$serialized = serialize( log_entries() );
+	foreach ( array( '37.5', '162.5', 'Pilas', 'Buen Fin', '2026-11-13' ) as $value ) store_check( false === strpos( $serialized, $value ), "La bitácora no guarda valores de ofertas ni campañas («{$value}»)." );
+
 	$GLOBALS['wp']['filters'] = array(); $GLOBALS['ab']['mcp'] = false;
 	SMod::reset(); SMod::boot();
 	store_check( ! SMod::abilities() && ! hooks_named( 'wp_abilities_api_init' ), 'Con el MCP del sitio apagado no se registra nada.' );

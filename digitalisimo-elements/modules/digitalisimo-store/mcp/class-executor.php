@@ -7,8 +7,8 @@ defined( 'ABSPATH' ) || exit;
  * Ejecuta una herramienta de Tienda: permiso (también aquí, no sólo en `WP_Ability`), la API de DIGITALÍSIMO Tienda y
  * la bitácora de escrituras. La bitácora (`LOG`, opción del sitio sin carga automática, las últimas `LOG_MAX`) lleva
  * fecha UTC, ID del usuario, herramienta, acción, el módulo o el ID de la regla, del cambio, del grupo (g…), del producto
- * (p…) o del pedido (o…), si fue simulación, el resultado y su código: nunca condiciones, montos, códigos postales, códigos
- * de pedido ni otros valores.
+ * (p…), del pedido (o…), de la oferta (of…) o de la campaña (c…), si fue simulación, el resultado y su código: nunca
+ * condiciones, montos, descuentos, códigos postales, códigos de pedido o de cupón ni otros valores.
  */
 final class Executor {
 	const LOG     = 'digitalisimo_elements_store_mcp_log';
@@ -69,7 +69,7 @@ final class Executor {
 			return $result;
 		}
 		if ( ! Tools::module_ready( $tool ) ) {
-			$names = array( 'rules' => 'Reglas de pago y envío', 'addons' => 'Complementos de producto', 'codes' => 'Códigos QR por pedido' );
+			$names = array( 'rules' => 'Reglas de pago y envío', 'addons' => 'Complementos de producto', 'codes' => 'Códigos QR por pedido', 'offers' => 'Ofertas', 'campaigns' => 'Campañas de cupones' );
 			return new \WP_Error( 'digitalisimo_store_mcp_module_off', sprintf( 'El módulo «%1$s» está apagado o dormido: enciéndelo con digitalisimo-store/modules (action enable, module %2$s).', $names[ $tool ], Tools::MODULES[ $tool ] ), array( 'status' => 409 ) );
 		}
 		$result = call_user_func( array( Tools::APIS[ $tool ], 'run' ), $action, $input );
@@ -101,6 +101,18 @@ final class Executor {
 				return 'p' . absint( $input['product_id'] );
 			}
 			return is_array( $result ) && isset( $result['group']['id'] ) && ! $dry ? 'g' . (int) $result['group']['id'] : '';
+		}
+		if ( 'offers' === $tool ) {
+			if ( isset( $input['offer_id'] ) && is_string( $input['offer_id'] ) ) {
+				return $input['offer_id'];
+			}
+			return is_array( $result ) && isset( $result['offer']['id'] ) && ! $dry ? (string) $result['offer']['id'] : '';
+		}
+		if ( 'campaigns' === $tool ) {
+			if ( ! empty( $input['campaign_id'] ) ) {
+				return 'c' . absint( $input['campaign_id'] );
+			}
+			return is_array( $result ) && ! empty( $result['campaign']['id'] ) && ! $dry ? 'c' . (int) $result['campaign']['id'] : '';
 		}
 		if ( 'codes' === $tool ) {
 			if ( is_array( $result ) && isset( $result['order']['id'] ) ) {

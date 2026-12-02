@@ -1,8 +1,9 @@
 # DIGITALÍSIMO Tienda · diseño
 
-Estado: **fases 0 y 1 publicadas** (Tienda 1.0.0, `v2026.12.01.546`: el plugin, su empaquetado y CI, el registro de
-módulos, «Reglas de pago y envío» y el módulo Suscripciones). **Fase 2 implementada** en la rama `tienda/fase-2`, sin
-publicar (2026-12-01): «Complementos de producto» y «Códigos QR por pedido» con su MCP. Lo demás sigue en diseño.
+Estado: **fases 0, 1 y 2 publicadas** (Tienda 1.0.0, `v2026.12.01.546`: el plugin, su empaquetado y CI, el registro de
+módulos, «Reglas de pago y envío» y el módulo Suscripciones; Tienda 1.0.1, `v2026.12.02.549`: «Complementos de producto»
+y «Códigos QR por pedido» con su MCP). **Fase 3 implementada** en la rama `tienda/fase-3`, sin publicar (2026-12-02):
+«Ofertas», «Pago en una página» y «Campañas de cupones» con su MCP y sus widgets de Elements. Lo demás sigue en diseño.
 
 Pedido del dueño del 2026-11-30: partir de todas las extensiones de WooCommerce que subió a
 `reference/plugins/woocommerce/` y hacer una sola cosa nuestra, más robusta. Son trece: Bookings, Accommodation
@@ -90,6 +91,70 @@ terceros), pero **con sus mismos datos**, así que el cambio en un clic no migra
 - Pendiente para después: los widgets propios de Elements para la ficha y el escáner (hoy sirven el widget «Añadir al
   carrito» y el shortcode en el widget de shortcode), la edición de complementos en un pedido ya hecho desde el
   escritorio y el informe de cuántos códigos se escanearon.
+
+**Lo que trae la fase 3** (rama `tienda/fase-3`, 2026-12-02). Igual que en las fases 1 y 2: código propio escrito
+desde cero (sin copiar el de los embudos, One Page Checkout ni Coupon Campaigns), con **sus mismos datos**, así que el
+cambio en un clic no migra nada y se puede volver. Los tres módulos vienen apagados, duermen con su original activo y
+ofrecen el cambio en un clic. Nada dice el nombre de un tercero al cliente.
+
+- **Ofertas** (`modules/offers/`). *En el carrito*: una casilla en el pago clásico (antes de las formas de pago), en el de
+  bloques (antes del bloque de pago, por la Store API: `cart/extensions` con el namespace `digitalisimo-store-offers` y
+  la lista de ofertas en la respuesta del carrito), con el shortcode `[digitalisimo_oferta_carrito]` o el widget «Oferta
+  en el carrito». Entra como un renglón más del **mismo pedido**, así que sirve con cualquier forma de pago (OXXO, SPEI,
+  transferencia, tarjeta). El precio y las piezas los pone el servidor antes de cada total (precio de hoy del producto
+  con el descuento de hoy: ninguno, porcentaje o pesos menos por pieza; nunca negativo); un solo renglón por oferta
+  aunque haya doble clic; si se apaga la oferta o el carrito deja de cumplir su condición (productos, categorías o monto),
+  sale del carrito antes de cobrarse; una oferta con descuento no acumula cupones de producto ni de porcentaje (uno de
+  monto fijo al carrito se reparte como siempre, sin dar más de su monto). El renglón lleva `_digitalisimo_offer` y la
+  marca del original `_wpfunnels_order_bump`, y el pedido `_wpfunnels_order_bump_products`. *Tras la compra*: en la página
+  de gracias (sola, con `[digitalisimo_oferta_tras_compra]` o con el widget «Oferta tras la compra»), sólo para el dueño
+  del pedido (con las reglas de la página de gracias de la tienda: un cliente con cuenta, sólo con su sesión; un
+  invitado, con la clave del pedido y el correo de su sesión o en los primeros 10 minutos), dentro de su ventana (un día
+  de fábrica) y sólo en pedidos hechos después de crear la oferta, «Agregar con su propio pago» crea un **pedido hijo**
+  (**sin** `parent`: con las tablas propias de pedidos, borrar el padre borraría el hijo pagado y los informes lo
+  contarían como reembolso; la relación vive en `_digitalisimo_offer_parent`, `_digitalisimo_offer_id`, la clave
+  `_digitalisimo_offer_key` padre:oferta y las metas del original `_wpfunnels_offer_*`; el padre recibe
+  `_wpfunnels_offer_child_orders` y una nota) y lleva a pagarlo con la forma
+  de pago que el cliente quiera (la del padre preseleccionada; con OXXO o SPEI, su propia ficha). El pedido padre **nunca**
+  cambia de monto ni de renglones (una ficha OXXO ya emitida sigue valiendo) y nada se cobra solo. Un solo hijo por
+  aceptación aunque haya doble clic o dos pestañas (candado por pedido y oferta, y la clave buscada en la base dentro del
+  candado; la segunda petición espera y lleva al mismo hijo). Nunca cuesta $0 (se completaría sin pagar). «No, gracias»
+  la quita. Si el padre se cancela, falla o se reembolsa, el hijo pendiente de pago se cancela (uno con su ficha emitida
+  recibe una nota para revisarlo); un hijo que una petición cortada dejó a medias ($0, sin renglón) se borra y se crea
+  completo. El renglón de la oferta va **sin complementos** (lo que el navegador mande no se cobra ni se regala). Sólo
+  se ofrecen productos simples o variaciones de un producto variable (nada de suscripciones); el carrito recurrente de
+  Suscripciones no se toca. El precio parte de `get_price()` con sus filtros, como el del carrito. Informe por oferta: aceptadas, pagadas (en proceso o completadas), pendientes, ingreso y «no, gracias».
+  El cambio en un clic desde el plugin de embudos trae sus ofertas en el carrito (`order-bump-settings` de sus pasos)
+  **apagadas** y, como desactivarlo apaga también sus embudos, el dueño debe aceptarlo antes.
+- **Pago en una página** (`modules/onepage/`): `[digitalisimo_pago_una_pagina]`, el widget «Pago en una página» de
+  Elements (productos y categorías elegidos por su nombre) y el shortcode del original `[woocommerce_one_page_checkout]`
+  como alias, con sus atributos (`product_ids`, `category_ids` y `template`: la de un producto pasa a «ficha», las demás a
+  «lista»), y la meta `_wcopc` de páginas y productos. Arriba los productos con sus piezas; abajo el formulario de pago de
+  la tienda (una vez por página), así que sirve con todas sus formas de pago. La página cuenta como de pago por sus datos
+  (shortcode, `_wcopc` o el widget), no por la pila de llamadas; el carrito sólo acepta los productos de la página (lista
+  firmada), hasta 999 piezas, y nunca más de una de un producto que se vende de uno en uno. La página no se guarda en
+  la caché de páginas.
+- **Campañas de cupones** (`modules/campaigns/`): la taxonomía `coupon_campaign` sobre los cupones (Marketing → Campañas de
+  cupones y la caja de cada cupón) y, como el original al pagarse un pedido, `_coupons_processed`, la campaña en el pedido
+  y los totales del cupón. Lo nuevo: fechas de inicio y fin (días incluidos, en la zona horaria del sitio) y un límite de
+  pedidos para todos sus cupones juntos, en metas propias del término. La cuenta es a prueba de carreras: cada pedido toma
+  su uso con un UPDATE condicionado al crearse (pago clásico y de bloques), antes de pagar; el que llega tarde al último
+  recibe «ya se agotó» y no puede pagar (en el pago clásico su pedido no se crea; en el de bloques su borrador queda sin
+  pagar). Reintentar no cuenta dos veces; cancelar, fallar, ir a la papelera o borrarse lo devuelve (también sin las
+  tablas propias de pedidos). Un pendiente o en espera con más de 72 horas sin pagarse (configurable; una ficha de Mercado Pago, hasta que
+  vence) suelta su uso; si después se paga, lo vuelve a tomar aunque pase el límite y queda anotado. Como los usos de cupones de la tienda, un pedido pendiente o en espera (OXXO) cuenta mientras no
+  se cancele. Informe por campaña (cupones, usos, pedidos pagados y pendientes, ingreso con cada pedido una vez y
+  descuento, más las ofertas de la campaña) y el alias `[coupon_info]`.
+- **MCP** (Elements): `digitalisimo-store/offers` (list, get, create, update, delete, restore, stats, simulate) y
+  `digitalisimo-store/campaigns` (list, get, create, update, delete con `confirm`, assign por código, stats), cada una sólo
+  con su módulo encendido, con `manage_woocommerce` (sus informes, también con `view_woocommerce_reports`), simulación y la
+  bitácora sin valores (ni montos, ni descuentos, ni nombres, ni fechas, ni códigos de cupón).
+- **Widgets de Elements** (`digitalisimo-elements/modules/digitalisimo-store/widgets/`): «Pago en una página», «Oferta en
+  el carrito» y «Oferta tras la compra», registrados con Tienda activo; con su módulo apagado no dibujan nada en la tienda
+  y en el editor dicen cómo encenderlo.
+- Pendiente para después: el pago de bloques dentro del widget de pago en una página (hoy usa el formulario clásico, que
+  sirve con todas las formas de pago), las plantillas `pricing-table` del original con su diseño propio y el conteo de
+  veces que se mostró cada oferta (para la tasa de aceptación; hoy se cuentan aceptadas, pagadas y rechazadas).
 
 Fuentes leídas (sin ejecutar nada):
 
@@ -309,9 +374,9 @@ interruptor está en Digitalisimo → Tienda → Módulos, con tarjetas, depende
 | `subscriptions` | Suscripciones | WooCommerce Subscriptions (sus mismos datos) | — | Hecho (2026-12-01) |
 | `addons` | Complementos de producto | Idea de Product Add-Ons, código propio (sus mismos datos) | — | **Hecho** en la fase 2 |
 | `codes` | Códigos QR por pedido y escaneo | Idea de Order Barcodes, código propio (sus mismos datos) | — | **Hecho** en la fase 2 |
-| `offers` | Ofertas (en el carrito y tras la compra) | Parte de ofertas de WPFunnels y Pro | — | Próximamente |
-| `onepage` | Pago en una página | One Page Checkout | — | Próximamente |
-| `campaigns` | Campañas de cupones | Coupon Campaigns | — | Próximamente |
+| `offers` | Ofertas (en el carrito y tras la compra) | Idea de las ofertas de WPFunnels y Pro, código propio (sus mismas marcas de datos) | — | **Hecho** en la fase 3 |
+| `onepage` | Pago en una página | Idea de One Page Checkout, código propio (su shortcode como alias y `_wcopc`) | — | **Hecho** en la fase 3 |
+| `campaigns` | Campañas de cupones | Idea de Coupon Campaigns, código propio (sus mismos datos) | — | **Hecho** en la fase 3 |
 | `deferred` | Anticipos y preventas | Deposits + Pre-Orders | — (usa `subscriptions` si está) | Próximamente |
 | `giftcards` | Tarjetas de regalo | Gift Cards | — | Próximamente |
 | `funnels` | Embudos (pasos, editor, rutas, A/B, embudo global, automatizaciones, cursos y analítica por paso) | WPFunnels, Pro, Global Funnel y LMS Funnel | `offers` | Próximamente |
@@ -474,7 +539,9 @@ necesario que mire una clase del original, se agrega una fachada mínima sólo p
 | `bookings` | Bookings y Accommodation | `wc_booking`, recursos, personas, tablas, metas, estados y correos. | — | **Google Calendar**: los tokens del intermediario de Woo no sirven y hay que reconectar con app propia (D9). Miembros del equipo y cotizaciones de la v2, si se usaban: se listan. |
 | `deferred` | Deposits y Pre-Orders | Planes, cuotas, estados y metas. | — | — |
 | `giftcards` | Gift Cards | Tablas, líneas `gift_card` y saldos. | — | — |
-| `offers` | Coupon Campaigns y OPC | `coupon_campaign`, el shortcode y `_wcopc`. | — | — |
+| `offers` | WPFunnels | Las marcas de sus renglones y pedidos hijos (`_wpfunnels_order_bump*`, `_wpfunnels_offer_*`). | Sus ofertas en el carrito (`order-bump-settings` de sus pasos de pago), como ofertas de Tienda **apagadas**. | Sus embudos dejan de funcionar al desactivarlo (el módulo Embudos llega después): se dice cuántos hay y el dueño lo acepta. Sus ofertas tras la compra viven dentro de sus embudos y no se traen. |
+| `onepage` | One Page Checkout | Su shortcode `woocommerce_one_page_checkout` (alias) y `_wcopc`. | — | Las plantillas de su tabla de precios (se dibujan como «lista»). |
+| `campaigns` | Coupon Campaigns | `coupon_campaign`, `_coupons_processed`, la campaña en el pedido y los totales del cupón. | — | — |
 | `funnels` | WPFunnels, Pro, Global y LMS | `wpfunnels`, `wpfunnel_steps`, metas `_wpfnl_*`, pedidos hijos `_wpfunnels_offer_*` y la analítica de `wpfnl_analytics`. | Las reglas de A/B y las rutas condicionales, a nuestro formato de ramas. Las páginas de los pasos hechas con Elements se quedan como están. | Las automatizaciones de su lienzo (tablas `mint_automations`), las plantillas del constructor de correos, las conversaciones de su IA y las credenciales de sus integraciones (se vuelven a poner en las acciones de Elements). Se listan antes del cambio. |
 | `vendors` | Vendors | Taxonomía, roles, comisiones y metas. | — | La configuración de PayPal Payouts. |
 
@@ -594,7 +661,8 @@ la tienda. Si Tienda o el módulo están apagados, la herramienta no existe. La 
 | `digitalisimo-store/rules` | `list`, `get`, `create`, `update`, `delete`, `simulate` (carrito, código postal y monto → qué pagos y envíos se verían y por qué), `import` (CSP) | `manage_woocommerce` | `delete` deja la regla apagada 30 días antes de borrarla. Se puede deshacer. |
 | `digitalisimo-store/addons` | grupos (`list`, `get`, `create`, `update`, `delete`, `restore`), `assign` (los de un producto), `undo`, `changes`, `simulate` | `edit_products` | Se puede deshacer. |
 | `digitalisimo-store/codes` | `lookup`, `checkin`, `checkout`, `complete`, `regenerate`, `settings` | `edit_shop_orders` (ajustes: `manage_woocommerce`) | `regenerate` exige `confirm`, porque invalida el código impreso. Nada se registra sin pagar. La bitácora nunca guarda el código. |
-| `digitalisimo-store/offers` | ofertas y campañas (CRUD), `stats` | `manage_woocommerce` y `view_woocommerce_reports` para `stats` | — |
+| `digitalisimo-store/offers` | ofertas (`list`, `get`, `create`, `update`, `delete`, `restore`), `stats`, `simulate` (qué ofertas vería un carrito y a qué precio) | `manage_woocommerce`; `stats` también con `view_woocommerce_reports` | `delete` deja la oferta 30 días en la papelera. El precio siempre lo calcula la tienda. Hecho en la fase 3. |
+| `digitalisimo-store/campaigns` | campañas (`list`, `get`, `create`, `update`, `delete`), `assign` (cupones por código), `stats` | `manage_woocommerce`; `stats` también con `view_woocommerce_reports` | `delete` exige `confirm` (los cupones siguen, ya sin fechas ni límite). Hecho en la fase 3. |
 | `digitalisimo-store/deferred` | anticipo por producto, planes (CRUD), `pending` (saldos), `remind`, `manual_payment`, `release` (uno o en lote), `reschedule` (nueva fecha de preventa) | `edit_shop_orders` | `release` en lote y `reschedule` (avisan a clientes) exigen `confirm`. `manual_payment` usa la clave contra duplicados. Nunca mueve dinero en una pasarela. |
 | `digitalisimo-store/giftcards` | `list`, `get`, `issue` (monto, destinatario, fecha), `adjust` (con motivo), `disable`, `activity`, `export` | `manage_woocommerce` | **Códigos enmascarados** (sólo los 4 últimos) en respuestas y registros, salvo `issue`, que lo devuelve una vez. `adjust` lleva motivo obligatorio y se puede deshacer si no se ha usado el saldo después. |
 | `digitalisimo-store/packages` | reglas (CRUD), `simulate`, `import` (ASP) | `manage_woocommerce` | — |
@@ -670,6 +738,10 @@ Cada arreglo lleva una prueba que falla con el código anterior. Las corridas pe
 | D14 | **Editor de embudos** | El original es un lienzo libre de nodos (React compilado, más de 14 MB con la automatización y los correos). Recomiendo un **editor de pasos en columna con ramas** («si acepta → …», «si rechaza → …», «variante B»), en JS legible y sin compilar. Hace lo mismo para embudos de venta reales, pesa una fracción y se puede probar. El lienzo libre se puede agregar después, si hace falta. |
 | D15 | **Cursos (LMS Funnel)** | Se cubre como acción «inscribir en el curso al pagar», con LearnDash y Creator LMS (los del original), más Tutor LMS y LifterLMS. Sólo se activa si uno de ellos está instalado. No instalamos ni compramos ningún LMS: varios cuestan, y eso se pregunta aparte. |
 | D16 | **Cobro dividido con Mercado Pago para vendedores** | Fuera de la primera versión. Mueve dinero de terceros, pide una aplicación de Mercado Pago con OAuth por vendedor y cobra la comisión de Mercado Pago en cada venta. Se decide cuando haya un marketplace real, y su prueba con dinero se confirma antes con el monto. |
+| D17 | **Envío de la oferta tras la compra** | Hoy el pedido hijo **no cobra envío**: se manda junto con el pedido principal. Si el principal ya salió, ese envío lo absorbe la tienda. Recomiendo dejarlo así para productos ligeros o digitales y, si el dueño lo prefiere, agregar después la opción «cobrar envío» por oferta (el hijo cotizaría su envío como un pedido nuevo). |
+| D18 | **Cupones sobre ofertas** | Una oferta **con descuento** no acumula cupones de producto ni de porcentaje (no se da doble descuento); un cupón de monto fijo al carrito se reparte como siempre. Una oferta sin descuento sí acepta cupones. Se puede abrir por oferta si el dueño lo pide. |
+| D19 | **Ofertas y el plugin de embudos** | Con «Ofertas» encendido, el plugin de embudos original no se deja activar (haría lo mismo dos veces), y el cambio en un clic lo desactiva y apaga sus embudos hasta que llegue el módulo Embudos (paso 7 del orden del dueño, D5). Si el sitio vive de esos embudos, conviene esperar a Embudos para cambiar. |
+| D20 | **Usos de campaña con OXXO pendiente** (**pendiente del dueño**) | Hoy: un pedido pendiente o en espera (OXXO, SPEI o transferencia sin pagar) ocupa su uso de la campaña, como los usos de cupones de la tienda, pero **sólo 72 horas** (opción `digitalisimo_store_campaigns_hold_hours`) o, si es una ficha de efectivo de Mercado Pago, hasta que vence (los días de su ajuste «vencimiento», 3 de fábrica, más uno de margen para que su aviso de pago llegue; el plugin de Mercado Pago no guarda el vencimiento en el pedido) o el que deje otra pasarela en `_digitalisimo_payment_expires` (filtro `digitalisimo_store_campaign_hold_expires`). Después suelta su uso, con nota. Si esa ficha se paga más tarde, el pedido entra igual (ya pagó) aunque la campaña pase su límite, y queda anotado (elegido sobre rechazarlo, porque el dinero ya entró). Decide el dueño: dejar 72 horas, otro plazo, o contar sólo los pedidos pagados (entonces el límite podría pasarse si varias fichas se pagan al final). |
 
 ## 7. Plan por fases
 
@@ -683,7 +755,7 @@ un PAC de verdad.
 | **0 · Plugin nuevo** | Carpeta, archivo principal, actualizador, registro de módulos con su pantalla, `COPYING`, `license.txt`, `NOTICES.md`, `DIGITALISIMO_CHANGES.md`, copias de `digitalisimo-ui/`, `Digitalisimo_Notices` y `Digitalisimo_Same_Site`, la prueba estática de marca y el módulo vacío de Elements. Los guiones de empaquetado pasan a un plugin más. Si la fase 0 de Suscripciones ya pasó de siete a una lista única, aquí sólo se agrega una fila. | `release-manifest` y `verify-release` con el plugin nuevo; el catálogo y plugin.digitalisimo.net lo ofrecen, e «Instalar todos» lo instala sólo con WooCommerce activo (`plugin-catalog-install-all.php`, D2); `updater-real-folder`; copias idénticas; `store-vendor-static.mjs`. | 2 días (1 si Suscripciones ya hizo su fase 0) | No: sólo infraestructura. |
 | **1 · Reglas de pago y envío** | `rules`: motor de condiciones propio (montos con o sin IVA; código postal por rangos, prefijos y listas pegadas; estado o país; zona de envío; categoría; producto; tipo de cliente; forma de pago y envío elegidos), ocultar o mostrar pagos y envíos, bloquear destinos con motivo, depurador, extensión de la Store API, papelera de 30 días y deshacer, importador de CSP, pantalla con «Probar una compra» y sus herramientas MCP (`digitalisimo-store/modules` y `digitalisimo-store/rules`, en Elements). | Contra entrega oculto fuera del CP 64000–64999 y visible dentro; SPEI sólo desde $5 000; reglas en pago clásico y de bloques (Playground con WooCommerce 11.2.1, HPOS encendido y apagado); importación de CSP con un original falso, repetida y cortada; módulos apagados de fábrica; dormido con el original y cambio en un clic. PHP 7.4, 8.2 y 8.5. | 7 a 9 días | **Sí, en el catálogo público.** Es lo de más valor para México. Antes se prueba en una tienda nuestra. |
 | **2 · Complementos + Códigos** | `addons` portado (grupos globales, precios, Store API y edición en pedido). `codes`: código por pedido, imagen con tc-lib, correos, Mi cuenta, página de escaneo y lector de teclado propio. Widgets de Elements para la ficha y el escáner. | Precio con complementos en carrito, pedido e IVA; grupos globales; un código único por pedido aunque se guarde dos veces; escaneo que marca entrada una sola vez; adopción con originales falsos. | 7 a 9 días | Sí. |
-| **3 · Ofertas y campañas** | Oferta en el carrito (misma línea de pedido), oferta tras la compra con pedido hijo y su botón de pago, pago en una página (widget y shortcode alias), campañas de cupones y un informe por campaña y por oferta. | La oferta en el carrito entra en el mismo pedido con OXXO y con tarjeta; un hijo por aceptación aunque haya doble clic; el padre con ficha OXXO no cambia de monto; el alias `woocommerce_one_page_checkout` dibuja el widget. | 6 a 8 días | Sí. |
+| **3 · Ofertas y campañas** (**hecha** en la rama `tienda/fase-3`, 2026-12-02) | Oferta en el carrito (misma línea de pedido), oferta tras la compra con pedido hijo y su botón de pago, pago en una página (widget y shortcode alias), campañas de cupones y un informe por campaña y por oferta. | La oferta en el carrito entra en el mismo pedido con OXXO y con tarjeta; un hijo por aceptación aunque haya doble clic; el padre con ficha OXXO no cambia de monto; el alias `woocommerce_one_page_checkout` dibuja el widget. | 6 a 8 días | Sí. |
 | **4 · Cobro diferido + Tarjetas de regalo** | `deferred`: anticipo, planes, saldo con enlace y recordatorios, preventa con «cobrar al pedir» o «pagar al liberar», liberación en lote y enganche con Suscripciones si está. `giftcards`: emisión al pagar, entrega programada, canje atómico, saldo en la cuenta, reembolso a la tarjeta, vencimiento y CSV. MCP de los dos. | Saldo pagado con OXXO (`on-hold` no libera nada; `processing` sí); un pedido de saldo por cuota con dos crons a la vez; liberación en lote cortada a la mitad; dos canjes simultáneos con saldo para uno; tarjeta no emitida con OXXO pendiente; copia del sitio que no manda tarjetas ni recordatorios. | 10 a 12 días, con dos rondas de `revisor-critico` | Sí. |
 | **5 · Paquetes con Skydropx** | `packages`: la acción «dividir», el método por paquete, la envoltura de carrito temporal para Skydropx, el importador de ASP y `simulate`. | Dos paquetes cotizan cada uno sus artículos y no el carrito entero; sin envoltura no se ofrece Skydropx en un carrito dividido; importación de ASP con un original falso. | 3 a 4 días | Sí. |
 | **6 · Reservas y hospedaje** | **Pasa a su plugin de nicho** (DIGITALÍSIMO Reservas, Boletos o Vendedores, que exige Tienda; §2.4). Lo que sigue queda como su diseño. El núcleo de Bookings portado y recortado (sin Google, telemetría, v2 ni bloques), el modo hospedaje, el formulario de reserva propio (el JS de 250 KB reescrito), el calendario del escritorio, el candado por franja, los recordatorios por el vigía, el ICS, la confirmación manual con enlace y su MCP. | Último lugar con dos pagos simultáneos; apartado que caduca a los 60 minutos y con la ficha OXXO; entrada y salida con tarifas por fecha; adopción de reservas de un Bookings falso con sus tareas pendientes atendidas una vez; pago clásico y de bloques; red con dos sitios. | 14 a 18 días, con `revisor` y `revisor-critico` para la adopción | Sí. |
