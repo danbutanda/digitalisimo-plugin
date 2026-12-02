@@ -284,9 +284,10 @@ final class Replacements {
 		}
 		$pro = (array) get_option( 'seopress_pro_option_name', array() );
 		// PRO en la carpeta que tenga en este sitio (la fila del mapa la reconoce también en otra carpeta).
+		// Con dos copias de PRO, la activa (revisión crítica 2).
 		$pro_file = 'wp-seopress-pro/seopress-pro.php';
 		foreach ( $files as $file ) {
-			if ( 'seopress-pro.php' === basename( (string) $file ) ) {
+			if ( 'seopress-pro.php' === basename( (string) $file ) && ( self::is_active( (string) $file ) || ! self::is_active( $pro_file ) ) ) {
 				$pro_file = (string) $file;
 			}
 		}
@@ -307,6 +308,45 @@ final class Replacements {
 			}
 			if ( '' !== trim( (string) ( $ga['seopress_google_analytics_ads'] ?? '' ) ) ) {
 				$lost[] = 'Google Ads';
+			}
+			// Su Google Analytics sólo se importa en el caso simple (revisión crítica 2, A1): GA4 «G-…» sin consentimiento,
+			// sin roles excluidos, sin eventos de tienda o de seguimiento, sin dimensiones y sin dominios enlazados. Las
+			// mismas reglas que Digitalisimo_Integrations_SEOPress_Import::analytics_issues() (que aquí puede no estar).
+			$ga4 = strtoupper( trim( (string) ( $ga['seopress_google_analytics_ga4'] ?? '' ) ) );
+			if ( '1' === (string) ( $ga['seopress_google_analytics_enable'] ?? '' ) && '' !== $ga4 ) {
+				$set = static function ( $key ) use ( $ga ) {
+					$v = $ga[ 'seopress_google_analytics_' . $key ] ?? '';
+					return is_array( $v ) ? (bool) array_filter( $v ) : ( '' !== trim( (string) $v ) && '0' !== trim( (string) $v ) );
+				};
+				$issues = array();
+				if ( $set( 'disable' ) || $set( 'half_disable' ) ) {
+					$issues[] = 'consentimiento de cookies';
+				}
+				if ( $set( 'roles' ) ) {
+					$issues[] = 'roles excluidos';
+				}
+				foreach ( array( 'purchases', 'add_to_cart', 'remove_from_cart', 'begin_checkout', 'view_product', 'download_tracking_enable', 'link_tracking_enable', 'affiliate_tracking_enable', 'phone_tracking' ) as $key ) {
+					if ( $set( $key ) ) {
+						$issues[] = 'eventos de tienda o de seguimiento';
+						break;
+					}
+				}
+				foreach ( array( 'cd_author', 'cd_category', 'cd_tag', 'cd_post_type', 'cd_logged_in_user' ) as $key ) {
+					$v = $ga[ 'seopress_google_analytics_' . $key ] ?? '';
+					if ( is_scalar( $v ) && '' !== trim( (string) $v ) && 'none' !== trim( (string) $v ) ) {
+						$issues[] = 'dimensiones personalizadas';
+						break;
+					}
+				}
+				if ( $set( 'linker_domains' ) ) {
+					$issues[] = 'dominios enlazados';
+				}
+				if ( ! preg_match( '/^G-[A-Z0-9]{4,20}$/', $ga4 ) ) {
+					$issues[] = 'un ID que no es G-';
+				}
+				if ( $issues ) {
+					$lost[] = 'Google Analytics con ' . implode( ', ', $issues );
+				}
 			}
 			foreach ( array( 'seopress_google_analytics_other_tracking', 'seopress_google_analytics_other_tracking_body', 'seopress_google_analytics_other_tracking_footer' ) as $key ) {
 				if ( '' !== trim( (string) ( $ga[ $key ] ?? '' ) ) ) {
@@ -629,6 +669,10 @@ final class Replacements {
 				if ( ! empty( $facts['partial'] ) ) {
 					// Revisión crítica M1: con el plugin (o una parte, como Premium) desactivado, la importación es parcial.
 					return array( false, sprintf( 'Estaba desactivado (o una parte suya, como Premium) y sus datos pueden ser viejos: se importó lo seguro y lo demás quedó inactivo o sin importar (%s). Se queda instalado, sin borrar, para que lo revises.', implode( ', ', (array) $facts['partial'] ) ) );
+				}
+				if ( ! empty( $facts['unverified'] ) ) {
+					// Revisiones críticas 2, A6 y A8: lo que ve Google sin él no se pudo comprobar.
+					return array( false, sprintf( 'No se pudo comprobar lo que ve Google sin él (%s): queda desactivado, sin borrar. Comprueba esas páginas y vuelve a pulsar Migrar.', (string) $facts['unverified'] ) );
 				}
 				if ( ! empty( $facts['skipped_sites'] ) ) {
 					// Revisión crítica M3: sitios de la red que Migrar no toca, con datos suyos sin importar.

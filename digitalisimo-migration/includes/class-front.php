@@ -131,7 +131,7 @@ final class Front {
 		$text   = preg_replace( '#<head\b.*?</head>#is', ' ', $body );
 		$text   = preg_replace( '#<(script|style|noscript|svg|template)\b.*?</\1>#is', ' ', (string) $text );
 		preg_match_all( '#/wp-content/themes/([A-Za-z0-9._-]+)/#', $body, $themes );
-		if ( (int) $format < self::FORMAT ) {
+		if ( (int) $format < 2 ) {
 			// La regla de las huellas sin `v` (hasta Migración 1.0.44): las etiquetas no separaban palabras, contaban los
 			// relacionados y no había pie. Sólo para comparar con una referencia guardada con ella.
 			$text  = html_entity_decode( wp_strip_all_tags( (string) $text ), ENT_QUOTES, 'UTF-8' );
@@ -150,6 +150,12 @@ final class Front {
 		return array( 'v' => self::FORMAT, 'status' => (int) $status, 'fatal' => $fatal, 'themes' => array_values( array_unique( $themes[1] ) ), 'words' => $limit > 0 ? array_slice( $words, 0, (int) $limit ) : $words, 'styles' => self::styles( $body ), 'footer' => $limit > 0 ? array_slice( $footer, 0, (int) min( self::FOOTER_WORDS, $limit ) ) : $footer, 'head' => self::head( $body ) );
 	}
 
+	/** ¿Hay algo del <head> que comparar? (una página sin título, descripción, robots ni canonical no dice nada). Pura. */
+	public static function has_head( array $snapshot ) {
+		$head = (array) ( $snapshot['head'] ?? array() );
+		return (int) ( $snapshot['status'] ?? 0 ) >= 200 && (int) ( $snapshot['status'] ?? 0 ) < 300 && empty( $snapshot['fatal'] ) && ( '' !== (string) ( $head['title'] ?? '' ) || '' !== (string) ( $head['description'] ?? '' ) || '' !== (string) ( $head['robots'] ?? '' ) || '' !== (string) ( $head['canonical'] ?? '' ) );
+	}
+
 	/**
 	 * Lo que el <head> le dice a Google (revisión crítica de la fase 2b): título, descripción, robots, canonical y si hay
 	 * JSON-LD. Pura.
@@ -158,13 +164,15 @@ final class Front {
 	 */
 	public static function head( $body ) {
 		$head = preg_match( '#<head\b[^>]*>(.*?)</head>#is', (string) $body, $m ) ? $m[1] : '';
+		// Todas las metas con ese nombre (puede haber varias robots: la de WordPress y la de un plugin), unidas.
 		$meta = static function ( $name ) use ( $head ) {
+			$out = array();
 			foreach ( (array) ( preg_match_all( '#<meta\b[^>]*>#i', $head, $tags ) ? $tags[0] : array() ) as $tag ) {
 				if ( preg_match( '#\bname\s*=\s*["\']' . preg_quote( $name, '#' ) . '["\']#i', $tag ) && preg_match( '#\bcontent\s*=\s*("([^"]*)"|\'([^\']*)\')#i', $tag, $c ) ) {
-					return html_entity_decode( '' !== (string) ( $c[2] ?? '' ) ? $c[2] : (string) ( $c[3] ?? '' ), ENT_QUOTES, 'UTF-8' );
+					$out[] = html_entity_decode( '' !== (string) ( $c[2] ?? '' ) ? $c[2] : (string) ( $c[3] ?? '' ), ENT_QUOTES, 'UTF-8' );
 				}
 			}
-			return '';
+			return implode( ', ', $out );
 		};
 		$canonical = '';
 		if ( preg_match_all( '#<link\b[^>]*>#i', $head, $links ) ) {
@@ -175,8 +183,16 @@ final class Front {
 				}
 			}
 		}
-		$robots = strtolower( trim( $meta( 'robots' ) . ' ' . $meta( 'googlebot' ) ) );
+		$robots = strtolower( trim( implode( ', ', array_filter( array( $meta( 'robots' ), $meta( 'googlebot' ), $meta( 'bingbot' ) ) ) ) ) );
+		// Firmas de un plugin SEO en el HTML: si siguen después de retirarlo, la respuesta viene de una caché de antes.
+		$signatures = array();
+		foreach ( array( 'yoast' => '#optimized with the Yoast SEO|yoast-schema-graph#i', 'seopress' => '#seopress#i', 'rankmath' => '#Search Engine Optimization by Rank Math|rank-math-schema#i' ) as $plugin => $pattern ) {
+			if ( preg_match( $pattern, $head ) ) { // Sólo el <head>: una entrada que habla de «SEOPress» no es su firma.
+				$signatures[] = $plugin;
+			}
+		}
 		return array(
+			'signatures'  => $signatures,
 			'title'       => preg_match( '#<title\b[^>]*>(.*?)</title>#is', $head, $t ) ? trim( html_entity_decode( wp_strip_all_tags( $t[1] ), ENT_QUOTES, 'UTF-8' ) ) : '',
 			'description' => trim( $meta( 'description' ) ),
 			'robots'      => $robots,
@@ -186,8 +202,8 @@ final class Front {
 	}
 
 	/**
-	 * ¿Le dice lo mismo a Google? Pura. Falla si aparece un noindex que no estaba, si el título desaparece o si el
-	 * canonical cambia o desaparece (sin contar la barra final). Sin <head> guardado o sin respuesta sana, null. Devuelve [ok|null, motivo].
+	 * ¿Le dice lo mismo a Google? Pura. Falla si aparece o se pierde un noindex, si desaparecen el título, la descripción
+	 * o el JSON-LD, o si el canonical cambia o desaparece (sin contar la barra final). Sin <head> guardado o sin respuesta sana, null. Devuelve [ok|null, motivo].
 	 *
 	 * @return array{0:?bool,1:string}
 	 */
@@ -201,11 +217,22 @@ final class Front {
 		}
 		$was = (array) $before['head'];
 		$now = (array) $after['head'];
-		if ( false === strpos( (string) ( $was['robots'] ?? '' ), 'noindex' ) && false !== strpos( (string) ( $now['robots'] ?? '' ), 'noindex' ) ) {
+		$was_noindex = false !== strpos( (string) ( $was['robots'] ?? '' ), 'noindex' );
+		$now_noindex = false !== strpos( (string) ( $now['robots'] ?? '' ), 'noindex' );
+		if ( ! $was_noindex && $now_noindex ) {
 			return array( false, 'ahora pide a Google no indexarla (noindex)' );
+		}
+		if ( $was_noindex && ! $now_noindex ) {
+			return array( false, 'ya no pide a Google no indexarla (antes tenía noindex)' );
 		}
 		if ( '' !== (string) ( $was['title'] ?? '' ) && '' === (string) ( $now['title'] ?? '' ) ) {
 			return array( false, 'se quedó sin título' );
+		}
+		if ( '' !== (string) ( $was['description'] ?? '' ) && '' === (string) ( $now['description'] ?? '' ) ) {
+			return array( false, 'se quedó sin meta descripción' );
+		}
+		if ( ! empty( $was['jsonld'] ) && empty( $now['jsonld'] ) ) {
+			return array( false, 'se quedó sin datos estructurados (JSON-LD)' );
 		}
 		$canon = static function ( $url ) {
 			return rtrim( strtolower( (string) preg_replace( '#^https?://#i', '', (string) $url ) ), '/' );
@@ -289,9 +316,10 @@ final class Front {
 
 	/**
 	 * Formato de la huella de texto (`v`): 2 = cada etiqueta separa palabras, sin relacionados al azar y con el pie
-	 * (Migración, segunda tanda de Porto). Una huella sin `v` es de la regla anterior (format() la reconoce).
+	 * (Migración, segunda tanda de Porto); 3 = además el <head> que ve Google (fase 2b de SEO): el texto se compara igual
+	 * que con 2. Una huella sin `v` es de la regla anterior (format() la reconoce).
 	 */
-	const FORMAT = 2;
+	const FORMAT = 3;
 
 	/** Formato de una huella guardada (1 si no lo lleva: la regla de antes). Pura. */
 	public static function format( array $snapshot ) {

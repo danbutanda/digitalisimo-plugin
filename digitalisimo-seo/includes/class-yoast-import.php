@@ -78,6 +78,7 @@ class Digitalisimo_Integrations_Yoast_Import {
 			'addons'               => 'Complementos de Yoast con datos propios (Local, News, Video o WooCommerce): sus ajustes no se importan; revisa SEO → Local y SEO → Sitemap.',
 			'redirect_invalid'     => 'Redirecciones con un origen o destino inválido (por ejemplo una expresión regular rota o un código no admitido): no se importan.',
 			'redirect_existing'    => 'Redirecciones ya importadas antes (se omitieron).',
+			'redirect_repaired'    => 'Redirecciones guardadas por una importación que se cortó: se dieron por importadas y se sirven al rehacer el índice.',
 			'redirect_unpublished' => 'Contenidos sin publicar con una redirección de Yoast: no se importa hasta que se publiquen.',
 			'option_kept'          => 'Ajustes ya personalizados en DIGITALÍSIMO (se conservaron).',
 			'options_stale'        => 'Yoast está desactivado: sus ajustes pueden ser viejos y no se importó ninguno. Actívalo y vuelve a importar si son los vigentes.',
@@ -952,7 +953,7 @@ class Digitalisimo_Integrations_Yoast_Import {
 			// Ya importada, aunque el dueño la haya borrado después: no se recrea.
 			if ( isset( $keys[ $data['import_key'] ] ) ) { self::note( $job, array( 'redirect_existing' ) ); continue; }
 			// Guardada por una importación cortada antes de anotarla: se anota (el índice se rehace al terminar la fase).
-			if ( self::import_key_exists( $data['import_key'] ) ) { $keys[ $data['import_key'] ] = 1; self::note( $job, array( 'redirect_existing' ) ); continue; }
+			if ( self::import_key_exists( $data['import_key'] ) ) { $keys[ $data['import_key'] ] = 1; self::note( $job, array( 'redirect_repaired' ) ); continue; }
 			if ( Digitalisimo_Integrations_Redirections::origin_taken( $data['sources'][0] ) ) { self::note( $job, array( 'redirect_origin_taken' ), $where ); continue; }
 			$review = $data['_note'] ?? '';
 			unset( $data['_note'] );
