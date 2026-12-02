@@ -107,6 +107,8 @@ final class Full {
 	/** Un paso de un clic cuya pasada ya no está guardada (Full::step(), `lost`). */
 	const LOST = 'La migración que empezó este clic no aparece guardada en el sitio, así que no se muestra el informe anterior como si fuera el de ahora. Recarga esta pantalla: si la migración sigue en marcha, continúa sola; si no, pulsa Migrar.';
 
+	/** @var bool ¿Está Migrar dando un paso? (lo que active o desactive no es una decisión de una persona). */
+	private static $driving = false;
 	/** @var array<string,string> tokens de los cerrojos tomados en esta petición. */
 	private static $tokens = array();
 	/** @var bool ¿Proceso de WP-CLI? (nunca espera a otra petición: se relanza). */
@@ -122,9 +124,16 @@ final class Full {
 		add_action( 'wp_ajax_' . self::AJAX, array( __CLASS__, 'ajax' ) );
 		add_action( self::CRON, array( __CLASS__, 'cron' ) );
 		add_action( self::NETWORK_CRON, array( __CLASS__, 'network_cron' ) );
-		add_action( self::INTENT_CRON, array( __CLASS__, 'intent_cron' ) );
-		add_action( 'send_headers', array( __CLASS__, 'echo_check' ) );
-		add_action( 'init', array( __CLASS__, 'intent_watch' ) );
+		// El eco de una comprobación, lo antes posible: también una redirección temprana lo lleva (revisión crítica 4).
+		self::echo_check();
+		// La intención de volver a activar un plugin SEO: aviso sólo en el escritorio, y se olvida si una persona toca a mano
+		// uno de sus archivos (revisión crítica 4: sin cron de reactivación; la hace el siguiente clic de Migrar).
+		if ( function_exists( 'is_admin' ) && is_admin() ) {
+			add_action( 'admin_notices', array( __CLASS__, 'intent_notice' ) );
+			add_action( 'network_admin_notices', array( __CLASS__, 'intent_notice' ) );
+		}
+		add_action( 'activated_plugin', array( __CLASS__, 'plugin_toggled' ) );
+		add_action( 'deactivated_plugin', array( __CLASS__, 'plugin_toggled' ) );
 	}
 
 	/* ------------------------------------------------------------------ Entradas */
@@ -435,6 +444,7 @@ final class Full {
 			}
 			return array( 'busy' => true ) + (array) $state;
 		}
+		self::$driving = true;
 		try {
 			self::isolation();
 			$state = self::load( $network );
@@ -462,6 +472,7 @@ final class Full {
 			$state = self::advance( $state, $budget );
 		} finally {
 			self::unlock( $network );
+			self::$driving = false;
 		}
 		if ( ! empty( $state['done'] ) ) {
 			self::unschedule( $network );
@@ -765,15 +776,32 @@ final class Full {
 
 	private static function stage_plan( array $state, $deadline ) {
 		if ( ! $state['plan'] ) {
-			// Una pasada que se detuvo dejó un plugin SEO desactivado sin comprobar: vuelve a activarse primero (H3). Si la
-			// caché da otro sitio, assert_same_site() detiene esta pasada y la intención sigue guardada.
-			$intent = self::get_intent( ! empty( $state['network'] ) );
+			// Una pasada que se detuvo dejó un plugin SEO desactivado sin comprobar: se intenta volver a activar primero, una
+			// sola vez por pasada (revisiones críticas 3 y 4). Si la caché da otro sitio, assert_same_site() detiene esta
+			// pasada y la intención sigue guardada; si no se puede, se dice y la pasada sigue.
+			$intent = empty( $state['intent_tried'] ) ? self::get_intent( ! empty( $state['network'] ) ) : array();
+			$state['intent_tried'] = true;
 			if ( $intent ) {
-				$back = self::reactivate_intent( $intent, 'una pasada anterior se detuvo antes de comprobarlo' );
-				$state = empty( $back['seo_reactivation_errors'] )
-					? self::note( $state, sprintf( 'Antes de nada se volvió a activar %s, que una pasada anterior había desactivado sin comprobarlo.', self::intent_labels( $intent ) ) )
-					: self::note( $state, sprintf( 'No se pudo volver a activar %s (%s): actívalo en Plugins.', self::intent_labels( $intent ), implode( '; ', array_merge( ...array_values( (array) $back['seo_reactivation_errors'] ) ) ) ) );
-				return self::changed( $state );
+				if ( time() - (int) ( $intent['at'] ?? 0 ) > self::INTENT_TTL ) {
+					self::assert_same_site();
+					self::drop_intent( ! empty( $state['network'] ) );
+					$state = self::note( $state, sprintf( 'La intención de volver a activar %s caducó (es de hace más de 30 días): no se tocó. Si lo necesitas, actívalo en Plugins.', self::intent_labels( $intent ) ) );
+				} else {
+					list( $back, $gone ) = self::reactivate_intent( $intent, 'una pasada anterior se detuvo antes de comprobarlo' );
+					if ( $gone ) {
+						$state = self::note( $state, sprintf( '%s ya no está instalado: no hay nada que volver a activar.', implode( ', ', $gone ) ) );
+					}
+					$errors = array_merge( array(), ...array_values( (array) ( $back['seo_reactivation_errors'] ?? array() ) ) );
+					if ( $errors ) {
+						$state = self::note( $state, sprintf( 'No se pudo volver a activar %s (%s): actívalo en Plugins.', self::intent_labels( $intent ), implode( '; ', $errors ) ) );
+					} elseif ( ! empty( $back['plan']['rows'] ) ) {
+						$state = self::note( $state, sprintf( 'Antes de nada se volvió a activar %s, que una pasada anterior había desactivado sin comprobarlo.', self::intent_labels( $intent ) ) );
+					}
+					if ( ! empty( $back['seo_activated_any'] ) ) {
+						// Con plugins activados, la pasada sigue en una petición nueva (con ellos cargados); la marca la guarda.
+						return self::changed( $state );
+					}
+				}
 			}
 			$state['plan'] = Replacements::plan( ! empty( $state['network'] ) );
 			if ( ! empty( $state['network'] ) ) {
@@ -1536,8 +1564,8 @@ final class Full {
 					// seguir igual (no «llegar a su destino»: si antes no redirigía, no se exige).
 					$sample = \Digitalisimo_Integrations_Redirections::sample_imported( array( self::SEO_ORIGINS[ $key ] ) );
 					if ( is_array( $sample ) && count( (array) ( $state['seo_redirect_before'] ?? array() ) ) < self::VERIFY_SITES ) {
-						list( $code, $location ) = array_pad( Front::redirect( (string) $sample['from'] ), 2, '' );
-						$state['seo_redirect_before'][ (int) $site_id ] = array( 'from' => (string) $sample['from'], 'code' => (int) $code, 'location' => 0 === strpos( (string) $location, '/' ) ? home_url( (string) $location ) : (string) $location );
+						list( $code, $location, $flag ) = array_pad( Front::redirect( (string) $sample['from'] ), 3, '' );
+						$state['seo_redirect_before'][ (int) $site_id ] = 'stale' === $flag ? array( 'from' => (string) $sample['from'], 'code' => 0, 'location' => '' ) : array( 'from' => (string) $sample['from'], 'code' => (int) $code, 'location' => 0 === strpos( (string) $location, '/' ) ? home_url( (string) $location ) : (string) $location );
 					}
 				}
 			} elseif ( 'backups_sets' === $kind ) {
@@ -2874,14 +2902,15 @@ final class Full {
 			}
 			if ( $seen ) {
 				$state['seo_unverified'][ (int) $site_id ] = $url . ': la página sigue mostrando ' . implode( ', ', $seen ) . ' después de retirarlo (una caché de página de antes)';
-			} elseif ( ! empty( $after['stale'] ) ) {
-				// Sin el eco de esta comprobación: la respuesta llegó de una caché de página (H5).
-				$state['seo_unverified'][ (int) $site_id ] = $url . ': la respuesta llegó de una caché de página (sin la marca de esta comprobación)';
 			} elseif ( (int) ( $after['status'] ?? 0 ) < 200 || (int) ( $after['status'] ?? 0 ) >= 300 || ! empty( $after['fatal'] ) ) {
-				// Sana antes y rota después de retirarlo: vuelve a activarse (revisión crítica 3, H1), y tampoco se pudo comprobar.
+				// Sana antes y rota después de retirarlo (también un 502/504 sin el eco): vuelve a activarse (revisiones
+				// críticas 3, H1, y 4, F), y tampoco se pudo comprobar.
 				$why = sprintf( 'respondía HTTP %d y ahora %s', (int) $before['status'], ! empty( $after['fatal'] ) ? 'muestra un error crítico' : 'HTTP ' . (int) ( $after['status'] ?? 0 ) );
 				$state['seo_head'][]                       = $url . ': ' . $why;
 				$state['seo_unverified'][ (int) $site_id ] = $url . ': ' . $why;
+			} elseif ( ! empty( $after['stale'] ) ) {
+				// Sana pero sin el eco de esta comprobación: la respuesta llegó de una caché de página (H5).
+				$state['seo_unverified'][ (int) $site_id ] = $url . ': la respuesta llegó de una caché de página (sin la marca de esta comprobación)';
 			} else {
 				list( $ok, $why ) = Front::compare_head( $before, $after );
 				if ( false === $ok ) {
@@ -2908,7 +2937,11 @@ final class Full {
 			if ( (int) ( $was['code'] ?? 0 ) < 300 || (int) ( $was['code'] ?? 0 ) >= 400 ) {
 				continue;
 			}
-			list( $code, $location ) = array_pad( Front::redirect( (string) $was['from'] ), 2, '' );
+			list( $code, $location, $flag ) = array_pad( Front::redirect( (string) $was['from'] ), 3, '' );
+			if ( 'stale' === $flag ) {
+				$state['seo_unverified'][ (int) $site_id ] = (string) $was['from'] . ': la redirección llegó de una caché (sin la marca de esta comprobación)';
+				continue;
+			}
 			$location = 0 === strpos( (string) $location, '/' ) ? (string) self::on_site( (int) $site_id, static function () use ( $location ) {
 				return home_url( $location );
 			} ) : (string) $location;
@@ -2996,6 +3029,9 @@ final class Full {
 					delete_option( 'rewrite_rules' );
 				} );
 			}
+			if ( $touched ) {
+				$state['seo_activated_any'] = true;
+			}
 			$row    = $state['plan']['rows'][ $key ];
 			$reason = $errors
 				? sprintf( '%s no se borró: al retirarlo cambió lo que ve Google (%s), y No se pudo volver a activar (%s). Actívalo en Plugins.', (string) $row['label'], $why, implode( '; ', $errors ) )
@@ -3010,9 +3046,16 @@ final class Full {
 			$state['retired']                         = array_values( array_diff( (array) $state['retired'], array( $key ) ) );
 		}
 		$state['seo_reactivated'] = true;
-		// Hecho (o dicho lo que falló): la intención guardada ya no hace falta salvo si algo no volvió.
+		// Hecho: la intención guardada ya no hace falta. Si algo no volvió, se queda con la causa real para el aviso.
+		$network = ! empty( $state['network'] );
 		if ( empty( $state['seo_reactivation_errors'] ) ) {
-			self::drop_intent( ! empty( $state['network'] ) );
+			self::drop_intent( $network );
+		} else {
+			$intent = self::get_intent( $network );
+			if ( $intent ) {
+				$intent['errors'] = array_merge( array(), ...array_values( (array) $state['seo_reactivation_errors'] ) );
+				self::write_intent( $network, $intent );
+			}
 		}
 		return $state;
 	}
@@ -3024,9 +3067,10 @@ final class Full {
 
 	/* ------------------------------------------------------------------ Intención de volver a activar (H3, H4) */
 
-	/** Opción propia (del sitio, o de la red en una tarea de red) con lo que hay que volver a activar si no se comprobó. */
-	const SEO_INTENT  = 'digitalisimo_migration_seo_intent';
-	const INTENT_CRON = 'digitalisimo_migration_seo_reactivate';
+	/** Opción propia (del sitio, o de la red en una tarea de red), sin carga automática: lo que hay que volver a activar. */
+	const SEO_INTENT = 'digitalisimo_migration_seo_intent';
+	/** Una intención de hace más de 30 días caduca: ya no se reactiva nada por ella. */
+	const INTENT_TTL = 2592000;
 
 	/** Guarda, antes de desactivar, lo que habría que volver a activar. Sólo se borra al reactivar o al comprobar. */
 	private static function put_intent( array $state ) {
@@ -3039,30 +3083,69 @@ final class Full {
 		if ( ! $rows ) {
 			return;
 		}
-		$intent = array( 'network' => ! empty( $state['network'] ), 'sites' => (array) ( $state['sites'] ?? array() ), 'deactivated' => array_intersect_key( (array) $state['deactivated'], $rows ), 'rows' => $rows, 'run' => (string) ( $state['run'] ?? '' ), 'at' => time() );
-		! empty( $state['network'] ) ? update_site_option( self::SEO_INTENT, $intent ) : update_option( self::SEO_INTENT, $intent, true );
+		// Nunca sobre la caché de otro sitio (revisión crítica 4, C).
+		self::assert_same_site();
+		self::write_intent( ! empty( $state['network'] ), array( 'network' => ! empty( $state['network'] ), 'sites' => (array) ( $state['sites'] ?? array() ), 'deactivated' => array_intersect_key( (array) $state['deactivated'], $rows ), 'rows' => $rows, 'run' => (string) ( $state['run'] ?? '' ), 'at' => time(), 'errors' => array() ) );
 	}
 
+	private static function write_intent( $network, array $intent ) {
+		$network ? update_site_option( self::SEO_INTENT, $intent ) : update_option( self::SEO_INTENT, $intent, false );
+	}
+
+	/** La intención guardada, leída de la base (como la tarea), y sólo con la caché dando este sitio. */
 	public static function get_intent( $network ) {
-		$intent = $network ? get_site_option( self::SEO_INTENT, array() ) : get_option( self::SEO_INTENT, array() );
+		if ( '' !== self::alien() ) {
+			return array();
+		}
+		$intent = self::stored( self::SEO_INTENT, $network );
 		return is_array( $intent ) && ! empty( $intent['deactivated'] ) ? $intent : array();
 	}
 
 	private static function drop_intent( $network ) {
 		$network ? delete_site_option( self::SEO_INTENT ) : delete_option( self::SEO_INTENT );
-		if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
-			wp_clear_scheduled_hook( self::INTENT_CRON );
-		}
 	}
 
-	/** Vuelve a activar lo de la intención guardada. Devuelve el estado de la reactivación (errores en `seo_reactivation_errors`). */
+	/**
+	 * Vuelve a activar lo de la intención guardada, sin los archivos que ya no existen (el dueño los borró). Devuelve
+	 * [estado de la reactivación, nombres de lo que ya no está]. Sin nada que activar, la intención se borra.
+	 *
+	 * @return array{0:array,1:string[]}
+	 */
 	private static function reactivate_intent( array $intent, $why ) {
 		$rows = array();
+		$off  = array();
+		$gone = array();
 		foreach ( (array) $intent['rows'] as $key => $row ) {
+			$keep = array();
+			foreach ( (array) ( $intent['deactivated'][ $key ] ?? array() ) as $scope => $list ) {
+				if ( 'network' === $scope ) {
+					$list = array_values( array_filter( (array) $list, array( Replacements::class, 'installed' ) ) );
+					if ( $list ) {
+						$keep['network'] = $list;
+					}
+					continue;
+				}
+				foreach ( (array) $list as $site_id => $files ) {
+					$files = array_values( array_filter( (array) $files, array( Replacements::class, 'installed' ) ) );
+					if ( $files ) {
+						$keep['sites'][ (int) $site_id ] = $files;
+					}
+				}
+			}
+			if ( ! $keep ) {
+				$gone[] = (string) $row['label'];
+				continue;
+			}
+			$off[ $key ]  = $keep;
 			$rows[ $key ] = array( 'label' => (string) $row['label'], 'files' => (array) $row['files'], 'by' => '', 'delete' => '', 'reason' => '' );
 		}
-		$state = array( 'network' => ! empty( $intent['network'] ), 'sites' => (array) $intent['sites'], 'deactivated' => (array) $intent['deactivated'], 'plan' => array( 'rows' => $rows ), 'retired' => array_keys( $rows ), 'notes' => array() );
-		return self::reactivate_seo( $state, $why );
+		$state = array( 'network' => ! empty( $intent['network'] ), 'sites' => (array) $intent['sites'], 'deactivated' => $off, 'plan' => array( 'rows' => $rows ), 'retired' => array_keys( $rows ), 'notes' => array() );
+		if ( ! $rows ) {
+			self::assert_same_site();
+			self::drop_intent( ! empty( $intent['network'] ) );
+			return array( $state, $gone );
+		}
+		return array( self::reactivate_seo( $state, $why ), $gone );
 	}
 
 	/** Etiquetas de lo pendiente de volver a activar (para los avisos). */
@@ -3072,7 +3155,7 @@ final class Full {
 		}, (array) $intent['rows'] ) );
 	}
 
-	/** Aviso del escritorio mientras haya algo pendiente de volver a activar (H4). */
+	/** Aviso del escritorio (sólo en wp-admin) mientras haya algo pendiente de volver a activar, con la causa real. */
 	public static function intent_notice() {
 		foreach ( array( false, true ) as $network ) {
 			if ( $network && ! is_multisite() ) {
@@ -3082,7 +3165,11 @@ final class Full {
 			if ( ! $intent || ! current_user_can( $network ? 'manage_network_plugins' : 'activate_plugins' ) ) {
 				continue;
 			}
-			$text = sprintf( 'DIGITALÍSIMO Migración desactivó %s y no pudo comprobar lo que ve Google sin él: se vuelve a activar solo en cuanto la caché de objetos dé los datos de este sitio (o al volver a pulsar Migrar).', self::intent_labels( $intent ) );
+			$last  = self::last( $network );
+			$cause = ! empty( $intent['errors'] )
+				? 'y no pudo volver a activarlo: ' . implode( '; ', (array) $intent['errors'] )
+				: ( is_array( $last ) && ! empty( $last['blocked'] ) ? 'y se detuvo antes de comprobar lo que ve Google sin él porque la caché de objetos daba los datos de otro sitio' : 'y la migración se detuvo antes de comprobar lo que ve Google sin él' );
+			$text  = sprintf( 'DIGITALÍSIMO Migración desactivó %s %s. Al volver a pulsar Migrar (con eso resuelto) se vuelve a activar antes de nada; también puedes activarlo tú en Plugins.', self::intent_labels( $intent ), $cause );
 			if ( class_exists( 'Digitalisimo_Notices' ) ) {
 				\Digitalisimo_Notices::show( 'migration-seo-intent', 'error', '<p>' . esc_html( $text ) . '</p>', array( 'hash' => $intent['at'] ?? 0 ) );
 			} else {
@@ -3091,39 +3178,25 @@ final class Full {
 		}
 	}
 
-	/** Cron que sólo vuelve a activar lo pendiente, con la caché dando este sitio (H4). Si no, lo vuelve a intentar. */
-	public static function intent_cron() {
+	/**
+	 * Una persona activó o desactivó a mano (fuera de un paso de Migrar) un archivo de la intención: su decisión manda y la
+	 * intención se olvida (revisión crítica 4, D).
+	 */
+	public static function plugin_toggled( $plugin ) {
+		if ( self::$driving ) {
+			return;
+		}
 		foreach ( array( false, true ) as $network ) {
-			if ( $network && ! is_multisite() ) {
+			if ( $network && ! ( function_exists( 'is_multisite' ) && is_multisite() ) ) {
 				continue;
 			}
 			$intent = self::get_intent( $network );
-			if ( ! $intent ) {
-				continue;
+			foreach ( (array) ( $intent['rows'] ?? array() ) as $row ) {
+				if ( isset( $row['files'][ (string) $plugin ] ) ) {
+					self::drop_intent( $network );
+					break;
+				}
 			}
-			if ( '' !== self::alien() ) {
-				wp_schedule_single_event( time() + 300, self::INTENT_CRON );
-				return;
-			}
-			try {
-				self::reactivate_intent( $intent, 'la migración se detuvo antes de comprobarlo' );
-			} catch ( \Throwable $e ) {
-				wp_schedule_single_event( time() + 300, self::INTENT_CRON );
-				return;
-			}
-		}
-	}
-
-	/** Programa el cron de la intención (sólo con la caché sana: programar escribe en las opciones). */
-	public static function intent_watch() {
-		$pending = self::get_intent( false ) || ( is_multisite() && self::get_intent( true ) );
-		if ( ! $pending ) {
-			return;
-		}
-		add_action( 'admin_notices', array( __CLASS__, 'intent_notice' ) );
-		add_action( 'network_admin_notices', array( __CLASS__, 'intent_notice' ) );
-		if ( function_exists( 'wp_next_scheduled' ) && ! wp_next_scheduled( self::INTENT_CRON ) && '' === self::alien() ) {
-			wp_schedule_single_event( time() + 60, self::INTENT_CRON );
 		}
 	}
 

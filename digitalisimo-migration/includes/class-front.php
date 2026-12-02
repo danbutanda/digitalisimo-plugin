@@ -87,7 +87,7 @@ final class Front {
 		}
 		// La marca de esta petición: Migración la devuelve en una cabecera (Full::echo_check()); una respuesta sin ese eco
 		// llegó de una caché de página y no dice cómo responde el sitio ahora (revisión crítica 3, H5).
-		$mark = (string) microtime( true );
+		$mark = self::mark();
 		$url  = add_query_arg( 'digitalisimo-migration-check', $mark, $url );
 		// Las cookies que pone una redirección (consentimiento, idioma) viajan al salto siguiente, como en un navegador.
 		$jar = array( 'comment_author_digitalisimo_migration' => '1' );
@@ -267,7 +267,8 @@ final class Front {
 		if ( ! function_exists( 'wp_remote_get' ) ) {
 			return array( 0, '' );
 		}
-		$target = add_query_arg( 'digitalisimo-migration-check', (string) microtime( true ), $url );
+		$mark   = self::mark();
+		$target = add_query_arg( 'digitalisimo-migration-check', $mark, $url );
 		$jar    = array( 'comment_author_digitalisimo_migration' => '1' );
 		$code   = 0;
 		$where  = '';
@@ -287,12 +288,21 @@ final class Front {
 			// Una redirección a la misma dirección (la que pone una cookie de consentimiento o del servidor) no es la regla:
 			// se sigue con sus cookies, como un navegador.
 			if ( $code >= 300 && $code < 400 && '' !== $where && self::same_path( $next, $target ) ) {
-				$target = $next;
+				$target = add_query_arg( 'digitalisimo-migration-check', $mark, $next );
 				continue;
+			}
+			// Sin el eco de Migración, la respuesta llegó de una caché (revisión crítica 4).
+			if ( $mark !== (string) wp_remote_retrieve_header( $response, 'x-digitalisimo-migration-check' ) ) {
+				return array( $code, $where, 'stale' );
 			}
 			break;
 		}
 		return array( $code, $where );
+	}
+
+	/** Marca de una comprobación: siempre con punto, sea cual sea la configuración regional (revisión crítica 4). */
+	public static function mark() {
+		return sprintf( '%.4F', microtime( true ) );
 	}
 
 	/** ¿La misma dirección, sin esquema, consulta, ancla ni barra final? Pura. */
