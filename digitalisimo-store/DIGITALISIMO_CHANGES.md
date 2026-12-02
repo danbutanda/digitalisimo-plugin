@@ -62,4 +62,7 @@ orígenes y sus avisos están en `NOTICES.md`; el diseño, en `docs/TIENDA.md` d
 - Revisión de dinero (2026-12-02): el renglón de la oferta trae su precio desde que se carga la sesión; el hijo guarda su
   clave al crearse; el uso de una campaña se guarda en seguida en el borrador del pago de bloques y se devuelve al borrarse
   el pedido; un producto que se vende de uno en uno no pasa de 1 pieza en el pago en una página.
+- Hallazgos del ensayo con WooCommerce real: con un grupo de complementos opcionales para toda la tienda no se podía crear
+  ninguna oferta (ahora sólo se rechazan productos con complementos obligatorios), y el informe contaba dos veces los
+  pedidos hijos de las ofertas tras la compra.
 
