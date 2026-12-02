@@ -69,7 +69,11 @@ orígenes y sus avisos están en `NOTICES.md`; el diseño, en `docs/TIENDA.md` d
   pedidos, borrar el padre borraba el hijo pagado); la oferta en el carrito va sin complementos; quién ve la oferta tras
   la compra sigue las reglas de la página de gracias de la tienda, con ventana de un día y sólo para pedidos posteriores a
   la oferta; sólo productos simples o variaciones (nada de suscripciones); el cambio en un clic desactiva todos los
-  archivos del original y su botón pide confirmar; los usos de campaña de pendientes viejos se sueltan a las 48 horas,
+  archivos del original y su botón pide confirmar; los usos de campaña de pendientes viejos se sueltan a las 72 horas o al vencer la ficha de Mercado Pago,
   la papelera sin HPOS los devuelve y un pago tardío que pasa el límite queda anotado; la página de pago en una página
   no se guarda en caché; un hijo a medias se limpia, el padre reembolsado cancela el hijo pendiente y el precio usa
   `get_price()` con sus filtros.
+- Revisión 2 (2026-12-02): un hijo a medias de la misma oferta se espera o se repara en vez de dar la oferta por
+  aceptada; el padre a la papelera o borrado cancela su hijo pendiente; en el carrito la oferta parte del precio
+  guardado (los filtros de la tienda se aplican una sola vez); un producto que deja de ser ofertable deja de ofrecerse; el
+  aviso del cambio en un clic mira todos los archivos del original para saber si está en la red.
