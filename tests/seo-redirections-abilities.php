@@ -353,6 +353,8 @@ foreach ( array( array( 'update_redirection', array( 'id' => $k2, 'target' => '/
 check( $rows_before === $db->rows && $undo_before === $undo(), 'Y no escribe nada.' );
 $db->lock = null;
 check( true === ( $W::create_redirection( array( 'source' => '/k4/', 'target' => '/k4-destino/' ) )['created'] ?? false ), 'Una base sin candados (SQLite) sigue funcionando.' );
+$db->lock = '1=1'; // Lo que responde el SQLite de Playground a GET_LOCK.
+check( true === ( $W::create_redirection( array( 'source' => '/k5/', 'target' => '/k5-destino/' ) )['created'] ?? false ), 'El SQLite de Playground («1=1») también.' );
 $db->lock = '1';
 
 // 9.2 Respaldos de borrados aparte: 90 días, no se pierden tras muchos cambios; cuántos quedan.
