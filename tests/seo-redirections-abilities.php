@@ -424,13 +424,14 @@ check( is_array( $lr ) && '/lb/' === $row( $la )['url_to'] && in_array( 'digital
 // 9.7 Regex con «/» inicial: aviso; cambiar sólo la comparación no toca el patrón.
 $sl = $W::create_redirection( array( 'source' => '^/blog/(.*)$', 'comparison' => 'regex', 'target' => '/noticias/$1' ) );
 check( true === ( $sl['created'] ?? false ) && in_array( 'regex_slash', array_column( (array) ( $sl['warnings'] ?? array() ), 'code' ), true ), 'Una regex con «/» inicial avisa que nunca coincide.' );
-$pc = $W::create_redirection( array( 'source' => '/a%2520b/', 'target' => '/pc-destino/' ) )['id'];
-check( 'a%20b' === $pat( $pc )[0]['pattern'], 'La prueba guarda a%20b.' );
+$pcr = $W::create_redirection( array( 'source' => '/a%2520b/', 'target' => '/pc-destino/' ) );
+$pc  = (int) ( $pcr['id'] ?? 0 );
+check( $pc && 'a%20b' === $pat( $pc )[0]['pattern'], 'La prueba guarda a%20b: ' . json_encode( is_array( $pcr ) ? $pcr : code_of( $pcr ) ) );
 $W::update_redirection( array( 'id' => $pc, 'comparison' => 'start' ) );
 check( 'a%20b' === $pat( $pc )[0]['pattern'] && 'start' === $pat( $pc )[0]['comparison'], 'Cambiar sólo la comparación no vuelve a decodificar el patrón: ' . json_encode( $pat( $pc ) ) );
-$ex = $W::create_redirection( array( 'source' => '/exr/', 'target' => '/exr-d/' ) )['id'];
-$W::update_redirection( array( 'id' => $ex, 'comparison' => 'regex' ) );
-check( 'exr' === $pat( $ex )[0]['pattern'] && 'regex' === $pat( $ex )[0]['comparison'], 'Pasar a regex no le pone «/» delante.' );
+$ex  = $W::create_redirection( array( 'source' => '/exr/', 'target' => '/destino-x/' ) )['id'];
+$exu = $W::update_redirection( array( 'id' => $ex, 'comparison' => 'regex' ) );
+check( 'exr' === $pat( $ex )[0]['pattern'] && 'regex' === $pat( $ex )[0]['comparison'], 'Pasar a regex no le pone «/» delante: ' . json_encode( is_array( $exu ) ? $pat( $ex ) : code_of( $exu ) ) );
 
 // 9.8 if_exists con varias reglas para el origen: error con sus id; con una regla de varios orígenes: aviso.
 $d1 = $R::save( array( 'sources' => array( array( 'pattern' => 'dup', 'comparison' => 'exact' ) ), 'url_to' => '/dup-a/', 'header_code' => 301 ) );
