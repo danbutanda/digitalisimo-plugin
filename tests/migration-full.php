@@ -11,7 +11,7 @@
  * petición que empieza con él activo, como en un sitio real.
  */
 if ( '' === (string) ( $argv[1] ?? '' ) ) {
-	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'yoast_premium', 'yoast_import_fails', 'yoast_after_gaps', 'yoast_inactive', 'yoast_premium_off', 'yoast_breadcrumbs', 'yoast_blind', 'seopress_pro_folder', 'yoast_head_noindex', 'yoast_redirect_broken', 'seopress_analytics', 'seo_residue', 'yoast_network_archived', 'yoast_robots_kept', 'yoast_clock', 'yoast_uninstall_file', 'seo_network_two', 'seo_network_doubt', 'yoast_head_still', 'yoast_reactivate_fails', 'yoast_retire_crash', 'yoast_no_head_before', 'yoast_cached', 'yoast_redirect_same', 'seopress_pro_two', 'seopress_uninstall_unguarded', 'seo_block_mid_retire', 'seo_block_flap', 'yoast_all_fatal', 'yoast_cat_fatal', 'seo_cursor_network', 'yoast_stale_after', 'yoast_reactivate_output', 'yoast_redirect_code', 'seo_fail_then_click', 'seo_fail_then_cli', 'seo_intent_plugin_gone', 'seo_intent_activate_fails', 'seo_no_intent_cron', 'seo_owner_toggles', 'seo_intent_stale_cache', 'seo_intent_expired', 'seo_toggle_network', 'yoast_redirect_before_stale', 'yoast_500_stale', 'yoast_network', 'seopress_pro', 'seopress_import_fails', 'seopress_gaps', 'seopress_uninstall_wipes', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_file_edit', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit', 'theme_porto_child_file_edit_nocaps', 'theme_porto_child_php_off', 'theme_porto_old_baseline', 'theme_porto_footer_lost', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
+	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'yoast_premium', 'yoast_import_fails', 'yoast_after_gaps', 'yoast_inactive', 'yoast_premium_off', 'yoast_breadcrumbs', 'yoast_blind', 'seopress_pro_folder', 'yoast_head_noindex', 'yoast_redirect_broken', 'seopress_analytics', 'seo_residue', 'yoast_network_archived', 'yoast_robots_kept', 'yoast_clock', 'yoast_uninstall_file', 'seo_network_two', 'seo_network_doubt', 'yoast_head_still', 'yoast_reactivate_fails', 'yoast_retire_crash', 'yoast_no_head_before', 'yoast_cached', 'yoast_redirect_same', 'seopress_pro_two', 'seopress_uninstall_unguarded', 'seo_block_mid_retire', 'seo_block_flap', 'yoast_all_fatal', 'yoast_cat_fatal', 'seo_cursor_network', 'yoast_stale_after', 'yoast_reactivate_output', 'yoast_redirect_code', 'seo_fail_then_click', 'seo_fail_then_cli', 'seo_intent_plugin_gone', 'seo_intent_activate_fails', 'seo_no_intent_cron', 'seo_owner_toggles', 'seo_intent_stale_cache', 'seo_intent_expired', 'seo_toggle_network', 'yoast_redirect_before_stale', 'yoast_500_stale', 'seo_unverified_twice', 'seo_intent_error_kept', 'seo_intent_merge', 'seo_expired_kept', 'seo_residue_alone', 'yoast_redirect_stale_twice', 'yoast_redirect_before_down', 'yoast_network', 'seopress_pro', 'seopress_import_fails', 'seopress_gaps', 'seopress_uninstall_wipes', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_file_edit', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit', 'theme_porto_child_file_edit_nocaps', 'theme_porto_child_php_off', 'theme_porto_old_baseline', 'theme_porto_footer_lost', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
 	$failed    = 0;
 	foreach ( $scenarios as $scenario ) {
 		$out = array();
@@ -1045,8 +1045,17 @@ switch ( $scenario ) {
 		check( array( 'digitalisimo-backups' ) === Replacements::needs( array() ), 'Sin nada que reemplazar sólo hace falta Backups (el respaldo).' );
 		check( array( 'digitalisimo-backups', 'digitalisimo-elements' ) === Replacements::needs( array(), true ), 'Hello necesita Elements (cabecera y pie al Theme Builder).' );
 		// Reglas de borrado.
-		$facts = array( 'active' => false, 'by_active' => true, 'imported' => true, 'content' => array( 'done' => true ), 'keeps_data' => true, 'uninstall_safe' => true, 'core_ready' => true );
+		$facts = array( 'active' => false, 'by_active' => true, 'imported' => true, 'content' => array( 'done' => true ), 'keeps_data' => true, 'uninstall_safe' => true, 'core_ready' => true, 'seo_compared' => true );
 		check( Replacements::deletable( $rows['rank-math'], $facts )[0], 'Rank Math importado y desactivado se borra.' );
+		// Verificación de 1bb15c4d: un plugin SEO sólo se borra si estaba activo al empezar la pasada y su <head> se comparó con
+		// eco en esa misma pasada; si no, queda instalado, con su nota.
+		foreach ( array( 'rank-math', 'yoast', 'seopress' ) as $key ) {
+			$kept = Replacements::deletable( $rows[ $key ], array( 'seo_compared' => false ) + $facts );
+			check( ! $kept[0] && false !== strpos( $kept[1], 'bórralo a mano' ), "{$key} sin comparar en esta pasada no se borra: " . $kept[1] );
+			check( ! Replacements::deletable( $rows[ $key ], array_diff_key( $facts, array( 'seo_compared' => true ) ) )[0], "{$key} sin el dato no se borra." );
+		}
+		$why = Replacements::deletable( $rows['yoast'], array( 'seo_compared' => 'Estaba desactivado al empezar' ) + $facts );
+		check( ! $why[0] && false !== strpos( $why[1], 'Estaba desactivado al empezar' ), 'Con el motivo que da la tarea: ' . $why[1] );
 		check( ! Replacements::deletable( $rows['rank-math'], array( 'imported' => false ) + $facts )[0], 'Sin importación terminada no se borra.' );
 		check( ! Replacements::deletable( $rows['rank-math'], array( 'active' => true ) + $facts )[0], 'Activo en algún sitio no se borra.' );
 		check( ! Replacements::deletable( $rows['rank-math'], array( 'by_active' => false ) + $facts )[0], 'Sin su reemplazo activo no se borra.' );
@@ -3397,6 +3406,127 @@ switch ( $scenario ) {
 		};
 		drive();
 		check( active( 'wordpress-seo/wp-seo.php' ) && installed_now( 'wordpress-seo/wp-seo.php' ), 'Se reactiva: ' . ( Full::last( false )['kept']['yoast'] ?? '' ) );
+		break;
+
+	case 'seo_unverified_twice':
+		// Verificación de 1bb15c4d (x_rm_unverified_twice): sin Rank Math, la portada llega de una caché (sin el eco). No se
+		// pudo comprobar: Rank Math queda desactivado, sin borrar, y la intención NO se suelta. En el clic siguiente vuelve a
+		// activarse antes de nada, se compara de verdad (con eco) y sólo entonces se borra.
+		$inner          = Front::$fetcher;
+		Front::$fetcher = static function ( $url ) use ( $inner ) {
+			$got = $inner( $url );
+			return ! empty( $GLOBALS['t']['stale_without_rm'] ) && ! active( 'seo-by-rank-math/rank-math.php' ) ? array( $got[0], $got[1], 'stale' ) : $got;
+		};
+		$GLOBALS['t']['stale_without_rm'] = true;
+		drive();
+		$intent = (array) get_option( Full::SEO_INTENT );
+		check( installed_now( 'seo-by-rank-math/rank-math.php' ) && ! active( 'seo-by-rank-math/rank-math.php' ) && false !== strpos( (string) ( Full::last( false )['kept']['rank-math'] ?? '' ), 'caché' ), 'Clic 1: sin comprobar, desactivado y sin borrar: ' . ( Full::last( false )['kept']['rank-math'] ?? '' ) );
+		check( isset( $intent['rows']['rank-math'] ), 'Clic 1: con seo_unverified, la intención se queda: ' . json_encode( $intent ) );
+		$GLOBALS['t']['stale_without_rm'] = false;
+		$state = request( true, 'clic2' );
+		for ( $i = 0; $i < 90 && empty( $state['done'] ); $i++ ) {
+			$state = request( false, 'clic2' );
+		}
+		check( 1 <= count( logged( 'activate:seo-by-rank-math' ) ), 'Clic 2: Rank Math vuelve a activarse antes de nada.' );
+		check( ! installed_now( 'seo-by-rank-math/rank-math.php' ) && ! get_option( Full::SEO_INTENT ), 'Clic 2: activo al empezar y comparado con eco en esa pasada, se borra: ' . ( Full::last( false )['kept']['rank-math'] ?? '' ) );
+		break;
+
+	case 'seo_intent_error_kept':
+		// Verificación de 1bb15c4d (x_rm_error_overwrite): Rank Math en la intención no vuelve a activarse (fatal) y Yoast está
+		// activo. Retirar Yoast no pisa la intención de Rank Math, y Rank Math no se borra nunca como «residuo».
+		update_option( 'active_plugins', array_values( array_diff( (array) get_option( 'active_plugins', array() ), array( 'seo-by-rank-math/rank-math.php' ) ) ) );
+		foreach ( YOAST as $file => $name ) {
+			plugin( $file, $name );
+		}
+		update_option( 'active_plugins', array_merge( (array) get_option( 'active_plugins', array() ), array_keys( YOAST ) ) );
+		update_option( Full::SEO_INTENT, array( 'network' => false, 'sites' => array(), 'deactivated' => array( 'rank-math' => array( 'sites' => array( 1 => array( 'seo-by-rank-math/rank-math.php' ) ) ) ), 'rows' => array( 'rank-math' => array( 'label' => 'Rank Math SEO', 'files' => array( 'seo-by-rank-math/rank-math.php' => 'Rank Math SEO' ) ) ), 'run' => 'viejo', 'at' => time(), 'errors' => array() ) );
+		$GLOBALS['t']['fail_activate']['seo-by-rank-math/rank-math.php'] = 'fatal en la activación';
+		foreach ( array( 'clic1', 'clic2' ) as $run ) {
+			$state = request( true, $run );
+			for ( $i = 0; $i < 90 && empty( $state['done'] ); $i++ ) {
+				$state = request( false, $run );
+			}
+			$intent = (array) get_option( Full::SEO_INTENT );
+			check( isset( $intent['rows']['rank-math'], $intent['deactivated']['rank-math'] ), "{$run}: la intención de Rank Math sigue (retirar Yoast no la pisa): " . json_encode( $intent ) );
+			check( installed_now( 'seo-by-rank-math/rank-math.php' ) && '' !== (string) ( Full::last( false )['kept']['rank-math'] ?? '' ), "{$run}: Rank Math no se borra: " . ( Full::last( false )['kept']['rank-math'] ?? '' ) );
+		}
+		break;
+
+	case 'seo_intent_merge':
+		// Verificación de 1bb15c4d (x_yoast_seopress_overwrite): Yoast en la intención no vuelve (fatal) y SEOPress está activo.
+		// Al retirar SEOPress, put_intent() junta lo nuevo con lo guardado: la intención de Yoast no se pierde.
+		seo_plugins( YOAST, false );
+		seo_plugins( SEOPRESS );
+		update_option( Full::SEO_INTENT, array( 'network' => false, 'sites' => array(), 'deactivated' => array( 'yoast' => array( 'sites' => array( 1 => array_keys( YOAST ) ) ) ), 'rows' => array( 'yoast' => array( 'label' => 'Yoast SEO', 'files' => YOAST ) ), 'run' => 'viejo', 'at' => time(), 'errors' => array() ) );
+		$GLOBALS['t']['fail_activate']['wordpress-seo/wp-seo.php']                 = 'fatal';
+		$GLOBALS['t']['fail_activate']['wordpress-seo-premium/wp-seo-premium.php'] = 'licencia vencida';
+		$state = request( true, 'clic1' );
+		for ( $i = 0; $i < 90 && empty( $state['done'] ); $i++ ) {
+			$state = request( false, 'clic1' );
+		}
+		$intent = (array) get_option( Full::SEO_INTENT );
+		check( logged( 'deactivate:wp-seopress/seopress.php' ), 'SEOPress se retira en esta pasada.' );
+		check( isset( $intent['rows']['yoast'], $intent['deactivated']['yoast'] ) && ! isset( $intent['rows']['seopress'] ), 'La intención de Yoast sigue; la de SEOPress, comprobado, se suelta: ' . json_encode( $intent ) );
+		check( installed_now( 'wordpress-seo/wp-seo.php' ) && installed_now( 'wordpress-seo-premium/wp-seo-premium.php' ), 'Yoast no se borra.' );
+		break;
+
+	case 'seo_expired_kept':
+		// Verificación de 1bb15c4d (x_rm_expired): la intención de Rank Math caducó. Clic 1: se retiene. Clic 2 (ya sin
+		// intención): desactivado al empezar la pasada, puede importarse, pero nunca se borra.
+		update_option( 'active_plugins', array_values( array_diff( (array) get_option( 'active_plugins', array() ), array( 'seo-by-rank-math/rank-math.php' ) ) ) );
+		update_option( Full::SEO_INTENT, array( 'network' => false, 'sites' => array(), 'deactivated' => array( 'rank-math' => array( 'sites' => array( 1 => array( 'seo-by-rank-math/rank-math.php' ) ) ) ), 'rows' => array( 'rank-math' => array( 'label' => 'Rank Math SEO', 'files' => array( 'seo-by-rank-math/rank-math.php' => 'Rank Math SEO' ) ) ), 'run' => 'viejo', 'at' => time() - 40 * 86400, 'errors' => array() ) );
+		foreach ( array( 'clic1', 'clic2' ) as $run ) {
+			$state = request( true, $run );
+			for ( $i = 0; $i < 90 && empty( $state['done'] ); $i++ ) {
+				$state = request( false, $run );
+			}
+			check( installed_now( 'seo-by-rank-math/rank-math.php' ) && ! active( 'seo-by-rank-math/rank-math.php' ) && ! logged( 'activate:seo-by-rank-math' ), "{$run}: Rank Math sigue instalado y desactivado: " . ( Full::last( false )['kept']['rank-math'] ?? '' ) );
+		}
+		check( false !== strpos( (string) ( Full::last( false )['kept']['rank-math'] ?? '' ), 'bórralo a mano' ), 'Clic 2: el informe lo dice: ' . ( Full::last( false )['kept']['rank-math'] ?? '' ) );
+		break;
+
+	case 'seo_residue_alone':
+		// Decisión de la verificación de 1bb15c4d: Rank Math instalado y desactivado, sin otro SEO activo. Se importa, pero
+		// Migrar sólo borra un SEO activo al empezar la pasada y comparado con eco: queda instalado, con su nota.
+		update_option( 'active_plugins', array_values( array_diff( (array) get_option( 'active_plugins', array() ), array( 'seo-by-rank-math/rank-math.php' ) ) ) );
+		drive();
+		$last = Full::last( false );
+		check( '' === $last['failed'] && logged( 'rankmath:start' ), 'Termina e importa: ' . $last['error'] );
+		check( installed_now( 'seo-by-rank-math/rank-math.php' ) && false !== strpos( (string) ( $last['kept']['rank-math'] ?? '' ), 'bórralo a mano' ), 'Rank Math queda instalado, con su nota: ' . ( $last['kept']['rank-math'] ?? '' ) );
+		check( ! installed_now( 'updraftplus/updraftplus.php' ), 'Lo demás se reemplaza.' );
+		break;
+
+	case 'yoast_redirect_stale_twice':
+		// Verificación de 1bb15c4d (x_redirect_stale_twice): la redirección de muestra con Yoast llega siempre de una caché.
+		// Clic 1: sin comprobar, Yoast desactivado y sin borrar, con la intención guardada. Clic 2: vuelve a activarse antes
+		// de nada y, otra vez sin comprobar, no se borra.
+		seo_plugins( YOAST );
+		$GLOBALS['t']['sample_redirect'] = array( 'from' => 'http://example.test/vieja/', 'to' => 'http://example.test/nueva/', 'code' => 301 );
+		Front::$redirector = static function ( $url ) {
+			return active( 'wordpress-seo/wp-seo.php' ) ? array( 301, 'http://example.test/nueva/', 'stale' ) : array( 301, 'http://example.test/nueva/' );
+		};
+		drive();
+		$intent = (array) get_option( Full::SEO_INTENT );
+		check( installed_now( 'wordpress-seo/wp-seo.php' ) && ! active( 'wordpress-seo/wp-seo.php' ) && isset( $intent['rows']['yoast'] ), 'Clic 1: desactivado, sin borrar y con la intención: ' . json_encode( $intent ) );
+		$state = request( true, 'clic2' );
+		for ( $i = 0; $i < 90 && empty( $state['done'] ); $i++ ) {
+			$state = request( false, 'clic2' );
+		}
+		check( 1 <= count( logged( 'activate:wordpress-seo/wp-seo.php' ) ), 'Clic 2: Yoast vuelve a activarse antes de nada.' );
+		check( installed_now( 'wordpress-seo/wp-seo.php' ) && installed_now( 'wordpress-seo-premium/wp-seo-premium.php' ) && false !== strpos( (string) ( Full::last( false )['kept']['yoast'] ?? '' ), 'caché' ), 'Clic 2: sigue sin comprobar y no se borra: ' . ( Full::last( false )['kept']['yoast'] ?? '' ) );
+		break;
+
+	case 'yoast_redirect_before_down':
+		// Verificación de 1bb15c4d: con Yoast, la redirección de muestra no responde (fallo de red: HTTP 0). No hay con qué
+		// comparar: cuenta como no comprobada y Yoast no se borra.
+		seo_plugins( YOAST );
+		$GLOBALS['t']['sample_redirect'] = array( 'from' => 'http://example.test/vieja/', 'to' => 'http://example.test/nueva/', 'code' => 301 );
+		Front::$redirector = static function ( $url ) {
+			return active( 'wordpress-seo/wp-seo.php' ) ? array( 0, '' ) : array( 301, 'http://example.test/otra/' );
+		};
+		drive();
+		check( installed_now( 'wordpress-seo/wp-seo.php' ) && false !== strpos( (string) ( Full::last( false )['kept']['yoast'] ?? '' ), 'no respondió' ), 'No se borra: ' . ( Full::last( false )['kept']['yoast'] ?? '' ) );
+		check( isset( ( (array) get_option( Full::SEO_INTENT ) )['rows']['yoast'] ), 'Y la intención se queda para el clic siguiente.' );
 		break;
 
 	case 'yoast_network':
