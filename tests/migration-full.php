@@ -1056,7 +1056,7 @@ switch ( $scenario ) {
 		check( false === Front::compare_head( $h1, $h2 )[0] && false !== strpos( Front::compare_head( $h1, $h2 )[1], 'noindex' ), 'Un noindex nuevo no responde igual para Google.' );
 		$h3 = Front::fingerprint( 200, '<html><head><title></title><link rel="canonical" href="http://example.test/otra/"></head><body><main>Plantas de interior</main></body></html>' );
 		check( false === Front::compare_head( $h1, $h3 )[0], 'Sin título o con otro canonical tampoco.' );
-		check( true === Front::compare_head( $h1, Front::fingerprint( 200, '<html><head><title>Sobre el vivero | Vivero</title><link rel="canonical" href="http://example.test/sobre"></head><body><main>Plantas de interior</main></body></html>' ) )[0], 'Otro título o el canonical sin barra final, sí.' );
+		check( true === Front::compare_head( $h1, Front::fingerprint( 200, '<html><head><title>Sobre el vivero | Vivero</title><meta name="description" content="Otras plantas"><link rel="canonical" href="http://example.test/sobre"><script type="application/ld+json">{"a":1}</script></head><body><main>Plantas de interior</main></body></html>' ) )[0], 'Otro título u otra descripción, o el canonical sin barra final, sí.' );
 		check( null === Front::compare_head( array( 'status' => 200 ), $h2 )[0], 'Una huella de antes sin <head> guardado no se compara.' );
 		// Revisión crítica 2 (A7 y A6): un noindex que se pierde, la descripción y el JSON-LD que desaparecen y todas las
 		// metas robots juntas; el formato sube y una huella v2 se sigue leyendo con su regla (con pie).
@@ -1151,7 +1151,7 @@ switch ( $scenario ) {
 		// El formato de la huella: una referencia sin `v` se compara con su regla (HTML minificado: 77 % falso).
 		$mini   = '<body><main><span>Bombas</span><span>sumergibles</span><span>filtros</span><span>arena</span><span>clorantes</span></main><p>Envío gratis nacional</p></body>';
 		$old_fp = Front::fingerprint( 200, $mini, 400, 1 );
-		check( 1 === Front::format( $old_fp ) && 2 === Front::format( Front::fingerprint( 200, $mini ) ) && ! isset( $old_fp['footer'] ), 'La huella lleva su formato; la de la regla anterior no tiene pie.' );
+		check( 1 === Front::format( $old_fp ) && Front::FORMAT === Front::format( Front::fingerprint( 200, $mini ) ) && ! isset( $old_fp['footer'] ), 'La huella lleva su formato; la de la regla anterior no tiene pie.' );
 		check( true === Front::compare( $old_fp, Front::fingerprint( 200, $mini, 0, Front::format( $old_fp ) ) )[0] && false === Front::compare( $old_fp, Front::fingerprint( 200, $mini, 0 ) )[0], 'Con la regla de la referencia responde igual; con la de ahora daría un falso «no responde igual».' );
 		// El pie clásico de Porto es un <div id="footer"> (footer/footer_N.php), no un <footer> (revisión crítica, 2026-11-30).
 		$classic = Front::fingerprint( 200, '<body><main><article><footer class="entry-footer">Publicado ayer</footer></article></main><div class="footer-wrapper"><div id="footer" class="footer footer-1"><div class="container"><div class="row"><p>Horario lunes sábado</p></div></div><div class="footer-bottom"><p>Derechos reservados ferretería</p></div></div></div><div class="panel-overlay">Menú móvil</div></body>' );

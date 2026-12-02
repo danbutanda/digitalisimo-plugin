@@ -477,7 +477,8 @@ foreach ( array(
 	check( $issues && false !== strpos( implode( ' ', $issues ), trim( $what ) ) && '' === $sp::ga4_from( $extra + $simple, $on ), 'Con ' . trim( $what ) . ' no se importa: ' . json_encode( $issues, JSON_UNESCAPED_UNICODE ) );
 }
 check( array() === $sp::analytics_issues( array( 'seopress_google_analytics_cd_author' => 'none' ) + $simple ), 'Una dimensión en «none» no cuenta.' );
-$gaps = $sp::retire_gaps_from( array( 'analytics' => array( 'seopress_google_analytics_disable' => '1' ) + $simple ) + $so2, array( 'perf_tracking_enabled' => 1, 'perf_ga4_id' => 'G-ABC123XYZ' ) + $ours, $ok, array( 'woo' => true, 'toggles' => $on, 'tracking_conflict' => '' ) );
+$same = array( 'seo_verify_google' => 'g-1', 'seo_verify_pinterest' => 'p-1', 'seo_strip_category_base' => 1, 'seo_strip_product_cat_base' => 1, 'seo_redirect_enabled' => 1, 'perf_tracking_enabled' => 1, 'perf_ga4_id' => 'G-ABC123XYZ' );
+$gaps = $sp::retire_gaps_from( array( 'analytics' => array( 'seopress_google_analytics_disable' => '1' ) + $simple ) + $so2, $same, $ok, array( 'woo' => true, 'toggles' => $on, 'tracking_conflict' => '' ) );
 check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'consentimiento' ), 'Con consentimiento no se retira aunque la medición propia tenga el mismo GA4: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
 // Revisión crítica B1: SEOPress y PRO en otras carpetas siguen activos y sirviendo.
 $GLOBALS['opt']['active_plugins'] = array( 'wp-seopress-10/seopress.php', 'wp-seopress-pro-viejo/seopress-pro.php' );
