@@ -1473,6 +1473,14 @@ final class Full {
 			if ( ! empty( $done[ $kind ]['done'] ) ) {
 				continue;
 			}
+			if ( in_array( $kind, array( 'seo_rankmath', 'seo_yoast', 'seo_seopress' ), true ) && ! isset( $seo_here[ $key ] ) ) {
+				// Desactivado en este sitio al empezar y con datos suyos (verificación de a7c7069f): el plugin no se borra de
+				// la red aunque se retire de los sitios donde estaba activo.
+				$source = 'seo_rankmath' === $kind ? 'Digitalisimo_Integrations_RankMath_Import' : (string) ( self::SEO_IMPORTERS[ $kind ][0] ?? '' );
+				if ( ! class_exists( $source ) || ! method_exists( $source, 'detect' ) || ! empty( $source::detect()['any'] ) ) {
+					$state['seo_inactive_sites'][ $key ][ (int) $site_id ] = true;
+				}
+			}
 			if ( in_array( $kind, array( 'seo_rankmath', 'seo_yoast', 'seo_seopress' ), true ) ) {
 				$others = array_diff_key( $seo_here, array( $key => true ) );
 				if ( $others && ! isset( $seo_here[ $key ] ) ) {
@@ -3670,6 +3678,18 @@ final class Full {
 		}
 		if ( empty( $row['active'] ) || empty( $state['deactivated'][ $key ] ) ) {
 			return sprintf( '%s%s: Migrar sólo borra un plugin SEO que estaba activo y cuyo <head> comprobó sin él en la misma pasada. Quedó instalado; bórralo a mano si ya no lo usas.', empty( $row['active'] ) ? 'Estaba desactivado al empezar esta pasada de Migrar' : 'Esta pasada no lo desactivó (ya no estaba activo al retirarlo)', self::imported( $state, $row ) ? ' (sus datos se importaron en DIGITALÍSIMO SEO)' : '' );
+		}
+		if ( count( self::targets( $state ) ) > self::VERIFY_SITES ) {
+			// Lo que ve Google sólo se compara en los primeros VERIFY_SITES sitios (verificación de a7c7069f).
+			return sprintf( 'La red tiene más de %d sitios y lo que ve Google sin él sólo se comparó en los primeros %d: queda desactivado, sin borrar. Quedó instalado; bórralo a mano si ya no lo usas.', self::VERIFY_SITES, self::VERIFY_SITES );
+		}
+		$inactive = array_keys( (array) ( $state['seo_inactive_sites'][ $key ] ?? array() ) );
+		if ( $inactive ) {
+			$names = array();
+			foreach ( array_slice( $inactive, 0, 3 ) as $site_id ) {
+				$names[] = self::site_name( (int) $site_id );
+			}
+			return sprintf( 'En %d sitio(s) de la red estaba desactivado al empezar y tiene datos suyos (%s%s): se retiró donde estaba activo, pero el plugin de la red no se borra. Quedó instalado; bórralo a mano si ya no lo usas.', count( $inactive ), implode( ', ', $names ), count( $inactive ) > 3 ? '…' : '' );
 		}
 		if ( ! empty( $state['seo_unverified'] ) ) {
 			return sprintf( 'No se pudo comprobar lo que ve Google sin él (%s): queda desactivado, sin borrar. Al volver a pulsar Migrar se vuelve a activar antes de nada y se comprueba otra vez.', implode( '; ', array_slice( array_map( 'strval', (array) $state['seo_unverified'] ), 0, 3 ) ) );
