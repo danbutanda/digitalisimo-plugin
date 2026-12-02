@@ -3318,7 +3318,7 @@ final class Full {
 			if ( class_exists( 'Digitalisimo_Notices' ) ) {
 				\Digitalisimo_Notices::show( 'migration-seo-intent', 'error', '<p>' . esc_html( $text ) . '</p>', array( 'hash' => $intent['at'] ?? 0 ) );
 			} else {
-				echo '<div class="notice notice-error"><p>' . esc_html( $text ) . '</p></div>';
+				echo '<div class="notice notice-error is-dismissible"><p>' . esc_html( $text ) . '</p></div>';
 			}
 		}
 	}
