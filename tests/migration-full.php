@@ -2538,7 +2538,7 @@ switch ( $scenario ) {
 		check( 'hello-elementor' === get_option( 'stylesheet' ) && ! empty( $last['theme'][1]['reverted'] ), 'Vuelve a Hello.' );
 		nothing_deleted();
 		check( installed_now( 'seo-by-rank-math/rank-math.php' ) && active( 'seo-by-rank-math/rank-math.php' ), 'Revisión crítica 3 (H1): con la portada que no responde igual, el plugin SEO retirado vuelve a estar activo.' );
-		check( false !== strpos( (string) ( $last['kept']['rank-math'] ?? '' ), 'portada' ), 'El informe dice por qué no se borró.' );
+		check( false !== strpos( (string) ( $last['kept']['rank-math'] ?? '' ), 'se volvió a activar' ), 'El informe dice por qué no se borró: ' . ( $last['kept']['rank-math'] ?? '' ) );
 		// La portada que no responde igual pide atención: el aviso no es verde y nada dice que no haya nada pendiente.
 		$html = Full::render( false, $last );
 		check( false === strpos( $html, 'Nada necesita' ) && false === strpos( $html, 'notice-success' ) && false !== strpos( $html, 'notice-warning' ) && false !== strpos( $html, 'Migración terminada sin borrar nada: la portada o alguna página no responde igual y se volvió al tema anterior.' ), 'Con la portada que no responde igual, el aviso es amarillo y lo dice: ' . strip_tags( substr( $html, 0, 300 ) ) );
@@ -2621,7 +2621,7 @@ switch ( $scenario ) {
 		check( ! logged( 'switch_theme' ) && 'hello-elementor' === get_option( 'stylesheet' ), 'El tema no se cambia sin poder comprobarlo.' );
 		check( false !== strpos( (string) $last['theme'][1]['reason'], 'no se pudo leer' ), 'El informe dice por qué: ' . $last['theme'][1]['reason'] );
 		nothing_deleted();
-		check( installed_now( 'seo-by-rank-math/rank-math.php' ) && ! active( 'seo-by-rank-math/rank-math.php' ), 'Lo reemplazado queda desactivado, sin borrar.' );
+		check( installed_now( 'seo-by-rank-math/rank-math.php' ) && active( 'seo-by-rank-math/rank-math.php' ) && false !== strpos( (string) ( $last['kept']['rank-math'] ?? '' ), 'no se pudo leer' ), 'Revisión crítica 3: sin poder leer lo que ve Google, el plugin SEO ni se desactiva: ' . ( $last['kept']['rank-math'] ?? '' ) );
 		break;
 
 	case 'cli':
