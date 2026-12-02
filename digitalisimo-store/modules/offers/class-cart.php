@@ -179,6 +179,8 @@ final class Cart {
 	public static function from_session( $item, $values ) {
 		if ( isset( $values[ self::KEY ] ) && is_string( $values[ self::KEY ] ) ) {
 			$item[ self::KEY ] = $values[ self::KEY ];
+			// El precio de la oferta desde que se carga (antes del primer total), para que nunca se vea el completo.
+			$item = self::add_cart_item( $item );
 		}
 		return $item;
 	}

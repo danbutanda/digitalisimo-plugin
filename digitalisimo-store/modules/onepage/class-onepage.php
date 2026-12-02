@@ -262,6 +262,9 @@ final class Onepage {
 		}
 		$quantity = max( 0, min( self::MAX_QTY, (int) $quantity ) );
 		$product  = wc_get_product( (int) $product_id );
+		if ( $product && method_exists( $product, 'is_sold_individually' ) && $product->is_sold_individually() ) {
+			$quantity = min( 1, $quantity );
+		}
 		if ( ! $product || $product->is_type( 'variable' ) || ( $quantity > 0 && ( ! $product->is_purchasable() || ! $product->is_in_stock() ) ) ) {
 			return new \WP_Error( 'digitalisimo_store_onepage_unavailable', __( 'Ese producto no está a la venta.', 'digitalisimo-store' ), array( 'status' => 409 ) );
 		}

@@ -55,6 +55,7 @@ final class Campaigns {
 		add_action( 'woocommerce_order_status_changed', array( __CLASS__, 'status_changed' ), 20, 4 );
 		add_action( 'woocommerce_trash_order', array( __CLASS__, 'release_order' ) );
 		add_action( 'woocommerce_untrash_order', array( __CLASS__, 'untrashed' ) );
+		add_action( 'woocommerce_before_delete_order', array( __CLASS__, 'deleted' ), 10, 2 );
 		add_action( 'woocommerce_order_status_processing', array( __CLASS__, 'save_usage_data' ), 20, 1 );
 		add_action( 'woocommerce_order_status_completed', array( __CLASS__, 'save_usage_data' ), 20, 1 );
 		if ( function_exists( 'add_shortcode' ) ) {
@@ -400,7 +401,18 @@ final class Campaigns {
 			self::give_back( $term_id );
 		}
 		$order->delete_meta_data( self::CLAIMED );
-		$order->save_meta_data();
+		if ( $order->get_id() ) {
+			// Un pedido del pago clásico que falló antes de guardarse no tiene ID: no hay nada que guardar.
+			$order->save_meta_data();
+		}
+	}
+
+	/** Se borra un pedido (también la limpieza diaria de borradores del pago de bloques): devuelve sus usos. */
+	public static function deleted( $order_id, $order = null ) {
+		$order = is_object( $order ) ? $order : ( function_exists( 'wc_get_order' ) ? wc_get_order( $order_id ) : null );
+		if ( $order ) {
+			self::release( $order );
+		}
 	}
 
 	/** Pago clásico: antes de guardar el pedido (la excepción detiene el pago con el mensaje). */
@@ -416,6 +428,11 @@ final class Campaigns {
 	public static function blocks_claim( $order, $request = null ) {
 		try {
 			self::claim( $order, true );
+			if ( $order->get_id() ) {
+				// El borrador ya existe: el uso queda guardado en seguida. Si después algo detiene el pago (existencias, otro
+				// plugin), el borrador lo conserva, el mismo cliente lo reusa al reintentar y la limpieza de borradores lo devuelve.
+				$order->save_meta_data();
+			}
 		} catch ( \Exception $e ) {
 			$class = '\\Automattic\\WooCommerce\\StoreApi\\Exceptions\\RouteException';
 			if ( class_exists( $class ) ) {

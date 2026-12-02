@@ -218,6 +218,12 @@ final class After {
 		if ( is_wp_error( $child ) ) {
 			return $child;
 		}
+		// La clave padre:oferta se guarda en seguida: si la petición muriera a la mitad, el siguiente clic encuentra este
+		// pedido y no crea otro.
+		$child->update_meta_data( Offers::CHILD_KEY, (int) $parent->get_id() . ':' . $offer['id'] );
+		$child->update_meta_data( Offers::CHILD_PARENT, (int) $parent->get_id() );
+		$child->update_meta_data( Offers::CHILD_OFFER, $offer['id'] );
+		$child->save_meta_data();
 		if ( method_exists( $child, 'set_currency' ) && method_exists( $parent, 'get_currency' ) ) {
 			$child->set_currency( $parent->get_currency() );
 		}
@@ -244,9 +250,6 @@ final class After {
 			$child->set_payment_method( $parent->get_payment_method() );
 			$child->set_payment_method_title( $parent->get_payment_method_title() );
 		}
-		$child->update_meta_data( Offers::CHILD_PARENT, (int) $parent->get_id() );
-		$child->update_meta_data( Offers::CHILD_OFFER, $offer['id'] );
-		$child->update_meta_data( Offers::CHILD_KEY, (int) $parent->get_id() . ':' . $offer['id'] );
 		$child->update_meta_data( '_wpfunnels_offer', 'yes' );
 		$child->update_meta_data( '_wpfunnels_offer_type', 'upsell' );
 		$child->update_meta_data( '_wpfunnels_offer_parent_id', (int) $parent->get_id() );
