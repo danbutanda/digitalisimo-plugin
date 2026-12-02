@@ -324,7 +324,8 @@ final class Offers {
 	 */
 	public static function product( array $offer ) {
 		$product = $offer['product_id'] && function_exists( 'wc_get_product' ) ? wc_get_product( $offer['product_id'] ) : null;
-		if ( ! $product ) {
+		if ( ! $product || ! self::offerable( $product ) ) {
+			// También aquí la lista blanca (revisión 2): un producto que dejó de ser simple o variación deja de ofrecerse.
 			return null;
 		}
 		if ( method_exists( $product, 'is_purchasable' ) && ! $product->is_purchasable() ) {

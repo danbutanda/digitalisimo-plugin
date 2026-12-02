@@ -91,7 +91,7 @@ final class Cart {
 			$product   = isset( $item['product_id'] ) ? (int) $item['product_id'] : (int) $item['data']->get_id();
 			$variation = isset( $item['variation_id'] ) ? (int) $item['variation_id'] : 0;
 			$quantity  = isset( $item['quantity'] ) ? max( 0, (float) $item['quantity'] ) : 1;
-			$lines[]   = array( 'product' => $product, 'variation' => $variation, 'categories' => Offers::categories( $product ), 'total' => (float) $item['data']->get_price() * $quantity );
+			$lines[]   = array( 'product' => $product, 'variation' => $variation, 'categories' => Offers::categories( $product ), 'total' => (float) $item['data']->get_price( 'edit' ) * $quantity );
 		}
 		return $lines;
 	}
@@ -201,7 +201,9 @@ final class Cart {
 	private static function base_price( array $item ) {
 		$id      = ! empty( $item['variation_id'] ) ? (int) $item['variation_id'] : ( isset( $item['product_id'] ) ? (int) $item['product_id'] : 0 );
 		$product = $id && function_exists( 'wc_get_product' ) ? wc_get_product( $id ) : null;
-		return $product ? (float) $product->get_price() : 0.0;
+		// En el carrito, el precio guardado ('edit'): la tienda le aplica sus filtros al mostrarlo y cobrarlo; partir del ya
+		// filtrado los aplicaría dos veces (revisión 2). Lo que se muestra antes y el pedido hijo usan get_price() filtrado.
+		return $product ? (float) $product->get_price( 'edit' ) : 0.0;
 	}
 
 	/**
