@@ -31,8 +31,9 @@ use Digitalisimo\Elements\Legacy\Retire;
  * Reglas de borrado (`delete`), además de las barreras generales de Full::cleanup() (respaldo verificado, ninguna etapa
  * fallida, portada verificada, plugin desactivado en todas partes y su reemplazo activo):
  * - `content`: cuando la conversión de contenido terminó sin nada que lo necesite (informe de la tarea de Migrar).
- * - `import`: cuando su importador terminó en esta tarea (SEOPress, además, si su desinstalación no borra sus datos:
- *   con `SEOPRESS_UNINSTALL` se queda desactivado, sin borrar).
+ * - `import`: cuando su importador terminó en esta tarea, el plugin estaba activo al empezar la pasada y su <head> se
+ *   comparó sin él, con eco, en esa misma pasada (uno desactivado al empezar nunca se borra), y (SEOPress) si su
+ *   desinstalación no borra sus datos: con `SEOPRESS_UNINSTALL` se queda desactivado, sin borrar.
  * - `kept_data`: sólo si su desinstalación conserva lo que Backups necesita para seguir viendo sus respaldos.
  * - `never`: se desactiva y se queda instalado.
  * - `theme`: con el tema propio activo y verificado, si ningún sitio ni tema hijo lo usa.
@@ -567,7 +568,7 @@ final class Replacements {
 			if ( $live && isset( $rows[ $key ] ) && empty( $rows[ $key ]['active'] ) && '' !== (string) $rows[ $key ]['by'] ) {
 				$rows[ $key ]['by']     = '';
 				$rows[ $key ]['delete'] = '';
-				$rows[ $key ]['reason'] = sprintf( '%s está desactivado y %s está activo: sus datos pueden ser viejos y pisarían a los vigentes, así que no se importan; se queda instalado, sin tocar.', $rows[ $key ]['label'], implode( ', ', $live ) );
+				$rows[ $key ]['reason'] = sprintf( '%s está desactivado y %s está activo: sus datos pueden ser viejos y pisarían a los vigentes, así que no se importan; se queda instalado, sin tocar (bórralo a mano si ya no lo usas).', $rows[ $key ]['label'], implode( ', ', $live ) );
 			}
 		}
 		$theme = self::theme_state();
@@ -638,7 +639,8 @@ final class Replacements {
 	 * Hechos: active (algún archivo sigue activo en algún sitio), by_active (su reemplazo está activo), imported (su
 	 * importación terminó en esta tarea), content (resumen del informe de contenido: done, ep_needed, late_kept, blocked,
 	 * failed, review), keeps_data (UpdraftPlus: su desinstalación conserva lo necesario), uninstall_safe (ninguna rutina
-	 * de desinstalación cargaría código junto al núcleo incluido).
+	 * de desinstalación cargaría código junto al núcleo incluido), seo_compared (plugin SEO: true si estaba activo al
+	 * empezar la pasada y se comparó sin él con eco; si no, el motivo).
 	 *
 	 * @return array{0:bool,1:string}
 	 */
@@ -662,6 +664,11 @@ final class Replacements {
 			case 'import':
 				if ( empty( $facts['imported'] ) ) {
 					return array( false, 'Su importación no terminó.' );
+				}
+				// Verificación de 1bb15c4d: un plugin SEO sólo se borra si estaba activo al empezar la pasada y su <head> se
+				// comparó sin él, con eco, en esa misma pasada (Full::seo_compared()). Sin el dato, tampoco.
+				if ( true !== ( $facts['seo_compared'] ?? false ) ) {
+					return array( false, is_string( $facts['seo_compared'] ?? null ) && '' !== $facts['seo_compared'] ? (string) $facts['seo_compared'] : 'No consta que estuviera activo al empezar esta pasada ni que se comparara lo que ve Google sin él: Migrar sólo borra un plugin SEO así. Quedó instalado; bórralo a mano si ya no lo usas.' );
 				}
 				if ( ! empty( $facts['wipes'] ) ) {
 					return array( false, is_string( $facts['wipes'] ) ? $facts['wipes'] : 'Su desinstalación borraría todos sus datos (SEOPRESS_UNINSTALL está activado en wp-config.php) y, en una red, los de todos los sitios: se queda desactivado, sin borrar. Sus datos ya están importados en DIGITALÍSIMO SEO; bórralo desde Plugins si ya no los necesitas.' );
