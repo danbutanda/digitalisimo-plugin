@@ -688,5 +688,13 @@ namespace {
 	$used = $site_photos( $r );
 	check( array() === array_values( array_diff( $fotos, $used ) ) && count( $used ) === count( array_unique( $used ) ), 'D16: «Esencial» con 7 fotos las usa todas sin repetir (sin usar: ' . implode( ',', array_diff( $fotos, $used ) ) . ')' );
 
+	// Lo que sólo se vio en las capturas: el degradado no toma colores globales y el contador arrancaba en 0.
+	$r    = $build( array_merge( $base, array( 'images' => array() ) ) );
+	$secs = $data( $r['pages']['inicio'] );
+	$grad = array_values( array_filter( $secs, function ( $s ) { return 'gradient' === ( $s['settings']['background_background'] ?? '' ); } ) );
+	check( $grad && preg_match( '/^#[0-9A-F]{6}$/i', (string) $grad[0]['settings']['background_color'] ) && preg_match( '/^#[0-9A-F]{6}$/i', (string) $grad[0]['settings']['background_color_b'] ) && empty( $grad[0]['settings']['__globals__']['background_color_b'] ), 'D16: los degradados llevan los colores de la paleta (Elementor no pinta un degradado con colores globales)' );
+	$cnt = array_values( array_filter( $widgets( $secs ), function ( $w ) { return 'counter' === $w['widgetType']; } ) );
+	check( $cnt && $cnt[0]['settings']['starting_number'] === $cnt[0]['settings']['ending_number'], 'D16: las cifras se ven con su valor (sin arrancar en 0)' );
+
 	echo "OK: {$checks} comprobaciones del diseño de «Crear mi sitio»\n";
 }
