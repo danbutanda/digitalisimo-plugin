@@ -213,7 +213,7 @@ confirmar).
 
 | Compuerta | ¿Bloqueaba al Asistente? | Decisión |
 |---|---|---|
-| SEO `seo_abilities_write` (update-post-seo, revert-post-seo, create-redirection) | Sí: «sin permiso» antes de la tarjeta | El Asistente la salta con tarjeta, historial (`via` `assistant`) y deshacer; los clientes externos siguen igual |
+| SEO `seo_abilities_write` (update-post-seo, revert-post-seo, create-redirection; desde el 2026-12-01 también update-redirection, delete-redirection y revert-redirection) | Sí: «sin permiso» antes de la tarjeta | El Asistente la salta con tarjeta, historial (`via` `assistant`) y deshacer; los clientes externos siguen igual. Desde el 2026-11-27 ya no hay interruptor (acceso total; decide `manage_options`). update-redirection y delete-redirection se anotan destructivas: la tarjeta pide la casilla; revert-redirection, no. Cambiar y borrar dejan un respaldo con `change_id` (90 días; los borrados aparte, hasta 2000) |
 | Tienda «WooCommerce en el MCP» en «Sólo lectura» | Sí: tras confirmar, «resultado desconocido» | Salta sólo lo que el Asistente clasifica `write` (crear o actualizar productos, variaciones y catálogo sin metadatos, descargas ni publicar); lo destructivo (borrar, lotes, pedidos, reembolsos, clientes, cupones, ajustes, envíos, Skydropx) sigue en el modo y se niega ANTES de la tarjeta diciendo el ajuste y dónde |
 | Tienda «Apagado» | No ofrece herramientas | Igual: el administrador las apagó del todo |
 | MCP del sitio de Elements apagado (`elementor_mcp_enabled`) | El catálogo no trae constructor, kit ni tienda | Igual: el registro vive en el núcleo incluido (`elementor/`, no se edita) |
