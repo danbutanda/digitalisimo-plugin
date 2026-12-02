@@ -125,11 +125,12 @@ final class Hide_Login {
 			exit;
 		}
 
-		if ( self::front_controller() ) {
-			// Como el wp-login.php original, el formulario corre cuando wp-config.php ya terminó: en wp_loaded todavía
-			// faltan las constantes que wp-config.php define después de wp-settings.php (las de la caché de objetos en el
-			// .lat, 2026-12-02), y la sesión nueva se guardaba en otro espacio de la caché que el que lee /wp-admin/.
-			// wp() empieza por do_parse_request: antes de consultar nada y de enviar cabeceras.
+		if ( self::front_controller() && self::split() ) {
+			// Con la caché partida (constantes de la caché definidas en wp-config.php después de wp-settings.php, el .lat
+			// del 2026-12-02), en wp_loaded todavía faltan, y la sesión nueva se guardaba en otro espacio de la caché que el
+			// que lee /wp-admin/. Entonces el formulario corre cuando wp-config.php ya terminó, como el wp-login.php
+			// original: wp() empieza por do_parse_request, antes de consultar nada y de enviar cabeceras. En los demás
+			// sitios, como siempre (aquí, en wp_loaded).
 			self::forget_login_user();
 			add_filter( 'do_parse_request', array( __CLASS__, 'parse_request' ), -9999, 1 );
 			return;
@@ -159,21 +160,34 @@ final class Hide_Login {
 		return false;
 	}
 
+	/** Constantes de la caché que esta petición aún no tiene (Digitalisimo_Cache_Salt::split(); vacío sin esa clase). */
+	private static function split() {
+		if ( ! class_exists( '\\Digitalisimo_Cache_Salt', false ) || ! method_exists( '\\Digitalisimo_Cache_Salt', 'split' ) ) return array();
+		return (array) \Digitalisimo_Cache_Salt::split();
+	}
+
 	/**
-	 * Con constantes de la caché definidas tarde (Digitalisimo_Cache_Salt::split()), lo que corre dentro de wp-settings.php
-	 * (init: el usuario de la petición) lee otro espacio de la caché que el formulario, que corre después. Antes de entrar,
-	 * pedir una contraseña o cambiarla, la cuenta se olvida en este espacio para que la petición siguiente la lea de la
-	 * base, con la sesión nueva; en el otro la olvida WordPress al guardarla. Sólo la cuenta pedida, nunca la caché entera.
+	 * Con la caché partida, lo que corre dentro de wp-settings.php (init: el usuario de la petición) lee otro espacio de la
+	 * caché que el formulario, que corre después. Antes de entrar, pedir una contraseña o poner la nueva (resetpass: la
+	 * cuenta sale de la cookie wp-resetpass-*), la cuenta se olvida en este espacio para que la petición siguiente la lea
+	 * de la base, con la sesión o la contraseña nuevas; en el otro la olvida WordPress al guardarla. Sólo la cuenta pedida,
+	 * nunca la caché entera.
 	 */
 	private static function forget_login_user() {
 		if ( 'POST' !== strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) ) return;
-		$login = $_POST['log'] ?? ( $_POST['user_login'] ?? '' ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- sólo decide qué cuenta se olvida en la caché.
-		if ( ! is_string( $login ) || '' === trim( $login ) ) return;
-		if ( ! class_exists( '\\Digitalisimo_Cache_Salt', false ) || ! method_exists( '\\Digitalisimo_Cache_Salt', 'split' ) || ! \Digitalisimo_Cache_Salt::split() ) return;
+		$logins = array( $_POST['log'] ?? ( $_POST['user_login'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- sólo decide qué cuenta se olvida en la caché.
+		if ( in_array( self::requested_action(), array( 'resetpass', 'rp' ), true ) && defined( 'COOKIEHASH' ) ) {
+			$cookie   = $_COOKIE[ 'wp-resetpass-' . COOKIEHASH ] ?? '';
+			$logins[] = is_string( $cookie ) && false !== strpos( $cookie, ':' ) ? explode( ':', wp_unslash( $cookie ), 2 )[0] : '';
+		}
 		global $wpdb;
-		$login = trim( wp_unslash( $login ) );
-		$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->users} WHERE user_login = %s OR user_email = %s LIMIT 5", sanitize_user( $login ), $login ) );
-		$ids   = array_values( array_filter( array_map( 'intval', (array) $ids ) ) );
+		$ids = array();
+		foreach ( $logins as $login ) {
+			if ( ! is_string( $login ) || '' === trim( $login ) ) continue;
+			$login = trim( wp_unslash( $login ) );
+			$ids   = array_merge( $ids, (array) $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->users} WHERE user_login = %s OR user_email = %s LIMIT 5", sanitize_user( $login ), $login ) ) );
+		}
+		$ids = array_values( array_unique( array_filter( array_map( 'intval', $ids ) ) ) );
 		if ( ! $ids ) return;
 		if ( class_exists( '\\Digitalisimo_Same_Site', false ) ) {
 			\Digitalisimo_Same_Site::forget_users( $ids );
