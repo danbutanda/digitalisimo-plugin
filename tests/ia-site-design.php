@@ -691,8 +691,14 @@ namespace {
 	// Lo que sólo se vio en las capturas: el degradado no toma colores globales y el contador arrancaba en 0.
 	$r    = $build( array_merge( $base, array( 'images' => array() ) ) );
 	$secs = $data( $r['pages']['inicio'] );
-	$grad = array_values( array_filter( $secs, function ( $s ) { return 'gradient' === ( $s['settings']['background_background'] ?? '' ); } ) );
-	check( $grad && preg_match( '/^#[0-9A-F]{6}$/i', (string) $grad[0]['settings']['background_color'] ) && preg_match( '/^#[0-9A-F]{6}$/i', (string) $grad[0]['settings']['background_color_b'] ) && empty( $grad[0]['settings']['__globals__']['background_color_b'] ), 'D16: los degradados llevan los colores de la paleta (Elementor no pinta un degradado con colores globales)' );
+	// El degradado: Elementor sólo escribe su CSS con «gradient_type» y sus paradas; además, debajo, el fondo oscuro liso
+	// de la paleta (si el degradado no se pinta, el texto claro se sigue leyendo). Visto en Chrome: banda blanca a 1:1.
+	$grad = array_values( array_filter( $secs, function ( $s ) { return 'gradient' === ( $s['settings']['background_overlay_background'] ?? '' ); } ) );
+	$g    = $grad ? $grad[0]['settings'] : array();
+	check( $grad && 'classic' === ( $g['background_background'] ?? '' ) && 'globals/colors?id=digi_dark' === ( $g['__globals__']['background_color'] ?? '' ) && 'linear' === ( $g['background_overlay_gradient_type'] ?? '' ) && isset( $g['background_overlay_color_stop']['size'], $g['background_overlay_color_b_stop']['size'] ) && preg_match( '/^#[0-9A-F]{6}$/i', (string) ( $g['background_overlay_color'] ?? '' ) ), 'D16: las bandas de marca llevan el fondo oscuro liso y el degradado encima, con su tipo y sus paradas' );
+	$all_gradients = array();
+	array_walk_recursive( $secs, function ( $v, $k ) use ( &$all_gradients ) { if ( 'background_background' === $k && 'gradient' === $v ) { $all_gradients[] = $v; } } );
+	check( ! $all_gradients, 'D16: ningún fondo depende sólo de un degradado' );
 	$cnt = array_values( array_filter( $widgets( $secs ), function ( $w ) { return 'counter' === $w['widgetType']; } ) );
 	check( $cnt && $cnt[0]['settings']['starting_number'] === $cnt[0]['settings']['ending_number'], 'D16: las cifras se ven con su valor (sin arrancar en 0)' );
 
