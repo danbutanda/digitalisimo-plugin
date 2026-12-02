@@ -311,12 +311,19 @@ final class Digitalisimo_AI_Site_Layout {
 			return;
 		}
 		if ( ! empty( $node['gradient'] ) ) {
-			list( $a, $b )                = $node['gradient'];
-			$s['background_background']  = 'gradient';
-			$s['background_color']       = '';
-			$s['background_color_b']     = '';
-			$s['__globals__']['background_color']   = 'globals/colors?id=' . Digitalisimo_AI_Site_Design::color_id( $a );
-			$s['__globals__']['background_color_b'] = 'globals/colors?id=' . Digitalisimo_AI_Site_Design::color_id( $b );
+			list( $a, $b ) = $node['gradient'];
+			$pal           = (array) $this->style['palette'];
+			// Elementor no pinta un degradado con colores globales (la captura lo mostró en blanco): van los colores
+			// reales de la paleta; sin paleta, el primero como fondo liso global.
+			if ( ! empty( $pal[ $a ] ) && ! empty( $pal[ $b ] ) ) {
+				$s['background_background'] = 'gradient';
+				$s['background_color']      = $pal[ $a ];
+				$s['background_color_b']    = $pal[ $b ];
+			} else {
+				$s['background_background']           = 'classic';
+				$s['background_color']                = '';
+				$s['__globals__']['background_color'] = 'globals/colors?id=' . Digitalisimo_AI_Site_Design::color_id( $a );
+			}
 			$s['background_gradient_angle'] = array( 'unit' => 'deg', 'size' => (int) ( $node['angle'] ?? 135 ), 'sizes' => array() );
 			return;
 		}
@@ -729,7 +736,8 @@ final class Digitalisimo_AI_Site_Layout {
 				$s['text_align'] = 'left';
 				return $this->el( 'image-box', $s );
 			case 'counter':
-				$s = array( 'starting_number' => 0, 'ending_number' => (int) $item['number'], 'suffix' => (string) ( $item['suffix'] ?? '' ), 'title' => esc_html( (string) $item['title'] ), 'thousand_separator' => '' );
+				// Arranca en su valor: sin animación desde 0 (se lee igual sin JavaScript, en capturas y sin movimiento).
+				$s = array( 'starting_number' => (int) $item['number'], 'ending_number' => (int) $item['number'], 'suffix' => (string) ( $item['suffix'] ?? '' ), 'title' => esc_html( (string) $item['title'] ), 'thousand_separator' => '' );
 				self::color( $s, 'number_color', $dark ? $fg : 'heading' );
 				self::color( $s, 'title_color', $fg );
 				$this->heading_font( $s, 'h1', 'typography_number', 52 );

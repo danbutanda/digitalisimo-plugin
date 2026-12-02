@@ -1416,6 +1416,7 @@ final class Digitalisimo_AI_Site_Builder {
 		switch ( $action ) {
 			case 'colors':
 				$site = ! empty( $r['published'] );
+				$ids  = array_merge( array_values( array_map( 'intval', (array) $r['pages'] ) ), array( (int) ( $r['header'] ?? 0 ), (int) ( $r['footer'] ?? 0 ) ) );
 				break;
 			case 'fonts':
 				// Los títulos llevan la letra en cada página: se rehacen todas (y el kit, si ya está publicado).
@@ -1507,9 +1508,8 @@ final class Digitalisimo_AI_Site_Builder {
 						self::flush_css();
 					}
 					$done[] = 'colors' === $action ? 'los colores' : 'las tipografías';
-					if ( 'fonts' === $action ) {
-						$redo = array_merge( array_keys( (array) $r['pages'] ), array( 'header', 'footer' ) );
-					}
+					// La letra de los títulos y los degradados van en cada página: se rehacen las que no tienen cambios a mano.
+					$redo = array_merge( array_keys( (array) $r['pages'] ), array( 'header', 'footer' ) );
 					break;
 				case 'add_page':
 					if ( ! isset( Digitalisimo_AI_Site_Profile::PAGES[ $page ] ) || 'inicio' === $page ) {
