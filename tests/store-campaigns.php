@@ -142,6 +142,20 @@ store_check( 2 === campaign_used( $otono ) && '' === campaign_error( 'OTONO' ), 
 WC()->session->set( 'store_api_draft_order', 0 );
 store_check( false !== strpos( campaign_error( 'OTONO' ), 'agotó' ), 'Para otro cliente, la campaña ya está agotada.' );
 
+// Revisión de dinero: el pedido de bloques guarda en seguida el uso que tomó (si algo falla antes de guardarlo, su borrador
+// lo conserva y el mismo cliente lo reusa); borrar un pedido (la limpieza de borradores) lo devuelve; devolver los usos
+// de un pedido que nunca se guardó no escribe metas sueltas.
+Api::run( 'update', array( 'campaign_id' => $otono, 'campaign' => array( 'limit' => 5 ) ) );
+$draft2 = campaign_order( 421, array( 'otono' => 10 ), 'checkout-draft' );
+Campaigns::blocks_claim( $draft2 );
+store_check( array( $otono ) === ( $GLOBALS['store_db']['orders_meta'][421]['_digitalisimo_campaigns_claimed'] ?? null ) && 3 === campaign_used( $otono ), 'Bloques: el borrador guarda el uso que tomó en cuanto lo toma.' );
+Campaigns::deleted( 421 );
+store_check( 2 === campaign_used( $otono ), 'Borrar el pedido (por ejemplo, la limpieza de borradores viejos) devuelve su uso.' );
+$unsaved = new Store_Test_Order( 0 );
+$unsaved->update_meta_data( '_digitalisimo_campaigns_claimed', array( $otono ) );
+Campaigns::release_order( $unsaved );
+store_check( 1 === campaign_used( $otono ) && ! isset( $GLOBALS['store_db']['orders_meta'][0] ), 'Un pedido del pago clásico que falló antes de guardarse devuelve su uso sin escribir metas sueltas.' );
+
 // 5. Lo que anota el original al pagarse (una sola vez).
 $p = campaign_order( 410, array( 'verano10' => 90 ), 'processing' );
 Campaigns::save_usage_data( 410 );

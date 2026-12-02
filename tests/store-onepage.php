@@ -39,6 +39,8 @@ class Onepage_Test_Product {
 	public function is_type( $type ) { return $type === $this->type; }
 	public function is_purchasable() { return true; }
 	public function is_in_stock() { return $this->stock; }
+	public $single = false;
+	public function is_sold_individually() { return $this->single; }
 }
 class Onepage_Test_Cart extends Store_Test_Cart {
 	public $cart_contents = array(), $n = 0;
@@ -91,6 +93,10 @@ store_check( true === $r['empty'] && array() === WC()->cart->get_cart(), 'Con 0 
 $GLOBALS['op_products'][102]->stock = false;
 store_check( is_wp_error( Onepage::set_quantity( 102, 1, $ids, $sig ) ), 'Un producto agotado no entra.' );
 store_check( is_wp_error( Onepage::set_quantity( 104, 1, array( 104 ), Onepage::signature( array( 104 ) ) ) ), 'Uno variable tampoco (se elige en su ficha).' );
+$GLOBALS['op_products'][101]->single = true;
+$r = Onepage::set_quantity( 101, 4, $ids, $sig );
+store_check( 1 === $r['quantity'], 'Revisión: un producto que se vende sólo de uno en uno no pasa de 1 pieza.' );
+$GLOBALS['op_products'][101]->single = false;
 WC()->cart->cart_contents['oferta'] = array( 'product_id' => 101, 'variation_id' => 0, 'quantity' => 1, 'digitalisimo_offer' => 'ofabcdef12' );
 Onepage::set_quantity( 101, 3, $ids, $sig );
 store_check( 1 === WC()->cart->cart_contents['oferta']['quantity'] && 2 === count( WC()->cart->get_cart() ), 'El renglón de una oferta del mismo producto no se toca: el de la página va aparte.' );
