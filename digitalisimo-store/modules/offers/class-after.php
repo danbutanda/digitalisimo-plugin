@@ -4,7 +4,8 @@
  * widget de Elements) el cliente ve una oferta con dos botones, «Agregar con su propio pago» y «No, gracias».
  *
  * Reglas de dinero (docs/TIENDA.md §4.2, reglas del dueño):
- * - aceptar crea un PEDIDO HIJO (`parent_id` y las metas `_wpfunnels_offer_*` del original) con su propio botón de pago;
+ * - aceptar crea un PEDIDO HIJO (sin `parent`: la relación vive en sus metas `_digitalisimo_offer_parent` y
+ *   `_wpfunnels_offer_*` del original) con su propio botón de pago;
  *   el pedido padre NUNCA cambia de monto ni de renglones (una ficha OXXO o una referencia SPEI ya emitida sigue
  *   valiendo) y sólo recibe una nota y la lista de sus hijos;
  * - nada se cobra solo: el hijo queda «pendiente de pago» y el cliente lo paga con la forma de pago que quiera (la del
@@ -12,9 +13,10 @@
  * - un solo hijo por aceptación aunque haya doble clic o dos pestañas: candado por pedido y oferta, y la clave
  *   `_digitalisimo_offer_key` (padre:oferta) buscada en la base dentro del candado;
  * - el precio se calcula en el servidor con el precio de hoy (nunca llega del navegador), con el IVA de la tienda;
- * - sólo quien compró la ve y la acepta: el dueño con sesión o quien llega con la clave del pedido;
- * - si el pedido padre se cancela o falla, el hijo que siga pendiente de pago se cancela también (nunca se envía lo de la
- *   oferta sin lo principal).
+ * - sólo quien compró la ve y la acepta, con las reglas de la página de gracias de la tienda, dentro de su ventana (un
+ *   día de fábrica) y sólo en pedidos hechos después de crear la oferta;
+ * - si el pedido padre se cancela, falla o se reembolsa, el hijo que siga pendiente de pago se cancela también (nunca se
+ *   envía lo de la oferta sin lo principal).
  */
 namespace Digitalisimo\Store\Offers;
 
@@ -30,6 +32,10 @@ final class After {
 	const NO_OFFER_STATUSES = array( 'failed', 'cancelled', 'refunded', 'trash', 'checkout-draft' );
 	/** Cuánto espera la segunda petición de un doble clic a que la primera termine (en décimas de segundo). */
 	const WAIT_STEPS = 30;
+	/** Ventana de la oferta tras la compra desde que se hizo el pedido (filtro `digitalisimo_store_after_offer_window`). */
+	const WINDOW = DAY_IN_SECONDS;
+	/** Gracia de la tienda para ver el pedido de un invitado sin verificar su correo (la misma de WooCommerce). */
+	const GUEST_GRACE = 600;
 
 	/** @var bool */
 	private static $initialized = false;
@@ -46,6 +52,7 @@ final class After {
 		add_action( 'template_redirect', array( __CLASS__, 'handle' ), 5 );
 		add_action( 'woocommerce_order_status_cancelled', array( __CLASS__, 'parent_gone' ), 20, 1 );
 		add_action( 'woocommerce_order_status_failed', array( __CLASS__, 'parent_gone' ), 20, 1 );
+		add_action( 'woocommerce_order_status_refunded', array( __CLASS__, 'parent_gone' ), 20, 1 );
 		if ( function_exists( 'add_shortcode' ) ) {
 			add_shortcode( self::SHORTCODE, array( __CLASS__, 'shortcode' ) );
 		}
@@ -62,20 +69,51 @@ final class After {
 		return '' !== (string) $order->get_meta( Offers::CHILD_PARENT ) || '' !== (string) $order->get_meta( '_wpfunnels_offer_parent_id' );
 	}
 
+	/** ¿Es un pedido de verdad (no un reembolso ni otro tipo)? */
+	private static function is_order( $order ) {
+		return is_object( $order ) && method_exists( $order, 'get_type' ) && 'shop_order' === $order->get_type() && method_exists( $order, 'get_customer_id' ) && method_exists( $order, 'get_order_key' );
+	}
+
+	/** Cuándo se hizo el pedido (marca de tiempo; 0 si no se sabe). */
+	private static function created( $order ) {
+		$date = method_exists( $order, 'get_date_created' ) ? $order->get_date_created() : null;
+		return is_object( $date ) && method_exists( $date, 'getTimestamp' ) ? (int) $date->getTimestamp() : 0;
+	}
+
 	/**
-	 * ¿Puede quien mira ver y aceptar las ofertas de este pedido? Su dueño con sesión, o quien trae la clave del pedido
-	 * (la página de gracias de un invitado).
+	 * ¿Puede quien mira ver y aceptar las ofertas de este pedido? Las mismas reglas que la página de gracias de la tienda
+	 * (revisión crítica A3):
+	 * - un pedido con cliente con cuenta: sólo la sesión de ese cliente (la clave del pedido sola no basta);
+	 * - un pedido de invitado: su clave y, además, el correo del pedido en la sesión del visitante o estar dentro de los
+	 *   primeros 10 minutos (la gracia de la tienda para no pedir el correo); pasado eso, una clave filtrada no alcanza.
 	 *
 	 * @param \WC_Order $order Pedido.
 	 * @param string    $key   Clave que trae la petición.
 	 * @return bool
 	 */
 	public static function can_view( $order, $key ) {
-		if ( is_string( $key ) && '' !== $key && method_exists( $order, 'get_order_key' ) && hash_equals( (string) $order->get_order_key(), $key ) ) {
+		if ( ! self::is_order( $order ) ) {
+			return false;
+		}
+		$user     = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		$customer = (int) $order->get_customer_id();
+		if ( $customer > 0 ) {
+			return $user === $customer;
+		}
+		if ( ! is_string( $key ) || '' === $key || ! hash_equals( (string) $order->get_order_key(), $key ) ) {
+			return false;
+		}
+		$users = '\\Automattic\\WooCommerce\\Internal\\Utilities\\Users';
+		if ( class_exists( $users ) && method_exists( $users, 'should_user_verify_order_email' ) ) {
+			return ! $users::should_user_verify_order_email( $order->get_id(), null, 'order-received' );
+		}
+		$created = self::created( $order );
+		if ( $created && time() - $created <= self::GUEST_GRACE ) {
 			return true;
 		}
-		$user = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
-		return $user > 0 && $user === (int) $order->get_customer_id();
+		$session = function_exists( 'WC' ) && WC()->session ? WC()->session->get( 'customer' ) : null;
+		$email   = is_array( $session ) && isset( $session['email'] ) ? strtolower( (string) $session['email'] ) : '';
+		return '' !== $email && method_exists( $order, 'get_billing_email' ) && strtolower( (string) $order->get_billing_email() ) === $email;
 	}
 
 	/**
@@ -86,14 +124,25 @@ final class After {
 	 * @return array|null
 	 */
 	public static function offer_for( $order ) {
-		if ( ! is_object( $order ) || 'shop_order' !== $order->get_type() || self::is_child( $order ) || in_array( $order->get_status(), self::NO_OFFER_STATUSES, true ) ) {
+		if ( ! self::is_order( $order ) || self::is_child( $order ) || in_array( $order->get_status(), self::NO_OFFER_STATUSES, true ) ) {
 			return null;
 		}
-		$children = $order->get_meta( Offers::PARENT_CHILDREN );
+		// Sólo dentro de su ventana (revisión crítica B2): a un pedido viejo no se le reabre nada.
+		$created = self::created( $order );
+		$window  = (int) apply_filters( 'digitalisimo_store_after_offer_window', self::WINDOW, $order );
+		if ( ! $created || time() - $created > $window ) {
+			return null;
+		}
+		// Los hijos se leen de la base (B4): otra petición pudo crear uno con este mismo pedido ya cargado.
+		$children = Offers::children( $order->get_id() );
 		$declined = $order->get_meta( Offers::PARENT_DECLINED );
 		$lines    = Offers::order_lines( $order );
 		foreach ( Offers::active( 'after' ) as $offer ) {
-			if ( ( is_array( $children ) && isset( $children[ $offer['id'] ] ) ) || ( is_array( $declined ) && in_array( $offer['id'], $declined, true ) ) ) {
+			if ( in_array( $offer['id'], $children, true ) || ( is_array( $declined ) && in_array( $offer['id'], $declined, true ) ) ) {
+				continue;
+			}
+			// Sólo pedidos hechos después de crear la oferta (B2).
+			if ( $offer['created'] && $created < $offer['created'] ) {
 				continue;
 			}
 			$product = Offers::product( $offer );
@@ -113,7 +162,7 @@ final class After {
 	 * @return string
 	 */
 	public static function render( $order, $key ) {
-		if ( ! is_object( $order ) || isset( self::$rendered[ $order->get_id() ] ) || ! self::can_view( $order, $key ) ) {
+		if ( ! self::is_order( $order ) || isset( self::$rendered[ $order->get_id() ] ) || ! self::can_view( $order, $key ) ) {
 			return '';
 		}
 		$offer = self::offer_for( $order );
@@ -133,7 +182,7 @@ final class After {
 		if ( '' !== $view['description'] ) {
 			$html .= '<p class="digitalisimo-after-offer__text">' . esc_html( $view['description'] ) . '</p>';
 		}
-		$html .= '<p class="digitalisimo-after-offer__note">' . esc_html__( 'Se agrega como un pedido aparte, con su propio pago: tu compra no cambia. Lo pagas cuando quieras, con la forma de pago que prefieras.', 'digitalisimo-store' ) . '</p>';
+		$html .= '<p class="digitalisimo-after-offer__note">' . esc_html__( 'Se agrega como un pedido aparte, con su propio pago: tu compra no cambia. Lo pagas aparte, con la forma de pago que prefieras; si tu compra se cancela, este pedido también.', 'digitalisimo-store' ) . '</p>';
 		$html .= '<form method="post" class="digitalisimo-after-offer__form">';
 		$html .= '<input type="hidden" name="digitalisimo_offer_order" value="' . (int) $order->get_id() . '">';
 		$html .= '<input type="hidden" name="digitalisimo_offer_key" value="' . esc_attr( is_string( $key ) ? $key : '' ) . '">';
@@ -172,7 +221,7 @@ final class After {
 	public static function accept( $parent, $offer_id ) {
 		$offer_id = (string) $offer_id;
 		$existing = Offers::find_child( $parent->get_id(), $offer_id );
-		if ( $existing ) {
+		if ( $existing && self::usable( $existing ) ) {
 			return wc_get_order( $existing );
 		}
 		$offer = self::offer_for( $parent );
@@ -186,7 +235,7 @@ final class After {
 			for ( $i = 0; $i < self::WAIT_STEPS; $i++ ) {
 				usleep( 100000 );
 				$existing = Offers::find_child( $parent->get_id(), $offer_id );
-				if ( $existing ) {
+				if ( $existing && self::usable( $existing ) ) {
 					return wc_get_order( $existing );
 				}
 			}
@@ -194,13 +243,30 @@ final class After {
 		}
 		try {
 			$existing = Offers::find_child( $parent->get_id(), $offer_id );
-			if ( $existing ) {
+			if ( $existing && self::usable( $existing ) ) {
 				return wc_get_order( $existing );
+			}
+			if ( $existing ) {
+				// Una petición cortada dejó el hijo a medias (sin renglón, en $0): se borra y se crea completo (B4). Nunca se
+				// manda a pagar un pedido de $0, que se completaría sin cobrar.
+				$broken = wc_get_order( $existing );
+				if ( $broken ) {
+					$broken->delete( true );
+				}
 			}
 			return self::create_child( $parent, $offer );
 		} finally {
 			Lock::release( $lock, $token );
 		}
+	}
+
+	/** ¿Está completo el hijo (con renglón y monto), o ya avanzó de «pendiente»? */
+	private static function usable( $child_id ) {
+		$child = wc_get_order( $child_id );
+		if ( ! $child ) {
+			return false;
+		}
+		return 'pending' !== $child->get_status() || ( (float) $child->get_total() > 0 && count( $child->get_items() ) > 0 );
 	}
 
 	/**
@@ -214,14 +280,17 @@ final class After {
 		if ( $total <= 0 ) {
 			return new \WP_Error( 'digitalisimo_store_offer_free', __( 'Esta oferta ya no está disponible.', 'digitalisimo-store' ), array( 'status' => 409 ) );
 		}
-		$child = wc_create_order( array( 'customer_id' => (int) $parent->get_customer_id(), 'parent' => (int) $parent->get_id(), 'created_via' => 'digitalisimo-offer' ) );
+		// Sin `parent` (revisión crítica A1): con las tablas propias de pedidos, borrar el padre borraría también este hijo
+		// aunque esté pagado, y los informes de la tienda lo contarían como un reembolso. La relación vive en sus metas
+		// (`_digitalisimo_offer_parent`, la clave padre:oferta y `_wpfunnels_offer_parent_id` del original).
+		$child = wc_create_order( array( 'customer_id' => (int) $parent->get_customer_id(), 'created_via' => 'digitalisimo-offer' ) );
 		if ( is_wp_error( $child ) ) {
 			return $child;
 		}
 		// La clave padre:oferta se guarda en seguida: si la petición muriera a la mitad, el siguiente clic encuentra este
 		// pedido y no crea otro.
 		$child->update_meta_data( Offers::CHILD_KEY, (int) $parent->get_id() . ':' . $offer['id'] );
-		$child->update_meta_data( Offers::CHILD_PARENT, (int) $parent->get_id() );
+		$child->update_meta_data( Offers::CHILD_PARENT, (string) (int) $parent->get_id() );
 		$child->update_meta_data( Offers::CHILD_OFFER, $offer['id'] );
 		$child->save_meta_data();
 		if ( method_exists( $child, 'set_currency' ) && method_exists( $parent, 'get_currency' ) ) {
@@ -258,21 +327,33 @@ final class After {
 		$child->save();
 		$child->add_order_note( sprintf( 'Pedido de la oferta «%1$s», aceptada tras la compra del pedido #%2$s. Se paga aparte.', $offer['name'], $parent->get_order_number() ) );
 
-		$children                 = $parent->get_meta( Offers::PARENT_CHILDREN );
+		// Las listas del padre (la propia y la del original) son sólo informativas: se escriben con el candado del padre y
+		// leyéndolo de nuevo, para que dos ofertas aceptadas a la vez no se pisen. Lo que manda se lee de la base (children()).
+		$lock  = 'offer_parent_' . (int) $parent->get_id();
+		$token = Lock::acquire( $lock, 30 );
+		$fresh = wc_get_order( $parent->get_id() );
+		$fresh = $fresh ? $fresh : $parent;
+		$children                 = $fresh->get_meta( Offers::PARENT_CHILDREN );
 		$children                 = is_array( $children ) ? $children : array();
 		$children[ $offer['id'] ] = (int) $child->get_id();
-		$parent->update_meta_data( Offers::PARENT_CHILDREN, $children );
-		$original                         = $parent->get_meta( '_wpfunnels_offer_child_orders' );
+		$fresh->update_meta_data( Offers::PARENT_CHILDREN, $children );
+		$original                         = $fresh->get_meta( '_wpfunnels_offer_child_orders' );
 		$original                         = is_array( $original ) ? $original : array();
 		$original[ (int) $child->get_id() ] = array( 'type' => 'upsell' );
-		$parent->update_meta_data( '_wpfunnels_offer_child_orders', $original );
-		$parent->save_meta_data();
+		$fresh->update_meta_data( '_wpfunnels_offer_child_orders', $original );
+		$fresh->save_meta_data();
+		Lock::release( $lock, $token );
 		$parent->add_order_note( sprintf( 'El cliente aceptó la oferta «%1$s» tras la compra: pedido aparte #%2$s, pendiente de pago. Este pedido no cambió.', $offer['name'], $child->get_order_number() ) );
 		return $child;
 	}
 
 	/** Rechaza la oferta: no se le vuelve a mostrar en este pedido. */
 	public static function decline( $parent, $offer_id ) {
+		$offer = Offers::get( (string) $offer_id );
+		if ( ! $offer || 'after' !== $offer['type'] || ! self::is_order( $parent ) ) {
+			// Sólo una oferta tras la compra que existe (revisión crítica B1): un ID inventado no escribe nada.
+			return false;
+		}
 		$declined   = $parent->get_meta( Offers::PARENT_DECLINED );
 		$declined   = is_array( $declined ) ? $declined : array();
 		if ( ! in_array( (string) $offer_id, $declined, true ) ) {
@@ -294,6 +375,7 @@ final class After {
 		}
 		$order_id = absint( $_POST['digitalisimo_offer_order'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$order    = wc_get_order( $order_id );
+		$order    = self::is_order( $order ) ? $order : null;
 		$key      = isset( $_POST['digitalisimo_offer_key'] ) ? sanitize_text_field( wp_unslash( $_POST['digitalisimo_offer_key'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$nonce    = isset( $_POST['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$offer_id = isset( $_POST['digitalisimo_offer_id'] ) ? sanitize_key( wp_unslash( $_POST['digitalisimo_offer_id'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
@@ -320,8 +402,8 @@ final class After {
 	/** El padre se cancela o falla: el hijo que sigue pendiente de pago se cancela también (con nota en los dos). */
 	public static function parent_gone( $order_id ) {
 		$parent   = wc_get_order( $order_id );
-		$children = $parent ? $parent->get_meta( Offers::PARENT_CHILDREN ) : array();
-		foreach ( is_array( $children ) ? $children : array() as $child_id ) {
+		$children = self::is_order( $parent ) ? Offers::children( $parent->get_id() ) : array();
+		foreach ( array_keys( $children ) as $child_id ) {
 			$child = wc_get_order( (int) $child_id );
 			if ( $child && 'pending' === $child->get_status() ) {
 				$child->update_status( 'cancelled', sprintf( 'Se canceló porque el pedido principal #%s se canceló o falló.', $parent->get_order_number() ) );
