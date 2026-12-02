@@ -235,7 +235,7 @@ namespace {
 	// Sin fotos: ni una imagen que no sea el logo; paneles con la paleta.
 	$r4 = $build( array_merge( $base, array( 'images' => array() ) ) );
 	check( array() === $site_photos( $r4 ), 'D2: sin fotos, ninguna imagen ajena ni de bancos externos' );
-	check( false !== strpos( get_post_meta( $r4['pages']['inicio'], '_elementor_data', true ), '"background_background":"gradient"' ) && count( $data( $r4['pages']['inicio'] ) ) >= 6, 'D2: sin fotos, la portada usa degradados de la marca y sigue completa' );
+	check( false !== strpos( get_post_meta( $r4['pages']['inicio'], '_elementor_data', true ), '"background_overlay_background":"gradient"' ) && count( $data( $r4['pages']['inicio'] ) ) >= 6, 'D2: sin fotos, la portada usa degradados de la marca (sobre su fondo oscuro) y sigue completa' );
 	// Cambiar la foto de la portada por una que ya estaba en otra página: esa página se queda con la de antes.
 	$r       = $build( $base );
 	$taken   = (int) ( $r['alloc']['slots']['nosotros']['principal'] ?? 0 );
