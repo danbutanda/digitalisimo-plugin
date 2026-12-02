@@ -181,7 +181,9 @@ $GLOBALS['store_db']['orders'][61] += array( 'items' => array( new Store_Test_It
 $token = Lock::acquire( 'offer_61_' . $after['id'] );
 $other = null;
 $GLOBALS['offer_test_on_wait'] = function () use ( &$other, $after ) {
-	$other = wc_create_order( array( 'parent' => 61, 'created_via' => 'digitalisimo-offer' ) );
+	$other = wc_create_order( array( 'created_via' => 'digitalisimo-offer' ) );
+	$other->add_product( $GLOBALS['store_products'][12], 1, array( 'total' => 450 ) );
+	$other->calculate_totals();
 	$other->update_meta_data( Offers::CHILD_KEY, '61:' . $after['id'] );
 	$other->save_meta_data();
 };
