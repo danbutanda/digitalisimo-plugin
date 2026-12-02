@@ -65,8 +65,22 @@ final class Cache_Notice {
 		return in_array( $id, array( 'dashboard', 'dashboard-network', 'plugins', 'plugins-network' ), true ) || 0 === strpos( $page, 'digitalisimo' );
 	}
 
+	/**
+	 * Constantes de la caché definidas tarde en wp-config.php (Digitalisimo_Cache_Salt::late_status()): 'moved' (las movió
+	 * DIGITALÍSIMO: éxito durante un día) o 'stuck' (no pudo: lo que hay que hacer). Una copia anterior de la clase (la de
+	 * un Migración sin actualizar) no lo tiene.
+	 */
+	public static function late_status() {
+		if ( ! class_exists( '\\Digitalisimo_Cache_Salt', false ) || ! method_exists( '\\Digitalisimo_Cache_Salt', 'late_status' ) ) return array( 'state' => '', 'names' => '', 'message' => '' );
+		return (array) \Digitalisimo_Cache_Salt::late_status() + array( 'state' => '', 'names' => '', 'message' => '' );
+	}
+
 	public static function notice() {
 		if ( ! self::screen_wanted() ) return;
+		$late = self::late_status();
+		if ( '' !== $late['state'] ) {
+			\Digitalisimo_Notices::show( 'tools-cache-late', 'moved' === $late['state'] ? 'success' : 'warning', '<p><strong>DIGITALÍSIMO:</strong> ' . esc_html( $late['message'] ) . '</p>', array( 'hash' => array( $late['state'], $late['names'] ), 'cap' => is_multisite() ? 'manage_network_options' : 'manage_options' ) );
+		}
 		$status = self::status();
 		if ( '' === $status['state'] ) return;
 		// Con la X y el cierre recordado (queja del propietario del 2026-11-22: «no poder quitarlas»): «salted» queda
@@ -81,7 +95,28 @@ final class Cache_Notice {
 
 	public static function tests( $tests ) {
 		$tests['direct']['digitalisimo_object_cache'] = array( 'label' => 'Caché de objetos propia de este sitio', 'test' => array( __CLASS__, 'health' ) );
+		$tests['direct']['digitalisimo_object_cache_late'] = array( 'label' => 'Constantes de la caché de objetos a tiempo', 'test' => array( __CLASS__, 'health_late' ) );
 		return $tests;
+	}
+
+	public static function health_late() {
+		$late   = self::late_status();
+		$result = array(
+			'label'       => 'Las constantes de la caché de objetos están antes de que arranque WordPress',
+			'status'      => 'good',
+			'badge'       => array( 'label' => 'DIGITALÍSIMO', 'color' => 'blue' ),
+			'description' => '<p>' . esc_html( 'wp-config.php no define constantes de la caché de objetos después de wp-settings.php.' ) . '</p>',
+			'actions'     => '',
+			'test'        => 'digitalisimo_object_cache_late',
+		);
+		if ( 'stuck' === $late['state'] ) {
+			$result['label']  = 'Las constantes de la caché de objetos se definen después de que arranca WordPress';
+			$result['status'] = 'recommended';
+		} elseif ( 'moved' === $late['state'] ) {
+			$result['label'] = 'DIGITALÍSIMO movió las constantes de la caché de objetos antes de que arranque WordPress';
+		}
+		if ( '' !== $late['state'] ) $result['description'] = '<p>' . esc_html( $late['message'] ) . '</p>';
+		return $result;
 	}
 
 	public static function health() {

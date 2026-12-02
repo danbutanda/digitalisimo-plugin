@@ -62,17 +62,36 @@ if ( ! class_exists( 'Digitalisimo_Cache_Salt', false ) ) {
 		/** Segundos que se muestra el aviso de éxito. */
 		const SHOW = 86400;
 
+		/** Constantes de la caché definidas tarde: registro, bloque y las que se miran al ejecutar. */
+		const LATE_LOG   = 'digitalisimo_tools_cache_late';
+		const LATE_MARK  = '/* DIGITALÍSIMO: constantes de la caché de objetos, antes de que arranque WordPress */';
+		const LATE_END   = '/* Fin de DIGITALÍSIMO: constantes de la caché de objetos */';
+		const LATE_WATCH = array( 'WP_CACHE_KEY_SALT', 'WP_REDIS_PREFIX', 'WP_REDIS_CONFIG', 'WP_REDIS_IGBINARY', 'WP_REDIS_SERIALIZER', 'WP_REDIS_CLIENT', 'WP_REDIS_HOST', 'WP_REDIS_PORT', 'WP_REDIS_DATABASE', 'WP_REDIS_SELECTIVE_FLUSH', 'W3TC_INSTANCE_ID' );
+		/** Funciones que un valor movido puede usar (existen antes de que arranque WordPress y no tienen efectos). */
+		const LATE_FUNCS = array( 'getenv', 'md5', 'sha1', 'substr', 'strtolower', 'strtoupper', 'trim', 'rtrim', 'ltrim', 'dirname', 'intval', 'boolval', 'str_replace' );
+		const LATE_RUNTIME = 'se definen después de que arranca WordPress fuera de las líneas de wp-config.php que DIGITALÍSIMO puede mover (en un archivo que wp-config.php incluye después de wp-settings.php, o en un plugin)';
+
 		/** @var array|null resultado de esta petición. */
 		private static $done = null;
 		private static $hooked = false;
 		private static $bypassed = false;
+		/** @var array|null constantes vigiladas definidas al cargar los plugins. */
+		private static $early = null;
+		/** @var array|null lectura de wp-config.php de esta petición. */
+		private static $scan = null;
+		/** El primer paso (sin las constantes) terminó: admin_init mueve el bloque. */
+		private static $late_go = false;
 
 		public static function init() {
 			if ( self::$hooked ) return;
 			self::$hooked = true;
+			// Constantes vigiladas que ya existen al cargar los plugins (las tardías aparecen después).
+			if ( null === self::$early ) self::$early = self::watched();
 			add_action( 'admin_init', array( __CLASS__, 'admin' ), 1 );
 			add_action( 'init', array( __CLASS__, 'background' ), 1 );
 			add_action( 'upgrader_process_complete', array( __CLASS__, 'upgraded' ), 999 );
+			add_action( 'init', array( __CLASS__, 'late_start' ), 0 );
+			add_action( 'admin_init', array( __CLASS__, 'late_finish' ), 0 );
 		}
 
 		/** Escritorio: para quien gestiona el sitio o la red (nunca en AJAX ni en el cron). */
@@ -500,7 +519,7 @@ if ( ! class_exists( 'Digitalisimo_Cache_Salt', false ) ) {
 		}
 
 		/** Copia con fecha en el almacén privado de Backups (o junto al archivo), 0600. Devuelve la ruta o ''. */
-		private static function backup( $path, $contents ) {
+		private static function backup( $path, $contents, $label = 'antes-de-la-sal' ) {
 			$dir = '';
 			if ( class_exists( '\\Digitalisimo_Backups', false ) && is_callable( array( '\\Digitalisimo_Backups', 'storage_directory' ) ) ) {
 				try {
@@ -511,7 +530,7 @@ if ( ! class_exists( 'Digitalisimo_Cache_Salt', false ) ) {
 			}
 			$dir = (string) apply_filters( 'digitalisimo_cache_salt_backup_dir', $dir );
 			if ( '' === $dir || ! is_dir( $dir ) || ! is_writable( $dir ) ) $dir = dirname( $path ); // Como UpdraftPlus con su wp-config-pre-ud-restore-backup.php.
-			$file = rtrim( $dir, '/\\' ) . '/' . basename( $path, '.php' ) . '-antes-de-la-sal-' . gmdate( 'Ymd-His' ) . '-' . substr( sha1( $contents ), 0, 6 ) . '.php';
+			$file = rtrim( $dir, '/\\' ) . '/' . basename( $path, '.php' ) . '-' . $label . '-' . gmdate( 'Ymd-His' ) . '-' . substr( sha1( $contents ), 0, 6 ) . '.php';
 			$ok   = false !== @file_put_contents( $file, $contents, LOCK_EX ); // phpcs:ignore WordPress.WP.AlternativeFunctions,WordPress.PHP.NoSilencedErrors
 			@chmod( $file, 0600 ); // phpcs:ignore WordPress.WP.AlternativeFunctions,WordPress.PHP.NoSilencedErrors
 			$ok = $ok && (bool) apply_filters( 'digitalisimo_cache_salt_backup_ok', hash_equals( sha1( $contents ), (string) @sha1_file( $file ) ), $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
@@ -642,6 +661,530 @@ if ( ! class_exists( 'Digitalisimo_Cache_Salt', false ) ) {
 			return self::$bypassed;
 		}
 
+		/* ------------------------------------------------------------------ Constantes de la caché definidas tarde */
+
+		/*
+		 * Caso del .lat (2026-12-02): wp-config.php define las constantes de la caché de objetos (WP_REDIS_PREFIX,
+		 * WP_REDIS_IGBINARY…) DESPUÉS de `require_once ABSPATH . 'wp-settings.php';`. WordPress arranca la caché sin ellas,
+		 * así que lo que corre dentro de wp-settings.php (plugins_loaded, init, wp_loaded) usa un espacio de claves y lo que
+		 * corre después (admin.php, auth_redirect, plantillas, REST) otro: Redis Object Cache lee WP_REDIS_PREFIX en cada
+		 * clave. WP-CLI, que las define antes, usa el segundo con su serializador. Quedan dos copias de user_meta (la sesión
+		 * nueva no se reconoce y pide la contraseña otra vez) y de las opciones.
+		 *
+		 * Se arregla moviendo sólo esas definiciones a un bloque propio antes de «That's all, stop editing» (o del require),
+		 * con la escritura segura de la sal (copia con fecha, escritura atómica, token_get_all, vuelta atrás). Sólo se mueven
+		 * sentencias de nivel superior `define( 'X', valor );` o `defined( 'X' ) || define( 'X', valor );` que ocupan sus
+		 * propias líneas, con un valor que se puede evaluar antes de WordPress (textos, números, listas, constantes ya
+		 * definidas en ese punto, `$table_prefix` y unas pocas funciones de PHP sin efectos). Lo demás (condiciones,
+		 * funciones, variables, includes, otra forma) no se toca: se avisa en el escritorio con lo que hay que hacer.
+		 *
+		 * Orden, en una carga del escritorio de quien gestiona el sitio (en una red, la red):
+		 *  1. init (aún sin las constantes): lo de este sitio en ese espacio se invalida clave por clave (puede ser el de
+		 *     otros sitios sin prefijo: nada por grupo ni vaciados), por tramos y una sola vez;
+		 *  2. admin_init (ya con ellas): lo de este sitio en su espacio, se mueve el bloque y se invalida otra vez;
+		 *  3. la primera carga del escritorio o del cron con el bloque ya en vigor desde el arranque invalida una vez más (lo
+		 *     que escribieron peticiones que seguían con el archivo anterior).
+		 * Con el espacio sin prefijo propio, la invalidación es siempre clave por clave; con prefijo propio, la de siempre.
+		 */
+
+		/** Constantes vigiladas definidas en este momento. */
+		private static function watched() {
+			return array_values( array_filter( self::LATE_WATCH, 'defined' ) );
+		}
+
+		/** ¿Es una constante de la caché de objetos? (las de Redis Object Cache y Object Cache Pro, la sal y la de W3TC) */
+		public static function cache_constant( $name ) {
+			return in_array( (string) $name, array( 'WP_CACHE_KEY_SALT', 'W3TC_INSTANCE_ID' ), true ) || 1 === preg_match( '/^WP_REDIS_[A-Z0-9_]+$/', (string) $name );
+		}
+
+		/** Lectura de wp-config.php (una vez por petición, salvo $fresh). */
+		public static function late_scan( $fresh = false ) {
+			if ( null !== self::$scan && ! $fresh ) return self::$scan;
+			$path   = self::real( self::config_path() );
+			$source = '' !== $path ? (string) @file_get_contents( $path ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions,WordPress.PHP.NoSilencedErrors
+			return self::$scan = array( 'file' => $path, 'source' => $source ) + self::late_analyze( $source );
+		}
+
+		/**
+		 * Constantes de la caché que wp-config.php define tarde y que esta petición todavía no tiene: mientras sigan así, lo
+		 * que se escriba ahora en la caché de objetos va a otro espacio que lo que se lea después de wp-config.php.
+		 */
+		public static function split() {
+			if ( ! class_exists( 'Digitalisimo_Same_Site', false ) || ! Digitalisimo_Same_Site::external() ) return array();
+			return array_values( array_filter( self::late_scan()['names'], function ( $name ) { return ! defined( $name ); } ) );
+		}
+
+		/** Tokens con su posición. */
+		private static function tokens( $source ) {
+			try {
+				$raw = token_get_all( (string) $source );
+			} catch ( \Throwable $e ) {
+				return null;
+			}
+			$out = array();
+			$pos = 0;
+			foreach ( $raw as $token ) {
+				$id    = is_array( $token ) ? $token[0] : $token;
+				$text  = is_array( $token ) ? $token[1] : $token;
+				$out[] = array( $id, $text, $pos );
+				$pos  += strlen( $text );
+			}
+			return $out;
+		}
+
+		/**
+		 * Constantes definidas con define( 'X', … ) en $source: en cualquier lugar o, con $sure, sólo las que se definen
+		 * siempre (sentencias de nivel superior, también `defined( 'X' ) || define( 'X', … )`).
+		 */
+		private static function defines_in( $source, $sure = false ) {
+			$names = array();
+			$t     = self::tokens( $source );
+			if ( null === $t ) return $names;
+			$skip  = array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT );
+			$depth = 0;
+			foreach ( $t as $i => $token ) {
+				if ( '}' === $token[0] ) $depth--;
+				if ( '{' === $token[0] || T_CURLY_OPEN === $token[0] || T_DOLLAR_OPEN_CURLY_BRACES === $token[0] ) $depth++;
+				if ( T_STRING !== $token[0] || 'define' !== strtolower( $token[1] ) ) continue;
+				for ( $j = $i + 1, $n = count( $t ); $j < $n && in_array( $t[ $j ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT, '(' ), true ); $j++ );
+				if ( ! isset( $t[ $j ] ) || T_CONSTANT_ENCAPSED_STRING !== $t[ $j ][0] ) continue;
+				if ( $sure ) {
+					if ( 0 !== $depth ) continue;
+					for ( $p = $i - 1; $p >= 0 && in_array( $t[ $p ][0], $skip, true ); $p-- );
+					if ( $p >= 0 && in_array( $t[ $p ][0], array( T_BOOLEAN_OR, T_LOGICAL_OR ), true ) ) {
+						// `defined( 'X' ) || define( 'X', … )`: después, X existe siempre.
+						for ( $p--; $p >= 0 && ( in_array( $t[ $p ][0], $skip, true ) || in_array( $t[ $p ][0], array( ')', '(', T_CONSTANT_ENCAPSED_STRING ), true ) ); $p-- );
+						if ( $p < 0 || T_STRING !== $t[ $p ][0] || 'defined' !== strtolower( $t[ $p ][1] ) ) continue;
+						for ( $p--; $p >= 0 && in_array( $t[ $p ][0], $skip, true ); $p-- );
+					}
+					if ( $p >= 0 && ! in_array( $t[ $p ][0], array( ';', '}', T_OPEN_TAG ), true ) ) continue;
+				}
+				$names[] = substr( $t[ $j ][1], 1, -1 );
+			}
+			return $names;
+		}
+
+		/**
+		 * Constantes de la caché definidas después del require de wp-settings.php. Devuelve `names` (las tardías), `why`
+		 * ('' si se pueden mover todas), `ranges` (líneas que se mueven, en orden), `consts` y `vars` (lo que usan sus valores).
+		 */
+		public static function late_analyze( $source ) {
+			$out = array( 'names' => array(), 'why' => '', 'ranges' => array(), 'consts' => array(), 'vars' => array() );
+			$t   = '' !== (string) $source ? self::tokens( $source ) : null;
+			if ( ! $t ) return $out;
+			$n    = count( $t );
+			$skip = array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT );
+			$next = function ( $i ) use ( $t, $n, $skip ) { for ( $i++; $i < $n; $i++ ) if ( ! in_array( $t[ $i ][0], $skip, true ) ) return $i; return -1; };
+			$prev = function ( $i ) use ( $t, $skip ) { for ( $i--; $i >= 0; $i-- ) if ( ! in_array( $t[ $i ][0], $skip, true ) ) return $i; return -1; };
+			$depth = array();
+			$d     = 0;
+			$alt   = false;
+			foreach ( $t as $i => $token ) {
+				if ( '}' === $token[0] ) $d--;
+				$depth[ $i ] = $d;
+				if ( '{' === $token[0] || T_CURLY_OPEN === $token[0] || T_DOLLAR_OPEN_CURLY_BRACES === $token[0] ) $d++;
+				if ( is_int( $token[0] ) && in_array( token_name( $token[0] ), array( 'T_ENDIF', 'T_ENDWHILE', 'T_ENDFOR', 'T_ENDFOREACH', 'T_ENDSWITCH', 'T_ENDDECLARE' ), true ) ) $alt = true;
+			}
+			// El require de wp-settings.php de nivel superior y el final de su sentencia.
+			$end = -1;
+			for ( $i = 0; $i < $n && $end < 0; $i++ ) {
+				if ( ! in_array( $t[ $i ][0], array( T_REQUIRE, T_REQUIRE_ONCE, T_INCLUDE, T_INCLUDE_ONCE ), true ) || 0 !== $depth[ $i ] ) continue;
+				$settings = false;
+				for ( $j = $i + 1; $j < $n && ';' !== $t[ $j ][0] && T_CLOSE_TAG !== $t[ $j ][0]; $j++ ) {
+					if ( T_CONSTANT_ENCAPSED_STRING === $t[ $j ][0] && false !== strpos( $t[ $j ][1], 'wp-settings.php' ) ) $settings = true;
+				}
+				if ( $settings && $j < $n ) $end = $j;
+			}
+			if ( $end < 0 ) return $out;
+			$before = self::defines_in( substr( $source, 0, $t[ $end ][2] ) );
+			$why    = array();
+			for ( $i = $end + 1; $i < $n; $i++ ) {
+				if ( T_CONST === $t[ $i ][0] && ( $k = $next( $i ) ) > 0 && T_STRING === $t[ $k ][0] && self::cache_constant( $t[ $k ][1] ) && ! in_array( $t[ $k ][1], $before, true ) ) {
+					$out['names'][] = $t[ $k ][1];
+					$why[]          = $t[ $k ][1] . ' se declara con const (una forma que no se mueve sola)';
+					continue;
+				}
+				if ( T_STRING !== $t[ $i ][0] || 'define' !== strtolower( $t[ $i ][1] ) ) continue;
+				$open = $next( $i );
+				$name = $open > 0 && '(' === $t[ $open ][0] ? $next( $open ) : -1;
+				if ( $name < 0 || T_CONSTANT_ENCAPSED_STRING !== $t[ $name ][0] ) continue;
+				$const = substr( $t[ $name ][1], 1, -1 );
+				if ( ! self::cache_constant( $const ) || in_array( $const, $before, true ) ) continue; // Antes ya definida: la tardía no cuenta.
+				$out['names'][] = $const;
+				// Inicio de la sentencia: `define(` o `defined( 'X' ) || define(`.
+				$start = $i;
+				$p     = $prev( $i );
+				if ( $p >= 0 && in_array( $t[ $p ][0], array( T_BOOLEAN_OR, T_LOGICAL_OR ), true ) ) {
+					$a = $prev( $p );
+					$b = $a >= 0 ? $prev( $a ) : -1;
+					$c = $b >= 0 ? $prev( $b ) : -1;
+					$e = $c >= 0 ? $prev( $c ) : -1;
+					if ( $e < 0 || ')' !== $t[ $a ][0] || T_CONSTANT_ENCAPSED_STRING !== $t[ $b ][0] || substr( $t[ $b ][1], 1, -1 ) !== $const || '(' !== $t[ $c ][0] || T_STRING !== $t[ $e ][0] || 'defined' !== strtolower( $t[ $e ][1] ) ) {
+						$why[] = 'la definición de ' . $const . ' depende de una condición';
+						continue;
+					}
+					$start = $e;
+					$p     = $prev( $e );
+				}
+				if ( $alt || 0 !== $depth[ $i ] || ( $p >= 0 && ! in_array( $t[ $p ][0], array( ';', '}', T_OPEN_TAG ), true ) ) ) {
+					$why[] = 'la definición de ' . $const . ' está dentro de una condición, una función o un bloque';
+					continue;
+				}
+				// Valor: de la coma a su paréntesis de cierre; después, el punto y coma.
+				$level = 0;
+				$close = -1;
+				$comma = -1;
+				$bad   = '';
+				for ( $j = $open; $j < $n; $j++ ) {
+					$id = $t[ $j ][0];
+					if ( '(' === $id ) $level++;
+					if ( ')' === $id && 0 === --$level ) { $close = $j; break; }
+					if ( ',' === $id && 1 === $level && $comma < 0 ) { $comma = $j; continue; }
+					if ( $comma < 0 || $j === $open ) continue;
+					$bad = '' !== $bad ? $bad : self::late_value_token( $t, $j, $next, $out );
+				}
+				$semi = $close > 0 ? $next( $close ) : -1;
+				if ( $comma < 0 || $close < 0 || $semi < 0 || ';' !== $t[ $semi ][0] ) {
+					$why[] = 'la definición de ' . $const . ' no tiene una forma prevista';
+					continue;
+				}
+				if ( '' !== $bad ) {
+					$why[] = 'el valor de ' . $const . ' usa ' . $bad . ', que no existe antes de que arranque WordPress o puede cambiar al moverlo';
+					continue;
+				}
+				// Líneas propias: nada más que espacios antes y, después, a lo sumo un comentario de una línea.
+				$from = $t[ $start ][2];
+				$line = strrpos( substr( $source, 0, $from ), "\n" );
+				$line = false === $line ? 0 : $line + 1;
+				$to   = $t[ $semi ][2] + 1;
+				$eol  = strpos( $source, "\n", $to );
+				$rest = false === $eol ? substr( $source, $to ) : substr( $source, $to, $eol - $to );
+				$rest = rtrim( $rest, "\r" );
+				if ( '' !== trim( substr( $source, $line, $from - $line ) ) || ( '' !== trim( $rest ) && ( false !== strpos( $rest, '?>' ) || ! preg_match( '~^\s*(//[^\n]*|#(?!\[)[^\n]*|/\*(?:(?!\*/).)*\*/\s*)$~', $rest ) ) ) ) {
+					$why[] = 'la definición de ' . $const . ' comparte la línea con otro código';
+					continue;
+				}
+				$out['ranges'][] = array( $line, false === $eol ? strlen( $source ) : $eol + 1 );
+			}
+			$out['names']  = array_values( array_unique( $out['names'] ) );
+			$out['consts'] = array_values( array_unique( $out['consts'] ) );
+			$out['vars']   = array_values( array_unique( $out['vars'] ) );
+			$out['why']    = implode( '; ', array_unique( $why ) );
+			return $out;
+		}
+
+		/** ¿Puede ir este token en un valor movido? '' si sí; si no, qué usa. Anota constantes y variables. */
+		private static function late_value_token( array $t, $j, callable $next, array &$out ) {
+			$id   = $t[ $j ][0];
+			$text = $t[ $j ][1];
+			if ( in_array( $id, array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT, T_CONSTANT_ENCAPSED_STRING, T_LNUMBER, T_DNUMBER, T_ARRAY, T_DOUBLE_ARROW, T_DIR, T_FILE, T_INT_CAST, T_BOOL_CAST, T_STRING_CAST, T_COALESCE, T_IS_EQUAL, T_IS_IDENTICAL, T_IS_NOT_EQUAL, T_IS_NOT_IDENTICAL, T_BOOLEAN_AND, T_BOOLEAN_OR ), true ) ) return '';
+			if ( in_array( $id, array( '(', ')', '[', ']', ',', '.', '-', '+', '*', '/', '?', ':', '!' ), true ) ) return '';
+			if ( T_VARIABLE === $id ) {
+				if ( '$table_prefix' !== $text ) return $text;
+				$out['vars'][] = $text;
+				return '';
+			}
+			if ( T_DOUBLE_COLON === $id ) return '';
+			if ( T_STRING === $id ) {
+				$k = $next( $j );
+				if ( $k > 0 && '(' === $t[ $k ][0] ) return in_array( strtolower( $text ), self::LATE_FUNCS, true ) ? '' : $text . '()';
+				// Constante de una extensión (Redis::SERIALIZER_IGBINARY): sólo de Redis, RedisCluster o Memcached, ya cargada.
+				if ( $k > 0 && T_DOUBLE_COLON === $t[ $k ][0] ) {
+					$c = $next( $k );
+					$ok = in_array( $text, array( 'Redis', 'RedisCluster', 'Memcached' ), true ) && class_exists( $text, false ) && $c > 0 && T_STRING === $t[ $c ][0] && defined( $text . '::' . $t[ $c ][1] );
+					return $ok ? '' : $text . '::';
+				}
+				for ( $p = $j - 1; $p >= 0 && in_array( $t[ $p ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ); $p-- );
+				if ( $p >= 0 && T_DOUBLE_COLON === $t[ $p ][0] ) return ''; // El nombre de la constante de clase (comprobada arriba).
+				if ( in_array( strtolower( $text ), array( 'true', 'false', 'null' ), true ) ) return '';
+				$out['consts'][] = $text;
+				return '';
+			}
+			return trim( $text );
+		}
+
+		/**
+		 * ¿Existe en $prefix (el código que va antes del punto) todo lo que usan los valores movidos? Justo antes del require
+		 * ($sure falso) basta con que se definan antes, como en su sitio original (justo después); más arriba, tienen que
+		 * definirse siempre: una definición dentro de una condición podría faltar ahí y no después.
+		 */
+		private static function late_resolvable( $prefix, array $scan, $sure = true ) {
+			$user    = (array) ( get_defined_constants( true )['user'] ?? array() );
+			$defined = self::defines_in( $prefix, $sure );
+			foreach ( $scan['consts'] as $const ) {
+				if ( defined( $const ) && ! array_key_exists( $const, $user ) ) continue; // De PHP (PHP_EOL, E_ALL…).
+				if ( in_array( $const, $defined, true ) || in_array( $const, $scan['names'], true ) ) continue;
+				return false;
+			}
+			foreach ( $scan['vars'] as $var ) {
+				if ( ! preg_match( '/^\s*' . preg_quote( $var, '/' ) . '\s*=/m', $prefix ) ) return false;
+			}
+			return true;
+		}
+
+		/** wp-config.php con las líneas tardías movidas al bloque ('' y $why si no hay un sitio seguro). */
+		private static function late_compose( $source, array $scan, &$why ) {
+			$eol   = false !== strpos( $source, "\r\n" ) ? "\r\n" : "\n";
+			$moved = '';
+			foreach ( $scan['ranges'] as $range ) {
+				$line   = substr( $source, $range[0], $range[1] - $range[0] );
+				$moved .= "\n" === substr( $line, -1 ) ? $line : $line . $eol;
+			}
+			$rest = $source;
+			foreach ( array_reverse( $scan['ranges'] ) as $range ) $rest = substr_replace( $rest, '', $range[0], $range[1] - $range[0] );
+			$mark = strpos( $rest, self::LATE_MARK );
+			if ( false !== $mark ) {
+				// Ya hay un bloque nuestro: las nuevas van al final de él.
+				$end = strpos( $rest, self::LATE_END, $mark );
+				if ( false === $end ) { $why = 'el bloque de DIGITALÍSIMO con las constantes de la caché está incompleto'; return ''; }
+				$line   = strrpos( substr( $rest, 0, $end ), "\n" );
+				$points = array( false === $line ? 0 : $line + 1 );
+			} else {
+				$points = self::insertion_points( $rest );
+			}
+			// Justo antes del require de wp-settings.php (la última de insertion_points(), si lo encontró).
+			$require = false === $mark && preg_match( '/^[^\n]*\brequire(?:_once)?\s*\(?\s*ABSPATH\s*\.\s*[\'"]wp-settings\.php[\'"][^\n]*$/m', $rest, $r, PREG_OFFSET_CAPTURE ) ? (int) $r[0][1] : null;
+			foreach ( $points as $at ) {
+				if ( ! self::top_level( $rest, $at ) || ! self::late_resolvable( substr( $rest, 0, $at ), $scan, $at !== $require ) ) continue;
+				$block     = false !== $mark ? $moved : self::LATE_MARK . $eol . $moved . self::LATE_END . $eol . $eol;
+				$candidate = substr_replace( $rest, $block, $at, 0 );
+				if ( self::late_sound( $candidate, $source ) ) return $candidate;
+			}
+			$why = 'no se encontró en wp-config.php un sitio seguro para ellas (antes de «That\'s all, stop editing» o del require de wp-settings.php, como código de nivel superior y después de lo que usan sus valores)';
+			return '';
+		}
+
+		/** ¿PHP válido, el mismo código (sólo movido), sin constantes tardías y con un solo bloque? */
+		private static function late_sound( $candidate, $original ) {
+			try {
+				token_get_all( $candidate, defined( 'TOKEN_PARSE' ) ? TOKEN_PARSE : 0 );
+			} catch ( \Throwable $e ) {
+				return false;
+			}
+			$code = function ( $source ) {
+				$list = array();
+				foreach ( (array) self::tokens( $source ) as $token ) {
+					if ( ! in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) $list[] = $token[0] . '|' . $token[1];
+				}
+				sort( $list );
+				return $list;
+			};
+			$again = self::late_analyze( $candidate );
+			return $code( $candidate ) === $code( $original ) && ! $again['names'] && '' === $again['why'] && 1 === substr_count( $candidate, self::LATE_MARK ) && 1 === substr_count( $candidate, self::LATE_END );
+		}
+
+		/** ¿Petición donde se mira? Caché externa y el escritorio (nunca AJAX) o el cron (sólo para terminar). */
+		private static function late_context() {
+			if ( ! class_exists( 'Digitalisimo_Same_Site', false ) || ! Digitalisimo_Same_Site::external() ) return false;
+			if ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) return false;
+			if ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) return true;
+			return function_exists( 'is_admin' ) && is_admin();
+		}
+
+		/**
+		 * ¿Puede actuar? El cron, o quien gestiona el sitio (en una red, la red). Se pregunta sólo cuando hay algo que hacer:
+		 * en init 0 saber el usuario antes de tiempo podría adelantarse a un plugin que lo decide después.
+		 */
+		private static function late_allowed() {
+			if ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) return true;
+			return current_user_can( is_multisite() ? 'manage_network' : 'manage_options' );
+		}
+
+		/** Firma de wp-config.php (para no repetir un intento ni una lectura mientras siga igual). */
+		private static function late_sig( $path ) {
+			if ( '' === (string) $path || ! file_exists( $path ) ) return 'none';
+			clearstatcache( true, $path );
+			return $path . '|' . (int) @filesize( $path ) . '|' . (int) @filemtime( $path ) . '|' . ( is_writable( $path ) ? 'w' : 'r' ) . '|' . ( self::file_mods_allowed() ? 'm' : '-' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+		}
+
+		private static function late_budget() {
+			return (float) apply_filters( 'digitalisimo_cache_salt_budget', self::BUDGET );
+		}
+
+		/**
+		 * Invalida lo de este sitio en el espacio de claves en uso. Sin prefijo propio (puede ser el de otros sitios), clave
+		 * por clave; con él, la de siempre (por grupo si se puede). Devuelve array( 'done', 'plan' ).
+		 */
+		private static function late_invalidate( $plan = null ) {
+			$blogs = is_multisite() ? 'all' : null;
+			if ( is_array( $plan ) && $plan ) return Digitalisimo_Same_Site::resume_invalidation( $plan, self::late_budget() );
+			if ( Digitalisimo_Same_Site::salted() ) return Digitalisimo_Same_Site::invalidate_site( $blogs, null, self::late_budget() );
+			Digitalisimo_Same_Site::flush_runtime();
+			return Digitalisimo_Same_Site::resume_invalidation( Digitalisimo_Same_Site::plan_invalidation( $blogs, array() ), self::late_budget() );
+		}
+
+		/** Guarda el registro sólo si cambió algo. */
+		private static function late_save( array $log, array $was ) {
+			if ( $log !== $was ) self::store( $log, self::LATE_LOG );
+			return $log;
+		}
+
+		/** Paso 1 (init, aún sin las constantes) y paso 3 (con el bloque ya en vigor). */
+		public static function late_start() {
+			if ( ! self::late_context() ) return;
+			$was   = self::late_last();
+			$log   = $was;
+			$state = (string) ( $log['state'] ?? '' );
+			$cron  = function_exists( 'wp_doing_cron' ) && wp_doing_cron();
+			if ( in_array( $state, array( 'moved', 'settling' ), true ) ) {
+				$names = (array) ( $log['names'] ?? array() );
+				if ( $names && ! array_filter( $names, function ( $name ) { return ! defined( $name ); } ) ) {
+					// En vigor desde el arranque: lo que escribieron peticiones que seguían con el archivo anterior.
+					if ( ! self::late_allowed() ) return;
+					$r = self::late_invalidate( $log['post_plan'] ?? null );
+					$log['post_plan'] = empty( $r['done'] ) ? (array) ( $r['plan'] ?? array() ) : array();
+					$log['state']     = empty( $r['done'] ) ? 'settling' : 'done';
+					if ( 'done' === $log['state'] ) $log['done_at'] = time();
+					self::late_save( $log, $was );
+					return;
+				}
+				if ( $cron || ! self::late_scan()['names'] ) return; // El archivo ya está bien: PHP aún usa la copia anterior.
+				$log = array(); // Las constantes volvieron a quedar tarde (se repuso el archivo de antes): otra vez.
+			}
+			if ( $cron ) return;
+			$path = self::real( self::config_path() );
+			$sig  = self::late_sig( $path );
+			// Nada nuevo mientras wp-config.php siga igual (un intento que no se pudo tampoco se repite).
+			if ( $log && in_array( (string) ( $log['state'] ?? '' ), array( 'done', 'none', 'stuck', 'manual', 'failed' ), true ) && ( $log['sig'] ?? '' ) === $sig ) return;
+			$scan = self::late_scan();
+			if ( ! $scan['names'] ) {
+				if ( ! self::late_allowed() ) return;
+				self::late_save( array( 'state' => 'none', 'sig' => $sig ) + ( 'done' === ( $log['state'] ?? '' ) ? $log : array() ), $was );
+				return;
+			}
+			if ( ! array_filter( $scan['names'], function ( $name ) { return ! defined( $name ); } ) || ! self::late_allowed() ) return;
+			$base = array( 'names' => $scan['names'], 'file' => $scan['file'], 'sig' => $sig );
+			if ( '' !== $scan['why'] ) {
+				self::late_save( array( 'state' => 'stuck', 'why' => $scan['why'], 'at' => (int) ( $log['at'] ?? time() ) ) + $base, $was );
+				return;
+			}
+			$why = '';
+			if ( ! self::file_mods_allowed() ) $why = 'DISALLOW_FILE_MODS prohíbe a los plugins modificar archivos en este sitio';
+			if ( '' === $why ) $why = self::unwritable( $scan['file'], 'wp-config.php' );
+			if ( '' === $why && '' === self::late_compose( $scan['source'], $scan, $why ) && '' === $why ) $why = 'no se pudo preparar el cambio';
+			if ( '' !== $why ) {
+				self::late_save( array( 'state' => 'manual', 'why' => $why, 'at' => time() ) + $base, $was );
+				return;
+			}
+			$same = 'waiting' === ( $log['state'] ?? '' ) && ( $log['names'] ?? array() ) === $scan['names'];
+			if ( ! $same || empty( $log['raw_done'] ) ) {
+				// Lo de este sitio en el espacio de claves sin las constantes (una vez por arreglo, por tramos).
+				$plan = $same && ! empty( $log['raw_plan'] ) ? (array) $log['raw_plan'] : null;
+				if ( null === $plan ) {
+					Digitalisimo_Same_Site::flush_runtime();
+					$plan = Digitalisimo_Same_Site::plan_invalidation( is_multisite() ? 'all' : null, array() );
+				}
+				$r   = Digitalisimo_Same_Site::resume_invalidation( $plan, self::late_budget() );
+				$log = array( 'state' => 'waiting', 'why' => '', 'raw_done' => ! empty( $r['done'] ), 'raw_plan' => empty( $r['done'] ) ? (array) ( $r['plan'] ?? array() ) : array(), 'pre_plan' => $same ? (array) ( $log['pre_plan'] ?? array() ) : array(), 'at' => time() ) + $base;
+				self::late_save( $log, $was );
+				if ( empty( $r['done'] ) ) return;
+			}
+			self::$late_go = true;
+		}
+
+		/** Paso 2 (admin_init, ya con las constantes): invalidar este espacio, mover el bloque e invalidar otra vez. */
+		public static function late_finish() {
+			if ( ! self::late_context() || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) || ! self::late_allowed() ) return;
+			if ( ! self::$late_go ) {
+				self::late_runtime();
+				return;
+			}
+			self::$late_go = false;
+			$was  = self::late_last();
+			$log  = $was;
+			$scan = self::late_scan( true );
+			if ( ! $scan['names'] || '' !== $scan['why'] || array_filter( $scan['names'], function ( $name ) { return ! defined( $name ); } ) ) return;
+			$pre = self::late_invalidate( $log['pre_plan'] ?? null );
+			if ( empty( $pre['done'] ) ) {
+				$log['pre_plan'] = (array) ( $pre['plan'] ?? array() );
+				self::late_save( $log, $was );
+				return;
+			}
+			$log['pre_plan'] = array();
+			$log = self::late_write( $scan, $log );
+			if ( 'moved' === $log['state'] ) {
+				$post = self::late_invalidate();
+				$log['post_plan'] = empty( $post['done'] ) ? (array) ( $post['plan'] ?? array() ) : array();
+			}
+			self::late_save( $log, $was );
+		}
+
+		/** Mueve las líneas al bloque con la escritura segura. */
+		private static function late_write( array $scan, array $log ) {
+			$path = $scan['file'];
+			$log  = array( 'names' => $scan['names'], 'file' => $path, 'why' => '', 'at' => time() ) + $log;
+			$why  = '';
+			if ( ! self::file_mods_allowed() ) $why = 'DISALLOW_FILE_MODS prohíbe a los plugins modificar archivos en este sitio';
+			if ( '' === $why ) $why = self::unwritable( $path, 'wp-config.php' );
+			$expected = '' === $why ? self::late_compose( $scan['source'], $scan, $why ) : '';
+			if ( '' === $expected ) return array( 'state' => 'manual', 'why' => '' !== $why ? $why : 'no se pudo preparar el cambio', 'sig' => self::late_sig( $path ) ) + $log;
+			$backup = self::backup( $path, $scan['source'], 'antes-de-mover-la-cache' );
+			if ( '' === $backup ) return array( 'state' => 'manual', 'why' => 'no se pudo guardar antes una copia de wp-config.php', 'sig' => self::late_sig( $path ) ) + $log;
+			$log['backup'] = $backup;
+			$put = self::put( $path, $scan['source'], $expected );
+			if ( 'ok' === $put && self::late_valid( $path, $expected ) ) {
+				self::$scan = null;
+				return array( 'state' => 'moved', 'sig' => self::late_sig( $path ) ) + $log;
+			}
+			if ( 'changed' === $put ) {
+				clearstatcache( true, $path );
+				$now = (string) @file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions,WordPress.PHP.NoSilencedErrors
+				// Otra carga del escritorio las movió a la vez: lo suyo vale (y el paso 3 sigue igual).
+				if ( 1 === substr_count( $now, self::LATE_MARK ) && ! self::late_analyze( $now )['names'] ) return array( 'state' => 'moved', 'sig' => self::late_sig( $path ) ) + $log;
+				return array( 'state' => 'failed', 'why' => 'wp-config.php cambió mientras se escribía (otro proceso lo editó): no se tocó y se reintenta en la carga siguiente', 'sig' => '' ) + $log;
+			}
+			$restored = self::restore( $path, $scan['source'] );
+			return array( 'state' => 'failed', 'why' => $restored ? 'el cambio de wp-config.php no pasó la comprobación y se repuso el original' : 'el cambio de wp-config.php no pasó la comprobación y no se pudo reponer el original: está en ' . $backup, 'sig' => self::late_sig( $path ) ) + $log;
+		}
+
+		/** ¿Quedó exactamente lo esperado, PHP válido y sin constantes tardías? */
+		private static function late_valid( $path, $expected ) {
+			clearstatcache( true, $path );
+			$now = (string) @file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions,WordPress.PHP.NoSilencedErrors
+			$ok  = $now === $expected && 1 === substr_count( $now, self::LATE_MARK ) && ! self::late_analyze( $now )['names'];
+			if ( $ok ) {
+				try {
+					token_get_all( $now, defined( 'TOKEN_PARSE' ) ? TOKEN_PARSE : 0 );
+				} catch ( \Throwable $e ) {
+					$ok = false;
+				}
+			}
+			return (bool) apply_filters( 'digitalisimo_cache_salt_valid', $ok, $now );
+		}
+
+		/** Constantes vigiladas que aparecieron después de cargar los plugins sin estar en las líneas tardías de wp-config.php. */
+		private static function late_runtime() {
+			if ( null === self::$early ) return;
+			$new = array_values( array_diff( self::watched(), self::$early ) );
+			if ( ! $new ) return;
+			$scan   = self::late_scan();
+			$unseen = array_values( array_diff( $new, $scan['names'] ) );
+			if ( ! $unseen ) return;
+			$was = self::late_last();
+			if ( 'stuck' === ( $was['state'] ?? '' ) && ( $was['names'] ?? array() ) === $unseen && self::LATE_RUNTIME === ( $was['why'] ?? '' ) ) return;
+			self::late_save( array( 'state' => 'stuck', 'names' => $unseen, 'why' => self::LATE_RUNTIME, 'file' => $scan['file'], 'sig' => self::late_sig( $scan['file'] ), 'at' => time() ), $was );
+		}
+
+		public static function late_last() {
+			return self::last( self::LATE_LOG );
+		}
+
+		/** Estado para el aviso: 'moved' (éxito, durante un día), 'stuck' (no se puede solo: lo que hay que hacer) o ''. */
+		public static function late_status() {
+			$log   = self::late_last();
+			$state = (string) ( $log['state'] ?? '' );
+			$names = implode( ', ', array_map( 'strval', (array) ( $log['names'] ?? array() ) ) );
+			$file  = basename( (string) ( $log['file'] ?? '' ) );
+			$file  = '' !== $file ? $file : 'wp-config.php';
+			if ( in_array( $state, array( 'moved', 'settling', 'done' ), true ) && time() - (int) ( $log['at'] ?? 0 ) < self::SHOW ) {
+				return array( 'state' => 'moved', 'names' => $names, 'message' => 'DIGITALÍSIMO movió en ' . $file . ' las constantes de la caché de objetos (' . $names . ') antes de que arranque WordPress: estaban después de require_once ABSPATH . \'wp-settings.php\', así que el sitio usaba dos espacios de la caché (uno antes de leerlas y otro después; por eso podía pedir otra vez la contraseña al entrar y WP-CLI podía fallar). Vació lo de este sitio en los dos espacios y guardó una copia del archivo anterior' . ( '' !== (string) ( $log['backup'] ?? '' ) ? ' (' . basename( (string) $log['backup'] ) . ')' : '' ) . '. No hace falta hacer nada.' );
+			}
+			if ( in_array( $state, array( 'stuck', 'manual', 'failed' ), true ) ) {
+				return array( 'state' => 'stuck', 'names' => $names, 'message' => 'Las constantes de la caché de objetos ' . $names . ' ' . ( self::LATE_RUNTIME === ( $log['why'] ?? '' ) ? self::LATE_RUNTIME : 'están en ' . $file . ' después de require_once ABSPATH . \'wp-settings.php\'' ) . ': WordPress arranca la caché sin ellas y el sitio usa dos espacios de claves (puede pedir otra vez la contraseña al entrar y WP-CLI puede fallar). DIGITALÍSIMO no pudo moverlas solo' . ( self::LATE_RUNTIME !== ( $log['why'] ?? '' ) && '' !== (string) ( $log['why'] ?? '' ) ? ' (' . (string) $log['why'] . ')' : '' ) . '. Qué hacer: pasar esas definiciones arriba de la línea «/* That\'s all, stop editing! */» de ' . $file . ' (si no está, arriba de require_once ABSPATH . \'wp-settings.php\'), fuera de cualquier condición, y después vaciar la caché de objetos de este sitio.' );
+			}
+			return array( 'state' => '', 'names' => $names, 'message' => '' );
+		}
+
 		/* ------------------------------------------------------------------ Registro */
 
 		/** Firma de los archivos para no repetir un intento fallido mientras sigan igual. */
@@ -668,8 +1211,8 @@ if ( ! class_exists( 'Digitalisimo_Cache_Salt', false ) ) {
 		}
 
 		/** Último registro, leído de la base (no de la caché: podría ser la de otro sitio). */
-		public static function last() {
-			$value = is_multisite() ? Digitalisimo_Same_Site::db_site_value( self::LOG, array() ) : Digitalisimo_Same_Site::db_value( self::LOG, array() );
+		public static function last( $name = self::LOG ) {
+			$value = is_multisite() ? Digitalisimo_Same_Site::db_site_value( $name, array() ) : Digitalisimo_Same_Site::db_value( $name, array() );
 			return is_array( $value ) ? $value : array();
 		}
 
@@ -678,18 +1221,18 @@ if ( ! class_exists( 'Digitalisimo_Cache_Salt', false ) ) {
 		 * sitio mezclaría los dos). No toca la caché: el registro sólo se lee de la base, y borrar `notoptions` en una caché
 		 * compartida haría que esta petición la volviera a llenar con lo de este sitio, a la vista de los vecinos.
 		 */
-		private static function store( array $out ) {
+		private static function store( array $out, $name = self::LOG ) {
 			global $wpdb;
 			$value = serialize( $out ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- formato de la tabla de opciones.
 			if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'query' ) ) return;
 			if ( is_multisite() && ! empty( $wpdb->sitemeta ) ) {
 				$network = function_exists( 'get_current_network_id' ) ? (int) get_current_network_id() : 1;
-				$id      = $wpdb->get_var( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->sitemeta} WHERE meta_key = %s AND site_id = %d LIMIT 1", self::LOG, $network ) );
+				$id      = $wpdb->get_var( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->sitemeta} WHERE meta_key = %s AND site_id = %d LIMIT 1", $name, $network ) );
 				if ( null !== $id ) $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->sitemeta} SET meta_value = %s WHERE meta_id = %d", $value, (int) $id ) );
-				else $wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->sitemeta} (site_id, meta_key, meta_value) VALUES (%d, %s, %s)", $network, self::LOG, $value ) );
+				else $wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->sitemeta} (site_id, meta_key, meta_value) VALUES (%d, %s, %s)", $network, $name, $value ) );
 				return;
 			}
-			$wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no') ON DUPLICATE KEY UPDATE option_value = VALUES(option_value)", self::LOG, $value ) );
+			$wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no') ON DUPLICATE KEY UPDATE option_value = VALUES(option_value)", $name, $value ) );
 		}
 	}
 }

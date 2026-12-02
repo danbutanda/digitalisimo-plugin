@@ -125,9 +125,64 @@ final class Hide_Login {
 			exit;
 		}
 
+		if ( self::front_controller() ) {
+			// Como el wp-login.php original, el formulario corre cuando wp-config.php ya terminó: en wp_loaded todavía
+			// faltan las constantes que wp-config.php define después de wp-settings.php (las de la caché de objetos en el
+			// .lat, 2026-12-02), y la sesión nueva se guardaba en otro espacio de la caché que el que lee /wp-admin/.
+			// wp() empieza por do_parse_request: antes de consultar nada y de enviar cabeceras.
+			self::forget_login_user();
+			add_filter( 'do_parse_request', array( __CLASS__, 'parse_request' ), -9999, 1 );
+			return;
+		}
+		self::render();
+	}
+
+	/** El formulario, en lugar de resolver la petición (wp(), con wp-config.php completo). */
+	public static function parse_request( $parse ) {
+		if ( 'wp-login.php' !== ( $GLOBALS['pagenow'] ?? '' ) || '' === self::slug() ) return $parse;
+		self::render();
+		return $parse;
+	}
+
+	/** Ejecuta wp-login.php con las variables globales que sus funciones esperan. */
+	private static function render() {
 		global $error, $interim_login, $action, $user_login;
 		require_once ABSPATH . 'wp-login.php';
 		exit;
+	}
+
+	/** ¿Entró la petición por index.php (wp-blog-header.php llama a wp() al terminar wp-config.php)? */
+	private static function front_controller() {
+		foreach ( get_included_files() as $file ) {
+			if ( 'wp-blog-header.php' === basename( $file ) ) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Con constantes de la caché definidas tarde (Digitalisimo_Cache_Salt::split()), lo que corre dentro de wp-settings.php
+	 * (init: el usuario de la petición) lee otro espacio de la caché que el formulario, que corre después. Antes de entrar,
+	 * pedir una contraseña o cambiarla, la cuenta se olvida en este espacio para que la petición siguiente la lea de la
+	 * base, con la sesión nueva; en el otro la olvida WordPress al guardarla. Sólo la cuenta pedida, nunca la caché entera.
+	 */
+	private static function forget_login_user() {
+		if ( 'POST' !== strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) ) return;
+		$login = $_POST['log'] ?? ( $_POST['user_login'] ?? '' ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- sólo decide qué cuenta se olvida en la caché.
+		if ( ! is_string( $login ) || '' === trim( $login ) ) return;
+		if ( ! class_exists( '\\Digitalisimo_Cache_Salt', false ) || ! method_exists( '\\Digitalisimo_Cache_Salt', 'split' ) || ! \Digitalisimo_Cache_Salt::split() ) return;
+		global $wpdb;
+		$login = trim( wp_unslash( $login ) );
+		$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->users} WHERE user_login = %s OR user_email = %s LIMIT 5", sanitize_user( $login ), $login ) );
+		$ids   = array_values( array_filter( array_map( 'intval', (array) $ids ) ) );
+		if ( ! $ids ) return;
+		if ( class_exists( '\\Digitalisimo_Same_Site', false ) ) {
+			\Digitalisimo_Same_Site::forget_users( $ids );
+			return;
+		}
+		foreach ( $ids as $id ) {
+			wp_cache_delete( $id, 'users' );
+			wp_cache_delete( $id, 'user_meta' );
+		}
 	}
 
 	/** Responde con la página 404 del tema, como cualquier URL inexistente. */
