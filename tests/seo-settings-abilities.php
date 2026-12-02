@@ -122,7 +122,7 @@ check( false === $A::can_manage(), 'Un token de un usuario sin manage_options no
 $GLOBALS['caps'] = null;
 check( true === $A::can_manage(), 'Con manage_options sí.' );
 $tools = Digitalisimo_Integrations_SEO_Abilities::server_tools( array() );
-check( 14 === count( $tools ) && in_array( 'digitalisimo-seo/update-settings', $tools, true ) && in_array( 'digitalisimo-seo/get-settings', $tools, true ) && in_array( 'digitalisimo-seo/revert-settings', $tools, true ), 'En el servidor MCP del sitio: ' . json_encode( $tools ) );
+check( 17 === count( $tools ) && in_array( 'digitalisimo-seo/update-settings', $tools, true ) && in_array( 'digitalisimo-seo/get-settings', $tools, true ) && in_array( 'digitalisimo-seo/revert-settings', $tools, true ), 'En el servidor MCP del sitio: ' . json_encode( $tools ) );
 // La bitácora del MCP (Elements) anota toda ability que no se declara de sólo lectura.
 check( \Digitalisimo\Elements\Mcp\Write_Log::may_write( array( 'meta' => array( 'annotations' => $defs['update-settings'][5] ) ) ) && \Digitalisimo\Elements\Mcp\Write_Log::may_write( array( 'meta' => array( 'annotations' => $defs['revert-settings'][5] ) ) ) && ! \Digitalisimo\Elements\Mcp\Write_Log::may_write( array( 'meta' => array( 'annotations' => $defs['get-settings'][5] ) ) ), 'Las de escritura van a la bitácora del MCP; la de lectura no.' );
 
