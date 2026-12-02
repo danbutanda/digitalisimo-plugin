@@ -605,6 +605,240 @@ class Digitalisimo_Integrations_Redirections {
 	}
 
 	/* ------------------------------------------------------------------ */
+	/* Para las abilities (MCP): listar, validar, cambiar y restaurar.      */
+	/* ------------------------------------------------------------------ */
+
+	/** Columnas que cambian update-redirection y su deshacer (las visitas y la última visita siguen su curso). */
+	const EDITABLE = array( 'sources', 'url_to', 'header_code', 'status', 'category', 'starts', 'ends' );
+
+	/** Fila tal cual está en la tabla (sources en JSON), para guardarla y restaurarla exacta; null si no existe. */
+	public static function raw( $id ) {
+		global $wpdb;
+		if ( (int) $id < 1 ) return null;
+		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . self::table() . ' WHERE id = %d', (int) $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		return is_array( $row ) ? $row : null;
+	}
+
+	/**
+	 * Una página de reglas para get-redirections, de la más nueva a la más antigua (por id: el orden no cambia al editar
+	 * una, así recorrer las páginas no salta ni repite reglas). Sólo lee.
+	 *
+	 * @param array $args id, search (en el origen y en el destino), status, code, page y per_page (1–100).
+	 * @return array{total:int,rows:array}
+	 */
+	public static function list_rules( array $args ) {
+		global $wpdb;
+		$where = array( "status IN ('active','inactive')" );
+		$vals  = array();
+		if ( ! empty( $args['id'] ) ) { $where[] = 'id = %d'; $vals[] = (int) $args['id']; }
+		if ( in_array( $args['status'] ?? '', array( 'active', 'inactive' ), true ) ) { $where[] = 'status = %s'; $vals[] = (string) $args['status']; }
+		if ( ! empty( $args['code'] ) ) { $where[] = 'header_code = %d'; $vals[] = (int) $args['code']; }
+		$search = (string) ( $args['search'] ?? '' );
+		if ( '' !== $search ) {
+			// El origen se guarda sin barras en los extremos y dentro de un JSON: se busca igual que está escrito ahí.
+			$in_sources = trim( (string) wp_json_encode( '' !== trim( $search, '/' ) ? trim( $search, '/' ) : $search, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ), '"' );
+			$where[] = '( sources LIKE %s OR url_to LIKE %s )';
+			$vals[]  = '%' . $wpdb->esc_like( $in_sources ) . '%';
+			$vals[]  = '%' . $wpdb->esc_like( $search ) . '%';
+		}
+		$per   = min( 100, max( 1, (int) ( $args['per_page'] ?? 50 ) ) );
+		$page  = max( 1, (int) ( $args['page'] ?? 1 ) );
+		$sql   = ' FROM ' . self::table() . ' WHERE ' . implode( ' AND ', $where );
+		$count = 'SELECT COUNT(*)' . $sql;
+		// Un solo prepare con todos los valores: un «%» de la búsqueda nunca se lee como marcador.
+		$total = (int) $wpdb->get_var( $vals ? $wpdb->prepare( $count, $vals ) : $count ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$rows  = $total ? (array) $wpdb->get_results( $wpdb->prepare( 'SELECT *' . $sql . ' ORDER BY id DESC LIMIT %d OFFSET %d', array_merge( $vals, array( $per, ( $page - 1 ) * $per ) ) ), ARRAY_A ) : array(); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		return array( 'total' => $total, 'rows' => $rows );
+	}
+
+	/** Un origen como lo escribe una persona: la regex tal cual, las rutas con «/» delante. */
+	public static function label( array $source ) {
+		$pattern = (string) ( $source['pattern'] ?? '' );
+		return 'regex' === ( $source['comparison'] ?? '' ) ? $pattern : '/' . ltrim( $pattern, '/' );
+	}
+
+	/**
+	 * Una regla como la devuelven las abilities, con los nombres de la entrada de create-redirection y las fechas en UTC
+	 * (ISO 8601). Lo opcional (otros orígenes, sin distinguir mayúsculas, categoría y programación) sólo si existe.
+	 */
+	public static function view( array $row ) {
+		$sources = is_array( $row['sources'] ?? null ) ? $row['sources'] : (array) json_decode( (string) ( $row['sources'] ?? '' ), true );
+		$sources = array_values( array_filter( $sources, 'is_array' ) );
+		$date    = function( $value ) { $value = (string) $value; return '' === $value || 0 === strpos( $value, '0000' ) ? null : str_replace( ' ', 'T', $value ) . 'Z'; };
+		$out     = array(
+			'id'            => (int) ( $row['id'] ?? 0 ),
+			'source'        => $sources ? self::label( $sources[0] ) : '',
+			'comparison'    => (string) ( $sources[0]['comparison'] ?? 'exact' ),
+			'target'        => (string) ( $row['url_to'] ?? '' ),
+			'code'          => (int) ( $row['header_code'] ?? 301 ),
+			'status'        => (string) ( $row['status'] ?? '' ),
+			'hits'          => (int) ( $row['hits'] ?? 0 ),
+			'last_accessed' => $date( $row['last_accessed'] ?? '' ),
+			'created'       => $date( $row['created'] ?? '' ),
+			'updated'       => $date( $row['updated'] ?? '' ),
+			'origin'        => (string) ( $row['origin'] ?? '' ),
+		);
+		if ( 'case' === ( $sources[0]['ignore'] ?? '' ) ) $out['ignore_case'] = true;
+		if ( count( $sources ) > 1 ) $out['sources'] = array_map( function( $s ) { return array( 'source' => self::label( $s ), 'comparison' => (string) ( $s['comparison'] ?? 'exact' ) ) + ( 'case' === ( $s['ignore'] ?? '' ) ? array( 'ignore_case' => true ) : array() ); }, $sources );
+		if ( '' !== (string) ( $row['category'] ?? '' ) ) $out['category'] = (string) $row['category'];
+		if ( $date( $row['starts'] ?? '' ) ) $out['starts'] = $date( $row['starts'] );
+		if ( $date( $row['ends'] ?? '' ) ) $out['ends'] = $date( $row['ends'] );
+		return $out;
+	}
+
+	/** Orígenes de todas las reglas activas o inactivas: id => lista de orígenes. */
+	private static function all_sources() {
+		global $wpdb;
+		$out = array();
+		foreach ( (array) $wpdb->get_results( 'SELECT id, sources FROM ' . self::table() . " WHERE status IN ('active','inactive') ORDER BY id ASC", ARRAY_A ) as $row ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+			$out[ (int) $row['id'] ] = array_values( array_filter( (array) json_decode( (string) $row['sources'], true ), 'is_array' ) );
+		}
+		return $out;
+	}
+
+	/** IDs de las reglas (activas o inactivas), salvo $exclude, que ya tienen este origen (misma firma que signature()). */
+	public static function rules_with_source( array $source, $exclude = 0 ) {
+		if ( ! isset( $source['pattern'], $source['comparison'] ) ) return array();
+		$sig = self::signature( $source );
+		$ids = array();
+		foreach ( self::all_sources() as $id => $sources ) {
+			if ( $id === (int) $exclude ) continue;
+			foreach ( $sources as $other ) if ( isset( $other['pattern'], $other['comparison'] ) && self::signature( $other ) === $sig ) { $ids[] = $id; break; }
+		}
+		return $ids;
+	}
+
+	/**
+	 * Reglas que tienen este origen, escrito como lo devuelve get-redirections (con o sin «/» y con o sin el dominio):
+	 * id => posición del origen en la regla. Las regex se comparan tal cual; las rutas exactas, sin distinguir mayúsculas.
+	 */
+	public static function rules_by_source( $text ) {
+		$text = trim( (string) $text );
+		if ( '' === $text ) return array();
+		list( $path, $query ) = self::relative( $text, (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) );
+		$norm = '' !== $query ? $path . '?' . $query : $path;
+		$out  = array();
+		foreach ( self::all_sources() as $id => $sources ) {
+			foreach ( $sources as $i => $source ) {
+				$pattern = (string) ( $source['pattern'] ?? '' );
+				$cmp     = (string) ( $source['comparison'] ?? 'exact' );
+				$hit     = 'regex' === $cmp ? $pattern === $text : ( '' !== $norm && ( trim( $pattern, '/' ) === $norm || ( 'exact' === $cmp && strtolower( trim( $pattern, '/' ) ) === strtolower( $norm ) ) ) );
+				if ( $hit ) { $out[ $id ] = $i; break; }
+			}
+		}
+		return $out;
+	}
+
+	/** Reglas activas para el índice, sin la que se está cambiando. */
+	private static function active_rows( $exclude = 0 ) {
+		global $wpdb;
+		$rows = (array) $wpdb->get_results( 'SELECT id, sources, url_to, header_code, origin, starts, ends FROM ' . self::table() . " WHERE status = 'active' ORDER BY updated DESC, id DESC", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		return array_values( array_filter( $rows, function( $row ) use ( $exclude ) { return (int) $row['id'] !== (int) $exclude; } ) );
+	}
+
+	/**
+	 * Lo que valida una regla que llega por una ability (create-redirection y update-redirection), además de save():
+	 * código admitido; 410/451 sin destino y los demás con uno; ningún dominio puesto por una captura; ningún origen que
+	 * ya tenga otra regla; y, si queda activa y redirige, ni bucles ni cadenas: su destino no puede cumplir su propio
+	 * origen ni volver a redirigirse (A→B con B→C se rechaza y sugiere C). Las reglas que llegan a su origen (X→A con
+	 * A→B) no se rechazan, porque el sitio las sirve en un salto: se avisa para apuntarlas al destino final.
+	 *
+	 * @param array  $sources      Orígenes ya limpios (sanitize_source).
+	 * @param string $to           Destino ya limpio (sanitize_target).
+	 * @param int    $exclude      La regla que se está cambiando (0 al crear).
+	 * @param bool   $check_origin Si se comprueba que ninguna otra regla tenga esos orígenes.
+	 * @param bool   $check_chain  Si se comprueban bucles y cadenas.
+	 * @return array|WP_Error Los avisos, o el motivo del rechazo.
+	 */
+	public static function check_rule( array $sources, $to, $code, $status = 'active', $exclude = 0, $check_origin = true, $check_chain = true ) {
+		$code = (int) $code;
+		$to   = (string) $to;
+		if ( ! in_array( $code, self::CODES, true ) ) return new WP_Error( 'digitalisimo_seo_redirect_code', 'Código no admitido: usa 301, 302, 307, 410 o 451.', array( 'status' => 400 ) );
+		$gone = in_array( $code, array( 410, 451 ), true );
+		if ( $gone && '' !== $to ) return new WP_Error( 'digitalisimo_seo_redirect_target', 'Con 410 o 451 la regla no lleva destino: envía target vacío o no lo envíes.', array( 'status' => 400 ) );
+		if ( ! $gone && '' === $to ) return new WP_Error( 'digitalisimo_seo_redirect_target', 'Falta el destino: una ruta del sitio (/pagina/) o una URL http(s).', array( 'status' => 400 ) );
+		if ( self::template_risky( $to ) ) return new WP_Error( 'digitalisimo_seo_redirect_domain', 'El destino deja que una captura ($1…) ponga el dominio. Escribe el dominio completo, por ejemplo https://$1.tusitio.com/ o https://tusitio.com/$1.', array( 'status' => 400 ) );
+		if ( $check_origin ) {
+			foreach ( $sources as $source ) {
+				$taken = self::rules_with_source( $source, $exclude );
+				if ( $taken ) return new WP_Error( 'digitalisimo_seo_redirect_exists', 'El origen ' . self::label( $source ) . ' ya lo tiene la regla #' . implode( ', #', $taken ) . '. Cambia esa regla o bórrala antes.', array( 'status' => 409, 'ids' => $taken, 'id' => (int) $taken[0] ) );
+			}
+		}
+		if ( $gone || 'active' !== $status || ! $check_chain ) return array();
+		$home_path = (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH );
+		$host      = (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST );
+		$path      = self::own_path( $to, $host, $home_path );
+		if ( null === $path ) return array(); // Otro dominio o un destino con capturas: no se puede seguir.
+		$mine = function( $uri ) use ( $sources ) { foreach ( $sources as $source ) if ( self::compare( $source, (string) $uri ) ) return true; return false; };
+		if ( '' !== $path && $mine( $path ) ) return new WP_Error( 'digitalisimo_seo_redirect_loop', 'El destino cumple el propio origen de la regla: se redirigiría a sí misma (bucle).', array( 'status' => 400 ) );
+		$index = self::build_index( self::active_rows( $exclude ) );
+		$alive = function( $p ) { return function_exists( 'url_to_postid' ) && (bool) url_to_postid( home_url( '/' . $p . '/' ) ); };
+		if ( '' !== $path ) {
+			list( , $query ) = self::relative( $to, $home_path );
+			$next = self::find( $index, $path, $query );
+			// Una regla de cambio de enlace sólo vale mientras la dirección vieja no exista (como en el front).
+			if ( $next && 'slug' === ( $next['rule']['o'] ?? '' ) && $alive( $path ) ) $next = null;
+			if ( $next ) {
+				$rule = $next['rule'];
+				if ( ! in_array( (int) $rule['c'], array( 301, 302, 307 ), true ) ) return new WP_Error( 'digitalisimo_seo_redirect_chain', 'El destino /' . $path . ' responde ' . (int) $rule['c'] . ' por la regla #' . (int) $rule['i'] . ': elige otro destino.', array( 'status' => 409, 'id' => (int) $rule['i'] ) );
+				$then = self::destination( $next );
+				if ( '' !== $then ) {
+					$back = self::own_path( $then, $host, $home_path );
+					if ( null !== $back && '' !== $back && $mine( $back ) ) return new WP_Error( 'digitalisimo_seo_redirect_loop', 'El destino /' . $path . ' vuelve a este origen por la regla #' . (int) $rule['i'] . ' (bucle).', array( 'status' => 409, 'id' => (int) $rule['i'] ) );
+					$final = self::follow( $index, $then, $path, $host, $home_path, $alive );
+					$final = '' !== $final ? $final : $then;
+					return new WP_Error( 'digitalisimo_seo_redirect_chain', 'El destino /' . $path . ' ya redirige a ' . $final . ' (regla #' . (int) $rule['i'] . '): usa ' . $final . ' como destino para que sea un solo salto.', array( 'status' => 409, 'id' => (int) $rule['i'], 'suggested_target' => $final ) );
+				}
+			}
+		}
+		$in = array();
+		foreach ( $index['rules'] as $rule ) {
+			if ( ! in_array( (int) $rule['c'], array( 301, 302, 307 ), true ) ) continue;
+			$p = self::own_path( $rule['u'], $host, $home_path );
+			if ( null !== $p && '' !== $p && $mine( $p ) ) $in[] = (int) $rule['i'];
+		}
+		return $in ? array( array( 'code' => 'chain_in', 'ids' => $in, 'message' => 'La regla #' . implode( ', #', $in ) . ' lleva al origen de ésta: el sitio la sirve en un solo salto, pero conviene cambiar su destino a ' . $to . '.' ) ) : array();
+	}
+
+	/** Cambia columnas de una regla (update-redirection) y rehace el índice. */
+	public static function change( $id, array $fields ) {
+		global $wpdb;
+		$fields = array_intersect_key( $fields, array_flip( array_merge( self::EDITABLE, array( 'updated' ) ) ) );
+		$fields['updated'] = $fields['updated'] ?? current_time( 'mysql', true );
+		$done = false !== $wpdb->update( self::table(), $fields, array( 'id' => (int) $id ) );
+		self::refresh_index();
+		self::review( array(), array( (int) $id ) ); // Revisada: ya no se lista como «por revisar».
+		return $done;
+	}
+
+	/** Borra una regla (delete-redirection) y rehace el índice. */
+	public static function remove( $id ) {
+		global $wpdb;
+		$done = (bool) $wpdb->delete( self::table(), array( 'id' => (int) $id ) );
+		self::refresh_index();
+		self::review( array(), array( (int) $id ) );
+		return $done;
+	}
+
+	/**
+	 * Deja una regla exactamente como estaba (revert-redirection): con $insert la vuelve a poner entera, con su id, sus
+	 * visitas y sus fechas; si no, restaura sus columnas editables y su fecha de cambio (las visitas de después se quedan).
+	 */
+	public static function put_back( array $row, $insert ) {
+		global $wpdb;
+		if ( $insert ) $done = (bool) $wpdb->insert( self::table(), $row );
+		else $done = false !== $wpdb->update( self::table(), array_intersect_key( $row, array_flip( array_merge( self::EDITABLE, array( 'updated' ) ) ) ), array( 'id' => (int) $row['id'] ) );
+		self::refresh_index();
+		return $done;
+	}
+
+	/** Origen o destino para un registro: sin usuario:contraseña de la URL ni el valor de los parámetros que parecen secretos. */
+	public static function redact( $value ) {
+		$value = (string) preg_replace( '#^(https?://)[^/?\#@]*@#i', '$1***@', (string) $value );
+		return (string) preg_replace( '/([?&;])([^=&#;]*(?:token|key|secret|pass|pwd|auth|sig|session|nonce|code|hash)[^=&#;]*)=([^&#;]*)/i', '$1$2=***', $value );
+	}
+
+	/* ------------------------------------------------------------------ */
 	/* Vigilante de enlaces permanentes.                                   */
 	/* ------------------------------------------------------------------ */
 

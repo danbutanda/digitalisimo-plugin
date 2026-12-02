@@ -33,11 +33,23 @@ class Digitalisimo_Integrations_SEO_Abilities {
 	}
 
 	public static function register_category() {
-		wp_register_ability_category( self::CATEGORY, array( 'label' => 'DIGITALÍSIMO SEO', 'description' => 'Lectura de los datos SEO del sitio: metadatos, análisis, schema, enlaces, redirecciones, 404 y estado de los archivos públicos.' ) );
+		wp_register_ability_category( self::CATEGORY, array( 'label' => 'DIGITALÍSIMO SEO', 'description' => 'Datos SEO del sitio: metadatos, análisis, schema, enlaces, redirecciones (leer, crear, cambiar, borrar y deshacer), 404, ajustes globales y estado de los archivos públicos.' ) );
 	}
 
 	private static function post_input() { return array( 'type' => 'object', 'required' => array( 'post_id' ), 'properties' => array( 'post_id' => array( 'type' => 'integer', 'description' => 'ID del contenido.' ) ), 'additionalProperties' => false ); }
 	private static function search_input() { return array( 'type' => 'object', 'default' => array(), 'properties' => array( 'search' => array( 'type' => 'string', 'description' => 'Texto a buscar (opcional).' ), 'limit' => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => 200, 'description' => 'Máximo de filas (100 por defecto).' ) ), 'additionalProperties' => false ); }
+
+	private static function redirections_input() {
+		return array( 'type' => 'object', 'default' => array(), 'properties' => array(
+			'page'     => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Página (1 por defecto).' ),
+			'per_page' => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'description' => 'Reglas por página (50 por defecto, 100 como máximo).' ),
+			'id'       => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Sólo la regla con este id.' ),
+			'search'   => array( 'type' => 'string', 'description' => 'Texto a buscar en el origen y en el destino.' ),
+			'status'   => array( 'type' => 'string', 'enum' => array( 'active', 'inactive' ), 'description' => 'Sólo las activas o sólo las inactivas.' ),
+			'code'     => array( 'type' => 'integer', 'enum' => array( 301, 302, 307, 410, 451 ), 'description' => 'Sólo las de este código.' ),
+			'limit'    => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => 200, 'description' => 'Igual que per_page (se conserva por compatibilidad; también con tope de 100).' ),
+		), 'additionalProperties' => false );
+	}
 
 	/** Nombre => array( etiqueta, descripción, entrada, ejecutor, permiso ). Pura: la prueba la recorre sin registrar. */
 	public static function definitions() {
@@ -49,7 +61,7 @@ class Digitalisimo_Integrations_SEO_Abilities {
 			'get-post-schema'  => array( 'Schema de un contenido', 'El @graph JSON-LD propio que publica el contenido.', self::post_input(), array( __CLASS__, 'get_post_schema' ), $post ),
 			'get-post-links'   => array( 'Enlaces de un contenido', 'Recuentos de enlaces internos, externos y entrantes, y las páginas internas a las que enlaza.', self::post_input(), array( __CLASS__, 'get_post_links' ), $post ),
 			'get-link-report'  => array( 'Informe de enlaces internos', 'Páginas huérfanas (sin enlaces entrantes) y contenidos secundarios que no enlazan a su pilar.', array( 'type' => 'object', 'default' => array(), 'properties' => array(), 'additionalProperties' => false ), array( __CLASS__, 'get_link_report' ), $site ),
-			'get-redirections' => array( 'Redirecciones', 'Reglas de redirección del sitio con su origen, destino, código, estado y visitas.', self::search_input(), array( __CLASS__, 'get_redirections' ), $site ),
+			'get-redirections' => array( 'Redirecciones', 'Reglas de redirección del sitio por páginas, de la más nueva a la más antigua: id, origen, comparación, destino, código, estado (active o inactive), visitas y fechas en UTC, sin recortar nada. Responde total y pages: pide page 2, 3… para ver el resto. Filtros opcionales: id, search (busca en el origen y en el destino), status y code. Para cambiar una regla, update-redirection con su id.', self::redirections_input(), array( __CLASS__, 'get_redirections' ), $site ),
 			'get-404-log'      => array( 'Registro de 404', 'URLs que respondieron 404 con sus visitas y la última procedencia, de la más visitada a la menos.', self::search_input(), array( __CLASS__, 'get_404_log' ), $site ),
 			'get-site-status'  => array( 'Estado SEO del sitio', 'Sitemaps, robots.txt, llms.txt, buscadores verificados (sin sus códigos), redirecciones activas, registro de 404, estado del importador de Rank Math y avisos de marca (imágenes y logo rotos, en otro dominio o de demo; datos del negocio y plantillas de título por revisar).', array( 'type' => 'object', 'default' => array(), 'properties' => array(), 'additionalProperties' => false ), array( __CLASS__, 'get_site_status' ), $site ),
 		);
@@ -146,14 +158,25 @@ class Digitalisimo_Integrations_SEO_Abilities {
 
 	private static function limit( $input ) { return min( 200, max( 1, absint( $input['limit'] ?? 100 ) ) ); }
 
+	/**
+	 * Por páginas (como mucho 100 reglas) en lugar de una lista larga que el cliente recorta: total y pages dicen cuántas
+	 * páginas pedir. Cada regla completa, sin recortar su origen ni su destino.
+	 */
 	public static function get_redirections( $input = array() ) {
-		global $wpdb;
-		if ( (int) get_option( Digitalisimo_Integrations_Redirections::DB_OPTION ) < 1 ) return array( 'redirections' => array() );
-		$search = sanitize_text_field( (string) ( $input['search'] ?? '' ) );
-		$where  = "status IN ('active','inactive')" . ( '' !== $search ? $wpdb->prepare( ' AND ( sources LIKE %s OR url_to LIKE %s )', '%' . $wpdb->esc_like( $search ) . '%', '%' . $wpdb->esc_like( $search ) . '%' ) : '' );
-		$rows   = $wpdb->get_results( $wpdb->prepare( 'SELECT id, sources, url_to, header_code, status, hits, last_accessed FROM ' . Digitalisimo_Integrations_Redirections::table() . " WHERE $where ORDER BY updated DESC LIMIT %d", self::limit( $input ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		foreach ( (array) $rows as &$row ) { $row['sources'] = json_decode( (string) $row['sources'], true ) ?: array(); $row['id'] = (int) $row['id']; $row['header_code'] = (int) $row['header_code']; $row['hits'] = (int) $row['hits']; }
-		return array( 'redirections' => (array) $rows );
+		$input = is_array( $input ) ? $input : array();
+		if ( ! self::can_manage() ) return new WP_Error( 'digitalisimo_seo_forbidden', 'Hace falta poder administrar el sitio (manage_options) para las redirecciones.', array( 'status' => 403 ) );
+		$per  = min( 100, max( 1, absint( $input['per_page'] ?? ( $input['limit'] ?? 50 ) ) ) );
+		$page = max( 1, absint( $input['page'] ?? 1 ) );
+		if ( (int) get_option( Digitalisimo_Integrations_Redirections::DB_OPTION ) < 1 ) return array( 'total' => 0, 'pages' => 0, 'page' => $page, 'per_page' => $per, 'redirections' => array() );
+		$found = Digitalisimo_Integrations_Redirections::list_rules( array(
+			'id'       => absint( $input['id'] ?? 0 ),
+			'search'   => sanitize_text_field( (string) ( $input['search'] ?? '' ) ),
+			'status'   => (string) ( $input['status'] ?? '' ),
+			'code'     => absint( $input['code'] ?? 0 ),
+			'page'     => $page,
+			'per_page' => $per,
+		) );
+		return array( 'total' => $found['total'], 'pages' => (int) ceil( $found['total'] / $per ), 'page' => $page, 'per_page' => $per, 'redirections' => array_map( array( 'Digitalisimo_Integrations_Redirections', 'view' ), $found['rows'] ) );
 	}
 
 	public static function get_404_log( $input = array() ) {
