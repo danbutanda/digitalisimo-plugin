@@ -34,8 +34,8 @@ final class Campaigns {
 	const SHORTCODE = 'digitalisimo_info_cupon';
 	/** Estados en los que un pedido no ocupa un uso (los mismos de WooCommerce para los usos de cupones). */
 	const INVALID = array( 'cancelled', 'failed', 'trash' );
-	/** Horas que un pedido pendiente o en espera aparta su uso (opción `digitalisimo_store_campaigns_hold_hours`). */
-	const HOLD_HOURS = 48;
+	/** Horas que un pedido pendiente o en espera aparta su uso (opción `digitalisimo_store_campaigns_hold_hours`, 72 de fábrica). */
+	const HOLD_HOURS = 72;
 	const HOLD_OPTION = 'digitalisimo_store_campaigns_hold_hours';
 	/** Vencimiento de pago del pedido (marca de tiempo) si la pasarela o un plugin lo deja: manda sobre las horas. */
 	const PAYMENT_EXPIRES = '_digitalisimo_payment_expires';
@@ -429,8 +429,8 @@ final class Campaigns {
 
 	/**
 	 * Revisión crítica M1: los pedidos pendientes o en espera que llevan más de las horas configuradas sin pagarse (48 de
-	 * fábrica) sueltan sus usos, para que una ficha que nadie pagó no aparte la campaña. Si el pedido trae su vencimiento
-	 * de pago (`_digitalisimo_payment_expires`, o el filtro `digitalisimo_store_campaign_hold_expires`), manda ése. Si
+	 * fábrica) sueltan sus usos, para que una ficha que nadie pagó no aparte la campaña. Si se sabe hasta cuándo vale su
+	 * pago (payment_expires(): la ficha de Mercado Pago, la meta propia o el filtro `digitalisimo_store_campaign_hold_expires`), espera a que venza. Si
 	 * después se paga, vuelve a tomar su uso (y, si ya no cabía, queda anotado: M3).
 	 *
 	 * @return int Pedidos que soltaron su uso.
@@ -452,7 +452,7 @@ final class Campaigns {
 			if ( ! $claimed || ! $created || $created > $cutoff ) {
 				continue;
 			}
-			$expires = (int) apply_filters( 'digitalisimo_store_campaign_hold_expires', (int) $order->get_meta( self::PAYMENT_EXPIRES ), $order );
+			$expires = (int) apply_filters( 'digitalisimo_store_campaign_hold_expires', self::payment_expires( $order, $created ), $order );
 			if ( $expires > $now ) {
 				continue;
 			}
@@ -463,6 +463,25 @@ final class Campaigns {
 			$count++;
 		}
 		return $count;
+	}
+
+	/**
+	 * Hasta cuándo vale el pago pendiente del pedido (marca de tiempo; 0 si no se sabe): la meta propia
+	 * `_digitalisimo_payment_expires` si alguien la deja, o la ficha de efectivo de Mercado Pago (OXXO y demás), que vale los
+	 * días de su ajuste «date_expiration» (3 de fábrica) más uno de margen para que su aviso de pago alcance a llegar. El
+	 * plugin de Mercado Pago no guarda el vencimiento en el pedido: lo calcula con ese ajuste al emitir la ficha.
+	 */
+	public static function payment_expires( $order, $created ) {
+		$own = (int) $order->get_meta( self::PAYMENT_EXPIRES );
+		if ( $own > 0 ) {
+			return $own;
+		}
+		if ( method_exists( $order, 'get_payment_method' ) && 'woo-mercado-pago-ticket' === $order->get_payment_method() ) {
+			$settings = get_option( 'woocommerce_woo-mercado-pago-ticket_settings', array() );
+			$days     = is_array( $settings ) && isset( $settings['date_expiration'] ) && (int) $settings['date_expiration'] > 0 ? (int) $settings['date_expiration'] : 3;
+			return (int) $created + ( $days + 1 ) * DAY_IN_SECONDS;
+		}
+		return 0;
 	}
 
 	/** Sin HPOS: un pedido a la papelera de WordPress devuelve sus usos. */
