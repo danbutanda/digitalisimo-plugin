@@ -75,6 +75,13 @@ $bad = array(
 );
 foreach ( $bad as $case ) store_check( is_wp_error( Offers::save( $case[0] ) ), 'No se guarda una oferta con ' . $case[1] . '.' );
 store_check( array() === Offers::all( true ), 'Nada de eso quedó guardado.' );
+// Hallazgo del Playground: un grupo de complementos OPCIONALES para toda la tienda no impide ofrecer un producto (el renglón
+// de la oferta va sin complementos); sólo uno con complementos OBLIGATORIOS no sirve como oferta de un clic.
+eval( 'namespace Digitalisimo\\Store\\Addons; final class Groups { public static $by = array(); public static function for_product( $id ) { return self::$by[ (int) $id ] ?? array(); } }' );
+\Digitalisimo\Store\Addons\Groups::$by = array( 11 => array( array( 'type' => 'checkbox', 'required' => 0 ), array( 'type' => 'heading', 'required' => 0 ) ), 14 => array( array( 'type' => 'custom_text', 'required' => 1 ) ) );
+store_check( ! is_wp_error( Offers::sanitize( array( 'name' => 'X', 'type' => 'cart', 'product_id' => 11 ) ) ), 'Un producto con complementos opcionales sí sirve como oferta.' );
+store_check( is_wp_error( Offers::sanitize( array( 'name' => 'X', 'type' => 'cart', 'product_id' => 14 ) ) ), 'Uno con complementos obligatorios, no.' );
+\Digitalisimo\Store\Addons\Groups::$by = array();
 $dry = Offers::save( array( 'name' => 'Pilas', 'type' => 'cart', 'product_id' => 11 ), null, true );
 store_check( is_array( $dry ) && array() === Offers::all( true ), 'Simular no guarda.' );
 $cart_offer = Offers::save( array( 'name' => 'Pilas con 20 %', 'type' => 'cart', 'product_id' => 11, 'discount_type' => 'percent', 'discount_value' => 20, 'title' => 'Agrega pilas', 'triggers' => array( 'products' => array( 10 ) ) ) );
