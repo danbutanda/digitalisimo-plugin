@@ -11,7 +11,7 @@
  * petición que empieza con él activo, como en un sitio real.
  */
 if ( '' === (string) ( $argv[1] ?? '' ) ) {
-	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'yoast_premium', 'yoast_import_fails', 'yoast_after_gaps', 'yoast_inactive', 'yoast_premium_off', 'yoast_breadcrumbs', 'yoast_network', 'seopress_pro', 'seopress_import_fails', 'seopress_gaps', 'seopress_uninstall_wipes', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_file_edit', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit', 'theme_porto_child_file_edit_nocaps', 'theme_porto_child_php_off', 'theme_porto_old_baseline', 'theme_porto_footer_lost', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
+	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'yoast_premium', 'yoast_import_fails', 'yoast_after_gaps', 'yoast_inactive', 'yoast_premium_off', 'yoast_breadcrumbs', 'yoast_blind', 'seopress_pro_folder', 'yoast_head_noindex', 'yoast_redirect_broken', 'seopress_analytics', 'seo_residue', 'yoast_network_archived', 'yoast_robots_kept', 'yoast_clock', 'yoast_uninstall_file', 'yoast_network', 'seopress_pro', 'seopress_import_fails', 'seopress_gaps', 'seopress_uninstall_wipes', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_file_edit', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit', 'theme_porto_child_file_edit_nocaps', 'theme_porto_child_php_off', 'theme_porto_old_baseline', 'theme_porto_footer_lost', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
 	$failed    = 0;
 	foreach ( $scenarios as $scenario ) {
 		$out = array();
@@ -80,8 +80,9 @@ function update_site_option( $k, $v ) { if ( ! is_multisite() ) { return update_
 function delete_site_option( $k ) { if ( ! is_multisite() ) { return delete_option( $k ); } unset( $GLOBALS['t']['site'][ $k ] ); return true; }
 function switch_to_blog( $id ) { $GLOBALS['t']['stack'][] = blog(); $GLOBALS['t']['blog'] = (int) $id; return true; }
 function restore_current_blog() { $GLOBALS['t']['blog'] = array_pop( $GLOBALS['t']['stack'] ); return true; }
-function get_site( $id ) { return (object) array( 'archived' => 0, 'spam' => 0, 'deleted' => 0 ); }
-function get_sites( $args = array() ) { return array( 1, 2 ); }
+/** `archived`: sitios archivados (Migrar no los toca); `site_ids`: los sitios de la red. */
+function get_site( $id ) { return (object) array( 'archived' => in_array( (int) $id, (array) ( $GLOBALS['t']['archived'] ?? array() ), true ) ? 1 : 0, 'spam' => 0, 'deleted' => 0 ); }
+function get_sites( $args = array() ) { return $GLOBALS['t']['site_ids'] ?? array( 1, 2 ); }
 function get_current_network_id() { return 1; }
 function get_networks( $args = array() ) { return $GLOBALS['t']['networks'] ?? array( 1 ); }
 function get_bloginfo( $k ) { return 'Sitio ' . blog(); }
@@ -403,6 +404,15 @@ final class Fake_Wpdb {
 		if ( preg_match( "/taxonomy = '([^']*)' AND count > 0/", $sql, $m ) ) {
 			return in_array( $m[1], (array) ( $GLOBALS['t']['has_terms'] ?? array() ), true ) ? '1' : null;
 		}
+		if ( false !== strpos( $sql, "option_name LIKE 'widget" ) ) {
+			// `seo_widgets`: fragmentos que hay en los widgets.
+			foreach ( (array) ( $GLOBALS['t']['seo_widgets'] ?? array() ) as $snippet ) {
+				if ( false !== strpos( $sql, $snippet ) ) {
+					return '1';
+				}
+			}
+			return null;
+		}
 		if ( false !== strpos( $sql, 'yoast' ) || false !== strpos( $sql, 'seopress' ) ) {
 			// `seo_content`: fragmentos que hay en contenidos publicados; contesta si la consulta busca alguno.
 			foreach ( (array) ( $GLOBALS['t']['seo_content'] ?? array() ) as $snippet ) {
@@ -451,7 +461,7 @@ spl_autoload_register( static function ( $class ) {
 	$loaded = (array) ( $GLOBALS['t']['loaded'] ?? array() );
 	$groups = array(
 		BACKUPS  => array( 'Digitalisimo_Backups_Jobs', 'Digitalisimo_Backups_Job_Store', 'Digitalisimo_Backups', 'Digitalisimo_Backups_Backuply_Import' ),
-		SEO      => array( 'Digitalisimo_Integrations_RankMath_Import', 'Digitalisimo_Integrations_SEO', 'Digitalisimo_Integrations_Yoast_Import', 'Digitalisimo_Integrations_SEOPress_Import' ),
+		SEO      => array( 'Digitalisimo_Integrations_RankMath_Import', 'Digitalisimo_Integrations_SEO', 'Digitalisimo_Integrations_Yoast_Import', 'Digitalisimo_Integrations_SEOPress_Import', 'Digitalisimo_Integrations_Redirections' ),
 		ELEMENTS => array( 'Digitalisimo\\Elements\\Legacy\\Runner', 'Digitalisimo_Elements_Core', 'ElementorPro\\Modules\\ThemeBuilder\\Module' ),
 	);
 	foreach ( $groups as $file => $classes ) {
@@ -534,11 +544,21 @@ final class Digitalisimo_Integrations_SEO {
  */
 trait Fake_Seo_Import {
 	public static function detect() { return array( 'any' => true ); }
-	public static function start( $force = false ) { $GLOBALS['t']['log'][] = static::NAME . ':start:' . blog(); update_option( static::NAME . '_job', array( 'status' => 'running', 'phase' => 'options', 'started' => time(), 'done' => array(), 'notes' => array() ) ); }
+	/**
+	 * Como los de verdad: el trabajo lleva su propia hora (`clock_skew`: un reloj que va atrás respecto de Migrar) y se
+	 * encola en el cron del importador, que también vuelve a programar cada lote.
+	 */
+	public static function start( $force = false ) { $GLOBALS['t']['log'][] = static::NAME . ':start:' . blog(); update_option( static::NAME . '_job', array( 'status' => 'running', 'phase' => 'options', 'started' => time() - (int) ( $GLOBALS['t']['clock_skew'] ?? 0 ), 'done' => array(), 'notes' => array() ) ); wp_schedule_single_event( time(), static::HOOK ); }
 	public static function job() { return (array) get_option( static::NAME . '_job', array() ); }
+	/** ¿Ve el importador su plugin activo aquí? Por la ruta exacta (con `<nombre>_blind`, nunca: un importador que no lo reconoce). */
+	public static function source_active() {
+		if ( ! empty( $GLOBALS['t'][ static::NAME . '_blind' ] ) ) { return false; }
+		return (bool) array_intersect( static::FILES, array_merge( (array) get_option( 'active_plugins', array() ), array_keys( (array) ( $GLOBALS['t']['site']['active_sitewide_plugins'] ?? array() ) ) ) );
+	}
 	public static function run_batch() {
 		$job = self::job();
 		if ( 'running' !== ( $job['status'] ?? '' ) ) { return; }
+		wp_schedule_single_event( time() + 180, static::HOOK );
 		$GLOBALS['t']['log'][] = static::NAME . ':batch:' . blog();
 		if ( 'options' === $job['phase'] ) {
 			$job['phase'] = 'redirections';
@@ -551,14 +571,20 @@ trait Fake_Seo_Import {
 			$job['status']                = 'done';
 			$job['done']['redirections'] = 2;
 			$job['notes']                 = array( 'already_imported' => array( 'count' => 3 ), static::REVIEW => array( 'count' => 1 ) );
+			// Con su plugin desactivado, sus ajustes no se importan (pueden ser viejos), como los de verdad.
+			if ( ! self::source_active() ) { $job['notes']['options_stale'] = array( 'count' => 1 ); }
+			foreach ( (array) ( $GLOBALS['t'][ static::NAME . '_notes' ] ?? array() ) as $code => $count ) { $job['notes'][ $code ] = array( 'count' => $count ); }
+			wp_clear_scheduled_hook( static::HOOK );
 		}
 		update_option( static::NAME . '_job', $job );
 	}
-	public static function note_labels() { return array( 'already_imported' => 'Contenidos ya importados.', static::REVIEW => static::REVIEW_LABEL ); }
+	public static function note_labels() { return array( 'already_imported' => 'Contenidos ya importados.', 'redirect_existing' => 'Redirecciones ya importadas antes.', 'robots_kept' => 'Contenidos con robots propios distintos.', 'options_stale' => 'Ajustes viejos sin importar.', static::REVIEW => static::REVIEW_LABEL ); }
 	public static function retire_gaps() { $GLOBALS['t']['log'][] = static::NAME . ':gaps:' . blog(); return (array) ( $GLOBALS['t'][ static::NAME . '_after' ][ blog() ] ?? array() ); }
 }
-final class Digitalisimo_Integrations_Yoast_Import { use Fake_Seo_Import; const NAME = 'yoast'; const REVIEW = 'ahrefs_verify'; const REVIEW_LABEL = 'Código de verificación de Ahrefs: pásalo a «Otras etiquetas» como ahrefs-site-verification|código.'; }
-final class Digitalisimo_Integrations_SEOPress_Import { use Fake_Seo_Import; const NAME = 'seopress'; const REVIEW = 'local_business'; const REVIEW_LABEL = 'Negocio local de SEOPress PRO: no se importa; revísalo en SEO → Local.'; }
+/** Una redirección importada de muestra (`sample_redirect`) que Migrar pide después de retirar el plugin de antes. */
+final class Digitalisimo_Integrations_Redirections { public static function sample_imported( array $origins ) { return $GLOBALS['t']['sample_redirect'] ?? null; } }
+final class Digitalisimo_Integrations_Yoast_Import { use Fake_Seo_Import; const NAME = 'yoast'; const HOOK = 'digitalisimo_seo_yoast_batch'; const FILES = array( 'wordpress-seo/wp-seo.php', 'wordpress-seo-premium/wp-seo-premium.php' ); const REVIEW = 'ahrefs_verify'; const REVIEW_LABEL = 'Código de verificación de Ahrefs: pásalo a «Otras etiquetas» como ahrefs-site-verification|código.'; }
+final class Digitalisimo_Integrations_SEOPress_Import { use Fake_Seo_Import; const NAME = 'seopress'; const HOOK = 'digitalisimo_seo_seopress_batch'; const FILES = array( 'wp-seopress/seopress.php', 'wp-seopress-pro/seopress-pro.php' ); const REVIEW = 'local_business'; const REVIEW_LABEL = 'Negocio local de SEOPress PRO: no se importa; revísalo en SEO → Local.'; }
 PHP
 		);
 	}
@@ -829,6 +855,10 @@ Front::$fetcher = static function ( $url ) use ( $page ) {
 	}
 	$sheets .= '<style id="wp-custom-css">.tp{color:blue}</style>';
 	$body    = str_replace( '<body>', '<body class="home elementor-kit-5">', $body );
+	// `head_noindex`: sin Yoast activo, el <head> sale con noindex (DIGITALÍSIMO SEO apagado a medias, por ejemplo).
+	if ( ! empty( $GLOBALS['t']['head_noindex'] ) && ! in_array( 'wordpress-seo/wp-seo.php', (array) get_blog_option( $blog, 'active_plugins' ), true ) ) {
+		$sheets .= '<meta name="robots" content="noindex, nofollow">';
+	}
 	return array( 200, str_replace( '<head>', '<head><link rel="stylesheet" href="http://example.test/wp-content/themes/' . $theme . '/style.css">' . $sheets, $body ) );
 };
 
@@ -1004,6 +1034,15 @@ switch ( $scenario ) {
 		check( null === Front::compare( array( 'status' => 0, 'error' => 'sin red' ), $a )[0], 'Lo que antes no respondía no se puede comparar.' );
 		check( ! Full::verified( array( 'verify' => array( array( 'site' => 1, 'url' => 'x', 'ok' => null, 'reason' => '' ) ) ) ), 'Sin ninguna URL comparable no está verificado.' );
 		check( ! Full::verified( array( 'verify' => array() ) ), 'Sin comprobaciones no está verificado.' );
+		// Revisión crítica B2: lo que el <head> dice a Google (título, descripción, robots, canonical y JSON-LD).
+		$h1 = Front::fingerprint( 200, '<html><head><title>Sobre el vivero</title><meta name="description" content="Plantas"><link rel="canonical" href="http://example.test/sobre/"><script type="application/ld+json">{}</script></head><body><main>Plantas de interior</main></body></html>' );
+		check( 'Sobre el vivero' === ( $h1['head']['title'] ?? '' ) && 'http://example.test/sobre/' === ( $h1['head']['canonical'] ?? '' ) && ! empty( $h1['head']['jsonld'] ), 'La huella guarda el <head>: ' . json_encode( $h1['head'] ?? null ) );
+		$h2 = Front::fingerprint( 200, '<html><head><title>Sobre el vivero</title><meta name="robots" content="noindex, follow"><link rel="canonical" href="http://example.test/sobre/"></head><body><main>Plantas de interior</main></body></html>' );
+		check( false === Front::compare_head( $h1, $h2 )[0] && false !== strpos( Front::compare_head( $h1, $h2 )[1], 'noindex' ), 'Un noindex nuevo no responde igual para Google.' );
+		$h3 = Front::fingerprint( 200, '<html><head><title></title><link rel="canonical" href="http://example.test/otra/"></head><body><main>Plantas de interior</main></body></html>' );
+		check( false === Front::compare_head( $h1, $h3 )[0], 'Sin título o con otro canonical tampoco.' );
+		check( true === Front::compare_head( $h1, Front::fingerprint( 200, '<html><head><title>Sobre el vivero | Vivero</title><link rel="canonical" href="http://example.test/sobre"></head><body><main>Plantas de interior</main></body></html>' ) )[0], 'Otro título o el canonical sin barra final, sí.' );
+		check( null === Front::compare_head( array( 'status' => 200 ), $h2 )[0], 'Una huella de antes sin <head> guardado no se compara.' );
 		// Seguridad del tema.
 		$hello = array( 'own' => false, 'hello' => true, 'child' => false, 'name' => 'Hello Elementor' );
 		$ready = array( 'builder' => true, 'conflict' => false, 'can' => true );
@@ -2594,6 +2633,7 @@ switch ( $scenario ) {
 		// sólo con la importación terminada y nada que cambie al retirarlo desactiva Premium (antes) y Yoast, y los borra al
 		// final con la portada verificada.
 		seo_plugins( YOAST );
+		$GLOBALS['t']['yoast_notes'] = array( 'redirect_existing' => 1 );
 		update_option( 'wpseo_titles', array( 'stripcategorybase' => true ) );
 		update_option( 'wpseo-premium-redirects-base', array( array( 'origin' => 'vieja', 'url' => 'nueva', 'type' => 301, 'format' => 'plain' ) ) );
 		$state = drive();
@@ -2611,6 +2651,8 @@ switch ( $scenario ) {
 		$html = Full::render( false, $last );
 		check( false !== strpos( $html, 'Yoast SEO → DIGITALÍSIMO SEO: 10 datos' ) && false !== strpos( $html, 'Yoast SEO y Yoast SEO Premium → DIGITALÍSIMO SEO' ), 'El informe dice lo importado y lo reemplazado.' );
 		check( false !== strpos( $html, 'Ahrefs' ) && false === strpos( $html, 'Contenidos ya importados' ) && strpos( $html, 'Ahrefs' ) > strpos( $html, 'Necesita tu atención' ), 'Lo que no tiene destino va en «Necesita tu atención» (lo meramente informativo, no).' );
+		check( false !== strpos( $html, 'Redirecciones ya importadas antes' ), 'Revisión crítica: las redirecciones que ya estaban importadas se dicen (al retirarlo, son las que se sirven).' );
+		check( empty( $GLOBALS['t']['cron']['digitalisimo_seo_yoast_batch'] ), 'Revisión crítica M7: con Migrar conduciendo, el importador no deja su propio evento de cron.' );
 		// Repetir Migrar no duplica: ya no hay nada de Yoast que reemplazar ni importar.
 		$before = count( logged( 'yoast:start' ) );
 		$state  = request( true, 'clic2' );
@@ -2671,7 +2713,10 @@ switch ( $scenario ) {
 		drive();
 		$last = Full::last( false );
 		check( '' === $last['failed'] && logged( 'yoast:start' ), 'Termina e importa: ' . $last['error'] );
-		check( ! installed_now( 'wordpress-seo/wp-seo.php' ) && ! installed_now( 'wordpress-seo-premium/wp-seo-premium.php' ), 'Desactivado y sin nada que publique, se borra.' );
+		// Revisión crítica M1: con el plugin desactivado la importación es parcial (sus ajustes, viejos, no se traen): se
+		// queda instalado, sin borrar, y lo dice.
+		check( installed_now( 'wordpress-seo/wp-seo.php' ) && installed_now( 'wordpress-seo-premium/wp-seo-premium.php' ), 'Desactivado e importado a medias, se queda instalado.' );
+		check( false !== strpos( (string) ( $last['kept']['yoast'] ?? '' ), 'desactivado' ), 'Con su motivo: ' . ( $last['kept']['yoast'] ?? '' ) );
 		break;
 
 	case 'yoast_premium_off':
@@ -2711,6 +2756,12 @@ switch ( $scenario ) {
 		check( array() === Replacements::yoast_gaps(), 'Sus migas no retienen a Yoast: ' . implode( '; ', Replacements::yoast_gaps() ) );
 		$GLOBALS['t']['seo_content'] = array( 'wp:yoast-seo/related-links' );
 		check( 1 === count( Replacements::yoast_gaps() ), 'Un bloque de enlaces relacionados de Yoast, sí.' );
+		$GLOBALS['t']['seo_content'] = array( 'wp:yoast/faq-block' );
+		check( 1 === count( Replacements::yoast_gaps() ), 'Revisión crítica M4: sus bloques de preguntas frecuentes (con su schema FAQPage), también.' );
+		$GLOBALS['t']['seo_content'] = array();
+		$GLOBALS['t']['seo_widgets'] = array( 'wp:yoast-seo/related-links' );
+		check( 1 === count( Replacements::yoast_gaps() ), 'Revisión crítica: y en un widget.' );
+		$GLOBALS['t']['seo_widgets'] = array();
 		update_option( 'active_plugins', array_values( array_diff( (array) get_option( 'active_plugins' ), array_keys( YOAST ) ) ) );
 		update_option( 'active_plugins', array_merge( (array) get_option( 'active_plugins' ), array_keys( SEOPRESS ) ) );
 		foreach ( SEOPRESS as $file => $name ) {
@@ -2720,6 +2771,131 @@ switch ( $scenario ) {
 		check( array() === Replacements::seopress_gaps(), 'Las migas de SEOPress tampoco: ' . implode( '; ', Replacements::seopress_gaps() ) );
 		$GLOBALS['t']['seo_content'] = array( '[seopress_html_sitemap' );
 		check( 1 === count( Replacements::seopress_gaps() ), 'Su mapa del sitio en HTML, sí.' );
+		break;
+
+	case 'yoast_blind':
+		// Revisión crítica B1: Yoast en otra carpeta (`wordpress-seo-old/`). Migrar lo reconoce (mapa por archivo, nombre y
+		// prefijo de carpeta), pero un importador que no lo ve activo no traería sus ajustes: no se retira.
+		seo_plugins( array( 'wordpress-seo-old/wp-seo.php' => 'Yoast SEO' ) );
+		drive();
+		$last = Full::last( false );
+		check( '' === $last['failed'] && active( 'wordpress-seo-old/wp-seo.php' ) && installed_now( 'wordpress-seo-old/wp-seo.php' ), 'Sigue activo e instalado: ' . $last['error'] );
+		check( false !== strpos( (string) ( $last['kept']['yoast'] ?? '' ), 'no lo reconoce' ), 'Con su motivo: ' . ( $last['kept']['yoast'] ?? '' ) );
+		break;
+
+	case 'seopress_pro_folder':
+		// Revisión crítica B1: SEOPress PRO en otra carpeta con su robots.txt propio: la barrera lo ve igual.
+		seo_plugins( array( 'wp-seopress/seopress.php' => 'SEOPress', 'wp-seopress-pro-2/seopress-pro.php' => 'SEOPress PRO' ) );
+		update_option( 'seopress_pro_option_name', array( 'seopress_robots_enable' => '1', 'seopress_robots_file' => "User-agent: *\nDisallow: /privado/" ) );
+		drive();
+		$last = Full::last( false );
+		check( active( 'wp-seopress-pro-2/seopress-pro.php' ) && ! logged( 'seopress:start' ) && false !== strpos( (string) ( $last['kept']['seopress'] ?? '' ), 'robots.txt' ), 'Se queda por su robots.txt: ' . ( $last['kept']['seopress'] ?? '' ) );
+		break;
+
+	case 'yoast_head_noindex':
+		// Revisión crítica B2: retirado Yoast, la portada sale con noindex (no estaba): se vuelve a activar y no se borra.
+		seo_plugins( YOAST );
+		$GLOBALS['t']['head_noindex'] = true;
+		drive();
+		$last = Full::last( false );
+		check( '' === $last['failed'], 'Termina: ' . $last['error'] );
+		foreach ( array_keys( YOAST ) as $file ) {
+			check( active( $file ) && installed_now( $file ) && position( 'activate:' . $file ) > position( 'deactivate:' . $file ), "Se reactiva y no se borra: {$file}" );
+		}
+		check( false !== strpos( (string) ( $last['kept']['yoast'] ?? '' ), 'noindex' ), 'Con su motivo: ' . ( $last['kept']['yoast'] ?? '' ) );
+		check( ! installed_now( 'updraftplus/updraftplus.php' ), 'Lo demás se reemplaza igual.' );
+		break;
+
+	case 'yoast_redirect_broken':
+		// Revisión crítica B2: retirado Yoast, una redirección importada no redirige: se reactiva y no se borra.
+		seo_plugins( YOAST );
+		$GLOBALS['t']['sample_redirect'] = array( 'from' => 'http://example.test/vieja/', 'to' => 'http://example.test/nueva/', 'code' => 301 );
+		Front::$redirector = static function ( $url ) {
+			$GLOBALS['t']['log'][] = 'redirect_check:' . $url;
+			return active( 'wordpress-seo/wp-seo.php' ) ? array( 301, 'http://example.test/nueva/' ) : array( 404, '' );
+		};
+		drive();
+		$last = Full::last( false );
+		check( logged( 'redirect_check:http://example.test/vieja/' ), 'Comprueba la redirección importada.' );
+		check( active( 'wordpress-seo/wp-seo.php' ) && installed_now( 'wordpress-seo-premium/wp-seo-premium.php' ) && false !== strpos( (string) ( $last['kept']['yoast'] ?? '' ), '/vieja/' ), 'Se reactiva y no se borra: ' . ( $last['kept']['yoast'] ?? '' ) );
+		break;
+
+	case 'seopress_analytics':
+		// Revisión crítica B3: SEOPress publica Matomo o código propio en el <head>: no tiene destino; se queda.
+		seo_plugins( SEOPRESS );
+		update_option( 'seopress_toggle', array( 'toggle-google-analytics' => '1' ) );
+		update_option( 'seopress_google_analytics_option_name', array( 'seopress_google_analytics_matomo_enable' => '1', 'seopress_google_analytics_matomo_id' => 'x', 'seopress_google_analytics_other_tracking' => '<script>console.log(1)</script>' ) );
+		$why = implode( '; ', Replacements::seopress_gaps( array_keys( SEOPRESS ) ) );
+		check( false !== strpos( $why, 'Matomo' ) && false !== strpos( $why, 'código propio' ), 'Matomo y el código propio lo retienen: ' . $why );
+		update_option( 'seopress_google_analytics_option_name', array( 'seopress_google_analytics_enable' => '1', 'seopress_google_analytics_ga4' => 'G-ABC123' ) );
+		check( array() === Replacements::seopress_gaps( array_keys( SEOPRESS ) ), 'El GA4 solo no (se importa).' );
+		update_option( 'seopress_toggle', array( 'toggle-google-analytics' => '0' ) );
+		update_option( 'seopress_google_analytics_option_name', array( 'seopress_google_analytics_clarity_enable' => '1' ) );
+		check( array() === Replacements::seopress_gaps( array_keys( SEOPRESS ) ), 'Con su módulo de analítica apagado, nada se publicaba.' );
+		break;
+
+	case 'seo_residue':
+		// Revisión crítica B4: Yoast desactivado (residuo) y SEOPress activo. Lo vigente es SEOPress: se importa sólo él y
+		// Yoast se queda instalado, sin importar (sus datos viejos ganarían a los de SEOPress).
+		seo_plugins( SEOPRESS );
+		foreach ( YOAST as $file => $name ) {
+			plugin( $file, $name );
+		}
+		drive();
+		$last = Full::last( false );
+		check( '' === $last['failed'] && ! logged( 'yoast:start' ) && logged( 'seopress:start' ), 'Sólo se importa SEOPress: ' . implode( ',', array_merge( logged( 'yoast' ), logged( 'seopress' ) ) ) );
+		check( installed_now( 'wordpress-seo/wp-seo.php' ) && false !== strpos( (string) ( $last['kept']['yoast'] ?? '' ), 'SEOPress' ), 'Yoast se queda instalado, con su motivo: ' . ( $last['kept']['yoast'] ?? '' ) );
+		check( ! installed_now( 'wp-seopress/seopress.php' ), 'SEOPress se reemplaza.' );
+		break;
+
+	case 'yoast_network_archived':
+		// Revisión crítica M3: en la red, un sitio archivado con datos de Yoast que Migrar no importa: Yoast se desactiva
+		// en la red, pero no se borra, y se avisa.
+		make_network();
+		$GLOBALS['t']['site_ids'] = array( 1, 2, 3 );
+		$GLOBALS['t']['archived'] = array( 3 );
+		unset( $GLOBALS['t']['plugins']['seo-by-rank-math/rank-math.php'] );
+		foreach ( array( 1, 2, 3 ) as $id ) {
+			$GLOBALS['t']['options'][ $id ]['active_plugins'] = array();
+		}
+		foreach ( YOAST as $file => $name ) {
+			plugin( $file, $name );
+			$GLOBALS['t']['site']['active_sitewide_plugins'][ $file ] = 1;
+		}
+		drive( 120 );
+		$last = Full::last( true );
+		check( $last && '' === $last['failed'], 'La red termina: ' . ( $last['error'] ?? '' ) );
+		check( ! isset( $GLOBALS['t']['site']['active_sitewide_plugins']['wordpress-seo/wp-seo.php'] ) && installed_now( 'wordpress-seo/wp-seo.php' ), 'Yoast se desactiva en la red pero no se borra.' );
+		check( false !== strpos( (string) ( $last['kept']['yoast'] ?? '' ), 'archivad' ), 'Con su motivo: ' . ( $last['kept']['yoast'] ?? '' ) );
+		break;
+
+	case 'yoast_robots_kept':
+		// Revisión crítica M4: contenidos con robots propios distintos de los de Yoast (se conservaron): al retirarlo cambia
+		// lo que ve Google; se queda activo.
+		seo_plugins( YOAST );
+		$GLOBALS['t']['yoast_notes'] = array( 'robots_kept' => 2 );
+		drive();
+		$last = Full::last( false );
+		check( active( 'wordpress-seo/wp-seo.php' ) && false !== strpos( (string) ( $last['kept']['yoast'] ?? '' ), 'robots' ), 'Se queda activo, con su motivo: ' . ( $last['kept']['yoast'] ?? '' ) );
+		break;
+
+	case 'yoast_clock':
+		// Revisión crítica M5: la hora del trabajo del importador es la suya (aquí, 5 s antes que la de Migrar): Migrar no se
+		// queda esperando un trabajo «anterior» que en realidad empezó él.
+		seo_plugins( YOAST );
+		$GLOBALS['t']['clock_skew'] = 5;
+		$state = drive();
+		check( ! empty( $state['done'] ) && '' === Full::last( false )['failed'] && ! installed_now( 'wordpress-seo/wp-seo.php' ), 'Termina y retira Yoast: ' . ( Full::last( false )['error'] ?? 'sin terminar en ' . ( $state['stage'] ?? '' ) ) );
+		break;
+
+	case 'yoast_uninstall_file':
+		// Revisión crítica: una versión de Yoast SEO Premium con desinstalación propia (uninstall.php) podría borrar sus
+		// datos: se desactiva y no se borra.
+		seo_plugins( YOAST );
+		file_put_contents( WP_PLUGIN_DIR . '/wordpress-seo-premium/uninstall.php', '<?php' );
+		drive();
+		$last = Full::last( false );
+		check( '' === $last['failed'] && ! active( 'wordpress-seo/wp-seo.php' ) && installed_now( 'wordpress-seo-premium/wp-seo-premium.php' ) && false !== strpos( (string) ( $last['kept']['yoast'] ?? '' ), 'desinstalación' ), 'Desactivado, sin borrar: ' . ( $last['kept']['yoast'] ?? '' ) );
 		break;
 
 	case 'yoast_network':

@@ -37,6 +37,12 @@ $robots = $sitemap::robots( "User-agent: *\nDisallow: /wp-admin/\nAllow: /wp-adm
 if ( 1 !== substr_count( $robots, 'Sitemap:' ) || false === strpos( $robots, 'Sitemap: https://ejemplo.test/subsitio/sitemap.xml' ) || false !== strpos( $robots, 'wp-sitemap.xml' ) ) throw new RuntimeException( 'Robots debe anunciar un único sitemap del sitio actual.' );
 $_SERVER['REQUEST_URI'] = '/subsitio/sitemap.xml';
 if ( 'main' !== $sitemap::requested()['type'] ) throw new RuntimeException( 'El sitemap de un subsitio debe respetar su prefijo.' );
+// Fase 2b (revisión crítica): los índices de Yoast (sitemap_index.xml, también de Rank Math) y de SEOPress (sitemaps.xml)
+// que Search Console ya conoce llevan al propio cuando ya no están esos plugins.
+foreach ( array( '/subsitio/sitemap_index.xml', '/subsitio/sitemaps.xml' ) as $uri ) {
+	$_SERVER['REQUEST_URI'] = $uri;
+	if ( 'legacy' !== ( $sitemap::requested()['type'] ?? '' ) ) throw new RuntimeException( 'El índice de otro plugin SEO debe redirigir al propio: ' . $uri );
+}
 $_SERVER['REQUEST_URI'] = '/sitemap.xml';
 if ( $sitemap::requested() ) throw new RuntimeException( 'Un subsitio no debe responder por la raíz de otro blog.' );
 $_SERVER['REQUEST_URI'] = '/subsitio/paginas.xml';

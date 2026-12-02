@@ -4,6 +4,8 @@
  * términos, ajustes y redirecciones) sin pisar lo editado en DIGITALÍSIMO SEO, y sus fases escriben lo traducido.
  */
 define( 'ABSPATH', __DIR__ );
+define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/digi-seo-yoast-' . getmypid() );
+register_shutdown_function( function () { exec( 'rm -rf ' . escapeshellarg( WP_PLUGIN_DIR ) ); } );
 function is_serialized( $data ) { return is_string( $data ) && preg_match( '/^(a|O|s|i|b|d|N):/', trim( $data ) ); }
 function sanitize_key( $value ) { return strtolower( preg_replace( '/[^a-z0-9_-]/i', '', (string) $value ) ); }
 function absint( $value ) { return abs( (int) $value ); }
@@ -246,9 +248,10 @@ function get_post_meta( $id, $key = '', $single = false ) { $all = $GLOBALS['pm'
 function update_post_meta( $id, $key, $value ) { $GLOBALS['pm'][ $id ][ $key ] = $value; return true; }
 function get_term_meta( $id, $key = '', $single = false ) { $all = $GLOBALS['tm'][ $id ] ?? array(); if ( '' === $key ) { return array_map( function( $v ) { return array( $v ); }, $all ); } return $all[ $key ] ?? ''; }
 function update_term_meta( $id, $key, $value ) { $GLOBALS['tm'][ $id ][ $key ] = $value; return true; }
-function get_term( $id ) { return isset( $GLOBALS['tm'][ $id ] ) ? (object) array( 'term_id' => $id ) : null; }
+/** `unregistered`: términos de una taxonomía que sólo registra el subsitio (desde la red, get_term() da invalid_taxonomy). */
+function get_term( $id ) { if ( in_array( $id, (array) ( $GLOBALS['unregistered'] ?? array() ), true ) ) return new WP_Error( 'invalid_taxonomy', 'Taxonomía no válida.' ); return isset( $GLOBALS['tm'][ $id ] ) ? (object) array( 'term_id' => $id ) : null; }
 function is_wp_error( $x ) { return $x instanceof WP_Error; }
-class WP_Error { public function __construct( $c = '', $m = '' ) {} }
+class WP_Error { private $c; public function __construct( $c = '', $m = '' ) { $this->c = $c; } public function get_error_code() { return $this->c; } }
 function update_meta_cache() {}
 function update_option( $key, $value, $autoload = null ) { $GLOBALS['opt'][ $key ] = $value; return true; }
 function get_option( $key, $default = false ) { return $GLOBALS['opt'][ $key ] ?? $default; }
@@ -282,7 +285,12 @@ final class Fake_Wpdb {
 		foreach ( $GLOBALS['pm'] as $id => $meta ) foreach ( array_keys( $meta ) as $key ) if ( $id > $after && 0 === strpos( $key, '_yoast_wpseo_' ) ) { $ids[] = $id; break; }
 		return $ids;
 	}
-	public function get_var( $sql ) { return preg_match( "/import_key = '([^']*)'/", $sql, $m ) && isset( $GLOBALS['saved'][ $m[1] ] ) ? 1 : null; }
+	public $term_taxonomy = 'wp_term_taxonomy';
+	public function get_var( $sql ) {
+		if ( preg_match( '/term_taxonomy WHERE term_id = (\d+)/', $sql, $m ) ) return isset( $GLOBALS['tm'][ (int) $m[1] ] ) ? (int) $m[1] : null;
+		if ( false !== strpos( $sql, 'post_content LIKE' ) ) { $GLOBALS['content_sql'] = $sql; return $GLOBALS['content_found'] ?? null; }
+		return preg_match( "/import_key = '([^']*)'/", $sql, $m ) && isset( $GLOBALS['saved'][ $m[1] ] ) ? 1 : null;
+	}
 }
 $GLOBALS['wpdb'] = new Fake_Wpdb();
 
@@ -314,6 +322,17 @@ $job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
 check( true === $y::phase_terms( $job ), 'Los términos caben en un lote.' );
 check( '%term% en oferta' === $GLOBALS['tm'][3]['digitalisimo_seo_title'] && '1' === $GLOBALS['tm'][3]['digitalisimo_seo_noindex'] && ! isset( $GLOBALS['tm'][99] ), 'La fase de términos escribe lo traducido y salta los términos que ya no existen.' );
 
+// Revisión crítica M2: desde la red, un término de una taxonomía que sólo registra el subsitio (get_term() da
+// invalid_taxonomy) existe en las tablas del sitio: se importa, no se salta en silencio.
+$saved_meta = $GLOBALS['opt']['wpseo_taxonomy_meta'] ?? null;
+$GLOBALS['opt']['wpseo_taxonomy_meta'] = array( 'zona' => array( 77 => array( 'wpseo_title' => 'Zona norte' ) ) );
+$GLOBALS['tm'][77] = array();
+$GLOBALS['unregistered'] = array( 77 );
+$job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
+$y::phase_terms( $job );
+check( 'Zona norte' === ( $GLOBALS['tm'][77]['digitalisimo_seo_title'] ?? '' ), 'Un término de una taxonomía sólo del subsitio también se importa: ' . json_encode( $GLOBALS['tm'][77] ) );
+$GLOBALS['unregistered'] = array();
+$GLOBALS['opt']['wpseo_taxonomy_meta'] = $saved_meta;
 check( '1' === ( $y::map_term( array( 'wpseo_noindex' => 'noindex' ), array( 'noindex' => '' ), $ctx )['set']['noindex'] ?? '' ), 'El noindex vacío que guarda el editor del término no bloquea el de Yoast.' );
 $GLOBALS['tm'][3]['digitalisimo_seo_title'] = '';
 $job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
@@ -356,6 +375,16 @@ $GLOBALS['opt']['wpseo-premium-redirects-base'] = array( array( 'origin' => 'pre
 $job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
 $y::phase_redirections( $job );
 check( 'inactive' === ( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|premium-solo' ) ]['status'] ?? '' ), 'Premium sin Yoast gratuito no carga: tampoco las servía.' );
+// Revisión crítica B1: Yoast en una carpeta que no es la habitual (`wordpress-seo-old/`) sigue siendo Yoast activo; y un
+// Yoast SEO Premium antiguo autónomo (trae Yoast dentro: `wp-seo-main.php` en su carpeta) sirve sus redirecciones solo.
+$GLOBALS['opt']['active_plugins'] = array( 'wordpress-seo-old/wp-seo.php' );
+check( $y::yoast_active() && $y::source_active() && ! $y::premium_active(), 'Yoast en otra carpeta está activo.' );
+$GLOBALS['opt']['active_plugins'] = array( 'wordpress-seo-old/wp-seo.php', 'wordpress-seo-premium-2/wp-seo-premium.php' );
+check( $y::premium_active(), 'Premium en otra carpeta, con Yoast en otra, sirve sus redirecciones.' );
+@mkdir( WP_PLUGIN_DIR . '/wordpress-seo-premium-viejo', 0777, true );
+file_put_contents( WP_PLUGIN_DIR . '/wordpress-seo-premium-viejo/wp-seo-main.php', '<?php' );
+$GLOBALS['opt']['active_plugins'] = array( 'wordpress-seo-premium-viejo/wp-seo-premium.php' );
+check( $y::yoast_active() && $y::premium_active(), 'Un Premium antiguo autónomo, solo, es Yoast activo y sirve sus redirecciones.' );
 unset( $GLOBALS['opt']['active_plugins'], $GLOBALS['opt']['wpseo-premium-redirects-base'], $GLOBALS['opt']['wpseo-premium-redirects'] );
 
 // Ajustes saneados con las reglas del formulario (las del importador de Rank Math, que comparten los dos importadores).
@@ -397,6 +426,20 @@ check( 1 === count( $gaps ) && false !== strpos( $gaps[0], '2 redirecciones' ) &
 $gaps = $y::retire_gaps_from( $yo, array( 'seo_redirect_enabled' => 0 ) + $ours, $ok );
 check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'apagad' ), 'Con las redirecciones de DIGITALÍSIMO SEO apagadas, las de Premium dejarían de funcionar: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
 check( array() === $y::retire_gaps_from( $yo, array( 'seo_redirect_enabled' => 0 ) + $ours, array( 'served' => false, 'missing' => array() ) ), 'Sin Premium sirviendo redirecciones, el módulo apagado no importa.' );
+// Revisión crítica B2: DIGITALÍSIMO SEO apagado (enable_seo) o sin sitemap con el de Yoast encendido: el sitio se quedaría
+// sin SEO o sin mapa al retirarlo.
+$gaps = $y::retire_gaps_from( $yo, array( 'enable_seo' => 0 ) + $ours, $ok );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'apagado' ), 'Con DIGITALÍSIMO SEO apagado no se retira Yoast: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+$gaps = $y::retire_gaps_from( $yo, array( 'sitemap_enabled' => 0 ) + $ours, $ok );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'mapa del sitio' ), 'Sin el mapa del sitio propio, con el de Yoast encendido, tampoco: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+check( array() === $y::retire_gaps_from( array( 'main' => array( 'enable_xml_sitemap' => false ) + $yo['main'] ) + $yo, array( 'sitemap_enabled' => 0 ) + $ours, $ok ), 'Con el mapa de Yoast apagado, el propio apagado no cambia nada.' );
+// Revisión crítica M4: robots de los archivos (autores, fechas) y adjuntos que Yoast publicaba distinto.
+$gaps = $y::retire_gaps_from( array( 'titles' => array( 'stripcategorybase' => true, 'noindex-author-wpseo' => true, 'disable-date' => true, 'disable-attachment' => true ) ) + $yo, array( 'noindex_authors' => 0, 'seo_disable_date_archives' => 1, 'seo_redirect_attachments' => 0 ) + $ours, $ok );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'autores' ) && false !== strpos( $gaps[0], 'adjuntos' ) && false === strpos( $gaps[0], 'fechas' ), 'Los robots de archivos y adjuntos distintos (conservados o heredados de la red) no dejan retirarlo: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+// Menor: con las migas propias apagadas, sus shortcodes o bloques de migas no pintarían nada.
+$gaps = $y::retire_gaps_from( $yo, array( 'seo_breadcrumbs' => 0 ) + $ours, $ok, array( 'breadcrumbs_used' => true ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'migas' ), 'Migas en uso con las propias apagadas: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+check( array() === $y::retire_gaps_from( $yo, array( 'seo_breadcrumbs' => 0 ) + $ours, $ok, array( 'breadcrumbs_used' => false ) ), 'Sin migas de Yoast en uso, da igual.' );
 
 // La misma pregunta contra el sitio: Yoast inactivo no publica nada; con Premium activo cuenta cada redirección.
 // (PHP declara la clase al cargar el archivo: antes de esta línea contesta los valores por defecto.)
