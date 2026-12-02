@@ -1043,6 +1043,9 @@ switch ( $scenario ) {
 		check( false === Front::compare_head( $h1, $h3 )[0], 'Sin título o con otro canonical tampoco.' );
 		check( true === Front::compare_head( $h1, Front::fingerprint( 200, '<html><head><title>Sobre el vivero | Vivero</title><link rel="canonical" href="http://example.test/sobre"></head><body><main>Plantas de interior</main></body></html>' ) )[0], 'Otro título o el canonical sin barra final, sí.' );
 		check( null === Front::compare_head( array( 'status' => 200 ), $h2 )[0], 'Una huella de antes sin <head> guardado no se compara.' );
+		// Playground: la redirección importada lleva los parámetros de la petición al destino, y una redirección a la misma
+		// dirección (la que pone una cookie) no es la regla.
+		check( Front::same_path( 'http://example.test/sobre-nosotros/?digitalisimo-migration-check=1', 'https://example.test/sobre-nosotros' ) && ! Front::same_path( 'http://example.test/vieja-pagina/', 'http://example.test/sobre-nosotros/' ), 'Misma dirección sin consulta ni barra final.' );
 		// Seguridad del tema.
 		$hello = array( 'own' => false, 'hello' => true, 'child' => false, 'name' => 'Hello Elementor' );
 		$ready = array( 'builder' => true, 'conflict' => false, 'can' => true );
