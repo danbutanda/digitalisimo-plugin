@@ -3,7 +3,8 @@
  * Sonda del ensayo de DIGITALÍSIMO Tienda (mu-plugin que copia setup.php) con WooCommerce real. Nada sale del sitio:
  * los correos se capturan (pre_wp_mail) y las pasarelas son las de WooCommerce sin cobro (transferencia, cheque y contra
  * entrega). `?digi_store=<paso>&token=<token>` devuelve JSON: state, seed, rules, order, admin, simulate, csp_seed,
- * fake_original, switch, unfake_original.
+ * fake_original, switch, unfake_original y, para la fase 2 (complementos y códigos): module_on, addons_seed, taxes, order_items,
+ * emails, resave, scan, render, fake_originals_f2, switch_f2.
  */
 if ( ! defined( 'ABSPATH' ) ) exit;
 const DIGI_STORE_DIR = '/digi-probe';
@@ -16,7 +17,11 @@ set_error_handler( static function ( $severity, $message, $file, $line ) {
 	if ( false !== strpos( (string) $file, 'digitalisimo-store/' ) ) file_put_contents( DIGI_STORE_DIR . '/php-errors.log', ( $_SERVER['REQUEST_URI'] ?? '' ) . " · PHP $severity: $message en $file:$line\n", FILE_APPEND );
 	return false;
 } );
-add_filter( 'pre_wp_mail', static function () { return true; } );
+// Los correos no salen: se guardan (para revisar lo que dicen) y se dan por enviados.
+add_filter( 'pre_wp_mail', static function ( $return, $atts ) {
+	file_put_contents( DIGI_STORE_DIR . '/emails.log', wp_json_encode( array( 'to' => $atts['to'] ?? '', 'subject' => $atts['subject'] ?? '', 'message' => $atts['message'] ?? '' ) ) . "\n", FILE_APPEND );
+	return true;
+}, 10, 2 );
 // Ninguna petición sale del sitio; las que pide este plugin quedan anotadas (no debe haber ninguna).
 add_filter( 'pre_http_request', static function ( $pre, $args, $url ) {
 	$host = wp_parse_url( (string) $url, PHP_URL_HOST );
@@ -163,6 +168,111 @@ function digi_store_step( $step ) {
 			$active = array_values( array_diff( (array) get_option( 'active_plugins', array() ), array( 'woocommerce-conditional-shipping-and-payments/woocommerce-conditional-shipping-and-payments.php' ) ) );
 			update_option( 'active_plugins', $active );
 			return array( 'ok' => true );
+		case 'module_on':
+			wp_set_current_user( 1 );
+			return array( 'enabled' => \Digitalisimo\Store\Modules::enable( sanitize_key( $_GET['module'] ?? '' ) ) );
+		case 'addons_seed':
+			wp_set_current_user( 1 );
+			$product = absint( $_GET['product'] ?? 0 );
+			$own     = \Digitalisimo\Store\Addons\Api::run( 'assign', array( 'product_id' => $product, 'addons' => array(
+				array( 'name' => 'Grabado', 'type' => 'custom_text', 'required' => true, 'price' => 100, 'price_type' => 'quantity_based', 'max' => 20 ),
+				array( 'name' => 'Tamaño', 'type' => 'multiple_choice', 'display' => 'select', 'options' => array( array( 'label' => 'Normal', 'price' => 0 ), array( 'label' => 'Doble', 'price' => 10, 'price_type' => 'percentage_based' ) ) ),
+			) ) );
+			$group   = \Digitalisimo\Store\Addons\Api::run( 'create', array( 'group' => array( 'name' => 'Envoltura para todos', 'all_products' => true, 'addons' => array( array( 'name' => 'Envoltura', 'type' => 'checkbox', 'options' => array( array( 'label' => 'Papel de regalo', 'price' => 50, 'price_type' => 'flat_fee' ) ) ) ) ) ) );
+			$fields  = array();
+			foreach ( \Digitalisimo\Store\Addons\Groups::for_product( $product ) as $addon ) $fields[ $addon['name'] ] = array( 'id' => (string) $addon['id'], 'field' => 'addon-' . $addon['field_name'] );
+			$plain = new WC_Product_Simple();
+			$plain->set_name( 'Boleto de prueba' );
+			$plain->set_regular_price( '300' );
+			$plain->set_status( 'publish' );
+			$plain->set_virtual( true );
+			$plain->save();
+			return array( 'plain' => $plain->get_id(), 'own' => is_wp_error( $own ) ? $own->get_error_message() : count( $own['addons'] ), 'group' => is_wp_error( $group ) ? $group->get_error_message() : $group['group']['id'], 'fields' => $fields, 'permalink' => get_permalink( $product ) );
+		case 'taxes':
+			$on = 'on' === ( $_GET['mode'] ?? '' );
+			update_option( 'woocommerce_calc_taxes', $on ? 'yes' : 'no' );
+			update_option( 'woocommerce_prices_include_tax', 'no' );
+			update_option( 'woocommerce_tax_display_cart', 'excl' );
+			update_option( 'woocommerce_tax_display_shop', 'excl' );
+			if ( $on && ! WC_Tax::find_rates( array( 'country' => 'MX' ) ) ) {
+				WC_Tax::_insert_tax_rate( array( 'tax_rate_country' => 'MX', 'tax_rate' => '16.0000', 'tax_rate_name' => 'IVA', 'tax_rate_priority' => 1, 'tax_rate_compound' => 0, 'tax_rate_shipping' => 0, 'tax_rate_order' => 0, 'tax_rate_class' => '' ) );
+			}
+			return array( 'taxes' => get_option( 'woocommerce_calc_taxes' ) );
+		case 'order_items':
+			$order = wc_get_order( absint( $_GET['id'] ?? 0 ) );
+			if ( ! $order ) return array( 'missing' => true );
+			$items = array();
+			foreach ( $order->get_items() as $item ) {
+				$visible = array();
+				foreach ( $item->get_formatted_meta_data() as $meta ) $visible[ $meta->key ] = wp_strip_all_tags( $meta->display_value );
+				$items[] = array( 'name' => $item->get_name(), 'qty' => $item->get_quantity(), 'subtotal' => (float) $item->get_subtotal(), 'subtotal_tax' => (float) $item->get_subtotal_tax(), 'pao_total' => $item->get_meta( '_pao_total' ), 'pao_ids' => $item->get_meta( '_pao_ids' ), 'visible' => $visible );
+			}
+			return array( 'status' => $order->get_status(), 'total' => (float) $order->get_total(), 'tax' => (float) $order->get_total_tax(), 'items' => $items, 'code' => (string) $order->get_meta( '_barcode_text' ), 'checked_in' => (string) $order->get_meta( '_checked_in' ), 'notes' => count( wc_get_order_notes( array( 'order_id' => $order->get_id() ) ) ) );
+		case 'emails':
+			return array( 'emails' => array_map( 'json_decode', array_filter( explode( "\n", (string) @file_get_contents( DIGI_STORE_DIR . '/emails.log' ) ) ) ) );
+		case 'resave':
+			$order = wc_get_order( absint( $_GET['id'] ?? 0 ) );
+			$order->set_customer_note( 'Guardado otra vez ' . time() );
+			$order->save();
+			do_action( 'woocommerce_resume_order', $order->get_id() );
+			$order->update_status( 'completed' );
+			$fresh = wc_get_order( $order->get_id() );
+			return array( 'code' => (string) $fresh->get_meta( '_barcode_text' ), 'status' => $fresh->get_status() );
+		case 'scan':
+			wp_set_current_user( absint( $_GET['user'] ?? 1 ) );
+			$request = new WP_REST_Request( 'POST', '/digitalisimo-store/v1/codes/scan' );
+			$request->set_body_params( array( 'code' => (string) ( $_GET['code'] ?? '' ), 'action' => (string) ( $_GET['act'] ?? 'lookup' ) ) );
+			$response = rest_do_request( $request );
+			return array( 'status' => $response->get_status(), 'data' => $response->get_data() );
+		case 'render':
+			$order = wc_get_order( absint( $_GET['id'] ?? 0 ) );
+			wp_set_current_user( absint( $_GET['user'] ?? 1 ) );
+			$out = array();
+			// La página de gracias llega con la clave del pedido (sin ella, como en el rastreo de pedidos, no se ve el código).
+			ob_start(); wc_get_template( 'checkout/thankyou.php', array( 'order' => $order ) ); $nokey = ob_get_clean();
+			$out['tracking_svg'] = substr_count( $nokey, '<svg' );
+			$_GET['key'] = $order->get_order_key();
+			ob_start(); wc_get_template( 'checkout/thankyou.php', array( 'order' => $order ) ); $html = ob_get_clean();
+			unset( $_GET['key'] );
+			$out['thankyou_svg'] = substr_count( $html, '<svg' );
+			$out['thankyou_code'] = $order && false !== strpos( $html, (string) $order->get_meta( '_barcode_text' ) );
+			$out['scanner'] = do_shortcode( '[digitalisimo_escaner_codigos]' );
+			$out['alias']   = do_shortcode( '[scan_barcode action="checkin"]' );
+			if ( 1 === get_current_user_id() && class_exists( '\Digitalisimo\Store\Codes\Admin' ) ) {
+				ob_start(); \Digitalisimo\Store\Codes\Admin::render_box( $order ); $out['box'] = ob_get_clean();
+				require_once ABSPATH . 'wp-admin/includes/template.php';
+				\Digitalisimo\Store\Codes\Admin::init();
+				if ( class_exists( '\Digitalisimo\Store\Addons\Admin' ) ) \Digitalisimo\Store\Addons\Admin::init();
+				foreach ( array( 'codes', 'addons' ) as $tab ) { $_GET['tab'] = $tab; ob_start(); \Digitalisimo\Store\Admin::page(); $out[ 'tab_' . $tab ] = strlen( ob_get_clean() ); }
+				$_GET['tab'] = 'addons'; ob_start(); \Digitalisimo\Store\Admin::page(); $out['tab_addons_html'] = false !== strpos( ob_get_clean(), 'Envoltura para todos' );
+			}
+			return $out;
+		case 'fake_originals_f2':
+			$active = (array) get_option( 'active_plugins', array() );
+			foreach ( array( 'woocommerce-product-addons/woocommerce-product-addons.php' => 'Original simulado de complementos', 'woocommerce-order-barcodes/woocommerce-order-barcodes.php' => 'Original simulado de códigos' ) as $file => $name ) {
+				wp_mkdir_p( dirname( WP_PLUGIN_DIR . '/' . $file ) );
+				file_put_contents( WP_PLUGIN_DIR . '/' . $file, "<?php\n/**\n * Plugin Name: {$name}\n */\n" );
+				$active[] = $file;
+			}
+			update_option( 'active_plugins', array_values( array_unique( $active ) ) );
+			update_option( 'wc_order_barcodes_type', 'code128' );
+			return array( 'ok' => true );
+		case 'switch_f2':
+			wp_set_current_user( 1 );
+			\Digitalisimo\Store\Originals::reset();
+			$out = array();
+			foreach ( array( 'addons', 'codes' ) as $module ) {
+				$r = \Digitalisimo\Store\Originals::switch_module( $module );
+				$out[ $module ] = is_wp_error( $r ) ? array( 'error' => $r->get_error_message() ) : $r;
+			}
+			$out['active_plugins'] = get_option( 'active_plugins' );
+			$out['codes_settings'] = get_option( 'digitalisimo_store_codes' );
+			return $out;
+		case 'states':
+			\Digitalisimo\Store\Originals::reset();
+			$out = array();
+			foreach ( array( 'rules', 'addons', 'codes' ) as $module ) $out[ $module ] = array( 'state' => \Digitalisimo\Store\Modules::state( $module ), 'loaded' => \Digitalisimo\Store\Modules::is_loaded( $module ) );
+			return $out;
 	}
 	return array( 'error' => 'paso desconocido' );
 }

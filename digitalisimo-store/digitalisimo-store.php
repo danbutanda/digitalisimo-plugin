@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: DIGITALÍSIMO Tienda
- * Description: Lo que le falta a la tienda, en un solo plugin con módulos que se encienden por separado (todos apagados de fábrica): reglas de pago y envío y suscripciones, y en las próximas versiones complementos de producto, tarjetas de regalo, anticipos y preventas, pago en una página, códigos QR por pedido, campañas de cupones, ofertas y embudos. Sin WooCommerce activo no hace nada.
- * Version: 1.0.0
+ * Description: Lo que le falta a la tienda, en un solo plugin con módulos que se encienden por separado (todos apagados de fábrica): reglas de pago y envío, suscripciones, complementos de producto y códigos QR por pedido, y en las próximas versiones tarjetas de regalo, anticipos y preventas, pago en una página, campañas de cupones, ofertas y embudos. Sin WooCommerce activo no hace nada.
+ * Version: 1.0.1
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-store
  * Requires at least: 6.0
  * Requires PHP: 7.4
@@ -18,7 +18,7 @@
  * DIGITALISIMO_CHANGES.md; el texto de la licencia, en COPYING.
  */
 defined( 'ABSPATH' ) || exit;
-define( 'DIGITALISIMO_STORE_VERSION', '1.0.0' );
+define( 'DIGITALISIMO_STORE_VERSION', '1.0.1' );
 define( 'DIGITALISIMO_STORE_FILE', __FILE__ );
 define( 'DIGITALISIMO_STORE_DIR', __DIR__ . '/' );
 
@@ -27,6 +27,7 @@ require_once DIGITALISIMO_STORE_DIR . 'includes/class-digitalisimo-notices.php';
 require_once DIGITALISIMO_STORE_DIR . 'includes/class-digitalisimo-same-site.php';
 require_once DIGITALISIMO_STORE_DIR . 'includes/class-digitalisimo-updater.php';
 require_once DIGITALISIMO_STORE_DIR . 'includes/class-conditions.php';
+require_once DIGITALISIMO_STORE_DIR . 'includes/class-lock.php';
 require_once DIGITALISIMO_STORE_DIR . 'includes/class-originals.php';
 require_once DIGITALISIMO_STORE_DIR . 'includes/class-modules.php';
 require_once DIGITALISIMO_STORE_DIR . 'includes/class-admin.php';

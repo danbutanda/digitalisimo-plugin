@@ -8,6 +8,11 @@
 //   C  pago clásico (shortcode): las formas de pago del fragmento de update_order_review y el destino bloqueado al pagar
 //   A  escritorio: Digitalisimo → Tienda (módulos y reglas) y «Probar una compra»
 //   X  convivencia: con el original simulado activo el módulo duerme; el cambio en un clic importa y lo desactiva
+//   P  complementos (fase 2): la ficha, el formulario clásico (obligatorios, precio con IVA, pedido y correo), la Store
+//      API (addons_configuration, obligatorios y opción inválida) y el botón de la lista
+//   Q  códigos (fase 2): un código por pedido pagado (correo con su imagen PNG, alias del original), nada sin pagar,
+//      escáner por REST (entrada una sola vez, sin pagar no, sin sesión no), gracias y escritorio, y guardar otra vez
+//   Y  convivencia de la fase 2: con Product Add-Ons y Order Barcodes simulados duermen; el cambio en un clic
 // Escribe <dir>/result.txt y result.json; sale 1 si algo falla. Uso: node run.mjs <puerto> <host> <dir>
 import http from 'node:http';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
@@ -180,6 +185,120 @@ try {
   c = await newCart(seed.product);
   cart = (await setCustomer(c.jar, '06600', 'DF')).json;
   check(Array.isArray(cart?.payment_methods) && !cart.payment_methods.includes('cod'), 'Y las reglas vuelven a aplicar', JSON.stringify(cart?.payment_methods));
+
+  start('P · complementos');
+  let r = await probe('module_on', { module: 'addons' });
+  check(r.enabled?.ok && 'on' === r.enabled.state, 'Módulo de complementos encendido', JSON.stringify(r));
+  const ad = await probe('addons_seed', { product: seed.product });
+  check(2 === ad.own && ad.group > 0 && ad.fields?.Grabado && ad.fields?.Envoltura && ad.plain > 0, 'Complementos del producto y grupo para toda la tienda, por la API del MCP', JSON.stringify(ad));
+  await probe('taxes', { mode: 'on' });
+  const pUrl = new URL(ad.permalink);
+  const productPath = pUrl.pathname + pUrl.search;
+  const pjar = new Jar();
+  const page1 = await request('GET', productPath, { jar: pjar });
+  check(page1.text.includes('data-digitalisimo-addons') && page1.text.includes(`name="${ad.fields.Grabado.field}"`) && page1.text.includes('Papel de regalo'), 'La ficha muestra los complementos del producto y los del grupo', page1.text.slice(0, 300));
+  const noReq = await request('POST', productPath, { jar: pjar, form: { 'add-to-cart': String(seed.product), quantity: '1', [ad.fields['Tamaño'].field]: '1' } });
+  // La página del carrito puede redirigir a su enlace permanente: se sigue una vez.
+  const getCart = async () => {
+    let res = await request('GET', `/?page_id=${seed.pages.cart}`, { jar: pjar });
+    if ([301, 302].includes(res.status) && res.headers.location) { const u = new URL(res.headers.location); res = await request('GET', u.pathname + u.search, { jar: pjar }); }
+    return res;
+  };
+  let cartPage = await getCart();
+  check(/Grabado/.test(noReq.text) && /obligatorio/.test(noReq.text) && !/Taladro de prueba/.test(cartPage.text.split('woocommerce-cart-form')[1] || ''), 'Ficha clásica sin lo obligatorio: no se agrega y dice qué falta', noReq.text.match(/woocommerce-error[\s\S]{0,300}/)?.[0] || noReq.status);
+  await request('POST', productPath, { jar: pjar, form: { 'add-to-cart': String(seed.product), quantity: '2', [ad.fields.Grabado.field]: 'Feliz cumple', [ad.fields['Tamaño'].field]: '1', [`${ad.fields.Envoltura.field}[]`]: '0' } });
+  cartPage = await getCart();
+  check(/Feliz cumple/.test(cartPage.text) && /Papel de regalo/.test(cartPage.text) && /1,225\.00/.test(cartPage.text), 'Carrito clásico: lo elegido bajo el producto y $1,225.00 por pieza ($1,000 + $100 + 10 % + $50 entre 2)', `${cartPage.status} ${cartPage.headers.location || ''} ${(cartPage.text.match(/(woocommerce-cart-form|wp-block-woocommerce-cart|cart-empty)[\s\S]{0,1500}/)?.[0] || cartPage.text.slice(0, 400)).replace(/\s+/g, ' ').slice(0, 700)}`);
+  const cpage = await request('GET', new URL(seed.checkout_url).pathname + (new URL(seed.checkout_url).search || ''), { jar: pjar });
+  const rNonce = (cpage.text.match(/"update_order_review_nonce":"([a-f0-9]+)"/) || [])[1];
+  const cNonce = (cpage.text.match(/name="woocommerce-process-checkout-nonce" value="([a-f0-9]+)"/) || [])[1];
+  await request('POST', '/?wc-ajax=update_order_review', { jar: pjar, form: { security: rNonce, payment_method: 'cod', country: 'MX', state: 'NL', postcode: '64000', city: 'Monterrey', address: 'Calle 1', s_country: 'MX', s_state: 'NL', s_postcode: '64000', s_city: 'Monterrey', s_address: 'Calle 1', has_full_address: 'true', post_data: '' } });
+  const paid = await request('POST', '/?wc-ajax=checkout', { jar: pjar, form: { billing_first_name: 'Ana', billing_last_name: 'Prueba', billing_country: 'MX', billing_address_1: 'Calle 1', billing_city: 'Monterrey', billing_state: 'NL', billing_postcode: '64000', billing_phone: '8100000000', billing_email: 'ana@example.test', payment_method: 'cod', 'shipping_method[0]': seed.flat, 'woocommerce-process-checkout-nonce': cNonce, _wp_http_referer: '/' } });
+  const classicId = Number((paid.json?.redirect || '').match(/order-received[=/](\d+)/)?.[1] || 0);
+  check('success' === paid.json?.result && classicId > 0, 'Pago clásico con complementos', paid.text.slice(0, 400));
+  let oi = await probe('order_items', { id: classicId });
+  const line = oi.items?.[0] || {};
+  check(2450 === line.subtotal && 392 === line.subtotal_tax && 450 === Number(line.pao_total) && 3 === (line.pao_ids || []).length, 'En el pedido: $2,450 + IVA $392, _pao_total $450 y _pao_ids con los tres (formato del original)', JSON.stringify(oi).slice(0, 600));
+  check(/Feliz cumple/.test(line.visible?.Grabado || '') && /Doble/.test(line.visible?.['Tamaño'] || '') && 2992 === oi.total, 'Se ven en el pedido (Mi cuenta y escritorio) y el total es $2,992 con IVA y envío', JSON.stringify(line.visible));
+  let mails = (await probe('emails')).emails || [];
+  check(mails.some((m) => /Feliz cumple/.test(m.message) && /Grabado/.test(m.message)), 'El correo del pedido dice lo elegido', JSON.stringify(mails.map((m) => m.subject)));
+  // Store API (pago de bloques).
+  const sjar = new Jar();
+  await store('cart', sjar);
+  let add = await store('cart/add-item', sjar, 'POST', { id: seed.product, quantity: 1, addons_configuration: { [ad.fields['Tamaño'].id]: 1 } });
+  check(400 === add.status && /Grabado/.test(add.text), 'Store API sin lo obligatorio: 400 y dice qué falta', `${add.status} ${add.text.slice(0, 300)}`);
+  add = await store('cart/add-item', sjar, 'POST', { id: seed.product, quantity: 1, addons_configuration: { [ad.fields.Grabado.id]: 'Luis', [ad.fields['Tamaño'].id]: 7 } });
+  check(400 === add.status, 'Store API con una opción que no existe: 400', `${add.status} ${add.text.slice(0, 300)}`);
+  add = await store('cart/add-item', sjar, 'POST', { id: seed.product, quantity: 1, addons_configuration: { [ad.fields.Grabado.id]: 'Luis', [ad.fields['Tamaño'].id]: 0 } });
+  const sitem = add.json?.items?.[0];
+  check(201 === add.status && '110000' === sitem?.prices?.price && (sitem?.item_data || []).some((d) => /Luis/.test(d.value)), 'Store API: agregado con complementos, $1,100 por pieza y lo elegido en item_data', `${add.status} ${JSON.stringify(sitem?.prices)} ${JSON.stringify(sitem?.item_data)}`);
+  await setCustomer(sjar, '64000', 'NL');
+  out = await store('checkout', sjar, 'POST', { billing_address: address('64000', 'NL'), shipping_address: address('64000', 'NL'), payment_method: 'cod' });
+  check(200 === out.status && out.json?.order_id > 0, 'Pago de bloques con complementos', `${out.status} ${out.text.slice(0, 300)}`);
+  oi = await probe('order_items', { id: out.json?.order_id });
+  check(1100 === oi.items?.[0]?.subtotal && 176 === oi.items?.[0]?.subtotal_tax && /Luis/.test(oi.items?.[0]?.visible?.Grabado || ''), 'En el pedido de bloques: $1,100 + IVA $176 y el grabado', JSON.stringify(oi.items?.[0]).slice(0, 400));
+  const shop = await request('GET', '/?post_type=product');
+  check(/Elegir opciones/.test(shop.text), 'En la lista de productos, el botón lleva a la ficha («Elegir opciones»)', shop.status);
+  await probe('taxes', { mode: 'off' });
+
+  start('Q · códigos');
+  r = await probe('module_on', { module: 'codes' });
+  check(r.enabled?.ok && 'on' === r.enabled.state, 'Módulo de códigos encendido', JSON.stringify(r));
+  const buy = async (method) => {
+    const j = new Jar();
+    await store('cart', j);
+    await store('cart/add-item', j, 'POST', { id: ad.plain, quantity: 1 });
+    await setCustomer(j, '64000', 'NL');
+    return store('checkout', j, 'POST', { billing_address: address('64000', 'NL'), shipping_address: address('64000', 'NL'), payment_method: method });
+  };
+  const o1 = await buy('cod');
+  const o2 = await buy('bacs');
+  check(o1.json?.order_id > 0 && o2.json?.order_id > 0, 'Dos pedidos: contra entrega (pagado al entregar: en proceso) y transferencia (en espera)', `${o1.text.slice(0, 200)} ${o2.text.slice(0, 200)}`);
+  const i1 = await probe('order_items', { id: o1.json?.order_id });
+  const i2 = await probe('order_items', { id: o2.json?.order_id });
+  check(/^[A-HJ-NP-Z2-9]{12}$/.test(i1.code) && /^[A-HJ-NP-Z2-9]{12}$/.test(i2.code) && i1.code !== i2.code, 'Cada pedido tiene su código único (también el que falta pagar)', `${i1.code} ${i2.code}`);
+  mails = (await probe('emails')).emails || [];
+  check(mails.some((m) => m.message.includes(`digitalisimo_codigo=${i1.code}`)), 'El correo del pedido pagado lleva la imagen del código', JSON.stringify(mails.map((m) => m.subject)));
+  check(!mails.some((m) => m.message.includes(i2.code)), 'El del pedido sin pagar no lleva el código', '');
+  const img = await request('GET', `/?digitalisimo_codigo=${i1.code}`);
+  check(200 === img.status && /image\/png/.test(img.headers['content-type'] || '') && img.text.includes('IHDR'), 'La imagen del código es un PNG', `${img.status} ${img.headers['content-type']}`);
+  const alias = await request('GET', `/?wc_barcode=${i1.code}`);
+  check(200 === alias.status && /image\/png/.test(alias.headers['content-type'] || ''), 'También con la dirección del original (correos viejos)', `${alias.status}`);
+  const none = await request('GET', '/?digitalisimo_codigo=ZZZZZZZZZZZZ');
+  check(404 === none.status, 'Un código que no existe: 404', `${none.status}`);
+  let sc = await probe('scan', { code: i1.code, act: 'checkin' });
+  check(200 === sc.status && 'done' === sc.data?.result, 'Escáner (REST): entrada registrada', JSON.stringify(sc));
+  sc = await probe('scan', { code: i1.code, act: 'checkin' });
+  check(200 === sc.status && 'already' === sc.data?.result, 'Escanear otra vez no registra otra entrada', JSON.stringify(sc));
+  sc = await probe('scan', { code: i2.code, act: 'checkin' });
+  check(409 === sc.status && /no está pagado/.test(sc.data?.message || ''), 'Un pedido sin pagar no registra entrada', JSON.stringify(sc));
+  sc = await probe('scan', { code: i1.code, act: 'lookup', user: 0 });
+  check(401 === sc.status || 403 === sc.status, 'Sin sesión el escáner no responde', JSON.stringify(sc).slice(0, 200));
+  const anon = await request('POST', `/?rest_route=${encodeURIComponent('/digitalisimo-store/v1/codes/scan')}`, { body: { code: i1.code, action: 'lookup' } });
+  check(401 === anon.status && !anon.text.includes('Ana'), 'Por internet sin sesión: 401 y nada del pedido', `${anon.status} ${anon.text.slice(0, 200)}`);
+  const re = await probe('resave', { id: o1.json?.order_id });
+  check(re.code === i1.code && 'completed' === re.status, 'Guardar, reanudar y completar el pedido no cambia su código', JSON.stringify(re));
+  const rd = await probe('render', { id: o1.json?.order_id });
+  check(1 === rd.thankyou_svg && rd.thankyou_code && 0 === rd.tracking_svg, 'Gracias (con la clave del pedido): el código una sola vez; sin la clave (rastreo), no', JSON.stringify(rd).slice(0, 200));
+  check(/data-digitalisimo-scanner/.test(rd.scanner) && /value="checkin" selected/.test(rd.alias), 'El escáner y su alias [scan_barcode] (con la acción elegida)', `${String(rd.scanner).slice(0, 200)}`);
+  check(/<svg/.test(rd.box || '') && /digitalisimo_code_checked/.test(rd.box || '') && rd.tab_codes > 0 && rd.tab_addons_html, 'Escritorio: el cuadro del pedido y las pestañas Códigos y Complementos', JSON.stringify({ tab_codes: rd.tab_codes, tab_addons: rd.tab_addons_html }));
+  const guest = await probe('render', { id: o1.json?.order_id, user: 0 });
+  check(!/data-digitalisimo-scanner/.test(guest.scanner) && /personal de la tienda/.test(guest.scanner), 'Sin sesión, el escáner no se muestra', String(guest.scanner).slice(0, 200));
+
+  start('Y · convivencia de la fase 2');
+  await probe('fake_originals_f2');
+  let st = await probe('states');
+  check('sleeping' === st.addons?.state && 'sleeping' === st.codes?.state && 'on' === st.rules?.state, 'Con los originales simulados, Complementos y Códigos duermen; Reglas sigue', JSON.stringify(st));
+  const page2 = await request('GET', productPath);
+  check(!page2.text.includes('data-digitalisimo-addons'), 'Dormido, la ficha no muestra nuestros campos', '');
+  const sleepingImg = await request('GET', `/?digitalisimo_codigo=${i1.code}`);
+  check(!/image\/png/.test(sleepingImg.headers['content-type'] || ''), 'Dormido, no responde la imagen', `${sleepingImg.status} ${sleepingImg.headers['content-type']}`);
+  const sw2 = await probe('switch_f2');
+  check(!sw2.addons?.error && !sw2.codes?.error && !(sw2.active_plugins || []).some((p) => /product-addons|order-barcodes/.test(p)) && 'code128' === sw2.codes_settings?.type, 'El cambio en un clic desactiva los dos originales y adopta el tipo de código', JSON.stringify(sw2).slice(0, 500));
+  st = await probe('states');
+  check('on' === st.addons?.state && st.addons?.loaded && 'on' === st.codes?.state && st.codes?.loaded, 'Después del cambio, los dos trabajan', JSON.stringify(st));
+  const page3 = await request('GET', productPath);
+  check(page3.text.includes('data-digitalisimo-addons'), 'Y la ficha vuelve a mostrar los complementos (los mismos datos)', '');
 } catch (error) {
   check(false, 'El ensayo no terminó', error.stack || error);
 }

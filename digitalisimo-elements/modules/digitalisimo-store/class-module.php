@@ -4,9 +4,9 @@ namespace Digitalisimo\Elements\Store;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * DIGITALÍSIMO Tienda en el MCP de DIGITALÍSIMO Elements: las herramientas `digitalisimo-store/modules` y
- * `digitalisimo-store/rules` (`mcp/`, docs/TIENDA.md §4.5). Sólo existen con el MCP del sitio activo y el plugin
- * DIGITALÍSIMO Tienda cargado (la de reglas, además, con su módulo encendido); nada carga en el front ni en el escritorio.
+ * DIGITALÍSIMO Tienda en el MCP de DIGITALÍSIMO Elements: las herramientas `digitalisimo-store/modules`,
+ * `/rules`, `/addons` y `/codes` (`mcp/`, docs/TIENDA.md §4.5). Sólo existen con el MCP del sitio activo y el plugin
+ * DIGITALÍSIMO Tienda cargado (las de cada módulo, además, con su módulo encendido); nada carga en el front ni en el escritorio.
  */
 final class Module {
 	/** @var bool */

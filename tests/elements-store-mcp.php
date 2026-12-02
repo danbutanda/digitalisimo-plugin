@@ -43,6 +43,7 @@ namespace Elementor {
 }
 namespace {
 	require __DIR__ . '/fixtures/store-wp.php';
+	require __DIR__ . '/fixtures/store-db.php';
 	use Digitalisimo\Elements\Store\Mcp\Executor;
 	use Digitalisimo\Elements\Store\Mcp\Module as SMod;
 	use Digitalisimo\Elements\Store\Mcp\Tools;
@@ -134,6 +135,47 @@ namespace {
 	foreach ( array( '64000', 'Monterrey', '01000', 'postcode' ) as $value ) store_check( false === strpos( $serialized, $value ), "La bitácora no guarda valores («{$value}»)." );
 	$page = Executor::run( 'modules', array( 'action' => 'log', 'per_page' => 2 ) );
 	store_check( 2 === count( $page['data'] ) && $page['total'] >= 6, 'log: la bitácora paginada.' );
+
+	// Fase 2: complementos y códigos, cada uno sólo con su módulo cargado y con su propia capacidad.
+	$GLOBALS['wp']['caps'] = array( 'manage_woocommerce', 'edit_products' );
+	$off = Executor::run( 'addons', array( 'action' => 'list' ) );
+	store_check( $off instanceof WP_Error && 'digitalisimo_store_mcp_module_off' === $off->get_error_code() && false !== strpos( $off->get_error_message(), 'module addons' ), 'Sin el módulo de complementos, su herramienta dice cómo encenderlo.' );
+	Executor::run( 'modules', array( 'action' => 'enable', 'module' => 'addons' ) );
+	Executor::run( 'modules', array( 'action' => 'enable', 'module' => 'codes' ) );
+	\Digitalisimo\Store\Modules::load();
+	$GLOBALS['wp']['filters'] = array();
+	SMod::reset(); SMod::init(); \Elementor\Plugin::$instance->modules_manager->mcp = null; SMod::boot(); SMod::register_abilities();
+	store_check( array( 'modules', 'rules', 'addons', 'codes' ) === Tools::available() && isset( $GLOBALS['ab']['abilities']['digitalisimo-store/addons'], $GLOBALS['ab']['abilities']['digitalisimo-store/codes'] ), 'Con sus módulos encendidos existen digitalisimo-store/addons y digitalisimo-store/codes.' );
+	$GLOBALS['wp']['caps'] = array( 'manage_woocommerce' );
+	$group = array( 'name' => 'Envoltura para todos', 'all_products' => true, 'addons' => array( array( 'name' => 'Envoltura de regalo', 'type' => 'checkbox', 'options' => array( array( 'label' => 'Sí', 'price' => 50, 'price_type' => 'flat_fee' ) ) ) ) );
+	$e = Executor::run( 'addons', array( 'action' => 'create', 'group' => $group ) );
+	store_check( $e instanceof WP_Error && 'digitalisimo_store_mcp_forbidden' === $e->get_error_code() && false !== strpos( $e->get_error_message(), 'edit_products' ), 'Complementos: hace falta poder editar productos.' );
+	$GLOBALS['wp']['caps'] = array( 'edit_products' );
+	$dry = Executor::run( 'addons', array( 'action' => 'create', 'group' => $group, 'dry_run' => true ) );
+	store_check( true === $dry['dry_run'] && array() === \Digitalisimo\Store\Addons\Groups::groups(), 'addons create con dry_run no guarda.' );
+	$made = Executor::run( 'addons', array( 'action' => 'create', 'group' => (object) $group ) );
+	store_check( 1 === count( \Digitalisimo\Store\Addons\Groups::groups() ) && 'g' . $made['group']['id'] === log_entries()[0]['object'], 'addons create guarda y anota el grupo (g…).' );
+	$undo = Executor::run( 'addons', array( 'action' => 'undo', 'change_id' => Executor::run( 'addons', array( 'action' => 'changes' ) )['changes'][0]['change_id'] ) );
+	store_check( is_array( $undo ) && array() === \Digitalisimo\Store\Addons\Groups::groups(), 'addons undo del grupo creado lo manda a la papelera.' );
+	store_check( Executor::run( 'addons', array( 'action' => 'list', 'rule_id' => 'x' ) ) instanceof WP_Error, 'addons: parámetros de otra herramienta se rechazan.' );
+	update_option( 'woocommerce_custom_orders_table_enabled', 'yes' );
+	store_test_order( 40, 'processing' );
+	$e = Executor::run( 'codes', array( 'action' => 'lookup', 'order_id' => 40 ) );
+	store_check( $e instanceof WP_Error && false !== strpos( $e->get_error_message(), 'edit_shop_orders' ), 'Códigos: hace falta poder gestionar pedidos.' );
+	$GLOBALS['wp']['caps'] = array( 'edit_shop_orders' );
+	$look = Executor::run( 'codes', array( 'action' => 'lookup', 'order_id' => 40 ) );
+	$code = $look['code'];
+	store_check( 12 === strlen( $code ) && 40 === $look['order']['id'], 'codes lookup por pedido da su código.' );
+	$in = Executor::run( 'codes', array( 'action' => 'checkin', 'code' => $code ) );
+	store_check( 'done' === $in['result'] && 'o40' === log_entries()[0]['object'] && 'checkin' === log_entries()[0]['action'], 'codes checkin registra la entrada y anota el pedido (o40).' );
+	store_check( 'already' === Executor::run( 'codes', array( 'action' => 'checkin', 'code' => $code ) )['result'], 'codes checkin otra vez: ya había entrado.' );
+	$no = Executor::run( 'codes', array( 'action' => 'regenerate', 'code' => $code ) );
+	store_check( $no instanceof WP_Error && 'digitalisimo_store_codes_confirm' === $no->get_error_code() && 'error' === log_entries()[0]['result'], 'codes regenerate sin confirm: error anotado.' );
+	$set = Executor::run( 'codes', array( 'action' => 'settings', 'settings' => array( 'type' => 'code128' ) ) );
+	store_check( $set instanceof WP_Error && 'digitalisimo_store_mcp_forbidden' === $set->get_error_code(), 'codes settings (escribir): hace falta administrar la tienda.' );
+	store_check( false === strpos( serialize( log_entries() ), $code ), 'La bitácora nunca guarda el código de un pedido.' );
+	$GLOBALS['wp']['caps'] = array( 'manage_woocommerce' );
+
 	$GLOBALS['wp']['filters'] = array(); $GLOBALS['ab']['mcp'] = false;
 	SMod::reset(); SMod::boot();
 	store_check( ! SMod::abilities() && ! hooks_named( 'wp_abilities_api_init' ), 'Con el MCP del sitio apagado no se registra nada.' );

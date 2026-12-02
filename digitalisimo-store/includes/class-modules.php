@@ -79,8 +79,24 @@ final class Modules {
 				'ready'       => array( __CLASS__, 'subscriptions_ready' ),
 				'plugin_cap'  => true,
 			),
-			'addons'        => array( 'name' => 'Complementos de producto', 'description' => 'Campos extra con costo en la ficha del producto: casillas, listas, texto, archivo y fecha.', 'origin' => 'Product Add-Ons', 'depends' => array(), 'available' => false ),
-			'codes'         => array( 'name' => 'Códigos QR por pedido', 'description' => 'Un código único por pedido en el correo y en Mi cuenta, con página de escaneo.', 'origin' => 'Order Barcodes', 'depends' => array(), 'available' => false ),
+			'addons'        => array(
+				'name'        => 'Complementos de producto',
+				'description' => 'Campos extra con costo en la ficha del producto: casillas, listas, texto, número, monto libre, archivo y fecha, por producto o en grupos para toda la tienda o por categoría. Se suman al precio (con su IVA) en el carrito, el pago clásico y el de bloques, y quedan en el pedido.',
+				'origin'      => 'Product Add-Ons (usa sus mismos datos)',
+				'depends'     => array(),
+				'available'   => true,
+				'live'        => array( __CLASS__, 'live_addons' ),
+				'switch'      => array( __CLASS__, 'switch_addons' ),
+			),
+			'codes'         => array(
+				'name'        => 'Códigos QR por pedido',
+				'description' => 'Un código único por pedido (QR o de barras) en el correo y en Mi cuenta para recoger o validar la entrada, con un escáner para el lector o la cámara del teléfono.',
+				'origin'      => 'Order Barcodes (usa sus mismos datos)',
+				'depends'     => array(),
+				'available'   => true,
+				'switch'      => array( __CLASS__, 'switch_codes' ),
+				'notes'       => array( __CLASS__, 'codes_notes' ),
+			),
 			'offers'        => array( 'name' => 'Ofertas', 'description' => 'Oferta en el carrito (en el mismo pedido) y oferta tras la compra con su propio pago.', 'origin' => 'Embudos (parte de ofertas)', 'depends' => array(), 'available' => false ),
 			'onepage'       => array( 'name' => 'Pago en una página', 'description' => 'Elegir, agregar y pagar en la misma página.', 'origin' => 'One Page Checkout', 'depends' => array(), 'available' => false ),
 			'campaigns'     => array( 'name' => 'Campañas de cupones', 'description' => 'Agrupa cupones en campañas y mide pedidos, ingreso y descuento de cada una.', 'origin' => 'Coupon Campaigns', 'depends' => array(), 'available' => false ),
@@ -307,7 +323,7 @@ final class Modules {
 		$enabled = self::enabled();
 		$changed = in_array( $id, $enabled, true );
 		if ( $changed && $live > 0 && ! $confirm ) {
-			$what = array( 'rules' => 'reglas encendidas', 'subscriptions' => 'suscripciones vivas: mientras esté apagado no se renuevan ni se avisan (no se borran). Al volver a encenderlo se cobra solo lo que venza en ese rato con menos de un periodo de atraso; lo demás se te pregunta. Si vas a volver a WooCommerce Subscriptions, antes registra el pago o cancela los pedidos anticipados pendientes y suspende o cobra las suscripciones en gracia (el original no los entiende)' );
+			$what = array( 'rules' => 'reglas encendidas', 'addons' => 'grupos o productos con complementos: los clientes dejan de verlos y de pagarlos', 'subscriptions' => 'suscripciones vivas: mientras esté apagado no se renuevan ni se avisan (no se borran). Al volver a encenderlo se cobra solo lo que venza en ese rato con menos de un periodo de atraso; lo demás se te pregunta. Si vas a volver a WooCommerce Subscriptions, antes registra el pago o cancela los pedidos anticipados pendientes y suspende o cobra las suscripciones en gracia (el original no los entiende)' );
 			return new \WP_Error( 'digitalisimo_store_module_live', sprintf( '«%s» tiene %d elemento(s) en uso (%s). Al apagarlo dejan de aplicarse, aunque no se borran. Confirma para apagarlo.', $defs[ $id ]['name'], $live, isset( $what[ $id ] ) ? $what[ $id ] : 'datos vivos' ), array( 'status' => 409, 'live' => $live ) );
 		}
 		if ( $changed && ! $dry_run ) {
@@ -360,6 +376,47 @@ final class Modules {
 			}
 		}
 		return $count;
+	}
+
+	/**
+	 * Complementos en uso (sin cargar el módulo: lee la base): grupos publicados y productos con complementos propios.
+	 * Apagar el módulo con alguno pide confirmar (los clientes dejan de verlos; no se borran).
+	 */
+	public static function live_addons() {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_var' ) ) {
+			return 0;
+		}
+		$groups   = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'global_product_addon' AND post_status = 'publish'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- nombres fijos.
+		$products = (int) $wpdb->get_var( "SELECT COUNT(DISTINCT m.post_id) FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = '_product_addons' AND m.meta_value NOT IN ('', 'a:0:{}') AND p.post_type = 'product' AND p.post_status NOT IN ('trash', 'auto-draft')" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- nombres fijos.
+		return $groups + $products;
+	}
+
+	/** Cambio en un clic desde Product Add-Ons: los datos son los mismos; no hay nada que importar. */
+	public static function switch_addons() {
+		return array( 'ok' => true, 'adopted' => 'same-data', 'live' => self::live_addons() );
+	}
+
+	/**
+	 * Antes del cambio desde Order Barcodes: Box Office arma los códigos de sus boletos con el original; desactivarlo los
+	 * dejaría sin código. Mientras Box Office esté activo, el cambio no se ofrece.
+	 *
+	 * @return array{blocked: string, confirm: string}
+	 */
+	public static function codes_notes() {
+		foreach ( Originals::active_plugins() as $file ) {
+			if ( 'woocommerce-box-office.php' === basename( $file ) ) {
+				return array( 'blocked' => 'Box Office está activo y arma los códigos de sus boletos con el plugin original de códigos: si se desactiva, los boletos se quedan sin código. Mantén el original mientras uses Box Office.', 'confirm' => '' );
+			}
+		}
+		return array( 'blocked' => '', 'confirm' => '' );
+	}
+
+	/** Cambio en un clic desde Order Barcodes: los códigos son los mismos; se toman su tipo y sus colores. */
+	public static function switch_codes() {
+		require_once DIGITALISIMO_STORE_DIR . 'modules/codes/class-image.php';
+		require_once DIGITALISIMO_STORE_DIR . 'modules/codes/class-codes.php';
+		return array( 'ok' => true, 'adopted' => 'same-data' ) + Codes\Codes::adopt_original_settings();
 	}
 
 	/** Cambio en un clic desde Conditional Shipping and Payments: importa sus reglas (las suyas quedan). */
