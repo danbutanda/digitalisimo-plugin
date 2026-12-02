@@ -59,7 +59,7 @@ namespace {
 	}
 	require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-assistant-learning.php';
 	require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-usage-prices.php';
-	foreach ( array( 'profile', 'texts', 'layout', 'builder', 'wizard' ) as $part ) {
+	foreach ( array( 'profile', 'texts', 'design', 'sections', 'layout', 'builder', 'wizard' ) as $part ) {
 		$file = dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-site-' . $part . '.php';
 		if ( ! is_readable( $file ) ) {
 			echo "FALLA: no existe «Crear mi sitio» ({$part})\n";
@@ -136,7 +136,8 @@ namespace {
 	check( ! isset( $saved['hours']['sat'] ) && 'closed' === $saved['hours']['sun']['state'] && '09:00' === $saved['hours']['mon']['from'], 'W1: el horario en el formato de SEO Local (una hora mal escrita no se guarda)' );
 	check( 'cercano' === $saved['tone'] && '' === $saved['site_type'] && array( 'precios' ) === $saved['pages'], 'W1: tono, tipo y páginas sólo de la lista' );
 	check( array( 'inicio', 'servicios', 'precios' ) === $P::pages( $saved ), 'W1: con «servicios» por el giro (citas y servicios) e Inicio primero' );
-	check( array( 'inicio', 'servicios', 'galeria', 'preguntas', 'contacto' ) === $P::pages( array_merge( $saved, array( 'pages' => array() ) ) ), 'W1: sin elegir, las páginas sugeridas para el giro' );
+	check( array( 'inicio', 'servicios', 'nosotros', 'galeria', 'preguntas', 'contacto' ) === $P::pages( array_merge( $saved, array( 'pages' => array() ) ) ), 'W1: sin elegir, las páginas sugeridas para el giro con las del nivel «Completo» (el de fábrica)' );
+	check( array( 'inicio', 'servicios', 'nosotros', 'contacto' ) === $P::pages( array_merge( $saved, array( 'pages' => array(), 'nivel' => 'esencial' ) ) ), 'W1: «Esencial», lo indispensable' );
 	check( array( 'inicio', 'tienda', 'nosotros', 'contacto' ) === $P::pages( array_merge( $saved, array( 'pages' => array( 'nosotros', 'contacto' ), 'site_type' => 'store' ) ) ), 'W1: una tienda lleva la página de tienda' );
 	check( array( 'inicio' ) === $P::pages( array_merge( $saved, array( 'site_type' => 'landing' ) ) ), 'W1: una página de venta es una sola página' );
 	check( array( 'Lunes y martes: 9:00 a 18:00', 'Domingo: cerrado' ) === $P::hours_lines( $saved['hours'] ), 'W1: el horario en palabras llanas' );
@@ -213,7 +214,7 @@ namespace {
 	foreach ( array( 'lorem', 'ipsum', 'placeholder', 'Ejemplo', 'testimonio', 'años de experiencia', 'Starter', 'Astra', 'ZipWP', 'pexels', 'unsplash' ) as $bad ) {
 		check( false === stripos( $all, $bad ), "W4: nada de «{$bad}» en el sitio" );
 	}
-	foreach ( array( 'Plomería Hidalgo', 'Torreón', 'Reparación de fugas', 'Quiero cotizar', 'https:\/\/wa.me\/528717654321', 'globals\/colors?id=primary', 'globals\/typography?id=text', '"typography_font_family":"Poppins"', '"widgetType":"icon-box"', '"widgetType":"toggle"', '"widgetType":"image-gallery"', '¿Cuál es su horario?' ) as $good ) {
+	foreach ( array( 'Plomería Hidalgo', 'Torreón', 'Reparación de fugas', 'Quiero cotizar', 'https:\/\/wa.me\/528717654321', 'globals\/colors?id=digi_heading', 'globals\/typography?id=text', '"typography_font_family":"' . Digitalisimo_AI_Site_Design::style( $P::get() )['fonts']['headings'] . '"', '"widgetType":"icon-box"', '"widgetType":"toggle"', '"widgetType":"image-gallery"', '¿Cuál es su horario?' ) as $good ) {
 		check( false !== strpos( $all, $good ), "W4: el sitio lleva «{$good}»" );
 	}
 	$home = json_decode( (string) get_post_meta( $r['pages']['inicio'], '_elementor_data', true ), true );
@@ -284,7 +285,7 @@ namespace {
 	$B::preview_style();
 	$css = ob_get_clean();
 	$pal = $P::palette( $P::get() );
-	check( false !== strpos( $css, '--e-global-color-primary:' . $pal['primary'] ) && false !== strpos( $css, '--e-global-typography-primary-font-family:"Poppins"' ), 'W6: y los colores y tipografías anotados' );
+	check( '' === $css && $r['kit'] && $r['kit'] === $B::preview_kit( false ), 'W6: y el kit NUEVO del sitio, con sus colores y tipografías (sin estilos sueltos encima del kit anterior)' );
 	$GLOBALS['singular'] = $page0;
 	check( array() === $B::preview_parts( array(), 'header' ), 'W6: otra página del sitio no cambia' );
 	$GLOBALS['user'] = 3;
@@ -379,7 +380,9 @@ namespace {
 	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::PUBLISH ], array(), 'write' );
 	check( 0 === strpos( $card['text'], 'Voy a publicar 6 páginas de tu sitio con tu encabezado' ) && false !== strpos( $card['text'], 'el nombre del sitio, su portada, su logo' ) && false === $card['ack'], 'W7: la tarjeta de publicar dice en llano todo lo que cambia (' . $card['text'] . ')' );
 	$GLOBALS['theme_mods']['nav_menu_locations'] = array( 'menu-2' => 77 ); // Un menú del pie que ya existía.
-	$GLOBALS['meta'][ $kit ]['_elementor_page_settings']['system_typography'] = array( array( '_id' => 'primary', 'title' => 'Primary', 'typography_font_size' => array( 'unit' => 'px', 'size' => 44 ) ) );
+	// El kit nuevo del sitio (el anterior, $kit, no cambia nunca); la persona le cambió un tamaño en «Ajustes del sitio».
+	$nk = $B::get()['kit'];
+	$GLOBALS['meta'][ $nk ]['_elementor_page_settings']['system_typography'][0]['typography_font_size'] = array( 'unit' => 'px', 'size' => 44 );
 	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::PUBLISH ], array( 'pages' => array( $r['pages']['servicios'] ) ), 'write' );
 	check( 0 === strpos( $card['text'], 'Voy a publicar 2 páginas' ), 'W7 (I4): la tarjeta cuenta las páginas pedidas (y la portada, la primera vez)' );
 	$pub = $W::ability_publish( array( 'pages' => array( $r['pages']['servicios'] ) ) );
@@ -390,10 +393,10 @@ namespace {
 	foreach ( $GLOBALS['menu_items'] as $m => $list ) {
 		$GLOBALS['menu_items'][ $m ] = array_values( array_filter( $list, function ( $i ) { return isset( $GLOBALS['posts'][ $i->ID ] ); } ) );
 	}
-	$GLOBALS['meta'][ $kit ]['_elementor_page_settings']['system_colors'][0]['color'] = '#ABCDEF'; // La persona lo cambia en el kit.
+	$GLOBALS['meta'][ $nk ]['_elementor_page_settings']['system_colors'][0]['color'] = '#ABCDEF'; // La persona lo cambia en el kit.
 	$pub = $W::ability_publish( array() );
-	check( '#ABCDEF' === $GLOBALS['meta'][ $kit ]['_elementor_page_settings']['system_colors'][0]['color'], 'W7 (I2): publicar más páginas después no vuelve a escribir el kit' );
-	$GLOBALS['meta'][ $kit ]['_elementor_page_settings']['system_colors'][0]['color'] = $P::palette( $P::get() )['primary'];
+	check( '#ABCDEF' === $GLOBALS['meta'][ $nk ]['_elementor_page_settings']['system_colors'][0]['color'], 'W7 (I2): publicar más páginas después no vuelve a escribir el kit' );
+	$GLOBALS['meta'][ $nk ]['_elementor_page_settings']['system_colors'][0]['color'] = $P::palette( $P::get() )['primary'];
 	check( in_array( $r['pages']['contacto'], menu_ids( $r['menu'] ), true ), 'W7 (I4): al publicarla, la página entra al menú' );
 	$r   = $B::get();
 	check( ! is_wp_error( $pub ) && 'published' === $r['status'] && $r['published'] > 0, 'W7: queda publicado' );
@@ -405,9 +408,9 @@ namespace {
 	check( 'page' === $GLOBALS['options']['show_on_front'] && $r['pages']['inicio'] === $GLOBALS['options']['page_on_front'], 'W7: Inicio es la portada' );
 	check( $logo === $GLOBALS['theme_mods']['custom_logo'] && $r['menu'] === $GLOBALS['theme_mods']['nav_menu_locations']['menu-1'] && 77 === $GLOBALS['theme_mods']['nav_menu_locations']['menu-2'], 'W7 (I3): el logo del tema y el menú en la ubicación principal; el menú del pie que ya había se queda' );
 	check( $logo === $GLOBALS['options']['site_icon'], 'W7: un logo cuadrado grande también es el icono del sitio' );
-	$ks = $GLOBALS['meta'][ $kit ]['_elementor_page_settings'];
+	$ks = $GLOBALS['meta'][ $nk ]['_elementor_page_settings'];
 	check( array( 'primary', 'secondary', 'text', 'accent' ) === array_column( $ks['system_colors'], '_id' ) && $P::palette( $P::get() )['primary'] === $ks['system_colors'][0]['color'], 'W7: los colores en el kit global' );
-	check( 'Poppins' === $ks['system_typography'][0]['typography_font_family'] && 44 === $ks['system_typography'][0]['typography_font_size']['size'], 'W7 (I2): las tipografías en el kit global, sin perder el tamaño que ya tenía' );
+	check( Digitalisimo_AI_Site_Design::style( $P::get() )['fonts']['headings'] === $ks['system_typography'][0]['typography_font_family'] && 44 === $ks['system_typography'][0]['typography_font_size']['size'], 'W7 (I2): las tipografías en el kit global, sin perder el tamaño que ya tenía' );
 	$seo = $GLOBALS['options']['digitalisimo_integrations_options'];
 	check( 'Plomería Hidalgo' === $seo['seo_organization_name'] && 'Plumber' === $seo['seo_local_type'] && 'Torreón' === $seo['seo_local_city'] && '+52' === $seo['seo_local_phone_cc'] && 1 === $seo['seo_local_enabled'], 'W7: SEO recibe el nombre y el negocio local (NAP)' );
 	check( 'seo@otro.mx' === $seo['seo_organization_email'], 'W7: lo que la persona ya tenía en SEO no se pisa' );
@@ -437,11 +440,11 @@ namespace {
 	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::EDIT ], array( 'action' => 'colors', 'colors' => array( 'primary' => '#123456' ) ), 'write' );
 	check( 0 === strpos( $card['text'], 'Voy a cambiar los colores de tu sitio. Ya está publicado: el cambio se verá enseguida.' ), 'W8: la tarjeta en llano (' . $card['text'] . ')' );
 	$W::ability_edit( array( 'action' => 'colors', 'colors' => array( 'primary' => '#123456' ) ) );
-	check( '#123456' === $GLOBALS['meta'][ $kit ]['_elementor_page_settings']['system_colors'][0]['color'], 'W8: confirmado, el color cambia en el kit' );
+	check( '#123456' === $GLOBALS['meta'][ $nk ]['_elementor_page_settings']['system_colors'][0]['color'], 'W8: confirmado, el color cambia en el kit' );
 	$contactBefore = get_post_meta( $r['pages']['contacto'], '_elementor_data', true );
 	check( '' === $draft( array( 'action' => 'fonts', 'fonts' => array( 'headings' => 'Montserrat' ) ) ), 'W8: ya publicado, cambiar la letra pide tarjeta' );
 	$W::ability_edit( array( 'action' => 'fonts', 'fonts' => array( 'headings' => 'Montserrat' ) ) );
-	check( false !== strpos( get_post_meta( $r['pages']['servicios'], '_elementor_data', true ), '"typography_font_family":"Montserrat"' ) && 'Montserrat' === $GLOBALS['meta'][ $kit ]['_elementor_page_settings']['system_typography'][0]['typography_font_family'], 'W8: confirmada, la letra de los títulos cambia en las páginas y en el kit' );
+	check( false !== strpos( get_post_meta( $r['pages']['servicios'], '_elementor_data', true ), '"typography_font_family":"Montserrat"' ) && 'Montserrat' === $GLOBALS['meta'][ $nk ]['_elementor_page_settings']['system_typography'][0]['typography_font_family'], 'W8: confirmada, la letra de los títulos cambia en las páginas y en el kit' );
 	check( $contactBefore === get_post_meta( $r['pages']['contacto'], '_elementor_data', true ), 'W8: la página con cambios a mano no se rehace por la letra' );
 	check( is_wp_error( $B::start( false ) ), 'W8: un sitio publicado no se vuelve a construir encima (se corrige con el Asistente)' );
 
