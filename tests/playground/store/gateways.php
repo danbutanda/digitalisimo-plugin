@@ -7,7 +7,7 @@
  * - «Tarjeta de prueba» (`digi_card`) lo paga al instante (en proceso).
  * La carga la sonda en plugins_loaded, cuando ya existe WC_Payment_Gateway.
  */
-if ( ! defined( 'ABSPATH' ) || ! class_exists( 'WC_Payment_Gateway' ) || class_exists( 'Digi_Test_Oxxo', false ) ) {
+if ( ! defined( 'ABSPATH' ) || ! class_exists( 'WC_Payment_Gateway' ) ) {
 	return;
 }
 class Digi_Test_Oxxo extends WC_Payment_Gateway {

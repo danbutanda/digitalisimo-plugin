@@ -37,7 +37,7 @@ add_filter( 'pre_http_request', static function ( $pre, $args, $url ) {
 }, 1, 3 );
 
 // Formas de pago de prueba (OXXO con ficha y tarjeta), sin salir del sitio.
-add_action( 'plugins_loaded', static function () { require DIGI_STORE_DIR . '/gateways.php'; }, 20 );
+add_action( 'plugins_loaded', static function () { require_once DIGI_STORE_DIR . '/gateways.php'; }, 20 );
 
 add_action( 'init', static function () {
 	if ( ! isset( $_GET['digi_store'] ) ) return;
