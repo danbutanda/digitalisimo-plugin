@@ -1,0 +1,9 @@
+/* Ofertas de DIGITALÍSIMO Tienda: caja sobria que hereda la letra y los colores del tema. */
+.digitalisimo-offers { margin: 0 0 1.5em; }
+.digitalisimo-offer, .digitalisimo-after-offer { border: 2px dashed currentColor; border-radius: 6px; padding: 12px 16px; margin: 0 0 12px; }
+.digitalisimo-offer__accept { display: block; cursor: pointer; }
+.digitalisimo-offer__accept input { margin-right: .4em; }
+.digitalisimo-offer__price del { opacity: .6; }
+.digitalisimo-offer__price ins { text-decoration: none; font-weight: 600; }
+.digitalisimo-offer__text, .digitalisimo-after-offer__note { margin: .4em 0 0; font-size: .92em; }
+.digitalisimo-after-offer__form { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
