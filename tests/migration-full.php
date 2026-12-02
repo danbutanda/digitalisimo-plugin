@@ -11,7 +11,7 @@
  * petición que empieza con él activo, como en un sitio real.
  */
 if ( '' === (string) ( $argv[1] ?? '' ) ) {
-	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'yoast_premium', 'yoast_import_fails', 'yoast_after_gaps', 'yoast_inactive', 'yoast_premium_off', 'yoast_breadcrumbs', 'yoast_blind', 'seopress_pro_folder', 'yoast_head_noindex', 'yoast_redirect_broken', 'seopress_analytics', 'seo_residue', 'yoast_network_archived', 'yoast_robots_kept', 'yoast_clock', 'yoast_uninstall_file', 'seo_network_two', 'seo_network_doubt', 'yoast_head_still', 'yoast_reactivate_fails', 'yoast_retire_crash', 'yoast_no_head_before', 'yoast_cached', 'yoast_redirect_same', 'seopress_pro_two', 'seopress_uninstall_unguarded', 'seo_block_mid_retire', 'seo_block_flap', 'yoast_all_fatal', 'yoast_cat_fatal', 'seo_cursor_network', 'yoast_stale_after', 'yoast_reactivate_output', 'yoast_redirect_code', 'yoast_network', 'seopress_pro', 'seopress_import_fails', 'seopress_gaps', 'seopress_uninstall_wipes', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_file_edit', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit', 'theme_porto_child_file_edit_nocaps', 'theme_porto_child_php_off', 'theme_porto_old_baseline', 'theme_porto_footer_lost', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
+	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'yoast_premium', 'yoast_import_fails', 'yoast_after_gaps', 'yoast_inactive', 'yoast_premium_off', 'yoast_breadcrumbs', 'yoast_blind', 'seopress_pro_folder', 'yoast_head_noindex', 'yoast_redirect_broken', 'seopress_analytics', 'seo_residue', 'yoast_network_archived', 'yoast_robots_kept', 'yoast_clock', 'yoast_uninstall_file', 'seo_network_two', 'seo_network_doubt', 'yoast_head_still', 'yoast_reactivate_fails', 'yoast_retire_crash', 'yoast_no_head_before', 'yoast_cached', 'yoast_redirect_same', 'seopress_pro_two', 'seopress_uninstall_unguarded', 'seo_block_mid_retire', 'seo_block_flap', 'yoast_all_fatal', 'yoast_cat_fatal', 'seo_cursor_network', 'yoast_stale_after', 'yoast_reactivate_output', 'yoast_redirect_code', 'seo_fail_then_click', 'seo_fail_then_cli', 'seo_intent_plugin_gone', 'seo_intent_activate_fails', 'seo_no_intent_cron', 'seo_owner_toggles', 'seo_intent_stale_cache', 'seo_intent_expired', 'yoast_500_stale', 'yoast_network', 'seopress_pro', 'seopress_import_fails', 'seopress_gaps', 'seopress_uninstall_wipes', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_file_edit', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit', 'theme_porto_child_file_edit_nocaps', 'theme_porto_child_php_off', 'theme_porto_old_baseline', 'theme_porto_footer_lost', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
 	$failed    = 0;
 	foreach ( $scenarios as $scenario ) {
 		$out = array();
@@ -1107,6 +1107,7 @@ switch ( $scenario ) {
 		check( false === Front::compare_head( $none, Front::fingerprint( 200, '<html><head><title>X</title></head><body><main>Plantas</main></body></html>' ) )[0], 'robots «none» es noindex: perderlo no responde igual.' );
 		// H5: la marca de frescura que Migración devuelve en una cabecera, y una respuesta sin eco no es comprobable.
 		check( 'X-Digitalisimo-Migration-Check: 123.45' === Full::check_header( '123.45' ) && '' === Full::check_header( "x\r\ny" ) && '' === Full::check_header( '' ), 'La cabecera de eco sólo con un valor limpio.' );
+		check( (bool) preg_match( '/^\d+\.\d{4}$/', Front::mark() ), 'Revisión crítica 4: la marca no depende de la configuración regional (sin coma): ' . Front::mark() );
 		check( ! Front::has_head( array( 'stale' => true ) + $h1 ), 'Una huella de una caché (sin eco) no tiene <head> que comparar.' );
 		// Playground: la redirección importada lleva los parámetros de la petición al destino, y una redirección a la misma
 		// dirección (la que pone una cookie) no es la regla.
@@ -3120,11 +3121,16 @@ switch ( $scenario ) {
 			check( (bool) get_option( Full::SEO_INTENT ) && ! active( 'wordpress-seo/wp-seo.php' ), 'La caché vuelve a fallar: la intención sigue guardada.' );
 			ob_start();
 			Full::intent_notice();
-			check( false !== strpos( (string) ob_get_clean(), 'Yoast SEO' ), 'El escritorio avisa mientras siga pendiente.' );
+			$notice = (string) ob_get_clean();
+			check( false !== strpos( $notice, 'Yoast SEO' ) && false !== strpos( $notice, 'caché' ) && false === strpos( $notice, ' solo ' ), 'El escritorio avisa mientras siga pendiente, con la causa real y sin prometer que se arregla solo: ' . strip_tags( $notice ) );
+			// Revisión crítica 4: sin cron de reactivación; con la caché bien, el siguiente clic lo vuelve a activar.
 			$GLOBALS['t']['ext_cache'] = false;
 			update_option( 'home', 'http://example.test' );
-			Full::intent_cron();
-			check( active( 'wordpress-seo/wp-seo.php' ) && active( 'wordpress-seo-premium/wp-seo-premium.php' ) && ! get_option( Full::SEO_INTENT ), 'Con la caché bien, el cron sólo lo vuelve a activar y borra la intención.' );
+			$state = request( true, 'clic3' );
+			for ( $i = 0; $i < 90 && empty( $state['done'] ); $i++ ) {
+				$state = request( false, 'clic3' );
+			}
+			check( ! get_option( Full::SEO_INTENT ) && ! empty( $state['done'] ) && position( 'activate:wordpress-seo/wp-seo.php' ) > -1, 'Con la caché bien, el siguiente clic lo vuelve a activar y borra la intención.' );
 			break;
 		}
 		$state = request( true, 'clic2' );
@@ -3207,6 +3213,145 @@ switch ( $scenario ) {
 		$GLOBALS['t']['sample_redirect'] = array( 'from' => 'http://example.test/vieja/', 'to' => 'http://example.test/nueva/', 'code' => 301 );
 		Front::$redirector = static function ( $url ) {
 			return array( active( 'wordpress-seo/wp-seo.php' ) ? 301 : 302, 'http://example.test/nueva/' );
+		};
+		drive();
+		check( active( 'wordpress-seo/wp-seo.php' ) && installed_now( 'wordpress-seo/wp-seo.php' ), 'Se reactiva: ' . ( Full::last( false )['kept']['yoast'] ?? '' ) );
+		break;
+
+	case 'seo_fail_then_click':
+	case 'seo_fail_then_cli':
+		// Revisión crítica 4 (A; x_fail_then_click y x_fail_then_cli): la reactivación falla en una pasada y queda la
+		// intención. El siguiente clic (o WP-CLI) la intenta una sola vez y sigue con el plan: nunca en bucle.
+		seo_plugins( YOAST );
+		$GLOBALS['t']['head_noindex']                              = true;
+		$GLOBALS['t']['fail_activate']['wordpress-seo/wp-seo.php'] = 'falta un archivo';
+		drive();
+		check( (bool) get_option( Full::SEO_INTENT ), 'Pasada 1: la intención queda pendiente.' );
+		if ( 'seo_fail_then_cli' === $scenario ) {
+			fake_wp_cli();
+			$err = cli_processes( false, 60 );
+			check( ! empty( $GLOBALS['t']['cli_done'] ) && count( $GLOBALS['t']['relaunch'] ?? array() ) < 15, 'WP-CLI termina sin relanzarse sin fin: ' . count( $GLOBALS['t']['relaunch'] ?? array() ) . ' ' . $err );
+			break;
+		}
+		$before = count( logged( 'activate:wordpress-seo/wp-seo.php' ) );
+		$state  = request( true, 'clic2' );
+		$n      = 1;
+		for ( ; $n < 120 && empty( $state['done'] ); $n++ ) {
+			$state = request( false, 'clic2' );
+		}
+		check( ! empty( $state['done'] ) && $n < 100, "El clic 2 termina ({$n} peticiones)." );
+		check( count( logged( 'activate:wordpress-seo/wp-seo.php' ) ) - $before <= 1, 'Lo intenta una sola vez por pasada: ' . ( count( logged( 'activate:wordpress-seo/wp-seo.php' ) ) - $before ) );
+		break;
+
+	case 'seo_intent_plugin_gone':
+	case 'seo_intent_activate_fails':
+		// Revisión crítica 4 (A; x_intent_plugin_gone): intención pendiente y el dueño borró el plugin (se suelta de la
+		// intención) o WordPress no deja activar Premium (se dice y la pasada sigue, sin bucle).
+		seo_plugins( YOAST );
+		$GLOBALS['t']['rows']['home']    = 'http://example.test';
+		$GLOBALS['t']['rows']['siteurl'] = 'http://example.test';
+		update_option( 'home', 'http://example.test' );
+		$GLOBALS['t']['alien_after_deactivate'] = 'wordpress-seo/wp-seo.php';
+		drive();
+		$GLOBALS['t']['ext_cache'] = false;
+		update_option( 'home', 'http://example.test' );
+		if ( 'seo_intent_plugin_gone' === $scenario ) {
+			foreach ( array_keys( YOAST ) as $file ) {
+				unset( $GLOBALS['t']['plugins'][ $file ] );
+			}
+		} else {
+			$GLOBALS['t']['fail_activate']['wordpress-seo-premium/wp-seo-premium.php'] = 'licencia vencida';
+		}
+		$state = request( true, 'clic2' );
+		$n     = 1;
+		for ( ; $n < 150 && empty( $state['done'] ); $n++ ) {
+			$state = request( false, 'clic2' );
+		}
+		$last = Full::last( false );
+		check( ! empty( $state['done'] ) && $n < 120, "El clic 2 termina ({$n} peticiones)." );
+		if ( 'seo_intent_plugin_gone' === $scenario ) {
+			check( ! get_option( Full::SEO_INTENT ) && (bool) preg_grep( '/ya no está instalado/', (array) $last['notes'] ), 'Lo que ya no existe se suelta de la intención y se dice: ' . json_encode( $last['notes'], JSON_UNESCAPED_UNICODE ) );
+		} else {
+			check( (bool) get_option( Full::SEO_INTENT ) && (bool) preg_grep( '/licencia vencida/', (array) $last['notes'] ), 'Lo que no se pudo activar se dice y la intención sigue: ' . json_encode( $last['notes'], JSON_UNESCAPED_UNICODE ) );
+			ob_start();
+			Full::intent_notice();
+			check( false !== strpos( (string) ob_get_clean(), 'licencia vencida' ), 'El aviso dice la causa real.' );
+		}
+		break;
+
+	case 'seo_no_intent_cron':
+		// Revisión crítica 4 (decisión: sin cron; x_cron_midrun y x_cron_alien_writes): a mitad de una pasada sana, con Yoast
+		// desactivado, nada lo vuelve a activar por su cuenta ni se programa nada; la pasada termina y lo retira.
+		seo_plugins( YOAST );
+		$state = request( true );
+		for ( $i = 0; $i < 80 && empty( $state['done'] ) && ! in_array( $state['stage'] ?? '', array( 'theme', 'verify' ), true ); $i++ ) {
+			$state = request();
+		}
+		check( ! method_exists( Full::class, 'intent_cron' ) && ! method_exists( Full::class, 'intent_watch' ), 'No hay cron de reactivación.' );
+		check( ! preg_grep( '/seo_reactivate/', array_keys( (array) ( $GLOBALS['t']['cron'] ?? array() ) ) ), 'Nada programado para reactivarlo.' );
+		for ( $i = 0; $i < 80 && empty( $state['done'] ); $i++ ) {
+			$state = request();
+		}
+		check( ! installed_now( 'wordpress-seo/wp-seo.php' ), 'La pasada termina y lo retira.' );
+		break;
+
+	case 'seo_owner_toggles':
+		// Revisión crítica 4 (D; x_owner_off_on_purpose): con la intención pendiente, el dueño activa Yoast a mano en Plugins
+		// (fuera de un paso de Migrar): la intención se borra y Migrar ya no lo vuelve a activar por su cuenta.
+		seo_plugins( YOAST );
+		$GLOBALS['t']['rows']['home']    = 'http://example.test';
+		$GLOBALS['t']['rows']['siteurl'] = 'http://example.test';
+		update_option( 'home', 'http://example.test' );
+		$GLOBALS['t']['alien_after_deactivate'] = 'wordpress-seo/wp-seo.php';
+		drive();
+		$GLOBALS['t']['ext_cache'] = false;
+		update_option( 'home', 'http://example.test' );
+		check( (bool) get_option( Full::SEO_INTENT ), 'Intención pendiente tras el bloqueo.' );
+		Full::plugin_toggled( 'wordpress-seo/wp-seo.php' );
+		check( ! get_option( Full::SEO_INTENT ), 'Al tocarlo a mano, la intención se borra.' );
+		break;
+
+	case 'seo_intent_stale_cache':
+		// Revisión crítica 4 (C): la intención se lee de la base, no de una caché vieja que dice que no existe.
+		seo_plugins( YOAST );
+		$GLOBALS['t']['rows']['home']    = 'http://example.test';
+		$GLOBALS['t']['rows']['siteurl'] = 'http://example.test';
+		update_option( 'home', 'http://example.test' );
+		$GLOBALS['t']['alien_after_deactivate'] = 'wordpress-seo/wp-seo.php';
+		drive();
+		$GLOBALS['t']['ext_cache'] = false;
+		update_option( 'home', 'http://example.test' );
+		$GLOBALS['t']['stale'][ Full::SEO_INTENT ] = null;
+		$state = request( true, 'clic2' );
+		for ( $i = 0; $i < 90 && empty( $state['done'] ); $i++ ) {
+			$state = request( false, 'clic2' );
+		}
+		check( position( 'activate:wordpress-seo/wp-seo.php' ) > position( 'ALIEN_ON' ), 'Lo vuelve a activar aunque la caché diga que no hay intención.' );
+		break;
+
+	case 'seo_intent_expired':
+		// Revisión crítica 4 (A): una intención de hace más de 30 días caduca: no se reactiva nada y se dice.
+		seo_plugins( YOAST, false );
+		update_option( Full::SEO_INTENT, array( 'network' => false, 'sites' => array(), 'deactivated' => array( 'yoast' => array( 'sites' => array( 1 => array_keys( YOAST ) ) ) ), 'rows' => array( 'yoast' => array( 'label' => 'Yoast SEO', 'files' => YOAST ) ), 'why' => 'x', 'at' => time() - 40 * 86400 ) );
+		$state = request( true, 'clic2' );
+		for ( $i = 0; $i < 90 && empty( $state['done'] ); $i++ ) {
+			$state = request( false, 'clic2' );
+		}
+		check( ! get_option( Full::SEO_INTENT ) && ! logged( 'activate:wordpress-seo/wp-seo.php' ) && (bool) preg_grep( '/caducó/', (array) Full::last( false )['notes'] ), 'Caduca sin reactivar y se dice: ' . json_encode( Full::last( false )['notes'], JSON_UNESCAPED_UNICODE ) );
+		break;
+
+	case 'yoast_500_stale':
+		// Revisión crítica 4 (F; x_500_stale): sin Yoast, la categoría da un 504 sin el eco de la comprobación: es un fallo
+		// (se reactiva), no una caché.
+		function get_terms( $args ) { return 'category' === $args['taxonomy'] ? array( (object) array( 'term_id' => 7 ) ) : array(); }
+		function get_term_link( $term ) { return home_url( '/categoria/plantas/' ); }
+		seo_plugins( YOAST );
+		$inner          = Front::$fetcher;
+		Front::$fetcher = static function ( $url ) use ( $inner ) {
+			if ( ! in_array( 'wordpress-seo/wp-seo.php', (array) get_blog_option( 1, 'active_plugins' ), true ) && false !== strpos( $url, 'categoria' ) ) {
+				return array( 504, '<h1>504 Gateway Time-out</h1>', 'stale' );
+			}
+			return $inner( $url );
 		};
 		drive();
 		check( active( 'wordpress-seo/wp-seo.php' ) && installed_now( 'wordpress-seo/wp-seo.php' ), 'Se reactiva: ' . ( Full::last( false )['kept']['yoast'] ?? '' ) );
