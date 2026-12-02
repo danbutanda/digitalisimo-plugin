@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: DIGITALÍSIMO Tienda
- * Description: Lo que le falta a la tienda, en un solo plugin con módulos que se encienden por separado (todos apagados de fábrica): reglas de pago y envío, suscripciones, complementos de producto y códigos QR por pedido, y en las próximas versiones tarjetas de regalo, anticipos y preventas, pago en una página, campañas de cupones, ofertas y embudos. Sin WooCommerce activo no hace nada.
+ * Description: Lo que le falta a la tienda, en un solo plugin con módulos que se encienden por separado (todos apagados de fábrica): reglas de pago y envío, suscripciones, complementos de producto, códigos QR por pedido, ofertas en el carrito y tras la compra, pago en una página y campañas de cupones, y en las próximas versiones tarjetas de regalo, anticipos y preventas y embudos. Sin WooCommerce activo no hace nada.
  * Version: 1.0.1
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-store
  * Requires at least: 6.0

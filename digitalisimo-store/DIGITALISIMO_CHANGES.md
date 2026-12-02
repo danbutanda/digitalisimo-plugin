@@ -40,3 +40,26 @@ orígenes y sus avisos están en `NOTICES.md`; el diseño, en `docs/TIENDA.md` d
   IVA; los archivos subidos entran en exportar y borrar datos personales y se limpian los huérfanos de más de 7 días. El
   código del pedido no se copia a suscripciones ni renovaciones y sólo lo ve el dueño con sesión o con la clave del
   pedido; un código heredado que no se puede dibujar se muestra como texto.
+
+## Fase 3 (2026-12-02, versión al publicar)
+
+- Módulo «Ofertas» (`modules/offers/`), escrito por DIGITALÍSIMO sin código de los plugins de embudos: oferta en el
+  carrito (un renglón del mismo pedido, en el pago clásico, en el de bloques por la Store API, con shortcode y widget) y
+  oferta tras la compra (un pedido hijo con su propio pago; el pedido padre nunca cambia). Marca los renglones y los
+  pedidos hijos con los mismos datos del original (`_wpfunnels_order_bump`, `_wpfunnels_order_bump_products`,
+  `_wpfunnels_offer_*`). Más robusto: precio y piezas puestos por el servidor antes de cada total, un solo renglón o un
+  solo hijo aunque haya doble clic (candado y clave padre:oferta), nunca un hijo de $0, sin acumular cupones de producto o
+  porcentaje en una oferta con descuento, sin cobro con tarjeta guardada (el cliente paga el hijo con la forma de pago que
+  quiera) y el hijo pendiente se cancela con su padre. El cambio en un clic trae, apagadas, las ofertas en el carrito
+  guardadas por el original (`order-bump-settings`).
+- Módulo «Pago en una página» (`modules/onepage/`), escrito sin código de One Page Checkout ni su iFrame Resizer: su
+  shortcode `woocommerce_one_page_checkout` como alias (con sus atributos) y su meta `_wcopc`; la página de pago se
+  detecta por sus datos y no con la pila de llamadas; el carrito sólo acepta los productos de la página.
+- Módulo «Campañas de cupones» (`modules/campaigns/`), escrito sin código de Coupon Campaigns ni su `vendor/`: la misma
+  taxonomía `coupon_campaign` y lo que el original anota al pagarse un pedido (`_coupons_processed`, la campaña en el
+  pedido y los totales del cupón), más fechas, un límite de pedidos por campaña contado sin carreras y su informe; alias
+  `[coupon_info]`.
+- Revisión de dinero (2026-12-02): el renglón de la oferta trae su precio desde que se carga la sesión; el hijo guarda su
+  clave al crearse; el uso de una campaña se guarda en seguida en el borrador del pago de bloques y se devuelve al borrarse
+  el pedido; un producto que se vende de uno en uno no pasa de 1 pieza en el pago en una página.
+
