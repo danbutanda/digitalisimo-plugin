@@ -194,9 +194,9 @@ function digi_store_step( $step ) {
 			$plain->save();
 			return array( 'plain' => $plain->get_id(), 'own' => is_wp_error( $own ) ? $own->get_error_message() : count( $own['addons'] ), 'group' => is_wp_error( $group ) ? $group->get_error_message() : $group['group']['id'], 'fields' => $fields, 'permalink' => get_permalink( $product ) );
 		case 'taxes':
-			$on = 'on' === ( $_GET['mode'] ?? '' );
+			$on = in_array( $_GET['mode'] ?? '', array( 'on', 'incl' ), true );
 			update_option( 'woocommerce_calc_taxes', $on ? 'yes' : 'no' );
-			update_option( 'woocommerce_prices_include_tax', 'no' );
+			update_option( 'woocommerce_prices_include_tax', 'incl' === ( $_GET['mode'] ?? '' ) ? 'yes' : 'no' );
 			update_option( 'woocommerce_tax_display_cart', 'excl' );
 			update_option( 'woocommerce_tax_display_shop', 'excl' );
 			if ( $on && ! WC_Tax::find_rates( array( 'country' => 'MX' ) ) ) {
@@ -301,14 +301,19 @@ function digi_store_step( $step ) {
 			if ( ! $order ) return array( 'missing' => true );
 			$items = array();
 			foreach ( $order->get_items() as $item ) {
-				$items[] = array( 'name' => $item->get_name(), 'product' => $item->get_product_id(), 'qty' => $item->get_quantity(), 'subtotal' => (float) $item->get_subtotal(), 'total' => (float) $item->get_total(), 'offer' => (string) $item->get_meta( '_digitalisimo_offer' ), 'bump' => (string) $item->get_meta( '_wpfunnels_order_bump' ), 'upsell' => (string) $item->get_meta( '_wpfunnels_upsell' ) );
+				$items[] = array( 'name' => $item->get_name(), 'product' => $item->get_product_id(), 'qty' => $item->get_quantity(), 'subtotal' => (float) $item->get_subtotal(), 'total' => (float) $item->get_total(), 'tax' => (float) $item->get_total_tax(), 'addons' => (string) $item->get_meta( '_pao_total' ), 'offer' => (string) $item->get_meta( '_digitalisimo_offer' ), 'bump' => (string) $item->get_meta( '_wpfunnels_order_bump' ), 'upsell' => (string) $item->get_meta( '_wpfunnels_upsell' ) );
 			}
 			$children = $order->get_meta( '_digitalisimo_offer_children' );
-			$by_parent = wc_get_orders( array( 'parent' => $order->get_id(), 'limit' => 20, 'return' => 'ids', 'type' => 'shop_order' ) );
-			return array( 'id' => $order->get_id(), 'status' => $order->get_status(), 'total' => (float) $order->get_total(), 'shipping' => (float) $order->get_shipping_total(), 'payment' => $order->get_payment_method(), 'items' => $items, 'ficha' => (string) $order->get_meta( '_digi_oxxo_ficha' ), 'bumps' => $order->get_meta( '_wpfunnels_order_bump_products' ), 'children' => is_array( $children ) ? $children : array(), 'by_parent' => array_map( 'intval', (array) $by_parent ), 'parent' => $order->get_parent_id(), 'offer_parent' => (string) $order->get_meta( '_wpfunnels_offer_parent_id' ), 'key' => $order->get_order_key(), 'received_url' => $order->get_checkout_order_received_url(), 'coupons' => $order->get_coupon_codes(), 'processed' => (string) $order->get_meta( '_coupons_processed' ), 'campaigns' => array_map( 'intval', (array) wp_get_object_terms( $order->get_id(), 'coupon_campaign', array( 'fields' => 'ids' ) ) ), 'claimed' => $order->get_meta( '_digitalisimo_campaigns_claimed' ), 'offer_id_rows' => (int) $GLOBALS['wpdb']->get_var( $GLOBALS['wpdb']->prepare( \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled() ? "SELECT COUNT(*) FROM {$GLOBALS['wpdb']->prefix}wc_orders_meta WHERE order_id = %d AND meta_key = '_digitalisimo_offer_id'" : "SELECT COUNT(*) FROM {$GLOBALS['wpdb']->postmeta} WHERE post_id = %d AND meta_key = '_digitalisimo_offer_id'", $order->get_id() ) ) );
+			// Los hijos de una oferta no usan parent (revisión crítica A1): se buscan por su meta.
+			$by_parent = wc_get_orders( array( 'meta_key' => '_digitalisimo_offer_parent', 'meta_value' => (string) $order->get_id(), 'limit' => 20, 'return' => 'ids', 'type' => 'shop_order', 'status' => array_keys( wc_get_order_statuses() ) ) );
+			return array( 'id' => $order->get_id(), 'status' => $order->get_status(), 'total' => (float) $order->get_total(), 'shipping' => (float) $order->get_shipping_total(), 'payment' => $order->get_payment_method(), 'items' => $items, 'tax' => (float) $order->get_total_tax(), 'ficha' => (string) $order->get_meta( '_digi_oxxo_ficha' ), 'bumps' => $order->get_meta( '_wpfunnels_order_bump_products' ), 'children' => is_array( $children ) ? $children : array(), 'by_parent' => array_map( 'intval', (array) $by_parent ), 'parent' => $order->get_parent_id(), 'offer_parent' => (string) $order->get_meta( '_wpfunnels_offer_parent_id' ), 'key' => $order->get_order_key(), 'received_url' => $order->get_checkout_order_received_url(), 'coupons' => $order->get_coupon_codes(), 'processed' => (string) $order->get_meta( '_coupons_processed' ), 'campaigns' => array_map( 'intval', (array) wp_get_object_terms( $order->get_id(), 'coupon_campaign', array( 'fields' => 'ids' ) ) ), 'claimed' => $order->get_meta( '_digitalisimo_campaigns_claimed' ), 'offer_id_rows' => (int) $GLOBALS['wpdb']->get_var( $GLOBALS['wpdb']->prepare( \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled() ? "SELECT COUNT(*) FROM {$GLOBALS['wpdb']->prefix}wc_orders_meta WHERE order_id = %d AND meta_key = '_digitalisimo_offer_id'" : "SELECT COUNT(*) FROM {$GLOBALS['wpdb']->postmeta} WHERE post_id = %d AND meta_key = '_digitalisimo_offer_id'", $order->get_id() ) ) );
 		case 'offer_stats':
 			wp_set_current_user( 1 );
 			return \Digitalisimo\Store\Offers\Api::run( 'stats', array() );
+		case 'delete':
+			$order = wc_get_order( absint( $_GET['id'] ?? 0 ) );
+			if ( $order ) $order->delete( true );
+			return array( 'deleted' => ! wc_get_order( absint( $_GET['id'] ?? 0 ) ) );
 		case 'cancel':
 			$order = wc_get_order( absint( $_GET['id'] ?? 0 ) );
 			$order->update_status( 'cancelled', 'Cancelado en el ensayo.' );

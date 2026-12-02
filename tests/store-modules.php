@@ -166,10 +166,17 @@ $switch = Originals::switch_module( 'campaigns' );
 store_check( is_array( $switch ) && 'campanas-copia/main.php' === $switch['deactivated'] && 'same-data' === $switch['adopted']['adopted'] && 'on' === Modules::state( 'campaigns' ), 'El de campañas, también (la misma taxonomía).' );
 $GLOBALS['fake_posts'] = array( 900 => array( 'type' => 'wpfunnels', 'status' => 'publish' ), 901 => array( 'type' => 'wpfunnel_steps', 'status' => 'publish' ) );
 $GLOBALS['wp']['posts_meta'][901] = array( 'order-bump-settings' => array( array( 'product' => 11, 'discountOption' => 'discount-percentage', 'discountValue' => 10, 'isEnabled' => true ), array( 'quantity' => 1 ) ) );
+store_test_activate_plugin( 'wpfunnels-pro/wpfnl-pro.php' ); Originals::reset();
+// Revisión crítica A4 · el botón del cambio pide confirmar en el navegador lo que se apaga (D19).
+function add_query_arg( $args, $url = '' ) { return $url . '?' . http_build_query( (array) $args ); }
+function wp_nonce_url( $url, $action ) { return $url . '&_wpnonce=x'; }
+class Digitalisimo_Notices { public static $shown = array(); public static function site( $id ) { return $id; } public static function show( $id, $type, $content, $args = array() ) { self::$shown[ $id ] = $content; } }
+Originals::notices();
+store_check( false !== strpos( Digitalisimo_Notices::$shown['store-sleeping-offers'] ?? '', 'onclick="return confirm(' ), 'A4: el botón del cambio de Ofertas pide confirmar en el navegador que los embudos se apagan.' );
 $need = Originals::switch_module( 'offers' );
 store_check( is_wp_error( $need ) && 'digitalisimo_store_switch_confirm' === $need->get_error_code() && false !== strpos( $need->get_error_message(), '1 embudo' ) && '' !== Originals::active( 'offers' ) && false === get_option( 'digitalisimo_store_offers' ), 'Con embudos publicados, el cambio de Ofertas dice que se apagan y pide aceptarlo (sin hacer nada antes).' );
 $switch = Originals::switch_module( 'offers', false, true );
-store_check( is_array( $switch ) && 'wpfunnels/wpfnl.php' === $switch['deactivated'] && 1 === $switch['adopted']['created'] && 1 === $switch['adopted']['skipped'] && 'on' === Modules::state( 'offers' ), 'Aceptado: trae su oferta en el carrito (la entrada sin producto se salta) y lo desactiva.' );
+store_check( is_array( $switch ) && array( 'wpfunnels/wpfnl.php', 'wpfunnels-pro/wpfnl-pro.php' ) === $switch['deactivated_all'] && 1 === $switch['adopted']['created'] && 1 === $switch['adopted']['skipped'] && 'on' === Modules::state( 'offers' ) && '' === Originals::active( 'offers' ), 'Aceptado: trae su oferta en el carrito (la entrada sin producto se salta) y desactiva TODOS sus archivos activos (A4: el libre y el Pro).' );
 $saved = get_option( 'digitalisimo_store_offers' );
 $first = is_array( $saved ) ? reset( $saved ) : array();
 store_check( false === $first['enabled'] && 'percent' === $first['discount_type'] && 10.0 === (float) $first['discount_value'] && 'step:901:0' === $first['source'] && 0 === Modules::live_offers(), 'La oferta traída queda apagada (allá sólo salía en su embudo) y recuerda de dónde vino.' );

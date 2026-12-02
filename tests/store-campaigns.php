@@ -156,6 +156,56 @@ $unsaved->update_meta_data( '_digitalisimo_campaigns_claimed', array( $otono ) )
 Campaigns::release_order( $unsaved );
 store_check( 1 === campaign_used( $otono ) && ! isset( $GLOBALS['store_db']['orders_meta'][0] ), 'Un pedido del pago clásico que falló antes de guardarse devuelve su uso sin escribir metas sueltas.' );
 
+// Revisión crítica M1 · Un pedido pendiente viejo (una ficha que nadie pagó) suelta su uso: 48 horas de fábrica, o lo que
+// diga su vencimiento de pago; M3 · si después se paga y la campaña ya no tiene lugar, entra (ya pagó) y queda anotado.
+function get_post_type( $id ) { return isset( $GLOBALS['store_db']['orders'][ (int) $id ] ) ? 'shop_order' : 'page'; }
+Api::run( 'update', array( 'campaign_id' => $otono, 'campaign' => array( 'limit' => 2 ) ) );
+$GLOBALS['store_db']['termmeta'][ $otono ]['_digitalisimo_campaign_used'] = '0';
+$old = campaign_order( 430, array( 'otono' => 10 ) );
+Campaigns::claim( $old );
+$old->save_meta_data();
+$GLOBALS['store_db']['orders'][430]['created'] = time() - 3 * DAY_IN_SECONDS;
+$fresh = campaign_order( 431, array( 'otono' => 10 ) );
+Campaigns::claim( $fresh );
+$fresh->save_meta_data();
+$ficha = campaign_order( 432, array( 'otono' => 10 ), 'on-hold' );
+$GLOBALS['store_db']['termmeta'][ $otono ]['_digitalisimo_campaign_limit'] = '5';
+Campaigns::claim( $ficha );
+$ficha->update_meta_data( '_digitalisimo_payment_expires', time() + DAY_IN_SECONDS );
+$ficha->save_meta_data();
+$GLOBALS['store_db']['orders'][432]['created'] = time() - 3 * DAY_IN_SECONDS;
+$GLOBALS['store_db']['termmeta'][ $otono ]['_digitalisimo_campaign_limit'] = '2';
+store_check( 3 === campaign_used( $otono ), 'Preparación: tres pedidos pendientes con su uso.' );
+$released = Campaigns::expire_holds();
+store_check( 1 === $released && 2 === campaign_used( $otono ) && ! isset( $GLOBALS['store_db']['orders_meta'][430]['_digitalisimo_campaigns_claimed'] ) && 1 === count( $GLOBALS['store_db']['orders'][430]['notes'] ), 'M1: el pendiente de hace 3 días suelta su uso (con nota); el reciente y la ficha que todavía no vence lo conservan.' );
+store_check( 0 === Campaigns::expire_holds(), 'M1: repetir no suelta nada más.' );
+update_option( 'digitalisimo_store_campaigns_hold_hours', 1 );
+$GLOBALS['store_db']['orders'][431]['created'] = time() - 2 * HOUR_IN_SECONDS;
+store_check( 1 === Campaigns::expire_holds() && 1 === campaign_used( $otono ), 'M1: las horas son configurables (1 hora).' );
+delete_option( 'digitalisimo_store_campaigns_hold_hours' );
+Campaigns::claim( campaign_order( 433, array( 'otono' => 10 ) ) );
+Campaigns::claim( campaign_order( 434, array( 'otono' => 10 ) ), false );
+store_check( 3 === campaign_used( $otono ), 'Preparación: la campaña se llenó con otros pedidos.' );
+$GLOBALS['store_db']['orders'][430]['status'] = 'processing';
+Campaigns::status_changed( 430, 'pending', 'processing', wc_get_order( 430 ) );
+$notes = $GLOBALS['store_db']['orders'][430]['notes'];
+store_check( 4 === campaign_used( $otono ) && false !== strpos( end( $notes ), 'límite' ), 'M3: la ficha vieja que sí se pagó entra (ya pagó) y el pedido anota que la campaña pasó su límite.' );
+// M2 · Sin las tablas propias de pedidos: la papelera y el borrado de WordPress también devuelven el uso.
+Campaigns::reset(); Campaigns::init();
+update_option( 'woocommerce_custom_orders_table_enabled', 'no' );
+$legacy = campaign_order( 440, array( 'otono' => 10 ) );
+Campaigns::claim( $legacy, false );
+$legacy->save_meta_data();
+$before = campaign_used( $otono );
+do_action( 'trashed_post', 440 );
+store_check( $before - 1 === campaign_used( $otono ), 'M2: mandar el pedido a la papelera (sin HPOS) devuelve su uso.' );
+do_action( 'untrashed_post', 440 );
+store_check( $before === campaign_used( $otono ), 'M2: sacarlo de la papelera lo vuelve a tomar.' );
+do_action( 'before_delete_post', 440 );
+store_check( $before - 1 === campaign_used( $otono ), 'M2: borrarlo lo devuelve.' );
+do_action( 'trashed_post', 99999 );
+update_option( 'woocommerce_custom_orders_table_enabled', 'yes' );
+
 // 5. Lo que anota el original al pagarse (una sola vez).
 $p = campaign_order( 410, array( 'verano10' => 90 ), 'processing' );
 Campaigns::save_usage_data( 410 );

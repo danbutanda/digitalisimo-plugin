@@ -632,6 +632,7 @@ jobs:
           php tests/store-addons.php
           php tests/store-codes.php
           php tests/store-offers.php
+          php tests/store-offers-review.php
           php tests/store-onepage.php
           php tests/store-campaigns.php
           php tests/elements-store-widgets.php

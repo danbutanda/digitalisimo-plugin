@@ -396,7 +396,7 @@ try {
   check(fo1b.total === fo1.total && fo1b.ficha === fo1.ficha && fo1b.items.length === fo1.items.length && 'on-hold' === fo1b.status, 'El padre con ficha OXXO no cambió: mismo monto, misma ficha, mismos renglones, en espera', `${fo1.total}→${fo1b.total} ${fo1.ficha}→${fo1b.ficha}`);
   let fc = await probe('order_full', { id: childId });
   check(1 === fc.offer_id_rows, 'El hijo guarda su oferta una sola vez (sin metas repetidas)', JSON.stringify(fc.offer_id_rows));
-  check('pending' === fc.status && fc.parent === ob1.id && String(ob1.id) === fc.offer_parent && 450 === fc.total && 'yes' === fc.items?.[0]?.upsell, 'El hijo: pendiente de pago, del padre (con las metas del original), $450 calculado en el servidor', JSON.stringify(fc).slice(0, 400));
+  check('pending' === fc.status && 0 === fc.parent && String(ob1.id) === fc.offer_parent && 450 === fc.total && 'yes' === fc.items?.[0]?.upsell, 'El hijo: pendiente de pago, del padre por sus metas (sin parent: borrar el padre no lo borra), $450 calculado en el servidor', JSON.stringify(fc).slice(0, 400));
   const payChild = async (full, method) => {
     const pj = new Jar();
     await store('cart', pj);
@@ -436,6 +436,47 @@ try {
   const sa = (ost.offers || []).find((o) => o.id === of.after) || {};
   check(3 === scart.accepted && 2 === scart.paid && 1 === scart.pending && 320 === scart.revenue, 'Informe de la oferta en el carrito: 3 aceptadas, 2 pagadas por $320 (la de OXXO en espera, pendiente)', JSON.stringify(scart));
   check(3 === sa.accepted && 1 === sa.paid && 450 === sa.revenue && 1 === sa.declined, 'Informe de la oferta tras la compra: 3 aceptadas, 1 pagada por $450, 1 «no, gracias»', JSON.stringify(sa));
+
+  // Revisión crítica A1: borrar el padre (con su hijo pagado) no borra el hijo.
+  const del = await probe('delete', { id: ob2.id });
+  const fc2b = await probe('order_full', { id: child2 });
+  check(del.deleted && !fc2b.missing && 'processing' === fc2b.status && 450 === fc2b.total, 'A1: borrar el pedido padre no borra su hijo pagado', JSON.stringify({ del, status: fc2b.status, total: fc2b.total }));
+  // Revisión crítica A2: el renglón de la oferta no lleva complementos aunque el navegador mande sus campos (POST o dirección).
+  const envField = ad.fields?.Envoltura?.field;
+  const a2c = new Jar();
+  await request('GET', `/?add-to-cart=${of.main}`, { jar: a2c });
+  const a2p = await request('GET', cpath, { jar: a2c });
+  const a2n = (a2p.text.match(/data-digitalisimo-offers[^>]*data-nonce="([a-f0-9]+)"/) || [])[1];
+  await request('POST', ajaxPath, { jar: a2c, form: { security: a2n, offer: of.cart, accept: '1', [`${envField}[]`]: '0' } });
+  const a2o = await request('POST', '/?wc-ajax=update_order_review', { jar: a2c, form: { security: (a2p.text.match(/"update_order_review_nonce":"([a-f0-9]+)"/) || [])[1], payment_method: 'digi_card', country: 'MX', state: 'NL', postcode: '64000', has_full_address: 'true', post_data: '' } });
+  const a2frag = JSON.stringify(a2o.json?.fragments || {});
+  check(envField && /Pilas de prueba/.test(a2frag) && !/Papel de regalo/.test(a2frag) && /160\.00/.test(a2frag), 'A2 (pago clásico): con el campo de la envoltura en el POST, la oferta queda a $160 y sin envoltura', a2frag.slice(0, 600));
+  const a2s = new Jar();
+  await store('cart', a2s);
+  await store('cart/add-item', a2s, 'POST', { id: of.main, quantity: 1 });
+  const a2e = await request('POST', `/?rest_route=${encodeURIComponent('/wc/store/v1/cart/extensions')}&${encodeURIComponent(`${envField}[]`)}=0`, { jar: a2s, body: { namespace: 'digitalisimo-store-offers', data: { offer: of.cart, accept: true } } });
+  const a2line = (a2e.json?.items || []).find((i) => i.id === of.pilas);
+  check(200 === a2e.status && '16000' === a2line?.prices?.price && !(a2line?.item_data || []).some((d) => /Papel de regalo/.test(d.value || '')), 'A2 (Store API): con el campo en la dirección, la oferta queda a $160 y sin envoltura', `${a2e.status} ${JSON.stringify(a2line?.prices)} ${JSON.stringify(a2line?.item_data)}`);
+  // Con IVA (16 %): precios sin IVA y con IVA incluido; la oferta y el pedido hijo llevan el IVA de la tienda.
+  for (const mode of ['on', 'incl']) {
+    await probe('taxes', { mode });
+    const t = await blocksOrder('digi_card', true);
+    const tf = await probe('order_full', { id: t.id });
+    const tp = tf.items?.find((i) => i.product === of.pilas) || {};
+    const lineGross = Math.round((tp.total + tp.tax) * 100) / 100;
+    const expected = 'on' === mode ? 185.6 : 160;
+    const label = 'on' === mode ? 'sin incluir' : 'incluido';
+    check('processing' === tf.status && lineGross === expected, `IVA ${label}: la oferta en el carrito cuesta $${expected} con IVA`, JSON.stringify(tp));
+    const tj = new Jar();
+    const tpage = await afterPage(tf, tj);
+    const tAcc = await postAfter(tf, tj, (tpage.text.match(/name="_wpnonce" value="([a-f0-9]+)"/) || [])[1], 'accept');
+    const tchild = Number(((tAcc.headers.location || '').match(/order-pay[=/](\d+)/) || [])[1] || 0);
+    const tcf = await probe('order_full', { id: tchild });
+    const childExpected = 'on' === mode ? 522 : 450;
+    check(tchild > 0 && Math.abs(tcf.total - childExpected) < 0.01 && tcf.tax > 0, `IVA ${label}: el pedido hijo cuesta $${childExpected} con IVA (el mismo precio que se le mostró)`, JSON.stringify({ total: tcf.total, tax: tcf.tax, items: tcf.items }));
+    check((await probe('order_full', { id: t.id })).total === tf.total, `IVA ${label}: el padre no cambia`, '');
+  }
+  await probe('taxes', { mode: 'off' });
 
   start('U · pago en una página');
   const op = await probe('onepage_seed');

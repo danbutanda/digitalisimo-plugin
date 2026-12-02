@@ -115,4 +115,14 @@ store_check( false === Onepage::is_checkout( false ), 'Otra página no.' );
 $GLOBALS['wp']['ajax'] = true;
 $GLOBALS['queried'] = new WP_Post( 10, '[woocommerce_one_page_checkout]' );
 store_check( false === Onepage::is_checkout( false ), 'En AJAX no se cambia nada.' );
+// Revisión crítica B3 · La página con el pago no se guarda en la caché de páginas (lleva el carrito de cada cliente).
+function nocache_headers() { $GLOBALS['nocache'] = ( $GLOBALS['nocache'] ?? 0 ) + 1; }
+class WC_Cache_Helper { public static $n = 0; public static function set_nocache_constants() { self::$n++; } }
+$GLOBALS['wp']['ajax'] = false;
+$GLOBALS['queried'] = new WP_Post( 22, 'Hola' );
+do_action( 'template_redirect' );
+store_check( empty( $GLOBALS['nocache'] ) && 0 === WC_Cache_Helper::$n, 'B3: una página cualquiera no cambia su caché.' );
+$GLOBALS['queried'] = new WP_Post( 10, '[woocommerce_one_page_checkout]' );
+do_action( 'template_redirect' );
+store_check( 1 === ( $GLOBALS['nocache'] ?? 0 ) && 1 === WC_Cache_Helper::$n, 'B3: la página de pago en una página pide no guardarse en caché.' );
 store_done( 'Pago en una página' );

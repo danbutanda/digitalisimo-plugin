@@ -169,8 +169,12 @@ class Store_Test_Order {
 	public function get_checkout_payment_url() { return 'https://tienda.test/finalizar-compra/order-pay/' . $this->id . '/?pay_for_order=true&key=' . $this->get_order_key(); }
 	public function get_checkout_order_received_url() { return 'https://tienda.test/finalizar-compra/order-received/' . $this->id . '/?key=' . $this->get_order_key(); }
 	public function get_coupon_codes() { return array_keys( $this->row( 'coupons', array() ) ); }
+	public function get_date_created() { return new Store_Test_Date( $this->row( 'created', time() ) ); }
+	public function get_billing_email() { return $this->row( 'email', 'ana@example.test' ); }
+	public function delete( $force = false ) { unset( $GLOBALS['store_db']['orders'][ $this->id ], $GLOBALS['store_db']['orders_meta'][ $this->id ] ); return true; }
 	public function get_items_of( $type ) { $c = $this->row( 'coupons', array() ); return 'coupon' === $type ? array_map( function ( $code, $discount ) { return new Store_Test_Coupon_Item( $code, $discount ); }, array_keys( $c ), array_values( $c ) ) : $this->get_items(); }
 }
+class Store_Test_Date { public $t; public function __construct( $t ) { $this->t = (int) $t; } public function getTimestamp() { return $this->t; } }
 class Store_Test_Coupon_Item { public $code, $discount; public function __construct( $c, $d ) { $this->code = $c; $this->discount = (float) $d; } public function get_code() { return $this->code; } public function get_discount() { return $this->discount; } }
 function wc_create_order( $args = array() ) {
 	$id = ++$GLOBALS['store_db']['next_post'];
