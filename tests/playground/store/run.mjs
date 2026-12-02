@@ -395,6 +395,7 @@ try {
   check(1 === fo1b.by_parent.length && fo1b.by_parent[0] === childId, 'Un solo pedido hijo por aceptación', JSON.stringify(fo1b.by_parent));
   check(fo1b.total === fo1.total && fo1b.ficha === fo1.ficha && fo1b.items.length === fo1.items.length && 'on-hold' === fo1b.status, 'El padre con ficha OXXO no cambió: mismo monto, misma ficha, mismos renglones, en espera', `${fo1.total}→${fo1b.total} ${fo1.ficha}→${fo1b.ficha}`);
   let fc = await probe('order_full', { id: childId });
+  check(1 === fc.offer_id_rows, 'El hijo guarda su oferta una sola vez (sin metas repetidas)', JSON.stringify(fc.offer_id_rows));
   check('pending' === fc.status && fc.parent === ob1.id && String(ob1.id) === fc.offer_parent && 450 === fc.total && 'yes' === fc.items?.[0]?.upsell, 'El hijo: pendiente de pago, del padre (con las metas del original), $450 calculado en el servidor', JSON.stringify(fc).slice(0, 400));
   const payChild = async (full, method) => {
     const pj = new Jar();

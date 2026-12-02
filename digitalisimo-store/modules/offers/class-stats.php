@@ -44,7 +44,7 @@ final class Stats {
 	}
 
 	/**
-	 * Pedidos hijos de ofertas tras la compra por oferta y estado.
+	 * Pedidos hijos de ofertas tras la compra por oferta y estado (cada pedido una sola vez, aunque su meta se repita).
 	 *
 	 * @return array filas array( offer, status, order_count, revenue )
 	 */
@@ -54,9 +54,9 @@ final class Stats {
 			return array();
 		}
 		if ( Offers::hpos() ) {
-			$sql = "SELECT m.meta_value AS offer, o.status AS status, COUNT(*) AS order_count, SUM(o.total_amount) AS revenue FROM {$wpdb->prefix}wc_orders_meta m INNER JOIN {$wpdb->prefix}wc_orders o ON o.id = m.order_id WHERE m.meta_key = '_digitalisimo_offer_id' AND o.type = 'shop_order' AND o.status <> 'trash' GROUP BY m.meta_value, o.status";
+			$sql = "SELECT d.offer AS offer, d.status AS status, COUNT(*) AS order_count, SUM(d.total) AS revenue FROM (SELECT DISTINCT o.id AS id, m.meta_value AS offer, o.status AS status, o.total_amount AS total FROM {$wpdb->prefix}wc_orders_meta m INNER JOIN {$wpdb->prefix}wc_orders o ON o.id = m.order_id WHERE m.meta_key = '_digitalisimo_offer_id' AND o.type = 'shop_order' AND o.status <> 'trash') d GROUP BY d.offer, d.status";
 		} else {
-			$sql = "SELECT m.meta_value AS offer, p.post_status AS status, COUNT(*) AS order_count, SUM(t.meta_value + 0) AS revenue FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id LEFT JOIN {$wpdb->postmeta} t ON t.post_id = m.post_id AND t.meta_key = '_order_total' WHERE m.meta_key = '_digitalisimo_offer_id' AND p.post_type = 'shop_order' AND p.post_status <> 'trash' GROUP BY m.meta_value, p.post_status";
+			$sql = "SELECT d.offer AS offer, d.status AS status, COUNT(*) AS order_count, SUM(d.total) AS revenue FROM (SELECT DISTINCT p.ID AS id, m.meta_value AS offer, p.post_status AS status, (SELECT t.meta_value + 0 FROM {$wpdb->postmeta} t WHERE t.post_id = p.ID AND t.meta_key = '_order_total' LIMIT 1) AS total FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = '_digitalisimo_offer_id' AND p.post_type = 'shop_order' AND p.post_status <> 'trash') d GROUP BY d.offer, d.status";
 		}
 		return (array) $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- sin valores del usuario.
 	}
