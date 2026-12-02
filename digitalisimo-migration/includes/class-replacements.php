@@ -325,7 +325,7 @@ final class Replacements {
 				if ( $set( 'roles' ) ) {
 					$issues[] = 'roles excluidos';
 				}
-				foreach ( array( 'purchases', 'add_to_cart', 'remove_from_cart', 'begin_checkout', 'view_product', 'download_tracking_enable', 'link_tracking_enable', 'affiliate_tracking_enable', 'phone_tracking' ) as $key ) {
+				foreach ( array( 'purchases', 'add_to_cart', 'remove_from_cart', 'begin_checkout', 'view_product', 'view_item_list', 'select_item', 'not_found_tracking', 'download_tracking_enable', 'link_tracking_enable', 'affiliate_tracking_enable', 'phone_tracking' ) as $key ) {
 					if ( $set( $key ) ) {
 						$issues[] = 'eventos de tienda o de seguimiento';
 						break;

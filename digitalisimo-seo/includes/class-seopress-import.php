@@ -679,7 +679,7 @@ class Digitalisimo_Integrations_SEOPress_Import {
 		$issues = array();
 		if ( $on( 'disable' ) || $on( 'half_disable' ) ) $issues[] = 'consentimiento de cookies';
 		if ( $on( 'roles' ) ) $issues[] = 'roles excluidos';
-		foreach ( array( 'purchases', 'add_to_cart', 'remove_from_cart', 'begin_checkout', 'view_product', 'download_tracking_enable', 'link_tracking_enable', 'affiliate_tracking_enable', 'phone_tracking' ) as $key ) {
+		foreach ( array( 'purchases', 'add_to_cart', 'remove_from_cart', 'begin_checkout', 'view_product', 'view_item_list', 'select_item', 'not_found_tracking', 'download_tracking_enable', 'link_tracking_enable', 'affiliate_tracking_enable', 'phone_tracking' ) as $key ) {
 			if ( $on( $key ) ) { $issues[] = 'eventos de tienda o de seguimiento'; break; }
 		}
 		foreach ( array( 'cd_author', 'cd_category', 'cd_tag', 'cd_post_type', 'cd_logged_in_user' ) as $key ) {

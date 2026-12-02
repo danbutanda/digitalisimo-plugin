@@ -85,7 +85,10 @@ final class Front {
 		if ( is_callable( self::$fetcher ) ) {
 			return call_user_func( self::$fetcher, $url );
 		}
-		$url = add_query_arg( 'digitalisimo-migration-check', (string) microtime( true ), $url );
+		// La marca de esta petición: Migración la devuelve en una cabecera (Full::echo_check()); una respuesta sin ese eco
+		// llegó de una caché de página y no dice cómo responde el sitio ahora (revisión crítica 3, H5).
+		$mark = (string) microtime( true );
+		$url  = add_query_arg( 'digitalisimo-migration-check', $mark, $url );
 		// Las cookies que pone una redirección (consentimiento, idioma) viajan al salto siguiente, como en un navegador.
 		$jar = array( 'comment_author_digitalisimo_migration' => '1' );
 		for ( $hop = 0; $hop <= 3; $hop++ ) {
@@ -107,12 +110,13 @@ final class Front {
 			$code     = (int) wp_remote_retrieve_response_code( $response );
 			$location = (string) wp_remote_retrieve_header( $response, 'location' );
 			if ( $code < 300 || $code >= 400 || '' === $location ) {
-				return array( $code, (string) wp_remote_retrieve_body( $response ) );
+				$echo = (string) wp_remote_retrieve_header( $response, 'x-digitalisimo-migration-check' );
+				return $echo === $mark ? array( $code, (string) wp_remote_retrieve_body( $response ) ) : array( $code, (string) wp_remote_retrieve_body( $response ), 'stale' );
 			}
 			if ( preg_match( '#wp-login\.php|/wp-admin(/|$)#', $location ) ) {
 				return array( $code, '', 'login' );
 			}
-			$url = 0 === strpos( $location, '/' ) ? home_url( $location ) : $location;
+			$url = add_query_arg( 'digitalisimo-migration-check', $mark, 0 === strpos( $location, '/' ) ? home_url( $location ) : $location );
 		}
 		return array( $code, '' );
 	}
@@ -153,7 +157,7 @@ final class Front {
 	/** ¿Hay algo del <head> que comparar? (una página sin título, descripción, robots ni canonical no dice nada). Pura. */
 	public static function has_head( array $snapshot ) {
 		$head = (array) ( $snapshot['head'] ?? array() );
-		return (int) ( $snapshot['status'] ?? 0 ) >= 200 && (int) ( $snapshot['status'] ?? 0 ) < 300 && empty( $snapshot['fatal'] ) && ( '' !== (string) ( $head['title'] ?? '' ) || '' !== (string) ( $head['description'] ?? '' ) || '' !== (string) ( $head['robots'] ?? '' ) || '' !== (string) ( $head['canonical'] ?? '' ) );
+		return empty( $snapshot['stale'] ) && (int) ( $snapshot['status'] ?? 0 ) >= 200 && (int) ( $snapshot['status'] ?? 0 ) < 300 && empty( $snapshot['fatal'] ) && ( '' !== (string) ( $head['title'] ?? '' ) || '' !== (string) ( $head['description'] ?? '' ) || '' !== (string) ( $head['robots'] ?? '' ) || '' !== (string) ( $head['canonical'] ?? '' ) );
 	}
 
 	/**
@@ -168,8 +172,9 @@ final class Front {
 		$meta = static function ( $name ) use ( $head ) {
 			$out = array();
 			foreach ( (array) ( preg_match_all( '#<meta\b[^>]*>#i', $head, $tags ) ? $tags[0] : array() ) as $tag ) {
-				if ( preg_match( '#\bname\s*=\s*["\']' . preg_quote( $name, '#' ) . '["\']#i', $tag ) && preg_match( '#\bcontent\s*=\s*("([^"]*)"|\'([^\']*)\')#i', $tag, $c ) ) {
-					$out[] = html_entity_decode( '' !== (string) ( $c[2] ?? '' ) ? $c[2] : (string) ( $c[3] ?? '' ), ENT_QUOTES, 'UTF-8' );
+				// Con o sin comillas (HTML minificado).
+				if ( preg_match( '#\bname\s*=\s*["\']?' . preg_quote( $name, '#' ) . '(?:["\'\s/>]|$)#i', $tag ) && preg_match( '#\bcontent\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))#i', $tag, $c ) ) {
+					$out[] = html_entity_decode( (string) ( '' !== (string) ( $c[1] ?? '' ) ? $c[1] : ( '' !== (string) ( $c[2] ?? '' ) ? $c[2] : ( $c[3] ?? '' ) ) ), ENT_QUOTES, 'UTF-8' );
 				}
 			}
 			return implode( ', ', $out );
@@ -177,18 +182,22 @@ final class Front {
 		$canonical = '';
 		if ( preg_match_all( '#<link\b[^>]*>#i', $head, $links ) ) {
 			foreach ( $links[0] as $tag ) {
-				if ( preg_match( '#\brel\s*=\s*["\']canonical["\']#i', $tag ) && preg_match( '#\bhref\s*=\s*["\']([^"\']*)["\']#i', $tag, $h ) ) {
-					$canonical = html_entity_decode( $h[1], ENT_QUOTES, 'UTF-8' );
+				if ( preg_match( '#\brel\s*=\s*["\']?canonical(?:["\'\s/>]|$)#i', $tag ) && preg_match( '#\bhref\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))#i', $tag, $h ) ) {
+					$canonical = html_entity_decode( (string) ( '' !== (string) ( $h[1] ?? '' ) ? $h[1] : ( '' !== (string) ( $h[2] ?? '' ) ? $h[2] : ( $h[3] ?? '' ) ) ), ENT_QUOTES, 'UTF-8' );
 					break;
 				}
 			}
 		}
 		$robots = strtolower( trim( implode( ', ', array_filter( array( $meta( 'robots' ), $meta( 'googlebot' ), $meta( 'bingbot' ) ) ) ) ) );
+		// «none» es «noindex, nofollow».
+		if ( preg_match( '/(^|[\s,])none($|[\s,])/', $robots ) ) {
+			$robots .= ', noindex, nofollow';
+		}
 		// Firmas de un plugin SEO en el HTML: si siguen después de retirarlo, la respuesta viene de una caché de antes.
 		$signatures = array();
 		// Sólo lo suyo: su comentario, su schema o sus archivos (no el nombre de un bloque compatible que registra DIGITALÍSIMO
 		// SEO y sale en los estilos globales, ni una entrada que hable de ellos).
-		foreach ( array( 'yoast' => '#optimized with the Yoast SEO|class=["\']yoast-schema-graph|/plugins/wordpress-seo(-premium)?/#i', 'seopress' => '#/plugins/wp-seopress(-pro)?/|\bid=["\']seopress-#i', 'rankmath' => '#Search Engine Optimization by Rank Math|class=["\']rank-math-schema|/plugins/seo-by-rank-math(-pro)?/#i' ) as $plugin => $pattern ) {
+		foreach ( array( 'yoast' => '#optimized with the Yoast SEO|class=["\']?yoast-schema-graph|/plugins/wordpress-seo(-premium)?/#i', 'seopress' => '#/plugins/wp-seopress(-pro)?/|\bid=["\']?seopress-#i', 'rankmath' => '#Search Engine Optimization by Rank Math|class=["\']?rank-math-schema|/plugins/seo-by-rank-math(-pro)?/#i' ) as $plugin => $pattern ) {
 			if ( preg_match( $pattern, (string) $body ) ) {
 				$signatures[] = $plugin;
 			}
@@ -611,7 +620,7 @@ final class Front {
 		if ( is_wp_error( $result ) ) {
 			return array( 'status' => 0, 'fatal' => false, 'words' => array(), 'error' => $result->get_error_message() );
 		}
-		return self::fingerprint( $result[0], $result[1], $limit, $format ) + ( 'login' === ( $result[2] ?? '' ) ? array( 'login' => true ) : array() );
+		return self::fingerprint( $result[0], $result[1], $limit, $format ) + ( 'login' === ( $result[2] ?? '' ) ? array( 'login' => true ) : array() ) + ( 'stale' === ( $result[2] ?? '' ) ? array( 'stale' => true ) : array() );
 	}
 
 	/**
