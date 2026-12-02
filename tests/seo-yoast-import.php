@@ -352,6 +352,12 @@ unset( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|vieja' ) ] );
 $job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
 $y::phase_redirections( $job );
 check( ! isset( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|vieja' ) ] ), 'Volver a importar no recrea una redirección que el dueño borró.' );
+// Revisión crítica 2: una regla guardada por una importación cortada (en la tabla, sin anotar) se anota con su nota.
+$GLOBALS['saved'][ 'yoast:' . md5( 'plain|ocupada2' ) ] = array( 'status' => 'active' );
+$GLOBALS['opt']['wpseo-premium-redirects-base'][] = array( 'origin' => 'ocupada2', 'url' => 'x', 'type' => 301, 'format' => 'plain' );
+$job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
+$y::phase_redirections( $job );
+check( isset( $job['notes']['redirect_repaired'] ) && isset( $GLOBALS['opt'][ $y::KEYS ][ 'yoast:' . md5( 'plain|ocupada2' ) ] ) && isset( $y::note_labels()['redirect_repaired'] ), 'Una regla de una importación cortada se anota con su nota: ' . json_encode( $job['notes'] ) );
 
 // Revisión de la fase 2b: las redirecciones de Premium sólo las sirve Premium. Con Yoast gratuito activo y Premium
 // desactivado nadie las servía: entran inactivas (lista y formato antiguo), como con Yoast desactivado.
