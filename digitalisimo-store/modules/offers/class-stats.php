@@ -82,7 +82,9 @@ final class Stats {
 				$id     = isset( $row['offer'] ) ? (string) $row['offer'] : '';
 				$status = isset( $row['status'] ) ? preg_replace( '/^wc-/', '', (string) $row['status'] ) : '';
 				$count  = (int) ( 'cart' === $kind ? ( isset( $row['line_count'] ) ? $row['line_count'] : 0 ) : ( isset( $row['order_count'] ) ? $row['order_count'] : 0 ) );
-				if ( ! isset( $out[ $id ] ) || in_array( $status, array( 'checkout-draft' ), true ) ) {
+				// Cada fila cuenta sólo para su tipo de oferta: el renglón del pedido hijo también lleva la oferta, pero el hijo ya
+				// cuenta por su pedido.
+				if ( ! isset( $out[ $id ] ) || $out[ $id ]['type'] !== $kind || in_array( $status, array( 'checkout-draft' ), true ) ) {
 					continue;
 				}
 				if ( in_array( $status, array( 'cancelled', 'failed', 'refunded' ), true ) ) {
