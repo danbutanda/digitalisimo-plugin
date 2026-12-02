@@ -84,6 +84,7 @@ class Digitalisimo_Integrations_Yoast_Import {
 			'already_imported'     => 'Contenidos o términos ya importados cuyos datos de Yoast no cambiaron: se omitieron (no se rellena lo que vaciaste después). Marca «Importar todo de nuevo» para repetirlos.',
 			'robots_kept'          => 'Contenidos con robots propios: se conservaron y no se importaron los de Yoast que no coinciden.',
 			'redirect_stale'       => 'Yoast está desactivado: sus redirecciones se importaron inactivas (Yoast tampoco las servía); actívalas en SEO → Redirecciones si siguen vigentes.',
+			'redirect_premium_off' => 'Yoast SEO Premium está desactivado: sus redirecciones se importaron inactivas (tampoco las servía); actívalas en SEO → Redirecciones si siguen vigentes.',
 			'option_inherited'     => 'Ajustes que este sitio hereda de la red: se conservó el de la red.',
 			'tax_noindex'          => 'Taxonomías o archivos de tipo que Yoast ocultaba de Google: DIGITALÍSIMO SEO no tiene ese ajuste; marca noindex en cada categoría o etiqueta que deba seguir oculta.',
 			'social_vars'          => 'Títulos o descripciones sociales con variables: no se importan (DIGITALÍSIMO usa el título y la descripción SEO).',
@@ -535,11 +536,17 @@ class Digitalisimo_Integrations_Yoast_Import {
 		return false;
 	}
 
-	/** Si Yoast SEO Premium está activo en el sitio actual (sólo entonces sirve sus redirecciones). */
-	private static function premium_active() {
-		$premium = self::PLUGINS[1];
-		if ( in_array( $premium, (array) get_option( 'active_plugins', array() ), true ) ) return true;
-		return function_exists( 'is_multisite' ) && is_multisite() && isset( ( (array) get_site_option( 'active_sitewide_plugins', array() ) )[ $premium ] );
+	/**
+	 * Si Yoast SEO Premium sirve sus redirecciones en el sitio actual: Premium activo y Yoast gratuito también (Premium no
+	 * carga sin él). Con Premium desactivado nadie las servía: se importan inactivas y no retienen a Yoast.
+	 */
+	public static function premium_active() {
+		$active  = function_exists( 'get_option' ) ? (array) get_option( 'active_plugins', array() ) : array();
+		$network = function_exists( 'is_multisite' ) && is_multisite() ? (array) get_site_option( 'active_sitewide_plugins', array() ) : array();
+		foreach ( self::PLUGINS as $plugin ) {
+			if ( ! in_array( $plugin, $active, true ) && ! isset( $network[ $plugin ] ) ) return false;
+		}
+		return true;
 	}
 
 	/**
@@ -894,7 +901,9 @@ class Digitalisimo_Integrations_Yoast_Import {
 		$slash = '/' === substr( (string) get_option( 'permalink_structure' ), -1 );
 		$slice  = array_slice( $rows, (int) $job['cursor'], self::BATCH );
 		$keys   = self::known_keys();
-		$active = self::yoast_active();
+		// Las sirve Premium (con Yoast gratuito): sin él activo, ninguna se servía.
+		$active = self::premium_active();
+		$off    = $active ? '' : ( self::yoast_active() ? 'redirect_premium_off' : 'redirect_stale' );
 		foreach ( $slice as $row ) {
 			$data  = self::map_redirection( $row, $home, $slash );
 			$where = self::excerpt( $row['origin'] ?? '' );
@@ -904,8 +913,8 @@ class Digitalisimo_Integrations_Yoast_Import {
 			if ( Digitalisimo_Integrations_Redirections::origin_taken( $data['sources'][0] ) ) { self::note( $job, array( 'redirect_origin_taken' ), $where ); continue; }
 			$review = $data['_note'] ?? '';
 			unset( $data['_note'] );
-			// Con Yoast inactivo Premium no las servía: entran inactivas para que el dueño decida.
-			if ( ! $active ) { $data['status'] = 'inactive'; if ( ! $review ) $review = 'redirect_stale'; }
+			// Sin Premium sirviéndolas (Yoast o Premium desactivados): entran inactivas para que el dueño decida.
+			if ( ! $active ) { $data['status'] = 'inactive'; if ( ! $review ) $review = $off; }
 			$saved = Digitalisimo_Integrations_Redirections::save( $data, 0, false );
 			if ( is_wp_error( $saved ) ) { self::note( $job, array( 'redirect_invalid' ), $where ); continue; }
 			$keys[ $data['import_key'] ] = 1;

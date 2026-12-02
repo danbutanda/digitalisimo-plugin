@@ -80,6 +80,8 @@ class Digitalisimo_Integrations_SEO_Suite {
 		remove_action( 'wp_head', 'rel_canonical' ); add_filter( 'pre_get_document_title', array( __CLASS__, 'title' ), 20 ); add_action( 'wp_head', array( __CLASS__, 'mobile_horizontal_scroll_css' ), 0 ); add_action( 'wp_head', array( __CLASS__, 'head' ), 1 ); add_filter( 'wp_robots', array( __CLASS__, 'robots' ) ); add_action( 'admin_notices', array( __CLASS__, 'foreign_notice' ) ); add_action( 'network_admin_notices', array( __CLASS__, 'foreign_notice' ) ); add_filter( 'site_status_tests', array( __CLASS__, 'health_tests' ) );
 		add_action( 'wp_loaded', array( __CLASS__, 'remove_wc_generator' ) );
 		add_action( 'template_redirect', array( __CLASS__, 'attachment_redirect' ) ); add_action( 'template_redirect', array( __CLASS__, 'archive_redirect' ), 1 ); add_shortcode( 'digitalisimo_breadcrumbs', array( __CLASS__, 'breadcrumb_shortcode' ) );
+		// Las migas de Yoast y SEOPress, con las propias, cuando su plugin ya no está (fase 2b): tarde, tras registrar ellos las suyas.
+		add_action( 'init', array( 'Digitalisimo_Integrations_Breadcrumbs', 'register_compat' ), 99 );
 	}
 	private static function o( $key, $default = '' ) { return Digitalisimo_Integrations_Settings::get( $key, $default ); }
 	private static function m( $id, $key, $default = '' ) { return Digitalisimo_Integrations_SEO_Resolver::post( $id, $key, $default ); }

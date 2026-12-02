@@ -195,8 +195,9 @@ final class Replacements {
 	 * Lo que Yoast SEO publica en este sitio y DIGITALÍSIMO SEO no puede publicar igual (fase 2b): con algo de esto, retirar
 	 * Yoast cambiaría lo que ve Google o los visitantes, así que se queda activo y no se importa. Sólo lo que de verdad no
 	 * tiene destino: ocultar de Google un tipo de contenido, una taxonomía o un archivo de tipo entero (DIGITALÍSIMO SEO
-	 * sólo tiene noindex por contenido y por término), el canonical propio de un término y su shortcode o sus bloques
-	 * dinámicos de migas en un contenido publicado o en el PHP de un tema hijo. Lo que se importa (títulos, plantillas,
+	 * sólo tiene noindex por contenido y por término), el canonical propio de un término, sus bloques dinámicos que no son
+	 * las migas en un contenido publicado y sus funciones en el PHP de un tema hijo. Su shortcode y su bloque de migas no
+	 * retienen: DIGITALÍSIMO SEO los pinta con sus migas (`Digitalisimo_Integrations_Breadcrumbs::register_compat()`). Lo que se importa (títulos, plantillas,
 	 * base de las categorías, verificación, redirecciones de Premium…) ya no lo retiene: lo comprueba después de importar
 	 * su `retire_gaps()`. Un tipo o una taxonomía sin nada publicado no cuenta (no hay qué ocultar).
 	 *
@@ -231,7 +232,14 @@ final class Replacements {
 				}
 			}
 		}
-		return array_merge( $gaps, self::used_in_site( array( '[wpseo_breadcrumb', '<!-- wp:yoast-seo/' ), array( 'yoast_breadcrumb(' ), 'el shortcode o los bloques de migas de Yoast' ) );
+		// Su shortcode y su bloque de migas ya tienen equivalente (DIGITALÍSIMO SEO los pinta con sus migas); sus otros bloques
+		// dinámicos no. Las funciones de su API en un tema hijo, tampoco: no se imitan (otros plugins las usan para saber
+		// si Yoast está).
+		$blocks = array();
+		foreach ( array( 'ai-summarize', 'estimated-reading-time', 'related-links', 'siblings', 'subpages', 'table-of-contents' ) as $block ) {
+			$blocks[] = '<!-- wp:yoast-seo/' . $block;
+		}
+		return array_merge( $gaps, self::used_in_site( $blocks, array( 'yoast_breadcrumb(' ), 'bloques dinámicos o funciones de Yoast' ) );
 	}
 
 	/**
@@ -272,7 +280,12 @@ final class Replacements {
 		if ( $yes( $pro['seopress_robots_enable'] ?? '' ) && '' !== trim( (string) ( $pro['seopress_robots_file'] ?? '' ) ) && self::is_active( 'wp-seopress-pro/seopress-pro.php' ) ) {
 			$gaps[] = 'su robots.txt propio de SEOPress PRO (pásalo a SEO → Robots)';
 		}
-		return array_merge( $gaps, self::used_in_site( array( '[seopress_', '<!-- wp:wpseopress/' ), array( 'seopress_display_breadcrumbs(' ), 'shortcodes o bloques de SEOPress' ) );
+		// Como en Yoast: sus migas tienen equivalente; su mapa en HTML, su «fuente preferida» y sus otros bloques, no.
+		$needles = array( '[seopress_html_sitemap', '[seopress_preferred_source' );
+		foreach ( array( 'faq-block', 'how-to', 'local-business', 'preferred-source', 'sitemap', 'table-of-contents' ) as $block ) {
+			$needles[] = '<!-- wp:wpseopress/' . $block;
+		}
+		return array_merge( $gaps, self::used_in_site( $needles, array( 'seopress_display_breadcrumbs(' ), 'shortcodes, bloques o funciones de SEOPress' ) );
 	}
 
 	/**

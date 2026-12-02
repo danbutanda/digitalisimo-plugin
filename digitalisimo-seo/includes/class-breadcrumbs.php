@@ -147,6 +147,22 @@ class Digitalisimo_Integrations_Breadcrumbs {
 		return self::render( self::trail(), array( 'separator' => self::o( 'seo_breadcrumbs_separator', '›' ), 'prefix' => self::o( 'seo_breadcrumbs_prefix', '' ), 'show_home' => self::o( 'seo_breadcrumbs_show_home', 1 ), 'hide_current' => self::o( 'seo_breadcrumbs_hide_current', 0 ) ) );
 	}
 
+	/**
+	 * Migas de Yoast SEO y SEOPress con las propias (fase 2b de docs/fusion/seo-lo-mejor.md): `[wpseo_breadcrumb]`,
+	 * `[seopress_breadcrumbs]` y sus bloques dinámicos `yoast-seo/breadcrumbs` y `wpseopress/breadcrumbs` pintan la ruta
+	 * de DIGITALÍSIMO SEO, así un sitio que retira esos plugins (DIGITALÍSIMO Migración) no deja el shortcode a la vista ni
+	 * el hueco del bloque. Sólo sin otro plugin SEO activo y sin pisar un shortcode o bloque ya registrado (el suyo, si
+	 * vuelve). Sus atributos (separador o textos propios) no se leen: mandan los ajustes de SEO → Migas.
+	 */
+	public static function register_compat() {
+		if ( '' !== Digitalisimo_Integrations_SEO_Resolver::foreign_seo() ) return;
+		foreach ( array( 'wpseo_breadcrumb', 'seopress_breadcrumbs' ) as $tag ) if ( ! shortcode_exists( $tag ) ) add_shortcode( $tag, array( __CLASS__, 'html' ) );
+		if ( ! function_exists( 'register_block_type' ) || ! class_exists( 'WP_Block_Type_Registry' ) ) return;
+		foreach ( array( 'yoast-seo/breadcrumbs', 'wpseopress/breadcrumbs' ) as $name ) {
+			if ( ! WP_Block_Type_Registry::get_instance()->is_registered( $name ) ) register_block_type( $name, array( 'render_callback' => array( __CLASS__, 'html' ) ) );
+		}
+	}
+
 	/** Primer término jerárquico asignable por tipo: lo que ofrece el selector «categoría principal». */
 	public static function primary_choices( $post ) {
 		$taxonomy = self::taxonomy_for( $post->post_type );
