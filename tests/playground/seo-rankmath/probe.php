@@ -464,7 +464,9 @@ if ( 'abilitieswrite' === $step ) {
 	$o = (array) get_option( Digitalisimo_Integrations_Settings::OPTION, array() );
 	update_option( Digitalisimo_Integrations_Settings::OPTION, array_merge( $o, array( 'seo_abilities_write' => 0 ) ) );
 	$update = wp_get_ability( 'digitalisimo-seo/update-post-seo' );
-	digi_check( $update && is_wp_error( $update->execute( array( 'post_id' => $post, 'title' => 'X' ) ) ), 'Desactivadas, ni un administrador puede escribir' );
+	// Sin interruptores desde el 2026-11-27: con el viejo apagado, un administrador escribe igual (aquí, nada que cambiar).
+	$none = $update ? $update->execute( array( 'post_id' => $post ) ) : null;
+	digi_check( is_array( $none ) && array() === $none['changed'], 'Con el interruptor viejo apagado, un administrador puede escribir: ' . wp_json_encode( is_wp_error( $none ) ? $none->get_error_message() : $none ) );
 	update_option( Digitalisimo_Integrations_Settings::OPTION, array_merge( $o, array( 'seo_abilities_write' => 1 ) ) );
 	$before = get_post_meta( $post, 'digitalisimo_seo_title', true );
 	$res = $update->execute( array( 'post_id' => $post, 'title' => '%title% %sep% %date(Y)%', 'description' => 'Nueva %description%', 'noindex' => false ) );

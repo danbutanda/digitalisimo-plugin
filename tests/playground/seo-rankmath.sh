@@ -5,6 +5,8 @@
 #   avanzados, título con variables, verificación en la portada, pantallas del sitio, pantalla y guardado de red, y
 #   herencia en /sub/ sin tablas ni consultas. Sitio individual: la misma importación y las mismas pantallas.
 # Uso: bash tests/playground/seo-rankmath.sh   → $OUT/result.jsonl (por defecto /var/tmp/digi-seo-rankmath)
+#      SEO_STEPS="single-setup:1 seed:1 import:1 abilitieswrite:1" bash tests/playground/seo-rankmath.sh
+#      → sólo esos pasos, en un sitio individual sin WooCommerce (una corrida corta).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -33,11 +35,16 @@ run_blueprint() { # $1 archivo, $2 multisite (1/0), resto: pasos «paso:blog»
     --mount="$OUT:/wordpress/wp-content/probe" ${EXTRA_MOUNT:-} > "$OUT/${file%.json}.log" 2>&1 || { tail -30 "$OUT/${file%.json}.log"; [ -s "$OUT/fatal.log" ] && cat "$OUT/fatal.log"; exit 1; }
 }
 
+if [ -n "${SEO_STEPS:-}" ]; then
+  # shellcheck disable=SC2086
+  run_blueprint blueprint-steps.json 0 $SEO_STEPS
+else
 run_blueprint blueprint-network.json 1 setup:1 seed:1 import:1 front:1 crumbs:1 schema:1 news:1 links:1 analysis:1 bulk:1 abilities:1 abilitieswrite:1 schedule:1 templates:1 linkcheck:1 video:1 feed:1 mediarepair:1 bases:1 coexist:1 screens:1 network:1 inherit:2
 # El sitio individual lleva WooCommerce 11.2.1 (copia oficial de reference/, anotada en OFFICIAL-SOURCES.txt).
 WOO_DIR="${WOO_DIR:-/var/tmp/digi-woo-full/woocommerce}"
 if [ ! -f "$WOO_DIR/woocommerce.php" ]; then mkdir -p "$(dirname "$WOO_DIR")"; unzip -q -o "$ROOT/reference/woocommerce.11.2.1.zip" -d "$(dirname "$WOO_DIR")"; fi
 EXTRA_MOUNT="--mount=$WOO_DIR:/wordpress/wp-content/plugins/woocommerce" run_blueprint blueprint-single.json 0 single-setup:1 seed:1 import:1 front:1 crumbs:1 schema:1 news:1 links:1 analysis:1 bulk:1 abilities:1 abilitieswrite:1 schedule:1 templates:1 linkcheck:1 video:1 feed:1 mediarepair:1 bases:1 coexist:1 screens:1
+fi
 status=0
 fails=$(grep -c '"ok":false' "$OUT/result.jsonl" || true)
 total=$(wc -l < "$OUT/result.jsonl")
