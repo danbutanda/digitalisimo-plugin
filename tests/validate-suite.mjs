@@ -10,9 +10,9 @@ const modules = [
   { dir: 'digitalisimo-hosting', file: 'digitalisimo-hosting.php', zip: 'digitalisimo-hosting-1.0.44.zip', version: '1.0.44' },
   { dir: 'digitalisimo-backups', file: 'digitalisimo-backups.php', zip: 'digitalisimo-backups-1.0.89.zip', version: '1.0.89' },
 ];
-const toolsModule = { dir: 'digitalisimo-tools', file: 'digitalisimo-tools.php', zip: 'digitalisimo-tools-1.0.54.zip', version: '1.0.54' };
+const toolsModule = { dir: 'digitalisimo-tools', file: 'digitalisimo-tools.php', zip: 'digitalisimo-tools-1.0.55.zip', version: '1.0.55' };
 const elementsModule = { dir: 'digitalisimo-elements', file: 'pro-elements.php', zip: 'digitalisimo-elements-4.3.0.213.zip', version: '4.3.0.213' };
-const migrationModule = { dir: 'digitalisimo-migration', file: 'digitalisimo-migration.php', zip: 'digitalisimo-migration-1.0.46.zip', version: '1.0.46' };
+const migrationModule = { dir: 'digitalisimo-migration', file: 'digitalisimo-migration.php', zip: 'digitalisimo-migration-1.0.47.zip', version: '1.0.47' };
 // DIGITALÍSIMO Tienda: extensiones de la tienda en un solo plugin con módulos, todos apagados de fábrica (docs/TIENDA.md).
 // Público como los demás: en los catálogos y en «Instalar todos» cuando WooCommerce está activo.
 const storeModule = { dir: 'digitalisimo-store', file: 'digitalisimo-store.php', zip: 'digitalisimo-store-1.0.2.zip', version: '1.0.2' };
