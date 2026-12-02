@@ -89,6 +89,27 @@ final class Originals {
 		return isset( self::$found[ $module ] ) ? self::$found[ $module ] : '';
 	}
 
+	/**
+	 * TODOS los archivos activos del original de un módulo (por ejemplo, el plugin de embudos y su versión Pro): el
+	 * cambio en un clic los desactiva todos (revisión crítica A4).
+	 *
+	 * @param string $module Módulo.
+	 * @return string[]
+	 */
+	public static function active_all( $module ) {
+		$map = self::map();
+		if ( ! isset( $map[ $module ] ) ) {
+			return array();
+		}
+		$out = array();
+		foreach ( self::active_plugins() as $file ) {
+			if ( self::is_original( $file, $map[ $module ] ) ) {
+				$out[] = $file;
+			}
+		}
+		return $out;
+	}
+
 	/** Plugins activos de esta petición: los del sitio y, en una red, los de toda la red. */
 	public static function active_plugins() {
 		$plugins = array();
@@ -259,7 +280,9 @@ final class Originals {
 				if ( $args ) {
 					$url     = wp_nonce_url( add_query_arg( $args, admin_url( 'admin-post.php' ) ), self::SWITCH_ACTION . '_' . $module );
 					$label   = empty( $args['confirm'] ) ? sprintf( 'Usar DIGITALÍSIMO Tienda para %s', $name ) : sprintf( 'Entiendo: usar DIGITALÍSIMO Tienda para %s', $name );
-					$button .= ' <a class="button button-primary" href="' . esc_url( $url ) . '">' . esc_html( $label ) . '</a>';
+					// Lo que deja de funcionar se vuelve a preguntar en el navegador antes de hacerlo (D19).
+					$ask     = '' !== $notes['confirm'] ? ' onclick="return confirm(' . esc_attr( wp_json_encode( $notes['confirm'] . ' ¿Seguir?' ) ) . ');"' : '';
+					$button .= ' <a class="button button-primary" href="' . esc_url( $url ) . '"' . $ask . '>' . esc_html( $label ) . '</a>';
 				}
 			}
 			$content = '<p>' . $text . $button . '</p>';
@@ -322,8 +345,13 @@ final class Originals {
 		if ( '' !== $notes['confirm'] && ! $confirm ) {
 			return new \WP_Error( 'digitalisimo_store_switch_confirm', 'No se hizo el cambio: ' . $notes['confirm'] . ' Acéptalo para seguir.', array( 'status' => 409 ) );
 		}
-		$file = self::active( $module );
-		if ( '' !== $file && self::network_wide( $file ) ) {
+		$file  = self::active( $module );
+		$files = self::active_all( $module );
+		$wide  = false;
+		foreach ( $files as $candidate ) {
+			$wide = $wide || self::network_wide( $candidate );
+		}
+		if ( $wide ) {
 			if ( ! current_user_can( 'manage_network_plugins' ) ) {
 				return new \WP_Error( 'digitalisimo_store_switch_network', 'El original está activado en toda la red: el cambio lo haría quien administra la red, porque lo desactiva en todos los sitios.', array( 'status' => 403 ) );
 			}
@@ -335,11 +363,14 @@ final class Originals {
 		if ( is_wp_error( $adopted ) ) {
 			return $adopted;
 		}
-		if ( '' !== $file ) {
+		if ( $files ) {
 			if ( ! function_exists( 'deactivate_plugins' ) ) {
 				require_once ABSPATH . 'wp-admin/includes/plugin.php';
 			}
-			deactivate_plugins( $file, false, self::network_wide( $file ) );
+			// Cada archivo en su ámbito (sitio o red): si quedara uno, el módulo seguiría dormido.
+			foreach ( $files as $candidate ) {
+				deactivate_plugins( $candidate, false, self::network_wide( $candidate ) );
+			}
 		}
 		self::reset();
 		$still = self::active( $module );
@@ -351,7 +382,7 @@ final class Originals {
 		if ( is_wp_error( $enabled ) ) {
 			return $enabled;
 		}
-		return array( 'ok' => true, 'module' => $module, 'deactivated' => $file, 'adopted' => $adopted );
+		return array( 'ok' => true, 'module' => $module, 'deactivated' => $file, 'deactivated_all' => $files, 'adopted' => $adopted );
 	}
 
 	public static function handle_switch() {
