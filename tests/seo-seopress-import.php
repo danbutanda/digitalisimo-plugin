@@ -185,13 +185,15 @@ function get_post_meta( $id, $key = '', $single = false ) { $all = $GLOBALS['pm'
 function update_post_meta( $id, $key, $value ) { $GLOBALS['pm'][ $id ][ $key ] = $value; return true; }
 function get_term_meta( $id, $key = '', $single = false ) { $all = $GLOBALS['tm'][ $id ] ?? array(); if ( '' === $key ) { return array_map( function( $v ) { return array( $v ); }, $all ); } return $all[ $key ] ?? ''; }
 function update_term_meta( $id, $key, $value ) { $GLOBALS['tm'][ $id ][ $key ] = $value; return true; }
-function get_term( $id ) { return isset( $GLOBALS['tm'][ $id ] ) ? (object) array( 'term_id' => $id ) : null; }
-function get_term_link( $id ) { return 'https://sitio.test/categoria/t-' . $id . '/'; }
+/** `unregistered`: términos de una taxonomía que sólo registra el subsitio (desde la red, get_term() da invalid_taxonomy). */
+function get_term( $id ) { if ( in_array( $id, (array) ( $GLOBALS['unregistered'] ?? array() ), true ) ) return new WP_Error( 'invalid_taxonomy', 'Taxonomía no válida.' ); return isset( $GLOBALS['tm'][ $id ] ) ? (object) array( 'term_id' => $id ) : null; }
+function get_term_link( $id ) { if ( in_array( $id, (array) ( $GLOBALS['unregistered'] ?? array() ), true ) ) return new WP_Error( 'invalid_taxonomy', 'Taxonomía no válida.' ); return 'https://sitio.test/categoria/t-' . $id . '/'; }
+function ms_is_switched() { return ! empty( $GLOBALS['switched'] ); }
 function get_post_type( $id ) { return $GLOBALS['types'][ $id ] ?? 'post'; }
 function wp_get_object_terms() { return array(); }
 function wp_list_pluck( $list, $field ) { return array_map( function( $row ) use ( $field ) { return is_array( $row ) ? $row[ $field ] : $row->$field; }, $list ); }
 function is_wp_error( $x ) { return $x instanceof WP_Error; }
-class WP_Error { public function __construct( $c = '', $m = '' ) {} }
+class WP_Error { private $c; public function __construct( $c = '', $m = '' ) { $this->c = $c; } public function get_error_code() { return $this->c; } }
 function update_meta_cache() {}
 function update_option( $key, $value, $autoload = null ) { $GLOBALS['opt'][ $key ] = $value; return true; }
 function get_option( $key, $default = false ) { return $GLOBALS['opt'][ $key ] ?? $default; }
@@ -211,6 +213,9 @@ class Digitalisimo_Integrations_Redirections {
 	public static function origin_taken( array $source ) { return 'ocupada' === $source['pattern']; }
 	public static function relative( $uri, $home_path = '/' ) { return array( trim( (string) parse_url( $uri, PHP_URL_PATH ), '/' ), '' ); }
 	public static function save( array $data, $id = 0, $refresh = true ) { if ( '' === $data['url_to'] && ! in_array( $data['header_code'], array( 410, 451 ), true ) ) return new WP_Error(); $GLOBALS['saved'][ $data['import_key'] ] = $data; return 1; }
+	/** Fase 2b: reglas que DIGITALÍSIMO SEO sirve (por clave de importación). */
+	public static $serving = array();
+	public static function serves( $import_key, array $source ) { return ! empty( self::$serving[ $import_key ] ); }
 }
 final class Fake_Wpdb {
 	public $postmeta = 'wp_postmeta', $posts = 'wp_posts', $termmeta = 'wp_termmeta', $options = 'wp_options';
@@ -227,12 +232,18 @@ final class Fake_Wpdb {
 		return $ids;
 	}
 	public function get_results( $sql ) {
+		$GLOBALS['results_sql'][] = $sql;
 		$after = preg_match( '/ID > (\d+)/', $sql, $m ) ? (int) $m[1] : 0;
 		$rows  = array();
 		foreach ( $GLOBALS['types'] as $id => $type ) if ( 'seopress_404' === $type && $id > $after ) $rows[] = array( 'ID' => $id, 'post_title' => $GLOBALS['titles'][ $id ] );
 		return $rows;
 	}
-	public function get_var( $sql ) { return preg_match( "/import_key = '([^']*)'/", $sql, $m ) && isset( $GLOBALS['saved'][ $m[1] ] ) ? 1 : null; }
+	public $term_taxonomy = 'wp_term_taxonomy';
+	public function get_var( $sql ) {
+		if ( preg_match( '/term_taxonomy WHERE term_id = (\d+)/', $sql, $m ) ) return isset( $GLOBALS['tm'][ (int) $m[1] ] ) ? (int) $m[1] : null;
+		if ( false !== strpos( $sql, 'post_content LIKE' ) ) { $GLOBALS['content_sql'] = $sql; return $GLOBALS['content_found'] ?? null; }
+		return preg_match( "/import_key = '([^']*)'/", $sql, $m ) && isset( $GLOBALS['saved'][ $m[1] ] ) ? 1 : null;
+	}
 }
 $GLOBALS['wpdb'] = new Fake_Wpdb();
 
@@ -273,6 +284,14 @@ $GLOBALS['opt']['active_plugins'] = array( 'wp-seopress/seopress.php', 'wp-seopr
 $job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
 check( true === $sp::phase_terms( $job ), 'Los términos caben en un lote.' );
 check( '%term% en oferta' === $GLOBALS['tm'][3]['digitalisimo_seo_title'] && '1' === $GLOBALS['tm'][3]['digitalisimo_seo_noindex'] && ! isset( $GLOBALS['tm'][4]['digitalisimo_seo_title'] ), 'La fase de términos escribe lo traducido.' );
+// Revisión crítica M2: desde la red, un término de una taxonomía que sólo registra el subsitio se importa igual.
+$GLOBALS['tm'][78] = array( '_seopress_titles_title' => 'Zona sur' );
+$GLOBALS['unregistered'] = array( 78 );
+$zona = array( 'cursor' => 77, 'done' => array(), 'notes' => array() );
+$sp::phase_terms( $zona );
+check( 'Zona sur' === ( $GLOBALS['tm'][78]['digitalisimo_seo_title'] ?? '' ), 'Un término de una taxonomía sólo del subsitio también se importa: ' . json_encode( $GLOBALS['tm'][78] ) );
+$GLOBALS['unregistered'] = array();
+unset( $GLOBALS['tm'][78] );
 $GLOBALS['tm'][3]['digitalisimo_seo_title'] = '';
 $job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
 $sp::phase_terms( $job );
@@ -291,7 +310,16 @@ check( 3 === $job['done']['redirections'] && 1 === Digitalisimo_Integrations_Red
 unset( $GLOBALS['saved'][ 'seopress:' . md5( 'plain|vieja/' ) ] );
 $job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
 $sp::phase_redirections( $job );
-check( ! isset( $GLOBALS['saved'][ 'seopress:' . md5( 'plain|vieja/' ) ] ) && 1 === Digitalisimo_Integrations_Redirections::$refreshed, 'Volver a importar no recrea la borrada (y sin reglas nuevas no rehace el índice).' );
+check( ! isset( $GLOBALS['saved'][ 'seopress:' . md5( 'plain|vieja/' ) ] ) && 2 === Digitalisimo_Integrations_Redirections::$refreshed, 'Volver a importar no recrea la borrada; el índice se rehace siempre al terminar (revisión crítica 2, A4: una pasada cortada lo dejaba viejo).' );
+// Playground de la fase 2b: una importación cortada después de guardar sus reglas y antes de anotarlas dejaba el índice
+// sin rehacer, y la siguiente (que las encuentra guardadas) tampoco lo rehacía: las reglas activas no se servían.
+$GLOBALS['saved'][ 'seopress:' . md5( 'plain|vieja/' ) ] = array( 'status' => 'active' );
+$keys = $GLOBALS['opt'][ $sp::KEYS ];
+unset( $keys[ 'seopress:' . md5( 'plain|vieja/' ) ] );
+$GLOBALS['opt'][ $sp::KEYS ] = $keys;
+$job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
+$sp::phase_redirections( $job );
+check( 3 === Digitalisimo_Integrations_Redirections::$refreshed && isset( $GLOBALS['opt'][ $sp::KEYS ][ 'seopress:' . md5( 'plain|vieja/' ) ] ) && isset( $job['notes']['redirect_repaired'] ), 'Una regla guardada por una importación cortada se anota (con su nota, porque cambia lo que se sirve) y el índice se rehace: ' . json_encode( $job['notes'] ) );
 $GLOBALS['opt']['active_plugins'] = array( 'wp-seopress/seopress.php' );
 $GLOBALS['titles'][55] = 'sin-pro'; $GLOBALS['types'][55] = 'seopress_404'; $GLOBALS['pm'][55] = $GLOBALS['pm'][50];
 $job = array( 'cursor' => 54, 'done' => array(), 'notes' => array() );
@@ -344,5 +372,131 @@ $GLOBALS['titles'][62] = 'con-parametros'; $GLOBALS['types'][62] = 'seopress_404
 $job = array( 'cursor' => 61, 'done' => array(), 'notes' => array() );
 $sp::phase_redirections( $job );
 check( isset( $job['notes']['redirect_params'] ), 'La fase lee _seopress_redirections_param y lo informa: ' . json_encode( $job ) );
+
+/* ---------------------------------------------------------------------- */
+/* Fase 2b: DIGITALÍSIMO Migración retira SEOPress sólo si nada cambia.     */
+/* ---------------------------------------------------------------------- */
+
+// La base de las categorías de productos de SEOPress también se importa (como la de Rank Math).
+$woo = $sp::map_options( array( 'advanced' => array( 'seopress_advanced_advanced_product_cat_url' => '1' ) ), array(), $defaults + array( 'seo_strip_product_cat_base' => 0 ), array( 'active' => true ) );
+check( 1 === ( $woo['set']['seo_strip_product_cat_base'] ?? null ) && 0 === ( $woo['set']['seo_strip_category_base'] ?? null ), 'Quitar /product-category/ pasa a DIGITALÍSIMO SEO: ' . json_encode( $woo ) );
+
+$so2  = array( 'advanced' => array( 'seopress_advanced_advanced_google' => 'g-1', 'seopress_advanced_advanced_pinterest' => 'p-1', 'seopress_advanced_advanced_seznam' => 's-1', 'seopress_advanced_advanced_category_url' => '1', 'seopress_advanced_advanced_product_cat_url' => '1' ) );
+$ours = array( 'seo_verify_google' => 'g-1', 'seo_verify_pinterest' => 'p-1', 'seo_strip_category_base' => 1, 'seo_strip_product_cat_base' => 1, 'seo_redirect_enabled' => 1 );
+$ok   = array( 'served' => 3, 'missing' => array() );
+check( array() === $sp::retire_gaps_from( $so2, $ours, $ok, array( 'woo' => true ) ), 'Con todo importado igual, retirar SEOPress no cambia nada (Seznam no bloquea: va al informe).' );
+$gaps = $sp::retire_gaps_from( $so2, array( 'seo_verify_pinterest' => '' ) + $ours, $ok, array( 'woo' => true ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'Pinterest' ), 'Un código de verificación que no quedó igual no deja retirarlo: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+$gaps = $sp::retire_gaps_from( $so2, array( 'seo_strip_category_base' => 0 ) + $ours, $ok, array( 'woo' => true ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'base de las categorías' ), 'La base de las categorías distinta cambiaría URL: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+$gaps = $sp::retire_gaps_from( $so2, array( 'seo_strip_product_cat_base' => 0 ) + $ours, $ok, array( 'woo' => true ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'productos' ), 'La base de las categorías de productos distinta cambiaría URL: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+check( array() === $sp::retire_gaps_from( $so2, array( 'seo_strip_product_cat_base' => 0 ) + $ours, $ok, array( 'woo' => false ) ), 'Sin WooCommerce, la base de productos no publica nada.' );
+$gaps = $sp::retire_gaps_from( $so2, $ours, array( 'served' => 3, 'missing' => array( 'vieja/', 'entrada-5' ) ), array( 'woo' => true ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], '2 redirecciones' ) && false !== strpos( $gaps[0], 'entrada-5' ), 'Las redirecciones que SEOPress servía y no quedaron activas no dejan retirarlo: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+$gaps = $sp::retire_gaps_from( $so2, array( 'seo_redirect_enabled' => 0 ) + $ours, $ok, array( 'woo' => true ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'apagad' ), 'Con las redirecciones de DIGITALÍSIMO SEO apagadas, las de SEOPress dejarían de funcionar.' );
+// Revisión crítica B2: DIGITALÍSIMO SEO apagado o sin mapa del sitio con el de SEOPress encendido.
+$gaps = $sp::retire_gaps_from( $so2, array( 'enable_seo' => 0 ) + $ours, $ok, array( 'woo' => true ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'apagado' ), 'Con DIGITALÍSIMO SEO apagado no se retira SEOPress.' );
+$xml  = array( 'sitemap' => array( 'seopress_xml_sitemap_general_enable' => '1' ) ) + $so2;
+$gaps = $sp::retire_gaps_from( $xml, array( 'sitemap_enabled' => 0 ) + $ours, $ok, array( 'woo' => true, 'toggles' => array( 'toggle-xml-sitemap' => '1' ) ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'mapa del sitio' ), 'Sin mapa propio y con el de SEOPress encendido, tampoco: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+check( array() === $sp::retire_gaps_from( $xml, array( 'sitemap_enabled' => 0 ) + $ours, $ok, array( 'woo' => true, 'toggles' => array( 'toggle-xml-sitemap' => '0' ) ) ), 'Con el módulo de mapas de SEOPress apagado, no.' );
+// Revisión crítica M4: robots de archivos y adjuntos distintos.
+$arch = array( 'titles' => array( 'seopress_titles_archives_author_noindex' => '1' ) ) + $so2;
+$gaps = $sp::retire_gaps_from( $arch, array( 'noindex_authors' => 0, 'noindex_date_archives' => 0, 'seo_disable_author_archives' => 0, 'seo_disable_date_archives' => 0, 'seo_redirect_attachments' => 0 ) + $ours, $ok, array( 'woo' => true ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'autores' ), 'Los robots de archivos distintos no dejan retirarlo: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+// Revisión crítica B3: Google Analytics de SEOPress (GA4) pasa a DIGITALÍSIMO SEO; si no lo publicaría igual, no se retira.
+$ga  = array( 'analytics' => array( 'seopress_google_analytics_enable' => '1', 'seopress_google_analytics_ga4' => 'G-ABC123XYZ' ) );
+$opt = $sp::map_options( $ga, array(), $defaults + array( 'perf_tracking_enabled' => 0, 'perf_ga4_id' => '' ), array( 'active' => true, 'toggles' => array( 'toggle-google-analytics' => '1' ) ) );
+check( 'G-ABC123XYZ' === ( $opt['set']['perf_ga4_id'] ?? '' ) && 1 === ( $opt['set']['perf_tracking_enabled'] ?? null ), 'El GA4 de SEOPress se importa y enciende la medición propia: ' . json_encode( $opt ) );
+check( ! isset( $sp::map_options( $ga, array(), $defaults, array( 'active' => true, 'toggles' => array( 'toggle-google-analytics' => '0' ) ) )['set']['perf_ga4_id'] ), 'Con el módulo de analítica de SEOPress apagado, no (no lo publicaba).' );
+$track = array( 'perf_tracking_enabled' => 1, 'perf_ga4_id' => 'G-ABC123XYZ' ) + $ours;
+check( array() === $sp::retire_gaps_from( $ga + $so2, $track, $ok, array( 'woo' => true, 'toggles' => array( 'toggle-google-analytics' => '1' ), 'tracking_conflict' => '' ) ), 'Con la medición propia lista y el mismo GA4, se puede retirar.' );
+$gaps = $sp::retire_gaps_from( $ga + $so2, array( 'perf_ga4_id' => '' ) + $track, $ok, array( 'woo' => true, 'toggles' => array( 'toggle-google-analytics' => '1' ), 'tracking_conflict' => '' ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'Google Analytics' ), 'Sin el mismo GA4 en la medición propia, no: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+$gaps = $sp::retire_gaps_from( $ga + $so2, $track, $ok, array( 'woo' => true, 'toggles' => array( 'toggle-google-analytics' => '1' ), 'tracking_conflict' => 'Falta analizar Custom Code' ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'Custom Code' ), 'Si la medición propia no saldría (su comprobación de duplicados), tampoco: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+check( $sp::serves_analytics_from( $ga['analytics'], array( 'toggle-google-analytics' => '1' ) ) && ! $sp::serves_analytics_from( $ga['analytics'], array() ), 'SEOPress publica la analítica sólo con su módulo encendido (la medición propia se calla mientras tanto).' );
+// Menor: migas en uso con las propias apagadas.
+$gaps = $sp::retire_gaps_from( $so2, array( 'seo_breadcrumbs' => 0 ) + $ours, $ok, array( 'woo' => true, 'breadcrumbs_used' => true ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'migas' ), 'Migas en uso con las propias apagadas.' );
+
+// Contra el sitio: lo que SEOPress servía (lista de PRO con su módulo y las propias de cada contenido) frente a lo activo.
+// (PHP declara la clase al cargar el archivo: antes de esta línea contesta los valores por defecto.)
+class Digitalisimo_Integrations_SEO_Resolver { public static function option( $key, $fallback = null ) { $ours = $GLOBALS['ours'] ?? array(); return array_key_exists( $key, $ours ) ? $ours[ $key ] : $fallback; } }
+Digitalisimo_Integrations_Redirections::$serving = array();
+$GLOBALS['ours'] = array( 'seo_strip_category_base' => 0, 'seo_redirect_enabled' => 1 );
+$GLOBALS['opt']  = array( 'seopress_toggle' => array( 'toggle-404' => '1' ), 'permalink_structure' => '/%postname%/', 'active_plugins' => array() );
+$GLOBALS['pm']    = array(
+	5  => array( '_seopress_redirections_enabled' => 'yes', '_seopress_redirections_type' => '301', '_seopress_redirections_value' => '/destino/' ),
+	6  => array( '_seopress_redirections_enabled' => 'yes', '_seopress_redirections_type' => '301', '_seopress_redirections_value' => '/solo-sesion/', '_seopress_redirections_logged_status' => 'only_logged_in' ),
+	7  => array( '_seopress_redirections_value' => '/apagada/' ),
+	50 => array( '_seopress_redirections_type' => '301', '_seopress_redirections_value' => 'https://sitio.test/nueva/', '_seopress_redirections_enabled' => 'yes', '_seopress_redirections_logged_status' => 'both' ),
+	53 => array( '_seopress_redirections_type' => '301', '_seopress_redirections_value' => 'https://sitio.test/z/', '_seopress_redirections_logged_status' => 'both' ),
+);
+$GLOBALS['types']  = array( 5 => 'post', 6 => 'post', 7 => 'post', 50 => 'seopress_404', 53 => 'seopress_404' );
+$GLOBALS['titles'] = array( 50 => 'vieja/', 53 => 'apagada' );
+$GLOBALS['tm']     = array();
+$GLOBALS['status'] = array();
+check( array() === $sp::retire_gaps(), 'Con SEOPress inactivo no hay nada que cambie al retirarlo.' );
+$GLOBALS['opt']['active_plugins'] = array( 'wp-seopress/seopress.php', 'wp-seopress-pro/seopress-pro.php' );
+$gaps = $sp::retire_gaps();
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], '2 redirecciones' ) && false !== strpos( $gaps[0], 'vieja/' ) && false !== strpos( $gaps[0], 'entrada-5' ) && false === strpos( $gaps[0], 'apagada' ) && false === strpos( $gaps[0], 'entrada-6' ), 'Cuentan la regla de la lista que PRO servía y la propia del contenido; no la desactivada ni la de sólo usuarios conectados: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+Digitalisimo_Integrations_Redirections::$serving[ 'seopress:' . md5( 'plain|vieja/' ) ] = true;
+Digitalisimo_Integrations_Redirections::$serving['seopress-post:5'] = true;
+check( array() === $sp::retire_gaps(), 'Ya activas en DIGITALÍSIMO SEO, se puede retirar: ' . json_encode( $sp::retire_gaps(), JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['opt']['seopress_toggle'] = array( 'toggle-404' => '0' );
+Digitalisimo_Integrations_Redirections::$serving = array( 'seopress-post:5' => true );
+check( array() === $sp::retire_gaps(), 'Con el módulo de redirecciones de PRO apagado, su lista no se servía: no cuenta.' );
+// Revisión crítica M6: la lista de PRO se lee filtrada por tipo (sin el registro de 404) y con presupuesto de tiempo.
+$GLOBALS['opt']['seopress_toggle'] = array( 'toggle-404' => '1' );
+$GLOBALS['results_sql'] = array();
+$sp::retire_gaps();
+check( (bool) preg_grep( '/_seopress_redirections_type/', (array) $GLOBALS['results_sql'] ), 'La consulta de la lista filtra por tipo: ' . json_encode( $GLOBALS['results_sql'] ) );
+$sp::$retire_budget = 0;
+$gaps = $sp::retire_gaps();
+check( $gaps && false !== strpos( implode( ' ', $gaps ), 'no se terminó' ), 'Sin tiempo para comprobarlas todas, no se retira: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+$sp::$retire_budget = 15;
+// Revisión crítica 2 (A1): sólo el caso simple de su analítica se importa y deja retirar SEOPress: GA4 «G-…», sin
+// consentimiento, sin roles excluidos, sin eventos de tienda o seguimiento, sin dimensiones ni dominios enlazados.
+$simple = array( 'seopress_google_analytics_enable' => '1', 'seopress_google_analytics_ga4' => 'G-ABC123XYZ' );
+$on     = array( 'toggle-google-analytics' => '1' );
+check( array() === $sp::analytics_issues( $simple ) && 'G-ABC123XYZ' === $sp::ga4_from( $simple, $on ), 'El caso simple se importa.' );
+foreach ( array(
+	'consentimiento'      => array( 'seopress_google_analytics_disable' => '1' ),
+	'roles'               => array( 'seopress_google_analytics_roles' => array( 'administrator' => '1' ) ),
+	'eventos'             => array( 'seopress_google_analytics_purchases' => '1' ),
+	'eventos '            => array( 'seopress_google_analytics_download_tracking_enable' => '1' ),
+	' eventos'            => array( 'seopress_google_analytics_view_item_list' => '1' ),
+	' eventos '           => array( 'seopress_google_analytics_select_item' => '1' ),
+	'eventos  '           => array( 'seopress_google_analytics_not_found_tracking' => '1' ),
+	'dimensiones'         => array( 'seopress_google_analytics_cd_author' => 'dimension1' ),
+	'dominios'            => array( 'seopress_google_analytics_linker_domains' => 'otro.test' ),
+	'G-'                  => array( 'seopress_google_analytics_ga4' => 'UA-123-1' ),
+) as $what => $extra ) {
+	$issues = $sp::analytics_issues( $extra + $simple );
+	check( $issues && false !== strpos( implode( ' ', $issues ), trim( $what ) ) && '' === $sp::ga4_from( $extra + $simple, $on ), 'Con ' . trim( $what ) . ' no se importa: ' . json_encode( $issues, JSON_UNESCAPED_UNICODE ) );
+}
+check( array() === $sp::analytics_issues( array( 'seopress_google_analytics_cd_author' => 'none' ) + $simple ), 'Una dimensión en «none» no cuenta.' );
+$same = array( 'seo_verify_google' => 'g-1', 'seo_verify_pinterest' => 'p-1', 'seo_strip_category_base' => 1, 'seo_strip_product_cat_base' => 1, 'seo_redirect_enabled' => 1, 'perf_tracking_enabled' => 1, 'perf_ga4_id' => 'G-ABC123XYZ' );
+$gaps = $sp::retire_gaps_from( array( 'analytics' => array( 'seopress_google_analytics_disable' => '1' ) + $simple ) + $so2, $same, $ok, array( 'woo' => true, 'toggles' => $on, 'tracking_conflict' => '' ) );
+check( 1 === count( $gaps ) && false !== strpos( $gaps[0], 'consentimiento' ), 'Con consentimiento no se retira aunque la medición propia tenga el mismo GA4: ' . json_encode( $gaps, JSON_UNESCAPED_UNICODE ) );
+// Revisión crítica B1: SEOPress y PRO en otras carpetas siguen activos y sirviendo.
+$GLOBALS['opt']['active_plugins'] = array( 'wp-seopress-10/seopress.php', 'wp-seopress-pro-viejo/seopress-pro.php' );
+check( $sp::active() && $sp::source_active() && $sp::serving(), 'SEOPress y PRO en otras carpetas están activos y PRO sirve su lista.' );
+$GLOBALS['opt']['active_plugins'] = array( 'wp-seopress/seopress.php', 'wp-seopress-pro/seopress-pro.php' );
+
+// Revisión crítica 2 (menor): desde la red, el término de una taxonomía sólo del subsitio con redirección propia queda
+// pendiente («impórtalas desde la pantalla de cada sitio») y sin marca, no como inválida.
+$GLOBALS['opt']['active_plugins'] = array( 'wp-seopress/seopress.php', 'wp-seopress-pro/seopress-pro.php' );
+$GLOBALS['tm'][79] = array( '_seopress_titles_title' => 'Zona este', '_seopress_redirections_enabled' => 'yes', '_seopress_redirections_value' => '/este/' );
+$GLOBALS['unregistered'] = array( 79 );
+$GLOBALS['switched'] = true;
+$res = $sp::import_term( 79 );
+check( in_array( 'redirect_network', $res['notes'], true ) && ! isset( $GLOBALS['tm'][79][ $sp::DONE_META ] ), 'Pendiente de su sitio y sin marca: ' . json_encode( $res ) );
+$GLOBALS['switched'] = false;
+$GLOBALS['unregistered'] = array();
 
 echo "Importador de SEOPress: plantillas, contenidos, términos, ajustes, redirecciones y fases correctos.\n";

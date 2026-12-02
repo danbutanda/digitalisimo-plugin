@@ -97,9 +97,33 @@ final class Modules {
 				'switch'      => array( __CLASS__, 'switch_codes' ),
 				'notes'       => array( __CLASS__, 'codes_notes' ),
 			),
-			'offers'        => array( 'name' => 'Ofertas', 'description' => 'Oferta en el carrito (en el mismo pedido) y oferta tras la compra con su propio pago.', 'origin' => 'Embudos (parte de ofertas)', 'depends' => array(), 'available' => false ),
-			'onepage'       => array( 'name' => 'Pago en una página', 'description' => 'Elegir, agregar y pagar en la misma página.', 'origin' => 'One Page Checkout', 'depends' => array(), 'available' => false ),
-			'campaigns'     => array( 'name' => 'Campañas de cupones', 'description' => 'Agrupa cupones en campañas y mide pedidos, ingreso y descuento de cada una.', 'origin' => 'Coupon Campaigns', 'depends' => array(), 'available' => false ),
+			'offers'        => array(
+				'name'        => 'Ofertas',
+				'description' => 'Oferta en el carrito (una casilla en el pago que agrega un producto al mismo pedido, con cualquier forma de pago) y oferta tras la compra (en la página de gracias, un pedido aparte con su propio pago: la compra no cambia y nada se cobra solo), con su informe.',
+				'origin'      => 'Embudos (sus ofertas en el carrito se traen apagadas)',
+				'depends'     => array(),
+				'available'   => true,
+				'live'        => array( __CLASS__, 'live_offers' ),
+				'switch'      => array( __CLASS__, 'switch_offers' ),
+				'notes'       => array( __CLASS__, 'offers_notes' ),
+			),
+			'onepage'       => array(
+				'name'        => 'Pago en una página',
+				'description' => 'Elegir productos y pagar en la misma página, con un shortcode o el widget de Elements; las páginas hechas con el original siguen funcionando.',
+				'origin'      => 'One Page Checkout (usa su mismo shortcode y sus mismos datos)',
+				'depends'     => array(),
+				'available'   => true,
+				'switch'      => array( __CLASS__, 'switch_same_data' ),
+			),
+			'campaigns'     => array(
+				'name'        => 'Campañas de cupones',
+				'description' => 'Agrupa cupones en campañas con fechas y un límite de pedidos para todos sus cupones, y mide pedidos, ingreso y descuento de cada una.',
+				'origin'      => 'Coupon Campaigns (usa sus mismos datos)',
+				'depends'     => array(),
+				'available'   => true,
+				'live'        => array( __CLASS__, 'live_campaigns' ),
+				'switch'      => array( __CLASS__, 'switch_same_data' ),
+			),
 			'deferred'      => array( 'name' => 'Anticipos y preventas', 'description' => 'Anticipo con saldo por pagar (con enlace o con Suscripciones) y preventas que se cobran al pedir o al liberar.', 'origin' => 'Deposits y Pre-Orders', 'depends' => array(), 'available' => false ),
 			'giftcards'     => array( 'name' => 'Tarjetas de regalo', 'description' => 'Tarjetas con saldo, entrega programada y canje en el pago.', 'origin' => 'Gift Cards', 'depends' => array(), 'available' => false ),
 			'funnels'       => array( 'name' => 'Embudos', 'description' => 'Pasos de venta (landing, pago, ofertas y gracias) con rutas y pruebas A/B.', 'origin' => 'Embudos', 'depends' => array( 'offers' ), 'available' => false ),
@@ -323,7 +347,7 @@ final class Modules {
 		$enabled = self::enabled();
 		$changed = in_array( $id, $enabled, true );
 		if ( $changed && $live > 0 && ! $confirm ) {
-			$what = array( 'rules' => 'reglas encendidas', 'addons' => 'grupos o productos con complementos: los clientes dejan de verlos y de pagarlos', 'subscriptions' => 'suscripciones vivas: mientras esté apagado no se renuevan ni se avisan (no se borran). Al volver a encenderlo se cobra solo lo que venza en ese rato con menos de un periodo de atraso; lo demás se te pregunta. Si vas a volver a WooCommerce Subscriptions, antes registra el pago o cancela los pedidos anticipados pendientes y suspende o cobra las suscripciones en gracia (el original no los entiende)' );
+			$what = array( 'rules' => 'reglas encendidas', 'offers' => 'ofertas encendidas: los clientes dejan de verlas; las que ya están en un carrito salen de él', 'campaigns' => 'campañas con fechas o límite: mientras esté apagado, sus cupones valen fuera de fechas y sin límite', 'addons' => 'grupos o productos con complementos: los clientes dejan de verlos y de pagarlos', 'subscriptions' => 'suscripciones vivas: mientras esté apagado no se renuevan ni se avisan (no se borran). Al volver a encenderlo se cobra solo lo que venza en ese rato con menos de un periodo de atraso; lo demás se te pregunta. Si vas a volver a WooCommerce Subscriptions, antes registra el pago o cancela los pedidos anticipados pendientes y suspende o cobra las suscripciones en gracia (el original no los entiende)' );
 			return new \WP_Error( 'digitalisimo_store_module_live', sprintf( '«%s» tiene %d elemento(s) en uso (%s). Al apagarlo dejan de aplicarse, aunque no se borran. Confirma para apagarlo.', $defs[ $id ]['name'], $live, isset( $what[ $id ] ) ? $what[ $id ] : 'datos vivos' ), array( 'status' => 409, 'live' => $live ) );
 		}
 		if ( $changed && ! $dry_run ) {
@@ -390,6 +414,55 @@ final class Modules {
 		$groups   = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'global_product_addon' AND post_status = 'publish'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- nombres fijos.
 		$products = (int) $wpdb->get_var( "SELECT COUNT(DISTINCT m.post_id) FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = '_product_addons' AND m.meta_value NOT IN ('', 'a:0:{}') AND p.post_type = 'product' AND p.post_status NOT IN ('trash', 'auto-draft')" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- nombres fijos.
 		return $groups + $products;
+	}
+
+	/** Ofertas encendidas (sin cargar el módulo: lee la opción). */
+	public static function live_offers() {
+		$offers = get_option( 'digitalisimo_store_offers', array() );
+		$count  = 0;
+		foreach ( is_array( $offers ) ? $offers : array() as $offer ) {
+			if ( is_array( $offer ) && ! empty( $offer['enabled'] ) && empty( $offer['deleted'] ) ) {
+				$count++;
+			}
+		}
+		return $count;
+	}
+
+	/**
+	 * Antes del cambio desde el plugin de embudos: desactivarlo apaga también sus embudos (el módulo Embudos llega
+	 * después). Se dice cuántos hay y el dueño lo acepta.
+	 *
+	 * @return array{blocked: string, confirm: string}
+	 */
+	public static function offers_notes() {
+		require_once DIGITALISIMO_STORE_DIR . 'modules/offers/class-offers.php';
+		require_once DIGITALISIMO_STORE_DIR . 'modules/offers/class-import.php';
+		$funnels = Offers\Import::live_funnels();
+		if ( $funnels < 1 ) {
+			return array( 'blocked' => '', 'confirm' => '' );
+		}
+		return array( 'blocked' => '', 'confirm' => sprintf( 'Desactivar el plugin original apaga también sus %d embudo(s) publicados (sus páginas de pasos dejan de vender; el módulo Embudos de Tienda llega después). Sus ofertas en el carrito se traen apagadas para que las revises.', $funnels ) );
+	}
+
+	/** Cambio en un clic desde el plugin de embudos: trae sus ofertas en el carrito, apagadas (las suyas quedan). */
+	public static function switch_offers() {
+		require_once DIGITALISIMO_STORE_DIR . 'modules/offers/class-offers.php';
+		require_once DIGITALISIMO_STORE_DIR . 'modules/offers/class-import.php';
+		return Offers\Import::run();
+	}
+
+	/** Cambio en un clic de un módulo con los mismos datos que su original: no hay nada que importar. */
+	public static function switch_same_data() {
+		return array( 'ok' => true, 'adopted' => 'same-data' );
+	}
+
+	/** Campañas con fechas o límite (sin cargar el módulo: lee la base). */
+	public static function live_campaigns() {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_var' ) || ! isset( $wpdb->termmeta ) ) {
+			return 0;
+		}
+		return (int) $wpdb->get_var( "SELECT COUNT(DISTINCT m.term_id) FROM {$wpdb->termmeta} m INNER JOIN {$wpdb->term_taxonomy} t ON t.term_id = m.term_id AND t.taxonomy = 'coupon_campaign' WHERE m.meta_key IN ('_digitalisimo_campaign_start', '_digitalisimo_campaign_end', '_digitalisimo_campaign_limit') AND m.meta_value <> ''" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- nombres fijos.
 	}
 
 	/** Cambio en un clic desde Product Add-Ons: los datos son los mismos; no hay nada que importar. */

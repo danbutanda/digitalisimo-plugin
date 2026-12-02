@@ -38,7 +38,7 @@ modes="${HPOS:-both}"; [ "$modes" = both ] && modes="on off"
 for mode in $modes; do
   rm -rf "$OUT/src" "$OUT/probe" && mkdir -p "$OUT/src" "$OUT/probe"
   cp -a "$ROOT/digitalisimo-store" "$OUT/src/digitalisimo-store"
-  cp "$D/setup.php" "$D/probe.php" "$OUT/probe/"
+  cp "$D/setup.php" "$D/probe.php" "$D/gateways.php" "$OUT/probe/"
   echo "$mode" > "$OUT/probe/hpos.txt"
   head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$OUT/probe/token.txt"
   host="127.0.0.1:$PORT"

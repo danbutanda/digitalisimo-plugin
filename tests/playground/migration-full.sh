@@ -25,6 +25,11 @@
 #        del hijo sigue en la portada, y el hijo y Hello retirados)
 #        Con TOOLS_OLD=1 (también con SCENARIO=network), Tools 1.0.43 ya instalado y activo: Migrar lo actualiza y queda
 #        activo igual que antes (revisiones A1 y H4).
+#      SCENARIO=yoast bash tests/playground/migration-full.sh   (fase 2b de docs/fusion/seo-lo-mejor.md: Yoast SEO con
+#        Premium en lugar de Rank Math, con metas, ajustes, un código de Google y dos redirecciones. Un primer clic cuya
+#        importación se rompe a la mitad no retira nada y DIGITALÍSIMO SEO no duplica metas mientras Yoast sigue activo; el
+#        segundo importa sin duplicar, retira y borra Yoast y Premium, y DIGITALÍSIMO SEO publica lo importado)
+#      SCENARIO=seopress bash tests/playground/migration-full.sh   (lo mismo con SEOPress y SEOPress PRO)
 #      SCENARIO=salt bash tests/playground/migration-full.sh   (incidente de plomerito: una caché de objetos compartida
 #        con otro sitio del servidor, sin sal, que ya da su dirección; Migrar, sin Tools, pone la sal antes de nada y
 #        termina solo sin tocar lo del otro sitio; tests/playground/tools-cache-salt/)
@@ -35,7 +40,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/tests/playground/playground-cleanup.sh"
 DIR="$ROOT/tests/playground/migration-full"
 SCENARIO="${SCENARIO:-site}"
-case "$SCENARIO" in site|network|child|salt|rerun) ;; *) echo "SCENARIO debe ser site, network, child, salt o rerun"; exit 1;; esac
+case "$SCENARIO" in site|network|child|salt|rerun|yoast|seopress) ;; *) echo "SCENARIO debe ser site, network, child, salt, rerun, yoast o seopress"; exit 1;; esac
 BASE_OUT="${OUT:-/tmp/digi-migration-full}/$SCENARIO"
 # Lo pequeño de la prueba va en wp-content/probe; los ZIP y el almacén de Backups, fuera de /wordpress (si no, el
 # respaldo completo los incluiría: por esa ruta Backups no reconoce su almacén).
@@ -135,4 +140,4 @@ for i in $(seq 1 180); do
   sleep 2
 done
 [ -f "$OUT/setup.done" ] || { echo 'La preparación del sitio no terminó'; tail -20 "$BASE_OUT/server.log"; exit 1; }
-PORT="$PORT" node "$DIR/drive.mjs" "$BASE" "$SCENARIO"
+PORT="$PORT" TRAP="$OUT/import-trap" node "$DIR/drive.mjs" "$BASE" "$SCENARIO"

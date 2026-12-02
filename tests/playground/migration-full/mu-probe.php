@@ -87,3 +87,16 @@ add_action( 'activated_plugin', static function ( $plugin, $network_wide ) {
 		file_put_contents( $file, wp_json_encode( $seen ) );
 	}, 1 );
 }, 10, 2 );
+
+// Fase 2b (`yoast` y `seopress`): con `import-trap` en la carpeta de la prueba, la importación se rompe a la mitad, justo
+// después de guardar sus redirecciones y antes de anotarlas como importadas. El conductor quita la trampa y vuelve a
+// pulsar Migrar: nada se retiró y la segunda importación no las duplica.
+foreach ( array( 'digitalisimo_seo_yoast_keys', 'digitalisimo_seo_seopress_keys' ) as $digi_probe_keys ) {
+	add_filter( 'pre_update_option_' . $digi_probe_keys, static function ( $value ) {
+		if ( is_file( WP_CONTENT_DIR . '/probe/import-trap' ) ) {
+			file_put_contents( WP_CONTENT_DIR . '/probe/import-trap.hit', '1' );
+			throw new RuntimeException( 'trampa de la prueba: la importación se corta a la mitad' );
+		}
+		return $value;
+	} );
+}

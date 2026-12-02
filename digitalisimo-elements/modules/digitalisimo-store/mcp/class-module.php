@@ -5,7 +5,7 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * DIGITALÍSIMO Tienda en el servidor MCP de DIGITALÍSIMO Elements (`POST /wp-json/elementor/mcp`): `digitalisimo-store/modules`
- * siempre que Tienda esté cargado y `digitalisimo-store/rules`, `/addons` y `/codes` sólo con su módulo encendido y despierto, en su
+ * siempre que Tienda esté cargado y `digitalisimo-store/rules`, `/addons`, `/codes`, `/offers` y `/campaigns` sólo con su módulo encendido y despierto, en su
  * categoría `digitalisimo-store`. Registro sin editar el núcleo incluido, como las herramientas de Hosting y de tienda
  * (registro de abilities del núcleo o, sin él, `wp_register_ability()` y `elementor/mcp/server/tools`).
  */
@@ -59,8 +59,8 @@ final class Module {
 		wp_register_ability_category(
 			Tools::CATEGORY,
 			array(
-				'label'       => 'Tienda: módulos, reglas, complementos y códigos',
-				'description' => 'Herramientas de DIGITALÍSIMO Elements para DIGITALÍSIMO Tienda: encender o apagar módulos, las reglas de pago y envío, los complementos de producto y los códigos por pedido.',
+				'label'       => 'Tienda: módulos, reglas, complementos, códigos, ofertas y campañas',
+				'description' => 'Herramientas de DIGITALÍSIMO Elements para DIGITALÍSIMO Tienda: encender o apagar módulos, las reglas de pago y envío, los complementos de producto, los códigos por pedido, las ofertas y las campañas de cupones.',
 			)
 		);
 	}

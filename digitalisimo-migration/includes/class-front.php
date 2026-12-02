@@ -26,6 +26,8 @@ final class Front {
 
 	/** @var callable|null pruebas: sustituye la petición (url) y devuelve array( status, body ) o WP_Error. */
 	public static $fetcher = null;
+	/** @var callable|null pruebas: sustituye la petición sin seguir redirecciones (url) y devuelve array( status, location ). */
+	public static $redirector = null;
 
 	/** URLs del sitio en curso que se comparan: portada y las páginas y entradas publicadas más recientes. */
 	public static function urls() {
@@ -83,7 +85,10 @@ final class Front {
 		if ( is_callable( self::$fetcher ) ) {
 			return call_user_func( self::$fetcher, $url );
 		}
-		$url = add_query_arg( 'digitalisimo-migration-check', (string) microtime( true ), $url );
+		// La marca de esta petición: Migración la devuelve en una cabecera (Full::echo_check()); una respuesta sin ese eco
+		// llegó de una caché de página y no dice cómo responde el sitio ahora (revisión crítica 3, H5).
+		$mark = self::mark();
+		$url  = add_query_arg( 'digitalisimo-migration-check', $mark, $url );
 		// Las cookies que pone una redirección (consentimiento, idioma) viajan al salto siguiente, como en un navegador.
 		$jar = array( 'comment_author_digitalisimo_migration' => '1' );
 		for ( $hop = 0; $hop <= 3; $hop++ ) {
@@ -105,12 +110,13 @@ final class Front {
 			$code     = (int) wp_remote_retrieve_response_code( $response );
 			$location = (string) wp_remote_retrieve_header( $response, 'location' );
 			if ( $code < 300 || $code >= 400 || '' === $location ) {
-				return array( $code, (string) wp_remote_retrieve_body( $response ) );
+				$echo = (string) wp_remote_retrieve_header( $response, 'x-digitalisimo-migration-check' );
+				return $echo === $mark ? array( $code, (string) wp_remote_retrieve_body( $response ) ) : array( $code, (string) wp_remote_retrieve_body( $response ), 'stale' );
 			}
 			if ( preg_match( '#wp-login\.php|/wp-admin(/|$)#', $location ) ) {
 				return array( $code, '', 'login' );
 			}
-			$url = 0 === strpos( $location, '/' ) ? home_url( $location ) : $location;
+			$url = add_query_arg( 'digitalisimo-migration-check', $mark, 0 === strpos( $location, '/' ) ? home_url( $location ) : $location );
 		}
 		return array( $code, '' );
 	}
@@ -129,7 +135,7 @@ final class Front {
 		$text   = preg_replace( '#<head\b.*?</head>#is', ' ', $body );
 		$text   = preg_replace( '#<(script|style|noscript|svg|template)\b.*?</\1>#is', ' ', (string) $text );
 		preg_match_all( '#/wp-content/themes/([A-Za-z0-9._-]+)/#', $body, $themes );
-		if ( (int) $format < self::FORMAT ) {
+		if ( (int) $format < 2 ) {
 			// La regla de las huellas sin `v` (hasta Migración 1.0.44): las etiquetas no separaban palabras, contaban los
 			// relacionados y no había pie. Sólo para comparar con una referencia guardada con ella.
 			$text  = html_entity_decode( wp_strip_all_tags( (string) $text ), ENT_QUOTES, 'UTF-8' );
@@ -145,14 +151,196 @@ final class Front {
 		// Los relacionados, las ventas dirigidas y las cruzadas cambian en cada visita (WooCommerce los elige al azar): no
 		// cuentan, ni antes ni después (staging de una tienda con Porto, 2026-11-30: la ficha daba 79 % por ellos).
 		$words  = self::words( self::drop_random( (string) $text ) );
-		return array( 'v' => self::FORMAT, 'status' => (int) $status, 'fatal' => $fatal, 'themes' => array_values( array_unique( $themes[1] ) ), 'words' => $limit > 0 ? array_slice( $words, 0, (int) $limit ) : $words, 'styles' => self::styles( $body ), 'footer' => $limit > 0 ? array_slice( $footer, 0, (int) min( self::FOOTER_WORDS, $limit ) ) : $footer );
+		return array( 'v' => self::FORMAT, 'status' => (int) $status, 'fatal' => $fatal, 'themes' => array_values( array_unique( $themes[1] ) ), 'words' => $limit > 0 ? array_slice( $words, 0, (int) $limit ) : $words, 'styles' => self::styles( $body ), 'footer' => $limit > 0 ? array_slice( $footer, 0, (int) min( self::FOOTER_WORDS, $limit ) ) : $footer, 'head' => self::head( $body ) );
+	}
+
+	/** ¿Hay algo del <head> que comparar? (una página sin título, descripción, robots ni canonical no dice nada). Pura. */
+	public static function has_head( array $snapshot ) {
+		$head = (array) ( $snapshot['head'] ?? array() );
+		return empty( $snapshot['stale'] ) && (int) ( $snapshot['status'] ?? 0 ) >= 200 && (int) ( $snapshot['status'] ?? 0 ) < 300 && empty( $snapshot['fatal'] ) && ( '' !== (string) ( $head['title'] ?? '' ) || '' !== (string) ( $head['description'] ?? '' ) || '' !== (string) ( $head['robots'] ?? '' ) || '' !== (string) ( $head['canonical'] ?? '' ) );
+	}
+
+	/**
+	 * Lo que el <head> le dice a Google (revisión crítica de la fase 2b): título, descripción, robots, canonical y si hay
+	 * JSON-LD. Pura.
+	 *
+	 * @return array{title:string,description:string,robots:string,canonical:string,jsonld:bool}
+	 */
+	public static function head( $body ) {
+		$head = preg_match( '#<head\b[^>]*>(.*?)</head>#is', (string) $body, $m ) ? $m[1] : '';
+		// Todas las metas con ese nombre (puede haber varias robots: la de WordPress y la de un plugin), unidas.
+		$meta = static function ( $name ) use ( $head ) {
+			$out = array();
+			foreach ( (array) ( preg_match_all( '#<meta\b[^>]*>#i', $head, $tags ) ? $tags[0] : array() ) as $tag ) {
+				// Con o sin comillas (HTML minificado).
+				if ( preg_match( '#\bname\s*=\s*["\']?' . preg_quote( $name, '#' ) . '(?:["\'\s/>]|$)#i', $tag ) && preg_match( '#\bcontent\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))#i', $tag, $c ) ) {
+					$out[] = html_entity_decode( (string) ( '' !== (string) ( $c[1] ?? '' ) ? $c[1] : ( '' !== (string) ( $c[2] ?? '' ) ? $c[2] : ( $c[3] ?? '' ) ) ), ENT_QUOTES, 'UTF-8' );
+				}
+			}
+			return implode( ', ', $out );
+		};
+		$canonical = '';
+		if ( preg_match_all( '#<link\b[^>]*>#i', $head, $links ) ) {
+			foreach ( $links[0] as $tag ) {
+				if ( preg_match( '#\brel\s*=\s*["\']?canonical(?:["\'\s/>]|$)#i', $tag ) && preg_match( '#\bhref\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))#i', $tag, $h ) ) {
+					$canonical = html_entity_decode( (string) ( '' !== (string) ( $h[1] ?? '' ) ? $h[1] : ( '' !== (string) ( $h[2] ?? '' ) ? $h[2] : ( $h[3] ?? '' ) ) ), ENT_QUOTES, 'UTF-8' );
+					break;
+				}
+			}
+		}
+		$robots = strtolower( trim( implode( ', ', array_filter( array( $meta( 'robots' ), $meta( 'googlebot' ), $meta( 'bingbot' ) ) ) ) ) );
+		// «none» es «noindex, nofollow».
+		if ( preg_match( '/(^|[\s,])none($|[\s,])/', $robots ) ) {
+			$robots .= ', noindex, nofollow';
+		}
+		// Firmas de un plugin SEO en el HTML: si siguen después de retirarlo, la respuesta viene de una caché de antes.
+		$signatures = array();
+		// Sólo lo suyo: su comentario, su schema o sus archivos (no el nombre de un bloque compatible que registra DIGITALÍSIMO
+		// SEO y sale en los estilos globales, ni una entrada que hable de ellos).
+		foreach ( array( 'yoast' => '#optimized with the Yoast SEO|class=["\']?yoast-schema-graph|/plugins/wordpress-seo(-premium)?/#i', 'seopress' => '#/plugins/wp-seopress(-pro)?/|\bid=["\']?seopress-#i', 'rankmath' => '#Search Engine Optimization by Rank Math|class=["\']?rank-math-schema|/plugins/seo-by-rank-math(-pro)?/#i' ) as $plugin => $pattern ) {
+			if ( preg_match( $pattern, (string) $body ) ) {
+				$signatures[] = $plugin;
+			}
+		}
+		return array(
+			'signatures'  => $signatures,
+			'title'       => preg_match( '#<title\b[^>]*>(.*?)</title>#is', $head, $t ) ? trim( html_entity_decode( wp_strip_all_tags( $t[1] ), ENT_QUOTES, 'UTF-8' ) ) : '',
+			'description' => trim( $meta( 'description' ) ),
+			'robots'      => $robots,
+			'canonical'   => trim( $canonical ),
+			'jsonld'      => (bool) preg_match( '#<script\b[^>]*application/ld\+json#i', (string) $body ),
+		);
+	}
+
+	/**
+	 * ¿Le dice lo mismo a Google? Pura. Falla si aparece o se pierde un noindex, si desaparecen el título, la descripción
+	 * o el JSON-LD, o si el canonical cambia o desaparece (sin contar la barra final). Sin <head> guardado o sin respuesta sana, null. Devuelve [ok|null, motivo].
+	 *
+	 * @return array{0:?bool,1:string}
+	 */
+	public static function compare_head( array $before, array $after ) {
+		// Sin <head> de antes, o una página que antes o ahora no responde bien: eso lo juzga compare() (y, si es del tema,
+		// vuelve al anterior); aquí sólo cuenta lo que una página sana le dice a Google.
+		foreach ( array( $before, $after ) as $snap ) {
+			if ( ! isset( $snap['head'] ) || (int) ( $snap['status'] ?? 0 ) < 200 || (int) ( $snap['status'] ?? 0 ) >= 300 || ! empty( $snap['fatal'] ) ) {
+				return array( null, '' );
+			}
+		}
+		$was = (array) $before['head'];
+		$now = (array) $after['head'];
+		$was_noindex = false !== strpos( (string) ( $was['robots'] ?? '' ), 'noindex' );
+		$now_noindex = false !== strpos( (string) ( $now['robots'] ?? '' ), 'noindex' );
+		if ( ! $was_noindex && $now_noindex ) {
+			return array( false, 'ahora pide a Google no indexarla (noindex)' );
+		}
+		if ( $was_noindex && ! $now_noindex ) {
+			return array( false, 'ya no pide a Google no indexarla (antes tenía noindex)' );
+		}
+		if ( '' !== (string) ( $was['title'] ?? '' ) && '' === (string) ( $now['title'] ?? '' ) ) {
+			return array( false, 'se quedó sin título' );
+		}
+		if ( '' !== (string) ( $was['description'] ?? '' ) && '' === (string) ( $now['description'] ?? '' ) ) {
+			return array( false, 'se quedó sin meta descripción' );
+		}
+		if ( ! empty( $was['jsonld'] ) && empty( $now['jsonld'] ) ) {
+			return array( false, 'se quedó sin datos estructurados (JSON-LD)' );
+		}
+		$canon = static function ( $url ) {
+			return rtrim( strtolower( (string) preg_replace( '#^https?://#i', '', (string) $url ) ), '/' );
+		};
+		if ( '' !== (string) ( $was['canonical'] ?? '' ) && $canon( $was['canonical'] ) !== $canon( $now['canonical'] ?? '' ) ) {
+			return array( false, '' === (string) ( $now['canonical'] ?? '' ) ? 'se quedó sin canonical' : sprintf( 'su canonical cambió de %s a %s', $was['canonical'], $now['canonical'] ) );
+		}
+		return array( true, '' );
+	}
+
+	/**
+	 * Pide una URL sin seguir redirecciones: [código, Location]. Para comprobar que una redirección importada sigue
+	 * funcionando al retirar el plugin que la servía.
+	 *
+	 * @return array{0:int,1:string}
+	 */
+	public static function redirect( $url ) {
+		if ( is_callable( self::$redirector ) ) {
+			return (array) call_user_func( self::$redirector, $url );
+		}
+		if ( ! function_exists( 'wp_remote_get' ) ) {
+			return array( 0, '' );
+		}
+		$mark   = self::mark();
+		$target = add_query_arg( 'digitalisimo-migration-check', $mark, $url );
+		$jar    = array( 'comment_author_digitalisimo_migration' => '1' );
+		$code   = 0;
+		$where  = '';
+		for ( $hop = 0; $hop <= 3; $hop++ ) {
+			$response = wp_remote_get( $target, array( 'timeout' => 20, 'redirection' => 0, 'sslverify' => (bool) apply_filters( 'https_local_ssl_verify', false ), 'headers' => array( 'Cache-Control' => 'no-cache, no-store' ), 'cookies' => $jar ) );
+			if ( is_wp_error( $response ) ) {
+				return array( 0, '' );
+			}
+			foreach ( (array) wp_remote_retrieve_cookies( $response ) as $cookie ) {
+				if ( is_object( $cookie ) && isset( $cookie->name ) ) {
+					$jar[ (string) $cookie->name ] = (string) $cookie->value;
+				}
+			}
+			$code  = (int) wp_remote_retrieve_response_code( $response );
+			$where = (string) wp_remote_retrieve_header( $response, 'location' );
+			$next  = 0 === strpos( $where, '/' ) ? home_url( $where ) : $where;
+			// Una redirección a la misma dirección (la que pone una cookie de consentimiento o del servidor) no es la regla:
+			// se sigue con sus cookies, como un navegador.
+			if ( $code >= 300 && $code < 400 && '' !== $where && self::same_path( $next, $target ) ) {
+				$target = add_query_arg( 'digitalisimo-migration-check', $mark, $next );
+				continue;
+			}
+			// Sin el eco de Migración, la respuesta llegó de una caché (revisión crítica 4).
+			if ( $mark !== (string) wp_remote_retrieve_header( $response, 'x-digitalisimo-migration-check' ) ) {
+				return array( $code, $where, 'stale' );
+			}
+			break;
+		}
+		return array( $code, $where );
+	}
+
+	/** Marca de una comprobación: siempre con punto, sea cual sea la configuración regional (revisión crítica 4). */
+	public static function mark() {
+		return sprintf( '%.4F', microtime( true ) );
+	}
+
+	/** ¿La misma dirección, sin esquema, consulta, ancla ni barra final? Pura. */
+	public static function same_path( $a, $b ) {
+		$clean = static function ( $url ) {
+			$url = (string) preg_replace( '#[?\#].*$#', '', (string) $url );
+			return rtrim( strtolower( (string) preg_replace( '#^https?://#i', '', $url ) ), '/' );
+		};
+		return $clean( $a ) === $clean( $b );
+	}
+
+	/**
+	 * Una categoría (o etiqueta) con entradas del sitio en curso: también se compara su <head> al retirar un plugin SEO.
+	 * Con el sitio conmutado (red), por su id. '' si no hay.
+	 */
+	public static function term_url() {
+		if ( ! function_exists( 'get_terms' ) ) {
+			return '';
+		}
+		foreach ( array( 'category', 'post_tag' ) as $taxonomy ) {
+			$terms = get_terms( array( 'taxonomy' => $taxonomy, 'hide_empty' => true, 'number' => 1, 'orderby' => 'count', 'order' => 'DESC' ) );
+			if ( is_array( $terms ) && $terms && is_object( $terms[0] ) ) {
+				if ( function_exists( 'ms_is_switched' ) && ms_is_switched() ) {
+					return add_query_arg( array( 'category' === $taxonomy ? 'cat' : 'tag_id' => (int) $terms[0]->term_id ), home_url( '/' ) );
+				}
+				$link = get_term_link( $terms[0] );
+				return is_string( $link ) ? $link : '';
+			}
+		}
+		return '';
 	}
 
 	/**
 	 * Formato de la huella de texto (`v`): 2 = cada etiqueta separa palabras, sin relacionados al azar y con el pie
-	 * (Migración, segunda tanda de Porto). Una huella sin `v` es de la regla anterior (format() la reconoce).
+	 * (Migración, segunda tanda de Porto); 3 = además el <head> que ve Google (fase 2b de SEO): el texto se compara igual
+	 * que con 2. Una huella sin `v` es de la regla anterior (format() la reconoce).
 	 */
-	const FORMAT = 2;
+	const FORMAT = 3;
 
 	/** Formato de una huella guardada (1 si no lo lleva: la regla de antes). Pura. */
 	public static function format( array $snapshot ) {
@@ -442,7 +630,7 @@ final class Front {
 		if ( is_wp_error( $result ) ) {
 			return array( 'status' => 0, 'fatal' => false, 'words' => array(), 'error' => $result->get_error_message() );
 		}
-		return self::fingerprint( $result[0], $result[1], $limit, $format ) + ( 'login' === ( $result[2] ?? '' ) ? array( 'login' => true ) : array() );
+		return self::fingerprint( $result[0], $result[1], $limit, $format ) + ( 'login' === ( $result[2] ?? '' ) ? array( 'login' => true ) : array() ) + ( 'stale' === ( $result[2] ?? '' ) ? array( 'stale' => true ) : array() );
 	}
 
 	/**

@@ -1,9 +1,16 @@
 // Conduce «Migrar» de DIGITALÍSIMO Migración en Playground como migrate.js (sólo Playground): sesión de administrador,
 // el nonce de la pantalla, doble clic al empezar, cierre de la pantalla a mitad y reanudación, y en la red los pasos de
 // cada sitio que la respuesta pide conducir. Al terminar lee check.php y comprueba el resultado.
-// Uso: node drive.mjs <url-base> <site|network>
+// Fase 2b (`yoast` y `seopress`): antes, un clic cuya importación se rompe a la mitad (trampa de mu-probe.php): se detiene
+// sin retirar nada, con el plugin SEO de antes activo y DIGITALÍSIMO SEO sin duplicar sus metas; se quita la trampa y la
+// pasada normal importa sin duplicar, retira y borra el plugin SEO de antes y DIGITALÍSIMO SEO publica lo importado.
+// Uso: node drive.mjs <url-base> <site|network|child|salt|rerun|yoast|seopress>   (TRAP: ruta de import-trap en el anfitrión)
+import fs from 'node:fs';
 const [base, mode] = process.argv.slice(2);
 const network = mode === 'network';
+const seoMode = mode === 'yoast' || mode === 'seopress';
+const SEO_FILES = { yoast: ['wordpress-seo/wp-seo.php', 'wordpress-seo-premium/wp-seo-premium.php'], seopress: ['wp-seopress/seopress.php', 'wp-seopress-pro/seopress-pro.php'] }[mode] || ['seo-by-rank-math/rank-math.php'];
+const SEO_NAME = { yoast: /Yoast SEO y Yoast SEO Premium/, seopress: /SEOPress y SEOPress PRO/ }[mode] || /Rank Math/;
 const jar = new Map();
 const problems = [];
 const check = (ok, message) => { if (!ok) problems.push(message); };
@@ -70,7 +77,7 @@ if (/name="log"/.test(html)) {
 }
 const nonce = (html.match(/id="digi-migrate"[^>]*data-nonce="([^"]+)"/) || [])[1];
 check(!!nonce, 'La pantalla de Migrar (sin Elements activo) pinta el botón con su nonce.');
-check(/Lo que hará Migrar/.test(html) && /Rank Math/.test(html) && /UpdraftPlus/.test(html) && (mode === 'child' ? /Hello Hijo/ : mode === 'rerun' ? /Hello Elementor Child/ : /Hello Elementor/).test(html), 'El análisis previo dice lo que se instala, importa, reemplaza y borra.');
+check(/Lo que hará Migrar/.test(html) && SEO_NAME.test(html) && /UpdraftPlus/.test(html) && (mode === 'child' ? /Hello Hijo/ : mode === 'rerun' ? /Hello Elementor Child/ : /Hello Elementor/).test(html), 'El análisis previo dice lo que se instala, importa, reemplaza y borra.');
 const OLD = /cámbialo en Apariencia/;
 if (mode === 'rerun') {
 	// De partida, la pantalla pinta el informe «completado» del 19-nov (y esta petición deja en la caché que no hay tarea).
@@ -81,6 +88,27 @@ check(!/necesita DIGITALÍSIMO Elements activo/.test(html), 'Sin el aviso «nece
 const ajax = `${base}/wp-admin/admin-ajax.php`;
 const common = { action: 'digitalisimo_migration_step', _ajax_nonce: nonce || '' };
 if (network) common.network = '1';
+
+if (seoMode) {
+	// Un clic cuya importación se rompe a la mitad: sus redirecciones ya se guardaron, pero no se anotaron como importadas.
+	let d = (await step(ajax, { ...common, start: '1', run: 'clictrampa' })).data || {};
+	for (let i = 0; i < 3000 && !(d && d.done) && Date.now() - started < 30 * 60 * 1000; i++) {
+		const r = await step(ajax, { ...common, start: '', run: 'clictrampa' });
+		if (!r.success) { problems.push('paso rechazado (trampa): ' + r.data); break; }
+		d = r.data;
+		if (d.busy || d.pause) await sleep(d.busy ? 2000 : 300);
+	}
+	const mid = JSON.parse(await (await request(`${base}/wp-content/probe/check.php`)).text());
+	const ml = mid.last || {};
+	const ms = Object.values(mid.sites)[0] || {};
+	console.log('primera pasada (trampa):', JSON.stringify({ failed: ml.failed, error: ml.error, rules: ms.rules, active: ms.active, page_meta: ms.page_meta, verify_meta: ms.verify_meta }));
+	check(ml.failed === 'import' && /trampa/.test(ml.error || ''), 'La importación rota a la mitad detiene Migrar en «import»: ' + (ml.error || ''));
+	check(SEO_FILES.every((f) => mid.installed.includes(f) && (ms.active || []).includes(f)), 'Nada del plugin SEO de antes se desactiva ni se borra: ' + JSON.stringify(ms.active));
+	check(ms.trap_hit && (ms.rules || []).filter((r) => r.origin === mode).length === 2, 'Cuando se rompió, sus dos redirecciones ya estaban guardadas: ' + JSON.stringify(ms.rules));
+	check(!ms.page_meta && !ms.verify_meta, 'Convivencia: con el plugin de antes activo, DIGITALÍSIMO SEO no publica la descripción ni la verificación importadas (no duplica metas).');
+	check(ms.stylesheet === 'hello-elementor' && (mid.installed || []).includes('bdthemes-element-pack/bdthemes-element-pack.php'), 'No cambia el tema ni borra nada más.');
+	fs.unlinkSync(process.env.TRAP);
+}
 
 // Doble clic: dos peticiones de inicio a la vez, con clics distintos. En rerun, un solo clic como migrate.js: cada paso lleva
 // el identificador del clic y la pantalla se detiene con `done` o con `idle` (lo que pinta en ese momento es lo que ve el dueño).
@@ -151,13 +179,13 @@ const l = result.last || {};
 console.log(JSON.stringify({ failed: l.failed, error: l.error, deleted: l.deleted, kept: l.kept, verified: l.verified, theme: l.theme, verify: l.verify, downloads: result.downloads, blocked: [...new Set(result.blocked.map((url) => url.replace(/\?.*$/, '')))] }, null, 1));
 check(l.done && !l.failed, 'Sin fallos: ' + (l.error || ''));
 check(l.backup && l.backup.ok && /^[a-f0-9]{64}$/.test(l.backup.sha256 || ''), 'Respaldo completo verificado antes de tocar nada.');
-check(result.backups === 1, `Un solo respaldo de la migración (${result.backups}).`);
+check(result.backups === (seoMode ? 2 : 1), `Un respaldo por pasada de la migración (${result.backups}).`);
 const zips = result.downloads.map((z) => z.replace(/-[0-9.]+\.zip$/, ''));
 const wantZips = mode === 'rerun' || result.tools_old ? ['digitalisimo-backups', 'digitalisimo-elements', 'digitalisimo-seo', 'digitalisimo-theme', 'digitalisimo-tools'] : ['digitalisimo-backups', 'digitalisimo-elements', 'digitalisimo-seo', 'digitalisimo-theme'];
 check(JSON.stringify(zips) === JSON.stringify(wantZips), 'Se descargan una vez, en ese orden: ' + wantZips.join(',') + ' (se descargó: ' + zips.join(',') + ')');
 // Migración nunca consulta GitHub con el índice en caché (las demás peticiones bloqueadas se listan arriba).
 check(!result.blocked.some((url) => /github\.com/.test(url)), 'Migración no consulta GitHub: ' + result.blocked.filter((url) => /github/.test(url)).join(', '));
-for (const file of ['bdthemes-element-pack/bdthemes-element-pack.php', 'seo-by-rank-math/rank-math.php', 'updraftplus/updraftplus.php']) {
+for (const file of ['bdthemes-element-pack/bdthemes-element-pack.php', ...SEO_FILES, 'updraftplus/updraftplus.php']) {
 	// En el sitio queda contenido pendiente (el Carrito sin WooCommerce): Element Pack se desactiva y no se borra.
 	if (!network && /element-pack/.test(file)) {
 		check(result.installed.includes(file) && !Object.values((Object.values(result.sites)[0] || {}).active || {}).includes(file) && /Element Pack sigue haciendo falta/.test(JSON.stringify(l.kept || {})), `Con contenido pendiente, Element Pack queda desactivado sin borrar: ${JSON.stringify(l.kept)}`);
@@ -209,7 +237,14 @@ for (const [id, site] of Object.entries(result.sites)) {
 		check(active.includes(file), `Sitio ${id}: activo ${file}`);
 	}
 	check(site.stylesheet === 'digitalisimo-theme', `Sitio ${id}: tema propio activo (${site.stylesheet}).`);
-	check(site.seo_title === 'Sobre el vivero familiar' && /macetas artesanales/.test(site.seo_desc), `Sitio ${id}: metas de Rank Math importadas (${site.seo_title} | ${site.seo_desc}).`);
+	check(site.seo_title === 'Sobre el vivero familiar' && /macetas artesanales/.test(site.seo_desc), `Sitio ${id}: metas del plugin SEO de antes importadas (${site.seo_title} | ${site.seo_desc}).`);
+	if (seoMode) {
+		// Repetir Migrar tras la importación rota no duplica: dos reglas, activas (el plugin de antes las servía) y con su clave.
+		const rules = (site.rules || []).filter((r) => r.origin === mode);
+		check(rules.length === 2 && rules.every((r) => r.status === 'active') && new Set(rules.map((r) => r.import_key)).size === 2, `Sitio ${id}: dos redirecciones importadas, activas y sin duplicar: ${JSON.stringify(site.rules)}`);
+		check(site.seo_opts.seo_verify_google === `g-${mode}-2b` && Number(site.seo_opts.seo_strip_category_base) === 1, `Sitio ${id}: verificación y base de las categorías importadas: ${JSON.stringify(site.seo_opts)}`);
+		check(site.page_meta && site.verify_meta, `Sitio ${id}: retirado el plugin de antes, DIGITALÍSIMO SEO publica la descripción y la verificación importadas.`);
+	}
 	check(site.home === 200 && site.home_text && !site.fatal, `Sitio ${id}: la portada responde (${site.home}).`);
 }
 // La pantalla final (pedido del propietario del 2026-11-19): el resultado arriba en pocas líneas, «Necesita tu atención»

@@ -33,7 +33,7 @@ store_check( ! isset( $defs['invoice'] ) && ! isset( $defs['cfdi'] ) && ! isset(
 store_check( array() === Modules::enabled() && 'off' === Modules::state( 'rules' ), 'De fábrica todos están apagados.' );
 Modules::load();
 store_check( ! Modules::is_loaded( 'rules' ) && ! class_exists( 'Digitalisimo\\Store\\Rules\\Runtime', false ), 'Apagado, el módulo no carga nada.' );
-store_check( 'unavailable' === Modules::state( 'offers' ) && is_wp_error( Modules::enable( 'offers' ) ) && array() === Modules::enabled(), 'Un módulo «próximamente» no se enciende.' );
+store_check( 'unavailable' === Modules::state( 'deferred' ) && is_wp_error( Modules::enable( 'deferred' ) ) && array() === Modules::enabled(), 'Un módulo «próximamente» no se enciende.' );
 store_check( $defs['addons']['available'] && $defs['codes']['available'] && 'off' === Modules::state( 'addons' ) && 'off' === Modules::state( 'codes' ), 'Complementos y Códigos ya están en esta versión (fase 2), apagados de fábrica.' );
 store_check( 'off' === Modules::state( 'subscriptions' ) && $defs['subscriptions']['available'], 'Suscripciones ya está en esta versión, apagado de fábrica.' );
 store_check( is_wp_error( Modules::enable( 'nada' ) ) && is_wp_error( Modules::enable( 'invoice' ) ), 'Un módulo desconocido (también «invoice») no se enciende.' );
@@ -85,7 +85,7 @@ $switch = Originals::switch_module( 'rules', true );
 store_check( is_array( $switch ) && 'csp/woocommerce-conditional-shipping-and-payments.php' === $switch['deactivated'] && 1 === $switch['adopted']['created'], 'El clic importa la regla y desactiva el original.' );
 store_check( array( array( 'csp/woocommerce-conditional-shipping-and-payments.php', true ) ) === $GLOBALS['wp']['deactivated'], 'Lo desactiva en la red, donde estaba activo.' );
 store_check( 'on' === Modules::state( 'rules' ) && is_file( WP_PLUGIN_DIR . '/csp/woocommerce-conditional-shipping-and-payments.php' ) && false !== get_option( 'wccsp_restrictions_global_settings' ), 'El módulo queda encendido; el original y sus datos siguen ahí.' );
-store_check( is_wp_error( Originals::switch_module( 'offers' ) ), 'Un módulo «próximamente» no ofrece el cambio.' );
+store_check( is_wp_error( Originals::switch_module( 'giftcards' ) ), 'Un módulo «próximamente» no ofrece el cambio.' );
 $GLOBALS['wp']['multisite'] = false;
 
 // 5. Activar el original con el módulo encendido se detiene y se explica.
@@ -136,6 +136,73 @@ Plugin::announce();
 store_check( 1 === $GLOBALS['niche_loaded'] && Modules::is_loaded( 'bookings' ) && array( Plugin::API_VERSION ) === $announced, 'En plugins_loaded se carga el módulo del nicho y Tienda avisa con la versión de su API.' );
 store_test_activate_plugin( 'woocommerce-bookings/woocommerce-bookings.php' ); Originals::reset();
 store_check( 'sleeping' === Modules::state( 'bookings' ), 'El módulo de un nicho también duerme con su original activo.' );
+
+// 8. Fase 3: Ofertas, Pago en una página y Campañas de cupones, apagados de fábrica; duermen con su original (por su
+// archivo o por la cabecera «Woo:») y el cambio en un clic usa los mismos datos. Ofertas trae, apagadas, las ofertas en el
+// carrito del plugin de embudos y, como desactivarlo apaga también sus embudos, el dueño debe aceptarlo.
+function sanitize_text_field( $text ) { return trim( preg_replace( '/[\r\n\t ]+/', ' ', strip_tags( (string) $text ) ) ); }
+function sanitize_textarea_field( $text ) { return trim( strip_tags( (string) $text ) ); }
+function store_test_get_posts( $args ) {
+	$out = array();
+	if ( in_array( $args['post_type'], array( 'wpfunnels', 'wpfunnel_steps' ), true ) ) {
+		foreach ( $GLOBALS['fake_posts'] ?? array() as $id => $p ) if ( $p['type'] === $args['post_type'] && in_array( $p['status'], (array) $args['post_status'], true ) && ( empty( $args['meta_key'] ) || isset( $GLOBALS['wp']['posts_meta'][ $id ][ $args['meta_key'] ] ) ) ) $out[] = $id;
+		return $out;
+	}
+	foreach ( $GLOBALS['wp']['posts_meta'] as $id => $meta ) if ( isset( $meta[ $args['meta_key'] ] ) ) $out[] = $id;
+	return array_slice( $out, 0, $args['posts_per_page'] );
+}
+$GLOBALS['wp']['multisite'] = false;
+update_option( 'active_plugins', array() ); Originals::reset();
+$defs = Modules::definitions();
+store_check( $defs['offers']['available'] && $defs['onepage']['available'] && $defs['campaigns']['available'] && 'off' === Modules::state( 'offers' ) && 'off' === Modules::state( 'onepage' ) && 'off' === Modules::state( 'campaigns' ), 'Ofertas, Pago en una página y Campañas ya están en esta versión (fase 3), apagados de fábrica.' );
+foreach ( array( 'offers', 'onepage', 'campaigns' ) as $module ) Modules::enable( $module );
+store_test_activate_plugin( 'wpfunnels/wpfnl.php' );
+store_test_activate_plugin( 'woocommerce-one-page-checkout/woocommerce-one-page-checkout.php' );
+store_test_activate_plugin( 'campanas-copia/main.php', " * Woo: 506329:abc\n" ); Originals::reset();
+store_check( 'sleeping' === Modules::state( 'offers' ) && 'sleeping' === Modules::state( 'onepage' ) && 'sleeping' === Modules::state( 'campaigns' ) && 'on' === Modules::state( 'rules' ), 'Los tres duermen con su original (también una copia renombrada de campañas, por su cabecera «Woo:»); los demás siguen.' );
+$switch = Originals::switch_module( 'onepage' );
+store_check( is_array( $switch ) && 'woocommerce-one-page-checkout/woocommerce-one-page-checkout.php' === $switch['deactivated'] && 'same-data' === $switch['adopted']['adopted'] && 'on' === Modules::state( 'onepage' ), 'El cambio desde el pago en una página original usa sus mismos datos (su shortcode y _wcopc).' );
+$switch = Originals::switch_module( 'campaigns' );
+store_check( is_array( $switch ) && 'campanas-copia/main.php' === $switch['deactivated'] && 'same-data' === $switch['adopted']['adopted'] && 'on' === Modules::state( 'campaigns' ), 'El de campañas, también (la misma taxonomía).' );
+$GLOBALS['fake_posts'] = array( 900 => array( 'type' => 'wpfunnels', 'status' => 'publish' ), 901 => array( 'type' => 'wpfunnel_steps', 'status' => 'publish' ) );
+$GLOBALS['wp']['posts_meta'][901] = array( 'order-bump-settings' => array( array( 'product' => 11, 'discountOption' => 'discount-percentage', 'discountValue' => 10, 'isEnabled' => true ), array( 'quantity' => 1 ) ) );
+store_test_activate_plugin( 'wpfunnels-pro/wpfnl-pro.php' ); Originals::reset();
+// Revisión crítica A4 · el botón del cambio pide confirmar en el navegador lo que se apaga (D19).
+function add_query_arg( $args, $url = '' ) { return $url . '?' . http_build_query( (array) $args ); }
+function wp_nonce_url( $url, $action ) { return $url . '&_wpnonce=x'; }
+class Digitalisimo_Notices { public static $shown = array(); public static function site( $id ) { return $id; } public static function show( $id, $type, $content, $args = array() ) { self::$shown[ $id ] = $content; } }
+Originals::notices();
+store_check( false !== strpos( Digitalisimo_Notices::$shown['store-sleeping-offers'] ?? '', 'onclick="return confirm(' ), 'A4: el botón del cambio de Ofertas pide confirmar en el navegador que los embudos se apagan.' );
+$need = Originals::switch_module( 'offers' );
+store_check( is_wp_error( $need ) && 'digitalisimo_store_switch_confirm' === $need->get_error_code() && false !== strpos( $need->get_error_message(), '1 embudo' ) && '' !== Originals::active( 'offers' ) && false === get_option( 'digitalisimo_store_offers' ), 'Con embudos publicados, el cambio de Ofertas dice que se apagan y pide aceptarlo (sin hacer nada antes).' );
+$switch = Originals::switch_module( 'offers', false, true );
+store_check( is_array( $switch ) && array( 'wpfunnels/wpfnl.php', 'wpfunnels-pro/wpfnl-pro.php' ) === $switch['deactivated_all'] && 1 === $switch['adopted']['created'] && 1 === $switch['adopted']['skipped'] && 'on' === Modules::state( 'offers' ) && '' === Originals::active( 'offers' ), 'Aceptado: trae su oferta en el carrito (la entrada sin producto se salta) y desactiva TODOS sus archivos activos (A4: el libre y el Pro).' );
+$saved = get_option( 'digitalisimo_store_offers' );
+$first = is_array( $saved ) ? reset( $saved ) : array();
+store_check( false === $first['enabled'] && 'percent' === $first['discount_type'] && 10.0 === (float) $first['discount_value'] && 'step:901:0' === $first['source'] && 0 === Modules::live_offers(), 'La oferta traída queda apagada (allá sólo salía en su embudo) y recuerda de dónde vino.' );
+$again = \Digitalisimo\Store\Offers\Import::run();
+store_check( 0 === $again['created'] && 1 === $again['kept'] && 1 === count( get_option( 'digitalisimo_store_offers' ) ), 'Repetir no la duplica.' );
+// Revisión 2 · 6: si alguno de los archivos del original está activo en la red (aquí el Pro), sólo quien administra la red
+// puede hacer el cambio: el aviso no ofrece el botón.
+$GLOBALS['wp']['multisite'] = true;
+update_option( 'active_plugins', array( 'wpfunnels/wpfnl.php' ) );
+$GLOBALS['wp']['site_options']['active_sitewide_plugins'] = array( 'wpfunnels-pro/wpfnl-pro.php' => time() ); Originals::reset();
+$caps = $GLOBALS['wp']['caps'];
+$GLOBALS['wp']['caps'] = array_values( array_diff( $caps, array( 'manage_network_plugins' ) ) );
+Digitalisimo_Notices::$shown = array();
+Originals::notices();
+$shown = Digitalisimo_Notices::$shown['store-sleeping-offers'] ?? '';
+store_check( false !== strpos( $shown, 'quien administra la red' ) && false === strpos( $shown, 'button-primary' ), 'Revisión 2: con el Pro activo en la red, el aviso no ofrece el botón a quien no administra la red.' );
+$GLOBALS['wp']['caps'] = $caps;
+update_option( 'active_plugins', array() ); $GLOBALS['wp']['site_options']['active_sitewide_plugins'] = array(); $GLOBALS['wp']['multisite'] = false; Originals::reset();
+\Digitalisimo\Store\Offers\Offers::save( array( 'enabled' => true ), key( $saved ) );
+$off = Modules::disable( 'offers' );
+store_check( is_wp_error( $off ) && 'digitalisimo_store_module_live' === $off->get_error_code() && 1 === Modules::live_offers() && Modules::is_enabled( 'offers' ), 'Apagar Ofertas con una oferta encendida pide confirmar.' );
+store_check( 0 === Modules::live_campaigns(), 'Sin base de datos, ninguna campaña con fechas (no truena).' );
+$_REQUEST = array( 'action' => 'activate', 'plugin' => 'woocommerce-coupon-campaigns/woocommerce-coupon-campaigns.php' ); $died = '';
+try { Originals::intercept_activation(); } catch ( Died $e ) { $died = $e->getMessage(); }
+store_check( false !== strpos( $died, 'Campañas de cupones' ), 'Con Campañas encendido, su original no se deja activar.' );
+Modules::disable( 'offers', true );
 
 // 7. Fase 2: Complementos y Códigos duermen con su original (por archivo o por la cabecera «Woo:») y el cambio en un clic
 // usa los mismos datos (Códigos además toma el tipo y los colores del original).

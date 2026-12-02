@@ -4,7 +4,9 @@
  * Rank Math y UpdraftPlus de prueba (sólo su cabecera, como los de f8: sin código del proveedor), DIGITALÍSIMO Migración
  * sola activa y contenido con metas de Rank Math y, en borradores, una Cita y un Carrito de WooCommerce de PRO. En una red (escenario
  * `network`), además un segundo sitio con lo mismo, Element Pack y UpdraftPlus activados en toda la red y Rank Math por
- * sitio.
+ * sitio. Fase 2b (`yoast` y `seopress`): en lugar de Rank Math, Yoast SEO con Premium (o SEOPress con PRO), de prueba y
+ * con sus constantes, con metas, ajustes, un código de Google y dos redirecciones; con `import-trap`, la primera
+ * importación se rompe a la mitad (al anotar sus redirecciones ya guardadas).
  */
 require '/wordpress/wp-load.php';
 require_once ABSPATH . 'wp-admin/includes/plugin.php';
@@ -13,6 +15,7 @@ require_once ABSPATH . 'wp-admin/includes/file.php';
 $probe    = '/wordpress/wp-content/probe';
 $scenario = trim( (string) file_get_contents( $probe . '/scenario' ) );
 $network  = 'network' === $scenario;
+$seo      = in_array( $scenario, array( 'yoast', 'seopress' ), true ) ? $scenario : 'rankmath';
 
 // El mu-plugin de la prueba: ZIP locales, índice de la Release y sin peticiones fuera del sitio.
 @mkdir( WP_CONTENT_DIR . '/mu-plugins', 0777, true );
@@ -21,15 +24,23 @@ copy( $probe . '/mu-probe.php', WP_CONTENT_DIR . '/mu-plugins/digi-migration-ful
 // Plugins de prueba con sólo la cabecera.
 $fakes = array(
 	'bdthemes-element-pack/bdthemes-element-pack.php' => "Plugin Name: Element Pack Pro\n * Version: 10.0.1",
-	'seo-by-rank-math/rank-math.php'                  => "Plugin Name: Rank Math SEO\n * Version: 1.0.250",
 	'updraftplus/updraftplus.php'                     => "Plugin Name: UpdraftPlus - Backup/Restore\n * Version: 1.26.14",
 );
+// El plugin SEO del sitio, con la constante con la que DIGITALÍSIMO SEO lo reconoce: mientras esté activo, no publica
+// señales (convivencia).
+$seo_plugins = array(
+	'rankmath' => array( 'seo-by-rank-math/rank-math.php' => array( "Plugin Name: Rank Math SEO\n * Version: 1.0.250", 'RANK_MATH_VERSION' ) ),
+	'yoast'    => array( 'wordpress-seo/wp-seo.php' => array( "Plugin Name: Yoast SEO\n * Version: 28.9", 'WPSEO_VERSION' ), 'wordpress-seo-premium/wp-seo-premium.php' => array( "Plugin Name: Yoast SEO Premium\n * Version: 28.9", 'WPSEO_PREMIUM_VERSION' ) ),
+	'seopress' => array( 'wp-seopress/seopress.php' => array( "Plugin Name: SEOPress\n * Version: 10.4", 'SEOPRESS_VERSION' ), 'wp-seopress-pro/seopress-pro.php' => array( "Plugin Name: SEOPress PRO\n * Version: 10.4", 'SEOPRESS_PRO_VERSION' ) ),
+);
+foreach ( $seo_plugins[ $seo ] as $file => $info ) {
+	$fakes[ $file ] = $info;
+}
 foreach ( $fakes as $file => $header ) {
 	@mkdir( dirname( WP_PLUGIN_DIR . '/' . $file ), 0777, true );
-	$code = "<?php\n/**\n * {$header}\n * Description: Plugin de prueba de migration-full.sh: sólo la cabecera.\n */\ndefined( 'ABSPATH' ) || exit;\n";
-	if ( 'seo-by-rank-math/rank-math.php' === $file ) {
-		// Como Rank Math: con su constante, DIGITALÍSIMO SEO no publica señales mientras esté activo.
-		$code .= "if ( ! defined( 'RANK_MATH_VERSION' ) ) define( 'RANK_MATH_VERSION', '1.0.250' );\n";
+	$code = "<?php\n/**\n * " . ( is_array( $header ) ? $header[0] : $header ) . "\n * Description: Plugin de prueba de migration-full.sh: sólo la cabecera.\n */\ndefined( 'ABSPATH' ) || exit;\n";
+	if ( is_array( $header ) ) {
+		$code .= "if ( ! defined( '{$header[1]}' ) ) define( '{$header[1]}', '1.0' );\n";
 	}
 	file_put_contents( WP_PLUGIN_DIR . '/' . $file, $code );
 }
@@ -65,16 +76,41 @@ foreach ( $sites as $site_id ) {
 	if ( $network ) {
 		switch_to_blog( $site_id );
 	}
-	activate_plugin( 'seo-by-rank-math/rank-math.php' );
+	foreach ( array_keys( $seo_plugins[ $seo ] ) as $file ) {
+		activate_plugin( $file );
+	}
 	switch_theme( 'hello-elementor' );
 	update_option( 'blogname', 1 === (int) $site_id ? 'Vivero Las Flores' : 'Segundo Vivero' );
-	update_option( 'rank-math-options-titles', array( 'title_separator' => '-' ) );
+	if ( 'rankmath' === $seo ) {
+		update_option( 'rank-math-options-titles', array( 'title_separator' => '-' ) );
+	}
 	$text = 'Plantas de interior, macetas artesanales y envíos semanales a toda la ciudad desde nuestro vivero familiar.';
 	$page = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Sobre nosotros', 'post_content' => '<p>' . $text . '</p>' ) );
 	update_post_meta( $page, '_elementor_edit_mode', 'builder' );
 	update_post_meta( $page, '_elementor_data', wp_slash( wp_json_encode( array( array( 'id' => 'a1b2c3d', 'elType' => 'container', 'settings' => array(), 'elements' => array( array( 'id' => 'e4f5a6b', 'elType' => 'widget', 'widgetType' => 'text-editor', 'settings' => array( 'editor' => '<p>' . $text . '</p>' ), 'elements' => array() ) ) ) ) ) ) );
-	update_post_meta( $page, 'rank_math_title', 'Sobre el vivero familiar' );
-	update_post_meta( $page, 'rank_math_description', 'Plantas y macetas artesanales con envío semanal.' );
+	if ( 'yoast' === $seo ) {
+		update_post_meta( $page, '_yoast_wpseo_title', 'Sobre el vivero familiar' );
+		update_post_meta( $page, '_yoast_wpseo_metadesc', 'Plantas y macetas artesanales con envío semanal.' );
+		update_option( 'wpseo_titles', array( 'separator' => 'sc-dash', 'stripcategorybase' => true, 'title-page' => '%%title%% %%sep%% %%sitename%%' ) );
+		update_option( 'wpseo', array( 'googleverify' => 'g-yoast-2b', 'ahrefsverify' => 'a-yoast-2b' ) );
+		update_option( 'wpseo-premium-redirects-base', array( array( 'origin' => 'vieja-pagina', 'url' => '/sobre-nosotros/', 'type' => 301, 'format' => 'plain' ), array( 'origin' => 'promo-2025', 'url' => '/sobre-nosotros/', 'type' => 302, 'format' => 'plain' ) ) );
+	} elseif ( 'seopress' === $seo ) {
+		update_post_meta( $page, '_seopress_titles_title', 'Sobre el vivero familiar' );
+		update_post_meta( $page, '_seopress_titles_desc', 'Plantas y macetas artesanales con envío semanal.' );
+		update_option( 'seopress_titles_option_name', array( 'seopress_titles_sep' => '-' ) );
+		update_option( 'seopress_advanced_option_name', array( 'seopress_advanced_advanced_google' => 'g-seopress-2b', 'seopress_advanced_advanced_category_url' => '1' ) );
+		update_option( 'seopress_toggle', array( 'toggle-404' => '1' ) );
+		foreach ( array( 'vieja-pagina' => 301, 'promo-2025' => 302 ) as $origin => $code ) {
+			$rule = wp_insert_post( array( 'post_type' => 'seopress_404', 'post_status' => 'publish', 'post_title' => $origin ) );
+			update_post_meta( $rule, '_seopress_redirections_type', (string) $code );
+			update_post_meta( $rule, '_seopress_redirections_value', home_url( '/sobre-nosotros/' ) );
+			update_post_meta( $rule, '_seopress_redirections_enabled', 'yes' );
+			update_post_meta( $rule, '_seopress_redirections_logged_status', 'both' );
+		}
+	} else {
+		update_post_meta( $page, 'rank_math_title', 'Sobre el vivero familiar' );
+		update_post_meta( $page, 'rank_math_description', 'Plantas y macetas artesanales con envío semanal.' );
+	}
 	update_option( 'digi_probe_page', (int) $page );
 	// Widgets de PRO en borradores (fuera de la comprobación de la portada): una Cita, que pasa a la propia, y, en un
 	// sitio individual, un Carrito de WooCommerce sin WooCommerce junto a otra Cita: el documento se queda como estaba y
@@ -174,5 +210,8 @@ if ( 'salt' === $scenario ) {
 	// Incidente de plomerito: la caché de objetos compartida (drop-in de prueba) ya tiene, sin sal, las opciones de otro
 	// sitio del servidor; desde la petición siguiente este WordPress lee su dirección.
 	require $probe . '/seed-neighbor.php';
+}
+if ( 'rankmath' !== $seo ) {
+	file_put_contents( $probe . '/import-trap', '1' ); // La primera importación se rompe a la mitad (mu-probe.php).
 }
 file_put_contents( $probe . '/setup.done', '1' );

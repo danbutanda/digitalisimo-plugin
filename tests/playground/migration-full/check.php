@@ -47,7 +47,19 @@ foreach ( $network ? get_sites( array( 'fields' => 'ids' ) ) : array( get_curren
 	$page     = (int) get_option( 'digi_probe_page' );
 	$response = wp_remote_get( home_url( '/' ), array( 'timeout' => 30 ) );
 	$body     = is_wp_error( $response ) ? '' : (string) wp_remote_retrieve_body( $response );
+	// Fase 2b: la página con sus metas (DIGITALÍSIMO SEO no las publica mientras el plugin SEO de antes esté activo), las
+	// redirecciones importadas y los ajustes que Migrar comprueba antes de retirarlo.
+	$page_resp = $page ? wp_remote_get( get_permalink( $page ), array( 'timeout' => 30 ) ) : null;
+	$page_body = $page_resp && ! is_wp_error( $page_resp ) ? (string) wp_remote_retrieve_body( $page_resp ) : '';
+	$table     = $GLOBALS['wpdb']->prefix . 'digitalisimo_redirections';
+	$rules     = $GLOBALS['wpdb']->get_var( "SHOW TABLES LIKE '{$table}'" ) ? (array) $GLOBALS['wpdb']->get_results( "SELECT sources, url_to, header_code, status, origin, import_key FROM {$table} ORDER BY id", ARRAY_A ) : array();
+	$settings  = (array) get_option( 'digitalisimo_integrations_options', array() );
 	$out['sites'][ $site_id ] = array(
+		'page_meta'  => false !== strpos( $page_body, '<meta name="description" content="Plantas y macetas artesanales con envío semanal.' ),
+		'verify_meta' => (bool) preg_match( '/<meta name="google-site-verification" content="g-(yoast|seopress)-2b"/', $body ),
+		'rules'      => $rules,
+		'seo_opts'   => array_intersect_key( $settings, array_flip( array( 'seo_verify_google', 'seo_strip_category_base', 'seo_separator' ) ) ),
+		'trap_hit'   => is_file( WP_CONTENT_DIR . '/probe/import-trap.hit' ),
 		'active'     => array_values( (array) get_option( 'active_plugins', array() ) ),
 		'stylesheet' => get_stylesheet(),
 		'seo_title'  => (string) get_post_meta( $page, 'digitalisimo_seo_title', true ),

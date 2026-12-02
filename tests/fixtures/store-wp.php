@@ -111,7 +111,7 @@ function store_test_activate_plugin( $file, $header = '', $network = false ) {
 // WooCommerce mínimo para armar contextos.
 class Store_Test_Gateway { public $enabled = 'yes'; public $id; public function __construct( $id ) { $this->id = $id; } public function get_title() { return strtoupper( $this->id ); } }
 class Store_Test_Gateways { public $list = array(); public function payment_gateways() { return $this->list; } public function get_available_payment_gateways() { return apply_filters( 'woocommerce_available_payment_gateways', $this->list ); } }
-class Store_Test_Product { public $id, $parent, $cats; public function __construct( $id, $cats, $parent = 0 ) { $this->id = $id; $this->cats = $cats; $this->parent = $parent; } public function get_id() { return $this->id; } public function get_parent_id() { return $this->parent; } public function get_category_ids() { return $this->cats; } }
+class Store_Test_Product { public $id, $parent, $cats; public function __construct( $id, $cats, $parent = 0 ) { $this->id = $id; $this->cats = $cats; $this->parent = $parent; } public function get_id() { return $this->id; } public function get_parent_id() { return $this->parent; } public function get_category_ids() { return $this->cats; } public function is_type( $type ) { return 'simple' === $type; } }
 class Store_Test_Cart {
 	public $total = 0.0, $tax = 0.0, $subtotal = 0.0, $subtotal_tax = 0.0, $items = array(), $contents_total = 0.0, $contents_tax = 0.0, $shipping = true;
 	public function get_total( $context = 'view' ) { return $this->total; }

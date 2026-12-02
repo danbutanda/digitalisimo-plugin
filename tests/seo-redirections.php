@@ -125,4 +125,42 @@ $rules = $r::csv_rules( $csv );
 check( 2 === count( $rules ) && 2 === count( $rules[0]['sources'] ) && '=HYPERLINK("x")' === $rules[0]['url_to'] && 'Blog' === $rules[0]['category'] && '2026-06-02 00:00:00' === $rules[0]['starts'] && 'csv' === $rules[0]['origin'], 'Las filas con el mismo id vuelven a ser una regla, sin la protección de fórmulas.' );
 check( array( 'pattern' => '/rm', 'comparison' => 'contains', 'ignore' => '' ) === $rules[1]['sources'][0] && 302 === $rules[1]['header_code'] && 'inactive' === $rules[1]['status'] && 'Uno' === $rules[1]['category'], 'Una fila de Rank Math: varias categorías se quedan en la primera.' );
 
+// Fase 2b (revisión crítica): serves() dice si DIGITALÍSIMO SEO sirve una redirección importada, por su clave o por una
+// regla activa con el mismo origen, y sólo si lleva al mismo destino.
+if ( ! defined( 'ARRAY_A' ) ) define( 'ARRAY_A', 'ARRAY_A' );
+if ( ! function_exists( 'home_url' ) ) { function home_url( $path = '' ) { return 'https://sitio.test' . $path; } }
+final class Serves_Wpdb {
+	public $prefix = 'wp_';
+	public function prepare( $sql, ...$args ) { $i = 0; return preg_replace_callback( '/%[sd]/', function( $m ) use ( $args, &$i ) { $v = $args[ $i++ ]; return '%d' === $m[0] ? (string) (int) $v : "'" . $v . "'"; }, $sql ); }
+	public function get_var( $sql ) {
+		foreach ( $GLOBALS['rules'] as $id => $rule ) {
+			if ( preg_match( "/import_key = '([^']*)'/", $sql, $m ) && $rule['import_key'] === $m[1] && 'active' === $rule['status'] ) return $rule['url_to'];
+		}
+		return null;
+	}
+	public function get_results( $sql, $output = null ) {
+		$out = array();
+		foreach ( $GLOBALS['rules'] as $id => $rule ) $out[] = array( 'id' => $id, 'sources' => json_encode( array( $rule['source'] ) ) );
+		return $out;
+	}
+	public function get_col( $sql ) {
+		preg_match( '/id IN \(([0-9,]+)\)/', $sql, $m );
+		$ids = array_map( 'intval', explode( ',', $m[1] ?? '' ) );
+		$out = array();
+		foreach ( $GLOBALS['rules'] as $id => $rule ) if ( in_array( $id, $ids, true ) && 'active' === $rule['status'] ) $out[] = $rule['url_to'];
+		return $out;
+	}
+}
+$GLOBALS['wpdb']  = new Serves_Wpdb();
+$GLOBALS['rules'] = array(
+	1 => array( 'import_key' => 'yoast:a', 'status' => 'active', 'url_to' => '/nueva/', 'source' => array( 'pattern' => 'vieja', 'comparison' => 'exact' ) ),
+	2 => array( 'import_key' => '', 'status' => 'active', 'url_to' => '/otra/', 'source' => array( 'pattern' => 'propia', 'comparison' => 'exact' ) ),
+	3 => array( 'import_key' => 'yoast:c', 'status' => 'inactive', 'url_to' => '/c/', 'source' => array( 'pattern' => 'apagada', 'comparison' => 'exact' ) ),
+);
+check( $r::serves( 'yoast:a', array( 'pattern' => 'vieja', 'comparison' => 'exact' ), '/nueva/' ), 'Por su clave y con el mismo destino, la sirve.' );
+check( ! $r::serves( 'yoast:a', array( 'pattern' => 'vieja', 'comparison' => 'exact' ), '/distinta/' ), 'Con otro destino, no (la de antes llevaba a otro sitio).' );
+check( $r::serves( 'yoast:b', array( 'pattern' => 'propia', 'comparison' => 'exact' ), '/otra/' ) && ! $r::serves( 'yoast:b', array( 'pattern' => 'propia', 'comparison' => 'exact' ), '/x/' ), 'Por el mismo origen, sólo con el mismo destino.' );
+check( ! $r::serves( 'yoast:c', array( 'pattern' => 'apagada', 'comparison' => 'exact' ), '/c/' ), 'Una regla inactiva no la sirve.' );
+check( $r::serves( 'yoast:g', array( 'pattern' => 'propia', 'comparison' => 'exact' ), '' ) === false, 'Un 410 sólo lo sirve una regla sin destino.' );
+
 echo "Redirecciones, 404 y verificación: coincidencias, saneado y exclusiones correctos.\n";

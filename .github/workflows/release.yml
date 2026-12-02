@@ -655,6 +655,11 @@ jobs:
           php tests/store-modules.php
           php tests/store-addons.php
           php tests/store-codes.php
+          php tests/store-offers.php
+          php tests/store-offers-review.php
+          php tests/store-onepage.php
+          php tests/store-campaigns.php
+          php tests/elements-store-widgets.php
           php tests/subscriptions-coexistence.php
           php tests/subscriptions-manual-renewal.php
           php tests/subscriptions-resume.php
@@ -822,7 +827,7 @@ jobs:
         run: find digitalisimo-store -name '*.php' -print0 | xargs -0 -r -n1 php -l
       - name: Pruebas PHP de Tienda y Suscripciones con PHP 8.5
         run: |
-          for test in tests/store-*.php tests/subscriptions-*.php tests/elements-store-mcp.php; do
+          for test in tests/store-*.php tests/subscriptions-*.php tests/elements-store-mcp.php tests/elements-store-widgets.php; do
             out="$(php -d error_reporting=-1 -d display_errors=1 "$test" 2>&1)" || { echo "$out"; exit 1; }
             if grep -qE 'Deprecated|Warning|Notice' <<<"$out"; then echo "$out"; exit 1; fi
             echo "$out" | tail -1
