@@ -59,7 +59,9 @@ class Digitalisimo_Integrations_Sitemap {
 		$base = (string) wp_parse_url( self::endpoint(), PHP_URL_PATH );
 		$directory = substr( $base, 0, -strlen( 'sitemap.xml' ) );
 		if ( $path === $base || $path === $base . '/' ) return array( 'type' => 'main', 'slash' => $path !== $base );
-		if ( $path === $directory . 'wp-sitemap.xml' ) return array( 'type' => 'legacy', 'slash' => false );
+		// El de WordPress y los índices de Yoast y Rank Math (sitemap_index.xml) y de SEOPress (sitemaps.xml), que Search
+		// Console ya conoce: llevan al propio (fase 2b, al retirar esos plugins con DIGITALÍSIMO Migración).
+		if ( in_array( $path, array( $directory . 'wp-sitemap.xml', $directory . 'sitemap_index.xml', $directory . 'sitemaps.xml' ), true ) ) return array( 'type' => 'legacy', 'slash' => false );
 		// Noticias: un archivo propio por sitio, también en una red.
 		if ( $path === $directory . self::NEWS_FILE || $path === $directory . self::NEWS_FILE . '/' ) return array( 'type' => 'news', 'slash' => '/' === substr( $path, -1 ) );
 		if ( $path === $directory . self::VIDEO_FILE || $path === $directory . self::VIDEO_FILE . '/' ) return array( 'type' => 'video', 'slash' => '/' === substr( $path, -1 ) );

@@ -125,6 +125,9 @@ class Digitalisimo_Integrations_Performance_Tracking {
 
 	public static function ready() {
 		if ( ! Digitalisimo_Integrations_Performance_Manager::frontend_safe() || ! Digitalisimo_Integrations_SEO_Resolver::option( 'perf_tracking_enabled' ) ) return false;
+		// SEOPress con su módulo de analítica encendido la publica él: mientras siga activo, la propia se calla (fase 2b:
+		// DIGITALÍSIMO Migración importa su GA4 y enciende ésta; sale cuando SEOPress se retira).
+		if ( defined( 'SEOPRESS_VERSION' ) && '1' === (string) ( ( (array) get_option( 'seopress_toggle', array() ) )['toggle-google-analytics'] ?? '' ) ) return false;
 		$ids = array_filter( self::config() );
 		if ( ! $ids || Digitalisimo_Integrations_Performance_Migration::tracking_conflict( $ids ) || self::queued_google_script() ) return false;
 		return true;

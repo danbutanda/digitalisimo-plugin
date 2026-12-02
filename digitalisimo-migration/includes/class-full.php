@@ -82,7 +82,19 @@ final class Full {
 	 * registro de 404): no van al informe de Migrar. Las demás, también los ajustes que se conservaron por estar editados o
 	 * heredados de la red (con ellos, títulos o plantillas pueden cambiar al retirar el plugin), van a «Necesita tu atención».
 	 */
-	const QUIET_NOTES = array( 'already_imported', 'redirect_existing', 'redirect_params', 'log_404' );
+	const QUIET_NOTES = array( 'already_imported', 'redirect_params', 'log_404' );
+	/**
+	 * Notas que dicen que algo cambiaría para Google al retirar el plugin y no tiene destino (revisión crítica M4): robots
+	 * propios que se conservaron distintos, schemas y negocio local de SEOPress PRO y tipos de schema sin equivalente.
+	 * Con alguna, el plugin se queda activo.
+	 */
+	const BLOCKING_NOTES = array( 'robots_kept', 'schema_auto', 'schema_manual', 'local_business', 'schema_other' );
+	/** Notas de una importación parcial (el plugin, o una parte, desactivado): se importa, pero no se borra (M1). */
+	const PARTIAL_NOTES = array( 'options_stale', 'redirect_stale', 'redirect_premium_off', 'stale_skipped' );
+	/** Filas de plugins SEO cuyo <head> se comprueba al retirarlas y que se vuelven a activar si cambia (B2). */
+	const SEO_ROWS = array( 'rank-math', 'yoast', 'seopress' );
+	/** Origen de las redirecciones importadas de cada fila (para comprobar una de verdad tras retirarla). */
+	const SEO_ORIGINS = array( 'yoast' => 'yoast', 'seopress' => 'seopress' );
 	const BUDGET       = 20;
 	const STALE        = 600;
 	const CRON_DELAY   = 120;
@@ -756,10 +768,27 @@ final class Full {
 					$state['checks'][] = array( (int) $site_id, (string) $url );
 				}
 			}
+			// Con un plugin SEO que retirar, además una categoría con entradas de cada sitio: su <head> se compara al retirarlo.
+			$state['seo_urls'] = array();
+			if ( array_intersect( array_keys( (array) ( $state['plan']['rows'] ?? array() ) ), self::SEO_ROWS ) ) {
+				foreach ( array_slice( self::targets( $state ), 0, self::VERIFY_SITES ) as $site_id ) {
+					$url = (string) self::on_site( $site_id, array( Front::class, 'term_url' ) );
+					if ( '' !== $url ) {
+						$state['seo_urls'][] = array( (int) $site_id, $url );
+					}
+				}
+			}
 			if ( count( self::targets( $state ) ) > self::VERIFY_SITES ) {
 				$state = self::note( $state, sprintf( 'Sólo se comparan las portadas de los primeros %d sitios de la red.', self::VERIFY_SITES ) );
 			}
 			return $state;
+		}
+		// La de las categorías (sólo su <head> y su código), antes de tocar nada.
+		if ( empty( $state['seo_snapped'] ) ) {
+			foreach ( (array) ( $state['seo_urls'] ?? array() ) as $check ) {
+				self::put_snap( $state, 'seo|' . $check[0] . '|' . $check[1], Front::snapshot( $check[1], 1 ) );
+			}
+			$state['seo_snapped'] = true;
 		}
 		// Huella de cada URL antes de tocar nada, una por vuelta.
 		$checks = (array) $state['checks'];
@@ -811,6 +840,9 @@ final class Full {
 	}
 
 	private static function drop_snaps( array $state ) {
+		foreach ( (array) ( $state['seo_urls'] ?? array() ) as $check ) {
+			delete_option( self::SNAP . md5( self::snap_owner( $state ) . '|seo|' . $check[0] . '|' . $check[1] ) );
+		}
 		foreach ( (array) $state['checks'] as $check ) {
 			delete_option( self::SNAP . md5( self::snap_owner( $state ) . '|' . $check[0] . '|' . $check[1] ) );
 			delete_option( self::SNAP . md5( self::snap_owner( $state ) . '|pre|' . $check[0] . '|' . $check[1] ) );
@@ -1325,11 +1357,14 @@ final class Full {
 						continue;
 					}
 					$class::start();
-					$done[ $kind ] = array( 'started' => time() );
+					self::quiet_cron( $class );
+					// La hora del trabajo es la suya, no otra lectura del reloj (revisión crítica M5).
+					$done[ $kind ] = array( 'started' => (int) ( ( (array) $class::job() )['started'] ?? time() ) );
 				}
 				$job = (array) $class::job();
 				if ( 'running' === ( $job['status'] ?? '' ) && self::early() ) {
 					$class::run_batch();
+					self::quiet_cron( $class );
 					$job = (array) $class::job();
 				}
 				if ( 'error' === ( $job['status'] ?? '' ) ) {
@@ -1342,7 +1377,7 @@ final class Full {
 				$done[ $kind ] = array( 'done' => true, 'count' => array_sum( array_map( 'intval', (array) ( $job['done'] ?? array() ) ) ), 'notes' => count( (array) ( $job['notes'] ?? array() ) ) );
 			} elseif ( isset( self::SEO_IMPORTERS[ $kind ] ) ) {
 				list( $class, $name ) = self::SEO_IMPORTERS[ $kind ];
-				foreach ( array( 'detect', 'start', 'job', 'run_batch', 'note_labels', 'retire_gaps' ) as $method ) {
+				foreach ( array( 'detect', 'start', 'job', 'run_batch', 'note_labels', 'retire_gaps', 'source_active' ) as $method ) {
 					if ( ! class_exists( $class ) || ! method_exists( $class, $method ) ) {
 						// Una versión de DIGITALÍSIMO SEO sin el importador completo (o sin retire_gaps()): se actualiza.
 						return array( $state, 'outdated', 'digitalisimo-seo', sprintf( 'Esta versión de DIGITALÍSIMO SEO no puede importar %s y comprobar qué cambiaría al retirarlo.', $name ) );
@@ -1357,12 +1392,14 @@ final class Full {
 					// Nunca sobre la caché de otro sitio: el importador lee y vuelve a guardar los ajustes del sitio.
 					self::assert_same_site();
 					$class::start();
-					$done[ $kind ] = array( 'started' => time() );
+					self::quiet_cron( $class );
+					$done[ $kind ] = array( 'started' => (int) ( ( (array) $class::job() )['started'] ?? time() ) );
 				}
 				$job = (array) $class::job();
 				if ( 'running' === ( $job['status'] ?? '' ) && self::early() ) {
 					self::assert_same_site();
 					$class::run_batch();
+					self::quiet_cron( $class );
 					$job = (array) $class::job();
 				}
 				if ( 'error' === ( $job['status'] ?? '' ) ) {
@@ -1375,16 +1412,32 @@ final class Full {
 					$state['imports'][ $site_id ] = $done;
 					return array( $state, 'wait', '' );
 				}
-				$labels = (array) $class::note_labels();
-				$review = array();
+				$labels   = (array) $class::note_labels();
+				$review   = array();
+				$blocking = array();
 				foreach ( (array) ( $job['notes'] ?? array() ) as $code => $note ) {
-					if ( ! in_array( (string) $code, self::QUIET_NOTES, true ) ) {
-						$review[ (string) ( $labels[ $code ] ?? $code ) ] = (int) ( $note['count'] ?? 1 );
+					$text = (string) ( $labels[ $code ] ?? $code );
+					if ( in_array( (string) $code, self::BLOCKING_NOTES, true ) ) {
+						$blocking[] = rtrim( $text, '. ' ) . sprintf( ' (%d)', (int) ( $note['count'] ?? 1 ) );
+					} elseif ( ! in_array( (string) $code, self::QUIET_NOTES, true ) ) {
+						$review[ $text ] = (int) ( $note['count'] ?? 1 );
 					}
 				}
-				$done[ $kind ] = array( 'done' => true, 'count' => array_sum( array_map( 'intval', (array) ( $job['done'] ?? array() ) ) ), 'review' => array_slice( $review, 0, 20, true ) );
+				$partial       = array_values( array_intersect( array_keys( (array) ( $job['notes'] ?? array() ) ), self::PARTIAL_NOTES ) );
+				$done[ $kind ] = array( 'done' => true, 'count' => array_sum( array_map( 'intval', (array) ( $job['done'] ?? array() ) ) ), 'review' => array_slice( $review, 0, 20, true ), 'partial' => $partial );
 				// ¿Cambiaría algo al retirarlo? Después de importar, en este sitio y con los valores efectivos (los de la red).
-				$state = self::seo_gaps( $state, $key, $site_id, (array) $class::retire_gaps() );
+				$gaps = (array) $class::retire_gaps();
+				// Migrar lo ve activo aquí (mapa por archivo, nombre y carpeta) y el importador no: no trajo sus ajustes como
+				// vigentes, así que no se retira (revisión crítica B1).
+				$here = array_filter( array_keys( (array) $row['files'] ), array( Replacements::class, 'is_active' ) );
+				if ( $here && ! $class::source_active() ) {
+					$gaps[] = sprintf( 'DIGITALÍSIMO SEO no lo reconoce como activo (%s, en una carpeta que no es la habitual) y no pudo traer sus ajustes vigentes', implode( ', ', $here ) );
+				}
+				// Lo que cambia para Google y no tiene destino, según sus notas (revisión crítica M4).
+				if ( $blocking ) {
+					$gaps[] = implode( '; ', $blocking );
+				}
+				$state = self::seo_gaps( $state, $key, $site_id, $gaps );
 			} elseif ( 'backups_sets' === $kind ) {
 				// Backups lee los respaldos de UpdraftPlus y Backuply en sus carpetas: se comprueba que los ve. El lector de
 				// UpdraftPlus se carga sólo cuando hace falta (Digitalisimo_Backups::load_updraft_import()).
@@ -1411,6 +1464,13 @@ final class Full {
 		}
 		$state['imports'][ $site_id ] = $done;
 		return array( $state, 'done', '' );
+	}
+
+	/** Quita el evento de cron propio de un importador: mientras Migrar lo conduce, no corre aparte (revisión crítica M7). */
+	private static function quiet_cron( $class ) {
+		if ( defined( $class . '::HOOK' ) && function_exists( 'wp_clear_scheduled_hook' ) ) {
+			wp_clear_scheduled_hook( constant( $class . '::HOOK' ) );
+		}
 	}
 
 	/** Anota lo que cambiaría al retirar el plugin SEO de una fila en un sitio (vacío: nada). */
@@ -1460,21 +1520,27 @@ final class Full {
 					self::assert_same_site();
 					deactivate_plugins( $sitewide, false, true );
 					$any = true;
+					$state['deactivated'][ $row['key'] ]['network'] = $sitewide;
 				}
 				foreach ( self::targets( $state ) as $site_id ) {
-					$any = self::on_site( $site_id, static function () use ( $files ) {
+					$local = (array) self::on_site( $site_id, static function () use ( $files ) {
 						$local = array_values( array_intersect( array_reverse( $files ), (array) get_option( 'active_plugins', array() ) ) );
 						if ( $local ) {
 							self::assert_same_site();
 							deactivate_plugins( $local, false, false );
 						}
-						return (bool) $local;
-					} ) || $any;
+						return $local;
+					} );
+					if ( $local ) {
+						$any = true;
+						$state['deactivated'][ $row['key'] ]['sites'][ (int) $site_id ] = $local;
+					}
 				}
 			} elseif ( $here ) {
 				self::assert_same_site();
 				deactivate_plugins( $here, false, false );
 				$any = true;
+				$state['deactivated'][ $row['key'] ]['sites'][ (int) get_current_blog_id() ] = $here;
 			}
 			$state['retired'] = array_values( array_unique( array_merge( (array) $state['retired'], array( $row['key'] ) ) ) );
 		}
@@ -2590,10 +2656,25 @@ final class Full {
 				}
 			}
 			$state['verify'][]     = array( 'site' => (int) $site_id, 'url' => (string) $url, 'ok' => $ok, 'reason' => $reason );
+			if ( self::seo_retired( $state ) && $before ) {
+				// Retirado un plugin SEO: lo que el <head> le dice a Google tiene que seguir igual (revisión crítica B2).
+				list( $head_ok, $head_why ) = Front::compare_head( $before, $after );
+				if ( false === $head_ok ) {
+					$state['seo_head'][] = $url . ': ' . $head_why;
+				}
+			}
 			++$state['cursor'];
 			if ( microtime( true ) >= $deadline ) {
 				return $state;
 			}
+		}
+		if ( self::seo_retired( $state ) && empty( $state['seo_checked'] ) ) {
+			$state = self::seo_checks( $state );
+		}
+		if ( ! empty( $state['seo_head'] ) && empty( $state['seo_reactivated'] ) ) {
+			// Algo cambió para Google al retirar el plugin SEO: vuelve a estar activo y no se borra.
+			$state = self::reactivate_seo( $state, implode( '; ', array_slice( (array) $state['seo_head'], 0, 3 ) ) );
+			return self::changed( $state );
 		}
 		$state['verified'] = self::verified( $state );
 		if ( ! $state['verified'] ) {
@@ -2603,6 +2684,102 @@ final class Full {
 			return $state['theme'] !== $before['theme'] ? self::changed( $state ) : $state;
 		}
 		return self::next( $state, 'cleanup' );
+	}
+
+	/** ¿Se desactivó en esta pasada algún plugin SEO (Rank Math, Yoast o SEOPress)? */
+	private static function seo_retired( array $state ) {
+		return (bool) array_intersect( array_keys( (array) ( $state['deactivated'] ?? array() ) ), self::SEO_ROWS );
+	}
+
+	/**
+	 * Comprobaciones de Google al retirar un plugin SEO, además de la portada y las páginas (revisión crítica B2): el <head>
+	 * de una categoría con entradas (guardada en el plan) y una redirección importada de verdad, que tiene que seguir
+	 * llevando a su destino.
+	 */
+	private static function seo_checks( array $state ) {
+		foreach ( (array) ( $state['seo_urls'] ?? array() ) as $check ) {
+			list( $site_id, $url ) = $check;
+			$before = self::get_snap( $state, 'seo|' . $site_id . '|' . $url );
+			if ( ! $before ) {
+				continue;
+			}
+			$after = Front::snapshot( $url, 1, Front::format( $before ) );
+			if ( (int) ( $before['status'] ?? 0 ) >= 200 && (int) ( $before['status'] ?? 0 ) < 300 && ( (int) ( $after['status'] ?? 0 ) < 200 || (int) ( $after['status'] ?? 0 ) >= 300 ) ) {
+				$state['seo_head'][] = $url . ': ' . sprintf( 'respondía HTTP %d y ahora HTTP %d', (int) $before['status'], (int) ( $after['status'] ?? 0 ) );
+				continue;
+			}
+			list( $ok, $why ) = Front::compare_head( $before, $after );
+			if ( false === $ok ) {
+				$state['seo_head'][] = $url . ': ' . $why;
+			}
+		}
+		$origins = array();
+		foreach ( self::SEO_ORIGINS as $key => $origin ) {
+			if ( ! empty( $state['deactivated'][ $key ] ) ) {
+				$origins[] = $origin;
+			}
+		}
+		if ( $origins ) {
+			foreach ( array_slice( self::targets( $state ), 0, self::VERIFY_SITES ) as $site_id ) {
+				$sample = self::on_site( (int) $site_id, static function () use ( $origins ) {
+					return class_exists( 'Digitalisimo_Integrations_Redirections' ) && method_exists( 'Digitalisimo_Integrations_Redirections', 'sample_imported' ) ? \Digitalisimo_Integrations_Redirections::sample_imported( $origins ) : null;
+				} );
+				if ( ! is_array( $sample ) ) {
+					continue;
+				}
+				list( $code, $location ) = array_pad( Front::redirect( (string) $sample['from'] ), 2, '' );
+				$same = static function ( $url ) {
+					return rtrim( strtolower( (string) preg_replace( '#^https?://#i', '', (string) $url ) ), '/' );
+				};
+				$location = 0 === strpos( (string) $location, '/' ) ? (string) self::on_site( (int) $site_id, static function () use ( $location ) {
+					return home_url( $location );
+				} ) : (string) $location;
+				if ( ! in_array( (int) $code, array( 301, 302, 307, 308 ), true ) || $same( $location ) !== $same( $sample['to'] ) ) {
+					$path = (string) parse_url( (string) $sample['from'], PHP_URL_PATH ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url
+					$state['seo_head'][] = sprintf( 'la redirección importada %s ya no lleva a su destino (HTTP %d)', '' !== $path ? $path : (string) $sample['from'], (int) $code );
+				}
+			}
+		}
+		$state['seo_checked'] = true;
+		return $state;
+	}
+
+	/**
+	 * Vuelve a activar, como estaban, los plugins SEO que Migrar desactivó en esta pasada, y los deja sin reemplazo: no se
+	 * borran y el motivo va a «Necesita tu atención» (revisión crítica B2).
+	 */
+	private static function reactivate_seo( array $state, $why ) {
+		if ( ! function_exists( 'activate_plugin' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		}
+		foreach ( self::SEO_ROWS as $key ) {
+			$off = (array) ( $state['deactivated'][ $key ] ?? array() );
+			if ( ! $off || ! isset( $state['plan']['rows'][ $key ] ) ) {
+				continue;
+			}
+			// El gratuito antes que Premium o PRO (al revés que al desactivar).
+			foreach ( array_reverse( (array) ( $off['network'] ?? array() ) ) as $file ) {
+				self::assert_same_site();
+				activate_plugin( $file, '', true, true );
+			}
+			foreach ( (array) ( $off['sites'] ?? array() ) as $site_id => $files ) {
+				self::on_site( (int) $site_id, static function () use ( $files ) {
+					foreach ( array_reverse( (array) $files ) as $file ) {
+						self::assert_same_site();
+						activate_plugin( $file, '', false, true );
+					}
+				} );
+			}
+			$row    = $state['plan']['rows'][ $key ];
+			$reason = sprintf( '%s se volvió a activar y no se borró: al retirarlo cambió lo que ve Google (%s). Revisa DIGITALÍSIMO SEO en esas páginas; cuando lo resuelvas, vuelve a pulsar Migrar.', (string) $row['label'], $why );
+			$state['plan']['rows'][ $key ]['by']     = '';
+			$state['plan']['rows'][ $key ]['delete'] = '';
+			$state['plan']['rows'][ $key ]['reason'] = $reason;
+			$state['seo_gaps'][ $key ]['head']       = array( $reason );
+			$state['retired']                         = array_values( array_diff( (array) $state['retired'], array( $key ) ) );
+		}
+		$state['seo_reactivated'] = true;
+		return $state;
 	}
 
 	/**
@@ -2857,9 +3034,9 @@ final class Full {
 			'uninstall_safe' => $safe,
 			// Instalados ahora (pudieron llegar después de empezar).
 			'dependents'     => Replacements::dependents( $row, (array) get_plugins() ),
-			// La desinstalación de SEOPress (uninstall.php) borra todas sus metas, opciones, reglas y tablas, en una red de
-			// todos los sitios, sólo con esta constante encendida: entonces se queda desactivado, sin borrar.
-			'wipes'          => 'seopress' === $row['key'] && defined( 'SEOPRESS_UNINSTALL' ) && SEOPRESS_UNINSTALL,
+			'wipes'          => self::seo_wipes( $row, $files, $uninstall ),
+			'partial'        => self::partial_import( $state, $row ),
+			'skipped_sites'  => self::skipped_with_data( $state, $row ),
 		);
 		if ( 'updraftplus' === $row['key'] ) {
 			$updraft          = Replacements::updraft_state();
@@ -2871,6 +3048,61 @@ final class Full {
 			$facts['unseen'] = max( 0, $updraft['history'] - $visible );
 		}
 		return $facts;
+	}
+
+	/**
+	 * ¿Borraría sus datos la desinstalación de Yoast o SEOPress? La de SEOPress (uninstall.php) borra todas sus metas,
+	 * opciones, reglas y tablas (en una red, de todos los sitios) sólo con SEOPRESS_UNINSTALL; Yoast registra una que no
+	 * hace nada y Premium y SEOPress PRO no traen (copias de referencia 28.9 y 10.4). Cualquier otra desinstalación propia
+	 * (una versión futura) no se arriesga. false, true (SEOPRESS_UNINSTALL) o el motivo.
+	 */
+	private static function seo_wipes( array $row, array $files, array $uninstall ) {
+		if ( ! in_array( $row['key'], array( 'yoast', 'seopress' ), true ) ) {
+			return false;
+		}
+		if ( 'seopress' === $row['key'] && defined( 'SEOPRESS_UNINSTALL' ) && SEOPRESS_UNINSTALL ) {
+			return true;
+		}
+		foreach ( $files as $file ) {
+			$dir      = dirname( (string) $file );
+			$official = 'seopress.php' === basename( (string) $file ); // Su uninstall.php sólo actúa con SEOPRESS_UNINSTALL.
+			$hook     = $uninstall[ $file ] ?? null;
+			if ( ( ! $official && '.' !== $dir && is_file( WP_PLUGIN_DIR . '/' . $dir . '/uninstall.php' ) ) || ( null !== $hook && '__return_false' !== $hook ) ) {
+				return sprintf( '%s trae una desinstalación propia que podría borrar sus datos: se queda desactivado, sin borrar (sus datos ya están importados en DIGITALÍSIMO SEO).', basename( (string) $file ) );
+			}
+		}
+		return false;
+	}
+
+	/** Notas de importación parcial de la fila en algún sitio (revisión crítica M1). */
+	private static function partial_import( array $state, array $row ) {
+		$out = array();
+		foreach ( (array) $state['imports'] as $kinds ) {
+			$out = array_merge( $out, (array) ( $kinds[ (string) $row['import'] ]['partial'] ?? array() ) );
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	/**
+	 * Sitios de la red que Migrar no toca (archivados, spam o borrados) con datos del plugin SEO de la fila sin importar
+	 * (revisión crítica M3): sus nombres.
+	 */
+	private static function skipped_with_data( array $state, array $row ) {
+		$classes = array( 'seo_rankmath' => 'Digitalisimo_Integrations_RankMath_Import', 'seo_yoast' => 'Digitalisimo_Integrations_Yoast_Import', 'seo_seopress' => 'Digitalisimo_Integrations_SEOPress_Import' );
+		$class   = $classes[ (string) $row['import'] ] ?? '';
+		if ( '' === $class || empty( $state['network'] ) || ! is_multisite() ) {
+			return array();
+		}
+		$out = array();
+		foreach ( array_diff( Retire::sites(), self::targets( $state ) ) as $site_id ) {
+			$has = self::on_site( (int) $site_id, static function () use ( $class ) {
+				return ! class_exists( $class ) || ! method_exists( $class, 'detect' ) || ! empty( $class::detect()['any'] );
+			} );
+			if ( $has ) {
+				$out[] = self::site_name( (int) $site_id );
+			}
+		}
+		return $out;
 	}
 
 	/**

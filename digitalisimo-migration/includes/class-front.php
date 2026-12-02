@@ -26,6 +26,8 @@ final class Front {
 
 	/** @var callable|null pruebas: sustituye la petición (url) y devuelve array( status, body ) o WP_Error. */
 	public static $fetcher = null;
+	/** @var callable|null pruebas: sustituye la petición sin seguir redirecciones (url) y devuelve array( status, location ). */
+	public static $redirector = null;
 
 	/** URLs del sitio en curso que se comparan: portada y las páginas y entradas publicadas más recientes. */
 	public static function urls() {
@@ -145,7 +147,114 @@ final class Front {
 		// Los relacionados, las ventas dirigidas y las cruzadas cambian en cada visita (WooCommerce los elige al azar): no
 		// cuentan, ni antes ni después (staging de una tienda con Porto, 2026-11-30: la ficha daba 79 % por ellos).
 		$words  = self::words( self::drop_random( (string) $text ) );
-		return array( 'v' => self::FORMAT, 'status' => (int) $status, 'fatal' => $fatal, 'themes' => array_values( array_unique( $themes[1] ) ), 'words' => $limit > 0 ? array_slice( $words, 0, (int) $limit ) : $words, 'styles' => self::styles( $body ), 'footer' => $limit > 0 ? array_slice( $footer, 0, (int) min( self::FOOTER_WORDS, $limit ) ) : $footer );
+		return array( 'v' => self::FORMAT, 'status' => (int) $status, 'fatal' => $fatal, 'themes' => array_values( array_unique( $themes[1] ) ), 'words' => $limit > 0 ? array_slice( $words, 0, (int) $limit ) : $words, 'styles' => self::styles( $body ), 'footer' => $limit > 0 ? array_slice( $footer, 0, (int) min( self::FOOTER_WORDS, $limit ) ) : $footer, 'head' => self::head( $body ) );
+	}
+
+	/**
+	 * Lo que el <head> le dice a Google (revisión crítica de la fase 2b): título, descripción, robots, canonical y si hay
+	 * JSON-LD. Pura.
+	 *
+	 * @return array{title:string,description:string,robots:string,canonical:string,jsonld:bool}
+	 */
+	public static function head( $body ) {
+		$head = preg_match( '#<head\b[^>]*>(.*?)</head>#is', (string) $body, $m ) ? $m[1] : '';
+		$meta = static function ( $name ) use ( $head ) {
+			foreach ( (array) ( preg_match_all( '#<meta\b[^>]*>#i', $head, $tags ) ? $tags[0] : array() ) as $tag ) {
+				if ( preg_match( '#\bname\s*=\s*["\']' . preg_quote( $name, '#' ) . '["\']#i', $tag ) && preg_match( '#\bcontent\s*=\s*("([^"]*)"|\'([^\']*)\')#i', $tag, $c ) ) {
+					return html_entity_decode( '' !== (string) ( $c[2] ?? '' ) ? $c[2] : (string) ( $c[3] ?? '' ), ENT_QUOTES, 'UTF-8' );
+				}
+			}
+			return '';
+		};
+		$canonical = '';
+		if ( preg_match_all( '#<link\b[^>]*>#i', $head, $links ) ) {
+			foreach ( $links[0] as $tag ) {
+				if ( preg_match( '#\brel\s*=\s*["\']canonical["\']#i', $tag ) && preg_match( '#\bhref\s*=\s*["\']([^"\']*)["\']#i', $tag, $h ) ) {
+					$canonical = html_entity_decode( $h[1], ENT_QUOTES, 'UTF-8' );
+					break;
+				}
+			}
+		}
+		$robots = strtolower( trim( $meta( 'robots' ) . ' ' . $meta( 'googlebot' ) ) );
+		return array(
+			'title'       => preg_match( '#<title\b[^>]*>(.*?)</title>#is', $head, $t ) ? trim( html_entity_decode( wp_strip_all_tags( $t[1] ), ENT_QUOTES, 'UTF-8' ) ) : '',
+			'description' => trim( $meta( 'description' ) ),
+			'robots'      => $robots,
+			'canonical'   => trim( $canonical ),
+			'jsonld'      => (bool) preg_match( '#<script\b[^>]*application/ld\+json#i', (string) $body ),
+		);
+	}
+
+	/**
+	 * ¿Le dice lo mismo a Google? Pura. Falla si aparece un noindex que no estaba, si el título desaparece o si el
+	 * canonical cambia o desaparece (sin contar la barra final). Sin <head> guardado o sin respuesta sana, null. Devuelve [ok|null, motivo].
+	 *
+	 * @return array{0:?bool,1:string}
+	 */
+	public static function compare_head( array $before, array $after ) {
+		// Sin <head> de antes, o una página que antes o ahora no responde bien: eso lo juzga compare() (y, si es del tema,
+		// vuelve al anterior); aquí sólo cuenta lo que una página sana le dice a Google.
+		foreach ( array( $before, $after ) as $snap ) {
+			if ( ! isset( $snap['head'] ) || (int) ( $snap['status'] ?? 0 ) < 200 || (int) ( $snap['status'] ?? 0 ) >= 300 || ! empty( $snap['fatal'] ) ) {
+				return array( null, '' );
+			}
+		}
+		$was = (array) $before['head'];
+		$now = (array) $after['head'];
+		if ( false === strpos( (string) ( $was['robots'] ?? '' ), 'noindex' ) && false !== strpos( (string) ( $now['robots'] ?? '' ), 'noindex' ) ) {
+			return array( false, 'ahora pide a Google no indexarla (noindex)' );
+		}
+		if ( '' !== (string) ( $was['title'] ?? '' ) && '' === (string) ( $now['title'] ?? '' ) ) {
+			return array( false, 'se quedó sin título' );
+		}
+		$canon = static function ( $url ) {
+			return rtrim( strtolower( (string) preg_replace( '#^https?://#i', '', (string) $url ) ), '/' );
+		};
+		if ( '' !== (string) ( $was['canonical'] ?? '' ) && $canon( $was['canonical'] ) !== $canon( $now['canonical'] ?? '' ) ) {
+			return array( false, '' === (string) ( $now['canonical'] ?? '' ) ? 'se quedó sin canonical' : sprintf( 'su canonical cambió de %s a %s', $was['canonical'], $now['canonical'] ) );
+		}
+		return array( true, '' );
+	}
+
+	/**
+	 * Pide una URL sin seguir redirecciones: [código, Location]. Para comprobar que una redirección importada sigue
+	 * funcionando al retirar el plugin que la servía.
+	 *
+	 * @return array{0:int,1:string}
+	 */
+	public static function redirect( $url ) {
+		if ( is_callable( self::$redirector ) ) {
+			return (array) call_user_func( self::$redirector, $url );
+		}
+		if ( ! function_exists( 'wp_remote_get' ) ) {
+			return array( 0, '' );
+		}
+		$response = wp_remote_get( add_query_arg( 'digitalisimo-migration-check', (string) microtime( true ), $url ), array( 'timeout' => 20, 'redirection' => 0, 'sslverify' => (bool) apply_filters( 'https_local_ssl_verify', false ), 'headers' => array( 'Cache-Control' => 'no-cache, no-store' ), 'cookies' => array( 'comment_author_digitalisimo_migration' => '1' ) ) );
+		if ( is_wp_error( $response ) ) {
+			return array( 0, '' );
+		}
+		return array( (int) wp_remote_retrieve_response_code( $response ), (string) wp_remote_retrieve_header( $response, 'location' ) );
+	}
+
+	/**
+	 * Una categoría (o etiqueta) con entradas del sitio en curso: también se compara su <head> al retirar un plugin SEO.
+	 * Con el sitio conmutado (red), por su id. '' si no hay.
+	 */
+	public static function term_url() {
+		if ( ! function_exists( 'get_terms' ) ) {
+			return '';
+		}
+		foreach ( array( 'category', 'post_tag' ) as $taxonomy ) {
+			$terms = get_terms( array( 'taxonomy' => $taxonomy, 'hide_empty' => true, 'number' => 1, 'orderby' => 'count', 'order' => 'DESC' ) );
+			if ( is_array( $terms ) && $terms && is_object( $terms[0] ) ) {
+				if ( function_exists( 'ms_is_switched' ) && ms_is_switched() ) {
+					return add_query_arg( array( 'category' === $taxonomy ? 'cat' : 'tag_id' => (int) $terms[0]->term_id ), home_url( '/' ) );
+				}
+				$link = get_term_link( $terms[0] );
+				return is_string( $link ) ? $link : '';
+			}
+		}
+		return '';
 	}
 
 	/**

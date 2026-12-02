@@ -185,6 +185,9 @@ final class Replacements {
 		return $out;
 	}
 
+	/** Filas de plugins SEO (con o sin importador): uno activo hace viejos los datos de los demás desactivados. */
+	const SEO_KEYS = array( 'rank-math', 'yoast', 'seopress', 'aioseo', 'seo-framework' );
+
 	/** Grupos de SEO con barreras propias antes de importar => [función de este sitio, plugins que dependen de ellos]. */
 	const SEO_GAPS = array(
 		'yoast'    => array( 'yoast_gaps', '/^Yoast SEO:|^Yoast (Local|News|Video|WooCommerce) SEO/i' ),
@@ -203,7 +206,7 @@ final class Replacements {
 	 *
 	 * @return string[]
 	 */
-	public static function yoast_gaps() {
+	public static function yoast_gaps( array $files = array() ) {
 		$gaps   = array();
 		$titles = (array) get_option( 'wpseo_titles', array() );
 		$on     = static function ( $value ) {
@@ -239,7 +242,10 @@ final class Replacements {
 		foreach ( array( 'ai-summarize', 'estimated-reading-time', 'related-links', 'siblings', 'subpages', 'table-of-contents' ) as $block ) {
 			$blocks[] = '<!-- wp:yoast-seo/' . $block;
 		}
-		return array_merge( $gaps, self::used_in_site( $blocks, array( 'yoast_breadcrumb(' ), 'bloques dinámicos o funciones de Yoast' ) );
+		// Sus bloques de preguntas frecuentes y de pasos se ven igual, pero su schema (FAQPage, HowTo) lo publica Yoast.
+		$blocks[] = '<!-- wp:yoast/faq-block';
+		$blocks[] = '<!-- wp:yoast/how-to-block';
+		return array_merge( $gaps, self::used_in_site( $blocks, array( 'yoast_breadcrumb(' ), 'bloques o funciones de Yoast' ) );
 	}
 
 	/**
@@ -249,7 +255,7 @@ final class Replacements {
 	 *
 	 * @return string[]
 	 */
-	public static function seopress_gaps() {
+	public static function seopress_gaps( array $files = array() ) {
 		global $wpdb;
 		$gaps   = array();
 		$titles = (array) get_option( 'seopress_titles_option_name', array() );
@@ -277,8 +283,40 @@ final class Replacements {
 			$gaps[] = 'categorías o etiquetas con canonical propio (los términos aún no lo tienen en DIGITALÍSIMO SEO)';
 		}
 		$pro = (array) get_option( 'seopress_pro_option_name', array() );
-		if ( $yes( $pro['seopress_robots_enable'] ?? '' ) && '' !== trim( (string) ( $pro['seopress_robots_file'] ?? '' ) ) && self::is_active( 'wp-seopress-pro/seopress-pro.php' ) ) {
+		// PRO en la carpeta que tenga en este sitio (la fila del mapa la reconoce también en otra carpeta).
+		$pro_file = 'wp-seopress-pro/seopress-pro.php';
+		foreach ( $files as $file ) {
+			if ( 'seopress-pro.php' === basename( (string) $file ) ) {
+				$pro_file = (string) $file;
+			}
+		}
+		if ( $yes( $pro['seopress_robots_enable'] ?? '' ) && '' !== trim( (string) ( $pro['seopress_robots_file'] ?? '' ) ) && self::is_active( $pro_file ) ) {
 			$gaps[] = 'su robots.txt propio de SEOPress PRO (pásalo a SEO → Robots)';
+		}
+		// Su analítica (revisión crítica B3): el GA4 se importa a la medición propia; Matomo, Clarity, Google Ads y el código
+		// propio de head, body o footer no tienen destino.
+		$toggles = (array) get_option( 'seopress_toggle', array() );
+		$ga      = (array) get_option( 'seopress_google_analytics_option_name', array() );
+		if ( '1' === (string) ( $toggles['toggle-google-analytics'] ?? '' ) ) {
+			$lost = array();
+			if ( $yes( $ga['seopress_google_analytics_matomo_enable'] ?? '' ) ) {
+				$lost[] = 'Matomo';
+			}
+			if ( $yes( $ga['seopress_google_analytics_clarity_enable'] ?? '' ) ) {
+				$lost[] = 'Microsoft Clarity';
+			}
+			if ( '' !== trim( (string) ( $ga['seopress_google_analytics_ads'] ?? '' ) ) ) {
+				$lost[] = 'Google Ads';
+			}
+			foreach ( array( 'seopress_google_analytics_other_tracking', 'seopress_google_analytics_other_tracking_body', 'seopress_google_analytics_other_tracking_footer' ) as $key ) {
+				if ( '' !== trim( (string) ( $ga[ $key ] ?? '' ) ) ) {
+					$lost[] = 'código propio en head, body o footer';
+					break;
+				}
+			}
+			if ( $lost ) {
+				$gaps[] = sprintf( 'SEOPress publica %s y DIGITALÍSIMO SEO no lo tiene', implode( ', ', $lost ) );
+			}
 		}
 		// Como en Yoast: sus migas tienen equivalente; su mapa en HTML, su «fuente preferida» y sus otros bloques, no.
 		$needles = array( '[seopress_html_sitemap', '[seopress_preferred_source' );
@@ -337,7 +375,17 @@ final class Replacements {
 			$found = $wpdb->get_var( "SELECT ID FROM {$wpdb->posts} WHERE post_status IN ('publish','private','future') AND post_type <> 'revision' AND ( " . implode( ' OR ', $content ) . ' ) LIMIT 1' ) // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- partes preparadas arriba.
 				|| $wpdb->get_var( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND ( ", '_elementor_data' ) . implode( ' OR ', $meta ) . ' ) LIMIT 1' ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 			if ( $found ) {
-				$gaps[] = sprintf( 'contenidos que usan %s (sin él se verían rotos)', $what );
+				$gaps[] = sprintf( 'contenidos que usan %s (sin él se verían rotos o perderían su schema)', $what );
+			}
+		}
+		if ( isset( $wpdb->options ) ) {
+			// Los widgets (de texto, HTML o bloques) también pueden llevarlos.
+			$widget = array();
+			foreach ( $needles as $needle ) {
+				$widget[] = $wpdb->prepare( 'option_value LIKE %s', '%' . $wpdb->esc_like( $needle ) . '%' );
+			}
+			if ( $wpdb->get_var( $wpdb->prepare( "SELECT option_id FROM {$wpdb->options} WHERE option_name LIKE %s AND ( ", $wpdb->esc_like( 'widget_' ) . '%' ) . implode( ' OR ', $widget ) . ' ) LIMIT 1' ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+				$gaps[] = sprintf( 'widgets que usan %s', $what );
 			}
 		}
 		$template   = function_exists( 'get_template' ) ? (string) get_template() : '';
@@ -454,7 +502,7 @@ final class Replacements {
 				}
 				try {
 					$here = array_filter( array_keys( $rows[ $key ]['files'] ), array( __CLASS__, 'is_active' ) );
-					$gaps = array_merge( $gaps, $here ? (array) call_user_func( array( __CLASS__, $check[0] ) ) : array() );
+					$gaps = array_merge( $gaps, $here ? (array) call_user_func( array( __CLASS__, $check[0] ), array_keys( $rows[ $key ]['files'] ) ) : array() );
 				} finally {
 					if ( $switch ) {
 						restore_current_blog();
@@ -465,6 +513,21 @@ final class Replacements {
 				$rows[ $key ]['by']     = '';
 				$rows[ $key ]['delete'] = '';
 				$rows[ $key ]['reason'] = sprintf( '%s tiene en uso lo que DIGITALÍSIMO SEO no puede publicar igual (%s): se queda activo, sin importar, para no cambiar URL, metas ni lo que se ve.', $rows[ $key ]['label'], implode( '; ', array_values( array_unique( $gaps ) ) ) );
+			}
+		}
+		// Un plugin SEO desactivado (residuo) con otro activo (revisión crítica B4): sus datos son viejos y, importados antes,
+		// ganarían a los vigentes (los importadores nunca pisan lo ya escrito). No se importa ni se toca: se queda instalado.
+		$live = array();
+		foreach ( self::SEO_KEYS as $key ) {
+			if ( isset( $rows[ $key ] ) && ! empty( $rows[ $key ]['active'] ) ) {
+				$live[] = $rows[ $key ]['label'];
+			}
+		}
+		foreach ( array( 'rank-math', 'yoast', 'seopress' ) as $key ) {
+			if ( $live && isset( $rows[ $key ] ) && empty( $rows[ $key ]['active'] ) && '' !== (string) $rows[ $key ]['by'] ) {
+				$rows[ $key ]['by']     = '';
+				$rows[ $key ]['delete'] = '';
+				$rows[ $key ]['reason'] = sprintf( '%s está desactivado y %s está activo: sus datos pueden ser viejos y pisarían a los vigentes, así que no se importan; se queda instalado, sin tocar.', $rows[ $key ]['label'], implode( ', ', $live ) );
 			}
 		}
 		$theme = self::theme_state();
@@ -561,7 +624,15 @@ final class Replacements {
 					return array( false, 'Su importación no terminó.' );
 				}
 				if ( ! empty( $facts['wipes'] ) ) {
-					return array( false, 'Su desinstalación borraría todos sus datos (SEOPRESS_UNINSTALL está activado en wp-config.php) y, en una red, los de todos los sitios: se queda desactivado, sin borrar. Sus datos ya están importados en DIGITALÍSIMO SEO; bórralo desde Plugins si ya no los necesitas.' );
+					return array( false, is_string( $facts['wipes'] ) ? $facts['wipes'] : 'Su desinstalación borraría todos sus datos (SEOPRESS_UNINSTALL está activado en wp-config.php) y, en una red, los de todos los sitios: se queda desactivado, sin borrar. Sus datos ya están importados en DIGITALÍSIMO SEO; bórralo desde Plugins si ya no los necesitas.' );
+				}
+				if ( ! empty( $facts['partial'] ) ) {
+					// Revisión crítica M1: con el plugin (o una parte, como Premium) desactivado, la importación es parcial.
+					return array( false, sprintf( 'Estaba desactivado (o una parte suya, como Premium) y sus datos pueden ser viejos: se importó lo seguro y lo demás quedó inactivo o sin importar (%s). Se queda instalado, sin borrar, para que lo revises.', implode( ', ', (array) $facts['partial'] ) ) );
+				}
+				if ( ! empty( $facts['skipped_sites'] ) ) {
+					// Revisión crítica M3: sitios de la red que Migrar no toca, con datos suyos sin importar.
+					return array( false, sprintf( 'En la red hay sitios archivados, marcados como spam o borrados con datos suyos que Migrar no importó (%s): se queda desactivado, sin borrar, para que puedas importarlos si vuelven.', implode( ', ', (array) $facts['skipped_sites'] ) ) );
 				}
 				return array( true, '' );
 			case 'kept_data':

@@ -723,12 +723,41 @@ class Digitalisimo_Integrations_Redirections {
 	 * tenía otra regla (la importación la conservó), una regla activa con el mismo origen. Fase 2b: DIGITALÍSIMO Migración
 	 * lo pregunta antes de retirar el plugin que la servía (Yoast SEO Premium o SEOPress).
 	 */
-	public static function serves( $import_key, array $source ) {
+	public static function serves( $import_key, array $source, $to = null ) {
 		global $wpdb;
-		if ( '' !== (string) $import_key && $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . self::table() . " WHERE import_key = %s AND status = 'active' LIMIT 1", (string) $import_key ) ) ) return true; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		// Con $to, además al mismo destino (saneado como al guardar): una regla del dueño hacia otro sitio no es la misma.
+		$want = null === $to ? null : self::sanitize_target( (string) $to );
+		$same = static function ( $have ) use ( $want ) { return null === $want || (string) $have === $want; };
+		if ( '' !== (string) $import_key ) {
+			$have = $wpdb->get_var( $wpdb->prepare( 'SELECT url_to FROM ' . self::table() . " WHERE import_key = %s AND status = 'active' LIMIT 1", (string) $import_key ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			if ( null !== $have && $same( $have ) ) return true;
+		}
 		$clean = self::sanitize_source( $source, (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) );
 		$ids   = $clean ? array_map( 'intval', self::rules_with_source( $clean ) ) : array();
-		return $ids && (bool) $wpdb->get_var( 'SELECT id FROM ' . self::table() . " WHERE status = 'active' AND id IN (" . implode( ',', $ids ) . ') LIMIT 1' ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- enteros.
+		if ( ! $ids ) return false;
+		foreach ( (array) $wpdb->get_col( 'SELECT url_to FROM ' . self::table() . " WHERE status = 'active' AND id IN (" . implode( ',', $ids ) . ')' ) as $have ) if ( $same( $have ) ) return true; // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- enteros.
+		return false;
+	}
+
+	/**
+	 * Una redirección importada de esos orígenes (yoast, seopress…), activa, exacta y con destino, para comprobarla de
+	 * verdad: DIGITALÍSIMO Migración la pide tras retirar el plugin que la servía y mira que siga redirigiendo. null si no
+	 * hay ninguna. `from` y `to` son direcciones completas del sitio.
+	 *
+	 * @return array{from:string,to:string,code:int}|null
+	 */
+	public static function sample_imported( array $origins ) {
+		global $wpdb;
+		$origins = array_values( array_filter( array_map( 'sanitize_key', $origins ) ) );
+		if ( ! $origins || ! get_option( self::DB_OPTION ) ) return null;
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT sources, url_to, header_code FROM ' . self::table() . " WHERE status = 'active' AND url_to <> '' AND header_code IN (301, 302, 307) AND origin IN (" . implode( ',', array_fill( 0, count( $origins ), '%s' ) ) . ') ORDER BY id ASC LIMIT 20', $origins ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared
+		foreach ( $rows as $row ) {
+			$source = ( (array) json_decode( (string) $row['sources'], true ) )[0] ?? array();
+			if ( 'exact' !== ( $source['comparison'] ?? '' ) || '' === (string) ( $source['pattern'] ?? '' ) || false !== strpos( (string) $source['pattern'], '?' ) ) continue;
+			$to = (string) $row['url_to'];
+			return array( 'from' => home_url( '/' . ltrim( (string) $source['pattern'], '/' ) ), 'to' => 0 === strpos( $to, '/' ) ? home_url( $to ) : $to, 'code' => (int) $row['header_code'] );
+		}
+		return null;
 	}
 
 	/** IDs de las reglas (activas o inactivas), salvo $exclude, que ya tienen este origen (misma firma que signature()). */
