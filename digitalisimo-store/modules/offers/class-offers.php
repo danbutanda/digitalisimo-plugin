@@ -144,8 +144,8 @@ final class Offers {
 		if ( method_exists( $product, 'is_type' ) && ( $product->is_type( 'variable' ) || $product->is_type( 'grouped' ) || $product->is_type( 'external' ) ) ) {
 			return self::error( 'Ofrece un producto simple o una variación concreta (no el producto variable, agrupado o externo).' );
 		}
-		if ( class_exists( '\\Digitalisimo\\Store\\Addons\\Cart', false ) && \Digitalisimo\Store\Addons\Cart::has_addons( $product ) ) {
-			return self::error( 'Ese producto tiene complementos que el cliente debe elegir en su ficha: no sirve como oferta de un clic.' );
+		if ( self::required_addons( $product_id ) ) {
+			return self::error( 'Ese producto tiene complementos obligatorios que el cliente debe elegir en su ficha: no sirve como oferta de un clic.' );
 		}
 		$quantity = isset( $offer['quantity'] ) ? (int) $offer['quantity'] : 1;
 		if ( $quantity < 1 || $quantity > 100 ) {
@@ -193,6 +193,22 @@ final class Offers {
 			return self::error( 'Una oferta tras la compra no puede costar $0: su pedido aparte se completaría sin pagar. Usa un descuento menor o una oferta en el carrito.' );
 		}
 		return $clean;
+	}
+
+	/**
+	 * ¿Pide el producto complementos obligatorios (módulo Complementos cargado)? Los opcionales no estorban: el renglón de la
+	 * oferta va sin complementos.
+	 */
+	public static function required_addons( $product_id ) {
+		if ( ! class_exists( '\\Digitalisimo\\Store\\Addons\\Groups', false ) ) {
+			return false;
+		}
+		foreach ( (array) \Digitalisimo\Store\Addons\Groups::for_product( (int) $product_id ) as $addon ) {
+			if ( is_array( $addon ) && ! empty( $addon['required'] ) && 'heading' !== ( isset( $addon['type'] ) ? $addon['type'] : '' ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static function error( $message ) {
