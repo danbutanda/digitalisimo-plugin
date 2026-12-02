@@ -229,11 +229,41 @@ final class Front {
 		if ( ! function_exists( 'wp_remote_get' ) ) {
 			return array( 0, '' );
 		}
-		$response = wp_remote_get( add_query_arg( 'digitalisimo-migration-check', (string) microtime( true ), $url ), array( 'timeout' => 20, 'redirection' => 0, 'sslverify' => (bool) apply_filters( 'https_local_ssl_verify', false ), 'headers' => array( 'Cache-Control' => 'no-cache, no-store' ), 'cookies' => array( 'comment_author_digitalisimo_migration' => '1' ) ) );
-		if ( is_wp_error( $response ) ) {
-			return array( 0, '' );
+		$target = add_query_arg( 'digitalisimo-migration-check', (string) microtime( true ), $url );
+		$jar    = array( 'comment_author_digitalisimo_migration' => '1' );
+		$code   = 0;
+		$where  = '';
+		for ( $hop = 0; $hop <= 3; $hop++ ) {
+			$response = wp_remote_get( $target, array( 'timeout' => 20, 'redirection' => 0, 'sslverify' => (bool) apply_filters( 'https_local_ssl_verify', false ), 'headers' => array( 'Cache-Control' => 'no-cache, no-store' ), 'cookies' => $jar ) );
+			if ( is_wp_error( $response ) ) {
+				return array( 0, '' );
+			}
+			foreach ( (array) wp_remote_retrieve_cookies( $response ) as $cookie ) {
+				if ( is_object( $cookie ) && isset( $cookie->name ) ) {
+					$jar[ (string) $cookie->name ] = (string) $cookie->value;
+				}
+			}
+			$code  = (int) wp_remote_retrieve_response_code( $response );
+			$where = (string) wp_remote_retrieve_header( $response, 'location' );
+			$next  = 0 === strpos( $where, '/' ) ? home_url( $where ) : $where;
+			// Una redirección a la misma dirección (la que pone una cookie de consentimiento o del servidor) no es la regla:
+			// se sigue con sus cookies, como un navegador.
+			if ( $code >= 300 && $code < 400 && '' !== $where && self::same_path( $next, $target ) ) {
+				$target = $next;
+				continue;
+			}
+			break;
 		}
-		return array( (int) wp_remote_retrieve_response_code( $response ), (string) wp_remote_retrieve_header( $response, 'location' ) );
+		return array( $code, $where );
+	}
+
+	/** ¿La misma dirección, sin esquema, consulta, ancla ni barra final? Pura. */
+	public static function same_path( $a, $b ) {
+		$clean = static function ( $url ) {
+			$url = (string) preg_replace( '#[?\#].*$#', '', (string) $url );
+			return rtrim( strtolower( (string) preg_replace( '#^https?://#i', '', $url ) ), '/' );
+		};
+		return $clean( $a ) === $clean( $b );
 	}
 
 	/**

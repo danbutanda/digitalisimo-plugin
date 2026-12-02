@@ -2728,13 +2728,11 @@ final class Full {
 					continue;
 				}
 				list( $code, $location ) = array_pad( Front::redirect( (string) $sample['from'] ), 2, '' );
-				$same = static function ( $url ) {
-					return rtrim( strtolower( (string) preg_replace( '#^https?://#i', '', (string) $url ) ), '/' );
-				};
 				$location = 0 === strpos( (string) $location, '/' ) ? (string) self::on_site( (int) $site_id, static function () use ( $location ) {
 					return home_url( $location );
 				} ) : (string) $location;
-				if ( ! in_array( (int) $code, array( 301, 302, 307, 308 ), true ) || $same( $location ) !== $same( $sample['to'] ) ) {
+				// Sin la consulta: la regla pasa los parámetros de la petición al destino.
+				if ( ! in_array( (int) $code, array( 301, 302, 307, 308 ), true ) || ! Front::same_path( $location, $sample['to'] ) ) {
 					$path = (string) parse_url( (string) $sample['from'], PHP_URL_PATH ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url
 					$state['seo_head'][] = sprintf( 'la redirección importada %s ya no lleva a su destino (HTTP %d)', '' !== $path ? $path : (string) $sample['from'], (int) $code );
 				}
