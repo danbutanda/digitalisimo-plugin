@@ -14,6 +14,11 @@ define( 'DIGITALISIMO_MIGRATION_VERSION', '1.0.45' );
 define( 'DIGITALISIMO_MIGRATION_FILE', __FILE__ );
 define( 'DIGITALISIMO_MIGRATION_DIR', __DIR__ . '/' );
 
+// El eco de una comprobación de Migrar, lo antes posible (al cargar el plugin, antes de plugins_loaded): una redirección
+// que responde antes (Yoast SEO Premium, por ejemplo) también lo lleva (revisión crítica 5). Sólo un número.
+if ( isset( $_GET['digitalisimo-migration-check'] ) && is_string( $_GET['digitalisimo-migration-check'] ) && preg_match( '/^[0-9.]{1,40}$/', $_GET['digitalisimo-migration-check'] ) && ! headers_sent() ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput -- validado: sólo dígitos y punto.
+	header( 'X-Digitalisimo-Migration-Check: ' . $_GET['digitalisimo-migration-check'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+}
 require_once DIGITALISIMO_MIGRATION_DIR . 'digitalisimo-ui/digitalisimo-ui.php';
 require_once DIGITALISIMO_MIGRATION_DIR . 'includes/class-digitalisimo-notices.php';
 require_once DIGITALISIMO_MIGRATION_DIR . 'includes/class-digitalisimo-same-site.php';

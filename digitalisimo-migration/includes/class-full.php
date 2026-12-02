@@ -132,8 +132,8 @@ final class Full {
 			add_action( 'admin_notices', array( __CLASS__, 'intent_notice' ) );
 			add_action( 'network_admin_notices', array( __CLASS__, 'intent_notice' ) );
 		}
-		add_action( 'activated_plugin', array( __CLASS__, 'plugin_toggled' ) );
-		add_action( 'deactivated_plugin', array( __CLASS__, 'plugin_toggled' ) );
+		add_action( 'activated_plugin', array( __CLASS__, 'plugin_toggled' ), 10, 2 );
+		add_action( 'deactivated_plugin', array( __CLASS__, 'plugin_toggled' ), 10, 2 );
 	}
 
 	/* ------------------------------------------------------------------ Entradas */
@@ -622,8 +622,8 @@ final class Full {
 		}
 		if ( $off ) {
 			// Sin escribir nada más aquí (la caché da otro sitio). La intención de volver a activarlo ya está en su propia
-			// opción (put_intent(), antes de desactivar): el cron o el siguiente clic lo hacen (revisión crítica 3, H2-H4).
-			$state['error'] .= sprintf( ' %s quedó desactivado sin comprobar lo que ve Google: se vuelve a activar solo en cuanto la caché dé los datos de este sitio, o antes de nada al volver a pulsar Migrar.', implode( ', ', $off ) );
+			// opción (put_intent(), antes de desactivar): la usa el siguiente clic de Migrar (revisiones críticas 3 a 5).
+			$state['error'] .= sprintf( ' %s quedó desactivado sin comprobar lo que ve Google: corrige la caché y vuelve a pulsar Migrar, que lo vuelve a activar antes de nada (o actívalo tú en Plugins).', implode( ', ', $off ) );
 		}
 		// Si ya dejó el sitio a medias (plugins retirados, contenido convertido), su referencia de la portada se guarda como
 		// la de cualquier pasada que no terminó en verde.
@@ -786,12 +786,20 @@ final class Full {
 					self::assert_same_site();
 					self::drop_intent( ! empty( $state['network'] ) );
 					$state = self::note( $state, sprintf( 'La intención de volver a activar %s caducó (es de hace más de 30 días): no se tocó. Si lo necesitas, actívalo en Plugins.', self::intent_labels( $intent ) ) );
+					// En esta pasada no se toca (revisión 5, H1): desactivado así, se tomaría por un residuo y se borraría.
+					foreach ( array_keys( (array) $intent['rows'] ) as $key ) {
+						$state['intent_hold'][ $key ] = 'La intención de volver a activarlo caducó: en esta pasada no se importa, ni se retira ni se borra. Actívalo en Plugins si lo necesitas y vuelve a pulsar Migrar.';
+					}
 				} else {
 					list( $back, $gone ) = self::reactivate_intent( $intent, 'una pasada anterior se detuvo antes de comprobarlo' );
 					if ( $gone ) {
 						$state = self::note( $state, sprintf( '%s ya no está instalado: no hay nada que volver a activar.', implode( ', ', $gone ) ) );
 					}
 					$errors = array_merge( array(), ...array_values( (array) ( $back['seo_reactivation_errors'] ?? array() ) ) );
+					foreach ( (array) ( $back['seo_reactivation_errors'] ?? array() ) as $key => $list ) {
+						// No volvió: en esta pasada se queda como está (revisión 5, H1), y la intención con su error sigue.
+						$state['intent_hold'][ $key ] = sprintf( 'No se pudo volver a activar (%s): en esta pasada no se importa, ni se retira ni se borra. Actívalo en Plugins y vuelve a pulsar Migrar.', implode( '; ', (array) $list ) );
+					}
 					if ( $errors ) {
 						$state = self::note( $state, sprintf( 'No se pudo volver a activar %s (%s): actívalo en Plugins.', self::intent_labels( $intent ), implode( '; ', $errors ) ) );
 					} elseif ( ! empty( $back['plan']['rows'] ) ) {
@@ -804,6 +812,13 @@ final class Full {
 				}
 			}
 			$state['plan'] = Replacements::plan( ! empty( $state['network'] ) );
+			foreach ( (array) ( $state['intent_hold'] ?? array() ) as $key => $why ) {
+				if ( isset( $state['plan']['rows'][ $key ] ) ) {
+					$state['plan']['rows'][ $key ]['by']     = '';
+					$state['plan']['rows'][ $key ]['delete'] = '';
+					$state['plan']['rows'][ $key ]['reason'] = $why;
+				}
+			}
 			if ( ! empty( $state['network'] ) ) {
 				$state['sites'] = array();
 				foreach ( Retire::sites() as $site_id ) {
@@ -1565,7 +1580,7 @@ final class Full {
 					$sample = \Digitalisimo_Integrations_Redirections::sample_imported( array( self::SEO_ORIGINS[ $key ] ) );
 					if ( is_array( $sample ) && count( (array) ( $state['seo_redirect_before'] ?? array() ) ) < self::VERIFY_SITES ) {
 						list( $code, $location, $flag ) = array_pad( Front::redirect( (string) $sample['from'] ), 3, '' );
-						$state['seo_redirect_before'][ (int) $site_id ] = 'stale' === $flag ? array( 'from' => (string) $sample['from'], 'code' => 0, 'location' => '' ) : array( 'from' => (string) $sample['from'], 'code' => (int) $code, 'location' => 0 === strpos( (string) $location, '/' ) ? home_url( (string) $location ) : (string) $location );
+						$state['seo_redirect_before'][ (int) $site_id ] = 'stale' === $flag ? array( 'from' => (string) $sample['from'], 'code' => 0, 'location' => '', 'stale' => true ) : array( 'from' => (string) $sample['from'], 'code' => (int) $code, 'location' => 0 === strpos( (string) $location, '/' ) ? home_url( (string) $location ) : (string) $location );
 					}
 				}
 			} elseif ( 'backups_sets' === $kind ) {
@@ -1660,9 +1675,13 @@ final class Full {
 					return isset( ( (array) get_site_option( 'active_sitewide_plugins', array() ) )[ $file ] );
 				} ) );
 				if ( $sitewide ) {
-					$state['deactivated'][ $row['key'] ]['network'] = $sitewide;
+					// La intención primero (comprueba la caché): si no se puede escribir, no queda anotado nada como desactivado
+					// y el aviso no lo dice (revisión crítica 5, H4).
+					$next                                           = $state;
+					$next['deactivated'][ $row['key'] ]['network'] = $sitewide;
+					self::put_intent( $next );
+					$state = $next;
 					self::store( $state );
-					self::put_intent( $state );
 					self::assert_same_site();
 					deactivate_plugins( $sitewide, false, true );
 					$any = true;
@@ -1672,9 +1691,11 @@ final class Full {
 						return array_values( array_intersect( array_reverse( $files ), (array) get_option( 'active_plugins', array() ) ) );
 					} );
 					if ( $local ) {
-						$state['deactivated'][ $row['key'] ]['sites'][ (int) $site_id ] = $local;
+						$next = $state;
+						$next['deactivated'][ $row['key'] ]['sites'][ (int) $site_id ] = $local;
+						self::put_intent( $next );
+						$state = $next;
 						self::store( $state );
-						self::put_intent( $state );
 						self::on_site( $site_id, static function () use ( $local ) {
 							self::assert_same_site();
 							deactivate_plugins( $local, false, false );
@@ -1683,9 +1704,11 @@ final class Full {
 					}
 				}
 			} elseif ( $here ) {
-				$state['deactivated'][ $row['key'] ]['sites'][ (int) get_current_blog_id() ] = $here;
+				$next = $state;
+				$next['deactivated'][ $row['key'] ]['sites'][ (int) get_current_blog_id() ] = $here;
+				self::put_intent( $next );
+				$state = $next;
 				self::store( $state );
-				self::put_intent( $state );
 				self::assert_same_site();
 				deactivate_plugins( $here, false, false );
 				$any = true;
@@ -2843,8 +2866,11 @@ final class Full {
 			return $again || $state['theme'] !== $before['theme'] ? self::changed( $state ) : $state;
 		}
 		if ( self::seo_retired( $state ) && ! empty( $state['seo_checked'] ) && empty( $state['seo_head'] ) ) {
-			// Comprobado: la intención de volver a activarlo ya no hace falta.
-			self::drop_intent( ! empty( $state['network'] ) );
+			// Comprobado: la intención de esta pasada ya no hace falta. La de una pasada anterior (con su error) se queda.
+			$intent = self::get_intent( ! empty( $state['network'] ) );
+			if ( $intent && (string) ( $intent['run'] ?? '' ) === (string) ( $state['run'] ?? '' ) ) {
+				self::drop_intent( ! empty( $state['network'] ) );
+			}
 		}
 		return self::next( $state, 'cleanup' );
 	}
@@ -2934,6 +2960,11 @@ final class Full {
 			$site_id              = $keys[ (int) ( $state['seo_rcursor'] ?? 0 ) ];
 			$state['seo_rcursor'] = (int) ( $state['seo_rcursor'] ?? 0 ) + 1;
 			$was                  = (array) $probes[ $site_id ];
+			if ( ! empty( $was['stale'] ) ) {
+				// Con el plugin de antes llegó de una caché: no hay con qué comparar (revisión 5, H3).
+				$state['seo_unverified'][ (int) $site_id ] = (string) $was['from'] . ': la redirección de muestra llegó de una caché antes de retirarlo (sin la marca de esta comprobación)';
+				continue;
+			}
 			if ( (int) ( $was['code'] ?? 0 ) < 300 || (int) ( $was['code'] ?? 0 ) >= 400 ) {
 				continue;
 			}
@@ -3002,16 +3033,19 @@ final class Full {
 			// dar sus roles y capacidades (revisión crítica 2, A3). Las reglas de enlaces de cada sitio tocado se rehacen.
 			$errors  = array();
 			$touched = array();
+			$ok      = 0;
 			foreach ( array_reverse( (array) ( $off['network'] ?? array() ) ) as $file ) {
 				self::assert_same_site();
 				$result = activate_plugin( $file, '', true, false );
 				if ( is_wp_error( $result ) && ! self::came_back( $result, $file ) ) {
 					$errors[] = $file . ': ' . $result->get_error_message();
+				} else {
+					++$ok;
 				}
 				$touched = array_merge( $touched, self::targets( $state ) );
 			}
 			foreach ( (array) ( $off['sites'] ?? array() ) as $site_id => $files ) {
-				$errors    = array_merge( $errors, (array) self::on_site( (int) $site_id, static function () use ( $files ) {
+				$out    = (array) self::on_site( (int) $site_id, static function () use ( $files ) {
 					$out = array();
 					foreach ( array_reverse( (array) $files ) as $file ) {
 						self::assert_same_site();
@@ -3021,7 +3055,9 @@ final class Full {
 						}
 					}
 					return $out;
-				} ) );
+				} );
+				$ok    += count( (array) $files ) - count( $out );
+				$errors = array_merge( $errors, $out );
 				$touched[] = (int) $site_id;
 			}
 			foreach ( array_unique( array_map( 'intval', $touched ) ) as $site_id ) {
@@ -3029,7 +3065,8 @@ final class Full {
 					delete_option( 'rewrite_rules' );
 				} );
 			}
-			if ( $touched ) {
+			if ( $ok > 0 ) {
+				// Sólo si algo volvió de verdad: con todo fallido no hay nada nuevo cargado que esperar.
 				$state['seo_activated_any'] = true;
 			}
 			$row    = $state['plan']['rows'][ $key ];
@@ -3182,20 +3219,45 @@ final class Full {
 	 * Una persona activó o desactivó a mano (fuera de un paso de Migrar) un archivo de la intención: su decisión manda y la
 	 * intención se olvida (revisión crítica 4, D).
 	 */
-	public static function plugin_toggled( $plugin ) {
+	public static function plugin_toggled( $plugin, $network_wide = false ) {
 		if ( self::$driving ) {
 			return;
 		}
+		$site = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 1;
 		foreach ( array( false, true ) as $network ) {
 			if ( $network && ! ( function_exists( 'is_multisite' ) && is_multisite() ) ) {
 				continue;
 			}
 			$intent = self::get_intent( $network );
-			foreach ( (array) ( $intent['rows'] ?? array() ) as $row ) {
-				if ( isset( $row['files'][ (string) $plugin ] ) ) {
-					self::drop_intent( $network );
-					break;
+			if ( ! $intent ) {
+				continue;
+			}
+			$changed = false;
+			foreach ( (array) $intent['rows'] as $key => $row ) {
+				if ( ! isset( $row['files'][ (string) $plugin ] ) ) {
+					continue;
 				}
+				// En una red, sólo el ámbito que tocó (revisión 5, H2): la red entera o ese sitio.
+				if ( $network_wide ) {
+					unset( $intent['deactivated'][ $key ]['network'] );
+				} else {
+					unset( $intent['deactivated'][ $key ]['sites'][ $site ] );
+					if ( empty( $intent['deactivated'][ $key ]['sites'] ) ) {
+						unset( $intent['deactivated'][ $key ]['sites'] );
+					}
+				}
+				if ( empty( $intent['deactivated'][ $key ] ) ) {
+					unset( $intent['deactivated'][ $key ], $intent['rows'][ $key ] );
+				}
+				$changed = true;
+			}
+			if ( ! $changed ) {
+				continue;
+			}
+			if ( empty( $intent['deactivated'] ) ) {
+				self::drop_intent( $network );
+			} elseif ( '' === self::alien() ) {
+				self::write_intent( $network, $intent );
 			}
 		}
 	}
