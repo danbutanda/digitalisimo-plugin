@@ -70,7 +70,10 @@ if [ "$ready" != 1 ]; then
 fi
 echo "== sitio listo en $(( $(date +%s) - begun )) s · escenario $SCENARIO"
 status=0
-NODE_PATH="${PUPPETEER_PATH:-}" node "$D/run.cjs" "$PORT" "$host" "$dir" || status=1
+# Chrome con una carpeta temporal corta: su socket no admite rutas de más de 107 caracteres.
+CHROME_TMP="$(mktemp -d /tmp/dsd.XXXXXX)"
+NODE_PATH="${PUPPETEER_PATH:-}" TMPDIR="$CHROME_TMP" node "$D/run.cjs" "$PORT" "$host" "$dir" || status=1
+rm -rf "$CHROME_TMP"
 if grep -qE 'PHP Fatal error|Uncaught' "$dir/server.log"; then echo "== errores de PHP en el servidor"; grep -E 'PHP Fatal error|Uncaught' "$dir/server.log" | head -5; status=1; fi
 if [ -s "$dir/probe/php-errors.log" ]; then echo "== avisos de PHP de IA Tools"; sort "$dir/probe/php-errors.log" | uniq -c | head -10; status=1; else echo "== ningún aviso de PHP de IA Tools"; fi
 stop_server
