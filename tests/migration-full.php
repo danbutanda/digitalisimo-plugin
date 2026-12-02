@@ -584,7 +584,7 @@ trait Fake_Seo_Import {
 /** Una redirección importada de muestra (`sample_redirect`) que Migrar pide después de retirar el plugin de antes. */
 final class Digitalisimo_Integrations_Redirections { public static function sample_imported( array $origins ) { return $GLOBALS['t']['sample_redirect'] ?? null; } }
 final class Digitalisimo_Integrations_Yoast_Import { use Fake_Seo_Import; const NAME = 'yoast'; const HOOK = 'digitalisimo_seo_yoast_batch'; const FILES = array( 'wordpress-seo/wp-seo.php', 'wordpress-seo-premium/wp-seo-premium.php' ); const REVIEW = 'ahrefs_verify'; const REVIEW_LABEL = 'Código de verificación de Ahrefs: pásalo a «Otras etiquetas» como ahrefs-site-verification|código.'; }
-final class Digitalisimo_Integrations_SEOPress_Import { use Fake_Seo_Import; const NAME = 'seopress'; const HOOK = 'digitalisimo_seo_seopress_batch'; const FILES = array( 'wp-seopress/seopress.php', 'wp-seopress-pro/seopress-pro.php' ); const REVIEW = 'local_business'; const REVIEW_LABEL = 'Negocio local de SEOPress PRO: no se importa; revísalo en SEO → Local.'; }
+final class Digitalisimo_Integrations_SEOPress_Import { use Fake_Seo_Import; const NAME = 'seopress'; const HOOK = 'digitalisimo_seo_seopress_batch'; const FILES = array( 'wp-seopress/seopress.php', 'wp-seopress-pro/seopress-pro.php' ); const REVIEW = 'other_verify'; const REVIEW_LABEL = 'Códigos de verificación sin campo propio (Seznam o Facebook): pásalos a «Otras etiquetas».'; }
 PHP
 		);
 	}
@@ -2931,7 +2931,7 @@ switch ( $scenario ) {
 			check( ! installed_now( $file ), "Borrado: {$file}" );
 		}
 		$html = Full::render( false, $last );
-		check( false !== strpos( $html, 'SEOPress → DIGITALÍSIMO SEO: 10 datos' ) && false !== strpos( $html, 'Negocio local' ), 'El informe dice lo importado y lo que no tiene destino.' );
+		check( false !== strpos( $html, 'SEOPress → DIGITALÍSIMO SEO: 10 datos' ) && false !== strpos( $html, 'Seznam' ), 'El informe dice lo importado y lo que no tiene destino (el negocio local, en cambio, lo retiene: revisión crítica M4).' );
 		break;
 
 	case 'seopress_import_fails':
