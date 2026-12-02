@@ -310,6 +310,15 @@ unset( $GLOBALS['saved'][ 'seopress:' . md5( 'plain|vieja/' ) ] );
 $job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
 $sp::phase_redirections( $job );
 check( ! isset( $GLOBALS['saved'][ 'seopress:' . md5( 'plain|vieja/' ) ] ) && 1 === Digitalisimo_Integrations_Redirections::$refreshed, 'Volver a importar no recrea la borrada (y sin reglas nuevas no rehace el índice).' );
+// Playground de la fase 2b: una importación cortada después de guardar sus reglas y antes de anotarlas dejaba el índice
+// sin rehacer, y la siguiente (que las encuentra guardadas) tampoco lo rehacía: las reglas activas no se servían.
+$GLOBALS['saved'][ 'seopress:' . md5( 'plain|vieja/' ) ] = array( 'status' => 'active' );
+$keys = $GLOBALS['opt'][ $sp::KEYS ];
+unset( $keys[ 'seopress:' . md5( 'plain|vieja/' ) ] );
+$GLOBALS['opt'][ $sp::KEYS ] = $keys;
+$job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
+$sp::phase_redirections( $job );
+check( 2 === Digitalisimo_Integrations_Redirections::$refreshed && isset( $GLOBALS['opt'][ $sp::KEYS ][ 'seopress:' . md5( 'plain|vieja/' ) ] ), 'Una regla guardada por una importación cortada se anota y el índice se rehace: ' . Digitalisimo_Integrations_Redirections::$refreshed );
 $GLOBALS['opt']['active_plugins'] = array( 'wp-seopress/seopress.php' );
 $GLOBALS['titles'][55] = 'sin-pro'; $GLOBALS['types'][55] = 'seopress_404'; $GLOBALS['pm'][55] = $GLOBALS['pm'][50];
 $job = array( 'cursor' => 54, 'done' => array(), 'notes' => array() );
