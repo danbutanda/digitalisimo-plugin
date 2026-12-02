@@ -44,6 +44,24 @@ final class Onepage {
 		add_action( 'wc_ajax_' . self::AJAX, array( __CLASS__, 'ajax' ) );
 		add_action( 'woocommerce_after_single_product_summary', array( __CLASS__, 'product_page' ), 90 );
 		add_action( 'wp_enqueue_scripts', array( __CLASS__, 'register_assets' ) );
+		add_action( 'template_redirect', array( __CLASS__, 'no_cache' ), 1 );
+	}
+
+	/**
+	 * La página con el pago lleva el carrito de cada cliente: no se guarda en la caché de páginas (revisión crítica B3),
+	 * como hace la tienda con su página de pago.
+	 */
+	public static function no_cache() {
+		$post = function_exists( 'get_queried_object' ) ? get_queried_object() : null;
+		if ( ! $post instanceof \WP_Post || ! self::is_onepage_post( $post ) ) {
+			return;
+		}
+		if ( class_exists( 'WC_Cache_Helper' ) && method_exists( 'WC_Cache_Helper', 'set_nocache_constants' ) ) {
+			\WC_Cache_Helper::set_nocache_constants();
+		}
+		if ( function_exists( 'nocache_headers' ) ) {
+			nocache_headers();
+		}
 	}
 
 	/** Para las pruebas. */
