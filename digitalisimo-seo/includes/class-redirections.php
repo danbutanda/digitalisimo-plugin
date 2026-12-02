@@ -615,8 +615,8 @@ class Digitalisimo_Integrations_Redirections {
 
 	/**
 	 * Corre $fn con el candado de escritura de redirecciones (GET_LOCK de MySQL o MariaDB, por sitio): dos abilities a la
-	 * vez nunca se pisan el respaldo, la regla ni el índice. Ocupado más de LOCK_WAIT segundos: error y nada escrito. Una
-	 * base sin candados (SQLite de Playground; GET_LOCK devuelve null) corre sin él.
+	 * vez nunca se pisan el respaldo, la regla ni el índice. Ocupado más de LOCK_WAIT segundos (GET_LOCK responde 0): error
+	 * y nada escrito. Cualquier otra respuesta (null por un error, o «1=1» del SQLite de Playground) corre sin candado.
 	 *
 	 * @return mixed Lo que devuelve $fn, o WP_Error si el candado está ocupado.
 	 */
@@ -624,7 +624,7 @@ class Digitalisimo_Integrations_Redirections {
 		global $wpdb;
 		$name = substr( $wpdb->prefix . 'digitalisimo_redirections', 0, 64 );
 		$got  = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, %d )', $name, self::LOCK_WAIT ) );
-		if ( null !== $got && '1' !== (string) $got ) return new WP_Error( 'digitalisimo_seo_redirect_busy', 'Otra escritura de redirecciones está en curso: vuelve a intentarlo en unos segundos. No se cambió nada.', array( 'status' => 409 ) );
+		if ( null !== $got && '0' === (string) $got ) return new WP_Error( 'digitalisimo_seo_redirect_busy', 'Otra escritura de redirecciones está en curso: vuelve a intentarlo en unos segundos. No se cambió nada.', array( 'status' => 409 ) );
 		try {
 			return $fn();
 		} finally {
