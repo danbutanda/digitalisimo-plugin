@@ -20,9 +20,11 @@ define( 'DAY_IN_SECONDS', 86400 );
 $GLOBALS['opt'] = array( 'digitalisimo_seo_redirections_db' => 3 ); $GLOBALS['caps'] = null; $GLOBALS['registered'] = array(); $GLOBALS['alive'] = array(); $GLOBALS['clock'] = 1764590400; $GLOBALS['seo'] = array();
 function add_action() {} function add_filter() {}
 function get_option( $k, $d = false ) { return array_key_exists( $k, $GLOBALS['opt'] ) ? $GLOBALS['opt'][ $k ] : $d; }
-function update_option( $k, $v, $a = null ) { $GLOBALS['opt'][ $k ] = $v; return true; }
-function add_option( $k, $v, $x = '', $a = null ) { $GLOBALS['opt'][ $k ] = $v; return true; }
-function delete_option( $k ) { unset( $GLOBALS['opt'][ $k ] ); return true; }
+function update_option( $k, $v, $a = null ) { $GLOBALS['seq'][] = 'opt:' . $k; $GLOBALS['opt'][ $k ] = $v; return true; }
+/** Con fail_add, add_option falla (como una base de datos llena o caída). */
+function add_option( $k, $v, $x = '', $a = null ) { if ( ! empty( $GLOBALS['fail_add'] ) || array_key_exists( $k, $GLOBALS['opt'] ) ) return false; $GLOBALS['seq'][] = 'opt:' . $k; $GLOBALS['opt'][ $k ] = $v; return true; }
+function delete_option( $k ) { $GLOBALS['seq'][] = 'del:' . $k; unset( $GLOBALS['opt'][ $k ] ); return true; }
+function wp_cache_delete( $k, $g = '' ) { return true; }
 function wp_load_alloptions() { return $GLOBALS['opt']; }
 function current_user_can( $cap = '' ) { return null === $GLOBALS['caps'] || in_array( $cap, $GLOBALS['caps'], true ); }
 function get_current_user_id() { return 3; }
@@ -45,9 +47,14 @@ function is_wp_error( $v ) { return $v instanceof WP_Error; }
 class WP_Error { public $code; public $message; public $data; public function __construct( $c = '', $m = '', $d = null ) { $this->code = $c; $this->message = $m; $this->data = $d; } public function get_error_code() { return $this->code; } public function get_error_message() { return $this->message; } public function get_error_data() { return $this->data; } }
 class Digitalisimo_Integrations_SEO_Resolver { public static function option( $k, $d = null ) { return $GLOBALS['seo'][ $k ] ?? $d; } public static function foreign_seo() { return false; } }
 
-/** La tabla de redirecciones en memoria: entiende sólo las consultas que escribe el motor (WHERE con AND, un grupo OR de LIKE). */
+/**
+ * La tabla de redirecciones en memoria: entiende sólo las consultas que escribe el motor (WHERE con AND, un grupo OR de
+ * LIKE), el candado GET_LOCK (`lock`: '1' lo da, '0' está ocupado, null = base sin candados, como SQLite), la lista de
+ * opciones por prefijo y fallas forzadas (`fail`: 'update', 'delete' o 'insert'). `seq` anota el orden de candado,
+ * escrituras y opciones; `last_update`, las columnas de la última escritura.
+ */
 final class Fake_Wpdb {
-	public $prefix = 'wp_', $insert_id = 0, $rows = array(), $auto = 0;
+	public $prefix = 'wp_', $options = 'wp_options', $insert_id = 0, $rows = array(), $auto = 0, $lock = '1', $fail = '', $last_update = array();
 	const COLUMNS = array( 'id' => 0, 'sources' => '', 'url_to' => '', 'header_code' => 301, 'hits' => 0, 'status' => 'active', 'origin' => 'manual', 'import_key' => '', 'category' => '', 'starts' => null, 'ends' => null, 'created' => '0000-00-00 00:00:00', 'updated' => '0000-00-00 00:00:00', 'last_accessed' => null );
 	public function get_charset_collate() { return ''; }
 	public function esc_like( $s ) { return addcslashes( (string) $s, '_%\\' ); }
@@ -85,8 +92,19 @@ final class Fake_Wpdb {
 	}
 	public function get_results( $sql, $o = null ) { return $this->select( $sql ); }
 	public function get_row( $sql, $o = null ) { $r = $this->select( $sql ); return $r ? $r[0] : null; }
-	public function get_var( $sql ) { return false !== strpos( $sql, 'COUNT(*)' ) ? count( $this->select( preg_replace( '/LIMIT .*$/', '', $sql ) ) ) : null; }
+	public function get_var( $sql ) {
+		if ( false !== strpos( $sql, 'GET_LOCK' ) ) { if ( '1' === $this->lock ) $GLOBALS['seq'][] = 'lock'; return $this->lock; }
+		return false !== strpos( $sql, 'COUNT(*)' ) ? count( $this->select( preg_replace( '/LIMIT .*$/', '', $sql ) ) ) : null;
+	}
+	public function get_col( $sql ) {
+		if ( ! preg_match( "/option_name LIKE '((?:[^'\\\\]|\\\\.)*)'/", $sql, $m ) ) return array();
+		$names = array_values( array_filter( array_keys( $GLOBALS['opt'] ), function( $k ) use ( $m ) { return self::like( stripslashes( $m[1] ), $k ); } ) );
+		sort( $names );
+		return $names;
+	}
 	public function insert( $table, $data ) {
+		if ( 'insert' === $this->fail ) return false;
+		$GLOBALS['seq'][] = 'db:insert';
 		$id = isset( $data['id'] ) ? (int) $data['id'] : ++$this->auto;
 		if ( isset( $this->rows[ $id ] ) ) return false;
 		$this->auto = max( $this->auto, $id );
@@ -94,9 +112,9 @@ final class Fake_Wpdb {
 		$this->insert_id = $id;
 		return 1;
 	}
-	public function update( $table, $data, $where ) { $id = (int) $where['id']; if ( ! isset( $this->rows[ $id ] ) ) return 0; $this->rows[ $id ] = array_merge( $this->rows[ $id ], $data ); return 1; }
-	public function delete( $table, $where ) { $id = (int) $where['id']; if ( ! isset( $this->rows[ $id ] ) ) return 0; unset( $this->rows[ $id ] ); return 1; }
-	public function query( $sql ) { return 0; }
+	public function update( $table, $data, $where ) { if ( 'update' === $this->fail ) return false; $GLOBALS['seq'][] = 'db:update'; $this->last_update = $data; $id = (int) $where['id']; if ( ! isset( $this->rows[ $id ] ) ) return 0; $this->rows[ $id ] = array_merge( $this->rows[ $id ], $data ); return 1; }
+	public function delete( $table, $where ) { if ( 'delete' === $this->fail ) return false; $GLOBALS['seq'][] = 'db:delete'; $id = (int) $where['id']; if ( ! isset( $this->rows[ $id ] ) ) return 0; unset( $this->rows[ $id ] ); return 1; }
+	public function query( $sql ) { if ( false !== strpos( $sql, 'RELEASE_LOCK' ) ) $GLOBALS['seq'][] = 'unlock'; return 0; }
 }
 $GLOBALS['wpdb'] = new Fake_Wpdb();
 
@@ -113,7 +131,10 @@ $tick = function() { $GLOBALS['clock'] += 60; };
 $row  = function( $id ) use ( $db ) { return $db->rows[ (int) $id ] ?? null; };
 $pat  = function( $id ) use ( $db ) { return json_decode( $db->rows[ (int) $id ]['sources'], true ); };
 $active = function( $id ) { $index = get_option( 'digitalisimo_seo_redirect_index', array() ); return isset( $index['rules'][ (int) $id ] ); };
-$history = function() use ( $W ) { return (array) get_option( $W::REDIRECT_HISTORY, array() ); };
+$undo    = function( $kind = '' ) { return array_values( array_filter( array_keys( $GLOBALS['opt'] ), function( $k ) use ( $kind ) { return 0 === strpos( $k, 'digitalisimo_seo_redirect_undo_' . $kind ); } ) ); };
+$history = function() use ( $undo ) { return array_map( function( $k ) { return $GLOBALS['opt'][ $k ]; }, $undo() ); };
+/** Posición de la primera (o la última) marca de `seq` que empieza por $prefix; -1 si no hay. */
+function seq_at( array $seq, $prefix, $last = false ) { $at = -1; foreach ( $seq as $i => $mark ) if ( 0 === strpos( $mark, $prefix ) ) { $at = $i; if ( ! $last ) break; } return $at; }
 
 // 1. Las herramientas: definidas, con manage_options, entradas cerradas y en el servidor MCP del sitio.
 $defs = $W::definitions();
@@ -316,5 +337,110 @@ $object = \Digitalisimo\Elements\Mcp\Write_Log::object_of( array( 'id' => $long,
 check( array( 'id' => $long ) === $object, 'La bitácora del MCP sólo anota el id de la regla: ' . json_encode( $object ) );
 check( array( 'change_id' => 'red_0123abcd' ) === \Digitalisimo\Elements\Mcp\Write_Log::object_of( array( 'change_id' => 'red_0123abcd', 'force' => true ) ), 'Y el change_id del deshacer.' );
 foreach ( $history() as $entry ) check( ! isset( $entry['token'] ) && ! isset( $entry['password'] ), 'El historial no guarda contraseñas de aplicación.' );
+
+// 9. Revisión crítica del 2026-12-01.
+$db->rows = array();
+// 9.1 Candado (GET_LOCK) alrededor del respaldo, la escritura y el índice; ocupado → nada escrito.
+$k1 = $W::create_redirection( array( 'source' => '/k1/', 'target' => '/k1-destino/' ) )['id'];
+$GLOBALS['seq'] = array();
+$W::delete_redirection( array( 'id' => $k1 ) );
+$seq = $GLOBALS['seq'];
+$at  = array( seq_at( $seq, 'lock' ), seq_at( $seq, 'opt:digitalisimo_seo_redirect_undo_' ), seq_at( $seq, 'db:delete' ), seq_at( $seq, 'opt:digitalisimo_seo_redirect_index', true ), seq_at( $seq, 'unlock', true ) );
+check( $at[0] >= 0 && $at[0] < $at[1] && $at[1] < $at[2] && $at[2] < $at[3] && $at[3] < $at[4], 'Candado → respaldo → borrado → índice → soltar: ' . json_encode( $seq ) );
+$k2 = $W::create_redirection( array( 'source' => '/k2/', 'target' => '/k2-destino/' ) )['id'];
+$db->lock = '0'; $rows_before = $db->rows; $undo_before = $undo();
+foreach ( array( array( 'update_redirection', array( 'id' => $k2, 'target' => '/k2-otro/' ) ), array( 'delete_redirection', array( 'id' => $k2 ) ), array( 'create_redirection', array( 'source' => '/k3/', 'target' => '/k3-destino/' ) ), array( 'revert_redirection', array( 'change_id' => 'red_20261201000000_00000000' ) ) ) as $call ) check( 'digitalisimo_seo_redirect_busy' === code_of( $W::{$call[0]}( $call[1] ) ), "Con el candado ocupado, {$call[0]} responde que está ocupado." );
+check( $rows_before === $db->rows && $undo_before === $undo(), 'Y no escribe nada.' );
+$db->lock = null;
+check( true === ( $W::create_redirection( array( 'source' => '/k4/', 'target' => '/k4-destino/' ) )['created'] ?? false ), 'Una base sin candados (SQLite) sigue funcionando.' );
+$db->lock = '1';
+
+// 9.2 Respaldos de borrados aparte: 90 días, no se pierden tras muchos cambios; cuántos quedan.
+$keep = $W::create_redirection( array( 'source' => '/conservar/', 'target' => '/conservar-destino/' ) )['id'];
+$dk   = $W::delete_redirection( array( 'id' => $keep ) );
+check( is_array( $dk ) && 90 === ( $dk['backups']['days'] ?? 0 ) && ( $dk['backups']['kept'] ?? 0 ) >= 1, 'El borrado dice cuántos respaldos quedan y por cuántos días: ' . json_encode( $dk['backups'] ?? null ) );
+check( false !== strpos( $defs['delete-redirection'][1], '90 días' ) && false !== strpos( $W::definitions()['delete-redirection'][1], '90 días' ), 'La descripción dice cuánto se guarda la copia.' );
+$busy = $W::create_redirection( array( 'source' => '/muchos/', 'target' => '/m-0/' ) )['id'];
+for ( $i = 1; $i <= 150; $i++ ) $W::update_redirection( array( 'id' => $busy, 'target' => '/m-' . $i . '/' ) );
+check( is_array( $W::revert_redirection( array( 'change_id' => $dk['change_id'] ) ) ) && null !== $row( $keep ), 'Un borrado sigue recuperable después de 150 cambios.' );
+$old = 'digitalisimo_seo_redirect_undo_delete_red_20250101000000_abcdef01';
+$GLOBALS['opt'][ $old ] = array( 'id' => 'red_20250101000000_abcdef01', 'kind' => 'delete', 'rule' => 1, 'before' => array( 'id' => 1 ), 'reverted' => 0 );
+$W::delete_redirection( array( 'id' => $busy ) );
+check( ! array_key_exists( $old, $GLOBALS['opt'] ), 'Los respaldos de borrados de más de 90 días se descartan.' );
+
+// 9.3 dry_run y force como cadenas o números; update y create no se anuncian idempotentes (REST usa POST con JSON).
+$dr = $W::create_redirection( array( 'source' => '/dry/', 'target' => '/dry-a/' ) )['id'];
+foreach ( array( 'true', '1', 1 ) as $flag ) { $res = $W::update_redirection( array( 'id' => $dr, 'target' => '/dry-b/', 'dry_run' => $flag ) ); check( is_array( $res ) && true === ( $res['dry_run'] ?? null ) && '/dry-a/' === $row( $dr )['url_to'], 'dry_run ' . json_encode( $flag ) . ' no escribe.' ); }
+check( false === $defs['update-redirection'][5]['idempotent'] && false === $defs['create-redirection'][5]['idempotent'], 'update-redirection y create-redirection no se anuncian idempotentes.' );
+
+// 9.4 Una escritura que falla responde error, no deja respaldo suelto y nunca borra sin respaldo releído.
+$f = $W::create_redirection( array( 'source' => '/falla/', 'target' => '/falla-a/' ) )['id'];
+$n = count( $undo() );
+$db->fail = 'update'; $res = $W::update_redirection( array( 'id' => $f, 'target' => '/falla-b/' ) ); $db->fail = '';
+check( 'digitalisimo_seo_redirect_write' === code_of( $res ) && '/falla-a/' === $row( $f )['url_to'] && $n === count( $undo() ), 'Si la escritura falla: error y sin respaldo suelto.' );
+$GLOBALS['fail_add'] = true; $res = $W::delete_redirection( array( 'id' => $f ) ); $GLOBALS['fail_add'] = false;
+check( 'digitalisimo_seo_redirect_backup' === code_of( $res ) && null !== $row( $f ), 'Sin respaldo guardado y releído no se borra.' );
+$db->fail = 'delete'; $res = $W::delete_redirection( array( 'id' => $f ) ); $db->fail = '';
+check( 'digitalisimo_seo_redirect_write' === code_of( $res ) && null !== $row( $f ) && $n === count( $undo() ), 'Si el borrado falla: error y sin respaldo suelto.' );
+
+// 9.5 Sólo se escriben las columnas que cambian.
+$W::update_redirection( array( 'id' => $f, 'target' => '/falla-c/' ) );
+$cols = array_keys( $db->last_update ); sort( $cols );
+check( array( 'updated', 'url_to' ) === $cols, 'Cambiar el destino escribe sólo el destino y la fecha: ' . json_encode( $cols ) );
+
+// 9.6 Deshacer: su propia entrada (también con force), ids reutilizados y aviso de bucles.
+$v  = $W::create_redirection( array( 'source' => '/rv/', 'target' => '/rv-a/' ) )['id'];
+$vu = $W::update_redirection( array( 'id' => $v, 'target' => '/rv-b/' ) );
+$vr = $W::revert_redirection( array( 'change_id' => $vu['change_id'] ) );
+check( is_array( $vr ) && is_string( $vr['undo_change_id'] ?? null ) && '/rv-a/' === $row( $v )['url_to'], 'Deshacer deja su propio change_id.' );
+check( is_array( $W::revert_redirection( array( 'change_id' => $vr['undo_change_id'] ) ) ) && '/rv-b/' === $row( $v )['url_to'], 'Y se puede deshacer el deshacer.' );
+$tick(); $f1 = $W::update_redirection( array( 'id' => $v, 'target' => '/rv-c/' ) );
+$tick(); $W::update_redirection( array( 'id' => $v, 'target' => '/rv-d/' ) );
+$ff = $W::revert_redirection( array( 'change_id' => $f1['change_id'], 'force' => 'true' ) );
+check( is_array( $ff ) && '/rv-b/' === $row( $v )['url_to'] && is_string( $ff['undo_change_id'] ?? null ), 'force «true» vuelve atrás y anota su propia entrada: ' . code_of( $ff ) );
+check( is_array( $W::revert_redirection( array( 'change_id' => $ff['undo_change_id'] ) ) ) && '/rv-d/' === $row( $v )['url_to'], 'Lo que force pisó se recupera.' );
+// Un borrado cuyo id se reutilizó vuelve con un id nuevo, sin tocar la otra regla.
+$hi = $W::create_redirection( array( 'source' => '/alto/', 'target' => '/alto-destino/' ) )['id'];
+$dh = $W::delete_redirection( array( 'id' => $hi ) );
+$db->auto = $hi - 1; $tick();
+$other = $W::create_redirection( array( 'source' => '/otro-alto/', 'target' => '/x-alto/' ) )['id'];
+check( $other === $hi, 'La prueba reutiliza el id.' );
+$rh = $W::revert_redirection( array( 'change_id' => $dh['change_id'] ) );
+check( is_array( $rh ) && $rh['id'] !== $hi && true === ( $rh['new_id'] ?? null ) && '/alto-destino/' === $row( $rh['id'] )['url_to'] && '/x-alto/' === $row( $hi )['url_to'], 'Borrado con id reutilizado: vuelve con id nuevo: ' . json_encode( is_array( $rh ) ? $rh : code_of( $rh ) ) );
+// El cambio de una regla cuyo id ahora es de otra nunca se aplica, ni con force.
+$u5  = $W::create_redirection( array( 'source' => '/u5/', 'target' => '/u5-a/' ) )['id'];
+$u5c = $W::update_redirection( array( 'id' => $u5, 'target' => '/u5-b/' ) );
+$W::delete_redirection( array( 'id' => $u5 ) );
+$db->auto = $u5 - 1; $tick();
+$reuse = $W::create_redirection( array( 'source' => '/reusado/', 'target' => '/reusado-a/' ) )['id'];
+check( $reuse === $u5 && 'digitalisimo_seo_redirect_conflict' === code_of( $W::revert_redirection( array( 'change_id' => $u5c['change_id'], 'force' => true ) ) ) && '/reusado-a/' === $row( $u5 )['url_to'], 'Un id reutilizado por otra regla no se pisa, ni con force.' );
+// Deshacer avisa si lo restaurado hace un bucle con lo de ahora.
+$la = $W::create_redirection( array( 'source' => '/la/', 'target' => '/lb/' ) )['id'];
+$lu = $W::update_redirection( array( 'id' => $la, 'target' => '/lc/' ) );
+$R::save( array( 'sources' => array( array( 'pattern' => 'lb', 'comparison' => 'exact' ) ), 'url_to' => '/la/', 'header_code' => 301 ) );
+$lr = $W::revert_redirection( array( 'change_id' => $lu['change_id'] ) );
+check( is_array( $lr ) && '/lb/' === $row( $la )['url_to'] && in_array( 'digitalisimo_seo_redirect_loop', array_column( (array) ( $lr['warnings'] ?? array() ), 'code' ), true ), 'Deshacer avisa del bucle: ' . json_encode( is_array( $lr ) ? $lr : code_of( $lr ) ) );
+
+// 9.7 Regex con «/» inicial: aviso; cambiar sólo la comparación no toca el patrón.
+$sl = $W::create_redirection( array( 'source' => '^/blog/(.*)$', 'comparison' => 'regex', 'target' => '/noticias/$1' ) );
+check( true === ( $sl['created'] ?? false ) && in_array( 'regex_slash', array_column( (array) ( $sl['warnings'] ?? array() ), 'code' ), true ), 'Una regex con «/» inicial avisa que nunca coincide.' );
+$pc = $W::create_redirection( array( 'source' => '/a%2520b/', 'target' => '/pc-destino/' ) )['id'];
+check( 'a%20b' === $pat( $pc )[0]['pattern'], 'La prueba guarda a%20b.' );
+$W::update_redirection( array( 'id' => $pc, 'comparison' => 'start' ) );
+check( 'a%20b' === $pat( $pc )[0]['pattern'] && 'start' === $pat( $pc )[0]['comparison'], 'Cambiar sólo la comparación no vuelve a decodificar el patrón: ' . json_encode( $pat( $pc ) ) );
+$ex = $W::create_redirection( array( 'source' => '/exr/', 'target' => '/exr-d/' ) )['id'];
+$W::update_redirection( array( 'id' => $ex, 'comparison' => 'regex' ) );
+check( 'exr' === $pat( $ex )[0]['pattern'] && 'regex' === $pat( $ex )[0]['comparison'], 'Pasar a regex no le pone «/» delante.' );
+
+// 9.8 if_exists con varias reglas para el origen: error con sus id; con una regla de varios orígenes: aviso.
+$d1 = $R::save( array( 'sources' => array( array( 'pattern' => 'dup', 'comparison' => 'exact' ) ), 'url_to' => '/dup-a/', 'header_code' => 301 ) );
+$d2 = $R::save( array( 'sources' => array( array( 'pattern' => 'dup', 'comparison' => 'exact' ) ), 'url_to' => '/dup-b/', 'header_code' => 301 ) );
+$de = $W::create_redirection( array( 'source' => '/dup/', 'target' => '/dup-c/', 'if_exists' => 'update' ) );
+check( 'digitalisimo_seo_redirect_ambiguous' === code_of( $de ) && array( $d1, $d2 ) == ( $de->get_error_data()['ids'] ?? null ) && '/dup-a/' === $row( $d1 )['url_to'] && '/dup-b/' === $row( $d2 )['url_to'], 'Varias reglas con el origen: error con sus id y nada cambia.' );
+$e2 = $W::create_redirection( array( 'source' => '/dup/', 'target' => '/dup-c/' ) );
+check( 'digitalisimo_seo_redirect_exists' === code_of( $e2 ) && array( $d1, $d2 ) == ( $e2->get_error_data()['ids'] ?? null ), 'El error por defecto lista todas.' );
+$R::save( array( 'sources' => array( array( 'pattern' => 'ms1', 'comparison' => 'exact' ), array( 'pattern' => 'ms2', 'comparison' => 'exact' ) ), 'url_to' => '/ms-a/', 'header_code' => 301 ) );
+$mu = $W::create_redirection( array( 'source' => '/ms1/', 'target' => '/ms-b/', 'if_exists' => 'update' ) );
+check( is_array( $mu ) && true === $mu['updated'] && in_array( 'many_sources', array_column( (array) ( $mu['warnings'] ?? array() ), 'code' ), true ), 'Una regla de varios orígenes: avisa que el cambio vale para todos.' );
 
 echo "Redirecciones por MCP: crear, cambiar, borrar, deshacer, páginas, permisos y bitácora.\n";

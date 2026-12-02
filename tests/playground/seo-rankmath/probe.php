@@ -481,6 +481,21 @@ if ( 'abilitieswrite' === $step ) {
 	digi_check( is_array( $r1 ) && $r1['created'] && is_array( $r2 ) && ! $r2['created'] && $r1['id'] === $r2['id'] && 'ability' === Digitalisimo_Integrations_Redirections::get( $r1['id'] )['origin'], 'Crea una redirección y no la duplica' );
 	digi_check( is_wp_error( $r3 ) && 'digitalisimo_seo_redirect_exists' === $r3->get_error_code() && '/entrada-rm/' === Digitalisimo_Integrations_Redirections::get( $r1['id'] )['url_to'], 'Con el origen ocupado responde error y no cambia la existente' );
 	digi_check( is_wp_error( $create->execute( array( 'source' => '/bucle/', 'target' => '/bucle/' ) ) ), 'Rechaza un bucle' );
+	// Ciclo completo por las abilities registradas (pedido del dueño del 2026-12-01): crear → cambiar → borrar → deshacer.
+	$c  = $create->execute( array( 'source' => '/ciclo-mcp/', 'target' => '/entrada-rm/' ) );
+	$cu = is_array( $c ) ? wp_get_ability( 'digitalisimo-seo/update-redirection' )->execute( array( 'id' => $c['id'], 'target' => '/otra-entrada/', 'code' => 302 ) ) : null;
+	$cr = Digitalisimo_Integrations_Redirections::raw( is_array( $c ) ? $c['id'] : 0 );
+	digi_check( is_array( $cu ) && is_string( $cu['change_id'] ) && '/otra-entrada/' === ( $cr['url_to'] ?? '' ) && 302 === (int) ( $cr['header_code'] ?? 0 ), 'update-redirection cambia destino y código: ' . wp_json_encode( is_wp_error( $cu ) ? $cu->get_error_message() : $cu ) );
+	$cd = wp_get_ability( 'digitalisimo-seo/delete-redirection' )->execute( array( 'id' => $c['id'] ) );
+	digi_check( is_array( $cd ) && null === Digitalisimo_Integrations_Redirections::raw( $c['id'] ) && 90 === ( $cd['backups']['days'] ?? 0 ), 'delete-redirection borra y guarda la copia: ' . wp_json_encode( is_wp_error( $cd ) ? $cd->get_error_message() : $cd ) );
+	$cv = wp_get_ability( 'digitalisimo-seo/revert-redirection' )->execute( array( 'change_id' => $cd['change_id'] ?? '' ) );
+	$back = Digitalisimo_Integrations_Redirections::raw( $c['id'] );
+	digi_check( is_array( $cv ) && $back && $cr['sources'] === $back['sources'] && '/otra-entrada/' === $back['url_to'] && $cr['created'] === $back['created'], 'revert-redirection la vuelve a poner igual, con su id: ' . wp_json_encode( is_wp_error( $cv ) ? $cv->get_error_message() : $cv ) );
+	$cv2 = wp_get_ability( 'digitalisimo-seo/revert-redirection' )->execute( array( 'change_id' => $cu['change_id'] ?? '' ) );
+	$back = Digitalisimo_Integrations_Redirections::raw( $c['id'] );
+	digi_check( is_array( $cv2 ) && '/entrada-rm/' === $back['url_to'] && 301 === (int) $back['header_code'], 'Y deshacer el cambio la deja como se creó: ' . wp_json_encode( is_wp_error( $cv2 ) ? $cv2->get_error_message() : $cv2 ) );
+	$page = wp_get_ability( 'digitalisimo-seo/get-redirections' )->execute( array( 'per_page' => 1, 'search' => 'ciclo-mcp' ) );
+	digi_check( is_array( $page ) && 1 === $page['total'] && 1 === $page['pages'] && '/ciclo-mcp' === $page['redirections'][0]['source'], 'get-redirections por páginas con total: ' . wp_json_encode( $page ) );
 	// Permisos: un autor sólo cambia lo suyo y no crea redirecciones; un suscriptor nada.
 	$author = wp_insert_user( array( 'user_login' => 'autor' . wp_rand(), 'user_pass' => wp_generate_password(), 'role' => 'author' ) );
 	$mine = wp_insert_post( array( 'post_title' => 'Del autor', 'post_status' => 'publish', 'post_author' => $author ) );
