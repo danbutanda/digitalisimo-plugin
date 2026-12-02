@@ -476,8 +476,10 @@ if ( 'abilitieswrite' === $step ) {
 	digi_check( is_wp_error( wp_get_ability( 'digitalisimo-seo/revert-post-seo' )->execute( array( 'post_id' => $post ) ) ), 'Sin historial no hay nada que deshacer' );
 	$create = wp_get_ability( 'digitalisimo-seo/create-redirection' );
 	$r1 = $create->execute( array( 'source' => '/desde-agente/', 'target' => '/entrada-rm/' ) );
-	$r2 = $create->execute( array( 'source' => 'https://otro.test/desde-agente/', 'target' => '/otra/' ) );
+	$r2 = $create->execute( array( 'source' => 'https://otro.test/desde-agente/', 'target' => '/otra/', 'if_exists' => 'return' ) );
+	$r3 = $create->execute( array( 'source' => '/desde-agente/', 'target' => '/otra/' ) );
 	digi_check( is_array( $r1 ) && $r1['created'] && is_array( $r2 ) && ! $r2['created'] && $r1['id'] === $r2['id'] && 'ability' === Digitalisimo_Integrations_Redirections::get( $r1['id'] )['origin'], 'Crea una redirección y no la duplica' );
+	digi_check( is_wp_error( $r3 ) && 'digitalisimo_seo_redirect_exists' === $r3->get_error_code() && '/entrada-rm/' === Digitalisimo_Integrations_Redirections::get( $r1['id'] )['url_to'], 'Con el origen ocupado responde error y no cambia la existente' );
 	digi_check( is_wp_error( $create->execute( array( 'source' => '/bucle/', 'target' => '/bucle/' ) ) ), 'Rechaza un bucle' );
 	// Permisos: un autor sólo cambia lo suyo y no crea redirecciones; un suscriptor nada.
 	$author = wp_insert_user( array( 'user_login' => 'autor' . wp_rand(), 'user_pass' => wp_generate_password(), 'role' => 'author' ) );
