@@ -50,3 +50,26 @@ add_filter( 'woocommerce_payment_gateways', static function ( $gateways ) {
 	$gateways[] = 'Digi_Test_Card';
 	return $gateways;
 } );
+// El pago de bloques (Store API) sólo acepta formas de pago con su integración de bloques: una mínima para cada una.
+if ( class_exists( '\Automattic\WooCommerce\Blocks\Payments\Integrations\AbstractPaymentMethodType' ) ) {
+	class Digi_Test_Blocks_Method extends \Automattic\WooCommerce\Blocks\Payments\Integrations\AbstractPaymentMethodType {
+		public function __construct( $name ) {
+			$this->name = $name;
+		}
+		public function initialize() {}
+		public function is_active() {
+			return true;
+		}
+		public function get_payment_method_script_handles() {
+			return array();
+		}
+		public function get_payment_method_data() {
+			return array( 'title' => $this->name );
+		}
+	}
+	add_action( 'woocommerce_blocks_payment_method_type_registration', static function ( $registry ) {
+		foreach ( array( 'digi_oxxo', 'digi_card' ) as $id ) {
+			$registry->register( new Digi_Test_Blocks_Method( $id ) );
+		}
+	} );
+}

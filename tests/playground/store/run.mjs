@@ -353,7 +353,7 @@ try {
   const ob1 = await blocksOrder('digi_oxxo', true);
   let fo1 = await probe('order_full', { id: ob1.id });
   const p1 = fo1.items?.find((i) => i.product === of.pilas);
-  check('on-hold' === fo1.status && p1 && 160 === p1.subtotal && of.cart === p1.offer && 'yes' === p1.bump && (fo1.bumps || []).map(String).includes(String(of.pilas)), 'Bloques + OXXO: la oferta va en el MISMO pedido ($160, marcada como del original) y el pedido queda en espera con su ficha', JSON.stringify(fo1).slice(0, 600));
+  check('on-hold' === fo1.status && p1 && 160 === p1.subtotal && of.cart === p1.offer && 'yes' === p1.bump && (fo1.bumps || []).map(String).includes(String(of.pilas)), 'Bloques + OXXO: la oferta va en el MISMO pedido ($160, marcada como del original) y el pedido queda en espera con su ficha', `${JSON.stringify(fo1).slice(0, 600)} · ${ob1.placed.status} ${ob1.placed.text.slice(0, 400)}`);
   check(fo1.ficha === `FICHA-${ob1.id}-${fo1.total.toFixed(2)}` && Math.abs(fo1.total - (1000 + 160 + fo1.shipping)) < 0.01, 'La ficha OXXO es por el total con la oferta incluida', `${fo1.ficha} ${fo1.total}`);
   const ob2 = await blocksOrder('digi_card', true);
   let fo2 = await probe('order_full', { id: ob2.id });
