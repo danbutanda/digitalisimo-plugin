@@ -1,6 +1,6 @@
 # DIGITALÍSIMO Elements 4.3.0.191
 
-- @NEXT_ELEMENTS@ (DIGITALÍSIMO Tienda, fase 2, en el MCP; docs/TIENDA.md §4.5): `modules/digitalisimo-store/` suma dos herramientas, cada una sólo con su módulo de Tienda encendido y despierto; ningún archivo de `elementor/` se toca.
+- 4.3.0.212 (DIGITALÍSIMO Tienda, fase 2, en el MCP; docs/TIENDA.md §4.5): `modules/digitalisimo-store/` suma dos herramientas, cada una sólo con su módulo de Tienda encendido y despierto; ningún archivo de `elementor/` se toca.
   1. **`digitalisimo-store/addons`** (`edit_products`): grupos de complementos (list, get, create, update que combina, delete a la papelera, restore), los complementos propios de un producto (assign, con exclude_global), undo, changes y simulate (precio por pieza y total del renglón sin tocar ningún carrito). Categorías por nombre o clave.
   2. **`digitalisimo-store/codes`** (`edit_shop_orders`; sus ajustes, `manage_woocommerce`): lookup (por código o pedido), checkin y checkout (una sola vez), complete, regenerate (exige `confirm`: el código impreso deja de servir) y settings.
   3. El ejecutor llama a la API de cada módulo de Tienda; la bitácora anota el grupo (`g…`), el producto (`p…`) o el pedido (`o…`), nunca el código de un pedido ni valores.
