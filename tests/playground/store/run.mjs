@@ -316,13 +316,13 @@ try {
     r = await probe('module_on', { module });
     check(r.enabled?.ok && 'on' === r.enabled.state, `Módulo ${module} encendido`, JSON.stringify(r));
   }
-  const of = await probe('offers_seed', { product: seed.product });
+  const of = await probe('offers_seed');
   check(of.pilas > 0 && /^of/.test(of.cart) && /^of/.test(of.after), 'Ofertas creadas por la API del MCP: pilas con 20 % en el carrito y garantía con 10 % tras la compra', JSON.stringify(of));
   const offerBox = (cartJson) => cartJson?.extensions?.['digitalisimo-store-offers']?.available || [];
   const blocksOrder = async (method, withOffer) => {
     const j = new Jar();
     await store('cart', j);
-    await store('cart/add-item', j, 'POST', { id: seed.product, quantity: 1 });
+    await store('cart/add-item', j, 'POST', { id: of.main, quantity: 1 });
     let cartNow = (await setCustomer(j, '64000', 'NL')).json;
     if (withOffer) {
       const ext = await store('cart/extensions', j, 'POST', { namespace: 'digitalisimo-store-offers', data: { offer: of.cart, accept: true } });
@@ -336,7 +336,7 @@ try {
   // Pago de bloques: la oferta aparece en el carrito (Store API), se acepta y entra con su precio del servidor.
   let oj = new Jar();
   await store('cart', oj);
-  await store('cart/add-item', oj, 'POST', { id: seed.product, quantity: 1 });
+  await store('cart/add-item', oj, 'POST', { id: of.main, quantity: 1 });
   let ocart = (await setCustomer(oj, '64000', 'NL')).json;
   const shown = offerBox(ocart).find((o) => o.id === of.cart);
   check(shown && 160 === shown.unit_price && !shown.in_cart, 'Store API: la oferta de pilas aparece en el carrito con su precio ($160)', JSON.stringify(ocart?.extensions));
@@ -347,7 +347,7 @@ try {
   await store('cart/update-item', oj, 'POST', { key: pilasLines[0]?.key, quantity: 5 });
   ocart = (await store('cart', oj)).json;
   check(1 === (ocart?.items || []).find((i) => i.id === of.pilas)?.quantity, 'Las piezas de la oferta no se cambian (siguen en 1)', JSON.stringify((ocart?.items || []).map((i) => [i.id, i.quantity])));
-  await store('cart/remove-item', oj, 'POST', { key: (ocart?.items || []).find((i) => i.id === seed.product)?.key });
+  await store('cart/remove-item', oj, 'POST', { key: (ocart?.items || []).find((i) => i.id === of.main)?.key });
   ocart = (await store('cart', oj)).json;
   check(Array.isArray(ocart?.items) && 0 === ocart.items.length, 'Al quitar el taladro, la oferta sale del carrito', JSON.stringify((ocart?.items || []).map((i) => i.name)));
   const ob1 = await blocksOrder('digi_oxxo', true);
@@ -360,7 +360,7 @@ try {
   check('processing' === fo2.status && 160 === fo2.items?.find((i) => i.product === of.pilas)?.subtotal, 'Bloques + tarjeta: la oferta en el mismo pedido, pagado', JSON.stringify(fo2).slice(0, 400));
   // Pago clásico: la casilla en el pago y su ?wc-ajax=.
   const cj = new Jar();
-  await request('GET', `/?add-to-cart=${seed.product}`, { jar: cj });
+  await request('GET', `/?add-to-cart=${of.main}`, { jar: cj });
   const cpath = new URL(seed.checkout_url).pathname + (new URL(seed.checkout_url).search || '');
   let cp = await request('GET', cpath, { jar: cj });
   const offerNonce = (cp.text.match(/data-digitalisimo-offers[^>]*data-nonce="([a-f0-9]+)"/) || [])[1];

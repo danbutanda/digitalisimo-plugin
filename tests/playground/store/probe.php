@@ -289,12 +289,13 @@ function digi_store_step( $step ) {
 				$p->save();
 				return $p->get_id();
 			};
+			// El taladro de la sección P pide un grabado obligatorio: las ofertas usan su propio producto principal.
+			$main     = $make( 'Taladro para ofertas', '1000' );
 			$pilas    = $make( 'Pilas de prueba', '200' );
 			$garantia = $make( 'Garantía de prueba', '500', true );
-			$main     = absint( $_GET['product'] ?? 0 );
 			$cart     = \Digitalisimo\Store\Offers\Api::run( 'create', array( 'offer' => array( 'name' => 'Pilas con el taladro', 'type' => 'cart', 'product_id' => $pilas, 'discount_type' => 'percent', 'discount_value' => 20, 'title' => 'Agrega pilas con 20 %', 'triggers' => array( 'products' => array( $main ) ) ) ) );
 			$after    = \Digitalisimo\Store\Offers\Api::run( 'create', array( 'offer' => array( 'name' => 'Garantía tras la compra', 'type' => 'after', 'product_id' => $garantia, 'discount_type' => 'percent', 'discount_value' => 10, 'title' => 'Extiende tu garantía', 'triggers' => array( 'products' => array( $main ) ) ) ) );
-			return array( 'pilas' => $pilas, 'garantia' => $garantia, 'cart' => is_wp_error( $cart ) ? $cart->get_error_message() : $cart['offer']['id'], 'after' => is_wp_error( $after ) ? $after->get_error_message() : $after['offer']['id'] );
+			return array( 'main' => $main, 'pilas' => $pilas, 'garantia' => $garantia, 'cart' => is_wp_error( $cart ) ? $cart->get_error_message() : $cart['offer']['id'], 'after' => is_wp_error( $after ) ? $after->get_error_message() : $after['offer']['id'] );
 		case 'order_full':
 			$order = wc_get_order( absint( $_GET['id'] ?? 0 ) );
 			if ( ! $order ) return array( 'missing' => true );
