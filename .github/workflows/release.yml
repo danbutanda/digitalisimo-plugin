@@ -245,6 +245,7 @@ jobs:
           php tests/migration-porto-wp.php
           php tests/same-site-guard.php
           php tests/tools-cache-salt.php
+          php tests/tools-cache-late.php
           php tests/tools-rest-cache.php
           php tests/tools-plugin-health.php
           php tests/admin-notices.php
@@ -509,6 +510,7 @@ jobs:
           php tests/backups-db-compat.php
           bash tests/backups-db-compat-live.sh
           php tests/tools-site-options.php
+          php tests/tools-hide-login-late.php
           php tests/tools-forms.php
           php tests/tools-media-svg.php
           php tests/tools-media-webp.php
