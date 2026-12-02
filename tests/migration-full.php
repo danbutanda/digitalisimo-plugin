@@ -11,7 +11,7 @@
  * petición que empieza con él activo, como en un sitio real.
  */
 if ( '' === (string) ( $argv[1] ?? '' ) ) {
-	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'yoast_premium', 'yoast_import_fails', 'yoast_after_gaps', 'yoast_inactive', 'yoast_premium_off', 'yoast_breadcrumbs', 'yoast_blind', 'seopress_pro_folder', 'yoast_head_noindex', 'yoast_redirect_broken', 'seopress_analytics', 'seo_residue', 'yoast_network_archived', 'yoast_robots_kept', 'yoast_clock', 'yoast_uninstall_file', 'seo_network_two', 'seo_network_doubt', 'yoast_head_still', 'yoast_reactivate_fails', 'yoast_retire_crash', 'yoast_no_head_before', 'yoast_cached', 'yoast_redirect_same', 'seopress_pro_two', 'seopress_uninstall_unguarded', 'seo_block_mid_retire', 'seo_block_flap', 'yoast_all_fatal', 'yoast_cat_fatal', 'seo_cursor_network', 'yoast_stale_after', 'yoast_reactivate_output', 'yoast_redirect_code', 'seo_fail_then_click', 'seo_fail_then_cli', 'seo_intent_plugin_gone', 'seo_intent_activate_fails', 'seo_no_intent_cron', 'seo_owner_toggles', 'seo_intent_stale_cache', 'seo_intent_expired', 'seo_toggle_network', 'yoast_redirect_before_stale', 'yoast_500_stale', 'seo_unverified_twice', 'seo_intent_error_kept', 'seo_intent_merge', 'seo_expired_kept', 'seo_residue_alone', 'yoast_redirect_stale_twice', 'yoast_redirect_before_down', 'yoast_network', 'seopress_pro', 'seopress_import_fails', 'seopress_gaps', 'seopress_uninstall_wipes', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_file_edit', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit', 'theme_porto_child_file_edit_nocaps', 'theme_porto_child_php_off', 'theme_porto_old_baseline', 'theme_porto_footer_lost', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
+	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'yoast_premium', 'yoast_import_fails', 'yoast_after_gaps', 'yoast_inactive', 'yoast_premium_off', 'yoast_breadcrumbs', 'yoast_blind', 'seopress_pro_folder', 'yoast_head_noindex', 'yoast_redirect_broken', 'seopress_analytics', 'seo_residue', 'yoast_network_archived', 'yoast_robots_kept', 'yoast_clock', 'yoast_uninstall_file', 'seo_network_two', 'seo_network_101', 'seo_network_101_local', 'seo_network_inactive_site', 'seo_network_inactive_empty', 'seo_network_inactive_rm', 'seo_network_doubt', 'yoast_head_still', 'yoast_reactivate_fails', 'yoast_retire_crash', 'yoast_no_head_before', 'yoast_cached', 'yoast_redirect_same', 'seopress_pro_two', 'seopress_uninstall_unguarded', 'seo_block_mid_retire', 'seo_block_flap', 'yoast_all_fatal', 'yoast_cat_fatal', 'seo_cursor_network', 'yoast_stale_after', 'yoast_reactivate_output', 'yoast_redirect_code', 'seo_fail_then_click', 'seo_fail_then_cli', 'seo_intent_plugin_gone', 'seo_intent_activate_fails', 'seo_no_intent_cron', 'seo_owner_toggles', 'seo_intent_stale_cache', 'seo_intent_expired', 'seo_toggle_network', 'yoast_redirect_before_stale', 'yoast_500_stale', 'seo_unverified_twice', 'seo_intent_error_kept', 'seo_intent_merge', 'seo_expired_kept', 'seo_residue_alone', 'yoast_redirect_stale_twice', 'yoast_redirect_before_down', 'yoast_network', 'seopress_pro', 'seopress_import_fails', 'seopress_gaps', 'seopress_uninstall_wipes', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_file_edit', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit', 'theme_porto_child_file_edit_nocaps', 'theme_porto_child_php_off', 'theme_porto_old_baseline', 'theme_porto_footer_lost', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
 	$failed    = 0;
 	foreach ( $scenarios as $scenario ) {
 		$out = array();
@@ -563,7 +563,8 @@ final class Digitalisimo_Integrations_SEO {
  * `<nombre>_after[sitio]` (lo que cambiaría al retirarlo).
  */
 trait Fake_Seo_Import {
-	public static function detect() { return array( 'any' => true ); }
+	/** Con `<nombre>_empty[sitio]`, ese sitio no tiene datos suyos. */
+	public static function detect() { return array( 'any' => empty( $GLOBALS['t'][ static::NAME . '_empty' ][ blog() ] ) ); }
 	/**
 	 * Como los de verdad: el trabajo lleva su propia hora (`clock_skew`: un reloj que va atrás respecto de Migrar) y se
 	 * encola en el cron del importador, que también vuelve a programar cada lote.
@@ -3000,6 +3001,71 @@ switch ( $scenario ) {
 		$last = Full::last( true );
 		check( $last && '' === $last['failed'], 'Termina: ' . ( $last['error'] ?? '' ) );
 		check( logged( 'yoast:start:1' ) && ! logged( 'yoast:start:2' ) && logged( 'seopress:start:2' ) && ! logged( 'seopress:start:1' ), 'Cada sitio importa sólo el suyo: ' . implode( ',', array_merge( logged( 'yoast:start' ), logged( 'seopress:start' ) ) ) );
+		break;
+
+	case 'seo_network_101':
+	case 'seo_network_101_local':
+		// Verificación de a7c7069f (x_101_sites): una red de más de VERIFY_SITES (100) sitios. Lo que ve Google sólo se
+		// compara en los primeros 100: Yoast (activado en toda la red, o sólo en el sitio 101) se desactiva, pero no se
+		// borra sin haber comparado todos los sitios donde estaba activo; queda instalado, con su nota.
+		make_network();
+		unset( $GLOBALS['t']['plugins']['seo-by-rank-math/rank-math.php'] );
+		foreach ( YOAST as $file => $name ) {
+			plugin( $file, $name );
+		}
+		$GLOBALS['t']['site_ids'] = range( 1, 101 );
+		foreach ( range( 1, 101 ) as $id ) {
+			$GLOBALS['t']['options'][ $id ]['active_plugins'] = array();
+			$GLOBALS['t']['options'][ $id ]['template']       = 'hello-elementor';
+			$GLOBALS['t']['options'][ $id ]['stylesheet']     = 'hello-elementor';
+			// Sin datos de Yoast donde no está activo (así sólo cuenta el tope de sitios).
+			$GLOBALS['t']['yoast_empty'][ $id ] = 'seo_network_101_local' === $scenario && 101 !== $id;
+		}
+		if ( 'seo_network_101' === $scenario ) {
+			foreach ( YOAST as $file => $name ) {
+				$GLOBALS['t']['site']['active_sitewide_plugins'][ $file ] = 1;
+			}
+		} else {
+			$GLOBALS['t']['options'][101]['active_plugins'] = array_keys( YOAST );
+		}
+		drive( 2000 );
+		$last = Full::last( true );
+		check( $last && '' === $last['failed'], 'Termina: ' . ( $last['error'] ?? '' ) );
+		check( installed_now( 'wordpress-seo/wp-seo.php' ) && installed_now( 'wordpress-seo-premium/wp-seo-premium.php' ), 'Yoast no se borra sin comparar los sitios 101 y siguientes: ' . json_encode( $last['deleted'] ?? null, JSON_UNESCAPED_UNICODE ) );
+		check( false !== strpos( (string) ( $last['kept']['yoast'] ?? '' ), '100' ) && false !== strpos( (string) ( $last['kept']['yoast'] ?? '' ), 'bórralo a mano' ), 'Con su nota: ' . ( $last['kept']['yoast'] ?? '' ) );
+		break;
+
+	case 'seo_network_inactive_site':
+	case 'seo_network_inactive_empty':
+		// Verificación de a7c7069f (regla por sitio): Yoast activo en el sitio 1 y desactivado en el 2. Con datos de Yoast en
+		// el 2, el plugin de la red no se borra (queda instalado, con su nota); sin datos ahí, sí.
+		make_network();
+		unset( $GLOBALS['t']['plugins']['seo-by-rank-math/rank-math.php'] );
+		foreach ( YOAST as $file => $name ) {
+			plugin( $file, $name );
+		}
+		$GLOBALS['t']['options'][1]['active_plugins'] = array_keys( YOAST );
+		$GLOBALS['t']['options'][2]['active_plugins'] = array();
+		$GLOBALS['t']['yoast_empty'][2]                = 'seo_network_inactive_empty' === $scenario;
+		drive( 160 );
+		$last = Full::last( true );
+		check( $last && '' === $last['failed'] && logged( 'deactivate:wordpress-seo/wp-seo.php' ), 'Termina y retira Yoast del sitio 1: ' . ( $last['error'] ?? '' ) );
+		if ( 'seo_network_inactive_site' === $scenario ) {
+			check( installed_now( 'wordpress-seo/wp-seo.php' ) && false !== strpos( (string) ( $last['kept']['yoast'] ?? '' ), 'bórralo a mano' ) && false !== strpos( (string) ( $last['kept']['yoast'] ?? '' ), 'desactivado' ), 'Con datos en un sitio donde estaba desactivado, no se borra: ' . ( $last['kept']['yoast'] ?? '' ) );
+		} else {
+			check( ! installed_now( 'wordpress-seo/wp-seo.php' ) && ! installed_now( 'wordpress-seo-premium/wp-seo-premium.php' ), 'Sin datos en el sitio donde estaba desactivado, se borra: ' . ( $last['kept']['yoast'] ?? '' ) );
+		}
+		break;
+
+	case 'seo_network_inactive_rm':
+		// Verificación de a7c7069f (regla por sitio), con Rank Math (su importación no marca nada como parcial): activo en el
+		// sitio 1 y desactivado, con datos, en el 2. El plugin de la red no se borra.
+		make_network();
+		$GLOBALS['t']['options'][2]['active_plugins'] = array();
+		drive( 160 );
+		$last = Full::last( true );
+		check( $last && '' === $last['failed'] && logged( 'deactivate:seo-by-rank-math/rank-math.php' ), 'Termina y retira Rank Math del sitio 1: ' . ( $last['error'] ?? '' ) );
+		check( installed_now( 'seo-by-rank-math/rank-math.php' ) && false !== strpos( (string) ( $last['kept']['rank-math'] ?? '' ), 'bórralo a mano' ), 'Con datos en un sitio donde estaba desactivado, no se borra: ' . ( $last['kept']['rank-math'] ?? '' ) );
 		break;
 
 	case 'seo_network_doubt':
