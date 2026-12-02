@@ -1,0 +1,8 @@
+/* Pago en una página de DIGITALÍSIMO Tienda: hereda la letra y los colores del tema. */
+.digitalisimo-onepage__product { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(0, 0, 0, .1); }
+.digitalisimo-onepage__image img { width: 64px; height: auto; display: block; }
+.digitalisimo-onepage__name { flex: 1 1 200px; }
+.digitalisimo-onepage__qty { width: 5em; }
+.digitalisimo-onepage--ficha .digitalisimo-onepage__image img { width: 220px; }
+.digitalisimo-onepage__checkout { margin-top: 24px; }
+.digitalisimo-onepage__product[aria-busy="true"] { opacity: .6; }
