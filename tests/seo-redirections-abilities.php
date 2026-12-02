@@ -153,6 +153,8 @@ check( is_array( $r ) && $id1 === $r['id'] && false === $r['created'] && '/nueva
 $tick();
 $u = $W::create_redirection( array( 'source' => '/VIEJA/', 'target' => '/otra/', 'if_exists' => 'update' ) );
 check( is_array( $u ) && $id1 === $u['id'] && false === $u['created'] && true === $u['updated'] && is_string( $u['change_id'] ) && '/otra/' === $row( $id1 )['url_to'] && 1 === count( $db->rows ), 'if_exists update: cambia la existente y devuelve change_id: ' . json_encode( $u ) );
+$u2 = $W::create_redirection( array( 'source' => '/vieja/', 'target' => '/otra/', 'if_exists' => 'update' ) );
+check( is_array( $u2 ) && false === $u2['updated'] && null === $u2['change_id'], 'if_exists update sin nada distinto: no cambia ni deja historial.' );
 
 // 3. Actualizar destino, código, estado y patrón; por id o por source.
 $tick();
@@ -220,6 +222,9 @@ check( 'digitalisimo_seo_redirect_domain' === code_of( $W::create_redirection( a
 check( 'digitalisimo_seo_redirect_domain' === code_of( $W::update_redirection( array( 'id' => $id1, 'target' => 'https://$1/x' ) ) ), 'También al cambiar el destino.' );
 check( true === ( $W::create_redirection( array( 'source' => '^sub/([a-z]+)/$', 'comparison' => 'regex', 'target' => 'https://$1.cliente.test/' ) )['created'] ?? false ), 'Una captura que sólo pone un subdominio del dominio fijo se admite.' );
 check( 'digitalisimo_seo_redirect_exists' === code_of( $W::update_redirection( array( 'id' => $b['id'], 'new_source' => '/a/' ) ) ) && 'b' === $pat( $b['id'] )[0]['pattern'], 'Un origen que ya tiene otra regla se rechaza.' );
+$risky = $R::save( array( 'sources' => array( array( 'pattern' => '^viejo/(.+)$', 'comparison' => 'regex' ) ), 'url_to' => 'https://$1/', 'header_code' => 301 ) );
+check( is_array( $W::update_redirection( array( 'id' => $risky, 'status' => 'inactive' ) ) ) && 'inactive' === $row( $risky )['status'], 'Una regla vieja con un destino que hoy se rechazaría se puede desactivar.' );
+check( 'digitalisimo_seo_redirect_domain' === code_of( $W::update_redirection( array( 'id' => $risky, 'status' => 'active' ) ) ) && 'inactive' === $row( $risky )['status'], 'Pero no volver a activar sin corregir el destino.' );
 check( 'digitalisimo_seo_redirect_target' === code_of( $W::create_redirection( array( 'source' => '/gone/', 'code' => 410, 'target' => '/x/' ) ) ), 'Crear 410 con destino se rechaza.' );
 check( true === ( $W::create_redirection( array( 'source' => '/gone/', 'code' => 410 ) )['created'] ?? false ), 'Crear 410 sin destino se admite.' );
 check( 'digitalisimo_seo_redirect_chain' === code_of( $W::create_redirection( array( 'source' => '/hacia-gone/', 'target' => '/gone/' ) ) ), 'Un destino que responde 410 se rechaza.' );
