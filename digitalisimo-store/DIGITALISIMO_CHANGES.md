@@ -65,4 +65,11 @@ orígenes y sus avisos están en `NOTICES.md`; el diseño, en `docs/TIENDA.md` d
 - Hallazgos del ensayo con WooCommerce real: con un grupo de complementos opcionales para toda la tienda no se podía crear
   ninguna oferta (ahora sólo se rechazan productos con complementos obligatorios), y el informe contaba dos veces los
   pedidos hijos de las ofertas tras la compra.
-
+- Revisión crítica (2026-12-02): el pedido hijo de la oferta tras la compra ya no usa `parent` (con las tablas propias de
+  pedidos, borrar el padre borraba el hijo pagado); la oferta en el carrito va sin complementos; quién ve la oferta tras
+  la compra sigue las reglas de la página de gracias de la tienda, con ventana de un día y sólo para pedidos posteriores a
+  la oferta; sólo productos simples o variaciones (nada de suscripciones); el cambio en un clic desactiva todos los
+  archivos del original y su botón pide confirmar; los usos de campaña de pendientes viejos se sueltan a las 48 horas,
+  la papelera sin HPOS los devuelve y un pago tardío que pasa el límite queda anotado; la página de pago en una página
+  no se guarda en caché; un hijo a medias se limpia, el padre reembolsado cancela el hijo pendiente y el precio usa
+  `get_price()` con sus filtros.

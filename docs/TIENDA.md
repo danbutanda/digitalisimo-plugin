@@ -108,15 +108,22 @@ ofrecen el cambio en un clic. Nada dice el nombre de un tercero al cliente.
   monto fijo al carrito se reparte como siempre, sin dar más de su monto). El renglón lleva `_digitalisimo_offer` y la
   marca del original `_wpfunnels_order_bump`, y el pedido `_wpfunnels_order_bump_products`. *Tras la compra*: en la página
   de gracias (sola, con `[digitalisimo_oferta_tras_compra]` o con el widget «Oferta tras la compra»), sólo para el dueño
-  del pedido (con sesión o con la clave del pedido), «Agregar con su propio pago» crea un **pedido hijo** (`parent`,
-  `_digitalisimo_offer_parent`, `_digitalisimo_offer_id`, la clave `_digitalisimo_offer_key` padre:oferta y las metas del
-  original `_wpfunnels_offer_*`; el padre recibe `_wpfunnels_offer_child_orders` y una nota) y lleva a pagarlo con la forma
+  del pedido (con las reglas de la página de gracias de la tienda: un cliente con cuenta, sólo con su sesión; un
+  invitado, con la clave del pedido y el correo de su sesión o en los primeros 10 minutos), dentro de su ventana (un día
+  de fábrica) y sólo en pedidos hechos después de crear la oferta, «Agregar con su propio pago» crea un **pedido hijo**
+  (**sin** `parent`: con las tablas propias de pedidos, borrar el padre borraría el hijo pagado y los informes lo
+  contarían como reembolso; la relación vive en `_digitalisimo_offer_parent`, `_digitalisimo_offer_id`, la clave
+  `_digitalisimo_offer_key` padre:oferta y las metas del original `_wpfunnels_offer_*`; el padre recibe
+  `_wpfunnels_offer_child_orders` y una nota) y lleva a pagarlo con la forma
   de pago que el cliente quiera (la del padre preseleccionada; con OXXO o SPEI, su propia ficha). El pedido padre **nunca**
   cambia de monto ni de renglones (una ficha OXXO ya emitida sigue valiendo) y nada se cobra solo. Un solo hijo por
   aceptación aunque haya doble clic o dos pestañas (candado por pedido y oferta, y la clave buscada en la base dentro del
   candado; la segunda petición espera y lleva al mismo hijo). Nunca cuesta $0 (se completaría sin pagar). «No, gracias»
-  la quita. Si el padre se cancela o falla, el hijo pendiente de pago se cancela (uno con su ficha emitida recibe una nota
-  para revisarlo). Informe por oferta: aceptadas, pagadas (en proceso o completadas), pendientes, ingreso y «no, gracias».
+  la quita. Si el padre se cancela, falla o se reembolsa, el hijo pendiente de pago se cancela (uno con su ficha emitida
+  recibe una nota para revisarlo); un hijo que una petición cortada dejó a medias ($0, sin renglón) se borra y se crea
+  completo. El renglón de la oferta va **sin complementos** (lo que el navegador mande no se cobra ni se regala). Sólo
+  se ofrecen productos simples o variaciones de un producto variable (nada de suscripciones); el carrito recurrente de
+  Suscripciones no se toca. El precio parte de `get_price()` con sus filtros, como el del carrito. Informe por oferta: aceptadas, pagadas (en proceso o completadas), pendientes, ingreso y «no, gracias».
   El cambio en un clic desde el plugin de embudos trae sus ofertas en el carrito (`order-bump-settings` de sus pasos)
   **apagadas** y, como desactivarlo apaga también sus embudos, el dueño debe aceptarlo antes.
 - **Pago en una página** (`modules/onepage/`): `[digitalisimo_pago_una_pagina]`, el widget «Pago en una página» de
@@ -125,14 +132,17 @@ ofrecen el cambio en un clic. Nada dice el nombre de un tercero al cliente.
   «lista»), y la meta `_wcopc` de páginas y productos. Arriba los productos con sus piezas; abajo el formulario de pago de
   la tienda (una vez por página), así que sirve con todas sus formas de pago. La página cuenta como de pago por sus datos
   (shortcode, `_wcopc` o el widget), no por la pila de llamadas; el carrito sólo acepta los productos de la página (lista
-  firmada), hasta 999 piezas, y nunca más de una de un producto que se vende de uno en uno.
+  firmada), hasta 999 piezas, y nunca más de una de un producto que se vende de uno en uno. La página no se guarda en
+  la caché de páginas.
 - **Campañas de cupones** (`modules/campaigns/`): la taxonomía `coupon_campaign` sobre los cupones (Marketing → Campañas de
   cupones y la caja de cada cupón) y, como el original al pagarse un pedido, `_coupons_processed`, la campaña en el pedido
   y los totales del cupón. Lo nuevo: fechas de inicio y fin (días incluidos, en la zona horaria del sitio) y un límite de
   pedidos para todos sus cupones juntos, en metas propias del término. La cuenta es a prueba de carreras: cada pedido toma
   su uso con un UPDATE condicionado al crearse (pago clásico y de bloques), antes de pagar; el que llega tarde al último
-  recibe «ya se agotó» y su pedido no se crea. Reintentar no cuenta dos veces; cancelar, fallar, ir a la papelera o
-  borrarse lo devuelve. Como los usos de cupones de la tienda, un pedido pendiente o en espera (OXXO) cuenta mientras no
+  recibe «ya se agotó» y no puede pagar (en el pago clásico su pedido no se crea; en el de bloques su borrador queda sin
+  pagar). Reintentar no cuenta dos veces; cancelar, fallar, ir a la papelera o borrarse lo devuelve (también sin las
+  tablas propias de pedidos). Un pendiente o en espera con más de 48 horas sin pagarse (configurable, o su vencimiento de
+  pago si lo trae) suelta su uso; si después se paga, lo vuelve a tomar aunque pase el límite y queda anotado. Como los usos de cupones de la tienda, un pedido pendiente o en espera (OXXO) cuenta mientras no
   se cancele. Informe por campaña (cupones, usos, pedidos pagados y pendientes, ingreso con cada pedido una vez y
   descuento, más las ofertas de la campaña) y el alias `[coupon_info]`.
 - **MCP** (Elements): `digitalisimo-store/offers` (list, get, create, update, delete, restore, stats, simulate) y
@@ -731,7 +741,7 @@ Cada arreglo lleva una prueba que falla con el código anterior. Las corridas pe
 | D17 | **Envío de la oferta tras la compra** | Hoy el pedido hijo **no cobra envío**: se manda junto con el pedido principal. Si el principal ya salió, ese envío lo absorbe la tienda. Recomiendo dejarlo así para productos ligeros o digitales y, si el dueño lo prefiere, agregar después la opción «cobrar envío» por oferta (el hijo cotizaría su envío como un pedido nuevo). |
 | D18 | **Cupones sobre ofertas** | Una oferta **con descuento** no acumula cupones de producto ni de porcentaje (no se da doble descuento); un cupón de monto fijo al carrito se reparte como siempre. Una oferta sin descuento sí acepta cupones. Se puede abrir por oferta si el dueño lo pide. |
 | D19 | **Ofertas y el plugin de embudos** | Con «Ofertas» encendido, el plugin de embudos original no se deja activar (haría lo mismo dos veces), y el cambio en un clic lo desactiva y apaga sus embudos hasta que llegue el módulo Embudos (paso 7 del orden del dueño, D5). Si el sitio vive de esos embudos, conviene esperar a Embudos para cambiar. |
-| D20 | **Usos de campaña con OXXO pendiente** | Un pedido en espera (OXXO, SPEI o transferencia sin pagar) ocupa su uso de la campaña hasta que se cancele, como los usos de cupones de la tienda; con un límite chico, fichas vencidas pueden apartar usos un rato. Si se prefiere contar sólo los pagados, se cambia, pero entonces el límite podría pasarse si varias fichas se pagan al final. |
+| D20 | **Usos de campaña con OXXO pendiente** | Un pedido en espera (OXXO, SPEI o transferencia sin pagar) ocupa su uso de la campaña, como los usos de cupones de la tienda, pero **sólo 48 horas** (opción `digitalisimo_store_campaigns_hold_hours`, o el vencimiento de pago del pedido en `_digitalisimo_payment_expires` si la pasarela lo deja; filtro `digitalisimo_store_campaign_hold_expires`): después suelta su uso, con nota. Si esa ficha se paga después, el pedido entra igual (ya pagó) aunque la campaña pase su límite, y queda anotado en el pedido (elegido sobre rechazarlo, porque el dinero ya entró). Si el dueño prefiere otro plazo o contar sólo los pagados, se cambia la opción. |
 
 ## 7. Plan por fases
 
