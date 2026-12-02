@@ -53,9 +53,29 @@ if ( $child ) {
 	}
 	function apply_filters( $hook, $value, ...$args ) {
 		if ( 'digitalisimo_cache_salt_valid' === $hook && '0' === getenv( 'LT_VALID' ) ) return false;
+		if ( 'digitalisimo_cache_salt_budget' === $hook && '1' === getenv( 'LT_CAS' ) && ! isset( $GLOBALS['lt']['cas'] ) ) {
+			// Otra carga del escritorio termina a la vez y deja «moved» en el registro.
+			$GLOBALS['lt']['cas'] = true;
+			$db = (array) json_decode( (string) @file_get_contents( $GLOBALS['base'] . '/db.json' ), true );
+			$db['options']['digitalisimo_tools_cache_late'] = serialize( array( 'state' => 'moved', 'names' => array( 'WP_REDIS_PREFIX' ), 'at' => time() ) );
+			file_put_contents( $GLOBALS['base'] . '/db.json', json_encode( $db ) );
+		}
 		if ( 'digitalisimo_cache_salt_budget' === $hook && '' !== (string) getenv( 'LT_BUDGET' ) ) return (float) getenv( 'LT_BUDGET' );
 		if ( 'digitalisimo_cache_salt_backup_dir' === $hook ) return $GLOBALS['base'] . '/privado';
 		return $value;
+	}
+	// Petición de prueba al propio sitio (LT_LOOP: «fail» siempre falla; «fail-after», sólo con el bloque ya escrito).
+	final class LT_Error { public function get_error_message() { return 'sin conexión'; } }
+	function is_wp_error( $v ) { return $v instanceof LT_Error; }
+	function home_url( $path = '' ) { return 'https://lat.test/' . ltrim( $path, '/' ); }
+	function admin_url( $path = '' ) { return 'https://lat.test/wp-admin/' . ltrim( $path, '/' ); }
+	function wp_remote_retrieve_response_code( $r ) { return is_array( $r ) ? (int) $r['response']['code'] : 0; }
+	function wp_remote_get( $url, $args = array() ) {
+		$moved = false !== strpos( (string) @file_get_contents( ABSPATH . 'wp-config.php' ), 'DIGITALÍSIMO: constantes de la caché' );
+		$GLOBALS['lt']['loop'][] = ( $moved ? 'después' : 'antes' ) . ' ' . $url;
+		if ( 'fail' === getenv( 'LT_LOOP' ) ) return new LT_Error();
+		if ( 'fail-after' === getenv( 'LT_LOOP' ) && $moved ) return array( 'response' => array( 'code' => 500 ), 'body' => 'Fatal' );
+		return array( 'response' => array( 'code' => 200 ), 'body' => 'ok' );
 	}
 	function maybe_unserialize( $raw ) { $v = @unserialize( (string) $raw ); return false === $v && 'b:0;' !== $raw ? $raw : $v; }
 	function get_option( $name, $default = false ) { return $default; }
@@ -153,6 +173,7 @@ if ( $child ) {
 	$hooks = array();
 	foreach ( array( 'init', 'admin_init' ) as $hook ) foreach ( $GLOBALS['lt']['filters'][ $hook ] ?? array() as $one ) if ( is_array( $one[1] ) ) $hooks[ $hook . ':' . $one[1][1] ] = $one[0];
 	$out['hooks']  = $hooks;
+	$out['loop']   = $GLOBALS['lt']['loop'] ?? array();
 	$out['log']    = $GLOBALS['lt']['log'];
 	$out['stored'] = $GLOBALS['lt']['stored'];
 	$out['late']   = method_exists( 'Digitalisimo_Cache_Salt', 'late_last' ) ? Digitalisimo_Cache_Salt::late_last() : array();
@@ -218,7 +239,9 @@ $head  = "<?php\n/** Ajustes de la base. */\ndefine( 'DB_NAME', 'lat_db' );\ndef
 $lat   = $head . "\n/* Redis Object Cache (lo agregó el panel) */\ndefine( 'WP_REDIS_PREFIX', 'lat:' );\ndefine( 'WP_REDIS_IGBINARY', true ); // serializador\ndefine( 'WP_REDIS_CLIENT', 'phpredis' );\ndefine( 'WP_REDIS_CONFIG', array(\n\t'timeout'  => 1,\n\t'database' => 0,\n) );\n";
 $mark  = '/* DIGITALÍSIMO: constantes de la caché de objetos, antes de que arranque WordPress */';
 $req   = "require_once ABSPATH . 'wp-settings.php';";
-$early4 = array( 'WP_REDIS_PREFIX' => 'lat:', 'WP_REDIS_IGBINARY' => true, 'WP_REDIS_CLIENT' => 'phpredis', 'WP_REDIS_CONFIG' => array( 'timeout' => 1, 'database' => 0 ) );
+// Sólo se mueven las del espacio de claves y el formato; las de la conexión (CLIENT, CONFIG…) se quedan con aviso.
+$moved2 = array( 'WP_REDIS_PREFIX' => 'lat:', 'WP_REDIS_IGBINARY' => true );
+$early4 = array( 'LT_EARLY' => $moved2, 'LT_LATE' => array( 'WP_REDIS_CLIENT' => 'phpredis', 'WP_REDIS_CONFIG' => array( 'timeout' => 1, 'database' => 0 ) ) );
 
 // 0 · Copia idéntica en Migración (la usa sin Tools).
 $copies = array();
@@ -230,27 +253,32 @@ $reset( $lat );
 lt_check( array() === $boot(), '1: el wp-config.php del .lat arranca WordPress sin las constantes de Redis: ' . json_encode( $boot() ) );
 // split(): en wp_loaded (aún sin ellas) se sabe que la petición va en dos espacios; después ya no.
 $s = $request( array( 'LT_ACTION' => 'split', 'LT_LATE' => $late4 ) );
-lt_check( array( 'WP_REDIS_PREFIX', 'WP_REDIS_IGBINARY', 'WP_REDIS_CLIENT', 'WP_REDIS_CONFIG' ) === ( $s['split_before'] ?? null ) && array() === ( $s['split_after'] ?? null ), '1: split() dice qué constantes faltan todavía en esta petición: ' . json_encode( $s ) );
+lt_check( array( 'WP_REDIS_PREFIX', 'WP_REDIS_IGBINARY' ) === ( $s['split_before'] ?? null ) && array() === ( $s['split_after'] ?? null ), '1: split() dice qué constantes del espacio de claves faltan todavía en esta petición: ' . json_encode( $s ) );
 
-// 2 · Primera carga del escritorio: las mueve antes de «That's all», con copia, y vacía lo de este sitio en los dos espacios.
+// 2 · Primera carga del escritorio: mueve las del espacio de claves y el formato antes de «That's all», con copia, e
+// invalida lo de este sitio en los dos espacios; las de la conexión se quedan donde están, con aviso.
 $r   = $request( array( 'LT_LATE' => $late4 ) );
 $now = (string) file_get_contents( $config );
-lt_check( 'moved' === ( $r['late']['state'] ?? '' ) && array( 'WP_REDIS_PREFIX', 'WP_REDIS_IGBINARY', 'WP_REDIS_CLIENT', 'WP_REDIS_CONFIG' ) === ( $r['late']['names'] ?? null ), '2: mueve las cuatro constantes: ' . json_encode( $r['late'] ) );
-lt_check( $late4 === $boot(), '2: con el wp-config.php nuevo, WordPress arranca ya con las cuatro: ' . json_encode( $boot() ) );
+lt_check( 'moved' === ( $r['late']['state'] ?? '' ) && array( 'WP_REDIS_PREFIX', 'WP_REDIS_IGBINARY' ) === ( $r['late']['names'] ?? null ) && array( 'WP_REDIS_CLIENT', 'WP_REDIS_CONFIG' ) === ( $r['late']['warn'] ?? null ), '2: mueve el prefijo y el serializador; la conexión, sólo aviso: ' . json_encode( $r['late'] ) );
+lt_check( $moved2 === $boot(), '2: con el wp-config.php nuevo, WordPress arranca ya con el prefijo y el serializador: ' . json_encode( $boot() ) );
+lt_check( array( 'antes https://lat.test/', 'después https://lat.test/' ) === array_map( function ( $u ) { return preg_replace( '/\?.*$/', '', $u ); }, $r['loop'] ), '2: una petición de prueba al propio sitio antes y otra después de escribir: ' . json_encode( $r['loop'] ) );
 lt_check( $lint( $now ) && 1 === substr_count( $now, $mark ) && strpos( $now, $mark ) < strpos( $now, "/* That's all, stop editing!" ) && strpos( $now, "/* That's all" ) < strpos( $now, $req ), '2: el bloque va antes de «That\'s all» y el PHP es válido: ' . $now );
-lt_check( false !== strpos( $now, "define( 'WP_REDIS_IGBINARY', true ); // serializador\n" ) && false !== strpos( $now, "define( 'WP_REDIS_CONFIG', array(\n\t'timeout'  => 1,\n\t'database' => 0,\n) );" ), '2: las líneas se mueven tal cual (con su comentario y en varias líneas).' );
-lt_check( false === strpos( substr( $now, strpos( $now, $req ) ), "define(" ) && false !== strpos( substr( $now, strpos( $now, $req ) ), '/* Redis Object Cache' ), '2: después del require no queda ninguna definición (el comentario se queda): ' . substr( $now, strpos( $now, $req ) ) );
+$tail = substr( $now, strpos( $now, $req ) );
+lt_check( false !== strpos( substr( $now, 0, strpos( $now, $req ) ), "define( 'WP_REDIS_IGBINARY', true ); // serializador\n" ) && false !== strpos( $tail, "define( 'WP_REDIS_CONFIG', array(\n\t'timeout'  => 1,\n\t'database' => 0,\n) );" ) && false !== strpos( $tail, "define( 'WP_REDIS_CLIENT', 'phpredis' );" ), '2: las líneas se mueven tal cual (con su comentario); las de la conexión se quedan: ' . $now );
+lt_check( false === strpos( $tail, "'WP_REDIS_PREFIX'" ) && false === strpos( $tail, "'WP_REDIS_IGBINARY'" ) && false !== strpos( $tail, '/* Redis Object Cache' ), '2: después del require no quedan el prefijo ni el serializador (el comentario se queda): ' . $tail );
 $copies = glob( $base . '/privado/wp-config-antes-de-mover-la-cache-*.php' );
 lt_check( 1 === count( $copies ) && $lat === file_get_contents( $copies[0] ) && 0600 === ( fileperms( $copies[0] ) & 0777 ) && 0640 === ( fileperms( $config ) & 0777 ), '2: copia previa idéntica (0600) y los permisos de wp-config.php se conservan: ' . json_encode( $copies ) );
 $c = $cache();
 lt_check( ! isset( $c['user_meta:1'] ) && ! isset( $c['users:1'] ) && ! isset( $c['options:alloptions'] ), '2: lo de este sitio sin prefijo (las sesiones viejas) queda invalidado: ' . json_encode( array_keys( $c ) ) );
 lt_check( ! isset( $c['lat:user_meta:1'] ) && ! isset( $c['lat:users:1'] ) && ! isset( $c['lat:options:alloptions'] ), '2: lo de este sitio con prefijo queda invalidado: ' . json_encode( array_keys( $c ) ) );
 lt_check( isset( $c['vecino:options:alloptions'] ) && ! in_array( 'GLOBAL_FLUSH', $r['log'], true ), '2: nunca un vaciado global; lo de otro sitio (otro prefijo) sigue: ' . json_encode( $r['log'] ) );
-lt_check( 'moved' === ( $r['status']['state'] ?? '' ) && false !== strpos( (string) ( $r['status']['message'] ?? '' ), 'WP_REDIS_PREFIX' ) && false !== stripos( (string) ( $r['status']['message'] ?? '' ), 'no hace falta hacer nada' ), '2: el aviso dice que ya se movieron: ' . json_encode( $r['status'] ) );
+$msg = (string) ( $r['status']['message'] ?? '' );
+lt_check( 'moved' === ( $r['status']['state'] ?? '' ) && false !== strpos( $msg, 'WP_REDIS_PREFIX' ) && false !== strpos( $msg, 'WP_REDIS_CLIENT' ) && false !== strpos( $msg, 'conexión' ), '2: el aviso dice qué se movió y qué de la conexión se quedó: ' . json_encode( $r['status'] ) );
+lt_check( false === strpos( $msg, 'Vació lo de este sitio en los dos espacios' ) && false !== strpos( $msg, 'claves conocidas' ), '2: el aviso no promete que el espacio sin prefijo quedó vacío: ' . $msg );
 // 3 · Siguiente carga, ya con el bloque en vigor desde el arranque: invalida una vez más y queda «done»; luego, nada.
-$r = $request( array( 'LT_EARLY' => $early4 ) );
+$r = $request( $early4 );
 lt_check( 'done' === ( $r['late']['state'] ?? '' ) && preg_grep( '/^lat:\|user_meta:1$/', $r['log'] ) && $now === file_get_contents( $config ), '3: con el bloque en vigor, invalida otra vez lo de este sitio y no toca el archivo: ' . json_encode( $r ) );
-$r = $request( array( 'LT_EARLY' => $early4 ) );
+$r = $request( $early4 );
 lt_check( ! $r['log'] && 0 === $r['stored'] && $now === file_get_contents( $config ), '3: después, nada (ni invalidar ni escribir el registro): ' . json_encode( $r ) );
 
 // 4 · Con borrado por grupo: el espacio con prefijo propio se vacía por grupo; el que no tiene prefijo, sólo clave por clave.
@@ -262,7 +290,7 @@ lt_check( isset( $cache()['vecino:options:alloptions'] ), '4: lo de otro sitio s
 // 5 · El cron termina lo que quedó: con el bloque en vigor, «done».
 $reset( $lat );
 $request( array( 'LT_LATE' => $late4 ) );
-$r = $request( array( 'LT_EARLY' => $early4, 'LT_CRON' => '1', 'LT_ADMIN' => '0' ) );
+$r = $request( $early4 + array( 'LT_CRON' => '1', 'LT_ADMIN' => '0' ) );
 lt_check( 'done' === ( $r['late']['state'] ?? '' ), '5: el cron deja «done» con el bloque en vigor: ' . json_encode( $r['late'] ) );
 // …pero el cron nunca mueve nada.
 $reset( $lat );
@@ -277,10 +305,10 @@ $now = (string) file_get_contents( $config );
 lt_check( 'moved' === ( $r['late']['state'] ?? '' ) && $lint( $now ) && strpos( $now, $mark ) < strpos( $now, "require_once( ABSPATH" ) && false === strpos( str_replace( "\r\n", '', $now ), "\n" ) && array( 'WP_REDIS_PREFIX' => 'lat:' ) === $boot(), '6: sin «That\'s all», con CRLF, con la forma defined() || define() y con ?>: ' . json_encode( array( $r['late'], $now ) ) );
 
 // 7 · Un valor que usa ABSPATH (definida después de «That's all»): va justo antes del require.
-$reset( $head . "define( 'WP_REDIS_PATH', ABSPATH . 'redis.sock' );\n" );
-$r   = $request( array( 'LT_LATE' => array( 'WP_REDIS_PATH' => '/x' ) ) );
+$reset( $head . "define( 'WP_CACHE_KEY_SALT', md5( ABSPATH ) . ':' );\n" );
+$r   = $request( array( 'LT_LATE' => array( 'WP_CACHE_KEY_SALT' => 'x:' ) ) );
 $now = (string) file_get_contents( $config );
-lt_check( 'moved' === ( $r['late']['state'] ?? '' ) && strpos( $now, "define( 'ABSPATH'" ) < strpos( $now, $mark ) && strpos( $now, $mark ) < strpos( $now, $req ) && array( 'WP_REDIS_PATH' => $base . '/wp/redis.sock' ) === $boot(), '7: un valor con ABSPATH va después de su definición: ' . json_encode( array( $r['late'], $boot(), $now ) ) );
+lt_check( 'moved' === ( $r['late']['state'] ?? '' ) && strpos( $now, "define( 'ABSPATH'" ) < strpos( $now, $mark ) && strpos( $now, $mark ) < strpos( $now, $req ) && array( 'WP_CACHE_KEY_SALT' => md5( $base . '/wp/' ) . ':' ) === $boot(), '7: un valor con ABSPATH va después de su definición: ' . json_encode( array( $r['late'], $boot(), $now ) ) );
 
 // 7b · Un valor que usa una constante definida dentro de una condición: arriba de «That's all» podría faltar, así que va
 // justo antes del require (donde ve lo mismo que en su sitio original); con `defined() || define()`, arriba.
@@ -309,7 +337,7 @@ $stuck  = array(
 	'variable'      => array( "\$p = 'lat:';\ndefine( 'WP_REDIS_PREFIX', \$p );\n", $prefix ),
 	'misma línea'   => array( "define( 'WP_REDIS_PREFIX', 'lat:' ); define( 'WP_DEBUG_LOG', true );\n", $prefix ),
 	'const'         => array( "const WP_REDIS_PREFIX = 'lat:';\n", $prefix ),
-	'constante de WordPress' => array( "define( 'WP_REDIS_PATH', WP_CONTENT_DIR . '/redis.sock' );\n", array( 'WP_REDIS_PATH' => '/x' ) ),
+	'constante de WordPress' => array( "define( 'WP_CACHE_KEY_SALT', WP_CONTENT_DIR . ':' );\n", array( 'WP_CACHE_KEY_SALT' => 'x:' ) ),
 );
 // Una constante de clase sólo se mueve si es de Redis, RedisCluster o Memcached y la extensión está cargada.
 $stuck['clase desconocida'] = array( "define( 'WP_REDIS_SERIALIZER', Otra::SERIALIZER );\n", array( 'WP_REDIS_SERIALIZER' => 2 ) );
@@ -321,7 +349,7 @@ foreach ( $stuck as $label => list( $tail, $consts ) ) {
 	lt_check( 'stuck' === ( $r['status']['state'] ?? '' ) && false !== strpos( (string) ( $r['status']['message'] ?? '' ), 'Qué hacer' ) && false !== strpos( (string) ( $r['status']['message'] ?? '' ), "That's all, stop editing" ) && 'recommended' === ( $r['health']['status'] ?? '' ), "9 ({$label}): el aviso y «Salud del sitio» dicen qué hacer: " . json_encode( array( $r['status'], $r['health'] ) ) );
 }
 // La misma situación en la carga siguiente no vuelve a escribir el registro.
-$r = $request( array( 'LT_LATE' => array( 'WP_REDIS_PATH' => '/x' ) ) );
+$r = $request( array( 'LT_LATE' => array( 'WP_REDIS_SERIALIZER' => 2 ) ) ); // El último caso de la lista.
 lt_check( 0 === $r['stored'] && ! $r['log'], '9: la siguiente carga no repite el registro: ' . json_encode( $r ) );
 
 // 10 · Definidas en un archivo incluido después de wp-settings.php: se ven al ejecutar y se avisa (no se puede mover).
@@ -361,7 +389,7 @@ $reset( $lat );
 $r = $request( array( 'LT_LATE' => $late4, 'LT_BUDGET' => '0' ) );
 lt_check( 'waiting' === ( $r['late']['state'] ?? '' ) && $lat === file_get_contents( $config ), '14: sin terminar de invalidar, no se mueve: ' . json_encode( $r['late'] ) );
 $r = $request( array( 'LT_LATE' => $late4 ) );
-lt_check( 'moved' === ( $r['late']['state'] ?? '' ) && $late4 === $boot(), '14: la carga siguiente termina y mueve: ' . json_encode( $r['late'] ) );
+lt_check( 'moved' === ( $r['late']['state'] ?? '' ) && $moved2 === $boot(), '14: la carga siguiente termina y mueve: ' . json_encode( $r['late'] ) );
 
 // 15 · Nada que hacer: sin constantes tardías, comentadas, sin caché persistente o sin permiso.
 foreach ( array(
@@ -381,11 +409,11 @@ foreach ( array(
 // 16 · Si se repone el archivo de antes (las constantes vuelven a quedar tarde), se arregla otra vez.
 $reset( $lat );
 $request( array( 'LT_LATE' => $late4 ) );
-$request( array( 'LT_EARLY' => $early4 ) );
+$request( $early4 );
 file_put_contents( $config, $lat );
 clearstatcache();
 $r = $request( array( 'LT_LATE' => $late4 ) );
-lt_check( 'moved' === ( $r['late']['state'] ?? '' ) && $late4 === $boot(), '16: repuesto el archivo de antes, se vuelven a mover: ' . json_encode( $r['late'] ) );
+lt_check( 'moved' === ( $r['late']['state'] ?? '' ) && $moved2 === $boot(), '16: repuesto el archivo de antes, se vuelven a mover: ' . json_encode( $r['late'] ) );
 
 // 17 · En una red: el registro es de la red y se pide manage_network.
 $reset( $lat );
@@ -393,14 +421,68 @@ $r = $request( array( 'LT_LATE' => $late4, 'LT_MULTI' => '1' ) );
 $db = (array) json_decode( (string) @file_get_contents( $base . '/db.json' ), true );
 lt_check( 'moved' === ( $r['late']['state'] ?? '' ) && isset( $db['meta']['digitalisimo_tools_cache_late'] ) && ! isset( $db['options']['digitalisimo_tools_cache_late'] ), '17: en una red, el registro va en la red: ' . json_encode( $db ) );
 
-// 18 · Con la sal también en marcha (WP_REDIS_PATH tarde y sin prefijo): los dos bloques, PHP válido y ambos a tiempo.
-$reset( $head . "define( 'WP_REDIS_PATH', ABSPATH . 'redis.sock' );\n" );
-$r   = $request( array( 'LT_LATE' => array( 'WP_REDIS_PATH' => '/x' ), 'LT_SALT' => '1' ) );
+// 18 · Con la sal también en marcha (WP_REDIS_IGBINARY tarde y sin prefijo): los dos bloques, PHP válido y ambos a tiempo.
+$reset( $head . "define( 'WP_REDIS_IGBINARY', true );\n" );
+$r   = $request( array( 'LT_LATE' => array( 'WP_REDIS_IGBINARY' => true ), 'LT_SALT' => '1' ) );
 $now = (string) file_get_contents( $config );
 $got = $boot();
-lt_check( 'moved' === ( $r['late']['state'] ?? '' ) && $lint( $now ) && 1 === substr_count( $now, $mark ) && 1 === substr_count( $now, '/* DIGITALÍSIMO: sal propia' ) && is_array( $got ) && isset( $got['WP_REDIS_PATH'], $got['WP_CACHE_KEY_SALT'], $got['WP_REDIS_PREFIX'] ), '18: la sal y las constantes movidas conviven: ' . json_encode( array( $r['late'], $got, $now ) ) );
+lt_check( 'moved' === ( $r['late']['state'] ?? '' ) && $lint( $now ) && 1 === substr_count( $now, $mark ) && 1 === substr_count( $now, '/* DIGITALÍSIMO: sal propia' ) && is_array( $got ) && isset( $got['WP_REDIS_IGBINARY'], $got['WP_CACHE_KEY_SALT'], $got['WP_REDIS_PREFIX'] ), '18: la sal y las constantes movidas conviven: ' . json_encode( array( $r['late'], $got, $now ) ) );
 // Los ganchos: init y admin_init en 0, antes de la sal (admin_init 1).
 lt_check( 0 === ( $r['hooks']['init:late_start'] ?? null ) && 0 === ( $r['hooks']['admin_init:late_finish'] ?? null ) && 1 === ( $r['hooks']['admin_init:admin'] ?? null ), '18: ganchos de las constantes tardías: ' . json_encode( $r['hooks'] ) );
+
+// 19 · Ya definida al arrancar (un archivo incluido antes del require, un mu-plugin, auto_prepend_file): no se mueve ni
+// se cuenta; tampoco se pone nada por encima de ese archivo incluido.
+file_put_contents( $base . '/wp/redis.php', "<?php\ndefined( 'WP_REDIS_PREFIX' ) || define( 'WP_REDIS_PREFIX', 'a:' );\n" );
+$inc = str_replace( "if ( ! defined( 'ABSPATH' ) ) {", "require_once __DIR__ . '/redis.php';\nif ( ! defined( 'ABSPATH' ) ) {", $head ) . "defined( 'WP_REDIS_PREFIX' ) || define( 'WP_REDIS_PREFIX', 'b:' );\ndefine( 'WP_REDIS_IGBINARY', true );\n";
+$reset( $inc );
+$r   = $request( array( 'LT_EARLY' => array( 'WP_REDIS_PREFIX' => 'a:' ), 'LT_LATE' => array( 'WP_REDIS_IGBINARY' => true ) ) );
+$now = (string) file_get_contents( $config );
+lt_check( 'moved' === ( $r['late']['state'] ?? '' ) && array( 'WP_REDIS_IGBINARY' ) === ( $r['late']['names'] ?? null ) && array( 'WP_REDIS_PREFIX' => 'a:', 'WP_REDIS_IGBINARY' => true ) === $boot() && strpos( $now, "require_once __DIR__ . '/redis.php';" ) < strpos( $now, $mark ) && false !== strpos( substr( $now, strpos( $now, $req ) ), "'b:'" ), '19: con el prefijo ya definido al arrancar, sigue el de antes («a:»); sólo se mueve el serializador, después del include: ' . json_encode( array( $r['late'], $boot(), $now ) ) );
+$reset( $head . "define( 'WP_REDIS_PREFIX', 'b:' );\n" );
+$r = $request( array( 'LT_EARLY' => array( 'WP_REDIS_PREFIX' => 'a:' ) ) );
+lt_check( $head . "define( 'WP_REDIS_PREFIX', 'b:' );\n" === file_get_contents( $config ) && ! $r['log'] && ! in_array( $r['late']['state'] ?? '', array( 'moved', 'waiting' ), true ), '19: definida antes por auto_prepend o un mu-plugin: nada que mover: ' . json_encode( $r ) );
+$r = $request( array( 'LT_EARLY' => array( 'WP_REDIS_PREFIX' => 'a:' ) ) );
+lt_check( 0 === $r['stored'] && ! $r['log'], '19: y la carga siguiente no vuelve a leer ni a guardar: ' . json_encode( $r ) );
+
+// 20 · Sólo constantes de la conexión tarde: nada se mueve; aviso con lo que hay que hacer.
+$conn = $head . "define( 'WP_REDIS_HOST', 'redis.internal' );\ndefine( 'WP_REDIS_GRACEFUL', false );\n";
+$reset( $conn );
+$r = $request( array( 'LT_LATE' => array( 'WP_REDIS_HOST' => 'redis.internal' ) ) );
+$msg = (string) ( $r['status']['message'] ?? '' );
+lt_check( $conn === file_get_contents( $config ) && ! $r['log'] && ! $r['loop'] && 'stuck' === ( $r['status']['state'] ?? '' ) && false !== strpos( $msg, 'WP_REDIS_HOST' ) && false !== strpos( $msg, 'conexión' ), '20: la conexión no se mueve sola: ' . json_encode( $r ) );
+$r = $request( array( 'LT_LATE' => array( 'WP_REDIS_HOST' => 'redis.internal' ) ) );
+lt_check( 0 === $r['stored'] && ! $r['log'], '20: la carga siguiente no repite el registro: ' . json_encode( $r ) );
+
+// 21 · La petición de prueba al propio sitio: si falla después de escribir, vuelve el original; si ya fallaba antes, no
+// se toca nada (no se puede comprobar).
+$reset( $lat );
+$r = $request( array( 'LT_LATE' => $late4, 'LT_LOOP' => 'fail-after' ) );
+lt_check( 'failed' === ( $r['late']['state'] ?? '' ) && $lat === file_get_contents( $config ) && false !== strpos( (string) ( $r['late']['why'] ?? '' ), 'petición de prueba' ), '21: el sitio no responde con el cambio: vuelve el original: ' . json_encode( $r['late'] ) );
+$reset( $lat );
+$r = $request( array( 'LT_LATE' => $late4, 'LT_LOOP' => 'fail' ) );
+lt_check( 'manual' === ( $r['late']['state'] ?? '' ) && $lat === file_get_contents( $config ) && ! glob( $base . '/privado/*' ) && ! $r['log'], '21: sin poder comprobar el sitio antes, no se toca nada: ' . json_encode( $r ) );
+
+// 22 · Interruptor: DIGITALISIMO_CACHE_LATE_DISABLE.
+$reset( $lat );
+$r = $request( array( 'LT_EARLY' => array( 'DIGITALISIMO_CACHE_LATE_DISABLE' => true ), 'LT_LATE' => $late4 ) );
+lt_check( $lat === file_get_contents( $config ) && ! $r['log'] && ! $r['loop'] && array() === $r['late'], '22: con DIGITALISIMO_CACHE_LATE_DISABLE no se hace nada: ' . json_encode( $r ) );
+
+// 23 · Sólo las 3 copias más recientes de este mecanismo (con credenciales: no se acumulan).
+$reset( $lat );
+for ( $i = 1; $i <= 5; $i++ ) {
+	file_put_contents( $config, $lat . "// vuelta {$i}\n" );
+	clearstatcache();
+	@unlink( $base . '/db.json' );
+	$request( array( 'LT_LATE' => $late4 ) );
+}
+$copies = glob( $base . '/privado/wp-config-antes-de-mover-la-cache-*.php' );
+$last   = array_filter( $copies, function ( $f ) { return false !== strpos( (string) file_get_contents( $f ), '// vuelta 5' ); } );
+lt_check( 3 === count( $copies ) && 1 === count( $last ), '23: quedan las 3 copias más recientes (con la última): ' . json_encode( array_map( 'basename', $copies ) ) );
+
+// 24 · Si otra carga dejó «moved» mientras ésta invalidaba, el registro no vuelve a «waiting».
+$reset( $lat );
+$r = $request( array( 'LT_LATE' => $late4, 'LT_BUDGET' => '0', 'LT_CAS' => '1' ) );
+lt_check( 'moved' === ( $r['late']['state'] ?? '' ), '24: el registro no pasa de «moved» a «waiting»: ' . json_encode( $r['late'] ) );
 
 foreach ( glob( $base . '/{,*/,*/*/}*', GLOB_BRACE ) as $f ) if ( is_file( $f ) ) { @chmod( $f, 0640 ); @unlink( $f ); }
 foreach ( array( '/wp/wp-content', '/wp', '/privado', '' ) as $d ) @rmdir( $base . $d );

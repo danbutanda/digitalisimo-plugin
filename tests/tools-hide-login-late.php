@@ -48,16 +48,19 @@ namespace {
 		};
 		$check = function ( $ok, $message ) use ( &$problems ) { if ( ! $ok ) $problems[] = $message; };
 
-		// 1 · Por index.php: nada en wp_loaded; el formulario en do_parse_request, ya con las constantes tardías.
-		$r = $run( 'login', array( 'HL_FRONT' => '1' ) );
+		// 1 · Con la caché partida y por index.php: nada en wp_loaded; el formulario en do_parse_request, ya con las
+		// constantes tardías.
+		$r = $run( 'login', array( 'HL_FRONT' => '1', 'HL_SPLIT' => '1' ) );
 		$check( array_key_exists( 'at_loaded', $r ) && null === $r['at_loaded'], '1: en wp_loaded el formulario todavía no debe pintarse (faltan las constantes de wp-config.php): ' . json_encode( $r ) );
 		$check( -9999 === ( $r['parse_priority'] ?? null ), '1: el formulario se engancha a do_parse_request antes que cualquier otro filtro: ' . json_encode( $r ) );
 		$check( true === ( $r['rendered']['redis'] ?? null ) && 'do_parse_request' === ( $r['rendered']['hook'] ?? '' ) && true === ( $r['rendered']['globals'] ?? null ), '1: wp-login.php corre desde do_parse_request, con WP_REDIS_PREFIX ya definida y sus variables globales: ' . json_encode( $r ) );
 		$check( 'wp-login.php' === ( $r['pagenow'] ?? '' ), '1: $pagenow sigue siendo wp-login.php.' );
 
-		// 2 · Sin wp-blog-header.php: como antes, en wp_loaded.
-		$r = $run( 'login' );
+		// 2 · Sin wp-blog-header.php, o sin caché partida (todos los demás sitios): como antes, en wp_loaded.
+		$r = $run( 'login', array( 'HL_SPLIT' => '1' ) );
 		$check( 'wp_loaded' === ( $r['rendered']['hook'] ?? '' ) && null === ( $r['parse_priority'] ?? null ), '2: sin index.php, el formulario sigue en wp_loaded: ' . json_encode( $r ) );
+		$r = $run( 'login', array( 'HL_FRONT' => '1' ) );
+		$check( 'wp_loaded' === ( $r['rendered']['hook'] ?? '' ) && null === ( $r['parse_priority'] ?? null ), '2: sin caché partida, el formulario sigue en wp_loaded (prioridad 1), como siempre: ' . json_encode( $r ) );
 
 		// 3 · POST con la caché partida: olvida esa cuenta (y sólo esa) en el espacio de wp_loaded, antes de entrar.
 		$r = $run( 'login', array( 'HL_FRONT' => '1', 'HL_POST' => 'admin', 'HL_SPLIT' => '1' ) );
@@ -65,6 +68,9 @@ namespace {
 		$check( false !== strpos( (string) ( $r['sql'] ?? '' ), "user_login = 'admin' OR user_email = 'admin'" ), '3: la cuenta se busca en la base por usuario o correo: ' . json_encode( $r ) );
 		$r = $run( 'login', array( 'HL_FRONT' => '1', 'HL_POST' => 'admin' ) );
 		$check( array() === ( $r['forgot'] ?? null ), '3: sin partición no se olvida nada: ' . json_encode( $r ) );
+		// Al poner la contraseña nueva (resetpass), la cuenta sale de la cookie wp-resetpass-*.
+		$r = $run( 'login', array( 'HL_FRONT' => '1', 'HL_POST' => 'resetpass', 'HL_SPLIT' => '1' ) );
+		$check( array( array( 7 ) ) === ( $r['forgot'] ?? null ) && false !== strpos( (string) ( $r['sql'] ?? '' ), "user_login = 'ana'" ), '3: al cambiar la contraseña también se olvida la cuenta (de la cookie wp-resetpass-*): ' . json_encode( $r ) );
 		$r = $run( 'login', array( 'HL_FRONT' => '1', 'HL_SPLIT' => '1' ) );
 		$check( array() === ( $r['forgot'] ?? null ), '3: un GET no olvida nada: ' . json_encode( $r ) );
 		$r = $run( 'login', array( 'HL_FRONT' => '1', 'HL_POST' => 'x[]', 'HL_SPLIT' => '1' ) );
@@ -114,7 +120,15 @@ namespace {
 	$_SERVER['REQUEST_URI']    = $uris[ $scenario ] ?? '/';
 	$_SERVER['REQUEST_METHOD'] = getenv( 'HL_POST' ) ? 'POST' : 'GET';
 	$_SERVER['QUERY_STRING']   = '';
-	if ( getenv( 'HL_POST' ) ) $_POST = 'x[]' === getenv( 'HL_POST' ) ? array( 'log' => array( 'x' ) ) : array( 'log' => getenv( 'HL_POST' ), 'pwd' => 'secreta' );
+	define( 'COOKIEHASH', 'abc123' );
+	if ( 'resetpass' === getenv( 'HL_POST' ) ) {
+		$_POST    = array( 'pass1' => 'nueva', 'rp_key' => 'k' );
+		$_REQUEST = array( 'action' => 'resetpass' );
+		$_GET     = array( 'action' => 'resetpass' );
+		$_COOKIE  = array( 'wp-resetpass-' . COOKIEHASH => 'ana:clave-de-cambio' );
+	} elseif ( getenv( 'HL_POST' ) ) {
+		$_POST = 'x[]' === getenv( 'HL_POST' ) ? array( 'log' => array( 'x' ) ) : array( 'log' => getenv( 'HL_POST' ), 'pwd' => 'secreta' );
+	}
 	if ( getenv( 'HL_ACTION' ) ) $_REQUEST['action'] = getenv( 'HL_ACTION' );
 
 	function add_action( $hook, $cb, $prio = 10, $args = 1 ) { $GLOBALS['hl']['filters'][ $hook ][] = array( $prio, $cb ); return true; }

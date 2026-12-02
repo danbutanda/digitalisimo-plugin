@@ -30,7 +30,7 @@ cat > "$RUN/blueprint.json" <<JSON
 {"step":"activatePlugin","pluginPath":"digitalisimo-tools/digitalisimo-tools.php"},
 {"step":"runPHP","code":"<?php putenv('DIGI_STEP=config'); require '/digi-x/setup.php';"}$steps]}
 JSON
-$CLI server --port="$PORT" --workers=1 --php="$PHPV" --site-url="http://127.0.0.1:$PORT" --blueprint="$RUN/blueprint.json" \
+$CLI server --port="$PORT" --workers=2 --php="$PHPV" --site-url="http://127.0.0.1:$PORT" --blueprint="$RUN/blueprint.json" \
   --mount="$TOOLS:/wordpress/wp-content/plugins/digitalisimo-tools" --mount="$RUN/x:/digi-x" --mount="$RUN/cache:/digi-cache" \
   > "$RUN/server.log" 2>&1 &
 SERVER=$!
