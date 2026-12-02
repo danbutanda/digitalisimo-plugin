@@ -950,7 +950,9 @@ class Digitalisimo_Integrations_Yoast_Import {
 			$where = self::excerpt( $row['origin'] ?? '' );
 			if ( ! $data ) { self::note( $job, array( 'redirect_invalid' ), $where ); continue; }
 			// Ya importada, aunque el dueño la haya borrado después: no se recrea.
-			if ( isset( $keys[ $data['import_key'] ] ) || self::import_key_exists( $data['import_key'] ) ) { self::note( $job, array( 'redirect_existing' ) ); continue; }
+			if ( isset( $keys[ $data['import_key'] ] ) ) { self::note( $job, array( 'redirect_existing' ) ); continue; }
+			// Guardada por una importación cortada antes de anotarla: se anota (el índice se rehace al terminar la fase).
+			if ( self::import_key_exists( $data['import_key'] ) ) { $keys[ $data['import_key'] ] = 1; self::note( $job, array( 'redirect_existing' ) ); continue; }
 			if ( Digitalisimo_Integrations_Redirections::origin_taken( $data['sources'][0] ) ) { self::note( $job, array( 'redirect_origin_taken' ), $where ); continue; }
 			$review = $data['_note'] ?? '';
 			unset( $data['_note'] );

@@ -90,6 +90,7 @@ class Digitalisimo_Integrations_SEOPress_Import {
 			'stale_skipped'            => 'Contenidos con datos de otro plugin SEO y SEOPress desactivado: sus robots y su canonical de SEOPress pueden ser viejos y no se importaron.',
 			'redirect_invalid'         => 'Redirecciones con un origen, destino o código no válido (por ejemplo una expresión regular rota): no se importan.',
 			'redirect_existing'        => 'Redirecciones ya importadas antes (se omitieron).',
+			'redirect_repaired'        => 'Redirecciones guardadas por una importación que se cortó: se dieron por importadas y se volvieron a servir.',
 			'redirect_origin_taken'    => 'Redirecciones con un origen que ya tiene otra regla en DIGITALÍSIMO: se conservó la existente.',
 			'redirect_regex_review'    => 'Redirecciones con una expresión regular que no se pudo traducir con certeza: se importaron inactivas; revísalas en SEO → Redirecciones antes de activarlas.',
 			'redirect_external_review' => 'Redirecciones hacia otro dominio: se importaron inactivas (ninguna redirección importada sale sola del sitio); actívalas en SEO → Redirecciones si siguen vigentes.',
@@ -738,7 +739,13 @@ class Digitalisimo_Integrations_SEOPress_Import {
 		list( $path ) = Digitalisimo_Integrations_Redirections::relative( (string) $url, self::home_path() );
 		if ( '' === $path ) return 'redirect_invalid'; // La portada nunca es un origen.
 		$keys = self::known_keys();
-		if ( isset( $keys[ $key ] ) || self::import_key_exists( $key ) ) return 'redirect_existing';
+		if ( isset( $keys[ $key ] ) ) return 'redirect_existing';
+		if ( self::import_key_exists( $key ) ) {
+			// Guardada por una importación cortada antes de anotarla: se anota y el índice se rehace (Playground de la fase 2b).
+			$keys[ $key ] = 1;
+			update_option( self::KEYS, $keys, false );
+			return 'redirect_repaired';
+		}
 		$source = array( 'pattern' => $path, 'comparison' => 'exact' );
 		if ( Digitalisimo_Integrations_Redirections::origin_taken( $source ) ) return 'redirect_origin_taken';
 		$note = self::own_redirect_note( array( 'to' => $to ) + $redirect, ! empty( $ctx['active'] ), self::home_host() );
@@ -957,7 +964,7 @@ class Digitalisimo_Integrations_SEOPress_Import {
 			if ( ! empty( $result['skipped'] ) ) { self::note( $job, array( 'already_imported' ) ); continue; }
 			if ( $result['written'] ) self::count( $job, 'posts' );
 			if ( $result['redirected'] ) self::count( $job, 'redirections' );
-			if ( $result['activated'] ) $job['refresh'] = 1;
+			if ( $result['activated'] || in_array( 'redirect_repaired', $result['notes'], true ) ) $job['refresh'] = 1;
 			self::note( $job, $result['notes'], (string) $id );
 		}
 		return count( $ids ) < self::BATCH;
@@ -978,7 +985,7 @@ class Digitalisimo_Integrations_SEOPress_Import {
 			if ( ! empty( $result['skipped'] ) ) { self::note( $job, array( 'already_imported' ) ); continue; }
 			if ( $result['written'] ) self::count( $job, 'terms' );
 			if ( $result['redirected'] ) self::count( $job, 'redirections' );
-			if ( $result['activated'] ) $job['refresh'] = 1;
+			if ( $result['activated'] || in_array( 'redirect_repaired', $result['notes'], true ) ) $job['refresh'] = 1;
 			self::note( $job, $result['notes'], 'term:' . $id );
 		}
 		return count( $ids ) < self::BATCH;
@@ -1016,7 +1023,15 @@ class Digitalisimo_Integrations_SEOPress_Import {
 				$where = self::excerpt( $row['origin'] );
 				if ( ! $data ) { self::note( $job, array( 'redirect_invalid' ), $where ); continue; }
 				// Ya importada, aunque el dueño la haya borrado después: no se recrea.
-				if ( isset( $keys[ $data['import_key'] ] ) || self::import_key_exists( $data['import_key'] ) ) { self::note( $job, array( 'redirect_existing' ) ); continue; }
+				if ( isset( $keys[ $data['import_key'] ] ) ) { self::note( $job, array( 'redirect_existing' ) ); continue; }
+				if ( self::import_key_exists( $data['import_key'] ) ) {
+					// Guardada por una importación que se cortó antes de anotarla (y de rehacer el índice): se anota y el índice se
+					// rehace al terminar, o la regla activa no se serviría (Playground de la fase 2b).
+					$keys[ $data['import_key'] ] = 1;
+					$job['refresh']              = 1;
+					self::note( $job, array( 'redirect_existing' ) );
+					continue;
+				}
 				if ( Digitalisimo_Integrations_Redirections::origin_taken( $data['sources'][0] ) ) { self::note( $job, array( 'redirect_origin_taken' ), $where ); continue; }
 				$review = $data['_note'] ?? '';
 				$info   = $data['_info'] ?? '';

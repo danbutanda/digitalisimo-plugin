@@ -82,7 +82,7 @@ final class Full {
 	 * registro de 404): no van al informe de Migrar. Las demás, también los ajustes que se conservaron por estar editados o
 	 * heredados de la red (con ellos, títulos o plantillas pueden cambiar al retirar el plugin), van a «Necesita tu atención».
 	 */
-	const QUIET_NOTES = array( 'already_imported', 'redirect_params', 'log_404' );
+	const QUIET_NOTES = array( 'already_imported', 'redirect_params', 'log_404', 'redirect_repaired' );
 	/**
 	 * Notas que dicen que algo cambiaría para Google al retirar el plugin y no tiene destino (revisión crítica M4): robots
 	 * propios que se conservaron distintos, schemas y negocio local de SEOPress PRO y tipos de schema sin equivalente.
