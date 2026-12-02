@@ -334,6 +334,30 @@ $job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
 $y::phase_redirections( $job );
 check( ! isset( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|vieja' ) ] ), 'Volver a importar no recrea una redirección que el dueño borró.' );
 
+// Revisión de la fase 2b: las redirecciones de Premium sólo las sirve Premium. Con Yoast gratuito activo y Premium
+// desactivado nadie las servía: entran inactivas (lista y formato antiguo), como con Yoast desactivado.
+$GLOBALS['opt']['active_plugins'] = array( 'wordpress-seo/wp-seo.php' );
+$GLOBALS['opt']['wpseo-premium-redirects-base'] = array( array( 'origin' => 'sin-premium', 'url' => 'nueva', 'type' => 301, 'format' => 'plain' ) );
+$job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
+$y::phase_redirections( $job );
+check( 'inactive' === ( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|sin-premium' ) ]['status'] ?? '' ) && isset( $job['notes']['redirect_premium_off'] ) && isset( $y::note_labels()['redirect_premium_off'] ), 'Con Premium desactivado, la lista de Premium entra inactiva y con su nota: ' . json_encode( array( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|sin-premium' ) ] ?? null, $job['notes'] ) ) );
+unset( $GLOBALS['opt']['wpseo-premium-redirects-base'] );
+$GLOBALS['opt']['wpseo-premium-redirects'] = array( 'formato-antiguo' => array( 'url' => 'nueva', 'type' => 301 ) );
+$job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
+$y::phase_redirections( $job );
+check( 'inactive' === ( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|formato-antiguo' ) ]['status'] ?? '' ), 'Y el formato antiguo también: ' . json_encode( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|formato-antiguo' ) ] ?? null ) );
+$GLOBALS['opt']['active_plugins'] = array( 'wordpress-seo/wp-seo.php', 'wordpress-seo-premium/wp-seo-premium.php' );
+$GLOBALS['opt']['wpseo-premium-redirects-base'] = array( array( 'origin' => 'con-premium', 'url' => 'nueva', 'type' => 301, 'format' => 'plain' ) );
+$job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
+$y::phase_redirections( $job );
+check( 'active' === ( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|con-premium' ) ]['status'] ?? '' ) && ! isset( $job['notes']['redirect_premium_off'] ), 'Con Yoast y Premium activos entran activas.' );
+$GLOBALS['opt']['active_plugins'] = array( 'wordpress-seo-premium/wp-seo-premium.php' );
+$GLOBALS['opt']['wpseo-premium-redirects-base'] = array( array( 'origin' => 'premium-solo', 'url' => 'nueva', 'type' => 301, 'format' => 'plain' ) );
+$job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
+$y::phase_redirections( $job );
+check( 'inactive' === ( $GLOBALS['saved'][ 'yoast:' . md5( 'plain|premium-solo' ) ]['status'] ?? '' ), 'Premium sin Yoast gratuito no carga: tampoco las servía.' );
+unset( $GLOBALS['opt']['active_plugins'], $GLOBALS['opt']['wpseo-premium-redirects-base'], $GLOBALS['opt']['wpseo-premium-redirects'] );
+
 // Ajustes saneados con las reglas del formulario (las del importador de Rank Math, que comparten los dos importadores).
 require __DIR__ . '/../digitalisimo-seo/includes/class-settings.php';
 require __DIR__ . '/../digitalisimo-seo/includes/class-verification.php';
@@ -389,5 +413,7 @@ check( array() === $y::retire_gaps(), 'Ya activa en DIGITALÍSIMO SEO, se puede 
 $GLOBALS['opt']['active_plugins'] = array( 'wordpress-seo/wp-seo.php' );
 Digitalisimo_Integrations_Redirections::$serving = array();
 check( array() === $y::retire_gaps(), 'Sin Premium activo sus redirecciones no se servían: no cuentan.' );
+$GLOBALS['opt']['active_plugins'] = array( 'wordpress-seo-premium/wp-seo-premium.php' );
+check( array() === $y::retire_gaps(), 'Premium sin Yoast gratuito tampoco servía nada: no exige que sus redirecciones (importadas inactivas) estén activas.' );
 
 echo "Importador de Yoast SEO: plantillas, contenidos, términos, ajustes, redirecciones y fases correctos.\n";

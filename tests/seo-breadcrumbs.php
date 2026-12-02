@@ -24,7 +24,7 @@ function get_the_modified_date( $format ) { return '2 de enero de 2026'; }
 function get_the_title( $id ) { return 'Padre'; }
 function wp_list_pluck( $list, $field ) { return array_map( function( $o ) use ( $field ) { return $o->$field; }, $list ); }
 function get_search_query() { return ''; }
-class Digitalisimo_Integrations_SEO_Resolver { public static function option( $key, $default = null ) { return $GLOBALS['options'][ $key ] ?? $default; } }
+class Digitalisimo_Integrations_SEO_Resolver { public static function option( $key, $default = null ) { return $GLOBALS['options'][ $key ] ?? $default; } public static function foreign_seo() { return (string) ( $GLOBALS['foreign'] ?? '' ); } }
 require __DIR__ . '/../digitalisimo-seo/includes/class-seo-variables.php';
 require __DIR__ . '/../digitalisimo-seo/includes/class-breadcrumbs.php';
 function check( $condition, $message ) { if ( ! $condition ) throw new RuntimeException( $message ); }
@@ -56,4 +56,24 @@ function get_term_meta( $id, $key, $single ) { return 7 === $id && 'digitalisimo
 $b = Digitalisimo_Integrations_Breadcrumbs::class;
 check( 'Calzado' === $b::term_name( (object) array( 'term_id' => 7, 'name' => 'Zapatos' ) ), 'El título de miga del término sustituye su nombre.' );
 check( 'Tenis' === $b::term_name( (object) array( 'term_id' => 8, 'name' => 'Tenis' ) ), 'Sin título de miga, el nombre del término.' );
+// Fase 2b: las migas de Yoast y SEOPress ([wpseo_breadcrumb], [seopress_breadcrumbs] y sus bloques) se pintan con las
+// propias cuando su plugin no está, para que Migrar pueda retirarlo sin dejar el shortcode a la vista; con su plugin
+// activo (u otro plugin SEO), no se toca nada.
+$GLOBALS['shortcodes'] = array();
+$GLOBALS['blocks']     = array();
+function shortcode_exists( $tag ) { return isset( $GLOBALS['shortcodes'][ $tag ] ); }
+function add_shortcode( $tag, $callback ) { $GLOBALS['shortcodes'][ $tag ] = $callback; }
+function register_block_type( $name, $args = array() ) { $GLOBALS['blocks'][ $name ] = $args; return true; }
+class WP_Block_Type_Registry { public static function get_instance() { return new self(); } public function is_registered( $name ) { return isset( $GLOBALS['blocks'][ $name ] ); } }
+check( method_exists( $b, 'register_compat' ), 'Existe el registro de las migas compatibles.' );
+$GLOBALS['foreign'] = 'Yoast SEO';
+$b::register_compat();
+check( ! $GLOBALS['shortcodes'] && ! $GLOBALS['blocks'], 'Con otro plugin SEO activo no se registra nada.' );
+$GLOBALS['foreign'] = '';
+$GLOBALS['shortcodes']['seopress_breadcrumbs'] = 'de otro';
+$b::register_compat();
+check( isset( $GLOBALS['shortcodes']['wpseo_breadcrumb'] ) && 'de otro' === $GLOBALS['shortcodes']['seopress_breadcrumbs'], 'Registra [wpseo_breadcrumb] y no pisa un shortcode ya registrado.' );
+check( isset( $GLOBALS['blocks']['yoast-seo/breadcrumbs'], $GLOBALS['blocks']['wpseopress/breadcrumbs'] ) && is_callable( $GLOBALS['blocks']['yoast-seo/breadcrumbs']['render_callback'] ), 'Registra los bloques dinámicos de migas de Yoast y SEOPress.' );
+$GLOBALS['options']['seo_breadcrumbs'] = 0;
+check( '' === call_user_func( $GLOBALS['shortcodes']['wpseo_breadcrumb'] ) && '' === call_user_func( $GLOBALS['blocks']['wpseopress/breadcrumbs']['render_callback'], array() ), 'Pintan las migas propias (aquí, apagadas en Ajustes: nada).' );
 echo "Migas y variables: rutas, HTML, formatos y variables correctos.\n";

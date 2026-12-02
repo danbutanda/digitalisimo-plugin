@@ -11,7 +11,7 @@
  * petición que empieza con él activo, como en un sitio real.
  */
 if ( '' === (string) ( $argv[1] ?? '' ) ) {
-	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'yoast_premium', 'yoast_import_fails', 'yoast_after_gaps', 'yoast_inactive', 'yoast_network', 'seopress_pro', 'seopress_import_fails', 'seopress_gaps', 'seopress_uninstall_wipes', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_file_edit', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit', 'theme_porto_child_file_edit_nocaps', 'theme_porto_child_php_off', 'theme_porto_old_baseline', 'theme_porto_footer_lost', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
+	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'yoast_premium', 'yoast_import_fails', 'yoast_after_gaps', 'yoast_inactive', 'yoast_premium_off', 'yoast_breadcrumbs', 'yoast_network', 'seopress_pro', 'seopress_import_fails', 'seopress_gaps', 'seopress_uninstall_wipes', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_file_edit', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit', 'theme_porto_child_file_edit_nocaps', 'theme_porto_child_php_off', 'theme_porto_old_baseline', 'theme_porto_footer_lost', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
 	$failed    = 0;
 	foreach ( $scenarios as $scenario ) {
 		$out = array();
@@ -403,8 +403,16 @@ final class Fake_Wpdb {
 		if ( preg_match( "/taxonomy = '([^']*)' AND count > 0/", $sql, $m ) ) {
 			return in_array( $m[1], (array) ( $GLOBALS['t']['has_terms'] ?? array() ), true ) ? '1' : null;
 		}
-		if ( false !== strpos( $sql, 'wpseo_breadcrumb' ) || false !== strpos( $sql, 'wpseopress/' ) ) {
-			return ! empty( $GLOBALS['t']['seo_content'] ) ? '1' : null;
+		if ( false !== strpos( $sql, 'yoast' ) || false !== strpos( $sql, 'seopress' ) ) {
+			// `seo_content`: fragmentos que hay en contenidos publicados; contesta si la consulta busca alguno.
+			foreach ( (array) ( $GLOBALS['t']['seo_content'] ?? array() ) as $snippet ) {
+				if ( false !== strpos( $sql, $snippet ) ) {
+					return '1';
+				}
+			}
+			if ( false !== strpos( $sql, 'post_content LIKE' ) || false !== strpos( $sql, '_elementor_data' ) ) {
+				return null;
+			}
 		}
 		if ( false !== strpos( $sql, '_seopress_robots_canonical' ) ) {
 			return ! empty( $GLOBALS['t']['term_canonical'] ) ? '1' : null;
@@ -2569,13 +2577,13 @@ switch ( $scenario ) {
 		update_option( 'wpseo_titles', array( 'stripcategorybase' => true, 'noindex-servicio' => true, 'noindex-tax-post_format' => true, 'noindex-vacio' => true ) );
 		update_option( 'wpseo_taxonomy_meta', array( 'category' => array( 3 => array( 'wpseo_title' => 'Ofertas', 'wpseo_canonical' => 'https://otro.test/ofertas/' ) ) ) );
 		$GLOBALS['t']['has_posts']   = array( 'servicio' );
-		$GLOBALS['t']['seo_content'] = true;
+		$GLOBALS['t']['seo_content'] = array( 'wp:yoast-seo/table-of-contents' );
 		drive();
 		$last = Full::last( false );
 		$why  = (string) ( $last['kept']['yoast'] ?? '' );
 		check( active( 'wordpress-seo/wp-seo.php' ) && active( 'wordpress-seo-premium/wp-seo-premium.php' ) && installed_now( 'wordpress-seo/wp-seo.php' ), 'Yoast y Premium siguen activos.' );
 		check( ! logged( 'yoast:start' ), 'No se importa nada de Yoast.' );
-		check( false !== strpos( $why, 'servicio' ) && false !== strpos( $why, 'canonical' ) && false !== strpos( $why, 'shortcode' ), 'El informe dice qué no tiene destino: ' . $why );
+		check( false !== strpos( $why, 'servicio' ) && false !== strpos( $why, 'canonical' ) && false !== strpos( $why, 'bloques' ), 'El informe dice qué no tiene destino: ' . $why );
 		check( false === strpos( $why, 'base de las categorías' ) && false === strpos( $why, 'post_format' ) && false === strpos( $why, 'vacio' ), 'Lo que sí se importa, o una taxonomía o un tipo sin nada publicado, no lo detiene: ' . $why );
 		// Sólo la base de las categorías (y sin contenidos de esos tipos): ya no es motivo para quedarse.
 		check( array() === Replacements::yoast_gaps() || ! array_filter( Replacements::yoast_gaps(), static function ( $gap ) { return false !== strpos( $gap, 'base' ); } ), 'yoast_gaps() no lista la base de las categorías.' );
@@ -2664,6 +2672,54 @@ switch ( $scenario ) {
 		$last = Full::last( false );
 		check( '' === $last['failed'] && logged( 'yoast:start' ), 'Termina e importa: ' . $last['error'] );
 		check( ! installed_now( 'wordpress-seo/wp-seo.php' ) && ! installed_now( 'wordpress-seo-premium/wp-seo-premium.php' ), 'Desactivado y sin nada que publique, se borra.' );
+		break;
+
+	case 'yoast_premium_off':
+		// Revisión de la fase 2b, con el importador real de Yoast: Yoast gratuito activo y Premium desactivado. Premium no
+		// servía sus redirecciones: entran inactivas, y retire_gaps() no exige que estén activas para retirar Yoast.
+		eval( 'final class Digitalisimo_Integrations_Redirections {
+			public static function table() { return "wp_digitalisimo_redirections"; }
+			public static function maybe_install() {}
+			public static function refresh_index() {}
+			public static function origin_taken( array $source ) { return false; }
+			public static function save( array $data, $id = 0, $refresh = true ) { $GLOBALS["t"]["rules"][ $data["import_key"] ] = $data; return 1; }
+			public static function serves( $key, array $source ) { return "active" === ( $GLOBALS["t"]["rules"][ $key ]["status"] ?? "" ); }
+		}
+		final class Digitalisimo_Integrations_SEO_Resolver { public static function option( $key, $fallback = null ) { return "seo_redirect_enabled" === $key ? 1 : $fallback; } }' );
+		if ( ! function_exists( 'wp_parse_url' ) ) {
+			function wp_parse_url( $url, $part = -1 ) { return parse_url( $url, $part ); }
+		}
+		require dirname( __DIR__ ) . '/digitalisimo-seo/includes/class-yoast-import.php';
+		seo_plugins( YOAST, false );
+		update_option( 'active_plugins', array_merge( (array) get_option( 'active_plugins' ), array( 'wordpress-seo/wp-seo.php' ) ) );
+		update_option( 'wpseo-premium-redirects-base', array( array( 'origin' => 'vieja', 'url' => '/nueva/', 'type' => 301, 'format' => 'plain' ) ) );
+		$y   = 'Digitalisimo_Integrations_Yoast_Import';
+		$job = array( 'cursor' => 0, 'done' => array(), 'notes' => array() );
+		$y::phase_redirections( $job );
+		$rule = $GLOBALS['t']['rules'][ 'yoast:' . md5( 'plain|vieja' ) ] ?? array();
+		check( 'inactive' === ( $rule['status'] ?? '' ), 'Con Premium desactivado, su redirección entra inactiva: ' . json_encode( $rule ) );
+		check( array() === $y::retire_gaps(), 'Y no retiene a Yoast: Premium no la servía: ' . json_encode( $y::retire_gaps(), JSON_UNESCAPED_UNICODE ) );
+		update_option( 'active_plugins', array_merge( (array) get_option( 'active_plugins' ), array( 'wordpress-seo-premium/wp-seo-premium.php' ) ) );
+		check( 1 === count( $y::retire_gaps() ), 'Con Premium activo, esa misma regla inactiva sí lo retiene (Premium la servía).' );
+		break;
+
+	case 'yoast_breadcrumbs':
+		// Fase 2b: el shortcode y el bloque de migas de Yoast tienen equivalente (DIGITALÍSIMO SEO los pinta con sus migas):
+		// ya no lo retienen. Otros bloques dinámicos suyos, sí.
+		seo_plugins( YOAST );
+		$GLOBALS['t']['seo_content'] = array( '[wpseo_breadcrumb', 'wp:yoast-seo/breadcrumbs' );
+		check( array() === Replacements::yoast_gaps(), 'Sus migas no retienen a Yoast: ' . implode( '; ', Replacements::yoast_gaps() ) );
+		$GLOBALS['t']['seo_content'] = array( 'wp:yoast-seo/related-links' );
+		check( 1 === count( Replacements::yoast_gaps() ), 'Un bloque de enlaces relacionados de Yoast, sí.' );
+		update_option( 'active_plugins', array_values( array_diff( (array) get_option( 'active_plugins' ), array_keys( YOAST ) ) ) );
+		update_option( 'active_plugins', array_merge( (array) get_option( 'active_plugins' ), array_keys( SEOPRESS ) ) );
+		foreach ( SEOPRESS as $file => $name ) {
+			plugin( $file, $name );
+		}
+		$GLOBALS['t']['seo_content'] = array( '[seopress_breadcrumbs', 'wp:wpseopress/breadcrumbs' );
+		check( array() === Replacements::seopress_gaps(), 'Las migas de SEOPress tampoco: ' . implode( '; ', Replacements::seopress_gaps() ) );
+		$GLOBALS['t']['seo_content'] = array( '[seopress_html_sitemap' );
+		check( 1 === count( Replacements::seopress_gaps() ), 'Su mapa del sitio en HTML, sí.' );
 		break;
 
 	case 'yoast_network':
