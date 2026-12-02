@@ -11,7 +11,8 @@
  *
  * La cuenta es a prueba de carreras (revisión de dinero): cada pedido la toma con un UPDATE condicionado
  * (`used = used + 1 WHERE used < límite`) al crearse, antes de pagar; si dos clientes van por el último uso a la vez, uno
- * entra y el otro recibe «ya se agotó» y no se crea su pedido. Cada pedido recuerda qué campañas tomó
+ * entra y el otro recibe «ya se agotó» y no puede pagar (en el pago clásico su pedido no se crea; en el de bloques su
+ * borrador se queda sin pagar). Cada pedido recuerda qué campañas tomó
  * (`_digitalisimo_campaigns_claimed`), así que reintentar el pago no cuenta dos veces; al cancelarse, fallar o ir a la
  * papelera la devuelve, y si vuelve de ahí la toma otra vez. Igual que los usos de cupones de WooCommerce, un pedido
  * pendiente o en espera (OXXO) cuenta mientras no se cancele.
@@ -33,6 +34,15 @@ final class Campaigns {
 	const SHORTCODE = 'digitalisimo_info_cupon';
 	/** Estados en los que un pedido no ocupa un uso (los mismos de WooCommerce para los usos de cupones). */
 	const INVALID = array( 'cancelled', 'failed', 'trash' );
+	/** Horas que un pedido pendiente o en espera aparta su uso (opción `digitalisimo_store_campaigns_hold_hours`). */
+	const HOLD_HOURS = 48;
+	const HOLD_OPTION = 'digitalisimo_store_campaigns_hold_hours';
+	/** Vencimiento de pago del pedido (marca de tiempo) si la pasarela o un plugin lo deja: manda sobre las horas. */
+	const PAYMENT_EXPIRES = '_digitalisimo_payment_expires';
+	/** El pedido soltó su uso por viejo (se anota para saberlo si después se paga). */
+	const RELEASED = '_digitalisimo_campaigns_released';
+	/** Tarea programada (cada hora) que suelta los usos de pendientes viejos. */
+	const EXPIRE_HOOK = 'digitalisimo_store_campaigns_expire';
 
 	/** @var bool */
 	private static $initialized = false;
@@ -58,6 +68,15 @@ final class Campaigns {
 		add_action( 'woocommerce_before_delete_order', array( __CLASS__, 'deleted' ), 10, 2 );
 		add_action( 'woocommerce_order_status_processing', array( __CLASS__, 'save_usage_data' ), 20, 1 );
 		add_action( 'woocommerce_order_status_completed', array( __CLASS__, 'save_usage_data' ), 20, 1 );
+		// Sin las tablas propias de pedidos, la papelera y el borrado de WordPress (revisión crítica M2).
+		add_action( 'trashed_post', array( __CLASS__, 'legacy_trashed' ) );
+		add_action( 'untrashed_post', array( __CLASS__, 'legacy_untrashed' ) );
+		add_action( 'before_delete_post', array( __CLASS__, 'legacy_deleted' ) );
+		// Los pendientes viejos sueltan su uso (M1).
+		add_action( self::EXPIRE_HOOK, array( __CLASS__, 'expire_holds' ) );
+		if ( function_exists( 'wp_next_scheduled' ) && function_exists( 'wp_schedule_event' ) && ! wp_next_scheduled( self::EXPIRE_HOOK ) ) {
+			wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', self::EXPIRE_HOOK );
+		}
 		if ( function_exists( 'add_shortcode' ) ) {
 			add_shortcode( self::SHORTCODE, array( __CLASS__, 'coupon_info' ) );
 			add_shortcode( 'coupon_info', array( __CLASS__, 'coupon_info' ) );
@@ -381,6 +400,9 @@ final class Campaigns {
 				throw new \Exception( esc_html( self::message( 'exhausted', $code, $term_id ) ) );
 			}
 			$taken[] = $term_id;
+			if ( ! $strict ) {
+				self::note_over_limit( $order, $term_id );
+			}
 		}
 		foreach ( $taken as $term_id ) {
 			self::$taken_now[ $term_id ] = (int) $order->get_id();
@@ -389,6 +411,83 @@ final class Campaigns {
 			self::give_back( $gone );
 		}
 		$order->update_meta_data( self::CLAIMED, array_values( array_merge( array_intersect( $claimed, $wanted ), $taken ) ) );
+	}
+
+	/**
+	 * Revisión crítica M3: un pedido que vuelve a tomar su uso sin respetar el límite (se pagó después de soltarlo por
+	 * viejo, o volvió de cancelado) entra igual, porque ya pagó; si la campaña pasa su límite, queda anotado en el pedido.
+	 */
+	private static function note_over_limit( $order, $term_id ) {
+		$s = self::settings( $term_id );
+		if ( $s['limit'] <= 0 || $s['used'] <= $s['limit'] || ! method_exists( $order, 'add_order_note' ) ) {
+			return;
+		}
+		$term = function_exists( 'get_term' ) ? get_term( $term_id, self::TAX ) : null;
+		$name = is_object( $term ) && isset( $term->name ) ? $term->name : '#' . $term_id;
+		$order->add_order_note( sprintf( 'La campaña «%1$s» quedó en %2$d de %3$d usos: este pedido volvió a tomar su uso sin respetar el límite (se pagó después de soltarlo o volvió de cancelado) y entró igual porque ya estaba hecho.', $name, $s['used'], $s['limit'] ) );
+	}
+
+	/**
+	 * Revisión crítica M1: los pedidos pendientes o en espera que llevan más de las horas configuradas sin pagarse (48 de
+	 * fábrica) sueltan sus usos, para que una ficha que nadie pagó no aparte la campaña. Si el pedido trae su vencimiento
+	 * de pago (`_digitalisimo_payment_expires`, o el filtro `digitalisimo_store_campaign_hold_expires`), manda ése. Si
+	 * después se paga, vuelve a tomar su uso (y, si ya no cabía, queda anotado: M3).
+	 *
+	 * @return int Pedidos que soltaron su uso.
+	 */
+	public static function expire_holds() {
+		$hours  = (int) get_option( self::HOLD_OPTION, self::HOLD_HOURS );
+		$hours  = $hours > 0 ? $hours : self::HOLD_HOURS;
+		$now    = time();
+		$cutoff = $now - $hours * HOUR_IN_SECONDS;
+		$orders = function_exists( 'wc_get_orders' ) ? wc_get_orders( array( 'status' => array( 'pending', 'on-hold' ), 'limit' => 100, 'return' => 'objects', 'meta_key' => self::CLAIMED, 'meta_compare' => 'EXISTS', 'date_created' => '<' . $cutoff ) ) : array(); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+		$count  = 0;
+		foreach ( (array) $orders as $order ) {
+			if ( ! is_object( $order ) || ! in_array( $order->get_status(), array( 'pending', 'on-hold' ), true ) ) {
+				continue;
+			}
+			$claimed = array_values( array_filter( array_map( 'intval', (array) $order->get_meta( self::CLAIMED ) ) ) );
+			$date    = method_exists( $order, 'get_date_created' ) ? $order->get_date_created() : null;
+			$created = is_object( $date ) ? (int) $date->getTimestamp() : 0;
+			if ( ! $claimed || ! $created || $created > $cutoff ) {
+				continue;
+			}
+			$expires = (int) apply_filters( 'digitalisimo_store_campaign_hold_expires', (int) $order->get_meta( self::PAYMENT_EXPIRES ), $order );
+			if ( $expires > $now ) {
+				continue;
+			}
+			self::release( $order );
+			$order->update_meta_data( self::RELEASED, (string) $now );
+			$order->save_meta_data();
+			$order->add_order_note( sprintf( 'El pedido lleva más de %d horas sin pagarse: soltó su uso de la campaña de su cupón. Si se paga después, lo vuelve a tomar.', $hours ) );
+			$count++;
+		}
+		return $count;
+	}
+
+	/** Sin HPOS: un pedido a la papelera de WordPress devuelve sus usos. */
+	public static function legacy_trashed( $post_id ) {
+		if ( self::is_order_post( $post_id ) ) {
+			self::release_order( (int) $post_id );
+		}
+	}
+
+	/** Sin HPOS: un pedido que sale de la papelera los vuelve a tomar. */
+	public static function legacy_untrashed( $post_id ) {
+		if ( self::is_order_post( $post_id ) ) {
+			self::untrashed( (int) $post_id );
+		}
+	}
+
+	/** Sin HPOS: un pedido borrado devuelve sus usos. */
+	public static function legacy_deleted( $post_id ) {
+		if ( self::is_order_post( $post_id ) ) {
+			self::deleted( (int) $post_id );
+		}
+	}
+
+	private static function is_order_post( $post_id ) {
+		return function_exists( 'get_post_type' ) && 'shop_order' === get_post_type( $post_id ) && function_exists( 'wc_get_order' );
 	}
 
 	/** Devuelve todos los usos que tomó un pedido (y lo guarda). */
