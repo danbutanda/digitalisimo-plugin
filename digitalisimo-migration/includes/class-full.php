@@ -23,8 +23,10 @@ final class Same_Site_Exception extends \RuntimeException {}
  *  3. install  — instala desde el índice de la Release y activa (en una red, en toda la red) lo que el mapa pide,
  *                Elements antes que lo demás. Sólo paquetes del repositorio oficial (Packages).
  *  4. content  — la migración de contenido de siempre (Runner): desactiva la familia de Elementor y convierte.
- *  5. import   — importadores de SEO (Rank Math, Yoast) y comprobación de los respaldos de UpdraftPlus y Backuply.
- *  6. retire   — desactiva lo reemplazado cuya importación terminó.
+ *  5. import   — importadores de SEO (Rank Math, Yoast con Premium y SEOPress con PRO, completos) y comprobación de los
+ *                respaldos de UpdraftPlus y Backuply. Tras importar Yoast o SEOPress, su retire_gaps() dice si retirarlo
+ *                cambiaría algo para Google (verificación, bases de URL, redirecciones que servía): si sí, se queda activo.
+ *  6. retire   — desactiva lo reemplazado cuya importación terminó (y nada cambiaría al retirarlo).
  *  7. theme    — instala el tema propio y lo activa donde es seguro (Hello Elementor o un hijo suyo cuyo PHP se puede
  *                trasladar, con el Theme Builder de Elements cargado), tras guardar cómo se pintaba cada página; si no, dice
  *                por qué y qué hacer.
@@ -64,6 +66,23 @@ final class Full {
 		'cleanup' => 'Borrando lo reemplazado',
 		'finish'  => 'Preparando el informe',
 	);
+	/** Importaciones de la etapa 5 (las filas del mapa con su `import`). */
+	const IMPORTS = array( 'seo_rankmath', 'seo_yoast', 'seo_seopress', 'backups_sets' );
+	/**
+	 * Importadores completos de DIGITALÍSIMO SEO con cola por lotes (fases 1, 2 y 2b de docs/fusion/seo-lo-mejor.md) =>
+	 * [clase, nombre del plugin de origen]. El de Rank Math es el de siempre; los de Yoast y SEOPress dicen además, con
+	 * retire_gaps(), qué cambiaría al retirar el plugin.
+	 */
+	const SEO_IMPORTERS = array(
+		'seo_yoast'    => array( 'Digitalisimo_Integrations_Yoast_Import', 'Yoast SEO' ),
+		'seo_seopress' => array( 'Digitalisimo_Integrations_SEOPress_Import', 'SEOPress' ),
+	);
+	/**
+	 * Notas de esos importadores que no cambian nada de lo que se ve (lo ya importado antes, una regla más amplia, el
+	 * registro de 404): no van al informe de Migrar. Las demás, también los ajustes que se conservaron por estar editados o
+	 * heredados de la red (con ellos, títulos o plantillas pueden cambiar al retirar el plugin), van a «Necesita tu atención».
+	 */
+	const QUIET_NOTES = array( 'already_imported', 'redirect_existing', 'redirect_params', 'log_404' );
 	const BUDGET       = 20;
 	const STALE        = 600;
 	const CRON_DELAY   = 120;
@@ -1230,7 +1249,7 @@ final class Full {
 	}
 
 	private static function stage_import( array $state, $deadline ) {
-		$rows    = self::replaced_rows( $state, array( 'seo_rankmath', 'seo_yoast', 'backups_sets' ) );
+		$rows    = self::replaced_rows( $state, self::IMPORTS );
 		$targets = self::targets( $state );
 		while ( $state['cursor'] < count( $targets ) ) {
 			$site_id = $targets[ $state['cursor'] ];
@@ -1258,7 +1277,30 @@ final class Full {
 				return $state;
 			}
 		}
-		return self::next( $state, 'retire' );
+		return self::next( self::keep_seo( $state ), 'retire' );
+	}
+
+	/**
+	 * Yoast o SEOPress cuya retirada cambiaría algo en algún sitio (su retire_gaps(), anotado por import_site()): la fila
+	 * se queda sin reemplazo, con el motivo de cada sitio. En una red se queda en todos: un plugin activado en toda la red
+	 * no se puede desactivar sólo en un sitio, y desactivarlo en unos sí y en otros no lo dejaría a medias. Lo importado
+	 * se queda (DIGITALÍSIMO SEO no lo publica mientras el plugin de antes esté activo).
+	 */
+	private static function keep_seo( array $state ) {
+		foreach ( (array) ( $state['seo_gaps'] ?? array() ) as $key => $by_site ) {
+			if ( ! isset( $state['plan']['rows'][ $key ] ) || ! $by_site ) {
+				continue;
+			}
+			$why = array();
+			foreach ( (array) $by_site as $site_id => $gaps ) {
+				$why[] = ( ! empty( $state['network'] ) ? self::site_name( (int) $site_id ) . ': ' : '' ) . implode( '; ', (array) $gaps );
+			}
+			$row                            = $state['plan']['rows'][ $key ];
+			$state['plan']['rows'][ $key ]['by']     = '';
+			$state['plan']['rows'][ $key ]['delete'] = '';
+			$state['plan']['rows'][ $key ]['reason'] = sprintf( '%s se importó, pero se queda activo porque al retirarlo cambiaría lo que ve Google: %s. Cuando lo resuelvas, vuelve a pulsar Migrar: importa sólo lo que cambió y lo retira.', (string) $row['label'], implode( ' · ', $why ) );
+		}
+		return $state;
 	}
 
 	/**
@@ -1298,22 +1340,51 @@ final class Full {
 					return array( $state, 'wait', '' );
 				}
 				$done[ $kind ] = array( 'done' => true, 'count' => array_sum( array_map( 'intval', (array) ( $job['done'] ?? array() ) ) ), 'notes' => count( (array) ( $job['notes'] ?? array() ) ) );
-			} elseif ( 'seo_yoast' === $kind ) {
-				$class = 'Digitalisimo_Integrations_SEO';
-				if ( ! class_exists( $class ) || ! method_exists( $class, 'import_legacy' ) ) {
-					return array( $state, 'outdated', 'digitalisimo-seo', 'Esta versión de DIGITALÍSIMO SEO no puede importar Yoast SEO sin su pantalla.' );
+			} elseif ( isset( self::SEO_IMPORTERS[ $kind ] ) ) {
+				list( $class, $name ) = self::SEO_IMPORTERS[ $kind ];
+				foreach ( array( 'detect', 'start', 'job', 'run_batch', 'note_labels', 'retire_gaps' ) as $method ) {
+					if ( ! class_exists( $class ) || ! method_exists( $class, $method ) ) {
+						// Una versión de DIGITALÍSIMO SEO sin el importador completo (o sin retire_gaps()): se actualiza.
+						return array( $state, 'outdated', 'digitalisimo-seo', sprintf( 'Esta versión de DIGITALÍSIMO SEO no puede importar %s y comprobar qué cambiaría al retirarlo.', $name ) );
+					}
 				}
-				$cursor = (int) ( $done[ $kind ]['cursor'] ?? 0 );
-				do {
-					$batch  = (array) $class::import_legacy( array( 'yoast' ), $cursor, 200 );
-					$cursor = (int) ( $batch['next'] ?? 0 );
-					$done[ $kind ] = array( 'cursor' => $cursor, 'count' => (int) ( $done[ $kind ]['count'] ?? 0 ) + (int) ( $batch['imported'] ?? 0 ) );
-				} while ( empty( $batch['done'] ) && ( self::$cli || self::early() ) );
-				if ( empty( $batch['done'] ) ) {
+				if ( empty( $done[ $kind ]['started'] ) ) {
+					if ( empty( $class::detect()['any'] ) ) {
+						$done[ $kind ] = array( 'done' => true, 'count' => 0 );
+						$state         = self::seo_gaps( $state, $key, $site_id, (array) $class::retire_gaps() );
+						continue;
+					}
+					// Nunca sobre la caché de otro sitio: el importador lee y vuelve a guardar los ajustes del sitio.
+					self::assert_same_site();
+					$class::start();
+					$done[ $kind ] = array( 'started' => time() );
+				}
+				$job = (array) $class::job();
+				if ( 'running' === ( $job['status'] ?? '' ) && self::early() ) {
+					self::assert_same_site();
+					$class::run_batch();
+					$job = (array) $class::job();
+				}
+				if ( 'error' === ( $job['status'] ?? '' ) ) {
+					// Se detiene sin desactivar ni borrar nada: el plugin de antes sigue sirviendo. Lo ya importado se queda y,
+					// al volver a pulsar Migrar, el importador sólo trae lo que falta (huella por contenido y clave por regla).
+					$state['imports'][ $site_id ] = $done;
+					return array( $state, 'fail', sprintf( 'El importador de %s se detuvo: %s. No se desactivó ni se borró nada de %s.', $name, rtrim( (string) ( $job['error'] ?? '' ), '. ' ), $name ) );
+				}
+				if ( 'done' !== ( $job['status'] ?? '' ) || (int) ( $job['started'] ?? 0 ) < (int) $done[ $kind ]['started'] ) {
 					$state['imports'][ $site_id ] = $done;
 					return array( $state, 'wait', '' );
 				}
-				$done[ $kind ]['done'] = true;
+				$labels = (array) $class::note_labels();
+				$review = array();
+				foreach ( (array) ( $job['notes'] ?? array() ) as $code => $note ) {
+					if ( ! in_array( (string) $code, self::QUIET_NOTES, true ) ) {
+						$review[ (string) ( $labels[ $code ] ?? $code ) ] = (int) ( $note['count'] ?? 1 );
+					}
+				}
+				$done[ $kind ] = array( 'done' => true, 'count' => array_sum( array_map( 'intval', (array) ( $job['done'] ?? array() ) ) ), 'review' => array_slice( $review, 0, 20, true ) );
+				// ¿Cambiaría algo al retirarlo? Después de importar, en este sitio y con los valores efectivos (los de la red).
+				$state = self::seo_gaps( $state, $key, $site_id, (array) $class::retire_gaps() );
 			} elseif ( 'backups_sets' === $kind ) {
 				// Backups lee los respaldos de UpdraftPlus y Backuply en sus carpetas: se comprueba que los ve. El lector de
 				// UpdraftPlus se carga sólo cuando hace falta (Digitalisimo_Backups::load_updraft_import()).
@@ -1342,6 +1413,17 @@ final class Full {
 		return array( $state, 'done', '' );
 	}
 
+	/** Anota lo que cambiaría al retirar el plugin SEO de una fila en un sitio (vacío: nada). */
+	private static function seo_gaps( array $state, $key, $site_id, array $gaps ) {
+		$gaps = array_values( array_filter( array_map( 'strval', $gaps ) ) );
+		if ( $gaps ) {
+			$state['seo_gaps'][ $key ][ (int) $site_id ] = $gaps;
+		} else {
+			unset( $state['seo_gaps'][ $key ][ (int) $site_id ] );
+		}
+		return $state;
+	}
+
 	/** ¿Terminó la importación de esta fila en todos los sitios de la tarea? */
 	private static function imported( array $state, array $row ) {
 		if ( '' === (string) $row['import'] || 'content' === $row['import'] ) {
@@ -1363,7 +1445,7 @@ final class Full {
 		}
 		$network = ! empty( $state['network'] );
 		$any     = false;
-		foreach ( self::replaced_rows( $state, array( 'seo_rankmath', 'seo_yoast', 'backups_sets' ) ) as $row ) {
+		foreach ( self::replaced_rows( $state, self::IMPORTS ) as $row ) {
 			if ( ! self::imported( $state, $row ) || ! Replacements::is_active( Replacements::own_file( $row['by'] ) ) ) {
 				continue;
 			}
@@ -2775,6 +2857,9 @@ final class Full {
 			'uninstall_safe' => $safe,
 			// Instalados ahora (pudieron llegar después de empezar).
 			'dependents'     => Replacements::dependents( $row, (array) get_plugins() ),
+			// La desinstalación de SEOPress (uninstall.php) borra todas sus metas, opciones, reglas y tablas, en una red de
+			// todos los sitios, sólo con esta constante encendida: entonces se queda desactivado, sin borrar.
+			'wipes'          => 'seopress' === $row['key'] && defined( 'SEOPRESS_UNINSTALL' ) && SEOPRESS_UNINSTALL,
 		);
 		if ( 'updraftplus' === $row['key'] ) {
 			$updraft          = Replacements::updraft_state();
@@ -3298,20 +3383,33 @@ final class Full {
 			$items[] = array( 'Actualizado', implode( ', ', $up ) );
 		}
 		$imported = array();
+		$review   = array();
 		foreach ( (array) $state['imports'] as $site_id => $kinds ) {
 			foreach ( (array) $kinds as $kind_name => $row ) {
 				if ( ! empty( $row['done'] ) ) {
 					$imported[ $kind_name ] = (int) ( $imported[ $kind_name ] ?? 0 ) + (int) ( $row['count'] ?? 0 );
+					foreach ( (array) ( $row['review'] ?? array() ) as $text => $count ) {
+						$review[ $kind_name ][ $text ] = (int) ( $review[ $kind_name ][ $text ] ?? 0 ) + (int) $count;
+					}
 				}
 			}
 		}
-		$labels = array( 'seo_rankmath' => 'Rank Math → DIGITALÍSIMO SEO: %d datos', 'seo_yoast' => 'Yoast SEO → DIGITALÍSIMO SEO: %d campos', 'backups_sets' => 'Respaldos de UpdraftPlus y Backuply que DIGITALÍSIMO Backups ve para importar o restaurar: %d' );
+		$labels = array( 'seo_rankmath' => 'Rank Math → DIGITALÍSIMO SEO: %d datos', 'seo_yoast' => 'Yoast SEO → DIGITALÍSIMO SEO: %d datos', 'seo_seopress' => 'SEOPress → DIGITALÍSIMO SEO: %d datos', 'backups_sets' => 'Respaldos de UpdraftPlus y Backuply que DIGITALÍSIMO Backups ve para importar o restaurar: %d' );
 		$lines  = array();
 		foreach ( $imported as $kind_name => $count ) {
 			$lines[] = sprintf( $labels[ $kind_name ] ?? '%d', $count );
 		}
 		if ( $lines ) {
 			$items[] = array( 'Importado', implode( '; ', $lines ) );
+		}
+		// Lo que el importador de Yoast o de SEOPress no pudo pasar (o pasó inactivo) pide algo a una persona: una entrada
+		// por importador, con cuántos hay de cada cosa (sus notas, con su texto).
+		foreach ( $review as $kind_name => $texts ) {
+			$parts = array();
+			foreach ( $texts as $text => $count ) {
+				$parts[] = rtrim( (string) $text, '. ' ) . ( $count > 1 ? sprintf( ' (%d)', $count ) : '' );
+			}
+			$attention[] = esc_html( sprintf( 'Revisa lo que no pasó igual de %s a DIGITALÍSIMO SEO: %s.', self::SEO_IMPORTERS[ $kind_name ][1] ?? $kind_name, implode( '; ', $parts ) ) );
 		}
 		$replaced = array();
 		foreach ( $rows as $key => $row ) {
@@ -3357,6 +3455,11 @@ final class Full {
 		$same = array();
 		foreach ( (array) $state['kept'] as $key => $reason ) {
 			$label = $rows[ $key ]['label'] ?? ( 'hello-elementor' === $key ? 'Hello Elementor' : ( Replacements::PORTO === $key ? 'Porto' : ( 0 === strpos( (string) $key, 'child:' ) ? 'Tema hijo ' . substr( (string) $key, 6 ) : $key ) ) );
+			if ( ! empty( $state['seo_gaps'][ $key ] ) ) {
+				// Importado pero sin retirar (fase 2b): lo que cambiaría al retirarlo lo tiene que resolver una persona.
+				$attention[] = esc_html( (string) $reason );
+				continue;
+			}
 			if ( isset( $rows[ $key ] ) && ! empty( $rows[ $key ]['active'] ) && ! Replacements::active_files( array_keys( (array) $rows[ $key ]['files'] ), $network ) ) {
 				$off[ (string) $reason ][] = $label;
 			} else {

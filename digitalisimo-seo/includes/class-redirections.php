@@ -718,6 +718,19 @@ class Digitalisimo_Integrations_Redirections {
 		return $out;
 	}
 
+	/**
+	 * ¿Sirve DIGITALÍSIMO SEO esta redirección importada? Una regla activa con su clave de importación o, si el origen ya
+	 * tenía otra regla (la importación la conservó), una regla activa con el mismo origen. Fase 2b: DIGITALÍSIMO Migración
+	 * lo pregunta antes de retirar el plugin que la servía (Yoast SEO Premium o SEOPress).
+	 */
+	public static function serves( $import_key, array $source ) {
+		global $wpdb;
+		if ( '' !== (string) $import_key && $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . self::table() . " WHERE import_key = %s AND status = 'active' LIMIT 1", (string) $import_key ) ) ) return true; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$clean = self::sanitize_source( $source, (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) );
+		$ids   = $clean ? array_map( 'intval', self::rules_with_source( $clean ) ) : array();
+		return $ids && (bool) $wpdb->get_var( 'SELECT id FROM ' . self::table() . " WHERE status = 'active' AND id IN (" . implode( ',', $ids ) . ') LIMIT 1' ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- enteros.
+	}
+
 	/** IDs de las reglas (activas o inactivas), salvo $exclude, que ya tienen este origen (misma firma que signature()). */
 	public static function rules_with_source( array $source, $exclude = 0 ) {
 		if ( ! isset( $source['pattern'], $source['comparison'] ) ) return array();

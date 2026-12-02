@@ -535,6 +535,70 @@ class Digitalisimo_Integrations_Yoast_Import {
 		return false;
 	}
 
+	/** Si Yoast SEO Premium está activo en el sitio actual (sólo entonces sirve sus redirecciones). */
+	private static function premium_active() {
+		$premium = self::PLUGINS[1];
+		if ( in_array( $premium, (array) get_option( 'active_plugins', array() ), true ) ) return true;
+		return function_exists( 'is_multisite' ) && is_multisite() && isset( ( (array) get_site_option( 'active_sitewide_plugins', array() ) )[ $premium ] );
+	}
+
+	/**
+	 * Lo que dejaría de publicarse igual si se retira Yoast ahora (fase 2b de docs/fusion/seo-lo-mejor.md): DIGITALÍSIMO
+	 * Migración lo pregunta en cada sitio después de importar y, si algo cambiaría, deja Yoast activo y lo dice. Vacío si
+	 * Yoast no está activo aquí (no publica nada) o si DIGITALÍSIMO SEO ya publica lo mismo. Compara con los valores
+	 * efectivos (sitio → red → defecto): lo que el sitio hereda de la red y no coincide también cuenta.
+	 *
+	 * @return string[]
+	 */
+	public static function retire_gaps() {
+		if ( ! self::yoast_active() ) return array();
+		$yo   = array( 'titles' => (array) get_option( 'wpseo_titles', array() ), 'main' => (array) get_option( 'wpseo', array() ), 'social' => (array) get_option( 'wpseo_social', array() ) );
+		$ours = array();
+		foreach ( array( 'seo_verify_google', 'seo_verify_bing', 'seo_verify_yandex', 'seo_verify_baidu', 'seo_verify_pinterest', 'seo_strip_category_base' ) as $key ) $ours[ $key ] = Digitalisimo_Integrations_SEO_Resolver::option( $key, '' );
+		$ours['seo_redirect_enabled'] = Digitalisimo_Integrations_SEO_Resolver::option( 'seo_redirect_enabled', 1 );
+		$served  = self::premium_active() && self::redirect_rows( self::redirect_options() );
+		$missing = array();
+		if ( $served ) {
+			$home  = self::home_path();
+			$slash = '/' === substr( (string) get_option( 'permalink_structure' ), -1 );
+			foreach ( self::redirect_rows( self::redirect_options() ) as $row ) {
+				$data = self::map_redirection( $row, $home, $slash );
+				// Una fila que no se puede traducir (sin destino, código desconocido) Premium tampoco la servía.
+				if ( $data && ! Digitalisimo_Integrations_Redirections::serves( $data['import_key'], $data['sources'][0] ) ) $missing[] = self::excerpt( (string) ( $row['origin'] ?? '' ) );
+			}
+		}
+		return self::retire_gaps_from( $yo, $ours, array( 'served' => $served, 'missing' => $missing ) );
+	}
+
+	/**
+	 * Parte pura de retire_gaps(). `$yo`: opciones de Yoast (titles, main, social); `$ours`: valores efectivos de
+	 * DIGITALÍSIMO SEO; `$redirects`: `served` (Premium activo con redirecciones) y `missing` (las que no sirve).
+	 * La verificación de Ahrefs, la clave IndexNow y lo demás sin destino no cambian lo que ve Google: van al informe.
+	 *
+	 * @return string[]
+	 */
+	public static function retire_gaps_from( array $yo, array $ours, array $redirects ) {
+		$main   = (array) ( $yo['main'] ?? array() );
+		$social = (array) ( $yo['social'] ?? array() );
+		$titles = (array) ( $yo['titles'] ?? array() );
+		$code   = function( $value ) { return class_exists( 'Digitalisimo_Integrations_Verification' ) ? Digitalisimo_Integrations_Verification::sanitize_code( $value ) : trim( is_scalar( $value ) ? (string) $value : '' ); };
+		$gaps   = array();
+		$bad    = array();
+		foreach ( array( 'Google' => array( $main['googleverify'] ?? '', 'seo_verify_google' ), 'Bing' => array( $main['msverify'] ?? '', 'seo_verify_bing' ), 'Yandex' => array( $main['yandexverify'] ?? '', 'seo_verify_yandex' ), 'Baidu' => array( $main['baiduverify'] ?? '', 'seo_verify_baidu' ), 'Pinterest' => array( $social['pinterestverify'] ?? '', 'seo_verify_pinterest' ) ) as $label => $pair ) {
+			$theirs = $code( $pair[0] );
+			if ( '' !== $theirs && $theirs !== $code( $ours[ $pair[1] ] ?? '' ) ) $bad[] = $label;
+		}
+		if ( $bad ) $gaps[] = sprintf( 'su código de verificación de %s no es el que publicaría DIGITALÍSIMO SEO (este sitio tiene otro o lo hereda de la red)', implode( ', ', $bad ) );
+		$strip = self::flag( $titles['stripcategorybase'] ?? false );
+		if ( $strip !== (bool) (int) ( $ours['seo_strip_category_base'] ?? 0 ) ) $gaps[] = $strip ? 'Yoast quita la base de las categorías y DIGITALÍSIMO SEO no la quitaría (este sitio o la red lo tienen así): sus URL cambiarían' : 'DIGITALÍSIMO SEO quitaría la base de las categorías y Yoast no la quita (lo hereda de la red): sus URL cambiarían';
+		if ( ! empty( $redirects['served'] ) && empty( $ours['seo_redirect_enabled'] ) ) $gaps[] = 'las redirecciones de DIGITALÍSIMO SEO están apagadas (SEO → Redirecciones): las de Yoast SEO Premium dejarían de funcionar';
+		elseif ( ! empty( $redirects['served'] ) && ! empty( $redirects['missing'] ) ) {
+			$n      = count( $redirects['missing'] );
+			$gaps[] = sprintf( 1 === $n ? '%d redirección de Yoast SEO Premium no quedó activa en DIGITALÍSIMO SEO (%s): revísala y actívala en SEO → Redirecciones' : '%d redirecciones de Yoast SEO Premium no quedaron activas en DIGITALÍSIMO SEO (%s): revísalas y actívalas en SEO → Redirecciones', $n, implode( ', ', array_slice( array_map( 'strval', (array) $redirects['missing'] ), 0, 5 ) ) );
+		}
+		return $gaps;
+	}
+
 	/**
 	 * Si la red debe encolar un sitio: con datos de Yoast, y Yoast activo o sin datos propios ni de otro plugin SEO. Un residuo
 	 * de Yoast en un sitio que ya pasó a otro plugin pisaría el estado vigente (pura).

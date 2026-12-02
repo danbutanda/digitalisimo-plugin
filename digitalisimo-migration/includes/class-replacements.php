@@ -15,8 +15,13 @@ use Digitalisimo\Elements\Legacy\Retire;
  * - La familia de Elementor (Elementor, Elementor Pro, PRO Elements, Element Pack Pro, Lite y Addon, Prime Slider Pro y
  *   Lite) la reconoce y la desactiva `Retire` (una sola fuente por regla); aquí sólo se añade cuándo puede borrarse.
  * - SEO: Rank Math (importador completo RM1, `Digitalisimo_Integrations_RankMath_Import`, que lee sus metas, opciones y
- *   tabla de redirecciones aunque esté desactivado) y Yoast SEO (importador de metas de contenido de DIGITALÍSIMO SEO).
- *   Yoast SEO Premium no tiene importador de sus redirecciones: con él, Yoast se queda como está.
+ *   tabla de redirecciones aunque esté desactivado), Yoast SEO con Premium (`Digitalisimo_Integrations_Yoast_Import`,
+ *   fase 1 de docs/fusion/seo-lo-mejor.md) y SEOPress con PRO (`Digitalisimo_Integrations_SEOPress_Import`, fase 2): sus
+ *   importadores completos, con cola por lotes, informe y sin duplicar al repetirse. Desde la fase 2b, Yoast y SEOPress
+ *   se retiran como Rank Math, con dos barreras más: lo que no tiene destino en DIGITALÍSIMO SEO y está en uso (yoast_gaps(),
+ *   seopress_gaps(), antes de importar) y lo que cambiaría al retirarlos después de importar (su `retire_gaps()`: códigos
+ *   de verificación, bases de URL y redirecciones que servían). Con cualquiera de los dos, se quedan activos y el informe
+ *   dice por qué.
  * - Backups: UpdraftPlus y Backuply. Backups lee sus conjuntos de respaldos en sus carpetas de `wp-content`
  *   (`Digitalisimo_Backups_Updraft_Import`, `Digitalisimo_Backups_Backuply_Import`) y los importa cuando se pide; Migrar
  *   nunca toca esas carpetas. La desinstalación de UpdraftPlus 1.26 sólo borra opciones (y sólo si su ajuste
@@ -26,7 +31,8 @@ use Digitalisimo\Elements\Legacy\Retire;
  * Reglas de borrado (`delete`), además de las barreras generales de Full::cleanup() (respaldo verificado, ninguna etapa
  * fallida, portada verificada, plugin desactivado en todas partes y su reemplazo activo):
  * - `content`: cuando la conversión de contenido terminó sin nada que lo necesite (informe de la tarea de Migrar).
- * - `import`: cuando su importador terminó en esta tarea.
+ * - `import`: cuando su importador terminó en esta tarea (SEOPress, además, si su desinstalación no borra sus datos:
+ *   con `SEOPRESS_UNINSTALL` se queda desactivado, sin borrar).
  * - `kept_data`: sólo si su desinstalación conserva lo que Backups necesita para seguir viendo sus respaldos.
  * - `never`: se desactiva y se queda instalado.
  * - `theme`: con el tema propio activo y verificado, si ningún sitio ni tema hijo lo usa.
@@ -68,10 +74,11 @@ final class Replacements {
 	const ROWS = array(
 		'rank-math'     => array( 'file' => 'rank-math.php', 'folder' => 'seo-by-rank-math', 'name' => '/^Rank Math/i', 'label' => 'Rank Math SEO', 'by' => 'digitalisimo-seo', 'import' => 'seo_rankmath', 'delete' => 'import', 'group' => 'rank-math', 'imports' => 'Metas de cada contenido y término, ajustes, redirecciones y bases de URL (importador de Rank Math de DIGITALÍSIMO SEO; lo que no tiene equivalente queda en su informe).' ),
 		'rank-math-pro' => array( 'file' => 'rank-math-pro.php', 'folder' => 'seo-by-rank-math-pro', 'name' => '/^Rank Math/i', 'label' => 'Rank Math SEO PRO', 'by' => 'digitalisimo-seo', 'import' => 'seo_rankmath', 'delete' => 'import', 'group' => 'rank-math', 'imports' => 'Lo mismo que Rank Math (PRO guarda sus datos en las mismas metas y opciones).' ),
-		'yoast'         => array( 'file' => 'wp-seo.php', 'folder' => 'wordpress-seo', 'name' => '/^Yoast SEO$/i', 'label' => 'Yoast SEO', 'by' => 'digitalisimo-seo', 'import' => 'seo_yoast', 'delete' => 'import', 'group' => 'yoast', 'imports' => 'Título SEO, meta descripción, palabra clave, canonical, noindex y contenido pilar de cada contenido. Sus plantillas globales de títulos no se importan: DIGITALÍSIMO SEO usa las suyas.' ),
-		'yoast-premium' => array( 'file' => 'wp-seo-premium.php', 'folder' => 'wordpress-seo-premium', 'name' => '/^Yoast SEO Premium/i', 'label' => 'Yoast SEO Premium', 'by' => '', 'blocks' => 'yoast', 'group' => 'yoast-premium', 'reason' => 'Sus redirecciones y ajustes de Premium no tienen importador en DIGITALÍSIMO SEO: Yoast SEO y Yoast SEO Premium se quedan como están.' ),
+		'yoast'         => array( 'file' => 'wp-seo.php', 'folder' => 'wordpress-seo', 'name' => '/^Yoast SEO$/i', 'label' => 'Yoast SEO', 'by' => 'digitalisimo-seo', 'import' => 'seo_yoast', 'delete' => 'import', 'group' => 'yoast', 'imports' => 'Todo lo de cada contenido y término (títulos con sus variables, descripción, keywords, canonical, robots, Open Graph, migas, categoría principal y schema), sus ajustes y plantillas, la verificación de buscadores y las redirecciones de Premium (importador de Yoast de DIGITALÍSIMO SEO; lo que no tiene destino queda en el informe).' ),
+		'yoast-premium' => array( 'file' => 'wp-seo-premium.php', 'folder' => 'wordpress-seo-premium', 'name' => '/^Yoast SEO Premium/i', 'label' => 'Yoast SEO Premium', 'by' => 'digitalisimo-seo', 'import' => 'seo_yoast', 'delete' => 'import', 'group' => 'yoast', 'imports' => 'Lo mismo que Yoast SEO, con sus redirecciones y keywords adicionales.' ),
 		'aioseo'        => array( 'file' => 'all_in_one_seo_pack.php', 'folder' => 'all-in-one-seo-pack', 'name' => '/^All in One SEO/i', 'label' => 'All in One SEO', 'by' => '', 'group' => 'aioseo', 'reason' => 'DIGITALÍSIMO SEO no tiene importador de All in One SEO: se queda, y DIGITALÍSIMO SEO no publica señales mientras esté activo.' ),
-		'seopress'      => array( 'file' => 'seopress.php', 'folder' => 'wp-seopress', 'name' => '/^SEOPress/i', 'label' => 'SEOPress', 'by' => '', 'group' => 'seopress', 'reason' => 'DIGITALÍSIMO SEO no tiene importador de SEOPress: se queda, y DIGITALÍSIMO SEO no publica señales mientras esté activo.' ),
+		'seopress'      => array( 'file' => 'seopress.php', 'folder' => 'wp-seopress', 'name' => '/^SEOPress$/i', 'label' => 'SEOPress', 'by' => 'digitalisimo-seo', 'import' => 'seo_seopress', 'delete' => 'import', 'group' => 'seopress', 'imports' => 'Todo lo de cada contenido y término (títulos con sus variables, descripción, keywords, canonical, robots, social, migas, categoría principal y su redirección propia), sus ajustes y plantillas, la verificación de buscadores y las redirecciones de PRO (importador de SEOPress de DIGITALÍSIMO SEO; lo que no tiene destino queda en el informe).' ),
+		'seopress-pro'  => array( 'file' => 'seopress-pro.php', 'folder' => 'wp-seopress-pro', 'name' => '/^SEOPress PRO/i', 'label' => 'SEOPress PRO', 'by' => 'digitalisimo-seo', 'import' => 'seo_seopress', 'delete' => 'import', 'group' => 'seopress', 'imports' => 'Lo mismo que SEOPress, con sus redirecciones y sus migas.' ),
 		'seo-framework' => array( 'file' => 'autodescription.php', 'folder' => 'autodescription', 'name' => '/^The SEO Framework/i', 'label' => 'The SEO Framework', 'by' => '', 'group' => 'seo-framework', 'reason' => 'DIGITALÍSIMO SEO no tiene importador de The SEO Framework: se queda, y DIGITALÍSIMO SEO no publica señales mientras esté activo.' ),
 		'updraftplus'   => array( 'file' => 'updraftplus.php', 'folder' => 'updraftplus', 'name' => '/^UpdraftPlus/i', 'label' => 'UpdraftPlus', 'by' => 'digitalisimo-backups', 'import' => 'backups_sets', 'delete' => 'kept_data', 'group' => 'updraftplus', 'imports' => 'Sus respaldos se quedan en su carpeta y DIGITALÍSIMO Backups los muestra para importarlos o restaurarlos; sus respaldos programados los hace desde ahora DIGITALÍSIMO Backups.' ),
 		'backuply'      => array( 'file' => 'backuply.php', 'folder' => 'backuply', 'name' => '/^Backuply/i', 'label' => 'Backuply', 'by' => 'digitalisimo-backups', 'import' => 'backups_sets', 'delete' => 'never', 'group' => 'backuply', 'imports' => 'Sus respaldos se quedan en wp-content/backuply y DIGITALÍSIMO Backups los muestra para importarlos o restaurarlos.' ),
@@ -178,33 +185,184 @@ final class Replacements {
 		return $out;
 	}
 
+	/** Grupos de SEO con barreras propias antes de importar => [función de este sitio, plugins que dependen de ellos]. */
+	const SEO_GAPS = array(
+		'yoast'    => array( 'yoast_gaps', '/^Yoast SEO:|^Yoast (Local|News|Video|WooCommerce) SEO/i' ),
+		'seopress' => array( 'seopress_gaps', '/^SEOPress (?!PRO$)/i' ),
+	);
+
 	/**
-	 * Lo que Yoast SEO tiene en uso y el importador de DIGITALÍSIMO SEO no trae (sólo trae seis metas de cada
-	 * contenido). Con algo de esto, retirar Yoast cambiaría URLs, metas o verificaciones: Yoast se queda activo.
+	 * Lo que Yoast SEO publica en este sitio y DIGITALÍSIMO SEO no puede publicar igual (fase 2b): con algo de esto, retirar
+	 * Yoast cambiaría lo que ve Google o los visitantes, así que se queda activo y no se importa. Sólo lo que de verdad no
+	 * tiene destino: ocultar de Google un tipo de contenido, una taxonomía o un archivo de tipo entero (DIGITALÍSIMO SEO
+	 * sólo tiene noindex por contenido y por término), el canonical propio de un término y su shortcode o sus bloques
+	 * dinámicos de migas en un contenido publicado o en el PHP de un tema hijo. Lo que se importa (títulos, plantillas,
+	 * base de las categorías, verificación, redirecciones de Premium…) ya no lo retiene: lo comprueba después de importar
+	 * su `retire_gaps()`. Un tipo o una taxonomía sin nada publicado no cuenta (no hay qué ocultar).
 	 *
 	 * @return string[]
 	 */
 	public static function yoast_gaps() {
-		global $wpdb;
 		$gaps   = array();
 		$titles = (array) get_option( 'wpseo_titles', array() );
-		if ( ! empty( $titles['stripcategorybase'] ) ) {
-			$gaps[] = 'quitar la base de las categorías (sin ella, sus URL darían 404)';
-		}
-		if ( array_filter( (array) get_option( 'wpseo_taxonomy_meta', array() ) ) ) {
-			$gaps[] = 'títulos y descripciones de categorías y etiquetas';
-		}
-		$main = (array) get_option( 'wpseo', array() );
-		foreach ( array( 'googleverify', 'msverify', 'yandexverify', 'baiduverify', 'pinterestverify' ) as $key ) {
-			if ( '' !== trim( (string) ( $main[ $key ] ?? '' ) ) ) {
-				$gaps[] = 'códigos de verificación de buscadores';
-				break;
+		$on     = static function ( $value ) {
+			return in_array( $value, array( true, 1, '1', 'on', 'true' ), true );
+		};
+		foreach ( $titles as $key => $value ) {
+			if ( ! $on( $value ) || ! preg_match( '/^noindex-(tax-|ptarchive-)?([a-z0-9_-]+)$/', (string) $key, $m ) ) {
+				continue;
+			}
+			if ( 'tax-' === $m[1] ) {
+				$what = self::hidden_taxonomy( $m[2] );
+			} elseif ( in_array( $m[2], array( 'author-wpseo', 'author-noposts-wpseo', 'archive-wpseo', 'subpages-wpseo', 'attachment' ), true ) ) {
+				continue; // Autores, fechas y adjuntos sí tienen ajuste propio (los trae el importador).
+			} else {
+				$what = self::hidden_type( $m[2], 'ptarchive-' === $m[1] );
+			}
+			if ( '' !== $what ) {
+				$gaps[] = sprintf( 'Yoast oculta de Google %s y DIGITALÍSIMO SEO no tiene ese ajuste para todo el grupo', $what );
 			}
 		}
-		if ( isset( $wpdb->postmeta ) && $wpdb->get_var( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE ( meta_key LIKE %s OR meta_key LIKE %s ) AND meta_value <> '' LIMIT 1", $wpdb->esc_like( '_yoast_wpseo_primary_' ) . '%', $wpdb->esc_like( '_yoast_wpseo_opengraph-' ) . '%' ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			$gaps[] = 'categoría principal u Open Graph propios de algunos contenidos';
+		foreach ( (array) get_option( 'wpseo_taxonomy_meta', array() ) as $terms ) {
+			foreach ( (array) $terms as $values ) {
+				if ( is_array( $values ) && '' !== trim( (string) ( $values['wpseo_canonical'] ?? '' ) ) ) {
+					$gaps[] = 'categorías o etiquetas con canonical propio (los términos aún no lo tienen en DIGITALÍSIMO SEO)';
+					break 2;
+				}
+			}
+		}
+		return array_merge( $gaps, self::used_in_site( array( '[wpseo_breadcrumb', '<!-- wp:yoast-seo/' ), array( 'yoast_breadcrumb(' ), 'el shortcode o los bloques de migas de Yoast' ) );
+	}
+
+	/**
+	 * Lo mismo para SEOPress (fase 2b): ocultar de Google todo el sitio, un tipo de contenido, un archivo o una taxonomía
+	 * enteros, el canonical propio de un término, su robots.txt propio de PRO y sus shortcodes o bloques en un contenido
+	 * publicado o en el PHP de un tema hijo.
+	 *
+	 * @return string[]
+	 */
+	public static function seopress_gaps() {
+		global $wpdb;
+		$gaps   = array();
+		$titles = (array) get_option( 'seopress_titles_option_name', array() );
+		$yes    = static function ( $value ) {
+			return is_scalar( $value ) && in_array( strtolower( trim( (string) $value ) ), array( 'yes', '1', 'on', 'true' ), true );
+		};
+		if ( $yes( $titles['seopress_titles_noindex'] ?? '' ) ) {
+			$gaps[] = 'SEOPress oculta de Google todo el sitio';
+		}
+		foreach ( array( 'seopress_titles_single_titles' => false, 'seopress_titles_archive_titles' => true ) as $option => $archive ) {
+			foreach ( (array) ( $titles[ $option ] ?? array() ) as $type => $row ) {
+				$what = is_array( $row ) && $yes( $row['noindex'] ?? '' ) && 'attachment' !== $type ? self::hidden_type( (string) $type, $archive ) : '';
+				if ( '' !== $what ) {
+					$gaps[] = sprintf( 'SEOPress oculta de Google %s y DIGITALÍSIMO SEO no tiene ese ajuste para todo el grupo', $what );
+				}
+			}
+		}
+		foreach ( (array) ( $titles['seopress_titles_tax_titles'] ?? array() ) as $tax => $row ) {
+			$what = is_array( $row ) && $yes( $row['noindex'] ?? '' ) ? self::hidden_taxonomy( (string) $tax ) : '';
+			if ( '' !== $what ) {
+				$gaps[] = sprintf( 'SEOPress oculta de Google %s y DIGITALÍSIMO SEO no tiene ese ajuste para todo el grupo', $what );
+			}
+		}
+		if ( isset( $wpdb->termmeta ) && $wpdb->get_var( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->termmeta} WHERE meta_key = %s AND meta_value <> '' LIMIT 1", '_seopress_robots_canonical' ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$gaps[] = 'categorías o etiquetas con canonical propio (los términos aún no lo tienen en DIGITALÍSIMO SEO)';
+		}
+		$pro = (array) get_option( 'seopress_pro_option_name', array() );
+		if ( $yes( $pro['seopress_robots_enable'] ?? '' ) && '' !== trim( (string) ( $pro['seopress_robots_file'] ?? '' ) ) && self::is_active( 'wp-seopress-pro/seopress-pro.php' ) ) {
+			$gaps[] = 'su robots.txt propio de SEOPress PRO (pásalo a SEO → Robots)';
+		}
+		return array_merge( $gaps, self::used_in_site( array( '[seopress_', '<!-- wp:wpseopress/' ), array( 'seopress_display_breadcrumbs(' ), 'shortcodes o bloques de SEOPress' ) );
+	}
+
+	/**
+	 * «los contenidos de tipo X» si ese tipo (o su archivo) es público y tiene algo publicado; '' si no hay qué ocultar. Por
+	 * SQL: en una red, con el sitio conmutado, los tipos registrados son los del sitio principal.
+	 */
+	private static function hidden_type( $type, $archive ) {
+		global $wpdb;
+		$object = function_exists( 'get_post_type_object' ) ? get_post_type_object( $type ) : null;
+		if ( $object && ( empty( $object->public ) || ( $archive && empty( $object->has_archive ) ) ) ) {
+			return '';
+		}
+		if ( ! isset( $wpdb->posts ) || ! $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = %s AND post_status = 'publish' LIMIT 1", $type ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			return '';
+		}
+		return sprintf( $archive ? 'el archivo de «%s»' : 'los contenidos de tipo «%s»', $type );
+	}
+
+	/** «las páginas de la taxonomía X» si es pública y tiene algún término en uso; '' si no. */
+	private static function hidden_taxonomy( $taxonomy ) {
+		global $wpdb;
+		$object = function_exists( 'get_taxonomy' ) ? get_taxonomy( $taxonomy ) : null;
+		if ( $object && empty( $object->public ) ) {
+			return '';
+		}
+		if ( ! isset( $wpdb->term_taxonomy ) || ! $wpdb->get_var( $wpdb->prepare( "SELECT term_taxonomy_id FROM {$wpdb->term_taxonomy} WHERE taxonomy = %s AND count > 0 LIMIT 1", $taxonomy ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			return '';
+		}
+		return sprintf( 'las páginas de la taxonomía «%s»', $taxonomy );
+	}
+
+	/**
+	 * Un shortcode o un bloque dinámico del plugin SEO en un contenido publicado (o en el contenido de Elementor), o una de
+	 * sus funciones en el PHP del tema hijo activo: sin el plugin, ese contenido mostraría el shortcode tal cual o nada.
+	 * El tema padre no se lee: los temas comerciales llaman a esas funciones sólo si existen y si se eligió en sus ajustes.
+	 *
+	 * @return string[]
+	 */
+	private static function used_in_site( array $needles, array $functions, $what ) {
+		global $wpdb;
+		$gaps = array();
+		if ( isset( $wpdb->posts, $wpdb->postmeta ) ) {
+			$content = array();
+			$meta    = array();
+			foreach ( $needles as $needle ) {
+				$content[] = $wpdb->prepare( 'post_content LIKE %s', '%' . $wpdb->esc_like( $needle ) . '%' );
+				$meta[]    = $wpdb->prepare( 'meta_value LIKE %s', '%' . $wpdb->esc_like( $needle ) . '%' );
+			}
+			$found = $wpdb->get_var( "SELECT ID FROM {$wpdb->posts} WHERE post_status IN ('publish','private','future') AND post_type <> 'revision' AND ( " . implode( ' OR ', $content ) . ' ) LIMIT 1' ) // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- partes preparadas arriba.
+				|| $wpdb->get_var( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND ( ", '_elementor_data' ) . implode( ' OR ', $meta ) . ' ) LIMIT 1' ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+			if ( $found ) {
+				$gaps[] = sprintf( 'contenidos que usan %s (sin él se verían rotos)', $what );
+			}
+		}
+		$template   = function_exists( 'get_template' ) ? (string) get_template() : '';
+		$stylesheet = function_exists( 'get_stylesheet' ) ? (string) get_stylesheet() : '';
+		if ( '' !== $stylesheet && $stylesheet !== $template && function_exists( 'get_theme_root' ) ) {
+			foreach ( self::php_files( trailingslashit( get_theme_root( $stylesheet ) ) . $stylesheet ) as $file ) {
+				$code = (string) @file_get_contents( $file, false, null, 0, 1048576 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+				foreach ( $functions as $function ) {
+					if ( false !== stripos( $code, $function ) ) {
+						$gaps[] = sprintf( 'el tema hijo «%s» pinta %s', $stylesheet, $what );
+						break 2;
+					}
+				}
+			}
 		}
 		return $gaps;
+	}
+
+	/** Archivos PHP de una carpeta (hasta 300, sin seguir enlaces). */
+	private static function php_files( $dir ) {
+		if ( ! is_dir( $dir ) ) {
+			return array();
+		}
+		$out = array();
+		try {
+			$it = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ) );
+			foreach ( $it as $file ) {
+				if ( $file->isFile() && 'php' === strtolower( $file->getExtension() ) ) {
+					$out[] = $file->getPathname();
+					if ( count( $out ) >= 300 ) {
+						break;
+					}
+				}
+			}
+		} catch ( \Exception $e ) {
+			return $out;
+		}
+		return $out;
 	}
 
 	/**
@@ -259,23 +417,41 @@ final class Replacements {
 				$rows[ $key ]['reason'] = sprintf( 'Lo necesita %s («Requires Plugins»): se queda como está.', implode( ', ', $dependents ) );
 			}
 		}
-		// Yoast con ajustes que su importador no trae se queda activo, en cada sitio de la red que los use.
-		if ( isset( $rows['yoast'] ) && '' !== (string) $rows['yoast']['by'] ) {
-			$gaps = array();
+		// Yoast y SEOPress con algo en uso que DIGITALÍSIMO SEO no puede publicar igual (o un complemento suyo activo que
+		// depende de ellos) se quedan activos y no se importan, en cada sitio de la red donde estén activos: donde no lo
+		// están no publican nada, así que nada los retiene.
+		foreach ( self::SEO_GAPS as $key => $check ) {
+			if ( ! isset( $rows[ $key ] ) || '' === (string) $rows[ $key ]['by'] ) {
+				continue;
+			}
+			$gaps   = array();
+			$addons = array();
+			foreach ( $plugins as $file => $data ) {
+				if ( ! isset( $rows[ $key ]['files'][ $file ] ) && preg_match( $check[1], (string) ( $data['Name'] ?? '' ) ) && self::active_files( array( (string) $file ), $network ) ) {
+					$addons[] = (string) $data['Name'];
+				}
+			}
+			if ( $addons ) {
+				$gaps[] = sprintf( '%s, activo, lo necesita', implode( ', ', $addons ) );
+			}
 			foreach ( $network && is_multisite() ? Retire::sites() : array( (int) get_current_blog_id() ) as $site_id ) {
 				$switch = is_multisite() && (int) $site_id !== (int) get_current_blog_id();
 				if ( $switch ) {
 					switch_to_blog( (int) $site_id );
 				}
-				$gaps = array_merge( $gaps, self::yoast_gaps() );
-				if ( $switch ) {
-					restore_current_blog();
+				try {
+					$here = array_filter( array_keys( $rows[ $key ]['files'] ), array( __CLASS__, 'is_active' ) );
+					$gaps = array_merge( $gaps, $here ? (array) call_user_func( array( __CLASS__, $check[0] ) ) : array() );
+				} finally {
+					if ( $switch ) {
+						restore_current_blog();
+					}
 				}
 			}
 			if ( $gaps ) {
-				$rows['yoast']['by']     = '';
-				$rows['yoast']['delete'] = '';
-				$rows['yoast']['reason'] = 'Yoast SEO tiene en uso lo que el importador de DIGITALÍSIMO SEO no trae (' . implode( '; ', array_values( array_unique( $gaps ) ) ) . '): se queda activo para no cambiar URL ni metas.';
+				$rows[ $key ]['by']     = '';
+				$rows[ $key ]['delete'] = '';
+				$rows[ $key ]['reason'] = sprintf( '%s tiene en uso lo que DIGITALÍSIMO SEO no puede publicar igual (%s): se queda activo, sin importar, para no cambiar URL, metas ni lo que se ve.', $rows[ $key ]['label'], implode( '; ', array_values( array_unique( $gaps ) ) ) );
 			}
 		}
 		$theme = self::theme_state();
@@ -368,7 +544,13 @@ final class Replacements {
 			case 'never':
 				return array( false, self::DELETE_TEXT['never'] );
 			case 'import':
-				return empty( $facts['imported'] ) ? array( false, 'Su importación no terminó.' ) : array( true, '' );
+				if ( empty( $facts['imported'] ) ) {
+					return array( false, 'Su importación no terminó.' );
+				}
+				if ( ! empty( $facts['wipes'] ) ) {
+					return array( false, 'Su desinstalación borraría todos sus datos (SEOPRESS_UNINSTALL está activado en wp-config.php) y, en una red, los de todos los sitios: se queda desactivado, sin borrar. Sus datos ya están importados en DIGITALÍSIMO SEO; bórralo desde Plugins si ya no los necesitas.' );
+				}
+				return array( true, '' );
 			case 'kept_data':
 				if ( empty( $facts['imported'] ) ) {
 					return array( false, 'DIGITALÍSIMO Backups no comprobó sus respaldos.' );

@@ -326,6 +326,7 @@ class Digitalisimo_Integrations_SEOPress_Import {
 		if ( '' !== $text( $a, 'seopress_advanced_advanced_seznam' ) || '' !== $text( $a, 'seopress_advanced_advanced_facebook' ) ) $notes[] = 'other_verify';
 		if ( $a ) {
 			$want['seo_strip_category_base']  = self::yes( $a['seopress_advanced_advanced_category_url'] ?? '' ) ? 1 : 0;
+			$want['seo_strip_product_cat_base'] = self::yes( $a['seopress_advanced_advanced_product_cat_url'] ?? '' ) ? 1 : 0;
 			$want['seo_redirect_attachments'] = self::yes( $a['seopress_advanced_advanced_attachments'] ?? '' ) || self::yes( $a['seopress_advanced_advanced_attachments_file'] ?? '' ) ? 1 : 0;
 		}
 
@@ -453,6 +454,91 @@ class Digitalisimo_Integrations_SEOPress_Import {
 		if ( empty( $redirect['enabled'] ) ) return 'redirect_disabled';
 		if ( 'only_logged_in' === ( $redirect['logged'] ?? '' ) ) return 'redirect_logged_in';
 		return $active ? '' : 'redirect_stale';
+	}
+
+	/**
+	 * Lo que dejaría de publicarse igual si se retira SEOPress ahora (fase 2b de docs/fusion/seo-lo-mejor.md): DIGITALÍSIMO
+	 * Migración lo pregunta en cada sitio después de importar y, si algo cambiaría, deja SEOPress activo y lo dice. Vacío
+	 * si SEOPress no está activo aquí o si DIGITALÍSIMO SEO ya publica lo mismo, con los valores efectivos (sitio → red →
+	 * defecto). Cuentan las reglas de la lista de PRO que servía (activas, para todos o para visitantes, con el módulo
+	 * encendido) y la redirección propia de cada contenido publicado y de cada término (la sirve SEOPress sin PRO).
+	 *
+	 * @return string[]
+	 */
+	public static function retire_gaps() {
+		if ( ! self::active() ) return array();
+		$ours = array();
+		foreach ( array( 'seo_verify_google', 'seo_verify_bing', 'seo_verify_yandex', 'seo_verify_baidu', 'seo_verify_pinterest', 'seo_strip_category_base', 'seo_strip_product_cat_base' ) as $key ) $ours[ $key ] = Digitalisimo_Integrations_SEO_Resolver::option( $key, '' );
+		$ours['seo_redirect_enabled'] = Digitalisimo_Integrations_SEO_Resolver::option( 'seo_redirect_enabled', 1 );
+		$served  = 0;
+		$missing = array();
+		global $wpdb;
+		if ( self::serving() ) {
+			$after = 0;
+			do {
+				$posts = (array) $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_title FROM {$wpdb->posts} WHERE post_type = %s AND post_status = 'publish' AND ID > %d ORDER BY ID ASC LIMIT %d", 'seopress_404', $after, 500 ), ARRAY_A );
+				$ctx   = array( 'home_path' => self::home_path(), 'home_host' => self::home_host(), 'slash' => '/' === substr( (string) get_option( 'permalink_structure' ), -1 ), 'serving' => true );
+				foreach ( $posts as $post ) {
+					$id    = (int) $post['ID'];
+					$after = max( $after, $id );
+					$row   = array( 'origin' => (string) $post['post_title'], 'to' => (string) get_post_meta( $id, self::PREFIX . 'redirections_value', true ), 'code' => (int) get_post_meta( $id, self::PREFIX . 'redirections_type', true ), 'enabled' => self::yes( get_post_meta( $id, self::PREFIX . 'redirections_enabled', true ) ), 'regex' => self::yes( get_post_meta( $id, self::PREFIX . 'redirections_enabled_regex', true ) ), 'logged' => (string) get_post_meta( $id, self::PREFIX . 'redirections_logged_status', true ) );
+					// Sin tipo es el registro de 404; desactivada, sólo para conectados o regex sin estado de sesión no se servía.
+					if ( ! $row['code'] || ! $row['enabled'] || 'only_logged_in' === $row['logged'] || ( $row['regex'] && '' === $row['logged'] ) ) continue;
+					$data = self::map_redirection( $row, $ctx );
+					if ( ! $data ) continue; // Sin destino válido tampoco la servía.
+					$served++;
+					if ( ! Digitalisimo_Integrations_Redirections::serves( $data['import_key'], $data['sources'][0] ) ) $missing[] = self::excerpt( $row['origin'] );
+				}
+			} while ( count( $posts ) >= 500 );
+		}
+		// Redirección propia de contenidos publicados y de términos: SEOPress la sirve sin PRO.
+		$own = array(
+			'post' => array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND pm.meta_value = 'yes' AND p.post_status = 'publish' AND p.post_type NOT IN (" . self::own_types_sql() . ')', self::PREFIX . 'redirections_enabled' ) ) ), // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			'term' => array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT term_id FROM {$wpdb->termmeta} WHERE meta_key = %s AND meta_value = 'yes'", self::PREFIX . 'redirections_enabled' ) ) ),
+		);
+		foreach ( $own as $kind => $ids ) {
+			foreach ( $ids as $id ) {
+				$values   = 'post' === $kind ? array( 'enabled' => get_post_meta( $id, self::PREFIX . 'redirections_enabled', true ), 'to' => get_post_meta( $id, self::PREFIX . 'redirections_value', true ), 'logged' => get_post_meta( $id, self::PREFIX . 'redirections_logged_status', true ) ) : array( 'enabled' => get_term_meta( $id, self::PREFIX . 'redirections_enabled', true ), 'to' => get_term_meta( $id, self::PREFIX . 'redirections_value', true ), 'logged' => get_term_meta( $id, self::PREFIX . 'redirections_logged_status', true ) );
+				if ( ! self::yes( $values['enabled'] ) || '' === trim( (string) $values['to'] ) || 'only_logged_in' === (string) $values['logged'] ) continue;
+				if ( 'post' === $kind && 'publish' !== get_post_status( $id ) ) continue;
+				$url = 'post' === $kind ? (string) get_permalink( $id ) : ( function_exists( 'get_term_link' ) ? get_term_link( (int) $id ) : '' );
+				list( $path ) = is_string( $url ) && '' !== $url ? Digitalisimo_Integrations_Redirections::relative( $url, self::home_path() ) : array( '' );
+				$served++;
+				if ( ! Digitalisimo_Integrations_Redirections::serves( 'seopress-' . $kind . ':' . $id, array( 'pattern' => (string) $path, 'comparison' => 'exact' ) ) ) $missing[] = '' !== (string) $path ? self::excerpt( (string) $path ) : $kind . ' ' . $id;
+			}
+		}
+		$so = self::options_values();
+		return self::retire_gaps_from( $so, $ours, array( 'served' => $served, 'missing' => $missing ), array( 'woo' => function_exists( 'WC' ) || self::plugin_active( 'woocommerce/woocommerce.php' ) ) );
+	}
+
+	/**
+	 * Parte pura de retire_gaps(). `$so`: opciones de SEOPress (options_values()); `$ours`: valores efectivos de
+	 * DIGITALÍSIMO SEO; `$redirects`: `served` (cuántas servía) y `missing` (las que DIGITALÍSIMO SEO no sirve); `$ctx`:
+	 * `woo` (WooCommerce activo). Seznam, Facebook, el negocio local o los schemas no cambian URL ni verificación de
+	 * buscadores: van al informe.
+	 *
+	 * @return string[]
+	 */
+	public static function retire_gaps_from( array $so, array $ours, array $redirects, array $ctx = array() ) {
+		$a    = (array) ( $so['advanced'] ?? array() );
+		$code = function( $value ) { return class_exists( 'Digitalisimo_Integrations_Verification' ) ? Digitalisimo_Integrations_Verification::sanitize_code( $value ) : trim( is_scalar( $value ) ? (string) $value : '' ); };
+		$gaps = array();
+		$bad  = array();
+		foreach ( array( 'Google' => 'google', 'Bing' => 'bing', 'Yandex' => 'yandex', 'Baidu' => 'baidu', 'Pinterest' => 'pinterest' ) as $label => $from ) {
+			$theirs = $code( $a[ 'seopress_advanced_advanced_' . $from ] ?? '' );
+			if ( '' !== $theirs && $theirs !== $code( $ours[ 'seo_verify_' . $from ] ?? '' ) ) $bad[] = $label;
+		}
+		if ( $bad ) $gaps[] = sprintf( 'su código de verificación de %s no es el que publicaría DIGITALÍSIMO SEO (este sitio tiene otro o lo hereda de la red)', implode( ', ', $bad ) );
+		$strip = self::yes( $a['seopress_advanced_advanced_category_url'] ?? '' );
+		if ( $strip !== (bool) (int) ( $ours['seo_strip_category_base'] ?? 0 ) ) $gaps[] = $strip ? 'SEOPress quita la base de las categorías y DIGITALÍSIMO SEO no la quitaría (este sitio o la red lo tienen así): sus URL cambiarían' : 'DIGITALÍSIMO SEO quitaría la base de las categorías y SEOPress no la quita (lo hereda de la red): sus URL cambiarían';
+		$product = self::yes( $a['seopress_advanced_advanced_product_cat_url'] ?? '' );
+		if ( ! empty( $ctx['woo'] ) && $product !== (bool) (int) ( $ours['seo_strip_product_cat_base'] ?? 0 ) ) $gaps[] = $product ? 'SEOPress quita la base de las categorías de productos y DIGITALÍSIMO SEO no la quitaría: sus URL cambiarían' : 'DIGITALÍSIMO SEO quitaría la base de las categorías de productos y SEOPress no la quita: sus URL cambiarían';
+		if ( ! empty( $redirects['served'] ) && empty( $ours['seo_redirect_enabled'] ) ) $gaps[] = 'las redirecciones de DIGITALÍSIMO SEO están apagadas (SEO → Redirecciones): las de SEOPress dejarían de funcionar';
+		elseif ( ! empty( $redirects['missing'] ) ) {
+			$n      = count( $redirects['missing'] );
+			$gaps[] = sprintf( 1 === $n ? '%d redirección de SEOPress no quedó activa en DIGITALÍSIMO SEO (%s): revísala y actívala en SEO → Redirecciones' : '%d redirecciones de SEOPress no quedaron activas en DIGITALÍSIMO SEO (%s): revísalas y actívalas en SEO → Redirecciones', $n, implode( ', ', array_slice( array_map( 'strval', (array) $redirects['missing'] ), 0, 5 ) ) );
+		}
+		return $gaps;
 	}
 
 	/** Si la red debe encolar un sitio: con datos de SEOPress, y SEOPress activo o sin datos propios ni de otro plugin SEO (pura). */
