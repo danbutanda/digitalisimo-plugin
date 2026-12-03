@@ -219,6 +219,7 @@ final class Digitalisimo_AI_Assistant_Card {
 		'digitalisimo-seo/get-redirections'  => 'las direcciones que mandan a otra página',
 		'digitalisimo-seo/get-404-log'       => 'las páginas que tus visitantes no encontraron',
 		'digitalisimo-seo/get-site-status'   => 'cómo te encuentra Google',
+		'digitalisimo-seo/get-clusters'      => 'cómo se agrupan tus páginas por tema',
 		'digitalisimo-seo/update-post-seo'   => 'lo que muestra Google de una página',
 		'digitalisimo-seo/revert-post-seo'   => 'lo que muestra Google de una página',
 		'digitalisimo-seo/create-redirection' => 'una dirección que manda a otra página',
@@ -644,6 +645,16 @@ final class Digitalisimo_AI_Assistant_Card {
 			$known[] = 'schema_type';
 			$types   = array( '' => 'automático', 'Article' => 'artículo', 'WebPage' => 'página', 'FAQPage' => 'preguntas frecuentes', 'Service' => 'servicio', 'Product' => 'producto', 'LocalBusiness' => 'negocio local', 'Person' => 'persona' );
 			$parts[] = 'decirle a Google que ' . $page . ' es de tipo «' . ( $types[ (string) $input['schema_type'] ] ?? (string) $input['schema_type'] ) . '»';
+		}
+		// El clúster (SEO, 2026-12-02): la página principal de un tema y el tema al que pertenece una página.
+		if ( array_key_exists( 'pillar', $input ) ) {
+			$known[] = 'pillar';
+			$parts[] = self::truthy( $input['pillar'] ) ? 'hacer de ' . $page . ' la página principal de su tema' : 'quitarle a ' . $page . ' el papel de página principal de su tema';
+		}
+		if ( array_key_exists( 'related_pillar', $input ) ) {
+			$known[] = 'related_pillar';
+			$main    = is_scalar( $input['related_pillar'] ) ? (int) $input['related_pillar'] : 0;
+			$parts[] = $main > 0 ? 'poner ' . $page . ' dentro del tema de ' . self::page( $main ) . ', que aparecerá antes que ella en la ruta de navegación' : 'sacar ' . $page . ' del tema al que pertenecía';
 		}
 		if ( ! $parts ) {
 			return null;

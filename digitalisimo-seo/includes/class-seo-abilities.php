@@ -33,11 +33,19 @@ class Digitalisimo_Integrations_SEO_Abilities {
 	}
 
 	public static function register_category() {
-		wp_register_ability_category( self::CATEGORY, array( 'label' => 'DIGITALÍSIMO SEO', 'description' => 'Datos SEO del sitio: metadatos, análisis, schema, enlaces, redirecciones (leer, crear, cambiar, borrar y deshacer), 404, ajustes globales y estado de los archivos públicos.' ) );
+		wp_register_ability_category( self::CATEGORY, array( 'label' => 'DIGITALÍSIMO SEO', 'description' => 'Datos SEO del sitio: metadatos, clústeres (pilar y pilar relacionado), análisis, schema, enlaces, redirecciones (leer, crear, cambiar, borrar y deshacer), 404, ajustes globales y estado de los archivos públicos.' ) );
 	}
 
 	private static function post_input() { return array( 'type' => 'object', 'required' => array( 'post_id' ), 'properties' => array( 'post_id' => array( 'type' => 'integer', 'description' => 'ID del contenido.' ) ), 'additionalProperties' => false ); }
 	private static function search_input() { return array( 'type' => 'object', 'default' => array(), 'properties' => array( 'search' => array( 'type' => 'string', 'description' => 'Texto a buscar (opcional).' ), 'limit' => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => 200, 'description' => 'Máximo de filas (100 por defecto).' ) ), 'additionalProperties' => false ); }
+
+	private static function clusters_input() {
+		return array( 'type' => 'object', 'default' => array(), 'properties' => array(
+			'page'      => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Página (1 por defecto).' ),
+			'per_page'  => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'description' => 'Pilares por página (20 por defecto, 100 como máximo).' ),
+			'pillar_id' => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Sólo este contenido, con sus secundarios.' ),
+		), 'additionalProperties' => false );
+	}
 
 	private static function redirections_input() {
 		return array( 'type' => 'object', 'default' => array(), 'properties' => array(
@@ -56,13 +64,14 @@ class Digitalisimo_Integrations_SEO_Abilities {
 		$post = array( __CLASS__, 'can_edit' );
 		$site = array( __CLASS__, 'can_manage' );
 		return array(
-			'get-post-seo'     => array( 'Metadatos SEO de un contenido', 'Título y descripción efectivos (los que publica la página), canonical, robots, keywords, datos sociales, título de miga, categoría principal, tipo de schema y puntuación del análisis.', self::post_input(), array( __CLASS__, 'get_post_seo' ), $post ),
+			'get-post-seo'     => array( 'Metadatos SEO de un contenido', 'Título y descripción efectivos (los que publica la página), canonical, robots, keywords, datos sociales, título de miga, categoría principal, tipo de schema, puntuación del análisis y clúster: pillar (si es pilar), related_pillar (id, título, URL, estado y si es pilar, o null), cluster_issue (null o missing, not_published, not_pillar, self o cycle), secondaries_count y las migas (breadcrumbs) que publica.', self::post_input(), array( __CLASS__, 'get_post_seo' ), $post ),
 			'analyze-post'     => array( 'Análisis SEO de un contenido', 'Comprobaciones del análisis de contenido (keyword, longitudes, enlaces, párrafos, medios) con su estado y su explicación, y la puntuación. En español, la keyword se reconoce también en plural, en femenino y sin artículos ni preposiciones; además trae la legibilidad (readability: oraciones y párrafos largos, voz pasiva, palabras de transición, comienzos repetidos, subtítulos e índice de lectura Szigriszt-Pazos con la escala INFLESZ, con su propia puntuación) y cada keyword secundaria (secondary: en el texto, en subtítulos, densidad, que no compita con la principal ni sea la principal de otra página). Es una guía de redacción, no una garantía de posicionamiento.', self::post_input(), array( __CLASS__, 'analyze_post' ), $post ),
 			'get-post-schema'  => array( 'Schema de un contenido', 'El @graph JSON-LD propio que publica el contenido.', self::post_input(), array( __CLASS__, 'get_post_schema' ), $post ),
 			'get-post-links'   => array( 'Enlaces de un contenido', 'Recuentos de enlaces internos, externos y entrantes, y las páginas internas a las que enlaza.', self::post_input(), array( __CLASS__, 'get_post_links' ), $post ),
 			'get-link-report'  => array( 'Informe de enlaces internos', 'Páginas huérfanas (sin enlaces entrantes) y contenidos secundarios que no enlazan a su pilar.', array( 'type' => 'object', 'default' => array(), 'properties' => array(), 'additionalProperties' => false ), array( __CLASS__, 'get_link_report' ), $site ),
 			'get-redirections' => array( 'Redirecciones', 'Reglas de redirección del sitio por páginas, de la más nueva a la más antigua: id, origen, comparación, destino, código, estado (active o inactive), visitas y fechas en UTC, sin recortar nada. Responde total y pages: pide page 2, 3… para ver el resto. Filtros opcionales: id, search (busca en el origen y en el destino), status y code. Para cambiar una regla, update-redirection con su id.', self::redirections_input(), array( __CLASS__, 'get_redirections' ), $site ),
 			'get-404-log'      => array( 'Registro de 404', 'URLs que respondieron 404 con sus visitas y la última procedencia, de la más visitada a la menos.', self::search_input(), array( __CLASS__, 'get_404_log' ), $site ),
+			'get-clusters'     => array( 'Clústeres de contenido', 'Pilares del sitio por páginas (por título), cada uno con su pilar relacionado (si cuelga de un pilar general), su problema (issue: null o missing, not_published, not_pillar, self o cycle) y sus contenidos secundarios (los que lo tienen como pilar relacionado; hasta 100, con secondaries_total): id, título, URL, tipo, estado y si es pilar. Responde total y pages. Con pillar_id, sólo ese contenido. En la página 1 sin pillar_id, issues lista los contenidos cuyo pilar relacionado no vale. Para cambiarlo: update-post-seo con pillar y related_pillar.', self::clusters_input(), array( __CLASS__, 'get_clusters' ), $site ),
 			'get-site-status'  => array( 'Estado SEO del sitio', 'Sitemaps, robots.txt, llms.txt, buscadores verificados (sin sus códigos), redirecciones activas, registro de 404, estado del importador de Rank Math y avisos de marca (imágenes y logo rotos, en otro dominio o de demo; datos del negocio y plantillas de título por revisar).', array( 'type' => 'object', 'default' => array(), 'properties' => array(), 'additionalProperties' => false ), array( __CLASS__, 'get_site_status' ), $site ),
 		);
 	}
@@ -121,7 +130,13 @@ class Digitalisimo_Integrations_SEO_Abilities {
 			'primary_term'     => $primary ? array( 'taxonomy' => $taxonomy, 'id' => (int) $primary->term_id, 'name' => $primary->name ) : null,
 			'schema_type'      => Digitalisimo_Integrations_Schema_Graph::chosen_type( $post->ID ) ?: Digitalisimo_Integrations_Schema_Graph::entity_type( $post ),
 			'score'            => '' === $score ? null : (int) $score,
-		);
+		) + ( class_exists( 'Digitalisimo_Integrations_SEO_Clusters' ) ? Digitalisimo_Integrations_SEO_Clusters::read( $post ) : array() );
+	}
+
+	/** Pilares con sus secundarios (Digitalisimo_Integrations_SEO_Clusters::clusters()). */
+	public static function get_clusters( $input ) {
+		if ( ! class_exists( 'Digitalisimo_Integrations_SEO_Clusters' ) ) return new WP_Error( 'digitalisimo_seo_cluster_unavailable', 'El módulo de clústeres no está disponible.' );
+		return Digitalisimo_Integrations_SEO_Clusters::clusters( $input );
 	}
 
 	public static function analyze_post( $input ) {
