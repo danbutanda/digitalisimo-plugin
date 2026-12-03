@@ -188,6 +188,16 @@ check( array( 'Inicio', 'Diseño web en Torreón', 'Diseño web en México' ) ==
 $schema = Digitalisimo_Integrations_Breadcrumbs::schema_items( Digitalisimo_Integrations_SEO_Suite::breadcrumbs_for( get_post( 2607 ) ) );
 check( 2 === $schema[1]['position'] && 'https://sitio.test/diseno-web-torreon/' === $schema[1]['item'], 'C3: el BreadcrumbList del schema también.' );
 check( array( 'Inicio', 'Agencia digital en Torreón', 'Diseño web en Torreón' ) === array_column( Digitalisimo_Integrations_Breadcrumbs::for_post( get_post( 2613 ) ), 'name' ), 'C5: el pilar de Torreón cuelga del pilar general en sus migas.' );
+// C3b. Si el pilar relacionado es la portada (página de inicio estática), las migas no la repiten: «Inicio» ya es esa página.
+$GLOBALS['opt']['show_on_front'] = 'page';
+$GLOBALS['opt']['page_on_front'] = 468;
+$crumbs = Digitalisimo_Integrations_Breadcrumbs::for_post( get_post( 2613 ) );
+check( array( 'Inicio', 'Diseño web en Torreón' ) === array_column( $crumbs, 'name' ), 'C3b: con el pilar en la portada, las migas no repiten la portada: ' . json_encode( $crumbs ) );
+$schema = Digitalisimo_Integrations_Breadcrumbs::schema_items( Digitalisimo_Integrations_SEO_Suite::breadcrumbs_for( get_post( 2613 ) ) );
+check( 2 === count( $schema ), 'C3b: el BreadcrumbList del schema tampoco la repite: ' . json_encode( $schema ) );
+$GLOBALS['opt']['show_on_front'] = 'posts';
+check( array( 'Inicio', 'Agencia digital en Torreón', 'Diseño web en Torreón' ) === array_column( Digitalisimo_Integrations_Breadcrumbs::for_post( get_post( 2613 ) ), 'name' ), 'C3b: con las últimas entradas en la portada, el pilar sí se muestra.' );
+unset( $GLOBALS['opt']['show_on_front'], $GLOBALS['opt']['page_on_front'] );
 $r = $W::update_post_seo( array( 'post_id' => 2608, 'related_pillar' => 0 ) );
 check( 'ok' === $code( $r ) && ! metadata_exists( 'post', 2608, $R ), 'C3: 0 quita el pilar relacionado (borra la meta).' );
 check( ! in_array( 'Diseño web en Torreón', array_column( Digitalisimo_Integrations_Breadcrumbs::for_post( get_post( 2608 ) ), 'name' ), true ), 'C3: sin pilar relacionado las migas ya no lo ponen.' );
