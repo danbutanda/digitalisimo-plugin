@@ -166,7 +166,7 @@ final class Digitalisimo_Plugin_Catalog {
 
 	public static function page() {
 		if ( ! current_user_can( 'manage_options' ) && ! current_user_can( 'manage_network_options' ) ) return;
-		if ( self::closed() ) { echo '<div class="wrap"><h1>Plugins · Digitalisimo</h1><hr class="wp-header-end"><div class="notice notice-info inline"><p>' . esc_html( Digitalisimo_Update_Source::closed_message() ) . '</p></div></div>'; return; }
+		if ( self::closed() ) { echo '<div class="wrap"><h1>Plugins · Digitalisimo</h1><hr class="wp-header-end">' . Digitalisimo_Update_Source::closed_html() . '</div>'; return; }
 		$releases = self::releases();
 		echo '<div class="wrap"><h1>Plugins · Digitalisimo</h1><hr class="wp-header-end"><p>Instala y actualiza módulos publicados sin descargar ni subir ZIPs manualmente.</p>';
 		self::install_all_box( $releases );
