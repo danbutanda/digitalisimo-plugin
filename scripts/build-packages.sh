@@ -79,6 +79,34 @@ build_installer() {
   echo "$archive"
 }
 
+# Cero rastro (pedido del dueño del 2026-12-03): ningún .md ni .txt queda servible por URL en el ZIP. Cada uno pasa a
+# <nombre>.php con `<?php exit; ?>` delante, como hace la marca propia de Elements con el núcleo: pedido por URL no
+# devuelve nada y el texto (avisos de licencia, créditos, cambios) sigue en el paquete. Se quedan como están los de
+# «documentos_que_quedan» de tests/brand-zero-trace.json (los que el plugin lee o la guarda del tema exige) y lo del
+# núcleo incluido (elementor/ y motor/, de la fase 2 de la marca propia). En el tema, que no admite más PHP, se quitan.
+docs_to_php() {
+  local archive="$1" directory="$2" folder="$3" keep list stage entry
+  keep="$(python3 -c 'import json,sys; c=json.load(open(sys.argv[1], encoding="utf-8")); d,f=sys.argv[2],sys.argv[3]; print("\n".join(f + e["ruta"][len(d):] for e in c.get("documentos_que_quedan", []) if e["ruta"].startswith(d + "/")))' "$root_dir/tests/brand-zero-trace.json" "$directory" "$folder")"
+  list="$(unzip -Z1 "$archive" | LC_ALL=C grep -iE '\.(md|markdown|txt)$' | LC_ALL=C grep -vE "^$folder/(elementor|motor)/" | LC_ALL=C grep -vxF -f <(printf '%s\n' "${keep:-//nada//}") || true)"
+  [[ -n "$list" ]] || return 0
+  if [[ "$directory" == 'digitalisimo-theme' ]]; then
+    # El tema no admite más PHP en su raíz (guarda del tema): su readme.txt sólo describe el tema y la licencia sigue
+    # en license.txt, así que sale del ZIP sin copia.
+    printf '%s\n' "$list" | zip -dq "$archive" -@
+    echo "DOCS OUT: $(wc -l <<<"$list") en $(basename "$archive")" >&2
+    return 0
+  fi
+  stage="$(mktemp -d)"
+  while IFS= read -r entry; do
+    mkdir -p "$stage/$(dirname "$entry")"
+    { printf '<?php exit; ?>\n'; unzip -p "$archive" "$entry"; } > "$stage/$entry.php"
+  done <<<"$list"
+  printf '%s\n' "$list" | zip -dq "$archive" -@
+  ( cd "$stage" && printf '%s\n' "$list" | sed 's/$/.php/' | zip -q "$archive" -@ )
+  rm -rf "$stage"
+  echo "DOCS TO PHP: $(wc -l <<<"$list") en $(basename "$archive")" >&2
+}
+
 # build_package <carpeta del repositorio> <archivo principal> <prefijo del ZIP> [carpeta dentro del ZIP]
 # La carpeta dentro del ZIP es la que reciben los sitios (wp-content/plugins/<carpeta>/<archivo principal>) y no puede
 # cambiar sin desactivar el plugin instalado; la del repositorio puede llamarse distinto (IA Tools vive en
@@ -130,6 +158,7 @@ build_package() {
     ( cd "$stage" && zip -FSrq "$archive" "$folder" -x "${exclude[@]}" )
     rm -rf "$stage"
   fi
+  docs_to_php "$archive" "$directory" "$folder"
   unzip -t "$archive" >/dev/null
   if ! unzip -Z1 "$archive" | grep -xF "$folder/$main_file" >/dev/null; then
     echo "BUILD ABORTED: $archive no contiene $folder/$main_file" >&2
