@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import { createUpdateServer, prepareConfig } from '../update-server/server.mjs';
 import { report } from '../update-server/admin.mjs';
-import { clientIp, parseCidrList } from '../update-server/lib/net.mjs';
+import { clientIp, isPublicIp, parseCidrList } from '../update-server/lib/net.mjs';
 import { issueOperator, setRevoked } from '../update-server/lib/sites.mjs';
 
 const REPO = 'danbutanda/digitalisimo-plugin';
@@ -301,6 +301,9 @@ try {
   const direct = clientIp('198.51.100.20', PROD, trusted);
   assert.deepEqual([direct.ip, direct.ignoredForwarded], ['198.51.100.20', true], 'Desde un socket que no es proxy, X-Forwarded-For se ignora');
   assert.throws(() => prepareConfig({ token: TOKEN, allowedIps: '127.0.0.1/32', trustedProxies: '127.0.0.0/8' }), /se solapan/, 'IP permitidas y proxies de confianza no se pueden solapar');
+  // El reto nunca se conecta a una red interna (SSRF): sólo direcciones públicas.
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.10', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', '::ffff:192.168.1.1', 'fd00::1', 'fe80::1']) assert.equal(isPublicIp(ip), false, `${ip} no es pública`);
+  for (const ip of [PROD, '8.8.8.8', '2606:4700:4700::1111']) assert.equal(isPublicIp(ip), true, `${ip} es pública`);
   assert.throws(() => prepareConfig({ token: TOKEN, allowedIps: '' }), /ALLOWED_IPS/, 'Sin ALLOWED_IPS no arranca');
   assert.throws(() => prepareConfig({ token: TOKEN, allowedIps: `${PROD}/32`, autoRegisterIps: '199.85.208.0/24' }), /dentro de ALLOWED_IPS/, 'El registro automático no puede abarcar más que las IP permitidas');
   assert.doesNotThrow(() => prepareConfig({ token: TOKEN, allowedIps: '199.85.208.0/24', autoRegisterIps: `${PROD}/32` }));
