@@ -23,3 +23,6 @@ digitalisimo-elements/bdthemes-element-pack/
 
 # Caché de Python de los scripts de análisis.
 __pycache__/
+
+# Datos del servidor de actualizaciones (claves, caché de ZIP, listas) cuando se prueba localmente.
+/update-server/data/
