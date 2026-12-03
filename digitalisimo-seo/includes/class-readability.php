@@ -42,7 +42,9 @@ class Digitalisimo_Integrations_Readability {
 	/** Participios irregulares frecuentes (sin la vocal final: se completan con o, a, os, as). */
 	const IRREGULAR = array( 'hech', 'dich', 'escrit', 'vist', 'puest', 'abiert', 'cubiert', 'rot', 'vuelt', 'muert', 'resuelt', 'impres', 'frit', 'provist', 'devuelt', 'descubiert', 'compuest', 'propuest', 'dispuest', 'expuest', 'impuest', 'satisfech', 'deshech', 'inscrit', 'descrit', 'suscrit', 'prescrit', 'previst', 'envuelt', 'absuelt', 'elect' );
 	/** Palabras en -ado/-ido que tras «ser» casi nunca son pasiva (sustantivos y adjetivos). Sin la vocal final. */
-	const NOT_PARTICIPLE = array( 'estad', 'lad', 'grad', 'mercad', 'abogad', 'pecad', 'soldad', 'helad', 'pescad', 'cuidad', 'tejad', 'bocad', 'prad', 'senad', 'legad', 'teclad', 'resultad', 'enfad', 'agrad', 'ruid', 'sonid', 'vestid', 'partid', 'contenid', 'sentid', 'apellid', 'marid', 'nid', 'olvid', 'pedid', 'adecuad', 'delicad', 'privad', 'pesad', 'sagrad', 'apropiad', 'divertid', 'atrevid', 'aburrid', 'complicad', 'rapid', 'solid', 'liquid', 'timid', 'valid', 'palid', 'lucid', 'acid', 'arid', 'nitid', 'esplendid', 'estupid', 'insipid', 'morbid', 'placid', 'frigid', 'rigid', 'torrid', 'humed', 'avid', 'intrepid', 'tibi', 'sordid', 'vivid', 'candid', 'fluid' );
+	const NOT_PARTICIPLE = array( 'estad', 'lad', 'grad', 'mercad', 'abogad', 'pecad', 'soldad', 'helad', 'pescad', 'cuidad', 'tejad', 'bocad', 'prad', 'senad', 'legad', 'teclad', 'resultad', 'enfad', 'agrad', 'ruid', 'sonid', 'vestid', 'partid', 'contenid', 'sentid', 'apellid', 'marid', 'nid', 'olvid', 'pedid', 'adecuad', 'delicad', 'privad', 'pesad', 'sagrad', 'apropiad', 'divertid', 'atrevid', 'aburrid', 'complicad', 'rapid', 'solid', 'liquid', 'timid', 'valid', 'palid', 'lucid', 'acid', 'arid', 'nitid', 'esplendid', 'estupid', 'insipid', 'morbid', 'placid', 'frigid', 'rigid', 'torrid', 'humed', 'avid', 'intrepid', 'tibi', 'sordid', 'vivid', 'candid', 'fluid',
+		// Participios que tras «ser» funcionan como adjetivo («es educado», «es casado», «el cupo es limitado»).
+		'educad', 'casad', 'jubilad', 'limitad', 'cansad', 'ocupad', 'preocupad', 'interesad', 'enamorad', 'divorciad', 'titulad', 'licenciad', 'graduad', 'equivocad', 'encantad', 'emocionad', 'agotad', 'capacitad', 'calificad' );
 	/** Lo que puede ir entre «ser» y el participio sin romper la pasiva. */
 	const BETWEEN = array( 'ya', 'siempre', 'tambien', 'bien', 'mal', 'nunca', 'recien', 'luego', 'pronto' );
 	/** Pronombres tras «se» que no son pasiva refleja («se lo dijo»). */
@@ -94,6 +96,8 @@ class Digitalisimo_Integrations_Readability {
 	public static function blocks( $html ) {
 		$html = (string) preg_replace( '/<(script|style|noscript|template|svg)\b.*?<\/\1>/is', ' ', (string) $html );
 		$html = (string) preg_replace( '/<!--.*?-->/s', ' ', $html );
+		// Shortcodes ([gallery …], [boton]…[/boton]): no son texto que se lea; el contenido entre etiquetas se queda.
+		$html = (string) preg_replace( '/\[\/?[a-zA-Z][\w\-]*(?:\s[^\]]*)?\]/', ' ', $html );
 		$html = (string) preg_replace( '/<br\s*\/?>/i', ' ', $html );
 		$html = (string) preg_replace( '/<h[1-6]\b[^>]*>/i', "\n\n\x02h\x03", $html );
 		$html = (string) preg_replace( '/<li\b[^>]*>/i', "\n\n\x02li\x03", $html );
@@ -109,9 +113,12 @@ class Digitalisimo_Integrations_Readability {
 		return $out;
 	}
 
-	/** Oraciones de un bloque: corta en . ! ? … sin cortar abreviaturas («Dr.», «etc.», «p. ej.») ni decimales. */
+	/**
+	 * Oraciones de un bloque: corta en . ! ? … sin cortar abreviaturas («Dr.», «Lic.», «p. ej.») ni decimales. «no.» y
+	 * «etc.» no se protegen: casi siempre cierran la oración («Le dije que no.»).
+	 */
 	public static function sentences( $text ) {
-		$text = (string) preg_replace( '/\b(sr|sra|srta|dr|dra|lic|ing|arq|av|col|no|n[uú]m|p[aá]g|tel|etc|ej|ud|uds|vs|aprox|m[aá]x|m[ií]n|p)\./iu', '$1', (string) $text );
+		$text = (string) preg_replace( '/\b(sr|sra|srta|dr|dra|lic|ing|arq|av|col|n[uú]m|p[aá]g|tel|ej|ud|uds|vs|aprox|m[aá]x|m[ií]n|p)\./iu', '$1', (string) $text );
 		$text = (string) preg_replace( '/(\d)\.(\d)/', '$1,$2', $text );
 		$out  = array();
 		foreach ( preg_split( '/(?<=[.!?…])\s+/u', $text ) as $s ) { $s = trim( $s ); if ( self::words( $s ) ) $out[] = $s; }

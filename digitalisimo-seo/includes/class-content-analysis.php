@@ -75,7 +75,8 @@ class Digitalisimo_Integrations_Content_Analysis {
 		}
 		// Páginas con el texto casi igual (análisis del sitio, «Páginas que compiten entre sí»): sólo si las hay.
 		$similar = array_values( array_filter( (array) ( $d['similar'] ?? array() ), function( $row ) { return is_array( $row ) && '' !== (string) ( $row['title'] ?? '' ); } ) );
-		if ( $similar ) $checks[] = self::check( 'content_unique', 'Texto distinto al de otras páginas', 'warn', 'Tiene casi el mismo texto que: ' . implode( ', ', array_map( function( $row ) { return $row['title'] . ' (' . (int) ( $row['similarity'] ?? 0 ) . ' %)'; }, array_slice( $similar, 0, 3 ) ) ) . '. Google elige una y las demás pierden fuerza: reescribe una o únelas con una redirección (Auditoría → Análisis del sitio).' );
+		// Sólo en el análisis en español (fase 3): en otro idioma el resultado es el de antes.
+		if ( $similar && $es ) $checks[] = self::check( 'content_unique', 'Texto distinto al de otras páginas', 'warn', 'Tiene casi el mismo texto que: ' . implode( ', ', array_map( function( $row ) { return $row['title'] . ' (' . (int) ( $row['similarity'] ?? 0 ) . ' %)'; }, array_slice( $similar, 0, 3 ) ) ) . '. Google elige una y las demás pierden fuerza: reescribe una o únelas con una redirección (Auditoría → Análisis del sitio).' );
 
 		$checks[] = self::check( 'content_length', 'Extensión del contenido', $words >= 300 ? 'pass' : 'fail', sprintf( '%d palabras. %s', $words, $words >= 300 ? 'Suficiente para tratar el tema.' : 'Menos de 300 palabras suele quedarse corto.' ) );
 		$tl = self::length( $title );
@@ -167,7 +168,7 @@ class Digitalisimo_Integrations_Content_Analysis {
 	 *
 	 * @return array{0:string[],1:array<string,string[]>} Títulos con la misma principal; secundaria => títulos.
 	 */
-	private static function competitors( $post_id, array $keywords ) {
+	private static function competitors( $post_id, array $keywords, $forms = true ) {
 		global $wpdb;
 		if ( ! $keywords ) return array( array(), array() );
 		// Sin prefiltro LIKE: tildes y mayúsculas sólo se comparan bien normalizadas en PHP, sea cual sea la colación.
@@ -178,7 +179,8 @@ class Digitalisimo_Integrations_Content_Analysis {
 			$theirs = trim( explode( ',', (string) $row['meta_value'] )[0] );
 			$norm   = Digitalisimo_Integrations_Keyword_Match::normalize( $theirs );
 			if ( '' === $norm ) continue;
-			foreach ( $keywords as $i => $keyword ) if ( $norm === $norms[ $i ] || Digitalisimo_Integrations_Keyword_Match::same( $theirs, $keyword ) ) $hits[ $i ][] = (int) $row['post_id'];
+			// Con otra forma sólo en español; en otro idioma, la comparación exacta de siempre.
+			foreach ( $keywords as $i => $keyword ) if ( $norm === $norms[ $i ] || ( $forms && Digitalisimo_Integrations_Keyword_Match::same( $theirs, $keyword ) ) ) $hits[ $i ][] = (int) $row['post_id'];
 		}
 		$ids = array();
 		foreach ( $hits as $list ) $ids = array_merge( $ids, $list );
@@ -195,6 +197,8 @@ class Digitalisimo_Integrations_Content_Analysis {
 		if ( ! class_exists( 'Digitalisimo_Integrations_Site_Analysis' ) ) return array();
 		$out = array();
 		foreach ( (array) ( Digitalisimo_Integrations_Site_Analysis::results()['clusters'] ?? array() ) as $group ) {
+			// Los grupos informativos (productos con texto parecido: nunca se redirigen) no compiten.
+			if ( ! empty( $group['inform'] ) ) continue;
 			$ids = array_map( 'intval', (array) ( $group['ids'] ?? array() ) );
 			if ( ! in_array( (int) $post_id, $ids, true ) ) continue;
 			foreach ( $ids as $id ) if ( $id !== (int) $post_id ) $out[] = array( 'title' => get_the_title( $id ), 'similarity' => (int) round( 100 * (float) ( $group['max'] ?? 0 ) ) );
@@ -205,8 +209,10 @@ class Digitalisimo_Integrations_Content_Analysis {
 	public static function data_for( $post ) {
 		$snippet  = Digitalisimo_Integrations_SEO_Suite::snippet_for( $post );
 		$keywords = self::keywords( $post->ID );
-		list( $duplicates, $owners ) = self::competitors( $post->ID, $keywords );
-		return array( 'keyword' => $keywords ? $keywords[0] : '', 'keywords' => $keywords, 'title' => $snippet['title'], 'description' => $snippet['description'], 'url' => get_permalink( $post ), 'home' => home_url( '/' ), 'html' => (string) $post->post_content, 'locale' => function_exists( 'get_locale' ) ? get_locale() : '', 'duplicates' => $duplicates, 'secondary_owners' => $owners, 'similar' => self::similar( $post->ID ) );
+		$locale   = function_exists( 'get_locale' ) ? get_locale() : '';
+		$es       = Digitalisimo_Integrations_Readability::is_spanish( wp_strip_all_tags( (string) $post->post_content ) ?: $snippet['title'], $locale );
+		list( $duplicates, $owners ) = self::competitors( $post->ID, $keywords, $es );
+		return array( 'keyword' => $keywords ? $keywords[0] : '', 'keywords' => $keywords, 'title' => $snippet['title'], 'description' => $snippet['description'], 'url' => get_permalink( $post ), 'home' => home_url( '/' ), 'html' => (string) $post->post_content, 'locale' => $locale, 'duplicates' => $duplicates, 'secondary_owners' => $owners, 'similar' => self::similar( $post->ID ) );
 	}
 
 	/** Puntuación de legibilidad guardada (vacía si el texto no está en español o es muy corto). */

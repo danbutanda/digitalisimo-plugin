@@ -51,29 +51,46 @@ class Digitalisimo_Integrations_Keyword_Match {
 	/** Palabras (letras y números) de un texto ya normalizado. */
 	private static function tokens( $normalized ) { return preg_match_all( '/[\p{L}\p{N}]+/u', (string) $normalized, $m ) ? $m[0] : array(); }
 
+	/** Fin de oración entre palabras: ninguna coincidencia lo cruza («…al plomero. En Monterrey…» no es la keyword). */
+	const BREAK_TOKEN = "\x00";
+	private static function text_tokens( $normalized ) {
+		if ( ! preg_match_all( '/[\p{L}\p{N}]+|[.!?;…¿¡]+|\R/u', (string) $normalized, $m ) ) return array();
+		return array_map( function( $t ) { return preg_match( '/^[\p{L}\p{N}]/u', $t ) ? $t : self::BREAK_TOKEN; }, $m[0] );
+	}
+
 	/** z final como c, para que «luz» y «luces», «lápiz» y «lápices» lleguen a la misma base. */
 	private static function zc( $w ) { return 'z' === substr( $w, -1 ) ? substr( $w, 0, -1 ) . 'c' : $w; }
 
-	/** Sin la vocal de género o la e final (o, a, e) si quedan al menos tres letras: plomero/plomera → plomer, clase → clas. */
-	private static function base( $w ) {
-		if ( strlen( $w ) > 3 && in_array( substr( $w, -1 ), array( 'a', 'o', 'e' ), true ) ) $w = substr( $w, 0, -1 );
-		return self::zc( $w );
+	/**
+	 * Género sólo en terminaciones de oficios, gentilicios y personas (lista corta): plomero/plomera, veterinario/a,
+	 * psicólogo/a, médico/a, mexicano/a, doctor/doctora, patrón/patrona, inglés/inglesa. Nunca una vocal suelta: «casa»
+	 * no es «caso» ni «pena» es «pene».
+	 */
+	const GENDER = array( 'ero' => 'er', 'era' => 'er', 'ario' => 'ari', 'aria' => 'ari', 'ogo' => 'og', 'oga' => 'og', 'ico' => 'ic', 'ica' => 'ic', 'ano' => 'an', 'ana' => 'an', 'ora' => 'or', 'ona' => 'on' );
+	private static function gender( $w ) {
+		if ( strlen( $w ) < 5 ) return $w;
+		if ( strlen( $w ) > 5 && 'esa' === substr( $w, -3 ) ) return substr( $w, 0, -1 );
+		foreach ( self::GENDER as $from => $to ) if ( substr( $w, -strlen( $from ) ) === $from ) return substr( $w, 0, -strlen( $from ) ) . $to;
+		return $w;
 	}
 
 	/**
 	 * Bases posibles de una palabra normalizada (sin tildes, en minúsculas). Dos palabras son la misma si comparten una:
-	 * singular y plural (-s, -es, -ces/-z), masculino y femenino (-o/-a, -or/-ora, -ón/-ona) e invariables
-	 * («la crisis», «los lunes»). Una palabra terminada en s puede ser singular («país», «inglés»): por eso guarda
-	 * también su forma entera, y «país» encuentra «países» con o sin tilde. Las palabras de tres letras o menos y los
-	 * números no cambian (salvo z → c). Heurística a propósito: une también «casa» y «caso», que comparten raíz.
+	 * singular y plural (-s, -es, -ces/-z: «clase/clases», «doctor/doctores», «luz/luces») e invariables («la crisis»,
+	 * «los lunes»), y el género sólo de oficios y personas (GENDER). Una palabra terminada en s puede ser singular
+	 * («país», «inglés»): por eso guarda también su forma entera, y «país» encuentra «países» con o sin tilde. Las
+	 * palabras de tres letras o menos y los números no cambian (salvo z → c).
 	 */
 	public static function forms( $word ) {
 		$w = (string) $word;
 		if ( strlen( $w ) <= 3 || preg_match( '/\d/', $w ) ) return array( self::zc( $w ) );
-		if ( 's' !== substr( $w, -1 ) ) return array( self::base( $w ) );
-		$out = array( self::base( substr( $w, 0, -1 ) ), self::zc( $w ) );
-		if ( 'es' === substr( $w, -2 ) ) $out[] = self::zc( substr( $w, 0, -2 ) );
-		return array_values( array_unique( $out ) );
+		$out = array( $w );
+		if ( 's' === substr( $w, -1 ) ) {
+			$out[] = substr( $w, 0, -1 );
+			if ( 'es' === substr( $w, -2 ) ) $out[] = substr( $w, 0, -2 );
+		}
+		foreach ( $out as $form ) $out[] = self::gender( $form );
+		return array_values( array_unique( array_map( array( __CLASS__, 'zc' ), $out ) ) );
 	}
 
 	/** Palabras que cuentan de una keyword normalizada, cada una con sus bases. Sólo ignorables: todas. */
@@ -90,10 +107,11 @@ class Digitalisimo_Integrations_Keyword_Match {
 	private static function form_count( $haystack, $needle, $first = false ) {
 		$pattern = self::pattern( $needle );
 		if ( ! $pattern ) return 0;
-		$tokens = self::tokens( $haystack );
+		$tokens = self::text_tokens( $haystack );
 		$cache  = array();
 		$is     = function( $i, array $forms ) use ( $tokens, &$cache ) {
 			$t = $tokens[ $i ];
+			if ( self::BREAK_TOKEN === $t ) return false;
 			if ( ! isset( $cache[ $t ] ) ) $cache[ $t ] = self::forms( $t );
 			return (bool) array_intersect( $cache[ $t ], $forms );
 		};
