@@ -1,7 +1,9 @@
 # Publicación de los plugins y del tema DIGITALÍSIMO
 
 Desde la rama `infra/actualizaciones-privadas` (D-0038), los sitios del hosting leen las Releases a través del servidor de
-actualizaciones propio (`update-server/`), que las trae de GitHub con un token de sólo lectura: la publicación no cambia.
+actualizaciones propio (`update-server/`), que las trae de GitHub con un token de sólo lectura. La publicación sólo suma
+un archivo: `digitalisimo-firmas.json`, el SHA-256 de cada archivo firmado con Ed25519 (`scripts/sign-release.mjs`, secreto
+`DIGITALISIMO_RELEASE_SIGNING_KEY`); sin el secreto la Release sale sin firmar y los sitios siguen con GitHub.
 Ver [ACTUALIZACIONES-PRIVADAS.md](ACTUALIZACIONES-PRIVADAS.md).
 
 ## Versiones y paquetes
