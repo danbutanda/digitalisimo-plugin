@@ -346,11 +346,17 @@ async function main() {
     try {
       // El editor pide cientos de archivos a un Playground de un solo proceso: se espera sólo la respuesta del documento
       // y luego, con paciencia, el lienzo; si no llega, la falla dice cuánto esperó y en qué estado quedó.
-      await ed.goto(`http://${host}/wp-admin/post.php?post=${ids.mcp}&action=elementor`, { waitUntil: 'commit', timeout: 300000 });
-      await ed.waitForFunction(() => { const f = document.querySelector('#elementor-preview-iframe'); const d = f && f.contentDocument; return !!(d && d.querySelector('[data-digi-red] canvas')); }, { timeout: 600000, polling: 2000 });
+      const url = `http://${host}/wp-admin/post.php?post=${ids.mcp}&action=elementor`;
+      await ed.evaluate((u) => { location.href = u; }, url);
+      let found = false;
+      while (!found && Date.now() - t0 < 600000) {
+        await sleep(3000);
+        found = await ed.evaluate(() => { const f = document.querySelector('#elementor-preview-iframe'); const d = f && f.contentDocument; return !!(d && d.querySelector('[data-digi-red] canvas')); }).catch(() => false);
+      }
+      if (!found) throw new Error('el lienzo del editor no apareció en 600 s');
       await sleep(2500);
       canvas = await ed.evaluate(() => { const d = document.querySelector('#elementor-preview-iframe').contentDocument; const r = d.querySelector('[data-digi-red]'); return { estado: r.getAttribute('data-digi-red-estado'), movil: r.getAttribute('data-puntos-movil'), w: r.querySelector('canvas').width }; });
-    } catch (e) { canvas = { error: String(e.message || e), segundos: Math.round((Date.now() - t0) / 1000), lista: await ed.evaluate(() => document.readyState).catch(() => '?'), url: ed.url() }; }
+    } catch (e) { canvas = { error: String(e.message || e), segundos: Math.round((Date.now() - t0) / 1000), lista: await ed.evaluate(() => ({ listo: document.readyState, marco: !!document.querySelector('#elementor-preview-iframe'), titulo: document.title })).catch(() => '?'), url: ed.url() }; }
     log(`   editor v4: ${Math.round((Date.now() - t0) / 1000)} s hasta el lienzo`);
     check('M7', canvas && canvas.movil === '120' && canvas.w > 0 && ['animando', 'pausado'].includes(canvas.estado), 'el editor v4 pinta la red atómica en su lienzo con su plantilla y la arranca', JSON.stringify(canvas));
     await ed.screenshot({ path: `${dir}/capturas/editor-v4.png` });
