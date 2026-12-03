@@ -374,7 +374,7 @@ final class Widget_Registry {
 			wp_register_script( 'digitalisimo-red-neuronal', plugins_url( 'assets/js/red-neuronal.js', DIGITALISIMO_ELEMENTS_FILE ), array(), DIGITALISIMO_ELEMENTS_VERSION, array( 'in_footer' => true, 'strategy' => 'defer' ) );
 		}
 		if ( ! wp_script_is( 'digitalisimo-red-neuronal-editor', 'registered' ) ) {
-			wp_register_script( 'digitalisimo-red-neuronal-editor', plugins_url( 'assets/js/red-neuronal-editor.js', DIGITALISIMO_ELEMENTS_FILE ), array( 'digitalisimo-red-neuronal' ), DIGITALISIMO_ELEMENTS_VERSION, array( 'in_footer' => true ) );
+			wp_register_script( 'digitalisimo-red-neuronal-editor', plugins_url( 'assets/js/red-neuronal-editor.js', DIGITALISIMO_ELEMENTS_FILE ), array( 'digitalisimo-red-neuronal' ), DIGITALISIMO_ELEMENTS_VERSION, array( 'in_footer' => true, 'strategy' => 'defer' ) );
 		}
 		if ( ! wp_script_is( 'digitalisimo-scroll-button', 'registered' ) ) {
 			wp_register_script( 'digitalisimo-scroll-button', plugins_url( 'assets/js/scroll-button.js', DIGITALISIMO_ELEMENTS_FILE ), array(), DIGITALISIMO_ELEMENTS_VERSION, array( 'in_footer' => true, 'strategy' => 'defer' ) );
