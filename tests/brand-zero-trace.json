@@ -28,6 +28,34 @@
     {
       "id": "element-pack",
       "re": "element[-_ ]?pack|bdthemes|prime[-_ ]?slider"
+    },
+    {
+      "id": "yoast",
+      "re": "yoast"
+    },
+    {
+      "id": "rank-math",
+      "re": "rank[-_ ]?math"
+    },
+    {
+      "id": "seopress",
+      "re": "seopress"
+    },
+    {
+      "id": "updraft",
+      "re": "updraft"
+    },
+    {
+      "id": "backuply",
+      "re": "backuply"
+    },
+    {
+      "id": "webuzo",
+      "re": "webuzo"
+    },
+    {
+      "id": "site-kit",
+      "re": "site[-_ ]?kit"
     }
   ],
   "nombres_aceptados": {
@@ -264,6 +292,47 @@
       "termino": "elementor",
       "capa": "nombres",
       "por_que": "Carpeta del módulo Plantillas de red (PHP: pedido por URL no devuelve nada). Pendiente del punto 5: renombrarla con su cargador."
+    },
+    {
+      "ruta": "digitalisimo-seo/includes/class-*-import.php",
+      "termino": "*",
+      "capa": "nombres",
+      "por_que": "Importadores con datos de los plugins SEO anteriores (PHP: pedido por URL no devuelve nada). Pendiente del punto 5 (nombres de archivos PHP)."
+    },
+    {
+      "ruta": "digitalisimo-backups/includes/import/**",
+      "termino": "*",
+      "capa": "nombres",
+      "por_que": "Importadores con datos de otros sistemas de respaldo (PHP: pedido por URL no devuelve nada). Pendiente del punto 5."
+    },
+    {
+      "ruta": "digitalisimo-hosting/includes/class-hosting-webuzo.php",
+      "termino": "webuzo",
+      "capa": "nombres",
+      "por_que": "Conexión con el panel de los servidores del hosting de DIGITALÍSIMO (proveedor propio, no un plugin de referencia); PHP que pedido por URL no devuelve nada."
+    },
+    {
+      "ruta": "digitalisimo-backups/assets/upload.js",
+      "termino": "*",
+      "capa": "servibles",
+      "por_que": "Campos, acciones y mensajes de los importadores de otros sistemas de respaldo: el navegador sólo los muestra con un respaldo de ese sistema (subido o detectado)."
+    },
+    {
+      "ruta": "digitalisimo-backups/assets/manual-progress.js",
+      "termino": "*",
+      "capa": "servibles",
+      "por_que": "Campos, acciones y mensajes de los importadores de otros sistemas de respaldo: el navegador sólo los muestra con un respaldo de ese sistema (subido o detectado)."
+    },
+    {
+      "ruta": "digitalisimo-elements/assets/lib/font-awesome-pro/brands.js",
+      "termino": "yoast",
+      "capa": "servibles",
+      "por_que": "Nombre de un icono de marca de la biblioteca de iconos (lo elige el cliente)."
+    },
+    {
+      "ruta": "digitalisimo-elements/modules/digitalisimo-theme-elements/**",
+      "termino": "yoast",
+      "por_que": "Widget de migas compatible con las del plugin SEO de ese nombre (sólo sirve con él activo). Pendiente del punto 6: renombrar su archivo y su hoja."
     }
   ]
 }

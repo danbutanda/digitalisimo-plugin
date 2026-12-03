@@ -85,7 +85,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     ['plugins', `${admin}/plugins.php`], ['usuarios', `${admin}/users.php`], ['ajustes', `${admin}/options-general.php`], ['actualizaciones', `${admin}/update-core.php`],
   ];
   const nb = network ? `${net}/admin.php?page=digitalisimo-network-backups` : `${admin}/admin.php?page=digitalisimo-backups`;
-  const nt = network ? `${net}/admin.php?page=digitalisimo-tools-elementor-templates` : `${admin}/admin.php?page=digitalisimo-tools-elementor-templates`;
+  const nt = network ? `${net}/admin.php?page=digitalisimo-tools-herramientas` : `${admin}/admin.php?page=digitalisimo-tools-herramientas`;
   const OWN = {
     backups: [['backups-respaldos', `${nb}&tab=backups`], ['backups-ajustes', `${nb}&tab=settings`], ['backups-destinos', `${nb}&tab=servers`], ['backups-herramientas', `${nb}&tab=tools`]],
     tools: [...(network ? [['tools-plantillas', nt]] : []), ['tools-medios', `${nt}&tab=webp`], ['tools-sitio', `${nt}&tab=site`], ['tools-php', `${nt}&tab=php`], ['catalogo', network ? `${net}/admin.php?page=digitalisimo-plugins` : `${admin}/admin.php?page=digitalisimo-plugins`]],

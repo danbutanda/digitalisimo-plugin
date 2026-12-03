@@ -8,7 +8,6 @@
 define( 'ABSPATH', __DIR__ . '/' );
 require __DIR__ . '/lib/brand-static.php';
 $allow = array(
-	array( '#^includes/class-digitalisimo-update-source\.php$#', '/X-LiteSpeed-Cache-Control/', 'Cabecera HTTP para la caché del servidor, no un texto visible (copia idéntica del actualizador privado).' ),
 );
 $fails = brand_static_check( dirname( __DIR__ ) . '/digitalisimo-ia-tools', $allow, array( '#^vendor/#', '#/node_modules/#' ) );
 if ( $fails ) {

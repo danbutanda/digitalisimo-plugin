@@ -4,7 +4,8 @@
  *   Z1  la cabecera `Plugin URI` de Elements y la del instalador apuntan a https://digitalisimo.mx/ (no al repositorio);
  *   Z2  los webhooks de los formularios atómicos salen con un agente propio, sin el nombre del constructor;
  *   Z3  `http_request_args` cambia el agente de las peticiones del núcleo que lo nombran (el exportador de plantillas
- *       descarga los medios con «Elementor Template Exporter») y deja los demás como están;
+ *       descarga los medios con «Elementor Template Exporter») y deja los demás como están, también uno que sólo
+ *       contiene la palabra (la dirección de un sitio en el agente de WordPress);
  *   Z4  la pantalla «Elements» remite a la licencia que de verdad trae el paquete (license.txt.php en el ZIP).
  * Con el código anterior fallan Z1 a Z4.
  */
@@ -32,6 +33,9 @@ if ( method_exists( 'Digitalisimo_Elements_Vendor_Free', 'user_agent' ) ) {
 	zcheck( 'DIGITALISIMO Elements/9.9.9.9' === $out['headers']['User-Agent'] && 'x' === $out['headers']['Accept'], 'Z3 un User-Agent del núcleo en las cabeceras sigue igual.' );
 	$wp = array( 'user-agent' => 'WordPress/6.9; https://sitio.test' );
 	zcheck( $wp === Digitalisimo_Elements_Vendor_Free::user_agent( $wp ), 'Z3 se cambió el agente de WordPress.' );
+	// Sólo el agente del motor: el de WordPress lleva la dirección del sitio, que puede contener la palabra.
+	$wp = array( 'user-agent' => 'WordPress/6.9; https://elementor-fans.test', 'headers' => array( 'User-Agent' => 'MiPlugin/1.0 (compatible con Elementor)' ) );
+	zcheck( $wp === Digitalisimo_Elements_Vendor_Free::user_agent( $wp ), 'Z3 se cambió un agente que no es del motor por contener la palabra: ' . json_encode( Digitalisimo_Elements_Vendor_Free::user_agent( $wp ) ) );
 	zcheck( 'x' === Digitalisimo_Elements_Vendor_Free::user_agent( 'x' ), 'Z3 un valor que no es array no pasa tal cual.' );
 } else {
 	zcheck( false, 'Z3 falta Digitalisimo_Elements_Vendor_Free::user_agent().' );

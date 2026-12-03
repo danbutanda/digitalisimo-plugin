@@ -24,9 +24,9 @@ $allow = array(
 	array( '#^includes/class-backups\.php$#', '/Los conjuntos de UpdraftPlus ya no se restauran directamente/', 'Sólo al intentar restaurar directamente un conjunto de UpdraftPlus del sitio.' ),
 	array( '#^includes/restore/class-restore-parts\.php$#', '/un respaldo de UpdraftPlus se restaura entero/', 'Sólo al pedir por partes un respaldo importado de UpdraftPlus o de Backuply.' ),
 	array( '#^includes/trait-backups-upload-service\.php$#', '/(pieza de UpdraftPlus|respaldo de Backuply|\.tar\.gz de Backuply)/', 'Mensajes de una subida que ya se reconoció como respaldo de ese sistema.' ),
-	array( '#^includes/class-backups-relocate\.php$#', '/X-LiteSpeed-Purge/', 'Cabecera HTTP para la caché del servidor, no un texto visible.' ),
+	array( '#^includes/trait-backups-screen\.php$#', "/^'(Backuply|UpdraftPlus|Webuzo)'$/", 'Nombres para el título de «Importar»: sólo entran los sistemas con respaldos detectados (tests/backups-simple-screen.php, T15).' ),
+	array( '#^includes/trait-backups-uploaded-list\.php$#', "/^'UpdraftPlus'$/", 'Origen de un respaldo importado de UpdraftPlus en la lista (sólo existe con uno).' ),
 	array( '#^includes/restore/class-restore-compat\.php$#', '/Si es Apache o LiteSpeed/', 'Nombra el servidor web del hosting (Apache o LiteSpeed), no un plugin de referencia.' ),
-	array( '#^includes/class-digitalisimo-update-source\.php$#', '/X-LiteSpeed-Cache-Control/', 'Cabecera HTTP para la caché del servidor, no un texto visible (copia idéntica del actualizador privado).' ),
 );
 foreach ( brand_static_check( $root, $allow, array( '#^includes/lib/#', '#^vendor/#' ) ) as $f ) $fails[] = 'Z1 ' . $f;
 
@@ -34,7 +34,9 @@ foreach ( brand_static_check( $root, $allow, array( '#^includes/lib/#', '#^vendo
 $rest  = (string) file_get_contents( $root . '/includes/class-backups-rest.php' );
 $lines = preg_grep( "#register_rest_route\( self::NAMESPACE_V1, '/(backuply|updraft|webuzo)#", explode( "\n", $rest ) );
 zcheck( count( $lines ) >= 12, 'Z2 faltan rutas de los importadores (' . count( $lines ) . ').' );
-foreach ( $lines as $line ) zcheck( false !== strpos( $line, "'show_in_index' => false" ), 'Z2 una ruta del importador sale en el índice /wp-json/: ' . trim( substr( $line, 0, 110 ) ) );
+// WordPress decide show_in_index por endpoint (tests/lib/rest-index.php): cada endpoint del importador va con $hidden().
+foreach ( $lines as $line ) zcheck( false !== strpos( $line, 'array( $hidden(' ) && false === strpos( $line, '$route(' ), 'Z2 una ruta del importador sale en el índice /wp-json/: ' . trim( substr( $line, 0, 110 ) ) );
+zcheck( false !== strpos( $rest, 'return array( \'show_in_index\' => false ) + $route( $methods, $callback, $args );' ), 'Z2 $hidden() no pone show_in_index en el endpoint.' );
 
 // Z3 · «Importar» y «Subir un respaldo».
 $screen = (string) file_get_contents( $root . '/includes/trait-backups-screen.php' );

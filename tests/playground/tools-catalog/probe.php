@@ -19,7 +19,7 @@ foreach ( (array) $GLOBALS['menu'] as $item ) { if ( 'digitalisimo' === ( $item[
 if ( 1 !== count( $top ) ) $problems[] = 'menú Digitalisimo: ' . count( $top ) . ' entradas';
 $subs = array_column( (array) ( $GLOBALS['submenu']['digitalisimo'] ?? array() ), 2 );
 if ( 1 !== count( array_keys( $subs, 'digitalisimo-plugins', true ) ) ) $problems[] = 'submenú Plugins: ' . count( array_keys( $subs, 'digitalisimo-plugins', true ) ) . ' entradas';
-if ( ! in_array( 'digitalisimo-tools-elementor-templates', $subs, true ) ) $problems[] = 'falta el submenú Herramientas';
+if ( ! in_array( 'digitalisimo-tools-herramientas', $subs, true ) ) $problems[] = 'falta el submenú Herramientas';
 if ( 'backups' === $scenario && ! preg_grep( '/backups/', $subs ) ) $problems[] = 'falta el submenú Backups';
 $hook = get_plugin_page_hookname( 'digitalisimo-plugins', 'digitalisimo' );
 $callbacks = array();

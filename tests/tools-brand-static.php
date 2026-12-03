@@ -5,7 +5,7 @@
  *   Z2  la pantalla «Herramientas» se llama `digitalisimo-tools-herramientas` (sin el nombre del constructor en la URL)
  *       en sus tres constantes, y su pestaña por defecto, `plantillas`;
  *   Z3  la dirección vieja (`page=digitalisimo-tools-elementor-templates`) lleva a la nueva con los mismos parámetros,
- *       sólo en un GET a admin.php, y el modo seguro de «Código PHP» reconoce los dos nombres;
+ *       con un 302 (un 301 lo recordaría el navegador), sólo en un GET a admin.php, y el modo seguro de «Código PHP» reconoce los dos nombres;
  *   Z4  la descripción de la herramienta MCP «Salud de los plugins» no nombra Elementor ni LiteSpeed.
  * Con el código anterior fallan Z2 a Z4.
  */
@@ -19,8 +19,8 @@ $root = dirname( __DIR__ ) . '/digitalisimo-tools';
 $allow = array(
 	array( '#^includes/class-theme-catalog\.php$#', null, 'Catálogo del tema: reconoce el tema de referencia instalado y sus hijos para ofrecer el cambio (sólo sale con él en el sitio). Pendiente del punto 6 revisar sus textos.' ),
 	array( '#^includes/class-plugin-catalog\.php$#', null, 'Pendiente del punto 6: descripción de DIGITALÍSIMO Migración en el catálogo de plugins (dice qué plugins reemplaza).' ),
+	array( '#^includes/class-digitalisimo-cache-salt\.php$#', "/^'LiteSpeed'$/", 'Nombre del plugin de caché activo en el sitio, en el aviso de la caché de objetos (copia idéntica en los plugins).' ),
 	array( '#^includes/class-rest-cache\.php$#', null, 'Aviso de la caché de página del servidor: nombra el plugin de caché que está activo en el sitio.' ),
-	array( '#^includes/class-digitalisimo-update-source\.php$#', '/X-LiteSpeed-Cache-Control/', 'Cabecera HTTP para la caché del servidor, no un texto visible (copia idéntica del actualizador privado).' ),
 );
 foreach ( brand_static_check( $root, $allow, array( '#^vendor/#' ) ) as $f ) $fails[] = 'Z1 ' . $f;
 
@@ -50,8 +50,8 @@ $go = function ( array $get, $method = 'GET', $page = 'admin.php', $network = fa
 	try { $NA::legacy_redirect(); } catch ( Z_Redirect $e ) {} // phpcs:ignore Generic.CodeAnalysis.EmptyStatement
 	return $GLOBALS['zredirect'];
 };
-zcheck( array( 'https://sitio.test/wp-admin/admin.php?page=digitalisimo-tools-herramientas&tab=php&edit=a1b2c3d4', 301 ) === $go( array( 'page' => 'digitalisimo-tools-elementor-templates', 'tab' => 'php', 'edit' => 'a1b2c3d4' ) ), 'Z3 la dirección vieja no lleva a la nueva con sus parámetros: ' . json_encode( $GLOBALS['zredirect'] ) );
-zcheck( array( 'https://sitio.test/wp-admin/network/admin.php?page=digitalisimo-tools-herramientas&tab=site', 301 ) === $go( array( 'page' => 'digitalisimo-tools-elementor-templates', 'tab' => 'site' ), 'GET', 'admin.php', true ), 'Z3 en la red, la dirección vieja no lleva a la nueva de la red: ' . json_encode( $GLOBALS['zredirect'] ) );
+zcheck( array( 'https://sitio.test/wp-admin/admin.php?page=digitalisimo-tools-herramientas&tab=php&edit=a1b2c3d4', 302 ) === $go( array( 'page' => 'digitalisimo-tools-elementor-templates', 'tab' => 'php', 'edit' => 'a1b2c3d4' ) ), 'Z3 la dirección vieja no lleva a la nueva con sus parámetros: ' . json_encode( $GLOBALS['zredirect'] ) );
+zcheck( array( 'https://sitio.test/wp-admin/network/admin.php?page=digitalisimo-tools-herramientas&tab=site', 302 ) === $go( array( 'page' => 'digitalisimo-tools-elementor-templates', 'tab' => 'site' ), 'GET', 'admin.php', true ), 'Z3 en la red, la dirección vieja no lleva a la nueva de la red: ' . json_encode( $GLOBALS['zredirect'] ) );
 zcheck( null === $go( array( 'page' => 'digitalisimo-tools-elementor-templates' ), 'POST' ), 'Z3 un POST a la dirección vieja se redirige.' );
 zcheck( null === $go( array( 'page' => 'otra-pantalla' ) ), 'Z3 otra pantalla se redirige.' );
 zcheck( false !== strpos( $admin_src, "add_action( 'admin_page_access_denied', array( __CLASS__, 'legacy_redirect' )" ), 'Z3 la redirección no cuelga de admin_page_access_denied.' );

@@ -5,9 +5,9 @@
  *
  * Lee cada .php con token_get_all() (sin ejecutarlo): sólo cuentan las cadenas y el HTML en línea, nunca los
  * comentarios. Un nombre de referencia escrito como se ve en un texto (con mayúsculas: «Elementor», «Rank Math»,
- * «Site Kit»…) dentro de una cadena con espacios (un texto) cuenta; un identificador interno sin espacios
- * (`elementor/frontend/after_render`, `_elementor_data`, `rank_math_title`, `\\Elementor\\Plugin`) no, porque
- * nadie lo ve sin abrir el código o la base de datos.
+ * «Site Kit»…) cuenta como palabra, también solo o dentro de HTML; dentro de un identificador interno
+ * (`elementor/frontend/after_render`, `_elementor_data`, `rank_math_title`, `\\Elementor\\Plugin`, `X-LiteSpeed-Cache`) no,
+ * porque nadie lo ve sin abrir el código o la base de datos.
  *
  * Cada aparición tiene que estar en la lista de permitidas de la prueba con su motivo (una pantalla que sólo sale
  * con datos de ese plugin, un aviso de licencia…); una permitida que ya no se usa hace fallar la prueba, para que la
@@ -17,6 +17,11 @@
 /** Nombres de referencia tal como se escriben en un texto visible. */
 function brand_static_names() {
 	return '/\bElementor\b|Element ?Pack|BdThemes|bdthemes|Prime ?Slider|PRO Elements|Pro Elements|ProElements|\bHello(?: Elementor| Biz| Commerce| Theme)?\b|\bPorto\b|Rank ?Math|\bYoast\b|SEOPress|Site ?Kit|Custom Code|LiteSpeed|Backuply|UpdraftPlus|Woo(?:Commerce)? Subscriptions/';
+}
+
+/** brand_static_names() como palabras sueltas: sin letras, cifras, `_`, `-`, `\\`, `/` ni `$` pegados. */
+function brand_static_names_as_words() {
+	return '/(?<![\\\\\/_$A-Za-z0-9-])(?:' . substr( brand_static_names(), 1, -1 ) . ')(?![\\\\_A-Za-z0-9-])/';
 }
 
 /** Archivos .php de $dir (recursivo), sin las carpetas que no se empaquetan o no son del producto. */
@@ -43,9 +48,9 @@ function brand_static_hits( $dir, array $skip = array() ) {
 		$tokens = token_get_all( (string) file_get_contents( $dir . '/' . $rel ) );
 		foreach ( $tokens as $t ) {
 			if ( ! is_array( $t ) || ! in_array( $t[0], array( T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE, T_INLINE_HTML ), true ) ) continue;
-			// Sin espacios es un identificador (clase, gancho, meta, cabecera HTTP sin valor): no es un texto visible.
-			if ( ! preg_match( '/\s/', trim( $t[1], "'\"" ) ) ) continue;
-			if ( preg_match_all( brand_static_names(), $t[1], $m ) ) {
+			// Un nombre como palabra: también solo ('Yoast'), en una etiqueta ('<th>Elementor</th>') o pegado a una
+			// puntuación; no dentro de un identificador (`\\Elementor\\Plugin`, `X-LiteSpeed-Cache`, `Foo_RankMath_Bar`).
+			if ( preg_match_all( brand_static_names_as_words(), $t[1], $m ) ) {
 				foreach ( array_unique( $m[0] ) as $name ) $hits[] = array( $rel, $t[2], $name, $t[1] );
 			}
 		}

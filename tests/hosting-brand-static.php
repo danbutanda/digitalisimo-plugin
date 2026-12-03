@@ -10,7 +10,6 @@ define( 'ABSPATH', __DIR__ . '/' );
 require __DIR__ . '/lib/brand-static.php';
 $root  = dirname( __DIR__ ) . '/digitalisimo-hosting';
 $allow = array(
-	array( '#^includes/class-digitalisimo-update-source\.php$#', '/X-LiteSpeed-Cache-Control/', 'Cabecera HTTP para la caché del servidor, no un texto visible (copia idéntica del actualizador privado).' ),
 );
 $fails = array();
 foreach ( brand_static_check( $root, $allow, array( '#^vendor/#', '#/node_modules/#' ) ) as $f ) $fails[] = 'Z1 ' . $f;

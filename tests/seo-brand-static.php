@@ -7,7 +7,8 @@
  *   Z3  el inventario de keywords y el bloque «Importar SEO desde otro plugin» nombran Rank Math o Yoast sólo con datos
  *       suyos; la pestaña «Importar» dice «otro plugin SEO» si ninguno pinta;
  *   Z4  la ayuda de Google Tracking no nombra «Custom Code» y nombra Site Kit sólo si está activo o dejó valores;
- *   Z5  la meta generator de WooCommerce sale oculta de fábrica.
+ *   Z5  la meta generator de WooCommerce sale oculta de fábrica, también en los sitios y redes que la guardaron a la vista
+ *       (una vez) y el importador de Rank Math nunca la vuelve a mostrar.
  * Con el código anterior fallan Z1 a Z5.
  */
 define( 'ABSPATH', __DIR__ . '/' );
@@ -32,7 +33,6 @@ $allow = array(
 	array( '#^includes/class-redirections\.php$#', '/Columnas: id, source/', 'Pendiente del punto 6: ayuda del CSV de redirecciones (formato de exportación de Rank Math).' ),
 	array( '#^includes/class-seo-abilities\.php$#', '/estado del importador de Rank Math/', 'Descripción de una herramienta MCP para la IA del dueño (no la ve un visitante). Pendiente del punto 6.' ),
 	array( '#^includes/class-plugin-catalog\.php$#', null, 'Pendiente del punto 6: descripción de DIGITALÍSIMO Migración en el catálogo de plugins (dice qué plugins reemplaza).' ),
-	array( '#^includes/class-digitalisimo-update-source\.php$#', '/X-LiteSpeed-Cache-Control/', 'Cabecera HTTP para la caché del servidor, no un texto visible (copia idéntica del actualizador privado).' ),
 );
 foreach ( brand_static_check( $root, $allow, array( '#^vendor/#', '#/node_modules/#' ) ) as $f ) $fails[] = 'Z1 ' . $f;
 
@@ -95,6 +95,31 @@ foreach ( array( 'includes/class-seo-suite.php', 'includes/performance/class-per
 $tracking = (string) file_get_contents( $root . '/includes/performance/class-performance-tracking.php' );
 zcheck( false !== strpos( $tracking, 'if ( ! $active && ! $inventory ) return;' ), 'Z4 el inventario de Site Kit se pinta sin Site Kit activo ni valores suyos.' );
 zcheck( (bool) preg_match( "/'seo_wc_remove_generator'\s*=>\s*1,/", (string) file_get_contents( $root . '/includes/class-settings.php' ) ) && false !== strpos( $suite, "option( 'seo_wc_remove_generator', 1 )" ), 'Z5 la meta generator de WooCommerce no sale oculta de fábrica.' );
+
+// Z5 · también en los sitios (y la red) que guardaron el ajuste apagado: una vez, después manda lo que se guarde.
+if ( ! function_exists( 'update_option' ) ) { function update_option( $k, $v, $a = null ) { $GLOBALS['zopt'][ $k ] = $v; return true; } }
+if ( ! function_exists( 'is_multisite' ) ) { function is_multisite() { return ! empty( $GLOBALS['zmulti'] ); } }
+if ( ! function_exists( 'is_network_admin' ) ) { function is_network_admin() { return ! empty( $GLOBALS['zmulti'] ); } }
+if ( ! function_exists( 'get_site_option' ) ) { function get_site_option( $k, $d = false ) { return $GLOBALS['zsite'][ $k ] ?? $d; } }
+if ( ! function_exists( 'update_site_option' ) ) { function update_site_option( $k, $v ) { $GLOBALS['zsite'][ $k ] = $v; return true; } }
+require_once $root . '/includes/class-settings.php';
+$S = 'Digitalisimo_Integrations_Settings';
+if ( method_exists( $S, 'hide_wc_generator' ) ) {
+	$GLOBALS['zmulti'] = true;
+	$GLOBALS['zopt'][ $S::OPTION ]  = array( 'seo_wc_remove_generator' => 0, 'otra' => 'x' );
+	$GLOBALS['zsite'][ $S::OPTION ] = array( 'seo_wc_remove_generator' => '' );
+	$S::hide_wc_generator();
+	zcheck( 1 === $GLOBALS['zopt'][ $S::OPTION ]['seo_wc_remove_generator'] && 'x' === $GLOBALS['zopt'][ $S::OPTION ]['otra'] && 1 === $GLOBALS['zsite'][ $S::OPTION ]['seo_wc_remove_generator'], 'Z5 un sitio o una red que guardó la meta generator a la vista no pasa a ocultarla.' );
+	$GLOBALS['zopt'][ $S::OPTION ]['seo_wc_remove_generator'] = 0;
+	$S::hide_wc_generator();
+	zcheck( 0 === $GLOBALS['zopt'][ $S::OPTION ]['seo_wc_remove_generator'], 'Z5 después de la primera vez, lo que el administrador guarde manda.' );
+	unset( $GLOBALS['zopt'][ $S::OPTION ], $GLOBALS['zopt'][ $S::WC_GENERATOR_MIGRATION ] );
+	$S::hide_wc_generator();
+	zcheck( ! isset( $GLOBALS['zopt'][ $S::OPTION ] ), 'Z5 un sitio sin ajustes guardados no recibe ajustes nuevos (manda el valor por defecto).' );
+	zcheck( false !== strpos( (string) file_get_contents( $root . '/includes/class-settings.php' ), "add_action( 'admin_init', array( __CLASS__, 'hide_wc_generator' ), 1 );" ), 'Z5 hide_wc_generator() no se engancha.' );
+} else {
+	zcheck( false, 'Z5 falta Digitalisimo_Integrations_Settings::hide_wc_generator().' );
+}
 
 if ( $fails ) {
 	foreach ( $fails as $f ) fwrite( STDERR, "FALLA: {$f}\n" );
