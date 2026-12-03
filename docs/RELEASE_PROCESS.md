@@ -1,5 +1,9 @@
 # Publicación de los plugins y del tema DIGITALÍSIMO
 
+Desde la rama `infra/actualizaciones-privadas` (D-0038), los sitios del hosting leen las Releases a través del servidor de
+actualizaciones propio (`update-server/`), que las trae de GitHub con un token de sólo lectura: la publicación no cambia.
+Ver [ACTUALIZACIONES-PRIVADAS.md](ACTUALIZACIONES-PRIVADAS.md).
+
 ## Versiones y paquetes
 
 Los ocho plugins y el tema se actualizan de forma independiente desde WordPress. Cada entrega de código incrementa la
