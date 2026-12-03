@@ -30,6 +30,29 @@
       "re": "element[-_ ]?pack|bdthemes|prime[-_ ]?slider"
     }
   ],
+  "nombres_aceptados": {
+    "por_que": "Decisión del dueño del 2026-12-03: los nombres internos cortos del constructor no se renombran (no dicen «elementor» ni el nombre de otro producto, y cambiarlos rompería contenido, kits e iconos guardados). Lo que diga «elementor», «pro-elements» o «proelements» sí se quita. La auditoría comprueba que ningún término de arriba los cuente.",
+    "nombres": [
+      "eicon",
+      "eicons",
+      "e-con",
+      "e-con-inner",
+      "e-child",
+      "e-parent",
+      "--e-global",
+      "--e-con",
+      "e-n-tabs",
+      "e-n-accordion",
+      "e-n-menu",
+      "e-n-carousel",
+      "data-e-type",
+      "data-e-disable-page-transition",
+      "e-lazyloaded",
+      "e-form",
+      "e-flex",
+      "e-grid"
+    ]
+  },
   "paquetes": [
     {
       "dir": "digitalisimo-seo",
@@ -225,7 +248,7 @@
       "por_que": "Importador con datos del deslizador anterior (PHP: pedido por URL no devuelve nada). Pendiente del punto 5."
     },
     {
-      "ruta": "digitalisimo-migration/legacy/class-porto.php",
+      "ruta": "digitalisimo-migration/legacy/class-porto*.php",
       "termino": "porto",
       "capa": "nombres",
       "por_que": "Importador con datos del tema anterior (PHP: pedido por URL no devuelve nada). Pendiente del punto 5."

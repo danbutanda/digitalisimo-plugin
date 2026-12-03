@@ -27,7 +27,8 @@
 // Auditoría común (`--todos`, pedido del dueño del 2026-12-03: «cero rastro» en TODOS los plugins y el tema): los nueve
 // plugins, el instalador y el tema, con los nombres y dominios de los plugins y temas de referencia de
 // tests/brand-zero-trace.json (más los hosts de tests/playground/brand-audit/vendors.json) y su lista de excepciones
-// justificadas. Capas: nombres, servibles, dominios y, con `--dist <carpeta>` (los ZIP construidos), documentos.
+// justificadas. Capas: nombres, servibles, dominios y, con `--dist <carpeta>` (los ZIP construidos), documentos. Los
+// nombres internos cortos del constructor (eicon, e-con, --e-global, e-n-tabs, data-e-type…) se aceptan: «nombres_aceptados».
 //   node tests/brand-zero-trace.mjs --todos                 archivos versionados (lo que llevará cada ZIP)
 //   node tests/brand-zero-trace.mjs --todos --dist dist     los ZIP de dist/ (también los .md y .txt que quedaron); sin
 //                                                           carpeta, la de DIGITALISIMO_PACKAGE_DIR o dist/
@@ -67,6 +68,10 @@ function auditAll() {
   const DOC = /\.(md|markdown|txt)$/i;
   const TEXT = /\.(php|css|js|mjs|cjs|json|txt|svg|html?|md|xml|map|pot|po|twig)$/i;
   for (const list of ['fuera', 'documentos_que_quedan', 'excepciones']) for (const e of cfg[list] || []) if (!e.ruta || !e.por_que) problems.push(`${list}: entrada sin ruta o sin por_que: ${JSON.stringify(e)}`);
+  // Nombres internos cortos del constructor que se aceptan (decisión del dueño del 2026-12-03): ningún término los cuenta.
+  const accepted = cfg.nombres_aceptados || {};
+  if (!accepted.por_que || !(accepted.nombres || []).length) problems.push('nombres_aceptados: falta la lista o su por_que');
+  for (const name of accepted.nombres || []) for (const t of terms) { t.re.lastIndex = 0; if (t.re.test(name)) problems.push(`el término «${t.id}» cuenta el nombre aceptado «${name}»`); }
   const out = (cfg.fuera || []).map((e) => globRe(e.ruta));
   const keepDocs = (cfg.documentos_que_quedan || []).map((e) => globRe(e.ruta));
   const exceptions = (cfg.excepciones || []).map((e) => ({ ...e, re: globRe(e.ruta), used: 0 }));
