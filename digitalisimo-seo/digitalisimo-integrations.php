@@ -2,7 +2,7 @@
 /**
  * Plugin Name: DIGITALÍSIMO SEO
  * Description: SEO técnico, estrategia de contenidos y SEO AI para Digitalisimo.
- * Version: 1.0.274
+ * Version: 1.0.276
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-seo
  * Requires at least: 6.0
  * Requires PHP: 7.4
@@ -12,7 +12,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'DIGITALISIMO_INTEGRATIONS_VERSION', '1.0.274' );
+define( 'DIGITALISIMO_INTEGRATIONS_VERSION', '1.0.276' );
 define( 'DIGITALISIMO_INTEGRATIONS_FILE', __FILE__ );
 define( 'DIGITALISIMO_INTEGRATIONS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'DIGITALISIMO_INTEGRATIONS_URL', plugin_dir_url( __FILE__ ) );
@@ -54,6 +54,7 @@ function digitalisimo_integrations_classes() {
 		'Digitalisimo_Integrations_SEO_Abilities'            => 'includes/class-seo-abilities.php',
 		'Digitalisimo_Integrations_SEO_Abilities_Write'      => 'includes/class-seo-abilities-write.php',
 		'Digitalisimo_Integrations_SEO_Settings_Abilities'   => 'includes/class-seo-settings-abilities.php',
+		'Digitalisimo_Integrations_SEO_Clusters'             => 'includes/class-seo-clusters.php',
 		'Digitalisimo_Integrations_SEO_Feed'                 => 'includes/class-seo-feed.php',
 		'Digitalisimo_Integrations_Video'                    => 'includes/class-video.php',
 		'Digitalisimo_Integrations_Media_Repair'             => 'includes/class-media-repair.php',
@@ -156,6 +157,8 @@ require_once DIGITALISIMO_INTEGRATIONS_DIR . 'includes/class-digitalisimo-core.p
 require_once DIGITALISIMO_INTEGRATIONS_DIR . 'includes/class-plugin-catalog.php';
 Digitalisimo_Plugin_Catalog::init();
 require_once DIGITALISIMO_INTEGRATIONS_DIR . 'includes/class-digitalisimo-updater.php';
+// Origen privado de las actualizaciones (D-0038): las Releases, desde el servidor de DIGITALÍSIMO con la clave del sitio.
+require_once DIGITALISIMO_INTEGRATIONS_DIR . 'includes/class-digitalisimo-update-source.php';
 
 // Antes de la primera lectura (la de abajo ya resuelve opciones): las opciones pequeñas de cada petición del
 // escritorio en una sola consulta y, en una red, los ajustes de red y su marca de migración.

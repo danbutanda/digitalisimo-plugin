@@ -28,5 +28,5 @@ check( array( '', 'uno,dos,tres' ) === $changes['keywords'], 'Keywords únicas, 
 check( array() === $w::changes( array( 'title' => 'Igual' ), array( 'title' => 'Igual' ) ), 'Repetir el mismo valor no registra nada (idempotente).' );
 // En el servidor MCP del sitio (el que enseña «Mostrar el prompt para vincular»): lectura y escritura, sin interruptores.
 $tools = Digitalisimo_Integrations_SEO_Abilities::server_tools( array( 'elementor/otra' ) );
-check( 18 === count( $tools ) && 'elementor/otra' === $tools[0] && in_array( 'digitalisimo-seo/update-post-seo', $tools, true ) && in_array( 'digitalisimo-seo/create-redirection', $tools, true ) && in_array( 'digitalisimo-seo/get-post-seo', $tools, true ), 'Las diecisiete abilities de SEO (con las de ajustes globales y las de redirecciones) en el servidor MCP del sitio: ' . json_encode( $tools ) );
+check( 19 === count( $tools ) && 'elementor/otra' === $tools[0] && in_array( 'digitalisimo-seo/update-post-seo', $tools, true ) && in_array( 'digitalisimo-seo/create-redirection', $tools, true ) && in_array( 'digitalisimo-seo/get-post-seo', $tools, true ), 'Las dieciocho abilities de SEO (con las de ajustes globales, las de redirecciones y get-clusters) en el servidor MCP del sitio: ' . json_encode( $tools ) );
 echo "Abilities de escritura: permisos, saneado del editor e historial.\n";

@@ -2,19 +2,21 @@
 /**
  * Plugin Name: DIGITALÍSIMO Backups
  * Description: Respaldos completos de WordPress hacia almacenamiento local, SFTP, Google Drive u OneDrive.
- * Version: 1.0.89
+ * Version: 1.0.90
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-backups
  * Requires at least: 6.0
  * Requires PHP: 7.4
  */
 defined( 'ABSPATH' ) || exit;
-define( 'DIGITALISIMO_BACKUPS_VERSION', '1.0.89' );
+define( 'DIGITALISIMO_BACKUPS_VERSION', '1.0.90' );
 define( 'DIGITALISIMO_BACKUPS_FILE', __FILE__ );
 require_once __DIR__ . '/digitalisimo-ui/digitalisimo-ui.php';
 require_once __DIR__ . '/includes/class-digitalisimo-notices.php';
 require_once __DIR__ . '/includes/class-digitalisimo-same-site.php';
 require_once __DIR__ . '/includes/class-digitalisimo-core.php';
 require_once __DIR__ . '/includes/class-digitalisimo-updater.php';
+// Origen privado de las actualizaciones (D-0038): las Releases, desde el servidor de DIGITALÍSIMO con la clave del sitio.
+require_once __DIR__ . '/includes/class-digitalisimo-update-source.php';
 require_once __DIR__ . '/includes/class-backups-rest.php';
 // WP-CLI sólo en WP-CLI (define WP_CLI antes de cargar los plugins): cada tick web de 64 MB va justo de memoria.
 if ( defined( 'WP_CLI' ) && WP_CLI ) require_once __DIR__ . '/includes/class-backups-cli.php';
