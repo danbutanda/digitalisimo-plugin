@@ -24,8 +24,16 @@ class Digitalisimo_Integrations_Content_Analysis {
 	/**
 	 * Comprobaciones de un contenido.
 	 *
-	 * @param array $d keyword, title, description, url, html, duplicates (títulos de otros contenidos con la misma keyword principal).
-	 * @return array{checks:array,score:int}
+	 * Fase 3 (docs/fusion/seo-lo-mejor.md): con el texto en español, la keyword se encuentra también en otra forma
+	 * (plural, género, sin artículos ni preposiciones); además devuelve la legibilidad en español (`readability`, con
+	 * su propia puntuación) y el análisis de cada keyword secundaria (`secondary`). Ninguna de las dos entra en `score`,
+	 * y un texto en otro idioma da exactamente el mismo resultado que antes.
+	 *
+	 * @param array $d keyword, keywords (todas, la primera es la principal), title, description, url, html, locale,
+	 *                 duplicates (títulos de otros contenidos con la misma keyword principal), secondary_owners
+	 *                 (keyword secundaria => títulos de contenidos que la tienen como principal), similar (páginas con
+	 *                 texto casi igual según el análisis del sitio: title, similarity) y readability (false la omite).
+	 * @return array{checks:array,score:int,language:string,readability:array,secondary:array}
 	 */
 	public static function analyze( array $d ) {
 		$kw     = trim( (string) ( $d['keyword'] ?? '' ) );
@@ -34,7 +42,9 @@ class Digitalisimo_Integrations_Content_Analysis {
 		$words  = self::words( $text );
 		$title  = (string) ( $d['title'] ?? '' );
 		$desc   = (string) ( $d['description'] ?? '' );
-		$match  = function( $haystack ) use ( $kw ) { return '' !== $kw && Digitalisimo_Integrations_Keyword_Match::contains( $haystack, $kw ); };
+		$locale = (string) ( $d['locale'] ?? '' );
+		$es     = class_exists( 'Digitalisimo_Integrations_Readability' ) && Digitalisimo_Integrations_Readability::is_spanish( '' !== $text ? $text : $title . ' ' . $desc, $locale );
+		$match  = function( $haystack ) use ( $kw, $es ) { return '' !== $kw && Digitalisimo_Integrations_Keyword_Match::contains( $haystack, $kw, $es ); };
 		$checks = array();
 
 		if ( '' !== $kw ) {
@@ -55,7 +65,7 @@ class Digitalisimo_Integrations_Content_Analysis {
 				$checks[] = self::check( 'keyword_alt', 'Keyword en el texto alternativo de una imagen', $match( implode( ' ', $alts ) ) ? 'pass' : 'warn', $match( implode( ' ', $alts ) ) ? 'Una imagen la describe.' : 'Si una imagen trata del tema, describe en su ALT lo que muestra usando la keyword.' );
 			}
 			if ( $words ) {
-				$count   = Digitalisimo_Integrations_Keyword_Match::count( $text, $kw );
+				$count   = Digitalisimo_Integrations_Keyword_Match::count( $text, $kw, $es );
 				$density = round( 100 * $count * max( 1, self::words( $kw ) ) / $words, 1 );
 				$status  = $density < 0.5 ? 'warn' : ( $density > 3 ? 'warn' : 'pass' );
 				$checks[] = self::check( 'keyword_density', 'Densidad de la keyword', $status, sprintf( 'Aparece %d %s (%s %%). %s', $count, 1 === $count ? 'vez' : 'veces', number_format( $density, 1 ), $density < 0.5 ? 'Es poco: el tema puede no quedar claro.' : ( $density > 3 ? 'Es mucho: escribe con naturalidad y usa sinónimos.' : 'Es un uso natural.' ) ) );
@@ -63,6 +73,9 @@ class Digitalisimo_Integrations_Content_Analysis {
 			$duplicates = array_filter( (array) ( $d['duplicates'] ?? array() ) );
 			$checks[] = self::check( 'keyword_unique', 'Keyword no usada en otro contenido', $duplicates ? 'warn' : 'pass', $duplicates ? 'También es la keyword principal de: ' . implode( ', ', array_slice( $duplicates, 0, 3 ) ) . '. Dos páginas compiten por la misma búsqueda.' : 'Ningún otro contenido la usa como principal.' );
 		}
+		// Páginas con el texto casi igual (análisis del sitio, «Páginas que compiten entre sí»): sólo si las hay.
+		$similar = array_values( array_filter( (array) ( $d['similar'] ?? array() ), function( $row ) { return is_array( $row ) && '' !== (string) ( $row['title'] ?? '' ); } ) );
+		if ( $similar ) $checks[] = self::check( 'content_unique', 'Texto distinto al de otras páginas', 'warn', 'Tiene casi el mismo texto que: ' . implode( ', ', array_map( function( $row ) { return $row['title'] . ' (' . (int) ( $row['similarity'] ?? 0 ) . ' %)'; }, array_slice( $similar, 0, 3 ) ) ) . '. Google elige una y las demás pierden fuerza: reescribe una o únelas con una redirección (Auditoría → Análisis del sitio).' );
 
 		$checks[] = self::check( 'content_length', 'Extensión del contenido', $words >= 300 ? 'pass' : 'fail', sprintf( '%d palabras. %s', $words, $words >= 300 ? 'Suficiente para tratar el tema.' : 'Menos de 300 palabras suele quedarse corto.' ) );
 		$tl = self::length( $title );
@@ -85,7 +98,57 @@ class Digitalisimo_Integrations_Content_Analysis {
 		$points = 0;
 		$total  = 0;
 		foreach ( $checks as $c ) { if ( 'info' === $c['status'] ) continue; $total++; $points += 'pass' === $c['status'] ? 1 : ( 'warn' === $c['status'] ? 0.5 : 0 ); }
-		return array( 'checks' => $checks, 'score' => $total ? (int) round( 100 * $points / $total ) : 0 );
+		$readability = class_exists( 'Digitalisimo_Integrations_Readability' ) && false !== ( $d['readability'] ?? true ) ? Digitalisimo_Integrations_Readability::analyze( $html, $locale ) : array( 'language' => '', 'applies' => false, 'score' => null, 'checks' => array(), 'stats' => array(), 'note' => '' );
+		return array(
+			'checks'      => $checks,
+			'score'       => $total ? (int) round( 100 * $points / $total ) : 0,
+			'language'    => $es ? 'es' : '',
+			'readability' => $readability,
+			'secondary'   => '' === $kw ? array() : self::secondary( $d, $kw, $text, $html, $words, $es ),
+		);
+	}
+
+	/**
+	 * Keywords secundarias (todas menos la principal): presencia en el texto y en los subtítulos, densidad, que no
+	 * compitan con la principal (ni sean la misma en otra forma, ni aparezcan más que ella) y que no sean la principal
+	 * de otra página. Cada una con su puntuación; no entran en la de la página.
+	 */
+	private static function secondary( array $d, $kw, $text, $html, $words, $es ) {
+		$all = Digitalisimo_Integrations_Keyword_Match::unique( (array) ( $d['keywords'] ?? array() ) );
+		$kwn = Digitalisimo_Integrations_Keyword_Match::normalize( $kw );
+		$all = array_values( array_filter( $all, function( $k ) use ( $kwn ) { return Digitalisimo_Integrations_Keyword_Match::normalize( $k ) !== $kwn; } ) );
+		if ( ! $all ) return array();
+		preg_match_all( '/<h[2-4]\b[^>]*>(.*?)<\/h[2-4]>/is', $html, $h );
+		$headings = implode( ' ', $h[1] );
+		$primary  = Digitalisimo_Integrations_Keyword_Match::count( $text, $kw, $es );
+		$owners   = (array) ( $d['secondary_owners'] ?? array() );
+		$out = array();
+		foreach ( $all as $sk ) {
+			$checks = array();
+			if ( Digitalisimo_Integrations_Keyword_Match::same( $sk, $kw ) ) {
+				$checks[] = self::check( 'secondary_same', 'Distinta de la principal', 'warn', 'Es la misma búsqueda que la principal con otra forma (plural, género o artículos): el análisis ya la cuenta. Cámbiala por otra variante o quítala.' );
+			} else {
+				$count = Digitalisimo_Integrations_Keyword_Match::count( $text, $sk, $es );
+				$checks[] = self::check( 'secondary_text', 'En el texto', $count ? 'pass' : 'warn', $count ? sprintf( 'Aparece %d %s.', $count, 1 === $count ? 'vez' : 'veces' ) : 'No aparece en el texto: úsala al menos una vez de forma natural.' );
+				if ( '' !== trim( strip_tags( $headings ) ) ) {
+					$in = Digitalisimo_Integrations_Keyword_Match::contains( $headings, $sk, $es );
+					$checks[] = self::check( 'secondary_subheadings', 'En un subtítulo', $in ? 'pass' : 'warn', $in ? 'Un subtítulo la incluye.' : 'Inclúyela en algún subtítulo H2 o H3 si encaja.' );
+				}
+				if ( $count && $words ) {
+					$density = round( 100 * $count * max( 1, self::words( $sk ) ) / $words, 1 );
+					$checks[] = self::check( 'secondary_density', 'Densidad', $density > 3 ? 'warn' : 'pass', sprintf( '%s %%. %s', number_format( $density, 1 ), $density > 3 ? 'Es mucho: escribe con naturalidad.' : 'Es un uso natural.' ) );
+				}
+				$checks[] = self::check( 'secondary_vs_primary', 'Sin quitarle el lugar a la principal', $count > $primary ? 'warn' : 'pass', $count > $primary ? sprintf( 'Aparece %d %s y la principal %d: el buscador puede tomarla como el tema de la página. Usa más la principal o intercámbialas.', $count, 1 === $count ? 'vez' : 'veces', $primary ) : 'La principal sigue siendo la que más aparece.' );
+				$titles = array();
+				foreach ( $owners as $key => $list ) if ( Digitalisimo_Integrations_Keyword_Match::same( (string) $key, $sk ) || Digitalisimo_Integrations_Keyword_Match::normalize( (string) $key ) === Digitalisimo_Integrations_Keyword_Match::normalize( $sk ) ) $titles = array_merge( $titles, array_filter( (array) $list, 'is_string' ) );
+				$titles = array_values( array_unique( $titles ) );
+				$checks[] = self::check( 'secondary_owner', 'No es la principal de otra página', $titles ? 'warn' : 'pass', $titles ? 'Es la keyword principal de: ' . implode( ', ', array_slice( $titles, 0, 3 ) ) . '. En vez de competir con esa página, enlázala desde aquí con este texto.' : 'Ninguna otra página la tiene como principal.' );
+			}
+			$points = 0;
+			foreach ( $checks as $c ) $points += 'pass' === $c['status'] ? 1 : ( 'warn' === $c['status'] ? 0.5 : 0 );
+			$out[] = array( 'keyword' => $sk, 'checks' => $checks, 'score' => (int) round( 100 * $points / count( $checks ) ) );
+		}
+		return $out;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -94,32 +157,68 @@ class Digitalisimo_Integrations_Content_Analysis {
 
 	public static function types() { return Digitalisimo_Integrations_Editorial::content_types(); }
 
-	public static function primary_keyword( $post_id ) { $all = array_filter( array_map( 'trim', explode( ',', (string) get_post_meta( $post_id, 'digitalisimo_seo_keywords', true ) ) ) ); return $all ? reset( $all ) : ''; }
+	public static function keywords( $post_id ) { return array_values( array_filter( array_map( 'trim', explode( ',', (string) get_post_meta( $post_id, 'digitalisimo_seo_keywords', true ) ) ) ) ); }
+	public static function primary_keyword( $post_id ) { $all = self::keywords( $post_id ); return $all ? reset( $all ) : ''; }
 
-	/** Otros contenidos publicados con la misma keyword principal (normalizada). */
-	private static function duplicates( $post_id, $keyword ) {
+	/**
+	 * Otros contenidos publicados que compiten: los que tienen la misma keyword principal (también en otra forma:
+	 * «plomero en Monterrey» y «Plomeros de Monterrey») y, por cada secundaria, los que la tienen como principal.
+	 * Una sola consulta para las dos cosas.
+	 *
+	 * @return array{0:string[],1:array<string,string[]>} Títulos con la misma principal; secundaria => títulos.
+	 */
+	private static function competitors( $post_id, array $keywords ) {
 		global $wpdb;
-		if ( '' === $keyword ) return array();
+		if ( ! $keywords ) return array( array(), array() );
 		// Sin prefiltro LIKE: tildes y mayúsculas sólo se comparan bien normalizadas en PHP, sea cual sea la colación.
 		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT m.post_id, m.meta_value FROM {$wpdb->postmeta} m JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = 'digitalisimo_seo_keywords' AND m.meta_value <> '' AND p.post_status = 'publish' AND p.ID <> %d ORDER BY p.post_date DESC LIMIT 2000", (int) $post_id ), ARRAY_A );
-		$norm = Digitalisimo_Integrations_Keyword_Match::normalize( $keyword );
-		$ids  = array();
-		foreach ( (array) $rows as $row ) if ( Digitalisimo_Integrations_Keyword_Match::normalize( trim( explode( ',', (string) $row['meta_value'] )[0] ) ) === $norm ) $ids[] = (int) $row['post_id'];
+		$norms = array_map( array( 'Digitalisimo_Integrations_Keyword_Match', 'normalize' ), $keywords );
+		$hits  = array();
+		foreach ( (array) $rows as $row ) {
+			$theirs = trim( explode( ',', (string) $row['meta_value'] )[0] );
+			$norm   = Digitalisimo_Integrations_Keyword_Match::normalize( $theirs );
+			if ( '' === $norm ) continue;
+			foreach ( $keywords as $i => $keyword ) if ( $norm === $norms[ $i ] || Digitalisimo_Integrations_Keyword_Match::same( $theirs, $keyword ) ) $hits[ $i ][] = (int) $row['post_id'];
+		}
+		$ids = array();
+		foreach ( $hits as $list ) $ids = array_merge( $ids, $list );
+		$ids = array_values( array_unique( $ids ) );
 		// Una sola consulta para los títulos (antes, una por contenido repetido).
 		if ( $ids && function_exists( '_prime_post_caches' ) ) _prime_post_caches( $ids, false, false );
-		return array_map( 'get_the_title', $ids );
+		$owners = array();
+		foreach ( $hits as $i => $list ) if ( $i > 0 ) $owners[ $keywords[ $i ] ] = array_map( 'get_the_title', array_slice( $list, 0, 5 ) );
+		return array( array_map( 'get_the_title', $hits[0] ?? array() ), $owners );
+	}
+
+	/** Páginas con el texto casi igual a ésta según el último análisis del sitio (sin recalcular nada). */
+	private static function similar( $post_id ) {
+		if ( ! class_exists( 'Digitalisimo_Integrations_Site_Analysis' ) ) return array();
+		$out = array();
+		foreach ( (array) ( Digitalisimo_Integrations_Site_Analysis::results()['clusters'] ?? array() ) as $group ) {
+			$ids = array_map( 'intval', (array) ( $group['ids'] ?? array() ) );
+			if ( ! in_array( (int) $post_id, $ids, true ) ) continue;
+			foreach ( $ids as $id ) if ( $id !== (int) $post_id ) $out[] = array( 'title' => get_the_title( $id ), 'similarity' => (int) round( 100 * (float) ( $group['max'] ?? 0 ) ) );
+		}
+		return array_slice( $out, 0, 5 );
 	}
 
 	public static function data_for( $post ) {
-		$snippet = Digitalisimo_Integrations_SEO_Suite::snippet_for( $post );
-		$keyword = self::primary_keyword( $post->ID );
-		return array( 'keyword' => $keyword, 'title' => $snippet['title'], 'description' => $snippet['description'], 'url' => get_permalink( $post ), 'home' => home_url( '/' ), 'html' => (string) $post->post_content, 'duplicates' => self::duplicates( $post->ID, $keyword ) );
+		$snippet  = Digitalisimo_Integrations_SEO_Suite::snippet_for( $post );
+		$keywords = self::keywords( $post->ID );
+		list( $duplicates, $owners ) = self::competitors( $post->ID, $keywords );
+		return array( 'keyword' => $keywords ? $keywords[0] : '', 'keywords' => $keywords, 'title' => $snippet['title'], 'description' => $snippet['description'], 'url' => get_permalink( $post ), 'home' => home_url( '/' ), 'html' => (string) $post->post_content, 'locale' => function_exists( 'get_locale' ) ? get_locale() : '', 'duplicates' => $duplicates, 'secondary_owners' => $owners, 'similar' => self::similar( $post->ID ) );
 	}
+
+	/** Puntuación de legibilidad guardada (vacía si el texto no está en español o es muy corto). */
+	const READABILITY = 'digitalisimo_seo_readability';
 
 	public static function store_score( $post_id, $post, $update, $post_before ) {
 		if ( ! $post || wp_is_post_revision( $post_id ) || wp_is_post_autosave( $post_id ) || ! in_array( $post->post_type, self::types(), true ) ) return;
-		if ( 'publish' !== $post->post_status ) { delete_post_meta( $post_id, self::SCORE ); return; }
-		update_post_meta( $post_id, self::SCORE, self::analyze( self::data_for( $post ) )['score'] );
+		if ( 'publish' !== $post->post_status ) { delete_post_meta( $post_id, self::SCORE ); delete_post_meta( $post_id, self::READABILITY ); return; }
+		$result = self::analyze( self::data_for( $post ) );
+		update_post_meta( $post_id, self::SCORE, $result['score'] );
+		if ( null === $result['readability']['score'] ) delete_post_meta( $post_id, self::READABILITY );
+		else update_post_meta( $post_id, self::READABILITY, (int) $result['readability']['score'] );
 	}
 
 	public static function metabox() { foreach ( self::types() as $type ) add_meta_box( 'digitalisimo_analysis', 'Análisis SEO', array( __CLASS__, 'metabox_html' ), $type, 'side', 'default' ); }
@@ -151,7 +250,26 @@ class Digitalisimo_Integrations_Content_Analysis {
 		if ( '' === self::primary_keyword( $post->ID ) ) echo '<p class="description">Añade una keyword principal en el panel Keywords para analizarla.</p>';
 		echo '<ul style="margin:0">';
 		foreach ( array_merge( $result['checks'], self::notes( $post ) ) as $c ) echo '<li><span aria-hidden="true">' . esc_html( $icons[ $c['status'] ] ) . '</span> <strong>' . esc_html( $c['label'] ) . '</strong><br><span class="description">' . esc_html( $c['detail'] ) . '</span></li>';
-		echo '</ul><p class="description">Se actualiza al guardar. Es una guía de redacción, no una garantía de posicionamiento.</p>';
+		echo '</ul>';
+		self::extra_html( $result, $icons );
+		echo '<p class="description">Se actualiza al guardar. Es una guía de redacción, no una garantía de posicionamiento.</p>';
+	}
+
+	/** Legibilidad en español y keywords secundarias, cada una con su puntuación (no suman a la de arriba). */
+	private static function extra_html( array $result, array $icons ) {
+		$list = function( array $checks ) use ( $icons ) {
+			echo '<ul style="margin:0">';
+			foreach ( $checks as $c ) echo '<li><span aria-hidden="true">' . esc_html( $icons[ $c['status'] ] ?? 'i' ) . '</span> <strong>' . esc_html( $c['label'] ) . '</strong><br><span class="description">' . esc_html( $c['detail'] ) . '</span></li>';
+			echo '</ul>';
+		};
+		$r = $result['readability'] ?? array();
+		echo '<hr><p><strong>Legibilidad</strong>' . ( isset( $r['score'] ) && null !== $r['score'] ? ' ' . self::badge( (int) $r['score'] ) : '' ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput -- marcado propio con un entero.
+		if ( empty( $r['applies'] ) ) echo '<p class="description">' . esc_html( (string) ( $r['note'] ?? '' ) ) . '</p>';
+		else $list( $r['checks'] );
+		foreach ( (array) ( $result['secondary'] ?? array() ) as $row ) {
+			echo '<hr><p><strong>' . esc_html( 'Secundaria: «' . $row['keyword'] . '»' ) . '</strong> ' . self::badge( (int) $row['score'] ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput -- marcado propio con un entero.
+			$list( $row['checks'] );
+		}
 	}
 
 	public static function columns() {
