@@ -1,6 +1,6 @@
 .digi-red{position:relative;display:block;width:100%;height:var(--digi-red-alto,400px);overflow:hidden;pointer-events:none}
 @media (max-width:767px){.digi-red--bloque{height:var(--digi-red-alto-movil,var(--digi-red-alto,300px))}}
 .digi-red__lienzo{position:absolute;top:0;left:0;display:block;width:100%;height:100%;pointer-events:none}
-.digi-red-fondo,.digi-red-modo-fondo,.digi-red--fondo{position:absolute!important;inset:0!important;z-index:-1!important;width:auto!important;max-width:none!important;height:auto!important;min-height:0!important;margin:0!important;padding:0!important;pointer-events:none!important}
+.digi-red-fondo,.digi-red-modo-fondo,.digi-red--fondo{position:absolute!important;inset:0!important;z-index:0!important;width:auto!important;max-width:none!important;height:auto!important;min-height:0!important;margin:0!important;padding:0!important;pointer-events:none!important}
 .digi-red-modo-fondo>div:not(.digi-red){position:static!important;height:100%}
 .digi-red-fondo .digi-red,.digi-red--fondo{height:100%!important}

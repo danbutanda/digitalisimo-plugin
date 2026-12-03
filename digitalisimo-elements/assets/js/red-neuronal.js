@@ -218,15 +218,26 @@
     function marcar(e) { if (e !== estado) { estado = e; raiz.setAttribute('data-digi-red-estado', e); } }
     marcar('espera');
 
-    /* Fondo: ocupa su sección o contenedor, detrás del contenido y sin tapar clics. */
+    /* Fondo: ocupa su sección o contenedor, detrás del contenido y sin tapar clics. El contenedor NO se aísla (un
+       contexto de apilamiento propio dejaba sus submenús debajo de la sección siguiente): la capa va en el nivel 0 y
+       sus hermanos, posicionados con índice z 1, quedan encima, también lo que se sale del contenedor. */
     if (op.fondo) {
       host = raiz.__digiCapaDe ? raiz : (raiz.closest('[data-widget_type^="digitalisimo-red-neuronal"]') || raiz);
       cont = raiz.__digiCapaDe || (host.parentElement && host.parentElement.closest('.e-con, [data-element_type="section"]')) || host.parentElement;
       host.classList.add('digi-red-fondo');
-      if (cont) {
-        var cc = getComputedStyle(cont);
-        if (cc.position === 'static') cont.style.position = 'relative';
-        if (cc.isolation !== 'isolate' && cc.zIndex === 'auto') cont.style.isolation = 'isolate';
+      if (cont && getComputedStyle(cont).position === 'static') cont.style.position = 'relative';
+      encima();
+    }
+    function encima() {
+      if (!host || !host.parentElement) return;
+      var hs = host.parentElement.children;
+      for (var i = 0; i < hs.length; i++) {
+        var h = hs[i];
+        if (h === host || h.nodeType !== 1 || h.__digiRed || /^(SCRIPT|STYLE|TEMPLATE|LINK)$/.test(h.tagName)) continue;
+        var cs = getComputedStyle(h);
+        if (cs.position === 'absolute' || cs.position === 'fixed') continue;
+        if (cs.position === 'static') h.style.position = 'relative';
+        if (cs.zIndex === 'auto') h.style.zIndex = '1';
       }
     }
     /* Si entre el widget y su contenedor hay otro elemento posicionado (columnas de una sección), se ajusta a mano. */
@@ -471,9 +482,11 @@
       } else { if (raf) { window.cancelAnimationFrame(raf); raf = 0; } ultimo = 0; marcar(arrancado ? 'pausado' : 'espera'); }
     }
     var ro = window.ResizeObserver ? new ResizeObserver(function () { if (visible) medir(); }) : null;
+    /* Al volver a verse: si cambió de tamaño mientras no se veía (el observador sólo mide lo visible), se vuelve a medir. */
+    function otraVez() { return !listo || raiz.clientWidth !== W || raiz.clientHeight !== H; }
     var io = window.IntersectionObserver ? new IntersectionObserver(function (e) {
       visible = e[e.length - 1].isIntersecting;
-      if (visible && !listo) medir(); else seguir();
+      if (visible && otraVez()) medir(); else seguir();
     }, { rootMargin: '120px' }) : null;
     function destruir() {
       if (raf) window.cancelAnimationFrame(raf);
@@ -485,7 +498,15 @@
       delete raiz.__digiRed;
     }
     yo.seguir = seguir; yo.medir = function () { if (listo) medir(); else seguir(); }; yo.destruir = destruir;
-    yo.zona = function () { if (listo) { medirZona(); if (reducir.matches) estatico(); } };
+    yo.zona = function () { if (listo) { medirZona(); encima(); if (reducir.matches) estatico(); } };
+    /* Editor: un color cambiado en el panel sólo cambia el CSS; se vuelve a leer y, si cambió, se repinta. */
+    yo.colores = function () {
+      if (!listo) return;
+      var c = colores(raiz), k = String([c.paleta, c.lineas, c.acento, c.figuras]);
+      if (k === yo.firmaColor) return;
+      var antes = yo.firmaColor; yo.firmaColor = k; col = c;
+      if (antes && !raf) dibujar();
+    };
     instancias.push(yo);
     if (ro) { ro.observe(raiz); if (cont) ro.observe(cont); }
     if (io) io.observe(raiz); else { visible = true; medir(); }
@@ -546,7 +567,7 @@
   /* Dentro de la vista previa del editor los elementos se vuelven a pintar: se arrancan los nuevos y se sueltan los quitados. */
   var marco = null;
   try { marco = window.frameElement; } catch (e) { marco = null; }
-  if (marco) arrancar();
+  if (marco) { arrancar(); setInterval(function () { todas(function (r) { r.colores(); }); }, 1000); }
   if (marco && window.MutationObserver) {
     new MutationObserver(function (lista) {
       for (var i = 0; i < lista.length; i++) {

@@ -28,6 +28,23 @@ final class Particles {
 
 	const P = 'digitalisimo_particulas';
 
+	/** Colores con nombre de CSS que se aceptan del JSON (se guardan tal cual; el navegador los entiende). */
+	const NAMED = 'aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen';
+
+	/** @var bool|null Pruebas: fuerza la detección de «Partículas en el fondo» en Elements (null: se detecta). */
+	public static $ready = null;
+
+	/**
+	 * ¿Tiene el DIGITALÍSIMO Elements cargado «Partículas en el fondo»? Sin Elements cargado (las pruebas unitarias) se da
+	 * por hecho, como `Traits::relief_ready()`.
+	 */
+	private static function ready(): bool {
+		if ( null !== self::$ready ) {
+			return (bool) self::$ready;
+		}
+		return ! defined( 'DIGITALISIMO_ELEMENTS_VERSION' ) || class_exists( '\\Digitalisimo\\Elements\\Particles_Background_Extension', false );
+	}
+
 	public static function convert( Out $out ): bool {
 		$raw    = trim( (string) Values::get( $out->orig, 'section_particles_js', '' ) );
 		$json   = '' === $raw ? array() : json_decode( $raw, true );
@@ -75,9 +92,7 @@ final class Particles {
 		}
 
 		// Formas: siempre puntos redondos; nunca se cargan imágenes.
-		$shape = $p['shape']['type'] ?? 'circle';
-		$shape = is_array( $shape ) ? $shape : array( $shape );
-		$odd   = array_values( array_diff( array_map( 'strval', $shape ), array( 'circle' ) ) );
+		$odd = array_values( array_diff( self::words( $p['shape']['type'] ?? 'circle' ), array( 'circle' ) ) );
 		if ( $odd ) {
 			$out->loss( in_array( 'image', $odd, true )
 				? __( 'partículas con imagen: se dibujan puntos redondos (nunca se cargan imágenes)', 'digitalisimo-migration' )
@@ -85,6 +100,12 @@ final class Particles {
 		}
 		if ( self::bool( $p['opacity']['anim']['enable'] ?? false ) || self::bool( $p['size']['anim']['enable'] ?? false ) ) {
 			$out->loss( __( 'animación de la opacidad o del tamaño', 'digitalisimo-migration' ) );
+		}
+		if ( self::bool( $p['number']['density']['enable'] ?? false ) ) {
+			$out->loss( __( 'número de partículas según el área: aquí es fijo, con la mitad en el celular', 'digitalisimo-migration' ) );
+		}
+		if ( self::bool( $p['opacity']['random'] ?? false ) || self::bool( $p['size']['random'] ?? false ) ) {
+			$out->loss( __( 'tamaño u opacidad al azar: aquí el tamaño varía un poco y la opacidad es la misma para todas', 'digitalisimo-migration' ) );
 		}
 
 		// Líneas entre puntos.
@@ -106,7 +127,7 @@ final class Particles {
 		// Cursor: al pasar, aquí se apartan y se unen con líneas; los efectos al hacer clic no se reproducen.
 		$hover                      = (array) ( $events['onhover'] ?? array() );
 		$set[ self::P . '_cursor' ] = self::bool( $hover['enable'] ?? false ) ? 'yes' : '';
-		if ( 'yes' === $set[ self::P . '_cursor' ] && ! in_array( implode( ',', (array) ( $hover['mode'] ?? 'repulse' ) ), array( 'repulse', 'grab' ), true ) ) {
+		if ( 'yes' === $set[ self::P . '_cursor' ] && array_diff( self::words( $hover['mode'] ?? 'repulse' ), array( 'repulse', 'grab' ) ) ) {
 			$out->loss( __( 'modo del cursor: aquí las partículas se apartan y se unen al cursor con líneas', 'digitalisimo-migration' ) );
 		}
 		if ( self::bool( $events['onclick']['enable'] ?? false ) ) {
@@ -116,7 +137,32 @@ final class Particles {
 		if ( '' !== (string) ( is_array( $z ) ? ( $z['size'] ?? '' ) : $z ) ) {
 			$out->loss( __( 'índice z propio: la capa va siempre detrás del contenido', 'digitalisimo-migration' ) );
 		}
-		return $out->set_all( $set );
+		if ( ! $out->set_all( $set ) ) {
+			return false;
+		}
+		if ( ! self::ready() ) {
+			// Las claves quedan guardadas y se encienden solas al actualizar Elements; hasta entonces, el informe lo dice.
+			$out->loss( __( 'este sitio tiene un DIGITALÍSIMO Elements sin «Partículas en el fondo»: no se ven hasta actualizarlo (la conversión ya queda guardada)', 'digitalisimo-migration' ) );
+		}
+		return true;
+	}
+
+	/** Palabras sueltas de un valor del JSON (texto o listas, también anidadas), sin avisos de PHP. */
+	private static function words( $value ): array {
+		$out = array();
+		if ( is_array( $value ) ) {
+			array_walk_recursive(
+				$value,
+				static function ( $v ) use ( &$out ) {
+					if ( is_scalar( $v ) ) {
+						$out[] = strtolower( trim( (string) $v ) );
+					}
+				}
+			);
+		} elseif ( is_scalar( $value ) ) {
+			$out[] = strtolower( trim( (string) $value ) );
+		}
+		return array_values( array_unique( array_filter( $out, 'strlen' ) ) );
 	}
 
 	/** Número del JSON (también como texto), acotado; el defecto si no lo es. */
@@ -137,8 +183,13 @@ final class Particles {
 			$value = sprintf( '#%02x%02x%02x', max( 0, min( 255, (int) $value['r'] ) ), max( 0, min( 255, (int) $value['g'] ) ), max( 0, min( 255, (int) $value['b'] ) ) );
 		}
 		foreach ( is_array( $value ) ? $value : array( $value ) as $one ) {
-			$color = is_string( $one ) ? Css_Value::color( trim( $one ) ) : null;
-			if ( null !== $color && preg_match( '/^(#|rgb|hsl)/', $color ) ) {
+			if ( ! is_string( $one ) ) {
+				continue;
+			}
+			$one   = trim( $one );
+			$name  = strtolower( $one );
+			$color = preg_match( '/^[a-z]+$/', $name ) && in_array( $name, explode( ' ', self::NAMED ), true ) ? $name : Css_Value::color( $one );
+			if ( null !== $color && preg_match( '/^(#|rgb|hsl|[a-z]+$)/', $color ) && ! in_array( strtolower( $color ), array( 'transparent', 'currentcolor', 'inherit', 'initial', 'unset' ), true ) ) {
 				$list[] = $color;
 			}
 		}
