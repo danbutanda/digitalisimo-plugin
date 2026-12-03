@@ -18,7 +18,8 @@ final class Network_Admin {
 		$args = array();
 		foreach ( wp_unslash( $_GET ) as $key => $value ) if ( is_string( $value ) && 'page' !== $key ) $args[ sanitize_key( $key ) ] = rawurlencode( $value ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$base = ( function_exists( 'is_network_admin' ) && is_network_admin() ) ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
-		wp_safe_redirect( add_query_arg( array_merge( array( 'page' => self::PAGE ), $args ), $base ), 301 );
+		// 302: un 301 lo recordaría el navegador para siempre, aunque la pantalla volviera a cambiar.
+		wp_safe_redirect( add_query_arg( array_merge( array( 'page' => self::PAGE ), $args ), $base ), 302 );
 		exit;
 	}
 	private static function network_context() { return is_multisite() && ( is_network_admin() || 'network' === sanitize_key( wp_unslash( $_POST['digitalisimo_tools_context'] ?? '' ) ) ); }
