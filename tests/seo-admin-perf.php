@@ -93,6 +93,7 @@ $GLOBALS['wpdb']->rows = array(
 	array( 'ID' => 8, 'post_title' => 'Botas', 'post_type' => 'product', 'post_name' => 'botas', 'post_status' => 'publish' ),
 );
 require __DIR__ . '/../digitalisimo-seo/includes/class-editorial.php';
+require __DIR__ . '/../digitalisimo-seo/includes/class-seo-columns.php'; // La columna «Cluster» usa su etiqueta (Pilar o el pilar).
 
 // 1. Candidatos a pilar.
 $candidates = Digitalisimo_Integrations_Editorial::cluster_candidates();

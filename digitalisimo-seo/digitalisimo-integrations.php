@@ -2,7 +2,7 @@
 /**
  * Plugin Name: DIGITALÍSIMO SEO
  * Description: SEO técnico, estrategia de contenidos y SEO AI para Digitalisimo.
- * Version: 1.0.276
+ * Version: 1.0.277
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-seo
  * Requires at least: 6.0
  * Requires PHP: 7.4
@@ -12,7 +12,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'DIGITALISIMO_INTEGRATIONS_VERSION', '1.0.276' );
+define( 'DIGITALISIMO_INTEGRATIONS_VERSION', '1.0.277' );
 define( 'DIGITALISIMO_INTEGRATIONS_FILE', __FILE__ );
 define( 'DIGITALISIMO_INTEGRATIONS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'DIGITALISIMO_INTEGRATIONS_URL', plugin_dir_url( __FILE__ ) );
@@ -50,6 +50,8 @@ function digitalisimo_integrations_classes() {
 		'Digitalisimo_Integrations_SEOPress_Import'          => 'includes/class-seopress-import.php',
 		'Digitalisimo_Integrations_Links'                    => 'includes/class-links.php',
 		'Digitalisimo_Integrations_Content_Analysis'         => 'includes/class-content-analysis.php',
+		'Digitalisimo_Integrations_Readability'              => 'includes/class-readability.php',
+		'Digitalisimo_Integrations_SEO_Columns'              => 'includes/class-seo-columns.php',
 		'Digitalisimo_Integrations_SEO_Bulk'                 => 'includes/class-seo-bulk.php',
 		'Digitalisimo_Integrations_SEO_Abilities'            => 'includes/class-seo-abilities.php',
 		'Digitalisimo_Integrations_SEO_Abilities_Write'      => 'includes/class-seo-abilities-write.php',
