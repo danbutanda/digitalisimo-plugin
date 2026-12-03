@@ -212,6 +212,8 @@ final class Digitalisimo_AI_Assistant {
 			'upload'      => Digitalisimo_AI_Assistant_Uploads::config(),
 			// «Crear mi sitio» (sólo quien administra el sitio): la bienvenida lo ofrece.
 			'siteWizard'  => class_exists( 'Digitalisimo_AI_Site_Wizard' ) && Digitalisimo_AI_Site_Wizard::can() ? Digitalisimo_AI_Site_Wizard::url() : '',
+			// Con el saldo de IA de DIGITALÍSIMO: la página de recarga para el aviso «Se acabó tu saldo de IA».
+			'credits'     => class_exists( 'Digitalisimo_AI_Credits' ) && Digitalisimo_AI_Credits::connected() ? array( 'recharge' => esc_url_raw( Digitalisimo_AI_Credits::recharge_url() ) ) : null,
 		);
 	}
 
@@ -779,7 +781,8 @@ final class Digitalisimo_AI_Assistant {
 				Digitalisimo_AI_Assistant_Tools::log_usage( $target, $reply['usage'] ?? array(), (int) $conv['id'] );
 			}
 			if ( is_wp_error( $reply ) ) {
-				self::notice( $conv, $emit, $reply->get_error_message(), 'error' );
+				// Sin saldo de IA de DIGITALÍSIMO, el aviso lleva el botón «Recargar saldo» (tono `credits`).
+				self::notice( $conv, $emit, $reply->get_error_message(), class_exists( 'Digitalisimo_AI_Credits' ) ? Digitalisimo_AI_Credits::tone( $reply ) : 'error' );
 				return;
 			}
 			$text  = Digitalisimo_AI_Assistant_Tools::plain_words( Digitalisimo_AI::plain_text( Digitalisimo_AI_Assistant_Tools::scrub( $reply['text'] ) ) );

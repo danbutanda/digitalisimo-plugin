@@ -1064,6 +1064,8 @@ final class Digitalisimo_AI_Assistant_Tools {
 		$keys = (array) Digitalisimo_AI::get( 'providers' );
 		// La clave del Asistente en wp-config (DIGITALISIMO_AI_ASSISTANT_ANTHROPIC_KEY) también.
 		$keys[] = array( 'key' => class_exists( 'Digitalisimo_AI_Assistant_Model' ) ? Digitalisimo_AI_Assistant_Model::own_key() : '' );
+		// Y la API key de Core del saldo de IA de DIGITALÍSIMO.
+		$keys[] = array( 'key' => class_exists( 'Digitalisimo_AI_Credits' ) ? Digitalisimo_AI_Credits::secret() : '' );
 		foreach ( $keys as $provider ) {
 			$key = (string) ( is_array( $provider ) ? ( $provider['key'] ?? '' ) : '' );
 			if ( strlen( $key ) >= 8 ) {

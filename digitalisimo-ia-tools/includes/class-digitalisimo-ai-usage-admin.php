@@ -126,6 +126,20 @@ final class Digitalisimo_AI_Usage_Admin {
 		if ( $saved ) {
 			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html( $saved ) . '</p></div>';
 		}
+		// Con el saldo de IA de DIGITALÍSIMO: el saldo que devuelve Core, la recarga y en qué se usó; sin dinero, tokens,
+		// modelos ni proveedores (D-0041: la UI representa, no calcula).
+		if ( class_exists( 'Digitalisimo_AI_Credits' ) && Digitalisimo_AI_Credits::connected() ) {
+			Digitalisimo_AI_Credits::usage_page(
+				$summary['by_feature'],
+				$label,
+				function () use ( $base, $from, $to ) {
+					self::period_form( $base, $from, $to );
+				}
+			);
+			echo '</div>';
+			self::$rate = null;
+			return;
+		}
 		echo '<p class="digitalisimo-usage-lead">Cuánto te está costando la IA de este sitio con los proveedores (OpenAI, Anthropic, Google…): el chatbot, el Asistente IA, la creación de contenido, las imágenes y lo demás. Son cifras estimadas con los precios que publica cada proveedor.</p>';
 		self::hero(
 			'Gastado este mes',

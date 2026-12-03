@@ -325,8 +325,41 @@ final class Digitalisimo_AI_Usage {
 	}
 
 	/**
-	 * Guarda una llamada: `feature`, `provider`, `model`, `response_model`, `usage`, `status`, `is_error` y `is_retry`.
-	 * El costo se calcula aquí con la tabla de precios vigente (null = sin precio). Devuelve la fila guardada.
+	 * Una llamada a Core con el saldo de DIGITALÍSIMO (Digitalisimo_AI_Credits): `feature` (si no hay contexto abierto),
+	 * `profile`, `usage` (el de Core: input_tokens incluye lo leído y lo escrito en caché), `status`, `is_error` y
+	 * `units` (imágenes). Queda como proveedor «digitalisimo» y modelo = el perfil (el proveedor y el modelo reales los
+	 * guarda Core), y sin dinero: lo que cuesta lo dice Core en créditos.
+	 */
+	public static function record_core( array $call ) {
+		list( $feature, $retry ) = self::context_for( '' );
+		$hint = sanitize_key( (string) ( $call['feature'] ?? '' ) );
+		if ( 'images' === $hint || ( 'other' === $feature && '' !== $hint ) ) {
+			$feature = $hint;
+		}
+		$u     = is_array( $call['usage'] ?? null ) ? $call['usage'] : array();
+		$n     = function ( $value ) {
+			return max( 0, (int) $value );
+		};
+		$read  = $n( $u['cached_input_tokens'] ?? 0 );
+		$write = $n( $u['cache_write_input_tokens'] ?? 0 );
+		return self::record(
+			array(
+				'feature'  => $feature,
+				'provider' => 'digitalisimo',
+				'model'    => (string) ( $call['profile'] ?? '' ),
+				'usage'    => array( 'input' => max( 0, $n( $u['input_tokens'] ?? 0 ) - $read - $write ), 'output' => $n( $u['output_tokens'] ?? 0 ), 'cache_read' => $read, 'cache_write' => $write, 'units' => $n( $call['units'] ?? 0 ) ),
+				'status'   => (int) ( $call['status'] ?? 0 ),
+				'is_error' => ! empty( $call['is_error'] ),
+				'is_retry' => $retry,
+				'billing'  => 'credits',
+			)
+		);
+	}
+
+	/**
+	 * Guarda una llamada: `feature`, `provider`, `model`, `response_model`, `usage`, `status`, `is_error`, `is_retry` y
+	 * `billing` ('credits': saldo de DIGITALÍSIMO, sin costo en dinero). El costo se calcula aquí con la tabla de precios
+	 * vigente (null = sin precio). Devuelve la fila guardada.
 	 */
 	public static function record( array $call ) {
 		$usage   = wp_parse_args( (array) ( $call['usage'] ?? array() ), array( 'input' => 0, 'output' => 0, 'cache_read' => 0, 'cache_write' => 0, 'cache_write_1h' => 0, 'units' => 0 ) );
@@ -347,7 +380,7 @@ final class Digitalisimo_AI_Usage {
 			'cache_write_tokens'    => (int) $usage['cache_write'],
 			'cache_write_1h_tokens' => (int) $usage['cache_write_1h'],
 			'units'                 => (int) $usage['units'],
-			'cost_usd'              => Digitalisimo_AI_Usage_Prices::cost( $price, $usage ),
+			'cost_usd'              => 'credits' === ( $call['billing'] ?? '' ) ? 0.0 : Digitalisimo_AI_Usage_Prices::cost( $price, $usage ),
 			'status'                => (int) ( $call['status'] ?? 0 ),
 			'is_error'              => ! empty( $call['is_error'] ),
 			'is_retry'              => ! empty( $call['is_retry'] ),
@@ -531,6 +564,10 @@ final class Digitalisimo_AI_Usage {
 
 	/** Las funciones de IA de este sitio están en pausa por el presupuesto (sin presupuesto, nunca consulta la base). */
 	public static function paused() {
+		// Con el saldo de IA de DIGITALÍSIMO no hay presupuesto en dólares que pausar: el tope es el saldo, y lo lleva Core.
+		if ( class_exists( 'Digitalisimo_AI_Credits' ) && Digitalisimo_AI_Credits::connected() ) {
+			return false;
+		}
 		$s = self::settings();
 		if ( empty( $s['budget_enabled'] ) || 'pause' !== ( $s['budget_action'] ?? '' ) || (float) ( $s['budget_usd'] ?? 0 ) <= 0 ) {
 			return false;
