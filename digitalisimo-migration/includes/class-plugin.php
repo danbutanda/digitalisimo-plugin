@@ -62,8 +62,17 @@ final class Plugin {
 			};
 		};
 		add_action( 'admin_post_digitalisimo_porto_rename', $rename( 'handle' ) );
-		add_action( 'wp_abilities_api_categories_init', $rename( 'register_category' ) );
-		add_action( 'wp_abilities_api_init', $rename( 'register_ability' ) );
+		// La herramienta MCP sólo existe en un sitio con una conversión de Porto o un renombrado: se mira al registrar las
+		// abilities (no en cada petición) y sin cargar su código si no hace falta.
+		$porto_site = static function ( $register ) {
+			return static function () use ( $register ) {
+				if ( get_option( 'digitalisimo_porto_converted' ) || get_option( 'digitalisimo_porto_rename' ) ) {
+					$register();
+				}
+			};
+		};
+		add_action( 'wp_abilities_api_categories_init', $porto_site( $rename( 'register_category' ) ) );
+		add_action( 'wp_abilities_api_init', $porto_site( $rename( 'register_ability' ) ) );
 		add_filter( 'admin_memory_limit', array( __CLASS__, 'editor_memory' ) );
 		add_action( 'elementor/widgets/register', array( __CLASS__, 'register_adapters' ), 30 );
 		// Migrar en un clic: su paso AJAX, su continuación con WP-Cron y el origen de la pantalla de red.
