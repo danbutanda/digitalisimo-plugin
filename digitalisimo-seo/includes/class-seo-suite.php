@@ -873,7 +873,7 @@ class Digitalisimo_Integrations_SEO_Suite {
 		$description = $description ?: ( $excerpt ?: get_bloginfo( 'description' ) );
 		return array( 'id' => $id, 'title' => $title, 'description' => $description, 'canonical' => get_post_meta( $id, self::P . 'canonical', true ) ?: get_permalink( $id ) );
 	}
-	private static function current() { if ( is_singular() ) { return self::snippet_for( get_post( get_queried_object_id() ) ); } if ( is_tax() || is_category() || is_tag() ) { $t = get_queried_object(); $desc = term_description( $t ); return array( 'term' => $t, 'title' => self::replace( get_term_meta( $t->term_id, self::P . 'title', true ) ?: self::tax_template( $t->taxonomy, 'title' ), array( 'term' => $t->name, 'title' => $t->name, 'description' => wp_strip_all_tags( $desc ), 'term_id' => $t->term_id ) ), 'description' => self::replace( get_term_meta( $t->term_id, self::P . 'description', true ) ?: self::tax_template( $t->taxonomy, 'description' ), array( 'term' => $t->name, 'title' => $t->name, 'description' => wp_strip_all_tags( $desc ), 'term_id' => $t->term_id ) ), 'canonical' => get_term_link( $t ) ); } $object = get_queried_object(); $special = self::special_context( $object ); if ( $special ) return $special; $archive = self::archive_page_context(); if ( $archive ) return $archive; $base = is_search() ? sprintf( 'Resultados para: %s', get_search_query() ) : ( is_author() && $object ? $object->display_name : ( is_post_type_archive() && $object && isset( $object->labels->name ) ? $object->labels->name : get_bloginfo( 'name' ) ) ); $type = is_post_type_archive() ? (string) ( ( (array) get_query_var( 'post_type' ) )[0] ?? '' ) : ''; $tpl = function( $field ) use ( $type ) { return '' !== $type ? self::archive_template( $type, $field ) : self::o( 'seo_' . $field . '_archive' ); }; return array( 'title' => self::replace( $tpl( 'title' ), array( 'title' => $base ) ), 'description' => self::replace( $tpl( 'description' ), array( 'title' => $base ) ), 'canonical' => self::canonical_url() ); }
+	private static function current() { if ( is_singular() ) { return self::snippet_for( get_post( get_queried_object_id() ) ); } if ( is_tax() || is_category() || is_tag() ) { $t = get_queried_object(); $desc = term_description( $t ); return array( 'term' => $t, 'title' => self::replace( get_term_meta( $t->term_id, self::P . 'title', true ) ?: self::tax_template( $t->taxonomy, 'title' ), array( 'term' => $t->name, 'title' => $t->name, 'description' => wp_strip_all_tags( $desc ), 'term_id' => $t->term_id ) ), 'description' => self::replace( get_term_meta( $t->term_id, self::P . 'description', true ) ?: self::tax_template( $t->taxonomy, 'description' ), array( 'term' => $t->name, 'title' => $t->name, 'description' => wp_strip_all_tags( $desc ), 'term_id' => $t->term_id ) ), 'canonical' => get_term_link( $t ) ); } $object = get_queried_object(); $special = self::special_context( $object ); if ( $special ) return $special; $archive = self::archive_page_context(); if ( $archive ) return $archive; $base = is_search() ? sprintf( 'Resultados para: %s', get_search_query() ) : ( is_author() && $object ? $object->display_name : ( is_post_type_archive() && $object && isset( $object->labels->name ) ? $object->labels->name : get_bloginfo( 'name' ) ) ); $type = is_post_type_archive() && ! is_search() ? (string) ( ( (array) get_query_var( 'post_type' ) )[0] ?? '' ) : ''; $tpl = function( $field ) use ( $type ) { return '' !== $type ? self::archive_template( $type, $field ) : self::o( 'seo_' . $field . '_archive' ); }; return array( 'title' => self::replace( $tpl( 'title' ), array( 'title' => $base ) ), 'description' => self::replace( $tpl( 'description' ), array( 'title' => $base ) ), 'canonical' => self::canonical_url() ); }
 	/**
 	 * Portada de últimas entradas y archivo de autor (RM16): sus plantillas propias, o null para seguir
 	 * con la de archivos. Una plantilla vacía o que queda vacía también sigue con la de archivos.
@@ -895,6 +895,8 @@ class Digitalisimo_Integrations_SEO_Suite {
 	 * descripción del tipo. null si no es ninguno de esos archivos.
 	 */
 	private static function archive_page_context() {
+		// Una búsqueda dentro de un tipo (?s=x&post_type=product) es una búsqueda: «Resultados para: x».
+		if ( is_search() ) return null;
 		$type = is_post_type_archive() ? (string) ( ( (array) get_query_var( 'post_type' ) )[0] ?? '' ) : '';
 		$page = 0;
 		if ( 'product' === $type && function_exists( 'wc_get_page_id' ) ) $page = max( 0, (int) wc_get_page_id( 'shop' ) );
@@ -948,15 +950,19 @@ class Digitalisimo_Integrations_SEO_Suite {
 	 * respondía 301 a /tienda/). El archivo de un tipo usa su enlace (la tienda, el de su página), la página de
 	 * entradas el suyo y la portada la raíz; los demás (autor, fecha, búsqueda) la ruta pedida con la barra del sitio.
 	 * El paginado se añade con la base de paginación (/page/2/) o con ?paged=2 sin enlaces permanentes.
+	 *
+	 * La portada va primero: con la tienda como portada, WooCommerce la marca como archivo del tipo product y su enlace
+	 * de archivo (/tienda/) redirige a la raíz (revisión de la fase 3). Una búsqueda dentro de un tipo no es su archivo.
 	 */
 	private static function canonical_url() {
 		global $wp, $wp_rewrite;
 		$paged = max( 1, (int) get_query_var( 'paged' ) );
-		$type  = is_post_type_archive() ? (string) ( ( (array) get_query_var( 'post_type' ) )[0] ?? '' ) : '';
+		$type  = is_post_type_archive() && ! is_search() ? (string) ( ( (array) get_query_var( 'post_type' ) )[0] ?? '' ) : '';
+		$front = is_front_page() || ( 'product' === $type && function_exists( 'wc_get_page_id' ) && (int) wc_get_page_id( 'shop' ) > 0 && (int) wc_get_page_id( 'shop' ) === (int) get_option( 'page_on_front' ) && 'page' === get_option( 'show_on_front' ) );
 		$base  = '';
-		if ( '' !== $type ) $base = (string) get_post_type_archive_link( $type );
-		elseif ( is_home() && ! is_front_page() && ( $blog = (int) get_option( 'page_for_posts' ) ) ) $base = (string) get_permalink( $blog );
-		elseif ( is_front_page() ) $base = home_url( '/' );
+		if ( $front ) $base = home_url( '/' );
+		elseif ( '' !== $type ) $base = (string) get_post_type_archive_link( $type );
+		elseif ( is_home() && ( $blog = (int) get_option( 'page_for_posts' ) ) ) $base = (string) get_permalink( $blog );
 		if ( '' === $base ) {
 			$pagination = is_object( $wp_rewrite ) && ! empty( $wp_rewrite->pagination_base ) ? $wp_rewrite->pagination_base : 'page';
 			$request    = trim( (string) preg_replace( '#(^|/)' . preg_quote( $pagination, '#' ) . '/\d+/?$#', '', (string) ( $wp->request ?? '' ) ), '/' );
