@@ -18,6 +18,7 @@ $cases = array(
 	'elements' => array( 'digitalisimo-elements/digitalisimo-updater.php', 'digitalisimo-elements/pro-elements.php', 'Digitalisimo_Elements_Updater', 'init', '' ),
 	'migration' => array( 'digitalisimo-migration/includes/class-updater.php', 'digitalisimo-migration/digitalisimo-migration.php', 'Digitalisimo\\Migration\\Updater', 'init', '' ),
 	'store' => array( 'digitalisimo-store/includes/class-digitalisimo-updater.php', 'digitalisimo-store/digitalisimo-store.php', 'Digitalisimo_Updater', 'register', 'digitalisimo-store' ),
+	'security' => array( 'digitalisimo-security/includes/class-digitalisimo-updater.php', 'digitalisimo-security/digitalisimo-security.php', 'Digitalisimo_Updater', 'register', 'digitalisimo-security' ),
 );
 $case = $cases[ $argv[1] ?? '' ] ?? null;
 if ( ! $case ) throw new RuntimeException( 'Indica un módulo.' );

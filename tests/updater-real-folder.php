@@ -69,8 +69,8 @@ namespace {
 		$GLOBALS['t']['cache'] = array();
 	}
 
-	// Actualizador compartido de SEO, Hosting, IA Tools y Tienda: una sola clase (la de la primera copia que se carga)
-	// atiende a los cuatro módulos, cada uno por su archivo real. Las copias son idénticas, para que cualquiera sirva igual.
+	// Actualizador compartido de SEO, Hosting, IA Tools, Tienda y Seguridad: una sola clase (la de la primera copia que se
+	// carga) atiende a los cinco módulos, cada uno por su archivo real. Las copias son idénticas, para que cualquiera sirva igual.
 	$shared = array(
 		// slug => carpeta del repositorio, carpeta en los sitios (y en el ZIP), archivo principal.
 		'digitalisimo-seo'      => array( 'digitalisimo-seo', 'digitalisimo-seo', 'digitalisimo-integrations.php' ),
@@ -78,6 +78,8 @@ namespace {
 		'digitalisimo-ia-tools' => array( 'digitalisimo-ia-tools', 'digitalisimo.chatbot', 'digitalisimo-chatbot.php' ),
 		// DIGITALÍSIMO Tienda usa la misma copia del actualizador compartido (docs/TIENDA.md, fase 0).
 		'digitalisimo-store'    => array( 'digitalisimo-store', 'digitalisimo-store', 'digitalisimo-store.php' ),
+		// DIGITALÍSIMO Seguridad también (docs/SEGURIDAD.md, fase 0).
+		'digitalisimo-security' => array( 'digitalisimo-security', 'digitalisimo-security', 'digitalisimo-security.php' ),
 	);
 	$copy = file_get_contents( __DIR__ . '/../digitalisimo-seo/includes/class-digitalisimo-updater.php' );
 	foreach ( $shared as $slug => $spec ) {
@@ -109,5 +111,5 @@ namespace {
 	$GLOBALS['t']['fs']    = array( '/tmp/up/digitalisimo-otro/digitalisimo-otro.php' );
 	$GLOBALS['t']['moves'] = array();
 	check_folder( '/tmp/up/digitalisimo-otro/' === Digitalisimo_Updater::keep_folder( '/tmp/up/digitalisimo-otro', '', null, array( 'plugin' => 'digitalisimo-otro/digitalisimo-otro.php' ) ) && array() === $GLOBALS['t']['moves'], 'Digitalisimo_Updater: un módulo en su carpeta habitual se actualiza sin mover nada.' );
-	echo "Actualizadores de Elements, Migración, Tools, Backups y el compartido de SEO, Hosting, IA Tools y Tienda: carpeta real atendida y conservada al actualizar.\n";
+	echo "Actualizadores de Elements, Migración, Tools, Backups y el compartido de SEO, Hosting, IA Tools, Tienda y Seguridad: carpeta real atendida y conservada al actualizar.\n";
 }

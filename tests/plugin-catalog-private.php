@@ -75,7 +75,7 @@ function digi_check( $ok, $message ) { if ( ! $ok ) { fwrite( STDERR, 'FALLA (' 
 function invoke( $class, $method, ...$args ) { $m = new ReflectionMethod( $class, $method ); if ( PHP_VERSION_ID < 80100 ) $m->setAccessible( true ); return $m->invoke( null, ...$args ); }
 function manifest() {
 	$plugins = array();
-	foreach ( array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store' ) as $slug ) $plugins[ $slug ] = array( 'version' => '9.0.0', 'url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases/download/v2026.12.03.600/' . $slug . '-9.0.0.zip' );
+	foreach ( array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store', 'digitalisimo-security' ) as $slug ) $plugins[ $slug ] = array( 'version' => '9.0.0', 'url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases/download/v2026.12.03.600/' . $slug . '-9.0.0.zip' );
 	return array( 'tag' => 'v2026.12.03.600', 'plugins' => $plugins, 'themes' => array() );
 }
 function site( $registered, $denied = false ) {
@@ -114,6 +114,7 @@ foreach ( $catalogs as $label => list( $class, $actions ) ) {
 		} else {
 			digi_check( false !== strpos( $html, '<table' ) && false !== strpos( $html, '9.0.0' ) && false !== strpos( $html, 'button-primary' ), "$case: el catálogo de siempre" );
 			digi_check( false === strpos( $html, 'sitios alojados en el hosting' ), "$case: sin el aviso de cierre" );
+			digi_check( false !== strpos( $html, 'DIGITALÍSIMO Seguridad' ), "$case: el catálogo ofrece DIGITALÍSIMO Seguridad" );
 			$result = run_action( $class, 'install', 'install' === $actions[0][0] ? $actions[0][1] : '', 'digitalisimo-backups' );
 			digi_check( 'redirect' === $result && 1 === count( $GLOBALS['installs'] ), "$case: «Instalar» instala ($result)" );
 		}

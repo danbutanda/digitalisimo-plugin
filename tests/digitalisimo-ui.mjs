@@ -1,4 +1,4 @@
-// Diseño compartido y paleta propia: los ocho plugins llevan la misma copia de digitalisimo-ui/, sus tokens son
+// Diseño compartido y paleta propia: los nueve plugins llevan la misma copia de digitalisimo-ui/, sus tokens son
 // válidos, cada respaldo `var(--digi-x, valor)` repite el valor del token, y nada propio que vea el administrador trae
 // la paleta del constructor original.
 import assert from 'node:assert/strict';
@@ -6,7 +6,7 @@ import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 
-const modules = ['digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store'];
+const modules = ['digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store', 'digitalisimo-security'];
 const loader = readFileSync('digitalisimo-elements/digitalisimo-ui/digitalisimo-ui.php', 'utf8');
 const shared = readFileSync('digitalisimo-elements/digitalisimo-ui/digitalisimo-ui.css', 'utf8');
 for (const module of modules) {
@@ -81,4 +81,4 @@ walkSvg('digitalisimo-elements/modules/popup/assets/images');
 walkSvg('digitalisimo-elements/modules/theme-builder/assets/images');
 assert.ok(svgs.length >= 19, 'Deben revisarse las ilustraciones de popups y del Theme Builder');
 for (const file of [...own, ...svgs]) assert.ok(!elementor.test(readFileSync(file, 'utf8')), `${file} trae un color de la paleta del constructor original`);
-console.log(`Diseño compartido: 8 copias idénticas, ${tokens.size} tokens válidos, ${fallbacks} respaldos coherentes y sin la paleta del constructor original.`);
+console.log(`Diseño compartido: 9 copias idénticas, ${tokens.size} tokens válidos, ${fallbacks} respaldos coherentes y sin la paleta del constructor original.`);

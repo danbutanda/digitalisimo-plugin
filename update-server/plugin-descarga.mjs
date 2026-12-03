@@ -2,7 +2,7 @@
 // oficina (~/.local/share/digitalisimo-plugin-descarga/server.mjs, puerto 8771, túnel «Digitalisimo Server») más el
 // interruptor DESCARGA_PUBLICA:
 //   abierta (por omisión, igual que hoy): «/» y «/tools» → ZIP más reciente de DIGITALÍSIMO Tools; «/elements»,
-//     «/backups», «/seo», «/ia-tools», «/migration» o «/migracion», «/tienda» o «/store», «/tema». Lo desconocido y
+//     «/backups», «/seo», «/ia-tools», «/migration» o «/migracion», «/tienda» o «/store», «/seguridad» o «/security», «/tema». Lo desconocido y
 //     Hosting (privado) → página de la última Release.
 //   cerrada: ninguna ruta lleva a GitHub ni a un ZIP; todas redirigen a DESCARGA_CERRADA_URL (https://digitalisimo.mx/).
 // Se cambia de abierta a cerrada sólo en el paso 4, cuando el repositorio ya es privado (docs/ACTUALIZACIONES-PRIVADAS.md).
@@ -17,7 +17,7 @@ const run = promisify(execFile);
 const REPO = 'https://github.com/danbutanda/digitalisimo-plugin';
 const LATEST = REPO + '/releases/latest';
 const DOWNLOAD_PREFIX = REPO + '/releases/download/';
-const ALIAS = { '': 'tools', herramientas: 'tools', migracion: 'migration', ia: 'ia-tools', theme: 'tema', tienda: 'store' };
+const ALIAS = { '': 'tools', herramientas: 'tools', migracion: 'migration', ia: 'ia-tools', theme: 'tema', tienda: 'store', seguridad: 'security' };
 const TTL = 5 * 60 * 1000;
 const PRIVATE = new Set(['hosting']);
 

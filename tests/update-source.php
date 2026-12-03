@@ -98,6 +98,7 @@ $copies = array(
 	'digitalisimo-elements/digitalisimo-update-source.php'                 => 'digitalisimo-elements/pro-elements.php',
 	'digitalisimo-migration/includes/class-digitalisimo-update-source.php' => 'digitalisimo-migration/digitalisimo-migration.php',
 	'digitalisimo-store/includes/class-digitalisimo-update-source.php'     => 'digitalisimo-store/digitalisimo-store.php',
+	'digitalisimo-security/includes/class-digitalisimo-update-source.php'  => 'digitalisimo-security/digitalisimo-security.php',
 	'digitalisimo-elements-installer/class-digitalisimo-update-source.php' => 'digitalisimo-elements-installer/digitalisimo-elements-installer.php',
 );
 $hashes = array();
@@ -107,7 +108,7 @@ foreach ( $copies as $copy => $main ) {
 	$source = file_get_contents( "$root/$main" );
 	digi_check( (bool) preg_match( "#require_once [^;]*'/?" . preg_quote( 'includes' === basename( dirname( $copy ) ) ? 'includes/' . basename( $copy ) : basename( $copy ), '#' ) . "'#", $source ), "$main debe cargar su copia ($copy)" );
 }
-digi_check( 1 === count( $hashes ), 'Las nueve copias de class-digitalisimo-update-source.php deben ser idénticas' );
+digi_check( 1 === count( $hashes ), 'Las diez copias de class-digitalisimo-update-source.php deben ser idénticas' );
 $text = file_get_contents( "$root/digitalisimo-tools/includes/class-digitalisimo-update-source.php" );
 digi_check( preg_match( "/\\\$GLOBALS\['digitalisimo_update_source_files'\]\[ __FILE__ \] = '([0-9.]+)';/", $text, $declared ) && preg_match( "/const VERSION\s*=\s*'([0-9.]+)';/", $text, $const ) && $declared[1] === $const[1], 'La versión con que se anota cada copia es la de su VERSION' );
 foreach ( array_keys( $copies ) as $copy ) require_once "$root/$copy";

@@ -1,5 +1,5 @@
 // Índice de la Release (scripts/release-manifest.mjs) y comprobación de paquetes (scripts/verify-release.mjs) con el
-// tema: nueve ZIP mínimos cuyos nombres salen de las cabeceras del repositorio (la misma expresión que verify-release),
+// tema: diez ZIP mínimos cuyos nombres salen de las cabeceras del repositorio (la misma expresión que verify-release),
 // el índice escrito se lee de vuelta y cada caso de error deja el índice sin escribir. El instalador de Elements
 // (digitalisimo-elements-installer.zip) va aparte: fuera del índice y comprobado por verify-release --installer.
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -20,6 +20,8 @@ const MODULES = [
   ['digitalisimo-migration', 'digitalisimo-migration.php', 'digitalisimo-migration'],
   // DIGITALÍSIMO Tienda: público, en los catálogos y en el índice para su actualizador.
   ['digitalisimo-store', 'digitalisimo-store.php', 'digitalisimo-store'],
+  // DIGITALÍSIMO Seguridad: público, en los catálogos y en el índice para su actualizador.
+  ['digitalisimo-security', 'digitalisimo-security.php', 'digitalisimo-security'],
 ];
 const THEME = ['digitalisimo-theme', 'style.css', 'digitalisimo-theme'];
 const TAG = 'v2026.10.17.999';
@@ -64,14 +66,14 @@ try {
   const index = (directory) => join(directory, 'digitalisimo-plugins.json');
   const all = [...MODULES.map((module) => module[2]), THEME[2]];
 
-  // (a) Los nueve ZIP: «plugins» con los ocho, «themes» con el tema y sus requisitos, leídos del JSON escrito.
+  // (a) Los diez ZIP: «plugins» con los nueve, «themes» con el tema y sus requisitos, leídos del JSON escrito.
   {
     const directory = packages('completa', all);
     const run = manifest(directory);
-    check(0 === run.status, `El índice debe generarse con los nueve paquetes: ${run.stderr}`);
+    check(0 === run.status, `El índice debe generarse con los diez paquetes: ${run.stderr}`);
     const written = JSON.parse(readFileSync(index(directory), 'utf8'));
     check(TAG === written.tag && `https://github.com/${REPOSITORY}/releases/tag/${TAG}` === written.release_url && !Number.isNaN(Date.parse(written.generated)), 'Etiqueta, enlace y fecha de la Release en el índice.');
-    check(8 === Object.keys(written.plugins || {}).length && MODULES.every(([directory, file, slug]) => written.plugins[slug]?.version === version(directory, file)), '«plugins» lleva exactamente los ocho plugins con su versión.');
+    check(9 === Object.keys(written.plugins || {}).length && MODULES.every(([directory, file, slug]) => written.plugins[slug]?.version === version(directory, file)), '«plugins» lleva exactamente los nueve plugins con su versión.');
     check(!written.plugins[THEME[2]] && 1 === Object.keys(written.themes || {}).length, '«themes» lleva sólo el tema y «plugins» no lo incluye.');
     const theme = written.themes[THEME[2]];
     const zip = `${THEME[2]}-${version(THEME[0], THEME[1])}.zip`;
@@ -80,7 +82,7 @@ try {
     check(Object.values(written.plugins).every((entry) => !('requires' in entry) && !('requires_php' in entry)), 'Las entradas de los plugins conservan su forma (sin requisitos).');
     check(/plugins .*digitalisimo-seo/.test(run.stdout) && /tema digitalisimo-theme/.test(run.stdout), `El mensaje lista los dos grupos: ${run.stdout}`);
   }
-  // (b) Un décimo paquete que no es ni plugin ni tema hace fallar el script.
+  // (b) Un undécimo paquete que no es ni plugin ni tema hace fallar el script.
   {
     const directory = packages('desconocido', all, [['digitalisimo-foo-1.0.zip', zips.get('digitalisimo-seo')]]);
     const run = manifest(directory);
@@ -98,11 +100,11 @@ try {
     const run = manifest(directory);
     check(0 !== run.status && /Faltan paquetes en la Release: digitalisimo-theme/.test(run.stderr) && !existsSync(index(directory)), 'Sin el tema el índice no se escribe.');
   }
-  // (e) verify-release exige los nueve: pasa con todos y falla si falta el tema.
+  // (e) verify-release exige los diez: pasa con todos y falla si falta el tema.
   {
     const complete = packages('verificar-completa', all);
     const ok = node([join(ROOT, 'scripts/verify-release.mjs')], { DIGITALISIMO_PACKAGE_DIR: complete });
-    check(0 === ok.status && /Paquetes completos: .*digitalisimo-theme-/.test(ok.stdout), `verify-release debe aceptar los nueve paquetes: ${ok.stderr}`);
+    check(0 === ok.status && /Paquetes completos: .*digitalisimo-theme-/.test(ok.stdout), `verify-release debe aceptar los diez paquetes: ${ok.stderr}`);
     const partial = packages('verificar-sin-tema', all.filter((slug) => slug !== THEME[2]));
     const failed = node([join(ROOT, 'scripts/verify-release.mjs')], { DIGITALISIMO_PACKAGE_DIR: partial });
     check(0 !== failed.status && /digitalisimo-theme-/.test(failed.stderr), 'verify-release debe rechazar una entrega sin el tema.');
@@ -111,7 +113,7 @@ try {
     check(readdirSync(complete).every((name) => name.endsWith('.zip')), 'verify-release no escribe nada en la carpeta de paquetes.');
   }
   // (f) Instalador de Elements (digitalisimo-elements-installer.zip, sin versión): viaja en la misma carpeta y en la
-  // Release, pero el índice sigue con ocho plugins y el tema, y verify-release lo comprueba aparte (< 1 MB, con su
+  // Release, pero el índice sigue con nueve plugins y el tema, y verify-release lo comprueba aparte (< 1 MB, con su
   // archivo principal); con --installer es obligatorio.
   {
     const built = join(work, 'instalador');
@@ -124,11 +126,11 @@ try {
     const run = manifest(directory);
     check(0 === run.status, `El índice se genera con el instalador en la carpeta: ${run.stderr}`);
     const written = JSON.parse(readFileSync(index(directory), 'utf8'));
-    check(8 === Object.keys(written.plugins).length && 1 === Object.keys(written.themes).length && !JSON.stringify(written).includes('installer'), 'Con el instalador, el índice sigue con ocho plugins y el tema, sin el instalador.');
+    check(9 === Object.keys(written.plugins).length && 1 === Object.keys(written.themes).length && !JSON.stringify(written).includes('installer'), 'Con el instalador, el índice sigue con nueve plugins y el tema, sin el instalador.');
     const verify = (dir, ...args) => node([join(ROOT, 'scripts/verify-release.mjs'), ...args], { DIGITALISIMO_PACKAGE_DIR: dir });
     const ok = verify(directory, '--installer');
-    check(0 === ok.status && /Paquetes completos: .*digitalisimo-theme-/.test(ok.stdout) && /Instalador de Elements: digitalisimo-elements-installer\.zip/.test(ok.stdout), `verify-release --installer acepta los nueve ZIP y el instalador: ${ok.stderr}`);
-    check(0 === verify(directory).status, 'Sin --installer, el instalador presente no cuenta como un noveno ZIP.');
+    check(0 === ok.status && /Paquetes completos: .*digitalisimo-theme-/.test(ok.stdout) && /Instalador de Elements: digitalisimo-elements-installer\.zip/.test(ok.stdout), `verify-release --installer acepta los diez ZIP y el instalador: ${ok.stderr}`);
+    check(0 === verify(directory).status, 'Sin --installer, el instalador presente no cuenta como un undécimo ZIP.');
     const missing = verify(packages('sin-instalador', all), '--installer');
     check(0 !== missing.status && /Falta digitalisimo-elements-installer\.zip/.test(missing.stderr), 'verify-release --installer exige el instalador.');
     // Un instalador de 1 MB o más, o sin su archivo principal, se rechaza.
@@ -154,4 +156,4 @@ try {
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
-console.log('Índice de la Release: ocho plugins en «plugins», el tema en «themes» con sus requisitos, verify-release exige los nueve ZIP y, con --installer, el instalador de Elements (fuera del índice).');
+console.log('Índice de la Release: nueve plugins en «plugins», el tema en «themes» con sus requisitos, verify-release exige los diez ZIP y, con --installer, el instalador de Elements (fuera del índice).');
