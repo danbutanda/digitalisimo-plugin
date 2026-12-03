@@ -25,7 +25,9 @@ add_action( 'init', static function () {
 		$out['error'] = is_wp_error( $job ) ? $job->get_error_message() : '';
 		$out['id']    = is_array( $job ) ? $job['id'] : '';
 	} elseif ( 'step' === $op ) {
-		$out['progress'] = $C::progress( $C::step( 8 ) );
+		$job             = $C::step( 8 );
+		$out['progress'] = $C::progress( $job );
+		$out['lock']     = (string) $wpdb->get_var( "SELECT option_value FROM {$wpdb->options} WHERE option_name = 'digitalisimo_security_comments_lock'" );
 	} elseif ( 'verify' === $op ) {
 		$c = $wpdb->comments;
 		$out['total']    = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$c}" );

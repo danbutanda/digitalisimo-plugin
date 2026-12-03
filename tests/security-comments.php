@@ -120,6 +120,7 @@ namespace {
 	check( 'spam' === submit( $clean, array( 'digi_cmt_ficha' => $G::token( 5, time() - 20 ), 'digi_cmt_hp' => 'http://bot.example' ) ), 'Campo trampa lleno: spam.' );
 	check( 'spam' === submit( $clean, array( 'digi_cmt_ficha' => $G::token( 5, time() ) ) ), 'Enviado en menos de 3 s: spam.' );
 
+	$GLOBALS['t']['transients'] = array();
 	/* 5. POST directo sin ficha: rechazado (403); durante la gracia, a moderación; ficha falsa: rechazada. */
 	$r = submit( $clean, array() );
 	check( is_wp_error( $r ) && 403 === $r->get_error_data(), 'POST directo sin ficha tras la gracia: rechazado con 403.' );

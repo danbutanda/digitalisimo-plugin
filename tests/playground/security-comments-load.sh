@@ -96,6 +96,12 @@ drive() {
     steps=$(( steps + 1 ))
     php -r 'exit($argv[1] > $argv[2] ? 0 : 1);' "$secs" "$maxs" && maxs="$secs"
     [ "$peak" -gt "$maxm" ] && maxm="$peak"
+    err="$(echo "$out" | json progress.error)"
+    if [ -n "$err" ] || [ "$(echo "$out" | json progress.busy)" = true ]; then
+      stuck=$(( ${stuck:-0} + 1 ))
+      [ "$stuck" -le 3 ] && echo "  $1: tramo sin avance (ocupado=$(echo "$out" | json progress.busy), candado=$(echo "$out" | json lock)): $err"
+      [ "$stuck" -lt 40 ] || { bad "$1: 40 tramos seguidos sin avanzar: $err"; break; }
+    else stuck=0; fi
     running="$(echo "$out" | json progress.running)"
     [ $(( steps % 25 )) = 0 ] && echo "  $1: $(echo "$out" | json progress.percent)% $(echo "$out" | json progress.message)"
     [ "$running" = true ] || { echo "  $1: $(echo "$out" | json progress.message) ($steps peticiones, la más lenta ${maxs} s, memoria máxima $(( maxm / 1048576 )) MB)"; break; }

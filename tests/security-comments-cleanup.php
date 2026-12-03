@@ -59,8 +59,9 @@ namespace {
 			foreach ( $rows as $row ) { if ( OBJECT_K === $output ) $out[ reset( $row ) ] = (object) $row; else $out[] = (object) $row; }
 			return $out;
 		}
-		public function get_col( $sql ) { return array_map( static function ( $r ) { return reset( $r ); }, $this->get_results( $sql, ARRAY_A ) ); }
-		public function get_var( $sql ) { $r = $this->get_results( $sql, ARRAY_A ); return $r ? reset( $r[0] ) : null; }
+		public function get_col( $sql ) { return array_map( static function ( $r ) { $v = reset( $r ); return '' === $v ? null : $v; }, $this->get_results( $sql, ARRAY_A ) ); }
+		// Como wpdb::get_var(): null también para un valor vacío.
+		public function get_var( $sql ) { $r = $this->get_results( $sql, ARRAY_A ); $v = $r ? reset( $r[0] ) : null; return null === $v || '' === $v ? null : $v; }
 		public function get_row( $sql, $output = OBJECT ) { $r = $this->get_results( $sql, $output ); return $r ? reset( $r ) : null; }
 		public function insert( $table, $data ) {
 			$sql = 'INSERT INTO ' . $table . ' (' . implode( ',', array_keys( $data ) ) . ') VALUES (' . implode( ',', array_map( array( $this->pdo, 'quote' ), array_map( 'strval', $data ) ) ) . ')';
@@ -256,7 +257,8 @@ namespace {
 	$db->pdo->prepare( 'INSERT INTO wp_commentmeta (comment_id, meta_key, meta_value) VALUES (?, ?, ?)' )->execute( array( $odd, 'origen', "\x80\x81" ) );
 	$job = $C::start( 'clean', array( 'filter' => 'spam' ) );
 	list( $job ) = $drive();
-	check( 1 === (int) $job['done'] && 0 === $count( "comment_ID = $odd" ), 'Un comentario con bytes inválidos se respalda y se borra.' );
+	// 51: el raro y los 50 en spam que volvieron con el «Deshacer» del punto 4.
+	check( 51 === (int) $job['done'] && 0 === $count( "comment_ID = $odd" ), 'Un comentario con bytes inválidos se respalda y se borra: ' . json_encode( array( $job['phase'] ?? null, $job['done'] ?? null, $job['found'] ?? null, $job['error'] ?? null, is_wp_error( $job ) ? $job->get_error_message() : '' ) ) );
 	$job = $C::start( 'undo', array( 'run' => $job['id'] ) );
 	list( $job ) = $drive();
 	$back = $db->get_row( "SELECT comment_author, comment_content FROM wp_comments WHERE comment_ID = $odd", ARRAY_A );
