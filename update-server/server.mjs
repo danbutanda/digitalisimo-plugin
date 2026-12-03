@@ -69,12 +69,13 @@ export function prepareConfig(raw) {
 /** Límite simple por ventana (registro: por IP y por dominio). */
 class Limiter {
   constructor(max, windowMs) { this.max = max; this.windowMs = windowMs; this.hits = new Map(); }
-  allow(key) {
+  allow(key, max = this.max) {
     const now = Date.now();
     const entry = this.hits.get(key);
+    if (this.hits.size > 10000) for (const [k, v] of this.hits) if (now - v.start > this.windowMs) this.hits.delete(k);
     if (!entry || now - entry.start > this.windowMs) { this.hits.set(key, { start: now, count: 1 }); return true; }
     entry.count += 1;
-    return entry.count <= this.max;
+    return entry.count <= max;
   }
 }
 
@@ -120,7 +121,8 @@ export async function createUpdateServer(rawConfig, { log: logSink } = {}) {
   }
 
   async function register(req, res, ip, entry) {
-    if (!ipLimiter.allow(ip)) { entry.r = 'limite-ip'; return send(res, 429, { error: 'limite' }, signed()); }
+    // Un servidor del hosting tiene decenas de sitios detrás de la misma IP: tras publicar, todos se registran a la vez.
+    if (!ipLimiter.allow(ip, inRanges(ip, config.autoRegister) ? (config.registerPerAutoIp ?? 600) : undefined)) { entry.r = 'limite-ip'; return send(res, 429, { error: 'limite' }, signed()); }
     let body;
     try { body = await readJson(req); } catch { entry.r = 'cuerpo'; return send(res, 400, { error: 'cuerpo' }, signed()); }
     const domain = normalizeDomain(body?.domain);
