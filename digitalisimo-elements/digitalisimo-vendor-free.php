@@ -853,21 +853,30 @@ final class Digitalisimo_Elements_Vendor_Free {
 	/**
 	 * Agente propio en las peticiones del constructor (cero rastro): el exportador de plantillas del núcleo descarga los
 	 * medios con «Elementor Template Exporter»; el servidor que los sirve no ve el nombre del motor. Cualquier agente del
-	 * núcleo que lo nombre se cambia; los demás (WordPress, otros plugins) quedan igual.
+	 * núcleo (el que empieza con su nombre) se cambia; los demás (WordPress, aunque la dirección del sitio contenga la
+	 * palabra, y otros plugins) quedan igual.
 	 */
 	public static function user_agent( $args, $url = '' ) {
 		if ( ! is_array( $args ) ) {
 			return $args;
 		}
-		if ( isset( $args['user-agent'] ) && is_string( $args['user-agent'] ) && false !== stripos( $args['user-agent'], 'elementor' ) ) {
+		if ( isset( $args['user-agent'] ) && is_string( $args['user-agent'] ) && self::engine_agent( $args['user-agent'] ) ) {
 			$args['user-agent'] = self::agent();
 		}
 		foreach ( ( isset( $args['headers'] ) && is_array( $args['headers'] ) ) ? $args['headers'] : array() as $name => $value ) {
-			if ( is_string( $name ) && 0 === strcasecmp( $name, 'user-agent' ) && is_string( $value ) && false !== stripos( $value, 'elementor' ) ) {
+			if ( is_string( $name ) && 0 === strcasecmp( $name, 'user-agent' ) && is_string( $value ) && self::engine_agent( $value ) ) {
 				$args['headers'][ $name ] = self::agent();
 			}
 		}
 		return $args;
+	}
+
+	/**
+	 * ¿Es el agente del motor? Sólo el que empieza con su nombre («Elementor Template Exporter», «Elementor/3.x»): el de
+	 * WordPress lleva la dirección del sitio, que puede contener la palabra, y se queda como está.
+	 */
+	private static function engine_agent( $agent ) {
+		return 1 === preg_match( '/^\s*elementor(?:[\s\/;]|$)/i', (string) $agent );
 	}
 
 	/** «DIGITALISIMO Elements/<versión>». */
