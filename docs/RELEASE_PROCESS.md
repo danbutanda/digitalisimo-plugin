@@ -2,7 +2,7 @@
 
 ## Versiones y paquetes
 
-Los ocho plugins y el tema se actualizan de forma independiente desde WordPress. Cada entrega de código incrementa la
+Los nueve plugins y el tema se actualizan de forma independiente desde WordPress. Cada entrega de código incrementa la
 versión (cabecera PHP y constante; en el tema, ` * Version:` de `style.css` y `DIGITALISIMO_THEME_VERSION`, ver «Versión
 del tema») y su expectativa en `tests/validate-suite.mjs` **sólo de los paquetes modificados**; cada versión nueva debe
 superar la ya publicada de ese paquete. El ZIP anterior se mueve a `rollback/`.
@@ -37,7 +37,7 @@ Elements (uso y flujo en «Instalar Elements en un sitio nuevo» del [README](..
 `digitalisimo-elements-installer.zip`, **sin versión en el nombre**, para que exista el enlace permanente
 `https://github.com/danbutanda/digitalisimo-plugin/releases/latest/download/digitalisimo-elements-installer.zip`.
 
-- **No es uno de los ocho plugins.** No tiene actualizador (`Update URI: false`), no entra en el índice
+- **No es uno de los nueve plugins.** No tiene actualizador (`Update URI: false`), no entra en el índice
   `digitalisimo-plugins.json`, ni en `tests/validate-suite.mjs` como paquete versionado, ni sube de versión con las
   publicaciones: su versión (cabecera y `VERSION`) sólo cambia si cambia él. Sin versión en el nombre, ninguna
   expresión de assets de los actualizadores, los catálogos, `release-manifest.mjs` ni `verify-release.mjs` lo toma
@@ -46,9 +46,9 @@ Elements (uso y flujo en «Instalar Elements en un sitio nuevo» del [README](..
   defecto) con su guarda: carpeta y archivo principal, nada fuera de la carpeta, menos de 1 MiB y ningún dominio de
   `tests/playground/brand-audit/vendors.json`; imprime `INSTALLER PACKAGE CHECK: PASS`. No se versiona en `dist/` ni
   se mueve a `rollback/`: cada Release lo construye desde el repositorio.
-- **Release.** `release.yml` lo construye junto a los 9 ZIP, `verify-release.mjs --installer` comprueba que existe, que
+- **Release.** `release.yml` lo construye junto a los 10 ZIP, `verify-release.mjs --installer` comprueba que existe, que
   pesa menos de 1 MB y que contiene `digitalisimo-elements-installer/digitalisimo-elements-installer.php`, y se sube
-  como un asset más: **11 archivos** (9 ZIP, el índice y el instalador). Las notas de la Release llevan el enlace
+  como un asset más: **12 archivos** (10 ZIP, el índice y el instalador). Las notas de la Release llevan el enlace
   permanente. Un cambio sólo en el instalador no dispara la publicación (no es un directorio de plugin de
   `release.yml`): sale con la siguiente Release, o con una ejecución manual con la lista vacía.
 - **Origen de pruebas.** El filtro `digitalisimo_elements_installer_test_source` sólo existe para
@@ -82,7 +82,7 @@ Reglas que cumplen todos (`tests/updater-*.php`, `tests/*-updater*.php`, `tests/
   índice conocido.
 - **La lectura no usa la red** (auditoría del escritorio, 2026-11-20). WordPress lee `update_plugins` y `update_themes`
   en cada pantalla del escritorio (el contador del menú); en esa lectura (`site_transient_update_*`, `check_known()` o
-  `inject_known()`) los actualizadores de los ocho plugins, los hermanos de Elements, las copias del tema de Tools y
+  `inject_known()`) los actualizadores de los nueve plugins, los hermanos de Elements, las copias del tema de Tools y
   el puente de Tools sólo usan lo ya sabido: su caché, el índice compartido que otro bajó y la última versión
   conocida (la más alta de las dos), sin escribir nada. Descargan, con 3 s en una pantalla y 10 en el cron, WP-CLI o
   una acción explícita: la escritura (`pre_set_site_transient_update_*`, cuando WordPress consulta), el refresco de
@@ -92,7 +92,7 @@ Reglas que cumplen todos (`tests/updater-*.php`, `tests/*-updater*.php`, `tests/
   de dos minutos tras un fallo de GitHub, salvo las acciones explícitas. El actualizador del tema aún descarga al leer
   hasta su próxima versión. Prueba: `tests/updaters-github-backoff.php`.
 - «Actualízalo ahora» en Plugins usa `wp.updates.updatePlugin()` en la misma fila: el controlador
-  `assets/js/update-in-place.js` es idéntico en los ocho (`tests/update-in-place.mjs`), se carga sólo en `plugins.php`
+  `assets/js/update-in-place.js` es idéntico en los nueve (`tests/update-in-place.mjs`), se carga sólo en `plugins.php`
   una vez y cada plugin declara su archivo con `wp_add_inline_script()`. Los plugins de otros desarrolladores quedan
   bajo el comportamiento nativo de WordPress.
 
@@ -111,25 +111,25 @@ Hay dos excepciones a la regla de la entrada propia:
 ## Workflows
 
 `.github/workflows/validate.yml` corre en cada push y `.github/workflows/release.yml` al llegar a `main` un cambio en
-cualquiera de los ocho directorios de plugins o en `digitalisimo-theme/`. Los dos ejecutan la misma lista de pruebas (`tests/repo-hygiene.mjs`
+cualquiera de los nueve directorios de plugins o en `digitalisimo-theme/`. Los dos ejecutan la misma lista de pruebas (`tests/repo-hygiene.mjs`
 comprueba que coincidan y que toda prueba de `tests/` esté en ella); validate prueba además el MCP de
 `mcp/digitalisimo-wordpress/`.
 
 La publicación detecta qué plugins cambiaron (`scripts/changed-modules.sh`), comprueba que la versión de cada uno
 supera la publicada y crea una Release con etiqueta `vAAAA.MM.DD.N` (`N` es el número de la ejecución). La Release
-contiene **el ZIP vigente de los ocho plugins y del tema (9 ZIP)** —los modificados con su versión nueva y los demás con la misma versión
+contiene **el ZIP vigente de los nueve plugins y del tema (10 ZIP)** —los modificados con su versión nueva y los demás con la misma versión
 que ya tenían—, `digitalisimo-plugins.json` (`scripts/release-manifest.mjs`) y el instalador de Elements
-(`digitalisimo-elements-installer.zip`, ver «Instalador de DIGITALÍSIMO Elements»): 11 archivos. En el índice, la clave `plugins` siempre con ocho entradas y la clave
+(`digitalisimo-elements-installer.zip`, ver «Instalador de DIGITALÍSIMO Elements»): 12 archivos. En el índice, la clave `plugins` siempre con nueve entradas y la clave
 `themes` con la del tema, con `requires` y `requires_php` leídos de su `style.css`; el instalador no entra. Un índice válido sin `themes`
 significa «tema sin publicar» y no provoca consultas. Sus notas indican qué plugins tienen
 versión nueva y el enlace permanente del instalador. El workflow falla si falta o sobra un ZIP, si falta el instalador o si una versión modificada no avanzó.
 
 También puede iniciarse a mano desde GitHub Actions: con slugs separados por espacios (`digitalisimo-theme` para el tema) comprueba que esos
-paquetes tienen versión nueva; con la lista vacía vuelve a publicar los 9 ZIP vigentes sin cambiar versiones (y el instalador, construido de nuevo).
+paquetes tienen versión nueva; con la lista vacía vuelve a publicar los 10 ZIP vigentes sin cambiar versiones (y el instalador, construido de nuevo).
 
 Antes de dar la entrega por terminada, comprobar que **Publicar módulos Digitalisimo** terminó con éxito y que la
-Release pública tiene los ocho ZIP de plugins y el del tema, con versión nueva en los modificados, el índice y
-`digitalisimo-elements-installer.zip` (11 archivos), y que `digitalisimo-plugins.json` trae `themes.digitalisimo-theme`: los actualizadores y los catálogos de
+Release pública tiene los nueve ZIP de plugins y el del tema, con versión nueva en los modificados, el índice y
+`digitalisimo-elements-installer.zip` (12 archivos), y que `digitalisimo-plugins.json` trae `themes.digitalisimo-theme`: los actualizadores y los catálogos de
 plugins de SEO y Tools sólo leen las 50 Releases más recientes. WordPress detecta una actualización cuando la versión
 publicada supera la instalada, en su próxima consulta de actualizaciones.
 
@@ -161,9 +161,9 @@ versión de Elements. El procedimiento completo está en [ELEMENTOR_CORE.md](ELE
 
 ## Validación local
 
-- Suite completa: `bash scripts/build-packages.sh /tmp/digitalisimo-suite` (9 ZIP y `THEME PACKAGE CHECK: PASS`),
+- Suite completa: `bash scripts/build-packages.sh /tmp/digitalisimo-suite` (10 ZIP y `THEME PACKAGE CHECK: PASS`),
   `DIGITALISIMO_PACKAGE_DIR=/tmp/digitalisimo-suite node tests/validate-suite.mjs` y
-  `DIGITALISIMO_PACKAGE_DIR=/tmp/digitalisimo-suite node scripts/verify-release.mjs` (exige los 8), más
+  `DIGITALISIMO_PACKAGE_DIR=/tmp/digitalisimo-suite node scripts/verify-release.mjs` (exige los 10), más
   `node tests/release-manifest.mjs`. Con el instalador, como la Release:
   `bash scripts/build-packages.sh /tmp/digitalisimo-suite digitalisimo-elements-installer` y `verify-release.mjs --installer`.
 - Instalador de punta a punta: `bash tests/playground/elements-installer.sh` (en la PC, con `pc-run.sh`; ver

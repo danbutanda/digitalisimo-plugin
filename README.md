@@ -1,6 +1,6 @@
 # DIGITALÍSIMO para WordPress
 
-Ocho plugins WordPress independientes y un tema. Cada plugin se instala solo o junto a los demás; cuando hay varios
+Nueve plugins WordPress independientes y un tema. Cada plugin se instala solo o junto a los demás; cuando hay varios
 activos, todos se agrupan bajo el menú **Digitalisimo** mediante un núcleo interno compartido. No hay un plugin Core
 que instalar aparte. Todo funciona en WordPress individual y en Multisite, donde la red define valores que cada sitio
 hereda o personaliza.
@@ -16,6 +16,7 @@ hereda o personaliza.
 | **DIGITALÍSIMO Tools** | Plantillas de red del constructor, WebP, ajustes del sitio (acceso privado, adjuntos, desplazamiento móvil) y editor de fragmentos PHP. |
 | **DIGITALÍSIMO Elements** | Constructor visual completo: núcleo de Elementor incluido, funciones avanzadas y widgets propios. |
 | **DIGITALÍSIMO Tienda** | Lo que le falta a la tienda, en módulos que se encienden por separado (todos apagados de fábrica): reglas de pago y envío ya; después suscripciones, complementos de producto, tarjetas de regalo, anticipos y preventas, pago en una página, códigos QR por pedido, campañas de cupones, ofertas y embudos ([docs/TIENDA.md](docs/TIENDA.md)). Requiere WooCommerce; los catálogos lo ofrecen y «Instalar todos» lo instala sólo con WooCommerce activo. |
+| **DIGITALÍSIMO Seguridad** | Protección del sitio con buenos valores de fábrica, por módulos: hoy, comentarios sin spam (bloqueo automático, ajustes seguros y limpieza con respaldo); después, el acceso y el endurecimiento ([docs/SEGURIDAD.md](docs/SEGURIDAD.md)). Sin requisitos: los catálogos lo ofrecen e «Instalar todos» lo instala. |
 | **DIGITALÍSIMO Migración** | Migra un sitio o una red a DIGITALÍSIMO Elements con un solo botón; se instala sólo mientras dura la migración. |
 | Tema **`digitalisimo-theme`** | Tema clásico mínimo para DIGITALÍSIMO Elements, sin tema hijo: el código PHP propio va al editor de fragmentos de Tools. |
 
@@ -35,10 +36,11 @@ tema se reconoce por su `Update URI`, así que una copia instalada en otra carpe
 | `digitalisimo-elements/` | `digitalisimo-elements-X.zip` | `digitalisimo-elements/pro-elements.php` |
 | `digitalisimo-migration/` | `digitalisimo-migration-X.zip` | `digitalisimo-migration/digitalisimo-migration.php` |
 | `digitalisimo-store/` | `digitalisimo-store-X.zip` | `digitalisimo-store/digitalisimo-store.php` |
+| `digitalisimo-security/` | `digitalisimo-security-X.zip` | `digitalisimo-security/digitalisimo-security.php` |
 | `digitalisimo-theme/` | `digitalisimo-theme-X.zip` | `wp-content/themes/digitalisimo-theme/style.css` |
 | `digitalisimo-elements-installer/` | `digitalisimo-elements-installer.zip` (sin versión) | `digitalisimo-elements-installer/digitalisimo-elements-installer.php` (se borra solo al terminar) |
 
-El instalador de Elements no es uno de los ocho plugins: no tiene actualizador, no entra en el índice de la Release y
+El instalador de Elements no es uno de los nueve plugins: no tiene actualizador, no entra en el índice de la Release y
 su versión sólo cambia si cambia él (ver «Instalar Elements en un sitio nuevo»).
 
 Otras carpetas: `mcp/digitalisimo-wordpress/` (servidor MCP local que guarda borradores mediante la API de IA Tools;
@@ -49,8 +51,8 @@ fusión), `tests/` (pruebas PHP y Node de los workflows; `tests/playground/` par
 ## Actualizaciones y publicación
 
 Cada plugin y el tema traen su propio actualizador, que lee las [Releases del repositorio](https://github.com/danbutanda/digitalisimo-plugin/releases).
-Sólo los paquetes modificados suben de versión, pero cada Release lleva los ocho plugins y el tema (9 ZIP), cada uno
-en su versión vigente, más el índice `digitalisimo-plugins.json` y el instalador de Elements: 11 archivos. Los ZIP se
+Sólo los paquetes modificados suben de versión, pero cada Release lleva los nueve plugins y el tema (10 ZIP), cada uno
+en su versión vigente, más el índice `digitalisimo-plugins.json` y el instalador de Elements: 12 archivos. Los ZIP se
 generan con `scripts/build-packages.sh`; el procedimiento completo está en
 [docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md).
 
