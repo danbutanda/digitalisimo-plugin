@@ -27,6 +27,8 @@ class Digitalisimo_Integrations_SEO_Columns {
 
 	/** Lo precargado para el lote de la página: post_id => IDs con los que compite. */
 	private static $competing = null;
+	/** Columnas que el usuario tiene ocultas en «Opciones de pantalla»: no se calculan. */
+	private static $hidden_now = array();
 
 	/** Engancha las columnas en cada tipo con SEO (lo llama `Content_Analysis::columns()` en admin_init). */
 	public static function register( $types = null ) {
@@ -37,6 +39,7 @@ class Digitalisimo_Integrations_SEO_Columns {
 		}
 		add_filter( 'default_hidden_columns', array( __CLASS__, 'hidden' ), 10, 2 );
 		add_action( 'pre_get_posts', array( __CLASS__, 'orderby' ) );
+		add_filter( 'posts_clauses', array( __CLASS__, 'clauses' ), 10, 2 );
 	}
 
 	/** Las columnas SEO, justo después del título. */
@@ -56,19 +59,32 @@ class Digitalisimo_Integrations_SEO_Columns {
 
 	public static function sortable( $columns ) { foreach ( array_keys( self::SORT ) as $key ) $columns[ $key ] = $key; return $columns; }
 
-	/** Ordenar por una meta sin esconder las filas que no la tienen (EXISTS o NOT EXISTS con una cláusula con nombre). */
+	/**
+	 * Ordenar por una meta sin esconder las filas que no la tienen. Sin meta_query (un OR EXISTS/NOT EXISTS une todas
+	 * las metas de cada contenido): sólo marca la consulta y `clauses()` añade un LEFT JOIN con la clave en el ON.
+	 */
 	public static function orderby( $query ) {
 		if ( ! is_admin() || ! $query->is_main_query() || 'edit.php' !== ( $GLOBALS['pagenow'] ?? '' ) ) return;
 		$sort = self::SORT[ (string) $query->get( 'orderby' ) ] ?? null;
 		if ( ! $sort ) return;
-		$clause   = array( 'relation' => 'OR', 'digitalisimo_sort' => array( 'key' => $sort[0], 'compare' => 'EXISTS', 'type' => $sort[1] ), array( 'key' => $sort[0], 'compare' => 'NOT EXISTS' ) );
-		$existing = (array) $query->get( 'meta_query' );
-		$query->set( 'meta_query', $existing ? array( 'relation' => 'AND', $existing, $clause ) : $clause );
-		$query->set( 'orderby', array( 'digitalisimo_sort' => 'ASC' === strtoupper( (string) $query->get( 'order' ) ) ? 'ASC' : 'DESC' ) );
+		$query->set( 'digitalisimo_sort', array( $sort[0], $sort[1], 'ASC' === strtoupper( (string) $query->get( 'order' ) ) ? 'ASC' : 'DESC' ) );
+		$query->set( 'orderby', 'none' );
+	}
+
+	/** Un LEFT JOIN a la meta de orden (clave en el ON) y las filas sin dato al final, en los dos sentidos. */
+	public static function clauses( $clauses, $query ) {
+		global $wpdb;
+		$sort = is_object( $query ) && method_exists( $query, 'get' ) ? $query->get( 'digitalisimo_sort' ) : null;
+		if ( ! is_array( $sort ) || 3 !== count( $sort ) || ! in_array( $sort[0], array_column( self::SORT, 0 ), true ) ) return $clauses;
+		$order = 'ASC' === $sort[2] ? 'ASC' : 'DESC';
+		$clauses['join']    = ( $clauses['join'] ?? '' ) . $wpdb->prepare( " LEFT JOIN {$wpdb->postmeta} digisort ON ( digisort.post_id = {$wpdb->posts}.ID AND digisort.meta_key = %s )", $sort[0] ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$clauses['orderby'] = 'digisort.meta_value IS NULL ASC, ' . ( 'NUMERIC' === $sort[1] ? 'CAST(digisort.meta_value AS SIGNED)' : 'digisort.meta_value' ) . " {$order}, {$wpdb->posts}.ID {$order}";
+		if ( empty( $clauses['groupby'] ) ) $clauses['groupby'] = "{$wpdb->posts}.ID";
+		return $clauses;
 	}
 
 	/** Para las pruebas: olvida lo precargado. */
-	public static function reset() { self::$competing = null; }
+	public static function reset() { self::$competing = null; self::$hidden_now = array(); }
 
 	/**
 	 * Una vez por página del listado: metas de todas las filas en una consulta (las de páginas jerárquicas ya vienen en
@@ -78,6 +94,8 @@ class Digitalisimo_Integrations_SEO_Columns {
 	private static function prime() {
 		if ( null !== self::$competing ) return;
 		self::$competing = array();
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		self::$hidden_now = $screen && function_exists( 'get_hidden_columns' ) ? array_flip( (array) get_hidden_columns( $screen ) ) : array();
 		global $wp_query;
 		$ids = array();
 		foreach ( (array) ( $wp_query->posts ?? array() ) as $row ) { $id = is_object( $row ) ? (int) $row->ID : (int) $row; if ( $id ) $ids[] = $id; }
@@ -91,6 +109,7 @@ class Digitalisimo_Integrations_SEO_Columns {
 		$listed = array_flip( $ids );
 		$others = array();
 		foreach ( $groups as $group ) {
+			if ( ! empty( $group['inform'] ) ) continue; // Productos con texto parecido: sólo se informan, no compiten.
 			$members = array_map( 'intval', (array) ( $group['ids'] ?? array() ) );
 			foreach ( $members as $id ) {
 				if ( ! isset( $listed[ $id ] ) ) continue;
@@ -105,7 +124,7 @@ class Digitalisimo_Integrations_SEO_Columns {
 		if ( ! class_exists( 'Digitalisimo_Integrations_Site_Analysis' ) ) return array();
 		$r   = Digitalisimo_Integrations_Site_Analysis::results();
 		$ids = array();
-		foreach ( array_merge( (array) ( $r['same_kw'] ?? array() ), (array) ( $r['clusters'] ?? array() ) ) as $group ) foreach ( (array) ( $group['ids'] ?? array() ) as $id ) $ids[ (int) $id ] = (int) $id;
+		foreach ( array_merge( (array) ( $r['same_kw'] ?? array() ), (array) ( $r['clusters'] ?? array() ) ) as $group ) if ( empty( $group['inform'] ) ) foreach ( (array) ( $group['ids'] ?? array() ) as $id ) $ids[ (int) $id ] = (int) $id;
 		return array_values( $ids );
 	}
 
@@ -134,6 +153,8 @@ class Digitalisimo_Integrations_SEO_Columns {
 		if ( ! isset( self::COLUMNS[ $column ] ) ) return;
 		self::prime();
 		$id = (int) $post_id;
+		// Snippet y Schema cuestan (plantillas, resumen del contenido, schema): ocultas, no se calculan.
+		if ( in_array( $column, array( 'digitalisimo_snippet', 'digitalisimo_schema' ), true ) && isset( self::$hidden_now[ $column ] ) ) { echo self::muted( 'Actualiza la página para verla.' ); return; } // phpcs:ignore WordPress.Security.EscapeOutput
 		switch ( $column ) {
 			case 'digitalisimo_keyword':
 				$all = array_values( array_filter( array_map( 'trim', explode( ',', self::m( $id, 'keywords' ) ) ) ) );
@@ -160,6 +181,8 @@ class Digitalisimo_Integrations_SEO_Columns {
 				$d = trim( wp_strip_all_tags( (string) $s['description'] ) );
 				echo '<strong>' . esc_html( self::cut( $t, 70 ) ) . '</strong>' . self::state_html( self::length( $t ), 30, 60 ) . '<br>'; // phpcs:ignore WordPress.Security.EscapeOutput
 				echo '' === $d ? self::muted( 'Sin descripción' ) : esc_html( self::cut( $d, 120 ) ) . self::state_html( self::length( $d ), 120, 160 ); // phpcs:ignore WordPress.Security.EscapeOutput
+				// Sin descripción propia ni texto, la efectiva es el lema del sitio: la misma en muchas páginas.
+				if ( '' !== $d && $d === trim( wp_strip_all_tags( (string) get_bloginfo( 'description' ) ) ) ) echo ' ' . self::muted( '(lema del sitio: se repite en otras páginas)' ); // phpcs:ignore WordPress.Security.EscapeOutput
 				return;
 			case 'digitalisimo_index':
 				$noindex   = Digitalisimo_Integrations_SEO_Suite::post_noindex( $id );
