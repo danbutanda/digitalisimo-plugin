@@ -33,8 +33,11 @@
   var mm = function (q) { return window.matchMedia ? window.matchMedia(q) : { matches: false }; };
   var reducir = mm('(prefers-reduced-motion: reduce)'), movil = mm('(max-width: 767px)');
   var instancias = [], puntero = { x: 0, y: 0, t: -1e9, presion: false, escucha: false }, sprites = {}, normal = null, cola = [];
-  /* Arranque: después de que la página cargó o con el primer gesto, para no competir con lo que se pinta primero. */
-  var arrancado = document.readyState === 'complete';
+  /* Arranque en reposo: un cuadro quieto y la animación al primer gesto (cursor, toque, desplazamiento, tecla) o 3,5 s
+     después de cargar la página. Animar desde el primer momento subía el TBT del celular unos 300 ms (Lighthouse,
+     cabecera de digitalisimo.lat, 2026-12-02). En la vista previa del editor arranca enseguida. */
+  var ESPERA = 3500, GESTOS = ['pointermove', 'pointerdown', 'touchstart', 'scroll', 'keydown', 'wheel'];
+  var arrancado = false;
 
   function rr(g, x0, y0, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x0, y0, w, h, r); else g.rect(x0, y0, w, h); g.stroke(); }
   function linea(g, p) { g.beginPath(); g.moveTo(p[0][0], p[0][1]); for (var i = 1; i < p.length; i++) g.lineTo(p[i][0], p[i][1]); g.stroke(); }
@@ -315,7 +318,7 @@
       col = colores(raiz);
       if (!listo || cuantos() !== N) { preparar(); listo = true; } else orbitas();
       medirZona();
-      if (reducir.matches) estatico(); else if (cambio) dibujar();
+      if (reducir.matches) estatico(); else if (!arrancado) quieto(); else if (cambio) dibujar();
       seguir();
     }
 
@@ -426,6 +429,11 @@
         x.drawImage(spr, A.x + (B.x - A.x) * sg.t - 7.5, A.y + (B.y - A.y) * sg.t - 7.5, 15, 15);
       }
     }
+    /* Mientras espera el arranque: un cuadro quieto, barato (sin preparar figuras). */
+    function quieto() {
+      if (!simulado) for (var k = 0; k < 60; k++) paso(1, 0, true);
+      dibujar();
+    }
     /* «Reducir movimiento»: una imagen fija, sin animación ni seguimiento del cursor. */
     var simulado = false;
     function estatico() {
@@ -527,15 +535,18 @@
   function arrancar() {
     if (arrancado) return;
     arrancado = true;
+    GESTOS.forEach(function (g) { window.removeEventListener(g, arrancar, true); });
     todas(function (r) { r.seguir(); });
   }
-  window.addEventListener('load', function () { todas(function (r) { r.zona(); }); arrancar(); });
-  ['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(function (g) { window.addEventListener(g, arrancar, { passive: true, once: true }); });
+  GESTOS.forEach(function (g) { window.addEventListener(g, arrancar, { passive: true, capture: true }); });
+  function cargada() { todas(function (r) { r.zona(); }); setTimeout(arrancar, ESPERA); }
+  if (document.readyState === 'complete') cargada(); else window.addEventListener('load', cargada);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { todas(function (r) { r.zona(); }); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { iniciar(document); }); else iniciar(document);
   /* Dentro de la vista previa del editor los elementos se vuelven a pintar: se arrancan los nuevos y se sueltan los quitados. */
   var marco = null;
   try { marco = window.frameElement; } catch (e) { marco = null; }
+  if (marco) arrancar();
   if (marco && window.MutationObserver) {
     new MutationObserver(function (lista) {
       for (var i = 0; i < lista.length; i++) {
