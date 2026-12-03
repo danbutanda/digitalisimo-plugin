@@ -124,7 +124,7 @@ comentarios en Playground, robots, lectora real y Googlebot).
 
 ## Pendiente
 
-- Publicar la fase 0 y 1 (`@NEXT_SECURITY@`). Ya lleva `Digitalisimo_Update_Source` (actualizaciones privadas, D-0038).
+- Publicar la fase 0 y 1 (`1.0.0`). Ya lleva `Digitalisimo_Update_Source` (actualizaciones privadas, D-0038).
 - plugin.digitalisimo.net: el alias `/seguridad` ya está en `update-server/plugin-descarga.mjs`; el servicio en vivo
   lo toma cuando se despliegue esa versión.
 - Volver a sumar «comentarios por páginas» a «Aplicar recomendado» cuando SEO trate `/comment-page-N/`.
