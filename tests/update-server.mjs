@@ -14,15 +14,16 @@
 //     pueden solapar.
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import { createUpdateServer, prepareConfig } from '../update-server/server.mjs';
+import { verifyChallenge } from '../update-server/lib/challenge.mjs';
 import { report } from '../update-server/admin.mjs';
 import { clientIp, isPublicIp, parseCidrList } from '../update-server/lib/net.mjs';
-import { issueOperator, setRevoked } from '../update-server/lib/sites.mjs';
+import { issueManual, issueOperator, setRevoked } from '../update-server/lib/sites.mjs';
 
 const REPO = 'danbutanda/digitalisimo-plugin';
 const TOKEN = 'github_pat_SOLOLECTURA_de_prueba_0123456789abcdef';
@@ -30,6 +31,7 @@ const PROD = '199.85.208.102';
 const VM = '199.85.208.103';
 const OFFICE = '203.0.113.7';
 const OUTSIDER = '8.8.8.8';
+const EXTRA = '198.51.100.30';
 
 // ── ZIP real (deflate) con su CRC por entrada ──────────────────────────────────────────────────────────────────────
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -63,14 +65,21 @@ const NEW_TAG = 'v2026.12.03.600';
 const OLD_TAG = 'v2026.12.01.500';
 const toolsNew = makeZip({ 'digitalisimo-tools/digitalisimo-tools.php': '<?php /* Version: 1.0.56 */', 'digitalisimo-tools/readme.txt': 'nuevo '.repeat(5000) });
 const toolsOld = makeZip({ 'digitalisimo-tools/digitalisimo-tools.php': '<?php /* Version: 1.0.55 */' });
-const manifest = Buffer.from(JSON.stringify({ tag: NEW_TAG, release_url: `https://github.com/${REPO}/releases/tag/${NEW_TAG}`, plugins: { 'digitalisimo-tools': { version: '1.0.56', file: 'digitalisimo-tools-1.0.56.zip', url: `https://github.com/${REPO}/releases/download/${NEW_TAG}/digitalisimo-tools-1.0.56.zip` } }, themes: {} }, null, 2) + '\n');
-const BLOBS = { 1: manifest, 2: toolsNew, 3: toolsOld };
+const hostingZip = makeZip({ 'digitalisimo-hosting/digitalisimo-hosting.php': '<?php /* privado */' });
+const entry = (tag, slug, version) => ({ version, file: `${slug}-${version}.zip`, url: `https://github.com/${REPO}/releases/download/${tag}/${slug}-${version}.zip` });
+const manifest = Buffer.from(JSON.stringify({ tag: NEW_TAG, release_url: `https://github.com/${REPO}/releases/tag/${NEW_TAG}`, plugins: { 'digitalisimo-tools': entry(NEW_TAG, 'digitalisimo-tools', '1.0.56'), 'digitalisimo-hosting': entry(NEW_TAG, 'digitalisimo-hosting', '1.0.45') }, themes: {} }, null, 2) + '\n');
+// Release a medio subir (el workflow aún sube sus archivos): su índice nombra un ZIP que todavía no está.
+const HALF_TAG = 'v2026.12.04.700';
+const halfManifest = Buffer.from(JSON.stringify({ tag: HALF_TAG, plugins: { 'digitalisimo-tools': entry(HALF_TAG, 'digitalisimo-tools', '1.0.57') }, themes: {} }) + '\n');
+const BLOBS = { 1: manifest, 2: toolsNew, 3: toolsOld, 4: hostingZip, 5: halfManifest };
 const asset = (id, name) => ({ id, name, size: BLOBS[id].length, digest: `sha256:${sha(BLOBS[id])}`, url: `https://api.github.com/repos/${REPO}/releases/assets/${id}`, browser_download_url: `https://github.com/${REPO}/releases/download/x/${name}`, uploader: { login: 'quien-subio' } });
 const RELEASES = {
-  [NEW_TAG]: { tag_name: NEW_TAG, name: NEW_TAG, body: 'Notas', draft: false, prerelease: false, assets: [asset(1, 'digitalisimo-plugins.json'), asset(2, 'digitalisimo-tools-1.0.56.zip')], author: { login: 'x' } },
+  [NEW_TAG]: { tag_name: NEW_TAG, name: NEW_TAG, body: 'Notas', draft: false, prerelease: false, assets: [asset(1, 'digitalisimo-plugins.json'), asset(2, 'digitalisimo-tools-1.0.56.zip'), asset(4, 'digitalisimo-hosting-1.0.45.zip')], author: { login: 'x' } },
+  [HALF_TAG]: { tag_name: HALF_TAG, name: HALF_TAG, body: '', draft: false, prerelease: false, assets: [asset(5, 'digitalisimo-plugins.json')] },
   [OLD_TAG]: { tag_name: OLD_TAG, name: OLD_TAG, body: 'Antes', draft: false, prerelease: false, assets: [asset(3, 'digitalisimo-tools-1.0.55.zip')] },
 };
 
+let latestTag = NEW_TAG;
 const ghLog = [];
 const github = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -85,10 +94,10 @@ const github = http.createServer((req, res) => {
   // Repositorio privado: sin el token, GitHub responde 404.
   if (req.headers.authorization !== `Bearer ${TOKEN}`) { res.writeHead(404); return res.end('{"message":"Not Found"}'); }
   const send = (body) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
-  if (url.pathname === `/repos/${REPO}/releases/latest`) return send(RELEASES[NEW_TAG]);
+  if (url.pathname === `/repos/${REPO}/releases/latest`) return send(RELEASES[latestTag]);
   let m = url.pathname.match(new RegExp(`^/repos/${REPO}/releases/tags/(.+)$`));
   if (m) { if (!RELEASES[m[1]]) { res.writeHead(404); return res.end('{}'); } return send(RELEASES[m[1]]); }
-  if (url.pathname === `/repos/${REPO}/releases`) return send([RELEASES[NEW_TAG], RELEASES[OLD_TAG], { tag_name: 'v2026.12.09.999', draft: true, assets: [] }]);
+  if (url.pathname === `/repos/${REPO}/releases`) return send([...(latestTag !== NEW_TAG ? [RELEASES[latestTag]] : []), RELEASES[NEW_TAG], RELEASES[OLD_TAG], { tag_name: 'v2026.12.09.999', draft: true, assets: [] }]);
   m = url.pathname.match(new RegExp(`^/repos/${REPO}/releases/assets/(\\d+)$`));
   if (m && req.headers.accept === 'application/octet-stream') { res.writeHead(302, { Location: `http://127.0.0.1:${github.address().port}/blob/${m[1]}?firma=ok` }); return res.end(); }
   res.writeHead(404); res.end();
@@ -101,8 +110,8 @@ const sites = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   const host = String(req.headers.host || '').toLowerCase();
   const nonce = url.searchParams.get('digitalisimo_update_challenge') || '';
-  challengeHits.push(host);
-  const token = pending.get(host);
+  challengeHits.push(host + url.pathname);
+  const token = pending.get(host + url.pathname.replace(/\/$/, ''));
   if (!token || !/^[a-f0-9]{64}$/.test(nonce)) { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<html>Inicio</html>'); }
   res.writeHead(200, { 'Content-Type': 'text/plain' });
   res.end(createHmac('sha256', token).update(nonce).digest('hex'));
@@ -116,8 +125,9 @@ writeFileSync(join(data, 'dominios.txt'), '# Lista del hosting\ncliente-lista.te
 const lines = [];
 const update = await createUpdateServer({
   host: '127.0.0.1', port: 0, dataDir: data, repo: REPO, githubApi: `http://127.0.0.1:${github.address().port}`, token: TOKEN,
-  allowedIps: `${PROD}/32, ${VM}, ${OFFICE}/32`, autoRegisterIps: `${PROD}/32,${VM}/32`, trustedProxies: '127.0.0.1/32',
+  allowedIps: `${PROD}/32, ${VM}, ${OFFICE}/32, ${EXTRA}/32`, autoRegisterIps: `${PROD}/32,${VM}/32`, trustedProxies: '127.0.0.1/32',
   domainsFile: join(data, 'dominios.txt'), revokedFile: join(data, 'revocados.txt'), pollSeconds: 0, reloadInterval: 0, registerPerIp: 8,
+  latestTtlMs: 0, listTtlMs: 0, logFile: join(data, 'accesos.log'), logMaxBytes: 6000,
   testChallengeOrigin: `http://127.0.0.1:${sites.address().port}`,
 }, { log: (line) => lines.push(line) });
 const base = `http://127.0.0.1:${update.port}`;
@@ -133,11 +143,11 @@ async function call(path, { ip = PROD, domain, key, method = 'GET', body, forwar
   const buffer = Buffer.from(await response.arrayBuffer());
   return { status: response.status, signed: response.headers.get('x-digitalisimo-update-server') === '1', reason: response.headers.get('x-digitalisimo-reason'), headers: response.headers, buffer, text: buffer.toString('utf8') };
 }
-async function registerSite(domain, { ip = PROD, answer = true } = {}) {
+async function registerSite(domain, { ip = PROD, answer = true, path = '' } = {}) {
   const token = 'T' + createHash('sha256').update(domain + Math.random()).digest('hex').slice(0, 47);
-  if (answer) pending.set(domain, token);
-  const result = await call('/v1/register', { ip, method: 'POST', body: { domain, token } });
-  pending.delete(domain);
+  if (answer) pending.set(domain + path, token);
+  const result = await call('/v1/register', { ip, method: 'POST', body: { domain, path, token } });
+  pending.delete(domain + path);
   return { ...result, token, key: result.status === 200 ? JSON.parse(result.text).key : '' };
 }
 const MANIFEST = '/v1/gh/releases/latest/download/digitalisimo-plugins.json';
@@ -167,7 +177,7 @@ try {
   const auto = await registerSite('sitio-nuevo.test', { ip: PROD });
   assert.equal(auto.status, 200, 'Un WordPress del servidor del hosting se registra solo aunque su dominio aún no esté en la lista');
   assert.match(auto.key, /^[A-Za-z0-9_-]{43}$/, 'La clave es aleatoria de 256 bits');
-  assert.ok(challengeHits.includes('sitio-nuevo.test'), 'El registro consulta el reto en el propio dominio');
+  assert.ok(challengeHits.includes('sitio-nuevo.test/'), 'El registro consulta el reto en el propio dominio');
   secrets.push(auto.key, auto.token);
 
   // Dominio de la lista desde la oficina (IP permitida, sin registro automático): vale; uno fuera de la lista, no.
@@ -213,6 +223,7 @@ try {
   assert.deepEqual([missing.status, missing.signed], [404, true], 'Un archivo que la Release no tiene: 404');
   const noTag = await call('/v1/gh/releases/download/v2099.01.01.1/digitalisimo-tools-1.0.56.zip', { domain: 'sitio-nuevo.test', key: auto.key });
   assert.equal(noTag.status, 404, 'Una etiqueta que no existe: 404');
+  assert.ok(!ghLog.some((e) => e.path.includes('/releases/tags/')), 'Las etiquetas salen sólo de la lista de Releases: una etiqueta desconocida no genera consultas a GitHub');
   for (const evil of ['/v1/gh/releases/download/..%2F..%2Fsitios.json/x.zip', '/v1/gh/releases/download/v1/..%2Fsitios.json', '/v1/gh/releases/latest/download/..', '/v1/gh/releases/download/%2e%2e/%2e%2e']) {
     const r = await call(evil, { domain: 'sitio-nuevo.test', key: auto.key });
     assert.equal(r.status, 404, `Ruta con «..» rechazada: ${evil}`);
@@ -242,6 +253,7 @@ try {
   setRevoked(join(data, 'revocados.txt'), 'www.sitio-nuevo.test', true);
   const revokedCall = await call(MANIFEST, { domain: 'sitio-nuevo.test', key: auto.key });
   assert.deepEqual([revokedCall.status, revokedCall.reason], [403, 'revoked'], 'Dominio revocado: 403 al momento');
+  assert.equal((await call(MANIFEST, { domain: 'sitio-nuevo.test', key: 'C'.repeat(43) })).reason, 'key', 'Sin una clave válida no se revela que el dominio está revocado');
   const revokedRegister = await registerSite('sitio-nuevo.test');
   assert.deepEqual([revokedRegister.status, revokedRegister.reason], [403, 'revoked'], 'Un dominio revocado tampoco puede registrarse de nuevo');
   setRevoked(join(data, 'revocados.txt'), 'sitio-nuevo.test', false);
@@ -268,15 +280,84 @@ try {
 
   // Límite de registros por IP: estricto para una IP cualquiera, amplio para un servidor del hosting (decenas de sitios
   // detrás de la misma IP se registran a la vez tras publicar).
-  const burst = async (ip) => { const codes = []; for (let i = 0; i < 12; i++) codes.push((await call('/v1/register', { ip, method: 'POST', body: { domain: `r${i}.test`, token: 'corto' } })).status); return codes; };
-  assert.ok((await burst(OFFICE)).includes(429), 'Una IP sin registro automático tiene un límite de registros');
-  assert.ok(!(await burst(PROD)).includes(429), 'Un servidor del hosting no topa con el límite en una ráfaga normal');
+  // Sólo cuentan los retos fallidos, por IP y por (IP, sitio): una ráfaga de datos inválidos o de registros buenos no.
+  const bad = async (ip) => { const codes = []; for (let i = 0; i < 12; i++) codes.push((await call('/v1/register', { ip, method: 'POST', body: { domain: `r${i}.test`, token: 'corto' } })).status); return codes; };
+  assert.ok(!(await bad(EXTRA)).includes(429), 'Datos inválidos no cuentan para el límite');
+  const failed = async (ip, fixed) => { const codes = []; for (let i = 0; i < 12; i++) codes.push((await registerSite(fixed || `f${i}.digitalisimo.website`, { ip, answer: false })).status); return codes; };
+  assert.ok((await failed(EXTRA)).includes(429), 'Una IP sin registro automático tiene un límite de retos fallidos');
+  assert.ok(!(await failed(PROD)).includes(429), 'Un servidor del hosting no topa con el límite de su IP en una ráfaga normal');
+  assert.ok((await failed(VM, 'insistente.test')).includes(429), 'Pero un mismo sitio que falla una y otra vez sí (límite por IP y sitio)');
+  assert.equal((await registerSite('otro-de-la-vm.test', { ip: VM })).status, 200, 'Y eso no bloquea a otro sitio de la misma IP');
+
+  // Subcarpeta: un WordPress en cliente-lista.test/blog es otro sitio, con su propio reto y su propia clave.
+  const blog = await registerSite('cliente-lista.test', { ip: OFFICE, path: '/blog' });
+  assert.equal(blog.status, 200, 'Un WordPress en una subcarpeta se registra');
+  assert.ok(challengeHits.includes('cliente-lista.test/blog/'), 'El reto se pide en su ruta (/blog/)');
+  assert.equal(JSON.parse(blog.text).domain, 'cliente-lista.test/blog');
+  secrets.push(blog.key, blog.token);
+  assert.equal((await call(MANIFEST, { domain: 'www.cliente-lista.test/blog', key: blog.key, ip: OFFICE })).status, 200, 'Y consulta con su clave');
+  assert.equal((await call(MANIFEST, { domain: 'cliente-lista.test', key: blog.key, ip: OFFICE })).reason, 'key', 'La clave de la subcarpeta no vale para la raíz');
+  for (const path of ['/../x', '/a//b', '/a/./b', 'sin-barra', '/' + 'a'.repeat(300)]) assert.equal((await call('/v1/register', { ip: OFFICE, method: 'POST', body: { domain: 'cliente-lista.test', path, token: 'x'.repeat(40) } })).status, 400, `Ruta inválida rechazada: ${path}`);
+
+  // Clave manual (admin.mjs emitir): un sitio que no puede responder el reto (DNS aún fuera, autenticación básica).
+  const manualKey = issueManual(join(data, 'manuales.txt'), 'manual.test', createHash('sha256').update('m' + Math.random()).digest('base64url'));
+  secrets.push(manualKey);
+  assert.equal((await call(MANIFEST, { domain: 'manual.test', key: manualKey, ip: OFFICE })).status, 200, 'Una clave emitida a mano sirve, también fuera de la lista');
+  assert.equal((await call(MANIFEST, { domain: 'manual.test', key: manualKey, ip: OUTSIDER })).status, 404, 'Pero sólo desde las IP permitidas');
+  assert.ok(!readFileSync(join(data, 'manuales.txt'), 'utf8').includes(manualKey), 'manuales.txt guarda el SHA-256');
+
+  // DIGITALÍSIMO Hosting se instala a mano: su ZIP no se sirve a cualquier sitio con clave.
+  const hostingPath = `/v1/gh/releases/download/${NEW_TAG}/digitalisimo-hosting-1.0.45.zip`;
+  const hostingDenied = await call(hostingPath, { domain: 'sitio-nuevo.test', key: rotated.key });
+  assert.deepEqual([hostingDenied.status, hostingDenied.reason], [403, 'hosting'], 'Un sitio cualquiera no recibe el ZIP de Hosting');
+  writeFileSync(join(data, 'hosting-plugin.txt'), 'sitio-nuevo.test\n');
+  assert.ok((await call(hostingPath, { domain: 'sitio-nuevo.test', key: rotated.key })).buffer.equals(hostingZip), 'Un dominio marcado en hosting-plugin.txt sí');
+  const opHostingKey = issueOperator(join(data, 'operadores.txt'), 'softaculous2', createHash('sha256').update('o2' + Math.random()).digest('base64url'));
+  secrets.push(opHostingKey);
+  assert.equal((await call(hostingPath, { operator: 'softaculous2', key: opHostingKey })).status, 200, 'Y un operador también');
+
+  // Caché identificada por huella y revalidada: un archivo alterado en disco no se sirve.
+  const cached = join(data, 'cache', 'sha256', sha(toolsNew));
+  assert.ok(existsSync(cached), 'La caché guarda cada archivo por su SHA-256');
+  const tampered = Buffer.from(toolsNew); tampered[40] ^= 0xff; writeFileSync(cached, tampered);
+  const afterTamper = await call(zipPath, { domain: 'sitio-nuevo.test', key: rotated.key });
+  assert.ok(afterTamper.status === 200 && afterTamper.buffer.equals(toolsNew), 'Un archivo de la caché que ya no coincide con su SHA-256 se vuelve a bajar y se sirve el bueno');
+
+  // Release a medio subir: no se toma como la última mientras le falten archivos de su índice.
+  latestTag = HALF_TAG;
+  const half = await call(MANIFEST, { domain: 'sitio-nuevo.test', key: rotated.key });
+  assert.ok(half.status === 200 && half.buffer.equals(manifest), 'Con la Release nueva incompleta se sigue sirviendo la anterior');
+  latestTag = NEW_TAG;
+
+  // X-Forwarded-For con basura: rechazado como una IP ajena.
+  const junk = await call(MANIFEST, { domain: 'sitio-nuevo.test', key: rotated.key, forwarded: `basura, ${PROD}` });
+  assert.deepEqual([junk.status, junk.signed], [404, false], 'X-Forwarded-For con entradas que no son IP: 404');
+
+  // Falla al guardar el registro: 500 y el servidor sigue vivo.
+  const registryFile = join(data, 'sitios.json');
+  await update.registry.flush();
+  const saved = readFileSync(registryFile, 'utf8');
+  rmSync(registryFile); mkdirSync(registryFile);
+  const brokenSave = await registerSite('guardar-falla.test');
+  assert.equal(brokenSave.status, 500, 'Si no se puede guardar el registro, 500 (sin clave entregada)');
+  assert.equal((await call('/v1/salud', { ip: OFFICE })).status, 200, 'Y el servidor sigue atendiendo');
+  rmSync(registryFile, { recursive: true }); writeFileSync(registryFile, saved);
+
+  // Registros: rutas recortadas, rechazos por IP sin detalle y una línea por IP, y rotación del archivo.
+  await call('/v1/gh/' + 'x'.repeat(900), { domain: 'sitio-nuevo.test', key: rotated.key });
+  for (let i = 0; i < 5; i++) await call('/wp-login.php?' + 'y'.repeat(50), { ip: '9.9.9.9' });
+  const parsedNow = lines.map((line) => JSON.parse(line));
+  assert.ok(parsedNow.every((e) => !e.p || e.p.length <= 200), 'Las rutas registradas se recortan');
+  const byIp = parsedNow.filter((e) => e.ip === '9.9.9.9');
+  assert.ok(byIp.length === 1 && !byIp[0].p, 'Los rechazos por IP: una línea por IP y sin la ruta');
+  for (let i = 0; i < 40; i++) await call(MANIFEST, { domain: 'sitio-nuevo.test', key: rotated.key });
+  assert.ok(existsSync(join(data, 'accesos.log.1')) && statSync(join(data, 'accesos.log')).size <= 6000, 'El archivo de registro rota al llegar a su tamaño');
 
   // Informe del paso 2: lo esperado que falta por registrarse.
   await update.close();
   const r2 = report({ dataDir: data, domainsFile: join(data, 'dominios.txt'), revokedFile: join(data, 'revocados.txt') }, 2);
   assert.deepEqual(r2.missing, ['otro-cliente.test', 'pendiente.test'], 'El informe lista los dominios del hosting que aún no se registran');
-  assert.deepEqual(r2.extra, ['cliente9.digitalisimo.website', 'sitio-nuevo.test'], 'Y los registrados fuera de la lista exacta');
+  assert.ok(r2.extra.includes('sitio-nuevo.test') && r2.extra.includes('cliente9.digitalisimo.website') && !r2.extra.includes('cliente-lista.test/blog'), 'Y los registrados fuera de la lista exacta (una subcarpeta cuenta por su dominio)');
 
   // 5. El token de GitHub sólo a la API; nada secreto en respuestas, registros ni en disco.
   assert.ok(ghLog.filter((e) => !e.path.startsWith('/blob/')).every((e) => e.auth === `Bearer ${TOKEN}`), 'Toda consulta a la API lleva el token');
@@ -300,7 +381,10 @@ try {
   assert.equal(clientIp('::ffff:127.0.0.1', `${OUTSIDER}, ${PROD}`, trusted).ip, PROD, 'Una IP falsa escrita por el cliente a la izquierda no cuenta');
   const direct = clientIp('198.51.100.20', PROD, trusted);
   assert.deepEqual([direct.ip, direct.ignoredForwarded], ['198.51.100.20', true], 'Desde un socket que no es proxy, X-Forwarded-For se ignora');
-  assert.throws(() => prepareConfig({ token: TOKEN, allowedIps: '127.0.0.1/32', trustedProxies: '127.0.0.0/8' }), /se solapan/, 'IP permitidas y proxies de confianza no se pueden solapar');
+  assert.throws(() => prepareConfig({ token: TOKEN, allowedIps: '127.0.0.1/32', trustedProxies: '127.0.0.2/32,127.0.0.1/32' }), /se solapan/, 'IP permitidas y proxies de confianza no se pueden solapar');
+  assert.throws(() => prepareConfig({ token: TOKEN, allowedIps: `${PROD}/32`, trustedProxies: '10.0.0.0/8' }), /exact/, 'TRUSTED_PROXIES sólo admite direcciones exactas (/32 o /128)');
+  assert.throws(() => prepareConfig({ token: TOKEN, allowedIps: `${PROD}/32,192.168.122.1/32` }), /TRUSTED_PROXIES/, 'Sin proxies de confianza no arranca con IP privadas permitidas (detrás de un proxy, todo parecería venir de ahí)');
+  assert.throws(() => prepareConfig({ token: TOKEN, allowedIps: `${PROD}/32`, autoRegisterIps: '0.0.0.0/0' }), /dentro de ALLOWED_IPS/);
   // El reto nunca se conecta a una red interna (SSRF): sólo direcciones públicas.
   for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.10', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', '::ffff:192.168.1.1', 'fd00::1', 'fe80::1']) assert.equal(isPublicIp(ip), false, `${ip} no es pública`);
   for (const ip of [PROD, '8.8.8.8', '2606:4700:4700::1111']) assert.equal(isPublicIp(ip), true, `${ip} es pública`);
@@ -309,6 +393,53 @@ try {
   assert.doesNotThrow(() => prepareConfig({ token: TOKEN, allowedIps: '199.85.208.0/24', autoRegisterIps: `${PROD}/32` }));
   assert.throws(() => prepareConfig({ token: '', allowedIps: PROD }), /GITHUB_TOKEN/, 'Sin token no arranca');
   assert.throws(() => prepareConfig({ token: TOKEN, allowedIps: PROD, testChallengeOrigin: 'http://evil.example:80' }), /pruebas/, 'El origen de pruebas del reto sólo puede ser local');
+  // 7. Camino real de red del reto: DNS resuelto una vez y fijado, sólo direcciones permitidas, redirecciones sólo al
+  // mismo sitio (o su www) conservando el reto, tiempo total limitado.
+  const challengeLog = [];
+  let nonceSeen = '';
+  const wp = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://x'); const host = String(req.headers.host || '').split(':')[0];
+    const nonce = url.searchParams.get('digitalisimo_update_challenge') || '';
+    challengeLog.push(`${host}${url.pathname}`); nonceSeen = nonce;
+    const answer = () => { res.writeHead(200); res.end(createHmac('sha256', 'TokenDeRed0123456789abcdefghijkl').update(nonce).digest('hex')); };
+    if (host === 'lento.test') return; // nunca responde
+    if (url.pathname === '/final' || host === 'directo.test' || host === 'www.www-var.test') return answer();
+    const port = wp.address().port;
+    const go = (location) => { res.writeHead(301, { Location: location }); res.end(); };
+    if (host === 'mismo.test') return go(`/final?digitalisimo_update_challenge=${nonce}`);
+    if (host === 'www-var.test') return go(`http://www.www-var.test:${port}/?digitalisimo_update_challenge=${nonce}`);
+    if (host === 'ajeno.test') return go(`http://otro.test:${port}/final?digitalisimo_update_challenge=${nonce}`);
+    if (host === 'sin-reto.test') return go('/final');
+    answer();
+  });
+  await listen(wp);
+  const closed = http.createServer(); await listen(closed); const closedPort = closed.address().port; await new Promise((done) => closed.close(done));
+  let lookups = [];
+  const pinned = (address) => async (host) => { lookups.push(host); return [{ address, family: 4 }]; };
+  const opts = (extra = {}) => ({ lookup: pinned('127.0.0.1'), allowAddress: (ip) => ip === '127.0.0.1', ports: { https: closedPort, http: wp.address().port }, totalMs: 3000, ...extra });
+  const TOK = 'TokenDeRed0123456789abcdefghijkl';
+  assert.equal(await verifyChallenge('directo.test', TOK, opts()), true, 'Reto por la red: https no responde, http sí, y la respuesta coincide');
+  assert.ok(lookups.includes('directo.test') && challengeLog.includes('directo.test/') && /^[a-f0-9]{64}$/.test(nonceSeen), 'Se resuelve el nombre y se conecta a la dirección comprobada con el dominio en Host');
+  assert.equal(await verifyChallenge('directo.test', 'OtroToken0123456789abcdefghijklmn', opts()), false, 'Con otro token no coincide');
+  assert.equal(await verifyChallenge('directo.test', TOK, opts({ path: '/blog' })), true);
+  assert.ok(challengeLog.includes('directo.test/blog/'), 'En una subcarpeta el reto se pide en su ruta');
+  assert.equal(await verifyChallenge('mismo.test', TOK, opts()), true, 'Redirección dentro del mismo sitio, conservando el reto: vale');
+  assert.equal(await verifyChallenge('www-var.test', TOK, opts()), true, 'Redirección a su www: vale');
+  challengeLog.length = 0;
+  assert.equal(await verifyChallenge('ajeno.test', TOK, opts()), false, 'Redirección a otro dominio: no vale');
+  assert.ok(!challengeLog.some((hit) => hit.startsWith('otro.test')), 'Y ni siquiera se sigue');
+  assert.equal(await verifyChallenge('sin-reto.test', TOK, opts()), false, 'Redirección que pierde el reto: no vale');
+  challengeLog.length = 0;
+  assert.equal(await verifyChallenge('directo.test', TOK, { ...opts(), allowAddress: undefined }), false, 'Por omisión, un nombre que resuelve a una dirección interna no se consulta');
+  assert.equal(await verifyChallenge('directo.test', TOK, opts({ lookup: async () => [{ address: '8.8.4.4', family: 4 }, { address: '127.0.0.1', family: 4 }] })), false, 'Si alguna dirección del nombre no está permitida, no se consulta');
+  assert.equal(await verifyChallenge('directo.test', TOK, opts({ blockIps: '127.0.0.1/32' })), false, 'Las IP bloqueadas (las del propio servidor) no se consultan');
+  assert.ok(!challengeLog.length, 'Nada de eso llegó a conectarse');
+  const t0 = Date.now();
+  assert.equal(await verifyChallenge('lento.test', TOK, opts({ totalMs: 600 })), false, 'Un sitio que no responde no gana');
+  assert.ok(Date.now() - t0 < 2500, 'Y el reto entero tiene un límite de tiempo');
+  for (const ip of ['::ffff:8.8.8.8', '::8.8.8.8', '2002:808:808::1', 'fec0::1', '2001:0:4136:e378::1', '64:ff9b::808:808']) assert.equal(isPublicIp(ip), false, `${ip} (IPv6 que envuelve o traduce IPv4, o de sitio) no se acepta`);
+  wp.close();
+
   console.log('Servidor de actualizaciones privado: IP, registro con reto, claves, revocación, ZIP idénticos a la Release y token oculto: bien.');
 } finally {
   await update.close().catch(() => {});
