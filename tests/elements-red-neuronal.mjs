@@ -82,6 +82,7 @@ function mundo({ reduce = false, mobile = false, dpr = 3, ready = 'complete' } =
     IntersectionObserver: class { constructor(cb) { this.cb = cb; ios.push(this); } observe(t) { this.t = t; } disconnect() {} },
     ResizeObserver: class { constructor(cb) { this.cb = cb; ros.push(this); } observe() {} disconnect() {} },
     addEventListener: (k, f) => { (listeners[k] = listeners[k] || []).push(f); },
+    removeEventListener: (k, f) => { listeners[k] = (listeners[k] || []).filter((x) => x !== f); },
     performance: { now: () => Date.now() }, setTimeout, Math, Float32Array, Int32Array, Uint8Array, Uint16Array, Uint8ClampedArray, String, Array, Object, isFinite, parseFloat, parseInt,
   };
   win.window = win; win.getComputedStyle = win.getComputedStyle; win.frameElement = null;
@@ -102,6 +103,7 @@ function escena(w, attrs = {}) {
   return { cont, wrap, raiz, lienzo, h1 };
 }
 const tick = () => new Promise((r) => setTimeout(r, 5));
+const gesto = (w) => (w.listeners.pointermove || []).slice().forEach((f) => f({ clientX: 5, clientY: 5 }));
 
 // J1 reducir movimiento.
 {
@@ -112,7 +114,8 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   check(raiz.getAttribute('data-digi-red-estado') === 'estatico', 'J1 con «reducir movimiento» queda una imagen fija', raiz.getAttribute('data-digi-red-estado'));
   check(w.rafs.length === 0, 'J1 sin requestAnimationFrame', String(w.rafs.length));
   check(w.log.includes('drawImage'), 'J1 la imagen fija se dibuja');
-  check(!w.listeners.pointermove, 'J1 no escucha el puntero');
+  gesto(w);
+  check(w.rafs.length === 0 && raiz.getAttribute('data-digi-red-estado') === 'estatico', 'J1 ni con un gesto se anima');
   check(lienzo.getAttribute('aria-hidden') === 'true', 'J1 lienzo con aria-hidden');
 }
 
@@ -123,7 +126,9 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   w.run();
   check(raiz.getAttribute('data-digi-red-estado') === 'espera' && w.rafs.length === 0 && !w.log.includes('drawImage'), 'J2 nada se prepara ni anima hasta que se ve (carga diferida)');
   w.ios[0].cb([{ isIntersecting: true }]);
-  check(w.rafs.length === 1 && raiz.getAttribute('data-digi-red-estado') === 'animando', 'J2 al verse, anima', raiz.getAttribute('data-digi-red-estado'));
+  check(w.rafs.length === 0 && raiz.getAttribute('data-digi-red-estado') === 'espera' && w.log.includes('drawImage'), 'J2 al verse, un cuadro quieto mientras espera el arranque (reposo)', raiz.getAttribute('data-digi-red-estado'));
+  gesto(w);
+  check(w.rafs.length === 1 && raiz.getAttribute('data-digi-red-estado') === 'animando', 'J2 con el primer gesto, anima', raiz.getAttribute('data-digi-red-estado'));
   w.rafs.shift()(16); w.rafs.shift()(33);
   check(w.rafs.length === 1 && w.log.includes('drawImage') && w.log.includes('stroke'), 'J2 cada cuadro dibuja puntos y sinapsis y pide el siguiente');
   check(w.log.includes('clip') && w.log.includes('restore'), 'J2 el lienzo se recorta sobre la zona reservada (tampoco pasan líneas sobre el título)');
@@ -147,13 +152,14 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   w.run();
   w.ios[0].cb([{ isIntersecting: true }]);
   check(lienzo.width === 1200, 'J3 con devicePixelRatio 1, el lienzo a 1:1');
+  gesto(w);
   w.log.length = 0;
   w.rafs.shift()(16);
   const puntos = w.log.filter((x) => x === 'drawImage').length;
   check(puntos >= 100 && puntos <= 160 + 40, 'J3 en el celular usa los puntos del celular', String(puntos));
 }
 
-// J8 arranque tardío: con la página aún cargando, nada anima hasta el load o el primer gesto.
+// J8 arranque en reposo: nada anima con la página cargando ni recién cargada; sí con el primer gesto o a los 3,5 s.
 {
   const w = mundo({ ready: 'interactive' });
   const { raiz } = escena(w);
@@ -161,13 +167,15 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   w.ios[0].cb([{ isIntersecting: true }]);
   check(w.rafs.length === 0 && raiz.getAttribute('data-digi-red-estado') === 'espera', 'J8 antes del load no anima', raiz.getAttribute('data-digi-red-estado'));
   (w.listeners.load || []).forEach((f) => f());
-  check(w.rafs.length === 1 && raiz.getAttribute('data-digi-red-estado') === 'animando', 'J8 con el load arranca');
+  check(w.rafs.length === 0 && raiz.getAttribute('data-digi-red-estado') === 'espera', 'J8 recién cargada, todavía en reposo');
+  await new Promise((r) => setTimeout(r, 3700));
+  check(w.rafs.length === 1 && raiz.getAttribute('data-digi-red-estado') === 'animando', 'J8 arranca solo 3,5 s después del load', raiz.getAttribute('data-digi-red-estado'));
   const w2 = mundo({ ready: 'interactive' });
   const e2 = escena(w2);
   w2.run();
   w2.ios[0].cb([{ isIntersecting: true }]);
-  (w2.listeners.pointerdown || []).forEach((f) => f({ clientX: 1, clientY: 1 }));
-  check(w2.rafs.length === 1 && e2.raiz.getAttribute('data-digi-red-estado') === 'animando', 'J8 o con el primer gesto');
+  (w2.listeners.scroll || []).forEach((f) => f({}));
+  check(w2.rafs.length === 1 && e2.raiz.getAttribute('data-digi-red-estado') === 'animando', 'J8 o con el primer gesto (desplazarse)');
 }
 
 // J5 cuadrícula y cuadrado libre.
@@ -204,6 +212,7 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   check(capa && capa.dataset.estilo === 'particulas' && capa.dataset.puntos === '70' && capa.dataset.puntosMovil === '30' && capa.dataset.senales === '0' && capa.dataset.velocidad === '1.5' && capa.dataset.zona === 'no', 'J6 con los ajustes del contenedor', JSON.stringify(capa && capa.dataset));
   w.ios[0].cb([{ isIntersecting: true }]);
   check(sec.style.isolation === 'isolate' && capa.classList.contains('digi-red-fondo'), 'J6 detrás del contenido de la sección');
+  gesto(w);
   w.rafs.shift()(16);
   check(w.log.filter((x) => x === 'drawImage').length >= 70, 'J6 dibuja las partículas');
   sec.setAttribute('data-digi-particulas', 'zzz99999'); sec.setAttribute('data-digi-particulas-puntos', '20');

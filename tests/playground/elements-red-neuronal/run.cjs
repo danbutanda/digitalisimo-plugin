@@ -28,6 +28,8 @@ const check = (id, ok, what, detail = '') => {
   return !!ok;
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/* La red arranca en reposo (primer gesto o 3,5 s tras el load): el ensayo hace un gesto para no esperar. */
+const despertar = async (tab) => { await tab.evaluate(() => window.dispatchEvent(new Event('scroll'))); };
 
 function request(method, path, { headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
@@ -190,6 +192,12 @@ async function main() {
     watch(tab, 'frente');
     await tab.setViewport({ width: 1440, height: 900 });
     await tab.goto(`http://${host}${pathOf(urls.home)}`, { waitUntil: 'networkidle0', timeout: 180000 });
+    await sleep(500);
+    const reposo = await estado(tab);
+    const quietoPx = await pintados(tab, '[data-digi-red]', await tab.evaluate(() => { const r = document.querySelector('[data-digi-red] canvas').getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; }));
+    check('B0', reposo && reposo.estado === 'espera' && quietoPx.on > 50, 'en reposo tras cargar: un cuadro quieto, sin animar hasta el primer gesto o 3,5 s', JSON.stringify({ reposo, quietoPx }));
+    await shot(tab, 'cabecera-reposo');
+    await despertar(tab);
     await tab.waitForFunction(() => document.querySelector('[data-digi-red]')?.getAttribute('data-digi-red-estado') === 'animando', { timeout: 30000 }).catch(() => {});
     let st = await estado(tab);
     check('B1', st && st.estado === 'animando' && st.w === st.cw && st.h === st.ch && st.h >= 500, 'la red anima y su lienzo cubre la cabecera', JSON.stringify(st));
@@ -213,6 +221,7 @@ async function main() {
     check('B5', zona && zona.on / zona.total < 0.005, 'zona reservada: nada pintado sobre el título (ni puntos ni líneas)', JSON.stringify(zona));
     await tab.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
     await tab.goto(`http://${host}${pathOf(urls.home)}`, { waitUntil: 'networkidle0', timeout: 180000 });
+    await despertar(tab);
     await sleep(1500);
     st = await estado(tab);
     check('B6', st && st.estado === 'animando' && st.w === 390 && st.px === 780, 'en el celular cubre el ancho, con la densidad de píxeles topada en 2', JSON.stringify(st));
@@ -221,6 +230,7 @@ async function main() {
     log('== C bloque');
     await tab.setViewport({ width: 1440, height: 900 });
     await tab.goto(`http://${host}${pathOf(urls.block)}`, { waitUntil: 'networkidle0', timeout: 180000 });
+    await despertar(tab);
     await sleep(1500);
     st = await estado(tab);
     check('C1', st && st.h === 420 && st.estado === 'animando', 'bloque de 420 px que anima', JSON.stringify(st));
@@ -234,6 +244,7 @@ async function main() {
     check('C3', (await estado(tab)).estado === 'animando', 'y sigue al volver', '');
     await tab.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     await tab.goto(`http://${host}${pathOf(urls.block)}`, { waitUntil: 'networkidle0', timeout: 180000 });
+    await despertar(tab);
     await sleep(1200);
     st = await estado(tab);
     check('C4', st && st.h === 260, 'en el celular, 260 px', JSON.stringify(st));
@@ -242,6 +253,7 @@ async function main() {
     log('== D partículas en el fondo');
     await tab.setViewport({ width: 1440, height: 900 });
     await tab.goto(`http://${host}${pathOf(urls.particles)}`, { waitUntil: 'networkidle0', timeout: 180000 });
+    await despertar(tab);
     await sleep(1500);
     const capa = await tab.evaluate(() => {
       const c = document.querySelector('[data-digi-particulas] > .digi-red--capa');
@@ -254,12 +266,14 @@ async function main() {
     check('D2', (await tab.evaluate(() => location.hash)) === '#planes', 'el botón encima de las partículas funciona', '');
     await tab.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     await tab.goto(`http://${host}${pathOf(urls.particles)}`, { waitUntil: 'networkidle0', timeout: 180000 });
+    await despertar(tab);
     await sleep(1200);
     await shot(tab, 'particulas-celular');
 
     log('== F pestaña oculta');
     await tab.setViewport({ width: 1440, height: 900 });
     await tab.goto(`http://${host}${pathOf(urls.home)}`, { waitUntil: 'networkidle0', timeout: 180000 });
+    await despertar(tab);
     await sleep(1500);
     const visible = await cpu(tab, 3000);
     const other = await browser.newPage();
@@ -298,12 +312,14 @@ async function main() {
 
     log('== M frente y editor');
     await tab.goto(`http://${host}${pathOf(published.url)}`, { waitUntil: 'networkidle0', timeout: 180000 });
+    await despertar(tab);
     await sleep(1500);
     st = await estado(tab);
     check('M6', st && st.estado === 'animando' && st.w === st.cw && st.h === st.ch && st.h >= 470, 'la cabecera del MCP: la red de fondo cubre el contenedor y anima', JSON.stringify(st));
     await shot(tab, 'mcp-escritorio');
     await tab.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     await tab.goto(`http://${host}${pathOf(published.url)}`, { waitUntil: 'networkidle0', timeout: 180000 });
+    await despertar(tab);
     await sleep(1200);
     await shot(tab, 'mcp-celular');
     check('B7', errors.length === 0, 'sin errores de consola en el frente', errors.join(' | '));
