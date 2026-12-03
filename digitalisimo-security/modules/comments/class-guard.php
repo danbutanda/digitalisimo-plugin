@@ -7,7 +7,7 @@
  *  2. Ficha de tiempo firmada (HMAC con la sal de este sitio, la entrada y el momento): el formulario la trae; si la
  *     página salió de una caché vieja, el navegador pide una nueva por la API al tocar el formulario. Sin ficha (un robot
  *     que manda directo a wp-comments-post.php) se rechaza; con una ficha falsa también; enviada en menos de unos
- *     segundos va a spam; vieja (página en caché y sin JavaScript) espera moderación, nunca se publica sola. Durante las
+ *     segundos va a spam; vieja (más de 2 días: página en caché y sin JavaScript) se rechaza con «recarga la página». Durante las
  *     primeras horas tras activar la protección, lo que llega sin ficha espera moderación en vez de rechazarse (las
  *     páginas en caché de antes aún no la traen).
  *  3. Límite por conexión: N envíos por hora desde la misma IP real (sólo se cree a X-Forwarded-For y similares si la
@@ -37,6 +37,10 @@ final class Guard {
 	const MAX_AGE = 172800;
 	/** Contadores de lo bloqueado por hora: array( hora => array( motivo => n ) ), sin carga automática. */
 	const BLOCKED = 'digitalisimo_security_comments_blocked';
+	/** Última vez que una página con comentarios abiertos cargó la plantilla de comentarios sin el formulario de WordPress. */
+	const CUSTOM_FORM = 'digitalisimo_security_comments_custom_form';
+	/** Edad a partir de la cual el navegador cambia la ficha del HTML por una nueva (página guardada en caché). */
+	const REFRESH_AFTER = 3600;
 
 	/** Rangos publicados de una CDN conocida (proxy de confianza para su cabecera de IP del visitante). */
 	const CDN_RANGES = array(
@@ -52,10 +56,16 @@ final class Guard {
 	private static $rate = 0;
 	/** @var array|null Último veredicto (para las pruebas y el diagnóstico). */
 	private static $last = null;
+	/** @var bool Esta página cargó la plantilla de comentarios del tema. */
+	private static $template = false;
+	/** @var bool Esta página pintó el formulario de WordPress (con la ficha). */
+	private static $printed = false;
 
 	public static function init() {
 		if ( ! Settings::get( 'protect' ) ) return;
 		add_action( 'comment_form', array( __CLASS__, 'form_fields' ), 99 );
+		add_filter( 'comments_template', array( __CLASS__, 'template_seen' ), 99 );
+		add_action( 'wp_footer', array( __CLASS__, 'footer_check' ), 99 );
 		add_action( 'rest_api_init', array( __CLASS__, 'routes' ) );
 		add_action( 'pre_comment_on_post', array( __CLASS__, 'on_submission' ), 1 );
 		add_filter( 'pre_comment_approved', array( __CLASS__, 'approve' ), 99, 2 );
@@ -71,9 +81,11 @@ final class Guard {
 
 	/** Para las pruebas. */
 	public static function reset() {
-		self::$form = null;
-		self::$rate = 0;
-		self::$last = null;
+		self::$form     = null;
+		self::$rate     = 0;
+		self::$last     = null;
+		self::$template = false;
+		self::$printed  = false;
 	}
 
 	public static function last() {
@@ -110,12 +122,15 @@ final class Guard {
 
 	/** `comment_form`: campo trampa y ficha dentro del formulario, con el pedido de una ficha nueva al tocarlo. */
 	public static function form_fields( $post_id = 0 ) {
+		self::$printed = true;
 		$post_id = (int) ( $post_id ? $post_id : ( function_exists( 'get_the_ID' ) ? get_the_ID() : 0 ) );
 		$url     = function_exists( 'rest_url' ) ? add_query_arg( 'post', $post_id, rest_url( self::REST_NAMESPACE . self::REST_ROUTE ) ) : '';
 		echo '<p class="digi-cmt-hp" aria-hidden="true" style="position:absolute!important;left:-10000px!important;top:auto!important;width:1px!important;height:1px!important;overflow:hidden!important"><label>No escribas aquí <input type="text" name="' . esc_attr( self::TRAP ) . '" value="" tabindex="-1" autocomplete="off"></label></p>';
 		echo '<input type="hidden" name="' . esc_attr( self::TOKEN ) . '" value="' . esc_attr( self::token( $post_id ) ) . '" data-digi-cmt="' . esc_url( $url ) . '">';
 		// Sin JavaScript la ficha del HTML sigue sirviendo; con una página vieja de la caché, el comentario espera moderación.
-		echo '<script>(function(){var s=document.currentScript,f=s&&s.closest?s.closest("form"):null,t=f?f.querySelector("input[name=' . esc_js( self::TOKEN ) . ']"):null;if(!t||!window.fetch)return;var asked=false;f.addEventListener("focusin",function(){if(asked)return;asked=true;fetch(t.getAttribute("data-digi-cmt"),{credentials:"same-origin",cache:"no-store"}).then(function(r){return r.ok?r.json():null}).then(function(d){if(d&&d.token)t.value=d.token}).catch(function(){})})})();</script>';
+		// Al tocar el formulario el navegador pregunta la hora del servidor y, sólo si la ficha del HTML pasa de una hora (la
+		// página salió de una caché), la cambia por una nueva. Si no, conserva la del HTML: el reloj no vuelve a cero.
+		echo '<script>(function(){var s=document.currentScript,f=s&&s.closest?s.closest("form"):null,t=f?f.querySelector("input[name=' . esc_js( self::TOKEN ) . ']"):null;if(!t||!window.fetch)return;var asked=false;f.addEventListener("focusin",function(){if(asked)return;asked=true;fetch(t.getAttribute("data-digi-cmt"),{credentials:"same-origin",cache:"no-store"}).then(function(r){return r.ok?r.json():null}).then(function(d){if(!d||!d.token)return;var issued=parseInt(String(t.value).split(".")[0],10)||0;if(!issued||d.now-issued>' . (int) self::REFRESH_AFTER . ')t.value=d.token}).catch(function(){})})})();</script>';
 	}
 
 	public static function routes() {
@@ -134,11 +149,32 @@ final class Guard {
 	/** Ficha nueva para un formulario que salió de una caché; nunca se guarda en caché. */
 	public static function rest_token( $request ) {
 		$post_id  = absint( is_object( $request ) && method_exists( $request, 'get_param' ) ? $request->get_param( 'post' ) : 0 );
-		$response = new \WP_REST_Response( array( 'token' => self::token( $post_id ) ) );
+		$response = new \WP_REST_Response( array( 'token' => self::token( $post_id ), 'now' => time() ) );
 		foreach ( (array) wp_get_nocache_headers() as $name => $value ) if ( $value ) $response->header( $name, (string) $value );
 		if ( ! defined( 'DONOTCACHEPAGE' ) ) define( 'DONOTCACHEPAGE', true );
 		do_action( 'litespeed_control_set_nocache', 'ficha de comentarios' );
 		return $response;
+	}
+
+	/** `comments_template`: esta página carga la plantilla de comentarios del tema. */
+	public static function template_seen( $file ) {
+		self::$template = true;
+		return $file;
+	}
+
+	/**
+	 * `wp_footer`: una entrada con comentarios abiertos cargó la plantilla de comentarios pero no pintó el formulario de
+	 * WordPress: el tema usa un formulario hecho a mano, que no trae la ficha. Se anota (como mucho una vez al día) para
+	 * que lo que llegue sin ficha espere moderación en vez de rechazarse, y se avisa.
+	 */
+	public static function footer_check() {
+		if ( ! self::$template || self::$printed || ! function_exists( 'is_singular' ) || ! is_singular() || ! comments_open() ) return;
+		if ( (int) get_option( self::CUSTOM_FORM, 0 ) < time() - DAY_IN_SECONDS ) update_option( self::CUSTOM_FORM, time(), false );
+	}
+
+	/** ¿Se vio en los últimos 30 días un formulario de comentarios hecho a mano? */
+	public static function custom_form() {
+		return (int) get_option( self::CUSTOM_FORM, 0 ) > time() - 30 * DAY_IN_SECONDS;
 	}
 
 	/* ------------------------------------------------------------------ IP real */
@@ -226,11 +262,12 @@ final class Guard {
 	}
 
 	/**
-	 * ¿El formulario de comentarios no es el de WordPress (no puede traer la ficha)? Un formulario por AJAX de otro plugin o
+	 * ¿El formulario de comentarios no es el de WordPress (no puede traer la ficha)? Un formulario del tema hecho a mano,
+	 * uno por AJAX de otro plugin o
 	 * los comentarios alojados del módulo «comments» de Jetpack: ahí lo que llega sin ficha espera moderación, no se rechaza.
 	 */
 	public static function foreign_form() {
-		$foreign = ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) || ( class_exists( 'Jetpack', false ) && method_exists( 'Jetpack', 'is_module_active' ) && \Jetpack::is_module_active( 'comments' ) );
+		$foreign = self::custom_form() || ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) || ( class_exists( 'Jetpack', false ) && method_exists( 'Jetpack', 'is_module_active' ) && \Jetpack::is_module_active( 'comments' ) );
 		return (bool) ( function_exists( 'apply_filters' ) ? apply_filters( 'digitalisimo_security_comments_foreign_form', $foreign ) : $foreign );
 	}
 
@@ -258,7 +295,7 @@ final class Guard {
 				if ( Settings::get( 'require_token' ) && ! Settings::in_grace() && ! self::foreign_form() ) return array( 'verdict' => 'reject', 'reason' => 'missing', 'status' => 403 );
 				$hold = 'missing';
 			}
-			if ( 'stale' === $token['state'] ) $hold = 'stale';
+			if ( 'stale' === $token['state'] ) return array( 'verdict' => 'reject', 'reason' => 'stale', 'status' => 403 );
 		}
 		if ( $reasons ) return array( 'verdict' => $action, 'reason' => $reasons[0], 'status' => 403 );
 		if ( '' !== $hold ) return array( 'verdict' => 'hold', 'reason' => $hold, 'status' => 0 );
@@ -288,6 +325,7 @@ final class Guard {
 				return 'Recibimos muchos comentarios desde tu conexión en poco tiempo. Espera un rato y vuelve a intentarlo.';
 			case 'missing':
 			case 'invalid':
+			case 'stale':
 				return 'No pudimos recibir tu comentario. Vuelve a la página, recárgala y envíalo desde el formulario.';
 			case 'pings':
 				return 'Este sitio no acepta pingbacks ni trackbacks.';

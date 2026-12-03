@@ -21,8 +21,11 @@ final class Settings {
 	/** Horas de gracia tras activar la protección: las páginas en caché aún pueden no traer la ficha. */
 	const GRACE_HOURS = 48;
 
-	/** Palabras típicas del spam (editable; una por línea). */
-	const WORDS = "casino\ncasinos\npoker\nslots\napuestas\nbetting\npréstamos\nprestamos\npréstamo\nprestamo\nloan\nloans\ndiploma\ndiplomas\nviagra\ncialis\nporno\nporn\nxxx\nescort\nescorts\ncrypto casino\nforex\nseo services";
+	/**
+	 * Palabras típicas del spam (editable; una por línea). Cuentan como palabra completa («diploma» no atrapa
+	 * «diplomado»). Sin «préstamos» ni «slots»: también los escriben personas («prestamos atención», «slots de RAM»).
+	 */
+	const WORDS = "casino\ncasinos\npoker\napuestas\nbetting\nloan\nloans\ndiploma\ndiplomas\nviagra\ncialis\nporno\nporn\nxxx\nescort\nescorts\nforex\nseo services";
 
 	const DEFAULTS = array(
 		'protect'          => 1,
@@ -204,7 +207,11 @@ final class Settings {
 
 	/* ------------------------------------------------------------------ Ajustes recomendados de WordPress */
 
-	/** Lo que cambia «Aplicar recomendado»: opción => array( valor recomendado, texto llano ). */
+	/**
+	 * Lo que cambia «Aplicar recomendado»: opción => array( valor recomendado, texto llano ). Sin paginar comentarios
+	 * mientras DIGITALÍSIMO SEO no trate las direcciones /comment-page-N/ (se reactiva cuando lo haga). Cerrar los
+	 * comentarios de las entradas nuevas no apaga las reseñas de los productos nuevos (product_reviews_default()).
+	 */
 	public static function recommended() {
 		$days = (int) self::get( 'close_days' );
 		return array(
@@ -213,9 +220,18 @@ final class Settings {
 			'default_ping_status'          => array( 'closed', 'Las entradas nuevas no aceptan avisos de enlaces de otros sitios (pingbacks y trackbacks), la vía favorita del spam.' ),
 			'close_comments_for_old_posts' => array( '1', sprintf( 'Las entradas de más de %d días dejan de recibir comentarios (los productos y sus reseñas no se tocan).', $days ) ),
 			'close_comments_days_old'      => array( (string) $days, '' ),
-			'page_comments'                => array( '1', 'Los comentarios se muestran por páginas, así una entrada con muchos no se vuelve enorme ni lenta.' ),
-			'comments_per_page'            => array( '50', '' ),
 		);
+	}
+
+	/**
+	 * `get_default_comment_status`: con «Aplicar recomendado», los productos nuevos conservan las reseñas como estaban
+	 * antes (abiertas si lo estaban): cerrar los comentarios por defecto es para entradas, no para la tienda.
+	 */
+	public static function product_reviews_default( $status, $post_type = '', $comment_type = '' ) {
+		if ( 'product' !== $post_type || 'pingback' === $comment_type ) return $status;
+		$previous = get_option( self::PREVIOUS, array() );
+		if ( is_array( $previous ) && array_key_exists( 'default_comment_status', $previous ) && 'open' === $previous['default_comment_status'] ) return 'open';
+		return $status;
 	}
 
 	/** ¿Ya está todo como se recomienda? */

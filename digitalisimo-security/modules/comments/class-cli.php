@@ -111,7 +111,7 @@ final class Cli {
 	public function deshacer( $args, $assoc ) {
 		$id  = (string) ( $args[0] ?? '' );
 		$run = null;
-		foreach ( Cleaner::runs() as $row ) if ( 'ready' === $row['status'] && ( '' === $id ? 'clean' === $row['kind'] : $id === $row['id'] ) ) { $run = $row; break; }
+		foreach ( Cleaner::runs() as $row ) if ( in_array( $row['status'], array( 'ready', 'failed' ), true ) && ( '' === $id ? 'clean' === $row['kind'] : $id === $row['id'] ) ) { $run = $row; break; }
 		if ( ! $run ) \WP_CLI::error( 'No hay un respaldo que se pueda deshacer.' );
 		\WP_CLI::confirm( sprintf( 'Se restaurará el respaldo %s (%s). ¿Seguir?', $run['id'], number_format( (int) $run['count'] ) ), $assoc );
 		self::drive( Cleaner::start( 'clean' === $run['kind'] ? 'undo' : 'reopen', array( 'run' => $run['id'] ) ) );

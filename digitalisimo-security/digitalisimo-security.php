@@ -24,9 +24,12 @@ require_once DIGITALISIMO_SECURITY_DIR . 'digitalisimo-ui/digitalisimo-ui.php';
 require_once DIGITALISIMO_SECURITY_DIR . 'includes/class-digitalisimo-notices.php';
 require_once DIGITALISIMO_SECURITY_DIR . 'includes/class-digitalisimo-same-site.php';
 require_once DIGITALISIMO_SECURITY_DIR . 'includes/class-digitalisimo-updater.php';
+// Origen privado de las actualizaciones (D-0038): las Releases, desde el servidor de DIGITALÍSIMO con la clave del sitio.
+require_once DIGITALISIMO_SECURITY_DIR . 'includes/class-digitalisimo-update-source.php';
 require_once DIGITALISIMO_SECURITY_DIR . 'includes/class-modules.php';
 require_once DIGITALISIMO_SECURITY_DIR . 'includes/class-admin.php';
 require_once DIGITALISIMO_SECURITY_DIR . 'includes/class-plugin.php';
 // El actualizador se registra siempre, también con todos los módulos apagados.
 add_action( 'plugins_loaded', function () { Digitalisimo_Updater::register( DIGITALISIMO_SECURITY_FILE, DIGITALISIMO_SECURITY_VERSION, 'digitalisimo-security' ); } );
+if ( function_exists( 'register_deactivation_hook' ) ) register_deactivation_hook( __FILE__, array( \Digitalisimo\Security\Plugin::class, 'deactivate' ) );
 \Digitalisimo\Security\Plugin::boot();

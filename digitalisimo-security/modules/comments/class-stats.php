@@ -61,10 +61,12 @@ final class Stats {
 		$now   = null === $now ? time() : (int) $now;
 		$c     = $wpdb->comments;
 		$types = "('" . implode( "','", Rules::TYPES ) . "')";
-		$by    = array( '1' => 0, '0' => 0, 'spam' => 0, 'trash' => 0 );
-		foreach ( (array) $wpdb->get_results( "SELECT comment_approved AS s, COUNT(*) AS n FROM {$c} WHERE comment_type IN {$types} GROUP BY comment_approved", ARRAY_A ) as $row ) {
-			$key = (string) $row['s'];
-			$by[ isset( $by[ $key ] ) ? $key : 'trash' ] += (int) $row['n'];
+		// Sin recorrer la tabla de comentarios: los aprobados salen del contador de cada contenido que WordPress mantiene
+		// (sin pedidos); pendientes, spam y papelera, del índice por estado (unos miles aun bajo ataque).
+		$by          = array( '1' => 0, '0' => 0, 'spam' => 0, 'trash' => 0 );
+		$by['1']     = (int) $wpdb->get_var( "SELECT SUM(comment_count) FROM {$wpdb->posts} WHERE post_type NOT IN ('shop_order', 'shop_order_refund', 'shop_order_placehold', 'shop_subscription')" );
+		foreach ( (array) $wpdb->get_results( "SELECT comment_approved AS s, COUNT(*) AS n FROM {$c} WHERE comment_approved IN ('0', 'spam', 'trash') GROUP BY comment_approved", ARRAY_A ) as $row ) {
+			$by[ (string) $row['s'] ] = (int) $row['n'];
 		}
 		// Muestra de los últimos aprobados y pendientes.
 		$rows   = $wpdb->get_results( $wpdb->prepare( "SELECT comment_author, comment_author_email, comment_author_url, comment_content, comment_type, user_id FROM {$c} WHERE comment_approved IN ('0','1') AND comment_type IN {$types} ORDER BY comment_ID DESC LIMIT %d", self::SAMPLE ), ARRAY_A );
@@ -95,13 +97,14 @@ final class Stats {
 		$top = $wpdb->get_row( "SELECT ID, post_title, post_type, comment_count FROM {$wpdb->posts} WHERE comment_count > 0 ORDER BY comment_count DESC LIMIT 1", ARRAY_A );
 		$top_out = null;
 		if ( $top ) {
-			$weight  = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS n, SUM(LENGTH(comment_content) + LENGTH(comment_author) + LENGTH(comment_author_url)) AS b FROM {$c} WHERE comment_post_ID = %d AND comment_approved = '1'", (int) $top['ID'] ), ARRAY_A );
-			$n       = (int) ( $weight['n'] ?? 0 );
-			$each    = $n ? (int) ( $weight['b'] / $n ) + self::MARKUP : 0;
+			// Peso por muestra (los 200 más recientes) por el contador de la entrada: sin sumar 150 mil filas cada hora.
+			$lengths = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT LENGTH(comment_content) + LENGTH(comment_author) + LENGTH(comment_author_url) FROM {$c} WHERE comment_post_ID = %d AND comment_approved = '1' ORDER BY comment_ID DESC LIMIT 200", (int) $top['ID'] ) ) );
+			$n       = (int) $top['comment_count'];
+			$each    = $lengths ? (int) ( array_sum( $lengths ) / count( $lengths ) ) + self::MARKUP : 0;
 			$paged   = get_option( 'page_comments' ) ? min( $n, max( 1, (int) get_option( 'comments_per_page' ) ) ) : $n;
 			$top_out = array( 'id' => (int) $top['ID'], 'title' => (string) $top['post_title'], 'type' => (string) $top['post_type'], 'count' => $n, 'page_bytes' => $paged * $each, 'all_bytes' => $n * $each, 'paged' => (bool) get_option( 'page_comments' ) );
 		}
-		$open = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE comment_status = 'open' AND post_status = 'publish' AND post_type <> 'product'" );
+		$open = count( (array) $wpdb->get_col( "SELECT ID FROM {$wpdb->posts} WHERE comment_status = 'open' AND post_status = 'publish' AND post_type <> 'product' LIMIT 1000" ) );
 		return array(
 			'at'         => $now,
 			'approved'   => $by['1'],
@@ -130,6 +133,7 @@ final class Stats {
 		$recent = isset( $stats['hours'] ) ? max( (int) $stats['hours'][23], (int) $stats['hours'][22] ) : 0;
 		if ( $hour > 0 && $recent > $hour ) $out['rate'] = sprintf( 'Están llegando muchos comentarios: %s en una hora (el aviso salta con más de %s).', number_format_i18n( $recent ), number_format_i18n( $hour ) );
 		if ( $post > 0 && ! empty( $stats['top'] ) && (int) $stats['top']['count'] > $post ) $out['post'] = sprintf( '«%s» tiene %s comentarios publicados y su página pesa unos %s.', wp_strip_all_tags( $stats['top']['title'] ), number_format_i18n( (int) $stats['top']['count'] ), size_format( (int) $stats['top']['page_bytes'] ) );
+		if ( Settings::get( 'protect' ) && Guard::custom_form() ) $out['custom_form'] = 'El tema usa un formulario de comentarios hecho a mano, que no trae la ficha de la protección: lo que llegue sin ella espera tu aprobación en vez de rechazarse. Para el bloqueo completo, el formulario debe usar el de WordPress (comment_form).';
 		if ( ! get_option( 'comment_moderation' ) && ( 'open' === get_option( 'default_comment_status' ) || ! empty( $stats['open_posts'] ) ) ) $out['open'] = 'La moderación de comentarios está apagada y hay comentarios abiertos: cualquier comentario se publica solo, también el spam.';
 		return $out;
 	}
@@ -142,6 +146,7 @@ final class Stats {
 		$sent   = get_option( self::ALERTED, array() );
 		$sent   = is_array( $sent ) ? $sent : array();
 		$new    = array();
+		unset( $alerts['custom_form'] ); // Sólo en el escritorio: no es urgente.
 		foreach ( $alerts as $kind => $text ) if ( (int) ( $sent[ $kind ] ?? 0 ) < $now - DAY_IN_SECONDS ) $new[ $kind ] = $text;
 		if ( ! $new ) return array();
 		$site = wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );

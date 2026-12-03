@@ -102,7 +102,7 @@ final class Rules {
 		return $letters > 0 && $blocked / $letters >= self::SCRIPT_SHARE;
 	}
 
-	/** Primera palabra de la lista que aparece como palabra (o inicio de palabra) en el texto; '' si ninguna. */
+	/** Primera palabra de la lista que aparece como palabra completa en el texto; '' si ninguna. */
 	public static function word_hit( $text, array $words ) {
 		$text = (string) $text;
 		if ( '' === $text || ! $words ) return '';
@@ -110,7 +110,7 @@ final class Rules {
 		foreach ( $words as $word ) {
 			$word = (string) $word;
 			if ( '' === $word || false === strpos( $lower, $word ) ) continue;
-			if ( preg_match( '/(?<![\p{L}\p{N}])' . preg_quote( $word, '/' ) . '/u', $lower ) ) return $word;
+			if ( preg_match( '/(?<![\p{L}\p{N}])' . preg_quote( $word, '/' ) . '(?![\p{L}\p{N}])/u', $lower ) ) return $word;
 		}
 		return '';
 	}

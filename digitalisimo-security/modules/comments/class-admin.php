@@ -196,12 +196,12 @@ final class Admin {
 			echo '<p>Todavía no hay limpiezas ni cierres.</p>';
 			return;
 		}
-		$status = array( 'running' => 'En curso', 'ready' => 'Listo', 'restored' => 'Deshecho', 'empty' => 'Sin cambios', 'failed' => 'Se detuvo' );
+		$status = array( 'running' => 'En curso', 'ready' => 'Listo', 'restored' => 'Deshecho', 'failed' => 'Se detuvo (se puede deshacer lo hecho)' );
 		echo '<table class="widefat striped" style="max-width:980px"><thead><tr><th>Fecha</th><th>Qué</th><th>Cuántos</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>';
 		foreach ( $runs as $run ) {
 			$what = 'clean' === $run['kind'] ? 'Limpieza: ' . ( Cleaner::FILTERS[ $run['filter'] ] ?? $run['filter'] ) : 'Cierre de comentarios' . ( ! empty( $run['products'] ) ? ' (con productos)' : '' );
 			echo '<tr><td>' . esc_html( wp_date( 'j/m/Y H:i', (int) $run['date'] ) ) . '</td><td>' . esc_html( $what ) . '</td><td>' . esc_html( number_format_i18n( (int) $run['count'] ) ) . ( ! empty( $run['bytes'] ) ? ' · ' . esc_html( size_format( (int) $run['bytes'] ) ) : '' ) . '</td><td>' . esc_html( $status[ $run['status'] ] ?? $run['status'] ) . '</td><td>';
-			if ( 'ready' === $run['status'] ) {
+			if ( in_array( $run['status'], array( 'ready', 'failed' ), true ) ) {
 				if ( 'clean' === $run['kind'] ) echo self::post_form( self::DOWNLOAD, '<input type="hidden" name="run" value="' . esc_attr( $run['id'] ) . '"><button class="button">Descargar</button>' ) . ' ';
 				echo '<button type="button" class="button dsc-undo" data-kind="' . ( 'clean' === $run['kind'] ? 'undo' : 'reopen' ) . '" data-run="' . esc_attr( $run['id'] ) . '">' . ( 'clean' === $run['kind'] ? 'Deshacer' : 'Reabrir' ) . '</button> ';
 			}

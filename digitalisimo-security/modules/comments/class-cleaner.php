@@ -36,6 +36,10 @@ final class Cleaner {
 	const CHUNK  = 500;
 	const KEEP_DAYS = 30;
 	const CONFIRM_ALL = 'BORRAR TODOS';
+	/** Ejemplos que muestra «Contar» antes de limpiar. */
+	const EXAMPLES = 12;
+	/** Respaldos que se conservan en la lista (los de más, los más viejos que no estén en uso, se borran con sus archivos). */
+	const MAX_RUNS = 30;
 
 	/** Qué limpiar: clave => texto llano. */
 	const FILTERS = array(
@@ -86,7 +90,7 @@ final class Cleaner {
 			$reasons = self::spam_reasons( $row, $config );
 			if ( ! $reasons ) continue;
 			$hits++;
-			if ( count( $found ) < 5 ) $found[] = self::example( $row, $reasons );
+			if ( count( $found ) < self::EXAMPLES ) $found[] = self::example( $row, $reasons );
 		}
 		$n     = count( (array) $rows );
 		$exact = $n >= $total;
@@ -109,7 +113,7 @@ final class Cleaner {
 
 	private static function examples( $filter ) {
 		global $wpdb;
-		$rows = $wpdb->get_results( "SELECT comment_ID, comment_post_ID, comment_author, comment_author_email, comment_author_url, comment_content, comment_type, comment_approved FROM {$wpdb->comments} WHERE comment_type IN " . self::types_sql() . self::status_sql( $filter ) . ' ORDER BY comment_ID DESC LIMIT 5', ARRAY_A );
+		$rows = $wpdb->get_results( "SELECT comment_ID, comment_post_ID, comment_author, comment_author_email, comment_author_url, comment_content, comment_type, comment_approved FROM {$wpdb->comments} WHERE comment_type IN " . self::types_sql() . self::status_sql( $filter ) . ' ORDER BY comment_ID DESC LIMIT ' . self::EXAMPLES, ARRAY_A );
 		$out  = array();
 		foreach ( (array) $rows as $row ) $out[] = self::example( $row, array() );
 		return $out;
@@ -126,11 +130,18 @@ final class Cleaner {
 	}
 
 	/**
-	 * Motivos de spam para limpiar lo ya publicado: los de las reglas, salvo «el autor dejó una web», que sirve para frenar
-	 * lo nuevo (el campo ya no está en el formulario) pero no basta para borrar comentarios viejos de personas reales.
+	 * Motivos de spam para limpiar lo ya publicado: más estrictos que al llegar. «El autor dejó una web» no cuenta (frena
+	 * lo nuevo, pero no basta para borrar comentarios viejos de personas reales) y una palabra de la lista sólo cuenta con
+	 * un enlace; los enlaces de más o un alfabeto que el sitio no usa, sí.
 	 */
 	public static function spam_reasons( array $row, array $config ) {
-		return array_values( array_diff( Rules::evaluate( $row, $config ), array( 'author_url' ) ) );
+		$reasons = array_values( array_diff( Rules::evaluate( $row, $config ), array( 'author_url' ) ) );
+		$strong  = false;
+		foreach ( $reasons as $reason ) $strong = $strong || 'links' === $reason || 0 === strpos( $reason, 'script:' );
+		if ( $strong ) return $reasons;
+		// Una palabra sola tampoco basta («prestamos atención», «diplomado»): hace falta además un enlace.
+		$word = array_values( array_filter( $reasons, static function ( $r ) { return 0 === strpos( $r, 'word:' ); } ) );
+		return $word && Rules::count_links( (string) ( $row['comment_content'] ?? '' ) . ' ' . (string) ( $row['comment_author'] ?? '' ) . ' ' . (string) ( $row['comment_author_url'] ?? '' ) ) > 0 ? $word : array();
 	}
 
 	/* ------------------------------------------------------------------ Trabajo */
@@ -170,7 +181,32 @@ final class Cleaner {
 			if ( (string) $row['id'] === (string) $run['id'] ) { $runs[ $i ] = array_merge( $row, $run ); $found = true; }
 		}
 		if ( ! $found ) array_unshift( $runs, $run );
-		update_option( self::RUNS, array_slice( $runs, 0, 30 ), false );
+		update_option( self::RUNS, $runs, false );
+		// Más de MAX_RUNS: se borran (con sus archivos) los más viejos que no estén en uso; nunca se recorta la lista a ciegas.
+		if ( count( $runs ) > self::MAX_RUNS ) {
+			$old = array_reverse( $runs );
+			foreach ( $old as $row ) {
+				if ( count( self::runs() ) <= self::MAX_RUNS ) break;
+				if ( 'running' !== ( $row['status'] ?? '' ) ) self::forget( $row['id'] );
+			}
+		}
+	}
+
+	/** Un trabajo que terminó sin cambiar nada no deja registro ni carpeta. */
+	private static function drop_empty( array $job ) {
+		self::remove_run( $job['id'] );
+		return $job;
+	}
+
+	/**
+	 * Detiene un trabajo con su motivo. Una limpieza o un cierre detenidos quedan «Se detuvo» en la lista, con lo hecho
+	 * hasta ahí, y se pueden deshacer o borrar; un «Deshacer» detenido deja su respaldo como estaba, para reintentarlo.
+	 */
+	private static function fail( array $job, $message ) {
+		$job['phase'] = 'failed';
+		$job['error'] = (string) $message;
+		if ( in_array( $job['kind'], array( 'clean', 'close' ), true ) ) self::save_run( array( 'id' => $job['id'], 'status' => 'failed', 'parts' => (int) $job['parts'], 'count' => (int) $job['found'], 'removed' => (int) $job['done'] ) );
+		return $job;
 	}
 
 	/**
@@ -182,7 +218,7 @@ final class Cleaner {
 		if ( self::running() ) return new \WP_Error( 'digitalisimo_comments_busy', 'Ya hay una limpieza en curso en este sitio. Espera a que termine.' );
 		$refusal = self::refusal();
 		if ( '' !== $refusal ) return new \WP_Error( 'digitalisimo_comments_same_site', $refusal );
-		$job = array( 'id' => gmdate( 'Ymd-His' ) . '-' . strtolower( wp_generate_password( 6, false, false ) ), 'kind' => $kind, 'filter' => '', 'products' => false, 'phase' => '', 'cursor' => 0, 'max_id' => 0, 'part' => 1, 'parts' => 0, 'found' => 0, 'done' => 0, 'scanned' => 0, 'posts' => array(), 'recount_at' => 0, 'line' => 0, 'map' => array(), 'source' => '', 'started' => time(), 'user' => get_current_user_id(), 'error' => '', 'compressed' => function_exists( 'gzopen' ) );
+		$job = array( 'id' => gmdate( 'Ymd-His' ) . '-' . strtolower( wp_generate_password( 6, false, false ) ), 'kind' => $kind, 'filter' => '', 'products' => false, 'phase' => '', 'cursor' => 0, 'max_id' => 0, 'part' => 1, 'parts' => 0, 'found' => 0, 'done' => 0, 'scanned' => 0, 'posts' => array(), 'recount_at' => 0, 'line' => 0, 'failed' => 0, 'map' => array(), 'source' => '', 'started' => time(), 'user' => get_current_user_id(), 'error' => '', 'compressed' => function_exists( 'gzopen' ) );
 		if ( 'clean' === $kind ) {
 			$filter = (string) ( $args['filter'] ?? '' );
 			if ( ! isset( self::FILTERS[ $filter ] ) ) return new \WP_Error( 'digitalisimo_comments_filter', 'Elige qué limpiar.' );
@@ -202,7 +238,7 @@ final class Cleaner {
 			$source = self::run( (string) ( $args['run'] ?? '' ) );
 			$want   = 'undo' === $kind ? 'clean' : 'close';
 			if ( ! $source || $want !== ( $source['kind'] ?? '' ) ) return new \WP_Error( 'digitalisimo_comments_run', 'Ese respaldo no existe en este sitio.' );
-			if ( 'ready' !== ( $source['status'] ?? '' ) ) return new \WP_Error( 'digitalisimo_comments_run', 'Ese respaldo ya se restauró o no terminó.' );
+			if ( ! in_array( $source['status'] ?? '', array( 'ready', 'failed' ), true ) ) return new \WP_Error( 'digitalisimo_comments_run', 'Ese respaldo ya se restauró o todavía está en curso.' );
 			if ( ! is_dir( self::dir( $source['id'], false ) ) ) return new \WP_Error( 'digitalisimo_comments_run', 'Los archivos de ese respaldo ya no están.' );
 			$job['source']     = $source['id'];
 			$job['parts']      = (int) $source['parts'];
@@ -277,9 +313,7 @@ final class Cleaner {
 			case 'cache':
 				return self::finish( $job );
 		}
-		$job['phase'] = 'failed';
-		$job['error'] = 'Etapa desconocida.';
-		return $job;
+		return self::fail( $job, 'Etapa desconocida.' );
 	}
 
 	/** Respaldo de un tramo: hasta BATCH comentarios que cumplen el filtro, con sus metas. */
@@ -288,14 +322,8 @@ final class Cleaner {
 		$c      = $wpdb->comments;
 		$filter = $job['filter'];
 		$config = 'rules' === $filter ? Settings::rules_config() : array();
-		$file   = self::part_path( $job['id'], 'part', $job['part'], $job['compressed'] );
-		$tmp    = $file . '.tmp';
-		$out    = self::open_write( $tmp, $job['compressed'] );
-		if ( ! $out ) {
-			$job['phase'] = 'failed';
-			$job['error'] = 'No se pudo escribir el respaldo en la carpeta de subidas: no se borró nada.';
-			return $job;
-		}
+		$file    = self::part_path( $job['id'], 'part', $job['part'] );
+		$buffer  = '';
 		$written = 0;
 		$cursor  = (int) $job['cursor'];
 		$scanned = 0;
@@ -313,33 +341,29 @@ final class Cleaner {
 					$id = (int) $row['comment_ID'];
 					$line = self::encode_line( $row, $metas[ $id ] ?? array() );
 					if ( false === $line ) continue; // Sin línea en el respaldo, el borrado no lo toca.
-					self::write( $out, $job['compressed'], $line . "\n" );
+					$buffer .= $line . "\n";
 					$written++;
 				}
 			}
 			unset( $rows, $keep, $metas );
 			if ( $got < self::CHUNK || microtime( true ) >= $deadline ) break;
 		}
-		self::close_write( $out, $job['compressed'] );
 		if ( $written > 0 ) {
-			if ( ! @rename( $tmp, $file ) ) {
-				$job['phase'] = 'failed';
-				$job['error'] = 'No se pudo guardar una parte del respaldo: no se borró nada.';
-				return $job;
+			if ( ! self::put_file( $file, $buffer, $job['compressed'] ) ) {
+				return self::fail( $job, 'No se pudo guardar una parte del respaldo: no se borró nada.' );
 			}
 			$job['parts']++;
 			$job['part']++;
 			$job['found'] += $written;
-		} else {
-			@unlink( $tmp );
 		}
+		unset( $buffer );
 		$job['cursor']   = $cursor;
 		$job['scanned'] += $scanned;
 		if ( $end || $cursor >= (int) $job['max_id'] ) {
 			self::save_run( array( 'id' => $job['id'], 'parts' => $job['parts'], 'count' => $job['found'], 'bytes' => self::size( $job['id'] ) ) );
 			$job['phase'] = $job['found'] > 0 ? 'delete' : 'done';
 			$job['part']  = 1;
-			if ( 'done' === $job['phase'] ) self::save_run( array( 'id' => $job['id'], 'status' => 'empty' ) );
+			if ( 'done' === $job['phase'] ) return self::drop_empty( $job );
 		}
 		return $job;
 	}
@@ -407,14 +431,14 @@ final class Cleaner {
 		}
 		$rows = self::read_part( $job['id'], 'part', $job['part'], $job['compressed'] );
 		if ( null === $rows ) {
-			$job['phase'] = 'failed';
-			$job['error'] = 'Falta una parte del respaldo: se detuvo el borrado para no borrar sin respaldo.';
-			return $job;
+			return self::fail( $job, 'Falta una parte del respaldo: se detuvo el borrado para no borrar sin respaldo.' );
 		}
 		$post_of = array();
 		foreach ( $rows as $line ) $post_of[ (int) $line['c']['comment_ID'] ] = (int) $line['c']['comment_post_ID'];
 		unset( $rows );
-		$deleted = array();
+		// Las entradas de toda la parte se anotan (y se guardan) ANTES de borrar: si la petición muere a la mitad, su
+		// número de comentarios igual se recalcula al final.
+		$job = self::note_posts( $job, array_values( $post_of ) );
 		$chunks  = array_chunk( array_keys( $post_of ), self::CHUNK );
 		$at      = (int) ( $job['line'] ?? 0 );
 		for ( ; $at < count( $chunks ); $at++ ) {
@@ -429,17 +453,15 @@ final class Cleaner {
 			$moved    = array();
 			foreach ( $children as $child ) if ( ! isset( $keep[ (int) $child['comment_ID'] ] ) ) $moved[ (int) $child['comment_ID'] ] = (int) $child['comment_parent'];
 			if ( $moved ) {
-				self::append_reparent( $job['id'], $job['part'], $moved );
+				if ( ! self::append_reparent( $job['id'], $job['part'], $moved ) ) return self::fail( $job, 'No se pudo anotar el padre de unas respuestas: se detuvo antes de borrar.' );
 				$wpdb->query( 'UPDATE ' . $wpdb->comments . ' SET comment_parent = 0 WHERE comment_ID IN (' . self::ids_sql( array_keys( $moved ) ) . ')' );
 				Cache::comments( array_keys( $moved ) );
 			}
 			$wpdb->query( 'DELETE FROM ' . $wpdb->commentmeta . ' WHERE comment_id IN (' . $in . ')' );
 			$wpdb->query( 'DELETE FROM ' . $wpdb->comments . ' WHERE comment_ID IN (' . $in . ') AND comment_type IN ' . self::types_sql() . self::status_sql( $job['filter'] ) );
 			Cache::comments( $eligible );
-			foreach ( $eligible as $id ) $deleted[ $post_of[ $id ] ] = true;
 			$job['done'] += count( $eligible );
 		}
-		$job['posts'] = array_values( array_unique( array_merge( $job['posts'], array_keys( $deleted ) ) ) );
 		if ( $at < count( $chunks ) ) {
 			$job['line'] = $at;
 			return $job;
@@ -459,10 +481,14 @@ final class Cleaner {
 		}
 		$rows = self::read_part( $job['source'], 'part', $job['part'], $job['compressed'] );
 		if ( null === $rows ) {
-			$job['phase'] = 'failed';
-			$job['error'] = 'Falta una parte del respaldo.';
+			// Una parte que falta no detiene lo demás (puede ser la de una limpieza detenida antes de borrarla); se cuenta y
+			// el respaldo no queda como «Deshecho».
+			$job['failed']++;
+			$job['line'] = 0;
+			$job['part']++;
 			return $job;
 		}
+		$job    = self::note_posts( $job, array_map( static function ( $line ) { return (int) $line['c']['comment_post_ID']; }, $rows ) );
 		$chunks = array_chunk( $rows, 100 );
 		unset( $rows );
 		$at = (int) ( $job['line'] ?? 0 );
@@ -485,31 +511,32 @@ final class Cleaner {
 				// El ID lo ocupa otro comentario: se restaura con uno nuevo.
 				$data = self::row( self::remap_parent( $row, $job['map'] ) );
 				unset( $data['comment_ID'] );
-				if ( false !== $wpdb->insert( $wpdb->comments, $data ) ) {
+				if ( false !== $wpdb->insert( $wpdb->comments, $data ) && $wpdb->insert_id ) {
 					$job['map'][ $id ] = (int) $wpdb->insert_id;
-					self::insert_metas( (int) $wpdb->insert_id, $line['m'] );
-					$job['posts'][] = (int) $row['comment_post_ID'];
+					$job['failed']    += self::insert_metas( (int) $wpdb->insert_id, $line['m'] );
 					$job['done']++;
+				} else {
+					$job['failed']++;
 				}
 			}
 			if ( $free ) {
 				$map = $job['map'];
-				self::insert_rows( array_map( static function ( $line ) use ( $map ) { return Cleaner::row( Cleaner::remap_parent( $line['c'], $map ) ); }, $free ) );
+				$saved = self::insert_rows( array_map( static function ( $line ) use ( $map ) { return Cleaner::row( Cleaner::remap_parent( $line['c'], $map ) ); }, $free ) );
 				foreach ( $free as $line ) {
-					self::insert_metas( (int) $line['c']['comment_ID'], $line['m'] );
-					$job['posts'][] = (int) $line['c']['comment_post_ID'];
+					$id = (int) $line['c']['comment_ID'];
+					if ( ! isset( $saved[ $id ] ) ) { $job['failed']++; continue; }
+					$job['failed'] += self::insert_metas( $id, $line['m'] );
+					$job['done']++;
 				}
-				$job['done'] += count( $free );
 			}
 			// Un intento anterior pudo restaurar el comentario y morir antes de sus metas.
 			$with_meta = array_filter( $same, static function ( $line ) { return ! empty( $line['m'] ); } );
 			if ( $with_meta ) {
 				$has = array_flip( array_map( 'intval', (array) $wpdb->get_col( 'SELECT DISTINCT comment_id FROM ' . $wpdb->commentmeta . ' WHERE comment_id IN (' . self::ids_sql( array_map( static function ( $line ) { return (int) $line['c']['comment_ID']; }, $with_meta ) ) . ')' ) ) );
-				foreach ( $with_meta as $line ) if ( ! isset( $has[ (int) $line['c']['comment_ID'] ] ) ) self::insert_metas( (int) $line['c']['comment_ID'], $line['m'] );
+				foreach ( $with_meta as $line ) if ( ! isset( $has[ (int) $line['c']['comment_ID'] ] ) ) $job['failed'] += self::insert_metas( (int) $line['c']['comment_ID'], $line['m'] );
 			}
 			Cache::comments( $ids );
 		}
-		$job['posts'] = array_values( array_unique( array_map( 'intval', $job['posts'] ) ) );
 		if ( $at < count( $chunks ) ) {
 			$job['line'] = $at;
 			return $job;
@@ -522,9 +549,9 @@ final class Cleaner {
 	/** Devuelve su padre a las respuestas que subieron al primer nivel al borrar. */
 	private static function reparent( array $job ) {
 		global $wpdb;
-		$files = glob( self::dir( $job['source'], false ) . '/reparent-*.json' );
+		$files = glob( self::dir( $job['source'], false ) . '/reparent-*.php' );
 		foreach ( (array) $files as $file ) {
-			$moved = json_decode( (string) file_get_contents( $file ), true );
+			$moved = json_decode( (string) self::get_file( $file, false ), true );
 			$by    = array();
 			foreach ( is_array( $moved ) ? $moved : array() as $child => $parent ) {
 				$parent = (int) $parent;
@@ -547,27 +574,24 @@ final class Cleaner {
 		if ( ! $rows ) {
 			self::save_run( array( 'id' => $job['id'], 'parts' => $job['parts'], 'count' => $job['found'] ) );
 			$job['phase'] = $job['found'] ? 'cache' : 'done';
-			if ( ! $job['found'] ) self::save_run( array( 'id' => $job['id'], 'status' => 'empty' ) );
-			return $job;
+			return $job['found'] ? $job : self::drop_empty( $job );
 		}
-		$file = self::part_path( $job['id'], 'posts', $job['part'], $job['compressed'] );
-		$out  = self::open_write( $file . '.tmp', $job['compressed'] );
-		if ( ! $out ) {
-			$job['phase'] = 'failed';
-			$job['error'] = 'No se pudo escribir el registro para reabrir: no se cerró nada más.';
-			return $job;
+		// Se anota cómo estaba cada contenido ANTES de cerrarlo. Si un intento anterior murió después de cerrar y antes de
+		// avanzar, la parte ya existe: se une con lo nuevo (lo que ese intento cerró ya no sale en la consulta).
+		$file  = self::part_path( $job['id'], 'posts', $job['part'] );
+		$lines = array();
+		foreach ( (array) self::read_part( $job['id'], 'posts', $job['part'], $job['compressed'] ) as $old ) $lines[ (int) $old['id'] ] = wp_json_encode( $old );
+		foreach ( $rows as $row ) if ( ! isset( $lines[ (int) $row['ID'] ] ) ) $lines[ (int) $row['ID'] ] = wp_json_encode( array( 'id' => (int) $row['ID'], 'c' => (string) $row['comment_status'], 'p' => (string) $row['ping_status'] ) );
+		if ( ! self::put_file( $file, implode( "\n", $lines ) . "\n", $job['compressed'] ) ) {
+			return self::fail( $job, 'No se pudo escribir el registro para reabrir: no se cerró nada más.' );
 		}
-		foreach ( $rows as $row ) self::write( $out, $job['compressed'], wp_json_encode( array( 'id' => (int) $row['ID'], 'c' => (string) $row['comment_status'], 'p' => (string) $row['ping_status'] ) ) . "\n" );
-		self::close_write( $out, $job['compressed'] );
-		rename( $file . '.tmp', $file );
 		$ids = array_map( 'intval', array_column( $rows, 'ID' ) );
 		$wpdb->query( "UPDATE {$wpdb->posts} SET comment_status = 'closed', ping_status = 'closed' WHERE ID IN (" . self::ids_sql( $ids ) . ')' );
 		foreach ( $ids as $id ) clean_post_cache( $id );
 		$job['cursor'] = end( $ids );
 		$job['parts']++;
 		$job['part']++;
-		$job['found'] += count( $ids );
-		$job['done']  += count( $ids );
+		$job['found'] = $job['done'] = (int) $job['found'] + count( $ids );
 		$job['posts']  = count( $job['posts'] ) <= Cache::PER_POST_MAX ? array_values( array_unique( array_merge( $job['posts'], $ids ) ) ) : $job['posts'];
 		return $job;
 	}
@@ -615,7 +639,11 @@ final class Cleaner {
 		Cache::purge_pages( $job['posts'] );
 		$job['phase'] = 'done';
 		if ( 'clean' === $job['kind'] || 'close' === $job['kind'] ) self::save_run( array( 'id' => $job['id'], 'status' => 'ready', 'count' => $job['found'], 'removed' => $job['done'], 'finished' => time() ) );
-		else self::save_run( array( 'id' => $job['source'], 'status' => 'restored', 'restored' => $job['done'], 'restored_at' => time() ) );
+		elseif ( ! empty( $job['failed'] ) ) {
+			// Algo no se pudo restaurar: el respaldo sigue disponible para reintentar (lo ya restaurado no se duplica).
+			$job['error'] = sprintf( 'No se pudieron restaurar %d filas; el respaldo sigue disponible para reintentar «Deshacer».', (int) $job['failed'] );
+			self::save_run( array( 'id' => $job['source'], 'status' => 'failed', 'restored' => $job['done'] ) );
+		} else self::save_run( array( 'id' => $job['source'], 'status' => 'restored', 'restored' => $job['done'], 'restored_at' => time() ) );
 		if ( class_exists( __NAMESPACE__ . '\\Stats', false ) ) Stats::schedule_refresh();
 		return $job;
 	}
@@ -636,9 +664,13 @@ final class Cleaner {
 		return $row;
 	}
 
+	/**
+	 * Inserta comentarios con su ID de 100 en 100; si la consulta grande falla (max_allowed_packet, una fila rara), los
+	 * vuelve a intentar uno por uno. Devuelve los IDs que quedaron guardados.
+	 */
 	private static function insert_rows( array $rows ) {
 		global $wpdb;
-		if ( ! $rows ) return;
+		if ( ! $rows ) return array();
 		$columns = array_keys( $rows[0] );
 		$place   = '(' . implode( ',', array_fill( 0, count( $columns ), '%s' ) ) . ')';
 		$values  = array();
@@ -647,11 +679,32 @@ final class Cleaner {
 			$values[] = $place;
 			foreach ( $columns as $column ) $args[] = $row[ $column ] ?? '';
 		}
-		$wpdb->query( $wpdb->prepare( 'INSERT INTO ' . $wpdb->comments . ' (' . implode( ',', $columns ) . ') VALUES ' . implode( ',', $values ), $args ) );
+		$ok    = $wpdb->query( $wpdb->prepare( 'INSERT INTO ' . $wpdb->comments . ' (' . implode( ',', $columns ) . ') VALUES ' . implode( ',', $values ), $args ) );
+		$saved = array();
+		if ( false !== $ok && (int) $ok === count( $rows ) ) {
+			foreach ( $rows as $row ) $saved[ (int) $row['comment_ID'] ] = true;
+			return $saved;
+		}
+		$ids      = array_map( static function ( $row ) { return (int) $row['comment_ID']; }, $rows );
+		$there    = array_flip( array_map( 'intval', (array) $wpdb->get_col( 'SELECT comment_ID FROM ' . $wpdb->comments . ' WHERE comment_ID IN (' . self::ids_sql( $ids ) . ')' ) ) );
+		foreach ( $rows as $row ) {
+			$id = (int) $row['comment_ID'];
+			if ( isset( $there[ $id ] ) || false !== $wpdb->insert( $wpdb->comments, $row ) ) $saved[ $id ] = true;
+		}
+		return $saved;
 	}
 
+	/** Lleva al trabajo (y lo guarda) las entradas cuyo número de comentarios habrá que recalcular. */
+	private static function note_posts( array $job, array $post_ids ) {
+		$before       = count( $job['posts'] );
+		$job['posts'] = array_values( array_unique( array_merge( $job['posts'], array_map( 'intval', $post_ids ) ) ) );
+		return count( $job['posts'] ) !== $before ? self::save_job( $job ) : $job;
+	}
+
+	/** Inserta las metas de un comentario; devuelve cuántas no se pudieron guardar (con reintento una por una). */
 	private static function insert_metas( $comment_id, $metas ) {
 		global $wpdb;
+		$failed = 0;
 		foreach ( array_chunk( (array) $metas, 200 ) as $chunk ) {
 			$values = array();
 			$args   = array();
@@ -659,30 +712,55 @@ final class Cleaner {
 				$values[] = '(%d,%s,%s)';
 				array_push( $args, (int) $comment_id, (string) $meta[1], (string) $meta[2] );
 			}
-			$wpdb->query( $wpdb->prepare( 'INSERT INTO ' . $wpdb->commentmeta . ' (comment_id, meta_key, meta_value) VALUES ' . implode( ',', $values ), $args ) );
+			if ( false !== $wpdb->query( $wpdb->prepare( 'INSERT INTO ' . $wpdb->commentmeta . ' (comment_id, meta_key, meta_value) VALUES ' . implode( ',', $values ), $args ) ) ) continue;
+			foreach ( $chunk as $meta ) if ( false === $wpdb->insert( $wpdb->commentmeta, array( 'comment_id' => (int) $comment_id, 'meta_key' => (string) $meta[1], 'meta_value' => (string) $meta[2] ) ) ) $failed++;
 		}
+		return $failed;
 	}
 
 	/* ------------------------------------------------------------------ Archivos */
 
-	/** Carpeta de los respaldos de este sitio (con nombre al azar) o la de un trabajo. */
+	/**
+	 * Carpeta de los respaldos de este sitio (o la de un trabajo). Se elige una vez y se recuerda:
+	 *  1. `DIGITALISIMO_SECURITY_BACKUP_DIR` si está definida;
+	 *  2. fuera de la carpeta pública: junto a la instalación (`dirname( ABSPATH )`), si se puede escribir y no queda
+	 *     dentro de DOCUMENT_ROOT;
+	 *  3. si no, dentro de uploads, con un nombre al azar.
+	 * En los tres casos cada archivo es un .php que empieza con `exit` y guarda los datos en base64 dentro de un
+	 * comentario (el base64 no puede cerrar el comentario ni abrir PHP): aunque el servidor no respete .htaccess
+	 * (OpenLiteSpeed, nginx), pedirlo por la web no muestra nada. Además lleva .htaccess, web.config e index.php.
+	 */
 	public static function dir( $run = '', $create = true ) {
-		$uploads = wp_upload_dir( null, false );
-		$folder  = (string) get_option( self::FOLDER, '' );
-		if ( ! preg_match( '/^[a-z0-9]{24}$/', $folder ) ) {
-			$folder = strtolower( wp_generate_password( 24, false, false ) );
-			update_option( self::FOLDER, $folder, false );
+		$base = (string) get_option( self::FOLDER, '' );
+		if ( '' === $base || ! is_dir( $base ) ) {
+			$base = self::choose_base();
+			update_option( self::FOLDER, $base, false );
 		}
-		$base = rtrim( (string) $uploads['basedir'], '/' ) . '/digitalisimo-security/comentarios-' . $folder;
-		$run  = preg_replace( '/[^a-z0-9-]/', '', (string) $run );
+		$run = preg_replace( '/[^a-z0-9-]/', '', (string) $run );
 		return '' === $run ? $base : $base . '/' . $run;
+	}
+
+	private static function choose_base() {
+		$token = strtolower( wp_generate_password( 24, false, false ) );
+		$site  = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 1;
+		if ( defined( 'DIGITALISIMO_SECURITY_BACKUP_DIR' ) && is_string( DIGITALISIMO_SECURITY_BACKUP_DIR ) && '' !== DIGITALISIMO_SECURITY_BACKUP_DIR ) {
+			$dir = rtrim( DIGITALISIMO_SECURITY_BACKUP_DIR, '/' ) . '/comentarios-' . $site . '-' . $token;
+			if ( wp_mkdir_p( $dir ) ) return $dir;
+		}
+		$docroot = isset( $_SERVER['DOCUMENT_ROOT'] ) ? realpath( (string) $_SERVER['DOCUMENT_ROOT'] ) : false;
+		$parent  = realpath( dirname( rtrim( ABSPATH, '/' ) ) );
+		if ( $docroot && $parent && 0 !== strpos( $parent . '/', rtrim( $docroot, '/' ) . '/' ) && @is_writable( $parent ) ) {
+			$dir = $parent . '/digitalisimo-security-privado/comentarios-' . $site . '-' . $token;
+			if ( wp_mkdir_p( $dir ) ) return $dir;
+		}
+		$uploads = wp_upload_dir( null, false );
+		return rtrim( (string) $uploads['basedir'], '/' ) . '/digitalisimo-security/comentarios-' . $token;
 	}
 
 	private static function ensure_dir( $run ) {
 		$dir = self::dir( $run );
-		if ( ! wp_mkdir_p( $dir ) ) return new \WP_Error( 'digitalisimo_comments_dir', 'No se pudo crear la carpeta del respaldo en las subidas: no se borró nada.' );
-		$top = dirname( dirname( $dir ) );
-		foreach ( array( $top, dirname( $dir ), $dir ) as $path ) {
+		if ( ! wp_mkdir_p( $dir ) ) return new \WP_Error( 'digitalisimo_comments_dir', 'No se pudo crear la carpeta del respaldo: no se borró nada.' );
+		foreach ( array( dirname( $dir ), $dir ) as $path ) {
 			if ( ! file_exists( $path . '/index.php' ) ) @file_put_contents( $path . '/index.php', "<?php\n// Silencio.\n" );
 			if ( ! file_exists( $path . '/.htaccess' ) ) @file_put_contents( $path . '/.htaccess', "Require all denied\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n" );
 			if ( ! file_exists( $path . '/web.config' ) ) @file_put_contents( $path . '/web.config', "<?xml version=\"1.0\"?>\n<configuration><system.webServer><authorization><deny users=\"*\" /></authorization></system.webServer></configuration>\n" );
@@ -690,45 +768,59 @@ final class Cleaner {
 		return true;
 	}
 
-	public static function part_path( $run, $kind, $n, $compressed ) {
-		return self::dir( $run, false ) . '/' . $kind . '-' . str_pad( (string) (int) $n, 6, '0', STR_PAD_LEFT ) . '.jsonl' . ( $compressed ? '.gz' : '' );
+	public static function part_path( $run, $kind, $n ) {
+		return self::dir( $run, false ) . '/' . $kind . '-' . str_pad( (string) (int) $n, 6, '0', STR_PAD_LEFT ) . '.php';
 	}
 
-	private static function open_write( $path, $compressed ) {
-		return $compressed ? @gzopen( $path, 'wb6' ) : @fopen( $path, 'wb' );
+	/** Cabecera de cada archivo del respaldo: corta cualquier ejecución por la web antes de llegar a los datos. */
+	const FILE_HEAD = "<?php exit; /* DIGITALÍSIMO Seguridad: respaldo privado.\n";
+	const FILE_TAIL = "*/\n";
+
+	/** Escribe un archivo del respaldo (comprimido si se puede) por nombre temporal y renombrado; false si falla. */
+	private static function put_file( $path, $data, $compressed ) {
+		$payload = $compressed ? gzencode( (string) $data, 6 ) : (string) $data;
+		if ( false === $payload ) return false;
+		$tmp   = $path . '.tmp';
+		$bytes = @file_put_contents( $tmp, self::FILE_HEAD . chunk_split( base64_encode( $payload ), 76, "\n" ) . self::FILE_TAIL );
+		if ( false === $bytes || ! @rename( $tmp, $path ) ) {
+			@unlink( $tmp );
+			return false;
+		}
+		return true;
 	}
 
-	private static function write( $handle, $compressed, $data ) {
-		return $compressed ? gzwrite( $handle, $data ) : fwrite( $handle, $data );
-	}
-
-	private static function close_write( $handle, $compressed ) {
-		if ( $compressed ) gzclose( $handle ); else fclose( $handle );
+	/** Los bytes guardados (el gzip, si $raw) o el texto, de un archivo del respaldo; null si falta o está dañado. */
+	private static function get_file( $path, $compressed, $raw = false ) {
+		if ( ! is_file( $path ) ) return null;
+		$text = (string) file_get_contents( $path );
+		if ( 0 !== strpos( $text, self::FILE_HEAD ) ) return null;
+		$body    = substr( $text, strlen( self::FILE_HEAD ), - strlen( self::FILE_TAIL ) );
+		$payload = base64_decode( str_replace( "\n", '', $body ), true );
+		if ( false === $payload ) return null;
+		if ( $raw || ! $compressed ) return $payload;
+		$data = gzdecode( $payload );
+		return false === $data ? null : $data;
 	}
 
 	/** Lee una parte entera (unas 2,000 líneas): lista de líneas decodificadas, o null si falta. */
 	private static function read_part( $run, $kind, $n, $compressed ) {
-		$path = self::part_path( $run, $kind, $n, $compressed );
-		if ( ! is_file( $path ) ) return null;
-		$handle = $compressed ? @gzopen( $path, 'rb' ) : @fopen( $path, 'rb' );
-		if ( ! $handle ) return null;
+		$data = self::get_file( self::part_path( $run, $kind, $n ), $compressed );
+		if ( null === $data ) return null;
 		$rows = array();
-		while ( ! ( $compressed ? gzeof( $handle ) : feof( $handle ) ) ) {
-			$line = $compressed ? gzgets( $handle ) : fgets( $handle );
-			if ( false === $line || '' === trim( $line ) ) continue;
+		foreach ( explode( "\n", $data ) as $line ) {
+			if ( '' === trim( $line ) ) continue;
 			$row = json_decode( $line, true );
 			if ( is_array( $row ) ) $rows[] = isset( $row['c'] ) ? self::decode_line( $row ) : $row;
 		}
-		$compressed ? gzclose( $handle ) : fclose( $handle );
 		return $rows;
 	}
 
 	private static function append_reparent( $run, $part, array $moved ) {
-		$path = self::dir( $run, false ) . '/reparent-' . str_pad( (string) (int) $part, 6, '0', STR_PAD_LEFT ) . '.json';
-		$old  = is_file( $path ) ? json_decode( (string) file_get_contents( $path ), true ) : array();
+		$path = self::dir( $run, false ) . '/reparent-' . str_pad( (string) (int) $part, 6, '0', STR_PAD_LEFT ) . '.php';
+		$old  = json_decode( (string) self::get_file( $path, false ), true );
 		$old  = is_array( $old ) ? $old : array();
 		foreach ( $moved as $child => $parent ) if ( ! isset( $old[ $child ] ) ) $old[ $child ] = $parent;
-		file_put_contents( $path, wp_json_encode( $old ) );
+		return self::put_file( $path, wp_json_encode( $old ), false );
 	}
 
 	private static function size( $run ) {
@@ -740,10 +832,9 @@ final class Cleaner {
 	/** '' si hay espacio para un respaldo de unos $bytes; si no, el motivo. */
 	private static function space_problem( $bytes ) {
 		if ( ! function_exists( 'disk_free_space' ) ) return '';
-		$uploads = wp_upload_dir( null, false );
-		$free    = @disk_free_space( (string) $uploads['basedir'] );
+		$free = @disk_free_space( dirname( self::dir() ) );
 		if ( false === $free || null === $free ) return '';
-		$need = (int) ( $bytes / 3 ) + 50 * 1024 * 1024;
+		$need = (int) ( $bytes / 2 ) + 50 * 1024 * 1024;
 		return $free < $need ? sprintf( 'No hay espacio en disco para el respaldo (hacen falta unos %d MB y quedan %d MB): no se borró nada.', (int) ceil( $need / 1048576 ), (int) floor( $free / 1048576 ) ) : '';
 	}
 
@@ -753,13 +844,24 @@ final class Cleaner {
 		if ( ! $run || 'clean' !== $run['kind'] ) return array();
 		$out = array();
 		for ( $n = 1; $n <= (int) $run['parts']; $n++ ) {
-			$path = self::part_path( $run['id'], 'part', $n, ! empty( $run['compressed'] ) );
+			$path = self::part_path( $run['id'], 'part', $n );
 			if ( is_file( $path ) ) $out[] = $path;
 		}
 		return $out;
 	}
 
-	/** Manda el respaldo de un trabajo como un solo archivo (las partes comprimidas, una tras otra, son un solo gzip). */
+	/** El respaldo de una limpieza como un solo archivo: los gzip de cada parte, uno tras otro (gunzip los lee juntos). */
+	public static function download_bytes( $run_id, $callback ) {
+		$run = self::run( $run_id );
+		if ( ! $run || 'clean' !== $run['kind'] ) return false;
+		foreach ( self::files( $run_id ) as $path ) {
+			$bytes = self::get_file( $path, ! empty( $run['compressed'] ), true );
+			if ( null !== $bytes ) call_user_func( $callback, $bytes );
+		}
+		return true;
+	}
+
+	/** Manda el respaldo de un trabajo como un solo archivo para descargar. */
 	public static function stream( $run_id ) {
 		$run = self::run( $run_id );
 		if ( ! $run || 'clean' !== $run['kind'] ) return false;
@@ -769,20 +871,37 @@ final class Cleaner {
 		header( 'Content-Disposition: attachment; filename="comentarios-' . sanitize_file_name( $run['id'] ) . '.jsonl' . ( $compressed ? '.gz' : '' ) . '"' );
 		header( 'X-Robots-Tag: noindex' );
 		while ( ob_get_level() > 0 ) ob_end_clean();
-		foreach ( self::files( $run_id ) as $path ) readfile( $path );
-		return true;
+		return self::download_bytes( $run_id, static function ( $bytes ) { echo $bytes; } ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- descarga binaria.
 	}
 
-	/** Borra un respaldo (sus archivos y su fila). */
+	/** Borra un respaldo (sus archivos y su fila), salvo el que usa el trabajo en curso. */
 	public static function forget( $run_id ) {
 		$job = self::job();
 		if ( self::running( $job ) && in_array( $run_id, array( $job['id'], $job['source'] ), true ) ) return false;
-		$dir = self::dir( $run_id, false );
-		foreach ( (array) glob( $dir . '/*' ) as $file ) @unlink( $file );
-		foreach ( array( '.htaccess', 'index.php', 'web.config' ) as $file ) @unlink( $dir . '/' . $file );
-		@rmdir( $dir );
-		update_option( self::RUNS, array_values( array_filter( self::runs(), static function ( $run ) use ( $run_id ) { return (string) $run['id'] !== (string) $run_id; } ) ), false );
+		self::remove_run( $run_id );
 		return true;
+	}
+
+	private static function remove_run( $run_id ) {
+		$dir = self::dir( $run_id, false );
+		if ( '' !== preg_replace( '/[^a-z0-9-]/', '', (string) $run_id ) && is_dir( $dir ) ) {
+			foreach ( (array) glob( $dir . '/*' ) as $file ) @unlink( $file );
+			foreach ( array( '.htaccess', 'index.php', 'web.config' ) as $file ) @unlink( $dir . '/' . $file );
+			@rmdir( $dir );
+		}
+		update_option( self::RUNS, array_values( array_filter( self::runs(), static function ( $run ) use ( $run_id ) { return (string) $run['id'] !== (string) $run_id; } ) ), false );
+	}
+
+	/** Al desinstalar: borra todos los respaldos de este sitio y su carpeta. */
+	public static function remove_all() {
+		foreach ( self::runs() as $run ) self::remove_run( $run['id'] );
+		$base = (string) get_option( self::FOLDER, '' );
+		if ( '' !== $base && is_dir( $base ) ) {
+			foreach ( (array) glob( $base . '/*/*' ) as $file ) @unlink( $file );
+			foreach ( (array) glob( $base . '/*', GLOB_ONLYDIR ) as $dir ) { foreach ( array( '.htaccess', 'index.php', 'web.config' ) as $f ) @unlink( $dir . '/' . $f ); @rmdir( $dir ); }
+			foreach ( array( '.htaccess', 'index.php', 'web.config' ) as $f ) @unlink( $base . '/' . $f );
+			@rmdir( $base );
+		}
 	}
 
 	/** Tarea diaria: borra los respaldos de más de KEEP_DAYS días. */

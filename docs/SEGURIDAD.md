@@ -51,38 +51,56 @@ la mitad en cirílico, autor y correo distintos en cada uno, decenas por hora y 
 **Prevención** (`Guard`, encendida de fábrica al instalar o actualizar):
 
 - Campo trampa oculto y ficha de tiempo firmada (HMAC con la sal del sitio, la entrada y el momento). Sin ficha (envío
-  directo) o con ficha falsa: rechazo 403. En menos de 3 s: spam. Ficha vieja (página en caché y sin JavaScript): espera
-  moderación. Con la página en caché, el navegador pide una ficha nueva por `GET /wp-json/digitalisimo-security/v1/comment-token`
-  (sin caché) al tocar el formulario. Durante las primeras 48 horas tras activarla, lo que llega sin ficha espera
-  moderación en lugar de rechazarse (páginas guardadas antes). Al activarse vacía la caché de página conocida para que
-  el formulario traiga la ficha.
+  directo) o con ficha falsa: rechazo 403. En menos de 3 s: spam. Ficha de más de 2 días (página en caché sin
+  JavaScript, o un robot que la guardó): rechazo 403 con «recarga la página». Al tocar el formulario, el navegador
+  pregunta la hora a `GET /wp-json/digitalisimo-security/v1/comment-token` (sin caché) y sólo cambia la ficha del HTML si
+  pasa de una hora (página en caché): si no, conserva la del HTML y el reloj no vuelve a cero. Durante las primeras 48
+  horas tras activarla, lo que llega sin ficha espera moderación en lugar de rechazarse (páginas guardadas antes); lo
+  mismo, siempre, con formularios que no pueden traerla: el del tema hecho a mano (se detecta solo: la entrada carga la
+  plantilla de comentarios sin el formulario de WordPress, y se avisa en el escritorio), uno por AJAX de otro plugin o
+  el de Jetpack. Al activarse vacía la caché de página conocida para que el formulario traiga la ficha.
 - Límite por conexión (10 por hora de fábrica; 429 con `Retry-After`), con la IP real: `X-Forwarded-For` y similares sólo
   se creen si la petición viene de la red local o del rango publicado de una CDN conocida (el comentario guarda esa IP).
 - Reglas de contenido: más de 1 enlace, alfabetos que el sitio no usa (automático por su idioma y los de su plugin de
-  idiomas; un nombre suelto en otro alfabeto sí pasa), palabras típicas (editable) y la web del autor (el campo «Web»
-  sale del formulario).
+  idiomas; un nombre suelto en otro alfabeto sí pasa), palabras típicas como palabra completa (editable; sin
+  «préstamos» ni «slots» de fábrica, que también escriben personas: «prestamos atención», «slots de RAM»; «diploma» no
+  atrapa «diplomado») y la web del autor (el campo «Web» sale del formulario).
 - Pingbacks y trackbacks apagados (también `pingback.ping` de XML-RPC, la cabecera `X-Pingback` y los avisos salientes).
 - Lo que no pasa va a spam (o se rechaza, según el ajuste), nunca a publicado; nunca sube el estado de un comentario.
   Administradores y editores no pasan por filtros; un usuario con sesión nunca se rechaza (si su texto no pasa, espera
   moderación). Se aplica a reseñas de WooCommerce; nunca a notas de pedidos ni a otros tipos internos (lista blanca:
   `''`, `comment`, `review`, `pingback`, `trackback`).
 
-**Ajustes recomendados**: moderación encendida, comentarios y avisos de enlaces cerrados en entradas nuevas, cerrar en
-entradas de más de 30 días (los productos no se tocan) y comentarios por páginas de 50. «Aplicar recomendado» guarda lo
+**Ajustes recomendados**: moderación encendida, comentarios y avisos de enlaces cerrados en entradas nuevas (los
+productos nuevos conservan sus reseñas como estaban) y cerrar en entradas de más de 30 días (los productos no se tocan).
+Paginar comentarios queda fuera hasta que DIGITALÍSIMO SEO trate las direcciones `/comment-page-N/` (fase 3 de SEO);
+entonces se vuelve a sumar. «Aplicar recomendado» guarda lo
 anterior y «Volver a como estaba» lo devuelve. «Cerrar comentarios en todo el sitio»: entradas, páginas y adjuntos (los
 productos sólo si se marca), por partes y reversible desde la lista de respaldos.
 
-**Detección y aviso** (`Stats`): cada hora en segundo plano y con «Actualizar ahora», con consultas acotadas. Aviso con
+**Detección y aviso** (`Stats`): cada hora en segundo plano y con «Actualizar ahora», sin recorrer la tabla de
+comentarios: los aprobados salen del contador de cada contenido, pendientes y spam del índice por estado, y el peso de
+la entrada más comentada de una muestra de 200. Aviso con
 la X en el Escritorio, Comentarios, Plugins y las pantallas Digitalisimo, correo al administrador (uno por tipo cada 24
 horas) y «Salud del sitio» (crítico con la moderación apagada y comentarios abiertos).
 
 **Limpieza** (`Cleaner`): «Spam y papelera», «Spam, papelera y pendientes», «Los que no pasan las reglas» (no los de
-usuarios registrados) o «Todos los comentarios normales» (escribiendo `BORRAR TODOS`; nunca reseñas ni comentarios de
-productos). Primero el respaldo completo (comentarios y metas, JSON por líneas comprimido, en una carpeta al azar de
-uploads con `.htaccess`, `web.config` e `index.php`, descargable sólo desde el escritorio), después el borrado por partes
-de lo que está en el respaldo. Recalcula `comment_count` (y las calificaciones de WooCommerce por su gancho), limpia la
-caché de objetos con la API de WordPress (sirve con Redis) y la de página conocida. «Deshacer» restaura con los mismos
-IDs (o uno nuevo si el ID se ocupó, con sus respuestas). Los respaldos se borran solos a los 30 días.
+usuarios registrados; para lo ya publicado las reglas son más estrictas: la web del autor no cuenta y una palabra de la
+lista sólo cuenta con un enlace) o «Todos los comentarios normales» (escribiendo `BORRAR TODOS`; nunca reseñas ni
+comentarios de productos). «Contar» muestra 12 ejemplos. Primero el respaldo completo (comentarios y metas, JSON por
+líneas comprimido), después el borrado por partes de lo que está en el respaldo; las entradas de cada parte se anotan
+antes de borrar para recalcular su `comment_count` aunque una petición muera. El respaldo vive fuera de la carpeta
+pública si se puede (`DIGITALISIMO_SECURITY_BACKUP_DIR` o junto a la instalación, fuera de DOCUMENT_ROOT) y, si no, en
+uploads con nombre al azar; cada archivo es un `.php` que empieza con `exit` y guarda los datos en base64 dentro de un
+comentario, así que ni OpenLiteSpeed ni nginx (que ignoran `.htaccess`) lo muestran. Se descarga sólo desde el
+escritorio. Recalcula `comment_count` (y las calificaciones de WooCommerce por su gancho), limpia la caché de objetos con
+la API de WordPress (sirve con Redis) y la de página conocida. «Deshacer» restaura con los mismos IDs (o uno nuevo si el
+ID se ocupó, con sus respuestas); si un INSERT de 100 filas falla (max_allowed_packet) reintenta fila por fila, y si
+algo no se pudo restaurar el respaldo no queda como «Deshecho». Una limpieza o un cierre detenidos quedan «Se detuvo» y
+se pueden deshacer o borrar. Sin nada que limpiar no queda registro; los respaldos se borran solos a los 30 días y la
+lista guarda 30 (los de más, los más viejos, se borran con sus archivos). «Cerrar en todo el sitio» anota cómo estaba
+cada contenido antes de cerrarlo (y une la parte si un intento murió a la mitad). Desactivar detiene las tareas
+programadas; desinstalar borra ajustes y respaldos.
 
 **MCP y WP-CLI**: `digitalisimo-security/comments-report` (lee, `moderate_comments`) y
 `digitalisimo-security/comments-manage` (escribe, `manage_options`, anotada en la bitácora del MCP de Elements; `dry_run`
@@ -100,9 +118,9 @@ comentarios en Playground, robots, lectora real y Googlebot).
 
 ## Pendiente
 
-- Publicar la fase 0 y 1 (`@NEXT_SECURITY@`); `Digitalisimo_Update_Source` (actualizaciones privadas) entra cuando su
-  rama llegue a `main`.
-- plugin.digitalisimo.net: `/security` ya funciona en cuanto el índice lo traiga; el alias `/seguridad` necesita una
-  línea en el servicio (sin tocar el servicio en vivo desde aquí).
+- Publicar la fase 0 y 1 (`@NEXT_SECURITY@`). Ya lleva `Digitalisimo_Update_Source` (actualizaciones privadas, D-0038).
+- plugin.digitalisimo.net: el alias `/seguridad` ya está en `update-server/plugin-descarga.mjs`; el servicio en vivo
+  lo toma cuando se despliegue esa versión.
+- Volver a sumar «comentarios por páginas» a «Aplicar recomendado» cuando SEO trate `/comment-page-N/`.
 - SEO: canonical o `noindex` de `/comment-page-N/`.
 - Fases 2 a 6.

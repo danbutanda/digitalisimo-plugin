@@ -24,6 +24,7 @@ final class Module {
 		add_action( Cleaner::HOOK, array( Cleaner::class, 'background' ) );
 		add_action( Cleaner::EXPIRE, array( Cleaner::class, 'expire' ) );
 		add_action( 'init', array( __CLASS__, 'daily' ), 30 );
+		add_filter( 'get_default_comment_status', array( Settings::class, 'product_reviews_default' ), 10, 3 );
 		if ( is_admin() ) Admin::init();
 		if ( defined( 'WP_CLI' ) && WP_CLI ) Cli::register();
 	}
