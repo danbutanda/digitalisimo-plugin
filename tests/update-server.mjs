@@ -384,7 +384,7 @@ try {
   assert.throws(() => prepareConfig({ token: TOKEN, allowedIps: '127.0.0.1/32', trustedProxies: '127.0.0.2/32,127.0.0.1/32' }), /se solapan/, 'IP permitidas y proxies de confianza no se pueden solapar');
   assert.throws(() => prepareConfig({ token: TOKEN, allowedIps: `${PROD}/32`, trustedProxies: '10.0.0.0/8' }), /exact/, 'TRUSTED_PROXIES sólo admite direcciones exactas (/32 o /128)');
   assert.throws(() => prepareConfig({ token: TOKEN, allowedIps: `${PROD}/32,192.168.122.1/32` }), /TRUSTED_PROXIES/, 'Sin proxies de confianza no arranca con IP privadas permitidas (detrás de un proxy, todo parecería venir de ahí)');
-  assert.throws(() => prepareConfig({ token: TOKEN, allowedIps: `${PROD}/32`, autoRegisterIps: '0.0.0.0/0' }), /dentro de ALLOWED_IPS/);
+  assert.throws(() => prepareConfig({ token: TOKEN, allowedIps: `${PROD}/32`, autoRegisterIps: '199.85.0.0/16' }), /dentro de ALLOWED_IPS/);
   // El reto nunca se conecta a una red interna (SSRF): sólo direcciones públicas.
   for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.10', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', '::ffff:192.168.1.1', 'fd00::1', 'fe80::1']) assert.equal(isPublicIp(ip), false, `${ip} no es pública`);
   for (const ip of [PROD, '8.8.8.8', '2606:4700:4700::1111']) assert.equal(isPublicIp(ip), true, `${ip} es pública`);

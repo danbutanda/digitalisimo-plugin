@@ -1,8 +1,9 @@
 // Releases de GitHub con un token de SÓLO LECTURA del repositorio (privado o público). El token viaja sólo a la API
 // de GitHub: nunca al almacenamiento al que GitHub redirige las descargas, nunca a un sitio, nunca a un registro.
-// Los ZIP se guardan en disco (DATA_DIR/cache/<etiqueta>/<archivo>) y se sirven desde ahí, idénticos byte a byte.
+// Los archivos se guardan en disco por su huella (DATA_DIR/cache/sha256/<hex>), se comprueban contra el SHA-256 que
+// publica GitHub y se vuelven a comprobar si el archivo cambió en disco; se sirven idénticos byte a byte.
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -19,23 +20,27 @@ export class GitHubError extends Error {
 
 const LATEST_TTL = 5 * 60 * 1000;
 const STALE_MAX = 24 * 60 * 60 * 1000;
-const TAG_TTL = 60 * 60 * 1000;
-const MISS_TTL = 2 * 60 * 1000;
-const KEEP_TAGS = 6;
+const LIST_SIZE = 100;
+const CACHE_DAYS = 30;
 
 export class GitHub {
-  constructor({ api = 'https://api.github.com', repo, token, dataDir, log = () => {}, fetchImpl = fetch }) {
+  constructor({ api = 'https://api.github.com', repo, token, dataDir, log = () => {}, fetchImpl = fetch, latestTtlMs = LATEST_TTL, listTtlMs = LATEST_TTL }) {
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo || '')) throw new Error('GITHUB_REPO inválido');
     this.api = api.replace(/\/+$/, '');
     this.repo = repo;
     this.token = token || '';
-    this.cacheDir = join(dataDir, 'cache');
+    this.cacheDir = join(dataDir, 'cache', 'sha256');
     this.log = log;
     this.fetch = fetchImpl;
+    this.latestTtl = latestTtlMs;
+    this.listTtl = listTtlMs;
     this.latestCache = null;
-    this.tags = new Map();
-    this.lists = new Map();
+    this.listCache = null;
     this.inflight = new Map();
+    /** Archivos ya comprobados en este proceso: ruta → «mtime:tamaño» con que se comprobó. */
+    this.verified = new Map();
+    /** Huella de un archivo de una Release sin SHA-256 publicado (calculada al bajarlo): «etiqueta/archivo» → hex. */
+    this.computed = new Map();
     // Las descargas sólo se aceptan por https (o por http si la propia API es http: las pruebas locales).
     this.insecureOk = this.api.startsWith('http://');
   }
@@ -61,16 +66,25 @@ export class GitHub {
     return response.json();
   }
 
-  /** Última Release (5 min en memoria; si GitHub falla, la anterior hasta 24 h). */
+  /**
+   * Última Release (5 min en memoria; si GitHub falla, la anterior hasta 24 h). Una Release a medio subir (sin índice, o
+   * con un archivo del índice que aún no está) no se toma: se sigue con la anterior.
+   */
   async latest() {
     const now = Date.now();
-    if (this.latestCache && now - this.latestCache.at < LATEST_TTL) return this.latestCache.release;
+    if (this.latestCache && now - this.latestCache.at < this.latestTtl) return this.latestCache.release;
     try {
       const release = clean(await this.json('/releases/latest'));
-      const previous = this.latestCache?.release?.tag_name;
+      const previous = this.latestCache?.release;
+      if (previous && previous.tag_name === release.tag_name) { this.latestCache = { at: now, release }; return release; }
+      const missing = await this.missingFiles(release);
+      if (missing.length) {
+        this.log({ ev: 'release', tag: release.tag_name, r: `incompleta, faltan ${missing.slice(0, 3).join(', ')}` });
+        if (previous) { this.latestCache = { at: now, release: previous }; return previous; }
+        throw new GitHubError(502, 'La última Release está incompleta');
+      }
       this.latestCache = { at: now, release };
-      this.tags.set(release.tag_name, { at: now, release });
-      if (previous && previous !== release.tag_name) this.log({ ev: 'release', tag: release.tag_name });
+      if (previous) this.log({ ev: 'release', tag: release.tag_name });
       return release;
     } catch (error) {
       if (this.latestCache && now - this.latestCache.at < STALE_MAX) return this.latestCache.release;
@@ -78,41 +92,46 @@ export class GitHub {
     }
   }
 
-  /** Release de una etiqueta (1 h; una que no existe se recuerda 2 min). */
-  async byTag(tag) {
-    if (!TAG_RE.test(tag)) throw new GitHubError(404, 'Etiqueta inválida');
+  /** Archivos que nombra el índice de la Release y que la Release aún no tiene. */
+  async missingFiles(release) {
+    if (!release.assets.some((asset) => asset.name === 'digitalisimo-plugins.json')) return ['digitalisimo-plugins.json'];
+    const { file } = await this.assetFile(release, 'digitalisimo-plugins.json');
+    let manifest;
+    try { manifest = JSON.parse(await readText(file)); } catch { return ['digitalisimo-plugins.json (ilegible)']; }
+    const names = new Set(release.assets.map((asset) => asset.name));
+    const wanted = [...Object.values(manifest.plugins || {}), ...Object.values(manifest.themes || {})].map((entry) => entry && entry.file).filter(Boolean);
+    return wanted.filter((name) => !names.has(name));
+  }
+
+  /** Las últimas 100 Releases (sin borradores), 5 min; si GitHub falla, la lista anterior hasta 24 h. */
+  async releases() {
     const now = Date.now();
-    const cached = this.tags.get(tag);
-    if (cached && now - cached.at < (cached.release ? TAG_TTL : MISS_TTL)) {
-      if (!cached.release) throw new GitHubError(404, 'Etiqueta inexistente');
-      return cached.release;
-    }
+    if (this.listCache && now - this.listCache.at < this.listTtl) return this.listCache.releases;
     try {
-      const release = clean(await this.json(`/releases/tags/${encodeURIComponent(tag)}`));
-      this.tags.set(tag, { at: now, release });
-      return release;
+      const raw = await this.json(`/releases?per_page=${LIST_SIZE}`);
+      const releases = (Array.isArray(raw) ? raw : []).filter((release) => release && !release.draft).map(clean);
+      this.listCache = { at: now, releases };
+      return releases;
     } catch (error) {
-      if (error.status === 404) this.tags.set(tag, { at: now, release: null });
-      else if (cached?.release) return cached.release;
+      if (this.listCache && now - this.listCache.at < STALE_MAX) return this.listCache.releases;
       throw error;
     }
   }
 
-  /** Lista de Releases como la API (sólo los campos que leen los plugins), 5 min. */
+  /** Release de una etiqueta, sólo si está entre las de la lista: una etiqueta desconocida no consulta a GitHub. */
+  async byTag(tag) {
+    if (!TAG_RE.test(tag)) throw new GitHubError(404, 'Etiqueta inválida');
+    const latest = this.latestCache?.release;
+    if (latest && latest.tag_name === tag) return latest;
+    const release = (await this.releases()).find((item) => item.tag_name === tag);
+    if (!release) throw new GitHubError(404, 'Etiqueta inexistente');
+    return release;
+  }
+
+  /** Lista de Releases como la API (sólo los campos que leen los plugins). */
   async list(perPage) {
-    const count = Math.min(Math.max(Number(perPage) || 30, 1), 100);
-    const now = Date.now();
-    const cached = this.lists.get(count);
-    if (cached && now - cached.at < LATEST_TTL) return cached.body;
-    try {
-      const raw = await this.json(`/releases?per_page=${count}`);
-      const body = (Array.isArray(raw) ? raw : []).filter((release) => release && !release.draft).map((release) => publicRelease(this.repo, clean(release)));
-      this.lists.set(count, { at: now, body });
-      return body;
-    } catch (error) {
-      if (cached && now - cached.at < STALE_MAX) return cached.body;
-      throw error;
-    }
+    const count = Math.min(Math.max(Number(perPage) || 30, 1), LIST_SIZE);
+    return (await this.releases()).slice(0, count).map((release) => publicRelease(this.repo, release));
   }
 
   publicRelease(release) {
@@ -124,20 +143,42 @@ export class GitHub {
     if (!ASSET_RE.test(name) || name.includes('..')) throw new GitHubError(404, 'Archivo inválido');
     const asset = release.assets.find((item) => item.name === name);
     if (!asset) throw new GitHubError(404, 'La Release no tiene ese archivo');
-    const dir = join(this.cacheDir, release.tag_name);
-    const file = join(dir, name);
-    if (existsSync(file) && statSync(file).size === asset.size) return { file, size: asset.size };
     const key = `${release.tag_name}/${name}`;
+    const known = asset.digest && /^sha256:[a-f0-9]{64}$/.test(asset.digest) ? asset.digest.slice(7) : this.computed.get(key);
+    if (known && await this.checkCached(known, asset.size)) return { file: join(this.cacheDir, known), size: asset.size };
     if (!this.inflight.has(key)) {
-      const job = this.download(asset, dir, file).finally(() => this.inflight.delete(key));
+      const job = this.download(asset, key).finally(() => this.inflight.delete(key));
       this.inflight.set(key, job);
     }
-    await this.inflight.get(key);
-    return { file, size: asset.size };
+    const hex = await this.inflight.get(key);
+    return { file: join(this.cacheDir, hex), size: asset.size };
   }
 
-  async download(asset, dir, file) {
-    mkdirSync(dir, { recursive: true });
+  /** ¿El archivo de la caché con esa huella existe y sigue siendo ese? (se vuelve a calcular si cambió en disco). */
+  async checkCached(hex, size) {
+    const file = join(this.cacheDir, hex);
+    let stat;
+    try { stat = statSync(file); } catch { return false; }
+    const stamp = `${stat.mtimeMs}:${stat.size}`;
+    if (stat.size === size && this.verified.get(file) === stamp) {
+      // Renovar la fecha a lo sumo una vez al día (la usa la limpieza) y recordar la fecha nueva como comprobada.
+      if (Date.now() - stat.mtimeMs > 24 * 60 * 60 * 1000) { touch(file); this.verified.set(file, `${statSync(file).mtimeMs}:${stat.size}`); }
+      return true;
+    }
+    if (stat.size === size && await hashFile(file) === hex) {
+      touch(file);
+      this.verified.set(file, `${statSync(file).mtimeMs}:${stat.size}`);
+      return true;
+    }
+    this.log({ ev: 'cache', f: hex, r: 'no coincide con su SHA-256: se vuelve a bajar' });
+    try { unlinkSync(file); } catch { /* ya no existe */ }
+    this.verified.delete(file);
+    return false;
+  }
+
+  /** Baja un archivo, comprueba tamaño y SHA-256 y lo deja en la caché con su huella como nombre; devuelve la huella. */
+  async download(asset, key) {
+    mkdirSync(this.cacheDir, { recursive: true });
     const started = Date.now();
     let response = await this.fetch(`${this.api}/repos/${this.repo}/releases/assets/${asset.id}`, { headers: this.headers('application/octet-stream'), redirect: 'manual', signal: AbortSignal.timeout(300000) });
     if (response.status >= 300 && response.status < 400) {
@@ -153,7 +194,7 @@ export class GitHub {
       await response.body?.cancel();
       throw new GitHubError(502, `Descarga de ${asset.name}: GitHub respondió ${response.status}`);
     }
-    const temp = `${file}.${process.pid}.${Date.now()}.part`;
+    const temp = join(this.cacheDir, `.${process.pid}.${Date.now()}.${asset.id}.part`);
     const hash = createHash('sha256');
     let size = 0;
     const tap = new Transform({ transform(chunk, _enc, done) { hash.update(chunk); size += chunk.length; done(null, chunk); } });
@@ -162,24 +203,26 @@ export class GitHub {
       const digest = hash.digest('hex');
       if (size !== asset.size) throw new GitHubError(502, `${asset.name}: llegaron ${size} bytes y la Release dice ${asset.size}`);
       if (asset.digest && asset.digest !== `sha256:${digest}`) throw new GitHubError(502, `${asset.name}: el SHA-256 no coincide con el de la Release`);
+      const file = join(this.cacheDir, digest);
       renameSync(temp, file);
-      this.log({ ev: 'cache', tag: dir.split(/[\\/]/).pop(), f: asset.name, b: size, sha256: digest, ms: Date.now() - started });
+      this.verified.set(file, `${statSync(file).mtimeMs}:${size}`);
+      if (!asset.digest) this.computed.set(key, digest);
+      this.log({ ev: 'cache', tag: key.split('/')[0], f: asset.name, b: size, sha256: digest, ms: Date.now() - started });
+      this.prune();
+      return digest;
     } catch (error) {
       try { unlinkSync(temp); } catch { /* ya no existe */ }
       throw error instanceof GitHubError ? error : new GitHubError(502, `Descarga de ${asset.name} interrumpida`);
     }
-    this.prune();
   }
 
-  /** Conserva en disco las últimas KEEP_TAGS etiquetas (y siempre la última Release). */
+  /** Borra de la caché lo que nadie pidió en CACHE_DAYS días (cada acierto renueva la fecha del archivo). */
   prune() {
     if (!existsSync(this.cacheDir)) return;
-    const keep = this.latestCache?.release?.tag_name;
-    const dirs = readdirSync(this.cacheDir, { withFileTypes: true }).filter((entry) => entry.isDirectory())
-      .map((entry) => ({ name: entry.name, mtime: statSync(join(this.cacheDir, entry.name)).mtimeMs }))
-      .sort((a, b) => b.mtime - a.mtime);
-    for (const dir of dirs.slice(KEEP_TAGS)) {
-      if (dir.name !== keep) rmSync(join(this.cacheDir, dir.name), { recursive: true, force: true });
+    const limit = Date.now() - CACHE_DAYS * 24 * 60 * 60 * 1000;
+    for (const name of readdirSync(this.cacheDir)) {
+      const file = join(this.cacheDir, name);
+      try { if (statSync(file).mtimeMs < limit) { unlinkSync(file); this.verified.delete(file); } } catch { /* otro proceso ya lo borró */ }
     }
   }
 
@@ -191,6 +234,23 @@ export class GitHub {
     }
     return release;
   }
+}
+
+function touch(file) {
+  const now = new Date();
+  try { utimesSync(file, now, now); } catch { /* sólo sirve para la limpieza */ }
+}
+
+async function hashFile(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+async function readText(file) {
+  const chunks = [];
+  for await (const chunk of createReadStream(file)) chunks.push(chunk);
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 /** Sólo lo necesario de una Release de la API (sin URL internas ni datos del usuario que la subió). */

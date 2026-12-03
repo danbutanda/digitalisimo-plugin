@@ -82,7 +82,10 @@ export function rangesWithin(inner, outer) {
 export function clientIp(peer, forwardedFor, trusted) {
   const socketIp = normalizeIp(peer);
   if (!socketIp || !inRanges(socketIp, trusted)) return { ip: socketIp, ignoredForwarded: Boolean(forwardedFor) };
-  const chain = String(forwardedFor || '').split(',').map((part) => normalizeIp(part)).filter(Boolean);
+  const raw = String(forwardedFor || '').split(',').map((part) => part.trim()).filter(Boolean);
+  const chain = raw.map((part) => normalizeIp(part));
+  // Una entrada que no es una IP: el proxy no la escribió así; se rechaza la petición entera.
+  if (chain.some((ip) => !ip)) return { ip: '', ignoredForwarded: false, invalid: true };
   for (let index = chain.length - 1; index >= 0; index--) {
     if (!inRanges(chain[index], trusted)) return { ip: chain[index], ignoredForwarded: false };
   }
@@ -95,10 +98,19 @@ const PRIVATE_RANGES = parseCidrList([
   '::/128', '::1/128', '64:ff9b::/96', '100::/64', '2001:db8::/32', 'fc00::/7', 'fe80::/10', 'ff00::/8',
 ].join(','));
 
+// IPv6 que envuelve o traduce una IPv4 (mapeada, compatible, 6to4, Teredo, NAT64) o de sitio: no se acepta ninguna,
+// aunque la IPv4 de dentro sea pública (puede llevar a cualquier red).
+const V6_WRAPPERS = parseCidrList('::ffff:0:0/96,::/96,2002::/16,2001::/32,64:ff9b::/96,64:ff9b:1::/48,fec0::/10');
+
 /** Dirección de internet (ni red privada, ni bucle local, ni enlace local, ni documentación, ni multidifusión). */
 export function isPublicIp(rawIp) {
-  const ip = normalizeIp(rawIp);
+  let text = String(rawIp || '').trim().toLowerCase();
+  if (text.startsWith('[') && text.endsWith(']')) text = text.slice(1, -1);
+  if (isIP(text) === 6) {
+    const value = v6ToBigInt(text);
+    if (V6_WRAPPERS.some((range) => (value >> range.shift) << range.shift === range.base)) return false;
+  }
+  const ip = normalizeIp(text);
   if (!ip) return false;
-  // IPv4 dentro de IPv6 (::ffff:a.b.c.d) ya llega convertida por normalizeIp.
   return !inRanges(ip, PRIVATE_RANGES);
 }
