@@ -161,6 +161,14 @@ $card   = $build( $seo_w, array( 'post_id' => 501, 'noindex' => true ), 'write' 
 check( 'Voy a ocultar de Google la página «Sample Page».' === $card['text'] && $card['undo'] && ! $card['ack'] && '' === $card['final'], 'S2: «Voy a ocultar de Google la página "Sample Page"», que se puede deshacer y sin casilla: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
 $card = $build( $seo_w, array( 'post_id' => 501, 'title' => 'Ferretería en Torreón', 'description' => 'Plomería y ferretería en Torreón con envío a todo México.' ), 'write' );
 check( false !== strpos( $card['text'], 'el título que muestra Google a «Ferretería en Torreón»' ) && false !== strpos( $card['text'], 'la descripción que muestra Google a «Plomería' ), 'S2: título y descripción para Google, con sus textos: ' . $card['text'] );
+// El clúster (SEO, 2026-12-02): pillar y related_pillar también en llano, sin «otros datos».
+$GLOBALS['posts'][502] = new WP_Post( array( 'ID' => 502, 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Diseño web en Torreón' ) );
+$card = $build( $seo_w, array( 'post_id' => 501, 'pillar' => false, 'related_pillar' => 502 ), 'write' );
+check( false !== strpos( $card['text'], 'la página «Sample Page»' ) && false !== strpos( $card['text'], 'la página «Diseño web en Torreón»' ) && false !== strpos( $card['text'], 'principal' ) && false === strpos( $card['text'], 'Ver detalles' ) && ! preg_match( '/\b(pillar|related|related_pillar|meta|metadatos|schema|ID)\b/u', $card['text'] ) && $card['undo'], 'S2: el pilar y el pilar relacionado se dicen en llano: ' . $card['text'] );
+$card = $build( $seo_w, array( 'post_id' => 501, 'pillar' => true ), 'write' );
+check( false !== strpos( $card['text'], 'página principal' ) && false === strpos( $card['text'], 'Ver detalles' ), 'S2: marcar como pilar, en llano: ' . $card['text'] );
+$card = $build( $seo_w, array( 'post_id' => 501, 'related_pillar' => 0 ), 'write' );
+check( false !== strpos( $card['text'], 'sacar la página «Sample Page»' ) && false === strpos( $card['text'], 'Ver detalles' ), 'S2: quitar el pilar relacionado, en llano: ' . $card['text'] );
 $card = $build( $products, array( 'action' => 'update', 'product_id' => 252, 'data' => array( 'sale_price' => '7500' ) ), 'write', array( 'ok' => true, 'dry_run' => true, 'would' => array( 'changes' => array( array( 'field' => 'sale_price', 'from' => '8000', 'to' => '7500' ) ) ) ) );
 check( 'Voy a cambiar en el producto «Purificador AguaClara» el precio de oferta de $8,000 a $7,500.' === $card['text'] && ! $card['ack'], 'S2: el precio, con el de antes que dio la simulación: ' . $card['text'] );
 $items = array();

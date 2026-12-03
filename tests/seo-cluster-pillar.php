@@ -15,7 +15,11 @@
  *       ahora;
  *   C8  get-post-seo devuelve pillar, related_pillar (con título y URL), secundarios, problema y migas; get-clusters
  *       lista pilares por páginas con sus secundarios y los problemas del sitio;
- *   C9  permisos (editar ese contenido; get-clusters, administrar el sitio) y registro por parte «cluster» sólo con ids.
+ *   C9  permisos (editar ese contenido; get-clusters, administrar el sitio) y registro por parte «cluster» sólo con ids;
+ *   C10 (revisión del 2026-12-02) ninguna consulta sin tope; el recuento de secundarios con found_posts; get-clusters
+ *       precarga contenidos y metas antes de recorrerlos; la caché sólo del contenido y de los pilares de antes y de
+ *       ahora (nunca de todos sus secundarios ni de todo el sitio);
+ *   C11 los mensajes de error sólo nombran el título de un contenido que el usuario puede leer.
  * Falla con el código de main dba9df5b (SEO 1.0.274). Uso: php tests/seo-cluster-pillar.php
  */
 define( 'ABSPATH', __DIR__ );
@@ -36,7 +40,26 @@ function get_the_title( $id = 0 ) { $p = get_post( $id ); return $p ? $p->post_t
 function get_permalink( $id = 0 ) { $p = get_post( $id ); return $p ? 'https://sitio.test/' . $p->post_name . '/' : false; }
 function home_url( $path = '' ) { return 'https://sitio.test' . $path; }
 /** Lo justo de get_posts: tipo, estado, meta_key/meta_value, meta_query EXISTS, exclusión, orden por título, ids. */
+$GLOBALS['queries'] = array(); $GLOBALS['primed'] = array(); $GLOBALS['meta_primed'] = array();
 function get_posts( $args ) {
+	$GLOBALS['queries'][] = $args;
+	return stub_find( $args );
+}
+/** WP_Query con fields ids: posts de la página pedida y found_posts. */
+class WP_Query {
+	public $posts = array(); public $found_posts = 0;
+	public function __construct( $args ) {
+		$GLOBALS['queries'][] = $args;
+		$all  = stub_find( array( 'posts_per_page' => -1 ) + $args );
+		$per  = (int) ( $args['posts_per_page'] ?? 10 );
+		$page = max( 1, (int) ( $args['paged'] ?? 1 ) );
+		$this->found_posts = count( $all );
+		$this->posts       = $per > 0 ? array_slice( $all, ( $page - 1 ) * $per, $per ) : $all;
+	}
+}
+function _prime_post_caches( $ids, $terms = true, $meta = true ) { $GLOBALS['primed'] = array_merge( $GLOBALS['primed'], array_map( 'intval', $ids ) ); }
+function update_meta_cache( $type, $ids ) { $GLOBALS['meta_primed'] = array_merge( $GLOBALS['meta_primed'], array_map( 'intval', $ids ) ); return array(); }
+function stub_find( $args ) {
 	$out = array();
 	foreach ( $GLOBALS['posts'] as $id => $p ) {
 		if ( ! in_array( $p['post_type'], (array) ( $args['post_type'] ?? array( 'post' ) ), true ) ) continue;
@@ -244,6 +267,46 @@ check( array( 50 => 'not_published' ) === $issues, 'C8: la página 1 lista los c
 $one = $A::get_clusters( array( 'pillar_id' => 2613 ) );
 check( 1 === $one['total'] && 2613 === $one['pillars'][0]['id'] && ! isset( $one['issues'] ), 'C8: pillar_id da sólo ese pilar.' );
 check( 'digitalisimo_seo_not_found' === $code( $A::get_clusters( array( 'pillar_id' => 999 ) ) ), 'C8: pillar_id inexistente, error claro.' );
+
+// C10. Consultas con tope, recuento con found_posts, precarga y caché sólo de lo que cambia.
+$unbounded = function () { return array_values( array_filter( $GLOBALS['queries'], function ( $q ) { return (int) ( $q['posts_per_page'] ?? 0 ) <= 0; } ) ); };
+check( array() === $unbounded(), 'C10: ninguna consulta sin tope (posts_per_page -1): ' . json_encode( $unbounded() ) );
+$reset();
+$W::update_post_seo( array( 'post_id' => 2613, 'pillar' => true, 'related_pillar' => 468 ) );
+for ( $i = 0; $i < 205; $i++ ) { $page( 5000 + $i, 'Secundario ' . $i, 's' . $i, 'publish', 'post' ); $GLOBALS['meta'][ 5000 + $i ] = array( $R => '2613' ); }
+$GLOBALS['queries'] = array(); $GLOBALS['purged'] = array();
+$r = $W::update_post_seo( array( 'post_id' => 2613, 'related_pillar' => 0 ) );
+sort( $GLOBALS['purged'] );
+check( 'ok' === $code( $r ) && array( 468, 2613 ) === $GLOBALS['purged'] && empty( $r['cache']['site'] ), 'C10: con 205 secundarios se vacía sólo el contenido y su pilar de antes, no los secundarios ni el sitio: ' . json_encode( array( count( $GLOBALS['purged'] ), $r['cache'] ?? null ) ) );
+check( 205 === $r['seo']['secondaries_count'], 'C10: get-post-seo cuenta todos los secundarios.' );
+$counts = array_filter( $GLOBALS['queries'], function ( $q ) { return 1 === (int) ( $q['posts_per_page'] ?? 0 ) && '2613' === (string) ( $q['meta_value'] ?? '' ); } );
+check( (bool) $counts && array() === $unbounded(), 'C10: el recuento usa una consulta de un solo resultado (found_posts) y nada va sin tope.' );
+$GLOBALS['queries'] = array(); $GLOBALS['primed'] = array(); $GLOBALS['meta_primed'] = array();
+$c   = $A::get_clusters( array( 'pillar_id' => 2613 ) );
+check( 205 === $c['pillars'][0]['secondaries_total'] && 100 === count( $c['pillars'][0]['secondaries'] ) && array() === $unbounded(), 'C10: get-clusters da el total y como mucho cien secundarios, sin consultas sin tope.' );
+check( in_array( 5000, $GLOBALS['primed'], true ) && in_array( 5000, $GLOBALS['meta_primed'], true ) && in_array( 2613, $GLOBALS['meta_primed'], true ), 'C10: precarga contenidos y metas (el pilar y sus secundarios) antes de recorrerlos.' );
+$GLOBALS['queries'] = array(); $GLOBALS['primed'] = array();
+$c = $A::get_clusters( array() );
+check( isset( $c['issues'] ) && array() === $unbounded() && in_array( 5000, $GLOBALS['primed'], true ), 'C10: issues con tope y con precarga.' );
+$W::update_post_seo( array( 'post_id' => 2613, 'related_pillar' => 468 ) );
+$GLOBALS['purged'] = array();
+$r = $W::revert_post_seo( array( 'post_id' => 2613 ) );
+sort( $GLOBALS['purged'] );
+check( array( 468, 2613 ) === $GLOBALS['purged'], 'C10: deshacer tampoco vacía la caché de los secundarios: ' . count( $GLOBALS['purged'] ) );
+
+// C11. Títulos en los errores sólo si se pueden leer.
+$reset();
+$GLOBALS['caps'] = array( 'edit_post:2608' );
+$r = $W::update_post_seo( array( 'post_id' => 2608, 'related_pillar' => 40 ) );
+check( 'digitalisimo_seo_cluster_not_published' === $code( $r ) && false !== strpos( $r->message, '#40' ) && false === strpos( $r->message, 'Borrador pilar' ), 'C11: sin permiso de leer el borrador, el error sólo dice su número: ' . $r->message );
+$r = $W::update_post_seo( array( 'post_id' => 2608, 'related_pillar' => 50 ) );
+check( false !== strpos( $r->message, '#50' ) && false === strpos( $r->message, 'Página suelta' ), 'C11: tampoco el de una página que no puede leer: ' . $r->message );
+$GLOBALS['caps'] = array( 'edit_post:2608', 'read_post:40' );
+$r = $W::update_post_seo( array( 'post_id' => 2608, 'related_pillar' => 40 ) );
+check( false !== strpos( $r->message, 'Borrador pilar' ), 'C11: con permiso de leerlo, también su título.' );
+$GLOBALS['caps'] = null;
+$W::update_post_seo( array( 'post_id' => 2613, 'pillar' => true, 'related_pillar' => 468 ) );
+$W::update_post_seo( array( 'post_id' => 2608, 'related_pillar' => 2613 ) );
 
 // C9. Permisos y registro.
 $GLOBALS['caps'] = array( 'edit_post:2608' );
