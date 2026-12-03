@@ -2,7 +2,7 @@
 /**
  * Plugin Name: DIGITALÍSIMO Elements
  * Description: Constructor visual completo de DIGITALÍSIMO: editor, funciones avanzadas, kits, plantillas y widgets propios en un solo plugin, compatible con el contenido, los kits y los complementos ya creados para el constructor.
- * Plugin URI: https://github.com/danbutanda/digitalisimo-plugin
+ * Plugin URI: https://digitalisimo.mx/
  * Version: 4.3.0.214
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-elements
  * Author: DIGITALÍSIMO

@@ -116,6 +116,7 @@ final class Digitalisimo_Elements_Vendor_Free {
 			return;
 		}
 		add_filter( 'pre_http_request', array( __CLASS__, 'shield' ), 1, 3 );
+		add_filter( 'http_request_args', array( __CLASS__, 'user_agent' ), 99, 2 );
 		foreach ( self::REMOTE_CACHES as $option ) {
 			add_filter( 'pre_option_' . $option, array( __CLASS__, 'empty_remote_cache' ) );
 		}
@@ -847,5 +848,30 @@ final class Digitalisimo_Elements_Vendor_Free {
 		return array_values( array_filter( (array) $links, static function ( $link ) {
 			return ! preg_match( '#https?://[^"\']*(elementor\.com)#i', (string) $link );
 		} ) );
+	}
+
+	/**
+	 * Agente propio en las peticiones del constructor (cero rastro): el exportador de plantillas del núcleo descarga los
+	 * medios con «Elementor Template Exporter»; el servidor que los sirve no ve el nombre del motor. Cualquier agente del
+	 * núcleo que lo nombre se cambia; los demás (WordPress, otros plugins) quedan igual.
+	 */
+	public static function user_agent( $args, $url = '' ) {
+		if ( ! is_array( $args ) ) {
+			return $args;
+		}
+		if ( isset( $args['user-agent'] ) && is_string( $args['user-agent'] ) && false !== stripos( $args['user-agent'], 'elementor' ) ) {
+			$args['user-agent'] = self::agent();
+		}
+		foreach ( ( isset( $args['headers'] ) && is_array( $args['headers'] ) ) ? $args['headers'] : array() as $name => $value ) {
+			if ( is_string( $name ) && 0 === strcasecmp( $name, 'user-agent' ) && is_string( $value ) && false !== stripos( $value, 'elementor' ) ) {
+				$args['headers'][ $name ] = self::agent();
+			}
+		}
+		return $args;
+	}
+
+	/** «DIGITALISIMO Elements/<versión>». */
+	private static function agent() {
+		return 'DIGITALISIMO Elements/' . ( defined( 'DIGITALISIMO_ELEMENTS_VERSION' ) ? DIGITALISIMO_ELEMENTS_VERSION : '4' );
 	}
 }

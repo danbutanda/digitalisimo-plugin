@@ -2,7 +2,7 @@
 /**
  * Plugin Name: DIGITALÍSIMO Elements · Instalador
  * Description: Instala DIGITALÍSIMO Elements sin pasar por el límite de subida del hosting: lo descarga en el servidor desde la última versión publicada, lo instala, lo activa y después se borra solo.
- * Plugin URI: https://github.com/danbutanda/digitalisimo-plugin
+ * Plugin URI: https://digitalisimo.mx/
  * Version: 1.0.1
  * Update URI: false
  * Author: DIGITALÍSIMO

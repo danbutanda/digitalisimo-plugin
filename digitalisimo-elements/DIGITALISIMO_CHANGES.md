@@ -1,5 +1,7 @@
 # DIGITALÍSIMO Elements 4.3.0.191
 
+- @NEXT_ELEMENTS@ (cero rastro, puntos 1 y 3; pedido del dueño del 2026-12-03): ningún archivo de `elementor/` se toca. En el código derivado de PRO, `modules/atomic-form/actions/webhook-action.php` envía los webhooks de los formularios atómicos con el agente `DIGITALISIMO Elements Formularios/<versión>` en lugar del de PRO (el filtro `elementor_pro/atomic_forms/webhooks/request_args` sigue igual). En lo propio: `digitalisimo-vendor-free.php` cambia en `http_request_args` el agente de las peticiones del núcleo que lo nombran (el exportador de plantillas) por `DIGITALISIMO Elements/<versión>`, y la cabecera `Plugin URI` de `pro-elements.php` (y la del instalador) apunta a https://digitalisimo.mx/.
+
 - 4.3.0.212 (DIGITALÍSIMO Tienda, fase 2, en el MCP; docs/TIENDA.md §4.5): `modules/digitalisimo-store/` suma dos herramientas, cada una sólo con su módulo de Tienda encendido y despierto; ningún archivo de `elementor/` se toca.
   1. **`digitalisimo-store/addons`** (`edit_products`): grupos de complementos (list, get, create, update que combina, delete a la papelera, restore), los complementos propios de un producto (assign, con exclude_global), undo, changes y simulate (precio por pieza y total del renglón sin tocar ningún carrito). Categorías por nombre o clave.
   2. **`digitalisimo-store/codes`** (`edit_shop_orders`; sus ajustes, `manage_woocommerce`): lookup (por código o pedido), checkin y checkout (una sola vez), complete, regenerate (exige `confirm`: el código impreso deja de servir) y settings.
