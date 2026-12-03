@@ -22,7 +22,7 @@ import { deflateRawSync } from 'node:zlib';
 import { createUpdateServer, prepareConfig } from '../update-server/server.mjs';
 import { report } from '../update-server/admin.mjs';
 import { clientIp, parseCidrList } from '../update-server/lib/net.mjs';
-import { setRevoked } from '../update-server/lib/sites.mjs';
+import { issueOperator, setRevoked } from '../update-server/lib/sites.mjs';
 
 const REPO = 'danbutanda/digitalisimo-plugin';
 const TOKEN = 'github_pat_SOLOLECTURA_de_prueba_0123456789abcdef';
@@ -122,8 +122,9 @@ const update = await createUpdateServer({
 }, { log: (line) => lines.push(line) });
 const base = `http://127.0.0.1:${update.port}`;
 
-async function call(path, { ip = PROD, domain, key, method = 'GET', body, forwarded } = {}) {
+async function call(path, { ip = PROD, domain, key, method = 'GET', body, forwarded, operator } = {}) {
   const headers = { 'X-Forwarded-For': forwarded ?? ip };
+  if (operator !== undefined) headers['X-Digitalisimo-Operator'] = operator;
   if (domain) headers['X-Digitalisimo-Site'] = domain;
   if (key) headers.Authorization = `Bearer ${key}`;
   if (body) headers['Content-Type'] = 'application/json';
@@ -250,6 +251,20 @@ try {
   assert.equal(rotated.status, 200); secrets.push(rotated.key, rotated.token);
   assert.equal((await call(MANIFEST, { domain: 'sitio-nuevo.test', key: auto.key })).reason, 'key', 'Un registro nuevo invalida la clave anterior');
   assert.equal((await call(MANIFEST, { domain: 'sitio-nuevo.test', key: rotated.key })).status, 200, 'Y la nueva sirve');
+
+  // Herramienta interna del hosting (el filtro de Softaculous que instala los plugins en cada WordPress nuevo): clave de
+  // operador, sin dominio, sólo desde las IP permitidas; el archivo guarda el SHA-256.
+  const operatorKey = issueOperator(join(data, 'operadores.txt'), 'softaculous', createHash('sha256').update('operador' + Math.random()).digest('base64url'));
+  secrets.push(operatorKey);
+  const op = await call(MANIFEST, { operator: 'softaculous', key: operatorKey });
+  assert.ok(op.status === 200 && op.buffer.equals(manifest), 'Con la clave de operador, el índice');
+  const opZip = await call(zipPath, { operator: 'softaculous', key: operatorKey });
+  assert.ok(opZip.status === 200 && opZip.buffer.equals(toolsNew), 'Y el ZIP idéntico');
+  assert.deepEqual([(await call(MANIFEST, { operator: 'otro', key: operatorKey })).status, (await call(MANIFEST, { operator: 'softaculous', key: 'B'.repeat(43) })).status], [403, 403], 'Etiqueta o clave de operador equivocadas: 403');
+  assert.equal((await call(MANIFEST, { operator: 'softaculous', key: operatorKey, ip: OUTSIDER })).status, 404, 'La clave de operador tampoco sirve fuera de las IP permitidas');
+  assert.ok(!readFileSync(join(data, 'operadores.txt'), 'utf8').includes(operatorKey), 'operadores.txt guarda el SHA-256, no la clave');
+  writeFileSync(join(data, 'operadores.txt'), '');
+  assert.equal((await call(MANIFEST, { operator: 'softaculous', key: operatorKey })).status, 403, 'Borrar su línea revoca la clave de operador');
 
   // Informe del paso 2: lo esperado que falta por registrarse.
   await update.close();
