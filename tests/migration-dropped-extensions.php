@@ -2,7 +2,7 @@
 /**
  * Extensiones de Element Pack sin equivalente (DIGITALÍSIMO Migración 1.0.21, F8 · frente C).
  *
- * Desde F8 sólo quedan 10 descartes, aprobados por el propietario, y 18 extensiones se convierten
+ * Desde F8 sólo quedaban 10 descartes, aprobados por el propietario, y 18 extensiones se convertían; desde la Red neuronal de Elements las partículas también se convierten (quedan 9)
  * (`docs/migration-map.json → extensions` pasa de 12 a 30). `Dropped` las encuentra por documento (también en la copia
  * original y en la de los ajustes de la página, `_digitalisimo_ep_backup_page`), las anota en el informe de F8 con
  * `ext.dropped.*` y anota `ext.ambiguous` las claves sin prefijo sin ninguna señal de Element Pack. Un interruptor
@@ -41,7 +41,7 @@ namespace {
 		return $out;
 	}
 
-	/* -------- La tabla: 10 descartes, una sola fuente con las 18 que se convierten -------- */
+	/* -------- La tabla: 9 descartes, una sola fuente con las 19 que se convierten -------- */
 
 	$extensions = Dropped::extensions();
 	f8_check( 9 === count( $extensions ), 'Quedan los 9 descartes aprobados por el propietario (eran 28; las partículas ya se convierten): ' . count( $extensions ) );
@@ -236,5 +236,5 @@ namespace {
 	}, (array) $GLOBALS['wpdb']->queries ) );
 	f8_check( 1 === $slider['elements'] && false === stripos( $sql, 'DISTINCT' ), 'El recuento de Prime Slider, también sin SELECT DISTINCT.' );
 
-	f8_done( 'DIGITALÍSIMO Migración: extensiones de Element Pack sin equivalente (10 descartes) informadas por documento', 60 );
+	f8_done( 'DIGITALÍSIMO Migración: extensiones de Element Pack sin equivalente (9 descartes) informadas por documento', 60 );
 }
