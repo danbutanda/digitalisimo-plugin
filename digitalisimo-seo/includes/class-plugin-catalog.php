@@ -158,8 +158,15 @@ final class Digitalisimo_Plugin_Catalog {
 	private static function can_manage() { return current_user_can( 'install_plugins' ) && ( ! is_multisite() || current_user_can( 'manage_network_plugins' ) ); }
 	private static function action_url( $action, $slug ) { $base = admin_url( 'admin-post.php' ); return wp_nonce_url( add_query_arg( array( 'action' => $action, 'slug' => $slug, 'digitalisimo_context' => is_network_admin() ? 'network' : 'site' ), $base ), $action . '_' . $slug ); }
 
+	/**
+	 * Fase «privado» de D-0038 (docs/ACTUALIZACIONES-PRIVADAS.md): un sitio sin clave del servidor de actualizaciones,
+	 * o que el servidor no atiende (fuera del hosting), no ve ni instala nada. En la transición siempre está abierto.
+	 */
+	private static function closed() { return class_exists( 'Digitalisimo_Update_Source', false ) && method_exists( 'Digitalisimo_Update_Source', 'catalog_closed' ) && Digitalisimo_Update_Source::catalog_closed(); }
+
 	public static function page() {
 		if ( ! current_user_can( 'manage_options' ) && ! current_user_can( 'manage_network_options' ) ) return;
+		if ( self::closed() ) { echo '<div class="wrap"><h1>Plugins · Digitalisimo</h1><hr class="wp-header-end">' . Digitalisimo_Update_Source::closed_html() . '</div>'; return; }
 		$releases = self::releases();
 		echo '<div class="wrap"><h1>Plugins · Digitalisimo</h1><hr class="wp-header-end"><p>Instala y actualiza módulos publicados sin descargar ni subir ZIPs manualmente.</p>';
 		self::install_all_box( $releases );
@@ -235,6 +242,7 @@ final class Digitalisimo_Plugin_Catalog {
 	public static function install_all() {
 		if ( ! self::can_manage() ) wp_die( 'No autorizado.' );
 		check_admin_referer( self::INSTALL_ALL_ACTION );
+		if ( self::closed() ) wp_die( esc_html( Digitalisimo_Update_Source::closed_message() ) );
 		$network  = self::network_context();
 		$tried    = self::tried();
 		$releases = self::releases();
@@ -257,13 +265,13 @@ final class Digitalisimo_Plugin_Catalog {
 		return array( $plugin, $release );
 	}
 	public static function install() {
-		if ( ! self::can_manage() ) wp_die( 'No autorizado.' ); check_admin_referer( self::INSTALL_ACTION . '_' . sanitize_key( $_GET['slug'] ?? '' ) ); list( $plugin, $release ) = self::request_plugin();
+		if ( ! self::can_manage() ) wp_die( 'No autorizado.' ); check_admin_referer( self::INSTALL_ACTION . '_' . sanitize_key( $_GET['slug'] ?? '' ) ); if ( self::closed() ) wp_die( esc_html( Digitalisimo_Update_Source::closed_message() ) ); list( $plugin, $release ) = self::request_plugin();
 		if ( ! self::requirement_met( $plugin ) ) wp_die( esc_html( $plugin[0] . ' requiere WooCommerce activo: actívalo primero y vuelve a intentarlo.' ) );
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php'; require_once ABSPATH . 'wp-admin/includes/file.php'; $result = ( new Plugin_Upgrader( new Automatic_Upgrader_Skin() ) )->install( $release['package'] );
 		if ( is_wp_error( $result ) || ! $result ) wp_die( 'No se pudo instalar el plugin.' ); self::redirect();
 	}
 	public static function update() {
-		if ( ! self::can_manage() ) wp_die( 'No autorizado.' ); check_admin_referer( self::UPDATE_ACTION . '_' . sanitize_key( $_GET['slug'] ?? '' ) ); list( $plugin, $release ) = self::request_plugin();
+		if ( ! self::can_manage() ) wp_die( 'No autorizado.' ); check_admin_referer( self::UPDATE_ACTION . '_' . sanitize_key( $_GET['slug'] ?? '' ) ); if ( self::closed() ) wp_die( esc_html( Digitalisimo_Update_Source::closed_message() ) ); list( $plugin, $release ) = self::request_plugin();
 		if ( ! self::installed_version( $plugin[1] ) ) wp_die( 'El plugin no está instalado.' ); require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php'; require_once ABSPATH . 'wp-admin/includes/file.php';
 		$result = ( new Plugin_Upgrader( new Automatic_Upgrader_Skin() ) )->install( $release['package'], array( 'overwrite_package' => true ) ); if ( is_wp_error( $result ) || ! $result ) wp_die( 'No se pudo actualizar el plugin.' ); self::redirect();
 	}

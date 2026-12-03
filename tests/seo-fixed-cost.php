@@ -224,7 +224,7 @@ function digi_child( $seo, $ctx ) {
 	foreach ( get_included_files() as $f ) {
 		if ( 0 !== strpos( $f, $seo . '/includes/' ) ) continue;
 		$b = basename( $f );
-		if ( in_array( $b, array( 'class-digitalisimo-core.php', 'class-plugin-catalog.php', 'class-digitalisimo-updater.php' ), true ) ) continue;
+		if ( in_array( $b, array( 'class-digitalisimo-core.php', 'class-plugin-catalog.php', 'class-digitalisimo-updater.php', 'class-digitalisimo-update-source.php' ), true ) ) continue;
 		$loaded[] = $b; $kb += filesize( $f );
 	}
 
@@ -257,7 +257,7 @@ function digi_child( $seo, $ctx ) {
 	foreach ( $it as $f ) {
 		if ( '.php' !== substr( (string) $f, -4 ) ) continue;
 		if ( preg_match_all( '/^\s*(?:final\s+|abstract\s+)?class\s+([A-Za-z0-9_]+)/m', (string) file_get_contents( (string) $f ), $m ) ) {
-			foreach ( $m[1] as $class ) if ( ! isset( $map[ $class ] ) && ! in_array( $class, array( 'Digitalisimo_Core', 'Digitalisimo_Plugin_Catalog', 'Digitalisimo_Updater' ), true ) ) $errors[] = "$class (" . basename( (string) $f ) . ') no está en el mapa del autoloader.';
+			foreach ( $m[1] as $class ) if ( ! isset( $map[ $class ] ) && ! in_array( $class, array( 'Digitalisimo_Core', 'Digitalisimo_Plugin_Catalog', 'Digitalisimo_Updater', 'Digitalisimo_Update_Source' ), true ) ) $errors[] = "$class (" . basename( (string) $f ) . ') no está en el mapa del autoloader.';
 		}
 	}
 

@@ -2,17 +2,19 @@
 /**
  * Plugin Name: DIGITALÍSIMO Hosting
  * Description: Dominios (Namecheap y Dynadot), formularios de DIGITALÍSIMO Elements y flujo de hosting para Digitalisimo.
- * Version: 1.0.44
+ * Version: 1.0.45
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-hosting
  * Requires at least: 6.0
  * Requires PHP: 7.4
  */
 defined( 'ABSPATH' ) || exit;
-define( 'DIGITALISIMO_HOSTING_VERSION', '1.0.44' );
+define( 'DIGITALISIMO_HOSTING_VERSION', '1.0.45' );
 define( 'DIGITALISIMO_HOSTING_FILE', __FILE__ );
 define( 'DIGITALISIMO_HOSTING_URL', plugin_dir_url( __FILE__ ) );
 require_once __DIR__ . '/digitalisimo-ui/digitalisimo-ui.php';
 require_once __DIR__ . '/includes/class-digitalisimo-notices.php';
+// Origen privado de las actualizaciones (D-0038): las Releases, desde el servidor de DIGITALÍSIMO con la clave del sitio.
+require_once __DIR__ . '/includes/class-digitalisimo-update-source.php';
 require_once __DIR__ . '/includes/class-digitalisimo-core.php';
 require_once __DIR__ . '/includes/class-hosting.php';
 require_once __DIR__ . '/includes/class-hosting-products.php';

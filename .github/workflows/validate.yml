@@ -213,6 +213,11 @@ jobs:
           php tests/elements-compat-tag-version.php
           php tests/updater-real-folder.php
           php tests/updaters-github-backoff.php
+          php tests/update-source.php
+          php tests/plugin-catalog-private.php
+          node tests/update-server.mjs
+          node tests/plugin-descarga.mjs
+          node tests/release-signature.mjs
           php tests/backups-updater-manifest.php
           php tests/tools-updater-manifest.php
           php tests/migration-updater.php
