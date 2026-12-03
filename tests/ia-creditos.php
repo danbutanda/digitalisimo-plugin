@@ -126,8 +126,50 @@ $cli = function ( $what, array $assoc = array(), $key = null, $stdin = null ) {
 };
 $connect = function ( array $assoc = array(), $reply = null ) use ( $cli, $wallets ) {
 	$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $reply ?: $wallets() );
-	return $cli( 'conectar', $assoc + array( 'url' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID ), CORE_KEY );
+	return $cli( 'conectar', $assoc + array( 'core' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID ), CORE_KEY );
 };
+// WP-CLI de verdad: las opciones globales (--url elige el sitio, --path, --user…) las consume WP-CLI y nunca llegan al
+// comando; el resto se parte en argumentos y opciones como hace WP_CLI\Configurator::extract_assoc().
+$wpcli = function ( array $argv, $key = null ) {
+	$globals = array( 'url', 'path', 'user', 'ssh', 'http', 'skip-plugins', 'skip-themes', 'skip-packages', 'require', 'exec', 'context', 'color', 'no-color', 'debug', 'prompt', 'quiet' );
+	$args    = array();
+	$assoc   = array();
+	foreach ( $argv as $arg ) {
+		if ( preg_match( '/^--([a-z0-9-]+)(?:=(.*))?$/', $arg, $m ) ) {
+			if ( ! in_array( $m[1], $globals, true ) ) {
+				$assoc[ $m[1] ] = $m[2] ?? true;
+			}
+		} else {
+			$args[] = $arg;
+		}
+	}
+	if ( array( 'digitalisimo-ia', 'creditos' ) !== array_slice( $args, 0, 2 ) ) {
+		throw new RuntimeException( 'otro comando' );
+	}
+	WP_CLI::$out = array();
+	putenv( null === $key ? 'DIGITALISIMO_CORE_API_KEY' : 'DIGITALISIMO_CORE_API_KEY=' . $key );
+	remove_all_filters( 'digitalisimo_ai_credits_cli_stdin' );
+	try {
+		call_user_func( WP_CLI::$commands['digitalisimo-ia creditos'], array_slice( $args, 2 ), $assoc );
+	} catch ( RuntimeException $e ) {
+		unset( $e );
+	}
+	putenv( 'DIGITALISIMO_CORE_API_KEY' );
+	return WP_CLI::$out;
+};
+// La tabla de opciones con los contadores del chatbot: INSERT IGNORE (del arnés) e INSERT … ON DUPLICATE KEY UPDATE.
+class Credits_DB extends Fake_DB {
+	public $bumps = 0;
+	public function query( $q ) {
+		if ( is_array( $q ) && false !== strpos( $q[0], 'ON DUPLICATE KEY UPDATE option_value = option_value + 1' ) ) {
+			$this->bumps++;
+			$this->rows[ $q[1][0] ] = (string) ( (int) ( $this->rows[ $q[1][0] ] ?? 0 ) + 1 );
+			return 1;
+		}
+		return parent::query( $q );
+	}
+}
+$GLOBALS['wpdb'] = new Credits_DB();
 $failed = function ( array $out ) { return (bool) array_filter( $out, function ( $o ) { return 'error' === $o[0]; } ); };
 
 /* ---------------- C1: sin conexión, como hoy ---------------- */
@@ -140,11 +182,24 @@ check( ! defined( 'Digitalisimo_AI_Credits::CONNECTION_ABILITY' ) && null === wp
 
 /* ---------------- C2: la conexión, sólo por WP-CLI ---------------- */
 $GLOBALS['http'] = array();
-$out = $cli( 'conectar', array( 'url' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID, 'clave' => CORE_KEY ) );
+$out = $cli( 'conectar', array( 'core' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID, 'clave' => CORE_KEY ) );
 check( $failed( $out ) && ! $C::connected() && array() === $GLOBALS['http'] && false === strpos( json_encode( $out ), CORE_KEY ), 'C2: --clave= se rechaza (queda en el historial y en ps), sin tocar la red · ' . json_encode( $out ) );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $wallets() );
+$out = $cli( 'conectar', array( 'url' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID ), CORE_KEY );
+check( $failed( $out ) && ! $C::connected() && array() === $GLOBALS['http'] && false !== strpos( json_encode( $out, JSON_UNESCAPED_UNICODE ), '--core' ), 'C2: --url no se lee como Core (es la opción global de WP-CLI que elige el sitio): sin --core no se conecta' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $wallets() );
+$out = $wpcli( array( '--url=sitio.test', 'digitalisimo-ia', 'creditos', 'conectar', '--core=https://core.test', '--app=' . APP_ID, '--workspace=' . WS_ID ), CORE_KEY );
+check( ! $failed( $out ) && $C::ready() && 'https://core.test/api/v1/credits/wallets' === ( $GLOBALS['http'][0]['url'] ?? '' ), 'C2: con la línea real (wp --url=<sitio> … conectar --core=<Core>) conecta con Core · ' . json_encode( $out ) );
+$wpcli( array( '--url=sitio.test', 'digitalisimo-ia', 'creditos', 'desconectar' ) );
+check( ! $C::connected(), 'C2: y desconecta igual' );
+$src = file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-credits.php' ) . file_get_contents( dirname( __DIR__ ) . '/docs/IA_USAGE.md' );
+check( false !== strpos( $src, '[--core=<url>]' ) && ! preg_match( '/conectar --url=|\[--url=<url>\]/', $src ), 'C2: la ayuda del comando y la documentación dicen --core' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $wallets() );
+$out = $cli( 'conectar', array( 'core' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID ), 'CLAVE_DEL_ENTORNO_0123456789', 'CLAVE_POR_STDIN_0123456789abc' );
+check( $failed( $out ) && ! $C::connected() && array() === $GLOBALS['http'], 'C2: si llegan una clave por STDIN y otra en la variable, no se adivina: falla y no conecta · ' . json_encode( $out, JSON_UNESCAPED_UNICODE ) );
 foreach ( array( 'http://core.test', 'https://evil.example', 'https://127.0.0.1:8443/algo', 'https://10.0.0.7:9443', 'https://169.254.169.254/latest', 'https://localhost', 'https://core.test@evil.example', 'https://evil.example/#@core.test', 'https://core.test/api/v1?x=1', 'https://[::1]:8443/', 'https://core.test\\@evil.example/', 'https://core.test/a b', 'https://core.test.evil.example', 'https://core.test:8443', 'https://core.test/x/../api/v1' ) as $bad_url ) {
 	$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $wallets() );
-	$out = $cli( 'conectar', array( 'url' => $bad_url, 'app' => APP_ID, 'workspace' => WS_ID ), CORE_KEY );
+	$out = $cli( 'conectar', array( 'core' => $bad_url, 'app' => APP_ID, 'workspace' => WS_ID ), CORE_KEY );
 	check( $failed( $out ) && ! $C::connected() && array() === $GLOBALS['http'], 'C2: un Core fuera de la lista fija no se conecta ni se le pide nada · ' . $bad_url );
 }
 $out = $connect( array(), array( 'code' => 200, 'body' => '<html>hola</html>', 'headers' => array( 'content-type' => 'text/html' ) ) );
@@ -154,16 +209,16 @@ check( $failed( $out ) && ! $C::connected(), 'C2: ni una lista sin la forma de u
 $out = $connect( array(), $json( 401, array( 'error' => array( 'code' => 'unauthenticated', 'message' => 'invalid api key' ) ) ) );
 check( $failed( $out ) && ! $C::connected() && false === get_option( $C::OPTION ) && false === strpos( json_encode( $out ), CORE_KEY ), 'C2: si Core no acepta la clave, no se guarda y el error no la repite' );
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $wallets() );
-$out = $cli( 'conectar', array( 'url' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID ) );
+$out = $cli( 'conectar', array( 'core' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID ) );
 check( $failed( $out ) && ! $C::connected() && array() === $GLOBALS['http'], 'C2: sin clave (ni variable ni STDIN) no se conecta' );
-$out = $connect( array( 'url' => 'https://core.test/api/v1/' ) );
+$out = $connect( array( 'core' => 'https://core.test/api/v1/' ) );
 check( ! $failed( $out ) && $C::connected() && $C::ready(), 'C2: con la clave en la variable de entorno, la conexión queda puesta · ' . json_encode( $out ) );
 $sent = $GLOBALS['http'][0] ?? array();
 check( ! empty( $sent['safe'] ) && true === ( $sent['args']['reject_unsafe_urls'] ?? null ) && 0 === ( $sent['args']['redirection'] ?? null ), 'C2: con wp_safe_remote_get, reject_unsafe_urls y sin redirecciones' );
 check( 'https://core.test/api/v1/credits/wallets' === $sent['url'] && 'ApiKey ' . CORE_KEY === $sent['args']['headers']['Authorization'] && APP_ID === $sent['args']['headers']['X-App-Id'] && WS_ID === $sent['args']['headers']['X-Workspace-Id'], 'C2: GET /credits/wallets con la API key, el app_id y el workspace (Core rechaza una clave de otro workspace)' );
 check( false === strpos( json_encode( WP_CLI::$out ), CORE_KEY ) && false === ( $GLOBALS['autoload'][ $C::OPTION ] ?? null ), 'C2: WP-CLI no repite la clave y la opción va sin autoload' );
 $GLOBALS['http_replies'] = array( $wallets() );
-$out = $cli( 'conectar', array( 'url' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID ), null, CORE_KEY );
+$out = $cli( 'conectar', array( 'core' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID ), null, CORE_KEY );
 check( ! $failed( $out ) && $C::ready(), 'C2: también con la clave por STDIN' );
 $abilities_init();
 $def = wp_get_ability( $C::STATUS_ABILITY );
@@ -184,12 +239,19 @@ check( preg_match( '/^[A-Za-z0-9-]{16,}$/', (string) ( $sent['args']['headers'][
 check( APP_ID === $body['app_id'] && 'content' === $body['profile'] && ! isset( $body['model'] ) && ! isset( $body['capability'] ) && ! isset( $body['provider'] ), 'C3: pide el perfil que fija DIGITALÍSIMO, nunca un modelo ni un proveedor' );
 check( 'system' === $body['messages'][0]['role'] && false !== strpos( $body['messages'][0]['content'], 'CONTEXTO-DEL-SITIO' ) && 'Escribe una frase.' === $body['messages'][1]['content'], 'C3: con las instrucciones y el contexto del sitio' );
 check( false === strpos( json_encode( $GLOBALS['http'] ), KEY_OPENAI ) && false === strpos( json_encode( $GLOBALS['http'] ), KEY_ANTHROPIC ), 'C3: ninguna clave de proveedor sale del sitio' );
-$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( new WP_Error( 'http_request_failed', 'cURL error 28' ), $generated( 'Al segundo intento.' ) );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( new WP_Error( 'http_request_failed', 'cURL error 7: Failed to connect to core.test port 443 after 3 ms: Connection refused' ), $generated( 'Al segundo intento.' ) );
 $answer = Digitalisimo_AI::complete( 'content', 'hola' );
 check( 'Al segundo intento.' === $answer && 2 === count( $GLOBALS['http'] ) && $GLOBALS['http'][0]['args']['headers']['Idempotency-Key'] === $GLOBALS['http'][1]['args']['headers']['Idempotency-Key'], 'C3: un error de red se reintenta una sola vez con la misma Idempotency-Key (Core no cobra dos veces)' );
-$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( new WP_Error( 'http_request_failed', 'x' ), new WP_Error( 'http_request_failed', 'x' ), $generated( 'no' ) );
+$refused = new WP_Error( 'http_request_failed', 'cURL error 6: Could not resolve host: core.test' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $refused, $refused, $generated( 'no' ) );
 $e = Digitalisimo_AI::complete( 'content', 'hola' );
 check( is_wp_error( $e ) && 2 === count( $GLOBALS['http'] ), 'C3: y no más de una vez' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out after 60001 milliseconds with 0 bytes received' ), $generated( 'no' ) );
+$e = Digitalisimo_AI::complete( 'content', 'hola' );
+check( is_wp_error( $e ) && 1 === count( $GLOBALS['http'] ), 'C3: un tiempo agotado leyendo la respuesta no se reintenta (pudo llegar a Core)' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $json( 409, array( 'error' => array( 'code' => 'idempotency_conflict', 'message' => 'in progress' ) ) ), $generated( 'no' ) );
+$e = Digitalisimo_AI::complete( 'content', 'hola' );
+check( is_wp_error( $e ) && 1 === count( $GLOBALS['http'] ), 'C3: ni un 409 «en curso»' );
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $generated( 'Otro.' ), $generated( 'Otro.' ) );
 Digitalisimo_AI::complete( 'chatbot', 'Hola' ); Digitalisimo_AI::complete( 'chatbot', 'Hola' );
 check( 'chatbot' === json_decode( $GLOBALS['http'][0]['args']['body'], true )['profile'] && $GLOBALS['http'][0]['args']['headers']['Idempotency-Key'] !== $GLOBALS['http'][1]['args']['headers']['Idempotency-Key'], 'C3: cada perfil pide su perfil de Core, y cada llamada su propia clave' );
@@ -306,24 +368,49 @@ check( array( 'POST https://core.test/api/v1/ai/operations', 'GET https://core.t
 check( preg_match( '/^[A-Za-z0-9-]{16,}$/', (string) ( $GLOBALS['http'][0]['args']['headers']['Idempotency-Key'] ?? '' ) ) && 4 === count( array_filter( $GLOBALS['http'], function ( $r ) { return ! empty( $r['safe'] ) && 0 === $r['args']['redirection'] && 'ApiKey ' . CORE_KEY === $r['args']['headers']['Authorization']; } ) ), 'C9: la operación con Idempotency-Key; todo seguro, con la clave y sin redirecciones' );
 check( count( array_filter( array_slice( $GLOBALS['http'], 1, 2 ), function ( $r ) { return $r['args']['timeout'] <= 10; } ) ) === 2, 'C9: las consultas con tiempo de espera corto' );
 check( array() === Digitalisimo_AI_Usage_Store::$rows, 'C9: no cuenta como imagen hecha hasta que el sitio la guarda' );
+$key = $C::resume_key( 'prueba-img', 'Una cocina luminosa' );
+check( $key === $img['resume'] && $key !== 'prueba-img' && is_array( get_transient( $key ) ), 'C9: la operación se recuerda con la clave de la persona y el artículo más el hash de lo pedido' );
 $C::image_done( 'prueba-img', true, $img );
-check( 1 === count( Digitalisimo_AI_Usage_Store::$rows ) && 'images' === Digitalisimo_AI_Usage_Store::$rows[0]['feature'] && 1 === Digitalisimo_AI_Usage_Store::$rows[0]['units'] && empty( Digitalisimo_AI_Usage_Store::$rows[0]['is_error'] ) && false === get_transient( 'prueba-img' ), 'C9: al guardarla, «Uso de IA» la cuenta como imagen y se olvida la operación' );
-// La descarga falla: la operación (cobrada) se recuerda y el siguiente intento sólo descarga.
+check( 1 === count( Digitalisimo_AI_Usage_Store::$rows ) && 'images' === Digitalisimo_AI_Usage_Store::$rows[0]['feature'] && 1 === Digitalisimo_AI_Usage_Store::$rows[0]['units'] && empty( Digitalisimo_AI_Usage_Store::$rows[0]['is_error'] ) && false === get_transient( $key ), 'C9: al guardarla, «Uso de IA» la cuenta como imagen y se olvida la operación' );
+// La descarga falla por algo pasajero: la operación (cobrada) se recuerda y el siguiente intento con lo mismo sólo descarga.
 Digitalisimo_AI_Usage_Store::$rows = array();
+$gato = $C::resume_key( 'prueba-img', 'un gato' );
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $op( 'succeeded', $file(), 'op-10' ), array( 'code' => 503, 'body' => '', 'headers' => array() ) );
-$e = $C::image( 'una cocina', 'prueba-img' );
-check( is_wp_error( $e ) && 1 === count( Digitalisimo_AI_Usage_Store::$rows ) && ! empty( Digitalisimo_AI_Usage_Store::$rows[0]['is_error'] ) && 0 === Digitalisimo_AI_Usage_Store::$rows[0]['units'], 'C9: si la descarga falla, no queda como imagen hecha' );
+$e = $C::image( 'un gato', 'prueba-img' );
+check( is_wp_error( $e ) && 1 === count( Digitalisimo_AI_Usage_Store::$rows ) && ! empty( Digitalisimo_AI_Usage_Store::$rows[0]['is_error'] ) && 0 === Digitalisimo_AI_Usage_Store::$rows[0]['units'] && is_array( get_transient( $gato ) ), 'C9: si la descarga falla (503), no queda como imagen hecha y se recuerda' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $op( 'succeeded', $file( '/api/v1/storage/files/perro/content' ), 'op-11' ), $img_ok );
+$img = $C::image( 'un perro', 'prueba-img' );
+check( is_array( $img ) && array( 'POST https://core.test/api/v1/ai/operations', 'GET https://core.test/api/v1/storage/files/perro/content' ) === $calls(), 'C9: otro prompt en el mismo artículo genera la suya: nunca recibe la imagen de otro · ' . json_encode( $calls() ) );
+$C::image_done( 'prueba-img', true, $img );
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $img_ok );
-$img = $C::image( 'otra instrucción', 'prueba-img' );
-check( is_array( $img ) && array( 'GET https://core.test/api/v1/storage/files/f1/content' ) === $calls(), 'C9: el siguiente intento retoma la descarga sin generar otra imagen · ' . json_encode( $calls() ) );
+$img = $C::image( 'un gato', 'prueba-img' );
+check( is_array( $img ) && array( 'GET https://core.test/api/v1/storage/files/f1/content' ) === $calls(), 'C9: el mismo prompt retoma la descarga sin generar otra imagen · ' . json_encode( $calls() ) );
 $C::image_done( 'prueba-img', false, $img );
-check( ! empty( end( Digitalisimo_AI_Usage_Store::$rows )['is_error'] ) && false !== get_transient( 'prueba-img' ), 'C9: si la optimización falla, tampoco cuenta y se puede retomar' );
-delete_transient( 'prueba-img' );
+check( ! empty( end( Digitalisimo_AI_Usage_Store::$rows )['is_error'] ) && false === get_transient( $gato ), 'C9: si guardarla u optimizarla falla, no cuenta y la operación se olvida (retomarla daría el mismo fallo)' );
+// Lo que no se arregla reintentando se olvida, con un error claro.
+foreach ( array( '404' => array( 'code' => 404, 'body' => '', 'headers' => array() ), '410' => array( 'code' => 410, 'body' => '', 'headers' => array() ), 'GIF' => array( 'code' => 200, 'body' => 'GIF89a....', 'headers' => array( 'content-type' => 'image/gif' ) ), 'grande' => array( 'code' => 200, 'body' => $png . str_repeat( 'x', $C::MAX_IMAGE_BYTES ), 'headers' => array( 'content-type' => 'image/png' ) ) ) as $name => $reply ) {
+	$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $op( 'succeeded', $file() ), $reply );
+	$e = $C::image( 'fallo ' . $name, 'prueba-img' );
+	check( is_wp_error( $e ) && $C::IMAGE_LOST === $e->get_error_message() && false === get_transient( $C::resume_key( 'prueba-img', 'fallo ' . $name ) ), 'C9: una descarga ' . $name . ' olvida la operación y dice que se vuelva a generar' );
+}
+set_transient( $C::resume_key( 'prueba-img', 'vieja' ), array( 'op' => 'op-vieja' ) );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $json( 404, array( 'error' => array( 'code' => 'not_found' ) ) ) );
+$e = $C::image( 'vieja', 'prueba-img' );
+check( is_wp_error( $e ) && 1 === count( $GLOBALS['http'] ) && false === get_transient( $C::resume_key( 'prueba-img', 'vieja' ) ), 'C9: una operación que Core ya no conoce (404) se olvida sin insistir' );
 // Rendirse en la espera: se cancela la operación.
+$espera = $C::resume_key( 'prueba-img', 'una cocina' );
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $op( 'queued', array(), 'op-9' ), $op( 'running', array(), 'op-9' ), $op( 'running', array(), 'op-9' ), $op( 'running', array(), 'op-9' ), $op( 'cancelled', array(), 'op-9' ) );
 $e = $C::image( 'una cocina', 'prueba-img' );
 $seen = $calls();
-check( is_wp_error( $e ) && 'POST https://core.test/api/v1/ai/operations/op-9/cancel' === end( $seen ) && false === get_transient( 'prueba-img' ), 'C9: al rendirse en la espera, cancela la operación en Core · ' . json_encode( $seen ) );
+check( is_wp_error( $e ) && 'POST https://core.test/api/v1/ai/operations/op-9/cancel' === end( $seen ) && false === get_transient( $espera ), 'C9: al rendirse en la espera, cancela la operación en Core · ' . json_encode( $seen ) );
+$cut = new WP_Error( 'http_request_failed', 'cURL error 7: Failed to connect' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $op( 'queued', array(), 'op-9b' ), $op( 'running', array(), 'op-9b' ), $op( 'running', array(), 'op-9b' ), $op( 'running', array(), 'op-9b' ), $cut, $cut );
+$e = $C::image( 'una cocina', 'prueba-img' );
+check( is_wp_error( $e ) && 'op-9b' === ( get_transient( $espera )['op'] ?? '' ), 'C9: si cancelar falla por red, la operación se guarda' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $op( 'succeeded', $file(), 'op-9b' ), $img_ok );
+$img = $C::image( 'una cocina', 'prueba-img' );
+check( is_array( $img ) && array( 'GET https://core.test/api/v1/ai/operations/op-9b', 'GET https://core.test/api/v1/storage/files/f1/content' ) === $calls(), 'C9: y el siguiente intento la recoge en vez de generar otra · ' . json_encode( $calls() ) );
+$C::image_done( 'prueba-img', true, $img );
 $src = file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-credits.php' );
 check( preg_match( "/'deadline'\s*=>\s*(\d+)/", $src, $m ) && (int) $m[1] <= 120, 'C9: la espera de fábrica no pasa de unos 2 minutos' );
 // Archivos fuera de Core, demasiado grandes o que no son imagen.
@@ -342,7 +429,7 @@ $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $no_credits );
 $e = Digitalisimo_AI_Images::generate( new WP_REST_Request( array( 'prompt' => 'Una cocina' ) ) );
 check( is_wp_error( $e ) && $C::NO_CREDITS_CODE === $e->get_error_code() && array( 'core.test' ) === $hosts(), 'C9: «Generar imagen» usa Core y sin saldo no cae al proveedor' );
 $images = file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-images.php' );
-check( false !== strpos( $images, 'Digitalisimo_AI_Credits::image_done(' ) && false !== strpos( $images, 'Recargar saldo' ), 'C9: «Generar imagen» confirma la imagen sólo tras guardarla y pinta la recarga' );
+check( false !== strpos( $images, 'Digitalisimo_AI_Credits::image_done(' ) && false !== strpos( $images, 'self::API_SIZE ) );' ) && false !== strpos( $images, 'Recargar saldo' ), 'C9: «Generar imagen» confirma la imagen sólo tras guardarla y pinta la recarga' );
 $GLOBALS['users'][1]['caps'][] = 'upload_files';
 ob_start(); Digitalisimo_AI_Images::page(); $html = preg_replace( '#<script.*?</script>#s', '', ob_get_clean() );
 array_pop( $GLOBALS['users'][1]['caps'] );
@@ -374,20 +461,27 @@ check( false === strpos( $visible, CORE_KEY ) && false === strpos( $visible, sub
 check( '[clave oculta]' === Digitalisimo_AI_Assistant_Tools::scrub( CORE_KEY ), 'C12: scrub() la borra de los textos' );
 check( true === $st['connected'] && 'core.test' === $st['core'] && WS_ID === $st['workspace'] && '250' === $st['balance']['credits'] && 'wp-cli' === $st['source'], 'C12: el estado: conectado, Core, workspace, saldo y de dónde sale · ' . json_encode( $st ) );
 
-/* ---------------- C13: tope diario del chatbot público ---------------- */
-$connect( array( 'chatbot-diario' => 2 ) );
-delete_option( $C::CHATBOT_COUNT ); // El de C4 contó: se empieza el día en cero.
-$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $generated( 'uno' ), $generated( 'dos' ), $generated( 'tres' ) );
-$_SERVER['REMOTE_ADDR'] = '203.0.113.1';
-$a1 = Digitalisimo_AI::chat( new WP_REST_Request( array( 'message' => 'hola' ) ) );
-$_SERVER['REMOTE_ADDR'] = '203.0.113.2';
-$a2 = Digitalisimo_AI::chat( new WP_REST_Request( array( 'message' => 'hola' ) ) );
-$_SERVER['REMOTE_ADDR'] = '203.0.113.3';
-$a3 = Digitalisimo_AI::chat( new WP_REST_Request( array( 'message' => 'hola' ) ) );
-check( ! is_wp_error( $a1 ) && ! is_wp_error( $a2 ) && is_wp_error( $a3 ) && 429 === ( $a3->get_error_data()['status'] ?? 0 ) && 2 === count( $GLOBALS['http'] ) && false === strpos( $a3->get_error_message(), 'saldo' ), 'C13: con la conexión, el chatbot público tiene un tope diario por sitio (lo fija DIGITALÍSIMO) y no gasta más' );
-Digitalisimo_AI_Usage_Store::$rows = array();
+/* ---------------- C13: topes del chatbot público ---------------- */
+$connect( array( 'chatbot-diario' => 5 ) );
+define( 'DIGITALISIMO_AI_CHATBOT_HOURLY_IP', 3 );
+$GLOBALS['wpdb']->rows = array(); $GLOBALS['wpdb']->bumps = 0; // El de C4 contó: se empieza en cero.
+$ask = function ( $ip ) { $_SERVER['REMOTE_ADDR'] = $ip; return Digitalisimo_AI::chat( new WP_REST_Request( array( 'message' => 'hola' ) ) ); };
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array_fill( 0, 10, $generated( 'respuesta' ) );
+$a = array( $ask( '203.0.113.1' ), $ask( '203.0.113.1' ), $ask( '203.0.113.1' ), $ask( '203.0.113.1' ) );
+check( ! is_wp_error( $a[2] ) && is_wp_error( $a[3] ) && 'chat_ip_limit' === $a[3]->get_error_code() && 429 === $a[3]->get_error_data()['status'] && 3 === count( $GLOBALS['http'] ), 'C13: una sola IP tiene su tope por hora y no gasta más' );
+$b = array( $ask( '203.0.113.2' ), $ask( '203.0.113.2' ), $ask( '203.0.113.3' ) );
+check( ! is_wp_error( $b[0] ) && ! is_wp_error( $b[1] ) && is_wp_error( $b[2] ) && 'chat_daily_limit' === $b[2]->get_error_code() && 5 === count( $GLOBALS['http'] ) && false === strpos( $b[2]->get_error_message(), 'saldo' ), 'C13: y el sitio su tope diario (los dos los fija DIGITALÍSIMO)' );
+$hour_keys = array_values( array_filter( array_keys( $GLOBALS['wpdb']->rows ), function ( $k ) { return 0 === strpos( $k, '_transient_dgai_chat_h_' ); } ) );
+check( 30 === $C::CHATBOT_HOURLY_IP && 3 === count( $hour_keys ) && preg_match( '/^_transient_dgai_chat_h_[0-9a-f]{32}_\d{10}$/', $hour_keys[0] ) && isset( $GLOBALS['wpdb']->rows[ '_transient_timeout_dgai_chat_d_' . gmdate( 'Ymd' ) ] ), 'C13: unas 30 por hora por IP de fábrica; contadores por IP (con hash) que vencen solos' );
+check( 13 === $GLOBALS['wpdb']->bumps && '6' === $GLOBALS['wpdb']->rows[ '_transient_dgai_chat_d_' . gmdate( 'Ymd' ) ], 'C13: cada respuesta sube los contadores con un INSERT … ON DUPLICATE KEY UPDATE (atómico) · ' . $GLOBALS['wpdb']->bumps );
+$bumps = $GLOBALS['wpdb']->bumps;
 $GLOBALS['http_replies'] = array( $generated( 'editor' ) );
-check( 'editor' === Digitalisimo_AI::complete( 'content', 'x' ), 'C13: el tope es sólo del chatbot público' );
+check( 'editor' === Digitalisimo_AI::complete( 'content', 'x' ) && $bumps === $GLOBALS['wpdb']->bumps, 'C13: los topes son sólo del chatbot público' );
+$saved = get_option( $C::OPTION ); delete_option( $C::OPTION );
+$GLOBALS['http'] = array();
+$r = $ask( '203.0.113.9' );
+check( is_wp_error( $r ) && array() === $GLOBALS['http'] && $bumps === $GLOBALS['wpdb']->bumps, 'C13: con la conexión rota no se cuenta nada (ni sale nada)' );
+update_option( $C::OPTION, $saved, false );
 
 /* ---------------- C14: conexión rota y desconectar ---------------- */
 delete_option( $C::OPTION );
@@ -436,20 +530,31 @@ define( 'DIGITALISIMO_CORE_URL', 'https://core.test' );
 check( $C::connected() && ! $C::ready() && false !== strpos( (string) $C::status( false )['problem'], 'wp-config' ), 'C17: constantes incompletas: el sitio queda en modo créditos y roto, con el motivo en el estado' );
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $provider_ok( 'del proveedor' ) );
 check( is_wp_error( Digitalisimo_AI::complete( 'content', 'x' ) ) && array() === $GLOBALS['http'], 'C17: y nunca cae en silencio a las claves de proveedor' );
+$out = $cli( 'desconectar' );
+check( $failed( $out ) && ! array_filter( $out, function ( $o ) { return 'success' === $o[0]; } ) && $C::connected(), 'C17: «desconectar» no contesta «listo» si la conexión sigue rota · ' . json_encode( $out, JSON_UNESCAPED_UNICODE ) );
 define( 'DIGITALISIMO_CORE_API_KEY', CORE_KEY );
 define( 'DIGITALISIMO_CORE_APP_ID', APP_ID );
 define( 'DIGITALISIMO_CORE_WORKSPACE_ID', WS_ID );
 check( $C::ready() && 'wp-config' === $C::status( false )['source'], 'C17: con las cuatro constantes válidas, conectado por wp-config' );
-$out = $connect( array( 'url' => 'https://plataforma.test' ) );
+$out = $connect( array( 'core' => 'https://plataforma.test' ) );
 check( $failed( $out ) && 'https://core.test' === $C::status( false )['url'], 'C17: WP-CLI no cambia una conexión de wp-config' );
 $GLOBALS['multisite'] = true;
-check( $C::connected() && ! $C::ready() && false !== strpos( (string) $C::status( false )['problem'], 'WP-CLI' ), 'C17: en multisitio las constantes no conectan toda la red: cada sitio se conecta con WP-CLI --url' );
-$out = $connect( array( 'url' => 'https://plataforma.test/core' ) );
+check( ! $C::connected(), 'C17: en multisitio las constantes de wp-config se ignoran: no conectan ni cortan la IA de la red' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $provider_ok( 'del proveedor' ) );
+check( 'del proveedor' === Digitalisimo_AI::complete( 'content', 'x' ), 'C17: un sitio de la red sin su conexión sigue como hoy' );
+$GLOBALS['users'][1]['caps'][] = 'manage_network_options';
+ob_start(); $C::network_notice(); $notice = ob_get_clean();
+check( false !== strpos( $notice, 'la conexión con Core en una red se pone por sitio con WP-CLI' ), 'C17: y el administrador de la red ve el aviso' );
+array_pop( $GLOBALS['users'][1]['caps'] );
+ob_start(); $C::network_notice(); $notice = ob_get_clean();
+check( '' === $notice, 'C17: (sólo quien administra la red)' );
+$out = $connect( array( 'core' => 'https://plataforma.test/core' ) );
 check( ! $failed( $out ) && $C::ready() && 'https://plataforma.test/core/api/v1/credits/wallets' === $GLOBALS['http'][0]['url'], 'C17: y con su propia conexión (Core con prefijo de ruta) funciona' );
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $op( 'succeeded', $file() ), $img_ok );
 $C::image( 'x', '' );
 check( 'GET https://plataforma.test/core/api/v1/storage/files/f1/content' === ( $calls()[1] ?? '' ), 'C17: la descarga respeta el prefijo de ruta de Core · ' . json_encode( $calls() ) );
 $GLOBALS['multisite'] = false;
+check( $C::ready() && 'wp-config' === $C::status( false )['source'], 'C17: (de nuevo sitio individual: wp-config)' );
 $GLOBALS['options'][ $C::STATE ] = array( 'x' => 1 ); set_transient( $C::BALANCE_CACHE, array( 'x' ) );
 define( 'WP_UNINSTALL_PLUGIN', true );
 include dirname( __DIR__ ) . '/digitalisimo-ia-tools/uninstall.php';
