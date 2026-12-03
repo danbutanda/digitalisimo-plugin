@@ -637,6 +637,9 @@ jobs:
           php tests/elements-page-template.php
           # Marquesina atómica para el MCP y aviso cuando un estilo trae movimiento (C1, auditoría de digitalisimo.lat).
           php tests/elements-atomic-marquee.php
+          # Red neuronal (widget clásico y atómico para el MCP) y «Partículas en el fondo» de secciones y contenedores.
+          php tests/elements-red-neuronal.php
+          node tests/elements-red-neuronal.mjs
           # Aviso de cabeceras y pies que repiten mucho texto o títulos en cada página (B1, misma auditoría).
           php tests/elements-global-weight.php
           php tests/elements-mcp-preview-site.php

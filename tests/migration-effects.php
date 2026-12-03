@@ -200,8 +200,8 @@ namespace {
 	foreach ( $keys as $slug => $spec ) {
 		$by[ $spec['treatment'] ][] = $slug;
 	}
-	f8_check( 10 === count( $by['dropped'] ) && array( 'background-image-parallax', 'particles', 'cursor-effects', 'ripple-effects', 'tile-scroll', 'hash-link', 'confetti-effects', 'sound-effects', 'content-protector', 'adblock-detector' ) == $by['dropped'], 'Los 10 descartes aprobados por el propietario: ' . implode( ', ', $by['dropped'] ) );
-	f8_check( 3 === count( $by['exact'] ) && 3 === count( $by['trait'] ) && 11 === count( $by['approx'] ) && array( 'custom-js' ) === $by['draft'], '3 exactas, 11 aproximadas, 3 rasgos y custom-js a borrador.' );
+	f8_check( 9 === count( $by['dropped'] ) && array( 'background-image-parallax', 'cursor-effects', 'ripple-effects', 'tile-scroll', 'hash-link', 'confetti-effects', 'sound-effects', 'content-protector', 'adblock-detector' ) == $by['dropped'], 'Los 9 descartes aprobados por el propietario (las partículas ya se convierten): ' . implode( ', ', $by['dropped'] ) );
+	f8_check( 3 === count( $by['exact'] ) && 3 === count( $by['trait'] ) && 12 === count( $by['approx'] ) && array( 'custom-js' ) === $by['draft'], '3 exactas, 12 aproximadas (con las partículas), 3 rasgos y custom-js a borrador.' );
 	$all_prefixes = array();
 	foreach ( $keys as $slug => $spec ) {
 		f8_check( '' !== $spec['label'] && ! preg_match( '/element pack|bdthemes|prime slider/i', $spec['label'] ) && $spec['switch'], 'Nombre visible propio y claves de uso: ' . $slug );
@@ -752,10 +752,48 @@ namespace {
 	/* ======================================================================== Descartes: se retiran (Dropped los informa) */
 
 	fx_reset();
-	list( $el, $codes ) = fx_convert( fx_box( 'section', array( 'section_particles_on' => 'yes', 'section_particles_js' => '{"a":1}', 'section_particles_z_index' => '2', 'element_pack_cursor_effects_show' => 'yes', 'element_pack_tile_scroll_show' => 'yes', 'element_pack_title_radius' => array( 'top' => '1' ), 'ep_widget_cf_confetti' => 'yes' ) ) );
-	f8_check( array() === $codes && array() === fx_left( array( $el ) ) && array() === $el['settings'], 'Las descartadas se retiran (también sin prefijo) sin anotación propia: la hace Dropped leyendo la copia.' );
+	list( $el, $codes ) = fx_convert( fx_box( 'section', array( 'element_pack_cursor_effects_show' => 'yes', 'element_pack_tile_scroll_show' => 'yes', 'element_pack_title_radius' => array( 'top' => '1' ), 'ep_widget_cf_confetti' => 'yes' ) ) );
+	f8_check( array() === $codes && array() === fx_left( array( $el ) ) && array() === $el['settings'], 'Las descartadas se retiran sin anotación propia: la hace Dropped leyendo la copia.' );
 	list( $el ) = fx_convert( fx_widget( 'image', array( 'ep_background_image_parallax_on' => 'yes', 'ep_background_image_parallax_scale' => array( 'size' => 2 ), 'ep_sound_effects_active' => 'yes', 'ep_ripple_enable' => 'yes', 'ep_ripple_color' => '#ccc' ) ) );
 	f8_check( array() === $el['settings'], 'También las de widgets.' );
+
+	/* ======================================================================== Partículas en el fondo → «Partículas en el fondo» de Elements */
+
+	// Documento real de ejemplo: una sección de cabecera con el JSON que se pegaba en «Partículas» (configuración de la
+	// librería de partículas, con su imagen de ejemplo en `shape.image` aunque la forma sea círculo).
+	fx_reset();
+	$pjs = '{"particles":{"number":{"value":120,"density":{"enable":true,"value_area":800}},"color":{"value":["#1592da","#00ff99"]},"shape":{"type":"circle","stroke":{"width":0,"color":"#000000"},"polygon":{"nb_sides":5},"image":{"src":"img/github.svg","width":100,"height":100}},"opacity":{"value":0.6,"random":false,"anim":{"enable":false,"speed":1,"opacity_min":0.1,"sync":false}},"size":{"value":4,"random":true,"anim":{"enable":false,"speed":40,"size_min":0.1,"sync":false}},"line_linked":{"enable":true,"distance":130,"color":"#3cc2ee","opacity":0.4,"width":1},"move":{"enable":true,"speed":3,"direction":"none","random":false,"straight":false,"out_mode":"out","bounce":false,"attract":{"enable":false,"rotateX":600,"rotateY":1200}}},"interactivity":{"detect_on":"canvas","events":{"onhover":{"enable":true,"mode":"grab"},"onclick":{"enable":true,"mode":"push"},"resize":true},"modes":{"grab":{"distance":140,"line_linked":{"opacity":1}}}},"retina_detect":true}';
+	$header = fx_box( 'section', array( 'layout' => 'full_width', 'background_background' => 'classic', 'background_color' => '#0F141A', 'section_particles_on' => 'yes', 'section_particles_js' => $pjs, 'section_particles_z_index' => '2' ), array( fx_box( 'column', array( '_column_size' => 100 ), array( fx_widget( 'heading', array( 'title' => 'Hosting, código y marketing' ), 'h1' ) ), 'c1' ) ), 'hd' );
+	list( $el, $codes, $report ) = fx_convert( $header );
+	$s     = $el['settings'];
+	$notes = fx_json( $report );
+	f8_check( 'yes' === $s['digitalisimo_particulas'] && 120 === $s['digitalisimo_particulas_puntos'] && 60 === $s['digitalisimo_particulas_puntos_movil'] && 4.0 === (float) $s['digitalisimo_particulas_tamano']['size'] && 0.6 === (float) $s['digitalisimo_particulas_opacidad']['size'] && 0.75 === (float) $s['digitalisimo_particulas_velocidad']['size'], 'Partículas: número (la mitad en el celular), tamaño, opacidad y velocidad (6 de la librería = 1,5) · ' . fx_json( $s ) );
+	f8_check( '#1592da' === $s['digitalisimo_particulas_color'] && '#00ff99' === $s['digitalisimo_particulas_color_2'] && '#1592da' === $s['digitalisimo_particulas_color_senales'] && '#3cc2ee' === $s['digitalisimo_particulas_color_lineas'], 'Partículas: los dos colores de la lista y el de las líneas.' );
+	f8_check( 'yes' === $s['digitalisimo_particulas_lineas'] && 130 === $s['digitalisimo_particulas_distancia'] && 'yes' === $s['digitalisimo_particulas_cursor'] && '' === $s['digitalisimo_particulas_senales'], 'Partículas: líneas con su distancia, cursor y sin señales (la librería no las tenía).' );
+	f8_check( '#0F141A' === $s['background_color'] && 'full_width' === $s['layout'] && 'Hosting, código y marketing' === $el['elements'][0]['elements'][0]['settings']['title'], 'Partículas: lo demás de la sección, intacto.' );
+	f8_check( array( 'ext.converted.particles', 'ext.loss.particles', 'ext.loss.particles' ) === $codes && false !== strpos( $notes, 'clic' ) && false !== strpos( $notes, 'índice z' ), 'Partículas: convertida, con los efectos al hacer clic y el índice z propio en el informe · ' . fx_json( $codes ) );
+	f8_check( array() === fx_left( array( $el ) ) && false === strpos( fx_json( $el ), 'section_particles' ) && false === strpos( fx_json( $el ), 'github.svg' ) && ! in_array( 'ext.dropped.particles', $codes, true ), 'Partículas: no queda el JSON ni la imagen de ejemplo, y ya no se informa como descarte.' );
+	$doc = Dispatcher::describe( array( $header ) );
+	f8_check( 1 === ( $doc['ext.converted.particles'] ?? 0 ), 'Partículas: el análisis previo la cuenta como convertida.' );
+
+	// Imágenes, colores al azar y partículas quietas: nunca se carga una imagen.
+	list( $el, $codes, $report ) = fx_convert( fx_box( 'container', array( 'section_particles_on' => 'yes', 'section_particles_js' => '{"particles":{"number":{"value":"5000"},"shape":{"type":["image","star"],"image":{"src":"https://ejemplo.test/x.png"}},"color":{"value":"random"},"size":{"value":3,"anim":{"enable":true}},"move":{"enable":false,"direction":"top","out_mode":"bounce"},"line_linked":{"enable":false}},"interactivity":{"events":{"onhover":{"enable":false},"onclick":{"enable":false}}}}' ) ) );
+	$s     = $el['settings'];
+	$notes = fx_json( $report );
+	f8_check( 600 === $s['digitalisimo_particulas_puntos'] && 0.1 === (float) $s['digitalisimo_particulas_velocidad']['size'] && '' === $s['digitalisimo_particulas_lineas'] && '' === $s['digitalisimo_particulas_cursor'] && ! isset( $s['digitalisimo_particulas_color'] ) && ! isset( $s['digitalisimo_particulas_distancia'] ), 'Partículas raras: número acotado, quietas, sin líneas, sin cursor y la paleta del sitio · ' . fx_json( $s ) );
+	f8_check( false === strpos( fx_json( $el ), 'ejemplo.test' ) && false !== strpos( $notes, 'nunca se cargan imágenes' ) && false !== strpos( $notes, 'paleta del sitio' ) && false !== strpos( $notes, 'quietas' ) && false !== strpos( $notes, 'rebote' ) && false !== strpos( $notes, 'tamaño' ) && in_array( 'ext.converted.particles', $codes, true ), 'Partículas raras: la imagen no se lleva y cada pérdida va al informe · ' . $notes );
+
+	// JSON vacío (la configuración de la demostración), JSON roto y colores maliciosos.
+	list( $el, $codes ) = fx_convert( fx_box( 'section', array( 'section_particles_on' => 'yes' ) ) );
+	f8_check( 80 === $el['settings']['digitalisimo_particulas_puntos'] && '#ffffff' === $el['settings']['digitalisimo_particulas_color'] && 150 === $el['settings']['digitalisimo_particulas_distancia'] && 'yes' === $el['settings']['digitalisimo_particulas_cursor'], 'Partículas sin JSON: la configuración de la demostración (80 blancas, líneas a 150 px, se apartan del cursor).' );
+	list( $el, $codes, $report ) = fx_convert( fx_box( 'section', array( 'section_particles_on' => 'yes', 'section_particles_js' => '{"particles":' ) ) );
+	f8_check( 80 === $el['settings']['digitalisimo_particulas_puntos'] && false !== strpos( fx_json( $report ), 'JSON con errores' ), 'Partículas con JSON roto: valores por defecto y aviso en el informe.' );
+	list( $el ) = fx_convert( fx_box( 'section', array( 'section_particles_on' => 'yes', 'section_particles_js' => '{"particles":{"color":{"value":"red;background:url(x)"},"line_linked":{"color":"expression(alert(1))"}}}' ) ) );
+	f8_check( ! isset( $el['settings']['digitalisimo_particulas_color'] ) && ! isset( $el['settings']['digitalisimo_particulas_color_lineas'] ) && false === strpos( fx_json( $el ), 'url(' ) && false === strpos( fx_json( $el ), 'expression' ), 'Partículas: un color que no es un color no se escribe.' );
+	list( $el, $codes ) = fx_convert( fx_box( 'section', array( 'section_particles_on' => '' , 'section_particles_js' => '{}' ) ) );
+	f8_check( ! isset( $el['settings']['digitalisimo_particulas'] ) && array() === fx_left( array( $el ) ), 'Partículas apagadas: se retiran sus claves sin convertir.' );
+	list( $el, $codes ) = fx_convert( fx_box( 'section', array( 'section_particles_on' => 'yes', 'digitalisimo_particulas_puntos' => 33 ) ) );
+	f8_check( in_array( 'ext.conflict', $codes, true ) && 33 === $el['settings']['digitalisimo_particulas_puntos'] && ! isset( $el['settings']['digitalisimo_particulas'] ), 'Partículas: un valor propio ya guardado no se pisa (ext.conflict).' );
 
 	/* ======================================================================== Ambigüedad: claves sin prefijo sin señal de Element Pack (C2-18) */
 
