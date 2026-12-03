@@ -3282,7 +3282,7 @@ final class Digitalisimo_Backups {
 	}
 	/** La restauración directa de un conjunto de UpdraftPlus ya no existe: qué hacer en su lugar. */
 	public static function updraft_direct_text() {
-		return 'Los conjuntos de UpdraftPlus ya no se restauran directamente (sin copia previa, sin vuelta atrás y sin cambiar la dirección): impórtalo en Herramientas → «Importar de Backuply, UpdraftPlus o Webuzo» y restáuralo desde la lista de respaldos, donde aparece como «Importado».';
+		return 'Los conjuntos de UpdraftPlus ya no se restauran directamente (sin copia previa, sin vuelta atrás y sin cambiar la dirección): impórtalo en Herramientas → «Importar de UpdraftPlus» y restáuralo desde la lista de respaldos, donde aparece como «Importado».';
 	}
 	private static function history_item( $file ) { foreach ( (array) get_option( self::HISTORY, array() ) as $item ) if ( hash_equals( (string) ( $item['file'] ?? '' ), $file ) ) return $item; return array(); }
 	private static function remove_history( $file ) { self::change_history( function( &$history ) use ( $file ) { $history = array_values( array_filter( $history, function( $row ) use ( $file ) { return ! hash_equals( (string) ( $row['file'] ?? '' ), $file ); } ) ); } ); }
