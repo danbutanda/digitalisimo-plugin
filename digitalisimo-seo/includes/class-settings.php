@@ -181,7 +181,7 @@ class Digitalisimo_Integrations_Settings {
 			'seo_links_counter'           => 1,
 			'seo_links_check'             => 0,
 			'seo_noindex_hidden_products' => 0,
-			'seo_wc_remove_generator'     => 0,
+			'seo_wc_remove_generator'     => 1,
 			'seo_strip_product_base'      => 0,
 			'seo_strip_product_cat_base'  => 0,
 			'seo_strip_category_base'     => 0,

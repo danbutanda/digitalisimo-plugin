@@ -821,12 +821,17 @@ class Digitalisimo_Integrations_RankMath_Import {
 		return 'En curso · ' . ( $phases[ $job['phase'] ] ?? $job['phase'] );
 	}
 
+	/**
+	 * Pantalla de importar. Cero rastro: sin datos de este plugin en el sitio ni una importación anterior no pinta nada (ni
+	 * su nombre) y devuelve false; si pinta, true.
+	 */
 	public static function render() {
-		if ( ! current_user_can( 'manage_options' ) ) return;
+		if ( ! current_user_can( 'manage_options' ) ) return false;
 		$job = self::job();
 		// Si el cron del sitio no avanza, la pantalla empuja un lote.
 		if ( 'running' === ( $job['status'] ?? '' ) && time() - (int) ( $job['tick'] ?? 0 ) > MINUTE_IN_SECONDS ) { self::run_batch(); $job = self::job(); }
 		$found = self::detect();
+		if ( ! $found['any'] && ! $job ) return false;
 		echo '<h2>Importar desde Rank Math</h2><p>Trae a DIGITALÍSIMO SEO los datos que Rank Math guardó en este sitio, aunque esté desactivado: títulos, descripciones, keywords, canonical, robots, datos sociales, categoría principal, tipo de schema, ajustes generales, verificación de buscadores y redirecciones. Nunca sobrescribe lo que ya editaste aquí y se puede repetir sin duplicar nada. Lo que no tiene equivalente queda en el informe.</p>';
 		echo '<table class="widefat striped" style="max-width:640px"><tbody><tr><th>Contenidos con datos de Rank Math</th><td>' . esc_html( number_format_i18n( $found['posts'] ) ) . '</td></tr><tr><th>Categorías y etiquetas</th><td>' . esc_html( number_format_i18n( $found['terms'] ) ) . '</td></tr><tr><th>Ajustes generales</th><td>' . ( $found['options'] ? 'Sí' : 'No' ) . '</td></tr><tr><th>Redirecciones</th><td>' . esc_html( number_format_i18n( $found['redirections'] ) ) . '</td></tr><tr><th>Estado</th><td>' . esc_html( self::status_label( $job ) ) . '</td></tr></tbody></table>';
 		if ( 'running' === ( $job['status'] ?? '' ) ) echo '<p class="description">La importación sigue en segundo plano. Recarga esta pantalla para ver el avance.</p>';
@@ -836,7 +841,7 @@ class Digitalisimo_Integrations_RankMath_Import {
 			submit_button( $job ? 'Volver a importar' : 'Importar desde Rank Math', 'primary', 'submit', false );
 			echo '</form>';
 		} else echo '<p class="description">No hay datos de Rank Math en este sitio.</p>';
-		if ( ! $job ) return;
+		if ( ! $job ) return true;
 		$done = (array) ( $job['done'] ?? array() );
 		echo '<h3>Informe</h3><ul><li>Ajustes importados: ' . esc_html( (int) ( $done['options'] ?? 0 ) ) . '</li><li>Contenidos actualizados: ' . esc_html( (int) ( $done['posts'] ?? 0 ) ) . '</li><li>Términos actualizados: ' . esc_html( (int) ( $done['terms'] ?? 0 ) ) . '</li><li>Redirecciones importadas: ' . esc_html( (int) ( $done['redirections'] ?? 0 ) ) . '</li><li>GTIN pasados a WooCommerce: ' . esc_html( (int) ( $done['gtin'] ?? 0 ) ) . '</li><li>ISBN y MPN importados: ' . esc_html( (int) ( $done['identifiers'] ?? 0 ) ) . '</li><li>Redirecciones de URL sin base: ' . esc_html( (int) ( $done['bases'] ?? 0 ) ) . '</li></ul>';
 		$labels = self::note_labels();
@@ -846,10 +851,18 @@ class Digitalisimo_Integrations_RankMath_Import {
 			echo '</tbody></table>';
 		}
 		if ( ! empty( $job['robots_txt'] ) ) echo '<h3>robots.txt de Rank Math</h3><p class="description">Si necesitas alguna de estas reglas, cópiala en SEO → Robots → Reglas adicionales.</p><pre style="max-height:300px;overflow:auto;white-space:pre-wrap;background:#fff;border:1px solid var(--digi-line,#dce4ff);padding:12px">' . esc_html( $job['robots_txt'] ) . '</pre>';
+		return true;
 	}
 
 	/** Pestaña de red: estado de cada sitio y un botón que encola los que tienen datos. */
+	/**
+	 * Pestaña de red. Cero rastro: sólo se pinta (con el nombre del plugin) si algún sitio de la red tiene datos suyos o una
+	 * importación; si no, nada y devuelve false.
+	 */
 	public static function render_network() {
+		global $wpdb;
+		$shown = false;
+		ob_start();
 		$queued = isset( $_GET['rankmath_queued'] ) ? absint( $_GET['rankmath_queued'] ) : null; // phpcs:ignore WordPress.Security.NonceVerification
 		echo '<tr><td colspan="2">';
 		if ( null !== $queued ) echo '<div class="notice notice-success is-dismissible"><p>' . esc_html( sprintf( 'Importación encolada en %d sitios. Cada sitio avanza con su propio cron.', $queued ) ) . '</p></div>';
@@ -859,8 +872,12 @@ class Digitalisimo_Integrations_RankMath_Import {
 		echo '<table class="widefat striped"><thead><tr><th>Sitio</th><th>Estado</th></tr></thead><tbody>';
 		foreach ( get_sites( array( 'number' => 200 ) ) as $site ) {
 			$job = get_blog_option( (int) $site->blog_id, self::JOB, array() );
+			if ( ! $shown ) $shown = ( is_array( $job ) && $job ) || (bool) $wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM ' . $wpdb->get_blog_prefix( (int) $site->blog_id ) . 'postmeta WHERE meta_key LIKE %s LIMIT 1', $wpdb->esc_like( 'rank_math_' ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared
 			echo '<tr><td><a href="' . esc_url( get_admin_url( (int) $site->blog_id, 'admin.php?page=digitalisimo-seo-import' ) ) . '">' . esc_html( get_home_url( (int) $site->blog_id, '/' ) ) . '</a></td><td>' . esc_html( self::status_label( is_array( $job ) ? $job : array() ) ) . '</td></tr>';
 		}
 		echo '</tbody></table></td></tr>';
+		if ( ! $shown && null === $queued ) { ob_end_clean(); return false; }
+		ob_end_flush();
+		return true;
 	}
 }

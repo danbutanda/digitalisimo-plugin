@@ -159,14 +159,30 @@ class Digitalisimo_Integrations_SEO {
 		if ( ! current_user_can( 'manage_options' ) ) return;
 		echo '<div class="wrap"><h1>SEO de Digitalisimo</h1><hr class="wp-header-end"><p>El SEO se administra de forma nativa desde el metabox SEO de Digitalisimo en cada contenido.</p><p>Configura las reglas globales desde <a href="' . esc_url( admin_url( 'admin.php?page=digitalisimo-keyword-settings' ) ) . '">Ajustes de keywords</a> y <a href="' . esc_url( admin_url( 'admin.php?page=digitalisimo-sitemap-settings' ) ) . '">Ajustes de sitemap</a>.</p>';
 		if ( isset( $_GET['seo_imported'] ) ) echo '<div class="notice notice-success is-dismissible"><p>' . sprintf( esc_html__( 'Migración completada: %1$d campos SEO importados desde %2$s. Se revisaron %3$d contenidos y nunca se sobrescribieron datos de Digitalisimo.', 'digitalisimo-integrations' ), absint( $_GET['seo_imported'] ), esc_html( sanitize_text_field( wp_unslash( $_GET['seo_source'] ?? '' ) ) ), absint( $_GET['seo_found'] ?? 0 ) ) . '</p></div>';
-		echo '<hr><h2>Importar SEO desde otro plugin</h2><p>Importa los datos ya guardados aunque Rank Math o Yoast SEO estén desactivados. Se migran título SEO, meta descripción, palabra clave principal, canonical, noindex y contenido pilar/cornerstone cuando existen. Las categorías y el contenido no se modifican.</p><p><strong>Protección:</strong> Digitalisimo conserva cualquier valor que ya tenga configurado.</p>';
-		foreach ( array( 'rankmath' => 'Importar desde Rank Math', 'yoast' => 'Importar desde Yoast SEO', 'all' => 'Importar desde ambos' ) as $source => $label ) {
-			echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" style="display:inline-block;margin:0 8px 8px 0"><input type="hidden" name="action" value="digitalisimo_import_seo_data"><input type="hidden" name="source" value="' . esc_attr( $source ) . '">';
-			wp_nonce_field( 'digitalisimo_import_seo_data' );
-			submit_button( $label, 'secondary', 'submit', false );
-			echo '</form>';
+		// Cero rastro: el bloque, y el nombre de cada plugin, sólo con datos suyos en este sitio.
+		$names = array_intersect_key( array( 'rankmath' => 'Rank Math', 'yoast' => 'Yoast SEO' ), array_filter( self::legacy_found() ) );
+		if ( $names ) {
+			echo '<hr><h2>Importar SEO desde otro plugin</h2><p>' . esc_html( 'Importa los datos ya guardados de ' . implode( ' y ', $names ) . ( count( $names ) > 1 ? ' aunque estén desactivados' : ' aunque esté desactivado' ) . '. Se migran título SEO, meta descripción, palabra clave principal, canonical, noindex y contenido pilar/cornerstone cuando existen. Las categorías y el contenido no se modifican.' ) . '</p><p><strong>Protección:</strong> Digitalisimo conserva cualquier valor que ya tenga configurado.</p>';
+			$buttons = array();
+			foreach ( $names as $source => $name ) $buttons[ $source ] = 'Importar desde ' . $name;
+			if ( 2 === count( $names ) ) $buttons['all'] = 'Importar desde ambos';
+			foreach ( $buttons as $source => $label ) {
+				echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" style="display:inline-block;margin:0 8px 8px 0"><input type="hidden" name="action" value="digitalisimo_import_seo_data"><input type="hidden" name="source" value="' . esc_attr( $source ) . '">';
+				wp_nonce_field( 'digitalisimo_import_seo_data' );
+				submit_button( $label, 'secondary', 'submit', false );
+				echo '</form>';
+			}
 		}
 		echo '</div>';
+	}
+	/** ¿Tiene este sitio datos SEO de Rank Math o de Yoast? (una consulta corta por plugin, por el índice de meta_key) */
+	private static function legacy_found() {
+		global $wpdb;
+		$out = array();
+		foreach ( array( 'rankmath' => 'rank_math_', 'yoast' => '_yoast_wpseo_' ) as $source => $prefix ) {
+			$out[ $source ] = (bool) $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key LIKE %s LIMIT 1", $wpdb->esc_like( $prefix ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		}
+		return $out;
 	}
 	/** Normaliza una lista de keywords sin escribir ni modificar los metadatos originales. */
 	private static function keyword_list( $value ) {
@@ -188,10 +204,14 @@ class Digitalisimo_Integrations_SEO {
 	public static function keywords_page() { self::content_page( 'keywords' ); }
 	private static function keywords_content() {
 		$posts = get_posts( array( 'post_type' => get_post_types( array( 'public' => true ), 'names' ), 'post_status' => 'any', 'posts_per_page' => -1, 'orderby' => 'title', 'order' => 'ASC' ) );
-		echo '<p>Inventario de keywords guardadas en Digitalisimo, Rank Math o Yoast SEO. Incluye páginas, entradas y tipos de contenido públicos; no modifica ningún dato.</p><table class="widefat striped"><thead><tr><th>Contenido</th><th>Tipo y estado</th><th>Keyword principal</th><th>Todas las keywords</th><th>Fuente</th></tr></thead><tbody>';
+		// Cero rastro: otro plugin SEO sólo se nombra si este sitio tiene keywords suyas (la columna «Fuente» y la frase de arriba).
 		$count = 0;
-		foreach ( $posts as $post ) { $sources = self::post_keywords( $post->ID ); if ( ! $sources ) continue; $all = array(); foreach ( $sources as $keywords ) $all = array_merge( $all, $keywords ); $all = array_values( array_unique( $all ) ); $count++; echo '<tr><td><a href="' . esc_url( get_edit_post_link( $post->ID ) ) . '">' . esc_html( $post->post_title ?: __( '(Sin título)', 'digitalisimo-integrations' ) ) . '</a></td><td>' . esc_html( get_post_type_object( $post->post_type )->labels->singular_name ) . '<br><small>' . esc_html( $post->post_status ) . '</small></td><td>' . esc_html( $all[0] ?? '' ) . '</td><td>' . esc_html( implode( ', ', $all ) ) . '</td><td>' . esc_html( implode( ', ', array_keys( $sources ) ) ) . '</td></tr>'; }
-		if ( ! $count ) echo '<tr><td colspan="5">No se encontraron keywords en los campos de Digitalisimo, Rank Math o Yoast SEO.</td></tr>';
+		$rows  = '';
+		$seen  = array();
+		foreach ( $posts as $post ) { $sources = self::post_keywords( $post->ID ); if ( ! $sources ) continue; $seen += array_fill_keys( array_keys( $sources ), true ); $all = array(); foreach ( $sources as $keywords ) $all = array_merge( $all, $keywords ); $all = array_values( array_unique( $all ) ); $count++; $rows .= '<tr><td><a href="' . esc_url( get_edit_post_link( $post->ID ) ) . '">' . esc_html( $post->post_title ?: __( '(Sin título)', 'digitalisimo-integrations' ) ) . '</a></td><td>' . esc_html( get_post_type_object( $post->post_type )->labels->singular_name ) . '<br><small>' . esc_html( $post->post_status ) . '</small></td><td>' . esc_html( $all[0] ?? '' ) . '</td><td>' . esc_html( implode( ', ', $all ) ) . '</td><td>' . esc_html( implode( ', ', array_keys( $sources ) ) ) . '</td></tr>'; }
+		$others = array_values( array_diff( array_keys( $seen ), array( 'Digitalisimo' ) ) );
+		echo '<p>' . esc_html( 'Inventario de keywords guardadas en Digitalisimo' . ( $others ? ' y en ' . implode( ' y ', $others ) : '' ) . '. Incluye páginas, entradas y tipos de contenido públicos; no modifica ningún dato.' ) . '</p><table class="widefat striped"><thead><tr><th>Contenido</th><th>Tipo y estado</th><th>Keyword principal</th><th>Todas las keywords</th><th>Fuente</th></tr></thead><tbody>' . $rows; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $rows se armó con esc_html/esc_url.
+		if ( ! $count ) echo '<tr><td colspan="5">No se encontraron keywords.</td></tr>';
 		echo '</tbody></table><p class="description">Se encontraron ' . absint( $count ) . ' contenidos con keywords.</p>';
 	}
 	public static function clusters_page() { self::content_page( 'clusters' ); }
