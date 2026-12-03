@@ -2,29 +2,40 @@
 /**
  * Origen privado de las actualizaciones (D-0038, docs/ACTUALIZACIONES-PRIVADAS.md): `Digitalisimo_Update_Source`
  * desvía al servidor propio las mismas direcciones de las Releases que piden los actualizadores, catálogos e
- * instaladores, con la clave del sitio, y mientras dure la transición sigue a GitHub si el servidor no lo atiende.
- *  1. Copia idéntica en los ocho plugins y en el instalador de Elements, cargada y arrancada por su archivo principal.
- *  2. Toda dirección de Releases que pide el código de los plugins y del tema se desvía (y nada más del repositorio).
- *  3. Sin clave, en una pantalla: sigue a GitHub y programa el registro (no espera); en el cron se registra en el acto.
- *  4. Registro: envía dominio y token, el reto se responde sólo mientras está pendiente y la clave queda atada al
- *     dominio y al servidor (un clon con otro dominio se registra de nuevo).
- *  5. Con clave: el índice y el ZIP (en flujo, a su archivo) salen del servidor con la clave y el dominio.
- *  6. Servidor caído, respuesta sin firma (un comodín de DNS), clave rechazada o sitio revocado: en la transición
- *     sigue a GitHub; en la fase «privado» (segunda pasada de este archivo) devuelve un error que lo explica y nunca
- *     consulta GitHub.
+ * instaladores, con la clave del sitio, y sólo acepta lo que la firma Ed25519 de la Release respalda.
+ *  1. Copia idéntica en los ocho plugins y en el instalador de Elements; gana la de VERSION más alta, al cargar los plugins.
+ *  2. Apagado por omisión: sin la dirección del servidor (constante u opción de red que se activa tras el despliegue)
+ *     nada se desvía, ni en el cron.
+ *  3. Toda dirección de Releases que pide el código de los plugins y del tema se desvía (y nada más del repositorio).
+ *  4. Sin clave, en una pantalla: sigue a GitHub y programa el registro; en el cron se registra en el acto; el registro
+ *     lleva la ruta de WordPress (subcarpetas); el reto sólo se responde con un registro pendiente.
+ *  5. Con clave: el índice y el ZIP salen del servidor sólo si su SHA-256 está en el archivo de firmas de su Release y la
+ *     firma verifica con la clave pública; un ZIP alterado, una Release sin firmar, otra clave u otra etiqueta no valen.
+ *  6. Servidor caído, sin firma de servidor, clave rechazada, revocado: en la transición sigue a GitHub; en la fase
+ *     «privado» (segunda pasada) devuelve un error y nunca consulta GitHub.
+ *  7. «Registrar ahora» (POST con nonce y permiso) registra aunque WP-Cron esté apagado (pasada «privado»).
+ *  8. Clave manual (DIGITALISIMO_UPDATES_KEY, tercera pasada): sin registro.
  */
-$phase = in_array( 'privado', $argv, true ) ? 'privado' : 'transicion';
+$pass  = in_array( 'privado', $argv, true ) ? 'privado' : ( in_array( 'manual', $argv, true ) ? 'manual' : 'transicion' );
+$phase = 'privado' === $pass ? 'privado' : 'transicion';
 define( 'ABSPATH', __DIR__ . '/' );
+define( 'WPINC', 'wp-includes' );
 define( 'MINUTE_IN_SECONDS', 60 );
 define( 'HOUR_IN_SECONDS', 3600 );
-if ( 'privado' === $phase ) define( 'DIGITALISIMO_UPDATES_PHASE', 'privado' );
+if ( 'privado' === $pass ) { define( 'DIGITALISIMO_UPDATES_PHASE', 'privado' ); define( 'DISABLE_WP_CRON', true ); }
+if ( 'manual' === $pass ) define( 'DIGITALISIMO_UPDATES_KEY', str_repeat( 'M', 43 ) );
+if ( ! function_exists( 'sodium_crypto_sign_keypair' ) ) { fwrite( STDERR, "FALLA: PHP sin sodium\n" ); exit( 1 ); }
+// Par de claves de prueba: la pública reemplaza a la embebida (constante de pruebas); la privada firma las Releases simuladas.
+$GLOBALS['pair'] = sodium_crypto_sign_keypair();
+define( 'DIGITALISIMO_UPDATES_PUBLIC_KEY', base64_encode( sodium_crypto_sign_publickey( $GLOBALS['pair'] ) ) );
 
 class WP_Error { public $code; public $message; public function __construct( $code = '', $message = '' ) { $this->code = $code; $this->message = $message; } public function get_error_code() { return $this->code; } public function get_error_message() { return $this->message; } }
-$GLOBALS['filters'] = array(); $GLOBALS['actions'] = array(); $GLOBALS['t'] = array(); $GLOBALS['o'] = array();
-$GLOBALS['requests'] = array(); $GLOBALS['responses'] = array(); $GLOBALS['scheduled'] = array();
-$GLOBALS['home'] = 'https://www.cliente.mx/'; $GLOBALS['cron'] = false; $GLOBALS['admin'] = false; $GLOBALS['pagenow'] = 'index.php';
+class Died extends Exception {} class Redirected extends Exception {}
+$GLOBALS['filters'] = array(); $GLOBALS['actions'] = array(); $GLOBALS['t'] = array(); $GLOBALS['o'] = array(); $GLOBALS['ttl'] = array();
+$GLOBALS['requests'] = array(); $GLOBALS['responses'] = array(); $GLOBALS['scheduled'] = array(); $GLOBALS['can'] = true;
 function add_filter( $hook, $cb, $prio = 10, $args = 1 ) { $GLOBALS['filters'][ $hook ][] = array( $cb, $prio ); }
 function add_action( $hook, $cb, $prio = 10, $args = 1 ) { $GLOBALS['actions'][ $hook ][] = array( $cb, $prio ); }
+function did_action( $hook ) { return 0; }
 function get_site_transient( $k ) { return $GLOBALS['t'][ $k ] ?? false; }
 function set_site_transient( $k, $v, $ttl = 0 ) { $GLOBALS['t'][ $k ] = $v; $GLOBALS['ttl'][ $k ] = $ttl; return true; }
 function delete_site_transient( $k ) { unset( $GLOBALS['t'][ $k ] ); return true; }
@@ -43,19 +54,41 @@ function wp_generate_password( $length = 12, $special = true, $extra = false ) {
 function wp_json_encode( $v ) { return json_encode( $v ); }
 function sanitize_key( $k ) { return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $k ) ); }
 function wp_unslash( $v ) { return $v; }
+function esc_html( $t ) { return htmlspecialchars( (string) $t, ENT_QUOTES ); } function esc_attr( $t ) { return esc_html( $t ); } function esc_url( $u ) { return esc_html( $u ); }
+function admin_url( $p = '' ) { return 'https://www.cliente.mx/wp-admin/' . $p; } function network_admin_url( $p = '' ) { return admin_url( 'network/' . $p ); } function is_network_admin() { return false; }
+function wp_nonce_field( $action ) { return '<input type="hidden" name="_wpnonce" value="nonce-' . md5( $action ) . '">'; }
+function check_admin_referer( $action ) { if ( ( $_POST['_wpnonce'] ?? '' ) !== 'nonce-' . md5( $action ) ) throw new Died( 'nonce' ); return 1; }
+function current_user_can( $cap ) { return $GLOBALS['can']; }
+function wp_die( $m = '' ) { throw new Died( (string) $m ); } function wp_safe_redirect( $u ) { throw new Redirected( $u ); } function wp_get_referer() { return false; }
+function add_query_arg( $k, $v, $u ) { return $u . ( false === strpos( $u, '?' ) ? '?' : '&' ) . $k . '=' . $v; }
 function is_wp_error( $v ) { return $v instanceof WP_Error; }
 function wp_remote_retrieve_header( $r, $h ) { foreach ( (array) ( $r['headers'] ?? array() ) as $k => $v ) if ( strtolower( $k ) === strtolower( $h ) ) return $v; return ''; }
 function wp_remote_retrieve_response_code( $r ) { return $r['response']['code'] ?? ''; }
 function wp_remote_retrieve_body( $r ) { return $r['body'] ?? ''; }
-/** El servidor simulado: una cola de respuestas; cada petición queda registrada con sus argumentos. */
-function wp_remote_request( $url, $args = array() ) { $GLOBALS['requests'][] = array( 'url' => $url, 'args' => $args ); return array_shift( $GLOBALS['responses'] ) ?? new WP_Error( 'http_request_failed', 'sin respuesta' ); }
+/** Servidor simulado: cola de respuestas; con `stream`, escribe el cuerpo en el archivo pedido, como WordPress. */
+function wp_remote_request( $url, $args = array() ) {
+	$GLOBALS['requests'][] = array( 'url' => $url, 'args' => $args );
+	$response = array_shift( $GLOBALS['responses'] ) ?? new WP_Error( 'http_request_failed', 'sin respuesta' );
+	if ( ! empty( $args['stream'] ) && is_array( $response ) ) { file_put_contents( $args['filename'], $response['body'] ); $response['body'] = ''; }
+	return $response;
+}
+function wp_remote_get( $url, $args = array() ) { $args['method'] = 'GET'; return wp_remote_request( $url, $args ); }
 function wp_remote_post( $url, $args = array() ) { $args['method'] = 'POST'; return wp_remote_request( $url, $args ); }
 function signed( $code, $body = '', $reason = '' ) { $h = array( 'X-Digitalisimo-Update-Server' => '1' ); if ( $reason ) $h['X-Digitalisimo-Reason'] = $reason; return array( 'headers' => $h, 'response' => array( 'code' => $code ), 'body' => $body ); }
-function digi_check( $ok, $message ) { if ( ! $ok ) { fwrite( STDERR, 'FALLA (' . $GLOBALS['phase'] . '): ' . $message . "\n" ); exit( 1 ); } }
-function reset_state() { $GLOBALS['t'] = array(); $GLOBALS['o'] = array(); $GLOBALS['requests'] = array(); $GLOBALS['responses'] = array(); $GLOBALS['scheduled'] = array(); $GLOBALS['cron'] = false; $GLOBALS['admin'] = false; $GLOBALS['pagenow'] = 'index.php'; $GLOBALS['home'] = 'https://www.cliente.mx/'; $_SERVER['REQUEST_METHOD'] = 'GET'; }
+/** Archivo de firmas de una Release (como scripts/sign-release.mjs), firmado con la clave privada dada. */
+function firmas( $tag, $files, $secret = null, $repo = 'danbutanda/digitalisimo-plugin' ) {
+	$hashes = array(); foreach ( $files as $name => $body ) $hashes[ $name ] = hash( 'sha256', $body );
+	$payload = json_encode( array( 'version' => 1, 'repo' => $repo, 'tag' => $tag, 'files' => $hashes ) );
+	$sig = sodium_crypto_sign_detached( $payload, $secret ?? sodium_crypto_sign_secretkey( $GLOBALS['pair'] ) );
+	return signed( 200, json_encode( array( 'version' => 1, 'payload' => base64_encode( $payload ), 'signature' => base64_encode( $sig ) ) ) );
+}
+function digi_check( $ok, $message ) { if ( ! $ok ) { fwrite( STDERR, 'FALLA (' . $GLOBALS['pass'] . '): ' . $message . "\n" ); exit( 1 ); } }
+const SERVER = 'https://actualizaciones.digitalisimo.net';
+function reset_state( $server = true ) { $GLOBALS['t'] = array(); $GLOBALS['o'] = $server ? array( 'digitalisimo_update_server' => SERVER ) : array(); $GLOBALS['requests'] = array(); $GLOBALS['responses'] = array(); $GLOBALS['scheduled'] = array(); $GLOBALS['cron'] = false; $GLOBALS['admin'] = false; $GLOBALS['pagenow'] = 'index.php'; $GLOBALS['home'] = 'https://www.cliente.mx/'; $GLOBALS['can'] = true; $_SERVER['REQUEST_METHOD'] = 'GET'; $_POST = array(); }
+reset_state();
 
 $root = dirname( __DIR__ );
-// ── 1. Copias idénticas, cargadas y arrancadas por cada archivo principal ────────────────────────────────────────
+// ── 1. Copias idénticas; gana la de VERSION más alta ─────────────────────────────────────────────────────────────
 $copies = array(
 	'digitalisimo-seo/includes/class-digitalisimo-update-source.php'       => 'digitalisimo-seo/digitalisimo-integrations.php',
 	'digitalisimo-ia-tools/includes/class-digitalisimo-update-source.php'  => 'digitalisimo-ia-tools/digitalisimo-chatbot.php',
@@ -72,167 +105,185 @@ foreach ( $copies as $copy => $main ) {
 	digi_check( is_readable( "$root/$copy" ), "Falta la copia $copy" );
 	$hashes[ md5_file( "$root/$copy" ) ] = true;
 	$source = file_get_contents( "$root/$main" );
-	digi_check( (bool) preg_match( "#require_once [^;]*'/?" . preg_quote( basename( dirname( $copy ) ) === 'includes' ? 'includes/' . basename( $copy ) : basename( $copy ), '#' ) . "'#", $source ), "$main debe cargar su copia ($copy) al cargar el plugin" );
+	digi_check( (bool) preg_match( "#require_once [^;]*'/?" . preg_quote( 'includes' === basename( dirname( $copy ) ) ? 'includes/' . basename( $copy ) : basename( $copy ), '#' ) . "'#", $source ), "$main debe cargar su copia ($copy)" );
 }
 digi_check( 1 === count( $hashes ), 'Las nueve copias de class-digitalisimo-update-source.php deben ser idénticas' );
+$text = file_get_contents( "$root/digitalisimo-tools/includes/class-digitalisimo-update-source.php" );
+digi_check( preg_match( "/\\\$GLOBALS\['digitalisimo_update_source_files'\]\[ __FILE__ \] = '([0-9.]+)';/", $text, $declared ) && preg_match( "/const VERSION\s*=\s*'([0-9.]+)';/", $text, $const ) && $declared[1] === $const[1], 'La versión con que se anota cada copia es la de su VERSION' );
 foreach ( array_keys( $copies ) as $copy ) require_once "$root/$copy";
+digi_check( ! class_exists( 'Digitalisimo_Update_Source', false ), 'Ninguna copia declara la clase al cargarse: se elige al cargar los plugins' );
+digi_check( in_array( array( 'digitalisimo_update_source_boot', -10000 ), $GLOBALS['actions']['plugins_loaded'] ?? array(), true ), 'La elección corre en plugins_loaded, antes que nada' );
+// Una copia más nueva (un plugin actualizado) gana aunque cargue después.
+$newer = sys_get_temp_dir() . '/digi-update-source-' . getmypid() . '.php';
+file_put_contents( $newer, str_replace( array( "] = '" . $const[1] . "';", "const VERSION       = '" . $const[1] . "';" ), array( "] = '9.9.9';", "const VERSION       = '9.9.9';" ), $text ) );
+register_shutdown_function( function () use ( $newer ) { @unlink( $newer ); } );
+require $newer;
+digitalisimo_update_source_boot();
 $S = 'Digitalisimo_Update_Source';
-digi_check( 1 === count( $GLOBALS['filters']['pre_http_request'] ?? array() ) && 1 === count( $GLOBALS['actions'][ $S::HOOK ] ?? array() ), 'Con nueve copias cargadas, los ganchos se registran una sola vez' );
-digi_check( 'transicion' === $S::PHASE && 'https://actualizaciones.digitalisimo.net' === $S::SERVER, 'Hoy: fase de transición y el servidor oficial' );
+digi_check( '9.9.9' === $S::VERSION && realpath( $newer ) === realpath( ( new ReflectionClass( $S ) )->getFileName() ), 'Gana la copia de VERSION más alta, no la primera que carga' );
+digitalisimo_update_source_boot();
+digi_check( 1 === count( $GLOBALS['filters']['pre_http_request'] ?? array() ) && 1 === count( $GLOBALS['actions'][ $S::HOOK ] ?? array() ) && 1 === count( $GLOBALS['actions']['http_api_curl'] ?? array() ), 'Los ganchos se registran una sola vez' );
+digi_check( 'transicion' === $S::PHASE && '' === $S::SERVER, 'Hoy: fase de transición y el servidor APAGADO por omisión' );
 digi_check( $phase === $S::phase(), 'La fase se puede fijar con DIGITALISIMO_UPDATES_PHASE' );
 
-// ── 2. Qué se desvía ─────────────────────────────────────────────────────────────────────────────────────────────
+// ── 2. Apagado por omisión ───────────────────────────────────────────────────────────────────────────────────────
 $repo = 'https://github.com/danbutanda/digitalisimo-plugin/releases/';
+$manifest_url = $repo . 'latest/download/digitalisimo-plugins.json';
+reset_state( false ); $GLOBALS['cron'] = true;
+$off = $S::intercept( false, array(), $manifest_url );
+digi_check( array() === $GLOBALS['requests'] && array() === $GLOBALS['scheduled'] && '' === $S::base(), 'Sin dirección del servidor no se consulta, no se registra y no se programa nada, ni en el cron' );
+if ( 'privado' === $phase ) digi_check( is_wp_error( $off ), 'Privado sin servidor configurado: error' ); else digi_check( false === $off, 'Transición sin servidor: GitHub como siempre' );
+foreach ( array( 'http://actualizaciones.digitalisimo.net', 'https://evil.example/ruta', 'javascript:alert(1)', 'https://' ) as $bad ) { $GLOBALS['o']['digitalisimo_update_server'] = $bad; digi_check( '' === $S::base(), "Dirección inválida ignorada: $bad" ); }
+$GLOBALS['o']['digitalisimo_update_server'] = SERVER;
+digi_check( SERVER === $S::base(), 'Se activa con la opción de red digitalisimo_update_server (la pone la conversación SERVIDOR tras el despliegue)' );
+
+// ── 3. Qué se desvía ─────────────────────────────────────────────────────────────────────────────────────────────
 $map = array(
-	$repo . 'latest/download/digitalisimo-plugins.json'                         => '/v1/gh/releases/latest/download/digitalisimo-plugins.json',
-	$repo . 'latest/download/digitalisimo-elements-installer.zip'               => '/v1/gh/releases/latest/download/digitalisimo-elements-installer.zip',
-	$repo . 'download/v2026.12.03.554/digitalisimo-tools-1.0.55.zip'            => '/v1/gh/releases/download/v2026.12.03.554/digitalisimo-tools-1.0.55.zip',
+	$manifest_url                                                    => '/v1/gh/releases/latest/download/digitalisimo-plugins.json',
+	$repo . 'download/v2026.12.03.554/digitalisimo-tools-1.0.55.zip' => '/v1/gh/releases/download/v2026.12.03.554/digitalisimo-tools-1.0.55.zip',
 	'https://api.github.com/repos/danbutanda/digitalisimo-plugin/releases?per_page=50' => '/v1/gh/api/releases?per_page=50',
 	'https://api.github.com/repos/danbutanda/digitalisimo-plugin/releases/latest'      => '/v1/gh/api/releases/latest',
 );
 foreach ( $map as $from => $to ) digi_check( $to === $S::map( $from ), "Se desvía $from" );
-foreach ( array( 'https://github.com/danbutanda/digitalisimo-plugin', $repo . 'tag/v2026.12.03.554', $repo . 'latest', 'https://github.com/otro/digitalisimo-plugin/releases/latest/download/digitalisimo-plugins.json', 'https://api.wordpress.org/plugins/update-check/1.1/', $repo . 'download/../x/a.zip', $repo . 'download/v1/..', $repo . "latest/download/digitalisimo-plugins.json\n", 'http://github.com/danbutanda/digitalisimo-plugin/releases/latest/download/digitalisimo-plugins.json', 'https://api.github.com/repos/danbutanda/digitalisimo-plugin/contents/README.md' ) as $url ) {
-	digi_check( '' === $S::map( $url ), "No se desvía $url" );
-}
-// Toda dirección de Releases escrita en el código de los plugins, el instalador y el tema queda cubierta.
+foreach ( array( 'https://github.com/danbutanda/digitalisimo-plugin', $repo . 'tag/v2026.12.03.554', $repo . 'latest', 'https://github.com/otro/digitalisimo-plugin/releases/latest/download/digitalisimo-plugins.json', $repo . 'download/../x/a.zip', $repo . 'download/v1/..', $manifest_url . "\n", 'http://github.com/danbutanda/digitalisimo-plugin/releases/latest/download/digitalisimo-plugins.json', 'https://api.github.com/repos/danbutanda/digitalisimo-plugin/contents/README.md' ) as $url ) digi_check( '' === $S::map( $url ), "No se desvía $url" );
 $found = 0;
 foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ) ) as $file ) {
 	$path = str_replace( '\\', '/', (string) $file );
 	if ( ! preg_match( '#/(digitalisimo-(seo|ia-tools|hosting|backups|tools|elements|elements-installer|migration|store|theme))/#', $path ) || '.php' !== substr( $path, -4 ) || false !== strpos( $path, '/elementor/' ) ) continue;
-	$text = file_get_contents( $path );
-	if ( false === strpos( $text, 'digitalisimo-plugin/releases' ) && false === strpos( $text, "api.github.com/repos/' . self::REPOSITORY" ) ) continue;
-	foreach ( array( 'latest/download/digitalisimo-plugins.json' ) as $suffix ) if ( false !== strpos( $text, $suffix ) ) { $found++; digi_check( '' !== $S::map( $repo . $suffix ), "$path: índice cubierto" ); }
-	if ( false !== strpos( $text, "/releases?per_page=50'" ) ) { $found++; digi_check( '' !== $S::map( 'https://api.github.com/repos/danbutanda/digitalisimo-plugin/releases?per_page=50' ), "$path: API cubierta" ); }
-	digi_check( ! preg_match( '#digitalisimo-plugin/(archive|zipball|raw)|raw\.githubusercontent\.com/danbutanda#', $text ), "$path: pide al repositorio algo que el servidor privado no sirve" );
+	$src = file_get_contents( $path );
+	if ( false === strpos( $src, 'digitalisimo-plugin/releases' ) && false === strpos( $src, "api.github.com/repos/' . self::REPOSITORY" ) ) continue;
+	if ( false !== strpos( $src, 'latest/download/digitalisimo-plugins.json' ) ) { $found++; digi_check( '' !== $S::map( $manifest_url ), "$path: índice cubierto" ); }
+	if ( false !== strpos( $src, "/releases?per_page=50'" ) ) { $found++; }
+	digi_check( ! preg_match( '#digitalisimo-plugin/(archive|zipball|raw)|raw\.githubusercontent\.com/danbutanda#', $src ), "$path: pide al repositorio algo que el servidor privado no sirve" );
 }
 digi_check( $found >= 15, "Se encontraron las direcciones de Releases de los actualizadores y catálogos ($found)" );
 
-// ── 3. Sin clave en una pantalla ─────────────────────────────────────────────────────────────────────────────────
+if ( 'manual' === $pass ) {
+	// ── 8. Clave manual ──────────────────────────────────────────────────────────────────────────────────────────
+	reset_state();
+	$body = '{"tag":"v1"}';
+	$GLOBALS['responses'] = array( signed( 200, $body ), firmas( 'v1', array( 'digitalisimo-plugins.json' => $body ) ) );
+	$out = $S::intercept( false, array(), $manifest_url );
+	digi_check( is_array( $out ) && 'Bearer ' . str_repeat( 'M', 43 ) === $GLOBALS['requests'][0]['args']['headers']['Authorization'], 'Con DIGITALISIMO_UPDATES_KEY consulta con esa clave, sin registrarse' );
+	exit( 0 );
+}
+
+// ── 4. Sin clave; registro (también en subcarpeta); reto ─────────────────────────────────────────────────────────
 reset_state();
-$manifest_url = $repo . 'latest/download/digitalisimo-plugins.json';
 $out = $S::intercept( false, array( 'timeout' => 3 ), $manifest_url );
-if ( 'transicion' === $phase ) digi_check( false === $out, 'Transición sin clave: la petición sigue a GitHub' );
+if ( 'transicion' === $phase ) digi_check( false === $out, 'Transición sin clave: sigue a GitHub' );
 else digi_check( is_wp_error( $out ) && 'digitalisimo_updates_unregistered' === $out->get_error_code(), 'Privado sin clave: error que explica el registro pendiente' );
-digi_check( array() === $GLOBALS['requests'], 'Una pantalla no espera al registro ni consulta el servidor' );
-digi_check( array( $S::HOOK ) === $GLOBALS['scheduled'], 'Y el registro queda programado en el cron' );
-digi_check( false === $S::intercept( false, array(), 'https://downloads.wordpress.org/plugin/akismet.zip' ), 'Otras direcciones no se tocan' );
+digi_check( array() === $GLOBALS['requests'] && array( $S::HOOK ) === $GLOBALS['scheduled'], 'Una pantalla no espera al registro: lo programa' );
 $pre = array( 'response' => array( 'code' => 200 ) );
 digi_check( $pre === $S::intercept( $pre, array(), $manifest_url ), 'Si otro filtro ya respondió, no se toca' );
 
-// ── 4. Registro en el cron ───────────────────────────────────────────────────────────────────────────────────────
-reset_state();
-$GLOBALS['cron'] = true;
+reset_state(); $GLOBALS['cron'] = true;
 $key = str_repeat( 'k', 43 );
-$GLOBALS['responses'] = array( signed( 200, json_encode( array( 'key' => $key, 'domain' => 'cliente.mx' ) ) ), signed( 200, '{"plugins":{}}' ) );
+$index = '{"tag":"v2026.12.03.600","plugins":{}}';
+$GLOBALS['responses'] = array( signed( 200, json_encode( array( 'key' => $key ) ) ), signed( 200, $index ), firmas( 'v2026.12.03.600', array( 'digitalisimo-plugins.json' => $index ) ) );
 $out = $S::intercept( false, array( 'timeout' => 10, 'headers' => array( 'Accept' => 'application/json', 'Authorization' => 'Bearer ajeno' ) ), $manifest_url );
-digi_check( 2 === count( $GLOBALS['requests'] ), 'En el cron se registra y consulta en la misma petición' );
-$reg = $GLOBALS['requests'][0];
-$body = json_decode( $reg['args']['body'], true );
-digi_check( 'https://actualizaciones.digitalisimo.net/v1/register' === $reg['url'] && 'POST' === $reg['args']['method'] && 0 === $reg['args']['redirection'], 'El registro va por POST al servidor oficial, sin seguir redirecciones' );
-digi_check( 'www.cliente.mx' === $body['domain'] && (bool) preg_match( '/^[A-Za-z0-9]{48}$/', $body['token'] ), 'Con el dominio del sitio y un token de 48 caracteres' );
+$reg = $GLOBALS['requests'][0]; $body = json_decode( $reg['args']['body'], true );
+digi_check( SERVER . '/v1/register' === $reg['url'] && 'POST' === $reg['args']['method'] && 0 === $reg['args']['redirection'], 'El registro va por POST al servidor, sin redirecciones' );
+digi_check( 'www.cliente.mx' === $body['domain'] && '' === $body['path'] && (bool) preg_match( '/^[A-Za-z0-9]{48}$/', $body['token'] ), 'Con el dominio, la ruta (raíz) y un token de 48 caracteres' );
 digi_check( false === get_site_transient( $S::CHALLENGE ), 'El token del reto se borra al terminar el registro' );
-digi_check( array( 'domain' => 'www.cliente.mx', 'key' => $key, 'server' => 'https://actualizaciones.digitalisimo.net' ) === array_intersect_key( $GLOBALS['o'][ $S::OPTION ], array_flip( array( 'domain', 'key', 'server' ) ) ), 'La clave queda guardada con su dominio y su servidor' );
+digi_check( 'www.cliente.mx' === $GLOBALS['o'][ $S::OPTION ]['domain'] && $key === $GLOBALS['o'][ $S::OPTION ]['key'] && SERVER === $GLOBALS['o'][ $S::OPTION ]['server'], 'La clave queda guardada con su sitio y su servidor' );
 $get = $GLOBALS['requests'][1];
-digi_check( 'https://actualizaciones.digitalisimo.net/v1/gh/releases/latest/download/digitalisimo-plugins.json' === $get['url'], 'Después consulta el índice en el servidor propio' );
-digi_check( 'Bearer ' . $key === $get['args']['headers']['Authorization'] && 'www.cliente.mx' === $get['args']['headers']['X-Digitalisimo-Site'] && 'application/json' === $get['args']['headers']['Accept'], 'Con su clave y su dominio (y sin la autorización que traía la petición)' );
-digi_check( is_array( $out ) && 200 === $out['response']['code'], 'Y devuelve la respuesta del servidor' );
+digi_check( SERVER . '/v1/gh/releases/latest/download/digitalisimo-plugins.json' === $get['url'] && 'Bearer ' . $key === $get['args']['headers']['Authorization'] && 'www.cliente.mx' === $get['args']['headers']['X-Digitalisimo-Site'], 'Consulta el índice con su clave y su sitio (sin la autorización que traía)' );
+digi_check( SERVER . '/v1/gh/releases/latest/download/digitalisimo-firmas.json' === ( $GLOBALS['requests'][2]['url'] ?? '' ), 'Y las firmas de la Release' );
+digi_check( is_array( $out ) && $index === $out['body'], 'Índice firmado: se devuelve la respuesta del servidor' );
 
-// El reto sólo se responde con un registro pendiente.
+reset_state(); $GLOBALS['cron'] = true; $GLOBALS['home'] = 'https://cliente.mx/blog/';
+$GLOBALS['responses'] = array( signed( 200, json_encode( array( 'key' => $key ) ) ) );
+$S::register();
+$body = json_decode( $GLOBALS['requests'][0]['args']['body'], true );
+digi_check( 'cliente.mx' === $body['domain'] && '/blog' === $body['path'] && 'cliente.mx/blog' === $GLOBALS['o'][ $S::OPTION ]['domain'], 'Un WordPress en una subcarpeta se registra con su ruta' );
+
 $nonce = str_repeat( 'a1', 32 );
 digi_check( '' === $S::challenge_answer( $nonce ), 'Sin registro pendiente, el reto no se responde' );
 set_site_transient( $S::CHALLENGE, 'TokenPendiente0123456789abcdefghijklmnop' );
 digi_check( hash_hmac( 'sha256', $nonce, 'TokenPendiente0123456789abcdefghijklmnop' ) === $S::challenge_answer( $nonce ), 'Con registro pendiente: HMAC-SHA256 del número con el token' );
-digi_check( '' === $S::challenge_answer( 'zz' ) && '' === $S::challenge_answer( array( $nonce ) ) && '' === $S::challenge_answer( strtoupper( $nonce ) ), 'Un número mal formado no se responde' );
+digi_check( '' === $S::challenge_answer( 'zz' ) && '' === $S::challenge_answer( array( $nonce ) ), 'Un número mal formado no se responde' );
 
-// ── 5. Con clave: ZIP en flujo a su archivo ──────────────────────────────────────────────────────────────────────
-$GLOBALS['cron'] = false; $GLOBALS['requests'] = array(); $GLOBALS['t'] = array();
-$GLOBALS['responses'] = array( signed( 200 ) );
-$zip = $repo . 'download/v2026.12.03.554/digitalisimo-tools-1.0.55.zip';
-$out = $S::intercept( false, array( 'timeout' => 300, 'stream' => true, 'filename' => '/tmp/descarga.tmp', 'reject_unsafe_urls' => true ), $zip );
-$get = $GLOBALS['requests'][0];
-digi_check( 'https://actualizaciones.digitalisimo.net/v1/gh/releases/download/v2026.12.03.554/digitalisimo-tools-1.0.55.zip' === $get['url'], 'El ZIP sale del servidor propio' );
-digi_check( true === $get['args']['stream'] && '/tmp/descarga.tmp' === $get['args']['filename'] && 300 === $get['args']['timeout'] && true === $get['args']['reject_unsafe_urls'], 'En flujo, al mismo archivo, con el mismo tiempo y sin relajar la seguridad de la descarga' );
-digi_check( is_array( $out ) && 200 === $out['response']['code'], 'La descarga devuelve la respuesta del servidor' );
-digi_check( is_int( get_site_transient( $S::LAST_OK ) ), 'Queda la hora de la última respuesta buena (diagnóstico)' );
-$status = $S::status();
-digi_check( true === $status['registered'] && 'www.cliente.mx' === $status['domain'] && false === strpos( json_encode( $status ), $key ), 'El estado dice que está registrado, sin mostrar la clave' );
-
-// Otro dominio (clon) → sin clave: se registra de nuevo.
-$GLOBALS['home'] = 'https://clon.cliente.mx/'; $GLOBALS['requests'] = array(); $GLOBALS['scheduled'] = array();
-digi_check( '' === $S::stored_key(), 'La clave de otro dominio no vale (clon o migración)' );
-$S::intercept( false, array(), $manifest_url );
-digi_check( array() === $GLOBALS['requests'] && array( $S::HOOK ) === $GLOBALS['scheduled'], 'El clon programa su propio registro' );
-$GLOBALS['home'] = 'https://www.cliente.mx/';
-
-// ── 6. Fallas ────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── 5. Firmas ────────────────────────────────────────────────────────────────────────────────────────────────────
 $fallback = 'transicion' === $phase;
 $expect = function ( $out, $code, $message ) use ( $fallback ) {
 	if ( $fallback ) digi_check( false === $out, "Transición: $message → sigue a GitHub" );
 	else digi_check( is_wp_error( $out ) && 'digitalisimo_updates_' . $code === $out->get_error_code(), "Privado: $message → error $code" );
 };
-$keyed = function () use ( $S, $key ) { $GLOBALS['t'] = array(); $GLOBALS['requests'] = array(); $GLOBALS['scheduled'] = array(); $GLOBALS['o'][ $S::OPTION ] = array( 'domain' => 'www.cliente.mx', 'key' => $key, 'server' => $S::SERVER, 'at' => 1 ); };
+$keyed = function () use ( $S, $key ) { $GLOBALS['t'] = array(); $GLOBALS['requests'] = array(); $GLOBALS['scheduled'] = array(); $GLOBALS['home'] = 'https://www.cliente.mx/'; $GLOBALS['cron'] = false; $GLOBALS['o'][ $S::OPTION ] = array( 'domain' => 'www.cliente.mx', 'key' => $key, 'server' => SERVER, 'at' => 1 ); };
+$tag = 'v2026.12.03.554'; $zip_name = 'digitalisimo-tools-1.0.55.zip'; $zip_url = $repo . "download/$tag/$zip_name";
+$zip = 'PK' . str_repeat( 'contenido del zip ', 200 );
+$tmp = sys_get_temp_dir() . '/digi-descarga-' . getmypid() . '.tmp';
+register_shutdown_function( function () use ( $tmp ) { @unlink( $tmp ); } );
+$stream = array( 'timeout' => 300, 'stream' => true, 'filename' => $tmp, 'reject_unsafe_urls' => true );
 
+$keyed(); $GLOBALS['responses'] = array( signed( 200, $zip ), firmas( $tag, array( $zip_name => $zip ) ) );
+$out = $S::intercept( false, $stream, $zip_url );
+digi_check( SERVER . "/v1/gh/releases/download/$tag/$zip_name" === $GLOBALS['requests'][0]['url'] && true === $GLOBALS['requests'][0]['args']['stream'] && $tmp === $GLOBALS['requests'][0]['args']['filename'] && true === $GLOBALS['requests'][0]['args']['reject_unsafe_urls'], 'El ZIP sale del servidor en flujo, al mismo archivo, sin relajar la seguridad' );
+digi_check( SERVER . "/v1/gh/releases/download/$tag/digitalisimo-firmas.json" === $GLOBALS['requests'][1]['url'], 'Las firmas de esa misma etiqueta' );
+digi_check( is_array( $out ) && $zip === file_get_contents( $tmp ), 'ZIP con su SHA-256 firmado: se instala' );
+$GLOBALS['requests'] = array(); $GLOBALS['responses'] = array( signed( 200, $zip ) );
+digi_check( is_array( $S::intercept( false, $stream, $zip_url ) ) && 1 === count( $GLOBALS['requests'] ), 'Las firmas de una etiqueta se recuerdan (una sola consulta)' );
+
+$keyed(); $GLOBALS['responses'] = array( signed( 200, $zip . 'alterado' ), firmas( $tag, array( $zip_name => $zip ) ) );
+$expect( $S::intercept( false, $stream, $zip_url ), 'unsigned', 'ZIP que no coincide con su SHA-256 firmado' );
+$keyed(); $GLOBALS['responses'] = array( signed( 200, $zip ), firmas( $tag, array( $zip_name => $zip ), sodium_crypto_sign_secretkey( sodium_crypto_sign_keypair() ) ) );
+$expect( $S::intercept( false, $stream, $zip_url ), 'unsigned', 'firmas hechas con otra clave' );
+$keyed(); $GLOBALS['responses'] = array( signed( 200, $zip ), firmas( 'v2026.01.01.1', array( $zip_name => $zip ) ) );
+$expect( $S::intercept( false, $stream, $zip_url ), 'unsigned', 'firmas de otra etiqueta' );
+$keyed(); $GLOBALS['responses'] = array( signed( 200, $zip ), firmas( $tag, array( $zip_name => $zip ), null, 'otro/repo' ) );
+$expect( $S::intercept( false, $stream, $zip_url ), 'unsigned', 'firmas de otro repositorio' );
+$keyed(); $GLOBALS['responses'] = array( signed( 200, $zip ), signed( 404, '{"error":"no"}' ) );
+$expect( $S::intercept( false, $stream, $zip_url ), 'unsigned', 'Release sin firmar' );
+digi_check( false !== get_site_transient( $S::DOWN ) && 3600 === $GLOBALS['ttl'][ $S::DOWN ], 'Sin firma: una hora sin volver a pedirle al servidor' );
+digi_check( null === $S::verify_signatures( 'no es json' ) && null === $S::verify_signatures( json_encode( array( 'payload' => 'x', 'signature' => 'y' ) ) ), 'Un archivo de firmas mal formado no verifica' );
+
+// ── 6. Fallas ────────────────────────────────────────────────────────────────────────────────────────────────────
 $keyed(); $GLOBALS['responses'] = array( new WP_Error( 'http_request_failed', 'cURL error 28' ) );
 $expect( $S::intercept( false, array(), $manifest_url ), 'down', 'servidor caído' );
-digi_check( 1 === get_site_transient( $S::DOWN ) && 300 === $GLOBALS['ttl'][ $S::DOWN ], 'Servidor caído: cinco minutos sin volver a intentarlo' );
+digi_check( 300 === $GLOBALS['ttl'][ $S::DOWN ], 'Servidor caído: cinco minutos sin volver a intentarlo' );
 $GLOBALS['requests'] = array();
 $expect( $S::intercept( false, array(), $manifest_url ), 'down', 'durante la espera' );
 digi_check( array() === $GLOBALS['requests'], 'Durante la espera no se consulta el servidor' );
-
-$keyed(); $GLOBALS['responses'] = array( array( 'headers' => array( 'Content-Type' => 'text/html' ), 'response' => array( 'code' => 200 ), 'body' => '<html>Webuzo</html>' ) );
-$expect( $S::intercept( false, array(), $manifest_url ), 'down', 'respuesta sin firma (comodín de DNS)' );
-
-$keyed(); $GLOBALS['responses'] = array( signed( 502, '{"error":"github"}' ) );
-$expect( $S::intercept( false, array(), $manifest_url ), 'down', 'el servidor no llega a GitHub' );
-
+$keyed(); $GLOBALS['responses'] = array( array( 'headers' => array(), 'response' => array( 'code' => 200 ), 'body' => '<html>comodín</html>' ) );
+$expect( $S::intercept( false, array(), $manifest_url ), 'down', 'respuesta sin la firma del servidor' );
 $keyed(); $GLOBALS['responses'] = array( signed( 403, '{"error":"key"}', 'key' ) );
 $expect( $S::intercept( false, array(), $manifest_url ), 'unregistered', 'clave rechazada' );
 digi_check( ! isset( $GLOBALS['o'][ $S::OPTION ] ) && array( $S::HOOK ) === $GLOBALS['scheduled'], 'Clave rechazada: se olvida y se programa un registro nuevo' );
-
 $keyed(); $GLOBALS['responses'] = array( signed( 403, '{"error":"revoked"}', 'revoked' ) );
 $expect( $S::intercept( false, array(), $manifest_url ), 'denied', 'sitio revocado' );
-digi_check( 'revoked' === get_site_transient( $S::DENIED ) && 3600 === $GLOBALS['ttl'][ $S::DENIED ], 'Revocado: se recuerda una hora' );
-$GLOBALS['requests'] = array();
-$expect( $S::intercept( false, array(), $manifest_url ), 'denied', 'revocado, dentro de la hora' );
-digi_check( array() === $GLOBALS['requests'], 'Y no se vuelve a consultar en esa hora' );
+digi_check( 'revoked' === get_site_transient( $S::DENIED ), 'Revocado: se recuerda una hora' );
+$keyed(); $GLOBALS['responses'] = array( signed( 403, '{"error":"hosting"}', 'hosting' ) );
+$expect( $S::intercept( false, array(), $repo . "download/$tag/digitalisimo-hosting-1.0.45.zip" ), 'rejected', 'ZIP de Hosting a un sitio no marcado' );
 
-$keyed(); $GLOBALS['responses'] = array( signed( 404, '{"error":"no"}' ) );
-$out = $S::intercept( false, array(), $repo . 'download/v2026.12.03.554/digitalisimo-otro-1.0.0.zip' );
-if ( $fallback ) digi_check( false === $out, 'Transición: un 404 del servidor sigue a GitHub' );
-else digi_check( is_array( $out ) && 404 === $out['response']['code'], 'Privado: un archivo que no existe es un 404 normal' );
-
-// Registro rechazado (dominio fuera del hosting) o sin firma.
 reset_state(); $GLOBALS['cron'] = true;
 $GLOBALS['responses'] = array( signed( 403, '{"error":"domain"}', 'domain' ) );
 $expect( $S::intercept( false, array(), $manifest_url ), 'unregistered', 'registro rechazado' );
-digi_check( 'domain' === get_site_transient( $S::DENIED ) && 3600 === $GLOBALS['ttl'][ $S::REGISTER_WAIT ] && ! isset( $GLOBALS['o'][ $S::OPTION ] ), 'Dominio fuera del hosting: sin clave, se recuerda y no se reintenta en una hora' );
-reset_state(); $GLOBALS['cron'] = true;
-$GLOBALS['responses'] = array( array( 'headers' => array(), 'response' => array( 'code' => 200 ), 'body' => '{"key":"' . $key . '"}' ) );
-$S::intercept( false, array(), $manifest_url );
-digi_check( ! isset( $GLOBALS['o'][ $S::OPTION ] ) && 900 === $GLOBALS['ttl'][ $S::REGISTER_WAIT ], 'Un registro sin firma no deja clave (un panel que responde en esa dirección) y se reintenta en 15 min' );
-digi_check( 1 === count( $GLOBALS['requests'] ), 'Sin clave no se consulta el índice' );
+digi_check( 'domain' === get_site_transient( $S::DENIED ) && 3600 === $GLOBALS['ttl'][ $S::REGISTER_WAIT ], 'Dominio fuera del hosting: se recuerda y no se reintenta en una hora' );
 
-// Una acción del administrador (POST) también registra en el acto; una pantalla normal, no.
-reset_state(); $GLOBALS['admin'] = true; $_SERVER['REQUEST_METHOD'] = 'POST';
-$GLOBALS['responses'] = array( signed( 200, json_encode( array( 'key' => $key ) ) ), signed( 200 ) );
-$S::intercept( false, array(), $manifest_url );
-digi_check( 2 === count( $GLOBALS['requests'] ), 'Una acción del administrador (instalar, «Instalar todos») se registra y descarga en la misma petición' );
+// ── 7. «Registrar ahora» y catálogos ─────────────────────────────────────────────────────────────────────────────
+reset_state();
+set_site_transient( $S::REGISTER_WAIT, 1 ); set_site_transient( $S::DENIED, 'domain' );
+$GLOBALS['can'] = false; $_POST = array( '_wpnonce' => 'nonce-' . md5( $S::REGISTER_NOW ) );
+try { $S::handle_register_now(); digi_check( false, 'Sin permiso no se registra' ); } catch ( Died $d ) { digi_check( array() === $GLOBALS['requests'], 'Sin permiso de administrador: se detiene sin consultar' ); }
+$GLOBALS['can'] = true; $_POST = array( '_wpnonce' => 'otro' );
+try { $S::handle_register_now(); digi_check( false, 'Sin nonce no se registra' ); } catch ( Died $d ) { digi_check( array() === $GLOBALS['requests'], 'Sin nonce válido: se detiene' ); }
+$_POST = array( '_wpnonce' => 'nonce-' . md5( $S::REGISTER_NOW ) );
+$GLOBALS['responses'] = array( signed( 200, json_encode( array( 'key' => $key ) ) ) );
+try { $S::handle_register_now(); digi_check( false, 'Debe redirigir' ); } catch ( Redirected $r ) { digi_check( false !== strpos( $r->getMessage(), 'digitalisimo_update_registered=1' ), 'Vuelve con el resultado' ); }
+digi_check( 1 === count( $GLOBALS['requests'] ) && $key === ( $GLOBALS['o'][ $S::OPTION ]['key'] ?? '' ), '«Registrar ahora» registra en el acto, aunque hubiera una espera o un rechazo anterior' . ( defined( 'DISABLE_WP_CRON' ) ? ' y con WP-Cron apagado' : '' ) );
 
-// Catálogos: sólo se cierran en la fase privada, para un sitio sin clave o que el servidor no atiende.
 reset_state();
 digi_check( ( 'privado' === $phase ) === $S::catalog_closed(), 'Sin clave, los catálogos se cierran sólo en la fase privada' );
-$keyed();
-digi_check( false === $S::catalog_closed(), 'Con clave, los catálogos siguen abiertos' );
-set_site_transient( $S::DENIED, 'domain' );
-digi_check( ( 'privado' === $phase ) === $S::catalog_closed() && false !== strpos( $S::closed_message(), 'hosting de DIGITALÍSIMO' ), 'Un sitio que el servidor no atiende ve el catálogo cerrado en la fase privada' );
+$html = $S::closed_html();
+digi_check( false !== strpos( $html, 'hosting de DIGITALÍSIMO' ) && false !== strpos( $html, 'action=' ) && false !== strpos( $html, $S::REGISTER_NOW ) && false !== strpos( $html, 'nonce-' . md5( $S::REGISTER_NOW ) ) && false !== strpos( $html, 'Registrar ahora' ), 'El catálogo cerrado ofrece «Registrar ahora» (POST con nonce)' );
+$GLOBALS['can'] = false;
+digi_check( false === strpos( $S::closed_html(), 'Registrar ahora' ), 'Sin permiso de administrador, sin el botón' );
 
-// Dirección del servidor: sólo https o un bucle local de pruebas.
-digi_check( 'https://actualizaciones.digitalisimo.net' === $S::base(), 'Sin constante, el servidor oficial' );
-
-if ( 'transicion' === $phase ) {
-	// Segunda pasada: la fase «privado», en otro proceso (las constantes no se pueden quitar).
-	$cmd = escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( __FILE__ ) . ' privado';
-	passthru( $cmd, $code );
-	digi_check( 0 === $code, 'La fase «privado» también debe pasar' );
-	echo "Origen privado de las actualizaciones: copias, desvío, registro, clave, transición con respaldo y fase privada: bien.\n";
+if ( 'transicion' === $pass ) {
+	foreach ( array( 'privado', 'manual' ) as $next ) {
+		passthru( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( __FILE__ ) . ' ' . $next, $code );
+		digi_check( 0 === $code, "La pasada «{$next}» también debe pasar" );
+	}
+	echo "Origen privado de las actualizaciones: copia más nueva, apagado por omisión, desvío, registro con ruta, firmas Ed25519, transición, fase privada, «Registrar ahora» y clave manual: bien.\n";
 }

@@ -19,14 +19,16 @@ define( 'ABSPATH', $root . '/' );
 define( 'WP_PLUGIN_DIR', $root . '/plugins' );
 define( 'MINUTE_IN_SECONDS', 60 );
 define( 'HOUR_IN_SECONDS', 3600 );
-if ( 'privado' === $phase ) define( 'DIGITALISIMO_UPDATES_PHASE', 'privado' );
+// En la pasada privada, además, sin WP-Cron: el catálogo cerrado no puede depender del cron para registrarse.
+if ( 'privado' === $phase ) { define( 'DIGITALISIMO_UPDATES_PHASE', 'privado' ); define( 'DISABLE_WP_CRON', true ); }
 register_shutdown_function( function () use ( $root ) { exec( 'rm -rf ' . escapeshellarg( $root ) ); } );
 
 class Redirected extends Exception {}
 class Died extends Exception {}
 class WP_Error { public $code; public $message; public function __construct( $code = '', $message = '' ) { $this->code = $code; $this->message = $message; } }
 $GLOBALS['cache'] = array(); $GLOBALS['site_options'] = array(); $GLOBALS['options'] = array(); $GLOBALS['installs'] = array(); $GLOBALS['remote'] = array();
-function add_filter() {} function add_action() {} function do_action() {} function register_activation_hook() {}
+function add_filter() {} function add_action() {} function do_action() {} function register_activation_hook() {} function did_action() { return 0; }
+function wp_nonce_field( $action ) { return '<input type="hidden" name="_wpnonce" value="' . wp_create_nonce( $action ) . '">'; }
 function plugin_basename( $file ) { return basename( dirname( $file ) ) . '/' . basename( $file ); }
 function is_multisite() { return false; } function is_network_admin() { return false; } function is_admin() { return true; }
 function current_user_can() { return true; }
@@ -67,6 +69,7 @@ require $base . '/digitalisimo-tools/includes/class-digitalisimo-update-source.p
 require $base . '/digitalisimo-seo/includes/class-plugin-catalog.php';
 require $base . '/digitalisimo-tools/includes/class-plugin-catalog.php';
 require $base . '/digitalisimo-elements-installer/digitalisimo-elements-installer.php';
+digitalisimo_update_source_boot();
 
 function digi_check( $ok, $message ) { if ( ! $ok ) { fwrite( STDERR, 'FALLA (' . $GLOBALS['phase'] . '): ' . $message . "\n" ); exit( 1 ); } }
 function invoke( $class, $method, ...$args ) { $m = new ReflectionMethod( $class, $method ); if ( PHP_VERSION_ID < 80100 ) $m->setAccessible( true ); return $m->invoke( null, ...$args ); }
@@ -77,7 +80,8 @@ function manifest() {
 }
 function site( $registered, $denied = false ) {
 	$GLOBALS['cache'] = array( 'digitalisimo_plugins_manifest' => manifest() );
-	$GLOBALS['site_options'] = $registered ? array( 'digitalisimo_update_key' => array( 'domain' => 'cliente.mx', 'key' => str_repeat( 'k', 43 ), 'server' => 'https://actualizaciones.digitalisimo.net', 'at' => 1 ) ) : array();
+	$GLOBALS['site_options'] = array( 'digitalisimo_update_server' => 'https://actualizaciones.digitalisimo.net' );
+	if ( $registered ) $GLOBALS['site_options']['digitalisimo_update_key'] = array( 'domain' => 'cliente.mx', 'key' => str_repeat( 'k', 43 ), 'server' => 'https://actualizaciones.digitalisimo.net', 'at' => 1 );
 	if ( $denied ) $GLOBALS['cache']['digitalisimo_update_server_denied'] = 'domain';
 	$GLOBALS['installs'] = array(); $_GET = array(); $_REQUEST = array();
 }
@@ -101,7 +105,8 @@ foreach ( $catalogs as $label => list( $class, $actions ) ) {
 		$html = render( $class );
 		if ( $closed ) {
 			digi_check( false !== strpos( $html, 'sólo en los sitios alojados en el hosting de DIGITALÍSIMO' ), "$case: la pantalla explica que es sólo del hosting" );
-			digi_check( false === strpos( $html, '<table' ) && false === strpos( $html, 'button-primary' ) && false === strpos( $html, '9.0.0' ), "$case: sin tabla, sin botones y sin versiones publicadas" );
+			digi_check( false === strpos( $html, '<table' ) && false === strpos( $html, 'button-primary' ) && false === strpos( $html, '9.0.0' ), "$case: sin tabla, sin botones de instalar y sin versiones publicadas" );
+			digi_check( false !== strpos( $html, 'Registrar ahora' ) && false !== strpos( $html, 'digitalisimo_update_register_now' ), "$case: con «Registrar ahora» (sin depender de WP-Cron)" );
 			foreach ( $actions as list( $method, $action, $slug ) ) {
 				$result = run_action( $class, $method, $action, $slug );
 				digi_check( 0 === strpos( $result, 'die:' ) && false !== strpos( $result, 'hosting de DIGITALÍSIMO' ) && array() === $GLOBALS['installs'], "$case: «{$method}» por URL se detiene sin descargar nada ($result)" );
