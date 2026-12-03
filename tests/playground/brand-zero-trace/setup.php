@@ -22,6 +22,20 @@ try {
 	if ( is_wp_error( $activated ) ) {
 		throw new RuntimeException( 'No se activó Elements: ' . $activated->get_error_message() );
 	}
+	// TODOS=1: los demás plugins y el tema (auditoría común de cero rastro). Uno que no active (Tienda sin WooCommerce) se
+	// anota y se sigue.
+	$todos = array();
+	if ( ! empty( $opts['todos'] ) ) {
+		foreach ( array( 'digitalisimo-seo/digitalisimo-integrations.php', 'digitalisimo.chatbot/digitalisimo-chatbot.php', 'digitalisimo-hosting/digitalisimo-hosting.php', 'digitalisimo-backups/digitalisimo-backups.php', 'digitalisimo-tools/digitalisimo-tools.php', 'digitalisimo-migration/digitalisimo-migration.php', 'digitalisimo-store/digitalisimo-store.php', 'digitalisimo-security/digitalisimo-security.php' ) as $file ) {
+			if ( ! is_file( WP_PLUGIN_DIR . '/' . $file ) ) continue;
+			$r = activate_plugin( $file );
+			$todos[ $file ] = is_wp_error( $r ) ? $r->get_error_message() : 'activo';
+		}
+		if ( wp_get_theme( 'digitalisimo-theme' )->exists() ) {
+			switch_theme( 'digitalisimo-theme' );
+			$todos['tema'] = get_template();
+		}
+	}
 	update_option( 'elementor_mcp_enabled', true );
 	update_option( 'permalink_structure', '' );
 	update_option( 'WPLANG', 'es_MX' );
@@ -62,7 +76,7 @@ try {
 		throw new RuntimeException( 'Sin contraseña de aplicación: ' . $created->get_error_message() );
 	}
 	file_put_contents( $dir . '/secrets.json', wp_json_encode( array( 'password' => $created[0] ) ) );
-	file_put_contents( $dir . '/setup.json', wp_json_encode( array( 'page' => $page, 'draft' => $draft, 'image' => $url, 'core' => class_exists( 'Digitalisimo_Elements_Core' ) ? Digitalisimo_Elements_Core::dir() : '', 'versions' => 'WordPress ' . $GLOBALS['wp_version'] . ' · PHP ' . PHP_VERSION ) ) );
+	file_put_contents( $dir . '/setup.json', wp_json_encode( array( 'todos' => $todos, 'page' => $page, 'draft' => $draft, 'image' => $url, 'core' => class_exists( 'Digitalisimo_Elements_Core' ) ? Digitalisimo_Elements_Core::dir() : '', 'versions' => 'WordPress ' . $GLOBALS['wp_version'] . ' · PHP ' . PHP_VERSION ) ) );
 } catch ( Throwable $e ) {
 	file_put_contents( $dir . '/setup-error.txt', $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine() );
 }

@@ -688,6 +688,16 @@ jobs:
           node tests/elements-marca-vocabulario.mjs
           # La auditoría de cero rastro completa falla hasta la fase 2 (se corre a mano con el ZIP y el Playground); aquí, sus excepciones internas justificadas.
           node tests/brand-zero-trace.mjs --solo-sitio
+          # Cero rastro en todos los plugins y el tema (pedido del dueño del 2026-12-03): auditoría común de lo servible
+          # (tests/brand-zero-trace.json, con sus excepciones justificadas) y la marca en los textos visibles del PHP.
+          node tests/brand-zero-trace.mjs --todos
+          php tests/seo-brand-static.php
+          php tests/ia-brand-static.php
+          php tests/hosting-brand-static.php
+          php tests/backups-brand-static.php
+          php tests/tools-brand-static.php
+          php tests/theme-brand-static.php
+          php tests/elements-brand-static.php
           php tests/elements-f7b-presentation.php
           node tests/elements-f7b-presentation.mjs
           node tests/elements-f7b-presentation-chrome.mjs
@@ -751,6 +761,11 @@ jobs:
         env:
           DIGITALISIMO_PACKAGE_DIR: ${{ runner.temp }}/digitalisimo-suite
         run: node tests/validate-suite.mjs
+      - name: Cero rastro en los ZIP construidos
+        # Lo mismo que tests/brand-zero-trace.mjs --todos sobre los archivos, más que ningún .md ni .txt quede servible.
+        env:
+          DIGITALISIMO_PACKAGE_DIR: ${{ runner.temp }}/digitalisimo-suite
+        run: node tests/brand-zero-trace.mjs --todos --dist
       - name: Comprobar que los plugins modificados superan su versión publicada
         if: steps.modules.outputs.names != ''
         env:

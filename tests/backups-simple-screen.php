@@ -15,6 +15,7 @@
  *   T6  una sola franja de avisos (y el aviso de escritorio no se repite en la pantalla);
  *   T7  subsitio: una línea y el enlace a la red, sin formularios;
  *   T8  ningún secreto ni ruta del almacén en el HTML, y los textos de antes que nombraban otra pantalla ya no están;
+ *   T15 cero rastro: «Importar» y «Subir un respaldo» sólo nombran Backuply, UpdraftPlus o Webuzo con respaldos suyos;
  *   T14 (H26 del ensayo E5) con la configuración de un respaldo pendiente, la franja dice a la vista lo que se pierde al
  *       aplicarla (≤ 140 caracteres) y «Aplicar la del respaldo» sólo aplica con APLICAR escrito (lo comprueba el handler).
  * Con --fixture <carpeta> deja las pantallas en HTML para tests/backups-simple-screen-chrome.mjs.
@@ -249,6 +250,23 @@ try {
 			$seen = ss_visible( ss_render( 'tools', false, array( 'open' => $id ) ) );
 			ss_check( $seen['longest'][0] <= 140, '«' . $id . '» abierta enseña un texto de ' . $seen['longest'][0] . ' caracteres: ' . $seen['longest'][1] );
 		}
+	} );
+
+	// Cero rastro (pedido del dueño del 2026-12-03): un sistema de respaldos ajeno sólo se nombra si este sitio tiene
+	// respaldos suyos; sin ninguno, «Importar» y «Subir un respaldo» hablan de «otro sistema».
+	ss_case( 'T15 · cero rastro: «Importar» y «Subir» sólo nombran un sistema ajeno con respaldos suyos', function() use ( $tools ) {
+		// El texto que se ve (sin etiquetas, atributos ni scripts): los nombres de campos como backuply_file no cuentan.
+		$text = function ( $html ) { return html_entity_decode( strip_tags( (string) preg_replace( '#<(script|style)\b.*?</\1>#s', '', $html ) ), ENT_QUOTES, 'UTF-8' ); };
+		$open = $text( $tools . ss_render( 'tools', false, array( 'open' => 'import' ) ) . ss_render( 'tools', false, array( 'open' => 'upload' ) ) );
+		foreach ( array( 'Backuply', 'UpdraftPlus', 'Webuzo' ) as $name ) ss_check( false === strpos( $open, $name ), '«Herramientas» nombra ' . $name . ' sin respaldos suyos en el sitio: ' . ( preg_match( '/.{0,60}' . $name . '.{0,40}/u', $open, $m ) ? $m[0] : '' ) );
+		ss_check( false !== strpos( $tools, '<strong>Importar de otro sistema de respaldos</strong>' ), 'Sin respaldos ajenos, la sección no se llama «Importar de otro sistema de respaldos».' );
+		@mkdir( WP_CONTENT_DIR . '/updraft', 0700, true );
+		$piece = WP_CONTENT_DIR . '/updraft/backup_2026-11-02-1000_Sitio_0a1b2c3d4e5f-db.gz';
+		file_put_contents( $piece, 'x' );
+		try {
+			$with = ss_render( 'tools', false, array( 'open' => 'import' ) );
+			ss_check( false !== strpos( $with, '<strong>Importar de UpdraftPlus</strong>' ) && false === strpos( $text( $with ), 'Backuply' ) && false === strpos( $text( $with ), 'Webuzo' ), 'Con un conjunto de UpdraftPlus, la sección no lo nombra sólo a él.' );
+		} finally { @unlink( $piece ); }
 	} );
 
 	// Revisión de 1.0.74 (H2): cada acción de «Herramientas», de «Respaldos guardados en los destinos» y de la conexión

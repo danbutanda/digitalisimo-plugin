@@ -14,6 +14,10 @@
 #                  publicar. Con MARCA=off, los originales se despliegan en uploads/ y todo funciona como hoy.
 #   ELEMENTS_DIR   Elements a auditar (por defecto digitalisimo-elements/ del repositorio; se copia), p. ej. un
 #                  `git archive` de origin/main para el «antes»
+#   TODOS=1        además los otros plugins y el tema (auditoría común, tests/brand-zero-trace.mjs --todos): se montan
+#                  y activan todos, el tema DIGITALÍSIMO queda activo y se cuentan los nombres de referencia que no son
+#                  «elementor» (tests/brand-zero-trace.json) en el front, sus CSS y JS, /wp-json/ y cada pantalla
+#                  «Digitalisimo» del escritorio (capas todos_*; deben ser 0)
 #   PHP            versión de PHP de Playground (8.2)
 #   OUT, TMPDIR, PORT (9651; bloque 9650–9659)
 set -euo pipefail
@@ -56,14 +60,26 @@ if [ "$PROTO" = 1 ]; then
   cp "$ROOT/scripts/marca-prototipo/buffer.php" "$D/proto.php" "$OUT/probe/"
 fi
 cp "$D/setup.php" "$D/probe.php" "$OUT/probe/"
-printf '{"marca":"%s","proto":%s,"paquete":%s}\n' "${MARCA:-on}" "$([ "$PROTO" = 1 ] && echo true || echo false)" "$([ "${PAQUETE:-}" = 1 ] && echo true || echo false)" > "$OUT/probe/options.json"
+cp "$ROOT/tests/brand-zero-trace.json" "$OUT/probe/terminos.json"
+MOUNTS=()
+if [ "${TODOS:-}" = 1 ]; then
+  # Carpeta del repositorio → carpeta en wp-content (IA Tools se instala como digitalisimo.chatbot).
+  for pair in digitalisimo-seo:digitalisimo-seo digitalisimo-ia-tools:digitalisimo.chatbot digitalisimo-hosting:digitalisimo-hosting digitalisimo-backups:digitalisimo-backups digitalisimo-tools:digitalisimo-tools digitalisimo-migration:digitalisimo-migration digitalisimo-store:digitalisimo-store digitalisimo-security:digitalisimo-security; do
+    [ -d "$ROOT/${pair%%:*}" ] || continue
+    cp -a "$ROOT/${pair%%:*}" "$OUT/src/${pair#*:}"
+    MOUNTS+=(--mount="$OUT/src/${pair#*:}:/wordpress/wp-content/plugins/${pair#*:}")
+  done
+  cp -a "$ROOT/digitalisimo-theme" "$OUT/src/digitalisimo-theme"
+  MOUNTS+=(--mount="$OUT/src/digitalisimo-theme:/wordpress/wp-content/themes/digitalisimo-theme")
+fi
+printf '{"marca":"%s","proto":%s,"paquete":%s,"todos":%s}\n' "${MARCA:-on}" "$([ "$PROTO" = 1 ] && echo true || echo false)" "$([ "${PAQUETE:-}" = 1 ] && echo true || echo false)" "$([ "${TODOS:-}" = 1 ] && echo true || echo false)" > "$OUT/probe/options.json"
 php="${PHP:-8.2}"
 cat > "$OUT/blueprint.json" <<JSON
 {"preferredVersions":{"php":"$php","wp":"latest"},"steps":[{"step":"defineWpConfigConsts","method":"rewrite-wp-config","consts":{"WP_ENVIRONMENT_TYPE":"local"}},{"step":"runPHP","code":"<?php require '/digi-probe/setup.php';"}]}
 JSON
 host="127.0.0.1:$PORT"
 $CLI server --php="$php" --port="$PORT" --workers=1 --site-url="http://$host" --blueprint="$OUT/blueprint.json" \
-  --mount="$OUT/src/digitalisimo-elements:/wordpress/wp-content/plugins/digitalisimo-elements" --mount="$OUT/probe:/digi-probe" > "$OUT/server.log" 2>&1 &
+  --mount="$OUT/src/digitalisimo-elements:/wordpress/wp-content/plugins/digitalisimo-elements" --mount="$OUT/probe:/digi-probe" ${MOUNTS[@]+"${MOUNTS[@]}"} > "$OUT/server.log" 2>&1 &
 SERVER=$!
 ready=0
 for i in $(seq 1 400); do
