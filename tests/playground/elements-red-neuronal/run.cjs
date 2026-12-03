@@ -210,7 +210,7 @@ async function main() {
     const titleRect = await tab.evaluate(() => { const r = document.querySelector('h1').getBoundingClientRect(); return { left: r.left + 24, top: r.top + 8, width: Math.max(1, r.width - 48), height: Math.max(1, r.height - 16) }; });
     let zona = null;
     for (let i = 0; i < 4; i++) { await sleep(400); const z = await pintados(tab, '[data-digi-red]', titleRect); zona = zona && zona.on > z.on ? zona : z; }
-    check('B5', zona && zona.on / zona.total < 0.03, 'zona reservada: casi nada pintado sobre el título (sólo alguna línea que lo cruza)', JSON.stringify(zona));
+    check('B5', zona && zona.on / zona.total < 0.005, 'zona reservada: nada pintado sobre el título (ni puntos ni líneas)', JSON.stringify(zona));
     await tab.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
     await tab.goto(`http://${host}${pathOf(urls.home)}`, { waitUntil: 'networkidle0', timeout: 180000 });
     await sleep(1500);

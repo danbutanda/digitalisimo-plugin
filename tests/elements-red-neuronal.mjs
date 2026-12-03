@@ -32,7 +32,7 @@ function ctx2d(log) {
   });
 }
 
-function mundo({ reduce = false, mobile = false, dpr = 3 } = {}) {
+function mundo({ reduce = false, mobile = false, dpr = 3, ready = 'complete' } = {}) {
   const log = [], rafs = [], ios = [], ros = [], listeners = {}, docListeners = {};
   let hidden = false;
   class El {
@@ -67,7 +67,7 @@ function mundo({ reduce = false, mobile = false, dpr = 3 } = {}) {
     return /^[a-z0-9]+$/.test(s) && e.tagName === s.toUpperCase();
   }
   const doc = {
-    readyState: 'complete', documentElement: new El('html'),
+    readyState: ready, documentElement: new El('html'),
     get hidden() { return hidden; },
     createElement: (t) => new El(t),
     addEventListener: (k, f) => { (docListeners[k] = docListeners[k] || []).push(f); },
@@ -126,6 +126,7 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   check(w.rafs.length === 1 && raiz.getAttribute('data-digi-red-estado') === 'animando', 'J2 al verse, anima', raiz.getAttribute('data-digi-red-estado'));
   w.rafs.shift()(16); w.rafs.shift()(33);
   check(w.rafs.length === 1 && w.log.includes('drawImage') && w.log.includes('stroke'), 'J2 cada cuadro dibuja puntos y sinapsis y pide el siguiente');
+  check(w.log.includes('clip') && w.log.includes('restore'), 'J2 el lienzo se recorta sobre la zona reservada (tampoco pasan líneas sobre el título)');
   w.ios[0].cb([{ isIntersecting: false }]);
   const n = w.rafs.length; if (n) w.rafs.shift()(50);
   check(w.rafs.length === 0 && raiz.getAttribute('data-digi-red-estado') === 'pausado', 'J2 fuera de pantalla se pausa');
@@ -150,6 +151,23 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   w.rafs.shift()(16);
   const puntos = w.log.filter((x) => x === 'drawImage').length;
   check(puntos >= 100 && puntos <= 160 + 40, 'J3 en el celular usa los puntos del celular', String(puntos));
+}
+
+// J8 arranque tardío: con la página aún cargando, nada anima hasta el load o el primer gesto.
+{
+  const w = mundo({ ready: 'interactive' });
+  const { raiz } = escena(w);
+  w.run();
+  w.ios[0].cb([{ isIntersecting: true }]);
+  check(w.rafs.length === 0 && raiz.getAttribute('data-digi-red-estado') === 'espera', 'J8 antes del load no anima', raiz.getAttribute('data-digi-red-estado'));
+  (w.listeners.load || []).forEach((f) => f());
+  check(w.rafs.length === 1 && raiz.getAttribute('data-digi-red-estado') === 'animando', 'J8 con el load arranca');
+  const w2 = mundo({ ready: 'interactive' });
+  const e2 = escena(w2);
+  w2.run();
+  w2.ios[0].cb([{ isIntersecting: true }]);
+  (w2.listeners.pointerdown || []).forEach((f) => f({ clientX: 1, clientY: 1 }));
+  check(w2.rafs.length === 1 && e2.raiz.getAttribute('data-digi-red-estado') === 'animando', 'J8 o con el primer gesto');
 }
 
 // J5 cuadrícula y cuadrado libre.

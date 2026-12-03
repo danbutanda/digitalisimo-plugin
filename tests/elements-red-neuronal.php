@@ -151,7 +151,7 @@ namespace {
 	$registry_src = file_get_contents( $root . '/modules/digitalisimo-widgets/class-registry.php' );
 	rn_check( str_contains( $registry_src, "'class-particles-background.php' => Particles_Background_Extension::class" ), 'R1 el registro carga «Partículas en el fondo»' );
 	foreach ( array( 'css' => $files['css'], 'js' => $files['js'] ) as $k => $f ) {
-		rn_check( filesize( $f ) < ( 'css' === $k ? 1500 : 32000 ), 'R1 peso acotado de ' . basename( $f ) . ': ' . filesize( $f ) . ' bytes' );
+		rn_check( filesize( $f ) < ( 'css' === $k ? 1500 : 36864 ), 'R1 peso acotado de ' . basename( $f ) . ': ' . filesize( $f ) . ' bytes' );
 	}
 
 	// ------------------------------------------------------------------------------------------------- R2 clásico.
