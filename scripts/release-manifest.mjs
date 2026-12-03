@@ -9,7 +9,7 @@ import { join } from 'node:path';
 const [directory, tag] = process.argv.slice(2);
 if (!directory || !/^v\d{4}\.\d{2}\.\d{2}\.\d+$/.test(tag || '')) throw new Error('Uso: release-manifest.mjs <carpeta> <vAAAA.MM.DD.N>');
 const repository = process.env.GITHUB_REPOSITORY || 'danbutanda/digitalisimo-plugin';
-const PLUGINS = ['digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store'];
+const PLUGINS = ['digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store', 'digitalisimo-security'];
 const THEMES = ['digitalisimo-theme'];
 const plugins = {}, themes = {};
 // El instalador de Elements viaja en la misma carpeta y en la Release, pero no es un paquete versionado: fuera del índice.

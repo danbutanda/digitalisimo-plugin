@@ -13,11 +13,12 @@ const modules = [
   ['digitalisimo-elements', 'pro-elements.php', 'digitalisimo-elements', 'digitalisimo-elements'],
   ['digitalisimo-migration', 'digitalisimo-migration.php', 'digitalisimo-migration', 'digitalisimo-migration'],
   ['digitalisimo-store', 'digitalisimo-store.php', 'digitalisimo-store', 'digitalisimo-store'],
+  ['digitalisimo-security', 'digitalisimo-security.php', 'digitalisimo-security', 'digitalisimo-security'],
   ['digitalisimo-theme', 'style.css', 'digitalisimo-theme', 'digitalisimo-theme'],
 ];
 const packageDir = process.env.DIGITALISIMO_PACKAGE_DIR || 'dist';
 // Instalador de DIGITALÍSIMO Elements: un asset más de la Release, sin versión en el nombre (enlace permanente
-// releases/latest/download/digitalisimo-elements-installer.zip). No es uno de los ocho plugins: no cuenta entre los ZIP
+// releases/latest/download/digitalisimo-elements-installer.zip). No es uno de los nueve plugins: no cuenta entre los ZIP
 // versionados. Con --installer es obligatorio; si está en la carpeta, se comprueba aunque no se pida.
 const INSTALLER = 'digitalisimo-elements-installer.zip';
 const INSTALLER_MAIN = 'digitalisimo-elements-installer/digitalisimo-elements-installer.php';

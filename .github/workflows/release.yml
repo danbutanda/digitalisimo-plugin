@@ -12,11 +12,12 @@ on:
       - 'digitalisimo-elements/**'
       - 'digitalisimo-migration/**'
       - 'digitalisimo-store/**'
+      - 'digitalisimo-security/**'
       - 'digitalisimo-theme/**'
   workflow_dispatch:
     inputs:
       modules:
-        description: 'Slugs de los plugins o del tema con versión nueva, separados por espacios. Vacío: vuelve a publicar el ZIP vigente de los ocho plugins y del tema sin cambiar versiones.'
+        description: 'Slugs de los plugins o del tema con versión nueva, separados por espacios. Vacío: vuelve a publicar el ZIP vigente de los nueve plugins y del tema sin cambiar versiones.'
         required: false
         default: ''
         type: string
@@ -43,7 +44,7 @@ jobs:
         with:
           php-version: '8.2'
       - name: Validar sintaxis PHP
-        run: find digitalisimo-seo digitalisimo-ia-tools digitalisimo-hosting digitalisimo-backups digitalisimo-tools digitalisimo-elements digitalisimo-elements-installer digitalisimo-migration digitalisimo-store digitalisimo-theme -name '*.php' -print0 | xargs -0 -r -n1 php -l
+        run: find digitalisimo-seo digitalisimo-ia-tools digitalisimo-hosting digitalisimo-backups digitalisimo-tools digitalisimo-elements digitalisimo-elements-installer digitalisimo-migration digitalisimo-store digitalisimo-security digitalisimo-theme -name '*.php' -print0 | xargs -0 -r -n1 php -l
       - name: sshd de OpenSSH para la prueba de SFTP sin la extensión ssh2
         run: test -x /usr/sbin/sshd || (sudo apt-get update -qq && sudo apt-get install -y -qq openssh-server)
       - name: Traer main para la higiene
@@ -57,7 +58,8 @@ jobs:
           node tests/digitalisimo-ui.mjs
           node tests/elements-vendor-static.mjs
           node tests/store-vendor-static.mjs
-          for module in seo ia hosting backups tools elements migration store; do php tests/update-enqueue.php "$module"; done
+          node tests/security-static.mjs
+          for module in seo ia hosting backups tools elements migration store security; do php tests/update-enqueue.php "$module"; done
           php tests/elements-slider-widget.php
           php tests/elements-slider-registration.php
           php tests/elements-slider-loading.php
@@ -292,10 +294,12 @@ jobs:
           php tests/updater-isolation.php hosting
           php tests/updater-isolation.php ia
           php tests/updater-isolation.php store
+          php tests/updater-isolation.php security
           php tests/updater-manifest.php seo
           php tests/updater-manifest.php hosting
           php tests/updater-manifest.php ia
           php tests/updater-manifest.php store
+          php tests/updater-manifest.php security
           php tests/ia-chat-server.php
           php tests/ia-settings-save.php
           php tests/seo-settings-parity.php
@@ -666,6 +670,9 @@ jobs:
           php tests/subscriptions-standalone.php
           node tests/subscriptions-vendor-static.mjs
           node tests/subscriptions-blocks.mjs
+          # DIGITALÍSIMO Seguridad (docs/SEGURIDAD.md): comentarios sin spam y su limpieza con respaldo.
+          php tests/security-comments.php
+          php tests/security-comments-cleanup.php
           php tests/elements-sales-product.php
           # La landing con la identidad del sitio y la oferta de tienda (caso plomerito 3).
           php tests/elements-sales-brand.php
@@ -737,7 +744,7 @@ jobs:
           fi
           echo "names=${modules[*]}" >> "$GITHUB_OUTPUT"
       - name: Preparar paquetes para validar toda la suite
-        # Los 9 ZIP versionados y el instalador de Elements, sin versión en el nombre (enlace permanente
+        # Los 10 ZIP versionados y el instalador de Elements, sin versión en el nombre (enlace permanente
         # releases/latest/download/digitalisimo-elements-installer.zip; no entra en el índice).
         run: |
           bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-suite"
@@ -755,7 +762,7 @@ jobs:
           read -r -a modules <<< "$MODULES"
           bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-packages" "${modules[@]}"
           DIGITALISIMO_PACKAGE_DIR="$RUNNER_TEMP/digitalisimo-packages" node scripts/verify-release.mjs --remote "${modules[@]}"
-      - name: Comprobar que la Release lleva el ZIP vigente de los ocho plugins y del tema, y el instalador de Elements
+      - name: Comprobar que la Release lleva el ZIP vigente de los nueve plugins y del tema, y el instalador de Elements
         env:
           DIGITALISIMO_PACKAGE_DIR: ${{ runner.temp }}/digitalisimo-suite
         run: node scripts/verify-release.mjs --installer
@@ -772,7 +779,7 @@ jobs:
             echo 'body<<NOTAS'
             if [[ -n "$MODULES" ]]; then echo "Paquetes con versión nueva: ${MODULES}."; else echo 'Sin versiones nuevas: vuelve a publicar el ZIP vigente de cada plugin y del tema.'; fi
             echo
-            echo 'Esta Release incluye siempre el ZIP vigente de los ocho plugins Digitalisimo y del tema, para que cada uno y su versión más reciente estén en la última Release.'
+            echo 'Esta Release incluye siempre el ZIP vigente de los nueve plugins Digitalisimo y del tema, para que cada uno y su versión más reciente estén en la última Release.'
             echo
             echo "Instalador de DIGITALÍSIMO Elements (pocos KB, para hostings que no dejan subir el ZIP completo): https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/digitalisimo-elements-installer.zip"
             echo 'NOTAS'
@@ -807,27 +814,28 @@ jobs:
       - name: Validar sintaxis PHP 7.4
         # Los bootstrap80.php de los polyfills de Symfony usan sintaxis de PHP 8 a propósito: su bootstrap.php sólo los
         # carga con PHP >= 8 (tests/repo-hygiene.mjs lo comprueba).
-        run: find digitalisimo-seo digitalisimo-ia-tools digitalisimo-hosting digitalisimo-backups digitalisimo-tools digitalisimo-elements digitalisimo-elements-installer digitalisimo-migration digitalisimo-store digitalisimo-theme -name '*.php' -not -path '*/symfony/polyfill-*/bootstrap80.php' -print0 | xargs -0 -r -n1 php -l
+        run: find digitalisimo-seo digitalisimo-ia-tools digitalisimo-hosting digitalisimo-backups digitalisimo-tools digitalisimo-elements digitalisimo-elements-installer digitalisimo-migration digitalisimo-store digitalisimo-security digitalisimo-theme -name '*.php' -not -path '*/symfony/polyfill-*/bootstrap80.php' -print0 | xargs -0 -r -n1 php -l
       - name: Probar la suite PHP con PHP 7.4
         # scripts/ci-php74-pendientes.txt: pruebas que aún no corren en 7.4, cada una con su causa; deben seguir
         # fallando, y la que ya pase hace fallar el trabajo para que la lista sólo se acorte.
         run: node scripts/ci-php-suite.mjs .github/workflows/release.yml --pendientes scripts/ci-php74-pendientes.txt
 
   php85:
-    # DIGITALÍSIMO Tienda (con su módulo Suscripciones) declara PHP 7.4 a 8.5 (docs/TIENDA.md, docs/SUSCRIPCIONES.md §4):
-    # sintaxis de su carpeta con PHP 8.5 y sus pruebas PHP, que deben correr sin avisos de obsolescencia.
-    name: PHP 8.5 (Tienda)
+    # DIGITALÍSIMO Tienda (con su módulo Suscripciones) declara PHP 7.4 a 8.5 (docs/TIENDA.md, docs/SUSCRIPCIONES.md §4),
+    # y DIGITALÍSIMO Seguridad también (docs/SEGURIDAD.md): sintaxis de sus carpetas con PHP 8.5 y sus pruebas PHP, que
+    # deben correr sin avisos de obsolescencia.
+    name: PHP 8.5 (Tienda y Seguridad)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.5'
-      - name: Validar sintaxis PHP 8.5 de Tienda
-        run: find digitalisimo-store -name '*.php' -print0 | xargs -0 -r -n1 php -l
-      - name: Pruebas PHP de Tienda y Suscripciones con PHP 8.5
+      - name: Validar sintaxis PHP 8.5 de Tienda y Seguridad
+        run: find digitalisimo-store digitalisimo-security -name '*.php' -print0 | xargs -0 -r -n1 php -l
+      - name: Pruebas PHP de Tienda, Suscripciones y Seguridad con PHP 8.5
         run: |
-          for test in tests/store-*.php tests/subscriptions-*.php tests/elements-store-mcp.php tests/elements-store-widgets.php; do
+          for test in tests/store-*.php tests/subscriptions-*.php tests/elements-store-mcp.php tests/elements-store-widgets.php tests/security-*.php; do
             out="$(php -d error_reporting=-1 -d display_errors=1 "$test" 2>&1)" || { echo "$out"; exit 1; }
             if grep -qE 'Deprecated|Warning|Notice' <<<"$out"; then echo "$out"; exit 1; fi
             echo "$out" | tail -1
