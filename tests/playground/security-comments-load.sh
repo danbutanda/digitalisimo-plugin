@@ -13,7 +13,9 @@
 #     notas, las reseñas y los legítimos, y comment_count es el real.
 #  5. Deshacer: vuelve todo (mismo total, mismas metas, misma suma de IDs) y comment_count otra vez el real.
 # Uso: bash tests/playground/security-comments-load.sh   (PHPV=8.2|7.4|8.5, COUNT=600000, SEED=50000 por petición)
-# Pesada: correrla en la PC de pruebas (pc-run.sh) y, larga, con systemd-run.
+# Pesada: correrla en la PC de pruebas con security-comments-load-pc.sh (copia sólo lo que usa, ~1 MB, en lugar del
+# repositorio entero) y, larga, con systemd-run. La base SQLite y los respaldos viven en la memoria de Playground: con
+# 600 mil, unos 1–1.5 GB de RAM en la PC y casi nada de disco.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -133,6 +135,7 @@ for k in total metas id_sum notes reviews legit spam; do
   [ "$(echo "$u" | json $k)" = "$(echo "$before" | json $k)" ] || bad "5: $k antes $(echo "$before" | json $k) y después $(echo "$u" | json $k)"
 done
 [ "$(echo "$u" | json counts)" = "$(echo "$u" | json real)" ] || bad "5: comment_count $(echo "$u" | json counts) y reales $(echo "$u" | json real)"
+probe "forget&run=$run" > /dev/null || true
 if grep -qE 'Fatal error|Uncaught|Allowed memory' "$RUN/server.log"; then bad "errores de PHP en el servidor"; grep -E 'Fatal error|Uncaught|Allowed memory' "$RUN/server.log" | head -5; fi
 [ "$fail" = 0 ] && echo "OK security-comments-load (Playground PHP $PHPV): $COUNT comentarios limpiados y restaurados; robots rechazados, lectora real publicada, Googlebot con 200"
 exit $fail

@@ -28,6 +28,9 @@ add_action( 'init', static function () {
 		$job             = $C::step( 8 );
 		$out['progress'] = $C::progress( $job );
 		$out['lock']     = (string) $wpdb->get_var( "SELECT option_value FROM {$wpdb->options} WHERE option_name = 'digitalisimo_security_comments_lock'" );
+	} elseif ( 'forget' === $op ) {
+		// Al final: borra el respaldo de la prueba (vive en la memoria de Playground).
+		$out['forgot'] = $C::forget( sanitize_text_field( wp_unslash( $_GET['run'] ?? '' ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 	} elseif ( 'verify' === $op ) {
 		$c = $wpdb->comments;
 		$out['total']    = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$c}" );
