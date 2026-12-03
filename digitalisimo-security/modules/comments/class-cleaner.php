@@ -141,7 +141,8 @@ final class Cleaner {
 		if ( $strong ) return $reasons;
 		// Una palabra sola tampoco basta («prestamos atención», «diplomado»): hace falta además un enlace.
 		$word = array_values( array_filter( $reasons, static function ( $r ) { return 0 === strpos( $r, 'word:' ); } ) );
-		return $word && Rules::count_links( (string) ( $row['comment_content'] ?? '' ) . ' ' . (string) ( $row['comment_author'] ?? '' ) . ' ' . (string) ( $row['comment_author_url'] ?? '' ) ) > 0 ? $word : array();
+		// El enlace tiene que estar en lo que escribió (texto o nombre), no en el campo «Web» del autor.
+		return $word && Rules::count_links( (string) ( $row['comment_content'] ?? '' ) . ' ' . (string) ( $row['comment_author'] ?? '' ) ) > 0 ? $word : array();
 	}
 
 	/* ------------------------------------------------------------------ Trabajo */
@@ -529,11 +530,16 @@ final class Cleaner {
 					$job['done']++;
 				}
 			}
-			// Un intento anterior pudo restaurar el comentario y morir antes de sus metas.
+			// Un intento anterior pudo restaurar el comentario y morir antes de (todas) sus metas: se reponen las que falten.
 			$with_meta = array_filter( $same, static function ( $line ) { return ! empty( $line['m'] ); } );
 			if ( $with_meta ) {
-				$has = array_flip( array_map( 'intval', (array) $wpdb->get_col( 'SELECT DISTINCT comment_id FROM ' . $wpdb->commentmeta . ' WHERE comment_id IN (' . self::ids_sql( array_map( static function ( $line ) { return (int) $line['c']['comment_ID']; }, $with_meta ) ) . ')' ) ) );
-				foreach ( $with_meta as $line ) if ( ! isset( $has[ (int) $line['c']['comment_ID'] ] ) ) $job['failed'] += self::insert_metas( (int) $line['c']['comment_ID'], $line['m'] );
+				$have = array();
+				foreach ( (array) $wpdb->get_results( 'SELECT comment_id, meta_key, meta_value FROM ' . $wpdb->commentmeta . ' WHERE comment_id IN (' . self::ids_sql( array_map( static function ( $line ) { return (int) $line['c']['comment_ID']; }, $with_meta ) ) . ')', ARRAY_A ) as $m ) $have[ (int) $m['comment_id'] . "\0" . $m['meta_key'] . "\0" . md5( (string) $m['meta_value'] ) ] = true;
+				foreach ( $with_meta as $line ) {
+					$id      = (int) $line['c']['comment_ID'];
+					$missing = array_values( array_filter( (array) $line['m'], static function ( $meta ) use ( $have, $id ) { return ! isset( $have[ $id . "\0" . $meta[1] . "\0" . md5( (string) $meta[2] ) ] ); } ) );
+					if ( $missing ) $job['failed'] += self::insert_metas( $id, $missing );
+				}
 			}
 			Cache::comments( $ids );
 		}
@@ -612,6 +618,12 @@ final class Cleaner {
 			return $job;
 		}
 		$rows = self::read_part( $job['source'], 'posts', $job['part'], $job['compressed'] );
+		if ( null === $rows ) {
+			// Falta una parte: lo demás se reabre, pero el cierre no queda como «Deshecho».
+			$job['failed']++;
+			$job['part']++;
+			return $job;
+		}
 		$by   = array();
 		foreach ( (array) $rows as $row ) $by[ ( 'open' === $row['c'] ? 'open' : 'closed' ) . '|' . ( 'open' === $row['p'] ? 'open' : 'closed' ) ][] = (int) $row['id'];
 		foreach ( $by as $pair => $ids ) {
@@ -760,7 +772,8 @@ final class Cleaner {
 	private static function ensure_dir( $run ) {
 		$dir = self::dir( $run );
 		if ( ! wp_mkdir_p( $dir ) ) return new \WP_Error( 'digitalisimo_comments_dir', 'No se pudo crear la carpeta del respaldo: no se borró nada.' );
-		foreach ( array( dirname( $dir ), $dir ) as $path ) {
+		// La carpeta del trabajo, la de los respaldos del sitio y la de arriba (privada o de uploads): todas con su index.php.
+		foreach ( array( dirname( dirname( $dir ) ), dirname( $dir ), $dir ) as $path ) {
 			if ( ! file_exists( $path . '/index.php' ) ) @file_put_contents( $path . '/index.php', "<?php\n// Silencio.\n" );
 			if ( ! file_exists( $path . '/.htaccess' ) ) @file_put_contents( $path . '/.htaccess', "Require all denied\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n" );
 			if ( ! file_exists( $path . '/web.config' ) ) @file_put_contents( $path . '/web.config', "<?xml version=\"1.0\"?>\n<configuration><system.webServer><authorization><deny users=\"*\" /></authorization></system.webServer></configuration>\n" );
@@ -892,20 +905,10 @@ final class Cleaner {
 		update_option( self::RUNS, array_values( array_filter( self::runs(), static function ( $run ) use ( $run_id ) { return (string) $run['id'] !== (string) $run_id; } ) ), false );
 	}
 
-	/** Al desinstalar: borra todos los respaldos de este sitio y su carpeta. */
-	public static function remove_all() {
-		foreach ( self::runs() as $run ) self::remove_run( $run['id'] );
-		$base = (string) get_option( self::FOLDER, '' );
-		if ( '' !== $base && is_dir( $base ) ) {
-			foreach ( (array) glob( $base . '/*/*' ) as $file ) @unlink( $file );
-			foreach ( (array) glob( $base . '/*', GLOB_ONLYDIR ) as $dir ) { foreach ( array( '.htaccess', 'index.php', 'web.config' ) as $f ) @unlink( $dir . '/' . $f ); @rmdir( $dir ); }
-			foreach ( array( '.htaccess', 'index.php', 'web.config' ) as $f ) @unlink( $base . '/' . $f );
-			@rmdir( $base );
-		}
-	}
-
 	/** Tarea diaria: borra los respaldos de más de KEEP_DAYS días. */
 	public static function expire() {
+		// Archivos temporales que dejó una petición que murió a mitad de escribir (más de una hora).
+		foreach ( (array) glob( self::dir() . '/*/*.tmp' ) as $tmp ) if ( @filemtime( $tmp ) < time() - HOUR_IN_SECONDS ) @unlink( $tmp );
 		foreach ( self::runs() as $run ) if ( 'running' !== ( $run['status'] ?? '' ) && (int) $run['date'] < time() - self::KEEP_DAYS * DAY_IN_SECONDS ) self::forget( $run['id'] );
 	}
 

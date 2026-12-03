@@ -7,7 +7,8 @@
  *  2. Ficha de tiempo firmada (HMAC con la sal de este sitio, la entrada y el momento): el formulario la trae; si la
  *     página salió de una caché vieja, el navegador pide una nueva por la API al tocar el formulario. Sin ficha (un robot
  *     que manda directo a wp-comments-post.php) se rechaza; con una ficha falsa también; enviada en menos de unos
- *     segundos va a spam; vieja (más de 2 días: página en caché y sin JavaScript) se rechaza con «recarga la página». Durante las
+ *     segundos va a spam; auténtica pero de más de 7 días (página guardada en caché, sin JavaScript) espera moderación,
+ *     nunca se publica sola. Durante las
  *     primeras horas tras activar la protección, lo que llega sin ficha espera moderación en vez de rechazarse (las
  *     páginas en caché de antes aún no la traen).
  *  3. Límite por conexión: N envíos por hora desde la misma IP real (sólo se cree a X-Forwarded-For y similares si la
@@ -33,12 +34,19 @@ final class Guard {
 	const TRAP  = 'digi_cmt_hp';
 	const REST_NAMESPACE = 'digitalisimo-security/v1';
 	const REST_ROUTE     = '/comment-token';
-	/** Edad máxima de una ficha válida (segundos): más vieja, el comentario espera moderación. */
-	const MAX_AGE = 172800;
+	/**
+	 * Edad máxima de una ficha válida (segundos): 7 días, lo que suele durar una página en una caché de página, para que
+	 * quien comenta sin JavaScript (o con la API bloqueada a visitantes) desde una página guardada no quede fuera. Una
+	 * ficha auténtica más vieja no se rechaza: el comentario espera moderación (las reglas de contenido y el límite por
+	 * conexión siguen valiendo). Sin ficha o con una falsa, sí se rechaza.
+	 */
+	const MAX_AGE = 604800;
 	/** Contadores de lo bloqueado por hora: array( hora => array( motivo => n ) ), sin carga automática. */
 	const BLOCKED = 'digitalisimo_security_comments_blocked';
-	/** Última vez que una página con comentarios abiertos cargó la plantilla de comentarios sin el formulario de WordPress. */
+	/** Última vez que una página imprimió un formulario hacia wp-comments-post.php sin la ficha (formulario hecho a mano). */
 	const CUSTOM_FORM = 'digitalisimo_security_comments_custom_form';
+	/** Última revisión del HTML de una entrada en busca de un formulario hecho a mano (una por hora como mucho). */
+	const FORM_CHECK = 'digitalisimo_security_comments_form_check';
 	/** Edad a partir de la cual el navegador cambia la ficha del HTML por una nueva (página guardada en caché). */
 	const REFRESH_AFTER = 3600;
 
@@ -56,16 +64,12 @@ final class Guard {
 	private static $rate = 0;
 	/** @var array|null Último veredicto (para las pruebas y el diagnóstico). */
 	private static $last = null;
-	/** @var bool Esta página cargó la plantilla de comentarios del tema. */
-	private static $template = false;
-	/** @var bool Esta página pintó el formulario de WordPress (con la ficha). */
-	private static $printed = false;
+
 
 	public static function init() {
 		if ( ! Settings::get( 'protect' ) ) return;
 		add_action( 'comment_form', array( __CLASS__, 'form_fields' ), 99 );
-		add_filter( 'comments_template', array( __CLASS__, 'template_seen' ), 99 );
-		add_action( 'wp_footer', array( __CLASS__, 'footer_check' ), 99 );
+		add_action( 'template_redirect', array( __CLASS__, 'watch_form' ), 99 );
 		add_action( 'rest_api_init', array( __CLASS__, 'routes' ) );
 		add_action( 'pre_comment_on_post', array( __CLASS__, 'on_submission' ), 1 );
 		add_filter( 'pre_comment_approved', array( __CLASS__, 'approve' ), 99, 2 );
@@ -84,8 +88,6 @@ final class Guard {
 		self::$form     = null;
 		self::$rate     = 0;
 		self::$last     = null;
-		self::$template = false;
-		self::$printed  = false;
 	}
 
 	public static function last() {
@@ -122,12 +124,11 @@ final class Guard {
 
 	/** `comment_form`: campo trampa y ficha dentro del formulario, con el pedido de una ficha nueva al tocarlo. */
 	public static function form_fields( $post_id = 0 ) {
-		self::$printed = true;
 		$post_id = (int) ( $post_id ? $post_id : ( function_exists( 'get_the_ID' ) ? get_the_ID() : 0 ) );
 		$url     = function_exists( 'rest_url' ) ? add_query_arg( 'post', $post_id, rest_url( self::REST_NAMESPACE . self::REST_ROUTE ) ) : '';
 		echo '<p class="digi-cmt-hp" aria-hidden="true" style="position:absolute!important;left:-10000px!important;top:auto!important;width:1px!important;height:1px!important;overflow:hidden!important"><label>No escribas aquí <input type="text" name="' . esc_attr( self::TRAP ) . '" value="" tabindex="-1" autocomplete="off"></label></p>';
 		echo '<input type="hidden" name="' . esc_attr( self::TOKEN ) . '" value="' . esc_attr( self::token( $post_id ) ) . '" data-digi-cmt="' . esc_url( $url ) . '">';
-		// Sin JavaScript la ficha del HTML sigue sirviendo; con una página vieja de la caché, el comentario espera moderación.
+		// Sin JavaScript la ficha del HTML sirve 7 días; más vieja (página guardada en caché), el comentario espera moderación.
 		// Al tocar el formulario el navegador pregunta la hora del servidor y, sólo si la ficha del HTML pasa de una hora (la
 		// página salió de una caché), la cambia por una nueva. Si no, conserva la del HTML: el reloj no vuelve a cero.
 		echo '<script>(function(){var s=document.currentScript,f=s&&s.closest?s.closest("form"):null,t=f?f.querySelector("input[name=' . esc_js( self::TOKEN ) . ']"):null;if(!t||!window.fetch)return;var asked=false;f.addEventListener("focusin",function(){if(asked)return;asked=true;fetch(t.getAttribute("data-digi-cmt"),{credentials:"same-origin",cache:"no-store"}).then(function(r){return r.ok?r.json():null}).then(function(d){if(!d||!d.token)return;var issued=parseInt(String(t.value).split(".")[0],10)||0;if(!issued||d.now-issued>' . (int) self::REFRESH_AFTER . ')t.value=d.token}).catch(function(){})})})();</script>';
@@ -156,20 +157,32 @@ final class Guard {
 		return $response;
 	}
 
-	/** `comments_template`: esta página carga la plantilla de comentarios del tema. */
-	public static function template_seen( $file ) {
-		self::$template = true;
-		return $file;
+	/**
+	 * `template_redirect`: como mucho una vez por hora, en una entrada pública con comentarios abiertos, mira el HTML que
+	 * sale. Sólo si imprime un formulario hacia wp-comments-post.php sin la ficha (el tema lo hizo a mano, sin
+	 * comment_form) se anota: lo que llegue sin ficha esperará moderación en vez de rechazarse, y se avisa. Las entradas con
+	 * contraseña y las páginas que no pintan el formulario (reseñas sólo de compradores verificados, usuarios sin permiso)
+	 * no cuentan: no imprimen ningún formulario.
+	 */
+	public static function watch_form() {
+		if ( is_admin() || ! function_exists( 'is_singular' ) || ! is_singular() || ! comments_open() || post_password_required() ) return;
+		if ( (int) get_option( self::FORM_CHECK, 0 ) > time() - HOUR_IN_SECONDS ) return;
+		update_option( self::FORM_CHECK, time(), false );
+		ob_start( array( __CLASS__, 'scan_html' ) );
 	}
 
-	/**
-	 * `wp_footer`: una entrada con comentarios abiertos cargó la plantilla de comentarios pero no pintó el formulario de
-	 * WordPress: el tema usa un formulario hecho a mano, que no trae la ficha. Se anota (como mucho una vez al día) para
-	 * que lo que llegue sin ficha espere moderación en vez de rechazarse, y se avisa.
-	 */
-	public static function footer_check() {
-		if ( ! self::$template || self::$printed || ! function_exists( 'is_singular' ) || ! is_singular() || ! comments_open() ) return;
-		if ( (int) get_option( self::CUSTOM_FORM, 0 ) < time() - DAY_IN_SECONDS ) update_option( self::CUSTOM_FORM, time(), false );
+	/** Revisa el HTML de la página (sin cambiarlo) y anota si trae un formulario de comentarios sin la ficha. */
+	public static function scan_html( $html ) {
+		if ( self::has_custom_form( (string) $html ) && (int) get_option( self::CUSTOM_FORM, 0 ) < time() - DAY_IN_SECONDS ) update_option( self::CUSTOM_FORM, time(), false );
+		return $html;
+	}
+
+	/** ¿Hay un formulario que manda a wp-comments-post.php sin la ficha de la protección? */
+	public static function has_custom_form( $html ) {
+		if ( false === stripos( $html, 'wp-comments-post.php' ) ) return false;
+		if ( ! preg_match_all( '#<form\b[^>]*\baction\s*=\s*["\'][^"\']*wp-comments-post\.php[^"\']*["\'][^>]*>(.*?)</form>#is', $html, $forms ) ) return false;
+		foreach ( $forms[1] as $inner ) if ( false === strpos( $inner, 'name="' . self::TOKEN . '"' ) ) return true;
+		return false;
 	}
 
 	/** ¿Se vio en los últimos 30 días un formulario de comentarios hecho a mano? */
@@ -295,7 +308,7 @@ final class Guard {
 				if ( Settings::get( 'require_token' ) && ! Settings::in_grace() && ! self::foreign_form() ) return array( 'verdict' => 'reject', 'reason' => 'missing', 'status' => 403 );
 				$hold = 'missing';
 			}
-			if ( 'stale' === $token['state'] ) return array( 'verdict' => 'reject', 'reason' => 'stale', 'status' => 403 );
+			if ( 'stale' === $token['state'] ) $hold = 'stale';
 		}
 		if ( $reasons ) return array( 'verdict' => $action, 'reason' => $reasons[0], 'status' => 403 );
 		if ( '' !== $hold ) return array( 'verdict' => 'hold', 'reason' => $hold, 'status' => 0 );

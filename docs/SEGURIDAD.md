@@ -51,20 +51,25 @@ la mitad en cirílico, autor y correo distintos en cada uno, decenas por hora y 
 **Prevención** (`Guard`, encendida de fábrica al instalar o actualizar):
 
 - Campo trampa oculto y ficha de tiempo firmada (HMAC con la sal del sitio, la entrada y el momento). Sin ficha (envío
-  directo) o con ficha falsa: rechazo 403. En menos de 3 s: spam. Ficha de más de 2 días (página en caché sin
-  JavaScript, o un robot que la guardó): rechazo 403 con «recarga la página». Al tocar el formulario, el navegador
+  directo) o con ficha falsa: rechazo 403. En menos de 3 s: spam. La ficha vale 7 días (lo que suele durar una
+  página en caché), para que quien comenta sin JavaScript o con la API bloqueada a visitantes no quede fuera; una ficha
+  auténtica más vieja manda el comentario a moderación (nunca se publica solo; el límite por conexión y las reglas de
+  contenido siguen valiendo). Elegimos moderación y no 403 porque, sin JavaScript, recargar una página en caché vuelve a
+  dar la misma ficha. Al tocar el formulario, el navegador
   pregunta la hora a `GET /wp-json/digitalisimo-security/v1/comment-token` (sin caché) y sólo cambia la ficha del HTML si
   pasa de una hora (página en caché): si no, conserva la del HTML y el reloj no vuelve a cero. Durante las primeras 48
   horas tras activarla, lo que llega sin ficha espera moderación en lugar de rechazarse (páginas guardadas antes); lo
-  mismo, siempre, con formularios que no pueden traerla: el del tema hecho a mano (se detecta solo: la entrada carga la
-  plantilla de comentarios sin el formulario de WordPress, y se avisa en el escritorio), uno por AJAX de otro plugin o
+  mismo, siempre, con formularios que no pueden traerla: el del tema hecho a mano (se detecta solo, una vez por hora como mucho:
+  una entrada pública con comentarios abiertos imprime un formulario hacia `wp-comments-post.php` sin la ficha; las
+  entradas con contraseña o las reseñas sólo de compradores verificados no imprimen formulario y no cuentan; se avisa en
+  el escritorio), uno por AJAX de otro plugin o
   el de Jetpack. Al activarse vacía la caché de página conocida para que el formulario traiga la ficha.
 - Límite por conexión (10 por hora de fábrica; 429 con `Retry-After`), con la IP real: `X-Forwarded-For` y similares sólo
   se creen si la petición viene de la red local o del rango publicado de una CDN conocida (el comentario guarda esa IP).
 - Reglas de contenido: más de 1 enlace, alfabetos que el sitio no usa (automático por su idioma y los de su plugin de
   idiomas; un nombre suelto en otro alfabeto sí pasa), palabras típicas como palabra completa (editable; sin
-  «préstamos» ni «slots» de fábrica, que también escriben personas: «prestamos atención», «slots de RAM»; «diploma» no
-  atrapa «diplomado») y la web del autor (el campo «Web» sale del formulario).
+  «préstamos», «slots» ni «apuestas» de fábrica, que también escriben personas: «prestamos atención», «slots de RAM»,
+  «¿por qué apuestas por…?»; «diploma» no atrapa «diplomado») y la web del autor (el campo «Web» sale del formulario).
 - Pingbacks y trackbacks apagados (también `pingback.ping` de XML-RPC, la cabecera `X-Pingback` y los avisos salientes).
 - Lo que no pasa va a spam (o se rechaza, según el ajuste), nunca a publicado; nunca sube el estado de un comentario.
   Administradores y editores no pasan por filtros; un usuario con sesión nunca se rechaza (si su texto no pasa, espera
@@ -86,7 +91,7 @@ horas) y «Salud del sitio» (crítico con la moderación apagada y comentarios 
 
 **Limpieza** (`Cleaner`): «Spam y papelera», «Spam, papelera y pendientes», «Los que no pasan las reglas» (no los de
 usuarios registrados; para lo ya publicado las reglas son más estrictas: la web del autor no cuenta y una palabra de la
-lista sólo cuenta con un enlace) o «Todos los comentarios normales» (escribiendo `BORRAR TODOS`; nunca reseñas ni
+lista sólo cuenta con un enlace en el texto o el nombre, no en el campo «Web») o «Todos los comentarios normales» (escribiendo `BORRAR TODOS`; nunca reseñas ni
 comentarios de productos). «Contar» muestra 12 ejemplos. Primero el respaldo completo (comentarios y metas, JSON por
 líneas comprimido), después el borrado por partes de lo que está en el respaldo; las entradas de cada parte se anotan
 antes de borrar para recalcular su `comment_count` aunque una petición muera. El respaldo vive fuera de la carpeta
@@ -100,7 +105,8 @@ algo no se pudo restaurar el respaldo no queda como «Deshecho». Una limpieza o
 se pueden deshacer o borrar. Sin nada que limpiar no queda registro; los respaldos se borran solos a los 30 días y la
 lista guarda 30 (los de más, los más viejos, se borran con sus archivos). «Cerrar en todo el sitio» anota cómo estaba
 cada contenido antes de cerrarlo (y une la parte si un intento murió a la mitad). Desactivar detiene las tareas
-programadas; desinstalar borra ajustes y respaldos.
+programadas. **Desinstalar (borrar el plugin) borra también los respaldos, aunque todavía se puedan deshacer**:
+descárgalos antes si los quieres conservar. Los `.tmp` que deje una petición que murió se borran a la hora.
 
 **MCP y WP-CLI**: `digitalisimo-security/comments-report` (lee, `moderate_comments`) y
 `digitalisimo-security/comments-manage` (escribe, `manage_options`, anotada en la bitácora del MCP de Elements; `dry_run`

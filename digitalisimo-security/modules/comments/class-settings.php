@@ -23,9 +23,10 @@ final class Settings {
 
 	/**
 	 * Palabras típicas del spam (editable; una por línea). Cuentan como palabra completa («diploma» no atrapa
-	 * «diplomado»). Sin «préstamos» ni «slots»: también los escriben personas («prestamos atención», «slots de RAM»).
+	 * «diplomado»). Sin «préstamos», «slots» ni «apuestas»: también los escriben personas («prestamos atención», «slots de RAM»,
+	 * «¿por qué apuestas por…?»).
 	 */
-	const WORDS = "casino\ncasinos\npoker\napuestas\nbetting\nloan\nloans\ndiploma\ndiplomas\nviagra\ncialis\nporno\nporn\nxxx\nescort\nescorts\nforex\nseo services";
+	const WORDS = "casino\ncasinos\npoker\nbetting\nloan\nloans\ndiploma\ndiplomas\nviagra\ncialis\nporno\nporn\nxxx\nescort\nescorts\nforex\nseo services";
 
 	const DEFAULTS = array(
 		'protect'          => 1,
