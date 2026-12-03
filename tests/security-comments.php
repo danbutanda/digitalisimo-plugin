@@ -62,6 +62,8 @@ namespace {
 	function rest_url( $p ) { return 'https://sitio.test/wp-json/' . $p; }
 	function get_the_ID() { return 0; }
 	function wp_doing_ajax() { return ! empty( $GLOBALS['t']['ajax'] ); }
+	function is_singular() { return true; }
+	function comments_open() { return true; }
 	function home_url( $p = '' ) { return 'https://sitio.test' . $p; }
 	function number_format_i18n( $n ) { return number_format( (float) $n ); }
 	function wp_strip_all_tags( $t ) { return strip_tags( (string) $t ); }
@@ -110,6 +112,7 @@ namespace {
 	check( 'missing' === $G::verify( '', 5, $now )['state'] && 'invalid' === $G::verify( 'basura', 5, $now )['state'], 'Sin ficha: missing; con basura: invalid.' );
 	ob_start(); $G::form_fields( 5 ); $html = ob_get_clean();
 	check( false !== strpos( $html, 'name="digi_cmt_hp"' ) && false !== strpos( $html, 'name="digi_cmt_ficha"' ) && false !== strpos( $html, 'digitalisimo-security/v1/comment-token' ) && false !== strpos( $html, 'tabindex="-1"' ), 'El formulario lleva el campo trampa oculto, la ficha y la dirección para pedir una nueva.' );
+	check( false !== strpos( $html, 'd.now-issued>3600' ) && false === strpos( $html, 'if(d&&d.token)t.value=d.token' ), 'Al tocar el formulario sólo se cambia la ficha del HTML si pasa de una hora (página en caché): el reloj no vuelve a cero.' );
 
 	/* 3. Un comentario normal por el formulario pasa sin cambiar su estado. */
 	after_grace();
@@ -126,7 +129,8 @@ namespace {
 	check( is_wp_error( $r ) && 403 === $r->get_error_data(), 'POST directo sin ficha tras la gracia: rechazado con 403.' );
 	$r = submit( $clean, array( 'digi_cmt_ficha' => '1700000000.' . str_repeat( 'a', 32 ) ) );
 	check( is_wp_error( $r ) && 403 === $r->get_error_data(), 'Ficha falsa: rechazada.' );
-	check( 0 === submit( $clean, array( 'digi_cmt_ficha' => $G::token( 5, time() - 3 * DAY_IN_SECONDS ) ) ), 'Ficha vieja (página en caché sin JavaScript): espera moderación, nunca se publica sola.' );
+	$r = submit( $clean, array( 'digi_cmt_ficha' => $G::token( 5, time() - 3 * DAY_IN_SECONDS ) ) );
+	check( is_wp_error( $r ) && 403 === $r->get_error_data(), 'Ficha de más de 2 días (página en caché sin JavaScript, o un robot que la guardó): rechazada con «recarga la página», no a moderación.' );
 	$GLOBALS['t']['options']['digitalisimo_security_comments_since'] = time() - 3600;
 	check( 0 === submit( $clean, array() ), 'Durante la gracia tras activar, sin ficha va a moderación (no se rechaza ni se publica).' );
 	check( 'spam' === submit( $spam_ru, array() ), 'Durante la gracia, sin ficha y con spam: a spam, nunca a moderación ni publicado.' );
@@ -134,6 +138,17 @@ namespace {
 	$GLOBALS['t']['ajax'] = true;
 	check( 0 === submit( $clean, array() ), 'Un formulario por AJAX de otro plugin no trae la ficha: espera moderación, no se rechaza.' );
 	$GLOBALS['t']['ajax'] = false;
+	// Un tema con formulario hecho a mano: cargó la plantilla de comentarios sin el formulario de WordPress.
+	$G::reset();
+	$G::template_seen( 'comments.php' );
+	$G::footer_check();
+	check( $G::custom_form() && 0 === submit( $clean, array() ), 'Formulario hecho a mano detectado: lo que llega sin ficha espera moderación (no 403).' );
+	unset( $GLOBALS['t']['options'][ $G::CUSTOM_FORM ] );
+	$G::reset();
+	$G::template_seen( 'comments.php' );
+	ob_start(); $G::form_fields( 5 ); ob_end_clean();
+	$G::footer_check();
+	check( ! $G::custom_form(), 'Con el formulario de WordPress no se marca como hecho a mano.' );
 	$GLOBALS['t']['options']['digitalisimo_security_comments'] = array( 'values' => array( 'require_token' => 0 ), 'inherit' => array() );
 	check( 0 === submit( $clean, array() ), 'Con «Rechazar lo que no sale del formulario» apagado, sin ficha espera moderación.' );
 	unset( $GLOBALS['t']['options']['digitalisimo_security_comments'] );
@@ -170,9 +185,18 @@ namespace {
 	check( 1 === submit( array_merge( $spam_ru, array( 'comment_content' => 'Спасибо за статью, очень полезно и понятно.' ) ), array( 'digi_cmt_ficha' => $G::token( 5, time() - 20 ) ) ), 'En un sitio en ruso el cirílico no se bloquea.' );
 	check( ! in_array( 'cyrillic', $S::rules_config()['scripts'], true ) && in_array( 'han', $S::rules_config()['scripts'], true ), 'Alfabetos automáticos según el idioma del sitio.' );
 	$GLOBALS['t']['locale'] = 'es_MX';
-	check( 'spam' === submit( array_merge( $clean, array( 'comment_content' => 'Los mejores PRÉSTAMOS rápidos sin buró' ) ), array( 'digi_cmt_ficha' => $G::token( 5, time() - 20 ) ) ), 'Palabra de la lista (con mayúsculas y acento): spam.' );
+	$GLOBALS['t']['options']['digitalisimo_security_comments'] = array( 'values' => array( 'words' => "préstamos" ), 'inherit' => array() );
+	check( 'spam' === submit( array_merge( $clean, array( 'comment_content' => 'Los mejores PRÉSTAMOS rápidos sin buró' ) ), array( 'digi_cmt_ficha' => $G::token( 5, time() - 20 ) ) ), 'Palabra agregada a la lista (con mayúsculas y acento): spam.' );
+	unset( $GLOBALS['t']['options']['digitalisimo_security_comments'] );
+	$GLOBALS['t']['transients'] = array();
 	check( 'spam' === submit( array_merge( $clean, array( 'comment_content' => 'El mejor casino en línea' ) ), array( 'digi_cmt_ficha' => $G::token( 5, time() - 20 ) ) ), 'casino: spam.' );
 	check( 1 === submit( array_merge( $clean, array( 'comment_content' => 'Ocasionalmente compro aquí' ) ), array( 'digi_cmt_ficha' => $G::token( 5, time() - 20 ) ) ), 'Una palabra de la lista dentro de otra (Ocasionalmente) no cuenta.' );
+	foreach ( array( 'Si prestamos atención se entiende mejor.', 'Terminé el diplomado y la diplomacia del curso me encantó.', 'Mi tarjeta madre tiene 4 slots de RAM.', 'La pornografía infantil debe denunciarse siempre.', 'Ofrecen préstamos para pymes?' ) as $legit ) {
+		$GLOBALS['t']['transients'] = array();
+		check( 1 === submit( array_merge( $clean, array( 'comment_content' => $legit ) ), array( 'digi_cmt_ficha' => $G::token( 5, time() - 20 ) ) ), "Texto legítimo no es spam: «{$legit}»" );
+	}
+	$GLOBALS['t']['transients'] = array();
+	check( 'spam' === submit( array_merge( $clean, array( 'comment_content' => 'Viagra barata sin receta' ) ), array( 'digi_cmt_ficha' => $G::token( 5, time() - 20 ) ) ), 'viagra sigue siendo spam.' );
 	check( 'spam' === submit( array_merge( $clean, array( 'comment_author_url' => 'https://mi-casino.example' ) ), array( 'digi_cmt_ficha' => $G::token( 5, time() - 20 ) ) ), 'Web del autor con enlace: spam.' );
 	check( ! isset( $G::drop_url_field( array( 'author' => 1, 'email' => 1, 'url' => 1 ) )['url'] ), 'El formulario ya no muestra el campo «Web».' );
 	check( 3 === $R::count_links( 'a https://x.example b www.y.example c <a href="/z">z</a>' ) && 2 === $R::count_links( '<a href="https://x.example">https://x.example</a>' ) && 0 === $R::count_links( 'sin enlaces, correo a@b.com' ), 'Cuenta enlaces http, www y <a>.' );
@@ -233,8 +257,9 @@ namespace {
 	/* 14. Ajustes recomendados y vuelta atrás. */
 	$GLOBALS['t']['options'] += array( 'comment_moderation' => '0', 'default_comment_status' => 'open', 'default_ping_status' => 'open', 'close_comments_for_old_posts' => '0', 'close_comments_days_old' => '14', 'page_comments' => '0', 'comments_per_page' => '50' );
 	$changed = $S::apply_recommended();
-	check( '1' === get_option( 'comment_moderation' ) && 'closed' === get_option( 'default_comment_status' ) && '1' === get_option( 'close_comments_for_old_posts' ) && '30' === get_option( 'close_comments_days_old' ) && '1' === get_option( 'page_comments' ) && '50' === get_option( 'comments_per_page' ) && 'closed' === get_option( 'default_ping_status' ), 'Aplicar recomendado.' );
-	check( ! in_array( 'comments_per_page', $changed, true ) && $S::recommended_applied(), 'Sólo cambia lo que no estaba igual.' );
+	check( '1' === get_option( 'comment_moderation' ) && 'closed' === get_option( 'default_comment_status' ) && '1' === get_option( 'close_comments_for_old_posts' ) && '30' === get_option( 'close_comments_days_old' ) && 'closed' === get_option( 'default_ping_status' ), 'Aplicar recomendado.' );
+	check( '0' === get_option( 'page_comments' ) && ! in_array( 'page_comments', $changed, true ) && ! in_array( 'comments_per_page', $changed, true ) && $S::recommended_applied(), 'No pagina los comentarios (hasta que SEO trate /comment-page-N/) y sólo cambia lo que no estaba igual.' );
+	check( 'open' === $S::product_reviews_default( 'closed', 'product', 'comment' ) && 'closed' === $S::product_reviews_default( 'closed', 'post', 'comment' ), 'Los productos nuevos conservan las reseñas abiertas; las entradas nuevas nacen cerradas.' );
 	$S::revert_recommended();
 	check( '0' === get_option( 'comment_moderation' ) && 'open' === get_option( 'default_comment_status' ) && '14' === get_option( 'close_comments_days_old' ) && '0' === get_option( 'page_comments' ) && false === get_option( 'digitalisimo_security_comments_recommended_prev' ), 'Volver a como estaba.' );
 

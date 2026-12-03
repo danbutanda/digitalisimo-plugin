@@ -17,6 +17,8 @@ namespace {
 	define( 'OBJECT_K', 'OBJECT_K' );
 	define( 'MINUTE_IN_SECONDS', 60 );
 	define( 'DAY_IN_SECONDS', 86400 );
+	// Los respaldos van a una carpeta fuera de lo público (aquí, una carpeta temporal de la prueba).
+	define( 'DIGITALISIMO_SECURITY_BACKUP_DIR', sys_get_temp_dir() . '/digi-sec-cleanup-' . getmypid() . '/privado' );
 	if ( ! class_exists( 'PDO' ) || ! in_array( 'sqlite', PDO::getAvailableDrivers(), true ) ) { fwrite( STDERR, "FALLO: esta prueba necesita PDO SQLite.\n" ); exit( 1 ); }
 
 	/** $wpdb mínimo sobre SQLite: prepare, query, get_results/col/var/row e insert. */
@@ -43,8 +45,17 @@ namespace {
 				return $pdo->quote( (string) $v );
 			}, $query );
 		}
+		public $log = array();
+		public function esc_like( $v ) { return (string) $v; } // SQLite no escapa con «\\» en LIKE.
 		public function query( $sql ) {
 			$this->queries++;
+			$this->log[] = $sql;
+			// Como MySQL con max_allowed_packet: una consulta más grande falla (wpdb devuelve false).
+			if ( ! empty( $GLOBALS['max_packet'] ) && strlen( $sql ) > $GLOBALS['max_packet'] ) return false;
+			// Una fila que la base no acepta (en el INSERT de varias filas falla todo el INSERT, como en MySQL).
+			if ( ! empty( $GLOBALS['refuse'] ) && 0 === strpos( $sql, 'INSERT INTO wp_comments' ) && false !== strpos( $sql, $GLOBALS['refuse'] ) ) return false;
+			// Una petición que muere a mitad de un borrado.
+			if ( ! empty( $GLOBALS['boom'] ) && 0 === strpos( $sql, 'DELETE FROM wp_comments ' ) ) { $GLOBALS['boom'] = 0; throw new RuntimeException( 'la petición murió' ); }
 			$st = $this->pdo->query( $sql );
 			if ( preg_match( '/^\s*(SELECT)/i', $sql ) ) { $this->last_result = $st->fetchAll( PDO::FETCH_OBJ ); return count( $this->last_result ); }
 			if ( preg_match( '/^\s*INSERT/i', $sql ) ) $this->insert_id = (int) $this->pdo->lastInsertId();
@@ -52,6 +63,7 @@ namespace {
 		}
 		public function get_results( $sql, $output = OBJECT ) {
 			$this->queries++;
+			$this->log[] = $sql;
 			$rows = $this->pdo->query( $sql )->fetchAll( PDO::FETCH_ASSOC );
 			$this->last_result = $rows;
 			if ( ARRAY_A === $output ) return $rows;
@@ -64,9 +76,9 @@ namespace {
 		public function get_var( $sql ) { $r = $this->get_results( $sql, ARRAY_A ); $v = $r ? reset( $r[0] ) : null; return null === $v || '' === $v ? null : $v; }
 		public function get_row( $sql, $output = OBJECT ) { $r = $this->get_results( $sql, $output ); return $r ? reset( $r ) : null; }
 		public function insert( $table, $data ) {
+			if ( ! empty( $GLOBALS['refuse'] ) && 'wp_comments' === $table && (string) ( $data['comment_author_email'] ?? '' ) === $GLOBALS['refuse'] ) return false;
 			$sql = 'INSERT INTO ' . $table . ' (' . implode( ',', array_keys( $data ) ) . ') VALUES (' . implode( ',', array_map( array( $this->pdo, 'quote' ), array_map( 'strval', $data ) ) ) . ')';
-			$this->query( $sql );
-			return 1;
+			return false === $this->query( $sql ) ? false : 1;
 		}
 	}
 	$GLOBALS['wpdb'] = new Test_Wpdb();
@@ -87,6 +99,8 @@ namespace {
 	function add_option( $k, $v = '', $dep = '', $a = null ) { if ( opt_row( $k ) ) return false; return update_option( $k, $v ); }
 	function delete_option( $k ) { global $wpdb; $wpdb->query( $wpdb->prepare( 'DELETE FROM wp_options WHERE option_name = %s', $k ) ); return true; }
 	function get_site_option( $k, $d = false ) { return $d; }
+	function wp_clear_scheduled_hook( $h ) { $GLOBALS['cleared'][] = $h; }
+	function invoke( $method, ...$args ) { $m = new ReflectionMethod( 'Digitalisimo\\Security\\Comments\\Cleaner', $method ); if ( PHP_VERSION_ID < 80100 ) $m->setAccessible( true ); return $m->invoke( null, ...$args ); }
 	function is_multisite() { return false; }
 	function get_locale() { return 'es_MX'; }
 	function has_filter() { return false; }
@@ -201,19 +215,28 @@ namespace {
 	$run = $C::run( $job['id'] );
 	check( $run && 'ready' === $run['status'] && 3001 === (int) $run['count'], 'El respaldo queda listo en la lista.' );
 	$dir = $C::dir( $job['id'], false );
-	check( is_file( $dir . '/.htaccess' ) && is_file( $dir . '/index.php' ) && is_file( dirname( $dir ) . '/.htaccess' ) && preg_match( '#/comentarios-[a-z0-9]{24}/#', $dir ), 'Respaldo protegido, en una carpeta al azar.' );
+	check( 0 === strpos( $dir, DIGITALISIMO_SECURITY_BACKUP_DIR . '/comentarios-1-' ) && is_file( $dir . '/.htaccess' ) && is_file( $dir . '/index.php' ) && is_file( dirname( $dir ) . '/.htaccess' ) && preg_match( '#/comentarios-1-[a-z0-9]{24}/#', $dir ), 'Respaldo fuera de uploads (carpeta privada elegida), protegido y con nombre al azar: ' . $dir );
+	$parts = $C::files( $job['id'] );
+	$plain = array_filter( (array) glob( $dir . '/*' ), static function ( $f ) { return preg_match( '#/(part|reparent|posts)-[^/]*$#', $f ) && '.php' !== substr( $f, -4 ); } );
+	$first_file = $parts ? (string) file_get_contents( $parts[0] ) : '';
+	check( $parts && ! $plain && 0 === strpos( $first_file, '<?php exit;' ) && 1 === substr_count( $first_file, '*/' ) && "*/\n" === substr( $first_file, -3 ), 'Cada archivo del respaldo es un .php que sale de inmediato (aunque el servidor ignore .htaccess) y sólo cierra su comentario al final.' );
 	// Lo que manda «Descargar»: las partes una tras otra; gunzip (y gzread) las leen como un solo archivo.
 	$joined = $GLOBALS['uploads'] . '/descarga.jsonl.gz';
-	file_put_contents( $joined, implode( '', array_map( 'file_get_contents', $C::files( $job['id'] ) ) ) );
+	$bytes  = '';
+	$C::download_bytes( $job['id'], static function ( $b ) use ( &$bytes ) { $bytes .= $b; } );
+	file_put_contents( $joined, $bytes );
 	$lines = array_values( array_filter( array_map( 'trim', gzfile( $joined ) ) ) );
 	unlink( $joined );
 	$first_line = json_decode( reset( $lines ), true );
 	check( 3001 === count( $lines ) && isset( $first_line['c']['comment_ID'], $first_line['m'] ), 'La descarga es un solo gzip con los 3,001 comentarios y sus metas.' );
 
-	/* 3. Deshacer: mismos IDs, metas, respuestas y comment_count. */
+	/* 3. Deshacer: mismos IDs, metas, respuestas y comment_count (con un max_allowed_packet chico: el INSERT de 100 filas
+	   falla y se reintenta fila por fila). */
 	$job = $C::start( 'undo', array( 'run' => $run['id'] ) );
 	check( is_array( $job ), 'Deshacer empieza: ' . ( is_wp_error( $job ) ? $job->get_error_message() : '' ) );
+	$GLOBALS['max_packet'] = 20000;
 	list( $job ) = $drive();
+	$GLOBALS['max_packet'] = 0;
 	check( 'done' === $job['phase'] && 3001 === (int) $job['done'], 'Deshacer termina con 3,001 restaurados: ' . json_encode( array( $job['phase'], $job['done'], $job['error'] ) ) );
 	check( $total_before === $count( '1=1' ) && $metas_before === $metas(), 'Todo vuelve: comentarios y metas.' );
 	check( 3000 === $count( 'comment_ID IN (' . implode( ',', $spam_ids ) . ')' ), 'Con los mismos IDs.' );
@@ -263,16 +286,100 @@ namespace {
 	list( $job ) = $drive();
 	// 51: el raro y los 50 en spam que volvieron con el «Deshacer» del punto 4.
 	check( 51 === (int) $job['done'] && 0 === $count( "comment_ID = $odd" ), 'Un comentario con bytes inválidos se respalda y se borra: ' . json_encode( array( $job['phase'] ?? null, $job['done'] ?? null, $job['found'] ?? null, $job['error'] ?? null, is_wp_error( $job ) ? $job->get_error_message() : '' ) ) );
-	$job = $C::start( 'undo', array( 'run' => $job['id'] ) );
+	$odd_run = $job['id'];
+	$GLOBALS['refuse'] = 'raro@spam.example';
+	$job = $C::start( 'undo', array( 'run' => $odd_run ) );
 	list( $job ) = $drive();
+	check( 'done' === $job['phase'] && 0 === $count( "comment_ID = $odd" ) && 'failed' === $C::run( $odd_run )['status'] && '' !== $job['error'], 'Si una fila no se puede restaurar, el respaldo no queda como «Deshecho»: sigue disponible para reintentar.' );
+	$GLOBALS['refuse'] = '';
+	$job = $C::start( 'undo', array( 'run' => $odd_run ) );
+	list( $job ) = $drive();
+	check( 'restored' === $C::run( $odd_run )['status'], 'Reintentar «Deshacer» termina la restauración (lo ya restaurado no se duplica).' );
 	$back = $db->get_row( "SELECT comment_author, comment_content FROM wp_comments WHERE comment_ID = $odd", ARRAY_A );
 	check( $back && $raw === $back['comment_content'] && "Bot \xc3" === $back['comment_author'] && "\x80\x81" === $db->get_var( "SELECT meta_value FROM wp_commentmeta WHERE comment_id = $odd" ), 'Y vuelve byte a byte, con su meta.' );
 	$db->query( "DELETE FROM wp_commentmeta WHERE comment_id = $odd" );
 	$db->query( "DELETE FROM wp_comments WHERE comment_ID = $odd" );
 
+	/* 6c. Limpiar lo ya publicado pide más que frenar lo nuevo. */
+	$cfg = Digitalisimo\Security\Comments\Settings::rules_config();
+	check( array() === $C::spam_reasons( array( 'comment_content' => 'Me dieron un diploma en el casino del crucero.' ), $cfg ), 'Una palabra de la lista sin enlace no basta para borrar lo publicado.' );
+	check( array() === $C::spam_reasons( array( 'comment_content' => 'Si prestamos atención se entiende, y el diplomado es bueno.' ), $cfg ), '«prestamos atención» y «diplomado» no son spam.' );
+	check( array( 'word:casino' ) === $C::spam_reasons( array( 'comment_content' => 'El mejor casino https://k.example' ), $cfg ), 'Palabra más enlace: sí.' );
+	check( array() === $C::spam_reasons( array( 'comment_content' => 'Gracias.', 'comment_author_url' => 'https://ana.example' ), $cfg ), 'La web del autor sola, no.' );
+	$preview = $C::preview( 'rules' );
+	check( count( $preview['sample'] ) >= 10, 'La vista previa muestra al menos 10 ejemplos.' );
+
+	/* 6d. Una limpieza que se detiene a la mitad queda «Se detuvo», con lo borrado deshacible. */
+	$before6d = $count( '1=1' );
+	$job = $C::start( 'clean', array( 'filter' => 'rules' ) );
+	// El respaldo completo, tramo a tramo y sin borrar nada todavía; después se pierde la última parte.
+	while ( 'export' === $job['phase'] ) $job = invoke( 'save_job', invoke( 'export', $job, microtime( true ) + 60 ) );
+	check( 'delete' === $job['phase'] && $job['parts'] >= 2, 'El respaldo tiene varias partes.' );
+	@unlink( Digitalisimo\Security\Comments\Cleaner::part_path( $job['id'], 'part', $job['parts'] ) );
+	list( $job ) = $drive();
+	$stopped = $C::run( $job['id'] );
+	check( 'failed' === $job['phase'] && 'failed' === $stopped['status'] && $count( '1=1' ) < $before6d, 'Al faltar una parte se detiene y la lista lo dice («Se detuvo»), con lo ya borrado: ' . json_encode( array( $job['phase'], $stopped['status'] ?? null ) ) );
+	$undo = $C::start( 'undo', array( 'run' => $job['id'] ) );
+	check( is_array( $undo ), 'Una limpieza detenida se puede deshacer.' );
+	list( $job ) = $drive();
+	check( $before6d === $count( '1=1' ), 'Y vuelve todo lo que se borró (la parte perdida nunca se borró).' );
+	check( $C::forget( $stopped['id'] ) && null === $C::run( $stopped['id'] ) && ! is_dir( $C::dir( $stopped['id'], false ) ), 'Y su respaldo se puede borrar.' );
+
+	/* 6e. Sin nada que limpiar no queda registro; la lista no se recorta a ciegas. */
+	$runs_before = count( $C::runs() );
+	$db->query( "UPDATE wp_comments SET comment_approved = '1' WHERE comment_approved = 'spam'" );
+	$job = $C::start( 'clean', array( 'filter' => 'spam' ) );
+	list( $job ) = $drive();
+	check( $runs_before === count( $C::runs() ), 'Una limpieza sin nada que borrar no deja registro vacío.' );
+	$fake = array();
+	for ( $i = 0; $i < 33; $i++ ) $fake[] = array( 'id' => 'viejo-' . $i, 'kind' => 'clean', 'filter' => 'spam', 'date' => 1000 + $i, 'count' => 1, 'parts' => 0, 'status' => 'ready' );
+	update_option( $C::RUNS, $fake );
+	mkdir( $C::dir( 'viejo-0', false ), 0755, true );
+	invoke( 'save_run', array( 'id' => 'nuevo', 'kind' => 'clean', 'filter' => 'spam', 'date' => 5000, 'count' => 1, 'parts' => 0, 'status' => 'ready' ) );
+	$ids = array_column( $C::runs(), 'id' );
+	check( 30 === count( $ids ) && in_array( 'nuevo', $ids, true ) && in_array( 'viejo-0', $ids, true ) && ! in_array( 'viejo-32', $ids, true ), 'Con más de 30, se borran los más viejos (del final de la lista), con sus archivos: ' . json_encode( array_slice( $ids, -3 ) ) );
+	update_option( $C::RUNS, array() );
+
+	/* 6f. «Cerrar en todo el sitio» que muere tras cerrar y antes de avanzar: el registro se une, no se pisa. */
+	$db->query( "INSERT INTO wp_posts (ID, post_title, post_type) VALUES (10, 'Otra', 'post'), (11, 'Otra más', 'page')" );
+	$job = $C::start( 'close', array( 'products' => false ) );
+	$early = array_merge( $job, array( 'max_id' => 1 ) );
+	invoke( 'close', $early ); // Cierra sólo la entrada 1 y «muere» sin guardar el trabajo.
+	$after = invoke( 'close', $job ); // El reintento, desde el mismo punto, cierra las demás en la misma parte.
+	invoke( 'save_job', $after );
+	list( $job ) = $drive();
+	check( 'closed' === get_post( 1 )->comment_status && 'closed' === get_post( 10 )->comment_status, 'Cierra todo.' );
+	$job = $C::start( 'reopen', array( 'run' => $job['id'] ) );
+	list( $job ) = $drive();
+	check( 'open' === get_post( 1 )->comment_status && 'open' === get_post( 10 )->comment_status && 'open' === get_post( 11 )->comment_status, 'Reabrir devuelve también lo que cerró el intento que murió.' );
+
+	/* 6g. La petición muere a mitad del borrado: las entradas ya estaban anotadas y comment_count queda bien. */
+	$GLOBALS['boom'] = 1;
+	$job = $C::start( 'clean', array( 'filter' => 'rules' ) );
+	$job = $C::step( 30 );
+	$saved = $C::job();
+	check( '' !== $saved['error'] && in_array( 1, array_map( 'intval', $saved['posts'] ), true ), 'Tras morir a mitad del borrado, la entrada ya estaba anotada para recalcular.' );
+	list( $job ) = $drive();
+	check( 'done' === $job['phase'] && (int) get_post( 1 )->comment_count === $count( "comment_post_ID = 1 AND comment_approved = '1'" ), 'comment_count queda bien aunque una petición muriera a la mitad.' );
+	$job = $C::start( 'undo', array( 'run' => $job['id'] ) );
+	list( $job ) = $drive();
+
 	/* 7. La detección cuenta sin tipos internos. */
+	foreach ( array( 1, 2, 4, 10, 11 ) as $p ) wp_update_comment_count_now( $p );
+	$db->log = array();
 	$stats = Digitalisimo\Security\Comments\Stats::compute( strtotime( '2026-12-02 18:00:00 UTC' ) );
-	check( (int) $stats['approved'] === $count( "comment_approved = '1' AND comment_type IN ('', 'comment', 'review', 'pingback', 'trackback')" ) && 1 === (int) $stats['top']['id'] && $stats['links_pct'] > 90 && $stats['script_pct'] > 90, 'La detección: aprobados, la entrada con más comentarios, % con enlaces y en otro alfabeto: ' . json_encode( array( $stats['approved'], $stats['top']['id'] ?? null, $stats['links_pct'], $stats['script_pct'] ) ) );
+	$heavy = array_filter( $db->log, static function ( $q ) { return false !== strpos( $q, 'SUM(LENGTH' ) || ( false !== strpos( $q, 'wp_comments' ) && false !== strpos( $q, 'GROUP BY' ) && false === strpos( $q, "IN ('0', 'spam', 'trash')" ) ); } );
+	check( ! $heavy, 'La detección no recorre la tabla de comentarios (ni suma ni agrupa todos): ' . implode( ' | ', $heavy ) );
+	check( (int) $stats['approved'] === (int) $db->get_var( "SELECT SUM(comment_count) FROM wp_posts WHERE post_type <> 'shop_order'" ) && 1 === (int) $stats['top']['id'] && $stats['links_pct'] > 90 && $stats['script_pct'] > 90, 'La detección: aprobados, la entrada con más comentarios, % con enlaces y en otro alfabeto: ' . json_encode( array( $stats['approved'], $stats['top']['id'] ?? null, $stats['links_pct'], $stats['script_pct'] ) ) );
+
+	/* 8. Desinstalar: borra ajustes y respaldos (sólo los de este plugin). */
+	$job = $C::start( 'clean', array( 'filter' => 'rules' ) );
+	list( $job ) = $drive();
+	$base = get_option( 'digitalisimo_security_comments_folder' );
+	check( is_dir( $base ) && $C::runs(), 'Antes de desinstalar hay respaldos.' );
+	define( 'WP_UNINSTALL_PLUGIN', 'digitalisimo-security/digitalisimo-security.php' );
+	require dirname( __DIR__ ) . '/digitalisimo-security/uninstall.php';
+	check( ! is_dir( $base ) && false === get_option( 'digitalisimo_security_comments_runs' ) && false === get_option( 'digitalisimo_security_comments_folder' ) && in_array( 'digitalisimo_security_comments_step', (array) ( $GLOBALS['cleared'] ?? array() ), true ), 'Desinstalar borra los respaldos, los ajustes y las tareas programadas.' );
 
 	// Limpieza de los archivos de la prueba.
 	$it = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $GLOBALS['uploads'], FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST );
