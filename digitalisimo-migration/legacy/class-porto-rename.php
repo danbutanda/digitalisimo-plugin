@@ -40,6 +40,9 @@ final class Porto_Rename {
 	const ACTION      = 'digitalisimo_porto_rename';
 	const ABILITY     = 'digitalisimo-migration/porto-rename';
 	const CATEGORY    = 'digitalisimo-migration';
+	const LOCK        = 'digitalisimo_porto_rename_lock';
+	const LOCK_TTL    = 120;
+	const SCAN_CACHE  = 'digitalisimo_porto_rename_scan';
 
 	/** Títulos de antes → los de ahora (los que pone Porto::apply_site() desde 1.0.49). */
 	const TITLES = array(
@@ -97,15 +100,10 @@ final class Porto_Rename {
 		return function_exists( 'wp_get_custom_css_post' ) ? wp_get_custom_css_post() : null;
 	}
 
-	/**
-	 * Qué cambiaría en este sitio: documentos (contenido, código del fragmento o título), kit, CSS adicional y opciones.
-	 *
-	 * @return array{documents:int[],kit:int,custom_css:int,options:string[],total:int,backup:bool}
-	 */
-	public static function scan() {
+	/** Documentos que pueden tener algo de antes: lo que creó la conversión (marca MADE) y lo que lleva una clase vieja. */
+	public static function candidates() {
 		global $wpdb;
 		$ids = array();
-		// Lo que creó la conversión (plantillas y fragmento) y todo contenido con una clase de antes.
 		// Tipos explícitos: 'any' deja fuera los que no salen en búsquedas, como el fragmento (elementor_snippet).
 		$types = self::types();
 		foreach ( (array) get_posts( array( 'post_type' => $types, 'post_status' => 'any', 'numberposts' => -1, 'fields' => 'ids', 'meta_key' => Porto::MADE ) ) as $id ) { // phpcs:ignore WordPress.DB.SlowDBQuery
@@ -116,17 +114,15 @@ final class Porto_Rename {
 		foreach ( (array) $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key IN ('_elementor_data','_elementor_code') AND p.post_type IN ({$in}) AND pm.meta_value LIKE %s", array_merge( $types, array( $like ) ) ) ) as $id ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQLPlaceholders
 			$ids[ (int) $id ] = true;
 		}
-		$documents = array();
-		foreach ( array_keys( $ids ) as $id ) {
-			if ( self::document_changes( $id ) ) {
-				$documents[] = $id;
-			}
-		}
-		sort( $documents );
+		$ids = array_keys( $ids );
+		sort( $ids );
+		return $ids;
+	}
+
+	/** Lo que no son documentos: el kit, el CSS adicional y las opciones que todavía tienen algo de antes. */
+	private static function others() {
 		list( $kit_id, $settings ) = self::kit();
-		$kit     = $kit_id && self::needs( (string) ( $settings['custom_css'] ?? '' ) ) ? $kit_id : 0;
 		$post    = self::custom_css_post();
-		$custom  = $post && self::needs( (string) $post->post_content ) ? (int) $post->ID : 0;
 		$options = array();
 		foreach ( array( Porto::STATE, Porto::FRONT ) as $name ) {
 			$value = get_option( $name );
@@ -134,8 +130,96 @@ final class Porto_Rename {
 				$options[] = $name;
 			}
 		}
-		$log = get_option( self::LOG );
-		return array( 'documents' => $documents, 'kit' => $kit, 'custom_css' => $custom, 'options' => $options, 'total' => count( $documents ) + ( $kit ? 1 : 0 ) + ( $custom ? 1 : 0 ) + count( $options ), 'backup' => is_array( $log ), 'pending' => is_array( $log ) && 'running' === ( $log['state'] ?? '' ) ? count( (array) ( $log['pending'] ?? array() ) ) : 0, 'conflicts' => is_array( $log ) ? (array) ( $log['conflicts'] ?? array() ) : array() );
+		return array(
+			'kit'        => $kit_id && self::needs( (string) ( $settings['custom_css'] ?? '' ) ) ? $kit_id : 0,
+			'custom_css' => $post && self::needs( (string) $post->post_content ) ? (int) $post->ID : 0,
+			'options'    => $options,
+		);
+	}
+
+	/**
+	 * Qué cambiaría en este sitio: documentos (contenido, código del fragmento o título), kit, CSS adicional y opciones.
+	 * Con `$budget` (segundos) deja de revisar documentos al pasarlo: `partial` y `unchecked` dicen cuántos faltaron.
+	 *
+	 * @return array{documents:int[],kit:int,custom_css:int,options:string[],total:int,backup:bool,pending:int,conflicts:array,partial:bool,unchecked:int}
+	 */
+	public static function scan( $budget = null ) {
+		$start     = microtime( true );
+		$documents = array();
+		$ids       = self::candidates();
+		$unchecked = 0;
+		foreach ( $ids as $n => $id ) {
+			if ( null !== $budget && $n && microtime( true ) - $start > $budget ) {
+				$unchecked = count( $ids ) - $n;
+				break;
+			}
+			if ( self::document_changes( $id ) ) {
+				$documents[] = $id;
+			}
+		}
+		$others = self::others();
+		$log    = get_option( self::LOG );
+		return array_merge(
+			array( 'documents' => $documents ),
+			$others,
+			array(
+				'total'     => count( $documents ) + $unchecked + ( $others['kit'] ? 1 : 0 ) + ( $others['custom_css'] ? 1 : 0 ) + count( $others['options'] ),
+				'backup'    => is_array( $log ),
+				'pending'   => is_array( $log ) && 'running' === ( $log['state'] ?? '' ) ? count( (array) ( $log['pending'] ?? array() ) ) : 0,
+				'conflicts' => is_array( $log ) ? (array) ( $log['conflicts'] ?? array() ) : array(),
+				'partial'   => $unchecked > 0,
+				'unchecked' => $unchecked,
+			)
+		);
+	}
+
+	/** El scan() del panel: con presupuesto y guardado unos minutos, para no revisar todo el sitio en cada carga. */
+	public static function cached_scan() {
+		$scan = function_exists( 'get_transient' ) ? get_transient( self::SCAN_CACHE ) : false;
+		if ( ! is_array( $scan ) ) {
+			$scan = self::scan( 5 );
+			if ( function_exists( 'set_transient' ) ) {
+				set_transient( self::SCAN_CACHE, $scan, 10 * MINUTE_IN_SECONDS );
+			}
+		}
+		return $scan;
+	}
+
+	/** Lo guardado de scan() deja de valer en cuanto se renombra o se deshace algo. */
+	private static function forget_scan() {
+		if ( function_exists( 'delete_transient' ) ) {
+			delete_transient( self::SCAN_CACHE );
+		}
+	}
+
+	/**
+	 * Candado del sitio: una sola pasada (renombrar o deshacer) a la vez. add_option() sólo escribe si la opción no existe:
+	 * dos peticiones a la vez (doble clic, el escritorio y WP-CLI) no pueden tenerlo las dos. Caduca a los 120 s por si una
+	 * petición muere sin soltarlo.
+	 */
+	private static function lock() {
+		$token = function_exists( 'wp_generate_password' ) ? wp_generate_password( 20, false, false ) : uniqid( '', true );
+		$value = ( time() + self::LOCK_TTL ) . '|' . $token;
+		if ( add_option( self::LOCK, $value, '', 'no' ) ) {
+			return $value;
+		}
+		$held = (string) get_option( self::LOCK );
+		if ( (int) $held < time() ) {
+			delete_option( self::LOCK ); // Caducado: la petición que lo tenía murió.
+			return add_option( self::LOCK, $value, '', 'no' ) ? $value : '';
+		}
+		return '';
+	}
+
+	private static function unlock( $value ) {
+		if ( '' !== $value && get_option( self::LOCK ) === $value ) {
+			delete_option( self::LOCK );
+		}
+	}
+
+	/** Respuesta cuando otra pasada tiene el candado: nada se escribe. */
+	private static function busy() {
+		return array( 'ok' => false, 'busy' => true, 'message' => 'Ya está corriendo un renombrado o un «Deshacer» en este sitio: espera a que termine y vuelve a intentarlo.' );
 	}
 
 	/** Tipos de contenido que se revisan: los del constructor, páginas, entradas y los públicos (sin adjuntos). */
@@ -216,7 +300,6 @@ final class Porto_Rename {
 			return false;
 		}
 		$backup = array(
-			'title' => function_exists( 'get_post_field' ) ? (string) get_post_field( 'post_title', $id ) : '',
 			'hash'  => (string) get_post_meta( $id, Porto::MADE . '_hash', true ),
 			'mark'  => (string) get_post_meta( $id, Porto::MARK, true ),
 			'f8'    => (string) get_post_meta( $id, Porto::EP_F8, true ),
@@ -226,7 +309,13 @@ final class Porto_Rename {
 				$backup[ $key ] = (string) get_post_meta( $id, $key, true );
 			}
 		}
-		$backup['after'] = array( 'title' => $changes['title'] ?? $backup['title'] );
+		// El título sólo se guarda (y después se compara y se devuelve) si el renombrado lo cambia: un título que el cliente
+		// edita y el renombrado no tocó nunca es asunto de nadie más.
+		$backup['after'] = array();
+		if ( isset( $changes['title'] ) ) {
+			$backup['title']          = function_exists( 'get_post_field' ) ? (string) get_post_field( 'post_title', $id ) : '';
+			$backup['after']['title'] = $changes['title'];
+		}
 		foreach ( array( '_elementor_data', '_elementor_code' ) as $key ) {
 			if ( isset( $changes[ $key ] ) ) {
 				$backup['after'][ $key ] = self::print_of( $changes[ $key ] );
@@ -276,14 +365,36 @@ final class Porto_Rename {
 		if ( '' !== $alien ) {
 			return array( 'ok' => false, 'message' => $alien );
 		}
+		if ( $dry ) {
+			return self::apply_pass( true ); // Sólo lee.
+		}
+		$lock = self::lock();
+		if ( '' === $lock ) {
+			return self::busy();
+		}
+		try {
+			return self::apply_pass( false );
+		} finally {
+			self::forget_scan();
+			self::unlock( $lock );
+		}
+	}
+
+	/** Una pasada de apply(), con el candado ya tomado (o sin escribir, con `$dry`). */
+	private static function apply_pass( $dry ) {
 		$log = get_option( self::LOG );
 		if ( is_array( $log ) && 'running' !== ( $log['state'] ?? '' ) ) {
 			return array( 'ok' => false, 'message' => 'Ya se renombró en este sitio: «Deshacer» antes de volver a hacerlo.', 'scan' => self::scan() );
 		}
 		if ( ! is_array( $log ) ) {
-			$scan = self::scan();
-			if ( $dry || ! $scan['total'] ) {
+			if ( $dry ) {
+				$scan = self::scan();
 				return array( 'ok' => true, 'message' => $scan['total'] ? 'Esto se renombraría.' : 'No hay nada que renombrar en este sitio.', 'scan' => $scan );
+			}
+			// Sin revisar ahora cada documento (eso va por lotes): los candidatos y lo demás.
+			$scan = array_merge( array( 'documents' => self::candidates() ), self::others() );
+			if ( ! $scan['documents'] && ! $scan['kit'] && ! $scan['custom_css'] && ! $scan['options'] ) {
+				return array( 'ok' => true, 'message' => 'No hay nada que renombrar en este sitio.', 'scan' => self::scan() );
 			}
 			// El registro va primero: si la petición muere a medias, la siguiente pasada y «Deshacer» saben qué falta.
 			$log = array(
@@ -311,7 +422,7 @@ final class Porto_Rename {
 			}
 			$id = (int) array_shift( $log['pending'] );
 			$pass++;
-			if ( self::rename_document( $id ) || '' !== (string) get_post_meta( $id, self::BACKUP_META, true ) ) {
+			if ( ( self::rename_document( $id ) || '' !== (string) get_post_meta( $id, self::BACKUP_META, true ) ) && ! in_array( $id, $log['documents'], true ) ) {
 				$log['documents'][] = $id;
 			}
 			update_option( self::LOG, $log, false );
@@ -362,54 +473,116 @@ final class Porto_Rename {
 	}
 
 	/**
-	 * Deshace el renombrado, por lotes: cada documento vuelve a lo respaldado (título, contenido, código y huellas), y el
-	 * kit, el CSS adicional y las opciones, a lo del registro. Sólo lo que sigue como lo dejó el renombrado: lo que alguien
-	 * cambió después se queda (en el registro, para un «Deshacer» con `$force`) y se avisa.
+	 * Deshace el renombrado, por lotes: cada documento vuelve a lo respaldado (contenido, código, huellas y, si el
+	 * renombrado lo cambió, el título), y el kit, el CSS adicional y las opciones, a lo del registro. Todo o nada: si algo
+	 * cambió después del renombrado, no se deshace nada y se dice qué (con `$force`, todo).
 	 */
 	public static function undo( $force = false ) {
 		$alien = Porto::alien();
 		if ( '' !== $alien ) {
 			return array( 'ok' => false, 'message' => $alien );
 		}
+		$lock = self::lock();
+		if ( '' === $lock ) {
+			return self::busy();
+		}
+		try {
+			return self::undo_pass( (bool) $force );
+		} finally {
+			self::forget_scan();
+			self::unlock( $lock );
+		}
+	}
+
+	/** ¿Sigue el documento como lo dejó el renombrado? 'after', 'before' (no llegó a tocarse) o 'changed'. */
+	private static function document_state( $id, array $backup ) {
+		$after  = (array) ( $backup['after'] ?? array() );
+		$title  = function_exists( 'get_post_field' ) ? (string) get_post_field( 'post_title', $id ) : '';
+		$is_new = true;
+		$is_old = true;
+		foreach ( array( '_elementor_data', '_elementor_code' ) as $key ) {
+			if ( ! isset( $backup[ $key ] ) ) {
+				continue;
+			}
+			$current = (string) get_post_meta( $id, $key, true );
+			$is_new  = $is_new && self::print_of( $current ) === ( $after[ $key ] ?? '' );
+			$is_old  = $is_old && $current === $backup[ $key ];
+		}
+		if ( isset( $backup['title'] ) ) {
+			$is_new = $is_new && $title === (string) ( $after['title'] ?? '' );
+			$is_old = $is_old && $title === (string) $backup['title'];
+		}
+		return $is_new ? 'after' : ( $is_old ? 'before' : 'changed' );
+	}
+
+	/** El kit, el CSS adicional y las opciones: los que cambiaron después del renombrado. */
+	private static function changed_others( array $log ) {
+		$out = array();
+		if ( is_array( $log['kit'] ?? null ) ) {
+			$settings = get_post_meta( (int) $log['kit']['id'], '_elementor_page_settings', true );
+			$current  = self::print_of( (string) ( is_array( $settings ) ? ( $settings['custom_css'] ?? '' ) : '' ) );
+			if ( $current !== $log['kit']['after'] && $current !== self::print_of( (string) $log['kit']['custom_css'] ) ) {
+				$out[] = 'el CSS del kit';
+			}
+		}
+		if ( is_array( $log['custom_css'] ?? null ) ) {
+			// El post guardado en el registro (el del tema que estaba activo al renombrar), no el del tema activo ahora.
+			$current = self::print_of( function_exists( 'get_post_field' ) ? (string) get_post_field( 'post_content', (int) $log['custom_css']['id'] ) : '' );
+			if ( $current !== $log['custom_css']['after'] && $current !== self::print_of( (string) $log['custom_css']['content'] ) ) {
+				$out[] = 'el CSS adicional';
+			}
+		}
+		foreach ( (array) ( $log['options'] ?? array() ) as $name => $saved ) {
+			if ( is_int( $name ) || ! is_array( $saved ) ) {
+				continue;
+			}
+			$current = self::print_of( get_option( $name ) );
+			if ( $current !== $saved['after'] && $current !== self::print_of( $saved['before'] ) ) {
+				$out[] = $name;
+			}
+		}
+		return $out;
+	}
+
+	/** Una pasada de undo(), con el candado tomado. */
+	private static function undo_pass( $force ) {
 		$log = get_option( self::LOG );
 		if ( ! is_array( $log ) ) {
 			return array( 'ok' => false, 'message' => 'No hay un renombrado que deshacer en este sitio.' );
 		}
-		$conflicts = array();
-		$keep      = array();
-		$start     = microtime( true );
-		$docs      = (array) ( $log['documents'] ?? array() );
-		$done      = 0;
+		$start = microtime( true );
+		// Todo o nada: antes de tocar nada (en la primera pasada), lo que cambió después del renombrado.
+		if ( ! $force && empty( $log['undoing'] ) ) {
+			$conflicts = array();
+			foreach ( (array) ( $log['documents'] ?? array() ) as $id ) {
+				$backup = json_decode( (string) get_post_meta( (int) $id, self::BACKUP_META, true ), true );
+				if ( is_array( $backup ) && 'changed' === self::document_state( (int) $id, $backup ) ) {
+					$conflicts[] = 'documento ' . (int) $id;
+				}
+			}
+			$conflicts = array_merge( $conflicts, self::changed_others( $log ) );
+			if ( $conflicts ) {
+				$log['conflicts'] = $conflicts;
+				update_option( self::LOG, $log, false );
+				return array( 'ok' => false, 'message' => 'No se deshizo nada: esto cambió después del renombrado (' . implode( ', ', $conflicts ) . '). Deshacer sólo una parte dejaría las clases del contenido y las del CSS distintas. «Deshacer de todos modos» lo devuelve todo.', 'conflicts' => $conflicts );
+			}
+		}
+		$log['undoing']   = true;
+		$log['force']     = $force || ! empty( $log['force'] );
+		$log['conflicts'] = array();
+		$docs             = (array) ( $log['documents'] ?? array() );
+		$done             = 0;
 		while ( $docs ) {
 			if ( $done && microtime( true ) - $start > self::budget() ) {
-				$log['documents'] = array_merge( $keep, $docs );
-				$log['conflicts'] = $conflicts;
+				$log['documents'] = $docs;
 				update_option( self::LOG, $log, false );
 				return array( 'ok' => true, 'message' => sprintf( 'Deshacer a medias: faltan %d documentos. Vuelve a pulsar «Deshacer» (o repite la orden).', count( $docs ) ), 'pending' => count( $docs ) );
 			}
 			$id     = (int) array_shift( $docs );
 			$backup = json_decode( (string) get_post_meta( $id, self::BACKUP_META, true ), true );
+			$done++;
 			if ( ! is_array( $backup ) ) {
 				continue; // La petición murió antes de tocarlo: sigue como estaba.
-			}
-			$after = (array) ( $backup['after'] ?? array() );
-			$same  = ( function_exists( 'get_post_field' ) ? (string) get_post_field( 'post_title', $id ) : '' ) === (string) ( $after['title'] ?? '' );
-			foreach ( array( '_elementor_data', '_elementor_code' ) as $key ) {
-				if ( isset( $after[ $key ] ) && self::print_of( (string) get_post_meta( $id, $key, true ) ) !== $after[ $key ] ) {
-					$same = false;
-				}
-			}
-			// Si la petición murió antes de escribirlo, lo de ahora ya es lo de antes: se da por deshecho.
-			$untouched = true;
-			foreach ( array( '_elementor_data', '_elementor_code' ) as $key ) {
-				if ( isset( $backup[ $key ] ) && (string) get_post_meta( $id, $key, true ) !== $backup[ $key ] ) {
-					$untouched = false;
-				}
-			}
-			if ( ! $same && ! $force && ! $untouched ) {
-				$conflicts[] = 'documento ' . $id;
-				$keep[]      = $id;
-				continue;
 			}
 			foreach ( array( '_elementor_data', '_elementor_code' ) as $key ) {
 				if ( isset( $backup[ $key ] ) ) {
@@ -421,61 +594,34 @@ final class Porto_Rename {
 				self::put_meta( $id, Porto::MARK, $backup['mark'] );
 				self::put_meta( $id, Porto::EP_F8, $backup['f8'] );
 			}
-			if ( '' !== (string) ( $backup['title'] ?? '' ) ) {
+			if ( isset( $backup['title'] ) ) {
 				wp_update_post( array( 'ID' => $id, 'post_title' => $backup['title'] ) );
 			}
 			delete_post_meta( $id, self::BACKUP_META );
 			delete_post_meta( $id, '_elementor_css' );
 			delete_post_meta( $id, '_elementor_element_cache' );
-			$done++;
+			$log['documents'] = $docs;
+			update_option( self::LOG, $log, false );
 		}
-		$log['documents'] = $keep;
 		if ( is_array( $log['kit'] ?? null ) ) {
-			$settings = get_post_meta( (int) $log['kit']['id'], '_elementor_page_settings', true );
-			$settings = is_array( $settings ) ? $settings : array();
-			$current  = self::print_of( (string) ( $settings['custom_css'] ?? '' ) );
-			if ( $force || $current === $log['kit']['after'] || $current === self::print_of( (string) $log['kit']['custom_css'] ) ) {
-				$settings['custom_css'] = (string) $log['kit']['custom_css'];
-				update_post_meta( (int) $log['kit']['id'], '_elementor_page_settings', wp_slash( $settings ) );
-				delete_post_meta( (int) $log['kit']['id'], '_elementor_css' );
-				$log['kit'] = null;
-			} else {
-				$conflicts[] = 'el CSS del kit';
-			}
+			$settings               = get_post_meta( (int) $log['kit']['id'], '_elementor_page_settings', true );
+			$settings               = is_array( $settings ) ? $settings : array();
+			$settings['custom_css'] = (string) $log['kit']['custom_css'];
+			update_post_meta( (int) $log['kit']['id'], '_elementor_page_settings', wp_slash( $settings ) );
+			delete_post_meta( (int) $log['kit']['id'], '_elementor_css' );
 		}
 		if ( is_array( $log['custom_css'] ?? null ) ) {
-			$post = self::custom_css_post();
-			$current = $post ? self::print_of( (string) $post->post_content ) : '';
-			if ( $post && ( $force || $current === $log['custom_css']['after'] || $current === self::print_of( (string) $log['custom_css']['content'] ) ) ) {
-				self::write_custom_css( (int) $log['custom_css']['id'], (string) $log['custom_css']['content'] );
-				$log['custom_css'] = null;
-			} else {
-				$conflicts[] = 'el CSS adicional';
-			}
+			self::write_custom_css( (int) $log['custom_css']['id'], (string) $log['custom_css']['content'] );
 		}
 		foreach ( (array) ( $log['options'] ?? array() ) as $name => $saved ) {
-			if ( is_int( $name ) || ! is_array( $saved ) ) {
-				unset( $log['options'][ $name ] ); // Un renombrado a medias no llegó a las opciones.
-				continue;
-			}
-			$current = get_option( $name );
-			if ( $force || self::print_of( $current ) === $saved['after'] || self::print_of( $current ) === self::print_of( $saved['before'] ) ) {
+			if ( ! is_int( $name ) && is_array( $saved ) ) {
 				update_option( $name, $saved['before'], Porto::FRONT === $name );
-				unset( $log['options'][ $name ] );
-			} else {
-				$conflicts[] = $name;
 			}
-		}
-		Porto::use_prefix( null );
-		self::clear_css();
-		if ( $conflicts ) {
-			$log['state']     = 'done';
-			$log['conflicts'] = $conflicts;
-			update_option( self::LOG, $log, false );
-			return array( 'ok' => false, 'message' => 'Se deshizo lo demás; esto cambió después del renombrado y se dejó como está: ' . implode( ', ', $conflicts ) . '. «Deshacer de todos modos» lo devuelve también.', 'conflicts' => $conflicts );
 		}
 		delete_option( self::LOG );
-		return array( 'ok' => true, 'message' => sprintf( 'Deshecho: %d documentos y lo demás volvieron a como estaban.', $done ) );
+		Porto::use_prefix( null );
+		self::clear_css();
+		return array( 'ok' => true, 'message' => 'Deshecho: lo renombrado volvió a como estaba.' . ( $log['force'] ? ' (de todos modos: también lo que cambió después)' : '' ) );
 	}
 
 	/** El CSS generado se vuelve a hacer con los nombres de ahora. */
@@ -501,7 +647,7 @@ final class Porto_Rename {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return '';
 		}
-		$scan = self::scan();
+		$scan = self::cached_scan();
 		if ( ! $scan['total'] && ! $scan['backup'] ) {
 			return '';
 		}
@@ -512,7 +658,8 @@ final class Porto_Rename {
 			$html .= '<div class="notice notice-info inline"><p>' . esc_html( $done ) . '</p></div>';
 		}
 		$form = function ( $op, $label, $primary ) {
-			return '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" style="display:inline-block;margin-right:8px"><input type="hidden" name="action" value="' . esc_attr( self::ACTION ) . '"><input type="hidden" name="op" value="' . esc_attr( $op ) . '">' . wp_nonce_field( self::ACTION, '_wpnonce', true, false ) . '<button class="button' . ( $primary ? ' button-primary' : '' ) . '">' . esc_html( $label ) . '</button></form>';
+			// Al enviar se desactivan los botones: un doble clic no lanza dos pasadas (y el candado ya lo impediría).
+			return '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" style="display:inline-block;margin-right:8px" onsubmit="this.querySelector(\'button\').disabled=true"><input type="hidden" name="action" value="' . esc_attr( self::ACTION ) . '"><input type="hidden" name="op" value="' . esc_attr( $op ) . '">' . wp_nonce_field( self::ACTION, '_wpnonce', true, false ) . '<button class="button' . ( $primary ? ' button-primary' : '' ) . '">' . esc_html( $label ) . '</button></form>';
 		};
 		if ( $scan['pending'] ) {
 			$html .= '<p>' . esc_html( sprintf( 'El renombrado quedó a medias: faltan %d documentos. «Continuar» sigue donde se quedó; «Deshacer» devuelve lo ya renombrado.', $scan['pending'] ) ) . '</p><p>' . $form( 'apply', 'Continuar', true ) . $form( 'undo', 'Deshacer', false ) . '</p>';
@@ -525,7 +672,7 @@ final class Porto_Rename {
 			}
 			return $html . '</p>';
 		}
-		$html .= '<p>' . esc_html( sprintf( 'Esta conversión dejó nombres del tema anterior a la vista: %d documentos o plantillas%s%s. Renombrar los cambia por nombres neutros, con respaldo y «Deshacer».', count( $scan['documents'] ), $scan['kit'] ? ', el CSS del kit' : '', $scan['custom_css'] ? ', el CSS adicional' : '' ) ) . '</p><p>' . $form( 'apply', 'Renombrar', true ) . '</p>';
+		$html .= '<p>' . esc_html( sprintf( 'Esta conversión dejó nombres del tema anterior a la vista: %s documentos o plantillas%s%s. Renombrar los cambia por nombres neutros, con respaldo y «Deshacer».', ( $scan['partial'] ? 'al menos ' : '' ) . count( $scan['documents'] ), $scan['kit'] ? ', el CSS del kit' : '', $scan['custom_css'] ? ', el CSS adicional' : '' ) ) . '</p><p>' . $form( 'apply', 'Renombrar', true ) . '</p>';
 		return $html;
 	}
 
