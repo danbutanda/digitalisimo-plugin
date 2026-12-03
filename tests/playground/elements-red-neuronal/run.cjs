@@ -191,12 +191,21 @@ async function main() {
     const tab = await browser.newPage();
     watch(tab, 'frente');
     await tab.setViewport({ width: 1440, height: 900 });
-    await tab.goto(`http://${host}${pathOf(urls.home)}`, { waitUntil: 'networkidle0', timeout: 180000 });
-    await sleep(500);
-    const reposo = await estado(tab);
+    // Reposo: se mide justo tras el load (no tras networkidle, que puede llegar después de los 3,5 s) y con el
+    // tiempo transcurrido desde el load; sin ningún gesto, la animación debe empezar sola pasados 3,5 s.
+    await tab.goto(`http://${host}${pathOf(urls.home)}`, { waitUntil: 'load', timeout: 180000 });
+    const reposoEn = () => tab.evaluate(() => {
+      const r = document.querySelector('[data-digi-red]'), nav = performance.getEntriesByType('navigation')[0];
+      return { estado: r && r.getAttribute('data-digi-red-estado'), desdeLoad: Math.round(performance.now() - (nav ? nav.loadEventEnd : 0)) };
+    });
+    await sleep(300);
+    const reposo = await reposoEn();
     const quietoPx = await pintados(tab, '[data-digi-red]', await tab.evaluate(() => { const r = document.querySelector('[data-digi-red] canvas').getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; }));
-    check('B0', reposo && reposo.estado === 'espera' && quietoPx.on > 50, 'en reposo tras cargar: un cuadro quieto, sin animar hasta el primer gesto o 3,5 s', JSON.stringify({ reposo, quietoPx }));
+    check('B0', reposo.desdeLoad < 3000 && reposo.estado === 'espera' && quietoPx.on > 50, 'en reposo tras cargar: un cuadro quieto, sin animar hasta el primer gesto o 3,5 s', JSON.stringify({ reposo, quietoPx }));
     await shot(tab, 'cabecera-reposo');
+    await tab.waitForFunction(() => document.querySelector('[data-digi-red]').getAttribute('data-digi-red-estado') === 'animando', { timeout: 15000 }).catch(() => {});
+    const solo = await reposoEn();
+    check('B0b', solo.estado === 'animando' && solo.desdeLoad >= 3400, 'sin gestos arranca sola a los 3,5 s del load', JSON.stringify(solo));
     await despertar(tab);
     await tab.waitForFunction(() => document.querySelector('[data-digi-red]')?.getAttribute('data-digi-red-estado') === 'animando', { timeout: 30000 }).catch(() => {});
     let st = await estado(tab);
@@ -332,13 +341,17 @@ async function main() {
     await Promise.all([ed.waitForNavigation({ waitUntil: 'networkidle0', timeout: 180000 }), ed.click('#wp-submit')]);
     const edErrors = [];
     ed.on('pageerror', (e) => edErrors.push(e.message));
-    await ed.goto(`http://${host}/wp-admin/post.php?post=${ids.mcp}&action=elementor`, { waitUntil: 'domcontentloaded', timeout: 240000 });
     let canvas = null;
+    const t0 = Date.now();
     try {
-      await ed.waitForFunction(() => { const f = document.querySelector('#elementor-preview-iframe'); const d = f && f.contentDocument; return !!(d && d.querySelector('[data-digi-red] canvas')); }, { timeout: 240000 });
+      // El editor pide cientos de archivos a un Playground de un solo proceso: se espera sólo la respuesta del documento
+      // y luego, con paciencia, el lienzo; si no llega, la falla dice cuánto esperó y en qué estado quedó.
+      await ed.goto(`http://${host}/wp-admin/post.php?post=${ids.mcp}&action=elementor`, { waitUntil: 'commit', timeout: 300000 });
+      await ed.waitForFunction(() => { const f = document.querySelector('#elementor-preview-iframe'); const d = f && f.contentDocument; return !!(d && d.querySelector('[data-digi-red] canvas')); }, { timeout: 600000, polling: 2000 });
       await sleep(2500);
       canvas = await ed.evaluate(() => { const d = document.querySelector('#elementor-preview-iframe').contentDocument; const r = d.querySelector('[data-digi-red]'); return { estado: r.getAttribute('data-digi-red-estado'), movil: r.getAttribute('data-puntos-movil'), w: r.querySelector('canvas').width }; });
-    } catch (e) { canvas = { error: String(e.message || e) }; }
+    } catch (e) { canvas = { error: String(e.message || e), segundos: Math.round((Date.now() - t0) / 1000), lista: await ed.evaluate(() => document.readyState).catch(() => '?'), url: ed.url() }; }
+    log(`   editor v4: ${Math.round((Date.now() - t0) / 1000)} s hasta el lienzo`);
     check('M7', canvas && canvas.movil === '120' && canvas.w > 0 && ['animando', 'pausado'].includes(canvas.estado), 'el editor v4 pinta la red atómica en su lienzo con su plantilla y la arranca', JSON.stringify(canvas));
     await ed.screenshot({ path: `${dir}/capturas/editor-v4.png` });
     check('M8', !edErrors.some((m) => /digi|red-neuronal|reading 'digi/i.test(m)), 'sin errores propios en el editor', edErrors.join(' | '));
