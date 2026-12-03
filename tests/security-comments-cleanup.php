@@ -150,6 +150,9 @@ namespace {
 	$spam_review = (int) $db->pdo->lastInsertId();
 	$notes = array();
 	for ( $i = 1; $i <= 3; $i++ ) { $ins->execute( array( 3, 'WooCommerce', '', '2026-12-02 10:00:00', '2026-12-02 16:00:00', "Pago recibido. casino https://p$i.example https://q$i.example", '1', 'order_note', 0 ) ); $notes[] = (int) $db->pdo->lastInsertId(); $meta->execute( array( end( $notes ), 'is_customer_note', '0' ) ); }
+	// Una persona real que dejó su web hace años (como el comentario de ejemplo de WordPress): no es spam.
+	$db->pdo->prepare( "INSERT INTO wp_comments (comment_post_ID, comment_author, comment_author_email, comment_author_url, comment_date_gmt, comment_content, comment_approved, comment_type) VALUES (4, 'Ana', 'ana@example.com', 'https://ana.example', '2025-01-01 10:00:00', 'Me encantó la página.', '1', 'comment')" )->execute();
+	$with_url = (int) $db->pdo->lastInsertId();
 	$ins->execute( array( 0, 'ActionScheduler', '', '2026-12-02 10:00:00', '2026-12-02 16:00:00', 'action created casino https://a.example https://b.example', '1', 'action_log', 0 ) );
 	$log = (int) $db->pdo->lastInsertId();
 	$db->pdo->commit();
@@ -187,6 +190,7 @@ namespace {
 	check( 3 === (int) $job['parts'] && 3001 === (int) $job['found'] && 3001 === (int) $job['done'], 'Respaldo en 3 partes (500 + 2,000 + 501) y 3,001 borrados: ' . json_encode( array( $job['parts'], $job['found'], $job['done'] ) ) );
 	check( 0 === $count( "comment_author_email LIKE '%spam.example'" ), 'Ningún spam queda.' );
 	check( 5 === $count( 'comment_ID IN (' . implode( ',', $legit ) . ')' ), 'Los 5 comentarios legítimos siguen.' );
+	check( 1 === $count( "comment_ID = $with_url" ), 'Un comentario viejo con la web de su autor no se borra sólo por eso.' );
 	check( 2 === $count( 'comment_ID IN (' . implode( ',', $reviews ) . ')' ), 'Las reseñas legítimas siguen.' );
 	check( 3 === $count( "comment_type = 'order_note'" ) && 1 === $count( "comment_type = 'action_log'" ), 'Notas de pedidos y registros de tareas intactos (aunque su texto parezca spam).' );
 	check( 0 === (int) $db->get_var( "SELECT comment_parent FROM wp_comments WHERE comment_ID = $reply" ), 'La respuesta legítima a un spam sube al primer nivel.' );
