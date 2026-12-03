@@ -71,9 +71,12 @@ class Digitalisimo_AI_Images {
 		$context = self::article_context( $post ); $prompt = sanitize_textarea_field( (string) $request->get_param( 'prompt' ) ); if ( ! $prompt ) $prompt = self::default_prompt( sanitize_text_field( $all['image_style'] ?? 'natural' ) ); if ( $context ) $prompt .= "\n\nBrief editorial del artículo:\n" . $context; $prompt .= "\n\nDirección creativa única para esta generación: " . self::creative_direction() . ". No reutilices composición, sujeto, encuadre ni ambiente de una imagen anterior.";
 		$mime = 'image/png';
 		if ( $credits ) {
-			$resume = 'digitalisimo_ai_img_' . md5( get_current_user_id() . '|' . $post_id ); // Por persona y artículo.
-			$image  = Digitalisimo_AI_Credits::image( $prompt, $resume ); if ( is_wp_error( $image ) ) return $image;
-			$fetched = array( 'image' => $image, 'resume' => $resume );
+			// Para retomar una descarga: por persona y artículo, y con el hash de lo pedido (instrucción, estilo, brief del
+			// artículo y tamaño; no la dirección creativa, que cambia en cada intento): otro pedido nunca recibe esta imagen.
+			$resume = 'digitalisimo_ai_img_' . md5( get_current_user_id() . '|' . $post_id );
+			$asked  = wp_json_encode( array( (string) $request->get_param( 'prompt' ), (string) ( $all['image_style'] ?? '' ), $context, self::API_SIZE ) );
+			$image  = Digitalisimo_AI_Credits::image( $prompt, $resume, $asked ); if ( is_wp_error( $image ) ) return $image;
+			$fetched = array( 'image' => $image, 'resume' => $image['resume'] );
 			$mime = $image['media_type']; $base64 = base64_encode( $image['bytes'] ); $url = ''; $body = array(); $model = 'IA de DIGITALÍSIMO'; $quality = '';
 		} else {
 			$response = wp_remote_post( $provider['url'] ?: 'https://api.openai.com/v1/images/generations', array( 'timeout' => 120, 'headers' => array( 'Authorization' => 'Bearer ' . $provider['key'], 'Content-Type' => 'application/json' ), 'body' => wp_json_encode( array( 'model' => $model, 'prompt' => $prompt, 'size' => self::API_SIZE, 'quality' => $quality ) ) ) );

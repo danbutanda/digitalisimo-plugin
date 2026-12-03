@@ -28,11 +28,11 @@ function digitalisimo_ai_usage_uninstall_site( array $network ) {
 }
 
 /**
- * La conexión al saldo de IA de DIGITALÍSIMO (Digitalisimo_AI_Credits: su opción con la API key, su rastro, su estado,
- * el contador del chatbot y la caché del saldo) se borra siempre: no debe quedar una clave sin plugin que la use.
+ * La conexión al saldo de IA de DIGITALÍSIMO (Digitalisimo_AI_Credits: su opción con la API key, su rastro, su estado y
+ * la caché del saldo; los contadores del chatbot son transients que vencen solos) se borra siempre: no debe quedar una clave sin plugin que la use.
  */
 function digitalisimo_ai_credits_uninstall_site() {
-	foreach ( array( 'digitalisimo_ai_credits', 'digitalisimo_ai_credits_trace', 'digitalisimo_ai_credits_state', 'digitalisimo_ai_credits_chatbot' ) as $option ) {
+	foreach ( array( 'digitalisimo_ai_credits', 'digitalisimo_ai_credits_trace', 'digitalisimo_ai_credits_state' ) as $option ) {
 		delete_option( $option );
 	}
 	delete_transient( 'digitalisimo_ai_credits_balance' );

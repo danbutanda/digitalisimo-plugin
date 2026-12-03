@@ -310,9 +310,9 @@ class Digitalisimo_AI {
 	public static function chat( $request ) {
 		if ( ! self::get( 'chat_enabled' ) ) return new WP_Error( 'disabled', 'Chatbot desactivado', array( 'status' => 403 ) ); $message = trim( (string) $request['message'] ); if ( strlen( $message ) > 1200 ) return new WP_Error( 'message_length', 'El mensaje es demasiado largo.', array( 'status' => 400 ) );
 		$key = 'digitalisimo_ai_rate_' . md5( $_SERVER['REMOTE_ADDR'] ?? '' ); $count = (int) get_transient( $key ); if ( $count >= 12 ) return new WP_Error( 'rate', 'Intenta más tarde.', array( 'status' => 429 ) ); set_transient( $key, $count + 1, MINUTE_IN_SECONDS );
-		// Con el saldo de DIGITALÍSIMO, un tope diario de respuestas del chatbot público por sitio (lo fija DIGITALÍSIMO): un
+		// Con el saldo de DIGITALÍSIMO, topes del chatbot público por IP y hora y por día y sitio (los fija DIGITALÍSIMO): un
 		// visitante no puede agotar el saldo del dueño. No es un monedero; es un límite de uso.
-		if ( self::credits() && ! Digitalisimo_AI_Credits::chatbot_allow() ) return new WP_Error( 'chat_daily_limit', Digitalisimo_AI_Credits::CHATBOT_LIMIT, array( 'status' => 429 ) );
+		if ( self::credits() && is_wp_error( $allowed = Digitalisimo_AI_Credits::chatbot_allow() ) ) return $allowed;
 		$posts = get_posts( array( 'post_status' => 'publish', 'has_password' => false, 'posts_per_page' => max( 1, min( 10, (int) self::get( 'context_posts' ) ) ) ) ); $context = 'Contexto público del sitio:'; foreach ( $posts as $post ) $context .= "\n" . $post->post_title . ': ' . wp_trim_words( wp_strip_all_tags( $post->post_content ), 70 ); $context = apply_filters( 'digitalisimo_ai_context', $context, 'chatbot', $request );
 		// El visitante sólo recibe un aviso genérico: el código del proveedor queda en el registro de uso, no en el front.
 		$answer = self::complete( 'chatbot', $message, $context ); $answer = is_wp_error( $answer ) ? '' : self::plain_text( $answer );

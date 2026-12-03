@@ -29,7 +29,9 @@ final class Digitalisimo_AI_Credits {
 	const OPTION        = 'digitalisimo_ai_credits';
 	const TRACE         = 'digitalisimo_ai_credits_trace';
 	const STATE         = 'digitalisimo_ai_credits_state';
-	const CHATBOT_COUNT = 'digitalisimo_ai_credits_chatbot';
+	/** Contadores del chatbot público (transients que se suben con un UPDATE atómico): por día y por IP y hora. */
+	const CHATBOT_DAY   = 'dgai_chat_d_';
+	const CHATBOT_IP    = 'dgai_chat_h_';
 	const BALANCE_CACHE = 'digitalisimo_ai_credits_balance';
 	const BALANCE_TTL   = 60;
 	/** Un error de Core al pedir el saldo se recuerda este tiempo: «Uso de IA» no espera a Core en cada carga. */
@@ -43,6 +45,7 @@ final class Digitalisimo_AI_Credits {
 	const HOSTS_CONSTANT     = 'DIGITALISIMO_CORE_ALLOWED_HOSTS';
 	const RECHARGE_CONSTANT  = 'DIGITALISIMO_AI_RECHARGE_URL';
 	const CHATBOT_CONSTANT   = 'DIGITALISIMO_AI_CHATBOT_DAILY';
+	const CHATBOT_IP_CONSTANT = 'DIGITALISIMO_AI_CHATBOT_HOURLY_IP';
 	/** La variable de entorno con la que WP-CLI recibe la clave (o por STDIN). */
 	const KEY_ENV            = 'DIGITALISIMO_CORE_API_KEY';
 	/** Hosts donde puede estar Core. */
@@ -51,6 +54,8 @@ final class Digitalisimo_AI_Credits {
 	const DEFAULT_RECHARGE = 'https://digitalisimo.lat/saldo-de-ia/';
 	/** Respuestas del chatbot público por día y sitio con el saldo de DIGITALÍSIMO (tope de uso, no monedero). */
 	const CHATBOT_DAILY    = 300;
+	/** Respuestas del chatbot público por hora y por IP: una sola IP no agota el tope de todos. */
+	const CHATBOT_HOURLY_IP = 30;
 	const API_PATH         = '/api/v1';
 	/** Tope de una imagen descargada de Core (el mismo de su descarga de archivos). */
 	const MAX_IMAGE_BYTES  = 20971520;
@@ -62,6 +67,8 @@ final class Digitalisimo_AI_Credits {
 	const REJECTED         = 'La IA de DIGITALÍSIMO no reconoce la conexión de este sitio. Avisa a DIGITALÍSIMO para que la revise.';
 	const BROKEN           = 'La IA de DIGITALÍSIMO de este sitio está desconectada. Avisa a DIGITALÍSIMO para que la revise.';
 	const CHATBOT_LIMIT    = 'El chat no está disponible por hoy. Vuelve a intentarlo mañana.';
+	const CHATBOT_IP_LIMIT = 'Hiciste muchas preguntas seguidas. Vuelve a intentarlo en una hora.';
+	const IMAGE_LOST       = 'No pudimos traer la imagen que se generó. Vuelve a generarla.';
 	/**
 	 * Core todavía no ejecuta herramientas (docs/ai.md de Core: tool calling pendiente; `/ai/generate` no acepta `tools` y
 	 * su respuesta no trae llamadas). Mientras sea false, el Asistente con herramientas no gasta una llamada.
@@ -76,6 +83,7 @@ final class Digitalisimo_AI_Credits {
 		add_action( 'wp_abilities_api_categories_init', array( __CLASS__, 'register_category' ) );
 		add_action( 'wp_abilities_api_init', array( __CLASS__, 'register_abilities' ) );
 		add_filter( 'elementor/mcp/server/tools', array( __CLASS__, 'server_tools' ) );
+		add_action( 'network_admin_notices', array( __CLASS__, 'network_notice' ) );
 		if ( defined( 'WP_CLI' ) && WP_CLI && class_exists( 'WP_CLI' ) ) {
 			WP_CLI::add_command( 'digitalisimo-ia creditos', array( __CLASS__, 'cli' ) );
 		}
@@ -93,6 +101,19 @@ final class Digitalisimo_AI_Credits {
 		return false;
 	}
 
+	/** ¿Mandan las constantes de wp-config? Sólo en un sitio individual: en una red cada sitio se conecta con WP-CLI. */
+	private static function constants_apply() {
+		return ! is_multisite() && self::any_constant();
+	}
+
+	/** En una red con las constantes en wp-config: se ignoran, y quien administra la red lo sabe. */
+	public static function network_notice() {
+		if ( ! is_multisite() || ! self::any_constant() || ! current_user_can( 'manage_network_options' ) ) {
+			return;
+		}
+		echo '<div class="notice notice-warning"><p>' . esc_html( 'DIGITALÍSIMO IA Tools: la conexión con Core en una red se pone por sitio con WP-CLI (wp --url=<sitio> digitalisimo-ia creditos conectar). Las constantes DIGITALISIMO_CORE_* de wp-config no se usan en una red.' ) . '</p></div>';
+	}
+
 	/** El dominio actual del sitio (al que queda atada la conexión). */
 	private static function home_host() {
 		return strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) );
@@ -108,7 +129,7 @@ final class Digitalisimo_AI_Credits {
 		$trace = get_option( self::TRACE, array() );
 		$trace = is_array( $trace ) ? $trace : array();
 		$raw   = null;
-		if ( ! is_multisite() && self::any_constant() ) {
+		if ( self::constants_apply() ) {
 			// En un sitio individual, wp-config manda; incompletas o inválidas, cortan.
 			$raw           = array( 'url' => defined( self::URL_CONSTANT ) ? constant( self::URL_CONSTANT ) : '', 'key' => defined( self::KEY_CONSTANT ) ? constant( self::KEY_CONSTANT ) : '', 'app_id' => defined( self::APP_CONSTANT ) ? constant( self::APP_CONSTANT ) : '', 'workspace' => defined( self::WORKSPACE_CONSTANT ) ? constant( self::WORKSPACE_CONSTANT ) : '' );
 			$out['source'] = 'wp-config';
@@ -120,10 +141,9 @@ final class Digitalisimo_AI_Credits {
 			}
 		}
 		if ( null === $raw ) {
-			if ( is_multisite() && self::any_constant() ) {
-				$out['state']   = 'broken';
-				$out['problem'] = 'En una red, las constantes de wp-config no conectan los sitios: cada sitio se conecta con WP-CLI (--url).';
-			} elseif ( $trace ) {
+			// En una red, las constantes de wp-config se ignoran (aviso al administrador de la red: network_notice()), también
+			// el rastro que dejaron.
+			if ( $trace && ! ( is_multisite() && 'wp-config' === ( $trace['source'] ?? '' ) ) ) {
 				$out['state']   = 'broken';
 				$out['problem'] = 'La conexión se perdió (estuvo conectado y ya no está). Reconecta con WP-CLI o desconecta.';
 			}
@@ -139,7 +159,7 @@ final class Digitalisimo_AI_Credits {
 		$home = self::home_host();
 		if ( 'wp-config' === $out['source'] && empty( $trace['home'] ) ) {
 			// Primera vez con las constantes: queda atada al dominio de hoy.
-			update_option( self::TRACE, array( 'home' => $home, 'at' => gmdate( 'Y-m-d H:i:s' ) ), false );
+			update_option( self::TRACE, array( 'home' => $home, 'source' => 'wp-config', 'at' => gmdate( 'Y-m-d H:i:s' ) ), false );
 			$trace = array( 'home' => $home );
 		}
 		if ( ( $trace['home'] ?? '' ) !== $home ) {
@@ -236,21 +256,40 @@ final class Digitalisimo_AI_Credits {
 	}
 
 	/**
-	 * Tope diario del chatbot público con el saldo de DIGITALÍSIMO: cuenta una respuesta y dice si cabe. Lo fija
-	 * DIGITALISIMO_AI_CHATBOT_DAILY o `--chatbot-diario` de WP-CLI (CHATBOT_DAILY de fábrica). No es un monedero.
+	 * Topes del chatbot público con el saldo de DIGITALÍSIMO (límites de uso, no monedero): por IP y hora
+	 * (DIGITALISIMO_AI_CHATBOT_HOURLY_IP, CHATBOT_HOURLY_IP de fábrica) y por día y sitio (DIGITALISIMO_AI_CHATBOT_DAILY o
+	 * `--chatbot-diario`, CHATBOT_DAILY de fábrica). `true` si cabe; si no, el WP_Error para el visitante. Con la conexión
+	 * rota no cuenta nada (la IA se corta de todos modos).
 	 */
 	public static function chatbot_allow() {
-		$limit = defined( self::CHATBOT_CONSTANT ) ? (int) constant( self::CHATBOT_CONSTANT ) : (int) self::settings()['chatbot_daily'];
-		$limit = $limit > 0 ? $limit : self::CHATBOT_DAILY;
-		$day   = gmdate( 'Y-m-d' );
-		$count = get_option( self::CHATBOT_COUNT, array() );
-		$count = is_array( $count ) && ( $count['day'] ?? '' ) === $day ? $count : array( 'day' => $day, 'n' => 0 );
-		if ( (int) $count['n'] >= $limit ) {
-			return false;
+		if ( ! self::ready() ) {
+			return true;
 		}
-		$count['n'] = (int) $count['n'] + 1;
-		update_option( self::CHATBOT_COUNT, $count, false );
+		$per_ip = defined( self::CHATBOT_IP_CONSTANT ) ? (int) constant( self::CHATBOT_IP_CONSTANT ) : 0;
+		$per_ip = $per_ip > 0 ? $per_ip : self::CHATBOT_HOURLY_IP;
+		$daily  = defined( self::CHATBOT_CONSTANT ) ? (int) constant( self::CHATBOT_CONSTANT ) : (int) self::settings()['chatbot_daily'];
+		$daily  = $daily > 0 ? $daily : self::CHATBOT_DAILY;
+		$ip     = (string) ( $_SERVER['REMOTE_ADDR'] ?? '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- sólo se usa su hash.
+		if ( self::bump( self::CHATBOT_IP . md5( $ip ) . '_' . gmdate( 'YmdH' ), HOUR_IN_SECONDS ) > $per_ip ) {
+			return new WP_Error( 'chat_ip_limit', self::CHATBOT_IP_LIMIT, array( 'status' => 429 ) );
+		}
+		if ( self::bump( self::CHATBOT_DAY . gmdate( 'Ymd' ), DAY_IN_SECONDS ) > $daily ) {
+			return new WP_Error( 'chat_daily_limit', self::CHATBOT_LIMIT, array( 'status' => 429 ) );
+		}
 		return true;
+	}
+
+	/**
+	 * Sube un contador y devuelve su valor, de forma atómica (dos visitantes a la vez no se pisan): el contador es un
+	 * transient (WordPress borra los vencidos) que se crea o se incrementa con un solo INSERT … ON DUPLICATE KEY UPDATE.
+	 */
+	private static function bump( $name, $ttl ) {
+		global $wpdb;
+		$option = '_transient_' . $name;
+		$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", '_transient_timeout_' . $name, (string) ( time() + (int) $ttl ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '1', 'no') ON DUPLICATE KEY UPDATE option_value = option_value + 1", $option ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		wp_cache_delete( $option, 'options' );
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $option ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	}
 
 	/* ---------------- Llamadas a Core ---------------- */
@@ -281,7 +320,7 @@ final class Digitalisimo_AI_Credits {
 			$args['headers']['Idempotency-Key'] = self::idempotency_key();
 			$args['body']                       = wp_json_encode( $body );
 			$response                           = wp_safe_remote_post( $url, $args );
-			if ( is_wp_error( $response ) ) {
+			if ( self::connection_error( $response ) ) {
 				$response = wp_safe_remote_post( $url, $args );
 			}
 		} else {
@@ -293,6 +332,19 @@ final class Digitalisimo_AI_Credits {
 		$raw  = (string) wp_remote_retrieve_body( $response );
 		$data = json_decode( $raw, true );
 		return array( 'code' => (int) wp_remote_retrieve_response_code( $response ), 'data' => is_array( $data ) ? $data : array(), 'raw' => $raw, 'response' => $response );
+	}
+
+	/**
+	 * ¿No llegó a conectar? (no resolvió el nombre, conexión rechazada o que no se abrió a tiempo, TLS). Sólo eso se
+	 * reintenta: un tiempo agotado leyendo la respuesta pudo haber llegado a Core, y una respuesta (también un 409
+	 * «en curso») ya es de Core.
+	 */
+	private static function connection_error( $response ) {
+		if ( ! is_wp_error( $response ) ) {
+			return false;
+		}
+		$message = (string) $response->get_error_message();
+		return (bool) preg_match( '/cURL error (6|7|35)\b|Could not resolve|Failed to connect|Connection refused|Connection timed out|Resolving timed out/i', $message );
 	}
 
 	/** El código de error de Core: el del sobre de la IA (`error.code`) o el genérico. */
@@ -456,15 +508,19 @@ final class Digitalisimo_AI_Credits {
 	 * Una imagen por Core: `POST /ai/operations` con el perfil de imágenes (con Idempotency-Key), se consulta con esperas
 	 * cortas hasta un tope de unos 90 s (al rendirse, `POST /ai/operations/{id}/cancel`) y se descarga el archivo que Core
 	 * guardó en su Storage (sólo de Core, con su prefijo de ruta; PNG, JPEG o WebP de verdad y hasta MAX_IMAGE_BYTES).
-	 * `$resume` (transient por persona y artículo) guarda la operación y el archivo: si la descarga falla, el siguiente
-	 * intento la retoma sin generar otra imagen. Devuelve `bytes`, `media_type` y `usage`, o WP_Error. La imagen no cuenta
-	 * en «Uso de IA» como hecha hasta image_done(). Espera ajustable con `digitalisimo_ai_credits_poll` (`interval`,
-	 * `tries`, `deadline`).
+	 * `$resume` (por persona y artículo) más el hash de `$fingerprint` (lo que pidió la persona y el tamaño; de fábrica,
+	 * el prompt) forman la clave (resume_key()) que guarda la operación y el archivo: si la descarga falla por algo
+	 * pasajero, o si cancelar falla por red, el siguiente intento con lo mismo la retoma (o la cancela) sin generar otra
+	 * imagen; un prompt distinto nunca recibe la imagen de otro. Un fallo que no se arregla reintentando (404/410, un tipo
+	 * o un tamaño que no se admiten, una operación que Core ya no conoce) la olvida. Devuelve `bytes`, `media_type`,
+	 * `usage` y `resume`, o WP_Error. La imagen no cuenta en «Uso de IA» como hecha hasta image_done(). Espera ajustable
+	 * con `digitalisimo_ai_credits_poll` (`interval`, `tries`, `deadline`).
 	 */
-	public static function image( $prompt, $resume = '' ) {
+	public static function image( $prompt, $resume = '', $fingerprint = null ) {
 		if ( ! self::ready() ) {
 			return self::broken();
 		}
+		$resume  = self::resume_key( $resume, null === $fingerprint ? (string) $prompt : (string) $fingerprint );
 		$s       = self::settings();
 		$profile = self::profile( 'images' );
 		$args    = array( 'feature' => 'images' );
@@ -496,6 +552,13 @@ final class Digitalisimo_AI_Credits {
 					sleep( (int) $poll['interval'] );
 				}
 				$read = self::request( '/ai/operations/' . rawurlencode( $job['op'] ), null, 10, $s );
+				if ( ! is_wp_error( $read ) && in_array( $read['code'], array( 404, 410 ), true ) ) {
+					// Core ya no conoce la operación (vieja o de otra conexión): no hay nada que retomar.
+					self::forget( $resume );
+					self::record( $profile, $args, array(), $read['code'], true );
+					self::remember_error( 'operation_gone', $read['code'] );
+					return new WP_Error( 'digitalisimo_ai_core_image', self::IMAGE_LOST, array( 'status' => 502 ) );
+				}
 				if ( ! is_wp_error( $read ) && $read['code'] >= 200 && $read['code'] < 300 ) {
 					$op = $read['data'];
 				}
@@ -503,8 +566,11 @@ final class Digitalisimo_AI_Credits {
 			$usage = is_array( $op['usage'] ?? null ) ? $op['usage'] : array();
 			if ( ! in_array( $op['status'] ?? '', array( 'succeeded', 'failed', 'cancelled' ), true ) ) {
 				// Se agotó la espera: que Core no siga trabajando (ni cobrando) una imagen que nadie va a recoger.
-				self::request( '/ai/operations/' . rawurlencode( $job['op'] ) . '/cancel', array(), 10, $s );
-				self::forget( $resume );
+				// Si cancelar no llega a Core, la operación se guarda para cancelarla o recogerla en el siguiente intento.
+				$cancel = self::request( '/ai/operations/' . rawurlencode( $job['op'] ) . '/cancel', array(), 10, $s );
+				if ( ! is_wp_error( $cancel ) && $cancel['code'] >= 200 && $cancel['code'] < 300 ) {
+					self::forget( $resume );
+				}
 				self::record( $profile, $args, $usage, 0, true );
 				return self::fail( 'timeout', 0 );
 			}
@@ -534,22 +600,36 @@ final class Digitalisimo_AI_Credits {
 		$usage = is_array( $job['usage'] ?? null ) ? $job['usage'] : $usage;
 		$got   = self::request( $job['file'], null, 20, $s, array( 'limit_response_size' => self::MAX_IMAGE_BYTES + 1 ) );
 		$type  = is_wp_error( $got ) ? '' : self::image_type( $got['raw'] );
-		if ( is_wp_error( $got ) || $got['code'] < 200 || $got['code'] >= 300 || '' === $type || strlen( $got['raw'] ) > self::MAX_IMAGE_BYTES ) {
-			// La operación ya se cobró: se recuerda para retomar la descarga, y no cuenta como imagen hecha.
-			self::record( $profile, $args, $usage, is_wp_error( $got ) ? 0 : $got['code'], true );
-			return self::fail( is_wp_error( $got ) ? (string) $got->get_error_code() : 'file_download', is_wp_error( $got ) ? 0 : $got['code'] );
+		$code  = is_wp_error( $got ) ? 0 : $got['code'];
+		if ( ! is_wp_error( $got ) && ( in_array( $code, array( 404, 410 ), true ) || ( $code >= 200 && $code < 300 && ( '' === $type || strlen( $got['raw'] ) > self::MAX_IMAGE_BYTES ) ) ) ) {
+			// No se arregla reintentando (ya no está, no es una imagen admitida o es demasiado grande): se olvida.
+			self::forget( $resume );
+			self::record( $profile, $args, $usage, $code, true );
+			self::remember_error( 'file_rejected', $code );
+			return new WP_Error( 'digitalisimo_ai_core_image', self::IMAGE_LOST, array( 'status' => 502 ) );
+		}
+		if ( is_wp_error( $got ) || $code < 200 || $code >= 300 ) {
+			// Pasajero: la operación ya se cobró, se recuerda para retomar la descarga y no cuenta como imagen hecha.
+			self::record( $profile, $args, $usage, $code, true );
+			return self::fail( is_wp_error( $got ) ? (string) $got->get_error_code() : 'file_download', $code );
 		}
 		self::remember_ok();
-		return array( 'bytes' => $got['raw'], 'media_type' => $type, 'usage' => $usage );
+		return array( 'bytes' => $got['raw'], 'media_type' => $type, 'usage' => $usage, 'resume' => $resume );
 	}
 
-	/** La imagen quedó (o no) en el sitio: «Uso de IA» la cuenta como hecha sólo si quedó, y entonces se olvida la operación. */
+	/**
+	 * La imagen quedó (o no) en el sitio: «Uso de IA» la cuenta como hecha sólo si quedó. En los dos casos se olvida la
+	 * operación: si guardarla u optimizarla falló, retomarla daría el mismo fallo (y la persona recibe el error).
+	 */
 	public static function image_done( $resume, $ok, $image = array() ) {
 		$usage = is_array( $image['usage'] ?? null ) ? $image['usage'] : array();
 		self::record( self::profile( 'images' ), array( 'feature' => 'images' ), $usage, 200, ! $ok, $ok ? 1 : 0 );
-		if ( $ok ) {
-			self::forget( $resume );
-		}
+		self::forget( (string) ( $image['resume'] ?? $resume ) );
+	}
+
+	/** La clave para retomar una imagen: la de la persona y el artículo más el hash de lo pedido (prompt y tamaño). */
+	public static function resume_key( $resume, $fingerprint ) {
+		return '' === (string) $resume ? '' : $resume . '_' . md5( (string) $fingerprint );
 	}
 
 	private static function keep( $resume, array $job ) {
@@ -772,7 +852,7 @@ final class Digitalisimo_AI_Credits {
 	 * vuelve a comprobar y se ata al dominio actual. Sólo desde WP-CLI.
 	 */
 	private static function connect( array $in ) {
-		if ( ! is_multisite() && self::any_constant() ) {
+		if ( self::constants_apply() ) {
 			$s = self::settings();
 			if ( array_filter( array( $in['url'] ?? '', $in['app_id'] ?? '', $in['workspace'] ?? '', $in['api_key'] ?? '' ), 'strlen' ) ) {
 				return new WP_Error( 'digitalisimo_ai_credits_locked', 'La conexión de este sitio está en wp-config: se cambia ahí.' );
@@ -783,7 +863,7 @@ final class Digitalisimo_AI_Credits {
 		} else {
 			$s = array( 'url' => self::clean_url( $in['url'] ?? '' ), 'key' => self::clean_key( $in['api_key'] ?? '' ), 'app_id' => self::clean_id( $in['app_id'] ?? '' ), 'workspace' => self::clean_id( $in['workspace'] ?? '' ) );
 			if ( '' === $s['url'] ) {
-				return new WP_Error( 'digitalisimo_ai_credits_url', 'La URL de Core debe ser https y de un host permitido (' . implode( ', ', self::allowed_hosts() ) . ').' );
+				return new WP_Error( 'digitalisimo_ai_credits_url', 'Falta --core o no vale: la URL de Core debe ser https y de un host permitido (' . implode( ', ', self::allowed_hosts() ) . ').' );
 			}
 			if ( '' === $s['key'] ) {
 				return new WP_Error( 'digitalisimo_ai_credits_key', 'Falta la API key o no es válida (por STDIN o en la variable ' . self::KEY_ENV . ').' );
@@ -800,17 +880,17 @@ final class Digitalisimo_AI_Credits {
 		if ( is_wp_error( $check ) ) {
 			return new WP_Error( 'digitalisimo_ai_credits_check', 'Core no aceptó la conexión: ' . $check->get_error_message() );
 		}
-		if ( ! ( ! is_multisite() && self::any_constant() ) ) {
+		if ( ! ( self::constants_apply() ) ) {
 			update_option( self::OPTION, array( 'url' => $s['url'], 'key' => $s['key'], 'app_id' => $s['app_id'], 'workspace' => $s['workspace'], 'recharge' => $recharge, 'chatbot_daily' => max( 0, (int) ( $in['chatbot_daily'] ?? 0 ) ) ), false );
 		}
-		update_option( self::TRACE, array( 'home' => self::home_host(), 'at' => gmdate( 'Y-m-d H:i:s' ) ), false );
+		update_option( self::TRACE, array( 'home' => self::home_host(), 'source' => self::constants_apply() ? 'wp-config' : 'wp-cli', 'at' => gmdate( 'Y-m-d H:i:s' ) ), false );
 		set_transient( self::BALANCE_CACHE, $check, self::BALANCE_TTL );
 		return self::status();
 	}
 
 	/** Quita la conexión y su rastro: el sitio vuelve a sus claves. Sólo desde WP-CLI. */
 	private static function disconnect() {
-		if ( ! is_multisite() && self::any_constant() ) {
+		if ( self::constants_apply() ) {
 			return new WP_Error( 'digitalisimo_ai_credits_locked', 'La conexión de este sitio está en wp-config: se quita ahí (y luego «desconectar» borra su rastro).' );
 		}
 		delete_option( self::OPTION );
@@ -862,18 +942,36 @@ final class Digitalisimo_AI_Credits {
 		return $tools;
 	}
 
-	/** La clave para WP-CLI: la variable de entorno KEY_ENV o la primera línea de STDIN. Nunca un argumento. */
+	/**
+	 * La clave para WP-CLI: la variable de entorno KEY_ENV o la primera línea de STDIN, nunca un argumento. Si llegan las
+	 * dos, no se adivina cuál vale: WP_Error y no se conecta.
+	 */
 	private static function cli_key() {
 		$env = getenv( self::KEY_ENV );
-		if ( is_string( $env ) && '' !== trim( $env ) ) {
-			return trim( $env );
+		$env = is_string( $env ) ? trim( $env ) : '';
+		$in  = self::read_stdin( '' === $env );
+		if ( '' !== $env && '' !== $in ) {
+			return new WP_Error( 'digitalisimo_ai_credits_two_keys', 'Llegó una clave por STDIN y otra en la variable ' . self::KEY_ENV . ': deja sólo una. No se conectó.' );
 		}
+		return '' !== $env ? $env : $in;
+	}
+
+	/** La primera línea de STDIN ('' si no hay). Con `$wait` false no espera a que alguien escriba. */
+	private static function read_stdin( $wait ) {
 		$source = (string) apply_filters( 'digitalisimo_ai_credits_cli_stdin', 'php://stdin' );
-		if ( 'php://stdin' === $source && function_exists( 'posix_isatty' ) && defined( 'STDIN' ) && posix_isatty( STDIN ) ) {
+		$stdin  = 'php://stdin' === $source;
+		if ( $stdin && function_exists( 'posix_isatty' ) && defined( 'STDIN' ) && posix_isatty( STDIN ) ) {
 			return '';
 		}
 		$handle = fopen( $source, 'r' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- STDIN de WP-CLI.
 		if ( ! $handle ) {
+			return '';
+		}
+		$read   = array( $handle );
+		$write  = null;
+		$except = null;
+		if ( $stdin && ! $wait && ! @stream_select( $read, $write, $except, 0 ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors -- sin STDIN no hay nada que leer.
+			fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
 			return '';
 		}
 		$line = @fgets( $handle ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- sin STDIN (nada que leer) no es un error.
@@ -882,9 +980,43 @@ final class Digitalisimo_AI_Credits {
 	}
 
 	/**
-	 * `wp [--url=<sitio>] digitalisimo-ia creditos estado|conectar|desconectar`. `conectar`: --url de Core, --app,
-	 * --workspace, opcionales --recarga y --chatbot-diario; la clave por STDIN o en DIGITALISIMO_CORE_API_KEY, nunca
-	 * --clave (queda en el historial y en ps). La clave nunca se imprime.
+	 * La conexión al saldo de IA de DIGITALÍSIMO de este sitio (en una red, el de --url, la opción global de WP-CLI).
+	 *
+	 * ## OPTIONS
+	 *
+	 * <accion>
+	 * : estado, conectar o desconectar.
+	 * ---
+	 * options:
+	 *   - estado
+	 *   - conectar
+	 *   - desconectar
+	 * ---
+	 *
+	 * [--core=<url>]
+	 * : URL de Core (https, de un host permitido). No es --url: esa es la de WP-CLI y elige el sitio.
+	 *
+	 * [--app=<app_id>]
+	 * : app_id de IA Tools en Core.
+	 *
+	 * [--workspace=<id>]
+	 * : Workspace del cliente en Core.
+	 *
+	 * [--recarga=<url>]
+	 * : Página de recarga (https). Se le suma ?sitio=<dominio del sitio>.
+	 *
+	 * [--chatbot-diario=<n>]
+	 * : Respuestas del chatbot público por día.
+	 *
+	 * La API key va por STDIN o en la variable de entorno DIGITALISIMO_CORE_API_KEY (una sola de las dos), nunca como
+	 * argumento: quedaría en el historial y en ps. Nunca se imprime.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     printf '%s' "$CLAVE" | wp --url=cliente.mx digitalisimo-ia creditos conectar --core=https://core.digitalisimo.net --app=ia-tools --workspace=ws-123
+	 *
+	 * @param array $args  `<accion>`.
+	 * @param array $assoc Opciones.
 	 */
 	public static function cli( $args, $assoc ) {
 		$what  = (string) ( $args[0] ?? 'estado' );
@@ -894,10 +1026,14 @@ final class Digitalisimo_AI_Credits {
 			return;
 		}
 		if ( 'conectar' === $what ) {
-			$constants = ! is_multisite() && self::any_constant();
-			$result    = self::connect( array( 'url' => $assoc['url'] ?? '', 'app_id' => $assoc['app'] ?? '', 'workspace' => $assoc['workspace'] ?? '', 'api_key' => $constants ? '' : self::cli_key(), 'recharge' => $assoc['recarga'] ?? '', 'chatbot_daily' => $assoc['chatbot-diario'] ?? 0 ) );
+			$key    = self::constants_apply() ? '' : self::cli_key();
+			$result = is_wp_error( $key ) ? $key : self::connect( array( 'url' => $assoc['core'] ?? '', 'app_id' => $assoc['app'] ?? '', 'workspace' => $assoc['workspace'] ?? '', 'api_key' => $key, 'recharge' => $assoc['recarga'] ?? '', 'chatbot_daily' => $assoc['chatbot-diario'] ?? 0 ) );
 		} elseif ( 'desconectar' === $what ) {
 			$result = self::disconnect();
+			// Si aún queda en modo créditos (roto), no es un «listo».
+			if ( ! is_wp_error( $result ) && $result['connected'] ) {
+				$result = new WP_Error( 'digitalisimo_ai_credits_still', 'La conexión sigue: ' . $result['problem'] );
+			}
 		} else {
 			$result = self::status();
 		}
