@@ -32,6 +32,8 @@ if ( ! class_exists( 'Digitalisimo_Update_Source', false ) ) {
 		const PHASE         = 'transicion';
 		const SERVER        = 'https://actualizaciones.digitalisimo.net';
 		const REPOSITORY    = 'danbutanda/digitalisimo-plugin';
+		/** Clave pública Ed25519 de las firmas de cada Release (scripts/sign-release.mjs; la privada es un secreto de Actions). */
+		const PUBLIC_KEY    = 'DBsgMN3NrVoW2FWSEGQ7RIU+K2qStJrbj+fCwqdqgEk=';
 		/** Clave del sitio (opción de red): array( domain, key, server, at ). */
 		const OPTION        = 'digitalisimo_update_key';
 		/** El servidor no respondió o no firmó: cinco minutos sin volver a intentarlo. */
