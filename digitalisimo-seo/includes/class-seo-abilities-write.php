@@ -19,11 +19,20 @@ defined( 'ABSPATH' ) || exit;
  * lo releen y devuelven `change_id`; revert-redirection la deja exactamente como estaba. Las validaciones de
  * crear y cambiar son las mismas (`Redirections::check_rule()`). El registro de cambios guarda orígenes y destinos sin
  * contraseñas de la URL ni valores de parámetros secretos; la bitácora del MCP sólo el id.
+ *
+ * Clúster (pedido del 2026-12-02 desde la conversación de Metricool): update-post-seo también cambia `pillar` (la meta
+ * `digitalisimo_seo_pillar`: 'on' o se borra) y `related_pillar` (la meta `_related_pillar`: id o se borra), con las
+ * reglas de `Digitalisimo_Integrations_SEO_Clusters` (pilar publicado, marcado, de este sitio, sin ciclos; un pilar con
+ * secundarios no se desmarca). Se valida antes de escribir nada; el historial guarda también qué metas no existían
+ * (`absent`) para que revert-post-seo las borre en vez de dejarlas vacías, y escribir o deshacer el clúster vacía la
+ * caché de página del contenido, sus secundarios y los pilares de antes y de ahora. El registro lo agrupa en «cluster».
  */
 class Digitalisimo_Integrations_SEO_Abilities_Write {
 	const HISTORY = 'digitalisimo_seo_history';
 	const KEEP    = 20;
 	/** Campo de la ability => tipo de saneado. */
+	/** Campos del clúster => su meta (no llevan el prefijo digitalisimo_seo_ de los demás). */
+	const CLUSTER = array( 'pillar' => 'digitalisimo_seo_pillar', 'related_pillar' => '_related_pillar' );
 	const FIELDS  = array( 'title' => 'template', 'description' => 'template_long', 'keywords' => 'keywords', 'canonical' => 'url', 'noindex' => 'flag', 'nofollow' => 'flag', 'social_title' => 'template', 'social_description' => 'template_long', 'breadcrumb_title' => 'text', 'schema_type' => 'schema_type' );
 	/** Parte del registro => array( interruptor retirado, nombre visible ). */
 	const PARTS = array(
@@ -33,9 +42,11 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 		'redirects' => array( 'seo_abilities_write_redirects', 'Redirecciones' ),
 		// Sin interruptor retirado: nació con el acceso total (update-settings y revert-settings, 2026-11-30).
 		'settings'  => array( '', 'Ajustes globales' ),
+		// Pilar y pilar relacionado de cada contenido (2026-12-02).
+		'cluster'   => array( '', 'Clústeres: pilar y pilar relacionado' ),
 	);
 	/** Campo de update-post-seo => parte que lo gobierna. */
-	const FIELD_PART = array( 'title' => 'meta', 'description' => 'meta', 'keywords' => 'meta', 'social_title' => 'meta', 'social_description' => 'meta', 'breadcrumb_title' => 'meta', 'schema_type' => 'schema', 'canonical' => 'index', 'noindex' => 'index', 'nofollow' => 'index' );
+	const FIELD_PART = array( 'title' => 'meta', 'description' => 'meta', 'keywords' => 'meta', 'social_title' => 'meta', 'social_description' => 'meta', 'breadcrumb_title' => 'meta', 'schema_type' => 'schema', 'canonical' => 'index', 'noindex' => 'index', 'nofollow' => 'index', 'pillar' => 'cluster', 'related_pillar' => 'cluster' );
 	/** Tipos de schema que el editor deja elegir en cada contenido ('' = automático). */
 	const SCHEMA_TYPES = array( '', 'Article', 'WebPage', 'FAQPage', 'Service', 'Product', 'LocalBusiness', 'Person' );
 	/** Registro de cambios de las abilities de escritura (sin autoload): las últimas LOG_KEEP entradas, con su parte. */
@@ -69,13 +80,15 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 		$props['description']['description'] = 'Meta descripción. Cadena vacía vuelve a la plantilla.';
 		$props['keywords']['description']    = 'Keywords separadas por comas; la primera es la principal.';
 		$props['schema_type']                = array( 'type' => 'string', 'enum' => self::SCHEMA_TYPES, 'description' => 'Tipo de schema del contenido; cadena vacía vuelve al automático.' );
+		$props['pillar']                     = array( 'type' => 'boolean', 'description' => 'true lo marca como contenido pilar; false quita la marca (se rechaza si aún es el pilar relacionado de otros: cámbiales antes el suyo).' );
+		$props['related_pillar']             = array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Id del pilar relacionado: un contenido publicado de este sitio, marcado como pilar, que no sea éste ni haga un ciclo. 0 lo quita.' );
 		$r_id     = array( 'type' => 'integer', 'minimum' => 1, 'description' => 'ID de la regla (lo da get-redirections).' );
 		$r_target = array( 'type' => 'string', 'maxLength' => 2000, 'description' => 'Ruta del sitio (/pagina-nueva/) o URL http(s). Vacío sólo con 410 o 451.' );
 		$r_code   = array( 'type' => 'integer', 'enum' => array( 301, 302, 307, 410, 451 ), 'description' => '301 permanente, 302 o 307 temporal, 410 eliminado, 451 no disponible por motivos legales (410 y 451 sin destino).' );
 		$r_cmp    = array( 'type' => 'string', 'enum' => array( 'exact', 'start', 'end', 'contains', 'regex' ), 'description' => 'Cómo se compara el origen: exact (igual), start (empieza por), end (termina en), contains (contiene) o regex (expresión regular).' );
 		return array(
-			'update-post-seo'    => array( 'Cambiar los metadatos SEO de un contenido', 'Cambia sólo los campos enviados (título SEO, descripción, keywords, canonical, noindex, nofollow, datos sociales, título de miga, tipo de schema). Exige poder editar ese contenido. Guarda los valores anteriores en el historial del contenido para poder deshacerlo. No cambia el texto, el estado ni el enlace del contenido.', array( 'type' => 'object', 'required' => array( 'post_id' ), 'properties' => $props, 'additionalProperties' => false ), array( __CLASS__, 'update_post_seo' ), array( __CLASS__, 'can_edit' ), array( 'readonly' => false, 'destructive' => false, 'idempotent' => true ) ),
-			'revert-post-seo'    => array( 'Deshacer el último cambio SEO de un contenido', 'Restaura los valores anteriores al último cambio registrado en el historial del contenido (hecho por una ability).', array( 'type' => 'object', 'required' => array( 'post_id' ), 'properties' => array( 'post_id' => $props['post_id'] ), 'additionalProperties' => false ), array( __CLASS__, 'revert_post_seo' ), array( __CLASS__, 'can_edit' ), array( 'readonly' => false, 'destructive' => false, 'idempotent' => false ) ),
+			'update-post-seo'    => array( 'Cambiar los metadatos SEO de un contenido', 'Cambia sólo los campos enviados (título SEO, descripción, keywords, canonical, noindex, nofollow, datos sociales, título de miga, tipo de schema y clúster). Clúster: pillar (true marca el contenido como pilar; false quita la marca, y se rechaza si aún es el pilar relacionado de otros contenidos) y related_pillar (id del pilar del que cuelga: publicado, de este sitio, marcado como pilar, distinto del propio contenido y sin ciclos; un pilar puede colgar de otro pilar general; 0 lo quita). Las migas y su BreadcrumbList ponen el pilar relacionado entre Inicio y el contenido. Si algo no vale responde error y no cambia nada. Al cambiar el clúster vacía la caché de página del contenido, de sus secundarios y de los pilares de antes y de ahora (cache en la respuesta). Exige poder editar ese contenido. Guarda los valores anteriores en el historial del contenido para poder deshacerlo exacto con revert-post-seo. No cambia el texto, el estado ni el enlace del contenido.', array( 'type' => 'object', 'required' => array( 'post_id' ), 'properties' => $props, 'additionalProperties' => false ), array( __CLASS__, 'update_post_seo' ), array( __CLASS__, 'can_edit' ), array( 'readonly' => false, 'destructive' => false, 'idempotent' => true ) ),
+			'revert-post-seo'    => array( 'Deshacer el último cambio SEO de un contenido', 'Restaura los valores anteriores al último cambio registrado en el historial del contenido (hecho por una ability), también el pilar y el pilar relacionado (una meta que no existía vuelve a no existir), y vacía la caché de página si el clúster cambió.', array( 'type' => 'object', 'required' => array( 'post_id' ), 'properties' => array( 'post_id' => $props['post_id'] ), 'additionalProperties' => false ), array( __CLASS__, 'revert_post_seo' ), array( __CLASS__, 'can_edit' ), array( 'readonly' => false, 'destructive' => false, 'idempotent' => false ) ),
 			'create-redirection' => array( 'Crear una redirección', 'Crea una redirección del sitio (301 por defecto). Si el origen ya tiene una regla, por defecto responde error con el id y los datos de la existente, sin tocarla; con if_exists: "update" le pone este destino y este código y la activa (devuelve change_id), y con "return" la devuelve sin cambiarla. Rechaza bucles, cadenas (un destino que ya redirige), expresiones regulares inválidas, destinos cuyo dominio pondría una captura ($1) y 410/451 con destino.', array( 'type' => 'object', 'required' => array( 'source' ), 'properties' => array( 'source' => array( 'type' => 'string', 'maxLength' => 500, 'description' => 'Ruta de origen, como /pagina-anterior/, o la expresión regular con comparison "regex".' ), 'target' => $r_target, 'code' => $r_code, 'comparison' => $r_cmp, 'if_exists' => array( 'type' => 'string', 'enum' => array( 'error', 'update', 'return' ), 'description' => 'Qué hacer si el origen ya tiene regla: "error" (por defecto), "update" o "return".' ) ), 'additionalProperties' => false ), array( __CLASS__, 'create_redirection' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => false, 'idempotent' => false ) ),
 			'update-redirection' => array( 'Cambiar una redirección', 'Cambia una sola regla, elegida por id o por source (su origen tal como lo devuelve get-redirections; si ese origen lo tienen varias reglas, responde error con sus id). Cambia sólo lo que se envía: target (destino), code, status (active o inactive), new_source (nuevo origen) y comparison. Valida igual que create-redirection: sin bucles ni cadenas, expresión regular válida, ningún dominio puesto por una captura, 410/451 sin destino (al pasar a 410 o 451 el destino se quita) y ningún origen que ya tenga otra regla. Guarda la regla anterior y devuelve change_id para deshacerlo con revert-redirection. Con dry_run: true sólo valida y responde el antes y el después, sin guardar.', array( 'type' => 'object', 'properties' => array( 'id' => $r_id, 'source' => array( 'type' => 'string', 'maxLength' => 500, 'description' => 'Origen de la regla a cambiar, como lo devuelve get-redirections (otra forma de elegirla, en lugar de id o junto con id si la regla tiene varios orígenes).' ), 'new_source' => array( 'type' => 'string', 'maxLength' => 500, 'description' => 'Nuevo origen.' ), 'comparison' => $r_cmp, 'target' => $r_target, 'code' => $r_code, 'status' => array( 'type' => 'string', 'enum' => array( 'active', 'inactive' ), 'description' => 'active la aplica; inactive la deja guardada sin aplicarla.' ), 'dry_run' => array( 'type' => 'boolean', 'description' => 'Sólo validar y mostrar el antes y el después, sin guardar.' ) ), 'additionalProperties' => false ), array( __CLASS__, 'update_redirection' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => true, 'idempotent' => false ), array( 'dry_run' => true ) ),
 			'delete-redirection' => array( 'Borrar una redirección', 'Borra la regla id. Antes guarda una copia completa (orígenes, destino, código, estado, visitas, fechas, categoría y programación) y devuelve change_id: durante 90 días (hasta los 2000 borrados más recientes) revert-redirection la vuelve a poner igual, con el mismo id (o con uno nuevo si ese id ya es de otra regla). Responde también cuántas copias de borrados quedan (backups).', array( 'type' => 'object', 'required' => array( 'id' ), 'properties' => array( 'id' => $r_id ), 'additionalProperties' => false ), array( __CLASS__, 'delete_redirection' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => true, 'idempotent' => false ) ),
@@ -153,21 +166,71 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 	}
 
 	public static function update_post_seo( $input ) {
-		$post = self::post( $input );
+		$input = (array) $input;
+		$post  = self::post( $input );
 		if ( ! $post ) return new WP_Error( 'digitalisimo_seo_not_found', 'No hay un contenido con SEO con ese ID.' );
+		// El clúster se valida antes de escribir nada: con un error no cambia ni el resto de la llamada.
+		$cluster = self::cluster_changes( $post, $input );
+		if ( is_wp_error( $cluster ) ) return $cluster;
 		$current = array();
 		foreach ( array_keys( self::FIELDS ) as $field ) $current[ $field ] = (string) get_post_meta( $post->ID, 'digitalisimo_seo_' . $field, true );
-		$changes = self::changes( $current, (array) $input );
+		$changes = self::changes( $current, $input );
 		foreach ( $changes as $field => $pair ) self::write( $post->ID, $field, $pair[1] );
+		$absent = array();
+		foreach ( $cluster as $field => $pair ) {
+			if ( ! metadata_exists( 'post', $post->ID, self::CLUSTER[ $field ] ) ) $absent[] = $field;
+			self::write_cluster( $post->ID, $field, $pair[1] );
+		}
+		$changes += $cluster;
 		if ( $changes ) {
 			$history   = get_post_meta( $post->ID, self::HISTORY, true );
 			$history   = is_array( $history ) ? $history : array();
-			$history[] = array( 'time' => time(), 'user' => get_current_user_id(), 'via' => '' !== self::assistant( array( 'update-post-seo' ) ) ? 'assistant' : 'ability', 'before' => array_map( function( $pair ) { return $pair[0]; }, $changes ) );
+			$history[] = array( 'time' => time(), 'user' => get_current_user_id(), 'via' => '' !== self::assistant( array( 'update-post-seo' ) ) ? 'assistant' : 'ability', 'before' => array_map( function( $pair ) { return $pair[0]; }, $changes ) ) + ( $absent ? array( 'absent' => $absent ) : array() );
 			update_post_meta( $post->ID, self::HISTORY, array_slice( $history, -self::KEEP ) );
 			self::log( 'update-post-seo', 'post', $post->ID, $changes );
 		}
-		$seo = Digitalisimo_Integrations_SEO_Abilities::get_post_seo( array( 'post_id' => $post->ID ) );
-		return array( 'post_id' => $post->ID, 'changed' => array_keys( $changes ), 'seo' => $seo );
+		$out = array( 'post_id' => $post->ID, 'changed' => array_keys( $changes ) );
+		if ( $cluster ) $out['cache'] = Digitalisimo_Integrations_SEO_Clusters::purge( Digitalisimo_Integrations_SEO_Clusters::affected( $post->ID, $cluster ) );
+		$out['seo'] = Digitalisimo_Integrations_SEO_Abilities::get_post_seo( array( 'post_id' => $post->ID ) );
+		return $out;
+	}
+
+	/**
+	 * Cambios reales del clúster (campo => array( anterior, nuevo ), con '' para «sin marca» o «sin pilar»), o el error que
+	 * impide hacerlos. No escribe nada.
+	 *
+	 * @return array|WP_Error
+	 */
+	private static function cluster_changes( $post, array $input ) {
+		$want = array_intersect_key( $input, self::CLUSTER );
+		if ( ! $want ) return array();
+		if ( ! class_exists( 'Digitalisimo_Integrations_SEO_Clusters' ) ) return new WP_Error( 'digitalisimo_seo_cluster_unavailable', 'El módulo de clústeres no está disponible.', array( 'status' => 500 ) );
+		$C   = 'Digitalisimo_Integrations_SEO_Clusters';
+		$out = array();
+		if ( array_key_exists( 'pillar', $want ) ) {
+			$old = (string) get_post_meta( $post->ID, $C::PILLAR, true );
+			$new = self::flag( $want['pillar'] ) ? 'on' : '';
+			if ( ( 'on' === $old ) !== ( 'on' === $new ) ) {
+				if ( '' === $new && ( $error = $C::check_unmark( $post->ID ) ) ) return $error;
+				$out['pillar'] = array( $old, $new );
+			}
+		}
+		if ( array_key_exists( 'related_pillar', $want ) ) {
+			$raw = $want['related_pillar'];
+			if ( null !== $raw && '' !== $raw && ( ! is_numeric( $raw ) || (int) $raw < 0 || (float) $raw !== (float) (int) $raw ) ) return new WP_Error( 'digitalisimo_seo_cluster_invalid', 'related_pillar es el id de un contenido pilar (0 lo quita).', array( 'status' => 400 ) );
+			$new = absint( $raw );
+			$old = (string) get_post_meta( $post->ID, $C::RELATED, true );
+			if ( $new && ( $error = $C::check_related( $post->ID, $new ) ) ) return $error;
+			if ( $new ? absint( $old ) !== $new || (string) $new !== $old : '' !== $old ) $out['related_pillar'] = array( $old, $new ? (string) $new : '' );
+		}
+		return $out;
+	}
+
+	/** Escribe un campo del clúster como el editor: 'on' o el id; '' borra la meta. */
+	private static function write_cluster( $post_id, $field, $value ) {
+		$key = self::CLUSTER[ $field ];
+		if ( '' === (string) $value ) delete_post_meta( $post_id, $key );
+		else update_post_meta( $post_id, $key, 'related_pillar' === $field ? absint( $value ) : (string) $value );
 	}
 
 	public static function revert_post_seo( $input ) {
@@ -176,16 +239,35 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 		$history = get_post_meta( $post->ID, self::HISTORY, true );
 		if ( ! is_array( $history ) || ! $history ) return new WP_Error( 'digitalisimo_seo_no_history', 'Este contenido no tiene cambios que deshacer.' );
 		$last   = end( $history );
-		$before = array_intersect_key( (array) ( $last['before'] ?? array() ), self::FIELDS );
+		$before = array_intersect_key( (array) ( $last['before'] ?? array() ), self::FIELDS + self::CLUSTER );
+		$absent = (array) ( $last['absent'] ?? array() );
 		array_pop( $history );
 		$changes = array();
+		$cluster = array();
 		foreach ( $before as $field => $value ) {
+			if ( isset( self::CLUSTER[ $field ] ) ) {
+				// Exacto: una meta que no existía se borra; una vacía o con valor vuelve tal cual.
+				$key               = self::CLUSTER[ $field ];
+				$cluster[ $field ] = array( (string) get_post_meta( $post->ID, $key, true ), (string) $value );
+				$changes[ $field ] = $cluster[ $field ];
+				if ( in_array( $field, $absent, true ) ) delete_post_meta( $post->ID, $key );
+				else update_post_meta( $post->ID, $key, 'related_pillar' === $field && '' !== (string) $value ? absint( $value ) : (string) $value );
+				continue;
+			}
 			$changes[ $field ] = array( (string) get_post_meta( $post->ID, 'digitalisimo_seo_' . $field, true ), (string) $value );
 			self::write( $post->ID, $field, (string) $value );
 		}
 		$history ? update_post_meta( $post->ID, self::HISTORY, $history ) : delete_post_meta( $post->ID, self::HISTORY );
 		if ( $changes ) self::log( 'revert-post-seo', 'post', $post->ID, $changes );
-		return array( 'post_id' => $post->ID, 'restored' => array_keys( (array) ( $last['before'] ?? array() ) ), 'remaining' => count( $history ) );
+		$out = array( 'post_id' => $post->ID, 'restored' => array_keys( (array) ( $last['before'] ?? array() ) ), 'remaining' => count( $history ) );
+		if ( $cluster && class_exists( 'Digitalisimo_Integrations_SEO_Clusters' ) ) {
+			$C            = 'Digitalisimo_Integrations_SEO_Clusters';
+			$out['cache'] = $C::purge( $C::affected( $post->ID, $cluster ) );
+			// Deshacer es exacto aunque deje el clúster inconsistente con lo que cambió después: se avisa.
+			if ( ! $C::is_pillar( $post->ID ) && ( $secondaries = $C::secondaries( $post->ID, 50 ) ) ) $out['warnings'][] = array( 'code' => 'secondaries_without_pillar', 'message' => 'Ya no es pilar, pero sigue siendo el pilar relacionado de #' . implode( ', #', $secondaries ) . '.', 'secondaries' => $secondaries );
+			if ( null !== ( $issue = $C::issue( $post->ID ) ) ) $out['warnings'][] = array( 'code' => 'related_pillar_' . $issue, 'message' => 'El pilar relacionado restaurado no es válido ahora (' . $issue . '); revisa get-clusters.' );
+		}
+		return $out;
 	}
 
 	/**
