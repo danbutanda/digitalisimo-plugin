@@ -83,7 +83,7 @@ final class Cleaner {
 		$hits   = 0;
 		$found  = array();
 		foreach ( (array) $rows as $row ) {
-			$reasons = Rules::evaluate( $row, $config );
+			$reasons = self::spam_reasons( $row, $config );
 			if ( ! $reasons ) continue;
 			$hits++;
 			if ( count( $found ) < 5 ) $found[] = self::example( $row, $reasons );
@@ -101,7 +101,7 @@ final class Cleaner {
 		$hits   = 0;
 		do {
 			$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT comment_ID, comment_author, comment_author_email, comment_author_url, comment_content, comment_type, user_id FROM {$wpdb->comments} WHERE comment_ID > %d AND comment_type IN " . self::types_sql() . ' AND user_id = 0 ORDER BY comment_ID ASC LIMIT 1000', $cursor ), ARRAY_A );
-			foreach ( $rows as $row ) if ( Rules::evaluate( $row, $config ) ) $hits++;
+			foreach ( $rows as $row ) if ( self::spam_reasons( $row, $config ) ) $hits++;
 			$cursor = $rows ? (int) $rows[ count( $rows ) - 1 ]['comment_ID'] : $cursor;
 		} while ( count( $rows ) === 1000 );
 		return $hits;
@@ -123,6 +123,14 @@ final class Cleaner {
 			'excerpt' => function_exists( 'mb_substr' ) ? mb_substr( $text, 0, 90 ) : substr( $text, 0, 90 ),
 			'why'     => implode( ', ', array_map( array( Rules::class, 'describe' ), $reasons ) ),
 		);
+	}
+
+	/**
+	 * Motivos de spam para limpiar lo ya publicado: los de las reglas, salvo «el autor dejó una web», que sirve para frenar
+	 * lo nuevo (el campo ya no está en el formulario) pero no basta para borrar comentarios viejos de personas reales.
+	 */
+	public static function spam_reasons( array $row, array $config ) {
+		return array_values( array_diff( Rules::evaluate( $row, $config ), array( 'author_url' ) ) );
 	}
 
 	/* ------------------------------------------------------------------ Trabajo */
@@ -174,7 +182,7 @@ final class Cleaner {
 		if ( self::running() ) return new \WP_Error( 'digitalisimo_comments_busy', 'Ya hay una limpieza en curso en este sitio. Espera a que termine.' );
 		$refusal = self::refusal();
 		if ( '' !== $refusal ) return new \WP_Error( 'digitalisimo_comments_same_site', $refusal );
-		$job = array( 'id' => gmdate( 'Ymd-His' ) . '-' . strtolower( wp_generate_password( 6, false, false ) ), 'kind' => $kind, 'filter' => '', 'products' => false, 'phase' => '', 'cursor' => 0, 'max_id' => 0, 'part' => 1, 'parts' => 0, 'found' => 0, 'done' => 0, 'scanned' => 0, 'posts' => array(), 'recount_at' => 0, 'map' => array(), 'source' => '', 'started' => time(), 'user' => get_current_user_id(), 'error' => '', 'compressed' => function_exists( 'gzopen' ) );
+		$job = array( 'id' => gmdate( 'Ymd-His' ) . '-' . strtolower( wp_generate_password( 6, false, false ) ), 'kind' => $kind, 'filter' => '', 'products' => false, 'phase' => '', 'cursor' => 0, 'max_id' => 0, 'part' => 1, 'parts' => 0, 'found' => 0, 'done' => 0, 'scanned' => 0, 'posts' => array(), 'recount_at' => 0, 'line' => 0, 'map' => array(), 'source' => '', 'started' => time(), 'user' => get_current_user_id(), 'error' => '', 'compressed' => function_exists( 'gzopen' ) );
 		if ( 'clean' === $kind ) {
 			$filter = (string) ( $args['filter'] ?? '' );
 			if ( ! isset( self::FILTERS[ $filter ] ) ) return new \WP_Error( 'digitalisimo_comments_filter', 'Elige qué limpiar.' );
@@ -255,11 +263,11 @@ final class Cleaner {
 			case 'export':
 				return self::export( $job, $deadline );
 			case 'delete':
-				return self::delete( $job );
+				return self::delete( $job, $deadline );
 			case 'close':
 				return self::close( $job );
 			case 'restore':
-				return self::restore( $job );
+				return self::restore( $job, $deadline );
 			case 'reparent':
 				return self::reparent( $job );
 			case 'reopen':
@@ -341,7 +349,7 @@ final class Cleaner {
 		global $wpdb;
 		if ( isset( self::STATUSES[ $filter ] ) ) return $rows;
 		if ( 'rules' === $filter ) {
-			return array_values( array_filter( $rows, static function ( $row ) use ( $config ) { return 0 === (int) $row['user_id'] && Rules::evaluate( $row, $config ); } ) );
+			return array_values( array_filter( $rows, static function ( $row ) use ( $config ) { return 0 === (int) $row['user_id'] && self::spam_reasons( $row, $config ); } ) );
 		}
 		// «Todos los normales»: ni reseñas ni comentarios de productos.
 		$posts = array_unique( array_map( 'intval', array_column( $rows, 'comment_post_ID' ) ) );
@@ -391,7 +399,7 @@ final class Cleaner {
 	}
 
 	/** Borra los comentarios de una parte del respaldo que siguen cumpliendo el tipo (y el estado, si el filtro es por estado). */
-	private static function delete( array $job ) {
+	private static function delete( array $job, $deadline ) {
 		global $wpdb;
 		if ( $job['part'] > $job['parts'] ) {
 			$job['phase'] = 'recount';
@@ -407,7 +415,11 @@ final class Cleaner {
 		foreach ( $rows as $line ) $post_of[ (int) $line['c']['comment_ID'] ] = (int) $line['c']['comment_post_ID'];
 		unset( $rows );
 		$deleted = array();
-		foreach ( array_chunk( array_keys( $post_of ), self::CHUNK ) as $chunk ) {
+		$chunks  = array_chunk( array_keys( $post_of ), self::CHUNK );
+		$at      = (int) ( $job['line'] ?? 0 );
+		for ( ; $at < count( $chunks ); $at++ ) {
+			if ( $at > (int) ( $job['line'] ?? 0 ) && microtime( true ) >= $deadline ) break; // Sigue en el siguiente tramo, desde este bloque.
+			$chunk = $chunks[ $at ];
 			$eligible = array_map( 'intval', (array) $wpdb->get_col( 'SELECT comment_ID FROM ' . $wpdb->comments . ' WHERE comment_ID IN (' . self::ids_sql( $chunk ) . ') AND comment_type IN ' . self::types_sql() . self::status_sql( $job['filter'] ) ) );
 			if ( ! $eligible ) continue;
 			$in = self::ids_sql( $eligible );
@@ -428,12 +440,17 @@ final class Cleaner {
 			$job['done'] += count( $eligible );
 		}
 		$job['posts'] = array_values( array_unique( array_merge( $job['posts'], array_keys( $deleted ) ) ) );
+		if ( $at < count( $chunks ) ) {
+			$job['line'] = $at;
+			return $job;
+		}
+		$job['line'] = 0;
 		$job['part']++;
 		return $job;
 	}
 
 	/** Restaura una parte de un respaldo: mismos IDs si están libres, sus metas, y los IDs nuevos se anotan. */
-	private static function restore( array $job ) {
+	private static function restore( array $job, $deadline ) {
 		global $wpdb;
 		if ( $job['part'] > $job['parts'] ) {
 			$job['phase'] = 'reparent';
@@ -446,7 +463,12 @@ final class Cleaner {
 			$job['error'] = 'Falta una parte del respaldo.';
 			return $job;
 		}
-		foreach ( array_chunk( $rows, 100 ) as $chunk ) {
+		$chunks = array_chunk( $rows, 100 );
+		unset( $rows );
+		$at = (int) ( $job['line'] ?? 0 );
+		for ( ; $at < count( $chunks ); $at++ ) {
+			if ( $at > (int) ( $job['line'] ?? 0 ) && microtime( true ) >= $deadline ) break; // Sigue en el siguiente tramo, desde este bloque.
+			$chunk    = $chunks[ $at ];
 			$ids      = array_map( static function ( $line ) { return (int) $line['c']['comment_ID']; }, $chunk );
 			$existing = (array) $wpdb->get_results( 'SELECT comment_ID, comment_post_ID, comment_date_gmt, comment_author_email FROM ' . $wpdb->comments . ' WHERE comment_ID IN (' . self::ids_sql( $ids ) . ')', OBJECT_K );
 			$free     = array();
@@ -488,6 +510,11 @@ final class Cleaner {
 			Cache::comments( $ids );
 		}
 		$job['posts'] = array_values( array_unique( array_map( 'intval', $job['posts'] ) ) );
+		if ( $at < count( $chunks ) ) {
+			$job['line'] = $at;
+			return $job;
+		}
+		$job['line'] = 0;
 		$job['part']++;
 		return $job;
 	}
