@@ -313,13 +313,37 @@
     },
     {
       "ruta": "digitalisimo-backups/assets/upload.js",
-      "termino": "*",
+      "termino": "updraft",
+      "capa": "servibles",
+      "por_que": "Campos, acciones y mensajes de los importadores de otros sistemas de respaldo: el navegador sólo los muestra con un respaldo de ese sistema (subido o detectado)."
+    },
+    {
+      "ruta": "digitalisimo-backups/assets/upload.js",
+      "termino": "backuply",
+      "capa": "servibles",
+      "por_que": "Campos, acciones y mensajes de los importadores de otros sistemas de respaldo: el navegador sólo los muestra con un respaldo de ese sistema (subido o detectado)."
+    },
+    {
+      "ruta": "digitalisimo-backups/assets/upload.js",
+      "termino": "webuzo",
       "capa": "servibles",
       "por_que": "Campos, acciones y mensajes de los importadores de otros sistemas de respaldo: el navegador sólo los muestra con un respaldo de ese sistema (subido o detectado)."
     },
     {
       "ruta": "digitalisimo-backups/assets/manual-progress.js",
-      "termino": "*",
+      "termino": "updraft",
+      "capa": "servibles",
+      "por_que": "Campos, acciones y mensajes de los importadores de otros sistemas de respaldo: el navegador sólo los muestra con un respaldo de ese sistema (subido o detectado)."
+    },
+    {
+      "ruta": "digitalisimo-backups/assets/manual-progress.js",
+      "termino": "backuply",
+      "capa": "servibles",
+      "por_que": "Campos, acciones y mensajes de los importadores de otros sistemas de respaldo: el navegador sólo los muestra con un respaldo de ese sistema (subido o detectado)."
+    },
+    {
+      "ruta": "digitalisimo-backups/assets/manual-progress.js",
+      "termino": "webuzo",
       "capa": "servibles",
       "por_que": "Campos, acciones y mensajes de los importadores de otros sistemas de respaldo: el navegador sólo los muestra con un respaldo de ese sistema (subido o detectado)."
     },
@@ -332,7 +356,14 @@
     {
       "ruta": "digitalisimo-elements/modules/digitalisimo-theme-elements/**",
       "termino": "yoast",
-      "por_que": "Widget de migas compatible con las del plugin SEO de ese nombre (sólo sirve con él activo). Pendiente del punto 6: renombrar su archivo y su hoja."
+      "por_que": "Widget de migas compatible con las del plugin SEO de ese nombre (sólo sirve con él activo). Pendiente del punto 6: renombrar su archivo y su hoja.",
+      "capa": "nombres"
+    },
+    {
+      "ruta": "digitalisimo-elements/modules/digitalisimo-theme-elements/**",
+      "termino": "yoast",
+      "por_que": "Widget de migas compatible con las del plugin SEO de ese nombre (sólo sirve con él activo). Pendiente del punto 6: renombrar su archivo y su hoja.",
+      "capa": "servibles"
     }
   ]
 }
