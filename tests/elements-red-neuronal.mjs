@@ -144,7 +144,9 @@ const gesto = (w) => (w.listeners.pointermove || []).slice().forEach((f) => f({ 
   check(w.rafs.length === 1 && raiz.getAttribute('data-digi-red-estado') === 'animando', 'J2 y sigue al mostrarse');
   check(lienzo.width === 2400 && lienzo.height === 1000, 'J3 lienzo del tamaño del contenedor con devicePixelRatio con tope 2', `${lienzo.width}x${lienzo.height}`);
   check(!!w.listeners.pointermove, 'J3 el cursor se escucha una sola vez en la ventana (relativo al contenedor al dibujar)');
-  check(wrap.classList.contains('digi-red-fondo') && cont.style.position === 'relative' && cont.style.isolation === 'isolate', 'J4 como fondo: el widget detrás del contenido, el contenedor posicionado y aislado');
+  const h1 = cont.children.find((c) => c.tagName === 'H1');
+  check(wrap.classList.contains('digi-red-fondo') && cont.style.position === 'relative' && !cont.style.isolation, 'J4 como fondo: el contenedor posicionado pero sin aislar (sus submenús pueden salir por encima de lo que sigue)', JSON.stringify(cont.style));
+  check(h1.style.position === 'relative' && h1.style.zIndex === '1' && !wrap.style.zIndex, 'J4 los hermanos del widget quedan encima de la capa (posicionados, índice z 1)', JSON.stringify(h1.style));
 }
 {
   const w = mundo({ mobile: true, dpr: 1 });
@@ -176,6 +178,20 @@ const gesto = (w) => (w.listeners.pointermove || []).slice().forEach((f) => f({ 
   w2.ios[0].cb([{ isIntersecting: true }]);
   (w2.listeners.scroll || []).forEach((f) => f({}));
   check(w2.rafs.length === 1 && e2.raiz.getAttribute('data-digi-red-estado') === 'animando', 'J8 o con el primer gesto (desplazarse)');
+}
+
+// J9 si cambia de tamaño mientras no se ve, al volver a verse se vuelve a medir.
+{
+  const w = mundo({ dpr: 1 });
+  const { raiz, lienzo } = escena(w);
+  w.run();
+  w.ios[0].cb([{ isIntersecting: true }]);
+  w.ios[0].cb([{ isIntersecting: false }]);
+  raiz.clientWidth = 800; raiz.clientHeight = 300;
+  w.ros[0].cb([]);
+  check(lienzo.width === 1200, 'J9 fuera de pantalla no se redimensiona', String(lienzo.width));
+  w.ios[0].cb([{ isIntersecting: true }]);
+  check(lienzo.width === 800 && lienzo.height === 300, 'J9 al volver a verse toma el tamaño nuevo', `${lienzo.width}x${lienzo.height}`);
 }
 
 // J5 cuadrícula y cuadrado libre.
@@ -211,7 +227,7 @@ const gesto = (w) => (w.listeners.pointermove || []).slice().forEach((f) => f({ 
   check(capa && capa !== texto && capa.classList.contains('digi-red--capa') && capa.getAttribute('aria-hidden') === 'true', 'J6 la capa se crea como primer hijo, decorativa');
   check(capa && capa.dataset.estilo === 'particulas' && capa.dataset.puntos === '70' && capa.dataset.puntosMovil === '30' && capa.dataset.senales === '0' && capa.dataset.velocidad === '1.5' && capa.dataset.zona === 'no', 'J6 con los ajustes del contenedor', JSON.stringify(capa && capa.dataset));
   w.ios[0].cb([{ isIntersecting: true }]);
-  check(sec.style.isolation === 'isolate' && capa.classList.contains('digi-red-fondo'), 'J6 detrás del contenido de la sección');
+  check(!sec.style.isolation && texto.style.zIndex === '1' && texto.style.position === 'relative' && capa.classList.contains('digi-red-fondo'), 'J6 detrás del contenido de la sección, sin aislarla');
   gesto(w);
   w.rafs.shift()(16);
   check(w.log.filter((x) => x === 'drawImage').length >= 70, 'J6 dibuja las partículas');

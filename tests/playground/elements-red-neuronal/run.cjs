@@ -28,6 +28,17 @@ const check = (id, ok, what, detail = '') => {
   return !!ok;
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/* Un submenú que se sale del contenedor hacia abajo debe quedar encima de la sección siguiente (no debajo). */
+const submenu = (tab, id) => tab.evaluate((sid) => {
+  const sub = document.getElementById(sid);
+  if (!sub) return { error: 'sin submenú' };
+  const cont = sub.closest('.e-con:not(.e-con-inner)') || sub.closest('.e-con');
+  const r = sub.getBoundingClientRect(), k = cont.getBoundingClientRect();
+  const y = Math.min(r.bottom - 10, k.bottom + 120), x = r.left + r.width / 2;
+  window.scrollTo(0, 0);
+  const top = document.elementFromPoint(x, y);
+  return { fuera: y > k.bottom, encima: !!top && !!top.closest('#' + sid), tag: top && top.tagName, cls: top && String(top.className).slice(0, 80) };
+}, id);
 /* La red arranca en reposo (primer gesto o 3,5 s tras el load): el ensayo hace un gesto para no esperar. */
 const despertar = async (tab) => { await tab.evaluate(() => window.dispatchEvent(new Event('scroll'))); };
 
@@ -210,7 +221,7 @@ async function main() {
     await tab.waitForFunction(() => document.querySelector('[data-digi-red]')?.getAttribute('data-digi-red-estado') === 'animando', { timeout: 30000 }).catch(() => {});
     let st = await estado(tab);
     check('B1', st && st.estado === 'animando' && st.w === st.cw && st.h === st.ch && st.h >= 500, 'la red anima y su lienzo cubre la cabecera', JSON.stringify(st));
-    check('B2', st && st.aria === 'true' && st.pe === 'none' && st.z === '-1' && st.px === st.w, 'lienzo decorativo, sin eventos de puntero y detrás del contenido', JSON.stringify(st));
+    check('B2', st && st.aria === 'true' && st.pe === 'none' && st.z === '0' && st.px === st.w, 'lienzo decorativo, sin eventos de puntero y detrás del contenido', JSON.stringify(st));
     for (let i = 1; i <= 5; i++) { await sleep(800); await shot(tab, `cabecera-escritorio-${i}`); }
     const hit = await tab.evaluate(() => {
       const b = document.querySelector('#boton-cabecera a, #boton-cabecera .elementor-button, #boton-cabecera');
@@ -221,6 +232,8 @@ async function main() {
       return { onButton: !!top && !!top.closest('#boton-cabecera'), onLink: !!topLink && topLink.id === 'menu-hosting', tag: top && top.tagName, cls: top && top.className };
     });
     check('B3', hit.onButton && hit.onLink, 'lo que está encima del lienzo es el botón y el enlace del menú', JSON.stringify(hit));
+    const subCab = await submenu(tab, 'submenu-cabecera');
+    check('B8', subCab.fuera && subCab.encima, 'el submenú que se sale de la cabecera queda encima de la sección siguiente', JSON.stringify(subCab));
     await tab.click('#boton-cabecera a, #boton-cabecera .elementor-button');
     await sleep(300);
     check('B4', (await tab.evaluate(() => location.hash)) === '#clic', 'el clic en el botón de la cabecera funciona', await tab.evaluate(() => location.href));
@@ -268,8 +281,10 @@ async function main() {
       const c = document.querySelector('[data-digi-particulas] > .digi-red--capa');
       return c ? { estado: c.getAttribute('data-digi-red-estado'), estilo: c.dataset.estilo, first: c.parentElement.firstElementChild === c, aria: c.getAttribute('aria-hidden'), z: getComputedStyle(c).zIndex } : null;
     });
-    check('D1', capa && capa.estado === 'animando' && capa.estilo === 'particulas' && capa.first && capa.aria === 'true' && capa.z === '-1', 'la capa de partículas anima detrás del contenido', JSON.stringify(capa));
+    check('D1', capa && capa.estado === 'animando' && capa.estilo === 'particulas' && capa.first && capa.aria === 'true' && capa.z === '0', 'la capa de partículas anima detrás del contenido', JSON.stringify(capa));
     await shot(tab, 'particulas-escritorio');
+    const subPar = await submenu(tab, 'submenu-particulas');
+    check('D3', subPar.fuera && subPar.encima, 'con partículas en el fondo, el submenú que se sale queda encima de la sección siguiente', JSON.stringify(subPar));
     await tab.click('#boton-particulas a, #boton-particulas .elementor-button');
     await sleep(300);
     check('D2', (await tab.evaluate(() => location.hash)) === '#planes', 'el botón encima de las partículas funciona', '');

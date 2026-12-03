@@ -60,6 +60,11 @@ function digi_rn_container( string $id, array $settings, array $children ): arra
 	return array( 'id' => $id, 'elType' => 'container', 'settings' => $settings, 'elements' => $children, 'isInner' => false );
 }
 
+/** Un menú cuyo submenú (absoluto, alto) se sale del contenedor hacia abajo, sobre la sección siguiente. */
+function digi_rn_submenu( string $id, string $sub ): array {
+	return digi_rn_widget( $id, 'html', array( 'html' => '<div style="position:relative;width:240px"><a href="#m">Servicios</a><ul id="' . $sub . '" style="position:absolute;top:24px;left:-560px;margin:0;padding:8px;list-style:none;width:220px;height:900px;background:#F5F8FB;z-index:20"><li><a id="' . $sub . '-enlace" href="#sub">Hosting</a></li></ul></div>' ) );
+}
+
 function digi_rn_page( string $title, array $elements, string $status = 'publish', string $template = 'elementor_canvas' ): int {
 	$document = \Elementor\Plugin::$instance->documents->create( 'wp-page', array( 'post_title' => $title, 'post_status' => $status ) );
 	$document->save( array( 'elements' => $elements, 'settings' => array( 'post_status' => $status, 'template' => $template ) ) );
@@ -96,7 +101,7 @@ add_action(
 					wp_set_current_user( $admin->ID );
 					$dark  = array( 'background_background' => 'classic', 'background_color' => '#0F141A', 'min_height' => array( 'unit' => 'px', 'size' => 520, 'sizes' => array() ), 'flex_justify_content' => 'center', 'flex_align_items' => 'center' );
 					$title = array( 'header_size' => 'h1', 'title_color' => '#F5F8FB', 'align' => 'center' );
-					$home  = digi_rn_page( 'Inicio del ensayo', array( digi_rn_container( 'b0ffee1', array(), array( digi_rn_widget( 'b0ffee2', 'heading', array( 'title' => 'Contenido de la página', 'header_size' => 'h2' ) ) ) ) ), 'publish', 'default' );
+					$home  = digi_rn_page( 'Inicio del ensayo', array( digi_rn_container( 'b0ffee1', array( 'background_background' => 'classic', 'background_color' => '#CC0000', 'min_height' => array( 'unit' => 'px', 'size' => 900, 'sizes' => array() ) ), array( digi_rn_widget( 'b0ffee2', 'heading', array( 'title' => 'Contenido de la página', 'header_size' => 'h2' ) ) ) ) ), 'publish', 'default' );
 					$header_doc = \Elementor\Plugin::$instance->documents->create( 'header', array( 'post_title' => 'Cabecera con red neuronal', 'post_status' => 'publish' ) );
 					$header_doc->save(
 						array(
@@ -110,6 +115,7 @@ add_action(
 										digi_rn_widget( 'h0ffee4', 'heading', array( 'title' => 'Hosting, código y marketing' ) + $title ),
 										digi_rn_widget( 'h0ffee5', 'text-editor', array( 'editor' => '<p>Tu negocio digital, listo para crecer.</p>', 'text_color' => '#F5F8FB', 'align' => 'center' ) ),
 										digi_rn_widget( 'h0ffee6', 'button', array( 'text' => 'Contratar', 'link' => array( 'url' => '#clic', 'is_external' => '', 'nofollow' => '' ), '_element_id' => 'boton-cabecera', 'align' => 'center' ) ),
+										digi_rn_submenu( 'h0ffee7', 'submenu-cabecera' ),
 									)
 								),
 							),
@@ -143,8 +149,10 @@ add_action(
 								array(
 									digi_rn_widget( 'p0ffee2', 'heading', array( 'title' => 'Partículas en el fondo' ) + $title ),
 									digi_rn_widget( 'p0ffee3', 'button', array( 'text' => 'Ver planes', 'link' => array( 'url' => '#planes', 'is_external' => '', 'nofollow' => '' ), '_element_id' => 'boton-particulas', 'align' => 'center' ) ),
+									digi_rn_submenu( 'p0ffee4', 'submenu-particulas' ),
 								)
 							),
+							digi_rn_container( 'p0ffee5', array( 'background_background' => 'classic', 'background_color' => '#CC0000', 'min_height' => array( 'unit' => 'px', 'size' => 900, 'sizes' => array() ) ), array( digi_rn_widget( 'p0ffee6', 'heading', array( 'title' => 'Sección siguiente' ) ) ) ),
 						)
 					);
 					$plain = digi_rn_page( 'Sin red', array( digi_rn_container( 'n0ffee1', array(), array( digi_rn_widget( 'n0ffee2', 'heading', array( 'title' => 'Página sin animación' ) ) ) ) ) );

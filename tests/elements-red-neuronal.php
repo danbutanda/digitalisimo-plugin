@@ -280,15 +280,22 @@ namespace {
 	$html = $render( array() );
 	$classic = \Digitalisimo\Elements\Red_Neuronal_Widget::attributes( array() );
 	foreach ( $classic as $name => $value ) {
-		rn_check( $value === $attr( $html, $name ), 'R3 la plantilla pinta ' . $name . ' como la clásica: ' . json_encode( $attr( $html, $name ) ) . ' (clásica ' . $value . ')' );
+		$got = $attr( $html, $name );
+		$num = in_array( $name, array( 'data-tamano', 'data-velocidad', 'data-opacidad' ), true );
+		rn_check( $num ? ( null !== $got && 1 === preg_match( '/^\d+\.\d\d$/', $got ) && abs( (float) $got - (float) $value ) < 0.001 ) : $value === $got, 'R3 la plantilla pinta ' . $name . ' como la clásica (decimales con punto): ' . json_encode( $got ) . ' (clásica ' . $value . ')' );
 	}
 	rn_check( str_contains( $html, 'class="e-abc1234-local digi-red digi-red--fondo"' ) && str_contains( $html, ' data-digi-red ' ) && str_contains( $html, 'aria-hidden="true"' ) && str_contains( $html, '<canvas class="digi-red__lienzo" aria-hidden="true"></canvas>' ), 'R3 clases (con el estilo local del MCP), marca del script y lienzo decorativo' );
 	rn_check( str_contains( $html, 'style="--digi-red-puntos:var(--e-global-color-primary);--digi-red-puntos-2:var(--e-global-color-secondary);--digi-red-acento:var(--e-global-color-accent);--digi-red-lineas:var(--e-global-color-secondary)"' ), 'R3 colores globales del kit por defecto (sin alto en el fondo) · ' . $attr( $html, 'style' ) );
 	$html = $render( array( 'modo' => 'bloque', 'alto' => 5000, 'alto-movil' => 220, 'color-puntos' => 'red;background:url(x)', 'color-figuras' => '#00FF99', 'color-lineas' => 'var(--azul-marca)', 'velocidad' => 0, 'opacidad' => 7, 'figura-2' => 'ninguna', 'figura-3' => '"><script>', 'zona' => 'margenes', 'zona-arriba' => 300, '_cssid' => 'red-cabecera' ) );
 	rn_check( '--digi-red-alto:2000px;--digi-red-alto-movil:220px;--digi-red-puntos-2:var(--e-global-color-secondary);--digi-red-acento:var(--e-global-color-accent);--digi-red-lineas:var(--azul-marca);--digi-red-figuras:#00FF99' === $attr( $html, 'style' ), 'R3 alto acotado en el bloque; un color inválido se ignora; variables globales y hex aceptados · ' . $attr( $html, 'style' ) );
-	rn_check( 'bloque' === $attr( $html, 'data-modo' ) && '0.1' === $attr( $html, 'data-velocidad' ) && '1' === $attr( $html, 'data-opacidad' ) && 'ai,cloud' === $attr( $html, 'data-figuras' ) && 'margenes' === $attr( $html, 'data-zona' ) && '95,25,15,25' === $attr( $html, 'data-zona-margenes' ) && str_contains( $html, ' id="red-cabecera"' ) && ! str_contains( $html, '<script>' ), 'R3 números acotados, figuras saneadas, ID propio y nada sin escapar' );
+	rn_check( 'bloque' === $attr( $html, 'data-modo' ) && '0.10' === $attr( $html, 'data-velocidad' ) && '1.00' === $attr( $html, 'data-opacidad' ) && 'ai,cloud' === $attr( $html, 'data-figuras' ) && 'margenes' === $attr( $html, 'data-zona' ) && '95,25,15,25' === $attr( $html, 'data-zona-margenes' ) && str_contains( $html, ' id="red-cabecera"' ) && ! str_contains( $html, '<script>' ), 'R3 números acotados, figuras saneadas, ID propio y nada sin escapar' );
 	$html = $render( array( 'estilo' => 'particulas', 'lineas' => false, 'seguir-cursor' => false, 'distancia' => 55 ) );
 	rn_check( 'particulas' === $attr( $html, 'data-estilo' ) && '' === $attr( $html, 'data-figuras' ) && '90' === $attr( $html, 'data-puntos' ) && '0' === $attr( $html, 'data-lineas' ) && '0' === $attr( $html, 'data-senales' ) && '0' === $attr( $html, 'data-cursor' ) && '55' === $attr( $html, 'data-distancia' ), 'R3 partículas libres: sin figuras, sin líneas ni señales, cursor apagado' );
+	// Con una configuración regional de coma decimal (PHP 7.4 la usa al convertir números a texto), siguen con punto.
+	$locale = setlocale( LC_NUMERIC, 'es_MX.UTF-8', 'es_ES.UTF-8', 'de_DE.UTF-8', 'fr_FR.UTF-8', 'es_MX', 'de_DE' );
+	$html   = $render( array( 'velocidad' => 1.5, 'opacidad' => 0.75, 'tamano' => 2.5, 'puntos' => 300.0 ) );
+	setlocale( LC_NUMERIC, 'C' );
+	rn_check( '1.50' === $attr( $html, 'data-velocidad' ) && '0.75' === $attr( $html, 'data-opacidad' ) && '2.50' === $attr( $html, 'data-tamano' ) && '300' === $attr( $html, 'data-puntos' ), 'R3 decimales con punto también con la configuración regional ' . var_export( $locale, true ) . ' · ' . $attr( $html, 'data-velocidad' ) );
 	$class_src = file_get_contents( $files['atomic'] );
 	preg_match( "/const COLOR_PATTERN = '([^']+)';/", $class_src, $pc );
 	preg_match( "/matches '([^']+)'/", file_get_contents( $files['twig'] ), $pt );

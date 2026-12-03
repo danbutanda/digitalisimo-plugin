@@ -771,10 +771,20 @@ namespace {
 	f8_check( '#1592da' === $s['digitalisimo_particulas_color'] && '#00ff99' === $s['digitalisimo_particulas_color_2'] && '#1592da' === $s['digitalisimo_particulas_color_senales'] && '#3cc2ee' === $s['digitalisimo_particulas_color_lineas'], 'Partículas: los dos colores de la lista y el de las líneas.' );
 	f8_check( 'yes' === $s['digitalisimo_particulas_lineas'] && 130 === $s['digitalisimo_particulas_distancia'] && 'yes' === $s['digitalisimo_particulas_cursor'] && '' === $s['digitalisimo_particulas_senales'], 'Partículas: líneas con su distancia, cursor y sin señales (la librería no las tenía).' );
 	f8_check( '#0F141A' === $s['background_color'] && 'full_width' === $s['layout'] && 'Hosting, código y marketing' === $el['elements'][0]['elements'][0]['settings']['title'], 'Partículas: lo demás de la sección, intacto.' );
-	f8_check( array( 'ext.converted.particles', 'ext.loss.particles', 'ext.loss.particles' ) === $codes && false !== strpos( $notes, 'clic' ) && false !== strpos( $notes, 'índice z' ), 'Partículas: convertida, con los efectos al hacer clic y el índice z propio en el informe · ' . fx_json( $codes ) );
+	f8_check( array( 'ext.converted.particles', 'ext.loss.particles', 'ext.loss.particles', 'ext.loss.particles', 'ext.loss.particles' ) === $codes && false !== strpos( $notes, 'clic' ) && false !== strpos( $notes, 'índice z' ) && false !== strpos( $notes, 'según el área' ) && false !== strpos( $notes, 'al azar' ) && false === strpos( $notes, 'sin «Partículas en el fondo»' ), 'Partículas: convertida, con el clic, la densidad por área, el tamaño al azar y el índice z propio en el informe · ' . fx_json( $codes ) );
 	f8_check( array() === fx_left( array( $el ) ) && false === strpos( fx_json( $el ), 'section_particles' ) && false === strpos( fx_json( $el ), 'github.svg' ) && ! in_array( 'ext.dropped.particles', $codes, true ), 'Partículas: no queda el JSON ni la imagen de ejemplo, y ya no se informa como descarte.' );
 	$doc = Dispatcher::describe( array( $header ) );
 	f8_check( 1 === ( $doc['ext.converted.particles'] ?? 0 ), 'Partículas: el análisis previo la cuenta como convertida.' );
+
+	// Colores con nombre, listas anidadas (sin avisos de PHP) y un Elements sin «Partículas en el fondo».
+	list( $el, $codes, $report ) = fx_convert( fx_box( 'section', array( 'section_particles_on' => 'yes', 'section_particles_js' => '{"particles":{"color":{"value":["White","red","transparent","nada"]},"line_linked":{"color":"navy"},"shape":{"type":[["circle"],["triangle",["star"]]]}},"interactivity":{"events":{"onhover":{"enable":true,"mode":[["grab"],["bubble"]]},"onclick":"push"}}}' ) ) );
+	$notes = fx_json( $report );
+	f8_check( 'white' === ( $el['settings']['digitalisimo_particulas_color'] ?? '' ) && 'red' === ( $el['settings']['digitalisimo_particulas_color_2'] ?? '' ) && 'navy' === ( $el['settings']['digitalisimo_particulas_color_lineas'] ?? '' ), 'Partículas: colores con nombre de CSS (ni transparent ni palabras que no son colores) · ' . fx_json( $el['settings'] ) );
+	f8_check( false !== strpos( $notes, 'formas distintas' ) && false !== strpos( $notes, 'modo del cursor' ), 'Partículas: listas anidadas en la forma y el modo del cursor, leídas sin avisos.' );
+	\Digitalisimo\Elements\Legacy\Effects\Particles::$ready = false;
+	list( $el, $codes, $report ) = fx_convert( fx_box( 'section', array( 'section_particles_on' => 'yes' ) ) );
+	\Digitalisimo\Elements\Legacy\Effects\Particles::$ready = null;
+	f8_check( 'yes' === ( $el['settings']['digitalisimo_particulas'] ?? '' ) && in_array( 'ext.converted.particles', $codes, true ) && false !== strpos( fx_json( $report ), 'sin «Partículas en el fondo»' ), 'Partículas con un Elements anterior: se guarda la conversión y el informe dice que se verá al actualizarlo.' );
 
 	// Imágenes, colores al azar y partículas quietas: nunca se carga una imagen.
 	list( $el, $codes, $report ) = fx_convert( fx_box( 'container', array( 'section_particles_on' => 'yes', 'section_particles_js' => '{"particles":{"number":{"value":"5000"},"shape":{"type":["image","star"],"image":{"src":"https://ejemplo.test/x.png"}},"color":{"value":"random"},"size":{"value":3,"anim":{"enable":true}},"move":{"enable":false,"direction":"top","out_mode":"bounce"},"line_linked":{"enable":false}},"interactivity":{"events":{"onhover":{"enable":false},"onclick":{"enable":false}}}}' ) ) );
