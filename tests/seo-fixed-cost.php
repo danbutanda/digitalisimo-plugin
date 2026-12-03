@@ -224,7 +224,7 @@ function digi_child( $seo, $ctx ) {
 	foreach ( get_included_files() as $f ) {
 		if ( 0 !== strpos( $f, $seo . '/includes/' ) ) continue;
 		$b = basename( $f );
-		if ( in_array( $b, array( 'class-digitalisimo-core.php', 'class-plugin-catalog.php', 'class-digitalisimo-updater.php' ), true ) ) continue;
+		if ( in_array( $b, array( 'class-digitalisimo-core.php', 'class-plugin-catalog.php', 'class-digitalisimo-updater.php', 'class-digitalisimo-update-source.php' ), true ) ) continue;
 		$loaded[] = $b; $kb += filesize( $f );
 	}
 

@@ -26,6 +26,8 @@ require_once DIGITALISIMO_STORE_DIR . 'digitalisimo-ui/digitalisimo-ui.php';
 require_once DIGITALISIMO_STORE_DIR . 'includes/class-digitalisimo-notices.php';
 require_once DIGITALISIMO_STORE_DIR . 'includes/class-digitalisimo-same-site.php';
 require_once DIGITALISIMO_STORE_DIR . 'includes/class-digitalisimo-updater.php';
+// Origen privado de las actualizaciones (D-0038): las Releases, desde el servidor de DIGITALÍSIMO con la clave del sitio.
+require_once DIGITALISIMO_STORE_DIR . 'includes/class-digitalisimo-update-source.php';
 require_once DIGITALISIMO_STORE_DIR . 'includes/class-conditions.php';
 require_once DIGITALISIMO_STORE_DIR . 'includes/class-lock.php';
 require_once DIGITALISIMO_STORE_DIR . 'includes/class-originals.php';

@@ -23,5 +23,7 @@ require_once DIGITALISIMO_MIGRATION_DIR . 'digitalisimo-ui/digitalisimo-ui.php';
 require_once DIGITALISIMO_MIGRATION_DIR . 'includes/class-digitalisimo-notices.php';
 require_once DIGITALISIMO_MIGRATION_DIR . 'includes/class-digitalisimo-same-site.php';
 require_once DIGITALISIMO_MIGRATION_DIR . 'includes/class-updater.php';
+// Origen privado de las actualizaciones (D-0038): las Releases, desde el servidor de DIGITALÍSIMO con la clave del sitio.
+require_once DIGITALISIMO_MIGRATION_DIR . 'includes/class-digitalisimo-update-source.php';
 require_once DIGITALISIMO_MIGRATION_DIR . 'includes/class-plugin.php';
 add_action( 'plugins_loaded', array( 'Digitalisimo\\Migration\\Plugin', 'boot' ), 20 );

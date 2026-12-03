@@ -24,6 +24,8 @@ define( 'DIGITALISIMO_ELEMENTS_FILE', __FILE__ );
 require_once __DIR__ . '/digitalisimo-admin-load.php';
 // Avisos de administración con la X y el cierre recordado por usuario (copia idéntica en los siete plugins).
 require_once __DIR__ . '/digitalisimo-notices.php';
+// Origen privado de las actualizaciones (D-0038): las Releases, desde el servidor de DIGITALÍSIMO con la clave del sitio.
+require_once __DIR__ . '/digitalisimo-update-source.php';
 Digitalisimo_Elements_Admin_Load::init();
 // Núcleo de Elementor incluido: se carga antes que todo lo demás y sólo si el plugin Elementor no está activo.
 require_once __DIR__ . '/digitalisimo-core.php';

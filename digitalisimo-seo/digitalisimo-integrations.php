@@ -156,6 +156,8 @@ require_once DIGITALISIMO_INTEGRATIONS_DIR . 'includes/class-digitalisimo-core.p
 require_once DIGITALISIMO_INTEGRATIONS_DIR . 'includes/class-plugin-catalog.php';
 Digitalisimo_Plugin_Catalog::init();
 require_once DIGITALISIMO_INTEGRATIONS_DIR . 'includes/class-digitalisimo-updater.php';
+// Origen privado de las actualizaciones (D-0038): las Releases, desde el servidor de DIGITALÍSIMO con la clave del sitio.
+require_once DIGITALISIMO_INTEGRATIONS_DIR . 'includes/class-digitalisimo-update-source.php';
 
 // Antes de la primera lectura (la de abajo ya resuelve opciones): las opciones pequeñas de cada petición del
 // escritorio en una sola consulta y, en una red, los ajustes de red y su marca de migración.

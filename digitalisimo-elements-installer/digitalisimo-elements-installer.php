@@ -3,7 +3,7 @@
  * Plugin Name: DIGITALÍSIMO Elements · Instalador
  * Description: Instala DIGITALÍSIMO Elements sin pasar por el límite de subida del hosting: lo descarga en el servidor desde la última versión publicada, lo instala, lo activa y después se borra solo.
  * Plugin URI: https://github.com/danbutanda/digitalisimo-plugin
- * Version: 1.0.0
+ * Version: 1.0.1
  * Update URI: false
  * Author: DIGITALÍSIMO
  * Author URI: https://digitalisimo.mx/
@@ -35,8 +35,12 @@
 
 defined( 'ABSPATH' ) || exit;
 
+// Origen privado de las descargas (D-0038): en el hosting, el índice y el ZIP salen del servidor de actualizaciones de
+// DIGITALÍSIMO con la clave del sitio (copia idéntica de la de los ocho plugins; docs/ACTUALIZACIONES-PRIVADAS.md).
+require_once __DIR__ . '/class-digitalisimo-update-source.php';
+
 final class Digitalisimo_Elements_Installer {
-	const VERSION = '1.0.0';
+	const VERSION = '1.0.1';
 	/** Página bajo Plugins. No empieza por «digitalisimo»: el diseño compartido de los siete plugins no la toma. */
 	const PAGE = 'instalar-digitalisimo-elements';
 	const NONCE = 'digitalisimo-elements-installer';
@@ -571,6 +575,10 @@ final class Digitalisimo_Elements_Installer {
 	// ── Pantalla ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 	private static function manual_html() {
+		// Fase «privado» de D-0038: los plugins no se descargan de ningún sitio público; sin enlace.
+		if ( class_exists( 'Digitalisimo_Update_Source', false ) && 'privado' === Digitalisimo_Update_Source::phase() ) {
+			return '<p><strong>Alternativa manual:</strong> los plugins DIGITALÍSIMO son sólo para los sitios alojados en el hosting de DIGITALÍSIMO. Si este sitio está alojado con nosotros, pide a DIGITALÍSIMO el ZIP de DIGITALÍSIMO Elements, súbelo con el administrador de archivos del hosting a <code>wp-content/plugins/</code>, extráelo ahí (queda <code>wp-content/plugins/digitalisimo-elements/</code>) y actívalo en Plugins. Después puedes borrar este instalador.</p>';
+		}
 		return '<p><strong>Alternativa manual:</strong> descarga <code>digitalisimo-elements-&lt;versión&gt;.zip</code> de la <a href="' . esc_url( self::RELEASES . 'releases/latest' ) . '">última versión publicada</a>, súbelo con el administrador de archivos del hosting a <code>wp-content/plugins/</code>, extráelo ahí (queda <code>wp-content/plugins/digitalisimo-elements/</code>) y actívalo en Plugins. Después puedes borrar este instalador.</p>';
 	}
 
