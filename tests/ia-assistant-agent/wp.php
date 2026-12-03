@@ -76,7 +76,7 @@ function absint( $v ) { return abs( (int) $v ); }
 function wp_json_encode( $v, $f = 0 ) { return json_encode( $v, $f ); }
 function wp_slash( $v ) { return is_string( $v ) ? addslashes( $v ) : $v; }
 function wp_unslash( $v ) { return is_string( $v ) ? stripslashes( $v ) : $v; }
-function wp_rand() { return mt_rand(); }
+function wp_rand( $min = null, $max = null ) { return null !== $min && null !== $max ? mt_rand( (int) $min, (int) $max ) : mt_rand(); }
 function wp_generate_password( $n = 12 ) { return substr( bin2hex( random_bytes( $n ) ), 0, $n ); }
 // Copia de rest_sanitize_boolean() del núcleo: toda cadena que no sea 'false' ni '0' vale true (también 'no' u 'off').
 function rest_sanitize_boolean( $value ) { if ( is_string( $value ) ) { $value = strtolower( $value ); if ( in_array( $value, array( 'false', '0' ), true ) ) $value = false; } return (bool) $value; }
