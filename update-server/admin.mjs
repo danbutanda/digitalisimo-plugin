@@ -4,12 +4,15 @@
 //                                        desde hace más de [días] (2 por omisión): es la comprobación del paso 2
 //   node admin.mjs revocar <dominio>     corta ese dominio al momento (también su registro nuevo)
 //   node admin.mjs restaurar <dominio>   lo vuelve a permitir (el sitio se registra solo de nuevo si hace falta)
+//   node admin.mjs operador <etiqueta>   clave para una herramienta interna (p. ej. el filtro de Softaculous): se
+//                                        muestra UNA vez; repetir la orden la reemplaza; borrar su línea la revoca
 // Usa las mismas variables que el servidor (DATA_DIR, DOMAINS_FILE, REVOKED_FILE). No muestra claves: no las guarda.
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configFromEnv } from './server.mjs';
-import { DomainFile, setRevoked } from './lib/sites.mjs';
+import { randomBytes } from 'node:crypto';
+import { DomainFile, issueOperator, setRevoked } from './lib/sites.mjs';
 
 export function readSites(dataDir) {
   const file = join(dataDir, 'sitios.json');
@@ -55,7 +58,13 @@ function main(argv) {
     console.log(command === 'revocar' ? `Revocado ${id}: deja de recibir actualizaciones en unos segundos.` : `Restaurado ${id}.`);
     return 0;
   }
-  console.error('Uso: node admin.mjs lista | informe [días] | revocar <dominio> | restaurar <dominio>');
+  if (command === 'operador') {
+    if (!value) { console.error('Uso: node admin.mjs operador <etiqueta>'); return 2; }
+    const key = issueOperator(config.operatorsFile, value, randomBytes(32).toString('base64url'));
+    console.log(`Clave del operador «${value}» (guárdala ahora: no se vuelve a mostrar):\n${key}\nÚsala con las cabeceras «Authorization: Bearer <clave>» y «X-Digitalisimo-Operator: ${value}».`);
+    return 0;
+  }
+  console.error('Uso: node admin.mjs lista | informe [días] | revocar <dominio> | restaurar <dominio> | operador <etiqueta>');
   return 2;
 }
 

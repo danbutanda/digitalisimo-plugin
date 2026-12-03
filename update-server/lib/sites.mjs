@@ -141,3 +141,51 @@ export function setRevoked(path, raw, revoked) {
   writeFileSync(path, kept.length ? kept.join('\n') + '\n' : '');
   return domain.id;
 }
+
+/**
+ * Claves de operador (una por herramienta interna del hosting, p. ej. el filtro de Softaculous que instala los plugins
+ * en cada WordPress nuevo): archivo con «<etiqueta> <sha256 de la clave>» por línea. Sólo descargan; no tienen dominio.
+ * Se vuelve a leer cuando cambia; borrar la línea revoca la clave.
+ */
+export class OperatorFile {
+  constructor(path, { interval = 5000 } = {}) {
+    this.path = path;
+    this.interval = interval;
+    this.checked = 0;
+    this.mtime = -1;
+    this.keys = new Map();
+  }
+
+  reload() {
+    const now = Date.now();
+    if (now - this.checked < this.interval) return;
+    this.checked = now;
+    let mtime = 0;
+    try { mtime = statSync(this.path).mtimeMs; } catch { mtime = 0; }
+    if (mtime === this.mtime) return;
+    this.mtime = mtime;
+    this.keys = new Map();
+    if (!mtime) return;
+    for (const line of readFileSync(this.path, 'utf8').split(/\r?\n/)) {
+      const match = line.replace(/#.*/, '').trim().match(/^([a-z0-9][a-z0-9_-]{0,40})\s+([a-f0-9]{64})$/);
+      if (match) this.keys.set(match[1], match[2]);
+    }
+  }
+
+  check(label, key) {
+    this.reload();
+    const hash = this.keys.get(String(label));
+    return Boolean(hash) && sameHash(hash, hashKey(key));
+  }
+}
+
+/** Crea (o reemplaza) la clave de un operador; devuelve la clave, que no se guarda en ningún lado. */
+export function issueOperator(path, label, key) {
+  if (!/^[a-z0-9][a-z0-9_-]{0,40}$/.test(label)) throw new Error('Etiqueta inválida: minúsculas, números, - y _');
+  const lines = existsSync(path) ? readFileSync(path, 'utf8').split(/\r?\n/) : [];
+  const kept = lines.filter((line) => line.trim() && line.replace(/#.*/, '').trim().split(/\s+/)[0] !== label);
+  kept.push(`${label} ${hashKey(key)}`);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, kept.join('\n') + '\n', { mode: 0o600 });
+  return key;
+}

@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { verifyChallenge } from './lib/challenge.mjs';
 import { ASSET_RE, GitHub, GitHubError, TAG_RE } from './lib/github.mjs';
 import { clientIp, inRanges, normalizeIp, parseCidrList, rangesOverlap, rangesWithin } from './lib/net.mjs';
-import { DomainFile, hashKey, normalizeDomain, Registry, sameHash } from './lib/sites.mjs';
+import { DomainFile, hashKey, normalizeDomain, OperatorFile, Registry, sameHash } from './lib/sites.mjs';
 
 export const SIGNATURE = 'x-digitalisimo-update-server';
 const KEY_RE = /^[A-Za-z0-9_-]{32,128}$/;
@@ -41,6 +41,7 @@ export function configFromEnv(env = process.env) {
     trustedProxies: env.TRUSTED_PROXIES || '',
     domainsFile: env.DOMAINS_FILE || join(dataDir, 'dominios.txt'),
     revokedFile: env.REVOKED_FILE || join(dataDir, 'revocados.txt'),
+    operatorsFile: env.OPERATORS_FILE || join(dataDir, 'operadores.txt'),
     logFile: env.LOG_FILE || '',
     pollSeconds: env.POLL_SECONDS === undefined ? 300 : Number(env.POLL_SECONDS),
     testChallengeOrigin: env.TEST_CHALLENGE_ORIGIN || '',
@@ -89,6 +90,7 @@ export async function createUpdateServer(rawConfig, { log: logSink } = {}) {
   const registry = new Registry(join(config.dataDir, 'sitios.json'));
   const domains = new DomainFile(config.domainsFile, { interval: config.reloadInterval ?? 5000 });
   const revoked = new DomainFile(config.revokedFile, { wildcards: false, interval: config.reloadInterval ?? 5000 });
+  const operators = new OperatorFile(config.operatorsFile || join(config.dataDir, 'operadores.txt'), { interval: config.reloadInterval ?? 5000 });
   const ipLimiter = new Limiter(config.registerPerIp ?? 30, 10 * 60 * 1000);
   const domainLimiter = new Limiter(config.registerPerDomain ?? 6, 10 * 60 * 1000);
   let warnedForwarded = false;
@@ -139,9 +141,16 @@ export async function createUpdateServer(rawConfig, { log: logSink } = {}) {
 
   /** Clave y dominio de la petición; devuelve el id del dominio o null (ya respondió 403). */
   function authenticate(req, res, ip, entry) {
-    const domain = normalizeDomain(req.headers['x-digitalisimo-site']);
     const match = String(req.headers.authorization || '').match(/^Bearer\s+(\S+)$/i);
     const key = match ? match[1] : '';
+    // Herramienta interna del hosting (operadores.txt): sólo descarga, desde las mismas IP permitidas.
+    if (req.headers['x-digitalisimo-operator'] !== undefined) {
+      const label = String(req.headers['x-digitalisimo-operator']);
+      entry.d = /^[a-z0-9][a-z0-9_-]{0,40}$/.test(label) ? `operador:${label}` : 'operador:?';
+      if (KEY_RE.test(key) && operators.check(label, key)) return entry.d;
+      entry.r = 'key'; deny(res, 'key'); return null;
+    }
+    const domain = normalizeDomain(req.headers['x-digitalisimo-site']);
     if (domain) entry.d = domain.id;
     if (!domain || !KEY_RE.test(key)) { entry.r = 'key'; deny(res, 'key'); return null; }
     if (revoked.has(domain.id)) { entry.r = 'revoked'; deny(res, 'revoked'); return null; }
