@@ -14,7 +14,7 @@ defined( 'ABSPATH' ) || exit;
 final class Site_Options {
 	const SITE     = 'digitalisimo_tools_site_options';
 	const NETWORK  = 'digitalisimo_tools_site_defaults';
-	const PAGE     = 'digitalisimo-tools-elementor-templates';
+	const PAGE     = 'digitalisimo-tools-herramientas';
 	const ACTION   = 'digitalisimo_tools_save_site_options';
 	const LEGACY   = 'digitalisimo_integrations_options';
 	const INHERITS = 'digitalisimo_seo_network_inherit';
