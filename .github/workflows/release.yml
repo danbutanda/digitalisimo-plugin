@@ -555,6 +555,8 @@ jobs:
           php tests/seo-breadcrumbs.php
           php tests/seo-links.php
           php tests/seo-content-analysis.php
+          php tests/seo-archive-canonical.php
+          php tests/seo-list-columns.php
           php tests/seo-bulk.php
           php tests/seo-abilities.php
           php tests/seo-abilities-write.php

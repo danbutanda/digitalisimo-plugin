@@ -84,7 +84,7 @@ class Digitalisimo_Integrations_SEO_Bulk {
 		wp_nonce_field( 'digitalisimo_seo_quick', 'digitalisimo_seo_quick_nonce' );
 		echo '<label><span class="title">Título SEO</span><span class="input-text-wrap"><input type="text" name="digitalisimo_seo_quick[seo_title]" value=""></span></label>';
 		echo '<label><span class="title">Descripción</span><span class="input-text-wrap"><textarea rows="2" name="digitalisimo_seo_quick[seo_description]"></textarea></span></label>';
-		echo '<label><span class="title">Keywords</span><span class="input-text-wrap"><input type="text" name="digitalisimo_seo_quick[keywords]" value="" placeholder="principal, secundaria"></span></label>';
+		echo '<label><span class="title">Palabra clave</span><span class="input-text-wrap"><input type="text" name="digitalisimo_seo_quick[keywords]" value="" placeholder="principal, secundarias separadas por comas"></span></label>';
 		echo '<input type="hidden" name="digitalisimo_seo_quick[noindex]" value="0"><label class="alignleft"><input type="checkbox" name="digitalisimo_seo_quick[noindex]" value="1"> noindex</label>';
 		echo '<input type="hidden" name="digitalisimo_seo_quick[nofollow]" value="0"><label class="alignleft"><input type="checkbox" name="digitalisimo_seo_quick[nofollow]" value="1"> nofollow</label>';
 		echo '</div></fieldset>';
@@ -118,7 +118,7 @@ class Digitalisimo_Integrations_SEO_Bulk {
 	/* Filtro del listado.                                                  */
 	/* ------------------------------------------------------------------ */
 
-	public static function filter_choices() { return array( '' => 'SEO: todos', 'no_description' => 'Sin meta descripción propia', 'no_keyword' => 'Sin keyword', 'noindex' => 'Con noindex', 'low_score' => 'Análisis por debajo de 50' ); }
+	public static function filter_choices() { return array( '' => 'SEO: todos', 'no_keyword' => 'SEO: sin palabra clave', 'no_description' => 'SEO: sin descripción propia', 'noindex' => 'SEO: con noindex', 'low_score' => 'SEO: puntuación baja (menos de 50)', 'low_readability' => 'SEO: lectura difícil (menos de 50)', 'not_analyzed' => 'SEO: sin analizar', 'competing' => 'SEO: compite con otra página' ); }
 
 	public static function filter_select() {
 		global $typenow;
@@ -137,13 +137,24 @@ class Digitalisimo_Integrations_SEO_Bulk {
 			case 'no_keyword': return $empty( self::P . 'keywords' );
 			case 'noindex': return array( array( 'key' => self::P . 'noindex', 'value' => '1' ) );
 			case 'low_score': return array( array( 'key' => Digitalisimo_Integrations_Content_Analysis::SCORE, 'value' => 50, 'compare' => '<', 'type' => 'NUMERIC' ) );
+			case 'low_readability': return array( array( 'key' => Digitalisimo_Integrations_Content_Analysis::READABILITY, 'value' => 50, 'compare' => '<', 'type' => 'NUMERIC' ) );
+			case 'not_analyzed': return array( array( 'key' => Digitalisimo_Integrations_Content_Analysis::SCORE, 'compare' => 'NOT EXISTS' ) );
 		}
 		return array();
 	}
 
+	/** Filtros por lista de contenidos (lee el último análisis del sitio): null si el filtro no es de este tipo. */
+	public static function filter_ids( $filter ) {
+		if ( 'competing' !== $filter ) return null;
+		return Digitalisimo_Integrations_SEO_Columns::competing_ids();
+	}
+
 	public static function filter_query( $query ) {
 		if ( ! is_admin() || ! $query->is_main_query() || 'edit.php' !== ( $GLOBALS['pagenow'] ?? '' ) ) return;
-		$meta = self::filter_meta( sanitize_key( wp_unslash( $_GET['digitalisimo_seo_filter'] ?? '' ) ) ); // phpcs:ignore WordPress.Security.NonceVerification
+		$filter = sanitize_key( wp_unslash( $_GET['digitalisimo_seo_filter'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification
+		$ids    = self::filter_ids( $filter );
+		if ( null !== $ids ) { $query->set( 'post__in', $ids ? $ids : array( 0 ) ); return; }
+		$meta = self::filter_meta( $filter );
 		if ( ! $meta ) return;
 		$existing = (array) $query->get( 'meta_query' );
 		$query->set( 'meta_query', $existing ? array( 'relation' => 'AND', $existing, $meta ) : $meta );

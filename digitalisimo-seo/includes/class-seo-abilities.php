@@ -65,7 +65,7 @@ class Digitalisimo_Integrations_SEO_Abilities {
 		$site = array( __CLASS__, 'can_manage' );
 		return array(
 			'get-post-seo'     => array( 'Metadatos SEO de un contenido', 'Título y descripción efectivos (los que publica la página), canonical, robots, keywords, datos sociales, título de miga, categoría principal, tipo de schema, puntuación del análisis y clúster: pillar (si es pilar), related_pillar (id, título, URL, estado y si es pilar, o null), cluster_issue (null o missing, not_published, not_pillar, self o cycle), secondaries_count y las migas (breadcrumbs) que publica.', self::post_input(), array( __CLASS__, 'get_post_seo' ), $post ),
-			'analyze-post'     => array( 'Análisis SEO de un contenido', 'Comprobaciones del análisis de contenido (keyword, longitudes, enlaces, párrafos, medios) con su estado y su explicación, y la puntuación. Es una guía de redacción, no una garantía de posicionamiento.', self::post_input(), array( __CLASS__, 'analyze_post' ), $post ),
+			'analyze-post'     => array( 'Análisis SEO de un contenido', 'Comprobaciones del análisis de contenido (keyword, longitudes, enlaces, párrafos, medios) con su estado y su explicación, y la puntuación. En español, la keyword se reconoce también en plural, en femenino y sin artículos ni preposiciones; además trae la legibilidad (readability: oraciones y párrafos largos, voz pasiva, palabras de transición, comienzos repetidos, subtítulos e índice de lectura Szigriszt-Pazos con la escala INFLESZ, con su propia puntuación) y cada keyword secundaria (secondary: en el texto, en subtítulos, densidad, que no compita con la principal ni sea la principal de otra página). Es una guía de redacción, no una garantía de posicionamiento.', self::post_input(), array( __CLASS__, 'analyze_post' ), $post ),
 			'get-post-schema'  => array( 'Schema de un contenido', 'El @graph JSON-LD propio que publica el contenido.', self::post_input(), array( __CLASS__, 'get_post_schema' ), $post ),
 			'get-post-links'   => array( 'Enlaces de un contenido', 'Recuentos de enlaces internos, externos y entrantes, y las páginas internas a las que enlaza.', self::post_input(), array( __CLASS__, 'get_post_links' ), $post ),
 			'get-link-report'  => array( 'Informe de enlaces internos', 'Páginas huérfanas (sin enlaces entrantes) y contenidos secundarios que no enlazan a su pilar.', array( 'type' => 'object', 'default' => array(), 'properties' => array(), 'additionalProperties' => false ), array( __CLASS__, 'get_link_report' ), $site ),
@@ -143,7 +143,8 @@ class Digitalisimo_Integrations_SEO_Abilities {
 		$post = self::post( $input );
 		if ( ! $post ) return self::missing();
 		$result = Digitalisimo_Integrations_Content_Analysis::analyze( Digitalisimo_Integrations_Content_Analysis::data_for( $post ) );
-		return array( 'post_id' => $post->ID, 'keyword' => Digitalisimo_Integrations_Content_Analysis::primary_keyword( $post->ID ), 'score' => $result['score'], 'checks' => $result['checks'] );
+		// Fase 3: legibilidad en español (con su puntuación, índice Szigriszt-Pazos y escala INFLESZ) y cada keyword secundaria.
+		return array( 'post_id' => $post->ID, 'keyword' => Digitalisimo_Integrations_Content_Analysis::primary_keyword( $post->ID ), 'keywords' => Digitalisimo_Integrations_Content_Analysis::keywords( $post->ID ), 'score' => $result['score'], 'checks' => $result['checks'], 'language' => $result['language'], 'readability' => $result['readability'], 'secondary' => $result['secondary'] );
 	}
 
 	public static function get_post_schema( $input ) {
