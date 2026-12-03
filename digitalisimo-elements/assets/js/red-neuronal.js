@@ -287,6 +287,7 @@
       var w = raiz.clientWidth, h = raiz.clientHeight;
       if (w < 2 || h < 2) return;
       var nd = Math.min(window.devicePixelRatio || 1, 2), cambio = w !== W || h !== H || nd !== dpr;
+      if (w !== W || h !== H) simulado = false;
       if (listo && op.libre && W && H && (w !== W || h !== H)) for (var i = 0; i < luces.length; i++) { luces[i].x *= w / W; luces[i].y *= h / H; }
       W = w; H = h; dpr = nd;
       if (cambio) { lienzo.width = Math.round(W * dpr); lienzo.height = Math.round(H * dpr); x.setTransform(dpr, 0, 0, dpr, 0, 0); }
@@ -395,9 +396,10 @@
       }
     }
     /* «Reducir movimiento»: una imagen fija, sin animación ni seguimiento del cursor. */
+    var simulado = false;
     function estatico() {
       fase.modo = 'orbita'; fase.fin = Infinity; senales = [];
-      for (var k = 0; k < 140; k++) paso(1, 0, true);
+      if (!simulado) { for (var k = 0; k < 140; k++) paso(1, 0, true); simulado = true; }   /* la misma imagen: sin saltos */
       dibujar(); marcar('estatico');
     }
 
