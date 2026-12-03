@@ -117,7 +117,7 @@ const lines = [];
 const update = await createUpdateServer({
   host: '127.0.0.1', port: 0, dataDir: data, repo: REPO, githubApi: `http://127.0.0.1:${github.address().port}`, token: TOKEN,
   allowedIps: `${PROD}/32, ${VM}, ${OFFICE}/32`, autoRegisterIps: `${PROD}/32,${VM}/32`, trustedProxies: '127.0.0.1/32',
-  domainsFile: join(data, 'dominios.txt'), revokedFile: join(data, 'revocados.txt'), pollSeconds: 0, reloadInterval: 0,
+  domainsFile: join(data, 'dominios.txt'), revokedFile: join(data, 'revocados.txt'), pollSeconds: 0, reloadInterval: 0, registerPerIp: 8,
   testChallengeOrigin: `http://127.0.0.1:${sites.address().port}`,
 }, { log: (line) => lines.push(line) });
 const base = `http://127.0.0.1:${update.port}`;
@@ -265,6 +265,12 @@ try {
   assert.ok(!readFileSync(join(data, 'operadores.txt'), 'utf8').includes(operatorKey), 'operadores.txt guarda el SHA-256, no la clave');
   writeFileSync(join(data, 'operadores.txt'), '');
   assert.equal((await call(MANIFEST, { operator: 'softaculous', key: operatorKey })).status, 403, 'Borrar su línea revoca la clave de operador');
+
+  // Límite de registros por IP: estricto para una IP cualquiera, amplio para un servidor del hosting (decenas de sitios
+  // detrás de la misma IP se registran a la vez tras publicar).
+  const burst = async (ip) => { const codes = []; for (let i = 0; i < 12; i++) codes.push((await call('/v1/register', { ip, method: 'POST', body: { domain: `r${i}.test`, token: 'corto' } })).status); return codes; };
+  assert.ok((await burst(OFFICE)).includes(429), 'Una IP sin registro automático tiene un límite de registros');
+  assert.ok(!(await burst(PROD)).includes(429), 'Un servidor del hosting no topa con el límite en una ráfaga normal');
 
   // Informe del paso 2: lo esperado que falta por registrarse.
   await update.close();
