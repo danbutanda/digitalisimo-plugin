@@ -110,7 +110,7 @@ list( $out, $q50 ) = $build( 50 );
 check( $q50 === $q10 && $q50 <= 5, "Sin consultas por fila: {$q10} con 10 filas y {$q50} con 50." );
 check( false !== strpos( $out[1]['digitalisimo_keyword'], '<strong>plomero 1</strong>' ) && false !== strpos( $out[1]['digitalisimo_keyword'], 'fugas, drenajes' ), 'Principal en negrita y secundarias aparte: ' . $out[1]['digitalisimo_keyword'] );
 check( false !== strpos( $out[3]['digitalisimo_keyword'], 'Compite' ) && false !== strpos( $out[3]['digitalisimo_keyword'], 'Plomero 3 (otra)' ) && false === strpos( $out[1]['digitalisimo_keyword'], 'Compite' ), 'Aviso de canibalización sólo donde el análisis del sitio la vio, con la otra página.' );
-check( false !== strpos( $out[1]['digitalisimo_score'], 'SEO 85' ) && false !== strpos( $out[1]['digitalisimo_score'], 'Lectura 45' ) && false !== strpos( $out[1]['digitalisimo_score'], 'digitalisimo-seo-inline' ), 'Puntuaciones guardadas y los datos de la edición rápida: ' . $out[1]['digitalisimo_score'] );
+check( false !== strpos( strip_tags( $out[1]['digitalisimo_score'] ), 'SEO 85/100' ) && false !== strpos( strip_tags( $out[1]['digitalisimo_score'] ), 'Lectura 45/100' ) && false !== strpos( $out[1]['digitalisimo_score'], 'digitalisimo-seo-inline' ), 'Puntuaciones guardadas y los datos de la edición rápida: ' . $out[1]['digitalisimo_score'] );
 
 // Valores de una fila concreta.
 $GLOBALS['meta'][2] = array( 'digitalisimo_seo_title' => 'Plomero urgente', 'digitalisimo_seo_description' => str_repeat( 'Reparamos fugas en Monterrey las 24 horas. ', 5 ), 'digitalisimo_seo_noindex' => '1', 'digitalisimo_seo_nofollow' => '1', 'digitalisimo_seo_canonical' => 'https://otro.test/x/' );
@@ -130,7 +130,7 @@ check( false !== strpos( $cell( 'digitalisimo_index', 1 ), 'index' ) && false ==
 check( false !== strpos( $cell( 'digitalisimo_schema', 1 ), 'Entrada de blog' ) && false !== strpos( $cell( 'digitalisimo_schema', 5 ), 'Página web' ), 'Schema: el tipo en español.' );
 check( false !== strpos( $cell( 'digitalisimo_score', 4 ), 'Sin analizar' ) && false !== strpos( $cell( 'digitalisimo_keyword', 4 ), 'Sin palabra clave' ), 'Sin datos: «Sin analizar» y «Sin palabra clave».' );
 check( false !== strpos( $cell( 'digitalisimo_score', 1 ), 'is-inactive' ) || false !== strpos( $cell( 'digitalisimo_score', 1 ), 'digi-score-' ), 'Las puntuaciones llevan color.' );
-check( 'Pilar' === $C::cluster_label( 5 ) && 'Guía de plomería' === $C::cluster_label( 1 ) && '—' === $C::cluster_label( 4 ), 'Cluster: «Pilar» o el pilar al que pertenece.' );
+check( 'Pilar' === $C::cluster_label( 5 ) && 'Guía de plomería' === $C::cluster_label( 1 ) && '' === $C::cluster_label( 4 ), 'Cluster: «Pilar» o el pilar al que pertenece.' );
 
 // 4. Ordenar y filtrar.
 $query = new class {
