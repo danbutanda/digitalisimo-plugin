@@ -4,6 +4,8 @@ defined( 'ABSPATH' ) || exit;
 class Digitalisimo_Integrations_Settings {
 	const OPTION = 'digitalisimo_integrations_options';
 	const TEMPLATE_DEFAULTS_MIGRATION = 'digitalisimo_seo_template_defaults_1_0_122';
+	/** Marca de hide_wc_generator() (una vez por sitio y por red). */
+	const WC_GENERATOR_MIGRATION = 'digitalisimo_seo_wc_generator_hidden';
 
 	/** Máscara mostrada en lugar de un secreto ya guardado. */
 	const MASK = '••••••••••••';
@@ -246,6 +248,7 @@ class Digitalisimo_Integrations_Settings {
 		add_action( 'admin_init', array( __CLASS__, 'ensure_autoload' ), 2 );
 		add_action( 'admin_init', array( __CLASS__, 'clean_network_secrets' ), 3 );
 		add_action( 'admin_init', array( __CLASS__, 'forget_ability_switches' ), 1 );
+		add_action( 'admin_init', array( __CLASS__, 'hide_wc_generator' ), 1 );
 	}
 
 	/**
@@ -288,6 +291,30 @@ class Digitalisimo_Integrations_Settings {
 		if ( null !== $inherit ) update_option( 'digitalisimo_seo_network_inherit', $inherit );
 		$network = $strip( get_site_option( self::OPTION, array() ) );
 		if ( null !== $network ) update_site_option( self::OPTION, $network );
+	}
+
+	/**
+	 * Cero rastro (decisión del dueño del 2026-12-03): la meta generator de WooCommerce sale oculta de fábrica, también en
+	 * los sitios (y la red) que guardaron el ajuste apagado antes. Una vez por sitio y por red; después, lo que el
+	 * administrador guarde manda.
+	 */
+	public static function hide_wc_generator() {
+		if ( ! get_option( self::WC_GENERATOR_MIGRATION ) ) {
+			$site = get_option( self::OPTION, array() );
+			if ( is_array( $site ) && array_key_exists( 'seo_wc_remove_generator', $site ) && ! $site['seo_wc_remove_generator'] ) {
+				$site['seo_wc_remove_generator'] = 1;
+				update_option( self::OPTION, $site );
+			}
+			update_option( self::WC_GENERATOR_MIGRATION, 1, false );
+		}
+		if ( is_multisite() && is_network_admin() && ! get_site_option( self::WC_GENERATOR_MIGRATION ) ) {
+			$network = get_site_option( self::OPTION, array() );
+			if ( is_array( $network ) && array_key_exists( 'seo_wc_remove_generator', $network ) && ! $network['seo_wc_remove_generator'] ) {
+				$network['seo_wc_remove_generator'] = 1;
+				update_site_option( self::OPTION, $network );
+			}
+			update_site_option( self::WC_GENERATOR_MIGRATION, 1 );
+		}
 	}
 
 	public static function get( $key = null, $default = null ) {

@@ -300,7 +300,8 @@ class Digitalisimo_Integrations_RankMath_Import {
 			if ( $unknown ) $notes[] = 'title_vars';
 			if ( '' !== $text ) $want[ $to ] = Digitalisimo_Integrations_SEO_Feed::sanitize( $text );
 		}
-		if ( isset( $g['wc_remove_generator'] ) ) $want['seo_wc_remove_generator'] = self::on( $g['wc_remove_generator'] ) ? 1 : 0;
+		// Cero rastro: la meta generator de WooCommerce sale oculta de fábrica; Rank Math sólo puede confirmarlo, nunca enseñarla.
+		if ( self::on( $g['wc_remove_generator'] ?? '' ) ) $want['seo_wc_remove_generator'] = 1;
 		// Rank Math quitaba la base: se quita igual para conservar las URL idénticas, sin redirecciones.
 		foreach ( array( 'wc_remove_product_base' => 'seo_strip_product_base', 'wc_remove_category_base' => 'seo_strip_product_cat_base', 'strip_category_base' => 'seo_strip_category_base' ) as $from => $to ) if ( isset( $g[ $from ] ) ) $want[ $to ] = self::on( $g[ $from ] ) ? 1 : 0;
 		if ( self::on( $g['wc_remove_category_parent_slugs'] ?? '' ) ) $notes[] = 'url_base';
