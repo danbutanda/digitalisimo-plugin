@@ -4,7 +4,7 @@ define( 'ABSPATH', __DIR__ );
 require __DIR__ . '/../digitalisimo-seo/includes/class-seo-abilities.php';
 function check( $condition, $message ) { if ( ! $condition ) throw new RuntimeException( $message ); }
 $defs = Digitalisimo_Integrations_SEO_Abilities::definitions();
-check( 8 === count( $defs ), 'Ocho abilities.' );
+check( 9 === count( $defs ), 'Nueve abilities (con get-clusters).' );
 foreach ( $defs as $name => $d ) {
 	check( preg_match( '/^[a-z0-9-]+$/', $name ), "Nombre válido para la Abilities API: $name" );
 	check( is_string( $d[0] ) && '' !== $d[0] && is_string( $d[1] ) && strlen( $d[1] ) > 20, "Etiqueta y descripción: $name" );
@@ -22,4 +22,4 @@ foreach ( $tokens as $i => $token ) {
 	check( '(' !== ( is_array( $next ) ? $next[1] : $next ), 'Una ability llama a una función que escribe: ' . $token[1] . ' (línea ' . $token[2] . ')' );
 }
 check( false !== strpos( file_get_contents( __DIR__ . '/../digitalisimo-seo/includes/class-seo-abilities.php' ), "'readonly' => true, 'destructive' => false" ), 'Anotadas como de sólo lectura y no destructivas.' );
-echo "Abilities de SEO: ocho de sólo lectura, con permisos y entradas cerradas.\n";
+echo "Abilities de SEO: nueve de sólo lectura, con permisos y entradas cerradas.\n";
