@@ -1,33 +1,38 @@
 <?php
 /**
  * IA Tools · «Créditos DIGITALÍSIMO» (D-0041: los créditos viven en Core y ninguna app lleva monedero). Con la conexión a
- * Core (URL, API key del workspace del cliente y app_id), toda la IA de IA Tools va a Core con un perfil que fija
+ * Core (URL, API key y workspace del cliente, app_id), toda la IA de IA Tools va a Core con un perfil que fija
  * DIGITALÍSIMO, nunca con claves de proveedor; IA Tools sólo muestra el saldo que devuelve Core. Sin WordPress y con
- * Core SIMULADO (wp_remote_post / wp_remote_get de la prueba): ninguna llamada real a Core ni a proveedores (D-0060).
+ * Core SIMULADO (wp_safe_remote_post / wp_safe_remote_get de la prueba): ninguna llamada real a Core ni a proveedores
+ * (D-0060). Incluye lo que pidió la revisión crítica de ia/creditos-core (sondas probe1 y probe2).
  *
- *   C1  sin conexión, todo sigue como hoy (el texto va al proveedor de Proveedores);
- *   C2  la conexión la ponemos nosotros por MCP (sólo administración, se comprueba contra Core antes de guardarla) y la
- *       clave nunca sale completa;
- *   C3  texto (perfiles de uso) por POST /ai/generate con `Authorization: ApiKey`, el perfil y sin modelo ni clave de
- *       proveedor; sin seguir redirecciones;
- *   C4  sin saldo (402 insufficient_credits): «Se acabó tu saldo de IA», con la recarga, y nunca cae a un proveedor;
- *   C5  otro error de Core: mensaje llano, sin nombres de proveedores, sin caer a un proveedor; queda como último error;
- *   C6  «Uso de IA» registra lo medido por Core (función, tokens) sin calcular dinero;
- *   C7  el Asistente: la IA de DIGITALÍSIMO por Core; sin herramientas en Core no hace cambios ni cae a un proveedor;
- *   C8  saldo: el monedero que paga, en créditos con la precisión de Core, en caché corta; la página «Uso de IA»;
- *   C9  imágenes por operación de Core (POST /ai/operations, consulta y descarga del archivo de Core con la clave sólo
- *       hacia Core);
- *   C10 conocimiento: sin embeddings de proveedor con la conexión;
- *   C11 la pantalla de IA Tools oculta las claves y los perfiles de proveedor;
- *   C12 la clave nunca a la vista (estado, MCP, registros, textos);
- *   C13 desconectar devuelve el sitio a como estaba;
- *   C14 constantes de wp-config: mandan y el MCP no las cambia; WP-CLI.
+ *   C1  sin conexión, todo sigue como hoy; sin habilidad MCP de estado y nunca una de escritura;
+ *   C2  la conexión sólo por WP-CLI (la clave por STDIN o variable de entorno, nunca --clave=), host de Core en lista
+ *       fija, peticiones «seguras» sin redirecciones, forma JSON real de /credits/wallets, el monedero del workspace;
+ *   C3  texto por POST /ai/generate con Idempotency-Key; un error de red se reintenta una vez con la misma clave;
+ *   C4  sin saldo (402 insufficient_credits): «Se acabó tu saldo de IA» y la recarga con ?sitio=; los otros 402 con su
+ *       mensaje; nunca cae a un proveedor;
+ *   C5  otro error de Core: mensaje llano, último error, sin escribir la opción en cada llamada;
+ *   C6  «Uso de IA» registra lo medido por Core como «cobrado en créditos», sin dinero; el presupuesto no pausa;
+ *   C7  el Asistente por Core; sin herramientas en Core no gasta ni cae a un proveedor;
+ *   C8  saldo: el monedero del workspace (exclusivo antes que compartido, nunca el de un ancestro), caché corta, error
+ *       en caché; la página «Uso de IA»;
+ *   C9  imágenes por operación con Idempotency-Key, cancelación al rendirse, reanudación sin generar otra, prefijo de
+ *       ruta, tamaño y tipo; no cuenta como correcta si la descarga o la optimización fallan;
+ *   C10 conocimiento sin embeddings de proveedor;   C11 pantallas sin claves ni perfiles de proveedor;
+ *   C12 la clave nunca a la vista;   C13 tope diario del chatbot público;
+ *   C14 conexión rota (borrada o con otro dominio): la IA se corta con un error claro, nunca a un proveedor; desconectar;
+ *   C15 SEO no usa su cliente propio con la conexión;   C16 la habilidad de uso en créditos;
+ *   C17 constantes de wp-config (incompletas: cortan) y multisitio (cada sitio con la suya); desinstalar.
  * Uso: php tests/ia-creditos.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
 
 /* ---------------- Lo que falta del WordPress mínimo ---------------- */
+$GLOBALS['http_reply'] = array( 'code' => 599, 'body' => 'SIN RESPUESTA PREPARADA', 'headers' => array() );
 function wp_remote_get( $url, $args = array() ) { $GLOBALS['http'][] = array( 'url' => $url, 'args' => $args, 'method' => 'GET' ); return ! empty( $GLOBALS['http_replies'] ) ? array_shift( $GLOBALS['http_replies'] ) : $GLOBALS['http_reply']; }
+function wp_safe_remote_get( $url, $args = array() ) { $GLOBALS['http'][] = array( 'url' => $url, 'args' => $args, 'method' => 'GET', 'safe' => true ); return ! empty( $GLOBALS['http_replies'] ) ? array_shift( $GLOBALS['http_replies'] ) : $GLOBALS['http_reply']; }
+function wp_safe_remote_post( $url, $args = array() ) { $GLOBALS['http'][] = array( 'url' => $url, 'args' => $args, 'method' => 'POST', 'safe' => true ); return ! empty( $GLOBALS['http_replies'] ) ? array_shift( $GLOBALS['http_replies'] ) : $GLOBALS['http_reply']; }
 function wp_remote_retrieve_header( $r, $h ) { return $r['headers'][ strtolower( $h ) ] ?? ''; }
 function delete_transient( $k ) { unset( $GLOBALS['transients'][ $k ] ); return true; }
 function delete_option( $k ) { unset( $GLOBALS['options'][ $k ] ); return true; }
@@ -42,14 +47,16 @@ function get_current_blog_id() { return 1; }
 function wp_safe_redirect( $u ) { return true; }
 function wp_nonce_url( $u, $a = -1 ) { return $u . '&_wpnonce=n'; }
 function esc_js( $t ) { return addslashes( (string) $t ); }
-function wp_kses_bad_protocol( $u ) { return $u; }
-function wp_is_json_media_type( $t ) { return false; }
+function wp_clear_scheduled_hook( $h ) { return 0; }
+function __( $t, $d = '' ) { return $t; }
 // «Uso de IA» sin base de datos: el almacén guarda las filas en memoria (con US$ 99 gastados este mes, de antes de la conexión) y la tabla de precios no conoce ningún modelo.
-final class Digitalisimo_AI_Usage_Store { public static $rows = array(); public static function insert( array $row ) { self::$rows[] = $row; return true; } public static function spend_since( $day ) { return 99.0; } }
+final class Digitalisimo_AI_Usage_Store { public static $rows = array(); public static function insert( array $row ) { self::$rows[] = $row; return true; } public static function spend_since( $day ) { return 99.0; } public static function credit_uses( $from, $to ) { return array( array( 'feature' => 'assistant', 'calls' => 7, 'units' => 0 ), array( 'feature' => 'images', 'calls' => 2, 'units' => 2 ) ); } }
 final class Digitalisimo_AI_Usage_Prices { public static function find( $model, $response_model = '' ) { return null; } public static function cost( $price, $usage ) { return null; } }
 // WP-CLI de la prueba.
 class WP_CLI { public static $out = array(); public static $commands = array(); public static function add_command( $n, $cb ) { self::$commands[ $n ] = $cb; } public static function success( $m ) { self::$out[] = array( 'success', $m ); } public static function line( $m ) { self::$out[] = array( 'line', $m ); } public static function error( $m ) { self::$out[] = array( 'error', $m ); throw new RuntimeException( 'wp_cli_error' ); } }
 define( 'WP_CLI', true );
+// Hosts de Core admitidos en la prueba (en producción, sólo core.digitalisimo.net salvo esta constante).
+define( 'DIGITALISIMO_CORE_ALLOWED_HOSTS', 'core.test, plataforma.test' );
 
 require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai.php';
 require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-credits.php';
@@ -57,9 +64,12 @@ foreach ( array( 'model', 'tools', 'history', 'guard', 'ability', 'uploads', '' 
 require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-usage.php';
 require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-knowledge.php';
 require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-images.php';
+require dirname( __DIR__ ) . '/digitalisimo-seo/includes/class-seo-ai-client.php';
+require dirname( __DIR__ ) . '/digitalisimo-seo/includes/class-seo.php';
 
 const CORE_KEY = 'dgk_live_SECRETO_del_cliente_0123456789abcdef';
-const APP_ID   = '0199e2c1-aaaa-4bbb-8ccc-0123456789ab';
+const APP_ID   = 'ia-tools';
+const WS_ID    = 'ws-cliente';
 $C = 'Digitalisimo_AI_Credits';
 $GLOBALS['options']['digitalisimo_ai_options'] = array(
 	'providers' => array(
@@ -75,262 +85,374 @@ $GLOBALS['options']['digitalisimo_ai_options'] = array(
 );
 Digitalisimo_AI_Usage::init();
 Digitalisimo_AI_Credits::init();
-do_action( 'wp_abilities_api_categories_init' );
-do_action( 'wp_abilities_api_init' );
+$abilities_init = function () { $GLOBALS['abilities'] = array(); do_action( 'wp_abilities_api_categories_init' ); do_action( 'wp_abilities_api_init' ); };
+$abilities_init();
 
 $json    = function ( $code, array $body ) { return array( 'code' => $code, 'body' => json_encode( $body ), 'headers' => array( 'content-type' => 'application/json' ) ); };
-$wallets = function ( $available = 1234500 ) use ( $json ) {
-	$balance = function ( $units ) { return array( 'units_per_credit' => 1000, 'total_units' => $units, 'available_units' => $units, 'reserved_units' => 0, 'debt_units' => 0, 'expiring_soon_units' => 0, 'next_expiration_at' => null, 'received_units' => $units, 'consumed_units' => 0 ); };
+$balance = function ( $units ) { return array( 'units_per_credit' => 1000, 'total_units' => $units, 'available_units' => $units, 'reserved_units' => 0, 'debt_units' => 0, 'expiring_soon_units' => 0, 'next_expiration_at' => null, 'received_units' => $units, 'consumed_units' => 0 ); };
+// Como responde Core: el monedero compartido de un ancestro (lo compartió con el cliente), el exclusivo del cliente (de
+// la app real, con un id que no es el app_id de texto) y el compartido del cliente.
+$wallets = function ( $own = 250000, $shared = 1000 ) use ( $json, $balance ) {
 	return $json( 200, array( 'data' => array(
-		array( 'id' => 'w-shared', 'app_id' => 'compartimento', 'owner' => array( 'kind' => 'workspace' ), 'scope' => 'shared', 'scope_app_id' => null, 'status' => 'active', 'balance' => $balance( 5000 ) ),
-		array( 'id' => 'w-app', 'app_id' => 'compartimento', 'owner' => array( 'kind' => 'workspace' ), 'scope' => 'app', 'scope_app_id' => APP_ID, 'status' => 'active', 'balance' => $balance( $available ) ),
+		array( 'id' => 'padre', 'app_id' => 'compartimento', 'owner' => array( 'kind' => 'workspace', 'user_id' => null, 'workspace_id' => 'ws-PADRE-agencia' ), 'scope' => 'shared', 'scope_app_id' => null, 'status' => 'active', 'balance' => $balance( 9000000 ) ),
+		array( 'id' => 'propio-app', 'app_id' => 'compartimento', 'owner' => array( 'kind' => 'workspace', 'user_id' => null, 'workspace_id' => WS_ID ), 'scope' => 'app', 'scope_app_id' => '0199e2c1-aaaa-4bbb-8ccc-0123456789ab', 'status' => 'active', 'balance' => $balance( $own ) ),
+		array( 'id' => 'propio-shared', 'app_id' => 'compartimento', 'owner' => array( 'kind' => 'workspace', 'user_id' => null, 'workspace_id' => WS_ID ), 'scope' => 'shared', 'scope_app_id' => null, 'status' => 'active', 'balance' => $balance( $shared ) ),
 	) ) );
 };
 $generated = function ( $text, array $usage = array( 'input_tokens' => 120, 'output_tokens' => 40, 'cached_input_tokens' => 20 ) ) use ( $json ) {
 	return $json( 200, array( 'request_id' => 'req-1', 'provider' => 'anthropic', 'model' => 'claude-haiku-5-5', 'capability' => 'chat.generate', 'content' => array( array( 'type' => 'text', 'text' => $text ) ), 'finish_reason' => 'stop', 'usage' => $usage + array( 'cost' => array( 'currency' => 'USD', 'amount_minor' => 1, 'source' => 'estimated' ) ), 'latency_ms' => 900, 'fallback_used' => false, 'attempts' => 1 ) );
 };
 $no_credits = $json( 402, array( 'error' => array( 'code' => 'insufficient_credits', 'message' => 'insufficient credits for ai.chat.generate', 'request_id' => 'req-402', 'provider' => 'anthropic', 'retryable' => false, 'retry_after' => null ) ) );
-$hosts      = function () { return array_values( array_unique( array_map( function ( $r ) { return parse_url( $r['url'], PHP_URL_HOST ); }, $GLOBALS['http'] ) ) ); };
-$ability    = function ( $name, $input = array() ) { $a = wp_get_ability( $name ); return $a ? $a->execute( $input ) : new WP_Error( 'missing', 'No existe ' . $name ); };
+$provider_ok = function ( $text ) use ( $json ) { return $json( 200, array( 'choices' => array( array( 'message' => array( 'content' => $text ) ) ) ) ); };
+$hosts   = function () { return array_values( array_unique( array_map( function ( $r ) { return parse_url( $r['url'], PHP_URL_HOST ); }, $GLOBALS['http'] ) ) ); };
+$ability = function ( $name, $input = array() ) { $a = wp_get_ability( $name ); return $a ? $a->execute( $input ) : new WP_Error( 'missing', 'No existe ' . $name ); };
+// WP-CLI: la clave por variable de entorno (o por STDIN con $stdin); devuelve WP_CLI::$out.
+$cli = function ( $what, array $assoc = array(), $key = null, $stdin = null ) {
+	WP_CLI::$out = array();
+	putenv( null === $key ? 'DIGITALISIMO_CORE_API_KEY' : 'DIGITALISIMO_CORE_API_KEY=' . $key );
+	remove_all_filters( 'digitalisimo_ai_credits_cli_stdin' );
+	if ( null !== $stdin ) {
+		$file = tempnam( sys_get_temp_dir(), 'stdin' );
+		file_put_contents( $file, $stdin . "\n" );
+		add_filter( 'digitalisimo_ai_credits_cli_stdin', function () use ( $file ) { return $file; } );
+	}
+	try {
+		call_user_func( WP_CLI::$commands['digitalisimo-ia creditos'], array( $what ), $assoc );
+	} catch ( RuntimeException $e ) {
+		unset( $e );
+	}
+	putenv( 'DIGITALISIMO_CORE_API_KEY' );
+	return WP_CLI::$out;
+};
+$connect = function ( array $assoc = array(), $reply = null ) use ( $cli, $wallets ) {
+	$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $reply ?: $wallets() );
+	return $cli( 'conectar', $assoc + array( 'url' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID ), CORE_KEY );
+};
+$failed = function ( array $out ) { return (bool) array_filter( $out, function ( $o ) { return 'error' === $o[0]; } ); };
 
 /* ---------------- C1: sin conexión, como hoy ---------------- */
 check( ! $C::connected(), 'C1: sin conexión configurada, el sitio no está en modo créditos' );
-$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $json( 200, array( 'choices' => array( array( 'message' => array( 'content' => 'Texto del proveedor.' ) ) ) ) ) );
-$answer = Digitalisimo_AI::complete( 'content', 'Escribe una frase.' );
-check( 'Texto del proveedor.' === $answer && array( 'api.openai.com' ) === $hosts(), 'C1: sin conexión, el texto sigue saliendo del proveedor configurado en Proveedores · ' . json_encode( $hosts() ) );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $provider_ok( 'Texto del proveedor.' ) );
+check( 'Texto del proveedor.' === Digitalisimo_AI::complete( 'content', 'Escribe una frase.' ) && array( 'api.openai.com' ) === $hosts(), 'C1: sin conexión, el texto sigue saliendo del proveedor configurado en Proveedores' );
 check( 'anthropic' === ( $t = Digitalisimo_AI_Assistant_Model::target() )['provider'] && KEY_ANTHROPIC === $t['key'], 'C1: y el Asistente sigue con su IA de siempre' );
-$status = $ability( $C::STATUS_ABILITY );
-check( is_array( $status ) && false === $status['connected'] && null === $status['balance'], 'C1: el estado por MCP dice «no conectado» sin llamar a Core · ' . json_encode( $status ) );
+check( null === wp_get_ability( $C::STATUS_ABILITY ), 'C1: sin conexión no se registra la habilidad de estado' );
+check( ! defined( 'Digitalisimo_AI_Credits::CONNECTION_ABILITY' ) && null === wp_get_ability( 'digitalisimo-ia/credits-connection' ) && ! method_exists( $C, 'ability_connection' ), 'C1: no existe una habilidad MCP/REST para poner o quitar la conexión' );
 
-/* ---------------- C2: la conexión por MCP ---------------- */
-$def = wp_get_ability( $C::CONNECTION_ABILITY );
-check( $def && true === ( $def->get_meta()['mcp']['public'] ?? null ) && false === ( $def->get_meta()['annotations']['readonly'] ?? null ), 'C2: la habilidad de administración existe, se ofrece por MCP y no es de solo lectura' );
-check( true === ( wp_get_ability( $C::STATUS_ABILITY )->get_meta()['annotations']['readonly'] ?? null ), 'C2: la de estado es de solo lectura' );
-check( in_array( $C::STATUS_ABILITY, apply_filters( 'elementor/mcp/server/tools', array() ), true ) && in_array( $C::CONNECTION_ABILITY, apply_filters( 'elementor/mcp/server/tools', array() ), true ), 'C2: las dos van en el servidor MCP de Elements' );
-$GLOBALS['user'] = 2;
-$denied = $ability( $C::CONNECTION_ABILITY, array( 'action' => 'connect', 'url' => 'https://core.test', 'app_id' => APP_ID, 'api_key' => CORE_KEY ) );
-check( is_wp_error( $denied ) && ! $C::connected() && ! is_array( $ability( $C::STATUS_ABILITY ) ), 'C2: quien no administra el sitio no la pone ni ve el estado' );
-$GLOBALS['user'] = 1;
+/* ---------------- C2: la conexión, sólo por WP-CLI ---------------- */
 $GLOBALS['http'] = array();
-$bad = $C::connect( array( 'url' => 'http://core.test', 'app_id' => APP_ID, 'api_key' => CORE_KEY ) );
-check( is_wp_error( $bad ) && array() === $GLOBALS['http'] && ! $C::connected(), 'C2: sólo https (la clave no viaja sin cifrar) y sin tocar la red' );
-$bad = $C::connect( array( 'url' => 'https://core.test', 'app_id' => APP_ID, 'api_key' => 'corta' ) );
-check( is_wp_error( $bad ) && ! $C::connected(), 'C2: una clave que no parece clave se rechaza' );
-$GLOBALS['http_replies'] = array( $json( 401, array( 'error' => array( 'code' => 'unauthenticated', 'message' => 'invalid api key' ) ) ) );
-$bad = $C::connect( array( 'url' => 'https://core.test', 'app_id' => APP_ID, 'api_key' => CORE_KEY ) );
-check( is_wp_error( $bad ) && ! $C::connected() && false === get_option( $C::OPTION ), 'C2: si Core no acepta la clave, la conexión no se guarda · ' . ( is_wp_error( $bad ) ? $bad->get_error_message() : '' ) );
-check( false === strpos( $bad->get_error_message(), CORE_KEY ), 'C2: y el error no repite la clave' );
+$out = $cli( 'conectar', array( 'url' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID, 'clave' => CORE_KEY ) );
+check( $failed( $out ) && ! $C::connected() && array() === $GLOBALS['http'] && false === strpos( json_encode( $out ), CORE_KEY ), 'C2: --clave= se rechaza (queda en el historial y en ps), sin tocar la red · ' . json_encode( $out ) );
+foreach ( array( 'http://core.test', 'https://evil.example', 'https://127.0.0.1:8443/algo', 'https://10.0.0.7:9443', 'https://169.254.169.254/latest', 'https://localhost', 'https://core.test@evil.example', 'https://evil.example/#@core.test', 'https://core.test/api/v1?x=1', 'https://[::1]:8443/', 'https://core.test\\@evil.example/', 'https://core.test/a b', 'https://core.test.evil.example', 'https://core.test:8443', 'https://core.test/x/../api/v1' ) as $bad_url ) {
+	$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $wallets() );
+	$out = $cli( 'conectar', array( 'url' => $bad_url, 'app' => APP_ID, 'workspace' => WS_ID ), CORE_KEY );
+	check( $failed( $out ) && ! $C::connected() && array() === $GLOBALS['http'], 'C2: un Core fuera de la lista fija no se conecta ni se le pide nada · ' . $bad_url );
+}
+$out = $connect( array(), array( 'code' => 200, 'body' => '<html>hola</html>', 'headers' => array( 'content-type' => 'text/html' ) ) );
+check( $failed( $out ) && ! $C::connected() && false === get_option( $C::OPTION ), 'C2: un 200 que no es la lista de monederos de Core no conecta' );
+$out = $connect( array(), $json( 200, array( 'data' => array( array( 'id' => 'x' ) ) ) ) );
+check( $failed( $out ) && ! $C::connected(), 'C2: ni una lista sin la forma de un monedero' );
+$out = $connect( array(), $json( 401, array( 'error' => array( 'code' => 'unauthenticated', 'message' => 'invalid api key' ) ) ) );
+check( $failed( $out ) && ! $C::connected() && false === get_option( $C::OPTION ) && false === strpos( json_encode( $out ), CORE_KEY ), 'C2: si Core no acepta la clave, no se guarda y el error no la repite' );
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $wallets() );
-$out = $ability( $C::CONNECTION_ABILITY, array( 'action' => 'connect', 'url' => 'https://core.test/api/v1/', 'app_id' => APP_ID, 'api_key' => CORE_KEY ) );
-check( is_array( $out ) && $C::connected() && true === $out['connected'], 'C2: con Core respondiendo, la conexión queda puesta · ' . json_encode( $out ) );
+$out = $cli( 'conectar', array( 'url' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID ) );
+check( $failed( $out ) && ! $C::connected() && array() === $GLOBALS['http'], 'C2: sin clave (ni variable ni STDIN) no se conecta' );
+$out = $connect( array( 'url' => 'https://core.test/api/v1/' ) );
+check( ! $failed( $out ) && $C::connected() && $C::ready(), 'C2: con la clave en la variable de entorno, la conexión queda puesta · ' . json_encode( $out ) );
 $sent = $GLOBALS['http'][0] ?? array();
-check( 'https://core.test/api/v1/credits/wallets' === ( $sent['url'] ?? '' ) && 'ApiKey ' . CORE_KEY === ( $sent['args']['headers']['Authorization'] ?? '' ) && APP_ID === ( $sent['args']['headers']['X-App-Id'] ?? '' ) && 0 === ( $sent['args']['redirection'] ?? null ), 'C2: se comprueba con GET /credits/wallets, con la API key del workspace, el app_id y sin redirecciones · ' . json_encode( $sent ) );
-check( false === strpos( json_encode( $out ), CORE_KEY ) && 0 === strpos( (string) $out['api_key'], substr( CORE_KEY, 0, 8 ) ) && strlen( (string) $out['api_key'] ) < 16, 'C2: la respuesta del MCP sólo trae el principio de la clave · ' . ( $out['api_key'] ?? '' ) );
-check( false === ( $GLOBALS['autoload'][ $C::OPTION ] ?? null ), 'C2: la conexión se guarda sin autoload' );
-check( '1,234.5' === $out['balance']['credits'], 'C2: y responde con el saldo · ' . json_encode( $out['balance'] ) );
+check( ! empty( $sent['safe'] ) && true === ( $sent['args']['reject_unsafe_urls'] ?? null ) && 0 === ( $sent['args']['redirection'] ?? null ), 'C2: con wp_safe_remote_get, reject_unsafe_urls y sin redirecciones' );
+check( 'https://core.test/api/v1/credits/wallets' === $sent['url'] && 'ApiKey ' . CORE_KEY === $sent['args']['headers']['Authorization'] && APP_ID === $sent['args']['headers']['X-App-Id'] && WS_ID === $sent['args']['headers']['X-Workspace-Id'], 'C2: GET /credits/wallets con la API key, el app_id y el workspace (Core rechaza una clave de otro workspace)' );
+check( false === strpos( json_encode( WP_CLI::$out ), CORE_KEY ) && false === ( $GLOBALS['autoload'][ $C::OPTION ] ?? null ), 'C2: WP-CLI no repite la clave y la opción va sin autoload' );
+$GLOBALS['http_replies'] = array( $wallets() );
+$out = $cli( 'conectar', array( 'url' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID ), null, CORE_KEY );
+check( ! $failed( $out ) && $C::ready(), 'C2: también con la clave por STDIN' );
+$abilities_init();
+$def = wp_get_ability( $C::STATUS_ABILITY );
+check( $def && true === ( $def->get_meta()['annotations']['readonly'] ?? null ) && in_array( $C::STATUS_ABILITY, apply_filters( 'elementor/mcp/server/tools', array() ), true ), 'C2: con la conexión, la habilidad de estado (sólo lectura) se registra y va en el MCP' );
+check( in_array( $C::STATUS_ABILITY, Digitalisimo_AI_Assistant_Tools::ASSISTANT_SKIP, true ), 'C2: y queda fuera del catálogo del Asistente IA del sitio' );
+$GLOBALS['user'] = 2;
+check( ! is_array( $ability( $C::STATUS_ABILITY ) ), 'C2: quien no administra el sitio no ve el estado' );
+$GLOBALS['user'] = 1;
 
 /* ---------------- C3: el texto por Core ---------------- */
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $generated( '  Texto desde Core.  ' ) );
 $answer = Digitalisimo_AI::complete( 'content', 'Escribe una frase.', 'CONTEXTO-DEL-SITIO' );
 $sent   = $GLOBALS['http'][0] ?? array();
 $body   = json_decode( (string) ( $sent['args']['body'] ?? '' ), true );
-check( 'Texto desde Core.' === $answer && 1 === count( $GLOBALS['http'] ), 'C3: complete() responde con el texto de Core, en una sola llamada · ' . json_encode( $answer ) );
-check( 'https://core.test/api/v1/ai/generate' === $sent['url'] && 'ApiKey ' . CORE_KEY === $sent['args']['headers']['Authorization'] && APP_ID === $sent['args']['headers']['X-App-Id'] && 0 === $sent['args']['redirection'], 'C3: va a POST /ai/generate con la API key del workspace, sin redirecciones' );
-check( APP_ID === $body['app_id'] && 'content' === $body['profile'] && ! isset( $body['model'] ) && ! isset( $body['capability'] ) && ! isset( $body['model_id'] ) && ! isset( $body['provider'] ), 'C3: pide el perfil que fija DIGITALÍSIMO, nunca un modelo ni un proveedor · ' . json_encode( $body ) );
-check( 'system' === $body['messages'][0]['role'] && false !== strpos( $body['messages'][0]['content'], 'CONTEXTO-DEL-SITIO' ) && 'user' === $body['messages'][1]['role'] && 'Escribe una frase.' === $body['messages'][1]['content'], 'C3: con las instrucciones y el contexto del sitio en el mensaje de sistema' );
-$wire = json_encode( $GLOBALS['http'] );
-check( false === strpos( $wire, KEY_OPENAI ) && false === strpos( $wire, KEY_ANTHROPIC ), 'C3: ninguna clave de proveedor sale del sitio' );
-$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $generated( 'Otro.' ) );
-Digitalisimo_AI::complete( 'chatbot', 'Hola' );
-check( 'chatbot' === json_decode( $GLOBALS['http'][0]['args']['body'], true )['profile'], 'C3: cada perfil de uso pide su perfil de Core (chatbot)' );
+check( 'Texto desde Core.' === $answer && 1 === count( $GLOBALS['http'] ), 'C3: complete() responde con el texto de Core, en una sola llamada' );
+check( 'https://core.test/api/v1/ai/generate' === $sent['url'] && ! empty( $sent['safe'] ) && true === $sent['args']['reject_unsafe_urls'] && 'ApiKey ' . CORE_KEY === $sent['args']['headers']['Authorization'] && WS_ID === $sent['args']['headers']['X-Workspace-Id'] && 0 === $sent['args']['redirection'], 'C3: POST /ai/generate seguro, con la API key y el workspace, sin redirecciones' );
+check( preg_match( '/^[A-Za-z0-9-]{16,}$/', (string) ( $sent['args']['headers']['Idempotency-Key'] ?? '' ) ), 'C3: con Idempotency-Key' );
+check( APP_ID === $body['app_id'] && 'content' === $body['profile'] && ! isset( $body['model'] ) && ! isset( $body['capability'] ) && ! isset( $body['provider'] ), 'C3: pide el perfil que fija DIGITALÍSIMO, nunca un modelo ni un proveedor' );
+check( 'system' === $body['messages'][0]['role'] && false !== strpos( $body['messages'][0]['content'], 'CONTEXTO-DEL-SITIO' ) && 'Escribe una frase.' === $body['messages'][1]['content'], 'C3: con las instrucciones y el contexto del sitio' );
+check( false === strpos( json_encode( $GLOBALS['http'] ), KEY_OPENAI ) && false === strpos( json_encode( $GLOBALS['http'] ), KEY_ANTHROPIC ), 'C3: ninguna clave de proveedor sale del sitio' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( new WP_Error( 'http_request_failed', 'cURL error 28' ), $generated( 'Al segundo intento.' ) );
+$answer = Digitalisimo_AI::complete( 'content', 'hola' );
+check( 'Al segundo intento.' === $answer && 2 === count( $GLOBALS['http'] ) && $GLOBALS['http'][0]['args']['headers']['Idempotency-Key'] === $GLOBALS['http'][1]['args']['headers']['Idempotency-Key'], 'C3: un error de red se reintenta una sola vez con la misma Idempotency-Key (Core no cobra dos veces)' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( new WP_Error( 'http_request_failed', 'x' ), new WP_Error( 'http_request_failed', 'x' ), $generated( 'no' ) );
+$e = Digitalisimo_AI::complete( 'content', 'hola' );
+check( is_wp_error( $e ) && 2 === count( $GLOBALS['http'] ), 'C3: y no más de una vez' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $generated( 'Otro.' ), $generated( 'Otro.' ) );
+Digitalisimo_AI::complete( 'chatbot', 'Hola' ); Digitalisimo_AI::complete( 'chatbot', 'Hola' );
+check( 'chatbot' === json_decode( $GLOBALS['http'][0]['args']['body'], true )['profile'] && $GLOBALS['http'][0]['args']['headers']['Idempotency-Key'] !== $GLOBALS['http'][1]['args']['headers']['Idempotency-Key'], 'C3: cada perfil pide su perfil de Core, y cada llamada su propia clave' );
 
-/* ---------------- C4: sin saldo ---------------- */
+/* ---------------- C4: sin saldo y los otros 402 ---------------- */
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $no_credits, $generated( 'no debería llegar' ) );
 $e = Digitalisimo_AI::complete( 'content', 'Escribe una frase.' );
-check( is_wp_error( $e ) && $C::NO_CREDITS_CODE === $e->get_error_code() && 0 === strpos( $e->get_error_message(), 'Se acabó tu saldo de IA' ), 'C4: sin saldo, «Se acabó tu saldo de IA» · ' . ( is_wp_error( $e ) ? $e->get_error_message() : json_encode( $e ) ) );
-check( 402 === ( $e->get_error_data()['status'] ?? 0 ) && $C::DEFAULT_RECHARGE === ( $e->get_error_data()['recharge_url'] ?? '' ), 'C4: con el estado 402 y la página de recarga (por omisión, la de DIGITALÍSIMO)' );
-check( 1 === count( $GLOBALS['http'] ) && array( 'core.test' ) === $hosts(), 'C4: una sola llamada: nunca cae a las claves de proveedor ni a otro modelo por falta de saldo · ' . json_encode( $hosts() ) );
-check( ! preg_match( '/token|proveedor|anthropic|openai|402|insufficient|crédito insuficiente/i', $e->get_error_message() ), 'C4: el mensaje no tiene jerga' );
+check( is_wp_error( $e ) && $C::NO_CREDITS_CODE === $e->get_error_code() && 0 === strpos( $e->get_error_message(), 'Se acabó tu saldo de IA' ) && 402 === ( $e->get_error_data()['status'] ?? 0 ), 'C4: sin saldo, «Se acabó tu saldo de IA» (402)' );
+check( $C::DEFAULT_RECHARGE . '?sitio=sitio.test' === ( $e->get_error_data()['recharge_url'] ?? '' ), 'C4: la recarga lleva el dominio del sitio (?sitio=) para cargar el saldo al sitio correcto · ' . ( $e->get_error_data()['recharge_url'] ?? '' ) );
+check( 1 === count( $GLOBALS['http'] ) && array( 'core.test' ) === $hosts() && ! preg_match( '/token|proveedor|anthropic|openai|402|insufficient/i', $e->get_error_message() ), 'C4: una sola llamada, nunca un proveedor, sin jerga' );
+foreach ( array( 'quota_exceeded' => array( 'digitalisimo_ai_quota', 'límite' ), 'entitlement_required' => array( 'digitalisimo_ai_entitlement', 'plan' ) ) as $code => $want ) {
+	$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $json( 402, array( 'error' => array( 'code' => $code, 'message' => 'x' ) ) ) );
+	$e = Digitalisimo_AI::complete( 'content', 'hola' );
+	check( is_wp_error( $e ) && $want[0] === $e->get_error_code() && false !== strpos( $e->get_error_message(), $want[1] ) && false === strpos( $e->get_error_message(), 'saldo' ) && empty( $e->get_error_data()['recharge_url'] ) && array( 'core.test' ) === $hosts(), 'C4: un 402 por ' . $code . ' tiene su propio mensaje, sin recarga ni proveedor · ' . ( is_wp_error( $e ) ? $e->get_error_message() : '' ) );
+}
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $no_credits );
 $r = Digitalisimo_AI::chat( new WP_REST_Request( array( 'message' => 'hola' ) ) );
-check( is_wp_error( $r ) && 1 === count( $GLOBALS['http'] ) && false === strpos( $r->get_error_message(), 'saldo' ), 'C4: al visitante del chatbot público no se le habla del saldo del dueño' );
+check( is_wp_error( $r ) && 1 === count( $GLOBALS['http'] ) && false === strpos( $r->get_error_message(), 'saldo' ), 'C4: al visitante del chatbot no se le habla del saldo del dueño' );
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $no_credits );
 $r = Digitalisimo_AI::complete_api( new WP_REST_Request( array( 'profile' => 'seo', 'prompt' => 'Mejora el título' ) ) );
-check( is_wp_error( $r ) && $C::NO_CREDITS_CODE === $r->get_error_code(), 'C4: el asistente editorial (metabox) recibe el aviso con la recarga' );
-$metabox = file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai.php' );
-check( false !== strpos( $metabox, 'recharge_url' ) && false !== strpos( $metabox, 'Recargar saldo' ), 'C4: y el metabox pinta el botón «Recargar saldo»' );
-define( 'DIGITALISIMO_AI_RECHARGE_URL', 'https://digitalisimo.lat/paquetes-ia/' );
-check( 'https://digitalisimo.lat/paquetes-ia/' === $C::recharge_url(), 'C4: la página de recarga la cambiamos nosotros (wp-config)' );
+check( is_wp_error( $r ) && $C::NO_CREDITS_CODE === $r->get_error_code(), 'C4: el metabox editorial recibe el aviso con la recarga' );
+$src = file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai.php' );
+check( false !== strpos( $src, 'recharge_url' ) && false !== strpos( $src, 'Recargar saldo' ), 'C4: y el metabox pinta el botón «Recargar saldo»' );
+define( 'DIGITALISIMO_AI_RECHARGE_URL', 'https://digitalisimo.lat/paquetes-ia/?utm=ia&x=1#comprar' );
+check( 'https://digitalisimo.lat/paquetes-ia/?utm=ia&x=1&sitio=sitio.test#comprar' === $C::recharge_url(), 'C4: una página de recarga con parámetros conserva los suyos y suma sitio · ' . $C::recharge_url() );
 
 /* ---------------- C5: otro error de Core ---------------- */
-$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $json( 503, array( 'error' => array( 'code' => 'provider_unavailable', 'message' => 'anthropic is overloaded', 'request_id' => 'req-503', 'provider' => 'anthropic', 'retryable' => true ) ) ) );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $json( 503, array( 'error' => array( 'code' => 'provider_unavailable', 'message' => 'anthropic is overloaded', 'request_id' => 'req-503', 'provider' => 'anthropic' ) ) ) );
 $e = Digitalisimo_AI::complete( 'content', 'Escribe una frase.' );
-check( is_wp_error( $e ) && 1 === count( $GLOBALS['http'] ) && ! preg_match( '/anthropic|openai|provider|token/i', $e->get_error_message() ), 'C5: otro error de Core da un mensaje llano, sin proveedores y sin caer a uno · ' . ( is_wp_error( $e ) ? $e->get_error_message() : '' ) );
-$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( new WP_Error( 'http_request_failed', 'cURL error 28' ) );
-$e = Digitalisimo_AI::complete( 'content', 'Escribe una frase.' );
-check( is_wp_error( $e ) && 1 === count( $GLOBALS['http'] ), 'C5: sin conexión con Core, tampoco cae a un proveedor' );
+check( is_wp_error( $e ) && 1 === count( $GLOBALS['http'] ) && ! preg_match( '/anthropic|openai|provider|token/i', $e->get_error_message() ), 'C5: otro error de Core da un mensaje llano, sin proveedores y sin caer a uno' );
 $st = $C::status( false );
-check( 'http_request_failed' === ( $st['last_error']['code'] ?? '' ) && ! empty( $st['last_error']['at'] ), 'C5: queda como último error del estado · ' . json_encode( $st['last_error'] ) );
+check( 'provider_unavailable' === ( $st['last_error']['code'] ?? '' ) && ! empty( $st['last_error']['at'] ), 'C5: queda como último error del estado' );
+$GLOBALS['options'][ $C::STATE ]['last_error']['at'] = 'MARCA';
+$GLOBALS['http_replies'] = array( $json( 503, array( 'error' => array( 'code' => 'provider_unavailable' ) ) ), $generated( 'ok' ) );
+Digitalisimo_AI::complete( 'content', 'x' ); Digitalisimo_AI::complete( 'content', 'x' );
+check( 'MARCA' === ( $GLOBALS['options'][ $C::STATE ]['last_error']['at'] ?? '' ), 'C5: el mismo error y un éxito dentro de 5 minutos no reescriben la opción en cada llamada' );
 
 /* ---------------- C6: «Uso de IA» ---------------- */
 Digitalisimo_AI_Usage_Store::$rows = array();
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $generated( 'Medido.', array( 'input_tokens' => 120, 'output_tokens' => 40, 'cached_input_tokens' => 20, 'cache_write_input_tokens' => 10 ) ) );
 Digitalisimo_AI::complete( 'seo', 'Título' );
 $row = Digitalisimo_AI_Usage_Store::$rows[0] ?? array();
-check( 1 === count( Digitalisimo_AI_Usage_Store::$rows ) && 'seo' === $row['feature'] && 'digitalisimo' === $row['provider'] && 'seo' === $row['model'], 'C6: cada llamada a Core queda en «Uso de IA» con su función, como IA de DIGITALÍSIMO y sin el modelo del proveedor · ' . json_encode( $row ) );
-check( 90 === $row['input_tokens'] && 20 === $row['cache_read_tokens'] && 10 === $row['cache_write_tokens'] && 40 === $row['output_tokens'], 'C6: con lo medido por Core (entrada sin la caché, caché leída y escrita, salida)' );
-check( 0.0 === $row['cost_usd'], 'C6: sin calcular dinero (0, no «sin precio»): lo que cuesta lo dice Core en créditos' );
-Digitalisimo_AI_Usage_Store::$rows = array();
-$GLOBALS['http_replies'] = array( $no_credits );
-Digitalisimo_AI::complete( 'content', 'x' );
-check( ! empty( Digitalisimo_AI_Usage_Store::$rows[0]['is_error'] ) && 402 === Digitalisimo_AI_Usage_Store::$rows[0]['status'], 'C6: un rechazo por saldo queda como llamada fallida' );
+check( 1 === count( Digitalisimo_AI_Usage_Store::$rows ) && 'seo' === $row['feature'] && 'digitalisimo' === $row['provider'] && 'seo' === $row['model'], 'C6: cada llamada a Core queda en «Uso de IA» con su función, como IA de DIGITALÍSIMO' );
+check( 90 === $row['input_tokens'] && 20 === $row['cache_read_tokens'] && 10 === $row['cache_write_tokens'] && 40 === $row['output_tokens'], 'C6: con lo medido por Core' );
+check( null === $row['cost_usd'] && 'credits' === ( $row['billing'] ?? '' ), 'C6: marcada «cobrada en créditos», sin guardar dinero (ni siquiera 0)' );
 $GLOBALS['options']['digitalisimo_ai_usage_settings'] = array( 'budget_enabled' => 1, 'budget_usd' => 0.01, 'budget_action' => 'pause' );
-check( ! Digitalisimo_AI_Usage::paused() && null === Digitalisimo_AI_Usage::assistant_step( null ), 'C6: el presupuesto en dólares de «Uso de IA» no pausa la IA con el saldo de DIGITALÍSIMO (el tope es el saldo)' );
+check( ! Digitalisimo_AI_Usage::paused() && null === Digitalisimo_AI_Usage::assistant_step( null ), 'C6: el presupuesto en dólares no pausa la IA con el saldo de DIGITALÍSIMO' );
 unset( $GLOBALS['options']['digitalisimo_ai_usage_settings'] );
 
 /* ---------------- C7: el Asistente ---------------- */
 $M       = 'Digitalisimo_AI_Assistant_Model';
 $targets = $M::targets();
-check( array( 'digitalisimo' ) === array_keys( $targets ) && 'IA de DIGITALÍSIMO' === $targets['digitalisimo']['ai_name'], 'C7: con la conexión, la IA del Asistente es la de DIGITALÍSIMO · ' . json_encode( $targets ) );
+check( array( 'digitalisimo' ) === array_keys( $targets ) && 'IA de DIGITALÍSIMO' === $targets['digitalisimo']['ai_name'], 'C7: la IA del Asistente es la de DIGITALÍSIMO' );
 $t = $M::target();
 check( ! is_wp_error( $t ) && '' === $t['key'] && '' === $t['url'], 'C7: sin clave ni URL de proveedor' );
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $generated( 'Resumen del sitio.' ) );
 $reply = $M::chat( array( 'max_tokens' => 2000 ) + $t, array( 'fixed' => 'Instrucciones fijas', 'learned' => 'Lo aprendido' ), array( array( 'role' => 'user', 'text' => 'Resume esto' ) ), array() );
 $body  = json_decode( $GLOBALS['http'][0]['args']['body'] ?? '', true );
-check( is_array( $reply ) && 'Resumen del sitio.' === $reply['text'] && array() === $reply['calls'] && 1 === count( $GLOBALS['http'] ), 'C7: sin herramientas (Aprendizaje, Crear mi sitio), el Asistente responde por Core · ' . json_encode( $reply ) );
-check( 'assistant' === $body['profile'] && 'system' === $body['messages'][0]['role'] && false !== strpos( $body['messages'][0]['content'], 'Lo aprendido' ) && 'Resume esto' === $body['messages'][1]['content'] && 2000 === $body['max_output_tokens'], 'C7: con el perfil del Asistente, sus instrucciones y su tope de salida · ' . json_encode( $body ) );
-check( 100 === $reply['usage']['input'] && 20 === $reply['usage']['cache_read'] && 40 === $reply['usage']['output'], 'C7: con los tokens medidos para la bitácora del Asistente' );
+check( is_array( $reply ) && 'Resumen del sitio.' === $reply['text'] && 'assistant' === $body['profile'] && 2000 === $body['max_output_tokens'] && 100 === $reply['usage']['input'], 'C7: sin herramientas, el Asistente responde por Core' );
 $GLOBALS['http'] = array();
-$tools = array( array( 'name' => 'editar', 'description' => 'Edita', 'schema' => array( 'type' => 'object' ) ) );
-$e     = $M::chat( $t, 'S', array( array( 'role' => 'user', 'text' => 'cambia el título' ) ), $tools );
-check( is_wp_error( $e ) && array() === $GLOBALS['http'] && false !== strpos( $e->get_error_message(), 'DIGITALÍSIMO' ) && ! preg_match( '/tool|herramienta|API|Core/i', $e->get_error_message() ), 'C7: con herramientas (Core aún no las ejecuta), no gasta una llamada, no cae a un proveedor y lo dice sin jerga · ' . ( is_wp_error( $e ) ? $e->get_error_message() : '' ) );
-$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $no_credits );
+$e = $M::chat( $t, 'S', array( array( 'role' => 'user', 'text' => 'cambia el título' ) ), array( array( 'name' => 'editar', 'description' => 'Edita', 'schema' => array( 'type' => 'object' ) ) ) );
+check( is_wp_error( $e ) && array() === $GLOBALS['http'] && ! preg_match( '/tool|herramienta|API|Core/i', $e->get_error_message() ), 'C7: con herramientas (Core aún no las ejecuta), no gasta ni cae a un proveedor' );
+$GLOBALS['http_replies'] = array( $no_credits );
 $e = $M::chat( $t, 'S', array( array( 'role' => 'user', 'text' => 'hola' ) ), array() );
-check( is_wp_error( $e ) && $C::NO_CREDITS_CODE === $e->get_error_code() && 'credits' === $C::tone( $e ) && 'error' === $C::tone( new WP_Error( 'x', 'y' ) ), 'C7: sin saldo, el Asistente avisa con el tono de recarga' );
+check( 'credits' === $C::tone( $e ) && 'error' === $C::tone( new WP_Error( 'x', 'y' ) ), 'C7: sin saldo, el Asistente avisa con el tono de recarga' );
 $cfg = Digitalisimo_AI_Assistant::config();
-check( 'https://digitalisimo.lat/paquetes-ia/' === ( $cfg['credits']['recharge'] ?? '' ) && 'available' === ( $cfg['providers'][0]['status'] ?? '' ), 'C7: la pantalla del Asistente recibe la página de recarga · ' . json_encode( $cfg['credits'] ?? null ) );
+check( 0 === strpos( (string) ( $cfg['credits']['recharge'] ?? '' ), 'https://digitalisimo.lat/paquetes-ia/' ) && false !== strpos( $cfg['credits']['recharge'], 'sitio=sitio.test' ), 'C7: la pantalla del Asistente recibe la página de recarga' );
 $js = file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/assets/assistant/assistant.js' );
-check( false !== strpos( $js, "'credits' === m.tone" ) && false !== strpos( $js, 'Recargar saldo' ), 'C7: y pinta el botón «Recargar saldo» en el aviso de saldo' );
-$assistant = file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-assistant.php' );
-check( false !== strpos( $assistant, 'Digitalisimo_AI_Credits::tone( $reply )' ), 'C7: el Asistente usa ese tono al fallar la IA' );
+check( false !== strpos( $js, "'credits' === m.tone" ) && false !== strpos( $js, 'Recargar saldo' ), 'C7: y pinta el botón «Recargar saldo»' );
 
 /* ---------------- C8: el saldo ---------------- */
 delete_transient( $C::BALANCE_CACHE );
-$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $wallets( 2500 ) );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $wallets( 250000, 1000 ) );
 $b = $C::balance();
-check( is_array( $b ) && '2.5' === $b['credits'] && 2500 === $b['available_units'] && 1000 === $b['units_per_credit'], 'C8: el saldo es el del monedero que paga (el de la app antes que el compartido), en créditos · ' . json_encode( $b ) );
+check( is_array( $b ) && '250' === $b['credits'] && 250000 === $b['available_units'], 'C8: el saldo es el monedero exclusivo del workspace de la clave (no el de 9,000 de un ancestro) · ' . json_encode( $b ) );
 $C::balance();
-check( 1 === count( $GLOBALS['http'] ), 'C8: en caché corta (abrir la página no consulta a Core cada vez)' );
-check( '0' === $C::format_units( 0, 1000 ) && '1,000,000' === $C::format_units( 1000000000, 1000 ) && '0.001' === $C::format_units( 1, 1000 ) && '12.34' === $C::format_units( 1234, 100 ), 'C8: la cifra se representa con la precisión de Core, sin redondear' );
+check( 1 === count( $GLOBALS['http'] ), 'C8: en caché corta' );
+delete_transient( $C::BALANCE_CACHE );
+$GLOBALS['http_replies'] = array( $json( 200, array( 'data' => array( json_decode( $wallets()['body'], true )['data'][0], json_decode( $wallets()['body'], true )['data'][2] ) ) ) );
+check( '1' === $C::balance()['credits'], 'C8: sin exclusivo, el compartido propio; el del ancestro nunca' );
+delete_transient( $C::BALANCE_CACHE );
+$GLOBALS['http_replies'] = array( $json( 200, array( 'data' => array( json_decode( $wallets()['body'], true )['data'][0] ) ) ) );
+check( '0' === $C::balance()['credits'], 'C8: sólo el del ancestro: saldo 0' );
+check( '0' === $C::format_units( 0, 1000 ) && '1,000,000' === $C::format_units( 1000000000, 1000 ) && '0.001' === $C::format_units( 1, 1000 ) && '12.34' === $C::format_units( 1234, 100 ), 'C8: la cifra con la precisión de Core, sin redondear' );
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $generated( 'ok' ), $wallets( 1500 ) );
 Digitalisimo_AI::complete( 'content', 'x' );
 check( '1.5' === $C::balance()['credits'], 'C8: tras usar la IA, el saldo se vuelve a pedir' );
 ob_start();
-$C::usage_page( array( array( 'feature' => 'assistant', 'calls' => 7, 'cost_usd' => 0 ), array( 'feature' => 'images', 'calls' => 2, 'cost_usd' => 0 ) ), 'Este mes' );
+$C::usage_page( Digitalisimo_AI_Usage_Store::credit_uses( '2026-12-01', '2026-12-03' ), 'Este mes' );
 $html = ob_get_clean();
-check( false !== strpos( $html, '1.5' ) && false !== strpos( $html, 'créditos' ) && false !== strpos( $html, 'href="https://digitalisimo.lat/paquetes-ia/"' ) && false !== strpos( $html, 'Recargar saldo' ), 'C8: «Uso de IA» muestra el saldo de Core y el botón «Recargar saldo»' );
-check( false !== strpos( $html, 'Asistente IA' ) && false !== strpos( $html, '7' ) && ! preg_match( '/US\$|MX\$|token|OpenAI|Anthropic|Google|proveedor/i', $html ) && false === strpos( $html, CORE_KEY ), 'C8: y en qué se usó, sin dinero, tokens, proveedores ni la clave' );
+check( false !== strpos( $html, '1.5' ) && false !== strpos( $html, 'href="https://digitalisimo.lat/paquetes-ia/?utm=ia&amp;x=1&amp;sitio=sitio.test#comprar"' ) && false !== strpos( $html, 'Recargar saldo' ), 'C8: «Uso de IA» muestra el saldo y «Recargar saldo»' );
+check( false !== strpos( $html, 'Asistente IA' ) && ! preg_match( '/US\$|MX\$|token|OpenAI|Anthropic|proveedor/i', $html ) && false === strpos( $html, CORE_KEY ), 'C8: y en qué se usó, sin dinero, tokens ni proveedores' );
 delete_transient( $C::BALANCE_CACHE );
-$GLOBALS['http_replies'] = array( $json( 500, array( 'error' => array( 'code' => 'internal', 'message' => 'boom' ) ) ) );
-ob_start();
-$C::usage_page( array(), 'Este mes' );
-$html = ob_get_clean();
-check( false !== strpos( $html, 'No pudimos consultar tu saldo' ) && false !== strpos( $html, 'Recargar saldo' ), 'C8: si Core no responde, lo dice y deja el botón' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $json( 500, array( 'error' => array( 'code' => 'internal' ) ) ), $wallets() );
+ob_start(); $C::usage_page( array(), 'Este mes' ); $html = ob_get_clean();
+ob_start(); $C::usage_page( array(), 'Este mes' ); ob_end_clean();
+check( false !== strpos( $html, 'No pudimos consultar tu saldo' ) && 1 === count( $GLOBALS['http'] ) && ( $GLOBALS['http'][0]['args']['timeout'] ?? 99 ) <= 10, 'C8: si Core no responde, lo dice, y el error queda unos minutos en caché (la página no espera en cada carga)' );
+delete_transient( $C::BALANCE_CACHE );
 $admin = file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-usage-admin.php' );
-check( false !== strpos( $admin, 'Digitalisimo_AI_Credits::usage_page(' ), 'C8: la página «Uso de IA» usa esa vista con la conexión' );
+check( false !== strpos( $admin, 'Digitalisimo_AI_Credits::usage_page(' ) && false !== strpos( $admin, 'credit_uses(' ), 'C8: la página «Uso de IA» usa esa vista y los usos cobrados en créditos' );
 
 /* ---------------- C9: imágenes ---------------- */
-$png = base64_decode( 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' );
-$op  = function ( $status, array $extra = array() ) use ( $json ) { return $json( 'queued' === $status ? 202 : 200, $extra + array( 'id' => 'op-1', 'status' => $status, 'app_id' => APP_ID, 'capability' => 'image.generate', 'polls' => 1, 'deadline_at' => '2026-12-03T00:00:00Z', 'created_at' => '2026-12-03T00:00:00Z', 'updated_at' => '2026-12-03T00:00:00Z' ) ); };
-add_filter( 'digitalisimo_ai_credits_poll', function () { return array( 'interval' => 0, 'tries' => 5 ); } );
+$png  = base64_decode( 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' );
+$op   = function ( $status, array $extra = array(), $id = 'op-1' ) use ( $json ) { return $json( 'queued' === $status ? 202 : 200, $extra + array( 'id' => $id, 'status' => $status, 'app_id' => APP_ID, 'capability' => 'image.generate', 'polls' => 1, 'deadline_at' => '2026-12-03T00:00:00Z', 'created_at' => '2026-12-03T00:00:00Z', 'updated_at' => '2026-12-03T00:00:00Z' ) ); };
+$file = function ( $url = '/api/v1/storage/files/f1/content' ) { return array( 'content' => array( array( 'type' => 'file', 'modality' => 'image', 'file_id' => 'f1', 'media_type' => 'image/png', 'url' => $url ) ), 'usage' => array( 'input_tokens' => 0, 'output_tokens' => 0 ) ); };
+$img_ok = array( 'code' => 200, 'body' => $png, 'headers' => array( 'content-type' => 'image/png' ) );
+$calls  = function () { return array_map( function ( $r ) { return ( $r['method'] ?? 'POST' ) . ' ' . $r['url']; }, $GLOBALS['http'] ); };
+add_filter( 'digitalisimo_ai_credits_poll', function () { return array( 'interval' => 0, 'tries' => 3, 'deadline' => 90 ); } );
 Digitalisimo_AI_Usage_Store::$rows = array();
-$GLOBALS['http'] = array();
-$GLOBALS['http_replies'] = array(
-	$op( 'queued' ),
-	$op( 'running' ),
-	$op( 'succeeded', array( 'provider' => 'fal', 'model' => 'x', 'content' => array( array( 'type' => 'file', 'modality' => 'image', 'file_id' => 'f1', 'media_type' => 'image/png', 'url' => '/api/v1/storage/files/f1/content' ) ), 'usage' => array( 'input_tokens' => 0, 'output_tokens' => 0 ) ) ),
-	array( 'code' => 200, 'body' => $png, 'headers' => array( 'content-type' => 'image/png' ) ),
-);
-$img  = $C::image( 'Una cocina luminosa' );
-$urls = array_map( function ( $r ) { return ( $r['method'] ?? 'POST' ) . ' ' . $r['url']; }, $GLOBALS['http'] );
-check( is_array( $img ) && $png === $img['bytes'] && 'image/png' === $img['media_type'], 'C9: la imagen llega de Core · ' . json_encode( is_wp_error( $img ) ? $img->get_error_message() : array_keys( (array) $img ) ) );
-check( array( 'POST https://core.test/api/v1/ai/operations', 'GET https://core.test/api/v1/ai/operations/op-1', 'GET https://core.test/api/v1/ai/operations/op-1', 'GET https://core.test/api/v1/storage/files/f1/content' ) === $urls, 'C9: por operación de Core (crear, consultar, descargar el archivo de Core) · ' . json_encode( $urls ) );
-$body = json_decode( $GLOBALS['http'][0]['args']['body'], true );
-check( 'images' === $body['profile'] && 'Una cocina luminosa' === $body['messages'][0]['content'] && ! isset( $body['model'] ) && ! isset( $body['parameters'] ), 'C9: con el perfil de imágenes que fija DIGITALÍSIMO' );
-check( count( array_filter( $GLOBALS['http'], function ( $r ) { return 'ApiKey ' . CORE_KEY === ( $r['args']['headers']['Authorization'] ?? '' ) && 0 === ( $r['args']['redirection'] ?? null ); } ) ) === 4, 'C9: todas con la clave del workspace y sin redirecciones' );
-check( 'images' === ( Digitalisimo_AI_Usage_Store::$rows[0]['feature'] ?? '' ) && 1 === Digitalisimo_AI_Usage_Store::$rows[0]['units'], 'C9: «Uso de IA» la cuenta como imagen' );
-$GLOBALS['http'] = array();
-$GLOBALS['http_replies'] = array( $op( 'queued' ), $op( 'succeeded', array( 'content' => array( array( 'type' => 'file', 'modality' => 'image', 'media_type' => 'image/png', 'url' => 'https://otro.example/f1.png' ) ) ) ) );
-$e = $C::image( 'x' );
-check( is_wp_error( $e ) && 2 === count( $GLOBALS['http'] ) && false === strpos( json_encode( $GLOBALS['http'] ), 'otro.example' ), 'C9: un archivo fuera de Core no se descarga (la clave no sale de Core)' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $op( 'queued' ), $op( 'running' ), $op( 'succeeded', $file() ), $img_ok );
+$img = $C::image( 'Una cocina luminosa', 'prueba-img' );
+check( is_array( $img ) && $png === $img['bytes'] && 'image/png' === $img['media_type'], 'C9: la imagen llega de Core' );
+check( array( 'POST https://core.test/api/v1/ai/operations', 'GET https://core.test/api/v1/ai/operations/op-1', 'GET https://core.test/api/v1/ai/operations/op-1', 'GET https://core.test/api/v1/storage/files/f1/content' ) === $calls(), 'C9: crear, consultar y descargar de Core · ' . json_encode( $calls() ) );
+check( preg_match( '/^[A-Za-z0-9-]{16,}$/', (string) ( $GLOBALS['http'][0]['args']['headers']['Idempotency-Key'] ?? '' ) ) && 4 === count( array_filter( $GLOBALS['http'], function ( $r ) { return ! empty( $r['safe'] ) && 0 === $r['args']['redirection'] && 'ApiKey ' . CORE_KEY === $r['args']['headers']['Authorization']; } ) ), 'C9: la operación con Idempotency-Key; todo seguro, con la clave y sin redirecciones' );
+check( count( array_filter( array_slice( $GLOBALS['http'], 1, 2 ), function ( $r ) { return $r['args']['timeout'] <= 10; } ) ) === 2, 'C9: las consultas con tiempo de espera corto' );
+check( array() === Digitalisimo_AI_Usage_Store::$rows, 'C9: no cuenta como imagen hecha hasta que el sitio la guarda' );
+$C::image_done( 'prueba-img', true, $img );
+check( 1 === count( Digitalisimo_AI_Usage_Store::$rows ) && 'images' === Digitalisimo_AI_Usage_Store::$rows[0]['feature'] && 1 === Digitalisimo_AI_Usage_Store::$rows[0]['units'] && empty( Digitalisimo_AI_Usage_Store::$rows[0]['is_error'] ) && false === get_transient( 'prueba-img' ), 'C9: al guardarla, «Uso de IA» la cuenta como imagen y se olvida la operación' );
+// La descarga falla: la operación (cobrada) se recuerda y el siguiente intento sólo descarga.
+Digitalisimo_AI_Usage_Store::$rows = array();
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $op( 'succeeded', $file(), 'op-10' ), array( 'code' => 503, 'body' => '', 'headers' => array() ) );
+$e = $C::image( 'una cocina', 'prueba-img' );
+check( is_wp_error( $e ) && 1 === count( Digitalisimo_AI_Usage_Store::$rows ) && ! empty( Digitalisimo_AI_Usage_Store::$rows[0]['is_error'] ) && 0 === Digitalisimo_AI_Usage_Store::$rows[0]['units'], 'C9: si la descarga falla, no queda como imagen hecha' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $img_ok );
+$img = $C::image( 'otra instrucción', 'prueba-img' );
+check( is_array( $img ) && array( 'GET https://core.test/api/v1/storage/files/f1/content' ) === $calls(), 'C9: el siguiente intento retoma la descarga sin generar otra imagen · ' . json_encode( $calls() ) );
+$C::image_done( 'prueba-img', false, $img );
+check( ! empty( end( Digitalisimo_AI_Usage_Store::$rows )['is_error'] ) && false !== get_transient( 'prueba-img' ), 'C9: si la optimización falla, tampoco cuenta y se puede retomar' );
+delete_transient( 'prueba-img' );
+// Rendirse en la espera: se cancela la operación.
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $op( 'queued', array(), 'op-9' ), $op( 'running', array(), 'op-9' ), $op( 'running', array(), 'op-9' ), $op( 'running', array(), 'op-9' ), $op( 'cancelled', array(), 'op-9' ) );
+$e = $C::image( 'una cocina', 'prueba-img' );
+$seen = $calls();
+check( is_wp_error( $e ) && 'POST https://core.test/api/v1/ai/operations/op-9/cancel' === end( $seen ) && false === get_transient( 'prueba-img' ), 'C9: al rendirse en la espera, cancela la operación en Core · ' . json_encode( $seen ) );
+$src = file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-credits.php' );
+check( preg_match( "/'deadline'\s*=>\s*(\d+)/", $src, $m ) && (int) $m[1] <= 120, 'C9: la espera de fábrica no pasa de unos 2 minutos' );
+// Archivos fuera de Core, demasiado grandes o que no son imagen.
+foreach ( array( 'https://core.test.evil.example/f', 'https://core.test@evil.example/f', '//evil.example/f', '/\\evil.example/f', 'https://core.test:8443/f', 'https://otro.example/f1.png', '/api/v1/../../x', '/otra/ruta/f1' ) as $fu ) {
+	$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $op( 'succeeded', $file( $fu ) ), $img_ok );
+	$e = $C::image( 'x', '' );
+	check( is_wp_error( $e ) && 1 === count( $GLOBALS['http'] ), 'C9: un archivo fuera de Core no se descarga · ' . $fu );
+}
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $op( 'succeeded', $file() ), array( 'code' => 200, 'body' => '<?php echo 1;', 'headers' => array( 'content-type' => 'image/png' ) ) );
+check( is_wp_error( $C::image( 'x', '' ) ), 'C9: algo que no es una imagen PNG, JPEG ni WebP se rechaza aunque diga image/png' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $op( 'succeeded', $file() ), array( 'code' => 200, 'body' => $png . str_repeat( 'x', $C::MAX_IMAGE_BYTES ), 'headers' => array( 'content-type' => 'image/png' ) ) );
+check( is_wp_error( $C::image( 'x', '' ) ) && ( $GLOBALS['http'][1]['args']['limit_response_size'] ?? 0 ) > 0, 'C9: ni una de más de ' . $C::MAX_IMAGE_BYTES . ' bytes (y la descarga va acotada)' );
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $op( 'queued' ), $op( 'failed', array( 'error' => array( 'code' => 'insufficient_credits', 'message' => 'x' ) ) ) );
-$e = $C::image( 'x' );
-check( is_wp_error( $e ) && $C::NO_CREDITS_CODE === $e->get_error_code(), 'C9: una operación que falla por saldo avisa de la recarga' );
+check( $C::NO_CREDITS_CODE === $C::image( 'x', '' )->get_error_code(), 'C9: una operación que falla por saldo avisa de la recarga' );
 $GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $no_credits );
 $e = Digitalisimo_AI_Images::generate( new WP_REST_Request( array( 'prompt' => 'Una cocina' ) ) );
-check( is_wp_error( $e ) && $C::NO_CREDITS_CODE === $e->get_error_code() && array( 'core.test' ) === $hosts(), 'C9: «Generar imagen» usa Core aunque el perfil de imágenes tenga su clave, y sin saldo no cae al proveedor · ' . json_encode( $hosts() ) );
-$GLOBALS['users'][1]['caps'][] = 'upload_files';
-ob_start();
-Digitalisimo_AI_Images::page();
-$html = preg_replace( '#<script.*?</script>#s', '', ob_get_clean() ); // El script sólo muestra un costo si la respuesta lo trae (con el saldo, nunca).
-array_pop( $GLOBALS['users'][1]['caps'] );
-check( false !== strpos( $html, 'saldo de IA de DIGITALÍSIMO' ) && ! preg_match( '/US\$|gpt-image|OpenAI|costo/i', $html ), 'C9: la pantalla de imágenes no habla de modelos ni de dólares con el saldo de DIGITALÍSIMO · ' . ( preg_match( '/.{0,60}(US\$|gpt-image|OpenAI|costo).{0,60}/i', $html, $m ) ? $m[0] : substr( $html, 0, 200 ) ) );
+check( is_wp_error( $e ) && $C::NO_CREDITS_CODE === $e->get_error_code() && array( 'core.test' ) === $hosts(), 'C9: «Generar imagen» usa Core y sin saldo no cae al proveedor' );
 $images = file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-images.php' );
-check( substr_count( $images, 'recharge_url' ) >= 1 && false !== strpos( $images, 'Recargar saldo' ), 'C9: la pantalla de imágenes pinta el botón «Recargar saldo»' );
+check( false !== strpos( $images, 'Digitalisimo_AI_Credits::image_done(' ) && false !== strpos( $images, 'Recargar saldo' ), 'C9: «Generar imagen» confirma la imagen sólo tras guardarla y pinta la recarga' );
+$GLOBALS['users'][1]['caps'][] = 'upload_files';
+ob_start(); Digitalisimo_AI_Images::page(); $html = preg_replace( '#<script.*?</script>#s', '', ob_get_clean() );
+array_pop( $GLOBALS['users'][1]['caps'] );
+check( false !== strpos( $html, 'saldo de IA de DIGITALÍSIMO' ) && ! preg_match( '/US\$|gpt-image|OpenAI|costo/i', $html ), 'C9: la pantalla de imágenes no habla de modelos ni de dólares' );
 
 /* ---------------- C10: conocimiento ---------------- */
 $GLOBALS['http'] = array();
 $r = Digitalisimo_AI_Knowledge::generate_embeddings();
-check( false === $r['ok'] && array() === $GLOBALS['http'] && ! preg_match( '/OpenAI/i', $r['message'] ), 'C10: con la conexión no se generan embeddings con la clave de un proveedor · ' . $r['message'] );
+check( false === $r['ok'] && array() === $GLOBALS['http'] && ! preg_match( '/OpenAI/i', $r['message'] ), 'C10: sin embeddings con la clave de un proveedor' );
 Digitalisimo_AI_Knowledge::search( 'cocina', 4 );
-check( array() === $GLOBALS['http'], 'C10: ni se consulta uno al buscar (la búsqueda local sigue)' );
+check( array() === $GLOBALS['http'], 'C10: ni al buscar' );
 
 /* ---------------- C11: la pantalla de IA Tools ---------------- */
 $render = function ( $tab ) { $_GET['tab'] = $tab; ob_start(); Digitalisimo_AI::page(); return ob_get_clean(); };
 $html   = $render( 'providers' );
-check( false === strpos( $html, 'tab=providers' ) && false === strpos( $html, 'tab=profiles' ) && false === strpos( $html, 'name="providers[' ) && false === strpos( $html, 'API Key' ), 'C11: con la conexión no hay pestaña ni campos de claves de proveedor ni de perfiles (ni pidiéndolos por la URL)' );
-check( false !== strpos( $html, 'saldo de IA de DIGITALÍSIMO' ), 'C11: la pantalla dice que la IA usa el saldo de DIGITALÍSIMO' );
-$html = $render( 'images' );
-check( false === strpos( $html, 'gpt-image' ) && false === strpos( $html, 'GPT' ) && false === strpos( $html, 'US$' ), 'C11: Imágenes sin modelos ni costos de proveedor' );
-$html = $render( 'knowledge' );
-check( false === strpos( $html, 'OpenAI' ) && false === strpos( $html, 'knowledge_embeddings' ), 'C11: Conocimiento sin embeddings de proveedor' );
-$GLOBALS['options']['digitalisimo_ai_options']['providers']['openai']['key'] = KEY_OPENAI;
+check( false === strpos( $html, 'tab=providers' ) && false === strpos( $html, 'tab=profiles' ) && false === strpos( $html, 'name="providers[' ) && false !== strpos( $html, 'saldo de IA de DIGITALÍSIMO' ), 'C11: sin pestañas ni campos de claves de proveedor' );
+check( false === strpos( $render( 'images' ), 'gpt-image' ) && false === strpos( $render( 'knowledge' ), 'OpenAI' ), 'C11: Imágenes y Conocimiento sin modelos ni embeddings de proveedor' );
 $_POST = array( 'digitalisimo_ai_save' => 1, 'ai' => array( 'chat_enabled' => '1' ), 'providers' => array( 'openai' => array( 'enabled' => '1', 'key' => 'sk-NUEVA-del-cliente-000000000000' ) ) );
 $render( 'general' );
 $_POST = array();
-check( KEY_OPENAI === Digitalisimo_AI::get( 'providers' )['openai']['key'], 'C11: un envío con claves de proveedor no las cambia mientras el sitio usa el saldo' );
+check( KEY_OPENAI === Digitalisimo_AI::get( 'providers' )['openai']['key'], 'C11: un envío con claves de proveedor no las cambia' );
 unset( $_GET['tab'] );
 
 /* ---------------- C12: la clave nunca a la vista ---------------- */
+$GLOBALS['http_replies'] = array( $wallets() );
+$st      = $ability( $C::STATUS_ABILITY );
+$visible = json_encode( array( $st, $C::status(), Digitalisimo_AI_Assistant::config(), Digitalisimo_AI_Usage_Store::$rows, get_option( $C::STATE ), get_option( Digitalisimo_AI_Assistant_Tools::LOG ) ) );
+check( false === strpos( $visible, CORE_KEY ) && false === strpos( $visible, substr( CORE_KEY, 10 ) ), 'C12: la clave no sale en el estado, el MCP, el Asistente, el registro ni el último error' );
+check( '[clave oculta]' === Digitalisimo_AI_Assistant_Tools::scrub( CORE_KEY ), 'C12: scrub() la borra de los textos' );
+check( true === $st['connected'] && 'core.test' === $st['core'] && WS_ID === $st['workspace'] && '250' === $st['balance']['credits'] && 'wp-cli' === $st['source'], 'C12: el estado: conectado, Core, workspace, saldo y de dónde sale · ' . json_encode( $st ) );
+
+/* ---------------- C13: tope diario del chatbot público ---------------- */
+$connect( array( 'chatbot-diario' => 2 ) );
+delete_option( $C::CHATBOT_COUNT ); // El de C4 contó: se empieza el día en cero.
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $generated( 'uno' ), $generated( 'dos' ), $generated( 'tres' ) );
+$_SERVER['REMOTE_ADDR'] = '203.0.113.1';
+$a1 = Digitalisimo_AI::chat( new WP_REST_Request( array( 'message' => 'hola' ) ) );
+$_SERVER['REMOTE_ADDR'] = '203.0.113.2';
+$a2 = Digitalisimo_AI::chat( new WP_REST_Request( array( 'message' => 'hola' ) ) );
+$_SERVER['REMOTE_ADDR'] = '203.0.113.3';
+$a3 = Digitalisimo_AI::chat( new WP_REST_Request( array( 'message' => 'hola' ) ) );
+check( ! is_wp_error( $a1 ) && ! is_wp_error( $a2 ) && is_wp_error( $a3 ) && 429 === ( $a3->get_error_data()['status'] ?? 0 ) && 2 === count( $GLOBALS['http'] ) && false === strpos( $a3->get_error_message(), 'saldo' ), 'C13: con la conexión, el chatbot público tiene un tope diario por sitio (lo fija DIGITALÍSIMO) y no gasta más' );
+Digitalisimo_AI_Usage_Store::$rows = array();
+$GLOBALS['http_replies'] = array( $generated( 'editor' ) );
+check( 'editor' === Digitalisimo_AI::complete( 'content', 'x' ), 'C13: el tope es sólo del chatbot público' );
+
+/* ---------------- C14: conexión rota y desconectar ---------------- */
+delete_option( $C::OPTION );
+check( $C::connected() && ! $C::ready(), 'C14: si la opción se borra pero estuvo conectado, el sitio sigue en modo créditos, roto' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $provider_ok( 'del proveedor' ) );
+$e = Digitalisimo_AI::complete( 'content', 'hola' );
+check( is_wp_error( $e ) && array() === $GLOBALS['http'] && false !== strpos( $e->get_error_message(), 'DIGITALÍSIMO' ), 'C14: y la IA se corta con un error claro: nunca cae a las claves de proveedor' );
+check( 'digitalisimo' === array_key_first( $M::targets() ) && is_wp_error( $M::chat( $M::target(), 'S', array( array( 'role' => 'user', 'text' => 'x' ) ), array() ) ) && array() === $GLOBALS['http'], 'C14: tampoco el Asistente' );
+$connect();
+$GLOBALS['home_url'] = 'https://clon.example';
+$GLOBALS['http'] = array();
+$e = Digitalisimo_AI::complete( 'content', 'hola' );
+check( ! $C::ready() && is_wp_error( $e ) && array() === $GLOBALS['http'], 'C14: si cambia el dominio del sitio (una copia), la IA se corta hasta reconectar' );
+$connect();
+check( $C::ready(), 'C14: al reconectar con WP-CLI vuelve' );
+$GLOBALS['home_url'] = 'https://sitio.test';
+check( ! $C::ready(), 'C14: (atada al dominio con el que se conectó)' );
+$connect();
+$cli( 'desconectar' );
+check( ! $C::connected() && false === get_option( $C::OPTION ) && false === get_option( $C::TRACE ), 'C14: desconectar con WP-CLI quita la conexión y su rastro' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $provider_ok( 'De nuevo el proveedor.' ) );
+check( 'De nuevo el proveedor.' === Digitalisimo_AI::complete( 'content', 'x' ) && array( 'api.openai.com' ) === $hosts(), 'C14: y el sitio vuelve a como estaba' );
+$abilities_init();
+check( null === wp_get_ability( $C::STATUS_ABILITY ), 'C14: y la habilidad de estado ya no se registra' );
+
+/* ---------------- C15: SEO ---------------- */
+$connect();
+$intent = new ReflectionMethod( 'Digitalisimo_Integrations_SEO', 'detect_intent' );
+if ( PHP_VERSION_ID < 80100 ) $intent->setAccessible( true );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $no_credits, $provider_ok( 'Informacional' ), $provider_ok( 'Informacional' ) );
+$e = $intent->invoke( null, 'plomero en saltillo' );
+check( is_wp_error( $e ) && $C::NO_CREDITS_CODE === $e->get_error_code() && array( 'core.test' ) === $hosts(), 'C15: SEO respeta el error de Core (402) y no usa su cliente propio ni su clave de OpenAI · ' . json_encode( $hosts() ) );
+$GLOBALS['http'] = array();
+check( is_wp_error( Digitalisimo_SEO_AI_Client::complete( 'x' ) ) && ! Digitalisimo_SEO_AI_Client::available() && array() === $GLOBALS['http'], 'C15: el cliente propio de SEO no sale con la conexión' );
+
+/* ---------------- C16: la habilidad de uso, en créditos ---------------- */
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $wallets() );
 delete_transient( $C::BALANCE_CACHE );
-$GLOBALS['http_replies'] = array( $wallets() );
-$visible = json_encode( array( $ability( $C::STATUS_ABILITY ), $C::status(), Digitalisimo_AI_Assistant::config(), Digitalisimo_AI_Usage_Store::$rows, get_option( $C::STATE ), get_option( Digitalisimo_AI_Assistant_Tools::LOG ) ) );
-check( false === strpos( $visible, CORE_KEY ) && false === strpos( $visible, substr( CORE_KEY, 10 ) ), 'C12: la clave no sale en el estado, el MCP, la pantalla del Asistente, el registro de uso ni el último error' );
-check( '[clave oculta]' === Digitalisimo_AI_Assistant_Tools::scrub( CORE_KEY ), 'C12: scrub() la borra de los textos como a las de proveedor' );
-$st = $ability( $C::STATUS_ABILITY );
-check( true === $st['connected'] && 'core.test' === $st['core'] && '1,234.5' === $st['balance']['credits'] && 'opcion' === $st['source'], 'C12: el estado por MCP: conectado, a qué Core, saldo y de dónde sale la conexión · ' . json_encode( $st ) );
+$u    = Digitalisimo_AI_Usage::ability_execute( array() );
+$text = json_encode( $u, JSON_UNESCAPED_UNICODE );
+check( 'creditos' === ( $u['mode'] ?? '' ) && '250' === ( $u['balance']['credits'] ?? '' ) && 9 === ( $u['periods']['range']['calls'] ?? 0 ) && ! preg_match( '/cost_usd|US\$|tokens|budget|mxn/i', $text ), 'C16: con la conexión, «Uso de IA» por MCP responde en créditos y usos, sin dólares, tokens ni presupuesto · ' . $text );
 
-/* ---------------- C13: desconectar ---------------- */
-$out = $ability( $C::CONNECTION_ABILITY, array( 'action' => 'disconnect' ) );
-check( is_array( $out ) && false === $out['connected'] && ! $C::connected() && false === get_option( $C::OPTION ), 'C13: desconectar quita la conexión' );
-$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $json( 200, array( 'choices' => array( array( 'message' => array( 'content' => 'De nuevo el proveedor.' ) ) ) ) ) );
-check( 'De nuevo el proveedor.' === Digitalisimo_AI::complete( 'content', 'x' ) && array( 'api.openai.com' ) === $hosts(), 'C13: y el sitio vuelve a como estaba' );
-
-/* ---------------- C14: constantes de wp-config y WP-CLI ---------------- */
-WP_CLI::$out = array();
-$GLOBALS['http_replies'] = array( $wallets() );
-call_user_func( WP_CLI::$commands['digitalisimo-ia creditos'], array( 'conectar' ), array( 'url' => 'https://core.test', 'app' => APP_ID, 'clave' => CORE_KEY ) );
-check( $C::connected() && 'success' === WP_CLI::$out[0][0] && false === strpos( json_encode( WP_CLI::$out ), CORE_KEY ), 'C14: WP-CLI conecta (sin repetir la clave) · ' . json_encode( WP_CLI::$out ) );
-call_user_func( WP_CLI::$commands['digitalisimo-ia creditos'], array( 'desconectar' ), array() );
-check( ! $C::connected(), 'C14: y desconecta' );
-define( 'DIGITALISIMO_CORE_URL', 'https://core.digitalisimo.test' );
+/* ---------------- C17: constantes de wp-config, multisitio y desinstalar ---------------- */
+$cli( 'desconectar' );
+define( 'DIGITALISIMO_CORE_URL', 'https://core.test' );
+check( $C::connected() && ! $C::ready() && false !== strpos( (string) $C::status( false )['problem'], 'wp-config' ), 'C17: constantes incompletas: el sitio queda en modo créditos y roto, con el motivo en el estado' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $provider_ok( 'del proveedor' ) );
+check( is_wp_error( Digitalisimo_AI::complete( 'content', 'x' ) ) && array() === $GLOBALS['http'], 'C17: y nunca cae en silencio a las claves de proveedor' );
 define( 'DIGITALISIMO_CORE_API_KEY', CORE_KEY );
 define( 'DIGITALISIMO_CORE_APP_ID', APP_ID );
-check( $C::connected() && 'wp-config' === $C::status( false )['source'], 'C14: con las constantes de wp-config, el sitio queda en modo créditos' );
-$e = $ability( $C::CONNECTION_ABILITY, array( 'action' => 'disconnect' ) );
-check( is_wp_error( $e ) && $C::connected() && false !== strpos( $e->get_error_message(), 'wp-config' ), 'C14: y el MCP no la cambia ni la quita' );
-$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $generated( 'ok' ) );
-Digitalisimo_AI::complete( 'content', 'x' );
-check( 'https://core.digitalisimo.test/api/v1/ai/generate' === $GLOBALS['http'][0]['url'], 'C14: y se usa esa URL' );
+define( 'DIGITALISIMO_CORE_WORKSPACE_ID', WS_ID );
+check( $C::ready() && 'wp-config' === $C::status( false )['source'], 'C17: con las cuatro constantes válidas, conectado por wp-config' );
+$out = $connect( array( 'url' => 'https://plataforma.test' ) );
+check( $failed( $out ) && 'https://core.test' === $C::status( false )['url'], 'C17: WP-CLI no cambia una conexión de wp-config' );
+$GLOBALS['multisite'] = true;
+check( $C::connected() && ! $C::ready() && false !== strpos( (string) $C::status( false )['problem'], 'WP-CLI' ), 'C17: en multisitio las constantes no conectan toda la red: cada sitio se conecta con WP-CLI --url' );
+$out = $connect( array( 'url' => 'https://plataforma.test/core' ) );
+check( ! $failed( $out ) && $C::ready() && 'https://plataforma.test/core/api/v1/credits/wallets' === $GLOBALS['http'][0]['url'], 'C17: y con su propia conexión (Core con prefijo de ruta) funciona' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $op( 'succeeded', $file() ), $img_ok );
+$C::image( 'x', '' );
+check( 'GET https://plataforma.test/core/api/v1/storage/files/f1/content' === ( $calls()[1] ?? '' ), 'C17: la descarga respeta el prefijo de ruta de Core · ' . json_encode( $calls() ) );
+$GLOBALS['multisite'] = false;
+$GLOBALS['options'][ $C::STATE ] = array( 'x' => 1 ); set_transient( $C::BALANCE_CACHE, array( 'x' ) );
+define( 'WP_UNINSTALL_PLUGIN', true );
+include dirname( __DIR__ ) . '/digitalisimo-ia-tools/uninstall.php';
+check( false === get_option( $C::OPTION ) && false === get_option( $C::TRACE ) && false === get_option( $C::STATE ) && false === get_transient( $C::BALANCE_CACHE ), 'C17: desinstalar borra la conexión, su rastro y su estado' );
 
 echo "IA Tools, créditos DIGITALÍSIMO: $checks comprobaciones correctas.\n";
