@@ -130,7 +130,7 @@ final class Digitalisimo_AI_Usage_Admin {
 		// modelos ni proveedores (D-0041: la UI representa, no calcula).
 		if ( class_exists( 'Digitalisimo_AI_Credits' ) && Digitalisimo_AI_Credits::connected() ) {
 			Digitalisimo_AI_Credits::usage_page(
-				$summary['by_feature'],
+				Digitalisimo_AI_Usage_Store::credit_uses( $from, $to ),
 				$label,
 				function () use ( $base, $from, $to ) {
 					self::period_form( $base, $from, $to );

@@ -27,12 +27,24 @@ function digitalisimo_ai_usage_uninstall_site( array $network ) {
 	delete_metadata( 'user', 0, 'digitalisimo_notice_ia-usage-budget' . ( is_multisite() ? '-s' . get_current_blog_id() : '' ), '', true ); // Cierre del aviso del tope (Digitalisimo_Notices).
 }
 
+/**
+ * La conexión al saldo de IA de DIGITALÍSIMO (Digitalisimo_AI_Credits: su opción con la API key, su rastro, su estado,
+ * el contador del chatbot y la caché del saldo) se borra siempre: no debe quedar una clave sin plugin que la use.
+ */
+function digitalisimo_ai_credits_uninstall_site() {
+	foreach ( array( 'digitalisimo_ai_credits', 'digitalisimo_ai_credits_trace', 'digitalisimo_ai_credits_state', 'digitalisimo_ai_credits_chatbot' ) as $option ) {
+		delete_option( $option );
+	}
+	delete_transient( 'digitalisimo_ai_credits_balance' );
+}
+
 $digitalisimo_ai_usage_network = is_multisite() ? get_site_option( 'digitalisimo_ai_usage_settings', array() ) : array();
 $digitalisimo_ai_usage_network = is_array( $digitalisimo_ai_usage_network ) ? $digitalisimo_ai_usage_network : array();
 if ( is_multisite() ) {
 	foreach ( get_sites( array( 'fields' => 'ids', 'number' => 0 ) ) as $digitalisimo_ai_usage_blog ) {
 		switch_to_blog( (int) $digitalisimo_ai_usage_blog );
 		digitalisimo_ai_usage_uninstall_site( $digitalisimo_ai_usage_network );
+		digitalisimo_ai_credits_uninstall_site();
 		restore_current_blog();
 	}
 	if ( ! empty( $digitalisimo_ai_usage_network['purge_on_uninstall'] ) ) {
@@ -42,4 +54,5 @@ if ( is_multisite() ) {
 	}
 } else {
 	digitalisimo_ai_usage_uninstall_site( array() );
+	digitalisimo_ai_credits_uninstall_site();
 }

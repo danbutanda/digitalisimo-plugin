@@ -328,7 +328,7 @@ final class Digitalisimo_AI_Usage {
 	 * Una llamada a Core con el saldo de DIGITALÍSIMO (Digitalisimo_AI_Credits): `feature` (si no hay contexto abierto),
 	 * `profile`, `usage` (el de Core: input_tokens incluye lo leído y lo escrito en caché), `status`, `is_error` y
 	 * `units` (imágenes). Queda como proveedor «digitalisimo» y modelo = el perfil (el proveedor y el modelo reales los
-	 * guarda Core), y sin dinero: lo que cuesta lo dice Core en créditos.
+	 * guarda Core), «cobrada en créditos»: sin dinero, fuera de los totales en dólares.
 	 */
 	public static function record_core( array $call ) {
 		list( $feature, $retry ) = self::context_for( '' );
@@ -380,7 +380,9 @@ final class Digitalisimo_AI_Usage {
 			'cache_write_tokens'    => (int) $usage['cache_write'],
 			'cache_write_1h_tokens' => (int) $usage['cache_write_1h'],
 			'units'                 => (int) $usage['units'],
-			'cost_usd'              => 'credits' === ( $call['billing'] ?? '' ) ? 0.0 : Digitalisimo_AI_Usage_Prices::cost( $price, $usage ),
+			// Cobrada en créditos (saldo de DIGITALÍSIMO): sin dinero, ni siquiera 0; el almacén la deja fuera de los dólares.
+			'cost_usd'              => 'credits' === ( $call['billing'] ?? '' ) ? null : Digitalisimo_AI_Usage_Prices::cost( $price, $usage ),
+			'billing'               => 'credits' === ( $call['billing'] ?? '' ) ? 'credits' : 'usd',
 			'status'                => (int) ( $call['status'] ?? 0 ),
 			'is_error'              => ! empty( $call['is_error'] ),
 			'is_retry'              => ! empty( $call['is_retry'] ),
@@ -781,6 +783,10 @@ final class Digitalisimo_AI_Usage {
 
 	public static function ability_execute( $input = null ) {
 		$input   = is_array( $input ) ? $input : array();
+		// Con el saldo de IA de DIGITALÍSIMO: créditos y usos; ni dólares, ni tokens, ni presupuesto.
+		if ( class_exists( 'Digitalisimo_AI_Credits' ) && Digitalisimo_AI_Credits::connected() ) {
+			return self::credits_summary( (string) ( $input['from'] ?? '' ), (string) ( $input['to'] ?? '' ) );
+		}
 		$summary = self::summary( (string) ( $input['from'] ?? '' ), (string) ( $input['to'] ?? '' ) );
 		foreach ( array( 'by_feature', 'by_model' ) as $list ) {
 			foreach ( $summary[ $list ] as $i => $row ) {
@@ -791,6 +797,46 @@ final class Digitalisimo_AI_Usage {
 		}
 		$summary['resumen'] = self::plain_summary( $summary );
 		return $summary;
+	}
+
+	/**
+	 * «Uso de IA» de un sitio con el saldo de DIGITALÍSIMO: el saldo que devuelve Core y las veces que se usó la IA por
+	 * periodo y por función (sólo lo cobrado en créditos), con una frase para el dueño.
+	 */
+	public static function credits_summary( $from = '', $to = '' ) {
+		$days = self::days();
+		$from = self::date_or( $from, $days['month'] );
+		$to   = self::date_or( $to, $days['today'] );
+		if ( $from > $to ) {
+			list( $from, $to ) = array( $to, $from );
+		}
+		$calls   = function ( $a, $b ) {
+			return array_sum( array_map( function ( $row ) { return (int) $row['calls']; }, Digitalisimo_AI_Usage_Store::credit_uses( $a, $b ) ) );
+		};
+		$balance = Digitalisimo_AI_Credits::balance();
+		$uses    = array();
+		foreach ( Digitalisimo_AI_Usage_Store::credit_uses( $from, $to ) as $row ) {
+			$uses[] = array( 'feature' => $row['feature'], 'label' => self::feature_label( $row['feature'] ), 'calls' => (int) $row['calls'], 'images' => (int) $row['units'] );
+		}
+		$month = $calls( $days['month'], $days['today'] );
+		$text  = is_wp_error( $balance ) ? 'No pudimos consultar el saldo de IA ahora.' : 'Saldo de IA: ' . $balance['credits'] . ' créditos.';
+		$text .= ' Este mes (desde el ' . self::long_date( $days['month'] ) . ') la IA de este sitio se usó ' . number_format( $month ) . ' veces.';
+		return array(
+			'site'         => home_url( '/' ),
+			'blog_id'      => function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 1,
+			'mode'         => 'creditos',
+			'currency'     => 'créditos',
+			'resumen'      => $text,
+			'balance'      => is_wp_error( $balance ) ? null : array( 'credits' => $balance['credits'], 'status' => $balance['status'] ),
+			'recharge_url' => Digitalisimo_AI_Credits::recharge_url(),
+			'periods'      => array(
+				'today' => array( 'calls' => $calls( $days['today'], $days['today'] ), 'from' => $days['today'], 'to' => $days['today'] ),
+				'week'  => array( 'calls' => $calls( $days['week'], $days['today'] ), 'from' => $days['week'], 'to' => $days['today'] ),
+				'month' => array( 'calls' => $month, 'from' => $days['month'], 'to' => $days['today'] ),
+				'range' => array( 'calls' => $calls( $from, $to ), 'from' => $from, 'to' => $to ),
+			),
+			'by_feature'   => $uses,
+		);
 	}
 
 	/**

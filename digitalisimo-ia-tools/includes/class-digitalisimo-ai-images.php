@@ -45,7 +45,21 @@ class Digitalisimo_AI_Images {
 		) ) );
 	}
 
+	/**
+	 * Con el saldo de DIGITALÍSIMO, la imagen sólo cuenta como hecha en «Uso de IA» si quedó guardada y optimizada; si no,
+	 * Core la recuerda por persona y artículo (Digitalisimo_AI_Credits::image()) y el siguiente intento la retoma sin
+	 * generar otra.
+	 */
 	public static function generate( $request ) {
+		$fetched = array();
+		$result  = self::make( $request, $fetched );
+		if ( ! empty( $fetched['image'] ) ) {
+			Digitalisimo_AI_Credits::image_done( $fetched['resume'], ! is_wp_error( $result ) || 'image_featured' === $result->get_error_code(), $fetched['image'] );
+		}
+		return $result;
+	}
+
+	private static function make( $request, array &$fetched ) {
 		$all = Digitalisimo_AI::get(); $profile = $all['profiles']['images'] ?? array(); $provider = $all['providers'][ $profile['provider'] ?? '' ] ?? array();
 		// Con el saldo de IA de DIGITALÍSIMO la imagen sale de Core (Digitalisimo_AI_Credits::image()), nunca con la clave de un proveedor.
 		$credits = self::credits();
@@ -57,7 +71,9 @@ class Digitalisimo_AI_Images {
 		$context = self::article_context( $post ); $prompt = sanitize_textarea_field( (string) $request->get_param( 'prompt' ) ); if ( ! $prompt ) $prompt = self::default_prompt( sanitize_text_field( $all['image_style'] ?? 'natural' ) ); if ( $context ) $prompt .= "\n\nBrief editorial del artículo:\n" . $context; $prompt .= "\n\nDirección creativa única para esta generación: " . self::creative_direction() . ". No reutilices composición, sujeto, encuadre ni ambiente de una imagen anterior.";
 		$mime = 'image/png';
 		if ( $credits ) {
-			$image = Digitalisimo_AI_Credits::image( $prompt ); if ( is_wp_error( $image ) ) return $image;
+			$resume = 'digitalisimo_ai_img_' . md5( get_current_user_id() . '|' . $post_id ); // Por persona y artículo.
+			$image  = Digitalisimo_AI_Credits::image( $prompt, $resume ); if ( is_wp_error( $image ) ) return $image;
+			$fetched = array( 'image' => $image, 'resume' => $resume );
 			$mime = $image['media_type']; $base64 = base64_encode( $image['bytes'] ); $url = ''; $body = array(); $model = 'IA de DIGITALÍSIMO'; $quality = '';
 		} else {
 			$response = wp_remote_post( $provider['url'] ?: 'https://api.openai.com/v1/images/generations', array( 'timeout' => 120, 'headers' => array( 'Authorization' => 'Bearer ' . $provider['key'], 'Content-Type' => 'application/json' ), 'body' => wp_json_encode( array( 'model' => $model, 'prompt' => $prompt, 'size' => self::API_SIZE, 'quality' => $quality ) ) ) );
