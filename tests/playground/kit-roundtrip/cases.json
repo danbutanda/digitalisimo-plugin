@@ -2550,6 +2550,28 @@
     "digitalisimo-reading-time": {
       "base": "front-budget:reading-time"
     },
+    "digitalisimo-red-neuronal": {
+      "settings": {
+        "modo": "bloque",
+        "estilo": "red",
+        "alto": {
+          "unit": "px",
+          "size": 360
+        },
+        "puntos": 200,
+        "puntos_movil": 90,
+        "figura_2": "cloud",
+        "figura_3": "",
+        "zona": "margenes",
+        "zona_arriba": 20,
+        "velocidad": {
+          "unit": "px",
+          "size": 1.5
+        },
+        "color_puntos": "#1592DA",
+        "color_figuras": "#00FF99"
+      }
+    },
     "digitalisimo-scroll-button": {
       "base": "front-budget:scroll-button"
     },
@@ -3209,6 +3231,30 @@
       "settings": {
         "shortcode": "[digi_k_sin_plugin id=\"7\"]",
         "digitalisimo_shortcode_if_registered": "yes"
+      }
+    },
+    "particles-background": {
+      "widget": "heading",
+      "settings": {
+        "title": "Con partículas en el fondo"
+      },
+      "container": {
+        "digitalisimo_particulas": "yes",
+        "digitalisimo_particulas_puntos": 70,
+        "digitalisimo_particulas_puntos_movil": 30,
+        "digitalisimo_particulas_tamano": {
+          "unit": "px",
+          "size": 3
+        },
+        "digitalisimo_particulas_velocidad": {
+          "unit": "px",
+          "size": 1.2
+        },
+        "digitalisimo_particulas_lineas": "yes",
+        "digitalisimo_particulas_distancia": 110,
+        "digitalisimo_particulas_senales": "",
+        "digitalisimo_particulas_color": "#1592DA",
+        "digitalisimo_particulas_color_lineas": "#3CC2EE"
       }
     },
     "text-relief": {
