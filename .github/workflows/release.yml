@@ -239,6 +239,7 @@ jobs:
           php tests/plugin-catalog-private.php
           node tests/update-server.mjs
           node tests/plugin-descarga.mjs
+          node tests/release-signature.mjs
           php tests/backups-updater-manifest.php
           php tests/tools-updater-manifest.php
           php tests/migration-updater.php
