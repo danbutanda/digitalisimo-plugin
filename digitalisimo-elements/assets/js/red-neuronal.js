@@ -33,6 +33,8 @@
   var mm = function (q) { return window.matchMedia ? window.matchMedia(q) : { matches: false }; };
   var reducir = mm('(prefers-reduced-motion: reduce)'), movil = mm('(max-width: 767px)');
   var instancias = [], puntero = { x: 0, y: 0, t: -1e9, presion: false, escucha: false }, sprites = {}, normal = null, cola = [];
+  /* Arranque: después de que la página cargó o con el primer gesto, para no competir con lo que se pinta primero. */
+  var arrancado = document.readyState === 'complete';
 
   function rr(g, x0, y0, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x0, y0, w, h, r); else g.rect(x0, y0, w, h); g.stroke(); }
   function linea(g, p) { g.beginPath(); g.moveTo(p[0][0], p[0][1]); for (var i = 1; i < p.length; i++) g.lineTo(p[i][0], p[i][1]); g.stroke(); }
@@ -171,6 +173,24 @@
     return mejor.s ? { s: mejor.s, x: mejor.c + 1 - mejor.s / 2, y: mejor.f + 1 - mejor.s / 2 } : null;
   }
 
+  /* La zona reservada como rectángulos que no se tocan (tramos por fila, unidos hacia abajo), para recortar el lienzo. */
+  function tramos(zona, cols, filas) {
+    var out = [], abiertos = {};
+    for (var f = 0; f < filas; f++) {
+      var vistos = {};
+      for (var c = 0; c < cols; c++) {
+        if (!zona[f * cols + c]) continue;
+        var c0 = c;
+        while (c + 1 < cols && zona[f * cols + c + 1]) c++;
+        var k = c0 + '-' + c, r = abiertos[k];
+        if (r) r[3] += CELDA; else { r = [c0 * CELDA, f * CELDA, (c - c0 + 1) * CELDA, CELDA]; out.push(r); }
+        vistos[k] = r;
+      }
+      abiertos = vistos;
+    }
+    return out;
+  }
+
   function enRatoLibre(fn) { if (window.requestIdleCallback) window.requestIdleCallback(fn, { timeout: 600 }); else setTimeout(fn, 40); }
   /* Las figuras se preparan de una en una, en ratos libres, para no bloquear la página. */
   function trabajar() {
@@ -186,7 +206,7 @@
     var x = lienzo.getContext && lienzo.getContext('2d');
     if (!x) return;
     var yo = { raiz: raiz }, host = null, cont = null, W = 0, H = 0, dpr = 1, N = 0, nIcono = 0;
-    var luces = [], xs = null, ys = null, figs = {}, col = null, zona = null, cols = 0, filas = 0, L = null;
+    var luces = [], xs = null, ys = null, figs = {}, col = null, zona = null, cols = 0, filas = 0, L = null, cortes = [];
     var fase = { modo: 'orbita', fin: 0, i: -1, en: false }, senales = [], cerca = [], t = 0, obj = { x: 0, y: 0, usa: false }, escala = 1, mezclaFig = 0;
     var visible = false, listo = false, raf = 0, ultimo = 0, estado = '';
     raiz.__digiRed = yo;
@@ -269,6 +289,7 @@
           for (var f = f0; f <= f1; f++) for (var c = c0; c <= c1; c++) zona[f * cols + c] = 1;
         });
       }
+      cortes = zona ? tramos(zona, cols, filas) : [];
       /* Dónde se arma la figura: en el cuadrado libre más grande; sin zona, al centro. */
       var lado, cx, cy;
       if (zona) { var q = cuadrado(zona, cols, filas); if (!q) { L = null; return; } lado = q.s * CELDA; cx = q.x * CELDA; cy = q.y * CELDA; }
@@ -344,10 +365,20 @@
       }
       fase.en = enFig;
     }
+    /* Nada se pinta sobre la zona reservada: ni puntos, ni líneas, ni señales. */
     function dibujar() {
       if (!col || !luces.length) return;
-      var enFig = fase.en, sprFig = col.figuras && !op.libre ? brillo(col.figuras) : null, i, l, a, s, m = sprFig ? mezclaFig : 0;
       x.clearRect(0, 0, W, H);
+      if (cortes.length) {
+        x.save(); x.beginPath(); x.rect(0, 0, W, H);
+        for (var r = 0; r < cortes.length; r++) x.rect(cortes[r][0], cortes[r][1], cortes[r][2], cortes[r][3]);
+        x.clip('evenodd');
+      }
+      pintar();
+      if (cortes.length) x.restore();
+    }
+    function pintar() {
+      var enFig = fase.en, sprFig = col.figuras && !op.libre ? brillo(col.figuras) : null, i, l, a, s, m = sprFig ? mezclaFig : 0;
       for (i = 0; i < luces.length; i++) {
         l = luces[i]; a = ((!enFig && i >= nIcono) ? 0.45 : 1) * l.vis;
         if (a < 0.02) continue;
@@ -398,12 +429,23 @@
     /* «Reducir movimiento»: una imagen fija, sin animación ni seguimiento del cursor. */
     var simulado = false;
     function estatico() {
-      fase.modo = 'orbita'; fase.fin = Infinity; senales = [];
-      if (!simulado) { for (var k = 0; k < 140; k++) paso(1, 0, true); simulado = true; }   /* la misma imagen: sin saltos */
+      if (!simulado) fase.modo = 'orbita';
+      fase.fin = Infinity; senales = [];
+      if (!simulado) {   /* la misma imagen: sin saltos; con figuras, la primera armada */
+        for (var k = 0; k < 140; k++) paso(1, 0, true);
+        var id = op.figuras[0];
+        if (id && L) {
+          if (!figs[id]) figs[id] = figura(id, nIcono, N - nIcono);
+          fase.modo = 'figura'; fase.i = 0;
+          for (k = 0; k < 40; k++) paso(1, 0, true);
+          mezclaFig = 1;
+        }
+        simulado = true;
+      }
       dibujar(); marcar('estatico');
     }
 
-    function activo() { return visible && listo && !document.hidden && !reducir.matches && raiz.isConnected; }
+    function activo() { return arrancado && visible && listo && !document.hidden && !reducir.matches && raiz.isConnected; }
     function cuadro(ahora) {
       raf = 0;
       if (!activo()) { ultimo = 0; marcar(reducir.matches ? 'estatico' : 'pausado'); return; }
@@ -418,7 +460,7 @@
       if (activo()) {
         if (!raf) { ultimo = 0; if (fase.fin === Infinity) fase.fin = 0; fase.fin = Math.max(fase.fin, performance.now() + 600); raf = window.requestAnimationFrame(cuadro); }
         marcar('animando');
-      } else { if (raf) { window.cancelAnimationFrame(raf); raf = 0; } ultimo = 0; marcar('pausado'); }
+      } else { if (raf) { window.cancelAnimationFrame(raf); raf = 0; } ultimo = 0; marcar(arrancado ? 'pausado' : 'espera'); }
     }
     var ro = window.ResizeObserver ? new ResizeObserver(function () { if (visible) medir(); }) : null;
     var io = window.IntersectionObserver ? new IntersectionObserver(function (e) {
@@ -482,7 +524,13 @@
   var cambio = function () { todas(function (r) { r.medir(); }); };
   if (reducir.addEventListener) { reducir.addEventListener('change', cambio); movil.addEventListener('change', cambio); }
   /* El contenido hermano cambia de tamaño al cargar las fuentes y las imágenes: se vuelve a medir la zona reservada. */
-  window.addEventListener('load', function () { todas(function (r) { r.zona(); }); });
+  function arrancar() {
+    if (arrancado) return;
+    arrancado = true;
+    todas(function (r) { r.seguir(); });
+  }
+  window.addEventListener('load', function () { todas(function (r) { r.zona(); }); arrancar(); });
+  ['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(function (g) { window.addEventListener(g, arrancar, { passive: true, once: true }); });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { todas(function (r) { r.zona(); }); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { iniciar(document); }); else iniciar(document);
   /* Dentro de la vista previa del editor los elementos se vuelven a pintar: se arrancan los nuevos y se sueltan los quitados. */
