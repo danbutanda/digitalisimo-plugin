@@ -30,6 +30,7 @@ return array(
 	'ext.converted.grid_line'                    => array( 'section' => 'converted', 'label' => __( 'Líneas de cuadrícula: pasan al CSS personalizado de la página, igual que antes.', 'digitalisimo-migration' ) ),
 	'ext.converted.global_badge'                 => array( 'section' => 'converted', 'label' => __( 'Insignia: pasa al rasgo «Distintivo» de DIGITALÍSIMO Elements, con su texto.', 'digitalisimo-migration' ) ),
 	'ext.converted.image_hover_effects'          => array( 'section' => 'converted', 'label' => __( 'Efectos de la imagen al pasar el cursor: pasan al CSS personalizado del widget, igual que antes.', 'digitalisimo-migration' ) ),
+	'ext.converted.particles'                    => array( 'section' => 'approx', 'label' => __( 'Partículas en el fondo: pasan a «Partículas en el fondo» de DIGITALÍSIMO Elements (puntos, tamaño, velocidad, opacidad, líneas, cursor y colores), sin cargar nada externo y quietas si el visitante lo pide.', 'digitalisimo-migration' ) ),
 	'ext.converted.animated_gradient_background' => array( 'section' => 'approx', 'label' => __( 'Fondo con degradado animado: pasa al CSS personalizado (sin movimiento si el visitante lo pide).', 'digitalisimo-migration' ) ),
 
 	// Pérdidas declaradas (la nota dice cuál).
@@ -46,10 +47,12 @@ return array(
 	'ext.loss.scroll_fill_effect'           => array( 'section' => 'approx', 'label' => __( 'Relleno del texto al desplazar: no se reproduce', 'digitalisimo-migration' ) ),
 	'ext.loss.threed_text'                  => array( 'section' => 'approx', 'label' => __( 'Texto en 3D: no se reproduce', 'digitalisimo-migration' ) ),
 	'ext.loss.global_badge'                 => array( 'section' => 'approx', 'label' => __( 'Insignia: no se reproduce', 'digitalisimo-migration' ) ),
+	'ext.loss.particles'                    => array( 'section' => 'approx', 'label' => __( 'Partículas en el fondo: no se reproduce', 'digitalisimo-migration' ) ),
 	'ext.loss.animated_gradient_background' => array( 'section' => 'approx', 'label' => __( 'Fondo con degradado animado: no se reproduce', 'digitalisimo-migration' ) ),
 
 	// Descartes aprobados (información, sección «Sin equivalente»).
 	'ext.dropped.background_image_parallax' => array( 'section' => 'dropped', 'label' => __( 'Paralaje de la imagen: sin equivalente (uso marginal, librería sin licencia declarada y efecto sólo decorativo). Se retira; queda en la copia del documento.', 'digitalisimo-migration' ) ),
+	// Sólo para informes guardados antes de que las partículas se convirtieran (ya no se anota).
 	'ext.dropped.particles'                 => array( 'section' => 'dropped', 'label' => __( 'Partículas en el fondo: sin equivalente (lienzo animado continuo sin movimiento reducido y JSON que puede cargar imágenes externas). Se retira; queda en la copia del documento.', 'digitalisimo-migration' ) ),
 	'ext.dropped.cursor_effects'            => array( 'section' => 'dropped', 'label' => __( 'Efectos del cursor: sin equivalente (ocultan el puntero del sistema y usan librerías sin licencia compatible). Se retira; queda en la copia del documento.', 'digitalisimo-migration' ) ),
 	'ext.dropped.ripple_effects'            => array( 'section' => 'dropped', 'label' => __( 'Onda al pulsar: sin equivalente (anulaba todos los enlaces «#» de la página y actuaba fuera del elemento). Se retira; queda en la copia del documento.', 'digitalisimo-migration' ) ),

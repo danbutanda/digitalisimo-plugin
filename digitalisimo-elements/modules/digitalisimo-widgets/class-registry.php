@@ -242,6 +242,11 @@ final class Widget_Registry {
 			'class' => Blockquote_Widget::class,
 			'css'   => 'assets/css/blockquote.css',
 		),
+		'digitalisimo-red-neuronal' => array(
+			'file'  => 'class-red-neuronal.php',
+			'class' => Red_Neuronal_Widget::class,
+			'css'   => 'assets/css/red-neuronal.css',
+		),
 	);
 
 	/** Hojas por variante: cada instancia declara sólo la suya (ver docs/ELEMENTS_FRONT_OBJECTIVE.md). */
@@ -287,7 +292,7 @@ final class Widget_Registry {
 		require_once __DIR__ . '/class-image-shadow.php';
 		Image_Shadow_Extension::init();
 		// Rasgos propios sobre widgets nativos y sobre cualquier elemento.
-		foreach ( array( 'class-posts-terms.php' => Posts_Terms::class, 'class-products-parts.php' => Products_Parts::class, 'class-acf-source.php' => Acf_Source::class, 'class-slides-templates.php' => Slides_Templates::class, 'class-figures.php' => Figures::class, 'class-element-link.php' => Element_Link::class, 'class-author-box-extras.php' => Author_Box_Extras::class, 'class-media-text-extras.php' => Media_Text_Extras::class, 'class-cart-title.php' => Cart_Title::class, 'class-divider-shapes.php' => Divider_Shapes::class, 'class-tooltip.php' => Tooltip::class, 'class-badge.php' => Badge::class, 'class-shortcode-guard.php' => Shortcode_Guard::class, 'class-text-relief.php' => Text_Relief::class, 'class-export-skip.php' => Export_Skip::class ) as $file => $class ) {
+		foreach ( array( 'class-posts-terms.php' => Posts_Terms::class, 'class-products-parts.php' => Products_Parts::class, 'class-acf-source.php' => Acf_Source::class, 'class-slides-templates.php' => Slides_Templates::class, 'class-figures.php' => Figures::class, 'class-element-link.php' => Element_Link::class, 'class-author-box-extras.php' => Author_Box_Extras::class, 'class-media-text-extras.php' => Media_Text_Extras::class, 'class-cart-title.php' => Cart_Title::class, 'class-divider-shapes.php' => Divider_Shapes::class, 'class-tooltip.php' => Tooltip::class, 'class-badge.php' => Badge::class, 'class-shortcode-guard.php' => Shortcode_Guard::class, 'class-text-relief.php' => Text_Relief::class, 'class-export-skip.php' => Export_Skip::class, 'class-particles-background.php' => Particles_Background_Extension::class ) as $file => $class ) {
 			require_once __DIR__ . '/' . $file;
 			$class::init();
 		}
@@ -364,6 +369,13 @@ final class Widget_Registry {
 		if ( ! wp_script_is( 'digitalisimo-carousel-engine', 'registered' ) ) {
 			wp_register_script( 'digitalisimo-carousel-engine', plugins_url( 'assets/js/carousel-engine.js', DIGITALISIMO_ELEMENTS_FILE ), array( 'elementor-frontend' ), DIGITALISIMO_ELEMENTS_VERSION, array( 'in_footer' => true, 'strategy' => 'defer' ) );
 		}
+		// Red neuronal y «Partículas en el fondo»: el mismo motor; el puente del editor sólo en su vista previa.
+		if ( ! wp_script_is( 'digitalisimo-red-neuronal', 'registered' ) ) {
+			wp_register_script( 'digitalisimo-red-neuronal', plugins_url( 'assets/js/red-neuronal.js', DIGITALISIMO_ELEMENTS_FILE ), array(), DIGITALISIMO_ELEMENTS_VERSION, array( 'in_footer' => true, 'strategy' => 'defer' ) );
+		}
+		if ( ! wp_script_is( 'digitalisimo-red-neuronal-editor', 'registered' ) ) {
+			wp_register_script( 'digitalisimo-red-neuronal-editor', plugins_url( 'assets/js/red-neuronal-editor.js', DIGITALISIMO_ELEMENTS_FILE ), array( 'digitalisimo-red-neuronal' ), DIGITALISIMO_ELEMENTS_VERSION, array( 'in_footer' => true ) );
+		}
 		if ( ! wp_script_is( 'digitalisimo-scroll-button', 'registered' ) ) {
 			wp_register_script( 'digitalisimo-scroll-button', plugins_url( 'assets/js/scroll-button.js', DIGITALISIMO_ELEMENTS_FILE ), array(), DIGITALISIMO_ELEMENTS_VERSION, array( 'in_footer' => true, 'strategy' => 'defer' ) );
 		}
@@ -383,6 +395,23 @@ final class Widget_Registry {
 			$manager->register( new $widget['class']() );
 		}
 		self::atomic_widgets( $manager );
+		self::atomic_red_neuronal( $manager );
+	}
+
+	/**
+	 * Red neuronal atómica (`e-digitalisimo-red-neuronal`) para el editor v4 y el MCP: sólo con el núcleo atómico cargado
+	 * y los elementos atómicos activos; si no, no se carga ningún archivo.
+	 */
+	public static function atomic_red_neuronal( $manager ): bool {
+		if ( ! class_exists( '\\Elementor\\Modules\\AtomicWidgets\\Elements\\Base\\Atomic_Widget_Base' ) || ! self::atomic_active() ) {
+			return false;
+		}
+		if ( method_exists( $manager, 'get_widget_types' ) && $manager->get_widget_types( 'e-digitalisimo-red-neuronal' ) ) {
+			return false;
+		}
+		require_once __DIR__ . '/atomic/class-atomic-red-neuronal.php';
+		$manager->register( new Atomic_Red_Neuronal() );
+		return true;
 	}
 
 	/**

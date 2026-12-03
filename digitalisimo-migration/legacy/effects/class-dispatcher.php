@@ -19,6 +19,7 @@ require_once __DIR__ . '/class-motion.php';
 require_once __DIR__ . '/class-sticky.php';
 require_once __DIR__ . '/class-css.php';
 require_once __DIR__ . '/class-expand.php';
+require_once __DIR__ . '/class-particles.php';
 require_once __DIR__ . '/class-traits.php';
 require_once __DIR__ . '/class-page.php';
 
