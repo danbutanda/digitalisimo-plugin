@@ -65,7 +65,9 @@ class Digitalisimo_Integrations_Breadcrumbs {
 		$id     = (int) $post->ID;
 		$pillar = absint( get_post_meta( $id, '_related_pillar', true ) );
 		if ( $pillar && $pillar !== $id ) {
-			if ( 'publish' === get_post_status( $pillar ) ) $items[] = self::item( self::post_name( $pillar ), get_permalink( $pillar ) );
+			// Si el pilar es la portada estática, «Inicio» ya es esa página: no se repite.
+			$front = 'page' === get_option( 'show_on_front' ) && $pillar === absint( get_option( 'page_on_front' ) );
+			if ( ! $front && 'publish' === get_post_status( $pillar ) ) $items[] = self::item( self::post_name( $pillar ), get_permalink( $pillar ) );
 		} elseif ( is_post_type_hierarchical( $post->post_type ) ) {
 			foreach ( array_reverse( get_post_ancestors( $post ) ) as $parent ) if ( 'publish' === get_post_status( $parent ) ) $items[] = self::item( self::post_name( $parent ), get_permalink( $parent ) );
 		} else {
