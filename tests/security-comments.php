@@ -17,6 +17,7 @@ namespace {
 	define( 'ABSPATH', __DIR__ . '/' );
 	define( 'MINUTE_IN_SECONDS', 60 );
 	define( 'DAY_IN_SECONDS', 86400 );
+	define( 'HOUR_IN_SECONDS', 3600 );
 	define( 'DIGITALISIMO_SECURITY_DIR', dirname( __DIR__ ) . '/digitalisimo-security/' );
 	$GLOBALS['t'] = array();
 	function t_reset() {
@@ -64,6 +65,8 @@ namespace {
 	function wp_doing_ajax() { return ! empty( $GLOBALS['t']['ajax'] ); }
 	function is_singular() { return true; }
 	function comments_open() { return true; }
+	function is_admin() { return false; }
+	function post_password_required() { return ! empty( $GLOBALS['t']['password'] ); }
 	function home_url( $p = '' ) { return 'https://sitio.test' . $p; }
 	function number_format_i18n( $n ) { return number_format( (float) $n ); }
 	function wp_strip_all_tags( $t ) { return strip_tags( (string) $t ); }
@@ -105,7 +108,8 @@ namespace {
 	$tok = $G::token( 5, $now - 10 );
 	check( 'ok' === $G::verify( $tok, 5, $now )['state'], 'Una ficha de hace 10 s es válida.' );
 	check( 'fast' === $G::verify( $G::token( 5, $now - 1 ), 5, $now )['state'], 'Una ficha de hace 1 s es demasiado rápida (menos de 3 s).' );
-	check( 'stale' === $G::verify( $G::token( 5, $now - 3 * DAY_IN_SECONDS ), 5, $now )['state'], 'Una ficha de hace 3 días es vieja.' );
+	check( 'ok' === $G::verify( $G::token( 5, $now - 3 * DAY_IN_SECONDS ), 5, $now )['state'], 'Una ficha de hace 3 días sigue valiendo (páginas en caché hasta 7 días).' );
+	check( 'stale' === $G::verify( $G::token( 5, $now - 8 * DAY_IN_SECONDS ), 5, $now )['state'], 'Una ficha de hace 8 días es vieja.' );
 	check( 'invalid' === $G::verify( $G::token( 6, $now - 10 ), 5, $now )['state'], 'La ficha de otra entrada no vale.' );
 	check( 'invalid' === $G::verify( substr( $tok, 0, -1 ) . ( 'a' === substr( $tok, -1 ) ? 'b' : 'a' ), 5, $now )['state'], 'Una firma alterada no vale.' );
 	check( 'invalid' === $G::verify( $G::token( 5, $now + 600 ), 5, $now )['state'], 'Una ficha del futuro no vale.' );
@@ -129,8 +133,9 @@ namespace {
 	check( is_wp_error( $r ) && 403 === $r->get_error_data(), 'POST directo sin ficha tras la gracia: rechazado con 403.' );
 	$r = submit( $clean, array( 'digi_cmt_ficha' => '1700000000.' . str_repeat( 'a', 32 ) ) );
 	check( is_wp_error( $r ) && 403 === $r->get_error_data(), 'Ficha falsa: rechazada.' );
-	$r = submit( $clean, array( 'digi_cmt_ficha' => $G::token( 5, time() - 3 * DAY_IN_SECONDS ) ) );
-	check( is_wp_error( $r ) && 403 === $r->get_error_data(), 'Ficha de más de 2 días (página en caché sin JavaScript, o un robot que la guardó): rechazada con «recarga la página», no a moderación.' );
+	check( 1 === submit( $clean, array( 'digi_cmt_ficha' => $G::token( 5, time() - 3 * DAY_IN_SECONDS ) ) ), 'Sin JavaScript (o con la API bloqueada a visitantes), una página en caché de 3 días comenta normal.' );
+	check( 0 === submit( $clean, array( 'digi_cmt_ficha' => $G::token( 5, time() - 9 * DAY_IN_SECONDS ) ) ), 'Ficha auténtica de más de 7 días: espera moderación (ni se rechaza ni se publica sola).' );
+	check( 'spam' === submit( $spam_ru, array( 'digi_cmt_ficha' => $G::token( 5, time() - 9 * DAY_IN_SECONDS ) ) ), 'Ficha vieja con spam: a spam.' );
 	$GLOBALS['t']['options']['digitalisimo_security_comments_since'] = time() - 3600;
 	check( 0 === submit( $clean, array() ), 'Durante la gracia tras activar, sin ficha va a moderación (no se rechaza ni se publica).' );
 	check( 'spam' === submit( $spam_ru, array() ), 'Durante la gracia, sin ficha y con spam: a spam, nunca a moderación ni publicado.' );
@@ -138,17 +143,27 @@ namespace {
 	$GLOBALS['t']['ajax'] = true;
 	check( 0 === submit( $clean, array() ), 'Un formulario por AJAX de otro plugin no trae la ficha: espera moderación, no se rechaza.' );
 	$GLOBALS['t']['ajax'] = false;
-	// Un tema con formulario hecho a mano: cargó la plantilla de comentarios sin el formulario de WordPress.
-	$G::reset();
-	$G::template_seen( 'comments.php' );
-	$G::footer_check();
-	check( $G::custom_form() && 0 === submit( $clean, array() ), 'Formulario hecho a mano detectado: lo que llega sin ficha espera moderación (no 403).' );
-	unset( $GLOBALS['t']['options'][ $G::CUSTOM_FORM ] );
-	$G::reset();
-	$G::template_seen( 'comments.php' );
-	ob_start(); $G::form_fields( 5 ); ob_end_clean();
-	$G::footer_check();
+	// Formularios hechos a mano: sólo cuando la página imprime un formulario hacia wp-comments-post.php sin la ficha.
+	ob_start(); $G::form_fields( 5 ); $ours = ob_get_clean();
+	$wp_form  = '<form action="https://sitio.test/wp-comments-post.php" method="post" id="commentform"><textarea name="comment"></textarea>' . $ours . '</form>';
+	$hand     = '<form class="mi-form" method="post" action="/wp-comments-post.php"><input name="author"><textarea name="comment"></textarea></form>';
+	check( ! $G::has_custom_form( $wp_form ) && $G::has_custom_form( $hand ) && $G::has_custom_form( $wp_form . $hand ), 'Detecta el formulario hecho a mano y no el de WordPress con la ficha.' );
+	check( ! $G::has_custom_form( '<p>Sólo los compradores verificados pueden dejar una reseña.</p><form action="/?s=1"></form>' ), 'Sin formulario de comentarios (reseñas sólo de compradores, usuario sin permiso): no se marca.' );
+	$G::scan_html( $wp_form );
 	check( ! $G::custom_form(), 'Con el formulario de WordPress no se marca como hecho a mano.' );
+	$G::scan_html( $hand );
+	check( $G::custom_form() && 0 === submit( $clean, array() ), 'Formulario hecho a mano visto: lo que llega sin ficha espera moderación (no 403).' );
+	unset( $GLOBALS['t']['options'][ $G::CUSTOM_FORM ] );
+	$GLOBALS['t']['password'] = true;
+	$level = ob_get_level();
+	$G::watch_form();
+	check( $level === ob_get_level() && ! isset( $GLOBALS['t']['options'][ $G::FORM_CHECK ] ), 'Una entrada con contraseña no se revisa (no imprime el formulario).' );
+	$GLOBALS['t']['password'] = false;
+	$G::watch_form();
+	check( $level + 1 === ob_get_level(), 'Una entrada pública con comentarios abiertos se revisa (una vez por hora).' );
+	ob_end_clean();
+	$G::watch_form();
+	check( $level === ob_get_level(), 'Dentro de la hora no se vuelve a revisar.' );
 	$GLOBALS['t']['options']['digitalisimo_security_comments'] = array( 'values' => array( 'require_token' => 0 ), 'inherit' => array() );
 	check( 0 === submit( $clean, array() ), 'Con «Rechazar lo que no sale del formulario» apagado, sin ficha espera moderación.' );
 	unset( $GLOBALS['t']['options']['digitalisimo_security_comments'] );
@@ -191,7 +206,8 @@ namespace {
 	$GLOBALS['t']['transients'] = array();
 	check( 'spam' === submit( array_merge( $clean, array( 'comment_content' => 'El mejor casino en línea' ) ), array( 'digi_cmt_ficha' => $G::token( 5, time() - 20 ) ) ), 'casino: spam.' );
 	check( 1 === submit( array_merge( $clean, array( 'comment_content' => 'Ocasionalmente compro aquí' ) ), array( 'digi_cmt_ficha' => $G::token( 5, time() - 20 ) ) ), 'Una palabra de la lista dentro de otra (Ocasionalmente) no cuenta.' );
-	foreach ( array( 'Si prestamos atención se entiende mejor.', 'Terminé el diplomado y la diplomacia del curso me encantó.', 'Mi tarjeta madre tiene 4 slots de RAM.', 'La pornografía infantil debe denunciarse siempre.', 'Ofrecen préstamos para pymes?' ) as $legit ) {
+	check( ! in_array( 'apuestas', $S::words(), true ) && ! in_array( 'préstamos', $S::words(), true ) && ! in_array( 'slots', $S::words(), true ), 'Sin «apuestas», «préstamos» ni «slots» en la lista de fábrica.' );
+	foreach ( array( 'Si prestamos atención se entiende mejor.', 'Terminé el diplomado y la diplomacia del curso me encantó.', 'Mi tarjeta madre tiene 4 slots de RAM.', 'La pornografía infantil debe denunciarse siempre.', 'Ofrecen préstamos para pymes?', '¿Por qué apuestas por React en vez de Vue?' ) as $legit ) {
 		$GLOBALS['t']['transients'] = array();
 		check( 1 === submit( array_merge( $clean, array( 'comment_content' => $legit ) ), array( 'digi_cmt_ficha' => $G::token( 5, time() - 20 ) ) ), "Texto legítimo no es spam: «{$legit}»" );
 	}

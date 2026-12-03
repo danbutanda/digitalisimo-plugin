@@ -17,6 +17,7 @@ namespace {
 	define( 'OBJECT_K', 'OBJECT_K' );
 	define( 'MINUTE_IN_SECONDS', 60 );
 	define( 'DAY_IN_SECONDS', 86400 );
+	define( 'HOUR_IN_SECONDS', 3600 );
 	// Los respaldos van a una carpeta fuera de lo público (aquí, una carpeta temporal de la prueba).
 	define( 'DIGITALISIMO_SECURITY_BACKUP_DIR', sys_get_temp_dir() . '/digi-sec-cleanup-' . getmypid() . '/privado' );
 	if ( ! class_exists( 'PDO' ) || ! in_array( 'sqlite', PDO::getAvailableDrivers(), true ) ) { fwrite( STDERR, "FALLO: esta prueba necesita PDO SQLite.\n" ); exit( 1 ); }
@@ -306,6 +307,9 @@ namespace {
 	check( array() === $C::spam_reasons( array( 'comment_content' => 'Si prestamos atención se entiende, y el diplomado es bueno.' ), $cfg ), '«prestamos atención» y «diplomado» no son spam.' );
 	check( array( 'word:casino' ) === $C::spam_reasons( array( 'comment_content' => 'El mejor casino https://k.example' ), $cfg ), 'Palabra más enlace: sí.' );
 	check( array() === $C::spam_reasons( array( 'comment_content' => 'Gracias.', 'comment_author_url' => 'https://ana.example' ), $cfg ), 'La web del autor sola, no.' );
+	check( array() === $C::spam_reasons( array( 'comment_content' => 'Fuimos al casino del pueblo a comer, muy rico.', 'comment_author' => 'Luis', 'comment_author_url' => 'https://luisblog.example' ), $cfg ), 'Palabra de la lista más la web del autor (sin enlace en el texto): no se borra.' );
+	$cfg2 = array_merge( $cfg, array( 'words' => array_merge( $cfg['words'], array( 'apuestas' ) ) ) );
+	check( array() === $C::spam_reasons( array( 'comment_content' => '¿Por qué apuestas por React en vez de Vue?', 'comment_author' => 'Juan', 'comment_author_url' => 'https://juanblog.mx' ), $cfg2 ), '«¿Por qué apuestas por React…?» con web del autor no se borra aunque «apuestas» esté en la lista.' );
 	$preview = $C::preview( 'rules' );
 	check( count( $preview['sample'] ) >= 10, 'La vista previa muestra al menos 10 ejemplos.' );
 
@@ -353,6 +357,16 @@ namespace {
 	list( $job ) = $drive();
 	check( 'open' === get_post( 1 )->comment_status && 'open' === get_post( 10 )->comment_status && 'open' === get_post( 11 )->comment_status, 'Reabrir devuelve también lo que cerró el intento que murió.' );
 
+	/* 6f2. Reabrir con una parte perdida: lo demás se reabre, pero el cierre no queda «Deshecho». */
+	$job = $C::start( 'close', array( 'products' => false ) );
+	list( $job ) = $drive();
+	$closed_run = $job['id'];
+	@unlink( Digitalisimo\Security\Comments\Cleaner::part_path( $closed_run, 'posts', 1 ) );
+	$job = $C::start( 'reopen', array( 'run' => $closed_run ) );
+	list( $job ) = $drive();
+	check( 'failed' === $C::run( $closed_run )['status'], 'Reabrir sin una parte no marca «Deshecho»: ' . json_encode( $C::run( $closed_run ) ) );
+	$db->query( "UPDATE wp_posts SET comment_status = 'open' WHERE ID IN (1, 4, 10, 11)" );
+
 	/* 6g. La petición muere a mitad del borrado: las entradas ya estaban anotadas y comment_count queda bien. */
 	$GLOBALS['boom'] = 1;
 	$job = $C::start( 'clean', array( 'filter' => 'rules' ) );
@@ -363,6 +377,32 @@ namespace {
 	check( 'done' === $job['phase'] && (int) get_post( 1 )->comment_count === $count( "comment_post_ID = 1 AND comment_approved = '1'" ), 'comment_count queda bien aunque una petición muriera a la mitad.' );
 	$job = $C::start( 'undo', array( 'run' => $job['id'] ) );
 	list( $job ) = $drive();
+
+	/* 6h. Reintentar «Deshacer» repone las metas que falten de comentarios que ya están. */
+	$db->pdo->prepare( "INSERT INTO wp_comments (comment_post_ID, comment_author, comment_author_email, comment_content, comment_approved, comment_type) VALUES (4, 'Bot', 'metas@spam.example', 'x', 'spam', 'comment')" )->execute();
+	$mx = (int) $db->pdo->lastInsertId();
+	$db->query( "INSERT INTO wp_commentmeta (comment_id, meta_key, meta_value) VALUES ($mx, 'a', '1'), ($mx, 'b', '2')" );
+	$job = $C::start( 'clean', array( 'filter' => 'spam' ) );
+	list( $job ) = $drive();
+	$mrun = $job['id'];
+	$job = $C::start( 'undo', array( 'run' => $mrun ) );
+	list( $job ) = $drive();
+	$db->query( "DELETE FROM wp_commentmeta WHERE comment_id = $mx AND meta_key = 'b'" );
+	invoke( 'save_run', array( 'id' => $mrun, 'status' => 'failed' ) );
+	$job = $C::start( 'undo', array( 'run' => $mrun ) );
+	list( $job ) = $drive();
+	check( 2 === (int) $db->get_var( "SELECT COUNT(*) FROM wp_commentmeta WHERE comment_id = $mx" ), 'El reintento repone la meta que faltaba.' );
+	$db->query( "DELETE FROM wp_commentmeta WHERE comment_id = $mx" );
+	$db->query( "DELETE FROM wp_comments WHERE comment_ID = $mx" );
+
+	/* 6i. Archivos temporales huérfanos y index.php en todas las carpetas. */
+	$rdir = $C::dir( $mrun, false );
+	file_put_contents( $rdir . '/part-000009.php.tmp', 'x' );
+	touch( $rdir . '/part-000009.php.tmp', time() - 7200 );
+	$C::expire();
+	check( ! file_exists( $rdir . '/part-000009.php.tmp' ), 'Los .tmp huérfanos de más de una hora se borran.' );
+	check( is_file( $rdir . '/index.php' ) && is_file( dirname( $rdir ) . '/index.php' ) && is_file( dirname( dirname( $rdir ) ) . '/index.php' ), 'index.php en la carpeta del trabajo, en la del sitio y en la de arriba.' );
+	check( ! method_exists( $C, 'remove_all' ), 'Sin Cleaner::remove_all() sin uso.' );
 
 	/* 7. La detección cuenta sin tipos internos. */
 	foreach ( array( 1, 2, 4, 10, 11 ) as $p ) wp_update_comment_count_now( $p );
