@@ -10,7 +10,10 @@
  *   3. si la página de la tienda tiene SEO propio (título o descripción escritos), manda;
  *   4. cualquier archivo de un tipo de contenido y la página de entradas usan su enlace permanente (con su barra y su
  *      paginado); un archivo de autor también lleva la barra del sitio;
- *   5. las páginas de comentarios (/entrada/comment-page-2/) apuntan su canonical a la entrada, no a sí mismas.
+ *   5. las páginas de comentarios (/entrada/comment-page-2/) apuntan su canonical a la entrada, no a sí mismas;
+ *   6. con la tienda como portada, el canonical es la raíz (y /page/2/), no /tienda/, que redirige a la portada;
+ *   7. una búsqueda dentro de un tipo (?s=x&post_type=product) se titula «Resultados para: x».
+ * `get_post_type_archive_link()` y `get_permalink()` se comportan como en WordPress con WooCommerce.
  * Dominios y textos inventados.
  */
 require_once __DIR__ . '/fixtures/php74.php';
@@ -50,7 +53,8 @@ function is_tag() { return false; }
 function is_front_page() { return digi_q( 'front' ); }
 function is_home() { return digi_q( 'home' ); }
 function is_author() { return digi_q( 'author' ); }
-function is_search() { return false; }
+function is_search() { return digi_q( 'search' ); }
+function get_search_query( $escaped = true ) { return (string) ( $GLOBALS['q']['search'] ?? '' ); }
 function is_paged() { return (int) ( $GLOBALS['q']['paged'] ?? 0 ) > 1; }
 function is_post_type_archive( $type = '' ) { return digi_q( 'pta' ) && ( '' === $type || in_array( $GLOBALS['q']['post_type'], (array) $type, true ) ); }
 function is_feed() { return false; }
@@ -59,18 +63,22 @@ function get_query_var( $key, $default = '' ) { $map = array( 'post_type' => $GL
 function get_queried_object() { return $GLOBALS['q']['object'] ?? null; }
 function get_queried_object_id() { $o = get_queried_object(); return $o instanceof WP_Post ? $o->ID : 0; }
 function get_post_type_object( $type ) { return $GLOBALS['types'][ $type ] ?? null; }
-function get_option( $key, $default = false ) { $o = array( 'page_for_posts' => $GLOBALS['q']['page_for_posts'] ?? 0, 'show_on_front' => 'page', 'permalink_structure' => $GLOBALS['structure'] ); return $o[ $key ] ?? $default; }
+function get_option( $key, $default = false ) { $o = array( 'page_for_posts' => $GLOBALS['q']['page_for_posts'] ?? 0, 'page_on_front' => $GLOBALS['q']['page_on_front'] ?? 0, 'show_on_front' => 'page', 'permalink_structure' => $GLOBALS['structure'] ); return $o[ $key ] ?? $default; }
 function home_url( $path = '' ) { return 'https://s.test' . ( '' === $path ? '' : '/' . ltrim( $path, '/' ) ); }
 function trailingslashit( $s ) { return rtrim( $s, '/\\' ) . '/'; }
 function untrailingslashit( $s ) { return rtrim( $s, '/\\' ); }
 function user_trailingslashit( $s, $type = '' ) { return '/' === substr( $GLOBALS['structure'], -1 ) ? trailingslashit( $s ) : untrailingslashit( $s ); }
 function add_query_arg( $args, $url = '' ) { if ( ! is_array( $args ) ) { $args = array( $args => $url ); $url = func_get_arg( 2 ); } if ( ! $args ) return $url; return $url . ( false === strpos( $url, '?' ) ? '?' : '&' ) . http_build_query( $args ); }
-function get_permalink( $id ) { $p = $GLOBALS['posts'][ (int) ( is_object( $id ) ? $id->ID : $id ) ] ?? null; return $p ? home_url( user_trailingslashit( $p->slug ) ) : false; }
+// Como WordPress: la página de portada tiene la raíz como enlace permanente.
+function get_permalink( $id ) { $id = (int) ( is_object( $id ) ? $id->ID : $id ); $p = $GLOBALS['posts'][ $id ] ?? null; if ( $p && $id === (int) get_option( 'page_on_front' ) ) return home_url( '/' ); return $p ? home_url( user_trailingslashit( $p->slug ) ) : false; }
+// Como WordPress (wp-includes/link-template.php): sale del `has_archive` del tipo (WooCommerce lo pone con el slug de la
+// página de la tienda) y no sabe si esa página es la portada.
 function get_post_type_archive_link( $type ) {
-	if ( 'product' === $type && function_exists( 'wc_get_page_id' ) ) return get_permalink( wc_get_page_id( 'shop' ) );
 	$o = get_post_type_object( $type );
 	if ( ! $o || ! $o->has_archive ) return false;
-	return '' === $GLOBALS['structure'] ? home_url( '?post_type=' . $type ) : home_url( user_trailingslashit( $type, 'post_type_archive' ) );
+	if ( '' === $GLOBALS['structure'] ) return home_url( '?post_type=' . $type );
+	$slug = true === $o->has_archive ? $type : $o->has_archive;
+	return home_url( user_trailingslashit( $slug, 'post_type_archive' ) );
 }
 function wc_get_page_id( $page ) { return 'shop' === $page ? (int) ( $GLOBALS['q']['shop'] ?? -1 ) : -1; }
 function get_post( $id ) { return $GLOBALS['posts'][ (int) ( is_object( $id ) ? $id->ID : $id ) ] ?? null; }
@@ -150,6 +158,20 @@ check( 'https://s.test/?post_type=portafolio&paged=2' === $c['canonical'], 'Enla
 $GLOBALS['structure'] = '/%postname%/';
 $c = $ctx( array( 'front' => true, 'home' => true ), '' );
 check( 'https://s.test/' === $c['canonical'], 'Portada de últimas entradas: «' . $c['canonical'] . '».' );
+
+// 6. La tienda como portada (WooCommerce con page_on_front = la tienda): WooCommerce deja is_post_type_archive, is_page y
+//    is_front_page, y el objeto consultado es el tipo product. El canonical es la raíz, no /tienda/ (que redirige a la
+//    portada), y su paginado /page/2/.
+$front_shop = $shop + array( 'object' => $GLOBALS['types']['product'], 'front' => true, 'page_on_front' => 50 );
+$c = $ctx( $front_shop, '' );
+check( 'https://s.test/' === $c['canonical'], 'Tienda en la portada: canonical a la raíz: «' . $c['canonical'] . '».' );
+$c = $ctx( $front_shop + array( 'paged' => 2 ), 'page/2' );
+check( 'https://s.test/page/2/' === $c['canonical'], 'Tienda en la portada, página 2: «' . $c['canonical'] . '».' );
+
+// 7. Búsqueda dentro de un tipo (?s=llave&post_type=product): manda la búsqueda, no el archivo de la tienda.
+$c = $ctx( $shop + array( 'object' => $GLOBALS['types']['product'], 'search' => 'llave' ), '' );
+check( 'Resultados para: llave' === $c['title'], 'Búsqueda de productos: «Resultados para: llave», no el título de la tienda: «' . $c['title'] . '».' );
+check( false === strpos( (string) $c['canonical'], '/tienda/' ), 'Búsqueda de productos: el canonical no es la tienda: «' . $c['canonical'] . '».' );
 
 // 5. Páginas de comentarios: canonical a la entrada.
 $c = $ctx( array( 'singular' => true, 'object' => $GLOBALS['posts'][9], 'cpage' => 2 ), 'entrada/comment-page-2' );

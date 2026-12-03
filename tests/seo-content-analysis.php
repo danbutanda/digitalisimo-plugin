@@ -5,6 +5,7 @@
  * repetidos, subtítulos), formas de palabra de la keyword, keywords secundarias, canibalización y que el resultado en
  * inglés no cambia.
  */
+require_once __DIR__ . '/fixtures/php74.php';
 define( 'ABSPATH', __DIR__ );
 function add_action() {}
 function wp_strip_all_tags( $text ) { return trim( strip_tags( (string) $text ) ); }
@@ -81,9 +82,15 @@ $pairs = array(
 	array( 'reparación de calentadores', 'reparaciones del calentador' ), array( 'el mejor taller', 'mejores talleres' ),
 );
 foreach ( $pairs as $p ) check( $K::contains( $p[1], $p[0], true ), "Formas: «{$p[0]}» debe encontrarse en «{$p[1]}»." );
-foreach ( array( array( 'plomero en Monterrey', 'plomero en Saltillo' ), array( 'carro', 'carrito' ), array( 'plomero en Monterrey', 'Monterrey tiene un plomero' ), array( 'casa', 'casino' ) ) as $p ) check( ! $K::contains( $p[1], $p[0], true ), "Formas: «{$p[0]}» no debe encontrarse en «{$p[1]}»." );
+foreach ( array( array( 'plomero en Monterrey', 'plomero en Saltillo' ), array( 'carro', 'carrito' ), array( 'plomero en Monterrey', 'Monterrey tiene un plomero' ), array( 'casa', 'casino' ),
+	// Revisión: el género sólo une oficios y personas; «casa» no es «caso», ni «pena» es «pene», ni «puerta» es «puerto».
+	array( 'casa', 'un caso' ), array( 'casas', 'los casos' ), array( 'pena', 'pene' ), array( 'puerta', 'puerto' ), array( 'modo', 'la moda' ),
+	// Revisión: una coincidencia no cruza el fin de una oración.
+	array( 'plomero en Monterrey', 'Llama al plomero. En Monterrey atendemos todo el día.' ), array( 'fuga de gas', '¿Tienes una fuga? De gas, de agua o de luz.' ),
+) as $p ) check( ! $K::contains( $p[1], $p[0], true ), "Formas: «{$p[0]}» no debe encontrarse en «{$p[1]}»." );
 check( ! $K::contains( 'Somos plomeros de Monterrey.', 'plomero en Monterrey' ), 'Sin $forms la comparación sigue siendo la de antes (literal).' );
 check( 3 === $K::count( 'Plomeros de Monterrey. Un plomero en Monterrey. La plomera de Monterrey.', 'plomero en Monterrey', true ), 'Cuenta las tres formas.' );
+foreach ( array( array( 'médico', 'una médica' ), array( 'psicólogo', 'psicólogas' ), array( 'veterinario', 'veterinarias' ), array( 'patrón', 'la patrona' ), array( 'mexicano', 'mexicanas' ) ) as $p ) check( $K::contains( $p[1], $p[0], true ), "Género de oficios y personas: «{$p[0]}» en «{$p[1]}»." );
 check( $K::same( 'plomero en Monterrey', 'Plomeros de Monterrey' ) && ! $K::same( 'plomero en Monterrey', 'plomero Saltillo' ) && ! $K::same( 'plomero en Monterrey', 'plomero' ), 'Misma búsqueda con otra forma, no otra búsqueda.' );
 
 // 5. Textos de referencia.
@@ -114,6 +121,16 @@ check( 4 === $r['stats']['passive'] && 'warn' === $c['passive_voice']['status'],
 check( false !== strpos( $c['passive_voice']['detail'], 'fue reparada' ), 'Pasiva: el detalle da un ejemplo (' . $c['passive_voice']['detail'] . ').' );
 check( isset( $c['se_passive'] ) && 'info' === $c['se_passive']['status'] && 1 === $r['stats']['se_passive'], 'Pasiva con «se»: aviso suave que no puntúa.' );
 check( ! isset( $R::analyze( $facil )['stats']['se_passive'] ) || 0 === $R::analyze( $facil )['stats']['se_passive'], 'Sin «se» pasivo no hay aviso.' );
+
+// Revisión: los shortcodes no cuentan como texto; «no» y «etc.» al final cierran la oración.
+$b = $R::blocks( '<p>[gallery ids="1,2,3"] Hola mundo. [boton url="/x/"]Pide tu cita[/boton]</p>' );
+check( 'Hola mundo. Pide tu cita' === $b[0]['text'], 'Sin shortcodes: «' . $b[0]['text'] . '».' );
+check( 2 === count( $R::sentences( 'Le dije que no. Luego llamé al técnico.' ) ) && 2 === count( $R::sentences( 'Traemos pinzas, llaves, etc. Todo listo para trabajar.' ) ), '«no.» y «etc.» al final cierran la oración.' );
+check( 1 === count( $R::sentences( 'El Dr. Pérez y la Lic. Ruiz atienden en la Av. Juárez.' ) ), 'Dr., Lic. y Av. no cortan la oración.' );
+// Revisión: participios que funcionan como adjetivo no son pasiva.
+$adj = '<p>Mi hermano es educado. Juan es casado y su papá ya es jubilado. El cupo es limitado. Ella es muy ocupada. El técnico es capacitado y es certificado por la norma. Llámanos hoy para agendar una visita a tu casa o negocio con el equipo de siempre, sin costo de revisión y con precio cerrado antes de empezar.</p>';
+$r = $R::analyze( $adj );
+check( 1 === $r['stats']['passive'], 'Participios adjetivales (educado, casado, jubilado, limitado, capacitado) no cuentan; «es certificado por» sí: ' . $r['stats']['passive'] );
 
 // Párrafos largos y subtítulos cada ~300 palabras.
 $frase = 'Texto claro y corto para el lector. ';
@@ -164,8 +181,15 @@ $en_cases = array(
 	array( array( 'keyword' => 'shoes', 'title' => 'Shoe store pages', 'description' => '', 'url' => 'https://s.test/shoe/', 'home' => 'https://s.test/', 'html' => $en_html ), 60, '{"keyword_title":"fail","keyword_description":"warn","keyword_slug":"warn","keyword_intro":"pass","keyword_subheadings":"warn","keyword_alt":"warn","keyword_density":"warn","keyword_unique":"pass","content_length":"fail","title_length":"warn","description_length":"fail","slug_length":"pass","links_internal":"pass","links_external":"info","short_paragraphs":"pass","media":"pass"}', 'Aparece 1 vez (0.4 %). Es poco: el tema puede no quedar claro.' ),
 );
 foreach ( $en_cases as $i => $case ) {
-	$r = $a::analyze( $case[0] );
+	// Revisión: en otro idioma tampoco cambia con páginas de texto casi igual (eso es del análisis en español).
+	$r = $a::analyze( $case[0] + array( 'similar' => array( array( 'title' => 'Copy of the page', 'similarity' => 90 ) ) ) );
 	check( $case[1] === $r['score'] && $case[2] === json_encode( $status( $r ) ) && $case[3] === $by_id( $r['checks'] )['keyword_density']['detail'], "Inglés {$i}: el resultado cambió: " . $r['score'] . ' ' . json_encode( $status( $r ) ) );
 	check( ! $r['readability']['applies'] && array() === $r['secondary'], "Inglés {$i}: sin legibilidad en español ni secundarias." );
 }
+// Revisión: las páginas «casi iguales» salen del análisis del sitio sin sus grupos informativos (productos parecidos,
+// que nunca se redirigen).
+class Digitalisimo_Integrations_Site_Analysis { public static function results() { return array( 'clusters' => array( array( 'inform' => false, 'ids' => array( 7, 8 ), 'max' => 0.82 ), array( 'inform' => true, 'ids' => array( 7, 9 ), 'max' => 0.95 ) ) ); } }
+function get_the_title( $id ) { return 'Página ' . (int) $id; }
+$similar = digi_test_accessible( new ReflectionMethod( $a, 'similar' ) )->invoke( null, 7 );
+check( array( array( 'title' => 'Página 8', 'similarity' => 82 ) ) === $similar, 'Sólo el grupo que no es informativo: ' . json_encode( $similar ) );
 echo "Análisis de contenido: comprobaciones, estados y puntuación correctos; legibilidad, formas de palabra y secundarias en español.\n";

@@ -48,23 +48,39 @@ function wp_is_post_revision( $id ) { return false; }
 function current_user_can( $cap, $id = 0 ) { return $GLOBALS['caps']; }
 function wp_verify_nonce( $nonce, $action ) { return 'ok-' . $action === $nonce; }
 function wp_nonce_field( $action, $name ) { echo '<input type="hidden" name="' . $name . '" value="ok-' . $action . '">'; }
-function get_hidden_columns( $screen ) { return array(); }
 
 class WP_Post { public $ID; public $post_title = ''; public $post_type = 'post'; public $post_status = 'publish'; public $post_content = ''; public $post_excerpt = ''; public function __construct( $a ) { foreach ( $a as $k => $v ) $this->$k = $v; } }
 class Digitalisimo_Integrations_Settings { public static function get( $k, $d = '' ) { return $d; } public static function sanitize_template( $v, $desc = false ) { return trim( strip_tags( (string) $v ) ); } }
 class Digitalisimo_Integrations_SEO_Resolver { public static function option( $k, $d = null ) { return $d; } }
 class Digitalisimo_Integrations_Editorial { public static function content_types() { return array( 'post', 'page', 'product', 'servicio' ); } }
-class Digitalisimo_Integrations_SEO_Suite {
-	const P = 'digitalisimo_seo_';
-	public static function snippet_for( $p ) { $t = get_post_meta( $p->ID, 'digitalisimo_seo_title', true ); $d = get_post_meta( $p->ID, 'digitalisimo_seo_description', true ); return array( 'id' => $p->ID, 'title' => $t ?: $p->post_title . ' | Sitio de Prueba', 'description' => $d, 'canonical' => get_permalink( $p ) ); }
-	public static function post_noindex( $id ) { return '1' === get_post_meta( $id, 'digitalisimo_seo_noindex', true ); }
-}
-class Digitalisimo_Integrations_Schema_Graph { public static function entity_type( $p ) { get_post_meta( $p->ID, 'digitalisimo_seo_schema_type', true ); return 'post' === $p->post_type ? 'BlogPosting' : ( 'product' === $p->post_type ? 'Product' : '' ); } }
-class Digitalisimo_Integrations_Site_Analysis { public static function results() { $GLOBALS['queries']++; return $GLOBALS['analysis']; } }
-class Digitalisimo_Integrations_Links { public static function counts( array $ids ) { $GLOBALS['queries'] += 2; return array_fill_keys( $ids, array( 'internal' => 1, 'external' => 0, 'incoming' => 2 ) ); } }
+// Opciones: la primera lectura de una opción que no se carga sola cuesta una consulta.
+$GLOBALS['options'] = array(); $GLOBALS['options_read'] = array(); $GLOBALS['hidden_cols'] = array();
+function get_option( $key, $default = false ) { if ( empty( $GLOBALS['options_read'][ $key ] ) ) { $GLOBALS['options_read'][ $key ] = true; $GLOBALS['queries']++; } return array_key_exists( $key, $GLOBALS['options'] ) ? $GLOBALS['options'][ $key ] : $default; }
+function get_bloginfo( $k ) { return 'description' === $k ? 'Lema del sitio.' : 'Sitio de Prueba'; }
+function strip_shortcodes( $t ) { return (string) $t; }
+function get_post_field( $f, $id ) { $p = get_post( $id ); return $p ? (string) ( $p->$f ?? '' ) : ''; }
+function is_paged() { return false; }
+function is_search() { return false; }
+function wp_date( $f ) { return gmdate( $f ); }
+function get_the_terms( $id, $tax ) { return array(); }
+function is_protected_meta( $k ) { return false; }
+function taxonomy_exists( $t ) { return false; }
+function get_current_screen() { return (object) array( 'id' => 'edit-post', 'base' => 'edit', 'post_type' => 'post' ); }
+function get_hidden_columns( $screen ) { return $GLOBALS['hidden_cols']; }
+function sanitize_title( $t ) { return trim( preg_replace( '/[^a-z0-9]+/', '-', strtolower( remove_accents( (string) $t ) ) ), '-' ); }
+function wp_list_pluck( $list, $field ) { return array_map( function( $o ) use ( $field ) { return is_object( $o ) ? $o->$field : $o[ $field ]; }, (array) $list ); }
+define( 'WEEK_IN_SECONDS', 604800 ); define( 'MINUTE_IN_SECONDS', 60 ); define( 'HOUR_IN_SECONDS', 3600 ); define( 'DAY_IN_SECONDS', 86400 );
+$GLOBALS['wpdb'] = new class {
+	public $prefix = 'wp_'; public $posts = 'wp_posts'; public $postmeta = 'wp_postmeta';
+	public function prepare( $q, ...$a ) { foreach ( $a as $v ) $q = preg_replace( '/%[sd]/', is_int( $v ) ? (string) $v : "'" . addslashes( (string) $v ) . "'", $q, 1 ); return $q; }
+	public function get_results( $q, $o = null ) { $GLOBALS['queries']++; return array(); }
+	public function esc_like( $t ) { return $t; }
+};
 
-require __DIR__ . '/../digitalisimo-seo/includes/class-keyword-match.php';
-require __DIR__ . '/../digitalisimo-seo/includes/class-content-analysis.php';
+// Las clases reales que pintan las columnas (título y descripción efectivos, noindex, schema, análisis del sitio).
+foreach ( array( 'class-seo-variables.php', 'class-seo-suite.php', 'schema/class-schema-graph.php', 'class-site-analysis.php', 'class-index-hygiene.php', 'class-links.php' ) as $f ) require __DIR__ . '/../digitalisimo-seo/includes/' . $f;
+require_once __DIR__ . '/../digitalisimo-seo/includes/class-keyword-match.php';
+require_once __DIR__ . '/../digitalisimo-seo/includes/class-content-analysis.php';
 require __DIR__ . '/../digitalisimo-seo/includes/class-seo-bulk.php';
 $file = __DIR__ . '/../digitalisimo-seo/includes/class-seo-columns.php';
 function check( $ok, $message ) { if ( ! $ok ) throw new RuntimeException( $message ); }
@@ -97,8 +113,9 @@ $build = function( $n ) {
 	}
 	$GLOBALS['posts'][900] = new WP_Post( array( 'ID' => 900, 'post_title' => 'Guía de plomería' ) );
 	$GLOBALS['posts'][901] = new WP_Post( array( 'ID' => 901, 'post_title' => 'Plomero 3 (otra)' ) );
+	$GLOBALS['posts'][902] = new WP_Post( array( 'ID' => 902, 'post_title' => 'Producto parecido' ) );
 	$GLOBALS['wp_query'] = (object) array( 'posts' => $rows );
-	$GLOBALS['analysis'] = array( 'same_kw' => array( array( 'keyword' => 'plomero 3', 'ids' => array( 3, 901 ) ) ), 'clusters' => array() );
+	$GLOBALS['options'] = array( 'digitalisimo_seo_analysis_results' => array( 'same_kw' => array( array( 'keyword' => 'plomero 3', 'ids' => array( 3, 901 ) ) ), 'clusters' => array( array( 'inform' => true, 'ids' => array( 7, 902 ), 'max' => 0.9 ) ) ) ); $GLOBALS['options_read'] = array();
 	$C = 'Digitalisimo_Integrations_SEO_Columns';
 	$C::reset();
 	$out = array();
@@ -110,6 +127,7 @@ list( $out, $q50 ) = $build( 50 );
 check( $q50 === $q10 && $q50 <= 5, "Sin consultas por fila: {$q10} con 10 filas y {$q50} con 50." );
 check( false !== strpos( $out[1]['digitalisimo_keyword'], '<strong>plomero 1</strong>' ) && false !== strpos( $out[1]['digitalisimo_keyword'], 'fugas, drenajes' ), 'Principal en negrita y secundarias aparte: ' . $out[1]['digitalisimo_keyword'] );
 check( false !== strpos( $out[3]['digitalisimo_keyword'], 'Compite' ) && false !== strpos( $out[3]['digitalisimo_keyword'], 'Plomero 3 (otra)' ) && false === strpos( $out[1]['digitalisimo_keyword'], 'Compite' ), 'Aviso de canibalización sólo donde el análisis del sitio la vio, con la otra página.' );
+check( false === strpos( $out[7]['digitalisimo_keyword'], 'Compite' ), 'Un grupo informativo del análisis del sitio (productos parecidos, sin 301) no es «Compite».' );
 check( false !== strpos( strip_tags( $out[1]['digitalisimo_score'] ), 'SEO 85/100' ) && false !== strpos( strip_tags( $out[1]['digitalisimo_score'] ), 'Lectura 45/100' ) && false !== strpos( $out[1]['digitalisimo_score'], 'digitalisimo-seo-inline' ), 'Puntuaciones guardadas y los datos de la edición rápida: ' . $out[1]['digitalisimo_score'] );
 
 // Valores de una fila concreta.
@@ -123,11 +141,16 @@ check( false !== strpos( $s, 'Plomero urgente' ) && false !== strpos( $s, 'corto
 $s = $cell( 'digitalisimo_snippet', 5 );
 check( false !== strpos( $s, 'bien' ), 'Snippet: longitudes correctas: ' . $s );
 $s = $cell( 'digitalisimo_snippet', 4 );
-check( false !== strpos( $s, 'Sin descripción' ), 'Snippet: sin descripción lo dice.' );
+check( false !== strpos( $s, 'Lema del sitio.' ) && false !== strpos( $s, 'lema del sitio' ), 'Snippet: sin descripción propia ni texto, la efectiva es el lema del sitio y lo dice: ' . $s );
 $s = $cell( 'digitalisimo_index', 2 );
 check( false !== strpos( $s, 'noindex' ) && false !== strpos( $s, 'nofollow' ) && false !== strpos( $s, 'canonical' ) && false !== strpos( $s, 'otro.test' ), 'Indexación: noindex, nofollow y canonical propio: ' . $s );
 check( false !== strpos( $cell( 'digitalisimo_index', 1 ), 'index' ) && false === strpos( $cell( 'digitalisimo_index', 1 ), 'noindex' ), 'Indexación: index.' );
 check( false !== strpos( $cell( 'digitalisimo_schema', 1 ), 'Entrada de blog' ) && false !== strpos( $cell( 'digitalisimo_schema', 5 ), 'Página web' ), 'Schema: el tipo en español.' );
+// Revisión: con Snippet y Schema ocultas en «Opciones de pantalla» no se calculan.
+$GLOBALS['hidden_cols'] = array( 'digitalisimo_snippet', 'digitalisimo_schema' ); $C::reset();
+$s = $cell( 'digitalisimo_snippet', 2 ) . $cell( 'digitalisimo_schema', 1 );
+check( false === strpos( $s, 'Plomero urgente' ) && false === strpos( $s, 'Entrada de blog' ), 'Columnas ocultas: sin calcular título, descripción ni schema: ' . $s );
+$GLOBALS['hidden_cols'] = array(); $C::reset();
 check( false !== strpos( $cell( 'digitalisimo_score', 4 ), 'Sin analizar' ) && false !== strpos( $cell( 'digitalisimo_keyword', 4 ), 'Sin palabra clave' ), 'Sin datos: «Sin analizar» y «Sin palabra clave».' );
 check( false !== strpos( $cell( 'digitalisimo_score', 1 ), 'is-inactive' ) || false !== strpos( $cell( 'digitalisimo_score', 1 ), 'digi-score-' ), 'Las puntuaciones llevan color.' );
 check( 'Pilar' === $C::cluster_label( 5 ) && 'Guía de plomería' === $C::cluster_label( 1 ) && '' === $C::cluster_label( 4 ), 'Cluster: «Pilar» o el pilar al que pertenece.' );
@@ -141,8 +164,13 @@ $query = new class {
 };
 $GLOBALS['pagenow'] = 'edit.php';
 do_action( 'pre_get_posts', $query );
-check( 'digitalisimo_sort' === array_key_first( (array) $query->vars['orderby'] ) || 'digitalisimo_sort' === $query->vars['orderby'], 'Orden por puntuación con su cláusula: ' . json_encode( $query->vars ) );
-check( false !== strpos( json_encode( $query->vars['meta_query'] ), 'NOT EXISTS' ), 'Ordenar no esconde las filas sin puntuación.' );
+// Revisión: sin meta_query OR EXISTS/NOT EXISTS (une todas las metas); un solo LEFT JOIN con la clave en el ON.
+check( empty( $query->vars['meta_query'] ), 'Ordenar no añade meta_query: ' . json_encode( $query->vars ) );
+$clauses = apply_filters( 'posts_clauses', array( 'join' => '', 'orderby' => 'wp_posts.post_date DESC', 'where' => '', 'groupby' => '' ), $query );
+check( false !== strpos( $clauses['join'], 'LEFT JOIN wp_postmeta' ) && false !== strpos( $clauses['join'], "meta_key = 'digitalisimo_seo_score'" ) && 1 === substr_count( $clauses['join'], 'JOIN' ), 'Un LEFT JOIN con la clave en el ON: ' . $clauses['join'] );
+check( 0 === strpos( $clauses['orderby'], 'digisort.meta_value IS NULL' ) && false !== strpos( $clauses['orderby'], 'DESC' ), 'Sin dato al final y por puntuación: ' . $clauses['orderby'] );
+$other = new class { public function get( $k ) { return ''; } public function is_main_query() { return true; } };
+check( 'x' === apply_filters( 'posts_clauses', array( 'join' => 'x' ), $other )['join'], 'Otras consultas no cambian.' );
 $b = 'Digitalisimo_Integrations_SEO_Bulk';
 $choices = $b::filter_choices();
 foreach ( array( 'no_keyword' => 'SEO: sin palabra clave', 'noindex' => 'SEO: con noindex', 'low_score' => 'SEO: puntuación baja', 'no_description' => 'SEO: sin descripción', 'not_analyzed' => 'SEO: sin analizar', 'low_readability' => 'SEO: lectura difícil', 'competing' => 'SEO: compite con otra página' ) as $key => $label ) check( isset( $choices[ $key ] ) && 0 === strpos( $choices[ $key ], $label ), "Filtro «{$label}»: " . ( $choices[ $key ] ?? 'falta' ) );
