@@ -63,8 +63,9 @@
       }
     });
     var templates = [];
-    document.querySelectorAll('[data-elementor-type]').forEach(function (node) {
-      var type = node.getAttribute('data-elementor-type');
+    // Con la marca propia de DIGITALÍSIMO Elements encendida el atributo es data-dg-type.
+    document.querySelectorAll('[data-elementor-type], [data-dg-type]').forEach(function (node) {
+      var type = node.getAttribute('data-elementor-type') || node.getAttribute('data-dg-type');
       if (type && templates.indexOf(type) === -1 && templates.length < 20) templates.push(type);
     });
     document.querySelectorAll('link[data-digitalisimo-css-handle]:not([data-digitalisimo-css-deferred])').forEach(function (link) {

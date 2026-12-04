@@ -23,13 +23,141 @@
 //   --solo-sitio                                        sólo las capas del Playground (sin las del ZIP)
 //   --json                                              informe en JSON
 // Sale 1 si alguna capa tiene una aparición (en la fase 0 falla en lo que cubre la fase 2: el conteo dice cuánto falta).
+//
+// Auditoría común (`--todos`, pedido del dueño del 2026-12-03: «cero rastro» en TODOS los plugins y el tema): los nueve
+// plugins, el instalador y el tema, con los nombres y dominios de los plugins y temas de referencia de
+// tests/brand-zero-trace.json (más los hosts de tests/playground/brand-audit/vendors.json) y su lista de excepciones
+// justificadas. Capas: nombres, servibles, dominios y, con `--dist <carpeta>` (los ZIP construidos), documentos. Los
+// nombres internos cortos del constructor (eicon, e-con, --e-global, e-n-tabs, data-e-type…) se aceptan: «nombres_aceptados».
+//   node tests/brand-zero-trace.mjs --todos                 archivos versionados (lo que llevará cada ZIP); en una
+//                                                           copia sin .git (la de la PC), todos los de cada carpeta
+//   node tests/brand-zero-trace.mjs --todos --dist dist     los ZIP de dist/ (también los .md y .txt que quedaron); sin
+//                                                           carpeta, la de DIGITALISIMO_PACKAGE_DIR o dist/
+//   --json                                                  informe en JSON
+// Sale 1 con un rastro nuevo o con una excepción que ya no se usa (en el repositorio).
 import { execFileSync } from 'node:child_process';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { splitVendor, FIELD_RE } from '../scripts/marca-transform.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const argv = process.argv.slice(2);
+if (argv.includes('--todos')) process.exit(auditAll());
+
+/** Archivos bajo `dir` (ruta desde la raíz del repositorio), recorriendo las carpetas: lo que haya, versionado o no. */
+function walkFiles(dir) {
+  const out = [];
+  for (const e of readdirSync(`${ROOT}/${dir}`, { withFileTypes: true })) {
+    const path = `${dir}/${e.name}`;
+    if (e.isDirectory()) out.push(...walkFiles(path));
+    else out.push(path);
+  }
+  return out;
+}
+
+/** Glob de tests/brand-zero-trace.json (desde la raíz del repositorio) → RegExp: `*` no cruza carpetas, `**` sí. */
+function globRe(glob) {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*' && glob[i + 1] === '*') { re += '.*'; i++; if (glob[i + 1] === '/') i++; } else if (c === '*') re += '[^/]*';
+    else re += c.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${re}$`);
+}
+
+/** Auditoría común de cero rastro (`--todos`). Devuelve el código de salida. */
+function auditAll() {
+  const cfg = JSON.parse(readFileSync(`${ROOT}/tests/brand-zero-trace.json`, 'utf8'));
+  const vendors = JSON.parse(readFileSync(`${ROOT}/tests/playground/brand-audit/vendors.json`, 'utf8'));
+  // `--dist <carpeta>`; sin carpeta, la de DIGITALISIMO_PACKAGE_DIR (como validate-suite.mjs) o dist/.
+  const dist = (() => { const i = argv.indexOf('--dist'); if (i < 0) return ''; const v = argv[i + 1]; return v && !v.startsWith('--') ? v : (process.env.DIGITALISIMO_PACKAGE_DIR || 'dist'); })();
+  const problems = [];
+  const terms = cfg.terminos.map((t) => ({ id: t.id, re: new RegExp(t.re, 'gi') }));
+  const hosts = [...vendors.hosts, ...(vendors.future || [])].map((h) => h.replace(/\./g, '\\.')).join('|');
+  const hostRe = new RegExp(`(?<![a-z0-9-])(?:[a-z0-9-]+\\.)*(?:${hosts})(?![a-z0-9-])`, 'gi');
+  const SERVABLE = /\.(css|js|json|txt|svg|html?|md|xml|map)$/i;
+  const DOC = /\.(md|markdown|txt)$/i;
+  const TEXT = /\.(php|css|js|mjs|cjs|json|txt|svg|html?|md|xml|map|pot|po|twig)$/i;
+  for (const list of ['fuera', 'documentos_que_quedan', 'excepciones']) for (const e of cfg[list] || []) if (!e.ruta || !e.por_que) problems.push(`${list}: entrada sin ruta o sin por_que: ${JSON.stringify(e)}`);
+  // Nombres internos cortos del constructor que se aceptan (decisión del dueño del 2026-12-03): ningún término los cuenta.
+  const accepted = cfg.nombres_aceptados || {};
+  if (!accepted.por_que || !(accepted.nombres || []).length) problems.push('nombres_aceptados: falta la lista o su por_que');
+  for (const name of accepted.nombres || []) for (const t of terms) { t.re.lastIndex = 0; if (t.re.test(name)) problems.push(`el término «${t.id}» cuenta el nombre aceptado «${name}»`); }
+  const out = (cfg.fuera || []).map((e) => globRe(e.ruta));
+  const keepDocs = (cfg.documentos_que_quedan || []).map((e) => globRe(e.ruta));
+  const exceptions = (cfg.excepciones || []).map((e) => ({ ...e, re: globRe(e.ruta), used: 0 }));
+  const excused = (path, term, layer) => {
+    const hit = exceptions.find((e) => e.re.test(path) && (e.termino === '*' || e.termino === term) && (!e.capa || e.capa === layer));
+    if (hit) hit.used++;
+    return !!hit;
+  };
+  // Archivos de cada paquete con su ruta del repositorio (`digitalisimo-ia-tools/…` también desde el ZIP).
+  const packages = [];
+  const git = existsSync(`${ROOT}/.git`);
+  for (const p of cfg.paquetes) {
+    const folder = p.carpeta || p.dir;
+    if (dist) {
+      const zips = existsSync(dist) ? readdirSync(dist).filter((f) => f === `${p.zip}.zip` || (f.startsWith(`${p.zip}-`) && /^\d/.test(f.slice(p.zip.length + 1)) && f.endsWith('.zip'))) : [];
+      if (!zips.length) continue;
+      const zip = `${dist}/${zips.sort().pop()}`;
+      const entries = execFileSync('unzip', ['-Z1', zip], { maxBuffer: 1 << 28 }).toString().split('\n').filter((f) => f && !f.endsWith('/'));
+      packages.push({ name: p.dir, files: entries.map((f) => ({ path: p.dir + f.slice(folder.length), read: () => execFileSync('unzip', ['-p', zip, f], { maxBuffer: 1 << 28 }) })) });
+    } else {
+      if (!existsSync(`${ROOT}/${p.dir}`)) continue; // p. ej. digitalisimo-security antes de llegar a main: queda preparado
+      // Sin .git (la copia de la PC es el worktree sin .git) se audita todo lo que hay en la carpeta: lo versionado y lo
+      // que no lo esté, nunca menos. Con .git, sólo lo versionado, y si git falla, la prueba falla.
+      const tracked = git ? execFileSync('git', ['-C', ROOT, 'ls-files', p.dir], { maxBuffer: 1 << 28 }).toString().split('\n').filter((f) => f && existsSync(`${ROOT}/${f}`)) : walkFiles(p.dir);
+      packages.push({ name: p.dir, files: tracked.map((f) => ({ path: f, read: () => readFileSync(`${ROOT}/${f}`) })) });
+    }
+  }
+  const layers = { nombres: { n: 0, ejemplos: [] }, servibles: { n: 0, ejemplos: [] }, dominios: { n: 0, ejemplos: [] } };
+  if (dist) layers.documentos = { n: 0, ejemplos: [] };
+  const add = (layer, ejemplo) => { layers[layer].n++; if (layers[layer].ejemplos.length < (process.env.ZT_MAX ? 99999 : 40)) layers[layer].ejemplos.push(ejemplo); };
+  let audited = 0;
+  for (const pkg of packages) {
+    for (const file of pkg.files) {
+      const path = file.path;
+      if (out.some((re) => re.test(path))) continue;
+      audited++;
+      for (const t of terms) { t.re.lastIndex = 0; if (t.re.test(path) && !excused(path, t.id, 'nombres')) add('nombres', `${path} (${t.id})`); }
+      const doc = DOC.test(path) && !keepDocs.some((re) => re.test(path));
+      // En los ZIP no queda ningún .md ni .txt servible (build-packages.sh los pasa a .php que no devuelven nada).
+      if (dist && doc) add('documentos', path);
+      // Un documento ya convertido por build-packages.sh: pedido por URL no devuelve nada si empieza con `<?php exit; ?>`.
+      if (/\.(md|markdown|txt)\.php$/i.test(path)) {
+        if (!String(file.read()).startsWith('<?php exit; ?>')) add(dist ? 'documentos' : 'servibles', `${path} (no empieza con <?php exit; ?>)`);
+        continue;
+      }
+      if (!TEXT.test(path)) continue;
+      // En el repositorio, lo que el empaquetado convierte en .php no se sirve: no cuenta.
+      const servable = SERVABLE.test(path) && !(doc && !dist);
+      const text = String(file.read());
+      if (servable) {
+        for (const t of terms) {
+          t.re.lastIndex = 0;
+          const n = (text.match(t.re) || []).length;
+          if (n && !excused(path, t.id, 'servibles')) add('servibles', `${path} (${t.id} ×${n})`);
+        }
+      }
+      if (!(doc && !dist)) {
+        hostRe.lastIndex = 0;
+        const found = [...new Set((text.match(hostRe) || []).map((h) => h.toLowerCase()))];
+        if (found.length && !excused(path, 'dominio', 'dominios')) add('dominios', `${path} (${found.slice(0, 3).join(', ')})`);
+      }
+    }
+  }
+  const unused = dist ? [] : exceptions.filter((e) => !e.used);
+  for (const e of unused) problems.push(`excepción sin uso (quitarla de tests/brand-zero-trace.json): ${e.ruta} · ${e.termino}${e.capa ? ' · ' + e.capa : ''}`);
+  const total = Object.values(layers).reduce((a, l) => a + l.n, 0) + problems.length;
+  if (argv.includes('--json')) console.log(JSON.stringify({ origen: dist || 'repositorio', paquetes: packages.map((p) => p.name), archivos: audited, total, capas: layers, problemas: problems }, null, 1));
+  else {
+    console.log(`Cero rastro en ${packages.length} paquetes (${dist ? 'ZIP de ' + dist : git ? 'archivos versionados' : 'todos los archivos, sin .git'}, ${audited} archivos): ${total ? total + ' rastros o problemas' : 'ninguno'} fuera de las excepciones justificadas.`);
+    for (const [name, l] of Object.entries(layers)) console.log(`  ${l.n ? 'FALLA' : 'ok   '} ${name}: ${l.n}${l.ejemplos.length ? '\n        ' + l.ejemplos.join('\n        ') : ''}`);
+    for (const p of problems) console.log(`  FALLA ${p}`);
+  }
+  return total ? 1 : 0;
+}
 const arg = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : ''; };
 const ZIP = arg('--zip');
 const SITE = arg('--sitio');

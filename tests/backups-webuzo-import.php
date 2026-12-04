@@ -600,6 +600,9 @@ wz_case( 'W10 REST, WP-CLI, pantalla y panel de avance', function() use ( $multi
 	$GLOBALS['wz_routes'] = array();
 	Digitalisimo_Backups_Rest::routes();
 	foreach ( array( '/webuzo', '/webuzo/import', '/webuzo/fetch' ) as $route ) wz_check( isset( $GLOBALS['wz_routes'][ $route ] ), 'Falta la ruta REST ' . $route );
+	// Cero rastro: las rutas del importador funcionan, pero no salen en el índice público /wp-json/.
+	require_once __DIR__ . '/lib/rest-index.php';
+	foreach ( preg_grep( '#^/webuzo#', array_keys( $GLOBALS['wz_routes'] ) ) as $route ) wz_check( ! rest_index_lists( $GLOBALS['wz_routes'][ $route ] ), 'La ruta REST ' . $route . ' sale en el índice /wp-json/ (WordPress decide show_in_index por endpoint).' );
 	wz_check( (bool) preg_grep( '#^/webuzo/\(\?P<name>#', array_keys( $GLOBALS['wz_routes'] ) ) && isset( $GLOBALS['wz_routes']['/webuzo/import'][0]['args']['site'] ), 'Falta DELETE /webuzo/<nombre> o el parámetro site.' );
 	wz_check( false !== strpos( (string) file_get_contents( __DIR__ . '/../digitalisimo-backups/includes/class-backups-cli.php' ), "'digitalisimo-backups webuzo'" ), 'Falta wp digitalisimo-backups webuzo.' );
 	ob_start();

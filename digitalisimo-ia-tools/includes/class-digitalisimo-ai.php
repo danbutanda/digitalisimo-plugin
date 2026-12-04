@@ -85,6 +85,9 @@ class Digitalisimo_AI {
 		);
 	}
 
+	/** ¿Usa el sitio el saldo de IA de DIGITALÍSIMO (Digitalisimo_AI_Credits)? */
+	private static function credits() { return class_exists( 'Digitalisimo_AI_Credits' ) && Digitalisimo_AI_Credits::connected(); }
+
 	/** Los sitios nuevos de una red heredan IA hasta que el administrador elige personalizarlos. */
 	private static function local_options() { $options = (array) get_option( self::OPTION, array() ); if ( is_multisite() && ! array_key_exists( 'inherit_network', $options ) ) $options['inherit_network'] = 1; return $options; }
 	public static function get( $key = null ) {
@@ -114,12 +117,16 @@ class Digitalisimo_AI {
 		$saved = isset( $_POST[ $action ] ) && check_admin_referer( $action );
 		if ( $saved ) { if ( $network ) self::save_network(); else self::save_site(); }
 		$tabs = array( 'general' => 'General', 'providers' => 'Proveedores', 'profiles' => 'Perfiles de uso', 'writing' => 'Redacción', 'chat' => 'Chatbot', 'knowledge' => 'Conocimiento del sitio', 'images' => 'Imágenes', 'advanced' => 'Avanzado' );
+		// Con el saldo de IA de DIGITALÍSIMO, el modelo, el proveedor y las claves los pone DIGITALÍSIMO: no se ven ni se cambian aquí.
+		$credits = ! $network && self::credits();
+		if ( $credits ) unset( $tabs['providers'], $tabs['profiles'] );
 		$tab = sanitize_key( $_GET['tab'] ?? 'general' ); if ( ! isset( $tabs[ $tab ] ) ) $tab = 'general';
 		$inherits = ! $network && is_multisite() && ! empty( self::local_options()['inherit_network'] );
 		$o = $network ? wp_parse_args( (array) get_site_option( self::OPTION, array() ), self::defaults() ) : self::get();
 		$base = $network ? network_admin_url( 'admin.php?page=digitalisimo-network-ai' ) : admin_url( 'admin.php?page=digitalisimo-ai' );
 		echo '<div class="wrap"><h1>' . ( $network ? 'DIGITALÍSIMO IA Tools · Red' : 'DIGITALÍSIMO IA Tools' ) . '</h1><hr class="wp-header-end"><p>Herramientas de IA compartidas para chatbot, contenido, SEO, ecommerce, conocimiento e imágenes. Generan bajo demanda y nunca publican ni modifican contenido automáticamente.</p>';
 		if ( $saved ) echo '<div class="notice notice-success is-dismissible"><p>' . ( $network ? 'Configuración de red guardada.' : 'Configuración guardada.' ) . '</p></div>';
+		if ( $credits ) echo '<div class="notice notice-info inline"><p><strong>La IA de este sitio usa tu saldo de IA de DIGITALÍSIMO.</strong> DIGITALÍSIMO elige y mantiene la IA; tú sólo recargas saldo. Lo ves en Digitalisimo → Uso de IA.</p></div>';
 		if ( $network ) echo '<div class="notice notice-info inline"><p>Valores de red: los sitios que heredan la configuración de IA los usan al momento, sin copiar credenciales. Los sitios que la personalizan conservan la suya.</p></div>';
 		elseif ( is_multisite() ) echo '<div class="notice notice-info inline"><p><strong>Valor efectivo:</strong> ' . esc_html( self::origin() ) . '. Puedes elegir heredar los ajustes completos de la red o usar los de este sitio.</p></div>';
 		if ( $inherits ) echo '<div class="notice notice-warning inline"><p><strong>Este sitio hereda la configuración de IA de la red:</strong> ves los valores de la red (también sus claves) y no se cambian desde aquí. Para usar una configuración y claves propias, desmarca «Heredar toda la configuración de IA de la red» en General y guarda.</p></div>';
@@ -136,6 +143,7 @@ class Digitalisimo_AI {
 
 	/** Campos de cada pestaña, los mismos en el sitio y en la red; sólo lo que pertenece a un sitio queda fuera de la red. */
 	private static function tab_fields( $tab, $o, $network ) {
+		$credits = ! $network && self::credits(); // Con el saldo de IA de DIGITALÍSIMO, sin modelos ni embeddings de proveedor.
 		if ( 'general' === $tab ) {
 			self::check( 'chat_enabled', 'Activar DIGITALÍSIMO IA Tools', $o ); self::check( 'knowledge_enabled', 'Activar base de conocimiento del sitio', $o );
 			echo '<p>Perfiles disponibles: chatbot, creación de contenido, SEO, ecommerce, automatizaciones e imágenes.</p>';
@@ -143,8 +151,8 @@ class Digitalisimo_AI {
 		elseif ( 'profiles' === $tab ) { self::profiles( $o ); self::assistant_model_fields( $o ); }
 		elseif ( 'writing' === $tab ) { echo '<h3>Redacción editorial</h3><p>Este método guía la creación interna, el publisher y los clientes MCP. SEO conserva las señales técnicas; IA Tools administra la voz, el CTA, el chat editorial y los borradores.</p>'; Digitalisimo_AI_Content_Playbook::fields( $network, $o ); }
 		elseif ( 'chat' === $tab ) { self::check( 'chat_enabled', 'Activar chatbot público', $o ); self::input( 'context_posts', 'Entradas públicas como contexto', $o, 'number' ); echo '<p><code>[digitalisimo_chatbot]</code> añade el chat donde tú lo decidas. No registra prompts ni direcciones IP.</p>'; }
-		elseif ( 'knowledge' === $tab ) self::knowledge_fields( $o, $network );
-		elseif ( 'images' === $tab ) self::image_fields( $o, $network );
+		elseif ( 'knowledge' === $tab ) self::knowledge_fields( $o, $network, $credits );
+		elseif ( 'images' === $tab ) self::image_fields( $o, $network, $credits );
 		else { self::input( 'log_retention', 'Retención de métricas (días)', $o, 'number' ); echo '<p>Los registros contienen fecha, perfil, proveedor y resultado. No se guardan claves, prompts, respuestas, IPs ni conversaciones.</p>'; self::assistant_fields( $o ); }
 	}
 
@@ -165,17 +173,19 @@ class Digitalisimo_AI {
 	}
 	private static function check( $key, $label, $o ) { echo '<p><label><input type="hidden" name="ai[' . esc_attr( $key ) . ']" value="0"><input type="checkbox" name="ai[' . esc_attr( $key ) . ']" value="1" ' . checked( ! empty( $o[ $key ] ), true, false ) . '> <strong>' . esc_html( $label ) . '</strong></label></p>'; }
 	private static function input( $key, $label, $o, $type = 'text' ) { echo '<p><label><strong>' . esc_html( $label ) . '</strong><br><input class="regular-text" type="' . esc_attr( $type ) . '" name="ai[' . esc_attr( $key ) . ']" value="' . esc_attr( $o[ $key ] ?? '' ) . '"></label></p>'; }
-	private static function knowledge_fields( $o, $network = false ) {
+	private static function knowledge_fields( $o, $network = false, $credits = false ) {
 		self::check( 'knowledge_enabled', 'Activar base de conocimiento', $o );
 		self::check( 'knowledge_auto_index', 'Actualizar al guardar contenido público', $o );
 		self::input( 'knowledge_results', 'Fuentes relevantes por consulta', $o, 'number' );
-		self::check( 'knowledge_embeddings_enabled', 'Activar embeddings opcionales de OpenAI', $o ); self::check( 'knowledge_semantic_rerank', 'Reordenar resultados con similitud semántica', $o ); self::input( 'knowledge_embeddings_model', 'Modelo de embeddings', $o );
+		// Con el saldo de DIGITALÍSIMO no hay embeddings de proveedor (Core aún no los ofrece): sólo la búsqueda local.
+		if ( ! $credits ) { self::check( 'knowledge_embeddings_enabled', 'Activar embeddings opcionales de OpenAI', $o ); self::check( 'knowledge_semantic_rerank', 'Reordenar resultados con similitud semántica', $o ); self::input( 'knowledge_embeddings_model', 'Modelo de embeddings', $o ); }
 		// El índice es de cada sitio: la red sólo define los valores que heredan.
 		if ( $network ) { echo '<p class="description">Cada sitio indexa sólo su propio contenido público y lo reconstruye desde su propia pantalla.</p>'; return; }
 		$count = class_exists( 'Digitalisimo_AI_Knowledge' ) ? Digitalisimo_AI_Knowledge::count() : 0;
 		echo '<p><strong>Estado:</strong> ' . esc_html( $count ) . ' contenidos públicos indexados.</p><p>Digitalisimo usa una recuperación contextual local (RAG): toma sólo contenido público, no guarda prompts ni conversaciones, y no entrena modelos externos ni modifica contenido.</p>';
 		echo '<p><a class="button button-secondary" href="' . esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=digitalisimo_ai_knowledge_rebuild' ), 'digitalisimo_ai_knowledge_rebuild' ) ) . '">Reconstruir base de conocimiento</a></p>';
 		if ( isset( $_GET['rebuilt'] ) ) echo '<div class="notice notice-success is-dismissible"><p>Base de conocimiento reconstruida.</p></div>';
+		if ( $credits ) return;
 		echo '<p class="description">Al generar embeddings se enviará una representación del contenido público indexado a OpenAI. Es opcional, manual y puede generar coste; no equivale a entrenar un modelo. El reordenamiento semántico, si se activa, envía sólo la consulta a OpenAI y guarda su representación en caché durante una hora.</p><p><a class="button button-secondary" href="' . esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=digitalisimo_ai_knowledge_embeddings' ), 'digitalisimo_ai_knowledge_embeddings' ) ) . '">Generar embeddings (máx. 20)</a></p>';
 		if ( isset( $_GET['embeddings'] ) ) { $result = (array) get_option( 'digitalisimo_ai_knowledge_embeddings_result', array() ); echo '<div class="notice ' . ( ! empty( $result['ok'] ) ? 'notice-success' : 'notice-warning' ) . ' is-dismissible"><p>' . esc_html( $result['message'] ?? '' ) . '</p></div>'; }
 		$sources = class_exists( 'Digitalisimo_AI_Knowledge' ) ? Digitalisimo_AI_Knowledge::sources() : array();
@@ -185,7 +195,13 @@ class Digitalisimo_AI {
 		echo '</tbody></table>';
 	}
 	/** Configuración visible de imagen: el perfil también permanece disponible en Perfiles de uso. */
-	private static function image_fields( $o, $network = false ) {
+	private static function image_fields( $o, $network = false, $credits = false ) {
+		if ( $credits ) {
+			echo '<h3>Imágenes de artículos</h3><p>Las imágenes usan tu saldo de IA de DIGITALÍSIMO. Se entregan como WebP horizontal 16:9 de 1536 × 864 px.</p>';
+			self::input( 'image_style', 'Estilo visual predeterminado', $o );
+			echo '<p><a class="button button-primary" href="' . esc_url( admin_url( 'admin.php?page=digitalisimo-ai-images' ) ) . '">Abrir imágenes</a></p>';
+			return;
+		}
 		$profile = (array) ( $o['profiles']['images'] ?? array() );
 		$model = $profile['model'] ?? 'gpt-image-1';
 		$quality = $o['image_quality'] ?? 'medium';
@@ -225,11 +241,13 @@ class Digitalisimo_AI {
 		// El interruptor «Permitir que Codex suba imágenes destacadas mediante MCP» se retiró (acceso total del MCP, 2026-11-27): no se guarda.
 		unset( $o['mcp_featured_image_enabled'] );
 		if ( isset( $in['image_quality'] ) ) $o['image_quality'] = in_array( $in['image_quality'], array( 'low', 'medium', 'high', 'xhigh', 'max' ), true ) ? $in['image_quality'] : 'medium';
-		if ( isset( $_POST['providers'] ) ) { $o['providers'] = $base['providers'] ?? array(); foreach ( (array) $_POST['providers'] as $id => $p ) { $id = sanitize_key( $id ); $o['providers'][ $id ]['enabled'] = ! empty( $p['enabled'] ); $o['providers'][ $id ]['url'] = esc_url_raw( $p['url'] ?? '' ); if ( ! empty( $p['remove'] ) ) $o['providers'][ $id ]['key'] = ''; elseif ( '' !== ( $new_key = self::unmask( $p['key'] ?? '' ) ) ) $o['providers'][ $id ]['key'] = $new_key; } }
+		// Con el saldo de DIGITALÍSIMO esas pantallas no existen: un envío con claves o perfiles no los cambia.
+		$credits = ! ( function_exists( 'is_network_admin' ) && is_network_admin() ) && self::credits();
+		if ( ! $credits && isset( $_POST['providers'] ) ) { $o['providers'] = $base['providers'] ?? array(); foreach ( (array) $_POST['providers'] as $id => $p ) { $id = sanitize_key( $id ); $o['providers'][ $id ]['enabled'] = ! empty( $p['enabled'] ); $o['providers'][ $id ]['url'] = esc_url_raw( $p['url'] ?? '' ); if ( ! empty( $p['remove'] ) ) $o['providers'][ $id ]['key'] = ''; elseif ( '' !== ( $new_key = self::unmask( $p['key'] ?? '' ) ) ) $o['providers'][ $id ]['key'] = $new_key; } }
 		// El modelo del Asistente ya no se elige aquí (Digitalisimo_AI_Assistant_Model::fixed()): lo que llegue se ignora y lo
 		// que quedó guardado de antes se borra.
 		unset( $o['assistant_models'], $o['assistant_models_custom'] );
-		if ( isset( $_POST['profiles'] ) ) { $o['profiles'] = $base['profiles'] ?? self::defaults()['profiles']; foreach ( (array) wp_unslash( $_POST['profiles'] ) as $id => $p ) $o['profiles'][ sanitize_key( $id ) ] = array( 'provider' => ( sanitize_key( $p['provider'] ?? 'auto' ) ?: 'auto' ), 'model' => sanitize_text_field( $p['model'] ?? '' ), 'fallback' => sanitize_key( $p['fallback'] ?? '' ) ); }
+		if ( ! $credits && isset( $_POST['profiles'] ) ) { $o['profiles'] = $base['profiles'] ?? self::defaults()['profiles']; foreach ( (array) wp_unslash( $_POST['profiles'] ) as $id => $p ) $o['profiles'][ sanitize_key( $id ) ] = array( 'provider' => ( sanitize_key( $p['provider'] ?? 'auto' ) ?: 'auto' ), 'model' => sanitize_text_field( $p['model'] ?? '' ), 'fallback' => sanitize_key( $p['fallback'] ?? '' ) ); }
 		// El perfil «assistant» ya no hace nada (modelo fijo del Asistente): no se guarda.
 		if ( isset( $o['profiles'] ) && is_array( $o['profiles'] ) ) unset( $o['profiles']['assistant'] );
 		return $o;
@@ -268,6 +286,9 @@ class Digitalisimo_AI {
 	}
 
 	private static function complete_with( $profile, $prompt, $context = '' ) {
+		// Con el saldo de DIGITALÍSIMO (Digitalisimo_AI_Credits), todo va a Core con el perfil que fijamos: nunca a las
+		// claves de Proveedores, tampoco si Core dice que no hay saldo.
+		if ( self::credits() ) return Digitalisimo_AI_Credits::text( sanitize_key( (string) $profile ), 'Eres el asistente de este sitio. Responde con precisión usando solamente el contexto proporcionado. No inventes datos. ' . $context, $prompt );
 		$o = self::get(); $profile_data = $o['profiles'][ $profile ] ?? null; if ( ! $profile_data ) return new WP_Error( 'profile', 'Perfil no configurado' );
 		$order = self::provider_order( $profile_data, $o ); $last_error = 'Ningún proveedor activo pudo responder.';
 		foreach ( $order as $id => $model ) {
@@ -289,6 +310,9 @@ class Digitalisimo_AI {
 	public static function chat( $request ) {
 		if ( ! self::get( 'chat_enabled' ) ) return new WP_Error( 'disabled', 'Chatbot desactivado', array( 'status' => 403 ) ); $message = trim( (string) $request['message'] ); if ( strlen( $message ) > 1200 ) return new WP_Error( 'message_length', 'El mensaje es demasiado largo.', array( 'status' => 400 ) );
 		$key = 'digitalisimo_ai_rate_' . md5( $_SERVER['REMOTE_ADDR'] ?? '' ); $count = (int) get_transient( $key ); if ( $count >= 12 ) return new WP_Error( 'rate', 'Intenta más tarde.', array( 'status' => 429 ) ); set_transient( $key, $count + 1, MINUTE_IN_SECONDS );
+		// Con el saldo de DIGITALÍSIMO, topes del chatbot público por IP y hora y por día y sitio (los fija DIGITALÍSIMO): un
+		// visitante no puede agotar el saldo del dueño. No es un monedero; es un límite de uso.
+		if ( self::credits() && is_wp_error( $allowed = Digitalisimo_AI_Credits::chatbot_allow() ) ) return $allowed;
 		$posts = get_posts( array( 'post_status' => 'publish', 'has_password' => false, 'posts_per_page' => max( 1, min( 10, (int) self::get( 'context_posts' ) ) ) ) ); $context = 'Contexto público del sitio:'; foreach ( $posts as $post ) $context .= "\n" . $post->post_title . ': ' . wp_trim_words( wp_strip_all_tags( $post->post_content ), 70 ); $context = apply_filters( 'digitalisimo_ai_context', $context, 'chatbot', $request );
 		// El visitante sólo recibe un aviso genérico: el código del proveedor queda en el registro de uso, no en el front.
 		$answer = self::complete( 'chatbot', $message, $context ); $answer = is_wp_error( $answer ) ? '' : self::plain_text( $answer );
@@ -311,6 +335,6 @@ class Digitalisimo_AI {
 	public static function metabox_html() {
 		$endpoint = esc_url_raw( rest_url( 'digitalisimo-ai/v1/complete' ) ); $nonce = wp_create_nonce( 'wp_rest' );
 		echo '<p>Asistente editorial bajo demanda. Revisa y aplica cualquier resultado manualmente.</p><p><select id="digitalisimo-ai-profile"><option value="content">Contenido</option><option value="seo">SEO</option><option value="ecommerce">Ecommerce</option><option value="automation">Automatización</option></select></p><p><textarea id="digitalisimo-ai-prompt" class="widefat" rows="4" maxlength="2000" placeholder="Ej. Propón una introducción clara para este contenido."></textarea></p><p><button type="button" class="button" id="digitalisimo-ai-complete">Generar propuesta</button></p><div id="digitalisimo-ai-answer" class="notice inline" style="display:none;padding:8px"></div>';
-		echo '<script>document.addEventListener("DOMContentLoaded",function(){var b=document.getElementById("digitalisimo-ai-complete"),p=document.getElementById("digitalisimo-ai-prompt"),r=document.getElementById("digitalisimo-ai-answer"),s=document.getElementById("digitalisimo-ai-profile");if(!b)return;b.addEventListener("click",function(){if(!p.value.trim())return;b.disabled=true;r.style.display="block";r.textContent="Generando…";fetch("' . esc_js( $endpoint ) . '",{method:"POST",headers:{"Content-Type":"application/json","X-WP-Nonce":"' . esc_js( $nonce ) . '"},body:JSON.stringify({profile:s.value,prompt:p.value})}).then(function(x){return x.json();}).then(function(x){r.textContent=x.answer||x.message||"No fue posible generar la propuesta.";}).catch(function(){r.textContent="Error de conexión.";}).finally(function(){b.disabled=false;});});});</script>';
+		echo '<script>document.addEventListener("DOMContentLoaded",function(){var b=document.getElementById("digitalisimo-ai-complete"),p=document.getElementById("digitalisimo-ai-prompt"),r=document.getElementById("digitalisimo-ai-answer"),s=document.getElementById("digitalisimo-ai-profile");if(!b)return;b.addEventListener("click",function(){if(!p.value.trim())return;b.disabled=true;r.style.display="block";r.textContent="Generando…";fetch("' . esc_js( $endpoint ) . '",{method:"POST",headers:{"Content-Type":"application/json","X-WP-Nonce":"' . esc_js( $nonce ) . '"},body:JSON.stringify({profile:s.value,prompt:p.value})}).then(function(x){return x.json();}).then(function(x){r.textContent=x.answer||x.message||"No fue posible generar la propuesta.";var u=x&&x.data&&x.data.recharge_url;if(u&&/^https:\/\//i.test(String(u))){var a=document.createElement("a");a.className="button button-primary";a.href=u;a.target="_blank";a.rel="noopener";a.textContent="Recargar saldo";r.appendChild(document.createTextNode(" "));r.appendChild(a);}}).catch(function(){r.textContent="Error de conexión.";}).finally(function(){b.disabled=false;});});});</script>';
 	}
 }

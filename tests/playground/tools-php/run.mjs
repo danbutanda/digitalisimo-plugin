@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 const [, , BASE, SITE, PHASE] = process.argv;
 const OUT = process.env.OUT || '/tmp/digi-tools-php';
-const PAGE = 'digitalisimo-tools-elementor-templates';
+const PAGE = 'digitalisimo-tools-herramientas';
 let failed = 0;
 const report = [];
 const ok = (name, cond, detail = '') => {

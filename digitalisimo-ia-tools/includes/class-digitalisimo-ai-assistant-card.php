@@ -319,8 +319,12 @@ final class Digitalisimo_AI_Assistant_Card {
 	/** Lo que dice para qué es la llamada (qué, dónde, cuál): se usa en la frase, nunca es una fila. */
 	const CONTEXT_KEYS = array( 'action', 'resource', 'product_id', 'variation_id', 'term_id', 'order_id', 'customer_id', 'coupon_id', 'post_id', 'document_id', 'change_id', 'force', 'per_page', 'page', 'dry_run', 'gateway_id', 'setting_id', 'group_id', 'zone_id', 'instance_id', 'method_id', 'id', 'api_refund', 'request_id', 'service' );
 
-	/** Herramientas que la frase ya dice completas: sin «Ver detalles». */
-	const SENTENCE_ONLY = array( 'elementor/publish-document', 'elementor/create-preview-link', 'elementor/create-page', 'digitalisimo-sales/create-page', 'digitalisimo-seo/revert-post-seo', 'digitalisimo-hosting/domain-product' );
+	/**
+	 * Herramientas que la frase ya dice completas: sin «Ver detalles». `digitalisimo-ia/post-terms` arma su propia frase
+	 * en llano con el plan ya resuelto (entrada, autor, categorías y etiquetas por su nombre, las que se crean y las que
+	 * se quitan): no hay nada más que decir y sus datos (`terms`, `taxonomy`, `mode`) no deben salir como filas.
+	 */
+	const SENTENCE_ONLY = array( 'elementor/publish-document', 'elementor/create-preview-link', 'elementor/create-page', 'digitalisimo-sales/create-page', 'digitalisimo-seo/revert-post-seo', 'digitalisimo-hosting/domain-product', 'digitalisimo-ia/post-terms' );
 
 	/** Estados de un pedido, como los ve el dueño. */
 	const ORDER_STATUS = array(
@@ -530,6 +534,7 @@ final class Digitalisimo_AI_Assistant_Card {
 		'digitalisimo-sales/create-page'     => 'tu página en borrador',
 		'digitalisimo-ia/read-page-text'     => 'el texto de una página',
 		'digitalisimo-ia/site-contact'       => 'tus datos de contacto',
+		'digitalisimo-ia/post-terms'         => 'el autor, las categorías y las etiquetas',
 		'digitalisimo-ia/open-assistant'     => 'el Asistente',
 		'digitalisimo-tools/plugin-health'   => 'que todo cargue bien en tu sitio',
 		'elementor/list-posts'               => 'tus páginas y entradas',
@@ -611,6 +616,8 @@ final class Digitalisimo_AI_Assistant_Card {
 				return self::domain_product( $action, $input );
 			case 'digitalisimo-seo/update-post-seo':
 				return self::seo_update( $input );
+			case 'digitalisimo-ia/post-terms':
+				return class_exists( 'Digitalisimo_AI_Post_Terms' ) ? Digitalisimo_AI_Post_Terms::card( $input ) : null;
 			case 'digitalisimo-seo/revert-post-seo':
 				return array( 'text' => 'Voy a regresar a como estaba lo que Google muestra de ' . self::page( $input['post_id'] ?? 0 ) );
 			case 'digitalisimo-seo/create-redirection':

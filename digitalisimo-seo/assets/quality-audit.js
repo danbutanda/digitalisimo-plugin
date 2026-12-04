@@ -16,7 +16,8 @@
 
 	var OWN = '#digitalisimo-quality-banner, #digitalisimo-quality-frame, #wpadminbar';
 	var TARGETS = 'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"], [role="tab"], [role="checkbox"], [role="switch"], [role="menuitem"], [tabindex]:not([tabindex="-1"]), .swiper-pagination-bullet';
-	var NOISE = /^(elementor-(invisible|animated|motion-effects-element)|animated|lazyload(ed)?|e-lazyloaded|swiper-slide-(active|next|prev|visible|duplicate[\w-]*)|is-(active|visible|open))$/;
+	// Con la marca propia de DIGITALÍSIMO Elements las clases del constructor llevan dg- en lugar de elementor-.
+	var NOISE = /^((?:elementor|dg)-(invisible|animated|motion-effects-element)|animated|lazyload(ed)?|e-lazyloaded|swiper-slide-(active|next|prev|visible|duplicate[\w-]*)|is-(active|visible|open))$/;
 
 	function wait(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 	function clean(value, max) { return String(value == null ? '' : value).replace(/\s+/g, ' ').trim().slice(0, max || 160); }
@@ -66,8 +67,8 @@
 		if (el.id && /^[A-Za-z][\w-]*$/.test(el.id)) return own + '#' + el.id;
 		var list = Array.prototype.filter.call(el.classList || [], function (c) { return /^[A-Za-z_-][\w-]*$/.test(c) && !NOISE.test(c); }).slice(0, 3);
 		if (list.length) own += '.' + list.join('.');
-		var holder = el.parentElement && el.parentElement.closest('.elementor-element[data-id]');
-		if (holder) return ('.elementor-element-' + holder.getAttribute('data-id') + ' ' + own).slice(0, 200);
+		var holder = el.parentElement && el.parentElement.closest('.elementor-element[data-id], .dg-element[data-id]');
+		if (holder) return ('.' + (holder.classList.contains('dg-element') ? 'dg' : 'elementor') + '-element-' + holder.getAttribute('data-id') + ' ' + own).slice(0, 200);
 		var landmark = el.parentElement && el.parentElement.closest('header, footer, nav, main, aside');
 		return ((landmark ? landmark.tagName.toLowerCase() + ' ' : '') + own).slice(0, 200);
 	}
@@ -117,7 +118,7 @@
 			if (out.length >= 600 || ours(a)) return;
 			var href = a.getAttribute('href');
 			var exists = null;
-			if (href && href.charAt(0) === '#' && href.length > 1 && href.indexOf('#elementor-action') !== 0) {
+			if (href && href.charAt(0) === '#' && href.length > 1 && href.indexOf('#elementor-action') !== 0 && href.indexOf('#dg-action') !== 0) {
 				try { var id = decodeURIComponent(href.slice(1)); exists = !!(doc.getElementById(id) || doc.getElementsByName(id).length); } catch (e) { exists = false; }
 			}
 			var item = a.closest('li');
@@ -126,7 +127,7 @@
 				href: href, resolved: href === null ? '' : clean(a.href, 500), name: nameOf(a, win),
 				icon: !!a.querySelector('i, svg, [class*="icon"]'), selector: selector(a), widget: widget(a), visible: visible(a, win) && !clipped(a, win),
 				submenu: !!(item && item.querySelector('ul, .sub-menu')) || a.getAttribute('aria-haspopup') === 'true' || /\bhas-submenu\b/.test(cls),
-				social: /\belementor-social-icon\b|\bsocial\b/.test(cls), button: /\belementor-button\b/.test(cls) || a.getAttribute('role') === 'button',
+				social: /\b(?:elementor|dg)-social-icon\b|\bsocial\b/.test(cls), button: /\b(?:elementor|dg)-button\b/.test(cls) || a.getAttribute('role') === 'button',
 				target_exists: exists
 			});
 		});
@@ -228,7 +229,7 @@
 			if (style.backgroundImage && style.backgroundImage !== 'none') return null;
 			var before = win.getComputedStyle(node, '::before');
 			if (before && before.backgroundImage && before.backgroundImage !== 'none' && before.content !== 'none') return null;
-			if (node.querySelector(':scope > .elementor-background-video-container, :scope > .elementor-background-slideshow')) return null;
+			if (node.querySelector(':scope > .elementor-background-video-container, :scope > .elementor-background-slideshow, :scope > .dg-background-video-container, :scope > .dg-background-slideshow')) return null;
 			var color = parse(style.backgroundColor);
 			if (color && color[3] > 0) { layers.push(color); if (color[3] >= 1) break; }
 		}
@@ -278,7 +279,8 @@
 		(config.widgets || []).forEach(function (name) {
 			var present = false;
 			var above = false;
-			var nodes = doc.querySelectorAll('.elementor-widget-' + (win.CSS && win.CSS.escape ? win.CSS.escape(name) : name));
+			var esc = win.CSS && win.CSS.escape ? win.CSS.escape(name) : name;
+			var nodes = doc.querySelectorAll('.elementor-widget-' + esc + ', .dg-widget-' + esc);
 			Array.prototype.forEach.call(nodes, function (n) {
 				if (!n.getClientRects().length) return;
 				present = true;

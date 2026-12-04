@@ -27,8 +27,17 @@ class Digitalisimo_SEO_AI_Client {
 		return ( ! empty( $provider['enabled'] ) && ! empty( $provider['key'] ) ) ? $provider : array();
 	}
 
+	/**
+	 * ¿Usa el sitio el saldo de IA de DIGITALÍSIMO (IA Tools conectado a Core)? Entonces SEO no tiene IA propia: todo va
+	 * por IA Tools y nunca con las claves de SEO.
+	 */
+	public static function credits() {
+		return class_exists( 'Digitalisimo_AI_Credits' ) && Digitalisimo_AI_Credits::connected();
+	}
+
 	/** Indica si SEO puede resolver por su cuenta una petición de IA. */
 	public static function available() {
+		if ( self::credits() ) return false;
 		foreach ( array_keys( Digitalisimo_Integrations_Settings::ai_providers() ) as $id ) if ( self::provider( $id ) ) return true;
 		return false;
 	}
@@ -39,6 +48,7 @@ class Digitalisimo_SEO_AI_Client {
 	 * @return string|WP_Error Texto de la respuesta o error descriptivo.
 	 */
 	public static function complete( $prompt, $system = '', $max_tokens = 200 ) {
+		if ( self::credits() ) return new WP_Error( 'digitalisimo_ai_credits', __( 'La IA de este sitio usa el saldo de DIGITALÍSIMO.', 'digitalisimo-integrations' ) );
 		$order = array_values( array_unique( array_filter( array(
 			sanitize_key( (string) Digitalisimo_Integrations_Settings::get( 'ai_profile_provider' ) ),
 			sanitize_key( (string) Digitalisimo_Integrations_Settings::get( 'ai_profile_fallback' ) ),

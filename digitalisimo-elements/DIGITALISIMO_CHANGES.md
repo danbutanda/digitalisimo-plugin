@@ -1,5 +1,7 @@
 # DIGITALÍSIMO Elements 4.3.0.191
 
+- 4.3.0.216 (cero rastro, puntos 1 y 3; pedido del dueño del 2026-12-03): ningún archivo de `elementor/` se toca. En el código derivado de PRO, `modules/atomic-form/actions/webhook-action.php` envía los webhooks de los formularios atómicos con el agente `DIGITALISIMO Elements Formularios/<versión>` en lugar del de PRO (el filtro `elementor_pro/atomic_forms/webhooks/request_args` sigue igual). En lo propio: `digitalisimo-vendor-free.php` cambia en `http_request_args` el agente de las peticiones del núcleo que lo nombran (el exportador de plantillas) por `DIGITALISIMO Elements/<versión>`, y la cabecera `Plugin URI` de `pro-elements.php` (y la del instalador) apunta a https://digitalisimo.mx/.
+
 - 4.3.0.215 (widget «Red neuronal» y «Partículas en el fondo»; encargo del dueño del 2026-12-02): widgets y rasgo propios en `modules/digitalisimo-widgets/` (`class-red-neuronal.php`, `atomic/class-atomic-red-neuronal.php` con su plantilla, `class-particles-background.php`), registro en `class-registry.php` y motor y hoja propios (`assets/js/red-neuronal.js`, `assets/js/red-neuronal-editor.js`, `assets/css/red-neuronal.css`); ningún archivo de `elementor/` se toca. El script sólo se pide en las páginas que usan el widget o el fondo de partículas, con defer y sin dependencias.
 
   Pruebas: `tests/elements-red-neuronal.php` y `tests/elements-red-neuronal.mjs` (nuevas, en `validate.yml` y `release.yml`); Playground `tests/playground/elements-red-neuronal.sh`.

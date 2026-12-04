@@ -53,6 +53,26 @@ final class Plugin {
 			require_once $legacy . 'class-porto.php';
 			\Digitalisimo\Elements\Legacy\Porto::front_init( maybe_unserialize( $all['digitalisimo_porto_front'] ) );
 		}
+		// Renombrar lo que dejó una conversión de Porto anterior (cero rastro, decisión del dueño del 2026-12-03): su código
+		// sólo se carga al pedirlo (escritorio, MCP o WP-CLI); nunca corre solo.
+		$rename = static function ( $method ) use ( $legacy ) {
+			return static function () use ( $legacy, $method ) {
+				require_once $legacy . 'class-porto-rename.php';
+				call_user_func( array( '\\Digitalisimo\\Elements\\Legacy\\Porto_Rename', $method ) );
+			};
+		};
+		add_action( 'admin_post_digitalisimo_porto_rename', $rename( 'handle' ) );
+		// La herramienta MCP sólo existe en un sitio con una conversión de Porto o un renombrado: se mira al registrar las
+		// abilities (no en cada petición) y sin cargar su código si no hace falta.
+		$porto_site = static function ( $register ) {
+			return static function () use ( $register ) {
+				if ( get_option( 'digitalisimo_porto_converted' ) || get_option( 'digitalisimo_porto_rename' ) ) {
+					$register();
+				}
+			};
+		};
+		add_action( 'wp_abilities_api_categories_init', $porto_site( $rename( 'register_category' ) ) );
+		add_action( 'wp_abilities_api_init', $porto_site( $rename( 'register_ability' ) ) );
 		add_filter( 'admin_memory_limit', array( __CLASS__, 'editor_memory' ) );
 		add_action( 'elementor/widgets/register', array( __CLASS__, 'register_adapters' ), 30 );
 		// Migrar en un clic: su paso AJAX, su continuación con WP-Cron y el origen de la pantalla de red.

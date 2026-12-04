@@ -528,6 +528,9 @@ ud_case( 'U10 REST, WP-CLI, pantalla y panel de avance', function() use ( $set, 
 	$GLOBALS['ud_routes'] = array();
 	Digitalisimo_Backups_Rest::routes();
 	foreach ( array( '/updraft', '/updraft/import', '/updraft/fetch' ) as $route ) ud_check( isset( $GLOBALS['ud_routes'][ $route ] ), 'Falta la ruta REST ' . $route );
+	// Cero rastro: las rutas del importador funcionan, pero no salen en el índice público /wp-json/.
+	require_once __DIR__ . '/lib/rest-index.php';
+	foreach ( preg_grep( '#^/updraft#', array_keys( $GLOBALS['ud_routes'] ) ) as $route ) ud_check( ! rest_index_lists( $GLOBALS['ud_routes'][ $route ] ), 'La ruta REST ' . $route . ' sale en el índice /wp-json/ (WordPress decide show_in_index por endpoint).' );
 	ud_check( (bool) preg_grep( '#^/updraft/\(\?P<set>#', array_keys( $GLOBALS['ud_routes'] ) ), 'Falta DELETE /updraft/<conjunto>.' );
 	ud_check( class_exists( 'Digitalisimo_Backups_Cli_Updraft' ) || false !== strpos( (string) file_get_contents( __DIR__ . '/../digitalisimo-backups/includes/class-backups-cli.php' ), "'digitalisimo-backups updraft'" ), 'Falta wp digitalisimo-backups updraft.' );
 	ob_start();

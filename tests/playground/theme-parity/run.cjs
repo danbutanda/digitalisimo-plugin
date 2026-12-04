@@ -209,7 +209,7 @@ async function networkEnable(page, stylesheet) {
  * portada sin ella, y «activate» con sus reintentos. Devuelve la última respuesta de Tools.
  */
 async function toolsActivate(browser, page, site, id) {
-  await page.goto(`${site.home}wp-admin/admin.php?page=digitalisimo-tools-elementor-templates&tab=php&edit=${id}`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${site.home}wp-admin/admin.php?page=digitalisimo-tools-herramientas&tab=php&edit=${id}`, { waitUntil: 'domcontentloaded' });
   const cfg = await page.evaluate(() => window.digitalisimoToolsPhp || null);
   const code = await page.evaluate(() => { const t = document.querySelector('#digitalisimo-php-code'); return t ? t.value : ''; });
   if (!cfg || !code) return { success: false, data: { message: 'sin editor de Tools' } };

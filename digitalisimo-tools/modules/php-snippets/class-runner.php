@@ -211,7 +211,7 @@ final class Runner {
 		if ( ! function_exists( 'is_admin' ) || ! is_admin() ) return '';
 		$action = $_REQUEST['action'] ?? ''; // phpcs:ignore WordPress.Security.NonceVerification
 		if ( in_array( $page, array( 'admin-post.php', 'admin-ajax.php' ), true ) && self::ACTION === $action ) return 'screen';
-		if ( 'admin.php' === $page && Store::PAGE === ( $_GET['page'] ?? '' ) && 'php' === ( $_GET['tab'] ?? '' ) ) return 'screen'; // phpcs:ignore WordPress.Security.NonceVerification
+		if ( 'admin.php' === $page && Store::is_page( $_GET['page'] ?? '' ) && 'php' === ( $_GET['tab'] ?? '' ) ) return 'screen'; // phpcs:ignore WordPress.Security.NonceVerification
 		return '';
 	}
 }

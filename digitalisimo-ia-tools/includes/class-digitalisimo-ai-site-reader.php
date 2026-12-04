@@ -34,7 +34,7 @@ final class Digitalisimo_AI_Site_Reader {
 		return array(
 			self::READ_TEXT => array(
 				'label'               => 'Leer el texto de una página',
-				'description'         => 'Devuelve el texto legible de una entrada, página, producto o plantilla de este sitio, tal como lo lee una persona, y en una página del constructor su look (los colores y las tipografías que lleva de verdad, los del sitio, si coinciden y si lleva la cabecera y el pie del sitio): el de los widgets de Elementor (títulos, textos, botones, listas, preguntas, testimonios) o el de los bloques del editor, sin HTML. Trae también sus enlaces (texto y destino) y los teléfonos y WhatsApp que aparecen. Busca por id, por url (de este sitio) o por slug. Úsala para saber qué dice una página antes de escribir sobre ella, o para verificar una página que acabas de crear. Sólo lee.',
+				'description'         => 'Devuelve el texto legible de una entrada, página, producto o plantilla de este sitio, tal como lo lee una persona, y en una página del constructor su look (los colores y las tipografías que lleva de verdad, los del sitio, si coinciden y si lleva la cabecera y el pie del sitio): el de los widgets del constructor (títulos, textos, botones, listas, preguntas, testimonios) o el de los bloques del editor, sin HTML. Trae también sus enlaces (texto y destino) y los teléfonos y WhatsApp que aparecen. Busca por id, por url (de este sitio) o por slug. Úsala para saber qué dice una página antes de escribir sobre ella, o para verificar una página que acabas de crear. Sólo lee.',
 				'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 				'input_schema'        => array(
 					'type'                 => 'object',

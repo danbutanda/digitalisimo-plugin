@@ -19,6 +19,8 @@ class Digitalisimo_AI_Knowledge {
 	}
 
 	private static function enabled() { return (bool) Digitalisimo_AI::get( 'knowledge_enabled' ); }
+	/** ¿Usa el sitio el saldo de DIGITALÍSIMO? Entonces nada de embeddings con claves de proveedor. */
+	private static function credits() { return class_exists( 'Digitalisimo_AI_Credits' ) && Digitalisimo_AI_Credits::connected(); }
 	/** Leer el índice entero repara además la lista de IDs si quedó desfasada (otra versión del plugin, dos guardados a la vez). */
 	private static function index() { $index = (array) get_option( self::OPTION, array() ); self::sync_ids( $index ); return $index; }
 	private static function save( $index ) { update_option( self::OPTION, $index, false ); update_option( self::IDS, array_map( 'intval', array_keys( $index ) ), false ); }
@@ -121,6 +123,8 @@ class Digitalisimo_AI_Knowledge {
 		wp_safe_redirect( add_query_arg( array( 'page' => 'digitalisimo-ai', 'tab' => 'knowledge', 'embeddings' => 1 ), admin_url( 'admin.php' ) ) ); exit;
 	}
 	public static function generate_embeddings() {
+		// Con el saldo de DIGITALÍSIMO no hay claves de proveedor que usar, y Core todavía no ofrece embeddings.
+		if ( self::credits() ) return array( 'ok' => false, 'message' => 'La búsqueda semántica todavía no está disponible con el saldo de IA de DIGITALÍSIMO. La búsqueda del sitio sigue funcionando.' );
 		if ( ! Digitalisimo_AI::get( 'knowledge_embeddings_enabled' ) ) return array( 'ok' => false, 'message' => 'Activa embeddings antes de generarlos.' );
 		$providers = (array) Digitalisimo_AI::get( 'providers' ); $openai = (array) ( $providers['openai'] ?? array() ); if ( empty( $openai['enabled'] ) || empty( $openai['key'] ) ) return array( 'ok' => false, 'message' => 'Configura y activa OpenAI para embeddings.' );
 		$index = self::index(); $ids = array_keys( self::public_index( $index ) ); if ( ! $ids ) return array( 'ok' => false, 'message' => 'No hay fuentes indexadas.' ); $ids = array_slice( $ids, 0, 20 ); $input = array(); foreach ( $ids as $id ) $input[] = wp_trim_words( ( $index[ $id ]['title'] ?? '' ) . "\n" . ( $index[ $id ]['content'] ?? '' ), 350, '' );
@@ -135,7 +139,7 @@ class Digitalisimo_AI_Knowledge {
 	}
 	/** La consulta semántica sólo se solicita si el administrador la habilita explícitamente. */
 	private static function query_embedding( $query ) {
-		if ( ! Digitalisimo_AI::get( 'knowledge_semantic_rerank' ) || ! Digitalisimo_AI::get( 'knowledge_embeddings_enabled' ) ) return array();
+		if ( self::credits() || ! Digitalisimo_AI::get( 'knowledge_semantic_rerank' ) || ! Digitalisimo_AI::get( 'knowledge_embeddings_enabled' ) ) return array();
 		$providers = (array) Digitalisimo_AI::get( 'providers' ); $openai = (array) ( $providers['openai'] ?? array() );
 		if ( empty( $openai['enabled'] ) || empty( $openai['key'] ) ) return array();
 		$cache_key = 'digitalisimo_ai_query_embedding_' . md5( $query ); $cached = get_transient( $cache_key ); if ( false !== $cached ) return (array) $cached;

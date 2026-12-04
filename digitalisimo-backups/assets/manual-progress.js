@@ -687,7 +687,7 @@
     });
   }
   function cancelJob(id, target, kind) {
-    var texts = { restore: '¿Cancelar la restauración? Lo preparado se retira y el sitio queda como estaba; la copia previa, si ya está, se conserva.', chain: '¿Cancelar la restauración del punto incremental? El sitio no se tocó.', convert: '¿Cancelar la restauración del sitio de la red? El sitio no se tocó.', import: '¿Cancelar la importación? Lo convertido hasta ahora se retira; el sitio no se toca y el respaldo original (de Backuply, UpdraftPlus o Webuzo) se conserva.', fetch: '¿Cancelar la descarga? Lo descargado a medias se retira; el respaldo sigue en el destino.', send: '¿Cancelar el envío? Lo copiado a medias en el destino se retira; el respaldo del almacén no se toca.' };
+    var texts = { restore: '¿Cancelar la restauración? Lo preparado se retira y el sitio queda como estaba; la copia previa, si ya está, se conserva.', chain: '¿Cancelar la restauración del punto incremental? El sitio no se tocó.', convert: '¿Cancelar la restauración del sitio de la red? El sitio no se tocó.', import: '¿Cancelar la importación? Lo convertido hasta ahora se retira; el sitio no se toca y el respaldo original se conserva.', fetch: '¿Cancelar la descarga? Lo descargado a medias se retira; el respaldo sigue en el destino.', send: '¿Cancelar el envío? Lo copiado a medias en el destino se retira; el respaldo del almacén no se toca.' };
     if (!window.confirm(texts[kind] || '¿Cancelar este respaldo? Lo que lleva hecho se descarta; un respaldo ya verificado se conserva en el historial.')) return;
     if (target) target.disabled = true;
     request('digitalisimo_backups_job_cancel', { id: id }, config.jobsNonce).then(function (data) {

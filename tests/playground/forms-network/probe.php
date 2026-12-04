@@ -72,7 +72,7 @@ if ( 'screen' === $parts[0] ) {
 		5 => 'google-net-save', 6 => 'google-site2-inherits', 7 => 'google-site2-mask',
 	) : array( 1 => 'tools-single-save', 2 => 'tools-single-reload', 3 => 'google-single-save', 4 => 'google-single-mask' );
 	$case  = $plan[ $n ] ?? "sin-plan-$n";
-	$_GET  = 'tools' === $parts[1] ? array( 'page' => 'digitalisimo-tools-elementor-templates', 'tab' => 'site' ) : array( 'page' => 'digitalisimo-elements-google-reviews' );
+	$_GET  = 'tools' === $parts[1] ? array( 'page' => 'digitalisimo-tools-herramientas', 'tab' => 'site' ) : array( 'page' => 'digitalisimo-elements-google-reviews' );
 	ob_start();
 	try {
 		if ( 'tools' === $parts[1] ) \Digitalisimo\Tools\Elementor_Network_Templates\Network_Admin::page();

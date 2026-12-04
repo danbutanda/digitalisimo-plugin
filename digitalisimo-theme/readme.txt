@@ -3,7 +3,7 @@ Contributors: digitalisimo
 Requires at least: 6.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.4
+Stable tag: 1.0.5
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -33,6 +33,12 @@ Las actualizaciones llegan desde las Releases del repositorio danbutanda/digital
 y en Actualizaciones; sólo se instalan solas si activas la actualización automática del tema.
 
 == Changelog ==
+
+= 1.0.5 =
+* Cero rastro: base.css acepta también el nombre propio del constructor (dg-page-N en el body), la regla en línea de la
+  cabecera generada lleva los dos nombres y, con la marca propia de DIGITALÍSIMO Elements en vigor, las hojas de
+  paridad se imprimen en línea para que la capa del front las renombre (sus archivos siguen siendo los originales).
+  El readme.txt ya no va en el ZIP del tema.
 
 = 1.0.4 =
 * Con el functions.php del tema hijo corriendo en Código PHP de DIGITALÍSIMO Tools, las rutas de disco que puede

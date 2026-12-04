@@ -1019,6 +1019,11 @@ final class Migration {
 			$finished                      = \Digitalisimo\Migration\Screen::finished( false );
 			echo \Digitalisimo\Migration\Screen::control( false, $status, $full_running ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escapado por Screen y Full.
 		}
+		// Un sitio convertido desde Porto con una versión anterior: renombrar lo que dejó a la vista (sólo si hay algo).
+		if ( is_readable( __DIR__ . '/class-porto-rename.php' ) && ( get_option( 'digitalisimo_porto_converted' ) || get_option( 'digitalisimo_porto_rename' ) ) ) {
+			require_once __DIR__ . '/class-porto-rename.php';
+			echo Porto_Rename::panel(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escapado en panel().
+		}
 		// Con la migración terminada, el análisis (lo que hará Migrar, lo que hay en el sitio) se pliega bajo el informe.
 		echo \Digitalisimo\Migration\Screen::analysis_open( $finished ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escapado por Screen.
 		if ( ! is_multisite() ) {

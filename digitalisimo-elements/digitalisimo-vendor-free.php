@@ -116,6 +116,7 @@ final class Digitalisimo_Elements_Vendor_Free {
 			return;
 		}
 		add_filter( 'pre_http_request', array( __CLASS__, 'shield' ), 1, 3 );
+		add_filter( 'http_request_args', array( __CLASS__, 'user_agent' ), 99, 2 );
 		foreach ( self::REMOTE_CACHES as $option ) {
 			add_filter( 'pre_option_' . $option, array( __CLASS__, 'empty_remote_cache' ) );
 		}
@@ -847,5 +848,39 @@ final class Digitalisimo_Elements_Vendor_Free {
 		return array_values( array_filter( (array) $links, static function ( $link ) {
 			return ! preg_match( '#https?://[^"\']*(elementor\.com)#i', (string) $link );
 		} ) );
+	}
+
+	/**
+	 * Agente propio en las peticiones del constructor (cero rastro): el exportador de plantillas del núcleo descarga los
+	 * medios con «Elementor Template Exporter»; el servidor que los sirve no ve el nombre del motor. Cualquier agente del
+	 * núcleo (el que empieza con su nombre) se cambia; los demás (WordPress, aunque la dirección del sitio contenga la
+	 * palabra, y otros plugins) quedan igual.
+	 */
+	public static function user_agent( $args, $url = '' ) {
+		if ( ! is_array( $args ) ) {
+			return $args;
+		}
+		if ( isset( $args['user-agent'] ) && is_string( $args['user-agent'] ) && self::engine_agent( $args['user-agent'] ) ) {
+			$args['user-agent'] = self::agent();
+		}
+		foreach ( ( isset( $args['headers'] ) && is_array( $args['headers'] ) ) ? $args['headers'] : array() as $name => $value ) {
+			if ( is_string( $name ) && 0 === strcasecmp( $name, 'user-agent' ) && is_string( $value ) && self::engine_agent( $value ) ) {
+				$args['headers'][ $name ] = self::agent();
+			}
+		}
+		return $args;
+	}
+
+	/**
+	 * ¿Es el agente del motor? Sólo el que empieza con su nombre («Elementor Template Exporter», «Elementor/3.x»): el de
+	 * WordPress lleva la dirección del sitio, que puede contener la palabra, y se queda como está.
+	 */
+	private static function engine_agent( $agent ) {
+		return 1 === preg_match( '/^\s*elementor(?:[\s\/;]|$)/i', (string) $agent );
+	}
+
+	/** «DIGITALISIMO Elements/<versión>». */
+	private static function agent() {
+		return 'DIGITALISIMO Elements/' . ( defined( 'DIGITALISIMO_ELEMENTS_VERSION' ) ? DIGITALISIMO_ELEMENTS_VERSION : '4' );
 	}
 }

@@ -31,7 +31,7 @@ const get = (p) => new Promise((resolve, reject) => {
       ['asistente-bienvenida', '/wp-admin/admin.php?page=digitalisimo-assistant&new=1', 1366, 900, false],
       ['asistente-plegado', `/wp-admin/admin.php?page=digitalisimo-assistant&conversation=${ready.conversation}`, 1280, 860, true],
       ['asistente-angosto', `/wp-admin/admin.php?page=digitalisimo-assistant&conversation=${ready.conversation}`, 390, 844, false],
-      ['tools', '/wp-admin/admin.php?page=digitalisimo-tools-elementor-templates&tab=webp', 1366, 900, false],
+      ['tools', '/wp-admin/admin.php?page=digitalisimo-tools-herramientas&tab=webp', 1366, 900, false],
       ['ia-tools-ajustes', '/wp-admin/admin.php?page=digitalisimo-ai', 1366, 900, false],
     ];
     for (const [name, url, width, height, folded] of shots) {

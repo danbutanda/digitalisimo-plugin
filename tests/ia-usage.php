@@ -599,4 +599,20 @@ check( ! Digitalisimo_AI_Usage::paused() && 50.0 === (float) Digitalisimo_AI_Usa
 reply( 'api.anthropic.com', 200, anthropic_reply( 10, 10 ) );
 check( is_string( Digitalisimo_AI::complete( 'chatbot', 'x' ) ), 'I: el sitio 1 sigue usando la IA' );
 
+// Cobradas en créditos (saldo de DIGITALÍSIMO, revisión de ia/creditos-core): sin dinero y fuera de los dólares.
+$day        = Digitalisimo_AI_Usage::today();
+$money      = Digitalisimo_AI_Usage_Store::totals( $day, $day );
+$spent      = Digitalisimo_AI_Usage_Store::spend_since( $day );
+$by_model   = Digitalisimo_AI_Usage_Store::breakdown( 'model', $day, $day );
+$credit_row = Digitalisimo_AI_Usage::record( array( 'feature' => 'images', 'provider' => 'digitalisimo', 'model' => 'images', 'usage' => array( 'input' => 500, 'output' => 50, 'units' => 1 ), 'status' => 200, 'billing' => 'credits' ) );
+Digitalisimo_AI_Usage::record( array( 'feature' => 'seo', 'provider' => 'digitalisimo', 'model' => 'seo', 'usage' => array( 'input' => 5, 'output' => 5 ), 'status' => 200, 'billing' => 'credits' ) );
+check( null === $credit_row['cost_usd'] && array_key_exists( 'cost_usd', (array) last_row() ) && null === ( (array) last_row() )['cost_usd'], 'CR: una llamada cobrada en créditos no guarda dinero, ni siquiera 0' );
+check( $money === Digitalisimo_AI_Usage_Store::totals( $day, $day ) && $spent === Digitalisimo_AI_Usage_Store::spend_since( $day ) && $by_model === Digitalisimo_AI_Usage_Store::breakdown( 'model', $day, $day ), 'CR: ni cuenta en los totales, el gasto del mes ni los desgloses en dólares (tampoco como «sin precio»)' );
+check( ! array_filter( Digitalisimo_AI_Usage_Store::top( $day, $day, 100 ), function ( $r ) { return 'digitalisimo' === $r['provider']; } ) && ! array_key_exists( 'digitalisimo|images', Digitalisimo_AI_Usage_Store::unpriced_models( $day, $day ) ), 'CR: ni en las llamadas más caras ni en los modelos sin precio' );
+Digitalisimo_AI_Usage_Store::reprice_unpriced();
+check( 0 === count( rows( "provider = 'digitalisimo' AND cost_usd IS NOT NULL" ) ), 'CR: el recálculo de precios no le pone dinero' );
+$uses = Digitalisimo_AI_Usage_Store::credit_uses( $day, $day );
+$find = function ( $feature ) use ( $uses ) { foreach ( $uses as $u ) if ( $feature === $u['feature'] ) return $u; return null; };
+check( 1 === $find( 'images' )['calls'] && 1 === $find( 'images' )['units'] && 1 === $find( 'seo' )['calls'] && 2 === count( $uses ), 'CR: los usos cobrados en créditos salen aparte, por función · ' . json_encode( $uses ) );
+
 echo "OK ia-usage: $checks comprobaciones\n";

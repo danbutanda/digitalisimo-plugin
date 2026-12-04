@@ -42,7 +42,8 @@ class Webhook_Action extends Action_Base {
 		$args = [
 			'body' => $body,
 			'headers' => [
-				'User-Agent' => 'Elementor Pro Atomic Forms/' . ELEMENTOR_PRO_VERSION,
+				// DIGITALÍSIMO: agente propio (cero rastro: el servidor que recibe el webhook no ve el nombre del constructor).
+				'User-Agent' => 'DIGITALISIMO Elements Formularios/' . ( defined( 'DIGITALISIMO_ELEMENTS_VERSION' ) ? DIGITALISIMO_ELEMENTS_VERSION : ELEMENTOR_PRO_VERSION ),
 			],
 		];
 

@@ -563,6 +563,11 @@
 				if ( 'system' === m.role && m.memory && LearnMemory ) {
 					return h( LearnMemory, { key: m.id, memory: m.memory } );
 				}
+				if ( 'system' === m.role && 'credits' === m.tone ) {
+					// Se acabó el saldo de IA de DIGITALÍSIMO: el aviso con el botón de recarga (la página la fija DIGITALÍSIMO).
+					const recharge = config.credits && /^https:\/\//i.test( String( config.credits.recharge || '' ) ) ? config.credits.recharge : '';
+					return h( 'div', { key: m.id, className: 'dga-system is-error', role: 'alert' }, m.text, recharge ? h( 'p', null, h( 'a', { className: 'button button-primary', href: recharge, target: '_blank', rel: 'noopener' }, 'Recargar saldo' ) ) : null );
+				}
 				if ( 'system' === m.role ) {
 					return h( 'div', { key: m.id, className: 'dga-system' + ( 'error' === m.tone ? ' is-error' : '' ), role: 'error' === m.tone ? 'alert' : undefined }, m.text, m.files ? h( FileThumbs, { files: m.files } ) : null );
 				}
