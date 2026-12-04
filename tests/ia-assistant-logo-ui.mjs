@@ -6,8 +6,10 @@
 //       de la bienvenida y de los avatares), con transparencia; la configuración trae sus direcciones;
 //   L2  la bienvenida lleva el isotipo grande (alt «DIGITALÍSIMO») sobre fondo limpio: sin la estrella ni el cuadro con
 //       degradado;
-//   L3  cada respuesta y el «Pensando…» llevan el isotipo como avatar (alt «DIGITALÍSIMO»), ya no el texto «IA»;
-//   L4  la cabecera lleva el isotipo en lugar de la insignia «D» de texto; los demás íconos siguen igual;
+//   L3  cada respuesta y el «Pensando…» llevan el isotipo como avatar, ya no el texto «IA»; decorativo (alt vacío: el
+//       rótulo «Asistente» ya dice quién habla y un lector de pantalla no repite «DIGITALÍSIMO» en cada mensaje);
+//   L4  la cabecera lleva el isotipo (decorativo, alt vacío: el título dice «Asistente IA») en lugar de la insignia «D»
+//       de texto; los demás íconos siguen igual;
 //   L5  las sugerencias de la bienvenida son las que manda el servidor (config.suggestions): botón que llena el cuadro
 //       con su pedido o enlace del propio sitio; como mucho 4; sin las fijas de antes ni «Crear mi sitio desde cero»
 //       si el servidor no la manda.
@@ -114,12 +116,12 @@ ok(/\.dga-welcome-icon \{[^}]*background: var\(--ds-surface-raised\)/.test(rules
 const thread = paint(element.createElement(parts.Thread, { messages: [{ id: 'm1', role: 'me', text: 'hola' }, { id: 'm2', role: 'assistant', text: 'Claro.' }], pending: [], busy: true, status: 'Pensando…' }));
 const avatars = all(thread, (n) => cls(n, 'dga-avatar'));
 ok(avatars.length === 2, `L3: un avatar en la respuesta y otro en «Pensando…» (${avatars.length})`);
-ok(avatars.every((a) => { const img = all(a, (n) => n.type === 'img')[0]; return img && img.props.alt === 'DIGITALÍSIMO' && img.props.src === config.brand.icon; }), 'L3: cada avatar es el isotipo con alt «DIGITALÍSIMO»');
+ok(avatars.every((a) => { const img = all(a, (n) => n.type === 'img')[0]; return img && img.props.alt === '' && img.props.src === config.brand.icon; }), 'L3: cada avatar es el isotipo, decorativo (alt vacío)');
 ok(avatars.every((a) => text(a) === ''), 'L3: ya no dice «IA»');
 ok(!/'dga-avatar', 'aria-hidden': 'true' \}, 'IA'/.test(ui), 'L3: no queda ningún avatar de texto «IA»');
 
 // L4 · La cabecera.
-ok(/h\( 'h1', \{ className: 'dga-title' \}, h\( Isotipo, \{ className: 'dga-title-mark' \} \)/.test(ui), 'L4: la cabecera lleva el isotipo junto al título');
+ok(/h\( 'h1', \{ className: 'dga-title' \}, h\( Isotipo, \{ className: 'dga-title-mark', alt: '' \} \)/.test(ui), 'L4: la cabecera lleva el isotipo junto al título, decorativo (alt vacío)');
 ok(!/\.dga-title::before \{[^}]*content: "D"/.test(rules), 'L4: sin la insignia «D» de texto');
 for (const name of ['sidebar', 'pen', 'search', 'palette', 'tools', 'send', 'trash', 'check', 'close', 'alert', 'sparkle', 'clip', 'file', 'upload']) ok(new RegExp(`\\b${name}: '`).test(ui), `L4: el ícono «${name}» sigue igual`);
 
