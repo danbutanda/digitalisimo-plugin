@@ -288,6 +288,8 @@ namespace {
 	$GLOBALS['t']['login'] = 'hola';
 	$html                  = render_html( $A );
 	check( false !== strpos( $html, 'wp-clave-guardar digitalisimo.lat hola<' ) && ! preg_match( '/wp-clave-guardar (lat|mx|daniel|fotovoltaicos|plomerito)\b/', $html ), 'P4: siempre el dominio completo, nunca el alias corto.' );
+	check( "'admin
+'" === $A::shell_arg( "admin\n" ) && "'x\$(id).com'" === $A::shell_arg( 'x$(id).com' ), 'P4: un salto de línea al final o un $( ) van entre comillas simples.' );
 	$GLOBALS['t']['login'] = 'ana';
 	// Con el prompt oculto, la opción privada sigue (es otra forma de vincular).
 	$GLOBALS['t']['options'][ $A::PROMPT_OPTION ] = 'hidden';

@@ -290,7 +290,7 @@ final class Access {
 
 	/** Un argumento de shell: tal cual si es sencillo; si no, entre comillas simples (cada ' como '\''). */
 	public static function shell_arg( string $value ): string {
-		if ( preg_match( '/^[A-Za-z0-9._@][A-Za-z0-9._@-]*$/', $value ) ) {
+		if ( preg_match( '/\A[A-Za-z0-9._@][A-Za-z0-9._@-]*\z/', $value ) ) {
 			return $value;
 		}
 		return "'" . str_replace( "'", "'\\''", $value ) . "'";
