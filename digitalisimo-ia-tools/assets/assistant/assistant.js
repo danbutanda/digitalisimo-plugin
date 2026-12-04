@@ -255,7 +255,11 @@
 		return h( 'svg', { className: 'dga-icon', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' }, h( 'path', { d: ICONS[ props.name ] || '' } ) );
 	}
 
-	/** El isotipo de DIGITALÍSIMO (la «D» con circuitos), de los archivos de IA Tools: `large` para la bienvenida. */
+	/**
+	 * El isotipo de DIGITALÍSIMO (la «D» con circuitos), de los archivos de IA Tools: `large` para la bienvenida. Con
+	 * alt «DIGITALÍSIMO» salvo que se pida vacío (`alt: ''`) donde es decorativo: el avatar, junto al rótulo «Asistente»,
+	 * y la cabecera, junto al título.
+	 */
 	const BRAND = config.brand || {};
 	function Isotipo( props ) {
 		const src = props.large ? BRAND.iconLarge || BRAND.icon : BRAND.icon || BRAND.iconLarge;
@@ -263,7 +267,7 @@
 			return null;
 		}
 		const size = props.large ? 80 : 32;
-		return h( 'img', { className: 'dga-isotipo' + ( props.className ? ' ' + props.className : '' ), src, alt: BRAND.name || 'DIGITALÍSIMO', width: size, height: size, decoding: 'async', draggable: false } );
+		return h( 'img', { className: 'dga-isotipo' + ( props.className ? ' ' + props.className : '' ), src, alt: 'string' === typeof props.alt ? props.alt : BRAND.name || 'DIGITALÍSIMO', width: size, height: size, decoding: 'async', draggable: false } );
 	}
 
 	/** Cierra un menú o un diálogo con Escape o al pulsar fuera. */
@@ -552,7 +556,7 @@
 				}
 				const me = 'me' === m.role;
 				return h( 'article', { key: m.id, className: 'dga-message ' + ( me ? 'is-me' : 'is-assistant' ) },
-					me ? null : h( 'span', { className: 'dga-avatar' }, h( Isotipo, null ) ),
+					me ? null : h( 'span', { className: 'dga-avatar' }, h( Isotipo, { alt: '' } ) ),
 					h( 'div', { className: 'dga-message-column' },
 						me ? null : h( 'span', { className: 'dga-author' }, 'Asistente' ),
 						h( 'div', { className: 'dga-bubble' }, me ? m.text : h( RichText, { text: m.text } ), me && m.files ? h( FileThumbs, { files: m.files } ) : null ),
@@ -560,7 +564,7 @@
 			} ),
 			props.pending.map( ( a ) => h( ConfirmCard, { key: a.id, action: a, busy: props.busy, onDecide: props.onDecide, onRefresh: props.onRefresh } ) ),
 			props.busy ? h( 'div', { className: 'dga-message is-assistant' },
-				h( 'span', { className: 'dga-avatar' }, h( Isotipo, null ) ),
+				h( 'span', { className: 'dga-avatar' }, h( Isotipo, { alt: '' } ) ),
 				h( 'div', { className: 'dga-bubble' }, h( 'span', { className: 'dga-pending', role: 'status' }, h( 'span', { className: 'dga-spinner', 'aria-hidden': 'true' } ), props.status || 'Pensando…' ) ) ) : null );
 	}
 
@@ -1071,7 +1075,7 @@
 				h( 'header', { className: 'dga-top' },
 					h( 'button', { type: 'button', className: 'dga-icon-button', 'aria-controls': 'dga-history', 'aria-expanded': historyOpen ? 'true' : 'false', 'aria-label': historyOpen ? 'Ocultar el historial' : 'Mostrar el historial', onClick: () => setHistoryChoice( ! historyOpen ) }, h( Icon, { name: 'sidebar' } ) ),
 					h( 'span', { className: 'dga-bar-mark', 'aria-hidden': 'true' }, mark ),
-					h( 'h1', { className: 'dga-title' }, h( Isotipo, { className: 'dga-title-mark' } ), h( 'span', { className: 'dga-title-text' }, title || 'Asistente IA' ) ),
+					h( 'h1', { className: 'dga-title' }, h( Isotipo, { className: 'dga-title-mark', alt: '' } ), h( 'span', { className: 'dga-title-text' }, title || 'Asistente IA' ) ),
 					h( 'div', { className: 'dga-toolbar' },
 						h( ToolsMenu, { catalog, selected: categories, onToggle: toggleCategory, onLoad: loadCatalog, canViewLog: !! config.canViewLog, onOpenLog: () => setDialog( 'log' ) } ) ),
 					h( 'div', { className: 'dga-trailing' }, h( LearnSlot, { place: 'header' } ), h( 'button', { type: 'button', className: 'dga-icon-button is-outline dga-appearance', 'aria-label': 'Apariencia', onClick: () => setDialog( 'appearance' ) }, h( Icon, { name: 'palette' } ) ) ) ),
