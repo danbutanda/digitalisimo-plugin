@@ -13,7 +13,8 @@ defined( 'ABSPATH' ) || exit;
  * `elementor/mcp/server/tools` (allí se llama `digitalisimo-ia-open-assistant`). Sin la Abilities API (WordPress 6.9)
  * no se registra nada. Con ella se registran también las de lectura del sitio (Digitalisimo_AI_Site_Reader:
  * `digitalisimo-ia/read-page-text` y `digitalisimo-ia/site-contact`) y la de autor, categorías y etiquetas
- * (Digitalisimo_AI_Post_Terms: `digitalisimo-ia/post-terms`), con la misma exposición.
+ * (Digitalisimo_AI_Post_Terms: `digitalisimo-ia/post-terms`), con la misma exposición. También las de usuarios
+ * (Digitalisimo_AI_Users) y de complementos y temas (Digitalisimo_AI_Plugins).
  */
 final class Digitalisimo_AI_Assistant_Ability {
 	const NAME     = 'digitalisimo-ia/open-assistant';
@@ -44,6 +45,11 @@ final class Digitalisimo_AI_Assistant_Ability {
 		}
 		if ( class_exists( 'Digitalisimo_AI_Post_Terms' ) ) {
 			Digitalisimo_AI_Post_Terms::register();
+		}
+		foreach ( array( 'Digitalisimo_AI_Users', 'Digitalisimo_AI_Plugins' ) as $class ) {
+			if ( class_exists( $class ) ) {
+				$class::register();
+			}
 		}
 	}
 
@@ -118,6 +124,11 @@ final class Digitalisimo_AI_Assistant_Ability {
 		}
 		if ( class_exists( 'Digitalisimo_AI_Post_Terms' ) ) {
 			$names[] = Digitalisimo_AI_Post_Terms::NAME;
+		}
+		foreach ( array( 'Digitalisimo_AI_Users', 'Digitalisimo_AI_Plugins' ) as $class ) {
+			if ( class_exists( $class ) ) {
+				$names[] = $class::NAME;
+			}
 		}
 		foreach ( $names as $name ) {
 			if ( ! in_array( $name, $tools, true ) ) {
