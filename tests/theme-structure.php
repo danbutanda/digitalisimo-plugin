@@ -467,9 +467,13 @@ foreach ( $scan_roots as $dir ) {
 			// propio donde es seguro (y vuelve al anterior si la portada no responde igual) sólo en Full::switch_theme_to(), y
 			// borra Hello Elementor y sus hijos reemplazados (2026-11-20) sólo en Full::cleanup_theme() (tests/migration-full.php).
 			$migration = 'digitalisimo-migration/includes/class-full.php' === $path;
+			// Excepción declarada (dueño, 2026-12-04: «el Asistente debe poder hacer todo», preguntando claro): el Asistente de IA
+			// activa el tema que la persona pide sólo en Digitalisimo_AI_Plugins::apply_theme(), tras su tarjeta con aviso de que
+			// cambia cómo se ve el sitio, y lo regresa con deshacer (tests/ia-assistant-plugins.php).
+			$assistant = 'digitalisimo-ia-tools/includes/class-digitalisimo-ai-plugins.php' === $path && 'apply_theme' === $call['function'];
 			if ( 'switch_theme' === $call['name'] ) {
 				$switch[] = $where . ' (' . $call['function'] . ')';
-				check( ( 'digitalisimo-theme/inc/switch.php' === $path && 'digitalisimo_theme_revert' === $call['function'] ) || ( $migration && 'switch_theme_to' === $call['function'] ), "Sólo digitalisimo_theme_revert() y el cambio de tema de Migrar cambian de tema: {$where}." );
+				check( ( 'digitalisimo-theme/inc/switch.php' === $path && 'digitalisimo_theme_revert' === $call['function'] ) || ( $migration && 'switch_theme_to' === $call['function'] ) || $assistant, "Sólo digitalisimo_theme_revert(), el Asistente y el cambio de tema de Migrar cambian de tema: {$where}." );
 			}
 			check( 'delete_theme' !== $call['name'] || ( $migration && 'cleanup_theme' === $call['function'] ), "Nadie borra temas (salvo Hello y sus hijos reemplazados, en la limpieza de Migrar): {$where}." );
 			if ( in_array( $call['name'], array( 'update_option', 'update_site_option', 'add_option', 'add_site_option' ), true ) ) {
@@ -488,7 +492,7 @@ foreach ( $scan_roots as $dir ) {
 		}
 	}
 }
-check( 2 === count( $switch ), 'Exactamente dos switch_theme( fuera del núcleo incluido (la vuelta del tema y Migrar): ' . implode( ', ', $switch ) );
+check( 3 === count( $switch ), 'Exactamente tres switch_theme( fuera del núcleo incluido (la vuelta del tema, Migrar y el Asistente): ' . implode( ', ', $switch ) );
 check( $scanned > 0, 'La estática recorrió archivos.' );
 foreach ( function_calls( file_get_contents( $theme . '/inc/switch.php' ) ) as $call ) {
 	if ( 'add_option' === $call['name'] ) {
