@@ -77,8 +77,14 @@ final class Digitalisimo_AI_Assistant_Tools {
 	const SECRET_KEYS  = '/((^|[_-])pass(word|wd|phrase)?($|[_-])|password|passwd|secret|token|signature|hmac|salt|bearer|cookie|authorization|credentials?|private[_-]?key|api[_-]?key|apikey|(^|[_-])auth($|[_-])|^nonce$|[_-]key$|^key$)/i';
 	/** Excepciones públicas del patrón amplio. */
 	const PUBLIC_KEYS  = '/^(meta_key|max_tokens|(prompt|completion|input|output|total)_tokens|publishable_key|public_key|site_key|recaptcha_site_key|primary_key|sort_key|order_key|cache_key|tokens_count)$/i';
-	/** Estrecho: lo único que la tarjeta oculta (lo demás, aunque sea sensible, la persona tiene que verlo para decidir). */
-	const CARD_SECRETS = '/((^|[_-])pass(word|wd|phrase)?($|[_-])|password|secret|api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer|private[_-]?key|authorization|cookie|credentials?($|[_-])|^(token|key|nonce|auth|salt)$)/i';
+	/**
+	 * Lo que la tarjeta oculta: todo dato cuyo nombre lleva token, signature, secret, pass, key, firma o clave, y lo demás
+	 * que es credencial (segunda revisión del 2026-12-03, D-0070: «banxico_token», «identity_token» y «api_signature»
+	 * salían en claro). Las excepciones públicas (CARD_PUBLIC) se ven: la persona tiene que verlas para decidir.
+	 */
+	const CARD_SECRETS = '/(token|signature|secret|pass|key|firma|clave|bearer|authorization|cookie|credential|hmac|^(nonce|auth|salt)$|[_-](nonce|auth|salt)$)/i';
+	/** Nombres con esas palabras que no son secretos: palabras clave de Google, claves públicas y textos («passage»). */
+	const CARD_PUBLIC = '/(keyword|palabras?[_-]?clave|passage|^(meta_key|max_tokens|(prompt|completion|input|output|total)_tokens|publishable_key|public_key|site_key|recaptcha_site_key|primary_key|sort_key|tokens_count)$)/i';
 	const MAX_TOOLS    = 128;
 	/** Espacios de nombres cuyas lecturas anotadas corren sin confirmar (WooCommerce: sus Abilities del núcleo de la tienda). */
 	const TRUSTED      = array( 'digitalisimo-', 'elementor/', 'core/', 'mcp-adapter/', 'woocommerce/' );
@@ -121,11 +127,13 @@ final class Digitalisimo_AI_Assistant_Tools {
 	/**
 	 * El kit de ventas valida todo (entrada, oferta, plantilla, producto, borrador a rehacer, permiso) antes de crear o
 	 * tocar la página: sus errores 4xx son previos (los posteriores al guardado son 500). Autor, categorías y etiquetas
-	 * (Digitalisimo_AI_Post_Terms) también: resuelve todo antes de escribir y lo que falla después es 500. Las guías de
-	 * Skydropx de Elements (`digitalisimo_woo_skydropx_guia_*`) sólo usan ese prefijo cuando nada se hizo ni se cobró;
-	 * cuando no se sabe, responden `digitalisimo_woo_mcp_skydropx_unknown`.
+	 * (Digitalisimo_AI_Post_Terms), comentarios (Digitalisimo_AI_Comments), los ajustes generales del sitio
+	 * (Digitalisimo_AI_Site_Settings), usuarios (Digitalisimo_AI_Users) y complementos y temas (Digitalisimo_AI_Plugins)
+	 * también: resuelven todo antes de escribir y lo que falla después es 500. Las guías de Skydropx de Elements
+	 * (`digitalisimo_woo_skydropx_guia_*`) sólo usan ese prefijo cuando nada se hizo ni se cobró; cuando no se sabe,
+	 * responden `digitalisimo_woo_mcp_skydropx_unknown`.
 	 */
-	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_woo_skydropx_guia_' );
+	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_woo_skydropx_guia_' );
 	/** La huella del contenido que dejó la última generación o edición del Asistente (para saber si alguien lo tocó). */
 	const STAMP_META     = '_digitalisimo_ai_assistant_stamp';
 
@@ -1186,7 +1194,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 			$out = array();
 			foreach ( $value as $k => $item ) {
 				$name = is_string( $k ) ? self::visible( $k, $st ) : $k;
-				if ( is_string( $k ) && preg_match( self::CARD_SECRETS, $k ) && is_scalar( $item ) && ! is_bool( $item ) && '' !== (string) $item ) {
+				if ( is_string( $k ) && self::card_secret( $k ) && is_scalar( $item ) && ! is_bool( $item ) && '' !== (string) $item ) {
 					$out[ $name ] = sprintf( '%s (oculto: %d caracteres)', self::MASK, strlen( (string) $item ) );
 					$st['hidden']++;
 				} else {
@@ -1205,7 +1213,13 @@ final class Digitalisimo_AI_Assistant_Tools {
 		return $value;
 	}
 
-	/** Un texto con lo invisible y las series de espacios marcadas (para la frase de la tarjeta). */
+	/** ¿El valor de este dato se oculta en la tarjeta? */
+	public static function card_secret( $key ) {
+		$key = (string) $key;
+		return '' !== $key && (bool) preg_match( self::CARD_SECRETS, $key ) && ! preg_match( self::CARD_PUBLIC, $key );
+	}
+
+		/** Un texto con lo invisible y las series de espacios marcadas (para la frase de la tarjeta). */
 	public static function visible_text( $text ) {
 		$st = self::card_state();
 		return self::visible( (string) $text, $st );

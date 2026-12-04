@@ -13,7 +13,10 @@ defined( 'ABSPATH' ) || exit;
  * `elementor/mcp/server/tools` (allí se llama `digitalisimo-ia-open-assistant`). Sin la Abilities API (WordPress 6.9)
  * no se registra nada. Con ella se registran también las de lectura del sitio (Digitalisimo_AI_Site_Reader:
  * `digitalisimo-ia/read-page-text` y `digitalisimo-ia/site-contact`) y la de autor, categorías y etiquetas
- * (Digitalisimo_AI_Post_Terms: `digitalisimo-ia/post-terms`), con la misma exposición.
+ * (Digitalisimo_AI_Post_Terms: `digitalisimo-ia/post-terms`), la de comentarios (Digitalisimo_AI_Comments:
+ * `digitalisimo-ia/comments`) y la de los ajustes generales del sitio (Digitalisimo_AI_Site_Settings:
+ * `digitalisimo-ia/site-settings`), con la misma exposición. También las de usuarios (Digitalisimo_AI_Users) y de
+ * complementos y temas (Digitalisimo_AI_Plugins).
  */
 final class Digitalisimo_AI_Assistant_Ability {
 	const NAME     = 'digitalisimo-ia/open-assistant';
@@ -23,6 +26,10 @@ final class Digitalisimo_AI_Assistant_Ability {
 		add_action( 'wp_abilities_api_categories_init', array( __CLASS__, 'register_category' ) );
 		add_action( 'wp_abilities_api_init', array( __CLASS__, 'register' ) );
 		add_filter( 'elementor/mcp/server/tools', array( __CLASS__, 'server_tools' ) );
+		if ( class_exists( 'Digitalisimo_AI_Site_Settings' ) ) {
+			// Su tarjeta y las reglas de direcciones pendientes se enganchan en cada petición, no sólo al registrar Abilities.
+			Digitalisimo_AI_Site_Settings::init();
+		}
 	}
 
 	public static function register_category() {
@@ -44,6 +51,17 @@ final class Digitalisimo_AI_Assistant_Ability {
 		}
 		if ( class_exists( 'Digitalisimo_AI_Post_Terms' ) ) {
 			Digitalisimo_AI_Post_Terms::register();
+		}
+		if ( class_exists( 'Digitalisimo_AI_Site_Settings' ) ) {
+			Digitalisimo_AI_Site_Settings::register();
+		}
+		if ( class_exists( 'Digitalisimo_AI_Comments' ) ) {
+			Digitalisimo_AI_Comments::register();
+		}
+		foreach ( array( 'Digitalisimo_AI_Users', 'Digitalisimo_AI_Plugins' ) as $class ) {
+			if ( class_exists( $class ) ) {
+				$class::register();
+			}
 		}
 	}
 
@@ -118,6 +136,17 @@ final class Digitalisimo_AI_Assistant_Ability {
 		}
 		if ( class_exists( 'Digitalisimo_AI_Post_Terms' ) ) {
 			$names[] = Digitalisimo_AI_Post_Terms::NAME;
+		}
+		if ( class_exists( 'Digitalisimo_AI_Site_Settings' ) ) {
+			$names[] = Digitalisimo_AI_Site_Settings::NAME;
+		}
+		if ( class_exists( 'Digitalisimo_AI_Comments' ) ) {
+			$names[] = Digitalisimo_AI_Comments::NAME;
+		}
+		foreach ( array( 'Digitalisimo_AI_Users', 'Digitalisimo_AI_Plugins' ) as $class ) {
+			if ( class_exists( $class ) ) {
+				$names[] = $class::NAME;
+			}
 		}
 		foreach ( $names as $name ) {
 			if ( ! in_array( $name, $tools, true ) ) {
