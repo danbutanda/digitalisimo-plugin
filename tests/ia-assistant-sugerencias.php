@@ -39,7 +39,7 @@ require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo
 foreach ( array( 'model', 'tools', 'history', 'guard', 'ability', 'uploads', '' ) as $part ) {
 	require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-assistant' . ( $part ? '-' . $part : '' ) . '.php';
 }
-foreach ( array( 'profile', 'texts', 'design', 'sections', 'layout', 'builder', 'wizard' ) as $part ) {
+foreach ( array( 'profile', 'look', 'texts', 'design', 'sections', 'layout', 'builder', 'wizard' ) as $part ) {
 	require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-site-' . $part . '.php';
 }
 check( class_exists( 'Digitalisimo_AI_Assistant_Suggestions' ), 'S0: existe la clase de las sugerencias del Asistente' );

@@ -57,7 +57,7 @@ namespace {
 	}
 	require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-assistant-learning.php';
 	require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-usage-prices.php';
-	foreach ( array( 'profile', 'texts', 'design', 'sections', 'layout', 'builder', 'wizard' ) as $part ) {
+	foreach ( array( 'profile', 'look', 'texts', 'design', 'sections', 'layout', 'builder', 'wizard' ) as $part ) {
 		$file = dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-site-' . $part . '.php';
 		if ( ! is_readable( $file ) ) {
 			echo "FALLA: no existe «Crear mi sitio» ({$part})\n";
@@ -254,7 +254,9 @@ namespace {
 	$ks  = get_post_meta( $r['kit'], '_elementor_page_settings', true );
 	$pal = $D::palette( $P::get() );
 	check( '#0F7C8C' === $ks['system_colors'][0]['color'] && in_array( 'digi_light', array_column( $ks['custom_colors'], '_id' ), true ) && '' !== $ks['system_typography'][0]['typography_font_family'], 'D3: el kit nuevo lleva los colores de la marca, los propios (fondo claro, oscuro, botón…) y su letra' );
-	check( false === strpos( wp_json_encode( $ks ), 'Raleway' ) && false === strpos( wp_json_encode( $ks ), '#6C2BD9' ), 'D3: nada del diseño anterior en el kit nuevo' );
+	// Los colores que eligió la persona ganan a los del sitio; la letra que no eligió es la que el sitio ya usaba (regla
+	// del dueño del 2026-12-04: un sitio que existe conserva su letra).
+	check( false === strpos( wp_json_encode( $ks['system_colors'] ), '#6C2BD9' ) && 'Raleway' === $ks['system_typography'][0]['typography_font_family'], 'D3: el kit nuevo lleva los colores elegidos y conserva la letra que el sitio ya tenía' );
 	check( $r['header'] !== $oldhead && 'draft' === get_post( $r['header'] )->post_status && '[{"id":"viejo","elType":"container","elements":[]}]' === get_post_meta( $oldhead, '_elementor_data', true ), 'D3: encabezado nuevo en borrador; el anterior no se toca' );
 	$GLOBALS['singular'] = $r['pages']['inicio'];
 	check( $r['kit'] === Digitalisimo_AI_Site_Builder::preview_kit( false ), 'D3: la vista previa usa el kit nuevo' );

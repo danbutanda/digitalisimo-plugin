@@ -1262,6 +1262,16 @@ final class Digitalisimo_AI_Assistant_Card {
 	private static function page_settings( array $input ) {
 		$page     = self::page( $input['post_id'] ?? 0 );
 		$settings = is_array( $input['settings'] ?? null ) ? $input['settings'] : array_diff_key( $input, array( 'post_id' => 1 ) );
+		// Los colores globales del kit activo son los de la marca: se dice claro de cuáles a cuáles (queja del 2026-12-04).
+		$kit = (int) get_option( 'elementor_active_kit', 0 );
+		if ( $kit && (int) ( $input['post_id'] ?? 0 ) === $kit && is_array( $settings['system_colors'] ?? null ) && class_exists( 'Digitalisimo_AI_Site_Wizard' ) ) {
+			$old = get_post_meta( $kit, '_elementor_page_settings', true );
+			$old = array_column( is_array( $old ) ? (array) ( $old['system_colors'] ?? array() ) : array(), 'color', '_id' );
+			$new = array_merge( $old, array_column( array_filter( $settings['system_colors'], 'is_array' ), 'color', '_id' ) );
+			if ( $old !== $new ) {
+				return array( 'text' => 'Voy a cambiar los colores de tu marca de ' . Digitalisimo_AI_Site_Wizard::swatches( $old ) . ' a ' . Digitalisimo_AI_Site_Wizard::swatches( $new ) . ': se nota en todo tu sitio' );
+			}
+		}
 		$status   = self::scalar( $settings['post_status'] ?? ( $settings['status'] ?? '' ) );
 		$rest     = array_diff_key( $settings, array( 'post_status' => 1, 'status' => 1 ) );
 		$more     = $rest ? ' y cambiar ' . self::changes( $rest, array() ) : '';
@@ -2581,6 +2591,12 @@ final class Digitalisimo_AI_Assistant_Card {
 
 	/** Colores con nombre de CSS que se usan a mano. */
 	const COLOR_WORDS = array( 'white' => 'ffffff', 'black' => '000000', 'red' => 'ff0000', 'green' => '008000', 'blue' => '0000ff', 'yellow' => 'ffff00', 'orange' => 'ffa500', 'purple' => '800080', 'pink' => 'ffc0cb', 'gray' => '808080', 'grey' => '808080', 'brown' => 'a52a2a', 'navy' => '000080', 'teal' => '008080', 'gold' => 'ffd700', 'silver' => 'c0c0c0' );
+
+	/** El nombre llano de un color («#C8102E» → «rojo»), o '' si no es un color. */
+	public static function color_name( $value ) {
+		$c = self::color( $value );
+		return $c ? (string) $c[0] : '';
+	}
 
 	/**
 	 * Un color con su nombre aproximado y su muestrita: «#16a34a» → [«verde», «#16a34a»].

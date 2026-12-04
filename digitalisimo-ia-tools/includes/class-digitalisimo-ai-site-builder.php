@@ -750,7 +750,7 @@ final class Digitalisimo_AI_Site_Builder {
 	}
 
 	/** Guarda los ajustes del kit (todos, o combinados con lo que ya tiene si $replace es falso). */
-	private static function kit_save( $id, array $settings, $replace ) {
+	public static function kit_save( $id, array $settings, $replace ) {
 		$old = get_post_meta( (int) $id, '_elementor_page_settings', true );
 		$new = $replace || ! is_array( $old ) ? $settings : array_merge( $old, $settings );
 		if ( class_exists( '\Elementor\Plugin', false ) && isset( \Elementor\Plugin::$instance->documents ) ) {
@@ -793,7 +793,10 @@ final class Digitalisimo_AI_Site_Builder {
 	 */
 	private static function apply_design( array $r ) {
 		if ( empty( $r['previous_design'] ) ) {
-			$r['previous_design'] = array( 'kit' => (int) get_option( 'elementor_active_kit', 0 ), 'parts' => self::live_parts() );
+			// Con la copia exacta de sus colores globales: «Volver al diseño anterior» los deja tal cual estaban.
+			$prev_kit = (int) get_option( 'elementor_active_kit', 0 );
+			$prev_set = $prev_kit ? get_post_meta( $prev_kit, '_elementor_page_settings', true ) : array();
+			$r['previous_design'] = array( 'kit' => $prev_kit, 'parts' => self::live_parts(), 'colors' => is_array( $prev_set ) ? array_intersect_key( $prev_set, array_flip( array( 'system_colors', 'custom_colors' ) ) ) : array() );
 		}
 		$kit = (int) ( $r['kit'] ?? 0 );
 		if ( $kit && get_post( $kit ) ) {
@@ -859,6 +862,13 @@ final class Digitalisimo_AI_Site_Builder {
 			$kept = ! ( $prev && get_post( $prev ) && 'trash' !== get_post_status( $prev ) );
 			if ( ! $kept ) {
 				update_option( 'elementor_active_kit', $prev );
+				// Sus colores globales, exactos como estaban al publicar (si algo los movió después, se reponen).
+				$snap = (array) ( $r['previous_design']['colors'] ?? array() );
+				$now  = get_post_meta( $prev, '_elementor_page_settings', true );
+				$now  = is_array( $now ) ? $now : array();
+				if ( $snap && array_intersect_key( $now, $snap ) !== $snap ) {
+					self::kit_save( $prev, array_merge( $now, $snap ), true );
+				}
 			}
 			foreach ( array( 'header', 'footer' ) as $part ) {
 				$id = (int) ( $r[ $part ] ?? 0 );
@@ -888,7 +898,7 @@ final class Digitalisimo_AI_Site_Builder {
 		}
 	}
 
-	private static function flush_css() {
+	public static function flush_css() {
 		if ( class_exists( '\Elementor\Plugin', false ) && isset( \Elementor\Plugin::$instance->files_manager ) ) {
 			try {
 				\Elementor\Plugin::$instance->files_manager->clear_cache();
@@ -1438,6 +1448,7 @@ final class Digitalisimo_AI_Site_Builder {
 				$ids  = array_merge( array_values( array_map( 'intval', (array) $r['pages'] ) ), array( (int) ( $r['header'] ?? 0 ), (int) ( $r['footer'] ?? 0 ) ) );
 				break;
 			case 'revert':
+			case 'modernize':
 				$site = true;
 				break;
 			case 'expand':

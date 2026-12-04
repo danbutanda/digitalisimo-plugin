@@ -1,0 +1,246 @@
+<?php
+/**
+ * IA Tools · respetar el diseño del sitio que ya existe (queja del dueño del 2026-12-04: «está metiendo los mismos colores
+ * a todos los sitios web; debe respetar si ya existe un sitio, sus colores, y sólo modernizarlo sin cambiarlo tanto»;
+ * «rascar el sitio web a fondo para detectar lo que tiene: sus colores, fuentes, todo»). Sin WordPress ni la API real:
+ *   K1  se lee el diseño real del sitio: colores y letras del kit, variables V4, colores y letras que usan sus páginas,
+ *       secciones de la portada en orden, botones; lo de fábrica de Elementor no cuenta; se vuelve a leer si cambia;
+ *   K2  «moderniza mi sitio» (site-edit modernize) conserva colores, letras, secciones y su orden, encabezado y pie; la
+ *       tarjeta dice qué conserva; sólo afina legibilidad; deshacer deja el kit EXACTO;
+ *   K3  «Crear mi sitio» en un sitio con colores propios (rojo #C8102E y verde #006847) los conserva en todo lo que
+ *       escribe; lo nuevo hereda colores, letra y botones del sitio; la tarjeta de publicar dice qué conserva;
+ *   K4  dos sitios con colores distintos terminan con colores distintos;
+ *   K5  cambiar los colores sólo cuando se pide: la tarjeta dice de cuáles a cuáles y sí se cambian;
+ *   K6  volver al diseño anterior restaura la paleta exacta del kit de antes;
+ *   K7  un sitio nuevo sin logo ni colores recibe una paleta de su giro (nunca la misma para todos).
+ * Uso: php tests/ia-site-colores.php
+ */
+namespace {
+	require __DIR__ . '/ia-assistant-agent/wp.php';
+	define( 'ELEMENTOR_VERSION', '3.99.0' );
+	define( 'MB_IN_BYTES', 1048576 );
+	$GLOBALS['users'][1]['caps'] = array_merge( $GLOBALS['users'][1]['caps'], array( 'edit_pages', 'upload_files', 'unfiltered_html' ) );
+	$GLOBALS['users'][2]['caps'][] = 'edit_pages';
+
+	function get_theme_mod( $k, $d = false ) { return $GLOBALS['theme_mods'][ $k ] ?? $d; }
+	function set_theme_mod( $k, $v ) { $GLOBALS['theme_mods'][ $k ] = $v; }
+	function get_registered_nav_menus() { return array( 'menu-1' => 'Header', 'menu-2' => 'Footer' ); }
+	function wp_update_post( $d, $err = false ) { $p = $GLOBALS['posts'][ (int) $d['ID'] ] ?? null; if ( ! $p ) return 0; foreach ( $d as $k => $v ) $p->$k = is_string( $v ) ? wp_unslash( $v ) : $v; return (int) $d['ID']; }
+	function get_post_status( $id ) { $p = get_post( $id ); return $p ? $p->post_status : false; }
+	function get_preview_post_link( $p ) { $p = get_post( $p ); return 'https://sitio.test/?page_id=' . $p->ID . '&preview=true'; }
+	function wp_get_attachment_url( $id ) { $p = get_post( $id ); return $p && 'attachment' === $p->post_type ? 'https://sitio.test/wp-content/uploads/' . $p->post_title . '.png' : false; }
+	function wp_get_attachment_image_url( $id, $size = '' ) { return wp_get_attachment_url( $id ); }
+	function get_attached_file( $id ) { return $GLOBALS['files'][ $id ] ?? ''; }
+	function wp_get_attachment_metadata( $id ) { return array( 'width' => 600, 'height' => 600 ); }
+	function esc_url( $u ) { return (string) $u; }
+	function delete_option( $k ) { unset( $GLOBALS['options'][ $k ] ); return true; }
+	function wp_create_nav_menu( $name ) { $id = $GLOBALS['next_id']++; $GLOBALS['navmenus'][ $id ] = (object) array( 'term_id' => $id, 'name' => $name, 'slug' => sanitize_title( $name ) ); return $id; }
+	function wp_get_nav_menu_object( $m ) { foreach ( $GLOBALS['navmenus'] ?? array() as $o ) if ( $o->term_id === $m || $o->name === $m ) return $o; return false; }
+	function wp_update_nav_menu_item( $menu, $item, $data ) { $id = wp_insert_post( array( 'post_type' => 'nav_menu_item', 'post_status' => 'publish', 'post_title' => $data['menu-item-title'] ) ); $GLOBALS['menu_items'][ $menu ][] = (object) array( 'ID' => $id, 'object_id' => (int) $data['menu-item-object-id'], 'title' => $data['menu-item-title'] ); return $id; }
+	function menu_ids( $menu ) { return array_values( array_map( function ( $i ) { return $i->object_id; }, array_filter( $GLOBALS['menu_items'][ $menu ] ?? array(), function ( $i ) { return isset( $GLOBALS['posts'][ $i->ID ] ); } ) ) ); }
+	function wp_trash_post( $id ) { $GLOBALS['posts'][ $id ]->post_status = 'trash'; return $GLOBALS['posts'][ $id ]; }
+	function is_singular() { return ! empty( $GLOBALS['singular'] ); }
+	function get_queried_object_id() { return (int) ( $GLOBALS['singular'] ?? 0 ); }
+	function get_current_blog_id() { return 1; }
+	function wp_max_upload_size() { return 8388608; }
+	// DIGITALÍSIMO SEO instalado (sólo su opción).
+	class Digitalisimo_Integrations_Settings { const OPTION = 'digitalisimo_integrations_options'; }
+
+	require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai.php';
+	foreach ( array( 'model', 'tools', 'history', 'guard', 'ability', 'uploads', '' ) as $part ) {
+		require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-assistant' . ( $part ? '-' . $part : '' ) . '.php';
+	}
+	require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-assistant-learning.php';
+	require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-usage-prices.php';
+	foreach ( array( 'profile', 'look', 'texts', 'design', 'sections', 'layout', 'builder', 'wizard' ) as $part ) {
+		$file = dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-site-' . $part . '.php';
+		if ( ! is_readable( $file ) ) {
+			echo "FALLA: no existe «Crear mi sitio» ({$part})\n";
+			exit( 1 );
+		}
+		require $file;
+	}
+	$P = 'Digitalisimo_AI_Site_Profile';
+	$B = 'Digitalisimo_AI_Site_Builder';
+	$W = 'Digitalisimo_AI_Site_Wizard';
+
+	$GLOBALS['options']['digitalisimo_ai_options'] = array( 'providers' => array( 'anthropic' => array( 'enabled' => 1, 'key' => KEY_ANTHROPIC, 'url' => '' ) ) );
+	$GLOBALS['options']['blogname']                = 'Mi sitio';
+	$GLOBALS['options']['blogdescription']         = 'Otro sitio realizado con WordPress';
+	$GLOBALS['options']['show_on_front']           = 'posts';
+	add_filter( 'digitalisimo_ai_assistant_limits', function () { return array( 'per_minute' => 0, 'per_day' => $GLOBALS['per_day'] ?? 0, 'concurrent' => 1 ); } );
+	Digitalisimo_AI_Assistant::init();
+	Digitalisimo_AI_Site_Wizard::init();
+	do_action( 'wp_abilities_api_init' );
+	$GLOBALS['options']['digitalisimo_ai_site_build_ai'] = 0;
+	$GLOBALS['model_calls'] = array();
+	$GLOBALS['reply']       = '';
+	add_filter( 'digitalisimo_ai_assistant_pre_model', function ( $pre, $request ) { $GLOBALS['model_calls'][] = $request; return array( 'text' => (string) $GLOBALS['reply'], 'usage' => array( 'input' => 10, 'output' => 10 ) ); }, 10, 2 );
+	function wp_safe_remote_head( $url, $args = array() ) { return array( 'headers' => array( 'location' => '' ) ); }
+	function wp_remote_retrieve_header( $res, $h ) { return $res['headers'][ $h ] ?? ''; }
+	if ( ! function_exists( 'wp_delete_nav_menu' ) ) { function wp_delete_nav_menu( $m ) { return true; } }
+	$L  = 'Digitalisimo_AI_Site_Look';
+	$D  = 'Digitalisimo_AI_Site_Design';
+	$catalog = Digitalisimo_AI_Assistant_Tools::catalog();
+
+	/** Un sitio que ya existe: su kit (colores, letra, botones), su portada con secciones y su encabezado. */
+	$site = function ( array $colors, $font, array $sections, $radius = 4 ) {
+		$kit = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => 'Kit del sitio' ) );
+		$sys = array();
+		foreach ( $colors as $id => $c ) {
+			$sys[] = array( '_id' => $id, 'title' => ucfirst( $id ), 'color' => $c );
+		}
+		$set = array(
+			'system_colors'        => $sys,
+			'custom_colors'        => array( array( '_id' => 'a1b2c3', 'title' => 'Fondo crema', 'color' => '#FFF8E7' ) ),
+			'system_typography'    => array( array( '_id' => 'primary', 'title' => 'Primario', 'typography_typography' => 'custom', 'typography_font_family' => $font ), array( '_id' => 'text', 'title' => 'Texto', 'typography_typography' => 'custom', 'typography_font_family' => $font ) ),
+			'button_border_radius' => array( 'unit' => 'px', 'top' => (string) $radius, 'right' => (string) $radius, 'bottom' => (string) $radius, 'left' => (string) $radius, 'isLinked' => true ),
+			'body_color'           => '#9A9A9A',
+			'body_typography_font_size' => array( 'unit' => 'px', 'size' => 14, 'sizes' => array() ),
+			'viewport_md'          => 768,
+		);
+		update_post_meta( $kit, '_elementor_template_type', 'kit' );
+		update_post_meta( $kit, '_elementor_page_settings', $set );
+		$GLOBALS['options']['elementor_active_kit'] = $kit;
+		$data = array();
+		foreach ( $sections as $i => $title ) {
+			$data[] = array( 'id' => 's' . $i, 'elType' => 'container', 'settings' => array( 'background_color' => array_values( $colors )[ $i % 2 ] ), 'elements' => array(
+				array( 'id' => 'h' . $i, 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => $title, 'typography_typography' => 'custom', 'typography_font_family' => $font, 'title_color' => array_values( $colors )[0] ) ),
+				array( 'id' => 'b' . $i, 'elType' => 'widget', 'widgetType' => 'button', 'settings' => array( 'text' => 'Contáctanos', 'border_radius' => array( 'unit' => 'px', 'top' => (string) $radius ) ) ),
+			) );
+		}
+		$front = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Inicio' ) );
+		update_post_meta( $front, '_elementor_data', wp_slash( wp_json_encode( $data ) ) ); // Como Elementor: con barras (update_post_meta las quita).
+		$GLOBALS['options']['page_on_front'] = $front;
+		$GLOBALS['options']['show_on_front'] = 'page';
+		$head = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => 'Encabezado' ) );
+		update_post_meta( $head, '_elementor_template_type', 'header' );
+		update_post_meta( $head, '_elementor_data', '[{"id":"hd","elType":"container","elements":[]}]' );
+		return array( 'kit' => $kit, 'settings' => $set, 'front' => $front, 'data' => get_post_meta( $front, '_elementor_data', true ), 'head' => $head );
+	};
+	/** Otro sitio desde cero: nada de lo anterior. */
+	$wipe = function () {
+		foreach ( $GLOBALS['posts'] as $id => $p ) {
+			if ( in_array( $p->post_type, array( 'page', 'elementor_library', 'attachment' ), true ) ) {
+				unset( $GLOBALS['posts'][ $id ], $GLOBALS['meta'][ $id ] );
+			}
+		}
+		foreach ( array( 'digitalisimo_ai_site_build', 'digitalisimo_ai_site_profile', 'digitalisimo_ai_site_design_active', 'digitalisimo_ai_site_look', 'digitalisimo_ai_site_modernize', 'page_on_front', 'elementor_active_kit' ) as $o ) {
+			unset( $GLOBALS['options'][ $o ] );
+		}
+		$GLOBALS['options']['show_on_front'] = 'posts';
+		$GLOBALS['theme_mods'] = array();
+	};
+	$profile = array( 'name' => 'Ferretería La Patria', 'giro' => 'industria', 'tone' => 'cercano', 'city' => 'Torreón', 'country' => 'MX', 'phone' => '8711234567', 'about' => 'Ferretería de barrio.', 'offers' => array( 'Herramienta', 'Pintura' ), 'images' => array(), 'colors' => array(), 'fonts' => array(), 'nivel' => 'esencial' );
+	$build = function ( array $p ) {
+		Digitalisimo_AI_Site_Profile::save( $p );
+		$s = Digitalisimo_AI_Site_Builder::run_all( false );
+		check( ! is_wp_error( $s ) && ! empty( $s['done'] ), 'el sitio se construye (' . ( is_wp_error( $s ) ? $s->get_error_message() : '' ) . ')' );
+		return Digitalisimo_AI_Site_Builder::get();
+	};
+	$red_green = array( 'primary' => '#C8102E', 'secondary' => '#006847', 'text' => '#222222', 'accent' => '#C8102E' );
+	$secciones = array( 'Bienvenidos a La Patria', 'Nuestros productos', 'Visítanos' );
+
+	/* ---------------- K1: se lee el diseño real del sitio ---------------- */
+	$s    = $site( $red_green, 'Montserrat', $secciones );
+	$look = $L::read();
+	check( array( 'primary' => '#C8102E', 'secondary' => '#006847', 'text' => '#222222', 'accent' => '#C8102E' ) === $L::brand_colors( $look ), 'K1: los colores del kit son los de la marca (' . wp_json_encode( $L::brand_colors( $look ) ) . ')' );
+	check( array( 'headings' => 'Montserrat', 'body' => 'Montserrat' ) === $L::fonts( $look ), 'K1: la letra del sitio (' . wp_json_encode( $L::fonts( $look ) ) . ')' );
+	check( $secciones === $look['sections'] && array( $s['head'] ) === $look['header'] && 4 === $look['button_radius'], 'K1: las secciones de la portada en orden, el encabezado y las esquinas de los botones (' . wp_json_encode( array( $look['sections'], $look['header'], $look['button_radius'] ) ) . ')' );
+	check( in_array( '#C8102E', $look['used_colors'], true ) && in_array( '#006847', $look['used_colors'], true ), 'K1: los colores que usan sus páginas' );
+	$set = $s['settings'];
+	$set['system_colors'][0]['color'] = '#B00020';
+	update_post_meta( $s['kit'], '_elementor_page_settings', $set );
+	check( '#B00020' === $L::brand_colors()['primary'], 'K1: si el sitio cambia, se vuelve a leer (nada viejo guardado)' );
+	update_post_meta( $s['kit'], '_elementor_page_settings', $s['settings'] );
+	// Lo de fábrica del constructor no es de la marca; las variables V4 y los colores de las páginas sí.
+	$wipe();
+	$k = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => 'Default Kit' ) );
+	update_post_meta( $k, '_elementor_page_settings', array( 'system_colors' => array( array( '_id' => 'primary', 'color' => '#6EC1E4' ), array( '_id' => 'secondary', 'color' => '#54595F' ), array( '_id' => 'text', 'color' => '#7A7A7A' ), array( '_id' => 'accent', 'color' => '#61CE70' ) ), 'system_typography' => array( array( '_id' => 'primary', 'typography_font_family' => 'Roboto' ), array( '_id' => 'text', 'typography_font_family' => 'Roboto' ) ) ) );
+	$GLOBALS['options']['elementor_active_kit'] = $k;
+	check( array() === $L::brand_colors() && array() === $L::fonts(), 'K1: el kit de fábrica de Elementor no cuenta como colores ni letra de la marca' );
+	update_post_meta( $k, '_elementor_global_variables', wp_json_encode( array( 'data' => array( 'e-gv-1' => array( 'type' => 'global-color-variable', 'label' => 'marca', 'value' => '#7B2D8E' ), 'e-gv-2' => array( 'type' => 'global-font-variable', 'label' => 'titulos', 'value' => 'Lora' ) ) ) ) );
+	check( '#7B2D8E' === ( $L::brand_colors()['primary'] ?? '' ) && 'Lora' === ( $L::fonts()['headings'] ?? '' ), 'K1: las variables globales V4 cuentan (' . wp_json_encode( $L::brand_colors() ) . ')' );
+
+	/* ---------------- K2: «moderniza mi sitio» ---------------- */
+	$wipe();
+	$s    = $site( $red_green, 'Montserrat', $secciones );
+	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::EDIT ], array( 'action' => 'modernize' ), 'write' );
+	check( false !== strpos( $card['text'], 'Mantengo tus colores (rojo y verde oscuro), tu letra (Montserrat) y tus secciones' ) && false !== strpos( $card['text'], 'solo mejoro' ), 'K2: la tarjeta dice en llano qué conserva (' . $card['text'] . ')' );
+	check( '' === Digitalisimo_AI_Assistant_Tools::draft_mode( $catalog[ $W::EDIT ], array( 'action' => 'modernize' ), array() ), 'K2: modernizar siempre pide confirmar (tarjeta)' );
+	$out = $W::ability_edit( array( 'action' => 'modernize' ) );
+	$now = get_post_meta( $s['kit'], '_elementor_page_settings', true );
+	check( ! is_wp_error( $out ) && ! empty( $out['changed'] ), 'K2: modernizar cambia algo (' . ( is_wp_error( $out ) ? $out->get_error_message() : wp_json_encode( $out['changed'] ?? array() ) ) . ')' );
+	check( $s['settings']['system_colors'] === $now['system_colors'] && $s['settings']['custom_colors'] === $now['custom_colors'] && $s['settings']['system_typography'] === $now['system_typography'] && $s['settings']['button_border_radius'] === $now['button_border_radius'], 'K2: conserva los colores de marca, los propios, la letra y las esquinas de los botones' );
+	check( $s['data'] === get_post_meta( $s['front'], '_elementor_data', true ) && '[{"id":"hd","elType":"container","elements":[]}]' === get_post_meta( $s['head'], '_elementor_data', true ) && $s['kit'] === $GLOBALS['options']['elementor_active_kit'], 'K2: conserva las secciones de la portada, su orden y su encabezado (no rehace nada)' );
+	check( 17 === $now['body_typography_font_size']['size'] && $now['body_color'] !== '#9A9A9A' && Digitalisimo_AI_Site_Profile::contrast( $now['body_color'], '#FFFFFF' ) >= 4.5, 'K2: afina lo que se leía mal (letra chica, texto con poco contraste)' );
+	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::EDIT ], array( 'action' => 'revert' ), 'write' );
+	check( false !== strpos( $card['text'], 'exactamente' ), 'K2: deshacer lo dice (' . $card['text'] . ')' );
+	$back = $W::ability_edit( array( 'action' => 'revert' ) );
+	check( ! is_wp_error( $back ) && $s['settings'] === get_post_meta( $s['kit'], '_elementor_page_settings', true ), 'K2: deshacer deja el kit EXACTO como estaba' );
+
+	/* ---------------- K3: «Crear mi sitio» en un sitio con colores propios ---------------- */
+	$r   = $build( $profile );
+	$ks  = get_post_meta( $r['kit'], '_elementor_page_settings', true );
+	$sys = array_column( $ks['system_colors'], 'color', '_id' );
+	check( '#C8102E' === $sys['primary'] && '#006847' === $sys['secondary'], 'K3: el kit que escribe conserva rojo y verde (' . wp_json_encode( $sys ) . ')' );
+	$hex = array();
+	preg_match_all( '/#[0-9A-F]{6}/i', wp_json_encode( array( $ks['system_colors'], $ks['custom_colors'] ) ), $m );
+	foreach ( array_unique( array_map( 'strtoupper', $m[0] ) ) as $c ) {
+		if ( ! in_array( $c, array( '#C8102E', '#006847', '#222222', '#FFFFFF', '#FFF8E7', '#14181F', '#1F2933', '#E3E5E8', '#FAF7F2', '#F3F6FA', '#F5F5F3' ), true ) ) {
+			$hex[] = $c;
+		}
+	}
+	check( ! $hex, 'K3: ningún color de marca ajeno en lo que escribe (' . implode( ',', $hex ) . ')' );
+	check( 'Montserrat' === $ks['system_typography'][0]['typography_font_family'] && 'Montserrat' === $ks['body_typography_font_family'], 'K3: conserva su letra' );
+	check( 4 === (int) $ks['button_border_radius']['top'], 'K3: lo nuevo hereda las esquinas de sus botones' );
+	$st = $D::style( Digitalisimo_AI_Site_Profile::get() );
+	check( '#C8102E' === $st['palette']['primary'] && 'Montserrat' === $st['fonts']['headings'] && 4 === $st['button_radius'], 'K3: una sección o página nueva se arma con el perfil del sitio' );
+	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::PUBLISH ], array(), 'write' );
+	check( false !== strpos( $card['text'], 'Tus colores quedan rojo y verde oscuro' ) && false !== strpos( $card['text'], 'Montserrat' ) && false === strpos( $card['text'], 'sus colores y letras' ), 'K3: la tarjeta de publicar dice qué conserva (' . $card['text'] . ')' );
+
+	/* ---------------- K6: volver al diseño anterior restaura la paleta exacta ---------------- */
+	$pub = Digitalisimo_AI_Site_Builder::publish();
+	check( ! is_wp_error( $pub ) && Digitalisimo_AI_Site_Builder::get()['kit'] === $GLOBALS['options']['elementor_active_kit'], 'K6: publicado, el kit nuevo queda activo' );
+	// Algo cambia los colores del kit anterior mientras tanto (otra herramienta, un plugin): al volver, se reponen.
+	$moved = $s['settings'];
+	$moved['system_colors'][0]['color'] = '#1E6FD9';
+	update_post_meta( $s['kit'], '_elementor_page_settings', $moved );
+	$back = $W::ability_edit( array( 'action' => 'revert' ) );
+	$prev = get_post_meta( $s['kit'], '_elementor_page_settings', true );
+	check( ! is_wp_error( $back ) && $s['kit'] === $GLOBALS['options']['elementor_active_kit'] && $s['settings']['system_colors'] === $prev['system_colors'] && $s['settings']['custom_colors'] === $prev['custom_colors'], 'K6: volver al diseño anterior deja la paleta exacta de antes' );
+	Digitalisimo_AI_Site_Builder::publish( array(), true );
+
+	/* ---------------- K5: cambiar colores sólo cuando se pide ---------------- */
+	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::EDIT ], array( 'action' => 'colors', 'colors' => array( 'primary' => '#1E40AF', 'secondary' => '#F97316' ) ), 'write' );
+	check( 0 === strpos( $card['text'], 'Voy a cambiar los colores de tu marca de rojo (#C8102E) y verde oscuro (#006847) a azul (#1E40AF), naranja (#F97316) y rojo (#C8102E)' ), 'K5: la tarjeta dice de qué colores a cuáles (' . $card['text'] . ')' );
+	$W::ability_edit( array( 'action' => 'colors', 'colors' => array( 'primary' => '#1E40AF', 'secondary' => '#F97316' ) ) );
+	$sys = array_column( get_post_meta( Digitalisimo_AI_Site_Builder::get()['kit'], '_elementor_page_settings', true )['system_colors'], 'color', '_id' );
+	check( '#1E40AF' === $sys['primary'] && '#F97316' === $sys['secondary'], 'K5: pedido explícito, sí se cambian (' . wp_json_encode( $sys ) . ')' );
+
+	// También con las herramientas del constructor: cambiar los colores globales del kit activo se dice de cuáles a cuáles.
+	$kit  = (int) $GLOBALS['options']['elementor_active_kit'];
+	$card = Digitalisimo_AI_Assistant_Card::build( array( 'name' => 'elementor/update-page-settings', 'label' => 'Ajustes de página' ), array( 'post_id' => $kit, 'settings' => array( 'system_colors' => array( array( '_id' => 'primary', 'color' => '#16A34A' ) ) ) ), 'write' );
+	check( 0 === strpos( (string) ( $card['text'] ?? '' ), 'Voy a cambiar los colores de tu marca de azul (#1E40AF)' ) && false !== strpos( $card['text'], 'a verde (#16A34A)' ), 'K5: el kit por el constructor también lo dice (' . ( $card['text'] ?? '' ) . ')' );
+
+	/* ---------------- K4: dos sitios con colores distintos ---------------- */
+	$wipe();
+	$site( array( 'primary' => '#1D4ED8', 'secondary' => '#F59E0B', 'text' => '#111827', 'accent' => '#F59E0B' ), 'Lato', $secciones );
+	$r2   = $build( $profile );
+	$sys2 = array_column( get_post_meta( $r2['kit'], '_elementor_page_settings', true )['system_colors'], 'color', '_id' );
+	check( '#1D4ED8' === $sys2['primary'] && '#F59E0B' === $sys2['secondary'], 'K4: el otro sitio conserva SUS colores (' . wp_json_encode( $sys2 ) . ')' );
+	check( '#C8102E' !== $sys2['primary'], 'K4: dos sitios con colores distintos terminan distintos' );
+
+	/* ---------------- K7: sitio nuevo sin logo ni colores ---------------- */
+	$primaries = array();
+	foreach ( array( 'salud', 'restaurante', 'belleza', 'abogado', 'construccion', 'industria' ) as $giro ) {
+		$wipe();
+		$primaries[ $giro ] = Digitalisimo_AI_Site_Profile::palette( Digitalisimo_AI_Site_Profile::sanitize( array_merge( Digitalisimo_AI_Site_Profile::defaults(), array( 'name' => 'Negocio ' . $giro, 'giro' => $giro ) ) ) )['primary'];
+	}
+	check( count( array_unique( $primaries ) ) >= 4, 'K7: sin logo ni colores, la paleta sale del giro (nunca la misma para todos: ' . wp_json_encode( $primaries ) . ')' );
+	$wipe();
+	$one = Digitalisimo_AI_Site_Profile::palette( Digitalisimo_AI_Site_Profile::sanitize( array_merge( Digitalisimo_AI_Site_Profile::defaults(), array( 'name' => 'Taller Uno', 'giro' => 'taller' ) ) ) );
+	check( $one === Digitalisimo_AI_Site_Profile::palette( Digitalisimo_AI_Site_Profile::sanitize( array_merge( Digitalisimo_AI_Site_Profile::defaults(), array( 'name' => 'Taller Uno', 'giro' => 'taller' ) ) ) ), 'K7: el mismo negocio sale con la misma paleta cada vez' );
+
+	echo "OK: {$checks} comprobaciones de respetar el diseño del sitio\n";
+}

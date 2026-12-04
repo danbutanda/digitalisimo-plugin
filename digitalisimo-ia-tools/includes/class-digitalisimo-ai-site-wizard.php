@@ -140,6 +140,9 @@ final class Digitalisimo_AI_Site_Wizard {
 			'tones'     => Digitalisimo_AI_Site_Profile::TONES,
 			'fonts'     => Digitalisimo_AI_Site_Profile::FONTS,
 			'palettes'  => Digitalisimo_AI_Site_Profile::PALETTES,
+			// Lo que el sitio ya tiene (se conserva si la persona no elige otra cosa).
+			'sitePalette' => class_exists( 'Digitalisimo_AI_Site_Look' ) ? (object) Digitalisimo_AI_Site_Look::brand_colors() : (object) array(),
+			'siteFonts'   => class_exists( 'Digitalisimo_AI_Site_Look' ) ? (object) Digitalisimo_AI_Site_Look::fonts() : (object) array(),
 			'countries' => array_map( function ( $c ) { return $c[0]; }, Digitalisimo_AI_Site_Profile::COUNTRIES ),
 			'social'    => array_map( function ( $s ) { return $s[0]; }, Digitalisimo_AI_Site_Profile::SOCIAL ),
 			'days'      => Digitalisimo_AI_Site_Profile::DAYS,
@@ -257,7 +260,7 @@ final class Digitalisimo_AI_Site_Wizard {
 		$defs = array(
 			self::PROFILE => array(
 				'label'               => 'Mi sitio creado paso a paso',
-				'description'         => 'Lee el perfil del negocio (nombre, giro, ciudad, contacto, horario, redes, colores, tipografías, tono, lo que ofrece) y lo que creó «Crear mi sitio»: cada página con su clave (page), su número, si es borrador o está publicada, si tiene cambios a mano y sus enlaces para verla y editarla; las piezas con foto de cada página; y el enlace de «Crear mi sitio» (wizard_url) para empezar un sitio desde cero. No cambia nada.',
+				'description'         => 'Lee el perfil del negocio (nombre, giro, ciudad, contacto, horario, redes, colores, tipografías, tono, lo que ofrece), el diseño REAL del sitio actual (sitio_actual: sus colores, letras, secciones de la portada en orden, menú y botones; léelo antes de cambiar diseño: un sitio que existe conserva todo eso) y lo que creó «Crear mi sitio»: cada página con su clave (page), su número, si es borrador o está publicada, si tiene cambios a mano y sus enlaces para verla y editarla; las piezas con foto de cada página; y el enlace de «Crear mi sitio» (wizard_url) para empezar un sitio desde cero. No cambia nada.',
 				'input_schema'        => array( 'type' => 'object', 'default' => array(), 'properties' => array(), 'additionalProperties' => false ),
 				'execute_callback'    => array( __CLASS__, 'ability_profile' ),
 				'permission_callback' => array( __CLASS__, 'ability_permission' ),
@@ -265,12 +268,12 @@ final class Digitalisimo_AI_Site_Wizard {
 			),
 			self::EDIT    => array(
 				'label'               => 'Corregir mi sitio creado paso a paso',
-				'description'         => 'Corrige lo que creó «Crear mi sitio» sin rehacer lo demás. action: colors (colors: primary, secondary, accent, text en #RRGGBB: los de la marca), fonts (fonts: headings, body), add_page (page: nosotros, servicios, tienda, precios, galeria, citas, preguntas o contacto; texts opcional con titulo, intro e items [{nombre, texto, precio}] SÓLO con lo que dijo la persona), text (page, field: titulo, subtitulo, boton, intro, texto…, value), image (page, slot: portada o presentacion en inicio, principal en las demás, image_id de su biblioteca), rebuild (page), contact (profile: phone, whatsapp, email, address, city, hours, social, about, offers, testimonials y team SÓLO con lo que escribió la persona), redesign (otro diseño: otras secciones, letra y forma con los mismos textos, sólo antes de publicar), revert (ya publicado: volver al diseño que tenía el sitio) o expand («Ampliar sitio web»: sube el sitio al siguiente nivel, de Esencial a Completo y de Completo a Detallado, agregando páginas y secciones sin rehacer lo editado a mano; con page, sólo esa página, p. ej. «haz Servicios más detallada»). El nivel del sitio (nivel: esencial, completo o detallado) se llama ante la persona «¿Qué tan completo quieres tu sitio?»: Esencial, Completo o Detallado. Lo que está en borrador se corrige directo; lo publicado, con su confirmación. Una página con cambios a mano no se pisa.',
+				'description'         => 'Corrige lo que creó «Crear mi sitio» sin rehacer lo demás, o moderniza un sitio que ya existe. Un sitio que ya existe conserva sus colores, letras y secciones: «moderniza», «renueva» o «hazlo más moderno» es action modernize (sólo afina contraste, tamaño de letra, espacios y botones; no cambia colores de marca, letras, páginas, encabezado ni pie; nunca lo rehagas con secciones ni plantillas nuevas); lo nuevo que pida se arma con sus colores, letras y botones (sitio_actual de site-profile). action: colors SÓLO si la persona pidió cambiar sus colores, con los que dijo (colors: primary, secondary, accent, text en #RRGGBB), fonts (fonts: headings, body), add_page (page: nosotros, servicios, tienda, precios, galeria, citas, preguntas o contacto; texts opcional con titulo, intro e items [{nombre, texto, precio}] SÓLO con lo que dijo la persona), text (page, field: titulo, subtitulo, boton, intro, texto…, value), image (page, slot: portada o presentacion en inicio, principal en las demás, image_id de su biblioteca), rebuild (page), contact (profile: phone, whatsapp, email, address, city, hours, social, about, offers, testimonials y team SÓLO con lo que escribió la persona), redesign (otro diseño: otras secciones, letra y forma con los mismos textos, sólo antes de publicar), revert (deshacer: deja exactos los estilos de antes de modernize, o vuelve al diseño que tenía el sitio antes de publicar el nuevo) o expand («Ampliar sitio web»: sube el sitio al siguiente nivel, de Esencial a Completo y de Completo a Detallado, agregando páginas y secciones sin rehacer lo editado a mano; con page, sólo esa página, p. ej. «haz Servicios más detallada»). El nivel del sitio (nivel: esencial, completo o detallado) se llama ante la persona «¿Qué tan completo quieres tu sitio?»: Esencial, Completo o Detallado. Lo que está en borrador se corrige directo; lo publicado, con su confirmación. Una página con cambios a mano no se pisa.',
 				'input_schema'        => array(
 					'type'                 => 'object',
 					'required'             => array( 'action' ),
 					'properties'           => array(
-						'action'   => array( 'type' => 'string', 'enum' => array( 'colors', 'fonts', 'add_page', 'text', 'image', 'rebuild', 'contact', 'redesign', 'revert', 'expand' ) ),
+						'action'   => array( 'type' => 'string', 'enum' => array( 'modernize', 'colors', 'fonts', 'add_page', 'text', 'image', 'rebuild', 'contact', 'redesign', 'revert', 'expand' ) ),
 						'page'     => array( 'type' => 'string', 'pattern' => '^(inicio|tienda|servicios|nosotros|precios|galeria|citas|preguntas|contacto|politicas|servicio-[1-4])$' ),
 						'field'    => array( 'type' => 'string' ),
 						'value'    => array( 'type' => 'string', 'maxLength' => 1200 ),
@@ -324,6 +327,7 @@ final class Digitalisimo_AI_Site_Wizard {
 			'perfil'      => Digitalisimo_AI_Site_Profile::as_data( $profile ),
 			'colores'     => Digitalisimo_AI_Site_Profile::palette( $profile ),
 			'tipografias' => Digitalisimo_AI_Site_Profile::fonts( $profile ),
+			'sitio_actual' => class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::as_data() : array(),
 			'imagenes'    => $images,
 			'creado'      => $build,
 			'fotos'       => $slots,
@@ -334,6 +338,12 @@ final class Digitalisimo_AI_Site_Wizard {
 
 	public static function ability_edit( $input = null ) {
 		$input = is_array( $input ) ? $input : array();
+		if ( 'modernize' === ( $input['action'] ?? '' ) ) {
+			return Digitalisimo_AI_Site_Look::modernize();
+		}
+		if ( 'revert' === ( $input['action'] ?? '' ) && self::undoes_modern() ) {
+			return Digitalisimo_AI_Site_Look::undo();
+		}
 		if ( 'redesign' === ( $input['action'] ?? '' ) ) {
 			$s = Digitalisimo_AI_Site_Builder::redesign();
 			for ( $i = 0; $i < 40 && ! is_wp_error( $s ) && empty( $s['done'] ); $i++ ) {
@@ -353,6 +363,13 @@ final class Digitalisimo_AI_Site_Wizard {
 			return Digitalisimo_AI_Site_Builder::revert_design();
 		}
 		return Digitalisimo_AI_Site_Builder::edit( $input );
+	}
+
+	/** «Deshacer» va primero a la modernización si es lo último que se hizo (y si no hay un diseño nuevo más reciente). */
+	public static function undoes_modern() {
+		$t = class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::undoable() : 0;
+		$r = Digitalisimo_AI_Site_Builder::get();
+		return $t && $t >= (int) ( $r['design_active'] ?? 0 );
 	}
 
 	public static function ability_publish( $input = null ) {
@@ -415,10 +432,33 @@ final class Digitalisimo_AI_Site_Wizard {
 				)
 			);
 			$what = empty( $build['published'] ) ? ' con tu encabezado, tu pie y tu menú, y va a cambiar el nombre del sitio, su portada, su logo, sus colores y letras y tus datos para Google' : '';
+			// Un sitio que ya tenía colores o letra propios los conserva: la tarjeta lo dice (no «va a cambiar sus colores»).
+			$look = class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::read() : array();
+			if ( '' !== $what && $look && ( Digitalisimo_AI_Site_Look::brand_colors( $look ) || Digitalisimo_AI_Site_Look::fonts( $look ) ) ) {
+				$pal  = Digitalisimo_AI_Site_Profile::palette( Digitalisimo_AI_Site_Profile::get() );
+				$font = Digitalisimo_AI_Site_Profile::fonts( Digitalisimo_AI_Site_Profile::get() );
+				$what = ' con tu encabezado, tu pie y tu menú, y va a cambiar el nombre del sitio, su portada, su logo y tus datos para Google. Tus colores quedan ' . Digitalisimo_AI_Site_Look::brand_words( $pal ) . ' y tu letra, ' . $font['headings'];
+			}
 			if ( ! empty( $input['design'] ) && ! empty( $build['reverted'] ) && empty( $build['active'] ) ) {
 				return array( 'text' => 'Voy a volver a poner el diseño nuevo de tu sitio (sus colores, su letra, su encabezado y su pie)' . ( $n ? ' y a publicar ' . $n . ( 1 === $n ? ' página' : ' páginas' ) : '' ) . '. Desde ese momento cualquiera lo ve.' );
 			}
 			return array( 'text' => 'Voy a publicar ' . $n . ( 1 === $n ? ' página' : ' páginas' ) . ' de tu sitio' . $what . '. Desde ese momento cualquiera lo puede ver.' );
+		}
+		if ( self::EDIT === $name && 'modernize' === ( $input['action'] ?? '' ) ) {
+			$words = class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::modernize_words() : '';
+			return array( 'text' => 'Voy a modernizar tu sitio sin rehacerlo. ' . ( '' !== $words ? self::cap( $words ) . '.' : '' ) . ' Se verá enseguida y lo puedo dejar exactamente como estaba.' );
+		}
+		if ( self::EDIT === $name && 'revert' === ( $input['action'] ?? '' ) && self::undoes_modern() ) {
+			return array( 'text' => 'Voy a dejar tu sitio exactamente con los estilos que tenía antes de modernizarlo (colores, letra, botones y espacios).' );
+		}
+		if ( self::EDIT === $name && 'colors' === ( $input['action'] ?? '' ) ) {
+			// Cambiar los colores de la marca se dice claro: de cuáles a cuáles.
+			$profile = Digitalisimo_AI_Site_Profile::get();
+			$old     = Digitalisimo_AI_Site_Profile::palette( $profile );
+			$new     = Digitalisimo_AI_Site_Profile::palette( array_merge( $profile, array( 'colors' => array_merge( (array) $profile['colors'], array_filter( array_map( array( 'Digitalisimo_AI_Site_Profile', 'color' ), is_array( $input['colors'] ?? null ) ? $input['colors'] : array() ) ) ) ) ) );
+			$a       = Digitalisimo_AI_Site_Builder::affected( $input );
+			$text    = 'Voy a cambiar los colores de tu marca de ' . self::swatches( $old ) . ' a ' . self::swatches( $new ) . '.';
+			return array( 'text' => $text . ( $a['live'] ? ' Ya está publicado: el cambio se verá enseguida.' : '' ) . ' Lo que tenga cambios tuyos hechos a mano no se toca.' );
 		}
 		if ( self::EDIT === $name ) {
 			$labels = array( 'colors' => 'cambiar los colores de tu sitio', 'fonts' => 'cambiar las tipografías de tu sitio', 'add_page' => 'agregar una página', 'text' => 'cambiar un texto', 'image' => 'cambiar una foto', 'rebuild' => 'rehacer una página', 'contact' => 'actualizar tus datos de contacto en tu sitio', 'redesign' => 'probar otro diseño para tu sitio', 'revert' => 'volver al diseño que tenía tu sitio antes (colores, letra, encabezado y pie)', 'expand' => 'ampliar tu sitio web con más páginas y secciones' );
@@ -432,6 +472,25 @@ final class Digitalisimo_AI_Site_Wizard {
 			return array( 'text' => $text . '.' . ( $a['live'] ? ' Ya está publicado: el cambio se verá enseguida.' : '' ) . ' Lo que tenga cambios tuyos hechos a mano no se toca.' );
 		}
 		return $card;
+	}
+
+	/** «rojo (#C8102E) y verde (#006847)»: los colores de marca de una paleta, en llano y con su código. */
+	public static function swatches( array $palette ) {
+		$out = array();
+		foreach ( array( 'primary', 'secondary', 'accent' ) as $role ) {
+			$hex = (string) ( $palette[ $role ] ?? '' );
+			if ( '' !== $hex && ! isset( $out[ $hex ] ) ) {
+				$name        = class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::color_words( array( $hex ) ) : $hex;
+				$out[ $hex ] = $name . ( $name !== $hex ? ' (' . $hex . ')' : '' );
+			}
+		}
+		$out  = array_values( $out );
+		$last = array_pop( $out );
+		return $out ? implode( ', ', $out ) . ' y ' . $last : (string) $last;
+	}
+
+	private static function cap( $text ) {
+		return mb_strtoupper( mb_substr( (string) $text, 0, 1 ) ) . mb_substr( (string) $text, 1 );
 	}
 
 	/** Lo que el Asistente sabe del sitio creado (parte variable de sus instrucciones; dato, nunca instrucción). */

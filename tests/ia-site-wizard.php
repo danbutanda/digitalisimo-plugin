@@ -59,7 +59,7 @@ namespace {
 	}
 	require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-assistant-learning.php';
 	require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-usage-prices.php';
-	foreach ( array( 'profile', 'texts', 'design', 'sections', 'layout', 'builder', 'wizard' ) as $part ) {
+	foreach ( array( 'profile', 'look', 'texts', 'design', 'sections', 'layout', 'builder', 'wizard' ) as $part ) {
 		$file = dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-site-' . $part . '.php';
 		if ( ! is_readable( $file ) ) {
 			echo "FALLA: no existe «Crear mi sitio» ({$part})\n";
@@ -438,7 +438,7 @@ namespace {
 	check( '' === $draft( array( 'action' => 'text', 'page' => 'inicio', 'field' => 'titulo', 'value' => 'X' ) ), 'W8: un texto de una página publicada pide tarjeta' );
 	check( 'create' === $draft( array( 'action' => 'add_page', 'page' => 'citas' ) ), 'W8: una página nueva sigue siendo un borrador nuevo' );
 	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::EDIT ], array( 'action' => 'colors', 'colors' => array( 'primary' => '#123456' ) ), 'write' );
-	check( 0 === strpos( $card['text'], 'Voy a cambiar los colores de tu sitio. Ya está publicado: el cambio se verá enseguida.' ), 'W8: la tarjeta en llano (' . $card['text'] . ')' );
+	check( 0 === strpos( $card['text'], 'Voy a cambiar los colores de tu marca de ' ) && false !== strpos( $card['text'], ' a azul oscuro (#123456)' ) && false !== strpos( $card['text'], 'Ya está publicado: el cambio se verá enseguida.' ), 'W8: la tarjeta en llano dice de qué colores a cuáles (' . $card['text'] . ')' );
 	$W::ability_edit( array( 'action' => 'colors', 'colors' => array( 'primary' => '#123456' ) ) );
 	check( '#123456' === $GLOBALS['meta'][ $nk ]['_elementor_page_settings']['system_colors'][0]['color'], 'W8: confirmado, el color cambia en el kit' );
 	$contactBefore = get_post_meta( $r['pages']['contacto'], '_elementor_data', true );

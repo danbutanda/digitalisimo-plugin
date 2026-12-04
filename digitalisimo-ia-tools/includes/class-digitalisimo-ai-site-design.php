@@ -14,7 +14,8 @@ defined( 'ABSPATH' ) || exit;
  *   tarjetas, con preferencias por familia y tono: dos negocios del mismo giro no salen iguales y el mismo negocio sale
  *   igual cada vez que se rehace (hasta pedir otro diseño). El modelo puede elegir variantes (choices); lo que no esté
  *   en la lista se ignora.
- * - **Colores sólo de la marca, legibles.** La paleta es la del perfil (la del logo); se suman sólo neutros (blanco, un
+ * - **Colores sólo de la marca, legibles.** La paleta es la del perfil: la elegida, la que el sitio ya tiene
+ *   (Site_Look: un sitio que existe conserva sus colores, su letra y sus botones) o la del logo; se suman sólo neutros (blanco, un
  *   casi blanco y un casi negro) y se decide qué texto va sobre cada color con el contraste WCAG (4,5:1 para texto,
  *   3:1 para botones sobre el fondo): nunca tonos derivados ni colores ajenos.
  * - **Fotos.** allocate() reparte TODAS las fotos de la persona entre los lugares del sitio sin repetir ninguna (regla del
@@ -295,6 +296,9 @@ final class Digitalisimo_AI_Site_Design {
 		$cards  = $shape[1][ self::pick( $seed, 'cards', count( $shape[1] ) ) ];
 		$space  = array( 72, 88, 104 )[ self::pick( $seed, 'space', 3 ) ];
 		$scale  = 'gobierno' === $family ? 'grande' : array( 'normal', 'grande', 'compacta' )[ self::pick( $seed, 'scale', 3 ) ];
+		// Lo nuevo hereda la forma de los botones que el sitio ya tiene.
+		$look   = class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::read() : array();
+		$own_br = isset( $look['button_radius'] ) && null !== $look['button_radius'] && Digitalisimo_AI_Site_Look::existing( $look ) ? (int) $look['button_radius'] : null;
 		return array(
 			'seed'    => $seed,
 			'round'   => (int) $round,
@@ -303,7 +307,7 @@ final class Digitalisimo_AI_Site_Design {
 			'palette' => self::palette( $profile, $seed ),
 			'fonts'   => self::fonts( $profile, $seed ),
 			'radius'  => (int) $radius,
-			'button_radius' => 'belleza' === $family || 0 === self::pick( $seed, 'pill', 3 ) ? 999 : (int) $radius,
+			'button_radius' => null !== $own_br ? $own_br : ( 'belleza' === $family || 0 === self::pick( $seed, 'pill', 3 ) ? 999 : (int) $radius ),
 			'cards'   => $cards,
 			'space'   => $space,
 			'scale'   => $scale,
@@ -320,6 +324,11 @@ final class Digitalisimo_AI_Site_Design {
 		$chosen = (array) ( $profile['fonts'] ?? array() );
 		if ( ! empty( $chosen['headings'] ) && ! empty( $chosen['body'] ) ) {
 			return array( 'headings' => (string) $chosen['headings'], 'body' => (string) $chosen['body'] );
+		}
+		// Un sitio que ya existe conserva su letra (Site_Look); lo que la persona eligió gana.
+		$site = class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::fonts() : array();
+		if ( $site ) {
+			return array( 'headings' => ! empty( $chosen['headings'] ) ? (string) $chosen['headings'] : $site['headings'], 'body' => ! empty( $chosen['body'] ) ? (string) $chosen['body'] : $site['body'] );
 		}
 		$family = self::family( $profile );
 		$tone   = (string) ( $profile['tone'] ?? 'cercano' );
@@ -398,6 +407,27 @@ final class Digitalisimo_AI_Site_Design {
 			'white'        => $white,
 		);
 	}
+
+	/**
+	 * Paletas de partida por familia de giro (primario, secundario, acento, texto), SÓLO para un sitio sin colores propios
+	 * ni logo: la semilla del negocio elige una, así dos negocios no salen con la misma. Un sitio que ya existe conserva
+	 * los suyos (Site_Profile::palette()).
+	 */
+	const FAMILY_PALETTES = array(
+		'salud'       => array( array( '#0E7C86', '#0B3C49', '#F4A259', '#1F2933' ), array( '#2A7DE1', '#123A5E', '#3CC4A0', '#1F2933' ), array( '#5B8E7D', '#21403A', '#F2B880', '#1F2933' ) ),
+		'restaurante' => array( array( '#B5381F', '#3B1F14', '#E9A23B', '#2B1D16' ), array( '#2F5D3A', '#1E2B20', '#D98E04', '#1F2933' ), array( '#8C2F39', '#2D1418', '#E0A458', '#2B1D16' ) ),
+		'belleza'     => array( array( '#C0507A', '#3A2233', '#E7B7A3', '#2B2230' ), array( '#8E6C8A', '#2E2433', '#D4A373', '#2B2230' ), array( '#B5838D', '#3D2C2E', '#6D9886', '#2B2230' ) ),
+		'profesional' => array( array( '#0F3D5C', '#16222E', '#2A9D8F', '#1F2933' ), array( '#1D3557', '#0D1B2A', '#B08D57', '#1F2933' ), array( '#5A3E85', '#1F1633', '#E0A526', '#1F2933' ) ),
+		'industrial'  => array( array( '#E07A1F', '#1E2328', '#F2C14E', '#1E2328' ), array( '#C62828', '#212529', '#FFB300', '#212529' ), array( '#1F6FB2', '#14202B', '#F28C28', '#14202B' ) ),
+		'tienda'      => array( array( '#6A3EA1', '#24123F', '#F2A20C', '#1F2933' ), array( '#E63E6D', '#2B2D42', '#FFB703', '#1F2933' ), array( '#0B8457', '#10302A', '#F25C54', '#1F2933' ) ),
+		'educacion'   => array( array( '#2563B0', '#132F55', '#F5B700', '#1F2933' ), array( '#3A7D44', '#1B3A20', '#F2A541', '#1F2933' ), array( '#C2410C', '#3B1A0B', '#0E7490', '#1F2933' ) ),
+		'hogar'       => array( array( '#4F772D', '#233318', '#E9C46A', '#1F2933' ), array( '#2B6F9E', '#14324A', '#F4A261', '#1F2933' ), array( '#A0522D', '#3A1F10', '#6B8F71', '#1F2933' ) ),
+		'turismo'     => array( array( '#0096C7', '#023E58', '#F4A261', '#1F2933' ), array( '#2A9D8F', '#163C38', '#E9C46A', '#1F2933' ), array( '#D1495B', '#3A1520', '#00798C', '#1F2933' ) ),
+		'tecnologia'  => array( array( '#4F46E5', '#111827', '#06B6D4', '#111827' ), array( '#0EA5E9', '#0F172A', '#22C55E', '#0F172A' ), array( '#7C3AED', '#1E1B2E', '#F59E0B', '#1E1B2E' ) ),
+		'gimnasio'    => array( array( '#E11D48', '#111111', '#FACC15', '#111111' ), array( '#F97316', '#18181B', '#22D3EE', '#18181B' ), array( '#16A34A', '#0F1A12', '#FDE047', '#0F1A12' ) ),
+		'gobierno'    => array( array( '#7A1F3D', '#2B1520', '#B38E5D', '#1F2933' ), array( '#1F4E79', '#0F2740', '#C9A227', '#1F2933' ) ),
+		'ong'         => array( array( '#2E8B57', '#173F2A', '#F2A541', '#1F2933' ), array( '#E76F51', '#3D1F16', '#2A9D8F', '#1F2933' ) ),
+	);
 
 	/** Los colores propios del kit (`digi_*`) que usan las páginas por su id global. */
 	const KIT_COLORS = array(

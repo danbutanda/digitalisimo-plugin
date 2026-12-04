@@ -211,6 +211,8 @@
 		const [ fromLogo, setFromLogo ] = useState( [] );
 		const [ loading, setLoading ] = useState( false );
 		const logo = p.logo ? images[ String( p.logo ) ] : null;
+		// Un sitio que ya existe conserva sus colores: van primero y el logo no los reemplaza solo (queja del 2026-12-04).
+		const site = s.sitePalette && s.sitePalette.primary ? [ Object.assign( { name: 'Los de tu sitio (se conservan)' }, s.sitePalette ) ] : [];
 		useEffect( () => {
 			if ( ! p.logo ) {
 				setFromLogo( [] );
@@ -221,19 +223,19 @@
 				const list = r.palettes || [];
 				setFromLogo( list );
 				// Sin colores elegidos, los del logo quedan elegidos de verdad (no sólo marcados en pantalla).
-				if ( list[ 0 ] && ( ! p.colors || ! p.colors.primary ) ) {
+				if ( list[ 0 ] && ! site.length && ( ! p.colors || ! p.colors.primary ) ) {
 					set( { colors: { primary: list[ 0 ].primary, secondary: list[ 0 ].secondary, accent: list[ 0 ].accent, text: list[ 0 ].text } } );
 				}
 			} ).catch( () => setFromLogo( [] ) ).then( () => setLoading( false ) );
 		}, [ p.logo ] );
 		const tonePalettes = Object.keys( s.palettes ).map( ( tone ) => ( { name: 'Sugerida (' + ( s.tones[ tone ] || tone ).toLowerCase() + ')', primary: s.palettes[ tone ][ 0 ], secondary: s.palettes[ tone ][ 1 ], accent: s.palettes[ tone ][ 2 ], text: s.palettes[ tone ][ 3 ] } ) );
-		const all = fromLogo.length ? fromLogo : tonePalettes;
+		const all = site.concat( fromLogo.length ? fromLogo : tonePalettes );
 		const chosen = p.colors && ! Array.isArray( p.colors ) ? p.colors : {};
 		const current = Object.assign( {}, all[ 0 ] || {}, chosen );
 		// Marcada sólo la paleta que de verdad está guardada.
 		const same = ( a ) => !! chosen.primary && [ 'primary', 'secondary', 'accent', 'text' ].every( ( r ) => ( a[ r ] || '' ).toUpperCase() === ( chosen[ r ] || '' ).toUpperCase() );
 		const fonts = s.fonts;
-		const fontsNow = Object.assign( { headings: ( fonts[ p.tone || 'cercano' ] || fonts.cercano )[ 0 ], body: ( fonts[ p.tone || 'cercano' ] || fonts.cercano )[ 1 ] }, p.fonts || {} );
+		const fontsNow = Object.assign( s.siteFonts && s.siteFonts.headings ? { headings: s.siteFonts.headings, body: s.siteFonts.body } : { headings: ( fonts[ p.tone || 'cercano' ] || fonts.cercano )[ 0 ], body: ( fonts[ p.tone || 'cercano' ] || fonts.cercano )[ 1 ] }, p.fonts || {} );
 		return h( 'div', { className: 'dsw-step' },
 			h( 'div', { className: 'dsw-field' },
 				h( 'span', { className: 'dsw-label' }, 'Tu logo' ),
@@ -258,7 +260,7 @@
 			h( 'div', { className: 'dsw-field' },
 				h( 'label', { htmlFor: 'dsw-fonts' }, 'Letra' ),
 				h( 'select', { id: 'dsw-fonts', value: fontsNow.headings + '|' + fontsNow.body, onChange: ( e ) => { const [ a, b ] = e.target.value.split( '|' ); set( { fonts: { headings: a, body: b } } ); } },
-					Object.keys( fonts ).map( ( tone ) => h( 'option', { key: tone, value: fonts[ tone ][ 0 ] + '|' + fonts[ tone ][ 1 ] }, fonts[ tone ][ 0 ] + ( fonts[ tone ][ 0 ] !== fonts[ tone ][ 1 ] ? ' y ' + fonts[ tone ][ 1 ] : '' ) + ' · ' + ( s.tones[ tone ] || '' ).toLowerCase() ) ) ) ) );
+					( s.siteFonts && s.siteFonts.headings ? [ h( 'option', { key: 'sitio', value: s.siteFonts.headings + '|' + s.siteFonts.body }, s.siteFonts.headings + ( s.siteFonts.headings !== s.siteFonts.body ? ' y ' + s.siteFonts.body : '' ) + ' · la de tu sitio' ) ] : [] ).concat( Object.keys( fonts ).map( ( tone ) => h( 'option', { key: tone, value: fonts[ tone ][ 0 ] + '|' + fonts[ tone ][ 1 ] }, fonts[ tone ][ 0 ] + ( fonts[ tone ][ 0 ] !== fonts[ tone ][ 1 ] ? ' y ' + fonts[ tone ][ 1 ] : '' ) + ' · ' + ( s.tones[ tone ] || '' ).toLowerCase() ) ) ) ) ) );
 	}
 
 	function StepPhotos( { p, set, s, images, addImages } ) {

@@ -255,7 +255,8 @@ final class Digitalisimo_AI_Site_Profile {
 		$profile['updated'] = time();
 		// Con logo y sin colores elegidos, los colores del logo (regla «colores sólo de la paleta de la marca»), no los
 		// de base del tono.
-		if ( $profile['logo'] && ! $profile['colors'] ) {
+		// En un sitio que ya tiene colores propios mandan los del sitio (Site_Look), no los del logo recién subido.
+		if ( $profile['logo'] && ! $profile['colors'] && ! ( class_exists( 'Digitalisimo_AI_Site_Look' ) && Digitalisimo_AI_Site_Look::brand_colors() ) ) {
 			$palettes = self::palettes_from( self::logo_colors( $profile['logo'] ) );
 			if ( $palettes ) {
 				$profile['colors'] = array_intersect_key( $palettes[0], array_flip( array( 'primary', 'secondary', 'accent', 'text' ) ) );
@@ -855,10 +856,14 @@ final class Digitalisimo_AI_Site_Profile {
 		return $out;
 	}
 
-	/** La paleta efectiva: la elegida, completada con la sugerida por el tono. */
+	/**
+	 * La paleta efectiva: la elegida por la persona; si no eligió, la que el sitio YA tiene (Site_Look: su kit, sus
+	 * variables, su logo o lo que usan sus páginas: un sitio que existe nunca cambia de colores sin pedirlo); y sólo en un
+	 * sitio sin colores propios, una de su giro (Site_Design::FAMILY_PALETTES, con la semilla del negocio: nunca la misma
+	 * para todos). Queja del dueño del 2026-12-04: «está metiendo los mismos colores a todos los sitios web».
+	 */
 	public static function palette( array $p ) {
-		$base = self::PALETTES[ $p['tone'] ] ?? self::PALETTES['cercano'];
-		$out  = array( 'primary' => $base[0], 'secondary' => $base[1], 'accent' => $base[2], 'text' => $base[3] );
+		$out = self::base_palette( $p );
 		foreach ( $out as $role => $value ) {
 			if ( ! empty( $p['colors'][ $role ] ) ) {
 				$out[ $role ] = $p['colors'][ $role ];
@@ -867,8 +872,32 @@ final class Digitalisimo_AI_Site_Profile {
 		return $out;
 	}
 
+	/** La paleta sin lo elegido: la del sitio actual, o la de su giro, o la de su tono. */
+	public static function base_palette( array $p ) {
+		$site = class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::brand_colors() : array();
+		$base = self::PALETTES[ $p['tone'] ?? '' ] ?? self::PALETTES['cercano'];
+		if ( class_exists( 'Digitalisimo_AI_Site_Design' ) ) {
+			$list = Digitalisimo_AI_Site_Design::FAMILY_PALETTES[ Digitalisimo_AI_Site_Design::family( $p ) ] ?? array();
+			if ( $list ) {
+				$base = $list[ Digitalisimo_AI_Site_Design::pick( Digitalisimo_AI_Site_Design::seed( $p ), 'palette', count( $list ) ) ];
+			}
+		}
+		$out = array( 'primary' => $base[0], 'secondary' => $base[1], 'accent' => $base[2], 'text' => $base[3] );
+		foreach ( $out as $role => $value ) {
+			if ( ! empty( $site[ $role ] ) ) {
+				$out[ $role ] = $site[ $role ];
+			}
+		}
+		return $out;
+	}
+
+	/** Las letras efectivas: las elegidas; si no, las que el sitio YA usa; si no, las del tono. */
 	public static function fonts( array $p ) {
 		$base = self::FONTS[ $p['tone'] ] ?? self::FONTS['cercano'];
+		$site = class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::fonts() : array();
+		if ( $site ) {
+			$base = array( $site['headings'], $site['body'] );
+		}
 		return array(
 			'headings' => ! empty( $p['fonts']['headings'] ) ? $p['fonts']['headings'] : $base[0],
 			'body'     => ! empty( $p['fonts']['body'] ) ? $p['fonts']['body'] : $base[1],
