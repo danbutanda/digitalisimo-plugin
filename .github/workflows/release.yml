@@ -327,6 +327,7 @@ jobs:
           php tests/ia-assistant-aprende.php
           node tests/ia-assistant-aprende-ui.mjs
           php tests/ia-assistant-cache.php
+          php tests/ia-assistant-taxonomias.php
           php tests/ia-site-wizard.php
           php tests/ia-site-design.php
           node tests/ia-site-wizard-ui.mjs
