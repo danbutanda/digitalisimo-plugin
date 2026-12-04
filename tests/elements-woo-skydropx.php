@@ -1081,13 +1081,14 @@ PHP
 		$def = Tools::definition( 'skydropx' );
 		check( 'digitalisimo-woo' === $def['category'] && '' !== $def['label'] && strlen( $def['description'] ) > 400, "Definición con categoría, etiqueta y descripción ($mode)." );
 		check( ! preg_match( '/s[oó]lo permite leer|s[oó]lo lectura|WooCommerce en el MCP|no está elegido/iu', $def['description'] ) && false !== strpos( $def['description'], 'exige el permiso de WooCommerce' ), 'Sin modos: la descripción no habla de sólo lectura (acceso total, 2026-11-27).' );
-		check( false !== strpos( $def['description'], 'a mano' ), 'La descripción dice que crear y pagar envíos se hace a mano.' );
+		// Desde el 2026-12-04 las guías se hacen, pagan y cancelan desde aquí (con confirm y su tarjeta): tests/elements-woo-skydropx-guias.php.
+		check( false === strpos( $def['description'], 'se hace a mano en su panel' ) && false !== strpos( $def['description'], 'create_label' ), 'La descripción ya no manda las guías a mano al panel de Skydropx.' );
 		check( false === $def['meta']['show_in_rest'] && false === $def['meta']['mcp']['public'], 'Sólo en el servidor MCP de Elements.' );
 		check( false === $def['meta']['annotations']['readonly'] && true === $def['meta']['annotations']['destructive'] && false === $def['meta']['annotations']['idempotent'], 'Anotaciones como las otras que escriben.' );
 	}
 	$schema = Tools::input_schema( 'skydropx' );
 	check( 'object' === $schema['type'] && false === $schema['additionalProperties'] && array( 'action' ) === $schema['required'], 'Entrada cerrada con action obligatoria.' );
-	check( Skydropx_Tool::actions() === $schema['properties']['action']['enum'] && 9 === count( Skydropx_Tool::actions() ), 'action con enum de nueve acciones.' );
+	check( Skydropx_Tool::actions() === $schema['properties']['action']['enum'] && 15 === count( Skydropx_Tool::actions() ), 'action con enum de quince acciones (nueve más las seis de guías).' );
 	check( false === strpos( json_encode( $schema ), '"post_id"' ), 'Nunca la clave post_id.' );
 	foreach ( $schema['properties'] as $key => $prop ) {
 		check( isset( $prop['type'], $prop['description'] ) && '' !== $prop['description'], "Cada parámetro con tipo y descripción: $key" );
@@ -1102,7 +1103,7 @@ PHP
 	foreach ( Skydropx_Tool::PARAMS as $action => $params ) {
 		check( ! array_diff( $params, array_keys( $schema['properties'] ) ), "Parámetros de $action en el esquema." );
 	}
-	check( array( 'status', 'audit_products', 'quote', 'shipments', 'get_shipment', 'label' ) === Skydropx_Tool::READ_ACTIONS && array( 'update_products', 'set_tracking', 'resync' ) === Skydropx_Tool::WRITE_ACTIONS, 'Lecturas y escrituras.' );
+	check( array( 'status', 'audit_products', 'quote', 'shipments', 'get_shipment', 'label' ) === Skydropx_Tool::READ_ACTIONS && array( 'update_products', 'set_tracking', 'resync' ) === Skydropx_Tool::WRITE_ACTIONS && array( 'label_options', 'batch_options' ) === Skydropx_Tool::LABEL_READ_ACTIONS && array( 'create_label', 'cancel_label', 'create_labels' ) === Skydropx_Tool::MONEY_ACTIONS && array( 'refresh_label' ) === Skydropx_Tool::LABEL_WRITE_ACTIONS, 'Lecturas, escrituras y guías.' );
 	foreach ( Skydropx_Tool::actions() as $action ) {
 		check( Skydropx_Tool::is_write( $action ) === Tools::is_write( 'skydropx', $action ), "Tools::is_write coincide: $action" );
 	}
@@ -1652,5 +1653,5 @@ PHP
 	check( 1 === preg_match( '/^compat-ok (\d+)$/m', $out, $m ), 'Subproceso de otra versión del plugin: ' . trim( $out ) );
 	$GLOBALS['sk_checks'] += (int) $m[1];
 
-	echo "Skydropx en el MCP de Elements: {$GLOBALS['sk_checks']} comprobaciones en verde (registro condicionado, nueve acciones, permisos, modos, bitácora, unidades, lote con tope, metas del plugin, ningún secreto y otra versión sin piezas).\n";
+	echo "Skydropx en el MCP de Elements: {$GLOBALS['sk_checks']} comprobaciones en verde (registro condicionado, quince acciones, permisos, modos, bitácora, unidades, lote con tope, metas del plugin, ningún secreto y otra versión sin piezas).\n";
 }

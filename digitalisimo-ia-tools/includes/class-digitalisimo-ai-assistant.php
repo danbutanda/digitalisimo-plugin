@@ -2,6 +2,7 @@
 defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/class-digitalisimo-ai-assistant-card.php';
+require_once __DIR__ . '/class-digitalisimo-ai-assistant-suggestions.php';
 
 /**
  * El Asistente IA nativo de WordPress (docs/ASSISTANT.md): la interfaz del chat asistente de `@digitalisimo/ui`
@@ -91,6 +92,7 @@ final class Digitalisimo_AI_Assistant {
 		add_action( 'remove_user_from_blog', array( 'Digitalisimo_AI_Assistant_History', 'on_user_removed' ) );
 		Digitalisimo_AI_Assistant_Ability::init();
 		Digitalisimo_AI_Assistant_Uploads::init();
+		Digitalisimo_AI_Assistant_Suggestions::init();
 		add_filter( 'digitalisimo_sales_regenerable', array( __CLASS__, 'kit_regenerable' ), 10, 2 );
 	}
 
@@ -201,6 +203,9 @@ final class Digitalisimo_AI_Assistant {
 			'pageUrl'     => admin_url( 'admin.php?page=' . self::PAGE ),
 			'user'        => array( 'name' => (string) $user->display_name ),
 			'site'        => array( 'name' => (string) get_bloginfo( 'name' ), 'logo' => (string) get_site_icon_url( 64 ), 'home' => esc_url_raw( home_url( '/' ) ) ),
+			// El isotipo de DIGITALÍSIMO (la «D» con circuitos) para la bienvenida, los avatares y la cabecera: 64 px para lo
+			// chico (ya en 2×) y 160 px para la bienvenida (2×). Propio de IA Tools: no depende de Elements.
+			'brand'       => array( 'name' => 'DIGITALÍSIMO', 'icon' => DIGITALISIMO_CHATBOT_URL . 'assets/assistant/isotipo-64.webp', 'iconLarge' => DIGITALISIMO_CHATBOT_URL . 'assets/assistant/isotipo-160.webp' ),
 			'providers'   => $providers,
 			'initial'     => array( 'newConversation' => $new, 'prompt' => $prompt, 'conversation' => $conversation ),
 			'canViewLog'  => $manage,
@@ -210,8 +215,9 @@ final class Digitalisimo_AI_Assistant {
 			'limits'      => array( 'message' => self::MAX_MESSAGE ),
 			// Subir archivos arrastrándolos o con el clip (null: esta persona no tiene `upload_files`).
 			'upload'      => Digitalisimo_AI_Assistant_Uploads::config(),
-			// «Crear mi sitio» (sólo quien administra el sitio): la bienvenida lo ofrece.
-			'siteWizard'  => class_exists( 'Digitalisimo_AI_Site_Wizard' ) && Digitalisimo_AI_Site_Wizard::can() ? Digitalisimo_AI_Site_Wizard::url() : '',
+			// Las sugerencias de la bienvenida según el sitio: «Crear mi sitio desde cero» sólo en uno vacío (y sólo para quien
+			// lo administra); en uno ya hecho, «Ampliar mi sitio web» y lo de su tipo, su estado y lo que más pide la persona.
+			'suggestions' => Digitalisimo_AI_Assistant_Suggestions::for_user( (int) get_current_user_id() ),
 			// Con el saldo de IA de DIGITALÍSIMO: la página de recarga para el aviso «Se acabó tu saldo de IA».
 			'credits'     => class_exists( 'Digitalisimo_AI_Credits' ) && Digitalisimo_AI_Credits::connected() ? array( 'recharge' => esc_url_raw( Digitalisimo_AI_Credits::recharge_url() ) ) : null,
 		);
@@ -486,7 +492,7 @@ final class Digitalisimo_AI_Assistant {
 			self::$confirmed_draft = ! empty( $action['edited'] ) && is_numeric( $action['call']['input']['post_id'] ?? null ) ? (int) $action['call']['input']['post_id'] : 0;
 			try {
 				// Confirmada por la persona en pantalla: se ejecuta en el contexto del Asistente (Tools::run() con su clase).
-				$result = self::maybe_applied( $entry, Digitalisimo_AI_Assistant_Tools::run( $entry, $action['call']['input'], $action['kind'] ) );
+				$result = self::maybe_applied( $entry, Digitalisimo_AI_Assistant_Tools::run( $entry, self::confirmed_input( $action ), $action['kind'] ) );
 			} finally {
 				self::$confirmed_draft = 0;
 			}
@@ -555,6 +561,16 @@ final class Digitalisimo_AI_Assistant {
 			return self::needs_ack( $action ) ? 'Para este cambio marca la casilla de la tarjeta y pulsa «Sí, hazlo».' : 'Para este cambio pulsa «Sí, hazlo» en la tarjeta.';
 		}
 		return true;
+	}
+
+	/**
+	 * La entrada que se ejecuta al confirmar: la que propuso el modelo más lo que la tarjeta del servidor guardó para ese
+	 * momento (`server_input`, p. ej. el código de un solo uso de una guía de Skydropx, atado a lo que la persona vio).
+	 */
+	public static function confirmed_input( array $action ) {
+		$input = $action['call']['input'] ?? array();
+		$extra = isset( $action['card']['server_input'] ) && is_array( $action['card']['server_input'] ) ? $action['card']['server_input'] : array();
+		return is_array( $input ) && $extra ? array_merge( $input, $extra ) : $input;
 	}
 
 	/**
@@ -1164,6 +1180,10 @@ final class Digitalisimo_AI_Assistant {
 		if ( ! in_array( $kind, array( 'read', 'memory', 'unknown' ), true ) && in_array( (string) $result['status'], array( 'ok', 'unknown', 'error' ), true ) && class_exists( 'Digitalisimo_AI_Assistant_Cache' ) ) {
 			Digitalisimo_AI_Assistant_Cache::bump();
 		}
+		// Y las sugerencias de la bienvenida (una foto, una página o un producto nuevos pueden cambiar cuáles aplican).
+		if ( ! in_array( $kind, array( 'read', 'memory', 'unknown' ), true ) && in_array( (string) $result['status'], array( 'ok', 'unknown', 'error' ), true ) ) {
+			Digitalisimo_AI_Assistant_Suggestions::flush();
+		}
 		// Guardado y en la bitácora antes de avisar al navegador: si la conexión se corta al avisar, nada se pierde.
 		Digitalisimo_AI_Assistant_History::save( $conv );
 		Digitalisimo_AI_Assistant_Tools::log( array( 'user' => get_current_user_id(), 'ability' => $call['ability'], 'kind' => $kind, 'input' => Digitalisimo_AI_Assistant_Tools::summary( $call['input'] ?? array() ), 'result' => $result['status'], 'detail' => $result['error'] ?? '', 'conversation' => $conv['id'] ) );
@@ -1190,7 +1210,18 @@ final class Digitalisimo_AI_Assistant {
 			// Guardada antes de la tarjeta llana: la casilla, la que exige el servidor al confirmar.
 			$card['ack'] = self::needs_ack( $action );
 		}
-		$card = array_merge( array( 'text' => 'Voy a hacer un cambio en tu sitio. Lo que lleva está en «Ver detalles».', 'undo' => false, 'final' => '', 'ack' => 'destructive' === (string) $action['kind'], 'ack_label' => 'Sí, entiendo y quiero hacerlo.', 'warnings' => array(), 'details' => array() ), $card );
+		if ( $entry && isset( $card['details'] ) && Digitalisimo_AI_Assistant_Card::legacy_details( $card['details'] ) ) {
+			// Guardada con las filas de antes («Herramienta», «Partes › #1 › …»): se muestran las de ahora, en llano.
+			$card['details'] = Digitalisimo_AI_Assistant_Card::details( $entry, $action['call']['input'] );
+		}
+		// Sin frase guardada: sólo manda a «Ver detalles» si ahí hay algo con nombre que ver (revisión del 2026-12-03).
+		$named = (bool) array_filter(
+			(array) ( $card['details'] ?? array() ),
+			function ( $row ) {
+				return is_array( $row ) && '' !== (string) ( $row[0] ?? '' );
+			}
+		);
+		$card  = array_merge( array( 'text' => $named ? 'Voy a hacer un cambio en tu sitio. Lo que lleva está en «Ver detalles».' : 'Voy a hacer un cambio en tu sitio.', 'undo' => false, 'final' => '', 'ack' => 'destructive' === (string) $action['kind'], 'ack_label' => 'Sí, entiendo y quiero hacerlo.', 'warnings' => array(), 'details' => array() ), $card );
 		return array(
 			'text'        => (string) $card['text'],
 			'undo'        => (bool) $card['undo'],
@@ -1272,7 +1303,11 @@ final class Digitalisimo_AI_Assistant {
 			'Tú lo haces; no mandas a la persona a hacerlo:',
 			'- Si algo se arregla con tus herramientas, nunca le digas a la persona que lo haga ella («te conviene quitar tú mismo…», «entra al editor y cambia…», «ve a Ajustes…»). Déjalo listo: en tu borrador, hazlo directo; en algo publicado, llama a la herramienta para que vea la tarjeta, con un texto sugerido sacado del sitio (sus productos, su ciudad, lo que vende). Por ejemplo: «¿Quito el texto de muestra de tu portada y pongo éste: …?» y la tarjeta.',
 			'- Autor, categorías y etiquetas de una entrada, página o producto (ponerlos, agregarlos, quitarlos o cambiarlos, también las categorías y etiquetas de los productos de la tienda y crear la que falte): sí puedes, con digitalisimo-ia/post-terms, action update, el título de la entrada en post y los nombres tal como los dijo la persona (author, y en terms la categoría o la etiqueta con sus nombres). La persona lo confirma en la tarjeta y se puede deshacer (action undo). Si la herramienta dice que un nombre coincide con varios, pregunta cuál; nunca des pasos manuales para esto.',
-			'- Sólo si de verdad no tienes una herramienta para eso, dile dónde hacerlo en dos o tres pasos simples, con los nombres que ve en su escritorio.',
+			'- Portada, página de entradas, nombre, zona horaria, buscadores y direcciones: digitalisimo-ia/site-settings, páginas por título; si creaste la que quiere de portada, ponla en ese turno.',
+			'- Renombrar, juntar o borrar categorías y etiquetas: digitalisimo-ia/post-terms con edit_term, merge_term o delete_term.',
+			'- Moderar, responder o corregir comentarios: digitalisimo-ia/comments, primero action search.',
+			'- Publicar, programar, borrador, privada, contraseña, papelera, versiones, imagen principal, texto alternativo, padre y plantilla del tema: digitalisimo-ia/post-manage, primero action search.',
+			'- Nunca digas «no puedo cambiar desde aquí» ni mandes a Ajustes lo que una herramienta hace. Sólo si de verdad no tienes una herramienta para eso, dilo y ofrece otra forma; si no hay, dile dónde hacerlo en dos o tres pasos simples.',
 			'',
 			'Una sola pregunta, y sólo si hace falta:',
 			'- No preguntes «¿seguimos?», «¿quieres que lo haga?» ni «¿lo hago?» para lo siguiente de lo que te pidieron: si es seguro y se puede deshacer, déjalo listo para confirmar en la misma respuesta (llama a la herramienta; la persona ve la tarjeta con «Sí, hazlo» y «No»). La tarjeta ya es la pregunta: no repitas la pregunta en tu texto.',
@@ -1281,6 +1316,7 @@ final class Digitalisimo_AI_Assistant {
 			'Revisar que algo funcione (Skydropx, el carrito, los pagos, los envíos, la tienda):',
 			'- Revisar no pide permiso ni confirmación: las consultas corren solas. Revisa tú con las herramientas que sólo leen y contesta en llano: qué revisaste, qué está bien, qué falla y cómo lo arreglas, ofreciéndolo. Revisar no crea nada: nunca hagas páginas ni borradores de prueba para comprobar algo.',
 			'- Skydropx: digitalisimo-woo/skydropx con action status (si está conectado y cotizando), audit_products (productos a los que les falta peso o medidas: sin eso Skydropx no puede cotizar su envío) y quote (una cotización de prueba de un producto con el código postal de la tienda). El carrito: las formas de pago activas y las zonas de envío (digitalisimo-woo/store-settings, action list) y que existan las páginas de carrito y de pago.',
+			'- Guías de Skydropx: lee digitalisimo-woo/skydropx.',
 			'- Cuando, además de contestar, dejas un cambio listo con su tarjeta, escribe la respuesta completa (qué revisaste, qué está bien y qué falla) en ESE mismo mensaje, junto con la llamada: el turno se detiene en la tarjeta y lo que no escribas ahí la persona no lo verá.',
 			'- Ejemplo de respuesta: «Revisé Skydropx y tu carrito. Skydropx está conectado y cotiza bien. Tu carrito acepta transferencia y tarjeta. Lo que falla: 3 productos no tienen peso, así que Skydropx no puede cotizar su envío. ¿Les pongo el peso…?». Para poner peso o medidas usa siempre digitalisimo-woo/products con action update y data weight y dimensions (uno por producto; se puede deshacer), no update_products de Skydropx. Si el peso o las medidas salen en el nombre, la descripción o las características del producto, propónlos ya con su tarjeta; si no, pregunta los pesos en una sola pregunta.',
 			'',

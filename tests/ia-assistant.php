@@ -97,6 +97,7 @@ function wp_generate_password( $n = 12 ) { return substr( bin2hex( random_bytes(
 function rest_sanitize_boolean( $value ) { if ( is_string( $value ) ) { $value = strtolower( $value ); if ( in_array( $value, array( 'false', '0' ), true ) ) $value = false; } return (bool) $value; }
 function get_transient( $k ) { return $GLOBALS['transients'][ $k ] ?? false; }
 function set_transient( $k, $v, $ttl = 0 ) { $GLOBALS['transients'][ $k ] = $v; return true; }
+function delete_transient( $k ) { unset( $GLOBALS['transients'][ $k ] ); return true; }
 function esc_attr( $t ) { return htmlspecialchars( (string) $t, ENT_QUOTES ); }
 function is_admin() { return ! empty( $GLOBALS['is_admin'] ); }
 function esc_html( $t ) { return htmlspecialchars( (string) $t, ENT_QUOTES ); }
@@ -718,7 +719,9 @@ $leaks = array_filter( $secret_keys, function ( $k ) use ( $masked ) { return '�
 check( array() === $leaks, 'R2-M1: mask() oculta todas las claves sensibles de la revisión: ' . implode( ', ', $leaks ) );
 check( 'color' === $masked['meta_key'] && 9 === $masked['max_tokens'] && 'pk_1' === $masked['publishable_key'] && 3 === $masked['author'] && 'texto' === $masked['passage'], 'R2-M1: lo público sigue a la vista' );
 check( false === strpos( Digitalisimo_AI_Assistant_Tools::summary( $row, 5000 ), 'valor-secreto-123' ) && false === strpos( Digitalisimo_AI_Assistant_Tools::as_data( 'x', array( 'status' => 'ok', 'data' => $masked ) ), 'valor-secreto-123' ), 'R2-M1: ni la bitácora ni lo que va al modelo llevan esos valores' );
-check( false !== strpos( Digitalisimo_AI_Assistant_Tools::card( array( 'license_key' => 'L-1' ) )[0], 'L-1' ), 'R2-M1: la tarjeta, con el patrón estrecho, enseña la clave de licencia que se va a escribir' );
+// Desde la segunda revisión del 2026-12-03 (D-0070: ningún secreto a la vista) la tarjeta también oculta toda clave
+// cuyo nombre lleva token, signature, secret, pass, key, firma o clave; las públicas (publishable_key…) se ven.
+check( false === strpos( Digitalisimo_AI_Assistant_Tools::card( array( 'license_key' => 'L-1' ) )[0], 'L-1' ) && false !== strpos( Digitalisimo_AI_Assistant_Tools::card( array( 'publishable_key' => 'pk_1' ) )[0], 'pk_1' ), 'R2-M1: la tarjeta oculta la clave de licencia y enseña la pública' );
 
 // R2-M2 La tarjeta: invisibles y espacios visibles, y un resumen de lo arriesgado.
 list( $json, , $risks ) = Digitalisimo_AI_Assistant_Tools::card( array( 'url' => 'https://atacante.test/x', 'propia' => 'https://sitio.test/p', 'html' => '<img src=x onerror=alert(1)>', 'nota' => "a\u{202E}b" . str_repeat( ' ', 900 ) . 'fin', 'status' => 'publish', 'refund_amount' => 50, 'correo' => 'x@y.com' ) );

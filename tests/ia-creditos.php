@@ -34,7 +34,7 @@ function wp_remote_get( $url, $args = array() ) { $GLOBALS['http'][] = array( 'u
 function wp_safe_remote_get( $url, $args = array() ) { $GLOBALS['http'][] = array( 'url' => $url, 'args' => $args, 'method' => 'GET', 'safe' => true ); return ! empty( $GLOBALS['http_replies'] ) ? array_shift( $GLOBALS['http_replies'] ) : $GLOBALS['http_reply']; }
 function wp_safe_remote_post( $url, $args = array() ) { $GLOBALS['http'][] = array( 'url' => $url, 'args' => $args, 'method' => 'POST', 'safe' => true ); return ! empty( $GLOBALS['http_replies'] ) ? array_shift( $GLOBALS['http_replies'] ) : $GLOBALS['http_reply']; }
 function wp_remote_retrieve_header( $r, $h ) { return $r['headers'][ strtolower( $h ) ] ?? ''; }
-function delete_transient( $k ) { unset( $GLOBALS['transients'][ $k ] ); return true; }
+// delete_transient() ya viene en ia-assistant-agent/wp.php (la sumaron las sugerencias del Asistente).
 function delete_option( $k ) { unset( $GLOBALS['options'][ $k ] ); return true; }
 function esc_url( $u ) { return htmlspecialchars( (string) $u, ENT_QUOTES ); }
 function network_admin_url( $p = '' ) { return 'https://sitio.test/wp-admin/network/' . $p; }

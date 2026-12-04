@@ -174,7 +174,10 @@
 
 /* AssistantWelcome */
 .dga-welcome { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--ds-space-3); min-block-size: 50vh; padding: var(--ds-space-6) var(--ds-space-4); text-align: center; }
-.dga-welcome-icon { display: inline-flex; align-items: center; justify-content: center; inline-size: 3.5rem; block-size: 3.5rem; border-radius: var(--ds-radius-xl); background: var(--ds-color-accent-subtle); color: var(--ds-color-accent-text); font-size: var(--font-size-2xl); }
+.dga-welcome-icon { display: inline-flex; align-items: center; justify-content: center; inline-size: 6.5rem; block-size: 6.5rem; border: 1px solid var(--ds-border-default); border-radius: var(--ds-radius-xl); background: var(--ds-surface-raised); }
+/* El isotipo de DIGITALÍSIMO (assets/assistant/isotipo-*.webp): sobre fondo limpio, sin recuadro de color. */
+.dga-isotipo { display: block; flex: none; max-inline-size: 100%; block-size: auto; object-fit: contain; }
+.dga-welcome-icon .dga-isotipo { inline-size: 5rem; block-size: 5rem; }
 .dga-root .dga-welcome h2 { font-size: var(--font-size-xl); }
 .dga-welcome p { max-inline-size: 34rem; color: var(--ds-text-secondary); font-size: var(--font-size-sm); }
 .dga-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--ds-space-2); margin-block-start: var(--ds-space-2); }
@@ -186,7 +189,8 @@
 .dga-message { display: flex; align-items: flex-end; gap: var(--ds-space-2); max-inline-size: min(85%, 48rem); }
 .dga-message.is-me { align-self: flex-end; flex-direction: row-reverse; }
 .dga-message.is-assistant { align-self: flex-start; }
-.dga-avatar { display: grid; flex: 0 0 auto; place-items: center; inline-size: 2rem; block-size: 2rem; border-radius: 50%; background: var(--ds-color-accent-subtle); color: var(--ds-color-accent-text); font-size: var(--font-size-2xs); font-weight: var(--font-weight-semibold); }
+.dga-avatar { display: grid; flex: 0 0 auto; place-items: center; inline-size: 2rem; block-size: 2rem; border: 1px solid var(--ds-border-default); border-radius: 50%; background: var(--ds-surface-raised); }
+.dga-avatar .dga-isotipo { inline-size: 1.375rem; block-size: 1.375rem; }
 .dga-message-column { display: grid; gap: var(--ds-space-1); min-inline-size: 0; }
 .dga-author { color: var(--ds-text-secondary); font-size: var(--font-size-xs); font-weight: var(--font-weight-medium); }
 .dga-bubble { padding: var(--ds-space-2) var(--ds-space-3); border-radius: var(--ds-radius-lg); background: var(--ds-surface-subtle); color: var(--ds-text-primary); font-size: var(--font-size-sm); line-height: var(--line-height-normal); overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -223,13 +227,14 @@
 .dga-confirm .dga-card-text { display: flex; align-items: flex-start; gap: var(--ds-space-2); color: var(--ds-text-primary); font-size: var(--font-size-sm); font-weight: 600; line-height: 1.45; }
 .dga-confirm .dga-card-text svg { flex: none; margin-block-start: .15em; }
 .dga-confirm.is-destructive .dga-card-text svg { color: var(--ds-color-danger); }
-.dga-confirm .dga-details { border-block-start: 1px solid var(--ds-border-default); padding-block-start: var(--ds-space-2); font-size: var(--font-size-xs); color: var(--ds-text-secondary); }
+.dga-confirm .dga-details { border-block-start: 1px solid var(--ds-border-default); padding-block-start: var(--ds-space-2); font-size: var(--font-size-sm); color: var(--ds-text-secondary); }
 .dga-confirm .dga-details summary { cursor: pointer; }
-.dga-confirm .dga-details dl { display: grid; grid-template-columns: minmax(7rem, max-content) 1fr; gap: var(--ds-space-1) var(--ds-space-3); max-block-size: 18rem; margin: var(--ds-space-2) 0 0; overflow: auto; }
-.dga-confirm .dga-details dt { color: var(--ds-text-secondary); }
-.dga-confirm .dga-details dd { margin: 0; color: var(--ds-text-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.dga-confirm .dga-details .dga-detail-list { display: grid; gap: var(--ds-space-1); max-block-size: 18rem; margin: var(--ds-space-2) 0 0; padding: 0; overflow: auto; list-style: none; }
+.dga-confirm .dga-details .dga-detail-list li { display: flex; align-items: baseline; gap: var(--ds-space-1); flex-wrap: wrap; color: var(--ds-text-primary); line-height: 1.45; overflow-wrap: anywhere; }
+.dga-confirm .dga-details .dga-detail-list strong { font-weight: 600; }
+.dga-confirm .dga-details .dga-detail-list .dga-detail-more { color: var(--ds-text-secondary); }
+.dga-confirm .dga-details .dga-swatch { flex: none; display: inline-block; inline-size: .875em; block-size: .875em; align-self: center; border: 1px solid var(--ds-border-default); border-radius: 4px; }
 .dga-tool .dga-tool-detail { margin: 0; padding: var(--ds-space-2) var(--ds-space-3); border-block-start: 1px solid var(--ds-border-default); color: var(--ds-text-primary); overflow-wrap: anywhere; }
-@media (max-width: 600px) { .dga-confirm .dga-details dl { grid-template-columns: 1fr; } }
 .dga-actions { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
 .dga-button { display: inline-flex; align-items: center; gap: var(--ds-space-2); min-block-size: 2.25rem; padding: 0 var(--ds-space-4); border: 1px solid var(--ds-border-default); border-radius: var(--ds-radius-md); background: var(--ds-surface-raised); color: var(--ds-text-primary); font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); }
 .dga-button.is-primary { border-color: transparent; background: var(--ds-color-accent); color: var(--ds-color-accent-contrast); }
@@ -359,12 +364,13 @@
 .dga-root:not([data-theme="dark"]):not([data-interface-variant="modern"]) .dga-main { background: color-mix(in srgb, var(--ds-surface-raised) 72%, transparent); }
 .dga-root .dga-side, .dga-root .dga-top { border-color: var(--ds-border-default); }
 
-/* Encabezado: el título con la insignia «D», como el h1 de las demás pantallas. */
+/* Encabezado: el título con el isotipo de DIGITALÍSIMO, como el h1 de las demás pantallas. */
 .dga-root .dga-title { display: flex; align-items: center; gap: var(--ds-space-3); color: var(--ds-text-primary); font-size: var(--font-size-xl); font-weight: var(--font-weight-bold); letter-spacing: -.4px; }
-.dga-root .dga-title::before { display: inline-flex; flex: none; align-items: center; justify-content: center; inline-size: 2.125rem; block-size: 2.125rem; border-radius: var(--digi-radius-control, 9px); background: var(--ds-assistant-mark); color: var(--ds-color-accent-contrast); content: "D"; font-size: 1.125rem; font-weight: 800; letter-spacing: 0; box-shadow: var(--digi-shadow-button, 0 8px 17px rgba(66,74,219,.23)); }
+.dga-root .dga-title-mark { inline-size: 2.125rem; block-size: 2.125rem; }
+.dga-root .dga-title-text { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dga-root .dga-bar-mark { display: none !important; }
-.dga-root .dga-mark, .dga-root .dga-avatar, .dga-root .dga-welcome-icon { background: var(--ds-assistant-mark); color: var(--ds-color-accent-contrast); }
-.dga-root .dga-welcome-icon { box-shadow: var(--digi-shadow-button, 0 8px 17px rgba(66,74,219,.23)); }
+.dga-root .dga-mark { background: var(--ds-assistant-mark); color: var(--ds-color-accent-contrast); }
+.dga-root .dga-welcome-icon { box-shadow: var(--digi-shadow-card, 0 7px 22px rgba(42,56,115,.06)); }
 .dga-root .dga-brand-name { font-weight: var(--font-weight-bold); }
 .dga-root .dga-welcome h2 { font-size: var(--font-size-2xl); letter-spacing: -.5px; }
 .dga-root .dga-welcome p { font-size: var(--font-size-base); line-height: 1.65; }
@@ -407,7 +413,7 @@
   .dga-root .dga-trigger { padding: 0 var(--ds-space-2); }
   .dga-root .dga-trigger-label small { display: none; }
   .dga-root .dga-title { min-inline-size: 1.75rem; font-size: var(--font-size-md); }
-  .dga-root .dga-title::before { inline-size: 1.75rem; block-size: 1.75rem; font-size: 1rem; }
+  .dga-root .dga-title-mark { inline-size: 1.75rem; block-size: 1.75rem; }
 }
 /* Teléfonos (≤ 26rem): sin el título en la barra, para que IA, funciones y apariencia quepan enteros. */
 @media (max-width: 26rem) { .dga-root .dga-title { display: none; } .dga-root .dga-top { justify-content: space-between; } }

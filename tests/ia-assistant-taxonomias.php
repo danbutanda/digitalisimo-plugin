@@ -1,12 +1,12 @@
 <?php
 /**
  * IA Tools · el Asistente pone autor, categorías y etiquetas (pedido del dueño del 2026-12-03). En un sitio de noticias
- * pidió «autor YODeportivo, categoría Deporte Local y etiqueta IMD Torreón» para la entrada «Orientan sobre la
+ * pidió «autor Redacción Deportiva, categoría Deporte Local y etiqueta Liga Municipal» para la entrada «Orientan sobre la
  * importancia de la alimentación» y el Asistente contestó «con mis herramientas no puedo asignar autor, categoría ni
  * etiqueta» y le dio pasos manuales: no había ninguna herramienta para eso, y las instrucciones dicen «sólo si de verdad
  * no tienes una herramienta, dile dónde hacerlo». Sin WordPress y con el modelo simulado:
  *   X1  el caso real de punta a punta: la entrada se busca por su título, el autor por su nombre visible, la categoría
- *       existe y la etiqueta no; la tarjeta lo dice en llano («Voy a poner a YODeportivo como autor, la categoría…»), sin
+ *       existe y la etiqueta no; la tarjeta lo dice en llano («Voy a poner a Redacción Deportiva como autor, la categoría…»), sin
  *       números ni palabras técnicas, avisa que la etiqueta se crea y que se puede deshacer; nada cambia antes de «Sí»;
  *       al confirmar, autor, categoría (en lugar de «Sin categoría») y etiqueta nueva quedan puestos;
  *   X2  la herramienta se ofrece al modelo y las instrucciones la nombran (para no dar pasos manuales);
@@ -102,7 +102,7 @@ $GLOBALS['users'] = array(
 	1 => array( 'name' => 'Ana Admin', 'login' => 'ana', 'caps' => array( 'edit_posts', 'edit_others_posts', 'manage_categories', 'manage_options', 'read', 'edit_products', 'manage_product_terms', 'list_users' ) ),
 	2 => array( 'name' => 'Eli Editora', 'login' => 'eli', 'caps' => array( 'edit_posts', 'read' ) ),
 	3 => array( 'name' => 'Sus Suscrita', 'login' => 'sus', 'caps' => array( 'read' ) ),
-	4 => array( 'name' => 'YODeportivo', 'login' => 'yodeportivo', 'email' => 'redaccion@yodeportivo.test', 'caps' => array( 'edit_posts', 'read' ) ),
+	4 => array( 'name' => 'Redacción Deportiva', 'login' => 'redaccion', 'email' => 'redaccion@noticias-ejemplo.test', 'caps' => array( 'edit_posts', 'read' ) ),
 	5 => array( 'name' => 'Juan Pérez', 'login' => 'jperez', 'caps' => array( 'edit_posts', 'read' ) ),
 	6 => array( 'name' => 'Juan Pérez', 'login' => 'jperez2', 'caps' => array( 'edit_posts', 'read' ) ),
 );
@@ -148,25 +148,25 @@ check( false !== strpos( $sys, 'digitalisimo-ia/post-terms' ) && false !== strip
 
 /* ---------------- X1: el caso real ---------------- */
 $GLOBALS['user'] = 1;
-$real = array( 'action' => 'update', 'post' => $title, 'author' => 'YODeportivo', 'terms' => array( array( 'taxonomy' => 'categoría', 'names' => array( 'Deporte Local' ) ), array( 'taxonomy' => 'etiqueta', 'names' => array( 'IMD Torreón' ) ) ) );
+$real = array( 'action' => 'update', 'post' => $title, 'author' => 'Redacción Deportiva', 'terms' => array( array( 'taxonomy' => 'categoría', 'names' => array( 'Deporte Local' ) ), array( 'taxonomy' => 'etiqueta', 'names' => array( 'Liga Municipal' ) ) ) );
 $say( array( $call( $real ) ), 'Lo dejo listo.' );
-$ev   = $events( $route( 'rest_message', $req( array( 'message' => 'Pon autor YODeportivo, categoría Deporte Local y etiqueta IMD Torreón a «' . $title . '»' ) ) ) );
+$ev   = $events( $route( 'rest_message', $req( array( 'message' => 'Pon autor Redacción Deportiva, categoría Deporte Local y etiqueta Liga Municipal a «' . $title . '»' ) ) ) );
 $cid  = $ev[0]['id'] ?? 0;
 $card = $of( $ev, 'confirm' );
 check( 1 === count( $card ) && 'write' === $card[0]['action']['kind'] && 'digitalisimo-ia/post-terms' === $card[0]['action']['ability'], 'X1: el cambio va a la tarjeta (un cambio en vivo, sin casilla de «no tiene vuelta atrás»): ' . json_encode( $of( $ev, 'tool' ), JSON_UNESCAPED_UNICODE ) );
 $text = $card[0]['action']['text'] ?? '';
-check( 0 === strpos( $text, 'Voy a poner a YODeportivo como autor, la categoría Deporte Local y la etiqueta IMD Torreón en la entrada «' . $title . '»' ), 'X1: la tarjeta lo dice en llano: ' . $text );
-check( false !== strpos( $text, 'La etiqueta IMD Torreón no existe todavía: la voy a crear' ), 'X1: la tarjeta avisa que la etiqueta se crea: ' . $text );
+check( 0 === strpos( $text, 'Voy a poner a Redacción Deportiva como autor, la categoría Deporte Local y la etiqueta Liga Municipal en la entrada «' . $title . '»' ), 'X1: la tarjeta lo dice en llano: ' . $text );
+check( false !== strpos( $text, 'La etiqueta Liga Municipal no existe todavía: la voy a crear' ), 'X1: la tarjeta avisa que la etiqueta se crea: ' . $text );
 check( false !== strpos( $text, 'Ya no estará en «Sin categoría».' ), 'X1: y que deja de estar en «Sin categoría»: ' . $text );
 check( $plain( $text ) && true === ( $card[0]['action']['undo'] ?? null ) && false === ( $card[0]['action']['ack'] ?? null ), 'X1: sin números ni palabras técnicas, «puedes deshacerlo» y sin casilla: ' . $text );
 check( 1 === (int) $GLOBALS['posts'][ $nota ]->post_author && array( 'Sin categoría' ) === $names( $nota, 'category' ) && array() === $names( $nota, 'post_tag' ) && empty( $GLOBALS['inserted_terms'] ), 'X1: antes de «Sí» no cambia nada (ni se crea la etiqueta)' );
-$GLOBALS['script'] = array( 'Listo: quedó con YODeportivo como autor.' );
+$GLOBALS['script'] = array( 'Listo: quedó con Redacción Deportiva como autor.' );
 $ev   = $events( $route( 'rest_confirm', $req( array( 'conversation' => $cid, 'action' => $card[0]['action']['id'] ?? '', 'decision' => 'approve' ) ) ) );
 $tool = $of( $ev, 'tool' );
 check( 'ok' === ( $tool[0]['message']['status'] ?? '' ), 'X1: al confirmar se aplica: ' . json_encode( $tool, JSON_UNESCAPED_UNICODE ) );
-check( 4 === (int) $GLOBALS['posts'][ $nota ]->post_author, 'X1: el autor es YODeportivo' );
+check( 4 === (int) $GLOBALS['posts'][ $nota ]->post_author, 'X1: el autor es Redacción Deportiva' );
 check( array( 'Deporte Local' ) === $names( $nota, 'category' ), 'X1: la categoría es Deporte Local (sin «Sin categoría»): ' . json_encode( $names( $nota, 'category' ), JSON_UNESCAPED_UNICODE ) );
-check( array( 'IMD Torreón' ) === $names( $nota, 'post_tag' ) && 1 === count( $GLOBALS['inserted_terms'] ?? array() ), 'X1: la etiqueta IMD Torreón se creó y quedó puesta' );
+check( array( 'Liga Municipal' ) === $names( $nota, 'post_tag' ) && 1 === count( $GLOBALS['inserted_terms'] ?? array() ), 'X1: la etiqueta Liga Municipal se creó y quedó puesta' );
 $data = $sent();
 check( ! empty( $data['datos']['change_id'] ), 'X1: el resultado trae con qué deshacerlo: ' . json_encode( $data, JSON_UNESCAPED_UNICODE ) );
 $log = get_option( Digitalisimo_AI_Assistant_Tools::LOG );
@@ -177,12 +177,12 @@ $say( array( $call( array( 'action' => 'undo', 'change_id' => (string) ( $data['
 $ev   = $events( $route( 'rest_message', $req( array( 'message' => 'mejor déjalo como estaba', 'conversation' => $cid ) ) ) );
 $card = $of( $ev, 'confirm' );
 $text = $card[0]['action']['text'] ?? '';
-check( 1 === count( $card ) && false !== strpos( $text, 'como estaba' ) && false !== strpos( $text, 'Ana Admin' ) && false !== strpos( $text, 'IMD Torreón' ) && $plain( $text ), 'X6: deshacer pide confirmación y lo dice en llano: ' . $text . json_encode( $of( $ev, 'tool' ), JSON_UNESCAPED_UNICODE ) );
+check( 1 === count( $card ) && false !== strpos( $text, 'como estaba' ) && false !== strpos( $text, 'Ana Admin' ) && false !== strpos( $text, 'Liga Municipal' ) && $plain( $text ), 'X6: deshacer pide confirmación y lo dice en llano: ' . $text . json_encode( $of( $ev, 'tool' ), JSON_UNESCAPED_UNICODE ) );
 check( 4 === (int) $GLOBALS['posts'][ $nota ]->post_author, 'X6: antes de «Sí» no se deshace' );
 $ev = $events( $route( 'rest_confirm', $req( array( 'conversation' => $cid, 'action' => $card[0]['action']['id'] ?? '', 'decision' => 'approve' ) ) ) );
 check( 'ok' === ( $of( $ev, 'tool' )[0]['message']['status'] ?? '' ), 'X6: al confirmar se deshace: ' . json_encode( $of( $ev, 'tool' ), JSON_UNESCAPED_UNICODE ) );
 check( 1 === (int) $GLOBALS['posts'][ $nota ]->post_author && array( 'Sin categoría' ) === $names( $nota, 'category' ) && array() === $names( $nota, 'post_tag' ), 'X6: autor, categoría y etiquetas como estaban' );
-check( ! get_terms( array( 'taxonomy' => 'post_tag', 'name' => 'IMD Torreón' ) ) && get_term( $deporte ), 'X6: la etiqueta que creó (y ya nadie usa) se borra; la categoría que ya existía, no' );
+check( ! get_terms( array( 'taxonomy' => 'post_tag', 'name' => 'Liga Municipal' ) ) && get_term( $deporte ), 'X6: la etiqueta que creó (y ya nadie usa) se borra; la categoría que ya existía, no' );
 // Otra vez el mismo deshacer: ya no.
 $GLOBALS['executed'] = array();
 $say( array( $call( array( 'action' => 'undo', 'change_id' => (string) ( $data['datos']['change_id'] ?? '' ) ) ) ) );
@@ -216,21 +216,21 @@ check( 1 === count( $card ) && false !== strpos( $card[0]['action']['text'], 'la
 
 /* ---------------- X4: sin permiso para cambiar el autor ---------------- */
 $GLOBALS['executed'] = array();
-$say( array( $call( array( 'action' => 'update', 'post' => $title, 'author' => 'YODeportivo' ) ) ) );
-$ev   = $events( $route( 'rest_message', $req( array( 'message' => 'pon de autor a YODeportivo' ) ) ) );
+$say( array( $call( array( 'action' => 'update', 'post' => $title, 'author' => 'Redacción Deportiva' ) ) ) );
+$ev   = $events( $route( 'rest_message', $req( array( 'message' => 'pon de autor a Redacción Deportiva' ) ) ) );
 $tool = $of( $ev, 'tool' );
 check( ! $of( $ev, 'confirm' ) && array() === $GLOBALS['executed'] && 'denied' === ( $tool[0]['message']['status'] ?? '' ) && 'permiso' === ( $sent()['motivo'] ?? '' ), 'X4: sin edit_others_posts no se cambia el autor a otra persona: ' . json_encode( $tool, JSON_UNESCAPED_UNICODE ) );
 check( false !== strpos( (string) $tool[0]['message']['detail'], 'autor' ) && 1 === (int) $GLOBALS['posts'][ $nota ]->post_author, 'X4: lo dice en llano y el autor sigue igual: ' . ( $tool[0]['message']['detail'] ?? '' ) );
 
 /* ---------------- X4b: sin edit_others_posts no se listan usuarios ajenos ni se buscan correos ---------------- */
 $tools_ab = wp_get_ability( 'digitalisimo-ia/post-terms' );
-$found    = $tools_ab ? $tools_ab->execute( array( 'action' => 'search', 'author' => 'YODeportivo' ) ) : null;
+$found    = $tools_ab ? $tools_ab->execute( array( 'action' => 'search', 'author' => 'Redacción Deportiva' ) ) : null;
 check( is_array( $found ) && array() === ( $found['autores'] ?? array() ), 'X4b: quien no puede poner a otra persona como autor no ve usuarios ajenos al buscar: ' . json_encode( $found, JSON_UNESCAPED_UNICODE ) );
-$found    = $tools_ab ? $tools_ab->execute( array( 'action' => 'search', 'author' => 'redaccion@yodeportivo.test' ) ) : null;
+$found    = $tools_ab ? $tools_ab->execute( array( 'action' => 'search', 'author' => 'redaccion@noticias-ejemplo.test' ) ) : null;
 check( is_array( $found ) && array() === ( $found['autores'] ?? array() ), 'X4b: ni confirma correos: ' . json_encode( $found, JSON_UNESCAPED_UNICODE ) );
 $GLOBALS['user'] = 1;
-$found    = $tools_ab ? $tools_ab->execute( array( 'action' => 'search', 'author' => 'redaccion@yodeportivo.test' ) ) : null;
-check( is_array( $found ) && 'YODeportivo' === ( $found['autores'][0]['nombre'] ?? '' ) && false === strpos( json_encode( $found ), 'redaccion@' ), 'X4b: quien administra sí encuentra por correo, sin que se repita el correo: ' . json_encode( $found, JSON_UNESCAPED_UNICODE ) );
+$found    = $tools_ab ? $tools_ab->execute( array( 'action' => 'search', 'author' => 'redaccion@noticias-ejemplo.test' ) ) : null;
+check( is_array( $found ) && 'Redacción Deportiva' === ( $found['autores'][0]['nombre'] ?? '' ) && false === strpos( json_encode( $found ), 'redaccion@' ), 'X4b: quien administra sí encuentra por correo, sin que se repita el correo: ' . json_encode( $found, JSON_UNESCAPED_UNICODE ) );
 $GLOBALS['user'] = 2;
 
 /* ---------------- X5: un nombre que coincide con varios ---------------- */

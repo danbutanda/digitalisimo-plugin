@@ -53,11 +53,6 @@
 	// En palabras de quien usa el sitio (caso plomerito 2: «arroja información técnica que el usuario nunca va a entender»).
 	const VERBS = { read: 'Consulté', draft: 'Borrador', write: 'Cambio', destructive: 'Cambio importante', memory: 'Recordé', unknown: 'Paso' };
 	const STATES = { ok: 'listo', error: 'no se pudo', denied: 'sin permiso', blocked: 'apagado en ajustes', cancelled: 'cancelado', unknown: 'por revisar', skipped: 'no se hizo' };
-	const SUGGESTIONS = [
-		[ 'Créame una landing con una oferta de uno de mis productos', 'Crear una landing de oferta' ],
-		[ 'Revisa cómo me encuentran en Google y dime qué mejorar', 'Mejorar cómo me encuentran en Google' ],
-		[ '¿Cómo van mis ventas y pedidos de esta semana?', 'Ver mis ventas' ],
-	];
 
 	/* La apariencia es de quien mira, en este navegador: si el almacenamiento falla, la pantalla funciona igual. */
 	const readLook = () => {
@@ -124,6 +119,29 @@
 			return '';
 		}
 	};
+	/**
+	 * Las sugerencias de la bienvenida: las calcula el servidor según el sitio (Digitalisimo_AI_Assistant_Suggestions:
+	 * tipo de sitio, lo que tiene pendiente y lo que más pide la persona). Aquí sólo se validan: como mucho 4, sin
+	 * repetir, con su texto y su pedido (llena el cuadro) o un enlace del propio sitio. Puro.
+	 */
+	function welcomeSuggestions( list ) {
+		const out = [];
+		( Array.isArray( list ) ? list : [] ).forEach( ( s ) => {
+			if ( ! s || 'object' !== typeof s || out.length >= 4 ) {
+				return;
+			}
+			const label = String( s.label || '' ).trim();
+			const prompt = String( s.prompt || '' ).trim();
+			const url = s.url ? safeUrl( s.url ) : '';
+			const id = String( s.id || label );
+			if ( ! label || ( ! prompt && ! url ) || out.some( ( o ) => o.id === id || o.label === label ) ) {
+				return;
+			}
+			out.push( { id, label, prompt: url ? '' : prompt, url } );
+		} );
+		return out;
+	}
+	const SUGGESTIONS = welcomeSuggestions( config.suggestions );
 	let serial = 0;
 	const note = ( text, tone ) => ( { id: 'local-' + Date.now() + '-' + ( serial++ ), role: 'system', tone: tone || 'info', text: String( text ) } );
 
@@ -235,6 +253,21 @@
 
 	function Icon( props ) {
 		return h( 'svg', { className: 'dga-icon', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' }, h( 'path', { d: ICONS[ props.name ] || '' } ) );
+	}
+
+	/**
+	 * El isotipo de DIGITALÍSIMO (la «D» con circuitos), de los archivos de IA Tools: `large` para la bienvenida. Con
+	 * alt «DIGITALÍSIMO» salvo que se pida vacío (`alt: ''`) donde es decorativo: el avatar, junto al rótulo «Asistente»,
+	 * y la cabecera, junto al título.
+	 */
+	const BRAND = config.brand || {};
+	function Isotipo( props ) {
+		const src = props.large ? BRAND.iconLarge || BRAND.icon : BRAND.icon || BRAND.iconLarge;
+		if ( ! src ) {
+			return null;
+		}
+		const size = props.large ? 80 : 32;
+		return h( 'img', { className: 'dga-isotipo' + ( props.className ? ' ' + props.className : '' ), src, alt: 'string' === typeof props.alt ? props.alt : BRAND.name || 'DIGITALÍSIMO', width: size, height: size, decoding: 'async', draggable: false } );
 	}
 
 	/** Cierra un menú o un diálogo con Escape o al pulsar fuera. */
@@ -376,14 +409,19 @@
 	 * Lo que el Asistente quiere cambiar, dicho en palabras del dueño (caso plomerito 4: la tarjeta mostraba JSON crudo,
 	 * «Agrandar los datos» y una casilla de «no tiene vuelta atrás» para una simple revisión). La frase, el «Puedes
 	 * deshacerlo después», lo que no tiene vuelta atrás y la casilla los arma el servidor a partir de lo que se hará;
-	 * la casilla sólo aparece en lo que borra o mueve dinero. Los datos completos, con nombres legibles y sin JSON, van
-	 * plegados en «Ver detalles» para el soporte. Una acción en curso (o cortada) no se puede confirmar.
+	 * la casilla sólo aparece en lo que borra o mueve dinero. «Ver detalles» es la lista corta de lo que cambia, en
+	 * español llano y armada por el servidor («Títulos principales: letra Lato, delgada»), con una muestrita si es un
+	 * color (queja del dueño del 2026-12-03: «puro idioma nivel primaria»); los datos técnicos quedan en la bitácora.
+	 * Una acción en curso (o cortada) no se puede confirmar.
 	 */
 	function ConfirmCard( props ) {
 		const action = props.action;
 		const [ ack, setAck ] = useState( false );
 		const needsAck = !! action.ack;
-		const text = action.text || 'Voy a hacer un cambio en tu sitio. Lo que lleva está en «Ver detalles».';
+		const details = Array.isArray( action.details ) ? action.details : [];
+		// ¿Hay abajo algo que revisar? Una fila con nombre; una cuenta sola («3 cambios de diseño») no se puede revisar.
+		const named = details.some( ( row ) => Array.isArray( row ) && '' !== String( row[ 0 ] || '' ) );
+		const text = action.text || ( named ? 'Voy a hacer un cambio en tu sitio. Lo que lleva está en «Ver detalles».' : 'Voy a hacer un cambio en tu sitio.' );
 		if ( 'running' === action.state ) {
 			return h( 'div', { className: 'dga-confirm is-destructive', role: 'alert', 'data-action': action.id, 'data-state': 'running' },
 				h( 'p', { className: 'dga-card-text' }, h( Icon, { name: 'alert' } ), 'Este cambio empezó y no sé si terminó.' ),
@@ -392,21 +430,31 @@
 				props.onRefresh ? h( 'div', { className: 'dga-actions' }, h( 'button', { type: 'button', className: 'dga-button dga-refresh', onClick: props.onRefresh }, 'Actualizar' ) ) : null );
 		}
 		const warnings = Array.isArray( action.warnings ) ? action.warnings : [];
-		const details = Array.isArray( action.details ) ? action.details : [];
 		return h( 'div', { className: 'dga-confirm' + ( needsAck ? ' is-destructive' : '' ), role: 'group', 'aria-label': text, 'data-action': action.id, 'data-kind': action.kind },
 			h( 'p', { className: 'dga-card-text' }, h( Icon, { name: needsAck ? 'alert' : 'check' } ), h( 'span', null, text ) ),
 			action.note ? h( 'p', { className: 'dga-warn dga-note' }, action.note ) : null,
 			warnings.length ? h( 'ul', { className: 'dga-warn dga-risks', 'aria-label': 'Ojo' }, warnings.map( ( r, i ) => h( 'li', { key: i }, r ) ) ) : null,
 			action.undo ? h( 'p', { className: 'dga-hint dga-undo' }, 'Puedes deshacerlo después.' ) : null,
 			action.final ? h( 'p', { className: 'dga-warn dga-final' }, action.final ) : null,
-			action.after_read ? h( 'p', { className: 'dga-warn dga-after-read' }, 'Esto lo propuse después de leer textos de tu sitio: mira «Ver detalles» antes de decir que sí.' ) : null,
+			action.after_read ? h( 'p', { className: 'dga-warn dga-after-read' }, named ? 'Revisa abajo qué voy a cambiar antes de decir que sí.' : 'Revisa bien qué voy a cambiar antes de decir que sí.' ) : null,
 			needsAck ? h( 'label', { className: 'dga-ack-label' }, h( 'input', { type: 'checkbox', className: 'dga-ack', checked: ack, onChange: ( e ) => setAck( e.target.checked ) } ), action.ack_label || 'Sí, entiendo y quiero hacerlo.' ) : null,
 			h( 'div', { className: 'dga-actions' },
 				h( 'button', { type: 'button', className: 'dga-button ' + ( needsAck ? 'is-danger' : 'is-primary' ), 'data-decision': 'approve', disabled: props.busy || ( needsAck && ! ack ), onClick: () => props.onDecide( action, 'approve', ack ) }, h( Icon, { name: 'check' } ), 'Sí, hazlo' ),
 				h( 'button', { type: 'button', className: 'dga-button', 'data-decision': 'deny', disabled: props.busy, onClick: () => props.onDecide( action, 'deny', false ) }, h( Icon, { name: 'close' } ), 'No' ) ),
 			details.length ? h( 'details', { className: 'dga-details', open: !! action.after_read },
 				h( 'summary', null, 'Ver detalles' ),
-				h( 'dl', null, details.map( ( row, i ) => h( Fragment, { key: i }, h( 'dt', null, String( row[ 0 ] ) ), h( 'dd', null, String( row[ 1 ] ) ) ) ) ) ) : null );
+				h( 'ul', { className: 'dga-detail-list' }, details.map( ( row, i ) => detailRow( row, i ) ) ) ) : null );
+	}
+
+	/** Una fila de «Ver detalles»: «Etiqueta: valor», sólo el valor («y 3 cambios más de diseño») y la muestrita de un color. */
+	function detailRow( row, i ) {
+		const list = Array.isArray( row ) ? row : [ '', String( row ) ];
+		const label = String( list[ 0 ] || '' );
+		const swatch = /^#[0-9a-f]{6}$/i.test( String( list[ 2 ] || '' ) ) ? String( list[ 2 ] ) : '';
+		return h( 'li', { key: i, className: label ? null : 'dga-detail-more' },
+			swatch ? h( 'span', { className: 'dga-swatch', 'aria-hidden': 'true', style: { background: swatch } } ) : null,
+			label ? h( 'strong', null, label + ': ' ) : null,
+			String( list[ 1 ] == null ? '' : list[ 1 ] ) );
 	}
 
 	/** Un paso del trabajo: qué se hizo y cómo salió, en llano (los datos de entrada y de salida quedan en la bitácora; aquí sólo el motivo si algo no salió). */
@@ -528,7 +576,7 @@
 				}
 				const me = 'me' === m.role;
 				return h( 'article', { key: m.id, className: 'dga-message ' + ( me ? 'is-me' : 'is-assistant' ) },
-					me ? null : h( 'span', { className: 'dga-avatar', 'aria-hidden': 'true' }, 'IA' ),
+					me ? null : h( 'span', { className: 'dga-avatar' }, h( Isotipo, { alt: '' } ) ),
 					h( 'div', { className: 'dga-message-column' },
 						me ? null : h( 'span', { className: 'dga-author' }, 'Asistente' ),
 						h( 'div', { className: 'dga-bubble' }, me ? m.text : h( RichText, { text: m.text } ), me && m.files ? h( FileThumbs, { files: m.files } ) : null ),
@@ -536,7 +584,7 @@
 			} ),
 			props.pending.map( ( a ) => h( ConfirmCard, { key: a.id, action: a, busy: props.busy, onDecide: props.onDecide, onRefresh: props.onRefresh } ) ),
 			props.busy ? h( 'div', { className: 'dga-message is-assistant' },
-				h( 'span', { className: 'dga-avatar', 'aria-hidden': 'true' }, 'IA' ),
+				h( 'span', { className: 'dga-avatar' }, h( Isotipo, { alt: '' } ) ),
 				h( 'div', { className: 'dga-bubble' }, h( 'span', { className: 'dga-pending', role: 'status' }, h( 'span', { className: 'dga-spinner', 'aria-hidden': 'true' } ), props.status || 'Pensando…' ) ) ) : null );
 	}
 
@@ -655,13 +703,14 @@
 
 	function Welcome( props ) {
 		return h( 'div', { className: 'dga-welcome' },
-			h( 'span', { className: 'dga-welcome-icon' }, h( Icon, { name: 'sparkle' } ) ),
+			h( 'span', { className: 'dga-welcome-icon' }, h( Isotipo, { large: true } ) ),
 			h( 'h2', null, '¿En qué te ayudo hoy?' ),
 			h( 'p', null, 'Pídeme lo que necesites de tu sitio. Primero lo preparo en borrador para que lo veas. Nada se publica ni cambia en tu sitio sin que tú lo confirmes, y si un borrador tiene cambios tuyos, te pregunto antes de rehacerlo.' ),
 			h( 'div', { className: 'dga-suggestions' },
-				// «Crear mi sitio»: el asistente paso a paso para un sitio desde cero (sólo quien administra el sitio).
-				config.siteWizard ? h( 'a', { key: 'site-wizard', className: 'dga-suggestion', href: config.siteWizard }, h( Icon, { name: 'sparkle' } ), 'Crear mi sitio desde cero' ) : null,
-				SUGGESTIONS.map( ( s ) => h( 'button', { key: s[ 1 ], type: 'button', className: 'dga-suggestion', onClick: () => props.onSuggestion( s[ 0 ] ) }, h( Icon, { name: 'sparkle' } ), s[ 1 ] ) ) ),
+				// Según el sitio: crearlo desde cero sólo si está vacío; si ya está hecho, ampliarlo (las calcula el servidor).
+				SUGGESTIONS.map( ( s ) => s.url
+					? h( 'a', { key: s.id, className: 'dga-suggestion', href: s.url }, h( Icon, { name: 'sparkle' } ), s.label )
+					: h( 'button', { key: s.id, type: 'button', className: 'dga-suggestion', onClick: () => props.onSuggestion( s.prompt ) }, h( Icon, { name: 'sparkle' } ), s.label ) ) ),
 			h( LearnSlot, { place: 'welcome' } ) );
 	}
 
@@ -1046,7 +1095,7 @@
 				h( 'header', { className: 'dga-top' },
 					h( 'button', { type: 'button', className: 'dga-icon-button', 'aria-controls': 'dga-history', 'aria-expanded': historyOpen ? 'true' : 'false', 'aria-label': historyOpen ? 'Ocultar el historial' : 'Mostrar el historial', onClick: () => setHistoryChoice( ! historyOpen ) }, h( Icon, { name: 'sidebar' } ) ),
 					h( 'span', { className: 'dga-bar-mark', 'aria-hidden': 'true' }, mark ),
-					h( 'h1', { className: 'dga-title' }, title || 'Asistente IA' ),
+					h( 'h1', { className: 'dga-title' }, h( Isotipo, { className: 'dga-title-mark', alt: '' } ), h( 'span', { className: 'dga-title-text' }, title || 'Asistente IA' ) ),
 					h( 'div', { className: 'dga-toolbar' },
 						h( ToolsMenu, { catalog, selected: categories, onToggle: toggleCategory, onLoad: loadCatalog, canViewLog: !! config.canViewLog, onOpenLog: () => setDialog( 'log' ) } ) ),
 					h( 'div', { className: 'dga-trailing' }, h( LearnSlot, { place: 'header' } ), h( 'button', { type: 'button', className: 'dga-icon-button is-outline dga-appearance', 'aria-label': 'Apariencia', onClick: () => setDialog( 'appearance' ) }, h( Icon, { name: 'palette' } ) ) ) ),
@@ -1065,7 +1114,7 @@
 
 	// Para la prueba sin navegador (tests/ia-assistant-mostrar-ui.mjs): las piezas puras, sólo si la prueba las pide.
 	if ( 'function' === typeof window.digitalisimoAssistantExpose ) {
-		window.digitalisimoAssistantExpose( { groupMessages, workTitle, richParts, VERBS, STATES, SUGGESTIONS, formatBytes, uploadSummary } );
+		window.digitalisimoAssistantExpose( { groupMessages, workTitle, richParts, VERBS, STATES, SUGGESTIONS, welcomeSuggestions, formatBytes, uploadSummary, Welcome, Thread, ConfirmCard, detailRow } );
 	}
 
 	const app = h( App );

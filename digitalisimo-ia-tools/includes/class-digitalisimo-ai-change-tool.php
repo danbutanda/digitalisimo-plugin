@@ -1,0 +1,392 @@
+<?php
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Lo común de las herramientas del Asistente que cambian una parte del sitio con su tarjeta en llano y su deshacer
+ * (pedido del dueño del 2026-12-04: «el Asistente debe poder hacer todo» y preguntar antes en lenguaje claro, sobre todo
+ * cuando algo es sensible; vale en todos los sitios, sin interruptores). Mismo modelo que Digitalisimo_AI_Post_Terms:
+ *
+ * - Una Ability del MCP del sitio por herramienta (`static::NAME`), con `action`.
+ * - Las acciones de `static::READS` sólo leen (sin tarjeta); las demás arman su plan ANTES de escribir, también en el
+ *   permiso de la Ability: lo que no existe, lo que coincide con varios o un permiso que falta sale como error sin
+ *   tarjeta y sin tocar nada, y el Asistente pregunta cuál.
+ * - La frase de la tarjeta entra por el filtro `digitalisimo_ai_assistant_card` (card()), sin números internos ni
+ *   nombres técnicos; la clase de cada acción, por `digitalisimo_ai_assistant_tool_kind` (las de `static::DESTRUCTIVE`
+ *   son «cambio importante»; las demás, un cambio con tarjeta).
+ * - `undo` deshace un cambio de la herramienta (`change_id`, o el último de la persona) si nadie lo cambió después; el
+ *   registro (`static::CHANGES`, sin carga automática) se queda 30 días.
+ *
+ * Toda la guía para el modelo va en la descripción de cada herramienta, no en las instrucciones del Asistente (están
+ * en el tope de precio de tests/ia-assistant-contexto.php, C6).
+ */
+abstract class Digitalisimo_AI_Change_Tool {
+	const DAYS = 30;
+	const MAX  = 40;
+	/** Cada herramienta pone los suyos: nombre, registro, prefijo de errores, acciones y qué cambia (en llano). */
+	const NAME        = '';
+	const CHANGES     = '';
+	const ERR         = 'digitalisimo_ia_change_';
+	const ACTIONS     = array();
+	const READS       = array();
+	const DESTRUCTIVE = array();
+	const WHAT        = 'esto';
+
+	/** @var array<string,bool> Clases con sus filtros ya puestos. */
+	private static $hooked = array();
+
+	/** Los filtros de la tarjeta y de la clase de cada acción (una vez por clase; también en cada petición). */
+	public static function hooks() {
+		$class = static::class;
+		if ( ! empty( self::$hooked[ $class ] ) || ! function_exists( 'add_filter' ) ) {
+			return;
+		}
+		self::$hooked[ $class ] = true;
+		add_filter( 'digitalisimo_ai_assistant_card', array( $class, 'card_filter' ), 10, 3 );
+		add_filter( 'digitalisimo_ai_assistant_tool_kind', array( $class, 'kind_filter' ), 10, 3 );
+	}
+
+	public static function register() {
+		static::hooks();
+		if ( ! function_exists( 'wp_register_ability' ) || ( function_exists( 'wp_has_ability' ) && wp_has_ability( static::NAME ) ) ) {
+			return;
+		}
+		wp_register_ability( static::NAME, static::definition() );
+	}
+
+	/** La definición de la Ability (etiqueta, descripción con la guía para el modelo, esquema, anotaciones). */
+	abstract public static function definition();
+
+	/** ¿Puede esta persona usar esa acción? true, false o el error que lo dice en llano. */
+	abstract protected static function can( $action, array $input );
+
+	/** Lo que devuelve una acción de lectura. */
+	abstract protected static function read( $action, array $input );
+
+	/** @return array|WP_Error El plan de un cambio, sin escribir nada. */
+	abstract public static function plan( array $input );
+
+	/** Aplica un plan; devuelve lo hecho (con `change_id`) o el error. */
+	abstract protected static function apply( array $plan );
+
+	/** @return array|WP_Error Lo que falta para deshacer una entrada del registro, o por qué no se puede. */
+	abstract protected static function undo_check( array $entry );
+
+	/** Deshace con lo que devolvió undo_check(). */
+	abstract protected static function apply_undo( array $plan );
+
+	/** @return array|null La tarjeta (`text`, `undo`, `ack`…) de un cambio, o null (la genérica). */
+	abstract public static function card( array $input );
+
+	/** @return array|null La tarjeta de un deshacer. */
+	abstract protected static function undo_card( array $plan );
+
+	public static function permission( $input = null ) {
+		if ( ! function_exists( 'is_user_logged_in' ) || ! is_user_logged_in() ) {
+			return false;
+		}
+		$input  = is_array( $input ) ? $input : array();
+		$action = (string) ( $input['action'] ?? '' );
+		$can    = static::can( $action, $input );
+		if ( true !== $can ) {
+			return $can;
+		}
+		if ( in_array( $action, static::READS, true ) ) {
+			return true;
+		}
+		if ( ! in_array( $action, static::ACTIONS, true ) ) {
+			return self::error( 'action', 'Esa acción no existe: usa ' . self::join( static::ACTIONS, ' o ' ) . '.' );
+		}
+		$plan = 'undo' === $action ? static::undo_plan( $input ) : static::plan( $input );
+		return is_wp_error( $plan ) ? $plan : true;
+	}
+
+	public static function execute( $input = null ) {
+		$input  = is_array( $input ) ? $input : array();
+		$action = (string) ( $input['action'] ?? '' );
+		if ( in_array( $action, static::READS, true ) ) {
+			return static::read( $action, $input );
+		}
+		if ( ! in_array( $action, static::ACTIONS, true ) ) {
+			return self::error( 'action', 'Esa acción no existe: usa ' . self::join( static::ACTIONS, ' o ' ) . '.' );
+		}
+		if ( 'undo' === $action ) {
+			$plan = static::undo_plan( $input );
+			if ( is_wp_error( $plan ) ) {
+				return $plan;
+			}
+			$done = static::apply_undo( $plan );
+			if ( ! is_wp_error( $done ) ) {
+				self::mark_undone( (string) $plan['entry']['id'] );
+			}
+			return $done;
+		}
+		$plan = static::plan( $input );
+		return is_wp_error( $plan ) ? $plan : static::apply( $plan );
+	}
+
+	/** La frase en llano de la tarjeta (filtro `digitalisimo_ai_assistant_card`). */
+	public static function card_filter( $card, $name = '', $input = array() ) {
+		if ( static::NAME !== (string) $name ) {
+			return $card;
+		}
+		$input = is_array( $input ) ? $input : array();
+		try {
+			if ( 'undo' === (string) ( $input['action'] ?? '' ) ) {
+				$plan = static::undo_plan( $input );
+				$mine = is_wp_error( $plan ) ? null : static::undo_card( $plan );
+			} else {
+				$mine = static::card( $input );
+			}
+		} catch ( \Throwable $e ) {
+			$mine = null;
+		}
+		return is_array( $mine ) ? $mine : $card;
+	}
+
+	/** Lectura, cambio con tarjeta o cambio importante, acción por acción (filtro `digitalisimo_ai_assistant_tool_kind`). */
+	public static function kind_filter( $kind, $name = '', $input = array() ) {
+		if ( static::NAME !== (string) $name ) {
+			return $kind;
+		}
+		$action = is_array( $input ) && is_string( $input['action'] ?? null ) ? $input['action'] : '';
+		if ( in_array( $action, static::READS, true ) ) {
+			return 'read';
+		}
+		if ( ! in_array( $action, static::ACTIONS, true ) ) {
+			return 'destructive';
+		}
+		return in_array( $action, static::DESTRUCTIVE, true ) ? 'destructive' : 'write';
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Deshacer y registro de cambios.                                      */
+	/* ------------------------------------------------------------------ */
+
+	public static function undo_plan( array $input ) {
+		$id    = trim( (string) ( $input['change_id'] ?? '' ) );
+		$entry = '' !== $id ? self::get( $id ) : self::last_change( (int) get_current_user_id() );
+		if ( ! $entry ) {
+			return self::error( 'no_change', '' !== $id ? 'No encontré ese cambio para deshacerlo (se guardan los de los últimos ' . self::DAYS . ' días).' : 'No encontré ningún cambio tuyo de ' . static::WHAT . ' para deshacer.' );
+		}
+		if ( ! empty( $entry['undone'] ) ) {
+			return self::error( 'already_undone', 'Ese cambio ya se deshizo.' );
+		}
+		$plan = static::undo_check( $entry );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
+		$plan['entry'] = $entry;
+		return $plan;
+	}
+
+	public static function entries() {
+		$rows   = get_option( static::CHANGES, array() );
+		$cutoff = time() - self::DAYS * DAY_IN_SECONDS;
+		return array_values(
+			array_filter(
+				is_array( $rows ) ? $rows : array(),
+				function ( $row ) use ( $cutoff ) {
+					return is_array( $row ) && isset( $row['id'] ) && (int) ( $row['time'] ?? 0 ) >= $cutoff;
+				}
+			)
+		);
+	}
+
+	public static function get( $id ) {
+		foreach ( self::entries() as $row ) {
+			if ( hash_equals( (string) $row['id'], (string) $id ) ) {
+				return $row;
+			}
+		}
+		return null;
+	}
+
+	/** El último cambio sin deshacer de esta persona. */
+	public static function last_change( $user ) {
+		foreach ( array_reverse( self::entries() ) as $row ) {
+			if ( (int) ( $row['user'] ?? 0 ) === (int) $user && empty( $row['undone'] ) ) {
+				return $row;
+			}
+		}
+		return null;
+	}
+
+	/** Guarda un cambio hecho y devuelve su identificador. */
+	protected static function add( array $entry ) {
+		$entry = array_merge( array( 'id' => self::new_id(), 'time' => time(), 'user' => (int) get_current_user_id(), 'undone' => 0 ), $entry );
+		$rows  = self::entries();
+		$rows[] = $entry;
+		update_option( static::CHANGES, array_slice( $rows, - static::MAX ), false );
+		return (string) $entry['id'];
+	}
+
+	/**
+	 * Completa una entrada ya guardada (la copia para deshacer se guarda ANTES de escribir; lo que sólo se sabe después,
+	 * como la huella de cómo quedó, se agrega aquí).
+	 */
+	protected static function update_entry( $id, array $fields ) {
+		$rows = self::entries();
+		foreach ( $rows as $i => $row ) {
+			if ( (string) $row['id'] === (string) $id ) {
+				$rows[ $i ] = array_merge( $row, $fields );
+			}
+		}
+		update_option( static::CHANGES, $rows, false );
+	}
+
+	/** Quita una entrada cuyo cambio no llegó a escribir nada. */
+	protected static function drop( $id ) {
+		$rows = array_values(
+			array_filter(
+				self::entries(),
+				function ( $row ) use ( $id ) {
+					return (string) $row['id'] !== (string) $id;
+				}
+			)
+		);
+		update_option( static::CHANGES, $rows, false );
+	}
+
+	private static function mark_undone( $id ) {
+		$rows = self::entries();
+		foreach ( $rows as $i => $row ) {
+			if ( (string) $row['id'] === (string) $id ) {
+				$rows[ $i ]['undone'] = time();
+			}
+		}
+		update_option( static::CHANGES, $rows, false );
+	}
+
+	private static function new_id() {
+		return function_exists( 'random_bytes' ) ? bin2hex( random_bytes( 8 ) ) : substr( md5( uniqid( '', true ) ), 0, 16 );
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Elegir por nombre.                                                   */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Lo que coincide con lo que dijo la persona: los exactos (sin acentos ni mayúsculas) o, si no hay, los que lo
+	 * contienen.
+	 *
+	 * @param array<int|string,string|string[]> $names Clave => nombre (o varios nombres con los que se le conoce).
+	 * @return array<int|string> Las claves que coinciden.
+	 */
+	protected static function matches( $wanted, array $names ) {
+		$key   = self::norm( $wanted );
+		$exact = array();
+		$like  = array();
+		if ( '' === $key ) {
+			return array();
+		}
+		foreach ( $names as $id => $aliases ) {
+			foreach ( (array) $aliases as $name ) {
+				$have = self::norm( $name );
+				if ( '' === $have ) {
+					continue;
+				}
+				if ( $have === $key ) {
+					$exact[ $id ] = true;
+				} elseif ( false !== strpos( $have, $key ) ) {
+					$like[ $id ] = true;
+				}
+			}
+		}
+		return array_keys( $exact ? $exact : $like );
+	}
+
+	/**
+	 * Uno solo, o el error en llano: «No encontré…» (con lo que sí hay) o «Hay N … que coinciden: …. Hace falta saber
+	 * cuál es.».
+	 *
+	 * @param array<int|string,string|string[]> $names Clave => nombre(s) para buscar.
+	 * @param array<int|string,string>          $shown Clave => cómo se nombra en el error (por omisión, su nombre).
+	 * @return int|string|WP_Error
+	 */
+	protected static function pick( $wanted, array $names, $what, array $shown = array() ) {
+		$hits = self::matches( $wanted, $names );
+		$show = function ( $id ) use ( $names, $shown ) {
+			return $shown[ $id ] ?? '«' . self::clip( (string) ( (array) $names[ $id ] )[0] ) . '»';
+		};
+		if ( 1 === count( $hits ) ) {
+			return $hits[0];
+		}
+		if ( ! $hits ) {
+			$have = array_map( $show, array_slice( array_keys( $names ), 0, 12 ) );
+			return self::error( 'not_found', 'No encontré ' . $what . ' que se llame «' . self::clip( $wanted ) . '».' . ( $have ? ' Hay: ' . self::join( $have ) . '.' : '' ) );
+		}
+		$list = array_map( $show, array_slice( $hits, 0, 8 ) );
+		return self::error( 'ambiguous', 'Hay ' . self::count_words( count( $hits ) ) . ' que coinciden con «' . self::clip( $wanted ) . '»: ' . self::join( $list ) . '. Hace falta saber cuál es.' );
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Palabras.                                                            */
+	/* ------------------------------------------------------------------ */
+
+	protected static function error( $code, $message, $status = 400 ) {
+		return new WP_Error( static::ERR . $code, $message, array( 'status' => (int) $status ) );
+	}
+
+	protected static function forbidden( $message ) {
+		return self::error( 'forbidden', $message, 403 );
+	}
+
+	/** Lo que escribió la persona, sin comillas alrededor ni espacios de más. */
+	protected static function clean( $text, $max = 200 ) {
+		$text = is_scalar( $text ) ? sanitize_text_field( (string) $text ) : '';
+		$text = trim( $text, " \t«»\"“”'‘’" );
+		return Digitalisimo_AI_Assistant_Tools::clip( $text, $max );
+	}
+
+	/** Para comparar: sin acentos, sin mayúsculas, sin comillas y con espacios simples. */
+	public static function norm( $text ) {
+		$text = html_entity_decode( wp_strip_all_tags( (string) $text ), ENT_QUOTES, 'UTF-8' );
+		$text = function_exists( 'remove_accents' ) ? remove_accents( $text ) : $text;
+		$text = function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
+		$text = str_replace( array( '«', '»', '“', '”', '"', "'", '‘', '’' ), '', $text );
+		return trim( (string) preg_replace( '/\s+/u', ' ', $text ) );
+	}
+
+	protected static function clip( $text, $max = 80 ) {
+		return Digitalisimo_AI_Assistant_Tools::clip( Digitalisimo_AI_Assistant_Tools::visible_text( (string) $text ), $max );
+	}
+
+	/** «A», «A y B», «A, B y C» (o con otra última unión). */
+	protected static function join( array $parts, $last_glue = ' y ' ) {
+		$parts = array_values( array_filter( array_map( 'strval', $parts ), 'strlen' ) );
+		if ( count( $parts ) < 2 ) {
+			return (string) ( $parts[0] ?? '' );
+		}
+		$last = array_pop( $parts );
+		return implode( ', ', $parts ) . $last_glue . $last;
+	}
+
+	protected static function ucfirst( $text ) {
+		$text = (string) $text;
+		return function_exists( 'mb_strtoupper' ) ? mb_strtoupper( mb_substr( $text, 0, 1, 'UTF-8' ), 'UTF-8' ) . mb_substr( $text, 1, null, 'UTF-8' ) : ucfirst( $text );
+	}
+
+	/** «uno», «dos»… hasta doce en letra (la tarjeta no lleva números); de ahí en adelante, la cifra. */
+	protected static function count_words( $n, $one = '', $many = '' ) {
+		$words = array( 'ninguno', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce' );
+		$n     = (int) $n;
+		if ( '' === $one ) {
+			return $words[ $n ] ?? (string) $n;
+		}
+		if ( 1 === $n ) {
+			return ( preg_match( '/a$/u', $one ) ? 'una ' : 'un ' ) . $one;
+		}
+		return ( $words[ $n ] ?? (string) $n ) . ' ' . $many;
+	}
+
+	/** «al principio», «al final» o «después de «X»» (la posición, sin números). */
+	protected static function place_words( array $siblings, $index ) {
+		if ( 0 === $index ) {
+			return count( $siblings ) > 1 ? 'al principio' : '';
+		}
+		if ( $index >= count( $siblings ) - 1 ) {
+			return 'al final';
+		}
+		return 'después de «' . self::clip( (string) $siblings[ $index - 1 ] ) . '»';
+	}
+}

@@ -74,14 +74,16 @@ function sanitize_textarea_field( $t ) { return trim( strip_tags( (string) $t ) 
 function wp_strip_all_tags( $t ) { return trim( strip_tags( preg_replace( '@<(script|style)[^>]*?>.*?</\\1>@si', '', (string) $t ) ) ); }
 function absint( $v ) { return abs( (int) $v ); }
 function wp_json_encode( $v, $f = 0 ) { return json_encode( $v, $f ); }
-function wp_slash( $v ) { return is_string( $v ) ? addslashes( $v ) : $v; }
-function wp_unslash( $v ) { return is_string( $v ) ? stripslashes( $v ) : $v; }
+// Como el núcleo: también dentro de arreglos.
+function wp_slash( $v ) { return is_array( $v ) ? array_map( 'wp_slash', $v ) : ( is_string( $v ) ? addslashes( $v ) : $v ); }
+function wp_unslash( $v ) { return is_array( $v ) ? array_map( 'wp_unslash', $v ) : ( is_string( $v ) ? stripslashes( $v ) : $v ); }
 function wp_rand( $min = null, $max = null ) { return null !== $min && null !== $max ? mt_rand( (int) $min, (int) $max ) : mt_rand(); }
 function wp_generate_password( $n = 12 ) { return substr( bin2hex( random_bytes( $n ) ), 0, $n ); }
 // Copia de rest_sanitize_boolean() del núcleo: toda cadena que no sea 'false' ni '0' vale true (también 'no' u 'off').
 function rest_sanitize_boolean( $value ) { if ( is_string( $value ) ) { $value = strtolower( $value ); if ( in_array( $value, array( 'false', '0' ), true ) ) $value = false; } return (bool) $value; }
 function get_transient( $k ) { return $GLOBALS['transients'][ $k ] ?? false; }
 function set_transient( $k, $v, $ttl = 0 ) { $GLOBALS['transients'][ $k ] = $v; return true; }
+function delete_transient( $k ) { unset( $GLOBALS['transients'][ $k ] ); return true; }
 function esc_attr( $t ) { return htmlspecialchars( (string) $t, ENT_QUOTES ); }
 function is_admin() { return ! empty( $GLOBALS['is_admin'] ); }
 function esc_html( $t ) { return htmlspecialchars( (string) $t, ENT_QUOTES ); }
