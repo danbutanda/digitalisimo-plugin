@@ -499,6 +499,7 @@ jobs:
           php tests/backups-storage-clone.php
           php tests/backups-remote-restore.php
           php tests/backups-default-exclusions.php
+          php tests/backups-other-sites.php
           php tests/backups-remote-review.php
           php tests/backups-remote-net.php
           php tests/backups-remote-fetched-restore.php

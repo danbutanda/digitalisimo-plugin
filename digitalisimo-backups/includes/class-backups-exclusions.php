@@ -21,6 +21,12 @@ defined( 'ABSPATH' ) || exit;
  * excluye: `add_filter( 'digitalisimo_backups_default_exclusions', '__return_empty_array' )`); lo que devuelva fuera de
  * ella se ignora. Así la restauración, que nunca retira nada de la lista fija aunque el respaldo no lo traiga, nunca
  * borra algo que el respaldo dejó fuera.
+ *
+ * Otros sitios dentro de la carpeta (rules( …, true ), sólo el respaldo completo de esta instalación): una subcarpeta, a
+ * cualquier profundidad, que es otra instalación de WordPress no entra (other_installation() dice cuándo lo es). Nunca la
+ * raíz, nunca wp-admin ni wp-includes, nunca la carpeta de wp-content, plugins, mu-plugins, temas o medios de ESTE sitio
+ * ni una que lleve a ellas: un sitio con wp-content movido a `app/` sigue entero aunque `app/` tuviera un wp-config.php.
+ * Las carpetas que se dejaron fuera quedan en el manifiesto (`other_sites`).
  */
 final class Digitalisimo_Backups_Exclusions {
 	/**
@@ -37,7 +43,7 @@ final class Digitalisimo_Backups_Exclusions {
 	 * (patrones) y `code` (carpetas de código donde una regla de archivo no se aplica). Sólo las de la lista fija que el
 	 * filtro no quitó. Sin wp-content dentro de la raíz no hay carpetas que excluir (ese caso ya se rechaza antes).
 	 */
-	public static function rules( $root, $content ) {
+	public static function rules( $root, $content, $other_sites = false ) {
 		$default = array( 'folders' => self::FOLDERS, 'files' => self::FILES );
 		$chosen = function_exists( 'apply_filters' ) ? apply_filters( 'digitalisimo_backups_default_exclusions', $default ) : $default;
 		$chosen = is_array( $chosen ) ? $chosen : array();
@@ -47,7 +53,44 @@ final class Digitalisimo_Backups_Exclusions {
 		$base = self::content_base( $root, $content );
 		$out = array( 'folders' => array(), 'files' => $files, 'code' => self::code_roots( $root, $base ) );
 		if ( null !== $base && '' !== $base ) foreach ( $folders as $folder ) $out['folders'][ $base . '/' . $folder ] = true;
+		if ( $other_sites ) $out['sites'] = array( 'root' => rtrim( wp_normalize_path( (string) $root ), '/' ) . '/', 'own' => self::own_roots( $root, $base ) );
 		return $out;
+	}
+	/**
+	 * La carpeta $relative (relativa a la raíz de las reglas) es otro sitio y queda fuera: las reglas lo piden (`sites`),
+	 * no es la raíz ni una carpeta de este sitio (ni lleva a una) y other_installation() lo confirma en el disco.
+	 */
+	public static function other_site( $relative, array $rules ) {
+		if ( empty( $rules['sites']['root'] ) ) return false;
+		$relative = trim( wp_normalize_path( (string) $relative ), '/' );
+		if ( '' === $relative ) return false;
+		foreach ( (array) ( $rules['sites']['own'] ?? array() ) as $own ) {
+			$own = trim( (string) $own, '/' );
+			if ( '' === $own ) continue;
+			// Dentro de una carpeta propia o en el camino hacia ella (`app/` cuando wp-content es `app/wp-content`).
+			if ( 0 === strpos( $relative . '/', $own . '/' ) || 0 === strpos( $own . '/', $relative . '/' ) ) return false;
+		}
+		return self::other_installation( $rules['sites']['root'] . $relative );
+	}
+	/**
+	 * La carpeta $dir es una instalación de WordPress por sí misma. Criterio (docs/BACKUPS.md, «Otros sitios dentro de la
+	 * carpeta»):
+	 * - el núcleo: `wp-load.php` y la carpeta `wp-includes/` (así la busca WordPress: wp-load.php define ABSPATH en su
+	 *   carpeta y carga wp-includes/ de ahí); o
+	 * - su propio `wp-config.php` que de verdad configura un WordPress (define DB_NAME, fija $table_prefix o carga
+	 *   wp-settings.php). Un sitio con el núcleo en una subcarpeta (`blog/wp-config.php` y `blog/wordpress/`) queda fuera
+	 *   entero, con su wp-config.php: WordPress lo busca un nivel arriba de su ABSPATH.
+	 * Un enlace simbólico nunca cuenta (el respaldo sigue negándose a omitirlo en silencio). Un wp-config.php vacío o que
+	 * sólo es una nota no basta: excluir de más dejaría fuera archivos del sitio, incluir de más sólo pesa.
+	 */
+	public static function other_installation( $dir ) {
+		$dir = rtrim( wp_normalize_path( (string) $dir ), '/' );
+		if ( '' === $dir || is_link( $dir ) || ! is_dir( $dir ) ) return false;
+		if ( is_file( $dir . '/wp-load.php' ) && is_dir( $dir . '/wp-includes' ) ) return true;
+		$config = $dir . '/wp-config.php';
+		if ( ! is_file( $config ) || ! is_readable( $config ) ) return false;
+		$head = @file_get_contents( $config, false, null, 0, 262144 );
+		return is_string( $head ) && (bool) preg_match( '/\bDB_NAME\b|\$table_prefix\b|wp-settings\.php/', $head );
 	}
 	/** La ruta relativa $relative (carpeta si $is_dir) queda fuera del respaldo con $rules. */
 	public static function excluded( $relative, $is_dir, array $rules ) {
@@ -98,6 +141,20 @@ final class Digitalisimo_Backups_Exclusions {
 			$content = rtrim( wp_normalize_path( $real_content ), '/' );
 		}
 		return 0 === strpos( $content . '/', $root ) ? substr( $content, strlen( $root ) ) : null;
+	}
+	/** Carpetas de este sitio (relativas a la raíz) que nunca son «otro sitio»: núcleo, wp-content, plugins, temas y medios. */
+	private static function own_roots( $root, $base ) {
+		$out = array( 'wp-admin', 'wp-includes' );
+		if ( null !== $base && '' !== $base ) $out[] = $base;
+		$dirs = array();
+		foreach ( array( 'WP_PLUGIN_DIR', 'WPMU_PLUGIN_DIR' ) as $constant ) if ( defined( $constant ) ) $dirs[] = (string) constant( $constant );
+		if ( function_exists( 'get_theme_root' ) ) $dirs[] = (string) get_theme_root();
+		if ( function_exists( 'wp_upload_dir' ) ) { $uploads = (array) wp_upload_dir( null, false ); if ( ! empty( $uploads['basedir'] ) ) $dirs[] = (string) $uploads['basedir']; }
+		foreach ( $dirs as $dir ) {
+			$relative = self::content_base( $root, $dir );
+			if ( null !== $relative && '' !== $relative ) $out[] = $relative;
+		}
+		return array_values( array_unique( $out ) );
 	}
 	/** Carpetas de código (relativas a la raíz) donde un `.log` puede ser parte de un plugin, un tema o el núcleo. */
 	private static function code_roots( $root, $base ) {

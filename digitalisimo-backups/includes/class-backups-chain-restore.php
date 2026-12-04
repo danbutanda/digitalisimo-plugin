@@ -228,13 +228,13 @@ final class Digitalisimo_Backups_Chain_Restore {
 		$head = json_decode( (string) @file_get_contents( $dir . '/metadata.json' ), true );
 		if ( ! is_array( $head ) ) throw new Exception( 'Falta el manifiesto del punto en su carpeta de trabajo.' );
 		$data = $head;
-		foreach ( array( 'entries_count', 'chain', 'auth', 'notices', 'job_id', 'packer', 'database_snapshot_at', 'files_started_at', 'files_completed_at', 'excluded' ) as $key ) unset( $head[ $key ] );
+		foreach ( array( 'entries_count', 'chain', 'auth', 'notices', 'job_id', 'packer', 'database_snapshot_at', 'files_started_at', 'files_completed_at', 'excluded', 'other_sites' ) as $key ) unset( $head[ $key ] );
 		$head['type'] = 'full';
 		$head['file_count'] = (int) $cursor['files'];
 		$head['uncompressed_size'] = (int) $cursor['bytes'] + (int) $cursor['database'];
 		$head['database_size'] = (int) $cursor['database'];
 		$tail = array();
-		foreach ( array( 'job_id', 'packer', 'database_snapshot_at', 'files_started_at', 'files_completed_at', 'notices', 'excluded' ) as $key ) if ( array_key_exists( $key, $data ) ) $tail[ $key ] = $data[ $key ];
+		foreach ( array( 'job_id', 'packer', 'database_snapshot_at', 'files_started_at', 'files_completed_at', 'notices', 'excluded', 'other_sites' ) as $key ) if ( array_key_exists( $key, $data ) ) $tail[ $key ] = $data[ $key ];
 		$tail['materialized_from'] = array( 'chain' => (string) $plan['point']['chain'], 'sequence' => (int) $plan['point']['sequence'], 'links' => count( $plan['links'] ), 'manifest_sha256' => (string) $plan['point']['manifest_sha256'] );
 		$target = $dir . '/point.zip';
 		$entries_path = $dir . '/point.entries.jsonl';

@@ -28,7 +28,7 @@ trait Digitalisimo_Backups_Screen {
 		return array( $tab, $open );
 	}
 	/** Secciones de cada pestaña a las que puede volver un formulario (la lista blanca de return_target()). */
-	private static function screen_sections() { return array( 'backups' => array(), 'settings' => array( 'schedule', 'notifications', 'pre-update', 'security' ), 'servers' => array( 'remote' ), 'tools' => array( 'migrate', 'import', 'upload', 'restore-file', 'automations', 'extract', 'jobs' ) ); }
+	private static function screen_sections() { return array( 'backups' => array(), 'settings' => array( 'schedule', 'space', 'notifications', 'pre-update', 'security' ), 'servers' => array( 'remote' ), 'tools' => array( 'migrate', 'import', 'upload', 'restore-file', 'automations', 'extract', 'jobs' ) ); }
 	/** Campo oculto con el que un formulario vuelve a su pestaña y sección tras guardar (ver redirect()). */
 	public static function return_field( $tab, $section = '' ) { return '<input type="hidden" name="digitalisimo_backups_return" value="' . esc_attr( $tab . ( '' !== $section ? ':' . $section : '' ) ) . '">'; }
 	/** Pestaña y sección a la que vuelve un formulario enviado (array vacío si no lo pide); una sección desconocida se ignora. */
@@ -255,6 +255,8 @@ trait Digitalisimo_Backups_Screen {
 		if ( $next ) echo esc_html( $next['when'] . ' · ' . $next['label'] . ' · se conservan ' . $next['retain'] ) . ' <a href="' . esc_url( self::tab_url( 'settings', 'schedule' ) ) . '">Cambiar</a>';
 		else echo 'Sin programar · <a href="' . esc_url( self::tab_url( 'settings', 'schedule' ) ) . '">Programar</a>';
 		echo '</dd></div></dl>';
+		// Otros sitios dentro de la carpeta que el último respaldo dejó fuera, en llano.
+		if ( $last && '' !== Digitalisimo_Backups_Space::other_sites_text( $last ) ) echo '<p class="description digitalisimo-backups-other-sites">' . esc_html( Digitalisimo_Backups_Space::other_sites_text( $last ) ) . ' <a href="' . esc_url( self::tab_url( 'settings', 'space' ) ) . '">Cambiar</a></p>';
 		// Incrementales: cuánto ahorran frente a guardar un completo en cada punto.
 		$saving = self::chain_saving( $history );
 		if ( $saving['points'] > 0 ) echo '<p class="description digitalisimo-backups-saving">' . esc_html( $saving['points'] . ' puntos incrementales ocupan ' . size_format( $saving['stored'] ) . ': ahorran ' . size_format( $saving['saved'] ) . ' frente a respaldos completos.' ) . '</p>';
@@ -351,6 +353,7 @@ trait Digitalisimo_Backups_Screen {
 		if ( '' !== $blocked ) echo '<dt>Restaurar</dt><dd>' . esc_html( $blocked ) . '</dd>';
 		if ( $chain && $chain['sequence'] > 0 ) echo '<dt>Cadena</dt><dd>' . esc_html( self::chain_detail_text( $item ) ) . '</dd>';
 		if ( '' !== self::history_notices_text( $item ) ) echo '<dt>Avisos</dt><dd>' . esc_html( self::history_notices_text( $item ) ) . '</dd>';
+		if ( '' !== Digitalisimo_Backups_Space::other_sites_text( $item ) ) echo '<dt>Otros sitios</dt><dd>' . esc_html( Digitalisimo_Backups_Space::other_sites_text( $item ) ) . '</dd>';
 		if ( ! $has_local && ! $fetchable && self::remote_exists( $item ) ) echo '<dt>Copia remota</dt><dd>Respaldo remoto anterior: sin identificador</dd>';
 		echo '</dl></div></details></td></tr>';
 		if ( $restorable ) self::row_restore_form( $item, $row_id, $open === $file );
@@ -509,6 +512,8 @@ trait Digitalisimo_Backups_Screen {
 		echo '<section class="digitalisimo-backups-card" id="digitalisimo-backups-section-schedule"><h2>Programación</h2>';
 		self::schedule_form();
 		echo '</section>';
+		// Cuánto ocuparían los respaldos que se guardan y si entran los otros sitios que están dentro de la carpeta.
+		Digitalisimo_Backups_Space::panel( $network, $history );
 		echo '<div id="digitalisimo-backups-section-notifications">';
 		Digitalisimo_Backups_Notify::panel( $network );
 		echo '</div><div id="digitalisimo-backups-section-pre-update">';

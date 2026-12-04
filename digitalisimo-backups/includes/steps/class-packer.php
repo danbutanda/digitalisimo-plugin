@@ -29,6 +29,8 @@ final class Digitalisimo_Backups_Packer {
 	const RAW_FROM = 268435456;
 	/** Veces que una entrada a medias puede volver a empezar porque su archivo cambió; a la siguiente se copia de corrido. */
 	const CHURN_MAX = 2;
+	/** Otros sitios que el manifiesto y el historial nombran (se cuentan todos). */
+	const SITES_LISTED = 200;
 	/** Pasadas del empaquetado: si el código del sitio cambia durante la primera, se empaqueta otra vez una sola vez. */
 	const PASSES = 2;
 	/** Carpetas de código: si cambian durante el empaquetado, el respaldo podría llevar una versión a medias. */
@@ -69,11 +71,23 @@ final class Digitalisimo_Backups_Packer {
 			if ( $plan && empty( $cursor['chain']['ready'] ) ) self::chain_parent( $job, $staging, $cursor, $plan, $deadline, $units );
 			$parent_ready = ! $plan || ! empty( $cursor['chain']['ready'] );
 			if ( $parent_ready && 'inventory' === $cursor['stage'] && ! ( $units > 0 && Digitalisimo_Backups_Step_Budget::exhausted( $deadline, $units ) ) ) self::inventory( $staging, $cursor, $deadline, $units );
+			// Con el inventario completo se sabe cuánto pesará: si no cabe con holgura, no se escribe nada (una sola vez).
+			// (Un empaquetado que empezó una versión anterior, sin la marca, no se comprueba a mitad.)
+			if ( $parent_ready && 'write' === $cursor['stage'] && empty( $cursor['space'] ) && array_key_exists( 'other_sites', $cursor ) ) {
+				// Un incremental guarda lo nuevo y lo cambiado: se estima por lo que creció desde el punto anterior (lo que cambia
+				// sin crecer no se sabe hasta compararlo; sin el tamaño del anterior, sólo el SQL).
+				$parent = (int) ( $cursor['chain']['parent_bytes'] ?? -1 );
+				$files = ! $plan ? (int) $cursor['bytes'] : ( $parent >= 0 ? max( 0, (int) $cursor['bytes'] - $parent ) : 0 );
+				$cursor['space'] = Digitalisimo_Backups_Space::check_package( $job, (int) @filesize( $sql ), $files, isset( $cursor['other_sites'] ) && ! $cursor['other_sites'] );
+				if ( 'unknown' === $cursor['space'] ) $warnings[] = Digitalisimo_Backups_Space::unknown_text();
+			}
 			if ( $parent_ready && 'write' === $cursor['stage'] && ! ( $units > 0 && Digitalisimo_Backups_Step_Budget::exhausted( $deadline, $units ) ) ) self::write( $staging, $sql, $cursor, $deadline, $units, $warnings, (int) ( $job['attempts']['pack'] ?? 0 ), $plan );
 			if ( $parent_ready && 'finish' === $cursor['stage'] && ! ( $units > 0 && Digitalisimo_Backups_Step_Budget::exhausted( $deadline, $units ) ) ) {
 				$notices = self::notices( $cursor, $database );
 				$final = self::finish( $staging, $job, $database, $cursor, $notices, $plan );
 				$final['last'] = Digitalisimo_Backups_Step_Budget::measure( $started, $units + 1, $cursor['scale'] );
+				$final['other_sites'] = self::sites_listed( $cursor );
+				$final['other_sites_count'] = (int) ( $cursor['sites_count'] ?? 0 );
 				foreach ( $notices as $notice ) $warnings[] = $notice;
 				return array( 'next' => 'verify', 'checkpoint' => $final, 'message' => 'ZIP escrito; verificando cada entrada…', 'warnings' => $warnings );
 			}
@@ -85,6 +99,10 @@ final class Digitalisimo_Backups_Packer {
 		$cursor['last'] = Digitalisimo_Backups_Step_Budget::measure( $started, $units, $cursor['scale'] );
 		$message = $plan && empty( $cursor['chain']['ready'] ) ? 'Preparando el inventario del punto anterior de la cadena: ' . number_format( (int) ( $cursor['chain']['records'] ?? 0 ), 0, ',', '.' ) . ' archivos…' : ( 'inventory' === $cursor['stage'] ? 'Inventariando archivos: ' . number_format( (int) $cursor['files'], 0, ',', '.' ) . ' archivos en las carpetas recorridas…' : 'Archivos incluidos: ' . number_format( (int) $cursor['done'], 0, ',', '.' ) . ' de ' . number_format( (int) $cursor['files'], 0, ',', '.' ) . '…' );
 		return array( 'next' => 'pack', 'checkpoint' => array( 'resume' => $cursor ), 'message' => $message, 'warnings' => $warnings );
+	}
+	/** Carpetas de otros sitios que el inventario dejó fuera, con barra final (vacío si ninguna). */
+	private static function sites_listed( array $cursor ) {
+		return array_values( array_map( function( $relative ) { return rtrim( (string) $relative, '/' ) . '/'; }, (array) ( $cursor['sites'] ?? array() ) ) );
 	}
 	/** Avisos visibles del empaquetado: archivos que desaparecieron y carpetas de código que cambiaron en la última pasada. */
 	private static function notices( array $cursor, array $database ) {
@@ -133,7 +151,7 @@ final class Digitalisimo_Backups_Packer {
 			if ( false === @file_put_contents( $paths[ $file ], $contents ) ) throw new Exception( 'No se pudo preparar el empaquetado en el área de trabajo.' );
 			if ( DIRECTORY_SEPARATOR === '/' ) @chmod( $paths[ $file ], 0600 );
 		}
-		$cursor = array( 'v' => self::VERSION, 'host' => Digitalisimo_Backups_Jobs::host(), 'tag' => $tag, 'stage' => 'inventory', 'dirs_read' => 0, 'dirs_size' => strlen( $root ), 'files_size' => 0, 'code_size' => 0, 'files' => 0, 'bytes' => 0, 'config' => false, 'files_read' => 0, 'done' => 0, 'done_bytes' => 0, 'zip_size' => 0, 'entries_size' => 0, 'entries' => 0, 'sql' => false, 'partial' => null, 'pending' => null, 'oneshot' => '', 'churn' => array(), 'vanished' => array(), 'vanished_count' => 0, 'vanished_code' => array(), 'changed' => array(), 'required' => array(), 'started_at' => '', 'completed_at' => '', 'scale' => 1.0 );
+		$cursor = array( 'v' => self::VERSION, 'host' => Digitalisimo_Backups_Jobs::host(), 'tag' => $tag, 'stage' => 'inventory', 'dirs_read' => 0, 'dirs_size' => strlen( $root ), 'files_size' => 0, 'code_size' => 0, 'files' => 0, 'bytes' => 0, 'config' => false, 'files_read' => 0, 'done' => 0, 'done_bytes' => 0, 'zip_size' => 0, 'entries_size' => 0, 'entries' => 0, 'sql' => false, 'partial' => null, 'pending' => null, 'oneshot' => '', 'churn' => array(), 'vanished' => array(), 'vanished_count' => 0, 'vanished_code' => array(), 'changed' => array(), 'required' => array(), 'started_at' => '', 'completed_at' => '', 'scale' => 1.0, 'other_sites' => ! Digitalisimo_Backups_Space::include_other_sites(), 'sites' => array(), 'sites_count' => 0 );
 		if ( $plan ) $cursor['chain'] = array( 'step' => 'copy', 'ready' => false, 'count' => 0, 'read' => 0, 'records' => 0, 'inv_size' => 0, 'files' => 0, 'point_bytes' => 0, 'added' => 0, 'changed' => 0, 'unchanged' => 0, 'stored' => 0 );
 		return $cursor;
 	}
@@ -147,7 +165,9 @@ final class Digitalisimo_Backups_Packer {
 
 	/** Etapa 1: carpetas de la cola hasta vaciarla o hasta el plazo. Una carpeta es una unidad: se lee entera. */
 	private static function inventory( $staging, array &$cursor, $deadline, &$units ) {
-		$context = Digitalisimo_Backups::job_files_context();
+		// Dejar fuera otros sitios o no se fija al empezar el inventario: cambiar el ajuste a mitad no lo parte en dos.
+		// Un inventario que empezó una versión anterior (sin la marca) sigue como empezó: con todo.
+		$context = Digitalisimo_Backups::job_files_context( array_key_exists( 'other_sites', $cursor ) ? (bool) $cursor['other_sites'] : false );
 		$paths = self::paths( $staging, $cursor['tag'] );
 		$dirs = self::append_handle( $paths['dirs'], $cursor['dirs_size'] );
 		$files = self::append_handle( $paths['files'], $cursor['files_size'] );
@@ -175,6 +195,10 @@ final class Digitalisimo_Backups_Packer {
 				$cursor['files'] += $found['files'];
 				$cursor['bytes'] += $found['bytes'];
 				if ( $found['config'] ) $cursor['config'] = true;
+				foreach ( $found['sites'] as $site ) {
+					$cursor['sites_count'] = (int) ( $cursor['sites_count'] ?? 0 ) + 1;
+					if ( count( (array) ( $cursor['sites'] ?? array() ) ) < self::SITES_LISTED ) $cursor['sites'][] = $site;
+				}
 				$units++;
 				Digitalisimo_Backups_Jobs::progress( 40, 'Inventariando archivos: ' . $cursor['files'] . ' archivos · carpeta ' . ( '' === $relative ? '/' : $relative ) );
 			}
@@ -204,7 +228,7 @@ final class Digitalisimo_Backups_Packer {
 		$prefix = '' === $relative ? '' : $relative . '/';
 		$handle = @opendir( $directory );
 		if ( ! $handle ) throw new Exception( 'No se pudo leer la carpeta ' . ( '' === $prefix ? '/' : $prefix ) . ' de WordPress.' );
-		$found = array( 'dirs_bytes' => 0, 'files_bytes' => 0, 'files' => 0, 'bytes' => 0, 'config' => false );
+		$found = array( 'dirs_bytes' => 0, 'files_bytes' => 0, 'files' => 0, 'bytes' => 0, 'config' => false, 'sites' => array() );
 		$dir_lines = '';
 		$file_lines = '';
 		try {
@@ -216,6 +240,11 @@ final class Digitalisimo_Backups_Packer {
 				if ( isset( $context['sqlite'][ $path ] ) ) continue; // database.sql es la copia lógica consistente.
 				// El marcador de mantenimiento de una actualización en curso: restaurarlo dejaría el sitio fuera de servicio.
 				if ( '' === $prefix && '.maintenance' === $name ) continue;
+				// Otro WordPress dentro de la carpeta (su propio wp-config.php o su núcleo): fuera, y anotado para el manifiesto.
+				if ( ! is_link( $path ) && is_dir( $path ) && Digitalisimo_Backups_Exclusions::other_site( $rel, (array) ( $context['exclusions'] ?? array() ) ) ) {
+					$found['sites'][] = $rel;
+					continue;
+				}
 				// B8: otros plugins de respaldo, la caché de páginas y los registros (declarados en el manifiesto, `excluded`).
 				if ( Digitalisimo_Backups_Exclusions::excluded( $rel, is_dir( $path ), (array) ( $context['exclusions'] ?? array() ) ) ) continue;
 				if ( is_link( $path ) ) {
@@ -488,6 +517,8 @@ final class Digitalisimo_Backups_Packer {
 			Digitalisimo_Backups_Chain_Lookup::create( $paths['pidx'], $paths['seen'], (int) $header['files'] );
 			$state['count'] = (int) $header['files'];
 			$state['read'] = (int) $header['header_size'];
+			// Lo que pesaba el punto anterior: la comprobación de espacio de un incremental cuenta lo que creció.
+			$state['parent_bytes'] = is_numeric( $header['bytes'] ?? null ) ? (int) $header['bytes'] : -1;
 			$state['records'] = 0;
 			$state['step'] = 'index';
 			$units++;
@@ -708,6 +739,8 @@ final class Digitalisimo_Backups_Packer {
 			// Exclusiones por defecto (B8): lo que el respaldo no lleva a propósito; la restauración nunca lo retira.
 			$excluded = Digitalisimo_Backups_Exclusions::declared( (array) ( Digitalisimo_Backups::job_files_context()['exclusions'] ?? array() ) );
 			if ( $excluded ) $tail['excluded'] = $excluded;
+			// Otros sitios dentro de la carpeta que el respaldo dejó fuera: la restauración nunca los toca.
+			if ( self::sites_listed( $cursor ) ) $tail['other_sites'] = array( 'count' => (int) $cursor['sites_count'], 'folders' => self::sites_listed( $cursor ) );
 			// Incremental: su cadena (todos los antecesores por el SHA-256 de su manifiesto) y qué trae este eslabón.
 			if ( $chain ) {
 				$tail['chain'] = array(
