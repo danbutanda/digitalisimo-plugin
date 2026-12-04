@@ -71,7 +71,8 @@ for (const scheme of schemes) ok(css.includes(`[data-color-scheme="${scheme}"]`)
 const brand = rules.slice(rules.indexOf('.dga-root {\n  --font-size-sm: .875rem;'));
 ok(brand.length > 2000, 'E0: la hoja trae la sección con el estilo de los demás plugins');
 ok(/border-radius: var\(--digi-radius-shell, 22px\)/.test(brand) && /box-shadow: var\(--digi-shadow-card, 0 7px 22px rgba\(42,56,115,\.06\)\)/.test(brand), 'E1: la pantalla es una tarjeta como el `.wrap` (radio y sombra de la marca)');
-ok(/\.dga-title::before \{[^}]*content: "D"/.test(brand) && /--ds-assistant-mark: var\(--digi-gradient-badge,/.test(brand), 'E2: el encabezado lleva la insignia «D» con el degradado de la marca');
+// Desde el 2026-12-03 («metele el logo de DIGITALÍSIMO al asistente IA»): el isotipo en lugar de la «D» de texto.
+ok(/\.dga-root \.dga-title-mark \{ inline-size: 2\.125rem; block-size: 2\.125rem; \}/.test(brand) && !/content: "D"/.test(brand) && /h\( Isotipo, \{ className: 'dga-title-mark' \} \)/.test(ui) && /--ds-assistant-mark: var\(--digi-gradient-badge,/.test(brand), 'E2: el encabezado lleva el isotipo de DIGITALÍSIMO (ya no la insignia «D» de texto)');
 ok(/\.dga-send:not\(:disabled\)[^{]*\{ background: var\(--digi-gradient, /.test(brand) && /var\(--digi-gradient-hover, /.test(brand) && /var\(--digi-shadow-button, /.test(brand), 'E3: el botón principal con el degradado, su sombra y su estado al pasar');
 ok(/\.dga-message\.is-me \.dga-bubble \{ background: var\(--digi-gradient, /.test(brand), 'E4: el mensaje de la persona con el degradado de la marca');
 ok(/var\(--digi-gradient-tab, /.test(brand) && /var\(--digi-focus-ring, /.test(brand) && /var\(--digi-radius-control, 9px\)/.test(brand) && /var\(--digi-radius-card, 15px\)/.test(brand), 'E5: pestañas, anillo de foco y radios de controles y tarjetas de digitalisimo-ui');
