@@ -252,7 +252,12 @@ su tabla acción por acción (`Tools::ACTION_KINDS`, filtro `digitalisimo_ai_ass
 corre sin tarjeta, y una acción que no está en la tabla de su herramienta es un cambio con tarjeta, nunca una lectura
 (caso plomerito 4: la revisión `audit_products` de Skydropx salía como «no tiene vuelta atrás» porque la clase se
 deducía de una lista genérica de verbos). `tests/ia-assistant-simple.php` recorre el `enum` real de cada herramienta y lo
-compara con la tabla y con lo que la propia herramienta dice que escribe. Otra herramienta con `action` en su esquema
+compara con la tabla y con lo que la propia herramienta dice que escribe. Las guías de Skydropx (`label_options` y
+`batch_options` leen; `create_label`, `cancel_label` y `create_labels` cuestan dinero) traen su propia tarjeta desde
+Elements con el costo de la cotización guardada en el servidor y la casilla extra; esa tarjeta guarda `confirm` y un
+código de un solo uso (`server_input`) que el Asistente añade a la entrada al confirmar (`confirmed_input()`), sin que el
+modelo los escriba ni los vea; sus errores
+`digitalisimo_woo_skydropx_guia_*` dicen que nada se hizo ni se cobró (`NOT_APPLIED_PREFIXES`). Otra herramienta con `action` en su esquema
 cuenta como lectura cuando la acción pedida es de `READ_ACTIONS` (`list`, `get`, `read`, `search`…) y está en su `enum`. Sólo en el catálogo de la tienda de
 DIGITALÍSIMO (`digitalisimo-woo/products` y `digitalisimo-woo/catalog`, que anotan como destructiva toda escritura),
 `create` y `update` de productos, variaciones, categorías, etiquetas, marcas, atributos y clases de envío son `write`

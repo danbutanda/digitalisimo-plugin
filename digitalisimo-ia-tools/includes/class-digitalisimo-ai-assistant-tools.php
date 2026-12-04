@@ -69,7 +69,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 		'digitalisimo-woo/coupons'           => array( 'list' => 'read', 'get' => 'read', 'create' => 'destructive', 'update' => 'destructive', 'delete' => 'destructive', 'batch' => 'destructive', 'undo' => 'destructive' ),
 		'digitalisimo-woo/store-settings'    => array( 'list' => 'read', 'get' => 'read', 'create' => 'destructive', 'update' => 'destructive', 'delete' => 'destructive', 'batch' => 'destructive' ),
 		'digitalisimo-woo/reports'           => array( 'list' => 'read', 'sales' => 'read', 'top_sellers' => 'read', 'orders_totals' => 'read', 'products_totals' => 'read', 'customers_totals' => 'read', 'coupons_totals' => 'read', 'reviews_totals' => 'read', 'log' => 'read', 'changes' => 'read' ),
-		'digitalisimo-woo/skydropx'          => array( 'status' => 'read', 'audit_products' => 'read', 'quote' => 'read', 'shipments' => 'read', 'get_shipment' => 'read', 'label' => 'read', 'update_products' => 'destructive', 'set_tracking' => 'destructive', 'resync' => 'destructive' ),
+		'digitalisimo-woo/skydropx'          => array( 'status' => 'read', 'audit_products' => 'read', 'quote' => 'read', 'shipments' => 'read', 'get_shipment' => 'read', 'label' => 'read', 'update_products' => 'destructive', 'set_tracking' => 'destructive', 'resync' => 'destructive', 'label_options' => 'read', 'batch_options' => 'read', 'create_label' => 'destructive', 'cancel_label' => 'destructive', 'create_labels' => 'destructive', 'refresh_label' => 'destructive' ),
 		'digitalisimo-hosting/settings'      => array( 'get' => 'read', 'log' => 'read', 'update' => 'destructive', 'manual-payment' => 'destructive' ),
 		'digitalisimo-hosting/domain-product' => array( 'list' => 'read', 'mark' => 'destructive', 'unmark' => 'destructive' ),
 	);
@@ -121,9 +121,11 @@ final class Digitalisimo_AI_Assistant_Tools {
 	/**
 	 * El kit de ventas valida todo (entrada, oferta, plantilla, producto, borrador a rehacer, permiso) antes de crear o
 	 * tocar la página: sus errores 4xx son previos (los posteriores al guardado son 500). Autor, categorías y etiquetas
-	 * (Digitalisimo_AI_Post_Terms) también: resuelve todo antes de escribir y lo que falla después es 500.
+	 * (Digitalisimo_AI_Post_Terms) también: resuelve todo antes de escribir y lo que falla después es 500. Las guías de
+	 * Skydropx de Elements (`digitalisimo_woo_skydropx_guia_*`) sólo usan ese prefijo cuando nada se hizo ni se cobró;
+	 * cuando no se sabe, responden `digitalisimo_woo_mcp_skydropx_unknown`.
 	 */
-	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_' );
+	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_woo_skydropx_guia_' );
 	/** La huella del contenido que dejó la última generación o edición del Asistente (para saber si alguien lo tocó). */
 	const STAMP_META     = '_digitalisimo_ai_assistant_stamp';
 

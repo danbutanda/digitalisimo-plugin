@@ -29,6 +29,10 @@ final class Module {
 	/** Acción de `admin-post.php` del enlace de la guía de Skydropx (`Skydropx::handle_label()`). */
 	const SKYDROPX_LABEL_ACTION = 'digitalisimo_woo_skydropx_label';
 
+	/** La herramienta de Skydropx y la opción de sus guías (`Skydropx_Tool::ABILITY`, `Skydropx_Labels::OPTION`), sin cargarlas. */
+	const SKYDROPX_ABILITY = 'digitalisimo-woo/skydropx';
+	const SKYDROPX_OPTION  = 'digitalisimo_woo_skydropx_api';
+
 	/** @var bool */
 	private static $initialized = false;
 
@@ -45,12 +49,43 @@ final class Module {
 			return;
 		}
 		add_action( 'elementor/init', array( __CLASS__, 'boot' ), 20 );
+		// Guías de Skydropx: la tarjeta del Asistente con el costo y sus ajustes en WooCommerce → Ajustes → Envío. Los
+		// envoltorios de abajo sólo cargan `Skydropx_Labels` cuando de verdad toca (y con el plugin de Skydropx).
+		add_filter( 'digitalisimo_ai_assistant_card', array( __CLASS__, 'skydropx_card' ), 10, 3 );
+		add_filter( 'woocommerce_get_sections_shipping', array( __CLASS__, 'skydropx_section' ) );
+		add_filter( 'woocommerce_get_settings_shipping', array( __CLASS__, 'skydropx_fields' ), 10, 2 );
+		add_action( 'woocommerce_admin_field_digitalisimo_secret', array( __CLASS__, 'skydropx_secret_field' ) );
+		add_filter( 'woocommerce_admin_settings_sanitize_option_' . self::SKYDROPX_OPTION, array( __CLASS__, 'skydropx_sanitize' ), 10, 3 );
 		// El enlace de la guía de Skydropx (acción `label`) se abre en el navegador: sólo esa petición de admin-post.php
 		// engancha su manejador; ninguna otra pantalla carga nada de la herramienta.
 		if ( self::is_label_request() ) {
 			add_action( 'admin_post_' . self::SKYDROPX_LABEL_ACTION, array( Skydropx::class, 'handle_label' ) );
 			add_action( 'admin_post_nopriv_' . self::SKYDROPX_LABEL_ACTION, array( Skydropx::class, 'handle_label' ) );
 		}
+	}
+
+	/** Tarjeta de las guías de Skydropx en el Asistente (filtro `digitalisimo_ai_assistant_card` de IA Tools). */
+	public static function skydropx_card( $card, $name = '', $input = null ) {
+		if ( self::SKYDROPX_ABILITY !== $name || ! Tools::skydropx_active() ) {
+			return $card;
+		}
+		return Skydropx_Labels::card( $card, $name, $input );
+	}
+
+	public static function skydropx_section( $sections ) {
+		return Tools::skydropx_active() ? Skydropx_Labels::settings_section( $sections ) : $sections;
+	}
+
+	public static function skydropx_fields( $settings, $section = '' ) {
+		return Tools::skydropx_active() && 'digitalisimo_skydropx' === $section ? Skydropx_Labels::settings_fields( $settings, $section ) : $settings;
+	}
+
+	public static function skydropx_secret_field( $field ): void {
+		Skydropx_Labels::secret_field( $field );
+	}
+
+	public static function skydropx_sanitize( $value, $option = array(), $raw = null ) {
+		return Skydropx_Labels::sanitize_option( $value, $option, $raw );
 	}
 
 	/** ¿Es ésta la petición del enlace de la guía? (`admin-post.php?action=…`; sólo compara texto). */

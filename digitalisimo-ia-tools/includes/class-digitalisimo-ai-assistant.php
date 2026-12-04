@@ -486,7 +486,7 @@ final class Digitalisimo_AI_Assistant {
 			self::$confirmed_draft = ! empty( $action['edited'] ) && is_numeric( $action['call']['input']['post_id'] ?? null ) ? (int) $action['call']['input']['post_id'] : 0;
 			try {
 				// Confirmada por la persona en pantalla: se ejecuta en el contexto del Asistente (Tools::run() con su clase).
-				$result = self::maybe_applied( $entry, Digitalisimo_AI_Assistant_Tools::run( $entry, $action['call']['input'], $action['kind'] ) );
+				$result = self::maybe_applied( $entry, Digitalisimo_AI_Assistant_Tools::run( $entry, self::confirmed_input( $action ), $action['kind'] ) );
 			} finally {
 				self::$confirmed_draft = 0;
 			}
@@ -555,6 +555,16 @@ final class Digitalisimo_AI_Assistant {
 			return self::needs_ack( $action ) ? 'Para este cambio marca la casilla de la tarjeta y pulsa «Sí, hazlo».' : 'Para este cambio pulsa «Sí, hazlo» en la tarjeta.';
 		}
 		return true;
+	}
+
+	/**
+	 * La entrada que se ejecuta al confirmar: la que propuso el modelo más lo que la tarjeta del servidor guardó para ese
+	 * momento (`server_input`, p. ej. el código de un solo uso de una guía de Skydropx, atado a lo que la persona vio).
+	 */
+	public static function confirmed_input( array $action ) {
+		$input = $action['call']['input'] ?? array();
+		$extra = isset( $action['card']['server_input'] ) && is_array( $action['card']['server_input'] ) ? $action['card']['server_input'] : array();
+		return is_array( $input ) && $extra ? array_merge( $input, $extra ) : $input;
 	}
 
 	/**
@@ -1281,6 +1291,7 @@ final class Digitalisimo_AI_Assistant {
 			'Revisar que algo funcione (Skydropx, el carrito, los pagos, los envíos, la tienda):',
 			'- Revisar no pide permiso ni confirmación: las consultas corren solas. Revisa tú con las herramientas que sólo leen y contesta en llano: qué revisaste, qué está bien, qué falla y cómo lo arreglas, ofreciéndolo. Revisar no crea nada: nunca hagas páginas ni borradores de prueba para comprobar algo.',
 			'- Skydropx: digitalisimo-woo/skydropx con action status (si está conectado y cotizando), audit_products (productos a los que les falta peso o medidas: sin eso Skydropx no puede cotizar su envío) y quote (una cotización de prueba de un producto con el código postal de la tienda). El carrito: las formas de pago activas y las zonas de envío (digitalisimo-woo/store-settings, action list) y que existan las páginas de carrito y de pago.',
+			'- Guías de Skydropx: lee digitalisimo-woo/skydropx.',
 			'- Cuando, además de contestar, dejas un cambio listo con su tarjeta, escribe la respuesta completa (qué revisaste, qué está bien y qué falla) en ESE mismo mensaje, junto con la llamada: el turno se detiene en la tarjeta y lo que no escribas ahí la persona no lo verá.',
 			'- Ejemplo de respuesta: «Revisé Skydropx y tu carrito. Skydropx está conectado y cotiza bien. Tu carrito acepta transferencia y tarjeta. Lo que falla: 3 productos no tienen peso, así que Skydropx no puede cotizar su envío. ¿Les pongo el peso…?». Para poner peso o medidas usa siempre digitalisimo-woo/products con action update y data weight y dimensions (uno por producto; se puede deshacer), no update_products de Skydropx. Si el peso o las medidas salen en el nombre, la descripción o las características del producto, propónlos ya con su tarjeta; si no, pregunta los pesos en una sola pregunta.',
 			'',

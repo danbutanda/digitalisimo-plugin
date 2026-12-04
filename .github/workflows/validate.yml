@@ -628,6 +628,7 @@ jobs:
           php tests/elements-mcp-clave-privada.php
           node tests/elements-mcp-clave-privada.mjs
           php tests/elements-woo-skydropx.php
+          php tests/elements-woo-skydropx-guias.php
           php tests/elements-mcp-css.php
           php tests/elements-mcp-settings.php
           php tests/elements-page-template.php

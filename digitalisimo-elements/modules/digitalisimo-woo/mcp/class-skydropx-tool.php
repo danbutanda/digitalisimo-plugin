@@ -9,20 +9,33 @@ defined( 'ABSPATH' ) || exit;
  * enlace de la guía y el reenvío de un pedido a la plataforma), declarado y puro, como `Tools`.
  *
  * Sólo existe con el plugin de Skydropx cargado en el sitio (`active()`, sin tocar el disco: `Tools::tools()` lo
- * pregunta en cada petición con el MCP activo). Crear y pagar envíos en la plataforma Skydropx sigue fuera: se hace a
- * mano en su panel. Lo que el plugin guarda y fija la plataforma (claves de la API, URL de cotización, vinculación,
- * zona y método creados por ella) sólo se lee.
+ * pregunta en cada petición con el MCP activo). Las guías (cotizar un pedido, hacerla y pagarla, cancelarla y el lote de
+ * los pedidos pagados de un día) van por la API de Skydropx PRO con la cuenta de la tienda (`Skydropx_Labels`), siempre
+ * con `confirm` y la tarjeta del costo (pedido del dueño del 2026-12-04). Lo que el plugin guarda y fija la plataforma
+ * (claves de la API, URL de cotización, vinculación, zona y método creados por ella) sólo se lee.
  *
- * La ejecución vive en `Skydropx` (sólo se carga al llamar a la herramienta).
+ * La ejecución vive en `Skydropx` y `Skydropx_Labels` (sólo se cargan al llamar a la herramienta).
  */
 final class Skydropx_Tool {
 	const TOOL = Tools::SKYDROPX;
+
+	/** ID de la ability (el nombre con que la conocen el Asistente y su tarjeta). */
+	const ABILITY = 'digitalisimo-woo/skydropx';
 
 	/** Acciones que sólo leen. */
 	const READ_ACTIONS = array( 'status', 'audit_products', 'quote', 'shipments', 'get_shipment', 'label' );
 
 	/** Acciones que escriben (con la bitácora). */
 	const WRITE_ACTIONS = array( 'update_products', 'set_tracking', 'resync' );
+
+	/** Guías: cotizar un pedido o el lote de un día (no cobran: sólo preguntan precios a Skydropx). */
+	const LABEL_READ_ACTIONS = array( 'label_options', 'batch_options' );
+
+	/** Guías que cuestan o mueven dinero: exigen `confirm` y la tarjeta (con la bitácora). */
+	const MONEY_ACTIONS = array( 'create_label', 'cancel_label', 'create_labels' );
+
+	/** Guías: preguntarle a Skydropx cómo va una y anotarlo en el pedido (no cobra; liberar un pedido dudoso pide código). */
+	const LABEL_WRITE_ACTIONS = array( 'refresh_label' );
 
 	/** Tope de un lote de productos y de las líneas de una cotización. */
 	const BATCH_MAX = 100;
@@ -72,11 +85,16 @@ final class Skydropx_Tool {
 
 	/** Todas las acciones, en orden. */
 	public static function actions(): array {
-		return array_merge( self::READ_ACTIONS, self::WRITE_ACTIONS );
+		return array_merge( self::READ_ACTIONS, self::WRITE_ACTIONS, self::LABEL_READ_ACTIONS, self::MONEY_ACTIONS, self::LABEL_WRITE_ACTIONS );
 	}
 
 	public static function is_write( string $action ): bool {
-		return in_array( $action, self::WRITE_ACTIONS, true );
+		return in_array( $action, self::WRITE_ACTIONS, true ) || in_array( $action, self::MONEY_ACTIONS, true ) || in_array( $action, self::LABEL_WRITE_ACTIONS, true );
+	}
+
+	/** ¿Es una acción de guías (`Skydropx_Labels`)? */
+	public static function is_label( string $action ): bool {
+		return in_array( $action, self::LABEL_READ_ACTIONS, true ) || in_array( $action, self::MONEY_ACTIONS, true ) || in_array( $action, self::LABEL_WRITE_ACTIONS, true );
 	}
 
 	/**
@@ -102,6 +120,14 @@ final class Skydropx_Tool {
 			case 'set_tracking':
 			case 'resync':
 				return array( array( 'edit_shop_orders' ), array( Tools::capability( 'orders', 'order', 'update' ) ) );
+			case 'label_options':
+			case 'batch_options':
+			case 'create_label':
+			case 'cancel_label':
+			case 'create_labels':
+			case 'refresh_label':
+				// Usan la cuenta (y el saldo) de Skydropx de la tienda: sólo quien la administra.
+				return array( array( 'manage_woocommerce' ) );
 		}
 		return array( array( 'do_not_allow' ) );
 	}
@@ -167,7 +193,7 @@ final class Skydropx_Tool {
 		);
 	}
 
-	const DESCRIPTION = 'Envíos con Skydropx en la tienda WooCommerce de este sitio: lo que le toca a WordPress. Crear, pagar o cancelar envíos en la plataforma Skydropx se hace a mano en su panel, no aquí. Acciones de lectura: status (vinculación con Skydropx sin claves, cotización activa, zona y método de Skydropx, unidades de la tienda, dirección de origen completa o no, webhooks y versión del plugin); audit_products (productos y variaciones publicados a los que la cotización les manda peso o medidas vacíos o en cero, y sin clase de envío si se pide en checks; paginado con page y per_page y con totales; con más de 5 000, sigue con after_id); quote (cotización de prueba con el método de Skydropx del propio plugin: address {postcode obligatorio, country, state, city, address_1} y cart [{product_id, variation_id, quantity}]; respeta la caché de 2 minutos del plugin salvo con cache:false); shipments (pedidos con su rastreo: statuses, after y before AAAA-MM-DD y tracking_filter any|with|without dentro de la página; paginado); get_shipment (un pedido con order_id: rastreo, si tiene guía de Skydropx —label true—, si el rastreo se registró a mano —label "manual", sin PDF— y destino); label (order_id: un enlace de 1 hora para descargar la guía de Skydropx en PDF desde el navegador del administrador con su sesión; nunca el PDF ni la firma). Acciones que escriben: update_products (items [{product_id, variation_id, weight, length, width, height, shipping_class}] hasta 100, con weight_unit y dimension_unit si los valores no van en las unidades de la tienda; se convierten y se guardan con la API REST de WooCommerce, como products, para que Skydropx los reciba); set_tracking (order_id y tracking {number, company, url} de un envío hecho a mano, en las metas de la línea de envío que lee el plugin; opcionales shipping_line_id, order_status y customer_note, que avisa al cliente por correo; un pedido sin línea de envío falla salvo create_shipping_line:true; la caja del plugin mostrará «Guía generada» aunque no haya PDF de Skydropx); resync (order_id: guarda el pedido sin cambiar nada más para que WooCommerce avise a Skydropx por su webhook). Las claves, la URL de cotización y la vinculación del plugin nunca salen ni se cambian.';
+	const DESCRIPTION = 'Envíos con Skydropx en la tienda WooCommerce de este sitio, incluidas las guías: hacerlas, pagarlas y cancelarlas con la cuenta de Skydropx de la tienda. Guías (cuestan dinero; manage_woocommerce): label_options (order_id: cotiza el pedido y devuelve las opciones numeradas, cada una con su código choice, paquetería, días y precio con IVA; enséñaselas a la persona en llano y pregúntale cuál) → create_label (order_id y choice: sin confirm devuelve el texto de la tarjeta con el costo y un confirm_code, sin cobrar nada; enséñale el texto a la persona y, sólo si dice que sí, repite con confirm:true y ese confirm_code, que sirve una vez y dura 15 minutos; hace la guía, la cobra del saldo de Skydropx y guarda en el pedido el número de guía, el rastreo y la etiqueta, con una nota; nunca hace dos guías del mismo pedido); cancel_label (order_id y reason opcional; igual: primero la tarjeta y su confirm_code, luego confirm:true; Skydropx revisa y, si procede, regresa el dinero a su saldo); refresh_label (order_id: le pregunta a Skydropx cómo va una guía —en proceso, lista, fallida o cancelada— y lo anota; con release:true, confirm y confirm_code libera un pedido que quedó «no se sabe» cuando la persona ya revisó en su panel que no hay guía); batch_options (date AAAA-MM-DD, por defecto hoy; statuses, por defecto processing; prefer cheapest|fastest: los pedidos pagados ese día sin guía, 20 como mucho, con el total a cobrar y un código batch) → create_labels (batch; primero la tarjeta con el total y su confirm_code, luego confirm:true). Nunca se hace guía de un pedido cancelado, reembolsado o fallido. En el Asistente de DIGITALÍSIMO no mandes confirm ni confirm_code: la persona ve la tarjeta con el costo y confirma ahí, y la tarjeta los pone. Para «haz las guías de los pedidos pagados de hoy», batch_options y luego create_labels. Las guías se hacen aquí: nunca digas que se hacen a mano en el panel de Skydropx. Si un pedido queda «no se sabe si se hizo», dile a la persona que revise su panel de Skydropx antes de intentar otra. Si falta conectar la cuenta, la respuesta dice dónde. Acciones de lectura: status (vinculación con Skydropx sin claves, cotización activa, zona y método de Skydropx, unidades de la tienda, dirección de origen completa o no, webhooks y versión del plugin); audit_products (productos y variaciones publicados a los que la cotización les manda peso o medidas vacíos o en cero, y sin clase de envío si se pide en checks; paginado con page y per_page y con totales; con más de 5 000, sigue con after_id); quote (cotización de prueba con el método de Skydropx del propio plugin: address {postcode obligatorio, country, state, city, address_1} y cart [{product_id, variation_id, quantity}]; respeta la caché de 2 minutos del plugin salvo con cache:false); shipments (pedidos con su rastreo: statuses, after y before AAAA-MM-DD y tracking_filter any|with|without dentro de la página; paginado); get_shipment (un pedido con order_id: rastreo, si tiene guía de Skydropx —label true—, si el rastreo se registró a mano —label "manual", sin PDF— y destino); label (order_id: el enlace de la etiqueta; si la guía se hizo aquí, la de Skydropx tal cual; si se hizo en el panel de Skydropx, un enlace de 1 hora para descargarla en PDF desde el navegador del administrador con su sesión; nunca el PDF ni la firma). Acciones que escriben: update_products (items [{product_id, variation_id, weight, length, width, height, shipping_class}] hasta 100, con weight_unit y dimension_unit si los valores no van en las unidades de la tienda; se convierten y se guardan con la API REST de WooCommerce, como products, para que Skydropx los reciba); set_tracking (order_id y tracking {number, company, url} de un envío hecho a mano, en las metas de la línea de envío que lee el plugin; opcionales shipping_line_id, order_status y customer_note, que avisa al cliente por correo; un pedido sin línea de envío falla salvo create_shipping_line:true; la caja del plugin mostrará «Guía generada» aunque no haya PDF de Skydropx); resync (order_id: guarda el pedido sin cambiar nada más para que WooCommerce avise a Skydropx por su webhook). Las claves, la URL de cotización y la vinculación del plugin nunca salen ni se cambian.';
 
 	/** Esquema de entrada cerrado. */
 	public static function input_schema(): array {
@@ -208,9 +234,17 @@ final class Skydropx_Tool {
 				'action'           => array(
 					'type'        => 'string',
 					'enum'        => self::actions(),
-					'description' => 'Qué hacer: status, audit_products, quote, shipments, get_shipment y label leen; update_products, set_tracking y resync escriben.',
+					'description' => 'Qué hacer: status, audit_products, quote, shipments, get_shipment y label leen; update_products, set_tracking y resync escriben; label_options y batch_options cotizan guías; create_label, cancel_label y create_labels cuestan dinero y exigen confirm:true con el confirm_code de su tarjeta; refresh_label revisa una guía en Skydropx.',
 				),
-				'order_id'         => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'ID del pedido (get_shipment, label, set_tracking y resync).' ),
+				'order_id'         => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'ID del pedido (get_shipment, label, set_tracking, resync, label_options, create_label y cancel_label).' ),
+				'choice'           => array( 'type' => 'string', 'pattern' => '^[a-f0-9]{10}$', 'description' => 'create_label: el código (choice) de la opción de label_options que la persona eligió; atado a esa paquetería y ese precio.' ),
+				'confirm'          => array( 'type' => 'boolean', 'default' => false, 'description' => 'create_label, cancel_label, create_labels y refresh_label con release: true sólo cuando la persona ya vio la tarjeta y dijo que sí, siempre con su confirm_code. Sin los dos no se hace ni se cobra nada.' ),
+				'confirm_code'     => array( 'type' => 'string', 'pattern' => '^[a-f0-9]{16}$', 'description' => 'create_label, cancel_label, create_labels y refresh_label con release: el código que devolvió la misma llamada sin confirm, junto con el texto de la tarjeta. Sirve una sola vez, dura 15 minutos y está atado a ese pedido, esa tarifa y ese precio.' ),
+				'release'          => array( 'type' => 'boolean', 'default' => false, 'description' => 'refresh_label: true sólo cuando la persona revisó en su panel de Skydropx que NO hay guía de un pedido que quedó «no se sabe»; libera el pedido (pide confirm y confirm_code).' ),
+				'reason'           => $text( 200, 'cancel_label: por qué se cancela (opcional).' ),
+				'date'             => array( 'type' => 'string', 'pattern' => '^\\d{4}-\\d{2}-\\d{2}$', 'description' => 'batch_options: día en que se pagaron los pedidos (AAAA-MM-DD; por defecto hoy).' ),
+				'prefer'           => array( 'type' => 'string', 'enum' => array( 'cheapest', 'fastest' ), 'default' => 'cheapest', 'description' => 'batch_options: la opción más barata (cheapest) o la que llega antes (fastest) para cada pedido.' ),
+				'batch'            => array( 'type' => 'string', 'pattern' => '^[a-f0-9]{12}$', 'description' => 'create_labels: el código del lote que dio batch_options.' ),
 				'items'            => array(
 					'type'        => 'array',
 					'items'       => $item,
@@ -253,7 +287,7 @@ final class Skydropx_Tool {
 					'type'        => 'array',
 					'items'       => array( 'type' => 'string', 'pattern' => '^[a-z0-9_-]{1,40}$' ),
 					'maxItems'    => 20,
-					'description' => 'shipments: estados de pedido (processing, completed, on-hold…); por defecto todos.',
+					'description' => 'shipments: estados de pedido (processing, completed, on-hold…); por defecto todos. batch_options: por defecto processing (pagados sin enviar).',
 				),
 				'after'            => array( 'type' => 'string', 'pattern' => '^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2})?)?$', 'description' => 'shipments: pedidos creados desde esta fecha (AAAA-MM-DD).' ),
 				'before'           => array( 'type' => 'string', 'pattern' => '^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2})?)?$', 'description' => 'shipments: pedidos creados antes de esta fecha (AAAA-MM-DD).' ),
@@ -291,5 +325,11 @@ final class Skydropx_Tool {
 		'update_products' => array( 'items', 'weight_unit', 'dimension_unit' ),
 		'set_tracking'    => array( 'order_id', 'tracking', 'shipping_line_id', 'create_shipping_line', 'order_status', 'customer_note' ),
 		'resync'          => array( 'order_id' ),
+		'label_options'   => array( 'order_id' ),
+		'create_label'    => array( 'order_id', 'choice', 'confirm', 'confirm_code' ),
+		'cancel_label'    => array( 'order_id', 'reason', 'confirm', 'confirm_code' ),
+		'batch_options'   => array( 'date', 'statuses', 'prefer' ),
+		'create_labels'   => array( 'batch', 'confirm', 'confirm_code' ),
+		'refresh_label'   => array( 'order_id', 'release', 'confirm', 'confirm_code' ),
 	);
 }
