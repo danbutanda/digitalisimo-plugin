@@ -32,14 +32,14 @@ for (const piece of ['Nueva conversación', 'Buscar en el historial', 'Aparienci
 ok(!/AiSwitcher|La mejor disponible|IA automática/.test(ui) && !/provider: ai/.test(ui), 'Sin selector de IA: el Asistente usa la IA de DIGITALÍSIMO (modelo fijo en el servidor)');
 ok(/disabled: props\.busy \|\| \( needsAck && ! ack \)/.test(ui) && /const needsAck = !! action\.ack;/.test(ui), 'El botón de lo que borra o mueve dinero sigue apagado hasta marcar la casilla (la decide el servidor)');
 // Revisión adversarial.
-ok(/h\( 'details', \{ className: 'dga-details', open: !! action\.after_read \}/.test(ui) && /h\( 'summary', null, 'Ver detalles' \)/.test(ui) && !/action\.input\b/.test(ui) && !/action\.input\.slice|substring\(/.test(ui), 'A2 (caso plomerito 4): los datos completos van plegados en «Ver detalles», con nombres legibles del servidor y sin JSON');
+ok(/h\( 'details', \{ className: 'dga-details', open: !! action\.after_read \}/.test(ui) && /h\( 'summary', null, 'Ver detalles' \)/.test(ui) && !/action\.input\b/.test(ui) && !/action\.input\.slice|substring\(/.test(ui), 'A2 (caso plomerito 4 y queja del 2026-12-03): «Ver detalles» va plegado, con la lista llana que arma el servidor y sin JSON');
 ok(/warnings\.map\(/.test(ui) && /action\.final \?/.test(ui) && /action\.undo \?/.test(ui), 'A2/R2-B11: la tarjeta trae lo arriesgado en llano, lo que no tiene vuelta atrás y si se puede deshacer');
 ok(/404 === e\.status \|\| 409 === e\.status \|\| 429 === e\.status \) \) \{\s*open\( activeRef\.current \)/.test(ui) && /setDraft\( text \);\s*setPending\( before \)/.test(ui), 'R2-B4: tras 404/409/429 se relee la conversación (sin tarjeta zombi) y un envío rechazado devuelve el texto');
 ok(/warnings\.length \?/.test(ui) && /action\.text \|\|/.test(ui), 'A2: la tarjeta dice lo que hará con la frase del servidor y avisa de lo arriesgado');
 ok(/'running' === action\.state/.test(ui) && /Este cambio empezó y no sé si terminó\./.test(ui) && /dga-refresh/.test(ui) && /unknown: 'por revisar'/.test(ui), 'A1/R2-B4: una acción en curso o cortada no se puede confirmar, se puede actualizar y su resultado queda «por revisar»');
 ok(/! providers\.length && ! isShortcut\( text \)/.test(ui) && /busy \|\| \( noAi && ! isShortcut\( draft \) \)/.test(ui), 'B3: sin IA configurada se pueden enviar atajos /herramienta');
 ok(/fromLink && isShortcut\( text \)/.test(ui) && /vino en un enlace/.test(ui), 'B5: lo que llega en un enlace sólo se precarga, avisado, y un atajo precargado hay que editarlo');
-ok(/\.dga-confirm \.dga-details dl \{[^}]*max-block-size: 18rem;[^}]*overflow: auto/.test(css), 'A2: «Ver detalles» va en un área con desplazamiento');
+ok(/\.dga-confirm \.dga-details \.dga-detail-list \{[^}]*max-block-size: 18rem;[^}]*overflow: auto/.test(css), 'A2: «Ver detalles» va en un área con desplazamiento');
 
 // 2. Hoja.
 const rules = css.replace(/\/\*[\s\S]*?\*\//g, '');

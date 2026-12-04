@@ -409,8 +409,10 @@
 	 * Lo que el Asistente quiere cambiar, dicho en palabras del dueño (caso plomerito 4: la tarjeta mostraba JSON crudo,
 	 * «Agrandar los datos» y una casilla de «no tiene vuelta atrás» para una simple revisión). La frase, el «Puedes
 	 * deshacerlo después», lo que no tiene vuelta atrás y la casilla los arma el servidor a partir de lo que se hará;
-	 * la casilla sólo aparece en lo que borra o mueve dinero. Los datos completos, con nombres legibles y sin JSON, van
-	 * plegados en «Ver detalles» para el soporte. Una acción en curso (o cortada) no se puede confirmar.
+	 * la casilla sólo aparece en lo que borra o mueve dinero. «Ver detalles» es la lista corta de lo que cambia, en
+	 * español llano y armada por el servidor («Títulos principales: letra Lato, delgada»), con una muestrita si es un
+	 * color (queja del dueño del 2026-12-03: «puro idioma nivel primaria»); los datos técnicos quedan en la bitácora.
+	 * Una acción en curso (o cortada) no se puede confirmar.
 	 */
 	function ConfirmCard( props ) {
 		const action = props.action;
@@ -432,14 +434,25 @@
 			warnings.length ? h( 'ul', { className: 'dga-warn dga-risks', 'aria-label': 'Ojo' }, warnings.map( ( r, i ) => h( 'li', { key: i }, r ) ) ) : null,
 			action.undo ? h( 'p', { className: 'dga-hint dga-undo' }, 'Puedes deshacerlo después.' ) : null,
 			action.final ? h( 'p', { className: 'dga-warn dga-final' }, action.final ) : null,
-			action.after_read ? h( 'p', { className: 'dga-warn dga-after-read' }, 'Esto lo propuse después de leer textos de tu sitio: mira «Ver detalles» antes de decir que sí.' ) : null,
+			action.after_read ? h( 'p', { className: 'dga-warn dga-after-read' }, details.length ? 'Revisa abajo qué voy a cambiar antes de decir que sí.' : 'Revisa bien qué voy a cambiar antes de decir que sí.' ) : null,
 			needsAck ? h( 'label', { className: 'dga-ack-label' }, h( 'input', { type: 'checkbox', className: 'dga-ack', checked: ack, onChange: ( e ) => setAck( e.target.checked ) } ), action.ack_label || 'Sí, entiendo y quiero hacerlo.' ) : null,
 			h( 'div', { className: 'dga-actions' },
 				h( 'button', { type: 'button', className: 'dga-button ' + ( needsAck ? 'is-danger' : 'is-primary' ), 'data-decision': 'approve', disabled: props.busy || ( needsAck && ! ack ), onClick: () => props.onDecide( action, 'approve', ack ) }, h( Icon, { name: 'check' } ), 'Sí, hazlo' ),
 				h( 'button', { type: 'button', className: 'dga-button', 'data-decision': 'deny', disabled: props.busy, onClick: () => props.onDecide( action, 'deny', false ) }, h( Icon, { name: 'close' } ), 'No' ) ),
 			details.length ? h( 'details', { className: 'dga-details', open: !! action.after_read },
 				h( 'summary', null, 'Ver detalles' ),
-				h( 'dl', null, details.map( ( row, i ) => h( Fragment, { key: i }, h( 'dt', null, String( row[ 0 ] ) ), h( 'dd', null, String( row[ 1 ] ) ) ) ) ) ) : null );
+				h( 'ul', { className: 'dga-detail-list' }, details.map( ( row, i ) => detailRow( row, i ) ) ) ) : null );
+	}
+
+	/** Una fila de «Ver detalles»: «Etiqueta: valor», sólo el valor («y 3 cambios más de diseño») y la muestrita de un color. */
+	function detailRow( row, i ) {
+		const list = Array.isArray( row ) ? row : [ '', String( row ) ];
+		const label = String( list[ 0 ] || '' );
+		const swatch = /^#[0-9a-f]{6}$/i.test( String( list[ 2 ] || '' ) ) ? String( list[ 2 ] ) : '';
+		return h( 'li', { key: i, className: label ? null : 'dga-detail-more' },
+			swatch ? h( 'span', { className: 'dga-swatch', 'aria-hidden': 'true', style: { background: swatch } } ) : null,
+			label ? h( 'strong', null, label + ': ' ) : null,
+			String( list[ 1 ] == null ? '' : list[ 1 ] ) );
 	}
 
 	/** Un paso del trabajo: qué se hizo y cómo salió, en llano (los datos de entrada y de salida quedan en la bitácora; aquí sólo el motivo si algo no salió). */
@@ -1094,7 +1107,7 @@
 
 	// Para la prueba sin navegador (tests/ia-assistant-mostrar-ui.mjs): las piezas puras, sólo si la prueba las pide.
 	if ( 'function' === typeof window.digitalisimoAssistantExpose ) {
-		window.digitalisimoAssistantExpose( { groupMessages, workTitle, richParts, VERBS, STATES, SUGGESTIONS, welcomeSuggestions, formatBytes, uploadSummary, Welcome, Thread } );
+		window.digitalisimoAssistantExpose( { groupMessages, workTitle, richParts, VERBS, STATES, SUGGESTIONS, welcomeSuggestions, formatBytes, uploadSummary, Welcome, Thread, ConfirmCard, detailRow } );
 	}
 
 	const app = h( App );

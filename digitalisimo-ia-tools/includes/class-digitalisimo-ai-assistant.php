@@ -1197,6 +1197,10 @@ final class Digitalisimo_AI_Assistant {
 			// Guardada antes de la tarjeta llana: la casilla, la que exige el servidor al confirmar.
 			$card['ack'] = self::needs_ack( $action );
 		}
+		if ( $entry && isset( $card['details'] ) && Digitalisimo_AI_Assistant_Card::legacy_details( $card['details'] ) ) {
+			// Guardada con las filas de antes («Herramienta», «Partes › #1 › …»): se muestran las de ahora, en llano.
+			$card['details'] = Digitalisimo_AI_Assistant_Card::details( $entry, $action['call']['input'] );
+		}
 		$card = array_merge( array( 'text' => 'Voy a hacer un cambio en tu sitio. Lo que lleva está en «Ver detalles».', 'undo' => false, 'final' => '', 'ack' => 'destructive' === (string) $action['kind'], 'ack_label' => 'Sí, entiendo y quiero hacerlo.', 'warnings' => array(), 'details' => array() ), $card );
 		return array(
 			'text'        => (string) $card['text'],
