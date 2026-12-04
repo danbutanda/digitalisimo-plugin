@@ -82,6 +82,7 @@ function wp_generate_password( $n = 12 ) { return substr( bin2hex( random_bytes(
 function rest_sanitize_boolean( $value ) { if ( is_string( $value ) ) { $value = strtolower( $value ); if ( in_array( $value, array( 'false', '0' ), true ) ) $value = false; } return (bool) $value; }
 function get_transient( $k ) { return $GLOBALS['transients'][ $k ] ?? false; }
 function set_transient( $k, $v, $ttl = 0 ) { $GLOBALS['transients'][ $k ] = $v; return true; }
+function delete_transient( $k ) { unset( $GLOBALS['transients'][ $k ] ); return true; }
 function esc_attr( $t ) { return htmlspecialchars( (string) $t, ENT_QUOTES ); }
 function is_admin() { return ! empty( $GLOBALS['is_admin'] ); }
 function esc_html( $t ) { return htmlspecialchars( (string) $t, ENT_QUOTES ); }

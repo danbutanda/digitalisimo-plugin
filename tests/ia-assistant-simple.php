@@ -187,11 +187,11 @@ $card     = $build( $settings, array( 'action' => 'update', 'resource' => 'payme
 check( 'Voy a activar la forma de pago «Transferencia bancaria» en tu tienda.' === $card['text'] && ! $card['ack'], 'S2: activar una forma de pago: ' . $card['text'] );
 // Lo que la plantilla no nombra no se calla.
 $card = $build( $products, array( 'action' => 'update', 'product_id' => 252, 'data' => array( 'sale_price' => '7500', 'rarísimo_x' => 1, 'otro_y' => 2 ) ), 'write' );
-check( false !== strpos( $card['text'], 'y otros 2 datos (en «Ver detalles»)' ), 'S2: lo que no tiene nombre se cuenta en la frase: ' . $card['text'] );
+check( false !== strpos( $card['text'], 'el precio de oferta a $7,500 y otros 2 datos.' ) && false === strpos( $card['text'], 'Ver detalles' ), 'S2: lo que no tiene nombre se cuenta en la frase (sin mandar a «Ver detalles», donde no se muestra): ' . $card['text'] );
 // Respaldo genérico llano para lo desconocido; borrar o dinero llevan casilla aun ahí.
 $odd  = array( 'name' => 'acme/cosas', 'label' => 'Acme: limpiar registros', 'schema' => array(), 'annotations' => array() );
 $card = $build( $odd, array( 'mode' => 'x' ), 'write' );
-check( 0 === strpos( $card['text'], 'Voy a hacer un cambio en tu sitio' ) && false !== strpos( $card['text'], 'Ver detalles' ) && ! $card['ack'], 'S2: lo desconocido sale con una frase llana: ' . $card['text'] );
+check( 0 === strpos( $card['text'], 'Voy a hacer un cambio en tu sitio' ) && false === strpos( $card['text'], 'Ver detalles' ) && ! $card['ack'], 'S2: lo desconocido sale con una frase llana (y sin mandar a «Ver detalles» si ahí no hay nada que se pueda decir): ' . $card['text'] );
 $card = $build( $odd, array( 'mode' => 'x' ), 'destructive' );
 check( $card['ack'], 'S2: lo desconocido y destructivo conserva la casilla (revisión: no se pierde lo que antes la tenía)' );
 $card = $build( $odd, array( 'action' => 'delete', 'id' => 3 ), 'write' );
@@ -213,7 +213,7 @@ check( $card['ack'] && false !== strpos( $card['text'], 'las direcciones que cum
 $card = $build( $seo_r, array( 'source' => '/vieja/', 'target' => '/nueva/' ), 'write' );
 check( ! $card['ack'] && false !== strpos( $card['text'], 'sitio.test/vieja/ llegue a sitio.test/nueva/' ), 'S2: una redirección de una página a otra del sitio, sin casilla: ' . $card['text'] );
 $card = $build( $settings, array( 'action' => 'update', 'resource' => 'payment_gateway', 'gateway_id' => 'paypal', 'data' => array( 'settings' => array( 'email' => 'otro@dominio.test', 'api_password' => 'x1' ) ) ), 'destructive' );
-check( $card['ack'] && false !== strpos( $card['text'], '«email» a «otro@dominio.test»' ) && false !== strpos( $card['text'], 'oculto' ) && false === strpos( $card['text'], 'x1' ) && preg_grep( '/correo/', $card['warnings'] ), 'S2: cambiar a dónde llega el dinero de una forma de pago nombra cada dato y lleva la casilla: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
+check( $card['ack'] && false !== strpos( $card['text'], 'el correo a «otro@dominio.test»' ) && false !== strpos( $card['text'], 'oculto' ) && false === strpos( $card['text'], 'x1' ) && preg_grep( '/correo/', $card['warnings'] ), 'S2: cambiar a dónde llega el dinero de una forma de pago nombra cada dato y lleva la casilla: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
 $card = $build( $orders, array( 'action' => 'update', 'order_id' => 7, 'data' => array( 'status' => 'refunded', 'customer_note' => 'x' ) ), 'destructive' );
 check( $card['ack'] && false !== strpos( $card['final'], 'correo' ) && false !== strpos( $card['text'], '«Reembolsado» y cambiar' ), 'S2: el estado de un pedido se dice aunque vengan más datos: ' . $card['text'] );
 $card = $build( $products, array( 'action' => 'undo', 'change_id' => 'abcdef0123456789' ), 'destructive' );
@@ -231,7 +231,7 @@ check( false !== strpos( $card['text'], '«Llama al 555 000 0000 para pagar' ), 
 $yes = Digitalisimo_AI_Assistant::typed_confirmation( array( 'pending' => array( array( 'id' => 'b', 'kind' => 'write', 'call' => array( 'ability' => 'acme/remove-x', 'input' => array() ), 'card' => array( 'ack' => true ) ) ) ), 'sí' );
 check( is_string( $yes ), 'S2: lo que pide casilla no se confirma con un «sí» escrito' );
 $old_view = Digitalisimo_AI_Assistant::action_view( array( 'id' => 'v', 'kind' => 'destructive', 'call' => array( 'ability' => 'digitalisimo-woo/store-settings', 'input' => array( 'action' => 'update', 'resource' => 'setting', 'group_id' => 'general', 'setting_id' => 'woocommerce_currency', 'data' => array( 'value' => 'USD' ) ) ), 'created' => time() ), $settings );
-check( true === $old_view['ack'] && false !== strpos( $old_view['text'], '«currency»' ), 'S2: una acción guardada antes de la tarjeta llana muestra la casilla que el servidor le va a exigir: ' . json_encode( $old_view, JSON_UNESCAPED_UNICODE ) );
+check( true === $old_view['ack'] && false !== strpos( $old_view['text'], 'la moneda de tu tienda a «USD»' ), 'S2: una acción guardada antes de la tarjeta llana muestra la casilla que el servidor le va a exigir: ' . json_encode( $old_view, JSON_UNESCAPED_UNICODE ) );
 
 // La tarjeta que ve la pantalla y la casilla que exige el servidor.
 $GLOBALS['ran']    = array();

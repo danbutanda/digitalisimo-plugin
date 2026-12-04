@@ -29,8 +29,8 @@ revisar», «no se hizo». El texto del Asistente pinta «[Ver la landing](URL)�
 como «Abrir» y «**así**» en negritas, con nodos (nunca HTML) y sólo hacia el propio sitio (`config.site.home`, la
 pantalla y su host): una URL de otro sitio o `javascript:` queda como texto. La tarjeta (caso plomerito 4, 2026-11-27) dice en una
 frase lo que hará, en palabras del dueño («Voy a ocultar de Google la página «Sample Page».»), con «Sí, hazlo» y «No»;
-la escribe el servidor (`Digitalisimo_AI_Assistant_Card`, ver «Tarjeta en lenguaje llano») y los datos completos van
-plegados en «Ver detalles», con nombres legibles y sin JSON. Cada paso del trabajo plegado se llama en llano
+la escribe el servidor (`Digitalisimo_AI_Assistant_Card`, ver «Tarjeta en lenguaje llano») y «Ver detalles» es la
+lista corta de lo que cambia, en español llano («Títulos principales: letra Lato, delgada»). Cada paso del trabajo plegado se llama en llano
 («Consulté: el peso y las medidas de tus productos para Skydropx») y sólo muestra el motivo si algo no salió. La bienvenida dice que primero se prepara en borrador
 para verlo, que nada se publica ni cambia en el sitio sin su confirmación y que, si un borrador tiene cambios suyos,
 pregunta antes de rehacerlo; sugiere una landing de oferta, mejorar en Google y ver las ventas.
@@ -278,13 +278,23 @@ afinar la clase.
   plantillas por acción (productos, catálogo, pedidos, reembolsos, clientes, cupones, ajustes y formas de pago,
   Skydropx, Hosting, SEO, redirecciones, el kit de ventas y el constructor) y un respaldo genérico llano; nunca lo
   escribe el modelo, así que no puede decir algo distinto de lo que hará. Lo que la plantilla no nombra se cuenta en la
-  frase («y otros 2 datos (en «Ver detalles»)»). «Puedes deshacerlo después.» sólo cuando es verdad (SEO con su
+  frase («y otros 2 datos»). «Puedes deshacerlo después.» sólo cuando es verdad (SEO con su
   historial; productos, catálogo y cupones con el registro de cambios de la tienda; si la tienda aún tiene modos de escritura, sólo con la de esa herramienta permitida); lo que de
   verdad no tiene vuelta atrás (borrar, un correo al cliente, devolver dinero) se dice en una frase simple; la casilla,
   sólo en lo que borra, mueve dinero o redirige muchas páginas o a otro sitio, y se guarda con la acción para exigirla
   al confirmar. Lo arriesgado de los datos sale en llano (enlaces a otros sitios, código, letras invisibles, claves).
-  «Ver detalles» (plegado, para el soporte) trae la entrada completa con nombres legibles, sin recortes y sin JSON, con
-  los invisibles marcados (`⟨U+202E⟩`, `⟨900 espacios⟩`) y los secretos ocultos, y la simulación («Ahora · …»).
+  «Ver detalles» (queja del dueño del 2026-12-03 con la captura de una tarjeta de estilos que mostraba «Partes › #1 ›
+  Tag: h1», «Css: font-family…» y «Mode: patch»: «puro idioma nivel primaria») es una lista corta de lo que cambia,
+  dicha como la diría una persona: «Títulos principales: letra Lato, delgada», «Botones: color de letra blanco, fondo
+  verde» (con una muestrita del color), «Precio normal de «Camisa roja»: de $299 a $249» (el valor de antes, de la
+  simulación). h1…h6, p, a y button se dicen títulos principales, subtítulos, títulos pequeños, texto, enlaces y
+  botones; el grosor, «delgada», «normal» o «gruesa»; el tamaño, «más grande» o «más chica»; los colores, con su
+  nombre aproximado. Nunca claves, números internos («Producto (número)»), CSS, etiquetas, modos ni JSON: lo que no se
+  puede decir así se cuenta en una última línea («y 3 cambios más de diseño»). Los datos técnicos nunca van en la
+  tarjeta: quedan para el soporte en la bitácora (su resumen, 300 caracteres) y completos en la acción guardada en la
+  conversación. Una acción guardada con las filas de antes se muestra con las de ahora. El aviso de lo propuesto
+  tras leer textos del sitio dice «Revisa abajo qué voy a cambiar antes de decir que sí.» y abre la lista. Pruebas:
+  `tests/ia-assistant-tarjeta-llana.php` y `tests/ia-assistant-tarjeta-llana-ui.mjs`.
 - **Dos patrones de secretos.** El amplio (`SECRET_KEYS`, como el `Secrets` del MCP de Woo: contraseñas, `secret`,
   cualquier `token`, `signature`, `hmac`, `salt`, `*_key`…, con excepciones públicas como `meta_key`, `max_tokens` o
   `publishable_key`) limpia todo lo que viaja a la IA, al historial, al detalle y a la bitácora. El estrecho
