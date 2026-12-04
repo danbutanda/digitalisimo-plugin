@@ -1,6 +1,6 @@
 # DIGITALÍSIMO Migración · historial
 
-- @NEXT_MIGRATION@: cero rastro (pedido del dueño del 2026-12-03, puntos 1 y 3 del plan): lo que la conversión imprime en el front ya no nombra el tema ni el plugin de origen.
+- 1.0.50: cero rastro (pedido del dueño del 2026-12-03, puntos 1 y 3 del plan): lo que la conversión imprime en el front ya no nombra el tema ni el plugin de origen.
   - **Porto:** las plantillas y el fragmento se llaman «Cabecera migrada», «Tienda migrada», «Producto migrado», «Pie migrado» y «Carruseles y buscador migrados»; las clases `digi-porto-*` pasan a `digi-tema-*` (también `--digi-tema-slide`) y los comentarios del CSS y del JS, y las marcas del bloque del CSS del kit, no nombran el tema. **Compatibilidad de lectura:** un sitio convertido con 1.0.48 o anterior (su `digitalisimo_porto_converted` no guarda `clases`) sigue escribiendo e imprimiendo `digi-porto-*` (`Porto::class_prefix()`, `Porto::cls()`), y el bloque viejo del kit se reconoce y se quita igual (`Porto::kit_block()`); su contenido no se toca.
   - **Efectos heredados:** el filtro de fondo imprime `digi-legacy-backdrop-*`, `digi-legacy-filter-*` y `--digi-legacy-bf-*`; `legacy/assets/legacy-extensions.css` acepta también las clases y variables de antes (páginas en caché o con el CSS generado antes de actualizar) y, como `legacy-shapes.css`, las del constructor con el nombre de la marca propia (`dg-`), para cuando se encienda.
   - **Paquete:** `CHANGES.md` y `README.md` van en el ZIP como `.md.php`, que pedidos por URL no devuelven nada.
