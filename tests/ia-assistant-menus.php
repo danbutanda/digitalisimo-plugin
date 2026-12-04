@@ -13,7 +13,14 @@
  *   M6  borrar el menú: «cambio importante» con casilla; deshacer lo vuelve a armar con sus elementos, anidados, y su
  *       lugar del tema;
  *   M7  sin permiso (edit_theme_options): ni tarjeta ni cambio; no deshace si alguien cambió el menú después;
- *   M8  la cabecera del constructor que sí muestra un menú lo dice.
+ *   M8  la cabecera del constructor que sí muestra un menú lo dice;
+ *   M9  (revisión crítica) el deshacer tampoco pisa un cambio posterior del destino, las clases, la descripción, el
+ *       atributo de título o el XFN de un elemento;
+ *   M10 renombrar el menú conserva su dirección interna (la cabecera del constructor lo sigue encontrando) y no promete
+ *       «no cambia»; nombres y textos con barra o comillas llegan enteros (wp_slash);
+ *   M11 deshacer un borrado aunque alguien reasignó su lugar: lo vuelve a crear, con su dirección, re-apunta los widgets
+ *       «Menú de navegación» y dice en llano qué lugar no se le devuelve;
+ *   M12 la copia para deshacer se guarda ANTES de borrar: si el borrado se corta a la mitad, se puede deshacer.
  * Falla con el código de main f1680232 (IA Tools 1.0.93). Uso: php tests/ia-assistant-menus.php
  */
 $tool = 'menus';
@@ -55,22 +62,27 @@ function set_theme_mod( $k, $v ) { $GLOBALS['theme_mods'][ $k ] = $v; $GLOBALS['
 function get_nav_menu_locations() { return (array) get_theme_mod( 'nav_menu_locations', array() ); }
 function wp_get_nav_menu_object( $id ) { foreach ( $GLOBALS['menus_nav'] as $m ) if ( (int) $m->term_id === (int) $id ) return $m; return false; }
 function wp_create_nav_menu( $name ) {
+	$name = wp_unslash( $name ); // Como wp_insert_term(): llega con barras.
 	foreach ( $GLOBALS['menus_nav'] as $m ) if ( $m->name === $name ) return new WP_Error( 'menu_exists', 'Ya existe.' );
 	$id = $GLOBALS['next_id']++;
 	$GLOBALS['menus_nav'][] = (object) array( 'term_id' => $id, 'name' => $name, 'slug' => sanitize_title( remove_accents( $name ) ), 'count' => 0 );
 	return $id;
 }
-function wp_update_nav_menu_object( $id, $data ) { foreach ( $GLOBALS['menus_nav'] as $m ) if ( (int) $m->term_id === (int) $id ) { $m->name = $data['menu-name']; return $id; } return new WP_Error( 'x', 'no' ); }
+// Como WordPress: quita las barras y recalcula la dirección (slug) del nombre nuevo.
+function wp_update_nav_menu_object( $id, $data ) { foreach ( $GLOBALS['menus_nav'] as $m ) if ( (int) $m->term_id === (int) $id ) { $m->name = wp_unslash( $data['menu-name'] ); $m->slug = sanitize_title( remove_accents( $m->name ) ); $m->description = wp_unslash( $data['description'] ?? '' ); return $id; } return new WP_Error( 'x', 'no' ); }
+function wp_update_term( $id, $tax, $args ) { foreach ( $GLOBALS['menus_nav'] as $m ) if ( (int) $m->term_id === (int) $id ) { if ( isset( $args['slug'] ) ) $m->slug = $args['slug']; return array( 'term_id' => $id ); } return new WP_Error( 'x', 'no' ); }
 function wp_delete_nav_menu( $id ) {
+	$GLOBALS['undo_copy_at_delete'] = get_option( Digitalisimo_AI_Menus::CHANGES );
 	$GLOBALS['menus_nav'] = array_values( array_filter( $GLOBALS['menus_nav'], function ( $m ) use ( $id ) { return (int) $m->term_id !== (int) $id; } ) );
 	foreach ( $GLOBALS['posts'] as $pid => $p ) if ( 'nav_menu_item' === $p->post_type && (int) $p->menu_id === (int) $id ) unset( $GLOBALS['posts'][ $pid ] );
 	$locs = get_nav_menu_locations();
 	foreach ( $locs as $k => $v ) if ( (int) $v === (int) $id ) unset( $locs[ $k ] );
 	$GLOBALS['theme_mods']['nav_menu_locations'] = $locs;
-	return true;
+	return empty( $GLOBALS['delete_fails'] ) ? true : new WP_Error( 'db', 'Se cortó a la mitad.' );
 }
 // Como WordPress: lo que no se manda queda en blanco.
 function wp_update_nav_menu_item( $menu, $id, $a ) {
+	$a = wp_unslash( $a );
 	$GLOBALS['item_writes'][] = array( $id, $a );
 	$id = $id ? $id : $GLOBALS['next_id']++;
 	$GLOBALS['posts'][ $id ] = new WP_Post( array( 'ID' => $id, 'post_type' => 'nav_menu_item', 'post_status' => $a['menu-item-status'] ?? '', 'menu_id' => (int) $menu, 'menu_item_parent' => (string) ( $a['menu-item-parent-id'] ?? 0 ), 'menu_order' => (int) ( $a['menu-item-position'] ?? 0 ), 'type' => $a['menu-item-type'] ?? 'custom', 'object' => $a['menu-item-object'] ?? '', 'object_id' => (int) ( $a['menu-item-object-id'] ?? 0 ), 'post_title' => $a['menu-item-title'] ?? '', 'url' => $a['menu-item-url'] ?? '', 'description' => $a['menu-item-description'] ?? '', 'attr_title' => $a['menu-item-attr-title'] ?? '', 'target' => $a['menu-item-target'] ?? '', 'classes' => array_filter( explode( ' ', (string) ( $a['menu-item-classes'] ?? '' ) ) ), 'xfn' => $a['menu-item-xfn'] ?? '', 'post_modified_gmt' => current_time( 'mysql', true ) ) );
@@ -244,5 +256,69 @@ check( $again && 'boton-destacado' === implode( ' ', menu_item( $again, 'Inicio'
 update_post_meta( $header, '_elementor_data', wp_json_encode( array( array( 'elType' => 'widget', 'widgetType' => 'digitalisimo-nav-menu', 'settings' => array( 'menu' => 'principal' ) ) ) ) );
 t_ask( $NAME, array( 'action' => 'list' ), 'menús' );
 check( false !== strpos( (string) ( t_sent()['datos']['cabecera'] ?? '' ), 'muestra el menú «Principal»' ), 'M8: la cabecera del constructor que muestra un menú lo dice: ' . t_json( t_sent()['datos']['cabecera'] ?? '' ) );
+
+/* ---------------- M9: el deshacer no pisa otros datos del elemento ---------------- */
+foreach ( array( 'target' => '_blank', 'classes' => array( 'resaltado' ), 'description' => 'Escríbenos hoy', 'attr_title' => 'Contacto directo', 'xfn' => 'nofollow' ) as $field => $value ) {
+	$ev     = t_ask( $NAME, array( 'action' => 'move', 'item' => 'Escríbenos', 'position' => 1 ), 'escríbenos primero' );
+	t_yes( $ev );
+	$item   = menu_item( $again, 'Escríbenos' );
+	$keep   = $GLOBALS['posts'][ $item->ID ]->$field;
+	$GLOBALS['posts'][ $item->ID ]->$field = $value; // Alguien lo cambió en Apariencia, Menús.
+	$ev     = t_ask( $NAME, array( 'action' => 'undo' ), 'deshaz lo último' );
+	check( ! t_card( $ev ) && false !== strpos( (string) ( t_of( $ev, 'tool' )[0]['message']['detail'] ?? '' ), 'alguien cambió el menú' ), "M9: no deshace si alguien cambió «{$field}» del elemento después: " . t_json( t_of( $ev, 'tool' ) ) );
+	$GLOBALS['posts'][ $item->ID ]->$field = $keep;
+	$ev = t_ask( $NAME, array( 'action' => 'move', 'item' => 'Escríbenos', 'position' => 3 ), 'regrésalo' );
+	t_yes( $ev );
+}
+
+/* ---------------- M10: renombrar conserva la dirección; barras y comillas enteras ---------------- */
+$ev   = t_ask( $NAME, array( 'action' => 'rename', 'menu' => 'Principal', 'name' => 'Menú de arriba' ), 'llama al menú «Menú de arriba»' );
+$card = t_card( $ev );
+check( $card && false === strpos( $card['text'], 'no cambia' ) && 0 === strpos( $card['text'], 'Voy a cambiar el nombre del menú «Principal» a «Menú de arriba». Sus enlaces siguen iguales y se sigue viendo donde está hoy, también en la cabecera.' ), 'M10: la tarjeta no promete «no cambia»: ' . ( $card['text'] ?? '' ) );
+t_yes( $ev );
+$again = menu_named( 'Menú de arriba' );
+check( $again && 'principal' === $again->slug, 'M10: al renombrar conserva su dirección interna: ' . t_json( $again ) );
+t_ask( $NAME, array( 'action' => 'list' ), 'menús' );
+check( false !== strpos( (string) ( t_sent()['datos']['cabecera'] ?? '' ), 'muestra el menú «Menú de arriba»' ), 'M10: la cabecera del constructor lo sigue encontrando' );
+$odd = 'Ofertas \ "Hoy" y mañana';
+$ev  = t_ask( $NAME, array( 'action' => 'add', 'type' => 'link', 'title' => $odd, 'url' => 'https://ejemplo.test/ofertas' ), 'agrega ofertas' );
+t_yes( $ev );
+check( null !== menu_item( $again, $odd ), 'M10: un texto con barra y comillas llega entero: ' . t_json( menu_shape( $again ) ) );
+$ev = t_ask( $NAME, array( 'action' => 'create', 'name' => 'Pie A\B' ), 'crea el menú Pie A\B' );
+t_yes( $ev );
+check( null !== menu_named( 'Pie A\B' ), 'M10: un nombre de menú con barra llega entero' );
+
+/* ---------------- M11: deshacer un borrado con su lugar reasignado ---------------- */
+$old = (int) $again->term_id;
+$GLOBALS['options']['widget_nav_menu'] = array( 3 => array( 'title' => 'Navega', 'nav_menu' => $old ), 4 => array( 'title' => 'Otro', 'nav_menu' => 999 ), '_multiwidget' => 1 );
+$shape = menu_shape( $again );
+$ev    = t_ask( $NAME, array( 'action' => 'delete', 'menu' => 'Menú de arriba' ), 'bórralo' );
+$cid   = $ev[0]['id'];
+t_yes( $ev );
+$otro = wp_create_nav_menu( 'Temporal' );
+set_theme_mod( 'nav_menu_locations', array( 'primary' => $otro ) ); // Alguien puso otro menú en su lugar.
+$ev   = t_ask( $NAME, array( 'action' => 'undo' ), 'regrésalo', $cid );
+$card = t_card( $ev );
+check( $card && false !== strpos( $card['text'], 'Voy a volver a crear el menú «Menú de arriba»' ) && false !== strpos( $card['text'], 'No le devuelvo «Menú principal» de tu tema (ahora muestra el menú «Temporal»)' ), 'M11: el deshacer no se niega y dice qué lugar no se le devuelve: ' . ( $card['text'] ?? t_json( t_of( $ev, 'tool' ) ) ) );
+t_yes( $ev );
+$back = menu_named( 'Menú de arriba' );
+check( $back && $shape === menu_shape( $back ) && 'principal' === $back->slug, 'M11: volvió con sus elementos y su dirección de antes: ' . t_json( $back ) );
+check( $back && (int) $otro === (int) get_nav_menu_locations()['primary'], 'M11: el lugar sigue con el menú que alguien puso' );
+check( $back && (int) $back->term_id === (int) $GLOBALS['options']['widget_nav_menu'][3]['nav_menu'] && 999 === $GLOBALS['options']['widget_nav_menu'][4]['nav_menu'], 'M11: el widget «Menú de navegación» apunta al menú vuelto a crear (los demás, igual)' );
+
+/* ---------------- M12: la copia se guarda antes de borrar ---------------- */
+$tmp = wp_get_nav_menu_object( $otro );
+wp_update_nav_menu_item( $otro, 0, array( 'menu-item-type' => 'custom', 'menu-item-object' => 'custom', 'menu-item-title' => 'Blog', 'menu-item-url' => 'https://ejemplo.test/blog', 'menu-item-position' => 1, 'menu-item-status' => 'publish' ) );
+$GLOBALS['delete_fails'] = true;
+$ev   = t_ask( $NAME, array( 'action' => 'delete', 'menu' => 'Temporal' ), 'borra el temporal' );
+$cid  = $ev[0]['id'];
+$step = t_yes( $ev );
+$copy = array_values( array_filter( (array) $GLOBALS['undo_copy_at_delete'], function ( $e ) use ( $otro ) { return 'delete' === $e['action'] && (int) $e['menu'] === (int) $otro; } ) );
+check( 1 === count( $copy ) && 'Blog' === ( $copy[0]['before']['items'][0]['title'] ?? '' ), 'M12: cuando empieza a borrar, la copia ya está guardada: ' . t_json( $copy ) );
+check( 'ok' !== ( $step['status'] ?? '' ), 'M12: el borrado cortado no se da por bueno: ' . t_json( $step ) );
+$GLOBALS['delete_fails'] = false;
+$ev = t_ask( $NAME, array( 'action' => 'undo' ), 'regrésalo', $cid );
+t_yes( $ev );
+check( menu_named( 'Temporal' ) && array( 'Blog' ) === menu_shape( menu_named( 'Temporal' ) ), 'M12: y se puede deshacer' );
 
 echo "OK ia-assistant-menus: {$checks} comprobaciones\n";

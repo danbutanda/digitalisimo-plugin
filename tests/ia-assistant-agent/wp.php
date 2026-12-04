@@ -74,8 +74,9 @@ function sanitize_textarea_field( $t ) { return trim( strip_tags( (string) $t ) 
 function wp_strip_all_tags( $t ) { return trim( strip_tags( preg_replace( '@<(script|style)[^>]*?>.*?</\\1>@si', '', (string) $t ) ) ); }
 function absint( $v ) { return abs( (int) $v ); }
 function wp_json_encode( $v, $f = 0 ) { return json_encode( $v, $f ); }
-function wp_slash( $v ) { return is_string( $v ) ? addslashes( $v ) : $v; }
-function wp_unslash( $v ) { return is_string( $v ) ? stripslashes( $v ) : $v; }
+// Como el núcleo: también dentro de arreglos.
+function wp_slash( $v ) { return is_array( $v ) ? array_map( 'wp_slash', $v ) : ( is_string( $v ) ? addslashes( $v ) : $v ); }
+function wp_unslash( $v ) { return is_array( $v ) ? array_map( 'wp_unslash', $v ) : ( is_string( $v ) ? stripslashes( $v ) : $v ); }
 function wp_rand( $min = null, $max = null ) { return null !== $min && null !== $max ? mt_rand( (int) $min, (int) $max ) : mt_rand(); }
 function wp_generate_password( $n = 12 ) { return substr( bin2hex( random_bytes( $n ) ), 0, $n ); }
 // Copia de rest_sanitize_boolean() del núcleo: toda cadena que no sea 'false' ni '0' vale true (también 'no' u 'off').

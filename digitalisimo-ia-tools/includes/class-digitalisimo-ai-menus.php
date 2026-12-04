@@ -319,41 +319,54 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 	protected static function apply( array $plan ) {
 		$action = $plan['action'];
 		if ( 'create' === $action ) {
-			$id = wp_create_nav_menu( $plan['name'] );
+			// Nada que perder: la copia para deshacer es «no existía».
+			$id = wp_create_nav_menu( wp_slash( $plan['name'] ) );
 			if ( is_wp_error( $id ) || ! $id ) {
 				return self::error( 'create_failed', 'No pude crear el menú. No cambié nada.', 500 );
 			}
 			$locs = array();
 			if ( '' !== $plan['location'] ) {
-				self::set_location( $plan['location'], (int) $id );
 				$locs[ $plan['location'] ] = array( (int) $plan['was'], (int) $id );
 			}
-			return self::done( 'create', (int) $id, null, $locs );
+			$change = self::begin( 'create', (int) $id, null, $locs, $plan['name'] );
+			if ( '' !== $plan['location'] ) {
+				self::set_location( $plan['location'], (int) $id );
+			}
+			return self::finish( $change, (int) $id );
 		}
 		$menu = $plan['menu'];
 		$mid  = (int) $menu->term_id;
 		if ( 'assign' === $action ) {
+			$change = self::begin( 'assign', $mid, null, array( $plan['location'] => array( (int) $plan['was'], $mid ) ), (string) $menu->name );
 			self::set_location( $plan['location'], $mid );
-			return self::done( 'assign', $mid, null, array( $plan['location'] => array( (int) $plan['was'], $mid ) ) );
+			return self::finish( $change, $mid );
 		}
+		// La copia para deshacer se guarda ANTES de tocar el menú.
 		$before = self::state( $mid );
 		if ( 'delete' === $action ) {
 			$locs = array();
 			foreach ( $before['locations'] as $loc ) {
 				$locs[ $loc ] = array( $mid, 0 );
 			}
-			$done = wp_delete_nav_menu( $mid );
+			$change = self::begin( 'delete', $mid, $before, $locs, (string) $menu->name );
+			$done   = wp_delete_nav_menu( $mid );
 			if ( is_wp_error( $done ) || ! $done ) {
-				return self::error( 'delete_failed', 'No pude borrar el menú. No cambié nada.', 500 );
+				if ( self::menu_by_id( $mid ) ) {
+					self::drop( $change );
+					return self::error( 'delete_failed', 'No pude borrar el menú. No cambié nada.', 500 );
+				}
+				return self::error( 'delete_failed', 'No pude confirmar que el menú se borró por completo. Se puede deshacer.', 500 );
 			}
-			return self::done( 'delete', $mid, $before, $locs, (string) $menu->name );
+			return self::finish( $change, 0 );
 		}
+		$change = self::begin( $action, $mid, $before, array(), (string) $menu->name );
 		if ( isset( $plan['rename_menu'] ) ) {
-			$done = wp_update_nav_menu_object( $mid, array( 'menu-name' => $plan['rename_menu'] ) );
-			if ( is_wp_error( $done ) || ! $done ) {
-				return self::error( 'rename_failed', 'No pude cambiar el nombre del menú. No cambié nada.', 500 );
+			$done = self::rename_menu( $menu, $plan['rename_menu'] );
+			if ( is_wp_error( $done ) ) {
+				self::drop( $change );
+				return $done;
 			}
-			return self::done( 'rename', $mid, $before, array() );
+			return self::finish( $change, $mid );
 		}
 		$desired = array();
 		foreach ( self::flatten( $plan['kids'] ) as $id ) {
@@ -362,26 +375,46 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 			$desired[]     = $row;
 		}
 		$synced = self::sync( $mid, $desired );
-		if ( is_wp_error( $synced ) ) {
-			// Lo hecho hasta aquí se puede deshacer.
-			self::done( $action, $mid, $before, array() );
-			return $synced;
-		}
-		return self::done( $action, $mid, $before, array() );
+		$out    = self::finish( $change, $mid );
+		// Si quedó a medias, lo hecho hasta aquí se puede deshacer (la huella es la de cómo quedó).
+		return is_wp_error( $synced ) ? $synced : $out;
 	}
 
-	/** Anota el cambio (con la huella del menú como quedó) y lo que se le contesta al modelo. */
-	private static function done( $action, $menu_id, $before, array $locs, $name = '' ) {
-		$after = 'delete' === $action ? null : self::state( $menu_id );
-		$name  = '' !== $name ? $name : (string) ( $after['name'] ?? '' );
-		$id    = self::add( array( 'action' => $action, 'menu' => (int) $menu_id, 'name' => $name, 'before' => $before, 'after' => $after ? self::fingerprint( $after ) : '', 'locations' => $locs ) );
-		$out   = array( 'ok' => true, 'change_id' => $id, 'menu' => $name );
+	/** Guarda la copia para deshacer antes de escribir (la huella de cómo queda se agrega al terminar). */
+	private static function begin( $action, $menu_id, $before, array $locs, $name ) {
+		return self::add( array( 'action' => $action, 'menu' => (int) $menu_id, 'name' => (string) $name, 'before' => $before, 'after' => '', 'locations' => $locs ) );
+	}
+
+	/** Anota cómo quedó el menú y arma lo que se le contesta al modelo. */
+	private static function finish( $change, $menu_id ) {
+		$after = $menu_id && self::menu_by_id( $menu_id ) ? self::state( $menu_id ) : null;
+		self::update_entry( $change, $after ? array( 'after' => self::fingerprint( $after ), 'name' => $after['name'] ) : array() );
+		$entry = self::get( $change );
+		$out   = array( 'ok' => true, 'change_id' => $change, 'menu' => (string) ( $entry['name'] ?? '' ) );
 		if ( $after ) {
-			$items             = self::items( $menu_id );
+			$items            = self::items( $menu_id );
 			$out['elementos'] = self::tree_out( $items, self::kids( $items ), 0 );
 		}
 		$out['nota'] = 'Se puede deshacer con action undo y este change_id.';
 		return $out;
+	}
+
+	/**
+	 * Cambia el nombre del menú sin cambiar su dirección interna (slug): wp_update_nav_menu_object() la recalcula del
+	 * nombre, y la cabecera del constructor busca su menú por esa dirección; se le devuelve la de antes.
+	 */
+	private static function rename_menu( $menu, $name ) {
+		$mid  = (int) $menu->term_id;
+		$slug = (string) $menu->slug;
+		$done = wp_update_nav_menu_object( $mid, wp_slash( array( 'menu-name' => $name, 'description' => (string) ( $menu->description ?? '' ) ) ) );
+		if ( is_wp_error( $done ) || ! $done ) {
+			return self::error( 'rename_failed', 'No pude cambiar el nombre del menú. No cambié nada.', 500 );
+		}
+		$now = self::menu_by_id( $mid );
+		if ( '' !== $slug && $now && (string) $now->slug !== $slug && function_exists( 'wp_update_term' ) ) {
+			wp_update_term( $mid, 'nav_menu', array( 'slug' => $slug ) );
+		}
+		return true;
 	}
 
 	/**
@@ -417,7 +450,7 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 					continue;
 				}
 			}
-			$saved = wp_update_nav_menu_item( (int) $menu_id, $exists ? $id : 0, self::args( $row, $parent, $order ) );
+			$saved = wp_update_nav_menu_item( (int) $menu_id, $exists ? $id : 0, wp_slash( self::args( $row, $parent, $order ) ) );
 			if ( is_wp_error( $saved ) || ! $saved ) {
 				return self::error( 'save_failed', 'No pude terminar de guardar el menú: quedó a medias. Se puede deshacer.', 500 );
 			}
@@ -429,7 +462,7 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 	}
 
 	private static function same( array $a, array $b ) {
-		foreach ( array( 'type', 'object', 'title', 'url', 'target', 'classes' ) as $key ) {
+		foreach ( array( 'type', 'object', 'title', 'url', 'target', 'classes', 'description', 'attr_title', 'xfn' ) as $key ) {
 			if ( (string) $a[ $key ] !== (string) $b[ $key ] && ( 'url' !== $key || 'custom' === $a['type'] ) ) {
 				return false;
 			}
@@ -466,16 +499,22 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 		}
 		$action   = (string) $entry['action'];
 		$assigned = self::assigned();
+		$blocked  = array();
 		foreach ( (array) $entry['locations'] as $loc => $pair ) {
-			if ( (int) ( $assigned[ $loc ] ?? 0 ) !== (int) $pair[1] ) {
+			if ( (int) ( $assigned[ $loc ] ?? 0 ) === (int) $pair[1] ) {
+				continue;
+			}
+			if ( 'delete' !== $action ) {
 				return self::error( 'changed_since', 'Después de ese cambio alguien cambió qué menú se ve en ' . self::location_words( $loc ) . ': no lo deshago para no borrar ese cambio.', 409 );
 			}
+			// El menú borrado se vuelve a crear igual; sólo ese lugar, que ya muestra otro menú, no se le devuelve.
+			$blocked[ $loc ] = (int) $assigned[ $loc ];
 		}
 		if ( 'delete' === $action ) {
 			if ( self::menu_named( (string) $entry['name'], 0 ) ) {
 				return self::error( 'name_taken', 'Ya hay otro menú que se llama «' . self::clip( $entry['name'] ) . '»: no puedo volver a crear el que se borró con el mismo nombre.', 409 );
 			}
-			return array( 'menu' => null );
+			return array( 'menu' => null, 'blocked' => $blocked );
 		}
 		$menu = self::menu_by_id( (int) $entry['menu'] );
 		if ( ! $menu ) {
@@ -484,7 +523,7 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 		if ( 'assign' !== $action && self::fingerprint( self::state( (int) $menu->term_id ) ) !== (string) $entry['after'] ) {
 			return self::error( 'changed_since', 'Después de ese cambio alguien cambió el menú «' . self::clip( $menu->name ) . '»: no lo deshago para no borrar ese cambio.', 409 );
 		}
-		return array( 'menu' => $menu );
+		return array( 'menu' => $menu, 'blocked' => array() );
 	}
 
 	protected static function apply_undo( array $plan ) {
@@ -501,30 +540,72 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 			return array( 'ok' => true, 'menu' => (string) $entry['name'] );
 		}
 		$before = (array) $entry['before'];
+		$out    = array( 'ok' => true, 'menu' => (string) $before['name'] );
 		if ( 'delete' === $action ) {
-			$made = wp_create_nav_menu( (string) $before['name'] );
+			$made = wp_create_nav_menu( wp_slash( (string) $before['name'] ) );
 			if ( is_wp_error( $made ) || ! $made ) {
 				return self::error( 'create_failed', 'No pude volver a crear el menú.', 500 );
 			}
-			$mid = (int) $made;
+			$mid  = (int) $made;
+			$menu = self::menu_by_id( $mid );
+			// La misma dirección interna de antes: la cabecera del constructor lo vuelve a encontrar.
+			if ( $menu && '' !== (string) ( $before['slug'] ?? '' ) && (string) $menu->slug !== (string) $before['slug'] && function_exists( 'wp_update_term' ) ) {
+				wp_update_term( $mid, 'nav_menu', array( 'slug' => (string) $before['slug'] ) );
+			}
 		} elseif ( (string) $plan['menu']->name !== (string) $before['name'] ) {
-			wp_update_nav_menu_object( $mid, array( 'menu-name' => (string) $before['name'] ) );
+			self::rename_menu( $plan['menu'], (string) $before['name'] );
 		}
 		$synced = self::sync( $mid, (array) $before['items'] );
 		if ( 'delete' === $action ) {
-			self::restore_locations( $entry, (int) $entry['menu'], $mid );
+			self::restore_locations( $entry, (int) $entry['menu'], $mid, array_keys( $plan['blocked'] ) );
+			self::repoint_widgets( (int) $entry['menu'], $mid );
+			if ( $plan['blocked'] ) {
+				$out['nota'] = self::blocked_words( $plan['blocked'] );
+			}
 		}
 		if ( is_wp_error( $synced ) ) {
 			return $synced;
 		}
-		$items = self::items( $mid );
-		return array( 'ok' => true, 'menu' => (string) $before['name'], 'elementos' => self::tree_out( $items, self::kids( $items ), 0 ) );
+		$items            = self::items( $mid );
+		$out['elementos'] = self::tree_out( $items, self::kids( $items ), 0 );
+		return $out;
+	}
+
+	/** «No le devolví «Menú principal» de tu tema: ahora muestra el menú «Otro».» */
+	private static function blocked_words( array $blocked ) {
+		$parts = array();
+		foreach ( $blocked as $loc => $id ) {
+			$other   = self::menu_by_id( (int) $id );
+			$parts[] = self::location_words( $loc ) . ( $other ? ' (ahora muestra el menú «' . self::clip( $other->name ) . '»)' : '' );
+		}
+		return 'No le devuelvo ' . self::join( $parts ) . ': alguien puso ahí otro menú después de borrarlo y no lo quito.';
+	}
+
+	/** Los widgets «Menú de navegación» que mostraban el menú borrado, al menú vuelto a crear. */
+	private static function repoint_widgets( $old_id, $new_id ) {
+		$all = get_option( 'widget_nav_menu', array() );
+		if ( ! is_array( $all ) ) {
+			return;
+		}
+		$changed = false;
+		foreach ( $all as $n => $inst ) {
+			if ( is_array( $inst ) && (int) ( $inst['nav_menu'] ?? 0 ) === (int) $old_id ) {
+				$all[ $n ]['nav_menu'] = (int) $new_id;
+				$changed               = true;
+			}
+		}
+		if ( $changed ) {
+			update_option( 'widget_nav_menu', $all );
+		}
 	}
 
 	/** Cada lugar del tema que tocó el cambio, como estaba (el menú borrado y vuelto a crear, con su número nuevo). */
-	private static function restore_locations( array $entry, $old_id, $new_id ) {
+	private static function restore_locations( array $entry, $old_id, $new_id, array $skip = array() ) {
 		$all = self::assigned();
 		foreach ( (array) $entry['locations'] as $loc => $pair ) {
+			if ( in_array( $loc, $skip, true ) ) {
+				continue;
+			}
 			$was         = (int) $pair[0];
 			$all[ $loc ] = $old_id && $was === (int) $old_id ? (int) $new_id : $was;
 			if ( ! $all[ $loc ] ) {
@@ -569,7 +650,7 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 			return array( 'text' => $text . ' Las páginas no se borran.', 'undo' => true, 'ack' => true, 'ack_label' => 'Sí, quiero borrar este menú.' );
 		}
 		if ( isset( $plan['rename_menu'] ) ) {
-			return array( 'text' => 'Voy a cambiar el nombre de ' . $named . ' a «' . self::clip( $plan['rename_menu'] ) . '». Lo que se ve en tu sitio no cambia.', 'undo' => true );
+			return array( 'text' => 'Voy a cambiar el nombre del menú «' . self::clip( $menu->name ) . '» a «' . self::clip( $plan['rename_menu'] ) . '». Sus enlaces siguen iguales y se sigue viendo donde está hoy, también en la cabecera.', 'undo' => true );
 		}
 		$live = self::is_live( $menu ) ? ' Ese menú se ve en tu sitio: el cambio se verá enseguida.' : '';
 		$of   = 'del menú «' . self::clip( $menu->name ) . '»';
@@ -610,8 +691,8 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 				return array( 'text' => 'Voy a dejar los lugares del tema como estaban: ' . self::join( $parts ) . '.', 'undo' => false );
 			case 'delete':
 				$count = count( (array) $entry['before']['items'] );
-				$where = array_map( array( __CLASS__, 'location_words' ), array_keys( (array) $entry['locations'] ) );
-				return array( 'text' => 'Voy a volver a crear ' . $named . ( $count ? ' con sus ' . self::count_words( $count ) . ' enlaces' : '' ) . ', como estaba antes de borrarlo' . ( $where ? ', y ponerlo otra vez en ' . self::join( $where ) : '' ) . '.', 'undo' => false );
+				$where = array_map( array( __CLASS__, 'location_words' ), array_diff( array_keys( (array) $entry['locations'] ), array_keys( $plan['blocked'] ) ) );
+				return array( 'text' => 'Voy a volver a crear ' . $named . ( $count ? ' con sus ' . self::count_words( $count ) . ' enlaces' : '' ) . ', como estaba antes de borrarlo' . ( $where ? ', y ponerlo otra vez en ' . self::join( $where ) : '' ) . '.' . ( $plan['blocked'] ? ' ' . self::blocked_words( $plan['blocked'] ) : '' ), 'undo' => false );
 		}
 		return array( 'text' => 'Voy a dejar ' . $named . ' como estaba antes de mi cambio.', 'undo' => false );
 	}
@@ -996,13 +1077,14 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 			}
 		}
 		sort( $locs );
-		return array( 'name' => $menu ? (string) $menu->name : '', 'items' => $list, 'locations' => $locs );
+		return array( 'name' => $menu ? (string) $menu->name : '', 'slug' => $menu ? (string) $menu->slug : '', 'items' => $list, 'locations' => $locs );
 	}
 
 	private static function fingerprint( array $state ) {
 		$rows = array();
 		foreach ( $state['items'] as $row ) {
-			$rows[] = array( $row['id'], $row['parent'], $row['type'], $row['object'], $row['object_id'], $row['title'], 'custom' === $row['type'] ? $row['url'] : '' );
+			// Todo lo que el deshacer volvería a escribir: si alguien cambió cualquiera de esos datos, no se pisa.
+			$rows[] = array( $row['id'], $row['parent'], $row['type'], $row['object'], $row['object_id'], $row['title'], 'custom' === $row['type'] ? $row['url'] : '', $row['target'], $row['classes'], $row['description'], $row['attr_title'], $row['xfn'] );
 		}
 		return md5( (string) wp_json_encode( array( $state['name'], $rows, $state['locations'] ) ) );
 	}

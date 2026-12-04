@@ -220,6 +220,33 @@ abstract class Digitalisimo_AI_Change_Tool {
 		return (string) $entry['id'];
 	}
 
+	/**
+	 * Completa una entrada ya guardada (la copia para deshacer se guarda ANTES de escribir; lo que sólo se sabe después,
+	 * como la huella de cómo quedó, se agrega aquí).
+	 */
+	protected static function update_entry( $id, array $fields ) {
+		$rows = self::entries();
+		foreach ( $rows as $i => $row ) {
+			if ( (string) $row['id'] === (string) $id ) {
+				$rows[ $i ] = array_merge( $row, $fields );
+			}
+		}
+		update_option( static::CHANGES, $rows, false );
+	}
+
+	/** Quita una entrada cuyo cambio no llegó a escribir nada. */
+	protected static function drop( $id ) {
+		$rows = array_values(
+			array_filter(
+				self::entries(),
+				function ( $row ) use ( $id ) {
+					return (string) $row['id'] !== (string) $id;
+				}
+			)
+		);
+		update_option( static::CHANGES, $rows, false );
+	}
+
 	private static function mark_undone( $id ) {
 		$rows = self::entries();
 		foreach ( $rows as $i => $row ) {

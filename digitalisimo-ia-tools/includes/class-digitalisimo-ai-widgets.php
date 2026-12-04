@@ -221,8 +221,9 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 	/* ------------------------------------------------------------------ */
 
 	protected static function apply( array $plan ) {
-		self::write( $plan['areas'], $plan['instances'], 1 );
+		// La copia para deshacer (el bloque que se quita, con su contenido), ANTES de escribir.
 		$id = self::add( array( 'action' => $plan['action'], 'areas' => $plan['areas'], 'instances' => $plan['instances'], 'label' => self::describe_instance( $plan['widget'], $plan['instances'][ $plan['widget'] ][1] ?? $plan['instances'][ $plan['widget'] ][0] ?? self::instance( $plan['widget'] ) )['label'] ) );
+		self::write( $plan['areas'], $plan['instances'], 1 );
 		return array( 'ok' => true, 'change_id' => $id, 'nota' => 'Se puede deshacer con action undo y este change_id.' );
 	}
 
@@ -286,6 +287,11 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 			$what  = 'html' === $plan['kind'] ? 'un bloque de HTML' : 'un bloque de texto';
 			$what .= '' !== $plan['title'] ? ' con el título «' . self::clip( $plan['title'] ) . '»' : '';
 			$text  = 'Voy a agregar ' . $what . ' a ' . self::area_words( $plan['area'] ) . self::place( $after, $plan['widget'] ) . ': «' . self::clip( self::plain_text( $plan['content'] ), 160 ) . '».';
+			// Lo que el texto no deja ver: a dónde llevan sus enlaces.
+			$links = 'html' === $plan['kind'] ? self::links( $plan['content'] ) : array();
+			if ( $links ) {
+				$text .= ' ' . ( 1 === count( $links ) ? 'Lleva un enlace a ' : 'Lleva enlaces a ' ) . self::join( array_map( function ( $u ) { return self::clip( $u, 120 ); }, array_slice( $links, 0, 6 ) ) ) . ( count( $links ) > 6 ? ' y otros más' : '' ) . '.';
+			}
 			return array( 'text' => $text . ' Se verá enseguida en tu sitio.', 'undo' => true );
 		}
 		$label = self::describe( $plan['widget'] )['label'];
@@ -444,6 +450,12 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 		$short = '' !== $title ? $title : ( '' !== $text ? self::clip( $full, 40 ) : $type );
 		$label = 'el bloque de ' . $type . ( '' !== $title ? ' «' . self::clip( $title ) . '»' : ( '' !== $text ? ' que dice «' . self::clip( $full, 60 ) . '»' : '' ) );
 		return array( 'type' => $type, 'title' => $title, 'text' => $text, 'full' => $full, 'short' => $short, 'label' => $label );
+	}
+
+	/** Las direcciones de los enlaces (y fuentes de imágenes) de un HTML, sin repetir. */
+	private static function links( $html ) {
+		preg_match_all( '/\b(?:href|src)\s*=\s*(["\'])(.*?)\1/i', (string) $html, $m );
+		return array_values( array_unique( array_filter( array_map( 'trim', $m[2] ?? array() ), 'strlen' ) ) );
 	}
 
 	private static function plain_text( $html ) {

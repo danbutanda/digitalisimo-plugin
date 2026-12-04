@@ -11,7 +11,9 @@
  *   W5  quitar: «cambio importante» sin casilla (se puede deshacer); deshacer lo vuelve a poner con su contenido en su
  *       lugar; mover a otra área;
  *   W6  un texto que coincide con varios bloques: no cambia nada y pide cuál; sin permiso: ni tarjeta ni cambio; no
- *       deshace si alguien cambió el área después; un tema sin áreas lo dice en llano.
+ *       deshace si alguien cambió el área después; un tema sin áreas lo dice en llano;
+ *   W7  (revisión crítica) la tarjeta del bloque HTML dice a dónde llevan sus enlaces; al quitar, la copia para
+ *       deshacer se guarda ANTES de escribir.
  * Falla con el código de main f1680232 (IA Tools 1.0.93). Uso: php tests/ia-assistant-widgets.php
  */
 $tool = 'widgets';
@@ -117,5 +119,18 @@ $GLOBALS['user'] = 1;
 $GLOBALS['wp_registered_sidebars'] = array();
 $ev = t_ask( $NAME, array( 'action' => 'add', 'kind' => 'text', 'content' => 'Hola' ), 'agrega un texto al pie' );
 check( ! t_card( $ev ) && false !== strpos( (string) ( t_of( $ev, 'tool' )[0]['message']['detail'] ?? '' ), 'constructor de páginas' ), 'W6: un tema sin áreas lo explica en llano: ' . t_json( t_of( $ev, 'tool' ) ) );
+
+/* ---------------- W7: enlaces del HTML a la vista; copia antes de quitar ---------------- */
+$GLOBALS['wp_registered_sidebars'] = array( 'sidebar-1' => array( 'name' => 'Barra lateral' ), 'footer-1' => array( 'name' => 'Pie de página' ) );
+$ev   = t_ask( $NAME, array( 'action' => 'add', 'area' => 'Barra lateral', 'kind' => 'html', 'content' => '<p>Visita <a href="https://tienda.test/ofertas">nuestras ofertas</a> y <a href="https://otro.test/x">esto</a></p>' ), 'pon el enlace' );
+$card = t_card( $ev );
+check( $card && false !== strpos( $card['text'], 'Lleva enlaces a https://tienda.test/ofertas y https://otro.test/x.' ), 'W7: la tarjeta del bloque HTML dice a dónde llevan sus enlaces: ' . ( $card['text'] ?? '' ) );
+t_yes( $ev );
+unset( $GLOBALS['autoload'] );
+$ev = t_ask( $NAME, array( 'action' => 'remove', 'widget' => 'nuestras ofertas' ), 'quita las ofertas' );
+t_yes( $ev );
+$order = array_keys( $GLOBALS['autoload'] ?? array() );
+$copy  = array_search( Digitalisimo_AI_Widgets::CHANGES, $order, true );
+check( false !== $copy && $copy < array_search( 'sidebars_widgets', $order, true ) && $copy < array_search( 'widget_block', $order, true ), 'W7: la copia para deshacer se guardó antes de quitar el bloque: ' . t_json( $order ) );
 
 echo "OK ia-assistant-widgets: {$checks} comprobaciones\n";

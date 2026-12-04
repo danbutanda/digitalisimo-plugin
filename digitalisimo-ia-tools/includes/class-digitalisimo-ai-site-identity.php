@@ -107,11 +107,15 @@ final class Digitalisimo_AI_Site_Identity extends Digitalisimo_AI_Change_Tool {
 	}
 
 	protected static function apply( array $plan ) {
+		// La copia para deshacer, ANTES de escribir.
+		$id = self::add( array( 'what' => $plan['what'], 'before' => (int) $plan['before'], 'after' => (int) $plan['after'] ) );
 		self::store( $plan['what'], (int) $plan['after'] );
 		if ( self::current( $plan['what'] ) !== (int) $plan['after'] ) {
+			if ( self::current( $plan['what'] ) === (int) $plan['before'] ) {
+				self::drop( $id );
+			}
 			return self::error( 'save_failed', 'No pude guardar ' . self::PARTS[ $plan['what'] ][1] . '.', 500 );
 		}
-		$id = self::add( array( 'what' => $plan['what'], 'before' => (int) $plan['before'], 'after' => (int) $plan['after'] ) );
 		return array( 'ok' => true, 'change_id' => $id, 'nota' => 'Se puede deshacer con action undo y este change_id.' );
 	}
 

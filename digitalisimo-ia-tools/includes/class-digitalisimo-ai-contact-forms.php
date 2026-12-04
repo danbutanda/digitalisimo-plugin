@@ -15,8 +15,11 @@ defined( 'ABSPATH' ) || exit;
  * - `list` (sólo lee): dónde hay formularios, si mandan avisos por correo y si guardan los mensajes; a qué correo llegan
  *   sólo lo ve quien administra el sitio.
  * - `messages` (sólo lee): los mensajes recibidos, los más nuevos primero, con el nombre de cada campo. Ni IP ni
- *   navegador; los correos de quienes escribieron sólo para quien tiene `manage_options` (los demás los ven ocultos).
- *   Quien puede: `manage_options` o `edit_others_pages`.
+ *   navegador. Sólo `manage_options`, como la pantalla de envíos del constructor (revisión crítica del 2026-12-04: son
+ *   datos personales de clientes). Si un filtro de capacidades dejara pasar a alguien más, sus correos salen ocultos.
+ * - Las copias (`email_to_cc`, `email_to_bcc`) y el segundo aviso (acción `email2`, `email_to_2` y sus copias) se
+ *   nombran en `list` y en la tarjeta de `set_email`, que no los cambia: así nadie cree que los avisos ya sólo llegan
+ *   al correo nuevo.
  * - `set_email`: cambia a qué correo llegan los avisos de un formulario (y, si estaban apagados, los prende). Es
  *   sensible (a dónde van los datos de los clientes): sólo `manage_options` y `edit_post` de esa página, con casilla.
  * - `undo`: regresa el correo de antes si nadie cambió ese formulario después.
@@ -70,7 +73,7 @@ final class Digitalisimo_AI_Contact_Forms extends Digitalisimo_AI_Change_Tool {
 			return current_user_can( 'edit_pages' ) || current_user_can( 'manage_options' );
 		}
 		if ( 'messages' === $action ) {
-			return current_user_can( 'manage_options' ) || current_user_can( 'edit_others_pages' ) ? true : self::forbidden( 'Tu usuario no puede ver los mensajes de los formularios (eso lo puede hacer quien edita o administra el sitio).' );
+			return current_user_can( 'manage_options' ) ? true : self::forbidden( 'Los mensajes que llegan por los formularios los puede ver sólo quien administra el sitio.' );
 		}
 		return current_user_can( 'manage_options' ) ? true : self::forbidden( 'Cambiar a qué correo llegan los avisos de los formularios lo puede hacer sólo quien administra el sitio.' );
 	}
@@ -90,6 +93,10 @@ final class Digitalisimo_AI_Contact_Forms extends Digitalisimo_AI_Change_Tool {
 			$row = array( 'formulario' => $f['name'], 'donde' => $f['where'], 'manda_aviso_por_correo' => $f['sends'], 'guarda_los_mensajes' => $f['saves'] && $saves );
 			if ( $f['sends'] ) {
 				$row['avisos_llegan_a'] = $admin ? self::recipient_words( $f ) : 'a un correo del sitio (sólo lo ve quien administra el sitio)';
+			}
+			$copies = self::copies( $f['settings'], $f['actions'] );
+			if ( $copies ) {
+				$row['tambien_llegan'] = $admin ? self::join( $copies ) : 'copias a otros correos (sólo las ve quien administra el sitio)';
 			}
 			$out['formularios'][] = $row;
 		}
@@ -156,7 +163,7 @@ final class Digitalisimo_AI_Contact_Forms extends Digitalisimo_AI_Change_Tool {
 				$label = '' !== (string) ( $fields[ $key ]['label'] ?? '' ) ? $fields[ $key ]['label'] : $key;
 				$value = self::clip( (string) $v->value, 500 );
 				if ( ! $admin ) {
-					$value = 'email' === ( $fields[ $key ]['type'] ?? '' ) || is_email( trim( $value ) ) ? self::HIDDEN : (string) preg_replace( '/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i', self::HIDDEN, $value );
+					$value = 'email' === ( $fields[ $key ]['type'] ?? '' ) ? self::HIDDEN : self::mask( $value );
 				}
 				$said[ $label ] = $value;
 			}
@@ -206,12 +213,17 @@ final class Digitalisimo_AI_Contact_Forms extends Digitalisimo_AI_Change_Tool {
 	}
 
 	protected static function apply( array $plan ) {
-		$f    = $plan['form'];
+		$f = $plan['form'];
+		// La copia para deshacer, ANTES de escribir.
+		$id   = self::add( array( 'post' => (int) $f['post_id'], 'element' => (string) $f['element'], 'before' => $plan['before'], 'after' => $plan['after'], 'name' => $f['name'], 'where' => $f['where'] ) );
 		$done = self::write( (int) $f['post_id'], (string) $f['element'], $plan['after'] );
 		if ( is_wp_error( $done ) ) {
+			$el = self::element( (int) $f['post_id'], (string) $f['element'] );
+			if ( $el && self::settings_of( $el['settings'] ?? array() ) === $plan['before'] ) {
+				self::drop( $id );
+			}
 			return $done;
 		}
-		$id = self::add( array( 'post' => (int) $f['post_id'], 'element' => (string) $f['element'], 'before' => $plan['before'], 'after' => $plan['after'], 'name' => $f['name'], 'where' => $f['where'] ) );
 		return array( 'ok' => true, 'change_id' => $id, 'formulario' => $f['name'], 'donde' => $f['where'], 'avisos_llegan_a' => implode( ', ', $plan['emails'] ), 'nota' => 'Los mensajes nuevos llegan ahí desde ahora. Se puede deshacer con action undo y este change_id.' );
 	}
 
@@ -302,6 +314,10 @@ final class Digitalisimo_AI_Contact_Forms extends Digitalisimo_AI_Change_Tool {
 		if ( ! $f['sends'] ) {
 			$text .= ' Hoy ese formulario no manda avisos por correo: con este cambio empieza a mandarlos.';
 		}
+		$copies = self::copies( $f['settings'], $plan['after']['actions'] ?? $f['actions'] );
+		if ( $copies ) {
+			$text .= ' Ojo: también se manda ' . self::join( $copies ) . '; eso sigue igual.';
+		}
 		$text .= ' Desde que lo confirmes, los mensajes nuevos llegarán ahí; los de antes no se reenvían.';
 		return array( 'text' => $text, 'undo' => true, 'ack' => true, 'ack_label' => 'Sí, quiero que los avisos lleguen a ese correo.' );
 	}
@@ -330,6 +346,47 @@ final class Digitalisimo_AI_Contact_Forms extends Digitalisimo_AI_Change_Tool {
 	/* ------------------------------------------------------------------ */
 	/* Formularios.                                                         */
 	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Oculta los correos de un texto (también con letras con acento o ñ, que is_email() no acepta pero un buzón sí).
+	 */
+	public static function mask( $text ) {
+		return (string) preg_replace( '/[\p{L}\p{N}._%+\-]+@[\p{L}\p{N}\-]+(?:\.[\p{L}\p{N}\-]+)*\.\p{L}{2,}/u', self::HIDDEN, (string) $text );
+	}
+
+	/**
+	 * Lo que también se manda y `set_email` no cambia: «copia a …», «copia oculta a …» y «un segundo aviso a … (con
+	 * copia a …)» (acción `email2`, que sin correo propio va al del administrador).
+	 *
+	 * @return string[]
+	 */
+	private static function copies( array $s, $actions ) {
+		$actions = is_array( $actions ) ? $actions : self::DEFAULT_ACTIONS;
+		$list    = function ( $key ) use ( $s ) {
+			return is_string( $s[ $key ] ?? null ) ? trim( (string) $s[ $key ] ) : '';
+		};
+		$out = array();
+		if ( in_array( 'email', $actions, true ) ) {
+			if ( '' !== $list( 'email_to_cc' ) ) {
+				$out[] = 'copia a ' . $list( 'email_to_cc' );
+			}
+			if ( '' !== $list( 'email_to_bcc' ) ) {
+				$out[] = 'copia oculta a ' . $list( 'email_to_bcc' );
+			}
+		}
+		if ( in_array( 'email2', $actions, true ) ) {
+			$to    = '' !== $list( 'email_to_2' ) ? $list( 'email_to_2' ) : (string) get_option( 'admin_email' );
+			$extra = array();
+			if ( '' !== $list( 'email_to_cc_2' ) ) {
+				$extra[] = 'copia a ' . $list( 'email_to_cc_2' );
+			}
+			if ( '' !== $list( 'email_to_bcc_2' ) ) {
+				$extra[] = 'copia oculta a ' . $list( 'email_to_bcc_2' );
+			}
+			$out[] = 'un segundo aviso a ' . $to . ( $extra ? ' (con ' . self::join( $extra ) . ')' : '' );
+		}
+		return $out;
+	}
 
 	/** Lo que importa de los ajustes de un formulario: correo (null = el de fábrica), dato dinámico y acciones. */
 	private static function settings_of( array $s ) {
@@ -376,6 +433,7 @@ final class Digitalisimo_AI_Contact_Forms extends Digitalisimo_AI_Change_Tool {
 					'email_to' => $set['email_to'],
 					'dynamic'  => $set['dynamic'],
 					'sends'    => in_array( 'email', $acts, true ),
+					'actions'  => $acts,
 					'saves'    => in_array( 'save-to-database', $acts, true ),
 					'fields'   => $fields,
 				);
