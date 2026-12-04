@@ -331,7 +331,8 @@ namespace {
 	foreach ( array( array( '#FFD400', '#FFE680', '#FFF3B0', '#9A9A9A' ), array( '#0A3D62', '#E63E2B', '#F2A20C', '#1F2933' ), array( '#C0392B', '#F39C12', '#FFFFFF', '#333333' ), array( '#B08D57', '#1C1C1C', '#B08D57', '#1C1C1C' ) ) as $c ) {
 		$pal = $D::palette( array_merge( $P::sanitize( $base ), array( 'colors' => array( 'primary' => $c[0], 'secondary' => $c[1], 'accent' => $c[2], 'text' => $c[3] ) ) ) );
 		$tag = implode( ',', $c );
-		check( $P::contrast( $pal['text'], '#FFFFFF' ) >= 4.5 && $P::contrast( $pal['heading'], '#FFFFFF' ) >= 4.5, "D5 ({$tag}): texto y títulos legibles sobre blanco" );
+		// «ink» es el texto que pintan las páginas nuevas; «text» es el global de la marca y se queda como es (2026-12-04).
+		check( $P::contrast( $pal['ink'], '#FFFFFF' ) >= 4.5 && $P::contrast( $pal['heading'], '#FFFFFF' ) >= 4.5 && $c[3] === $pal['text'], "D5 ({$tag}): texto y títulos legibles sobre blanco, y el texto de la marca intacto" );
 		// Botón y fondo oscuro llevan texto normal (4,5:1); sobre los colores de la marca sólo van íconos y textos grandes (3:1).
 		foreach ( array( 'button' => 4.5, 'dark' => 4.5, 'primary' => 3, 'secondary' => 3, 'accent' => 3 ) as $bg => $min ) {
 			$on = $pal[ 'dark' === $bg ? 'on_dark' : 'on_' . $bg ];

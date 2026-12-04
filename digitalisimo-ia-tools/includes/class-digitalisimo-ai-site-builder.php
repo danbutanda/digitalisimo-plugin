@@ -630,7 +630,7 @@ final class Digitalisimo_AI_Site_Builder {
 			unset( $settings['template'] );
 		}
 		if ( $settings ) {
-			update_post_meta( $id, '_elementor_page_settings', $settings );
+			update_post_meta( $id, '_elementor_page_settings', wp_slash( $settings ) ); // Con barras: update_post_meta las quita.
 		}
 	}
 
@@ -711,14 +711,14 @@ final class Digitalisimo_AI_Site_Builder {
 		if ( $post && 'trash' !== $post->post_status && 'kit' === get_post_meta( $id, self::PAGE_META, true ) ) {
 			// Al rehacer: sólo lo del diseño; lo demás que tenga el kit nuevo (lo cambiado a mano) se queda.
 			$now = get_post_meta( $id, '_elementor_page_settings', true );
-			self::kit_save( $id, Digitalisimo_AI_Site_Design::merge_kit( is_array( $now ) ? $now : array(), $settings ), true );
+			self::kit_save( $id, Digitalisimo_AI_Site_Design::merge_kit( is_array( $now ) ? $now : array(), $settings, Digitalisimo_AI_Site_Look::own_design() ), true );
 			return $r;
 		}
 		// Nuevo: parte de los ajustes del kit que ya tenía el sitio (sus colores y letras propios, sus cortes) y cambia
 		// sólo lo del diseño; el kit anterior no se toca.
 		$active = (int) get_option( 'elementor_active_kit', 0 );
 		$old    = $active ? get_post_meta( $active, '_elementor_page_settings', true ) : array();
-		$settings = Digitalisimo_AI_Site_Design::merge_kit( is_array( $old ) ? $old : array(), $settings );
+		$settings = Digitalisimo_AI_Site_Design::merge_kit( is_array( $old ) ? $old : array(), $settings, Digitalisimo_AI_Site_Look::own_design() );
 		$title = 'Diseño de ' . $profile['name'];
 		$id    = 0;
 		if ( class_exists( '\Elementor\Plugin', false ) && isset( \Elementor\Plugin::$instance->kits_manager ) && method_exists( \Elementor\Plugin::$instance->kits_manager, 'create' ) ) {
@@ -741,7 +741,7 @@ final class Digitalisimo_AI_Site_Builder {
 			if ( function_exists( 'wp_set_object_terms' ) ) {
 				wp_set_object_terms( $id, 'kit', 'elementor_library_type' );
 			}
-			update_post_meta( $id, '_elementor_page_settings', $settings );
+			update_post_meta( $id, '_elementor_page_settings', wp_slash( $settings ) );
 		}
 		update_post_meta( $id, self::PAGE_META, 'kit' );
 		update_post_meta( $id, Digitalisimo_AI_Assistant_Tools::DRAFT_META, (int) get_current_user_id() );
@@ -749,7 +749,11 @@ final class Digitalisimo_AI_Site_Builder {
 		return $r;
 	}
 
-	/** Guarda los ajustes del kit (todos, o combinados con lo que ya tiene si $replace es falso). */
+	/**
+	 * Guarda los ajustes del kit (todos, o combinados con lo que ya tiene si $replace es falso). Devuelve si quedaron
+	 * guardados de verdad (se vuelve a leer la meta). Sin Elementor, con `wp_slash`: update_post_meta quita las barras
+	 * (un `content:"\f101"` del CSS propio perdía la suya; revisión del 2026-12-04).
+	 */
 	public static function kit_save( $id, array $settings, $replace ) {
 		$old = get_post_meta( (int) $id, '_elementor_page_settings', true );
 		$new = $replace || ! is_array( $old ) ? $settings : array_merge( $old, $settings );
@@ -757,14 +761,15 @@ final class Digitalisimo_AI_Site_Builder {
 			try {
 				$doc = \Elementor\Plugin::$instance->documents->get( (int) $id, false );
 				if ( $doc && method_exists( $doc, 'save' ) ) {
-					$doc->save( array( 'settings' => $new ) );
-					return;
+					// El núcleo guarda con wp_slash y puede sanear valores: basta con que lo haya guardado.
+					return false !== $doc->save( array( 'settings' => $new ) );
 				}
 			} catch ( \Throwable $e ) {
 				unset( $e );
 			}
 		}
-		update_post_meta( (int) $id, '_elementor_page_settings', $new );
+		update_post_meta( (int) $id, '_elementor_page_settings', wp_slash( $new ) );
+		return get_post_meta( (int) $id, '_elementor_page_settings', true ) == $new; // phpcs:ignore Universal.Operators.StrictComparisonOperators -- la meta puede volver con números como texto.
 	}
 
 	/** En la vista previa de las páginas del asistente, el kit activo es el nuevo (sin cambiar el del sitio). */
@@ -796,7 +801,7 @@ final class Digitalisimo_AI_Site_Builder {
 			// Con la copia exacta de sus colores globales: «Volver al diseño anterior» los deja tal cual estaban.
 			$prev_kit = (int) get_option( 'elementor_active_kit', 0 );
 			$prev_set = $prev_kit ? get_post_meta( $prev_kit, '_elementor_page_settings', true ) : array();
-			$r['previous_design'] = array( 'kit' => $prev_kit, 'parts' => self::live_parts(), 'colors' => is_array( $prev_set ) ? array_intersect_key( $prev_set, array_flip( array( 'system_colors', 'custom_colors' ) ) ) : array() );
+			$r['previous_design'] = array( 'kit' => $prev_kit, 'parts' => self::live_parts(), 'colors' => is_array( $prev_set ) ? array_intersect_key( $prev_set, array_flip( array( 'system_colors', 'custom_colors' ) ) ) : array(), 'fp' => Digitalisimo_AI_Site_Look::fingerprint( $prev_set ) );
 		}
 		$kit = (int) ( $r['kit'] ?? 0 );
 		if ( $kit && get_post( $kit ) ) {
@@ -814,6 +819,136 @@ final class Digitalisimo_AI_Site_Builder {
 		$r['design_active'] = time();
 		unset( $r['reverted'] );
 		return $r;
+	}
+
+	/** ¿El kit nuevo trae la paleta fija vieja sin que la persona la eligiera? Entonces sus colores se rehacen hoy. */
+	public static function legacy_kit( array $r, array $profile ) {
+		$id = (int) ( $r['kit'] ?? 0 );
+		if ( ! $id || ! empty( $profile['colors'] ) ) {
+			return false;
+		}
+		$set = get_post_meta( $id, '_elementor_page_settings', true );
+		return is_array( $set ) && '' !== Digitalisimo_AI_Site_Look::legacy( $set );
+	}
+
+	private static function refresh_legacy_kit( array $r, array $profile ) {
+		if ( self::legacy_kit( $r, $profile ) ) {
+			self::apply_kit( $profile, array( 'colors' ) );
+		}
+	}
+
+	/**
+	 * Los ajustes que tendrá el kit nuevo al publicarlo (con los colores rehechos si traía la paleta vieja): lo que la
+	 * tarjeta compara con el kit activo para decir qué cambia.
+	 */
+	public static function kit_to_publish() {
+		$r       = self::get();
+		$profile = Digitalisimo_AI_Site_Profile::get();
+		$set     = (int) ( $r['kit'] ?? 0 ) ? get_post_meta( (int) $r['kit'], '_elementor_page_settings', true ) : array();
+		$set     = is_array( $set ) ? $set : array();
+		if ( self::legacy_kit( $r, $profile ) ) {
+			$all = Digitalisimo_AI_Site_Design::kit_settings( self::style( $r, $profile ) );
+			foreach ( array( 'system_colors', 'custom_colors' ) as $list ) {
+				$want = array_column( (array) $all[ $list ], 'color', '_id' );
+				foreach ( (array) ( $set[ $list ] ?? array() ) as $i => $row ) {
+					if ( is_array( $row ) && isset( $want[ $row['_id'] ?? '' ] ) ) {
+						$set[ $list ][ $i ]['color'] = $want[ $row['_id'] ];
+					}
+				}
+			}
+		}
+		return $set;
+	}
+
+	/** Grupos del diseño del kit, en llano, y sus claves. */
+	const KIT_GROUPS = array(
+		'tus colores de marca' => '/^system_colors$/',
+		'tu letra'             => '/^(system_typography|body_typography_font_family|h[1-6]_typography_font_family)$/',
+		'los botones'          => '/^button_/',
+		'los títulos'          => '/^h[1-6]_(color|typography_(?!font_family).+)$/',
+		'el fondo'             => '/^body_background_(color|image|color_b|gradient_[a-z_]+)$/',
+		'el color del texto'   => '/^body_color$/',
+		'los enlaces'          => '/^link_/',
+		'el ancho'             => '/^container_width$/',
+	);
+
+	/** Qué grupos del diseño cambian y cuáles se conservan entre dos ajustes del kit: [ cambian, se conservan ]. */
+	public static function kit_changes( array $from, array $to ) {
+		$change = array();
+		$keep   = array();
+		foreach ( self::KIT_GROUPS as $label => $re ) {
+			if ( 'tu letra' === $label ) {
+				// La letra que se ve: la de títulos y la del texto, antes y después.
+				$same = self::families( $from ) === self::families( $to ) || ( ! array_filter( self::families( $from ) ) && class_exists( 'Digitalisimo_AI_Site_Look' ) && array_values( Digitalisimo_AI_Site_Look::fonts() ) === array_values( self::families( $to ) ) );
+				if ( $same ) {
+					$keep[] = $label;
+				} else {
+					$change[] = $label;
+				}
+				continue;
+			}
+			$a = array();
+			$b = array();
+			foreach ( $from as $k => $v ) {
+				if ( preg_match( $re, (string) $k ) ) {
+					$a[ $k ] = self::comparable( $k, $v );
+				}
+			}
+			foreach ( $to as $k => $v ) {
+				if ( preg_match( $re, (string) $k ) ) {
+					$b[ $k ] = self::comparable( $k, $v );
+				}
+			}
+			foreach ( array( 'from', 'to' ) as $side ) {
+				$g = (array) ( ${$side}['__globals__'] ?? array() );
+				foreach ( $g as $k => $v ) {
+					if ( preg_match( $re, (string) $k ) ) {
+						if ( 'from' === $side ) {
+							$a[ 'g:' . $k ] = $v;
+						} else {
+							$b[ 'g:' . $k ] = $v;
+						}
+					}
+				}
+			}
+			// En las listas globales sólo cuentan las filas que ya existían: agregar una nueva no cambia lo que se ve.
+			foreach ( array( 'system_colors', 'system_typography' ) as $list ) {
+				if ( isset( $a[ $list ], $b[ $list ] ) && is_array( $a[ $list ] ) && is_array( $b[ $list ] ) && $a[ $list ] ) {
+					$b[ $list ] = array_intersect_key( $b[ $list ], $a[ $list ] );
+				}
+			}
+			ksort( $a );
+			ksort( $b );
+			if ( $a == $b ) { // phpcs:ignore Universal.Operators.StrictComparisonOperators -- números como texto.
+				$keep[] = $label;
+			} else {
+				$change[] = $label;
+			}
+		}
+		return array( $change, $keep );
+	}
+
+	/** La letra de títulos y la del texto que pinta un kit (lo propio del cuerpo y los títulos gana a la global). */
+	private static function families( array $set ) {
+		$sys = array_column( (array) ( $set['system_typography'] ?? array() ), 'typography_font_family', '_id' );
+		$h   = (string) ( $set['h1_typography_font_family'] ?? ( $sys['primary'] ?? '' ) );
+		$b   = (string) ( $set['body_typography_font_family'] ?? ( $sys['text'] ?? '' ) );
+		return array( 'headings' => '' !== $h ? $h : ( $sys['primary'] ?? '' ), 'body' => '' !== $b ? $b : ( $sys['text'] ?? '' ) );
+	}
+
+	/** Lo que se compara de una clave: en las listas globales, sólo el color o la familia de cada fila por su _id. */
+	private static function comparable( $key, $value ) {
+		if ( in_array( $key, array( 'system_colors', 'system_typography' ), true ) && is_array( $value ) ) {
+			$out = array();
+			foreach ( $value as $row ) {
+				if ( is_array( $row ) && isset( $row['_id'] ) ) {
+					$out[ $row['_id'] ] = strtoupper( (string) ( $row['color'] ?? ( $row['typography_font_family'] ?? '' ) ) );
+				}
+			}
+			ksort( $out );
+			return $out;
+		}
+		return $value;
 	}
 
 	/** Los encabezados y pies publicados que ya tenía el sitio (para el registro de lo anterior). */
@@ -839,7 +974,7 @@ final class Digitalisimo_AI_Site_Builder {
 		} else {
 			unset( $settings['digitalisimo_tb_priority'] );
 		}
-		update_post_meta( (int) $id, '_elementor_page_settings', $settings );
+		update_post_meta( (int) $id, '_elementor_page_settings', wp_slash( $settings ) );
 	}
 
 	/**
@@ -860,15 +995,13 @@ final class Digitalisimo_AI_Site_Builder {
 			$r    = self::get( true );
 			$prev = (int) ( $r['previous_design']['kit'] ?? 0 );
 			$kept = ! ( $prev && get_post( $prev ) && 'trash' !== get_post_status( $prev ) );
+			$changed = false;
 			if ( ! $kept ) {
 				update_option( 'elementor_active_kit', $prev );
-				// Sus colores globales, exactos como estaban al publicar (si algo los movió después, se reponen).
-				$snap = (array) ( $r['previous_design']['colors'] ?? array() );
-				$now  = get_post_meta( $prev, '_elementor_page_settings', true );
-				$now  = is_array( $now ) ? $now : array();
-				if ( $snap && array_intersect_key( $now, $snap ) !== $snap ) {
-					self::kit_save( $prev, array_merge( $now, $snap ), true );
-				}
+				// El kit de antes nunca se tocó: vuelve tal cual, con su paleta exacta. Si alguien lo cambió después de
+				// publicar el diseño nuevo, esos cambios se quedan (no se repone una copia vieja encima) y se avisa.
+				$fp      = (string) ( $r['previous_design']['fp'] ?? '' );
+				$changed = '' !== $fp && Digitalisimo_AI_Site_Look::fingerprint( get_post_meta( $prev, '_elementor_page_settings', true ) ) !== $fp;
 			}
 			foreach ( array( 'header', 'footer' ) as $part ) {
 				$id = (int) ( $r[ $part ] ?? 0 );
@@ -887,9 +1020,9 @@ final class Digitalisimo_AI_Site_Builder {
 			self::put( $r );
 			self::flush_css();
 			$out         = self::summary( $r );
-			$out['note'] = $kept
+			$out['note'] = ( $kept
 				? 'Listo: tu sitio volvió a su encabezado y su pie de antes. Los colores y la letra se quedan como están porque tu sitio no tenía un diseño propio guardado antes. Tus páginas nuevas siguen ahí; con «Volver al diseño nuevo» lo recuperas.'
-				: 'Listo: tu sitio volvió a su diseño anterior (colores, letra, encabezado y pie). Tus páginas nuevas siguen ahí; con «Volver al diseño nuevo» lo recuperas.';
+				: 'Listo: tu sitio volvió a su diseño anterior (colores, letra, encabezado y pie). Tus páginas nuevas siguen ahí; con «Volver al diseño nuevo» lo recuperas.' ) . ( ! empty( $changed ) ? ' Tu diseño de antes tuvo cambios después de publicar el nuevo; se queda con esos cambios.' : '' );
 			return $out;
 		} finally {
 			if ( is_string( $lock ) && class_exists( 'Digitalisimo_AI_Assistant_Guard' ) ) {
@@ -1204,6 +1337,9 @@ final class Digitalisimo_AI_Site_Builder {
 						}
 					}
 				}
+				// Un borrador hecho antes del 2026-12-04 trae en su kit la paleta fija vieja: se rehace con la regla de hoy
+				// (la misma que dice la tarjeta) antes de activarlo.
+				self::refresh_legacy_kit( $r, $profile );
 				$r = self::apply_design( $r );
 				update_option( self::ACTIVE_OPTION, array( 'header' => (int) ( $r['header'] ?? 0 ), 'footer' => (int) ( $r['footer'] ?? 0 ) ), true );
 			}
@@ -1449,6 +1585,7 @@ final class Digitalisimo_AI_Site_Builder {
 				break;
 			case 'revert':
 			case 'modernize':
+			case 'restore_brand':
 				$site = true;
 				break;
 			case 'expand':

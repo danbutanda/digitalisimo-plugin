@@ -1262,14 +1262,39 @@ final class Digitalisimo_AI_Assistant_Card {
 	private static function page_settings( array $input ) {
 		$page     = self::page( $input['post_id'] ?? 0 );
 		$settings = is_array( $input['settings'] ?? null ) ? $input['settings'] : array_diff_key( $input, array( 'post_id' => 1 ) );
-		// Los colores globales del kit activo son los de la marca: se dice claro de cuáles a cuáles (queja del 2026-12-04).
+		// El kit activo son los estilos generales de TODO el sitio: se dice qué se cambia, y los colores de la marca de
+		// cuáles a cuáles (queja del 2026-12-04). La herramienta combina las listas globales por _id (Elements,
+		// Settings_Merge::merge()): lo no enviado se queda.
 		$kit = (int) get_option( 'elementor_active_kit', 0 );
-		if ( $kit && (int) ( $input['post_id'] ?? 0 ) === $kit && is_array( $settings['system_colors'] ?? null ) && class_exists( 'Digitalisimo_AI_Site_Wizard' ) ) {
-			$old = get_post_meta( $kit, '_elementor_page_settings', true );
-			$old = array_column( is_array( $old ) ? (array) ( $old['system_colors'] ?? array() ) : array(), 'color', '_id' );
-			$new = array_merge( $old, array_column( array_filter( $settings['system_colors'], 'is_array' ), 'color', '_id' ) );
-			if ( $old !== $new ) {
-				return array( 'text' => 'Voy a cambiar los colores de tu marca de ' . Digitalisimo_AI_Site_Wizard::swatches( $old ) . ' a ' . Digitalisimo_AI_Site_Wizard::swatches( $new ) . ': se nota en todo tu sitio' );
+		if ( $kit && (int) ( $input['post_id'] ?? 0 ) === $kit && class_exists( 'Digitalisimo_AI_Site_Wizard' ) ) {
+			$parts = array();
+			if ( is_array( $settings['system_colors'] ?? null ) ) {
+				$old = get_post_meta( $kit, '_elementor_page_settings', true );
+				$old = array_column( is_array( $old ) ? (array) ( $old['system_colors'] ?? array() ) : array(), 'color', '_id' );
+				$new = array_merge( $old, array_column( array_filter( $settings['system_colors'], 'is_array' ), 'color', '_id' ) );
+				if ( $old !== $new ) {
+					$parts[] = 'los colores de tu marca de ' . Digitalisimo_AI_Site_Wizard::swatches( $old ) . ' a ' . Digitalisimo_AI_Site_Wizard::swatches( $new );
+				}
+			}
+			$groups = array(
+				'tus otros colores guardados'   => '/^custom_colors$/',
+				'la letra de tu sitio'          => '/^(system_typography|custom_typography|[a-z0-9]+_typography_[a-z_]+)$/',
+				'los botones'                   => '/^button_/',
+				'los títulos'                   => '/^h[1-6]_/',
+				'el fondo y el color del texto' => '/^body_(background_[a-z_]+|color)$/',
+				'los enlaces'                   => '/^link_/',
+			);
+			foreach ( $groups as $label => $re ) {
+				foreach ( array_keys( $settings ) as $key ) {
+					if ( preg_match( $re, (string) $key ) && ! in_array( $label, $parts, true ) ) {
+						$parts[] = $label;
+					}
+				}
+			}
+			$parts = array_values( array_unique( $parts ) );
+			if ( $parts ) {
+				$last = array_pop( $parts );
+				return array( 'text' => 'Voy a cambiar en los estilos generales de todo tu sitio ' . ( $parts ? implode( ', ', $parts ) . ' y ' : '' ) . $last . ': se nota en todas las páginas' );
 			}
 		}
 		$status   = self::scalar( $settings['post_status'] ?? ( $settings['status'] ?? '' ) );

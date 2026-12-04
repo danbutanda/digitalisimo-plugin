@@ -206,8 +206,11 @@ Si se borra la última clave, se borra la meta (el núcleo no guarda unos ajuste
   `overridable_props` y `variants` guardados no se vuelven a mandar si no vienen: son la copia vieja de las metas propias
   del componente, y el `after_save` del núcleo las reescribiría con ella (al publicar, las props del borrador volverían
   a las de antes); al dejar de guardarse esas copias no se informan como borradas. Fuera del MCP, `Document::save()` sigue igual.
-- **Límite.** Un valor que no es `__globals__` (una tipografía, una imagen, la lista `system_colors`) se reemplaza
-  entero: para cambiar un color del kit hay que mandar la lista completa.
+- **Listas globales del kit.** `system_colors`, `custom_colors`, `system_typography` y `custom_typography` se combinan
+  por `_id` (desde el 2026-12-04): cada fila enviada actualiza la suya o se agrega, las no enviadas se quedan y
+  `{"_id": "…", "_remove": true}` quita una fila propia (las del sistema no se quitan). Antes, «cambia el primario» con
+  una lista de un solo color borraba los demás colores del sitio.
+- **Límite.** Cualquier otro valor que no es `__globals__` (una tipografía, una imagen) se reemplaza entero.
 
 ## Plantilla de página (`Page_Template`) y slug
 

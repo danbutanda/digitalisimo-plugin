@@ -42,6 +42,8 @@ final class Settings_Merge {
 	const ABILITY  = 'elementor/update-page-settings';
 	const META_KEY = '_elementor_page_settings';
 	const GLOBALS  = '__globals__';
+	/** Las listas globales del kit que se combinan fila por fila (`_id`): nunca se borra un color o una letra no enviados. */
+	const LISTS    = array( 'system_colors', 'custom_colors', 'system_typography', 'custom_typography' );
 	/** Prefijos de las herramientas del MCP cuyo guardado de documentos se combina. */
 	const PREFIXES = array( 'elementor/', 'digitalisimo-' );
 	/** Claves que un `after_save` del núcleo copia a metas propias (componentes): sólo viajan si vienen. */
@@ -71,8 +73,8 @@ final class Settings_Merge {
 		'woocommerce_purchase_summary_page_id' => array( 'option', 'elementor_woocommerce_purchase_summary_page_id' ),
 		'woocommerce_shop_page_id'             => array( 'option', 'woocommerce_shop_page_id' ),
 	);
-	const DESCRIPTION = 'Partial update of Elementor document-level settings for a post (page layout, title visibility, background, custom CSS, or the global kit: colors, typography, buttons, forms). Send only the keys to change: every other saved setting is kept. A key set to null is deleted. "__globals__" is merged one level deep: {"__globals__": {"button_text_color": null}} unlinks only that global and keeps the others. Any other value (a typography group, a background image, a color list such as system_colors) replaces that key as a whole, so send the full list when you change one item. Kit keys that mirror WordPress or WooCommerce options (site_name, site_description, site_logo, site_favicon, woocommerce_*_page_id) only update those options when you send them together with post_status "publish"; otherwise only the kit setting is saved, and other options are never touched. Post fields: post_title, post_status, post_excerpt, menu_order and post_name (the slug; WordPress keeps the old address redirecting to the new one) are applied to the post. The page template (template, e.g. elementor_canvas) only changes when you send it: changing the title, the slug or any setting keeps it. The response lists changed_keys and removed_keys, and post_name with the final slug when you sent one. Ask the user for the URL or post ID. Use get-page-structure when you also need the element tree. Requires permission to edit the target post.';
-	const SETTINGS_DESCRIPTION = 'Partial document settings object, merged into the saved settings: keys not sent are kept, a key with null is deleted, and "__globals__" is merged one level deep (a global with null is unlinked). Other values replace their key whole. Schema enforcement is delegated to document->save().';
+	const DESCRIPTION = 'Partial update of Elementor document-level settings for a post (page layout, title visibility, background, custom CSS, or the global kit: colors, typography, buttons, forms). Send only the keys to change: every other saved setting is kept. A key set to null is deleted. "__globals__" is merged one level deep: {"__globals__": {"button_text_color": null}} unlinks only that global and keeps the others. The global lists system_colors, custom_colors, system_typography and custom_typography are merged by _id: each row sent updates the row with its _id (or is added), rows not sent are kept, and {"_id": "…", "_remove": true} deletes a custom row. Any other value (a typography group, a background image) replaces that key as a whole. Kit keys that mirror WordPress or WooCommerce options (site_name, site_description, site_logo, site_favicon, woocommerce_*_page_id) only update those options when you send them together with post_status "publish"; otherwise only the kit setting is saved, and other options are never touched. Post fields: post_title, post_status, post_excerpt, menu_order and post_name (the slug; WordPress keeps the old address redirecting to the new one) are applied to the post. The page template (template, e.g. elementor_canvas) only changes when you send it: changing the title, the slug or any setting keeps it. The response lists changed_keys and removed_keys, and post_name with the final slug when you sent one. Ask the user for the URL or post ID. Use get-page-structure when you also need the element tree. Requires permission to edit the target post.';
+	const SETTINGS_DESCRIPTION = 'Partial document settings object, merged into the saved settings: keys not sent are kept, a key with null is deleted, "__globals__" is merged one level deep (a global with null is unlinked), and system_colors, custom_colors, system_typography and custom_typography are merged by _id (rows not sent are kept; {"_id": "…", "_remove": true} deletes a custom row). Other values replace their key whole. Schema enforcement is delegated to document->save().';
 
 	/** @var bool */
 	private static $initialized = false;
@@ -271,7 +273,10 @@ final class Settings_Merge {
 
 	/**
 	 * Combina `$changes` sobre `$stored`: cada clave reemplaza a la guardada; con `$nulls`, `null` la borra;
-	 * `__globals__` se combina un nivel adentro (y se quita si queda vacío).
+	 * `__globals__` se combina un nivel adentro (y se quita si queda vacío); las listas globales del kit (LISTS) se
+	 * combinan por `_id`: una fila enviada actualiza (o se agrega) la suya, las no enviadas quedan y
+	 * `{"_id": …, "_remove": true}` quita una fila propia (`custom_*`; las del sistema no se quitan). Revisión del
+	 * 2026-12-04: «cambia el primario» con la lista de un solo color borraba los demás colores del sitio.
 	 */
 	public static function merge( array $stored, array $changes, bool $nulls = true ): array {
 		foreach ( $changes as $key => $value ) {
@@ -295,9 +300,48 @@ final class Settings_Merge {
 				}
 				continue;
 			}
+			if ( in_array( (string) $key, self::LISTS, true ) && is_array( $value ) && isset( $stored[ $key ] ) && is_array( $stored[ $key ] ) && self::rows( $value ) ) {
+				$stored[ $key ] = self::merge_rows( $stored[ $key ], $value, 0 === strpos( (string) $key, 'custom_' ) );
+				continue;
+			}
 			$stored[ $key ] = $value;
 		}
 		return $stored;
+	}
+
+	/** ¿Una lista de filas con `_id`? (si no, se reemplaza entera como antes). */
+	private static function rows( array $list ): bool {
+		foreach ( $list as $row ) {
+			if ( ! is_array( $row ) || ! isset( $row['_id'] ) || ! is_scalar( $row['_id'] ) || '' === (string) $row['_id'] ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Combina filas por `_id`: actualiza las que vienen, agrega las nuevas, quita las propias con `_remove`. */
+	private static function merge_rows( array $stored, array $rows, bool $removable ): array {
+		$out = array_values( $stored );
+		foreach ( $rows as $row ) {
+			$id    = (string) $row['_id'];
+			$found = false;
+			foreach ( $out as $i => $old ) {
+				if ( is_array( $old ) && (string) ( $old['_id'] ?? '' ) === $id ) {
+					$found = true;
+					if ( ! empty( $row['_remove'] ) ) {
+						if ( $removable ) {
+							unset( $out[ $i ] );
+						}
+					} else {
+						$out[ $i ] = array_merge( $old, $row );
+					}
+				}
+			}
+			if ( ! $found && empty( $row['_remove'] ) ) {
+				$out[] = $row;
+			}
+		}
+		return array_values( $out );
 	}
 
 	/**

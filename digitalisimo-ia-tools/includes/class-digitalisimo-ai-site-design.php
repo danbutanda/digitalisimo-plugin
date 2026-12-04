@@ -393,7 +393,10 @@ final class Digitalisimo_AI_Site_Design {
 			'primary'      => $base['primary'],
 			'secondary'    => $base['secondary'],
 			'accent'       => $base['accent'],
-			'text'         => $text,
+			// El texto de la marca se queda como es (es un global del sitio: otras páginas lo usan); lo que pintan las
+			// páginas nuevas sobre fondos claros es «ink», el texto que se lee (revisión del 2026-12-04).
+			'text'         => $base['text'],
+			'ink'          => $text,
 			'light'        => self::LIGHTS[ $temp ],
 			'dark'         => $dark,
 			'heading'      => $heading,
@@ -417,9 +420,9 @@ final class Digitalisimo_AI_Site_Design {
 		'salud'       => array( array( '#0E7C86', '#0B3C49', '#F4A259', '#1F2933' ), array( '#2A7DE1', '#123A5E', '#3CC4A0', '#1F2933' ), array( '#5B8E7D', '#21403A', '#F2B880', '#1F2933' ) ),
 		'restaurante' => array( array( '#B5381F', '#3B1F14', '#E9A23B', '#2B1D16' ), array( '#2F5D3A', '#1E2B20', '#D98E04', '#1F2933' ), array( '#8C2F39', '#2D1418', '#E0A458', '#2B1D16' ) ),
 		'belleza'     => array( array( '#C0507A', '#3A2233', '#E7B7A3', '#2B2230' ), array( '#8E6C8A', '#2E2433', '#D4A373', '#2B2230' ), array( '#B5838D', '#3D2C2E', '#6D9886', '#2B2230' ) ),
-		'profesional' => array( array( '#0F3D5C', '#16222E', '#2A9D8F', '#1F2933' ), array( '#1D3557', '#0D1B2A', '#B08D57', '#1F2933' ), array( '#5A3E85', '#1F1633', '#E0A526', '#1F2933' ) ),
+		'profesional' => array( array( '#0F3D5C', '#132331', '#2A9D8F', '#1F2933' ), array( '#1D3557', '#0D1B2A', '#B08D57', '#1F2933' ), array( '#5A3E85', '#1F1633', '#E0A526', '#1F2933' ) ),
 		'industrial'  => array( array( '#E07A1F', '#1E2328', '#F2C14E', '#1E2328' ), array( '#C62828', '#212529', '#FFB300', '#212529' ), array( '#1F6FB2', '#14202B', '#F28C28', '#14202B' ) ),
-		'tienda'      => array( array( '#6A3EA1', '#24123F', '#F2A20C', '#1F2933' ), array( '#E63E6D', '#2B2D42', '#FFB703', '#1F2933' ), array( '#0B8457', '#10302A', '#F25C54', '#1F2933' ) ),
+		'tienda'      => array( array( '#6A3EA1', '#24123F', '#F2A20C', '#1F2933' ), array( '#E63E6D', '#2A2C40', '#FFB703', '#1F2933' ), array( '#0B8457', '#10302A', '#F25C54', '#1F2933' ) ),
 		'educacion'   => array( array( '#2563B0', '#132F55', '#F5B700', '#1F2933' ), array( '#3A7D44', '#1B3A20', '#F2A541', '#1F2933' ), array( '#C2410C', '#3B1A0B', '#0E7490', '#1F2933' ) ),
 		'hogar'       => array( array( '#4F772D', '#233318', '#E9C46A', '#1F2933' ), array( '#2B6F9E', '#14324A', '#F4A261', '#1F2933' ), array( '#A0522D', '#3A1F10', '#6B8F71', '#1F2933' ) ),
 		'turismo'     => array( array( '#0096C7', '#023E58', '#F4A261', '#1F2933' ), array( '#2A9D8F', '#163C38', '#E9C46A', '#1F2933' ), array( '#D1495B', '#3A1520', '#00798C', '#1F2933' ) ),
@@ -431,6 +434,7 @@ final class Digitalisimo_AI_Site_Design {
 
 	/** Los colores propios del kit (`digi_*`) que usan las páginas por su id global. */
 	const KIT_COLORS = array(
+		'ink'          => 'Texto legible',
 		'light'        => 'Fondo claro',
 		'dark'         => 'Fondo oscuro',
 		'heading'      => 'Títulos',
@@ -484,7 +488,7 @@ final class Digitalisimo_AI_Site_Design {
 			'custom_typography'              => array(),
 			'body_background_background'     => 'classic',
 			'body_background_color'          => '#FFFFFF',
-			'body_color'                     => $c['text'],
+			'body_color'                     => $c['ink'],
 			'body_typography_typography'     => 'custom',
 			'body_typography_font_family'    => $f['body'],
 			'body_typography_font_size'      => $px( 17 ),
@@ -520,11 +524,21 @@ final class Digitalisimo_AI_Site_Design {
 	 * hizo el asistente conservan sus colores y letras propios (`custom_*` por su id) y los cortes del teléfono y la
 	 * tableta (`viewport_*`, `active_breakpoints`).
 	 */
-	public static function merge_kit( array $base, array $design ) {
+	public static function merge_kit( array $base, array $design, $keep_style = false ) {
 		// Del kit anterior no se heredan su nombre, logo, icono ni CSS propio, ni los globales de lo que pinta el diseño
 		// (un global gana al valor y pisaría los colores y la letra nuevos).
 		foreach ( array( 'site_name', 'site_description', 'site_logo', 'site_favicon', 'custom_css' ) as $key ) {
 			unset( $base[ $key ] );
+		}
+		// Un sitio que ya existe conserva su fondo, el color de su texto, de sus títulos y enlaces y su ancho (con sus
+		// globales), si los tenía definidos: el diseño nuevo no los fuerza (revisión del 2026-12-04).
+		if ( $keep_style ) {
+			$globals = is_array( $base['__globals__'] ?? null ) ? $base['__globals__'] : array();
+			foreach ( array_keys( $design ) as $key ) {
+				if ( preg_match( self::KEEP_STYLE, (string) $key ) && ( ( isset( $base[ $key ] ) && '' !== $base[ $key ] && array() !== $base[ $key ] ) || ! empty( $globals[ $key ] ) ) ) {
+					unset( $design[ $key ] );
+				}
+			}
 		}
 		$base = self::strip_globals( $base, array_keys( $design ) );
 		$out  = array_merge( $base, $design );
@@ -540,6 +554,9 @@ final class Digitalisimo_AI_Site_Design {
 		}
 		return $out;
 	}
+
+	/** Lo que un sitio que ya existe conserva de su kit al publicar un diseño nuevo (merge_kit()). */
+	const KEEP_STYLE = '/^(body_background_[a-z_]+|body_color|link_(normal|hover)_color|h[1-6]_color|container_width)$/';
 
 	/** Quita los globales (`__globals__`) de los controles que escribe el diseño: cuerpo, enlaces, botones, h1–h3 y tipografías. */
 	public static function strip_globals( array $settings, array $keys ) {

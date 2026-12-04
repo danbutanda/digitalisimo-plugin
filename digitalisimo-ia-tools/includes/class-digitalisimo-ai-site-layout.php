@@ -195,7 +195,7 @@ final class Digitalisimo_AI_Site_Layout {
 		if ( 0 === strpos( (string) $surface, 'light-on-' ) ) {
 			return 'on_' . substr( $surface, 9 );
 		}
-		return 'heading' === $kind ? 'heading' : 'text';
+		return 'heading' === $kind ? 'heading' : 'ink';
 	}
 
 	private function container( array $node, $parent, $top ) {

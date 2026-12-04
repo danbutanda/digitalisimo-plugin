@@ -463,13 +463,44 @@ final class Digitalisimo_AI_Site_Profile {
 		return esc_url_raw( 'https://' . $host . ( $parts['path'] ?? '' ) . ( isset( $parts['query'] ) ? '?' . $parts['query'] : '' ) );
 	}
 
+	/**
+	 * Un color en #RRGGBB, o '' si no es un color (o es transparente). Lee lo que guardan el kit y las páginas: #RGB,
+	 * #RGBA, #RRGGBB, #RRGGBBAA, rgb()/rgba() y hsl()/hsla() (revisión del 2026-12-04: rgba y hsl daban «sin marca»).
+	 */
 	public static function color( $v ) {
 		$v = strtolower( trim( is_scalar( $v ) ? (string) $v : '' ) );
-		if ( preg_match( '/^#?([0-9a-f]{3})$/', $v, $m ) ) {
-			$v = '#' . $m[1][0] . $m[1][0] . $m[1][1] . $m[1][1] . $m[1][2] . $m[1][2];
+		if ( preg_match( '/^#?([0-9a-f]{3,4})$/', $v, $m ) ) {
+			$h = $m[1];
+			$v = '#' . $h[0] . $h[0] . $h[1] . $h[1] . $h[2] . $h[2] . ( isset( $h[3] ) ? $h[3] . $h[3] : '' );
 		}
-		if ( preg_match( '/^#?([0-9a-f]{6})$/', $v, $m ) ) {
-			return '#' . strtoupper( $m[1] );
+		if ( preg_match( '/^#?([0-9a-f]{6})([0-9a-f]{2})?$/', $v, $m ) ) {
+			return isset( $m[2] ) && '00' === $m[2] ? '' : '#' . strtoupper( $m[1] );
+		}
+		$num = '\s*(-?[\d.]+)(%?)\s*';
+		if ( preg_match( '/^rgba?\(' . $num . '[,\s]' . $num . '[,\s]' . $num . '(?:[,\/]' . $num . ')?\)$/', $v, $m ) ) {
+			if ( isset( $m[7] ) && '' !== $m[7] && 0.0 === (float) $m[7] ) {
+				return '';
+			}
+			$c = array();
+			foreach ( array( 1, 3, 5 ) as $i ) {
+				$c[] = (int) round( max( 0, min( 255, '%' === $m[ $i + 1 ] ? (float) $m[ $i ] * 2.55 : (float) $m[ $i ] ) ) );
+			}
+			return vsprintf( '#%02X%02X%02X', $c );
+		}
+		if ( preg_match( '/^hsla?\(' . $num . '(?:deg)?[,\s]' . $num . '[,\s]' . $num . '(?:[,\/]' . $num . ')?\)$/', $v, $m ) ) {
+			if ( isset( $m[7] ) && '' !== $m[7] && 0.0 === (float) $m[7] ) {
+				return '';
+			}
+			$h = fmod( fmod( (float) $m[1], 360 ) + 360, 360 ) / 360;
+			$s = max( 0, min( 1, (float) $m[3] / 100 ) );
+			$l = max( 0, min( 1, (float) $m[5] / 100 ) );
+			$q = $l < 0.5 ? $l * ( 1 + $s ) : $l + $s - $l * $s;
+			$p = 2 * $l - $q;
+			$f = function ( $t ) use ( $p, $q ) {
+				$t = $t < 0 ? $t + 1 : ( $t > 1 ? $t - 1 : $t );
+				return $t < 1 / 6 ? $p + ( $q - $p ) * 6 * $t : ( $t < 1 / 2 ? $q : ( $t < 2 / 3 ? $p + ( $q - $p ) * ( 2 / 3 - $t ) * 6 : $p ) );
+			};
+			return sprintf( '#%02X%02X%02X', (int) round( $f( $h + 1 / 3 ) * 255 ), (int) round( $f( $h ) * 255 ), (int) round( $f( $h - 1 / 3 ) * 255 ) );
 		}
 		return '';
 	}
@@ -971,6 +1002,11 @@ final class Digitalisimo_AI_Site_Profile {
 	}
 
 	public static function file_colors( $file ) {
+		// Un logo enorme no se abre (memoria): más de 4000 px por lado, sin colores del logo.
+		$dims = is_readable( $file ) && function_exists( 'getimagesize' ) ? @getimagesize( $file ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- un archivo dañado no es un error.
+		if ( is_array( $dims ) && ( (int) $dims[0] > 4000 || (int) $dims[1] > 4000 ) ) {
+			return array();
+		}
 		if ( ! function_exists( 'imagecreatefromstring' ) || ! is_readable( $file ) || filesize( $file ) > 8 * MB_IN_BYTES ) {
 			return array();
 		}

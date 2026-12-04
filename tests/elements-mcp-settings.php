@@ -776,6 +776,12 @@ namespace {
 		check( array( 'a' => 1, 'b' => array( 'x' => 1 ) ) === $m::merge( array( 'a' => 1, 'b' => array( 'x' => 0, 'y' => 2 ) ), array( 'b' => array( 'x' => 1 ) ) ), 'merge: un valor anidado (no __globals__) se reemplaza entero' );
 		check( array( 'a' => 1 ) === $m::merge( array( 'a' => 1, '__globals__' => array( 'k' => 'g' ) ), array( '__globals__' => array( 'k' => null ) ) ), 'merge: __globals__ vacío se quita' );
 		check( array( 'a' => null ) === $m::merge( array( 'a' => 1 ), array( 'a' => null ), false ), 'merge sin borrado: null se guarda como null' );
+		// Revisión del 2026-12-04 (colores del sitio): una lista global con un solo color no borra los demás.
+		$kitc = array( 'system_colors' => array( array( '_id' => 'primary', 'title' => 'Primario', 'color' => '#C8102E' ), array( '_id' => 'secondary', 'title' => 'Secundario', 'color' => '#006847' ) ), 'custom_colors' => array( array( '_id' => 'a1', 'title' => 'Crema', 'color' => '#FFF8E7' ), array( '_id' => 'b2', 'title' => 'Oro', 'color' => '#D4AF37' ) ) );
+		$got  = $m::merge( $kitc, array( 'system_colors' => array( array( '_id' => 'primary', 'color' => '#1E40AF' ) ), 'custom_colors' => array( array( '_id' => 'c3', 'title' => 'Nuevo', 'color' => '#123456' ), array( '_id' => 'b2', '_remove' => true ) ) ) );
+		check( array( array( '_id' => 'primary', 'title' => 'Primario', 'color' => '#1E40AF' ), array( '_id' => 'secondary', 'title' => 'Secundario', 'color' => '#006847' ) ) === $got['system_colors'], 'merge: system_colors se combina por _id (el secundario no enviado se queda)' );
+		check( array( array( '_id' => 'a1', 'title' => 'Crema', 'color' => '#FFF8E7' ), array( '_id' => 'c3', 'title' => 'Nuevo', 'color' => '#123456' ) ) === $got['custom_colors'], 'merge: custom_colors agrega, conserva lo no enviado y quita sólo con _remove' );
+		check( $kitc['system_colors'] === $m::merge( $kitc, array( 'system_colors' => array( array( '_id' => 'secondary', '_remove' => true ) ) ) )['system_colors'], 'merge: los colores del sistema no se quitan' );
 	}
 
 	echo "\n{$GLOBALS['ms_checks']} comprobaciones, {$GLOBALS['ms_failures']} fallas" . ( empty( $GLOBALS['ms_php_errors'] ) ? '' : ", {$GLOBALS['ms_php_errors']} avisos de PHP" ) . "\n";
