@@ -380,7 +380,7 @@ foreach ( $secret_names as $i => $k ) {
 }
 // Lo público sigue a la vista: las palabras clave de Google y las claves públicas.
 check( false !== strpos( $all_rows( $C::build( $seo, array( 'post_id' => 501, 'keywords' => 'plomería torreón' ), 'write' ) ), 'plomería torreón' ), 'T11: las palabras clave de Google se ven' );
-check( false !== strpos( $all_rows( $C::build( $odd, array( 'focus_keyword' => 'plomería', 'palabras_clave' => 'tubos', 'name' => 'x' ), 'write' ) ), '' ) && false !== strpos( Digitalisimo_AI_Assistant_Tools::card( array( 'publishable_key' => 'pk_1', 'focus_keyword' => 'plomería' ) )[0], 'pk_1' ) && false !== strpos( Digitalisimo_AI_Assistant_Tools::card( array( 'focus_keyword' => 'plomería' ) )[0], 'plomería' ), 'T11: una clave pública y la palabra clave no se ocultan' );
+check( false === strpos( $all_rows( $C::build( $odd, array( 'focus_keyword' => 'plomería', 'palabras_clave' => 'tubos', 'name' => 'x' ), 'write' ) ), '(oculto)' ) && false !== strpos( Digitalisimo_AI_Assistant_Tools::card( array( 'publishable_key' => 'pk_1', 'focus_keyword' => 'plomería' ) )[0], 'pk_1' ) && false !== strpos( Digitalisimo_AI_Assistant_Tools::card( array( 'focus_keyword' => 'plomería' ) )[0], 'plomería' ), 'T11: una clave pública y la palabra clave no se ocultan' );
 
 // 2. Todo texto que no es de diseño se ve, con un nombre llano por su clave.
 $card = $C::build( $compose, array( 'post_id' => 501, 'xml_structure' => '<e-component configuration-id="k"></e-component>', 'element_config' => array( 'k' => array( 'component_id' => 9, 'overrides' => array( 'telefono' => '871 123 4567', 'precio' => '$99', 'cta' => 'Llámanos' ) ) ) ), 'write' );
