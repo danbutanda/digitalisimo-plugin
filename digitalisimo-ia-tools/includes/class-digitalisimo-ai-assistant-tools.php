@@ -123,7 +123,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * tocar la página: sus errores 4xx son previos (los posteriores al guardado son 500). Autor, categorías y etiquetas
 	 * (Digitalisimo_AI_Post_Terms) también: resuelve todo antes de escribir y lo que falla después es 500.
 	 */
-	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_' );
+	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_post_manage_' );
 	/** La huella del contenido que dejó la última generación o edición del Asistente (para saber si alguien lo tocó). */
 	const STAMP_META     = '_digitalisimo_ai_assistant_stamp';
 
