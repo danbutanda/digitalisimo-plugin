@@ -126,6 +126,7 @@ final class Skydropx {
 			'create_shipping_line' => false,
 			'confirm'              => false,
 			'prefer'               => 'cheapest',
+			'release'              => false,
 		);
 		foreach ( $input as $key => $value ) {
 			$key = (string) $key;

@@ -1088,7 +1088,7 @@ PHP
 	}
 	$schema = Tools::input_schema( 'skydropx' );
 	check( 'object' === $schema['type'] && false === $schema['additionalProperties'] && array( 'action' ) === $schema['required'], 'Entrada cerrada con action obligatoria.' );
-	check( Skydropx_Tool::actions() === $schema['properties']['action']['enum'] && 14 === count( Skydropx_Tool::actions() ), 'action con enum de catorce acciones (nueve más las cinco de guías).' );
+	check( Skydropx_Tool::actions() === $schema['properties']['action']['enum'] && 15 === count( Skydropx_Tool::actions() ), 'action con enum de quince acciones (nueve más las seis de guías).' );
 	check( false === strpos( json_encode( $schema ), '"post_id"' ), 'Nunca la clave post_id.' );
 	foreach ( $schema['properties'] as $key => $prop ) {
 		check( isset( $prop['type'], $prop['description'] ) && '' !== $prop['description'], "Cada parámetro con tipo y descripción: $key" );
@@ -1103,7 +1103,7 @@ PHP
 	foreach ( Skydropx_Tool::PARAMS as $action => $params ) {
 		check( ! array_diff( $params, array_keys( $schema['properties'] ) ), "Parámetros de $action en el esquema." );
 	}
-	check( array( 'status', 'audit_products', 'quote', 'shipments', 'get_shipment', 'label' ) === Skydropx_Tool::READ_ACTIONS && array( 'update_products', 'set_tracking', 'resync' ) === Skydropx_Tool::WRITE_ACTIONS && array( 'label_options', 'batch_options' ) === Skydropx_Tool::LABEL_READ_ACTIONS && array( 'create_label', 'cancel_label', 'create_labels' ) === Skydropx_Tool::MONEY_ACTIONS, 'Lecturas, escrituras y guías.' );
+	check( array( 'status', 'audit_products', 'quote', 'shipments', 'get_shipment', 'label' ) === Skydropx_Tool::READ_ACTIONS && array( 'update_products', 'set_tracking', 'resync' ) === Skydropx_Tool::WRITE_ACTIONS && array( 'label_options', 'batch_options' ) === Skydropx_Tool::LABEL_READ_ACTIONS && array( 'create_label', 'cancel_label', 'create_labels' ) === Skydropx_Tool::MONEY_ACTIONS && array( 'refresh_label' ) === Skydropx_Tool::LABEL_WRITE_ACTIONS, 'Lecturas, escrituras y guías.' );
 	foreach ( Skydropx_Tool::actions() as $action ) {
 		check( Skydropx_Tool::is_write( $action ) === Tools::is_write( 'skydropx', $action ), "Tools::is_write coincide: $action" );
 	}
@@ -1653,5 +1653,5 @@ PHP
 	check( 1 === preg_match( '/^compat-ok (\d+)$/m', $out, $m ), 'Subproceso de otra versión del plugin: ' . trim( $out ) );
 	$GLOBALS['sk_checks'] += (int) $m[1];
 
-	echo "Skydropx en el MCP de Elements: {$GLOBALS['sk_checks']} comprobaciones en verde (registro condicionado, catorce acciones, permisos, modos, bitácora, unidades, lote con tope, metas del plugin, ningún secreto y otra versión sin piezas).\n";
+	echo "Skydropx en el MCP de Elements: {$GLOBALS['sk_checks']} comprobaciones en verde (registro condicionado, quince acciones, permisos, modos, bitácora, unidades, lote con tope, metas del plugin, ningún secreto y otra versión sin piezas).\n";
 }

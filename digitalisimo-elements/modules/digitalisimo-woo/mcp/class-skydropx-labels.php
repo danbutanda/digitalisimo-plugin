@@ -69,7 +69,29 @@ final class Skydropx_Labels {
 	const UNKNOWN = 'digitalisimo_woo_mcp_skydropx_unknown';
 
 	/** Estados de una guía guardada que ya no cuentan como guía del pedido. */
-	const GONE = array( 'cancelled', 'failed', 'rejected' );
+	const GONE = array( 'cancelled', 'failed', 'rejected', 'released' );
+
+	/** Registro por pedido en la base («pagando» o «pagada»), leído sin caché: lo que otra petición escribió se ve. */
+	const LEDGER = 'digitalisimo_skydropx_guia_state_';
+
+	/** Códigos de confirmación (por usuario) y su vida: de un solo uso, atados a lo que muestra la tarjeta. */
+	const CODE_CACHE = 'digitalisimo_woo_skydropx_guia_c_';
+	const CODE_TTL   = 900;
+
+	/** Cuánto se puede repetir la tarifa de una guía dudosa (Skydropx guarda la respuesta 96 horas). */
+	const REPLAY_TTL = 345600;
+
+	/** Pedidos a los que no se les hace guía. */
+	const BLOCKED_STATUSES = array(
+		'cancelled'      => 'está cancelado',
+		'refunded'       => 'está reembolsado',
+		'failed'         => 'tiene el pago fallido',
+		'trash'          => 'está en la papelera',
+		'checkout-draft' => 'es un borrador del pago',
+	);
+
+	/** Metas en las que los complementos de direcciones de México guardan la colonia (sin ella el campo va vacío). */
+	const COLONIA_META = array( '_%s_colonia', '%s_colonia', '_%s_neighborhood', '%s_neighborhood', '_%s_suburb' );
 
 	/** Token de esta petición (para no pedirlo dos veces y para borrarlo de cualquier texto). @var string */
 	private static $token = '';
@@ -96,6 +118,22 @@ final class Skydropx_Labels {
 					return self::input_error( 'choice es el código de la opción que dio label_options (10 letras y números).' );
 				}
 				$plan['choice'] = $input['choice'];
+			}
+		}
+		$plan['confirm_code'] = '';
+		if ( array_key_exists( 'confirm_code', $input ) ) {
+			if ( ! is_string( $input['confirm_code'] ) || 1 !== preg_match( '/^[a-f0-9]{16}$/', $input['confirm_code'] ) ) {
+				return self::input_error( 'confirm_code es el código que devolvió la tarjeta (16 letras y números).' );
+			}
+			$plan['confirm_code'] = $input['confirm_code'];
+		}
+		if ( 'refresh_label' === $action ) {
+			$plan['release'] = false;
+			if ( array_key_exists( 'release', $input ) ) {
+				if ( ! is_bool( $input['release'] ) ) {
+					return self::input_error( 'release es true o false.' );
+				}
+				$plan['release'] = $input['release'];
 			}
 		}
 		if ( 'cancel_label' === $action ) {
@@ -155,6 +193,8 @@ final class Skydropx_Labels {
 				return self::do_create_label( $plan );
 			case 'cancel_label':
 				return self::do_cancel_label( $plan );
+			case 'refresh_label':
+				return self::do_refresh_label( $plan );
 			case 'batch_options':
 				return self::do_batch_options( $plan );
 			case 'create_labels':
@@ -173,7 +213,7 @@ final class Skydropx_Labels {
 		}
 		$number   = self::number_of( $order );
 		$existing = self::existing( $order );
-		if ( $existing && 'pending' !== $existing['status'] ) {
+		if ( $existing ) {
 			return array(
 				'ok'     => true,
 				'tool'   => Skydropx_Tool::TOOL,
@@ -186,9 +226,15 @@ final class Skydropx_Labels {
 					'options'      => array(),
 				),
 				'notice' => 'unknown' === $existing['status']
-					? self::has_label_text( $number, $existing ) . ' Para no pagar dos, vuelve a pedirla con create_label (order_id y confirm:true, sin choice): repito la misma opción y Skydropx no la cobra otra vez.'
-					: self::has_label_text( $number, $existing ) . ' No hace falta otra; si de verdad necesitas una nueva, primero hay que cancelar esa.',
+					? self::has_label_text( $number, $existing ) . ' Antes de intentar otra, revisa en tu panel de Skydropx si ya existe una guía de este pedido. Si no existe, puedo repetir la misma opción (create_label sin choice: Skydropx no la cobra dos veces si ya se había hecho) o liberar el pedido (refresh_label con release:true).'
+					: ( in_array( $existing['status'], array( 'pending', 'cancel_requested' ), true )
+						? self::has_label_text( $number, $existing ) . ' Para saber cómo va, usa refresh_label.'
+						: self::has_label_text( $number, $existing ) . ' No hace falta otra; si de verdad necesitas una nueva, primero hay que cancelar esa.' ),
 			);
+		}
+		$blocked = self::blocked( $order );
+		if ( '' !== $blocked ) {
+			return self::fail( 'order_status', 'El pedido ' . $number . ' ' . $blocked . ': no hago su guía. No se cobró nada.', 422 );
 		}
 		$ready = self::ready();
 		if ( is_wp_error( $ready ) ) {
@@ -226,6 +272,11 @@ final class Skydropx_Labels {
 		set_transient( self::quote_key( $plan['id'] ), $choices, self::QUOTE_TTL );
 		$balance = self::balance();
 		$setup   = self::setup_missing( true );
+		$check   = self::shipment_data( $order, true );
+		if ( is_wp_error( $check ) && in_array( $check->get_error_code(), array( self::NOTHING . 'too_long', self::NOTHING . 'data' ), true ) ) {
+			// Cotizar no lo necesita, pagar sí: que la persona lo sepa antes de elegir.
+			$setup[] = rtrim( str_replace( ' No se cobró nada.', '', $check->get_error_message() ), '.' );
+		}
 		$data  = array(
 			'order_id'           => $plan['id'],
 			'order_number'       => $number,
@@ -258,36 +309,57 @@ final class Skydropx_Labels {
 			return $order;
 		}
 		$existing = self::existing( $order );
-		if ( $existing && 'pending' === $existing['status'] && '' !== $existing['shipment_id'] ) {
-			// Ya se pagó y Skydropx la estaba generando: sólo se pregunta cómo va. Nada se cobra otra vez.
-			$ready = self::ready();
-			if ( is_wp_error( $ready ) ) {
-				return $ready;
-			}
-			return self::finish_pending( $order, $existing );
+		$doubtful = $existing && 'unknown' === $existing['status'];
+		$result   = self::create_label_for( $order, $plan, $existing, $doubtful );
+		// Mientras el pedido esté «no se sabe», ningún error dice «no se cobró nada» ni lo libera.
+		if ( $doubtful && is_wp_error( $result ) && 0 === strpos( (string) $result->get_error_code(), self::NOTHING ) ) {
+			return self::doubtful_error( $order, $result );
 		}
-		if ( $existing && 'unknown' !== $existing['status'] ) {
+		return $result;
+	}
+
+	private static function create_label_for( $order, array $plan, $existing, bool $doubtful ) {
+		if ( $existing && 'pending' === $existing['status'] ) {
+			// Ya se pagó y Skydropx la estaba generando: sólo se pregunta cómo va. Nada se cobra otra vez.
+			return self::do_refresh_label( array_merge( $plan, array( 'action' => 'refresh_label', 'release' => false ) ), $order );
+		}
+		if ( $existing && ! $doubtful ) {
 			return self::fail( 'has_label', self::has_label_text( self::number_of( $order ), $existing ) . ' No hice otra ni se cobró nada. Si necesitas una nueva, primero cancela esa.', 422 );
+		}
+		if ( ! $doubtful ) {
+			$blocked = self::blocked( $order );
+			if ( '' !== $blocked ) {
+				return self::fail( 'order_status', 'El pedido ' . self::number_of( $order ) . ' ' . $blocked . ': no hago su guía. No se cobró nada.', 422 );
+			}
+		}
+		if ( $doubtful && time() - (int) ( $existing['started_ts'] ?? 0 ) > self::REPLAY_TTL ) {
+			return self::doubtful_error( $order, null, 'Pasaron más de 4 días y ya no puedo repetir la misma opción sin riesgo de pagar dos veces.' );
 		}
 		$picked = self::picked( $order, $plan['choice'], $existing );
 		if ( is_wp_error( $picked ) ) {
 			return $picked;
 		}
+		$bind = self::bind_label( (int) $order->get_id(), $picked['rate'] );
 		if ( ! $plan['confirm'] ) {
-			return self::needs_confirmation( 'create_label', $plan, self::card( null, Skydropx_Tool::ABILITY, array( 'action' => 'create_label', 'order_id' => $plan['id'], 'choice' => $plan['choice'] ) ) );
+			return self::needs_confirmation( 'create_label', $plan, self::card( null, Skydropx_Tool::ABILITY, array( 'action' => 'create_label', 'order_id' => (int) $order->get_id(), 'choice' => $plan['choice'] ) ) );
 		}
-		$quote = array( 'quotation_id' => $picked['quotation_id'] );
-		$rate  = $picked['rate'];
+		if ( ! self::take_code( $plan['confirm_code'], $bind ) ) {
+			return self::code_error();
+		}
 		self::long_request();
 		$ready = self::ready( true );
 		if ( is_wp_error( $ready ) ) {
 			return $ready;
 		}
-		$balance = self::balance();
-		if ( null !== $balance && $balance + 0.005 < $rate['total'] ) {
-			return self::fail( 'balance', 'Tu saldo de Skydropx es de ' . self::money( $balance, $rate['currency'] ) . ' y esta guía cuesta ' . self::money( $rate['total'], $rate['currency'] ) . '. No alcanza, así que no hice la guía ni se cobró nada. Recarga saldo en Skydropx y vuelve a intentarlo.', 402 );
+		$rate = $picked['rate'];
+		if ( ! $doubtful ) {
+			// Con una guía dudosa el saldo no dice nada (pudo cobrarse ya): Skydropx decide al repetir la misma tarifa.
+			$balance = self::balance();
+			if ( null !== $balance && $balance + 0.005 < $rate['total'] ) {
+				return self::fail( 'balance', 'Tu saldo de Skydropx es de ' . self::money( $balance, $rate['currency'] ) . ' y esta guía cuesta ' . self::money( $rate['total'], $rate['currency'] ) . '. No alcanza, así que no hice la guía ni se cobró nada. Recarga saldo en Skydropx y vuelve a intentarlo.', 402 );
+			}
 		}
-		$made = self::make( $order, (string) $quote['quotation_id'], $rate );
+		$made = self::make( $order, (string) $picked['quotation_id'], $rate, true, $doubtful );
 		if ( is_wp_error( $made ) ) {
 			return $made;
 		}
@@ -297,6 +369,32 @@ final class Skydropx_Labels {
 			'action' => 'create_label',
 			'data'   => $made,
 			'notice' => $made['text'],
+		);
+	}
+
+	/**
+	 * El error de un pedido «no se sabe»: sin el prefijo de «nada se cobró», sin liberarlo y diciendo en llano qué revisar.
+	 *
+	 * @param \WP_Error|null $why Lo que pasó en este intento (se traduce, nunca se repite su «no se cobró nada»).
+	 */
+	private static function doubtful_error( $order, $why = null, string $extra = '' ): \WP_Error {
+		$number = self::number_of( $order );
+		$reason = $extra;
+		if ( '' === $reason && is_wp_error( $why ) ) {
+			$code   = substr( (string) $why->get_error_code(), strlen( self::NOTHING ) );
+			$hints  = array(
+				'confirm_code' => 'Falta confirmar con el código de la tarjeta.',
+				'connect'      => 'No puedo entrar a tu cuenta de Skydropx: revisa tu Client ID y tu Client Secret.',
+				'auth'         => 'No puedo entrar a tu cuenta de Skydropx: revisa tu Client ID y tu Client Secret.',
+				'setup'        => 'Falta completar «Guías de Skydropx» en WooCommerce → Ajustes → Envío.',
+				'busy'         => 'Otra petición está revisando ese mismo pedido.',
+			);
+			$reason = $hints[ $code ] ?? '';
+		}
+		return new \WP_Error(
+			self::UNKNOWN,
+			'No sé si Skydropx hizo la guía del pedido ' . $number . '. ' . ( '' !== $reason ? $reason . ' ' : '' ) . 'Antes de intentar otra, revisa en tu panel de Skydropx si ya existe una guía de este pedido. Si existe, no hagas otra. Si no existe, pídeme «revisa la guía del pedido ' . $number . '» para liberarlo.',
+			array( 'status' => 409 )
 		);
 	}
 
@@ -337,40 +435,74 @@ final class Skydropx_Labels {
 		return substr( hash( 'sha256', get_current_blog_id() . '|' . $order_id . '|' . $quotation_id . '|' . $rate['rate_id'] . '|' . $rate['total'] . '|' . $rate['currency'] ), 0, 10 );
 	}
 
+	// -----------------------------------------------------------------------------------------------------------------
+	// El código de confirmación: de un solo uso, 15 minutos, atado a lo que muestra la tarjeta.
+
+	private static function bind_label( int $order_id, array $rate ): array {
+		return array( 'create_label', $order_id, (string) $rate['rate_id'], number_format( (float) $rate['total'], 2, '.', '' ), (string) $rate['currency'] );
+	}
+
+	/** Emite un código para lo que la tarjeta muestra (sólo el servidor lo conoce y lo guarda). */
+	private static function issue_code( array $bind ): string {
+		$code = bin2hex( random_bytes( 8 ) );
+		set_transient( self::CODE_CACHE . (int) get_current_user_id() . '_' . $code, array( 'bind' => $bind, 'expires' => time() + self::CODE_TTL ), self::CODE_TTL );
+		return $code;
+	}
+
+	/** ¿Es un código vigente, de este usuario y para exactamente esto? Se gasta al comprobarlo, sirva o no. */
+	private static function take_code( string $code, array $bind ): bool {
+		if ( 1 !== preg_match( '/^[a-f0-9]{16}$/', $code ) ) {
+			return false;
+		}
+		$key   = self::CODE_CACHE . (int) get_current_user_id() . '_' . $code;
+		$saved = get_transient( $key );
+		delete_transient( $key );
+		return is_array( $saved ) && isset( $saved['bind'], $saved['expires'] ) && time() <= (int) $saved['expires'] && $saved['bind'] === $bind;
+	}
+
+	private static function code_error(): \WP_Error {
+		return self::fail( 'confirm_code', 'Para cobrar hace falta el código de confirmación de la tarjeta (sirve una sola vez y dura ' . (int) ( self::CODE_TTL / 60 ) . ' minutos). No hice nada ni se cobró nada: pide primero la tarjeta (la misma llamada sin confirm), enséñasela a la persona y, si dice que sí, repite con confirm:true y su confirm_code.', 422 );
+	}
+
 	/**
-	 * Hace la guía de un pedido con una tarifa ya elegida: candado, envío, espera (salvo `$wait` false: el lote espera
-	 * todas juntas) y guardado. Devuelve los datos de la guía o el error (con `NOTHING` si no se cobró, `UNKNOWN` si no
-	 * se sabe).
+	 * Hace la guía de un pedido con una tarifa ya elegida: candado, registro fresco, envío, espera (salvo `$wait` false:
+	 * el lote espera todas juntas) y guardado. `$doubtful`: el pedido ya estaba «no se sabe» antes de este intento.
+	 * Devuelve los datos de la guía o el error (con `NOTHING` sólo si de verdad no se cobró, `UNKNOWN` si no se sabe).
 	 */
-	private static function make( $order, string $quotation_id, array $rate, bool $wait = true ) {
+	private static function make( $order, string $quotation_id, array $rate, bool $wait = true, bool $doubtful = false ) {
 		$order_id = (int) $order->get_id();
 		$shipment = self::shipment_data( $order, true );
 		if ( is_wp_error( $shipment ) ) {
-			return $shipment;
+			return $doubtful ? self::doubtful_error( $order, $shipment ) : $shipment;
 		}
 		$key = self::idempotency_key( $order_id, $quotation_id, (string) $rate['rate_id'] );
 		// Un candado POR PEDIDO (no por tarifa): dos pestañas con opciones distintas, el Asistente y el MCP a la vez, o un
 		// lote y una guía suelta, nunca pagan dos guías del mismo pedido.
 		if ( ! self::lock( $order_id ) ) {
-			$before = self::existing( $order );
-			return self::fail(
-				'busy',
-				$before && 'unknown' === $before['status']
-					? 'Hace poco no supe si Skydropx hizo la guía del pedido ' . self::number_of( $order ) . '. Para no pagarla dos veces, espera unos minutos y vuelve a pedirla: repito la misma opción y Skydropx no la cobra otra vez.'
-					: 'La guía del pedido ' . self::number_of( $order ) . ' ya se está haciendo (otro clic llegó primero). No se cobró dos veces: espera unos segundos y revisa el pedido.',
-				409
-			);
+			return $doubtful
+				? self::doubtful_error( $order, null, 'Otra petición está revisando ese mismo pedido.' )
+				: self::fail( 'busy', 'La guía del pedido ' . self::number_of( $order ) . ' ya se está haciendo (otro clic llegó primero). No se cobró dos veces: espera unos segundos y revisa el pedido.', 409 );
 		}
-		// Ya con el candado, el pedido se lee de nuevo: otra petición pudo guardar su guía mientras tanto.
-		$fresh = function_exists( 'wc_get_order' ) ? wc_get_order( $order_id ) : null;
-		$order = is_object( $fresh ) ? $fresh : $order;
-		$now   = self::existing( $order );
+		// Ya con el candado: el pedido se lee de nuevo (sin la caché de esta petición) y, sobre todo, su registro en la
+		// base de datos, que otra petición pudo escribir mientras tanto.
+		if ( method_exists( $order, 'read_meta_data' ) ) {
+			$order->read_meta_data( true );
+		}
+		$now = self::existing( $order );
 		if ( $now && ! ( 'unknown' === $now['status'] && ( $now['key'] ?? '' ) === $key ) ) {
 			self::unlock( $order_id );
+			if ( 'unknown' === $now['status'] || $doubtful ) {
+				return self::doubtful_error( $order );
+			}
 			return self::fail( 'has_label', self::has_label_text( self::number_of( $order ), $now ) . ' No hice otra ni se cobró nada.', 422 );
+		}
+		if ( '' === self::token() ) {
+			self::unlock( $order_id );
+			return $doubtful ? self::doubtful_error( $order, null, 'No puedo entrar a tu cuenta de Skydropx: revisa tu Client ID y tu Client Secret.' ) : self::fail( 'auth', 'Skydropx no aceptó tu Client ID y tu Client Secret: revísalos en WooCommerce → Ajustes → Envío → Guías de Skydropx. No se cobró nada.', 422 );
 		}
 		// Antes de pagar, el pedido anota la tarifa: si la petición se corta después del cobro, la guía no se pierde ni se
 		// paga otra (el siguiente intento repite ESTA tarifa y Skydropx devuelve el mismo envío).
+		$started = $now && 'unknown' === $now['status'] ? (int) ( $now['started_ts'] ?? time() ) : time();
 		self::store(
 			$order,
 			array(
@@ -378,9 +510,11 @@ final class Skydropx_Labels {
 				'quotation_id' => $quotation_id,
 				'rate'         => $rate,
 				'key'          => $key,
-				'started'      => gmdate( 'Y-m-d\TH:i:s\Z' ),
+				'started'      => gmdate( 'Y-m-d\TH:i:s\Z', $started ),
+				'started_ts'   => $started,
 			)
 		);
+		self::ledger_set( $order_id, array( 's' => 'paying', 'key' => $key, 't' => $started ) );
 		$order->save();
 		$settings = self::settings();
 		$package  = array(
@@ -406,30 +540,103 @@ final class Skydropx_Labels {
 			)
 		);
 		$code     = (int) $answer['code'];
-		$data     = $code >= 200 && $code < 300 ? self::shipment_of( $answer['json'] ) : null;
-		if ( 0 === $code || $code >= 500 || 409 === $code || ( $data && '' === $data['id'] ) ) {
-			// No se sabe si Skydropx la hizo: el candado se queda (vence solo) y el pedido recuerda la tarifa.
-			return new \WP_Error( self::UNKNOWN, 'No sé si Skydropx hizo la guía del pedido ' . self::number_of( $order ) . ': ' . ( 409 === $code ? 'todavía la está procesando.' : 'no respondió bien.' ) . ' No la pidas en el panel de Skydropx todavía: en unos minutos vuelve a pedirla aquí; repito la misma opción y Skydropx no la cobra dos veces.', array( 'status' => 0 === $code ? 504 : ( $code >= 500 || 409 === $code ? $code : 502 ) ) );
+		if ( -1 === $code ) {
+			// No se mandó nada (el token se perdió a medio camino): vuelve a como estaba.
+			if ( ! $doubtful ) {
+				self::store( $order, array( 'status' => 'rejected', 'key' => $key ) );
+				self::ledger_set( $order_id, null );
+				$order->save();
+			}
+			self::unlock( $order_id );
+			return $doubtful ? self::doubtful_error( $order, null, 'No puedo entrar a tu cuenta de Skydropx: revisa tu Client ID y tu Client Secret.' ) : self::fail( 'auth', 'Skydropx no aceptó tu Client ID y tu Client Secret: revísalos en WooCommerce → Ajustes → Envío → Guías de Skydropx. No se cobró nada.', 422 );
+		}
+		$data = $code >= 200 && $code < 300 ? self::shipment_of( $answer['json'] ) : null;
+		if ( $code < 200 || $code >= 500 || 409 === $code || ( $code >= 300 && $code < 400 ) || ( $data && '' === $data['id'] ) ) {
+			// No se sabe si Skydropx la hizo (sin respuesta, 5xx, «en proceso», una redirección o un 2xx sin envío): el
+			// candado se queda (vence solo) y el pedido recuerda la tarifa.
+			return self::doubtful_error( $order, null, 409 === $code ? 'Skydropx dice que todavía la está procesando.' : 'Skydropx no respondió bien.' );
 		}
 		if ( $code >= 400 ) {
-			// Skydropx dijo que no: no hay guía ni cobro. El pedido queda libre.
-			self::store( $order, array( 'status' => 'rejected', 'key' => $key ) );
-			$order->save();
 			self::unlock( $order_id );
+			if ( $doubtful ) {
+				// Un «no» al REPETIR no prueba que la primera vez no se hiciera: sigue dudoso.
+				return self::doubtful_error( $order, null, 'Al repetirla, Skydropx respondió: ' . rtrim( self::error_text( $answer['json'] ), '.' ) . '.' );
+			}
+			// Skydropx dijo que no a la primera: no hay guía ni cobro. El pedido queda libre.
+			self::store( $order, array( 'status' => 'rejected', 'key' => $key ) );
+			self::ledger_set( $order_id, null );
+			$order->save();
 			return self::fail( 'rejected', self::rejection( $answer, $rate ), 402 === $code ? 402 : 422 );
 		}
 		$data = $wait ? self::wait_shipment( $data ) : $data;
 		if ( 'failed' === $data['status'] ) {
-			self::store( $order, array( 'status' => 'failed', 'shipment_id' => $data['id'], 'key' => $key ) );
-			$order->add_order_note( 'Skydropx dijo que no pudo hacer la guía de envío' . ( '' !== $data['error'] ? ': ' . self::plain( $data['error'] ) : '' ) . '.' );
-			$order->save();
+			self::mark_failed( $order, $data, $key );
 			self::unlock( $order_id );
 			// No se da por «no se hizo nada»: el envío llegó a existir en Skydropx.
-			return new \WP_Error( 'digitalisimo_woo_mcp_skydropx_label_failed', 'Skydropx dijo que no pudo hacer la guía del pedido ' . self::number_of( $order ) . ( '' !== $data['error'] ? ': ' . self::plain( $data['error'] ) : '' ) . '. Antes de intentar otra vez, revisa en tu saldo de Skydropx si se descontó; si fue así, pídele a Skydropx que te lo regrese.', array( 'status' => 502 ) );
+			return new \WP_Error( 'digitalisimo_woo_mcp_skydropx_label_failed', self::failed_text( self::number_of( $order ), $data['error'] ), array( 'status' => 502 ) );
 		}
 		$saved = self::save_label( $order, $data, $rate, $quotation_id, $key );
 		self::unlock( $order_id );
 		return $saved;
+	}
+
+	private static function mark_failed( $order, array $data, string $key ): void {
+		self::store( $order, array( 'status' => 'failed', 'shipment_id' => $data['id'], 'key' => $key ) );
+		self::ledger_set( (int) $order->get_id(), null );
+		$order->add_order_note( 'Skydropx dijo que no pudo hacer la guía de envío' . ( '' !== $data['error'] ? ': ' . self::plain( $data['error'] ) : '' ) . '.' );
+		$order->save();
+	}
+
+	private static function failed_text( string $number, string $error ): string {
+		return 'Skydropx dijo que no pudo hacer la guía del pedido ' . $number . ( '' !== $error ? ': ' . self::plain( $error ) : '' ) . '. Revisa en tu saldo de Skydropx si se descontó; si fue así, pídele a Skydropx que te lo regrese. Después ya puedes hacer otra guía para ese pedido.';
+	}
+
+	// -----------------------------------------------------------------------------------------------------------------
+	// El registro de cada pedido en la base de datos («pagando» o «pagada»), leído sin caché.
+
+	public static function ledger_name( int $order_id ): string {
+		return self::LEDGER . (int) get_current_blog_id() . '_' . $order_id;
+	}
+
+	/** El registro del pedido (`s`: paying o paid, `key`, `t`, `sid`), o null. Directo de la base, sin caché. */
+	private static function ledger_get( int $order_id ) {
+		global $wpdb;
+		$name = self::ledger_name( $order_id );
+		if ( isset( $wpdb ) && is_object( $wpdb ) && isset( $wpdb->options ) && method_exists( $wpdb, 'get_var' ) ) {
+			$raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+		} else {
+			$raw = get_option( $name, null );
+		}
+		$value = is_string( $raw ) ? json_decode( $raw, true ) : null;
+		return is_array( $value ) && isset( $value['s'] ) ? $value : null;
+	}
+
+	/** Escribe (o borra con null) el registro del pedido, directo en la base. */
+	private static function ledger_set( int $order_id, $value ): void {
+		global $wpdb;
+		$name = self::ledger_name( $order_id );
+		$db   = isset( $wpdb ) && is_object( $wpdb ) && isset( $wpdb->options ) && method_exists( $wpdb, 'replace' );
+		if ( null === $value ) {
+			if ( $db ) {
+				$wpdb->delete( $wpdb->options, array( 'option_name' => $name ) );
+			} else {
+				delete_option( $name );
+			}
+			return;
+		}
+		$json = (string) wp_json_encode( $value );
+		if ( $db ) {
+			$wpdb->replace(
+				$wpdb->options,
+				array(
+					'option_name'  => $name,
+					'option_value' => $json,
+					'autoload'     => 'no',
+				)
+			);
+		} else {
+			update_option( $name, $json, false );
+		}
 	}
 
 	/** Nombre del candado de un pedido (una fila de wp_options, sin carga automática). */
@@ -478,9 +685,9 @@ final class Skydropx_Labels {
 		delete_option( $name );
 	}
 
-	/** Guarda la guía en el pedido (meta, rastreo que lee el plugin y nota) y arma lo que se responde. */
+	/** Guarda la guía en el pedido (meta, registro, rastreo que lee el plugin y nota) y arma lo que se responde. */
 	private static function save_label( $order, array $data, array $rate, string $quotation_id, string $key ): array {
-		$pending = '' === $data['tracking'] || '' === $data['label_url'];
+		$pending = 'active' !== $data['status'];
 		$record  = array(
 			'status'       => $pending ? 'pending' : 'active',
 			'shipment_id'  => $data['id'],
@@ -498,46 +705,13 @@ final class Skydropx_Labels {
 			'created'      => gmdate( 'Y-m-d\TH:i:s\Z' ),
 		);
 		self::store( $order, $record );
+		self::ledger_set( (int) $order->get_id(), array( 's' => 'paid', 'key' => $key, 't' => time(), 'sid' => (string) $data['id'] ) );
 		if ( ! $pending ) {
 			self::set_tracking_meta( $order, $record );
 		}
 		$order->add_order_note( self::note_created( $record ) );
 		$order->save();
 		return self::label_result( $order, $record, false );
-	}
-
-	/** Una guía pagada que Skydropx seguía generando: se consulta otra vez, sin cobrar. */
-	private static function finish_pending( $order, array $existing ) {
-		$data = self::wait_shipment(
-			array(
-				'id'           => $existing['shipment_id'],
-				'status'       => 'pending',
-				'tracking'     => '',
-				'label_url'    => '',
-				'tracking_url' => '',
-				'carrier'      => '',
-				'error'        => '',
-			),
-			true
-		);
-		if ( '' === $data['tracking'] || '' === $data['label_url'] ) {
-			return array(
-				'ok'     => true,
-				'tool'   => Skydropx_Tool::TOOL,
-				'action' => 'create_label',
-				'data'   => self::label_result( $order, $existing, true ),
-				'notice' => 'La guía del pedido ' . self::number_of( $order ) . ' ya está pagada y Skydropx todavía la está generando. No se cobró otra. Revisa en unos minutos.',
-			);
-		}
-		$record = self::complete( $order, $existing, $data );
-		$result = self::label_result( $order, $record, true );
-		return array(
-			'ok'     => true,
-			'tool'   => Skydropx_Tool::TOOL,
-			'action' => 'create_label',
-			'data'   => $result,
-			'notice' => 'La guía del pedido ' . self::number_of( $order ) . ' ya estaba pagada; ahora ya está lista (número de guía ' . $record['tracking'] . '). No se cobró otra.',
-		);
 	}
 
 	/** Una guía pagada que ya está lista: se guarda su número, etiqueta y rastreo, con una nota. */
@@ -556,7 +730,7 @@ final class Skydropx_Labels {
 		$ready  = 'active' === $record['status'];
 		$text   = $ready
 			? 'Listo: hice la guía del pedido ' . $number . ' con ' . $record['carrier'] . '. Número de guía: ' . $record['tracking'] . '. Costó ' . self::money( (float) $record['total'], (string) $record['currency'] ) . ' (IVA incluido) de tu saldo de Skydropx. La etiqueta para imprimir y el rastreo quedaron guardados en el pedido.'
-			: 'Pagué la guía del pedido ' . $number . ' con ' . $record['carrier'] . ' (' . self::money( (float) $record['total'], (string) $record['currency'] ) . ', IVA incluido) y Skydropx todavía la está generando. En unos minutos pide otra vez la guía de ese pedido para traer el número y la etiqueta (no se cobra otra).';
+			: 'Pagué la guía del pedido ' . $number . ' con ' . $record['carrier'] . ' (' . self::money( (float) $record['total'], (string) $record['currency'] ) . ', IVA incluido) y Skydropx todavía la está generando. En unos minutos pídeme «revisa la guía del pedido ' . $number . '» para traer el número y la etiqueta (no se cobra otra).';
 		return array(
 			'order_id'     => (int) $order->get_id(),
 			'order_number' => $number,
@@ -575,6 +749,98 @@ final class Skydropx_Labels {
 	}
 
 	// =================================================================================================================
+	// refresh_label: preguntarle a Skydropx cómo va una guía y anotarlo (y liberar un pedido dudoso ya revisado a mano).
+
+	private static function do_refresh_label( array $plan, $order = null ) {
+		$order = $order ? $order : Skydropx::order_access( $plan['id'], 'edit' );
+		if ( is_wp_error( $order ) ) {
+			return $order;
+		}
+		$number   = self::number_of( $order );
+		$existing = self::existing( $order );
+		$reply    = static function ( string $text, array $data = array() ) use ( $order, $number ) {
+			return array(
+				'ok'     => true,
+				'tool'   => Skydropx_Tool::TOOL,
+				'action' => 'refresh_label',
+				'data'   => array_merge( array( 'order_id' => (int) $order->get_id(), 'order_number' => $number, 'text' => $text ), $data ),
+				'notice' => $text,
+			);
+		};
+		if ( ! $existing ) {
+			return self::fail( 'no_label', 'El pedido ' . $number . ' no tiene una guía de Skydropx hecha desde aquí. No se cambió nada.', 404 );
+		}
+		if ( 'manual' === $existing['status'] || 'panel' === $existing['status'] ) {
+			return $reply( 'La guía del pedido ' . $number . ' (número ' . $existing['tracking'] . ') se ' . ( 'manual' === $existing['status'] ? 'anotó a mano' : 'hizo en el panel de Skydropx' ) . ': revísala ahí. No se cambió nada.', array( 'state' => $existing['status'] ) );
+		}
+		if ( 'unknown' === $existing['status'] ) {
+			if ( empty( $plan['release'] ) ) {
+				return $reply( 'No sé si Skydropx hizo la guía del pedido ' . $number . ' (no respondió bien cuando se pidió). Revisa en tu panel de Skydropx si existe una guía de este pedido. Si existe, no hagas otra. Si NO existe, dime que la revisaste y libero el pedido para poder hacerle otra (refresh_label con release:true).', array( 'state' => 'unknown', 'needs_check' => true ) );
+			}
+			$bind = array( 'refresh_label', (int) $order->get_id(), 'release' );
+			if ( ! $plan['confirm'] ) {
+				return self::needs_confirmation( 'refresh_label', $plan, self::card( null, Skydropx_Tool::ABILITY, array( 'action' => 'refresh_label', 'order_id' => (int) $order->get_id(), 'release' => true ) ) );
+			}
+			if ( ! self::take_code( $plan['confirm_code'], $bind ) ) {
+				return self::code_error();
+			}
+			self::store( $order, array( 'status' => 'released', 'key' => $existing['key'] ?? '' ) );
+			self::ledger_set( (int) $order->get_id(), null );
+			self::unlock( (int) $order->get_id() );
+			$text = 'Liberé el pedido ' . $number . ': dijiste que en tu panel de Skydropx no hay guía de este pedido. Ya se le puede hacer otra.';
+			$order->add_order_note( $text );
+			$order->save();
+			return $reply( $text, array( 'state' => 'released' ) );
+		}
+		if ( ! empty( $plan['release'] ) ) {
+			return self::fail( 'release', 'El pedido ' . $number . ' sí tiene una guía de Skydropx, así que no lo libero. No se cambió nada.', 422 );
+		}
+		if ( ! empty( $existing['from_ledger'] ) ) {
+			// Otra petición acaba de pagarla y esta copia del pedido todavía no lo ve: no se escribe nada encima.
+			return $reply( 'La guía del pedido ' . $number . ' ya está pagada (se acaba de hacer en otra ventana). No se cobró otra. Vuelve a revisar en unos minutos.', array( 'state' => 'pending' ) );
+		}
+		if ( '' === (string) $existing['shipment_id'] ) {
+			return self::fail( 'no_label', 'No tengo el número de envío de Skydropx del pedido ' . $number . ': revísalo en tu panel de Skydropx. No se cambió nada.', 404 );
+		}
+		$ready = self::ready();
+		if ( is_wp_error( $ready ) ) {
+			return $ready;
+		}
+		$answer = self::api( 'GET', '/api/v1/shipments/' . rawurlencode( (string) $existing['shipment_id'] ) );
+		if ( 200 !== (int) $answer['code'] ) {
+			return self::fail( 'refresh', 'No pude preguntarle a Skydropx por la guía del pedido ' . $number . self::reason( $answer ) . '. Inténtalo en unos minutos. No se cambió nada.', 502 );
+		}
+		$data = self::shipment_of( $answer['json'] );
+		if ( 'cancelled' === $data['status'] ) {
+			$record = array_merge( $existing, array( 'status' => 'cancelled', 'cancel_status' => 'canceled' ) );
+			self::store( $order, $record );
+			self::ledger_set( (int) $order->get_id(), null );
+			self::clear_tracking_meta( $order, (string) $existing['tracking'] );
+			$text = 'Skydropx ya canceló la guía ' . $existing['tracking'] . ' del pedido ' . $number . '. Si procede, el dinero vuelve a tu saldo de Skydropx; Skydropx no dice en cuántos días. Ya puedes hacer otra guía para ese pedido si la necesitas.';
+			$order->add_order_note( $text );
+			$order->save();
+			return $reply( $text, array( 'state' => 'cancelled' ) );
+		}
+		if ( 'failed' === $data['status'] ) {
+			self::clear_tracking_meta( $order, (string) $existing['tracking'] );
+			self::mark_failed( $order, array_merge( $data, array( 'id' => (string) $existing['shipment_id'] ) ), (string) ( $existing['key'] ?? '' ) );
+			return $reply( self::failed_text( $number, $data['error'] ), array( 'state' => 'failed' ) );
+		}
+		if ( 'cancel_requested' === $existing['status'] ) {
+			return $reply( 'Skydropx sigue revisando la cancelación de la guía ' . $existing['tracking'] . ' del pedido ' . $number . '. Mientras tanto la guía cuenta como hecha. Vuelve a revisar mañana; si pasan varios días, pregúntale a Skydropx en su panel.', array( 'state' => 'cancel_requested' ) );
+		}
+		if ( 'active' === $data['status'] && 'pending' === $existing['status'] ) {
+			$record = self::complete( $order, $existing, $data );
+			$result = self::label_result( $order, $record, true );
+			return $reply( 'La guía del pedido ' . $number . ' ya estaba pagada y ya está lista: número de guía ' . $record['tracking'] . '. No se cobró otra.', array_merge( $result, array( 'state' => 'active' ) ) );
+		}
+		if ( 'pending' === $data['status'] ) {
+			return $reply( 'La guía del pedido ' . $number . ' ya está pagada y Skydropx todavía la está generando. No se cobró otra. Vuelve a revisar en unos minutos.', array_merge( self::label_result( $order, $existing, true ), array( 'state' => 'pending' ) ) );
+		}
+		return $reply( 'La guía ' . $existing['tracking'] . ' del pedido ' . $number . ' sigue vigente en Skydropx.', array_merge( self::label_result( $order, $existing, true ), array( 'state' => 'active' ) ) );
+	}
+
+	// =================================================================================================================
 	// cancel_label.
 
 	private static function do_cancel_label( array $plan ) {
@@ -585,30 +851,36 @@ final class Skydropx_Labels {
 		$number   = self::number_of( $order );
 		$existing = self::existing( $order );
 		if ( $existing && 'unknown' === $existing['status'] ) {
-			return self::fail( 'unknown_label', self::has_label_text( $number, $existing ) . ' Primero vuelve a pedirla (create_label): si ya existía, Skydropx devuelve la misma sin cobrar otra y entonces se puede cancelar. No se cambió nada.', 422 );
+			return self::doubtful_error( $order, null, 'Todavía no hay una guía confirmada que cancelar.' );
 		}
 		if ( ! $existing ) {
 			return self::fail( 'no_label', 'El pedido ' . $number . ' no tiene una guía de Skydropx que cancelar. No se cambió nada.', 404 );
 		}
 		if ( 'cancel_requested' === $existing['status'] ) {
-			return self::fail( 'cancel_requested', 'Ya pediste cancelar la guía ' . $existing['tracking'] . ' del pedido ' . $number . ' y Skydropx la está revisando. No se pidió otra vez.', 422 );
+			return self::fail( 'cancel_requested', 'Ya pediste cancelar la guía ' . $existing['tracking'] . ' del pedido ' . $number . ' y Skydropx la está revisando. No se pidió otra vez. Para saber cómo va, pídeme «revisa la guía del pedido ' . $number . '».', 422 );
 		}
 		if ( 'manual' === $existing['status'] ) {
 			return self::fail( 'manual', 'El envío del pedido ' . $number . ' se anotó a mano (número ' . $existing['tracking'] . '), no es una guía de Skydropx: no hay nada que cancelar en Skydropx. No se cambió nada.', 422 );
 		}
+		// Skydropx acepta el ID del envío o su número de rastreo (una guía hecha en su panel sólo trae el número).
+		$id = '' !== (string) $existing['shipment_id'] ? (string) $existing['shipment_id'] : (string) $existing['tracking'];
 		if ( ! $plan['confirm'] ) {
-			return self::needs_confirmation( 'cancel_label', $plan, self::card( null, Skydropx_Tool::ABILITY, array( 'action' => 'cancel_label', 'order_id' => $plan['id'] ) ) );
+			return self::needs_confirmation( 'cancel_label', $plan, self::card( null, Skydropx_Tool::ABILITY, array( 'action' => 'cancel_label', 'order_id' => (int) $order->get_id() ) ) );
+		}
+		if ( ! self::take_code( $plan['confirm_code'], array( 'cancel_label', (int) $order->get_id(), $id ) ) ) {
+			return self::code_error();
 		}
 		$ready = self::ready();
 		if ( is_wp_error( $ready ) ) {
 			return $ready;
 		}
-		// Skydropx acepta el ID del envío o su número de rastreo (una guía hecha en su panel sólo trae el número).
-		$id     = '' !== $existing['shipment_id'] ? $existing['shipment_id'] : $existing['tracking'];
 		$answer = self::api( 'POST', '/api/v1/shipments/' . rawurlencode( $id ) . '/cancellations', array( 'reason' => $plan['reason'], 'shipment_id' => $id ) );
 		$code   = (int) $answer['code'];
-		if ( 0 === $code || $code >= 500 ) {
-			return new \WP_Error( self::UNKNOWN, 'No sé si Skydropx recibió la cancelación de la guía ' . $existing['tracking'] . ' del pedido ' . $number . ': no respondió bien. Revisa en tu cuenta de Skydropx antes de repetir.', array( 'status' => 0 === $code ? 504 : $code ) );
+		if ( -1 === $code ) {
+			return self::fail( 'auth', 'Skydropx no aceptó tu Client ID y tu Client Secret: revísalos en WooCommerce → Ajustes → Envío → Guías de Skydropx. No se pidió la cancelación.', 422 );
+		}
+		if ( $code < 200 || $code >= 500 || ( $code >= 300 && $code < 400 ) ) {
+			return new \WP_Error( self::UNKNOWN, 'No sé si Skydropx recibió la cancelación de la guía ' . $existing['tracking'] . ' del pedido ' . $number . ': no respondió bien. Revisa en tu panel de Skydropx antes de repetir, o pídeme «revisa la guía del pedido ' . $number . '».', array( 'status' => $code >= 500 ? $code : 504 ) );
 		}
 		if ( $code >= 400 ) {
 			$why = self::error_text( $answer['json'] );
@@ -622,18 +894,20 @@ final class Skydropx_Labels {
 			$existing,
 			array(
 				'status'           => $approved ? 'cancelled' : 'cancel_requested',
+				'shipment_id'      => (string) $existing['shipment_id'],
 				'cancel_status'    => $status,
 				'cancel_requested' => gmdate( 'Y-m-d\TH:i:s\Z' ),
 			)
 		);
 		self::store( $order, $record );
 		if ( $approved ) {
+			self::ledger_set( (int) $order->get_id(), null );
 			self::clear_tracking_meta( $order, (string) $existing['tracking'] );
 		}
 		$money = 'Si procede, el dinero vuelve a tu saldo de Skydropx; la API de Skydropx no dice en cuántos días.';
 		$text  = $approved
 			? 'Skydropx aprobó la cancelación de la guía ' . $existing['tracking'] . ' del pedido ' . $number . '. ' . $money . ' Ya puedes hacer otra guía para ese pedido si la necesitas.'
-			: 'Le pedí a Skydropx que cancele la guía ' . $existing['tracking'] . ' del pedido ' . $number . '. Skydropx revisa la cancelación. ' . $money;
+			: 'Le pedí a Skydropx que cancele la guía ' . $existing['tracking'] . ' del pedido ' . $number . '. Skydropx revisa la cancelación. ' . $money . ' Para saber cómo va, pídeme «revisa la guía del pedido ' . $number . '».';
 		$order->add_order_note( $text );
 		$order->save();
 		return array(
@@ -641,7 +915,7 @@ final class Skydropx_Labels {
 			'tool'   => Skydropx_Tool::TOOL,
 			'action' => 'cancel_label',
 			'data'   => array(
-				'order_id'     => $plan['id'],
+				'order_id'     => (int) $order->get_id(),
 				'order_number' => $number,
 				'label_number' => (string) $existing['tracking'],
 				'approved'     => $approved,
@@ -681,9 +955,15 @@ final class Skydropx_Labels {
 			if ( is_wp_error( $order ) ) {
 				continue; // Sin permiso sobre ese pedido: ni se menciona.
 			}
-			$number = self::number_of( $order );
-			if ( self::existing( $order ) ) {
-				$skipped[] = array( 'order_number' => $number, 'reason' => 'ya tiene guía' );
+			$number   = self::number_of( $order );
+			$existing = self::existing( $order );
+			if ( $existing ) {
+				$skipped[] = array( 'order_number' => $number, 'reason' => 'unknown' === $existing['status'] ? 'no se sabe si se hizo su guía; revísalo en tu panel de Skydropx' : 'ya tiene guía' );
+				continue;
+			}
+			$blocked = self::blocked( $order );
+			if ( '' !== $blocked ) {
+				$skipped[] = array( 'order_number' => $number, 'reason' => $blocked );
 				continue;
 			}
 			if ( count( $items ) >= self::BATCH_MAX ) {
@@ -798,6 +1078,9 @@ final class Skydropx_Labels {
 		if ( ! $plan['confirm'] ) {
 			return self::needs_confirmation( 'create_labels', $plan, self::card( null, Skydropx_Tool::ABILITY, array( 'action' => 'create_labels', 'batch' => $plan['batch'] ) ) );
 		}
+		if ( ! self::take_code( $plan['confirm_code'], self::bind_batch( $plan['batch'], $stored ) ) ) {
+			return self::code_error();
+		}
 		$ready = self::ready( true );
 		if ( is_wp_error( $ready ) ) {
 			return $ready;
@@ -826,8 +1109,13 @@ final class Skydropx_Labels {
 				$failed[] = array( 'order_number' => $number, 'reason' => 'no tienes permiso sobre ese pedido' );
 				continue;
 			}
-			if ( self::existing( $order ) ) {
-				$failed[] = array( 'order_number' => $number, 'reason' => 'ya tenía guía; no se cobró otra' );
+			$existing = self::existing( $order );
+			if ( $existing ) {
+				$failed[] = array( 'order_number' => $number, 'reason' => 'unknown' === $existing['status'] ? 'no se sabe si se hizo su guía; revísalo en tu panel de Skydropx' : 'ya tenía guía; no se cobró otra' );
+				continue;
+			}
+			if ( '' !== self::blocked( $order ) ) {
+				$failed[] = array( 'order_number' => $number, 'reason' => self::blocked( $order ) . '; no se cobró nada' );
 				continue;
 			}
 			$result = self::make( $order, (string) $item['quotation_id'], $item['rate'], false );
@@ -924,10 +1212,19 @@ final class Skydropx_Labels {
 		$action = isset( $input['action'] ) ? (string) $input['action'] : '';
 		$raw    = $input['order_id'] ?? 0;
 		$id     = is_int( $raw ) ? $raw : ( is_string( $raw ) && ctype_digit( $raw ) ? (int) $raw : 0 );
+		$order  = $id && in_array( $action, array( 'create_label', 'cancel_label', 'refresh_label' ), true ) ? Skydropx::order_access( $id, 'edit' ) : null;
+		$order  = $order && ! is_wp_error( $order ) ? $order : null;
+		$number = $order ? self::number_of( $order ) : (string) $id;
+		// Lo que se ejecuta al confirmar lo pone el servidor (`server_input`): confirm y el código de un solo uso atado a
+		// exactamente lo que dice esta tarjeta. Nunca lo escribe el modelo.
+		$code   = static function ( array $bind ): array {
+			return array(
+				'confirm'      => true,
+				'confirm_code' => self::issue_code( $bind ),
+			);
+		};
 		if ( 'create_label' === $action ) {
-			$order    = $id ? Skydropx::order_access( $id, 'edit' ) : null;
-			$number   = $order && ! is_wp_error( $order ) ? self::number_of( $order ) : (string) $id;
-			$existing = $order && ! is_wp_error( $order ) ? self::existing( $order ) : null;
+			$existing = $order ? self::existing( $order ) : null;
 			if ( $existing && 'unknown' !== $existing['status'] ) {
 				return array(
 					'text'  => self::has_label_text( $number, $existing ),
@@ -936,41 +1233,70 @@ final class Skydropx_Labels {
 				);
 			}
 			$choice = isset( $input['choice'] ) && is_string( $input['choice'] ) ? $input['choice'] : '';
-			$picked = $order && ! is_wp_error( $order ) ? self::picked( $order, $choice, $existing ) : null;
+			$picked = $order ? self::picked( $order, $choice, $existing ) : null;
 			$rate   = is_array( $picked ) ? $picked['rate'] : null;
-			if ( ! is_array( $rate ) ) {
+			if ( ! is_array( $rate ) || ( $order && ! $existing && '' !== self::blocked( $order ) ) ) {
 				return array(
 					'text'  => 'Voy a hacer la guía de envío del pedido ' . $number,
-					'final' => 'Ya no tengo las opciones de envío de este pedido (vencieron o esa opción no existe), así que no se cobrará nada: primero hay que volver a ver las opciones.',
+					'final' => $order && '' !== self::blocked( $order ) ? 'El pedido ' . self::blocked( $order ) . ', así que no se hará ni se cobrará nada.' : 'Ya no tengo las opciones de envío de este pedido (vencieron o esa opción no existe), así que no se cobrará nada: primero hay que volver a ver las opciones.',
 					'ack'   => false,
 				);
 			}
 			$price = self::money( $rate['total'], $rate['currency'] );
-			return array(
-				'text'      => 'Voy a hacer la guía de envío del pedido ' . $number . ' con ' . $rate['carrier'] . ( '' !== $rate['service'] ? ' (' . $rate['service'] . ')' : '' ) . self::days_text( $rate['days'], ', que llega ' ),
-				'final'     => 'Esta guía cuesta ' . $price . ' (IVA incluido) y se cobra de tu cuenta de Skydropx. No se puede deshacer; si la cancelas después, Skydropx decide si te regresa el dinero.',
-				'ack'       => true,
-				'ack_label' => 'Sí, quiero pagar ' . $price . ' por esta guía.',
+			$out   = array(
+				'text'         => 'Voy a hacer la guía de envío del pedido ' . $number . ' con ' . $rate['carrier'] . ( '' !== $rate['service'] ? ' (' . $rate['service'] . ')' : '' ) . self::days_text( $rate['days'], ', que llega ' ),
+				'final'        => 'Esta guía cuesta ' . $price . ' (IVA incluido) y se cobra de tu cuenta de Skydropx. No se puede deshacer; si la cancelas después, Skydropx decide si te regresa el dinero.',
+				'ack'          => true,
+				'ack_label'    => 'Sí, quiero pagar ' . $price . ' por esta guía.',
+				'server_input' => $code( self::bind_label( $id, $rate ) ),
 			);
+			if ( $existing && 'unknown' === $existing['status'] ) {
+				$out['text']  = 'Voy a repetir la guía del pedido ' . $number . ' que quedó sin confirmar, con la misma paquetería (' . $rate['carrier'] . ')';
+				$out['final'] = 'Antes de seguir, revisa en tu panel de Skydropx si ya existe una guía de este pedido: si existe, no la repitas. Si no existe, se cobran ' . $price . ' (IVA incluido) de tu cuenta de Skydropx; si ya se había hecho, Skydropx devuelve la misma y no la cobra otra vez.';
+			}
+			return $out;
 		}
 		if ( 'cancel_label' === $action ) {
-			$order    = $id ? Skydropx::order_access( $id, 'edit' ) : null;
-			$number   = $order && ! is_wp_error( $order ) ? self::number_of( $order ) : (string) $id;
-			$existing = $order && ! is_wp_error( $order ) ? self::existing( $order ) : null;
+			$existing = $order ? self::existing( $order ) : null;
 			$label    = $existing && '' !== $existing['tracking'] ? ' ' . $existing['tracking'] : '';
-			return array(
+			$target   = $existing ? ( '' !== (string) $existing['shipment_id'] ? (string) $existing['shipment_id'] : (string) $existing['tracking'] ) : '';
+			$out      = array(
 				'text'      => 'Voy a pedirle a Skydropx que cancele la guía' . $label . ' del pedido ' . $number,
 				'final'     => 'La guía ya no servirá para mandar el paquete. Skydropx revisa la cancelación; si procede, el dinero vuelve a tu saldo de Skydropx. Skydropx no dice en cuántos días.',
 				'ack'       => true,
 				'ack_label' => 'Sí, quiero cancelar esta guía.',
 			);
+			if ( $existing && '' !== $target && ! in_array( $existing['status'], array( 'unknown', 'manual', 'cancel_requested' ), true ) ) {
+				$out['server_input'] = $code( array( 'cancel_label', $id, $target ) );
+			}
+			return $out;
+		}
+		if ( 'refresh_label' === $action ) {
+			if ( ! empty( $input['release'] ) ) {
+				$existing = $order ? self::existing( $order ) : null;
+				$out      = array(
+					'text'      => 'Voy a liberar el pedido ' . $number . ' para que se le pueda hacer otra guía',
+					'final'     => 'Hazlo sólo si ya revisaste en tu panel de Skydropx que NO hay una guía de este pedido. Si sí la hay y después haces otra, Skydropx cobrará las dos.',
+					'ack'       => true,
+					'ack_label' => 'Sí, ya revisé mi panel y no hay guía de este pedido.',
+				);
+				if ( $existing && 'unknown' === $existing['status'] ) {
+					$out['server_input'] = $code( array( 'refresh_label', $id, 'release' ) );
+				}
+				return $out;
+			}
+			return array(
+				'text'  => 'Voy a preguntarle a Skydropx cómo va la guía del pedido ' . $number . ' y anotarlo en el pedido',
+				'final' => 'No se cobra nada.',
+				'ack'   => false,
+			);
 		}
 		if ( 'create_labels' === $action ) {
 			$stored = isset( $input['batch'] ) && is_string( $input['batch'] ) && 1 === preg_match( '/^[a-f0-9]{12}$/', $input['batch'] ) ? get_transient( self::batch_key( $input['batch'] ) ) : null;
-			if ( ! is_array( $stored ) || empty( $stored['items'] ) ) {
+			if ( ! is_array( $stored ) || empty( $stored['items'] ) || ! empty( $stored['used'] ) ) {
 				return array(
 					'text'  => 'Voy a hacer las guías de envío de tus pedidos pagados',
-					'final' => 'Ya no tengo ese lote (venció), así que no se cobrará nada: primero hay que volver a ver los pedidos y el total.',
+					'final' => 'Ya no tengo ese lote (venció o ya se usó), así que no se cobrará nada: primero hay que volver a ver los pedidos y el total.',
 					'ack'   => false,
 				);
 			}
@@ -984,29 +1310,39 @@ final class Skydropx_Labels {
 			$list    = 1 === $count ? 'del pedido ' . $numbers[0] : 'de los pedidos ' . self::join( array_slice( $numbers, 0, 8 ) ) . ( $count > 8 ? ' y ' . ( $count - 8 ) . ' más' : '' );
 			$price   = self::money( (float) $stored['total'], (string) $stored['currency'] );
 			return array(
-				'text'      => 'Voy a hacer ' . self::count_words( $count, 'guía', 'guías' ) . ' de envío ' . $list . ', pagados el ' . self::day( (string) $stored['date'] ),
-				'final'     => 'En total cuestan ' . $price . ' (IVA incluido) y se cobran de tu cuenta de Skydropx. No se puede deshacer; si cancelas alguna después, Skydropx decide si te regresa el dinero. Hago ' . self::BATCH_MAX . ' guías como mucho por vez, para que siempre veas el total antes de pagar.',
-				'ack'       => true,
-				'ack_label' => 'Sí, quiero pagar ' . $price . ' por ' . self::count_words( $count, 'guía', 'guías' ) . '.',
+				'text'         => 'Voy a hacer ' . self::count_words( $count, 'guía', 'guías' ) . ' de envío ' . $list . ', pagados el ' . self::day( (string) $stored['date'] ),
+				'final'        => 'En total cuestan ' . $price . ' (IVA incluido) y se cobran de tu cuenta de Skydropx. No se puede deshacer; si cancelas alguna después, Skydropx decide si te regresa el dinero. Hago ' . self::BATCH_MAX . ' guías como mucho por vez, para que siempre veas el total antes de pagar.',
+				'ack'          => true,
+				'ack_label'    => 'Sí, quiero pagar ' . $price . ' por ' . self::count_words( $count, 'guía', 'guías' ) . '.',
+				'server_input' => $code( self::bind_batch( (string) $input['batch'], $stored ) ),
 			);
 		}
 		return $card;
 	}
 
+	private static function bind_batch( string $batch, array $stored ): array {
+		return array( 'create_labels', $batch, number_format( (float) $stored['total'], 2, '.', '' ), count( $stored['items'] ) );
+	}
+
 	/** Respuesta sin `confirm`: nada se hizo; la tarjeta, para que el cliente la muestre. */
 	private static function needs_confirmation( string $action, array $plan, $card ): array {
 		$card = is_array( $card ) ? $card : array();
+		$code = (string) ( $card['server_input']['confirm_code'] ?? '' );
 		return array(
 			'ok'                 => true,
 			'tool'               => Skydropx_Tool::TOOL,
 			'action'             => $action,
 			'needs_confirmation' => true,
 			'data'               => array(
-				'done'  => false,
-				'text'  => (string) ( $card['text'] ?? '' ),
-				'final' => (string) ( $card['final'] ?? '' ),
+				'done'         => false,
+				'text'         => (string) ( $card['text'] ?? '' ),
+				'final'        => (string) ( $card['final'] ?? '' ),
+				'confirm_code' => $code,
+				'expires_in_minutes' => '' !== $code ? (int) ( self::CODE_TTL / 60 ) : 0,
 			),
-			'notice'             => 'No hice nada ni se cobró nada todavía. Enséñale a la persona este texto tal cual y, sólo si dice que sí, repite la llamada con confirm:true.',
+			'notice'             => '' !== $code
+				? 'No hice nada ni se cobró nada todavía. Enséñale a la persona este texto tal cual y, sólo si dice que sí, repite la llamada con confirm:true y confirm_code (sirve una vez, ' . (int) ( self::CODE_TTL / 60 ) . ' minutos).'
+				: 'No hice nada ni se cobró nada: ' . (string) ( $card['final'] ?? '' ),
 		);
 	}
 
@@ -1034,6 +1370,27 @@ final class Skydropx_Labels {
 					'rate'         => null,
 				),
 				$record
+			);
+		}
+		// El registro de la base manda sobre una copia vieja del pedido: otra petición pudo pagar mientras tanto.
+		$ledger = self::ledger_get( (int) $order->get_id() );
+		if ( $ledger ) {
+			$paid = 'paid' === $ledger['s'];
+			return array(
+				'status'       => $paid ? 'pending' : 'unknown',
+				'shipment_id'  => $paid ? (string) ( $ledger['sid'] ?? '' ) : '',
+				'tracking'     => '',
+				'label_url'    => '',
+				'tracking_url' => '',
+				'carrier'      => '',
+				'service'      => '',
+				'total'        => 0,
+				'currency'     => 'MXN',
+				'quotation_id' => '',
+				'rate'         => null,
+				'key'          => (string) ( $ledger['key'] ?? '' ),
+				'started_ts'   => (int) ( $ledger['t'] ?? 0 ),
+				'from_ledger'  => true,
 			);
 		}
 		$keys = Skydropx::meta_keys();
@@ -1149,10 +1506,13 @@ final class Skydropx_Labels {
 		$address = trim( (string) get_option( 'woocommerce_store_address', '' ) );
 		$extra   = trim( (string) get_option( 'woocommerce_store_address_2', '' ) );
 		$cp      = trim( (string) get_option( 'woocommerce_store_postcode', '' ) );
-		$name    = trim( wp_strip_all_tags( (string) get_option( 'blogname', '' ) ) );
+		$settings = self::settings();
+		$name     = '' !== $settings['sender_name'] ? $settings['sender_name'] : trim( wp_strip_all_tags( (string) get_option( 'blogname', '' ) ) );
+		$name     = '' !== $name ? $name : 'Tienda';
+		$long     = array();
 		$email   = trim( (string) get_option( 'woocommerce_email_from_address', '' ) );
 		$email   = '' !== $email ? $email : trim( (string) get_option( 'admin_email', '' ) );
-		$phone   = self::settings()['sender_phone'];
+		$phone   = $settings['sender_phone'];
 		foreach ( array( 'el código postal' => $cp, 'el estado' => $state, 'la ciudad' => $city ) as $label => $value ) {
 			if ( '' === $value ) {
 				$missing[] = $label . ' de tu tienda';
@@ -1171,16 +1531,27 @@ final class Skydropx_Labels {
 			'postal_code'  => $cp,
 			'area_level1'  => self::state_name( $country, $state ),
 			'area_level2'  => $city,
-			'area_level3'  => '' !== $extra ? $extra : $city,
+			// La colonia de verdad (no la segunda línea de la dirección); sin ella, vacía.
+			'area_level3'  => $settings['sender_colonia'],
 		);
 		if ( $full ) {
+			// Nada se recorta en silencio: lo que no cabe en la guía se dice (la paquetería imprimiría otra cosa).
+			if ( self::length( $address ) > 45 ) {
+				$long[] = 'la calle de tu tienda es muy larga para la paquetería (45 letras como mucho; está en WooCommerce → Ajustes → General)';
+			}
+			if ( self::length( $name ) > 30 ) {
+				$long[] = 'el nombre del remitente es muy largo (30 letras como mucho; pon uno corto en WooCommerce → Ajustes → Envío → Guías de Skydropx)';
+			}
+			if ( self::length( $extra ) > 30 ) {
+				$long[] = 'la segunda línea de la dirección de tu tienda es muy larga para la guía (30 letras como mucho)';
+			}
 			$from += array(
-				'street1'   => self::clip( $address, 45 ),
-				'name'      => self::clip( '' !== $name ? $name : 'Tienda', 30 ),
-				'company'   => self::clip( '' !== $name ? $name : 'Tienda', 60 ),
+				'street1'   => $address,
+				'name'      => $name,
+				'company'   => $name,
 				'phone'     => $phone,
 				'email'     => $email,
-				'reference' => self::clip( '' !== $extra ? $extra : 'Sin referencia', 30 ),
+				'reference' => '' !== $extra ? $extra : 'Sin referencia',
 			);
 		}
 		$use      = '' !== trim( (string) $order->get_shipping_postcode() ) ? 'shipping' : 'billing';
@@ -1203,7 +1574,7 @@ final class Skydropx_Labels {
 			'postal_code'  => $to_cp,
 			'area_level1'  => self::state_name( '' !== $to_cc ? $to_cc : 'MX', $to_state ),
 			'area_level2'  => $to_city,
-			'area_level3'  => '' !== $to_extra ? $to_extra : $to_city,
+			'area_level3'  => self::colonia( $order, $use ),
 		);
 		if ( $full ) {
 			$person = trim( $get( 'first_name' ) . ' ' . $get( 'last_name' ) );
@@ -1217,13 +1588,26 @@ final class Skydropx_Labels {
 				}
 			}
 			$company = $get( 'company' );
-			$to     += array(
-				'street1'   => self::clip( $street, 45 ),
-				'name'      => self::clip( $person, 30 ),
-				'company'   => self::clip( '' !== $company ? $company : $person, 60 ),
+			$company = '' !== $company ? $company : $person;
+			if ( self::length( $street ) > 45 ) {
+				$long[] = 'la dirección es muy larga para la paquetería (la calle y el número caben en 45 letras)';
+			}
+			if ( self::length( $person ) > 30 ) {
+				$long[] = 'el nombre del cliente es muy largo para la guía (30 letras como mucho)';
+			}
+			if ( self::length( $company ) > 60 ) {
+				$long[] = 'el nombre de la empresa del cliente es muy largo para la guía (60 letras como mucho)';
+			}
+			if ( self::length( $to_extra ) > 40 ) {
+				$long[] = 'la segunda línea de la dirección es muy larga para la guía (40 letras como mucho)';
+			}
+			$to += array(
+				'street1'   => $street,
+				'name'      => $person,
+				'company'   => $company,
 				'phone'     => $phone,
 				'email'     => $mail,
-				'reference' => self::clip( '' !== $to_extra ? $to_extra : 'Sin referencia', 40 ),
+				'reference' => '' !== $to_extra ? $to_extra : 'Sin referencia',
 			);
 		}
 		$parcel = self::parcel( $order );
@@ -1233,11 +1617,31 @@ final class Skydropx_Labels {
 		if ( $missing ) {
 			return self::fail( 'data', 'No puedo hacer la guía del pedido ' . $number . ' porque falta ' . self::join( $missing ) . '. No se cobró nada.', 422 );
 		}
+		if ( $long ) {
+			$first = array_shift( $long );
+			return self::fail( 'too_long', 'En el pedido ' . $number . ', ' . $first . ( $long ? '; además, ' . self::join( $long ) : '' ) . '. Acórtalo en el pedido y vuelve a intentarlo. No se cobró nada.', 422 );
+		}
 		return array(
 			'from'   => $from,
 			'to'     => $to,
 			'parcel' => $parcel,
 		);
+	}
+
+	/** La colonia del pedido, de las metas de los complementos de direcciones de México; si no la hay, ''. */
+	private static function colonia( $order, string $use ): string {
+		if ( ! method_exists( $order, 'get_meta' ) ) {
+			return '';
+		}
+		foreach ( array_unique( array( $use, 'shipping', 'billing' ) ) as $kind ) {
+			foreach ( self::COLONIA_META as $pattern ) {
+				$value = $order->get_meta( sprintf( $pattern, $kind ), true );
+				if ( is_string( $value ) && '' !== trim( $value ) ) {
+					return trim( $value );
+				}
+			}
+		}
+		return '';
 	}
 
 	/** Un paquete con todo el pedido: el peso de todo (kg) y las medidas (cm) de la caja más grande, apiladas en alto. */
@@ -1425,7 +1829,7 @@ final class Skydropx_Labels {
 		$out['tracking'] = trim( (string) ( $attr['master_tracking_number'] ?? '' ) );
 		$workflow        = strtolower( (string) ( $attr['workflow_status'] ?? '' ) );
 		$problem         = is_array( $attr['error_detail'] ?? null ) ? array_filter( $attr['error_detail'] ) : ( ! empty( $attr['error_detail'] ) ? array( $attr['error_detail'] ) : array() );
-		if ( in_array( $workflow, array( 'failed', 'error', 'cancelled', 'canceled' ), true ) || ( $problem && 'success' !== $workflow ) ) {
+		if ( in_array( $workflow, array( 'failed', 'error' ), true ) || ( $problem && 'success' !== $workflow ) ) {
 			$out['status'] = 'failed';
 			$detail        = is_array( $attr['error_detail'] ?? null ) ? $attr['error_detail'] : array();
 			$out['error']  = self::clip( (string) ( $detail['error_message'] ?? $detail['error_message_detail'] ?? '' ), 200 );
@@ -1445,7 +1849,10 @@ final class Skydropx_Labels {
 				$out['tracking_url'] = (string) $a['tracking_url_provider'];
 			}
 		}
-		if ( 'failed' !== $out['status'] && '' !== $out['tracking'] && '' !== $out['label_url'] ) {
+		$tracking_status = strtolower( (string) ( $attr['tracking_status'] ?? '' ) );
+		if ( in_array( $workflow, array( 'cancelled', 'canceled' ), true ) || in_array( $tracking_status, array( 'cancelled', 'canceled' ), true ) || 'refunded' === strtolower( (string) ( $attr['payment_status'] ?? '' ) ) ) {
+			$out['status'] = 'cancelled';
+		} elseif ( 'failed' !== $out['status'] && '' !== $out['tracking'] && '' !== $out['label_url'] ) {
 			$out['status'] = 'active';
 		}
 		return $out;
@@ -1529,6 +1936,8 @@ final class Skydropx_Labels {
 			'client_id'        => isset( $saved['client_id'] ) ? trim( (string) $saved['client_id'] ) : '',
 			'client_secret'    => isset( $saved['client_secret'] ) ? trim( (string) $saved['client_secret'] ) : '',
 			'sender_phone'     => isset( $saved['sender_phone'] ) ? trim( (string) $saved['sender_phone'] ) : '',
+			'sender_name'      => isset( $saved['sender_name'] ) ? trim( (string) $saved['sender_name'] ) : '',
+			'sender_colonia'   => isset( $saved['sender_colonia'] ) ? trim( (string) $saved['sender_colonia'] ) : '',
 			'consignment_note' => isset( $saved['consignment_note'] ) ? trim( (string) $saved['consignment_note'] ) : '',
 			'package_type'     => isset( $saved['package_type'] ) && '' !== trim( (string) $saved['package_type'] ) ? trim( (string) $saved['package_type'] ) : self::DEFAULT_PACKAGE,
 		);
@@ -1621,7 +2030,7 @@ final class Skydropx_Labels {
 	private static function api( string $method, string $path, array $body = array() ): array {
 		$token = self::token();
 		if ( '' === $token ) {
-			return array( 'code' => 401, 'json' => array( 'error' => 'Skydropx no aceptó tu Client ID y tu Client Secret: revísalos en WooCommerce → Ajustes → Envío → Guías de Skydropx.' ) );
+			return array( 'code' => -1, 'json' => array( 'error' => 'Skydropx no aceptó tu Client ID y tu Client Secret: revísalos en WooCommerce → Ajustes → Envío → Guías de Skydropx.' ) );
 		}
 		$answer = self::request( $method, $path, $body, $token );
 		if ( 401 === (int) $answer['code'] ) {
@@ -1723,6 +2132,19 @@ final class Skydropx_Labels {
 				'autoload' => false,
 			),
 			array(
+				'title'    => 'Nombre del remitente',
+				'id'       => self::OPTION . '[sender_name]',
+				'type'     => 'text',
+				'desc'     => 'El que se imprime en la guía (30 letras como mucho). Vacío: el nombre del sitio.',
+				'autoload' => false,
+			),
+			array(
+				'title'    => 'Colonia del remitente',
+				'id'       => self::OPTION . '[sender_colonia]',
+				'type'     => 'text',
+				'autoload' => false,
+			),
+			array(
 				'title'    => 'Teléfono del remitente',
 				'id'       => self::OPTION . '[sender_phone]',
 				'type'     => 'text',
@@ -1790,6 +2212,13 @@ final class Skydropx_Labels {
 	/** Clave de idempotencia por sitio, pedido y cotización (sin datos personales). */
 	public static function idempotency_key( int $order_id, string $quotation_id, string $rate_id ): string {
 		return substr( hash( 'sha256', get_current_blog_id() . '|' . $order_id . '|' . $quotation_id . '|' . $rate_id ), 0, 32 );
+	}
+
+	/** Por qué no se le hace guía a un pedido (cancelado, reembolsado…), o ''. */
+	private static function blocked( $order ): string {
+		$status = method_exists( $order, 'get_status' ) ? (string) $order->get_status() : '';
+		$status = 0 === strpos( $status, 'wc-' ) ? substr( $status, 3 ) : $status;
+		return self::BLOCKED_STATUSES[ $status ] ?? '';
 	}
 
 	private static function number_of( $order ): string {

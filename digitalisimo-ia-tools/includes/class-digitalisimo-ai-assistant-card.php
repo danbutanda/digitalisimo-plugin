@@ -126,6 +126,7 @@ final class Digitalisimo_AI_Assistant_Card {
 		'choice'       => 'Opción elegida (código)',
 		'confirm'      => 'Confirmado',
 		'batch'        => 'Lote',
+		'release'      => 'Liberar el pedido',
 	);
 
 	/** Filas de «Ver detalles» antes de remitir a la bitácora. */
@@ -149,6 +150,7 @@ final class Digitalisimo_AI_Assistant_Card {
 		'create_label'    => 'hacer y pagar la guía',
 		'cancel_label'    => 'cancelar la guía',
 		'create_labels'   => 'hacer y pagar varias guías',
+		'refresh_label'   => 'revisar una guía',
 		'mark'            => 'marcar',
 		'unmark'          => 'quitar la marca',
 	);
@@ -193,6 +195,9 @@ final class Digitalisimo_AI_Assistant_Card {
 			$card = self::generic( $entry, $input, (string) $kind );
 		}
 		$card = array_merge( array( 'undo' => false, 'final' => '', 'ack' => false, 'ack_label' => '' ), $card );
+		// Lo que la herramienta pone en la entrada al confirmar (p. ej. el código de un solo uso de una guía que cobra):
+		// lo arma el servidor, se guarda con la acción y nunca lo escribe el modelo ni se muestra.
+		$card['server_input'] = self::server_input( $card['server_input'] ?? null );
 		if ( $card['ack'] && '' === $card['ack_label'] ) {
 			$card['ack_label'] = 'Sí, entiendo y quiero hacerlo.';
 		}
@@ -201,6 +206,17 @@ final class Digitalisimo_AI_Assistant_Card {
 		$card['details']  = self::details( $entry, $input, is_array( $simulation ) ? $simulation : null );
 		$card['text']     = self::sentence( (string) $card['text'] );
 		return $card;
+	}
+
+	/** Sólo pares sencillos (nombre en minúsculas, valor booleano, número o texto corto). */
+	private static function server_input( $extra ) {
+		$out = array();
+		foreach ( is_array( $extra ) ? $extra : array() as $key => $value ) {
+			if ( is_string( $key ) && preg_match( '/^[a-z_]{1,40}$/', $key ) && ( is_bool( $value ) || is_int( $value ) || ( is_string( $value ) && strlen( $value ) <= 200 ) ) ) {
+				$out[ $key ] = $value;
+			}
+		}
+		return $out;
 	}
 
 	/** El texto que se muestra y se guarda, en una frase que empieza en mayúscula y termina en punto. */
@@ -263,6 +279,7 @@ final class Digitalisimo_AI_Assistant_Card {
 			'set_tracking'    => 'el rastreo de un pedido',
 			'label_options'   => 'las opciones de guía de un pedido',
 			'batch_options'   => 'las guías de tus pedidos pagados',
+			'refresh_label'   => 'cómo va la guía de un pedido',
 		),
 		'digitalisimo-woo/store-settings' => array(),
 	);

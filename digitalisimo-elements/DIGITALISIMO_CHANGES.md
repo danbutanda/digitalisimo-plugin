@@ -7,6 +7,7 @@
   4. La guía se guarda en el pedido (número, rastreo, etiqueta y nota privada) y en las metas de rastreo del plugin; `label` da su etiqueta.
   5. **Conexión**: WooCommerce → Ajustes → Envío → «Guías de Skydropx» (Client ID, Client Secret que nunca se vuelve a mostrar, teléfono del remitente, clave de carta porte y empaque), o las constantes `DIGITALISIMO_SKYDROPX_CLIENT_ID` y `DIGITALISIMO_SKYDROPX_CLIENT_SECRET`. La clave y el token nunca salen en respuestas, tarjetas, notas ni bitácora (D-0070).
   6. La descripción de la herramienta ya no dice que crear, pagar o cancelar envíos «se hace a mano en su panel».
+  7. Revisión crítica: por el MCP sólo se cobra con el `confirm_code` de un solo uso que devuelve la tarjeta (15 minutos, atado a pedido, tarifa y precio; también el lote; en el Asistente lo pone la tarjeta); un pedido «no se sabe» nunca se da por «no se cobró nada» ni se libera (repite la misma tarifa hasta 96 horas y pide revisar el panel); un registro por pedido en la base, sin caché, ve lo que pagó otra petición; nada se recorta en silencio y la colonia ya no es la segunda línea de la dirección; `refresh_label` saca de los estados sin salida (en proceso, fallida, cancelación en revisión) y libera un dudoso revisado a mano; un 3xx no tumba el lote; nunca guías de pedidos cancelados, reembolsados o fallidos.
 
   Pruebas: `tests/elements-woo-skydropx-guias.php` (nueva, en `validate.yml` y `release.yml`; falla con el código anterior), sin ninguna llamada real a Skydropx (D-0060); `tests/elements-woo-skydropx.php` al día.
 

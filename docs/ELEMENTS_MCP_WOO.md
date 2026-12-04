@@ -136,24 +136,37 @@ bitácora (D-0070).
 | Acción | Qué hace | Permiso |
 | --- | --- | --- |
 | `label_options` | cotiza el pedido (origen: la tienda; destino: el envío del pedido; un paquete con el peso de todo y las medidas apiladas) y numera hasta 6 opciones de la más barata, cada una con su código `choice`: paquetería, días y precio con IVA (`total` de Skydropx), más el saldo; las guarda 30 minutos en el servidor (una cotización nueva no borra las anteriores) | `manage_woocommerce` |
-| `create_label` | `order_id`, `choice` (el código de la opción elegida, atado a esa tarifa y ese precio) y `confirm: true`: revisa el saldo, hace la guía (`POST /shipments` con `unique_shipment`) y espera su etiqueta; guarda en el pedido el número de guía, el rastreo y la etiqueta (meta `_digitalisimo_skydropx_guia`, las metas de rastreo del plugin y una nota privada). Sin `confirm` sólo devuelve la tarjeta | igual |
-| `cancel_label` | `order_id`, `reason` y `confirm: true`: pide la cancelación a Skydropx (por el envío, o por el número de guía si se hizo en su panel); aprobada, libera el pedido y quita el rastreo del plugin; si no, queda «en revisión» | igual |
+| `create_label` | `order_id` y `choice` (el código de la opción elegida, atado a esa tarifa y ese precio). Sin `confirm` devuelve la tarjeta y un `confirm_code` de un solo uso (15 minutos, atado a pedido, tarifa y precio) sin cobrar; con `confirm: true` y ese código revisa el saldo, hace la guía (`POST /shipments` con `unique_shipment`) y espera su etiqueta; guarda en el pedido el número de guía, el rastreo y la etiqueta (meta `_digitalisimo_skydropx_guia`, las metas de rastreo del plugin y una nota privada). Nunca a un pedido cancelado, reembolsado o fallido | igual |
+| `cancel_label` | `order_id` y `reason`; igual: primero la tarjeta y su `confirm_code`, luego `confirm: true`. Pide la cancelación a Skydropx (por el envío, o por el número de guía si se hizo en su panel); aprobada, libera el pedido y quita el rastreo del plugin; si no, queda «en revisión» | igual |
 | `batch_options` | los pedidos pagados de un día (`date`, por defecto hoy; `statuses`, por defecto `processing`) sin guía, 20 como mucho, cada uno con la opción más barata (o `prefer: fastest`), el total y un código `batch`; dice cuántos quedan y cuáles se omiten y por qué | igual |
-| `create_labels` | `batch` y `confirm: true`: revisa el saldo contra el total y hace cada guía con las mismas reglas; el lote se usa una sola vez | igual |
+| `create_labels` | `batch`; primero la tarjeta con el total y su `confirm_code`, luego `confirm: true`: revisa el saldo contra el total y hace cada guía con las mismas reglas; el lote se usa una sola vez, y un pedido dudoso o con una respuesta rara de Skydropx no tumba a los demás | igual |
+| `refresh_label` | `order_id`: le pregunta a Skydropx cómo va una guía (en proceso, lista, fallida o cancelada) y lo anota; una cancelación aún en revisión lo dice y qué hacer. Con `release: true`, la tarjeta y su `confirm_code`, libera un pedido «no se sabe» cuando la persona ya revisó en su panel que no hay guía | igual |
 
-**Nunca dos guías.** Antes de pagar se mira la meta del pedido y el rastreo que ya lee el plugin (una guía hecha en el
-panel cuenta); un candado POR PEDIDO (una fila de `wp_options` con `INSERT IGNORE`, atómico, que vence a los 10 minutos)
-frena el doble clic, dos opciones distintas a la vez y un lote junto a una guía suelta, y con él tomado el pedido se lee
-otra vez; antes de pagar, el pedido anota la tarifa («no se sabe»), así que una petición cortada después del cobro se
-repite con la MISMA tarifa, y Skydropx devuelve el mismo envío para la misma tarifa durante 96 horas
-(`unique_shipment`). Si Skydropx no responde, el error es `digitalisimo_woo_mcp_skydropx_unknown`; si dice que el envío
-falló, `digitalisimo_woo_mcp_skydropx_label_failed` (revisar el saldo antes de repetir). Un lote se usa una sola vez:
-repetirlo no hace nada y lo dice. Los errores en los
-que nada se hizo ni se cobró empiezan con `digitalisimo_woo_skydropx_guia_` (4xx): saldo insuficiente, cuenta detenida
-por cargos extra, opciones vencidas, datos que faltan, guía existente.
+**Nunca dos guías.** Antes de pagar se mira la meta del pedido, el rastreo que ya lee el plugin (una guía hecha en el
+panel cuenta) y un registro por pedido en `wp_options` («pagando» o «pagada»), que se lee directo de la base y sin
+caché, así que una copia vieja del pedido en otra petición también lo ve. Un candado POR PEDIDO (otra fila de
+`wp_options` con `INSERT IGNORE`, atómico, que vence a los 10 minutos) frena el doble clic, dos opciones distintas a la
+vez y un lote junto a una guía suelta. Antes de pagar, el pedido anota la tarifa («no se sabe»); si Skydropx no responde,
+responde con una redirección o con un 2xx sin envío, el pedido queda así (`digitalisimo_woo_mcp_skydropx_unknown`).
+
+**Mientras un pedido está «no se sabe»** ningún error dice «no se cobró nada» ni lo libera: ni un «no» de Skydropx al
+repetir, ni un saldo bajo (pudo cobrarse ya), ni la clave que falla. Se le dice a la persona que revise en su panel de
+Skydropx si existe la guía antes de intentar otra. Repetir usa siempre la MISMA tarifa (Skydropx devuelve el mismo
+envío durante 96 horas, `unique_shipment`); pasadas 96 horas ya no repite y pide revisar a mano. Si en el panel no hay
+guía, `refresh_label` con `release` lo libera, con su tarjeta. Si Skydropx dice que el envío falló,
+`digitalisimo_woo_mcp_skydropx_label_failed` (revisar el saldo antes de repetir). Los errores en los que de verdad nada
+se hizo ni se cobró empiezan con `digitalisimo_woo_skydropx_guia_` (4xx): saldo insuficiente, cuenta detenida por cargos
+extra, opciones vencidas, falta el código de la tarjeta, datos que faltan o no caben, guía existente, pedido cancelado.
+
+**Nada se recorta.** Lo que no cabe en la guía (calle y número en 45 letras, nombre en 30, empresa en 60, la segunda
+línea de la dirección en 40, o 30 la de la tienda) se dice en llano para que se corrija en el pedido; `label_options`
+ya lo avisa. La colonia sale de las metas de los complementos de direcciones de México (`_shipping_colonia` y
+parecidas) o va vacía: la segunda línea de la dirección va como referencia, no como colonia. La de la tienda y un nombre
+corto del remitente se ponen en «Guías de Skydropx».
 
 **La tarjeta** (filtro `digitalisimo_ai_assistant_card` de IA Tools, y la misma en la respuesta sin `confirm`) lee el
-costo de la cotización guardada, nunca del modelo: «Esta guía cuesta $187.50 MXN (IVA incluido) y se cobra de tu cuenta
+costo de la cotización guardada, nunca del modelo, y emite el código de un solo uso; en el Asistente la tarjeta guarda
+`confirm` y el código (`server_input`) y se añaden al confirmar, sin que el modelo los vea: «Esta guía cuesta $187.50 MXN (IVA incluido) y se cobra de tu cuenta
 de Skydropx. No se puede deshacer; si la cancelas después, Skydropx decide si te regresa el dinero», con la casilla «Sí,
 quiero pagar $187.50 MXN por esta guía.». La de cancelar: «Skydropx revisa la cancelación; si procede, el dinero vuelve
 a tu saldo de Skydropx. Skydropx no dice en cuántos días» (la API no da ese plazo). La del lote dice cuántas guías, de qué
