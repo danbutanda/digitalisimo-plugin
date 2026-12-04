@@ -13,16 +13,25 @@ defined( 'ABSPATH' ) || exit;
  * `elementor/mcp/server/tools` (allí se llama `digitalisimo-ia-open-assistant`). Sin la Abilities API (WordPress 6.9)
  * no se registra nada. Con ella se registran también las de lectura del sitio (Digitalisimo_AI_Site_Reader:
  * `digitalisimo-ia/read-page-text` y `digitalisimo-ia/site-contact`) y la de autor, categorías y etiquetas
- * (Digitalisimo_AI_Post_Terms: `digitalisimo-ia/post-terms`), con la misma exposición.
+ * (Digitalisimo_AI_Post_Terms: `digitalisimo-ia/post-terms`), con la misma exposición, y las de CHANGE_TOOLS
+ * (menús, widgets, logo e ícono, formularios de contacto; Digitalisimo_AI_Change_Tool).
  */
 final class Digitalisimo_AI_Assistant_Ability {
 	const NAME     = 'digitalisimo-ia/open-assistant';
 	const CATEGORY = 'digitalisimo-ia';
+	/** Herramientas que cambian una parte del sitio con tarjeta en llano y deshacer (Digitalisimo_AI_Change_Tool). */
+	const CHANGE_TOOLS = array( 'Digitalisimo_AI_Menus', 'Digitalisimo_AI_Widgets', 'Digitalisimo_AI_Site_Identity', 'Digitalisimo_AI_Contact_Forms' );
 
 	public static function init() {
 		add_action( 'wp_abilities_api_categories_init', array( __CLASS__, 'register_category' ) );
 		add_action( 'wp_abilities_api_init', array( __CLASS__, 'register' ) );
 		add_filter( 'elementor/mcp/server/tools', array( __CLASS__, 'server_tools' ) );
+		foreach ( self::CHANGE_TOOLS as $class ) {
+			if ( class_exists( $class ) ) {
+				// Su tarjeta y la clase de cada acción, en cada petición (no sólo cuando se registran las Abilities).
+				$class::hooks();
+			}
+		}
 	}
 
 	public static function register_category() {
@@ -44,6 +53,11 @@ final class Digitalisimo_AI_Assistant_Ability {
 		}
 		if ( class_exists( 'Digitalisimo_AI_Post_Terms' ) ) {
 			Digitalisimo_AI_Post_Terms::register();
+		}
+		foreach ( self::CHANGE_TOOLS as $class ) {
+			if ( class_exists( $class ) ) {
+				$class::register();
+			}
 		}
 	}
 
@@ -118,6 +132,11 @@ final class Digitalisimo_AI_Assistant_Ability {
 		}
 		if ( class_exists( 'Digitalisimo_AI_Post_Terms' ) ) {
 			$names[] = Digitalisimo_AI_Post_Terms::NAME;
+		}
+		foreach ( self::CHANGE_TOOLS as $class ) {
+			if ( class_exists( $class ) ) {
+				$names[] = $class::NAME;
+			}
 		}
 		foreach ( $names as $name ) {
 			if ( ! in_array( $name, $tools, true ) ) {
