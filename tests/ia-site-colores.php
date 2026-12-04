@@ -13,8 +13,10 @@
  *   K5  cambiar los colores sólo cuando se pide: la tarjeta dice de cuáles a cuáles y sí se cambian;
  *   K6  volver al diseño anterior restaura la paleta exacta del kit de antes;
  *   K7  un sitio nuevo sin logo ni colores recibe una paleta de su giro (nunca la misma para todos);
- *   K8  el kit inicial de DIGITALÍSIMO (Manual de identidad: sus colores y Geist) no es la marca del cliente; lo que el
- *       cliente le cambió, sí.
+ *   K8  el kit inicial de DIGITALÍSIMO (Manual de identidad: sus colores y Geist) sin tocar y sin contenido no es la
+ *       marca del cliente; lo que el cliente le cambió, sí;
+ *   K9  un sitio con contenido real que usa esos colores y letras (los de DIGITALÍSIMO o un cliente armado con ellos)
+ *       los conserva en «Crear mi sitio», redesign, publicar y modernize; modernize nunca cambia colores ni letras.
  * Uso: php tests/ia-site-colores.php
  */
 namespace {
@@ -175,7 +177,7 @@ namespace {
 	check( ! is_wp_error( $out ) && ! empty( $out['changed'] ), 'K2: modernizar cambia algo (' . ( is_wp_error( $out ) ? $out->get_error_message() : wp_json_encode( $out['changed'] ?? array() ) ) . ')' );
 	check( $s['settings']['system_colors'] === $now['system_colors'] && $s['settings']['custom_colors'] === $now['custom_colors'] && $s['settings']['system_typography'] === $now['system_typography'] && $s['settings']['button_border_radius'] === $now['button_border_radius'], 'K2: conserva los colores de marca, los propios, la letra y las esquinas de los botones' );
 	check( $s['data'] === get_post_meta( $s['front'], '_elementor_data', true ) && '[{"id":"hd","elType":"container","elements":[]}]' === get_post_meta( $s['head'], '_elementor_data', true ) && $s['kit'] === $GLOBALS['options']['elementor_active_kit'], 'K2: conserva las secciones de la portada, su orden y su encabezado (no rehace nada)' );
-	check( 17 === $now['body_typography_font_size']['size'] && $now['body_color'] !== '#9A9A9A' && Digitalisimo_AI_Site_Profile::contrast( $now['body_color'], '#FFFFFF' ) >= 4.5, 'K2: afina lo que se leía mal (letra chica, texto con poco contraste)' );
+	check( 17 === $now['body_typography_font_size']['size'] && '#9A9A9A' === $now['body_color'], 'K2: afina la letra chica y nunca cambia un color (ni el del texto)' );
 	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::EDIT ], array( 'action' => 'revert' ), 'write' );
 	check( false !== strpos( $card['text'], 'exactamente' ), 'K2: deshacer lo dice (' . $card['text'] . ')' );
 	$back = $W::ability_edit( array( 'action' => 'revert' ) );
@@ -250,6 +252,48 @@ namespace {
 	$ks8 = get_post_meta( $r8['kit'], '_elementor_page_settings', true );
 	$sys8 = array_column( $ks8['system_colors'], 'color', '_id' );
 	check( '#C8102E' === $sys8['primary'] && ! array_intersect( array_values( $sys8 ), array( '#1592DA', '#0B2A45', '#4E5863', '#00A86B' ) ) && 'Montserrat' === $ks8['system_typography'][0]['typography_font_family'], 'K8: el kit que escribe conserva lo modificado y nada más del kit inicial (' . wp_json_encode( $sys8 ) . ')' );
+
+	/* ---------------- K9: un sitio REAL con los colores y la letra del manual de DIGITALÍSIMO los conserva ---------------- */
+	// Los sitios de DIGITALÍSIMO (o un cliente armado con esos valores) los usan como su marca real: con contenido propio
+	// cuentan, en redesign, al publicar y al modernizar (ante la duda, se conserva lo que el sitio tiene).
+	$wipe();
+	$manual = array( 'primary' => '#1592DA', 'secondary' => '#0B2A45', 'text' => '#4E5863', 'accent' => '#00A86B' );
+	$s9     = $site( $manual, 'Geist', array( 'Tu sitio listo en enero', 'Planes', 'Agendar asesoría' ) );
+	check( $manual === $L::brand_colors() && array( 'headings' => 'Geist', 'body' => 'Geist' ) === $L::fonts(), 'K9: con contenido real, los colores y la letra del manual son la marca del sitio (' . wp_json_encode( array( $L::brand_colors(), $L::fonts() ) ) . ')' );
+	$kitsys = function ( $id ) {
+		$k = get_post_meta( (int) $id, '_elementor_page_settings', true );
+		return array( array_column( $k['system_colors'], 'color', '_id' ), $k['system_typography'][0]['typography_font_family'] ?? '' );
+	};
+	$r9 = $build( $profile );
+	list( $c9, $f9 ) = $kitsys( $r9['kit'] );
+	check( array_intersect_key( $c9, $manual ) == $manual && 'Geist' === $f9, 'K9: «Crear mi sitio» los conserva (' . wp_json_encode( $c9 ) . ' ' . $f9 . ')' );
+	$red = $W::ability_edit( array( 'action' => 'redesign' ) );
+	list( $c9, $f9 ) = $kitsys( Digitalisimo_AI_Site_Builder::get()['kit'] );
+	check( ! is_wp_error( $red ) && array_intersect_key( $c9, $manual ) == $manual && 'Geist' === $f9, 'K9: «otro diseño» (redesign) los conserva (' . wp_json_encode( $c9 ) . ' ' . $f9 . ')' );
+	$pub = Digitalisimo_AI_Site_Builder::publish();
+	list( $c9, $f9 ) = $kitsys( $GLOBALS['options']['elementor_active_kit'] );
+	check( ! is_wp_error( $pub ) && Digitalisimo_AI_Site_Builder::get()['kit'] === $GLOBALS['options']['elementor_active_kit'] && array_intersect_key( $c9, $manual ) == $manual && 'Geist' === $f9, 'K9: al publicar, el kit activo los conserva' );
+	// modernize nunca cambia colores ni letras: todo control de color o de letra del kit queda igual.
+	$styles = function ( $id ) {
+		$out = array();
+		foreach ( (array) get_post_meta( (int) $id, '_elementor_page_settings', true ) as $k => $v ) {
+			if ( preg_match( '/color|_colors$|system_typography|custom_typography|font_family|font_weight|font_style|__globals__/', (string) $k ) ) {
+				$out[ $k ] = $v;
+			}
+		}
+		return $out;
+	};
+	$active = (int) $GLOBALS['options']['elementor_active_kit'];
+	$before = $styles( $active );
+	$out    = $W::ability_edit( array( 'action' => 'modernize' ) );
+	check( ! is_wp_error( $out ) && $before === $styles( $active ), 'K9: modernize no cambia ningún color ni letra del kit (' . wp_json_encode( is_wp_error( $out ) ? $out->get_error_message() : ( $out['changed'] ?? array() ) ) . ')' );
+	$W::ability_edit( array( 'action' => 'revert' ) );
+	// Sin publicar Crear mi sitio: modernize directo sobre el kit del manual tampoco toca colores ni letras.
+	$wipe();
+	$s9b    = $site( $manual, 'Geist', array( 'Inicio', 'Servicios' ) );
+	$before = $styles( $s9b['kit'] );
+	$out    = $W::ability_edit( array( 'action' => 'modernize' ) );
+	check( ! is_wp_error( $out ) && ! empty( $out['changed'] ) && $before === $styles( $s9b['kit'] ), 'K9: modernize sobre el kit del manual: cambia espacios o tamaños, nunca colores ni letras (' . wp_json_encode( is_wp_error( $out ) ? $out->get_error_message() : $out ) . ')' );
 
 	/* ---------------- K7: sitio nuevo sin logo ni colores ---------------- */
 	$primaries = array();

@@ -15,14 +15,14 @@ defined( 'ABSPATH' ) || exit;
  *   las páginas leídas): cambia el sitio, cambia la firma y se vuelve a leer.
  * - brand_colors() y fonts(): lo propio del sitio (los de fábrica de Elementor no cuentan). El perfil de «Crear mi
  *   sitio» y el diseño parten de aquí: un sitio que ya existe conserva sus colores y su letra.
- * - modernize(): «moderniza mi sitio» sin reconstruirlo: en el kit activo sólo se afina lo que se lee mal (texto con
- *   poco contraste, letra chica, renglones apretados, botones sin relleno). Colores de marca, letras, páginas,
- *   secciones, cabecera y pie no se tocan. Lo anterior del kit se guarda entero y undo() lo deja exacto.
+ * - modernize(): «moderniza mi sitio» sin reconstruirlo: en el kit activo sólo se afina lo que se lee mal (letra chica,
+ *   renglones apretados, botones sin relleno, sin espacio entre piezas). Colores, letras, páginas, secciones, cabecera
+ *   y pie no se tocan nunca. Lo anterior del kit se guarda entero y undo() lo deja exacto.
  */
 final class Digitalisimo_AI_Site_Look {
 	const OPTION = 'digitalisimo_ai_site_look';
 	const BACKUP = 'digitalisimo_ai_site_modernize';
-	const VERSION = 2;
+	const VERSION = 3;
 
 	/** Los colores y letras de fábrica del kit de Elementor (no son de la marca). */
 	const FACTORY_COLORS = array( 'primary' => '#6EC1E4', 'secondary' => '#54595F', 'text' => '#7A7A7A', 'accent' => '#61CE70' );
@@ -31,20 +31,45 @@ final class Digitalisimo_AI_Site_Look {
 	/**
 	 * El kit inicial de DIGITALÍSIMO tampoco es la marca del cliente (queja del dueño del 2026-12-01: «usó el diseño de
 	 * digitalisimo»): los colores y las letras del Manual de identidad v1.0 (cerebro, agencia/identidad-digitalisimo.md;
-	 * la misma paleta que `Brand::DIGITALISIMO` del kit de ventas). Sólo cuenta como marca lo que difiere de fábrica y
-	 * de esto, o lo que las páginas usan con valores propios.
+	 * la misma paleta que `Brand::DIGITALISIMO` del kit de ventas). Se descartan SÓLO si el sitio no tiene contenido
+	 * propio (el kit sin tocar en un sitio nuevo o recién hecho por «Crear mi sitio»): si sus páginas reales (portada,
+	 * cabecera, pie y páginas publicadas que no hizo el asistente) tienen contenido, esos colores y letras son su marca
+	 * real (los sitios de DIGITALÍSIMO, un cliente armado con ellos) y se conservan. Ante la duda, se conserva.
 	 */
 	const OUR_COLORS = array( '#0F141A', '#0B2A45', '#161D25', '#26313C', '#1592DA', '#0A6FCF', '#1F252C', '#4E5863', '#00A86B', '#00FF99', '#F5F8FB', '#E1E6EC', '#E9EEF3', '#9AA6B2', '#DCEBFA' );
 	const OUR_FONTS  = array( 'Geist', 'Geist Mono', 'Rajdhani' );
 
-	/** ¿Un color propio del sitio? (ni el de fábrica de ese papel ni uno del kit inicial de DIGITALÍSIMO). */
+	/** Mientras se lee: ¿el sitio tiene contenido real? (entonces los valores del kit inicial son su marca). */
+	private static $real = false;
+
+	/** ¿Un color propio del sitio? (ni el de fábrica de ese papel ni, sin contenido real, uno del kit inicial). */
 	private static function own_color( $hex, $role = '' ) {
-		return '' !== $hex && ! in_array( $hex, self::OUR_COLORS, true ) && ( self::FACTORY_COLORS[ $role ] ?? '' ) !== $hex;
+		return '' !== $hex && ( self::$real || ! in_array( $hex, self::OUR_COLORS, true ) ) && ( self::FACTORY_COLORS[ $role ] ?? '' ) !== $hex;
 	}
 
-	/** ¿Una letra propia del sitio? (ni de fábrica ni del kit inicial de DIGITALÍSIMO). */
+	/** ¿Una letra propia del sitio? (ni de fábrica ni, sin contenido real, una del kit inicial). */
 	private static function own_font( $font ) {
-		return '' !== trim( (string) $font ) && ! in_array( strtolower( trim( (string) $font ) ), array_map( 'strtolower', array_merge( self::FACTORY_FONTS, self::OUR_FONTS ) ), true );
+		$f = strtolower( trim( (string) $font ) );
+		return '' !== $f && ! in_array( $f, array_map( 'strtolower', self::FACTORY_FONTS ), true ) && ( self::$real || ! in_array( $f, array_map( 'strtolower', self::OUR_FONTS ), true ) );
+	}
+
+	/**
+	 * ¿Tiene el sitio contenido real? Alguna de sus páginas reales (portada, cabecera, pie, páginas publicadas) con al
+	 * menos un widget y que no la haya hecho «Crear mi sitio». Ante la duda (contenido que no se puede leer), sí.
+	 */
+	private static function real_content( array $docs ) {
+		foreach ( $docs as $id ) {
+			if ( '' !== (string) get_post_meta( $id, '_digitalisimo_ai_site', true ) ) {
+				continue;
+			}
+			$data = get_post_meta( $id, '_elementor_data', true );
+			$json = is_string( $data ) ? $data : wp_json_encode( $data );
+			$post = get_post( $id );
+			if ( ( '' === (string) $json && $post && '' !== trim( (string) ( $post->post_content ?? '' ) ) ) || false !== strpos( (string) $json, '"widgetType"' ) || ( '' !== (string) $json && null === json_decode( (string) $json ) && '""' !== (string) $json ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -122,6 +147,7 @@ final class Digitalisimo_AI_Site_Look {
 		$P        = 'Digitalisimo_AI_Site_Profile';
 		$settings = $kit ? get_post_meta( $kit, '_elementor_page_settings', true ) : array();
 		$settings = is_array( $settings ) ? $settings : array();
+		self::$real = self::real_content( array_merge( array_values( $ids ), $parts['header'], $parts['footer'] ) );
 		// Colores del kit: los del sistema (si no son los de fábrica) y los propios.
 		$system = array();
 		foreach ( (array) ( $settings['system_colors'] ?? array() ) as $row ) {
@@ -246,7 +272,7 @@ final class Digitalisimo_AI_Site_Look {
 			$type = (string) ( $el['widgetType'] ?? '' );
 			foreach ( $s as $key => $value ) {
 				// Lo que las páginas usan con valores propios (las letras del kit inicial de DIGITALÍSIMO no cuentan).
-				if ( is_string( $value ) && '' !== trim( $value ) && ! in_array( strtolower( trim( $value ) ), array_map( 'strtolower', self::OUR_FONTS ), true ) && preg_match( '/typography_font_family$/', (string) $key ) ) {
+				if ( is_string( $value ) && '' !== trim( $value ) && ( self::$real || ! in_array( strtolower( trim( $value ) ), array_map( 'strtolower', self::OUR_FONTS ), true ) ) && preg_match( '/typography_font_family$/', (string) $key ) ) {
 					$k                   = in_array( $type, array( 'heading', 'e-heading', 'animated-headline' ), true ) || 0 === strpos( (string) $key, 'title_' ) ? 'headings' : 'body';
 					$fonts[ $k ][ $value ] = ( $fonts[ $k ][ $value ] ?? 0 ) + 1;
 				}
@@ -398,12 +424,19 @@ final class Digitalisimo_AI_Site_Look {
 	/* Modernizar sin reconstruir.                                          */
 	/* ------------------------------------------------------------------ */
 
-	/** Lo que modernize() cambiaría en los ajustes del kit (sólo legibilidad; nunca colores de marca ni letras). */
+	/**
+	 * Lo que modernize() cambiaría en los ajustes del kit: sólo tamaño del texto, interlineado, relleno de los botones y
+	 * espacios. NUNCA un color ni una letra, en ningún caso.
+	 */
 	public static function modern_patch( array $settings ) {
-		$P     = 'Digitalisimo_AI_Site_Profile';
 		$patch = array();
-		$bg    = $P::color( $settings['body_background_color'] ?? '' );
-		$bg    = '' !== $bg ? $bg : '#FFFFFF';
+		// Encender el grupo de letra del cuerpo nunca puede activar una letra que estaba apagada: si el grupo no está en
+		// «custom» y ya trae familia, peso o estilo guardados, el tamaño y el interlineado no se tocan.
+		$group = 'custom' === ( $settings['body_typography_typography'] ?? '' ) || ! array_filter( array_intersect_key( $settings, array_flip( array( 'body_typography_font_family', 'body_typography_font_weight', 'body_typography_font_style' ) ) ) );
+		if ( ! $group ) {
+			$settings['body_typography_font_size']   = array( 'unit' => 'px', 'size' => 16 );
+			$settings['body_typography_line_height'] = array( 'unit' => 'em', 'size' => 1.5 );
+		}
 		$size  = $settings['body_typography_font_size'] ?? null;
 		if ( ! is_array( $size ) || (float) ( $size['size'] ?? 0 ) < 16 || 'px' !== ( $size['unit'] ?? 'px' ) ) {
 			$patch['body_typography_font_size'] = array( 'unit' => 'px', 'size' => 17, 'sizes' => array() );
@@ -413,16 +446,6 @@ final class Digitalisimo_AI_Site_Look {
 		if ( ! is_array( $lh ) || ( 'em' === ( $lh['unit'] ?? '' ) && (float) ( $lh['size'] ?? 0 ) < 1.5 ) || '' === (string) ( $lh['size'] ?? '' ) ) {
 			$patch['body_typography_line_height'] = array( 'unit' => 'em', 'size' => 1.6, 'sizes' => array() );
 			$patch['body_typography_typography']  = 'custom';
-		}
-		// Texto con poco contraste: el mismo tono, más oscuro hasta leerse (4,5:1).
-		$text = $P::color( $settings['body_color'] ?? '' );
-		if ( '' !== $text && $P::contrast( $text, $bg ) < 4.5 ) {
-			$patch['body_color'] = self::readable( $text, $bg );
-		}
-		$btn_bg = $P::color( $settings['button_background_color'] ?? '' );
-		$btn_tx = $P::color( $settings['button_text_color'] ?? '' );
-		if ( '' !== $btn_bg && '' !== $btn_tx && $P::contrast( $btn_bg, $btn_tx ) < 4.5 ) {
-			$patch['button_text_color'] = $P::contrast( $btn_bg, '#FFFFFF' ) >= $P::contrast( $btn_bg, '#14181F' ) ? '#FFFFFF' : '#14181F';
 		}
 		$pad = $settings['button_padding'] ?? null;
 		if ( ! is_array( $pad ) || '' === (string) ( $pad['top'] ?? '' ) || (int) $pad['top'] < 12 ) {
@@ -435,19 +458,6 @@ final class Digitalisimo_AI_Site_Look {
 		return $patch;
 	}
 
-	/** El mismo color, más oscuro (o más claro sobre fondo oscuro) hasta leerse sobre $bg. */
-	private static function readable( $hex, $bg ) {
-		$P    = 'Digitalisimo_AI_Site_Profile';
-		$dark = $P::luminance( $bg ) > 0.4;
-		list( $r, $g, $b ) = sscanf( $hex, '#%02x%02x%02x' );
-		for ( $i = 0; $i < 40 && $P::contrast( sprintf( '#%02X%02X%02X', $r, $g, $b ), $bg ) < 4.5; $i++ ) {
-			foreach ( array( 'r', 'g', 'b' ) as $c ) {
-				$$c = $dark ? (int) floor( $$c * 0.9 ) : (int) min( 255, ceil( $$c + ( 255 - $$c ) * 0.1 ) );
-			}
-		}
-		return sprintf( '#%02X%02X%02X', $r, $g, $b );
-	}
-
 	/** Lo que la tarjeta dice antes de modernizar: lo que conserva y lo que mejora. */
 	public static function modernize_words() {
 		$look  = self::read();
@@ -455,14 +465,14 @@ final class Digitalisimo_AI_Site_Look {
 		$patch = $kit ? self::modern_patch( (array) get_post_meta( $kit, '_elementor_page_settings', true ) ) : array();
 		$keeps = self::keeps( $look );
 		$what  = array();
-		if ( isset( $patch['button_padding'] ) || isset( $patch['button_text_color'] ) ) {
+		if ( isset( $patch['button_padding'] ) ) {
 			$what[] = 'botones';
 		}
 		if ( isset( $patch['space_between_widgets'] ) || isset( $patch['body_typography_line_height'] ) ) {
 			$what[] = 'espacios';
 		}
-		if ( isset( $patch['body_typography_font_size'] ) || isset( $patch['body_color'] ) ) {
-			$what[] = 'que el texto se lea mejor';
+		if ( isset( $patch['body_typography_font_size'] ) ) {
+			$what[] = 'el tamaño del texto';
 		}
 		$improve = $what ? 'solo mejoro ' . ( count( $what ) > 1 ? implode( ', ', array_slice( $what, 0, -1 ) ) . ' y ' . end( $what ) : $what[0] ) : 'tu sitio ya se lee bien: no hay nada que cambiar';
 		return ( '' !== $keeps ? $keeps . '; ' : '' ) . $improve;
