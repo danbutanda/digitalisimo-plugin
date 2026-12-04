@@ -1,12 +1,12 @@
 <?php
 /**
- * IA Tools · el Asistente cambia los ajustes generales del sitio (pedido del dueño del 2026-12-04). En YODeportivo el
+ * IA Tools · el Asistente cambia los ajustes generales del sitio (pedido del dueño del 2026-12-04). En un sitio de noticias el
  * Asistente creó y publicó una «Portada nueva» y contestó «No puedo cambiar desde aquí cuál página abre el sitio… entra
  * a Ajustes > Lectura, elige Una página estática…»: no había herramienta para eso y las instrucciones decían «sólo si de
  * verdad no tienes una herramienta, dile dónde hacerlo». Sin WordPress y con el modelo simulado:
  *   A1  la herramienta se ofrece al modelo, el MCP del sitio la ofrece y las instrucciones la nombran (sin mandar a Ajustes);
  *   A2  el caso real: la portada pasa a una página por su título; la tarjeta lo dice en llano («La página principal de
- *       yodeportivo.com va a ser «Portada nueva» (antes: «Inicio»).»), sin nombres internos; nada cambia antes de «Sí»;
+ *       noticias-ejemplo.com va a ser «Portada nueva» (antes: «Inicio»).»), sin nombres internos; nada cambia antes de «Sí»;
  *   A3  volver a las últimas entradas;
  *   A4  deshacer: devuelve el valor exacto de antes (también el tipo), no repite un deshacer y no pisa un cambio posterior;
  *   A5  sin permiso (quien no administra el sitio): sin tarjeta, motivo «permiso», nada cambia;
@@ -35,9 +35,9 @@ function delete_option( $k ) { unset( $GLOBALS['options'][ $k ] ); return true; 
 function flush_rewrite_rules( $hard = true ) { $GLOBALS['flushed'][] = $hard; }
 // Como el núcleo: el nombre y la descripción se guardan con esc_html (sin volver a codificar «&amp;»); los números, absint.
 function sanitize_option( $o, $v ) { if ( in_array( $o, array( 'blogname', 'blogdescription' ), true ) ) return htmlspecialchars( (string) $v, ENT_QUOTES, 'UTF-8', false ); if ( in_array( $o, array( 'page_on_front', 'page_for_posts', 'posts_per_page', 'start_of_week' ), true ) ) return abs( (int) $v ); return $v; }
-function get_edit_post_link( $id, $ctx = 'display' ) { return 'https://yodeportivo.com/wp-admin/post.php?post=' . (int) $id . '&action=edit'; }
+function get_edit_post_link( $id, $ctx = 'display' ) { return 'https://noticias-ejemplo.com/wp-admin/post.php?post=' . (int) $id . '&action=edit'; }
 
-$GLOBALS['home_url'] = 'https://www.yodeportivo.com';
+$GLOBALS['home_url'] = 'https://www.noticias-ejemplo.com';
 $GLOBALS['users']    = array(
 	1 => array( 'name' => 'Ana Admin', 'login' => 'ana', 'caps' => array( 'edit_posts', 'edit_others_posts', 'manage_options', 'read' ) ),
 	2 => array( 'name' => 'Eli Editora', 'login' => 'eli', 'caps' => array( 'edit_posts', 'edit_others_posts', 'read' ) ),
@@ -93,7 +93,7 @@ $GLOBALS['options'] += array(
 	'page_on_front'       => (string) $inicio, // Como lo guarda WordPress: texto.
 	'page_for_posts'      => '0',
 	'posts_per_page'      => '10',
-	'blogname'            => 'Yo Deportivo',
+	'blogname'            => 'Diario Ejemplo',
 	'blogdescription'     => 'Noticias del deporte',
 	'timezone_string'     => 'America/Monterrey',
 	'date_format'         => 'd/m/Y',
@@ -101,7 +101,7 @@ $GLOBALS['options'] += array(
 	'start_of_week'       => '1',
 	'blog_public'         => '1',
 	'permalink_structure' => '/%postname%/',
-	'siteurl'             => 'https://www.yodeportivo.com',
+	'siteurl'             => 'https://www.noticias-ejemplo.com',
 	'users_can_register'  => '0',
 );
 $GLOBALS['user'] = 1;
@@ -118,7 +118,7 @@ check( false !== strpos( $sys, 'ofrece hacerlo de otra forma' ), 'A1: sin herram
 $p    = $propose( array( 'action' => 'update', 'front_page' => 'Portada nueva' ), 'pon la Portada nueva como página principal' );
 check( 1 === count( $p['card'] ) && 'write' === ( $p['card'][0]['action']['kind'] ?? '' ) && 'digitalisimo-ia/site-settings' === ( $p['card'][0]['action']['ability'] ?? '' ), 'A2: el cambio va a la tarjeta: ' . json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) );
 $text = $p['card'][0]['action']['text'] ?? '';
-check( 'La página principal de yodeportivo.com va a ser «Portada nueva» (antes: «Inicio»).' === $text, 'A2: la tarjeta lo dice en llano: ' . $text );
+check( 'La página principal de noticias-ejemplo.com va a ser «Portada nueva» (antes: «Inicio»).' === $text, 'A2: la tarjeta lo dice en llano: ' . $text );
 check( $plain( $text ) && true === ( $p['card'][0]['action']['undo'] ?? null ) && false === ( $p['card'][0]['action']['ack'] ?? null ), 'A2: sin nombres internos, «puedes deshacerlo» y sin casilla: ' . $text );
 check( (string) $inicio === $opt( 'page_on_front' ) && array() === $GLOBALS['executed'], 'A2: antes de «Sí» no cambia nada' );
 $tool = $approve( $p );
@@ -132,7 +132,7 @@ check( is_array( $log ) && 'digitalisimo-ia/site-settings' === end( $log )['abil
 /* ---------------- A3: volver a las últimas entradas ---------------- */
 $p    = $propose( array( 'action' => 'update', 'home' => 'posts' ), 'que el inicio muestre las últimas noticias' );
 $text = $p['card'][0]['action']['text'] ?? '';
-check( 'La página principal de yodeportivo.com va a mostrar tus últimas entradas (antes: «Portada nueva»).' === $text, 'A3: la tarjeta: ' . $text . json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) );
+check( 'La página principal de noticias-ejemplo.com va a mostrar tus últimas entradas (antes: «Portada nueva»).' === $text, 'A3: la tarjeta: ' . $text . json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) );
 $approve( $p );
 check( 'posts' === $opt( 'show_on_front' ) && (string) $portada === (string) $opt( 'page_on_front' ), 'A3: muestra las últimas entradas (la página elegida queda guardada, como en el escritorio)' );
 
@@ -176,10 +176,10 @@ foreach ( array( array( 'siteurl' => 'https://malo.test' ), array( 'users_can_re
 	$r = $ab ? $ab->execute( array( 'action' => 'update' ) + $odd ) : null;
 	check( is_wp_error( $r ), 'A6: y tampoco por el MCP: ' . json_encode( $odd ) );
 }
-check( 'https://www.yodeportivo.com' === $opt( 'siteurl' ) && '0' === $opt( 'users_can_register' ), 'A6: nada fuera de la lista cambió' );
+check( 'https://www.noticias-ejemplo.com' === $opt( 'siteurl' ) && '0' === $opt( 'users_can_register' ), 'A6: nada fuera de la lista cambió' );
 // Aunque la mezcle con uno válido, no se aplica nada.
 $r = $ab ? $ab->execute( array( 'action' => 'update', 'site_title' => 'Otro', 'siteurl' => 'https://malo.test' ) ) : null;
-check( is_wp_error( $r ) && 'Yo Deportivo' === $opt( 'blogname' ), 'A6: mezclado con uno válido, tampoco se aplica nada' );
+check( is_wp_error( $r ) && 'Diario Ejemplo' === $opt( 'blogname' ), 'A6: mezclado con uno válido, tampoco se aplica nada' );
 
 /* ---------------- A7: un título con varias páginas ---------------- */
 $p      = $propose( array( 'action' => 'update', 'front_page' => 'contacto' ), 'pon contacto de inicio' );
@@ -189,7 +189,7 @@ check( false !== strpos( $detail, 'publicada' ) && false !== strpos( $detail, 'e
 $r = $ab ? $ab->execute( array( 'action' => 'get', 'page' => 'Contacto' ) ) : null;
 check( is_array( $r ) && 2 === count( $r['paginas'] ?? array() ) && in_array( $contacto1, array_column( $r['paginas'], 'page_id' ), true ), 'A7: get con el título trae las dos con su número, para el modelo: ' . json_encode( $r, JSON_UNESCAPED_UNICODE ) );
 $p = $propose( array( 'action' => 'update', 'front_page_id' => $contacto1 ), 'la publicada' );
-check( 'La página principal de yodeportivo.com va a ser «Contacto» (antes: «Inicio»).' === ( $p['card'][0]['action']['text'] ?? '' ), 'A7: con la que eligió, la tarjeta: ' . ( $p['card'][0]['action']['text'] ?? json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) ) );
+check( 'La página principal de noticias-ejemplo.com va a ser «Contacto» (antes: «Inicio»).' === ( $p['card'][0]['action']['text'] ?? '' ), 'A7: con la que eligió, la tarjeta: ' . ( $p['card'][0]['action']['text'] ?? json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) ) );
 // La misma página para la portada y para las entradas, no.
 $p = $propose( array( 'action' => 'update', 'posts_page' => 'Inicio' ), 'las noticias en Inicio' );
 check( ! $p['card'] && false !== strpos( (string) ( $p['tool'][0]['message']['detail'] ?? '' ), 'no pueden ser la misma' ), 'A7: la principal y la de entradas no pueden ser la misma: ' . json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) );
@@ -197,29 +197,29 @@ check( ! $p['card'] && false !== strpos( (string) ( $p['tool'][0]['message']['de
 /* ---------------- A8: una página en borrador ---------------- */
 $p    = $propose( array( 'action' => 'update', 'front_page' => 'Portada de prueba' ), 'pon la portada de prueba' );
 $text = $p['card'][0]['action']['text'] ?? '';
-check( 0 === strpos( $text, 'La página principal de yodeportivo.com va a ser «Portada de prueba» (antes: «Inicio»).' ) && false !== strpos( $text, 'Ojo: «Portada de prueba» todavía está en borrador: mientras no la publiques, quien entre a yodeportivo.com no la va a ver.' ), 'A8: la tarjeta avisa que está en borrador: ' . $text );
+check( 0 === strpos( $text, 'La página principal de noticias-ejemplo.com va a ser «Portada de prueba» (antes: «Inicio»).' ) && false !== strpos( $text, 'Ojo: «Portada de prueba» todavía está en borrador: mientras no la publiques, quien entre a noticias-ejemplo.com no la va a ver.' ), 'A8: la tarjeta avisa que está en borrador: ' . $text );
 $p    = $propose( array( 'action' => 'update', 'posts_page' => 'Noticias' ), 'las noticias en la página Noticias' );
 check( 'Tus entradas se van a ver en la página «Noticias» (antes: no tenían una página propia).' === ( $p['card'][0]['action']['text'] ?? '' ), 'A8: la página de entradas publicada, sin aviso: ' . ( $p['card'][0]['action']['text'] ?? '' ) );
 
 /* ---------------- A9: nombre y descripción ---------------- */
-$p    = $propose( array( 'action' => 'update', 'site_title' => 'YODeportivo', 'tagline' => 'El deporte de Torreón' ), 'el sitio se llama YODeportivo, con «El deporte de Torreón»' );
+$p    = $propose( array( 'action' => 'update', 'site_title' => 'Redacción Deportiva', 'tagline' => 'El deporte de tu ciudad' ), 'el sitio se llama Redacción Deportiva, con «El deporte de tu ciudad»' );
 $text = $p['card'][0]['action']['text'] ?? '';
-check( 'El nombre de tu sitio va a ser «YODeportivo» (antes: «Yo Deportivo»). La descripción corta de tu sitio va a ser «El deporte de Torreón» (antes: «Noticias del deporte»).' === $text, 'A9: la tarjeta: ' . $text );
+check( 'El nombre de tu sitio va a ser «Redacción Deportiva» (antes: «Diario Ejemplo»). La descripción corta de tu sitio va a ser «El deporte de tu ciudad» (antes: «Noticias del deporte»).' === $text, 'A9: la tarjeta: ' . $text );
 $approve( $p );
-check( 'YODeportivo' === $opt( 'blogname' ) && 'El deporte de Torreón' === $opt( 'blogdescription' ), 'A9: quedaron el nombre y la descripción' );
+check( 'Redacción Deportiva' === $opt( 'blogname' ) && 'El deporte de tu ciudad' === $opt( 'blogdescription' ), 'A9: quedaron el nombre y la descripción' );
 $approve( $propose( array( 'action' => 'undo' ), 'regrésalo' ) );
-check( 'Yo Deportivo' === $opt( 'blogname' ) && 'Noticias del deporte' === $opt( 'blogdescription' ), 'A9: deshacer devuelve los dos' );
+check( 'Diario Ejemplo' === $opt( 'blogname' ) && 'Noticias del deporte' === $opt( 'blogdescription' ), 'A9: deshacer devuelve los dos' );
 // Con «&», WordPress lo guarda como «&amp;»: la tarjeta lo dice como lo escribió la persona y se aplica sin error.
 $p = $propose( array( 'action' => 'update', 'site_title' => 'Deportes & Más' ), 'ponle Deportes & Más' );
-check( 'El nombre de tu sitio va a ser «Deportes & Más» (antes: «Yo Deportivo»).' === ( $p['card'][0]['action']['text'] ?? '' ), 'A9: con «&», la tarjeta en llano: ' . ( $p['card'][0]['action']['text'] ?? json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) ) );
+check( 'El nombre de tu sitio va a ser «Deportes & Más» (antes: «Diario Ejemplo»).' === ( $p['card'][0]['action']['text'] ?? '' ), 'A9: con «&», la tarjeta en llano: ' . ( $p['card'][0]['action']['text'] ?? json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) ) );
 $tool = $approve( $p );
 check( 'ok' === ( $tool[0]['message']['status'] ?? '' ) && 'Deportes &amp; Más' === $opt( 'blogname' ), 'A9: se guarda como lo guarda WordPress, sin error: ' . json_encode( $tool, JSON_UNESCAPED_UNICODE ) );
 $p = $propose( array( 'action' => 'update', 'site_title' => 'Deportes & Más' ), 'otra vez' );
 check( ! $p['card'] && false !== strpos( (string) ( $p['tool'][0]['message']['detail'] ?? '' ), 'ya está así' ), 'A9: pedir el mismo nombre otra vez no es un cambio: ' . json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) );
 $approve( $propose( array( 'action' => 'undo' ), 'regrésalo' ) );
-check( 'Yo Deportivo' === $opt( 'blogname' ), 'A9: y se deshace' );
+check( 'Diario Ejemplo' === $opt( 'blogname' ), 'A9: y se deshace' );
 $p = $propose( array( 'action' => 'update', 'site_title' => '<script>x</script>' ), 'ponle eso' );
-check( ! $p['card'] && 'Yo Deportivo' === $opt( 'blogname' ), 'A9: un nombre que queda vacío al limpiarlo no se pone' );
+check( ! $p['card'] && 'Diario Ejemplo' === $opt( 'blogname' ), 'A9: un nombre que queda vacío al limpiarlo no se pone' );
 
 /* ---------------- A10: zona horaria ---------------- */
 foreach ( array( 'America/Torreon_Falsa', 'UTC-6', 'Hora del centro' ) as $bad ) {
@@ -235,13 +235,13 @@ check( 'America/Mexico_City' === $opt( 'timezone_string' ), 'A10: quedó la zona
 /* ---------------- A11: ocultar a los buscadores ---------------- */
 $p    = $propose( array( 'action' => 'update', 'search_engines' => 'hide' ), 'que Google no vea el sitio' );
 $view = $p['card'][0]['action'] ?? array();
-check( false !== strpos( $view['text'] ?? '', 'Voy a ocultar yodeportivo.com de Google' ) && false !== strpos( $view['text'] ?? '', '¡Ojo!' ) && true === ( $view['ack'] ?? null ) && false !== strpos( (string) ( $view['ack_label'] ?? '' ), 'Google' ), 'A11: aviso fuerte y casilla: ' . json_encode( $view, JSON_UNESCAPED_UNICODE ) );
+check( false !== strpos( $view['text'] ?? '', 'Voy a ocultar noticias-ejemplo.com de Google' ) && false !== strpos( $view['text'] ?? '', '¡Ojo!' ) && true === ( $view['ack'] ?? null ) && false !== strpos( (string) ( $view['ack_label'] ?? '' ), 'Google' ), 'A11: aviso fuerte y casilla: ' . json_encode( $view, JSON_UNESCAPED_UNICODE ) );
 $no = $route( 'rest_confirm', $req( array( 'conversation' => $p['conv'], 'action' => $view['id'] ?? '', 'decision' => 'approve' ) ) );
 check( is_wp_error( $no ) && '1' === $opt( 'blog_public' ), 'A11: sin la casilla, el servidor no lo hace' );
 $approve( $p, true );
 check( '0' === $opt( 'blog_public' ), 'A11: con la casilla, el sitio queda oculto' );
 $p = $propose( array( 'action' => 'update', 'search_engines' => 'show' ), 'que Google lo vea otra vez' );
-check( false !== strpos( $p['card'][0]['action']['text'] ?? '', 'van a poder ver yodeportivo.com otra vez' ) && false === ( $p['card'][0]['action']['ack'] ?? null ), 'A11: mostrarlo otra vez, sin casilla: ' . ( $p['card'][0]['action']['text'] ?? '' ) );
+check( false !== strpos( $p['card'][0]['action']['text'] ?? '', 'van a poder ver noticias-ejemplo.com otra vez' ) && false === ( $p['card'][0]['action']['ack'] ?? null ), 'A11: mostrarlo otra vez, sin casilla: ' . ( $p['card'][0]['action']['text'] ?? '' ) );
 $approve( $p );
 check( '1' === $opt( 'blog_public' ), 'A11: visible otra vez' );
 
@@ -249,7 +249,7 @@ check( '1' === $opt( 'blog_public' ), 'A11: visible otra vez' );
 $GLOBALS['flushed'] = array();
 $p    = $propose( array( 'action' => 'update', 'permalinks' => 'day_name' ), 'que las direcciones lleven la fecha' );
 $view = $p['card'][0]['action'] ?? array();
-check( false !== strpos( $view['text'] ?? '', 'yodeportivo.com/' . gmdate( 'Y' ) ) && false !== strpos( $view['text'] ?? '', '(antes: yodeportivo.com/nombre-de-la-entrada/)' ) && true === ( $view['ack'] ?? null ), 'A12: con ejemplo y casilla: ' . json_encode( $view, JSON_UNESCAPED_UNICODE ) );
+check( false !== strpos( $view['text'] ?? '', 'noticias-ejemplo.com/' . gmdate( 'Y' ) ) && false !== strpos( $view['text'] ?? '', '(antes: noticias-ejemplo.com/nombre-de-la-entrada/)' ) && true === ( $view['ack'] ?? null ), 'A12: con ejemplo y casilla: ' . json_encode( $view, JSON_UNESCAPED_UNICODE ) );
 $approve( $p, true );
 check( '/%year%/%monthnum%/%day%/%postname%/' === $opt( 'permalink_structure' ) && array( true ) === $GLOBALS['flushed'], 'A12: la forma nueva y las reglas regeneradas' );
 $tool = $approve( $propose( array( 'action' => 'undo' ), 'regresa las direcciones' ), true );

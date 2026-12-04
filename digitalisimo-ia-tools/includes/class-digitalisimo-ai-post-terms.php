@@ -4,7 +4,7 @@ defined( 'ABSPATH' ) || exit;
 // Publicado en IA Tools 1.0.91.
 /**
  * Autor, categorías y etiquetas de una entrada, página o producto, por nombre (pedido del dueño del 2026-12-03: en un
- * sitio de noticias pidió «autor YODeportivo, categoría Deporte Local y etiqueta IMD Torreón» y el Asistente contestó
+ * sitio de noticias pidió «autor Redacción Deportiva, categoría Deporte Local y etiqueta Liga Municipal» y el Asistente contestó
  * «con mis herramientas no puedo asignar autor, categoría ni etiqueta»: no había ninguna herramienta para eso).
  *
  * La Ability `digitalisimo-ia/post-terms`, para el Asistente y para el MCP del sitio:

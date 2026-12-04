@@ -2,8 +2,8 @@
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Los ajustes generales del sitio que una persona cambiaría en el escritorio (pedido del dueño del 2026-12-04: en
- * YODeportivo el Asistente creó y publicó una «Portada nueva» y contestó «No puedo cambiar desde aquí cuál página abre
+ * Los ajustes generales del sitio que una persona cambiaría en el escritorio (pedido del dueño del 2026-12-04: en un
+ * sitio de noticias el Asistente creó y publicó una «Portada nueva» y contestó «No puedo cambiar desde aquí cuál página abre
  * el sitio… entra a Ajustes > Lectura, elige Una página estática…»; «el Asistente debe poder hacerlo todo y no mandar a
  * la persona a hacerlo a mano»).
  *
@@ -640,7 +640,7 @@ final class Digitalisimo_AI_Site_Settings {
 		return '' !== (string) $text ? (string) $text : $format;
 	}
 
-	/** Un ejemplo de dirección de una entrada con esa forma («yodeportivo.com/nombre-de-la-entrada/»). */
+	/** Un ejemplo de dirección de una entrada con esa forma («noticias-ejemplo.com/nombre-de-la-entrada/»). */
 	private static function link_example( $structure ) {
 		$base = self::site();
 		if ( '' === (string) $structure ) {
