@@ -1167,6 +1167,10 @@ final class Digitalisimo_AI_Assistant {
 		if ( ! in_array( $kind, array( 'read', 'memory', 'unknown' ), true ) && in_array( (string) $result['status'], array( 'ok', 'unknown', 'error' ), true ) && class_exists( 'Digitalisimo_AI_Assistant_Cache' ) ) {
 			Digitalisimo_AI_Assistant_Cache::bump();
 		}
+		// Y las sugerencias de la bienvenida (una foto, una página o un producto nuevos pueden cambiar cuáles aplican).
+		if ( ! in_array( $kind, array( 'read', 'memory', 'unknown' ), true ) && in_array( (string) $result['status'], array( 'ok', 'unknown', 'error' ), true ) ) {
+			Digitalisimo_AI_Assistant_Suggestions::flush();
+		}
 		// Guardado y en la bitácora antes de avisar al navegador: si la conexión se corta al avisar, nada se pierde.
 		Digitalisimo_AI_Assistant_History::save( $conv );
 		Digitalisimo_AI_Assistant_Tools::log( array( 'user' => get_current_user_id(), 'ability' => $call['ability'], 'kind' => $kind, 'input' => Digitalisimo_AI_Assistant_Tools::summary( $call['input'] ?? array() ), 'result' => $result['status'], 'detail' => $result['error'] ?? '', 'conversation' => $conv['id'] ) );

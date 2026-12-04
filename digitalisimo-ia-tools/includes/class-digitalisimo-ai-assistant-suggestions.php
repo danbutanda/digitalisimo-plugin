@@ -10,68 +10,148 @@ defined( 'ABSPATH' ) || exit;
  *   sitio prácticamente vacío: sin páginas, entradas ni productos publicados propios (las de ejemplo, las de la tienda y
  *   la de privacidad no cuentan). En un sitio ya hecho, «Ampliar mi sitio web», nunca arriba del todo: a la pantalla de
  *   «Crear mi sitio» (su «Ampliar sitio web») si ella hizo el sitio; si no, pedido al Asistente.
- * - Tipo: el perfil de «Crear mi sitio» si existe (su giro y su tipo de sitio); si no, señales de WordPress. Tienda
- *   (WooCommerce con productos): ventas y pedidos, oferta de un producto, productos sin foto o sin descripción; sin
- *   productos, «Subir mis primeros productos». Servicios o empresa: landing de un servicio y página de contacto o
- *   cotización (si no la tiene). Blog o contenido: una entrada nueva y mejorar las viejas.
+ * - Tipo: las señales se combinan. El perfil de «Crear mi sitio» (su giro y su tipo de sitio) dice cuál va primero; la
+ *   tienda cuenta si WooCommerce tiene productos publicados aunque el perfil diga otra cosa, y un blog grande conserva
+ *   sus entradas. Tienda: ventas y pedidos, una página de oferta, productos sin foto o sin descripción; sin productos,
+ *   «Subir mis primeros productos». Servicios o empresa: la página de un servicio y la de contacto o cotización (si no
+ *   la tiene). Blog o contenido: una entrada nueva y mejorar las viejas.
  * - Uso: con DIGITALÍSIMO SEO activo y contenido con puntuación baja o sin palabra clave, «Mejorar cómo me encuentran en
  *   Google» con el número; lo que más pide la persona en su historial sube de prioridad.
+ * - Permisos: cada sugerencia exige el suyo (CATALOG), revisado por persona sobre las señales guardadas.
  * - Como mucho MAX, sin repetir, cada una con su texto y su pedido en lenguaje llano.
- * - Barato: las señales del sitio (como mucho tres consultas) se guardan TTL segundos en un transitorio del sitio que se
- *   borra al guardar, publicar o borrar contenido o productos, al activar o desactivar un plugin y al cambiar el perfil o
- *   lo hecho por «Crear mi sitio»; los temas que pide cada persona, en otro transitorio suyo.
+ * - Barato: las señales del sitio (como mucho tres consultas, cada conteo con tope de LIMIT + 1) se guardan TTL segundos
+ *   en un transitorio del sitio con la versión de la última invalidación (GEN, y NETWORK en una red). Se invalida al
+ *   publicar, editar lo publicado, mandarlo a la papelera o borrarlo; al cambiar la foto o el SEO de algo publicado
+ *   (META, también sin save_post); tras una herramienta del Asistente que escribe; al cambiar los plugins activos (del
+ *   sitio o de la red), el tema, el perfil o lo hecho por «Crear mi sitio». Un cálculo que empezó antes de la última
+ *   invalidación no se guarda ni se usa. Borradores automáticos, autoguardados, revisiones y borradores que siguen en
+ *   borrador no invalidan nada. Los temas que pide cada persona van en otro transitorio suyo.
  */
 final class Digitalisimo_AI_Assistant_Suggestions {
 	const TRANSIENT = 'digitalisimo_ai_assistant_suggest';
 	const TOPICS    = 'digitalisimo_ai_assistant_suggest_u';
-	const TTL       = 21600;
-	const MAX       = 4;
+	/** La versión de la última invalidación en este sitio. */
+	const GEN = 'digitalisimo_ai_assistant_suggest_gen';
+	/** La de toda la red (plugins activados para la red). */
+	const NETWORK = 'digitalisimo_ai_assistant_suggest_net';
+	const TTL     = 21600;
+	const MAX     = 4;
+	/** Tope de cada conteo: de ahí para arriba se dice «más de 50». */
+	const LIMIT = 50;
 	/** Conversaciones recientes que se miran para saber qué pide más la persona (sólo sus títulos). */
 	const HISTORY = 30;
 	/** Los tipos de contenido que cuentan. */
 	const TYPES = array( 'page', 'post', 'product' );
+	/** Los metadatos que cuentan (la foto y el SEO). */
+	const META = array( '_thumbnail_id', 'digitalisimo_seo_score', 'digitalisimo_seo_keywords' );
 	/** Las páginas y entradas de ejemplo de WordPress (inglés y español). */
 	const SAMPLES = array( 'sample-page', 'pagina-ejemplo', 'pagina-de-ejemplo', 'hello-world', 'hola-mundo' );
 	/** Las páginas que crea la tienda o WordPress solos. */
 	const SPECIAL_PAGES = array( 'wp_page_for_privacy_policy', 'woocommerce_shop_page_id', 'woocommerce_cart_page_id', 'woocommerce_checkout_page_id', 'woocommerce_myaccount_page_id', 'woocommerce_terms_page_id', 'woocommerce_refund_returns_page_id' );
 
 	/**
-	 * Lo que se puede sugerir: [ texto, pedido, prioridad, palabras de los pedidos de la persona que lo suben ]. El
-	 * pedido llena el cuadro (la persona lo revisa y lo envía); nada se hace solo.
+	 * Lo que se puede sugerir: [ texto, pedido, prioridad, palabras de los pedidos de la persona que lo suben (sobre el
+	 * título en minúsculas y sin acentos), permiso ]. El pedido llena el cuadro (la persona lo revisa y lo envía); nada
+	 * se hace solo. «Crear mi sitio» exige el permiso de esa pantalla (manage_options y edit_pages).
 	 */
 	const CATALOG = array(
-		'first-products'  => array( 'Subir mis primeros productos', 'Quiero subir mis primeros productos a mi tienda. Dime qué necesitas de cada uno y prepáralos en borrador.', 90, '/producto|cat[aá]logo|tienda/' ),
-		'sales'           => array( 'Ver mis ventas y pedidos', '¿Cómo van mis ventas y pedidos de esta semana?', 70, '/venta|pedido|vend[ií]|ingreso/' ),
-		'offer'           => array( 'Crear una oferta de un producto', 'Créame una landing con una oferta de uno de mis productos.', 65, '/oferta|promoci|descuento|landing|rebaja/' ),
-		'product-photos'  => array( 'Poner foto a %s', 'Dime cuáles de mis productos no tienen foto y ayúdame a ponérsela.', 55, '/foto|imagen/' ),
-		'product-texts'   => array( 'Escribir la descripción de %s', 'Escribe en borrador la descripción de mis productos que no la tienen, con lo que ya sabes de cada uno.', 50, '/descripci/' ),
-		'service-landing' => array( 'Crear una página de un servicio', 'Créame una landing para uno de mis servicios.', 70, '/servicio|landing|oferta|promoci/' ),
-		'contact'         => array( 'Agregar una página de contacto o cotización', 'Créame una página para que mis clientes me contacten o me pidan una cotización.', 60, '/contacto|cotiza|formulario|whatsapp/' ),
-		'new-post'        => array( 'Escribir una entrada nueva', 'Escríbeme en borrador una entrada nueva para mi blog sobre un tema que les interese a mis lectores.', 70, '/entrada|art[ií]culo|blog|nota|escrib/' ),
-		'old-posts'       => array( 'Mejorar mis entradas viejas', 'Revisa mis entradas más viejas y dime cuáles conviene actualizar y qué les cambiarías.', 60, '/actualiz|viej|antigu|mejora/' ),
-		'seo'             => array( 'Mejorar cómo me encuentran en Google (%s)', 'Tengo %s que Google puede encontrar mejor. Dime cuáles son y qué les mejoro, empezando por las más importantes.', 62, '/google|buscador|posicion|seo/' ),
-		'expand'          => array( 'Ampliar mi sitio web', 'Quiero ampliar mi sitio web. Revisa qué páginas o secciones le faltan y proponme cuáles agregar.', 30, '/ampli|agrega|nueva p[aá]gina|secci[oó]n/' ),
+		'create-site'     => array( 'Crear mi sitio desde cero', '', 1000, '/(?!)/', 'wizard' ),
+		'first-products'  => array( 'Subir mis primeros productos', 'Quiero subir mis primeros productos a mi tienda. Dime qué necesitas de cada uno y prepáralos en borrador.', 90, '/\b(sub|carg)\w*\b.*\bproductos?\b|\bproductos? nuevos?\b/u', 'edit_products' ),
+		'sales'           => array( 'Ver mis ventas y pedidos', '¿Cómo van mis ventas y pedidos de esta semana?', 70, '/\b(ventas?|pedidos?|vend\w*|ingresos?)\b/u', 'view_woocommerce_reports' ),
+		'offer'           => array( 'Crear una oferta de un producto', 'Créame una página de oferta para uno de mis productos.', 65, '/\b(ofertas?|promocion\w*|descuentos?|landing|rebajas?|buen fin)\b/u', 'edit_products' ),
+		'product-photos'  => array( 'Poner foto a %s', 'Dime cuáles de mis productos no tienen foto y ayúdame a ponérsela.', 55, '/\b(fotos?|imagen|imagenes)\b/u', 'edit_products' ),
+		'product-texts'   => array( 'Escribir la descripción de %s', 'Escribe en borrador la descripción de mis productos que no la tienen, con lo que ya sabes de cada uno.', 50, '/\bdescripcion\w*\b/u', 'edit_products' ),
+		'service-landing' => array( 'Crear una página de un servicio', 'Créame una página para uno de mis servicios, con lo que ofrezco y cómo contratarlo.', 70, '/\bservicios?\b|\blanding\b/u', 'edit_pages' ),
+		'contact'         => array( 'Agregar una página de contacto o cotización', 'Créame una página para que mis clientes me contacten o me pidan una cotización.', 60, '/\b(contacto|cotiza\w*|formulario|whatsapp)\b/u', 'edit_pages' ),
+		'new-post'        => array( 'Escribir una entrada nueva', 'Escríbeme en borrador una entrada nueva para mi blog sobre un tema que les interese a mis lectores.', 70, '/\b(escrib\w*|redact\w*|crea\w*|haz|hazme|nuev[oa]s?)\b.*\b(entradas?|articulos?|blog|notas?)\b/u', 'edit_posts' ),
+		'old-posts'       => array( 'Mejorar mis entradas viejas', 'Revisa mis entradas más viejas y dime cuáles conviene actualizar y qué les cambiarías.', 60, '/\b(actualiz\w*|mejor\w*|renuev\w*|revis\w*)\b.*\b(entradas?|articulos?|notas?|blog)\b|\b(entradas?|articulos?|notas?)\b.*\b(viej[oa]s?|antigu[oa]s?|anteriores)\b/u', 'edit_posts' ),
+		'seo'             => array( 'Mejorar cómo me encuentran en Google (%s)', 'Tengo %s que Google puede encontrar mejor. Dime cuáles son y qué les mejoro, empezando por los más importantes.', 62, '/\b(google|buscador\w*|posicion\w*|seo)\b/u', 'edit_posts' ),
+		'expand'          => array( 'Ampliar mi sitio web', 'Quiero ampliar mi sitio web. Revisa qué páginas o secciones le faltan y proponme cuáles agregar.', 30, '/\bampli\w*\b.*\b(sitio|pagina|web)\b|\b(nueva|otra)s? paginas?\b|\b(agrega|agregar|agregale|anade|anadir|suma)\b (una |otra |mas )?(paginas?|seccion\w*)\b/u', 'edit_pages' ),
 	);
+	/** Lo de cada tipo de sitio, en su orden. */
+	const KINDS = array(
+		'store'    => array( 'first-products', 'sales', 'offer', 'product-photos', 'product-texts' ),
+		'services' => array( 'service-landing', 'contact' ),
+		'content'  => array( 'new-post', 'old-posts' ),
+	);
+	/** Lo del tipo que va primero sube un poco. */
+	const PRIMARY_BONUS = 10;
 
 	public static function init() {
-		foreach ( array( 'save_post', 'deleted_post', 'trashed_post', 'untrashed_post' ) as $hook ) {
-			add_action( $hook, array( __CLASS__, 'on_post' ), 10, 1 );
+		add_action( 'transition_post_status', array( __CLASS__, 'on_transition' ), 10, 3 );
+		add_action( 'before_delete_post', array( __CLASS__, 'on_delete' ), 10, 2 );
+		foreach ( array( 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ) as $hook ) {
+			add_action( $hook, array( __CLASS__, 'on_meta' ), 10, 3 );
 		}
-		foreach ( array( 'activated_plugin', 'deactivated_plugin', 'switch_theme' ) as $hook ) {
-			add_action( $hook, array( __CLASS__, 'flush' ), 10, 0 );
-		}
+		add_action( 'activated_plugin', array( __CLASS__, 'on_plugin' ), 10, 2 );
+		add_action( 'deactivated_plugin', array( __CLASS__, 'on_plugin' ), 10, 2 );
+		add_action( 'update_option_active_plugins', array( __CLASS__, 'flush' ), 10, 0 );
+		add_action( 'update_site_option_active_sitewide_plugins', array( __CLASS__, 'flush_network' ), 10, 0 );
+		add_action( 'switch_theme', array( __CLASS__, 'flush' ), 10, 0 );
 		add_action( 'updated_option', array( __CLASS__, 'on_option' ), 10, 1 );
 		add_action( 'added_option', array( __CLASS__, 'on_option' ), 10, 1 );
 	}
 
+	/** Invalida lo guardado en este sitio: borra el transitorio y cambia la versión (un cálculo en curso ya no vale). */
 	public static function flush() {
 		delete_transient( self::TRANSIENT );
+		update_option( self::GEN, self::stamp(), false );
 	}
 
-	/** Contenido, productos o su papelera: sí. Revisiones, conversaciones del Asistente y demás tipos internos: no. */
-	public static function on_post( $id = 0 ) {
-		$post = is_numeric( $id ) && (int) $id > 0 && function_exists( 'get_post' ) ? get_post( (int) $id ) : null;
-		if ( $post && in_array( (string) ( $post->post_type ?? '' ), self::TYPES, true ) ) {
+	/** En toda la red (un plugin activado o desactivado para la red): cada sitio lo nota por la versión de la red. */
+	public static function flush_network() {
+		if ( function_exists( 'update_site_option' ) ) {
+			update_site_option( self::NETWORK, self::stamp() );
+		}
+		self::flush();
+	}
+
+	private static function stamp() {
+		return sprintf( '%.6F', microtime( true ) ) . '-' . ( function_exists( 'wp_rand' ) ? wp_rand() : mt_rand() );
+	}
+
+	/** La versión vigente (la del sitio y la de la red). $fresh: sin la caché de opciones de esta petición. */
+	public static function generation( $fresh = false ) {
+		if ( $fresh && function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( self::GEN, 'options' );
+		}
+		$network = function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'get_site_option' ) ? (string) get_site_option( self::NETWORK, '' ) : '';
+		return (string) get_option( self::GEN, '' ) . '|' . $network;
+	}
+
+	private static function counts( $post ) {
+		return is_object( $post ) && in_array( (string) ( $post->post_type ?? '' ), self::TYPES, true );
+	}
+
+	/** Publicar, editar lo publicado, despublicarlo o mandarlo a la papelera. Un borrador que sigue en borrador, no. */
+	public static function on_transition( $new_status, $old_status, $post = null ) {
+		if ( self::counts( $post ) && ( 'publish' === $new_status || 'publish' === $old_status ) ) {
+			self::flush();
+		}
+	}
+
+	public static function on_delete( $id = 0, $post = null ) {
+		$post = is_object( $post ) ? $post : ( function_exists( 'get_post' ) ? get_post( (int) $id ) : null );
+		if ( self::counts( $post ) && 'publish' === ( $post->post_status ?? '' ) ) {
+			self::flush();
+		}
+	}
+
+	/** La foto o el SEO de algo publicado (WooCommerce guarda la imagen del producto sin save_post). */
+	public static function on_meta( $meta_id = 0, $object_id = 0, $key = '' ) {
+		if ( ! in_array( (string) $key, self::META, true ) || ! function_exists( 'get_post' ) ) {
+			return;
+		}
+		$post = get_post( (int) $object_id );
+		if ( self::counts( $post ) && 'publish' === ( $post->post_status ?? '' ) ) {
+			self::flush();
+		}
+	}
+
+	public static function on_plugin( $plugin = '', $network = false ) {
+		if ( $network ) {
+			self::flush_network();
+		} else {
 			self::flush();
 		}
 	}
@@ -84,11 +164,18 @@ final class Digitalisimo_AI_Assistant_Suggestions {
 		}
 	}
 
-	/** Las sugerencias de esta persona en este sitio (lo que va en la configuración de la pantalla). */
+	/**
+	 * Las sugerencias de esta persona en este sitio (lo que va en la configuración de la pantalla): las señales son del
+	 * sitio (guardadas); los permisos y el historial, de la persona.
+	 */
 	public static function for_user( $user_id ) {
 		$user_id = (int) $user_id;
-		$admin   = class_exists( 'Digitalisimo_AI_Site_Wizard' ) && Digitalisimo_AI_Site_Wizard::can();
-		$list    = self::build( self::signals(), self::topics( $user_id ), array( 'wizard' => $admin ? Digitalisimo_AI_Site_Wizard::url() : '' ) );
+		$current = $user_id === (int) get_current_user_id();
+		$can     = function ( $cap ) use ( $user_id, $current ) {
+			return $current ? current_user_can( $cap ) : ( function_exists( 'user_can' ) && user_can( $user_id, $cap ) );
+		};
+		$wizard = class_exists( 'Digitalisimo_AI_Site_Wizard' ) && $can( Digitalisimo_AI_Site_Wizard::CAP ) && $can( 'edit_pages' ) ? Digitalisimo_AI_Site_Wizard::url() : '';
+		$list   = self::build( self::signals(), self::topics( $user_id ), array( 'wizard' => $wizard, 'can' => $can ) );
 		return (array) apply_filters( 'digitalisimo_ai_assistant_suggestions', $list, $user_id );
 	}
 
@@ -96,18 +183,23 @@ final class Digitalisimo_AI_Assistant_Suggestions {
 	/* Señales del sitio.                                                   */
 	/* ------------------------------------------------------------------ */
 
-	/** Las señales del sitio, del transitorio si está (se borra al cambiar contenido o productos). */
+	/** Las señales del sitio, del transitorio si es de la versión vigente. */
 	public static function signals() {
+		$gen    = self::generation();
 		$cached = get_transient( self::TRANSIENT );
-		if ( is_array( $cached ) && isset( $cached['pages'] ) ) {
+		if ( is_array( $cached ) && isset( $cached['pages'] ) && $gen === ( $cached['gen'] ?? null ) ) {
 			return $cached;
 		}
-		$signals = self::collect();
-		set_transient( self::TRANSIENT, $signals, self::TTL );
+		$signals        = self::collect();
+		$signals['gen'] = $gen;
+		// Si algo invalidó mientras se contaba, este cálculo ya es viejo: se usa en esta carga, pero no se guarda.
+		if ( self::generation( true ) === $gen ) {
+			set_transient( self::TRANSIENT, $signals, self::TTL );
+		}
 		return $signals;
 	}
 
-	/** Cuenta lo del sitio: una consulta de conteos y, si aplica, una de productos y una del SEO. */
+	/** Cuenta lo del sitio: una consulta de conteos y, si aplica, una de productos y una del SEO; cada conteo con tope. */
 	public static function collect() {
 		global $wpdb;
 		$s = array( 'pages' => 0, 'posts' => 0, 'products' => 0, 'contact' => false, 'no_image' => 0, 'no_text' => 0, 'store' => false, 'seo' => false, 'seo_todo' => 0, 'profile' => '', 'build' => '', 'expand' => false );
@@ -122,8 +214,8 @@ final class Digitalisimo_AI_Assistant_Suggestions {
 				$type         = Digitalisimo_AI_Site_Profile::site_type( $profile );
 				$s['profile'] = 'store' === $type ? 'store' : ( 'blog' === (string) ( $profile['giro'] ?? '' ) ? 'content' : 'services' );
 			}
-			$build      = get_option( 'digitalisimo_ai_site_build', array() );
-			$s['build'] = is_array( $build ) ? (string) ( $build['status'] ?? '' ) : '';
+			$build       = get_option( 'digitalisimo_ai_site_build', array() );
+			$s['build']  = is_array( $build ) ? (string) ( $build['status'] ?? '' ) : '';
 			$s['expand'] = 'published' === $s['build'] && '' !== Digitalisimo_AI_Site_Profile::next_level( Digitalisimo_AI_Site_Profile::level( $profile ) );
 		}
 
@@ -137,17 +229,30 @@ final class Digitalisimo_AI_Assistant_Suggestions {
 		$special = implode( ',', array_unique( array_map( 'intval', $special ) ) );
 		$samples = "'" . implode( "','", self::SAMPLES ) . "'";
 		$types   = "'" . implode( "','", self::TYPES ) . "'";
+		$top     = (int) self::LIMIT + 1;
 		$own     = "p.post_status = 'publish' AND p.ID NOT IN ({$special}) AND p.post_name NOT IN ({$samples})";
-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- sólo constantes y enteros.
-		$row = $wpdb->get_row( "SELECT SUM(p.post_type = 'page') AS pages, SUM(p.post_type = 'post') AS posts, SUM(p.post_type = 'product') AS products, SUM(p.post_type = 'page' AND (p.post_name LIKE 'contact%' OR p.post_name LIKE 'cotiza%' OR p.post_name LIKE 'presupuesto%')) AS contact FROM {$wpdb->posts} p WHERE p.post_type IN ({$types}) AND {$own}" );
+		// Cada conteo se detiene en LIMIT + 1: un sitio con miles de productos cuesta lo mismo que uno con cincuenta.
+		$capped = function ( $from_where, $limit = 0 ) use ( $top ) {
+			return "(SELECT COUNT(*) FROM (SELECT 1 FROM {$from_where} LIMIT " . ( $limit ? (int) $limit : $top ) . ') AS c)';
+		};
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- sólo constantes y enteros.
+		$row = $wpdb->get_row(
+			'SELECT ' . $capped( "{$wpdb->posts} p WHERE p.post_type = 'page' AND {$own}" ) . ' AS pages, '
+			. $capped( "{$wpdb->posts} p WHERE p.post_type = 'post' AND {$own}" ) . ' AS posts, '
+			. $capped( "{$wpdb->posts} p WHERE p.post_type = 'product' AND {$own}" ) . ' AS products, '
+			. $capped( "{$wpdb->posts} p WHERE p.post_type = 'page' AND {$own} AND (p.post_name LIKE 'contact%' OR p.post_name LIKE 'cotiza%' OR p.post_name LIKE 'presupuesto%')", 1 ) . ' AS contact'
+		);
 		if ( is_object( $row ) ) {
 			$s['pages']    = (int) ( $row->pages ?? 0 );
 			$s['posts']    = (int) ( $row->posts ?? 0 );
-			$s['products'] = $s['store'] ? (int) ( $row->products ?? 0 ) : 0;
+			$s['products'] = (int) ( $row->products ?? 0 );
 			$s['contact']  = (int) ( $row->contact ?? 0 ) > 0;
 		}
 		if ( $s['store'] && $s['products'] > 0 ) {
-			$row = $wpdb->get_row( "SELECT SUM(t.meta_value IS NULL OR t.meta_value IN ('', '0')) AS no_image, SUM(TRIM(p.post_content) = '' AND TRIM(p.post_excerpt) = '') AS no_text FROM {$wpdb->posts} p LEFT JOIN {$wpdb->postmeta} t ON (t.post_id = p.ID AND t.meta_key = '_thumbnail_id') WHERE p.post_type = 'product' AND p.post_status = 'publish'" );
+			$row = $wpdb->get_row(
+				'SELECT ' . $capped( "{$wpdb->posts} p LEFT JOIN {$wpdb->postmeta} t ON (t.post_id = p.ID AND t.meta_key = '_thumbnail_id') WHERE p.post_type = 'product' AND p.post_status = 'publish' AND (t.meta_value IS NULL OR t.meta_value IN ('', '0'))" ) . ' AS no_image, '
+				. $capped( "{$wpdb->posts} p WHERE p.post_type = 'product' AND p.post_status = 'publish' AND p.post_content = '' AND p.post_excerpt = ''" ) . ' AS no_text'
+			);
 			if ( is_object( $row ) ) {
 				$s['no_image'] = (int) ( $row->no_image ?? 0 );
 				$s['no_text']  = (int) ( $row->no_text ?? 0 );
@@ -155,11 +260,19 @@ final class Digitalisimo_AI_Assistant_Suggestions {
 		}
 		// Lo que DIGITALÍSIMO SEO marca: puntuación por debajo de 50 o sin palabra clave (sus filtros «low_score» y «no_keyword»).
 		if ( $s['seo'] && $s['pages'] + $s['posts'] + $s['products'] > 0 ) {
-			$row = $wpdb->get_row( "SELECT COUNT(DISTINCT p.ID) AS todo FROM {$wpdb->posts} p LEFT JOIN {$wpdb->postmeta} sc ON (sc.post_id = p.ID AND sc.meta_key = 'digitalisimo_seo_score') LEFT JOIN {$wpdb->postmeta} kw ON (kw.post_id = p.ID AND kw.meta_key = 'digitalisimo_seo_keywords') WHERE p.post_type IN ({$types}) AND {$own} AND ((sc.meta_value IS NOT NULL AND sc.meta_value <> '' AND CAST(sc.meta_value AS DECIMAL(6,2)) < 50) OR kw.meta_value IS NULL OR kw.meta_value = '')" );
+			$row = $wpdb->get_row(
+				'SELECT ' . $capped( "{$wpdb->posts} p LEFT JOIN {$wpdb->postmeta} sc ON (sc.post_id = p.ID AND sc.meta_key = 'digitalisimo_seo_score') LEFT JOIN {$wpdb->postmeta} kw ON (kw.post_id = p.ID AND kw.meta_key = 'digitalisimo_seo_keywords') WHERE p.post_type IN ({$types}) AND {$own} AND ((sc.meta_value IS NOT NULL AND sc.meta_value <> '' AND CAST(sc.meta_value AS DECIMAL(6,2)) < 50) OR kw.meta_value IS NULL OR kw.meta_value = '') GROUP BY p.ID" ) . ' AS todo'
+			);
 			$s['seo_todo'] = is_object( $row ) ? (int) ( $row->todo ?? 0 ) : 0;
 		}
 		// phpcs:enable
 		return $s;
+	}
+
+	/** El título como se compara con las palabras de CATALOG: minúsculas y sin acentos («posición» = «posicion»). */
+	public static function plain( $text ) {
+		$text = function_exists( 'mb_strtolower' ) ? mb_strtolower( (string) $text, 'UTF-8' ) : strtolower( (string) $text );
+		return function_exists( 'remove_accents' ) ? remove_accents( $text ) : strtr( $text, array( 'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n' ) );
 	}
 
 	/**
@@ -182,9 +295,9 @@ final class Digitalisimo_AI_Assistant_Suggestions {
 			if ( (int) ( $post->post_author ?? 0 ) !== $user_id ) {
 				continue;
 			}
-			$title = function_exists( 'mb_strtolower' ) ? mb_strtolower( (string) $post->post_title, 'UTF-8' ) : strtolower( (string) $post->post_title );
+			$title = self::plain( $post->post_title ?? '' );
 			foreach ( self::CATALOG as $id => $item ) {
-				if ( preg_match( $item[3] . 'u', $title ) ) {
+				if ( preg_match( $item[3], $title ) ) {
 					$topics[ $id ] = ( $topics[ $id ] ?? 0 ) + 1;
 				}
 			}
@@ -197,89 +310,113 @@ final class Digitalisimo_AI_Assistant_Suggestions {
 	/* La lista.                                                            */
 	/* ------------------------------------------------------------------ */
 
-	/** El tipo de sitio: el del perfil de «Crear mi sitio» o, sin él, el que dicen sus contenidos. */
-	public static function kind( array $s ) {
-		if ( 'store' === ( $s['profile'] ?? '' ) ) {
-			return ! empty( $s['store'] ) || (int) ( $s['products'] ?? 0 ) > 0 ? 'store' : 'services';
-		}
-		if ( in_array( $s['profile'] ?? '', array( 'content', 'services' ), true ) ) {
-			return $s['profile'];
-		}
-		if ( ! empty( $s['store'] ) && ( (int) $s['products'] > 0 || self::empty_site( $s ) ) ) {
-			return 'store';
-		}
-		return (int) $s['posts'] >= 3 && (int) $s['posts'] > (int) $s['pages'] ? 'content' : 'services';
-	}
-
 	/** Prácticamente vacío: nada publicado propio (las páginas de ejemplo, de la tienda y de privacidad no cuentan). */
 	public static function empty_site( array $s ) {
 		return 0 === (int) $s['pages'] + (int) $s['posts'] + (int) $s['products'];
 	}
 
 	/**
-	 * La lista (pura): las que aplican, ordenadas por prioridad más lo que pide la persona, con «Ampliar» en un sitio ya
-	 * hecho (nunca arriba del todo) y como mucho MAX. $topics: id => conversaciones que lo pidieron. $ctx['wizard']: la dirección de «Crear mi
-	 * sitio» si la persona puede usarla.
+	 * Los tipos del sitio, el que va primero al principio. Se combinan: una tienda con productos es tienda aunque el
+	 * perfil diga otra cosa; un sitio con muchas entradas es también de contenido; servicios si el perfil lo dice o si
+	 * no es otra cosa.
+	 */
+	public static function kinds( array $s ) {
+		$profile  = (string) ( $s['profile'] ?? '' );
+		$posts    = (int) $s['posts'];
+		$products = (int) $s['products'];
+		$woo      = ! empty( $s['store'] );
+		$store    = ( $woo && $products > 0 ) || ( 'store' === $profile && ( $woo || $products > 0 ) ) || ( $woo && '' === $profile && self::empty_site( $s ) );
+		$content  = 'content' === $profile || $posts >= 10 || ( $posts >= 3 && $posts > (int) $s['pages'] );
+		$services = 'services' === $profile || ( ! $store && ! $content );
+		$all      = array_keys( array_filter( array( 'store' => $store, 'services' => $services, 'content' => $content ) ) );
+		if ( in_array( $profile, $all, true ) ) {
+			$first = $profile;
+		} elseif ( $store && $content ) {
+			$first = $posts >= $products ? 'content' : 'store';
+		} else {
+			$first = $all ? $all[0] : 'services';
+		}
+		return array_values( array_unique( array_merge( array( $first ), $all ) ) );
+	}
+
+	/** «3 productos», «1 producto», «más de 50 productos». */
+	private static function amount( $n, $one, $many ) {
+		$n = (int) $n;
+		if ( $n > self::LIMIT ) {
+			return 'más de ' . self::LIMIT . ' ' . $many;
+		}
+		return 1 === $n ? '1 ' . $one : $n . ' ' . $many;
+	}
+
+	/**
+	 * La lista (pura): las que aplican y la persona puede usar, ordenadas por prioridad más lo que pide la persona, con
+	 * «Ampliar» en un sitio ya hecho (nunca arriba del todo) y como mucho MAX. $topics: id => conversaciones que lo
+	 * pidieron. $ctx['wizard']: la dirección de «Crear mi sitio» si la persona puede usarla; $ctx['can']: el permiso.
 	 */
 	public static function build( array $s, array $topics = array(), array $ctx = array() ) {
 		$wizard = (string) ( $ctx['wizard'] ?? '' );
-		$kind   = self::kind( $s );
-		$pick   = array();
-		$count  = function ( $n, $one, $many ) {
-			return 1 === (int) $n ? '1 ' . $one : (int) $n . ' ' . $many;
+		$can    = isset( $ctx['can'] ) && is_callable( $ctx['can'] ) ? $ctx['can'] : function () {
+			return true;
 		};
+		$kinds  = self::kinds( $s );
+		$pick   = array();
 		if ( self::empty_site( $s ) ) {
-			// Sólo quien administra el sitio usa «Crear mi sitio»; para los demás, lo del tipo de sitio.
+			// Sólo quien puede usar «Crear mi sitio»; para los demás, lo del tipo de sitio.
 			if ( '' !== $wizard ) {
-				$half          = in_array( $s['build'] ?? '', array( 'building', 'ready' ), true );
-				$pick['create-site'] = array( 'label' => $half ? 'Terminar mi sitio' : 'Crear mi sitio desde cero', 'url' => $wizard, 'score' => 1000 );
+				$half                = in_array( $s['build'] ?? '', array( 'building', 'ready' ), true );
+				$pick['create-site'] = array( 'label' => $half ? 'Terminar mi sitio' : self::CATALOG['create-site'][0], 'url' => $wizard );
 			}
 		} else {
-			$pick['expand'] = array();
-			if ( ! empty( $s['expand'] ) && '' !== $wizard ) {
-				$pick['expand']['url'] = $wizard; // La pantalla de «Crear mi sitio» con su «Ampliar sitio web».
-			}
+			$pick['expand'] = ! empty( $s['expand'] ) && '' !== $wizard ? array( 'url' => $wizard ) : array(); // Su «Ampliar sitio web».
 		}
-		if ( 'store' === $kind ) {
-			if ( (int) $s['products'] > 0 ) {
-				$pick['sales'] = array();
-				$pick['offer'] = array();
-				if ( (int) $s['no_image'] > 0 ) {
-					$pick['product-photos'] = array( 'label' => sprintf( self::CATALOG['product-photos'][0], $count( $s['no_image'], 'producto', 'productos' ) ) );
+		foreach ( $kinds as $i => $kind ) {
+			foreach ( self::KINDS[ $kind ] as $id ) {
+				$item = array( 'bonus' => 0 === $i ? self::PRIMARY_BONUS : 0 );
+				if ( 'first-products' === $id && (int) $s['products'] > 0 ) {
+					continue;
 				}
-				if ( (int) $s['no_text'] > 0 ) {
-					$pick['product-texts'] = array( 'label' => sprintf( self::CATALOG['product-texts'][0], $count( $s['no_text'], 'producto', 'productos' ) ) );
+				if ( in_array( $id, array( 'sales', 'offer', 'product-photos', 'product-texts' ), true ) && (int) $s['products'] <= 0 ) {
+					continue;
 				}
-			} else {
-				$pick['first-products'] = array();
-			}
-		} elseif ( 'content' === $kind ) {
-			$pick['new-post'] = array();
-			if ( (int) $s['posts'] >= 3 ) {
-				$pick['old-posts'] = array();
-			}
-		} else {
-			$pick['service-landing'] = array();
-			if ( empty( $s['contact'] ) ) {
-				$pick['contact'] = array();
+				if ( 'product-photos' === $id || 'product-texts' === $id ) {
+					$n = (int) $s[ 'product-photos' === $id ? 'no_image' : 'no_text' ];
+					if ( $n <= 0 ) {
+						continue;
+					}
+					$item['label'] = sprintf( self::CATALOG[ $id ][0], self::amount( $n, 'producto', 'productos' ) );
+				}
+				if ( 'contact' === $id && ! empty( $s['contact'] ) ) {
+					continue;
+				}
+				if ( 'old-posts' === $id && (int) $s['posts'] < 3 ) {
+					continue;
+				}
+				$pick[ $id ] = $item;
 			}
 		}
 		if ( ! empty( $s['seo'] ) && (int) $s['seo_todo'] > 0 ) {
-			$pages       = $count( $s['seo_todo'], 'página', 'páginas' );
-			$pick['seo'] = array( 'label' => sprintf( self::CATALOG['seo'][0], $pages ), 'prompt' => sprintf( self::CATALOG['seo'][1], 1 === (int) $s['seo_todo'] ? '1 página' : $pages ) );
+			// «páginas», «entradas» o «productos» si es un solo tipo; «contenidos» si se mezclan.
+			$present = array_keys( array_filter( array( 'page' => (int) $s['pages'] > 0, 'post' => (int) $s['posts'] > 0, 'product' => (int) $s['products'] > 0 ) ) );
+			$words   = 1 === count( $present ) ? array( 'page' => array( 'página', 'páginas' ), 'post' => array( 'entrada', 'entradas' ), 'product' => array( 'producto', 'productos' ) )[ $present[0] ] : array( 'contenido', 'contenidos' );
+			$amount  = self::amount( $s['seo_todo'], $words[0], $words[1] );
+			$pick['seo'] = array( 'label' => sprintf( self::CATALOG['seo'][0], $amount ), 'prompt' => sprintf( self::CATALOG['seo'][1], $amount ) );
 		}
 
 		$list = array();
 		foreach ( $pick as $id => $item ) {
-			$base  = self::CATALOG[ $id ] ?? array( '', '', 0, '' );
-			$boost = min( 3, (int) ( $topics[ $id ] ?? 0 ) ) * 15;
+			$base = self::CATALOG[ $id ];
+			// Un enlace sólo llega si la persona puede usar «Crear mi sitio» ($ctx['wizard']); lo demás, con su permiso.
+			if ( empty( $item['url'] ) && ! $can( $base[4] ) ) {
+				continue;
+			}
 			$entry = array( 'id' => $id, 'label' => (string) ( $item['label'] ?? $base[0] ) );
 			if ( ! empty( $item['url'] ) ) {
 				$entry['url'] = (string) $item['url'];
 			} else {
 				$entry['prompt'] = (string) ( $item['prompt'] ?? $base[1] );
 			}
-			$list[] = array( 'entry' => $entry, 'score' => (int) ( $item['score'] ?? $base[2] ) + $boost, 'order' => count( $list ) );
+			$score  = (int) $base[2] + (int) ( $item['bonus'] ?? 0 ) + min( 3, (int) ( $topics[ $id ] ?? 0 ) ) * 15;
+			$list[] = array( 'entry' => $entry, 'score' => $score, 'order' => count( $list ) );
 		}
 		usort(
 			$list,
