@@ -644,6 +644,9 @@ jobs:
           php tests/elements-woo-kit-page-sync.php
           php tests/elements-woo-mcp.php
           php tests/elements-mcp-access.php
+          # Opción privada para vincular el MCP (D-0070): la clave «mcp-vscode» nunca a la vista.
+          php tests/elements-mcp-clave-privada.php
+          node tests/elements-mcp-clave-privada.mjs
           php tests/elements-woo-skydropx.php
           php tests/elements-mcp-css.php
           php tests/elements-mcp-settings.php
