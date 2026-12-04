@@ -16,11 +16,14 @@ defined( 'ABSPATH' ) || exit;
  * (Digitalisimo_AI_Post_Terms: `digitalisimo-ia/post-terms`), la de comentarios (Digitalisimo_AI_Comments:
  * `digitalisimo-ia/comments`) y la de los ajustes generales del sitio (Digitalisimo_AI_Site_Settings:
  * `digitalisimo-ia/site-settings`), con la misma exposición. También las de usuarios (Digitalisimo_AI_Users) y de
- * complementos y temas (Digitalisimo_AI_Plugins).
+ * complementos y temas (Digitalisimo_AI_Plugins). Y las de CHANGE_TOOLS (menús, widgets, logo e ícono, formularios de
+ * contacto; Digitalisimo_AI_Change_Tool).
  */
 final class Digitalisimo_AI_Assistant_Ability {
 	const NAME     = 'digitalisimo-ia/open-assistant';
 	const CATEGORY = 'digitalisimo-ia';
+	/** Herramientas que cambian una parte del sitio con tarjeta en llano y deshacer (Digitalisimo_AI_Change_Tool). */
+	const CHANGE_TOOLS = array( 'Digitalisimo_AI_Menus', 'Digitalisimo_AI_Widgets', 'Digitalisimo_AI_Site_Identity', 'Digitalisimo_AI_Contact_Forms' );
 
 	public static function init() {
 		add_action( 'wp_abilities_api_categories_init', array( __CLASS__, 'register_category' ) );
@@ -29,6 +32,12 @@ final class Digitalisimo_AI_Assistant_Ability {
 		if ( class_exists( 'Digitalisimo_AI_Site_Settings' ) ) {
 			// Su tarjeta y las reglas de direcciones pendientes se enganchan en cada petición, no sólo al registrar Abilities.
 			Digitalisimo_AI_Site_Settings::init();
+		}
+		foreach ( self::CHANGE_TOOLS as $class ) {
+			if ( class_exists( $class ) ) {
+				// Su tarjeta y la clase de cada acción, en cada petición (no sólo cuando se registran las Abilities).
+				$class::hooks();
+			}
 		}
 	}
 
@@ -59,6 +68,11 @@ final class Digitalisimo_AI_Assistant_Ability {
 			Digitalisimo_AI_Comments::register();
 		}
 		foreach ( array( 'Digitalisimo_AI_Users', 'Digitalisimo_AI_Plugins' ) as $class ) {
+			if ( class_exists( $class ) ) {
+				$class::register();
+			}
+		}
+		foreach ( self::CHANGE_TOOLS as $class ) {
 			if ( class_exists( $class ) ) {
 				$class::register();
 			}
@@ -144,6 +158,11 @@ final class Digitalisimo_AI_Assistant_Ability {
 			$names[] = Digitalisimo_AI_Comments::NAME;
 		}
 		foreach ( array( 'Digitalisimo_AI_Users', 'Digitalisimo_AI_Plugins' ) as $class ) {
+			if ( class_exists( $class ) ) {
+				$names[] = $class::NAME;
+			}
+		}
+		foreach ( self::CHANGE_TOOLS as $class ) {
 			if ( class_exists( $class ) ) {
 				$names[] = $class::NAME;
 			}

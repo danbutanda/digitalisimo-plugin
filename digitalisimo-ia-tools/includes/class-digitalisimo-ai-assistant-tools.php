@@ -132,8 +132,9 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * también: resuelven todo antes de escribir y lo que falla después es 500. Las guías de Skydropx de Elements
 	 * (`digitalisimo_woo_skydropx_guia_*`) sólo usan ese prefijo cuando nada se hizo ni se cobró; cuando no se sabe,
 	 * responden `digitalisimo_woo_mcp_skydropx_unknown`.
+	 * Igual menús, widgets, logo e ícono y formularios de contacto (Digitalisimo_AI_Change_Tool).
 	 */
-	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_woo_skydropx_guia_' );
+	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_woo_skydropx_guia_' );
 	/** La huella del contenido que dejó la última generación o edición del Asistente (para saber si alguien lo tocó). */
 	const STAMP_META     = '_digitalisimo_ai_assistant_stamp';
 
