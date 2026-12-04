@@ -227,6 +227,7 @@ jobs:
           php tests/migration-full.php
           php tests/migration-porto.php
           php tests/migration-porto-wp.php
+          php tests/migration-porto-rename.php
           php tests/same-site-guard.php
           php tests/tools-cache-salt.php
           php tests/tools-cache-late.php
@@ -305,6 +306,7 @@ jobs:
           php tests/ia-assistant-aprende.php
           node tests/ia-assistant-aprende-ui.mjs
           php tests/ia-assistant-cache.php
+          php tests/ia-assistant-taxonomias.php
           php tests/ia-site-wizard.php
           php tests/ia-site-design.php
           node tests/ia-site-wizard-ui.mjs
@@ -466,6 +468,7 @@ jobs:
           php tests/backups-site-import-review.php
           php tests/backups-pre-update.php
           php tests/backups-pre-update-review.php
+          php tests/backups-pre-update-off.php
           node tests/backups-pre-update-ui.mjs
           php tests/backups-backuply-import.php
           php tests/backups-updraft-import.php
@@ -680,6 +683,16 @@ jobs:
           node tests/elements-marca-vocabulario.mjs
           # La auditoría de cero rastro completa falla hasta la fase 2 (se corre a mano con el ZIP y el Playground); aquí, sus excepciones internas justificadas.
           node tests/brand-zero-trace.mjs --solo-sitio
+          # Cero rastro en todos los plugins y el tema (pedido del dueño del 2026-12-03): auditoría común de lo servible
+          # (tests/brand-zero-trace.json, con sus excepciones justificadas) y la marca en los textos visibles del PHP.
+          node tests/brand-zero-trace.mjs --todos
+          php tests/seo-brand-static.php
+          php tests/ia-brand-static.php
+          php tests/hosting-brand-static.php
+          php tests/backups-brand-static.php
+          php tests/tools-brand-static.php
+          php tests/theme-brand-static.php
+          php tests/elements-brand-static.php
           php tests/elements-f7b-presentation.php
           node tests/elements-f7b-presentation.mjs
           node tests/elements-f7b-presentation-chrome.mjs
@@ -724,6 +737,8 @@ jobs:
         run: |
           DIGITALISIMO_PACKAGE_DIR=dist node tests/validate-suite.mjs
           DIGITALISIMO_PACKAGE_DIR=dist node scripts/verify-release.mjs --installer
+          # Cero rastro en los ZIP construidos: también que ningún .md ni .txt quede servible por URL.
+          DIGITALISIMO_PACKAGE_DIR=dist node tests/brand-zero-trace.mjs --todos --dist
 
       - name: Guardar ZIP SEO para pruebas y reversión
         uses: actions/upload-artifact@v4

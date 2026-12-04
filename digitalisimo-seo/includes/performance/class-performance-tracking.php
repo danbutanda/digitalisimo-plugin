@@ -68,6 +68,8 @@ class Digitalisimo_Integrations_Performance_Tracking {
 			$active = Digitalisimo_Integrations_Performance_Migration::site_kit_active();
 			$inventory = self::site_kit_inventory();
 			$ids = self::site_kit_ids();
+			// Cero rastro: el plugin de Google sólo se nombra si está activo o dejó valores guardados en este sitio.
+			if ( ! $active && ! $inventory ) return;
 			echo '<h2>Google Site Kit · ' . ( $active ? 'activo' : 'inactivo' ) . '</h2><p>Sitio: <code>' . esc_html( home_url( '/' ) ) . '</code>. ' . ( $active ? 'Digitalísimo evita emitir etiquetas adicionales mientras Site Kit esté activo.' : 'Se conservan los valores detectados para este sitio.' ) . '</p>';
 			if ( ! $inventory ) { echo '<p>No hay valores de Site Kit guardados para este sitio.</p>'; return; }
 			if ( array_filter( $ids ) ) echo '<p>Los IDs de Site Kit aparecen en los campos de Google Tracking que estaban vacíos. Los valores ya guardados se conservan.</p>';

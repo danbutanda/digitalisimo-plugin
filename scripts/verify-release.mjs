@@ -17,6 +17,7 @@ const modules = [
   ['digitalisimo-theme', 'style.css', 'digitalisimo-theme', 'digitalisimo-theme'],
 ];
 const packageDir = process.env.DIGITALISIMO_PACKAGE_DIR || 'dist';
+const keepDocs = (JSON.parse(readFileSync('tests/brand-zero-trace.json', 'utf8')).documentos_que_quedan || []).map((entry) => entry.ruta);
 // Instalador de DIGITALÍSIMO Elements: un asset más de la Release, sin versión en el nombre (enlace permanente
 // releases/latest/download/digitalisimo-elements-installer.zip). No es uno de los nueve plugins: no cuenta entre los ZIP
 // versionados. Con --installer es obligatorio; si está en la carpeta, se comprueba aunque no se pida.
@@ -46,6 +47,12 @@ for (const [slug, version] of selectedVersions) {
   if (!entries.includes(installed.get(slug))) throw new Error(`${slug}-${version}.zip debe contener ${installed.get(slug)}: es la ruta del plugin en los sitios instalados`);
   const strays = entries.filter((entry) => !entry.startsWith(`${folder}/`));
   if (strays.length) throw new Error(`${slug}-${version}.zip tiene archivos fuera de ${folder}/: ${strays.slice(0, 5).join(', ')}`);
+  // Cero rastro: ningún .md ni .txt servible por URL (build-packages.sh los pasa a .php que no devuelven nada), salvo los
+  // de «documentos_que_quedan» de tests/brand-zero-trace.json y el núcleo incluido de Elements.
+  const directory = modules.find((m) => m[2] === slug)[0];
+  const keep = new Set(keepDocs.filter((path) => path.startsWith(`${directory}/`)).map((path) => folder + path.slice(directory.length)));
+  const docs = entries.filter((entry) => /\.(md|markdown|txt)$/i.test(entry) && !keep.has(entry) && !entry.startsWith(`${folder}/elementor/`) && !entry.startsWith(`${folder}/motor/`));
+  if (docs.length) throw new Error(`${slug}-${version}.zip deja documentos servibles por URL: ${docs.slice(0, 5).join(', ')}`);
 }
 console.log(`Paquetes completos: ${wanted.join(', ')}`);
 

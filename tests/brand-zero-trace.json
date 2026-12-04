@@ -1,0 +1,369 @@
+{
+  "_comentario": "Auditoría común de cero rastro de los plugins y del tema (tests/brand-zero-trace.mjs --todos). Términos: los nombres y dominios de los plugins y temas de referencia (los dominios salen de tests/playground/brand-audit/vendors.json, «hosts» y «future»). Capas: nombres (rutas del paquete, que se pueden pedir por URL), servibles (contenido de .css .js .json .txt .svg .html .md .xml .map, que un navegador pide por URL), dominios (los hosts de referencia en cualquier archivo de texto, también PHP) y documentos (sólo con --dist: ningún .md ni .txt queda servible en un ZIP salvo los de «documentos_que_quedan»). Cada excepción lleva ruta (glob desde la raíz del repositorio: * no cruza carpetas, ** sí), termino (id o «*»), capa opcional y por_que; una excepción que ya no se usa hace fallar la prueba en el repositorio.",
+  "terminos": [
+    {
+      "id": "elementor",
+      "re": "elementor"
+    },
+    {
+      "id": "pro-elements",
+      "re": "pro[-_ ]?elements"
+    },
+    {
+      "id": "hello",
+      "re": "(?<![a-z0-9])hello(?![a-z])"
+    },
+    {
+      "id": "bdt-",
+      "re": "(?<![a-z0-9])bdt[-_]"
+    },
+    {
+      "id": "porto",
+      "re": "(?<![a-z])porto(?![a-z])"
+    },
+    {
+      "id": "wcs",
+      "re": "(?<![a-z0-9])wcs(?![a-z])"
+    },
+    {
+      "id": "element-pack",
+      "re": "element[-_ ]?pack|bdthemes|prime[-_ ]?slider"
+    },
+    {
+      "id": "yoast",
+      "re": "yoast"
+    },
+    {
+      "id": "rank-math",
+      "re": "rank[-_ ]?math"
+    },
+    {
+      "id": "seopress",
+      "re": "seopress"
+    },
+    {
+      "id": "updraft",
+      "re": "updraft"
+    },
+    {
+      "id": "backuply",
+      "re": "backuply"
+    },
+    {
+      "id": "webuzo",
+      "re": "webuzo"
+    },
+    {
+      "id": "site-kit",
+      "re": "site[-_ ]?kit"
+    }
+  ],
+  "nombres_aceptados": {
+    "por_que": "Decisión del dueño del 2026-12-03: los nombres internos cortos del constructor no se renombran (no dicen «elementor» ni el nombre de otro producto, y cambiarlos rompería contenido, kits e iconos guardados). Lo que diga «elementor», «pro-elements» o «proelements» sí se quita. La auditoría comprueba que ningún término de arriba los cuente.",
+    "nombres": [
+      "eicon",
+      "eicons",
+      "e-con",
+      "e-con-inner",
+      "e-child",
+      "e-parent",
+      "--e-global",
+      "--e-con",
+      "e-n-tabs",
+      "e-n-accordion",
+      "e-n-menu",
+      "e-n-carousel",
+      "data-e-type",
+      "data-e-disable-page-transition",
+      "e-lazyloaded",
+      "e-form",
+      "e-flex",
+      "e-grid"
+    ]
+  },
+  "paquetes": [
+    {
+      "dir": "digitalisimo-seo",
+      "zip": "digitalisimo-seo"
+    },
+    {
+      "dir": "digitalisimo-ia-tools",
+      "zip": "digitalisimo-ia-tools",
+      "carpeta": "digitalisimo.chatbot"
+    },
+    {
+      "dir": "digitalisimo-hosting",
+      "zip": "digitalisimo-hosting"
+    },
+    {
+      "dir": "digitalisimo-backups",
+      "zip": "digitalisimo-backups"
+    },
+    {
+      "dir": "digitalisimo-tools",
+      "zip": "digitalisimo-tools"
+    },
+    {
+      "dir": "digitalisimo-elements",
+      "zip": "digitalisimo-elements"
+    },
+    {
+      "dir": "digitalisimo-migration",
+      "zip": "digitalisimo-migration"
+    },
+    {
+      "dir": "digitalisimo-store",
+      "zip": "digitalisimo-store"
+    },
+    {
+      "dir": "digitalisimo-security",
+      "zip": "digitalisimo-security"
+    },
+    {
+      "dir": "digitalisimo-theme",
+      "zip": "digitalisimo-theme"
+    },
+    {
+      "dir": "digitalisimo-elements-installer",
+      "zip": "digitalisimo-elements-installer"
+    }
+  ],
+  "fuera": [
+    {
+      "ruta": "digitalisimo-elements/elementor/**",
+      "por_que": "Núcleo incluido sin cambios (huella de wordpress.org): lo cubre la fase 2 de la marca propia (docs/MARCA_PROPIA.md) con tests/brand-zero-trace.mjs sin --todos."
+    },
+    {
+      "ruta": "digitalisimo-elements/motor/**",
+      "por_que": "El núcleo en el paquete transformado de la fase 2: lo cubre tests/brand-zero-trace.mjs --zip."
+    },
+    {
+      "ruta": "digitalisimo-elements/bdthemes-element-pack/**",
+      "por_que": "Copia de referencia local; build-packages.sh la excluye del ZIP y aborta si se cuela."
+    }
+  ],
+  "documentos_que_quedan": [
+    {
+      "ruta": "digitalisimo-elements/modules/digitalisimo-sales/guide.md",
+      "por_que": "Guía del kit de ventas que el plugin lee en tiempo de ejecución; texto propio, sin nombres de terceros (lo vigila la capa «servibles»)."
+    },
+    {
+      "ruta": "digitalisimo-theme/license.txt",
+      "por_que": "Texto de la GPL-3.0 sin nombres de terceros; la guarda del tema en build-packages.sh y tests/theme-structure.php lo exigen."
+    }
+  ],
+  "excepciones": [
+    {
+      "ruta": "digitalisimo-elements/**",
+      "termino": "elementor",
+      "por_que": "Todo DIGITALÍSIMO Elements es la fase 2 de la marca propia (docs/MARCA_PROPIA.md): el espejo transformado y la capa del front renombran «elementor» al empaquetar y al servir; lo mide tests/brand-zero-trace.mjs sin --todos."
+    },
+    {
+      "ruta": "digitalisimo-elements/marca/vocabulario.json",
+      "termino": "*",
+      "por_que": "Vocabulario de la marca propia: la lista de lo que se renombra; la fase 2 lo saca del paquete servible."
+    },
+    {
+      "ruta": "digitalisimo-store/modules/subscriptions/**",
+      "termino": "wcs",
+      "por_que": "Suscripciones es un derivado GPL: los identificadores wcs_* releen sus datos, ganchos y pasarelas (docs/SUSCRIPCIONES.md); tests/subscriptions-vendor-static.mjs vigila marcas y dominios visibles."
+    },
+    {
+      "ruta": "digitalisimo-theme/assets/css/parity/*.css",
+      "termino": "*",
+      "por_que": "Hojas de paridad: copia byte a byte de las del tema de referencia (tests/theme-structure.php, §10). Con la marca propia encendida se sirven en línea para que la capa del front las renombre (inc/assets.php)."
+    },
+    {
+      "ruta": "digitalisimo-theme/assets/css/base.css",
+      "termino": "elementor",
+      "capa": "servibles",
+      "por_que": "Selectores del constructor (body con elementor-page-N) junto a su nombre propio dg-: necesarios mientras la marca propia de Elements no sea la única (versión C de docs/MARCA_PROPIA.md)."
+    },
+    {
+      "ruta": "digitalisimo-migration/legacy/assets/*.css",
+      "termino": "elementor",
+      "capa": "servibles",
+      "por_que": "Selectores del constructor junto a su nombre propio dg- (efectos y formas heredados): necesarios mientras la marca propia de Elements no sea la única (versión C)."
+    },
+    {
+      "ruta": "digitalisimo-migration/legacy/assets/legacy-extensions.css",
+      "termino": "bdt-",
+      "capa": "servibles",
+      "por_que": "Compatibilidad de lectura: las páginas en caché o guardadas antes de 1.0.49 llevan las clases viejas; el plugin ya imprime digi-legacy-bf-*."
+    },
+    {
+      "ruta": "digitalisimo-hosting/assets/domain-form.js",
+      "termino": "elementor",
+      "capa": "servibles",
+      "por_que": "Selector del formulario del constructor (.elementor-form) junto a .dg-form, mientras la marca propia no sea la única (versión C)."
+    },
+    {
+      "ruta": "digitalisimo-seo/assets/js/performance-css-audit.js",
+      "termino": "elementor",
+      "capa": "servibles",
+      "por_que": "Lee data-elementor-type junto a data-dg-type en la auditoría del escritorio, mientras la marca propia no sea la única (versión C)."
+    },
+    {
+      "ruta": "digitalisimo-seo/assets/quality-audit.js",
+      "termino": "elementor",
+      "capa": "servibles",
+      "por_que": "Clases del constructor junto a su nombre dg- en la auditoría de calidad del escritorio, mientras la marca propia no sea la única (versión C)."
+    },
+    {
+      "ruta": "digitalisimo-ia-tools/assets/assistant/assistant.js",
+      "termino": "elementor",
+      "capa": "servibles",
+      "por_que": "Reconoce los nombres de las herramientas MCP del servidor viejo (elementor/*) para agruparlos como «tus páginas»; se quita al retirar la ruta vieja del MCP (D-7, 2027-01-31)."
+    },
+    {
+      "ruta": "digitalisimo-elements/**",
+      "termino": "pro-elements",
+      "capa": "servibles",
+      "por_que": "Cabeceras /*! pro-elements - vX */ y nombres internos de los CSS y JS derivados de PRO (aviso de su origen). Pendiente del punto 4 del plan de cero rastro: renombrarlos al empaquetar sin perder el aviso de licencia (license.txt.php)."
+    },
+    {
+      "ruta": "digitalisimo-elements/pro-elements.php",
+      "termino": "pro-elements",
+      "capa": "nombres",
+      "por_que": "Archivo principal del plugin en los sitios instalados: renombrarlo lo desactivaría (AGENTS.md, «Carpeta del repositorio ≠ carpeta en los sitios»). Es PHP: pedido por URL no devuelve nada."
+    },
+    {
+      "ruta": "digitalisimo-elements/modules/digitalisimo-theme/class-hello-header-footer.php",
+      "termino": "hello",
+      "capa": "nombres",
+      "por_que": "Compatibilidad con la cabecera y el pie del tema de referencia; PHP que pedido por URL no devuelve nada. Pendiente del punto 5 (nombres de archivos PHP)."
+    },
+    {
+      "ruta": "digitalisimo-elements/digitalisimo-vendor-free.php",
+      "termino": "dominio",
+      "capa": "dominios",
+      "por_que": "Guarda del producto: nombra los hosts del proveedor para cortar sus peticiones, enlaces y redirecciones (no se sirve)."
+    },
+    {
+      "ruta": "digitalisimo-elements/digitalisimo-identity.php",
+      "termino": "dominio",
+      "capa": "dominios",
+      "por_que": "Identidad: reconoce los enlaces del proveedor para retirarlos de los textos (no se sirve)."
+    },
+    {
+      "ruta": "digitalisimo-elements/modules/digitalisimo-marca/class-transform.php",
+      "termino": "dominio",
+      "capa": "dominios",
+      "por_que": "Capa de marca: reconoce las URL del proveedor para no transformarlas (B-4 de docs/MARCA_PROPIA.md; no se sirve)."
+    },
+    {
+      "ruta": "digitalisimo-elements/assets/js/notes/notes-app-initiator.js",
+      "termino": "dominio",
+      "capa": "dominios",
+      "por_que": "Comentario de ejemplo (un correo de prueba) dentro de la biblioteca de enlaces empaquetada en el JS de Notas, que el navegador no muestra. Pendiente del punto 4: quitar comentarios al empaquetar."
+    },
+    {
+      "ruta": "digitalisimo-migration/legacy/prime-slider/class-sanitizer.php",
+      "termino": "dominio",
+      "capa": "dominios",
+      "por_que": "Importador con datos: reconoce los hosts del plugin anterior para quitar sus enlaces del contenido importado (no se sirve)."
+    },
+    {
+      "ruta": "digitalisimo-migration/legacy/maps/**",
+      "termino": "bdt-",
+      "capa": "nombres",
+      "por_que": "Importador con datos: un mapa PHP por widget del plugin anterior, con su nombre de widget (pedido por URL no devuelve nada). Pendiente del punto 5 (nombres de archivos PHP)."
+    },
+    {
+      "ruta": "digitalisimo-migration/legacy/prime-slider/**",
+      "termino": "element-pack",
+      "capa": "nombres",
+      "por_que": "Importador con datos del deslizador anterior (PHP: pedido por URL no devuelve nada). Pendiente del punto 5."
+    },
+    {
+      "ruta": "digitalisimo-migration/legacy/class-porto*.php",
+      "termino": "porto",
+      "capa": "nombres",
+      "por_que": "Importador con datos del tema anterior (PHP: pedido por URL no devuelve nada). Pendiente del punto 5."
+    },
+    {
+      "ruta": "digitalisimo-theme/inc/hello-compat*.php",
+      "termino": "hello",
+      "capa": "nombres",
+      "por_que": "Compatibilidad con los hijos del tema de referencia; la guarda del tema en build-packages.sh exige estos archivos. PHP: pedido por URL no devuelve nada."
+    },
+    {
+      "ruta": "digitalisimo-tools/modules/elementor-network-templates/**",
+      "termino": "elementor",
+      "capa": "nombres",
+      "por_que": "Carpeta del módulo Plantillas de red (PHP: pedido por URL no devuelve nada). Pendiente del punto 5: renombrarla con su cargador."
+    },
+    {
+      "ruta": "digitalisimo-seo/includes/class-*-import.php",
+      "termino": "*",
+      "capa": "nombres",
+      "por_que": "Importadores con datos de los plugins SEO anteriores (PHP: pedido por URL no devuelve nada). Pendiente del punto 5 (nombres de archivos PHP)."
+    },
+    {
+      "ruta": "digitalisimo-backups/includes/import/**",
+      "termino": "*",
+      "capa": "nombres",
+      "por_que": "Importadores con datos de otros sistemas de respaldo (PHP: pedido por URL no devuelve nada). Pendiente del punto 5."
+    },
+    {
+      "ruta": "digitalisimo-hosting/includes/class-hosting-webuzo.php",
+      "termino": "webuzo",
+      "capa": "nombres",
+      "por_que": "Conexión con el panel de los servidores del hosting de DIGITALÍSIMO (proveedor propio, no un plugin de referencia); PHP que pedido por URL no devuelve nada."
+    },
+    {
+      "ruta": "digitalisimo-backups/assets/upload.js",
+      "termino": "updraft",
+      "capa": "servibles",
+      "por_que": "Campos, acciones y mensajes de los importadores de otros sistemas de respaldo: el navegador sólo los muestra con un respaldo de ese sistema (subido o detectado)."
+    },
+    {
+      "ruta": "digitalisimo-backups/assets/upload.js",
+      "termino": "backuply",
+      "capa": "servibles",
+      "por_que": "Campos, acciones y mensajes de los importadores de otros sistemas de respaldo: el navegador sólo los muestra con un respaldo de ese sistema (subido o detectado)."
+    },
+    {
+      "ruta": "digitalisimo-backups/assets/upload.js",
+      "termino": "webuzo",
+      "capa": "servibles",
+      "por_que": "Campos, acciones y mensajes de los importadores de otros sistemas de respaldo: el navegador sólo los muestra con un respaldo de ese sistema (subido o detectado)."
+    },
+    {
+      "ruta": "digitalisimo-backups/assets/manual-progress.js",
+      "termino": "updraft",
+      "capa": "servibles",
+      "por_que": "Campos, acciones y mensajes de los importadores de otros sistemas de respaldo: el navegador sólo los muestra con un respaldo de ese sistema (subido o detectado)."
+    },
+    {
+      "ruta": "digitalisimo-backups/assets/manual-progress.js",
+      "termino": "backuply",
+      "capa": "servibles",
+      "por_que": "Campos, acciones y mensajes de los importadores de otros sistemas de respaldo: el navegador sólo los muestra con un respaldo de ese sistema (subido o detectado)."
+    },
+    {
+      "ruta": "digitalisimo-backups/assets/manual-progress.js",
+      "termino": "webuzo",
+      "capa": "servibles",
+      "por_que": "Campos, acciones y mensajes de los importadores de otros sistemas de respaldo: el navegador sólo los muestra con un respaldo de ese sistema (subido o detectado)."
+    },
+    {
+      "ruta": "digitalisimo-elements/assets/lib/font-awesome-pro/brands.js",
+      "termino": "yoast",
+      "capa": "servibles",
+      "por_que": "Nombre de un icono de marca de la biblioteca de iconos (lo elige el cliente)."
+    },
+    {
+      "ruta": "digitalisimo-elements/modules/digitalisimo-theme-elements/**",
+      "termino": "yoast",
+      "por_que": "Widget de migas compatible con las del plugin SEO de ese nombre (sólo sirve con él activo). Pendiente del punto 6: renombrar su archivo y su hoja.",
+      "capa": "nombres"
+    },
+    {
+      "ruta": "digitalisimo-elements/modules/digitalisimo-theme-elements/**",
+      "termino": "yoast",
+      "por_que": "Widget de migas compatible con las del plugin SEO de ese nombre (sólo sirve con él activo). Pendiente del punto 6: renombrar su archivo y su hoja.",
+      "capa": "servibles"
+    }
+  ]
+}

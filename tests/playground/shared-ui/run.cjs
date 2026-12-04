@@ -17,7 +17,7 @@ const SCREENS = {
   ia: ['admin.php?page=digitalisimo-ai'],
   hosting: ['admin.php?page=digitalisimo-hosting'],
   backups: ['admin.php?page=digitalisimo-backups'],
-  tools: ['admin.php?page=digitalisimo-tools-elementor-templates', 'admin.php?page=digitalisimo-tools-elementor-templates&tab=php'],
+  tools: ['admin.php?page=digitalisimo-tools-herramientas', 'admin.php?page=digitalisimo-tools-herramientas&tab=php'],
   // «Rendimiento» (F-front): la pantalla de sitio; la de red la cubre front-network.sh (este arnés es de sitio único).
   // «Consultas» (F7b, V.4: lista y formulario nuevo) y «Dónde se usa» (F7b, V.6), con digitalisimo-ui (criterio 14).
   elements: ['admin.php?page=digitalisimo-elements-about', 'admin.php?page=digitalisimo-elements-front', 'admin.php?page=digitalisimo-elements-queries', 'admin.php?page=digitalisimo-elements-queries&action=new', 'admin.php?page=digitalisimo-elements-uses&kind=t&id=1'],

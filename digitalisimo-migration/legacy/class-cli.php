@@ -53,6 +53,13 @@ final class Cli {
 	 * plantillas del Theme Builder y pasa colores, fuentes y ancho al kit. Copia de cada documento antes de escribir.
 	 * Con --dry-run sólo informa; con --revert lo deshace.
 	 *
+	 * [--rename]
+	 * : Con --porto: en un sitio convertido con Migración 1.0.48 o anterior, renombra lo que dejó a la vista (títulos de
+	 * las plantillas y clases) por nombres neutros, con respaldo. Con --dry-run sólo dice qué cambiaría.
+	 *
+	 * [--rename-undo]
+	 * : Con --porto: deshace el último --rename y borra su respaldo (sólo lo que nadie cambió después; con --force, todo).
+	 *
 	 * [--dry-run]
 	 * : Con --porto: informa sin escribir.
 	 *
@@ -97,6 +104,22 @@ final class Cli {
 		}
 		if ( ! empty( $assoc['porto'] ) ) {
 			require_once __DIR__ . '/class-porto.php';
+			// Renombrar lo que dejó una conversión anterior (cero rastro), con respaldo; --rename-undo lo deja como estaba.
+			if ( ! empty( $assoc['rename'] ) || ! empty( $assoc['rename-undo'] ) ) {
+				require_once __DIR__ . '/class-porto-rename.php';
+				// Por lotes: se repite mientras queden documentos (cada pasada con su presupuesto de tiempo).
+				do {
+					$result = ! empty( $assoc['rename-undo'] ) ? Porto_Rename::undo( ! empty( $assoc['force'] ) ) : Porto_Rename::apply( ! empty( $assoc['dry-run'] ) );
+					if ( ! empty( $result['pending'] ) && empty( $assoc['dry-run'] ) ) {
+						\WP_CLI::log( (string) $result['message'] );
+					}
+				} while ( ! empty( $result['ok'] ) && ! empty( $result['pending'] ) && empty( $assoc['dry-run'] ) );
+				if ( empty( $result['ok'] ) ) {
+					\WP_CLI::error( (string) $result['message'] );
+				}
+				\WP_CLI::line( (string) wp_json_encode( $result, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
+				return;
+			}
 			if ( ! empty( $assoc['revert'] ) ) {
 				if ( '' !== Porto::alien() ) {
 					\WP_CLI::error( Porto::alien() );

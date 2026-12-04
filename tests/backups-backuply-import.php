@@ -588,6 +588,9 @@ bi_case( 'B7 pantalla, duplicados, cancelación y REST', function() use ( $name 
 	$GLOBALS['bi_routes'] = array();
 	Digitalisimo_Backups_Rest::routes();
 	foreach ( array( '/backuply', '/backuply/import', '/backuply/fetch' ) as $route ) bi_check( isset( $GLOBALS['bi_routes'][ $route ] ), 'Falta la ruta REST ' . $route );
+	// Cero rastro: las rutas del importador funcionan, pero no salen en el índice público /wp-json/.
+	require_once __DIR__ . '/lib/rest-index.php';
+	foreach ( preg_grep( '#^/backuply#', array_keys( $GLOBALS['bi_routes'] ) ) as $route ) bi_check( ! rest_index_lists( $GLOBALS['bi_routes'][ $route ] ), 'La ruta REST ' . $route . ' sale en el índice /wp-json/ (WordPress decide show_in_index por endpoint).' );
 	$list = Digitalisimo_Backups_Rest::backuply( array() );
 	bi_check( $list instanceof WP_REST_Response && 200 === $list->get_status() && $list->get_data()['detected'], 'GET /backuply no responde.' );
 	$queued = Digitalisimo_Backups_Rest::backuply_import( array( 'name' => $name . '.tar.gz', 'source' => 'backuply' ) );

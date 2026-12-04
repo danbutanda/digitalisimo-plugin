@@ -1127,12 +1127,17 @@ class Digitalisimo_Integrations_SEOPress_Import {
 		return 'En curso · ' . ( $phases[ $job['phase'] ] ?? $job['phase'] );
 	}
 
+	/**
+	 * Pantalla de importar. Cero rastro: sin datos de este plugin en el sitio ni una importación anterior no pinta nada (ni
+	 * su nombre) y devuelve false; si pinta, true.
+	 */
 	public static function render() {
-		if ( ! current_user_can( 'manage_options' ) ) return;
+		if ( ! current_user_can( 'manage_options' ) ) return false;
 		$job = self::job();
 		// Si el cron del sitio no avanza, la pantalla empuja un lote.
 		if ( 'running' === ( $job['status'] ?? '' ) && time() - (int) ( $job['tick'] ?? 0 ) > MINUTE_IN_SECONDS ) { self::run_batch(); $job = self::job(); }
 		$found = self::detect();
+		if ( ! $found['any'] && ! $job ) return false;
 		if ( $found['any'] && 'running' !== ( $job['status'] ?? '' ) && ! self::active() ) {
 			$data = self::site_data();
 			echo '<div class="notice notice-warning inline"><p>SEOPress está desactivado, así que lo que guardó puede ser viejo. Con SEOPress desactivado el importador no trae ningún ajuste del sitio, importa inactivas todas las redirecciones' . ( $data['own'] || $data['other'] ? ', no trae robots ni canonical de los contenidos con datos de otro plugin SEO' : '' ) . ' y nunca pisa lo editado. Si SEOPress es lo vigente, actívalo antes de importar. Revisa el informe al terminar.</p></div>';
@@ -1147,7 +1152,7 @@ class Digitalisimo_Integrations_SEOPress_Import {
 			submit_button( $job ? 'Volver a importar' : 'Importar desde SEOPress', 'primary', 'submit', false );
 			echo '</form>';
 		} else echo '<p class="description">No hay datos de SEOPress en este sitio.</p>';
-		if ( ! $job ) return;
+		if ( ! $job ) return true;
 		$done = (array) ( $job['done'] ?? array() );
 		echo '<h3>Informe</h3><ul><li>Ajustes importados: ' . esc_html( (int) ( $done['options'] ?? 0 ) ) . '</li><li>Contenidos actualizados: ' . esc_html( (int) ( $done['posts'] ?? 0 ) ) . '</li><li>Términos actualizados: ' . esc_html( (int) ( $done['terms'] ?? 0 ) ) . '</li><li>Redirecciones importadas: ' . esc_html( (int) ( $done['redirections'] ?? 0 ) ) . '</li></ul>';
 		$labels = self::note_labels();
@@ -1156,10 +1161,18 @@ class Digitalisimo_Integrations_SEOPress_Import {
 			foreach ( $job['notes'] as $code => $note ) echo '<tr><td>' . esc_html( $labels[ $code ] ?? $code ) . '</td><td>' . esc_html( (int) $note['count'] ) . '</td><td>' . esc_html( implode( ', ', (array) ( $note['where'] ?? array() ) ) ) . '</td></tr>';
 			echo '</tbody></table>';
 		}
+		return true;
 	}
 
 	/** Pestaña de red: estado de cada sitio y un botón que encola los que tienen datos vigentes. */
+	/**
+	 * Pestaña de red. Cero rastro: sólo se pinta (con el nombre del plugin) si algún sitio de la red tiene datos suyos o una
+	 * importación; si no, nada y devuelve false.
+	 */
 	public static function render_network() {
+		global $wpdb;
+		$shown = false;
+		ob_start();
 		$queued  = isset( $_GET['seopress_queued'] ) ? absint( $_GET['seopress_queued'] ) : null; // phpcs:ignore WordPress.Security.NonceVerification
 		$skipped = isset( $_GET['seopress_skipped'] ) ? absint( $_GET['seopress_skipped'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification
 		echo '<tr><td colspan="2"><h2>SEOPress</h2>';
@@ -1170,8 +1183,12 @@ class Digitalisimo_Integrations_SEOPress_Import {
 		echo '<table class="widefat striped"><thead><tr><th>Sitio</th><th>Estado</th></tr></thead><tbody>';
 		foreach ( get_sites( array( 'number' => 200 ) ) as $site ) {
 			$job = get_blog_option( (int) $site->blog_id, self::JOB, array() );
+			if ( ! $shown ) $shown = ( is_array( $job ) && $job ) || (bool) $wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM ' . $wpdb->get_blog_prefix( (int) $site->blog_id ) . 'postmeta WHERE meta_key LIKE %s LIMIT 1', $wpdb->esc_like( self::PREFIX ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared
 			echo '<tr><td><a href="' . esc_url( get_admin_url( (int) $site->blog_id, 'admin.php?page=digitalisimo-seo-import' ) ) . '">' . esc_html( get_home_url( (int) $site->blog_id, '/' ) ) . '</a></td><td>' . esc_html( self::status_label( is_array( $job ) ? $job : array() ) ) . '</td></tr>';
 		}
 		echo '</tbody></table></td></tr>';
+		if ( ! $shown && null === $queued ) { ob_end_clean(); return false; }
+		ob_end_flush();
+		return true;
 	}
 }

@@ -73,7 +73,7 @@ class Digitalisimo_Integrations_Performance_Migration {
 	public static function tracking_conflict( $ids ) {
 		if ( self::site_kit_active() ) return 'Site Kit activo';
 		$report = get_option( self::OPTION, array() );
-		if ( empty( $report['scanned_at'] ) ) return 'Falta analizar Custom Code';
+		if ( empty( $report['scanned_at'] ) ) return 'Falta analizar el Código personalizado';
 		foreach ( (array) ( $report['rows'] ?? array() ) as $row ) {
 			if ( 'publish' !== ( $row['status'] ?? '' ) ) continue;
 			if ( array_intersect( $ids, (array) ( $row['tracking_ids'] ?? array() ) ) ) return 'ID publicado en el Código personalizado del constructor';
@@ -121,7 +121,7 @@ class Digitalisimo_Integrations_Performance_Migration {
 		try {
 			$custom = get_option( self::OPTION, array() );
 			$fonts = get_option( Digitalisimo_Integrations_Performance_Fonts::OPTION, array() );
-			if ( empty( $custom['scanned_at'] ) ) wp_die( 'Analiza primero Custom Code del sitio.' );
+			if ( empty( $custom['scanned_at'] ) ) wp_die( 'Analiza primero el Código personalizado del constructor.' );
 			$proposal = self::proposal( $custom, $fonts );
 			$options = (array) get_option( Digitalisimo_Integrations_Settings::OPTION, array() );
 			$inherit = (array) get_option( 'digitalisimo_seo_network_inherit', array() );
@@ -168,26 +168,26 @@ class Digitalisimo_Integrations_Performance_Migration {
 		if ( $switched ) switch_to_blog( $site_id );
 		try {
 			$report = get_option( self::OPTION, array() );
-			echo '<h2>Migrar el Código personalizado del constructor</h2><p>Inventario de ' . esc_html( home_url( '/' ) ) . '. No modifica ni elimina Custom Code. Tras configurar cada función en Digitalísimo, comprueba su salida y desactiva manualmente el código equivalente para evitar duplicados.</p>';
+			echo '<h2>Migrar el Código personalizado del constructor</h2><p>Inventario de ' . esc_html( home_url( '/' ) ) . '. No modifica ni elimina el Código personalizado. Tras configurar cada función en Digitalísimo, comprueba su salida y desactiva manualmente el código equivalente para evitar duplicados.</p>';
 			$section = sanitize_key( $_GET['section'] ?? 'tracking' );
 			if ( ! in_array( $section, array( 'css', 'tracking', 'preloads' ), true ) ) $section = 'tracking';
 			echo '<form method="post" action="' . esc_url( $action ) . '"><input type="hidden" name="action" value="digitalisimo_performance_scan_custom_code"><input type="hidden" name="network_context" value="' . ( $network ? '1' : '0' ) . '"><input type="hidden" name="site_id" value="' . esc_attr( $site_id ) . '"><input type="hidden" name="section" value="' . esc_attr( $section ) . '">';
 			wp_nonce_field( 'digitalisimo_performance_scan_custom_code_' . $site_id );
-			submit_button( 'Analizar Custom Code', 'secondary', 'submit', false );
+			submit_button( 'Analizar el Código personalizado', 'secondary', 'submit', false );
 			echo '</form>';
 			if ( ! is_array( $report ) || empty( $report['scanned_at'] ) ) return;
 			echo '<p>Último análisis: ' . esc_html( $report['scanned_at'] ) . '</p>';
 			$fonts = get_option( Digitalisimo_Integrations_Performance_Fonts::OPTION, array() );
 			$proposal = self::proposal( $report, $fonts );
 			if ( $proposal ) {
-				echo '<p>Valores detectados para preparar: <code>' . esc_html( implode( ', ', array_keys( $proposal ) ) ) . '</code>. Sólo llena campos vacíos del sitio; tracking y preloads quedan apagados, y el CSS importado queda en pausa. Revisa IDs, Site Kit, consentimiento y diseño antes de habilitarlos. Los fragmentos originales permanecen publicados hasta que los desactives manualmente.</p>';
+				echo '<p>Valores detectados para preparar: <code>' . esc_html( implode( ', ', array_keys( $proposal ) ) ) . '</code>. Sólo llena campos vacíos del sitio; tracking y preloads quedan apagados, y el CSS importado queda en pausa. Revisa IDs, consentimiento y diseño antes de habilitarlos. Los fragmentos originales permanecen publicados hasta que los desactives manualmente.</p>';
 				echo '<form method="post" action="' . esc_url( $action ) . '"><input type="hidden" name="action" value="digitalisimo_performance_prepare_migration"><input type="hidden" name="network_context" value="' . ( $network ? '1' : '0' ) . '"><input type="hidden" name="site_id" value="' . esc_attr( $site_id ) . '"><input type="hidden" name="section" value="' . esc_attr( $section ) . '">';
 				wp_nonce_field( 'digitalisimo_performance_prepare_migration_' . $site_id );
 				submit_button( 'Preparar valores en SEO sin activarlos', 'secondary', 'submit', false );
 				echo '</form>';
 			}
 			if ( empty( $report['rows'] ) ) { echo '<p>No se detectaron fragmentos relevantes en el Código personalizado del constructor.</p>'; return; }
-			echo '<table class="widefat striped"><thead><tr><th>Custom Code</th><th>Estado</th><th>Ubicación</th><th>Google IDs</th><th>Preloads</th><th>CSS técnico</th></tr></thead><tbody>';
+			echo '<table class="widefat striped"><thead><tr><th>Código personalizado</th><th>Estado</th><th>Ubicación</th><th>Google IDs</th><th>Preloads</th><th>CSS técnico</th></tr></thead><tbody>';
 			foreach ( (array) ( $report['rows'] ?? array() ) as $row ) {
 				$edit = get_edit_post_link( $row['id'] );
 				echo '<tr><td>' . ( $edit ? '<a href="' . esc_url( $edit ) . '">' . esc_html( $row['title'] ) . '</a>' : esc_html( $row['title'] ) ) . '</td><td>' . esc_html( $row['status'] ) . '</td><td>' . esc_html( $row['location'] ) . '</td><td>' . esc_html( implode( ', ', $row['tracking_ids'] ) ) . '</td><td>' . esc_html( implode( ', ', $row['preloads'] ) ) . '</td><td>' . ( $row['technical_css'] ? 'Detectado' : 'No' ) . '</td></tr>';

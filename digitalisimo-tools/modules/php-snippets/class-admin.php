@@ -76,7 +76,7 @@ final class Admin {
 
 	/** La petición es la pestaña «Código PHP» (de sitio o de red). */
 	private static function on_screen() {
-		return function_exists( 'is_admin' ) && is_admin() && Store::PAGE === ( $_GET['page'] ?? '' ) && 'php' === ( $_GET['tab'] ?? '' ); // phpcs:ignore WordPress.Security.NonceVerification
+		return function_exists( 'is_admin' ) && is_admin() && Store::is_page( $_GET['page'] ?? '' ) && 'php' === ( $_GET['tab'] ?? '' ); // phpcs:ignore WordPress.Security.NonceVerification
 	}
 
 	/** full, reduced (constante o cookie), blocked (DISALLOW_FILE_EDIT/MODS) o readonly (puede detener, no editar). */

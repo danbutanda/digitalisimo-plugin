@@ -30,6 +30,11 @@ const add = (layer, n, ejemplo) => { capas[layer] = capas[layer] || { n: 0, ejem
 const check = (id, ok, what, detail = '') => { checks.push({ id, ok: !!ok, what, detail: ok ? '' : String(detail).slice(0, 800) }); console.log(`${ok ? 'ok' : 'FALLA'} · ${id} · ${what}${ok ? '' : ' · ' + String(detail).slice(0, 400)}`); };
 const snippets = (t, n = 3) => (String(t).match(/.{0,40}elementor.{0,30}/gi) || []).slice(0, n).join(' | ');
 const media = (t) => String(t).split(setup.image).join('').replace(/elementor-banner(-\d+x\d+)?\.png/g, '');
+// TODOS=1 (setup.todos): los nombres de referencia que no son «elementor» (tests/brand-zero-trace.json), en capas todos_*.
+const todos = setup.todos && Object.keys(setup.todos).length > 0;
+const others = JSON.parse(fs.readFileSync(`${dir}/terminos.json`, 'utf8')).terminos.filter((t) => t.id !== 'elementor').map((t) => new RegExp(t.re, 'gi'));
+const countOthers = (t) => others.reduce((n, re) => n + (String(t || '').match(re) || []).length, 0);
+const snippetsOthers = (t) => others.flatMap((re) => String(t || '').match(new RegExp(`.{0,40}(?:${re.source}).{0,30}`, 'gi')) || []).slice(0, 3).join(' | ');
 
 function request(method, p, { headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
@@ -84,6 +89,7 @@ async function mcp() {
   // API: índice y MCP.
   const index = await request('GET', '/?rest_route=%2F');
   add('wp_json', count(index.text), snippets(index.text));
+  if (todos) add('todos_wp_json', countOthers(index.text), snippetsOthers(index.text));
   await mcp();
   // URL directas a archivos del paquete.
   const core = path.basename(String(setup.core || 'elementor/').replace(/\/$/, ''));
@@ -110,6 +116,7 @@ async function mcp() {
     const r = await page.goto(base + p, { waitUntil: 'networkidle0', timeout: 180000 });
     const html = await r.text();
     add('front_html', count(media(html).replace(/guía de Elementor/g, '')), `${p}: ` + snippets(media(html).replace(/guía de Elementor/g, '')));
+    if (todos) add('todos_front', countOthers(html), `${p}: ` + snippetsOthers(html));
     check('F0', html.includes(setup.image), `la imagen de prueba conserva su URL en ${p}`);
   }
   // Lightbox: abre con el HTML y el JS transformados, y su trozo sale del espejo (si hay espejo).
@@ -124,6 +131,7 @@ async function mcp() {
   const chunk = [...assets.keys()].find((u) => /js\/chunks\/lightbox/.test(u));
   check('F2', !!chunk, `el trozo del lightbox se cargó: ${chunk || 'ninguno'}`);
   for (const [u, t] of assets) add('front_assets', count(t) + count(u.replace(base, '')), `${u.replace(base, '')} (${count(t)})`);
+  if (todos) for (const [u, t] of assets) add('todos_assets', countOthers(t) + countOthers(u.replace(base, '')), `${u.replace(base, '')} (${countOthers(t)}): ${snippetsOthers(t)}`);
   check('F3', errors.length === 0, 'sin errores de consola en el front', errors.join(' | '));
 
   // Escritorio y editor, con sesión.
@@ -138,6 +146,17 @@ async function mcp() {
     ['escritorio', '/wp-admin/admin.php?page=elementor-settings'],
     ['editor', `/wp-admin/post.php?post=${setup.page}&action=elementor`],
   ];
+  // TODOS=1: cada pantalla del menú «Digitalisimo» (hasta 30), su texto visible, su HTML y la barra de direcciones.
+  if (todos) {
+    await page.goto(`${base}/wp-admin/`, { waitUntil: 'networkidle0', timeout: 180000 });
+    const own = await page.evaluate(() => [...new Set([...document.querySelectorAll('#adminmenu a[href*="page=digitalisimo"]')].map((a) => a.getAttribute('href')))].slice(0, 30));
+    for (const href of own) try {
+      await page.goto(new URL(href, `${base}/wp-admin/`).href, { waitUntil: 'networkidle0', timeout: 180000 });
+      const text = await page.evaluate(() => document.body ? document.body.innerText : '');
+      add('todos_escritorio_texto', countOthers(text), `${href}: ${snippetsOthers(text)}`);
+      add('todos_escritorio_url', countOthers(page.url()), `${href} → ${page.url()}`);
+    } catch (e) { check(`T-${href}`, false, `la pantalla ${href} se recorrió`, e.message); }
+  }
   for (const [layer, p] of screens) try {
     const r = await page.goto(base + p, { waitUntil: layer === 'editor' ? 'networkidle2' : 'networkidle0', timeout: 240000 }).catch((e) => null);
     if (layer === 'editor') await new Promise((res) => setTimeout(res, 8000));

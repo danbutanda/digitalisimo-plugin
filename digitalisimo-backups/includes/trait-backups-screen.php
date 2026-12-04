@@ -605,9 +605,22 @@ trait Digitalisimo_Backups_Screen {
 			try { $webuzo = Digitalisimo_Backups_Webuzo_Import::sources(); } catch ( Exception $e ) {} // phpcs:ignore Generic.CodeAnalysis.EmptyStatement
 		}
 		$found = count( $updraft ) + count( $backuply ) + count( $webuzo );
-		self::tool_section( 'import', 'Importar de Backuply, UpdraftPlus o Webuzo', $found ? $found . ' ' . ( 1 === $found ? 'respaldo detectado' : 'respaldos detectados' ) : 'no se detectaron respaldos', 'import' === $open || $importing, function() use ( $network, $updraft, $backuply, $webuzo, $main ) { echo self::progress_slot( 'import' ); self::backuply_panel( $network, $backuply ); echo '<section class="digitalisimo-backups-card digitalisimo-backups-updraft">'; self::updraft_panel( $network, $updraft ); echo '</section>'; if ( $main ) { echo '<section class="digitalisimo-backups-card digitalisimo-backups-webuzo">'; self::webuzo_panel( $network, $webuzo ); echo '</section>'; } } );
+		// Cero rastro (pedido del dueño del 2026-12-03): un sistema de respaldos ajeno sólo se nombra si este sitio tiene
+		// respaldos suyos (o, Backuply, si está instalado: su panel lo dice); si no, la sección habla de «otro sistema».
+		$backuply_found = array();
+		try { $backuply_found = $main ? Digitalisimo_Backups_Backuply_Import::detected() : array(); } catch ( Exception $e ) {} // phpcs:ignore Generic.CodeAnalysis.EmptyStatement
+		$backuply_shown = $main && ( $backuply || ! empty( $backuply_found['installed'] ) || ! empty( $backuply_found['folder'] ) );
+		$names          = array_keys( array_filter( array( 'Backuply' => $backuply_shown, 'UpdraftPlus' => (bool) $updraft, 'Webuzo' => (bool) $webuzo ) ) );
+		$title          = $names ? 'Importar de ' . ( 1 === count( $names ) ? $names[0] : implode( ', ', array_slice( $names, 0, -1 ) ) . ' o ' . end( $names ) ) : 'Importar de otro sistema de respaldos';
+		self::tool_section( 'import', $title, $found ? $found . ' ' . ( 1 === $found ? 'respaldo detectado' : 'respaldos detectados' ) : 'no se detectaron respaldos', 'import' === $open || $importing, function() use ( $network, $updraft, $backuply, $webuzo, $main, $names ) {
+			echo self::progress_slot( 'import' );
+			if ( ! $names ) { echo '<p>No hay respaldos de otro sistema en este sitio ni en el almacén privado. Uno de otro servidor se sube en «Subir un respaldo» y aparece aquí para importarlo.</p>'; return; }
+			self::backuply_panel( $network, $backuply );
+			if ( $updraft ) { echo '<section class="digitalisimo-backups-card digitalisimo-backups-updraft">'; self::updraft_panel( $network, $updraft ); echo '</section>'; }
+			if ( $main && $webuzo ) { echo '<section class="digitalisimo-backups-card digitalisimo-backups-webuzo">'; self::webuzo_panel( $network, $webuzo ); echo '</section>'; }
+		} );
 		// La subida que se está comprobando (de esta cuenta) se sigue en su sección, abierta: el panel vuelve a ella al recargar.
-		if ( $main ) self::tool_section( 'upload', 'Subir un respaldo', '.zip o .dgbk de DIGITALÍSIMO, .tar.gz de Backuply o de una cuenta de Webuzo, o las piezas de UpdraftPlus', 'upload' === $open || Digitalisimo_Backups_Uploads::checking_mine(), function() use ( $network ) { Digitalisimo_Backups_Uploads::panel( $network ); } );
+		if ( $main ) self::tool_section( 'upload', 'Subir un respaldo', '.zip o .dgbk de DIGITALÍSIMO, o el .tar.gz o las piezas de un respaldo de otro sistema', 'upload' === $open || Digitalisimo_Backups_Uploads::checking_mine(), function() use ( $network ) { Digitalisimo_Backups_Uploads::panel( $network ); } );
 		self::tool_section( 'restore-file', 'Restaurar un archivo suelto', 'archivos sin registro, de otro servidor o con su frase, y la última restauración en otro dominio', 'restore-file' === $open, function() use ( $history ) { echo self::progress_slot( 'restore-file' ); self::restore_panel( $history ); } );
 		$count = count( self::policies() );
 		self::tool_section( 'automations', 'Automatizaciones (' . $count . ')', 'crear, editar, ejecutar ahora y borrar; cada una con su destino y su retención', 'automations' === $open, function() { self::automation_fields(); } );

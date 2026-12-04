@@ -116,6 +116,13 @@ final class Digitalisimo_AI_Assistant_Card {
 		'items'        => 'Productos',
 		'tracking'     => 'Rastreo',
 		'operations'   => 'Partes',
+		'post'         => 'Entrada',
+		'post_type'    => 'Tipo de contenido',
+		'author'       => 'Autor',
+		'terms'        => 'Categorías y etiquetas',
+		'taxonomy'     => 'Clasificación',
+		'mode'         => 'Cómo',
+		'names'        => 'Nombres',
 	);
 
 	/** Filas de «Ver detalles» antes de remitir a la bitácora. */
@@ -130,6 +137,7 @@ final class Digitalisimo_AI_Assistant_Card {
 		'delete'          => 'borrar',
 		'batch'           => 'varios a la vez',
 		'undo'            => 'deshacer',
+		'search'          => 'buscar',
 		'update_products' => 'poner peso y medidas',
 		'set_tracking'    => 'anotar el rastreo',
 		'resync'          => 'volver a mandar el pedido',
@@ -228,6 +236,7 @@ final class Digitalisimo_AI_Assistant_Card {
 		'digitalisimo-sales/create-page'     => 'tu página en borrador',
 		'digitalisimo-ia/read-page-text'     => 'el texto de una página',
 		'digitalisimo-ia/site-contact'       => 'tus datos de contacto',
+		'digitalisimo-ia/post-terms'         => 'el autor, las categorías y las etiquetas',
 		'digitalisimo-ia/open-assistant'     => 'el Asistente',
 		'digitalisimo-tools/plugin-health'   => 'que todo cargue bien en tu sitio',
 		'elementor/list-posts'               => 'tus páginas y entradas',
@@ -309,6 +318,8 @@ final class Digitalisimo_AI_Assistant_Card {
 				return self::domain_product( $action, $input );
 			case 'digitalisimo-seo/update-post-seo':
 				return self::seo_update( $input );
+			case 'digitalisimo-ia/post-terms':
+				return class_exists( 'Digitalisimo_AI_Post_Terms' ) ? Digitalisimo_AI_Post_Terms::card( $input ) : null;
 			case 'digitalisimo-seo/revert-post-seo':
 				return array( 'text' => 'Voy a regresar a como estaba lo que Google muestra de ' . self::page( $input['post_id'] ?? 0 ) );
 			case 'digitalisimo-seo/create-redirection':

@@ -19,8 +19,8 @@ const TEXT = 'está devolviendo datos de otro sitio';
 const SITE = [
   'index.php',
   'plugins.php',
-  'admin.php?page=digitalisimo-tools-elementor-templates&tab=webp',
-  'admin.php?page=digitalisimo-tools-elementor-templates&tab=site',
+  'admin.php?page=digitalisimo-tools-herramientas&tab=webp',
+  'admin.php?page=digitalisimo-tools-herramientas&tab=site',
   'admin.php?page=digitalisimo-plugins',
   'admin.php?page=digitalisimo-seo',
   'admin.php?page=digitalisimo-performance',
@@ -35,7 +35,7 @@ const SITE = [
 const NETWORK = [
   'network/index.php',
   'network/admin.php?page=digitalisimo-network-backups',
-  'network/admin.php?page=digitalisimo-tools-elementor-templates',
+  'network/admin.php?page=digitalisimo-tools-herramientas',
   'network/admin.php?page=digitalisimo-network-performance',
   'network/settings.php?page=digitalisimo-ep-migration',
 ];

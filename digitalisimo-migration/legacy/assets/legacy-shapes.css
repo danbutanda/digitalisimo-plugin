@@ -1,6 +1,6 @@
 .digi-legacy-shape{position:absolute;inset-inline-start:0;inset-block-start:0;display:flex;pointer-events:none;transition:filter .3s ease-out}
 .digi-legacy-shape svg{display:block;width:200px;height:200px;transform:translate(var(--shape-position-x,0),var(--shape-position-y,0)) rotate(var(--shape-rotate,0deg));transition:transform .3s ease-out}
-.elementor-element:hover>.digi-legacy-shape svg{transform:translate(var(--shape-position-hover-x,var(--shape-position-x,0)),var(--shape-position-hover-y,var(--shape-position-y,0))) rotate(var(--shape-rotate-hover,var(--shape-rotate,0deg)))}
+:is(.elementor-element,.dg-element):hover>.digi-legacy-shape svg{transform:translate(var(--shape-position-hover-x,var(--shape-position-x,0)),var(--shape-position-hover-y,var(--shape-position-y,0))) rotate(var(--shape-rotate-hover,var(--shape-rotate,0deg)))}
 .digi-legacy-shape[data-digi-shape-animation]{opacity:0}
 .digi-legacy-shape[data-digi-shape-animation].is-visible{animation:digi-shape-fade var(--digi-shape-duration,1s) ease-out var(--digi-shape-delay,0s) both}
 .digi-legacy-shape[data-digi-shape-animation="fade-in-up"].is-visible{animation-name:digi-shape-up}
