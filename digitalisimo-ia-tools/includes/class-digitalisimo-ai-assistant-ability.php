@@ -12,7 +12,8 @@ defined( 'ABSPATH' ) || exit;
  * del adaptador) y, con el MCP de DIGITALÍSIMO Elements activo, en su servidor `/wp-json/digitalisimo/mcp` por el filtro
  * `elementor/mcp/server/tools` (allí se llama `digitalisimo-ia-open-assistant`). Sin la Abilities API (WordPress 6.9)
  * no se registra nada. Con ella se registran también las de lectura del sitio (Digitalisimo_AI_Site_Reader:
- * `digitalisimo-ia/read-page-text` y `digitalisimo-ia/site-contact`), con la misma exposición.
+ * `digitalisimo-ia/read-page-text` y `digitalisimo-ia/site-contact`) y la de autor, categorías y etiquetas
+ * (Digitalisimo_AI_Post_Terms: `digitalisimo-ia/post-terms`), con la misma exposición.
  */
 final class Digitalisimo_AI_Assistant_Ability {
 	const NAME     = 'digitalisimo-ia/open-assistant';
@@ -40,6 +41,9 @@ final class Digitalisimo_AI_Assistant_Ability {
 		}
 		if ( class_exists( 'Digitalisimo_AI_Site_Reader' ) ) {
 			Digitalisimo_AI_Site_Reader::register();
+		}
+		if ( class_exists( 'Digitalisimo_AI_Post_Terms' ) ) {
+			Digitalisimo_AI_Post_Terms::register();
 		}
 	}
 
@@ -111,6 +115,9 @@ final class Digitalisimo_AI_Assistant_Ability {
 		if ( class_exists( 'Digitalisimo_AI_Site_Reader' ) ) {
 			$names[] = Digitalisimo_AI_Site_Reader::READ_TEXT;
 			$names[] = Digitalisimo_AI_Site_Reader::CONTACT;
+		}
+		if ( class_exists( 'Digitalisimo_AI_Post_Terms' ) ) {
+			$names[] = Digitalisimo_AI_Post_Terms::NAME;
 		}
 		foreach ( $names as $name ) {
 			if ( ! in_array( $name, $tools, true ) ) {
