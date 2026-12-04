@@ -39,7 +39,11 @@ namespace {
 	Extensions::register_controls( $element );
 	$section = $element->sections[ Extensions::SECTION ];
 	check_ext( 'or' === $section['conditions']['relation'] && 6 === count( $section['conditions']['terms'] ), 'La sección sólo aparece con alguna extensión en uso.' );
-	check_ext( 'bdt-backdrop-filter-' === $element->controls['element_pack_backdrop_filter']['prefix_class'] && '--ep-backdrop-filter-blur: {{SIZE}}px;' === $element->controls['element_pack_bf_blur']['selectors']['{{WRAPPER}}'], 'Backdrop Filter repite clase y variables de Element Pack.' );
+	// Cero rastro (pedido del dueño del 2026-12-03): clases y variables propias; la hoja acepta también las de antes.
+	check_ext( 'digi-legacy-backdrop-' === $element->controls['element_pack_backdrop_filter']['prefix_class'] && 'digi-legacy-filter-' === $element->controls['element_pack_backdrop_filter_type']['prefix_class'] && '--digi-legacy-bf-blur: {{SIZE}}px;' === $element->controls['element_pack_bf_blur']['selectors']['{{WRAPPER}}'], 'El filtro de fondo imprime clases o variables del plugin anterior.' );
+	$sheet = (string) file_get_contents( __DIR__ . '/../digitalisimo-migration/legacy/assets/legacy-extensions.css' );
+	check_ext( false !== strpos( $sheet, '.digi-legacy-backdrop-yes' ) && false !== strpos( $sheet, '.bdt-backdrop-filter-yes' ) && false !== strpos( $sheet, 'var(--digi-legacy-bf-blur,var(--ep-backdrop-filter-blur,0px))' ), 'La hoja no acepta a la vez las clases y variables propias y las de antes.' );
+	check_ext( false !== strpos( $sheet, '.dg-heading-title' ) && false !== strpos( $sheet, '.dg-widget-container' ) && 0 === preg_match( '/element ?pack/i', $sheet ), 'La hoja no acepta las clases de la marca propia (dg-) o nombra el plugin anterior.' );
 	check_ext( false !== strpos( $element->controls['element_pack_ris_blur']['selectors']['{{WRAPPER}} img'], 'element_pack_ris_x.SIZE' ), 'La sombra combina los ajustes guardados en drop-shadow.' );
 
 	$element->settings = array( 'element_pack_wrapper_link' => array( 'url' => 'https://a.test/x', 'is_external' => 'on' ) );

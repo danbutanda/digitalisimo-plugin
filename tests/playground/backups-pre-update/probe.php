@@ -41,6 +41,9 @@ try {
 	$P = 'Digitalisimo_Backups_Pre_Update';
 	$J = 'Digitalisimo_Backups_Jobs';
 	$log( 'modo: ' . ( is_multisite() ? 'red' : 'sitio individual' ) . ' · WordPress ' . get_bloginfo( 'version' ) . ' · PHP ' . PHP_VERSION );
+	// Desde el 2026-12-03 viene apagado: el ensayo prueba el respaldo previo prendido, guardado explícito como en Ajustes.
+	$saved = $P::store( array( 'core' => 'all', 'plugin' => 'all', 'theme' => 'all' ) );
+	$check( ! is_wp_error( $saved ) && 'all' === $P::settings()['plugin'], 'el respaldo previo se prende en los tres tipos (viene apagado)' );
 
 	// El plugin de prueba 1.0 y sus paquetes (ZIP locales: download_package() los acepta tal cual).
 	$file = 'digi-demo/digi-demo.php';

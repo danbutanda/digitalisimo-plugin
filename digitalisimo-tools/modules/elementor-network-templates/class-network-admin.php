@@ -2,10 +2,26 @@
 namespace Digitalisimo\Tools\Elementor_Network_Templates;
 defined( 'ABSPATH' ) || exit;
 final class Network_Admin {
-	const PAGE = 'digitalisimo-tools-elementor-templates';
-	public static function init() { add_action( 'admin_menu', array( __CLASS__, 'menu' ), 90 ); add_action( 'network_admin_menu', array( __CLASS__, 'menu' ), 90 ); add_action( 'admin_post_digitalisimo_tools_save_template', array( __CLASS__, 'save_template' ) ); add_action( 'admin_post_digitalisimo_tools_sync_template', array( __CLASS__, 'sync_template' ) ); add_action( 'admin_post_digitalisimo_tools_toggle_template', array( __CLASS__, 'toggle_template' ) ); add_action( 'admin_post_digitalisimo_tools_forget_foreign', array( __CLASS__, 'forget_foreign' ) ); add_action( 'admin_post_digitalisimo_tools_save_settings', array( __CLASS__, 'save_settings' ) ); }
+	/** Pantalla «Herramientas». Hasta Tools 1.0.56 se llamaba LEGACY_PAGE, que nombraba al constructor de referencia en la URL. */
+	const PAGE        = 'digitalisimo-tools-herramientas';
+	const LEGACY_PAGE = 'digitalisimo-tools-elementor-templates';
+	public static function init() { add_action( 'admin_page_access_denied', array( __CLASS__, 'legacy_redirect' ), 0 ); add_action( 'admin_menu', array( __CLASS__, 'menu' ), 90 ); add_action( 'network_admin_menu', array( __CLASS__, 'menu' ), 90 ); add_action( 'admin_post_digitalisimo_tools_save_template', array( __CLASS__, 'save_template' ) ); add_action( 'admin_post_digitalisimo_tools_sync_template', array( __CLASS__, 'sync_template' ) ); add_action( 'admin_post_digitalisimo_tools_toggle_template', array( __CLASS__, 'toggle_template' ) ); add_action( 'admin_post_digitalisimo_tools_forget_foreign', array( __CLASS__, 'forget_foreign' ) ); add_action( 'admin_post_digitalisimo_tools_save_settings', array( __CLASS__, 'save_settings' ) ); }
 	/** El menú «Digitalisimo» lo crea el primer módulo que lo registra (SEO, IA, Hosting o Backups): sólo se añade si aún no existe. */
 	public static function menu() { $network = is_multisite() && is_network_admin(); $parent = $network ? 'digitalisimo-network' : 'digitalisimo'; $capability = $network ? 'manage_network_options' : 'manage_options'; if ( empty( $GLOBALS['admin_page_hooks'][ $parent ] ) ) add_menu_page( 'Digitalisimo', 'Digitalisimo', $capability, $parent, array( __CLASS__, 'page' ), 'dashicons-chart-line', 56 ); add_submenu_page( $parent, 'DIGITALÍSIMO Tools', 'Herramientas', $capability, self::PAGE, array( __CLASS__, 'page' ) ); }
+	/**
+	 * Un enlace o marcador con la dirección vieja (`page=digitalisimo-tools-elementor-templates`) lleva a la nueva con los
+	 * mismos parámetros. WordPress no conoce ya esa página y, antes de negar el acceso, avisa con
+	 * `admin_page_access_denied`: sólo entonces, y sólo para un GET a admin.php de esa página, se redirige.
+	 */
+	public static function legacy_redirect() {
+		if ( self::LEGACY_PAGE !== ( $_GET['page'] ?? '' ) || 'GET' !== strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) ) || 'admin.php' !== ( $GLOBALS['pagenow'] ?? '' ) ) return; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- sólo redirige a la misma pantalla.
+		$args = array();
+		foreach ( wp_unslash( $_GET ) as $key => $value ) if ( is_string( $value ) && 'page' !== $key ) $args[ sanitize_key( $key ) ] = rawurlencode( $value ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$base = ( function_exists( 'is_network_admin' ) && is_network_admin() ) ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		// 302: un 301 lo recordaría el navegador para siempre, aunque la pantalla volviera a cambiar.
+		wp_safe_redirect( add_query_arg( array_merge( array( 'page' => self::PAGE ), $args ), $base ), 302 );
+		exit;
+	}
 	private static function network_context() { return is_multisite() && ( is_network_admin() || 'network' === sanitize_key( wp_unslash( $_POST['digitalisimo_tools_context'] ?? '' ) ) ); }
 	private static function url( $args = array() ) { return add_query_arg( $args, self::network_context() ? network_admin_url( 'admin.php?page=' . self::PAGE ) : admin_url( 'admin.php?page=' . self::PAGE ) ); }
 	private static function context_field() { return '<input type="hidden" name="digitalisimo_tools_context" value="' . ( self::network_context() ? 'network' : 'site' ) . '">'; }
@@ -31,12 +47,13 @@ final class Network_Admin {
 	public static function page() {
 		if ( ! current_user_can( self::network_context() ? 'manage_network_options' : 'manage_options' ) ) return;
 		$can_templates = is_multisite() && current_user_can( 'manage_network_options' );
-		$tab = sanitize_key( $_GET['tab'] ?? ( $can_templates ? 'elementor' : 'webp' ) );
-		if ( 'elementor' === $tab && ! $can_templates ) $tab = 'webp';
+		$tab = sanitize_key( $_GET['tab'] ?? ( $can_templates ? 'plantillas' : 'webp' ) );
+		if ( 'elementor' === $tab ) $tab = 'plantillas'; // La pestaña se llamaba así hasta Tools 1.0.56.
+		if ( 'plantillas' === $tab && ! $can_templates ) $tab = 'webp';
 		$can_php = \Digitalisimo\Tools\Php_Snippets\Admin::visible( self::network_context() );
 		if ( 'php' === $tab && ! $can_php ) $tab = 'webp';
 		echo '<div class="wrap"><h1>DIGITALÍSIMO Tools</h1><hr class="wp-header-end"><p>';
-		if ( $can_templates ) echo '<a class="button' . ( 'elementor' === $tab ? ' button-primary' : '' ) . '" href="' . esc_url( self::url() ) . '">Plantillas de red</a> ';
+		if ( $can_templates ) echo '<a class="button' . ( 'plantillas' === $tab ? ' button-primary' : '' ) . '" href="' . esc_url( self::url() ) . '">Plantillas de red</a> ';
 		echo '<a class="button' . ( 'webp' === $tab ? ' button-primary' : '' ) . '" href="' . esc_url( self::url( array( 'tab' => 'webp' ) ) ) . '">Optimizar medios</a> ';
 		echo '<a class="button' . ( 'site' === $tab ? ' button-primary' : '' ) . '" href="' . esc_url( self::url( array( 'tab' => 'site' ) ) ) . '">Ajustes del sitio</a>';
 		if ( $can_php ) echo ' <a class="button' . ( 'php' === $tab ? ' button-primary' : '' ) . '" href="' . esc_url( self::url( array( 'tab' => 'php' ) ) ) . '">Código PHP</a>';

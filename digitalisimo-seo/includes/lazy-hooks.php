@@ -15,6 +15,7 @@ return array(
 		array( 'a', 'admin_init', 'ensure_autoload', 2, 1, '**' ),
 		array( 'a', 'admin_init', 'clean_network_secrets', 3, 1, '**' ),
 		array( 'a', 'admin_init', 'forget_ability_switches', 1, 1, '**' ),
+		array( 'a', 'admin_init', 'hide_wc_generator', 1, 1, '**' ),
 	) ),
 	'Digitalisimo_Integrations_Performance_Manager' => array( 'hooks' => array(
 		array( 'a', 'wp_print_styles', 'clean_styles', 20, 1, '**' ),

@@ -133,6 +133,11 @@ final class Digitalisimo_Backups_Rest {
 		$route = function( $methods, $callback, $args = array() ) {
 			return array( 'methods' => $methods, 'callback' => array( __CLASS__, $callback ), 'permission_callback' => array( __CLASS__, 'allowed' ), 'args' => $args );
 		};
+		// Fuera del índice público /wp-json/: WordPress lo decide por endpoint (WP_REST_Server::get_data_for_route()), no
+		// por ruta, así que cada endpoint de los importadores lleva su `show_in_index`.
+		$hidden = function( $methods, $callback, $args = array() ) use ( $route ) {
+			return array( 'show_in_index' => false ) + $route( $methods, $callback, $args );
+		};
 		register_rest_route( self::NAMESPACE_V1, '/status', array( $route( 'GET', 'status' ) ) );
 		register_rest_route( self::NAMESPACE_V1, '/backups', array(
 			$route( 'GET', 'backups' ),
@@ -229,21 +234,23 @@ final class Digitalisimo_Backups_Rest {
 		) );
 		register_rest_route( self::NAMESPACE_V1, '/destinations/' . self::DESTINATION . '/backups', array( $route( 'GET', 'remote_backups' ) ) );
 		register_rest_route( self::NAMESPACE_V1, '/destinations/' . self::DESTINATION . '/backups/(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)/fetch', array( $route( 'POST', 'remote_fetch', array( 'network' => $network ) ) ) );
-		register_rest_route( self::NAMESPACE_V1, '/backuply', array( $route( 'GET', 'backuply' ) ) );
+		// Importadores de otros sistemas de respaldo: funcionan igual, pero fuera del índice público /wp-json/ ($hidden; cero
+		// rastro: un visitante no ve qué sistemas sabe leer el sitio).
+		register_rest_route( self::NAMESPACE_V1, '/backuply', array( $hidden( 'GET', 'backuply' ) ) );
 		$backuply_name = array( 'type' => 'string', 'required' => true, 'description' => 'Nombre del respaldo de Backuply (.tar.gz), como aparece en GET /backuply o en el destino.' );
-		register_rest_route( self::NAMESPACE_V1, '/backuply/import', array( $route( 'POST', 'backuply_import', array( 'name' => $backuply_name, 'source' => array( 'type' => 'string', 'default' => '', 'enum' => array( '', 'backuply', 'store' ), 'description' => 'backuply (la carpeta de Backuply de este sitio) o store (el almacén privado); vacío lo busca en los dos.' ) ) ) ) );
-		register_rest_route( self::NAMESPACE_V1, '/backuply/(?P<name>[A-Za-z0-9][A-Za-z0-9._-]{0,190}\.tar\.gz)', array( $route( 'DELETE', 'backuply_delete' ) ) );
-		register_rest_route( self::NAMESPACE_V1, '/backuply/fetch', array( $route( 'POST', 'backuply_fetch', array( 'name' => $backuply_name, 'connection' => array( 'type' => 'string', 'required' => true, 'description' => 'Destino conectado (ver GET /destinations).' ) ) ) ) );
-		register_rest_route( self::NAMESPACE_V1, '/updraft', array( $route( 'GET', 'updraft' ) ) );
+		register_rest_route( self::NAMESPACE_V1, '/backuply/import', array( $hidden( 'POST', 'backuply_import', array( 'name' => $backuply_name, 'source' => array( 'type' => 'string', 'default' => '', 'enum' => array( '', 'backuply', 'store' ), 'description' => 'backuply (la carpeta de Backuply de este sitio) o store (el almacén privado); vacío lo busca en los dos.' ) ) ) ) );
+		register_rest_route( self::NAMESPACE_V1, '/backuply/(?P<name>[A-Za-z0-9][A-Za-z0-9._-]{0,190}\.tar\.gz)', array( $hidden( 'DELETE', 'backuply_delete' ) ) );
+		register_rest_route( self::NAMESPACE_V1, '/backuply/fetch', array( $hidden( 'POST', 'backuply_fetch', array( 'name' => $backuply_name, 'connection' => array( 'type' => 'string', 'required' => true, 'description' => 'Destino conectado (ver GET /destinations).' ) ) ) ) );
+		register_rest_route( self::NAMESPACE_V1, '/updraft', array( $hidden( 'GET', 'updraft' ) ) );
 		$updraft_set = array( 'type' => 'string', 'required' => true, 'description' => 'Conjunto de UpdraftPlus (backup_<fecha>_<sitio>_<código>), como aparece en GET /updraft o en el destino.' );
-		register_rest_route( self::NAMESPACE_V1, '/updraft/import', array( $route( 'POST', 'updraft_import', array( 'set' => $updraft_set, 'source' => array( 'type' => 'string', 'default' => '', 'enum' => array( '', 'updraft', 'store' ), 'description' => 'updraft (la carpeta de UpdraftPlus de este sitio) o store (el almacén privado); vacío lo busca en los dos.' ), 'secret' => array( 'type' => 'string', 'default' => '', 'description' => 'Frase de cifrado de UpdraftPlus si la base de datos está cifrada (…-db.gz.crypt). Nunca se guarda.' ) ) ) ) );
-		register_rest_route( self::NAMESPACE_V1, '/updraft/fetch', array( $route( 'POST', 'updraft_fetch', array( 'set' => $updraft_set, 'connection' => array( 'type' => 'string', 'required' => true, 'description' => 'Destino conectado (ver GET /destinations).' ) ) ) ) );
-		register_rest_route( self::NAMESPACE_V1, '/updraft/(?P<set>backup_[0-9-]{15}_[A-Za-z0-9_.-]{1,64}_[0-9a-f]{12})', array( $route( 'DELETE', 'updraft_delete' ) ) );
-		register_rest_route( self::NAMESPACE_V1, '/webuzo', array( $route( 'GET', 'webuzo' ) ) );
+		register_rest_route( self::NAMESPACE_V1, '/updraft/import', array( $hidden( 'POST', 'updraft_import', array( 'set' => $updraft_set, 'source' => array( 'type' => 'string', 'default' => '', 'enum' => array( '', 'updraft', 'store' ), 'description' => 'updraft (la carpeta de UpdraftPlus de este sitio) o store (el almacén privado); vacío lo busca en los dos.' ), 'secret' => array( 'type' => 'string', 'default' => '', 'description' => 'Frase de cifrado de UpdraftPlus si la base de datos está cifrada (…-db.gz.crypt). Nunca se guarda.' ) ) ) ) );
+		register_rest_route( self::NAMESPACE_V1, '/updraft/fetch', array( $hidden( 'POST', 'updraft_fetch', array( 'set' => $updraft_set, 'connection' => array( 'type' => 'string', 'required' => true, 'description' => 'Destino conectado (ver GET /destinations).' ) ) ) ) );
+		register_rest_route( self::NAMESPACE_V1, '/updraft/(?P<set>backup_[0-9-]{15}_[A-Za-z0-9_.-]{1,64}_[0-9a-f]{12})', array( $hidden( 'DELETE', 'updraft_delete' ) ) );
+		register_rest_route( self::NAMESPACE_V1, '/webuzo', array( $hidden( 'GET', 'webuzo' ) ) );
 		$webuzo_name = array( 'type' => 'string', 'required' => true, 'description' => 'Nombre del respaldo de cuenta de Webuzo (.tar.gz), como aparece en GET /webuzo o en el destino.' );
-		register_rest_route( self::NAMESPACE_V1, '/webuzo/import', array( $route( 'POST', 'webuzo_import', array( 'name' => $webuzo_name, 'source' => array( 'type' => 'string', 'default' => '', 'enum' => array( '', 'home', 'store' ), 'description' => 'home (el home de la cuenta de Webuzo) o store (el almacén privado); vacío lo busca en los dos.' ), 'site' => array( 'type' => 'string', 'default' => '', 'description' => 'Carpeta del WordPress (relativa al home, como en el análisis) si el respaldo trae varios; vacío analiza y, si hay uno solo, lo importa.' ) ) ) ) );
-		register_rest_route( self::NAMESPACE_V1, '/webuzo/fetch', array( $route( 'POST', 'webuzo_fetch', array( 'name' => $webuzo_name, 'connection' => array( 'type' => 'string', 'required' => true, 'description' => 'Destino conectado (ver GET /destinations).' ) ) ) ) );
-		register_rest_route( self::NAMESPACE_V1, '/webuzo/(?P<name>[A-Za-z0-9][A-Za-z0-9._-]{0,190}\.tar\.gz)', array( $route( 'DELETE', 'webuzo_delete' ) ) );
+		register_rest_route( self::NAMESPACE_V1, '/webuzo/import', array( $hidden( 'POST', 'webuzo_import', array( 'name' => $webuzo_name, 'source' => array( 'type' => 'string', 'default' => '', 'enum' => array( '', 'home', 'store' ), 'description' => 'home (el home de la cuenta de Webuzo) o store (el almacén privado); vacío lo busca en los dos.' ), 'site' => array( 'type' => 'string', 'default' => '', 'description' => 'Carpeta del WordPress (relativa al home, como en el análisis) si el respaldo trae varios; vacío analiza y, si hay uno solo, lo importa.' ) ) ) ) );
+		register_rest_route( self::NAMESPACE_V1, '/webuzo/fetch', array( $hidden( 'POST', 'webuzo_fetch', array( 'name' => $webuzo_name, 'connection' => array( 'type' => 'string', 'required' => true, 'description' => 'Destino conectado (ver GET /destinations).' ) ) ) ) );
+		register_rest_route( self::NAMESPACE_V1, '/webuzo/(?P<name>[A-Za-z0-9][A-Za-z0-9._-]{0,190}\.tar\.gz)', array( $hidden( 'DELETE', 'webuzo_delete' ) ) );
 		// Migración: administración (la misma capability que la pantalla).
 		register_rest_route( self::NAMESPACE_V1, '/migration', array( $route( 'GET', 'migration_status' ) ) );
 		register_rest_route( self::NAMESPACE_V1, '/migration/keys', array( $route( 'POST', 'migration_create_key', array( 'hours' => array( 'type' => 'integer', 'default' => Digitalisimo_Backups_Migrate::DEFAULT_HOURS, 'minimum' => 1, 'maximum' => Digitalisimo_Backups_Migrate::MAX_HOURS, 'description' => 'Horas hasta que caduca la clave.' ), 'network' => $network ) ) ) );

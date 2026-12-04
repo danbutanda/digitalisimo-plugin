@@ -61,7 +61,7 @@ trait Digitalisimo_Backups_Upload_Service {
 		$name = preg_match( '/\.tar\.gz$/i', $raw ) ? Digitalisimo_Backups_Backuply_Import::upload_name( $raw ) : sanitize_file_name( $raw );
 		// Una pieza de UpdraftPlus (…-db.gz, …-db.gz.crypt, …-plugins2.zip) conserva su nombre exacto: sus piezas se agrupan por él.
 		if ( self::upload_is_updraft( $raw ) ) $name = $raw;
-		if ( '' === $name || strlen( $name ) > 200 || ( ! preg_match( '/\.(?:zip|dgbk|tar\.gz)$/i', $name ) && ! self::upload_is_updraft( $name ) ) ) return self::service_error( 'upload_name', 'Elige un respaldo de DIGITALÍSIMO: un archivo .zip o .dgbk (o el .tar.gz de un respaldo de Backuply, o las piezas de un respaldo de UpdraftPlus, para importarlo).', 400 );
+		if ( '' === $name || strlen( $name ) > 200 || ( ! preg_match( '/\.(?:zip|dgbk|tar\.gz)$/i', $name ) && ! self::upload_is_updraft( $name ) ) ) return self::service_error( 'upload_name', 'Elige un respaldo de DIGITALÍSIMO: un archivo .zip o .dgbk (o el .tar.gz o las piezas de un respaldo de otro sistema, para importarlo).', 400 );
 		$size = is_numeric( $args['size'] ?? null ) ? (int) $args['size'] : 0;
 		if ( $size <= 0 ) return self::service_error( 'upload_size', 'El tamaño del respaldo no es válido.', 400 );
 		if ( $size > Digitalisimo_Backups_Uploads::MAX_SIZE ) return self::service_error( 'upload_size', 'El respaldo supera el tamaño máximo de una subida (64 GB).', 413 );
@@ -423,7 +423,7 @@ trait Digitalisimo_Backups_Upload_Service {
 			@chmod( $store . '/' . $file, 0600 );
 			return $file;
 		} );
-		$result = array( 'file' => $file, 'size' => (int) $state['size'], 'registered' => false, 'container' => 'backuply', 'backuply' => array( 'source' => 'store', 'name' => $file ), 'verified' => false, 'trust' => 'untrusted', 'confirmation' => 'RESTAURAR SIN FIRMA', 'needs_secret' => false, 'compatible' => false, 'problems' => array( 'Es un respaldo de Backuply: impórtalo en Herramientas → «Importar de Backuply, UpdraftPlus o Webuzo» (o con wp digitalisimo-backups backuply import ' . $file . ') para convertirlo en un ZIP de Backups y restaurarlo.' ) );
+		$result = array( 'file' => $file, 'size' => (int) $state['size'], 'registered' => false, 'container' => 'backuply', 'backuply' => array( 'source' => 'store', 'name' => $file ), 'verified' => false, 'trust' => 'untrusted', 'confirmation' => 'RESTAURAR SIN FIRMA', 'needs_secret' => false, 'compatible' => false, 'problems' => array( 'Es un respaldo de Backuply: impórtalo en Herramientas → «Importar de Backuply» (o con wp digitalisimo-backups backuply import ' . $file . ') para convertirlo en un ZIP de Backups y restaurarlo.' ) );
 		unset( $state['check'] );
 		$state['phase'] = 'done';
 		$state['result'] = $result;

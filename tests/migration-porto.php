@@ -107,7 +107,7 @@ check( false !== strpos( $notes, 'inexistente' ) && false !== strpos( $notes, 'c
 $k = $ws[7];
 check( 'wc-categories' === $k['widgetType'] && 'by_parent' === $k['settings']['source'] && '15' === $k['settings']['parent'], 'categorías por padre' );
 check( '100' === $k['settings']['number'], 'sin número en Porto = todas las categorías' );
-check( 'digi-porto-cats' === $k['settings']['_css_classes'], 'categorías con la clase del mosaico de Porto' );
+check( 'digi-tema-cats' === $k['settings']['_css_classes'], 'categorías con la clase del mosaico de Porto' );
 check( false === strpos( Porto::PORTO_CSS, '>' ) && false !== strpos( Porto::PORTO_CSS, '.mb-lg-5' ), 'CSS de utilidades sin >' );
 
 check( 'porto_modal' === $ws[8]['widgetType'] && 1 === ( $rep['kept']['porto_modal'] ?? 0 ), 'sin conversión: se queda y se informa' );
@@ -127,11 +127,11 @@ $sec = array( array( 'id' => 'hs', 'elType' => 'section', 'settings' => array( '
 	array( 'id' => 'c2', 'elType' => 'column', 'settings' => array( '_column_size' => 50 ), 'elements' => array() ),
 ) ) );
 list( $o4, $r4 ) = Porto::convert_elements( $sec, $ctx );
-check( 0 === strpos( $o4[0]['settings']['css_classes'], 'home-slider digi-porto-carousel digi-porto-carousel--1 ' ) && ! isset( $o4[0]['settings']['as_param'] ) && ! isset( $o4[0]['settings']['show_nav'] ), 'carrusel de sección → clases propias, sin ajustes de Porto' );
+check( 0 === strpos( $o4[0]['settings']['css_classes'], 'home-slider digi-tema-carousel digi-tema-carousel--1 ' ) && ! isset( $o4[0]['settings']['as_param'] ) && ! isset( $o4[0]['settings']['show_nav'] ), 'carrusel de sección → clases propias, sin ajustes de Porto' );
 check( 'no' === $o4[0]['settings']['gap'] && 2 === count( $o4[0]['elements'] ) && 'button' === $o4[0]['elements'][0]['elements'][0]['widgetType'], 'conserva sus ajustes, columnas y convierte lo de dentro' );
 check( ! empty( $r4['carousel'] ) && false !== strpos( implode( ' ', $r4['notes'] ), 'carrusel' ), 'carrusel informado' );
-check( false !== strpos( $o4[0]['settings']['css_classes'], 'digi-porto-autoplay-5000' ) && false === strpos( $o4[0]['settings']['css_classes'], 'digi-porto-nonav' ), 'paso automático (5 s por defecto) y flechas' );
-check( false !== strpos( Porto::PORTO_JS, 'digi-porto-nav' ) && false !== strpos( Porto::PORTO_JS, 'setInterval' ) && false !== strpos( Porto::PORTO_JS, 'is-open' ), 'JS: flechas, paso automático y buscador como icono' );
+check( false !== strpos( $o4[0]['settings']['css_classes'], 'digi-tema-autoplay-5000' ) && false === strpos( $o4[0]['settings']['css_classes'], 'digi-tema-nonav' ), 'paso automático (5 s por defecto) y flechas' );
+check( false !== strpos( Porto::PORTO_JS, 'digi-tema-nav' ) && false !== strpos( Porto::PORTO_JS, 'setInterval' ) && false !== strpos( Porto::PORTO_JS, 'is-open' ), 'JS: flechas, paso automático y buscador como icono' );
 check( false === strpos( Porto::PORTO_JS, "'" ), 'JS sin comillas simples (va en una constante PHP y en un atributo)' );
 check( false !== strpos( Porto::CAROUSEL_CSS, 'scroll-snap-type' ) && false === strpos( Porto::CAROUSEL_CSS, '>' ), 'CSS del carrusel sin el combinador > (el kit lo guarda escapado)' );
 
@@ -177,7 +177,7 @@ check( 'flex-end' === $hdr[1]['elements'][2]['settings']['align'] && 'auto' === 
 check( '#f4f4f4' === $hdr[0]['settings']['background_color'], 'fondo de la barra superior' );
 $top = $hdr[0]['elements'][2]['elements'];
 check( 2 === count( $top ) && 'heading' === $top[1]['widgetType'] && 'Entrar' === $top[1]['settings']['title'] && 'http://example.test/mi-cuenta/' === $top[1]['settings']['link']['url'], '«Entrar» de Porto en la barra superior' );
-check( 'uppercase' === $top[0]['settings']['menu_typography_text_transform'] && false !== strpos( $hdr[0]['settings']['css_classes'], 'digi-porto-top' ), 'barra superior en mayúsculas y con su clase' );
+check( 'uppercase' === $top[0]['settings']['menu_typography_text_transform'] && false !== strpos( $hdr[0]['settings']['css_classes'], 'digi-tema-top' ), 'barra superior en mayúsculas y con su clase' );
 check( false !== strpos( implode( ' ', $hn ), 'favoritos' ), 'favoritos informado' );
 $logo = $hdr[1]['elements'][0]['elements'][1];
 check( 'theme-site-logo' === $logo['widgetType'] && 170 === $logo['settings']['width']['size'] && 135 === $logo['settings']['width_mobile']['size'], 'ancho del logo por dispositivo' );
@@ -241,26 +241,26 @@ check( false !== strpos( $prod[0]['elements'][1]['elements'][1]['settings']['__d
  */
 $dots = array( array( 'id' => 'hd', 'elType' => 'section', 'settings' => array( 'as_param' => 'carousel', 'items' => 1 ), 'elements' => array() ) );
 list( $o5 ) = Porto::convert_elements( $dots, $ctx );
-check( false !== strpos( $o5[0]['settings']['css_classes'], 'digi-porto-dots' ), 'carrusel sin show_dots guardado (Porto los pinta por defecto) → con puntos' );
+check( false !== strpos( $o5[0]['settings']['css_classes'], 'digi-tema-dots' ), 'carrusel sin show_dots guardado (Porto los pinta por defecto) → con puntos' );
 $nodots = array( array( 'id' => 'hn', 'elType' => 'section', 'settings' => array( 'as_param' => 'carousel', 'show_dots' => '' ), 'elements' => array() ) );
 list( $o6 ) = Porto::convert_elements( $nodots, $ctx );
-check( false === strpos( $o6[0]['settings']['css_classes'], 'digi-porto-dots' ), 'carrusel con los puntos apagados → sin puntos' );
-check( false !== strpos( Porto::PORTO_JS, 'digi-porto-dots-nav' ) && false !== strpos( Porto::CAROUSEL_CSS, '.digi-porto-dots-nav' ), 'JS y CSS de los puntos' );
+check( false === strpos( $o6[0]['settings']['css_classes'], 'digi-tema-dots' ), 'carrusel con los puntos apagados → sin puntos' );
+check( false !== strpos( Porto::PORTO_JS, 'digi-tema-dots-nav' ) && false !== strpos( Porto::CAROUSEL_CSS, '.digi-tema-dots-nav' ), 'JS y CSS de los puntos' );
 
 list( $prod2 ) = Porto::product_document( array() );
 $summary = $prod2[0]['elements'][1]['elements'];
-check( 'post-navigation' === $summary[0]['widgetType'] && false !== strpos( (string) $summary[0]['settings']['_css_classes'], 'digi-porto-product-nav' ), 'ficha: anterior/siguiente de Porto arriba del resumen (product-nav activo por defecto)' );
+check( 'post-navigation' === $summary[0]['widgetType'] && false !== strpos( (string) $summary[0]['settings']['_css_classes'], 'digi-tema-product-nav' ), 'ficha: anterior/siguiente de Porto arriba del resumen (product-nav activo por defecto)' );
 check( '' === $summary[0]['settings']['show_title'] && '' === $summary[0]['settings']['show_label'], 'anterior/siguiente sólo con flechas, como Porto' );
 list( $prod3 ) = Porto::product_document( array( 'product-nav' => '' ) );
 check( 'post-navigation' !== $prod3[0]['elements'][1]['elements'][0]['widgetType'], 'sin product-nav en Porto, sin navegación' );
 
 check( false !== strpos( Porto::PORTO_JS, 'cat-parent' ) && false !== strpos( Porto::PORTO_JS, 'digi-closed' ) && false !== strpos( Porto::PORTO_CSS, '.digi-closed ul.children' ), 'subcategorías plegables en la barra (JS y CSS)' );
-check( false !== strpos( Porto::PORTO_JS, 'digi-porto-filter' ) && false !== strpos( Porto::PORTO_CSS, '.digi-porto-filter' ) && false !== strpos( Porto::PORTO_CSS, 'digi-porto-filter-open' ), 'botón «Filtrar» que abre la barra en móvil' );
+check( false !== strpos( Porto::PORTO_JS, 'digi-tema-filter' ) && false !== strpos( Porto::PORTO_CSS, '.digi-tema-filter' ) && false !== strpos( Porto::PORTO_CSS, 'digi-tema-filter-open' ), 'botón «Filtrar» que abre la barra en móvil' );
 check( false === strpos( Porto::PORTO_JS, "'" ) && false === strpos( Porto::PORTO_CSS, '>' ) && false === strpos( Porto::CAROUSEL_CSS, '>' ), 'JS y CSS siguen sin comillas simples ni >' );
 
 check( method_exists( Porto::class, 'rating_html' ) && false !== strpos( (string) Porto::rating_html( '', 0.0, 0 ), 'star-rating' ) && false !== strpos( (string) Porto::rating_html( '', 0.0, 0 ), 'width:0%' ), 'tarjetas: estrellas vacías aunque no haya valoraciones (woo-show-rating)' );
 check( method_exists( Porto::class, 'rating_html' ) && '<b>x</b>' === Porto::rating_html( '<b>x</b>', 4.0, 2 ), 'con valoraciones, las estrellas de WooCommerce' );
-check( method_exists( Porto::class, 'category_html' ) && '<span class="digi-porto-cat-list"><a href="http://example.test/c/bombas/">Bombas</a>, <a href="http://example.test/c/x/">X &amp; Y</a></span>' === Porto::category_html( array( array( 'Bombas', 'http://example.test/c/bombas/' ), array( 'X & Y', 'http://example.test/c/x/' ) ) ), 'tarjetas: categorías arriba del título, escapadas' );
+check( method_exists( Porto::class, 'category_html' ) && '<span class="digi-tema-cat-list"><a href="http://example.test/c/bombas/">Bombas</a>, <a href="http://example.test/c/x/">X &amp; Y</a></span>' === Porto::category_html( array( array( 'Bombas', 'http://example.test/c/bombas/' ), array( 'X & Y', 'http://example.test/c/x/' ) ) ), 'tarjetas: categorías arriba del título, escapadas' );
 check( method_exists( Porto::class, 'front_settings' ) && array( 'rating' => true, 'category' => true ) === Porto::front_settings( array( 'woo-show-rating' => '1' ) ) && array( 'rating' => false, 'category' => true ) === Porto::front_settings( array( 'woo-show-rating' => '' ) ), 'ajustes de las tarjetas desde las opciones de Porto' );
 
 /*
@@ -270,10 +270,10 @@ check( method_exists( Porto::class, 'front_settings' ) && array( 'rating' => tru
  * - la «Vista rápida» de Porto en los Productos convertidos;
  * - el pie hecho con el constructor de plantillas de Porto (Porto Builder).
  */
-check( method_exists( Porto::class, 'card_category_html' ) && '</a><span class="digi-porto-cat-list">x</span><a href="http://example.test/p/">' === Porto::card_category_html( '<span class="digi-porto-cat-list">x</span>', '<a href="http://example.test/p/">' ), 'tarjetas: la categoría cierra el enlace del producto y lo vuelve a abrir' );
+check( method_exists( Porto::class, 'card_category_html' ) && '</a><span class="digi-tema-cat-list">x</span><a href="http://example.test/p/">' === Porto::card_category_html( '<span class="digi-tema-cat-list">x</span>', '<a href="http://example.test/p/">' ), 'tarjetas: la categoría cierra el enlace del producto y lo vuelve a abrir' );
 check( method_exists( Porto::class, 'card_category_html' ) && 'x' === Porto::card_category_html( 'x' ) && '' === Porto::card_category_html( '', '<a>' ), 'sin enlace abierto, tal cual; sin categorías, nada' );
-check( false !== strpos( Porto::PORTO_CSS, '.digi-porto-cat-list{' ) && false !== strpos( Porto::PORTO_CSS, 'opacity:.8' ) && false !== strpos( Porto::PORTO_CSS, '.digi-porto-cat-list a,.digi-porto-cat-list a:visited{display:inline;margin:0;font-size:inherit!important;color:inherit!important}' ), 'la categoría hereda el gris de Porto (#777 con opacidad, como su .category-list)' );
-check( false === strpos( Porto::PORTO_CSS, '.product_list_widget li{text-transform:none;display:flex' ) && false !== strpos( Porto::PORTO_CSS, '.digi-porto-sidebar .product_list_widget img{float:left!important' ), 'destacados de la barra: imagen a la izquierda y el nombre en el resto del ancho (sin columnas flexibles que lo parten)' );
+check( false !== strpos( Porto::PORTO_CSS, '.digi-tema-cat-list{' ) && false !== strpos( Porto::PORTO_CSS, 'opacity:.8' ) && false !== strpos( Porto::PORTO_CSS, '.digi-tema-cat-list a,.digi-tema-cat-list a:visited{display:inline;margin:0;font-size:inherit!important;color:inherit!important}' ), 'la categoría hereda el gris de Porto (#777 con opacidad, como su .category-list)' );
+check( false === strpos( Porto::PORTO_CSS, '.product_list_widget li{text-transform:none;display:flex' ) && false !== strpos( Porto::PORTO_CSS, '.digi-tema-sidebar .product_list_widget img{float:left!important' ), 'destacados de la barra: imagen a la izquierda y el nombre en el resto del ancho (sin columnas flexibles que lo parten)' );
 check( false !== strpos( Porto::PORTO_CSS, '.digi-qv__open' ) && false !== strpos( Porto::PORTO_CSS, 'margin-top:calc(100% - 30px)' ), 'vista rápida como la barra de Porto al pie de la imagen' );
 $pq = array( w( 'pq', 'porto_products', array( 'columns' => 4, 'count' => array( 'size' => 4 ) ) ) );
 list( $opq ) = Porto::convert_elements( $pq, $ctx + array( 'porto' => array() ) );
@@ -318,7 +318,7 @@ $arch = $shop3[0]['elements'][1]['elements'][0]['settings'];
 check( '4' === $arch['columns'] && '3' === $arch['rows'] && ! isset( $arch['columns_mobile'] ), 'Productos con la consulta actual: columnas y filas del catálogo de Porto (las que el widget declara), móvil por CSS' );
 check( method_exists( Porto::class, 'catalog_settings' ) && array( 'woocommerce_catalog_columns' => 4, 'woocommerce_catalog_rows' => 5 ) === Porto::catalog_settings( array( 'shop-product-cols' => '4', 'category-item' => '20,40,80' ) ), 'columnas y filas de la tienda de Porto → ajustes del catálogo de WooCommerce (20 por página en 4 columnas)' );
 check( method_exists( Porto::class, 'catalog_settings' ) && array( 'woocommerce_catalog_columns' => 3, 'woocommerce_catalog_rows' => 4 ) === Porto::catalog_settings( array( 'shop-product-cols' => '3', 'category-item' => '12' ) ), '12 por página en 3 columnas' );
-check( false !== strpos( Porto::PORTO_CSS, '.digi-porto-shop ul.products' ) && false !== strpos( Porto::PORTO_CSS, 'repeat(2,' ), 'tienda: dos columnas en móvil, como Porto' );
+check( false !== strpos( Porto::PORTO_CSS, '.digi-tema-shop ul.products' ) && false !== strpos( Porto::PORTO_CSS, 'repeat(2,' ), 'tienda: dos columnas en móvil, como Porto' );
 $nav = $summary[0]['settings'];
 check( ! isset( $nav['arrow'] ) && 'fas fa-angle-left' === ( $nav['arrow_previous_icon']['value'] ?? '' ) && 'fas fa-angle-right' === ( $nav['arrow_next_icon']['value'] ?? '' ), 'anterior/siguiente con los iconos que declara PRO (arrow_previous_icon y arrow_next_icon)' );
 
@@ -329,7 +329,7 @@ check( 'shortcode' === $sw['widgetType'] && false !== strpos( (string) $sw['sett
 check( method_exists( Porto::class, 'search_html' ), 'existe search_html()' );
 if ( method_exists( Porto::class, 'search_html' ) ) {
 	$html = Porto::search_html( 'http://example.test/', 'BUSCAR <PRODUCTO>', array( array( 'bombas', 'Bombas', 0 ), array( 'bombas-x', 'Bombas & más', 1 ) ) );
-	check( false !== strpos( $html, 'class="widget_product_search digi-porto-search"' ) && false !== strpos( $html, 'name="post_type" value="product"' ) && false !== strpos( $html, 'class="search-field"' ), 'formulario de productos con las clases que usa el JS del icono' );
+	check( false !== strpos( $html, 'class="widget_product_search digi-tema-search"' ) && false !== strpos( $html, 'name="post_type" value="product"' ) && false !== strpos( $html, 'class="search-field"' ), 'formulario de productos con las clases que usa el JS del icono' );
 	check( false !== strpos( $html, '<option value="bombas">Bombas</option>' ) && false !== strpos( $html, '<option value="bombas-x">&nbsp;&nbsp;&nbsp;Bombas &amp; más</option>' ) && false !== strpos( $html, 'placeholder="BUSCAR &lt;PRODUCTO&gt;"' ), 'categorías y subcategorías escapadas' );
 	check( false === strpos( Porto::search_html( 'http://example.test/', '', array() ), '<select' ), 'sin categorías, sin desplegable' );
 }
@@ -348,6 +348,37 @@ if ( method_exists( Porto::class, 'redux_fonts_css' ) ) {
 	$out = Porto::redux_fonts_css( $fonts, 'http://example.test/wp-content/uploads', $have );
 	check( false !== strpos( $out, "url('http://example.test/wp-content/uploads/redux/custom-fonts/custom/Noto-semibold/Noto-semibold.ttf')" ) && false !== strpos( $out, 'Noto-semibold' ), 'la fuente que existe aquí, con la dirección de este sitio' );
 	check( false === strpos( $out, 'produccion.example' ) && false === strpos( $out, 'otro.example' ) && false === strpos( $out, 'Falta' ), 'nunca una dirección de otro sitio ni una fuente que aquí no está' );
+}
+
+/* Cero rastro (pedido del dueño del 2026-12-03): lo que la conversión imprime en el front (clases, CSS, JS y sus
+   comentarios, títulos de las plantillas) no nombra el tema de origen; un sitio convertido antes conserva sus clases. */
+foreach ( array( 'PORTO_JS', 'PORTO_CSS', 'CAROUSEL_CSS', 'CSS_BEGIN', 'CSS_END' ) as $const ) {
+	check( 0 === preg_match( '/porto/i', constant( Porto::class . '::' . $const ) ), "cero rastro: {$const} no nombra el tema de origen" );
+}
+$src = (string) file_get_contents( $file );
+check( false === strpos( $src, '(desde Porto)' ), 'cero rastro: las plantillas y el fragmento no se titulan «(desde Porto)»' );
+check( false === strpos( $src, '(hijo de Porto)' ) && false === strpos( $src, "' (Porto), copiado" ) && false === strpos( $src, 'Fuentes propias de Porto (Redux), con' ), 'cero rastro: los comentarios del CSS del kit no nombran el tema de origen' );
+check( defined( Porto::class . '::CLS' ) && 'digi-tema-' === Porto::CLS && 'digi-porto-' === Porto::LEGACY_CLS, 'prefijo neutro de clases y el de antes' );
+if ( method_exists( Porto::class, 'prefix_for' ) ) {
+	check( 'digi-tema-' === Porto::prefix_for( array() ), 'sin nada guardado, el prefijo neutro' );
+	check( 'digi-porto-' === Porto::prefix_for( array( 'home' => 'http://example.test/', 'header' => 5 ) ), 'un sitio convertido antes (STATE sin «clases») conserva sus clases' );
+	check( 'digi-tema-' === Porto::prefix_for( array( 'clases' => 'digi-tema-' ) ) && 'digi-porto-' === Porto::prefix_for( array( 'clases' => 'digi-porto-' ) ), 'lo guardado manda' );
+	Porto::use_prefix( 'digi-porto-' );
+	check( '<span class="digi-porto-cat-list">x</span>' === Porto::cls( '<span class="digi-tema-cat-list">x</span>' ) && false !== strpos( Porto::cls( Porto::PORTO_CSS ), '.digi-porto-shop ul.products' ) && false === strpos( Porto::cls( Porto::PORTO_JS ), 'digi-tema-' ), 'con el prefijo de antes, el HTML, el CSS y el JS salen con sus clases de siempre' );
+	Porto::use_prefix( 'digi-tema-' );
+	check( Porto::PORTO_CSS === Porto::cls( Porto::PORTO_CSS ), 'con el neutro, sin cambios' );
+	Porto::use_prefix( null );
+} else {
+	check( false, 'existe prefix_for()' );
+}
+if ( method_exists( Porto::class, 'kit_block' ) ) {
+	$old = "a{}\n" . Porto::LEGACY_CSS_BEGIN . "\n.x{}\n" . Porto::LEGACY_CSS_END . "\nb{}";
+	$at  = Porto::kit_block( $old );
+	check( is_array( $at ) && "a{}\n\nb{}" === substr( $old, 0, $at[0] ) . substr( $old, $at[1] ), 'el bloque del kit con las marcas de antes se reconoce y se quita' );
+	$new = Porto::CSS_BEGIN . "\n.x{}\n" . Porto::CSS_END;
+	check( array( 0, strlen( $new ) ) === Porto::kit_block( $new ) && null === Porto::kit_block( 'a{}' ), 'el de ahora también; sin bloque, null' );
+} else {
+	check( false, 'existe kit_block()' );
 }
 
 echo $fails ? "FALLA: $fails de " . ( $ok + $fails ) . "\n" : "OK: $ok comprobaciones\n";

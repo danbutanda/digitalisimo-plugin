@@ -119,7 +119,9 @@ try {
 	// 0. Enganches: los tres filtros automáticos, la puerta de las manuales, la pantalla y el watchdog.
 	$P::init();
 	foreach ( array( 'auto_update_core', 'auto_update_plugin', 'auto_update_theme', 'upgrader_pre_download', 'digitalisimo_backups_job_origin', 'admin_post_' . $P::ACTION_SAVE, 'wp_ajax_' . $P::AJAX_START, 'wp_ajax_' . $P::AJAX_STATUS, 'wp_ajax_' . $P::AJAX_SKIP, 'admin_enqueue_scripts', $J::HOOK_WATCHDOG ) as $hook ) digi_assert( (bool) digi_hooked( $hook ), 'No se engancha ' . $hook );
-	digi_assert( array( 'core' => 'all', 'plugin' => 'all', 'theme' => 'all', 'max_age' => 24 ) === $P::settings(), 'Ajustes por defecto inesperados: ' . json_encode( $P::settings() ) );
+	digi_assert( array( 'core' => 'off', 'plugin' => 'off', 'theme' => 'off', 'max_age' => 24 ) === $P::settings(), 'Ajustes por defecto inesperados (apagado desde el 2026-12-03): ' . json_encode( $P::settings() ) );
+	// Este caso prueba el respaldo previo prendido: desde que viene apagado, `all` se guarda explícito (como en Ajustes).
+	digi_assert( ! is_wp_error( $P::store( array( 'core' => 'all', 'plugin' => 'all', 'theme' => 'all' ) ) ) && array( 'core' => 'all', 'plugin' => 'all', 'theme' => 'all', 'max_age' => 24 ) === $P::settings(), 'No se guardó `all` en los tres tipos: ' . json_encode( $P::settings() ) );
 	digi_assert( 'Respaldo antes de actualizar' === $P::origin( '', array( 'policy' => 'pre-update' ) ) && 'Otro' === $P::origin( 'Otro', array( 'policy' => 'pre-update' ) ) && '' === $P::origin( '', array( 'policy' => 'manual' ) ), 'La etiqueta de origen del trabajo no es la esperada.' );
 
 	// 1. Fuera de `wp_maybe_auto_update` (la lista de plugins, Salud del sitio) el filtro no cambia nada ni encola.

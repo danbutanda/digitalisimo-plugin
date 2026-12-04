@@ -59,6 +59,7 @@ function get_posts( $a ) {
 function wp_insert_post( $a, $e = false ) {
 	$id                         = ++$GLOBALS['NEXT'];
 	$GLOBALS['STATUS'][ $id ] = $a['post_status'];
+	$GLOBALS['TITLES'][ $id ] = (string) ( $a['post_title'] ?? '' );
 	foreach ( (array) ( $a['meta_input'] ?? array() ) as $k => $v ) {
 		$GLOBALS['META'][ $id ][ $k ] = $v;
 	}
@@ -220,6 +221,11 @@ Porto::live( true );
 $k   = $GLOBALS['META'][5]['_elementor_page_settings'];
 $col = array_column( $k['system_colors'], 'color', '_id' );
 check( 'publish' === get_post_status( $state['header'] ) && '#0088cc' === $k['link_normal_color'], 'al cambiar de tema se publica y el kit toma lo de Porto' );
+// Cero rastro: el prefijo neutro queda anotado (los sitios convertidos antes, sin «clases», conservan el suyo), los
+// títulos de lo creado no nombran el tema de origen y el bloque del CSS del kit tampoco.
+check( 'digi-tema-' === ( $state['clases'] ?? '' ) && 'digi-tema-' === ( get_option( Porto::FRONT )['clases'] ?? '' ), 'cero rastro: STATE y las tarjetas guardan el prefijo neutro' );
+check( array() === array_filter( (array) ( $GLOBALS['TITLES'] ?? array() ), function ( $t ) { return false !== stripos( $t, 'porto' ); } ) && in_array( 'Cabecera migrada', (array) ( $GLOBALS['TITLES'] ?? array() ), true ), 'cero rastro: los títulos de lo creado no nombran el tema de origen: ' . json_encode( $GLOBALS['TITLES'] ?? array() ) );
+check( 0 === preg_match( '/porto/i', substr( $k['custom_css'], (int) strpos( $k['custom_css'], Porto::CSS_BEGIN ) ) ), 'cero rastro: el bloque del CSS del kit no nombra el tema de origen' );
 check( '#00AA00' === ( $col['secondary'] ?? '' ) && '#123123' === ( $col['mio'] ?? '' ) && '#222529' === $col['primary'] && '#0088cc' === $col['accent'], 'C1: colores del sistema fusionados por _id (no se pierde ninguno del kit)' );
 check( 0 === strpos( $k['custom_css'], '.a::before{content:"\\f105"}' ) && false !== strpos( $k['custom_css'], Porto::CSS_BEGIN ), 'A1: la barra de \\f105 sigue y el CSS de Porto va en su bloque' );
 check( is_array( get_option( Porto::FRONT ) ), 'tarjetas encendidas con el tema propio' );
@@ -347,11 +353,11 @@ $GLOBALS['ACTIONS'] = array( 'woocommerce_before_shop_loop_item:woocommerce_temp
 ob_start();
 Porto::card_category();
 $html = (string) ob_get_clean();
-check( '</a><span class="digi-porto-cat-list"><a href="http://example.test/c/bombas/">Bombas</a></span><a href="http://example.test/p/" class="woocommerce-LoopProduct-link">' === $html, 'la categoría cierra el enlace del producto y lo vuelve a abrir: ' . $html );
+check( '</a><span class="digi-tema-cat-list"><a href="http://example.test/c/bombas/">Bombas</a></span><a href="http://example.test/p/" class="woocommerce-LoopProduct-link">' === $html, 'la categoría cierra el enlace del producto y lo vuelve a abrir: ' . $html );
 $GLOBALS['ACTIONS'] = array();
 ob_start();
 Porto::card_category();
-check( '<span class="digi-porto-cat-list"><a href="http://example.test/c/bombas/">Bombas</a></span>' === (string) ob_get_clean(), 'sin el enlace de WooCommerce en el bucle, tal cual' );
+check( '<span class="digi-tema-cat-list"><a href="http://example.test/c/bombas/">Bombas</a></span>' === (string) ob_get_clean(), 'sin el enlace de WooCommerce en el bucle, tal cual' );
 
 echo $fails ? "FALLA: $fails de " . ( $ok + $fails ) . "\n" : "OK: $ok comprobaciones\n";
 exit( $fails ? 1 : 0 );

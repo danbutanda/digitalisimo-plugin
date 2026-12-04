@@ -344,6 +344,11 @@ function wp_style_is( $handle, $list = 'enqueued' ) {
 	return $style && ( 'registered' === $list || ! empty( $style['enqueued'] ) );
 }
 function wp_enqueue_style( $handle, $src = '', $deps = array(), $ver = false ) {
+	// Como WordPress: sin $src encola el que ya estaba registrado.
+	if ( '' === $src && isset( $GLOBALS['styles'][ $handle ] ) ) {
+		$GLOBALS['styles'][ $handle ]['enqueued'] = true;
+		return;
+	}
 	$GLOBALS['styles'][ $handle ] = array( 'src' => $src, 'deps' => $deps, 'ver' => $ver, 'enqueued' => true );
 }
 function wp_register_style( $handle, $src, $deps = array(), $ver = false ) {
@@ -355,7 +360,7 @@ function wp_add_inline_style( $handle, $css ) {
 	return true;
 }
 require $theme . '/functions.php';
-check( '1.0.4' === DIGITALISIMO_THEME_VERSION, 'Versión del tema: 1.0.4 (las rutas de disco del hijo nunca salen de la copia en uploads).' );
+check( '1.0.5' === DIGITALISIMO_THEME_VERSION, 'Versión del tema: 1.0.5 (cero rastro: acepta el nombre propio del constructor).' );
 check( 10 === hooked( 'digitalisimo_header', 'digitalisimo_theme_header' ) && 10 === hooked( 'digitalisimo_footer', 'digitalisimo_theme_footer' ), 'Cabecera y pie de respaldo en la prioridad 10.' );
 check( 10 === hooked( 'elementor/theme/register_locations', 'digitalisimo_theme_register_locations' ), 'Ubicaciones en la prioridad 10 (antes del 99 del constructor).' );
 check( 10 === hooked( 'wp_enqueue_scripts', 'digitalisimo_theme_enqueue_styles' ), 'Estilos en la prioridad 10.' );
@@ -792,11 +797,22 @@ set_record( array( 'origin' => array( 'family' => 'hello' ), 'hello' => array( '
 $GLOBALS['styles'] = array();
 digitalisimo_theme_enqueue_styles();
 check( ! wp_style_is( 'digitalisimo-theme-parity-reset' ) && array() === $GLOBALS['styles']['hello-elementor']['deps'], 'Con el reset apagado en Hello, su alias no depende de nada.' );
-check( array( '.elementor-location-header:has(>.dynamic-header)+.elementor{min-height:calc(100vh - 320px)}' ) === ( $GLOBALS['styles']['digitalisimo-theme-parity']['inline'] ?? array() ), 'Con la cabecera generada, la última regla de theme.css adaptada.' );
+check( array( '.elementor-location-header:has(>.dynamic-header)+.elementor,.dg-location-header:has(>.dynamic-header)+.dg{min-height:calc(100vh - 320px)}' ) === ( $GLOBALS['styles']['digitalisimo-theme-parity']['inline'] ?? array() ), 'Con la cabecera generada, la última regla de theme.css adaptada.' );
 $GLOBALS['options']['digitalisimo_theme_switch']['generated']['header']['retired'] = 'trash';
 $GLOBALS['styles'] = array();
 digitalisimo_theme_enqueue_styles();
 check( empty( $GLOBALS['styles']['digitalisimo-theme-parity']['inline'] ), 'Con la cabecera generada retirada, sin la regla.' );
+// Cero rastro, punto 3 (docs/MARCA_PROPIA.md): con la marca propia de Elements en vigor, las hojas de paridad que nombran
+// al constructor van en línea (la capa del front renombra los <style>; el archivo sigue siendo el de Hello, §10) y la
+// que no lo nombra sigue enlazada.
+add_filter( 'digitalisimo_theme_marca', '__return_true' );
+$GLOBALS['styles'] = array();
+digitalisimo_theme_enqueue_styles();
+check( false === ( $GLOBALS['styles']['digitalisimo-theme-parity']['src'] ?? null ) && wp_style_is( 'digitalisimo-theme-parity' ) && array( file_get_contents( $theme . '/assets/css/parity/theme.css' ) ) === array_slice( (array) ( $GLOBALS['styles']['digitalisimo-theme-parity']['inline'] ?? array() ), 0, 1 ), 'Con la marca propia, theme.css va en línea, entera.' );
+check( false === ( $GLOBALS['styles']['digitalisimo-theme-parity-header-footer']['src'] ?? null ) && wp_style_is( 'digitalisimo-theme-parity-header-footer' ), 'Con la marca propia, header-footer.css va en línea.' );
+check( wp_style_is( 'digitalisimo-theme-parity-reset' ) || ! isset( $GLOBALS['styles']['digitalisimo-theme-parity-reset'] ), 'reset.css sigue igual.' );
+check( ! isset( $GLOBALS['styles']['digitalisimo-theme-parity-reset'] ) || '.css' === substr( (string) $GLOBALS['styles']['digitalisimo-theme-parity-reset']['src'], -4 ), 'Con la marca propia, reset.css (no nombra al constructor) sigue enlazada.' );
+$GLOBALS['hooks']['digitalisimo_theme_marca'] = array();
 add_filter( 'hello_elementor_enqueue_theme_style', '__return_false' );
 $GLOBALS['styles'] = array();
 digitalisimo_theme_enqueue_styles();

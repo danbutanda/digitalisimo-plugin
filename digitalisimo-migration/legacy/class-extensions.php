@@ -8,6 +8,10 @@ require_once __DIR__ . '/class-translator.php';
 /**
  * Mantiene los efectos que las extensiones de Element Pack guardaron en cualquier elemento.
  *
+ * Cero rastro (pedido del dueño del 2026-12-03): las clases y variables que se imprimen son propias
+ * (`digi-legacy-backdrop-*`, `digi-legacy-filter-*`, `--digi-legacy-bf-*`); la hoja acepta también las de antes
+ * (`bdt-*`, `--ep-*`) de las páginas en caché o con el CSS generado antes de actualizar.
+ *
  * Elementor conserva en los ajustes las claves sin control, así que basta registrar los mismos
  * controles (nombres, clases de prefijo y plantillas CSS) para que regenere el CSS guardado. Wrapper
  * Link se reproduce con un enlace superpuesto; Backdrop Filter con una hoja propia que lee sus
@@ -67,18 +71,18 @@ final class Extensions {
 		) );
 		$element->add_control( self::LINK, array( 'label' => 'Enlace del elemento', 'type' => $c::URL, 'default' => array( 'url' => '' ), 'dynamic' => array( 'active' => true ), 'render_type' => 'none' ) );
 
-		$element->add_control( 'element_pack_backdrop_filter', array( 'label' => 'Filtro de fondo', 'type' => $c::SWITCHER, 'return_value' => 'yes', 'prefix_class' => 'bdt-backdrop-filter-' ) );
-		$element->add_control( 'element_pack_backdrop_filter_type', array( 'label' => 'Tipo de filtro', 'type' => $c::SELECT, 'default' => 'backdrop_filter', 'options' => array( 'backdrop_filter' => 'Filtro', 'liquid_glass' => 'Cristal' ), 'prefix_class' => 'bdt-filter-', 'condition' => array( 'element_pack_backdrop_filter' => 'yes' ) ) );
+		$element->add_control( 'element_pack_backdrop_filter', array( 'label' => 'Filtro de fondo', 'type' => $c::SWITCHER, 'return_value' => 'yes', 'prefix_class' => 'digi-legacy-backdrop-' ) );
+		$element->add_control( 'element_pack_backdrop_filter_type', array( 'label' => 'Tipo de filtro', 'type' => $c::SELECT, 'default' => 'backdrop_filter', 'options' => array( 'backdrop_filter' => 'Filtro', 'liquid_glass' => 'Cristal' ), 'prefix_class' => 'digi-legacy-filter-', 'condition' => array( 'element_pack_backdrop_filter' => 'yes' ) ) );
 		$filters = array( 'blur' => array( 'Desenfoque', 'px' ), 'brightness' => array( 'Brillo', '%' ), 'contrast' => array( 'Contraste', '' ), 'grayscale' => array( 'Escala de grises', '' ), 'invert' => array( 'Invertir', '' ), 'opacity' => array( 'Opacidad', '' ), 'sepia' => array( 'Sepia', '' ), 'saturate' => array( 'Saturación', '' ), 'hue_rotate' => array( 'Tono', 'deg' ) );
 		foreach ( $filters as $name => $filter ) {
 			$element->add_control( 'element_pack_bf_' . $name, array(
 				'label'     => $filter[0],
 				'type'      => $c::SLIDER,
 				'condition' => array( 'element_pack_backdrop_filter' => 'yes' ),
-				'selectors' => array( '{{WRAPPER}}' => '--ep-backdrop-filter-' . str_replace( '_', '-', $name ) . ': {{SIZE}}' . $filter[1] . ';' ),
+				'selectors' => array( '{{WRAPPER}}' => '--digi-legacy-bf-' . str_replace( '_', '-', $name ) . ': {{SIZE}}' . $filter[1] . ';' ),
 			) );
 		}
-		$element->add_control( 'element_pack_liquid_glass_effects_blur', array( 'label' => 'Desenfoque del cristal', 'type' => $c::SLIDER, 'condition' => array( 'element_pack_backdrop_filter' => 'yes', 'element_pack_backdrop_filter_type' => 'liquid_glass' ), 'selectors' => array( '{{WRAPPER}}' => '--ep-liquid-glass-effects-blur: {{SIZE}}px;' ) ) );
+		$element->add_control( 'element_pack_liquid_glass_effects_blur', array( 'label' => 'Desenfoque del cristal', 'type' => $c::SLIDER, 'condition' => array( 'element_pack_backdrop_filter' => 'yes', 'element_pack_backdrop_filter_type' => 'liquid_glass' ), 'selectors' => array( '{{WRAPPER}}' => '--digi-legacy-glass-blur: {{SIZE}}px;' ) ) );
 
 		$element->add_control( 'element_pack_tgb_enable', array( 'label' => 'Degradado en el texto', 'type' => $c::SWITCHER, 'return_value' => 'yes', 'prefix_class' => 'digi-legacy-tgb-' ) );
 		$element->add_group_control( \Elementor\Group_Control_Background::get_type(), array(

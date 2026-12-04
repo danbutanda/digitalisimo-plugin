@@ -120,9 +120,10 @@ final class Digitalisimo_AI_Assistant_Tools {
 	const UNKNOWN_DENIAL  = 'La herramienta no dejó hacer esta acción y no dijo por qué. Tu usuario es administrador, así que no es un permiso que te falte: puede ser un ajuste de esa parte de tu sitio. No se aplicó nada.';
 	/**
 	 * El kit de ventas valida todo (entrada, oferta, plantilla, producto, borrador a rehacer, permiso) antes de crear o
-	 * tocar la página: sus errores 4xx son previos (los posteriores al guardado son 500).
+	 * tocar la página: sus errores 4xx son previos (los posteriores al guardado son 500). Autor, categorías y etiquetas
+	 * (Digitalisimo_AI_Post_Terms) también: resuelve todo antes de escribir y lo que falla después es 500.
 	 */
-	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_' );
+	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_' );
 	/** La huella del contenido que dejó la última generación o edición del Asistente (para saber si alguien lo tocó). */
 	const STAMP_META     = '_digitalisimo_ai_assistant_stamp';
 

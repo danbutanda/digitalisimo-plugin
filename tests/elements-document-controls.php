@@ -11,7 +11,8 @@
  *   respaldo del tema no se pinta por su filtro público, y la otra parte, los ganchos y las demás peticiones siguen.
  * - `queried()` en entrada, portada estática, página de entradas, tienda y archivo.
  * - El widget «Imagen destacada» se oculta sólo con el contenido consultado y nunca dentro de un bucle.
- * - Sin ajustes, ningún gancho. Guarda sin el Theme Builder. El tema no cambia: su árbol es el ZIP de su versión.
+ * - Sin ajustes, ningún gancho. Guarda sin el Theme Builder. El tema no cambia: su árbol es el ZIP de su versión (sin
+ *   los .md y .txt que build-packages.sh saca).
  */
 namespace {
 	require_once __DIR__ . '/fixtures/php74.php'; // PHP 7.4: polyfills de WordPress y reflexión abierta.
@@ -405,11 +406,24 @@ namespace {
 		if ( '/' !== substr( $name, -1 ) ) { $published[ $name ] = hash( 'sha256', (string) $zip->getFromIndex( $i ) ); }
 	}
 	$zip->close();
-	$tree = array();
-	$it   = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $repo . '/digitalisimo-theme', \FilesystemIterator::SKIP_DOTS ) );
+	// Cero rastro: scripts/build-packages.sh (docs_to_php) saca del ZIP del tema cada .md y .txt que no esté en
+	// «documentos_que_quedan» de tests/brand-zero-trace.json (el readme.txt sale; license.txt queda). Esos, y sólo esos,
+	// faltan en el ZIP; todo lo demás es byte a byte el árbol.
+	$zero  = json_decode( (string) file_get_contents( $repo . '/tests/brand-zero-trace.json' ), true );
+	$kept  = array_map( function ( $e ) { return $e['ruta']; }, (array) ( $zero['documentos_que_quedan'] ?? array() ) );
+	check_document( in_array( 'digitalisimo-theme/license.txt', $kept, true ), 'brand-zero-trace.json deja license.txt en el ZIP del tema.' );
+	$tree    = array();
+	$dropped = array();
+	$it      = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $repo . '/digitalisimo-theme', \FilesystemIterator::SKIP_DOTS ) );
 	foreach ( $it as $file ) {
-		$tree[ 'digitalisimo-theme/' . str_replace( '\\', '/', substr( $file->getPathname(), strlen( $repo . '/digitalisimo-theme/' ) ) ) ] = hash_file( 'sha256', $file->getPathname() );
+		$name = 'digitalisimo-theme/' . str_replace( '\\', '/', substr( $file->getPathname(), strlen( $repo . '/digitalisimo-theme/' ) ) );
+		if ( preg_match( '/\.(md|markdown|txt)$/i', $name ) && ! in_array( $name, $kept, true ) ) {
+			$dropped[] = $name;
+			continue;
+		}
+		$tree[ $name ] = hash_file( 'sha256', $file->getPathname() );
 	}
+	check_document( array() === array_intersect( $dropped, array_keys( $published ) ), 'El ZIP del tema lleva documentos que build-packages.sh saca: ' . implode( ', ', array_intersect( $dropped, array_keys( $published ) ) ) );
 	ksort( $published );
 	ksort( $tree );
 	check_document( $published === $tree, 'digitalisimo-theme/ cambió respecto de ' . basename( $zip_path ) . ': ' . implode( ', ', array_keys( array_diff_assoc( $tree, $published ) + array_diff_assoc( $published, $tree ) ) ) );

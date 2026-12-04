@@ -1,6 +1,7 @@
 /*
  * Buscador de dominios de DIGITALÍSIMO Hosting.
- * - Formulario de DIGITALÍSIMO Elements, el clásico (.elementor-form) y el nuevo del editor atómico (e-form): un campo
+ * - Formulario de DIGITALÍSIMO Elements, el clásico (con la clase del constructor o la de la marca propia, .dg-form) y el
+ *   nuevo del editor atómico (e-form): un campo
  *   «dominio» (el configurado o uno llamado dominio/domain) y, si lo hay, «extensión». Se toma el formulario si en la
  *   página está [resultado_dominio] o si lleva la clase digitalisimo-domain-form (o data-digitalisimo-domain-search).
  *   El envío se intercepta en la fase de captura, antes que el manejador del formulario (jQuery o Alpine): así no se
@@ -29,7 +30,7 @@
   /** ¿Es un formulario del buscador? */
   const isSearchForm = (form) => {
     if (!form || form.tagName !== 'FORM' || form.closest('.digitalisimo-domain-search') || !domainField(form)) return false;
-    return matches(form, MARK) || !!document.querySelector(RESULT) && (matches(form, c.selector) || matches(form, '.elementor-form, form[data-element_type="e-form"], form.e-con') || !!form.querySelector(RESULT));
+    return matches(form, MARK) || !!document.querySelector(RESULT) && (matches(form, c.selector) || matches(form, '.elementor-form, .dg-form, form[data-element_type="e-form"], form.e-con') || !!form.querySelector(RESULT));
   };
 
   /** Dónde se pinta el resultado: el de dentro, el más cercano hacia arriba o uno nuevo tras el formulario. */

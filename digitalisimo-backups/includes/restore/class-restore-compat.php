@@ -304,7 +304,7 @@ final class Digitalisimo_Backups_Restore_Compat {
 			$state['builders'] = true;
 		}
 		if ( ! empty( $state['builders'] ) ) {
-			$state['notes'][] = 'Se vació el CSS generado de DIGITALÍSIMO Elements (o Elementor), porque la base de datos y los medios no se restauraron juntos: se regenera en la primera visita de cada página.';
+			$state['notes'][] = 'Se vació el CSS generado del constructor (DIGITALÍSIMO Elements), porque la base de datos y los medios no se restauraron juntos: se regenera en la primera visita de cada página.';
 			// Las metas y opciones vaciadas por SQL, en cada sitio: sólo lo de esta instalación, nunca la caché global.
 			if ( class_exists( 'Digitalisimo_Same_Site', false ) ) Digitalisimo_Backups::cache_invalidate( 'all' );
 		}

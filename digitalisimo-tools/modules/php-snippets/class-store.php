@@ -51,7 +51,9 @@ final class Store {
 	const TRANSIENT = 'digitalisimo_tools_php_';
 	const CRON      = 'digitalisimo_tools_php_hourly';
 	const EVENT     = 'digitalisimo_tools_php_event';
-	const PAGE      = 'digitalisimo-tools-elementor-templates';
+	const PAGE      = 'digitalisimo-tools-herramientas';
+	/** La pantalla se llamaba así hasta Tools 1.0.56: un marcador viejo sigue en la pestaña (Network_Admin::legacy_redirect()). */
+	const LEGACY_PAGE = 'digitalisimo-tools-elementor-templates';
 
 	const ID_PATTERN        = '/^[0-9a-f]{8}$/D';
 	const MAX_CODE          = 65536;   // Por fragmento (lo que se puede activar).
@@ -100,6 +102,11 @@ final class Store {
 	/* ------------------------------------------------------------------ *
 	 * Nombres y lectura
 	 * ------------------------------------------------------------------ */
+
+	/** ¿Es `$page` la pantalla de Tools (con su nombre de ahora o el de antes)? */
+	public static function is_page( $page ) {
+		return in_array( $page, array( self::PAGE, self::LEGACY_PAGE ), true );
+	}
 
 	/** 'network' sólo dentro de una red; cualquier otro valor es 'site'. */
 	public static function scope( $scope ) {
