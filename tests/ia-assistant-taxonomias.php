@@ -155,7 +155,7 @@ check( 1 === count( $card ) && 'write' === $card[0]['action']['kind'] && 'digita
 $text = $card[0]['action']['text'] ?? '';
 check( 0 === strpos( $text, 'Voy a poner a YODeportivo como autor, la categoría Deporte Local y la etiqueta IMD Torreón en la entrada «' . $title . '»' ), 'X1: la tarjeta lo dice en llano: ' . $text );
 check( false !== strpos( $text, 'La etiqueta IMD Torreón no existe todavía: la voy a crear' ), 'X1: la tarjeta avisa que la etiqueta se crea: ' . $text );
-check( false !== strpos( $text, 'en lugar de «Sin categoría»' ), 'X1: y que deja de estar en «Sin categoría»: ' . $text );
+check( false !== strpos( $text, 'Ya no estará en «Sin categoría».' ), 'X1: y que deja de estar en «Sin categoría»: ' . $text );
 check( $plain( $text ) && true === ( $card[0]['action']['undo'] ?? null ) && false === ( $card[0]['action']['ack'] ?? null ), 'X1: sin números ni palabras técnicas, «puedes deshacerlo» y sin casilla: ' . $text );
 check( 1 === (int) $GLOBALS['posts'][ $nota ]->post_author && array( 'Sin categoría' ) === $names( $nota, 'category' ) && array() === $names( $nota, 'post_tag' ) && empty( $GLOBALS['inserted_terms'] ), 'X1: antes de «Sí» no cambia nada (ni se crea la etiqueta)' );
 $GLOBALS['script'] = array( 'Listo: quedó con YODeportivo como autor.' );
