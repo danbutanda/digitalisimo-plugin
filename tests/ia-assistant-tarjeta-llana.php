@@ -24,7 +24,10 @@
  *   T9  nada manda a «Ver detalles» si ahí no está; el lote con precio y estado; el estilo vacío; Skydropx completo;
  *   T10 el motivo de un deshacer que no saldrá, en llano; los valores en inglés en español; transparente; sin avisos
  *       de PHP.
- * T1–T5 fallan con el código de 798fec0f; T6–T10, con el de 33b5899a. Uso: php tests/ia-assistant-tarjeta-llana.php
+ *   T11 toda clave con token, signature, secret, pass, key, firma o clave sale oculta en todas las herramientas;
+ *       los textos de componentes y elementos (teléfono, precio, botón) se muestran con su nombre; la genérica
+ *       solo promete «Ver detalles» si todo está ahí; quitar un texto; un enlace con código.
+ * T1–T5 fallan con el código de 798fec0f; T6–T10, con el de 33b5899a; T11, con el de f740825d. Uso: php tests/ia-assistant-tarjeta-llana.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
 require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai.php';
@@ -65,7 +68,7 @@ set_error_handler( function ( $no, $str, $file, $line ) {
 /** Si la tarjeta manda algo a «Ver detalles», ahí está: «Lo que lleva…» con filas con nombre y cada texto «… (completo…)» entero. */
 $honest = function ( array $card, $what ) {
 	foreach ( (array) $card['warnings'] as $w ) check( false === strpos( $w, 'Ver detalles' ), "{$what}: ningún aviso manda a «Ver detalles»: {$w}" );
-	if ( false !== strpos( $card['text'], 'Lo que lleva está en «Ver detalles»' ) ) check( (bool) array_filter( $card['details'], function ( $r ) { return '' !== $r[0]; } ), "{$what}: «Lo que lleva está en «Ver detalles»» con algo que ver ahí: " . $card['text'] );
+	if ( false !== strpos( $card['text'], 'Lo que lleva está en «Ver detalles»' ) ) check( $card['details'] && ! array_filter( $card['details'], function ( $r ) { return '' === $r[0]; } ), "{$what}: «Lo que lleva está en «Ver detalles»» sólo si ahí está todo: " . $card['text'] . ' · ' . json_encode( $card['details'], JSON_UNESCAPED_UNICODE ) );
 	if ( preg_match_all( '/«([^«»]{1,400})…» \(completo en «Ver detalles»\)/u', $card['text'], $m ) ) {
 		foreach ( $m[1] as $start ) {
 			$full = array_filter( $card['details'], function ( $r ) use ( $start ) { return false !== mb_strpos( (string) $r[1], $start ) && mb_strlen( (string) $r[1] ) > mb_strlen( $start ) + 3; } );
@@ -350,5 +353,59 @@ $card = $C::build( $styles, array( 'operations' => array( array( 'action' => 'up
 check( array( 'Texto: la misma letra del sitio, color de letra transparente' ) === $rows( $card ), 'T10: inherit y un color sin alfa, en llano: ' . $all_rows( $card ) );
 $card = $C::build( $products, array( 'action' => 'update', 'product_id' => array( 1 ), 'resource' => array( 'x' ), 'data' => array( 'regular_price' => array( 'a' => array( 'b' ) ), 'name' => null ) ), 'write' );
 check( '' !== $card['text'], 'T10: un precio que llega como arreglo no rompe la tarjeta' );
+
+/* ---------------- T11: segunda revisión del 2026-12-03 ---------------- */
+// 1 (D-0070). Ninguna clave a la vista: todo dato cuyo nombre lleva token, signature, secret, pass, key, firma o clave
+// (y la lista de claves de Hosting) sale «(oculto)», con el aviso de claves, en todas las herramientas de la tarjeta.
+$secret_names = array( 'banxico_token', 'identity_token', 'api_signature', 'webuzo_api_key', 'dynadot_api_key', 'api_key', 'client_secret', 'user_pass', 'firma_digital', 'clave_privada', 'license_key', 'access_token', 'password', 'sandbox_api_signature', 'webhook_secret' );
+foreach ( $secret_names as $i => $k ) {
+	$v     = 'SECRETO' . $i . 'XYZ';
+	$cases = array(
+		'desconocida'          => array( $odd, array( $k => $v ) ),
+		'forma de pago'        => array( $settings, array( 'action' => 'update', 'resource' => 'payment_gateway', 'gateway_id' => 'paypal', 'data' => array( 'settings' => array( $k => $v ) ) ) ),
+		'forma de pago arriba' => array( $settings, array( 'action' => 'update', 'resource' => 'payment_gateway', 'gateway_id' => 'bacs', 'data' => array( $k => $v ) ) ),
+		'ajuste de la tienda'  => array( $settings, array( 'action' => 'update', 'resource' => 'setting', 'setting_id' => 'woocommerce_' . $k, 'data' => array( 'value' => $v ) ) ),
+		'Hosting'              => array( $hosting, array( 'action' => 'update', 'data' => array( $k => $v ) ) ),
+		'Hosting anidado'      => array( $hosting, array( 'action' => 'update', 'data' => array( 'registrar_by_tld' => array( '.mx' => array( $k => $v ) ) ) ) ),
+		'partes de página'     => array( $elements, array( 'post_id' => 501, 'operations' => array( array( 'action' => 'update', 'element_id' => 'a', 'settings' => array( $k => $v ) ) ) ) ),
+		'constructor'          => array( $compose, array( 'post_id' => 501, 'element_config' => array( 'x' => array( $k => $v ) ) ) ),
+		'producto'             => array( $products, array( 'action' => 'update', 'product_id' => 77, 'data' => array( $k => $v ) ) ),
+	);
+	foreach ( $cases as $where => list( $e, $in ) ) {
+		$card = $C::build( $e, $in, 'destructive' );
+		$flat = $card['text'] . ' ' . $card['final'] . ' ' . implode( ' ', $card['warnings'] ) . ' ' . $all_rows( $card );
+		check( false === strpos( $flat, $v ), "T11: «{$k}» nunca se ve ({$where}): {$flat}" );
+		check( (bool) preg_grep( '/contraseñas o claves/u', $card['warnings'] ), "T11: «{$k}» lleva el aviso de claves ({$where}): " . json_encode( $card['warnings'], JSON_UNESCAPED_UNICODE ) );
+	}
+}
+// Lo público sigue a la vista: las palabras clave de Google y las claves públicas.
+check( false !== strpos( $all_rows( $C::build( $seo, array( 'post_id' => 501, 'keywords' => 'plomería torreón' ), 'write' ) ), 'plomería torreón' ), 'T11: las palabras clave de Google se ven' );
+check( false !== strpos( $all_rows( $C::build( $odd, array( 'focus_keyword' => 'plomería', 'palabras_clave' => 'tubos', 'name' => 'x' ), 'write' ) ), '' ) && false !== strpos( Digitalisimo_AI_Assistant_Tools::card( array( 'publishable_key' => 'pk_1', 'focus_keyword' => 'plomería' ) )[0], 'pk_1' ) && false !== strpos( Digitalisimo_AI_Assistant_Tools::card( array( 'focus_keyword' => 'plomería' ) )[0], 'plomería' ), 'T11: una clave pública y la palabra clave no se ocultan' );
+
+// 2. Todo texto que no es de diseño se ve, con un nombre llano por su clave.
+$card = $C::build( $compose, array( 'post_id' => 501, 'xml_structure' => '<e-component configuration-id="k"></e-component>', 'element_config' => array( 'k' => array( 'component_id' => 9, 'overrides' => array( 'telefono' => '871 123 4567', 'precio' => '$99', 'cta' => 'Llámanos' ) ) ) ), 'write' );
+check( array( 'Teléfono: «871 123 4567»', 'Precio: «$99»', 'Texto del botón: «Llámanos»' ) === $rows( $card ), 'T11: un bloque con sus textos (teléfono, precio, botón): ' . $all_rows( $card ) );
+check( false === stripos( $card['text'] . $all_rows( $card ), 'diseño' ) && false !== strpos( $card['text'], '871 123 4567' ), 'T11: y no se llama «cambio de diseño»: ' . $card['text'] );
+$card = $C::build( $elements, array( 'post_id' => 501, 'operations' => array( array( 'action' => 'update', 'element_id' => 'a', 'settings' => array( 'tab_title' => 'Precios', 'phone' => '5512345678', 'whatsapp_number' => '+52 55 1234 5678', 'number' => '55 1234 5678' ) ) ) ), 'write' );
+check( array( 'Título: «Precios»', 'Teléfono: «5512345678»', 'WhatsApp: «+52 55 1234 5678»', 'Texto: «55 1234 5678»' ) === $rows( $card ), 'T11: pestaña, teléfono y WhatsApp con su nombre: ' . $all_rows( $card ) );
+$clean( $card, 'T11 (textos con nombre)' );
+$card = $C::build( $elements, array( 'post_id' => 501, 'operations' => array( array( 'action' => 'update', 'element_id' => 'a', 'settings' => array( 'title' => array( '$$type' => 'string', 'value' => 'Hola' ), 'link' => array( '$$type' => 'link', 'value' => array( 'destination' => array( '$$type' => 'url', 'value' => 'https://wa.me/52' ) ) ) ) ) ) ), 'write' );
+check( array( 'Título: «Hola»', 'Enlace: wa.me/52' ) === $rows( $card ), 'T11: los ajustes con tipo (V4) se leen igual: ' . $all_rows( $card ) );
+$card = $C::build( $elements, array( 'post_id' => 501, 'operations' => array( array( 'action' => 'update', 'element_id' => 'a', 'settings' => array( 'tag' => 'h2', 'align' => 'center', 'size' => '24px', 'color' => '#ffffff', 'gap' => '1.5rem', 'css_classes' => 'e-con mi-clase', 'width' => '100%' ) ) ) ), 'write' );
+check( array( '7 cambios de diseño' ) === $rows( $card ), 'T11: lo que sí es diseño (etiqueta, alineación, tamaño, color, clases) se cuenta: ' . $all_rows( $card ) );
+
+// 3. Una herramienta ajena: teléfono y WhatsApp con su nombre; la frase manda a «Ver detalles» sólo si ahí está todo.
+$card = $C::build( $el( 'acme/tool', 'Plugin: Cambiar teléfono' ), array( 'phone' => '5500000000', 'whatsapp' => '+1 555', 'email' => 'a@b.co' ), 'write' );
+check( array( 'Teléfono: «5500000000»', 'WhatsApp: «+1 555»', 'Correo: «a@b.co»' ) === $rows( $card ) && false !== strpos( $card['text'], 'Lo que lleva está en «Ver detalles»' ), 'T11: teléfono y WhatsApp con su nombre: ' . $card['text'] . ' · ' . $all_rows( $card ) );
+$card = $C::build( $el( 'acme/tool', 'Plugin: Cambiar teléfono' ), array( 'phone' => '5500000000', 'flag_q' => 1 ), 'destructive' );
+check( false === strpos( $card['text'], 'Ver detalles' ) && 'Sí, entiendo y quiero hacerlo.' === $card['ack_label'], 'T11: si algo sólo se cuenta, la frase no promete «Ver detalles»: ' . $card['text'] . ' · ' . $all_rows( $card ) );
+
+// 6a y 6c. Quitar un título se dice bien; un enlace con código no se muestra como sitio.
+$card = $C::build( $elements, array( 'post_id' => 501, 'operations' => array( array( 'action' => 'update', 'element_id' => 'a', 'settings' => array( 'title' => null ) ) ) ), 'write' );
+check( 'Voy a quitar el título de la página «Sample Page».' === $card['text'] && array( 'Título: se quita' ) === $rows( $card ), 'T11: quitar un título, en una frase completa: ' . $card['text'] . ' · ' . $all_rows( $card ) );
+$card = $C::build( $elements, array( 'post_id' => 501, 'operations' => array( array( 'action' => 'update', 'element_id' => 'a', 'settings' => array( 'title' => 'Nuevo', 'text' => '' ) ) ) ), 'write' );
+check( 'Voy a cambiar en la página «Sample Page» el título a «Nuevo» y quitar el texto.' === $card['text'], 'T11: poner y quitar en la misma frase: ' . $card['text'] );
+$card = $C::build( $elements, array( 'post_id' => 501, 'operations' => array( array( 'action' => 'update', 'element_id' => 'a', 'settings' => array( 'href' => 'javascript:alert(1)', 'link' => array( 'url' => 'JaVaScRiPt&#58;alert(2)' ) ) ) ) ), 'write' );
+check( array( 'Enlace: con código (no se abrirá)', 'Enlace: con código (no se abrirá)' ) === $rows( $card ) && false === stripos( $card['text'] . $all_rows( $card ), 'javascript' ), 'T11: un enlace con código no se muestra como sitio: ' . $card['text'] . ' · ' . $all_rows( $card ) );
 
 echo "Tarjeta del Asistente en español llano: $checks comprobaciones correctas.\n";
