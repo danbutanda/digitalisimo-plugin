@@ -22,8 +22,9 @@ defined( 'ABSPATH' ) || exit;
  *     en la misma petición (por REST no están registradas las de categorías ni las de tipos propios, y se guardarían
  *     sin ellas): se marca y la siguiente petición las regenera en `wp_loaded`, con .htaccess, como el núcleo al
  *     volver a la pantalla de Enlaces permanentes. Sin reescritura de direcciones en el servidor, va con /index.php.
- *   · Una página elegida como principal o de entradas que no está publicada (borrador, pendiente o programada) se
- *     publica al confirmar, y la tarjeta lo dice; privada o en la papelera no se acepta.
+ *   · Una página elegida como principal o de entradas que no está publicada (borrador, pendiente, programada o privada)
+ *     se publica al confirmar, y la tarjeta lo dice (una privada deja de serlo); en la papelera no se acepta. Vale
+ *     también para la portada guardada cuando sólo se pide `home: page`.
  * - `undo`: deja cada ajuste con el valor EXACTO que tenía antes de un cambio de esta herramienta (`change_id`, o el
  *   último de la persona) y regresa a su estado las páginas que publicó. No deshace si alguien cambió después alguno de
  *   esos ajustes (no lo pisa) ni si la página que volvería a ser la principal ya no existe o está en la papelera.
@@ -58,8 +59,8 @@ final class Digitalisimo_AI_Site_Settings {
 	/** La marca para regenerar las reglas de direcciones en la siguiente petición. */
 	const FLUSH = 'digitalisimo_ai_site_settings_flush';
 	const STATUSES     = array( 'publish', 'future', 'draft', 'pending', 'private' );
-	/** Las que se publican al ponerlas como principal o de entradas. */
-	const UNPUBLISHED  = array( 'draft', 'pending', 'future' );
+	/** Las que se publican al ponerlas como principal o de entradas (una privada deja de serlo, y la tarjeta lo dice). */
+	const UNPUBLISHED  = array( 'draft', 'pending', 'future', 'private' );
 	const STATUS_WORDS = array( 'publish' => 'publicada', 'future' => 'programada', 'draft' => 'en borrador', 'pending' => 'pendiente de revisión', 'private' => 'privada', 'trash' => 'en la papelera' );
 	const DAYS_WORDS   = array( 'domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado' );
 	/** Zonas comunes con su nombre en español (las demás, con el de su ciudad). */
@@ -278,12 +279,25 @@ final class Digitalisimo_AI_Site_Settings {
 			$to['page_on_front'] = (string) (int) $page->ID;
 		} elseif ( '' !== $home ) {
 			$to['show_on_front'] = $home;
-			if ( 'page' === $home && (int) $from['page_on_front'] <= 0 ) {
-				return self::error( 'missing_page', 'Falta saber qué página va a ser la principal.' );
+			if ( 'page' === $home ) {
+				// La portada guardada se revisa igual que una elegida: si ya no existe, se pregunta; en la papelera, no;
+				// sin publicar (o privada), se publica en la misma acción y la tarjeta lo dice.
+				$page = (int) $from['page_on_front'] > 0 ? get_post( (int) $from['page_on_front'] ) : null;
+				if ( ! $page || 'page' !== (string) $page->post_type || ! in_array( (string) $page->post_status, array_merge( self::STATUSES, array( 'trash' ) ), true ) ) {
+					return self::error( 'missing_page', 'Falta saber qué página va a ser la principal' . ( (int) $from['page_on_front'] > 0 ? ': la que tenía guardada ya no existe' : '' ) . '.' );
+				}
+				$page = self::usable( $page, 'la página principal' );
+				if ( is_wp_error( $page ) ) {
+					return $page;
+				}
+				if ( in_array( (string) $page->post_status, self::UNPUBLISHED, true ) ) {
+					$publish[ (int) $page->ID ] = (string) $page->post_status;
+				}
 			}
 		}
 		if ( $set( 'posts_page' ) || $set( 'posts_page_id' ) ) {
-			$none = ( $set( 'posts_page' ) && '' === self::clean( $input['posts_page'] ) && ! $set( 'posts_page_id' ) ) || ( $set( 'posts_page_id' ) && (int) $input['posts_page_id'] <= 0 );
+			// Quitarla sólo si no llega ni título ni número: con título, gana el título aunque venga posts_page_id 0.
+			$none = '' === self::clean( $input['posts_page'] ?? '' ) && (int) ( $input['posts_page_id'] ?? 0 ) <= 0;
 			if ( $none ) {
 				$to['page_for_posts'] = '0';
 			} else {
@@ -554,6 +568,9 @@ final class Digitalisimo_AI_Site_Settings {
 			if ( ! isset( $publish[ $id ] ) ) {
 				return '';
 			}
+			if ( 'private' === $publish[ $id ] ) {
+				return '«' . self::clip( self::page_title( $id ) ) . '» es privada (sólo la ve quien entra al escritorio): la voy a hacer pública, así que cualquiera la va a poder ver, y poner como ';
+			}
 			$words = array( 'draft' => 'está en borrador', 'pending' => 'está pendiente de revisión', 'future' => 'está programada para más adelante' );
 			return '«' . self::clip( self::page_title( $id ) ) . '» ' . ( $words[ $publish[ $id ] ] ?? 'no está publicada' ) . ': la voy a publicar y poner como ';
 		};
@@ -614,7 +631,7 @@ final class Digitalisimo_AI_Site_Settings {
 		}
 		// Al deshacer, las páginas que publicó ese cambio vuelven a como estaban.
 		foreach ( $unpublish as $id => $status ) {
-			$words   = array( 'draft' => 'a borrador', 'pending' => 'a pendiente de revisión', 'future' => 'a programada' );
+			$words   = array( 'draft' => 'a borrador', 'pending' => 'a pendiente de revisión', 'future' => 'a programada', 'private' => 'a ser privada' );
 			$lines[] = '«' . self::clip( self::page_title( (int) $id ) ) . '» va a volver ' . ( $words[ $status ] ?? 'a como estaba' ) . '.';
 		}
 		return array( 'lines' => $lines, 'ack' => $ack );
@@ -658,14 +675,11 @@ final class Digitalisimo_AI_Site_Settings {
 		return self::error( 'ambiguous_page', 'Hay ' . count( $list ) . ' páginas que coinciden con «' . self::clip( $title ) . '»: ' . self::join( $names ) . '. Hace falta saber cuál es.' );
 	}
 
-	/** Una página privada o en la papelera no sirve como principal ni de entradas: los visitantes no la verían. */
+	/** Una página en la papelera no sirve como principal ni de entradas (las privadas se publican, con aviso). */
 	private static function usable( $page, $what ) {
 		$name = '«' . self::clip( self::title( $page ) ) . '»';
 		if ( 'trash' === (string) $page->post_status ) {
 			return self::error( 'trashed_page', $name . ' está en la papelera, así que no puede ser ' . $what . '. Si la sacas de la papelera la pongo, o dime qué otra página quieres.' );
-		}
-		if ( 'private' === (string) $page->post_status ) {
-			return self::error( 'private_page', $name . ' es privada (sólo la ve quien entra al escritorio), así que no puede ser ' . $what . ': tus visitantes no la verían. Dime si la hago pública o qué otra página quieres.' );
 		}
 		return $page;
 	}
@@ -859,6 +873,9 @@ final class Digitalisimo_AI_Site_Settings {
 			$tags      = array();
 			preg_match_all( '/%[^%\/]*%/', $structure, $tags );
 			$rest = (string) preg_replace( '/%[^%\/]*%/', '', $structure );
+			if ( preg_match( '#^/(wp-json|wp-admin|wp-content|wp-includes)(/|$)#i', $structure ) ) {
+				return self::error( 'permalinks', 'Esa forma de direcciones no sirve: no puede empezar con una carpeta del propio WordPress (wp-json, wp-admin, wp-content o wp-includes), porque taparía partes del sitio.' );
+			}
 			if ( strlen( $structure ) > 100 || ! preg_match( '#^[a-z0-9_/%.-]+$#i', $structure ) || array_diff( $tags[0], self::TAGS ) || false !== strpos( $rest, '%' ) || ! array_intersect( $tags[0], array( '%postname%', '%post_id%' ) ) ) {
 				return self::error( 'permalinks', 'Esa forma de direcciones no sirve: tiene que llevar el nombre de la entrada (%postname%) o su número (%post_id%), y sólo etiquetas de WordPress como %year%, %monthnum%, %day%, %category% o %author%. También puedo poner post_name, day_name, month_name, numeric o plain.' );
 			}
@@ -891,6 +908,10 @@ final class Digitalisimo_AI_Site_Settings {
 	 */
 	private static function htaccess_blocked( $structure ) {
 		if ( '' === (string) $structure || 0 === strpos( (string) $structure, '/index.php' ) ) {
+			return false;
+		}
+		// En un subsitio de una red, el .htaccess es el de la red y ya trae sus reglas: no hay nada que avisar.
+		if ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'is_main_site' ) && ! is_main_site() ) {
 			return false;
 		}
 		self::admin_functions();
