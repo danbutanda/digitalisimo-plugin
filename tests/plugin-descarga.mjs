@@ -8,7 +8,7 @@ import { createDescarga } from '../update-server/plugin-descarga.mjs';
 const REPO = 'https://github.com/danbutanda/digitalisimo-plugin';
 const TAG = 'v2026.12.03.600';
 const registry = { tag: TAG, plugins: {}, themes: { 'digitalisimo-theme': { version: '1.0.3', url: `${REPO}/releases/download/${TAG}/digitalisimo-theme-1.0.3.zip` } } };
-for (const slug of ['tools', 'elements', 'backups', 'seo', 'ia-tools', 'migration', 'store', 'hosting']) registry.plugins[`digitalisimo-${slug}`] = { version: '1.0.9', url: `${REPO}/releases/download/${TAG}/digitalisimo-${slug}-1.0.9.zip` };
+for (const slug of ['tools', 'elements', 'backups', 'seo', 'ia-tools', 'migration', 'store', 'security', 'hosting']) registry.plugins[`digitalisimo-${slug}`] = { version: '1.0.9', url: `${REPO}/releases/download/${TAG}/digitalisimo-${slug}-1.0.9.zip` };
 const source = http.createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(registry)); });
 const listen = (server) => new Promise((done) => server.listen(0, '127.0.0.1', () => done(server.address().port)));
 const registryUrl = `http://127.0.0.1:${await listen(source)}/digitalisimo-plugins.json`;
@@ -18,7 +18,7 @@ async function locations(mode) {
   const port = await listen(server);
   const out = {};
   try {
-    for (const path of ['/', '/tools', '/elements', '/backups', '/seo', '/ia-tools', '/migracion', '/tienda', '/tema', '/hosting', '/cualquiera', '/elements.zip']) {
+    for (const path of ['/', '/tools', '/elements', '/backups', '/seo', '/ia-tools', '/migracion', '/tienda', '/seguridad', '/tema', '/hosting', '/cualquiera', '/elements.zip']) {
       const response = await fetch(`http://127.0.0.1:${port}${path}`, { redirect: 'manual' });
       assert.equal(response.status, 302, `${mode}: ${path} redirige`);
       out[path] = response.headers.get('location');
@@ -35,6 +35,7 @@ try {
   const open = await locations('abierta');
   assert.equal(open['/'], `${REPO}/releases/download/${TAG}/digitalisimo-tools-1.0.9.zip`, 'Abierta: «/» lleva al ZIP de Tools, como hoy');
   assert.equal(open['/tienda'], `${REPO}/releases/download/${TAG}/digitalisimo-store-1.0.9.zip`);
+  assert.equal(open['/seguridad'], `${REPO}/releases/download/${TAG}/digitalisimo-security-1.0.9.zip`);
   assert.equal(open['/tema'], `${REPO}/releases/download/${TAG}/digitalisimo-theme-1.0.3.zip`);
   assert.equal(open['/hosting'], `${REPO}/releases/latest`, 'Abierta: Hosting nunca por este enlace');
   assert.equal(open['/cualquiera'], `${REPO}/releases/latest`);

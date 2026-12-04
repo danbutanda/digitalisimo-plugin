@@ -3,7 +3,7 @@
  * Las 28 extensiones de Element Pack Pro 10.0.1 que la migración trataba como descartadas hasta 1.0.20 (F8, §3.C.0).
  *
  * Única fuente de sus claves, valores por defecto y ámbito: la leen `Effects\Dispatcher` (detección, conversión y
- * limpieza), `Dropped::extensions()` (las 10 descartadas), las pruebas y `docs/migration-map.json → extensions`.
+ * limpieza), `Dropped::extensions()` (las 9 descartadas; las partículas se convierten a su equivalente de Elements), las pruebas y `docs/migration-map.json → extensions`.
  * Datos de `EP/modules/<slug>/module.php` (10.0.1, idénticos en 9.9.1; `research-ep.md` §1.5 y §1.6).
  *
  * Por extensión:
@@ -139,12 +139,15 @@ return array(
 	),
 	'particles'                    => array(
 		'label'      => 'Partículas en el fondo',
-		'treatment'  => 'dropped',
+		'treatment'  => 'approx',
+		'handler'    => 'Particles::convert',
 		'scope'      => array( 'section', 'container' ),
 		'switch'     => array( 'section_particles_on' ),
 		'bare'       => array( 'section_particles_' ),
 		'activation' => true,
-		'reason'     => 'Lienzo animado continuo sin movimiento reducido, JSON libre que puede cargar imágenes externas y librería sin mantenimiento.',
+		'defaults'   => array(),
+		'target'     => '«Partículas en el fondo» de DIGITALÍSIMO Elements (digitalisimo_particulas*: puntos, tamaño, velocidad, opacidad, líneas, cursor y colores, leídos del JSON sin cargar nada)',
+		'losses'     => array( 'formas distintas del círculo e imágenes (se dibujan puntos redondos; nunca se carga una imagen)', 'animación de la opacidad y del tamaño', 'dirección, rebote y atracción del movimiento', 'efectos al hacer clic', 'opacidad y grosor propios de las líneas', 'índice z propio' ),
 	),
 	'equal-height'                 => array(
 		'label'      => 'Igualar alturas',

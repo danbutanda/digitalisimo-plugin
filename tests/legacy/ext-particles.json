@@ -6,6 +6,12 @@
       "section_particles_on": "yes",
       "section_particles_js": "{\"particles\":{}}"
     },
-    "_expect_codes": []
+    "_expect_codes": [
+      "ext.converted.particles"
+    ],
+    "_expect_json": [
+      "\"digitalisimo_particulas\":\"yes\"",
+      "\"digitalisimo_particulas_puntos\":80"
+    ]
   }
 }

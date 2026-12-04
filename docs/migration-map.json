@@ -4731,6 +4731,29 @@
       },
       "status": "Converted by Migrar since Migración 1.0.21 (F8) from digitalisimo-migration/legacy/effects/ (Effects\\Dispatcher, keys.php); no runtime adapter: between the deactivation of Element Pack and the conversion of each document the effect is not applied. Interpolated CSS values validated by Effects\\Css_Value; never overwrites an own value (ext.conflict)."
     },
+    "particles": {
+      "decision": "MIGRAR",
+      "treatment": "approx",
+      "target": "«Partículas en el fondo» de DIGITALÍSIMO Elements (digitalisimo_particulas*: puntos, tamaño, velocidad, opacidad, líneas, cursor y colores, leídos del JSON sin cargar nada)",
+      "losses": [
+        "formas distintas del círculo e imágenes (se dibujan puntos redondos; nunca se carga una imagen)",
+        "animación de la opacidad y del tamaño",
+        "dirección, rebote y atracción del movimiento",
+        "efectos al hacer clic",
+        "opacidad y grosor propios de las líneas",
+        "índice z propio"
+      ],
+      "legacy_keys": {
+        "switch": [
+          "section_particles_on"
+        ],
+        "prefixes": [],
+        "bare": [
+          "section_particles_"
+        ]
+      },
+      "status": "Converted by Migrar (Effects\\Particles, keys.php) to the own «Partículas en el fondo» of DIGITALÍSIMO Elements (same engine as the Red neuronal widget): numbers, switches and colors are read from section_particles_js, nothing is loaded; reduced motion gives a still image. Until then it was dropped (ext.dropped.particles). Never overwrites an own value (ext.conflict)."
+    },
     "equal-height": {
       "decision": "MIGRAR",
       "treatment": "approx",

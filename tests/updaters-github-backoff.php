@@ -1,6 +1,6 @@
 <?php
 /**
- * Los actualizadores y catálogos de los siete plugins y del tema consultan GitHub sin castigar el escritorio
+ * Los actualizadores y catálogos de los nueve plugins y del tema consultan GitHub sin castigar el escritorio
  * (auditoría admin-perf, 2026-11-18):
  *  1. Con GitHub caído o limitado, una carga del escritorio (que lee update_plugins y update_themes) hace como mucho
  *     una petición al índice y una a la API entre todos, no una (o dos) por actualizador y por plugin hermano.
@@ -66,7 +66,7 @@ function wp_remote_get( $url, $args = array() ) {
 	if ( 'down' === $GLOBALS['net'] ) return array( 'code' => 503, 'body' => '' );
 	if ( false !== strpos( $url, 'api.github.com' ) ) return array( 'code' => 200, 'body' => '[]' );
 	$plugins = array();
-	foreach ( array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store' ) as $slug ) $plugins[ $slug ] = array( 'version' => '9.0.0', 'url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases/download/v9/' . $slug . '-9.0.0.zip' );
+	foreach ( array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store', 'digitalisimo-security' ) as $slug ) $plugins[ $slug ] = array( 'version' => '9.0.0', 'url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases/download/v9/' . $slug . '-9.0.0.zip' );
 	return array( 'code' => 200, 'body' => json_encode( array( 'tag' => 'v9', 'release_url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases/tag/v9', 'plugins' => $plugins, 'themes' => array( 'digitalisimo-theme' => array( 'version' => '9.0.0', 'url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases/download/v9/digitalisimo-theme-9.0.0.zip' ) ) ) ) );
 }
 function is_wp_error() { return false; }
@@ -213,7 +213,7 @@ unset( $GLOBALS['t']['digitalisimo_plugins_manifest_retry'], $GLOBALS['t']['digi
 $zip = function ( $slug, $v ) { return 'https://github.com/danbutanda/digitalisimo-plugin/releases/download/v/' . $slug . '-' . $v . '.zip'; };
 $manifest_with = function ( $v ) use ( $zip ) {
 	$plugins = array();
-	foreach ( array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store' ) as $slug ) $plugins[ $slug ] = array( 'version' => $v, 'url' => $zip( $slug, $v ) );
+	foreach ( array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store', 'digitalisimo-security' ) as $slug ) $plugins[ $slug ] = array( 'version' => $v, 'url' => $zip( $slug, $v ) );
 	return array( 'release_url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases', 'plugins' => $plugins, 'themes' => array( 'digitalisimo-theme' => array( 'version' => $v, 'url' => $zip( 'digitalisimo-theme', $v ) ) ) );
 };
 $known_all = function ( $v ) use ( $zip ) {
@@ -251,7 +251,7 @@ foreach ( array( 'Digitalisimo_Backups_Updater::check_known' => 'Digitalisimo_Ba
 }
 
 // 6. Toda copia que descarga el índice o consulta la API usa las mismas marcas.
-foreach ( array( 'digitalisimo-seo/includes/class-digitalisimo-updater.php', 'digitalisimo-ia-tools/includes/class-digitalisimo-updater.php', 'digitalisimo-hosting/includes/class-digitalisimo-updater.php', 'digitalisimo-store/includes/class-digitalisimo-updater.php', 'digitalisimo-backups/includes/class-digitalisimo-updater.php', 'digitalisimo-tools/includes/class-updater.php', 'digitalisimo-elements/digitalisimo-updater.php', 'digitalisimo-migration/includes/class-updater.php', 'digitalisimo-elements/digitalisimo-sibling-updates.php', 'digitalisimo-tools/includes/class-theme-updates.php', 'digitalisimo-tools/includes/class-plugin-catalog.php', 'digitalisimo-seo/includes/class-plugin-catalog.php', 'digitalisimo-seo/includes/class-seo-release-check.php', 'digitalisimo-seo/includes/class-tools-update-bridge.php', 'digitalisimo-theme/inc/class-updater.php' ) as $file ) {
+foreach ( array( 'digitalisimo-seo/includes/class-digitalisimo-updater.php', 'digitalisimo-ia-tools/includes/class-digitalisimo-updater.php', 'digitalisimo-hosting/includes/class-digitalisimo-updater.php', 'digitalisimo-store/includes/class-digitalisimo-updater.php', 'digitalisimo-security/includes/class-digitalisimo-updater.php', 'digitalisimo-backups/includes/class-digitalisimo-updater.php', 'digitalisimo-tools/includes/class-updater.php', 'digitalisimo-elements/digitalisimo-updater.php', 'digitalisimo-migration/includes/class-updater.php', 'digitalisimo-elements/digitalisimo-sibling-updates.php', 'digitalisimo-tools/includes/class-theme-updates.php', 'digitalisimo-tools/includes/class-plugin-catalog.php', 'digitalisimo-seo/includes/class-plugin-catalog.php', 'digitalisimo-seo/includes/class-seo-release-check.php', 'digitalisimo-seo/includes/class-tools-update-bridge.php', 'digitalisimo-theme/inc/class-updater.php' ) as $file ) {
 	$src = (string) file_get_contents( $root . $file );
 	if ( false === strpos( $src, 'wp_remote_get' ) ) continue;
 	$catalog = false !== strpos( $file, 'class-plugin-catalog.php' );
@@ -272,7 +272,7 @@ foreach ( array( 'Digitalisimo_Updater::CACHE_KEY', 'Digitalisimo_Backups_Update
 	$key = constant( $const );
 	digi_check( in_array( '_site_transient_' . $key, $GLOBALS['primed'], true ) && in_array( '_site_transient_timeout_' . $key, $GLOBALS['primed'], true ), "La lectura conjunta incluye $key ($const)." );
 }
-foreach ( array( 'digitalisimo-seo/includes/class-digitalisimo-updater.php', 'digitalisimo-ia-tools/includes/class-digitalisimo-updater.php', 'digitalisimo-hosting/includes/class-digitalisimo-updater.php', 'digitalisimo-store/includes/class-digitalisimo-updater.php', 'digitalisimo-backups/includes/class-digitalisimo-updater.php', 'digitalisimo-tools/includes/class-updater.php', 'digitalisimo-elements/digitalisimo-updater.php', 'digitalisimo-migration/includes/class-updater.php', 'digitalisimo-elements/digitalisimo-sibling-updates.php', 'digitalisimo-tools/includes/class-theme-updates.php', 'digitalisimo-seo/includes/class-seo-release-check.php', 'digitalisimo-theme/inc/class-updater.php' ) as $file ) {
+foreach ( array( 'digitalisimo-seo/includes/class-digitalisimo-updater.php', 'digitalisimo-ia-tools/includes/class-digitalisimo-updater.php', 'digitalisimo-hosting/includes/class-digitalisimo-updater.php', 'digitalisimo-store/includes/class-digitalisimo-updater.php', 'digitalisimo-security/includes/class-digitalisimo-updater.php', 'digitalisimo-backups/includes/class-digitalisimo-updater.php', 'digitalisimo-tools/includes/class-updater.php', 'digitalisimo-elements/digitalisimo-updater.php', 'digitalisimo-migration/includes/class-updater.php', 'digitalisimo-elements/digitalisimo-sibling-updates.php', 'digitalisimo-tools/includes/class-theme-updates.php', 'digitalisimo-seo/includes/class-seo-release-check.php', 'digitalisimo-theme/inc/class-updater.php' ) as $file ) {
 	$src = (string) file_get_contents( $root . $file );
 	$at = strpos( $src, 'public static function prime()' );
 	digi_check( false !== strpos( $src, "add_action( 'init', array( __CLASS__, 'prime' ), 0 );" ) && false !== $at && preg_match_all( "/'(digitalisimo_[a-z_]+)'/", substr( $src, $at, (int) strpos( $src, ') as $key )', $at ) - $at ), $m ), "$file lee todas las cachés en una consulta (init, 0)." );

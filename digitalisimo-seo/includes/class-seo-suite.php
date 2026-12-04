@@ -874,7 +874,7 @@ class Digitalisimo_Integrations_SEO_Suite {
 		$description = $description ?: ( $excerpt ?: get_bloginfo( 'description' ) );
 		return array( 'id' => $id, 'title' => $title, 'description' => $description, 'canonical' => get_post_meta( $id, self::P . 'canonical', true ) ?: get_permalink( $id ) );
 	}
-	private static function current() { if ( is_singular() ) { return self::snippet_for( get_post( get_queried_object_id() ) ); } if ( is_tax() || is_category() || is_tag() ) { $t = get_queried_object(); $desc = term_description( $t ); return array( 'term' => $t, 'title' => self::replace( get_term_meta( $t->term_id, self::P . 'title', true ) ?: self::tax_template( $t->taxonomy, 'title' ), array( 'term' => $t->name, 'title' => $t->name, 'description' => wp_strip_all_tags( $desc ), 'term_id' => $t->term_id ) ), 'description' => self::replace( get_term_meta( $t->term_id, self::P . 'description', true ) ?: self::tax_template( $t->taxonomy, 'description' ), array( 'term' => $t->name, 'title' => $t->name, 'description' => wp_strip_all_tags( $desc ), 'term_id' => $t->term_id ) ), 'canonical' => get_term_link( $t ) ); } $object = get_queried_object(); $special = self::special_context( $object ); if ( $special ) return $special; $base = is_search() ? sprintf( 'Resultados para: %s', get_search_query() ) : ( is_author() && $object ? $object->display_name : ( is_post_type_archive() && $object ? $object->labels->name : get_bloginfo( 'name' ) ) ); $type = is_post_type_archive() ? (string) ( ( (array) get_query_var( 'post_type' ) )[0] ?? '' ) : ''; $tpl = function( $field ) use ( $type ) { return '' !== $type ? self::archive_template( $type, $field ) : self::o( 'seo_' . $field . '_archive' ); }; return array( 'title' => self::replace( $tpl( 'title' ), array( 'title' => $base ) ), 'description' => self::replace( $tpl( 'description' ), array( 'title' => $base ) ), 'canonical' => self::canonical_url() ); }
+	private static function current() { if ( is_singular() ) { return self::snippet_for( get_post( get_queried_object_id() ) ); } if ( is_tax() || is_category() || is_tag() ) { $t = get_queried_object(); $desc = term_description( $t ); return array( 'term' => $t, 'title' => self::replace( get_term_meta( $t->term_id, self::P . 'title', true ) ?: self::tax_template( $t->taxonomy, 'title' ), array( 'term' => $t->name, 'title' => $t->name, 'description' => wp_strip_all_tags( $desc ), 'term_id' => $t->term_id ) ), 'description' => self::replace( get_term_meta( $t->term_id, self::P . 'description', true ) ?: self::tax_template( $t->taxonomy, 'description' ), array( 'term' => $t->name, 'title' => $t->name, 'description' => wp_strip_all_tags( $desc ), 'term_id' => $t->term_id ) ), 'canonical' => get_term_link( $t ) ); } $object = get_queried_object(); $special = self::special_context( $object ); if ( $special ) return $special; $archive = self::archive_page_context(); if ( $archive ) return $archive; $base = is_search() ? sprintf( 'Resultados para: %s', get_search_query() ) : ( is_author() && $object ? $object->display_name : ( is_post_type_archive() && $object && isset( $object->labels->name ) ? $object->labels->name : get_bloginfo( 'name' ) ) ); $type = is_post_type_archive() && ! is_search() ? (string) ( ( (array) get_query_var( 'post_type' ) )[0] ?? '' ) : ''; $tpl = function( $field ) use ( $type ) { return '' !== $type ? self::archive_template( $type, $field ) : self::o( 'seo_' . $field . '_archive' ); }; return array( 'title' => self::replace( $tpl( 'title' ), array( 'title' => $base ) ), 'description' => self::replace( $tpl( 'description' ), array( 'title' => $base ) ), 'canonical' => self::canonical_url() ); }
 	/**
 	 * Portada de últimas entradas y archivo de autor (RM16): sus plantillas propias, o null para seguir
 	 * con la de archivos. Una plantilla vacía o que queda vacía también sigue con la de archivos.
@@ -886,6 +886,37 @@ class Digitalisimo_Integrations_SEO_Suite {
 		$title       = self::replace( self::o( 'seo_title_' . $kind ), $vars ) ?: self::replace( self::o( 'seo_title_archive' ), array( 'title' => $vars['title'] ) );
 		$description = self::replace( self::o( 'seo_description_' . $kind ), $vars ) ?: self::replace( self::o( 'seo_description_archive' ), array( 'title' => $vars['title'] ) );
 		return array( 'title' => $title, 'description' => $description, 'canonical' => self::canonical_url() );
+	}
+	/**
+	 * Archivo de un tipo de contenido (la tienda de WooCommerce incluida) y página de entradas (bug del 2026-12-03 en
+	 * /tienda/). Con las reglas de página «verbosas», WooCommerce deja como objeto consultado la PÁGINA de la tienda
+	 * (sin `labels`): el título quedaba vacío y salía el de WordPress, sin descripción. Ahora: el nombre es el de la
+	 * página (tienda o entradas) o el del tipo; título y descripción, los escritos en esa página si los tiene, si no la
+	 * plantilla del archivo del tipo (o la de archivos); la descripción vacía usa el extracto de la página o la
+	 * descripción del tipo. null si no es ninguno de esos archivos.
+	 */
+	private static function archive_page_context() {
+		// Una búsqueda dentro de un tipo (?s=x&post_type=product) es una búsqueda: «Resultados para: x».
+		if ( is_search() ) return null;
+		$type = is_post_type_archive() ? (string) ( ( (array) get_query_var( 'post_type' ) )[0] ?? '' ) : '';
+		$page = 0;
+		if ( 'product' === $type && function_exists( 'wc_get_page_id' ) ) $page = max( 0, (int) wc_get_page_id( 'shop' ) );
+		elseif ( '' === $type && is_home() && ! is_front_page() ) $page = (int) get_option( 'page_for_posts' );
+		if ( '' === $type && ! $page ) return null;
+		$post  = $page ? get_post( $page ) : null;
+		$ptype = '' !== $type ? get_post_type_object( $type ) : null;
+		$name  = $post ? (string) get_the_title( $post->ID ) : ( $ptype && isset( $ptype->labels->name ) ? (string) $ptype->labels->name : '' );
+		if ( '' === $name ) $name = (string) get_bloginfo( 'name' );
+		$excerpt = $post ? ( self::written_excerpt( $post ) ?: Digitalisimo_Integrations_SEO_Variables::summary( $post ) ) : '';
+		if ( '' === $excerpt && $ptype && ! empty( $ptype->description ) ) $excerpt = trim( wp_strip_all_tags( (string) $ptype->description ) );
+		$vars  = array( 'title' => $name, 'excerpt' => $excerpt, 'description' => $excerpt );
+		$tpl   = function( $field ) use ( $type ) { return '' !== $type ? self::archive_template( $type, $field ) : self::o( 'seo_' . $field . '_archive' ); };
+		$own_t = $post ? trim( (string) get_post_meta( $post->ID, self::P . 'title', true ) ) : '';
+		$own_d = $post ? trim( (string) get_post_meta( $post->ID, self::P . 'description', true ) ) : '';
+		$title = self::replace( '' !== $own_t ? $own_t : $tpl( 'title' ), $vars ) ?: $name;
+		$description = self::replace( '' !== $own_d ? $own_d : $tpl( 'description' ), $vars );
+		if ( '' === $own_d && Digitalisimo_Integrations_SEO_Variables::same_text( $description, $name ) ) $description = '';
+		return array( 'title' => $title, 'description' => $description ?: $excerpt, 'canonical' => self::canonical_url() );
 	}
 	/** Título, descripción y canonical efectivos de la petición actual. */
 	public static function context() { return self::current(); }
@@ -915,7 +946,38 @@ class Digitalisimo_Integrations_SEO_Suite {
 		return $result;
 	}
 	public static function title( $title ) { if ( Digitalisimo_Integrations_SEO_Resolver::foreign_seo() ) return $title; $c = self::current(); return $c['title'] ?: $title; }
-	private static function canonical_url() { global $wp; return home_url( add_query_arg( array(), $wp->request ?? '' ) ); }
+	/**
+	 * Canonical de un archivo con la forma de enlace permanente del sitio (bug del 2026-12-03: /tienda sin barra final
+	 * respondía 301 a /tienda/). El archivo de un tipo usa su enlace (la tienda, el de su página), la página de
+	 * entradas el suyo y la portada la raíz; los demás (autor, fecha, búsqueda) la ruta pedida con la barra del sitio.
+	 * El paginado se añade con la base de paginación (/page/2/) o con ?paged=2 sin enlaces permanentes.
+	 *
+	 * La portada va primero: con la tienda como portada, WooCommerce la marca como archivo del tipo product y su enlace
+	 * de archivo (/tienda/) redirige a la raíz (revisión de la fase 3). Una búsqueda dentro de un tipo no es su archivo.
+	 */
+	private static function canonical_url() {
+		global $wp, $wp_rewrite;
+		$paged = max( 1, (int) get_query_var( 'paged' ) );
+		$type  = is_post_type_archive() && ! is_search() ? (string) ( ( (array) get_query_var( 'post_type' ) )[0] ?? '' ) : '';
+		$front = is_front_page() || ( 'product' === $type && function_exists( 'wc_get_page_id' ) && (int) wc_get_page_id( 'shop' ) > 0 && (int) wc_get_page_id( 'shop' ) === (int) get_option( 'page_on_front' ) && 'page' === get_option( 'show_on_front' ) );
+		$base  = '';
+		if ( $front ) $base = home_url( '/' );
+		elseif ( '' !== $type ) $base = (string) get_post_type_archive_link( $type );
+		elseif ( is_home() && ( $blog = (int) get_option( 'page_for_posts' ) ) ) $base = (string) get_permalink( $blog );
+		if ( '' === $base ) {
+			$pagination = is_object( $wp_rewrite ) && ! empty( $wp_rewrite->pagination_base ) ? $wp_rewrite->pagination_base : 'page';
+			$request    = trim( (string) preg_replace( '#(^|/)' . preg_quote( $pagination, '#' ) . '/\d+/?$#', '', (string) ( $wp->request ?? '' ) ), '/' );
+			$base       = '' === $request ? home_url( '/' ) : home_url( user_trailingslashit( $request ) );
+		}
+		return self::paged_url( $base, $paged );
+	}
+	/** Página $paged de un archivo: /page/2/ con enlaces permanentes (con o sin barra según el sitio), ?paged=2 sin ellos. */
+	private static function paged_url( $base, $paged ) {
+		global $wp_rewrite;
+		if ( $paged < 2 ) return $base;
+		if ( is_object( $wp_rewrite ) && $wp_rewrite->using_permalinks() && false === strpos( $base, '?' ) ) return user_trailingslashit( trailingslashit( $base ) . ( $wp_rewrite->pagination_base ?: 'page' ) . '/' . $paged, 'paged' );
+		return add_query_arg( 'paged', $paged, $base );
+	}
 	/**
 	 * Si un contenido sale del índice por sí mismo: páginas que el sitio saca solo (Index_Hygiene), su meta noindex o la
 	 * lista antigua de robots, y «Slugs noindex» o «IDs noindex» del sitio. La usan el <head> y el anuncio de IndexNow.

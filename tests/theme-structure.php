@@ -444,8 +444,8 @@ foreach ( $files as $file ) {
 
 check( $builder_refs >= 2, 'La comprobación de guardas encontró las llamadas al constructor (' . $builder_refs . ').' );
 
-// 8. Estáticas por tokens sobre el tema y los siete plugins (sin el núcleo incluido).
-$scan_roots = array( 'digitalisimo-theme', 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store' );
+// 8. Estáticas por tokens sobre el tema y los nueve plugins (sin el núcleo incluido).
+$scan_roots = array( 'digitalisimo-theme', 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store', 'digitalisimo-security' );
 $switch     = array();
 $scanned    = 0;
 foreach ( $scan_roots as $dir ) {
