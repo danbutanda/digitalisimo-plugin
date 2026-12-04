@@ -86,6 +86,7 @@ final class Digitalisimo_AI_Assistant_Card {
 		'locations'           => 'los lugares',
 		'meta_data'           => 'datos internos',
 		'downloads'           => 'los archivos para descargar',
+		'type'                => 'el tipo de producto', // Sólo con un tipo conocido (VALUE_WORDS); si no, se cuenta.
 		// SEO.
 		'keywords'            => 'las palabras clave',
 		'canonical'           => 'la dirección principal',
@@ -175,7 +176,119 @@ final class Digitalisimo_AI_Assistant_Card {
 		'bank_name'       => 'el banco',
 		'testmode'        => 'el modo de prueba',
 		'sandbox'         => 'el modo de prueba',
+		'debug'           => 'el registro de errores',
+		'enabled'         => 'si está activa',
+		'order_button_text'  => 'el texto del botón de pagar',
+		'enable_for_virtual' => 'si se ofrece en productos sin envío',
+		'enable_for_methods' => 'las formas de envío con que se ofrece',
+		'invoice_prefix'     => 'el inicio del número de pedido',
+		'paymentaction'      => 'cuándo se cobra',
+		'sort_code'          => 'la CLABE',
+		'iban'               => 'el IBAN',
+		'bic'                => 'el código BIC',
 	);
+
+	/** Los datos de una cuenta de la transferencia bancaria, como se leen en un estado de cuenta. */
+	const ACCOUNT_PARTS = array(
+		'bank_name'      => 'Banco',
+		'account_number' => 'Cuenta',
+		'sort_code'      => 'CLABE',
+		'iban'           => 'IBAN',
+		'bic'            => 'BIC',
+		'account_name'   => 'Titular',
+	);
+
+	/**
+	 * Valores en inglés dichos en español, por dato (revisión del 2026-12-03: «yes», «left_space», «hidden», «notify»,
+	 * «taxable», «percent»… salían tal cual). Lo que no está aquí y es sí o no sale con YES_NO.
+	 */
+	const VALUE_WORDS = array(
+		'currency_pos'       => array( 'left' => 'antes del número ($99)', 'right' => 'después del número (99$)', 'left_space' => 'antes del número, con espacio ($ 99)', 'right_space' => 'después del número, con espacio (99 $)' ),
+		'catalog_visibility' => array( 'visible' => 'en la tienda y en las búsquedas', 'catalog' => 'sólo en la tienda', 'search' => 'sólo en las búsquedas', 'hidden' => 'en ningún lado (oculto)' ),
+		'backorders'         => array( 'no' => 'no se permite', 'notify' => 'sí, avisando al cliente', 'yes' => 'sí' ),
+		'tax_status'         => array( 'taxable' => 'con impuestos', 'shipping' => 'sólo el envío lleva impuestos', 'none' => 'sin impuestos' ),
+		'discount_type'      => array( 'percent' => 'porcentaje', 'fixed_cart' => 'cantidad fija al total del carrito', 'fixed_product' => 'cantidad fija por producto' ),
+		'type'               => array( 'simple' => 'sencillo', 'variable' => 'con opciones (talla, color…)', 'grouped' => 'agrupado', 'external' => 'de otra tienda' ),
+		'allowed_countries'  => array( 'all' => 'a todos los países', 'all_except' => 'a todos menos algunos', 'specific' => 'sólo a algunos países' ),
+		'ship_to_countries'  => array( '' => 'a los mismos a los que vendes', 'all' => 'a todos los países', 'specific' => 'sólo a algunos países', 'disabled' => 'no hago envíos' ),
+		'tax_display_shop'   => array( 'incl' => 'con impuestos incluidos', 'excl' => 'sin impuestos' ),
+		'tax_display_cart'   => array( 'incl' => 'con impuestos incluidos', 'excl' => 'sin impuestos' ),
+		'weight_unit'        => array( 'kg' => 'kilos', 'g' => 'gramos', 'lbs' => 'libras', 'oz' => 'onzas' ),
+		'dimension_unit'     => array( 'm' => 'metros', 'cm' => 'centímetros', 'mm' => 'milímetros', 'in' => 'pulgadas', 'yd' => 'yardas' ),
+		'paymentaction'      => array( 'sale' => 'al momento de la compra', 'authorization' => 'después: al comprar sólo se aparta el dinero' ),
+	);
+
+	/** Sí o no, venga como venga. */
+	const YES_NO = array( 'yes' => 'sí', 'no' => 'no', 'true' => 'sí', 'false' => 'no', 'on' => 'sí', 'off' => 'no' );
+
+	/** Palabras sueltas en inglés que llegan como valor de un ajuste sin nombre conocido («Otro ajuste»). */
+	const VALUE_COMMON = array( 'gold' => 'dorado', 'silver' => 'plateado', 'blue' => 'azul', 'black' => 'negro', 'white' => 'blanco', 'red' => 'rojo', 'green' => 'verde', 'enabled' => 'activado', 'disabled' => 'desactivado', 'none' => 'ninguno', 'all' => 'todos', 'left' => 'a la izquierda', 'right' => 'a la derecha', 'center' => 'al centro', 'top' => 'arriba', 'bottom' => 'abajo', 'default' => 'el de siempre', 'auto' => 'automático' );
+
+	/** Datos que son texto libre de la persona: nunca se «traducen» (un producto puede llamarse «No» o «Gold»). */
+	const FREE_TEXT = array( 'name', 'title', 'description', 'short_description', 'sku', 'code', 'note', 'purchase_note', 'slug', 'button_text', 'reason', 'first_name', 'last_name', 'email', 'company', 'address_1', 'address_2', 'city', 'keywords', 'social_title', 'social_description', 'breadcrumb_title', 'customer_note' );
+
+	/** Los ajustes de la venta de dominios y hosting (Elements → Hosting), como los nombra su pantalla. */
+	const HOSTING_SETTINGS = array(
+		'ask_domain'             => 'Preguntar antes de pagar si el dominio es nuevo o uno que ya tiene',
+		'require_domain_hosting' => 'Exigir dominio y hosting juntos',
+		'simplify_checkout'      => 'Pedir menos datos al pagar',
+		'form_selector'          => 'Formulario donde se buscan dominios',
+		'domain_field'           => 'Campo del dominio en ese formulario',
+		'extension_field'        => 'Campo de la extensión en ese formulario',
+		'webuzo_user_prefix'     => 'Inicio del nombre de usuario de cada hosting',
+		'pricing_enabled'        => 'Actualizar a diario el precio de los dominios',
+		'pricing_rounding'       => 'Redondeo de los precios',
+		'registrar'              => 'Dónde se registran los dominios',
+		'registrar_by_tld'       => 'Dónde se registra cada extensión',
+		'finder_order'           => 'Orden de las extensiones en el buscador',
+		'finder_requirements'    => 'Requisitos de cada extensión en el buscador',
+		'finder_upsell'          => 'Planes que se ofrecen junto con el dominio',
+		'enabled'                => 'Venta de dominios y hosting activa',
+		'provision_enabled'      => 'Crear el hosting y registrar el dominio solos al pagarse',
+		'own_domain_auto'        => 'Crear solo el hosting de quien ya tiene dominio',
+		'grace_days'             => 'Días de gracia antes de suspender',
+		'pricing_cushion'        => 'Colchón sobre el tipo de cambio',
+		'pricing_margin'         => 'Margen',
+		'pricing_fee'            => 'Comisión de la pasarela',
+		'pricing_vat'            => 'IVA sobre el que cobra la pasarela',
+		'pricing_min_margin'     => 'Margen mínimo al registrar o renovar',
+	);
+	const HOSTING_YES_NO   = array( 'ask_domain', 'require_domain_hosting', 'simplify_checkout', 'pricing_enabled', 'enabled', 'provision_enabled', 'own_domain_auto' );
+	const HOSTING_PERCENT  = array( 'pricing_cushion', 'pricing_margin', 'pricing_fee', 'pricing_vat', 'pricing_min_margin' );
+	const HOSTING_ROUNDING = array( '10' => 'Múltiplo de 10 (1,470)', '9' => 'Múltiplo de 9 (1,467)', 'end9' => 'Terminado en 9 (1,469)', 'none' => 'Sin redondeo (al peso)' );
+	const REGISTRARS       = array( 'namecheap' => 'Namecheap', 'dynadot' => 'Dynadot', 'default' => 'el predeterminado' );
+
+	/**
+	 * Ajustes de una parte de página que son texto que se ve: [fila, cómo se dice en la frase]. Los textos nuevos de una
+	 * página se muestran (revisión del 2026-12-03: «Un cambio de diseño» escondía el teléfono y el correo que se ponían).
+	 */
+	const TEXT_KEYS = array(
+		'title'               => array( 'Título', 'el título' ),
+		'heading'             => array( 'Título', 'el título' ),
+		'headline'            => array( 'Título', 'el título' ),
+		'title_text'          => array( 'Título', 'el título' ),
+		'subtitle'            => array( 'Subtítulo', 'el subtítulo' ),
+		'text'                => array( 'Texto', 'el texto' ),
+		'paragraph'           => array( 'Texto', 'el texto' ),
+		'editor'              => array( 'Texto', 'el texto' ),
+		'content'             => array( 'Texto', 'el texto' ),
+		'description'         => array( 'Texto', 'el texto' ),
+		'description_text'    => array( 'Texto', 'el texto' ),
+		'label'               => array( 'Texto', 'el texto' ),
+		'html'                => array( 'Texto', 'el texto' ),
+		'testimonial_content' => array( 'Texto', 'el texto' ),
+		'button_text'         => array( 'Texto del botón', 'el texto del botón' ),
+		'btn_text'            => array( 'Texto del botón', 'el texto del botón' ),
+		'caption'             => array( 'Pie de foto', 'el pie de foto' ),
+		'alt'                 => array( 'Descripción de la foto', 'la descripción de la foto' ),
+		'placeholder'         => array( 'Texto de ayuda del campo', 'el texto de ayuda del campo' ),
+	);
+	/** Ajustes que son un enlace. */
+	const LINK_KEYS = array( 'link', 'url', 'href', 'destination', 'website', 'external_url' );
+	/** «Abrir en otra pestaña», como venga. */
+	const NEW_TAB_KEYS = array( 'istargetblank', 'is_external', 'target_blank', 'new_tab' );
+	/** Las filas de texto (para no llamar «cambios de diseño» a lo que cuenta textos). */
+	const TEXT_ROWS = array( 'Título', 'Subtítulo', 'Texto', 'Texto del botón', 'Pie de foto', 'Descripción de la foto', 'Texto de ayuda del campo', 'Enlace', 'Correo', 'Teléfono', 'Se abre en otra pestaña', 'Una clave' );
 
 	/** Los ajustes de la tienda que se pueden nombrar (sin el «woocommerce_» de adelante). */
 	const STORE_SETTINGS = array(
@@ -207,7 +320,7 @@ final class Digitalisimo_AI_Assistant_Card {
 	const CONTEXT_KEYS = array( 'action', 'resource', 'product_id', 'variation_id', 'term_id', 'order_id', 'customer_id', 'coupon_id', 'post_id', 'document_id', 'change_id', 'force', 'per_page', 'page', 'dry_run', 'gateway_id', 'setting_id', 'group_id', 'zone_id', 'instance_id', 'method_id', 'id', 'api_refund', 'request_id', 'service' );
 
 	/** Herramientas que la frase ya dice completas: sin «Ver detalles». */
-	const SENTENCE_ONLY = array( 'elementor/publish-document', 'elementor/create-preview-link', 'elementor/build-composition', 'elementor/create-page', 'digitalisimo-sales/create-page', 'digitalisimo-seo/revert-post-seo', 'digitalisimo-hosting/domain-product' );
+	const SENTENCE_ONLY = array( 'elementor/publish-document', 'elementor/create-preview-link', 'elementor/create-page', 'digitalisimo-sales/create-page', 'digitalisimo-seo/revert-post-seo', 'digitalisimo-hosting/domain-product' );
 
 	/** Estados de un pedido, como los ve el dueño. */
 	const ORDER_STATUS = array(
@@ -263,10 +376,112 @@ final class Digitalisimo_AI_Assistant_Card {
 			$card['ack_label'] = 'Sí, entiendo y quiero hacerlo.';
 		}
 		$stats            = Digitalisimo_AI_Assistant_Tools::card_stats( $input );
-		$card['warnings'] = self::warnings( $stats );
-		$card['details']  = $details;
-		$card['text']     = self::sentence( (string) $card['text'] );
+		$card['warnings'] = self::warnings( $stats, self::emails( Digitalisimo_AI_Assistant_Tools::card_values( $input ) ) );
+		// Lo que la simulación dice que no saldría (un deshacer que ya no se puede), primero y en llano.
+		if ( is_array( $simulation ) && false === ( $simulation['allowed'] ?? null ) && is_string( $simulation['reason'] ?? null ) && '' !== trim( $simulation['reason'] ) ) {
+			array_unshift( $card['warnings'], self::plain_reason( $simulation['reason'], 'undo' === strtolower( self::scalar( $input['action'] ?? '' ) ) ) );
+		}
+		$card['details'] = $details;
+		$card['text']    = self::sentence( self::honest( (string) $card['text'], $details ) );
 		return $card;
+	}
+
+	/**
+	 * La frase sólo manda a «Ver detalles» lo que ahí está: un texto recortado «…» (completo en «Ver detalles»)» cuya fila
+	 * no está (o no lo trae entero) se queda sin esa promesa.
+	 */
+	private static function honest( $text, array $details ) {
+		return (string) preg_replace_callback(
+			'/«([^«»]{1,400})…» \(completo en «Ver detalles»\)/u',
+			function ( $m ) use ( $details ) {
+				foreach ( $details as $row ) {
+					$value = is_array( $row ) ? (string) ( $row[1] ?? '' ) : '';
+					if ( false !== strpos( $value, $m[1] ) && self::length( $value ) > self::length( $m[1] ) + 3 ) {
+						return $m[0];
+					}
+				}
+				return '«' . $m[1] . '…»';
+			},
+			$text
+		);
+	}
+
+	/** Los correos que lleva la entrada, sin repetir (para nombrarlos en el aviso). */
+	private static function emails( $value, array &$out = array() ) {
+		if ( is_array( $value ) ) {
+			foreach ( $value as $item ) {
+				self::emails( $item, $out );
+			}
+		} elseif ( is_string( $value ) && preg_match_all( '/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i', $value, $m ) ) {
+			foreach ( $m[0] as $mail ) {
+				$out[ strtolower( $mail ) ] = $mail;
+			}
+		}
+		return array_values( $out );
+	}
+
+	/**
+	 * Por qué un deshacer no saldría, en llano (revisión del 2026-12-03: el filtro de lo técnico se comía «desde ese cambio
+	 * se modificó regular_price» y la persona confirmaba algo que iba a fallar). Nunca nombres de campos ni «delete».
+	 */
+	private static function plain_reason( $reason, $undo = false ) {
+		$r = trim( (string) preg_replace( '/\s+/u', ' ', (string) $reason ) );
+		if ( preg_match( '/se modificó (.+?)\.?$/u', $r, $m ) ) {
+			$fields = array_values( array_filter( array_map( 'trim', explode( ',', $m[1] ) ), 'strlen' ) );
+			$named  = array();
+			$other  = 0;
+			foreach ( $fields as $field ) {
+				if ( isset( self::FIELDS[ $field ] ) ) {
+					$named[] = self::FIELDS[ $field ];
+				} else {
+					++$other;
+				}
+			}
+			$named = array_values( array_unique( $named ) );
+			if ( $other ) {
+				$named[] = 1 === $other ? 'otro dato' : 'otros ' . $other . ' datos';
+			}
+			return 'No se puede deshacer: ' . ( $named ? self::join( $named ) : 'eso' ) . ' ya se ' . ( count( $fields ) > 1 ? 'cambiaron' : 'cambió' ) . ' después.';
+		}
+		$known = array(
+			'/variaciones creadas después/u'               => 'No se puede deshacer: el producto tiene variaciones nuevas desde ese cambio.',
+			'/la variación cambió después de crearla/u'    => 'No se puede deshacer: esa variación ya se cambió después de crearla.',
+			'/cambió después de crearlo/u'                 => 'No se puede deshacer: ya se cambió después de crearlo. Si ya no lo quieres, pídeme que lo borre.',
+			'/el atributo ya tiene términos/u'             => 'No se puede deshacer: esa opción de producto ya tiene valores.',
+			'/no devolvió el ID/u'                         => 'No se puede deshacer: tu tienda no dijo qué se creó.',
+			'/falta el objeto/u'                           => 'No se puede deshacer: ya no se sabe qué se cambió.',
+			'/Cambia metadatos/u'                          => 'No se puede deshacer: cambió datos internos.',
+			'/Cambia el tipo o los atributos/u'            => 'No se puede deshacer: cambió el tipo o las opciones (talla, color…) del producto.',
+			'/Un lote no se deshace/u'                     => 'No se puede deshacer: fue un cambio de varias cosas a la vez.',
+			'/demasiado grande/u'                          => 'No se puede deshacer: el cambio es demasiado grande para guardarlo.',
+			'/WordPress no lo sacó de la papelera/u'       => 'No se puede deshacer: no se pudo sacar de la papelera.',
+		);
+		foreach ( $known as $pattern => $said ) {
+			if ( preg_match( $pattern, $r ) ) {
+				return $said;
+			}
+		}
+		if ( preg_match( '/tiene (\d+) términos? hijos?/u', $r, $m ) ) {
+			return 'No se puede deshacer: tiene ' . self::count_words( (int) $m[1], 'subcategoría', 'subcategorías', 'una' ) . '.';
+		}
+		$r = (string) preg_replace( '/^(Ese cambio no se puede deshacer|No se deshizo)\s*:\s*/u', 'No se puede deshacer: ', $r );
+		if ( ! self::technical( $r ) ) {
+			return self::clip( $r, 300 );
+		}
+		// Lo que no se puede decir igual: sin la parte técnica entre paréntesis, o sólo que no saldría.
+		$bare = trim( (string) preg_replace( '/\s*\([^()]*\)/u', '', $r ) );
+		if ( '' !== $bare && ! self::technical( $bare ) ) {
+			return self::clip( $bare, 300 );
+		}
+		return $undo || preg_match( '/deshac|deshiz/iu', $r ) ? 'No se puede deshacer este cambio.' : 'No se podría hacer este cambio.';
+	}
+
+	/** ¿Delata un texto técnico (llaves, guiones bajos, palabras en inglés o nombres de campos)? */
+	private static function technical( $text ) {
+		if ( preg_match( self::TECHNICAL, (string) $text ) ) {
+			return true;
+		}
+		return (bool) preg_match( '/\b(' . implode( '|', array_map( 'preg_quote', array_keys( self::FIELDS ) ) ) . ')\b/', (string) $text );
 	}
 
 	/** El texto que se muestra y se guarda, en una frase que empieza en mayúscula y termina en punto. */
@@ -386,7 +601,7 @@ final class Digitalisimo_AI_Assistant_Card {
 					elseif ( ! array_key_exists( 'renew_domain', $input ) || ! empty( $input['renew_domain'] ) ) $text .= ' y, si el dominio vence en ese tiempo, renovarlo con su registrador (eso usa el saldo de tu cuenta)';
 					return array( 'text' => $text, 'final' => 'El servicio se reactiva y se cancelan los avisos y la suspensión de ese periodo.', 'ack' => true, 'ack_label' => 'Sí, ya recibí ese pago.' );
 				}
-				return 'update' === $action ? array( 'text' => 'Voy a cambiar ' . self::count_words( is_array( $input['data'] ?? null ) ? count( $input['data'] ) : 0, 'ajuste', 'ajustes' ) . ' de la venta de dominios y hosting de tu sitio' ) : null;
+				return 'update' === $action ? self::hosting_update( $input ) : null;
 			case 'digitalisimo-hosting/domain-product':
 				return self::domain_product( $action, $input );
 			case 'digitalisimo-seo/update-post-seo':
@@ -404,7 +619,10 @@ final class Digitalisimo_AI_Assistant_Card {
 				return self::page_settings( $input );
 			case 'elementor/build-composition':
 				$replace = 'replace_children' === ( $input['mode'] ?? '' );
-				return $replace ? array( 'text' => 'Voy a reemplazar contenido de ' . self::page( $input['post_id'] ?? 0 ), 'final' => 'Lo que había en esa parte de la página se quita.', 'ack' => true, 'ack_label' => 'Sí, entiendo que se quita lo que había.' ) : array( 'text' => 'Voy a agregar contenido a ' . self::page( $input['post_id'] ?? 0 ) );
+				// Los textos que se ponen, dichos (revisión del 2026-12-03: la frase no decía qué se agregaba).
+				$texts = self::element_phrase( self::composition( $input )['texts'], ' ' );
+				$what  = $texts ? ': ' . self::join( $texts ) : '';
+				return $replace ? array( 'text' => 'Voy a reemplazar contenido de ' . self::page( $input['post_id'] ?? 0 ) . ( $texts ? ' por' . $what : '' ), 'final' => 'Lo que había en esa parte de la página se quita.', 'ack' => true, 'ack_label' => 'Sí, entiendo que se quita lo que había.' ) : array( 'text' => $texts ? 'Voy a agregar a ' . self::page( $input['post_id'] ?? 0 ) . $what : 'Voy a agregar contenido a ' . self::page( $input['post_id'] ?? 0 ) );
 			case 'elementor/manage-site-parts':
 				$out = array( 'text' => 'Voy a cambiar la cabecera, el pie u otra parte que se repite en tu sitio' );
 				foreach ( (array) ( is_array( $input['operations'] ?? null ) ? $input['operations'] : array() ) as $op ) {
@@ -429,7 +647,7 @@ final class Digitalisimo_AI_Assistant_Card {
 
 	/** Productos y variaciones. */
 	private static function products( $action, array $input, $simulation ) {
-		$variation = 'variation' === strtolower( (string) ( $input['resource'] ?? '' ) );
+		$variation = 'variation' === strtolower( self::scalar( $input['resource'] ?? '' ) );
 		$data      = is_array( $input['data'] ?? null ) ? $input['data'] : array();
 		$what      = $variation ? 'una variación de ' . self::product( $input['product_id'] ?? 0 ) : 'el producto ' . self::product( $input['product_id'] ?? 0 );
 		switch ( $action ) {
@@ -440,9 +658,9 @@ final class Digitalisimo_AI_Assistant_Card {
 					'undo' => self::woo_undo( 'products', 'update', $data ),
 				);
 			case 'create':
-				$label = '' !== (string) ( $data['name'] ?? '' ) ? ' «' . self::clip( (string) $data['name'], 60 ) . '»' : '';
-				$draft = in_array( (string) ( $data['status'] ?? 'draft' ), array( 'draft', 'pending' ), true );
-				$price = isset( $data['regular_price'] ) && '' !== (string) $data['regular_price'] ? ' de ' . self::money( $data['regular_price'] ) : '';
+				$label = '' !== self::scalar( $data['name'] ?? '' ) ? ' «' . self::clip( self::scalar( $data['name'] ), 60 ) . '»' : '';
+				$draft = in_array( self::scalar( $data['status'] ?? 'draft' ), array( 'draft', 'pending' ), true );
+				$price = '' !== self::scalar( $data['regular_price'] ?? '' ) ? ' de ' . self::money( $data['regular_price'] ) : '';
 				$more  = self::unnamed( $data, array( 'name', 'regular_price', 'status' ) );
 				return array(
 					'text' => $variation ? 'Voy a crear una variación nueva' . $price . ' en ' . self::product( $input['product_id'] ?? 0 ) . $more : 'Voy a crear el producto' . $label . $price . $more . ( $draft ? ' en borrador: no se verá en tu tienda hasta que lo publiques' : ' y se verá en tu tienda' ),
@@ -451,7 +669,7 @@ final class Digitalisimo_AI_Assistant_Card {
 			case 'delete':
 				return self::deletion( $what, ! empty( $input['force'] ) || $variation );
 			case 'batch':
-				return self::batch( $data, 'producto', 'productos' );
+				return self::batch( $data, 'producto', 'productos', true );
 			case 'undo':
 				return self::undo( 'tu tienda' );
 		}
@@ -581,7 +799,7 @@ final class Digitalisimo_AI_Assistant_Card {
 			case 'create':
 				$off = '';
 				if ( isset( $data['amount'] ) ) {
-					$off = 'percent' === ( $data['discount_type'] ?? 'fixed_cart' ) ? ' de ' . self::number( $data['amount'] ) . ' % de descuento' : ' de ' . self::money( $data['amount'] ) . ' de descuento';
+					$off = ' de ' . self::discount( $data['amount'], $data['discount_type'] ?? '' );
 				}
 				return array(
 					'text' => 'Voy a crear el cupón ' . ( '' !== $code ? $code : '' ) . $off . self::with_fields( $data, array( 'code', 'amount', 'discount_type' ) ),
@@ -614,13 +832,25 @@ final class Digitalisimo_AI_Assistant_Card {
 			foreach ( $data as $key => $value ) {
 				if ( 'settings' === $key && is_array( $value ) ) {
 					foreach ( $value as $sub => $v ) {
-						$secret  = preg_match( Digitalisimo_AI_Assistant_Tools::CARD_SECRETS, (string) $sub );
-						$parts[] = ( $secret ? 'una clave' : ( self::GATEWAY_SETTINGS[ (string) $sub ] ?? 'otro ajuste' ) ) . ' a ' . ( $secret ? 'un valor nuevo (oculto)' : '«' . self::clip( self::scalar( $v ), 80 ) . '»' );
+						$sub = (string) $sub;
+						if ( preg_match( Digitalisimo_AI_Assistant_Tools::CARD_SECRETS, $sub ) ) {
+							$parts[] = 'una clave a un valor nuevo (oculto)';
+						} elseif ( 'account_details' === $sub && is_array( $v ) ) {
+							// La cuenta que recibirá los pagos, completa (revisión del 2026-12-03: decía «a «»»).
+							$accounts = self::accounts( $v )[0];
+							$parts[]  = ( count( $accounts ) > 1 ? 'las cuentas para recibir pagos a ' : 'la cuenta para recibir pagos a ' ) . ( $accounts ? self::join( array_map( function ( $a ) { return '«' . $a . '»'; }, $accounts ) ) : '«ninguna»' );
+						} elseif ( 'enabled' === $sub ) {
+							$parts[] = self::truthy( $v ) ? 'activarla' : 'desactivarla';
+						} else {
+							$shown   = self::setting_words( $sub, $v, ! isset( self::GATEWAY_SETTINGS[ $sub ] ) );
+							$parts[] = ( self::GATEWAY_SETTINGS[ $sub ] ?? 'otro ajuste' ) . ( '' === $shown ? ' en blanco' : ' a «' . self::clip( $shown, 120 ) . '»' );
+						}
 					}
 				} elseif ( 'enabled' === $key ) {
 					$parts[] = self::truthy( $value ) ? 'activarla' : 'desactivarla';
 				} else {
-					$parts[] = ( self::FIELDS[ (string) $key ] ?? 'otro ajuste' ) . ' a «' . self::clip( self::scalar( $value ), 80 ) . '»';
+					$shown   = self::setting_words( (string) $key, $value, ! isset( self::FIELDS[ (string) $key ] ) );
+					$parts[] = ( self::FIELDS[ (string) $key ] ?? 'otro ajuste' ) . ( '' === $shown ? ' en blanco' : ' a «' . self::clip( $shown, 120 ) . '»' );
 				}
 			}
 			return array(
@@ -643,7 +873,8 @@ final class Digitalisimo_AI_Assistant_Card {
 			$label = self::store_setting( $input['setting_id'] ?? '' );
 			$what  = '' !== $label ? $label . ' de tu tienda' : 'un ajuste de tu tienda';
 			if ( 'update' === $action && array( 'value' ) === array_keys( $data ) && is_scalar( $data['value'] ) ) {
-				return array( 'text' => 'Voy a cambiar ' . $what . ' a «' . self::clip( self::strip( (string) $data['value'] ), 80 ) . '»' );
+				$word = self::word( self::scalar( $input['setting_id'] ?? '' ), (string) $data['value'], '' === $label );
+				return array( 'text' => 'Voy a cambiar ' . $what . ' a «' . ( null !== $word ? $word : self::clip( self::strip( (string) $data['value'] ), 80 ) ) . '»' );
 			}
 		}
 		switch ( $action ) {
@@ -684,6 +915,203 @@ final class Digitalisimo_AI_Assistant_Card {
 				return array( 'text' => 'Voy a volver a mandarle a Skydropx el pedido ' . (int) ( $input['order_id'] ?? 0 ) );
 		}
 		return null;
+	}
+
+	/** Un valor de un ajuste como texto: en español si es una palabra conocida, una lista corta o el texto tal cual. */
+	private static function setting_words( $key, $value, $loose ) {
+		if ( is_bool( $value ) ) {
+			return $value ? 'sí' : 'no';
+		}
+		if ( is_array( $value ) ) {
+			return self::listing( $value );
+		}
+		$word = self::word( $key, self::scalar( $value ), $loose );
+		return null !== $word ? $word : trim( self::strip( self::scalar( $value ) ) );
+	}
+
+	/** Una lista de valores sueltos («.com, .mx»), o '' si no es una lista así. */
+	private static function listing( array $value ) {
+		$out = array();
+		foreach ( $value as $item ) {
+			if ( ! is_scalar( $item ) || '' === trim( (string) $item ) ) {
+				return '';
+			}
+			$out[] = self::clip( (string) $item, 60 );
+		}
+		return implode( ', ', $out );
+	}
+
+	/**
+	 * Las cuentas de una transferencia bancaria, una por cuenta: «Banco: BBVA · Cuenta: 111 · CLABE: …». Lo que no tiene
+	 * nombre se cuenta.
+	 *
+	 * @return array{0:string[],1:int}
+	 */
+	private static function accounts( array $list ) {
+		$out  = array();
+		$more = 0;
+		foreach ( $list as $account ) {
+			if ( ! is_array( $account ) ) {
+				if ( is_scalar( $account ) && '' !== trim( (string) $account ) ) {
+					$out[] = self::clip( (string) $account, 200 );
+				} else {
+					++$more;
+				}
+				continue;
+			}
+			$parts = array();
+			foreach ( self::ACCOUNT_PARTS as $key => $label ) {
+				$v = trim( self::scalar( $account[ $key ] ?? '' ) );
+				if ( '' !== $v ) {
+					$parts[] = $label . ': ' . self::clip( $v, 80 );
+				}
+			}
+			foreach ( array_diff_key( $account, self::ACCOUNT_PARTS ) as $v ) {
+				if ( is_array( $v ) || '' !== trim( self::scalar( $v ) ) ) {
+					++$more;
+				}
+			}
+			$out[] = $parts ? implode( ' · ', $parts ) : 'una cuenta sin datos';
+		}
+		return array( $out, $more );
+	}
+
+	/** Los ajustes de la venta de dominios y hosting: cada uno con su nombre y su valor. */
+	private static function hosting_update( array $input ) {
+		$data = is_array( $input['data'] ?? null ) ? Digitalisimo_AI_Assistant_Tools::card_values( $input['data'] ) : array();
+		list( $items, $more ) = self::hosting_items( is_array( $data ) ? $data : array() );
+		if ( ! $items ) {
+			return array( 'text' => 'Voy a cambiar ' . self::count_words( $more, 'ajuste', 'ajustes' ) . ' de la venta de dominios y hosting de tu sitio' );
+		}
+		$parts = array();
+		foreach ( array_slice( $items, 0, 4 ) as $item ) {
+			$parts[] = self::lower_first( $item[0] ) . ' a ' . $item[2];
+		}
+		$rest = count( $items ) - count( $parts ) + $more;
+		if ( $rest ) {
+			$parts[] = self::count_words( $rest, 'ajuste más', 'ajustes más' );
+		}
+		return array( 'text' => 'Voy a cambiar en la venta de dominios y hosting de tu sitio: ' . self::join( $parts ) );
+	}
+
+	/**
+	 * [nombre, valor en la fila, valor en la frase] de cada ajuste de Hosting (revisión del 2026-12-03: «3 ajustes»
+	 * escondía un precio de $1 y los correos que reciben los pagos); lo que no se puede decir se cuenta.
+	 *
+	 * @return array{0:array,1:int}
+	 */
+	private static function hosting_items( array $data ) {
+		$items = array();
+		$more  = 0;
+		foreach ( $data as $key => $value ) {
+			$key   = (string) $key;
+			$label = self::HOSTING_SETTINGS[ $key ] ?? self::guess_label( $key );
+			if ( is_string( $value ) && 0 === strpos( $value, Digitalisimo_AI_Assistant_Tools::MASK ) ) {
+				$items[] = array( isset( self::HOSTING_SETTINGS[ $key ] ) ? $label : 'Una clave', '(oculto)', 'un valor nuevo (oculto)' );
+				continue;
+			}
+			$said = self::hosting_value( $key, $value );
+			if ( null === $said ) {
+				++$more;
+				continue;
+			}
+			$items[] = array( $label, $said[0], $said[1] );
+		}
+		return array( $items, $more );
+	}
+
+	/** El valor de un ajuste de Hosting: [en la fila, en la frase], o null. */
+	private static function hosting_value( $key, $value ) {
+		$quote = function ( $text ) {
+			return array( $text, '«' . self::clip( $text, 120 ) . '»' );
+		};
+		if ( in_array( $key, self::HOSTING_YES_NO, true ) || is_bool( $value ) ) {
+			return $quote( self::truthy( $value ) ? 'sí' : 'no' );
+		}
+		if ( 'pricing_rounding' === $key && isset( self::HOSTING_ROUNDING[ self::scalar( $value ) ] ) ) {
+			return $quote( self::HOSTING_ROUNDING[ self::scalar( $value ) ] );
+		}
+		if ( 'registrar' === $key && isset( self::REGISTRARS[ strtolower( self::scalar( $value ) ) ] ) ) {
+			return $quote( self::REGISTRARS[ strtolower( self::scalar( $value ) ) ] );
+		}
+		if ( in_array( $key, array( 'registrar_by_tld', 'finder_requirements' ), true ) && is_array( $value ) ) {
+			$pairs = array();
+			foreach ( $value as $ext => $v ) {
+				if ( ! is_scalar( $v ) ) {
+					return null;
+				}
+				if ( 'registrar_by_tld' === $key ) {
+					$pairs[] = self::clip( (string) $ext, 30 ) . ': ' . ( self::REGISTRARS[ strtolower( (string) $v ) ] ?? self::clip( (string) $v, 40 ) );
+				} else {
+					$pairs[] = self::clip( (string) $ext, 30 ) . ': ' . ( '' === trim( (string) $v ) ? 'sin aviso' : self::text_value( $v ) );
+				}
+			}
+			$text = $pairs ? implode( '; ', $pairs ) : 'ninguna';
+			return array( $text, $text );
+		}
+		if ( 'finder_upsell' === $key && is_array( $value ) ) {
+			$names = array();
+			foreach ( $value as $id ) {
+				$name    = self::product_name( $id );
+				$names[] = '' !== $name ? '«' . $name . '»' : 'un plan';
+			}
+			$text = $names ? self::join( $names ) : 'todos los planes';
+			return array( $text, $text );
+		}
+		if ( is_array( $value ) ) {
+			$list = self::listing( $value );
+			if ( '' === $list && $value ) {
+				return null;
+			}
+			$list = '' === $list ? 'ninguna' : $list;
+			return array( $list, $list );
+		}
+		$raw = trim( self::scalar( $value ) );
+		if ( in_array( $key, self::HOSTING_PERCENT, true ) && is_numeric( $raw ) ) {
+			return array( self::number( $raw ) . ' %', self::number( $raw ) . ' %' );
+		}
+		if ( is_numeric( str_replace( ',', '', $raw ) ) && preg_match( '/price|precio|cost|amount|monto|importe/i', $key ) ) {
+			return array( self::money( $raw ), self::money( $raw ) );
+		}
+		if ( is_int( $value ) || is_float( $value ) ) {
+			return array( self::number( $value ), self::number( $value ) );
+		}
+		if ( '' === $raw ) {
+			return array( 'en blanco', 'en blanco' );
+		}
+		$word = self::word( $key, $raw, true );
+		if ( null !== $word ) {
+			return $quote( $word );
+		}
+		$text = (string) self::text_value( $raw );
+		return array( $text, '«' . self::clip( trim( self::strip( $raw ) ), 120 ) . '»' );
+	}
+
+	/** El nombre llano de un ajuste que no se conoce, por lo que su clave deja ver. */
+	private static function guess_label( $key ) {
+		if ( preg_match( '/price|precio|cost|amount|monto|importe/i', $key ) ) {
+			return 'Un precio';
+		}
+		if ( preg_match( '/mail|correo|receiver/i', $key ) ) {
+			return 'Un correo';
+		}
+		if ( preg_match( '/phone|tel|whatsapp/i', $key ) ) {
+			return 'Un teléfono';
+		}
+		if ( preg_match( '/url|link|enlace/i', $key ) ) {
+			return 'Una dirección';
+		}
+		return 'Otro ajuste';
+	}
+
+	/** «Días de gracia» → «días de gracia», pero «IVA…» se queda. */
+	private static function lower_first( $text ) {
+		$text = (string) $text;
+		if ( function_exists( 'mb_substr' ) ) {
+			$second = mb_substr( $text, 1, 1, 'UTF-8' );
+			return $second === mb_strtoupper( $second, 'UTF-8' ) && $second !== mb_strtolower( $second, 'UTF-8' ) ? $text : mb_strtolower( mb_substr( $text, 0, 1, 'UTF-8' ), 'UTF-8' ) . mb_substr( $text, 1, null, 'UTF-8' );
+		}
+		return lcfirst( $text );
 	}
 
 	private static function domain_product( $action, array $input ) {
@@ -803,13 +1231,35 @@ final class Digitalisimo_AI_Assistant_Card {
 
 	private static function elements( array $input ) {
 		$ops     = is_array( $input['operations'] ?? null ) ? $input['operations'] : array();
-		$deletes = 0;
-		foreach ( $ops as $op ) {
-			if ( is_array( $op ) && 'delete' === ( $op['action'] ?? ( $op['op'] ?? '' ) ) ) {
-				++$deletes;
+		$parsed  = self::element_ops( $ops );
+		$deletes = $parsed['deletes'];
+		$page    = self::page( $input['post_id'] ?? 0 );
+		$texts   = self::element_phrase( $parsed['texts'], ' a ' );
+		if ( $texts || $parsed['moves'] || $parsed['copies'] ) {
+			// Lo que se ve, dicho: los textos nuevos (completos en «Ver detalles»), lo que se mueve y lo que se quita.
+			$parts = $texts ? array( 'cambiar en ' . $page . ' ' . self::join( $texts ) ) : array();
+			$rest  = count( $parsed['design'] ) + ( $texts ? $parsed['other'] : 0 );
+			if ( ! $texts && ( $parsed['other'] || $parsed['design'] ) ) {
+				$parts[] = 'cambiar el diseño de ' . $page;
+			} elseif ( $rest ) {
+				$parts[] = 'hacer ' . self::count_words( $rest, 'cambio de diseño', 'cambios de diseño' );
 			}
+			if ( $parsed['moves'] ) {
+				$parts[] = 'mover de lugar ' . self::count_words( $parsed['moves'], 'parte', 'partes', 'una' ) . ( $texts ? '' : ' de ' . $page );
+			}
+			if ( $parsed['copies'] ) {
+				$parts[] = 'duplicar ' . self::count_words( $parsed['copies'], 'parte', 'partes', 'una' );
+			}
+			if ( $deletes ) {
+				$parts[] = 'quitar ' . self::count_words( $deletes, 'parte', 'partes', 'una' );
+			}
+			$out = array( 'text' => 'Voy a ' . self::join( $parts ) );
+			if ( $deletes ) {
+				$out['ack']       = true;
+				$out['ack_label'] = 'Sí, entiendo que se quita de la página.';
+			}
+			return $out;
 		}
-		$page = self::page( $input['post_id'] ?? 0 );
 		$text = 'Voy a cambiar ' . self::count_words( count( $ops ) - $deletes, 'parte', 'partes', 'una' ) . ' de ' . $page;
 		if ( $deletes ) {
 			$text = ( count( $ops ) > $deletes ? $text . ' y quitar ' : 'Voy a quitar ' ) . self::count_words( $deletes, 'parte', 'partes', 'una' ) . ( count( $ops ) > $deletes ? '' : ' de ' . $page );
@@ -902,13 +1352,24 @@ final class Digitalisimo_AI_Assistant_Card {
 	}
 
 	/** Un lote de productos o cupones: cuántos se crean, cambian y borran (lo que se borra en lote es para siempre). */
-	private static function batch( array $data, $one, $many ) {
+	private static function batch( array $data, $one, $many, $products = false ) {
 		$parts  = array();
 		$create = is_array( $data['create'] ?? null ) ? count( $data['create'] ) : 0;
+		// Productos: cuántos se publican (lo que el Asistente crea nace en borrador salvo que se pida otra cosa).
+		$public = 0;
+		foreach ( $products && $create ? $data['create'] : array() as $item ) {
+			if ( is_array( $item ) && in_array( self::scalar( $item['status'] ?? 'draft' ), array( 'publish', 'future' ), true ) ) {
+				++$public;
+			}
+		}
 		$update = is_array( $data['update'] ?? null ) ? $data['update'] : array();
 		$delete = is_array( $data['delete'] ?? null ) ? count( $data['delete'] ) : 0;
 		if ( $create ) {
-			$parts[] = 'crear ' . self::count_words( $create, $one, $many );
+			$publish = '';
+			if ( $products ) {
+				$publish = $public === $create ? ( 1 === $create ? ' y publicarlo' : ' y publicarlos' ) : ( $public ? ' (' . ( 1 === $public ? 'uno se publica' : $public . ' se publican' ) . ')' : ' en borrador' );
+			}
+			$parts[] = 'crear ' . self::count_words( $create, $one, $many ) . $publish;
 		}
 		if ( $update ) {
 			$fields = array();
@@ -946,7 +1407,7 @@ final class Digitalisimo_AI_Assistant_Card {
 			if ( in_array( $key, array( 'id' ), true ) ) {
 				continue;
 			}
-			if ( ! isset( self::FIELDS[ $key ] ) ) {
+			if ( ! isset( self::FIELDS[ $key ] ) || ( 'type' === $key && null === self::word( 'type', self::scalar( $value ) ) ) ) {
 				++$other;
 				continue;
 			}
@@ -967,6 +1428,9 @@ final class Digitalisimo_AI_Assistant_Card {
 		if ( in_array( $key, array( 'sale_price', 'regular_price', 'price', 'date_on_sale_from', 'date_on_sale_to', 'date_expires' ), true ) && ( null === $value || '' === $value ) ) {
 			return 'quitar ' . $label;
 		}
+		if ( null === $value || ( is_string( $value ) && '' === trim( $value ) && 'status' === $key ) ) {
+			return $label;
+		}
 		if ( 'status' === $key ) {
 			$states = array( 'publish' => 'publicado', 'draft' => 'borrador', 'pending' => 'pendiente de revisión', 'private' => 'privado' );
 			return 'el estado a «' . ( $states[ self::scalar( $value ) ] ?? self::clip( self::scalar( $value ), 40 ) ) . '»';
@@ -980,8 +1444,12 @@ final class Digitalisimo_AI_Assistant_Card {
 
 	/** Un valor como lo lee el dueño, o null si no cabe en la frase (va en «Ver detalles»). */
 	private static function value( $key, $value ) {
-		if ( in_array( $key, array( 'regular_price', 'sale_price', 'price', 'minimum_amount', 'maximum_amount' ), true ) && is_numeric( str_replace( ',', '', (string) $value ) ) ) {
+		if ( in_array( $key, array( 'regular_price', 'sale_price', 'price', 'minimum_amount', 'maximum_amount' ), true ) && is_numeric( str_replace( ',', '', self::scalar( $value ) ) ) ) {
 			return self::money( $value );
+		}
+		$word = self::word( $key, $value );
+		if ( null !== $word ) {
+			return '«' . $word . '»';
 		}
 		if ( 'weight' === $key && is_numeric( $value ) ) {
 			return self::number( $value ) . ' ' . self::unit( 'woocommerce_weight_unit', 'kg' );
@@ -1016,10 +1484,29 @@ final class Digitalisimo_AI_Assistant_Card {
 			if ( '' === $plain ) {
 				return null;
 			}
-			// Un texto largo: su principio, para que se vea qué dice (el resto en «Ver detalles»).
+			// Un texto largo: su principio, para que se vea qué dice (el resto en «Ver detalles» si ahí está: honest()).
 			return self::length( $plain ) <= 80 ? '«' . self::clip( $plain, 80 ) . '»' : '«' . self::clip( $plain, 120 ) . '» (completo en «Ver detalles»)';
 		}
 		return null;
+	}
+
+	/**
+	 * Un valor en inglés dicho en español («left_space» → «antes del número, con espacio ($ 99)», «yes» → «sí»), o null.
+	 * El texto libre de la persona nunca se traduce; con $loose (un ajuste sin nombre) también palabras sueltas («gold»).
+	 */
+	private static function word( $key, $value, $loose = false ) {
+		if ( ! is_string( $value ) ) {
+			return null;
+		}
+		$key = (string) preg_replace( '/^woocommerce_/', '', (string) $key );
+		$v   = strtolower( trim( $value ) );
+		if ( isset( self::VALUE_WORDS[ $key ][ $v ] ) ) {
+			return self::VALUE_WORDS[ $key ][ $v ];
+		}
+		if ( in_array( $key, self::FREE_TEXT, true ) ) {
+			return null;
+		}
+		return self::YES_NO[ $v ] ?? ( $loose ? ( self::VALUE_COMMON[ $v ] ?? null ) : null );
 	}
 
 	/** Lo que dio la simulación de un update, campo => valor de antes (sin secretos). */
@@ -1066,7 +1553,7 @@ final class Digitalisimo_AI_Assistant_Card {
 	}
 
 	/** Lo arriesgado de los datos, en llano. */
-	private static function warnings( array $st ) {
+	private static function warnings( array $st, array $emails = array() ) {
 		$out = array();
 		if ( $st['hosts'] ) {
 			$out[] = 'Lleva enlaces a otros sitios: ' . implode( ', ', array_slice( array_keys( $st['hosts'] ), 0, 6 ) ) . '. Si no los pediste tú, di que no.';
@@ -1080,8 +1567,17 @@ final class Digitalisimo_AI_Assistant_Card {
 		if ( $st['hidden'] ) {
 			$out[] = 'Lleva contraseñas o claves (no se muestran). Si no las pediste tú, di que no.';
 		}
-		if ( $st['emails'] ) {
-			$out[] = 1 === (int) $st['emails'] ? 'Lleva una dirección de correo: revisa en «Ver detalles» que sea la correcta.' : 'Lleva ' . (int) $st['emails'] . ' direcciones de correo: revisa en «Ver detalles» que sean las correctas.';
+		if ( $emails ) {
+			// El correo se nombra aquí mismo (revisión del 2026-12-03: el aviso mandaba a «Ver detalles», donde a veces no
+			// estaba); más de 6 se cuentan.
+			$shown = array_map(
+				function ( $mail ) {
+					return self::clip( $mail, 120 );
+				},
+				array_slice( $emails, 0, 6 )
+			);
+			$rest  = count( $emails ) - count( $shown );
+			$out[] = ( 1 === count( $emails ) ? 'Lleva una dirección de correo: ' : 'Lleva ' . count( $emails ) . ' direcciones de correo: ' ) . self::join( $rest ? array_merge( $shown, array( $rest . ' más' ) ) : $shown ) . '. Revisa que ' . ( 1 === count( $emails ) ? 'sea la correcta' : 'sean las correctas' ) . '.';
 		}
 		return $out;
 	}
@@ -1110,12 +1606,17 @@ final class Digitalisimo_AI_Assistant_Card {
 			$rows = array();
 			$more = 0;
 		}
-		if ( is_array( $simulation ) && isset( $simulation['allowed'], $simulation['reason'] ) && false === $simulation['allowed'] && is_string( $simulation['reason'] ) && ! preg_match( self::TECHNICAL, $simulation['reason'] ) ) {
-			$rows[] = array( 'Ojo', self::clip( $simulation['reason'], 200 ) );
-		}
+		// (Lo que la simulación dice que no saldría va arriba, en los avisos: aquí se perdería en «y N datos más».)
 		if ( count( $rows ) > self::DETAIL_ROWS ) {
-			$more += count( $rows ) - self::DETAIL_ROWS;
+			$cut   = array_slice( $rows, self::DETAIL_ROWS );
+			$more += count( $cut );
 			$rows  = array_slice( $rows, 0, self::DETAIL_ROWS );
+			foreach ( $cut as $row ) {
+				if ( self::NOUN_DESIGN === $noun && in_array( (string) ( $row[0] ?? '' ), self::TEXT_ROWS, true ) ) {
+					// Lo que queda fuera lleva textos: no se llama «cambios de diseño».
+					$noun = self::NOUN_CHANGE;
+				}
+			}
 		}
 		if ( $more ) {
 			$rows[] = array( '', $rows ? 'y ' . ( 1 === $more ? $noun[0] : sprintf( $noun[1], $more ) ) : ( 1 === $more ? $noun[2] : sprintf( $noun[3], $more ) ) );
@@ -1137,9 +1638,10 @@ final class Digitalisimo_AI_Assistant_Card {
 	const NOUN_DATA    = array( 'un dato más', '%d datos más', 'Un dato', '%d datos' );
 	const NOUN_DESIGN  = array( 'un cambio más de diseño', '%d cambios más de diseño', 'Un cambio de diseño', '%d cambios de diseño' );
 	const NOUN_SETTING = array( 'un ajuste más', '%d ajustes más', 'Un ajuste', '%d ajustes' );
+	const NOUN_CHANGE  = array( 'un cambio más', '%d cambios más', 'Un cambio', '%d cambios' );
 
 	/** Lo que delata un texto técnico (para no mostrar un aviso de la simulación que no se entiende). */
-	const TECHNICAL = '/[{}\[\]_›#<>]|\b(update|patch|replace|tag|css|mode|json|id|null|true|false)\b/i';
+	const TECHNICAL = '/[{}\[\]_›#<>]|\b(update|patch|replace|tag|css|mode|json|id|null|true|false|delete|trash|force|undo|route|resource|action|error|change_id|object)\b/i';
 
 	/** Los tipos de contenido que se le dicen a Google. */
 	const SCHEMA_TYPES = array( '' => 'automático', 'Article' => 'artículo', 'WebPage' => 'página', 'FAQPage' => 'preguntas frecuentes', 'Service' => 'servicio', 'Product' => 'producto', 'LocalBusiness' => 'negocio local', 'Person' => 'persona' );
@@ -1156,6 +1658,13 @@ final class Digitalisimo_AI_Assistant_Card {
 				self::style_rows( $name, $ops, $rows, $more );
 				return self::NOUN_DESIGN;
 			case 'elementor/manage-elements':
+			case 'elementor/build-composition':
+				$parsed = 'elementor/build-composition' === $name ? self::composition( $sh ) : self::element_ops( $ops );
+				foreach ( self::element_rows( $parsed ) as $row ) {
+					$rows[] = $row;
+				}
+				$more += $parsed['other'];
+				return self::NOUN_DESIGN;
 			case 'elementor/manage-site-parts':
 			case 'elementor/manage-component':
 			case 'elementor/reorder-classes':
@@ -1176,7 +1685,14 @@ final class Digitalisimo_AI_Assistant_Card {
 					return self::NOUN_DATA;
 				}
 				$coupon = 'create' === $action ? '' : self::title( $in['coupon_id'] ?? 0 );
-				self::field_rows( $data, '' !== $coupon ? ' del cupón «' . self::clip( $coupon, 60 ) . '»' : '', array(), $rows, $more );
+				$suffix = '' !== $coupon ? ' del cupón «' . self::clip( $coupon, 60 ) . '»' : '';
+				foreach ( $data as $key => $value ) {
+					if ( 'amount' === $key && is_numeric( str_replace( ',', '', self::scalar( $value ) ) ) ) {
+						$rows[] = array( 'Descuento' . $suffix, str_replace( ' de descuento', '', self::discount( $value, $data['discount_type'] ?? '' ) ) );
+					} else {
+						self::field_rows( array( $key => $value ), $suffix, array(), $rows, $more );
+					}
+				}
 				return self::NOUN_DATA;
 			case 'digitalisimo-woo/catalog':
 				$term = 'create' === $action ? '' : self::term( $in['term_id'] ?? 0 );
@@ -1224,7 +1740,11 @@ final class Digitalisimo_AI_Assistant_Card {
 					}
 					return self::NOUN_DATA;
 				}
-				$more += count( $data );
+				list( $items, $m ) = self::hosting_items( $data );
+				foreach ( $items as $item ) {
+					$rows[] = array( $item[0], $item[1] );
+				}
+				$more += $m;
 				return self::NOUN_SETTING;
 			case 'digitalisimo-seo/update-post-seo':
 				self::seo_rows( $in, $sh, $rows, $more );
@@ -1241,6 +1761,199 @@ final class Digitalisimo_AI_Assistant_Card {
 		// Lo demás (otras herramientas, otros plugins): lo que tiene nombre llano; lo otro se cuenta.
 		self::field_rows( array_diff_key( $sh, array_flip( self::CONTEXT_KEYS ) ), '', array(), $rows, $more );
 		return self::NOUN_DATA;
+	}
+
+	/** «10 % de descuento», «$100 de descuento» o «$100 de descuento por producto». */
+	private static function discount( $amount, $type ) {
+		$type = self::scalar( $type );
+		if ( 'percent' === $type ) {
+			return self::number( $amount ) . ' % de descuento';
+		}
+		return self::money( $amount ) . ' de descuento' . ( 'fixed_product' === $type ? ' por producto' : '' );
+	}
+
+	/**
+	 * Lo que cambia en las partes de una página (elementor/manage-elements): los textos nuevos, los enlaces, el diseño que
+	 * se puede decir en llano y lo que se quita, mueve o duplica; lo demás se cuenta en `other` (revisión del 2026-12-03:
+	 * todo salía como «Un cambio de diseño», también el teléfono y el correo que se ponían).
+	 */
+	private static function element_ops( array $ops ) {
+		$out = array( 'deletes' => 0, 'moves' => 0, 'copies' => 0, 'texts' => array(), 'design' => array(), 'other' => 0 );
+		foreach ( $ops as $op ) {
+			if ( ! is_array( $op ) ) {
+				++$out['other'];
+				continue;
+			}
+			$action = strtolower( self::scalar( $op['action'] ?? ( $op['op'] ?? 'update' ) ) );
+			if ( in_array( $action, array( 'delete', 'remove' ), true ) ) {
+				++$out['deletes'];
+				continue;
+			}
+			if ( 'move' === $action ) {
+				++$out['moves'];
+				continue;
+			}
+			if ( 'duplicate' === $action ) {
+				++$out['copies'];
+				continue;
+			}
+			$seen = count( $out['texts'] ) + count( $out['design'] ) + $out['other'];
+			if ( isset( $op['settings'] ) ) {
+				self::element_settings( $op['settings'], '', '', $out['texts'], $out['other'] );
+			}
+			if ( array_key_exists( 'style', $op ) ) {
+				self::element_style( self::scalar( $op['style'] ), self::scalar( $op['style_apply_mode'] ?? '' ), $out );
+			}
+			foreach ( array( 'classes', 'interactions' ) as $key ) {
+				if ( array_key_exists( $key, $op ) ) {
+					++$out['other'];
+				}
+			}
+			if ( count( $out['texts'] ) + count( $out['design'] ) + $out['other'] === $seen ) {
+				++$out['other'];
+			}
+		}
+		return $out;
+	}
+
+	/** Lo que agrega el constructor (elementor/build-composition): los textos de cada parte y su diseño. */
+	private static function composition( array $in ) {
+		$out   = array( 'deletes' => 0, 'moves' => 0, 'copies' => 0, 'texts' => array(), 'design' => array(), 'other' => 0 );
+		$hints = array();
+		if ( preg_match_all( '/<\s*([a-z0-9-]+)[^>]*\bconfiguration-id\s*=\s*["\']([^"\']+)["\']/i', self::scalar( $in['xml_structure'] ?? '' ), $m, PREG_SET_ORDER ) ) {
+			foreach ( $m as $tag ) {
+				$hints[ $tag[2] ] = (string) preg_replace( '/^e-/', '', strtolower( $tag[1] ) );
+			}
+		}
+		if ( is_array( $in['element_config'] ?? null ) ) {
+			foreach ( $in['element_config'] as $id => $settings ) {
+				self::element_settings( $settings, '', $hints[ (string) $id ] ?? '', $out['texts'], $out['other'] );
+			}
+		} else {
+			// Otra forma de datos: se buscan los textos en todo lo que no es dónde ni cómo.
+			$rest = array_diff_key( $in, array_flip( array_merge( self::CONTEXT_KEYS, array( 'xml_structure', 'style', 'classes', 'interactions', 'mode', 'parent_id' ) ) ) );
+			if ( $rest ) {
+				self::element_settings( $rest, '', '', $out['texts'], $out['other'] );
+			}
+		}
+		foreach ( is_array( $in['style'] ?? null ) ? $in['style'] : array() as $css ) {
+			self::element_style( self::scalar( $css ), '', $out );
+		}
+		foreach ( array( 'classes', 'interactions' ) as $key ) {
+			foreach ( is_array( $in[ $key ] ?? null ) ? $in[ $key ] : array() as $list ) {
+				++$out['other'];
+			}
+		}
+		return $out;
+	}
+
+	/** El CSS de una parte, en llano (o contado). */
+	private static function element_style( $css, $mode, array &$out ) {
+		$before                = $out['other'];
+		list( $said, $swatch ) = self::css_words( $css, 16, $out['other'] );
+		if ( '' !== $said ) {
+			$out['design'][] = '' !== $swatch ? array( 'Diseño de una parte', $said, $swatch ) : array( 'Diseño de una parte', $said );
+		} elseif ( $before === $out['other'] ) {
+			if ( '' === trim( $css ) && 'replace' === strtolower( $mode ) ) {
+				$out['design'][] = array( 'Diseño de una parte', 'se le quita el estilo que tenía' );
+			} else {
+				++$out['other'];
+			}
+		}
+	}
+
+	/**
+	 * Los textos de los ajustes de una parte: [fila, valor en la fila, cómo se dice en la frase, valor en la frase]. Lo que
+	 * no es texto (tamaños, sí o no, etiquetas internas) suma a $other.
+	 */
+	private static function element_settings( $value, $key, $hint, array &$texts, &$other, $depth = 0 ) {
+		if ( is_array( $value ) ) {
+			if ( $depth > 8 || ! $value ) {
+				++$other;
+				return;
+			}
+			foreach ( $value as $k => $v ) {
+				self::element_settings( $v, is_string( $k ) ? $k : $key, $hint, $texts, $other, $depth + 1 );
+			}
+			return;
+		}
+		$k = strtolower( (string) $key );
+		if ( in_array( $k, self::NEW_TAB_KEYS, true ) || ( 'target' === $k && '_blank' === $value ) ) {
+			$texts[] = array( 'Se abre en otra pestaña', self::truthy( $value ) || '_blank' === $value ? 'sí' : 'no', '', '' );
+			return;
+		}
+		if ( ! is_string( $value ) ) {
+			++$other;
+			return;
+		}
+		if ( 0 === strpos( $value, Digitalisimo_AI_Assistant_Tools::MASK ) ) {
+			$texts[] = array( 'Una clave', '(oculto)', 'una clave', 'un valor nuevo (oculto)' );
+			return;
+		}
+		$plain = trim( (string) preg_replace( '/\s+/u', ' ', self::strip( $value ) ) );
+		if ( preg_match( '/^mailto:([^?]+)/i', $plain, $m ) ) {
+			$texts[] = array( 'Correo', '«' . self::clip( $m[1], 120 ) . '»', 'el correo', '«' . self::clip( $m[1], 120 ) . '»' );
+		} elseif ( preg_match( '/^tel:(.+)$/i', $plain, $m ) ) {
+			$texts[] = array( 'Teléfono', '«' . self::clip( $m[1], 40 ) . '»', 'el teléfono', '«' . self::clip( $m[1], 40 ) . '»' );
+		} elseif ( '' !== $plain && ( in_array( $k, self::LINK_KEYS, true ) || preg_match( '#^https?://#i', $plain ) ) ) {
+			$texts[] = array( 'Enlace', self::address( $plain ), 'el enlace', self::clip( self::address( $plain ), 100 ) );
+		} elseif ( preg_match( '/^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i', $plain ) ) {
+			$texts[] = array( 'Correo', '«' . self::clip( $plain, 120 ) . '»', 'el correo', '«' . self::clip( $plain, 120 ) . '»' );
+		} elseif ( isset( self::TEXT_KEYS[ $k ] ) || ( preg_match( '/\p{L}/u', $plain ) && preg_match( '/\s/u', $plain ) && ! preg_match( '/[;{}]|var\(|^#|^[a-z0-9 .,%()#_\/:-]+$/u', $plain ) ) ) {
+			// Texto que se ve: un ajuste de texto conocido, o una frase (no «1px solid red» ni «flex-start center»).
+			list( $label, $say ) = self::TEXT_KEYS[ $k ] ?? array( 'Texto', 'el texto' );
+			if ( 'Texto' === $label && 'button' === $hint ) {
+				list( $label, $say ) = array( 'Texto del botón', 'el texto del botón' );
+			} elseif ( 'Texto' === $label && 'heading' === $hint ) {
+				list( $label, $say ) = array( 'Título', 'el título' );
+			}
+			if ( '' === $plain ) {
+				$texts[] = array( $label, 'se quita', $say, '' );
+			} else {
+				$texts[] = array( $label, (string) self::text_value( $value ), $say, '«' . self::clip( $plain, 100 ) . '»' . ( self::length( $plain ) > 100 ? ' (completo en «Ver detalles»)' : '' ) );
+			}
+		} else {
+			++$other;
+		}
+	}
+
+	/** Las filas de «Ver detalles» de unas partes de página: lo que se quita, los textos, lo que se mueve y el diseño. */
+	private static function element_rows( array $p ) {
+		$rows = array();
+		if ( $p['deletes'] ) {
+			$rows[] = array( 'Se quita', self::count_words( $p['deletes'], 'parte de la página', 'partes de la página', 'una' ) );
+		}
+		foreach ( $p['texts'] as $text ) {
+			$rows[] = array( $text[0], $text[1] );
+		}
+		if ( $p['moves'] ) {
+			$rows[] = array( 'Se cambia de lugar', self::count_words( $p['moves'], 'parte de la página', 'partes de la página', 'una' ) );
+		}
+		if ( $p['copies'] ) {
+			$rows[] = array( 'Se duplica', self::count_words( $p['copies'], 'parte de la página', 'partes de la página', 'una' ) );
+		}
+		return array_merge( $rows, $p['design'] );
+	}
+
+	/** «el título a «X», el texto a «Y» y otros 2 textos» (o sin «a» al agregar) para la frase. */
+	private static function element_phrase( array $texts, $joiner ) {
+		$said = array_values(
+			array_filter(
+				$texts,
+				function ( $t ) {
+					return '' !== $t[2];
+				}
+			)
+		);
+		$parts = array();
+		foreach ( array_slice( $said, 0, 3 ) as $t ) {
+			$parts[] = '' === $t[3] ? 'quitar ' . $t[2] : $t[2] . $joiner . $t[3];
+		}
+		$rest = count( $said ) - count( $parts );
+		if ( $rest ) {
+			$parts[] = 1 === $rest ? 'otro texto' : 'otros ' . $rest . ' textos';
+		}
+		return $parts;
 	}
 
 	/** Cada dato con nombre llano (y «de antes a ahora» si la simulación lo dio); lo que no lo tiene, se cuenta. */
@@ -1261,7 +1974,7 @@ final class Digitalisimo_AI_Assistant_Card {
 				}
 				continue;
 			}
-			if ( isset( self::FIELDS[ $key ] ) ) {
+			if ( isset( self::FIELDS[ $key ] ) && ( 'type' !== $key || null !== self::word( 'type', self::scalar( $value ) ) ) ) {
 				$said = self::detail_value( $key, $value, $from[ $key ] ?? null );
 				if ( null !== $said ) {
 					$rows[] = array( self::detail_label( $key ) . ( 0 === strpos( $said, '(oculto)' ) ? '' : $suffix ), $said );
@@ -1313,29 +2026,64 @@ final class Digitalisimo_AI_Assistant_Card {
 			return 1 === count( $value ) ? 'una foto' : count( $value ) . ' fotos';
 		}
 		$plain = is_string( $value ) && ! in_array( $key, array( 'regular_price', 'sale_price', 'price', 'minimum_amount', 'maximum_amount', 'weight', 'length', 'width', 'height', 'stock_status' ), true ) && ! in_array( $key, array( 'featured', 'manage_stock', 'enabled', 'reviews_allowed', 'free_shipping', 'individual_use', 'noindex', 'nofollow' ), true );
-		$now   = $plain ? self::text_value( $value ) : self::value( $key, $value );
+		$say   = function ( $v ) use ( $key, $plain ) {
+			$word = self::word( $key, $v );
+			return null !== $word ? $word : ( $plain ? self::text_value( $v ) : self::value( $key, $v ) );
+		};
+		$now = $say( $value );
 		if ( null === $now || '' === $now ) {
 			return null;
 		}
-		$was = null !== $before && is_scalar( $before ) && '' !== (string) $before ? ( $plain ? self::text_value( $before ) : self::value( $key, $before ) ) : '';
+		$was = null !== $before && is_scalar( $before ) && '' !== (string) $before ? $say( (string) $before ) : '';
 		return '' !== (string) $was && $was !== $now ? 'de ' . $was . ' a ' . $now : $now;
 	}
 
 	/** Un texto como lo lee la persona: sin etiquetas, entre comillas y casi completo. */
 	private static function text_value( $text ) {
 		$plain = trim( (string) preg_replace( '/\s+/u', ' ', self::strip( self::scalar( $text ) ) ) );
-		return '' === $plain ? null : '«' . self::clip( $plain, 600 ) . '»';
+		if ( '' === $plain ) {
+			return null;
+		}
+		// Completo hasta TEXT_MAX letras; lo que pase de ahí se cuenta, no se calla.
+		$rest = self::length( $plain ) - self::TEXT_MAX;
+		return $rest > 0 ? '«' . self::clip( $plain, self::TEXT_MAX ) . '» (y ' . $rest . ' letras más)' : '«' . self::clip( $plain, self::TEXT_MAX + 100 ) . '»';
 	}
+
+	/** Hasta cuántas letras de un texto se ven en «Ver detalles». */
+	const TEXT_MAX = 2000;
 
 	/** Un lote: lo nuevo con su nombre, lo que cambia con el nombre de cada uno y lo que se borra. */
 	private static function batch_rows( array $data, $new, array &$rows, &$more ) {
+		$coupon = 'Cupón nuevo' === $new;
 		foreach ( (array) ( is_array( $data['create'] ?? null ) ? $data['create'] : array() ) as $item ) {
-			$label = is_array( $item ) ? self::scalar( $item['name'] ?? ( $item['code'] ?? '' ) ) : '';
-			if ( '' !== trim( $label ) ) {
-				$rows[] = array( $new, '«' . self::clip( $label, 60 ) . '»' );
-			} else {
+			if ( ! is_array( $item ) ) {
 				++$more;
+				continue;
 			}
+			// Cada uno con su nombre, su precio (o su descuento) y si se publica (revisión del 2026-12-03).
+			$label = trim( self::scalar( $item['name'] ?? ( $item['code'] ?? '' ) ) );
+			$parts = array( '' !== $label ? '«' . self::clip( $label, 60 ) . '»' : 'sin nombre' );
+			$named = array( 'name', 'code' );
+			if ( $coupon ) {
+				if ( is_numeric( str_replace( ',', '', self::scalar( $item['amount'] ?? '' ) ) ) ) {
+					$parts[] = self::discount( $item['amount'], $item['discount_type'] ?? '' );
+					$named[] = 'amount';
+					$named[] = 'discount_type';
+				}
+			} else {
+				foreach ( array( 'regular_price' => 'precio normal ', 'sale_price' => 'precio de oferta ' ) as $key => $say ) {
+					if ( is_numeric( str_replace( ',', '', self::scalar( $item[ $key ] ?? '' ) ) ) ) {
+						$parts[] = $say . self::money( $item[ $key ] );
+						$named[] = $key;
+					}
+				}
+				$states  = array( 'publish' => 'se publica', 'future' => 'se publica en su fecha', 'draft' => 'en borrador', 'pending' => 'pendiente de revisión', 'private' => 'privado' );
+				$status  = strtolower( self::scalar( $item['status'] ?? 'draft' ) );
+				$parts[] = $states[ $status ] ?? 'en estado «' . self::clip( $status, 30 ) . '»';
+				$named[] = 'status';
+			}
+			$rows[] = array( $new, implode( ', ', $parts ) );
+			$more  += count( array_diff( array_map( 'strval', array_keys( $item ) ), $named ) );
 		}
 		foreach ( (array) ( is_array( $data['update'] ?? null ) ? $data['update'] : array() ) as $item ) {
 			if ( ! is_array( $item ) ) {
@@ -1365,11 +2113,30 @@ final class Digitalisimo_AI_Assistant_Card {
 					$rows[] = array( 'Forma de pago ' . $gateway, self::truthy( $value ) ? 'activa' : 'apagada' );
 				} elseif ( 'settings' === $key && is_array( $value ) ) {
 					foreach ( $value as $sub => $v ) {
-						$sub = (string) $sub;
+						$sub   = (string) $sub;
+						$label = ( isset( self::GATEWAY_SETTINGS[ $sub ] ) ? self::ucfirst( (string) preg_replace( '/^(el|la|los|las) /u', '', self::GATEWAY_SETTINGS[ $sub ] ) ) : 'Otro ajuste' ) . ' de ' . $gateway;
 						if ( preg_match( Digitalisimo_AI_Assistant_Tools::CARD_SECRETS, $sub ) ) {
 							$rows[] = array( 'Clave de ' . $gateway, '(oculto)' );
-						} elseif ( is_scalar( $v ) && null !== self::text_value( $v ) ) {
-							$rows[] = array( ( isset( self::GATEWAY_SETTINGS[ $sub ] ) ? self::ucfirst( (string) preg_replace( '/^(el|la|los|las) /u', '', self::GATEWAY_SETTINGS[ $sub ] ) ) : 'Otro ajuste' ) . ' de ' . $gateway, self::text_value( $v ) );
+						} elseif ( 'account_details' === $sub && is_array( $v ) ) {
+							// Cada cuenta que recibirá los pagos, en una fila (revisión del 2026-12-03).
+							list( $accounts, $m ) = self::accounts( $v );
+							foreach ( $accounts as $account ) {
+								$rows[] = array( 'Cuenta de ' . $gateway, $account );
+							}
+							if ( ! $accounts && ! $m ) {
+								$rows[] = array( 'Cuentas de ' . $gateway, 'ninguna: se quitan las que había' );
+							}
+							$more += $m;
+						} elseif ( 'enabled' === $sub ) {
+							$rows[] = array( 'Forma de pago ' . $gateway, self::truthy( $v ) ? 'activa' : 'apagada' );
+						} elseif ( is_scalar( $v ) || is_array( $v ) ) {
+							$word  = is_scalar( $v ) ? self::word( $sub, self::scalar( $v ), ! isset( self::GATEWAY_SETTINGS[ $sub ] ) ) : null;
+							$shown = null !== $word ? $word : ( is_array( $v ) ? self::listing( $v ) : ( is_bool( $v ) ? ( $v ? 'sí' : 'no' ) : self::text_value( $v ) ) );
+							if ( is_array( $v ) && '' === $shown && $v ) {
+								++$more;
+							} else {
+								$rows[] = array( $label, null === $shown || '' === $shown ? 'en blanco' : $shown );
+							}
 						} else {
 							++$more;
 						}
@@ -1382,7 +2149,8 @@ final class Digitalisimo_AI_Assistant_Card {
 		}
 		if ( 'setting' === $resource && array_key_exists( 'value', $data ) ) {
 			$label  = self::store_setting( $in['setting_id'] ?? '' );
-			$value  = is_scalar( $data['value'] ) ? self::text_value( $data['value'] ) : null;
+			$word   = is_scalar( $data['value'] ) ? self::word( self::scalar( $in['setting_id'] ?? '' ), self::scalar( $data['value'] ), '' === $label ) : null;
+			$value  = null !== $word ? $word : ( is_scalar( $data['value'] ) ? self::text_value( $data['value'] ) : null );
 			if ( null !== $value ) {
 				$rows[] = array( '' !== $label ? self::ucfirst( (string) preg_replace( '/^(el|la|los|las) /u', '', $label ) ) . ' de tu tienda' : 'Ajuste de tu tienda', $value );
 			} else {
@@ -1424,6 +2192,18 @@ final class Digitalisimo_AI_Assistant_Card {
 			}
 			if ( isset( $tracking['company'] ) && null !== self::text_value( $tracking['company'] ) ) {
 				$rows[] = array( 'Paquetería', self::text_value( $tracking['company'] ) );
+			}
+			// El enlace que recibe el cliente y el estado del pedido (revisión del 2026-12-03: no se veían).
+			if ( isset( $tracking['url'] ) && '' !== trim( self::scalar( $tracking['url'] ) ) ) {
+				$rows[] = array( 'Enlace de rastreo', self::address( self::scalar( $tracking['url'] ) ) );
+			}
+			$more += count( array_diff_key( $tracking, array( 'number' => 1, 'company' => 1, 'url' => 1 ) ) );
+			if ( isset( $sh['order_status'] ) && is_scalar( $sh['order_status'] ) && '' !== (string) $sh['order_status'] ) {
+				$status = strtolower( (string) preg_replace( '/^wc-/', '', (string) $sh['order_status'] ) );
+				$rows[] = array( 'Estado del pedido', self::ORDER_STATUS[ $status ] ?? '«' . self::clip( (string) $sh['order_status'], 40 ) . '»' );
+			}
+			if ( array_key_exists( 'customer_note', $sh ) ) {
+				$rows[] = array( 'Aviso al cliente por correo', self::truthy( $sh['customer_note'] ) ? 'sí' : 'no' );
 			}
 		}
 	}
@@ -1467,7 +2247,8 @@ final class Digitalisimo_AI_Assistant_Card {
 			} elseif ( ( 'post_title' === $key || 'title' === $key ) && is_scalar( $value ) && null !== self::text_value( $value ) ) {
 				$rows[] = array( 'Título', self::text_value( $value ) );
 			} else {
-				++$more;
+				// Lo demás con nombre llano (la frase lo nombra y puede decir «completo en «Ver detalles»»); si no, se cuenta.
+				self::field_rows( array( $key => $value ), '', array(), $rows, $more );
 			}
 		}
 	}
@@ -1491,7 +2272,7 @@ final class Digitalisimo_AI_Assistant_Card {
 				} elseif ( 'global-color-variable' === $type && ( $color = self::color( self::scalar( $op['value'] ?? '' ) ) ) ) {
 					$rows[] = '' !== $color[1] ? array( $label, $color[0], $color[1] ) : array( $label, $color[0] );
 				} elseif ( 'global-font-variable' === $type && '' !== ( $family = self::font_family( self::scalar( $op['value'] ?? '' ) ) ) ) {
-					$rows[] = array( $label, 'letra ' . $family );
+					$rows[] = array( $label, self::SITE_FONT === $family ? $family : 'letra ' . $family );
 				} else {
 					++$more;
 				}
@@ -1507,9 +2288,19 @@ final class Digitalisimo_AI_Assistant_Card {
 				$rows[] = array( $label, 'elementor/manage-classes' === $name ? 'se quita' : 'se le quita el estilo que tenía' );
 				continue;
 			}
+			$before                = $more;
 			list( $said, $swatch ) = self::css_words( self::scalar( $op['css'] ?? '' ), self::TAG_SIZES[ $tag ] ?? 16, $more );
 			if ( '' !== $said ) {
 				$rows[] = '' !== $swatch ? array( $label, $said, $swatch ) : array( $label, $said );
+			} elseif ( $before === $more ) {
+				// Un estilo vacío o de puro comentario no desaparece (revisión del 2026-12-03): vaciar con «reemplazar» quita
+				// el que tenía; lo demás se cuenta.
+				$bare = trim( (string) preg_replace( '#/\*.*?\*/#s', '', self::scalar( $op['css'] ?? '' ) ) );
+				if ( '' === $bare && 'replace' === strtolower( self::scalar( $op['mode'] ?? '' ) ) ) {
+					$rows[] = array( $label, 'elementor/manage-classes' === $name ? 'se le quita su diseño' : 'se le quita el estilo que tenía' );
+				} else {
+					++$more;
+				}
 			}
 		}
 	}
@@ -1614,7 +2405,8 @@ final class Digitalisimo_AI_Assistant_Card {
 		}
 		$parts = array();
 		if ( '' !== $family || $font ) {
-			$parts[] = 'letra ' . ( '' !== $family ? $family : array_shift( $font ) );
+			$first   = '' !== $family ? $family : array_shift( $font );
+			$parts[] = self::SITE_FONT === $first ? $first : 'letra ' . $first;
 			$parts   = array_merge( $parts, $font );
 		}
 		// El color de la letra antes que el fondo, como lo diría una persona; la muestrita, del primero que se dice.
@@ -1622,8 +2414,13 @@ final class Digitalisimo_AI_Assistant_Card {
 	}
 
 	/** «Lato», «sin remates»… o '' si no es un nombre de letra que se pueda decir. */
+	const SITE_FONT = 'la misma letra del sitio';
+
 	private static function font_family( $value ) {
 		$first   = trim( explode( ',', (string) $value )[0], " \t\n\r\"'" );
+		if ( in_array( strtolower( $first ), array( 'inherit', 'initial', 'unset', 'revert' ), true ) ) {
+			return self::SITE_FONT;
+		}
 		$generic = array( 'sans-serif' => 'sin remates', 'serif' => 'con remates', 'monospace' => 'de máquina de escribir', 'cursive' => 'manuscrita', 'system-ui' => 'del sistema' );
 		if ( isset( $generic[ strtolower( $first ) ] ) ) {
 			return $generic[ strtolower( $first ) ];
@@ -1650,7 +2447,14 @@ final class Digitalisimo_AI_Assistant_Card {
 		}
 		if ( preg_match( '/^#?([0-9a-f]{6})([0-9a-f]{2})?$/', $v, $m ) ) {
 			$rgb = array( hexdec( substr( $m[1], 0, 2 ) ), hexdec( substr( $m[1], 2, 2 ) ), hexdec( substr( $m[1], 4, 2 ) ) );
-		} elseif ( preg_match( '/^rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})\s*([,\/]\s*[\d.]+%?\s*)?\)$/', $v, $m ) ) {
+			if ( isset( $m[2] ) && '00' === $m[2] ) {
+				return array( 'transparente', '' );
+			}
+		} elseif ( preg_match( '/^rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})\s*(?:[,\/]\s*([\d.]+)(%?)\s*)?\)$/', $v, $m ) ) {
+			// Con alfa 0 no se ve: «transparente» (revisión del 2026-12-03: rgba(0,0,0,0) salía como «negro»).
+			if ( isset( $m[4] ) && '' !== $m[4] && 0.0 === (float) $m[4] ) {
+				return array( 'transparente', '' );
+			}
 			$rgb = array( min( 255, (int) $m[1] ), min( 255, (int) $m[2] ), min( 255, (int) $m[3] ) );
 		} else {
 			return null;

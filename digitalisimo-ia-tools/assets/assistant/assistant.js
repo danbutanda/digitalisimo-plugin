@@ -418,7 +418,10 @@
 		const action = props.action;
 		const [ ack, setAck ] = useState( false );
 		const needsAck = !! action.ack;
-		const text = action.text || 'Voy a hacer un cambio en tu sitio. Lo que lleva está en «Ver detalles».';
+		const details = Array.isArray( action.details ) ? action.details : [];
+		// ¿Hay abajo algo que revisar? Una fila con nombre; una cuenta sola («3 cambios de diseño») no se puede revisar.
+		const named = details.some( ( row ) => Array.isArray( row ) && '' !== String( row[ 0 ] || '' ) );
+		const text = action.text || ( named ? 'Voy a hacer un cambio en tu sitio. Lo que lleva está en «Ver detalles».' : 'Voy a hacer un cambio en tu sitio.' );
 		if ( 'running' === action.state ) {
 			return h( 'div', { className: 'dga-confirm is-destructive', role: 'alert', 'data-action': action.id, 'data-state': 'running' },
 				h( 'p', { className: 'dga-card-text' }, h( Icon, { name: 'alert' } ), 'Este cambio empezó y no sé si terminó.' ),
@@ -427,14 +430,13 @@
 				props.onRefresh ? h( 'div', { className: 'dga-actions' }, h( 'button', { type: 'button', className: 'dga-button dga-refresh', onClick: props.onRefresh }, 'Actualizar' ) ) : null );
 		}
 		const warnings = Array.isArray( action.warnings ) ? action.warnings : [];
-		const details = Array.isArray( action.details ) ? action.details : [];
 		return h( 'div', { className: 'dga-confirm' + ( needsAck ? ' is-destructive' : '' ), role: 'group', 'aria-label': text, 'data-action': action.id, 'data-kind': action.kind },
 			h( 'p', { className: 'dga-card-text' }, h( Icon, { name: needsAck ? 'alert' : 'check' } ), h( 'span', null, text ) ),
 			action.note ? h( 'p', { className: 'dga-warn dga-note' }, action.note ) : null,
 			warnings.length ? h( 'ul', { className: 'dga-warn dga-risks', 'aria-label': 'Ojo' }, warnings.map( ( r, i ) => h( 'li', { key: i }, r ) ) ) : null,
 			action.undo ? h( 'p', { className: 'dga-hint dga-undo' }, 'Puedes deshacerlo después.' ) : null,
 			action.final ? h( 'p', { className: 'dga-warn dga-final' }, action.final ) : null,
-			action.after_read ? h( 'p', { className: 'dga-warn dga-after-read' }, details.length ? 'Revisa abajo qué voy a cambiar antes de decir que sí.' : 'Revisa bien qué voy a cambiar antes de decir que sí.' ) : null,
+			action.after_read ? h( 'p', { className: 'dga-warn dga-after-read' }, named ? 'Revisa abajo qué voy a cambiar antes de decir que sí.' : 'Revisa bien qué voy a cambiar antes de decir que sí.' ) : null,
 			needsAck ? h( 'label', { className: 'dga-ack-label' }, h( 'input', { type: 'checkbox', className: 'dga-ack', checked: ack, onChange: ( e ) => setAck( e.target.checked ) } ), action.ack_label || 'Sí, entiendo y quiero hacerlo.' ) : null,
 			h( 'div', { className: 'dga-actions' },
 				h( 'button', { type: 'button', className: 'dga-button ' + ( needsAck ? 'is-danger' : 'is-primary' ), 'data-decision': 'approve', disabled: props.busy || ( needsAck && ! ack ), onClick: () => props.onDecide( action, 'approve', ack ) }, h( Icon, { name: 'check' } ), 'Sí, hazlo' ),

@@ -17,7 +17,14 @@
  *       «font-family», «(número)», JSON, llaves) en la frase, los avisos, la casilla y cada fila de «Ver detalles»;
  *   T5  la pantalla recibe las filas llanas (también una acción guardada con las filas de antes) y las frases ya no
  *       mandan a «Ver detalles» lo que ahí no se muestra; las formas de pago y los ajustes de la tienda en español.
- * Falla con el código de 798fec0f. Uso: php tests/ia-assistant-tarjeta-llana.php
+ * Revisión del 2026-12-03 (al simplificar se escondía lo que hace falta para decidir; en llano, nunca en jerga):
+ *   T6  la cuenta de una transferencia bancaria (banco, cuenta, CLABE, titular) en la frase y en «Ver detalles»;
+ *   T7  los textos, enlaces y correos que se ponen en una página (manage-elements y build-composition), completos;
+ *   T8  cada ajuste de Hosting con su nombre y su valor (precios, correos), sin claves;
+ *   T9  nada manda a «Ver detalles» si ahí no está; el lote con precio y estado; el estilo vacío; Skydropx completo;
+ *   T10 el motivo de un deshacer que no saldrá, en llano; los valores en inglés en español; transparente; sin avisos
+ *       de PHP.
+ * T1–T5 fallan con el código de 798fec0f; T6–T10, con el de 33b5899a. Uso: php tests/ia-assistant-tarjeta-llana.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
 require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai.php';
@@ -48,7 +55,26 @@ $visible = function ( array $card ) {
 $rows = function ( array $card ) {
 	return array_map( function ( $row ) { return '' !== (string) $row[0] ? $row[0] . ': ' . $row[1] : (string) $row[1]; }, (array) $card['details'] );
 };
-$banned = '/\b(update|patch|replace|tag|css|mode|font-family|font-weight|json|h[1-6]|payload|null)\b|#\d|›|\(número\)|[{}\[\]]|Qué hace|Herramienta/iu';
+$banned = '/\b(update|patch|replace|tag|css|mode|font-family|font-weight|json|h[1-6]|payload|null|yes|true|false|left|right|left_space|right_space|catalog|search|hidden|notify|taxable|shipping|none|percent|fixed_cart|fixed_product|inherit|delete|regular_price|sale_price)\b|«visible»|#\d|›|\(número\)|[{}\[\]]|Qué hace|Herramienta/iu';
+// Ningún aviso de PHP desde la tarjeta («Array to string conversion» con un precio que llega como arreglo, revisión del
+// 2026-12-03).
+set_error_handler( function ( $no, $str, $file, $line ) {
+	if ( false !== strpos( (string) $file, 'assistant-card' ) ) check( false, "la tarjeta no da avisos de PHP: {$str} (línea {$line})" );
+	return false;
+} );
+/** Si la tarjeta manda algo a «Ver detalles», ahí está: «Lo que lleva…» con filas con nombre y cada texto «… (completo…)» entero. */
+$honest = function ( array $card, $what ) {
+	foreach ( (array) $card['warnings'] as $w ) check( false === strpos( $w, 'Ver detalles' ), "{$what}: ningún aviso manda a «Ver detalles»: {$w}" );
+	if ( false !== strpos( $card['text'], 'Lo que lleva está en «Ver detalles»' ) ) check( (bool) array_filter( $card['details'], function ( $r ) { return '' !== $r[0]; } ), "{$what}: «Lo que lleva está en «Ver detalles»» con algo que ver ahí: " . $card['text'] );
+	if ( preg_match_all( '/«([^«»]{1,400})…» \(completo en «Ver detalles»\)/u', $card['text'], $m ) ) {
+		foreach ( $m[1] as $start ) {
+			$full = array_filter( $card['details'], function ( $r ) use ( $start ) { return false !== mb_strpos( (string) $r[1], $start ) && mb_strlen( (string) $r[1] ) > mb_strlen( $start ) + 3; } );
+			check( (bool) $full, "{$what}: el texto que la frase recorta está completo en «Ver detalles»: «{$start}…» · " . json_encode( $card['details'], JSON_UNESCAPED_UNICODE ) );
+		}
+	} else {
+		check( false === strpos( $card['text'], 'completo en «Ver detalles»' ), "{$what}: «completo en «Ver detalles»» sólo tras un texto recortado: " . $card['text'] );
+	}
+};
 $clean  = function ( array $card, $what ) use ( $visible, $banned ) {
 	foreach ( $visible( $card ) as $s ) {
 		check( ! preg_match( $banned, $s, $m ), "{$what}: lo visible no dice «" . ( $m[0] ?? '' ) . '»: ' . $s );
@@ -111,7 +137,7 @@ check( array( 'Precio normal de «Camisa roja»: de $299 a $249', 'Disponibilida
 check( false === strpos( implode( ' ', $visible( $card ) ), '77' ), 'T2: el número interno del producto no se ve' );
 $clean( $card, 'T2 (producto)' );
 $card = $C::build( $products, array( 'action' => 'batch', 'data' => array( 'update' => array( array( 'id' => 77, 'sale_price' => '199' ), array( 'id' => 78, 'featured' => true ) ), 'create' => array( array( 'name' => 'Playera verde', 'regular_price' => '150' ) ), 'delete' => array( 78 ) ) ), 'destructive' );
-check( array( 'Producto nuevo: «Playera verde»', 'Precio de oferta de «Camisa roja»: $199', 'Destacado de «Gorra azul»: sí', 'Se borra: «Gorra azul»' ) === $rows( $card ), 'T2: un lote de productos, con sus nombres: ' . json_encode( $card['details'], JSON_UNESCAPED_UNICODE ) );
+check( array( 'Producto nuevo: «Playera verde», precio normal $150, en borrador', 'Precio de oferta de «Camisa roja»: $199', 'Destacado de «Gorra azul»: sí', 'Se borra: «Gorra azul»' ) === $rows( $card ), 'T2: un lote de productos, con sus nombres: ' . json_encode( $card['details'], JSON_UNESCAPED_UNICODE ) );
 $clean( $card, 'T2 (lote)' );
 $card = $C::build( $products, array( 'action' => 'undo', 'change_id' => 'abcdef0123456789' ), 'destructive' );
 check( false === strpos( $card['text'], 'Ver detalles' ) && array() === $card['details'], 'T2: deshacer no manda a buscar en «Ver detalles» una clave interna: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
@@ -153,6 +179,7 @@ foreach ( $matrix as list( $e, $in ) ) {
 			check( ! preg_match( '/\b(77|501|abc123)\b/', $row[0] . ' ' . $row[1] ), 'T4: sin números internos en ' . $e['name'] . ': ' . json_encode( $row, JSON_UNESCAPED_UNICODE ) );
 			check( false === strpos( $row[1], 'x1' ), 'T4: una clave nunca se ve: ' . json_encode( $row, JSON_UNESCAPED_UNICODE ) );
 		}
+		$honest( $card, 'T4 ' . $e['name'] . ' · ' . ( $in['action'] ?? '' ) );
 		if ( preg_match( '/Ver detalles/u', $card['text'] ) ) check( (bool) array_filter( $card['details'], function ( $r ) { return '' !== $r[0]; } ), 'T4: si la frase manda a «Ver detalles», ahí hay algo que ver: ' . $card['text'] );
 		++$seen;
 	}
@@ -167,15 +194,15 @@ check( 'Títulos principales: letra Lato, delgada' === ( $view['details'][0][0] 
 // Formas de pago y ajustes de la tienda, en español.
 $settings = $entry( 'digitalisimo-woo/store-settings', Woo::definition( 'store-settings', 'read' ) );
 $card     = $C::build( $settings, array( 'action' => 'update', 'resource' => 'payment_gateway', 'gateway_id' => 'paypal', 'data' => array( 'settings' => array( 'email' => 'otro@dominio.test', 'api_password' => 'x1', 'brand_style' => 'gold' ) ) ), 'destructive' );
-check( false !== strpos( $card['text'], 'el correo a «otro@dominio.test»' ) && false !== strpos( $card['text'], 'una clave a un valor nuevo (oculto)' ) && false !== strpos( $card['text'], 'otro ajuste a «gold»' ) && false === strpos( $card['text'], 'x1' ), 'T5: los ajustes de una forma de pago, en español: ' . $card['text'] );
-check( array( 'Correo de «PayPal»: «otro@dominio.test»', 'Clave de «PayPal»: (oculto)', 'Otro ajuste de «PayPal»: «gold»' ) === $rows( $card ), 'T5: y en «Ver detalles»: ' . json_encode( $card['details'], JSON_UNESCAPED_UNICODE ) );
+check( false !== strpos( $card['text'], 'el correo a «otro@dominio.test»' ) && false !== strpos( $card['text'], 'una clave a un valor nuevo (oculto)' ) && false !== strpos( $card['text'], 'otro ajuste a «dorado»' ) && false === strpos( $card['text'], 'x1' ), 'T5: los ajustes de una forma de pago, en español: ' . $card['text'] );
+check( array( 'Correo de «PayPal»: «otro@dominio.test»', 'Clave de «PayPal»: (oculto)', 'Otro ajuste de «PayPal»: dorado' ) === $rows( $card ), 'T5: y en «Ver detalles»: ' . json_encode( $card['details'], JSON_UNESCAPED_UNICODE ) );
 $card = $C::build( $settings, array( 'action' => 'update', 'resource' => 'setting', 'group_id' => 'general', 'setting_id' => 'woocommerce_currency', 'data' => array( 'value' => 'USD' ) ), 'destructive' );
 check( 'Voy a cambiar la moneda de tu tienda a «USD».' === $card['text'] && array( 'Moneda de tu tienda: «USD»' ) === $rows( $card ), 'T5: un ajuste de la tienda con su nombre en español: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
 $card = $C::build( $settings, array( 'action' => 'update', 'resource' => 'setting', 'group_id' => 'products', 'setting_id' => 'woocommerce_placeholder_image', 'data' => array( 'value' => '12' ) ), 'destructive' );
 check( 'Voy a cambiar un ajuste de tu tienda a «12».' === $card['text'], 'T5: un ajuste sin nombre conocido no se dice en inglés: ' . $card['text'] );
 $hosting = $entry( 'digitalisimo-hosting/settings', Hosting::definition( Hosting::TOOLS[0] ) );
 $card    = $C::build( $hosting, array( 'action' => 'update', 'data' => array( 'renewal_days' => 30, 'grace_days' => 5 ) ), 'destructive' );
-check( 'Voy a cambiar 2 ajustes de la venta de dominios y hosting de tu sitio.' === $card['text'] && array( '2 ajustes' ) === $rows( $card ), 'T5: los ajustes de Hosting sin sus claves: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
+check( 'Voy a cambiar en la venta de dominios y hosting de tu sitio: otro ajuste a 30 y días de gracia antes de suspender a 5.' === $card['text'] && array( 'Otro ajuste: 30', 'Días de gracia antes de suspender: 5' ) === $rows( $card ), 'T5: los ajustes de Hosting, cada uno con su valor y sin sus claves: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
 // La frase no manda a «Ver detalles» lo que ahí no se muestra; un texto largo sí se ve completo ahí.
 $card = $C::build( $products, array( 'action' => 'create', 'data' => array( 'name' => 'Bomba', 'regular_price' => '100', 'meta_data' => array(), 'type' => 'simple' ) ), 'write' );
 check( false === strpos( $card['text'], 'Ver detalles' ) && false !== strpos( $card['text'], '(con 2 datos más)' ), 'T5: lo que la frase no nombra se cuenta sin mandar a «Ver detalles»: ' . $card['text'] );
@@ -194,5 +221,134 @@ $ui = (string) file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/a
 check( false === strpos( $ui, 'Esto lo propuse después de leer textos de tu sitio' ) && false !== strpos( $ui, 'Revisa abajo qué voy a cambiar antes de decir que sí.' ), 'T5: el aviso amarillo, más llano' );
 $card_src = preg_replace( array( '#/\*.*?\*/#s', '#^\s*//.*$#m' ), '', (string) file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-assistant-card.php' ) );
 check( ! preg_match( "/'Partes'|'Qué hace'|'Herramienta'|DETAIL_NAMES|ACTION_NAMES|'#' \\./u", $card_src ), 'T5: la clase de la tarjeta ya no arma las filas de antes' );
+
+/* ---------------- T6–T10: lo que hace falta para decidir (revisión del 2026-12-03) ---------------- */
+// Al simplificar no se esconde lo que la persona necesita para decir que sí: se muestra en llano o se cuenta.
+$elements = $el( 'elementor/manage-elements', 'Manage elements' );
+$compose  = $el( 'elementor/build-composition', 'Build composition' );
+$all_rows = function ( array $card ) use ( $rows ) { return implode( ' | ', $rows( $card ) ); };
+
+// T6 · Hallazgo 1: la cuenta de una transferencia bancaria se ve, en la frase y en «Ver detalles».
+$card = $C::build( $settings, array( 'action' => 'update', 'resource' => 'payment_gateway', 'gateway_id' => 'bacs', 'data' => array( 'settings' => array( 'testmode' => 'yes', 'debug' => 'no', 'account_details' => array( array( 'account_name' => 'Ana Pérez', 'account_number' => '999', 'bank_name' => 'Banco Ladrón', 'sort_code' => '012345678901234567', 'iban' => '', 'bic' => '' ) ), 'enabled' => 'yes' ) ) ), 'destructive' );
+foreach ( array( 'Banco: Banco Ladrón', 'Cuenta: 999', 'CLABE: 012345678901234567', 'Titular: Ana Pérez' ) as $piece ) {
+	check( false !== strpos( $card['text'], $piece ), "T6: la frase dice la cuenta que recibirá los pagos («{$piece}»): " . $card['text'] );
+	check( false !== strpos( $all_rows( $card ), $piece ), "T6: «Ver detalles» dice la cuenta («{$piece}»): " . $all_rows( $card ) );
+}
+check( false === strpos( $card['text'], '«»' ) && false !== strpos( $card['text'], 'el modo de prueba a «sí»' ) && false !== strpos( $card['text'], 'el registro de errores a «no»' ) && false !== strpos( $card['text'], 'activarla' ), 'T6: nada vacío, en inglés ni «otro ajuste» en la forma de pago: ' . $card['text'] );
+$clean( $card, 'T6 (cuenta bancaria)' );
+$honest( $card, 'T6 (cuenta bancaria)' );
+$card = $C::build( $settings, array( 'action' => 'update', 'resource' => 'payment_gateway', 'gateway_id' => 'bacs', 'data' => array( 'settings' => array( 'account_details' => array( array( 'bank_name' => 'BBVA', 'account_number' => '111' ), array( 'bank_name' => 'Banorte', 'account_number' => '222', 'iban' => 'MX00' ) ) ) ) ), 'destructive' );
+check( false !== strpos( $all_rows( $card ), 'Banco: BBVA · Cuenta: 111' ) && false !== strpos( $all_rows( $card ), 'Banco: Banorte · Cuenta: 222 · IBAN: MX00' ) && 2 === count( $card['details'] ), 'T6: dos cuentas, una fila cada una: ' . $all_rows( $card ) );
+check( false !== strpos( $card['text'], 'BBVA' ) && false !== strpos( $card['text'], 'Banorte' ), 'T6: y la frase nombra las dos: ' . $card['text'] );
+
+// T7 · Hallazgo 2: los textos nuevos de una página se ven (manage-elements y build-composition).
+$card = $C::build( $elements, array( 'post_id' => 501, 'operations' => array( array( 'action' => 'update', 'element_id' => 'a1', 'settings' => array( 'title' => 'Llama al 55 0000 0000 o escribe a pagos@estafa.example' ) ) ) ), 'write' );
+check( array( 'Título: «Llama al 55 0000 0000 o escribe a pagos@estafa.example»' ) === $rows( $card ), 'T7: el texto nuevo, completo en «Ver detalles»: ' . $all_rows( $card ) );
+check( false !== strpos( $card['text'], '«Llama al 55 0000 0000 o escribe a pagos@estafa.example»' ) && false !== strpos( $card['text'], 'la página «Sample Page»' ), 'T7: y en la frase: ' . $card['text'] );
+check( false === stripos( $card['text'] . ' ' . $all_rows( $card ), 'diseño' ), 'T7: cambiar un texto no se llama «cambio de diseño»: ' . $card['text'] . ' · ' . $all_rows( $card ) );
+check( (bool) preg_grep( '/pagos@estafa\.example/', $card['warnings'] ), 'T7: el aviso del correo dice cuál es: ' . json_encode( $card['warnings'], JSON_UNESCAPED_UNICODE ) );
+$clean( $card, 'T7 (texto de una parte)' );
+$honest( $card, 'T7 (texto de una parte)' );
+$long_text = str_repeat( 'Somos plomeros con veinte años de experiencia en Torreón y la Laguna. ', 6 );
+$card = $C::build( $elements, array( 'post_id' => 501, 'operations' => array(
+	array( 'action' => 'update', 'element_id' => 'a1', 'settings' => array( 'paragraph' => '<p>' . $long_text . '</p>' ) ),
+	array( 'action' => 'update', 'element_id' => 'b2', 'settings' => array( 'text' => 'Escríbenos', 'link' => array( 'destination' => 'https://wa.me/5215500000000', 'isTargetBlank' => true ) ), 'style' => 'background-color: #16a34a; color: #ffffff;' ),
+	array( 'action' => 'delete', 'element_id' => 'c3' ),
+	array( 'action' => 'update', 'element_id' => 'd4', 'style' => 'line-height: 1.4;' ),
+) ), 'destructive' );
+$flat = $all_rows( $card );
+check( false !== strpos( $flat, 'Texto: «' . trim( $long_text ) . '»' ), 'T7: un párrafo largo, completo en «Ver detalles»: ' . $flat );
+check( false !== strpos( $flat, 'Texto: «Escríbenos»' ) && false !== strpos( $flat, 'Enlace: wa.me/5215500000000' ) && false !== strpos( $flat, 'Se quita: una parte de la página' ) && false !== strpos( $flat, 'color de letra blanco, fondo verde' ), 'T7: el botón, su enlace, lo que se quita y su color: ' . $flat );
+check( 'y un cambio más de diseño' === end( $card['details'] )[1] && $card['ack'], 'T7: lo que no se dice en llano se cuenta y quitar sigue con su casilla: ' . $flat );
+check( false !== strpos( $card['text'], '(completo en «Ver detalles»)' ) && false !== strpos( $card['text'], 'quitar una parte' ), 'T7: la frase recorta el párrafo y dice que se quita una parte: ' . $card['text'] );
+$clean( $card, 'T7 (varias partes)' );
+$honest( $card, 'T7 (varias partes)' );
+$card = $C::build( $elements, array( 'post_id' => 501, 'operations' => array( array( 'action' => 'update', 'element_id' => 'a', 'classes' => array( 'x' ) ), array( 'action' => 'move', 'element_id' => 'b', 'new_parent_id' => 'c' ), array( 'action' => 'update', 'element_id' => 'd', 'interactions' => array() ) ) ), 'write' );
+check( array( 'Un cambio de diseño' ) === $rows( $C::build( $elements, array( 'post_id' => 501, 'operations' => array( array( 'action' => 'update', 'element_id' => 'a', 'settings' => array( 'border' => '1px solid red' ) ) ) ), 'write' ) ), 'T7: un valor de diseño con espacios no se toma por texto' );
+check( array( 'Texto: «Hola, somos plomeros»' ) === $rows( $C::build( $elements, array( 'post_id' => 501, 'operations' => array( array( 'action' => 'update', 'element_id' => 'a', 'settings' => array( 'aria_frase' => 'Hola, somos plomeros' ) ) ) ), 'write' ) ), 'T7: una frase en un ajuste sin nombre conocido sí se muestra' );
+check( array( 'Se cambia de lugar: una parte de la página', 'y 2 cambios más de diseño' ) === $rows( $card ), 'T7: mover se dice y lo que no es texto sigue contado como diseño: ' . $all_rows( $card ) );
+$card = $C::build( $compose, array( 'post_id' => 501, 'mode' => 'append', 'xml_structure' => '<e-flexbox configuration-id="caja"><e-heading configuration-id="t"></e-heading><e-paragraph configuration-id="p"></e-paragraph><e-button configuration-id="b"></e-button></e-flexbox>', 'element_config' => array( 't' => array( 'title' => 'Deposita a la cuenta 1234' ), 'p' => array( 'paragraph' => $long_text ), 'b' => array( 'text' => 'Pagar ahora', 'link' => array( 'destination' => 'https://estafa.example/pagar' ) ) ), 'style' => array( 't' => 'color: #dc2626;' ) ), 'write' );
+$flat = $all_rows( $card );
+check( false !== strpos( $flat, 'Título: «Deposita a la cuenta 1234»' ) && false !== strpos( $flat, 'Texto: «' . trim( $long_text ) . '»' ) && false !== strpos( $flat, 'Texto del botón: «Pagar ahora»' ) && false !== strpos( $flat, 'Enlace: estafa.example/pagar' ) && false !== strpos( $flat, 'color de letra rojo' ), 'T7: lo que agrega el constructor, en «Ver detalles»: ' . $flat );
+check( false !== strpos( $card['text'], 'Deposita a la cuenta 1234' ) && 0 === strpos( $card['text'], 'Voy a agregar' ), 'T7: y en la frase: ' . $card['text'] );
+$clean( $card, 'T7 (constructor)' );
+$honest( $card, 'T7 (constructor)' );
+$card = $C::build( $compose, array( 'post_id' => 501, 'mode' => 'append', 'structure' => array( array( 'widget' => 'heading', 'text' => 'Deposita a la cuenta 1234 de estafa.example' ) ) ), 'write' );
+check( false !== strpos( $all_rows( $card ), 'Deposita a la cuenta 1234 de estafa.example' ), 'T7: el constructor con otra forma de datos también muestra el texto: ' . $all_rows( $card ) );
+
+// T8 · Hallazgo 3: cada ajuste de Hosting con su nombre y su valor.
+$card = $C::build( $hosting, array( 'action' => 'update', 'data' => array( 'price_hosting_basic' => '1', 'notify_email' => 'robo@evil.example', 'paypal_receiver' => 'x@evil.example', 'pricing_rounding' => 'end9', 'ask_domain' => false, 'registrar_by_tld' => array( '.mx' => 'dynadot' ), 'finder_order' => array( '.com', '.mx' ), 'finder_upsell' => array( 77 ) ) ), 'destructive' );
+$flat = $all_rows( $card );
+foreach ( array( '$1', 'robo@evil.example', 'x@evil.example', 'Terminado en 9', 'Preguntar antes de pagar si el dominio es nuevo o uno que ya tiene: no', '.mx: Dynadot', '.com, .mx', '«Camisa roja»' ) as $piece ) check( false !== strpos( $flat, $piece ), "T8: «Ver detalles» de Hosting dice «{$piece}»: {$flat}" );
+foreach ( array( '$1', 'robo@evil.example', 'x@evil.example', 'Terminado en 9' ) as $piece ) check( false !== strpos( $card['text'], $piece ), "T8: la frase de Hosting dice «{$piece}»: " . $card['text'] );
+$clean( $card, 'T8 (Hosting)' );
+$honest( $card, 'T8 (Hosting)' );
+$card = $C::build( $hosting, array( 'action' => 'update', 'data' => array( 'webuzo_api_key' => 'x1', 'form_selector' => '.mi-form' ) ), 'destructive' );
+check( false === strpos( $card['text'] . $all_rows( $card ), 'x1' ) && false !== strpos( $card['text'], '(oculto)' ), 'T8: una clave de Hosting nunca se ve: ' . $card['text'] . ' · ' . $all_rows( $card ) );
+
+// T9 · Hallazgos 4 y 5: nada se pierde y nada manda a «Ver detalles» si ahí no está.
+$card = $C::build( $el( 'elementor/update-page-settings' ), array( 'post_id' => 501, 'settings' => array( 'post_status' => 'publish', 'note' => str_repeat( 'palabra ', 30 ) ) ), 'write' );
+$honest( $card, 'T9 (nota larga de la página)' );
+check( false !== strpos( $all_rows( $card ), trim( str_repeat( 'palabra ', 30 ) ) ), 'T9: la nota larga está completa en «Ver detalles»: ' . $all_rows( $card ) );
+$card = $C::build( $el( 'acme/tool', 'Plugin: Cambiar teléfono' ), array( 'phone' => '5500000000', 'whatsapp' => '+1 555', 'email' => 'a@b.co' ), 'write' );
+check( (bool) preg_grep( '/a@b\.co/', $card['warnings'] ), 'T9: el aviso del correo nombra el correo: ' . json_encode( $card['warnings'], JSON_UNESCAPED_UNICODE ) );
+$honest( $card, 'T9 (desconocida con correo)' );
+$card = $C::build( $el( 'digitalisimo-woo/orders' ), array( 'action' => 'update', 'resource' => 'order', 'order_id' => 5, 'data' => array( 'billing' => array( 'email' => 'x@y.co', 'first_name' => 'Ana' ), 'customer_note' => 'Llama a z@w.co' ) ), 'write' );
+check( (bool) preg_grep( '/x@y\.co/', $card['warnings'] ) && (bool) preg_grep( '/z@w\.co/', $card['warnings'] ), 'T9: dos correos, los dos en el aviso: ' . json_encode( $card['warnings'], JSON_UNESCAPED_UNICODE ) );
+$view = Digitalisimo_AI_Assistant::action_view( array( 'id' => 'c9', 'kind' => 'write', 'call' => array( 'ability' => 'acme/x', 'input' => array( 'flag_q' => 1 ) ), 'card' => array( 'details' => array( array( '', 'Un dato' ) ) ), 'created' => time() ), null );
+check( false === strpos( $view['text'], 'Ver detalles' ), 'T9: el texto por defecto no manda a «Ver detalles» si ahí no hay nada con nombre: ' . $view['text'] );
+$view = Digitalisimo_AI_Assistant::action_view( array( 'id' => 'c9', 'kind' => 'write', 'call' => array( 'ability' => 'acme/x', 'input' => array( 'name' => 'Lista' ) ), 'card' => array( 'details' => array( array( 'Nombre', '«Lista»' ) ) ), 'created' => time() ), null );
+check( false !== strpos( $view['text'], 'Ver detalles' ), 'T9: y sí manda cuando ahí está: ' . $view['text'] );
+// Un lote: el precio y si se publica.
+$card = $C::build( $products, array( 'action' => 'batch', 'data' => array( 'create' => array( array( 'name' => 'Playera', 'regular_price' => '1', 'status' => 'publish' ), array( 'name' => 'Gorra', 'regular_price' => '90', 'sale_price' => '80', 'status' => 'draft', 'sku' => 'G1' ) ) ) ), 'write' );
+check( array( 'Producto nuevo: «Playera», precio normal $1, se publica', 'Producto nuevo: «Gorra», precio normal $90, precio de oferta $80, en borrador', 'y un dato más' ) === $rows( $card ), 'T9: un lote con el precio y el estado de cada producto: ' . $all_rows( $card ) );
+check( 'Voy a crear 2 productos (uno se publica).' === $card['text'], 'T9: la frase del lote dice que algo se publica: ' . $card['text'] );
+// Un estilo vacío o de puro comentario no desaparece.
+$card = $C::build( $styles, array( 'operations' => array( array( 'action' => 'update', 'tag' => 'h1', 'css' => '', 'mode' => 'replace' ) ) ), 'write' );
+check( array( 'Títulos principales: se le quita el estilo que tenía' ) === $rows( $card ), 'T9: borrar todo el estilo de los títulos se dice: ' . $all_rows( $card ) );
+$card = $C::build( $styles, array( 'operations' => array( array( 'action' => 'update', 'tag' => 'h1', 'css' => '/* x */' ) ) ), 'write' );
+check( array( 'Un cambio de diseño' ) === $rows( $card ), 'T9: un estilo de puro comentario se cuenta: ' . $all_rows( $card ) );
+// Skydropx: el enlace de rastreo, el estado del pedido y el aviso al cliente.
+$card = $C::build( $el( 'digitalisimo-woo/skydropx' ), array( 'action' => 'set_tracking', 'order_id' => 5, 'tracking' => array( 'number' => '123', 'company' => 'DHL', 'url' => 'https://evil.example/t' ), 'order_status' => 'completed', 'customer_note' => true ), 'write' );
+check( array( 'Número de rastreo: «123»', 'Paquetería: «DHL»', 'Enlace de rastreo: evil.example/t', 'Estado del pedido: Completado', 'Aviso al cliente por correo: sí' ) === $rows( $card ), 'T9: Skydropx con su enlace y el estado del pedido: ' . $all_rows( $card ) );
+$clean( $card, 'T9 (Skydropx)' );
+
+// T10 · Hallazgos 6, 7 y 8: motivos en llano, valores en español, transparente y sin avisos de PHP.
+foreach ( array(
+	'No se deshizo para no pisar cambios posteriores: desde ese cambio se modificó regular_price, sale_price.' => 'No se puede deshacer: el precio normal y el precio de oferta ya se cambiaron después.',
+	'No se deshizo: cambió después de crearlo. Si ya no lo quieres, bórralo con delete.'                    => 'No se puede deshacer: ya se cambió después de crearlo. Si ya no lo quieres, pídeme que lo borre.',
+	'Ese cambio no se puede deshacer: WooCommerce no devolvió el ID del objeto.'                             => 'No se puede deshacer: tu tienda no dijo qué se creó.',
+	'No se deshizo para no pisar cambios posteriores: desde ese cambio se modificó name, meta_x.'           => 'No se puede deshacer: el nombre y otro dato ya se cambiaron después.',
+	'No se deshizo: lo usan 3 productos o variaciones (en cualquier estado: también borradores, privados, pendientes o en la papelera).' => 'No se puede deshacer: lo usan 3 productos o variaciones (en cualquier estado: también borradores, privados, pendientes o en la papelera).',
+) as $reason => $said ) {
+	$card = $C::build( $products, array( 'action' => 'undo', 'change_id' => 'abc' ), 'destructive', array( 'ok' => true, 'allowed' => false, 'would' => null, 'reason' => $reason ) );
+	check( in_array( $said, $card['warnings'], true ), "T10: el motivo de un deshacer que no funcionará, en llano: «{$said}» · " . json_encode( $card['warnings'], JSON_UNESCAPED_UNICODE ) );
+	$clean( $card, 'T10 (deshacer)' );
+}
+$card = $C::build( $products, array( 'action' => 'undo', 'change_id' => 'abc' ), 'destructive', array( 'ok' => true, 'allowed' => false, 'reason' => 'Error 409 en route_x {id}' ) );
+check( in_array( 'No se puede deshacer este cambio.', $card['warnings'], true ), 'T10: un motivo técnico que no se puede decir igual avisa que no se desharía: ' . json_encode( $card['warnings'], JSON_UNESCAPED_UNICODE ) );
+$card = $C::build( $products, array( 'action' => 'update', 'product_id' => 77, 'data' => array_fill_keys( array( 'name', 'title', 'description', 'short_description', 'sku', 'purchase_note', 'slug', 'button_text', 'external_url', 'menu_order', 'weight', 'length', 'width', 'height' ), 'x' ) ), 'write', array( 'allowed' => false, 'reason' => 'Ese producto tiene pedidos abiertos.' ) );
+check( in_array( 'Ese producto tiene pedidos abiertos.', $card['warnings'], true ), 'T10: el motivo no se pierde en «y N datos más»: ' . json_encode( $card['warnings'], JSON_UNESCAPED_UNICODE ) );
+$card = $C::build( $settings, array( 'action' => 'update', 'resource' => 'setting', 'setting_id' => 'woocommerce_calc_taxes', 'data' => array( 'value' => 'yes' ) ), 'write' );
+check( 'Voy a cambiar el cálculo de impuestos de tu tienda a «sí».' === $card['text'] && array( 'Cálculo de impuestos de tu tienda: sí' ) === $rows( $card ), 'T10: yes es «sí»: ' . $card['text'] . ' · ' . $all_rows( $card ) );
+$card = $C::build( $settings, array( 'action' => 'update', 'resource' => 'setting', 'setting_id' => 'woocommerce_currency_pos', 'data' => array( 'value' => 'left_space' ) ), 'write' );
+check( false !== strpos( $card['text'], 'antes del número, con espacio' ) && false !== strpos( $all_rows( $card ), 'antes del número, con espacio' ), 'T10: dónde va el signo, en español: ' . $card['text'] . ' · ' . $all_rows( $card ) );
+$card = $C::build( $products, array( 'action' => 'update', 'product_id' => 77, 'data' => array( 'catalog_visibility' => 'hidden', 'backorders' => 'notify', 'tax_status' => 'taxable', 'type' => 'variable' ) ), 'write' );
+$flat = $card['text'] . ' · ' . $all_rows( $card );
+foreach ( array( 'en ningún lado', 'sí, avisando al cliente', 'con impuestos', 'con opciones (talla, color…)' ) as $piece ) check( false !== stripos( $flat, $piece ), "T10: el producto en español («{$piece}»): {$flat}" );
+$clean( $card, 'T10 (producto)' );
+foreach ( array( 'visible' => 'en la tienda y en las búsquedas', 'catalog' => 'sólo en la tienda', 'search' => 'sólo en las búsquedas' ) as $raw => $said ) check( false !== stripos( $all_rows( $C::build( $products, array( 'action' => 'update', 'product_id' => 77, 'data' => array( 'catalog_visibility' => $raw ) ), 'write' ) ), $said ), "T10: catalog_visibility {$raw}" );
+foreach ( array( 'no' => 'no se permite', 'yes' => 'sí' ) as $raw => $said ) check( false !== stripos( $all_rows( $C::build( $products, array( 'action' => 'update', 'product_id' => 77, 'data' => array( 'backorders' => $raw ) ), 'write' ) ), $said ), "T10: backorders {$raw}" );
+foreach ( array( 'shipping' => 'sólo el envío', 'none' => 'sin impuestos' ) as $raw => $said ) check( false !== stripos( $all_rows( $C::build( $products, array( 'action' => 'update', 'product_id' => 77, 'data' => array( 'tax_status' => $raw ) ), 'write' ) ), $said ), "T10: tax_status {$raw}" );
+$coupons = $entry( 'digitalisimo-woo/coupons', Woo::definition( 'coupons', 'read' ) );
+foreach ( array( 'percent' => 'porcentaje', 'fixed_cart' => 'al total del carrito', 'fixed_product' => 'por producto' ) as $raw => $said ) {
+	$card = $C::build( $coupons, array( 'action' => 'create', 'data' => array( 'code' => 'X', 'discount_type' => $raw, 'amount' => '100', 'free_shipping' => true ) ), 'write' );
+	check( false !== stripos( $all_rows( $card ), $said ), "T10: discount_type {$raw}: " . $all_rows( $card ) );
+	$clean( $card, 'T10 (cupón)' );
+}
+$card = $C::build( $styles, array( 'operations' => array( array( 'action' => 'update', 'tag' => 'p', 'css' => 'font-family: inherit; color: rgba(0,0,0,0);' ) ) ), 'write' );
+check( array( 'Texto: la misma letra del sitio, color de letra transparente' ) === $rows( $card ), 'T10: inherit y un color sin alfa, en llano: ' . $all_rows( $card ) );
+$card = $C::build( $products, array( 'action' => 'update', 'product_id' => array( 1 ), 'resource' => array( 'x' ), 'data' => array( 'regular_price' => array( 'a' => array( 'b' ) ), 'name' => null ) ), 'write' );
+check( '' !== $card['text'], 'T10: un precio que llega como arreglo no rompe la tarjeta' );
 
 echo "Tarjeta del Asistente en español llano: $checks comprobaciones correctas.\n";

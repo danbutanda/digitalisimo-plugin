@@ -1201,7 +1201,14 @@ final class Digitalisimo_AI_Assistant {
 			// Guardada con las filas de antes («Herramienta», «Partes › #1 › …»): se muestran las de ahora, en llano.
 			$card['details'] = Digitalisimo_AI_Assistant_Card::details( $entry, $action['call']['input'] );
 		}
-		$card = array_merge( array( 'text' => 'Voy a hacer un cambio en tu sitio. Lo que lleva está en «Ver detalles».', 'undo' => false, 'final' => '', 'ack' => 'destructive' === (string) $action['kind'], 'ack_label' => 'Sí, entiendo y quiero hacerlo.', 'warnings' => array(), 'details' => array() ), $card );
+		// Sin frase guardada: sólo manda a «Ver detalles» si ahí hay algo con nombre que ver (revisión del 2026-12-03).
+		$named = (bool) array_filter(
+			(array) ( $card['details'] ?? array() ),
+			function ( $row ) {
+				return is_array( $row ) && '' !== (string) ( $row[0] ?? '' );
+			}
+		);
+		$card  = array_merge( array( 'text' => $named ? 'Voy a hacer un cambio en tu sitio. Lo que lleva está en «Ver detalles».' : 'Voy a hacer un cambio en tu sitio.', 'undo' => false, 'final' => '', 'ack' => 'destructive' === (string) $action['kind'], 'ack_label' => 'Sí, entiendo y quiero hacerlo.', 'warnings' => array(), 'details' => array() ), $card );
 		return array(
 			'text'        => (string) $card['text'],
 			'undo'        => (bool) $card['undo'],

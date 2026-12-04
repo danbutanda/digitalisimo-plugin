@@ -8,7 +8,9 @@
 //   U2  el aviso amarillo es llano («Revisa abajo qué voy a cambiar antes de decir que sí.») y la lista se abre sola;
 //   U3  nada de lo visible de la tarjeta del caso dice update, patch, Tag, Css, Mode, «#1», «Partes ›», font-family ni
 //       «(número)», y ya no hay lista de definiciones con claves.
-// Falla con el código de 798fec0f. Uso: node tests/ia-assistant-tarjeta-llana-ui.mjs
+//   U4  (revisión del 2026-12-03) «Revisa abajo» y la frase por defecto sólo mandan a ver lo que de verdad está; las
+//       filas se pintan escapadas.
+// U1–U3 fallan con el código de 798fec0f; U4, con el de 33b5899a. Uso: node tests/ia-assistant-tarjeta-llana-ui.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -88,5 +90,16 @@ const seen = text(card);
 for (const word of [/\bupdate\b/i, /\bpatch\b/i, /\bTag\b/, /\bCss\b/i, /\bMode\b/i, /#1\b/, /Partes ›/, /font-family/, /\(número\)/, /\bh[1-6]\b/i]) ok(!word.test(seen), `U3: la tarjeta no dice ${word}: ${seen}`);
 const buttons = all(card, (n) => n.type === 'button').map((b) => [b.props['data-decision'], text(b)]);
 ok(JSON.stringify(buttons) === JSON.stringify([['approve', 'Sí, hazlo'], ['deny', 'No']]), `U3: siguen «Sí, hazlo» y «No»: ${JSON.stringify(buttons)}`);
+
+// U4 · Nada manda a ver lo que no está (revisión del 2026-12-03): «Revisa abajo» sólo si abajo hay algo con nombre, y
+// la frase por defecto sólo manda a «Ver detalles» si ahí hay algo que ver.
+const counted = paint(element.createElement(parts.ConfirmCard, { action: { ...action, details: [['', '3 cambios de diseño']] }, busy: false, onDecide: () => {} }));
+ok(text(all(counted, (n) => cls(n, 'dga-after-read'))[0]) === 'Revisa bien qué voy a cambiar antes de decir que sí.', 'U4: con sólo una cuenta abajo, el aviso no dice «Revisa abajo»');
+const noText = paint(element.createElement(parts.ConfirmCard, { action: { ...action, text: '', details: [['', 'Un dato']] }, busy: false, onDecide: () => {} }));
+ok(!text(noText).includes('Lo que lleva está en «Ver detalles»') && text(noText).includes('Voy a hacer un cambio en tu sitio.'), `U4: sin frase y sin nada con nombre, la frase por defecto no manda a «Ver detalles»: ${text(noText)}`);
+const withRows = paint(element.createElement(parts.ConfirmCard, { action: { ...action, text: '', details: [['Nombre', '«Lista»']] }, busy: false, onDecide: () => {} }));
+ok(text(withRows).includes('Lo que lleva está en «Ver detalles»'), 'U4: y sí manda cuando ahí hay algo que ver');
+const tricky = paint(element.createElement(parts.ConfirmCard, { action: { ...action, details: [['<img src=x onerror=alert(1)>', '<b>hola</b>', 'red']] }, busy: false, onDecide: () => {} }));
+ok(!all(tricky, (n) => n.type === 'img' || n.type === 'b').length && text(tricky).includes('<b>hola</b>') && !all(tricky, (n) => cls(n, 'dga-swatch')).length, 'U4: lo que llega en las filas se pinta como texto (escapado), nunca como HTML');
 
 console.log(`Tarjeta del Asistente en la pantalla: ${checks} comprobaciones correctas.`);
