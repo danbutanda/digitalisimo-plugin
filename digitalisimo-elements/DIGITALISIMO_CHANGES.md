@@ -1,5 +1,9 @@
 # DIGITALÍSIMO Elements 4.3.0.191
 
+- 4.3.0.215 (widget «Red neuronal» y «Partículas en el fondo»; encargo del dueño del 2026-12-02): widgets y rasgo propios en `modules/digitalisimo-widgets/` (`class-red-neuronal.php`, `atomic/class-atomic-red-neuronal.php` con su plantilla, `class-particles-background.php`), registro en `class-registry.php` y motor y hoja propios (`assets/js/red-neuronal.js`, `assets/js/red-neuronal-editor.js`, `assets/css/red-neuronal.css`); ningún archivo de `elementor/` se toca. El script sólo se pide en las páginas que usan el widget o el fondo de partículas, con defer y sin dependencias.
+
+  Pruebas: `tests/elements-red-neuronal.php` y `tests/elements-red-neuronal.mjs` (nuevas, en `validate.yml` y `release.yml`); Playground `tests/playground/elements-red-neuronal.sh`.
+
 - 4.3.0.212 (DIGITALÍSIMO Tienda, fase 2, en el MCP; docs/TIENDA.md §4.5): `modules/digitalisimo-store/` suma dos herramientas, cada una sólo con su módulo de Tienda encendido y despierto; ningún archivo de `elementor/` se toca.
   1. **`digitalisimo-store/addons`** (`edit_products`): grupos de complementos (list, get, create, update que combina, delete a la papelera, restore), los complementos propios de un producto (assign, con exclude_global), undo, changes y simulate (precio por pieza y total del renglón sin tocar ningún carrito). Categorías por nombre o clave.
   2. **`digitalisimo-store/codes`** (`edit_shop_orders`; sus ajustes, `manage_woocommerce`): lookup (por código o pedido), checkin y checkout (una sola vez), complete, regenerate (exige `confirm`: el código impreso deja de servir) y settings.

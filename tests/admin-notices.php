@@ -1,13 +1,13 @@
 <?php
 /**
- * Avisos de administración de DIGITALÍSIMO (includes/class-digitalisimo-notices.php, copia idéntica en los siete plugins;
+ * Avisos de administración de DIGITALÍSIMO (includes/class-digitalisimo-notices.php, copia idéntica en los nueve plugins;
  * en Elements, digitalisimo-notices.php).
  *
  * Queja del propietario (2026-11-22): «se están mostrando alertas así y son molestas, no poder quitarlas; mándalas a las
  * alertas globales de WP pero no las pongas en el contenido». La captura era el aviso verde de Tools
  * (`Cache_Notice`, «DIGITALÍSIMO agregó una sal propia para la caché de objetos… No hace falta hacer nada…») sin X.
  *
- *  - Estático: las siete copias son idénticas y cada plugin carga la suya; ningún aviso propio que WordPress lleva a la
+ *  - Estático: las nueve copias son idénticas y cada plugin carga la suya; ningún aviso propio que WordPress lleva a la
  *    zona global (`<div class="notice…">` sin `inline`) se pinta sin la X; cada pantalla propia lleva
  *    `<hr class="wp-header-end">` justo tras su título, para que el JavaScript común de WordPress ponga ahí los avisos
  *    (sin la marca los llevaba tras el primer h1/h2 de `.wrap`, que podía caer dentro del contenido).
@@ -44,13 +44,14 @@ $copies = array(
 	'digitalisimo-elements/digitalisimo-notices.php',
 	'digitalisimo-migration/includes/class-digitalisimo-notices.php',
 	'digitalisimo-store/includes/class-digitalisimo-notices.php',
+	'digitalisimo-security/includes/class-digitalisimo-notices.php',
 );
 $texts = array();
 foreach ( $copies as $copy ) {
 	an_check( is_file( $root . '/' . $copy ), "Falta la copia del ayudante de avisos: {$copy}." );
 	$texts[ $copy ] = is_file( $root . '/' . $copy ) ? (string) file_get_contents( $root . '/' . $copy ) : '';
 }
-an_check( 1 === count( array_unique( $texts ) ), 'Las ocho copias del ayudante de avisos deben ser idénticas.' );
+an_check( 1 === count( array_unique( $texts ) ), 'Las nueve copias del ayudante de avisos deben ser idénticas.' );
 $loaders = array(
 	'digitalisimo-seo/digitalisimo-integrations.php'    => "includes/class-digitalisimo-notices.php",
 	'digitalisimo-ia-tools/digitalisimo-chatbot.php'    => "includes/class-digitalisimo-notices.php",
@@ -61,6 +62,7 @@ $loaders = array(
 	'digitalisimo-elements/pro-elements.php'            => "digitalisimo-notices.php",
 	'digitalisimo-migration/digitalisimo-migration.php' => "includes/class-digitalisimo-notices.php",
 	'digitalisimo-store/digitalisimo-store.php' => "includes/class-digitalisimo-notices.php",
+	'digitalisimo-security/digitalisimo-security.php' => "includes/class-digitalisimo-notices.php",
 );
 foreach ( $loaders as $file => $needle ) an_check( false !== strpos( (string) @file_get_contents( $root . '/' . $file ), $needle ), "{$file} debe cargar el ayudante de avisos." );
 $elements = (string) @file_get_contents( $root . '/digitalisimo-elements/pro-elements.php' );
@@ -68,7 +70,7 @@ an_check( false !== strpos( $elements, 'digitalisimo-notices.php' ) && strpos( $
 
 /* ------------------------------------------------------------------ Estático: avisos con la X y wp-header-end */
 
-$own  = array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store', 'digitalisimo-theme', 'digitalisimo-elements-installer' );
+$own  = array( 'digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store', 'digitalisimo-security', 'digitalisimo-theme', 'digitalisimo-elements-installer' );
 $skip = array( '/digitalisimo-elements/elementor/', '/vendor/', '/node_modules/' );
 // Avisos que siguen sin X, a propósito: la franja de estado de la pantalla de Backups (el lugar donde esa información
 // queda siempre a la vista, como «Salud del sitio») y el error que sustituye a esa pantalla cuando el almacén no se puede

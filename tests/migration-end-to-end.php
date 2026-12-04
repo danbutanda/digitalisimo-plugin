@@ -93,7 +93,7 @@ namespace {
 	/* ================================================================ Un sitio con Element Pack, el Addon y Prime Slider */
 	e2e_reset();
 	e2e_family();
-	$extensions = e2e_el( '', array( 'section_sticky_on' => 'yes', 'element_pack_backdrop_filter' => 'yes', 'section_particles_on' => 'yes' ), 'c1', array(
+	$extensions = e2e_el( '', array( 'section_sticky_on' => 'yes', 'element_pack_backdrop_filter' => 'yes', 'section_particles_on' => 'yes', 'element_pack_cursor_effects_show' => 'yes' ), 'c1', array(
 		e2e_el( 'heading', array( 'title' => 'Hola', 'element_pack_widget_tooltip' => 'yes', 'element_pack_widget_tooltip_text' => 'Ayuda', 'ep_notation_active' => 'yes' ), 'h1' ),
 		e2e_el( 'bdt-accordion', array( 'tabs' => array( array( '_id' => 't1', 'tab_title' => 'A' ) ), 'ep_display_conditions_enable' => 'yes', 'ep_display_conditions' => array() ), 'w1' ),
 	), 'container' );
@@ -133,7 +133,8 @@ namespace {
 	f8_check( false === f8_autoload( Report::OPTION ) && false === f8_autoload( Runner::REPORT ), 'El informe y su detalle no se cargan automáticamente.' );
 	f8_check( isset( $f8['docs'][ $p_old ] ) && 1 <= Report::count_code( array( 'docs' => array( $p_old => $f8['docs'][ $p_old ] ) ), 'core.residual' ), 'Sus restos se informan (core.residual).' );
 	f8_check( isset( $f8['docs'][ $p_ext ] ) && Report::count_code( array( 'docs' => array( $p_ext => $f8['docs'][ $p_ext ] ) ), 'ext.' ) >= 1, 'Los efectos de la página aparecen en el informe por documento.' );
-	f8_check( Report::count_code( $f8, 'ext.dropped.' ) >= 1, 'Los descartes (partículas) se informan como «Sin equivalente».' );
+	f8_check( Report::count_code( $f8, 'ext.dropped.' ) >= 1 && 0 === Report::count_code( $f8, 'ext.dropped.particles' ), 'Los descartes (efectos del cursor) se informan como «Sin equivalente»; las partículas ya no.' );
+	f8_check( Report::count_code( $f8, 'ext.converted.particles' ) >= 1, 'Las partículas pasan a «Partículas en el fondo» de Elements.' );
 	$html = Runner::render( $report );
 	f8_check( str_contains( $html, 'Migración completada' ) && str_contains( $html, 'Efectos' ) && str_contains( $html, 'Sin equivalente' ), 'El informe pinta lo convertido, por documento y con título.' );
 	f8_check( false === strpos( $html, 'Detectados y sin desactivar' ), 'Ya no hay avisos de «familia sin desactivar».' );
@@ -191,7 +192,7 @@ namespace {
 	f8_plugin( EP, array( 'Name' => 'Element Pack Pro', 'Version' => '10.0.1', 'Author' => 'BdThemes' ), 'network' );
 	f8_plugin( PSP, array( 'Name' => 'Prime Slider Pro', 'Version' => '4.7.0' ), 2 );
 	switch_to_blog( 2 );
-	$net_doc = e2e_doc( array( e2e_el( '', array( 'section_particles_on' => 'yes' ), 'r1', array(), 'container' ) ) );
+	$net_doc = e2e_doc( array( e2e_el( '', array( 'element_pack_cursor_effects_show' => 'yes' ), 'r1', array(), 'container' ) ) );
 	restore_current_blog();
 	$job = Runner::network_start( true );
 	$raw = Runner::network_state();
@@ -209,7 +210,7 @@ namespace {
 	switch_to_blog( 2 );
 	$f8_2 = Report::stored();
 	restore_current_blog();
-	f8_check( 1 <= Report::count_code( $f8_2, 'ext.dropped.' ) && isset( $f8_2['docs'][ $net_doc ] ), 'El sitio 2 informa sus descartes (partículas) en su propio informe.' );
+	f8_check( 1 <= Report::count_code( $f8_2, 'ext.dropped.' ) && isset( $f8_2['docs'][ $net_doc ] ), 'El sitio 2 informa sus descartes (efectos del cursor) en su propio informe.' );
 	f8_check( isset( $summary['status'][2]['f8']['dropped'] ), 'La red lee las columnas del resumen guardado de cada sitio.' );
 	$text = wp_strip_all_tags( Runner::render_network( $summary ) );
 	f8_check( str_contains( $text, 'Migración de la red completada' ) && false === strpos( $text, 'Detectados y sin desactivar' ), 'La pantalla de red: completada, sin la «familia sin desactivar».' );

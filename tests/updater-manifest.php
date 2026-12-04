@@ -14,9 +14,10 @@ $cases = array(
 	'hosting' => array( 'digitalisimo-hosting/includes/class-digitalisimo-updater.php', 'digitalisimo-hosting/digitalisimo-hosting.php', 'digitalisimo-hosting' ),
 	'ia' => array( 'digitalisimo-ia-tools/includes/class-digitalisimo-updater.php', 'digitalisimo.chatbot/digitalisimo-chatbot.php', 'digitalisimo-ia-tools' ),
 	'store' => array( 'digitalisimo-store/includes/class-digitalisimo-updater.php', 'digitalisimo-store/digitalisimo-store.php', 'digitalisimo-store' ),
+	'security' => array( 'digitalisimo-security/includes/class-digitalisimo-updater.php', 'digitalisimo-security/digitalisimo-security.php', 'digitalisimo-security' ),
 );
 $case = $cases[ $argv[1] ?? '' ] ?? null;
-if ( ! $case ) throw new RuntimeException( 'Indica seo, hosting, ia o store.' );
+if ( ! $case ) throw new RuntimeException( 'Indica seo, hosting, ia, store o security.' );
 list( $source, $file, $slug ) = $case;
 $cache = array(); $ttl = array(); $site_options = array(); $calls = array(); $responses = array();
 function plugin_basename( $file ) { return substr( $file, strlen( '/plugins/' ) ); }
@@ -50,11 +51,11 @@ function clear_updater() { Digitalisimo_Updater::clear( null, array( 'action' =>
 function api_calls() { return count( array_filter( $GLOBALS['calls'], function( $url ) { return false !== strpos( $url, 'api.github.com' ); } ) ); }
 /** Entrada del tema en el índice (clave «themes»): los actualizadores de plugins sólo leen «plugins» y no deben cambiar con ella. */
 function theme_index( $tag = 'v2026.10.15.389' ) { return array( 'digitalisimo-theme' => array( 'version' => '1.0.0', 'file' => 'digitalisimo-theme-1.0.0.zip', 'url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases/download/' . $tag . '/digitalisimo-theme-1.0.0.zip', 'requires' => '6.8', 'requires_php' => '7.4' ) ); }
-/** Índice de la Release con los ocho plugins y el tema; el módulo bajo prueba recibe la versión y el enlace indicados (o ninguna entrada con null). */
+/** Índice de la Release con los nueve plugins y el tema; el módulo bajo prueba recibe la versión y el enlace indicados (o ninguna entrada con null). */
 function manifest( $version, $url = null ) {
 	$tag = 'v2026.10.15.389';
 	$plugins = array();
-	foreach ( array( 'digitalisimo-seo' => '1.0.224', 'digitalisimo-ia-tools' => '1.0.54', 'digitalisimo-hosting' => '1.0.25', 'digitalisimo-backups' => '1.0.52', 'digitalisimo-tools' => '1.0.28', 'digitalisimo-elements' => '4.3.0.142', 'digitalisimo-migration' => '1.0.8', 'digitalisimo-store' => '1.0.0' ) as $name => $published ) {
+	foreach ( array( 'digitalisimo-seo' => '1.0.224', 'digitalisimo-ia-tools' => '1.0.54', 'digitalisimo-hosting' => '1.0.25', 'digitalisimo-backups' => '1.0.52', 'digitalisimo-tools' => '1.0.28', 'digitalisimo-elements' => '4.3.0.142', 'digitalisimo-migration' => '1.0.8', 'digitalisimo-store' => '1.0.0', 'digitalisimo-security' => '1.0.0' ) as $name => $published ) {
 		$plugins[ $name ] = array( 'version' => $published, 'file' => $name . '-' . $published . '.zip', 'url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases/download/' . $tag . '/' . $name . '-' . $published . '.zip' );
 	}
 	if ( null === $version ) unset( $plugins[ $GLOBALS['slug'] ] );
@@ -68,7 +69,7 @@ $responses = array( 'manifest' => manifest( '1.2.0' ), 'api' => $api );
 $item = pending();
 check_updater( $item && '1.2.0' === $item->new_version && false !== strpos( $item->package, '/releases/download/v2026.10.15.389/' . $slug . '-1.2.0.zip' ) && 'https://github.com/danbutanda/digitalisimo-plugin/releases/tag/v2026.10.15.389' === $item->url, 'El índice de la Release ofrece la versión nueva.' );
 check_updater( 1 === count( $calls ) && false !== strpos( $calls[0], '/releases/latest/download/digitalisimo-plugins.json' ) && 0 === api_calls(), 'Sin consultar la API de GitHub.' );
-check_updater( '1.2.0' === ( $site_options[ $u::LAST_KNOWN ][ $slug ]['version'] ?? '' ) && 8 === count( $site_options[ $u::LAST_KNOWN ] ), 'El índice completo queda como último conocido.' );
+check_updater( '1.2.0' === ( $site_options[ $u::LAST_KNOWN ][ $slug ]['version'] ?? '' ) && 9 === count( $site_options[ $u::LAST_KNOWN ] ), 'El índice completo queda como último conocido.' );
 check_updater( 10 * MINUTE_IN_SECONDS === $ttl[ $u::CACHE_KEY ] && 10 * MINUTE_IN_SECONDS === $ttl[ $u::MANIFEST_CACHE ], 'El índice se vuelve a leer cada diez minutos.' );
 check_updater( ! isset( $site_options[ $u::LAST_KNOWN ]['digitalisimo-theme'] ) && theme_index() === ( $cache[ $u::MANIFEST_CACHE ]['themes'] ?? null ), 'El tema no entra en el índice de los plugins, y el índice compartido conserva «themes» para el actualizador del tema.' );
 $info = $u::info( null, 'plugin_information', (object) array( 'slug' => $slug ) );

@@ -25,8 +25,11 @@ namespace {
 		}
 		return '';
 	}
-	// Excepciones documentadas: el Slider Optimizado decide la carga de sus imágenes y pesa más por su motor de bucle.
-	$exceptions = array( 'digitalisimo-slider-optimizado' => array( 'img', 'loading', 'js' ) );
+	// Excepciones documentadas: el Slider Optimizado decide la carga de sus imágenes y pesa más por su motor de bucle; la
+	// Red neuronal dibuja en un lienzo con su propio motor (figuras, sinapsis por cuadrícula, pausas): su tope es
+	// 36 KB, y sólo llega a las páginas que la usan, con defer.
+	$exceptions = array( 'digitalisimo-slider-optimizado' => array( 'img', 'loading', 'js' ), 'digitalisimo-red-neuronal' => array( 'js' ) );
+	check_budget( filesize( dirname( __DIR__ ) . '/digitalisimo-elements/assets/js/red-neuronal.js' ) <= 36864, 'La Red neuronal: el motor pesa ' . filesize( dirname( __DIR__ ) . '/digitalisimo-elements/assets/js/red-neuronal.js' ) . ' bytes, más de 36 KB.' );
 	$css_cap = 4096;
 	$js_cap  = 8192;
 

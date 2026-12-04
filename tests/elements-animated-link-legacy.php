@@ -39,7 +39,7 @@ namespace {
 	\Digitalisimo\Elements\Widget_Registry::widgets( $manager );
 	\Digitalisimo\Elements\Widget_Registry::widgets( $manager );
 	$own = count( preg_grep( '/^digitalisimo-/', array_keys( $manager->widgets ) ) );
-	check_legacy( 52 === $own && count( $manager->widgets ) === $own, 'El núcleo registra sus cincuenta y dos widgets propios (alias incluidos) y ningún ID heredado.' );
+	check_legacy( 53 === $own && count( $manager->widgets ) === $own, 'El núcleo registra sus cincuenta y tres widgets propios (alias incluidos) y ningún ID heredado.' );
 	// Los IDs heredados los registra DIGITALÍSIMO Migración, después de los widgets propios.
 	define( 'DIGITALISIMO_MIGRATION_DIR', __DIR__ . '/../digitalisimo-migration/' );
 	require DIGITALISIMO_MIGRATION_DIR . 'legacy/class-translator.php';
@@ -47,7 +47,7 @@ namespace {
 	\Digitalisimo\Migration\Plugin::register_adapters( $manager );
 	\Digitalisimo\Migration\Plugin::register_adapters( $manager );
 	$adapters = array_diff( array_keys( $manager->widgets ), preg_grep( '/^digitalisimo-/', array_keys( $manager->widgets ) ) );
-	check_legacy( in_array( 'bdt-animated-link', $adapters, true ) && in_array( 'bdt-accordion', $adapters, true ) && 52 === count( preg_grep( '/^digitalisimo-/', array_keys( $manager->widgets ) ) ), 'DIGITALÍSIMO Migración añade los IDs heredados una sola vez.' );
+	check_legacy( in_array( 'bdt-animated-link', $adapters, true ) && in_array( 'bdt-accordion', $adapters, true ) && 53 === count( preg_grep( '/^digitalisimo-/', array_keys( $manager->widgets ) ) ), 'DIGITALÍSIMO Migración añade los IDs heredados una sola vez.' );
 	check_legacy( $manager->widgets['bdt-animated-link'] instanceof \Digitalisimo\Elements\Legacy\Bdt_AnimatedLink && $manager->widgets['bdt-animated-link'] instanceof \Digitalisimo\Elements\Animated_Link_Widget, 'El ID legacy debe usar el adaptador sobre nuestra implementación.' );
 	$widget = $manager->widgets['bdt-animated-link'];
 	$widget->settings = array( 'link_style' => 'leda', 'link_text' => 'Ejemplo', 'link_url' => array( 'url' => 'https://example.test/' ) );

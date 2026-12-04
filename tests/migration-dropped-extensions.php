@@ -2,7 +2,7 @@
 /**
  * Extensiones de Element Pack sin equivalente (DIGITALÍSIMO Migración 1.0.21, F8 · frente C).
  *
- * Desde F8 sólo quedan 10 descartes, aprobados por el propietario, y 18 extensiones se convierten
+ * Desde F8 sólo quedaban 10 descartes, aprobados por el propietario, y 18 extensiones se convertían; desde la Red neuronal de Elements las partículas también se convierten (quedan 9)
  * (`docs/migration-map.json → extensions` pasa de 12 a 30). `Dropped` las encuentra por documento (también en la copia
  * original y en la de los ajustes de la página, `_digitalisimo_ep_backup_page`), las anota en el informe de F8 con
  * `ext.dropped.*` y anota `ext.ambiguous` las claves sin prefijo sin ninguna señal de Element Pack. Un interruptor
@@ -41,11 +41,11 @@ namespace {
 		return $out;
 	}
 
-	/* -------- La tabla: 10 descartes, una sola fuente con las 18 que se convierten -------- */
+	/* -------- La tabla: 9 descartes, una sola fuente con las 19 que se convierten -------- */
 
 	$extensions = Dropped::extensions();
-	f8_check( 10 === count( $extensions ), 'Quedan los 10 descartes aprobados por el propietario (eran 28): ' . count( $extensions ) );
-	f8_check( array( 'background-image-parallax', 'particles', 'cursor-effects', 'ripple-effects', 'tile-scroll', 'hash-link', 'confetti-effects', 'sound-effects', 'content-protector', 'adblock-detector' ) === array_keys( $extensions ), 'Son los de la decisión 1 de F8.' );
+	f8_check( 9 === count( $extensions ), 'Quedan los 9 descartes aprobados por el propietario (eran 28; las partículas ya se convierten): ' . count( $extensions ) );
+	f8_check( array( 'background-image-parallax', 'cursor-effects', 'ripple-effects', 'tile-scroll', 'hash-link', 'confetti-effects', 'sound-effects', 'content-protector', 'adblock-detector' ) === array_keys( $extensions ), 'Son los de la decisión 1 de F8, menos las partículas (ahora «Partículas en el fondo» de Elements).' );
 	$keys = Dispatcher::keys();
 	foreach ( $extensions as $ext => $spec ) {
 		f8_check( 'dropped' === $keys[ $ext ]['treatment'] && $spec['keys'] === $keys[ $ext ]['switch'] && $spec['label'] === $keys[ $ext ]['label'], 'Leídos de effects/keys.php (una sola fuente): ' . $ext );
@@ -56,14 +56,14 @@ namespace {
 	}
 	f8_check( array( 'hash-link', 'content-protector', 'adblock-detector' ) === array_keys( array_filter( $extensions, static function ( $spec ) {
 		return $spec['page'];
-	} ) ) && array( 'particles' ) === array_keys( array_filter( $extensions, static function ( $spec ) {
+	} ) ) && array() === array_keys( array_filter( $extensions, static function ( $spec ) {
 		return $spec['bare'];
-	} ) ), 'Tres de página y una sin prefijo (partículas).' );
+	} ) ), 'Tres de página y ninguna sin prefijo (la de las partículas se convierte).' );
 	$map     = json_decode( (string) file_get_contents( dirname( __DIR__ ) . '/docs/migration-map.json' ), true );
 	$treated = (array) ( $map['extensions'] ?? array() );
-	f8_check( 30 === count( $treated ), 'docs/migration-map.json → extensions pasa de 12 a 30: ' . count( $treated ) );
+	f8_check( 31 === count( $treated ), 'docs/migration-map.json → extensions pasa de 12 a 31 (con las partículas): ' . count( $treated ) );
 	f8_check( ! array_intersect( array_keys( $treated ), array_keys( $extensions ) ), 'Ninguna extensión tratada se lista como descartada: ' . implode( ', ', array_intersect( array_keys( $treated ), array_keys( $extensions ) ) ) );
-	f8_check( 40 === count( $treated ) + count( $extensions ) - 0 && array() === array_diff( array_keys( $keys ), array_keys( $treated ), array_keys( $extensions ) ), 'Las 28 de keys.php están en una de las dos listas (30 tratadas + 10 descartadas = 40 extensiones).' );
+	f8_check( 40 === count( $treated ) + count( $extensions ) - 0 && array() === array_diff( array_keys( $keys ), array_keys( $treated ), array_keys( $extensions ) ), 'Las 28 de keys.php están en una de las dos listas (31 tratadas + 9 descartadas = 40 extensiones).' );
 	foreach ( $keys as $slug => $spec ) {
 		if ( 'dropped' === $spec['treatment'] ) {
 			continue;
@@ -93,7 +93,6 @@ namespace {
 	);
 	$found = dx_short( Dropped::scan_elements( $doc ) );
 	f8_check( array(
-		'particles|section_particles_on|container|c1',
 		'cursor-effects|element_pack_cursor_effects_show|container|c1',
 		'sound-effects|ep_sound_effects_active|heading|h1',
 		'background-image-parallax|ep_background_image_parallax_on|image|i1',
@@ -104,7 +103,7 @@ namespace {
 	f8_check( ! in_array( 'confetti-effects|ep_widget_cf_confetti|e-heading|v4', $found, true ), 'Un interruptor atómico apagado ({"$$type":"boolean","value":false}) no cuenta como usado.' );
 	$no_signal = dx_short( Dropped::scan_elements( array( array( 'id' => 'p1', 'elType' => 'section', 'settings' => array( 'section_particles_on' => 'yes' ), 'elements' => array() ) ), false ) );
 	$own_signal = dx_short( Dropped::scan_elements( array( array( 'id' => 'p2', 'elType' => 'section', 'settings' => array( 'section_particles_on' => 'yes', 'ep_bg_expand_enable' => '' ), 'elements' => array() ) ), false ) );
-	f8_check( array() === $no_signal && array( 'particles|section_particles_on|section|p2' ) === $own_signal, 'Sin señal de Element Pack, la clave sin prefijo de las partículas sólo cuenta si el elemento tiene otra con prefijo (C2-18).' );
+	f8_check( array() === $no_signal && array() === $own_signal, 'Las partículas ya no se listan como descarte, con señal de Element Pack o sin ella: se convierten.' );
 	$page = Dropped::scan_page( array( 'ep_custom_footer_script' => '<script>x()</script>', 'ep_hash_link_enable' => 'yes', 'ep_grid_line_enable' => 'yes', 'ep_content_protector_enable' => '', 'ep_adblock_detector_enable' => 'yes', 'hide_title' => 'yes' ) );
 	f8_check( array( 'hash-link|ep_hash_link_enable||', 'adblock-detector|ep_adblock_detector_enable||' ) === dx_short( $page ), 'Ajustes de la página: sólo los descartes (grid-line y el JavaScript propio ahora se convierten).' );
 	$ambiguous = dx_short( Dropped::scan_ambiguous( $doc ) );
@@ -138,7 +137,7 @@ namespace {
 	f8_check( '' !== $sql && false === stripos( $sql, 'SELECT DISTINCT' ) && false !== strpos( $sql, 'EXISTS' ), 'Sin SELECT DISTINCT sobre tablas enteras.' );
 	f8_check( array( 'hash-link|ep_hash_link_enable||' ) === dx_short( Dropped::scan_post( 12 ) ), 'La copia de los ajustes de la página se sigue leyendo tras convertirlos (C1-17).' );
 	f8_check( array( 'ripple-effects|ep_ripple_enable|button|b9' ) === dx_short( Dropped::scan_post( 13 ) ), 'La copia original del documento, también.' );
-	f8_check( 7 === count( Dropped::scan_post( 10 ) ) && array( 'content-protector|ep_content_protector_enable||' ) === dx_short( Dropped::scan_post( 11 ) ), 'Y los datos y ajustes de hoy (el documento 10 tiene señal: sus claves con prefijo).' );
+	f8_check( 6 === count( Dropped::scan_post( 10 ) ) && array( 'content-protector|ep_content_protector_enable||' ) === dx_short( Dropped::scan_post( 11 ) ), 'Y los datos y ajustes de hoy (el documento 10 tiene señal: sus claves con prefijo).' );
 	// Un marcador de K (`digitalisimo-unconverted`) con un widget de Element Pack dentro: su carga se lee.
 	$marker = array( 'id' => 'mk1', 'elType' => 'widget', 'widgetType' => 'digitalisimo-unconverted', 'settings' => array( 'digitalisimo_unconverted' => array( 'v' => 1, 'type' => 'widget/bdt-accordion', 'reason' => 'unknown', 'source' => 'kit', 'element' => dx_widget( 'bdt-accordion', array( 'ep_widget_cf_confetti' => 'yes' ), 'in1' ) ) ), 'elements' => array() );
 	f8_post( array( 'ID' => 17, 'post_type' => 'page' ), array( '_elementor_data' => wp_json_encode( array( $marker ) ) ) );
@@ -153,7 +152,7 @@ namespace {
 	}
 	$report = Report::take();
 	$codes  = dx_codes( $report );
-	f8_check( 11 === $total && in_array( '10:ext.dropped.particles:container #c1:section_particles_on', $codes, true ) && in_array( '11:ext.dropped.content_protector:Ajustes de la página:ep_content_protector_enable', $codes, true ) && in_array( '12:ext.dropped.hash_link:Ajustes de la página:ep_hash_link_enable', $codes, true ) && in_array( '13:ext.dropped.ripple_effects:button #b9:ep_ripple_enable', $codes, true ), 'Cada descarte va al informe con su código, su elemento y su clave: ' . implode( ' ; ', $codes ) );
+	f8_check( 10 === $total && ! preg_grep( '/ext\.dropped\.particles/', $codes ) && in_array( '11:ext.dropped.content_protector:Ajustes de la página:ep_content_protector_enable', $codes, true ) && in_array( '12:ext.dropped.hash_link:Ajustes de la página:ep_hash_link_enable', $codes, true ) && in_array( '13:ext.dropped.ripple_effects:button #b9:ep_ripple_enable', $codes, true ), 'Cada descarte va al informe con su código, su elemento y su clave: ' . implode( ' ; ', $codes ) );
 	f8_check( in_array( '15:ext.ambiguous:section #hd:section_sticky_on', $codes, true ) && ! preg_grep( '/^10:ext\.ambiguous/', $codes ), 'Sin señal de Element Pack, la clave sin prefijo se anota como ambigua (y no se toca); con señal, no.' );
 	$catalog = Report::catalog();
 	foreach ( $report['docs'] as $doc_items ) {
@@ -165,7 +164,7 @@ namespace {
 	Report::begin( 'analysis' );
 	Dropped::report( 10 );
 	Dropped::report( 10 );
-	f8_check( 7 === count( Report::take()['docs'][10]['items'] ), 'Anotar dos veces el mismo documento no cuenta dos veces (firma = código + detalle).' );
+	f8_check( 6 === count( Report::take()['docs'][10]['items'] ), 'Anotar dos veces el mismo documento no cuenta dos veces (firma = código + detalle).' );
 	f8_plugin( 'bdthemes-element-pack/bdthemes-element-pack.php', array( 'Name' => 'Element Pack Pro', 'Version' => '10.0.1' ) );
 	Dispatcher::force_signal( null );
 	f8_check( array() === array_filter( Dropped::report_items( 15 ), static function ( $item ) {
@@ -182,14 +181,14 @@ namespace {
 	$plain = $converted;
 	$plain[0]['elements'] = array_values( array_filter( $plain[0]['elements'], static function ( $el ) { return 'v4' !== ( $el['id'] ?? '' ); } ) );
 	$after = wp_json_encode( $plain );
-	f8_check( ! preg_match( '/"(ep_|element_pack_|bdt_)/', $after ) && false === strpos( $after, 'section_particles_on' ) && false === strpos( $after, 'section_sticky_on' ), 'La conversión retira las claves de los descartes (también la sin prefijo de las partículas) y convierte las demás.' );
+	f8_check( ! preg_match( '/"(ep_|element_pack_|bdt_)/', $after ) && false === strpos( $after, 'section_particles_on' ) && false === strpos( $after, 'section_sticky_on' ), 'La conversión retira las claves de los descartes y convierte las demás (también las partículas, sin prefijo).' );
 	f8_check( isset( $v4['settings']['ep_sound_effects_active'] ), 'Un elemento v4 conserva sus claves de Element Pack: se informa y no se toca (F8-D26).' );
-	f8_check( 'top' === ( $converted[0]['settings']['sticky'] ?? '' ) && 'yes' === ( $converted[0]['elements'][0]['settings']['digitalisimo_tooltip'] ?? '' ), 'Lo que tiene equivalente se convierte (fijo, información emergente).' );
+	f8_check( 'top' === ( $converted[0]['settings']['sticky'] ?? '' ) && 'yes' === ( $converted[0]['elements'][0]['settings']['digitalisimo_tooltip'] ?? '' ) && 'yes' === ( $converted[0]['settings']['digitalisimo_particulas'] ?? '' ), 'Lo que tiene equivalente se convierte (fijo, información emergente, partículas en el fondo).' );
 	$atomic = Dispatcher::element( $doc[0]['elements'][3], 10 );
 	f8_check( $doc[0]['elements'][3] === $atomic, 'Las extensiones no tocan un elemento atómico (se informa con ext.v4).' );
 	f8_check( array() === array_values( array_diff( dx_short( Dropped::scan_elements( $converted ) ), array( 'sound-effects|ep_sound_effects_active|e-heading|v4' ) ) ), 'Tras convertir no queda ningún descarte a la vista (salvo, si Native lo deja, el elemento atómico): lo demás se lee de la copia.' );
 	f8_post( array( 'ID' => 20, 'post_type' => 'page' ), array( '_elementor_data' => wp_json_encode( $converted ), '_digitalisimo_ep_backup' => wp_json_encode( array( 'time' => 1, 'data' => wp_json_encode( $doc ) ) ) ) );
-	f8_check( 7 === count( Dropped::scan_post( 20 ) ), 'Volver a pulsar Migrar no borra nada del informe: la copia original sigue diciendo lo que había.' );
+	f8_check( 6 === count( Dropped::scan_post( 20 ) ), 'Volver a pulsar Migrar no borra nada del informe: la copia original sigue diciendo lo que había.' );
 	f8_check( array() === Dropped::uncovered( 20 ), 'Nada fuera de la copia.' );
 	f8_post( array( 'ID' => 21, 'post_type' => 'page' ), array(
 		'_digitalisimo_ep_backup' => wp_json_encode( array( 'time' => 1, 'data' => wp_json_encode( array( dx_widget( 'heading', array( 'ep_sound_effects_active' => 'yes' ), 'h9' ) ) ) ) ),
@@ -201,10 +200,10 @@ namespace {
 
 	$set = Dropped::add( Dropped::none(), 10, Dropped::scan_elements( $doc ) );
 	$set = Dropped::add( $set, 10, Dropped::scan_elements( $converted ) );
-	f8_check( 7 === count( $set['docs'][10]['items'] ) && 0 === $set['docs'][10]['more'], 'Lo anotado antes y lo que queda después se unen sin repetir.' );
+	f8_check( 6 === count( $set['docs'][10]['items'] ) && 0 === $set['docs'][10]['more'], 'Lo anotado antes y lo que queda después se unen sin repetir.' );
 	$many = array();
 	for ( $i = 0; $i < Dropped::MAX_ITEMS + 3; $i++ ) {
-		$many[] = array( 'id' => 't' . $i, 'elType' => 'section', 'settings' => array( 'section_particles_on' => 'yes' ), 'elements' => array() );
+		$many[] = array( 'id' => 't' . $i, 'elType' => 'section', 'settings' => array( 'element_pack_cursor_effects_show' => 'yes' ), 'elements' => array() );
 	}
 	$big = Dropped::add( Dropped::none(), 5, Dropped::scan_elements( $many ) );
 	f8_check( Dropped::MAX_ITEMS === count( $big['docs'][5]['items'] ) && 3 === $big['docs'][5]['more'] && array( 'documents' => 1, 'settings' => Dropped::MAX_ITEMS + 3 ) === Dropped::totals( $big ), 'Un documento lista hasta el tope y cuenta el resto.' );
@@ -237,5 +236,5 @@ namespace {
 	}, (array) $GLOBALS['wpdb']->queries ) );
 	f8_check( 1 === $slider['elements'] && false === stripos( $sql, 'DISTINCT' ), 'El recuento de Prime Slider, también sin SELECT DISTINCT.' );
 
-	f8_done( 'DIGITALÍSIMO Migración: extensiones de Element Pack sin equivalente (10 descartes) informadas por documento', 60 );
+	f8_done( 'DIGITALÍSIMO Migración: extensiones de Element Pack sin equivalente (9 descartes) informadas por documento', 60 );
 }

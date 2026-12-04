@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
-const modules = ['digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store'];
+const modules = ['digitalisimo-seo', 'digitalisimo-ia-tools', 'digitalisimo-hosting', 'digitalisimo-backups', 'digitalisimo-tools', 'digitalisimo-elements', 'digitalisimo-migration', 'digitalisimo-store', 'digitalisimo-security'];
 const script = readFileSync('digitalisimo-elements/assets/js/update-in-place.js', 'utf8');
 for (const module of modules) {
   assert.equal(readFileSync(`${module}/assets/js/update-in-place.js`, 'utf8'), script, `${module} debe incluir el mismo controlador`);
@@ -20,7 +20,8 @@ const registered = Object.fromEntries([
   'digitalisimo-seo/digitalisimo-integrations.php',
   'digitalisimo-tools/digitalisimo-tools.php',
   'digitalisimo-migration/digitalisimo-migration.php',
-  'digitalisimo-store/digitalisimo-store.php'
+  'digitalisimo-store/digitalisimo-store.php',
+  'digitalisimo-security/digitalisimo-security.php'
 ].map(file => [file, true]));
 const row = {
   getAttribute: name => name === 'data-plugin' ? currentFile : currentFile.split('/')[0]
@@ -59,13 +60,14 @@ for (const file of [
   'digitalisimo-seo/digitalisimo-integrations.php',
   'digitalisimo-tools/digitalisimo-tools.php',
   'digitalisimo-migration/digitalisimo-migration.php',
-  'digitalisimo-store/digitalisimo-store.php'
+  'digitalisimo-store/digitalisimo-store.php',
+  'digitalisimo-security/digitalisimo-security.php'
 ]) {
   currentFile = file;
   listeners[0][1]({ ...event, prevented: false, stopped: false });
   assert.equal(updates.at(-1).plugin, file);
 }
-assert.equal(updates.length, 8);
+assert.equal(updates.length, 9);
 
 delete registered[currentFile];
 const unregistered = { ...event, prevented: false, stopped: false };
@@ -76,7 +78,7 @@ registered[currentFile] = true;
 const foreign = { ...event, prevented: false, stopped: false, target: { closest: () => ({ ...link, closest: () => ({ getAttribute: () => 'otro/otro.php' }) }) } };
 listeners[0][1](foreign);
 assert.equal(foreign.prevented, false, 'los plugins de otros desarrolladores deben quedar bajo WordPress');
-assert.equal(updates.length, 8);
+assert.equal(updates.length, 9);
 
 const modified = { ...event, ctrlKey: true, prevented: false, stopped: false };
 listeners[0][1](modified);

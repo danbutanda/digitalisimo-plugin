@@ -10,9 +10,10 @@ $cases = array(
 	'hosting' => array( 'digitalisimo-hosting/includes/class-digitalisimo-updater.php', 'digitalisimo-hosting/digitalisimo-hosting.php', 'digitalisimo-hosting' ),
 	'ia' => array( 'digitalisimo-ia-tools/includes/class-digitalisimo-updater.php', 'digitalisimo.chatbot/digitalisimo-chatbot.php', 'digitalisimo-ia-tools' ),
 	'store' => array( 'digitalisimo-store/includes/class-digitalisimo-updater.php', 'digitalisimo-store/digitalisimo-store.php', 'digitalisimo-store' ),
+	'security' => array( 'digitalisimo-security/includes/class-digitalisimo-updater.php', 'digitalisimo-security/digitalisimo-security.php', 'digitalisimo-security' ),
 );
 $case = $cases[ $argv[1] ?? '' ] ?? null;
-if ( ! $case ) throw new RuntimeException( 'Indica seo, hosting, ia o store.' );
+if ( ! $case ) throw new RuntimeException( 'Indica seo, hosting, ia, store o security.' );
 list( $source, $file, $slug ) = $case;
 function plugin_basename( $file ) { return substr( $file, strlen( '/plugins/' ) ); }
 function add_filter() {}

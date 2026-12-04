@@ -10,6 +10,8 @@
  * DIGITALÍSIMO Tienda es público (decisión del dueño del 2026-11-30, docs/TIENDA.md D2) pero sólo sirve con WooCommerce:
  * sin WooCommerce activo el catálogo lo muestra con «Requiere WooCommerce», «Instalar todos» lo salta y su botón no lo
  * instala; con WooCommerce activo (en el sitio o en toda la red) se instala como los demás.
+ * DIGITALÍSIMO Seguridad es público y sin requisitos (decisión del dueño, docs/SEGURIDAD.md): la tabla lo ofrece con su
+ * botón, «Instalar todos» lo instala en su turno y su botón suelto lo instala, con o sin WooCommerce.
  */
 $root = sys_get_temp_dir() . '/digi-install-all-' . getmypid();
 @mkdir( $root . '/wp-admin/includes', 0777, true );
@@ -77,7 +79,7 @@ function add_query_arg( ...$args ) {
 function wp_safe_redirect( $url ) { throw new Redirected( $url ); }
 function wp_die( $message = '' ) { throw new Died( (string) $message ); }
 function get_file_data( $path ) { return array( 'Version' => file_exists( $path ) ? '1.0.0' : '' ); }
-$GLOBALS['versions'] = array( 'digitalisimo-seo' => '1.0.254', 'digitalisimo-ia-tools' => '1.0.60', 'digitalisimo-hosting' => '1.0.30', 'digitalisimo-backups' => '1.0.81', 'digitalisimo-tools' => '1.0.38', 'digitalisimo-elements' => '4.3.0.187', 'digitalisimo-migration' => '1.0.28', 'digitalisimo-store' => '1.0.0' );
+$GLOBALS['versions'] = array( 'digitalisimo-seo' => '1.0.254', 'digitalisimo-ia-tools' => '1.0.60', 'digitalisimo-hosting' => '1.0.30', 'digitalisimo-backups' => '1.0.81', 'digitalisimo-tools' => '1.0.38', 'digitalisimo-elements' => '4.3.0.187', 'digitalisimo-migration' => '1.0.28', 'digitalisimo-store' => '1.0.0', 'digitalisimo-security' => '1.0.0' );
 function wp_remote_get( $url ) {
 	$plugins = array();
 	foreach ( $GLOBALS['versions'] as $slug => $version ) $plugins[ $slug ] = array( 'version' => $version, 'url' => 'https://github.com/danbutanda/digitalisimo-plugin/releases/download/v2026.11.18.491/' . $slug . '-' . $version . '.zip' );
@@ -109,6 +111,7 @@ $GLOBALS['files'] = $tools_files + array( 'digitalisimo-hosting' => 'digitalisim
 check( $tools_files == $seo_files, 'Los dos catálogos deben ofrecer los mismos plugins con los mismos archivos.' );
 check( ! isset( $tools_files['digitalisimo-hosting'] ) && ! isset( $seo_files['digitalisimo-hosting'] ), 'Hosting es privado: ni el catálogo de Tools ni el de SEO lo ofrecen.' );
 check( 'digitalisimo-store/digitalisimo-store.php' === ( $tools_files['digitalisimo-store'] ?? '' ), 'Tienda es público: los dos catálogos lo ofrecen con su archivo real.' );
+check( 'digitalisimo-security/digitalisimo-security.php' === ( $tools_files['digitalisimo-security'] ?? '' ), 'Seguridad es público: los dos catálogos lo ofrecen con su archivo real.' );
 
 function reset_site( $installed ) {
 	exec( 'rm -rf ' . escapeshellarg( WP_PLUGIN_DIR ) ); mkdir( WP_PLUGIN_DIR, 0777, true );
@@ -150,25 +153,28 @@ foreach ( $classes as $label => $class ) {
 	check( false === strpos( $html, 'DIGITALÍSIMO Hosting' ) && false === strpos( $html, 'digitalisimo-hosting' ), "$label: la tabla no muestra Hosting." );
 	// 0b. Sin WooCommerce, Tienda sale en la tabla con «Requiere WooCommerce» y sin botón para instalarlo.
 	check( false !== strpos( $html, 'DIGITALÍSIMO Tienda' ) && false !== strpos( $html, 'Requiere WooCommerce' ) && false === strpos( $html, 'slug=digitalisimo-store' ), "$label: sin WooCommerce la tabla muestra Tienda con «Requiere WooCommerce» y sin botón." );
+	// 0c. Seguridad no tiene requisitos: sale en la tabla con su botón «Instalar», también sin WooCommerce.
+	check( false !== strpos( $html, 'DIGITALÍSIMO Seguridad' ) && false !== strpos( $html, 'slug=digitalisimo-security' ), "$label: sin WooCommerce la tabla muestra Seguridad con su botón para instalarlo." );
 	reset_site( array( 'digitalisimo-tools', 'digitalisimo-seo', 'digitalisimo-hosting' ) );
 	$html = render_page( $class );
 	check( false === strpos( $html, 'DIGITALÍSIMO Hosting' ) && false === strpos( $html, 'digitalisimo-hosting' ), "$label: con Hosting instalado a mano, la tabla tampoco lo muestra." );
 
-	// 1. Con Tools y SEO instalados faltan cuatro (Hosting no cuenta): el botón lo dice y la cadena los instala en el orden del catálogo, uno por paso.
+	// 1. Con Tools y SEO instalados faltan cinco (Hosting no cuenta y Tienda espera a WooCommerce): el botón lo dice y la cadena los instala en el orden del catálogo, uno por paso.
 	reset_site( array( 'digitalisimo-tools', 'digitalisimo-seo' ) );
 	$html = render_page( $class );
-	check( false !== strpos( $html, 'Instalar todos (4)' ), "$label: el botón debe decir «Instalar todos (4)»." );
+	check( false !== strpos( $html, 'Instalar todos (5)' ), "$label: el botón debe decir «Instalar todos (5)»." );
 	$start = button_url( $html ); $start_query = query_of( $start );
 	check( false !== strpos( $start, 'admin-post.php' ) && $action === ( $start_query['action'] ?? '' ) && wp_create_nonce( $action ) === ( $start_query['_wpnonce'] ?? '' ) && 'site' === ( $start_query['digitalisimo_context'] ?? '' ), "$label: el botón debe llevar a admin-post con su acción, su nonce y el contexto." );
 	$final = run_chain( $class, $start, $steps );
 	$expected = array_values( array_diff( array_keys( $tools_files ), array( 'digitalisimo-tools', 'digitalisimo-seo', 'digitalisimo-store' ) ) );
 	$order = array_keys( $label === 'Digitalisimo_Plugin_Catalog' ? $seo_files : $tools_files );
 	$expected_order = array_values( array_intersect( $order, $expected ) );
-	check( $GLOBALS['installs'] === $expected_order, "$label: debe instalar los cuatro que faltan en el orden del catálogo, uno por paso: " . implode( ',', $GLOBALS['installs'] ) );
+	check( $GLOBALS['installs'] === $expected_order, "$label: debe instalar los cinco que faltan en el orden del catálogo, uno por paso: " . implode( ',', $GLOBALS['installs'] ) );
 	check( ! in_array( 'digitalisimo-hosting', $GLOBALS['installs'], true ) && ! file_exists( WP_PLUGIN_DIR . '/' . $GLOBALS['files']['digitalisimo-hosting'] ), "$label: «Instalar todos» no instala Hosting aunque el índice lo traiga." );
 	check( ! in_array( 'digitalisimo-store', $GLOBALS['installs'], true ) && ! file_exists( WP_PLUGIN_DIR . '/' . $GLOBALS['files']['digitalisimo-store'] ), "$label: sin WooCommerce, «Instalar todos» no instala Tienda." );
+	check( in_array( 'digitalisimo-security', $GLOBALS['installs'], true ) && file_exists( WP_PLUGIN_DIR . '/digitalisimo-security/digitalisimo-security.php' ), "$label: «Instalar todos» instala Seguridad, sin requisitos." );
 	check( array_search( 'digitalisimo-elements', $GLOBALS['installs'], true ) < array_search( 'digitalisimo-migration', $GLOBALS['installs'], true ), "$label: Elements antes que Migración." );
-	check( 5 === $steps, "$label: cuatro pasos que instalan y uno que cierra (fueron $steps)." );
+	check( 6 === $steps, "$label: cinco pasos que instalan y uno que cierra (fueron $steps)." );
 	check( count( $GLOBALS['referers'] ) === $steps && array( $action ) === array_values( array_unique( $GLOBALS['referers'] ) ), "$label: cada paso comprueba el nonce de «Instalar todos»." );
 	$final_query = query_of( $final );
 	check( 0 === strpos( $final, 'https://example.test/wp-admin/admin.php?' ) && 'digitalisimo-plugins' === ( $final_query['page'] ?? '' ) && 'done' === ( $final_query['digitalisimo_install_all'] ?? '' ), "$label: al terminar vuelve al catálogo con el resumen ($final)." );
@@ -179,7 +185,7 @@ foreach ( $classes as $label => $class ) {
 	// 2. Un paquete que falla no detiene a los demás, se intenta una sola vez y se informa.
 	reset_site( array( 'digitalisimo-tools' ) ); $GLOBALS['fail'] = array( 'digitalisimo-ia-tools' );
 	$final = run_chain( $class, button_url( render_page( $class ) ), $steps );
-	check( 5 === count( $GLOBALS['installs'] ) && 1 === count( array_keys( $GLOBALS['installs'], 'digitalisimo-ia-tools', true ) ), "$label: con IA Tools fallando intenta los cinco que faltan, IA Tools una sola vez: " . implode( ',', $GLOBALS['installs'] ) );
+	check( 6 === count( $GLOBALS['installs'] ) && 1 === count( array_keys( $GLOBALS['installs'], 'digitalisimo-ia-tools', true ) ), "$label: con IA Tools fallando intenta los seis que faltan, IA Tools una sola vez: " . implode( ',', $GLOBALS['installs'] ) );
 	$html = render_page( $class, query_of( $final ) );
 	check( false !== strpos( $html, 'notice-error' ) && false !== strpos( $html, 'No se pudo instalar: DIGITALÍSIMO IA Tools' ) && false !== strpos( $html, 'notice-success' ), "$label: el resumen separa lo instalado de lo que falló." );
 	check( false !== strpos( $html, 'Instalar el plugin que falta' ), "$label: con uno solo pendiente el botón lo dice en singular." );
@@ -230,6 +236,10 @@ foreach ( $classes as $label => $class ) {
 	try { $class::install(); } catch ( Died $e ) {} catch ( Redirected $e ) {}
 	check( array() === $GLOBALS['installs'], "$label: otro plugin con «woocommerce» en el nombre no cuenta como WooCommerce." );
 	woo( 'none' );
+	// 4d. El botón «Instalar» de Seguridad lo instala sin WooCommerce: no tiene requisitos.
+	reset_site( array( 'digitalisimo-tools', 'digitalisimo-seo' ) ); $_GET = array( 'action' => $single, 'slug' => 'digitalisimo-security', 'digitalisimo_context' => 'site', '_wpnonce' => wp_create_nonce( $single . '_digitalisimo-security' ) );
+	try { $class::install(); } catch ( Died $e ) {} catch ( Redirected $e ) {}
+	check( array( 'digitalisimo-security' ) === $GLOBALS['installs'] && file_exists( WP_PLUGIN_DIR . '/digitalisimo-security/digitalisimo-security.php' ), "$label: sin WooCommerce el botón «Instalar» de Seguridad lo instala." );
 	// La misma petición con un plugin del catálogo sí instala: la prueba de arriba no pasa por un nonce mal armado.
 	reset_site( array( 'digitalisimo-tools', 'digitalisimo-seo' ) ); $_GET = array( 'action' => $single, 'slug' => 'digitalisimo-backups', 'digitalisimo_context' => 'site', '_wpnonce' => wp_create_nonce( $single . '_digitalisimo-backups' ) );
 	try { $class::install(); } catch ( Died $e ) {} catch ( Redirected $e ) {}
@@ -253,13 +263,13 @@ foreach ( $classes as $label => $class ) {
 	$start = button_url( render_page( $class ) );
 	check( 'network' === ( query_of( $start )['digitalisimo_context'] ?? '' ), "$label: en la red el botón lleva el contexto de red." );
 	$final = run_chain( $class, $start, $steps );
-	check( array( 'digitalisimo-elements', 'digitalisimo-migration' ) === $GLOBALS['installs'] && 0 === strpos( $final, 'https://example.test/wp-admin/network/admin.php?' ), "$label: en la red instala lo que falta y vuelve al catálogo de la red ($final)." );
+	check( array( 'digitalisimo-elements', 'digitalisimo-security', 'digitalisimo-migration' ) === $GLOBALS['installs'] && 0 === strpos( $final, 'https://example.test/wp-admin/network/admin.php?' ), "$label: en la red instala lo que falta y vuelve al catálogo de la red ($final)." );
 	$GLOBALS['multisite'] = false; $GLOBALS['network_admin'] = false;
 
 	// 7. Con WooCommerce activo en el sitio, Tienda cuenta: el botón suma uno, se instala en su turno y el botón suelto sirve.
 	woo( 'site' ); reset_site( array( 'digitalisimo-tools', 'digitalisimo-seo' ) );
 	$html = render_page( $class );
-	check( false !== strpos( $html, 'Instalar todos (5)' ) && false === strpos( $html, 'Requiere WooCommerce' ), "$label: con WooCommerce el botón dice «Instalar todos (5)» y la tabla no pide WooCommerce." );
+	check( false !== strpos( $html, 'Instalar todos (6)' ) && false === strpos( $html, 'Requiere WooCommerce' ), "$label: con WooCommerce el botón dice «Instalar todos (6)» y la tabla no pide WooCommerce." );
 	run_chain( $class, button_url( $html ), $steps );
 	$expected = array_values( array_intersect( array_keys( $label === 'Digitalisimo_Plugin_Catalog' ? $seo_files : $tools_files ), array_diff( array_keys( $tools_files ), array( 'digitalisimo-tools', 'digitalisimo-seo' ) ) ) );
 	check( $GLOBALS['installs'] === $expected && in_array( 'digitalisimo-store', $GLOBALS['installs'], true ) && file_exists( WP_PLUGIN_DIR . '/digitalisimo-store/digitalisimo-store.php' ), "$label: con WooCommerce «Instalar todos» instala Tienda en el orden del catálogo: " . implode( ',', $GLOBALS['installs'] ) );
@@ -268,7 +278,7 @@ foreach ( $classes as $label => $class ) {
 	try { $class::install(); } catch ( Died $e ) {} catch ( Redirected $e ) {}
 	check( array( 'digitalisimo-store' ) === $GLOBALS['installs'], "$label: con WooCommerce el botón «Instalar» de Tienda lo instala." );
 	// 7b. WooCommerce activo en toda la red: la red también instala Tienda con «Instalar todos».
-	woo( 'network' ); reset_site( array( 'digitalisimo-tools', 'digitalisimo-seo', 'digitalisimo-backups', 'digitalisimo-ia-tools', 'digitalisimo-elements', 'digitalisimo-migration' ) );
+	woo( 'network' ); reset_site( array( 'digitalisimo-tools', 'digitalisimo-seo', 'digitalisimo-backups', 'digitalisimo-ia-tools', 'digitalisimo-elements', 'digitalisimo-security', 'digitalisimo-migration' ) );
 	$GLOBALS['multisite'] = true; $GLOBALS['network_admin'] = true;
 	run_chain( $class, button_url( render_page( $class ) ), $steps );
 	check( array( 'digitalisimo-store' ) === $GLOBALS['installs'], "$label: con WooCommerce activo en la red, la red instala Tienda." );

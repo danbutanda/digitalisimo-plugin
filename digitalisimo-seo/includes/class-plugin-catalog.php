@@ -10,7 +10,7 @@ final class Digitalisimo_Plugin_Catalog {
 	const CACHE_KEY      = 'digitalisimo_plugin_catalog_releases';
 	const REPOSITORY     = 'danbutanda/digitalisimo-plugin';
 	/**
-	 * Índice de versiones adjunto a cada Release (el ZIP vigente de los siete plugins). Se descarga como un archivo
+	 * Índice de versiones adjunto a cada Release (el ZIP vigente de los nueve plugins). Se descarga como un archivo
 	 * de la última Release, no por la API de GitHub, que limita a 60 consultas por hora a cada servidor sin
 	 * autenticar y que agotan entre todos los plugins Digitalisimo.
 	 */
@@ -69,6 +69,7 @@ final class Digitalisimo_Plugin_Catalog {
 			'digitalisimo-elements' => array( 'DIGITALÍSIMO Elements', 'digitalisimo-elements/pro-elements.php', 'Constructor visual completo: editor, funciones avanzadas, kits, plantillas y widgets propios.' ),
 			// Cuarto valor: requisito. DIGITALÍSIMO Tienda sólo se ofrece para instalar con WooCommerce activo.
 			'digitalisimo-store' => array( 'DIGITALÍSIMO Tienda', 'digitalisimo-store/digitalisimo-store.php', 'Lo que le falta a la tienda, en módulos que enciendes por separado (todos apagados de fábrica): reglas de pago y envío por monto, código postal, estado y tipo de cliente, y más en cada versión.', 'woocommerce' ),
+			'digitalisimo-security' => array( 'DIGITALÍSIMO Seguridad', 'digitalisimo-security/digitalisimo-security.php', 'Protección del sitio con buenos valores de fábrica: hoy, comentarios sin spam (bloqueo automático, ajustes seguros y limpieza con respaldo); después, el acceso y el endurecimiento.' ),
 			'digitalisimo-migration' => array( 'DIGITALÍSIMO Migración', 'digitalisimo-migration/digitalisimo-migration.php', 'Migra un sitio o una red a DIGITALÍSIMO con un botón: respalda, instala los plugins DIGITALÍSIMO que reemplazan a los del sitio (Elementor, Element Pack, Rank Math, Yoast, UpdraftPlus…), importa, cambia al tema DIGITALÍSIMO si es seguro y limpia lo reemplazado. Desinstálalo al terminar.' ),
 		);
 	}

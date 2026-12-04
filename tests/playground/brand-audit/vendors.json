@@ -3,6 +3,8 @@
   "hosts": ["elementor.com", "elementor.cloud", "elementor.red", "elementor.io", "mxpnl.com", "proelements.org", "bdthemes.com", "bdthemes.co", "elementpack.pro", "primeslider.pro"],
   "storeHosts": ["woocommerce.com", "woo.com", "getwpfunnels.com", "rextheme.com", "appsero.com", "posthog.com"],
   "_storeHosts": "Dominios de los orígenes de DIGITALÍSIMO Tienda (extensiones de WooCommerce y embudos, docs/TIENDA.md §1.4). Sólo los leen tests/store-vendor-static.mjs sobre digitalisimo-store/ y tests/subscriptions-vendor-static.mjs sobre su módulo Suscripciones (modules/subscriptions/): WooCommerce enlaza a algunos en sus propias pantallas, así que no van en «hosts».",
+  "securityHosts": ["wordfence.com", "defiant.com", "akismet.com", "sucuri.net", "solidwp.com", "ithemes.com", "cleantalk.org", "hcaptcha.com", "recaptcha.net", "patchstack.com", "malcare.com"],
+  "_securityHosts": "Dominios de los plugins y servicios de seguridad de mercado de los que DIGITALÍSIMO Seguridad toma ideas, nunca código (docs/SEGURIDAD.md). Sólo los lee tests/security-static.mjs sobre digitalisimo-security/: otros plugins del sitio pueden enlazarlos en sus propias pantallas, así que no van en «hosts».",
   "future": ["elegantthemes.com", "muffingroup.com", "generatepress.com", "gpsites.co", "bricksbuilder.io"],
   "callerHosts": {
     "mixpanel.com": { "caller": "digitalisimo-elements/(elementor|assets|core|modules)/", "motivo": "telemetría del núcleo (api-eu/api-js); otros plugins pueden usar Mixpanel por su cuenta" }

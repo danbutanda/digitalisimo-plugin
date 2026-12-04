@@ -1,0 +1,25 @@
+DIGITALÍSIMO Seguridad
+Copyright (C) 2026 DIGITALÍSIMO
+
+This program is licensed under the GNU General Public License version 3 (GPLv3).
+It is original code written by DIGITALÍSIMO; it takes ideas, not code, from other
+security plugins. If a future module includes code taken from a GPL work, its origin
+and copyright notice will be listed in NOTICES.md and every change made to that code
+in DIGITALISIMO_CHANGES.md. The full text of the license is in the file COPYING.
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License version 3 as published by the Free
+Software Foundation.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with this
+program. If not, see <https://www.gnu.org/licenses/>.
+
+Additional terms under GPLv3 §7 (permitted):
+- Preserve the copyright notices listed in NOTICES.md and the GPL license notice in
+  redistributions.
+- Mark altered source versions plainly as changed (see DIGITALISIMO_CHANGES.md), and
+  do not misrepresent them as the original works.

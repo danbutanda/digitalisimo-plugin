@@ -9,7 +9,7 @@ final class Plugin_Catalog {
 	const INSTALL_ALL = 'digitalisimo_tools_install_all';
 	const CACHE = 'digitalisimo_tools_catalog_releases';
 	const REPOSITORY = 'danbutanda/digitalisimo-plugin';
-	/** Índice de versiones adjunto a cada Release (el ZIP vigente de los siete plugins): se descarga como un archivo, sin el límite de 60 consultas por hora de la API de GitHub que los plugins Digitalisimo agotan entre todos. */
+	/** Índice de versiones adjunto a cada Release (el ZIP vigente de los nueve plugins): se descarga como un archivo, sin el límite de 60 consultas por hora de la API de GitHub que los plugins Digitalisimo agotan entre todos. */
 	const MANIFEST_URL = 'https://github.com/danbutanda/digitalisimo-plugin/releases/latest/download/digitalisimo-plugins.json';
 	/** Caché compartida del índice: un solo archivo sirve a todos los plugins que lo lean. */
 	const MANIFEST_CACHE = 'digitalisimo_plugins_manifest';
@@ -55,6 +55,7 @@ final class Plugin_Catalog {
 		'digitalisimo-tools' => array( 'name' => 'DIGITALÍSIMO Tools', 'file' => 'digitalisimo-tools/digitalisimo-tools.php', 'description' => 'Herramientas internas, plantillas de red, WebP, ajustes del sitio y código PHP propio.' ),
 		'digitalisimo-elements' => array( 'name' => 'DIGITALÍSIMO Elements', 'file' => 'digitalisimo-elements/pro-elements.php', 'description' => 'Constructor visual completo: editor, funciones avanzadas, kits, plantillas y widgets propios.' ),
 		'digitalisimo-store' => array( 'name' => 'DIGITALÍSIMO Tienda', 'file' => 'digitalisimo-store/digitalisimo-store.php', 'description' => 'Lo que le falta a la tienda, en módulos que enciendes por separado (todos apagados de fábrica): reglas de pago y envío por monto, código postal, estado y tipo de cliente, y más en cada versión.', 'requires' => 'woocommerce' ),
+		'digitalisimo-security' => array( 'name' => 'DIGITALÍSIMO Seguridad', 'file' => 'digitalisimo-security/digitalisimo-security.php', 'description' => 'Protección del sitio con buenos valores de fábrica: hoy, comentarios sin spam (bloqueo automático, ajustes seguros y limpieza con respaldo); después, el acceso y el endurecimiento.' ),
 		'digitalisimo-migration' => array( 'name' => 'DIGITALÍSIMO Migración', 'file' => 'digitalisimo-migration/digitalisimo-migration.php', 'description' => 'Migra un sitio o una red a DIGITALÍSIMO con un botón: respalda, instala los plugins DIGITALÍSIMO que reemplazan a los del sitio (Elementor, Element Pack, Rank Math, Yoast, UpdraftPlus…), importa, cambia al tema DIGITALÍSIMO si es seguro y limpia lo reemplazado. Desinstálalo al terminar.' ),
 	); }
 	/**

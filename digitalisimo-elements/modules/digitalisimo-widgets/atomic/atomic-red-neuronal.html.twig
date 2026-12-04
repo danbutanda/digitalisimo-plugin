@@ -1,0 +1,32 @@
+{#- Red neuronal atómica (class-atomic-red-neuronal.php): el mismo marcado que la clásica, para su hoja y su script. -#}
+{% import 'elementor/macros' as m %}
+{%- set modo = settings.modo == 'bloque' ? 'bloque' : 'fondo' -%}
+{%- set libre = settings.estilo == 'particulas' -%}
+{%- set puntos = libre ? max(10, min(1200, (settings['particulas-puntos'] | default(90)) * 1)) : max(10, min(1200, (settings.puntos | default(360)) * 1)) -%}
+{%- set movil = libre ? max(10, min(1200, (settings['particulas-puntos-movil'] | default(40)) * 1)) : max(10, min(1200, (settings['puntos-movil'] | default(160)) * 1)) -%}
+{%- set distancia = (settings.distancia | default(0)) * 1 -%}
+{%- set distancia = distancia > 0 ? max(20, min(400, distancia)) : (libre ? 120 : 70) -%}
+{%- set lineas = settings.lineas is not same as(false) -%}
+{%- set figs = [] -%}
+{%- if not libre and settings.figuras is not same as(false) -%}
+	{%- for k in ['figura-1', 'figura-2', 'figura-3', 'figura-4'] -%}
+		{%- if settings[k] is defined and settings[k] in ['ai', 'code', 'marketing', 'cloud'] -%}{%- set figs = figs | merge([settings[k]]) -%}{%- endif -%}
+	{%- endfor -%}
+{%- endif -%}
+{%- set zona = settings.zona in ['margenes', 'no'] ? settings.zona : 'auto' -%}
+{%- set margenes = [max(0, min(95, (settings['zona-arriba'] | default(15)) * 1)), max(0, min(95, (settings['zona-derecha'] | default(25)) * 1)), max(0, min(95, (settings['zona-abajo'] | default(15)) * 1)), max(0, min(95, (settings['zona-izquierda'] | default(25)) * 1))] -%}
+{%- set style = [] -%}
+{%- if modo == 'bloque' -%}
+	{%- set style = style | merge(['--digi-red-alto:' ~ (max(80, min(2000, (settings.alto | default(400)) * 1)) | number_format(0, '.', '')) ~ 'px', '--digi-red-alto-movil:' ~ (max(80, min(2000, (settings['alto-movil'] | default(300)) * 1)) | number_format(0, '.', '')) ~ 'px']) -%}
+{%- endif -%}
+{%- for k in ['puntos', 'puntos-2', 'acento', 'lineas', 'figuras'] -%}
+	{%- set c = settings['color-' ~ k] | default('') | trim -%}
+	{%- if c is not empty and c matches '/^(#[0-9A-Fa-f]{3,8}|(rgb|rgba|hsl|hsla)\\([0-9.,%\\s\\/]+\\)|var\\(--[A-Za-z0-9_-]+\\))$/' -%}{%- set style = style | merge(['--digi-red-' ~ k ~ ':' ~ c]) -%}{%- endif -%}
+{%- endfor -%}
+{%- set classes = settings.classes | default([]) | merge(['digi-red', 'digi-red--' ~ modo]) -%}
+<div class="{{ classes | join(' ') | e }}"{% if style is not empty %} style="{{ style | join(';') | e }}"{% endif %} data-digi-red aria-hidden="true" data-interaction-id="{{ interaction_id }}"
+	data-modo="{{ modo }}" data-estilo="{{ libre ? 'particulas' : 'red' }}" data-puntos="{{ puntos | number_format(0, '.', '') }}" data-puntos-movil="{{ movil | number_format(0, '.', '') }}"
+	data-tamano="{{ max(0, min(12, (settings.tamano | default(0)) * 1)) | number_format(2, '.', '') }}" data-velocidad="{{ max(0.1, min(4, (settings.velocidad | default(1)) * 1)) | number_format(2, '.', '') }}" data-opacidad="{{ max(0.05, min(1, (settings.opacidad | default(1)) * 1)) | number_format(2, '.', '') }}"
+	data-lineas="{{ lineas ? '1' : '0' }}" data-distancia="{{ distancia | number_format(0, '.', '') }}" data-senales="{{ lineas and settings.senales is not same as(false) ? '1' : '0' }}" data-cursor="{{ settings['seguir-cursor'] is same as(false) ? '0' : '1' }}"
+	data-figuras="{{ figs | join(',') | e }}" data-zona="{{ zona | e }}" data-zona-margenes="{% for v in margenes %}{{ loop.first ? '' : ',' }}{{ v | number_format(0, '.', '') }}{% endfor %}"
+	{{- m.render_custom_attributes(settings) }}><canvas class="digi-red__lienzo" aria-hidden="true"></canvas></div>
