@@ -59,6 +59,7 @@ final class Digitalisimo_AI_Post_Manage {
 	/** Las acciones que pasan por wp_update_post() (y por eso por la validación de la plantilla del núcleo). */
 	const SAVES_POST = array( 'schedule', 'publish', 'draft', 'private', 'password', 'remove_password', 'trash', 'restore', 'restore_revision', 'parent', 'remove_parent' );
 	const TRASH_OFF = 'En este sitio la papelera está apagada: se borra para siempre y no se puede deshacer.';
+	const PASSWORD_LOST = 'No puedo regresar la contraseña de antes; ponle una nueva.';
 
 	public static function init() {
 		add_action( 'wp_abilities_api_init', array( __CLASS__, 'register' ) );
@@ -103,8 +104,13 @@ final class Digitalisimo_AI_Post_Manage {
 	 * `digitalisimo_ai_post_manage_trash_on` sólo puede apagarla (nunca prometer una papelera que no hay).
 	 */
 	public static function trash_on() {
-		$on = ! defined( 'EMPTY_TRASH_DAYS' ) || (int) EMPTY_TRASH_DAYS > 0;
+		$on = ! defined( 'EMPTY_TRASH_DAYS' ) || self::trash_days_on( EMPTY_TRASH_DAYS );
 		return $on && (bool) apply_filters( 'digitalisimo_ai_post_manage_trash_on', true );
+	}
+
+	/** Como wp_trash_post(): sólo un valor vacío (0, «0», «», false) apaga la papelera; un negativo o un texto, no. */
+	public static function trash_days_on( $days ) {
+		return (bool) $days;
 	}
 
 	public static function card_filter( $card, $name, $input ) {
@@ -285,7 +291,7 @@ final class Digitalisimo_AI_Post_Manage {
 			$live = self::find_post( $input, self::STATUSES );
 			if ( ! is_wp_error( $live ) ) {
 				return 'delete' === $action
-					? self::error( 'not_in_trash', self::ucfirst( self::phrase( $live ) ) . ' no está en la papelera: sólo se puede borrar para siempre lo que ya está ahí. Si de verdad quieres quitarla, primero va a la papelera (de ahí se puede recuperar).' )
+					? self::error( 'not_in_trash', self::ucfirst( self::phrase( $live ) ) . ' no está en la papelera: sólo se puede borrar para siempre lo que ya está ahí. ' . ( self::trash_on() ? 'Si de verdad quieres quitarla, primero va a la papelera (de ahí se puede recuperar).' : 'En este sitio la papelera está apagada: mandarla ahí la borra para siempre y no se puede deshacer.' ) )
 					: self::error( 'not_in_trash', self::ucfirst( self::phrase( $live ) ) . ' no está en la papelera: ya está ' . self::status_word( $live ) . '.' );
 			}
 		}
@@ -738,11 +744,15 @@ final class Digitalisimo_AI_Post_Manage {
 	}
 
 	/** Escribe campos de la entrada y metadatos; un error 500 si WordPress no lo guardó. */
-	private static function write( $id, array $values ) {
+	private static function write( $id, array $values, $undo = false ) {
 		$post_fields = array( 'post_status', 'post_date', 'post_date_gmt', 'post_password', 'post_parent', 'post_title' );
 		$data        = array( 'ID' => (int) $id );
-		if ( array_key_exists( 'post_password', $values ) ) {
+		// Sólo al deshacer la contraseña viene cifrada del registro; una nueva se guarda tal cual la escribió la persona.
+		if ( $undo && array_key_exists( 'post_password', $values ) ) {
 			$values['post_password'] = self::unseal( (string) $values['post_password'] );
+			if ( null === $values['post_password'] ) {
+				return self::error( 'password_lost', self::PASSWORD_LOST, 409 );
+			}
 		}
 		foreach ( $values as $key => $value ) {
 			if ( in_array( $key, $post_fields, true ) ) {
@@ -927,6 +937,10 @@ final class Digitalisimo_AI_Post_Manage {
 		if ( in_array( $action, self::STATUS_ACTIONS, true ) && 'future' === $back && self::mysql_time( $gmt, true ) <= time() + 60 ) {
 			return self::error( 'date_passed', 'Estaba programada para una fecha que ya pasó: si la regreso así, se publicaría enseguida. Dime si la publico o la paso a borrador.', 409 );
 		}
+		if ( array_key_exists( 'post_password', (array) $entry['before'] ) && null === self::unseal( (string) $entry['before']['post_password'] ) ) {
+			// Sin poder descifrarla (cambiaron las claves del sitio), deshacer la dejaría sin contraseña: no se hace.
+			return self::error( 'password_lost', self::PASSWORD_LOST, 409 );
+		}
 		if ( 'restore' === $action && ! self::trash_on() ) {
 			return self::error( 'trash_off', 'La papelera de este sitio está apagada: deshacer esto borraría ' . self::phrase( $post ) . ' para siempre. No lo hice.', 409 );
 		}
@@ -976,7 +990,11 @@ final class Digitalisimo_AI_Post_Manage {
 			self::keep_revisions( $keep_all );
 			$done = $done && ! is_wp_error( $done );
 		} else {
-			$done = ! is_wp_error( self::write( $id, (array) $entry['before'] ) );
+			$done = self::write( $id, (array) $entry['before'], true );
+			if ( is_wp_error( $done ) && self::ERR . 'password_lost' === $done->get_error_code() ) {
+				return $done;
+			}
+			$done = ! is_wp_error( $done );
 		}
 		if ( ! $done ) {
 			return self::error( 'undo_failed', 'No pude dejarlo como estaba. Revísalo antes de repetir.', 500 );
@@ -1313,6 +1331,10 @@ final class Digitalisimo_AI_Post_Manage {
 			}
 			return self::error( 'image_not_found', '' !== $name ? 'No encontré ninguna imagen que se llame «' . self::clip( $name ) . '» en tu biblioteca de medios. Si la persona la tiene en su equipo, que la suba al chat.' : 'No encontré esa imagen en tu biblioteca de medios.' );
 		}
+		if ( ! current_user_can( 'upload_files' ) ) {
+			// Quien no puede ver la biblioteca no recibe la lista de lo que hay en ella.
+			return self::error( 'ambiguous_image', 'Hay varias imágenes que coinciden con «' . self::clip( $name ) . '». Hace falta el nombre exacto del archivo.' );
+		}
 		$names = array();
 		foreach ( array_slice( $list, 0, 6 ) as $att ) {
 			$time    = self::post_time( $att );
@@ -1408,17 +1430,25 @@ final class Digitalisimo_AI_Post_Manage {
 		}
 		$iv  = random_bytes( 16 );
 		$box = openssl_encrypt( $password, 'aes-256-cbc', self::secret_key(), OPENSSL_RAW_DATA, $iv );
-		return false === $box ? $password : 'dgpm1:' . base64_encode( $iv . $box );
+		// Con su sello (HMAC): con otras claves del sitio no «descifra» basura, se nota y deshacer se niega.
+		return false === $box ? $password : 'dgpm1:' . base64_encode( $iv . $box . hash_hmac( 'sha256', $iv . $box, self::secret_key(), true ) );
 	}
 
+	/** La contraseña guardada en el registro, o null si no se puede descifrar (otras claves del sitio, sin openssl). */
 	private static function unseal( $sealed ) {
 		$sealed = (string) $sealed;
-		if ( 0 !== strpos( $sealed, 'dgpm1:' ) || ! function_exists( 'openssl_decrypt' ) ) {
+		if ( 0 !== strpos( $sealed, 'dgpm1:' ) ) {
 			return $sealed;
 		}
-		$raw   = (string) base64_decode( substr( $sealed, 6 ), true );
-		$plain = strlen( $raw ) > 16 ? openssl_decrypt( substr( $raw, 16 ), 'aes-256-cbc', self::secret_key(), OPENSSL_RAW_DATA, substr( $raw, 0, 16 ) ) : false;
-		return false === $plain ? '' : $plain;
+		if ( ! function_exists( 'openssl_decrypt' ) ) {
+			return null;
+		}
+		$raw = (string) base64_decode( substr( $sealed, 6 ), true );
+		if ( strlen( $raw ) <= 48 || ! hash_equals( substr( $raw, -32 ), hash_hmac( 'sha256', substr( $raw, 0, -32 ), self::secret_key(), true ) ) ) {
+			return null;
+		}
+		$plain = openssl_decrypt( substr( $raw, 16, -32 ), 'aes-256-cbc', self::secret_key(), OPENSSL_RAW_DATA, substr( $raw, 0, 16 ) );
+		return false === $plain || '' === $plain ? null : $plain;
 	}
 
 	/* ------------------------------------------------------------------ */

@@ -31,6 +31,9 @@
  *       no se lista a quien no sube archivos; R8 ninguna contraseña en claro en el registro;
  *   R9  anotada destructiva para el MCP; R10 con más de cien títulos parecidos pide precisar;
  *   R11 deshacer «quitar padre» no arma un círculo; R12 regresar una versión con el tope de versiones lleno.
+ * Segunda revisión (fallan con 53aa182a): R13 una contraseña que no se puede descifrar no se «regresa» vacía y una nueva
+ *   que empieza como las cifradas se guarda tal cual; R14 sin upload_files no se listan imágenes parecidas, la papelera
+ *   se apaga sólo como la apaga WordPress y con ella apagada no se promete recuperar.
  * Falla con el código de main 7e858ea4 (IA Tools 1.0.92). Uso: php tests/ia-assistant-contenido.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
@@ -138,6 +141,8 @@ function wp_restore_post_revision( $rid ) {
 }
 class Fake_Theme { public function get_page_templates( $post = null, $type = 'page' ) { return 'page' === $type ? array( 'templates/full-width.php' => 'Ancho completo', 'templates/no-sidebar.php' => 'Sin barra lateral' ) : array(); } }
 function wp_get_theme() { return new Fake_Theme(); }
+// Las claves del sitio (cambian, por ejemplo, al regenerar las sales de wp-config.php).
+function wp_salt( $scheme = 'auth' ) { return $GLOBALS['salt'] ?? 'sal-uno'; }
 
 $GLOBALS['users'] = array(
 	1 => array( 'name' => 'Ana Admin', 'caps' => array( 'edit_posts', 'edit_others_posts', 'publish_posts', 'upload_files', 'manage_options', 'read' ) ),
@@ -579,6 +584,38 @@ check( 'ok' === ( $r['status'] ?? '' ) && 'Versión C' === $P( $tope )->post_con
 list( , $r ) = $undo( $change() );
 check( 'Versión E (sin versión propia)' === $P( $tope )->post_content, 'R12: y deshacer regresa lo que había, aunque no tuviera versión' );
 unset( $GLOBALS['rev_limit'] );
+
+/* ---------------- R13: la contraseña cifrada del registro ---------------- */
+$clave = $mk( array( 'post_title' => 'Entrada con clave', 'post_password' => 'Vieja-1' ) );
+$yes( $ask( array( 'action' => 'remove_password', 'post' => 'Entrada con clave' ) ) );
+$rm = $change();
+$GLOBALS['salt'] = 'sal-dos'; // Cambiaron las claves del sitio: la de antes ya no se puede descifrar.
+$u = $ask( array( 'action' => 'undo', 'change_id' => $rm ) );
+check( $no_card( $u ) && false !== strpos( $detail( $u ), 'No puedo regresar la contraseña de antes; ponle una nueva' ) && '' === $P( $clave )->post_password, 'R13: sin poder descifrarla, deshacer se niega (no la deja como si nada): ' . json_encode( $u['tool'], JSON_UNESCAPED_UNICODE ) );
+$r = Digitalisimo_AI_Post_Manage::permission( array( 'action' => 'undo', 'change_id' => $rm ) );
+check( is_wp_error( $r ) && false !== strpos( $r->get_error_message(), 'ponle una nueva' ) && '' === $P( $clave )->post_password, 'R13: tampoco por el MCP (el permiso ya lo niega con el motivo)' );
+unset( $GLOBALS['salt'] );
+$yes( $ask( array( 'action' => 'password', 'post' => 'Entrada con clave', 'password' => 'dgpm1:mi-clave' ) ) );
+check( 'dgpm1:mi-clave' === $P( $clave )->post_password, 'R13: una contraseña nueva que empieza como las cifradas se guarda tal cual: ' . json_encode( $P( $clave )->post_password ) );
+list( , $r ) = $undo( $change() );
+check( '' === $P( $clave )->post_password, 'R13: y deshacerla la quita (no tenía)' );
+
+/* ---------------- R14: detalles ---------------- */
+foreach ( array( 'Foto del equipo uno', 'Foto del equipo dos' ) as $i => $t ) {
+	$f = wp_insert_post( array( 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_mime_type' => 'image/jpeg', 'post_title' => $t, 'post_author' => 1 ) );
+	update_post_meta( $f, '_wp_attached_file', '2026/12/foto-equipo-' . $i . '.jpg' );
+}
+$GLOBALS['user'] = 2; // Sin upload_files.
+$a = $ask( array( 'action' => 'featured_image', 'post' => 'Promoción de diciembre', 'image' => 'foto del equipo' ) );
+check( $no_card( $a ) && false !== strpos( $detail( $a ), 'Hace falta el nombre exacto' ) && false === strpos( $detail( $a ), 'Foto del equipo uno' ) && false === strpos( $detail( $a ), 'foto-equipo' ), 'R14: a quien no ve la biblioteca no se le listan las imágenes parecidas: ' . $detail( $a ) );
+$GLOBALS['user'] = 1;
+$a = $ask( array( 'action' => 'featured_image', 'post' => 'Promoción de diciembre', 'image' => 'foto del equipo' ) );
+check( false !== strpos( $detail( $a ), 'Foto del equipo uno' ), 'R14: a quien sí la ve, se le dicen cuáles' );
+check( is_callable( array( 'Digitalisimo_AI_Post_Manage', 'trash_days_on' ) ) && Digitalisimo_AI_Post_Manage::trash_days_on( -1 ) && Digitalisimo_AI_Post_Manage::trash_days_on( 'abc' ) && Digitalisimo_AI_Post_Manage::trash_days_on( 30 ) && ! Digitalisimo_AI_Post_Manage::trash_days_on( 0 ) && ! Digitalisimo_AI_Post_Manage::trash_days_on( '0' ) && ! Digitalisimo_AI_Post_Manage::trash_days_on( '' ), 'R14: la papelera se considera apagada sólo cuando WordPress la apaga (0 o vacío; un negativo o un texto, no)' );
+$GLOBALS['trash_days'] = 0;
+$a = $ask( array( 'action' => 'delete', 'post' => 'Precios' ) );
+check( $no_card( $a ) && false === strpos( $detail( $a ), 'se puede recuperar' ) && false !== strpos( $detail( $a ), 'papelera está apagada' ), 'R14: con la papelera apagada no promete recuperarla: ' . $detail( $a ) );
+$GLOBALS['trash_days'] = 30;
 
 /* ---------------- R10: más parecidas de las que se pueden revisar ---------------- */
 for ( $i = 1; $i <= 101; $i++ ) {
