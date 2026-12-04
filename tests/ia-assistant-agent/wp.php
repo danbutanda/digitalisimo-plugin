@@ -63,7 +63,7 @@ function remove_all_filters( $hook ) { unset( $GLOBALS['hooks'][ $hook ] ); }
 function apply_filters( $hook, $value, ...$args ) { foreach ( $GLOBALS['hooks'][ $hook ] ?? array() as $cb ) $value = call_user_func_array( $cb, array_merge( array( $value ), $args ) ); return $value; }
 function do_action( $hook, ...$args ) { foreach ( $GLOBALS['hooks'][ $hook ] ?? array() as $cb ) call_user_func_array( $cb, $args ); }
 function is_wp_error( $v ) { return $v instanceof WP_Error; }
-function is_multisite() { return false; }
+function is_multisite() { return ! empty( $GLOBALS['multisite'] ); }
 function get_option( $k, $d = false ) { return array_key_exists( $k, $GLOBALS['options'] ) ? $GLOBALS['options'][ $k ] : $d; }
 function update_option( $k, $v, $autoload = null ) { $GLOBALS['options'][ $k ] = $v; $GLOBALS['autoload'][ $k ] = $autoload; return true; }
 function get_site_option( $k, $d = false ) { return $d; }
@@ -76,7 +76,7 @@ function absint( $v ) { return abs( (int) $v ); }
 function wp_json_encode( $v, $f = 0 ) { return json_encode( $v, $f ); }
 function wp_slash( $v ) { return is_string( $v ) ? addslashes( $v ) : $v; }
 function wp_unslash( $v ) { return is_string( $v ) ? stripslashes( $v ) : $v; }
-function wp_rand() { return mt_rand(); }
+function wp_rand( $min = null, $max = null ) { return null !== $min && null !== $max ? mt_rand( (int) $min, (int) $max ) : mt_rand(); }
 function wp_generate_password( $n = 12 ) { return substr( bin2hex( random_bytes( $n ) ), 0, $n ); }
 // Copia de rest_sanitize_boolean() del núcleo: toda cadena que no sea 'false' ni '0' vale true (también 'no' u 'off').
 function rest_sanitize_boolean( $value ) { if ( is_string( $value ) ) { $value = strtolower( $value ); if ( in_array( $value, array( 'false', '0' ), true ) ) $value = false; } return (bool) $value; }
@@ -99,7 +99,7 @@ function wp_create_nonce( $a ) { return 'n' . md5( $a . '|' . $GLOBALS['user'] )
 function wp_verify_nonce( $n, $a ) { return hash_equals( 'n' . md5( $a . '|' . $GLOBALS['user'] ), (string) $n ) ? 1 : false; }
 function admin_url( $p = '' ) { return 'https://sitio.test/wp-admin/' . $p; }
 function rest_url( $p = '' ) { return 'https://sitio.test/wp-json/' . $p; }
-function home_url( $p = '' ) { return 'https://sitio.test' . $p; }
+function home_url( $p = '' ) { return ( $GLOBALS['home_url'] ?? 'https://sitio.test' ) . $p; }
 function esc_url_raw( $u ) { return $u; }
 function add_query_arg( $args, $url ) { $q = array(); foreach ( $args as $k => $v ) $q[] = $k . '=' . $v; return $url . ( false === strpos( $url, '?' ) ? '?' : '&' ) . implode( '&', $q ); }
 function get_bloginfo( $k ) { return $GLOBALS['blogname'] ?? 'Sitio de prueba'; }

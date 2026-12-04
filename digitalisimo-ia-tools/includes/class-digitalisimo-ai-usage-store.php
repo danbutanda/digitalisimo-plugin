@@ -129,7 +129,7 @@ final class Digitalisimo_AI_Usage_Store {
 		$ok    = false !== $wpdb->insert( self::table(), $detail, $formats );
 		$daily = self::table( true );
 		$sql   = "INSERT INTO {$daily} (day, feature, provider, model, user_id, calls, errors, retries, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, units, cost_usd, unpriced) VALUES (%s, %s, %s, %s, %d, 1, %d, %d, %d, %d, %d, %d, %d, %d, %s, %d) ON DUPLICATE KEY UPDATE calls = calls + 1, errors = errors + VALUES(errors), retries = retries + VALUES(retries), input_tokens = input_tokens + VALUES(input_tokens), output_tokens = output_tokens + VALUES(output_tokens), cache_read_tokens = cache_read_tokens + VALUES(cache_read_tokens), cache_write_tokens = cache_write_tokens + VALUES(cache_write_tokens), cache_write_1h_tokens = cache_write_1h_tokens + VALUES(cache_write_1h_tokens), units = units + VALUES(units), cost_usd = cost_usd + VALUES(cost_usd), unpriced = unpriced + VALUES(unpriced)";
-		$ok    = false !== $wpdb->query( $wpdb->prepare( $sql, $detail['day'], $detail['feature'], $detail['provider'], $detail['model'], $detail['user_id'], $detail['is_error'], $detail['is_retry'], $detail['input_tokens'], $detail['output_tokens'], $detail['cache_read_tokens'], $detail['cache_write_tokens'], $detail['cache_write_1h_tokens'], $detail['units'], self::money( $row['cost_usd'] ?? 0 ), null === $row['cost_usd'] ? 1 : 0 ) ) && $ok; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- tabla propia.
+		$ok    = false !== $wpdb->query( $wpdb->prepare( $sql, $detail['day'], $detail['feature'], $detail['provider'], $detail['model'], $detail['user_id'], $detail['is_error'], $detail['is_retry'], $detail['input_tokens'], $detail['output_tokens'], $detail['cache_read_tokens'], $detail['cache_write_tokens'], $detail['cache_write_1h_tokens'], $detail['units'], self::money( $row['cost_usd'] ?? 0 ), null === $row['cost_usd'] && 'credits' !== ( $row['billing'] ?? '' ) ? 1 : 0 ) ) && $ok; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- tabla propia.
 		$wpdb->suppress_errors( $suppress );
 		return $ok;
 	}
@@ -140,6 +140,29 @@ final class Digitalisimo_AI_Usage_Store {
 	 */
 	public static function money( $usd ) {
 		return sprintf( '%.8F', max( 0, (float) $usd ) );
+	}
+
+	/**
+	 * Las llamadas cobradas en créditos (saldo de DIGITALÍSIMO, Digitalisimo_AI_Usage::record_core()) se guardan con este
+	 * proveedor y sin dinero: quedan fuera de todo total en dólares y de lo «sin precio».
+	 */
+	const CREDITS_PROVIDER = 'digitalisimo';
+
+	/** Condición SQL que deja fuera las llamadas cobradas en créditos. */
+	private static function paid() {
+		return " AND provider <> '" . self::CREDITS_PROVIDER . "'";
+	}
+
+	/**
+	 * Las llamadas cobradas en créditos de un rango, por función: `feature`, `calls` (veces) y `units` (imágenes). Sin
+	 * dinero ni tokens: es lo que ve «Uso de IA» con el saldo de DIGITALÍSIMO.
+	 */
+	public static function credit_uses( $from, $to ) {
+		global $wpdb;
+		self::ensure();
+		$daily = self::table( true );
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT feature, SUM(calls) AS calls, SUM(units) AS units FROM {$daily} WHERE day >= %s AND day <= %s AND provider = %s GROUP BY feature ORDER BY calls DESC", $from, $to, self::CREDITS_PROVIDER ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- tabla propia.
+		return array_map( function ( $row ) { return array( 'feature' => (string) $row['feature'], 'calls' => (int) $row['calls'], 'units' => (int) $row['units'] ); }, (array) $rows );
 	}
 
 	/** Columnas sumadas de un SELECT sobre el resumen. */
@@ -168,7 +191,7 @@ final class Digitalisimo_AI_Usage_Store {
 		global $wpdb;
 		self::ensure();
 		$daily = self::table( true );
-		$row   = $wpdb->get_row( $wpdb->prepare( 'SELECT ' . self::sum_columns() . " FROM {$daily} WHERE day >= %s AND day <= %s", $from, $to ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- tabla propia.
+		$row   = $wpdb->get_row( $wpdb->prepare( 'SELECT ' . self::sum_columns() . " FROM {$daily} WHERE day >= %s AND day <= %s" . self::paid(), $from, $to ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- tabla propia.
 		return self::shape( $row );
 	}
 
@@ -180,7 +203,7 @@ final class Digitalisimo_AI_Usage_Store {
 		$group = 'model' === $by ? 'provider, model' : $by;
 		$order = 'day' === $by ? 'day ASC' : 'cost_usd DESC, calls DESC';
 		$daily = self::table( true );
-		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT {$group}, " . self::sum_columns() . " FROM {$daily} WHERE day >= %s AND day <= %s GROUP BY {$group} ORDER BY {$order} LIMIT %d", $from, $to, max( 1, (int) $limit ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- columnas de una lista cerrada.
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT {$group}, " . self::sum_columns() . " FROM {$daily} WHERE day >= %s AND day <= %s" . self::paid() . " GROUP BY {$group} ORDER BY {$order} LIMIT %d", $from, $to, max( 1, (int) $limit ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- columnas de una lista cerrada.
 		$out   = array();
 		foreach ( (array) $rows as $row ) {
 			$shaped = self::shape( $row );
@@ -203,7 +226,7 @@ final class Digitalisimo_AI_Usage_Store {
 		self::ensure();
 		$order  = in_array( $order, array( 'id ASC', 'cost_usd DESC, id DESC' ), true ) ? $order : 'id ASC';
 		$detail = self::table();
-		$where  = 'cost_usd DESC, id DESC' === $order ? ' AND cost_usd IS NOT NULL' : '';
+		$where  = ( 'cost_usd DESC, id DESC' === $order ? ' AND cost_usd IS NOT NULL' : '' ) . self::paid();
 		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, created, day, blog_id, feature, user_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, units, cost_usd, status, is_error, is_retry FROM {$detail} WHERE day >= %s AND day <= %s{$where} ORDER BY {$order} LIMIT %d OFFSET %d", $from, $to, max( 1, (int) $limit ), max( 0, (int) $offset ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- tabla y orden de una lista cerrada.
 	}
 
@@ -225,7 +248,7 @@ final class Digitalisimo_AI_Usage_Store {
 		global $wpdb;
 		self::ensure();
 		$daily = self::table( true );
-		return round( (float) $wpdb->get_var( $wpdb->prepare( "SELECT SUM(cost_usd) FROM {$daily} WHERE day >= %s", $from ) ), 8 ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- tabla propia.
+		return round( (float) $wpdb->get_var( $wpdb->prepare( "SELECT SUM(cost_usd) FROM {$daily} WHERE day >= %s" . self::paid(), $from ) ), 8 ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- tabla propia.
 	}
 
 	/** Borra los detalles anteriores a `$before` (día local) por tandas; el resumen diario se queda. */
@@ -262,7 +285,7 @@ final class Digitalisimo_AI_Usage_Store {
 		$detail  = self::table();
 		$daily   = self::table( true );
 		$fixed   = 0;
-		$rows    = (array) $wpdb->get_results( "SELECT id, day, feature, provider, model, user_id, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, units FROM {$detail} WHERE cost_usd IS NULL LIMIT 5000", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- tabla propia.
+		$rows    = (array) $wpdb->get_results( "SELECT id, day, feature, provider, model, user_id, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, units FROM {$detail} WHERE cost_usd IS NULL" . self::paid() . ' LIMIT 5000', ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- tabla propia.
 		$covered = array();
 		foreach ( $rows as $row ) {
 			$cost = Digitalisimo_AI_Usage_Prices::cost( Digitalisimo_AI_Usage_Prices::find( $row['model'] ), self::usage_of( $row ) );
@@ -275,7 +298,7 @@ final class Digitalisimo_AI_Usage_Store {
 			$wpdb->query( $wpdb->prepare( "UPDATE {$daily} SET cost_usd = cost_usd + %s, unpriced = CASE WHEN unpriced > 0 THEN unpriced - 1 ELSE 0 END WHERE day = %s AND feature = %s AND provider = %s AND model = %s AND user_id = %d", self::money( $cost ), $row['day'], $row['feature'], $row['provider'], $row['model'], (int) $row['user_id'] ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- tabla propia.
 			$fixed++;
 		}
-		$days = (array) $wpdb->get_results( "SELECT day, feature, provider, model, user_id, calls, unpriced, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, units FROM {$daily} WHERE unpriced > 0 AND unpriced = calls", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- tabla propia.
+		$days = (array) $wpdb->get_results( "SELECT day, feature, provider, model, user_id, calls, unpriced, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, units FROM {$daily} WHERE unpriced > 0 AND unpriced = calls" . self::paid(), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- tabla propia.
 		foreach ( $days as $row ) {
 			if ( isset( $covered[ $row['day'] . '|' . $row['feature'] . '|' . $row['provider'] . '|' . $row['model'] . '|' . $row['user_id'] ] ) ) {
 				continue;
@@ -312,7 +335,7 @@ final class Digitalisimo_AI_Usage_Store {
 				}
 				$sel = array();
 				foreach ( array( 'today' => array( $days['today'], $days['today'] ), 'week' => array( $days['week'], $days['today'] ), 'month' => array( $days['month'], $days['today'] ), 'range' => array( $days['from'], $days['to'] ) ) as $name => $span ) {
-					$cond  = $wpdb->prepare( 'day >= %s AND day <= %s', $span[0], $span[1] );
+					$cond  = $wpdb->prepare( 'day >= %s AND day <= %s', $span[0], $span[1] ) . self::paid();
 					$sel[] = "SUM(CASE WHEN {$cond} THEN cost_usd ELSE 0 END) AS {$name}_cost, SUM(CASE WHEN {$cond} THEN calls ELSE 0 END) AS {$name}_calls, SUM(CASE WHEN {$cond} THEN unpriced ELSE 0 END) AS {$name}_unpriced, SUM(CASE WHEN {$cond} THEN input_tokens + output_tokens + cache_read_tokens + cache_write_tokens ELSE 0 END) AS {$name}_tokens";
 				}
 				$parts[] = 'SELECT ' . (int) $blog_id . ' AS blog_id, ' . implode( ', ', $sel ) . " FROM {$table}";
@@ -343,7 +366,7 @@ final class Digitalisimo_AI_Usage_Store {
 			foreach ( $chunk as $blog_id ) {
 				$table = self::table( true, $blog_id );
 				if ( isset( $existing[ $table ] ) ) {
-					$parts[] = $wpdb->prepare( "SELECT {$by}, SUM(calls) AS calls, SUM(cost_usd) AS cost_usd, SUM(unpriced) AS unpriced, SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens) AS tokens FROM {$table} WHERE day >= %s AND day <= %s GROUP BY {$by}", $from, $to ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- tablas propias y columnas de una lista cerrada.
+					$parts[] = $wpdb->prepare( "SELECT {$by}, SUM(calls) AS calls, SUM(cost_usd) AS cost_usd, SUM(unpriced) AS unpriced, SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens) AS tokens FROM {$table} WHERE day >= %s AND day <= %s" . self::paid() . " GROUP BY {$by}", $from, $to ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- tablas propias y columnas de una lista cerrada.
 				}
 			}
 			if ( ! $parts ) {

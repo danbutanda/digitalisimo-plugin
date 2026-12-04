@@ -134,6 +134,11 @@ final class Digitalisimo_AI_Assistant_Model {
 		error_log( 'DIGITALÍSIMO IA Tools: ' . $detail ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 	}
 
+	/** ¿Usa el sitio el saldo de IA de DIGITALÍSIMO (conexión a Core)? */
+	private static function credits() {
+		return class_exists( 'Digitalisimo_AI_Credits' ) && Digitalisimo_AI_Credits::connected();
+	}
+
 	/** El proveedor que se reconoce por el nombre del modelo, o '' si el nombre no es de ninguno conocido. */
 	public static function known_provider( $model ) {
 		$model = strtolower( (string) $model );
@@ -186,6 +191,10 @@ final class Digitalisimo_AI_Assistant_Model {
 	 * @return array<string,array<string,string>>
 	 */
 	public static function targets() {
+		// Con el saldo de DIGITALÍSIMO (Digitalisimo_AI_Credits), la IA del Asistente es la de Core: sin proveedor ni clave.
+		if ( self::credits() ) {
+			return array( 'digitalisimo' => array( 'provider' => 'digitalisimo', 'model' => Digitalisimo_AI_Credits::profile( 'assistant' ), 'name' => 'DIGITALÍSIMO', 'ai_name' => 'IA de DIGITALÍSIMO', 'profile' => Digitalisimo_AI_Credits::profile( 'assistant' ) ) );
+		}
 		$fixed     = self::fixed();
 		$id        = $fixed['provider'];
 		$providers = (array) Digitalisimo_AI::get( 'providers' );
@@ -208,6 +217,9 @@ final class Digitalisimo_AI_Assistant_Model {
 			return new WP_Error( 'digitalisimo_assistant_no_ai', self::MISSING, array( 'status' => 409 ) );
 		}
 		$target                = reset( $targets );
+		if ( 'digitalisimo' === $target['provider'] ) {
+			return $target + array( 'key' => '', 'url' => '', 'turn_effort' => self::fixed()['effort'] );
+		}
 		$providers             = (array) Digitalisimo_AI::get( 'providers' );
 		$own                   = 'anthropic' === $target['provider'] ? self::own_key() : '';
 		$target['key']         = '' !== $own ? $own : (string) ( $providers[ $target['provider'] ]['key'] ?? '' );
@@ -231,6 +243,10 @@ final class Digitalisimo_AI_Assistant_Model {
 		$pre = apply_filters( 'digitalisimo_ai_assistant_pre_model', null, array( 'provider' => $target['provider'], 'model' => $target['model'], 'system' => self::system_text( $system ), 'system_parts' => is_array( $system ) ? $system : array( 'fixed' => (string) $system ), 'messages' => $messages, 'tools' => $tools ) );
 		if ( null !== $pre ) {
 			return self::normalize( $pre );
+		}
+		// Con el saldo de DIGITALÍSIMO, por Core; nunca a un proveedor (ni sin saldo ni si Core no puede).
+		if ( 'digitalisimo' === $target['provider'] || self::credits() ) {
+			return Digitalisimo_AI_Credits::assistant_chat( $target, $system, $messages, $tools );
 		}
 		$timeout = max( 10, (int) apply_filters( 'digitalisimo_ai_assistant_timeout', self::TIMEOUT ) );
 		$tools   = self::usable_tools( $target['provider'], $tools );

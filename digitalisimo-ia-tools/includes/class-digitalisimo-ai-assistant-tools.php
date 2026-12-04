@@ -311,7 +311,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * van en las instrucciones). Las de WooCommerce (`woocommerce/`) tampoco cuando están las de la tienda de Elements
 	 * (`digitalisimo-woo/`), que hacen lo mismo con su clasificación por acción.
 	 */
-	const ASSISTANT_SKIP = array( 'digitalisimo-ia/open-assistant', 'core/get-user-info', 'core/get-environment-info', 'core/get-site-info' );
+	const ASSISTANT_SKIP = array( 'digitalisimo-ia/open-assistant', 'digitalisimo-ia/credits-status', 'core/get-user-info', 'core/get-environment-info', 'core/get-site-info' );
 	/**
 	 * Del constructor (`elementor/`), las que el Asistente usa siempre: crear una página (sale en blanco), darle contenido
 	 * (`build-composition`, unos 1 570 tokens: sin ella, una página que no es del kit de ventas quedaba vacía, y
@@ -1065,6 +1065,8 @@ final class Digitalisimo_AI_Assistant_Tools {
 		$keys = (array) Digitalisimo_AI::get( 'providers' );
 		// La clave del Asistente en wp-config (DIGITALISIMO_AI_ASSISTANT_ANTHROPIC_KEY) también.
 		$keys[] = array( 'key' => class_exists( 'Digitalisimo_AI_Assistant_Model' ) ? Digitalisimo_AI_Assistant_Model::own_key() : '' );
+		// Y la API key de Core del saldo de IA de DIGITALÍSIMO.
+		$keys[] = array( 'key' => class_exists( 'Digitalisimo_AI_Credits' ) ? Digitalisimo_AI_Credits::secret() : '' );
 		foreach ( $keys as $provider ) {
 			$key = (string) ( is_array( $provider ) ? ( $provider['key'] ?? '' ) : '' );
 			if ( strlen( $key ) >= 8 ) {
