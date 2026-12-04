@@ -299,12 +299,14 @@ jobs:
           php tests/ia-assistant-contexto.php
           php tests/ia-assistant-clave.php
           php tests/ia-usage.php
+          php tests/ia-creditos.php
           node tests/ia-assistant-mostrar-ui.mjs
           php tests/ia-assistant-subir.php
           node tests/ia-assistant-subir-ui.mjs
           php tests/ia-assistant-aprende.php
           node tests/ia-assistant-aprende-ui.mjs
           php tests/ia-assistant-cache.php
+          php tests/ia-assistant-taxonomias.php
           php tests/ia-site-wizard.php
           php tests/ia-site-design.php
           node tests/ia-site-wizard-ui.mjs
@@ -466,6 +468,7 @@ jobs:
           php tests/backups-site-import-review.php
           php tests/backups-pre-update.php
           php tests/backups-pre-update-review.php
+          php tests/backups-pre-update-off.php
           node tests/backups-pre-update-ui.mjs
           php tests/backups-backuply-import.php
           php tests/backups-updraft-import.php
