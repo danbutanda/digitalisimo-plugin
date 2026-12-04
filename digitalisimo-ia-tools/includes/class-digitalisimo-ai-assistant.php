@@ -2,6 +2,7 @@
 defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/class-digitalisimo-ai-assistant-card.php';
+require_once __DIR__ . '/class-digitalisimo-ai-assistant-suggestions.php';
 
 /**
  * El Asistente IA nativo de WordPress (docs/ASSISTANT.md): la interfaz del chat asistente de `@digitalisimo/ui`
@@ -91,6 +92,7 @@ final class Digitalisimo_AI_Assistant {
 		add_action( 'remove_user_from_blog', array( 'Digitalisimo_AI_Assistant_History', 'on_user_removed' ) );
 		Digitalisimo_AI_Assistant_Ability::init();
 		Digitalisimo_AI_Assistant_Uploads::init();
+		Digitalisimo_AI_Assistant_Suggestions::init();
 		add_filter( 'digitalisimo_sales_regenerable', array( __CLASS__, 'kit_regenerable' ), 10, 2 );
 	}
 
@@ -201,6 +203,9 @@ final class Digitalisimo_AI_Assistant {
 			'pageUrl'     => admin_url( 'admin.php?page=' . self::PAGE ),
 			'user'        => array( 'name' => (string) $user->display_name ),
 			'site'        => array( 'name' => (string) get_bloginfo( 'name' ), 'logo' => (string) get_site_icon_url( 64 ), 'home' => esc_url_raw( home_url( '/' ) ) ),
+			// El isotipo de DIGITALÍSIMO (la «D» con circuitos) para la bienvenida, los avatares y la cabecera: 64 px para lo
+			// chico (ya en 2×) y 160 px para la bienvenida (2×). Propio de IA Tools: no depende de Elements.
+			'brand'       => array( 'name' => 'DIGITALÍSIMO', 'icon' => DIGITALISIMO_CHATBOT_URL . 'assets/assistant/isotipo-64.webp', 'iconLarge' => DIGITALISIMO_CHATBOT_URL . 'assets/assistant/isotipo-160.webp' ),
 			'providers'   => $providers,
 			'initial'     => array( 'newConversation' => $new, 'prompt' => $prompt, 'conversation' => $conversation ),
 			'canViewLog'  => $manage,
@@ -210,8 +215,9 @@ final class Digitalisimo_AI_Assistant {
 			'limits'      => array( 'message' => self::MAX_MESSAGE ),
 			// Subir archivos arrastrándolos o con el clip (null: esta persona no tiene `upload_files`).
 			'upload'      => Digitalisimo_AI_Assistant_Uploads::config(),
-			// «Crear mi sitio» (sólo quien administra el sitio): la bienvenida lo ofrece.
-			'siteWizard'  => class_exists( 'Digitalisimo_AI_Site_Wizard' ) && Digitalisimo_AI_Site_Wizard::can() ? Digitalisimo_AI_Site_Wizard::url() : '',
+			// Las sugerencias de la bienvenida según el sitio: «Crear mi sitio desde cero» sólo en uno vacío (y sólo para quien
+			// lo administra); en uno ya hecho, «Ampliar mi sitio web» y lo de su tipo, su estado y lo que más pide la persona.
+			'suggestions' => Digitalisimo_AI_Assistant_Suggestions::for_user( (int) get_current_user_id() ),
 		);
 	}
 

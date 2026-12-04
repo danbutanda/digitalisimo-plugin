@@ -53,11 +53,6 @@
 	// En palabras de quien usa el sitio (caso plomerito 2: «arroja información técnica que el usuario nunca va a entender»).
 	const VERBS = { read: 'Consulté', draft: 'Borrador', write: 'Cambio', destructive: 'Cambio importante', memory: 'Recordé', unknown: 'Paso' };
 	const STATES = { ok: 'listo', error: 'no se pudo', denied: 'sin permiso', blocked: 'apagado en ajustes', cancelled: 'cancelado', unknown: 'por revisar', skipped: 'no se hizo' };
-	const SUGGESTIONS = [
-		[ 'Créame una landing con una oferta de uno de mis productos', 'Crear una landing de oferta' ],
-		[ 'Revisa cómo me encuentran en Google y dime qué mejorar', 'Mejorar cómo me encuentran en Google' ],
-		[ '¿Cómo van mis ventas y pedidos de esta semana?', 'Ver mis ventas' ],
-	];
 
 	/* La apariencia es de quien mira, en este navegador: si el almacenamiento falla, la pantalla funciona igual. */
 	const readLook = () => {
@@ -124,6 +119,29 @@
 			return '';
 		}
 	};
+	/**
+	 * Las sugerencias de la bienvenida: las calcula el servidor según el sitio (Digitalisimo_AI_Assistant_Suggestions:
+	 * tipo de sitio, lo que tiene pendiente y lo que más pide la persona). Aquí sólo se validan: como mucho 4, sin
+	 * repetir, con su texto y su pedido (llena el cuadro) o un enlace del propio sitio. Puro.
+	 */
+	function welcomeSuggestions( list ) {
+		const out = [];
+		( Array.isArray( list ) ? list : [] ).forEach( ( s ) => {
+			if ( ! s || 'object' !== typeof s || out.length >= 4 ) {
+				return;
+			}
+			const label = String( s.label || '' ).trim();
+			const prompt = String( s.prompt || '' ).trim();
+			const url = s.url ? safeUrl( s.url ) : '';
+			const id = String( s.id || label );
+			if ( ! label || ( ! prompt && ! url ) || out.some( ( o ) => o.id === id || o.label === label ) ) {
+				return;
+			}
+			out.push( { id, label, prompt: url ? '' : prompt, url } );
+		} );
+		return out;
+	}
+	const SUGGESTIONS = welcomeSuggestions( config.suggestions );
 	let serial = 0;
 	const note = ( text, tone ) => ( { id: 'local-' + Date.now() + '-' + ( serial++ ), role: 'system', tone: tone || 'info', text: String( text ) } );
 
@@ -235,6 +253,17 @@
 
 	function Icon( props ) {
 		return h( 'svg', { className: 'dga-icon', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' }, h( 'path', { d: ICONS[ props.name ] || '' } ) );
+	}
+
+	/** El isotipo de DIGITALÍSIMO (la «D» con circuitos), de los archivos de IA Tools: `large` para la bienvenida. */
+	const BRAND = config.brand || {};
+	function Isotipo( props ) {
+		const src = props.large ? BRAND.iconLarge || BRAND.icon : BRAND.icon || BRAND.iconLarge;
+		if ( ! src ) {
+			return null;
+		}
+		const size = props.large ? 80 : 32;
+		return h( 'img', { className: 'dga-isotipo' + ( props.className ? ' ' + props.className : '' ), src, alt: BRAND.name || 'DIGITALÍSIMO', width: size, height: size, decoding: 'async', draggable: false } );
 	}
 
 	/** Cierra un menú o un diálogo con Escape o al pulsar fuera. */
@@ -523,7 +552,7 @@
 				}
 				const me = 'me' === m.role;
 				return h( 'article', { key: m.id, className: 'dga-message ' + ( me ? 'is-me' : 'is-assistant' ) },
-					me ? null : h( 'span', { className: 'dga-avatar', 'aria-hidden': 'true' }, 'IA' ),
+					me ? null : h( 'span', { className: 'dga-avatar' }, h( Isotipo, null ) ),
 					h( 'div', { className: 'dga-message-column' },
 						me ? null : h( 'span', { className: 'dga-author' }, 'Asistente' ),
 						h( 'div', { className: 'dga-bubble' }, me ? m.text : h( RichText, { text: m.text } ), me && m.files ? h( FileThumbs, { files: m.files } ) : null ),
@@ -531,7 +560,7 @@
 			} ),
 			props.pending.map( ( a ) => h( ConfirmCard, { key: a.id, action: a, busy: props.busy, onDecide: props.onDecide, onRefresh: props.onRefresh } ) ),
 			props.busy ? h( 'div', { className: 'dga-message is-assistant' },
-				h( 'span', { className: 'dga-avatar', 'aria-hidden': 'true' }, 'IA' ),
+				h( 'span', { className: 'dga-avatar' }, h( Isotipo, null ) ),
 				h( 'div', { className: 'dga-bubble' }, h( 'span', { className: 'dga-pending', role: 'status' }, h( 'span', { className: 'dga-spinner', 'aria-hidden': 'true' } ), props.status || 'Pensando…' ) ) ) : null );
 	}
 
@@ -650,13 +679,14 @@
 
 	function Welcome( props ) {
 		return h( 'div', { className: 'dga-welcome' },
-			h( 'span', { className: 'dga-welcome-icon' }, h( Icon, { name: 'sparkle' } ) ),
+			h( 'span', { className: 'dga-welcome-icon' }, h( Isotipo, { large: true } ) ),
 			h( 'h2', null, '¿En qué te ayudo hoy?' ),
 			h( 'p', null, 'Pídeme lo que necesites de tu sitio. Primero lo preparo en borrador para que lo veas. Nada se publica ni cambia en tu sitio sin que tú lo confirmes, y si un borrador tiene cambios tuyos, te pregunto antes de rehacerlo.' ),
 			h( 'div', { className: 'dga-suggestions' },
-				// «Crear mi sitio»: el asistente paso a paso para un sitio desde cero (sólo quien administra el sitio).
-				config.siteWizard ? h( 'a', { key: 'site-wizard', className: 'dga-suggestion', href: config.siteWizard }, h( Icon, { name: 'sparkle' } ), 'Crear mi sitio desde cero' ) : null,
-				SUGGESTIONS.map( ( s ) => h( 'button', { key: s[ 1 ], type: 'button', className: 'dga-suggestion', onClick: () => props.onSuggestion( s[ 0 ] ) }, h( Icon, { name: 'sparkle' } ), s[ 1 ] ) ) ),
+				// Según el sitio: crearlo desde cero sólo si está vacío; si ya está hecho, ampliarlo (las calcula el servidor).
+				SUGGESTIONS.map( ( s ) => s.url
+					? h( 'a', { key: s.id, className: 'dga-suggestion', href: s.url }, h( Icon, { name: 'sparkle' } ), s.label )
+					: h( 'button', { key: s.id, type: 'button', className: 'dga-suggestion', onClick: () => props.onSuggestion( s.prompt ) }, h( Icon, { name: 'sparkle' } ), s.label ) ) ),
 			h( LearnSlot, { place: 'welcome' } ) );
 	}
 
@@ -1041,7 +1071,7 @@
 				h( 'header', { className: 'dga-top' },
 					h( 'button', { type: 'button', className: 'dga-icon-button', 'aria-controls': 'dga-history', 'aria-expanded': historyOpen ? 'true' : 'false', 'aria-label': historyOpen ? 'Ocultar el historial' : 'Mostrar el historial', onClick: () => setHistoryChoice( ! historyOpen ) }, h( Icon, { name: 'sidebar' } ) ),
 					h( 'span', { className: 'dga-bar-mark', 'aria-hidden': 'true' }, mark ),
-					h( 'h1', { className: 'dga-title' }, title || 'Asistente IA' ),
+					h( 'h1', { className: 'dga-title' }, h( Isotipo, { className: 'dga-title-mark' } ), h( 'span', { className: 'dga-title-text' }, title || 'Asistente IA' ) ),
 					h( 'div', { className: 'dga-toolbar' },
 						h( ToolsMenu, { catalog, selected: categories, onToggle: toggleCategory, onLoad: loadCatalog, canViewLog: !! config.canViewLog, onOpenLog: () => setDialog( 'log' ) } ) ),
 					h( 'div', { className: 'dga-trailing' }, h( LearnSlot, { place: 'header' } ), h( 'button', { type: 'button', className: 'dga-icon-button is-outline dga-appearance', 'aria-label': 'Apariencia', onClick: () => setDialog( 'appearance' ) }, h( Icon, { name: 'palette' } ) ) ) ),
@@ -1060,7 +1090,7 @@
 
 	// Para la prueba sin navegador (tests/ia-assistant-mostrar-ui.mjs): las piezas puras, sólo si la prueba las pide.
 	if ( 'function' === typeof window.digitalisimoAssistantExpose ) {
-		window.digitalisimoAssistantExpose( { groupMessages, workTitle, richParts, VERBS, STATES, SUGGESTIONS, formatBytes, uploadSummary } );
+		window.digitalisimoAssistantExpose( { groupMessages, workTitle, richParts, VERBS, STATES, SUGGESTIONS, welcomeSuggestions, formatBytes, uploadSummary, Welcome, Thread } );
 	}
 
 	const app = h( App );
