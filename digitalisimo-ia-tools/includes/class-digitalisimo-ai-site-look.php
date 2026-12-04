@@ -22,11 +22,30 @@ defined( 'ABSPATH' ) || exit;
 final class Digitalisimo_AI_Site_Look {
 	const OPTION = 'digitalisimo_ai_site_look';
 	const BACKUP = 'digitalisimo_ai_site_modernize';
-	const VERSION = 1;
+	const VERSION = 2;
 
 	/** Los colores y letras de fábrica del kit de Elementor (no son de la marca). */
 	const FACTORY_COLORS = array( 'primary' => '#6EC1E4', 'secondary' => '#54595F', 'text' => '#7A7A7A', 'accent' => '#61CE70' );
 	const FACTORY_FONTS  = array( 'Roboto', 'Roboto Slab' );
+
+	/**
+	 * El kit inicial de DIGITALÍSIMO tampoco es la marca del cliente (queja del dueño del 2026-12-01: «usó el diseño de
+	 * digitalisimo»): los colores y las letras del Manual de identidad v1.0 (cerebro, agencia/identidad-digitalisimo.md;
+	 * la misma paleta que `Brand::DIGITALISIMO` del kit de ventas). Sólo cuenta como marca lo que difiere de fábrica y
+	 * de esto, o lo que las páginas usan con valores propios.
+	 */
+	const OUR_COLORS = array( '#0F141A', '#0B2A45', '#161D25', '#26313C', '#1592DA', '#0A6FCF', '#1F252C', '#4E5863', '#00A86B', '#00FF99', '#F5F8FB', '#E1E6EC', '#E9EEF3', '#9AA6B2', '#DCEBFA' );
+	const OUR_FONTS  = array( 'Geist', 'Geist Mono', 'Rajdhani' );
+
+	/** ¿Un color propio del sitio? (ni el de fábrica de ese papel ni uno del kit inicial de DIGITALÍSIMO). */
+	private static function own_color( $hex, $role = '' ) {
+		return '' !== $hex && ! in_array( $hex, self::OUR_COLORS, true ) && ( self::FACTORY_COLORS[ $role ] ?? '' ) !== $hex;
+	}
+
+	/** ¿Una letra propia del sitio? (ni de fábrica ni del kit inicial de DIGITALÍSIMO). */
+	private static function own_font( $font ) {
+		return '' !== trim( (string) $font ) && ! in_array( strtolower( trim( (string) $font ) ), array_map( 'strtolower', array_merge( self::FACTORY_FONTS, self::OUR_FONTS ) ), true );
+	}
 
 	/* ------------------------------------------------------------------ */
 	/* Leer el sitio.                                                       */
@@ -107,15 +126,15 @@ final class Digitalisimo_AI_Site_Look {
 		$system = array();
 		foreach ( (array) ( $settings['system_colors'] ?? array() ) as $row ) {
 			$c = is_array( $row ) ? $P::color( $row['color'] ?? '' ) : '';
-			if ( '' !== $c && isset( self::FACTORY_COLORS[ $row['_id'] ?? '' ] ) ) {
+			// Sólo lo que la persona cambió: ni el de fábrica de ese papel ni uno del kit inicial de DIGITALÍSIMO.
+			if ( isset( self::FACTORY_COLORS[ $row['_id'] ?? '' ] ) && self::own_color( $c, $row['_id'] ) ) {
 				$system[ $row['_id'] ] = $c;
 			}
 		}
-		$factory = $system && ! array_diff_assoc( $system, array_intersect_key( self::FACTORY_COLORS, $system ) );
 		$custom  = array();
 		foreach ( (array) ( $settings['custom_colors'] ?? array() ) as $row ) {
 			$c = is_array( $row ) ? $P::color( $row['color'] ?? '' ) : '';
-			if ( '' !== $c ) {
+			if ( self::own_color( $c ) ) {
 				$custom[ (string) ( $row['title'] ?? $row['_id'] ?? '' ) ] = $c;
 			}
 		}
@@ -128,9 +147,9 @@ final class Digitalisimo_AI_Site_Look {
 				continue;
 			}
 			$value = is_array( $v['value'] ?? null ) ? ( $v['value']['value'] ?? '' ) : ( $v['value'] ?? '' );
-			if ( 'global-color-variable' === ( $v['type'] ?? '' ) && '' !== $P::color( $value ) ) {
+			if ( 'global-color-variable' === ( $v['type'] ?? '' ) && self::own_color( $P::color( $value ) ) ) {
 				$vars['colors'][ (string) ( $v['label'] ?? '' ) ] = $P::color( $value );
-			} elseif ( 'global-font-variable' === ( $v['type'] ?? '' ) && is_scalar( $value ) && '' !== trim( (string) $value ) ) {
+			} elseif ( 'global-font-variable' === ( $v['type'] ?? '' ) && is_scalar( $value ) && self::own_font( $value ) ) {
 				$vars['fonts'][ (string) ( $v['label'] ?? '' ) ] = trim( (string) $value );
 			}
 		}
@@ -146,7 +165,7 @@ final class Digitalisimo_AI_Site_Look {
 			if ( preg_match_all( '/"(#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3})"/', (string) $json, $m ) ) {
 				foreach ( $m[1] as $hex ) {
 					$hex = $P::color( $hex );
-					if ( '' !== $hex && self::colorful( $hex ) ) {
+					if ( self::own_color( $hex ) && self::colorful( $hex ) ) {
 						$used[ $hex ] = ( $used[ $hex ] ?? 0 ) + 1;
 					}
 				}
@@ -175,17 +194,14 @@ final class Digitalisimo_AI_Site_Look {
 		$kit_fonts = array();
 		foreach ( (array) ( $settings['system_typography'] ?? array() ) as $row ) {
 			$f = is_array( $row ) ? trim( (string) ( $row['typography_font_family'] ?? '' ) ) : '';
-			if ( '' !== $f ) {
+			if ( self::own_font( $f ) ) {
 				$kit_fonts[ (string) ( $row['_id'] ?? '' ) ] = $f;
 			}
 		}
 		foreach ( array( 'h1_typography_font_family' => 'primary', 'body_typography_font_family' => 'text' ) as $key => $role ) {
-			if ( ! empty( $settings[ $key ] ) && is_string( $settings[ $key ] ) ) {
+			if ( ! empty( $settings[ $key ] ) && is_string( $settings[ $key ] ) && self::own_font( $settings[ $key ] ) ) {
 				$kit_fonts[ $role ] = $settings[ $key ];
 			}
-		}
-		if ( $kit_fonts && ! array_diff( array_values( $kit_fonts ), self::FACTORY_FONTS ) ) {
-			$kit_fonts = array();
 		}
 		$menu = array();
 		if ( function_exists( 'get_nav_menu_locations' ) && function_exists( 'wp_get_nav_menu_items' ) ) {
@@ -201,7 +217,7 @@ final class Digitalisimo_AI_Site_Look {
 		$br = $settings['button_border_radius'] ?? null;
 		return array(
 			'kit'          => (int) $kit,
-			'kit_colors'   => $factory ? array() : $system,
+			'kit_colors'   => $system,
 			'custom_colors' => array_slice( $custom, 0, 12, true ),
 			'variables'    => $vars,
 			'used_colors'  => array_slice( array_keys( $used ), 0, 6 ),
@@ -229,7 +245,8 @@ final class Digitalisimo_AI_Site_Look {
 			$s    = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
 			$type = (string) ( $el['widgetType'] ?? '' );
 			foreach ( $s as $key => $value ) {
-				if ( is_string( $value ) && '' !== trim( $value ) && preg_match( '/typography_font_family$/', (string) $key ) ) {
+				// Lo que las páginas usan con valores propios (las letras del kit inicial de DIGITALÍSIMO no cuentan).
+				if ( is_string( $value ) && '' !== trim( $value ) && ! in_array( strtolower( trim( $value ) ), array_map( 'strtolower', self::OUR_FONTS ), true ) && preg_match( '/typography_font_family$/', (string) $key ) ) {
 					$k                   = in_array( $type, array( 'heading', 'e-heading', 'animated-headline' ), true ) || 0 === strpos( (string) $key, 'title_' ) ? 'headings' : 'body';
 					$fonts[ $k ][ $value ] = ( $fonts[ $k ][ $value ] ?? 0 ) + 1;
 				}
@@ -346,7 +363,7 @@ final class Digitalisimo_AI_Site_Look {
 		$look  = is_array( $look ) ? $look : self::read();
 		$parts = array();
 		$c     = self::brand_colors( $look );
-		if ( $c ) {
+		if ( $c && '' !== self::brand_words( $c ) ) {
 			$parts[] = 'tus colores (' . self::brand_words( $c ) . ')';
 		}
 		$f = self::fonts( $look );

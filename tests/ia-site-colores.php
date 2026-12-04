@@ -12,7 +12,9 @@
  *   K4  dos sitios con colores distintos terminan con colores distintos;
  *   K5  cambiar los colores sólo cuando se pide: la tarjeta dice de cuáles a cuáles y sí se cambian;
  *   K6  volver al diseño anterior restaura la paleta exacta del kit de antes;
- *   K7  un sitio nuevo sin logo ni colores recibe una paleta de su giro (nunca la misma para todos).
+ *   K7  un sitio nuevo sin logo ni colores recibe una paleta de su giro (nunca la misma para todos);
+ *   K8  el kit inicial de DIGITALÍSIMO (Manual de identidad: sus colores y Geist) no es la marca del cliente; lo que el
+ *       cliente le cambió, sí.
  * Uso: php tests/ia-site-colores.php
  */
 namespace {
@@ -230,6 +232,24 @@ namespace {
 	$sys2 = array_column( get_post_meta( $r2['kit'], '_elementor_page_settings', true )['system_colors'], 'color', '_id' );
 	check( '#1D4ED8' === $sys2['primary'] && '#F59E0B' === $sys2['secondary'], 'K4: el otro sitio conserva SUS colores (' . wp_json_encode( $sys2 ) . ')' );
 	check( '#C8102E' !== $sys2['primary'], 'K4: dos sitios con colores distintos terminan distintos' );
+
+	/* ---------------- K8: el kit inicial de DIGITALÍSIMO no es la marca; lo que el cliente cambió sí ---------------- */
+	$wipe();
+	$starter = array( 'primary' => '#1592DA', 'secondary' => '#0B2A45', 'text' => '#4E5863', 'accent' => '#00A86B' );
+	$s8 = $site( $starter, 'Geist', array() );
+	check( array() === $L::brand_colors() && array() === $L::fonts(), 'K8: el kit inicial de DIGITALÍSIMO sin cambios cuenta como «sin diseño propio» (' . wp_json_encode( array( $L::brand_colors(), $L::fonts() ) ) . ')' );
+	$giro_pal = Digitalisimo_AI_Site_Profile::palette( Digitalisimo_AI_Site_Profile::sanitize( array_merge( Digitalisimo_AI_Site_Profile::defaults(), $profile ) ) );
+	check( ! array_intersect( array_values( $giro_pal ), array_values( $starter ) ), 'K8: la paleta sale del giro, nada del kit inicial (' . wp_json_encode( $giro_pal ) . ')' );
+	// El cliente cambió un color y la letra del kit inicial: eso se conserva; lo demás del kit inicial, no.
+	$mod = $s8['settings'];
+	$mod['system_colors'][0]['color']                    = '#C8102E';
+	$mod['system_typography'][0]['typography_font_family'] = 'Montserrat';
+	update_post_meta( $s8['kit'], '_elementor_page_settings', $mod );
+	check( array( 'primary' => '#C8102E' ) === $L::brand_colors() && 'Montserrat' === ( $L::fonts()['headings'] ?? '' ), 'K8: lo que el cliente modificó del kit inicial sí cuenta (' . wp_json_encode( array( $L::brand_colors(), $L::fonts() ) ) . ')' );
+	$r8  = $build( $profile );
+	$ks8 = get_post_meta( $r8['kit'], '_elementor_page_settings', true );
+	$sys8 = array_column( $ks8['system_colors'], 'color', '_id' );
+	check( '#C8102E' === $sys8['primary'] && ! array_intersect( array_values( $sys8 ), array( '#1592DA', '#0B2A45', '#4E5863', '#00A86B' ) ) && 'Montserrat' === $ks8['system_typography'][0]['typography_font_family'], 'K8: el kit que escribe conserva lo modificado y nada más del kit inicial (' . wp_json_encode( $sys8 ) . ')' );
 
 	/* ---------------- K7: sitio nuevo sin logo ni colores ---------------- */
 	$primaries = array();

@@ -100,9 +100,10 @@ namespace {
 	$img = function ( $name ) {
 		return wp_insert_post( array( 'post_type' => 'attachment', 'post_mime_type' => 'image/png', 'post_title' => $name, 'post_status' => 'inherit' ) );
 	};
-	// El diseño DIGITALÍSIMO que ya tenía el sitio: su kit activo y su encabezado publicado.
+	// El diseño DIGITALÍSIMO que ya tenía el sitio (el kit inicial: colores y letra del Manual de identidad v1.0): su
+	// kit activo y su encabezado publicado.
 	$oldkit = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => 'Kit DIGITALÍSIMO' ) );
-	$oldset = array( 'system_colors' => array( array( '_id' => 'primary', 'title' => 'Primario', 'color' => '#6C2BD9' ) ), 'system_typography' => array( array( '_id' => 'primary', 'title' => 'Primario', 'typography_font_family' => 'Raleway' ) ) );
+	$oldset = array( 'system_colors' => array( array( '_id' => 'primary', 'title' => 'Primario', 'color' => '#1592DA' ), array( '_id' => 'secondary', 'title' => 'Secundario', 'color' => '#0B2A45' ), array( '_id' => 'text', 'title' => 'Texto', 'color' => '#4E5863' ), array( '_id' => 'accent', 'title' => 'Acento', 'color' => '#00A86B' ) ), 'system_typography' => array( array( '_id' => 'primary', 'title' => 'Primario', 'typography_font_family' => 'Geist' ), array( '_id' => 'text', 'title' => 'Texto', 'typography_font_family' => 'Geist' ) ) );
 	update_post_meta( $oldkit, '_elementor_template_type', 'kit' );
 	update_post_meta( $oldkit, '_elementor_page_settings', $oldset );
 	$GLOBALS['options']['elementor_active_kit'] = $oldkit;
@@ -254,9 +255,13 @@ namespace {
 	$ks  = get_post_meta( $r['kit'], '_elementor_page_settings', true );
 	$pal = $D::palette( $P::get() );
 	check( '#0F7C8C' === $ks['system_colors'][0]['color'] && in_array( 'digi_light', array_column( $ks['custom_colors'], '_id' ), true ) && '' !== $ks['system_typography'][0]['typography_font_family'], 'D3: el kit nuevo lleva los colores de la marca, los propios (fondo claro, oscuro, botón…) y su letra' );
-	// Los colores que eligió la persona ganan a los del sitio; la letra que no eligió es la que el sitio ya usaba (regla
-	// del dueño del 2026-12-04: un sitio que existe conserva su letra).
-	check( false === strpos( wp_json_encode( $ks['system_colors'] ), '#6C2BD9' ) && 'Raleway' === $ks['system_typography'][0]['typography_font_family'], 'D3: el kit nuevo lleva los colores elegidos y conserva la letra que el sitio ya tenía' );
+	// El kit inicial de DIGITALÍSIMO no es la marca del cliente (queja del 2026-12-01: «usó el diseño de digitalisimo»):
+	// sin cambios, el sitio cuenta como «sin diseño propio» y del kit inicial no se conserva nada.
+	check( array() === Digitalisimo_AI_Site_Look::brand_colors() && array() === Digitalisimo_AI_Site_Look::fonts(), 'D3: el kit inicial de DIGITALÍSIMO sin cambios no cuenta como colores ni letra del sitio' );
+	$starter = '/#1592DA|#0B2A45|#4E5863|#00A86B|Geist/';
+	check( ! preg_match( $starter, wp_json_encode( array( $ks['system_colors'], $ks['system_typography'], $ks['body_typography_font_family'] ?? '', $ks['h1_typography_font_family'] ?? '' ) ) ), 'D3: nada del kit inicial de DIGITALÍSIMO en los colores ni la letra del kit nuevo' );
+	$st_free = $D::style( array_merge( $P::get(), array( 'colors' => array(), 'logo' => 0 ) ) );
+	check( ! preg_match( $starter, wp_json_encode( array( $st_free['palette'], $st_free['fonts'] ) ) ) && $D::fonts( array_merge( $P::get(), array( 'fonts' => array() ) ), $st_free['seed'] ) === $st_free['fonts'], 'D3: sin colores elegidos, la paleta sale del giro y la letra del tono, no del kit inicial' );
 	check( $r['header'] !== $oldhead && 'draft' === get_post( $r['header'] )->post_status && '[{"id":"viejo","elType":"container","elements":[]}]' === get_post_meta( $oldhead, '_elementor_data', true ), 'D3: encabezado nuevo en borrador; el anterior no se toca' );
 	$GLOBALS['singular'] = $r['pages']['inicio'];
 	check( $r['kit'] === Digitalisimo_AI_Site_Builder::preview_kit( false ), 'D3: la vista previa usa el kit nuevo' );
