@@ -23,6 +23,9 @@ defined( 'ABSPATH' ) || exit;
  *   endpoint de impresión del plugin con su nonce (el nonce va ligado a la sesión del navegador, por eso no sale del
  *   MCP) y sus permisos. Ni el PDF, ni la firma, ni la clave pasan por el modelo.
  *
+ * - Las guías (`label_options`, `create_label`, `cancel_label`, `batch_options`, `create_labels`): `Skydropx_Labels`,
+ *   con la API de Skydropx PRO y la cuenta de la tienda (el plugin no hace guías).
+ *
  * Todo lo del plugin se busca con `class_exists`/`method_exists`/`defined`: si otra versión cambió una pieza, la acción
  * que la necesita lo dice y las demás siguen.
  */
@@ -70,11 +73,12 @@ final class Skydropx {
 			return self::error( 'digitalisimo_woo_mcp_skydropx_inactive', 'El plugin de Skydropx no está activo en este sitio.', 409 );
 		}
 		try {
-			$result = call_user_func( array( __CLASS__, 'do_' . $plan['action'] ), $plan, $dispatch );
+			$result = Skydropx_Tool::is_label( $plan['action'] ) ? Skydropx_Labels::run( $plan ) : call_user_func( array( __CLASS__, 'do_' . $plan['action'] ), $plan, $dispatch );
 		} catch ( \Throwable $e ) {
 			$result = self::error( 'digitalisimo_woo_mcp_skydropx_failed', 'No se pudo completar ' . $plan['action'] . ': ' . self::clean_text( $e->getMessage(), 300 ), 500 );
 		}
-		if ( 'write' === $plan['kind'] ) {
+		// Sin `confirm` una guía sólo devuelve su tarjeta: nada cambió, nada va a la bitácora.
+		if ( 'write' === $plan['kind'] && ! ( is_array( $result ) && ! empty( $result['needs_confirmation'] ) ) ) {
 			if ( is_wp_error( $result ) ) {
 				$data   = $result->get_error_data();
 				$denied = is_array( $data ) && ! empty( $data['denied'] );
@@ -120,6 +124,8 @@ final class Skydropx {
 			'tracking_filter'      => 'any',
 			'after_id'             => 0,
 			'create_shipping_line' => false,
+			'confirm'              => false,
+			'prefer'               => 'cheapest',
 		);
 		foreach ( $input as $key => $value ) {
 			$key = (string) $key;
@@ -160,6 +166,9 @@ final class Skydropx {
 			}
 			$plan['page']     = $page;
 			$plan['per_page'] = $per_page;
+		}
+		if ( Skydropx_Tool::is_label( $action ) ) {
+			return Skydropx_Labels::resolve( $plan, $input );
 		}
 		$method = 'resolve_' . $action;
 		return method_exists( __CLASS__, $method ) ? call_user_func( array( __CLASS__, $method ), $plan, $input ) : $plan;
@@ -1606,6 +1615,22 @@ final class Skydropx {
 		if ( is_wp_error( $order ) ) {
 			return $order;
 		}
+		// Una guía hecha desde aquí (API de Skydropx PRO) trae su propia etiqueta: la del plugin no la conoce.
+		$own = Skydropx_Labels::stored_label( $order );
+		if ( $own ) {
+			return array(
+				'ok'     => true,
+				'tool'   => Skydropx_Tool::TOOL,
+				'action' => 'label',
+				'data'   => array(
+					'order_id'     => $plan['id'],
+					'url'          => (string) $own['label_url'],
+					'label_number' => (string) ( $own['tracking'] ?? '' ),
+					'order_url'    => method_exists( $order, 'get_edit_order_url' ) ? (string) $order->get_edit_order_url() : '',
+				),
+				'notice' => 'Es la etiqueta de la guía que se hizo desde aquí: url la abre para imprimirla.',
+			);
+		}
 		$ui = self::label_ui();
 		if ( null === $ui ) {
 			return self::error( 'digitalisimo_woo_mcp_skydropx_compat', 'Esta versión del plugin de Skydropx no trae su descarga de guías (' . Skydropx_Tool::LABEL_UI . '::add_orders_list_action() y PRINT_ACTION): descárgala desde el panel de Skydropx.', 501 );
@@ -1933,7 +1958,7 @@ final class Skydropx {
 	 * @param string $context `read` o `edit`.
 	 * @return \WC_Order|\WP_Error
 	 */
-	private static function order_access( int $id, string $context ) {
+	public static function order_access( int $id, string $context ) {
 		$order = self::order( $id );
 		if ( is_wp_error( $order ) ) {
 			return $order;

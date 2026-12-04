@@ -1,0 +1,859 @@
+<?php
+/**
+ * Guías de Skydropx desde el Asistente y el MCP (`digitalisimo-woo/skydropx`, `mcp/class-skydropx-labels.php`): cotizar un
+ * pedido y mostrar las opciones en llano, la tarjeta con el costo, hacer la guía sólo con confirmación, nunca dos guías
+ * del mismo pedido (doble clic, clic simultáneo, guía ya hecha en el panel), saldo insuficiente, cancelar con su tarjeta
+ * del reembolso, el lote de los pedidos pagados del día con el total y el tope de 20, permisos (`manage_woocommerce`) y
+ * que el Client Secret y el token nunca salgan (D-0070).
+ *
+ * D-0060: NINGUNA llamada sale a Skydropx. `wp_remote_request()` es un doble que contesta como la API pública de
+ * Skydropx PRO (`/api/v1`, según su documentación oficial) y anota cada petición; una ruta que no conoce hace fallar la
+ * prueba. Sin WordPress, WooCommerce ni el plugin: dobles mínimos.
+ */
+namespace {
+	define( 'ABSPATH', __DIR__ . '/' );
+	set_error_handler(
+		static function ( $severity, $message, $file, $line ) {
+			throw new ErrorException( $message . ' en ' . basename( $file ) . ':' . $line, 0, $severity, $file, $line );
+		}
+	);
+	$GLOBALS['g_checks'] = 0;
+	function check( $ok, string $message ) {
+		++$GLOBALS['g_checks'];
+		if ( ! $ok ) {
+			throw new RuntimeException( $message );
+		}
+	}
+
+	const G_ID     = 'cid_GUIAS_0001';
+	const G_SECRET = 'csk_SECRETO_GUIAS_9f8e7d6c5b4a';
+	const G_TOKEN  = 'tok_ACCESO_GUIAS_1234567890';
+
+	// -----------------------------------------------------------------------------------------------------------------
+	// WordPress en memoria.
+	class WP_Error {
+		private $code;
+		private $message;
+		private $data;
+		public function __construct( $code = '', $message = '', $data = '' ) {
+			$this->code    = $code;
+			$this->message = $message;
+			$this->data    = $data;
+		}
+		public function get_error_code() {
+			return $this->code;
+		}
+		public function get_error_message() {
+			return $this->message;
+		}
+		public function get_error_data() {
+			return $this->data;
+		}
+	}
+	function is_wp_error( $thing ) {
+		return $thing instanceof WP_Error;
+	}
+	function g_reset(): void {
+		$GLOBALS['g'] = array(
+			'options'    => array(
+				'woocommerce_default_country' => 'MX:JAL',
+				'woocommerce_store_address'   => 'Av. Vallarta 100',
+				'woocommerce_store_address_2' => 'Col. Centro',
+				'woocommerce_store_city'      => 'Guadalajara',
+				'woocommerce_store_postcode'  => '44100',
+				'blogname'                    => 'Tienda de Prueba',
+				'admin_email'                 => 'tienda@example.test',
+			),
+			'transients' => array(),
+			'caps'       => array( 'edit_shop_orders', 'read_private_shop_orders', 'edit_others_shop_orders', 'manage_woocommerce' ),
+			'hooks'      => array(),
+			'orders'     => array(),
+			'http'       => array(),
+			'api'        => array(),
+			'next'       => array(),
+		);
+		g_api_defaults();
+	}
+	function add_action( $hook, $callback, $priority = 10, $args = 1 ) {
+		$GLOBALS['g']['hooks'][ $hook ][] = $callback;
+	}
+	function add_filter( $hook, $callback, $priority = 10, $args = 1 ) {
+		$GLOBALS['g']['hooks'][ $hook ][] = $callback;
+	}
+	function apply_filters( $hook, $value, ...$args ) {
+		foreach ( $GLOBALS['g']['hooks'][ $hook ] ?? array() as $callback ) {
+			$value = call_user_func( $callback, $value, ...$args );
+		}
+		return $value;
+	}
+	function get_option( $name, $default = false ) {
+		return array_key_exists( $name, $GLOBALS['g']['options'] ) ? $GLOBALS['g']['options'][ $name ] : $default;
+	}
+	function update_option( $name, $value, $autoload = null ) {
+		$GLOBALS['g']['options'][ $name ] = $value;
+		return true;
+	}
+	function add_option( $name, $value = '', $deprecated = '', $autoload = 'yes' ) {
+		if ( array_key_exists( $name, $GLOBALS['g']['options'] ) ) {
+			return false; // Como la columna única de wp_options: el segundo pierde.
+		}
+		$GLOBALS['g']['options'][ $name ] = $value;
+		return true;
+	}
+	function delete_option( $name ) {
+		unset( $GLOBALS['g']['options'][ $name ] );
+		return true;
+	}
+	function get_transient( $name ) {
+		return $GLOBALS['g']['transients'][ $name ] ?? false;
+	}
+	function set_transient( $name, $value, $ttl = 0 ) {
+		$GLOBALS['g']['transients'][ $name ] = $value;
+		return true;
+	}
+	function delete_transient( $name ) {
+		unset( $GLOBALS['g']['transients'][ $name ] );
+		return true;
+	}
+	function get_current_user_id() {
+		return 7;
+	}
+	function get_current_blog_id() {
+		return 1;
+	}
+	function current_user_can( $cap, ...$args ) {
+		return in_array( $cap, $GLOBALS['g']['caps'], true );
+	}
+	function current_time( $format ) {
+		return '2026-12-04';
+	}
+	function wp_json_encode( $value ) {
+		return json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+	}
+	function sanitize_text_field( $text ) {
+		return trim( strip_tags( (string) $text ) );
+	}
+	function sanitize_textarea_field( $text ) {
+		return trim( strip_tags( (string) $text ) );
+	}
+	function wp_strip_all_tags( $text ) {
+		return strip_tags( (string) $text );
+	}
+	function esc_url_raw( $url ) {
+		return (string) $url;
+	}
+	function esc_attr( $text ) {
+		return htmlspecialchars( (string) $text, ENT_QUOTES );
+	}
+	function esc_html( $text ) {
+		return htmlspecialchars( (string) $text, ENT_QUOTES );
+	}
+	function wp_parse_url( $url, $component = -1 ) {
+		return parse_url( $url, $component );
+	}
+	function wp_unslash( $value ) {
+		return $value;
+	}
+	function wc_get_weight( $weight, $to, $from = '' ) {
+		return (float) $weight; // La tienda pesa en kg.
+	}
+	function wc_get_dimension( $dimension, $to, $from = '' ) {
+		return (float) $dimension; // La tienda mide en cm.
+	}
+	function wc_rest_check_post_permissions( $post_type, $context = 'read', $id = 0 ) {
+		return current_user_can( 'edit_shop_orders' );
+	}
+
+	// -----------------------------------------------------------------------------------------------------------------
+	// WooCommerce en memoria.
+	class G_Product {
+		public $p;
+		public function __construct( array $p ) {
+			$this->p = $p + array( 'virtual' => false );
+		}
+		public function get_name() {
+			return $this->p['name'];
+		}
+		public function get_weight() {
+			return $this->p['weight'];
+		}
+		public function get_length() {
+			return $this->p['length'];
+		}
+		public function get_width() {
+			return $this->p['width'];
+		}
+		public function get_height() {
+			return $this->p['height'];
+		}
+		public function is_virtual() {
+			return $this->p['virtual'];
+		}
+	}
+	class G_Item {
+		private $product;
+		private $qty;
+		public function __construct( $product, int $qty ) {
+			$this->product = $product;
+			$this->qty     = $qty;
+		}
+		public function get_product() {
+			return $this->product;
+		}
+		public function get_quantity() {
+			return $this->qty;
+		}
+	}
+	class G_Line {
+		public $meta = array();
+		public function get_id() {
+			return 900;
+		}
+		public function get_meta( $key, $single = true ) {
+			return $this->meta[ $key ] ?? '';
+		}
+		public function update_meta_data( $key, $value ) {
+			$this->meta[ $key ] = $value;
+		}
+	}
+	class WC_Order {
+		public $id;
+		public $status;
+		public $paid;
+		public $meta  = array();
+		public $notes = array();
+		public $lines;
+		public $items;
+		public $addr;
+		public $saves = 0;
+		public function __construct( int $id, array $args = array() ) {
+			$this->id     = $id;
+			$this->status = $args['status'] ?? 'processing';
+			$this->paid   = $args['paid'] ?? '2026-12-04';
+			$this->lines  = array( new G_Line() );
+			$this->items  = $args['items'] ?? array( new G_Item( new G_Product( array( 'name' => 'Taza', 'weight' => '0.8', 'length' => '20', 'width' => '15', 'height' => '10' ) ), 2 ) );
+			$this->addr   = array_merge(
+				array(
+					'first_name' => 'Ana',
+					'last_name'  => 'López',
+					'company'    => '',
+					'address_1'  => 'Calle Uno 12',
+					'address_2'  => 'Col. Roma',
+					'city'       => 'Ciudad de México',
+					'state'      => 'CDMX',
+					'postcode'   => '06700',
+					'country'    => 'MX',
+					'phone'      => '5512345678',
+					'email'      => 'ana@example.test',
+				),
+				$args['addr'] ?? array()
+			);
+		}
+		public function get_id() {
+			return $this->id;
+		}
+		public function get_type() {
+			return 'shop_order';
+		}
+		public function get_order_number() {
+			return (string) $this->id;
+		}
+		public function get_status() {
+			return $this->status;
+		}
+		public function get_meta( $key, $single = true ) {
+			return $this->meta[ $key ] ?? '';
+		}
+		public function update_meta_data( $key, $value ) {
+			$this->meta[ $key ] = $value;
+		}
+		public function get_items( $type = 'line_item' ) {
+			return 'shipping' === $type ? $this->lines : $this->items;
+		}
+		public function add_order_note( $note, $is_customer_note = 0 ) {
+			$this->notes[] = array( $note, $is_customer_note );
+			return count( $this->notes );
+		}
+		public function save() {
+			++$this->saves;
+			return $this->id;
+		}
+		public function get_edit_order_url() {
+			return 'https://tienda.test/wp-admin/post.php?post=' . $this->id . '&action=edit';
+		}
+		public function get_billing_phone() {
+			return $this->addr['phone'];
+		}
+		public function get_billing_email() {
+			return $this->addr['email'];
+		}
+		public function get_shipping_phone() {
+			return $this->addr['phone'];
+		}
+	}
+	foreach ( array( 'shipping', 'billing' ) as $g_kind ) {
+		foreach ( array( 'first_name', 'last_name', 'company', 'address_1', 'address_2', 'city', 'state', 'postcode', 'country' ) as $g_field ) {
+			// Los getters de WooCommerce existen de verdad (el código usa method_exists): se declaran en una subclase.
+			$GLOBALS['g_getters'][] = "public function get_{$g_kind}_{$g_field}() { return \$this->addr['{$g_field}']; }";
+		}
+	}
+	eval( 'class G_Order extends WC_Order { ' . implode( "\n", $GLOBALS['g_getters'] ) . ' }' );
+	function wc_get_order( $id ) {
+		if ( ! empty( $GLOBALS['g']['next'][ (int) $id ] ) ) {
+			return array_shift( $GLOBALS['g']['next'][ (int) $id ] );
+		}
+		return $GLOBALS['g']['orders'][ (int) $id ] ?? false;
+	}
+	function wc_get_orders( $args ) {
+		$out = array();
+		foreach ( $GLOBALS['g']['orders'] as $order ) {
+			if ( in_array( $order->status, (array) $args['status'], true ) && $order->paid === $args['date_paid'] ) {
+				$out[] = $order->get_id();
+			}
+		}
+		return $out;
+	}
+	class G_Wpdb {
+		public $options = 'wp_options';
+		public $rows    = array();
+		public $kinds   = array();
+		public function prepare( $query, ...$args ) {
+			$i = 0;
+			return preg_replace_callback( '/%s/', static function () use ( &$i, $args ) {
+				return "'" . addslashes( (string) $args[ $i++ ] ) . "'";
+			}, $query );
+		}
+		public function query( $sql ) {
+			if ( preg_match( "/^INSERT IGNORE INTO wp_options \\(option_name, option_value, autoload\\) VALUES \\('([^']*)', '([^']*)', 'no'\\)$/", $sql, $m ) ) {
+				$this->kinds[] = 'INSERT';
+				if ( isset( $this->rows[ $m[1] ] ) ) {
+					return 0;
+				}
+				$this->rows[ $m[1] ] = $m[2];
+				return 1;
+			}
+			if ( preg_match( "/^UPDATE wp_options SET option_value = '([^']*)' WHERE option_name = '([^']*)' AND option_value = '([^']*)'$/", $sql, $m ) ) {
+				$this->kinds[] = 'UPDATE';
+				if ( ( $this->rows[ $m[2] ] ?? null ) !== $m[3] ) {
+					return 0;
+				}
+				$this->rows[ $m[2] ] = $m[1];
+				return 1;
+			}
+			check( false, 'SQL inesperado: ' . $sql );
+		}
+		public function get_var( $sql ) {
+			preg_match( "/WHERE option_name = '([^']*)'$/", $sql, $m );
+			return $this->rows[ $m[1] ] ?? null;
+		}
+		public function delete( $table, $where ) {
+			unset( $this->rows[ $where['option_name'] ] );
+			return 1;
+		}
+	}
+	class G_Countries {
+		public function get_states( $country ) {
+			return 'MX' === $country ? array( 'JAL' => 'Jalisco', 'CDMX' => 'Ciudad de M&eacute;xico' ) : array();
+		}
+	}
+	function WC() {
+		static $wc;
+		if ( ! $wc ) {
+			$wc            = new stdClass();
+			$wc->countries = new G_Countries();
+		}
+		return $wc;
+	}
+	function g_order( int $id, array $args = array() ) {
+		$GLOBALS['g']['orders'][ $id ] = new G_Order( $id, $args );
+		return $GLOBALS['g']['orders'][ $id ];
+	}
+
+	// -----------------------------------------------------------------------------------------------------------------
+	// La API de Skydropx PRO, simulada (D-0060: nada sale a internet).
+	function g_api_defaults(): void {
+		$GLOBALS['g']['api'] = array(
+			'balance'      => 5000.0,
+			'credits_code' => 200,
+			'rates'        => array(
+				array( 'id' => 'rate-dhl', 'success' => true, 'provider_name' => 'dhl', 'provider_display_name' => 'DHL', 'provider_service_name' => 'Express', 'total' => '245.00', 'days' => 1, 'currency_code' => 'MXN' ),
+				array( 'id' => 'rate-fedex', 'success' => true, 'provider_name' => 'fedex', 'provider_display_name' => 'FedEx', 'provider_service_name' => 'Estándar', 'total' => '187.50', 'days' => 2, 'currency_code' => 'MXN' ),
+				array( 'id' => 'rate-bad', 'success' => false, 'provider_name' => 'estafeta', 'total' => '50.00', 'days' => 3, 'currency_code' => 'MXN' ),
+			),
+			'ship'         => null, // Respuesta de POST /shipments (callable o null: la normal).
+			'cancel'       => array( 201, array( 'id' => 'c-1', 'reason' => 'Ya no es necesario', 'status' => 'reviewing', 'success' => true ) ),
+			'shipments'    => array(),
+			'seq'          => 0,
+		);
+	}
+	/** Vuelven los precios de siempre, sin reiniciar la numeración ni los envíos ya hechos. */
+	function g_api_defaults_keep_seq(): void {
+		$keep = array( $GLOBALS['g']['api']['seq'], $GLOBALS['g']['api']['shipments'] );
+		g_api_defaults();
+		list( $GLOBALS['g']['api']['seq'], $GLOBALS['g']['api']['shipments'] ) = $keep;
+	}
+	function g_calls( string $match = '' ): array {
+		return array_values(
+			array_filter(
+				$GLOBALS['g']['http'],
+				static function ( $call ) use ( $match ) {
+					return '' === $match || false !== strpos( $call['method'] . ' ' . $call['path'], $match );
+				}
+			)
+		);
+	}
+	function wp_remote_request( $url, $args = array() ) {
+		$method = $args['method'] ?? 'GET';
+		$parts  = parse_url( $url );
+		check( 'https' === $parts['scheme'] && 'api-pro.skydropx.com' === $parts['host'], 'Sólo la API de Skydropx PRO: ' . $url );
+		$path = $parts['path'];
+		$body = isset( $args['body'] ) ? json_decode( $args['body'], true ) : null;
+		$GLOBALS['g']['http'][] = array( 'method' => $method, 'path' => $path, 'body' => $body, 'headers' => $args['headers'] ?? array() );
+		$api    = &$GLOBALS['g']['api'];
+		$auth   = $args['headers']['Authorization'] ?? '';
+		$answer = null;
+		if ( 'POST /api/v1/oauth/token' === "$method $path" ) {
+			$ok     = G_ID === ( $body['client_id'] ?? '' ) && G_SECRET === ( $body['client_secret'] ?? '' ) && 'client_credentials' === ( $body['grant_type'] ?? '' );
+			$answer = $ok ? array( 200, array( 'access_token' => G_TOKEN, 'token_type' => 'Bearer', 'expires_in' => 7200 ) ) : array( 401, array( 'error' => 'invalid_client' ) );
+		} elseif ( 'Bearer ' . G_TOKEN !== $auth ) {
+			$answer = array( 401, array( 'error' => 'unauthorized' ) );
+		} elseif ( 'POST /api/v1/quotations' === "$method $path" ) {
+			check( isset( $body['quotation']['address_from']['postal_code'], $body['quotation']['address_to']['area_level3'], $body['quotation']['parcels'][0]['weight'] ), 'La cotización lleva origen, destino y paquete.' );
+			$answer = array( 201, array( 'id' => 'q-' . ( ++$api['seq'] ), 'is_completed' => false, 'rates' => array() ) );
+		} elseif ( 'GET' === $method && 0 === strpos( $path, '/api/v1/quotations/' ) ) {
+			$qid    = substr( $path, 19 );
+			$answer = array( 200, array( 'id' => $qid, 'is_completed' => true, 'rates' => array_map( static function ( $rate ) use ( $qid ) {
+				$rate['id'] .= '-' . $qid; // Cada cotización trae sus propias tarifas.
+				return $rate;
+			}, $api['rates'] ) ) );
+		} elseif ( 'GET /api/v1/finance/credits' === "$method $path" ) {
+			$answer = array( $api['credits_code'], array( 'data' => array( 'balance' => $api['balance'], 'currency' => 'MXN' ) ) );
+		} elseif ( 'POST /api/v1/shipments' === "$method $path" ) {
+			$s = $body['shipment'];
+			// Lo que exige la OpenAPI oficial de Skydropx PRO (POST /api/v1/shipments, «Envío nacional (MX)»).
+			check( true === $s['unique_shipment'] && '' !== $s['rate_id'] && ! isset( $s['quotation_id'] ), 'El envío lleva rate_id y unique_shipment, y nada fuera del esquema.' );
+			check( isset( $s['packages'][0] ) && '1' === $s['packages'][0]['package_number'] && '' !== $s['packages'][0]['consignment_note'] && '4G' === $s['packages'][0]['package_type'], 'El envío lleva packages con carta porte y empaque.' );
+			foreach ( array( 'address_from' => array( 'street1', 'name', 'company', 'phone', 'email', 'reference' ), 'address_to' => array( 'street1', 'name', 'company', 'phone', 'email' ) ) as $side => $fields ) {
+				foreach ( $fields as $field ) {
+					check( '' !== ( $s[ $side ][ $field ] ?? '' ), "El envío lleva $field en $side." );
+				}
+				check( mb_strlen( $s[ $side ]['street1'] ) <= 45 && mb_strlen( $s[ $side ]['name'] ) <= 30 && mb_strlen( $s[ $side ]['company'] ) <= 60, "Largos de la especificación en $side." );
+			}
+			if ( is_callable( $api['ship'] ) ) {
+				$answer = call_user_func( $api['ship'], $s );
+			} else {
+				// unique_shipment: la misma tarifa devuelve el mismo envío (sin cobrar otra vez).
+				$id = $api['shipments'][ $s['rate_id'] ] ?? ( 'shp-' . ( ++$api['seq'] ) );
+				$api['shipments'][ $s['rate_id'] ] = $id;
+				$answer = array( 202, array( 'data' => array( 'id' => $id, 'type' => 'shipment', 'attributes' => array( 'workflow_status' => 'in_progress', 'carrier_name' => 'fedex', 'total' => '187.50' ) ), 'included' => array() ) );
+			}
+		} elseif ( 'GET' === $method && 0 === strpos( $path, '/api/v1/shipments/' ) ) {
+			$id     = substr( $path, 18 );
+			$answer = array( 200, array( 'data' => array( 'id' => $id, 'type' => 'shipment', 'attributes' => array( 'workflow_status' => 'success', 'error_detail' => array( 'error_code' => null, 'error_message' => null ), 'carrier_name' => 'FedEx', 'master_tracking_number' => 'TRK' . strtoupper( substr( md5( $id ), 0, 8 ) ) ) ), 'included' => array( array( 'id' => 'p1', 'type' => 'package', 'attributes' => array( 'tracking_number' => 'TRK' . strtoupper( substr( md5( $id ), 0, 8 ) ), 'label_url' => 'https://labels.skydropx.test/' . $id . '.pdf', 'tracking_url_provider' => 'https://rastreo.skydropx.test/' . $id ) ) ) ) );
+		} elseif ( 'POST' === $method && preg_match( '#^/api/v1/shipments/([^/]+)/cancellations$#', $path, $m ) ) {
+			check( isset( $body['reason'], $body['shipment_id'] ) && $body['shipment_id'] === $m[1], 'La cancelación lleva el motivo y el envío.' );
+			$answer = $api['cancel'];
+		}
+		check( null !== $answer, 'Petición que la prueba no conoce: ' . $method . ' ' . $path );
+		return array( 'response' => array( 'code' => $answer[0] ), 'body' => json_encode( $answer[1] ) );
+	}
+	function wp_remote_retrieve_response_code( $response ) {
+		return $response['response']['code'];
+	}
+	function wp_remote_retrieve_body( $response ) {
+		return $response['body'];
+	}
+
+	// -----------------------------------------------------------------------------------------------------------------
+	// Elements: el módulo Woo con su autocarga, y el plugin de Skydropx «cargado».
+	require __DIR__ . '/../digitalisimo-elements/modules/digitalisimo-woo/class-module.php';
+	\Digitalisimo\Elements\Woo\Module::register_autoloader();
+	define( 'SKYDROPX_VERSION', '2.1.5' );
+	g_reset();
+	$GLOBALS['g_pauses'] = 0;
+	add_filter( 'digitalisimo_woo_skydropx_poll_wait', static function () {
+		++$GLOBALS['g_pauses'];
+		return 0;
+	} );
+	$GLOBALS['g_hooks_base'] = $GLOBALS['g']['hooks'];
+}
+
+namespace Digitalisimo\Elements\Woo\Mcp {
+	// El plugin no está: sus metas son las de 2.1.5 (`Skydropx::meta_keys()` las usa si no encuentra sus clases).
+}
+
+namespace {
+	use Digitalisimo\Elements\Woo\Mcp\Executor;
+	use Digitalisimo\Elements\Woo\Mcp\Skydropx_Tool;
+	use Digitalisimo\Elements\Woo\Mcp\Skydropx_Labels;
+	use Digitalisimo\Elements\Woo\Mcp\Module as Mcp;
+
+	$outputs = array();
+	$run     = static function ( array $input ) use ( &$outputs ) {
+		$result    = Executor::run( 'skydropx', $input );
+		if ( 'label_options' === $input['action'] && is_array( $result ) && ! empty( $result['data']['options'] ) ) {
+			$GLOBALS['g_choice'][ $input['order_id'] ] = array_column( $result['data']['options'], 'choice' );
+		}
+		$outputs[] = is_wp_error( $result ) ? $result->get_error_code() . ' ' . $result->get_error_message() : json_encode( $result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+		return $result;
+	};
+	$ok      = static function ( $result, string $what ) {
+		check( ! is_wp_error( $result ), $what . ( is_wp_error( $result ) ? ' · ' . $result->get_error_code() . ': ' . $result->get_error_message() : '' ) );
+		return $result;
+	};
+	$err     = static function ( $result, string $code, string $what ) {
+		check( is_wp_error( $result ) && $code === $result->get_error_code(), $what . ' · ' . ( is_wp_error( $result ) ? $result->get_error_code() . ': ' . $result->get_error_message() : 'sin error: ' . json_encode( $result, JSON_UNESCAPED_UNICODE ) ) );
+		return $result;
+	};
+	$card    = static function ( array $input ) use ( &$outputs ) {
+		$card      = Mcp::skydropx_card( null, 'digitalisimo-woo/skydropx', $input );
+		$outputs[] = json_encode( $card, JSON_UNESCAPED_UNICODE );
+		return $card;
+	};
+	$connect = static function () {
+		$GLOBALS['g']['options'][ Skydropx_Labels::OPTION ] = array(
+			'client_id'        => G_ID,
+			'client_secret'    => G_SECRET,
+			'sender_phone'     => '3311112222',
+			'consignment_note' => '53102400',
+			'package_type'     => '4G',
+		);
+	};
+	$N  = 'digitalisimo_woo_skydropx_guia_';
+	$ch = static function ( int $order, int $n = 1 ): string {
+		return $GLOBALS['g_choice'][ $order ][ $n - 1 ] ?? 'abcdef0123';
+	};
+
+	// =================================================================================================================
+	// G0 · Las acciones existen y la descripción ya no manda «a mano al panel».
+	$actions = Skydropx_Tool::actions();
+	foreach ( array( 'label_options', 'create_label', 'cancel_label', 'batch_options', 'create_labels' ) as $action ) {
+		check( in_array( $action, $actions, true ), "G0: la acción $action existe." );
+	}
+	$def = Skydropx_Tool::definition();
+	check( false === strpos( $def['description'], 'se hace a mano en su panel' ) && false !== strpos( $def['description'], 'confirm:true' ), 'G0: la descripción ya no dice «se hace a mano en su panel» y pide confirm:true.' );
+	check( $def['input_schema']['properties']['action']['enum'] === $actions, 'G0: el enum es el de las acciones.' );
+	foreach ( array( 'create_label', 'cancel_label', 'create_labels' ) as $action ) {
+		check( Skydropx_Tool::is_write( $action ) && array( array( 'manage_woocommerce' ) ) === Skydropx_Tool::capabilities( $action ), "G0: $action escribe y pide manage_woocommerce." );
+	}
+	check( ! Skydropx_Tool::is_write( 'label_options' ) && ! Skydropx_Tool::is_write( 'batch_options' ), 'G0: cotizar no escribe.' );
+
+	// =================================================================================================================
+	// G1 · Permisos: sin manage_woocommerce nada de guías, y ninguna llamada a Skydropx.
+	$connect();
+	g_order( 101 );
+	$GLOBALS['g']['caps'] = array( 'edit_shop_orders', 'read_private_shop_orders' );
+	foreach ( array(
+		array( 'action' => 'label_options', 'order_id' => 101 ),
+		array( 'action' => 'create_label', 'order_id' => 101, 'choice' => 'abcdef0123', 'confirm' => true ),
+		array( 'action' => 'cancel_label', 'order_id' => 101, 'confirm' => true ),
+		array( 'action' => 'batch_options' ),
+		array( 'action' => 'create_labels', 'batch' => 'abcdef012345', 'confirm' => true ),
+	) as $input ) {
+		$err( $run( $input ), 'digitalisimo_woo_mcp_forbidden', 'G1: sin manage_woocommerce, ' . $input['action'] . ' se niega.' );
+	}
+	check( array() === g_calls(), 'G1: con el permiso negado no se llama a Skydropx.' );
+	check( 'denied' === Digitalisimo\Elements\Woo\Mcp\Log::entries()[0]['result'], 'G1: la negativa queda en la bitácora.' );
+	$GLOBALS['g']['caps'] = array( 'edit_shop_orders', 'read_private_shop_orders', 'edit_others_shop_orders', 'manage_woocommerce' );
+
+	// G2 · Sin conectar la cuenta: dice dónde, sin llamar.
+	unset( $GLOBALS['g']['options'][ Skydropx_Labels::OPTION ] );
+	$e = $err( $run( array( 'action' => 'label_options', 'order_id' => 101 ) ), $N . 'connect', 'G2: sin Client ID y Client Secret' );
+	check( false !== strpos( $e->get_error_message(), 'Guías de Skydropx' ) && array() === g_calls(), 'G2: dice dónde conectarla y no llama a Skydropx.' );
+	$connect();
+
+	// =================================================================================================================
+	// G3 · Cotizar: las opciones en llano, de la más barata a la más cara, sin las que fallaron.
+	$r = $ok( $run( array( 'action' => 'label_options', 'order_id' => 101 ) ), 'G3: label_options' );
+	$o = $r['data']['options'];
+	check( 2 === count( $o ) && 1 === $o[0]['option'] && 1 === preg_match( '/^[a-f0-9]{10}$/', $o[0]['choice'] ) && $o[0]['choice'] !== $o[1]['choice'] && 'FedEx' === $o[0]['carrier'] && 187.5 === $o[0]['price'] && 2 === $o[0]['days'], 'G3: FedEx primero (la más barata), sin la tarifa fallida: ' . json_encode( $o, JSON_UNESCAPED_UNICODE ) );
+	check( 'FedEx (Estándar), llega en 2 días, $187.50 MXN con IVA' === $o[0]['text'] && 'DHL (Express), llega en 1 día, $245.00 MXN con IVA' === $o[1]['text'], 'G3: cada opción en llano: ' . $o[0]['text'] );
+	check( false !== strpos( $r['notice'], 'confirm:true' ) && 5000.0 === $r['data']['balance'], 'G3: dice cómo seguir y el saldo.' );
+	$quote = g_calls( 'POST /api/v1/quotations' )[0]['body']['quotation'];
+	check( 'Jalisco' === $quote['address_from']['area_level1'] && 'Ciudad de México' === $quote['address_to']['area_level1'] && 'Col. Roma' === $quote['address_to']['area_level3'], 'G3: estados con su nombre y la colonia.' );
+	check( array( 'length' => 20, 'width' => 15, 'height' => 20, 'weight' => 1.6 ) === $quote['parcels'][0], 'G3: un paquete con el peso de todo y las medidas apiladas: ' . json_encode( $quote['parcels'][0] ) );
+	$token_calls = g_calls( '/oauth/token' );
+	check( 1 === count( $token_calls ), 'G3: el token se pide una vez y se reutiliza.' );
+	foreach ( g_calls() as $call ) {
+		if ( false === strpos( $call['path'], '/oauth/token' ) ) {
+			check( false === strpos( json_encode( $call ), G_SECRET ), 'G3: el Client Secret sólo viaja al pedir el token: ' . $call['path'] );
+		}
+	}
+
+	// G4 · La tarjeta: lo sensible, muy claro.
+	$c = $card( array( 'action' => 'create_label', 'order_id' => 101, 'choice' => $ch( 101 ), 'confirm' => true ) );
+	check( 'Voy a hacer la guía de envío del pedido 101 con FedEx (Estándar), que llega en 2 días' === $c['text'], 'G4: texto de la tarjeta: ' . $c['text'] );
+	check( 'Esta guía cuesta $187.50 MXN (IVA incluido) y se cobra de tu cuenta de Skydropx. No se puede deshacer; si la cancelas después, Skydropx decide si te regresa el dinero.' === $c['final'], 'G4: el costo y que no se deshace: ' . $c['final'] );
+	check( true === $c['ack'] && 'Sí, quiero pagar $187.50 MXN por esta guía.' === $c['ack_label'], 'G4: casilla extra con el monto.' );
+	check( 'otra' === Mcp::skydropx_card( 'otra', 'digitalisimo-woo/orders', array() ), 'G4: otras herramientas, sin tocar.' );
+	check( false !== strpos( $Mcp_card_str = json_encode( Mcp::skydropx_card( null, 'digitalisimo-woo/skydropx', array( 'action' => 'create_label', 'order_id' => '101', 'choice' => $ch( 101 ) ) ), JSON_UNESCAPED_UNICODE ), '$187.50 MXN' ), 'G4: con order_id como texto, la tarjeta dice el mismo costo.' );
+	// G4b · Alguien vuelve a cotizar (otra pestaña, el MCP) y los precios cambian: la tarjeta y el cobro siguen atados a
+	// la opción que vio la persona, no a la «opción 1» de la cotización nueva.
+	$old_choice                    = $ch( 101 );
+	$GLOBALS['g']['api']['rates'][1]['total'] = '199.00';
+	$GLOBALS['g']['api']['rates'][0]['total'] = '150.00';
+	$r2 = $ok( $run( array( 'action' => 'label_options', 'order_id' => 101 ) ), 'G4b: cotizar otra vez' );
+	check( 'DHL' === $r2['data']['options'][0]['carrier'] && $old_choice !== $r2['data']['options'][0]['choice'], 'G4b: la nueva opción 1 es otra.' );
+	$c = $card( array( 'action' => 'create_label', 'order_id' => 101, 'choice' => $old_choice ) );
+	check( false !== strpos( $c['final'], '$187.50 MXN' ) && false !== strpos( $c['text'], 'FedEx' ), 'G4b: la tarjeta de la opción elegida no cambia: ' . $c['final'] );
+	g_api_defaults_keep_seq();
+	$GLOBALS['g_choice'][101] = array( $old_choice );
+
+	// G5 · Sin confirmación no se hace nada.
+	$before = count( g_calls() );
+	$r      = $ok( $run( array( 'action' => 'create_label', 'order_id' => 101, 'choice' => $ch( 101 ) ) ), 'G5: sin confirm' );
+	check( ! empty( $r['needs_confirmation'] ) && false === $r['data']['done'] && $c['final'] === $r['data']['final'], 'G5: devuelve la tarjeta (el mismo texto) y no hace nada.' );
+	check( count( g_calls() ) === $before && array() === g_calls( 'POST /api/v1/shipments' ) && '' === g_order_meta( 101 ), 'G5: ni una llamada a Skydropx ni nada en el pedido.' );
+	check( 'create_label' !== ( Digitalisimo\Elements\Woo\Mcp\Log::entries()[0]['action'] ?? '' ), 'G5: la bitácora no anota un cobro que no hubo.' );
+	$r = $ok( $run( array( 'action' => 'create_label', 'order_id' => 101, 'choice' => $ch( 101 ), 'confirm' => false ) ), 'G5: confirm false' );
+	check( ! empty( $r['needs_confirmation'] ) && array() === g_calls( 'POST /api/v1/shipments' ), 'G5: confirm false tampoco hace nada.' );
+
+	// G6 · Cotizar → confirmar → crear.
+	$r = $ok( $run( array( 'action' => 'create_label', 'order_id' => 101, 'choice' => $ch( 101 ), 'confirm' => true ) ), 'G6: create_label' );
+	$d = $r['data'];
+	$post = g_calls( 'POST /api/v1/shipments' );
+	check( 1 === count( $post ) && 'rate-fedex-q-1' === $post[0]['body']['shipment']['rate_id'], 'G6: una sola guía con la tarifa que vio la persona (la de la primera cotización): ' . $post[0]['body']['shipment']['rate_id'] );
+	check( 'Ana López' === $post[0]['body']['shipment']['address_to']['name'] && '3311112222' === $post[0]['body']['shipment']['address_from']['phone'], 'G6: destinatario y remitente.' );
+	$sid = wc_get_order( 101 )->get_meta( Skydropx_Labels::META )['shipment_id'];
+	check( $d['ready'] && 0 === strpos( $d['label_number'], 'TRK' ) && 'https://labels.skydropx.test/' . $sid . '.pdf' === $d['label_url'] && 187.5 === $d['cost'], 'G6: número de guía, etiqueta y costo: ' . json_encode( $d ) );
+	check( 0 === strpos( $d['text'], 'Listo: hice la guía del pedido 101 con FedEx. Número de guía: TRK' ) && false !== strpos( $d['text'], 'Costó $187.50 MXN (IVA incluido) de tu saldo de Skydropx.' ), 'G6: lo dice en llano: ' . $d['text'] );
+	$order = wc_get_order( 101 );
+	$meta  = $order->get_meta( Skydropx_Labels::META );
+	check( 'active' === $meta['status'] && 0 === strpos( $meta['shipment_id'], 'shp-' ) && $d['label_number'] === $meta['tracking'] && $d['label_url'] === $meta['label_url'], 'G6: el pedido guarda la guía.' );
+	check( $d['label_number'] === $order->lines[0]->meta['Tracking Number'] && 'FedEx' === $order->lines[0]->meta['Tracking Company'] && 'https://rastreo.skydropx.test/' . $sid === $order->lines[0]->meta['Tracking URL'], 'G6: y el rastreo donde lo lee el plugin.' );
+	check( 1 === count( $order->notes ) && 0 === $order->notes[0][1] && false !== strpos( $order->notes[0][0], 'número de guía ' . $d['label_number'] ) && false !== strpos( $order->notes[0][0], '$187.50 MXN (IVA incluido)' ), 'G6: nota privada en el pedido: ' . $order->notes[0][0] );
+	check( ! array_filter( array_keys( $GLOBALS['g']['options'] ), static function ( $k ) { return 0 === strpos( $k, Skydropx_Labels::LOCK ); } ), 'G6: el candado se suelta.' );
+	check( 2 === $order->saves, 'G6: el pedido anota la tarifa ANTES de pagar y la guía después.' );
+	check( 'ok' === Digitalisimo\Elements\Woo\Mcp\Log::entries()[0]['result'] && 'create_label' === Digitalisimo\Elements\Woo\Mcp\Log::entries()[0]['action'], 'G6: queda en la bitácora.' );
+	$label = $ok( $run( array( 'action' => 'label', 'order_id' => 101 ) ), 'G6: label' );
+	check( $d['label_url'] === $label['data']['url'], 'G6: label da la etiqueta de la guía hecha aquí.' );
+
+	// G7 · Doble clic: el segundo no hace otra.
+	$e = $err( $run( array( 'action' => 'create_label', 'order_id' => 101, 'choice' => $ch( 101 ), 'confirm' => true ) ), $N . 'has_label', 'G7: segundo clic' );
+	check( 1 === count( g_calls( 'POST /api/v1/shipments' ) ) && false !== strpos( $e->get_error_message(), 'No hice otra ni se cobró nada' ), 'G7: no hay segunda guía: ' . $e->get_error_message() );
+	$c = $card( array( 'action' => 'create_label', 'order_id' => 101, 'choice' => $ch( 101 ), 'confirm' => true ) );
+	check( empty( $c['ack'] ) && false !== strpos( $c['text'], 'ya tiene guía' ) && false !== strpos( $c['final'], 'ni se cobra nada' ), 'G7: la tarjeta también lo dice: ' . $c['text'] );
+	$r = $ok( $run( array( 'action' => 'label_options', 'order_id' => 101 ) ), 'G7: label_options con guía' );
+	check( true === $r['data']['has_label'] && array() === $r['data']['options'], 'G7: label_options no ofrece otra.' );
+
+	// G8 · Clic simultáneo: otro proceso tiene el candado del mismo pedido y cotización.
+	g_order( 102 );
+	$ok( $run( array( 'action' => 'label_options', 'order_id' => 102 ) ), 'G8: opciones del 102' );
+	// Otra petición tiene el candado del PEDIDO (con otra opción, desde otra pestaña o un lote): ésta no paga.
+	add_option( Skydropx_Labels::lock_name( 102 ), (string) time() );
+	$posts = count( g_calls( 'POST /api/v1/shipments' ) );
+	foreach ( array( 1, 2 ) as $n ) {
+		$err( $run( array( 'action' => 'create_label', 'order_id' => 102, 'choice' => $ch( 102, $n ), 'confirm' => true ) ), $N . 'busy', "G8: el otro clic llegó primero (opción $n)" );
+	}
+	check( count( g_calls( 'POST /api/v1/shipments' ) ) === $posts && '' === g_order_meta( 102 ), 'G8: no se manda otra guía, con ninguna opción.' );
+	delete_option( Skydropx_Labels::lock_name( 102 ) );
+	// Otra petición guardó la guía mientras ésta esperaba el candado: con él, el pedido se lee otra vez y no se paga.
+	$six = g_order( 106 );
+	$ok( $run( array( 'action' => 'label_options', 'order_id' => 106 ) ), 'G8: opciones del 106' );
+	$saved_by_other = clone $six;
+	$saved_by_other->meta[ Skydropx_Labels::META ] = array( 'status' => 'active', 'tracking' => 'OTRA1', 'shipment_id' => 'shp-x', 'carrier' => 'DHL' );
+	$GLOBALS['g']['next'][106] = array( $six, $saved_by_other ); // Primera lectura: sin guía; ya con el candado: con guía.
+	$e = $err( $run( array( 'action' => 'create_label', 'order_id' => 106, 'choice' => $ch( 106 ), 'confirm' => true ) ), $N . 'has_label', 'G8: la otra petición ganó' );
+	check( false !== strpos( $e->get_error_message(), 'OTRA1' ) && count( g_calls( 'POST /api/v1/shipments' ) ) === $posts && ! array_filter( array_keys( $GLOBALS['g']['options'] ), static function ( $k ) { return 0 === strpos( $k, Skydropx_Labels::LOCK ); } ), 'G8: no paga, lo dice y suelta el candado.' );
+	unset( $GLOBALS['g']['orders'][106] );
+
+	// G9 · Pedido con guía hecha en el panel de Skydropx (el plugin ya muestra su rastreo).
+	$panel = g_order( 103 );
+	$panel->lines[0]->meta = array( 'Tracking Number' => 'PANEL777', 'Tracking Company' => 'Estafeta', 'Tracking URL' => 'https://rastreo.test/PANEL777' );
+	$calls = count( g_calls() );
+	$r     = $ok( $run( array( 'action' => 'label_options', 'order_id' => 103 ) ), 'G9: opciones con guía del panel' );
+	check( true === $r['data']['has_label'] && 'PANEL777' === $r['data']['label']['label_number'] && count( g_calls() ) === $calls, 'G9: avisa la guía existente sin cotizar.' );
+	$e = $err( $run( array( 'action' => 'create_label', 'order_id' => 103, 'choice' => $ch( 103 ), 'confirm' => true ) ), $N . 'has_label', 'G9: no hace otra' );
+	check( false !== strpos( $e->get_error_message(), 'PANEL777' ) && count( g_calls() ) === $calls, 'G9: nombra la guía y no llama.' );
+
+	// G10 · Saldo insuficiente, antes (saldo leído) y en Skydropx (no se pudo leer el saldo).
+	$GLOBALS['g']['api']['balance'] = 50.0;
+	$e = $err( $run( array( 'action' => 'create_label', 'order_id' => 102, 'choice' => $ch( 102 ), 'confirm' => true ) ), $N . 'balance', 'G10: el saldo no alcanza' );
+	check( 'Tu saldo de Skydropx es de $50.00 MXN y esta guía cuesta $187.50 MXN. No alcanza, así que no hice la guía ni se cobró nada. Recarga saldo en Skydropx y vuelve a intentarlo.' === $e->get_error_message(), 'G10: en llano: ' . $e->get_error_message() );
+	check( count( g_calls( 'POST /api/v1/shipments' ) ) === $posts, 'G10: sin saldo no se intenta.' );
+	$GLOBALS['g']['api']['credits_code'] = 500;
+	$GLOBALS['g']['api']['ship']         = static function () {
+		return array( 422, array( 'errors' => 'No tienes los créditos suficientes para este envío. Agrega créditos y continúa.' ) );
+	};
+	$e = $err( $run( array( 'action' => 'create_label', 'order_id' => 102, 'choice' => $ch( 102 ), 'confirm' => true ) ), $N . 'rejected', 'G10: Skydropx dice que no alcanza' );
+	check( 'Tu saldo de Skydropx no alcanza para esta guía ($187.50 MXN). Recarga saldo en Skydropx y vuelve a intentarlo. No se cobró nada.' === $e->get_error_message(), 'G10: Skydropx sin saldo, en llano: ' . $e->get_error_message() );
+	check( 'rejected' === g_order_meta( 102 )['status'] && null === Skydropx_Labels::existing( wc_get_order( 102 ) ) && ! array_filter( array_keys( $GLOBALS['g']['options'] ), static function ( $k ) { return 0 === strpos( $k, Skydropx_Labels::LOCK ); } ), 'G10: el pedido sigue sin guía y el candado se suelta.' );
+	$GLOBALS['g']['api']['ship'] = static function () {
+		return array( 422, array( 'error' => 'Cuenta bloqueada', 'error_code' => 'DEBT_LIMIT_REACHED' ) );
+	};
+	$e = $err( $run( array( 'action' => 'create_label', 'order_id' => 102, 'choice' => $ch( 102 ), 'confirm' => true ) ), $N . 'rejected', 'G10: cuenta detenida por deuda' );
+	check( false !== strpos( $e->get_error_message(), 'cargos extra pendientes' ), 'G10: la deuda, en llano.' );
+	check( Digitalisimo_test_not_applied( $e ), 'G10: el Asistente sabe que no se hizo nada (prefijo y 4xx).' );
+
+	// G11 · Skydropx no respondió: no se sabe; repetir usa la misma tarifa y Skydropx no cobra otra.
+	$GLOBALS['g']['api']['credits_code'] = 200;
+	$GLOBALS['g']['api']['balance']      = 5000.0;
+	$GLOBALS['g']['api']['ship']         = static function () {
+		return array( 503, array( 'message' => 'Service Unavailable' ) );
+	};
+	$e = $err( $run( array( 'action' => 'create_label', 'order_id' => 102, 'choice' => $ch( 102 ), 'confirm' => true ) ), Skydropx_Labels::UNKNOWN, 'G11: sin respuesta' );
+	$unknown = wc_get_order( 102 )->get_meta( Skydropx_Labels::META );
+	check( 'unknown' === $unknown['status'] && false !== strpos( $e->get_error_message(), 'no la cobra dos veces' ), 'G11: el pedido recuerda la tarifa: ' . $e->get_error_message() );
+	check( ! Digitalisimo_test_not_applied( $e ), 'G11: el Asistente no lo da por no hecho.' );
+	$GLOBALS['g']['api']['ship'] = null;
+	// Enseguida, con otra opción: el candado sigue y lo explica; nada se manda.
+	$posts = count( g_calls( 'POST /api/v1/shipments' ) );
+	$e     = $err( $run( array( 'action' => 'create_label', 'order_id' => 102, 'choice' => $ch( 102, 2 ), 'confirm' => true ) ), $N . 'busy', 'G11: reintento inmediato' );
+	check( false !== strpos( $e->get_error_message(), 'no supe si Skydropx hizo la guía' ) && count( g_calls( 'POST /api/v1/shipments' ) ) === $posts, 'G11: explica la espera: ' . $e->get_error_message() );
+	$r = $ok( $run( array( 'action' => 'label_options', 'order_id' => 102 ) ), 'G11: opciones con resultado dudoso' );
+	check( array() === $r['data']['options'] && false !== strpos( $r['notice'], 'sin choice' ), 'G11: no ofrece otras opciones; dice cómo repetir.' );
+	$err( $run( array( 'action' => 'cancel_label', 'order_id' => 102, 'confirm' => true ) ), $N . 'unknown_label', 'G11: cancelar un dudoso lo explica' );
+	update_option( Skydropx_Labels::lock_name( 102 ), (string) ( time() - 700 ) ); // Pasaron más de 10 minutos.
+	unset( $GLOBALS['g']['transients'][ Skydropx_Labels::QUOTE_CACHE . '7_1_102' ] ); // Y las opciones vencieron.
+	$c = $card( array( 'action' => 'create_label', 'order_id' => 102 ) );
+	check( false !== strpos( $c['final'], '$187.50 MXN' ) && true === $c['ack'], 'G11: la tarjeta del reintento dice el costo de la misma tarifa.' );
+	$r    = $ok( $run( array( 'action' => 'create_label', 'order_id' => 102, 'confirm' => true ) ), 'G11: repetir' );
+	$last = g_calls( 'POST /api/v1/shipments' );
+	$last = end( $last );
+	check( $r['data']['ready'] && $unknown['rate']['rate_id'] === $last['body']['shipment']['rate_id'] && true === $last['body']['shipment']['unique_shipment'], 'G11: repite con la misma tarifa y unique_shipment.' );
+
+	// G12 · Cotización vencida: no se cobra.
+	g_order( 104 );
+	$err( $run( array( 'action' => 'create_label', 'order_id' => 104, 'choice' => $ch( 104 ), 'confirm' => true ) ), $N . 'expired', 'G12: sin opciones guardadas' );
+	$c = $card( array( 'action' => 'create_label', 'order_id' => 104, 'choice' => $ch( 104 ) ) );
+	check( empty( $c['ack'] ) && false !== strpos( $c['final'], 'no se cobrará nada' ), 'G12: la tarjeta dice que no se cobrará.' );
+
+	// G13 · Faltan datos del cliente: en llano, sin cobrar.
+	g_order( 105, array( 'addr' => array( 'phone' => '', 'address_1' => '' ) ) );
+	$ok( $run( array( 'action' => 'label_options', 'order_id' => 105 ) ), 'G13: cotizar no pide teléfono' );
+	$e = $err( $run( array( 'action' => 'create_label', 'order_id' => 105, 'choice' => $ch( 105 ), 'confirm' => true ) ), $N . 'data', 'G13: faltan calle y teléfono' );
+	check( false !== strpos( $e->get_error_message(), 'la calle del cliente y el teléfono del cliente' ), 'G13: dice qué falta: ' . $e->get_error_message() );
+
+	// =================================================================================================================
+	// G14 · Cancelar: tarjeta del reembolso, sin confirm nada, con confirm la pide.
+	$c = $card( array( 'action' => 'cancel_label', 'order_id' => 101, 'confirm' => true ) );
+	$tracking = wc_get_order( 101 )->get_meta( Skydropx_Labels::META )['tracking'];
+	check( 'Voy a pedirle a Skydropx que cancele la guía ' . $tracking . ' del pedido 101' === $c['text'], 'G14: texto: ' . $c['text'] );
+	check( 'La guía ya no servirá para mandar el paquete. Skydropx revisa la cancelación; si procede, el dinero vuelve a tu saldo de Skydropx. Skydropx no dice en cuántos días.' === $c['final'] && true === $c['ack'], 'G14: el reembolso, claro: ' . $c['final'] );
+	$r = $ok( $run( array( 'action' => 'cancel_label', 'order_id' => 101 ) ), 'G14: sin confirm' );
+	check( ! empty( $r['needs_confirmation'] ) && array() === g_calls( '/cancellations' ), 'G14: sin confirm no se cancela.' );
+	$r = $ok( $run( array( 'action' => 'cancel_label', 'order_id' => 101, 'confirm' => true ) ), 'G14: cancelar' );
+	check( 1 === count( g_calls( 'POST /api/v1/shipments/' . $sid . '/cancellations' ) ) && false === $r['data']['approved'], 'G14: se pide a Skydropx.' );
+	check( false !== strpos( $r['data']['text'], 'Skydropx revisa la cancelación. Si procede, el dinero vuelve a tu saldo de Skydropx' ), 'G14: en llano: ' . $r['data']['text'] );
+	check( 'cancel_requested' === wc_get_order( 101 )->get_meta( Skydropx_Labels::META )['status'] && 2 === count( wc_get_order( 101 )->notes ), 'G14: el pedido lo anota.' );
+	$err( $run( array( 'action' => 'cancel_label', 'order_id' => 101, 'confirm' => true ) ), $N . 'cancel_requested', 'G14: no se pide dos veces' );
+	$err( $run( array( 'action' => 'create_label', 'order_id' => 101, 'choice' => $ch( 101 ), 'confirm' => true ) ), $N . 'has_label', 'G14: en revisión, no se hace otra' );
+	// Aprobada: libera el pedido y quita el rastreo que veía el plugin.
+	$GLOBALS['g']['api']['cancel'] = array( 201, array( 'id' => 'c-2', 'status' => 'approved', 'success' => true ) );
+	$r = $ok( $run( array( 'action' => 'cancel_label', 'order_id' => 102, 'confirm' => true ) ), 'G14: cancelación aprobada' );
+	check( true === $r['data']['approved'] && 'cancelled' === wc_get_order( 102 )->get_meta( Skydropx_Labels::META )['status'] && '' === wc_get_order( 102 )->lines[0]->meta['Tracking Number'], 'G14: aprobada libera el pedido.' );
+	$r = $ok( $run( array( 'action' => 'label_options', 'order_id' => 102 ) ), 'G14: después de cancelar' );
+	check( false === $r['data']['has_label'] && $r['data']['options'], 'G14: ya se puede hacer otra.' );
+	$GLOBALS['g']['api']['cancel'] = array( 422, array( 'error' => 'El envío ya fue recolectado' ) );
+	$e = $err( $run( array( 'action' => 'cancel_label', 'order_id' => 103, 'confirm' => true ) ), $N . 'cancel_rejected', 'G14: Skydropx no deja' );
+	check( false !== strpos( $e->get_error_message(), 'El envío ya fue recolectado' ) && 1 === count( g_calls( 'POST /api/v1/shipments/PANEL777/cancellations' ) ), 'G14: la guía del panel se cancela por su número y el rechazo se explica.' );
+	$err( $run( array( 'action' => 'cancel_label', 'order_id' => 104, 'confirm' => true ) ), $N . 'no_label', 'G14: sin guía no hay qué cancelar' );
+
+	// =================================================================================================================
+	// G15 · Lote: los pagados de hoy, con el total y el tope de 20.
+	for ( $i = 201; $i <= 223; $i++ ) {
+		g_order( $i );
+	}
+	g_order( 224, array( 'paid' => '2026-12-03' ) ); // Ayer: no entra.
+	g_order( 225, array( 'status' => 'pending' ) ); // Sin pagar: no entra.
+	$with = g_order( 226 );
+	$with->lines[0]->meta = array( 'Tracking Number' => 'YA123' );
+	$GLOBALS['g_pauses'] = 0;
+	$r = $ok( $run( array( 'action' => 'batch_options' ) ), 'G15: batch_options' );
+	$b = $r['data'];
+	check( 1 === $GLOBALS['g_pauses'], 'G15: las 20 cotizaciones se esperan juntas (una pausa, no veinte): ' . $GLOBALS['g_pauses'] );
+	check( 20 === $b['count'] && 20 === $b['limit'] && 1 === preg_match( '/^[a-f0-9]{12}$/', $b['batch'] ), 'G15: 20 guías como mucho: ' . $b['count'] );
+	// Del día y sin guía: 102 (cancelada y aprobada), 104 y 201-223 (25); 105 no tiene calle; 101, 103 y 226 tienen guía.
+	check( 5 === $b['remaining'], 'G15: avisa los que quedan para otro lote: ' . $b['remaining'] );
+	check( 187.5 * 20 === $b['total'] && '$3,750.00 MXN (IVA incluido)' === $b['total_text'], 'G15: el total: ' . $b['total_text'] );
+	check( in_array( array( 'order_number' => '226', 'reason' => 'ya tiene guía' ), $b['skipped'], true ), 'G15: omite el que ya tiene guía.' );
+	check( false !== strpos( $r['notice'], 'se hacen 20 como mucho por vez' ), 'G15: explica el tope: ' . $r['notice'] );
+	$c = $card( array( 'action' => 'create_labels', 'batch' => $b['batch'], 'confirm' => true ) );
+	check( 0 === strpos( $c['text'], 'Voy a hacer 20 guías de envío de los pedidos ' ) && false !== strpos( $c['text'], ' y 12 más, pagados el 4 de diciembre' ), 'G15: la tarjeta dice cuántas: ' . $c['text'] );
+	check( 'En total cuestan $3,750.00 MXN (IVA incluido) y se cobran de tu cuenta de Skydropx. No se puede deshacer; si cancelas alguna después, Skydropx decide si te regresa el dinero. Hago 20 guías como mucho por vez, para que siempre veas el total antes de pagar.' === $c['final'], 'G15: y el TOTAL: ' . $c['final'] );
+	check( true === $c['ack'] && 'Sí, quiero pagar $3,750.00 MXN por 20 guías.' === $c['ack_label'], 'G15: casilla con el total.' );
+	$posts = count( g_calls( 'POST /api/v1/shipments' ) );
+	$r     = $ok( $run( array( 'action' => 'create_labels', 'batch' => $b['batch'] ) ), 'G15: sin confirm' );
+	check( ! empty( $r['needs_confirmation'] ) && count( g_calls( 'POST /api/v1/shipments' ) ) === $posts, 'G15: sin confirm no se hace ninguna.' );
+	$GLOBALS['g']['api']['balance'] = 3000.0;
+	$e = $err( $run( array( 'action' => 'create_labels', 'batch' => $b['batch'], 'confirm' => true ) ), $N . 'balance', 'G15: el saldo no alcanza para el total' );
+	check( false !== strpos( $e->get_error_message(), 'no hice ninguna ni se cobró nada' ) && count( g_calls( 'POST /api/v1/shipments' ) ) === $posts, 'G15: ninguna si no alcanza: ' . $e->get_error_message() );
+	$GLOBALS['g']['api']['balance'] = 9000.0;
+	$GLOBALS['g_pauses'] = 0;
+	$r = $ok( $run( array( 'action' => 'create_labels', 'batch' => $b['batch'], 'confirm' => true ) ), 'G15: crear el lote' );
+	check( 1 === $GLOBALS['g_pauses'] && 20 === count( array_filter( array_column( $r['data']['created'], 'ready' ) ) ), 'G15: las 20 guías se esperan juntas y quedan listas: ' . $GLOBALS['g_pauses'] );
+	check( 'active' === wc_get_order( 223 - 5 )->get_meta( Skydropx_Labels::META )['status'] && '' !== wc_get_order( 218 )->lines[0]->meta['Tracking Number'], 'G15: cada pedido guarda su guía.' );
+	check( 20 === count( $r['data']['created'] ) && array() === $r['data']['failed'] && 3750.0 === $r['data']['charged'] && count( g_calls( 'POST /api/v1/shipments' ) ) === $posts + 20, 'G15: 20 guías, $3,750.00: ' . $r['data']['text'] );
+	check( 'Hice 20 guías por $3,750.00 MXN (IVA incluido) de tu saldo de Skydropx.' === $r['data']['text'], 'G15: en llano.' );
+	$e = $err( $run( array( 'action' => 'create_labels', 'batch' => $b['batch'], 'confirm' => true ) ), $N . 'batch_used', 'G15: el mismo lote no se cobra dos veces' );
+	check( false !== strpos( $e->get_error_message(), 'ya se usó' ), 'G15: lo dice: ' . $e->get_error_message() );
+	check( count( g_calls( 'POST /api/v1/shipments' ) ) === $posts + 20, 'G15: repetir el lote no manda nada.' );
+	$r = $ok( $run( array( 'action' => 'batch_options' ) ), 'G15: el siguiente lote' );
+	check( 5 === $r['data']['count'] && 0 === $r['data']['remaining'], 'G15: quedan los 5 de después.' );
+
+	// G16 · Entrada: choice con su forma (sin él no hay opción que pagar); batch con su forma.
+	g_order( 107, array( 'paid' => '2026-12-01' ) );
+	$err( $run( array( 'action' => 'create_label', 'order_id' => 107, 'confirm' => true ) ), $N . 'expired', 'G16: sin choice no hay opción que pagar' );
+	$err( $run( array( 'action' => 'create_label', 'order_id' => 107, 'choice' => 'XYZ', 'confirm' => true ) ), 'digitalisimo_woo_mcp_input', 'G16: choice mal formado' );
+	$err( $run( array( 'action' => 'create_label', 'order_id' => 107, 'option' => 1, 'confirm' => true ) ), 'digitalisimo_woo_mcp_input', 'G16: option ya no existe' );
+	$err( $run( array( 'action' => 'create_labels', 'batch' => 'nada', 'confirm' => true ) ), 'digitalisimo_woo_mcp_input', 'G16: batch mal formado' );
+	$err( $run( array( 'action' => 'create_label', 'order_id' => 107, 'choice' => $ch( 104 ), 'confirm' => 'sí' ) ), 'digitalisimo_woo_mcp_input', 'G16: confirm sólo booleano' );
+
+	// =================================================================================================================
+	// G18 · El candado con la base de datos: INSERT IGNORE (atómico) y uno abandonado lo toma sólo quien cambia su valor.
+	$GLOBALS['wpdb'] = new G_Wpdb();
+	g_order( 108, array( 'paid' => '2026-12-01' ) );
+	$ok( $run( array( 'action' => 'label_options', 'order_id' => 108 ) ), 'G18: opciones' );
+	$GLOBALS['wpdb']->rows[ Skydropx_Labels::lock_name( 108 ) ] = (string) time();
+	$posts = count( g_calls( 'POST /api/v1/shipments' ) );
+	$err( $run( array( 'action' => 'create_label', 'order_id' => 108, 'choice' => $ch( 108 ), 'confirm' => true ) ), $N . 'busy', 'G18: candado tomado en la base' );
+	check( count( g_calls( 'POST /api/v1/shipments' ) ) === $posts, 'G18: no se paga.' );
+	$GLOBALS['wpdb']->rows[ Skydropx_Labels::lock_name( 108 ) ] = (string) ( time() - 700 );
+	$ok( $run( array( 'action' => 'create_label', 'order_id' => 108, 'choice' => $ch( 108 ), 'confirm' => true ) ), 'G18: candado abandonado' );
+	check( count( g_calls( 'POST /api/v1/shipments' ) ) === $posts + 1 && array() === $GLOBALS['wpdb']->rows && in_array( 'UPDATE', $GLOBALS['wpdb']->kinds, true ), 'G18: lo toma con UPDATE condicionado, paga una y lo suelta.' );
+	unset( $GLOBALS['wpdb'] );
+
+	// G19 · Skydropx dice que el envío falló: no se da por «no se hizo nada» y se pide revisar el saldo.
+	g_order( 109, array( 'paid' => '2026-12-01' ) );
+	$ok( $run( array( 'action' => 'label_options', 'order_id' => 109 ) ), 'G19: opciones' );
+	$GLOBALS['g']['api']['ship'] = static function () {
+		return array( 202, array( 'data' => array( 'id' => 'shp-falla', 'attributes' => array( 'workflow_status' => 'failed', 'error_detail' => array( 'error_message' => 'Dirección no válida' ) ) ), 'included' => array() ) );
+	};
+	$e = $err( $run( array( 'action' => 'create_label', 'order_id' => 109, 'choice' => $ch( 109 ), 'confirm' => true ) ), 'digitalisimo_woo_mcp_skydropx_label_failed', 'G19: envío fallido' );
+	check( ! Digitalisimo_test_not_applied( $e ) && false !== strpos( $e->get_error_message(), 'Dirección no válida' ) && false !== strpos( $e->get_error_message(), 'revisa en tu saldo' ), 'G19: en llano y sin prometer que no se cobró: ' . $e->get_error_message() );
+	$GLOBALS['g']['api']['ship'] = null;
+
+	// =================================================================================================================
+	// G17 · La clave nunca sale (D-0070): respuestas, errores, tarjetas, notas, metas del pedido y bitácora.
+	$visible = implode( "\n", $outputs );
+	foreach ( $GLOBALS['g']['orders'] as $order ) {
+		$visible .= json_encode( array( $order->notes, $order->meta, array_map( static function ( $l ) { return $l->meta; }, $order->lines ) ), JSON_UNESCAPED_UNICODE );
+	}
+	$visible .= json_encode( Digitalisimo\Elements\Woo\Mcp\Log::entries() );
+	foreach ( array( G_SECRET, G_TOKEN, substr( G_SECRET, 4, 12 ), substr( G_TOKEN, 4, 12 ) ) as $secret ) {
+		check( false === strpos( $visible, $secret ), 'G17: la clave o el token no aparecen: ' . substr( $secret, 0, 4 ) );
+	}
+	// Ajustes: el campo del secreto nunca imprime el valor guardado, y vacío conserva el guardado.
+	ob_start();
+	Mcp::skydropx_secret_field( array( 'id' => Skydropx_Labels::OPTION . '[client_secret]', 'title' => 'Client Secret', 'desc' => 'x' ) );
+	$html = ob_get_clean();
+	check( false === strpos( $html, G_SECRET ) && false !== strpos( $html, 'value=""' ), 'G17: el campo no muestra la clave.' );
+	check( G_SECRET === Mcp::skydropx_sanitize( '', array( 'id' => Skydropx_Labels::OPTION . '[client_secret]' ), '' ) && 'nueva' === Mcp::skydropx_sanitize( 'nueva', array( 'id' => Skydropx_Labels::OPTION . '[client_secret]' ), 'nueva' ), 'G17: vacío conserva; uno nuevo reemplaza.' );
+	$fields = Mcp::skydropx_fields( array(), 'digitalisimo_skydropx' );
+	check( false === strpos( json_encode( $fields ), G_SECRET ) && 'digitalisimo_secret' === $fields[2]['type'], 'G17: los ajustes no llevan la clave.' );
+	check( array( 'x' => 1 ) === Mcp::skydropx_fields( array( 'x' => 1 ), 'otra' ), 'G17: otras secciones, sin tocar.' );
+
+	echo 'OK elements-woo-skydropx-guias: ' . $GLOBALS['g_checks'] . " comprobaciones.\n";
+}
+
+namespace {
+	function g_order_meta( int $id ) {
+		return wc_get_order( $id )->get_meta( \Digitalisimo\Elements\Woo\Mcp\Skydropx_Labels::META );
+	}
+	/** La regla de IA Tools (`Digitalisimo_AI_Assistant_Tools::not_applied()`) para los errores de las guías. */
+	function Digitalisimo_test_not_applied( $error ): bool {
+		$data   = $error->get_error_data();
+		$status = is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 0;
+		return 0 === strpos( $error->get_error_code(), 'digitalisimo_woo_skydropx_guia_' ) && $status >= 400 && $status < 500 && ! in_array( $status, array( 408, 409, 425, 429 ), true );
+	}
+}

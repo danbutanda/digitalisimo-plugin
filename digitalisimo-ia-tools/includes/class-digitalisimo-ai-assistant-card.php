@@ -123,6 +123,9 @@ final class Digitalisimo_AI_Assistant_Card {
 		'taxonomy'     => 'Clasificación',
 		'mode'         => 'Cómo',
 		'names'        => 'Nombres',
+		'choice'       => 'Opción elegida (código)',
+		'confirm'      => 'Confirmado',
+		'batch'        => 'Lote',
 	);
 
 	/** Filas de «Ver detalles» antes de remitir a la bitácora. */
@@ -141,6 +144,11 @@ final class Digitalisimo_AI_Assistant_Card {
 		'update_products' => 'poner peso y medidas',
 		'set_tracking'    => 'anotar el rastreo',
 		'resync'          => 'volver a mandar el pedido',
+		'label_options'   => 'ver las opciones de guía',
+		'batch_options'   => 'ver las guías de los pedidos pagados',
+		'create_label'    => 'hacer y pagar la guía',
+		'cancel_label'    => 'cancelar la guía',
+		'create_labels'   => 'hacer y pagar varias guías',
 		'mark'            => 'marcar',
 		'unmark'          => 'quitar la marca',
 	);
@@ -253,6 +261,8 @@ final class Digitalisimo_AI_Assistant_Card {
 			'label'           => 'la guía de un envío',
 			'update_products' => 'el peso y las medidas de tus productos',
 			'set_tracking'    => 'el rastreo de un pedido',
+			'label_options'   => 'las opciones de guía de un pedido',
+			'batch_options'   => 'las guías de tus pedidos pagados',
 		),
 		'digitalisimo-woo/store-settings' => array(),
 	);

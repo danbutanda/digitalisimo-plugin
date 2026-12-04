@@ -87,8 +87,8 @@ leen y cuáles escriben.
 ## Skydropx
 
 Pedido del propietario (2026-11-19): que los clientes puedan modificar sus productos y sus envíos «a la perfección» con
-Skydropx, en lo que le toca a WordPress; lo que está fuera (crear, pagar o cancelar envíos en la plataforma) se sigue
-haciendo a mano en su panel. `digitalisimo-woo/skydropx` (`mcp/class-skydropx-tool.php`, la definición;
+Skydropx, en lo que le toca a WordPress. Desde el 2026-12-04 también las guías (hacerlas, pagarlas y cancelarlas), por la
+API de Skydropx PRO: ver «Guías» más abajo. `digitalisimo-woo/skydropx` (`mcp/class-skydropx-tool.php`, la definición;
 `mcp/class-skydropx.php`, la ejecución) sólo se registra cuando el plugin de Skydropx está cargado en el sitio
 (`SKYDROPX_VERSION` o su clase `Skydropx`, sin tocar el disco); sin él no se carga ningún archivo de la herramienta. Se
 probó con Skydropx 2.1.5 (la copia oficial de wordpress.org, anotada en `reference/OFFICIAL-SOURCES.txt`). Las mismas
@@ -120,6 +120,44 @@ y bitácora de cada escritura sin valores.
   administrador o gerente, comprueba el permiso y la guía y lleva al endpoint del plugin (`skydropx_print_label`) con un
   nonce de esa sesión; el plugin pide el PDF firmado a la plataforma y lo entrega. El manejador sólo se engancha en esa
   petición de `admin-post.php`; sin sesión lleva al acceso. Ni el PDF, ni la firma, ni la clave pasan por el modelo.
+
+### Guías (cuestan dinero)
+
+Pedido del dueño del 2026-12-04: «el Asistente debe poder hacer también lo sensible, pero preguntando antes y de forma
+clara». Global para toda tienda con Skydropx, sin interruptor por sitio: lo protegen la tarjeta con el costo y la
+confirmación. El plugin de Skydropx para WooCommerce no hace guías (cotiza en el carrito, recibe los pedidos y descarga la
+guía hecha en su panel), así que `mcp/class-skydropx-labels.php` usa la API pública de Skydropx PRO (`/api/v1`) con la
+cuenta de la tienda: Client ID y Client Secret (Skydropx → Configuración → Conexiones → API) en WooCommerce → Ajustes →
+Envío → «Guías de Skydropx», con el teléfono del remitente, la clave de carta porte y el empaque (4G, caja de cartón), o
+las constantes `DIGITALISIMO_SKYDROPX_CLIENT_ID` y `DIGITALISIMO_SKYDROPX_CLIENT_SECRET`. El secreto no se vuelve a
+mostrar (campo vacío; vacío al guardar conserva el anterior) y ni él ni el token salen en respuestas, tarjetas, notas o
+bitácora (D-0070).
+
+| Acción | Qué hace | Permiso |
+| --- | --- | --- |
+| `label_options` | cotiza el pedido (origen: la tienda; destino: el envío del pedido; un paquete con el peso de todo y las medidas apiladas) y numera hasta 6 opciones de la más barata, cada una con su código `choice`: paquetería, días y precio con IVA (`total` de Skydropx), más el saldo; las guarda 30 minutos en el servidor (una cotización nueva no borra las anteriores) | `manage_woocommerce` |
+| `create_label` | `order_id`, `choice` (el código de la opción elegida, atado a esa tarifa y ese precio) y `confirm: true`: revisa el saldo, hace la guía (`POST /shipments` con `unique_shipment`) y espera su etiqueta; guarda en el pedido el número de guía, el rastreo y la etiqueta (meta `_digitalisimo_skydropx_guia`, las metas de rastreo del plugin y una nota privada). Sin `confirm` sólo devuelve la tarjeta | igual |
+| `cancel_label` | `order_id`, `reason` y `confirm: true`: pide la cancelación a Skydropx (por el envío, o por el número de guía si se hizo en su panel); aprobada, libera el pedido y quita el rastreo del plugin; si no, queda «en revisión» | igual |
+| `batch_options` | los pedidos pagados de un día (`date`, por defecto hoy; `statuses`, por defecto `processing`) sin guía, 20 como mucho, cada uno con la opción más barata (o `prefer: fastest`), el total y un código `batch`; dice cuántos quedan y cuáles se omiten y por qué | igual |
+| `create_labels` | `batch` y `confirm: true`: revisa el saldo contra el total y hace cada guía con las mismas reglas; el lote se usa una sola vez | igual |
+
+**Nunca dos guías.** Antes de pagar se mira la meta del pedido y el rastreo que ya lee el plugin (una guía hecha en el
+panel cuenta); un candado POR PEDIDO (una fila de `wp_options` con `INSERT IGNORE`, atómico, que vence a los 10 minutos)
+frena el doble clic, dos opciones distintas a la vez y un lote junto a una guía suelta, y con él tomado el pedido se lee
+otra vez; antes de pagar, el pedido anota la tarifa («no se sabe»), así que una petición cortada después del cobro se
+repite con la MISMA tarifa, y Skydropx devuelve el mismo envío para la misma tarifa durante 96 horas
+(`unique_shipment`). Si Skydropx no responde, el error es `digitalisimo_woo_mcp_skydropx_unknown`; si dice que el envío
+falló, `digitalisimo_woo_mcp_skydropx_label_failed` (revisar el saldo antes de repetir). Un lote se usa una sola vez:
+repetirlo no hace nada y lo dice. Los errores en los
+que nada se hizo ni se cobró empiezan con `digitalisimo_woo_skydropx_guia_` (4xx): saldo insuficiente, cuenta detenida
+por cargos extra, opciones vencidas, datos que faltan, guía existente.
+
+**La tarjeta** (filtro `digitalisimo_ai_assistant_card` de IA Tools, y la misma en la respuesta sin `confirm`) lee el
+costo de la cotización guardada, nunca del modelo: «Esta guía cuesta $187.50 MXN (IVA incluido) y se cobra de tu cuenta
+de Skydropx. No se puede deshacer; si la cancelas después, Skydropx decide si te regresa el dinero», con la casilla «Sí,
+quiero pagar $187.50 MXN por esta guía.». La de cancelar: «Skydropx revisa la cancelación; si procede, el dinero vuelve
+a tu saldo de Skydropx. Skydropx no dice en cuántos días» (la API no da ese plazo). La del lote dice cuántas guías, de qué
+pedidos y el TOTAL, y explica el tope de 20.
 
 **Sólo lectura, a propósito.** La vinculación, las claves de la API, la URL de cotización que fija la plataforma y la
 zona y el método que ella crea no se cambian desde aquí: son de la plataforma y cambiarlos rompería su sincronización.
