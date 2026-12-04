@@ -29,7 +29,8 @@
 // tests/brand-zero-trace.json (más los hosts de tests/playground/brand-audit/vendors.json) y su lista de excepciones
 // justificadas. Capas: nombres, servibles, dominios y, con `--dist <carpeta>` (los ZIP construidos), documentos. Los
 // nombres internos cortos del constructor (eicon, e-con, --e-global, e-n-tabs, data-e-type…) se aceptan: «nombres_aceptados».
-//   node tests/brand-zero-trace.mjs --todos                 archivos versionados (lo que llevará cada ZIP)
+//   node tests/brand-zero-trace.mjs --todos                 archivos versionados (lo que llevará cada ZIP); en una
+//                                                           copia sin .git (la de la PC), todos los de cada carpeta
 //   node tests/brand-zero-trace.mjs --todos --dist dist     los ZIP de dist/ (también los .md y .txt que quedaron); sin
 //                                                           carpeta, la de DIGITALISIMO_PACKAGE_DIR o dist/
 //   --json                                                  informe en JSON
@@ -42,6 +43,17 @@ import { splitVendor, FIELD_RE } from '../scripts/marca-transform.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const argv = process.argv.slice(2);
 if (argv.includes('--todos')) process.exit(auditAll());
+
+/** Archivos bajo `dir` (ruta desde la raíz del repositorio), recorriendo las carpetas: lo que haya, versionado o no. */
+function walkFiles(dir) {
+  const out = [];
+  for (const e of readdirSync(`${ROOT}/${dir}`, { withFileTypes: true })) {
+    const path = `${dir}/${e.name}`;
+    if (e.isDirectory()) out.push(...walkFiles(path));
+    else out.push(path);
+  }
+  return out;
+}
 
 /** Glob de tests/brand-zero-trace.json (desde la raíz del repositorio) → RegExp: `*` no cruza carpetas, `**` sí. */
 function globRe(glob) {
@@ -82,6 +94,7 @@ function auditAll() {
   };
   // Archivos de cada paquete con su ruta del repositorio (`digitalisimo-ia-tools/…` también desde el ZIP).
   const packages = [];
+  const git = existsSync(`${ROOT}/.git`);
   for (const p of cfg.paquetes) {
     const folder = p.carpeta || p.dir;
     if (dist) {
@@ -92,7 +105,9 @@ function auditAll() {
       packages.push({ name: p.dir, files: entries.map((f) => ({ path: p.dir + f.slice(folder.length), read: () => execFileSync('unzip', ['-p', zip, f], { maxBuffer: 1 << 28 }) })) });
     } else {
       if (!existsSync(`${ROOT}/${p.dir}`)) continue; // p. ej. digitalisimo-security antes de llegar a main: queda preparado
-      const tracked = execFileSync('git', ['-C', ROOT, 'ls-files', p.dir], { maxBuffer: 1 << 28 }).toString().split('\n').filter((f) => f && existsSync(`${ROOT}/${f}`));
+      // Sin .git (la copia de la PC es el worktree sin .git) se audita todo lo que hay en la carpeta: lo versionado y lo
+      // que no lo esté, nunca menos. Con .git, sólo lo versionado, y si git falla, la prueba falla.
+      const tracked = git ? execFileSync('git', ['-C', ROOT, 'ls-files', p.dir], { maxBuffer: 1 << 28 }).toString().split('\n').filter((f) => f && existsSync(`${ROOT}/${f}`)) : walkFiles(p.dir);
       packages.push({ name: p.dir, files: tracked.map((f) => ({ path: f, read: () => readFileSync(`${ROOT}/${f}`) })) });
     }
   }
@@ -137,7 +152,7 @@ function auditAll() {
   const total = Object.values(layers).reduce((a, l) => a + l.n, 0) + problems.length;
   if (argv.includes('--json')) console.log(JSON.stringify({ origen: dist || 'repositorio', paquetes: packages.map((p) => p.name), archivos: audited, total, capas: layers, problemas: problems }, null, 1));
   else {
-    console.log(`Cero rastro en ${packages.length} paquetes (${dist ? 'ZIP de ' + dist : 'archivos versionados'}, ${audited} archivos): ${total ? total + ' rastros o problemas' : 'ninguno'} fuera de las excepciones justificadas.`);
+    console.log(`Cero rastro en ${packages.length} paquetes (${dist ? 'ZIP de ' + dist : git ? 'archivos versionados' : 'todos los archivos, sin .git'}, ${audited} archivos): ${total ? total + ' rastros o problemas' : 'ninguno'} fuera de las excepciones justificadas.`);
     for (const [name, l] of Object.entries(layers)) console.log(`  ${l.n ? 'FALLA' : 'ok   '} ${name}: ${l.n}${l.ejemplos.length ? '\n        ' + l.ejemplos.join('\n        ') : ''}`);
     for (const p of problems) console.log(`  FALLA ${p}`);
   }
