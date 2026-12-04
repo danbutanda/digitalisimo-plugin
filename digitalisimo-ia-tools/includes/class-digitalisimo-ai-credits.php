@@ -111,7 +111,7 @@ final class Digitalisimo_AI_Credits {
 		if ( ! is_multisite() || ! self::any_constant() || ! current_user_can( 'manage_network_options' ) ) {
 			return;
 		}
-		echo '<div class="notice notice-warning"><p>' . esc_html( 'DIGITALÍSIMO IA Tools: la conexión con Core en una red se pone por sitio con WP-CLI (wp --url=<sitio> digitalisimo-ia creditos conectar). Las constantes DIGITALISIMO_CORE_* de wp-config no se usan en una red.' ) . '</p></div>';
+		echo '<div class="notice notice-warning is-dismissible"><p>' . esc_html( 'DIGITALÍSIMO IA Tools: la conexión con Core en una red se pone por sitio con WP-CLI (wp --url=<sitio> digitalisimo-ia creditos conectar). Las constantes DIGITALISIMO_CORE_* de wp-config no se usan en una red.' ) . '</p></div>';
 	}
 
 	/** El dominio actual del sitio (al que queda atada la conexión). */
@@ -866,7 +866,7 @@ final class Digitalisimo_AI_Credits {
 				return new WP_Error( 'digitalisimo_ai_credits_url', 'Falta --core o no vale: la URL de Core debe ser https y de un host permitido (' . implode( ', ', self::allowed_hosts() ) . ').' );
 			}
 			if ( '' === $s['key'] ) {
-				return new WP_Error( 'digitalisimo_ai_credits_key', 'Falta la API key o no es válida (por STDIN o en la variable ' . self::KEY_ENV . ').' );
+				return new WP_Error( 'digitalisimo_ai_credits_key', 'Falta la API key o no es válida (en la variable ' . self::KEY_ENV . ' o por STDIN con --clave-stdin).' );
 			}
 			if ( '' === $s['app_id'] || '' === $s['workspace'] ) {
 				return new WP_Error( 'digitalisimo_ai_credits_app', 'Faltan --app (app_id de IA Tools en Core) o --workspace (workspace del cliente).' );
@@ -943,13 +943,14 @@ final class Digitalisimo_AI_Credits {
 	}
 
 	/**
-	 * La clave para WP-CLI: la variable de entorno KEY_ENV o la primera línea de STDIN, nunca un argumento. Si llegan las
-	 * dos, no se adivina cuál vale: WP_Error y no se conecta.
+	 * La clave para WP-CLI: la variable de entorno KEY_ENV o, sólo con `--clave-stdin`, la primera línea de STDIN; nunca un
+	 * argumento. STDIN no se lee sin pedirlo: un script que corre WP-CLI con la entrada ocupada (un `while read`) no debe
+	 * entregar como clave lo que no lo es. Si llegan las dos, no se adivina cuál vale: WP_Error y no se conecta.
 	 */
-	private static function cli_key() {
+	private static function cli_key( $from_stdin = false ) {
 		$env = getenv( self::KEY_ENV );
 		$env = is_string( $env ) ? trim( $env ) : '';
-		$in  = self::read_stdin( '' === $env );
+		$in  = $from_stdin ? self::read_stdin( '' === $env ) : '';
 		if ( '' !== $env && '' !== $in ) {
 			return new WP_Error( 'digitalisimo_ai_credits_two_keys', 'Llegó una clave por STDIN y otra en la variable ' . self::KEY_ENV . ': deja sólo una. No se conectó.' );
 		}
@@ -1008,12 +1009,15 @@ final class Digitalisimo_AI_Credits {
 	 * [--chatbot-diario=<n>]
 	 * : Respuestas del chatbot público por día.
 	 *
-	 * La API key va por STDIN o en la variable de entorno DIGITALISIMO_CORE_API_KEY (una sola de las dos), nunca como
-	 * argumento: quedaría en el historial y en ps. Nunca se imprime.
+	 * [--clave-stdin]
+	 * : Lee la API key de la primera línea de STDIN (sin esta opción, STDIN no se lee).
+	 *
+	 * La API key va en la variable de entorno DIGITALISIMO_CORE_API_KEY o por STDIN con --clave-stdin (una sola de las
+	 * dos), nunca como argumento: quedaría en el historial y en ps. Nunca se imprime.
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     printf '%s' "$CLAVE" | wp --url=cliente.mx digitalisimo-ia creditos conectar --core=https://core.digitalisimo.net --app=ia-tools --workspace=ws-123
+	 *     printf '%s' "$CLAVE" | wp --url=cliente.mx digitalisimo-ia creditos conectar --clave-stdin --core=https://core.digitalisimo.net --app=ia-tools --workspace=ws-123
 	 *
 	 * @param array $args  `<accion>`.
 	 * @param array $assoc Opciones.
@@ -1026,7 +1030,7 @@ final class Digitalisimo_AI_Credits {
 			return;
 		}
 		if ( 'conectar' === $what ) {
-			$key    = self::constants_apply() ? '' : self::cli_key();
+			$key    = self::constants_apply() ? '' : self::cli_key( ! empty( $assoc['clave-stdin'] ) );
 			$result = is_wp_error( $key ) ? $key : self::connect( array( 'url' => $assoc['core'] ?? '', 'app_id' => $assoc['app'] ?? '', 'workspace' => $assoc['workspace'] ?? '', 'api_key' => $key, 'recharge' => $assoc['recarga'] ?? '', 'chatbot_daily' => $assoc['chatbot-diario'] ?? 0 ) );
 		} elseif ( 'desconectar' === $what ) {
 			$result = self::disconnect();

@@ -115,6 +115,9 @@ $cli = function ( $what, array $assoc = array(), $key = null, $stdin = null ) {
 		$file = tempnam( sys_get_temp_dir(), 'stdin' );
 		file_put_contents( $file, $stdin . "\n" );
 		add_filter( 'digitalisimo_ai_credits_cli_stdin', function () use ( $file ) { return $file; } );
+		if ( ! array_key_exists( 'clave-stdin', $assoc ) ) {
+			$assoc['clave-stdin'] = true;
+		}
 	}
 	try {
 		call_user_func( WP_CLI::$commands['digitalisimo-ia creditos'], array( $what ), $assoc );
@@ -220,6 +223,13 @@ check( false === strpos( json_encode( WP_CLI::$out ), CORE_KEY ) && false === ( 
 $GLOBALS['http_replies'] = array( $wallets() );
 $out = $cli( 'conectar', array( 'core' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID ), null, CORE_KEY );
 check( ! $failed( $out ) && $C::ready(), 'C2: también con la clave por STDIN' );
+$cli( 'desconectar' );
+$GLOBALS['http'] = array(); $GLOBALS['http_replies'] = array( $wallets() );
+$out = $cli( 'conectar', array( 'core' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID, 'clave-stdin' => false ), null, 'ORDEN_DE_UN_WHILE_READ_0123456789' );
+check( $failed( $out ) && ! $C::connected() && array() === $GLOBALS['http'], 'C2: sin --clave-stdin no se lee STDIN (un script con la entrada ocupada no entrega como clave lo que no lo es)' );
+$GLOBALS['http_replies'] = array( $wallets() );
+$out = $cli( 'conectar', array( 'core' => 'https://core.test', 'app' => APP_ID, 'workspace' => WS_ID ), null, CORE_KEY );
+check( ! $failed( $out ) && $C::ready(), 'C2: y con --clave-stdin vuelve a conectar' );
 $abilities_init();
 $def = wp_get_ability( $C::STATUS_ABILITY );
 check( $def && true === ( $def->get_meta()['annotations']['readonly'] ?? null ) && in_array( $C::STATUS_ABILITY, apply_filters( 'elementor/mcp/server/tools', array() ), true ), 'C2: con la conexión, la habilidad de estado (sólo lectura) se registra y va en el MCP' );
