@@ -78,7 +78,32 @@ function wp_get_custom_css_post() { return (object) array( 'ID' => $GLOBALS['ACT
 function wp_update_custom_css_post( $css ) { $GLOBALS['CSSPOSTS'][ $GLOBALS['ACTIVE_CSS'] ] = str_replace( '>', '&gt;', $css ); return wp_get_custom_css_post(); }
 function get_current_user_id() { return 1; }
 class R_Wpdb {
-	public $postmeta = 'wp_postmeta', $posts = 'wp_posts';
+	public $postmeta = 'wp_postmeta', $posts = 'wp_posts', $options = 'wp_options';
+	// Como MySQL sobre wp_options (en $GLOBALS['OPT']): INSERT IGNORE sólo escribe si no existe; UPDATE y DELETE con
+	// condición sobre el valor; devuelve las filas afectadas.
+	public function query( $q ) {
+		$a = array_merge( $q[2], array( $q[1] ) );
+		if ( 0 === strpos( $q[0], 'INSERT IGNORE INTO wp_options' ) ) {
+			if ( array_key_exists( $a[0], $GLOBALS['OPT'] ) ) return 0;
+			$GLOBALS['OPT'][ $a[0] ] = $a[1];
+			return 1;
+		}
+		if ( 0 === strpos( $q[0], 'UPDATE wp_options SET option_value' ) ) {
+			if ( ! array_key_exists( $a[1], $GLOBALS['OPT'] ) || (string) $GLOBALS['OPT'][ $a[1] ] !== $a[2] ) return 0;
+			$GLOBALS['OPT'][ $a[1] ] = $a[0];
+			return 1;
+		}
+		if ( 0 === strpos( $q[0], 'DELETE FROM wp_options' ) ) {
+			if ( ! array_key_exists( $a[0], $GLOBALS['OPT'] ) || (string) $GLOBALS['OPT'][ $a[0] ] !== $a[1] ) return 0;
+			unset( $GLOBALS['OPT'][ $a[0] ] );
+			return 1;
+		}
+		throw new RuntimeException( 'consulta no simulada: ' . $q[0] );
+	}
+	public function get_var( $q ) {
+		if ( 0 === strpos( $q[0], 'SELECT option_value FROM wp_options' ) ) return array_key_exists( $q[1], $GLOBALS['OPT'] ) ? (string) $GLOBALS['OPT'][ $q[1] ] : null;
+		throw new RuntimeException( 'consulta no simulada: ' . $q[0] );
+	}
 	public function esc_like( $s ) { return $s; }
 	public function prepare( $q, ...$args ) { $args = is_array( $args[0] ?? null ) ? $args[0] : $args; return array( $q, trim( (string) end( $args ), '%' ), array_slice( $args, 0, -1 ) ); }
 	public function update( $table, $data, $where ) { if ( 'wp_posts' === $table && isset( $GLOBALS['CSSPOSTS'][ $where['ID'] ] ) ) $GLOBALS['CSSPOSTS'][ $where['ID'] ] = $data['post_content']; return 1; }
@@ -220,10 +245,12 @@ check( array() === $GLOBALS['ABILITIES'], 'R12 sin conversión ni renombrado no 
 $GLOBALS['OPT'] = $saved;
 
 // R13 · candado: una sola pasada a la vez (doble clic, escritorio y WP-CLI); caduca si la petición murió.
-$GLOBALS['OPT'][ $R::LOCK ] = ( time() + 60 ) . '|otra';
+$other = ( time() + 60 ) . '|otra';
+$GLOBALS['OPT'][ $R::LOCK ] = $other;
 $busy = $R::apply();
 check( empty( $busy['ok'] ) && ! empty( $busy['busy'] ) && array( $GLOBALS['META'], $GLOBALS['TITLES'] ) === array( $before[0], $before[1] ) && false === get_option( $R::LOG ), 'R13 con otra pasada corriendo, «ya está corriendo» y no escribe nada' );
 check( ! empty( $R::undo()['busy'] ), 'R13 deshacer también espera al candado' );
+check( $GLOBALS['OPT'][ $R::LOCK ] === $other, 'R13 el candado de la otra pasada sigue suyo (nadie lo suelta ni lo pisa)' );
 $GLOBALS['OPT'][ $R::LOCK ] = ( time() - 1 ) . '|muerta';
 $late = $R::apply();
 check( ! empty( $late['ok'] ) && empty( $late['busy'] ) && false === get_option( $R::LOCK ), 'R13 un candado caducado se toma, y al terminar se suelta' );

@@ -193,27 +193,41 @@ final class Porto_Rename {
 	}
 
 	/**
-	 * Candado del sitio: una sola pasada (renombrar o deshacer) a la vez. add_option() sólo escribe si la opción no existe:
-	 * dos peticiones a la vez (doble clic, el escritorio y WP-CLI) no pueden tenerlo las dos. Caduca a los 120 s por si una
-	 * petición muere sin soltarlo.
+	 * Candado del sitio: una sola pasada (renombrar o deshacer) a la vez. Como los cerrojos de Runner (F8), INSERT IGNORE
+	 * con token directo en la tabla, nunca add_option(): con caché de objetos add_option() lee la caché antes de escribir y
+	 * dos peticiones a la vez (doble clic, el escritorio y WP-CLI) podrían tenerlo las dos. Caduca a los 120 s por si una
+	 * petición muere sin soltarlo; el caducado se roba sólo si nadie lo tomó entre la lectura y el robo.
 	 */
 	private static function lock() {
+		global $wpdb;
 		$token = function_exists( 'wp_generate_password' ) ? wp_generate_password( 20, false, false ) : uniqid( '', true );
 		$value = ( time() + self::LOCK_TTL ) . '|' . $token;
-		if ( add_option( self::LOCK, $value, '', 'no' ) ) {
-			return $value;
+		$taken = (int) $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, 'off' )", self::LOCK, $value ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( 1 !== $taken ) {
+			$held = (string) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::LOCK ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			if ( '' !== $held && (int) $held >= time() ) {
+				return '';
+			}
+			// Caducado: la petición que lo tenía murió.
+			if ( 1 !== (int) $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", $value, self::LOCK, $held ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				return '';
+			}
 		}
-		$held = (string) get_option( self::LOCK );
-		if ( (int) $held < time() ) {
-			delete_option( self::LOCK ); // Caducado: la petición que lo tenía murió.
-			return add_option( self::LOCK, $value, '', 'no' ) ? $value : '';
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( self::LOCK, 'options' );
 		}
-		return '';
+		return $value;
 	}
 
+	/** Suelta el candado propio; nunca el de otra pasada. */
 	private static function unlock( $value ) {
-		if ( '' !== $value && get_option( self::LOCK ) === $value ) {
-			delete_option( self::LOCK );
+		global $wpdb;
+		if ( '' === $value ) {
+			return;
+		}
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", self::LOCK, $value ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( self::LOCK, 'options' );
 		}
 	}
 
