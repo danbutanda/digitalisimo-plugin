@@ -2,6 +2,7 @@
 defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/class-digitalisimo-ai-assistant-card.php';
+require_once __DIR__ . '/class-digitalisimo-ai-assistant-suggestions.php';
 
 /**
  * El Asistente IA nativo de WordPress (docs/ASSISTANT.md): la interfaz del chat asistente de `@digitalisimo/ui`
@@ -91,6 +92,7 @@ final class Digitalisimo_AI_Assistant {
 		add_action( 'remove_user_from_blog', array( 'Digitalisimo_AI_Assistant_History', 'on_user_removed' ) );
 		Digitalisimo_AI_Assistant_Ability::init();
 		Digitalisimo_AI_Assistant_Uploads::init();
+		Digitalisimo_AI_Assistant_Suggestions::init();
 		add_filter( 'digitalisimo_sales_regenerable', array( __CLASS__, 'kit_regenerable' ), 10, 2 );
 	}
 
@@ -201,6 +203,9 @@ final class Digitalisimo_AI_Assistant {
 			'pageUrl'     => admin_url( 'admin.php?page=' . self::PAGE ),
 			'user'        => array( 'name' => (string) $user->display_name ),
 			'site'        => array( 'name' => (string) get_bloginfo( 'name' ), 'logo' => (string) get_site_icon_url( 64 ), 'home' => esc_url_raw( home_url( '/' ) ) ),
+			// El isotipo de DIGITALÍSIMO (la «D» con circuitos) para la bienvenida, los avatares y la cabecera: 64 px para lo
+			// chico (ya en 2×) y 160 px para la bienvenida (2×). Propio de IA Tools: no depende de Elements.
+			'brand'       => array( 'name' => 'DIGITALÍSIMO', 'icon' => DIGITALISIMO_CHATBOT_URL . 'assets/assistant/isotipo-64.webp', 'iconLarge' => DIGITALISIMO_CHATBOT_URL . 'assets/assistant/isotipo-160.webp' ),
 			'providers'   => $providers,
 			'initial'     => array( 'newConversation' => $new, 'prompt' => $prompt, 'conversation' => $conversation ),
 			'canViewLog'  => $manage,
@@ -210,8 +215,9 @@ final class Digitalisimo_AI_Assistant {
 			'limits'      => array( 'message' => self::MAX_MESSAGE ),
 			// Subir archivos arrastrándolos o con el clip (null: esta persona no tiene `upload_files`).
 			'upload'      => Digitalisimo_AI_Assistant_Uploads::config(),
-			// «Crear mi sitio» (sólo quien administra el sitio): la bienvenida lo ofrece.
-			'siteWizard'  => class_exists( 'Digitalisimo_AI_Site_Wizard' ) && Digitalisimo_AI_Site_Wizard::can() ? Digitalisimo_AI_Site_Wizard::url() : '',
+			// Las sugerencias de la bienvenida según el sitio: «Crear mi sitio desde cero» sólo en uno vacío (y sólo para quien
+			// lo administra); en uno ya hecho, «Ampliar mi sitio web» y lo de su tipo, su estado y lo que más pide la persona.
+			'suggestions' => Digitalisimo_AI_Assistant_Suggestions::for_user( (int) get_current_user_id() ),
 			// Con el saldo de IA de DIGITALÍSIMO: la página de recarga para el aviso «Se acabó tu saldo de IA».
 			'credits'     => class_exists( 'Digitalisimo_AI_Credits' ) && Digitalisimo_AI_Credits::connected() ? array( 'recharge' => esc_url_raw( Digitalisimo_AI_Credits::recharge_url() ) ) : null,
 		);
@@ -1164,6 +1170,10 @@ final class Digitalisimo_AI_Assistant {
 		if ( ! in_array( $kind, array( 'read', 'memory', 'unknown' ), true ) && in_array( (string) $result['status'], array( 'ok', 'unknown', 'error' ), true ) && class_exists( 'Digitalisimo_AI_Assistant_Cache' ) ) {
 			Digitalisimo_AI_Assistant_Cache::bump();
 		}
+		// Y las sugerencias de la bienvenida (una foto, una página o un producto nuevos pueden cambiar cuáles aplican).
+		if ( ! in_array( $kind, array( 'read', 'memory', 'unknown' ), true ) && in_array( (string) $result['status'], array( 'ok', 'unknown', 'error' ), true ) ) {
+			Digitalisimo_AI_Assistant_Suggestions::flush();
+		}
 		// Guardado y en la bitácora antes de avisar al navegador: si la conexión se corta al avisar, nada se pierde.
 		Digitalisimo_AI_Assistant_History::save( $conv );
 		Digitalisimo_AI_Assistant_Tools::log( array( 'user' => get_current_user_id(), 'ability' => $call['ability'], 'kind' => $kind, 'input' => Digitalisimo_AI_Assistant_Tools::summary( $call['input'] ?? array() ), 'result' => $result['status'], 'detail' => $result['error'] ?? '', 'conversation' => $conv['id'] ) );
@@ -1190,7 +1200,18 @@ final class Digitalisimo_AI_Assistant {
 			// Guardada antes de la tarjeta llana: la casilla, la que exige el servidor al confirmar.
 			$card['ack'] = self::needs_ack( $action );
 		}
-		$card = array_merge( array( 'text' => 'Voy a hacer un cambio en tu sitio. Lo que lleva está en «Ver detalles».', 'undo' => false, 'final' => '', 'ack' => 'destructive' === (string) $action['kind'], 'ack_label' => 'Sí, entiendo y quiero hacerlo.', 'warnings' => array(), 'details' => array() ), $card );
+		if ( $entry && isset( $card['details'] ) && Digitalisimo_AI_Assistant_Card::legacy_details( $card['details'] ) ) {
+			// Guardada con las filas de antes («Herramienta», «Partes › #1 › …»): se muestran las de ahora, en llano.
+			$card['details'] = Digitalisimo_AI_Assistant_Card::details( $entry, $action['call']['input'] );
+		}
+		// Sin frase guardada: sólo manda a «Ver detalles» si ahí hay algo con nombre que ver (revisión del 2026-12-03).
+		$named = (bool) array_filter(
+			(array) ( $card['details'] ?? array() ),
+			function ( $row ) {
+				return is_array( $row ) && '' !== (string) ( $row[0] ?? '' );
+			}
+		);
+		$card  = array_merge( array( 'text' => $named ? 'Voy a hacer un cambio en tu sitio. Lo que lleva está en «Ver detalles».' : 'Voy a hacer un cambio en tu sitio.', 'undo' => false, 'final' => '', 'ack' => 'destructive' === (string) $action['kind'], 'ack_label' => 'Sí, entiendo y quiero hacerlo.', 'warnings' => array(), 'details' => array() ), $card );
 		return array(
 			'text'        => (string) $card['text'],
 			'undo'        => (bool) $card['undo'],
