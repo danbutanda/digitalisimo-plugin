@@ -355,6 +355,11 @@ namespace {
 			unset( $this->rows[ $where['option_name'] ] );
 			return 1;
 		}
+		public function replace( $table, $data ) {
+			$this->kinds[]                     = 'REPLACE';
+			$this->rows[ $data['option_name'] ] = (string) $data['option_value'];
+			return 1;
+		}
 	}
 	class G_Countries {
 		public function get_states( $country ) {
@@ -719,7 +724,7 @@ namespace {
 	$e     = $err( $pay( array( 'action' => 'create_label', 'order_id' => 102, 'choice' => $ch( 102, 2 ), 'confirm' => true ) ), Skydropx_Labels::UNKNOWN, 'G11: reintento inmediato' );
 	check( false !== strpos( $e->get_error_message(), 'Otra petición está revisando' ) && count( g_calls( 'POST /api/v1/shipments' ) ) === $posts, 'G11: explica la espera y sigue dudoso: ' . $e->get_error_message() );
 	$r = $ok( $run( array( 'action' => 'label_options', 'order_id' => 102 ) ), 'G11: opciones con resultado dudoso' );
-	check( array() === $r['data']['options'] && false !== strpos( $r['notice'], 'sin choice' ), 'G11: no ofrece otras opciones; dice cómo repetir.' );
+	check( array() === $r['data']['options'] && false !== strpos( $r['notice'], 'se está haciendo en este momento; espera unos minutos' ), 'G11: no ofrece otras opciones; con el intento aún vigente dice que se está haciendo: ' . $r['notice'] );
 	$err( $pay( array( 'action' => 'cancel_label', 'order_id' => 102, 'confirm' => true ) ), Skydropx_Labels::UNKNOWN, 'G11: cancelar un dudoso lo explica, sin «no se cobró nada»' );
 	update_option( Skydropx_Labels::lock_name( 102 ), (string) ( time() - 700 ) ); // Pasaron más de 10 minutos.
 	unset( $GLOBALS['g']['transients'][ Skydropx_Labels::QUOTE_CACHE . '7_1_102' ] ); // Y las opciones vencieron.
@@ -828,7 +833,7 @@ namespace {
 	check( count( g_calls( 'POST /api/v1/shipments' ) ) === $posts, 'G18: no se paga.' );
 	$GLOBALS['wpdb']->rows[ Skydropx_Labels::lock_name( 108 ) ] = (string) ( time() - 700 );
 	$ok( $pay( array( 'action' => 'create_label', 'order_id' => 108, 'choice' => $ch( 108 ), 'confirm' => true ) ), 'G18: candado abandonado' );
-	check( count( g_calls( 'POST /api/v1/shipments' ) ) === $posts + 1 && array() === $GLOBALS['wpdb']->rows && in_array( 'UPDATE', $GLOBALS['wpdb']->kinds, true ), 'G18: lo toma con UPDATE condicionado, paga una y lo suelta.' );
+	check( count( g_calls( 'POST /api/v1/shipments' ) ) === $posts + 1 && ! isset( $GLOBALS['wpdb']->rows[ Skydropx_Labels::lock_name( 108 ) ] ) && in_array( 'UPDATE', $GLOBALS['wpdb']->kinds, true ), 'G18: lo toma con UPDATE condicionado, paga una y lo suelta.' );
 	unset( $GLOBALS['wpdb'] );
 
 	// G19 · Skydropx dice que el envío falló: no se da por «no se hizo nada» y se pide revisar el saldo.
@@ -1076,8 +1081,19 @@ namespace {
 	$GLOBALS['g']['api']['ship'] = null;
 	$r = $ok( $run( array( 'action' => 'refresh_label', 'order_id' => 416 ) ), 'G26: revisar un dudoso' );
 	check( true === $r['data']['needs_check'] && false !== strpos( $r['data']['text'], 'panel de Skydropx' ), 'G26: pide revisar el panel.' );
+	// Recién intentado: ni la tarjeta ni la acción lo liberan.
 	$c = $card( array( 'action' => 'refresh_label', 'order_id' => 416, 'release' => true ) );
-	check( true === $c['ack'] && false !== strpos( $c['final'], 'cobrará las dos' ), 'G26: la tarjeta de liberar avisa el riesgo: ' . $c['final'] );
+	check( empty( $c['ack'] ) && empty( $c['server_input'] ) && false !== strpos( $c['final'], 'se está haciendo en este momento' ), 'G26: con el intento vigente la tarjeta no ofrece liberar: ' . $c['final'] );
+	$err( $pay( array( 'action' => 'refresh_label', 'order_id' => 416, 'release' => true ) ), $N . 'release_wait', 'G26: no libera con el intento vigente' );
+	update_option( Skydropx_Labels::lock_name( 416 ), (string) ( time() - 700 ) );
+	$c = $card( array( 'action' => 'refresh_label', 'order_id' => 416, 'release' => true ) );
+	check( empty( $c['ack'] ) && false !== strpos( $c['final'], 'espera 15 minutos' ), 'G26: tampoco antes de 15 minutos desde el último intento: ' . $c['final'] );
+	$meta             = wc_get_order( 416 )->get_meta( Skydropx_Labels::META );
+	$meta['last_try'] = time() - 16 * 60;
+	$meta['started_ts'] = time() - 16 * 60;
+	wc_get_order( 416 )->update_meta_data( Skydropx_Labels::META, $meta );
+	$c = $card( array( 'action' => 'refresh_label', 'order_id' => 416, 'release' => true ) );
+	check( true === $c['ack'] && false !== strpos( $c['final'], 'cobrará las dos' ), 'G26: pasado el plazo, la tarjeta de liberar avisa el riesgo: ' . $c['final'] );
 	$err( $run( array( 'action' => 'refresh_label', 'order_id' => 416, 'release' => true, 'confirm' => true ) ), $N . 'confirm_code', 'G26: liberar sin código' );
 	$r = $ok( $pay( array( 'action' => 'refresh_label', 'order_id' => 416, 'release' => true ) ), 'G26: liberar con su código' );
 	check( 'released' === $r['data']['state'] && null === Skydropx_Labels::existing( wc_get_order( 416 ) ), 'G26: el pedido queda libre.' );
@@ -1117,6 +1133,92 @@ namespace {
 	$b = $run( array( 'action' => 'batch_options', 'statuses' => array( 'refunded', 'cancelled' ) ) );
 	check( 0 === $b['data']['count'] && in_array( array( 'order_number' => '423', 'reason' => 'está cancelado' ), $b['data']['skipped'], true ), 'G27: el lote no incluye cancelados ni reembolsados.' );
 	check( false !== strpos( Skydropx_Tool::definition()['description'], 'label (order_id: el enlace de la etiqueta; si la guía se hizo aquí, la de Skydropx tal cual' ), 'G27: la descripción de label dice lo que entrega.' );
+
+	// =================================================================================================================
+	// Segunda revisión crítica de 1c1f3a5b (casos T1 a T6). Cada bloque falla con ese código.
+
+	// G28 · Frena (caso T2): Skydropx dice «en proceso» (409) y no se puede liberar el pedido enseguida.
+	$fresh();
+	g_order( 430 );
+	$run( array( 'action' => 'label_options', 'order_id' => 430 ) );
+	$GLOBALS['g']['api']['ship'] = static function () {
+		return array( 409, array( 'message' => 'processing' ) );
+	};
+	$err( $pay( array( 'action' => 'create_label', 'order_id' => 430, 'choice' => $ch( 430 ) ) ), Skydropx_Labels::UNKNOWN, 'G28: en proceso' );
+	$GLOBALS['g']['api']['ship'] = null;
+	$c = $card( array( 'action' => 'refresh_label', 'order_id' => 430, 'release' => true ) );
+	check( empty( $c['ack'] ) && empty( $c['server_input'] ), 'G28: la tarjeta no ofrece liberar.' );
+	$e = $err( $pay( array( 'action' => 'refresh_label', 'order_id' => 430, 'release' => true ) ), $N . 'release_wait', 'G28: no libera' );
+	check( 'unknown' === wc_get_order( 430 )->get_meta( Skydropx_Labels::META )['status'] && false !== strpos( $e->get_error_message(), 'No se cambió nada' ), 'G28: el pedido sigue dudoso: ' . $e->get_error_message() );
+	$run( array( 'action' => 'label_options', 'order_id' => 430 ) );
+	$before = count( $posted() );
+	$pay( array( 'action' => 'create_label', 'order_id' => 430, 'choice' => $ch( 430, 2 ) ) );
+	check( ! array_filter( array_slice( $posted(), $before ), static function ( $c ) {
+		return 0 === strpos( $c['body']['shipment']['rate_id'], 'rate-dhl' );
+	} ), 'G28: no se paga otra paquetería.' );
+
+	// G29 · Frena (caso T3): con la petición original todavía en vuelo, otra pestaña ve «se está haciendo» y no libera.
+	$fresh();
+	g_order( 431 );
+	$run( array( 'action' => 'label_options', 'order_id' => 431 ) );
+	$GLOBALS['g_t3'] = array();
+	$GLOBALS['g']['api']['ship'] = static function () use ( $run, $pay ) {
+		static $depth = 0;
+		if ( 0 === $depth++ ) {
+			$GLOBALS['g_t3']['options'] = $run( array( 'action' => 'label_options', 'order_id' => 431 ) );
+			$GLOBALS['g_t3']['release'] = $pay( array( 'action' => 'refresh_label', 'order_id' => 431, 'release' => true ) );
+		}
+		return array( 202, array( 'data' => array( 'id' => 'shp-t3-' . $depth, 'attributes' => array( 'workflow_status' => 'in_progress' ) ), 'included' => array() ) );
+	};
+	$ok( $pay( array( 'action' => 'create_label', 'order_id' => 431, 'choice' => $ch( 431 ) ) ), 'G29: la petición original' );
+	$GLOBALS['g']['api']['ship'] = null;
+	check( false !== strpos( $GLOBALS['g_t3']['options']['notice'], 'se está haciendo en este momento; espera unos minutos' ) && false === strpos( $GLOBALS['g_t3']['options']['notice'], 'no respondió bien' ), 'G29: en llano, se está haciendo: ' . $GLOBALS['g_t3']['options']['notice'] );
+	check( is_wp_error( $GLOBALS['g_t3']['release'] ) && $N . 'release_wait' === $GLOBALS['g_t3']['release']->get_error_code(), 'G29: la otra pestaña no lo libera.' );
+	check( in_array( wc_get_order( 431 )->get_meta( Skydropx_Labels::META )['status'], array( 'pending', 'active' ), true ) && 1 === count( $posted() ), 'G29: queda la guía de la petición original, una sola.' );
+
+	// G30 · Menor (caso T4): un registro «pagada» sin la guía en el pedido se consulta a Skydropx y se completa.
+	$fresh();
+	g_order( 432 );
+	update_option( Skydropx_Labels::ledger_name( 432 ), json_encode( array( 's' => 'paid', 'key' => 'x', 't' => time() - 30 * 86400, 'sid' => 'shp-viejo' ) ) );
+	$gets = count( g_calls( 'GET /api/v1/shipments/' ) );
+	$r    = $ok( $run( array( 'action' => 'refresh_label', 'order_id' => 432 ) ), 'G30: revisar el registro huérfano' );
+	check( count( g_calls( 'GET /api/v1/shipments/shp-viejo' ) ) === 1 && false === strpos( $r['notice'], 'otra ventana' ), 'G30: le pregunta a Skydropx en vez de decir «otra ventana»: ' . $r['notice'] );
+	check( 'active' === $r['data']['state'] && 'active' === wc_get_order( 432 )->get_meta( Skydropx_Labels::META )['status'] && '' !== wc_get_order( 432 )->lines[0]->meta['Tracking Number'], 'G30: el pedido queda con su guía.' );
+
+	// G31 · Menor (caso T5): una guía con número y etiqueta no se vuelve fallida por un error_detail con avisos.
+	$fresh();
+	g_order( 433 );
+	$run( array( 'action' => 'label_options', 'order_id' => 433 ) );
+	$ok( $pay( array( 'action' => 'create_label', 'order_id' => 433, 'choice' => $ch( 433 ) ) ), 'G31: guía lista' );
+	$GLOBALS['g']['api']['get_ship'] = static function ( $id ) {
+		return array( 200, array( 'data' => array( 'id' => $id, 'attributes' => array( 'workflow_status' => 'completed', 'master_tracking_number' => 'TRK1', 'error_detail' => array( 'error_message' => 'aviso de la paquetería' ) ) ), 'included' => array( array( 'attributes' => array( 'tracking_number' => 'TRK1', 'label_url' => 'https://labels.skydropx.test/x.pdf' ) ) ) ) );
+	};
+	$r = $ok( $run( array( 'action' => 'refresh_label', 'order_id' => 433 ) ), 'G31: revisar' );
+	$GLOBALS['g']['api']['get_ship'] = null;
+	check( 'active' === $r['data']['state'] && 'active' === wc_get_order( 433 )->get_meta( Skydropx_Labels::META )['status'] && '' !== wc_get_order( 433 )->lines[0]->meta['Tracking Number'], 'G31: sigue vigente con su rastreo.' );
+
+	// G32 · Menor: el registro por pedido va por la base (`$wpdb->replace`) y se lee de ahí.
+	$fresh();
+	$GLOBALS['wpdb'] = new G_Wpdb();
+	g_order( 434 );
+	$run( array( 'action' => 'label_options', 'order_id' => 434 ) );
+	$ok( $pay( array( 'action' => 'create_label', 'order_id' => 434, 'choice' => $ch( 434 ) ) ), 'G32: guía con la base' );
+	$row = json_decode( $GLOBALS['wpdb']->rows[ Skydropx_Labels::ledger_name( 434 ) ] ?? '', true );
+	check( in_array( 'REPLACE', $GLOBALS['wpdb']->kinds, true ) && 'paid' === ( $row['s'] ?? '' ) && ! isset( $GLOBALS['g']['options'][ Skydropx_Labels::ledger_name( 434 ) ] ), 'G32: el registro se escribe con REPLACE en la base.' );
+	$copy = new G_Order( 434 );
+	check( 'pending' === Skydropx_Labels::existing( $copy )['status'], 'G32: una copia sin la guía la ve por el registro de la base.' );
+	unset( $GLOBALS['wpdb'] );
+
+	// G33 · Menores: sin colonia no se bloquea pero se avisa, y los avisos mencionan el código de la tarjeta.
+	$fresh();
+	g_order( 435 );
+	$r = $ok( $run( array( 'action' => 'label_options', 'order_id' => 435 ) ), 'G33: opciones sin colonia' );
+	check( isset( $r['data']['warnings'][0] ) && false !== strpos( $r['data']['warnings'][0], 'colonia' ) && false !== strpos( $r['notice'], 'podría pedirla' ), 'G33: avisa que falta la colonia.' );
+	check( false !== strpos( $r['notice'], 'confirm_code' ), 'G33: el aviso de las opciones menciona el código.' );
+	$ok( $pay( array( 'action' => 'create_label', 'order_id' => 435, 'choice' => $ch( 435 ) ) ), 'G33: sin colonia, la guía se hace' );
+	g_order( 436 );
+	$b = $run( array( 'action' => 'batch_options' ) );
+	check( false !== strpos( $b['notice'], 'confirm_code' ), 'G33: el aviso del lote menciona el código.' );
 
 	// =================================================================================================================
 	// G17 · La clave nunca sale (D-0070): respuestas, errores, tarjetas, notas, metas del pedido y bitácora.

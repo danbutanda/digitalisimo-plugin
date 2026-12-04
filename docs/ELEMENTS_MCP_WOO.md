@@ -153,7 +153,11 @@ responde con una redirección o con un 2xx sin envío, el pedido queda así (`di
 repetir, ni un saldo bajo (pudo cobrarse ya), ni la clave que falla. Se le dice a la persona que revise en su panel de
 Skydropx si existe la guía antes de intentar otra. Repetir usa siempre la MISMA tarifa (Skydropx devuelve el mismo
 envío durante 96 horas, `unique_shipment`); pasadas 96 horas ya no repite y pide revisar a mano. Si en el panel no hay
-guía, `refresh_label` con `release` lo libera, con su tarjeta. Si Skydropx dice que el envío falló,
+guía, `refresh_label` con `release` lo libera, con su tarjeta, pero nunca con un intento en curso (el candado vigente)
+ni antes de 15 minutos desde el último intento: la guía puede aparecer tarde en Skydropx. Mientras hay un intento en
+curso, las respuestas dicen «se está haciendo; espera unos minutos». Un registro «pagada» sin la guía en el pedido se
+consulta a Skydropx y se completa. Una guía sólo es fallida cuando Skydropx lo dice (`failed` o `error`), no por un
+`error_detail` con avisos. Si Skydropx dice que el envío falló,
 `digitalisimo_woo_mcp_skydropx_label_failed` (revisar el saldo antes de repetir). Los errores en los que de verdad nada
 se hizo ni se cobró empiezan con `digitalisimo_woo_skydropx_guia_` (4xx): saldo insuficiente, cuenta detenida por cargos
 extra, opciones vencidas, falta el código de la tarjeta, datos que faltan o no caben, guía existente, pedido cancelado.
@@ -161,7 +165,7 @@ extra, opciones vencidas, falta el código de la tarjeta, datos que faltan o no 
 **Nada se recorta.** Lo que no cabe en la guía (calle y número en 45 letras, nombre en 30, empresa en 60, la segunda
 línea de la dirección en 40, o 30 la de la tienda) se dice en llano para que se corrija en el pedido; `label_options`
 ya lo avisa. La colonia sale de las metas de los complementos de direcciones de México (`_shipping_colonia` y
-parecidas) o va vacía: la segunda línea de la dirección va como referencia, no como colonia. La de la tienda y un nombre
+parecidas) o va vacía, sin bloquear: `label_options` avisa que alguna paquetería podría pedirla; la segunda línea de la dirección va como referencia, no como colonia. La de la tienda y un nombre
 corto del remitente se ponen en «Guías de Skydropx».
 
 **La tarjeta** (filtro `digitalisimo_ai_assistant_card` de IA Tools, y la misma en la respuesta sin `confirm`) lee el
