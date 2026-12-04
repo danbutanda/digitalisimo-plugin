@@ -121,10 +121,11 @@ final class Digitalisimo_AI_Assistant_Tools {
 	/**
 	 * El kit de ventas valida todo (entrada, oferta, plantilla, producto, borrador a rehacer, permiso) antes de crear o
 	 * tocar la página: sus errores 4xx son previos (los posteriores al guardado son 500). Autor, categorías y etiquetas
-	 * (Digitalisimo_AI_Post_Terms), comentarios (Digitalisimo_AI_Comments) y los ajustes generales del sitio
-	 * (Digitalisimo_AI_Site_Settings) también: resuelven todo antes de escribir y lo que falla después es 500.
+	 * (Digitalisimo_AI_Post_Terms), comentarios (Digitalisimo_AI_Comments), los ajustes generales del sitio
+	 * (Digitalisimo_AI_Site_Settings), usuarios (Digitalisimo_AI_Users) y complementos y temas (Digitalisimo_AI_Plugins)
+	 * también: resuelven todo antes de escribir y lo que falla después es 500.
 	 */
-	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_' );
+	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_' );
 	/** La huella del contenido que dejó la última generación o edición del Asistente (para saber si alguien lo tocó). */
 	const STAMP_META     = '_digitalisimo_ai_assistant_stamp';
 

@@ -15,7 +15,8 @@ defined( 'ABSPATH' ) || exit;
  * `digitalisimo-ia/read-page-text` y `digitalisimo-ia/site-contact`) y la de autor, categorías y etiquetas
  * (Digitalisimo_AI_Post_Terms: `digitalisimo-ia/post-terms`), la de comentarios (Digitalisimo_AI_Comments:
  * `digitalisimo-ia/comments`) y la de los ajustes generales del sitio (Digitalisimo_AI_Site_Settings:
- * `digitalisimo-ia/site-settings`), con la misma exposición.
+ * `digitalisimo-ia/site-settings`), con la misma exposición. También las de usuarios (Digitalisimo_AI_Users) y de
+ * complementos y temas (Digitalisimo_AI_Plugins).
  */
 final class Digitalisimo_AI_Assistant_Ability {
 	const NAME     = 'digitalisimo-ia/open-assistant';
@@ -56,6 +57,11 @@ final class Digitalisimo_AI_Assistant_Ability {
 		}
 		if ( class_exists( 'Digitalisimo_AI_Comments' ) ) {
 			Digitalisimo_AI_Comments::register();
+		}
+		foreach ( array( 'Digitalisimo_AI_Users', 'Digitalisimo_AI_Plugins' ) as $class ) {
+			if ( class_exists( $class ) ) {
+				$class::register();
+			}
 		}
 	}
 
@@ -136,6 +142,11 @@ final class Digitalisimo_AI_Assistant_Ability {
 		}
 		if ( class_exists( 'Digitalisimo_AI_Comments' ) ) {
 			$names[] = Digitalisimo_AI_Comments::NAME;
+		}
+		foreach ( array( 'Digitalisimo_AI_Users', 'Digitalisimo_AI_Plugins' ) as $class ) {
+			if ( class_exists( $class ) ) {
+				$names[] = $class::NAME;
+			}
 		}
 		foreach ( $names as $name ) {
 			if ( ! in_array( $name, $tools, true ) ) {
