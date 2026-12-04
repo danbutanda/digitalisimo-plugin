@@ -489,6 +489,7 @@ jobs:
           php tests/backups-site-import-review.php
           php tests/backups-pre-update.php
           php tests/backups-pre-update-review.php
+          php tests/backups-pre-update-off.php
           node tests/backups-pre-update-ui.mjs
           php tests/backups-backuply-import.php
           php tests/backups-updraft-import.php

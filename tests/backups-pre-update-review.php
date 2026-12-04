@@ -86,6 +86,9 @@ $reset = function() use ( $P, $J, $age ) {
 	$GLOBALS['digi']['multisite'] = false;
 	$GLOBALS['digi']['main'] = true;
 	$GLOBALS['digi']['caps'] = array( 'manage_options' => true );
+	// Estos hallazgos son del respaldo previo prendido: desde que viene apagado (2026-12-03), `all` se guarda explícito en
+	// el sitio y en la red (sitemeta), como en Ajustes.
+	foreach ( array( true, false ) as $network ) { $GLOBALS['digi']['multisite'] = $network; $P::store( array( 'core' => 'all', 'plugin' => 'all', 'theme' => 'all', 'max_age' => 24 ) ); }
 	Digitalisimo_Backups_Keys::put( Digitalisimo_Backups_Notify::OPTION, array() );
 	if ( is_file( ABSPATH . '.maintenance' ) ) unlink( ABSPATH . '.maintenance' );
 	$GLOBALS['mails'] = array();

@@ -16,7 +16,11 @@ defined( 'ABSPATH' ) || exit;
  *   rechaza la actualización con un error que explica que el respaldo está en marcha. En WP-CLI el respaldo corre en
  *   el mismo proceso (sin límite de tiempo) y, si falla, la actualización se rechaza hasta `pre-update skip`.
  * - Ajuste por tipo: `all` (manuales y automáticas), `auto` (sólo automáticas) u `off`; y la antigüedad máxima del
- *   respaldo que evita repetirlo (`max_age`, en horas). Un respaldo es válido si es completo de esta instalación (o de la
+ *   respaldo que evita repetirlo (`max_age`, en horas). Desde el pedido del dueño del 2026-12-03 viene apagado (`off`) en
+ *   los tres tipos: un respaldo completo antes de cada actualización pesa demasiado en un sitio grande. Quien lo quiera lo
+ *   prende en «Ajustes → Antes de actualizar». Un ajuste guardado antes de ese cambio (sin la marca `format`) no cuenta:
+ *   upgrade() lo deja en `off` una sola vez y libera lo retenido; lo que se guarde después se respeta.
+ *   Un respaldo es válido si es completo de esta instalación (o de la
  *   red), lo creó este sitio y su ZIP sigue en el almacén con el tamaño registrado o tiene una copia remota verificada.
  * - Ajustes y estado de toda la instalación: `sitemeta` en una red (Digitalisimo_Backups_Keys), igual que los avisos.
  * - Tope (revisión H1): con 48 h desde la primera retención o dos respaldos previos fallidos seguidos, WordPress
@@ -35,6 +39,11 @@ final class Digitalisimo_Backups_Pre_Update {
 	const AJAX_STATUS = 'digitalisimo_backups_pre_update_status';
 	const AJAX_SKIP = 'digitalisimo_backups_pre_update_skip';
 	const NONCE = 'digitalisimo_backups_pre_update';
+	/**
+	 * Marca (`format`) del ajuste y del estado guardados desde que el respaldo previo viene apagado: sin ella, el ajuste
+	 * es de antes y no cuenta (todo `off`), y el estado puede retener actualizaciones que upgrade() libera una sola vez.
+	 */
+	const FORMAT = 2;
 	const TYPES = array( 'core' => 'WordPress (núcleo)', 'plugin' => 'Plugins', 'theme' => 'Temas' );
 	const MODES = array( 'all' => 'Manuales y automáticas', 'auto' => 'Sólo automáticas', 'off' => 'Nunca' );
 	/** Antigüedad máxima (horas) de un respaldo que evita hacer otro. */
@@ -68,6 +77,8 @@ final class Digitalisimo_Backups_Pre_Update {
 	public static $cli_failure = null;
 
 	public static function init() {
+		// La puesta al día de una sola vez (apagado por omisión) antes de que decidan los filtros: escritorio, cron y WP-CLI.
+		add_action( 'init', array( __CLASS__, 'upgrade_on_load' ), 1 );
 		add_filter( 'auto_update_core', array( __CLASS__, 'auto_core' ), 100, 2 );
 		add_filter( 'auto_update_plugin', array( __CLASS__, 'auto_plugin' ), 100, 2 );
 		add_filter( 'auto_update_theme', array( __CLASS__, 'auto_theme' ), 100, 2 );
@@ -93,14 +104,18 @@ final class Digitalisimo_Backups_Pre_Update {
 
 	/* ------------------------------------------------------------------ Ajustes y estado */
 
+	/** Apagado por omisión (pedido del dueño del 2026-12-03): quien quiera el respaldo previo lo prende en Ajustes. */
 	public static function defaults() {
-		return array( 'core' => 'all', 'plugin' => 'all', 'theme' => 'all', 'max_age' => 24 );
+		return array( 'core' => 'off', 'plugin' => 'off', 'theme' => 'off', 'max_age' => 24 );
 	}
 	public static function settings() {
 		$saved = Digitalisimo_Backups_Keys::get( self::OPTION, array() );
 		$saved = is_array( $saved ) ? $saved : array();
 		$out = self::defaults();
-		foreach ( array_keys( self::TYPES ) as $type ) if ( isset( $saved[ $type ] ) && is_string( $saved[ $type ] ) && isset( self::MODES[ $saved[ $type ] ] ) ) $out[ $type ] = $saved[ $type ];
+		// Los modos guardados antes del apagado por omisión (sin la marca) no cuentan: siguen en `off` aunque upgrade() aún
+		// no haya corrido (una petición REST, por ejemplo). La antigüedad máxima sí se conserva.
+		$current = (int) ( $saved['format'] ?? 0 ) >= self::FORMAT;
+		if ( $current ) foreach ( array_keys( self::TYPES ) as $type ) if ( isset( $saved[ $type ] ) && is_string( $saved[ $type ] ) && isset( self::MODES[ $saved[ $type ] ] ) ) $out[ $type ] = $saved[ $type ];
 		if ( isset( $saved['max_age'] ) && in_array( (int) $saved['max_age'], self::AGES, true ) ) $out['max_age'] = (int) $saved['max_age'];
 		return $out;
 	}
@@ -118,12 +133,73 @@ final class Digitalisimo_Backups_Pre_Update {
 			if ( ! in_array( $age, self::AGES, true ) ) return new WP_Error( 'digitalisimo_backups_pre_update_age', 'Antigüedad no válida: usa ' . implode( ', ', self::AGES ) . ' horas. No se cambió nada.', array( 'status' => 400 ) );
 			$settings['max_age'] = $age;
 		}
-		Digitalisimo_Backups_Keys::put( self::OPTION, $settings );
+		Digitalisimo_Backups_Keys::put( self::OPTION, $settings + array( 'format' => self::FORMAT ) );
+		// Todo apagado: nada sigue retenido ni con su aviso fijo (un respaldo previo en curso termina, sin retener nada).
+		if ( ! self::enabled( $settings ) ) {
+			try {
+				self::on_main( function() { self::release_held(); } );
+			} catch ( Throwable $e ) {
+				// El ajuste ya quedó guardado: con todo en `off` los filtros ya no retienen nada (la siguiente pasada de WordPress
+				// actualiza) y ni el aviso fijo, ni la franja ni Salud del sitio lo muestran.
+				if ( function_exists( 'error_log' ) ) error_log( 'DIGITALÍSIMO Backups: antes de actualizar, al apagarlo: ' . $e->getMessage() );
+			}
+		}
 		return $settings;
+	}
+	/** Algún tipo hace un respaldo antes de actualizar (con $settings, ésos; si no, los guardados). */
+	public static function enabled( $settings = null ) {
+		$settings = is_array( $settings ) ? $settings : self::settings();
+		foreach ( array_keys( self::TYPES ) as $type ) if ( 'off' !== (string) ( $settings[ $type ] ?? 'off' ) ) return true;
+		return false;
+	}
+	/** Al cargar el escritorio, el cron o WP-CLI (como upgrade_data_on_load()); nunca en una visita al sitio. Nunca lanza. */
+	public static function upgrade_on_load() {
+		if ( ( function_exists( 'is_admin' ) && is_admin() ) || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) || ( defined( 'WP_CLI' ) && WP_CLI ) ) self::upgrade();
+	}
+	/**
+	 * Una sola vez por instalación (en una red, por red: ajuste y estado van en `sitemeta`): el ajuste guardado antes del
+	 * apagado por omisión (sin la marca `format`, aunque dijera `all` o `auto`) queda en `off` en los tres tipos con su
+	 * antigüedad máxima, y el estado de antes libera lo retenido o pospuesto (vuelve a lanzar `wp_maybe_auto_update`) y
+	 * quita su aviso fijo. Un respaldo previo en curso no se cancela: termina, pero ya no retiene nada. Lo que se guarde
+	 * después lleva la marca y no se vuelve a tocar. Si algo falla, no marca nada y se reintenta en la carga siguiente.
+	 */
+	public static function upgrade() {
+		try {
+			$saved = Digitalisimo_Backups_Keys::get( self::OPTION, false );
+			if ( is_array( $saved ) && $saved && (int) ( $saved['format'] ?? 0 ) < self::FORMAT ) {
+				Digitalisimo_Backups_Keys::put( self::OPTION, array_fill_keys( array_keys( self::TYPES ), 'off' ) + array( 'max_age' => self::settings()['max_age'], 'format' => self::FORMAT ) );
+			}
+			$state = Digitalisimo_Backups_Keys::get( self::STATE, false );
+			if ( is_array( $state ) && $state && (int) ( $state['format'] ?? 0 ) < self::FORMAT ) self::on_main( function() { self::release_held(); } );
+		} catch ( Throwable $e ) {
+			if ( function_exists( 'error_log' ) ) error_log( 'DIGITALÍSIMO Backups: antes de actualizar, apagado por omisión: ' . $e->getMessage() );
+		}
+	}
+	/**
+	 * Suelta lo que esperaba un respaldo previo: las automáticas retenidas o pospuestas (se vuelven a lanzar), la ventana
+	 * sin respaldo del tope y el fallo anotado; con eso desaparecen el aviso fijo, la franja y Salud del sitio. El trabajo
+	 * en curso se sigue mirando (termina y queda en el historial) pero ya no retiene nada. Deja el estado con la marca.
+	 */
+	private static function release_held() {
+		$release = false;
+		self::change( function( &$state ) use ( &$release ) {
+			$release = ! empty( $state['auto'] );
+			$state['auto'] = false;
+			$state['items'] = array();
+			$state['since'] = 0;
+			$state['failure'] = '';
+			$state['failed_at'] = 0;
+			$state['fails'] = 0;
+			$state['bypass_until'] = 0;
+			$state['bypass_reason'] = '';
+			$state['bypass_items'] = array();
+			$state['format'] = self::FORMAT;
+		} );
+		if ( $release ) self::release_auto();
 	}
 	private static function state() {
 		$saved = Digitalisimo_Backups_Keys::get( self::STATE, array() );
-		return array_merge( array( 'job' => '', 'auto' => false, 'items' => array(), 'since' => 0, 'failure' => '', 'failed_at' => 0, 'fails' => 0, 'mailed_at' => 0, 'skip_until' => 0, 'skip_via' => '', 'skip_user' => 0, 'last_ok' => 0, 'last_file' => '', 'win_from' => 0, 'win_extra' => 0, 'bypass_until' => 0, 'bypass_reason' => '', 'bypass_items' => array() ), is_array( $saved ) ? $saved : array() );
+		return array_merge( array( 'format' => self::FORMAT, 'job' => '', 'auto' => false, 'items' => array(), 'since' => 0, 'failure' => '', 'failed_at' => 0, 'fails' => 0, 'mailed_at' => 0, 'skip_until' => 0, 'skip_via' => '', 'skip_user' => 0, 'last_ok' => 0, 'last_file' => '', 'win_from' => 0, 'win_extra' => 0, 'bypass_until' => 0, 'bypass_reason' => '', 'bypass_items' => array() ), is_array( $saved ) ? $saved : array() );
 	}
 	private static function user() { return null !== self::$user ? (int) self::$user : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 ); }
 	/** En una red, el historial y la cola son del sitio principal: WP-CLI con `--url` de un subsitio también va allí. */
@@ -665,6 +741,8 @@ final class Digitalisimo_Backups_Pre_Update {
 
 	/** `site_status_tests`: actualizaciones automáticas retenidas, pospuestas o sin respaldo previo. */
 	public static function health_tests( $tests ) {
+		// Apagado: ninguna prueba en Salud del sitio (no hay nada que respaldar antes de actualizar).
+		try { if ( ! self::enabled() ) return $tests; } catch ( Throwable $e ) { return $tests; }
 		$tests['direct']['digitalisimo_backups_pre_update'] = array( 'label' => 'Respaldo antes de las actualizaciones automáticas', 'test' => array( __CLASS__, 'health' ) );
 		return $tests;
 	}
@@ -772,7 +850,7 @@ final class Digitalisimo_Backups_Pre_Update {
 		$status = self::service_status();
 		if ( is_wp_error( $status ) ) { echo '<p>' . esc_html( $status->get_error_message() ) . '</p></section>'; return; }
 		$settings = $status['settings'];
-		echo '<p>' . esc_html( self::summary( $settings ) ) . '</p>' . Digitalisimo_Backups::help_html( 'Antes de actualizar WordPress, un plugin o un tema se crea un respaldo completo, salvo que ya haya uno reciente y válido. Las actualizaciones automáticas esperan a que termine; si falla, se posponen y llega un aviso por correo, y a las ' . (int) ( self::MAX_HOLD / 3600 ) . ' h de espera o tras ' . (int) self::MAX_FAILS . ' fallos seguidos se hacen igual, sin respaldo, con su aviso. Nunca esperan las actualizaciones menores de seguridad de WordPress, las que fuerza WordPress.org ni la del propio Backups. En las manuales, si el respaldo falla, se pregunta si seguir sin él. En una tienda conviene un respaldo reciente de 1 a 6 h.' );
+		echo '<p>' . esc_html( self::summary( $settings ) ) . '</p>' . Digitalisimo_Backups::help_html( 'Viene apagado: en un sitio grande, cada actualización esperaría un respaldo completo. Si lo prendes, antes de actualizar WordPress, un plugin o un tema se crea un respaldo completo, salvo que ya haya uno reciente y válido. Las actualizaciones automáticas esperan a que termine; si falla, se posponen y llega un aviso por correo, y a las ' . (int) ( self::MAX_HOLD / 3600 ) . ' h de espera o tras ' . (int) self::MAX_FAILS . ' fallos seguidos se hacen igual, sin respaldo, con su aviso. Nunca esperan las actualizaciones menores de seguridad de WordPress, las que fuerza WordPress.org ni la del propio Backups. En las manuales, si el respaldo falla, se pregunta si seguir sin él. En una tienda conviene un respaldo reciente de 1 a 6 h.' );
 		if ( $status['fresh'] ) echo '<p class="description">Respaldo reciente válido: <strong>' . esc_html( $status['fresh']['file'] ) . '</strong> (' . esc_html( $status['fresh']['date'] ) . ').</p>';
 		if ( $status['job'] ) echo '<p class="notice notice-info inline">Respaldo previo en curso: ' . esc_html( (string) $status['job']['percent'] ) . ' % · ' . esc_html( (string) $status['job']['message'] ) . '</p>';
 		if ( $status['retained'] ) echo '<p class="notice notice-warning inline">Actualizaciones automáticas ' . ( $status['postponed'] ? 'pospuestas' : 'en espera del respaldo' ) . ': ' . esc_html( implode( ', ', $status['retained'] ) ) . '.</p>';
@@ -805,7 +883,7 @@ final class Digitalisimo_Backups_Pre_Update {
 	private static function summary( array $settings ) {
 		$by = array();
 		foreach ( self::TYPES as $type => $label ) $by[ $settings[ $type ] ?? 'off' ][] = array( 'core' => 'WordPress', 'plugin' => 'plugins', 'theme' => 'temas' )[ $type ];
-		if ( empty( $by['all'] ) && empty( $by['auto'] ) ) return 'Desactivado: no se respalda antes de actualizar.';
+		if ( empty( $by['all'] ) && empty( $by['auto'] ) ) return 'Apagado: no se hace un respaldo antes de actualizar. Para prenderlo, abre «Cambiar» y elige cuándo.';
 		$parts = array();
 		foreach ( array( 'all' => 'manuales y automáticas', 'auto' => 'sólo automáticas' ) as $mode => $text ) if ( ! empty( $by[ $mode ] ) ) $parts[] = self::join( $by[ $mode ] ) . ' (' . $text . ')';
 		$age = (int) ( $settings['max_age'] ?? 24 );
@@ -819,6 +897,7 @@ final class Digitalisimo_Backups_Pre_Update {
 	public static function strip_item() {
 		try { $state = self::state(); } catch ( Throwable $e ) { return null; }
 		if ( empty( $state['auto'] ) && (int) $state['bypass_until'] <= time() ) return null;
+		if ( ! self::enabled() ) return null;
 		$status = self::service_status();
 		if ( is_wp_error( $status ) ) return null;
 		// El detalle (plegado en la franja) dice lo mismo que el aviso del escritorio, notice(): el motivo y qué esperaban.
@@ -856,6 +935,8 @@ final class Digitalisimo_Backups_Pre_Update {
 		// Barato en cada pantalla: sin nada retenido ni ventana sin respaldo, no se lee el historial ni el ZIP.
 		try { $state = self::state(); } catch ( Throwable $e ) { return; }
 		if ( empty( $state['auto'] ) && (int) $state['bypass_until'] <= time() ) return;
+		// Apagado en los tres tipos: nada retiene, nada que avisar (sólo un estado de antes que upgrade() aún no soltó).
+		try { if ( ! self::enabled() ) return; } catch ( Throwable $e ) { return; }
 		if ( is_multisite() && ! ( function_exists( 'is_network_admin' ) && is_network_admin() ) && ! is_main_site() ) return;
 		try {
 			$status = self::service_status();
