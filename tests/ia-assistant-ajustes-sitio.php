@@ -12,11 +12,16 @@
  *   A5  sin permiso (quien no administra el sitio): sin tarjeta, motivo «permiso», nada cambia;
  *   A6  un ajuste fuera de la lista cerrada se rechaza sin tocar nada;
  *   A7  un título que coincide con varias páginas pregunta cuál; con la que elige (get + page_id), sí;
- *   A8  una página en borrador: la tarjeta avisa que los visitantes no la verán;
+ *   A8  una página en borrador: la tarjeta dice que la publica y la pone; al confirmar se publica; deshacer la regresa a
+ *       borrador con la portada de antes; privada o en la papelera no se acepta; si la portada de antes ya está en la
+ *       papelera, deshacer no la vuelve a poner;
  *   A9  el nombre del sitio y la descripción corta;
  *   A10 una zona horaria que no existe se rechaza; una ciudad válida, en llano;
  *   A11 ocultar el sitio a los buscadores lleva aviso fuerte y casilla (el servidor la exige);
- *   A12 la forma de las direcciones, con casilla y las reglas regeneradas; deshacer la regresa;
+ *   A12 la forma de las direcciones, con casilla; las reglas NO se regeneran en la misma petición (por REST faltan las de
+ *       categorías y tipos propios): queda la marca y la siguiente petición las regenera con .htaccess; sin reescritura en
+ *       el servidor va con /index.php; .htaccess que no se puede escribir se dice en llano; una forma a medida válida
+ *       (/%category%/%postname%/) sí, una inválida no; deshacer la regresa;
  *   A13 get sólo lee, sin tarjeta.
  * Falla con el código de main 7e858ea4 (IA Tools 1.0.92). Uso: php tests/ia-assistant-ajustes-sitio.php
  */
@@ -33,13 +38,18 @@ if ( file_exists( $settings_file ) ) {
 function rest_get_authenticated_app_password() { return null; }
 function delete_option( $k ) { unset( $GLOBALS['options'][ $k ] ); return true; }
 function flush_rewrite_rules( $hard = true ) { $GLOBALS['flushed'][] = $hard; }
+function got_url_rewrite() { return $GLOBALS['url_rewrite'] ?? true; }
+function got_mod_rewrite() { return ! empty( $GLOBALS['mod_rewrite'] ); }
+function get_home_path() { return $GLOBALS['home_path'] ?? __DIR__ . '/'; }
+function wp_update_post( $data, $err = false ) { foreach ( $data as $k => $v ) if ( 'ID' !== $k ) $GLOBALS['posts'][ $data['ID'] ]->$k = $v; $GLOBALS['updated_posts'][] = $data; return $data['ID']; }
+function wp_publish_post( $id ) { $GLOBALS['posts'][ (int) $id ]->post_status = 'publish'; }
 // Como el núcleo: el nombre y la descripción se guardan con esc_html (sin volver a codificar «&amp;»); los números, absint.
 function sanitize_option( $o, $v ) { if ( in_array( $o, array( 'blogname', 'blogdescription' ), true ) ) return htmlspecialchars( (string) $v, ENT_QUOTES, 'UTF-8', false ); if ( in_array( $o, array( 'page_on_front', 'page_for_posts', 'posts_per_page', 'start_of_week' ), true ) ) return abs( (int) $v ); return $v; }
 function get_edit_post_link( $id, $ctx = 'display' ) { return 'https://noticias-ejemplo.com/wp-admin/post.php?post=' . (int) $id . '&action=edit'; }
 
 $GLOBALS['home_url'] = 'https://www.noticias-ejemplo.com';
 $GLOBALS['users']    = array(
-	1 => array( 'name' => 'Ana Admin', 'login' => 'ana', 'caps' => array( 'edit_posts', 'edit_others_posts', 'manage_options', 'read' ) ),
+	1 => array( 'name' => 'Ana Admin', 'login' => 'ana', 'caps' => array( 'edit_posts', 'edit_others_posts', 'manage_options', 'publish_pages', 'read' ) ),
 	2 => array( 'name' => 'Eli Editora', 'login' => 'eli', 'caps' => array( 'edit_posts', 'edit_others_posts', 'read' ) ),
 );
 $GLOBALS['options']['digitalisimo_ai_options'] = array( 'providers' => array( 'anthropic' => array( 'enabled' => 1, 'key' => KEY_ANTHROPIC, 'url' => '' ) ) );
@@ -111,8 +121,8 @@ $catalog = Digitalisimo_AI_Assistant_Tools::catalog();
 check( isset( $catalog['digitalisimo-ia/site-settings'] ) && isset( Digitalisimo_AI_Assistant_Tools::offered( $catalog )['digitalisimo-ia/site-settings'] ), 'A1: la herramienta de los ajustes del sitio está en el catálogo y se le ofrece al modelo' );
 check( in_array( 'digitalisimo-ia/site-settings', Digitalisimo_AI_Assistant_Ability::server_tools( array() ), true ), 'A1: el servidor MCP del sitio la ofrece' );
 $sys = Digitalisimo_AI_Assistant::system_prompt();
-check( false !== strpos( $sys, 'digitalisimo-ia/site-settings' ) && false !== strpos( $sys, 'página principal' ) && false !== strpos( $sys, 'Nunca digas «no puedo cambiar desde aquí»' ), 'A1: las instrucciones dicen que sí puede cambiar la página principal y que no diga «no puedo»' );
-check( false !== strpos( $sys, 'ofrece hacerlo de otra forma' ), 'A1: sin herramienta, lo dice y ofrece hacerlo de otra forma' );
+check( false !== strpos( $sys, 'digitalisimo-ia/site-settings' ) && false !== strpos( $sys, 'portada' ) && false !== strpos( $sys, 'Nunca digas «no puedo cambiar desde aquí»' ), 'A1: las instrucciones dicen que sí puede cambiar la página principal y que no diga «no puedo»' );
+check( false !== strpos( $sys, 'ofrece otra forma' ), 'A1: sin herramienta, lo dice y ofrece hacerlo de otra forma' );
 
 /* ---------------- A2: el caso real ---------------- */
 $p    = $propose( array( 'action' => 'update', 'front_page' => 'Portada nueva' ), 'pon la Portada nueva como página principal' );
@@ -194,10 +204,44 @@ check( 'La página principal de noticias-ejemplo.com va a ser «Contacto» (ante
 $p = $propose( array( 'action' => 'update', 'posts_page' => 'Inicio' ), 'las noticias en Inicio' );
 check( ! $p['card'] && false !== strpos( (string) ( $p['tool'][0]['message']['detail'] ?? '' ), 'no pueden ser la misma' ), 'A7: la principal y la de entradas no pueden ser la misma: ' . json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) );
 
-/* ---------------- A8: una página en borrador ---------------- */
+/* ---------------- A8: una página en borrador, privada o en la papelera ---------------- */
 $p    = $propose( array( 'action' => 'update', 'front_page' => 'Portada de prueba' ), 'pon la portada de prueba' );
 $text = $p['card'][0]['action']['text'] ?? '';
-check( 0 === strpos( $text, 'La página principal de noticias-ejemplo.com va a ser «Portada de prueba» (antes: «Inicio»).' ) && false !== strpos( $text, 'Ojo: «Portada de prueba» todavía está en borrador: mientras no la publiques, quien entre a noticias-ejemplo.com no la va a ver.' ), 'A8: la tarjeta avisa que está en borrador: ' . $text );
+check( '«Portada de prueba» está en borrador: la voy a publicar y poner como página principal de noticias-ejemplo.com (antes: «Inicio»).' === $text && $plain( $text ) && false === ( $p['card'][0]['action']['ack'] ?? null ), 'A8: la tarjeta dice que la publica y la pone: ' . ( '' !== $text ? $text : json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) ) );
+check( 'draft' === $GLOBALS['posts'][ $prueba ]->post_status && (string) $inicio === $opt( 'page_on_front' ), 'A8: antes de «Sí» sigue en borrador y la portada igual' );
+$approve( $p );
+check( 'publish' === $GLOBALS['posts'][ $prueba ]->post_status && (string) $prueba === (string) $opt( 'page_on_front' ), 'A8: al confirmar se publica y queda como página principal' );
+$p    = $propose( array( 'action' => 'undo' ), 'mejor no' );
+$text = $p['card'][0]['action']['text'] ?? '';
+check( false !== strpos( $text, '«Portada de prueba» va a volver a borrador.' ) && false !== strpos( $text, '«Inicio» (antes: «Portada de prueba»)' ), 'A8: deshacer lo dice: ' . ( '' !== $text ? $text : json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) ) );
+$approve( $p );
+check( 'draft' === $GLOBALS['posts'][ $prueba ]->post_status && (string) $inicio === $opt( 'page_on_front' ), 'A8: deshacer la regresa a borrador y restaura la portada de antes' );
+// Una página programada se publica ya (con wp_publish_post, que no la deja programada).
+$prog = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'future', 'post_title' => 'Portada de enero', 'post_date' => '2027-01-01 10:00:00', 'post_author' => 1 ) );
+$p    = $propose( array( 'action' => 'update', 'posts_page' => 'Portada de enero' ), 'las noticias en Portada de enero' );
+check( '«Portada de enero» está programada para más adelante: la voy a publicar y poner como la página donde se ven tus entradas (antes: no tenían una página propia).' === ( $p['card'][0]['action']['text'] ?? '' ), 'A8: programada, para las entradas: ' . ( $p['card'][0]['action']['text'] ?? json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) ) );
+$approve( $p );
+check( 'publish' === $GLOBALS['posts'][ $prog ]->post_status && (string) $prog === (string) $opt( 'page_for_posts' ), 'A8: la programada quedó publicada y de entradas' );
+$approve( $propose( array( 'action' => 'undo' ), 'regrésalo' ) );
+check( 'future' === $GLOBALS['posts'][ $prog ]->post_status && '0' === (string) $opt( 'page_for_posts' ), 'A8: deshacer la deja programada otra vez' );
+// Privada o en la papelera: no, y lo explica.
+$priv  = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'private', 'post_title' => 'Portada privada', 'post_author' => 1 ) );
+$trash = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'trash', 'post_title' => 'Portada vieja', 'post_author' => 1 ) );
+$p     = $propose( array( 'action' => 'update', 'front_page' => 'Portada privada' ), 'pon la portada privada' );
+check( ! $p['card'] && array() === $GLOBALS['executed'] && false !== strpos( (string) ( $p['tool'][0]['message']['detail'] ?? '' ), 'es privada' ), 'A8: una página privada no se acepta: ' . json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) );
+$p     = $propose( array( 'action' => 'update', 'front_page' => 'Portada vieja' ), 'pon la portada vieja' );
+check( ! $p['card'] && array() === $GLOBALS['executed'] && false !== strpos( (string) ( $p['tool'][0]['message']['detail'] ?? '' ), 'está en la papelera' ), 'A8: una página en la papelera no se acepta: ' . json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) );
+$p     = $propose( array( 'action' => 'update', 'front_page_id' => $trash ), 'esa' );
+check( ! $p['card'] && false !== strpos( (string) ( $p['tool'][0]['message']['detail'] ?? '' ), 'está en la papelera' ), 'A8: tampoco por su número' );
+check( (string) $inicio === $opt( 'page_on_front' ), 'A8: la portada sigue igual' );
+// Si la portada de antes se fue a la papelera, deshacer no la vuelve a poner.
+$approve( $propose( array( 'action' => 'update', 'front_page' => 'Portada nueva' ), 'pon la Portada nueva' ) );
+$GLOBALS['posts'][ $inicio ]->post_status = 'trash';
+$p = $propose( array( 'action' => 'undo' ), 'regresa la de antes' );
+check( ! $p['card'] && array() === $GLOBALS['executed'] && false !== strpos( (string) ( $p['tool'][0]['message']['detail'] ?? '' ), 'papelera' ) && (string) $portada === (string) $opt( 'page_on_front' ), 'A8: deshacer hacia una página en la papelera no se hace: ' . json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['posts'][ $inicio ]->post_status = 'publish';
+$approve( $propose( array( 'action' => 'undo' ), 'ahora sí' ) );
+check( (string) $inicio === $opt( 'page_on_front' ), 'A8: fuera de la papelera, sí' );
 $p    = $propose( array( 'action' => 'update', 'posts_page' => 'Noticias' ), 'las noticias en la página Noticias' );
 check( 'Tus entradas se van a ver en la página «Noticias» (antes: no tenían una página propia).' === ( $p['card'][0]['action']['text'] ?? '' ), 'A8: la página de entradas publicada, sin aviso: ' . ( $p['card'][0]['action']['text'] ?? '' ) );
 
@@ -246,16 +290,52 @@ $approve( $p );
 check( '1' === $opt( 'blog_public' ), 'A11: visible otra vez' );
 
 /* ---------------- A12: la forma de las direcciones ---------------- */
+$F = 'digitalisimo_ai_site_settings_flush';
 $GLOBALS['flushed'] = array();
+$GLOBALS['hooks']['shutdown'] = array();
+$GLOBALS['options']['rewrite_rules'] = array( 'viejas' => 'index.php' );
 $p    = $propose( array( 'action' => 'update', 'permalinks' => 'day_name' ), 'que las direcciones lleven la fecha' );
 $view = $p['card'][0]['action'] ?? array();
-check( false !== strpos( $view['text'] ?? '', 'noticias-ejemplo.com/' . gmdate( 'Y' ) ) && false !== strpos( $view['text'] ?? '', '(antes: noticias-ejemplo.com/nombre-de-la-entrada/)' ) && true === ( $view['ack'] ?? null ), 'A12: con ejemplo y casilla: ' . json_encode( $view, JSON_UNESCAPED_UNICODE ) );
+check( false !== strpos( $view['text'] ?? '', 'noticias-ejemplo.com/' . gmdate( 'Y' ) ) && false !== strpos( $view['text'] ?? '', '(antes: noticias-ejemplo.com/nombre-de-la-entrada/)' ) && true === ( $view['ack'] ?? null ) && false === strpos( $view['text'] ?? '', 'reglas' ), 'A12: con ejemplo y casilla: ' . json_encode( $view, JSON_UNESCAPED_UNICODE ) );
 $approve( $p, true );
-check( '/%year%/%monthnum%/%day%/%postname%/' === $opt( 'permalink_structure' ) && array( true ) === $GLOBALS['flushed'], 'A12: la forma nueva y las reglas regeneradas' );
+check( '/%year%/%monthnum%/%day%/%postname%/' === $opt( 'permalink_structure' ), 'A12: la forma nueva quedó guardada' );
+check( array() === $GLOBALS['flushed'] && array( 'viejas' => 'index.php' ) === $opt( 'rewrite_rules' ), 'A12: las reglas NO se regeneran ni se tocan en la misma petición (por REST faltan las de categorías): ' . json_encode( $GLOBALS['flushed'] ) );
+check( ! empty( $opt( $F ) ) && in_array( array( 'Digitalisimo_AI_Site_Settings', 'drop_rules' ), $GLOBALS['hooks']['shutdown'] ?? array(), true ), 'A12: queda la marca y, al terminar la petición, se sueltan las reglas guardadas' );
+do_action( 'shutdown' );
+check( null === $opt( 'rewrite_rules' ) && array() === $GLOBALS['flushed'], 'A12: al terminar la petición se borran las reglas guardadas, sin regenerarlas' );
+do_action( 'wp_loaded' ); // La siguiente petición, ya con todo registrado.
+check( array( true ) === $GLOBALS['flushed'] && null === $opt( $F ), 'A12: la siguiente petición las regenera con .htaccess y quita la marca: ' . json_encode( $GLOBALS['flushed'] ) );
+do_action( 'wp_loaded' );
+check( 1 === count( $GLOBALS['flushed'] ), 'A12: y sólo una vez' );
 $tool = $approve( $propose( array( 'action' => 'undo' ), 'regresa las direcciones' ), true );
-check( '/%postname%/' === $opt( 'permalink_structure' ) && 2 === count( $GLOBALS['flushed'] ), 'A12: deshacer la regresa y regenera las reglas: ' . json_encode( $tool, JSON_UNESCAPED_UNICODE ) . var_export( $opt( 'permalink_structure' ), true ) );
-$p = $propose( array( 'action' => 'update', 'permalinks' => '/%category%/%postname%/' ), 'otra forma' );
-check( ! $p['card'] && '/%postname%/' === $opt( 'permalink_structure' ), 'A12: una forma que no es de las comunes no se pone' );
+check( '/%postname%/' === $opt( 'permalink_structure' ) && 1 === count( $GLOBALS['flushed'] ) && ! empty( $opt( $F ) ), 'A12: deshacer la regresa, tampoco regenera en la misma petición y deja la marca: ' . json_encode( $tool, JSON_UNESCAPED_UNICODE ) );
+do_action( 'wp_loaded' );
+check( 2 === count( $GLOBALS['flushed'] ) && null === $opt( $F ), 'A12: la siguiente petición regenera las reglas del deshacer' );
+// Sin reescritura de direcciones en el servidor: con /index.php, como la pantalla de Enlaces permanentes.
+$GLOBALS['url_rewrite'] = false;
+$p = $propose( array( 'action' => 'update', 'permalinks' => 'numeric' ), 'direcciones con número' );
+check( false !== strpos( $p['card'][0]['action']['text'] ?? '', 'noticias-ejemplo.com/index.php/archives/123/' ), 'A12: sin reescritura, la tarjeta enseña /index.php: ' . ( $p['card'][0]['action']['text'] ?? json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) ) );
+$approve( $p, true );
+check( '/index.php/archives/%post_id%/' === $opt( 'permalink_structure' ), 'A12: y se guarda con /index.php' );
+$approve( $propose( array( 'action' => 'undo' ), 'regrésalo' ), true );
+$GLOBALS['url_rewrite'] = true;
+check( '/%postname%/' === $opt( 'permalink_structure' ), 'A12: deshecho' );
+// .htaccess que no se puede escribir y sin las reglas de WordPress: se dice en llano.
+$GLOBALS['mod_rewrite'] = true;
+$GLOBALS['home_path']   = '/no-existe-' . mt_rand() . '/';
+$p = $propose( array( 'action' => 'update', 'permalinks' => 'month_name' ), 'direcciones con mes' );
+check( false !== strpos( $p['card'][0]['action']['text'] ?? '', 'tu servidor no deja que el sitio guarde sus reglas de direcciones' ) && $plain( $p['card'][0]['action']['text'] ?? '' ), 'A12: sin poder escribir .htaccess, lo dice en llano: ' . ( $p['card'][0]['action']['text'] ?? '' ) );
+$GLOBALS['mod_rewrite'] = false;
+// A medida: válida sí (con casilla), inválida no.
+$p = $propose( array( 'action' => 'update', 'permalinks' => '/%category%/%postname%/' ), 'con la categoría' );
+check( false !== strpos( $p['card'][0]['action']['text'] ?? '', 'noticias-ejemplo.com/categoria/nombre-de-la-entrada/' ) && false !== strpos( $p['card'][0]['action']['text'] ?? '', '¡Ojo!' ) && true === ( $p['card'][0]['action']['ack'] ?? null ), 'A12: una forma a medida válida, con aviso y casilla: ' . ( $p['card'][0]['action']['text'] ?? json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) ) );
+$approve( $p, true );
+check( '/%category%/%postname%/' === $opt( 'permalink_structure' ), 'A12: la forma a medida quedó guardada' );
+$approve( $propose( array( 'action' => 'undo' ), 'regrésalo' ), true );
+foreach ( array( '/%year%/%monthnum%/', '/%postname%/%cosa%/', '/<script>/%postname%/', '/%postname%/100%' ) as $bad ) {
+	$p = $propose( array( 'action' => 'update', 'permalinks' => $bad ), 'otra forma' );
+	check( ! $p['card'] && '/%postname%/' === $opt( 'permalink_structure' ), 'A12: una forma inválida no se pone: ' . $bad . ' ' . json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) );
+}
 
 /* ---------------- A13: leer ---------------- */
 $p    = $propose( array( 'action' => 'get' ), '¿qué página abre mi sitio?' );

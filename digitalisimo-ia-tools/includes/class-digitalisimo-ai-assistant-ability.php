@@ -24,6 +24,10 @@ final class Digitalisimo_AI_Assistant_Ability {
 		add_action( 'wp_abilities_api_categories_init', array( __CLASS__, 'register_category' ) );
 		add_action( 'wp_abilities_api_init', array( __CLASS__, 'register' ) );
 		add_filter( 'elementor/mcp/server/tools', array( __CLASS__, 'server_tools' ) );
+		if ( class_exists( 'Digitalisimo_AI_Site_Settings' ) ) {
+			// Su tarjeta y las reglas de direcciones pendientes se enganchan en cada petición, no sólo al registrar Abilities.
+			Digitalisimo_AI_Site_Settings::init();
+		}
 	}
 
 	public static function register_category() {

@@ -17,10 +17,16 @@ defined( 'ABSPATH' ) || exit;
  *   · Generales: nombre del sitio (blogname), descripción corta (blogdescription), zona horaria (timezone_string, sólo
  *     las de la lista de PHP), formato de fecha y de hora y primer día de la semana (start_of_week).
  *   · Ocultar el sitio a los buscadores (`search_engines`: show o hide → blog_public), con casilla en la tarjeta.
- *   · Forma de las direcciones (`permalinks`: las cinco estructuras de la pantalla de Enlaces permanentes →
- *     permalink_structure), con casilla en la tarjeta y las reglas de direcciones regeneradas.
+ *   · Forma de las direcciones (`permalinks`: las cinco de la pantalla de Enlaces permanentes o una a medida que
+ *     WordPress aceptaría → permalink_structure), con casilla en la tarjeta. Las reglas de direcciones NO se regeneran
+ *     en la misma petición (por REST no están registradas las de categorías ni las de tipos propios, y se guardarían
+ *     sin ellas): se marca y la siguiente petición las regenera en `wp_loaded`, con .htaccess, como el núcleo al
+ *     volver a la pantalla de Enlaces permanentes. Sin reescritura de direcciones en el servidor, va con /index.php.
+ *   · Una página elegida como principal o de entradas que no está publicada (borrador, pendiente o programada) se
+ *     publica al confirmar, y la tarjeta lo dice; privada o en la papelera no se acepta.
  * - `undo`: deja cada ajuste con el valor EXACTO que tenía antes de un cambio de esta herramienta (`change_id`, o el
- *   último de la persona). No deshace si alguien cambió después alguno de esos ajustes (no lo pisa).
+ *   último de la persona) y regresa a su estado las páginas que publicó. No deshace si alguien cambió después alguno de
+ *   esos ajustes (no lo pisa) ni si la página que volvería a ser la principal ya no existe o está en la papelera.
  *
  * Todo se resuelve ANTES de escribir (plan()), también en el permiso de la Ability: un dato fuera de la lista, un título
  * que coincide con varias páginas, una página que no existe o una zona horaria que no existe salen como error sin
@@ -47,8 +53,14 @@ final class Digitalisimo_AI_Site_Settings {
 		'numeric'       => '/archives/%post_id%/',
 		'post_name'     => '/%postname%/',
 	);
+	/** Las etiquetas de una forma de direcciones a medida (las del núcleo). */
+	const TAGS = array( '%year%', '%monthnum%', '%day%', '%hour%', '%minute%', '%second%', '%postname%', '%post_id%', '%category%', '%author%' );
+	/** La marca para regenerar las reglas de direcciones en la siguiente petición. */
+	const FLUSH = 'digitalisimo_ai_site_settings_flush';
 	const STATUSES     = array( 'publish', 'future', 'draft', 'pending', 'private' );
-	const STATUS_WORDS = array( 'publish' => 'publicada', 'future' => 'programada', 'draft' => 'en borrador', 'pending' => 'pendiente de revisión', 'private' => 'privada' );
+	/** Las que se publican al ponerlas como principal o de entradas. */
+	const UNPUBLISHED  = array( 'draft', 'pending', 'future' );
+	const STATUS_WORDS = array( 'publish' => 'publicada', 'future' => 'programada', 'draft' => 'en borrador', 'pending' => 'pendiente de revisión', 'private' => 'privada', 'trash' => 'en la papelera' );
 	const DAYS_WORDS   = array( 'domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado' );
 	/** Zonas comunes con su nombre en español (las demás, con el de su ciudad). */
 	const ZONES = array(
@@ -78,13 +90,23 @@ final class Digitalisimo_AI_Site_Settings {
 		'UTC'                            => 'la hora universal',
 	);
 
+	/** Cuando el servidor no deja escribir las reglas de direcciones (.htaccess) y no las tiene. */
+	const HTACCESS_NOTE = 'Ojo: tu servidor no deja que el sitio guarde sus reglas de direcciones, así que tus entradas podrían dejar de abrir con las direcciones nuevas; si pasa, avísanos y lo arreglamos.';
+
 	private static $hooked = false;
 
-	public static function register() {
-		if ( ! self::$hooked ) {
-			self::$hooked = true;
-			add_filter( 'digitalisimo_ai_assistant_card', array( __CLASS__, 'card_filter' ), 10, 3 );
+	/** Al cargar el plugin: la tarjeta en llano y las reglas de direcciones pendientes de una petición anterior. */
+	public static function init() {
+		if ( self::$hooked ) {
+			return;
 		}
+		self::$hooked = true;
+		add_filter( 'digitalisimo_ai_assistant_card', array( __CLASS__, 'card_filter' ), 10, 3 );
+		add_action( 'wp_loaded', array( __CLASS__, 'maybe_flush' ) );
+	}
+
+	public static function register() {
+		self::init();
 		if ( ! function_exists( 'wp_register_ability' ) || ( function_exists( 'wp_has_ability' ) && wp_has_ability( self::NAME ) ) ) {
 			return;
 		}
@@ -94,29 +116,30 @@ final class Digitalisimo_AI_Site_Settings {
 	public static function definition() {
 		return array(
 			'label'               => 'Ajustes generales del sitio',
-			'description'         => 'Lee y cambia los ajustes generales del sitio, como en el escritorio de WordPress: qué abre el sitio (home: posts para las últimas entradas o page para una página fija), cuál página es la principal (front_page, por su título tal como lo dijo la persona) y cuál muestra las entradas (posts_page; vacío la quita), cuántas entradas por página (posts_per_page), el nombre del sitio (site_title), su descripción corta (tagline), la zona horaria (timezone, como America/Mexico_City), el formato de fecha y de hora (date_format, time_format, con las letras de PHP), el primer día de la semana (week_starts_on: 0 domingo … 6 sábado), si los buscadores pueden ver el sitio (search_engines: show o hide; hide apaga el SEO) y la forma de las direcciones (permalinks: post_name, day_name, month_name, numeric o plain). action: get (sólo lee cómo están; con page, las páginas que coinciden con ese título y su page_id), update (el cambio: la persona lo confirma en pantalla y se puede deshacer) o undo (deshace un cambio anterior de esta herramienta: change_id, o el último de la persona). Si un título coincide con varias páginas no cambia nada: pregunta cuál y vuelve a llamar con front_page_id o posts_page_id (los da get con page). No cambia ningún otro ajuste.',
+			'description'         => 'Ajustes generales del sitio: home (posts o page), front_page y posts_page por título (las publica si no lo están; posts_page vacío la quita), posts_per_page, site_title, tagline, timezone (America/Mexico_City), date_format, time_format, week_starts_on (0 domingo), search_engines (show o hide) y permalinks (post_name, day_name, month_name, numeric, plain o a medida con %postname%). action get (con page: páginas con ese título y su page_id), update o undo. Título con varias páginas: pregunta cuál y usa front_page_id o posts_page_id.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
 				'required'             => array( 'action' ),
+				// Sin límites en el esquema (ocupan lugar en cada petición al modelo): execute() valida y recorta todo.
 				'properties'           => array(
 					'action'         => array( 'type' => 'string', 'enum' => array( 'get', 'update', 'undo' ) ),
-					'page'           => array( 'type' => 'string', 'maxLength' => 300, 'description' => 'Con get: el título de una página para ver cuáles coinciden.' ),
-					'home'           => array( 'type' => 'string', 'enum' => array( 'posts', 'page' ), 'description' => 'Qué muestra la página principal: las últimas entradas (posts) o una página fija (page).' ),
-					'front_page'     => array( 'type' => 'string', 'maxLength' => 300, 'description' => 'Título de la página que será la principal (implica home page).' ),
-					'front_page_id'  => array( 'type' => 'integer', 'minimum' => 1 ),
-					'posts_page'     => array( 'type' => 'string', 'maxLength' => 300, 'description' => 'Título de la página donde se ven las entradas; vacío la quita.' ),
-					'posts_page_id'  => array( 'type' => 'integer', 'minimum' => 0 ),
-					'posts_per_page' => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => 100 ),
-					'site_title'     => array( 'type' => 'string', 'maxLength' => 200 ),
-					'tagline'        => array( 'type' => 'string', 'maxLength' => 300 ),
-					'timezone'       => array( 'type' => 'string', 'maxLength' => 60, 'description' => 'Zona horaria por ciudad, como America/Mexico_City o America/Monterrey.' ),
-					'date_format'    => array( 'type' => 'string', 'maxLength' => 40 ),
-					'time_format'    => array( 'type' => 'string', 'maxLength' => 40 ),
-					'week_starts_on' => array( 'type' => 'integer', 'minimum' => 0, 'maximum' => 6 ),
+					'page'           => array( 'type' => 'string' ),
+					'home'           => array( 'type' => 'string', 'enum' => array( 'posts', 'page' ) ),
+					'front_page'     => array( 'type' => 'string' ),
+					'front_page_id'  => array( 'type' => 'integer' ),
+					'posts_page'     => array( 'type' => 'string' ),
+					'posts_page_id'  => array( 'type' => 'integer' ),
+					'posts_per_page' => array( 'type' => 'integer' ),
+					'site_title'     => array( 'type' => 'string' ),
+					'tagline'        => array( 'type' => 'string' ),
+					'timezone'       => array( 'type' => 'string' ),
+					'date_format'    => array( 'type' => 'string' ),
+					'time_format'    => array( 'type' => 'string' ),
+					'week_starts_on' => array( 'type' => 'integer' ),
 					'search_engines' => array( 'type' => 'string', 'enum' => array( 'show', 'hide' ) ),
-					'permalinks'     => array( 'type' => 'string', 'enum' => array_keys( self::PERMALINKS ) ),
-					'change_id'      => array( 'type' => 'string', 'maxLength' => 32, 'description' => 'El cambio a deshacer (lo devuelve update).' ),
+					'permalinks'     => array( 'type' => 'string' ),
+					'change_id'      => array( 'type' => 'string' ),
 				),
 				'additionalProperties' => false,
 			),
@@ -210,7 +233,7 @@ final class Digitalisimo_AI_Site_Settings {
 			'formato_de_hora'      => array( 'time_format' => (string) $v['time_format'], 'ejemplo' => self::example( (string) $v['time_format'] ) ),
 			'semana_empieza'       => self::DAYS_WORDS[ (int) $v['start_of_week'] ] ?? 'lunes',
 			'visible_en_buscadores' => '0' !== (string) $v['blog_public'],
-			'direcciones'          => array( 'permalinks' => (string) ( array_search( (string) $v['permalink_structure'], self::PERMALINKS, true ) ?: 'otra' ), 'ejemplo' => self::link_example( (string) $v['permalink_structure'] ) ),
+			'direcciones'          => array( 'permalinks' => (string) ( array_search( (string) preg_replace( '#^/index\.php#', '', (string) $v['permalink_structure'] ), self::PERMALINKS, true ) ?: (string) $v['permalink_structure'] ), 'ejemplo' => self::link_example( (string) $v['permalink_structure'] ) ),
 		);
 	}
 
@@ -228,9 +251,10 @@ final class Digitalisimo_AI_Site_Settings {
 				return self::error( 'unknown_setting', 'Con esta herramienta no puedo cambiar «' . self::clip( (string) $key ) . '»: sólo la página principal, la página de las entradas, cuántas entradas por página, el nombre y la descripción corta del sitio, la zona horaria, el formato de fecha y de hora, el primer día de la semana, si los buscadores ven el sitio y la forma de las direcciones.' );
 			}
 		}
-		$from = self::current();
-		$to   = $from;
-		$set  = function ( $key ) use ( $input ) {
+		$from    = self::current();
+		$to      = $from;
+		$publish = array();
+		$set     = function ( $key ) use ( $input ) {
 			return array_key_exists( $key, $input ) && null !== $input[ $key ];
 		};
 
@@ -246,6 +270,9 @@ final class Digitalisimo_AI_Site_Settings {
 			$page = self::find_page( $input, 'front_page', 'la página principal' );
 			if ( is_wp_error( $page ) ) {
 				return $page;
+			}
+			if ( in_array( (string) $page->post_status, self::UNPUBLISHED, true ) ) {
+				$publish[ (int) $page->ID ] = (string) $page->post_status;
 			}
 			$to['show_on_front'] = 'page';
 			$to['page_on_front'] = (string) (int) $page->ID;
@@ -264,8 +291,14 @@ final class Digitalisimo_AI_Site_Settings {
 				if ( is_wp_error( $page ) ) {
 					return $page;
 				}
+				if ( in_array( (string) $page->post_status, self::UNPUBLISHED, true ) ) {
+					$publish[ (int) $page->ID ] = (string) $page->post_status;
+				}
 				$to['page_for_posts'] = (string) (int) $page->ID;
 			}
+		}
+		if ( $publish && ! current_user_can( 'publish_pages' ) ) {
+			return self::error( 'publish_forbidden', 'Esa página no está publicada y tu usuario no puede publicar páginas.', 403 );
 		}
 		if ( 'page' === $to['show_on_front'] && (int) $to['page_on_front'] > 0 && (int) $to['page_on_front'] === (int) $to['page_for_posts'] && ( $to['page_on_front'] !== $from['page_on_front'] || $to['page_for_posts'] !== $from['page_for_posts'] || $to['show_on_front'] !== $from['show_on_front'] ) ) {
 			return self::error( 'same_page', 'La página principal y la página de las entradas no pueden ser la misma: «' . self::clip( self::page_title( (int) $to['page_on_front'] ) ) . '». Hace falta otra para una de las dos.' );
@@ -322,14 +355,14 @@ final class Digitalisimo_AI_Site_Settings {
 			$to['blog_public'] = 'hide' === $want ? '0' : '1';
 		}
 		if ( $set( 'permalinks' ) ) {
-			$want = (string) $input['permalinks'];
-			if ( ! array_key_exists( $want, self::PERMALINKS ) ) {
-				return self::error( 'permalinks', 'Esa forma de direcciones no está entre las que puedo poner: post_name, day_name, month_name, numeric o plain.' );
+			$structure = self::structure( (string) $input['permalinks'] );
+			if ( is_wp_error( $structure ) ) {
+				return $structure;
 			}
 			if ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'is_main_site' ) && is_main_site() && function_exists( 'is_subdomain_install' ) && ! is_subdomain_install() ) {
 				return self::error( 'permalinks_network', 'En el sitio principal de una red de sitios, la forma de las direcciones la cambia quien administra la red: ahí lleva un prefijo propio y cambiarla desde aquí podría romper los enlaces de los demás sitios.', 403, true );
 			}
-			$to['permalink_structure'] = self::PERMALINKS[ $want ];
+			$to['permalink_structure'] = $structure;
 		}
 
 		$changes = array();
@@ -340,18 +373,28 @@ final class Digitalisimo_AI_Site_Settings {
 				$changes[ $option ] = array( (string) $from[ $option ], (string) $to[ $option ] );
 			}
 		}
-		if ( ! $changes ) {
+		if ( ! $changes && ! $publish ) {
 			$asked = array_diff( array_keys( $input ), array( 'action', 'change_id', 'page' ) );
 			return self::error( 'nothing', $asked ? 'Tu sitio ya está así: no hay nada que cambiar.' : 'Falta qué ajuste cambiar.' );
 		}
-		return array( 'from' => $from, 'to' => $to, 'changes' => $changes );
+		return array( 'from' => $from, 'to' => $to, 'changes' => $changes, 'publish' => $publish );
 	}
 
 	private static function apply( array $plan ) {
-		$entry = array( 'id' => self::new_id(), 'time' => time(), 'user' => (int) get_current_user_id(), 'before' => array(), 'after' => array(), 'undone' => 0 );
+		$entry = array( 'id' => self::new_id(), 'time' => time(), 'user' => (int) get_current_user_id(), 'before' => array(), 'after' => array(), 'published' => array(), 'undone' => 0 );
 		foreach ( $plan['changes'] as $option => $pair ) {
 			$entry['before'][ $option ] = self::raw( $option );
 			$entry['after'][ $option ]  = (string) $pair[1];
+		}
+		// Primero se publican las páginas (si falla, nada cambió); si después falla un ajuste, vuelven a su estado.
+		foreach ( (array) ( $plan['publish'] ?? array() ) as $id => $status ) {
+			if ( ! self::set_status( (int) $id, 'publish' ) ) {
+				foreach ( $entry['published'] as $pair ) {
+					self::set_status( (int) $pair[0], (string) $pair[1] );
+				}
+				return self::error( 'publish_failed', 'No pude publicar «' . self::clip( self::page_title( (int) $id ) ) . '». No cambié nada.', 500 );
+			}
+			$entry['published'][] = array( (int) $id, (string) $status );
 		}
 		$done = array();
 		foreach ( $plan['changes'] as $option => $pair ) {
@@ -360,17 +403,24 @@ final class Digitalisimo_AI_Site_Settings {
 				foreach ( array_reverse( $done ) as $back ) {
 					self::restore( $back, $entry['before'][ $back ] );
 				}
+				foreach ( $entry['published'] as $pair ) {
+					self::set_status( (int) $pair[0], (string) $pair[1] );
+				}
 				return self::error( 'write_failed', 'No pude guardar el ajuste. No cambié nada.', 500 );
 			}
 			$done[] = $option;
 			// Lo que quedó guardado de verdad: con eso se sabe después si alguien lo cambió.
 			$entry['after'][ $option ] = (string) get_option( $option );
 		}
+		$note = 'Se puede deshacer con action undo y este change_id.';
 		if ( isset( $plan['changes']['permalink_structure'] ) ) {
-			self::flush();
+			self::schedule_flush();
+			if ( self::htaccess_blocked( (string) $plan['changes']['permalink_structure'][1] ) ) {
+				$note .= ' ' . self::HTACCESS_NOTE;
+			}
 		}
 		self::add( $entry );
-		return array( 'ok' => true, 'change_id' => $entry['id'], 'ajustes' => self::readable( self::current() ), 'nota' => 'Se puede deshacer con action undo y este change_id.' );
+		return array( 'ok' => true, 'change_id' => $entry['id'], 'ajustes' => self::readable( self::current() ), 'nota' => $note );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -378,7 +428,7 @@ final class Digitalisimo_AI_Site_Settings {
 	/* ------------------------------------------------------------------ */
 
 	public static function undo_plan( array $input ) {
-		$id    = trim( (string) ( $input['change_id'] ?? '' ) );
+		$id    = substr( trim( (string) ( is_scalar( $input['change_id'] ?? '' ) ? ( $input['change_id'] ?? '' ) : '' ) ), 0, 32 );
 		$entry = '' !== $id ? self::get( $id ) : self::last_change( (int) get_current_user_id() );
 		if ( ! $entry ) {
 			return self::error( 'no_change', '' !== $id ? 'No encontré ese cambio para deshacerlo (se guardan los de los últimos ' . self::DAYS . ' días).' : 'No encontré ningún cambio tuyo de los ajustes del sitio para deshacer.' );
@@ -399,10 +449,40 @@ final class Digitalisimo_AI_Site_Settings {
 			$before        = $entry['before'][ $option ];
 			$to[ $option ] = is_array( $before ) && empty( $before['exists'] ) ? self::fallback( $option ) : (string) ( is_array( $before ) ? $before['value'] : $before );
 		}
+		// Las páginas que publicó ese cambio vuelven a su estado si siguen publicadas; si alguien las cambió, no se pisa.
+		$unpublish = array();
+		foreach ( (array) ( $entry['published'] ?? array() ) as $pair ) {
+			$page = is_array( $pair ) ? get_post( (int) $pair[0] ) : null;
+			if ( ! $page || 'trash' === (string) $page->post_status ) {
+				continue;
+			}
+			if ( 'publish' !== (string) $page->post_status ) {
+				$changed[] = 'la página «' . self::clip( self::title( $page ) ) . '»';
+				continue;
+			}
+			$unpublish[ (int) $page->ID ] = (string) $pair[1];
+		}
 		if ( $changed ) {
 			return self::error( 'changed_since', 'Después de ese cambio alguien cambió ' . self::join( array_unique( $changed ) ) . ': no lo deshago para no borrar ese cambio.', 409 );
 		}
-		return array( 'entry' => $entry, 'from' => $from, 'to' => $to );
+		// La página que volvería a ser la principal o la de entradas tiene que seguir existiendo, fuera de la papelera.
+		$need = array();
+		if ( 'page' === $to['show_on_front'] && (int) $to['page_on_front'] > 0 && ( $to['page_on_front'] !== $from['page_on_front'] || $to['show_on_front'] !== $from['show_on_front'] ) ) {
+			$need['la página principal'] = (int) $to['page_on_front'];
+		}
+		if ( (int) $to['page_for_posts'] > 0 && $to['page_for_posts'] !== $from['page_for_posts'] ) {
+			$need['la página de las entradas'] = (int) $to['page_for_posts'];
+		}
+		foreach ( $need as $what => $id ) {
+			$page = get_post( $id );
+			if ( ! $page || 'page' !== (string) $page->post_type ) {
+				return self::error( 'undo_missing_page', 'No puedo deshacerlo: la página que era ' . $what . ' ya no existe. Dime cuál página quieres y la pongo.', 409 );
+			}
+			if ( 'trash' === (string) $page->post_status ) {
+				return self::error( 'undo_trashed_page', 'No puedo deshacerlo: «' . self::clip( self::title( $page ) ) . '», que era ' . $what . ', está en la papelera. Si la sacas de la papelera lo deshago, o dime qué otra página quieres.', 409 );
+			}
+		}
+		return array( 'entry' => $entry, 'from' => $from, 'to' => $to, 'unpublish' => $unpublish );
 	}
 
 	private static function apply_undo( array $plan ) {
@@ -412,8 +492,11 @@ final class Digitalisimo_AI_Site_Settings {
 				self::restore( $option, $entry['before'][ $option ] );
 			}
 		}
+		foreach ( $plan['unpublish'] as $id => $status ) {
+			self::set_status( (int) $id, (string) $status );
+		}
 		if ( array_key_exists( 'permalink_structure', (array) $entry['after'] ) ) {
-			self::flush();
+			self::schedule_flush();
 		}
 		self::mark_undone( (string) $entry['id'] );
 		return array( 'ok' => true, 'ajustes' => self::readable( self::current() ) );
@@ -440,7 +523,7 @@ final class Digitalisimo_AI_Site_Settings {
 			if ( is_wp_error( $plan ) ) {
 				return null;
 			}
-			$says = self::sentences( $plan['from'], $plan['to'] );
+			$says = self::sentences( $plan['from'], $plan['to'], array(), $plan['unpublish'] );
 			$card = array( 'text' => 'Voy a dejar los ajustes de tu sitio como estaban antes de mi cambio. ' . implode( ' ', $says['lines'] ), 'undo' => false, 'details' => array() );
 			return $says['ack'] ? $card + array( 'ack' => true, 'ack_label' => $says['ack'] ) : $card + array( 'ack' => false );
 		}
@@ -451,13 +534,13 @@ final class Digitalisimo_AI_Site_Settings {
 		if ( is_wp_error( $plan ) ) {
 			return null;
 		}
-		$says = self::sentences( $plan['from'], $plan['to'] );
+		$says = self::sentences( $plan['from'], $plan['to'], $plan['publish'] );
 		$card = array( 'text' => implode( ' ', $says['lines'] ), 'undo' => true, 'details' => array() );
 		return $says['ack'] ? $card + array( 'ack' => true, 'ack_label' => $says['ack'] ) : $card + array( 'ack' => false );
 	}
 
 	/** Una frase por ajuste que cambia («La página principal de x.com va a ser «A» (antes: «B»).») y la casilla, si va. */
-	private static function sentences( array $from, array $to ) {
+	private static function sentences( array $from, array $to, array $publish = array(), array $unpublish = array() ) {
 		$site  = self::site();
 		$lines = array();
 		$ack   = '';
@@ -466,20 +549,31 @@ final class Digitalisimo_AI_Site_Settings {
 		};
 		$f0 = $front( $from );
 		$f1 = $front( $to );
-		$warn = array();
-		if ( $f0 !== $f1 ) {
+		// «Portada nueva» está en borrador: la voy a publicar y poner como página principal de x (antes: «Inicio»).
+		$draft = function ( $id ) use ( $publish ) {
+			if ( ! isset( $publish[ $id ] ) ) {
+				return '';
+			}
+			$words = array( 'draft' => 'está en borrador', 'pending' => 'está pendiente de revisión', 'future' => 'está programada para más adelante' );
+			return '«' . self::clip( self::page_title( $id ) ) . '» ' . ( $words[ $publish[ $id ] ] ?? 'no está publicada' ) . ': la voy a publicar y poner como ';
+		};
+		if ( $f0 !== $f1 || ( $f1 && isset( $publish[ $f1 ] ) ) ) {
 			$before = $f0 ? '«' . self::clip( self::page_title( $f0 ) ) . '»' : 'tus últimas entradas';
-			$lines[] = $f1 ? 'La página principal de ' . $site . ' va a ser «' . self::clip( self::page_title( $f1 ) ) . '» (antes: ' . $before . ').' : 'La página principal de ' . $site . ' va a mostrar tus últimas entradas (antes: ' . $before . ').';
-			if ( $f1 ) {
-				$warn[] = $f1;
+			$tail   = $f0 !== $f1 ? ' (antes: ' . $before . ').' : '.';
+			if ( $f1 && isset( $publish[ $f1 ] ) ) {
+				$lines[] = $draft( $f1 ) . 'página principal de ' . $site . $tail;
+			} else {
+				$lines[] = $f1 ? 'La página principal de ' . $site . ' va a ser «' . self::clip( self::page_title( $f1 ) ) . '»' . $tail : 'La página principal de ' . $site . ' va a mostrar tus últimas entradas' . $tail;
 			}
 		}
 		$p0 = (int) $from['page_for_posts'];
 		$p1 = (int) $to['page_for_posts'];
-		if ( $p0 !== $p1 ) {
-			$lines[] = $p1 ? 'Tus entradas se van a ver en la página «' . self::clip( self::page_title( $p1 ) ) . '» (antes: ' . ( $p0 ? 'en «' . self::clip( self::page_title( $p0 ) ) . '»' : 'no tenían una página propia' ) . ').' : 'Tus entradas ya no van a tener una página propia (antes: «' . self::clip( self::page_title( $p0 ) ) . '»).';
-			if ( $p1 ) {
-				$warn[] = $p1;
+		if ( $p0 !== $p1 || ( $p1 && isset( $publish[ $p1 ] ) ) ) {
+			$tail = $p0 !== $p1 ? ' (antes: ' . ( $p0 ? 'en «' . self::clip( self::page_title( $p0 ) ) . '»' : 'no tenían una página propia' ) . ').' : '.';
+			if ( $p1 && isset( $publish[ $p1 ] ) ) {
+				$lines[] = $draft( $p1 ) . 'la página donde se ven tus entradas' . $tail;
+			} else {
+				$lines[] = $p1 ? 'Tus entradas se van a ver en la página «' . self::clip( self::page_title( $p1 ) ) . '»' . $tail : 'Tus entradas ya no van a tener una página propia (antes: «' . self::clip( self::page_title( $p0 ) ) . '»).';
 			}
 		}
 		if ( (string) $from['posts_per_page'] !== (string) $to['posts_per_page'] ) {
@@ -513,15 +607,15 @@ final class Digitalisimo_AI_Site_Settings {
 		}
 		if ( (string) $from['permalink_structure'] !== (string) $to['permalink_structure'] ) {
 			$lines[] = 'Las direcciones de tus entradas se van a ver así: ' . self::link_example( $to['permalink_structure'] ) . ' (antes: ' . self::link_example( $from['permalink_structure'] ) . '). ¡Ojo! Cambian las direcciones de todas tus entradas: los enlaces que ya compartiste o que tiene guardados Google pueden dejar de llevar a ellas, y Google tarda en acomodarse.';
+			if ( self::htaccess_blocked( (string) $to['permalink_structure'] ) ) {
+				$lines[] = self::HTACCESS_NOTE;
+			}
 			$ack     = '' !== $ack ? 'Sí, entiendo que mi sitio va a dejar de salir en Google y que cambian sus direcciones.' : 'Sí, entiendo que cambian las direcciones de mis entradas.';
 		}
-		// Una página que no está publicada no la ven los visitantes, aunque sea la principal.
-		foreach ( array_unique( $warn ) as $id ) {
-			$page = get_post( (int) $id );
-			if ( $page && 'publish' !== (string) $page->post_status ) {
-				$state   = self::STATUS_WORDS[ $page->post_status ] ?? 'sin publicar';
-				$lines[] = 'Ojo: «' . self::clip( self::title( $page ) ) . '» todavía está ' . ( 'pendiente de revisión' === $state || 'programada' === $state || 'privada' === $state ? $state : 'en borrador' ) . ': mientras no la publiques, quien entre a ' . $site . ' no la va a ver.';
-			}
+		// Al deshacer, las páginas que publicó ese cambio vuelven a como estaban.
+		foreach ( $unpublish as $id => $status ) {
+			$words   = array( 'draft' => 'a borrador', 'pending' => 'a pendiente de revisión', 'future' => 'a programada' );
+			$lines[] = '«' . self::clip( self::page_title( (int) $id ) ) . '» va a volver ' . ( $words[ $status ] ?? 'a como estaba' ) . '.';
 		}
 		return array( 'lines' => $lines, 'ack' => $ack );
 	}
@@ -535,10 +629,10 @@ final class Digitalisimo_AI_Site_Settings {
 		$id = (int) ( $input[ $key . '_id' ] ?? 0 );
 		if ( $id > 0 ) {
 			$page = get_post( $id );
-			if ( ! $page || 'page' !== (string) $page->post_type || ! in_array( (string) $page->post_status, self::STATUSES, true ) ) {
+			if ( ! $page || 'page' !== (string) $page->post_type || ! in_array( (string) $page->post_status, array_merge( self::STATUSES, array( 'trash' ) ), true ) ) {
 				return self::error( 'not_found', 'No encontré esa página en tu sitio para ' . $what . '.' );
 			}
-			return $page;
+			return self::usable( $page, $what );
 		}
 		$title = self::clean( $input[ $key ] ?? '' );
 		if ( '' === $title ) {
@@ -547,9 +641,14 @@ final class Digitalisimo_AI_Site_Settings {
 		$found = self::pages_like( $title );
 		$list  = $found['exact'] ? $found['exact'] : $found['like'];
 		if ( 1 === count( $list ) ) {
-			return $list[0];
+			return self::usable( $list[0], $what );
 		}
 		if ( ! $list ) {
+			$trashed = self::pages_like( $title, array( 'trash' ) );
+			if ( $trashed['exact'] || $trashed['like'] ) {
+				$page = $trashed['exact'] ? $trashed['exact'][0] : $trashed['like'][0];
+				return self::usable( $page, $what );
+			}
 			return self::error( 'not_found', 'No encontré ninguna página que se llame «' . self::clip( $title ) . '» para ' . $what . '.' );
 		}
 		$names = array();
@@ -559,10 +658,22 @@ final class Digitalisimo_AI_Site_Settings {
 		return self::error( 'ambiguous_page', 'Hay ' . count( $list ) . ' páginas que coinciden con «' . self::clip( $title ) . '»: ' . self::join( $names ) . '. Hace falta saber cuál es.' );
 	}
 
+	/** Una página privada o en la papelera no sirve como principal ni de entradas: los visitantes no la verían. */
+	private static function usable( $page, $what ) {
+		$name = '«' . self::clip( self::title( $page ) ) . '»';
+		if ( 'trash' === (string) $page->post_status ) {
+			return self::error( 'trashed_page', $name . ' está en la papelera, así que no puede ser ' . $what . '. Si la sacas de la papelera la pongo, o dime qué otra página quieres.' );
+		}
+		if ( 'private' === (string) $page->post_status ) {
+			return self::error( 'private_page', $name . ' es privada (sólo la ve quien entra al escritorio), así que no puede ser ' . $what . ': tus visitantes no la verían. Dime si la hago pública o qué otra página quieres.' );
+		}
+		return $page;
+	}
+
 	/** @return array{exact:WP_Post[],like:WP_Post[]} */
-	private static function pages_like( $title ) {
+	private static function pages_like( $title, $statuses = null ) {
 		$key  = self::norm( $title );
-		$base = array( 'post_type' => 'page', 'post_status' => self::STATUSES, 'posts_per_page' => 50, 'no_found_rows' => true, 'orderby' => 'date', 'order' => 'DESC' );
+		$base = array( 'post_type' => 'page', 'post_status' => null === $statuses ? self::STATUSES : $statuses, 'posts_per_page' => 50, 'no_found_rows' => true, 'orderby' => 'date', 'order' => 'DESC' );
 		$keep = function ( $posts, $exact ) use ( $key ) {
 			$out = array();
 			foreach ( (array) $posts as $post ) {
@@ -734,15 +845,112 @@ final class Digitalisimo_AI_Site_Settings {
 		update_option( $option, $value );
 	}
 
-	/** Las reglas de las direcciones, como al guardar la pantalla de Enlaces permanentes (con .htaccess si se puede). */
-	private static function flush() {
-		if ( ! function_exists( 'flush_rewrite_rules' ) ) {
+	/**
+	 * La forma de las direcciones a guardar: una de las cinco o una a medida que WordPress aceptaría (que empiece con
+	 * «/», sólo letras, números, guiones y etiquetas del núcleo, y con %postname% o %post_id%). Como la pantalla de
+	 * Enlaces permanentes: sin reescritura de direcciones en el servidor, con /index.php delante.
+	 */
+	private static function structure( $want ) {
+		$want = trim( (string) $want );
+		if ( array_key_exists( $want, self::PERMALINKS ) ) {
+			$structure = self::PERMALINKS[ $want ];
+		} else {
+			$structure = (string) preg_replace( '#/+#', '/', '/' . str_replace( '#', '', $want ) );
+			$tags      = array();
+			preg_match_all( '/%[^%\/]*%/', $structure, $tags );
+			$rest = (string) preg_replace( '/%[^%\/]*%/', '', $structure );
+			if ( strlen( $structure ) > 100 || ! preg_match( '#^[a-z0-9_/%.-]+$#i', $structure ) || array_diff( $tags[0], self::TAGS ) || false !== strpos( $rest, '%' ) || ! array_intersect( $tags[0], array( '%postname%', '%post_id%' ) ) ) {
+				return self::error( 'permalinks', 'Esa forma de direcciones no sirve: tiene que llevar el nombre de la entrada (%postname%) o su número (%post_id%), y sólo etiquetas de WordPress como %year%, %monthnum%, %day%, %category% o %author%. También puedo poner post_name, day_name, month_name, numeric o plain.' );
+			}
+		}
+		if ( '' !== $structure && ! self::url_rewrite() ) {
+			$structure = '/index.php' . preg_replace( '#^/?index\.php#', '', $structure );
+		}
+		return $structure;
+	}
+
+	/** Las funciones del escritorio para las reglas de direcciones y .htaccess (por REST o en el frente no están cargadas). */
+	private static function admin_functions() {
+		if ( defined( 'ABSPATH' ) ) {
+			foreach ( array( 'misc.php' => 'got_url_rewrite', 'file.php' => 'get_home_path' ) as $file => $function ) {
+				if ( ! function_exists( $function ) && file_exists( ABSPATH . 'wp-admin/includes/' . $file ) ) {
+					require_once ABSPATH . 'wp-admin/includes/' . $file;
+				}
+			}
+		}
+	}
+
+	private static function url_rewrite() {
+		self::admin_functions();
+		return ! function_exists( 'got_url_rewrite' ) || got_url_rewrite();
+	}
+
+	/**
+	 * ¿Apache, sin permiso para escribir .htaccess y sin las reglas de WordPress en él? Entonces las direcciones nuevas
+	 * no abrirían y se dice en llano. Con otra forma de servidor (nginx) las reglas no van en .htaccess.
+	 */
+	private static function htaccess_blocked( $structure ) {
+		if ( '' === (string) $structure || 0 === strpos( (string) $structure, '/index.php' ) ) {
+			return false;
+		}
+		self::admin_functions();
+		if ( ! function_exists( 'got_mod_rewrite' ) || ! function_exists( 'get_home_path' ) || ! got_mod_rewrite() ) {
+			return false;
+		}
+		$home = (string) get_home_path();
+		$file = $home . '.htaccess';
+		$have = file_exists( $file );
+		if ( ( ! $have && is_writable( $home ) ) || ( $have && is_writable( $file ) ) ) {
+			return false;
+		}
+		return ! ( $have && false !== strpos( (string) file_get_contents( $file ), '# BEGIN WordPress' ) );
+	}
+
+	/**
+	 * Las reglas se regeneran en la SIGUIENTE petición, como el núcleo al volver a la pantalla de Enlaces permanentes:
+	 * en ésta (REST) no están registradas las de categorías ni las de tipos propios y se guardarían sin ellas. Al
+	 * terminar esta petición se borran las guardadas (WordPress las rehace solo si hiciera falta) y queda la marca.
+	 */
+	private static function schedule_flush() {
+		update_option( self::FLUSH, time(), true );
+		add_action( 'shutdown', array( __CLASS__, 'drop_rules' ) );
+	}
+
+	public static function drop_rules() {
+		delete_option( 'rewrite_rules' );
+	}
+
+	/** En `wp_loaded` de la petición siguiente (escritorio o frente): todo registrado, se regeneran con .htaccess. */
+	public static function maybe_flush() {
+		if ( ! get_option( self::FLUSH ) ) {
 			return;
 		}
-		if ( ! function_exists( 'save_mod_rewrite_rules' ) && defined( 'ABSPATH' ) && file_exists( ABSPATH . 'wp-admin/includes/misc.php' ) ) {
-			require_once ABSPATH . 'wp-admin/includes/misc.php';
+		delete_option( self::FLUSH );
+		self::admin_functions();
+		if ( function_exists( 'flush_rewrite_rules' ) ) {
+			flush_rewrite_rules( true );
 		}
-		flush_rewrite_rules( true );
+	}
+
+	/** Publica una página o la regresa a su estado (programada: con su fecha). */
+	private static function set_status( $id, $status ) {
+		$page = get_post( (int) $id );
+		if ( ! $page ) {
+			return false;
+		}
+		if ( 'publish' === $status && 'future' === (string) $page->post_status && function_exists( 'wp_publish_post' ) ) {
+			wp_publish_post( (int) $id );
+		} else {
+			$done = wp_update_post( array( 'ID' => (int) $id, 'post_status' => (string) $status ), true );
+			if ( is_wp_error( $done ) || ! $done ) {
+				return false;
+			}
+		}
+		if ( function_exists( 'clean_post_cache' ) ) {
+			clean_post_cache( (int) $id );
+		}
+		$page = get_post( (int) $id );
+		return $page && ( (string) $status === (string) $page->post_status || 'publish' !== $status );
 	}
 
 	/* ------------------------------------------------------------------ */
