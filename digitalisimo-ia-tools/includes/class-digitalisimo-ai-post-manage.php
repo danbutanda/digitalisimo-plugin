@@ -21,10 +21,18 @@ defined( 'ABSPATH' ) || exit;
  * - `undo`: deja como estaba lo que cambió una de estas acciones (`change_id`, o el último cambio de la persona). No
  *   deshace si alguien cambió después lo mismo. Borrar para siempre no se deshace, y la tarjeta lo dice.
  *
- * Permisos por acción: `edit_post` de la entrada; publicar, programar o hacer privada piden además `publish_posts` del
- * tipo (en páginas, `publish_pages`); papelera y borrar, `delete_post`; el texto de una imagen, `upload_files` y
- * `edit_post` de la imagen. El registro para deshacer (CHANGES, sin carga automática) guarda números, fechas, la huella
- * del contenido y, sólo para regresar una contraseña cambiada, la de antes (la misma que ya guarda la entrada).
+ * Permisos por acción: `edit_post` de la entrada; publicar, programar, hacer privada o poner contraseña piden además
+ * `publish_posts` del tipo (en páginas, `publish_pages`), como la REST del núcleo; papelera y borrar, `delete_post`; el
+ * texto de una imagen y ver la biblioteca, `upload_files` y `edit_post` de la imagen. El registro para deshacer
+ * (CHANGES, sin carga automática) guarda números, fechas y la huella del contenido; de una contraseña, la nueva sólo
+ * como huella y la de antes cifrada (para poder regresarla).
+ *
+ * Revisión crítica del 2026-12-04 (sondas en WordPress real): con la papelera apagada (`EMPTY_TRASH_DAYS` 0)
+ * `wp_trash_post()` borra para siempre, así que «trash» pasa a borrar con casilla y sin deshacer; una plantilla que el
+ * tema ya no ofrece hace fallar `wp_update_post()` DESPUÉS de escribir, así que pasa a la normal dentro del mismo cambio
+ * (avisado y con deshacer); algo programado cuya fecha pasó sale de la papelera en borrador (nunca se publica solo);
+ * cambiar el estado no vuelve a filtrar el contenido de quien no tiene `unfiltered_html`; la huella de una versión
+ * incluye el diseño del constructor (`_elementor_data`).
  */
 final class Digitalisimo_AI_Post_Manage {
 	const NAME    = 'digitalisimo-ia/post-manage';
@@ -44,6 +52,13 @@ final class Digitalisimo_AI_Post_Manage {
 	const MONTHS_ES = array( 1 => 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre' );
 	/** Lo que la persona dice para volver a la plantilla de siempre. */
 	const DEFAULT_TEMPLATE = array( 'default', 'normal', 'predeterminada', 'la normal', 'la de siempre', 'plantilla predeterminada', 'por defecto', 'ninguna' );
+	/** Cuántos parecidos se revisan al buscar por título: si hay más, se pide precisar (nunca se elige entre unos cuantos). */
+	const SCAN = 100;
+	/** El diseño de una página del constructor: también cuenta para saber si dos versiones son iguales. */
+	const BUILDER_META = '_elementor_data';
+	/** Las acciones que pasan por wp_update_post() (y por eso por la validación de la plantilla del núcleo). */
+	const SAVES_POST = array( 'schedule', 'publish', 'draft', 'private', 'password', 'remove_password', 'trash', 'restore', 'restore_revision', 'parent', 'remove_parent' );
+	const TRASH_OFF = 'En este sitio la papelera está apagada: se borra para siempre y no se puede deshacer.';
 
 	public static function init() {
 		add_action( 'wp_abilities_api_init', array( __CLASS__, 'register' ) );
@@ -68,12 +83,28 @@ final class Digitalisimo_AI_Post_Manage {
 		return $tools;
 	}
 
-	/** Borrar para siempre no tiene vuelta atrás: tarjeta con casilla (lo demás es un cambio con deshacer). */
+	/**
+	 * Buscar sólo lee; borrar para siempre (y la papelera cuando el sitio la tiene apagada) no tiene vuelta atrás:
+	 * tarjeta con casilla. Lo demás es un cambio con deshacer, aunque la Ability se anote destructiva para el MCP.
+	 */
 	public static function kind( $kind, $name, $input ) {
-		if ( self::NAME === $name && is_array( $input ) && 'delete' === strtolower( (string) ( $input['action'] ?? '' ) ) ) {
-			return 'destructive';
+		if ( self::NAME !== $name ) {
+			return $kind;
 		}
-		return $kind;
+		$action = is_array( $input ) ? strtolower( (string) ( $input['action'] ?? '' ) ) : '';
+		if ( 'search' === $action ) {
+			return 'read';
+		}
+		return 'delete' === $action || ( 'trash' === $action && ! self::trash_on() ) ? 'destructive' : 'write';
+	}
+
+	/**
+	 * ¿Manda WordPress a la papelera? Con `EMPTY_TRASH_DAYS` en 0, wp_trash_post() borra para siempre. El filtro
+	 * `digitalisimo_ai_post_manage_trash_on` sólo puede apagarla (nunca prometer una papelera que no hay).
+	 */
+	public static function trash_on() {
+		$on = ! defined( 'EMPTY_TRASH_DAYS' ) || (int) EMPTY_TRASH_DAYS > 0;
+		return $on && (bool) apply_filters( 'digitalisimo_ai_post_manage_trash_on', true );
 	}
 
 	public static function card_filter( $card, $name, $input ) {
@@ -86,7 +117,7 @@ final class Digitalisimo_AI_Post_Manage {
 	public static function definition() {
 		return array(
 			'label'               => 'Publicar y organizar entradas y páginas',
-			'description'         => 'Para una entrada, página o producto que se busca por su título (post), tal como lo dijo la persona, o por post_id: programarla para publicarse en una fecha y hora (schedule, con date en formato AAAA-MM-DD HH:MM en la hora del sitio), publicarla ya (publish), pasarla a borrador (draft), hacerla privada (private), ponerle contraseña (password, con password) o quitársela (remove_password); mandarla a la papelera (trash), sacarla de ahí como estaba (restore) o borrarla para siempre (delete, sólo si ya está en la papelera: no se puede deshacer); regresarla a una versión anterior (restore_revision, con revision_id de search o, sin él, la anterior); ponerle imagen principal (featured_image, con image: el título o el nombre del archivo de la biblioteca, o image_id) o quitársela (remove_featured_image); ponerle página padre (parent, con el título de la página padre) o quitársela (remove_parent); cambiar su plantilla del tema (template: una de las que ofrece el tema, o «normal»). Además, image_text pone el texto alternativo (alt) y el título (image_title) de una imagen de la biblioteca (image o image_id; sin post). search sólo lee: cómo está la entrada, sus versiones anteriores (fecha y quién), las plantillas del tema y las imágenes que coinciden con image. Cada cambio lo confirma la persona en pantalla y se deshace con undo (change_id, o el último de la persona). Si el título, la imagen o la página padre coinciden con varios, no cambia nada y dice cuáles: pregunta a la persona cuál es y vuelve a llamar con el post_id o el image_id que da search.',
+			'description'         => 'Para una entrada, página o producto que se busca por su título (post), tal como lo dijo la persona, o por post_id: programarla para publicarse en una fecha y hora (schedule, con date en formato AAAA-MM-DD HH:MM en la hora del sitio), publicarla ya (publish), pasarla a borrador (draft), hacerla privada (private), ponerle contraseña (password, con password) o quitársela (remove_password); mandarla a la papelera (trash; si el sitio tiene la papelera apagada, eso la borra para siempre y la tarjeta lo dice), sacarla de ahí como estaba (restore) o borrarla para siempre (delete, sólo si ya está en la papelera: no se puede deshacer); regresarla a una versión anterior (restore_revision, con revision_id de search o, sin él, la anterior); ponerle imagen principal (featured_image, con image: el título o el nombre del archivo de la biblioteca, o image_id) o quitársela (remove_featured_image); ponerle página padre (parent, con el título de la página padre) o quitársela (remove_parent); cambiar su plantilla del tema (template: una de las que ofrece el tema, o «normal»). Además, image_text pone el texto alternativo (alt) y el título (image_title) de una imagen de la biblioteca (image o image_id; sin post). search sólo lee: cómo está la entrada, sus versiones anteriores (fecha y quién), las plantillas del tema y las imágenes que coinciden con image. Cada cambio lo confirma la persona en pantalla y se deshace con undo (change_id, o el último de la persona). Si el título, la imagen o la página padre coinciden con varios, no cambia nada y dice cuáles: pregunta a la persona cuál es y vuelve a llamar con el post_id o el image_id que da search.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
@@ -114,7 +145,8 @@ final class Digitalisimo_AI_Post_Manage {
 			'permission_callback' => array( __CLASS__, 'permission' ),
 			'meta'                => array(
 				'show_in_rest' => true,
-				'annotations'  => array( 'readonly' => false, 'destructive' => false, 'idempotent' => false ),
+				// Puede borrar para siempre: destructiva para el MCP. En el Asistente, kind() dice acción por acción.
+				'annotations'  => array( 'readonly' => false, 'destructive' => true, 'idempotent' => false ),
 				'mcp'          => array( 'public' => true, 'type' => 'tool' ),
 			),
 		);
@@ -167,6 +199,9 @@ final class Digitalisimo_AI_Post_Manage {
 		} elseif ( '' !== $title ) {
 			$found = self::posts_like( $title, $types, $all );
 			$posts = $found['exact'] ? $found['exact'] : $found['like'];
+			if ( ! $found['exact'] && $found['more'] ) {
+				$out['hay_mas'] = 'Hay más de ' . self::SCAN . ' contenidos que se parecen a ese título: pídele a la persona el título completo o una parte más larga.';
+			}
 		}
 		foreach ( array_slice( $posts, 0, 10 ) as $post ) {
 			$out['entradas'][] = self::describe( $post );
@@ -174,8 +209,14 @@ final class Digitalisimo_AI_Post_Manage {
 		if ( '' !== $title && ! $out['entradas'] ) {
 			$out['nota'] = 'No hay ninguna entrada, página o producto con ese título que tu usuario pueda editar.';
 		}
+		if ( ! self::trash_on() ) {
+			$out['papelera'] = 'apagada: mandar a la papelera borra para siempre';
+		}
 		$image = self::clean( $input['image'] ?? '' );
-		if ( '' !== $image || ! empty( $input['image_id'] ) ) {
+		if ( ( '' !== $image || ! empty( $input['image_id'] ) ) && ! current_user_can( 'upload_files' ) ) {
+			// La biblioteca de medios sólo la ve quien puede subir archivos (como en el escritorio).
+			$out['imagenes_nota'] = 'Tu usuario no puede ver la biblioteca de medios.';
+		} elseif ( '' !== $image || ! empty( $input['image_id'] ) ) {
 			$out['imagenes'] = array();
 			foreach ( array_slice( self::images_like( $input ), 0, 10 ) as $att ) {
 				$out['imagenes'][] = array( 'image_id' => (int) $att->ID, 'titulo' => self::title( $att ), 'archivo' => self::file_name( $att ), 'texto_alternativo' => (string) get_post_meta( (int) $att->ID, '_wp_attachment_image_alt', true ) );
@@ -253,6 +294,13 @@ final class Digitalisimo_AI_Post_Manage {
 		}
 		$type = get_post_type_object( $post->post_type );
 		$plan = array( 'action' => $action, 'post' => $post, 'type' => $type, 'fields' => array() );
+		$plan = self::plan_action( $plan, $input );
+		return is_wp_error( $plan ) ? $plan : self::template_reset( $plan );
+	}
+
+	private static function plan_action( array $plan, array $input ) {
+		$action = $plan['action'];
+		$post   = $plan['post'];
 		if ( in_array( $action, self::STATUS_ACTIONS, true ) ) {
 			return self::plan_status( $plan, $input );
 		}
@@ -267,7 +315,7 @@ final class Digitalisimo_AI_Post_Manage {
 					return self::error( 'nothing', self::ucfirst( self::phrase( $post ) ) . ' ya está en la papelera.' );
 				}
 				if ( 'restore' === $action ) {
-					$plan['back'] = self::trashed_status( $post );
+					$plan = self::untrash_plan( $plan, self::trashed_status( $post ) );
 				}
 				return $plan;
 			case 'restore_revision':
@@ -284,14 +332,63 @@ final class Digitalisimo_AI_Post_Manage {
 		return self::error( 'action', 'Esa acción no existe.' );
 	}
 
+	/**
+	 * Al salir de la papelera vuelve con el estado que tenía, salvo algo programado cuya fecha ya pasó: WordPress lo
+	 * publicaría en ese momento, así que queda en borrador (y la tarjeta lo dice).
+	 */
+	private static function untrash_plan( array $plan, $status ) {
+		$plan['back']    = $status;
+		$plan['expired'] = 0;
+		if ( 'future' === $status ) {
+			$time = self::post_time( $plan['post'] );
+			if ( $time && $time <= time() + 60 ) {
+				$plan['back']    = 'draft';
+				$plan['expired'] = $time;
+			}
+		}
+		return $plan;
+	}
+
+	/**
+	 * Una plantilla que el tema ya no ofrece (de un tema anterior) hace que wp_update_post() falle DESPUÉS de guardar, o
+	 * que la cambie a la normal sin decirlo. Se resuelve antes: pasa a la normal dentro del mismo cambio, se dice en la
+	 * tarjeta y se deshace con él.
+	 */
+	private static function template_reset( array $plan ) {
+		if ( ! in_array( $plan['action'], self::SAVES_POST, true ) || ( 'trash' === $plan['action'] && ! self::trash_on() ) ) {
+			return $plan;
+		}
+		$old = (string) get_post_meta( (int) $plan['post']->ID, '_wp_page_template', true );
+		if ( self::template_ok( $plan['post'], $old ) ) {
+			return $plan;
+		}
+		$plan['reset_template'] = $old;
+		if ( ! in_array( $plan['action'], array( 'trash', 'restore', 'restore_revision' ), true ) ) {
+			$plan['fields']['_wp_page_template'] = array( $old, 'default' );
+		}
+		return $plan;
+	}
+
+	private static function template_ok( $post, $template ) {
+		$template = (string) $template;
+		if ( '' === $template || 'default' === $template ) {
+			return true;
+		}
+		$list = self::templates( $post );
+		return isset( $list[ $template ] );
+	}
+
 	private static function plan_status( array $plan, array $input ) {
 		$post   = $plan['post'];
 		$action = $plan['action'];
 		$now    = array( 'post_status' => (string) $post->post_status, 'post_date' => (string) ( $post->post_date ?? '' ), 'post_date_gmt' => (string) ( $post->post_date_gmt ?? '' ), 'post_password' => (string) ( $post->post_password ?? '' ) );
 		$after  = $now;
-		$publishes = in_array( $action, array( 'schedule', 'publish', 'private' ), true ) || ( 'password' === $action && 'private' === $now['post_status'] );
+		// Como la REST del núcleo: poner contraseña también pide poder publicar.
+		$publishes = in_array( $action, array( 'schedule', 'publish', 'private', 'password' ), true );
 		if ( $publishes && ! current_user_can( self::cap( $plan['type'], 'publish_posts' ) ) ) {
-			return self::error( 'publish_forbidden', 'Tu usuario no puede publicar ' . self::phrase( $post ) . ' (eso lo puede hacer quien edita o administra el sitio). Puede dejarla lista en borrador.', 403 );
+			return 'password' === $action
+				? self::error( 'publish_forbidden', 'Tu usuario no puede ponerle contraseña a ' . self::phrase( $post ) . ' (eso lo puede hacer quien publica en el sitio).', 403 )
+				: self::error( 'publish_forbidden', 'Tu usuario no puede publicar ' . self::phrase( $post ) . ' (eso lo puede hacer quien edita o administra el sitio). Puede dejarla lista en borrador.', 403 );
 		}
 		switch ( $action ) {
 			case 'schedule':
@@ -464,6 +561,9 @@ final class Digitalisimo_AI_Post_Manage {
 			return self::error( 'missing_parent', 'Falta el título de la página dentro de la que va.' );
 		}
 		$found = self::posts_like( $title, array( $post->post_type ), self::STATUSES, false );
+		if ( ! $found['exact'] && $found['more'] ) {
+			return self::error( 'too_many', 'Hay más de ' . self::SCAN . ' páginas que se parecen a «' . self::clip( $title ) . '». Hace falta el título completo de la página padre.' );
+		}
 		$list  = array_values(
 			array_filter(
 				$found['exact'] ? $found['exact'] : $found['like'],
@@ -552,8 +652,20 @@ final class Digitalisimo_AI_Post_Manage {
 				}
 				return array( 'ok' => true, 'entrada' => self::title( $post ), 'nota' => 'Se borró para siempre: no se puede deshacer.' );
 			case 'trash':
+				if ( ! self::trash_on() ) {
+					// Sin papelera, wp_trash_post() borraría igual: se dice y se hace como lo que es.
+					$done = wp_delete_post( $id, true );
+					if ( ! $done ) {
+						return self::error( 'delete_failed', 'No pude borrar ' . self::phrase( $post ) . '. Sigue igual.', 500 );
+					}
+					return array( 'ok' => true, 'entrada' => self::title( $post ), 'nota' => 'La papelera del sitio está apagada: se borró para siempre y no se puede deshacer.' );
+				}
 				$was  = (string) $post->post_status;
-				$done = function_exists( 'wp_trash_post' ) ? wp_trash_post( $id ) : false;
+				$done = self::unfiltered(
+					function () use ( $id ) {
+						return function_exists( 'wp_trash_post' ) ? wp_trash_post( $id ) : false;
+					}
+				);
 				if ( ! $done ) {
 					return self::error( 'trash_failed', 'No pude mandar ' . self::phrase( $post ) . ' a la papelera. No cambié nada.', 500 );
 				}
@@ -569,25 +681,28 @@ final class Digitalisimo_AI_Post_Manage {
 				$entry['after']['post_status']  = (string) get_post( $id )->post_status;
 				break;
 			case 'restore_revision':
-				// La versión de ahora queda guardada antes de regresar: es a la que vuelve «deshacer».
+				// La versión de ahora queda guardada antes de regresar: es a la que vuelve «deshacer». Mientras tanto no se
+				// recorta el historial (con un tope de versiones, guardar la de ahora borraría justo la pedida).
+				$hash_before = self::hash( $post );
+				$keep_all    = self::keep_revisions();
 				if ( function_exists( 'wp_save_post_revision' ) ) {
 					wp_save_post_revision( $id );
 				}
-				$back = 0;
-				foreach ( self::revisions( $post ) as $rev ) {
-					if ( self::hash( $rev ) === self::hash( $post ) ) {
-						$back = (int) $rev->ID;
-						break;
-					}
+				$back = self::revision_like( $post );
+				if ( ! $back && function_exists( '_wp_put_post_revision' ) ) {
+					// WordPress no guarda una versión si sólo cambió el diseño del constructor: se guarda a mano.
+					$made = _wp_put_post_revision( get_post( $id ) );
+					$back = $made && ! is_wp_error( $made ) ? self::revision_like( $post ) : 0;
 				}
+				$done = $back ? wp_restore_post_revision( (int) $plan['revision']->ID ) : false;
+				self::keep_revisions( $keep_all );
 				if ( ! $back ) {
 					return self::error( 'revision_failed', 'No pude guardar la versión de ahora antes de regresar. No cambié nada.', 500 );
 				}
-				$done = wp_restore_post_revision( (int) $plan['revision']->ID );
 				if ( ! $done || is_wp_error( $done ) ) {
 					return self::error( 'revision_failed', 'No pude regresar a esa versión. No cambié nada.', 500 );
 				}
-				$entry['before']['hash']     = self::hash( $post );
+				$entry['before']['hash']     = $hash_before;
 				$entry['before']['revision'] = $back;
 				$entry['after']['hash']      = self::hash( get_post( $id ) );
 				break;
@@ -600,6 +715,12 @@ final class Digitalisimo_AI_Post_Manage {
 				// Lo que quedó de verdad (WordPress puede ajustar una fecha o un estado al guardar).
 				$entry['after'] = self::read( $id, array_keys( $plan['fields'] ) );
 		}
+		if ( isset( $plan['reset_template'] ) && ! array_key_exists( '_wp_page_template', $entry['before'] ) ) {
+			// La papelera, sacarla o regresar una versión: WordPress pasó la plantilla a la normal; deshacer la regresa.
+			$entry['before']['_wp_page_template'] = (string) $plan['reset_template'];
+			$entry['after']['_wp_page_template']  = self::read( $id, array( '_wp_page_template' ) )['_wp_page_template'];
+		}
+		$entry = self::seal_entry( $entry );
 		if ( function_exists( 'clean_post_cache' ) ) {
 			clean_post_cache( $id );
 		}
@@ -620,6 +741,9 @@ final class Digitalisimo_AI_Post_Manage {
 	private static function write( $id, array $values ) {
 		$post_fields = array( 'post_status', 'post_date', 'post_date_gmt', 'post_password', 'post_parent', 'post_title' );
 		$data        = array( 'ID' => (int) $id );
+		if ( array_key_exists( 'post_password', $values ) ) {
+			$values['post_password'] = self::unseal( (string) $values['post_password'] );
+		}
 		foreach ( $values as $key => $value ) {
 			if ( in_array( $key, $post_fields, true ) ) {
 				$data[ $key ] = $value;
@@ -628,10 +752,33 @@ final class Digitalisimo_AI_Post_Manage {
 		if ( isset( $data['post_date'] ) || isset( $data['post_status'] ) ) {
 			$data['edit_date'] = true;
 		}
+		$raw_template = null;
 		if ( count( $data ) > 1 ) {
-			$done = wp_update_post( wp_slash( $data ), true );
+			$post = get_post( (int) $id );
+			// La plantilla va con el guardado para que WordPress la valide antes (y no falle después de escribir). Una que
+			// el tema ya no ofrece (deshacer la regresa) pasa por la normal y se repone después, tal cual estaba.
+			$template = array_key_exists( '_wp_page_template', $values ) ? (string) $values['_wp_page_template'] : (string) get_post_meta( (int) $id, '_wp_page_template', true );
+			if ( ! self::template_ok( $post, $template ) ) {
+				if ( ! array_key_exists( '_wp_page_template', $values ) ) {
+					return self::error( 'template_invalid', 'La plantilla de ' . self::phrase( $post ) . ' ya no existe en tu tema. No cambié nada: vuelve a pedirlo.', 409 );
+				}
+				$raw_template = $template;
+				$template     = 'default';
+			}
+			if ( '' !== $template ) {
+				$data['page_template'] = $template;
+			}
+			unset( $values['_wp_page_template'] );
+			$write = function () use ( $data ) {
+				return wp_update_post( wp_slash( $data ), true );
+			};
+			// Un título nuevo sí pasa por los filtros; el estado, la fecha y la contraseña no tocan el contenido.
+			$done = isset( $data['post_title'] ) ? $write() : self::unfiltered( $write );
 			if ( is_wp_error( $done ) || ! $done ) {
 				return self::error( 'save_failed', 'WordPress no guardó el cambio. No cambié nada.', 500 );
+			}
+			if ( null !== $raw_template ) {
+				update_post_meta( (int) $id, '_wp_page_template', wp_slash( $raw_template ) );
 			}
 		}
 		foreach ( $values as $key => $value ) {
@@ -669,17 +816,69 @@ final class Digitalisimo_AI_Post_Manage {
 		return $out;
 	}
 
-	/** Sale de la papelera con el estado que tenía (no en borrador, como hace WordPress desde la 5.6). */
+	/** Sale de la papelera con el estado del plan (no en borrador, como hace WordPress desde la 5.6). */
 	private static function untrash( $id, $status ) {
 		$keep = function ( $new, $post_id = 0, $previous = '' ) use ( $id, $status ) {
 			return (int) $post_id === (int) $id && '' !== $status ? $status : $new;
 		};
 		add_filter( 'wp_untrash_post_status', $keep, 10, 3 );
-		$done = function_exists( 'wp_untrash_post' ) ? wp_untrash_post( (int) $id ) : false;
+		$done = self::unfiltered(
+			function () use ( $id ) {
+				return function_exists( 'wp_untrash_post' ) ? wp_untrash_post( (int) $id ) : false;
+			}
+		);
 		if ( function_exists( 'remove_filter' ) ) {
 			remove_filter( 'wp_untrash_post_status', $keep, 10 );
 		}
 		return (bool) $done;
+	}
+
+	/**
+	 * Guarda sin volver a filtrar el contenido: cambiar el estado, la fecha o la contraseña no debe quitarle a una
+	 * entrada lo que puso alguien con más permisos (un mapa, un formulario) cuando lo hace quien no tiene
+	 * `unfiltered_html`. Los filtros vuelven como estaban.
+	 */
+	private static function unfiltered( $callback ) {
+		$had = function_exists( 'has_filter' ) && function_exists( 'kses_remove_filters' ) && false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' );
+		if ( $had ) {
+			kses_remove_filters();
+		}
+		try {
+			return call_user_func( $callback );
+		} finally {
+			if ( $had && function_exists( 'kses_init_filters' ) ) {
+				kses_init_filters();
+			}
+		}
+	}
+
+	/**
+	 * Sin recortar el historial mientras dura un regreso de versión: sin argumento pone el filtro y lo devuelve; con él,
+	 * lo quita.
+	 */
+	private static function keep_revisions( $filter = null ) {
+		if ( null !== $filter ) {
+			if ( function_exists( 'remove_filter' ) ) {
+				remove_filter( 'wp_revisions_to_keep', $filter, PHP_INT_MAX );
+			}
+			return null;
+		}
+		$filter = function () {
+			return -1;
+		};
+		add_filter( 'wp_revisions_to_keep', $filter, PHP_INT_MAX );
+		return $filter;
+	}
+
+	/** La versión guardada igual a como está ahora la entrada (0 si no hay). */
+	private static function revision_like( $post ) {
+		$hash = self::hash( $post );
+		foreach ( self::revisions( $post ) as $rev ) {
+			if ( self::hash( $rev ) === $hash ) {
+				return (int) $rev->ID;
+			}
+		}
+		return 0;
 	}
 
 	private static function trashed_status( $post ) {
@@ -718,12 +917,28 @@ final class Digitalisimo_AI_Post_Manage {
 		}
 		$now = self::read( (int) $post->ID, array_keys( (array) $entry['after'] ) );
 		foreach ( (array) $entry['after'] as $key => $value ) {
-			if ( 'revision' !== $key && (string) $now[ $key ] !== (string) $value ) {
+			$have = 'post_password' === $key ? self::fingerprint( (string) $now[ $key ] ) : (string) $now[ $key ];
+			if ( 'revision' !== $key && $have !== (string) $value ) {
 				return self::error( 'changed_since', 'Después de ese cambio alguien volvió a cambiar ' . self::phrase( $post ) . ': no lo deshago para no borrar ese cambio.', 409 );
 			}
 		}
-		if ( in_array( $action, self::STATUS_ACTIONS, true ) && 'future' === $back && self::mysql_time( (string) ( $entry['before']['post_date_gmt'] ?? '' ), true ) <= time() ) {
+		// La fecha de antes: la que se guardó si el cambio la movió; si no (pasar a borrador o a privada), la de ahora.
+		$gmt = (string) ( $entry['before']['post_date_gmt'] ?? ( $post->post_date_gmt ?? '' ) );
+		if ( in_array( $action, self::STATUS_ACTIONS, true ) && 'future' === $back && self::mysql_time( $gmt, true ) <= time() + 60 ) {
 			return self::error( 'date_passed', 'Estaba programada para una fecha que ya pasó: si la regreso así, se publicaría enseguida. Dime si la publico o la paso a borrador.', 409 );
+		}
+		if ( 'restore' === $action && ! self::trash_on() ) {
+			return self::error( 'trash_off', 'La papelera de este sitio está apagada: deshacer esto borraría ' . self::phrase( $post ) . ' para siempre. No lo hice.', 409 );
+		}
+		if ( in_array( $action, array( 'parent', 'remove_parent' ), true ) && (int) ( $entry['before']['post_parent'] ?? 0 ) > 0 ) {
+			// Si después se armó la relación al revés, regresarla haría un círculo (WordPress la soltaría sin decirlo).
+			$parent = get_post( (int) $entry['before']['post_parent'] );
+			for ( $up = $parent, $guard = 0; $up && $guard < 50; $guard++ ) {
+				if ( (int) $up->ID === (int) $post->ID ) {
+					return self::error( 'parent_loop', 'No puedo deshacerlo: ' . self::phrase( $parent ) . ' ahora está dentro de ' . self::phrase( $post ) . ' y quedarían una dentro de la otra.', 409 );
+				}
+				$up = (int) ( $up->post_parent ?? 0 ) > 0 ? get_post( (int) $up->post_parent ) : null;
+			}
 		}
 		if ( 'restore_revision' === $action ) {
 			$rev = get_post( (int) ( $entry['before']['revision'] ?? 0 ) );
@@ -731,7 +946,11 @@ final class Digitalisimo_AI_Post_Manage {
 				return self::error( 'revision_not_found', 'Ya no está guardada la versión de antes de ese cambio.', 409 );
 			}
 		}
-		return array( 'entry' => $entry, 'post' => $post, 'type' => $type );
+		$plan = array( 'entry' => $entry, 'post' => $post, 'type' => $type );
+		if ( 'trash' === $action ) {
+			$plan = self::untrash_plan( $plan, in_array( $back, self::STATUSES, true ) ? $back : 'draft' );
+		}
+		return $plan;
 	}
 
 	private static function apply_undo( array $plan ) {
@@ -739,21 +958,32 @@ final class Digitalisimo_AI_Post_Manage {
 		$post   = $plan['post'];
 		$id     = (int) $post->ID;
 		$action = (string) $entry['action'];
+		$core   = in_array( $action, array( 'trash', 'restore', 'restore_revision' ), true );
 		if ( 'trash' === $action ) {
-			$done = self::untrash( $id, (string) $entry['before']['post_status'] );
+			$done = self::untrash( $id, (string) $plan['back'] );
 		} elseif ( 'restore' === $action ) {
-			$done = function_exists( 'wp_trash_post' ) ? (bool) wp_trash_post( $id ) : false;
+			$done = (bool) self::unfiltered(
+				function () use ( $id ) {
+					return function_exists( 'wp_trash_post' ) ? wp_trash_post( $id ) : false;
+				}
+			);
 		} elseif ( 'restore_revision' === $action ) {
+			$keep_all = self::keep_revisions();
 			if ( function_exists( 'wp_save_post_revision' ) ) {
 				wp_save_post_revision( $id );
 			}
 			$done = wp_restore_post_revision( (int) $entry['before']['revision'] );
+			self::keep_revisions( $keep_all );
 			$done = $done && ! is_wp_error( $done );
 		} else {
 			$done = ! is_wp_error( self::write( $id, (array) $entry['before'] ) );
 		}
 		if ( ! $done ) {
 			return self::error( 'undo_failed', 'No pude dejarlo como estaba. Revísalo antes de repetir.', 500 );
+		}
+		if ( $core && array_key_exists( '_wp_page_template', (array) $entry['before'] ) ) {
+			// La plantilla que tenía (aunque el tema ya no la ofrezca), tal cual.
+			update_post_meta( $id, '_wp_page_template', wp_slash( (string) $entry['before']['_wp_page_template'] ) );
 		}
 		if ( function_exists( 'clean_post_cache' ) ) {
 			clean_post_cache( $id );
@@ -818,11 +1048,23 @@ final class Digitalisimo_AI_Post_Manage {
 				$text = $it . ' ya no pedirá contraseña' . ( 'publish' === $post->post_status ? ': ' . self::pron( $post ) . ' verá todo el mundo' : '' ) . '.';
 				break;
 			case 'trash':
+				if ( ! self::trash_on() ) {
+					return array(
+						'text'      => self::tidy( 'Voy a borrar para siempre ' . $it . '.' ),
+						'final'     => self::TRASH_OFF,
+						'undo'      => false,
+						'ack'       => true,
+						'ack_label' => 'Sí, entiendo que se borra para siempre.',
+						'details'   => array(),
+					);
+				}
 				$text = 'Voy a mandar ' . $it . ' a la papelera' . ( in_array( $post->post_status, array( 'publish', 'private' ), true ) ? ': deja de verse en tu sitio' : '' ) . '.';
 				$final = 'De la papelera se puede sacar si cambias de idea.';
 				break;
 			case 'restore':
-				$text = $it . ' sale de la papelera y vuelve como estaba: ' . self::status_word( (object) array( 'post_status' => $plan['back'], 'post_type' => $post->post_type ) ) . '.';
+				$text = $plan['expired']
+					? $it . ' sale de la papelera en borrador: estaba programada para publicarse ' . self::when( $plan['expired'] ) . ', que ya pasó. Queda lista para que la publiques o la programes otra vez.'
+					: $it . ' sale de la papelera y vuelve como estaba: ' . self::status_word( (object) array( 'post_status' => $plan['back'], 'post_type' => $post->post_type ) ) . '.';
 				break;
 			case 'delete':
 				return array(
@@ -874,6 +1116,9 @@ final class Digitalisimo_AI_Post_Manage {
 		if ( $live && ! in_array( $action, array( 'trash', 'draft', 'private', 'restore', 'image_text' ), true ) && false === strpos( $text, 'tu sitio' ) ) {
 			$text .= ' Ya está a la vista en tu sitio: el cambio se verá enseguida.';
 		}
+		if ( isset( $plan['reset_template'] ) ) {
+			$text .= ' Su plantilla ya no existe en tu tema: quedará con la plantilla normal.';
+		}
 		return array( 'text' => self::tidy( $text ), 'undo' => true, 'final' => $final, 'ack' => false, 'details' => array() );
 	}
 
@@ -888,7 +1133,9 @@ final class Digitalisimo_AI_Post_Manage {
 		$it     = self::phrase( $post );
 		switch ( (string) $entry['action'] ) {
 			case 'trash':
-				$how = 'fuera de la papelera, ' . self::status_word( (object) array( 'post_status' => $before['post_status'], 'post_type' => $post->post_type ) );
+				$how = $plan['expired']
+					? 'fuera de la papelera, en borrador (estaba programada para publicarse ' . self::when( $plan['expired'] ) . ', que ya pasó)'
+					: 'fuera de la papelera, ' . self::status_word( (object) array( 'post_status' => $plan['back'], 'post_type' => $post->post_type ) );
 				break;
 			case 'restore':
 				$how = 'de nuevo en la papelera';
@@ -925,6 +1172,7 @@ final class Digitalisimo_AI_Post_Manage {
 				$state = (object) array( 'post_status' => (string) ( $before['post_status'] ?? $post->post_status ), 'post_type' => $post->post_type, 'post_date_gmt' => (string) ( $before['post_date_gmt'] ?? $post->post_date_gmt ), 'post_date' => (string) ( $before['post_date'] ?? $post->post_date ) );
 				$how   = 'future' === $state->post_status ? 'programada para publicarse ' . self::when( self::post_time( $state ) ) : self::status_word( $state );
 				$pass  = (string) ( $before['post_password'] ?? $post->post_password );
+				$pass  = '' !== $pass ? 'x' : '';
 				if ( array_key_exists( 'post_password', $before ) ) {
 					$how .= '' !== $pass ? ', con su contraseña de antes' : ', sin contraseña';
 				}
@@ -967,6 +1215,9 @@ final class Digitalisimo_AI_Post_Manage {
 		}
 		$found = self::posts_like( $title, $types, $statuses );
 		$list  = $found['exact'] ? $found['exact'] : $found['like'];
+		if ( ! $found['exact'] && $found['more'] ) {
+			return self::error( 'too_many', 'Hay más de ' . self::SCAN . ' contenidos que se parecen a «' . self::clip( $title ) . '». Hace falta el título completo o una parte más larga para saber cuál es.' );
+		}
 		if ( 1 === count( $list ) ) {
 			return $list[0];
 		}
@@ -995,9 +1246,11 @@ final class Digitalisimo_AI_Post_Manage {
 		};
 		$exact = $keep( get_posts( $base + array( 'title' => $title ) ), true );
 		if ( $exact ) {
-			return array( 'exact' => $exact, 'like' => array() );
+			return array( 'exact' => $exact, 'like' => array(), 'more' => false );
 		}
-		return array( 'exact' => array(), 'like' => $keep( get_posts( $base + array( 's' => $title, 'search_columns' => array( 'post_title' ) ) ), false ) );
+		// Una más de las que se revisan: si llega, hay más parecidas de las que se pueden ver y se pide precisar.
+		$raw = get_posts( array( 'posts_per_page' => self::SCAN + 1 ) + $base + array( 's' => $title, 'search_columns' => array( 'post_title' ) ) );
+		return array( 'exact' => array(), 'like' => $keep( array_slice( (array) $raw, 0, self::SCAN ), false ), 'more' => count( (array) $raw ) > self::SCAN );
 	}
 
 	/** «La entrada «A» (publicada, del 3 de diciembre de 2026) y la página «A» (borrador…)». */
@@ -1119,7 +1372,53 @@ final class Digitalisimo_AI_Post_Manage {
 
 	/** La huella del contenido (para saber si alguien lo cambió después), sin guardar el texto. */
 	private static function hash( $post ) {
-		return md5( (string) ( $post->post_title ?? '' ) . "\0" . (string) ( $post->post_content ?? '' ) . "\0" . (string) ( $post->post_excerpt ?? '' ) );
+		$design = isset( $post->ID ) ? get_post_meta( (int) $post->ID, self::BUILDER_META, true ) : '';
+		$design = is_scalar( $design ) ? (string) $design : (string) wp_json_encode( $design );
+		return md5( (string) ( $post->post_title ?? '' ) . "\0" . (string) ( $post->post_content ?? '' ) . "\0" . (string) ( $post->post_excerpt ?? '' ) . "\0" . $design );
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Contraseñas en el registro.                                          */
+	/* ------------------------------------------------------------------ */
+
+	/** La contraseña nueva sólo como huella; la de antes, cifrada (para regresarla al deshacer). */
+	private static function seal_entry( array $entry ) {
+		if ( array_key_exists( 'post_password', $entry['before'] ) ) {
+			$entry['before']['post_password'] = self::seal( (string) $entry['before']['post_password'] );
+		}
+		if ( array_key_exists( 'post_password', $entry['after'] ) ) {
+			$entry['after']['post_password'] = self::fingerprint( (string) $entry['after']['post_password'] );
+		}
+		return $entry;
+	}
+
+	private static function secret_key() {
+		$salt = function_exists( 'wp_salt' ) ? wp_salt( 'auth' ) : ( defined( 'AUTH_KEY' ) ? AUTH_KEY : '' );
+		return hash( 'sha256', 'digitalisimo-post-manage|' . $salt, true );
+	}
+
+	private static function fingerprint( $password ) {
+		return '' === (string) $password ? '' : 'h:' . hash_hmac( 'sha256', (string) $password, self::secret_key() );
+	}
+
+	private static function seal( $password ) {
+		$password = (string) $password;
+		if ( '' === $password || ! function_exists( 'openssl_encrypt' ) ) {
+			return $password;
+		}
+		$iv  = random_bytes( 16 );
+		$box = openssl_encrypt( $password, 'aes-256-cbc', self::secret_key(), OPENSSL_RAW_DATA, $iv );
+		return false === $box ? $password : 'dgpm1:' . base64_encode( $iv . $box );
+	}
+
+	private static function unseal( $sealed ) {
+		$sealed = (string) $sealed;
+		if ( 0 !== strpos( $sealed, 'dgpm1:' ) || ! function_exists( 'openssl_decrypt' ) ) {
+			return $sealed;
+		}
+		$raw   = (string) base64_decode( substr( $sealed, 6 ), true );
+		$plain = strlen( $raw ) > 16 ? openssl_decrypt( substr( $raw, 16 ), 'aes-256-cbc', self::secret_key(), OPENSSL_RAW_DATA, substr( $raw, 0, 16 ) ) : false;
+		return false === $plain ? '' : $plain;
 	}
 
 	/* ------------------------------------------------------------------ */

@@ -21,6 +21,16 @@
  *   C14 deshacer no pisa un cambio posterior;
  *   C15 ninguna tarjeta lleva números de entradas o imágenes ni palabras técnicas;
  *   C16 las instrucciones nombran herramientas que existen (el nombre de «crear una página en blanco»).
+ * Revisión crítica del 2026-12-04 (sondas en WordPress real; fallan con 26cea3fb):
+ *   R1  papelera apagada: borrar para siempre con casilla, sin deshacer, y deshacer «sacarla» no la borra;
+ *   R2  plantilla que el tema ya no ofrece: pasa a la normal dentro del mismo cambio, avisado y con deshacer;
+ *   R3  programada en la papelera con su fecha vencida: sale en borrador (también al deshacer), nunca publicada;
+ *   R4  deshacer «borrador» o «privada» de algo programado la vuelve a programar;
+ *   R5  versiones de una página del constructor: el diseño cuenta para saber cuál es la anterior;
+ *   R6  sin poder publicar no se pone contraseña; R7 cambiar el estado no vuelve a filtrar el contenido y la biblioteca
+ *       no se lista a quien no sube archivos; R8 ninguna contraseña en claro en el registro;
+ *   R9  anotada destructiva para el MCP; R10 con más de cien títulos parecidos pide precisar;
+ *   R11 deshacer «quitar padre» no arma un círculo; R12 regresar una versión con el tope de versiones lleno.
  * Falla con el código de main 7e858ea4 (IA Tools 1.0.92). Uso: php tests/ia-assistant-contenido.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
@@ -41,20 +51,47 @@ function is_post_type_hierarchical( $t ) { return 'page' === $t; }
 function post_type_supports( $t, $f ) { return 'thumbnail' === $f && in_array( $t, array( 'post', 'page', 'product' ), true ); }
 function wp_basename( $p ) { return basename( (string) $p ); }
 function delete_post_meta( $id, $k ) { unset( $GLOBALS['meta'][ $id ][ $k ] ); return true; }
+// Los filtros de kses: activos para quien no tiene unfiltered_html (como kses_init()).
+$GLOBALS['kses'] = false;
+function has_filter( $hook, $cb = false ) { return 'content_save_pre' === $hook && $GLOBALS['kses'] ? 10 : false; }
+function kses_remove_filters() { $GLOBALS['kses'] = false; }
+function kses_init_filters() { $GLOBALS['kses'] = true; }
+function remove_filter( $hook, $cb, $prio = 10 ) { foreach ( $GLOBALS['hooks'][ $hook ] ?? array() as $i => $f ) if ( $f === $cb ) unset( $GLOBALS['hooks'][ $hook ][ $i ] ); return true; }
+// Como wp_update_post() del núcleo en lo que importa aquí: mezcla con la entrada guardada (también su plantilla), vuelve a
+// filtrar TODO el contenido si kses está activo, guarda, y DESPUÉS valida la plantilla (con $err, error con lo ya escrito;
+// sin él, la pasa a la normal); algo «programado» con fecha pasada se publica.
 function wp_update_post( $data, $err = false ) {
 	$id = (int) $data['ID'];
 	if ( ! isset( $GLOBALS['posts'][ $id ] ) ) return $err ? new WP_Error( 'invalid_post', 'No existe.' ) : 0;
-	foreach ( $data as $k => $v ) if ( ! in_array( $k, array( 'ID', 'edit_date' ), true ) ) $GLOBALS['posts'][ $id ]->$k = is_string( $v ) ? wp_unslash( $v ) : $v;
+	$p = $GLOBALS['posts'][ $id ];
+	foreach ( $data as $k => $v ) if ( ! in_array( $k, array( 'ID', 'edit_date', 'page_template' ), true ) ) $p->$k = is_string( $v ) ? wp_unslash( $v ) : $v;
+	if ( $GLOBALS['kses'] ) $p->post_content = preg_replace( '#<(iframe|script|form)\b.*?</\1>#is', '', (string) ( $p->post_content ?? '' ) );
+	if ( 'future' === $p->post_status && '' !== (string) ( $p->post_date_gmt ?? '' ) && strtotime( $p->post_date_gmt . ' UTC' ) <= time() ) $p->post_status = 'publish';
 	$GLOBALS['updated_posts'][] = $data;
+	$tpl = array_key_exists( 'page_template', $data ) ? (string) $data['page_template'] : (string) get_post_meta( $id, '_wp_page_template', true );
+	if ( '' !== $tpl ) {
+		$ok = 'default' === $tpl || isset( ( new Fake_Theme() )->get_page_templates( $p, $p->post_type )[ $tpl ] );
+		if ( ! $ok && $err ) return new WP_Error( 'invalid_page_template', 'Invalid page template.' );
+		$GLOBALS['meta'][ $id ]['_wp_page_template'] = $ok ? $tpl : 'default';
+	}
 	return $id;
 }
-function wp_trash_post( $id ) { $p = get_post( $id ); if ( ! $p || 'trash' === $p->post_status ) return false; $GLOBALS['meta'][ $id ]['_wp_trash_meta_status'] = $p->post_status; $p->post_status = 'trash'; return $p; }
+// Con la papelera apagada (EMPTY_TRASH_DAYS 0) wp_trash_post() borra para siempre.
+$GLOBALS['trash_days'] = 30;
+function wp_trash_post( $id ) {
+	$p = get_post( $id );
+	if ( ! $p || 'trash' === $p->post_status ) return false;
+	if ( ! $GLOBALS['trash_days'] ) return wp_delete_post( $id, true );
+	$GLOBALS['meta'][ $id ]['_wp_trash_meta_status'] = $p->post_status;
+	wp_update_post( array( 'ID' => $id, 'post_status' => 'trash' ) );
+	return $p;
+}
 function wp_untrash_post( $id ) {
 	$p = get_post( $id );
 	if ( ! $p || 'trash' !== $p->post_status ) return false;
 	$prev = $GLOBALS['meta'][ $id ]['_wp_trash_meta_status'] ?? 'draft';
 	// Como WordPress desde la 5.6: sale como borrador salvo que el filtro diga otra cosa.
-	$p->post_status = apply_filters( 'wp_untrash_post_status', 'draft', $id, $prev );
+	wp_update_post( array( 'ID' => $id, 'post_status' => apply_filters( 'wp_untrash_post_status', 'draft', $id, $prev ) ) );
 	unset( $GLOBALS['meta'][ $id ]['_wp_trash_meta_status'] );
 	return $p;
 }
@@ -72,19 +109,30 @@ function make_revision( $parent, $author, $when ) {
 	// La hora del sitio y la GMT, como las guarda WordPress (Ciudad de México: UTC-6).
 	$GLOBALS['posts'][ $id ]->post_modified     = $when;
 	$GLOBALS['posts'][ $id ]->post_modified_gmt = gmdate( 'Y-m-d H:i:s', strtotime( $when . ' UTC' ) + 6 * HOUR_IN_SECONDS );
+	// Como el constructor: la versión lleva su diseño.
+	if ( isset( $GLOBALS['meta'][ $parent ]['_elementor_data'] ) ) $GLOBALS['meta'][ $id ]['_elementor_data'] = $GLOBALS['meta'][ $parent ]['_elementor_data'];
 	return $id;
 }
+function _wp_put_post_revision( $post ) { return make_revision( (int) $post->ID, get_current_user_id(), gmdate( 'Y-m-d H:i:s', time() - 6 * HOUR_IN_SECONDS ) ); }
 function wp_save_post_revision( $id ) {
 	$p    = get_post( $id );
 	$last = array_values( wp_get_post_revisions( $id ) )[0] ?? null;
 	if ( $last && $last->post_title === $p->post_title && $last->post_content === $p->post_content && ( $last->post_excerpt ?? '' ) === ( $p->post_excerpt ?? '' ) ) return null;
-	return make_revision( $id, get_current_user_id(), gmdate( 'Y-m-d H:i:s', time() - 6 * HOUR_IN_SECONDS ) );
+	$new = make_revision( $id, get_current_user_id(), gmdate( 'Y-m-d H:i:s', time() - 6 * HOUR_IN_SECONDS ) );
+	// Como el núcleo: con un tope de versiones, guardar una borra las más viejas.
+	$keep = (int) apply_filters( 'wp_revisions_to_keep', $GLOBALS['rev_limit'] ?? -1, get_post( $id ) );
+	if ( $keep > 0 ) foreach ( array_slice( array_keys( wp_get_post_revisions( $id ) ), $keep ) as $old ) unset( $GLOBALS['posts'][ $old ] );
+	return $new;
 }
 function wp_restore_post_revision( $rid ) {
 	$r = get_post( $rid );
 	if ( ! $r || 'revision' !== $r->post_type ) return false;
 	$p = get_post( $r->post_parent );
-	foreach ( array( 'post_title', 'post_content', 'post_excerpt' ) as $k ) $p->$k = $r->$k ?? '';
+	$u = array( 'ID' => $p->ID );
+	foreach ( array( 'post_title', 'post_content', 'post_excerpt' ) as $k ) $u[ $k ] = $r->$k ?? '';
+	wp_update_post( $u );
+	// Como el constructor (wp_restore_post_revision): también regresa el diseño.
+	if ( isset( $GLOBALS['meta'][ $rid ]['_elementor_data'] ) ) $GLOBALS['meta'][ $p->ID ]['_elementor_data'] = $GLOBALS['meta'][ $rid ]['_elementor_data'];
 	wp_save_post_revision( $p->ID );
 	return $p->ID;
 }
@@ -95,8 +143,10 @@ $GLOBALS['users'] = array(
 	1 => array( 'name' => 'Ana Admin', 'caps' => array( 'edit_posts', 'edit_others_posts', 'publish_posts', 'upload_files', 'manage_options', 'read' ) ),
 	2 => array( 'name' => 'Eli Editora', 'caps' => array( 'edit_posts', 'read' ) ),
 	3 => array( 'name' => 'Sus Suscrita', 'caps' => array( 'read' ) ),
+	4 => array( 'name' => 'Aída Autora', 'caps' => array( 'edit_posts', 'publish_posts', 'read' ) ), // Publica, sin unfiltered_html.
 );
 $GLOBALS['options']['digitalisimo_ai_options'] = array( 'providers' => array( 'anthropic' => array( 'enabled' => 1, 'key' => KEY_ANTHROPIC, 'url' => '' ) ) );
+add_filter( 'digitalisimo_ai_post_manage_trash_on', function ( $on ) { return $on && $GLOBALS['trash_days'] > 0; } );
 add_filter( 'digitalisimo_ai_assistant_limits', function () { return array( 'per_minute' => 0, 'per_day' => 0, 'concurrent' => 1 ); } );
 if ( class_exists( 'Digitalisimo_AI_Post_Manage' ) ) {
 	Digitalisimo_AI_Post_Manage::init();
@@ -374,14 +424,168 @@ foreach ( $texts as $text ) {
 // Los nombres con «/» son Abilities; los de sólo guiones, nombres de herramienta (tool_name()) de las del constructor que
 // el Asistente usa siempre (BUILDER_BASE) o de las Abilities que las instrucciones nombran.
 preg_match_all( '/\bdigitalisimo-[a-z0-9-]+(?:\/[a-z0-9-]+)?/', $sys, $m );
-$abilities = array_values( array_unique( array_filter( $m[0], function ( $name ) { return false !== strpos( $name, '/' ); } ) ) );
+$named = array_values( array_unique( array_filter( $m[0], function ( $name ) { return false !== strpos( $name, '/' ); } ) ) );
 $known     = array( Digitalisimo_AI_Assistant_Tools::MORE_TOOL );
-foreach ( array_merge( Digitalisimo_AI_Assistant_Tools::BUILDER_BASE, $abilities ) as $ability ) {
+foreach ( array_merge( Digitalisimo_AI_Assistant_Tools::BUILDER_BASE, $named ) as $ability ) {
 	$known[] = Digitalisimo_AI_Assistant_Tools::tool_name( $ability );
 }
 foreach ( array_unique( $m[0] ) as $name ) {
 	check( false !== strpos( $name, '/' ) || in_array( $name, $known, true ), 'C16: «' . $name . '» de las instrucciones es una herramienta que existe' );
 }
 check( false !== strpos( $sys, 'créala con digitalisimo-create-page' ) && 'digitalisimo-create-page' === Digitalisimo_AI_Assistant_Tools::tool_name( 'elementor/create-page' ) && in_array( 'elementor/create-page', Digitalisimo_AI_Assistant_Tools::BUILDER_BASE, true ), 'C16: la página en blanco se crea con la herramienta del constructor (no con la del kit de ventas)' );
+
+
+/* ================= Revisión crítica del 2026-12-04 (sondas en WordPress real) ================= */
+$GLOBALS['user'] = 1;
+$mk = function ( array $d ) { return wp_insert_post( $d + array( 'post_type' => 'post', 'post_status' => 'publish', 'post_content' => 'x', 'post_date' => '2026-11-10 08:00:00', 'post_date_gmt' => '2026-11-10 14:00:00', 'post_password' => '', 'post_author' => 1, 'post_parent' => 0 ) ); };
+$gmt_in = function ( $secs ) { return array( 'post_date_gmt' => gmdate( 'Y-m-d H:i:s', time() + $secs ), 'post_date' => gmdate( 'Y-m-d H:i:s', time() + $secs - 6 * HOUR_IN_SECONDS ) ); };
+
+/* ---------------- R1: papelera apagada: borra para siempre, con casilla y sin deshacer ---------------- */
+$aviso = $mk( array( 'post_title' => 'Aviso temporal' ) );
+$GLOBALS['trash_days'] = 0;
+$a = $ask( array( 'action' => 'trash', 'post' => 'Aviso temporal' ) );
+check( null !== $a['card'] && 'destructive' === ( $a['card']['kind'] ?? '' ) && true === ( $a['card']['ack'] ?? null ) && false === ( $a['card']['undo'] ?? null ), 'R1: sin papelera, mandar a la papelera lleva casilla y no promete deshacer: ' . json_encode( $a['card'], JSON_UNESCAPED_UNICODE ) );
+check( 'En este sitio la papelera está apagada: se borra para siempre y no se puede deshacer.' === ( $a['card']['final'] ?? '' ) && false !== strpos( $a['card']['text'] ?? '', 'borrar para siempre la entrada «Aviso temporal»' ), 'R1: y lo dice claro: ' . ( $a['card']['text'] ?? '' ) . ' ' . ( $a['card']['final'] ?? '' ) );
+$r = $route( 'rest_confirm', $req( array( 'conversation' => $a['conv'], 'action' => $a['card']['id'] ?? '', 'decision' => 'approve' ) ) );
+check( is_wp_error( $r ) && null !== $P( $aviso ), 'R1: sin marcar la casilla no se borra' );
+$r = $yes( $a, true );
+check( 'ok' === ( $r['status'] ?? '' ) && null === $P( $aviso ) && '' === (string) ( $sent()['datos']['change_id'] ?? '' ) && false !== strpos( (string) ( $sent()['datos']['nota'] ?? '' ), 'no se puede deshacer' ), 'R1: con la casilla se borra y el resultado no ofrece deshacer: ' . json_encode( $sent(), JSON_UNESCAPED_UNICODE ) );
+$ab = wp_get_ability( 'digitalisimo-ia/post-manage' );
+check( 'apagada: mandar a la papelera borra para siempre' === ( $ab->execute( array( 'action' => 'search', 'post' => 'Precios' ) )['papelera'] ?? '' ), 'R1: search avisa que la papelera está apagada' );
+// Deshacer «sacar de la papelera» la mandaría de vuelta: sin papelera, eso la borraría.
+$GLOBALS['trash_days'] = 30;
+$volver = $mk( array( 'post_title' => 'Nota para volver' ) );
+$yes( $ask( array( 'action' => 'trash', 'post' => 'Nota para volver' ) ) );
+$yes( $ask( array( 'action' => 'restore', 'post' => 'Nota para volver' ) ) );
+$rid = $change();
+$GLOBALS['trash_days'] = 0;
+$u = $ask( array( 'action' => 'undo', 'change_id' => $rid ) );
+check( $no_card( $u ) && false !== strpos( $detail( $u ), 'papelera de este sitio está apagada' ) && 'publish' === $P( $volver )->post_status, 'R1: deshacer «sacar de la papelera» sin papelera no la borra: ' . $detail( $u ) );
+$GLOBALS['trash_days'] = 30;
+
+/* ---------------- R2: una plantilla que el tema ya no ofrece ---------------- */
+$old_tpl = 'plantilla-del-tema-anterior.php';
+$vieja1 = $mk( array( 'post_type' => 'page', 'post_title' => 'Vieja uno' ) );
+update_post_meta( $vieja1, '_wp_page_template', $old_tpl );
+$a = $ask( array( 'action' => 'draft', 'post' => 'Vieja uno' ) );
+check( false !== strpos( $a['card']['text'] ?? '', 'Su plantilla ya no existe en tu tema: quedará con la plantilla normal.' ), 'R2: la tarjeta avisa que pasa a la plantilla normal: ' . ( $a['card']['text'] ?? json_encode( $a['tool'], JSON_UNESCAPED_UNICODE ) ) );
+$r = $yes( $a );
+check( 'ok' === ( $r['status'] ?? '' ) && 'draft' === $P( $vieja1 )->post_status && 'default' === get_post_meta( $vieja1, '_wp_page_template', true ) && '' !== $change(), 'R2: el cambio se aplica entero (borrador y plantilla normal) y queda para deshacer: ' . json_encode( $r, JSON_UNESCAPED_UNICODE ) );
+list( , $r ) = $undo( $change() );
+check( 'publish' === $P( $vieja1 )->post_status && $old_tpl === get_post_meta( $vieja1, '_wp_page_template', true ), 'R2: deshacer la regresa publicada y con su plantilla de antes: ' . $P( $vieja1 )->post_status . ' ' . get_post_meta( $vieja1, '_wp_page_template', true ) );
+$vieja2 = $mk( array( 'post_type' => 'page', 'post_title' => 'Vieja dos', 'post_status' => 'draft' ) );
+update_post_meta( $vieja2, '_wp_page_template', $old_tpl );
+$r = $yes( $ask( array( 'action' => 'schedule', 'post' => 'Vieja dos', 'date' => '2040-03-01 09:00' ) ) );
+check( 'ok' === ( $r['status'] ?? '' ) && 'future' === $P( $vieja2 )->post_status && 'default' === get_post_meta( $vieja2, '_wp_page_template', true ), 'R2: programar también: ' . json_encode( $r, JSON_UNESCAPED_UNICODE ) );
+$vieja3 = $mk( array( 'post_type' => 'page', 'post_title' => 'Vieja tres' ) );
+update_post_meta( $vieja3, '_wp_page_template', $old_tpl );
+$a = $ask( array( 'action' => 'trash', 'post' => 'Vieja tres' ) );
+check( false !== strpos( $a['card']['text'] ?? '', 'quedará con la plantilla normal' ), 'R2: la papelera también lo avisa' );
+$yes( $a );
+list( , $r ) = $undo( $change() );
+check( 'publish' === $P( $vieja3 )->post_status && $old_tpl === get_post_meta( $vieja3, '_wp_page_template', true ), 'R2: y deshacer la papelera regresa su plantilla' );
+
+/* ---------------- R3: programada en la papelera cuya fecha ya pasó ---------------- */
+$prog1 = $mk( array( 'post_title' => 'Oferta programada uno', 'post_status' => 'future' ) + $gmt_in( 2 * HOUR_IN_SECONDS ) );
+$yes( $ask( array( 'action' => 'trash', 'post' => 'Oferta programada uno' ) ) );
+$P( $prog1 )->post_date_gmt = gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS ); // Pasó su fecha estando en la papelera.
+$a = $ask( array( 'action' => 'restore', 'post' => 'Oferta programada uno' ) );
+check( false !== strpos( $a['card']['text'] ?? '', 'sale de la papelera en borrador' ) && false !== strpos( $a['card']['text'], 'que ya pasó' ), 'R3: la tarjeta dice que sale en borrador porque su fecha pasó: ' . ( $a['card']['text'] ?? json_encode( $a['tool'], JSON_UNESCAPED_UNICODE ) ) );
+$yes( $a );
+check( 'draft' === $P( $prog1 )->post_status, 'R3: queda en borrador, no publicada: ' . $P( $prog1 )->post_status );
+$prog2 = $mk( array( 'post_title' => 'Oferta programada dos', 'post_status' => 'future' ) + $gmt_in( 2 * HOUR_IN_SECONDS ) );
+$yes( $ask( array( 'action' => 'trash', 'post' => 'Oferta programada dos' ) ) );
+$tid = $change();
+$P( $prog2 )->post_date_gmt = gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS );
+list( $u, $r ) = $undo( $tid );
+check( false !== strpos( $u['card']['text'] ?? '', 'en borrador' ) && 'draft' === $P( $prog2 )->post_status, 'R3: deshacer la papelera tampoco la publica: ' . ( $u['card']['text'] ?? '' ) . ' → ' . $P( $prog2 )->post_status );
+
+/* ---------------- R4: deshacer «borrador» o «privada» de algo programado ---------------- */
+foreach ( array( 'draft', 'private' ) as $act ) {
+	$lanz = $mk( array( 'post_title' => 'Lanzamiento ' . $act, 'post_status' => 'future' ) + $gmt_in( 2 * DAY_IN_SECONDS ) );
+	$date = $P( $lanz )->post_date_gmt;
+	$yes( $ask( array( 'action' => $act, 'post' => 'Lanzamiento ' . $act ) ) );
+	list( $u, $r ) = $undo( $change() );
+	check( null !== $u['card'] && 'future' === $P( $lanz )->post_status && $date === $P( $lanz )->post_date_gmt, 'R4: deshacer «' . $act . '» de una programada la vuelve a programar: ' . json_encode( $u['tool'], JSON_UNESCAPED_UNICODE ) );
+}
+
+/* ---------------- R5: versiones de una página del constructor ---------------- */
+$cons = $mk( array( 'post_type' => 'page', 'post_title' => 'Inicio del constructor', 'post_content' => 'Hola mundo' ) );
+update_post_meta( $cons, '_elementor_data', '[{"color":"rojo"}]' );
+$vr = make_revision( $cons, 1, '2026-12-01 09:00:00' );
+update_post_meta( $cons, '_elementor_data', '[{"color":"verde"}]' );
+$vv = make_revision( $cons, 2, '2026-12-02 10:00:00' );
+update_post_meta( $cons, '_elementor_data', '[{"color":"azul"}]' ); // Lo de ahora, sin versión propia (sólo cambió el diseño).
+$vers = $ab->execute( array( 'action' => 'search', 'post' => 'Inicio del constructor' ) )['entradas'][0]['versiones'] ?? array();
+check( 2 === count( $vers ) && false === ( $vers[0]['igual_a_la_de_ahora'] ?? null ), 'R5: una versión con otro diseño no es «igual a la de ahora»: ' . json_encode( $vers, JSON_UNESCAPED_UNICODE ) );
+$a = $ask( array( 'action' => 'restore_revision', 'post' => 'Inicio del constructor' ) );
+check( false !== strpos( $a['card']['text'] ?? '', 'que guardó Eli Editora' ), 'R5: «la anterior» es la de verdad anterior (la del diseño verde): ' . ( $a['card']['text'] ?? json_encode( $a['tool'], JSON_UNESCAPED_UNICODE ) ) );
+$r = $yes( $a );
+check( 'ok' === ( $r['status'] ?? '' ) && '[{"color":"verde"}]' === get_post_meta( $cons, '_elementor_data', true ), 'R5: regresa el diseño verde: ' . json_encode( $r, JSON_UNESCAPED_UNICODE ) );
+list( , $r ) = $undo( $change() );
+check( 'ok' === ( $r['status'] ?? '' ) && '[{"color":"azul"}]' === get_post_meta( $cons, '_elementor_data', true ), 'R5: deshacer regresa el diseño de antes (el azul, que no tenía versión): ' . json_encode( $r, JSON_UNESCAPED_UNICODE ) );
+
+/* ---------------- R6 y R7: quien no publica (y no tiene unfiltered_html) ---------------- */
+$mapa_html = '<p>Hola</p><iframe src="https://example.com/mapa"></iframe>';
+$mapa = $mk( array( 'post_title' => 'Entrada con mapa', 'post_content' => $mapa_html ) );
+$borr = $mk( array( 'post_title' => 'Borrador de Eli', 'post_status' => 'draft', 'post_author' => 2 ) );
+$GLOBALS['user'] = 2;
+$GLOBALS['kses'] = true;
+$a = $ask( array( 'action' => 'password', 'post' => 'Borrador de Eli', 'password' => 'Secreta-1' ) );
+check( $no_card( $a ) && 'denied' === ( $a['tool']['status'] ?? '' ) && '' === $P( $borr )->post_password, 'R6: sin poder publicar no pone contraseña (como la REST del núcleo): ' . json_encode( $a['tool'], JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['user'] = 4;
+$r = $yes( $ask( array( 'action' => 'draft', 'post' => 'Entrada con mapa' ) ) );
+check( 'draft' === $P( $mapa )->post_status && $mapa_html === $P( $mapa )->post_content, 'R7: pasar a borrador no le quita el mapa (no vuelve a filtrar el contenido): ' . json_encode( $P( $mapa )->post_content ) );
+list( , $r ) = $undo( $change() );
+check( 'publish' === $P( $mapa )->post_status && $mapa_html === $P( $mapa )->post_content && true === $GLOBALS['kses'], 'R7: deshacer tampoco, y los filtros vuelven como estaban' );
+$GLOBALS['user'] = 2;
+$found = $ab->execute( array( 'action' => 'search', 'image' => 'Fachada de la tienda' ) );
+check( ! isset( $found['imagenes'] ) && isset( $found['imagenes_nota'] ), 'R7: quien no sube archivos no ve la biblioteca al buscar: ' . json_encode( $found, JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['kses'] = false;
+$GLOBALS['user'] = 1;
+
+/* ---------------- R8: la contraseña no queda en claro en el registro ---------------- */
+$yes( $ask( array( 'action' => 'password', 'post' => 'Entrada con mapa', 'password' => 'Clave-Nueva-77' ) ) );
+$pid = $change();
+$yes( $ask( array( 'action' => 'remove_password', 'post' => 'Entrada con mapa' ) ) );
+$log = serialize( get_option( 'digitalisimo_ai_post_manage_changes' ) );
+check( false === strpos( $log, 'Clave-Nueva-77' ) && false === strpos( $log, 'Clientes2026' ), 'R8: ninguna contraseña queda en claro en el registro' );
+list( , $r ) = $undo( $change() );
+check( 'Clave-Nueva-77' === $P( $mapa )->post_password, 'R8: y deshacer regresa la de antes' );
+
+/* ---------------- R9: anotada destructiva para el MCP; en el Asistente, por acción ---------------- */
+$def = Digitalisimo_AI_Post_Manage::definition();
+check( true === ( $def['meta']['annotations']['destructive'] ?? null ) && 'write' === Digitalisimo_AI_Post_Manage::kind( 'destructive', 'digitalisimo-ia/post-manage', array( 'action' => 'schedule' ) ) && 'destructive' === Digitalisimo_AI_Post_Manage::kind( 'write', 'digitalisimo-ia/post-manage', array( 'action' => 'DELETE' ) ), 'R9: el MCP la ve destructiva; el Asistente, acción por acción' );
+
+/* ---------------- R11: deshacer «quitar padre» si después se armó al revés ---------------- */
+$alfa = $mk( array( 'post_type' => 'page', 'post_title' => 'Pagina Alfa' ) );
+$beta = $mk( array( 'post_type' => 'page', 'post_title' => 'Pagina Beta' ) );
+$P( $alfa )->post_parent = $beta;
+$yes( $ask( array( 'action' => 'remove_parent', 'post' => 'Pagina Alfa' ) ) );
+$c1 = $change();
+$yes( $ask( array( 'action' => 'parent', 'post' => 'Pagina Beta', 'parent' => 'Pagina Alfa' ) ) );
+$u = $ask( array( 'action' => 'undo', 'change_id' => $c1 ) );
+check( $no_card( $u ) && false !== strpos( $detail( $u ), 'una dentro de la otra' ) && 0 === (int) $P( $alfa )->post_parent && $alfa === (int) $P( $beta )->post_parent, 'R11: no se deshace si haría un círculo, y lo dice: ' . $detail( $u ) );
+
+/* ---------------- R12: regresar una versión con tope de versiones ---------------- */
+$tope = $mk( array( 'post_title' => 'Tope de versiones', 'post_content' => 'Versión C' ) );
+$vc = make_revision( $tope, 1, '2026-12-01 09:00:00' );
+$P( $tope )->post_content = 'Versión D';
+make_revision( $tope, 1, '2026-12-02 09:00:00' );
+$P( $tope )->post_content = 'Versión E (sin versión propia)';
+$GLOBALS['rev_limit'] = 2;
+$r = $yes( $ask( array( 'action' => 'restore_revision', 'post' => 'Tope de versiones', 'revision_id' => $vc ) ) );
+check( 'ok' === ( $r['status'] ?? '' ) && 'Versión C' === $P( $tope )->post_content, 'R12: con el tope lleno, regresar a la más vieja funciona (guardar la de ahora no la borra antes): ' . json_encode( $r, JSON_UNESCAPED_UNICODE ) );
+list( , $r ) = $undo( $change() );
+check( 'Versión E (sin versión propia)' === $P( $tope )->post_content, 'R12: y deshacer regresa lo que había, aunque no tuviera versión' );
+unset( $GLOBALS['rev_limit'] );
+
+/* ---------------- R10: más parecidas de las que se pueden revisar ---------------- */
+for ( $i = 1; $i <= 101; $i++ ) {
+	$mk( array( 'post_title' => 'Jornada ' . $i . ' de la liga local' ) );
+}
+$a = $ask( array( 'action' => 'trash', 'post' => 'liga local' ) );
+check( $no_card( $a ) && false !== strpos( $detail( $a ), 'Hay más de 100' ), 'R10: con más de cien parecidas pide precisar: ' . $detail( $a ) );
+check( false !== strpos( (string) ( $ab->execute( array( 'action' => 'search', 'post' => 'liga local' ) )['hay_mas'] ?? '' ), 'más de 100' ), 'R10: search también lo avisa' );
 
 echo "OK ia-assistant-contenido: {$checks} comprobaciones\n";
