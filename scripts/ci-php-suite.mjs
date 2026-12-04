@@ -1,8 +1,9 @@
-// Corre con el `php` del PATH las pruebas PHP del paso «Probar la suite» de un workflow (por defecto validate.yml):
-// el trabajo «PHP 7.4» de validate.yml y release.yml la usa para que la versión mínima que declaran los plugins corra
-// la misma lista que la CI con PHP 8.2, sin copiarla. También corre las pruebas Node de la lista que lanzan PHP (las que
-// leen PHP_BIN), con PHP_BIN=php; las demás de Node y las de Chrome no dependen de la versión de PHP y se quedan en el
-// trabajo principal. Corre todas aunque alguna falle, resume al final y sale 1 si falló alguna.
+// Corre con el `php` del PATH las pruebas PHP del paso «Probar la suite» de un workflow (por defecto validate.yml),
+// para probar con otra versión de PHP la misma lista que la CI corre con PHP 8.2, sin copiarla. Ningún trabajo de la
+// CI la usa desde que se quitó el de PHP 7.4 (2026-12-04); tests/repo-hygiene.mjs comprueba que siga leyendo la lista.
+// También corre las pruebas Node de la lista que lanzan PHP (las que leen PHP_BIN), con PHP_BIN=php; las demás de Node
+// y las de Chrome no dependen de la versión de PHP y se quedan en el trabajo principal. Corre todas aunque alguna
+// falle, resume al final y sale 1 si falló alguna.
 //
 // Con `--pendientes <archivo>`, las pruebas de esa lista (una ruta `tests/…` por línea; `#` comenta) se corren
 // igual pero se espera que fallen: son las que aún no corren con esta versión (la lista dice por qué). Si una ya
