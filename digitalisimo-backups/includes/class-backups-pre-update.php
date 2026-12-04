@@ -40,10 +40,15 @@ final class Digitalisimo_Backups_Pre_Update {
 	const AJAX_SKIP = 'digitalisimo_backups_pre_update_skip';
 	const NONCE = 'digitalisimo_backups_pre_update';
 	/**
-	 * Marca (`format`) del ajuste y del estado guardados desde que el respaldo previo viene apagado: sin ella, el ajuste
-	 * es de antes y no cuenta (todo `off`), y el estado puede retener actualizaciones que upgrade() libera una sola vez.
+	 * Marca (`format`) del ajuste guardado desde que el respaldo previo viene apagado: sin ella, el ajuste es de antes y no
+	 * cuenta (todo `off`).
 	 */
 	const FORMAT = 2;
+	/**
+	 * La puesta al día de upgrade() ya corrió (vale FORMAT). Va aparte del estado: cualquier escritura del estado antes de
+	 * upgrade() (REST «sin respaldo», un tick que anota un fallo) no debe parecer ya puesta al día (revisión de cdea7e67).
+	 */
+	const DONE = 'digitalisimo_backups_pre_update_off_done';
 	const TYPES = array( 'core' => 'WordPress (núcleo)', 'plugin' => 'Plugins', 'theme' => 'Temas' );
 	const MODES = array( 'all' => 'Manuales y automáticas', 'auto' => 'Sólo automáticas', 'off' => 'Nunca' );
 	/** Antigüedad máxima (horas) de un respaldo que evita hacer otro. */
@@ -121,6 +126,9 @@ final class Digitalisimo_Backups_Pre_Update {
 	}
 	/** Valida y guarda lo que llega (lo que falta conserva su valor). Un valor desconocido no cambia nada (400). */
 	public static function store( array $input ) {
+		// Lo de antes se suelta primero: prenderlo por REST antes de cualquier carga del escritorio no hereda las retenidas
+		// viejas (con ellas, el tope abriría al instante la ventana sin respaldo).
+		self::upgrade();
 		$settings = self::settings();
 		foreach ( array_keys( self::TYPES ) as $type ) {
 			if ( ! array_key_exists( $type, $input ) || null === $input[ $type ] || '' === $input[ $type ] ) continue;
@@ -165,12 +173,17 @@ final class Digitalisimo_Backups_Pre_Update {
 	 */
 	public static function upgrade() {
 		try {
+			if ( (int) Digitalisimo_Backups_Keys::get( self::DONE, 0 ) >= self::FORMAT ) return;
 			$saved = Digitalisimo_Backups_Keys::get( self::OPTION, false );
 			if ( is_array( $saved ) && $saved && (int) ( $saved['format'] ?? 0 ) < self::FORMAT ) {
 				Digitalisimo_Backups_Keys::put( self::OPTION, array_fill_keys( array_keys( self::TYPES ), 'off' ) + array( 'max_age' => self::settings()['max_age'], 'format' => self::FORMAT ) );
 			}
 			$state = Digitalisimo_Backups_Keys::get( self::STATE, false );
-			if ( is_array( $state ) && $state && (int) ( $state['format'] ?? 0 ) < self::FORMAT ) self::on_main( function() { self::release_held(); } );
+			if ( is_array( $state ) && $state ) self::on_main( function() { self::release_held(); } );
+			// Al final: si algo falló, se reintenta en la carga siguiente. En un sitio individual, con carga automática (se
+			// lee en cada carga del escritorio sin otra consulta).
+			if ( is_multisite() ) update_site_option( self::DONE, self::FORMAT );
+			else update_option( self::DONE, self::FORMAT, true );
 		} catch ( Throwable $e ) {
 			if ( function_exists( 'error_log' ) ) error_log( 'DIGITALÍSIMO Backups: antes de actualizar, apagado por omisión: ' . $e->getMessage() );
 		}
@@ -178,7 +191,7 @@ final class Digitalisimo_Backups_Pre_Update {
 	/**
 	 * Suelta lo que esperaba un respaldo previo: las automáticas retenidas o pospuestas (se vuelven a lanzar), la ventana
 	 * sin respaldo del tope y el fallo anotado; con eso desaparecen el aviso fijo, la franja y Salud del sitio. El trabajo
-	 * en curso se sigue mirando (termina y queda en el historial) pero ya no retiene nada. Deja el estado con la marca.
+	 * en curso se sigue mirando (termina y queda en el historial) pero ya no retiene nada.
 	 */
 	private static function release_held() {
 		$release = false;
@@ -193,13 +206,12 @@ final class Digitalisimo_Backups_Pre_Update {
 			$state['bypass_until'] = 0;
 			$state['bypass_reason'] = '';
 			$state['bypass_items'] = array();
-			$state['format'] = self::FORMAT;
 		} );
 		if ( $release ) self::release_auto();
 	}
 	private static function state() {
 		$saved = Digitalisimo_Backups_Keys::get( self::STATE, array() );
-		return array_merge( array( 'format' => self::FORMAT, 'job' => '', 'auto' => false, 'items' => array(), 'since' => 0, 'failure' => '', 'failed_at' => 0, 'fails' => 0, 'mailed_at' => 0, 'skip_until' => 0, 'skip_via' => '', 'skip_user' => 0, 'last_ok' => 0, 'last_file' => '', 'win_from' => 0, 'win_extra' => 0, 'bypass_until' => 0, 'bypass_reason' => '', 'bypass_items' => array() ), is_array( $saved ) ? $saved : array() );
+		return array_merge( array( 'job' => '', 'auto' => false, 'items' => array(), 'since' => 0, 'failure' => '', 'failed_at' => 0, 'fails' => 0, 'mailed_at' => 0, 'skip_until' => 0, 'skip_via' => '', 'skip_user' => 0, 'last_ok' => 0, 'last_file' => '', 'win_from' => 0, 'win_extra' => 0, 'bypass_until' => 0, 'bypass_reason' => '', 'bypass_items' => array() ), is_array( $saved ) ? $saved : array() );
 	}
 	private static function user() { return null !== self::$user ? (int) self::$user : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 ); }
 	/** En una red, el historial y la cola son del sitio principal: WP-CLI con `--url` de un subsitio también va allí. */
@@ -853,6 +865,13 @@ final class Digitalisimo_Backups_Pre_Update {
 		echo '<p>' . esc_html( self::summary( $settings ) ) . '</p>' . Digitalisimo_Backups::help_html( 'Viene apagado: en un sitio grande, cada actualización esperaría un respaldo completo. Si lo prendes, antes de actualizar WordPress, un plugin o un tema se crea un respaldo completo, salvo que ya haya uno reciente y válido. Las actualizaciones automáticas esperan a que termine; si falla, se posponen y llega un aviso por correo, y a las ' . (int) ( self::MAX_HOLD / 3600 ) . ' h de espera o tras ' . (int) self::MAX_FAILS . ' fallos seguidos se hacen igual, sin respaldo, con su aviso. Nunca esperan las actualizaciones menores de seguridad de WordPress, las que fuerza WordPress.org ni la del propio Backups. En las manuales, si el respaldo falla, se pregunta si seguir sin él. En una tienda conviene un respaldo reciente de 1 a 6 h.' );
 		if ( $status['fresh'] ) echo '<p class="description">Respaldo reciente válido: <strong>' . esc_html( $status['fresh']['file'] ) . '</strong> (' . esc_html( $status['fresh']['date'] ) . ').</p>';
 		if ( $status['job'] ) echo '<p class="notice notice-info inline">Respaldo previo en curso: ' . esc_html( (string) $status['job']['percent'] ) . ' % · ' . esc_html( (string) $status['job']['message'] ) . '</p>';
+		// Apagado: ni retenidas, ni la ventana sin respaldo, ni un fallo viejo con «Actualizar sin respaldo» (no espera nada).
+		if ( self::enabled( $settings ) ) self::panel_alerts( $status, $network );
+		echo '<details class="digitalisimo-backups-help digitalisimo-backups-pre-update-form"' . ( $open ? ' open' : '' ) . '><summary>Cambiar</summary><form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+		self::panel_form( $settings, $network );
+	}
+	/** Lo que espera un respaldo previo (con el respaldo previo prendido): retenidas, ventana sin respaldo, fallo, «sin respaldo». */
+	private static function panel_alerts( array $status, $network ) {
 		if ( $status['retained'] ) echo '<p class="notice notice-warning inline">Actualizaciones automáticas ' . ( $status['postponed'] ? 'pospuestas' : 'en espera del respaldo' ) . ': ' . esc_html( implode( ', ', $status['retained'] ) ) . '.</p>';
 		if ( '' !== $status['bypass_until'] ) echo '<p class="notice notice-error inline">Hasta ' . esc_html( $status['bypass_until'] ) . ' las actualizaciones automáticas se hacen sin respaldo previo (' . esc_html( $status['bypass_reason'] ) . ').</p>';
 		if ( '' !== $status['failure'] ) {
@@ -864,7 +883,9 @@ final class Digitalisimo_Backups_Pre_Update {
 			echo '<p><button class="button">Actualizar sin respaldo durante ' . (int) self::SKIP_MINUTES . ' minutos</button> <span class="description">Sólo las actualizaciones manuales; las automáticas siguen esperando un respaldo.</span></p></form></div>';
 		}
 		if ( '' !== $status['skip_until'] ) echo '<p class="notice notice-warning inline">Actualizaciones manuales sin respaldo previo hasta ' . esc_html( $status['skip_until'] ) . '.</p>';
-		echo '<details class="digitalisimo-backups-help digitalisimo-backups-pre-update-form"' . ( $open ? ' open' : '' ) . '><summary>Cambiar</summary><form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+	}
+	/** El formulario de «Cambiar», ya abierto su `<form>`. */
+	private static function panel_form( array $settings, $network ) {
 		wp_nonce_field( self::ACTION_SAVE );
 		echo '<input type="hidden" name="action" value="' . esc_attr( self::ACTION_SAVE ) . '"><input type="hidden" name="digitalisimo_backups_return" value="settings:pre-update">';
 		if ( $network ) echo '<input type="hidden" name="digitalisimo_backups_network" value="1">';

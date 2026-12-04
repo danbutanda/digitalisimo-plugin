@@ -595,14 +595,16 @@ automática, resultaba muy molesto, sobre todo en sitios pesados). La función s
 nada: las automáticas no se retienen, `upgrader_pre_download` y WP-CLI no esperan, el script de las pantallas de
 actualización no se carga y no hay aviso fijo, franja ni prueba de «Salud del sitio». La tarjeta lo dice en una línea:
 «Apagado: no se hace un respaldo antes de actualizar. Para prenderlo, abre «Cambiar» y elige cuándo.» Lo guardado desde
-este cambio lleva la marca `format` (2) en el ajuste y en el estado. **Puesta al día de una sola vez**
-(`upgrade()`, en `init` del escritorio, el cron y WP-CLI): un ajuste guardado antes, sin la marca, queda en `off` en los
+este cambio lleva la marca `format` (2) en el ajuste. **Puesta al día de una sola vez** (`upgrade()`, en `init` del
+escritorio, el cron y WP-CLI, y antes de guardar el ajuste por cualquier vía; la marca de que ya corrió es aparte,
+`digitalisimo_backups_pre_update_off_done`, para que una escritura del estado anterior a ella, como «sin respaldo» por
+REST, no la salte): un ajuste guardado antes, sin la marca, queda en `off` en los
 tres tipos aunque dijera `all` o `auto` (conserva `max_age`; mientras no corre, `settings()` ya lo lee como `off`), y un
 estado de antes libera las automáticas retenidas o pospuestas (vuelve a programar `wp_maybe_auto_update`), quita la
 ventana sin respaldo del tope y el fallo anotado, y con eso el aviso fijo. Un respaldo previo en curso no se cancela:
 termina y queda en el historial, sin retener nada. Un sitio que nunca guardó el ajuste no recibe uno (si no, al
 restaurar parecería tener configuración propia). Lo que se guarde después lleva la marca y no se vuelve a tocar; en una
-red, ajuste y estado son de la red (`sitemeta`). Apagar los tres tipos en Ajustes también suelta lo retenido. Restaurar
+red, ajuste y estado son de la red (`sitemeta`). Apagar los tres tipos en Ajustes también suelta lo retenido, y apagado la tarjeta no enseña retenidas, la ventana sin respaldo, un fallo viejo ni «Actualizar sin respaldo». Restaurar
 un respaldo de antes del cambio (de esta instalación) trae su ajuste sin la marca: se vuelve a apagar.
 
 **Respaldo reciente válido.** Completo, de esta instalación (de la red, en Multisite), creado aquí (no importado ni una

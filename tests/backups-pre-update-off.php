@@ -127,16 +127,19 @@ $off = array( 'core' => 'off', 'plugin' => 'off', 'theme' => 'off' );
 $hold_three = function() use ( $auto ) {
 	return array( $auto( 'core', array( 'current' => '6.9.1' ) ), $auto( 'plugin', array( 'plugin' => 'hello/hello.php', 'new_version' => '2.0' ) ), $auto( 'theme', array( 'theme' => 'twentytwentysix', 'new_version' => '1.2' ) ) );
 };
-/** El estado tal como lo dejaba la versión anterior: sin la marca `format`. */
+/** El ajuste o el estado tal como lo dejaba la versión anterior: sin la marca `format` y sin la puesta al día hecha. */
 $as_before = function( $name ) {
 	$value = Digitalisimo_Backups_Keys::get( $name, array() );
 	unset( $value['format'] );
 	Digitalisimo_Backups_Keys::put( $name, $value );
+	delete_option( 'digitalisimo_backups_pre_update_off_done' );
+	unset( $GLOBALS['digi']['site_options']['digitalisimo_backups_pre_update_off_done'] );
 };
 $clean = function() use ( $P, $J ) {
 	foreach ( $J::active() as $job ) $J::cancel( $job['id'] );
 	$J::tick();
-	foreach ( array( $P::OPTION, $P::STATE ) as $name ) { delete_option( $name ); unset( $GLOBALS['digi']['site_options'][ $name ] ); }
+	// Sin la marca de la puesta al día: como un sitio que viene de la versión anterior.
+	foreach ( array( $P::OPTION, $P::STATE, 'digitalisimo_backups_pre_update_off_done' ) as $name ) { delete_option( $name ); unset( $GLOBALS['digi']['site_options'][ $name ] ); }
 	$GLOBALS['single'] = array();
 	$GLOBALS['scripts'] = array();
 	$GLOBALS['digi']['multisite'] = false;
@@ -148,8 +151,10 @@ try {
 	$P::$cli = false;
 	$P::init();
 
-	// 1. Sin ajuste guardado: apagado en los tres tipos y ningún costo.
-	digi_assert( false === Digitalisimo_Backups_Keys::get( $P::OPTION, false ), 'La prueba no empezó sin ajuste guardado.' );
+	// 1. Sin ajuste guardado: apagado en los tres tipos y ningún costo. Una instalación nueva hace la puesta al día al
+	// cargar por primera vez el escritorio: sólo anota que ya corrió, sin guardar un ajuste.
+	$P::upgrade();
+	digi_assert( false === Digitalisimo_Backups_Keys::get( $P::OPTION, false ), 'La prueba no empezó sin ajuste guardado (o la puesta al día guardó uno).' );
 	digi_assert( $off + array( 'max_age' => 24 ) === $P::settings() && ! $P::enabled(), 'Sin ajuste guardado, el respaldo previo no está apagado: ' . json_encode( $P::settings() ) );
 	$start = microtime( true );
 	foreach ( $hold_three() as $decision ) digi_assert( true === $decision, 'Apagado, una actualización automática se retuvo.' );
@@ -246,7 +251,7 @@ try {
 	Digitalisimo_Backups_Keys::put( $P::STATE, array( 'auto' => true, 'items' => array( 'Plugin hello/hello.php 2.0' ), 'since' => time() - 3600, 'failure' => 'Sin espacio.', 'failed_at' => time() - 60, 'fails' => 1 ) );
 	$P::upgrade();
 	digi_assert( false === Digitalisimo_Backups_Keys::get( $P::OPTION, false ), 'La puesta al día guardó un ajuste donde no había (un sitio sin configuración propia la perdería al restaurar).' );
-	digi_assert( ! $P::service_status()['retained'] && 1 === $auto_runs() && $P::FORMAT === (int) Digitalisimo_Backups_Keys::get( $P::STATE, array() )['format'], 'Las pospuestas de un sitio sin ajuste guardado no se liberaron.' );
+	digi_assert( ! $P::service_status()['retained'] && 1 === $auto_runs() && $P::FORMAT === (int) get_option( $P::DONE ), 'Las pospuestas de un sitio sin ajuste guardado no se liberaron.' );
 	$clean();
 
 	// 7. Red: la puesta al día es de la red (sitemeta), aunque corra desde un subsitio.
@@ -264,6 +269,36 @@ try {
 	$P::store( $all );
 	$P::upgrade();
 	digi_assert( $all + array( 'max_age' => 48 ) === $P::settings(), 'En una red la puesta al día apagó otra vez lo que se prendió después.' );
+	$clean();
+
+	// 8. Revisión de cdea7e67: una escritura del estado antes de la puesta al día (REST «sin respaldo», un tick de REST que
+	// anota un fallo) no la salta. Si la saltara, al volver a prenderlo el tope abriría al instante la ventana sin respaldo.
+	Digitalisimo_Backups_Keys::put( $P::OPTION, $all + array( 'max_age' => 24 ) );
+	Digitalisimo_Backups_Keys::put( $P::STATE, array( 'auto' => true, 'items' => array( 'Plugin hello/hello.php 2.0' ), 'since' => time() - 50 * 3600 ) );
+	$P::service_skip( array( 'via' => 'rest' ) );
+	$P::upgrade();
+	$raw = Digitalisimo_Backups_Keys::get( $P::STATE, array() );
+	digi_assert( empty( $raw['auto'] ) && ! $raw['items'] && ! $raw['since'] && 1 === $auto_runs(), 'Una escritura del estado antes de la puesta al día dejó las retenidas de antes: ' . json_encode( $raw ) );
+	$P::store( $all );
+	$GLOBALS['mails'] = array();
+	$decision = $auto( 'plugin', array( 'plugin' => 'akismet/akismet.php', 'new_version' => '9' ) );
+	$status = $P::service_status();
+	digi_assert( false === $decision && '' === $status['bypass_until'] && ! $GLOBALS['mails'] && 1 === count( $active() ), 'Al volver a prenderlo se abrió la ventana sin respaldo o llegó un correo: ' . json_encode( array( $decision, $status['bypass_reason'], count( $GLOBALS['mails'] ) ) ) );
+	$clean();
+	// Lo mismo si lo vuelven a prender por REST antes de cualquier carga del escritorio: guardar hace antes la puesta al día.
+	Digitalisimo_Backups_Keys::put( $P::OPTION, $all + array( 'max_age' => 24 ) );
+	Digitalisimo_Backups_Keys::put( $P::STATE, array( 'auto' => true, 'items' => array( 'Plugin hello/hello.php 2.0' ), 'since' => time() - 50 * 3600 ) );
+	$P::service_skip( array( 'via' => 'rest' ) );
+	$P::store( $all );
+	$decision = $auto( 'plugin', array( 'plugin' => 'akismet/akismet.php', 'new_version' => '9' ) );
+	digi_assert( false === $decision && '' === $P::service_status()['bypass_until'] && ! $GLOBALS['mails'], 'Prenderlo por REST antes de la puesta al día abrió la ventana sin respaldo.' );
+	$clean();
+
+	// 9. Con todo apagado, la tarjeta no enseña retenidas, un fallo viejo ni «Actualizar sin respaldo».
+	Digitalisimo_Backups_Keys::put( $P::STATE, array( 'auto' => true, 'items' => array( 'Plugin hello/hello.php 2.0' ), 'since' => time() - 3600, 'failure' => 'Sin espacio.', 'failed_at' => time() - 60, 'fails' => 1, 'skip_until' => time() + 600, 'skip_user' => 0 ) );
+	$html = $panel();
+	foreach ( array( 'en espera del respaldo', 'pospuestas', 'Último respaldo previo fallido', 'Actualizar sin respaldo', 'sin respaldo previo hasta' ) as $needle ) digi_assert( false === strpos( $html, $needle ), 'Apagado, la tarjeta enseña «' . $needle . '».' );
+	digi_assert( false !== strpos( $html, 'Apagado: no se hace un respaldo antes de actualizar.' ), 'Apagado, la tarjeta no lo dice.' );
 	$clean();
 
 	echo "Respaldo antes de actualizar apagado por omisión: sin costo con todo en off, `all` guardado sigue igual, puesta al día de una sola vez (libera lo retenido sin cancelar el respaldo en curso) y red: OK\n";
