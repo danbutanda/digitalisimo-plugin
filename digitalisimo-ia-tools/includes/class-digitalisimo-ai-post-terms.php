@@ -176,7 +176,7 @@ final class Digitalisimo_AI_Post_Terms {
 			$match           = self::author_matches( $author, $type );
 			$out['autores']  = array_map(
 				function ( $user ) {
-					return array( 'nombre' => (string) $user->display_name, 'usuario' => (string) $user->user_login );
+					return array( 'nombre' => (string) $user->display_name, 'usuario' => (string) $user->user_nicename );
 				},
 				array_slice( $match, 0, 10 )
 			);
@@ -432,7 +432,7 @@ final class Digitalisimo_AI_Post_Terms {
 			// Si no se puede saber quién lo usa, se queda.
 			$users    = is_array( $objects ) ? array_diff( array_map( 'intval', $objects ), array( (int) $post->ID ) ) : array( -1 );
 			$children = get_terms( array( 'taxonomy' => $tax->name, 'parent' => (int) $term->term_id, 'hide_empty' => false, 'fields' => 'ids' ) );
-			if ( ! $users && ! ( is_array( $children ) && $children ) && ! in_array( (int) $term->term_id, $taxes[ $tax->name ]['before'] ?? array(), true ) ) {
+			if ( ! $users && ! ( is_array( $children ) && $children ) && ! in_array( (int) $term->term_id, $taxes[ $tax->name ]['before'] ?? array(), true ) && ! self::term_in_use_elsewhere( $term ) ) {
 				$drop[] = array( 'taxonomy' => $tax->name, 'term_id' => (int) $term->term_id, 'name' => (string) $term->name, 'tax' => $tax );
 			}
 		}
@@ -637,19 +637,52 @@ final class Digitalisimo_AI_Post_Terms {
 	}
 
 	/** Quienes pueden ser autores de ese tipo y coinciden con el nombre (exactos primero; si no hay, parecidos). */
+	/**
+	 * ¿Alguien empezó a usar el término fuera de las entradas? En un menú, con descripción o con datos propios (imagen,
+	 * SEO, plantillas): entonces deshacer no lo borra.
+	 */
+	private static function term_in_use_elsewhere( $term ) {
+		if ( isset( $term->description ) && '' !== trim( (string) $term->description ) ) {
+			return true;
+		}
+		if ( function_exists( 'get_term_meta' ) ) {
+			$meta = get_term_meta( (int) $term->term_id );
+			if ( is_array( $meta ) && $meta ) {
+				return true;
+			}
+		}
+		if ( ! function_exists( 'get_posts' ) ) {
+			return false;
+		}
+		$menu = get_posts( array( 'post_type' => 'nav_menu_item', 'post_status' => 'any', 'numberposts' => 1, 'fields' => 'ids', 'no_found_rows' => true, 'meta_query' => array( 'relation' => 'AND', array( 'key' => '_menu_item_type', 'value' => 'taxonomy' ), array( 'key' => '_menu_item_object_id', 'value' => (string) $term->term_id ) ) ) );
+		foreach ( (array) $menu as $id ) {
+			if ( 'nav_menu_item' === get_post_type( $id ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private static function author_matches( $name, $post_type ) {
 		$type  = get_post_type_object( $post_type );
-		$args  = array( 'capability' => array( self::cap( $type, 'edit_posts' ) ), 'number' => self::MAX_USERS, 'orderby' => 'display_name', 'fields' => array( 'ID', 'display_name', 'user_login', 'user_email', 'user_nicename' ) );
+		// Sin permiso para poner a otra persona como autor, la única opción es quien pregunta: así no se listan usuarios
+		// ajenos. Buscar por correo pide list_users, como la API de usuarios de WordPress.
+		$others = current_user_can( self::cap( $type, 'edit_others_posts' ) );
+		$emails = current_user_can( 'list_users' );
+		$args   = array( 'capability' => array( self::cap( $type, 'edit_posts' ) ), 'number' => self::MAX_USERS, 'orderby' => 'display_name', 'fields' => array( 'ID', 'display_name', 'user_login', 'user_email', 'user_nicename' ) );
+		if ( ! $others ) {
+			$args['include'] = array( (int) get_current_user_id() );
+		}
 		$key   = self::norm( $name );
 		$tight = str_replace( ' ', '', $key );
-		$pick  = function ( $users ) use ( $key, $tight ) {
+		$pick  = function ( $users ) use ( $key, $tight, $emails ) {
 			$exact = array();
 			$like  = array();
 			foreach ( (array) $users as $user ) {
 				if ( ! is_object( $user ) ) {
 					continue;
 				}
-				$fields = array_map( array( __CLASS__, 'norm' ), array( $user->display_name ?? '', $user->user_login ?? '', $user->user_email ?? '', $user->user_nicename ?? '' ) );
+				$fields = array_map( array( __CLASS__, 'norm' ), array( $user->display_name ?? '', $user->user_login ?? '', $emails ? ( $user->user_email ?? '' ) : '', $user->user_nicename ?? '' ) );
 				foreach ( $fields as $field ) {
 					if ( '' !== $field && ( $field === $key || str_replace( ' ', '', $field ) === $tight ) ) {
 						$exact[ (int) $user->ID ] = $user;
@@ -663,7 +696,7 @@ final class Digitalisimo_AI_Post_Terms {
 			}
 			return array_values( $exact ? $exact : $like );
 		};
-		$found = $pick( get_users( $args + array( 'search' => '*' . $name . '*', 'search_columns' => array( 'user_login', 'user_email', 'user_nicename', 'display_name' ) ) ) );
+		$found = $pick( get_users( $args + array( 'search' => '*' . $name . '*', 'search_columns' => $emails ? array( 'user_login', 'user_email', 'user_nicename', 'display_name' ) : array( 'user_login', 'user_nicename', 'display_name' ) ) ) );
 		return $found ? $found : $pick( get_users( $args ) );
 	}
 
@@ -672,12 +705,15 @@ final class Digitalisimo_AI_Post_Terms {
 		if ( 1 === count( $users ) ) {
 			return $users[0];
 		}
+		if ( ! $users && ! current_user_can( self::cap( get_post_type_object( $post_type ), 'edit_others_posts' ) ) ) {
+			return self::error( 'author_forbidden', 'Tu usuario no puede poner a otra persona como autor (eso lo puede hacer quien edita o administra el sitio).', 403 );
+		}
 		if ( ! $users ) {
 			return self::error( 'author_not_found', 'No encontré a nadie que se llame «' . self::clip( $name ) . '» y pueda ser autor en tu sitio (tiene que tener un usuario que pueda escribir).' );
 		}
 		$names = array();
 		foreach ( array_slice( $users, 0, 6 ) as $user ) {
-			$names[] = self::clip( (string) $user->display_name ) . ' (su usuario es ' . self::clip( (string) $user->user_login ) . ')';
+			$names[] = self::clip( (string) $user->display_name ) . ' (su usuario es ' . self::clip( (string) $user->user_nicename ) . ')';
 		}
 		return self::error( 'ambiguous_author', 'Hay ' . count( $users ) . ' personas que coinciden con «' . self::clip( $name ) . '»: ' . self::join( $names ) . '. Hace falta saber cuál es.' );
 	}

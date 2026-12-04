@@ -90,6 +90,8 @@ function get_users( $args = array() ) {
 	foreach ( $GLOBALS['users'] as $id => $u ) {
 		$caps = (array) ( $args['capability'] ?? array() );
 		if ( $caps && array_diff( $caps, $u['caps'] ) ) continue;
+		if ( isset( $args['include'] ) && ! in_array( (int) $id, array_map( 'intval', (array) $args['include'] ), true ) ) continue;
+		if ( isset( $args['search_columns'] ) && ! in_array( 'user_email', (array) $args['search_columns'], true ) && isset( $args['search'] ) && false !== strpos( $args['search'], '@' ) ) continue;
 		$out[] = (object) array( 'ID' => $id, 'display_name' => $u['name'], 'user_login' => $u['login'] ?? 'u' . $id, 'user_email' => $u['email'] ?? 'u' . $id . '@sitio.test', 'user_nicename' => $u['login'] ?? 'u' . $id );
 	}
 	return $out;
@@ -97,7 +99,7 @@ function get_users( $args = array() ) {
 function get_edit_post_link( $id, $ctx = 'display' ) { return 'https://sitio.test/wp-admin/post.php?post=' . (int) $id . '&action=edit'; }
 
 $GLOBALS['users'] = array(
-	1 => array( 'name' => 'Ana Admin', 'login' => 'ana', 'caps' => array( 'edit_posts', 'edit_others_posts', 'manage_categories', 'manage_options', 'read', 'edit_products', 'manage_product_terms' ) ),
+	1 => array( 'name' => 'Ana Admin', 'login' => 'ana', 'caps' => array( 'edit_posts', 'edit_others_posts', 'manage_categories', 'manage_options', 'read', 'edit_products', 'manage_product_terms', 'list_users' ) ),
 	2 => array( 'name' => 'Eli Editora', 'login' => 'eli', 'caps' => array( 'edit_posts', 'read' ) ),
 	3 => array( 'name' => 'Sus Suscrita', 'login' => 'sus', 'caps' => array( 'read' ) ),
 	4 => array( 'name' => 'YODeportivo', 'login' => 'yodeportivo', 'email' => 'redaccion@yodeportivo.test', 'caps' => array( 'edit_posts', 'read' ) ),
@@ -219,6 +221,17 @@ $ev   = $events( $route( 'rest_message', $req( array( 'message' => 'pon de autor
 $tool = $of( $ev, 'tool' );
 check( ! $of( $ev, 'confirm' ) && array() === $GLOBALS['executed'] && 'denied' === ( $tool[0]['message']['status'] ?? '' ) && 'permiso' === ( $sent()['motivo'] ?? '' ), 'X4: sin edit_others_posts no se cambia el autor a otra persona: ' . json_encode( $tool, JSON_UNESCAPED_UNICODE ) );
 check( false !== strpos( (string) $tool[0]['message']['detail'], 'autor' ) && 1 === (int) $GLOBALS['posts'][ $nota ]->post_author, 'X4: lo dice en llano y el autor sigue igual: ' . ( $tool[0]['message']['detail'] ?? '' ) );
+
+/* ---------------- X4b: sin edit_others_posts no se listan usuarios ajenos ni se buscan correos ---------------- */
+$tools_ab = wp_get_ability( 'digitalisimo-ia/post-terms' );
+$found    = $tools_ab ? $tools_ab->execute( array( 'action' => 'search', 'author' => 'YODeportivo' ) ) : null;
+check( is_array( $found ) && array() === ( $found['autores'] ?? array() ), 'X4b: quien no puede poner a otra persona como autor no ve usuarios ajenos al buscar: ' . json_encode( $found, JSON_UNESCAPED_UNICODE ) );
+$found    = $tools_ab ? $tools_ab->execute( array( 'action' => 'search', 'author' => 'redaccion@yodeportivo.test' ) ) : null;
+check( is_array( $found ) && array() === ( $found['autores'] ?? array() ), 'X4b: ni confirma correos: ' . json_encode( $found, JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['user'] = 1;
+$found    = $tools_ab ? $tools_ab->execute( array( 'action' => 'search', 'author' => 'redaccion@yodeportivo.test' ) ) : null;
+check( is_array( $found ) && 'YODeportivo' === ( $found['autores'][0]['nombre'] ?? '' ) && false === strpos( json_encode( $found ), 'redaccion@' ), 'X4b: quien administra sí encuentra por correo, sin que se repita el correo: ' . json_encode( $found, JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['user'] = 2;
 
 /* ---------------- X5: un nombre que coincide con varios ---------------- */
 $GLOBALS['user'] = 1;
