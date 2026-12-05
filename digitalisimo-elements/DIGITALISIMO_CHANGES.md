@@ -1,6 +1,6 @@
 # DIGITALÍSIMO Elements 4.3.0.191
 
-- @NEXT_ELEMENTS@ (los colores del sitio no se borran al cambiar uno; reporte urgente del dueño del 2026-12-04): `Settings_Merge::merge()` combina `system_colors`, `custom_colors`, `system_typography` y `custom_typography` del kit fila por fila (por `_id`): lo que una herramienta del MCP no manda se conserva, y `{"_id": "…", "_remove": true}` quita una fila propia (las del sistema no se quitan). Antes, mandar un solo color reemplazaba la lista entera.
+- 4.3.0.218 (los colores del sitio no se borran al cambiar uno; reporte urgente del dueño del 2026-12-04): `Settings_Merge::merge()` combina `system_colors`, `custom_colors`, `system_typography` y `custom_typography` del kit fila por fila (por `_id`): lo que una herramienta del MCP no manda se conserva, y `{"_id": "…", "_remove": true}` quita una fila propia (las del sistema no se quitan). Antes, mandar un solo color reemplazaba la lista entera.
 
   Pruebas: `tests/elements-mcp-settings.php` (tres comprobaciones nuevas) y `tests/ia-site-colores.php`.
 
