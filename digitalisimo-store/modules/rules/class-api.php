@@ -12,6 +12,13 @@ defined( 'ABSPATH' ) || exit;
 
 final class Api {
 	/**
+	 * Las acciones que escriben y respetan `dry_run` (simulan sin guardar nada). Antes de esta constante, `restore` y
+	 * `undo` no lo respetaban: se ejecutaban aunque llegara `dry_run` (revisión crítica del 2026-12-04). El MCP de
+	 * DIGITALÍSIMO Elements la mira antes de mandar una simulación de esas dos acciones.
+	 */
+	const SIMULATES = array( 'create', 'update', 'delete', 'restore', 'undo', 'import', 'settings' );
+
+	/**
 	 * Ejecuta una acción de la herramienta de reglas.
 	 *
 	 * @param string $action list, get, create, update, delete, restore, undo, changes, simulate, import, settings.
@@ -41,10 +48,10 @@ final class Api {
 				$rule = Rules::delete( $id, $dry );
 				return is_wp_error( $rule ) ? $rule : array( 'ok' => true, 'dry_run' => $dry, 'rule' => $rule, 'note' => sprintf( 'La regla queda en la papelera %d días (ya no cuenta); se puede restaurar o deshacer.', Rules::TRASH_DAYS ) );
 			case 'restore':
-				$rule = Rules::restore( $id );
-				return is_wp_error( $rule ) ? $rule : array( 'ok' => true, 'rule' => $rule );
+				$rule = Rules::restore( $id, $dry );
+				return is_wp_error( $rule ) ? $rule : array( 'ok' => true, 'dry_run' => $dry, 'rule' => $rule );
 			case 'undo':
-				return Rules::undo( isset( $input['change_id'] ) && is_string( $input['change_id'] ) ? $input['change_id'] : '' );
+				return Rules::undo( isset( $input['change_id'] ) && is_string( $input['change_id'] ) ? $input['change_id'] : '', $dry );
 			case 'changes':
 				$out = array();
 				foreach ( Rules::changes() as $change ) {

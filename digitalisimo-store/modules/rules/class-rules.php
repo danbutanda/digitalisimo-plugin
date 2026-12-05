@@ -239,16 +239,20 @@ final class Rules {
 	/**
 	 * Saca una regla de la papelera.
 	 *
-	 * @param string $id ID.
+	 * @param string $id      ID.
+	 * @param bool   $dry_run Sólo validar: responde cómo quedaría, sin guardar nada.
 	 * @return array|\WP_Error
 	 */
-	public static function restore( $id ) {
+	public static function restore( $id, $dry_run = false ) {
 		$rules = self::all();
 		if ( ! isset( $rules[ $id ] ) || empty( $rules[ $id ]['deleted'] ) ) {
 			return new \WP_Error( 'digitalisimo_store_rule_missing', 'Esa regla no está en la papelera.', array( 'status' => 404 ) );
 		}
 		$before                  = $rules[ $id ];
 		$rules[ $id ]['deleted'] = 0;
+		if ( $dry_run ) {
+			return $rules[ $id ];
+		}
 		self::write( $rules );
 		self::log_change( 'restore', $id, $before );
 		return $rules[ $id ];
@@ -288,7 +292,7 @@ final class Rules {
 	 * @param string $change_id ID del cambio.
 	 * @return array|\WP_Error
 	 */
-	public static function undo( $change_id ) {
+	public static function undo( $change_id, $dry_run = false ) {
 		$changes = self::changes();
 		foreach ( $changes as $i => $change ) {
 			if ( $change['id'] !== $change_id ) {
@@ -315,6 +319,10 @@ final class Rules {
 					return new \WP_Error( 'digitalisimo_store_rule_undo', 'No se pudo leer cómo estaba la regla.', array( 'status' => 500 ) );
 				}
 				$rules[ $change['rule'] ] = $before;
+			}
+			if ( $dry_run ) {
+				// Simulación: cómo quedaría la regla, sin guardarla ni marcar el cambio como deshecho.
+				return array( 'ok' => true, 'dry_run' => true, 'would_undo' => $change_id, 'action' => (string) $change['action'], 'rule' => $rules[ $change['rule'] ] );
 			}
 			self::write( $rules );
 			$changes[ $i ]['undone'] = time();

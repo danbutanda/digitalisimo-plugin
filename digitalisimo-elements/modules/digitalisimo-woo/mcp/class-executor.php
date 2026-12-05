@@ -29,6 +29,12 @@ final class Executor {
 	const CUSTOMER_ROLES = array( 'customer', 'subscriber' );
 
 	/**
+	 * Lo que puede hacer quien entra al escritorio a trabajar. Una cuenta con cualquiera de estas capacidades (por su
+	 * rol o dada a mano) no es «sólo un cliente», se llame como se llame su rol.
+	 */
+	const STAFF_CAPS = array( 'edit_posts', 'edit_pages', 'publish_posts', 'edit_others_posts', 'upload_files', 'moderate_comments', 'unfiltered_html', 'manage_options', 'manage_network', 'manage_sites', 'activate_plugins', 'install_plugins', 'edit_plugins', 'switch_themes', 'edit_theme_options', 'list_users', 'edit_users', 'create_users', 'delete_users', 'promote_users', 'remove_users', 'manage_woocommerce', 'view_woocommerce_reports', 'edit_products', 'edit_shop_orders', 'edit_shop_coupons' );
+
+	/**
 	 * La entrada de una herramienta de tienda por el MCP: lo que en el chat pide la casilla no se hace en la primera
 	 * llamada (`Mcp\Confirm`). Las guías de Skydropx llevan su propio código de un solo uso y van directo.
 	 *
@@ -70,7 +76,8 @@ final class Executor {
 		if ( true !== self::permission( $tool, $input ) || null !== self::customer_guard( $plan ) ) {
 			return null;
 		}
-		$who = null;
+		$plan['lost_variations'] = self::lost_variations( $plan );
+		$who                     = null;
 		if ( 'customer' === $plan['resource'] && null !== $plan['id'] ) {
 			$user = self::account( (int) $plan['id'] );
 			$who  = $user ? array( 'name' => (string) ( $user->display_name ?? '' ), 'login' => (string) ( $user->user_login ?? '' ), 'roles' => array_values( (array) ( $user->roles ?? array() ) ) ) : null;
@@ -83,9 +90,10 @@ final class Executor {
 	 * puede editar o borrar usuarios hacerlo con CUALQUIER cuenta, también la de un administrador.
 	 * - La contraseña de una cuenta no se cambia por aquí: nadie (ni un modelo) la escribe ni la ve; la persona elige la
 	 *   suya con el correo de restablecer.
-	 * - Borrar: sólo cuentas de cliente (`CUSTOMER_ROLES`), nunca la propia. Quien administra, edita o gestiona la
-	 *   tienda se quita desde Usuarios, donde se decide a quién pasa su contenido; así tampoco se va el último
-	 *   administrador.
+	 * - Borrar: sólo cuentas de cliente, nunca la propia. Una cuenta es de cliente si todos sus roles son de cliente
+	 *   (`CUSTOMER_ROLES`), no puede nada de lo que hace quien trabaja en el sitio (`STAFF_CAPS`, por su rol o porque se
+	 *   le dio a mano) y no administra la red. Quien administra, edita o gestiona la tienda se quita desde Usuarios,
+	 *   donde se decide a quién pasa su contenido; así tampoco se va el último administrador.
 	 * - Cambiarle el correo a una cuenta que no es de un cliente tampoco: con el correo se restablece la contraseña.
 	 *
 	 * @return \WP_Error|null
@@ -107,9 +115,7 @@ final class Executor {
 			// No existe (o no se puede saber): WooCommerce responde lo suyo.
 			return null;
 		}
-		$roles = array_values( array_map( 'strval', (array) ( $user->roles ?? array() ) ) );
-		$only  = (array) ( function_exists( 'apply_filters' ) ? apply_filters( 'digitalisimo_woo_mcp_customer_roles', self::CUSTOMER_ROLES ) : self::CUSTOMER_ROLES );
-		if ( $roles && ! array_diff( $roles, $only ) ) {
+		if ( self::is_customer_account( $user ) ) {
 			return null;
 		}
 		if ( 'delete' === $plan['action'] ) {
@@ -119,6 +125,61 @@ final class Executor {
 			return new \WP_Error( 'digitalisimo_woo_mcp_customer_role', 'Esa cuenta no es de un cliente: es de alguien que entra al escritorio del sitio. Su correo (con el que se restablece su contraseña) no se cambia desde la tienda: se cambia en Usuarios. No se cambió nada.', array( 'status' => 400 ) );
 		}
 		return null;
+	}
+
+	/**
+	 * Cuántas variaciones borraría WooCommerce con esta escritura: al cambiar el tipo de un producto variable a otro,
+	 * sus variaciones se borran para siempre (`WC_Post_Data::product_type_changed()`). Cuenta las de cada producto del
+	 * plan (uno, o los `update` de un lote) que hoy es variable y recibiría otro `type`.
+	 */
+	public static function lost_variations( array $plan ): int {
+		if ( 'product' !== $plan['resource'] || ! is_array( $plan['body'] ) || ! function_exists( 'wc_get_product' ) ) {
+			return 0;
+		}
+		$targets = array();
+		if ( 'update' === $plan['action'] && Delicate::retypes( $plan['body'] ) ) {
+			$targets[] = (int) $plan['id'];
+		} elseif ( 'batch' === $plan['action'] ) {
+			foreach ( is_array( $plan['body']['update'] ?? null ) ? $plan['body']['update'] : array() as $item ) {
+				if ( Delicate::retypes( $item ) && isset( $item['id'] ) && is_numeric( $item['id'] ) ) {
+					$targets[] = (int) $item['id'];
+				}
+			}
+		}
+		$lost = 0;
+		foreach ( array_unique( $targets ) as $id ) {
+			$product = $id > 0 ? wc_get_product( $id ) : null;
+			if ( is_object( $product ) && method_exists( $product, 'is_type' ) && $product->is_type( 'variable' ) && method_exists( $product, 'get_children' ) ) {
+				$lost += count( (array) $product->get_children() );
+			}
+		}
+		return $lost;
+	}
+
+	/**
+	 * ¿Esa cuenta es sólo de un cliente de la tienda? Por sus roles Y por lo que puede hacer: un rol «customer» al que se
+	 * le dio `manage_woocommerce`, o un rol propio con nombre de cliente y permisos de editor, no lo es.
+	 */
+	public static function is_customer_account( $user ): bool {
+		if ( ! is_object( $user ) ) {
+			return false;
+		}
+		$id    = (int) ( $user->ID ?? 0 );
+		$roles = array_values( array_map( 'strval', (array) ( $user->roles ?? array() ) ) );
+		$only  = (array) ( function_exists( 'apply_filters' ) ? apply_filters( 'digitalisimo_woo_mcp_customer_roles', self::CUSTOMER_ROLES ) : self::CUSTOMER_ROLES );
+		if ( ! $roles || array_diff( $roles, $only ) ) {
+			return false;
+		}
+		if ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'is_super_admin' ) && is_super_admin( $id ) ) {
+			return false;
+		}
+		$caps = isset( $user->allcaps ) && is_array( $user->allcaps ) ? $user->allcaps : array();
+		foreach ( self::STAFF_CAPS as $cap ) {
+			if ( ! empty( $caps[ $cap ] ) || ( function_exists( 'user_can' ) && user_can( $user, $cap ) ) ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** La cuenta de un usuario, o null. */

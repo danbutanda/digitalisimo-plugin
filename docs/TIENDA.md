@@ -678,7 +678,9 @@ Una devolución a tarjeta de regalo es saldo interno y se puede deshacer.
 Por el MCP, todo lo que estas herramientas cambian va en dos pasos (decisión del dueño del 2026-12-04; en el chat del
 Asistente cada cambio suyo pide la casilla): la primera llamada no hace nada y devuelve el aviso con un `confirm_code`
 de un solo uso (15 minutos); sólo la segunda, con el código, ejecuta. Leer y simular (`dry_run`) siguen en una llamada
-(`docs/ELEMENTS_MCP_WOO.md`, «Lo delicado: segundo paso»).
+(`docs/ELEMENTS_MCP_WOO.md`, «Lo delicado: segundo paso»). **Simular nunca escribe**: toda acción que escribe respeta
+`dry_run` (también `restore` y `undo` de las reglas, que antes se ejecutaban), y `tests/store-dry-run.php` compara el
+sitio entero antes y después de simular cada una.
 
 ### 4.6 Asistente
 

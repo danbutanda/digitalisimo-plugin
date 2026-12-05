@@ -12,7 +12,9 @@ defined( 'ABSPATH' ) || exit;
  * - borrar (a la papelera o para siempre): productos, variaciones, categorías, etiquetas, marcas, atributos y sus
  *   valores, clases de envío, reseñas, pedidos, notas y reembolsos de un pedido, clientes, cupones, zonas y formas de
  *   envío, clases y tasas de impuesto;
- * - un lote de productos o de cupones que borra;
+ * - un lote que borra, de lo que sea (productos, variaciones, cupones, tasas de impuesto);
+ * - mandar a la papelera sin usar `delete`: `status: trash` en un producto, un cupón o una reseña, suelto o en lote;
+ * - cambiar el tipo de un producto que tiene variaciones (WooCommerce las borra para siempre), suelto o en lote;
  * - deshacer un cambio (si fue crear algo, lo borra);
  * - registrar un reembolso (devuelva dinero o no) y marcar un pedido como reembolsado;
  * - cambiar una forma de pago (la cuenta que recibe los pagos, sus claves, sus textos), salvo sólo activarla o
@@ -42,17 +44,61 @@ final class Delicate {
 		'tax_rate'             => 'la tasa de impuesto',
 	);
 
+	/** Recursos con papelera a la que se llega también con `status: trash`. */
+	const TRASHABLE = array( 'product', 'coupon', 'review' );
+
+	/** Cómo se dice en plural lo que borra un lote. */
+	const MANY = array(
+		'product'   => array( 'un producto', 'productos' ),
+		'variation' => array( 'una variación', 'variaciones' ),
+		'coupon'    => array( 'un cupón', 'cupones' ),
+		'tax_rate'  => array( 'una tasa de impuesto', 'tasas de impuesto' ),
+	);
+
+	/** ¿Ese `status` manda a la papelera? */
+	public static function trashes( $data ): bool {
+		return is_array( $data ) && isset( $data['status'] ) && is_scalar( $data['status'] ) && 'trash' === strtolower( trim( (string) $data['status'] ) );
+	}
+
+	/** ¿Esos datos le cambian el tipo a un producto de modo que deje de tener variaciones? */
+	public static function retypes( $data ): bool {
+		return is_array( $data ) && isset( $data['type'] ) && is_scalar( $data['type'] ) && 'variable' !== strtolower( trim( (string) $data['type'] ) );
+	}
+
+	/**
+	 * Lo que esta escritura borra o tira sin llamarse `delete`: `deleted` (elementos que un lote borra para siempre),
+	 * `trashed` (los que manda a la papelera con `status: trash`) y `lost` (variaciones que WooCommerce borra para
+	 * siempre al cambiar el tipo de su producto; las cuenta `Executor::lost_variations()` y llegan en el plan).
+	 *
+	 * @return array{deleted:int,trashed:int,lost:int}
+	 */
+	public static function losses( array $plan ): array {
+		$action   = (string) $plan['action'];
+		$resource = (string) $plan['resource'];
+		$body     = is_array( $plan['body'] ) ? $plan['body'] : array();
+		$out      = array( 'deleted' => 0, 'trashed' => 0, 'lost' => max( 0, (int) ( $plan['lost_variations'] ?? 0 ) ) );
+		if ( 'batch' === $action ) {
+			$out['deleted'] = is_array( $body['delete'] ?? null ) ? count( $body['delete'] ) : ( empty( $body['delete'] ) ? 0 : 1 );
+			if ( in_array( $resource, self::TRASHABLE, true ) ) {
+				foreach ( is_array( $body['update'] ?? null ) ? $body['update'] : array() as $item ) {
+					$out['trashed'] += self::trashes( $item ) ? 1 : 0;
+				}
+			}
+		} elseif ( 'update' === $action && in_array( $resource, self::TRASHABLE, true ) && self::trashes( $body ) ) {
+			$out['trashed'] = 1;
+		}
+		return $out;
+	}
+
 	/** ¿Esta escritura pide el segundo paso? */
 	public static function needs( string $tool, array $plan ): bool {
 		$action   = (string) $plan['action'];
 		$resource = (string) $plan['resource'];
 		$body     = is_array( $plan['body'] ) ? $plan['body'] : array();
+		if ( in_array( $action, array( 'delete', 'undo' ), true ) || array_sum( self::losses( $plan ) ) > 0 ) {
+			return true;
+		}
 		switch ( $action ) {
-			case 'delete':
-			case 'undo':
-				return true;
-			case 'batch':
-				return in_array( $tool, array( 'products', 'coupons' ), true ) && ! empty( $body['delete'] );
 			case 'create':
 				return 'refund' === $resource;
 			case 'update':
@@ -87,6 +133,7 @@ final class Delicate {
 				'body'   => $plan['body'],
 				'change' => isset( $plan['entry'] ) && is_array( $plan['entry'] ) ? array( $plan['entry']['id'] ?? '', $plan['entry']['resource'] ?? '', $plan['entry']['action'] ?? '', $plan['entry']['item'] ?? null, $plan['entry']['parent'] ?? null ) : null,
 				'who'    => $who,
+				'lost'   => (int) ( $plan['lost_variations'] ?? 0 ),
 			),
 		);
 	}
@@ -101,11 +148,36 @@ final class Delicate {
 		if ( 'undo' === $action ) {
 			return array( 'Voy a deshacer un cambio que se hizo antes en tu tienda.', 'Si ese cambio fue crear algo, al deshacerlo se borra.', 'Sí, entiendo y quiero deshacerlo.', false );
 		}
+		$losses = self::losses( $plan );
+		$many   = self::MANY[ $resource ] ?? array( 'un elemento', 'elementos' );
+		$count  = static function ( int $n ) use ( $many ): string {
+			return 1 === $n ? $many[0] : $n . ' ' . $many[1];
+		};
+		$lost   = $losses['lost'] ? ( 1 === $losses['lost'] ? 'su variación se borra' : 'sus ' . $losses['lost'] . ' variaciones se borran' ) . ' para siempre: no se pueden recuperar' : '';
 		if ( 'batch' === $action ) {
-			$count = is_array( $body['delete'] ?? null ) ? count( $body['delete'] ) : 0;
-			$what  = 'coupons' === $tool ? ( 1 === $count ? 'un cupón' : $count . ' cupones' ) : ( 1 === $count ? 'un producto' : $count . ' productos' );
-			$rest  = count( (array) ( $body['create'] ?? array() ) ) + count( (array) ( $body['update'] ?? array() ) );
-			return array( 'Voy a borrar ' . $what . ' de tu tienda' . ( $rest ? ' y a crear o cambiar otros ' . $rest . ' en el mismo grupo' : '' ) . '.', 'Lo que se borra en grupo se borra para siempre: no se puede recuperar.', 'Sí, entiendo que se borra para siempre.', false );
+			$parts = array();
+			$final = array();
+			if ( $losses['deleted'] ) {
+				$parts[] = 'borrar ' . $count( $losses['deleted'] );
+				$final[] = 'Lo que se borra en grupo se borra para siempre: no se puede recuperar.';
+			}
+			if ( $losses['trashed'] ) {
+				$parts[] = 'mandar a la papelera ' . $count( $losses['trashed'] );
+				$final[] = 'Lo que va a la papelera se puede recuperar de ahí.';
+			}
+			if ( $losses['lost'] ) {
+				$parts[] = 'cambiar el tipo de productos que tienen variaciones';
+				$final[] = 'Al cambiar de tipo, ' . $lost . '.';
+			}
+			$rest = count( (array) ( $body['create'] ?? array() ) ) + count( (array) ( $body['update'] ?? array() ) ) - $losses['trashed'];
+			return array( 'Voy a ' . implode( ' y ', $parts ) . ' de tu tienda' . ( $rest > 0 ? ', y a crear o cambiar otros ' . $rest . ' en el mismo grupo' : '' ) . '.', implode( ' ', $final ), $losses['deleted'] || $losses['lost'] ? 'Sí, entiendo que se borra para siempre.' : 'Sí, entiendo que se borra.', false );
+		}
+		if ( 'update' === $action && ( $losses['trashed'] || $losses['lost'] ) ) {
+			$what = ( self::WORDS[ $resource ] ?? 'un elemento de tu tienda' ) . $id;
+			if ( $losses['trashed'] ) {
+				return array( 'Voy a mandar a la papelera ' . $what . ' de tu tienda' . ( $losses['lost'] ? ' y a cambiarle el tipo' : '' ) . '.', trim( 'Va a la papelera: de ahí se puede recuperar.' . ( $losses['lost'] ? ' Al cambiar de tipo, ' . $lost . '.' : '' ) ), $losses['lost'] ? 'Sí, entiendo que se borra para siempre.' : 'Sí, entiendo que se borra.', false );
+			}
+			return array( 'Voy a cambiar el tipo de ' . $what . ' a «' . substr( (string) preg_replace( '/[^a-z0-9_-]/i', '', (string) ( $body['type'] ?? '' ) ), 0, 40 ) . '».', 'Al dejar de ser un producto con variaciones, ' . $lost . '.', 'Sí, entiendo que se borran sus variaciones.', false );
 		}
 		if ( 'delete' === $action ) {
 			$permanent = ! empty( $plan['query']['force'] );

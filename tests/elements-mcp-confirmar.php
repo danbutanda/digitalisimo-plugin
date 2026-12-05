@@ -28,13 +28,19 @@
  *   E10 la primera respuesta lleva el texto y el aviso de la tarjeta;
  *   E11 en el chat nada cambia para la persona: tarjeta con casilla, sin casilla no se hace, con ella sí; el modelo no
  *       ve `confirm_code`; si algo cambió desde la tarjeta, no se hace; con un IA Tools anterior a este acuerdo, la
- *       tarjeta confirmada sigue valiendo.
+ *       tarjeta confirmada sigue valiendo;
+ *   E12 simular no escribe: con `dry_run` ninguna escritura de la tienda le pide nada a WooCommerce ni guarda nada, y
+ *       Hosting (que no simula) lo rechaza sin hacer nada.
+ * Borrar sin llamarse «borrar» también va en dos pasos (E2 y E9): un lote que borra en cualquier herramienta,
+ * `status: trash` en productos, cupones y reseñas, y cambiarle el tipo a un producto que tiene variaciones.
  * Falla con el código de 086d9bca (Elements 4.3.0.219): `Mcp\Confirm` no existe. Uso: php tests/elements-mcp-confirmar.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
 function rest_get_authenticated_app_password() { return null; }
 function wp_salt( $scheme = 'auth' ) { return 'sal-de-prueba'; }
 function get_current_blog_id() { return 1; }
+function user_can( $user, $cap ) { $id = is_object( $user ) ? (int) $user->ID : (int) $user; return in_array( $cap, $GLOBALS['users'][ $id ]['caps'] ?? array(), true ); }
+function is_super_admin( $id = null ) { return in_array( (int) $id, $GLOBALS['supers'] ?? array(), true ); }
 function add_option( $k, $v, $d = '', $autoload = null ) { if ( array_key_exists( $k, $GLOBALS['options'] ) ) return false; $GLOBALS['options'][ $k ] = $v; return true; }
 $GLOBALS['transients'] = array();
 
@@ -70,6 +76,16 @@ $GLOBALS['users'] = array(
 	8 => array( 'name' => 'Dora Dual', 'login' => 'dora', 'email' => 'dora@sitio.test', 'caps' => array( 'read' ), 'roles' => array( 1 => array( 'customer', 'editor' ) ) ),
 );
 $GLOBALS['rest'] = array();
+// Productos: el 40 y el 60 tienen variaciones (al cambiarles el tipo, WooCommerce las borra para siempre); el 50, no.
+class Fake_Product {
+	public $id, $type, $children;
+	public function __construct( $id, $type, array $children = array() ) { $this->id = $id; $this->type = $type; $this->children = $children; }
+	public function get_name() { return 'Producto ' . $this->id; }
+	public function is_type( $type ) { return $type === $this->type; }
+	public function get_children() { return $this->children; }
+}
+$GLOBALS['products'] = array( 40 => new Fake_Product( 40, 'variable', array( 41, 42, 43 ) ), 50 => new Fake_Product( 50, 'simple' ), 60 => new Fake_Product( 60, 'variable', array( 61 ) ) );
+function wc_get_product( $id ) { return $GLOBALS['products'][ (int) $id ] ?? false; }
 /** La REST de WooCommerce: anota la petición y responde bien. */
 function shop( $method, $route, $query, $body ) {
 	$GLOBALS['rest'][] = array( $method, $route, $query, $body );
@@ -93,7 +109,15 @@ class Digitalisimo_Hosting {
 	public static function mcp_update( $data ) { $GLOBALS['hosting'][] = array( 'update', $data ); return array( 'ok' => true, 'changed' => array_keys( (array) $data ) ); }
 }
 class Digitalisimo_Hosting_Provisioning {
-	public static function manual_payment( $service, $args ) { $GLOBALS['hosting'][] = array( 'manual-payment', $service, $args ); return array( 'ok' => true, 'method' => $args['method'], 'months' => $args['months'], 'amount' => $args['amount'], 'domain_renewal' => 'none' ); }
+	const SERVICES = array( 31 => array( 'domain' => 'cliente.mx', 'status' => 'active' ), 33 => array( 'domain' => 'baja.mx', 'status' => 'cancelled' ), 34 => array( 'domain' => 'otro.mx', 'status' => 'active' ) );
+	public static function is_service( $id ) { return isset( self::SERVICES[ (int) $id ] ); }
+	public static function svc( $id, $key ) { return self::SERVICES[ (int) $id ][ $key ] ?? ''; }
+	public static function manual_payment( $service, $args ) {
+		if ( ! self::is_service( $service ) ) return new WP_Error( 'digitalisimo_hosting_service', 'No existe ese servicio.', array( 'status' => 404 ) );
+		if ( 'cancelled' === self::svc( $service, 'status' ) ) return new WP_Error( 'digitalisimo_hosting_service', 'El servicio está dado de baja: no se registra un pago.', array( 'status' => 400 ) );
+		$GLOBALS['hosting'][] = array( 'manual-payment', $service, $args );
+		return array( 'ok' => true, 'method' => $args['method'], 'months' => $args['months'], 'amount' => $args['amount'], 'domain_renewal' => 'none' );
+	}
 }
 class Digitalisimo_Hosting_Products {
 	public static function mark( $product, $tld, $kind ) { $GLOBALS['hosting'][] = array( 'mark', $product, $tld, $kind ); return array( 'ok' => true ); }
@@ -267,10 +291,43 @@ foreach ( array(
 	$GLOBALS['rest'] = array();
 }
 
+// Borrar sin llamarse «borrar» (revisión crítica del 2026-12-04): un lote que borra en cualquier herramienta, mandar a
+// la papelera con `status: trash` y cambiarle el tipo a un producto que tiene variaciones.
+foreach ( array(
+	array( 'store-settings', array( 'action' => 'batch', 'resource' => 'tax_rate', 'force' => true, 'data' => array( 'delete' => array( 1, 2, 3 ) ) ), '3 tasas de impuesto', 'para siempre' ),
+	array( 'products', array( 'action' => 'batch', 'resource' => 'variation', 'product_id' => 40, 'force' => true, 'data' => array( 'delete' => array( 41, 42 ) ) ), '2 variaciones', 'para siempre' ),
+	array( 'products', array( 'action' => 'update', 'product_id' => 50, 'data' => array( 'status' => 'trash' ) ), 'papelera el producto 50', 'se puede recuperar' ),
+	array( 'products', array( 'action' => 'batch', 'data' => array( 'update' => array( array( 'id' => 50, 'status' => 'trash' ), array( 'id' => 51, 'status' => 'trash' ) ) ) ), 'papelera 2 productos', 'se puede recuperar' ),
+	array( 'coupons', array( 'action' => 'update', 'coupon_id' => 8, 'data' => array( 'status' => 'trash' ) ), 'papelera el cupón 8', 'se puede recuperar' ),
+	array( 'coupons', array( 'action' => 'batch', 'data' => array( 'update' => array( array( 'id' => 8, 'status' => 'trash' ) ) ) ), 'papelera un cupón', 'se puede recuperar' ),
+	array( 'catalog', array( 'action' => 'update', 'resource' => 'review', 'review_id' => 6, 'data' => array( 'status' => 'trash' ) ), 'papelera la reseña 6', 'se puede recuperar' ),
+	array( 'products', array( 'action' => 'update', 'product_id' => 40, 'data' => array( 'type' => 'simple' ) ), 'tipo de el producto 40 a «simple»', 'sus 3 variaciones se borran para siempre' ),
+	array( 'products', array( 'action' => 'batch', 'data' => array( 'update' => array( array( 'id' => 40, 'type' => 'simple' ), array( 'id' => 50, 'type' => 'simple' ), array( 'id' => 60, 'type' => 'external' ) ) ) ), 'cambiar el tipo de productos que tienen variaciones', 'sus 4 variaciones se borran para siempre' ),
+	array( 'products', array( 'action' => 'update', 'product_id' => 60, 'data' => array( 'type' => 'simple', 'status' => 'trash' ) ), 'papelera el producto 60', 'su variación se borra para siempre' ),
+) as $case ) {
+	$GLOBALS['rest'] = array();
+	$r1 = woo( $case[0], $case[1] );
+	check( asks( $r1 ) && array() === wrote() && false !== strpos( (string) $r1['text'], $case[2] ) && false !== strpos( (string) $r1['final'], $case[3] ), 'E2: ' . $case[0] . ' ' . json_encode( $case[1], JSON_UNESCAPED_UNICODE ) . ' pregunta antes y lo dice en llano: ' . tj( $r1 ) );
+	$r2 = woo( $case[0], $case[1] + array( 'confirm_code' => code_of( $r1 ) ) );
+	check( done( $r2 ) && 1 === count( wrote() ), 'E2: y con su código se hace: ' . tj( $r2 ) );
+}
+$GLOBALS['rest'] = array();
+// Cuántas variaciones se pierden es parte de lo confirmado: si el producto gana una, el código ya no vale.
+$in = array( 'action' => 'update', 'product_id' => 40, 'data' => array( 'type' => 'simple' ) );
+$r1 = woo( 'products', $in );
+$GLOBALS['products'][40]->children[] = 44;
+$bad = woo( 'products', $in + array( 'confirm_code' => code_of( $r1 ) ) );
+check( asks( $r1 ) && rejected( $bad ) && array() === wrote(), 'E2: si el producto ya no tiene las mismas variaciones, el código no sirve: ' . tj( $bad ) );
+array_pop( $GLOBALS['products'][40]->children );
+
 /* ---------------- E3: lo que no lleva casilla sigue en una llamada ---------------- */
 foreach ( array(
 	array( 'products', array( 'action' => 'update', 'product_id' => 40, 'data' => array( 'regular_price' => '99' ) ) ),
 	array( 'products', array( 'action' => 'create', 'data' => array( 'name' => 'Lámpara' ) ) ),
+	array( 'products', array( 'action' => 'update', 'product_id' => 50, 'data' => array( 'type' => 'external' ) ) ),
+	array( 'products', array( 'action' => 'update', 'product_id' => 40, 'data' => array( 'type' => 'variable', 'status' => 'draft' ) ) ),
+	array( 'products', array( 'action' => 'batch', 'data' => array( 'update' => array( array( 'id' => 50, 'type' => 'grouped' ), array( 'id' => 40, 'status' => 'private' ) ) ) ) ),
+	array( 'catalog', array( 'action' => 'update', 'resource' => 'review', 'review_id' => 6, 'data' => array( 'status' => 'hold' ) ) ),
 	array( 'products', array( 'action' => 'batch', 'data' => array( 'update' => array( array( 'id' => 40, 'regular_price' => '90' ) ) ) ) ),
 	array( 'catalog', array( 'action' => 'create', 'data' => array( 'name' => 'Ofertas' ) ) ),
 	array( 'orders', array( 'action' => 'update', 'order_id' => 12, 'data' => array( 'status' => 'completed' ) ) ),
@@ -327,6 +384,24 @@ $r = woo( 'customers', array( 'action' => 'delete', 'customer_id' => 9, 'force' 
 check( is_wp_error( $r ) && 'digitalisimo_woo_mcp_customer_role' === $r->get_error_code(), 'E4: una cuenta sin rol en este sitio no es de un cliente' );
 $r1 = woo( 'customers', array( 'action' => 'delete', 'customer_id' => 5, 'force' => true ) );
 check( asks( $r1 ), 'E4: la cuenta de un suscriptor sí se puede borrar (con su segundo paso)' );
+// No basta el nombre del rol: cuenta lo que la cuenta puede hacer (un permiso dado a mano, o quien administra la red).
+$GLOBALS['users'][10] = array( 'name' => 'Cora Con Poder', 'login' => 'cora', 'email' => 'cora@correo.test', 'caps' => array( 'read', 'manage_woocommerce' ), 'roles' => array( 1 => array( 'customer' ) ) );
+$GLOBALS['users'][11] = array( 'name' => 'Edu Escribe', 'login' => 'edu', 'email' => 'edu@correo.test', 'caps' => array( 'read', 'edit_posts' ), 'roles' => array( 1 => array( 'subscriber' ) ) );
+$GLOBALS['users'][12] = array( 'name' => 'Rex de la Red', 'login' => 'rex', 'email' => 'rex@correo.test', 'caps' => array( 'read' ), 'roles' => array( 1 => array( 'customer' ) ) );
+foreach ( array( 10 => 'un «cliente» que puede administrar la tienda', 11 => 'un «suscriptor» que puede escribir entradas' ) as $id => $who ) {
+	$GLOBALS['rest'] = array();
+	$r = woo( 'customers', array( 'action' => 'delete', 'customer_id' => $id, 'force' => true ) );
+	check( is_wp_error( $r ) && 'digitalisimo_woo_mcp_customer_role' === $r->get_error_code() && array() === $GLOBALS['rest'], 'E4: no se borra la cuenta de ' . $who . ': ' . tj( $r ) );
+	$r = woo( 'customers', array( 'action' => 'update', 'customer_id' => $id, 'data' => array( 'email' => 'ajeno@otro.test' ) ) );
+	check( is_wp_error( $r ) && 'digitalisimo_woo_mcp_customer_role' === $r->get_error_code() && array() === $GLOBALS['rest'], 'E4: ni se le cambia el correo' );
+}
+check( asks( woo( 'customers', array( 'action' => 'delete', 'customer_id' => 12, 'force' => true ) ) ), 'E4: un cliente sin más permisos sí se puede borrar' );
+$GLOBALS['multisite'] = true;
+$GLOBALS['supers']    = array( 12 );
+$r = woo( 'customers', array( 'action' => 'delete', 'customer_id' => 12, 'force' => true ) );
+check( is_wp_error( $r ) && 'digitalisimo_woo_mcp_customer_role' === $r->get_error_code() && array() === $GLOBALS['rest'], 'E4: quien administra la red no es un cliente, tenga el rol que tenga: ' . tj( $r ) );
+$GLOBALS['multisite'] = false;
+$GLOBALS['supers']    = array();
 // La contraseña, nunca.
 foreach ( array( 3 => 'un cliente', 4 => 'un administrador', 1 => 'la propia' ) as $id => $who ) {
 	$GLOBALS['rest'] = array();
@@ -353,8 +428,14 @@ $GLOBALS['rest'] = array();
 /* ---------------- E5: Hosting ---------------- */
 $in = array( 'action' => 'manual-payment', 'service' => 31, 'months' => 12, 'method' => 'transfer', 'amount' => '1800', 'request_id' => 'pago-31-a' );
 $r1 = Hosting::call( 'settings', $in );
-check( asks( $r1 ) && array() === $GLOBALS['hosting'] && false !== strpos( (string) $r1['text'], 'registrar un pago que recibiste por otro lado de $1800' ) && false !== strpos( (string) $r1['text'], 'un año' ) && 'Sí, ya recibí ese pago.' === $r1['confirm_label'], 'E5: registrar un pago manual no se hace a la primera y dice cuánto y por cuánto tiempo: ' . tj( $r1 ) );
-$bad = Hosting::call( 'settings', array( 'service' => 32, 'confirm_code' => code_of( $r1 ) ) + $in );
+check( asks( $r1 ) && array() === $GLOBALS['hosting'] && false !== strpos( (string) $r1['text'], 'registrar un pago que recibiste por otro lado de $1800' ) && false !== strpos( (string) $r1['text'], 'un año' ) && false !== strpos( (string) $r1['text'], '«cliente.mx» (servicio 31)' ) && 'Sí, ya recibí ese pago.' === $r1['confirm_label'], 'E5: registrar un pago manual no se hace a la primera y dice cuánto, de qué servicio y por cuánto tiempo: ' . tj( $r1 ) );
+// Un servicio que no existe (o dado de baja) no se confirma: responde el error de Hosting, sin código.
+$codes_before = count( $GLOBALS['transients'] );
+foreach ( array( 32 => 'No existe ese servicio', 33 => 'dado de baja' ) as $missing => $says ) {
+	$r = Hosting::call( 'settings', array( 'service' => $missing ) + $in );
+	check( is_wp_error( $r ) && 'digitalisimo_hosting_service' === $r->get_error_code() && false !== strpos( $r->get_error_message(), $says ) && array() === $GLOBALS['hosting'] && $codes_before === count( $GLOBALS['transients'] ), 'E5: el servicio ' . $missing . ' no se confirma: ' . tj( $r ) );
+}
+$bad = Hosting::call( 'settings', array( 'service' => 34, 'confirm_code' => code_of( $r1 ) ) + $in );
 check( rejected( $bad ) && array() === $GLOBALS['hosting'], 'E5: el código de un servicio no sirve para otro: ' . tj( $bad ) );
 $r1 = Hosting::call( 'settings', $in );
 $r2 = Hosting::call( 'settings', $in + array( 'confirm_code' => code_of( $r1 ) ) );
@@ -508,7 +589,7 @@ foreach ( Woo_Tools::RESOURCES as $resource => $def ) {
 			$variants = array( $input + array( 'force' => true ) );
 			if ( $def['trash'] ) $variants[] = $input;
 		} elseif ( 'batch' === $action ) {
-			$variants = 'setting' === $resource ? array( $input + array( 'data' => array( 'update' => array( array( 'id' => 'woocommerce_currency', 'value' => 'MXN' ) ) ) ) ) : array( $input + array( 'data' => array( 'update' => array( array( 'id' => 5, 'name' => 'x' ) ) ) ), $input + array( 'data' => array( 'create' => array( array( 'name' => 'x' ) ) ) ), $input + array( 'force' => true, 'data' => array( 'delete' => array( 5, 6 ) ) ), $input + array( 'force' => true, 'data' => array( 'update' => array( array( 'id' => 5, 'name' => 'x' ) ), 'delete' => array( 6 ) ) ) );
+			$variants = 'setting' === $resource ? array( $input + array( 'data' => array( 'update' => array( array( 'id' => 'woocommerce_currency', 'value' => 'MXN' ) ) ) ) ) : array( $input + array( 'data' => array( 'update' => array( array( 'id' => 5, 'name' => 'x' ) ) ) ), $input + array( 'data' => array( 'create' => array( array( 'name' => 'x' ) ) ) ), $input + array( 'force' => true, 'data' => array( 'delete' => array( 5, 6 ) ) ), $input + array( 'force' => true, 'data' => array( 'update' => array( array( 'id' => 5, 'name' => 'x' ) ), 'delete' => array( 6 ) ) ), $input + array( 'data' => array( 'update' => array( array( 'id' => 5, 'status' => 'trash' ), array( 'id' => 6, 'name' => 'x' ) ) ) ), $input + array( 'data' => array( 'update' => array( array( 'id' => 40, 'type' => 'simple' ), array( 'id' => 50, 'type' => 'simple' ) ) ) ), $input + array( 'data' => array( 'update' => array( array( 'id' => 50, 'type' => 'simple' ), array( 'id' => 40, 'type' => 'variable' ) ) ) ) );
 		} elseif ( 'shipping_zone_location' === $resource ) {
 			$variants = array( $input + array( 'data' => array( 'locations' => array( array( 'code' => 'MX', 'type' => 'country' ) ) ) ) );
 		} else {
@@ -528,6 +609,13 @@ foreach ( Woo_Tools::RESOURCES as $resource => $def ) {
 			}
 			if ( in_array( $resource, array( 'product', 'variation' ), true ) ) {
 				$variants[] = $input + array( 'data' => array( 'status' => 'publish', 'meta_data' => array( array( 'key' => 'a', 'value' => 'b' ) ) ) );
+			}
+			if ( 'update' === $action && in_array( $resource, array( 'product', 'variation', 'coupon', 'review', 'category' ), true ) ) {
+				// Borrar sin llamarse «borrar»: a la papelera por su estado y el cambio de tipo con variaciones.
+				foreach ( array( array( 'status' => 'trash' ), array( 'status' => 'Trash', 'name' => 'x' ), array( 'status' => 'draft' ), array( 'type' => 'simple' ), array( 'type' => 'variable' ), array( 'type' => 'simple', 'status' => 'trash' ) ) as $data ) $variants[] = $input + array( 'data' => $data );
+				if ( 'product' === $resource ) {
+					foreach ( array( 50, 60 ) as $other ) $variants[] = array( 'product_id' => $other, 'data' => array( 'type' => 'external' ) ) + $input;
+				}
 			}
 			if ( 'customer' === $resource ) {
 				$variants = array( $input + array( 'data' => array( 'email' => 'x@correo.test', 'first_name' => 'X' ) ) );
@@ -574,6 +662,29 @@ foreach ( Woo_Tools::TOOLS as $tool => $config ) {
 	}
 }
 
+/* ---------------- E12: simular no escribe ---------------- */
+// `dry_run: true` pasa sin código (y el chat lo manda antes de enseñar la tarjeta): con él ninguna escritura de la
+// tienda le pide a WooCommerce que cambie algo ni deja nada guardado. Hosting no simula: lo rechaza sin hacer nada.
+// (Las de Tienda, con el plugin real, están en tests/store-dry-run.php.)
+$simulated = 0;
+foreach ( $matrix as $case ) {
+	if ( 0 !== strpos( $case[0], 'digitalisimo-woo/' ) ) continue;
+	$GLOBALS['rest'] = array();
+	$before          = serialize( array( $GLOBALS['options'], $GLOBALS['transients'], $GLOBALS['wpdb']->rows ) );
+	$r               = woo( substr( $case[0], strlen( 'digitalisimo-woo/' ) ), $case[1] + array( 'dry_run' => true ) );
+	check( is_array( $r ) && true === ( $r['dry_run'] ?? null ) && empty( $r['needs_confirmation'] ), 'E12: ' . $case[0] . ' ' . json_encode( $case[1], JSON_UNESCAPED_UNICODE ) . ' con dry_run responde la simulación, sin pedir código: ' . tj( $r ) );
+	check( array() === wrote() && serialize( array( $GLOBALS['options'], $GLOBALS['transients'], $GLOBALS['wpdb']->rows ) ) === $before, 'E12: y no cambia nada (ni en WooCommerce ni guardado): ' . $case[0] . ' ' . json_encode( $case[1], JSON_UNESCAPED_UNICODE ) );
+	$simulated++;
+}
+check( $simulated >= 80, 'E12: se simularon ' . $simulated . ' escrituras de la tienda' );
+$GLOBALS['hosting'] = array();
+foreach ( $matrix as $case ) {
+	if ( 0 !== strpos( $case[0], 'digitalisimo-hosting/' ) ) continue;
+	$r = Hosting::call( substr( $case[0], strlen( 'digitalisimo-hosting/' ) ), $case[1] + array( 'dry_run' => true ) );
+	check( is_wp_error( $r ) && 'digitalisimo_hosting_mcp_input' === $r->get_error_code() && array() === $GLOBALS['hosting'], 'E12: Hosting no simula: ' . json_encode( $case[1] ) . ' con dry_run se rechaza sin hacer nada: ' . tj( $r ) );
+}
+$GLOBALS['rest'] = array();
+
 /* ---------------- E10: con IA Tools, la primera respuesta es la tarjeta ---------------- */
 $GLOBALS['rest'] = array();
 $in = array( 'action' => 'create', 'resource' => 'refund', 'order_id' => 12, 'api_refund' => true, 'data' => array( 'amount' => '500.00' ) );
@@ -599,6 +710,15 @@ foreach ( $names as $name ) {
 	$entry = $catalog[ $name ] ?? array();
 	check( $entry && ! isset( $entry['schema']['properties']['confirm_code'] ) && false === strpos( (string) $entry['description'], 'confirm_code' ) && false === strpos( (string) $entry['description'], 'dos pasos' ), 'E11: al modelo del chat no se le enseña confirm_code (' . $name . ')' );
 }
+// También si la herramienta no trae la marca (otro registro, otra versión): la nota del segundo paso es la misma frase
+// en los dos plugins y con ella basta. Una con su propio confirm_code y sin esa nota (Skydropx) queda como está.
+check( Confirm::NOTE === Digitalisimo_AI_Confirm::NOTE, 'E11: la nota del segundo paso es la misma frase en Elements y en IA Tools' );
+$bare = $defs['digitalisimo-woo/coupons'];
+unset( $bare['meta']['digitalisimo']['confirm'] );
+list( $seen_schema, $seen_text ) = Digitalisimo_AI_Confirm::for_chat( 'digitalisimo-woo/coupons', $bare['input_schema'], $bare['description'], $bare['meta'] );
+check( ! isset( $seen_schema['properties']['confirm_code'] ) && false === strpos( $seen_text, 'confirm_code' ) && isset( $seen_schema['properties']['coupon_id'] ), 'E11: sin la marca también se quitan el campo y la nota' );
+list( $seen_schema, $seen_text ) = Digitalisimo_AI_Confirm::for_chat( 'digitalisimo-woo/skydropx', array( 'type' => 'object', 'properties' => array( 'confirm_code' => array( 'type' => 'string' ) ) ), 'Guías: el confirm_code de la tarjeta.', array( 'digitalisimo' => array( 'dry_run' => false ) ) );
+check( isset( $seen_schema['properties']['confirm_code'] ) && false !== strpos( $seen_text, 'confirm_code' ), 'E11: las guías de Skydropx, con su propio código, quedan como están' );
 $desk  = new ReflectionProperty( 'Digitalisimo_AI_Assistant_Context', 'desk' );
 if ( PHP_VERSION_ID < 80100 ) $desk->setAccessible( true );
 $req   = function ( array $params = array() ) { return new WP_REST_Request( $params, array( 'X-Digitalisimo-Assistant' => wp_create_nonce( Digitalisimo_AI_Assistant::NONCE ) ) ); };

@@ -112,11 +112,16 @@ final class Digitalisimo_AI_Confirm {
 			return array( $schema, (string) $description );
 		}
 		$other = $meta['digitalisimo']['confirm'] ?? null;
-		if ( is_array( $other ) && self::FIELD === ( $other['field'] ?? '' ) ) {
+		$note  = is_array( $other ) && is_string( $other['note'] ?? null ) && '' !== $other['note'] ? $other['note'] : self::NOTE;
+		// Con la marca, o sin ella si la descripción termina con la nota del segundo paso (la de Elements es la misma
+		// frase): el campo y la nota son para el MCP. Una herramienta con su propio `confirm_code` y sin esa nota (las
+		// guías de Skydropx) queda como está.
+		if ( ( is_array( $other ) && self::FIELD === ( $other['field'] ?? '' ) ) || false !== strpos( (string) $description, $note ) ) {
 			unset( $schema['properties'][ self::FIELD ] );
-			if ( is_string( $other['note'] ?? null ) && '' !== $other['note'] ) {
-				$description = trim( str_replace( $other['note'], '', (string) $description ) );
+			if ( isset( $schema['required'] ) && is_array( $schema['required'] ) ) {
+				$schema['required'] = array_values( array_diff( $schema['required'], array( self::FIELD ) ) );
 			}
+			$description = trim( str_replace( $note, '', (string) $description ) );
 		}
 		return array( $schema, (string) $description );
 	}

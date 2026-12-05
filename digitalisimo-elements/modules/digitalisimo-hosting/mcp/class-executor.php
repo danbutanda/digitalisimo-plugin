@@ -51,7 +51,24 @@ final class Executor {
 		$periods = array( 1 => 'un mes', 3 => 'tres meses', 6 => 'seis meses', 12 => 'un año', 24 => 'dos años', 36 => 'tres años' );
 		$months  = (int) ( $input['months'] ?? 0 );
 		$service = (int) ( $input['service'] ?? 0 );
-		$text    = 'Voy a registrar un pago que recibiste por otro lado' . ( isset( $input['amount'] ) && is_scalar( $input['amount'] ) && '' !== trim( (string) $input['amount'] ) ? ' de $' . trim( (string) $input['amount'] ) : '' ) . ' y extender el servicio ' . $service . ' ' . ( $periods[ $months ] ?? 'el periodo que tiene contratado' );
+		// Un servicio que no existe o está dado de baja no se confirma: `run()` responde el error de Hosting.
+		$class  = 'Digitalisimo_Hosting_Provisioning';
+		$domain = '';
+		$status = '';
+		if ( is_callable( array( $class, 'is_service' ) ) ) {
+			if ( ! call_user_func( array( $class, 'is_service' ), $service ) ) {
+				return null;
+			}
+			if ( is_callable( array( $class, 'svc' ) ) ) {
+				$status = (string) call_user_func( array( $class, 'svc' ), $service, 'status' );
+				$domain = (string) call_user_func( array( $class, 'svc' ), $service, 'domain' );
+				if ( 'cancelled' === $status ) {
+					return null;
+				}
+			}
+		}
+		$named   = '' !== $domain ? 'de «' . substr( wp_strip_all_tags( $domain ), 0, 80 ) . '» (servicio ' . $service . ')' : $service;
+		$text    = 'Voy a registrar un pago que recibiste por otro lado' . ( isset( $input['amount'] ) && is_scalar( $input['amount'] ) && '' !== trim( (string) $input['amount'] ) ? ' de $' . trim( (string) $input['amount'] ) : '' ) . ' y extender el servicio ' . $named . ' ' . ( $periods[ $months ] ?? 'el periodo que tiene contratado' );
 		if ( ! empty( $input['renewed_elsewhere'] ) ) {
 			$text .= ', tomando el dominio como ya renovado por ti (lo compruebo antes)';
 		} elseif ( ! array_key_exists( 'renew_domain', $input ) || ! empty( $input['renew_domain'] ) ) {
@@ -63,7 +80,7 @@ final class Executor {
 			'final'    => 'El servicio se reactiva y se cancelan los avisos y la suspensión de ese periodo.',
 			'label'    => 'Sí, ya recibí ese pago.',
 			'undo'     => false,
-			'resolved' => array( 'service' => $service, 'months' => $months ),
+			'resolved' => array( 'service' => $service, 'months' => $months, 'domain' => $domain, 'status' => $status ),
 		);
 	}
 

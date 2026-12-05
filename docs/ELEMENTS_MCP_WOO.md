@@ -307,17 +307,22 @@ lo que en el chat del Asistente pide la casilla no se hace por el MCP en la prim
   aunque una caché lo siga devolviendo.
 - **Sólo se pregunta por lo que se haría**: leer, simular (`dry_run`), una entrada que no vale o sin permiso responden
   lo de siempre, sin código. En la bitácora única del MCP la primera llamada queda como `needs_confirmation`.
+- **Simular no escribe**: como `dry_run` pasa sin código (y el chat lo manda antes de enseñar la tarjeta), ninguna
+  escritura puede hacer nada con él. Lo comprueban `tests/elements-mcp-confirmar.php` (E12: la tienda no le pide nada a
+  WooCommerce; Hosting no simula y lo rechaza) y `tests/store-dry-run.php` (Tienda real, acción por acción). A un
+  DIGITALÍSIMO Tienda anterior, que ejecutaba `restore` y `undo` de las reglas aunque llegara `dry_run`, Elements no le
+  manda esa simulación.
 - **Qué lo pide** (lo mismo que la casilla del chat; `tests/elements-mcp-confirmar.php` compara las dos reglas llamada
   por llamada):
 
 | Herramienta | En dos pasos |
 |---|---|
-| `digitalisimo-woo/products` | `delete` (producto o variación, a la papelera o para siempre), `batch` con `delete`, `undo` |
-| `digitalisimo-woo/catalog` | `delete` (categoría, etiqueta, marca, atributo, valor de atributo, clase de envío, reseña), `undo` |
+| `digitalisimo-woo/products` | `delete` (producto o variación, a la papelera o para siempre), `batch` con `delete`, `update` o `batch` con `status: trash`, `update` o `batch` que le cambia el `type` a un producto que tiene variaciones (se borran para siempre; el aviso dice cuántas), `undo` |
+| `digitalisimo-woo/catalog` | `delete` (categoría, etiqueta, marca, atributo, valor de atributo, clase de envío, reseña), `update` de una reseña con `status: trash`, `undo` |
 | `digitalisimo-woo/orders` | `delete` (pedido, nota, reembolso), `create` de un reembolso (devuelva dinero o sólo lo anote) y `update` con `status` reembolsado |
 | `digitalisimo-woo/customers` | `delete` |
-| `digitalisimo-woo/coupons` | `delete`, `batch` con `delete`, `undo` |
-| `digitalisimo-woo/store-settings` | `update` de una forma de pago (cuenta de banco, claves, textos; no sólo activarla o desactivarla) y `delete` (zona de envío, forma de envío de una zona, clase y tasa de impuesto) |
+| `digitalisimo-woo/coupons` | `delete`, `batch` con `delete`, `update` o `batch` con `status: trash`, `undo` |
+| `digitalisimo-woo/store-settings` | `update` de una forma de pago (cuenta de banco, claves, textos; no sólo activarla o desactivarla), `delete` (zona de envío, forma de envío de una zona, clase y tasa de impuesto) y `batch` con `delete` (tasas de impuesto) |
 | `digitalisimo-hosting/settings` | `manual-payment` |
 | `digitalisimo-store/*` | todo lo que cambia algo: `modules` enable y disable; `rules` create, update, delete, restore, undo, import y settings; `addons` create, update, delete, restore, assign y undo; `codes` checkin, checkout, complete, regenerate y settings; `offers` create, update, delete y restore; `campaigns` create, update, delete y assign |
 
@@ -336,8 +341,10 @@ en una simulación:
 
 - **La contraseña nunca**: `update` con `data.password` se rechaza (`digitalisimo_woo_mcp_customer_password`). La persona
   elige la suya con el correo de restablecer.
-- **Borrar, sólo cuentas de cliente** (roles `customer` o `subscriber`; filtro `digitalisimo_woo_mcp_customer_roles`),
-  nunca la propia (`digitalisimo_woo_mcp_customer_self`). Quien administra, edita o gestiona la tienda se quita en
+- **Borrar, sólo cuentas de cliente**, nunca la propia (`digitalisimo_woo_mcp_customer_self`). Una cuenta es de cliente
+  si todos sus roles lo son (`customer` o `subscriber`; filtro `digitalisimo_woo_mcp_customer_roles`), no puede nada de
+  lo que hace quien trabaja en el sitio (`Executor::STAFF_CAPS`: editar, administrar el sitio o la tienda, ver
+  usuarios…; por su rol o dado a mano) y no administra la red. Quien administra, edita o gestiona la tienda se quita en
   Usuarios, donde se decide a quién pasa su contenido (`digitalisimo_woo_mcp_customer_role`); así nunca se va el último
   administrador.
 - **El correo de una cuenta que no es de un cliente** tampoco se cambia desde la tienda: con él se restablece su

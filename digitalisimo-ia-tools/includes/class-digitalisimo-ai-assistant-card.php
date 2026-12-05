@@ -685,11 +685,23 @@ final class Digitalisimo_AI_Assistant_Card {
 		$what      = $variation ? 'una variación de ' . self::product( $input['product_id'] ?? 0 ) : 'el producto ' . self::product( $input['product_id'] ?? 0 );
 		switch ( $action ) {
 			case 'update':
+				// Borrar sin llamarse «borrar» (revisión crítica del 2026-12-04): `status: trash` manda a la papelera, y
+				// cambiarle el tipo a un producto con variaciones las borra para siempre. Los dos, con la casilla.
+				$lost = $variation ? 0 : self::lost_variations( array( array( 'id' => $input['product_id'] ?? 0 ) + $data ) );
+				if ( ! $variation && self::trashes( $data ) ) {
+					$out  = self::deletion( $what, false );
+					$rest = array_diff_key( $data, array( 'status' => 1 ) );
+					if ( $rest ) {
+						$out['text'] .= ' y cambiar ' . self::changes( $rest, array() );
+					}
+					return $lost ? self::with_lost( $out, $lost ) : $out;
+				}
 				$parts = self::changes( $data, self::sim_from( $simulation ) );
-				return array(
+				$out   = array(
 					'text' => 'Voy a cambiar en ' . $what . ' ' . $parts,
 					'undo' => self::woo_undo( 'products', 'update', $data ),
 				);
+				return $lost ? self::with_lost( $out, $lost ) : $out;
 			case 'create':
 				$label = '' !== self::scalar( $data['name'] ?? '' ) ? ' «' . self::clip( self::scalar( $data['name'] ), 60 ) . '»' : '';
 				$draft = in_array( self::scalar( $data['status'] ?? 'draft' ), array( 'draft', 'pending' ), true );
@@ -702,7 +714,7 @@ final class Digitalisimo_AI_Assistant_Card {
 			case 'delete':
 				return self::deletion( $what, ! empty( $input['force'] ) || $variation );
 			case 'batch':
-				return self::batch( $data, 'producto', 'productos', true );
+				return self::batch( $data, 'producto', 'productos', true, ! $variation, ! $variation );
 			case 'undo':
 				return self::undo( 'tu tienda' );
 		}
@@ -732,6 +744,10 @@ final class Digitalisimo_AI_Assistant_Card {
 					'undo' => 'review' !== $resource && self::woo_undo( 'catalog', 'create', $data ),
 				);
 			case 'update':
+				if ( 'review' === $resource && self::trashes( $data ) ) {
+					// Mandar una reseña a la papelera por su estado es borrarla: la misma tarjeta que `delete`.
+					return self::deletion( $n[0] . ( '' !== $current ? ' «' . $current . '»' : '' ), false );
+				}
 				return array(
 					'text' => 'Voy a cambiar en ' . $n[0] . ( '' !== $current ? ' «' . $current . '»' : '' ) . ' ' . self::changes( $data, array() ),
 					'undo' => 'review' !== $resource && self::woo_undo( 'catalog', 'update', $data ),
@@ -812,7 +828,7 @@ final class Digitalisimo_AI_Assistant_Card {
 		switch ( $action ) {
 			case 'create':
 				return array(
-					'text'  => 'Voy a crear la cuenta de cliente' . ( isset( $data['email'] ) ? ' de ' . self::clip( (string) $data['email'], 80 ) : '' ),
+					'text'  => 'Voy a crear la cuenta de cliente' . ( isset( $data['email'] ) && is_scalar( $data['email'] ) ? ' de ' . self::clip( (string) $data['email'], 80 ) : '' ),
 					'final' => 'Al cliente le llega un correo de bienvenida: eso no se puede deshacer.',
 				);
 			case 'update':
@@ -839,6 +855,15 @@ final class Digitalisimo_AI_Assistant_Card {
 					'undo' => self::woo_undo( 'coupons', 'create', $data ),
 				);
 			case 'update':
+				if ( self::trashes( $data ) ) {
+					// Mandarlo a la papelera por su estado es borrarlo: la misma tarjeta que `delete`.
+					$out  = self::deletion( $which, false );
+					$rest = array_diff_key( $data, array( 'status' => 1 ) );
+					if ( $rest ) {
+						$out['text'] .= ' y cambiar ' . self::changes( $rest, array() );
+					}
+					return $out;
+				}
 				return array(
 					'text' => 'Voy a cambiar en ' . $which . ' ' . self::changes( $data, array() ),
 					'undo' => self::woo_undo( 'coupons', 'update', $data ),
@@ -846,7 +871,7 @@ final class Digitalisimo_AI_Assistant_Card {
 			case 'delete':
 				return self::deletion( $which, ! empty( $input['force'] ) );
 			case 'batch':
-				return self::batch( $data, 'cupón', 'cupones' );
+				return self::batch( $data, 'cupón', 'cupones', false, true );
 			case 'undo':
 				return self::undo( 'tus cupones' );
 		}
@@ -925,6 +950,18 @@ final class Digitalisimo_AI_Assistant_Card {
 			case 'delete':
 				return self::deletion( $what, true );
 			case 'batch':
+				$delete = is_array( $data['delete'] ?? null ) ? count( $data['delete'] ) : ( empty( $data['delete'] ) ? 0 : 1 );
+				if ( $delete ) {
+					// Un lote que borra (las tasas de impuesto) borra para siempre: con la casilla, como cualquier borrado.
+					$words = 'tax_rate' === $resource ? array( 'tasa de impuesto', 'tasas de impuesto', 'una' ) : array( 'ajuste', 'ajustes', 'un' );
+					$rest  = ( is_array( $data['create'] ?? null ) ? count( $data['create'] ) : 0 ) + ( is_array( $data['update'] ?? null ) ? count( $data['update'] ) : 0 );
+					return array(
+						'text'      => 'Voy a borrar ' . self::count_words( $delete, $words[0], $words[1], $words[2] ) . ' de tu tienda' . ( $rest ? ' y a crear o cambiar ' . ( 1 === $rest ? 'otra' : 'otras ' . $rest ) . ' en el mismo grupo' : '' ),
+						'final'     => 'Lo que se borra en grupo se borra para siempre: no se puede recuperar.',
+						'ack'       => true,
+						'ack_label' => 'Sí, entiendo que se borra para siempre.',
+					);
+				}
 				return array( 'text' => 'Voy a cambiar varios ajustes de tu tienda a la vez' );
 		}
 		return null;
@@ -1426,6 +1463,45 @@ final class Digitalisimo_AI_Assistant_Card {
 		);
 	}
 
+	/** ¿Esos datos mandan algo a la papelera por su estado (`status: trash`)? Es borrar sin llamarse «borrar». */
+	public static function trashes( $data ) {
+		return is_array( $data ) && isset( $data['status'] ) && is_scalar( $data['status'] ) && 'trash' === strtolower( trim( (string) $data['status'] ) );
+	}
+
+	/**
+	 * Cuántas variaciones borraría WooCommerce con esos cambios de productos (cada uno con su `id`): al cambiar el tipo
+	 * de un producto variable a otro, sus variaciones se borran para siempre.
+	 */
+	public static function lost_variations( array $items ) {
+		if ( ! function_exists( 'wc_get_product' ) ) {
+			return 0;
+		}
+		$ids = array();
+		foreach ( $items as $item ) {
+			if ( is_array( $item ) && isset( $item['type'], $item['id'] ) && is_scalar( $item['type'] ) && is_numeric( $item['id'] ) && 'variable' !== strtolower( trim( (string) $item['type'] ) ) ) {
+				$ids[] = (int) $item['id'];
+			}
+		}
+		$lost = 0;
+		foreach ( array_unique( $ids ) as $id ) {
+			$product = $id > 0 ? wc_get_product( $id ) : null;
+			if ( is_object( $product ) && method_exists( $product, 'is_type' ) && $product->is_type( 'variable' ) && method_exists( $product, 'get_children' ) ) {
+				$lost += count( (array) $product->get_children() );
+			}
+		}
+		return $lost;
+	}
+
+	/** La tarjeta de un cambio que además borra variaciones para siempre: lo dice y pide la casilla. */
+	private static function with_lost( array $out, $lost ) {
+		$said             = 1 === (int) $lost ? 'su variación se borra' : 'sus ' . (int) $lost . ' variaciones se borran';
+		$out['final']     = trim( ( isset( $out['final'] ) && '' !== $out['final'] ? rtrim( (string) $out['final'], '.' ) . '. ' : '' ) . 'Al dejar de ser un producto con variaciones, ' . $said . ' para siempre: no se pueden recuperar.' );
+		$out['ack']       = true;
+		$out['ack_label'] = 'Sí, entiendo que se borran sus variaciones.';
+		$out['undo']      = false;
+		return $out;
+	}
+
 	/** Borrar: una frase simple y la casilla. */
 	private static function deletion( $what, $permanent ) {
 		return array(
@@ -1437,7 +1513,7 @@ final class Digitalisimo_AI_Assistant_Card {
 	}
 
 	/** Un lote de productos o cupones: cuántos se crean, cambian y borran (lo que se borra en lote es para siempre). */
-	private static function batch( array $data, $one, $many, $products = false ) {
+	private static function batch( array $data, $one, $many, $products = false, $trashable = false, $retype = false ) {
 		$parts  = array();
 		$create = is_array( $data['create'] ?? null ) ? count( $data['create'] ) : 0;
 		// Productos: cuántos se publican (lo que el Asistente crea nace en borrador salvo que se pida otra cosa).
@@ -1449,6 +1525,10 @@ final class Digitalisimo_AI_Assistant_Card {
 		}
 		$update = is_array( $data['update'] ?? null ) ? $data['update'] : array();
 		$delete = is_array( $data['delete'] ?? null ) ? count( $data['delete'] ) : 0;
+		// Lo que un lote tira sin llamarse «borrar»: `status: trash` en sus cambios, y cambiarle el tipo a un producto con
+		// variaciones (WooCommerce las borra para siempre). Revisión crítica del 2026-12-04.
+		$trash  = $trashable ? count( array_filter( $update, array( __CLASS__, 'trashes' ) ) ) : 0;
+		$lost   = $retype ? self::lost_variations( $update ) : 0;
 		if ( $create ) {
 			$publish = '';
 			if ( $products ) {
@@ -1468,16 +1548,24 @@ final class Digitalisimo_AI_Assistant_Card {
 			$labels  = array_map( array( __CLASS__, 'field' ), array_slice( $fields, 0, 4 ) );
 			$parts[] = 'cambiar ' . ( $labels ? self::join( array_unique( $labels ) ) . ( count( $fields ) > 4 ? ' y otros datos' : '' ) . ' de ' : '' ) . self::count_words( count( $update ), $one, $many );
 		}
+		if ( $trash ) {
+			$parts[] = 'mandar a la papelera ' . self::count_words( $trash, $one, $many );
+		}
 		if ( $delete ) {
 			$parts[] = 'borrar ' . self::count_words( $delete, $one, $many );
 		}
 		$out = array( 'text' => 'Voy a ' . ( $parts ? self::join( $parts ) : 'cambiar varios ' . $many . ' a la vez' ) );
+		if ( $trash ) {
+			$out['final']     = 'Lo que va a la papelera se puede recuperar de ahí.';
+			$out['ack']       = true;
+			$out['ack_label'] = 'Sí, entiendo que se borra.';
+		}
 		if ( $delete ) {
 			$out['final']     = 'Lo que se borra en grupo se borra para siempre: no se puede recuperar.';
 			$out['ack']       = true;
 			$out['ack_label'] = 'Sí, entiendo que se borra para siempre.';
 		}
-		return $out;
+		return $lost ? self::with_lost( $out, $lost ) : $out;
 	}
 
 	/**

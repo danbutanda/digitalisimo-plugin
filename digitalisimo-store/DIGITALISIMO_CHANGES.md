@@ -77,3 +77,15 @@ orígenes y sus avisos están en `NOTICES.md`; el diseño, en `docs/TIENDA.md` d
   aceptada; el padre a la papelera o borrado cancela su hijo pendiente; en el carrito la oferta parte del precio
   guardado (los filtros de la tienda se aplican una sola vez); un producto que deja de ser ofertable deja de ofrecerse; el
   aviso del cambio en un clic mira todos los archivos del original para saber si está en la red.
+
+## @NEXT_STORE@ (2026-12-04): simular no escribe
+
+- Reglas de pago y envío: `restore` y `undo` respetan `dry_run` (`Rules::restore( $id, $dry_run )`,
+  `Rules::undo( $change_id, $dry_run )` y `Rules\Api::run()`). Antes se ejecutaban aunque llegara `dry_run: true`: el
+  Asistente simula cada cambio ANTES de enseñar su tarjeta, así que sacaba una regla de la papelera o deshacía un cambio
+  sin que la persona hubiera confirmado, y por el MCP se saltaban el segundo paso (revisión crítica del 2026-12-04). La
+  simulación de `undo` responde cómo quedaría la regla, sin guardarla ni marcar el cambio como deshecho.
+- `Rules\Api::SIMULATES`: las acciones que escriben y respetan `dry_run`. DIGITALÍSIMO Elements la mira antes de mandar
+  la simulación de `restore` o `undo` (a un Tienda anterior no se la manda).
+- Las demás acciones que escriben (módulos, complementos, códigos, ofertas y campañas) ya simulaban sin escribir; ahora
+  lo comprueba `tests/store-dry-run.php`, acción por acción, comparando el sitio entero antes y después.

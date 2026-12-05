@@ -24,31 +24,45 @@ final class Executor {
 
 	/** Cómo se dice cada acción que escribe, para la primera respuesta del segundo paso en un sitio sin IA Tools. */
 	const SAYS = array(
-		'enable'     => 'encender el módulo',
-		'disable'    => 'apagar el módulo',
-		'create'     => 'crear algo en',
+		'enable'     => 'encender',
+		'disable'    => 'apagar',
+		'create'     => 'crear',
 		'update'     => 'cambiar',
-		'delete'     => 'borrar algo de',
-		'restore'    => 'sacar algo de la papelera de',
+		'delete'     => 'mandar a la papelera',
+		'restore'    => 'sacar de la papelera',
 		'undo'       => 'deshacer un cambio anterior en',
-		'import'     => 'importar',
+		'import'     => 'importar a',
 		'settings'   => 'cambiar los ajustes de',
-		'assign'     => 'cambiar lo asignado en',
-		'checkin'    => 'registrar una entrada con',
-		'checkout'   => 'registrar una salida con',
-		'complete'   => 'marcar un pedido como entregado con',
-		'regenerate' => 'cambiar el código de un pedido (el que tiene el cliente deja de servir) en',
+		'assign'     => 'cambiar',
+		'checkin'    => 'registrar la entrada de',
+		'checkout'   => 'registrar la salida de',
+		'complete'   => 'marcar como entregado',
+		'regenerate' => 'cambiar el código de',
 	);
 
-	/** Lo que toca cada herramienta, dicho en llano. */
+	/** Lo que toca cada herramienta, dicho en llano: [una cosa suya, todas]. */
 	const WHAT = array(
-		'modules'   => 'de tu tienda',
-		'rules'     => 'las reglas de pago y envío de tu tienda',
-		'addons'    => 'los complementos de producto de tu tienda',
-		'codes'     => 'los códigos por pedido de tu tienda',
-		'offers'    => 'las ofertas de tu tienda',
-		'campaigns' => 'las campañas de cupones de tu tienda',
+		'modules'   => array( 'el módulo', 'los módulos de tu tienda' ),
+		'rules'     => array( 'la regla de pago y envío', 'las reglas de pago y envío de tu tienda' ),
+		'addons'    => array( 'el grupo de complementos de producto', 'los complementos de producto de tu tienda' ),
+		'codes'     => array( 'el pedido', 'los códigos por pedido de tu tienda' ),
+		'offers'    => array( 'la oferta', 'las ofertas de tu tienda' ),
+		'campaigns' => array( 'la campaña de cupones', 'las campañas de cupones de tu tienda' ),
 	);
+
+	/** Dónde viene, en la entrada y en la respuesta de `get`, lo que toca cada herramienta: [ID, datos nuevos, respuesta]. */
+	const KEYS = array(
+		'rules'     => array( 'rule_id', 'rule', 'rule' ),
+		'addons'    => array( 'group_id', 'group', 'group' ),
+		'offers'    => array( 'offer_id', 'offer', 'offer' ),
+		'campaigns' => array( 'campaign_id', 'campaign', 'campaign' ),
+	);
+
+	/**
+	 * Acciones que un DIGITALÍSIMO Tienda anterior ejecutaba aunque llegara `dry_run` (revisión crítica del 2026-12-04):
+	 * sólo se le manda esa simulación si su API dice que la respeta (`SIMULATES`).
+	 */
+	const UNSIMULATED = array( 'rules' => array( 'restore', 'undo' ) );
 
 	/** La entrada de una herramienta de Tienda por el MCP: lo que cambia algo pide antes el segundo paso. @return array|\WP_Error */
 	public static function call( string $tool, $input ) {
@@ -80,20 +94,91 @@ final class Executor {
 			if ( ! \Digitalisimo\Store\Modules::can_toggle( $module ) ) {
 				return null;
 			}
-			$what = '«' . substr( (string) preg_replace( '/[^a-z0-9_-]/i', '', $module ), 0, 40 ) . '» ' . self::WHAT['modules'];
 		} elseif ( ! Tools::module_ready( $tool ) ) {
 			return null;
-		} else {
-			$what = self::WHAT[ $tool ];
+		}
+		list( $what, $seen ) = self::subject( $tool, $action, $input );
+		$final               = 'Cambia lo que ven tus clientes en la tienda.';
+		if ( 'campaigns' === $tool && 'delete' === $action ) {
+			$final = 'La campaña se borra para siempre; sus cupones siguen valiendo, ya sin sus fechas ni su límite.';
+		} elseif ( 'regenerate' === $action ) {
+			$final = 'El código que el cliente tiene impreso o en su correo deja de servir.';
+		} elseif ( in_array( $action, array( 'checkin', 'checkout', 'complete' ), true ) ) {
+			$final = 'Queda anotado en el pedido.';
+		} elseif ( in_array( $action, array( 'delete', 'disable' ), true ) ) {
+			$final = 'Deja de aplicarse en tu tienda; no se borra: se puede recuperar.';
 		}
 		return array(
 			'needs'    => true,
-			'text'     => 'Voy a ' . ( self::SAYS[ $action ] ?? 'hacer un cambio en' ) . ' ' . $what . '.',
-			'final'    => in_array( $action, array( 'delete', 'regenerate', 'checkin', 'checkout', 'complete' ), true ) ? 'Cambia lo que ven o pueden hacer tus clientes: puede no tener vuelta atrás.' : 'Cambia lo que ven tus clientes en la tienda.',
+			// Una campaña no tiene papelera: se borra. «de el pedido» es «del pedido».
+			'text'     => str_replace( ' de el ', ' del ', 'Voy a ' . ( 'campaigns' === $tool && 'delete' === $action ? 'borrar' : ( self::SAYS[ $action ] ?? 'hacer un cambio en' ) ) . ' ' . $what . '.' ),
+			'final'    => $final,
 			'label'    => 'Sí, entiendo y quiero hacerlo.',
 			'undo'     => false,
-			'resolved' => null,
+			// Lo que se mostró de lo guardado: si cambia entre la primera llamada y la segunda, el código no vale.
+			'resolved' => $seen,
 		);
+	}
+
+	/**
+	 * De qué se trata un cambio, por su nombre (sin IA Tools no hay tarjeta que lo diga): «la regla de pago y envío
+	 * «Sin contra entrega lejos»», «el pedido 900», «el módulo «codes»». Sólo lee (`get` y `lookup` de la API de Tienda).
+	 *
+	 * @return array{0:string,1:mixed} La frase y lo leído de lo guardado (para la huella del código).
+	 */
+	private static function subject( string $tool, string $action, array $input ): array {
+		list( $one, $all ) = self::WHAT[ $tool ];
+		$quote             = static function ( $text ): string {
+			return '«' . substr( trim( (string) preg_replace( '/[«»\s]+/u', ' ', wp_strip_all_tags( (string) $text ) ) ), 0, 80 ) . '»';
+		};
+		if ( 'modules' === $tool ) {
+			return array( $one . ' ' . $quote( isset( $input['module'] ) && is_string( $input['module'] ) ? preg_replace( '/[^a-z0-9_-]/i', '', $input['module'] ) : '' ) . ' de tu tienda', null );
+		}
+		if ( in_array( $action, array( 'undo', 'import', 'settings' ), true ) ) {
+			return array( $all, is_scalar( $input['change_id'] ?? null ) ? (string) $input['change_id'] : null );
+		}
+		$api = array( Tools::APIS[ $tool ], 'run' );
+		try {
+			if ( 'codes' === $tool ) {
+				// El código no se repite (es lo que abre la puerta): se dice de qué pedido es.
+				$found = call_user_func( $api, 'lookup', array_intersect_key( $input, array( 'code' => 1, 'order_id' => 1 ) ) + array( 'dry_run' => true ) );
+				$order = is_array( $found ) && isset( $found['order'] ) && is_array( $found['order'] ) ? $found['order'] : array();
+				$id    = (string) ( $order['number'] ?? ( $order['id'] ?? ( isset( $input['order_id'] ) ? absint( $input['order_id'] ) : '' ) ) );
+				return array( $one . ( '' !== $id ? ' ' . $id : ' de ese código' ), '' !== $id ? $id : null );
+			}
+			list( $id_key, $data_key, $out_key ) = self::KEYS[ $tool ];
+			if ( 'assign' === $action && 'addons' === $tool ) {
+				return array( 'los complementos propios del producto ' . absint( $input['product_id'] ?? 0 ), null );
+			}
+			$data = isset( $input[ $data_key ] ) ? json_decode( (string) wp_json_encode( $input[ $data_key ] ), true ) : array();
+			$name = is_array( $data ) && isset( $data['name'] ) && is_scalar( $data['name'] ) ? (string) $data['name'] : '';
+			$seen = null;
+			if ( 'create' !== $action && isset( $input[ $id_key ] ) ) {
+				$found = call_user_func( $api, 'get', array( $id_key => $input[ $id_key ] ) );
+				$saved = is_array( $found ) && isset( $found[ $out_key ] ) && is_array( $found[ $out_key ] ) ? $found[ $out_key ] : array();
+				$seen  = array( (string) ( $saved['id'] ?? '' ), (string) ( $saved['name'] ?? '' ) );
+				$name  = isset( $saved['name'] ) && '' !== (string) $saved['name'] ? (string) $saved['name'] : $name;
+			}
+			$what = $one . ( '' !== trim( $name ) ? ' ' . $quote( $name ) : '' );
+			if ( 'assign' === $action ) {
+				$count = is_array( $input['coupons'] ?? null ) ? count( $input['coupons'] ) : 0;
+				$what  = ( ! empty( $input['remove'] ) ? 'los cupones (quito ' : 'los cupones (pongo ' ) . $count . ') de ' . $what;
+			}
+			return array( $what, $seen );
+		} catch ( \Throwable $e ) {
+			return array( $all, null );
+		}
+	}
+
+	/**
+	 * ¿Esa API de Tienda simula esa acción (con `dry_run` no escribe)? Un Tienda anterior a `Rules\Api::SIMULATES`
+	 * restauraba y deshacía reglas aunque llegara `dry_run`.
+	 */
+	public static function simulates( string $tool, string $action, string $api ): bool {
+		if ( ! in_array( $action, self::UNSIMULATED[ $tool ] ?? array(), true ) ) {
+			return true;
+		}
+		return defined( $api . '::SIMULATES' ) && in_array( $action, (array) constant( $api . '::SIMULATES' ), true );
 	}
 
 
@@ -154,6 +239,11 @@ final class Executor {
 		if ( ! Tools::module_ready( $tool ) ) {
 			$names = array( 'rules' => 'Reglas de pago y envío', 'addons' => 'Complementos de producto', 'codes' => 'Códigos QR por pedido', 'offers' => 'Ofertas', 'campaigns' => 'Campañas de cupones' );
 			return new \WP_Error( 'digitalisimo_store_mcp_module_off', sprintf( 'El módulo «%1$s» está apagado o dormido: enciéndelo con digitalisimo-store/modules (action enable, module %2$s).', $names[ $tool ], Tools::MODULES[ $tool ] ), array( 'status' => 409 ) );
+		}
+		if ( $dry && $write && ! self::simulates( $tool, $action, Tools::APIS[ $tool ] ) ) {
+			// Simular nunca escribe: a un Tienda que ejecutaría esta acción con `dry_run` no se le manda.
+			self::log( $tool, $action, '', true, 'error', 'digitalisimo_store_mcp_dry_run' );
+			return new \WP_Error( 'digitalisimo_store_mcp_dry_run', 'Esta versión de DIGITALÍSIMO Tienda no sabe simular esa acción (la haría de verdad): actualiza DIGITALÍSIMO Tienda. No se hizo nada.', array( 'status' => 409 ) );
 		}
 		$result = call_user_func( array( Tools::APIS[ $tool ], 'run' ), $action, $input );
 		if ( $write ) {

@@ -419,6 +419,15 @@ herramienta, a la acción, a la entrada y a lo resuelto). Ningún plugin depende
 
 Qué acciones de Elements lo piden está en `docs/ELEMENTS_MCP_WOO.md` («Lo delicado: segundo paso»).
 
+**Borrar sin llamarse «borrar»** (revisión crítica del 2026-12-04) lleva la casilla en la tarjeta de la tienda, y por
+eso el segundo paso por el MCP: un lote que borra en cualquier herramienta (también las tasas de impuesto), mandar a la
+papelera con `status: trash` (un producto, un cupón o una reseña, suelto o en lote) y cambiarle el tipo a un producto
+que tiene variaciones (WooCommerce las borra para siempre: la tarjeta dice cuántas).
+
+**Simular no escribe**: el chat simula (`dry_run`) cada cambio que lo admite ANTES de enseñar su tarjeta, así que una
+simulación que escribiera haría el cambio sin que nadie lo confirmara. `tests/store-dry-run.php` y
+`tests/elements-mcp-confirmar.php` (E12) lo comprueban acción por acción.
+
 Pruebas: `tests/ia-mcp-confirmar.php` (N1–N11) y `tests/elements-mcp-confirmar.php` (E1–E11: sin IA Tools, con IA
 Tools, la comparación de las reglas de Elements contra la tarjeta llamada por llamada y el chat).
 

@@ -667,6 +667,7 @@ jobs:
           php tests/elements-mcp-confirmar.php
           php tests/store-conditions.php
           php tests/store-rules.php
+          php tests/store-dry-run.php
           php tests/store-modules.php
           php tests/store-addons.php
           php tests/store-codes.php
