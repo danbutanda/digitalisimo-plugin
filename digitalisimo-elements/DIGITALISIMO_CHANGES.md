@@ -1,6 +1,6 @@
 # DIGITALÍSIMO Elements 4.3.0.191
 
-- @NEXT_ELEMENTS@ (PHP 8.0 como mínimo; decisión del dueño del 2026-12-04: «todo en 8 para arriba»): `pro-elements.php` y el instalador declaran `Requires PHP: 8.0` (antes 7.4), y el actualizador (`digitalisimo-updater.php`) y el de los plugins hermanos (`digitalisimo-sibling-updates.php`) anuncian `requires_php` 8.0 en lo que ofrecen. En un servidor con PHP 7.4, WordPress no instala esta versión a mano (lee la cabecera del paquete); la actualización automática sí la instala desde una versión anterior, cuyo actualizador todavía anuncia 7.4, y a partir de ésta ya no instala las siguientes. Sólo cambia el mínimo declarado: el código no usa sintaxis nueva y el núcleo incluido (`elementor/`) no se toca.
+- 4.3.0.220 (PHP 8.0 como mínimo; decisión del dueño del 2026-12-04: «todo en 8 para arriba»): `pro-elements.php` y el instalador declaran `Requires PHP: 8.0` (antes 7.4), y el actualizador (`digitalisimo-updater.php`) y el de los plugins hermanos (`digitalisimo-sibling-updates.php`) anuncian `requires_php` 8.0 en lo que ofrecen. En un servidor con PHP 7.4, WordPress no instala esta versión a mano (lee la cabecera del paquete); la actualización automática sí la instala desde una versión anterior, cuyo actualizador todavía anuncia 7.4, y a partir de ésta ya no instala las siguientes. Sólo cambia el mínimo declarado: el código no usa sintaxis nueva y el núcleo incluido (`elementor/`) no se toca.
 
   Pruebas: `tests/elements-installer.php` (el instalador declara el mismo PHP que Elements: 8.0).
 

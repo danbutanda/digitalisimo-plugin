@@ -2,7 +2,7 @@
 /**
  * Plugin Name: DIGITALÍSIMO Seguridad
  * Description: Protección del sitio con buenos valores de fábrica, pocas pantallas y lenguaje llano, sin chocar con el SEO. Hoy: comentarios sin spam (bloqueo automático encendido al instalar, ajustes seguros en un clic, aviso si llega una ola y limpieza con respaldo y «Deshacer»). Después: acceso, endurecimiento, integridad, cortafuegos básico y auditoría.
- * Version: 1.0.0
+ * Version: 1.0.1
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-security
  * Requires at least: 6.0
  * Requires PHP: 8.0
@@ -16,7 +16,7 @@
  * DIGITALISIMO_CHANGES.md y el texto de la licencia en COPYING.
  */
 defined( 'ABSPATH' ) || exit;
-define( 'DIGITALISIMO_SECURITY_VERSION', '1.0.0' );
+define( 'DIGITALISIMO_SECURITY_VERSION', '1.0.1' );
 define( 'DIGITALISIMO_SECURITY_FILE', __FILE__ );
 define( 'DIGITALISIMO_SECURITY_DIR', __DIR__ . '/' );
 
