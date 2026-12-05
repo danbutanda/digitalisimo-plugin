@@ -45,7 +45,8 @@ final class Ability extends Core_Ability {
 	}
 
 	public function execute( $input = array() ) {
-		return Executor::run( $this->tool, $input );
+		// `call()`: lo delicado pide antes el segundo paso (`Mcp\Confirm`); lo demás va directo a `run()`.
+		return Executor::call( $this->tool, $input );
 	}
 
 	public function is_exposed_via_proxy(): bool {

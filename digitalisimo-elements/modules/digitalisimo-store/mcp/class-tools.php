@@ -3,6 +3,8 @@ namespace Digitalisimo\Elements\Store\Mcp;
 
 defined( 'ABSPATH' ) || exit;
 
+require_once dirname( __DIR__, 2 ) . '/digitalisimo-mcp/class-confirm.php';
+
 /**
  * Herramientas de DIGITALÍSIMO Tienda en el servidor MCP de DIGITALÍSIMO Elements (docs/TIENDA.md §4.5). Declarativo y
  * puro. Acceso total por defecto (decisión del dueño del 2026-11-27): sin interruptores, con la capacidad del usuario,
@@ -135,6 +137,12 @@ final class Tools {
 	}
 
 	public static function definition( string $tool ): array {
+		// Lo que cambia algo va en dos pasos: `confirm_code` se anuncia aquí; el esquema de `input_schema()`, con el que
+		// `Executor::run()` rechaza lo desconocido, no lo lleva (`Executor::call()` lo quita antes).
+		return \Digitalisimo\Elements\Mcp\Confirm::announce( self::plain_definition( $tool ) );
+	}
+
+	private static function plain_definition( string $tool ): array {
 		return array(
 			'label'         => self::LABELS[ $tool ],
 			'description'   => self::DESCRIPTIONS[ $tool ],

@@ -1,7 +1,11 @@
 <?php
 namespace Digitalisimo\Elements\Store\Mcp;
 
+use Digitalisimo\Elements\Mcp\Confirm;
+
 defined( 'ABSPATH' ) || exit;
+
+require_once dirname( __DIR__, 2 ) . '/digitalisimo-mcp/class-confirm.php';
 
 /**
  * Ejecuta una herramienta de Tienda: permiso (también aquí, no sólo en `WP_Ability`), la API de DIGITALÍSIMO Tienda y
@@ -9,10 +13,89 @@ defined( 'ABSPATH' ) || exit;
  * fecha UTC, ID del usuario, herramienta, acción, el módulo o el ID de la regla, del cambio, del grupo (g…), del producto
  * (p…), del pedido (o…), de la oferta (of…) o de la campaña (c…), si fue simulación, el resultado y su código: nunca
  * condiciones, montos, descuentos, códigos postales, códigos de pedido o de cupón ni otros valores.
+ *
+ * Todo lo que estas herramientas cambian (en el chat del Asistente cada cambio suyo pide la casilla) va en dos pasos por
+ * el MCP (decisión del dueño del 2026-12-04, `Mcp\Confirm`): `call()` es la entrada de las herramientas. Leer y simular
+ * (`dry_run`) siguen en una llamada.
  */
 final class Executor {
 	const LOG     = 'digitalisimo_elements_store_mcp_log';
 	const LOG_MAX = 200;
+
+	/** Cómo se dice cada acción que escribe, para la primera respuesta del segundo paso en un sitio sin IA Tools. */
+	const SAYS = array(
+		'enable'     => 'encender el módulo',
+		'disable'    => 'apagar el módulo',
+		'create'     => 'crear algo en',
+		'update'     => 'cambiar',
+		'delete'     => 'borrar algo de',
+		'restore'    => 'sacar algo de la papelera de',
+		'undo'       => 'deshacer un cambio anterior en',
+		'import'     => 'importar',
+		'settings'   => 'cambiar los ajustes de',
+		'assign'     => 'cambiar lo asignado en',
+		'checkin'    => 'registrar una entrada con',
+		'checkout'   => 'registrar una salida con',
+		'complete'   => 'marcar un pedido como entregado con',
+		'regenerate' => 'cambiar el código de un pedido (el que tiene el cliente deja de servir) en',
+	);
+
+	/** Lo que toca cada herramienta, dicho en llano. */
+	const WHAT = array(
+		'modules'   => 'de tu tienda',
+		'rules'     => 'las reglas de pago y envío de tu tienda',
+		'addons'    => 'los complementos de producto de tu tienda',
+		'codes'     => 'los códigos por pedido de tu tienda',
+		'offers'    => 'las ofertas de tu tienda',
+		'campaigns' => 'las campañas de cupones de tu tienda',
+	);
+
+	/** La entrada de una herramienta de Tienda por el MCP: lo que cambia algo pide antes el segundo paso. @return array|\WP_Error */
+	public static function call( string $tool, $input ) {
+		return Confirm::call(
+			Tools::id( $tool ),
+			$input,
+			static function ( $clean ) use ( $tool ) {
+				return self::run( $tool, $clean );
+			}
+		);
+	}
+
+	/**
+	 * Para `Mcp\Confirm`: null si la llamada no es un cambio que se vaya a hacer (lee, simula, no vale, no hay permiso o
+	 * Tienda o su módulo no están: `run()` responde lo de siempre); si lo es, pide el segundo paso.
+	 *
+	 * @return array|null
+	 */
+	public static function confirm_spec( string $tool, array $input ) {
+		$action = isset( $input['action'] ) && is_string( $input['action'] ) ? $input['action'] : '';
+		if ( ! in_array( $tool, Tools::TOOLS, true ) || ! in_array( $action, Tools::ACTIONS[ $tool ], true ) || ! Tools::is_write( $tool, $action, $input ) || ! empty( $input['dry_run'] ) ) {
+			return null;
+		}
+		if ( array_diff( array_keys( $input ), array_keys( Tools::input_schema( $tool )['properties'] ) ) || true !== self::permission( $tool, $input ) || ! Tools::store_ready() ) {
+			return null;
+		}
+		if ( 'modules' === $tool ) {
+			$module = isset( $input['module'] ) && is_string( $input['module'] ) ? $input['module'] : '';
+			if ( ! \Digitalisimo\Store\Modules::can_toggle( $module ) ) {
+				return null;
+			}
+			$what = '«' . substr( (string) preg_replace( '/[^a-z0-9_-]/i', '', $module ), 0, 40 ) . '» ' . self::WHAT['modules'];
+		} elseif ( ! Tools::module_ready( $tool ) ) {
+			return null;
+		} else {
+			$what = self::WHAT[ $tool ];
+		}
+		return array(
+			'needs'    => true,
+			'text'     => 'Voy a ' . ( self::SAYS[ $action ] ?? 'hacer un cambio en' ) . ' ' . $what . '.',
+			'final'    => in_array( $action, array( 'delete', 'regenerate', 'checkin', 'checkout', 'complete' ), true ) ? 'Cambia lo que ven o pueden hacer tus clientes: puede no tener vuelta atrás.' : 'Cambia lo que ven tus clientes en la tienda.',
+			'label'    => 'Sí, entiendo y quiero hacerlo.',
+			'undo'     => false,
+			'resolved' => null,
+		);
+	}
+
 
 	/** @return true|\WP_Error */
 	public static function permission( string $tool, $input = null ) {

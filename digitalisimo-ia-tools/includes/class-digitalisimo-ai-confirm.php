@@ -19,11 +19,19 @@ require_once __DIR__ . '/class-digitalisimo-ai-assistant-card.php';
  *   huella de lo que mostró (seal()) y, cuando la persona marca la casilla y confirma, el servidor la cambia por un
  *   código recién emitido (redeem()). El modelo nunca ve un código y no puede saltarse la tarjeta; y si algo cambió
  *   desde que se mostró, el código no vale y no se hace.
- * - Los códigos se guardan como transients con la huella del código (nunca el código): uno por código, para que
- *   gastarlo sea un solo borrado, y un índice por persona con el tope de códigos vivos (MAX).
+ * - Los códigos se guardan como transients con la huella del código (nunca el código): uno por código, y un índice
+ *   por persona con el tope de códigos vivos (MAX). Gastar uno es marcarlo como usado con una fila propia en la base
+ *   (`INSERT IGNORE`, que sólo logra el primero): no depende de lo que diga delete_transient() ni de una caché de
+ *   objetos que siga devolviendo el código.
  *
  * Cada herramienta se envuelve al registrarse (wrap()): admite `confirm_code` en su esquema, lo dice en su descripción
  * (no en las instrucciones del Asistente, que están en su tope de precio) y pasa por gate() antes de ejecutarse.
+ *
+ * Las herramientas de DIGITALÍSIMO Elements (tienda, Hosting, Tienda) tienen el mismo segundo paso en su plugin
+ * (`Digitalisimo\Elements\Mcp\Confirm`), sin que ninguno dependa del otro: se hablan por filtros (shared()). Este
+ * plugin le da la tarjeta de cada llamada (`digitalisimo_mcp_confirm_card`: el mismo texto y la misma casilla que el
+ * chat) y, en el chat, le pide la huella de lo que la tarjeta muestra (`digitalisimo_mcp_confirm_bind`) y, cuando la
+ * persona confirma, un código para ella (`digitalisimo_mcp_confirm_code`): la casilla sigue siendo la confirmación.
  */
 final class Digitalisimo_AI_Confirm {
 	const FIELD  = 'confirm_code';
@@ -33,6 +41,8 @@ final class Digitalisimo_AI_Confirm {
 	/** Códigos vivos por persona: al pasar de aquí, los más viejos dejan de servir. */
 	const MAX    = 20;
 	const STORE  = 'digitalisimo_ai_confirm_';
+	/** Las marcas de «código usado»: una fila por código gastado, con su vencimiento como valor. */
+	const USED   = 'digitalisimo_ai_confirm_used_';
 	const ERR    = 'digitalisimo_ia_confirm_';
 	/** El resultado de una primera llamada en la bitácora del MCP (`code` de una respuesta con `success` false). */
 	const PENDING = 'needs_confirmation';
@@ -89,16 +99,72 @@ final class Digitalisimo_AI_Confirm {
 	}
 
 	/**
-	 * Para el modelo del chat nada cambia: su catálogo no lleva `confirm_code` ni la nota del segundo paso.
+	 * Para el modelo del chat nada cambia: su catálogo no lleva `confirm_code` ni la nota del segundo paso. Tampoco los
+	 * de una herramienta de otro plugin que anuncia el suyo con `meta.digitalisimo.confirm` (`field` y `note`).
 	 *
+	 * @param array $meta El `meta` de la Ability.
 	 * @return array{0:array,1:string} El esquema y la descripción como se le enseñan al modelo del Asistente.
 	 */
-	public static function for_chat( $name, array $schema, $description ) {
+	public static function for_chat( $name, array $schema, $description, array $meta = array() ) {
 		if ( self::covers( $name ) ) {
 			unset( $schema['properties'][ self::FIELD ] );
 			$description = trim( str_replace( self::NOTE, '', (string) $description ) );
+			return array( $schema, (string) $description );
+		}
+		$other = $meta['digitalisimo']['confirm'] ?? null;
+		if ( is_array( $other ) && self::FIELD === ( $other['field'] ?? '' ) ) {
+			unset( $schema['properties'][ self::FIELD ] );
+			if ( is_string( $other['note'] ?? null ) && '' !== $other['note'] ) {
+				$description = trim( str_replace( $other['note'], '', (string) $description ) );
+			}
 		}
 		return array( $schema, (string) $description );
+	}
+
+	/**
+	 * Lo que este plugin le contesta a DIGITALÍSIMO Elements para que sus herramientas delicadas usen la misma tarjeta
+	 * y, en el chat, la misma casilla. Sin Elements, nadie pregunta.
+	 */
+	public static function shared() {
+		static $done = false;
+		if ( $done || ! function_exists( 'add_filter' ) ) {
+			return;
+		}
+		$done = true;
+		add_filter( 'digitalisimo_mcp_confirm_card', array( __CLASS__, 'shared_card' ), 10, 3 );
+		add_filter( 'digitalisimo_mcp_confirm_seals', array( __CLASS__, 'seals' ) );
+	}
+
+	/** `digitalisimo_mcp_confirm_seals`: este Asistente guarda la huella de la tarjeta y pide el código al confirmar. */
+	public static function seals() {
+		return true;
+	}
+
+	/**
+	 * `digitalisimo_mcp_confirm_card`: la tarjeta que el chat armaría para esa llamada a una herramienta de otro plugin
+	 * (con su `ack` si pide la casilla), o lo que venía si aquí no se sabe (no existe, o sólo lee).
+	 */
+	public static function shared_card( $card, $name = '', $input = null ) {
+		if ( ! is_string( $name ) || '' === $name || self::covers( $name ) || ! is_array( $input ) || ! function_exists( 'wp_get_ability' ) ) {
+			return $card;
+		}
+		$ability = wp_get_ability( $name );
+		if ( ! is_object( $ability ) ) {
+			return $card;
+		}
+		$meta   = (array) $ability->get_meta();
+		$schema = $ability->get_input_schema();
+		list( $schema, $description ) = self::for_chat( $name, is_array( $schema ) ? $schema : array(), (string) $ability->get_description(), $meta );
+		$entry = array(
+			'name'        => $name,
+			'label'       => (string) $ability->get_label(),
+			'description' => $description,
+			'schema'      => $schema,
+			'annotations' => isset( $meta['annotations'] ) && is_array( $meta['annotations'] ) ? $meta['annotations'] : array(),
+		);
+		$input = self::strip( $input );
+		$kind  = Digitalisimo_AI_Assistant_Tools::kind( $entry, $input );
+		return 'read' === $kind ? $card : Digitalisimo_AI_Assistant_Card::build( $entry, $input, $kind );
 	}
 
 	/**
@@ -153,6 +219,18 @@ final class Digitalisimo_AI_Confirm {
 	 */
 	public static function seal( $name, $input, array $card ) {
 		if ( ! self::covers( $name ) ) {
+			// Una herramienta de DIGITALÍSIMO Elements con su propio segundo paso: la huella la calcula ese plugin (y sólo
+			// si esa llamada lo pide). Lo demás (las guías de Skydropx, con su código propio) queda como venía.
+			$bind = is_array( $input ) ? apply_filters( 'digitalisimo_mcp_confirm_bind', null, (string) $name, (array) Digitalisimo_AI_Assistant_Tools::marca_in( self::strip( $input ) ) ) : null;
+			if ( isset( $card['server_input'] ) && is_array( $card['server_input'] ) ) {
+				// La huella sólo la pone este servidor, aquí: la que traiga la tarjeta de otro plugin no cuenta.
+				unset( $card['server_input'][ self::BIND ] );
+			}
+			if ( is_string( $bind ) && 1 === preg_match( '/^[a-f0-9]{64}$/', $bind ) ) {
+				$card['server_input'] = isset( $card['server_input'] ) && is_array( $card['server_input'] ) ? $card['server_input'] : array();
+				unset( $card['server_input'][ self::FIELD ] );
+				$card['server_input'][ self::BIND ] = $bind;
+			}
 			return $card;
 		}
 		// La huella sólo la pone este servidor, y sólo en lo que pide casilla.
@@ -174,6 +252,15 @@ final class Digitalisimo_AI_Confirm {
 	 */
 	public static function redeem( $name, array $extra ) {
 		if ( ! self::covers( $name ) ) {
+			// La huella que guardó seal() para una herramienta de DIGITALÍSIMO Elements: el código lo emite ese plugin.
+			$bind = $extra[ self::BIND ] ?? null;
+			if ( is_string( $bind ) && 1 === preg_match( '/^[a-f0-9]{64}$/', $bind ) ) {
+				unset( $extra[ self::BIND ], $extra[ self::FIELD ] );
+				$code = apply_filters( 'digitalisimo_mcp_confirm_code', null, (string) $name, $bind );
+				if ( is_string( $code ) && 1 === preg_match( '/^[a-f0-9]{16}$/', $code ) ) {
+					$extra[ self::FIELD ] = $code;
+				}
+			}
 			return $extra;
 		}
 		$bind = $extra[ self::BIND ] ?? null;
@@ -294,7 +381,12 @@ final class Digitalisimo_AI_Confirm {
 			return null;
 		}
 		try {
-			return self::reduce( call_user_func( array( $class, $method ), $input ) );
+			$plan = call_user_func( array( $class, $method ), $input );
+			// Una herramienta cuyo plan lleva «ahora» (la fecha con que se publicaría) lo quita aquí: confirm_plan().
+			if ( is_array( $plan ) && is_callable( array( $class, 'confirm_plan' ) ) ) {
+				$plan = call_user_func( array( $class, 'confirm_plan' ), $plan );
+			}
+			return self::reduce( $plan );
 		} catch ( \Throwable $e ) {
 			return 'error';
 		}
@@ -302,7 +394,9 @@ final class Digitalisimo_AI_Confirm {
 
 	/**
 	 * Un plan como dato estable: de cada objeto (usuario, entrada, término, comentario) sólo quién es; lo demás, tal
-	 * cual. Una hora de «ahora mismo» no entra: cambiaría sola entre las dos llamadas.
+	 * cual. Nada se mide contra el reloj: la hora o la fecha de un cambio guardado entra con su valor (antes, una de
+	 * hace menos de diez minutos entraba como «ahora» y la huella cambiaba sola al pasar ese rato). El plan que lleva
+	 * la hora de este instante la quita su herramienta (confirm_plan()).
 	 */
 	private static function reduce( $value, $depth = 0 ) {
 		if ( is_wp_error( $value ) ) {
@@ -325,13 +419,6 @@ final class Digitalisimo_AI_Confirm {
 				$out[ $key ] = self::reduce( $item, $depth + 1 );
 			}
 			return $out;
-		}
-		if ( is_int( $value ) && abs( $value - time() ) < 600 ) {
-			return 'ahora';
-		}
-		if ( is_string( $value ) && 1 === preg_match( '/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?$/', $value ) ) {
-			$time = strtotime( $value . ' UTC' );
-			return false !== $time && abs( $time - time() ) < 15 * 3600 ? 'ahora' : $value;
 		}
 		return is_scalar( $value ) || null === $value ? $value : 'otro';
 	}
@@ -363,13 +450,14 @@ final class Digitalisimo_AI_Confirm {
 			delete_transient( $old );
 		}
 		set_transient( self::STORE . 'u' . $user, $index, self::TTL );
+		self::sweep();
 		return $code;
 	}
 
 	/**
 	 * Gasta un código: '' si vale para esta persona y esta huella; si no, por qué no (`format`, `missing`, `user` o
 	 * `changed`). Se gasta al comprobarlo, sirva o no (salvo el de otra persona, que no es suyo para gastarlo), y vale
-	 * sólo para quien logra borrarlo: dos llamadas a la vez con el mismo código no pasan las dos.
+	 * sólo para quien logra marcarlo como usado (claim()): dos llamadas a la vez con el mismo código no pasan las dos.
 	 */
 	private static function take( $code, $bind ) {
 		if ( ! is_string( $code ) || 1 !== preg_match( '/^[a-f0-9]{16}$/', $code ) ) {
@@ -383,7 +471,9 @@ final class Digitalisimo_AI_Confirm {
 		if ( (int) $saved['user'] !== (int) get_current_user_id() ) {
 			return 'user';
 		}
-		if ( ! delete_transient( $key ) || time() > (int) $saved['expires'] ) {
+		$first = self::claim( $key, (int) $saved['expires'] );
+		delete_transient( $key );
+		if ( ! $first || time() > (int) $saved['expires'] ) {
 			return 'missing';
 		}
 		// Ya no cuenta para el tope de códigos vivos de la persona.
@@ -395,7 +485,37 @@ final class Digitalisimo_AI_Confirm {
 		return hash_equals( (string) $saved['bind'], (string) $bind ) ? '' : 'changed';
 	}
 
+	/**
+	 * Marca un código como usado; true sólo para quien lo logra primero. Es una fila propia en la tabla de opciones con
+	 * `INSERT IGNORE` (el candado de WP_Upgrader::create_lock()): atómico en la base, con o sin caché de objetos, y sin
+	 * depender de lo que devuelva delete_transient() (add_option() no sirve: hace `ON DUPLICATE KEY UPDATE`). El valor es
+	 * cuándo vence el código; sweep() borra las marcas vencidas.
+	 */
+	private static function claim( $key, $expires ) {
+		global $wpdb;
+		$name = self::USED . substr( (string) $key, strlen( self::STORE ) );
+		if ( isset( $wpdb ) && is_object( $wpdb ) && isset( $wpdb->options ) && method_exists( $wpdb, 'query' ) && method_exists( $wpdb, 'prepare' ) ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- candado atómico; la tabla es la de opciones del sitio.
+			return 1 === (int) $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $name, (string) (int) $expires ) );
+		}
+		// Sin base de datos a la mano (no pasa en WordPress): al menos no vale dos veces seguidas.
+		return function_exists( 'add_option' ) && (bool) add_option( $name, (string) (int) $expires, '', false );
+	}
+
+	/** Borra las marcas de códigos usados que ya vencieron (el código ya no existe: la marca no hace falta). */
+	private static function sweep() {
+		global $wpdb;
+		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! isset( $wpdb->options ) || ! method_exists( $wpdb, 'query' ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'esc_like' ) ) {
+			return;
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- limpieza por prefijo de las marcas propias.
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s AND CAST(option_value AS UNSIGNED) < %d", $wpdb->esc_like( self::USED ) . '%', time() - 60 ) );
+	}
+
 	private static function key( $code ) {
 		return self::STORE . substr( hash_hmac( 'sha256', (string) $code, function_exists( 'wp_salt' ) ? (string) wp_salt( 'auth' ) : self::STORE ), 0, 40 );
 	}
 }
+
+// Con DIGITALÍSIMO Elements: sus herramientas delicadas usan la misma tarjeta y la casilla del chat.
+Digitalisimo_AI_Confirm::shared();

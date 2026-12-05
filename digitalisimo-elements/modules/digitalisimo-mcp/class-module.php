@@ -14,6 +14,7 @@ require_once __DIR__ . '/class-brand-server.php';
 require_once __DIR__ . '/class-legacy-route.php';
 require_once __DIR__ . '/class-access.php';
 require_once __DIR__ . '/class-write-log.php';
+require_once __DIR__ . '/class-confirm.php';
 
 /**
  * El MCP del constructor (núcleo incluido) con el CSS al día: cada escritura de una herramienta `elementor/…` deja
@@ -27,7 +28,8 @@ require_once __DIR__ . '/class-write-log.php';
  *
  * Además, acceso total sin interruptores (decisión del dueño del 2026-11-27): el servidor siempre activo, la migración
  * que borra los ajustes viejos y «Mostrar el prompt para vincular» (`Access`), y la bitácora única de escrituras con
- * su herramienta de lectura (`Write_Log`).
+ * su herramienta de lectura (`Write_Log`). Lo delicado de la tienda, Hosting y Tienda va en dos pasos (`Confirm`,
+ * decisión del dueño del 2026-12-04).
  */
 final class Module {
 	public static function init(): void {
@@ -41,5 +43,6 @@ final class Module {
 		Legacy_Route::init();
 		Access::init();
 		Write_Log::init();
+		Confirm::init();
 	}
 }

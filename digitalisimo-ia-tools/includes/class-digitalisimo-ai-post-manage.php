@@ -339,6 +339,21 @@ final class Digitalisimo_AI_Post_Manage {
 	}
 
 	/**
+	 * El plan para la huella del segundo paso del MCP (Digitalisimo_AI_Confirm): «publicar ahora» lleva la fecha de este
+	 * segundo, que sería otra en la segunda llamada; lo demás del plan (y la fecha que tenía) queda igual.
+	 */
+	public static function confirm_plan( $plan ) {
+		if ( is_array( $plan ) && ! empty( $plan['dated_now'] ) && isset( $plan['fields'] ) && is_array( $plan['fields'] ) ) {
+			foreach ( array( 'post_date', 'post_date_gmt' ) as $key ) {
+				if ( isset( $plan['fields'][ $key ] ) && is_array( $plan['fields'][ $key ] ) ) {
+					$plan['fields'][ $key ] = array( $plan['fields'][ $key ][0] ?? '', 'now' );
+				}
+			}
+		}
+		return $plan;
+	}
+
+	/**
 	 * Al salir de la papelera vuelve con el estado que tenía, salvo algo programado cuya fecha ya pasó: WordPress lo
 	 * publicaría en ese momento, así que queda en borrador (y la tarjeta lo dice).
 	 */
@@ -416,6 +431,7 @@ final class Digitalisimo_AI_Post_Manage {
 					// Como «Publicar ahora» del editor: lo programado o en borrador sale con la fecha de hoy.
 					$after['post_date']     = self::local( time() );
 					$after['post_date_gmt'] = gmdate( 'Y-m-d H:i:s', time() );
+					$plan['dated_now']      = true;
 				}
 				break;
 			case 'draft':

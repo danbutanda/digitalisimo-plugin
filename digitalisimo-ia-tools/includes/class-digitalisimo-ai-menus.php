@@ -160,7 +160,9 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 			return $plan + array( 'location' => $loc, 'was' => $was );
 		}
 		if ( 'delete' === $action ) {
-			return $plan + array( 'items' => self::items( (int) $menu->term_id ) );
+			// Dónde se muestra hoy (los lugares del tema y la cabecera): es parte de lo que la persona confirma, y de la
+			// huella del segundo paso del MCP; si el menú cambia de lugar entre la tarjeta y el sí, ya no es lo mismo.
+			return $plan + array( 'items' => self::items( (int) $menu->term_id ), 'locations' => self::state( (int) $menu->term_id )['locations'], 'in_header' => in_array( (string) $menu->slug, self::header()['menus'], true ) );
 		}
 		$items = self::items( (int) $menu->term_id );
 		$kids  = self::kids( $items );
@@ -640,11 +642,11 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 		if ( 'delete' === $action ) {
 			$count = count( $plan['items'] );
 			$text  = 'Voy a borrar ' . $named . ( $count ? ' con ' . self::count_words( $count, 'enlace', 'enlaces' ) : ', que está vacío' ) . '.';
-			$where = array_map( array( __CLASS__, 'location_words' ), self::state( (int) $menu->term_id )['locations'] );
+			$where = array_map( array( __CLASS__, 'location_words' ), (array) $plan['locations'] );
 			if ( $where ) {
 				$text .= ' Hoy se ve en ' . self::join( $where ) . ': ese lugar se quedará sin menú.';
 			}
-			if ( in_array( (string) $menu->slug, self::header()['menus'], true ) ) {
+			if ( ! empty( $plan['in_header'] ) ) {
 				$text .= ' La cabecera de tu sitio lo muestra: se quedará sin esos enlaces.';
 			}
 			return array( 'text' => $text . ' Las páginas no se borran.', 'undo' => true, 'ack' => true, 'ack_label' => 'Sí, quiero borrar este menú.' );

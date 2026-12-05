@@ -1,7 +1,11 @@
 <?php
 namespace Digitalisimo\Elements\Woo\Mcp;
 
+use Digitalisimo\Elements\Mcp\Confirm;
+
 defined( 'ABSPATH' ) || exit;
+
+require_once dirname( __DIR__, 2 ) . '/digitalisimo-mcp/class-confirm.php';
 
 /**
  * Ejecuta una herramienta de tienda: enrutador, permiso (también aquí, no sólo en `WP_Ability`), secretos, una
@@ -14,8 +18,115 @@ defined( 'ABSPATH' ) || exit;
  *
  * Nada de SQL propio ni de clases internas de WooCommerce; sin telemetría. Un error de WooCommerce vuelve como
  * `WP_Error` con su código y su mensaje, sin sus datos (pueden repetir lo enviado).
+ *
+ * Lo delicado (decisión del dueño del 2026-12-04: por el MCP se puede hacer, pero confirmando) va en dos pasos:
+ * `call()` es la entrada de las herramientas y pasa antes por `Mcp\Confirm` con lo que dice `Delicate`. Y hay cosas que
+ * la herramienta de clientes nunca hace, con cualquier permiso y también desde el chat (`customer_guard()`): cambiar
+ * una contraseña, borrar una cuenta que no es de un cliente (o la propia) y cambiarle el correo a una que no lo es.
  */
 final class Executor {
+	/** Roles de una cuenta que es sólo un cliente de la tienda (filtro `digitalisimo_woo_mcp_customer_roles`). */
+	const CUSTOMER_ROLES = array( 'customer', 'subscriber' );
+
+	/**
+	 * La entrada de una herramienta de tienda por el MCP: lo que en el chat pide la casilla no se hace en la primera
+	 * llamada (`Mcp\Confirm`). Las guías de Skydropx llevan su propio código de un solo uso y van directo.
+	 *
+	 * @return array|\WP_Error
+	 */
+	public static function call( string $tool, $input, $dispatch = null ) {
+		if ( Tools::SKYDROPX === $tool ) {
+			return self::run( $tool, $input, $dispatch );
+		}
+		return Confirm::call(
+			Tools::id( $tool ),
+			$input,
+			static function ( $clean ) use ( $tool, $dispatch ) {
+				return self::run( $tool, $clean, $dispatch );
+			}
+		);
+	}
+
+	/**
+	 * Para `Mcp\Confirm`: null si esta llamada no es un cambio que se vaya a hacer (lee, simula, no vale, no hay permiso
+	 * o la herramienta la rechaza: `run()` responde lo de siempre); si lo es, lo que dice `Delicate`.
+	 *
+	 * @return array|null
+	 */
+	public static function confirm_spec( string $tool, array $input ) {
+		if ( Tools::SKYDROPX === $tool || ! isset( Tools::TOOLS[ $tool ] ) ) {
+			return null;
+		}
+		$plan = Router::resolve( $tool, $input );
+		if ( is_wp_error( $plan ) || 'write' !== $plan['kind'] || ! empty( $plan['dry_run'] ) ) {
+			return null;
+		}
+		if ( 'undo' === $plan['local'] ) {
+			$plan = self::undo_plan( $tool, $plan );
+			if ( is_wp_error( $plan ) ) {
+				return null;
+			}
+		}
+		if ( true !== self::permission( $tool, $input ) || null !== self::customer_guard( $plan ) ) {
+			return null;
+		}
+		$who = null;
+		if ( 'customer' === $plan['resource'] && null !== $plan['id'] ) {
+			$user = self::account( (int) $plan['id'] );
+			$who  = $user ? array( 'name' => (string) ( $user->display_name ?? '' ), 'login' => (string) ( $user->user_login ?? '' ), 'roles' => array_values( (array) ( $user->roles ?? array() ) ) ) : null;
+		}
+		return Delicate::spec( $tool, $plan, $who );
+	}
+
+	/**
+	 * Lo que la herramienta de clientes nunca hace (revisión crítica del 2026-12-04): la REST de WooCommerce deja a quien
+	 * puede editar o borrar usuarios hacerlo con CUALQUIER cuenta, también la de un administrador.
+	 * - La contraseña de una cuenta no se cambia por aquí: nadie (ni un modelo) la escribe ni la ve; la persona elige la
+	 *   suya con el correo de restablecer.
+	 * - Borrar: sólo cuentas de cliente (`CUSTOMER_ROLES`), nunca la propia. Quien administra, edita o gestiona la
+	 *   tienda se quita desde Usuarios, donde se decide a quién pasa su contenido; así tampoco se va el último
+	 *   administrador.
+	 * - Cambiarle el correo a una cuenta que no es de un cliente tampoco: con el correo se restablece la contraseña.
+	 *
+	 * @return \WP_Error|null
+	 */
+	public static function customer_guard( array $plan ) {
+		if ( 'customers' !== $plan['tool'] || 'customer' !== $plan['resource'] || ! in_array( $plan['action'], array( 'update', 'delete' ), true ) ) {
+			return null;
+		}
+		$body = is_array( $plan['body'] ) ? $plan['body'] : array();
+		if ( 'update' === $plan['action'] && array_key_exists( 'password', $body ) ) {
+			return new \WP_Error( 'digitalisimo_woo_mcp_customer_password', 'La contraseña de una cuenta no se cambia por aquí. Para que la persona elija una nueva, mándale el correo de restablecer la contraseña (en el escritorio: Usuarios, su cuenta, «Enviar restablecimiento de contraseña»). No se cambió nada.', array( 'status' => 400 ) );
+		}
+		$id = (int) $plan['id'];
+		if ( 'delete' === $plan['action'] && function_exists( 'get_current_user_id' ) && $id === (int) get_current_user_id() ) {
+			return new \WP_Error( 'digitalisimo_woo_mcp_customer_self', 'Esa cuenta es la tuya: no se borra desde aquí, te quedarías sin acceso. No se borró nada.', array( 'status' => 400 ) );
+		}
+		$user = self::account( $id );
+		if ( ! $user ) {
+			// No existe (o no se puede saber): WooCommerce responde lo suyo.
+			return null;
+		}
+		$roles = array_values( array_map( 'strval', (array) ( $user->roles ?? array() ) ) );
+		$only  = (array) ( function_exists( 'apply_filters' ) ? apply_filters( 'digitalisimo_woo_mcp_customer_roles', self::CUSTOMER_ROLES ) : self::CUSTOMER_ROLES );
+		if ( $roles && ! array_diff( $roles, $only ) ) {
+			return null;
+		}
+		if ( 'delete' === $plan['action'] ) {
+			return new \WP_Error( 'digitalisimo_woo_mcp_customer_role', 'Esa cuenta no es de un cliente: es de alguien que entra al escritorio del sitio (o no tiene rol en él). Desde aquí sólo se borran cuentas de cliente; las demás se quitan en Usuarios, donde se decide a quién pasa su contenido. No se borró nada.', array( 'status' => 400 ) );
+		}
+		if ( array_key_exists( 'email', $body ) ) {
+			return new \WP_Error( 'digitalisimo_woo_mcp_customer_role', 'Esa cuenta no es de un cliente: es de alguien que entra al escritorio del sitio. Su correo (con el que se restablece su contraseña) no se cambia desde la tienda: se cambia en Usuarios. No se cambió nada.', array( 'status' => 400 ) );
+		}
+		return null;
+	}
+
+	/** La cuenta de un usuario, o null. */
+	private static function account( int $id ) {
+		$user = $id > 0 && function_exists( 'get_userdata' ) ? get_userdata( $id ) : null;
+		return is_object( $user ) ? $user : null;
+	}
+
 	/**
 	 * @param string        $tool     Herramienta.
 	 * @param mixed         $input    Entrada del cliente.
@@ -50,6 +161,14 @@ final class Executor {
 				Log::add( Log::entry( $plan, 'denied', 'forbidden', 403, $user ) );
 			}
 			return $error;
+		}
+		// Lo que la herramienta de clientes nunca hace, tampoco en una simulación.
+		$refused = self::customer_guard( $plan );
+		if ( null !== $refused ) {
+			if ( empty( $plan['dry_run'] ) ) {
+				Log::add( Log::entry( $plan, 'denied', $refused->get_error_code(), 400, $user ) );
+			}
+			return $refused;
 		}
 		if ( ! empty( $plan['dry_run'] ) ) {
 			// Simular no escribe: dice qué cambiaría.
@@ -281,6 +400,8 @@ final class Executor {
 		if ( Tools::SKYDROPX === $tool ) {
 			return Skydropx_Tool::permission( $input );
 		}
+		// El código del segundo paso no es parte de la entrada: el enrutador no lo conoce.
+		$input = Confirm::strip( $input );
 		$floor = Tools::floor( $tool );
 		if ( ! current_user_can( $floor ) ) {
 			return self::forbidden( $floor );

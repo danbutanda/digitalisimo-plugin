@@ -1,17 +1,71 @@
 <?php
 namespace Digitalisimo\Elements\Hosting\Mcp;
 
+use Digitalisimo\Elements\Mcp\Confirm;
+
 defined( 'ABSPATH' ) || exit;
+
+require_once dirname( __DIR__, 2 ) . '/digitalisimo-mcp/class-confirm.php';
 
 /**
  * Ejecuta una herramienta de Hosting: permiso (también aquí, no sólo en `WP_Ability`), la API de DIGITALÍSIMO Hosting y
  * la bitácora de escrituras. La bitácora (`LOG`, opción del sitio sin carga automática, las últimas `LOG_MAX`) lleva
  * fecha UTC, ID del usuario, herramienta, acción, los NOMBRES de las claves cambiadas o el ID del producto, el resultado
  * y su código: nunca valores, secretos ni datos personales.
+ *
+ * Registrar un pago manual (lo que en el chat pide la casilla «Sí, ya recibí ese pago») va en dos pasos por el MCP
+ * (decisión del dueño del 2026-12-04, `Mcp\Confirm`): `call()` es la entrada de las herramientas.
  */
 final class Executor {
 	const LOG     = 'digitalisimo_elements_hosting_mcp_log';
 	const LOG_MAX = 200;
+
+	/** La entrada de una herramienta de Hosting por el MCP: lo delicado pide antes el segundo paso. @return array|\WP_Error */
+	public static function call( string $tool, $input ) {
+		return Confirm::call(
+			Tools::id( $tool ),
+			$input,
+			static function ( $clean ) use ( $tool ) {
+				return self::run( $tool, $clean );
+			}
+		);
+	}
+
+	/**
+	 * Para `Mcp\Confirm`: null si la llamada no es un cambio que se vaya a hacer (lee, no vale, no hay permiso o Hosting
+	 * no está); si lo es, si pide el segundo paso (el pago manual) y cómo se dice sin IA Tools.
+	 *
+	 * @return array|null
+	 */
+	public static function confirm_spec( string $tool, array $input ) {
+		$action = isset( $input['action'] ) && is_string( $input['action'] ) ? $input['action'] : '';
+		if ( ! in_array( $tool, Tools::TOOLS, true ) || ! in_array( $action, Tools::ACTIONS[ $tool ], true ) || ! Tools::is_write( $action ) ) {
+			return null;
+		}
+		if ( array_diff( array_keys( $input ), array_keys( Tools::input_schema( $tool )['properties'] ) ) || true !== self::permission( $tool, $input ) || ! Tools::hosting_ready() ) {
+			return null;
+		}
+		if ( 'manual-payment' !== $action ) {
+			return array( 'needs' => false );
+		}
+		$periods = array( 1 => 'un mes', 3 => 'tres meses', 6 => 'seis meses', 12 => 'un año', 24 => 'dos años', 36 => 'tres años' );
+		$months  = (int) ( $input['months'] ?? 0 );
+		$service = (int) ( $input['service'] ?? 0 );
+		$text    = 'Voy a registrar un pago que recibiste por otro lado' . ( isset( $input['amount'] ) && is_scalar( $input['amount'] ) && '' !== trim( (string) $input['amount'] ) ? ' de $' . trim( (string) $input['amount'] ) : '' ) . ' y extender el servicio ' . $service . ' ' . ( $periods[ $months ] ?? 'el periodo que tiene contratado' );
+		if ( ! empty( $input['renewed_elsewhere'] ) ) {
+			$text .= ', tomando el dominio como ya renovado por ti (lo compruebo antes)';
+		} elseif ( ! array_key_exists( 'renew_domain', $input ) || ! empty( $input['renew_domain'] ) ) {
+			$text .= ' y, si el dominio vence en ese tiempo, renovarlo con su registrador (eso usa el saldo de tu cuenta)';
+		}
+		return array(
+			'needs'    => true,
+			'text'     => $text . '.',
+			'final'    => 'El servicio se reactiva y se cancelan los avisos y la suspensión de ese periodo.',
+			'label'    => 'Sí, ya recibí ese pago.',
+			'undo'     => false,
+			'resolved' => array( 'service' => $service, 'months' => $months ),
+		);
+	}
 
 	/** @return true|\WP_Error */
 	public static function permission( string $tool, $input = null ) {

@@ -96,7 +96,7 @@ function is_user_logged_in() { return $GLOBALS['user'] > 0; }
 function get_current_user_id() { return $GLOBALS['user']; }
 function current_user_can( $cap, ...$args ) { $map = array( 'edit_post' => 'edit_posts', 'read_post' => 'read', 'delete_post' => 'edit_posts' ); $cap = $map[ $cap ] ?? $cap; return $GLOBALS['user'] > 0 && in_array( $cap, $GLOBALS['users'][ $GLOBALS['user'] ]['caps'], true ); }
 function wp_get_current_user() { return (object) array( 'ID' => $GLOBALS['user'], 'display_name' => $GLOBALS['users'][ $GLOBALS['user'] ]['name'] ?? '' ); }
-function get_userdata( $id ) { return isset( $GLOBALS['users'][ $id ] ) ? (object) array( 'ID' => $id, 'display_name' => $GLOBALS['users'][ $id ]['name'] ) : false; }
+function get_userdata( $id ) { return isset( $GLOBALS['users'][ $id ] ) ? (object) array( 'ID' => $id, 'display_name' => $GLOBALS['users'][ $id ]['name'], 'user_login' => $GLOBALS['users'][ $id ]['login'] ?? '', 'roles' => $GLOBALS['users'][ $id ]['roles'][1] ?? array() ) : false; }
 function wp_create_nonce( $a ) { return 'n' . md5( $a . '|' . $GLOBALS['user'] ); }
 function wp_verify_nonce( $n, $a ) { return hash_equals( 'n' . md5( $a . '|' . $GLOBALS['user'] ), (string) $n ) ? 1 : false; }
 function admin_url( $p = '' ) { return 'https://sitio.test/wp-admin/' . $p; }

@@ -566,7 +566,7 @@ final class Digitalisimo_AI_Users {
 				$user = $plan['user'];
 				$text = 'Voy a quitar a ' . self::clip( $user->display_name ) . ' de tu sitio' . ( $plan['network'] ? ' y borrar su cuenta de toda la red' : '' ) . '.';
 				if ( $plan['to'] ) {
-					$text .= $plan['count'] > 0 ? ' ' . self::ucfirst( self::count_words( $plan['count'], true ) ) . ' pasan a ' . self::clip( $plan['to']->display_name ) . '.' : ' Lo poco que tenía guardado pasa a ' . self::clip( $plan['to']->display_name ) . '.';
+					$text .= $plan['count'] > 0 ? ' ' . self::ucfirst( self::count_words( $plan['count'], true ) ) . ( 1 === (int) $plan['count'] ? ' pasa a ' : ' pasan a ' ) . self::clip( $plan['to']->display_name ) . '.' : ' Lo poco que tenía guardado pasa a ' . self::clip( $plan['to']->display_name ) . '.';
 				} else {
 					$text .= ' No tiene entradas, páginas ni productos a su nombre.';
 				}

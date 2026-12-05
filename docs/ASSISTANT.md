@@ -387,15 +387,40 @@ un solo lugar (`Digitalisimo_AI_Confirm`): toda herramienta `digitalisimo-ia/*` 
   quién pasa su contenido, cuánto contenido, qué se borra): si algo de eso cambia, no vale. Vencido, usado, de otra
   persona, de otros datos o inventado: error `digitalisimo_ia_confirm_*` que dice que no se hizo nada, y el código se
   gasta (salvo el de otra persona).
-- **Guardado**: un transient por código con la huella del código (HMAC), nunca el código; gastarlo es un borrado, así
-  que dos llamadas a la vez no pasan las dos. Un índice por persona deja vivos a lo más 20.
+- **La huella no depende del reloj**: la hora o la fecha de un cambio guardado (la del cambio que se deshace) entra con
+  su valor, nunca como «ahora» (antes, una de hace menos de diez minutos entraba como «ahora» y la huella cambiaba sola
+  al pasar ese rato). El plan que lleva la fecha de este instante («publicar ahora») la quita su herramienta
+  (`confirm_plan()`). Borrar un menú lleva en su plan y en su huella dónde se muestra (lugares del tema y cabecera).
+- **Guardado**: un transient por código con la huella del código (HMAC), nunca el código, y un índice por persona que
+  deja vivos a lo más 20. **Gastarlo es una operación atómica en la base**: una fila propia con `INSERT IGNORE` (el
+  candado de `WP_Upgrader::create_lock()`), que sólo logra la primera petición; no depende de lo que devuelva
+  `delete_transient()` ni de una caché de objetos que siga devolviendo el código. Las marcas vencidas se borran solas.
 - **En el chat nada cambia**: la confirmación es la casilla. Por dentro es lo mismo: al proponer, la tarjeta guarda en
   `server_input` la huella de lo que muestra (`seal()`), sin código; al confirmar con la casilla, `confirmed_input()` la
   cambia por un código recién emitido (`redeem()`). El modelo nunca ve un código (su catálogo no lleva `confirm_code`
   ni la nota de la descripción) y no puede saltarse la tarjeta; si algo cambió desde que se mostró, no se hace y se
   pide de nuevo.
 
-Prueba: `tests/ia-mcp-confirmar.php` (N1–N7).
+**Las herramientas de DIGITALÍSIMO Elements** (la tienda `digitalisimo-woo/*`, Hosting `digitalisimo-hosting/*` y
+Tienda `digitalisimo-store/*`) tienen el mismo segundo paso en su plugin (`Digitalisimo\Elements\Mcp\Confirm`), con el
+mismo contrato (`needs_confirmation`, `confirm_code` de un solo uso, 15 minutos, atado a la persona, al sitio, a la
+herramienta, a la acción, a la entrada y a lo resuelto). Ningún plugin depende del otro: se hablan por filtros.
+
+- `digitalisimo_mcp_confirm_card` (lo contesta IA Tools, `shared_card()`): la tarjeta de esa llamada, para que la
+  primera respuesta por el MCP diga lo mismo que el chat y para saber si pide la casilla. Sin IA Tools, cada módulo de
+  Elements tiene su copia de la regla y un texto llano propio; basta que uno de los dos lo marque.
+- `digitalisimo_mcp_confirm_bind` y `digitalisimo_mcp_confirm_code` (los contesta Elements): al proponer una acción
+  en el chat, `seal()` guarda en `server_input` la huella que calcula Elements; al confirmar con la casilla,
+  `redeem()` le pide un código para ella. Para la persona nada cambia y el modelo nunca ve un código (el catálogo del
+  chat quita `confirm_code` y la nota de toda herramienta que se marca con `meta.digitalisimo.confirm`).
+- `digitalisimo_mcp_confirm_seals` (lo contesta IA Tools): con un IA Tools anterior a este acuerdo, Elements acepta la
+  tarjeta ya confirmada en el contexto del Asistente, como hasta ahora.
+- Las guías de Skydropx siguen con su propio código (`Skydropx_Labels`), sin tocar.
+
+Qué acciones de Elements lo piden está en `docs/ELEMENTS_MCP_WOO.md` («Lo delicado: segundo paso»).
+
+Pruebas: `tests/ia-mcp-confirmar.php` (N1–N11) y `tests/elements-mcp-confirmar.php` (E1–E11: sin IA Tools, con IA
+Tools, la comparación de las reglas de Elements contra la tarjeta llamada por llamada y el chat).
 
 ### Bitácora
 

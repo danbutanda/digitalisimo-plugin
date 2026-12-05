@@ -3,6 +3,8 @@ namespace Digitalisimo\Elements\Hosting\Mcp;
 
 defined( 'ABSPATH' ) || exit;
 
+require_once dirname( __DIR__, 2 ) . '/digitalisimo-mcp/class-confirm.php';
+
 /**
  * Herramientas de DIGITALÍSIMO Hosting en el servidor MCP de DIGITALÍSIMO Elements (pedido del propietario del
  * 2026-11-26: el agente que arma las landings por MCP configura Hosting sin el formulario). Declarativo y puro.
@@ -70,6 +72,12 @@ final class Tools {
 	}
 
 	public static function definition( string $tool ): array {
+		// Lo delicado (el pago manual) va en dos pasos: `confirm_code` se anuncia aquí; el esquema de `input_schema()`,
+		// con el que `Executor::run()` rechaza lo desconocido, no lo lleva (`Executor::call()` lo quita antes).
+		return \Digitalisimo\Elements\Mcp\Confirm::announce( self::plain_definition( $tool ) );
+	}
+
+	private static function plain_definition( string $tool ): array {
 		return array(
 			'label'         => self::LABELS[ $tool ],
 			'description'   => self::DESCRIPTIONS[ $tool ],

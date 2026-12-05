@@ -289,6 +289,60 @@ registro sin valores (qué campos cambió cada entrada y si se puede deshacer), 
 sin abrir toda la tienda: «Rendimiento» → «WooCommerce en el MCP» → «Escritura sólo en lo elegido» y marcar «Productos y
 variaciones» (y lo que quiera).
 
+## Lo delicado: segundo paso (2026-12-04)
+
+Decisiones del dueño del 2026-12-04: «las acciones delicadas por el MCP sí se pueden hacer, pero confirmando» y «todo
+lo que afecte las finanzas se pregunta y se dice claro». Regla única, sin interruptores, en un solo lugar
+(`Digitalisimo\Elements\Mcp\Confirm`, `modules/digitalisimo-mcp/class-confirm.php`), para la tienda, Hosting y Tienda:
+lo que en el chat del Asistente pide la casilla no se hace por el MCP en la primera llamada.
+
+- **Primera llamada** (sin `confirm_code`): no le pide nada a WooCommerce. Devuelve `needs_confirmation: true`,
+  `done: false`, `text` y `final` en llano (cuánto dinero, de qué pedido, qué cuenta, si es para siempre), `can_undo`,
+  `confirm_label` y un `confirm_code` de un solo uso que dura 15 minutos. Con IA Tools activo, el texto es el de la
+  tarjeta del Asistente; sin él, el del módulo (`Woo\Mcp\Delicate`).
+- **Segunda llamada**: la misma entrada más `confirm_code`. El código está atado al sitio, a la persona, a la
+  herramienta, a la acción, a la entrada y a lo resuelto (la ruta y el cuerpo que irían a WooCommerce, el cambio que se
+  deshace, de quién es la cuenta). Vencido, usado, de otra persona, de otros datos o inventado: error
+  `digitalisimo_mcp_confirm_*` que dice que no se hizo nada. Gastarlo es una fila con `INSERT IGNORE`: no vale dos veces
+  aunque una caché lo siga devolviendo.
+- **Sólo se pregunta por lo que se haría**: leer, simular (`dry_run`), una entrada que no vale o sin permiso responden
+  lo de siempre, sin código. En la bitácora única del MCP la primera llamada queda como `needs_confirmation`.
+- **Qué lo pide** (lo mismo que la casilla del chat; `tests/elements-mcp-confirmar.php` compara las dos reglas llamada
+  por llamada):
+
+| Herramienta | En dos pasos |
+|---|---|
+| `digitalisimo-woo/products` | `delete` (producto o variación, a la papelera o para siempre), `batch` con `delete`, `undo` |
+| `digitalisimo-woo/catalog` | `delete` (categoría, etiqueta, marca, atributo, valor de atributo, clase de envío, reseña), `undo` |
+| `digitalisimo-woo/orders` | `delete` (pedido, nota, reembolso), `create` de un reembolso (devuelva dinero o sólo lo anote) y `update` con `status` reembolsado |
+| `digitalisimo-woo/customers` | `delete` |
+| `digitalisimo-woo/coupons` | `delete`, `batch` con `delete`, `undo` |
+| `digitalisimo-woo/store-settings` | `update` de una forma de pago (cuenta de banco, claves, textos; no sólo activarla o desactivarla) y `delete` (zona de envío, forma de envío de una zona, clase y tasa de impuesto) |
+| `digitalisimo-hosting/settings` | `manual-payment` |
+| `digitalisimo-store/*` | todo lo que cambia algo: `modules` enable y disable; `rules` create, update, delete, restore, undo, import y settings; `addons` create, update, delete, restore, assign y undo; `codes` checkin, checkout, complete, regenerate y settings; `offers` create, update, delete y restore; `campaigns` create, update, delete y assign |
+
+  Crear y cambiar lo demás (productos, categorías, pedidos, notas, clientes, cupones, ajustes, envíos, impuestos, los
+  ajustes de Hosting y los productos de dominio) va en una sola llamada, como en el chat va sin casilla. Las guías de
+  Skydropx conservan su propio `confirm_code` (más abajo). Las herramientas del constructor (`elementor/*`) y las de
+  otros plugins (SEO, Seguridad) no pasan por aquí.
+- **En el chat nada cambia**: la casilla es la confirmación; por dentro IA Tools guarda la huella de la tarjeta y pide
+  el código al confirmar (`docs/ASSISTANT.md`, «Lo delicado por el MCP»).
+
+### Clientes: lo que la herramienta nunca hace
+
+La REST de WooCommerce deja a quien puede editar o borrar usuarios hacerlo con cualquier cuenta, también la de un
+administrador. `Executor::customer_guard()` lo cierra para el MCP y para el chat, antes de llamar a WooCommerce y también
+en una simulación:
+
+- **La contraseña nunca**: `update` con `data.password` se rechaza (`digitalisimo_woo_mcp_customer_password`). La persona
+  elige la suya con el correo de restablecer.
+- **Borrar, sólo cuentas de cliente** (roles `customer` o `subscriber`; filtro `digitalisimo_woo_mcp_customer_roles`),
+  nunca la propia (`digitalisimo_woo_mcp_customer_self`). Quien administra, edita o gestiona la tienda se quita en
+  Usuarios, donde se decide a quién pasa su contenido (`digitalisimo_woo_mcp_customer_role`); así nunca se va el último
+  administrador.
+- **El correo de una cuenta que no es de un cliente** tampoco se cambia desde la tienda: con él se restablece su
+  contraseña.
+
 ## Guardas
 
 - **Papelera.** `delete` manda a la papelera; `force: true` (borrado definitivo) sólo si el cliente lo pide. Donde
@@ -325,6 +379,9 @@ variaciones» (y lo que quiera).
 
 ## Pruebas
 
+- `tests/elements-mcp-confirmar.php` (en `validate.yml` y `release.yml`): el segundo paso de lo delicado en la tienda,
+  Hosting y Tienda, sin IA Tools y con él, la guarda de clientes, el uso único atómico del código, la bitácora, la
+  comparación de las reglas de cada módulo contra la tarjeta del Asistente y el chat.
 - `tests/elements-woo-mcp.php` (en `validate.yml` y `release.yml`; PHP 7.4, 8.2 y 8.5): definiciones, tabla
   acción → ruta sin inyección (fuzz), modos con herencia, guardas, secretos, bitácora, permisos y registro; desde la
   tanda B, `custom` con herencia y la pantalla como un navegador (B3-permisos), `dry_run` (B3-dry_run) y el registro con

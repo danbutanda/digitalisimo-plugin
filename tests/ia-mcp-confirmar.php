@@ -17,8 +17,14 @@
  *   N6  en el chat nada cambia para la persona: tarjeta con casilla, sin casilla el servidor no lo hace, con ella sí;
  *       el modelo nunca ve un código ni puede saltarse la tarjeta; si algo cambió desde la tarjeta, no se hace;
  *   N7  la bitácora del MCP anota la primera llamada como pendiente de confirmar y la confirmada como hecha, sin el
- *       código.
- * Falla con el código de main 05932d85 (IA Tools 1.0.98). Uso: php tests/ia-mcp-confirmar.php
+ *       código;
+ *   N8  la huella lleva la hora de un cambio con su valor, nunca como «ahora» (no cambia sola al pasar diez minutos o
+ *       quince horas); la fecha de «publicar ahora» no entra en ella;
+ *   N9  la huella y el plan de borrar un menú llevan dónde se muestra: si cambia de lugar, el código no vale;
+ *   N10 el código se gasta con una operación atómica en la base: aunque una caché siga devolviéndolo y
+ *       delete_transient() diga siempre que sí, no sirve dos veces;
+ *   N11 la tarjeta de quitar a una persona con una sola publicación lo dice en singular.
+ * N1–N7 fallan con el código de main 05932d85 (IA Tools 1.0.98); N8–N11, con 086d9bca. Uso: php tests/ia-mcp-confirmar.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
 $root = dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/';
@@ -370,5 +376,59 @@ $log      = array_values( (array) get_option( \Digitalisimo\Elements\Mcp\Write_L
 check( asks( $r1 ) && array( 'administrator' ) === role_of( 7 ) && 2 === count( $log ), 'N7: las dos llamadas quedan en la bitácora del MCP: ' . tj( $log ) );
 check( 'needs_confirmation' === ( $log[0]['result'] ?? '' ) && 'ok' === ( $log[1]['result'] ?? '' ) && 'set_role' === ( $log[1]['action'] ?? '' ) && 'mcp' === ( $log[1]['via'] ?? '' ), 'N7: la primera como pendiente de confirmar y la confirmada como hecha: ' . tj( $log ) );
 check( false === strpos( tj( $log ), code_of( $r1 ) ) && false === strpos( stored(), code_of( $r1 ) ), 'N7: el código no queda en la bitácora' );
+
+/* ---------------- N8: la huella no depende del reloj ---------------- */
+$reduce = new ReflectionMethod( 'Digitalisimo_AI_Confirm', 'reduce' );
+if ( PHP_VERSION_ID < 80100 ) $reduce->setAccessible( true );
+$hace_poco = time() - 30;
+check( $hace_poco === $reduce->invoke( null, $hace_poco ), 'N8: la hora de un cambio de hace medio minuto entra con su valor: ' . tj( $reduce->invoke( null, $hace_poco ) ) );
+$hace_una_hora = gmdate( 'Y-m-d H:i:s', time() - 3600 );
+check( $hace_una_hora === $reduce->invoke( null, $hace_una_hora ), 'N8: una fecha de hace una hora, también: ' . tj( $reduce->invoke( null, $hace_una_hora ) ) );
+check( array( 'id' => 'abc', 'time' => $hace_poco ) === $reduce->invoke( null, array( 'id' => 'abc', 'time' => $hace_poco ) ), 'N8: el cambio original queda con su id y su hora' );
+// «Publicar ahora» pone la fecha de este segundo: esa fecha no entra en la huella (si no, ningún código valdría).
+$borrador = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Borrador de la huella', 'post_author' => 1, 'post_date' => '2026-11-01 10:00:00', 'post_date_gmt' => '2026-11-01 16:00:00' ) );
+$b1       = Digitalisimo_AI_Confirm::bind( 'digitalisimo-ia/post-manage', array( 'action' => 'publish', 'post_id' => $borrador ) );
+sleep( 1 );
+$b2       = Digitalisimo_AI_Confirm::bind( 'digitalisimo-ia/post-manage', array( 'action' => 'publish', 'post_id' => $borrador ) );
+check( $b1 === $b2, 'N8: la huella de «publicar ahora» es la misma un segundo después' );
+check( $b1 !== Digitalisimo_AI_Confirm::bind( 'digitalisimo-ia/post-manage', array( 'action' => 'schedule', 'post_id' => $borrador, 'date' => '2030-01-01 10:00' ) ), 'N8: y otra si lo que se pide es otra cosa' );
+
+/* ---------------- N9: borrar un menú, con dónde se muestra ---------------- */
+$GLOBALS['menus_nav'][]                      = (object) array( 'term_id' => 901, 'name' => 'Pie', 'slug' => 'pie', 'count' => 0 );
+$GLOBALS['theme_mods']['nav_menu_locations'] = array( 'primary' => 901 );
+$in   = array( 'action' => 'delete', 'menu' => 'Pie' );
+$plan = Digitalisimo_AI_Menus::plan( $in );
+check( is_array( $plan ) && array( 'primary' ) === ( $plan['locations'] ?? null ), 'N9: el plan de borrar un menú lleva dónde se muestra: ' . tj( is_array( $plan ) ? ( $plan['locations'] ?? null ) : $plan ) );
+$r1   = mcp( 'menus', $in );
+check( asks( $r1 ) && false !== strpos( (string) $r1['text'], 'Menú principal' ), 'N9: la primera llamada dice dónde se ve hoy: ' . tj( $r1 ) );
+// Entre la primera llamada y la segunda, el menú deja de estar en ese lugar: ya no es lo que se mostró.
+$GLOBALS['theme_mods']['nav_menu_locations'] = array();
+$bad  = mcp( 'menus', $in + array( 'confirm_code' => code_of( $r1 ) ) );
+check( rejected( $bad ) && false !== wp_get_nav_menu_object( 901 ), 'N9: si el menú cambió de lugar, el código no sirve y no se borra: ' . tj( $bad ) );
+$r1   = mcp( 'menus', $in );
+$r2   = mcp( 'menus', $in + array( 'confirm_code' => code_of( $r1 ) ) );
+check( false === wp_get_nav_menu_object( 901 ) && is_array( $r2 ) && empty( $r2['needs_confirmation'] ), 'N9: con un código de lo que hay ahora, se borra: ' . tj( $r2 ) );
+
+/* ---------------- N10: el código se gasta con una operación atómica ---------------- */
+// delete_transient() de estas pruebas dice siempre que sí (como una caché de objetos que no avisa): el uso único no
+// puede depender de eso. Una segunda petición que ya leyó el código (o una caché que lo sigue devolviendo) no pasa.
+check( true === delete_transient( 'no-existe-' . wp_rand() ), 'N10: el doble de delete_transient() devuelve true aunque no borre nada' );
+$GLOBALS['users'][5]['roles'][1] = array( 'subscriber' );
+$in    = array( 'action' => 'set_role', 'user' => 'Juan Pérez', 'role' => 'administrador' );
+$r1    = mcp( 'users', $in );
+$viejo = $GLOBALS['transients'];
+$r2    = mcp( 'users', $in + array( 'confirm_code' => code_of( $r1 ) ) );
+check( asks( $r1 ) && array( 'administrator' ) === role_of( 5 ) && is_array( $r2 ) && empty( $r2['needs_confirmation'] ), 'N10: la primera vez el código sirve: ' . tj( $r2 ) );
+$GLOBALS['users'][5]['roles'][1] = array( 'subscriber' );
+$GLOBALS['transients']           = $viejo; // La caché sigue devolviendo el código ya usado.
+$r3    = mcp( 'users', $in + array( 'confirm_code' => code_of( $r1 ) ) );
+check( rejected( $r3 ) && array( 'subscriber' ) === role_of( 5 ), 'N10: aunque la caché lo siga devolviendo, el código usado no sirve otra vez: ' . tj( $r3 ) );
+check( false === strpos( json_encode( $GLOBALS['wpdb']->rows ), code_of( $r1 ) ), 'N10: la marca de «usado» tampoco guarda el código en claro' );
+
+/* ---------------- N11: una sola publicación, en singular ---------------- */
+$GLOBALS['users'][10] = array( 'name' => 'Uli Única', 'login' => 'uli', 'email' => 'uli@sitio.test', 'caps' => array( 'read', 'edit_posts' ), 'roles' => array( 1 => array( 'author' ) ) );
+wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'La única de Uli', 'post_author' => 10 ) );
+$r1 = mcp( 'users', array( 'action' => 'remove', 'user' => 'Uli Única', 'reassign_to' => 'Ana Admin' ) );
+check( asks( $r1 ) && 'Voy a quitar a Uli Única de tu sitio. Su 1 publicación pasa a Ana Admin.' === ( $r1['text'] ?? '' ), 'N11: con una sola publicación, en singular: ' . tj( $r1 ) );
 
 echo 'IA Tools, segundo paso por el MCP: ' . $GLOBALS['checks'] . " comprobaciones correctas.\n";

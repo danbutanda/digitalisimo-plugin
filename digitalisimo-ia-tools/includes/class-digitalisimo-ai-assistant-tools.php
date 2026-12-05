@@ -134,9 +134,11 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * también: resuelven todo antes de escribir y lo que falla después es 500. Las guías de Skydropx de Elements
 	 * (`digitalisimo_woo_skydropx_guia_*`) sólo usan ese prefijo cuando nada se hizo ni se cobró; cuando no se sabe,
 	 * responden `digitalisimo_woo_mcp_skydropx_unknown`.
-	 * Igual menús, widgets, logo e ícono y formularios de contacto (Digitalisimo_AI_Change_Tool).
+	 * Igual menús, widgets, logo e ícono y formularios de contacto (Digitalisimo_AI_Change_Tool), el segundo paso de lo
+	 * delicado (el de este plugin y el de Elements, `digitalisimo_mcp_confirm_`) y lo que la herramienta de clientes de
+	 * la tienda nunca hace (`digitalisimo_woo_mcp_customer_`: se niega antes de llamar a WooCommerce).
 	 */
-	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_ia_confirm_', 'digitalisimo_woo_skydropx_guia_' );
+	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_ia_confirm_', 'digitalisimo_mcp_confirm_', 'digitalisimo_woo_mcp_customer_', 'digitalisimo_woo_skydropx_guia_' );
 	/** La huella del contenido que dejó la última generación o edición del Asistente (para saber si alguien lo tocó). */
 	const STAMP_META     = '_digitalisimo_ai_assistant_stamp';
 
@@ -199,8 +201,8 @@ final class Digitalisimo_AI_Assistant_Tools {
 			$schema      = $ability->get_input_schema();
 			$schema      = is_array( $schema ) ? $schema : array();
 			// El segundo paso de lo delicado es para el MCP: en el chat la confirmación es la casilla de la tarjeta.
-			list( $schema, $description ) = Digitalisimo_AI_Confirm::for_chat( $name, $schema, (string) $ability->get_description() );
 			$meta        = (array) $ability->get_meta();
+			list( $schema, $description ) = Digitalisimo_AI_Confirm::for_chat( $name, $schema, (string) $ability->get_description(), $meta );
 			$out[ $name ] = array(
 				'name'        => $name,
 				'tool'        => self::tool_name( $name ),

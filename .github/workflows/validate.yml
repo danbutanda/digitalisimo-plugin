@@ -664,6 +664,7 @@ jobs:
           php tests/elements-sales-mcp.php
           php tests/elements-hosting-mcp.php
           php tests/elements-store-mcp.php
+          php tests/elements-mcp-confirmar.php
           php tests/store-conditions.php
           php tests/store-rules.php
           php tests/store-modules.php

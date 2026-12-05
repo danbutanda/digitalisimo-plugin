@@ -45,7 +45,11 @@ registran como las de tienda y del kit de ventas (registro de abilities del núc
   —se comprueba en el registrador, sólo lectura, que avanzó los años pagados, y se guarda su vencimiento—, `request_id`)
   con `Digitalisimo_Hosting_Provisioning::manual_payment()`: el mismo que el botón «Registrar pago manual» de Servicios
   de hosting (idempotente, con candado por servicio). Un dominio cuya transferencia no ha llegado no se renueva ni se da
-  por renovado. La bitácora anota medio, periodo y monto como nombres de claves.
+  por renovado. La bitácora anota medio, periodo y monto como nombres de claves. Por el MCP va **en dos pasos**
+  (decisión del dueño del 2026-12-04: lo que afecta las finanzas se pregunta y se dice claro): la primera llamada no
+  registra nada y devuelve el aviso (qué pago, de qué servicio, por cuánto tiempo y si renueva el dominio) con un
+  `confirm_code` de un solo uso; sólo la segunda, con ese código, lo registra (`docs/ELEMENTS_MCP_WOO.md`, «Lo delicado:
+  segundo paso»). Cambiar ajustes y marcar un producto siguen en una llamada.
 - **Bitácora** `digitalisimo_elements_hosting_mcp_log` (opción del sitio, sin carga automática, 200 entradas): fecha
   UTC, ID del usuario, herramienta, acción, los nombres de las claves cambiadas o el ID del producto, resultado y código.
   Nunca valores ni datos personales; también lo denegado.

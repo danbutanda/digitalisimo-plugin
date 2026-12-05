@@ -675,6 +675,11 @@ la tienda. Si Tienda o el módulo están apagados, la herramienta no existe. La 
 Reembolsos: como en `digitalisimo-woo/orders`, se registran sin mover dinero salvo `api_refund: true` de primer nivel.
 Una devolución a tarjeta de regalo es saldo interno y se puede deshacer.
 
+Por el MCP, todo lo que estas herramientas cambian va en dos pasos (decisión del dueño del 2026-12-04; en el chat del
+Asistente cada cambio suyo pide la casilla): la primera llamada no hace nada y devuelve el aviso con un `confirm_code`
+de un solo uso (15 minutos); sólo la segunda, con el código, ejecuta. Leer y simular (`dry_run`) siguen en una llamada
+(`docs/ELEMENTS_MCP_WOO.md`, «Lo delicado: segundo paso»).
+
 ### 4.6 Asistente
 
 El Asistente toma el catálogo del MCP, así que las herramientas de 4.5 le llegan solas, con la tarjeta de confirmación
