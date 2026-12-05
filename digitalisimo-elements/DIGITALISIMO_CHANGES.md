@@ -1,6 +1,6 @@
 # DIGITALÍSIMO Elements 4.3.0.191
 
-- @NEXT_ELEMENTS@ (colores del sitio, segunda parte; 2026-12-04): `Settings_Merge::merge()` combina una lista parcial de `system_colors` o `system_typography` contra los valores por omisión del kit cuando el kit nunca guardó la suya, y un color propio sin `_id` recibe uno también en un kit sin `custom_colors` guardados.
+- 4.3.0.219 (colores del sitio, segunda parte; 2026-12-04): `Settings_Merge::merge()` combina una lista parcial de `system_colors` o `system_typography` contra los valores por omisión del kit cuando el kit nunca guardó la suya, y un color propio sin `_id` recibe uno también en un kit sin `custom_colors` guardados.
 
   Pruebas: `tests/elements-mcp-settings.php` (dos comprobaciones nuevas).
 
