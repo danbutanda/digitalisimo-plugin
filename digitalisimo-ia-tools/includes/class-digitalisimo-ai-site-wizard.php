@@ -141,6 +141,8 @@ final class Digitalisimo_AI_Site_Wizard {
 			'fonts'     => Digitalisimo_AI_Site_Profile::FONTS,
 			'palettes'  => Digitalisimo_AI_Site_Profile::PALETTES,
 			// Lo que el sitio ya tiene (se conserva si la persona no elige otra cosa).
+			// La paleta del giro, la misma que usará el servidor si la persona no elige otra (no las viejas por tono).
+			'suggested'   => Digitalisimo_AI_Site_Profile::giro_palette( $profile ),
 			'sitePalette' => class_exists( 'Digitalisimo_AI_Site_Look' ) ? (object) Digitalisimo_AI_Site_Look::brand_colors() : (object) array(),
 			'siteFonts'   => class_exists( 'Digitalisimo_AI_Site_Look' ) ? (object) Digitalisimo_AI_Site_Look::fonts() : (object) array(),
 			'countries' => array_map( function ( $c ) { return $c[0]; }, Digitalisimo_AI_Site_Profile::COUNTRIES ),

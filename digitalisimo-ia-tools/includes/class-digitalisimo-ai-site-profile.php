@@ -903,24 +903,27 @@ final class Digitalisimo_AI_Site_Profile {
 		return $out;
 	}
 
-	/** La paleta sin lo elegido: la del sitio actual, o la de su giro, o la de su tono. */
+	/** La paleta sin lo elegido: la del sitio actual o, si no tiene, la de su giro. */
 	public static function base_palette( array $p ) {
 		$site = class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::brand_colors() : array();
-		$base = self::PALETTES[ $p['tone'] ?? '' ] ?? self::PALETTES['cercano'];
-		if ( class_exists( 'Digitalisimo_AI_Site_Design' ) ) {
-			// Toda familia tiene paletas propias (la general para las que no tienen): nunca la paleta fija vieja del tono.
-			$list = Digitalisimo_AI_Site_Design::FAMILY_PALETTES[ Digitalisimo_AI_Site_Design::family( $p ) ] ?? Digitalisimo_AI_Site_Design::FAMILY_PALETTES['general'];
-			if ( $list ) {
-				$base = $list[ Digitalisimo_AI_Site_Design::pick( Digitalisimo_AI_Site_Design::seed( $p ), 'palette', count( $list ) ) ];
-			}
-		}
-		$out = array( 'primary' => $base[0], 'secondary' => $base[1], 'accent' => $base[2], 'text' => $base[3] );
+		$out  = self::giro_palette( $p );
 		foreach ( $out as $role => $value ) {
 			if ( ! empty( $site[ $role ] ) ) {
 				$out[ $role ] = $site[ $role ];
 			}
 		}
 		return $out;
+	}
+
+	/** La paleta de su giro (con la semilla del negocio): la que la pantalla sugiere y la que usa un sitio sin colores. */
+	public static function giro_palette( array $p ) {
+		$base = self::PALETTES[ $p['tone'] ?? '' ] ?? self::PALETTES['cercano'];
+		if ( class_exists( 'Digitalisimo_AI_Site_Design' ) ) {
+			// Toda familia tiene paletas propias (la general para las que no tienen): nunca la paleta fija vieja del tono.
+			$list = Digitalisimo_AI_Site_Design::FAMILY_PALETTES[ Digitalisimo_AI_Site_Design::family( $p ) ] ?? Digitalisimo_AI_Site_Design::FAMILY_PALETTES['general'];
+			$base = $list[ Digitalisimo_AI_Site_Design::pick( Digitalisimo_AI_Site_Design::seed( $p ), 'palette', count( $list ) ) ];
+		}
+		return array( 'primary' => $base[0], 'secondary' => $base[1], 'accent' => $base[2], 'text' => $base[3] );
 	}
 
 	/** Las letras efectivas: las elegidas; si no, las que el sitio YA usa; si no, las del tono. */

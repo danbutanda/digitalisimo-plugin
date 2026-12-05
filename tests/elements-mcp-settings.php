@@ -790,6 +790,10 @@ namespace {
 		check( '#1E40AF' === $m::merge( $kitc, array( 'system_colors' => array( 'primary' => '#1E40AF' ) ) )['system_colors'][0]['color'] && 2 === count( $m::merge( $kitc, array( 'system_colors' => array( 'primary' => '#1E40AF' ) ) )['system_colors'] ), 'merge: un color por papel ({"primary": …}) se combina por _id' );
 		check( $kitc['custom_colors'] === $m::merge( $kitc, array( 'custom_colors' => array() ) )['custom_colors'] && $kitc['system_colors'] === $m::merge( $kitc, array( 'system_colors' => 'rojo' ) )['system_colors'], 'merge: una lista vacía o algo que no es una lista no borra nada' );
 	}
+	// Tercera revisión: un kit que nunca guardó sus listas combina contra las que pinta (valores por omisión).
+	$got = $m::merge( array( 'viewport_md' => 768 ), array( 'system_colors' => array( array( '_id' => 'primary', 'color' => '#C8102E' ) ), 'custom_colors' => array( array( 'title' => 'Oro', 'color' => '#D4AF37' ) ) ) );
+	check( 4 === count( $got['system_colors'] ) && '#C8102E' === $got['system_colors'][0]['color'] && '#54595F' === $got['system_colors'][1]['color'], 'merge: sobre un kit sin system_colors guardados, la lista parcial combina con los de fábrica (no queda una sola fila)' );
+	check( 1 === count( $got['custom_colors'] ) && 7 === strlen( (string) ( $got['custom_colors'][0]['_id'] ?? '' ) ), 'merge: un color propio sin _id en un kit sin custom_colors recibe su _id' );
 	// Por la herramienta: una fila del sistema sin _id se rechaza y no se guarda nada.
 	ms_reset();
 	$before = ms_meta( KIT );

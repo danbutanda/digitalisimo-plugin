@@ -97,6 +97,7 @@ const state = () => ({
   tones: { cercano: 'Cercano y amable', profesional: 'Profesional y serio' },
   fonts: { cercano: ['Poppins', 'Open Sans'], profesional: ['Montserrat', 'Roboto'] },
   palettes: { cercano: ['#1E6FD9', '#0F2D52', '#F2A20C', '#1F2933'], profesional: ['#0F3D5C', '#16222E', '#2A9D8F', '#1F2933'] },
+  suggested: { primary: '#4F772D', secondary: '#233318', accent: '#E9C46A', text: '#1F2933' },
   countries: { MX: 'México', CO: 'Colombia' },
   social: { facebook: 'Facebook', instagram: 'Instagram' },
   days: { mon: 'Lunes', tue: 'Martes', wed: 'Miércoles', thu: 'Jueves', fri: 'Viernes', sat: 'Sábado', sun: 'Domingo' },
@@ -139,9 +140,10 @@ await click('Siguiente');
 const hours = calls.filter((c) => 'profile' === c.path).pop().body.profile.hours;
 ok('open' === hours.mon.state && '18:00' === hours.fri.to && '14:00' === hours.sat.to && 'closed' === hours.sun.state, 'U3: el horario elegido con un clic va en el formato de SEO');
 ok(/Elegir o subir el logo/.test(text(tree)) && /Va siempre en el encabezado/.test(text(tree)), 'U3: el logo, que siempre va en el encabezado');
-await click(/Sugerida \(profesional/);
+ok(!/Sugerida \(/.test(text(tree)) && /Sugerida para tu giro/.test(text(tree)), 'U3: la sugerida es la del giro (la que usa el servidor), no las viejas por tono');
+await click(/Sugerida para tu giro/);
 await click('Siguiente');
-ok('#0F3D5C' === calls.filter((c) => 'profile' === c.path).pop().body.profile.colors.primary, 'U3: la paleta elegida se guarda');
+ok('#4F772D' === calls.filter((c) => 'profile' === c.path).pop().body.profile.colors.primary, 'U3: la paleta elegida se guarda');
 ok(/Subir o elegir fotos/.test(text(tree)), 'U3: las fotos');
 await click('Siguiente');
 ok(/Citas y servicios/.test(text(tree)) && /Marcamos las que más sirven para tu giro/.test(text(tree)), 'U3: el tipo de sitio y las páginas sugeridas');

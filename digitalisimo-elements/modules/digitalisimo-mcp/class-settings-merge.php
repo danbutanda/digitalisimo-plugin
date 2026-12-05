@@ -304,12 +304,14 @@ final class Settings_Merge {
 				}
 				continue;
 			}
-			if ( in_array( (string) $key, self::LISTS, true ) && isset( $stored[ $key ] ) && is_array( $stored[ $key ] ) ) {
+			if ( in_array( (string) $key, self::LISTS, true ) ) {
 				// Una lista global nunca se reemplaza entera por mandar una parcial: se combina por _id; lo que no se
-				// puede combinar (una fila del sistema sin _id, algo que no es una lista) deja la lista como estaba.
+				// puede combinar (una fila del sistema sin _id, algo que no es una lista) deja la lista como estaba. Un
+				// kit que nunca guardó su lista combina contra la que pinta (los valores por omisión del kit).
 				$rows = self::normalize_rows( (string) $key, $value );
 				if ( null !== $rows ) {
-					$stored[ $key ] = self::merge_rows( $stored[ $key ], $rows, 0 === strpos( (string) $key, 'custom_' ) );
+					$base           = isset( $stored[ $key ] ) && is_array( $stored[ $key ] ) ? $stored[ $key ] : self::default_list( (string) $key );
+					$stored[ $key ] = self::merge_rows( $base, $rows, 0 === strpos( (string) $key, 'custom_' ) );
 				}
 				continue;
 			}
@@ -346,6 +348,53 @@ final class Settings_Merge {
 			$out[] = $row;
 		}
 		return $out;
+	}
+
+	/** Los valores por omisión del kit (lo que pinta un kit que nunca guardó la lista). */
+	const DEFAULT_LISTS = array(
+		'system_colors'     => array(
+			array( '_id' => 'primary', 'title' => 'Primary', 'color' => '#6EC1E4' ),
+			array( '_id' => 'secondary', 'title' => 'Secondary', 'color' => '#54595F' ),
+			array( '_id' => 'text', 'title' => 'Text', 'color' => '#7A7A7A' ),
+			array( '_id' => 'accent', 'title' => 'Accent', 'color' => '#61CE70' ),
+		),
+		'system_typography' => array(
+			array( '_id' => 'primary', 'title' => 'Primary', 'typography_typography' => 'custom', 'typography_font_family' => 'Roboto', 'typography_font_weight' => '600' ),
+			array( '_id' => 'secondary', 'title' => 'Secondary', 'typography_typography' => 'custom', 'typography_font_family' => 'Roboto Slab', 'typography_font_weight' => '400' ),
+			array( '_id' => 'text', 'title' => 'Text', 'typography_typography' => 'custom', 'typography_font_family' => 'Roboto', 'typography_font_weight' => '400' ),
+			array( '_id' => 'accent', 'title' => 'Accent', 'typography_typography' => 'custom', 'typography_font_family' => 'Roboto', 'typography_font_weight' => '500' ),
+		),
+	);
+
+	/**
+	 * La lista que pinta un kit que nunca la guardó: la del kit activo por su API (sus valores por omisión) o, sin ella,
+	 * los de fábrica. Las listas propias (`custom_*`) empiezan vacías.
+	 */
+	private static function default_list( string $key ): array {
+		if ( 0 === strpos( $key, 'custom_' ) ) {
+			return array();
+		}
+		if ( class_exists( '\Elementor\Plugin', false ) && isset( \Elementor\Plugin::$instance->kits_manager ) ) {
+			try {
+				$kit  = \Elementor\Plugin::$instance->kits_manager->get_active_kit();
+				$list = $kit && method_exists( $kit, 'get_settings' ) ? $kit->get_settings( $key ) : null;
+				if ( is_array( $list ) && $list && self::rows_with_id( $list ) ) {
+					return array_values( $list );
+				}
+			} catch ( \Throwable $e ) {
+				unset( $e );
+			}
+		}
+		return self::DEFAULT_LISTS[ $key ] ?? array();
+	}
+
+	private static function rows_with_id( array $list ): bool {
+		foreach ( $list as $row ) {
+			if ( ! is_array( $row ) || empty( $row['_id'] ) ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** Un id corto como los del constructor (7 caracteres hexadecimales). */

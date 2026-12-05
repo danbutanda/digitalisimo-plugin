@@ -861,10 +861,19 @@ final class Digitalisimo_AI_Site_Builder {
 		return $r;
 	}
 
-	/** ¿El kit nuevo trae la paleta fija vieja sin que la persona la eligiera? Entonces sus colores se rehacen hoy. */
+	/**
+	 * ¿Se rehacen hoy los colores del kit nuevo al publicarlo? Sólo un borrador NUNCA publicado, con la paleta fija vieja
+	 * sin que la persona la eligiera, en un sitio que ya tenía diseño propio (el bug original). Un sitio desde cero se
+	 * publica con la paleta de su vista previa (lo que vio es lo que aprobó) y un diseño ya publicado no se recalcula al
+	 * volver a ponerlo (revisión del 2026-12-04).
+	 */
 	public static function legacy_kit( array $r, array $profile ) {
 		$id = (int) ( $r['kit'] ?? 0 );
-		if ( ! $id || ! empty( $profile['colors'] ) ) {
+		if ( ! $id || ! empty( $profile['colors'] ) || ! empty( $r['published'] ) || ! empty( $r['previous_design'] ) ) {
+			return false;
+		}
+		$own = array_key_exists( 'keep_style', $r ) ? ! empty( $r['keep_style'] ) : Digitalisimo_AI_Site_Look::own_design();
+		if ( ! $own ) {
 			return false;
 		}
 		$set = get_post_meta( $id, '_elementor_page_settings', true );

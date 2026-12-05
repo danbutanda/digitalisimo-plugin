@@ -184,6 +184,13 @@ final class Digitalisimo_AI_Site_Look {
 		return (int) $kit && (int) get_post_meta( (int) $kit, self::PALETTE_META, true ) >= self::PALETTE_VERSION;
 	}
 
+	/** Quita la marca (al deshacer lo que la puso): el kit vuelve a ser como lo dejó la versión anterior. */
+	public static function unmark( $kit ) {
+		if ( (int) $kit ) {
+			update_post_meta( (int) $kit, self::PALETTE_META, 0 );
+		}
+	}
+
 	/** Marca el kit: sus colores los puso la regla de hoy. */
 	public static function mark( $kit ) {
 		if ( (int) $kit ) {
@@ -259,8 +266,10 @@ final class Digitalisimo_AI_Site_Look {
 				$system[ $row['_id'] ] = $c;
 			}
 		}
-		// Sitios que la versión anterior dañó: el kit activo trae una paleta fija vieja por tono. No es su marca; si existe
-		// el kit que tenía antes con colores propios, su marca son ésos (y el Asistente ofrece volver a ellos).
+		// Sitios que la versión anterior dañó: el kit activo trae una paleta fija vieja por tono. Mientras la persona no
+		// acepte volver a sus colores, lo que se escribe usa lo que el sitio MUESTRA (el kit activo): nada se mezcla. Los
+		// colores del kit de antes (si eran propios) sólo se usan para ofrecer y para restore_brand (revisión del
+		// 2026-12-04).
 		$legacy  = array();
 		$profile = get_option( 'digitalisimo_ai_site_profile', array() );
 		if ( '' !== self::legacy( $settings ) && ! self::marked( $kit ) && empty( is_array( $profile ) ? $profile['colors'] ?? array() : array() ) ) {
@@ -279,8 +288,9 @@ final class Digitalisimo_AI_Site_Look {
 			foreach ( (array) $settings['system_colors'] as $row ) {
 				$now[ (string) ( $row['_id'] ?? '' ) ] = $P::color( $row['color'] ?? '' );
 			}
-			$system = $before && '' === self::legacy( is_array( $prev_set ) ? $prev_set : array() ) ? $before : array();
-			$legacy = array( 'from' => array_intersect_key( $now, array_flip( array( 'primary', 'secondary', 'accent', 'text' ) ) ), 'to' => $system, 'kit' => $prev );
+			$to     = $before && '' === self::legacy( is_array( $prev_set ) ? $prev_set : array() ) ? $before : array();
+			$system = array_intersect_key( $now, array_flip( array( 'primary', 'secondary', 'accent', 'text' ) ) );
+			$legacy = array( 'from' => $system, 'to' => $to, 'kit' => $prev );
 		}
 		$custom  = array();
 		foreach ( (array) ( $settings['custom_colors'] ?? array() ) as $row ) {
@@ -707,6 +717,15 @@ final class Digitalisimo_AI_Site_Look {
 		$old     = is_array( $old ) ? $old : array();
 		$profile = Digitalisimo_AI_Site_Profile::get();
 		$r       = Digitalisimo_AI_Site_Builder::get();
+		$from    = (array) ( $look['legacy']['from'] ?? array() );
+		$marked  = self::marked( $kit );
+		// Lo que las páginas y partes del asistente tienen escrito hoy (para repintar sus colores fijos y poder volver).
+		$docs = array();
+		foreach ( array_merge( array_values( (array) ( $r['pages'] ?? array() ) ), array( (int) ( $r['header'] ?? 0 ), (int) ( $r['footer'] ?? 0 ) ) ) as $id ) {
+			if ( (int) $id && get_post( (int) $id ) ) {
+				$docs[ (int) $id ] = array( 'data' => (string) get_post_meta( (int) $id, '_elementor_data', true ), 'clean' => Digitalisimo_AI_Site_Builder::rebuildable( (int) $id ) );
+			}
+		}
 		if ( $kit === (int) ( $r['kit'] ?? 0 ) && ! empty( $r['pages'] ) ) {
 			// El kit del asistente: se rehacen también sus colores derivados (fondo oscuro, botón, títulos…).
 			$out = Digitalisimo_AI_Site_Builder::edit( array( 'action' => 'colors', 'colors' => $to ) );
@@ -725,9 +744,54 @@ final class Digitalisimo_AI_Site_Look {
 		if ( is_wp_error( $out ) ) {
 			return $out;
 		}
+		// Los colores que las páginas llevan escritos tal cual (degradados, superposiciones) pasan de la paleta vieja a la
+		// repuesta, papel por papel: el kit y las páginas quedan coherentes.
+		$after = self::repaint( array_keys( $docs ), $from, $to, $profile );
+		foreach ( $docs as $id => $doc ) {
+			if ( $doc['clean'] && ! Digitalisimo_AI_Site_Builder::rebuildable( $id ) ) {
+				Digitalisimo_AI_Site_Builder::stamp( $id ); // Repintar no es un cambio a mano.
+			}
+		}
 		$saved = get_post_meta( $kit, '_elementor_page_settings', true );
-		update_option( self::BRAND_BACKUP, array( 'kit' => $kit, 'settings' => $old, 'profile' => (array) $profile['colors'], 'set' => array_intersect_key( is_array( $saved ) ? $saved : array(), array_flip( array( 'system_colors', 'custom_colors' ) ) ), 'after' => self::fingerprint( $saved ), 'time' => time() ), false );
+		update_option( self::BRAND_BACKUP, array( 'kit' => $kit, 'settings' => $old, 'marked' => $marked, 'profile' => (array) $profile['colors'], 'set' => array_intersect_key( is_array( $saved ) ? $saved : array(), array_flip( array( 'system_colors', 'custom_colors' ) ) ), 'after' => self::fingerprint( $saved ), 'docs' => $docs, 'docs_after' => $after, 'time' => time() ), false );
 		$out['note'] = 'Listo: tu sitio volvió a sus colores (' . self::brand_words( $to ) . '). Si quieres, lo dejo exactamente como estaba antes.';
+		return $out;
+	}
+
+	/**
+	 * Cambia en los documentos los colores fijos (hex) de la paleta $from por los de $to, papel por papel (también los
+	 * derivados: fondo oscuro, botón, títulos…). Devuelve la huella de cada documento después.
+	 */
+	public static function repaint( array $ids, array $from, array $to, array $profile ) {
+		$map = array();
+		if ( $from && $to ) {
+			$a = Digitalisimo_AI_Site_Design::palette( array_merge( $profile, array( 'colors' => $from ) ) );
+			$b = Digitalisimo_AI_Site_Design::palette( array_merge( $profile, array( 'colors' => $to ) ) );
+			// Primero los papeles que las páginas escriben tal cual (fondo oscuro y colores de marca de los degradados).
+			$order = array_unique( array_merge( array( 'dark', 'primary', 'secondary', 'accent', 'heading', 'button', 'light', 'ink' ), array_keys( $a ) ) );
+			foreach ( $order as $role ) {
+				$hex = strtoupper( (string) ( $a[ $role ] ?? '' ) );
+				$new = strtoupper( (string) ( $b[ $role ] ?? '' ) );
+				if ( '' !== $hex && '' !== $new && $hex !== $new && ! isset( $map[ $hex ] ) && ! in_array( $hex, array( '#FFFFFF', '#E3E5E8' ), true ) ) {
+					$map[ $hex ] = $new;
+				}
+			}
+		}
+		$out = array();
+		foreach ( $ids as $id ) {
+			$data = (string) get_post_meta( (int) $id, '_elementor_data', true );
+			$new  = $map ? preg_replace_callback(
+				'/"(#[0-9A-Fa-f]{6})"/',
+				function ( $m ) use ( $map ) {
+					return isset( $map[ strtoupper( $m[1] ) ] ) ? '"' . $map[ strtoupper( $m[1] ) ] . '"' : $m[0];
+				},
+				$data
+			) : $data;
+			if ( $new !== $data ) {
+				update_post_meta( (int) $id, '_elementor_data', wp_slash( $new ) );
+			}
+			$out[ (int) $id ] = md5( (string) get_post_meta( (int) $id, '_elementor_data', true ) );
+		}
 		return $out;
 	}
 
@@ -765,6 +829,19 @@ final class Digitalisimo_AI_Site_Look {
 			return new WP_Error( 'digitalisimo_site_kit_save', 'No pude volver a los colores de antes; tu sitio quedó como estaba.', array( 'status' => 500 ) );
 		}
 		Digitalisimo_AI_Site_Profile::save( array( 'colors' => (array) ( $b['profile'] ?? array() ) ) );
+		// Las páginas que nadie tocó después vuelven a lo que tenían escrito.
+		foreach ( (array) ( $b['docs'] ?? array() ) as $id => $doc ) {
+			if ( get_post( (int) $id ) && md5( (string) get_post_meta( (int) $id, '_elementor_data', true ) ) === (string) ( $b['docs_after'][ $id ] ?? '' ) ) {
+				update_post_meta( (int) $id, '_elementor_data', wp_slash( (string) $doc['data'] ) );
+				if ( ! empty( $doc['clean'] ) ) {
+					Digitalisimo_AI_Site_Builder::stamp( (int) $id );
+				}
+			}
+		}
+		// Sin la marca que no tenía: la oferta de volver a sus colores puede aparecer otra vez.
+		if ( empty( $b['marked'] ) ) {
+			self::unmark( $kit );
+		}
 		delete_option( self::BRAND_BACKUP );
 		Digitalisimo_AI_Site_Builder::flush_css();
 		return array( 'done' => true, 'note' => $note );

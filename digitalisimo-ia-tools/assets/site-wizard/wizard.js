@@ -228,7 +228,8 @@
 				}
 			} ).catch( () => setFromLogo( [] ) ).then( () => setLoading( false ) );
 		}, [ p.logo ] );
-		const tonePalettes = Object.keys( s.palettes ).map( ( tone ) => ( { name: 'Sugerida (' + ( s.tones[ tone ] || tone ).toLowerCase() + ')', primary: s.palettes[ tone ][ 0 ], secondary: s.palettes[ tone ][ 1 ], accent: s.palettes[ tone ][ 2 ], text: s.palettes[ tone ][ 3 ] } ) );
+		// La sugerida es la de su giro: la misma que el servidor usa si no elige otra (nunca las viejas fijas por tono).
+		const tonePalettes = s.suggested && s.suggested.primary ? [ Object.assign( { name: 'Sugerida para tu giro' }, s.suggested ) ] : Object.keys( s.palettes ).map( ( tone ) => ( { name: 'Sugerida (' + ( s.tones[ tone ] || tone ).toLowerCase() + ')', primary: s.palettes[ tone ][ 0 ], secondary: s.palettes[ tone ][ 1 ], accent: s.palettes[ tone ][ 2 ], text: s.palettes[ tone ][ 3 ] } ) );
 		const all = site.concat( fromLogo.length ? fromLogo : tonePalettes );
 		const chosen = p.colors && ! Array.isArray( p.colors ) ? p.colors : {};
 		const current = Object.assign( {}, all[ 0 ] || {}, chosen );
