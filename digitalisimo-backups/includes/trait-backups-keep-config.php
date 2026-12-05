@@ -35,6 +35,7 @@ trait Digitalisimo_Backups_Keep_Config {
 			Digitalisimo_Backups_Credentials::OPTION,
 			Digitalisimo_Backups_Credentials::OPTION_MORE,
 			Digitalisimo_Backups_Notify::OPTION,
+			Digitalisimo_Backups_Space::OPTION,
 			Digitalisimo_Backups_Pre_Update::OPTION,
 			Digitalisimo_Backups_Pre_Update::STATE,
 		);
@@ -202,6 +203,8 @@ trait Digitalisimo_Backups_Keep_Config {
 			$policies = get_option( self::POLICIES, false );
 			if ( false !== $policies && $policies != self::default_policies() ) return true;
 			foreach ( array( Digitalisimo_Backups_Notify::OPTION, Digitalisimo_Backups_Pre_Update::OPTION ) as $name ) if ( Digitalisimo_Backups_Keys::get( $name, array() ) ) return true;
+			// «Incluir otros sitios…» sólo cuenta prendido: guardado apagado es el valor de serie.
+			if ( Digitalisimo_Backups_Space::include_other_sites() ) return true;
 		} catch ( Throwable $e ) {
 			// Sin poder decidirlo, se conserva lo de aquí: perder una configuración propia es peor que no heredar la del origen.
 			return true;

@@ -26,6 +26,8 @@ trait Digitalisimo_Backups_Restore_Engine {
 	// 0,8 MB de memoria con la pila de 64 MB (ver «Restaurar por partes» → «Memoria» en docs/BACKUPS.md).
 	/** La restauración en curso retira también los drop-ins de wp-content que el respaldo no tiene (`exact_files`). */
 	private static $restore_exact_files = false;
+	// Otros sitios dentro de la carpeta en este servidor: reglas y carpetas ya vistas en el tramo (restore_other_site()).
+	private static $restore_other_sites = null;
 	/** @internal La ficha de lectura del último trabajo encolado en esta petición (sólo para su respuesta; nunca se guarda). */
 	private static $restore_reader_token = '';
 
@@ -636,7 +638,9 @@ trait Digitalisimo_Backups_Restore_Engine {
 		// La base de datos de este servidor: juegos de caracteres, intercalaciones, motores, opciones de tabla, columnas
 		// generadas, vistas y max_allowed_packet, decidido aquí, antes de la copia previa (brechas 4, 11, 14, 15 y 16).
 		$compat = self::restore_db_compat( $job, $cursor, $data, $with_database );
-		self::restore_write_json( $job, 'plan.json', array( 'origin' => $source, 'destination' => $destination, 'args' => $args, 'skip' => $rollback ) + ( self::import_into( $job ) ? array( 'into' => true, 'pairs' => $pairs ) : array() ) );
+		// Otros sitios dentro de la carpeta: se decide aquí, con la opción de este sitio, y la fase de archivos la lee de
+		// aquí (defensa: la configuración del respaldo sólo llega con el cambio de tablas, después de «files»).
+		self::restore_write_json( $job, 'plan.json', array( 'origin' => $source, 'destination' => $destination, 'args' => $args, 'skip' => $rollback, 'other_sites' => ! Digitalisimo_Backups_Space::include_other_sites() ) + ( self::import_into( $job ) ? array( 'into' => true, 'pairs' => $pairs ) : array() ) );
 		// Tablas: del respaldo → de este sitio (con el prefijo de la reubicación) → temporal → vieja. Sólo las del WordPress
 		// que se restaura (las que llevan su prefijo): una tabla de otra aplicación que comparte la base de datos (otro
 		// WordPress, una tienda) nunca se borra ni se recrea; se informa (revisión de E1, H3).
@@ -1426,7 +1430,7 @@ trait Digitalisimo_Backups_Restore_Engine {
 		}
 		if ( 'near' === $cursor['step'] ) {
 			if ( ! self::restore_near( $job, $layout, $deadline ) ) return self::restore_slice( 'files', $cursor, 'Copiando junto a su sitio las carpetas que están en otro disco…', $started, 1, $job );
-			return array( 'next' => 'switch', 'checkpoint' => array( 'done' => time(), 'staged' => (int) ( $cursor['staged'] ?? 0 ), 'same' => (int) ( $cursor['same'] ?? 0 ), 'units' => (int) ( $cursor['changed_units'] ?? 0 ) ), 'message' => 'Archivos preparados; cambiando el sitio…' );
+			return array( 'next' => 'switch', 'checkpoint' => array( 'done' => time(), 'staged' => (int) ( $cursor['staged'] ?? 0 ), 'same' => (int) ( $cursor['same'] ?? 0 ), 'units' => (int) ( $cursor['changed_units'] ?? 0 ), 'other_sites' => array_values( (array) ( $cursor['other_sites'] ?? array() ) ) ), 'message' => 'Archivos preparados; cambiando el sitio…' );
 		}
 		throw new Digitalisimo_Backups_Checkpoint_Invalid( 'La preparación de los archivos perdió su punto de control; se repetirá.', 'files' );
 	}
@@ -1591,6 +1595,7 @@ trait Digitalisimo_Backups_Restore_Engine {
 		$units_changed = false;
 		// Restaurar por partes: lo que no se eligió ni se compara ni se prepara (no se toca).
 		$parts = self::restore_parts( $job );
+		self::$restore_other_sites = null;
 		try {
 			for ( $i = (int) $cursor['i']; $i < $count; $i++ ) {
 				if ( $work > 0 && self::restore_exhausted( $deadline, $work ) ) break;
@@ -1601,6 +1606,13 @@ trait Digitalisimo_Backups_Restore_Engine {
 				if ( null === $relative ) continue;
 				if ( null !== $parts && ! Digitalisimo_Backups_Restore_Parts::selected( $parts, $relative, $layout ) ) continue;
 				if ( Digitalisimo_Backups_Restore_Compat::skip_entry( $staging, $relative, $layout ) ) continue;
+				// Otro sitio dentro de la carpeta (un respaldo de antes que lo traía): su carpeta en este servidor no se toca, y el
+				// informe final lo dice.
+				$other = self::restore_other_site( $job, $relative, $layout );
+				if ( '' !== $other ) {
+					if ( ! in_array( $other, (array) ( $cursor['other_sites'] ?? array() ), true ) && count( (array) ( $cursor['other_sites'] ?? array() ) ) < 20 ) $cursor['other_sites'][] = $other;
+					continue;
+				}
 				$work++;
 				$unit = self::restore_unit( $relative, $layout );
 				$whole = '' !== $unit && empty( $units[ $unit ]['mixed'] );
@@ -1659,6 +1671,29 @@ trait Digitalisimo_Backups_Restore_Engine {
 		}
 		$cursor['step'] = 'done';
 		return $cursor;
+	}
+	// La carpeta (relativa) de otro sitio en la que cae la entrada $relative, o '' si no cae en ninguna: una carpeta que en este servidor es otra instalación de WordPress (mismo criterio
+	// que el respaldo, Digitalisimo_Backups_Exclusions::other_site()): un respaldo de antes de dejarlos fuera los trae, y
+	// escribirlos devolvería los archivos de esos sitios a otra fecha sin su base de datos. Con «Incluir otros sitios…»
+	// prendido, o al importar un sitio en una red, se restauran como siempre. Una carpeta que no existe aquí no es otro
+	// sitio: un desastre se recupera entero.
+	private static function restore_other_site( array $job, $relative, array $layout ) {
+		if ( ! empty( $layout['import'] ) ) return '';
+		if ( null === self::$restore_other_sites ) {
+			// La decisión de plan.json (sin ella, un trabajo encolado antes de esta versión: se protegen).
+			$plan = (array) ( self::restore_read_json( $job, 'plan.json', false ) ?? array() );
+			self::$restore_other_sites = array( 'on' => ! array_key_exists( 'other_sites', $plan ) || ! empty( $plan['other_sites'] ), 'rules' => Digitalisimo_Backups_Exclusions::rules( $layout['root'], WP_CONTENT_DIR, true ), 'seen' => array() );
+		}
+		if ( ! self::$restore_other_sites['on'] ) return '';
+		$dirs = explode( '/', (string) $relative );
+		array_pop( $dirs );
+		$dir = '';
+		foreach ( $dirs as $name ) {
+			$dir = '' === $dir ? $name : $dir . '/' . $name;
+			if ( ! isset( self::$restore_other_sites['seen'][ $dir ] ) ) self::$restore_other_sites['seen'][ $dir ] = Digitalisimo_Backups_Exclusions::other_site( $dir, self::$restore_other_sites['rules'] );
+			if ( self::$restore_other_sites['seen'][ $dir ] ) return $dir;
+		}
+		return '';
 	}
 	// `.htaccess`, `.user.ini` y `php.ini`: pueden llevar rutas absolutas o el dominio del origen (revisión de E1, P1).
 	private static function restore_is_config( $relative ) {
@@ -2642,6 +2677,9 @@ trait Digitalisimo_Backups_Restore_Engine {
 		$per_table = ! empty( $spec['rollback'] ) ? self::restore_safety_consistency_text( (string) $spec['file'] ) : '';
 		if ( '' !== $per_table ) $notice .= ' ' . $per_table;
 		foreach ( $warnings as $warning ) $notice .= ' ' . rtrim( (string) $warning, '.' ) . '.';
+		// Otros sitios dentro de la carpeta que el respaldo traía y no se tocaron (restore_other_site()).
+		$others = array_values( array_map( 'strval', (array) ( $job['checkpoint']['files']['other_sites'] ?? array() ) ) );
+		if ( $others ) $notice .= ' No se tocaron ' . count( $others ) . ' carpeta(s) de otros sitios que el respaldo traía (/' . implode( ', /', array_slice( $others, 0, 5 ) ) . ( count( $others ) > 5 ? '…' : '' ) . '): en este servidor son otro WordPress. Cada uno se restaura con su propio respaldo.';
 		$database = self::restore_db_compat_report( $job );
 		if ( '' !== $database['text'] ) $notice .= ' ' . $database['text'];
 		$public = function( $text ) use ( $job ) { return self::restore_public_text( (string) $text, $job ); };
