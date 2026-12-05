@@ -58,6 +58,7 @@ El repositorio `digitalisimo-ui` y su `starter-assistant/` no se tocan.
 - `includes/class-digitalisimo-ai-assistant-uploads.php`: subir archivos arrastrándolos al chat (ver «Subir archivos»).
 - `includes/class-digitalisimo-ai-assistant-learning.php`: el aprendizaje («Lo que sé de tu sitio»).
 - `includes/class-digitalisimo-ai-assistant-cache.php`: la caché del sitio para las lecturas repetidas.
+- `includes/class-digitalisimo-ai-confirm.php`: el segundo paso de lo delicado por el MCP (ver «Lo delicado por el MCP»).
 - `assets/assistant/assistant.js` (interfaz), `assistant-adapters.js` (adaptadores), `assistant.css` (hoja),
   `assistant-learning.js` y `assistant-learning.css` (el aprendizaje).
 
@@ -363,6 +364,38 @@ ejemplo `publish_posts` para dejar fuera a Colaboradores).
 `/herramienta {"campo": valor}` o `/herramienta campo=valor` llama a la Ability directo, sin el modelo (cero tokens),
 con el mismo ejecutor, permisos, confirmación y bitácora. `/ayuda` lista los atajos. Un atajo que llega escrito en un enlace (`?prompt=`) hay que editarlo antes de enviarlo. Funcionan aunque no haya ninguna IA
 configurada.
+
+### Lo delicado por el MCP: segundo paso
+
+Decisión del dueño del 2026-12-04: «por el MCP las acciones delicadas sí se pueden hacer, pero con un segundo paso de
+confirmación» (dar el rol de administrador, quitar usuarios). Regla única, en todos los sitios y sin interruptores, en
+un solo lugar (`Digitalisimo_AI_Confirm`): toda herramienta `digitalisimo-ia/*` que cambia algo se registra envuelta
+(`wrap()`), y lo que en el chat pide la casilla no se hace por el MCP en la primera llamada.
+
+- **Qué es delicado** no se lista aparte: es la tarjeta que el servidor arma para esa llamada
+  (`Digitalisimo_AI_Assistant_Card::build()` con la clase de `Tools::kind()`) cuando trae `ack`. Hoy: quitar a una
+  persona, dar (al crear, al cambiar el rol o al deshacer) un rol con poder, deshacer una creación de usuario, ocultar
+  el sitio a los buscadores, cambiar las direcciones de las entradas, borrar para siempre una entrada (o mandarla a la
+  papelera con la papelera apagada), cambiar el correo de avisos de un formulario y borrar un menú. Una tarjeta nueva
+  con casilla queda cubierta sin tocar nada más; lo que no lleva casilla sigue en una sola llamada.
+- **Primera llamada** (sin `confirm_code`): no hace nada. Devuelve `needs_confirmation: true`, `done: false`, el
+  `text`, el `final`, los `warnings` y la etiqueta de la casilla (`confirm_label`) de esa tarjeta, si se puede deshacer
+  (`can_undo`) y un `confirm_code` de un solo uso que dura 15 minutos. En la bitácora del MCP queda como
+  `needs_confirmation`, no como hecha.
+- **Segunda llamada**: la misma entrada más `confirm_code`. El código está atado a la persona, al sitio, a la
+  herramienta, a la acción, a la entrada y a lo que el plan de la herramienta resolvió con ella (a quién se quita, a
+  quién pasa su contenido, cuánto contenido, qué se borra): si algo de eso cambia, no vale. Vencido, usado, de otra
+  persona, de otros datos o inventado: error `digitalisimo_ia_confirm_*` que dice que no se hizo nada, y el código se
+  gasta (salvo el de otra persona).
+- **Guardado**: un transient por código con la huella del código (HMAC), nunca el código; gastarlo es un borrado, así
+  que dos llamadas a la vez no pasan las dos. Un índice por persona deja vivos a lo más 20.
+- **En el chat nada cambia**: la confirmación es la casilla. Por dentro es lo mismo: al proponer, la tarjeta guarda en
+  `server_input` la huella de lo que muestra (`seal()`), sin código; al confirmar con la casilla, `confirmed_input()` la
+  cambia por un código recién emitido (`redeem()`). El modelo nunca ve un código (su catálogo no lleva `confirm_code`
+  ni la nota de la descripción) y no puede saltarse la tarjeta; si algo cambió desde que se mostró, no se hace y se
+  pide de nuevo.
+
+Prueba: `tests/ia-mcp-confirmar.php` (N1–N7).
 
 ### Bitácora
 

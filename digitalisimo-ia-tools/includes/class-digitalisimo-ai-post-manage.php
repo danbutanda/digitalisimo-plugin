@@ -72,7 +72,7 @@ final class Digitalisimo_AI_Post_Manage {
 		if ( ! function_exists( 'wp_register_ability' ) || ( function_exists( 'wp_has_ability' ) && wp_has_ability( self::NAME ) ) ) {
 			return;
 		}
-		wp_register_ability( self::NAME, self::definition() );
+		wp_register_ability( self::NAME, Digitalisimo_AI_Confirm::wrap( self::NAME, self::definition() ) );
 	}
 
 	/** El servidor MCP de DIGITALÍSIMO Elements la ofrece junto a las suyas. */

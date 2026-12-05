@@ -566,10 +566,13 @@ final class Digitalisimo_AI_Assistant {
 	/**
 	 * La entrada que se ejecuta al confirmar: la que propuso el modelo más lo que la tarjeta del servidor guardó para ese
 	 * momento (`server_input`, p. ej. el código de un solo uso de una guía de Skydropx, atado a lo que la persona vio).
+	 * Lo que pidió casilla en una herramienta de IA Tools guardó la huella de su tarjeta: aquí, ya confirmada por la
+	 * persona, se cambia por el código de un solo uso que la herramienta exige (Digitalisimo_AI_Confirm).
 	 */
 	public static function confirmed_input( array $action ) {
 		$input = $action['call']['input'] ?? array();
 		$extra = isset( $action['card']['server_input'] ) && is_array( $action['card']['server_input'] ) ? $action['card']['server_input'] : array();
+		$extra = Digitalisimo_AI_Confirm::redeem( (string) ( $action['call']['ability'] ?? '' ), $extra );
 		return is_array( $input ) && $extra ? array_merge( $input, $extra ) : $input;
 	}
 
@@ -987,6 +990,8 @@ final class Digitalisimo_AI_Assistant {
 			$raw                  = null;
 			$action['simulation'] = Digitalisimo_AI_Assistant_Tools::simulate( $entry, $call['input'], $conv['id'], $raw );
 			$action['card']       = Digitalisimo_AI_Assistant_Card::build( $entry, $call['input'], $kind, $raw );
+			// Lo que pide casilla queda atado a lo que la tarjeta muestra (el mismo segundo paso que exige el MCP).
+			$action['card']       = Digitalisimo_AI_Confirm::seal( $entry['name'], $call['input'], $action['card'] );
 			$pending[] = array( $action, $entry );
 		}
 		$conv['pending'] = array_map(

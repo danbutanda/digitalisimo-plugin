@@ -1,6 +1,8 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/class-digitalisimo-ai-confirm.php';
+
 /**
  * Las herramientas del Asistente IA son las del MCP del sitio (docs/ASSISTANT.md): un solo catálogo, las Abilities de
  * WordPress, que sirve igual a Claude o ChatGPT por MCP y al chat interno.
@@ -134,7 +136,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * responden `digitalisimo_woo_mcp_skydropx_unknown`.
 	 * Igual menús, widgets, logo e ícono y formularios de contacto (Digitalisimo_AI_Change_Tool).
 	 */
-	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_woo_skydropx_guia_' );
+	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_ia_confirm_', 'digitalisimo_woo_skydropx_guia_' );
 	/** La huella del contenido que dejó la última generación o edición del Asistente (para saber si alguien lo tocó). */
 	const STAMP_META     = '_digitalisimo_ai_assistant_stamp';
 
@@ -196,12 +198,14 @@ final class Digitalisimo_AI_Assistant_Tools {
 			}
 			$schema      = $ability->get_input_schema();
 			$schema      = is_array( $schema ) ? $schema : array();
+			// El segundo paso de lo delicado es para el MCP: en el chat la confirmación es la casilla de la tarjeta.
+			list( $schema, $description ) = Digitalisimo_AI_Confirm::for_chat( $name, $schema, (string) $ability->get_description() );
 			$meta        = (array) $ability->get_meta();
 			$out[ $name ] = array(
 				'name'        => $name,
 				'tool'        => self::tool_name( $name ),
 				'label'       => (string) self::marca_text( (string) $ability->get_label() ),
-				'description' => self::clip( (string) self::marca_text( (string) $ability->get_description() ), 2000 ),
+				'description' => self::clip( (string) self::marca_text( $description ), 2000 ),
 				'category'    => $category,
 				'schema'      => $schema,
 				'wrapped'     => $schema && 'object' !== ( $schema['type'] ?? 'object' ),
@@ -935,6 +939,10 @@ final class Digitalisimo_AI_Assistant_Tools {
 				$out['not_applied'] = true;
 			}
 			return $out;
+		}
+		if ( Digitalisimo_AI_Confirm::is_pending( $result ) ) {
+			// La primera respuesta del segundo paso del MCP nunca es un «hecho» en el chat, ni su código llega al modelo.
+			return array( 'status' => 'error', 'error' => 'Este cambio se confirma en su tarjeta, con su casilla. No se hizo nada.', 'not_applied' => true );
 		}
 		$result = self::marca_out( $result );
 		$data   = self::mask( $result );

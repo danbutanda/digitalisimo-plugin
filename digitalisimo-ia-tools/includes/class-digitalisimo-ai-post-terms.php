@@ -68,7 +68,7 @@ final class Digitalisimo_AI_Post_Terms {
 		if ( ! function_exists( 'wp_register_ability' ) || ( function_exists( 'wp_has_ability' ) && wp_has_ability( self::NAME ) ) ) {
 			return;
 		}
-		wp_register_ability( self::NAME, self::definition() );
+		wp_register_ability( self::NAME, Digitalisimo_AI_Confirm::wrap( self::NAME, self::definition() ) );
 	}
 
 	public static function definition() {

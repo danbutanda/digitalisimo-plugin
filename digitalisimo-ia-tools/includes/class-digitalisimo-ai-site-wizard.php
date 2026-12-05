@@ -304,7 +304,7 @@ final class Digitalisimo_AI_Site_Wizard {
 		);
 		foreach ( $defs as $name => $def ) {
 			if ( ! function_exists( 'wp_has_ability' ) || ! wp_has_ability( $name ) ) {
-				wp_register_ability( $name, array_merge( array( 'category' => Digitalisimo_AI_Assistant_Ability::CATEGORY ), $def ) );
+				wp_register_ability( $name, Digitalisimo_AI_Confirm::wrap( $name, array_merge( array( 'category' => Digitalisimo_AI_Assistant_Ability::CATEGORY ), $def ) ) );
 			}
 		}
 	}
