@@ -881,8 +881,28 @@ final class Digitalisimo_AI_Site_Builder {
 	}
 
 	private static function refresh_legacy_kit( array $r, array $profile ) {
-		if ( self::legacy_kit( $r, $profile ) ) {
-			self::apply_kit( $profile, array( 'colors' ) );
+		if ( ! self::legacy_kit( $r, $profile ) ) {
+			return;
+		}
+		$before = get_post_meta( (int) $r['kit'], '_elementor_page_settings', true );
+		self::apply_kit( $profile, array( 'colors' ) );
+		$after = get_post_meta( (int) $r['kit'], '_elementor_page_settings', true );
+		$color = function ( $set ) {
+			return array_intersect_key( array_column( (array) ( is_array( $set ) ? $set['system_colors'] ?? array() : array() ), 'color', '_id' ), array_flip( array( 'primary', 'secondary', 'accent', 'text' ) ) );
+		};
+		// Lo que el borrador lleva escrito tal cual (degradados de Inicio…) pasa también a los colores rehechos: lo
+		// publicado es coherente con la tarjeta (revisión del 2026-12-04).
+		$docs = array();
+		foreach ( array_merge( array_values( (array) ( $r['pages'] ?? array() ) ), array( (int) ( $r['header'] ?? 0 ), (int) ( $r['footer'] ?? 0 ) ) ) as $id ) {
+			if ( (int) $id && get_post( (int) $id ) ) {
+				$docs[ (int) $id ] = self::rebuildable( (int) $id );
+			}
+		}
+		Digitalisimo_AI_Site_Look::repaint( array_keys( $docs ), $color( $before ), $color( $after ), $profile );
+		foreach ( $docs as $id => $clean ) {
+			if ( $clean && ! self::rebuildable( $id ) ) {
+				self::stamp( $id );
+			}
 		}
 	}
 

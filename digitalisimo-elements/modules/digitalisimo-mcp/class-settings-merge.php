@@ -309,7 +309,7 @@ final class Settings_Merge {
 				// puede combinar (una fila del sistema sin _id, algo que no es una lista) deja la lista como estaba. Un
 				// kit que nunca guardó su lista combina contra la que pinta (los valores por omisión del kit).
 				$rows = self::normalize_rows( (string) $key, $value );
-				if ( null !== $rows ) {
+				if ( null !== $rows && $rows ) { // Una lista vacía no cambia nada (tampoco escribe los valores por omisión).
 					$base           = isset( $stored[ $key ] ) && is_array( $stored[ $key ] ) ? $stored[ $key ] : self::default_list( (string) $key );
 					$stored[ $key ] = self::merge_rows( $base, $rows, 0 === strpos( (string) $key, 'custom_' ) );
 				}

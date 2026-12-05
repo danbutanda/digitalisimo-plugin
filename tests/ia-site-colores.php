@@ -351,10 +351,20 @@ namespace {
 	}
 	$GLOBALS['meta'][ $r10['kit'] ]['_elementor_page_settings'] = $ks10;
 	unset( $GLOBALS['meta'][ $r10['kit'] ]['_digitalisimo_palette_version'] ); // Hecho por la versión anterior: sin marca.
+	// Y su borrador lleva escritos los colores de la paleta vieja (el degradado de Inicio).
+	$docs10 = array_merge( array_values( $r10['pages'] ), array( (int) $r10['header'], (int) $r10['footer'] ) );
+	$L::repaint( $docs10, $red_green, $old, $P::get() );
+	foreach ( $docs10 as $id ) {
+		Digitalisimo_AI_Site_Builder::stamp( $id );
+	}
+	$front10 = (int) $r10['pages']['inicio'];
+	check( false !== stripos( (string) get_post_meta( $front10, '_elementor_data', true ), '#1E6FD9' ), 'K10: (preparación) el degradado del borrador está en el azul viejo' );
 	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::PUBLISH ], array(), 'write' );
 	Digitalisimo_AI_Site_Builder::publish();
 	$sys10 = array_column( get_post_meta( (int) $GLOBALS['options']['elementor_active_kit'], '_elementor_page_settings', true )['system_colors'], 'color', '_id' );
 	check( '#C8102E' === $sys10['primary'] && '#006847' === $sys10['secondary'] && false !== strpos( $card['text'], 'Tus colores quedan rojo y verde oscuro' ), 'K10: al publicar un borrador viejo, el kit se rehace con la regla de hoy y queda lo que dijo la tarjeta (' . wp_json_encode( $sys10 ) . ')' );
+	$d10 = strtoupper( (string) get_post_meta( $front10, '_elementor_data', true ) );
+	check( false === strpos( $d10, '#1E6FD9' ) && false === strpos( $d10, '#0F2D52' ) && false !== strpos( $d10, '#C8102E' ) && Digitalisimo_AI_Site_Builder::rebuildable( $front10 ), 'K10: y lo que el borrador lleva escrito (el degradado de Inicio) se repinta con esos colores' );
 
 	/* ---------------- K11: sitio YA dañado por la versión anterior ---------------- */
 	// La versión anterior publicó el kit nuevo con la paleta fija; el kit de antes (rojo y verde) sigue guardado.
@@ -380,7 +390,7 @@ namespace {
 		return strtoupper( $all );
 	};
 	$data_before = array_map( function ( $id ) { return get_post_meta( $id, '_elementor_data', true ); }, $docs );
-	check( false === strpos( $hex11(), '#C8102E' ) && false !== strpos( $hex11(), '#0F2D52' ), 'K11: (preparación) las páginas dañadas llevan la paleta vieja' );
+	check( false === strpos( $hex11(), '#C8102E' ) && false !== strpos( $hex11(), '#1E6FD9' ), 'K11: (preparación) las páginas dañadas llevan la paleta vieja' );
 	$data11 = $L::as_data( $L::read( true ) );
 	check( $old == $L::brand_colors() && $old == $data11['colores'] && 'rojo y verde oscuro' === $data11['colores_de_antes'], 'K11: mientras no acepte, la paleta efectiva es la que el sitio muestra; los colores de antes sólo se ofrecen (' . wp_json_encode( $L::brand_colors() ) . ')' );
 	// G1: un cambio pequeño sin aceptar no mezcla los colores de antes en las páginas.
@@ -397,7 +407,16 @@ namespace {
 	check( false !== strpos( $W::context( '' ), 'restore_brand' ), 'K11: el Asistente sabe que debe ofrecer volver a los colores de antes' );
 	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::EDIT ], array( 'action' => 'restore_brand' ), 'write' );
 	check( 0 === strpos( $card['text'], 'Voy a volver a los colores que tenía tu sitio: de azul (#1E6FD9)' ) && false !== strpos( $card['text'], 'a rojo (#C8102E) y verde oscuro (#006847)' ), 'K11: la tarjeta lo dice en llano (' . $card['text'] . ')' );
+	// Una página editada a mano con colores de la persona: sus neutros nunca se repintan.
+	$mine11 = (int) $r11['pages'][ array_keys( $r11['pages'] )[1] ];
+	$tree   = json_decode( (string) get_post_meta( $mine11, '_elementor_data', true ), true );
+	$tree[] = array( 'id' => 'mano01', 'elType' => 'container', 'settings' => array( 'background_color' => '#1F2933', 'border_color' => '#14181F', 'box_shadow_color' => '#FFFFFF' ), 'elements' => array() );
+	update_post_meta( $mine11, '_elementor_data', wp_slash( wp_json_encode( $tree ) ) );
+	$data_before = array_map( function ( $id ) { return get_post_meta( $id, '_elementor_data', true ); }, $docs );
 	$back  = $W::ability_edit( array( 'action' => 'restore_brand' ) );
+	$t11   = json_decode( (string) get_post_meta( $mine11, '_elementor_data', true ), true );
+	$m11   = end( $t11 );
+	check( '#1F2933' === $m11['settings']['background_color'] && '#14181F' === $m11['settings']['border_color'] && '#FFFFFF' === $m11['settings']['box_shadow_color'], 'K11: los neutros que puso la persona en una página editada a mano no se repintan (' . wp_json_encode( $m11['settings'] ) . ')' );
 	$sys11 = array_column( get_post_meta( $active, '_elementor_page_settings', true )['system_colors'], 'color', '_id' );
 	check( ! is_wp_error( $back ) && '#C8102E' === $sys11['primary'] && '#006847' === $sys11['secondary'] && '' === $L::as_data( $L::read( true ) )['colores_de_antes'], 'K11: restore_brand repone sus colores (' . wp_json_encode( $sys11 ) . ')' );
 	check( false === strpos( $hex11(), '#0F2D52' ) && false === strpos( $hex11(), '#1E6FD9' ) && false !== strpos( $hex11(), '#C8102E' ), 'K11: al reponer, lo que las páginas llevan escrito queda con los colores repuestos (kit y páginas coherentes)' );
@@ -406,6 +425,17 @@ namespace {
 	check( false !== strpos( $card['text'], 'exactamente como estaban antes de reponerlos' ), 'K11: deshacer la reposición lo dice en llano (' . $card['text'] . ')' );
 	$undo = $W::ability_edit( array( 'action' => 'revert' ) );
 	check( $data_before === array_map( function ( $id ) { return get_post_meta( $id, '_elementor_data', true ); }, $docs ) && 'rojo y verde oscuro' === $L::as_data( $L::read( true ) )['colores_de_antes'], 'K11: deshacer devuelve las páginas a lo que tenían y la oferta vuelve a aparecer' );
+	// Reponer, la persona edita Inicio, deshacer: Inicio se queda como la dejó y el aviso lo dice (no «exactamente»).
+	$W::ability_edit( array( 'action' => 'restore_brand' ) );
+	$front11 = (int) $r11['pages']['inicio'];
+	$t       = json_decode( (string) get_post_meta( $front11, '_elementor_data', true ), true );
+	$t[]     = array( 'id' => 'nuevo9', 'elType' => 'container', 'settings' => array(), 'elements' => array() );
+	update_post_meta( $front11, '_elementor_data', wp_slash( wp_json_encode( $t ) ) );
+	$mine = (string) get_post_meta( $front11, '_elementor_data', true );
+	$u2   = $W::ability_edit( array( 'action' => 'revert' ) );
+	$n2   = is_wp_error( $u2 ) ? '' : (string) $u2['note'];
+	check( $mine === (string) get_post_meta( $front11, '_elementor_data', true ) && false === strpos( $n2, 'exactamente' ) && false !== strpos( $n2, '«' . get_the_title( $front11 ) . '»' ), 'K11: si editó una página después de reponer, deshacer no la toca y lo dice (' . $n2 . ')' );
+	$GLOBALS['meta'][ $front11 ]['_elementor_data'] = $data_before[ array_search( $front11, $docs, true ) ];
 	check( ! is_wp_error( $undo ) && $bad === get_post_meta( $active, '_elementor_page_settings', true ) && $active === (int) $GLOBALS['options']['elementor_active_kit'] && ! empty( Digitalisimo_AI_Site_Builder::get()['design_active'] ) && array() === $P::get()['colors'], 'K11: deshacer repone la paleta exacta de antes y nada más (el diseño nuevo sigue activo)' );
 	// G2: «volver al diseño anterior» y luego al nuevo no recalcula los colores de un diseño ya publicado (aunque su kit
 	// sea de la versión anterior: sin marca).

@@ -443,6 +443,15 @@ final class Digitalisimo_AI_Site_Look {
 		return '';
 	}
 
+	/** La saturación de un color (0 gris … 1 puro): debajo de 0,3 es un neutro (casi negro azulado, gris cálido…). */
+	private static function saturation( $hex ) {
+		list( $r, $g, $b ) = sscanf( $hex, '#%02x%02x%02x' );
+		$max = max( $r, $g, $b ) / 255;
+		$min = min( $r, $g, $b ) / 255;
+		$l   = ( $max + $min ) / 2;
+		return $max === $min || $l <= 0 || $l >= 1 ? 0.0 : ( $max - $min ) / ( 1 - abs( 2 * $l - 1 ) );
+	}
+
 	/** Un color con tono (ni blanco, ni negro, ni gris). */
 	private static function colorful( $hex ) {
 		list( $r, $g, $b ) = sscanf( $hex, '#%02x%02x%02x' );
@@ -763,20 +772,18 @@ final class Digitalisimo_AI_Site_Look {
 	 * derivados: fondo oscuro, botón, títulos…). Devuelve la huella de cada documento después.
 	 */
 	public static function repaint( array $ids, array $from, array $to, array $profile ) {
+		// Sólo los colores de la paleta de origen, papel por papel (primario, secundario, acento y texto), exactos: nunca
+		// neutros ni derivados, que en una página editada a mano pueden ser de la persona (revisión del 2026-12-04).
 		$map = array();
-		if ( $from && $to ) {
-			$a = Digitalisimo_AI_Site_Design::palette( array_merge( $profile, array( 'colors' => $from ) ) );
-			$b = Digitalisimo_AI_Site_Design::palette( array_merge( $profile, array( 'colors' => $to ) ) );
-			// Primero los papeles que las páginas escriben tal cual (fondo oscuro y colores de marca de los degradados).
-			$order = array_unique( array_merge( array( 'dark', 'primary', 'secondary', 'accent', 'heading', 'button', 'light', 'ink' ), array_keys( $a ) ) );
-			foreach ( $order as $role ) {
-				$hex = strtoupper( (string) ( $a[ $role ] ?? '' ) );
-				$new = strtoupper( (string) ( $b[ $role ] ?? '' ) );
-				if ( '' !== $hex && '' !== $new && $hex !== $new && ! isset( $map[ $hex ] ) && ! in_array( $hex, array( '#FFFFFF', '#E3E5E8' ), true ) ) {
-					$map[ $hex ] = $new;
-				}
+		$P   = 'Digitalisimo_AI_Site_Profile';
+		foreach ( array( 'primary', 'secondary', 'accent', 'text' ) as $role ) {
+			$hex = strtoupper( $P::color( $from[ $role ] ?? '' ) );
+			$new = strtoupper( $P::color( $to[ $role ] ?? '' ) );
+			if ( '' !== $hex && '' !== $new && $hex !== $new && ! isset( $map[ $hex ] ) && self::saturation( $hex ) >= 0.3 ) {
+				$map[ $hex ] = $new;
 			}
 		}
+		unset( $profile );
 		$out = array();
 		foreach ( $ids as $id ) {
 			$data = (string) get_post_meta( (int) $id, '_elementor_data', true );
@@ -829,14 +836,25 @@ final class Digitalisimo_AI_Site_Look {
 			return new WP_Error( 'digitalisimo_site_kit_save', 'No pude volver a los colores de antes; tu sitio quedó como estaba.', array( 'status' => 500 ) );
 		}
 		Digitalisimo_AI_Site_Profile::save( array( 'colors' => (array) ( $b['profile'] ?? array() ) ) );
-		// Las páginas que nadie tocó después vuelven a lo que tenían escrito.
+		// Las páginas que nadie tocó después vuelven a lo que tenían escrito; las editadas después se quedan y se dicen.
+		$kept_docs = array();
 		foreach ( (array) ( $b['docs'] ?? array() ) as $id => $doc ) {
-			if ( get_post( (int) $id ) && md5( (string) get_post_meta( (int) $id, '_elementor_data', true ) ) === (string) ( $b['docs_after'][ $id ] ?? '' ) ) {
+			if ( ! get_post( (int) $id ) ) {
+				continue;
+			}
+			if ( md5( (string) get_post_meta( (int) $id, '_elementor_data', true ) ) === (string) ( $b['docs_after'][ $id ] ?? '' ) ) {
 				update_post_meta( (int) $id, '_elementor_data', wp_slash( (string) $doc['data'] ) );
 				if ( ! empty( $doc['clean'] ) ) {
 					Digitalisimo_AI_Site_Builder::stamp( (int) $id );
 				}
+			} elseif ( (string) get_post_meta( (int) $id, '_elementor_data', true ) !== (string) $doc['data'] ) {
+				$kept_docs[] = '«' . get_the_title( (int) $id ) . '»';
 			}
+		}
+		if ( $kept_docs ) {
+			$last = array_pop( $kept_docs );
+			$list = $kept_docs ? implode( ', ', $kept_docs ) . ' y ' . $last : $last;
+			$note = str_replace( 'volvió exactamente a los colores', 'volvió a los colores', $note ) . ' No regresé ' . $list . ' porque ' . ( $kept_docs ? 'las editaste' : 'la editaste' ) . ' después de reponer los colores; se ' . ( $kept_docs ? 'quedan como las dejaste.' : 'queda como la dejaste.' );
 		}
 		// Sin la marca que no tenía: la oferta de volver a sus colores puede aparecer otra vez.
 		if ( empty( $b['marked'] ) ) {
