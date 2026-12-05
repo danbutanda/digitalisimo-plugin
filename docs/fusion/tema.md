@@ -132,7 +132,7 @@
 
 Es un tema clásico, no de bloques: con un tema de bloques el núcleo deja de retirar los estilos de Gutenberg (`elementor/modules/gutenberg/module.php:153-168,212-233`). No lleva `theme.json`, salvo que la paridad con Hello lo exija.
 
-- **`style.css`:** sólo la cabecera, en formato ` * Version: 1.0.0` para que funcione el `sed` de `build-packages.sh`. Campos: `Theme Name: DIGITALÍSIMO`, `Requires at least: 6.8`, `Requires PHP: 7.4`, `License: GPL-3.0-or-later`, `Text Domain: digitalisimo-theme`, `Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-theme`. Sin CSS dentro: el padre nunca debe usar `get_stylesheet_uri()`.
+- **`style.css`:** sólo la cabecera, en formato ` * Version: 1.0.0` para que funcione el `sed` de `build-packages.sh`. Campos: `Theme Name: DIGITALÍSIMO`, `Requires at least: 6.8`, `Requires PHP: 8.0` (7.4 hasta el 2026-12-04), `License: GPL-3.0-or-later`, `Text Domain: digitalisimo-theme`, `Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-theme`. Sin CSS dentro: el padre nunca debe usar `get_stylesheet_uri()`.
 - **`functions.php`:** sólo carga `inc/setup.php`, `inc/elements.php`, `inc/assets.php`, `inc/fallbacks.php`, `inc/class-updater.php` y, si existe la marca de migración, `inc/compat-hello.php`.
 - **`inc/setup.php`** (en `after_setup_theme`), con paridad con Hello:
   - `register_nav_menus` con `menu-1` (Cabecera) y `menu-2` (Pie). Los mismos nombres hacen que `wp_map_nav_menu_locations` traslade los menús solo.

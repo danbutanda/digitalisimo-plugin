@@ -90,7 +90,7 @@ final class Digitalisimo_Theme_Updater {
 
 	/** Requisitos de la versión ofrecida; con alguno incompatible, WordPress la muestra pero no la instala sola. */
 	private static function offer( $ss, $r, $pending ) {
-		$r    = array_merge( array( 'requires' => '6.8', 'requires_php' => '7.4' ), (array) $r );
+		$r    = array_merge( array( 'requires' => '6.8', 'requires_php' => '8.0' ), (array) $r );
 		$item = array(
 			'theme'        => $ss,
 			'new_version'  => $pending ? $r['version'] : self::installed_version(),
@@ -210,7 +210,7 @@ final class Digitalisimo_Theme_Updater {
 			'package'      => esc_url_raw( $package ),
 			'url'          => esc_url_raw( $release_url ),
 			'requires'     => self::requirement( $entry['requires'] ?? '', '6.8' ),
-			'requires_php' => self::requirement( $entry['requires_php'] ?? '', '7.4' ),
+			'requires_php' => self::requirement( $entry['requires_php'] ?? '', '8.0' ),
 		);
 	}
 
@@ -252,7 +252,7 @@ final class Digitalisimo_Theme_Updater {
 					'package'      => esc_url_raw( $package ),
 					'url'          => esc_url_raw( 0 === strpos( $url, 'https://github.com/' . self::REPOSITORY . '/releases' ) ? $url : 'https://github.com/' . self::REPOSITORY . '/releases' ),
 					'requires'     => '6.8',
-					'requires_php' => '7.4',
+					'requires_php' => '8.0',
 				);
 			}
 		}

@@ -179,7 +179,7 @@ final class Digitalisimo_Tools_Update_Bridge {
 		if ( self::FILE !== $plugin_file ) return $update;
 		$release = self::release();
 		if ( empty( $release['version'] ) || empty( $release['package'] ) || ! version_compare( $release['version'], self::$installed_version, '>' ) ) return $update;
-		return array( 'slug' => 'digitalisimo-tools', 'version' => $release['version'], 'package' => $release['package'], 'url' => $release['url'], 'requires_php' => '7.4' );
+		return array( 'slug' => 'digitalisimo-tools', 'version' => $release['version'], 'package' => $release['package'], 'url' => $release['url'], 'requires_php' => '8.0' );
 	}
 
 	/** Lectura de update_plugins (cada pantalla del escritorio): la misma entrada con lo ya sabido, sin esperar a GitHub. */
@@ -200,7 +200,7 @@ final class Digitalisimo_Tools_Update_Bridge {
 		if ( ! isset( $transient->no_update ) || ! is_array( $transient->no_update ) ) $transient->no_update = array();
 		$transient->checked[ self::FILE ] = self::$installed_version;
 		unset( $transient->no_update[ self::FILE ] );
-		$transient->response[ self::FILE ] = (object) array( 'id' => 'https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-tools', 'slug' => 'digitalisimo-tools', 'plugin' => self::FILE, 'new_version' => $release['version'], 'url' => $release['url'], 'package' => $release['package'], 'tested' => get_bloginfo( 'version' ), 'requires' => '6.0', 'requires_php' => '7.4' );
+		$transient->response[ self::FILE ] = (object) array( 'id' => 'https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-tools', 'slug' => 'digitalisimo-tools', 'plugin' => self::FILE, 'new_version' => $release['version'], 'url' => $release['url'], 'package' => $release['package'], 'tested' => get_bloginfo( 'version' ), 'requires' => '6.0', 'requires_php' => '8.0' );
 		return $transient;
 	}
 }

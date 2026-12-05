@@ -7,7 +7,7 @@
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-elements
  * Author: DIGITALÍSIMO
  * Author URI: https://digitalisimo.mx/
- * Requires PHP: 7.4
+ * Requires PHP: 8.0
  * Requires at least: 6.8
  * Elementor tested up to: 4.3.5
  * Text Domain: pro-elements

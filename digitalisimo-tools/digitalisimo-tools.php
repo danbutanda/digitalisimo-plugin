@@ -5,7 +5,7 @@
  * Version: 1.0.58
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-tools
  * Requires at least: 6.0
- * Requires PHP: 7.4
+ * Requires PHP: 8.0
  * Text Domain: digitalisimo-tools
  * Network: true
  */

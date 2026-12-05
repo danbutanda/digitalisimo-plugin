@@ -299,7 +299,7 @@ $item = U::check( transient() )->response['digitalisimo-theme'];
 ok( true === ( $item['disable_autoupdate'] ?? null ) && '99.0' === $item['requires'], 'Requisito incompatible: disable_autoupdate.' );
 scenario( array(), array( 'update_themes' ), manifest( '1.0.1', array( 'requires' => '6.x', 'requires_php' => '' ) ) );
 $item = U::check( transient() )->response['digitalisimo-theme'];
-ok( '6.8' === $item['requires'] && '7.4' === $item['requires_php'], 'Requisitos mal formados: se usan 6.8 y 7.4.' );
+ok( '6.8' === $item['requires'] && '8.0' === $item['requires_php'], 'Requisitos mal formados: se usan 6.8 y 8.0.' );
 // Al día: no_update con el paquete vacío.
 scenario( array(), array( 'update_themes' ), manifest( '1.0.0' ) );
 $t = U::check( transient() );

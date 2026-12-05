@@ -848,7 +848,7 @@ jobs:
             ${{ runner.temp }}/digitalisimo-suite/digitalisimo-*.json
 
   php85:
-    # DIGITALÍSIMO Tienda (con su módulo Suscripciones) declara PHP 7.4 a 8.5 (docs/TIENDA.md, docs/SUSCRIPCIONES.md §4),
+    # DIGITALÍSIMO Tienda (con su módulo Suscripciones) declara PHP 8.0 a 8.5 (docs/TIENDA.md, docs/SUSCRIPCIONES.md §4),
     # y DIGITALÍSIMO Seguridad también (docs/SEGURIDAD.md): sintaxis de sus carpetas con PHP 8.5 y sus pruebas PHP, que
     # deben correr sin avisos de obsolescencia.
     name: PHP 8.5 (Tienda y Seguridad)

@@ -291,14 +291,14 @@ final class Updater {
 		$release = self::release();
 		self::$explicit = $was;
 		$version = (string) ( $release['version'] ?? DIGITALISIMO_TOOLS_VERSION );
-		return (object) array( 'name' => 'DIGITALÍSIMO Tools', 'slug' => self::SLUG, 'version' => $version, 'author' => 'Digitalísimo', 'homepage' => 'https://digitalisimo.mx', 'download_link' => (string) ( $release['package'] ?? '' ), 'requires' => '6.0', 'requires_php' => '7.4', 'sections' => array( 'changelog' => '<p>Versión ' . esc_html( $version ) . ' publicada.</p>' ) );
+		return (object) array( 'name' => 'DIGITALÍSIMO Tools', 'slug' => self::SLUG, 'version' => $version, 'author' => 'Digitalísimo', 'homepage' => 'https://digitalisimo.mx', 'download_link' => (string) ( $release['package'] ?? '' ), 'requires' => '6.0', 'requires_php' => '8.0', 'sections' => array( 'changelog' => '<p>Versión ' . esc_html( $version ) . ' publicada.</p>' ) );
 	}
 
 	public static function uri_update( $update, $plugin_data, $plugin_file, $locales ) {
 		if ( self::file() !== $plugin_file ) return $update;
 		$release = self::release();
 		if ( empty( $release['version'] ) || empty( $release['package'] ) || ! version_compare( $release['version'], DIGITALISIMO_TOOLS_VERSION, '>' ) ) return false;
-		return array( 'slug' => 'digitalisimo-tools', 'version' => $release['version'], 'package' => $release['package'], 'url' => $release['url'], 'requires_php' => '7.4' );
+		return array( 'slug' => 'digitalisimo-tools', 'version' => $release['version'], 'package' => $release['package'], 'url' => $release['url'], 'requires_php' => '8.0' );
 	}
 
 	public static function auto_update( $update, $item ) { return isset( $item->plugin ) && self::file() === $item->plugin ? true : $update; }
@@ -322,7 +322,7 @@ final class Updater {
 		$release = self::release();
 		if ( empty( $release['version'] ) || empty( $release['package'] ) ) return $transient;
 		$pending = version_compare( $release['version'], DIGITALISIMO_TOOLS_VERSION, '>' );
-		$item = (object) array( 'id' => 'https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-tools', 'slug' => 'digitalisimo-tools', 'plugin' => self::file(), 'new_version' => $pending ? $release['version'] : DIGITALISIMO_TOOLS_VERSION, 'url' => $release['url'], 'package' => $pending ? $release['package'] : '', 'tested' => get_bloginfo( 'version' ), 'requires' => '6.0', 'requires_php' => '7.4' );
+		$item = (object) array( 'id' => 'https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-tools', 'slug' => 'digitalisimo-tools', 'plugin' => self::file(), 'new_version' => $pending ? $release['version'] : DIGITALISIMO_TOOLS_VERSION, 'url' => $release['url'], 'package' => $pending ? $release['package'] : '', 'tested' => get_bloginfo( 'version' ), 'requires' => '6.0', 'requires_php' => '8.0' );
 		if ( $pending ) { unset( $transient->no_update[ self::file() ] ); $transient->response[ self::file() ] = $item; }
 		else { unset( $transient->response[ self::file() ] ); $transient->no_update[ self::file() ] = $item; }
 		return $transient;

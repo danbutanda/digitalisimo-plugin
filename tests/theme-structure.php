@@ -29,7 +29,7 @@ function theme_files( $theme ) {
 	return $files;
 }
 
-// PHP 7.4 (el mínimo declarado) parte `Elementor\Plugin` en T_STRING y T_NS_SEPARATOR; PHP 8 lo da como un solo token
+// PHP 7.4 (el mínimo declarado hasta el 2026-12-04; ahora es 8.0) parte `Elementor\Plugin` en T_STRING y T_NS_SEPARATOR; PHP 8 lo da como un solo token
 // T_NAME_QUALIFIED o T_NAME_FULLY_QUALIFIED. code_tokens() los une en 7.4 con estas mismas constantes, que 7.4 no trae.
 if ( ! defined( 'T_NAME_QUALIFIED' ) ) {
 	define( 'T_NAME_QUALIFIED', 20001 );
@@ -202,7 +202,7 @@ foreach ( $found as $row ) {
 check( ! preg_match( '/^\s*\*?\s*Template\s*:/mi', $style ), 'style.css no declara «Template:»: el tema nunca es hijo.' );
 check( 'DIGITALÍSIMO' === ( $headers['Theme Name'] ?? '' ) && 'GPL-3.0-or-later' === ( $headers['License'] ?? '' ) && 'digitalisimo-theme' === ( $headers['Text Domain'] ?? '' ), 'Nombre, licencia y dominio del tema.' );
 check( 'https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-theme' === ( $headers['Update URI'] ?? '' ), 'Update URI del tema.' );
-check( '6.8' === ( $headers['Requires at least'] ?? '' ) && '7.4' === ( $headers['Requires PHP'] ?? '' ) && '/languages' === ( $headers['Domain Path'] ?? '' ), 'Requisitos y carpeta de traducciones.' );
+check( '6.8' === ( $headers['Requires at least'] ?? '' ) && '8.0' === ( $headers['Requires PHP'] ?? '' ) && '/languages' === ( $headers['Domain Path'] ?? '' ), 'Requisitos y carpeta de traducciones.' );
 check( false === strpos( preg_replace( '#^/\*.*?\*/#s', '', $style ), '{' ), 'style.css sólo lleva la cabecera.' );
 preg_match( "/define\( 'DIGITALISIMO_THEME_VERSION', '([^']+)' \)/", file_get_contents( $theme . '/functions.php' ), $constant );
 check( isset( $headers['Version'], $constant[1] ) && $headers['Version'] === $constant[1], 'DIGITALISIMO_THEME_VERSION coincide con « * Version:».' );

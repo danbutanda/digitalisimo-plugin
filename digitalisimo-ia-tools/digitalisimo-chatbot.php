@@ -5,7 +5,7 @@
  * Version: 1.0.98
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-ia-tools
  * Requires at least: 6.0
- * Requires PHP: 7.4
+ * Requires PHP: 8.0
  */
 defined( 'ABSPATH' ) || exit;
 define( 'DIGITALISIMO_CHATBOT_VERSION', '1.0.98' ); define( 'DIGITALISIMO_CHATBOT_FILE', __FILE__ ); define( 'DIGITALISIMO_CHATBOT_URL', plugin_dir_url( __FILE__ ) );

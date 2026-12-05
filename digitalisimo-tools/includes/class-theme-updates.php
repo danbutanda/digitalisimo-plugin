@@ -34,9 +34,9 @@ final class Theme_Updates {
 	const LAST_KNOWN     = 'digitalisimo_tools_theme_last_release';
 	const DETAILS        = 'digitalisimo_theme_details';
 	const CHECK          = 'digitalisimo_tools_theme_check';
-	/** Requisitos que se suponen si el índice no los trae (los de la cabecera del tema 1.0.0). */
+	/** Requisitos que se suponen si el índice no los trae (los de la cabecera del tema: PHP 8.0 desde el 2026-12-04). */
 	const REQUIRES       = '6.8';
-	const REQUIRES_PHP   = '7.4';
+	const REQUIRES_PHP   = '8.0';
 
 	/** @var array|null copias del tema instaladas en esta petición (se vuelve a leer al cambiar, borrar o actualizar un tema). */
 	private static $installed = null;

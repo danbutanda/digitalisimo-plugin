@@ -5,7 +5,7 @@
  * Version: 1.0.4
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-store
  * Requires at least: 6.0
- * Requires PHP: 7.4
+ * Requires PHP: 8.0
  * WC requires at least: 11.1
  * WC tested up to: 11.3
  * Author: DIGITALÍSIMO

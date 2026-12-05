@@ -131,7 +131,7 @@ const declarations = new Map();
   if (!existsSync(main) || !existsSync(zip)) throw new Error(`Falta ${main} o ${zip}`);
   const source = readFileSync(main, 'utf8');
   const field = (name) => source.match(new RegExp(`^ \\* ${name}: (.*?)\\s*$`, 'm'))?.[1];
-  const expected = { 'Plugin Name': 'DIGITALÍSIMO Tienda', Version: storeModule.version, 'Update URI': 'https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-store', 'Requires at least': '6.0', 'Requires PHP': '7.4', 'WC requires at least': '11.1', 'Text Domain': 'digitalisimo-store', License: 'GPL-3.0' };
+  const expected = { 'Plugin Name': 'DIGITALÍSIMO Tienda', Version: storeModule.version, 'Update URI': 'https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-store', 'Requires at least': '6.0', 'Requires PHP': '8.0', 'WC requires at least': '11.1', 'Text Domain': 'digitalisimo-store', License: 'GPL-3.0' };
   for (const [name, value] of Object.entries(expected)) if (field(name) !== value) throw new Error(`Cabecera «${name}» de DIGITALÍSIMO Tienda: se esperaba ${value} y hay ${field(name) ?? 'nada'}`);
   // Sin «Requires Plugins»: con WooCommerce como requisito, WordPress no deja desactivar WooCommerce mientras Tienda esté
   // activa. Tienda se queda quieta sola sin WooCommerce.
@@ -155,7 +155,7 @@ const declarations = new Map();
   if (!existsSync(main) || !existsSync(zip)) throw new Error(`Falta ${main} o ${zip}`);
   const source = readFileSync(main, 'utf8');
   const field = (name) => source.match(new RegExp(`^ \\* ${name}: (.*?)\\s*$`, 'm'))?.[1];
-  const expected = { 'Plugin Name': 'DIGITALÍSIMO Seguridad', Version: securityModule.version, 'Update URI': 'https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-security', 'Requires at least': '6.0', 'Requires PHP': '7.4', Author: 'DIGITALÍSIMO', 'Text Domain': 'digitalisimo-security', License: 'GPL-3.0' };
+  const expected = { 'Plugin Name': 'DIGITALÍSIMO Seguridad', Version: securityModule.version, 'Update URI': 'https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-security', 'Requires at least': '6.0', 'Requires PHP': '8.0', Author: 'DIGITALÍSIMO', 'Text Domain': 'digitalisimo-security', License: 'GPL-3.0' };
   for (const [name, value] of Object.entries(expected)) if (field(name) !== value) throw new Error(`Cabecera «${name}» de DIGITALÍSIMO Seguridad: se esperaba ${value} y hay ${field(name) ?? 'nada'}`);
   if (/^ \* (Network|Requires Plugins|WC requires at least|Woo):/m.test(source)) throw new Error('DIGITALÍSIMO Seguridad no declara «Network:», «Requires Plugins» ni cabeceras de WooCommerce: se activa en cada sitio y no requiere otro plugin.');
   const securityHosts = JSON.parse(readFileSync('tests/playground/brand-audit/vendors.json', 'utf8')).securityHosts || [];

@@ -2,8 +2,8 @@
 # Copia de phpseclib 3 (SFTP sin la extensión ssh2, I5) dentro de DIGITALÍSIMO Backups, con prefijo propio.
 #
 # - Versiones fijadas por commit y SHA-256 del zipball: phpseclib 3.0.58 (MIT; PHP >= 5.6, así que vale con el mínimo
-#   7.4 del plugin) y paragonie/constant_time_encoding 2.8.2 (MIT; la rama 3.x exige PHP 8). random_compat no hace
-#   falta con PHP 7.
+#   del plugin: 7.4 cuando se fijaron, 8.0 desde el 2026-12-04) y paragonie/constant_time_encoding 2.8.2 (MIT; la rama
+#   3.x exige PHP 8). random_compat no hace falta desde PHP 7.
 # - Prefijo: `phpseclib3\` → `DigitalisimoBackups\Vendor\phpseclib3\` y `ParagonIE\ConstantTime\` →
 #   `DigitalisimoBackups\Vendor\ParagonIE\ConstantTime\`, también dentro de las cadenas con que phpseclib arma nombres
 #   de clase (formatos de clave, curvas, motores de BigInteger). Así otro plugin que cargue su propio phpseclib (otra

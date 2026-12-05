@@ -180,7 +180,7 @@ namespace {
 	$check( $seen >= 9, 'El recorrido del módulo debe ver al menos los archivos del contrato.' );
 
 	// ── 2. Interfaces con las firmas exactas de §5.5 ────────────────────────────────────────────────────────────
-	// Tipo como lo escribe PHP 8 («?array»): PHP 7.4 (el mínimo declarado) omite el «?» de un tipo anulable al pasarlo a texto.
+	// Tipo como lo escribe PHP 8 («?array»): PHP 7.4 (el mínimo declarado hasta el 2026-12-04) omite el «?» de un tipo anulable al pasarlo a texto.
 	$type = function ( ReflectionType $type ) {
 		$text = (string) $type;
 		return $type instanceof ReflectionNamedType && $type->allowsNull() && '?' !== $text[0] && ! in_array( $text, array( 'mixed', 'null' ), true ) ? '?' . $text : $text;

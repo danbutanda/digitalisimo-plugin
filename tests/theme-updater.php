@@ -254,7 +254,7 @@ check( 1 === count( $GLOBALS['calls'] ) && 0 === count( preg_grep( '/api\.github
 check( is_array( $GLOBALS['cache'][ $u::MANIFEST_CACHE ] ) && 600 === $GLOBALS['ttl'][ $u::MANIFEST_CACHE ], 'El índice válido se comparte 10 min.' );
 reset_state( array( 'manifest' => array( 'code' => 404, 'body' => '' ), 'api' => api( '1.0.2' ) ) );
 $item = updates()->response['digitalisimo-theme'] ?? null;
-check( $item && '1.0.2' === $item['new_version'] && '6.8' === $item['requires'] && '7.4' === $item['requires_php'], 'Con el índice caído, la API ofrece la versión con los requisitos por defecto.' );
+check( $item && '1.0.2' === $item['new_version'] && '6.8' === $item['requires'] && '8.0' === $item['requires_php'], 'Con el índice caído, la API ofrece la versión con los requisitos por defecto.' );
 check( 1 === count( preg_grep( '/api\.github\.com/', $GLOBALS['calls'] ) ), 'La API se consultó una vez.' );
 check( ! isset( $GLOBALS['cache'][ $u::MANIFEST_CACHE ] ), 'Un índice caído no se guarda.' );
 updates();
@@ -283,7 +283,7 @@ reset_state( array( 'manifest' => manifest( '1.0.1', array( 'version' => '1.0.1-
 check( ! isset( updates()->response['digitalisimo-theme'] ), 'Una versión mal formada se rechaza.' );
 reset_state( array( 'manifest' => manifest( '1.0.1', array( 'requires' => 'seis', 'requires_php' => array( '8' ) ) ) ) );
 $item = updates()->response['digitalisimo-theme'];
-check( '6.8' === $item['requires'] && '7.4' === $item['requires_php'], 'Requisitos mal formados: 6.8 y 7.4.' );
+check( '6.8' === $item['requires'] && '8.0' === $item['requires_php'], 'Requisitos mal formados: 6.8 y 8.0.' );
 $tampered                = json_decode( manifest( '1.0.1' )['body'], true );
 $tampered['release_url'] = 'https://example.com/release';
 reset_state( array( 'manifest' => array( 'code' => 200, 'body' => json_encode( $tampered ) ) ) );
