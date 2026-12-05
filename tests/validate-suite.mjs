@@ -19,7 +19,7 @@ const storeModule = { dir: 'digitalisimo-store', file: 'digitalisimo-store.php',
 // DIGITALÍSIMO Seguridad: protección del sitio con buenos valores de fábrica, por módulos (docs/SEGURIDAD.md). Público y
 // sin requisitos: en los catálogos y en «Instalar todos».
 const securityModule = { dir: 'digitalisimo-security', file: 'digitalisimo-security.php', zip: 'digitalisimo-security-1.0.0.zip', version: '1.0.0' };
-const themeModule = { dir: 'digitalisimo-theme', file: 'style.css', zip: 'digitalisimo-theme-1.0.5.zip', version: '1.0.5' };
+const themeModule = { dir: 'digitalisimo-theme', file: 'style.css', zip: 'digitalisimo-theme-1.0.6.zip', version: '1.0.6' };
 const webpModule = readFileSync('digitalisimo-tools/modules/class-media-webp.php', 'utf8');
 const toolsMenu = readFileSync('digitalisimo-tools/modules/elementor-network-templates/class-network-admin.php', 'utf8');
 const toolsBootstrap = readFileSync('digitalisimo-tools/modules/elementor-network-templates/class-module.php', 'utf8');

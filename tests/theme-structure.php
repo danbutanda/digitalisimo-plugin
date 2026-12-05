@@ -360,7 +360,7 @@ function wp_add_inline_style( $handle, $css ) {
 	return true;
 }
 require $theme . '/functions.php';
-check( '1.0.5' === DIGITALISIMO_THEME_VERSION, 'Versión del tema: 1.0.5 (cero rastro: acepta el nombre propio del constructor).' );
+check( '1.0.6' === DIGITALISIMO_THEME_VERSION, 'Versión del tema: 1.0.6 (pide PHP 8.0 como mínimo).' );
 check( 10 === hooked( 'digitalisimo_header', 'digitalisimo_theme_header' ) && 10 === hooked( 'digitalisimo_footer', 'digitalisimo_theme_footer' ), 'Cabecera y pie de respaldo en la prioridad 10.' );
 check( 10 === hooked( 'elementor/theme/register_locations', 'digitalisimo_theme_register_locations' ), 'Ubicaciones en la prioridad 10 (antes del 99 del constructor).' );
 check( 10 === hooked( 'wp_enqueue_scripts', 'digitalisimo_theme_enqueue_styles' ), 'Estilos en la prioridad 10.' );

@@ -3,7 +3,7 @@ Contributors: digitalisimo
 Requires at least: 6.8
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 1.0.5
+Stable tag: 1.0.6
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -33,6 +33,10 @@ Las actualizaciones llegan desde las Releases del repositorio danbutanda/digital
 y en Actualizaciones; sólo se instalan solas si activas la actualización automática del tema.
 
 == Changelog ==
+
+= 1.0.6 =
+* El tema ahora pide PHP 8.0 o posterior (antes 7.4). En un servidor con PHP 7.4 WordPress ofrece esta versión pero no
+  la instala, y el tema instalado sigue funcionando. No cambia nada más.
 
 = 1.0.5 =
 * Cero rastro: base.css acepta también el nombre propio del constructor (dg-page-N en el body), la regla en línea de la
