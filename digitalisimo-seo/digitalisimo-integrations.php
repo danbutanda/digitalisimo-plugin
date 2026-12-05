@@ -5,7 +5,7 @@
  * Version: 1.0.281
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-seo
  * Requires at least: 6.0
- * Requires PHP: 7.4
+ * Requires PHP: 8.0
  * Author: Digitalísimo
  * Text Domain: digitalisimo-integrations
  */

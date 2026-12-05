@@ -247,7 +247,7 @@ final class Digitalisimo_Elements_Sibling_Updates {
 			}
 			$transient->checked[ $file ] = $info['version'];
 			$pending                     = version_compare( $release['version'], $info['version'], '>' );
-			$item                        = (object) array( 'id' => self::PREFIX . $info['slug'], 'slug' => $info['slug'], 'plugin' => $file, 'new_version' => $pending ? $release['version'] : $info['version'], 'url' => $release['url'], 'package' => $pending ? $release['package'] : '', 'requires_php' => '7.4', 'icons' => array(), 'banners' => array(), 'banners_rtl' => array(), 'tested' => '', 'compatibility' => new stdClass() );
+			$item                        = (object) array( 'id' => self::PREFIX . $info['slug'], 'slug' => $info['slug'], 'plugin' => $file, 'new_version' => $pending ? $release['version'] : $info['version'], 'url' => $release['url'], 'package' => $pending ? $release['package'] : '', 'requires_php' => '8.0', 'icons' => array(), 'banners' => array(), 'banners_rtl' => array(), 'tested' => '', 'compatibility' => new stdClass() );
 			if ( $pending ) {
 				$transient->response[ $file ] = $item;
 			} else {
@@ -272,7 +272,7 @@ final class Digitalisimo_Elements_Sibling_Updates {
 			$release = self::release( $info['slug'] );
 			self::$explicit = $was;
 			$version = (string) ( $release['version'] ?? $info['version'] );
-			return (object) array( 'name' => $info['name'], 'slug' => $info['slug'], 'version' => $version, 'author' => 'Digitalísimo', 'homepage' => 'https://digitalisimo.mx', 'download_link' => (string) ( $release['package'] ?? '' ), 'requires_php' => '7.4', 'sections' => array( 'changelog' => '<p>Versión ' . esc_html( $version ) . ' publicada.</p>' ) );
+			return (object) array( 'name' => $info['name'], 'slug' => $info['slug'], 'version' => $version, 'author' => 'Digitalísimo', 'homepage' => 'https://digitalisimo.mx', 'download_link' => (string) ( $release['package'] ?? '' ), 'requires_php' => '8.0', 'sections' => array( 'changelog' => '<p>Versión ' . esc_html( $version ) . ' publicada.</p>' ) );
 		}
 		return $result;
 	}
@@ -288,7 +288,7 @@ final class Digitalisimo_Elements_Sibling_Updates {
 		if ( empty( $release['version'] ) || empty( $release['package'] ) || ! version_compare( $release['version'], $info['version'], '>' ) ) {
 			return false;
 		}
-		return array( 'slug' => $info['slug'], 'version' => $release['version'], 'package' => $release['package'], 'url' => $release['url'], 'requires_php' => '7.4', 'autoupdate' => true );
+		return array( 'slug' => $info['slug'], 'version' => $release['version'], 'package' => $release['package'], 'url' => $release['url'], 'requires_php' => '8.0', 'autoupdate' => true );
 	}
 
 	/** Como sus propios actualizadores: los plugins Digitalisimo se actualizan solos. */

@@ -176,7 +176,7 @@ final class Digitalisimo_SEO_Release_Check {
 		if ( plugin_basename( DIGITALISIMO_INTEGRATIONS_FILE ) !== $plugin_file ) return $update;
 		$release = self::pending();
 		if ( ! $release ) return $update;
-		return array( 'slug' => 'digitalisimo-seo', 'version' => $release['version'], 'package' => $release['package'], 'url' => $release['url'], 'requires_php' => '7.4' );
+		return array( 'slug' => 'digitalisimo-seo', 'version' => $release['version'], 'package' => $release['package'], 'url' => $release['url'], 'requires_php' => '8.0' );
 	}
 
 	/** Lo ya sabido sin red: la caché propia o, vencida, la última versión encontrada (el cron la renueva). */
@@ -205,7 +205,7 @@ final class Digitalisimo_SEO_Release_Check {
 			'id' => 'https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-seo',
 			'slug' => 'digitalisimo-seo', 'plugin' => $file,
 			'new_version' => $release['version'], 'package' => $release['package'], 'url' => $release['url'],
-			'requires' => '6.0', 'requires_php' => '7.4',
+			'requires' => '6.0', 'requires_php' => '8.0',
 		);
 		return $transient;
 	}

@@ -5,7 +5,7 @@
  * Version: 1.0.50
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-migration
  * Requires at least: 6.0
- * Requires PHP: 7.4
+ * Requires PHP: 8.0
  * Text Domain: digitalisimo-migration
  * Network: true
  */

@@ -326,7 +326,7 @@ if ( ! class_exists( 'Digitalisimo_Updater' ) ) {
 				'version' => $release['version'],
 				'package' => $release['package'],
 				'url' => $release['url'],
-				'requires_php' => '7.4',
+				'requires_php' => '8.0',
 			);
 		}
 
@@ -372,7 +372,7 @@ if ( ! class_exists( 'Digitalisimo_Updater' ) ) {
 				'package'      => $release['package'] ?? '',
 				'tested'       => get_bloginfo( 'version' ),
 				'requires'     => '6.0',
-				'requires_php' => '7.4',
+				'requires_php' => '8.0',
 			);
 		}
 
@@ -404,7 +404,7 @@ if ( ! class_exists( 'Digitalisimo_Updater' ) ) {
 					'homepage'      => 'https://digitalisimo.mx',
 					'download_link' => $release['package'] ?? '',
 					'requires'      => '6.0',
-					'requires_php'  => '7.4',
+					'requires_php'  => '8.0',
 					'sections'      => array( 'changelog' => self::changelog( $release ) ),
 				);
 			}

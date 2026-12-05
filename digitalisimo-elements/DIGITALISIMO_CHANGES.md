@@ -1,5 +1,9 @@
 # DIGITALÍSIMO Elements 4.3.0.191
 
+- @NEXT_ELEMENTS@ (PHP 8.0 como mínimo; decisión del dueño del 2026-12-04: «todo en 8 para arriba»): `pro-elements.php` y el instalador declaran `Requires PHP: 8.0` (antes 7.4), y el actualizador (`digitalisimo-updater.php`) y el de los plugins hermanos (`digitalisimo-sibling-updates.php`) anuncian `requires_php` 8.0 en lo que ofrecen. En un servidor con PHP 7.4, WordPress no instala esta versión a mano (lee la cabecera del paquete); la actualización automática sí la instala desde una versión anterior, cuyo actualizador todavía anuncia 7.4, y a partir de ésta ya no instala las siguientes. Sólo cambia el mínimo declarado: el código no usa sintaxis nueva y el núcleo incluido (`elementor/`) no se toca.
+
+  Pruebas: `tests/elements-installer.php` (el instalador declara el mismo PHP que Elements: 8.0).
+
 - 4.3.0.219 (colores del sitio, segunda parte; 2026-12-04): `Settings_Merge::merge()` combina una lista parcial de `system_colors` o `system_typography` contra los valores por omisión del kit cuando el kit nunca guardó la suya, y un color propio sin `_id` recibe uno también en un kit sin `custom_colors` guardados.
 
   Pruebas: `tests/elements-mcp-settings.php` (dos comprobaciones nuevas).
@@ -776,4 +780,4 @@ Cambios de DIGITALÍSIMO respecto del ZIP original:
 
 - 4.3.0.51: incorpora Nube de etiquetas como widget propio. Consulta términos públicos del sitio actual con límite y orden configurables, enlaces semánticos y CSS condicional sin JavaScript. Evita términos vacíos, taxonomías privadas y schema adicional.
 
-Requisitos de esta base: WordPress 6.8+, PHP 7.4+, Elementor gratuito 4.0+ (recomendado 4.3+). Elementor Pro u otra copia de PRO Elements no deben estar activos al mismo tiempo. Funciones como bibliotecas o servicios alojados por Elementor pueden requerir cuenta, conexión o permisos independientes; la licencia GPL del código no concede acceso a dichos servicios.
+Requisitos de esta base: WordPress 6.8+, PHP 8.0+, Elementor gratuito 4.0+ (recomendado 4.3+). Elementor Pro u otra copia de PRO Elements no deben estar activos al mismo tiempo. Funciones como bibliotecas o servicios alojados por Elementor pueden requerir cuenta, conexión o permisos independientes; la licencia GPL del código no concede acceso a dichos servicios.

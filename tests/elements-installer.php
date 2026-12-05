@@ -223,7 +223,7 @@ $elements = file_get_contents( $root . '/digitalisimo-elements/pro-elements.php'
 $header = function ( $text, $key ) { return preg_match( '/^ \* ' . preg_quote( $key, '/' ) . ': (.+)$/m', $text, $m ) ? trim( $m[1] ) : null; };
 check_installer( 'DIGITALÍSIMO Elements · Instalador' === $header( $source, 'Plugin Name' ), 'Nombre visible «DIGITALÍSIMO Elements · Instalador».' );
 check_installer( (bool) preg_match( '/^\d+\.\d+\.\d+$/', (string) $header( $source, 'Version' ) ) && $header( $source, 'Version' ) === $I::VERSION, 'Versión propia en la cabecera y en VERSION.' );
-check_installer( $header( $source, 'Requires at least' ) === $header( $elements, 'Requires at least' ) && '7.4' === $header( $source, 'Requires PHP' ), 'Los mismos requisitos de WordPress que Elements y PHP 7.4.' );
+check_installer( $header( $source, 'Requires at least' ) === $header( $elements, 'Requires at least' ) && $header( $source, 'Requires PHP' ) === $header( $elements, 'Requires PHP' ) && '8.0' === $header( $source, 'Requires PHP' ), 'Los mismos requisitos de WordPress y de PHP que Elements: PHP 8.0.' );
 check_installer( 'false' === $header( $source, 'Update URI' ) && null === $header( $source, 'Network' ), 'Sin actualizador (Update URI: false) y activable en un sitio o en la red.' );
 check_installer( ! preg_match( '/wp_enqueue_style|wp_register_style|digitalisimo_ui_|require[^;]*digitalisimo-ui/', $source ), 'No carga la hoja compartida digitalisimo-ui/ ni estilos propios (pantalla efímera del núcleo).' );
 check_installer( 0 !== strpos( $I::PAGE, 'digitalisimo' ), 'Su página no empieza por «digitalisimo»: el cargador del diseño compartido no la toma.' );

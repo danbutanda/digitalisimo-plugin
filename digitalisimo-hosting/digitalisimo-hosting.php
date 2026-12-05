@@ -5,7 +5,7 @@
  * Version: 1.0.46
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-hosting
  * Requires at least: 6.0
- * Requires PHP: 7.4
+ * Requires PHP: 8.0
  */
 defined( 'ABSPATH' ) || exit;
 define( 'DIGITALISIMO_HOSTING_VERSION', '1.0.46' );

@@ -7,7 +7,7 @@
  * Update URI: false
  * Author: DIGITALÍSIMO
  * Author URI: https://digitalisimo.mx/
- * Requires PHP: 7.4
+ * Requires PHP: 8.0
  * Requires at least: 6.8
  * License: GPLv2 or later
  * Text Domain: digitalisimo-elements-installer
