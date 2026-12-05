@@ -80,12 +80,28 @@ final class Digitalisimo_AI_Site_Look {
 			return ! is_array( $kit ) || empty( $kit['hash'] ) || md5( $data ) === (string) $kit['hash'];
 		}
 		$post = get_post( $id );
+		// El encabezado y el pie que generamos al cambiar de tema (Tools, class-hello-header-footer.php).
+		$gen = get_post_meta( $id, '_digitalisimo_generated', true );
+		if ( '' !== $gen && null !== $gen && false !== $gen ) {
+			return ! $post || self::untouched_since_made( $post );
+		}
 		if ( '' !== (string) get_post_meta( $id, '_elementor_import_session_id', true ) ) {
-			$made = strtotime( (string) ( $post->post_date_gmt ?? '' ) . ' UTC' );
-			$mod  = strtotime( (string) ( $post->post_modified_gmt ?? '' ) . ' UTC' );
-			return ! $made || ! $mod || $mod - $made <= 600;
+			return self::untouched_since_made( $post );
 		}
 		return $post && in_array( (string) ( $post->post_name ?? '' ), array( 'sample-page', 'pagina-ejemplo', 'pagina-de-ejemplo', 'hello-world', 'hola-mundo' ), true );
+	}
+
+	/**
+	 * ¿No se tocó desde que se creó? (modificado a lo más 10 minutos después). Ante la duda —sin fechas que leer—, se
+	 * toma como tocado: se conserva lo que el sitio tiene.
+	 */
+	private static function untouched_since_made( $post ) {
+		$made = (string) ( $post->post_date_gmt ?? '' );
+		$mod  = (string) ( $post->post_modified_gmt ?? '' );
+		// Sin fechas de verdad (vacías o en ceros), no se sabe: se conserva.
+		$made = $post && '' !== trim( $made ) && 0 !== strpos( $made, '0000' ) ? strtotime( $made . ' UTC' ) : false;
+		$mod  = $post && '' !== trim( $mod ) && 0 !== strpos( $mod, '0000' ) ? strtotime( $mod . ' UTC' ) : false;
+		return $made && $mod && $mod - $made >= 0 && $mod - $made <= 600;
 	}
 
 	/**
@@ -150,13 +166,29 @@ final class Digitalisimo_AI_Site_Look {
 	private static function context_key() {
 		$profile = get_option( 'digitalisimo_ai_site_profile', array() );
 		$prev    = self::previous_kit();
-		return md5( serialize( array( is_array( $profile ) ? ( $profile['colors'] ?? array() ) : array(), $prev, $prev ? get_post_meta( $prev, '_elementor_page_settings', true ) : '' ) ) );
+		return md5( serialize( array( is_array( $profile ) ? ( $profile['colors'] ?? array() ) : array(), $prev, $prev ? get_post_meta( $prev, '_elementor_page_settings', true ) : '', self::marked( self::kit_id() ) ) ) );
 	}
 
 	/** El kit que tenía el sitio antes de publicar «Crear mi sitio» (guardado sin tocar para poder volver). */
 	private static function previous_kit() {
 		$r = get_option( 'digitalisimo_ai_site_build', array() );
 		return is_array( $r ) ? (int) ( $r['previous_design']['kit'] ?? 0 ) : 0;
+	}
+
+	/** La marca que deja en un kit la regla de colores de hoy: un kit con ella nunca es «dañado». */
+	const PALETTE_META    = '_digitalisimo_palette_version';
+	const PALETTE_VERSION = 2;
+
+	/** ¿Escribió los colores de este kit la regla de hoy? */
+	public static function marked( $kit ) {
+		return (int) $kit && (int) get_post_meta( (int) $kit, self::PALETTE_META, true ) >= self::PALETTE_VERSION;
+	}
+
+	/** Marca el kit: sus colores los puso la regla de hoy. */
+	public static function mark( $kit ) {
+		if ( (int) $kit ) {
+			update_post_meta( (int) $kit, self::PALETTE_META, self::PALETTE_VERSION );
+		}
 	}
 
 	/**
@@ -231,13 +263,15 @@ final class Digitalisimo_AI_Site_Look {
 		// el kit que tenía antes con colores propios, su marca son ésos (y el Asistente ofrece volver a ellos).
 		$legacy  = array();
 		$profile = get_option( 'digitalisimo_ai_site_profile', array() );
-		if ( '' !== self::legacy( $settings ) && empty( is_array( $profile ) ? $profile['colors'] ?? array() : array() ) ) {
+		if ( '' !== self::legacy( $settings ) && ! self::marked( $kit ) && empty( is_array( $profile ) ? $profile['colors'] ?? array() : array() ) ) {
 			$prev     = self::previous_kit();
 			$prev_set = $prev && $prev !== (int) $kit ? get_post_meta( $prev, '_elementor_page_settings', true ) : array();
 			$before   = array();
 			foreach ( (array) ( is_array( $prev_set ) ? $prev_set['system_colors'] ?? array() : array() ) as $row ) {
 				$c = is_array( $row ) ? $P::color( $row['color'] ?? '' ) : '';
-				if ( isset( self::FACTORY_COLORS[ $row['_id'] ?? '' ] ) && '' !== $c && self::FACTORY_COLORS[ $row['_id'] ] !== $c ) {
+				// Lo mismo que cuenta como marca en el kit activo: ni de fábrica ni, sin contenido real, del kit inicial de
+				// DIGITALÍSIMO (un sitio armado sobre nuestro kit no «vuelve» a nuestros colores; revisión del 2026-12-04).
+				if ( isset( self::FACTORY_COLORS[ $row['_id'] ?? '' ] ) && self::own_color( $c, $row['_id'] ) ) {
 					$before[ $row['_id'] ] = $c;
 				}
 			}
@@ -335,6 +369,7 @@ final class Digitalisimo_AI_Site_Look {
 		return array(
 			'kit'          => (int) $kit,
 			'real'         => self::$real,
+			'body_color'   => (string) ( $settings['body_color'] ?? '' ),
 			'legacy'       => $legacy,
 			'kit_colors'   => $system,
 			'custom_colors' => array_slice( $custom, 0, 12, true ),
@@ -435,30 +470,22 @@ final class Digitalisimo_AI_Site_Look {
 				$pool[] = $c;
 			}
 		}
+		// Sin tonos inventados (regla del dueño: nada de tonos derivados ajenos): los papeles que faltan repiten los
+		// colores que el sitio sí tiene; el texto, el color de texto real del sitio o un neutro casi negro.
 		$out     = $own;
-		$primary = $own['primary'] ?? ( $own['secondary'] ?? ( $own['accent'] ?? ( $pool[0] ?? reset( $own ) ) ) );
+		$colorful = array_values( array_filter( $pool, array( __CLASS__, 'colorful' ) ) );
+		$primary = $own['primary'] ?? ( $own['secondary'] ?? ( $own['accent'] ?? ( $colorful[0] ?? reset( $own ) ) ) );
 		$out['primary'] = $primary;
 		foreach ( array( 'secondary', 'accent' ) as $role ) {
 			if ( empty( $out[ $role ] ) ) {
-				$out[ $role ] = $pool ? array_shift( $pool ) : ( 'secondary' === $role ? self::shade( $primary, 7 ) : $primary );
+				$out[ $role ] = $colorful ? array_shift( $colorful ) : $primary;
 			}
 		}
 		if ( empty( $out['text'] ) ) {
-			$out['text'] = self::shade( $primary, 12 );
+			$text        = $P::color( (string) ( $look['body_color'] ?? '' ) );
+			$out['text'] = '' !== $text && $P::contrast( $text, '#FFFFFF' ) >= 4.5 ? $text : '#1F2933';
 		}
 		return array_intersect_key( array_merge( array_flip( $roles ), $out ), array_flip( $roles ) );
-	}
-
-	/** Un tono más oscuro del mismo color, hasta leerse sobre blanco con el contraste pedido (o casi negro). */
-	public static function shade( $hex, $min ) {
-		$P = 'Digitalisimo_AI_Site_Profile';
-		list( $r, $g, $b ) = sscanf( $hex, '#%02x%02x%02x' );
-		for ( $i = 0; $i < 60 && $P::contrast( sprintf( '#%02X%02X%02X', $r, $g, $b ), '#FFFFFF' ) < $min; $i++ ) {
-			$r = (int) floor( $r * 0.9 );
-			$g = (int) floor( $g * 0.9 );
-			$b = (int) floor( $b * 0.9 );
-		}
-		return sprintf( '#%02X%02X%02X', $r, $g, $b );
 	}
 
 	/** Sólo los papeles que de verdad son del sitio (sin llenar): los del kit; si no, variables, logo o páginas. */
@@ -623,8 +650,8 @@ final class Digitalisimo_AI_Site_Look {
 		if ( isset( $patch['body_typography_font_size'] ) ) {
 			$what[] = 'el tamaño del texto';
 		}
-		$improve = $what ? 'solo mejoro ' . ( count( $what ) > 1 ? implode( ', ', array_slice( $what, 0, -1 ) ) . ' y ' . end( $what ) : $what[0] ) . ' (nunca colores ni letras)' : 'tu sitio ya se lee bien: no hay nada que cambiar';
-		$before  = ! empty( $look['legacy']['to'] ) ? ' Ojo: tus colores de hoy no son los que tenía tu sitio (' . self::brand_words( $look['legacy']['to'] ) . '); puedo volver a ellos aparte.' : '';
+		$improve = $what ? 'solo mejoro ' . ( count( $what ) > 1 ? implode( ', ', array_slice( $what, 0, -1 ) ) . ' y ' . end( $what ) : $what[0] ) . ' (nunca colores ni letras)' : 'no encontré nada que afinar: tu sitio ya se lee bien';
+		$before  = ! empty( $look['legacy']['to'] ) ? '. Ojo: tus colores de hoy no son los que tenía tu sitio (' . self::brand_words( $look['legacy']['to'] ) . '); puedo volver a ellos aparte' : '';
 		return ( '' !== $keeps ? $keeps . '; ' : '' ) . $improve . $before;
 	}
 
@@ -648,13 +675,99 @@ final class Digitalisimo_AI_Site_Look {
 			return array( 'done' => true, 'changed' => array(), 'note' => 'Listo: ' . $words . '.' );
 		}
 		$new = array_merge( $old, $patch );
-		update_option( self::BACKUP, array( 'kit' => $kit, 'settings' => $old, 'patch' => $patch, 'after' => self::fingerprint( $new ), 'time' => time() ), false );
 		if ( ! Digitalisimo_AI_Site_Builder::kit_save( $kit, $new, true ) ) {
-			delete_option( self::BACKUP );
 			return new WP_Error( 'digitalisimo_site_kit_save', 'No pude guardar los estilos de tu sitio; no cambió nada. Inténtalo de nuevo en un momento.', array( 'status' => 500 ) );
 		}
+		// La huella de lo que quedó guardado de verdad (el núcleo puede sanear valores al guardar).
+		$saved = get_post_meta( $kit, '_elementor_page_settings', true );
+		$saved = is_array( $saved ) ? $saved : $new;
+		update_option( self::BACKUP, array( 'kit' => $kit, 'settings' => $old, 'patch' => array_intersect_key( $saved, $patch ), 'after' => self::fingerprint( $saved ), 'time' => time() ), false );
 		Digitalisimo_AI_Site_Builder::flush_css();
 		return array( 'done' => true, 'changed' => array_keys( $patch ), 'note' => 'Listo: ' . $words . '. Si no te gusta, puedo dejarlo exactamente como estaba.' );
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Volver a los colores que tenía el sitio (sitios dañados).            */
+	/* ------------------------------------------------------------------ */
+
+	const BRAND_BACKUP = 'digitalisimo_ai_site_brand_restore';
+
+	/**
+	 * «Volver a los colores que tenía tu sitio»: el kit activo deja la paleta fija vieja y toma los colores del kit de
+	 * antes. Guarda la copia exacta para deshacer sólo esto (undo_brand()), nunca «volver al diseño anterior» completo.
+	 */
+	public static function restore_brand() {
+		$look = self::read( true );
+		$to   = (array) ( $look['legacy']['to'] ?? array() );
+		if ( ! $to ) {
+			return new WP_Error( 'digitalisimo_site_brand_ok', 'Tu sitio ya tiene sus colores; no hay nada que reponer.', array( 'status' => 409 ) );
+		}
+		$kit     = (int) $look['kit'];
+		$old     = get_post_meta( $kit, '_elementor_page_settings', true );
+		$old     = is_array( $old ) ? $old : array();
+		$profile = Digitalisimo_AI_Site_Profile::get();
+		$r       = Digitalisimo_AI_Site_Builder::get();
+		if ( $kit === (int) ( $r['kit'] ?? 0 ) && ! empty( $r['pages'] ) ) {
+			// El kit del asistente: se rehacen también sus colores derivados (fondo oscuro, botón, títulos…).
+			$out = Digitalisimo_AI_Site_Builder::edit( array( 'action' => 'colors', 'colors' => $to ) );
+		} else {
+			$set = $old;
+			foreach ( (array) ( $set['system_colors'] ?? array() ) as $i => $row ) {
+				if ( is_array( $row ) && isset( $to[ $row['_id'] ?? '' ] ) ) {
+					$set['system_colors'][ $i ]['color'] = $to[ $row['_id'] ];
+				}
+			}
+			Digitalisimo_AI_Site_Profile::save( array( 'colors' => $to ) );
+			$out = Digitalisimo_AI_Site_Builder::kit_save( $kit, $set, true ) ? array( 'done' => true ) : new WP_Error( 'digitalisimo_site_kit_save', 'No pude guardar los colores de tu sitio; no cambió nada.', array( 'status' => 500 ) );
+			self::mark( $kit );
+			Digitalisimo_AI_Site_Builder::flush_css();
+		}
+		if ( is_wp_error( $out ) ) {
+			return $out;
+		}
+		$saved = get_post_meta( $kit, '_elementor_page_settings', true );
+		update_option( self::BRAND_BACKUP, array( 'kit' => $kit, 'settings' => $old, 'profile' => (array) $profile['colors'], 'set' => array_intersect_key( is_array( $saved ) ? $saved : array(), array_flip( array( 'system_colors', 'custom_colors' ) ) ), 'after' => self::fingerprint( $saved ), 'time' => time() ), false );
+		$out['note'] = 'Listo: tu sitio volvió a sus colores (' . self::brand_words( $to ) . '). Si quieres, lo dejo exactamente como estaba antes.';
+		return $out;
+	}
+
+	/** ¿Hay una reposición de colores que se pueda deshacer? (su hora, o 0). */
+	public static function brand_undoable() {
+		$b = get_option( self::BRAND_BACKUP, array() );
+		return is_array( $b ) && ! empty( $b['kit'] ) && isset( $b['settings'] ) ? (int) ( $b['time'] ?? 0 ) : 0;
+	}
+
+	/**
+	 * Deshace sólo la reposición de colores: el kit vuelve EXACTO a como estaba (y el perfil a sus colores de antes). Si
+	 * alguien cambió el kit después, sólo vuelven sus listas de colores si siguen como las dejó la reposición.
+	 */
+	public static function undo_brand() {
+		$b = get_option( self::BRAND_BACKUP, array() );
+		if ( ! is_array( $b ) || empty( $b['kit'] ) || ! isset( $b['settings'] ) || ! get_post( (int) $b['kit'] ) ) {
+			return new WP_Error( 'digitalisimo_site_no_brand', 'No hay una reposición de colores que se pueda deshacer.', array( 'status' => 409 ) );
+		}
+		$kit  = (int) $b['kit'];
+		$now  = get_post_meta( $kit, '_elementor_page_settings', true );
+		$now  = is_array( $now ) ? $now : array();
+		$note = 'Listo: tu sitio volvió exactamente a los colores que tenía antes de reponerlos.';
+		if ( self::fingerprint( $now ) !== (string) ( $b['after'] ?? '' ) ) {
+			$target = $now;
+			foreach ( array( 'system_colors', 'custom_colors' ) as $list ) {
+				if ( isset( $b['set'][ $list ] ) && ( $now[ $list ] ?? null ) === $b['set'][ $list ] ) {
+					$target[ $list ] = $b['settings'][ $list ] ?? array();
+				}
+			}
+			$note = 'Listo: devolví los colores de antes de reponerlos. Lo que cambiaste después en tu sitio se queda como lo dejaste.';
+		} else {
+			$target = (array) $b['settings'];
+		}
+		if ( $target !== $now && ! Digitalisimo_AI_Site_Builder::kit_save( $kit, $target, true ) ) {
+			return new WP_Error( 'digitalisimo_site_kit_save', 'No pude volver a los colores de antes; tu sitio quedó como estaba.', array( 'status' => 500 ) );
+		}
+		Digitalisimo_AI_Site_Profile::save( array( 'colors' => (array) ( $b['profile'] ?? array() ) ) );
+		delete_option( self::BRAND_BACKUP );
+		Digitalisimo_AI_Site_Builder::flush_css();
+		return array( 'done' => true, 'note' => $note );
 	}
 
 	/** ¿Hay una modernización que se pueda deshacer? (su hora, o 0). */

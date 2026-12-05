@@ -350,6 +350,7 @@ namespace {
 		$ks10['system_colors'][ $i ]['color'] = $old[ $row['_id'] ];
 	}
 	$GLOBALS['meta'][ $r10['kit'] ]['_elementor_page_settings'] = $ks10;
+	unset( $GLOBALS['meta'][ $r10['kit'] ]['_digitalisimo_palette_version'] ); // Hecho por la versión anterior: sin marca.
 	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::PUBLISH ], array(), 'write' );
 	Digitalisimo_AI_Site_Builder::publish();
 	$sys10 = array_column( get_post_meta( (int) $GLOBALS['options']['elementor_active_kit'], '_elementor_page_settings', true )['system_colors'], 'color', '_id' );
@@ -363,15 +364,53 @@ namespace {
 		$bad['system_colors'][ $i ]['color'] = $old[ $row['_id'] ];
 	}
 	$GLOBALS['meta'][ $active ]['_elementor_page_settings'] = $bad;
+	unset( $GLOBALS['meta'][ $active ]['_digitalisimo_palette_version'] ); // Lo publicó la versión anterior: sin marca.
 	$data11 = $L::as_data( $L::read( true ) );
 	check( array( 'primary' => '#C8102E', 'secondary' => '#006847', 'text' => '#222222', 'accent' => '#C8102E' ) == $L::brand_colors() && 'rojo y verde oscuro' === $data11['colores_de_antes'], 'K11: la paleta fija vieja no es su marca: su marca son los colores del kit de antes (' . wp_json_encode( $L::brand_colors() ) . ')' );
 	check( false === strpos( $L::keeps(), 'azul' ), 'K11: nunca dice «mantengo tus colores» de la paleta vieja (' . $L::keeps() . ')' );
+	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::EDIT ], array( 'action' => 'modernize' ), 'write' );
+	check( false !== strpos( $card['text'], 'no encontré nada que afinar: tu sitio ya se lee bien. Ojo: tus colores de hoy' ) && false === strpos( $card['text'], '..' ), 'K11: la tarjeta de modernizar sin nada que afinar se lee bien (' . $card['text'] . ')' );
 	check( false !== strpos( $W::context( '' ), 'restore_brand' ), 'K11: el Asistente sabe que debe ofrecer volver a los colores de antes' );
 	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::EDIT ], array( 'action' => 'restore_brand' ), 'write' );
 	check( 0 === strpos( $card['text'], 'Voy a volver a los colores que tenía tu sitio: de azul (#1E6FD9)' ) && false !== strpos( $card['text'], 'a rojo (#C8102E) y verde oscuro (#006847)' ), 'K11: la tarjeta lo dice en llano (' . $card['text'] . ')' );
 	$back  = $W::ability_edit( array( 'action' => 'restore_brand' ) );
 	$sys11 = array_column( get_post_meta( $active, '_elementor_page_settings', true )['system_colors'], 'color', '_id' );
 	check( ! is_wp_error( $back ) && '#C8102E' === $sys11['primary'] && '#006847' === $sys11['secondary'] && '' === $L::as_data( $L::read( true ) )['colores_de_antes'], 'K11: restore_brand repone sus colores (' . wp_json_encode( $sys11 ) . ')' );
+	// Su propio deshacer: la paleta exacta de antes de reponer, sin «volver al diseño anterior» completo.
+	$card = Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::EDIT ], array( 'action' => 'revert' ), 'write' );
+	check( false !== strpos( $card['text'], 'exactamente como estaban antes de reponerlos' ), 'K11: deshacer la reposición lo dice en llano (' . $card['text'] . ')' );
+	$undo = $W::ability_edit( array( 'action' => 'revert' ) );
+	check( ! is_wp_error( $undo ) && $bad === get_post_meta( $active, '_elementor_page_settings', true ) && $active === (int) $GLOBALS['options']['elementor_active_kit'] && ! empty( Digitalisimo_AI_Site_Builder::get()['design_active'] ) && array() === $P::get()['colors'], 'K11: deshacer repone la paleta exacta de antes y nada más (el diseño nuevo sigue activo)' );
+	// B1: si el kit de antes era nuestro kit inicial sin contenido del cliente, no hay «colores de antes» que ofrecer.
+	$wipe();
+	$s17 = $site( array( 'primary' => '#1592DA', 'secondary' => '#0B2A45', 'text' => '#4E5863', 'accent' => '#00A86B' ), 'Geist', array() );
+	$build( $profile );
+	Digitalisimo_AI_Site_Builder::publish();
+	$act17 = (int) $GLOBALS['options']['elementor_active_kit'];
+	$bad17 = get_post_meta( $act17, '_elementor_page_settings', true );
+	foreach ( $bad17['system_colors'] as $i => $row ) {
+		$bad17['system_colors'][ $i ]['color'] = $old[ $row['_id'] ];
+	}
+	$GLOBALS['meta'][ $act17 ]['_elementor_page_settings'] = $bad17;
+	unset( $GLOBALS['meta'][ $act17 ]['_digitalisimo_palette_version'] );
+	check( '' === $L::as_data( $L::read( true ) )['colores_de_antes'] && false === strpos( $W::context( '' ), 'restore_brand' ), 'K11: un kit de antes con sólo nuestro kit inicial no ofrece «volver a tus colores» (los de DIGITALÍSIMO)' );
+	$o17 = $W::ability_edit( array( 'action' => 'restore_brand' ) );
+	check( is_wp_error( $o17 ) && false !== strpos( $o17->get_error_message(), 'no hay nada que reponer' ) && array() === $P::get()['colors'], 'K11: y restore_brand responde que no hay nada que reponer, sin cambiar nada' );
+	// B2: un kit que hizo la regla de hoy nunca es «dañado», aunque su paleta coincida con una vieja (aquí, con un kit
+	// de antes con colores propios que sí se ofrecerían).
+	$wipe();
+	$s20 = $site( $red_green, 'Montserrat', $secciones );
+	$build( $profile );
+	Digitalisimo_AI_Site_Builder::publish();
+	$act20 = (int) $GLOBALS['options']['elementor_active_kit'];
+	$bad20 = get_post_meta( $act20, '_elementor_page_settings', true );
+	foreach ( $bad20['system_colors'] as $i => $row ) {
+		$bad20['system_colors'][ $i ]['color'] = $old[ $row['_id'] ];
+	}
+	$GLOBALS['meta'][ $act20 ]['_elementor_page_settings'] = $bad20;
+	check( array() === $L::read( true )['legacy'] && false === strpos( $W::context( '' ), 'colores que no eran' ), 'K11: un kit con la marca de la regla de hoy no se toma como dañado' );
+	unset( $GLOBALS['meta'][ $act20 ]['_digitalisimo_palette_version'] );
+	check( array() !== $L::read( true )['legacy'], 'K11: el mismo kit sin la marca (lo hizo la versión anterior) sí' );
 
 	/* ---------------- K12: publicar en un sitio oscuro con estilos propios ---------------- */
 	$wipe();
@@ -401,13 +440,14 @@ namespace {
 	}
 	$giro13 = Digitalisimo_AI_Site_Design::FAMILY_PALETTES['industrial'];
 	$flat   = array_merge( ...array_map( 'array_values', $giro13 ) );
-	check( 4 === count( $b13 ) && ! array_intersect( array_values( $b13 ), $flat ), 'K14: con sólo el primario propio, los demás papeles salen de él, nunca de la paleta del giro (' . wp_json_encode( $b13 ) . ')' );
+	check( array( 'primary' => '#CC1122', 'secondary' => '#CC1122', 'accent' => '#CC1122', 'text' => '#1F2933' ) == $b13 && ! array_intersect( array_values( $b13 ), $flat ), 'K14: con sólo el primario propio, los demás papeles lo repiten y el texto es un neutro: ni tonos inventados ni la paleta del giro (' . wp_json_encode( $b13 ) . ')' );
 
 	/* ---------------- K15: lo que hicimos nosotros no es «contenido real» ---------------- */
 	$starter15 = array( 'primary' => '#1592DA', 'secondary' => '#0B2A45', 'text' => '#4E5863', 'accent' => '#00A86B' );
 	$widgets   = wp_slash( '[{"id":"hd","elType":"container","elements":[{"id":"lg","elType":"widget","widgetType":"theme-site-logo","settings":{}},{"id":"mn","elType":"widget","widgetType":"nav-menu","settings":{}}]}]' );
 	$cases = array(
-		'encabezado importado con el kit inicial' => function ( $s ) use ( $widgets ) { update_post_meta( $s['head'], '_elementor_data', $widgets ); update_post_meta( $s['head'], '_elementor_import_session_id', 'abc' ); },
+		'encabezado importado con el kit inicial' => function ( $s ) use ( $widgets ) { update_post_meta( $s['head'], '_elementor_data', $widgets ); update_post_meta( $s['head'], '_elementor_import_session_id', 'abc' ); $GLOBALS['posts'][ $s['head'] ]->post_date_gmt = '2026-12-01 10:00:00'; $GLOBALS['posts'][ $s['head'] ]->post_modified_gmt = '2026-12-01 10:00:05'; },
+		'encabezado generado al cambiar de tema'  => function ( $s ) use ( $widgets ) { update_post_meta( $s['head'], '_elementor_data', $widgets ); update_post_meta( $s['head'], '_digitalisimo_generated', '1' ); $GLOBALS['posts'][ $s['head'] ]->post_date_gmt = '2026-12-01 10:00:00'; $GLOBALS['posts'][ $s['head'] ]->post_modified_gmt = '2026-12-01 10:02:00'; },
 		'landing del kit de ventas'               => function ( $s ) use ( $widgets ) { update_post_meta( $s['front'], '_elementor_data', $widgets ); update_post_meta( $s['front'], '_digitalisimo_sales_kit', '1' ); },
 		'encabezado de «Crear mi sitio» sin tocar' => function ( $s ) use ( $widgets ) { update_post_meta( $s['head'], '_elementor_data', $widgets ); update_post_meta( $s['head'], '_digitalisimo_ai_site', 'header' ); Digitalisimo_AI_Site_Builder::stamp( $s['head'] ); },
 		'landing del Asistente sin tocar'         => function ( $s ) use ( $widgets ) { update_post_meta( $s['front'], '_elementor_data', $widgets ); update_post_meta( $s['front'], '_digitalisimo_ai_assistant_draft', 1 ); Digitalisimo_AI_Assistant_Tools::stamp( $s['front'] ); },
@@ -424,6 +464,16 @@ namespace {
 	update_post_meta( $s15['head'], '_elementor_data', $widgets );
 	update_post_meta( $s15['head'], '_digitalisimo_ai_site', 'header' );
 	check( '#1592DA' === ( $L::brand_colors( $L::read( true ) )['primary'] ?? '' ), 'K15: lo de «Crear mi sitio» editado a mano ya es del cliente' );
+	// El encabezado generado al cambiar de tema y re-guardado 20 minutos después (o sin fechas): ante la duda, es del cliente.
+	foreach ( array( '2026-12-01 10:20:00', '' ) as $mod ) {
+		$wipe();
+		$s15 = $site( $starter15, 'Geist', array() );
+		update_post_meta( $s15['head'], '_elementor_data', $widgets );
+		update_post_meta( $s15['head'], '_digitalisimo_generated', '1' );
+		$GLOBALS['posts'][ $s15['head'] ]->post_date_gmt     = '' === $mod ? '' : '2026-12-01 10:00:00';
+		$GLOBALS['posts'][ $s15['head'] ]->post_modified_gmt = $mod;
+		check( '#1592DA' === ( $L::brand_colors( $L::read( true ) )['primary'] ?? '' ), 'K15: encabezado generado y tocado después (' . ( '' === $mod ? 'sin fechas' : $mod ) . '): ante la duda, se conserva' );
+	}
 	// Un cliente real con trece páginas sin constructor más nuevas que las suyas: se encuentra su contenido.
 	$wipe();
 	$s15 = $site( $starter15, 'Geist', array( 'Bienvenidos', 'Servicios' ) );
@@ -434,6 +484,32 @@ namespace {
 	}
 	check( '#1592DA' === ( $L::brand_colors( $L::read( true ) )['primary'] ?? '' ), 'K15: las páginas sin constructor más nuevas no tapan su contenido real' );
 
+	/* ---------------- K18 (M1): rehacer un borrador con otros colores elegidos ---------------- */
+	$wipe();
+	$s18 = $site( $red_green, 'Montserrat', $secciones );
+	$set = $s18['settings'];
+	$set['h1_color']          = '#C8102E';
+	$set['link_normal_color'] = '#006847';
+	$set['container_width']   = array( 'unit' => 'px', 'size' => 1300, 'sizes' => array() );
+	$GLOBALS['meta'][ $s18['kit'] ]['_elementor_page_settings'] = $set;
+	$r18  = $build( $profile );
+	$ks18 = get_post_meta( $r18['kit'], '_elementor_page_settings', true );
+	check( '#C8102E' === $ks18['h1_color'] && '#006847' === $ks18['link_normal_color'], 'K18: sin elegir colores, conserva sus títulos y enlaces' );
+	$r18  = $build( array_merge( $profile, array( 'colors' => array( 'primary' => '#1E40AF', 'secondary' => '#0B1F4D', 'accent' => '#F97316', 'text' => '#111827' ) ) ) );
+	$ks18 = get_post_meta( $r18['kit'], '_elementor_page_settings', true );
+	check( '#1E40AF' === $ks18['h1_color'] && '#1E40AF' === $ks18['link_normal_color'] && 1300 === $ks18['container_width']['size'] && '#9A9A9A' === $ks18['body_color'], 'K18: con otros colores elegidos, títulos y enlaces siguen lo elegido; ancho y texto se conservan (' . wp_json_encode( array( $ks18['h1_color'], $ks18['link_normal_color'] ) ) . ')' );
+
+	/* ---------------- K19 (M2): «Texto legible» en un kit publicado antes ---------------- */
+	Digitalisimo_AI_Site_Builder::publish();
+	$act19 = (int) $GLOBALS['options']['elementor_active_kit'];
+	$ks19  = get_post_meta( $act19, '_elementor_page_settings', true );
+	$ks19['custom_colors'] = array_values( array_filter( $ks19['custom_colors'], function ( $row ) { return 'digi_ink' !== $row['_id']; } ) );
+	$GLOBALS['meta'][ $act19 ]['_elementor_page_settings'] = $ks19;
+	$W::ability_edit( array( 'action' => 'text', 'page' => 'inicio', 'field' => 'titulo', 'value' => 'Bienvenidos a la ferretería de siempre' ) );
+	$after19 = get_post_meta( $act19, '_elementor_page_settings', true );
+	$rest19  = array_values( array_filter( $after19['custom_colors'], function ( $row ) { return 'digi_ink' !== $row['_id']; } ) );
+	check( in_array( 'digi_ink', array_column( $after19['custom_colors'], '_id' ), true ) && $ks19['custom_colors'] === $rest19 && $ks19['system_colors'] === $after19['system_colors'], 'K19: la página usa «Texto legible» y el kit lo recibe sin tocar lo demás' );
+
 	/* ---------------- K7: sitio nuevo sin logo ni colores ---------------- */
 	$primaries = array();
 	foreach ( array( 'salud', 'restaurante', 'belleza', 'abogado', 'construccion', 'industria' ) as $giro ) {
@@ -441,6 +517,17 @@ namespace {
 		$primaries[ $giro ] = Digitalisimo_AI_Site_Profile::palette( Digitalisimo_AI_Site_Profile::sanitize( array_merge( Digitalisimo_AI_Site_Profile::defaults(), array( 'name' => 'Negocio ' . $giro, 'giro' => $giro ) ) ) )['primary'];
 	}
 	check( count( array_unique( $primaries ) ) >= 4, 'K7: sin logo ni colores, la paleta sale del giro (nunca la misma para todos: ' . wp_json_encode( $primaries ) . ')' );
+	$old_tones = array_map( function ( $p ) { return array( $p[0], $p[1], $p[2] ); }, array_values( Digitalisimo_AI_Site_Profile::PALETTES ) );
+	$hits      = array();
+	foreach ( array_keys( Digitalisimo_AI_Site_Profile::giros() ) as $giro ) {
+		foreach ( array( 'Negocio A', 'Otro Nombre B', 'Tercero C' ) as $name ) {
+			$pal = Digitalisimo_AI_Site_Profile::palette( Digitalisimo_AI_Site_Profile::sanitize( array_merge( Digitalisimo_AI_Site_Profile::defaults(), array( 'name' => $name, 'giro' => $giro ) ) ) );
+			if ( in_array( array( $pal['primary'], $pal['secondary'], $pal['accent'] ), $old_tones, true ) ) {
+				$hits[] = $giro . '/' . $name;
+			}
+		}
+	}
+	check( ! $hits && count( Digitalisimo_AI_Site_Profile::giros() ) > 20, 'K7: ningún giro (también otro, independiente, blog, portafolio, conferencista) da una paleta vieja por tono (' . implode( ', ', $hits ) . ')' );
 	$wipe();
 	$one = Digitalisimo_AI_Site_Profile::palette( Digitalisimo_AI_Site_Profile::sanitize( array_merge( Digitalisimo_AI_Site_Profile::defaults(), array( 'name' => 'Taller Uno', 'giro' => 'taller' ) ) ) );
 	check( $one === Digitalisimo_AI_Site_Profile::palette( Digitalisimo_AI_Site_Profile::sanitize( array_merge( Digitalisimo_AI_Site_Profile::defaults(), array( 'name' => 'Taller Uno', 'giro' => 'taller' ) ) ) ), 'K7: el mismo negocio sale con la misma paleta cada vez' );

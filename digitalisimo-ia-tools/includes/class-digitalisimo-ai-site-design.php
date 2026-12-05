@@ -429,6 +429,10 @@ final class Digitalisimo_AI_Site_Design {
 		'tecnologia'  => array( array( '#4F46E5', '#111827', '#06B6D4', '#111827' ), array( '#0EA5E9', '#0F172A', '#22C55E', '#0F172A' ), array( '#7C3AED', '#1E1B2E', '#F59E0B', '#1E1B2E' ) ),
 		'gimnasio'    => array( array( '#E11D48', '#111111', '#FACC15', '#111111' ), array( '#F97316', '#18181B', '#22D3EE', '#18181B' ), array( '#16A34A', '#0F1A12', '#FDE047', '#0F1A12' ) ),
 		'gobierno'    => array( array( '#7A1F3D', '#2B1520', '#B38E5D', '#1F2933' ), array( '#1F4E79', '#0F2740', '#C9A227', '#1F2933' ) ),
+		'general'     => array( array( '#2F6690', '#16324F', '#E09F3E', '#1F2933' ), array( '#5B3E96', '#231942', '#F4A259', '#1F2933' ), array( '#2A7F62', '#123C30', '#E76F51', '#1F2933' ), array( '#B23A48', '#3A1520', '#2A9D8F', '#1F2933' ) ),
+		'blog'        => array( array( '#3D5A80', '#1B2A41', '#EE6C4D', '#1F2933' ), array( '#6D597A', '#2D2235', '#E56B6F', '#1F2933' ), array( '#2B9348', '#13401F', '#F2A541', '#1F2933' ) ),
+		'portafolio'  => array( array( '#111827', '#374151', '#F43F5E', '#111827' ), array( '#264653', '#132A33', '#E9C46A', '#1F2933' ), array( '#7F5539', '#3B2719', '#3A86FF', '#1F2933' ) ),
+		'persona'     => array( array( '#1D4E89', '#0E2747', '#F79824', '#1F2933' ), array( '#7B2CBF', '#2E1150', '#FFB703', '#1F2933' ), array( '#386641', '#1B3320', '#BC4749', '#1F2933' ) ),
 		'ong'         => array( array( '#2E8B57', '#173F2A', '#F2A541', '#1F2933' ), array( '#E76F51', '#3D1F16', '#2A9D8F', '#1F2933' ) ),
 	);
 
@@ -524,24 +528,26 @@ final class Digitalisimo_AI_Site_Design {
 	 * hizo el asistente conservan sus colores y letras propios (`custom_*` por su id) y los cortes del teléfono y la
 	 * tableta (`viewport_*`, `active_breakpoints`).
 	 */
-	public static function merge_kit( array $base, array $design, $keep_style = false ) {
+	public static function merge_kit( array $base, array $design, array $keep = array() ) {
 		// Del kit anterior no se heredan su nombre, logo, icono ni CSS propio, ni los globales de lo que pinta el diseño
 		// (un global gana al valor y pisaría los colores y la letra nuevos).
 		foreach ( array( 'site_name', 'site_description', 'site_logo', 'site_favicon', 'custom_css' ) as $key ) {
 			unset( $base[ $key ] );
 		}
-		// Un sitio que ya existe conserva su fondo, el color de su texto, de sus títulos y enlaces y su ancho (con sus
-		// globales), si los tenía definidos: el diseño nuevo no los fuerza (revisión del 2026-12-04).
-		if ( $keep_style ) {
-			$globals = is_array( $base['__globals__'] ?? null ) ? $base['__globals__'] : array();
-			foreach ( array_keys( $design ) as $key ) {
-				if ( preg_match( self::KEEP_STYLE, (string) $key ) && ( ( isset( $base[ $key ] ) && '' !== $base[ $key ] && array() !== $base[ $key ] ) || ! empty( $globals[ $key ] ) ) ) {
-					unset( $design[ $key ] );
-				}
-			}
+		// Un sitio que ya existe conserva lo de su kit ORIGINAL que diga $keep (Builder::kept_style(): su fondo, su texto,
+		// su ancho y, si la persona no eligió otros colores, sus títulos y enlaces), con sus globales: el diseño no los
+		// fuerza (revisión del 2026-12-04). Sobre el kit del propio asistente, manda lo que la persona eligió.
+		foreach ( array_keys( (array) ( $keep['values'] ?? array() ) + (array) ( $keep['globals'] ?? array() ) ) as $key ) {
+			unset( $design[ $key ] );
 		}
 		$base = self::strip_globals( $base, array_keys( $design ) );
 		$out  = array_merge( $base, $design );
+		foreach ( (array) ( $keep['values'] ?? array() ) as $key => $value ) {
+			$out[ $key ] = $value;
+		}
+		foreach ( (array) ( $keep['globals'] ?? array() ) as $key => $link ) {
+			$out['__globals__'][ $key ] = $link;
+		}
 		foreach ( array( 'custom_colors', 'custom_typography' ) as $list ) {
 			$mine = array_column( (array) ( $design[ $list ] ?? array() ), '_id' );
 			$keep = array_values( array_filter( (array) ( $base[ $list ] ?? array() ), function ( $row ) use ( $mine ) { return is_array( $row ) && ! in_array( $row['_id'] ?? '', $mine, true ); } ) );
@@ -557,6 +563,8 @@ final class Digitalisimo_AI_Site_Design {
 
 	/** Lo que un sitio que ya existe conserva de su kit al publicar un diseño nuevo (merge_kit()). */
 	const KEEP_STYLE = '/^(body_background_[a-z_]+|body_color|link_(normal|hover)_color|h[1-6]_color|container_width)$/';
+	/** Lo mismo cuando la persona eligió otros colores: sus títulos y enlaces siguen a lo elegido. */
+	const KEEP_STYLE_CHOSEN = '/^(body_background_[a-z_]+|body_color|container_width)$/';
 
 	/** Quita los globales (`__globals__`) de los controles que escribe el diseño: cuerpo, enlaces, botones, h1–h3 y tipografías. */
 	public static function strip_globals( array $settings, array $keys ) {

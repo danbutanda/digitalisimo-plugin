@@ -209,7 +209,10 @@ Si se borra la última clave, se borra la meta (el núcleo no guarda unos ajuste
 - **Listas globales del kit.** `system_colors`, `custom_colors`, `system_typography` y `custom_typography` se combinan
   por `_id` (desde el 2026-12-04): cada fila enviada actualiza la suya o se agrega, las no enviadas se quedan y
   `{"_id": "…", "_remove": true}` quita una fila propia (las del sistema no se quitan). Antes, «cambia el primario» con
-  una lista de un solo color borraba los demás colores del sitio.
+  una lista de un solo color borraba los demás colores del sitio. Nunca se reemplaza la lista entera: en `custom_*` una
+  fila sin `_id` se agrega con un id nuevo; en `system_*` se rechaza (`invalid_global_list`) y no se guarda nada;
+  `{"primary": "#…"}` (un color por papel) se toma como filas por `_id`; una lista vacía o algo que no es una lista no
+  cambia nada.
 - **Límite.** Cualquier otro valor que no es `__globals__` (una tipografía, una imagen) se reemplaza entero.
 
 ## Plantilla de página (`Page_Template`) y slug

@@ -908,7 +908,8 @@ final class Digitalisimo_AI_Site_Profile {
 		$site = class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::brand_colors() : array();
 		$base = self::PALETTES[ $p['tone'] ?? '' ] ?? self::PALETTES['cercano'];
 		if ( class_exists( 'Digitalisimo_AI_Site_Design' ) ) {
-			$list = Digitalisimo_AI_Site_Design::FAMILY_PALETTES[ Digitalisimo_AI_Site_Design::family( $p ) ] ?? array();
+			// Toda familia tiene paletas propias (la general para las que no tienen): nunca la paleta fija vieja del tono.
+			$list = Digitalisimo_AI_Site_Design::FAMILY_PALETTES[ Digitalisimo_AI_Site_Design::family( $p ) ] ?? Digitalisimo_AI_Site_Design::FAMILY_PALETTES['general'];
 			if ( $list ) {
 				$base = $list[ Digitalisimo_AI_Site_Design::pick( Digitalisimo_AI_Site_Design::seed( $p ), 'palette', count( $list ) ) ];
 			}

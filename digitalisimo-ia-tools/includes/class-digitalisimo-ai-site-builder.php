@@ -494,6 +494,7 @@ final class Digitalisimo_AI_Site_Builder {
 	 * la persona lo confirmó en la tarjeta); si no, queda como está y se anota.
 	 */
 	public static function save_page( array $r, array $profile, $key, $force = false ) {
+		self::ensure_ink( $r, $profile ); // La página nueva pinta su texto con «Texto legible»: el kit debe tenerlo.
 		$texts = (array) ( $r['texts'][ $key ] ?? array() );
 		if ( ! $texts ) {
 			$base  = Digitalisimo_AI_Site_Texts::fallback( $profile, array( $key ) );
@@ -639,6 +640,7 @@ final class Digitalisimo_AI_Site_Builder {
 		if ( ! self::elementor() ) {
 			return $r; // Sin Elementor, el tema pinta su cabecera (logo y menú) y su pie (menú) al publicar.
 		}
+		self::ensure_ink( $r, $profile );
 		$ctx  = array( 'urls' => self::urls( $r ), 'style' => self::style( $r, $profile ), 'all' => (array) ( $r['texts'] ?? array() ) );
 		$spec = 'header' === $part ? Digitalisimo_AI_Site_Layout::header_spec( $profile, (string) $r['menu_slug'], $ctx ) : Digitalisimo_AI_Site_Layout::footer_spec( $profile, (array) ( $r['texts'] ?? array() ), $ctx );
 		$id   = (int) ( $r[ $part ] ?? 0 );
@@ -711,14 +713,18 @@ final class Digitalisimo_AI_Site_Builder {
 		if ( $post && 'trash' !== $post->post_status && 'kit' === get_post_meta( $id, self::PAGE_META, true ) ) {
 			// Al rehacer: sólo lo del diseño; lo demás que tenga el kit nuevo (lo cambiado a mano) se queda.
 			$now = get_post_meta( $id, '_elementor_page_settings', true );
-			self::kit_save( $id, Digitalisimo_AI_Site_Design::merge_kit( is_array( $now ) ? $now : array(), $settings, Digitalisimo_AI_Site_Look::own_design() ), true );
+			self::kit_save( $id, Digitalisimo_AI_Site_Design::merge_kit( is_array( $now ) ? $now : array(), $settings, self::kept_style( $r, $profile ) ), true );
+			Digitalisimo_AI_Site_Look::mark( $id );
 			return $r;
 		}
 		// Nuevo: parte de los ajustes del kit que ya tenía el sitio (sus colores y letras propios, sus cortes) y cambia
 		// sólo lo del diseño; el kit anterior no se toca.
 		$active = (int) get_option( 'elementor_active_kit', 0 );
 		$old    = $active ? get_post_meta( $active, '_elementor_page_settings', true ) : array();
-		$settings = Digitalisimo_AI_Site_Design::merge_kit( is_array( $old ) ? $old : array(), $settings, Digitalisimo_AI_Site_Look::own_design() );
+		// De qué kit sale lo que se conserva, y si el sitio tenía diseño propio: se decide una vez, antes de publicar.
+		$r['site_kit']   = $active;
+		$r['keep_style'] = Digitalisimo_AI_Site_Look::own_design();
+		$settings = Digitalisimo_AI_Site_Design::merge_kit( is_array( $old ) ? $old : array(), $settings, self::kept_style( $r, $profile ) );
 		$title = 'Diseño de ' . $profile['name'];
 		$id    = 0;
 		if ( class_exists( '\Elementor\Plugin', false ) && isset( \Elementor\Plugin::$instance->kits_manager ) && method_exists( \Elementor\Plugin::$instance->kits_manager, 'create' ) ) {
@@ -745,8 +751,42 @@ final class Digitalisimo_AI_Site_Builder {
 		}
 		update_post_meta( $id, self::PAGE_META, 'kit' );
 		update_post_meta( $id, Digitalisimo_AI_Assistant_Tools::DRAFT_META, (int) get_current_user_id() );
+		Digitalisimo_AI_Site_Look::mark( $id );
 		$r['kit'] = $id;
 		return $r;
+	}
+
+	/**
+	 * Lo que el kit nuevo conserva del kit ORIGINAL del sitio (Site_Design::merge_kit()): sólo en un sitio con diseño
+	 * propio, lo que tenía definido de fondo, texto y ancho y, si la persona no eligió otros colores, de títulos y
+	 * enlaces, con sus globales. Sale siempre del kit original (no del kit del asistente): al rehacer con otros colores
+	 * elegidos, títulos y enlaces siguen a lo elegido (revisión del 2026-12-04).
+	 */
+	public static function kept_style( array $r, array $profile ) {
+		$site = (int) ( $r['site_kit'] ?? ( $r['previous_design']['kit'] ?? 0 ) );
+		if ( ! $site ) {
+			$active = (int) get_option( 'elementor_active_kit', 0 );
+			$site   = $active !== (int) ( $r['kit'] ?? 0 ) ? $active : 0;
+		}
+		$own = array_key_exists( 'keep_style', $r ) ? ! empty( $r['keep_style'] ) : Digitalisimo_AI_Site_Look::own_design();
+		if ( ! $site || ! $own || $site === (int) ( $r['kit'] ?? 0 ) ) {
+			return array();
+		}
+		$set = get_post_meta( $site, '_elementor_page_settings', true );
+		$set = is_array( $set ) ? $set : array();
+		$re  = empty( $profile['colors'] ) ? Digitalisimo_AI_Site_Design::KEEP_STYLE : Digitalisimo_AI_Site_Design::KEEP_STYLE_CHOSEN;
+		$out = array( 'values' => array(), 'globals' => array() );
+		foreach ( $set as $key => $value ) {
+			if ( preg_match( $re, (string) $key ) && '' !== $value && array() !== $value && null !== $value ) {
+				$out['values'][ $key ] = $value;
+			}
+		}
+		foreach ( (array) ( $set['__globals__'] ?? array() ) as $key => $link ) {
+			if ( preg_match( $re, (string) $key ) && ! empty( $link ) ) {
+				$out['globals'][ $key ] = $link;
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -828,7 +868,7 @@ final class Digitalisimo_AI_Site_Builder {
 			return false;
 		}
 		$set = get_post_meta( $id, '_elementor_page_settings', true );
-		return is_array( $set ) && '' !== Digitalisimo_AI_Site_Look::legacy( $set );
+		return is_array( $set ) && ! Digitalisimo_AI_Site_Look::marked( $id ) && '' !== Digitalisimo_AI_Site_Look::legacy( $set );
 	}
 
 	private static function refresh_legacy_kit( array $r, array $profile ) {
@@ -1517,7 +1557,30 @@ final class Digitalisimo_AI_Site_Builder {
 			}
 		}
 		self::kit_save( $id, array_merge( $old, $patch ), true );
+		if ( in_array( 'colors', $what, true ) ) {
+			Digitalisimo_AI_Site_Look::mark( $id );
+		}
 		return true;
+	}
+
+	/**
+	 * Las páginas nuevas pintan su texto con «Texto legible» (`digi_ink`): un kit publicado antes de que existiera no lo
+	 * trae. Se agrega esa fila (y sólo ésa) cuando falta, sin tocar nada más del kit.
+	 */
+	public static function ensure_ink( array $r, array $profile ) {
+		$id = (int) ( $r['kit'] ?? 0 );
+		if ( ! $id || ! get_post( $id ) ) {
+			return;
+		}
+		$set = get_post_meta( $id, '_elementor_page_settings', true );
+		$set = is_array( $set ) ? $set : array();
+		if ( in_array( 'digi_ink', array_column( (array) ( $set['custom_colors'] ?? array() ), '_id' ), true ) ) {
+			return;
+		}
+		$ink                    = Digitalisimo_AI_Site_Design::palette( $profile )['ink'];
+		$set['custom_colors']   = array_values( (array) ( $set['custom_colors'] ?? array() ) );
+		$set['custom_colors'][] = array( '_id' => 'digi_ink', 'title' => Digitalisimo_AI_Site_Design::KIT_COLORS['ink'], 'color' => $ink );
+		self::kit_save( $id, $set, true );
 	}
 
 	/** Lo básico de la tienda sin inventar nada: país, moneda y dirección si siguen de fábrica, y sus páginas. */

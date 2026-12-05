@@ -782,7 +782,19 @@ namespace {
 		check( array( array( '_id' => 'primary', 'title' => 'Primario', 'color' => '#1E40AF' ), array( '_id' => 'secondary', 'title' => 'Secundario', 'color' => '#006847' ) ) === $got['system_colors'], 'merge: system_colors se combina por _id (el secundario no enviado se queda)' );
 		check( array( array( '_id' => 'a1', 'title' => 'Crema', 'color' => '#FFF8E7' ), array( '_id' => 'c3', 'title' => 'Nuevo', 'color' => '#123456' ) ) === $got['custom_colors'], 'merge: custom_colors agrega, conserva lo no enviado y quita sólo con _remove' );
 		check( $kitc['system_colors'] === $m::merge( $kitc, array( 'system_colors' => array( array( '_id' => 'secondary', '_remove' => true ) ) ) )['system_colors'], 'merge: los colores del sistema no se quitan' );
+		// Segunda revisión (2026-12-04): una fila sin _id nunca reemplaza la lista entera.
+		$got = $m::merge( $kitc, array( 'custom_colors' => array( array( 'title' => 'Azul', 'color' => '#1E40AF' ) ) ) );
+		check( 3 === count( $got['custom_colors'] ) && $kitc['custom_colors'][0] === $got['custom_colors'][0] && 7 === strlen( (string) $got['custom_colors'][2]['_id'] ) && '#1E40AF' === $got['custom_colors'][2]['color'], 'merge: un color propio sin _id se agrega con un id nuevo y los demás quedan' );
+		check( $kitc['system_colors'] === $m::merge( $kitc, array( 'system_colors' => array( array( '_id' => 'primary', 'color' => '#1E40AF' ), array( 'title' => 'Extra', 'color' => '#000000' ) ) ) )['system_colors'], 'merge: una fila del sistema sin _id deja la lista como estaba' );
+		check( false !== strpos( $m::invalid_lists( array( 'system_colors' => array( array( 'title' => 'Extra', 'color' => '#000000' ) ) ) ), '_id' ) && '' === $m::invalid_lists( array( 'system_colors' => array( array( '_id' => 'primary', 'color' => '#000000' ) ) ) ), 'merge: una fila del sistema sin _id es un error claro' );
+		check( '#1E40AF' === $m::merge( $kitc, array( 'system_colors' => array( 'primary' => '#1E40AF' ) ) )['system_colors'][0]['color'] && 2 === count( $m::merge( $kitc, array( 'system_colors' => array( 'primary' => '#1E40AF' ) ) )['system_colors'] ), 'merge: un color por papel ({"primary": …}) se combina por _id' );
+		check( $kitc['custom_colors'] === $m::merge( $kitc, array( 'custom_colors' => array() ) )['custom_colors'] && $kitc['system_colors'] === $m::merge( $kitc, array( 'system_colors' => 'rojo' ) )['system_colors'], 'merge: una lista vacía o algo que no es una lista no borra nada' );
 	}
+	// Por la herramienta: una fila del sistema sin _id se rechaza y no se guarda nada.
+	ms_reset();
+	$before = ms_meta( KIT );
+	$r      = ms_run( 'elementor/update-page-settings', array( 'post_id' => KIT, 'settings' => array( 'system_colors' => array( array( '_id' => 'primary', 'color' => '#1E40AF' ), array( 'title' => 'Extra', 'color' => '#000000' ) ) ) ) );
+	check( $r instanceof WP_Error && 'invalid_global_list' === $r->get_error_code() && $before === ms_meta( KIT ), 'K8: update-page-settings rechaza una fila del sistema sin _id y no cambia nada' );
 
 	echo "\n{$GLOBALS['ms_checks']} comprobaciones, {$GLOBALS['ms_failures']} fallas" . ( empty( $GLOBALS['ms_php_errors'] ) ? '' : ", {$GLOBALS['ms_php_errors']} avisos de PHP" ) . "\n";
 	exit( $GLOBALS['ms_failures'] || ! empty( $GLOBALS['ms_php_errors'] ) ? 1 : 0 );

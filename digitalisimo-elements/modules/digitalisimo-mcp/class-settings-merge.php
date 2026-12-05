@@ -187,6 +187,10 @@ final class Settings_Merge {
 				return new \WP_Error( 'invalid_post_name', 'post_name must be a non-empty slug (letters, numbers and hyphens).', array( 'status' => 400 ) );
 			}
 		}
+		$bad = self::invalid_lists( $changes );
+		if ( '' !== $bad ) {
+			return new \WP_Error( 'invalid_global_list', $bad, array( 'status' => 400 ) );
+		}
 		$before = self::stored( $id );
 		$merged = self::merge( self::without_side_keys( self::own( $before ), $changes ), $changes, true );
 		// El slug no es un ajuste del documento: no llega a la meta.
@@ -300,8 +304,13 @@ final class Settings_Merge {
 				}
 				continue;
 			}
-			if ( in_array( (string) $key, self::LISTS, true ) && is_array( $value ) && isset( $stored[ $key ] ) && is_array( $stored[ $key ] ) && self::rows( $value ) ) {
-				$stored[ $key ] = self::merge_rows( $stored[ $key ], $value, 0 === strpos( (string) $key, 'custom_' ) );
+			if ( in_array( (string) $key, self::LISTS, true ) && isset( $stored[ $key ] ) && is_array( $stored[ $key ] ) ) {
+				// Una lista global nunca se reemplaza entera por mandar una parcial: se combina por _id; lo que no se
+				// puede combinar (una fila del sistema sin _id, algo que no es una lista) deja la lista como estaba.
+				$rows = self::normalize_rows( (string) $key, $value );
+				if ( null !== $rows ) {
+					$stored[ $key ] = self::merge_rows( $stored[ $key ], $rows, 0 === strpos( (string) $key, 'custom_' ) );
+				}
 				continue;
 			}
 			$stored[ $key ] = $value;
@@ -309,14 +318,49 @@ final class Settings_Merge {
 		return $stored;
 	}
 
-	/** ¿Una lista de filas con `_id`? (si no, se reemplaza entera como antes). */
-	private static function rows( array $list ): bool {
-		foreach ( $list as $row ) {
-			if ( ! is_array( $row ) || ! isset( $row['_id'] ) || ! is_scalar( $row['_id'] ) || '' === (string) $row['_id'] ) {
-				return false;
+	/**
+	 * Las filas de una lista global listas para combinar, o null si no se pueden combinar sin borrar nada:
+	 * - `{"primary": "#C8102E"}` (un color por papel) en `system_colors` o `custom_colors` se toma como filas por _id;
+	 * - en `custom_*`, una fila sin `_id` se agrega con un id nuevo;
+	 * - en `system_*`, una fila sin `_id` no se acepta (invalid_lists() lo explica) y la lista queda como estaba.
+	 */
+	private static function normalize_rows( string $key, $value ): ?array {
+		if ( ! is_array( $value ) ) {
+			return null;
+		}
+		$custom = 0 === strpos( $key, 'custom_' );
+		$out    = array();
+		foreach ( $value as $k => $row ) {
+			if ( is_string( $k ) && is_scalar( $row ) && in_array( $key, array( 'system_colors', 'custom_colors' ), true ) ) {
+				$row = array( '_id' => $k, 'color' => (string) $row );
+			}
+			if ( ! is_array( $row ) ) {
+				return null;
+			}
+			if ( ! isset( $row['_id'] ) || ! is_scalar( $row['_id'] ) || '' === (string) $row['_id'] ) {
+				if ( ! $custom ) {
+					return null;
+				}
+				$row = array( '_id' => self::new_id() ) + $row;
+			}
+			$out[] = $row;
+		}
+		return $out;
+	}
+
+	/** Un id corto como los del constructor (7 caracteres hexadecimales). */
+	private static function new_id(): string {
+		return substr( md5( uniqid( '', true ) . ( function_exists( 'wp_rand' ) ? wp_rand() : mt_rand() ) ), 0, 7 );
+	}
+
+	/** Por qué no se pueden guardar unas listas globales (vacío si se puede): filas del sistema sin _id. */
+	public static function invalid_lists( array $changes ): string {
+		foreach ( array( 'system_colors', 'system_typography' ) as $key ) {
+			if ( array_key_exists( $key, $changes ) && null !== $changes[ $key ] && null === self::normalize_rows( $key, $changes[ $key ] ) ) {
+				return $key . ': every row must keep its _id (primary, secondary, text or accent). Send only the rows to change, each with its _id; nothing was saved.';
 			}
 		}
-		return true;
+		return '';
 	}
 
 	/** Combina filas por `_id`: actualiza las que vienen, agrega las nuevas, quita las propias con `_remove`. */

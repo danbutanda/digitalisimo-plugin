@@ -341,15 +341,14 @@ final class Digitalisimo_AI_Site_Wizard {
 		if ( 'modernize' === ( $input['action'] ?? '' ) ) {
 			return Digitalisimo_AI_Site_Look::modernize();
 		}
+		if ( 'revert' === ( $input['action'] ?? '' ) && 'brand' === self::undo_target() ) {
+			return Digitalisimo_AI_Site_Look::undo_brand();
+		}
 		if ( 'revert' === ( $input['action'] ?? '' ) && self::undoes_modern() ) {
 			return Digitalisimo_AI_Site_Look::undo();
 		}
 		if ( 'restore_brand' === ( $input['action'] ?? '' ) ) {
-			$to = (array) ( Digitalisimo_AI_Site_Look::read( true )['legacy']['to'] ?? array() );
-			if ( ! $to ) {
-				return new WP_Error( 'digitalisimo_site_brand_ok', 'Tu sitio ya tiene sus colores; no hay nada que reponer.', array( 'status' => 409 ) );
-			}
-			return Digitalisimo_AI_Site_Builder::edit( array( 'action' => 'colors', 'colors' => $to ) );
+			return Digitalisimo_AI_Site_Look::restore_brand();
 		}
 		if ( 'redesign' === ( $input['action'] ?? '' ) ) {
 			$s = Digitalisimo_AI_Site_Builder::redesign();
@@ -372,11 +371,31 @@ final class Digitalisimo_AI_Site_Wizard {
 		return Digitalisimo_AI_Site_Builder::edit( $input );
 	}
 
-	/** «Deshacer» va primero a la modernización si es lo último que se hizo (y si no hay un diseño nuevo más reciente). */
+	/** Qué deshace «revert»: lo último que se hizo entre modernizar, reponer los colores y publicar el diseño nuevo. */
+	public static function undo_target() {
+		$r     = Digitalisimo_AI_Site_Builder::get();
+		$times = array(
+			'design' => (int) ( $r['design_active'] ?? 0 ),
+			'modern' => class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::undoable() : 0,
+			'brand'  => class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::brand_undoable() : 0,
+		);
+		$times = array_filter( $times );
+		if ( ! $times ) {
+			return '';
+		}
+		// A igual hora, lo más fino primero: colores, luego estilos, luego el diseño completo.
+		$best = '';
+		foreach ( array( 'brand', 'modern', 'design' ) as $what ) {
+			if ( isset( $times[ $what ] ) && ( '' === $best || $times[ $what ] > $times[ $best ] ) ) {
+				$best = $what;
+			}
+		}
+		return $best;
+	}
+
+	/** «Deshacer» va a la modernización si es lo último que se hizo. */
 	public static function undoes_modern() {
-		$t = class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::undoable() : 0;
-		$r = Digitalisimo_AI_Site_Builder::get();
-		return $t && $t >= (int) ( $r['design_active'] ?? 0 );
+		return 'modern' === self::undo_target();
 	}
 
 	public static function ability_publish( $input = null ) {
@@ -470,6 +489,9 @@ final class Digitalisimo_AI_Site_Wizard {
 			return array( 'text' => Digitalisimo_AI_Site_Look::changed_since()
 				? 'Voy a devolver lo que cambié al modernizar tu sitio (botones, espacios y tamaño del texto). Lo que cambiaste tú después se queda como lo dejaste.'
 				: 'Voy a dejar tu sitio exactamente con los estilos que tenía antes de modernizarlo (botones, espacios y tamaño del texto).' );
+		}
+		if ( self::EDIT === $name && 'revert' === ( $input['action'] ?? '' ) && 'brand' === self::undo_target() ) {
+			return array( 'text' => 'Voy a dejar los colores de tu sitio exactamente como estaban antes de reponerlos. Nada más de tu sitio cambia.' );
 		}
 		if ( self::EDIT === $name && 'restore_brand' === ( $input['action'] ?? '' ) ) {
 			$legacy = (array) ( Digitalisimo_AI_Site_Look::read()['legacy'] ?? array() );
