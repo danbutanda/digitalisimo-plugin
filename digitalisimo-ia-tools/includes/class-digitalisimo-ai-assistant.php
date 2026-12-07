@@ -375,6 +375,7 @@ final class Digitalisimo_AI_Assistant {
 				$conv,
 				function ( array &$conv, callable $emit ) use ( $text, $target, $shortcut, $files ) {
 					$conv['resume'] = null;
+					self::settle_later( $conv );
 					// «sí», «hazlo», «dale»…: UNA acción pendiente, sencilla, se ejecuta como si se hubiera pulsado el botón.
 					$typed = $shortcut || $files ? null : self::typed_confirmation( $conv, $text );
 					if ( is_string( $typed ) ) {
@@ -450,6 +451,7 @@ final class Digitalisimo_AI_Assistant {
 				$conv,
 				function ( array &$conv, callable $emit ) use ( $index, $approve ) {
 					$conv['resume'] = null;
+					self::settle_later( $conv );
 					$action         = self::resolve( $conv, $index, $approve, $emit );
 					// Un atajo (/herramienta) no pasa por el modelo, tampoco después de confirmarlo.
 					if ( ! $conv['pending'] && empty( $action['shortcut'] ) ) {
@@ -799,18 +801,14 @@ final class Digitalisimo_AI_Assistant {
 		self::$deadline = $begun + $budget;
 		$read           = false;
 		$context        = Digitalisimo_AI_Assistant_History::context_chars( $target['provider'] ?? '', $target['model'] ?? '' );
+		// Lo que se pidió leer cuando ya no quedaba tiempo corre primero, antes de volver a llamar al modelo.
+		if ( $resumed && self::run_later( $conv, $catalog, $emit ) ) {
+			self::pause( $conv, $state, $emit );
+			return;
+		}
 		for ( $segment = 0; $state['steps'] < $max_steps; $segment++ ) {
 			if ( $segment > 0 && time() - $begun >= $budget ) {
-				if ( $state['count'] < self::MAX_RESUMES ) {
-					// Se sigue en otra petición: lo hecho ya está guardado y la pantalla pide la continuación sola.
-					$conv['resume'] = $state + array( 'time' => time() );
-					$conv['resume']['count']++;
-					Digitalisimo_AI_Assistant_History::save( $conv );
-					$emit( array( 'type' => 'status', 'text' => 'Sigo trabajando…' ) );
-					$emit( array( 'type' => 'continue' ) );
-					return;
-				}
-				self::notice( $conv, $emit, 'El turno ya tardó demasiado; escribe para seguir.', 'info' );
+				self::pause( $conv, $state, $emit );
 				return;
 			}
 			Digitalisimo_AI_Assistant_Guard::renew_all();
@@ -908,6 +906,133 @@ final class Digitalisimo_AI_Assistant {
 			}
 		}
 		self::notice( $conv, $emit, 'El asistente llegó al límite de pasos de este turno; escribe para seguir.', 'info' );
+	}
+
+	/**
+	 * Se acabó el tiempo del tramo: se sigue en otra petición (lo hecho ya está guardado y la pantalla pide la
+	 * continuación sola), hasta MAX_RESUMES veces.
+	 */
+	private static function pause( array &$conv, array $state, callable $emit ) {
+		if ( $state['count'] < self::MAX_RESUMES ) {
+			$conv['resume'] = $state + array( 'time' => time() );
+			$conv['resume']['count']++;
+			Digitalisimo_AI_Assistant_History::save( $conv );
+			$emit( array( 'type' => 'status', 'text' => 'Sigo trabajando…' ) );
+			$emit( array( 'type' => 'continue' ) );
+			return;
+		}
+		self::notice( $conv, $emit, 'El turno ya tardó demasiado; escribe para seguir.', 'info' );
+	}
+
+	/** Lo que se le dice de una lectura que llegó sin tiempo en el tramo (y que corre al continuar). */
+	const LATER_NOTE = 'No quedó tiempo en este tramo: esta consulta se hace al continuar, antes de tu siguiente paso. No es una falla; no la pidas de nuevo.';
+	/** Y si el turno no continuó (la persona escribió otra cosa) o ya no se pudo. */
+	const LATER_GONE = 'No se consultó: el turno se interrumpió antes de continuar. No es una falla; si todavía la necesitas, pídela otra vez.';
+	/** La misma lectura de estructura repetida en un turno. */
+	const SAME_READ_NOTE = 'Ya la pediste en este turno y nada cambió desde entonces: es el mismo resultado de antes. No la pidas otra vez; si te falta algo, pide otra rama con element_id.';
+	/** Las lecturas que no se repiten en un turno (mientras nada cambie): la estructura de una página. */
+	const SAME_READS = array( 'elementor/get-page-structure' );
+
+	/**
+	 * Las lecturas que quedaron para después (`later`) en el turno en curso: se consultan ahora, en su lugar (el mismo
+	 * mensaje, con el resultado de verdad), mientras quede tiempo. true si alguna quedó pendiente.
+	 */
+	private static function run_later( array &$conv, array $catalog, callable $emit ) {
+		$later = array();
+		for ( $i = count( $conv['messages'] ) - 1; $i >= 0; $i-- ) {
+			$m = $conv['messages'][ $i ];
+			if ( 'user' === ( $m['role'] ?? '' ) ) {
+				break;
+			}
+			if ( 'tool' === ( $m['role'] ?? '' ) && isset( $m['later'] ) ) {
+				array_unshift( $later, $i );
+			}
+		}
+		foreach ( $later as $i ) {
+			if ( self::$deadline && time() >= self::$deadline ) {
+				return true;
+			}
+			$m     = $conv['messages'][ $i ];
+			$input = is_array( $m['later'] ) ? $m['later'] : array();
+			$call  = array( 'id' => (string) ( $m['call'] ?? '' ), 'ability' => (string) ( $m['ability'] ?? '' ), 'input' => $input );
+			$entry = $catalog[ $call['ability'] ] ?? null;
+			// Lo mismo que se comprueba al pedirla: sigue siendo una lectura y la persona la puede hacer.
+			$kind  = $entry ? Digitalisimo_AI_Assistant_Tools::kind( $entry, $input ) : '';
+			$again = $entry ? self::same_read( $conv, $call ) : '';
+			if ( '' !== $again ) {
+				self::tool_result( $conv, $call, array( 'status' => 'ok' ), 'read', $emit, (string) $entry['label'], $again, array(), $i );
+				continue;
+			}
+			if ( ! $entry || 'read' !== $kind || true !== Digitalisimo_AI_Assistant_Tools::permission( $entry, $input, $kind ) || true !== Digitalisimo_AI_Assistant_Tools::permission( $entry, $input ) ) {
+				$result = array( 'status' => 'skipped', 'error' => self::LATER_GONE );
+			} else {
+				Digitalisimo_AI_Assistant_Guard::renew_all();
+				$emit( array( 'type' => 'status', 'text' => 'Revisando tu sitio…' ) );
+				$result = class_exists( 'Digitalisimo_AI_Assistant_Cache' ) ? Digitalisimo_AI_Assistant_Cache::run( $entry, $input ) : Digitalisimo_AI_Assistant_Tools::run( $entry, $input );
+			}
+			self::tool_result( $conv, $call, $result, 'read', $emit, (string) ( $entry['label'] ?? '' ), null, array(), $i );
+		}
+		return false;
+	}
+
+	/** Al llegar otro mensaje, lo que quedó para después y no corrió se dice como tal (el modelo no lo espera). */
+	private static function settle_later( array &$conv ) {
+		foreach ( $conv['messages'] as $i => $m ) {
+			if ( 'tool' === ( $m['role'] ?? '' ) && isset( $m['later'] ) ) {
+				unset( $conv['messages'][ $i ]['later'] );
+				$conv['messages'][ $i ]['content'] = Digitalisimo_AI_Assistant_Tools::as_data( (string) ( $m['ability'] ?? '' ), array( 'status' => 'skipped', 'error' => self::LATER_GONE ) );
+				$conv['messages'][ $i ]['detail']  = self::LATER_GONE;
+			}
+		}
+	}
+
+	/** La llave de una lectura de estructura: página, rama y si trae el contenido. */
+	private static function read_key( $input ) {
+		$input = is_array( $input ) ? $input : array();
+		return array( (int) ( $input['post_id'] ?? 0 ), (string) ( $input['element_id'] ?? '' ), ! empty( $input['include_content'] ) && 'false' !== $input['include_content'] );
+	}
+
+	/**
+	 * El resultado de la misma lectura de estructura (misma página, rama e include_content) ya hecha en este turno, con
+	 * SAME_READ_NOTE; '' si no la hubo, no salió bien o después se cambió algo (un borrador, un cambio confirmado).
+	 */
+	private static function same_read( array $conv, array $call ) {
+		if ( ! in_array( (string) $call['ability'], self::SAME_READS, true ) ) {
+			return '';
+		}
+		$key     = self::read_key( $call['input'] ?? array() );
+		$results = array();
+		$changed = false;
+		for ( $i = count( $conv['messages'] ) - 1; $i >= 0; $i-- ) {
+			$m    = $conv['messages'][ $i ];
+			$role = (string) ( $m['role'] ?? '' );
+			if ( 'user' === $role ) {
+				break;
+			}
+			if ( 'tool' === $role ) {
+				if ( ! in_array( (string) ( $m['kind'] ?? '' ), array( 'read', 'memory', 'unknown' ), true ) ) {
+					$changed = true;
+				}
+				$results[ (string) ( $m['call'] ?? '' ) ] = array( 'ok' => 'ok' === ( $m['status'] ?? '' ) && ! isset( $m['later'] ), 'content' => (string) ( $m['content'] ?? '' ), 'changed' => $changed );
+				continue;
+			}
+			if ( 'assistant' !== $role ) {
+				continue;
+			}
+			foreach ( (array) ( $m['calls'] ?? array() ) as $old ) {
+				$found = $results[ (string) ( $old['id'] ?? '' ) ] ?? null;
+				if ( ! $found || ! $found['ok'] || $found['changed'] || (string) ( $old['ability'] ?? '' ) !== (string) $call['ability'] || self::read_key( $old['input'] ?? array() ) !== $key ) {
+					continue;
+				}
+				$data = json_decode( $found['content'], true );
+				if ( ! is_array( $data ) ) {
+					return '';
+				}
+				$data['nota'] = self::SAME_READ_NOTE;
+				return (string) wp_json_encode( $data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+			}
+		}
+		return '';
 	}
 
 	/** La nota del reintento tras una respuesta cortada por larga (sólo en ese reintento, al final de las instrucciones). */
@@ -1054,8 +1179,16 @@ final class Digitalisimo_AI_Assistant {
 				continue;
 			}
 			if ( 'read' === $kind ) {
+				// La misma estructura otra vez en el mismo turno (conversación real: 56 lecturas en un turno): la de antes.
+				$again = self::same_read( $conv, $call );
+				if ( '' !== $again ) {
+					self::tool_result( $conv, $call, array( 'status' => 'ok' ), $kind, $emit, $entry['label'], $again );
+					continue;
+				}
 				if ( self::$deadline && time() >= self::$deadline ) {
-					self::tool_result( $conv, $call, array( 'status' => 'error', 'error' => 'No quedó tiempo en este turno: no se consultó.' ), $kind, $emit, $entry['label'] );
+					// Sin tiempo en este tramo no es una falla: se consulta al continuar, antes de volver a llamar al modelo
+					// (run_later()), así que el modelo ve el resultado de verdad y no se rinde.
+					self::tool_result( $conv, $call, array( 'status' => 'skipped', 'error' => self::LATER_NOTE ), $kind, $emit, $entry['label'], null, array( 'later' => is_array( $call['input'] ) ? $call['input'] : array() ) );
 					continue;
 				}
 				Digitalisimo_AI_Assistant_Guard::renew_all();
@@ -1276,8 +1409,13 @@ final class Digitalisimo_AI_Assistant {
 		Digitalisimo_AI_Assistant_History::save( $conv );
 	}
 
-	private static function tool_result( array &$conv, array $call, array $result, $kind, callable $emit, $label = '' ) {
-		$data    = Digitalisimo_AI_Assistant_Tools::as_data( $call['ability'], $result );
+	/**
+	 * @param string|null $content Lo que lee el modelo, ya armado (la misma lectura de antes); null, el resultado.
+	 * @param array       $extra   Campos de más del mensaje (`later`: la entrada de una lectura que corre al continuar).
+	 * @param int|null    $at      El mensaje que se reemplaza (con su mismo id) en lugar de agregar uno.
+	 */
+	private static function tool_result( array &$conv, array $call, array $result, $kind, callable $emit, $label = '', $content = null, array $extra = array(), $at = null ) {
+		$data    = null !== $content ? (string) $content : Digitalisimo_AI_Assistant_Tools::as_data( $call['ability'], $result );
 		$message = Digitalisimo_AI_Assistant_History::message(
 			'tool',
 			array(
@@ -1289,9 +1427,15 @@ final class Digitalisimo_AI_Assistant {
 				'summary' => Digitalisimo_AI_Assistant_Tools::summary( $call['input'] ?? array(), 200 ),
 				'detail'  => isset( $result['error'] ) ? (string) $result['error'] : Digitalisimo_AI_Assistant_Tools::preview( $result['data'] ?? null, 1500 ),
 				'content' => $data,
-			)
+			) + $extra
 		);
-		$conv['messages'][] = $message;
+		if ( null !== $at && isset( $conv['messages'][ $at ] ) ) {
+			// En su lugar y con su id: la pantalla cambia el paso que ya mostraba.
+			$message['id']           = $conv['messages'][ $at ]['id'];
+			$conv['messages'][ $at ] = $message;
+		} else {
+			$conv['messages'][] = $message;
+		}
 		// Lo que el propio Asistente escribe (un borrador, un cambio confirmado) deja vieja la caché de lecturas del sitio.
 		if ( ! in_array( $kind, array( 'read', 'memory', 'unknown' ), true ) && in_array( (string) $result['status'], array( 'ok', 'unknown', 'error' ), true ) && class_exists( 'Digitalisimo_AI_Assistant_Cache' ) ) {
 			Digitalisimo_AI_Assistant_Cache::bump();

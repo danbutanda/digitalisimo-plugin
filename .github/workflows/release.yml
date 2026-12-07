@@ -335,6 +335,7 @@ jobs:
           php tests/ia-assistant-terminos.php
           php tests/ia-assistant-fallas.php
           php tests/ia-assistant-fallas2.php
+          php tests/ia-assistant-estructura.php
           php tests/ia-assistant-comentarios.php
           php tests/ia-assistant-contenido.php
           php tests/ia-assistant-usuarios.php

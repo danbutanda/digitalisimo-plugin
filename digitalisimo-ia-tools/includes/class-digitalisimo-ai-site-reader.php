@@ -34,7 +34,7 @@ final class Digitalisimo_AI_Site_Reader {
 		return array(
 			self::READ_TEXT => array(
 				'label'               => 'Leer el texto de una página',
-				'description'         => 'Devuelve el texto legible de una entrada, página, producto o plantilla de este sitio, tal como lo lee una persona, y en una página del constructor su look (los colores y las tipografías que lleva de verdad, los del sitio, si coinciden y si lleva la cabecera y el pie del sitio): el de los widgets del constructor (títulos, textos, botones, listas, preguntas, testimonios) o el de los bloques del editor, sin HTML. Trae también sus enlaces (texto y destino) y los teléfonos y WhatsApp que aparecen. Busca por id, por url (de este sitio) o por slug. Úsala para saber qué dice una página antes de escribir sobre ella, o para verificar una página que acabas de crear. Sólo lee.',
+				'description'         => 'Devuelve el texto legible de una entrada, página, producto o plantilla de este sitio, tal como lo lee una persona, y en una página del constructor su look (los colores y las tipografías que lleva de verdad, los del sitio, si coinciden y si lleva la cabecera y el pie del sitio): el de los widgets del constructor (títulos, textos, botones, listas, preguntas, testimonios) o el de los bloques del editor, sin HTML. Trae también sus enlaces (texto y destino) y los teléfonos y WhatsApp que aparecen. Busca por id, por url (de este sitio) o por slug; la url de una categoría, etiqueta o autor trae sus últimas entradas (no lee /wp-json). Úsala para saber qué dice una página antes de escribir sobre ella, o para verificar una página que acabas de crear. Sólo lee.',
 				'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 				'input_schema'        => array(
 					'type'                 => 'object',
@@ -90,8 +90,12 @@ final class Digitalisimo_AI_Site_Reader {
 	/* ------------------------------------------------------------------ */
 
 	public static function read_text( $input = null ) {
-		$input = is_array( $input ) ? $input : array();
-		$post  = self::find( $input );
+		$input   = is_array( $input ) ? $input : array();
+		$archive = self::archive( $input );
+		if ( null !== $archive ) {
+			return $archive;
+		}
+		$post = self::find( $input );
 		if ( is_wp_error( $post ) ) {
 			return $post;
 		}
@@ -161,6 +165,89 @@ final class Digitalisimo_AI_Site_Reader {
 				'site_header_footer' => 'elementor_canvas' !== $template,
 			),
 		);
+	}
+
+	/** Lo que se dice de la API del sitio (conversación real: el modelo pidió /wp-json/wp/v2/posts?tags=… y no supo seguir). */
+	const REST_NOTE = 'Esa dirección es de la API del sitio (/wp-json), no una página: no se lee con esta herramienta. Para las entradas de una categoría o etiqueta usa digitalisimo-ia/post-terms (action search con term o term_id), o pásame la dirección pública de la categoría, la etiqueta o el autor; para una página o entrada, su dirección pública, su id o su slug.';
+	/** Cuando la dirección es la de un archivo (la lista de entradas de una categoría, etiqueta o autor). */
+	const ARCHIVE_NOTE = 'Esta dirección es un archivo (la lista de entradas), no una página: aquí están sus entradas más recientes. Para leer una, llama otra vez con su post_id como id; para ver más, page.';
+
+	/**
+	 * La URL de un archivo de categoría, etiqueta, otra clasificación pública o autor (con enlaces permanentes o con
+	 * `?cat=`, `?tag=`, `?author=`…): sus entradas publicadas más recientes, por páginas. Una de la API (`/wp-json`,
+	 * `?rest_route=`): un error claro que dice qué usar. null si no es ninguna de esas (sigue find()).
+	 */
+	private static function archive( array $input ) {
+		if ( ! empty( $input['id'] ) || empty( $input['url'] ) || ! is_string( $input['url'] ) ) {
+			return null;
+		}
+		$url   = esc_url_raw( trim( $input['url'] ) );
+		$parts = wp_parse_url( $url );
+		if ( ! is_array( $parts ) || ( isset( $parts['host'] ) && (string) $parts['host'] !== (string) wp_parse_url( home_url(), PHP_URL_HOST ) ) ) {
+			return null;
+		}
+		$path = trim( rawurldecode( (string) ( $parts['path'] ?? '' ) ), '/' );
+		$base = trim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' );
+		if ( '' !== $base && 0 === strpos( $path . '/', $base . '/' ) ) {
+			$path = trim( substr( $path, strlen( $base ) ), '/' );
+		}
+		$query = array();
+		parse_str( (string) ( $parts['query'] ?? '' ), $query );
+		if ( preg_match( '#^(index\.php/)?wp-json(/|$)#i', $path ) || isset( $query['rest_route'] ) ) {
+			return new WP_Error( 'digitalisimo_reader_rest', self::REST_NOTE, array( 'status' => 400 ) );
+		}
+		if ( function_exists( 'url_to_postid' ) && url_to_postid( $url ) ) {
+			return null;
+		}
+		$page = 1;
+		if ( preg_match( '#^(.*?)/?page/(\d+)$#', $path, $m ) ) {
+			$path = trim( $m[1], '/' );
+			$page = (int) $m[2];
+		}
+		$page = max( 1, isset( $query['paged'] ) ? (int) $query['paged'] : $page );
+		$last = function ( $rest ) {
+			$bits = array_values( array_filter( explode( '/', (string) $rest ), 'strlen' ) );
+			return $bits ? sanitize_title( end( $bits ) ) : '';
+		};
+		// Autor: /author/su-nombre/ (la base de WordPress) o ?author= / ?author_name=.
+		$author_base = isset( $GLOBALS['wp_rewrite'] ) && is_object( $GLOBALS['wp_rewrite'] ) && ! empty( $GLOBALS['wp_rewrite']->author_base ) ? (string) $GLOBALS['wp_rewrite']->author_base : 'author';
+		$user        = null;
+		if ( preg_match( '#^' . preg_quote( trim( $author_base, '/' ), '#' ) . '/(.+)$#', $path, $m ) || ! empty( $query['author_name'] ) ) {
+			$user = function_exists( 'get_user_by' ) ? get_user_by( 'slug', ! empty( $query['author_name'] ) ? sanitize_title( (string) $query['author_name'] ) : $last( $m[1] ) ) : null;
+		} elseif ( ! empty( $query['author'] ) && function_exists( 'get_user_by' ) ) {
+			$user = get_user_by( 'id', absint( $query['author'] ) );
+		}
+		if ( $user ) {
+			$list = class_exists( 'Digitalisimo_AI_Post_Terms' ) ? Digitalisimo_AI_Post_Terms::list_posts( array( 'author' => (int) $user->ID, 'post_type' => 'post' ), $page, 10, array( 'publish' ) ) : array();
+			return array( 'archivo' => 'autor', 'nombre' => (string) $user->display_name, 'url' => $url ) + $list + array( 'nota' => self::ARCHIVE_NOTE );
+		}
+		// Categoría, etiqueta u otra clasificación pública: por su base (/category/…, /tag/… o la que tenga) o su ?var=.
+		$taxes = function_exists( 'get_taxonomies' ) ? (array) get_taxonomies( array( 'public' => true ), 'objects' ) : array();
+		foreach ( $taxes as $tax ) {
+			if ( ! is_object( $tax ) || empty( $tax->name ) ) {
+				continue;
+			}
+			$name  = (string) $tax->name;
+			$bases = array( 'category' => (string) get_option( 'category_base' ), 'post_tag' => (string) get_option( 'tag_base' ) );
+			$slug  = trim( '' !== ( $bases[ $name ] ?? '' ) ? $bases[ $name ] : ( is_array( $tax->rewrite ?? null ) && ! empty( $tax->rewrite['slug'] ) ? (string) $tax->rewrite['slug'] : ( 'post_tag' === $name ? 'tag' : $name ) ), '/' );
+			$term  = null;
+			if ( '' !== $slug && preg_match( '#^' . preg_quote( $slug, '#' ) . '/(.+)$#', $path, $m ) ) {
+				$term = get_term_by( 'slug', $last( $m[1] ), $name );
+			} elseif ( 'category' === $name && ! empty( $query['cat'] ) ) {
+				$term = get_term( absint( $query['cat'] ), $name );
+			} else {
+				$var = 'category' === $name ? 'category_name' : ( 'post_tag' === $name ? 'tag' : ( is_string( $tax->query_var ?? null ) && '' !== $tax->query_var ? $tax->query_var : '' ) );
+				if ( '' !== $var && ! empty( $query[ $var ] ) && is_string( $query[ $var ] ) ) {
+					$term = get_term_by( 'slug', $last( $query[ $var ] ), $name );
+				}
+			}
+			if ( is_object( $term ) && ! is_wp_error( $term ) ) {
+				$word = class_exists( 'Digitalisimo_AI_Post_Terms' ) ? Digitalisimo_AI_Post_Terms::term_word( $tax ) : $name;
+				$list = class_exists( 'Digitalisimo_AI_Post_Terms' ) ? Digitalisimo_AI_Post_Terms::term_posts( $term, $page, 10, array( 'publish' ) ) : array();
+				return array( 'archivo' => $word, 'nombre' => (string) $term->name, 'term_id' => (int) $term->term_id, 'url' => $url ) + $list + array( 'nota' => self::ARCHIVE_NOTE . ' O post-terms (action search con este term_id), que también trae las que no están publicadas.' );
+			}
+		}
+		return null;
 	}
 
 	/** La entrada pedida, si existe, no es interna y quien pregunta la puede leer. */

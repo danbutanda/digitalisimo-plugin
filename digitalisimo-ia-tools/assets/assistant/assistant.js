@@ -841,7 +841,10 @@
 			} else if ( 'status' === event.type ) {
 				setStatus( event.text || '' );
 			} else if ( ( 'message' === event.type || 'tool' === event.type ) && event.message ) {
-				setMessages( ( list ) => list.concat( [ event.message ] ) );
+				// Un paso que ya estaba (una consulta que quedó para después y corrió al continuar) se cambia en su lugar.
+				setMessages( ( list ) => ( event.message.id && list.some( ( m ) => m.id === event.message.id )
+					? list.map( ( m ) => ( m.id === event.message.id ? event.message : m ) )
+					: list.concat( [ event.message ] ) ) );
 			} else if ( 'confirm' === event.type && event.action ) {
 				setPending( ( list ) => list.concat( [ event.action ] ) );
 			} else if ( 'continue' === event.type ) {
