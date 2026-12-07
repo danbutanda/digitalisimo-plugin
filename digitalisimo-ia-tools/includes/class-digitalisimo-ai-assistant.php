@@ -528,14 +528,19 @@ final class Digitalisimo_AI_Assistant {
 		if ( ( null === $before && '' !== $now ) || ( null !== $before && ! hash_equals( $before, $now ) ) || 'missing' === $now ) {
 			return null;
 		}
+		// La clase y la casilla, con el estado de ahora (nunca menos que una tarjeta: ya era un cambio por confirmar).
+		$kind                 = Digitalisimo_AI_Assistant_Tools::kind( $entry, $input );
+		$kind                 = 'read' === $kind ? 'write' : $kind;
 		$raw                  = null;
 		$action['id']         = 'act' . strtolower( wp_generate_password( 16, false, false ) );
 		$action['created']    = time();
 		$action['doc']        = $now;
+		$action['kind']       = $kind;
 		$action['simulation'] = Digitalisimo_AI_Assistant_Tools::simulate( $entry, $input, $conv['id'], $raw );
-		$action['card']       = Digitalisimo_AI_Confirm::seal( $entry['name'], $input, Digitalisimo_AI_Assistant_Card::build( $entry, $input, $action['kind'], $raw ) );
+		$action['card']       = Digitalisimo_AI_Confirm::seal( $entry['name'], $input, Digitalisimo_AI_Assistant_Card::build( $entry, $input, $kind, $raw ) );
 		$conv['pending'][ $index ] = $action;
-		self::notice( $conv, $emit, 'Esa confirmación había caducado. Revisé que nada cambió desde entonces y te la vuelvo a mostrar: confírmala otra vez si sigue siendo lo que quieres.', 'info' );
+		// Sólo con huella se puede decir que nada cambió; sin ella (ajustes, usuarios, complementos…), un aviso neutro.
+		self::notice( $conv, $emit, '' !== $now ? 'Esa confirmación había caducado. Revisé que nada cambió desde entonces y te la vuelvo a mostrar: confírmala otra vez si sigue siendo lo que quieres.' : 'La confirmación venció; revisa de nuevo antes de aceptar.', 'info' );
 		$emit( array( 'type' => 'confirm', 'action' => self::action_view( $action, $entry ) ) );
 		return $action + array( 'reproposed' => true );
 	}
@@ -999,6 +1004,12 @@ final class Digitalisimo_AI_Assistant {
 				continue;
 			}
 			$kind          = Digitalisimo_AI_Assistant_Tools::kind( $entry, $call['input'] );
+			// La vista previa de un borrador propio corre como lectura (enlace corto, sin revocar nada); otra, con tarjeta.
+			$preview = $shortcut ? null : Digitalisimo_AI_Assistant_Tools::preview_read( $entry, $call['input'], (array) ( $conv['drafts'] ?? array() ) );
+			if ( null !== $preview ) {
+				$call['input'] = $preview;
+				$kind          = 'read';
+			}
 			// El permiso como lo ve el Asistente: la capacidad del usuario y los ajustes que no salta. Si falta algo, el
 			// motivo real en llano (capacidad, ajuste apagado y dónde, o error), nunca «sin permiso» para todo.
 			$allowed = Digitalisimo_AI_Assistant_Tools::permission( $entry, $call['input'], $kind );
@@ -1176,11 +1187,24 @@ final class Digitalisimo_AI_Assistant {
 		}
 		// Un cambio sobre el borrador que esta conversación creó (su SEO, su imagen, su vista previa) es parte de lo pedido:
 		// sigue con su tarjeta (conversación real: «No se propuso» al ponerle la descripción para Google a la landing nueva).
-		$on_own = is_array( $input ) && is_numeric( $input['post_id'] ?? null ) && in_array( (int) $input['post_id'], array_map( 'intval', (array) ( $conv['drafts'] ?? array() ) ), true );
+		// Publicarlo, programarlo, borrarlo, cambiarle el estado o la visibilidad no: eso sigue esperando a que lo pida.
+		$on_own = is_array( $input ) && is_numeric( $input['post_id'] ?? null ) && in_array( (int) $input['post_id'], array_map( 'intval', (array) ( $conv['drafts'] ?? array() ) ), true ) && ! self::changes_state( $entry['name'], $input );
 		if ( ! $draft && ! $on_own && $facts['drafted'] && (bool) apply_filters( 'digitalisimo_ai_assistant_hold_after_draft', true, $entry['name'], is_array( $input ) ? $input : array() ) ) {
 			return 'No se propuso: en este turno la persona pidió el borrador, no este cambio. Si es importante, díselo una sola vez en una frase llana y pregúntale si lo quiere (p. ej. «¿Quieres que ponga el precio de oferta en la tienda?»); no vuelvas a llamar a la herramienta hasta que te lo pida.';
 		}
 		return '';
+	}
+
+	/** Herramientas y acciones que publican, programan, borran o cambian el estado o la visibilidad de un contenido. */
+	const STATE_TOOLS   = array( 'elementor/publish-document' );
+	const STATE_ACTIONS = array( 'publish', 'schedule', 'trash', 'delete', 'private', 'password' );
+
+	/** ¿Esta llamada publica, programa, borra o cambia el estado o la visibilidad (STATUS_KEYS)? */
+	public static function changes_state( $name, $input ) {
+		$action = is_array( $input ) && is_string( $input['action'] ?? null ) ? strtolower( $input['action'] ) : '';
+		return in_array( (string) $name, self::STATE_TOOLS, true )
+			|| ( '' !== $action && in_array( $action, self::STATE_ACTIONS, true ) )
+			|| Digitalisimo_AI_Assistant_Tools::touches_status( $input );
 	}
 
 	/**
