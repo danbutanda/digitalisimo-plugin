@@ -8,12 +8,13 @@
  *       modelo (también compactada en un turno posterior), con `faltan_nodos` y `pide_con`, y su rama se pide con
  *       element_id; la descripción dice «nunca uses un id que no viste»;
  *   F4  tras crear un borrador, un cambio sobre ESE borrador en el mismo turno (su SEO) no se frena con «No se
- *       propuso», y la vista previa corre como lectura;
+ *       propuso» (publicarlo, borrarlo o cambiarle el estado, sí); su vista previa corre como lectura, corta y sin
+ *       revocar nada; la de otra página, con tarjeta;
  *   F7  `digitalisimo_site_*` (p. ej. `digitalisimo_site_none`) es «no se aplicó nada», no resultado desconocido;
  *   F9  `herramienta` en los resultados es siempre el nombre de la herramienta; un nombre con otra convención
  *       (`digitalisimo-read-page-text`) se resuelve si hay un solo candidato;
- *   F12 una tarjeta caducada que la persona aprueba se vuelve a proponer si el documento no cambió (huella), y no se
- *       hace nada si cambió;
+ *   F12 una tarjeta caducada que la persona aprueba se vuelve a proponer si el documento no cambió (huella, sin la
+ *       caché de Elementor), con la clase y la casilla de ahora; sin documento, con un aviso neutro; si cambió, nada;
  *   F14 `style` como objeto en manage-elements y como texto en build-composition se normalizan.
  * El «ya está así» de post-terms (F13) está en tests/ia-assistant-terminos.php (M20) y `creado_con_asistente` de
  * site-profile en tests/ia-site-wizard.php (W9).
@@ -49,7 +50,7 @@ wp_register_ability( 'elementor/get-page-structure', array( 'label' => 'Estructu
 	return array( 'elements' => $sections );
 }, 'meta' => $ab_meta( true, false ) ) );
 wp_register_ability( 'elementor/create-page', array( 'label' => 'Crear página', 'category' => 'elementor', 'input_schema' => array( 'type' => 'object', 'properties' => array( 'title' => array( 'type' => 'string' ) ) ), 'permission_callback' => $can, 'execute_callback' => function ( $in ) { $id = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => $in['title'] ?? 'Sin título', 'post_name' => 'borrador-' . count( $GLOBALS['posts'] ) ) ); $GLOBALS['created'][] = $id; return array( 'id' => $id, 'status' => 'draft' ); }, 'meta' => $ab_meta( false, false ) ) );
-wp_register_ability( 'elementor/create-preview-link', array( 'label' => 'Vista previa', 'category' => 'elementor', 'input_schema' => array( 'type' => 'object', 'required' => array( 'post_id' ), 'properties' => array( 'post_id' => array( 'type' => 'integer' ) ) ), 'permission_callback' => $can, 'execute_callback' => function ( $in ) { $GLOBALS['previews'][] = $in['post_id']; return array( 'url' => 'https://sitio.test/?vista=1', 'post_id' => $in['post_id'] ); }, 'meta' => $ab_meta( false, false ) ) );
+wp_register_ability( 'elementor/create-preview-link', array( 'label' => 'Vista previa', 'category' => 'elementor', 'input_schema' => array( 'type' => 'object', 'required' => array( 'post_id' ), 'properties' => array( 'post_id' => array( 'type' => 'integer' ), 'expires_in_minutes' => array( 'type' => 'integer' ), 'revoke_previous_links' => array( 'type' => 'boolean' ) ) ), 'permission_callback' => $can, 'execute_callback' => function ( $in ) { $GLOBALS['previews'][] = $in['post_id']; $GLOBALS['preview_inputs'][] = $in; return array( 'url' => 'https://sitio.test/?vista=1', 'post_id' => $in['post_id'] ); }, 'meta' => $ab_meta( false, false ) ) );
 wp_register_ability( 'digitalisimo-seo/update-post-seo', array( 'label' => 'SEO de una página', 'category' => 'digitalisimo-seo', 'input_schema' => array( 'type' => 'object', 'required' => array( 'post_id' ), 'properties' => array( 'post_id' => array( 'type' => 'integer' ), 'description' => array( 'type' => 'string' ) ) ), 'permission_callback' => $can, 'execute_callback' => function ( $in ) { $GLOBALS['seo'][] = $in; return array( 'ok' => true ); }, 'meta' => $ab_meta( false, false ) ) );
 wp_register_ability( 'demo/set-title', array( 'label' => 'Cambiar el título', 'category' => 'demo', 'input_schema' => array( 'type' => 'object', 'required' => array( 'post_id', 'title' ), 'properties' => array( 'post_id' => array( 'type' => 'integer' ), 'title' => array( 'type' => 'string' ) ) ), 'permission_callback' => $can, 'execute_callback' => function ( $in ) { $GLOBALS['titled'][] = $in; $GLOBALS['posts'][ (int) $in['post_id'] ]->post_title = $in['title']; return array( 'ok' => true ); }, 'meta' => $ab_meta( false, false ) ) );
 Digitalisimo_AI_Assistant_Ability::register();
@@ -132,16 +133,43 @@ $ev    = $say( 'crea la página de la promoción con su descripción para Google
 $tools = $of( $ev, 'tool' );
 $seo   = array_values( array_filter( $tools, function ( $e ) { return 'digitalisimo-seo/update-post-seo' === $e['message']['ability']; } ) );
 check( 1 === count( $GLOBALS['created'] ) && ! $seo && 1 === count( $of( $ev, 'confirm' ) ) && 'digitalisimo-seo/update-post-seo' === $of( $ev, 'confirm' )[0]['action']['ability'], 'F4: el SEO del borrador recién creado no se frena («No se propuso»): sale su tarjeta: ' . json_encode( array_map( function ( $e ) { return array( $e['message']['ability'], $e['message']['status'], $e['message']['detail'] ); }, $tools ), JSON_UNESCAPED_UNICODE ) );
-// La vista previa es lectura: corre sola, también después de crear el borrador.
+// La vista previa (un enlace anónimo) sigue siendo escritura; sólo la de un borrador propio corre como lectura, corta
+// y sin revocar los enlaces que ya compartió el dueño.
 $preview = array( 'name' => 'elementor/create-preview-link', 'schema' => array(), 'annotations' => array( 'readonly' => false, 'destructive' => false ) );
-check( 'read' === $T::kind( $preview, array( 'post_id' => 5 ) ), 'F4: la vista previa es lectura' );
+check( 'write' === $T::kind( $preview, array( 'post_id' => 5 ) ), 'F4: la vista previa, en general, es escritura (con tarjeta)' );
+$GLOBALS['preview_inputs'] = array();
 $GLOBALS['script'] = array(
 	array( 'calls' => array( $call( 'digitalisimo-create-page', array( 'title' => 'Otra' ) ) ) ),
-	function () use ( $call ) { return array( 'calls' => array( $call( 'digitalisimo-create-preview-link', array( 'post_id' => end( $GLOBALS['created'] ) ) ) ) ); },
+	function () use ( $call ) { return array( 'calls' => array( $call( 'digitalisimo-create-preview-link', array( 'post_id' => end( $GLOBALS['created'] ), 'expires_in_minutes' => 10080, 'revoke_previous_links' => true ) ) ) ); },
 	'Listo.',
 );
 $ev = $say( 'crea otra y enséñamela' );
-check( array( end( $GLOBALS['created'] ) ) === $GLOBALS['previews'] && ! $of( $ev, 'confirm' ), 'F4: la vista previa del borrador corre sin tarjeta y sin freno' );
+$pin = $GLOBALS['preview_inputs'][0] ?? array();
+check( array( end( $GLOBALS['created'] ) ) === $GLOBALS['previews'] && ! $of( $ev, 'confirm' ), 'F4: la vista previa del borrador propio corre sin tarjeta y sin freno' );
+check( $T::PREVIEW_READ_MINUTES === ( $pin['expires_in_minutes'] ?? null ) && ! isset( $pin['revoke_previous_links'] ), 'F4: sin tarjeta, el enlace dura a lo más ' . $T::PREVIEW_READ_MINUTES . ' minutos y no revoca nada: ' . json_encode( $pin ) );
+$GLOBALS['preview_inputs'] = array();
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-create-preview-link', array( 'post_id' => end( $GLOBALS['created'] ), 'expires_in_minutes' => 15 ) ) ) ), 'Listo.' );
+$say( 'otra vista previa, corta' );
+check( 15 === ( $GLOBALS['preview_inputs'][0]['expires_in_minutes'] ?? null ), 'F4: una vigencia más corta se respeta' );
+// La de una página publicada (no es un borrador propio) va con tarjeta, como antes.
+$pub4 = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Servicios', 'post_name' => 'servicios' ) );
+$GLOBALS['previews'] = array();
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-create-preview-link', array( 'post_id' => $pub4, 'expires_in_minutes' => 10080 ) ) ) ) );
+$ev = $say( 'dame una vista previa de Servicios' );
+check( array() === $GLOBALS['previews'] && 1 === count( $of( $ev, 'confirm' ) ), 'F4: la vista previa de otra página pide tarjeta' );
+$pend4 = Digitalisimo_AI_Assistant_History::get( $ev[0]['id'], 1 )['pending'];
+$events( Digitalisimo_AI_Assistant::rest_confirm( $req( array( 'conversation' => $ev[0]['id'], 'action' => $pend4[0]['id'], 'decision' => 'deny' ) ) ) );
+// Publicar, borrar o cambiar el estado del borrador recién creado sigue frenado en ese turno.
+check( Digitalisimo_AI_Assistant::changes_state( 'elementor/publish-document', array( 'post_id' => 1 ) ) && Digitalisimo_AI_Assistant::changes_state( 'digitalisimo-ia/post-manage', array( 'action' => 'trash', 'post_id' => 1 ) ) && Digitalisimo_AI_Assistant::changes_state( 'elementor/update-page-settings', array( 'post_id' => 1, 'settings' => array( 'post_status' => 'publish' ) ) ) && ! Digitalisimo_AI_Assistant::changes_state( 'digitalisimo-seo/update-post-seo', array( 'post_id' => 1, 'description' => 'x' ) ), 'F4: qué cuenta como publicar, borrar o cambiar el estado' );
+wp_register_ability( 'elementor/publish-document', array( 'label' => 'Publicar', 'category' => 'elementor', 'input_schema' => array( 'type' => 'object', 'properties' => array( 'post_id' => array( 'type' => 'integer' ) ) ), 'permission_callback' => $can, 'execute_callback' => function ( $in ) { $GLOBALS['published'][] = $in; return array( 'status' => 'publish' ); }, 'meta' => $ab_meta( false, true ) ) );
+$GLOBALS['script'] = array(
+	array( 'calls' => array( $call( 'digitalisimo-create-page', array( 'title' => 'Cuarta' ) ) ) ),
+	function () use ( $call ) { return array( 'calls' => array( $call( 'digitalisimo-publish-document', array( 'post_id' => end( $GLOBALS['created'] ) ) ) ) ); },
+	'Listo.',
+);
+$ev    = $say( 'crea la cuarta' );
+$tools = $of( $ev, 'tool' );
+check( ! $of( $ev, 'confirm' ) && 'skipped' === end( $tools )['message']['status'] && empty( $GLOBALS['published'] ), 'F4: publicar el borrador recién creado en el mismo turno sigue frenado' );
 // Un cambio a OTRA página en el mismo turno del borrador sigue frenado.
 $other = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Inicio', 'post_name' => 'inicio' ) );
 $GLOBALS['script'] = array(
@@ -201,6 +229,24 @@ $GLOBALS['posts'][ $page12 ]->post_title = 'Lo cambió alguien a mano';
 $GLOBALS['script'] = array( 'No se hizo.' );
 $ev = $events( Digitalisimo_AI_Assistant::rest_confirm( $req( array( 'conversation' => $c12, 'action' => $old, 'decision' => 'approve' ) ) ) );
 check( 1 === count( $GLOBALS['titled'] ) && ! $of( $ev, 'confirm' ) && 'cancelled' === ( $of( $ev, 'tool' )[0]['message']['status'] ?? '' ) && false !== strpos( $of( $ev, 'tool' )[0]['message']['detail'], 'ya no es igual' ), 'F12: si la página cambió, no se vuelve a proponer ni se hace: ' . json_encode( $of( $ev, 'tool' ), JSON_UNESCAPED_UNICODE ) );
+// Sin documento que comprobar (un ajuste, varios a la vez): se vuelve a proponer con un aviso neutro y la clase de ahora.
+wp_register_ability( 'demo/set-option', array( 'label' => 'Cambiar un ajuste', 'category' => 'demo', 'input_schema' => array( 'type' => 'object', 'properties' => array( 'value' => array( 'type' => 'string' ) ) ), 'permission_callback' => $can, 'execute_callback' => function ( $in ) { $GLOBALS['options_set'][] = $in; return array( 'ok' => true ); }, 'meta' => $ab_meta( false, false ) ) );
+$GLOBALS['script'] = array( array( 'text' => 'Va.', 'calls' => array( $call( 'demo-set-option', array( 'value' => 'azul' ) ) ) ) );
+$ev  = $say( 'pon el ajuste en azul', $c12 );
+$old = $of( $ev, 'confirm' )[0]['action'];
+check( false === $old['ack'] && 'write' === $old['kind'], 'F12: al proponerlo era un cambio sin casilla' );
+$age( $c12 );
+add_filter( 'digitalisimo_ai_assistant_tool_kind', function ( $kind, $name ) { return 'demo/set-option' === $name && ! empty( $GLOBALS['now_destructive'] ) ? 'destructive' : $kind; }, 10, 3 );
+$GLOBALS['now_destructive'] = true;
+$ev  = $events( Digitalisimo_AI_Assistant::rest_confirm( $req( array( 'conversation' => $c12, 'action' => $old['id'], 'decision' => 'approve' ) ) ) );
+$GLOBALS['now_destructive'] = false;
+$new = $of( $ev, 'confirm' )[0]['action'] ?? array();
+check( empty( $GLOBALS['options_set'] ) && false !== strpos( $notes( $ev ), 'La confirmación venció; revisa de nuevo antes de aceptar.' ) && false === strpos( $notes( $ev ), 'Revisé que nada cambió' ), 'F12: sin huella no dice que revisó que nada cambió: ' . $notes( $ev ) );
+check( 'destructive' === ( $new['kind'] ?? '' ) && true === ( $new['ack'] ?? null ), 'F12: la tarjeta nueva se arma con la clase y la casilla de ahora: ' . json_encode( array( $new['kind'] ?? null, $new['ack'] ?? null ) ) );
+$events( Digitalisimo_AI_Assistant::rest_confirm( $req( array( 'conversation' => $c12, 'action' => $new['id'], 'decision' => 'deny' ) ) ) );
+// Las metas que Elementor regenera solas no cuentan como cambio; las demás sí.
+$mh = array( $T, 'meta_hash' );
+check( $mh( array( 'precio' => array( '10' ), '_elementor_css' => array( 'a' ), '_elementor_page_assets' => array( 'x' ), '_elementor_element_cache' => array( 'c' ), '_algo_cache' => array( '1' ), '_edit_lock' => array( '1:1' ), '_edit_last' => array( '1' ) ) ) === $mh( array( '_edit_lock' => array( '9:9' ), 'precio' => array( '10' ), '_elementor_css' => array( 'b' ) ) ) && $mh( array( 'precio' => array( '10' ) ) ) !== $mh( array( 'precio' => array( '12' ) ) ), 'F12: la huella no cambia por la caché de Elementor ni por «alguien lo está editando», sí por un dato real' );
 // Cancelar una caducada sigue siendo cancelar.
 $GLOBALS['script'] = array( array( 'text' => 'Va.', 'calls' => array( $call( 'demo-set-title', array( 'post_id' => $page12, 'title' => 'Uno' ) ) ) ) );
 $ev  = $say( 'ponle Uno', $c12 );
