@@ -12,7 +12,9 @@
  *   I6  imágenes: `image_resize` hace una COPIA de ancho × alto exactos (recorte centrado o encaje), sin tocar la
  *       original, que pasa por el WebP del sitio; `image_rename` cambia el nombre del archivo y de sus tamaños con el
  *       del título y actualiza el adjunto, o hace una copia con el nombre nuevo si la imagen se usa por su dirección;
- *       las dos con tarjeta en llano y deshacer.
+ *       las dos con tarjeta en llano y deshacer;
+ *   V1  la tarjeta de la vista previa (`create-preview-link`) dice cuánto dura el enlace (lo pedido, 24 horas si no,
+ *       de 5 minutos a 7 días; 24 horas para quien no puede publicar) y si los enlaces de antes dejan de funcionar.
  * El «ya está así» de comentarios, ajustes del sitio y post-manage (13b) está en tests/ia-assistant-comentarios.php
  * (K5), tests/ia-assistant-ajustes-sitio.php (A9) y tests/ia-assistant-contenido.php (C6).
  * Falla con be357eec. Uso: php tests/ia-assistant-fallas2.php
@@ -404,5 +406,24 @@ check( is_wp_error( $r ) && '2026/12/IMG_2041.jpg' === $pm( $foto, '_wp_attached
 $GLOBALS['user'] = 1;
 foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( UPLOADS, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $f ) $f->isDir() ? rmdir( $f ) : unlink( $f );
 rmdir( UPLOADS );
+
+/* ---------------- V1: la tarjeta de la vista previa dice cuánto dura el enlace y si los de antes siguen ---------------- */
+$GLOBALS['user'] = 1;
+$vp    = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Servicios', 'post_content' => '', 'post_author' => 1, 'post_name' => 'servicios' ) );
+$vcard = function ( array $input ) use ( $vp ) { return (string) ( Digitalisimo_AI_Assistant_Card::build( array( 'name' => 'elementor/create-preview-link' ), $input + array( 'post_id' => $vp ), 'write' )['text'] ?? '' ); };
+$t = $vcard( array() );
+check( 'Voy a crear un enlace para que cualquiera que lo tenga pueda ver la página «Servicios» sin entrar a tu escritorio. El enlace sirve durante 24 horas. Los enlaces que ya habías compartido de esta página siguen funcionando.' === $t, 'V1: sin pedir vigencia, 24 horas y los de antes siguen: ' . $t );
+$t = $vcard( array( 'expires_in_minutes' => 90, 'revoke_previous_links' => true ) );
+check( false !== strpos( $t, 'durante 1 hora y 30 minutos.' ) && false !== strpos( $t, 'Los enlaces que ya habías compartido de esta página dejan de funcionar.' ), 'V1: los minutos pedidos, y si anula los de antes lo dice: ' . $t );
+$t = $vcard( array( 'expires_in_minutes' => 4320 ) );
+check( false !== strpos( $t, 'durante 3 días.' ), 'V1: en días: ' . $t );
+$t = $vcard( array( 'expires_in_minutes' => 50000 ) );
+check( false !== strpos( $t, 'durante 7 días (lo más que se puede).' ), 'V1: hasta 7 días: ' . $t );
+$t = $vcard( array( 'expires_in_minutes' => 1 ) );
+check( false !== strpos( $t, 'durante 5 minutos.' ), 'V1: lo menos, 5 minutos: ' . $t );
+$GLOBALS['user'] = 2;
+$t = $vcard( array( 'expires_in_minutes' => 10080 ) );
+check( false !== strpos( $t, 'durante 24 horas (lo más que permite tu usuario).' ), 'V1: quien no puede publicar, hasta 24 horas: ' . $t );
+$GLOBALS['user'] = 1;
 
 echo "OK ia-assistant-fallas2: {$checks} comprobaciones\n";

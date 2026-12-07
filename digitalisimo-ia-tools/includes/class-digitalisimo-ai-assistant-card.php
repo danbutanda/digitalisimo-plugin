@@ -519,6 +519,11 @@ final class Digitalisimo_AI_Assistant_Card {
 		return $text;
 	}
 
+	/** Vigencia de los enlaces de vista previa, en minutos (como Preview_Link de Elements). */
+	const PREVIEW_DEFAULT = 1440;
+	const PREVIEW_MIN     = 5;
+	const PREVIEW_MAX     = 10080;
+
 	/** Cómo se llama cada paso del trabajo plegado («Consulté: tus pedidos»), por herramienta. */
 	const STEPS = array(
 		'digitalisimo-woo/products'          => 'tus productos',
@@ -667,7 +672,7 @@ final class Digitalisimo_AI_Assistant_Card {
 			case 'elementor/manage-elements':
 				return self::elements( $input );
 			case 'elementor/create-preview-link':
-				return array( 'text' => 'Voy a crear un enlace para que cualquiera que lo tenga pueda ver ' . self::page( $input['post_id'] ?? 0 ) . ' sin entrar a tu escritorio' );
+				return self::preview_link( $input );
 			case 'elementor/manage-classes':
 			case 'elementor/manage-default-styles':
 			case 'elementor/manage-global-variable':
@@ -2811,6 +2816,44 @@ final class Digitalisimo_AI_Assistant_Card {
 			$name = self::title( $id );
 		}
 		return '' !== $name ? self::clip( $name, 80 ) : '';
+	}
+
+	/**
+	 * La vista previa: cuánto dura el enlace y si los de antes dejan de servir (dueño, 2026-12-07). Las mismas reglas
+	 * que Elements (Preview_Link::minutes()): 24 horas si no se pide otra cosa; lo pedido, de 5 minutos a 7 días; hasta
+	 * 24 horas para quien no puede publicar esa página.
+	 */
+	private static function preview_link( array $input ) {
+		$id      = (int) self::scalar( $input['post_id'] ?? ( $input['document_id'] ?? 0 ) );
+		$post    = $id > 0 && function_exists( 'get_post' ) ? get_post( $id ) : null;
+		$type    = $post && function_exists( 'get_post_type_object' ) ? get_post_type_object( (string) $post->post_type ) : null;
+		$cap     = $type && isset( $type->cap->publish_posts ) ? (string) $type->cap->publish_posts : 'publish_posts';
+		$max     = function_exists( 'current_user_can' ) && current_user_can( $cap ) ? self::PREVIEW_MAX : self::PREVIEW_DEFAULT;
+		$asked   = $input['expires_in_minutes'] ?? null;
+		$minutes = is_numeric( $asked ) && is_finite( (float) $asked ) ? (int) max( self::PREVIEW_MIN, min( $max, round( (float) $asked ) ) ) : min( self::PREVIEW_DEFAULT, $max );
+		$cut     = is_numeric( $asked ) && (float) $asked > $max ? ( self::PREVIEW_MAX === $max ? ' (lo más que se puede)' : ' (lo más que permite tu usuario)' ) : '';
+		$revoke  = ! empty( $input['revoke_previous_links'] ) && 'false' !== $input['revoke_previous_links'];
+		return array(
+			'text' => 'Voy a crear un enlace para que cualquiera que lo tenga pueda ver ' . self::page( $id ) . ' sin entrar a tu escritorio. El enlace sirve durante ' . self::span( $minutes ) . $cut . '. '
+				. ( $revoke ? 'Los enlaces que ya habías compartido de esta página dejan de funcionar.' : 'Los enlaces que ya habías compartido de esta página siguen funcionando.' ),
+		);
+	}
+
+	/** Un lapso en palabras: «24 horas», «90 minutos» → «1 hora y 30 minutos», «7 días». */
+	private static function span( $minutes ) {
+		$minutes = max( 0, (int) $minutes );
+		if ( 1440 === $minutes ) {
+			return '24 horas';
+		}
+		$parts = array();
+		foreach ( array( array( 1440, 'día', 'días' ), array( 60, 'hora', 'horas' ), array( 1, 'minuto', 'minutos' ) ) as $unit ) {
+			$n        = intdiv( $minutes, $unit[0] );
+			$minutes -= $n * $unit[0];
+			if ( $n > 0 ) {
+				$parts[] = $n . ' ' . ( 1 === $n ? $unit[1] : $unit[2] );
+			}
+		}
+		return $parts ? self::join( $parts ) : '0 minutos';
 	}
 
 	private static function page( $id ) {
