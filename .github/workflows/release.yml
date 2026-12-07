@@ -345,6 +345,7 @@ jobs:
           php tests/ia-assistant-conversaciones.php
           php tests/ia-site-wizard.php
           php tests/ia-site-design.php
+          php tests/ia-site-sustancial.php
           php tests/ia-site-colores.php
           node tests/ia-site-wizard-ui.mjs
           php tests/performance-runtime.php

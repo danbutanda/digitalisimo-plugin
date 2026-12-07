@@ -672,7 +672,8 @@ final class Digitalisimo_AI_Site_Design {
 						break;
 					case 'servicios':
 						if ( 'image_cards' === $v['servicios'] ) {
-							foreach ( array_slice( (array) $profile['offers'], 0, 6 ) as $i => $offer ) {
+							// Un lugar por cada servicio que se muestra (Site_Sections::offers(): hasta 8), no menos.
+							foreach ( array_slice( (array) $profile['offers'], 0, 8 ) as $i => $offer ) {
 								$out[] = array( $page, 'servicio-' . ( $i + 1 ), 4 );
 							}
 						}
