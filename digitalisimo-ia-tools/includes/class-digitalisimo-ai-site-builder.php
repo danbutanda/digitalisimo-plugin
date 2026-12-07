@@ -215,7 +215,8 @@ final class Digitalisimo_AI_Site_Builder {
 		}
 		$profile         = Digitalisimo_AI_Site_Profile::get();
 		$r['round']      = (int) ( $r['round'] ?? 0 ) + 1;
-		$r['choices']    = array();
+		// Lo que ya lleva fotos conserva su forma con foto: otro diseño nunca deja fotos fuera (redesign_keep()).
+		$r['choices']    = self::redesign_keep( $r );
 		// Las fotos que la persona eligió a mano se quedan; lo demás se vuelve a repartir con el diseño nuevo.
 		$r['steps']      = self::design_steps( $profile );
 		$r['cursor']     = 0;
@@ -223,6 +224,72 @@ final class Digitalisimo_AI_Site_Builder {
 		$r['skipped']    = array();
 		self::put( $r );
 		return self::summary( $r );
+	}
+
+	/**
+	 * Secciones cuya forma lleva fotos (sección => [variante con foto, lugar de la foto]). Al pedir «otro diseño», la que
+	 * ya muestra fotos se queda con esa forma: las fotos de los servicios no se van a la galería en silencio (caso del
+	 * dueño, 2026-12-06: «las fotos de servicios de la portada se redujeron a dos»).
+	 */
+	const PHOTO_VARIANTS = array( 'servicios' => array( 'image_cards', 'servicio-' ), 'cta' => array( 'photo', 'llamada' ), 'page_hero' => array( 'photo', 'banda' ) );
+
+	/** Las variantes que «otro diseño» conserva porque hoy llevan fotos (sección => variante). */
+	public static function redesign_keep( array $r ) {
+		$used = array();
+		foreach ( array( (array) ( $r['alloc']['slots'] ?? array() ), (array) ( $r['images'] ?? array() ) ) as $map ) {
+			foreach ( $map as $list ) {
+				foreach ( (array) $list as $slot => $id ) {
+					if ( (int) $id ) {
+						$used[] = (string) $slot;
+					}
+				}
+			}
+		}
+		$keep = array();
+		foreach ( self::PHOTO_VARIANTS as $section => $v ) {
+			if ( $v[0] !== ( $r['design']['variant'][ $section ] ?? '' ) ) {
+				continue;
+			}
+			foreach ( $used as $slot ) {
+				if ( 0 === strpos( $slot, $v[1] ) ) {
+					$keep[ $section ] = $v[0];
+					break;
+				}
+			}
+		}
+		return $keep;
+	}
+
+	/**
+	 * Lo que haría «otro diseño», sin tocar nada (para la tarjeta): sus palabras («letra Manrope…»), los colores que
+	 * quedan y lo que se reduce (fotos que dejarían su lugar en una página: pasan a la galería).
+	 *
+	 * @return array{words:string,colors:string,lost:string[]}
+	 */
+	public static function redesign_preview() {
+		$r       = self::get();
+		$profile = Digitalisimo_AI_Site_Profile::get();
+		$out     = array( 'words' => '', 'colors' => '', 'lost' => array() );
+		if ( empty( $r['pages'] ) ) {
+			return $out;
+		}
+		$next            = $r;
+		$next['round']   = (int) ( $r['round'] ?? 0 ) + 1;
+		$next['choices'] = self::redesign_keep( $r );
+		$style           = self::style( $next, $profile );
+		$words           = self::design_words( array( 'design' => array( 'fonts' => $style['fonts'], 'radius' => $style['radius'], 'cards' => $style['cards'] ) ) );
+		$out['words']    = '' !== $words ? strtolower( substr( $words, 0, 1 ) ) . substr( $words, 1 ) : '';
+		$out['colors']   = class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::brand_words( Digitalisimo_AI_Site_Profile::palette( $profile ) ) : '';
+		$plan  = Digitalisimo_AI_Site_Profile::pages( $profile );
+		$alloc = Digitalisimo_AI_Site_Design::allocate( $plan, $profile, $style, array( 'slots' => (array) ( $r['images'] ?? array() ) ) );
+		foreach ( (array) ( $r['alloc']['slots'] ?? array() ) as $page => $list ) {
+			$before = count( array_filter( (array) $list ) );
+			$after  = count( array_filter( (array) ( $alloc['slots'][ $page ] ?? array() ) ) );
+			if ( $after < $before ) {
+				$out['lost'][] = 'en «' . Digitalisimo_AI_Site_Profile::page_label( $page, $profile ) . '» se muestran ' . $after . ' de ' . $before . ' fotos en sus secciones (las demás pasan a la galería)';
+			}
+		}
+		return $out;
 	}
 
 	/** El estilo del sitio (Site_Design::style()) con su ronda y lo que eligió el modelo. */

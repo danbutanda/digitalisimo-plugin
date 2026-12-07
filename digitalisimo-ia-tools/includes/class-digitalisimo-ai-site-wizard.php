@@ -14,7 +14,8 @@ defined( 'ABSPATH' ) || exit;
  *   `digitalisimo-ia/site-profile` (sólo lee: el perfil, lo creado y el enlace del asistente),
  *   `digitalisimo-ia/site-edit` (corrige lo creado: colores, tipografías, una página nueva, un texto, una foto, los
  *   datos de contacto; sin tarjeta mientras todo lo que toca sea borrador del asistente sin cambios a mano, con tarjeta
- *   en lo publicado) y `digitalisimo-ia/site-publish` (publicar todo: siempre con tarjeta).
+ *   en lo publicado y SIEMPRE en un cambio sustancial, aunque sea borrador: ver SUBSTANTIAL) y
+ *   `digitalisimo-ia/site-publish` (publicar todo: siempre con tarjeta).
  */
 final class Digitalisimo_AI_Site_Wizard {
 	const PAGE    = 'digitalisimo-site-wizard';
@@ -24,6 +25,14 @@ final class Digitalisimo_AI_Site_Wizard {
 	const PROFILE = 'digitalisimo-ia/site-profile';
 	const EDIT    = 'digitalisimo-ia/site-edit';
 	const PUBLISH = 'digitalisimo-ia/site-publish';
+
+	/**
+	 * Cambios SUSTANCIALES (dueño, 2026-12-06: «cambios sustanciales sí debe preguntar»): rehacer el diseño o páginas,
+	 * los colores o la letra del sitio entero, modernizar, deshacer, reponer colores y ampliar. Piden la tarjeta ANTES
+	 * de tocar nada aunque todo sea borrador; sin casilla (es borrador y se deshace), así que por el MCP siguen en una
+	 * llamada. Un texto, una foto, una sección o una página nueva siguen «primero mostrar», sin tarjeta.
+	 */
+	const SUBSTANTIAL = array( 'redesign', 'rebuild', 'colors', 'fonts', 'modernize', 'revert', 'restore_brand', 'expand' );
 
 	public static function init() {
 		add_action( 'admin_menu', array( __CLASS__, 'menu' ), 20 );
@@ -270,7 +279,7 @@ final class Digitalisimo_AI_Site_Wizard {
 			),
 			self::EDIT    => array(
 				'label'               => 'Corregir mi sitio creado paso a paso',
-				'description'         => 'Corrige lo que creó «Crear mi sitio» sin rehacer lo demás, o moderniza un sitio que ya existe. Un sitio que ya existe conserva sus colores, letras y secciones: «moderniza», «renueva» o «hazlo más moderno» es action modernize (sólo afina contraste, tamaño de letra, espacios y botones; no cambia colores de marca, letras, páginas, encabezado ni pie; nunca lo rehagas con secciones ni plantillas nuevas); lo nuevo que pida se arma con sus colores, letras y botones (sitio_actual de site-profile). action: colors SÓLO si la persona pidió cambiar sus colores, con los que dijo (colors: primary, secondary, accent, text en #RRGGBB), fonts (fonts: headings, body), add_page (page: nosotros, servicios, tienda, precios, galeria, citas, preguntas o contacto; texts opcional con titulo, intro e items [{nombre, texto, precio}] SÓLO con lo que dijo la persona), text (page, field: titulo, subtitulo, boton, intro, texto…, value), image (page, slot: portada o presentacion en inicio, principal en las demás, image_id de su biblioteca), rebuild (page), contact (profile: phone, whatsapp, email, address, city, hours, social, about, offers, testimonials y team SÓLO con lo que escribió la persona), redesign (otro diseño: otras secciones, letra y forma con los mismos textos, sólo antes de publicar), revert (deshacer: deja exactos los estilos de antes de modernize, o vuelve al diseño que tenía el sitio antes de publicar el nuevo), restore_brand (si sitio_actual.colores_de_antes no está vacío, el sitio quedó con colores que no eran los suyos: ofrece en llano «volver a los colores que tenía tu sitio» y, si dice que sí, esto los repone) o expand («Ampliar sitio web»: sube el sitio al siguiente nivel, de Esencial a Completo y de Completo a Detallado, agregando páginas y secciones sin rehacer lo editado a mano; con page, sólo esa página, p. ej. «haz Servicios más detallada»). El nivel del sitio (nivel: esencial, completo o detallado) se llama ante la persona «¿Qué tan completo quieres tu sitio?»: Esencial, Completo o Detallado. Lo que está en borrador se corrige directo; lo publicado, con su confirmación. Una página con cambios a mano no se pisa.',
+				'description'         => 'Corrige lo que creó «Crear mi sitio» sin rehacer lo demás, o moderniza un sitio que ya existe, que conserva sus colores, letras y secciones: «moderniza» o «hazlo más moderno» es action modernize (sólo afina contraste, letra, espacios y botones; nunca lo rehagas); lo nuevo se arma con sus colores, letras y botones (sitio_actual de site-profile). action: colors SÓLO si la persona pidió cambiar sus colores, con los que dijo (colors: primary, secondary, accent, text en #RRGGBB), fonts (fonts: headings, body), add_page (page: nosotros, servicios, tienda, precios, galeria, citas, preguntas o contacto; texts opcional con titulo, intro e items [{nombre, texto, precio}] SÓLO con lo que dijo la persona), text (page, field: titulo, subtitulo, boton, intro, texto…, value), image (page, slot: portada o presentacion en inicio, principal en las demás, image_id de su biblioteca), rebuild (page), contact (profile: phone, whatsapp, email, address, city, hours, social, about, offers, testimonials y team SÓLO con lo que escribió la persona), redesign (otra letra y forma con los mismos textos, secciones y fotos; sólo antes de publicar), revert (deshace modernize, o vuelve al diseño de antes de publicar), restore_brand (si sitio_actual.colores_de_antes no está vacío, ofrece «volver a los colores que tenía tu sitio») o expand («Ampliar sitio web»: más páginas y secciones; con page, sólo esa). El nivel se dice «¿Qué tan completo quieres tu sitio?». text, image, add_page y contact en borrador corren directo; redesign, rebuild, colors, fonts, modernize, revert, restore_brand y expand son cambios grandes: el sitio muestra una tarjeta para que confirme ANTES, aunque sea borrador; no digas que ya lo hiciste. Nada quita servicios, fotos ni testimonios sin decirlo antes. Lo hecho a mano no se pisa.',
 				'input_schema'        => array(
 					'type'                 => 'object',
 					'required'             => array( 'action' ),
@@ -429,6 +438,9 @@ final class Digitalisimo_AI_Site_Wizard {
 			return $mode;
 		}
 		$input = is_array( $input ) ? $input : array();
+		if ( self::substantial( $input ) ) {
+			return '';
+		}
 		$a     = Digitalisimo_AI_Site_Builder::affected( $input );
 		if ( $a['site'] || ! empty( $input['overwrite'] ) ) {
 			return '';
@@ -445,7 +457,41 @@ final class Digitalisimo_AI_Site_Wizard {
 		return $a['create'] ? 'create' : 'edit';
 	}
 
-	/** La tarjeta en llano de publicar y de corregir lo publicado. */
+	/** ¿Es un cambio sustancial (SUBSTANTIAL, o unos datos que quitan servicios, testimonios o equipo del sitio)? */
+	public static function substantial( array $input ) {
+		$action = (string) ( $input['action'] ?? '' );
+		return in_array( $action, self::SUBSTANTIAL, true ) || ( 'contact' === $action && (bool) self::removed( $input ) );
+	}
+
+	/**
+	 * Lo que unos datos nuevos quitarían del sitio: «2 de tus 6 servicios»… (la lista nueva reemplaza a la de antes).
+	 *
+	 * @return string[]
+	 */
+	public static function removed( array $input ) {
+		$new     = is_array( $input['profile'] ?? null ) ? $input['profile'] : array();
+		$profile = Digitalisimo_AI_Site_Profile::get();
+		$out     = array();
+		foreach ( array( 'offers' => array( 'servicio', 'servicios' ), 'testimonials' => array( 'testimonio', 'testimonios' ), 'team' => array( 'persona de tu equipo', 'personas de tu equipo' ) ) as $key => $words ) {
+			if ( ! isset( $new[ $key ] ) || ! is_array( $new[ $key ] ) ) {
+				continue;
+			}
+			$before = count( (array) ( $profile[ $key ] ?? array() ) );
+			$after  = count( array_filter( $new[ $key ] ) );
+			if ( $after < $before ) {
+				$gone  = $before - $after;
+				$out[] = $gone . ' de tus ' . $before . ' ' . $words[1];
+			}
+		}
+		return $out;
+	}
+
+	/** El cierre de la tarjeta de un cambio sustancial: qué se conserva y si queda en borrador o se ve enseguida. */
+	private static function closing( array $a, $keeps = 'Se conservan tus textos, tu logo, tus fotos y tus secciones' ) {
+		return ( '' !== $keeps ? ' ' . $keeps . '.' : '' ) . ( $a['live'] ? ' Ya está publicado: el cambio se verá enseguida.' : ' Queda en borrador: nada se publica hasta que lo apruebes.' ) . ' Lo que tenga cambios tuyos hechos a mano no se toca.';
+	}
+
+	/** La tarjeta en llano de publicar, de corregir lo publicado y de todo cambio sustancial. */
 	public static function card( $card, $name, $input ) {
 		$input = is_array( $input ) ? $input : array();
 		if ( self::PUBLISH === $name ) {
@@ -505,8 +551,35 @@ final class Digitalisimo_AI_Site_Wizard {
 			$old     = Digitalisimo_AI_Site_Profile::palette( $profile );
 			$new     = Digitalisimo_AI_Site_Profile::palette( array_merge( $profile, array( 'colors' => array_merge( (array) $profile['colors'], array_filter( array_map( array( 'Digitalisimo_AI_Site_Profile', 'color' ), is_array( $input['colors'] ?? null ) ? $input['colors'] : array() ) ) ) ) ) );
 			$a       = Digitalisimo_AI_Site_Builder::affected( $input );
-			$text    = 'Voy a cambiar los colores de tu marca de ' . self::swatches( $old ) . ' a ' . self::swatches( $new ) . '.';
-			return array( 'text' => $text . ( $a['live'] ? ' Ya está publicado: el cambio se verá enseguida.' : '' ) . ' Lo que tenga cambios tuyos hechos a mano no se toca.' );
+			$text    = 'Voy a cambiar los colores de tu marca de ' . self::swatches( $old ) . ' a ' . self::swatches( $new ) . ' en todo tu sitio.';
+			return array( 'text' => $text . self::closing( $a, 'Se conservan tus textos, tu letra, tu logo, tus fotos y tus secciones' ) );
+		}
+		if ( self::EDIT === $name && 'fonts' === ( $input['action'] ?? '' ) ) {
+			$profile = Digitalisimo_AI_Site_Profile::get();
+			$old     = Digitalisimo_AI_Site_Profile::fonts( $profile );
+			$want    = is_array( $input['fonts'] ?? null ) ? array_filter( array_map( 'strval', $input['fonts'] ) ) : array();
+			$new     = array_merge( $old, array_intersect_key( $want, $old ) );
+			$parts   = array();
+			foreach ( array( 'headings' => 'de los títulos', 'body' => 'del texto' ) as $k => $what ) {
+				if ( $new[ $k ] !== $old[ $k ] ) {
+					$parts[] = 'la letra ' . $what . ' de ' . $old[ $k ] . ' a ' . $new[ $k ];
+				}
+			}
+			$text = 'Voy a cambiar ' . ( $parts ? implode( ' y ', $parts ) : 'la letra' ) . ' en todo tu sitio.';
+			return array( 'text' => $text . self::closing( Digitalisimo_AI_Site_Builder::affected( $input ), 'Se conservan tus textos, tus colores, tu logo, tus fotos y tus secciones' ) );
+		}
+		if ( self::EDIT === $name && 'redesign' === ( $input['action'] ?? '' ) ) {
+			// Lo que va a cambiar y lo que se conserva, calculado con el diseño que de verdad saldrá; si algo se reduce, ANTES.
+			$p    = Digitalisimo_AI_Site_Builder::redesign_preview();
+			$text = 'Voy a rehacer el diseño de tu sitio' . ( '' !== $p['colors'] ? ' con ' . $p['colors'] : '' ) . ( '' !== $p['words'] ? ': ' . $p['words'] : '.' );
+			$keep = 'Se conservan tus textos, tu logo, tus fotos y tus secciones';
+			if ( $p['lost'] ) {
+				$keep = 'Se conservan tus textos, tu logo y tus secciones. Ojo: con este diseño ' . implode( '; ', $p['lost'] );
+			}
+			return array( 'text' => $text . self::closing( Digitalisimo_AI_Site_Builder::affected( $input ), $keep ) );
+		}
+		if ( self::EDIT === $name && 'contact' === ( $input['action'] ?? '' ) && self::removed( $input ) ) {
+			return array( 'text' => 'Voy a actualizar tus datos en tu sitio y se van a quitar ' . implode( ', ', self::removed( $input ) ) . '.' . self::closing( Digitalisimo_AI_Site_Builder::affected( $input ), 'Lo demás se conserva' ) );
 		}
 		if ( self::EDIT === $name ) {
 			$labels = array( 'colors' => 'cambiar los colores de tu sitio', 'fonts' => 'cambiar las tipografías de tu sitio', 'add_page' => 'agregar una página', 'text' => 'cambiar un texto', 'image' => 'cambiar una foto', 'rebuild' => 'rehacer una página', 'contact' => 'actualizar tus datos de contacto en tu sitio', 'redesign' => 'probar otro diseño para tu sitio', 'revert' => 'volver al diseño que tenía tu sitio antes (colores, letra, encabezado y pie)', 'expand' => 'ampliar tu sitio web con más páginas y secciones' );
@@ -516,6 +589,9 @@ final class Digitalisimo_AI_Site_Wizard {
 			$text   = 'Voy a ' . ( $labels[ $input['action'] ?? '' ] ?? 'corregir tu sitio' ) . $where;
 			if ( ! empty( $input['overwrite'] ) ) {
 				return array( 'text' => $text . ' encima de los cambios que hiciste a mano.' . ( $a['live'] ? ' Ya está publicado: el cambio se verá enseguida.' : '' ) );
+			}
+			if ( in_array( $input['action'] ?? '', self::SUBSTANTIAL, true ) ) {
+				return array( 'text' => $text . '.' . self::closing( $a, 'rebuild' === ( $input['action'] ?? '' ) ? 'Se conservan tus textos, tus fotos y las demás páginas' : 'Se conservan tus textos, tu logo, tus fotos y lo que ya tienes' ) );
 			}
 			return array( 'text' => $text . '.' . ( $a['live'] ? ' Ya está publicado: el cambio se verá enseguida.' : '' ) . ' Lo que tenga cambios tuyos hechos a mano no se toca.' );
 		}
