@@ -34,6 +34,13 @@ class Global_Widget extends Base_Widget {
 	 */
 	private $original_widget_type;
 
+	/**
+	 * DIGITALÍSIMO: la plantilla se leyó y su widget está registrado (`try_load_from_template()` terminó bien).
+	 *
+	 * @var bool
+	 */
+	private $template_loaded = false;
+
 	public function __construct( $data = [], $args = null ) {
 		if ( $data && ! empty( $data['templateID'] ) ) {
 			if ( ! $this->try_load_from_template( $data ) ) {
@@ -89,6 +96,7 @@ class Global_Widget extends Base_Widget {
 
 		$this->original_widget_type = $original_widget_type;
 		$this->data = $data;
+		$this->template_loaded = true;
 
 		return true;
 	}
@@ -157,6 +165,24 @@ class Global_Widget extends Base_Widget {
 			$raw_data['widgetType'] = $this->get_name();
 
 			return $raw_data;
+		}
+
+		// DIGITALÍSIMO: lo que recibe el editor (y el panel de plantillas: `get_elements_raw_data( …, true )`; el
+		// guardado usa `get_data_for_save()`, sin el HTML) es el elemento de la plantilla: su tipo y sus ajustes, con el
+		// `templateID`. Así «Editar» abre los controles del widget y «Desvincular» deja un widget normal igual. PRO lo
+		// logra pasando `$data` por referencia a `try_load_from_template()`; aquí se pasa por valor (el guardado de
+		// instancias que ya son globales depende de ello), y sin esto el editor recibía `global` o `digitalisimo-global`,
+		// tipos sin controles propios: el panel quedaba en «Avanzado» y no se podía editar el widget.
+		if ( $with_html_content && $this->template_loaded && $this->template_data ) {
+			$raw_data['widgetType'] = $this->get_template_widget_type();
+			$raw_data['settings'] = $this->get_template_settings();
+		} elseif ( $with_html_content && ! $this->template_loaded && $this->get_data( 'templateID' ) ) {
+			// La plantilla no existe, está en la papelera o no guarda un widget: el editor lo avisa y ofrece
+			// convertirlo en widget normal con lo guardado en la instancia (`assets/global-widget-editor.js`).
+			$raw_data['digiGlobalMissing'] = true;
+			if ( $this->original_widget_type ) {
+				$raw_data['widgetType'] = $this->original_widget_type->get_name();
+			}
 		}
 
 		return $raw_data;

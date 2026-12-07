@@ -117,11 +117,26 @@ class Module extends Module_Base {
 			$template_post = get_post( $element_data['templateID'] );
 
 			if ( ! $template_post || 'trash' === $template_post->post_status ) {
-				return false;
+				// DIGITALÍSIMO: en el editor (y al guardar desde él) la instancia sin plantilla no desaparece: el panel
+				// lo explica y ofrece convertirla en widget normal, y guardar la página ya no la borra. En el sitio sigue
+				// sin pintarse, como en PRO.
+				return self::is_editor_request() ? $default_child_type : false;
 			}
 		}
 
 		return $default_child_type;
+	}
+
+	/** DIGITALÍSIMO: ¿petición del editor (su página, su configuración o su guardado)? */
+	private static function is_editor_request(): bool {
+		$elementor = Plugin::elementor();
+		$ajax      = isset( $elementor->common ) && $elementor->common ? $elementor->common->get_component( 'ajax' ) : null;
+		$action    = $ajax ? $ajax->get_current_action_data() : null;
+		if ( is_array( $action ) && in_array( $action['action'] ?? '', [ 'get_document_config', 'save_builder' ], true ) ) {
+			return true;
+		}
+
+		return isset( $elementor->editor ) && $elementor->editor && $elementor->editor->is_edit_mode();
 	}
 
 	public function is_post_type_support_elementor( $is_supported, $post_id, $post_type ) {
@@ -234,6 +249,24 @@ class Module extends Module_Base {
 	}
 
 	/**
+	 * DIGITALÍSIMO: el panel del widget global en español, sin nombres de terceros, y la salida para una instancia
+	 * cuya plantilla ya no existe (`assets/global-widget-editor.js`).
+	 */
+	public function enqueue_editor_script() {
+		if ( ! API::is_licence_has_feature( static::LICENSE_FEATURE_NAME, API::BC_VALIDATION_CALLBACK ) ) {
+			return;
+		}
+
+		wp_enqueue_script(
+			'digitalisimo-global-widget-editor',
+			plugins_url( 'assets/global-widget-editor.js', __FILE__ ),
+			[ 'elementor-editor', 'elementor-pro' ],
+			ELEMENTOR_PRO_VERSION,
+			true
+		);
+	}
+
+	/**
 	 * Get document data.
 	 *
 	 * Used to manipulate data of global widgets.
@@ -306,6 +339,7 @@ class Module extends Module_Base {
 		add_action( 'elementor/template-library/after_save_template', [ $this, 'set_template_widget_type_meta' ], 10, 2 );
 		add_action( 'elementor/template-library/after_update_template', [ $this, 'on_template_update' ], 10, 2 );
 		add_action( 'elementor/editor/init', [ $this, 'on_elementor_editor_init' ] );
+		add_action( 'elementor/editor/after_enqueue_scripts', [ $this, 'enqueue_editor_script' ] );
 		add_action( 'elementor/editor/after_save', [ $this, 'set_global_widget_included_posts_list' ], 10, 2 );
 
 		add_filter( 'elementor_pro/editor/localize_settings', [ $this, 'add_templates_localize_data' ] );

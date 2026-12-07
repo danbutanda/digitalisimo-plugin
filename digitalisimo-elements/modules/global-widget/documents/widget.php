@@ -33,11 +33,11 @@ class Widget extends Library_Document {
 	}
 
 	public static function get_title() {
-		return esc_html__( 'Global Widget', 'elementor-pro' );
+		return esc_html__( 'Widget global', 'pro-elements' );
 	}
 
 	public static function get_plural_title() {
-		return esc_html__( 'Global Widgets', 'elementor-pro' );
+		return esc_html__( 'Widgets globales', 'pro-elements' );
 	}
 
 	public static function get_lock_behavior_v2() {
