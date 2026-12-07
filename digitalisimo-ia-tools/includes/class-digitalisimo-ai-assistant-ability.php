@@ -16,7 +16,8 @@ defined( 'ABSPATH' ) || exit;
  * (Digitalisimo_AI_Post_Terms: `digitalisimo-ia/post-terms`), la de comentarios (Digitalisimo_AI_Comments:
  * `digitalisimo-ia/comments`) y la de los ajustes generales del sitio (Digitalisimo_AI_Site_Settings:
  * `digitalisimo-ia/site-settings`), con la misma exposición. También las de usuarios (Digitalisimo_AI_Users) y de
- * complementos y temas (Digitalisimo_AI_Plugins). Y las de CHANGE_TOOLS (menús, widgets, logo e ícono, formularios de
+ * complementos y temas (Digitalisimo_AI_Plugins), y la de las conversaciones del Asistente de todo el sitio, sólo para el MCP
+ * (Digitalisimo_AI_Assistant_Review). Y las de CHANGE_TOOLS (menús, widgets, logo e ícono, formularios de
  * contacto; Digitalisimo_AI_Change_Tool).
  */
 final class Digitalisimo_AI_Assistant_Ability {
@@ -67,7 +68,7 @@ final class Digitalisimo_AI_Assistant_Ability {
 		if ( class_exists( 'Digitalisimo_AI_Comments' ) ) {
 			Digitalisimo_AI_Comments::register();
 		}
-		foreach ( array( 'Digitalisimo_AI_Users', 'Digitalisimo_AI_Plugins' ) as $class ) {
+		foreach ( array( 'Digitalisimo_AI_Users', 'Digitalisimo_AI_Plugins', 'Digitalisimo_AI_Assistant_Review' ) as $class ) {
 			if ( class_exists( $class ) ) {
 				$class::register();
 			}
@@ -157,7 +158,7 @@ final class Digitalisimo_AI_Assistant_Ability {
 		if ( class_exists( 'Digitalisimo_AI_Comments' ) ) {
 			$names[] = Digitalisimo_AI_Comments::NAME;
 		}
-		foreach ( array( 'Digitalisimo_AI_Users', 'Digitalisimo_AI_Plugins' ) as $class ) {
+		foreach ( array( 'Digitalisimo_AI_Users', 'Digitalisimo_AI_Plugins', 'Digitalisimo_AI_Assistant_Review' ) as $class ) {
 			if ( class_exists( $class ) ) {
 				$names[] = $class::NAME;
 			}

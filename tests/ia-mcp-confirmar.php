@@ -190,7 +190,7 @@ foreach ( $writes as $tool ) {
 }
 // Ninguna herramienta que cambia algo se registra sin el segundo paso (tampoco una nueva): en el código, todo
 // wp_register_ability() pasa por Digitalisimo_AI_Confirm::wrap(), salvo las que sólo leen.
-$read_only = array( 'class-digitalisimo-ai-assistant-ability.php', 'class-digitalisimo-ai-site-reader.php', 'class-digitalisimo-ai-credits.php', 'class-digitalisimo-ai-usage.php' );
+$read_only = array( 'class-digitalisimo-ai-assistant-ability.php', 'class-digitalisimo-ai-site-reader.php', 'class-digitalisimo-ai-credits.php', 'class-digitalisimo-ai-usage.php', 'class-digitalisimo-ai-assistant-review.php' );
 $bare      = array();
 $wrapped   = 0;
 foreach ( glob( $root . '*.php' ) as $file ) {

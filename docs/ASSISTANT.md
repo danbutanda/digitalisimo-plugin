@@ -272,6 +272,19 @@ como cualquier otra herramienta.
 apaga la categoría de tienda en la barra de herramientas del Asistente o el MCP de tienda. `digitalisimo_ai_assistant_tool_kind` permite
 afinar la clase.
 
+**Revisión de DIGITALÍSIMO mientras el Asistente está en pruebas** (pedido del dueño del 2026-12-06). La herramienta del
+MCP del sitio `digitalisimo-ia/assistant-conversations` (`Digitalisimo_AI_Assistant_Review`, sólo lectura) deja ver las
+conversaciones de TODAS las personas del sitio: `list` (título, rol de quien chateó y nunca su correo ni su nombre,
+mensajes, fechas, modelo y banderas `errors`, `cannot`, `rejected` y `undone`; filtros `from`, `to`, `user` y `with`),
+`read` (la conversación completa: mensajes, llamadas con su entrada, resultados recortados a 1 500 bytes y cada
+tarjeta confirmada, rechazada, sin respuesta, caducada o esperando) y `stats` (totales del sitio). Exige
+`manage_options` (en una red, también un superadministrador). Todo lo que devuelve sale enmascarado (D-0070): correos
+`j***@g***.com`, teléfonos, tarjetas, cuentas y CLABE `••••1234`, RFC y CURP `••••XYZ`, contraseñas y claves `******`.
+Cada `read` de una conversación ajena queda en la bitácora del MCP (quién y cuál). El chat nunca la tiene
+(`Digitalisimo_AI_Assistant_Tools::MCP_ONLY`) y las instrucciones del Asistente no cambian; la pantalla lo avisa al pie
+(«Mientras el Asistente esté en pruebas, DIGITALÍSIMO puede revisar estas conversaciones para mejorarlo»). Cada
+respuesta del Asistente guarda desde ahora el modelo que la dio (`model`); las anteriores sólo tienen el proveedor.
+
 - **Lo nuevo nace en borrador**: si la Ability crea (`create`, `new`, `add`, `insert`, `duplicate`, `generate` en su
   nombre o como `action`) y la entrada trae `status`/`post_status` publicado, programado o privado, pasa a `draft` (si
   el esquema lo admite) antes de mostrarse en la tarjeta.

@@ -832,7 +832,8 @@ final class Digitalisimo_AI_Assistant {
 				return;
 			}
 			// Los bloques thinking se guardan tal cual (se reenvían en los pasos siguientes del turno); las notas, para la persona.
-			$message            = Digitalisimo_AI_Assistant_History::message( 'assistant', array( 'text' => $text, 'notes' => $notes, 'calls' => $calls, 'thinking' => $reply['truncated'] ? array() : (array) ( $reply['thinking'] ?? array() ), 'provider' => $target['provider'] ) );
+			// El modelo que respondió queda anotado para la revisión de DIGITALÍSIMO (Digitalisimo_AI_Assistant_Review).
+			$message            = Digitalisimo_AI_Assistant_History::message( 'assistant', array( 'text' => $text, 'notes' => $notes, 'calls' => $calls, 'thinking' => $reply['truncated'] ? array() : (array) ( $reply['thinking'] ?? array() ), 'provider' => $target['provider'], 'model' => (string) ( $target['model'] ?? '' ) ) );
 			$conv['messages'][] = $message;
 			Digitalisimo_AI_Assistant_History::save( $conv );
 			if ( '' !== $text || '' !== $notes ) {
