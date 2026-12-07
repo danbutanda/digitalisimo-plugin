@@ -1107,7 +1107,7 @@
 				h( 'div', { className: 'dga-composer-area' },
 					h( 'div', { className: 'dga-column' },
 						h( Composer, { value: draft, onChange: setDraft, onSubmit: send, disabled: busy || ( noAi && ! isShortcut( draft ) ) || uploading, ready: ready.length > 0, attachments, onFiles: upload ? addFiles : null, onRemove: removeAttachment, placeholder: noAi ? 'Falta conectar la IA de DIGITALÍSIMO: usa /ayuda para los atajos' : ( ready.length ? 'Dime qué hago con estos archivos…' : 'Escribe una instrucción…' ), max: ( config.limits && config.limits.message ) || 4000, hint: fromLink ? 'Este mensaje vino en un enlace: revísalo antes de enviarlo.' : ( pending.some( ( a ) => 'running' !== a.state ) ? 'Hay una acción esperando tu confirmación.' : ( uploading ? 'Subiendo archivos…' : null ) ) } ),
-						h( 'p', { className: 'dga-footnote' }, 'El Asistente puede equivocarse: revisa lo importante antes de publicar. Lo que consulta de tu sitio (también datos de clientes y pedidos) se envía a la IA que te responde.' ) ) ) ),
+						h( 'p', { className: 'dga-footnote' }, 'El Asistente puede equivocarse: revisa lo importante antes de publicar. Lo que consulta de tu sitio (también datos de clientes y pedidos) se envía a la IA que te responde. Mientras el Asistente esté en pruebas, DIGITALÍSIMO puede revisar estas conversaciones para mejorarlo.' ) ) ) ),
 			'appearance' === dialog ? h( Appearance, { look, setLook, onClose: () => setDialog( '' ) } ) : null,
 			'log' === dialog ? h( LogDialog, { onClose: () => setDialog( '' ) } ) : null );
 	}

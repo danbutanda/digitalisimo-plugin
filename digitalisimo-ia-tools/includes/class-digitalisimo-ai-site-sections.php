@@ -437,7 +437,9 @@ final class Digitalisimo_AI_Site_Sections {
 		$button = $home ? $this->page_button( 'nosotros', Digitalisimo_AI_Site_Profile::page_label( 'nosotros', $this->p ), 'outline' ) : $this->cta_button();
 		$who    = 'personal' === Digitalisimo_AI_Site_Profile::clase( $this->p ) ? 'Sobre mí' : 'Quiénes somos';
 		$copy   = array_merge( $this->head( $home ? $who : $this->p['name'], $title, '', 'left', $home ? 'h2' : 'h2' ), array( array( 'type' => 'text', 'text' => $text ), $facts ? array( 'type' => 'list', 'items' => $facts ) : null, $button ) );
-		if ( ! $img || 'quote' === $v ) {
+		// Con foto, la forma «cita» (sin foto) cede a la de foto: el diseño nunca deja una foto fuera.
+		$v = $img && 'quote' === $v ? 'image_left' : $v;
+		if ( ! $img ) {
 			$quote = array( array( 'type' => 'icon', 'icon' => 'quote', 'size' => 28, 'view' => 'default' ), array( 'type' => 'text', 'text' => $text, 'lead' => true, 'align' => 'center' ), array( 'type' => 'heading', 'text' => $this->p['name'], 'level' => 'h4', 'align' => 'center' ), $facts ? array( 'type' => 'list', 'items' => $facts, 'inline' => true, 'align' => 'center' ) : null, $button );
 			return $this->sec( 'about', 'quote', array_merge( $this->head( $home ? $who : $this->p['name'], $title ), $quote ), array( 'bg' => 'light', 'center' => true, 'narrow' => true ) );
 		}
@@ -535,7 +537,7 @@ final class Digitalisimo_AI_Site_Sections {
 		if ( 'quote' === $v || 1 === count( $list ) ) {
 			$first = $list[0];
 			$rest  = array();
-			foreach ( array_slice( $list, 1, 3 ) as $tt ) {
+			foreach ( array_slice( $list, 1 ) as $tt ) { // Todos: la forma «cita» no deja testimonios fuera.
 				$rest[] = $this->box( array( array( 'type' => 'testimonial', 'text' => $tt['text'], 'name' => $tt['name'] ) ), self::cell( min( 3, count( $list ) - 1 ) ) + array( 'card' => true ) );
 			}
 			return $this->sec( 'testimonios', 'quote', array_merge( $this->head( 'Testimonios', 'Lo que dicen de nosotros' ), array( array( 'type' => 'icon', 'icon' => 'quote', 'size' => 28, 'view' => 'default' ), array( 'type' => 'text', 'text' => $first['text'], 'lead' => true, 'align' => 'center' ), array( 'type' => 'heading', 'text' => $first['name'], 'level' => 'h4', 'align' => 'center' ), $rest ? $this->row( $rest ) : null ) ), array( 'bg' => 'light', 'center' => true ) );

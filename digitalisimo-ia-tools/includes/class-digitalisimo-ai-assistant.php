@@ -832,7 +832,8 @@ final class Digitalisimo_AI_Assistant {
 				return;
 			}
 			// Los bloques thinking se guardan tal cual (se reenvían en los pasos siguientes del turno); las notas, para la persona.
-			$message            = Digitalisimo_AI_Assistant_History::message( 'assistant', array( 'text' => $text, 'notes' => $notes, 'calls' => $calls, 'thinking' => $reply['truncated'] ? array() : (array) ( $reply['thinking'] ?? array() ), 'provider' => $target['provider'] ) );
+			// El modelo que respondió queda anotado para la revisión de DIGITALÍSIMO (Digitalisimo_AI_Assistant_Review).
+			$message            = Digitalisimo_AI_Assistant_History::message( 'assistant', array( 'text' => $text, 'notes' => $notes, 'calls' => $calls, 'thinking' => $reply['truncated'] ? array() : (array) ( $reply['thinking'] ?? array() ), 'provider' => $target['provider'], 'model' => (string) ( $target['model'] ?? '' ) ) );
 			$conv['messages'][] = $message;
 			Digitalisimo_AI_Assistant_History::save( $conv );
 			if ( '' !== $text || '' !== $notes ) {
@@ -895,6 +896,9 @@ final class Digitalisimo_AI_Assistant {
 	 */
 	private static function handle_calls( array &$conv, array $calls, array $catalog, callable $emit, $shortcut = false, &$read = false ) {
 		$pending = array();
+		// Todas las llamadas del turno antes de la primera: una tarjeta puede decir lo que otra del mismo turno cambia
+		// (p. ej. el rediseño con los colores nuevos que se pidieron a la vez).
+		do_action( 'digitalisimo_ai_assistant_turn_calls', $calls );
 		foreach ( $calls as $call ) {
 			if ( class_exists( 'Digitalisimo_AI_Assistant_Learning' ) && Digitalisimo_AI_Assistant_Learning::ABILITY === $call['ability'] && ! $shortcut ) {
 				self::remember( $conv, $call, $emit );
@@ -943,7 +947,7 @@ final class Digitalisimo_AI_Assistant {
 			if ( '' !== $draft && $read && current_user_can( 'unfiltered_html' ) && Digitalisimo_AI_Assistant_Tools::needs_review( $call['input'] ) ) {
 				$draft = '';
 			}
-			$held = 'read' === $kind || $shortcut ? '' : self::held( $conv, $entry, $own );
+			$held = 'read' === $kind || $shortcut ? '' : self::held( $conv, $entry, $own, $call['input'] );
 			if ( '' !== $held ) {
 				self::tool_result( $conv, $call, array( 'status' => 'skipped', 'error' => $held ), '' !== $draft ? 'draft' : $kind, $emit, $entry['label'] );
 				continue;
@@ -1077,11 +1081,13 @@ final class Digitalisimo_AI_Assistant {
 	 *   real y decírselo a la persona);
 	 * - proponer un cambio en vivo (tarjeta) en el mismo turno en que se preparó un borrador: lo pedido era el borrador;
 	 *   el cambio se ofrece en una frase y se propone sólo cuando la persona lo pida (filtro
-	 *   `digitalisimo_ai_assistant_hold_after_draft`).
+	 *   `digitalisimo_ai_assistant_hold_after_draft`, con la entrada de la llamada: un cambio sustancial de «Crear mi
+	 *   sitio» sí sale con su tarjeta).
 	 *
-	 * @param bool $draft La llamada es un borrador (corre sin tarjeta).
+	 * @param bool  $draft La llamada es un borrador (corre sin tarjeta).
+	 * @param array $input La entrada de la llamada.
 	 */
-	private static function held( array $conv, array $entry, $draft ) {
+	private static function held( array $conv, array $entry, $draft, $input = array() ) {
 		$facts = self::turn_facts( $conv );
 		if ( $draft && self::KIT_PAGE === $entry['name'] && $facts['kit_runs'] >= 2 ) {
 			// Caso plomerito 3: crear y, como mucho, UNA corrección por turno; nunca un ciclo de rehacer el mismo borrador.
@@ -1090,7 +1096,7 @@ final class Digitalisimo_AI_Assistant {
 		if ( isset( $facts['unknown'][ $entry['name'] ] ) ) {
 			return 'No se repitió: esta misma acción quedó con resultado desconocido en este turno. Primero lee el estado real con una consulta; si ya se aplicó, díselo a la persona; si no, avísale en una frase y espera a que te diga qué hacer.';
 		}
-		if ( ! $draft && $facts['drafted'] && (bool) apply_filters( 'digitalisimo_ai_assistant_hold_after_draft', true, $entry['name'] ) ) {
+		if ( ! $draft && $facts['drafted'] && (bool) apply_filters( 'digitalisimo_ai_assistant_hold_after_draft', true, $entry['name'], is_array( $input ) ? $input : array() ) ) {
 			return 'No se propuso: en este turno la persona pidió el borrador, no este cambio. Si es importante, díselo una sola vez en una frase llana y pregúntale si lo quiere (p. ej. «¿Quieres que ponga el precio de oferta en la tienda?»); no vuelvas a llamar a la herramienta hasta que te lo pida.';
 		}
 		return '';

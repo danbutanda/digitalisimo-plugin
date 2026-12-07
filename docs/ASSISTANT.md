@@ -272,6 +272,38 @@ como cualquier otra herramienta.
 apaga la categoría de tienda en la barra de herramientas del Asistente o el MCP de tienda. `digitalisimo_ai_assistant_tool_kind` permite
 afinar la clase.
 
+**Revisión de DIGITALÍSIMO mientras el Asistente está en pruebas** (pedido del dueño del 2026-12-06). La herramienta del
+MCP del sitio `digitalisimo-ia/assistant-conversations` (`Digitalisimo_AI_Assistant_Review`, sólo lectura) deja ver las
+conversaciones de TODAS las personas del sitio: `list` (título, rol de quien chateó y nunca su correo ni su nombre,
+mensajes, fechas, modelo y banderas `errors`, `cannot`, `rejected` y `undone`; filtros `from`, `to`, `user` y `with`),
+`read` (la conversación completa: mensajes, llamadas con su entrada, resultados recortados a 1 500 bytes y cada
+tarjeta confirmada, rechazada, sin respuesta, caducada o esperando) y `stats` (totales del sitio). Exige
+`manage_options` (en una red, también un superadministrador). Todo lo que devuelve sale enmascarado (D-0070): correos
+`j***@g***.com`, teléfonos, tarjetas, cuentas y CLABE `••••1234`, RFC y CURP `••••XYZ`, contraseñas y claves `******`;
+nombres de personas con su inicial (`J. M.`: `first_name`, `last_name`, `display_name`, `user_login`, `comment_author`,
+`billing_*`/`shipping_*` de nombre y `name` dentro de un cliente, usuario, autor o dirección) y direcciones tapadas
+(`••••`: calle, interior, colonia, ciudad, código postal, empresa, nota del cliente e IP, sin importar el valor; país y
+estado quedan); en el texto libre, calle con número, «Col.» y «C.P.». Los nombres de datos se comparan sin acentos ni mayúsculas (también etiquetas de formulario como «Tu nombre
+completo», «Dirección» o «Código Postal», claves en español como `nombre`, `usuario`, `cliente`, `titular`, y
+`_billing_*`); `meta_data` tapa el valor de una clave personal; el JSON en texto (resultados de más de 12 000 bytes,
+resumen de cada llamada) se enmascara por clave aunque venga recortado; el texto libre convierte en iniciales dos o más
+palabras con mayúscula inicial o en MAYÚSCULAS que no son del producto, de WordPress ni siglas conocidas (IVA, RFC,
+SAT…), salvo junto a un modelo con letras y números («Taladro Bosch 500W»), y reconoce teléfonos con NBSP, guiones
+largos, comas o varios espacios, correos con `%40`, `&#64;`, `&#x40;`, « @ », «arroba» o «at … dot», RFC y CURP con
+guiones o espacios, CVV, vencimientos, fechas de nacimiento e IPv6. La regla de cada valor sale del nombre original de
+su dato aunque el nombre mostrado se enmascare. Los nombres y títulos de lo que claramente no es una persona (plugins,
+menús y sus elementos, productos, entradas y páginas, plantillas, términos, el nombre del sitio, y los menús y el nombre
+del sitio de `digitalisimo-ia/menus`, `site-identity` y `site-profile`) se leen sin la regla de nombres propios; los
+adjuntos y los tipos de contenido propios (un `lead`) no. Un modelo con letras y números deja pasar el nombre que va
+junto («Bosch 500W»), pero no un ordinal, una hora, una unidad ni un interior (2do, 10am, 5kg, 4B). **Lo que se tapa de más, a propósito**: títulos y encabezados con mayúsculas en el texto libre («Cómo E. U.
+T.»), números largos (fechas Unix, cifras de 7 dígitos, el final de un UUID) y lo que sigue a «contraseña:» hasta el
+fin de la frase. **Lo que puede escaparse**: un nombre escrito en minúsculas o de una sola palabra («Juan») en el texto
+libre, y un nombre junto a un modelo con letras y números. Si una expresión regular falla, el texto sale como `••••`. Cada `read` de una conversación ajena queda en la
+bitácora del MCP (quién y cuál), y cada `list` o `stats` que abarca ajenas, con cuántas y sin textos. El chat nunca la tiene
+(`Digitalisimo_AI_Assistant_Tools::MCP_ONLY`) y las instrucciones del Asistente no cambian; la pantalla lo avisa al pie
+(«Mientras el Asistente esté en pruebas, DIGITALÍSIMO puede revisar estas conversaciones para mejorarlo»). Cada
+respuesta del Asistente guarda desde ahora el modelo que la dio (`model`); las anteriores sólo tienen el proveedor.
+
 - **Lo nuevo nace en borrador**: si la Ability crea (`create`, `new`, `add`, `insert`, `duplicate`, `generate` en su
   nombre o como `action`) y la entrada trae `status`/`post_status` publicado, programado o privado, pasa a `draft` (si
   el esquema lo admite) antes de mostrarse en la tarjeta.

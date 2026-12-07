@@ -191,7 +191,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 		$out = array();
 		foreach ( self::mcp_names() as $name ) {
 			$ability = function_exists( 'wp_get_ability' ) ? wp_get_ability( $name ) : null;
-			if ( ! is_object( $ability ) || 'tool' !== self::mcp_type( $ability ) || self::needs_atomic_editor( $name ) ) {
+			if ( in_array( $name, self::MCP_ONLY, true ) || ! is_object( $ability ) || 'tool' !== self::mcp_type( $ability ) || self::needs_atomic_editor( $name ) ) {
 				continue;
 			}
 			$category = (string) $ability->get_category();
@@ -328,6 +328,12 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * van en las instrucciones). Las de WooCommerce (`woocommerce/`) tampoco cuando están las de la tienda de Elements
 	 * (`digitalisimo-woo/`), que hacen lo mismo con su clasificación por acción.
 	 */
+	/**
+	 * Herramientas sólo del MCP: el chat del Asistente nunca las tiene, ni se le ofrecen ni las ejecuta aunque el modelo
+	 * adivine su nombre. Las conversaciones de todas las personas del sitio son para que DIGITALÍSIMO revise el Asistente
+	 * (Digitalisimo_AI_Assistant_Review), nunca para el modelo del chat.
+	 */
+	const MCP_ONLY = array( 'digitalisimo-ia/assistant-conversations' );
 	const ASSISTANT_SKIP = array( 'digitalisimo-ia/open-assistant', 'digitalisimo-ia/credits-status', 'core/get-user-info', 'core/get-environment-info', 'core/get-site-info' );
 	/**
 	 * Del constructor (`elementor/`), las que el Asistente usa siempre: crear una página (sale en blanco), darle contenido

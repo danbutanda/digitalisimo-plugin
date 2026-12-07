@@ -16,7 +16,8 @@
  *   W6  la vista previa de los borradores lleva su encabezado, su pie y sus colores;
  *   W7  «Publicar todo»: páginas, encabezado, pie, menú en sus ubicaciones, portada, nombre, logo, kit, SEO (sin pisar
  *       lo que la persona ya tenía) y la copia de lo anterior;
- *   W8  correcciones sobre lo hecho: sin tarjeta mientras sea borrador sin cambios a mano; sólo cambia la página
+ *   W8  correcciones sobre lo hecho: sin tarjeta mientras sea borrador sin cambios a mano (salvo lo sustancial:
+ *       colores, letra, rediseño…, siempre con tarjeta; tests/ia-site-sustancial.php); sólo cambia la página
  *       tocada; una página nueva entra al menú; lo editado a mano no se pisa; ya publicado, con tarjeta en llano;
  *   W9  el Asistente: instrucciones, contexto con lo creado, las tres funciones en su catálogo y su clase;
  *   W10 permisos: sólo quien administra el sitio, con el nonce propio.
@@ -304,7 +305,7 @@ namespace {
 	check( 'read' === $kind( $W::PROFILE, array() ), 'W9: leer el perfil corre solo' );
 	check( 'write' === $kind( $W::EDIT, array( 'action' => 'colors' ) ) && 'write' === $kind( $W::PUBLISH, array() ), 'W9: corregir y publicar son cambios (tarjeta salvo borrador)' );
 	check( '' === Digitalisimo_AI_Assistant_Tools::draft_mode( $catalog[ $W::PUBLISH ], array(), array() ), 'W8: publicar nunca es un borrador' );
-	check( 'edit' === $draft( array( 'action' => 'colors', 'colors' => array( 'primary' => '#123456' ) ) ), 'W8: «cambia el color» antes de publicar corre sin tarjeta' );
+	check( '' === $draft( array( 'action' => 'colors', 'colors' => array( 'primary' => '#123456' ) ) ), 'W8: «cambia el color» es sustancial: aunque sea borrador, pide tarjeta (dueño, 2026-12-06)' );
 	check( 'edit' === $draft( array( 'action' => 'text', 'page' => 'inicio', 'field' => 'titulo', 'value' => 'X' ) ), 'W8: un texto de un borrador limpio, sin tarjeta' );
 	check( 'create' === $draft( array( 'action' => 'add_page', 'page' => 'precios' ) ), 'W8: una página nueva es un borrador nuevo' );
 	$GLOBALS['user'] = 2; // Otra persona: no son sus borradores.
