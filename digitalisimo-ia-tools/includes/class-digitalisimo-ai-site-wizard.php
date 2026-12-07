@@ -34,6 +34,20 @@ final class Digitalisimo_AI_Site_Wizard {
 	 */
 	const SUBSTANTIAL = array( 'redesign', 'rebuild', 'colors', 'fonts', 'modernize', 'revert', 'restore_brand', 'expand' );
 
+	/** @var array Los colores que se piden en este mismo turno (para la tarjeta del rediseño). */
+	private static $turn_colors = array();
+
+	/** Las llamadas del turno: si alguna cambia los colores, la tarjeta del rediseño dice esos colores nuevos. */
+	public static function turn_calls( $calls ) {
+		self::$turn_colors = array();
+		foreach ( (array) $calls as $call ) {
+			$input = (array) ( $call['input'] ?? array() );
+			if ( self::EDIT === (string) ( $call['ability'] ?? '' ) && 'colors' === ( $input['action'] ?? '' ) && is_array( $input['colors'] ?? null ) ) {
+				self::$turn_colors = array_merge( self::$turn_colors, array_filter( array_map( array( 'Digitalisimo_AI_Site_Profile', 'color' ), $input['colors'] ) ) );
+			}
+		}
+	}
+
 	public static function init() {
 		add_action( 'admin_menu', array( __CLASS__, 'menu' ), 20 );
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'assets' ) );
@@ -42,6 +56,8 @@ final class Digitalisimo_AI_Site_Wizard {
 		add_filter( 'elementor/mcp/server/tools', array( __CLASS__, 'server_tools' ) );
 		add_filter( 'digitalisimo_ai_assistant_draft_mode', array( __CLASS__, 'draft_mode' ), 10, 4 );
 		add_filter( 'digitalisimo_ai_assistant_card', array( __CLASS__, 'card' ), 10, 3 );
+		add_filter( 'digitalisimo_ai_assistant_hold_after_draft', array( __CLASS__, 'hold_after_draft' ), 10, 3 );
+		add_action( 'digitalisimo_ai_assistant_turn_calls', array( __CLASS__, 'turn_calls' ) );
 		add_filter( 'digitalisimo_ai_assistant_context', array( __CLASS__, 'context' ) );
 		// Vista previa de los borradores con su cabecera, su pie y sus colores (aún sin publicar).
 		add_filter( 'digitalisimo_elements_theme_builder_priorities', array( 'Digitalisimo_AI_Site_Builder', 'preview_parts' ), 20, 2 );
@@ -457,30 +473,60 @@ final class Digitalisimo_AI_Site_Wizard {
 		return $a['create'] ? 'create' : 'edit';
 	}
 
+	/**
+	 * Tras un borrador en el mismo turno, un cambio sustancial no se queda en «no se propuso»: sale su tarjeta (la
+	 * persona lo pidió junto con el borrador; p. ej. «agrega precios y cambia los colores»).
+	 */
+	public static function hold_after_draft( $hold, $name, $input = array() ) {
+		return self::EDIT === (string) $name && self::substantial( is_array( $input ) ? $input : array() ) ? false : $hold;
+	}
+
 	/** ¿Es un cambio sustancial (SUBSTANTIAL, o unos datos que quitan servicios, testimonios o equipo del sitio)? */
 	public static function substantial( array $input ) {
 		$action = (string) ( $input['action'] ?? '' );
-		return in_array( $action, self::SUBSTANTIAL, true ) || ( 'contact' === $action && (bool) self::removed( $input ) );
+		return in_array( $action, self::SUBSTANTIAL, true ) || ( 'contact' === $action && (bool) self::removed( $input ) ) || ( 'add_page' === $action && self::page_edited( (string) ( $input['page'] ?? '' ) ) );
+	}
+
+	/** ¿La página ya existe y tiene cambios hechos a mano? («agregar» esa página la volvería a armar). */
+	public static function page_edited( $page ) {
+		$id = (int) ( Digitalisimo_AI_Site_Builder::get()['pages'][ $page ] ?? 0 );
+		return $id && get_post( $id ) && ! Digitalisimo_AI_Site_Builder::rebuildable( $id );
 	}
 
 	/**
-	 * Lo que unos datos nuevos quitarían del sitio: «2 de tus 6 servicios»… (la lista nueva reemplaza a la de antes).
+	 * Lo que unos datos nuevos quitarían del sitio: «2 de tus 4 servicios («Chequeo preventivo» y «Atención a
+	 * domicilio»)»… La lista nueva reemplaza a la de antes, llegue como llegue (arreglo, texto con saltos de línea, null
+	 * o «»): se normaliza igual que al guardar (Profile::sanitize) y se compara por contenido, así que reemplazar o
+	 * duplicar uno también cuenta.
 	 *
 	 * @return string[]
 	 */
 	public static function removed( array $input ) {
-		$new     = is_array( $input['profile'] ?? null ) ? $input['profile'] : array();
-		$profile = Digitalisimo_AI_Site_Profile::get();
-		$out     = array();
-		foreach ( array( 'offers' => array( 'servicio', 'servicios' ), 'testimonials' => array( 'testimonio', 'testimonios' ), 'team' => array( 'persona de tu equipo', 'personas de tu equipo' ) ) as $key => $words ) {
-			if ( ! isset( $new[ $key ] ) || ! is_array( $new[ $key ] ) ) {
-				continue;
+		$new = is_array( $input['profile'] ?? null ) ? $input['profile'] : array();
+		$map = array( 'offers' => array( 'servicio', 'servicios' ), 'testimonials' => array( 'testimonio', 'testimonios' ), 'team' => array( 'persona de tu equipo', 'personas de tu equipo' ) );
+		$new = array_intersect_key( $new, $map );
+		if ( ! $new ) {
+			return array();
+		}
+		$old   = Digitalisimo_AI_Site_Profile::get();
+		$after = Digitalisimo_AI_Site_Profile::sanitize( array_merge( $old, $new ) );
+		$key   = function ( $item ) {
+			$item = is_array( $item ) ? implode( '|', $item ) : (string) $item;
+			return strtolower( function_exists( 'remove_accents' ) ? remove_accents( $item ) : $item );
+		};
+		$out = array();
+		foreach ( $new as $field => $unused ) {
+			$have = array_map( $key, (array) ( $after[ $field ] ?? array() ) );
+			$gone = array();
+			foreach ( (array) ( $old[ $field ] ?? array() ) as $item ) {
+				if ( ! in_array( $key( $item ), $have, true ) ) {
+					$gone[] = '«' . ( is_array( $item ) ? (string) ( $item['name'] ?? reset( $item ) ) : (string) $item ) . '»';
+				}
 			}
-			$before = count( (array) ( $profile[ $key ] ?? array() ) );
-			$after  = count( array_filter( $new[ $key ] ) );
-			if ( $after < $before ) {
-				$gone  = $before - $after;
-				$out[] = $gone . ' de tus ' . $before . ' ' . $words[1];
+			if ( $gone ) {
+				$before = count( (array) $old[ $field ] );
+				$last   = array_pop( $gone );
+				$out[]  = ( count( $gone ) + 1 ) . ' de tus ' . $before . ' ' . ( 1 === $before ? $map[ $field ][0] : $map[ $field ][1] ) . ' (' . ( $gone ? implode( ', ', $gone ) . ' y ' : '' ) . $last . ')';
 			}
 		}
 		return $out;
@@ -571,12 +617,25 @@ final class Digitalisimo_AI_Site_Wizard {
 		if ( self::EDIT === $name && 'redesign' === ( $input['action'] ?? '' ) ) {
 			// Lo que va a cambiar y lo que se conserva, calculado con el diseño que de verdad saldrá; si algo se reduce, ANTES.
 			$p    = Digitalisimo_AI_Site_Builder::redesign_preview();
+			if ( self::$turn_colors && class_exists( 'Digitalisimo_AI_Site_Look' ) ) {
+				// Con los colores nuevos que pidió en este mismo turno (su propia tarjeta los cambia): una sola historia.
+				$profile     = Digitalisimo_AI_Site_Profile::get();
+				$p['colors'] = 'los colores nuevos que pediste, ' . Digitalisimo_AI_Site_Look::brand_words( Digitalisimo_AI_Site_Profile::palette( array_merge( $profile, array( 'colors' => array_merge( (array) $profile['colors'], self::$turn_colors ) ) ) ) );
+			}
 			$text = 'Voy a rehacer el diseño de tu sitio' . ( '' !== $p['colors'] ? ' con ' . $p['colors'] : '' ) . ( '' !== $p['words'] ? ': ' . $p['words'] : '.' );
 			$keep = 'Se conservan tus textos, tu logo, tus fotos y tus secciones';
 			if ( $p['lost'] ) {
 				$keep = 'Se conservan tus textos, tu logo y tus secciones. Ojo: con este diseño ' . implode( '; ', $p['lost'] );
 			}
 			return array( 'text' => $text . self::closing( Digitalisimo_AI_Site_Builder::affected( $input ), $keep ) );
+		}
+		if ( self::EDIT === $name && 'add_page' === ( $input['action'] ?? '' ) && self::page_edited( (string) ( $input['page'] ?? '' ) ) ) {
+			// Lo que de verdad pasa: la página ya existe; sin «encima», sus cambios a mano se quedan y sólo se guardan los textos.
+			$label = Digitalisimo_AI_Site_Profile::page_label( (string) $input['page'], Digitalisimo_AI_Site_Profile::get() );
+			$a     = Digitalisimo_AI_Site_Builder::affected( $input );
+			return array( 'text' => ! empty( $input['overwrite'] )
+				? 'Tu página «' . $label . '» ya existe y tiene cambios tuyos hechos a mano. Voy a volver a armarla encima de esos cambios.' . ( $a['live'] ? ' Ya está publicada: el cambio se verá enseguida.' : ' Queda en borrador: nada se publica hasta que lo apruebes.' )
+				: 'Tu página «' . $label . '» ya existe y tiene cambios tuyos hechos a mano. Voy a guardar los textos nuevos para esa página, pero la página no se vuelve a armar: tus cambios hechos a mano se quedan como están.' );
 		}
 		if ( self::EDIT === $name && 'contact' === ( $input['action'] ?? '' ) && self::removed( $input ) ) {
 			return array( 'text' => 'Voy a actualizar tus datos en tu sitio y se van a quitar ' . implode( ', ', self::removed( $input ) ) . '.' . self::closing( Digitalisimo_AI_Site_Builder::affected( $input ), 'Lo demás se conserva' ) );

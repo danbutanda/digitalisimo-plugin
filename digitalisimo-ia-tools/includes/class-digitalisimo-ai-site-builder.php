@@ -1777,6 +1777,26 @@ final class Digitalisimo_AI_Site_Builder {
 		return array( 'ids' => $ids, 'site' => $site, 'create' => $create, 'live' => $live );
 	}
 
+	/** Los textos de Servicios al día con lo que ofrece el perfil (mismo orden; el texto de cada uno que sigue, intacto). */
+	public static function sync_offers( array $r, array $profile ) {
+		$norm  = function ( $v ) {
+			$v = trim( (string) $v );
+			return strtolower( function_exists( 'remove_accents' ) ? remove_accents( $v ) : $v );
+		};
+		$known = array();
+		foreach ( (array) ( $r['texts']['servicios']['items'] ?? array() ) as $item ) {
+			if ( is_array( $item ) ) {
+				$known[ $norm( $item['nombre'] ?? $item['titulo'] ?? '' ) ] = $item;
+			}
+		}
+		$items = array();
+		foreach ( (array) $profile['offers'] as $offer ) {
+			$items[] = array_merge( array( 'nombre' => $offer, 'texto' => '' ), array_intersect_key( (array) ( $known[ $norm( $offer ) ] ?? array() ), array_flip( array( 'texto', 'precio' ) ) ), array( 'nombre' => $offer ) );
+		}
+		$r['texts']['servicios']['items'] = $items;
+		return $r;
+	}
+
 	/**
 	 * Aplica una corrección sobre lo ya creado (sin rehacer lo demás). Acciones: colors, fonts, add_page, text, image,
 	 * rebuild, contact. Una página con cambios a mano no se pisa: queda como está y se dice.
@@ -1874,6 +1894,14 @@ final class Digitalisimo_AI_Site_Builder {
 						}
 					}
 					$profile = Digitalisimo_AI_Site_Profile::save( $fields );
+					if ( array_key_exists( 'offers', $fields ) ) {
+						// Lo que ofrece manda en Servicios y en la portada: los textos de cada servicio que sigue se
+						// conservan, los nuevos entran sin texto inventado y los que se quitaron dejan de verse.
+						$r = self::sync_offers( $r, $profile );
+						if ( isset( $r['pages']['servicios'] ) ) {
+							$redo[] = 'servicios';
+						}
+					}
 					foreach ( array( 'contacto', 'citas', 'inicio', 'preguntas', 'nosotros' ) as $k ) {
 						if ( isset( $r['pages'][ $k ] ) ) {
 							if ( 'preguntas' === $k ) {

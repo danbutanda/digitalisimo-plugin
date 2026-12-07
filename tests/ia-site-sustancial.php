@@ -12,7 +12,14 @@
  *       si el diseño mostrara menos fotos, lo dice ANTES;
  *   S4  un rediseño sobre una portada con 6 fotos de servicios conserva las 6 (y los testimonios y la foto de la
  *       presentación no se quedan fuera en ninguna forma);
- *   S5  la guía va en la descripción de site-edit (cabe sin cortarse), no en las instrucciones.
+ *   S5  la guía va en la descripción de site-edit (cabe sin cortarse), no en las instrucciones;
+ *   S6  (revisión) un borrador y algo sustancial en el MISMO turno: el borrador corre y lo sustancial sale con su
+ *       tarjeta (no queda «no se propuso»);
+ *   S7  unos datos que quitan servicios, testimonios o equipo piden tarjeta llegue la lista como llegue (texto con
+ *       saltos de línea, null, «») y por contenido: reemplazar o duplicar uno también;
+ *   S8  confirmado, la portada y Servicios muestran exactamente los servicios que quedan (los textos se sincronizan);
+ *   S9  colores y rediseño en el mismo turno: la tarjeta del rediseño dice los colores NUEVOS pedidos;
+ *   S10 «agregar» una página que ya existe con cambios a mano pide tarjeta y dice lo que de verdad pasa.
  * Uso: php tests/ia-site-sustancial.php
  */
 namespace {
@@ -335,6 +342,79 @@ namespace {
 	check( '' === $draft( $less ), 'S2: unos datos que QUITAN servicios piden tarjeta' );
 	$t = (string) ( Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::EDIT ], $less, 'write' )['text'] ?? '' );
 	check( false !== strpos( $t, 'se van a quitar 2 de tus 4 servicios' ), 'S2: y la tarjeta dice cuántos se quitan (' . $t . ')' );
+
+	/* ---------------- S6: un borrador y algo sustancial en el mismo turno ---------------- */
+	$r     = $build( $base );
+	$tn    = Digitalisimo_AI_Assistant_Tools::tool_name( $W::EDIT );
+	$turn  = function ( array $inputs, $message ) use ( $route, $req, $tn ) {
+		$calls = array();
+		foreach ( $inputs as $i => $input ) {
+			$calls[] = array( 'id' => 'toolu_t' . $i . wp_rand( 1, 99999 ), 'name' => $tn, 'input' => $input );
+		}
+		$GLOBALS['script'] = array( array( 'text' => 'Va.', 'calls' => $calls ), 'Listo.' );
+		$res = $route( 'rest_message', $req( array( 'message' => $message ) ) );
+		return $res instanceof WP_REST_Response ? $res->data['events'] : array();
+	};
+	$blue = array( 'action' => 'colors', 'colors' => array( 'primary' => '#1D4ED8', 'secondary' => '#6D28D9', 'accent' => '#10B981' ) );
+	$ev   = $turn( array( array( 'action' => 'add_page', 'page' => 'precios' ), $blue ), 'agrega precios y cambia los colores a azul, morado y verde' );
+	$conf = $of( $ev, 'confirm' );
+	check( 1 === count( $conf ) && 'colors' === ( $conf[0]['action']['call']['input']['action'] ?? $conf[0]['action']['input']['action'] ?? '' ) || ( 1 === count( $conf ) && false !== strpos( wp_json_encode( $conf[0], JSON_UNESCAPED_UNICODE ), 'colores de tu marca' ) ), 'S6: tras un borrador en el mismo turno, los colores salen con su tarjeta (' . count( $conf ) . ' tarjetas; ' . mb_substr( wp_json_encode( $of( $ev, 'tool' ), JSON_UNESCAPED_UNICODE ), 0, 400 ) . ')' );
+	check( ! empty( $B::get()['pages']['precios'] ), 'S6: y la página nueva (borrador) sí se hizo' );
+	check( false === strpos( wp_json_encode( $of( $ev, 'tool' ), JSON_UNESCAPED_UNICODE ), 'No se propuso' ), 'S6: nada queda como «no se propuso»' );
+
+	/* ---------------- S7: quitar servicios llegue como llegue ---------------- */
+	$r = $build( array_merge( $base, array( 'testimonials' => array( array( 'name' => 'Ana', 'text' => 'Muy buena atención.' ) ), 'team' => array( array( 'name' => 'Dra. Ruiz', 'role' => 'Médica general' ) ) ) ) );
+	foreach ( array(
+		'texto con saltos'        => array( 'offers' => "Consulta general\nControl de peso" ),
+		'null'                    => array( 'offers' => null ),
+		'vacío'                   => array( 'offers' => '' ),
+		'testimonios null'        => array( 'testimonials' => null ),
+		'equipo vacío'            => array( 'team' => '' ),
+		'reemplazar uno'          => array( 'offers' => array( 'Consulta general', 'Control de peso', 'Chequeo preventivo', 'Nutrición' ) ),
+		'duplicar uno'            => array( 'offers' => array( 'Consulta general', 'Consulta general', 'Control de peso', 'Chequeo preventivo' ) ),
+	) as $label => $prof ) {
+		check( '' === $draft( array( 'action' => 'contact', 'profile' => $prof ) ), "S7: «{$label}» quita algo: pide tarjeta" );
+	}
+	$t = (string) ( Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::EDIT ], array( 'action' => 'contact', 'profile' => array( 'offers' => array( 'Consulta general', 'Control de peso', 'Chequeo preventivo', 'Nutrición' ) ) ), 'write' )['text'] ?? '' );
+	check( false !== strpos( $t, 'Atención a domicilio' ), 'S7: la tarjeta dice cuál se quita (' . $t . ')' );
+	check( 'edit' === $draft( array( 'action' => 'contact', 'profile' => array( 'offers' => array( 'consulta general', 'Control de peso', 'Chequeo preventivo', 'Atención a domicilio', 'Nutrición' ) ) ) ), 'S7: agregar uno (mismos de antes) sigue sin tarjeta' );
+
+	/* ---------------- S8: confirmado, la portada muestra lo que quedó ---------------- */
+	$listed = function ( $page ) use ( $section ) {
+		$sec = wp_json_encode( $section( $B_pages = Digitalisimo_AI_Site_Builder::get()['pages'][ $page ], 'servicios' ), JSON_UNESCAPED_UNICODE );
+		return array_values( array_filter( array( 'Consulta general', 'Control de peso', 'Chequeo preventivo', 'Atención a domicilio' ), function ( $n ) use ( $sec ) { return false !== strpos( $sec, $n ); } ) );
+	};
+	check( 4 === count( $listed( 'inicio' ) ), 'S8: la portada arranca con los 4 servicios' );
+	$B::edit( array( 'action' => 'contact', 'profile' => array( 'offers' => array( 'Consulta general', 'Control de peso' ) ) ) );
+	check( array( 'Consulta general', 'Control de peso' ) === $listed( 'inicio' ), 'S8: la portada muestra sólo los 2 que quedan (' . implode( ', ', $listed( 'inicio' ) ) . ')' );
+	check( array( 'Consulta general', 'Control de peso' ) === $listed( 'servicios' ), 'S8: y la página Servicios también (' . implode( ', ', $listed( 'servicios' ) ) . ')' );
+	check( array( 'Consulta general', 'Control de peso' ) === array_column( (array) $B::get()['texts']['servicios']['items'], 'nombre' ), 'S8: los textos de Servicios quedan con el perfil' );
+
+	/* ---------------- S9: colores y rediseño en el mismo turno ---------------- */
+	$r    = $build( $base );
+	$ev   = $turn( array( array( 'action' => 'redesign' ), $blue ), 'cambia todo a un diseño moderno azul, morado y verde' );
+	$conf = $of( $ev, 'confirm' );
+	$all  = wp_json_encode( $conf, JSON_UNESCAPED_UNICODE );
+	$want = Digitalisimo_AI_Site_Look::brand_words( array( 'primary' => '#1D4ED8', 'secondary' => '#6D28D9', 'accent' => '#10B981' ) );
+	$redo = '';
+	foreach ( $conf as $c ) {
+		$j = wp_json_encode( $c, JSON_UNESCAPED_UNICODE );
+		if ( false !== strpos( $j, 'rehacer el diseño' ) ) {
+			$redo = $j;
+		}
+	}
+	check( 2 === count( $conf ) && '' !== $redo, 'S9: salen las dos tarjetas (' . count( $conf ) . ')' );
+	check( false !== strpos( $redo, $want ) && false === strpos( $redo, Digitalisimo_AI_Site_Look::brand_words( $P::palette( $P::get() ) ) ), 'S9: la del rediseño dice los colores nuevos (' . $want . '), no los de hoy (' . $redo . ')' );
+
+	/* ---------------- S10: «agregar» una página que ya existe con cambios a mano ---------------- */
+	$r = $build( $base );
+	update_post_meta( $r['pages']['nosotros'], '_elementor_data', '[{"id":"mano","elType":"container","elements":[]}]' );
+	$again = array( 'action' => 'add_page', 'page' => 'nosotros' );
+	check( '' === $draft( $again ) && $W::substantial( $again ), 'S10: es sustancial y pide tarjeta' );
+	$t = (string) ( Digitalisimo_AI_Assistant_Card::build( $catalog[ $W::EDIT ], $again, 'write' )['text'] ?? '' );
+	check( false !== strpos( $t, 'ya existe' ) && false !== strpos( $t, 'cambios tuyos hechos a mano' ) && false === strpos( $t, 'agregar una página' ), 'S10: la tarjeta dice que ya existe y qué pasa (' . $t . ')' );
+	$clean = $build( $base );
+	check( 'edit' === $draft( $again ) && ! $W::substantial( $again ), 'S10: la misma página limpia sigue sin tarjeta' );
 
 	/* ---------------- S5: la guía en la descripción, no en las instrucciones ---------------- */
 	$desc = (string) ( wp_get_ability( $W::EDIT ) ? wp_get_ability( $W::EDIT )->get_description() : '' );
