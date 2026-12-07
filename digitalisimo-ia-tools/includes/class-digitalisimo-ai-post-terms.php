@@ -64,7 +64,14 @@ final class Digitalisimo_AI_Post_Terms {
 	/** Número viejo => número nuevo de los términos recreados al deshacer (sin carga automática). */
 	const REMAP        = 'digitalisimo_ai_post_terms_remap';
 
+	/** @var bool El filtro de la clase de cada llamada ya está puesto. */
+	private static $hooked = false;
+
 	public static function register() {
+		if ( ! self::$hooked && function_exists( 'add_filter' ) ) {
+			self::$hooked = true;
+			add_filter( 'digitalisimo_ai_assistant_tool_kind', array( __CLASS__, 'kind' ), 10, 3 );
+		}
 		if ( ! function_exists( 'wp_register_ability' ) || ( function_exists( 'wp_has_ability' ) && wp_has_ability( self::NAME ) ) ) {
 			return;
 		}
@@ -160,13 +167,45 @@ final class Digitalisimo_AI_Post_Terms {
 		}
 		if ( in_array( $action, self::TERM_ACTIONS, true ) ) {
 			$plan = self::term_plan( $input );
-			return is_wp_error( $plan ) ? $plan : self::apply_term( $plan );
+			return is_wp_error( $plan ) ? $plan : ( isset( $plan['nothing'] ) ? self::unchanged( $plan ) : self::apply_term( $plan ) );
 		}
 		if ( 'update' !== $action ) {
 			return self::error( 'action', 'Esa acción no existe: usa search, update, edit_term, merge_term, delete_term o undo.' );
 		}
 		$plan = self::plan( $input );
-		return is_wp_error( $plan ) ? $plan : self::apply( $plan );
+		return is_wp_error( $plan ) ? $plan : ( isset( $plan['nothing'] ) ? self::unchanged( $plan ) : self::apply( $plan ) );
+	}
+
+	/**
+	 * «Ya está así» no es una falla (conversación real: pedir la categoría que la entrada ya tenía salía como error): el
+	 * plan lo marca con `nothing` y la herramienta responde bien, con `sin_cambios`, sin tocar nada.
+	 */
+	private static function nothing( $message ) {
+		return array( 'nothing' => (string) $message );
+	}
+
+	/** La respuesta de un cambio que ya estaba hecho. */
+	private static function unchanged( array $plan ) {
+		return array( 'ok' => true, 'sin_cambios' => true, 'mensaje' => $plan['nothing'] . ' No se cambió nada.' );
+	}
+
+	/**
+	 * En el Asistente, lo que ya está así corre como lectura (filtro `digitalisimo_ai_assistant_tool_kind`): ni tarjeta
+	 * ni «cambio», sólo la respuesta «sin cambios».
+	 */
+	public static function kind( $kind, $name = '', $input = null ) {
+		if ( self::NAME !== $name || ! is_array( $input ) || ! is_user_logged_in() || ! current_user_can( 'edit_posts' ) ) {
+			return $kind;
+		}
+		$action = (string) ( $input['action'] ?? '' );
+		if ( 'update' === $action ) {
+			$plan = self::plan( $input );
+		} elseif ( 'edit_term' === $action ) {
+			$plan = self::term_plan( $input );
+		} else {
+			return $kind;
+		}
+		return is_array( $plan ) && isset( $plan['nothing'] ) ? 'read' : $kind;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -355,7 +394,7 @@ final class Digitalisimo_AI_Post_Terms {
 			if ( '' === $author && ! $plan['taxes'] ) {
 				return self::error( 'nothing', 'Falta qué cambiar: el autor o las categorías y etiquetas.' );
 			}
-			return self::error( 'nothing', self::ucfirst( self::post_phrase( $post ) ) . ' ya está así: no hay nada que cambiar.' );
+			return self::nothing( self::ucfirst( self::post_phrase( $post ) ) . ' ya está así: no hay nada que cambiar.' );
 		}
 		return $plan;
 	}
@@ -525,7 +564,7 @@ final class Digitalisimo_AI_Post_Terms {
 		}
 		if ( in_array( $action, self::TERM_ACTIONS, true ) ) {
 			$plan = self::term_plan( $input );
-			return is_wp_error( $plan ) ? null : self::term_card( $plan );
+			return is_wp_error( $plan ) ? null : ( isset( $plan['nothing'] ) ? array( 'text' => $plan['nothing'], 'undo' => false ) : self::term_card( $plan ) );
 		}
 		if ( 'update' !== $action ) {
 			return null;
@@ -533,6 +572,9 @@ final class Digitalisimo_AI_Post_Terms {
 		$plan = self::plan( $input );
 		if ( is_wp_error( $plan ) ) {
 			return null;
+		}
+		if ( isset( $plan['nothing'] ) ) {
+			return array( 'text' => $plan['nothing'], 'undo' => false );
 		}
 		$put    = array();
 		$remove = array();
@@ -1070,7 +1112,7 @@ final class Digitalisimo_AI_Post_Terms {
 			}
 		}
 		if ( ! $changes ) {
-			return self::error( 'nothing', self::ucfirst( self::term_phrase( $tax, $term->name ) ) . ' ya está así: no hay nada que cambiar.' );
+			return self::nothing( self::ucfirst( self::term_phrase( $tax, $term->name ) ) . ' ya está así: no hay nada que cambiar.' );
 		}
 		$plan['changes'] = $changes;
 		return $plan;

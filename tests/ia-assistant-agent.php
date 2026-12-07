@@ -157,7 +157,7 @@ $last  = end( $small['messages'] );
 check( strlen( $json ) <= 130000 && false !== strpos( $json, '[resultado anterior recortado:' ) && 'tool' === $last['role'] && false === strpos( $last['content'], '[resultado anterior recortado' ), 'K3: cerca del límite, los resultados viejos se recortan con su marca y el del turno en curso va entero' );
 check( false !== strpos( $texts( $small ), 'purificador' ) && false !== strpos( $texts( $small ), '7500' ) && false !== strpos( $texts( $small ), 'fin de mes' ) && $paired( $small['messages'] ), 'K3: todo lo que dijo la persona sigue y cada llamada con su resultado' );
 $c2 = json_decode( Digitalisimo_AI_Assistant_History::compact( Digitalisimo_AI_Assistant_Tools::as_data( 'demo/big-read', array( 'status' => 'ok', 'data' => array( 'x' => str_repeat( 'á', 9000 ) ) ) ), 1500 ), true );
-check( is_array( $c2 ) && Digitalisimo_AI_Assistant_Tools::DATA_NOTICE === $c2['aviso'] && 'demo/big-read' === $c2['herramienta'] && 0 === strpos( $c2['recortado'], '[resultado anterior recortado: ' ), 'K3: un resultado compactado sigue siendo JSON, marcado como dato y dice cuánto se recortó' );
+check( is_array( $c2 ) && Digitalisimo_AI_Assistant_Tools::DATA_NOTICE === $c2['aviso'] && 'demo-big-read' === $c2['herramienta'] && 0 === strpos( $c2['recortado'], '[resultado anterior recortado: ' ), 'K3: un resultado compactado sigue siendo JSON, marcado como dato y dice cuánto se recortó' );
 // K4 Aun más justo: los turnos más viejos pasan a un resumen con todo lo que dijo la persona.
 remove_all_filters( 'digitalisimo_ai_assistant_context_chars' );
 add_filter( 'digitalisimo_ai_assistant_context_chars', function () { return 25000; } );
@@ -217,7 +217,9 @@ $c['pending'][0]['created'] = time() - 2 * HOUR_IN_SECONDS;
 Digitalisimo_AI_Assistant_History::save( $c );
 $GLOBALS['script'] = array( 'Vale.' );
 $ev = $events( Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'sí', 'conversation' => $cv ) ) ) );
-check( 1 === count( $GLOBALS['created_notes'] ) && 'cancelled' === $of( $ev, 'tool' )[0]['message']['status'], 'Y4: una acción caducada no se ejecuta con «sí»' );
+$c = Digitalisimo_AI_Assistant_History::get( $cv, 1 );
+check( 1 === count( $GLOBALS['created_notes'] ) && ! $of( $ev, 'tool' ) && 1 === count( $of( $ev, 'confirm' ) ) && 1 === count( $c['pending'] ) && (int) $c['pending'][0]['created'] >= time() - 5, 'Y4: una acción caducada no se ejecuta con «sí»: se vuelve a proponer con otra tarjeta (tests/ia-assistant-fallas.php F12)' );
+$events( Digitalisimo_AI_Assistant::rest_confirm( $req( array( 'conversation' => $cv, 'action' => $c['pending'][0]['id'], 'decision' => 'deny' ) ) ) );
 // Y5 Sin permiso: «sí» no salta el permiso de la ability.
 $ev = $fresh( array( $call( 'demo-create-note', array( 'title' => 'Sin permiso' ) ) ), 'crea sin permiso' );
 $cp = $ev[0]['id'];

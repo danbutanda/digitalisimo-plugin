@@ -305,6 +305,13 @@ final class Digitalisimo_AI_Assistant_History {
 		}
 		$flags   = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
 		$decoded = json_decode( $content, true );
+		if ( is_array( $decoded ) && Digitalisimo_AI_Assistant_Tools::is_tree( $decoded['datos'] ?? null ) ) {
+			// La estructura de una página: sus secciones de primer nivel con sus ids, nunca cortada a la mitad.
+			$tree = Digitalisimo_AI_Assistant_Tools::tree_data( $decoded, $bytes );
+			if ( '' !== $tree ) {
+				return $tree;
+			}
+		}
 		$payload = array( 'tipo' => 'resultado_de_herramienta', 'aviso' => Digitalisimo_AI_Assistant_Tools::DATA_NOTICE );
 		$data    = $content;
 		if ( is_array( $decoded ) ) {

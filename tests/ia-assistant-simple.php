@@ -117,7 +117,9 @@ foreach ( $abilities as $file ) {
 	preg_match( "/'destructive'\\s*=>\\s*(true|false)/", $src, $de );
 	$ann  = array( 'readonly' => 'true' === $ro[1] ) + ( $de ? array( 'destructive' => 'true' === $de[1] ) : array() );
 	$kind = $T::kind( array( 'name' => $id[1], 'schema' => array(), 'annotations' => $ann, 'label' => $id[1] ), array() );
-	check( $ann['readonly'] ? 'read' === $kind : 'read' !== $kind, "S1: constructor · {$id[1]} (" . ( $ann['readonly'] ? 'lee' : 'escribe' ) . ", clase {$kind})" );
+	// La vista previa se anota como escritura pero no cambia nada que se vea: es lectura a propósito (READ_TOOLS).
+	$reads = $ann['readonly'] || in_array( $id[1], $T::READ_TOOLS, true );
+	check( $reads ? 'read' === $kind : 'read' !== $kind, "S1: constructor · {$id[1]} (" . ( $ann['readonly'] ? 'lee' : 'escribe' ) . ", clase {$kind})" );
 	++$seen;
 }
 check( $seen >= 18, "S1: se revisaron las abilities del constructor ({$seen})" );

@@ -240,7 +240,7 @@ final class Digitalisimo_AI_Assistant_Model {
 	 * @return array|WP_Error
 	 */
 	public static function chat( array $target, $system, array $messages, array $tools ) {
-		$pre = apply_filters( 'digitalisimo_ai_assistant_pre_model', null, array( 'provider' => $target['provider'], 'model' => $target['model'], 'system' => self::system_text( $system ), 'system_parts' => is_array( $system ) ? $system : array( 'fixed' => (string) $system ), 'messages' => $messages, 'tools' => $tools ) );
+		$pre = apply_filters( 'digitalisimo_ai_assistant_pre_model', null, array( 'provider' => $target['provider'], 'model' => $target['model'], 'effort' => (string) ( $target['turn_effort'] ?? '' ), 'system' => self::system_text( $system ), 'system_parts' => is_array( $system ) ? $system : array( 'fixed' => (string) $system ), 'messages' => $messages, 'tools' => $tools ) );
 		if ( null !== $pre ) {
 			return self::normalize( $pre );
 		}

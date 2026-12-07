@@ -507,4 +507,19 @@ $new   = $by( 'Talleres' );
 $links = array_filter( menu_items( $menu ), function ( $p ) use ( $new ) { return $new && (string) $new->term_id === get_post_meta( $p->ID, '_menu_item_object_id' ); } );
 check( 1 === count( $links ) && array( 'Talleres' ) === $names( $t1 ), 'M19: al repetir el deshacer queda un solo enlace en el menú y la entrada de regreso: ' . count( $links ) );
 
+/* ---------------- M20: «ya está así» no es una falla ---------------- */
+$gastro = make_term( 'Gastronomía', 'category', 0, 'gastronomia' );
+$p20    = $post( 'Ruta de tacos', array( $gastro ) );
+$log20  = count( Digitalisimo_AI_Post_Terms::entries() );
+$asked  = $ask( array( 'action' => 'update', 'post' => 'Ruta de tacos', 'terms' => array( array( 'taxonomy' => 'categoría', 'mode' => 'add', 'names' => array( 'Gastronomía' ) ) ) ), 'ponle la categoría Gastronomía' );
+$got    = $sent();
+check( ! $asked['card'] && 'ok' === ( $asked['tool']['status'] ?? '' ) && 'ok' === ( $got['estado'] ?? '' ) && true === ( $got['datos']['sin_cambios'] ?? null ) && false !== strpos( (string) ( $got['datos']['mensaje'] ?? '' ), 'ya está así' ) && ! isset( $got['motivo'] ), 'M20: pedir lo que la entrada ya tiene responde bien, «sin cambios», sin tarjeta ni falla: ' . json_encode( array( $asked['tool'], $got ), JSON_UNESCAPED_UNICODE ) );
+check( array( 'Gastronomía' ) === $names( $p20 ) && $log20 === count( Digitalisimo_AI_Post_Terms::entries() ), 'M20: y no cambia nada (ni queda un cambio que deshacer)' );
+$asked = $ask( array( 'action' => 'edit_term', 'taxonomy' => 'categoría', 'term' => 'Gastronomía', 'new_name' => 'Gastronomía' ), 'renómbrala Gastronomía' );
+$got   = $sent();
+check( ! $asked['card'] && 'ok' === ( $asked['tool']['status'] ?? '' ) && true === ( $got['datos']['sin_cambios'] ?? null ), 'M20: renombrarla con el mismo nombre, igual: ' . json_encode( $asked['tool'], JSON_UNESCAPED_UNICODE ) );
+$direct = wp_get_ability( 'digitalisimo-ia/post-terms' )->execute( array( 'action' => 'update', 'post_id' => $p20, 'terms' => array( array( 'taxonomy' => 'categoría', 'mode' => 'add', 'names' => array( 'Gastronomía' ) ) ) ) );
+check( is_array( $direct ) && true === ( $direct['sin_cambios'] ?? null ), 'M20: por el MCP, también una respuesta «sin cambios» (no un error)' );
+check( is_wp_error( Digitalisimo_AI_Post_Terms::permission( array( 'action' => 'update', 'post_id' => $p20 ) ) ), 'M20: sin decir qué cambiar sigue siendo un error' );
+
 echo "OK ia-assistant-terminos: {$checks} comprobaciones\n";

@@ -383,7 +383,10 @@ final class Digitalisimo_AI_Assistant {
 						return;
 					}
 					if ( true === $typed ) {
-						$action             = self::resolve( $conv, 0, true, $emit );
+						$action = self::resolve( $conv, 0, true, $emit );
+						if ( ! empty( $action['reproposed'] ) ) {
+							return; // Caducada y vuelta a proponer: la persona la confirma otra vez en su tarjeta.
+						}
 						$conv['messages'][] = Digitalisimo_AI_Assistant_History::message( 'user', array( 'text' => $text ) );
 						Digitalisimo_AI_Assistant_History::save( $conv );
 						if ( empty( $action['shortcut'] ) ) {
@@ -476,7 +479,13 @@ final class Digitalisimo_AI_Assistant {
 		$catalog = Digitalisimo_AI_Assistant_Tools::catalog();
 		$entry   = $catalog[ $action['call']['ability'] ] ?? null;
 		if ( (int) $action['created'] < time() - self::PENDING_TTL ) {
-			$result = array( 'status' => 'cancelled', 'error' => 'La confirmación caducó; no se hizo nada.' );
+			// Caducada: si la persona la aprueba y el documento sigue igual, se vuelve a proponer (tarjeta nueva, con la
+			// simulación de ahora); si cambió, no se hace nada.
+			$again = $approve && $entry ? self::repropose( $conv, $index, $entry, $emit ) : null;
+			if ( is_array( $again ) ) {
+				return $again;
+			}
+			$result = array( 'status' => 'cancelled', 'error' => $approve && $entry ? 'La confirmación caducó y lo que iba a cambiar ya no es igual que cuando te lo propuse; no se hizo nada. Si todavía lo quiere, vuelve a proponerlo con lo que tiene ahora.' : 'La confirmación caducó; no se hizo nada.' );
 		} elseif ( ! $approve ) {
 			$result = array( 'status' => 'cancelled', 'error' => 'La persona canceló la acción; no se hizo nada.' );
 		} elseif ( ! $entry ) {
@@ -501,6 +510,34 @@ final class Digitalisimo_AI_Assistant {
 		array_splice( $conv['pending'], $index, 1 );
 		self::tool_result( $conv, $action['call'], $result, $action['kind'], $emit, $action['label'] ?? '' );
 		return $action;
+	}
+
+	/**
+	 * Vuelve a proponer una acción caducada (PENDING_TTL) que la persona aprobó: sólo si el documento al que apunta
+	 * sigue igual que al proponerla (Tools::doc_hash(); una acción guardada sin huella que apunta a un documento no se
+	 * puede comprobar, así que no). Queda pendiente con otra tarjeta (otro id, la hora de ahora, la simulación y la frase
+	 * de ahora) y nada se ejecuta: la persona la confirma otra vez.
+	 *
+	 * @return array|null La acción vuelta a proponer (con `reproposed`), o null si no se puede.
+	 */
+	private static function repropose( array &$conv, $index, array $entry, callable $emit ) {
+		$action = $conv['pending'][ $index ];
+		$input  = $action['call']['input'] ?? array();
+		$now    = Digitalisimo_AI_Assistant_Tools::doc_hash( $input );
+		$before = array_key_exists( 'doc', $action ) ? (string) $action['doc'] : null;
+		if ( ( null === $before && '' !== $now ) || ( null !== $before && ! hash_equals( $before, $now ) ) || 'missing' === $now ) {
+			return null;
+		}
+		$raw                  = null;
+		$action['id']         = 'act' . strtolower( wp_generate_password( 16, false, false ) );
+		$action['created']    = time();
+		$action['doc']        = $now;
+		$action['simulation'] = Digitalisimo_AI_Assistant_Tools::simulate( $entry, $input, $conv['id'], $raw );
+		$action['card']       = Digitalisimo_AI_Confirm::seal( $entry['name'], $input, Digitalisimo_AI_Assistant_Card::build( $entry, $input, $action['kind'], $raw ) );
+		$conv['pending'][ $index ] = $action;
+		self::notice( $conv, $emit, 'Esa confirmación había caducado. Revisé que nada cambió desde entonces y te la vuelvo a mostrar: confírmala otra vez si sigue siendo lo que quieres.', 'info' );
+		$emit( array( 'type' => 'confirm', 'action' => self::action_view( $action, $entry ) ) );
+		return $action + array( 'reproposed' => true );
 	}
 
 	/**
@@ -799,6 +836,18 @@ final class Digitalisimo_AI_Assistant {
 				// Cada llamada al modelo queda en la bitácora con sus tokens (lo leído de la caché, lo escrito y lo demás).
 				Digitalisimo_AI_Assistant_Tools::log_usage( $target, $reply['usage'] ?? array(), (int) $conv['id'] );
 			}
+			// Cortada por el tope de salida (conversación real: una landing entera en una sola llamada se cortó y se
+			// descartó): el mismo paso UNA vez más, con menos esfuerzo y la nota de armar por secciones. Si vuelve a
+			// cortarse, el aviso de siempre.
+			if ( ! is_wp_error( $reply ) && ! empty( $reply['truncated'] ) && Digitalisimo_AI_Assistant_Guard::spend( get_current_user_id() ) ) {
+				$emit( array( 'type' => 'status', 'text' => 'Lo armo por partes…' ) );
+				$shorter = self::shorter_target( $target );
+				$again   = Digitalisimo_AI_Assistant_Model::chat( $shorter, self::shorter_system( $system ), $messages, $tools );
+				if ( ! is_wp_error( $again ) ) {
+					Digitalisimo_AI_Assistant_Tools::log_usage( $shorter, $again['usage'] ?? array(), (int) $conv['id'] );
+					$reply = $again;
+				}
+			}
 			if ( is_wp_error( $reply ) ) {
 				// Sin saldo de IA de DIGITALÍSIMO, el aviso lleva el botón «Recargar saldo» (tono `credits`).
 				self::notice( $conv, $emit, $reply->get_error_message(), class_exists( 'Digitalisimo_AI_Credits' ) ? Digitalisimo_AI_Credits::tone( $reply ) : 'error' );
@@ -854,6 +903,29 @@ final class Digitalisimo_AI_Assistant {
 			}
 		}
 		self::notice( $conv, $emit, 'El asistente llegó al límite de pasos de este turno; escribe para seguir.', 'info' );
+	}
+
+	/** La nota del reintento tras una respuesta cortada por larga (sólo en ese reintento, al final de las instrucciones). */
+	const SHORTER_NOTE = 'Nota del sistema: tu respuesta anterior se cortó por larga y no se usó. Arma por secciones: una llamada por sección con mode: append sobre el mismo borrador, y texto corto.';
+
+	/** La IA del reintento tras un corte por tope de salida: el mismo modelo, con esfuerzo `medium` si traía más. */
+	public static function shorter_target( array $target ) {
+		$order  = Digitalisimo_AI_Assistant_Model::EFFORTS;
+		$effort = (string) ( $target['turn_effort'] ?? Digitalisimo_AI_Assistant_Model::EFFORT );
+		$at     = array_search( $effort, $order, true );
+		if ( false === $at || $at > array_search( 'medium', $order, true ) ) {
+			$target['turn_effort'] = 'medium';
+		}
+		return $target;
+	}
+
+	/** Las instrucciones del reintento: las mismas, con SHORTER_NOTE al final de la parte variable (fuera de la caché). */
+	public static function shorter_system( $system ) {
+		if ( is_array( $system ) ) {
+			$system['variable'] = trim( (string) ( $system['variable'] ?? '' ) . "\n" . self::SHORTER_NOTE );
+			return $system;
+		}
+		return trim( (string) $system . "\n\n" . self::SHORTER_NOTE );
 	}
 
 	/**
@@ -982,7 +1054,7 @@ final class Digitalisimo_AI_Assistant {
 				self::tool_result( $conv, $call, array( 'status' => 'error', 'error' => 'La entrada de esta acción no se puede mostrar para confirmarla; no se propone.' ), $kind, $emit, $entry['label'] );
 				continue;
 			}
-			$action = array( 'id' => 'act' . strtolower( wp_generate_password( 16, false, false ) ), 'call' => $call, 'kind' => $kind, 'label' => $entry['label'], 'created' => time(), 'simulation' => null, 'shortcut' => (bool) $shortcut, 'after_read' => (bool) $read );
+			$action = array( 'id' => 'act' . strtolower( wp_generate_password( 16, false, false ) ), 'call' => $call, 'kind' => $kind, 'label' => $entry['label'], 'created' => time(), 'simulation' => null, 'shortcut' => (bool) $shortcut, 'after_read' => (bool) $read, 'doc' => Digitalisimo_AI_Assistant_Tools::doc_hash( $call['input'] ) );
 			if ( 'edited' === $redo ) {
 				// Un borrador propio que la persona retocó a mano: rehacerlo encima lo aprueba ella.
 				$action['edited'] = true;
@@ -1096,7 +1168,10 @@ final class Digitalisimo_AI_Assistant {
 		if ( isset( $facts['unknown'][ $entry['name'] ] ) ) {
 			return 'No se repitió: esta misma acción quedó con resultado desconocido en este turno. Primero lee el estado real con una consulta; si ya se aplicó, díselo a la persona; si no, avísale en una frase y espera a que te diga qué hacer.';
 		}
-		if ( ! $draft && $facts['drafted'] && (bool) apply_filters( 'digitalisimo_ai_assistant_hold_after_draft', true, $entry['name'], is_array( $input ) ? $input : array() ) ) {
+		// Un cambio sobre el borrador que esta conversación creó (su SEO, su imagen, su vista previa) es parte de lo pedido:
+		// sigue con su tarjeta (conversación real: «No se propuso» al ponerle la descripción para Google a la landing nueva).
+		$on_own = is_array( $input ) && is_numeric( $input['post_id'] ?? null ) && in_array( (int) $input['post_id'], array_map( 'intval', (array) ( $conv['drafts'] ?? array() ) ), true );
+		if ( ! $draft && ! $on_own && $facts['drafted'] && (bool) apply_filters( 'digitalisimo_ai_assistant_hold_after_draft', true, $entry['name'], is_array( $input ) ? $input : array() ) ) {
 			return 'No se propuso: en este turno la persona pidió el borrador, no este cambio. Si es importante, díselo una sola vez en una frase llana y pregúntale si lo quiere (p. ej. «¿Quieres que ponga el precio de oferta en la tienda?»); no vuelvas a llamar a la herramienta hasta que te lo pida.';
 		}
 		return '';

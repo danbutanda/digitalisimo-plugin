@@ -365,7 +365,10 @@ $c = Digitalisimo_AI_Assistant_History::get( $conv_id, 1 );
 $c['pending'][0]['created'] = time() - 2 * HOUR_IN_SECONDS;
 Digitalisimo_AI_Assistant_History::save( $c );
 $ev = $events( Digitalisimo_AI_Assistant::rest_confirm( $req( array( 'conversation' => $conv_id, 'action' => $c['pending'][0]['id'], 'decision' => 'approve' ) ) ) );
-check( array() === $GLOBALS['executed'] && 'cancelled' === $of( $ev, 'tool' )[0]['message']['status'], 'Una confirmación caducada no ejecuta' );
+$again = $of( $ev, 'confirm' )[0]['action']['id'] ?? '';
+check( array() === $GLOBALS['executed'] && ! $of( $ev, 'tool' ) && '' !== $again && $again !== $c['pending'][0]['id'], 'Una confirmación caducada no ejecuta: se vuelve a proponer con otra tarjeta (tests/ia-assistant-fallas.php F12)' );
+$ev = $events( Digitalisimo_AI_Assistant::rest_confirm( $req( array( 'conversation' => $conv_id, 'action' => $again, 'decision' => 'deny' ) ) ) );
+check( array() === $GLOBALS['executed'] && 'cancelled' === $of( $ev, 'tool' )[0]['message']['status'], 'Y la nueva se puede cancelar' );
 
 // L8 atajos sin modelo.
 $calls_before = count( $GLOBALS['model_calls'] );
@@ -676,7 +679,8 @@ check( array() === $bad, 'M6: OpenAI nunca recibe un assistant sin contenido ni 
 $p = Digitalisimo_AI_Assistant_Model::parse( 'openai', array( 'choices' => array( array( 'finish_reason' => 'length', 'message' => array( 'content' => null, 'tool_calls' => array( array( 'id' => 'c', 'function' => array( 'name' => 'demo-create-note', 'arguments' => '{"title":"cor' ) ) ) ) ) ) ) );
 check( true === $p['truncated'] && true === Digitalisimo_AI_Assistant_Model::parse( 'anthropic', array( 'stop_reason' => 'max_tokens', 'content' => array() ) )['truncated'], 'B9: se nota cuando la respuesta llega cortada' );
 $GLOBALS['executed'] = array();
-$GLOBALS['script'] = array( array( 'calls' => array( array( 'id' => 'v9', 'name' => 'demo-read-note', 'input' => array() ) ), 'truncated' => true ) );
+// Cortada dos veces (el reintento con esfuerzo medium también; tests/ia-assistant-fallas.php F1).
+$GLOBALS['script'] = array( array( 'calls' => array( array( 'id' => 'v9', 'name' => 'demo-read-note', 'input' => array() ) ), 'truncated' => true ), array( 'calls' => array( array( 'id' => 'v9b', 'name' => 'demo-read-note', 'input' => array() ) ), 'truncated' => true ) );
 $ev = $events( Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'Algo largo', 'conversation' => $cv ) ) ) );
 check( array() === $GLOBALS['executed'] && ! $of( $ev, 'confirm' ) && false !== strpos( $of( $ev, 'message' )[0]['message']['text'], 'cortada' ), 'B9: de una respuesta cortada no se ejecuta ni se propone nada' );
 $GLOBALS['script'] = array( 'Sigo.' );

@@ -196,6 +196,7 @@ namespace {
 	$GLOBALS['meta'][ $kit ]['_elementor_page_settings'] = array( 'system_colors' => array( array( '_id' => 'primary', 'title' => 'Primary', 'color' => '#6EC1E4' ) ) );
 	$GLOBALS['options']['digitalisimo_integrations_options'] = array( 'seo_organization_email' => 'seo@otro.mx', 'seo_title_home' => '' );
 	$before = array( $GLOBALS['options']['blogname'], $GLOBALS['options']['show_on_front'], $GLOBALS['theme_mods'] ?? array(), $GLOBALS['meta'][ $kit ], $GLOBALS['options']['digitalisimo_integrations_options'] );
+	check( false === $W::ability_profile()['creado_con_asistente'], 'W9: antes de crearlo, site-profile dice que el sitio no se hizo con «Crear mi sitio»' );
 	$s = $B::run_all( false );
 	check( ! is_wp_error( $s ) && $s['done'] && 'ready' === $s['status'], 'W4: el sitio queda listo' );
 	check( 0 === count( $GLOBALS['model_calls'] ), 'W4: sin IA no se llama al modelo' );
@@ -375,6 +376,7 @@ namespace {
 	check( false !== strpos( $ctx, '«Inicio» (page inicio, número ' . $r['pages']['inicio'] ) && false !== strpos( $ctx, 'Todavía no está publicado' ) && false !== strpos( $ctx, 'con cambios a mano' ), 'W9: el Asistente sabe qué creó y en qué estado está' );
 	$info = $W::ability_profile();
 	check( $W::url() === $info['wizard_url'] && 'Plomería Hidalgo' === $info['perfil']['nombre'] && isset( $info['fotos']['inicio'] ), 'W9: el perfil, lo creado, las piezas con foto y el enlace de «Crear mi sitio»' );
+	check( true === $info['creado_con_asistente'] && false !== strpos( $catalog[ $W::PROFILE ]['description'], 'creado_con_asistente' ) && false !== strpos( $catalog[ $W::EDIT ]['description'], 'creado_con_asistente es false: sólo modernize' ), 'W9: site-profile dice que el sitio se hizo con «Crear mi sitio», y la corrección sabe qué hacer si no' );
 	check( false !== strpos( wp_json_encode( Digitalisimo_AI_Assistant::config() ), 'digitalisimo-site-wizard' ), 'W9: la bienvenida del Asistente ofrece «Crear mi sitio»' );
 
 	/* ---------------- W7: publicar todo ---------------- */

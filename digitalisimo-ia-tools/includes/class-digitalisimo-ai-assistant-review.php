@@ -542,6 +542,12 @@ final class Digitalisimo_AI_Assistant_Review {
 		// nombre de cada dato antes de recortar.
 		$decoded    = json_decode( (string) $content, true );
 		$tool       = is_array( $decoded ) ? (string) ( $decoded['herramienta'] ?? '' ) : '';
+		// `herramienta` es el nombre de la herramienta (digitalisimo-ia-menus); en conversaciones de antes, el de la ability.
+		foreach ( array_keys( self::OWN_READABLE ) as $own ) {
+			if ( Digitalisimo_AI_Assistant_Tools::tool_name( $own ) === $tool ) {
+				$tool = $own;
+			}
+		}
 		self::$tool = isset( self::OWN_READABLE[ $tool ] ) ? $tool : '';
 		try {
 			$masked = self::mask_string( (string) $content );
