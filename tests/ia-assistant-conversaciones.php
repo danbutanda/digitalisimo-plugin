@@ -23,8 +23,10 @@
  *       también recortado), claves en español, con acentos, etiquetas de formulario, listas, meta_data y `_billing_*`,
  *       nombres en el texto libre, formatos que esquivaban (NBSP, %40, arroba, RFC con guiones, CVV, nacimiento, IPv6),
  *       título sin correo a medias, list/stats en la bitácora, falla cerrada, caché de meta y from/to en la consulta.
+ *   R15 segunda revisión: la regla sale del nombre original del dato, nombres junto a números, plugins, menús,
+ *       productos y entradas legibles, «clave:» con versión, residuales baratos y documentación honesta.
  * R1–R8 fallan con el código de main 25c87c7d (IA Tools 1.0.100); R9, con d3337fdc; R10–R14 y los R7 de list/stats,
- * con 1f62b839. Uso: php tests/ia-assistant-conversaciones.php
+ * con 1f62b839; R15, con 440d94e1. Uso: php tests/ia-assistant-conversaciones.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
 $root = dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/';
@@ -582,5 +584,93 @@ if ( class_exists( $R ) && method_exists( $R, 'query_args' ) ) {
 }
 $dq = $json( $args['date_query'] ?? null );
 check( false !== strpos( $dq, 'post_modified_gmt' ) && false !== strpos( $dq, 'post_date_gmt' ) && false !== strpos( $dq, '2026-12-01' ) && 2 === (int) ( $args['author'] ?? 0 ), 'R14: from/to van en la consulta (date_query) antes del tope: ' . $json( $args ) );
+
+/* ---------------- R15: segunda revisión crítica (2026-12-06) ---------------- */
+// 1) La regla sale del nombre ORIGINAL del dato aunque el nombre mostrado cambie («Domicilio Fiscal» → iniciales).
+$r15 = class_exists( $R ) ? $R::mask_deep(
+	array(
+		'Domicilio Fiscal'    => 'Olmo sin número Tlacotalpan',
+		'Password Actual'     => 'gatitoazul',
+		'Colonia O Barrio'    => 'Las Flores',
+		'Lugar De Nacimiento' => 'Cosamaloapan',
+		'Celular Personal'    => '22-9',
+		'Número De Tarjeta'   => '4111111111119999',
+		'Clabe Interbancaria' => '002180700123456789',
+		'Rfc Del Cliente'     => 'QUZA8501',
+	)
+) : array();
+$raw15 = $json( $r15 );
+foreach ( array( 'Olmo', 'Tlacotalpan', 'gatitoazul', 'Flores', 'Cosamaloapan', '22-9', '411111', '0021807', 'QUZA' ) as $secret ) {
+	check( false === strpos( $raw15, $secret ), 'R15: con el nombre del dato con mayúsculas, «' . $secret . '» no sale en claro: ' . $raw15 );
+}
+check( array_key_exists( 'Domicilio Fiscal', $r15 ) && array_key_exists( 'Número De Tarjeta', $r15 ), 'R15: el nombre de un campo personal se muestra tal cual (no es una persona): ' . $raw15 );
+
+// 2) La excepción de productos sólo con un modelo pegado (500W, X200), no con cualquier número.
+foreach ( array( 'Pedido #1001 Juan Pérez García $1,499', 'Juan Pérez García 45 años', 'María López 2 pedidos', 'entregar a Juan Pérez García 3 de diciembre', 'pedido de Juan Pérez García de Hidalgo 45 Saltillo' ) as $text ) {
+	$out = $mask( $text );
+	check( ! preg_match( '/Juan|Pérez|García|María|López/u', $out ), 'R15: un nombre junto a un número se enmascara: «' . $out . '»' );
+}
+foreach ( array( 'Taladro Bosch 500W', 'Lijadora Makita X200 nueva', 'iPhone 15 Pro Max' ) as $text ) {
+	check( $text === $mask( $text ), 'R15: un modelo pegado sigue siendo producto: «' . $mask( $text ) . '»' );
+}
+
+// 3) Lo que claramente no es una persona se lee: plugins, menús, productos, entradas y el nombre del sitio.
+$things = class_exists( $R ) ? $R::mask_deep(
+	array(
+		'plugins'   => array( array( 'name' => 'WooCommerce Subscriptions Pro', 'slug' => 'woocommerce', 'status' => 'active', 'version' => '9.0' ) ),
+		'menus'     => array( array( 'id' => 3, 'name' => 'Menú Principal Superior', 'slug' => 'principal', 'items' => array( array( 'title' => 'Nuestros Servicios Profesionales', 'url' => '/servicios/', 'menu_item_parent' => 0 ) ) ) ),
+		'products'  => array( array( 'id' => 9, 'name' => 'Taladro Bosch Profesional', 'sku' => 'TB-1', 'price' => '10', 'description' => 'Escribe a zq@ejemplo.mx' ) ),
+		'post'      => array( 'id' => 5, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Cómo Elegir Un Calentador Solar', 'title' => array( 'rendered' => 'Cómo Elegir Un Calentador Solar' ) ),
+		'site_name' => 'Ferretería Hernández Ruiz',
+		'term'      => array( 'term_id' => 4, 'taxonomy' => 'category', 'name' => 'Herramientas Eléctricas Profesionales', 'contact' => 'Juan Pérez García' ),
+	)
+) : array();
+$keep15 = array(
+	'plugin'            => array( $things['plugins'][0]['name'] ?? null, 'WooCommerce Subscriptions Pro' ),
+	'menú'              => array( $things['menus'][0]['name'] ?? null, 'Menú Principal Superior' ),
+	'elemento de menú'  => array( $things['menus'][0]['items'][0]['title'] ?? null, 'Nuestros Servicios Profesionales' ),
+	'producto'          => array( $things['products'][0]['name'] ?? null, 'Taladro Bosch Profesional' ),
+	'título de entrada' => array( $things['post']['post_title'] ?? null, 'Cómo Elegir Un Calentador Solar' ),
+	'título renderizado' => array( $things['post']['title']['rendered'] ?? null, 'Cómo Elegir Un Calentador Solar' ),
+	'nombre del sitio'  => array( $things['site_name'] ?? null, 'Ferretería Hernández Ruiz' ),
+	'categoría'         => array( $things['term']['name'] ?? null, 'Herramientas Eléctricas Profesionales' ),
+	'correo en un producto' => array( $things['products'][0]['description'] ?? null, 'Escribe a z***@e***.mx' ),
+);
+foreach ( $keep15 as $name => $pair ) {
+	check( $pair[1] === $pair[0], 'R15: se lee ' . $name . ': ' . $json( $pair[0] ) . ' (se esperaba ' . $json( $pair[1] ) . ')' );
+}
+check( false === strpos( $json( $things ), 'Juan Pérez' ), 'R15: un nombre en otro dato del mismo objeto sí se enmascara: ' . $json( $things['term'] ?? null ) );
+
+// 4) «clave:» tapa sólo el siguiente dato y no una versión; «contraseña:» hasta el fin de la frase.
+$text15 = array(
+	'clave con versión'      => array( 'la clave: v2026.12.05.574 del plugin.', 'la clave: v2026.12.05.574 del plugin.' ),
+	'clave: un dato'         => array( 'clave: perro azul.', 'clave: ****** azul.' ),
+	'contraseña: frase'      => array( 'contraseña: perro azul.', 'contraseña: ******.' ),
+	// 5) Lo barato que quedaba.
+	'contraseña y la palabra' => array( 'la contraseña gatito', 'la contraseña ******' ),
+	'el CVV es'              => array( 'el CVV es 123', 'el CVV es ******' ),
+	'mi clave es'            => array( 'mi clave es gatito', 'mi clave es ******' ),
+	'teléfono con comas'     => array( 'tel 844,123,4567', 'tel ••••4567' ),
+	'teléfono con _'         => array( 'tel 844_123_4567', 'tel ••••4567' ),
+	'teléfono con *'         => array( 'tel 844*123*4567', 'tel ••••4567' ),
+	'teléfono con 4 espacios' => array( 'tel 844    123    4567', 'tel ••••4567' ),
+	'correo con espacios'    => array( 'zaca @ correo.mx', 'z***@c***.mx' ),
+	'correo con &#x40;'      => array( 'zaca&#x40;correo.mx', 'z***@c***.mx' ),
+	'correo con &amp;#x40;'  => array( 'zaca&amp;#x40;correo.mx', 'z***@c***.mx' ),
+	'correo con at y dot'    => array( 'zaca at correo dot mx', 'z***@c***.mx' ),
+	'CURP con espacios'      => array( 'CURP QUZA 850101 HVZNBC 09', 'CURP ••••C09' ),
+	'nombre en mayúsculas'   => array( 'Cliente: PEREZ GARCIA, JUAN', 'Cliente: P. G. J.' ),
+);
+foreach ( $text15 as $name => $case ) {
+	check( $case[1] === $mask( $case[0] ), 'R15: ' . $name . ': «' . $mask( $case[0] ) . '» (se esperaba «' . $case[1] . '»)' );
+}
+foreach ( array( 'Meet me at home', 'IVA y RFC del SAT', 'Pago por OXXO o SPEI en MXN', 'Descarga el PDF', 'La clave es tener buen contenido', 'Cambia la contraseña del usuario' ) as $text ) {
+	check( $text === $mask( $text ), 'R15: no cambia «' . $mask( $text ) . '»' );
+}
+$full = class_exists( $R ) ? $R::mask_json_text( '{"billing":{"first_name":"Zacarías","city":"Tlacotalpan"},"total":"10.00"}…' ) : '';
+check( false === strpos( $full, 'Zacar' ) && false === strpos( $full, 'Tlacotalpan' ) && false !== strpos( $full, '10.00' ), 'R15: JSON completo seguido de «…»: ' . $full );
+$def15 = (string) ( $ability() ? $ability()->args['description'] : '' );
+check( false !== stripos( $def15, 'de más' ) && false !== stripos( $def15, 'minúsculas' ), 'R15: la descripción dice con honestidad qué se tapa de más y qué puede escaparse' );
+check( false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/docs/ASSISTANT.md' ), 'una sola palabra' ), 'R15: y la documentación también' );
 
 echo "ia-assistant-conversaciones: $checks comprobaciones OK\n";
