@@ -3,7 +3,10 @@
  * Sonda del ensayo del widget global en el editor (mu-plugin; sólo con el token de /digi-probe/token.txt):
  * - `?digi_gw=seed`: una plantilla de widget (encabezado) y una página con cuatro instancias: la de PRO (`global`), la
  *   propia que deja «Migrar» (`digitalisimo-global`), una propia ya guardada por el editor (`originalWidgetType`) y una
- *   propia cuya plantilla no existe en el sitio sin saber qué widget era y otra que sí lo guarda (`originalWidgetType`);
+ *   propia cuya plantilla no existe en el sitio sin saber qué widget era y dos que sí lo guardan (`originalWidgetType`);
+ *   además una plantilla verde con dos páginas (B y C) que guardan una copia vieja, una página con una instancia cuya
+ *   plantilla está en la papelera y otra cuyo widget no está registrado, y una página con huérfanas para el MCP;
+ * - `?digi_gw=mcpsave&id=N`: `Document::save()` fuera del editor, como el MCP;
  * - `?digi_gw=data&id=N`: el `_elementor_data` guardado (y, con `&editor=1`, lo que el editor recibe del documento).
  */
 defined( 'ABSPATH' ) || exit;
@@ -40,6 +43,7 @@ add_action( 'init', static function () {
 					$inst( 'e3sav03', 'digitalisimo-global', $template, array( 'originalWidgetType' => 'heading' ) ),
 					$inst( 'e4orf04', 'digitalisimo-global', $missing, array( 'settings' => array( 'title' => 'Titular huérfano sin tipo', 'header_size' => 'h3' ) ) ),
 					$inst( 'e5orf05', 'digitalisimo-global', $missing, array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Titular huérfano', 'header_size' => 'h3' ) ) ),
+					$inst( 'e6orf06', 'digitalisimo-global', $missing, array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Huérfano que no se toca', 'header_size' => 'h4' ) ) ),
 				),
 			),
 		);
@@ -48,7 +52,50 @@ add_action( 'init', static function () {
 		update_post_meta( $page, '_elementor_template_type', 'wp-page' );
 		update_post_meta( $page, '_elementor_version', ELEMENTOR_VERSION );
 		update_post_meta( $page, '_elementor_data', wp_slash( wp_json_encode( $tree ) ) );
-		wp_send_json( array( 'template' => $template, 'missing' => $missing, 'page' => $page ) );
+		// Estilo del global en páginas que no se abren (H3): plantilla verde y dos páginas (B y C) con una copia vieja.
+		$mk_tpl = static function ( $title, $type, $settings ) {
+			$id = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => $title ) );
+			update_post_meta( $id, '_elementor_edit_mode', 'builder' );
+			update_post_meta( $id, '_elementor_template_type', 'widget' );
+			update_post_meta( $id, '_elementor_template_widget_type', $type );
+			update_post_meta( $id, '_elementor_version', ELEMENTOR_VERSION );
+			update_post_meta( $id, '_elementor_data', wp_slash( wp_json_encode( array( array( 'id' => 'a1b2c3d', 'elType' => 'widget', 'widgetType' => $type, 'settings' => $settings, 'elements' => array() ) ) ) ) );
+			wp_set_object_terms( $id, 'widget', 'elementor_library_type' );
+			return $id;
+		};
+		$mk_page = static function ( $title, $cid, $children ) {
+			$id = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => $title ) );
+			update_post_meta( $id, '_elementor_edit_mode', 'builder' );
+			update_post_meta( $id, '_elementor_template_type', 'wp-page' );
+			update_post_meta( $id, '_elementor_version', ELEMENTOR_VERSION );
+			update_post_meta( $id, '_elementor_data', wp_slash( wp_json_encode( array( array( 'id' => $cid, 'elType' => 'container', 'settings' => array(), 'isInner' => false, 'elements' => $children ) ) ) ) );
+			return $id;
+		};
+		$green = $mk_tpl( 'Titular global verde', 'heading', array( 'title' => 'Plantilla actual', 'title_color' => '#00FF00', 'align' => 'center' ) );
+		$old   = array( 'title' => 'Copia vieja', 'title_color' => '#FF0000', 'align' => 'right', '_css_classes' => 'clase-vieja' );
+		$b     = $mk_page( 'Pagina B', 'bc0ffee', array( $inst( 'b1glob1', 'global', $green, array( 'settings' => $old ) ), $inst( 'b2own02', 'digitalisimo-global', $green, array( 'settings' => $old ) ) ) );
+		$c     = $mk_page( 'Pagina C', 'cc0ffee', array( $inst( 'c1glob1', 'global', $green, array( 'settings' => $old ) ), $inst( 'c2own02', 'digitalisimo-global', $green, array( 'settings' => $old ) ) ) );
+		// Plantilla en la papelera y plantilla cuyo widget no está registrado (H2); huérfanas guardadas por el MCP (H5).
+		$trashed = $mk_tpl( 'Titular a la papelera', 'heading', array( 'title' => 'Plantilla en papelera' ) );
+		$unreg   = $mk_tpl( 'Widget apagado', 'widget-de-plugin-apagado', array( 'title' => 'Contenido de la plantilla que sí existe' ) );
+		$states  = $mk_page( 'Pagina estados', 'sc0ffee', array(
+			$inst( 's1tra01', 'digitalisimo-global', $trashed, array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Copia en papelera', 'header_size' => 'h3' ) ) ),
+			$inst( 's2unr02', 'digitalisimo-global', $unreg, array( 'settings' => array( 'title' => 'Copia de widget apagado' ) ) ),
+			array( 'id' => 's3norm3', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Normal' ), 'elements' => array() ),
+		) );
+		wp_trash_post( $trashed );
+		$mcp = $mk_page( 'Pagina MCP', 'mc0ffee', array(
+			$inst( 'm1orf01', 'digitalisimo-global', $missing, array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Huérfana del MCP' ) ) ),
+			$inst( 'm2tra02', 'global', $trashed, array( 'settings' => array( 'title' => 'En papelera, del MCP' ) ) ),
+		) );
+		wp_send_json( array( 'template' => $template, 'missing' => $missing, 'page' => $page, 'green' => $green, 'b' => $b, 'c' => $c, 'trashed' => $trashed, 'unreg' => $unreg, 'states' => $states, 'mcp' => $mcp ) );
+	}
+	if ( 'mcpsave' === $step ) {
+		// Lo que hace el MCP: leer lo guardado y `Document::save()` fuera del editor.
+		$id  = (int) ( $_GET['id'] ?? 0 );
+		$doc = \Elementor\Plugin::$instance->documents->get( $id, false );
+		$ok  = $doc ? $doc->save( array( 'elements' => $doc->get_elements_data() ) ) : false;
+		wp_send_json( array( 'ok' => $ok, 'saved' => json_decode( (string) get_post_meta( $id, '_elementor_data', true ), true ) ) );
 	}
 	if ( 'data' === $step ) {
 		$id  = (int) ( $_GET['id'] ?? 0 );
@@ -64,6 +111,7 @@ add_action( 'init', static function () {
 		wp_send_json( array(
 			'saved'  => json_decode( (string) get_post_meta( $id, '_elementor_data', true ), true ),
 			'editor' => $editor,
+			'status' => get_post_status( $id ),
 		) );
 	}
 	wp_send_json( array( 'error' => 'paso' ), 400 );

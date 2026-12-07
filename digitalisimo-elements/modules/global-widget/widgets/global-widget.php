@@ -41,9 +41,29 @@ class Global_Widget extends Base_Widget {
 	 */
 	private $template_loaded = false;
 
+	/**
+	 * DIGITALÍSIMO: por qué no cargó la plantilla, para que el editor lo diga bien (`get_raw_data( true )`):
+	 * `missing` (no existe o no guarda un widget), `trash` (está en la papelera), `unavailable` (existe, pero su widget no
+	 * está activo: plugin o widget apagado) o `forbidden` (privada o en borrador y la persona no puede leerla).
+	 *
+	 * @var string
+	 */
+	private $template_state = '';
+
 	public function __construct( $data = [], $args = null ) {
 		if ( $data && ! empty( $data['templateID'] ) ) {
-			if ( ! $this->try_load_from_template( $data ) ) {
+			if ( $this->try_load_from_template( $data ) ) {
+				// DIGITALÍSIMO: la plantilla es la fuente, también del estilo. Como en PRO (que pasa `$data` por
+				// referencia), la instancia toma los ajustes de la plantilla: así el CSS de la página, las clases del
+				// contenedor y lo que pinta salen de ella, y editar el global desde una página cambia también el aspecto
+				// de las que no se abrieron (antes sólo cambiaba el contenido). Sólo aquí: el tipo se queda como llegó,
+				// porque el guardado de instancias que ya son globales (kits, MCP) depende de que siga siendo global.
+				// Mientras se guarda (borrador del editor, publicación, MCP), se queda lo que llegó: es lo que tenía el
+				// editor, y la plantilla todavía no recibe el cambio (`update_templates` va después de `save_builder`).
+				if ( empty( $data['draft'] ) && ! $this->is_draft_or_autosave_process() && ! self::is_saving_document() ) {
+					$data['settings'] = $this->get_template_settings();
+				}
+			} else {
 				$this->resolve_original_widget_type_from_data( $data );
 			}
 		} elseif ( $data ) {
@@ -53,7 +73,48 @@ class Global_Widget extends Base_Widget {
 		parent::__construct( $data, $args );
 	}
 
+	/** DIGITALÍSIMO: ¿se está guardando el documento en curso (`Document::save()`, desde el editor o desde el MCP)? */
+	public static function is_saving_document(): bool {
+		$elementor = Plugin::elementor();
+		$documents = is_object( $elementor ) && isset( $elementor->documents ) ? $elementor->documents : null;
+		$current   = is_object( $documents ) && method_exists( $documents, 'get_current' ) ? $documents->get_current() : null;
+
+		return is_object( $current ) && method_exists( $current, 'is_saving' ) && $current->is_saving();
+	}
+
+	/** DIGITALÍSIMO: por qué no cargó la plantilla (`''` si cargó o si la instancia no tiene plantilla). */
+	public function get_template_state(): string {
+		return $this->template_state;
+	}
+
+	/**
+	 * DIGITALÍSIMO: estado de la entrada de la plantilla: `trash`, `forbidden` (privada, en borrador o con contraseña y
+	 * la persona no puede leerla: quien edita una página no lee una plantilla ajena poniendo su `templateID`) o `''`.
+	 * Sin entrada se decide por lo que devuelva la biblioteca.
+	 */
+	private static function template_post_state( $template_id ): string {
+		$post = function_exists( 'get_post' ) ? get_post( $template_id ) : null;
+		if ( ! is_object( $post ) ) {
+			return '';
+		}
+		$status = $post->post_status ?? '';
+		if ( 'trash' === $status ) {
+			return 'trash';
+		}
+		$public = 'publish' === $status && '' === (string) ( $post->post_password ?? '' );
+		if ( ! $public && function_exists( 'current_user_can' ) && ! current_user_can( 'read_post', (int) $template_id ) && ! current_user_can( 'edit_post', (int) $template_id ) ) {
+			return 'forbidden';
+		}
+
+		return '';
+	}
+
 	private function try_load_from_template( array $data ): bool {
+		$this->template_state = self::template_post_state( $data['templateID'] );
+		if ( '' !== $this->template_state ) {
+			return false;
+		}
+
 		$template_data = Plugin::elementor()->templates_manager->get_template_data( [
 			'source' => 'local',
 			'template_id' => $data['templateID'],
@@ -61,6 +122,8 @@ class Global_Widget extends Base_Widget {
 		] );
 
 		if ( is_wp_error( $template_data ) || empty( $template_data['content'] ) ) {
+			$this->template_state = 'missing';
+
 			return false;
 		}
 
@@ -72,6 +135,7 @@ class Global_Widget extends Base_Widget {
 		// global): se instanciaría a sí mismo sin fin y agotaría la memoria (etapa K, kits de terceros).
 		if ( ! is_string( $template_widget_type ) || '' === $template_widget_type || in_array( $template_widget_type, self::GLOBAL_TYPES, true ) ) {
 			$this->template_data = null;
+			$this->template_state = 'missing';
 
 			return false;
 		}
@@ -81,6 +145,8 @@ class Global_Widget extends Base_Widget {
 		);
 
 		if ( ! $original_widget_type ) {
+			$this->template_state = 'unavailable';
+
 			return false;
 		}
 
@@ -146,6 +212,13 @@ class Global_Widget extends Base_Widget {
 		// Save 'templateID' in all situations.
 		$raw_data['templateID'] = $this->get_data( 'templateID' );
 
+		// DIGITALÍSIMO: qué widget es, también en lo que se guarda (antes sólo vivía en memoria y el primer guardado lo
+		// perdía): si un día la plantilla falta, con esto la instancia se puede convertir en widget normal.
+		$original_type = $this->get_original_widget_type_name();
+		if ( null !== $original_type ) {
+			$raw_data['originalWidgetType'] = $original_type;
+		}
+
 		if ( $this->is_draft_or_autosave_process() ) {
 			$raw_data['draft'] = true;
 
@@ -177,15 +250,46 @@ class Global_Widget extends Base_Widget {
 			$raw_data['widgetType'] = $this->get_template_widget_type();
 			$raw_data['settings'] = $this->get_template_settings();
 		} elseif ( $with_html_content && ! $this->template_loaded && $this->get_data( 'templateID' ) ) {
-			// La plantilla no existe, está en la papelera o no guarda un widget: el editor lo avisa y ofrece
-			// convertirlo en widget normal con lo guardado en la instancia (`assets/global-widget-editor.js`).
+			// La plantilla no carga: el editor dice por qué (`digiGlobalState`, `assets/global-widget-editor.js`). Si no
+			// existe, ofrece convertirla en widget normal con lo guardado en la instancia (o quitarla); si está en la
+			// papelera, restaurarla; si su widget está apagado o no se puede leer, nada: la instancia queda intacta.
+			$state = '' !== $this->template_state ? $this->template_state : 'missing';
 			$raw_data['digiGlobalMissing'] = true;
+			$raw_data['digiGlobalState'] = $state;
+			if ( 'trash' === $state ) {
+				$template_id = (int) $this->get_data( 'templateID' );
+				// Sin `wp_nonce_url()`: escapa `&` como `&amp;` y el enlace que arma el editor no serviría.
+				if ( function_exists( 'current_user_can' ) && current_user_can( 'delete_post', $template_id ) && function_exists( 'wp_create_nonce' ) && function_exists( 'admin_url' ) ) {
+					$raw_data['digiGlobalRestoreUrl'] = admin_url( 'post.php?post=' . $template_id . '&action=untrash&_wpnonce=' . wp_create_nonce( 'untrash-post_' . $template_id ) );
+				}
+			}
 			if ( $this->original_widget_type ) {
 				$raw_data['widgetType'] = $this->original_widget_type->get_name();
 			}
 		}
 
 		return $raw_data;
+	}
+
+	/**
+	 * DIGITALÍSIMO: el tipo del widget que es la instancia: el de su plantilla si se leyó (aunque ese widget esté
+	 * apagado), si no el que guarda (`originalWidgetType` o su `widgetType` si no es global). Nunca un tipo global.
+	 */
+	private function get_original_widget_type_name(): ?string {
+		$candidates = [];
+		if ( is_array( $this->template_data ) ) {
+			$candidates[] = $this->template_data['content'][0]['widgetType'] ?? null;
+		}
+		$candidates[] = $this->get_data( 'originalWidgetType' );
+		$candidates[] = $this->get_data( 'widgetType' );
+
+		foreach ( $candidates as $type ) {
+			if ( is_string( $type ) && '' !== $type && ! in_array( $type, self::GLOBAL_TYPES, true ) ) {
+				return $type;
+			}
+		}
+
+		return null;
 	}
 
 	public function render_content() {

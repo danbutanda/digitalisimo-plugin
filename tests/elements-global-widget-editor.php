@@ -5,12 +5,16 @@
  * - lo que recibe el editor (`get_raw_data( true )`, lo que pide `Document::get_elements_raw_data( …, true )`) es el
  *   elemento de su plantilla: su tipo y sus ajustes, con el `templateID`. Antes llegaba con el tipo global, que no tiene
  *   controles propios: «Editar» abría sólo «Avanzado» y «Desvincular» no tenía qué copiar;
- * - lo que se guarda (`get_raw_data()` sin HTML, el de `get_data_for_save()`) no cambia: la instancia sigue siendo
- *   global, con su tipo y su plantilla;
- * - la instancia cuya plantilla no existe ya no desaparece del editor (ni al guardar desde él: se perdía), llega marcada
- *   (`digiGlobalMissing`, con el tipo que guarda si lo sabe) y en el sitio sigue sin pintarse, como en PRO;
- * - el panel sale en español y sin nombres de terceros, con la salida para la plantilla inexistente, y su script se
- *   encola en el editor.
+ * - lo que se guarda (`get_raw_data()` sin HTML, el de `get_data_for_save()`) sigue siendo global, con su tipo y su
+ *   plantilla, y ahora dice qué widget es (`originalWidgetType`, H1): antes el primer guardado lo perdía y la huérfana ya no
+ *   se podía convertir;
+ * - la plantilla manda también en el estilo (H3): la instancia toma sus ajustes al pintar y al generar el CSS, y al
+ *   actualizarla se invalida el CSS de todas las páginas que la usan; abrir y publicar sin tocar deja la copia con los
+ *   ajustes de la plantilla y no cambia lo que se ve (H4);
+ * - la instancia cuya plantilla no carga no desaparece del editor ni al guardar (tampoco fuera del editor, H5), llega
+ *   marcada con el motivo (no existe, papelera, widget apagado, sin permiso: H2) y en el sitio, sin plantilla o con ella
+ *   en la papelera, sigue sin pintarse, como en PRO; una plantilla privada sólo se lee con permiso;
+ * - el panel sale en español y sin nombres de terceros, con la salida para cada caso, y su script se encola en el editor.
  *
  * Uso: php-wasm-cli tests/elements-global-widget-editor.php. php-wasm sale con 0 aunque haya un error fatal: se juzga
  * por la línea final.
@@ -35,7 +39,7 @@ namespace Elementor {
 	class Plugin { public static $instance; }
 }
 namespace Elementor\Core\Base {
-	class Document { const STATUS_DRAFT = 'draft'; const STATUS_AUTOSAVE = 'autosave'; }
+	class Document { const STATUS_DRAFT = 'draft'; const STATUS_AUTOSAVE = 'autosave'; const TYPE_META_KEY = '_elementor_template_type'; }
 }
 namespace ElementorPro\Base {
 	class Base_Widget extends \Elementor\Widget_Base {}
@@ -49,9 +53,38 @@ namespace {
 	function esc_html__( $t ) { return $t; }
 	function is_wp_error( $x ) { return false; }
 	function apply_filters( $hook, $value ) { return $value; }
-	function check_gw( $ok, $message ) { if ( ! $ok ) { throw new RuntimeException( 'FALLA: ' . $message ); } }
-	$GLOBALS['gw'] = array( 'templates' => array(), 'posts' => array(), 'action' => null, 'edit_mode' => false );
+	// Cada falla se anota y la prueba sigue (así se ven todas); la línea final dice si todo cuadra.
+	function check_gw( $ok, $message ) { if ( ! $ok ) { $GLOBALS['gw_failures'][] = $message; echo 'FALLA: ' . $message . "\n"; } }
+	$GLOBALS['gw_failures'] = array();
+	$GLOBALS['gw'] = array( 'templates' => array(), 'posts' => array(), 'action' => null, 'edit_mode' => false, 'caps' => array(), 'meta' => array(), 'saving' => false );
 	function get_post( $id ) { return $GLOBALS['gw']['posts'][ (int) $id ] ?? null; }
+	function current_user_can( $cap, ...$args ) { return in_array( $cap . ( $args ? ':' . $args[0] : '' ), $GLOBALS['gw']['caps'], true ); }
+	function admin_url( $path = '' ) { return 'http://sitio.test/wp-admin/' . $path; }
+	function wp_create_nonce( $action ) { return 'n-' . $action; }
+	function get_post_meta( $id, $key = '', $single = false ) { $v = $GLOBALS['gw']['meta'][ (int) $id ][ $key ] ?? ''; return $single ? $v : array( $v ); }
+	function update_post_meta( $id, $key, $value ) { $GLOBALS['gw']['meta'][ (int) $id ][ $key ] = $value; return true; }
+	function delete_post_meta( $id, $key ) { unset( $GLOBALS['gw']['meta'][ (int) $id ][ $key ] ); return true; }
+	// `$wpdb` mínimo: la búsqueda de páginas que usan una plantilla (`LIKE` sobre `_elementor_data`).
+	$GLOBALS['wpdb'] = new class() {
+		public $postmeta = 'wp_postmeta';
+		public function esc_like( $t ) { return addcslashes( $t, '_%\\' ); }
+		public function prepare( $sql, ...$args ) { return array( $sql, $args ); }
+		public function get_col( $query ) {
+			list( $sql, $args ) = $query;
+			$key   = array_shift( $args );
+			$found = array();
+			foreach ( $GLOBALS['gw']['meta'] as $post_id => $meta ) {
+				foreach ( $args as $like ) {
+					$needle = stripcslashes( trim( $like, '%' ) );
+					if ( isset( $meta[ $key ] ) && false !== strpos( (string) $meta[ $key ], $needle ) ) {
+						$found[] = (string) $post_id;
+						break;
+					}
+				}
+			}
+			return $found;
+		}
+	};
 
 	class Fake_Heading extends \Elementor\Widget_Base {
 		public function get_name() { return 'heading'; }
@@ -85,6 +118,25 @@ namespace {
 			}
 		},
 		'experiments'       => new class() { public function is_feature_active( $f ) { return false; } },
+		// Como `DB::iterate_data()`: recorre los elementos y sus hijos con la función.
+		'db'                => new class() {
+			public function iterate_data( $data, $callback ) {
+				foreach ( $data as $k => $el ) {
+					$el = $callback( $el );
+					if ( ! empty( $el['elements'] ) ) {
+						$el['elements'] = $this->iterate_data( $el['elements'], $callback );
+					}
+					$data[ $k ] = $el;
+				}
+				return $data;
+			}
+		},
+		// El documento en curso: `Document::save()` lo marca «guardando» mientras crea los elementos (también el MCP).
+		'documents'         => new class() {
+			public function get_current() {
+				return new class() { public function is_saving() { return $GLOBALS['gw']['saving']; } };
+			}
+		},
 	);
 
 	$dir = __DIR__ . '/../digitalisimo-elements/modules/global-widget/';
@@ -95,7 +147,7 @@ namespace {
 	use ElementorPro\Modules\GlobalWidget\Widgets\Digitalisimo_Global;
 
 	$GLOBALS['gw']['templates'][243045] = array( array( 'id' => 'tpl0001', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'De la plantilla' ), 'elements' => array() ) );
-	$GLOBALS['gw']['posts'][243045]     = (object) array( 'ID' => 243045, 'post_status' => 'publish' );
+	$GLOBALS['gw']['posts'][243045]     = (object) array( 'ID' => 243045, 'post_status' => 'publish', 'post_password' => '' );
 	$instance = static function ( string $class, string $type, string $id, int $template, array $extra = array() ) {
 		return new $class( array_merge( array( 'id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'templateID' => $template, 'settings' => array( 'title' => 'Copia guardada' ), 'elements' => array() ), $extra ), array() );
 	};
@@ -107,9 +159,9 @@ namespace {
 		// Ni con un `originalWidgetType` guardado (lo deja un kit o una versión anterior).
 		$editor = $instance( $class, $type, '95cd298', 243045, array( 'originalWidgetType' => 'heading' ) )->get_raw_data( true );
 		check_gw( 'heading' === $editor['widgetType'] && 'De la plantilla' === $editor['settings']['title'], "$type con originalWidgetType: igual en el editor: " . json_encode( $editor ) );
-		// 2. Lo que se guarda no cambia: sigue siendo global, con su tipo y su plantilla.
+		// 2. Lo que se guarda sigue siendo global, con su tipo, su plantilla y el tipo del widget de la plantilla.
 		$save = $instance( $class, $type, '0d8a978', 243045 )->get_raw_data();
-		check_gw( $type === $save['widgetType'] && 243045 === $save['templateID'] && empty( $save['digiGlobalMissing'] ), "$type: lo que se guarda sigue siendo global: " . json_encode( $save ) );
+		check_gw( $type === $save['widgetType'] && 243045 === $save['templateID'] && empty( $save['digiGlobalMissing'] ) && 'heading' === ( $save['originalWidgetType'] ?? null ), "$type: lo que se guarda sigue siendo global y dice qué widget es: " . json_encode( $save ) );
 	}
 
 	// 3. Plantilla inexistente: el editor la recibe marcada, con el tipo que guarda si lo sabe.
@@ -133,6 +185,110 @@ namespace {
 	}
 	$GLOBALS['gw']['action'] = null;
 
+	// 6. (H1) El tipo del widget se guarda: sin él, una instancia cuya plantilla falta ya no se puede convertir.
+	$save_from_editor = static function ( array $editor_element, string $stored_type ) {
+		// Lo que hace el guardado: el filtro `elementor/document/save/data` (que lee del documento guardado qué instancias
+		// eran del tipo propio) y luego la instancia en un documento que guarda.
+		$GLOBALS['gw']['meta'][9001]['_elementor_data'] = json_encode( array( array( 'id' => $editor_element['id'], 'widgetType' => $stored_type ) ) );
+		$doc  = new class() { public function get_main_id() { return 9001; } public function get_post() { return null; } };
+		$mod  = ( new ReflectionClass( \ElementorPro\Modules\GlobalWidget\Module::class ) )->newInstanceWithoutConstructor();
+		$data = digi_test_accessible( new ReflectionMethod( $mod, 'get_document_data' ) )->invoke( $mod, array( 'elements' => array( $editor_element ) ), $doc );
+		$el   = $data['elements'][0];
+		$GLOBALS['gw']['saving'] = true;
+		$class = 'digitalisimo-global' === $stored_type ? Digitalisimo_Global::class : Global_Widget::class;
+		$out   = ( new $class( $el, array() ) )->get_raw_data();
+		$GLOBALS['gw']['saving'] = false;
+		return $out;
+	};
+	$orphan_saved = $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'orf0001', 987654, array( 'originalWidgetType' => 'heading' ) )->get_raw_data();
+	check_gw( 'heading' === ( $orphan_saved['originalWidgetType'] ?? null ) && 'digitalisimo-global' === $orphan_saved['widgetType'], 'H1: la huérfana que sabe qué widget era lo sigue sabiendo al guardarse: ' . json_encode( $orphan_saved ) );
+	$editor_el = $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'orf0001', 987654, array( 'originalWidgetType' => 'heading' ) )->get_raw_data( true );
+	$round     = $save_from_editor( $editor_el, 'digitalisimo-global' );
+	$reloaded  = ( new Digitalisimo_Global( $round, array() ) )->get_raw_data( true );
+	check_gw( 'heading' === ( $round['originalWidgetType'] ?? null ) && 'heading' === $reloaded['widgetType'] && ! empty( $reloaded['digiGlobalMissing'] ), 'H1: tras abrir y guardar desde el editor, la huérfana se puede convertir otra vez: ' . json_encode( array( $round, $reloaded ) ) );
+
+	// 7. (H2) Tres estados distintos cuando la plantilla no carga; en la papelera, con enlace para restaurarla.
+	$GLOBALS['gw']['templates'][555] = array( array( 'id' => 'tpl0555', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'En la papelera' ), 'elements' => array() ) );
+	$GLOBALS['gw']['posts'][555]     = (object) array( 'ID' => 555, 'post_status' => 'trash', 'post_password' => '' );
+	$GLOBALS['gw']['templates'][556] = array( array( 'id' => 'tpl0556', 'elType' => 'widget', 'widgetType' => 'widget-de-plugin-apagado', 'settings' => array( 'title' => 'De un plugin apagado' ), 'elements' => array() ) );
+	$GLOBALS['gw']['posts'][556]     = (object) array( 'ID' => 556, 'post_status' => 'publish', 'post_password' => '' );
+	$GLOBALS['gw']['caps'] = array( 'delete_post:555' );
+	$trash = $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'tra0001', 555, array( 'originalWidgetType' => 'heading' ) )->get_raw_data( true );
+	check_gw( 'trash' === ( $trash['digiGlobalState'] ?? null ) && ! empty( $trash['digiGlobalMissing'] ) && 'Copia guardada' === $trash['settings']['title'] && 'http://sitio.test/wp-admin/post.php?post=555&action=untrash&_wpnonce=n-untrash-post_555' === ( $trash['digiGlobalRestoreUrl'] ?? '' ), 'H2: plantilla en la papelera: estado «trash», con lo guardado y el enlace para restaurarla: ' . json_encode( $trash ) );
+	$GLOBALS['gw']['caps'] = array();
+	$trash = $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'tra0001', 555 )->get_raw_data( true );
+	check_gw( 'trash' === ( $trash['digiGlobalState'] ?? null ) && empty( $trash['digiGlobalRestoreUrl'] ), 'H2: sin permiso para restaurarla, sin enlace: ' . json_encode( $trash ) );
+	$unavailable = $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'unr0001', 556 )->get_raw_data( true );
+	check_gw( 'unavailable' === ( $unavailable['digiGlobalState'] ?? null ) && 'Copia guardada' === $unavailable['settings']['title'], 'H2: plantilla que existe con un widget que no está activo: estado «unavailable»: ' . json_encode( $unavailable ) );
+	$missing = $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'orf0003', 987654 )->get_raw_data( true );
+	check_gw( 'missing' === ( $missing['digiGlobalState'] ?? null ), 'H2: plantilla que no existe: estado «missing»: ' . json_encode( $missing ) );
+	// En la papelera y con el widget apagado, guardar deja la instancia intacta (tipo, plantilla, ajustes y tipo original).
+	foreach ( array( array( 555, 'tra0002', 'heading' ), array( 556, 'unr0002', 'widget-de-plugin-apagado' ) ) as list( $tpl, $iid, $orig ) ) {
+		$stored    = array( 'id' => $iid, 'elType' => 'widget', 'widgetType' => 'digitalisimo-global', 'templateID' => $tpl, 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Copia guardada', 'header_size' => 'h3' ), 'elements' => array() );
+		$editor_el = ( new Digitalisimo_Global( $stored, array() ) )->get_raw_data( true );
+		unset( $editor_el['digiGlobalMissing'], $editor_el['digiGlobalState'], $editor_el['digiGlobalRestoreUrl'] );
+		$saved_el = $save_from_editor( $editor_el, 'digitalisimo-global' );
+		check_gw( 'digitalisimo-global' === $saved_el['widgetType'] && $tpl === $saved_el['templateID'] && array( 'title' => 'Copia guardada', 'header_size' => 'h3' ) === $saved_el['settings'] && in_array( $saved_el['originalWidgetType'] ?? null, array( 'heading', $orig ), true ), "H2: plantilla $tpl: guardar desde el editor deja la instancia intacta: " . json_encode( $saved_el ) );
+	}
+
+	// «Restaurar» devuelve la plantilla de widget a como estaba (WordPress la dejaría en borrador y no se vería en el sitio).
+	$GLOBALS['gw']['meta'][555]['_elementor_template_type'] = 'widget';
+	check_gw( 'publish' === $mod->keep_status_on_untrash( 'draft', 555, 'publish' ) && 'draft' === $mod->keep_status_on_untrash( 'draft', 243045, 'publish' ), 'H2: restaurar la plantilla de widget la deja publicada como estaba (y no toca otras entradas).' );
+
+	// 8. (H3) La plantilla manda también en el estilo: la instancia toma sus ajustes al pintar y al generar el CSS de la
+	// página, aunque la copia guardada en esa página sea vieja (otra página editó el global y ésta no se abrió).
+	$GLOBALS['gw']['templates'][600] = array( array( 'id' => 'tpl0600', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Editado en B', 'title_color' => '#0000FF', 'align' => 'center' ), 'elements' => array() ) );
+	$GLOBALS['gw']['posts'][600]     = (object) array( 'ID' => 600, 'post_status' => 'publish', 'post_password' => '' );
+	$old_copy = array( 'title' => 'Copia vieja', 'title_color' => '#FF0000', 'align' => 'right', '_css_classes' => 'clase-vieja' );
+	foreach ( array( array( Global_Widget::class, 'global' ), array( Digitalisimo_Global::class, 'digitalisimo-global' ) ) as list( $class, $type ) ) {
+		$c = $instance( $class, $type, 'c1glob1', 600, array( 'settings' => $old_copy ) );
+		check_gw( '#0000FF' === $c->get_settings( 'title_color' ) && 'center' === $c->get_settings( 'align' ) && null === $c->get_settings( '_css_classes' ) && 'Editado en B' === $c->get_settings( 'title' ), "H3 $type: en la página C (sin abrir) el estilo y las clases salen de la plantilla, no de la copia vieja: " . json_encode( $c->get_settings() ) );
+	}
+	// Mientras se guarda (editor o MCP), la instancia conserva lo que llega: es lo que tenía el editor.
+	$GLOBALS['gw']['saving'] = true;
+	$c = $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'c1glob1', 600, array( 'settings' => $old_copy ) );
+	$GLOBALS['gw']['saving'] = false;
+	check_gw( '#FF0000' === $c->get_settings( 'title_color' ), 'H3: al guardar se guarda lo que llegó (no se pisa con la plantilla a medio guardar): ' . json_encode( $c->get_settings() ) );
+	// Al actualizar la plantilla se invalida el CSS de todas las páginas que la usan, también de las que no pasaron por el
+	// editor (las dejó «Migrar», un kit o el MCP: no están en el índice de PRO).
+	$GLOBALS['gw']['meta'] = array(
+		71 => array( '_elementor_data' => '[{"id":"b1","widgetType":"global","templateID":600,"settings":[]}]', '_elementor_css' => array( 'status' => 'file' ), '_elementor_element_cache' => 'x' ),
+		72 => array( '_elementor_data' => '[{"id":"c1","widgetType":"digitalisimo-global","templateID":"600","settings":[]}]', '_elementor_css' => array( 'status' => 'file' ) ),
+		73 => array( '_elementor_data' => '[{"id":"d1","widgetType":"global","templateID":6001,"settings":[]}]', '_elementor_css' => array( 'status' => 'file' ) ),
+		74 => array( '_elementor_data' => '[]', '_elementor_css' => array( 'status' => 'file' ) ),
+		600 => array( \ElementorPro\Modules\GlobalWidget\Module::INCLUDED_POSTS_LIST_META_KEY => array( 74 => true ) ),
+	);
+	$mod->on_template_update( 600, array( 'type' => 'widget' ) );
+	$meta = $GLOBALS['gw']['meta'];
+	check_gw( ! isset( $meta[71]['_elementor_css'] ) && ! isset( $meta[72]['_elementor_css'] ) && ! isset( $meta[74]['_elementor_css'] ) && ! isset( $meta[71]['_elementor_element_cache'] ) && isset( $meta[73]['_elementor_css'] ), 'H3: actualizar la plantilla invalida el CSS de todas las páginas que la usan (y sólo de ésas): ' . json_encode( $meta ) );
+
+	// 9. (H4) Ida y vuelta: abrir en el editor y guardar sin tocar no cambia lo que se ve; la copia queda con los ajustes
+	// de la plantilla (la fuente).
+	$stored    = array( 'id' => 'c1glob1', 'elType' => 'widget', 'widgetType' => 'digitalisimo-global', 'templateID' => 600, 'settings' => $old_copy, 'elements' => array() );
+	$before    = ( new Digitalisimo_Global( $stored, array() ) )->get_settings();
+	$saved_el  = $save_from_editor( ( new Digitalisimo_Global( $stored, array() ) )->get_raw_data( true ), 'digitalisimo-global' );
+	$after     = ( new Digitalisimo_Global( $saved_el, array() ) )->get_settings();
+	check_gw( $before === $after && $GLOBALS['gw']['templates'][600][0]['settings'] === $saved_el['settings'] && 'digitalisimo-global' === $saved_el['widgetType'], 'H4: guardar sin tocar: lo público no cambia y la copia queda con los ajustes de la plantilla: ' . json_encode( array( $before, $after, $saved_el ) ) );
+
+	// 10. (H5) Fuera del editor (`Document::save()` del MCP) la instancia sin plantilla tampoco se borra.
+	$GLOBALS['gw']['saving'] = true;
+	check_gw( $child === $mod->get_element_child_type( $child, array( 'templateID' => 987654 ) ), 'H5: al guardar fuera del editor (MCP), la instancia sin plantilla se conserva.' );
+	check_gw( $child === $mod->get_element_child_type( $child, array( 'templateID' => 555 ) ), 'H5: y la de una plantilla en la papelera, también.' );
+	$GLOBALS['gw']['saving'] = false;
+	check_gw( false === $mod->get_element_child_type( $child, array( 'templateID' => 555 ) ), 'En el sitio, con la plantilla en la papelera no se pinta (como PRO).' );
+
+	// 11. Una plantilla privada o en borrador sólo carga para quien puede leerla: quien edita una página no lee una
+	// plantilla ajena poniendo su templateID.
+	$GLOBALS['gw']['templates'][700] = array( array( 'id' => 'tpl0700', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Secreto' ), 'elements' => array() ) );
+	$GLOBALS['gw']['posts'][700]     = (object) array( 'ID' => 700, 'post_status' => 'private', 'post_password' => '' );
+	$GLOBALS['gw']['caps'] = array();
+	$private = $instance( Global_Widget::class, 'global', 'prv0001', 700 )->get_raw_data( true );
+	check_gw( 'forbidden' === ( $private['digiGlobalState'] ?? null ) && 'Secreto' !== ( $private['settings']['title'] ?? null ), 'Plantilla privada sin permiso: no se leen sus ajustes: ' . json_encode( $private ) );
+	$GLOBALS['gw']['caps'] = array( 'read_post:700' );
+	$private = $instance( Global_Widget::class, 'global', 'prv0001', 700 )->get_raw_data( true );
+	check_gw( empty( $private['digiGlobalMissing'] ) && 'Secreto' === $private['settings']['title'], 'Plantilla privada con permiso de lectura: carga: ' . json_encode( $private ) );
+	$GLOBALS['gw']['caps'] = array();
+
 	// 5. Panel en español, sin nombres de terceros, con la salida para la plantilla inexistente; script del editor.
 	$panel  = (string) file_get_contents( $dir . 'views/panel-template.php' );
 	$script = (string) @file_get_contents( $dir . 'assets/global-widget-editor.js' );
@@ -141,6 +297,12 @@ namespace {
 	check_gw( str_contains( $panel, 'tmpl-digitalisimo-global-widget-missing' ) && str_contains( $panel, 'Convertir en widget normal' ), 'El panel tiene la salida para la plantilla inexistente (convertir en widget normal).' );
 	check_gw( str_contains( $script, "'Edición global'" ) && str_contains( $script, "'Desvincular widget'" ) && str_contains( $script, 'digiGlobalMissing' ) && str_contains( $script, "set:page:globalWidget" ), 'El script del editor traduce el título y el diálogo y atiende la plantilla inexistente.' );
 	check_gw( str_contains( $module, "'elementor/editor/after_enqueue_scripts', [ \$this, 'enqueue_editor_script' ]" ) && str_contains( $module, "assets/global-widget-editor.js" ), 'El módulo encola el script en el editor.' );
+	check_gw( str_contains( $script, 'La plantilla de este bloque está en la papelera; restáurala y vuelve a funcionar' ) && str_contains( $script, 'El tipo de bloque no está activo; al activarlo vuelve solo' ) && str_contains( $script, 'digiGlobalState' ) && str_contains( $panel, 'digi-global-widget-restore' ), 'H2: el panel distingue la papelera (con «Restaurar») y el widget apagado.' );
+	check_gw( ! preg_match( '/Elementor/', $script ), 'El script no muestra nombres de terceros.' );
 
-	echo "OK: widget global en el editor (los dos tipos), guardado intacto, plantilla inexistente y panel en español.\n";
+	if ( $GLOBALS['gw_failures'] ) {
+		echo count( $GLOBALS['gw_failures'] ) . " fallas en el widget global del editor.\n";
+		exit( 1 );
+	}
+	echo "OK: widget global en el editor (los dos tipos), tipo guardado, estados de la plantilla, la plantilla manda en el estilo, ida y vuelta, guardado del MCP, permisos y panel en español.\n";
 }

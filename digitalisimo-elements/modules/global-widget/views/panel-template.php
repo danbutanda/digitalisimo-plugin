@@ -35,10 +35,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 <script type="text/template" id="tmpl-digitalisimo-global-widget-missing">
 	<div id="elementor-global-widget-locked-header" class="elementor-nerd-box elementor-panel-nerd-box">
 		<img class="elementor-nerd-box-icon" src="<?php echo ELEMENTOR_ASSETS_URL . 'images/information.svg'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>" alt="" loading="lazy" />
-		<div class="elementor-nerd-box-title elementor-panel-nerd-box-title"><?php echo esc_html__( 'La plantilla de este widget global ya no existe', 'pro-elements' ); ?></div>
+		<div class="elementor-nerd-box-title elementor-panel-nerd-box-title digi-global-missing-title"><?php echo esc_html__( 'La plantilla de este widget global ya no existe', 'pro-elements' ); ?></div>
 		<div class="elementor-nerd-box-message elementor-panel-nerd-box-message digi-global-missing-message"></div>
 	</div>
 	<div id="elementor-global-widget-locked-tools">
+		<div id="digi-global-widget-restore" class="elementor-global-widget-locked-tool">
+			<div class="elementor-global-widget-locked-tool-description"><?php echo esc_html__( 'Restaurar la plantilla', 'pro-elements' ); ?></div>
+			<a class="elementor-button" href="#" target="_blank" rel="noopener"><?php echo esc_html__( 'Restaurar', 'pro-elements' ); ?></a>
+		</div>
 		<div id="digi-global-widget-convert" class="elementor-global-widget-locked-tool">
 			<div class="elementor-global-widget-locked-tool-description"><?php echo esc_html__( 'Convertir en widget normal', 'pro-elements' ); ?></div>
 			<button class="elementor-button"><?php echo esc_html__( 'Convertir', 'pro-elements' ); ?></button>

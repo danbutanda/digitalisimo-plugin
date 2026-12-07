@@ -117,10 +117,11 @@ class Module extends Module_Base {
 			$template_post = get_post( $element_data['templateID'] );
 
 			if ( ! $template_post || 'trash' === $template_post->post_status ) {
-				// DIGITALÍSIMO: en el editor (y al guardar desde él) la instancia sin plantilla no desaparece: el panel
-				// lo explica y ofrece convertirla en widget normal, y guardar la página ya no la borra. En el sitio sigue
-				// sin pintarse, como en PRO.
-				return self::is_editor_request() ? $default_child_type : false;
+				// DIGITALÍSIMO: en el editor la instancia sin plantilla (o con la plantilla en la papelera) no
+				// desaparece: el panel dice por qué y qué hacer. Al guardar (desde el editor o fuera de él, como el MCP
+				// con `Document::save()`) tampoco se borra: sólo se quita si la persona pulsa «Quitar». En el sitio
+				// sigue sin pintarse, como en PRO.
+				return self::is_editor_request() || Widgets\Global_Widget::is_saving_document() ? $default_child_type : false;
 			}
 		}
 
@@ -209,14 +210,65 @@ class Module extends Module_Base {
 	}
 
 	private function delete_included_posts_css( $template_id ) {
-		$including_post_ids = (array) get_post_meta( $template_id, self::INCLUDED_POSTS_LIST_META_KEY, true );
+		$including_post_ids = get_post_meta( $template_id, self::INCLUDED_POSTS_LIST_META_KEY, true );
+		$post_ids           = is_array( $including_post_ids ) ? array_map( 'intval', array_keys( $including_post_ids ) ) : [];
 
-		if ( empty( $including_post_ids ) ) {
-			return;
+		// DIGITALÍSIMO: el índice de PRO sólo anota las páginas guardadas desde el editor; las que dejaron «Migrar», un kit
+		// o el MCP no están, y su CSS seguía con el estilo viejo del global. Se buscan también por su `templateID`.
+		$post_ids = array_unique( array_merge( $post_ids, self::posts_using_template( (int) $template_id ) ) );
+
+		foreach ( $post_ids as $post_id ) {
+			if ( $post_id <= 0 || (int) $template_id === $post_id ) {
+				continue;
+			}
+			// El CSS se vuelve a generar al ver la página (con los ajustes de la plantilla), y lo pintado también.
+			delete_post_meta( $post_id, '_elementor_css' );
+			delete_post_meta( $post_id, '_elementor_element_cache' );
+		}
+	}
+
+	/**
+	 * DIGITALÍSIMO: entradas cuyo contenido tiene una instancia de la plantilla (`"templateID":5` o `"templateID":"5"`
+	 * en `_elementor_data`).
+	 *
+	 * @return int[]
+	 */
+	private static function posts_using_template( int $template_id ): array {
+		global $wpdb;
+		if ( $template_id <= 0 || ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
+			return [];
 		}
 
-		foreach ( array_keys( $including_post_ids ) as $post_id ) {
-			delete_post_meta( $post_id, '_elementor_css' );
+		$likes = [];
+		foreach ( [ '"templateID":' . $template_id . ',', '"templateID":' . $template_id . '}', '"templateID":"' . $template_id . '"' ] as $needle ) {
+			$likes[] = '%' . $wpdb->esc_like( $needle ) . '%';
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND ( meta_value LIKE %s OR meta_value LIKE %s OR meta_value LIKE %s )", '_elementor_data', ...$likes ) );
+
+		return array_map( 'intval', (array) $ids );
+	}
+
+	/**
+	 * DIGITALÍSIMO: restaurar de la papelera la plantilla de un widget global la deja como estaba (WordPress la deja en
+	 * borrador desde la 5.6): así «Restaurar» del panel basta para que vuelva a verse en el sitio.
+	 */
+	public function keep_status_on_untrash( $new_status, $post_id, $previous_status = '' ) {
+		if ( self::TEMPLATE_TYPE === get_post_meta( (int) $post_id, Document::TYPE_META_KEY, true ) && is_string( $previous_status ) && '' !== $previous_status && 'trash' !== $previous_status ) {
+			return $previous_status;
+		}
+
+		return $new_status;
+	}
+
+	/**
+	 * DIGITALÍSIMO: la plantilla de un widget global también se guarda como documento (MCP, importación): sus páginas
+	 * se invalidan igual que con `update_templates`.
+	 */
+	public function on_document_after_save( $document ) {
+		if ( $document instanceof Widget && method_exists( $document, 'get_main_id' ) ) {
+			$this->delete_included_posts_css( $document->get_main_id() );
 		}
 	}
 
@@ -341,6 +393,8 @@ class Module extends Module_Base {
 		add_action( 'elementor/editor/init', [ $this, 'on_elementor_editor_init' ] );
 		add_action( 'elementor/editor/after_enqueue_scripts', [ $this, 'enqueue_editor_script' ] );
 		add_action( 'elementor/editor/after_save', [ $this, 'set_global_widget_included_posts_list' ], 10, 2 );
+		add_action( 'elementor/document/after_save', [ $this, 'on_document_after_save' ] );
+		add_filter( 'wp_untrash_post_status', [ $this, 'keep_status_on_untrash' ], 10, 3 );
 
 		add_filter( 'elementor_pro/editor/localize_settings', [ $this, 'add_templates_localize_data' ] );
 		add_filter( 'elementor/template-library/get_template', [ $this, 'filter_template_data' ] );

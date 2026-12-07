@@ -9,7 +9,14 @@
 //       widget normal (si se sabe qué widget era: conserva sus ajustes) o quitarla;
 //   G6  editar el global y guardar: la plantilla cambia, las instancias siguen globales (cada una con su tipo), la
 //       desvinculada y la convertida quedan como widgets normales y la huérfana no convertida no se pierde;
-//   G7  sin errores de JavaScript propios.
+//   G7  sin errores de JavaScript propios;
+//   G8  la huérfana que sabe qué widget era lo guarda (`originalWidgetType`) y tras guardar y recargar sigue ofreciendo
+//       «Convertir»;
+//   G9  editar el global en la página B cambia también el estilo (color, alineación, clases) de la página C, que no se
+//       abrió: su CSS se vuelve a generar con los ajustes de la plantilla;
+//   G10 plantilla en la papelera y plantilla cuyo widget no está activo: el panel dice cada cosa, no invita a quitarla,
+//       ofrece «Restaurar» en la papelera, guardar la página las deja intactas y restaurar la plantilla la hace volver;
+//   G11 guardar fuera del editor (`Document::save()`, como el MCP) no borra las instancias sin plantilla.
 // Escribe <dir>/result.txt y <dir>/result.json. Uso: node run.cjs <puerto> <host> <dir>
 const http = require('node:http');
 const fs = require('node:fs');
@@ -149,9 +156,80 @@ const THIRD = /Elementor|Global Editing|Your Global Widget|Unlink|locked/;
     check('G6b', byId.e1pro01 && byId.e1pro01.widgetType === 'global' && byId.e3sav03 && byId.e3sav03.widgetType === 'digitalisimo-global' && String(byId.e3sav03.templateID) === String(seed.template), 'las instancias siguen globales, cada una con su tipo y su plantilla', JSON.stringify(saved.saved));
     check('G6c', normal.includes('Titular desde la plantilla') && normal.includes('Titular huérfano'), 'la desvinculada y la convertida quedan como widgets normales', JSON.stringify(normal));
     check('G6d', byId.e4orf04 && byId.e4orf04.widgetType === 'digitalisimo-global' && String(byId.e4orf04.templateID) === String(seed.missing), 'la huérfana que no se tocó no se pierde al guardar', JSON.stringify(saved.saved));
+    check('G8a', byId.e6orf06 && byId.e6orf06.originalWidgetType === 'heading' && byId.e6orf06.widgetType === 'digitalisimo-global' && byId.e3sav03 && byId.e3sav03.originalWidgetType === 'heading', 'lo guardado dice qué widget es cada instancia (también la huérfana que no se tocó)', JSON.stringify(saved.saved));
     const front = await get(`/?page_id=${seed.page}`);
     check('G6e', /Titular editado/.test(front.text) && !/Titular huérfano sin tipo/.test(front.text), 'el sitio pinta el global con el cambio y nada nuevo de la huérfana', (front.text.match(/<h[1-6][^>]*elementor-heading-title[^>]*>[^<]*/g) || []).join(' | '));
     await ed.screenshot({ path: `${dir}/editor.png` });
+
+    const openEditor = async (pageId, waitId) => {
+      const t1 = Date.now();
+      await ed.evaluate((u) => { location.href = u; }, `http://${host}/wp-admin/post.php?post=${pageId}&action=elementor`);
+      let ok = false;
+      while (!ok && Date.now() - t1 < 600000) {
+        await sleep(3000);
+        ok = await ed.evaluate((w) => !!(window.elementor && elementor.getContainer && elementor.getContainer(w) && document.querySelector('#elementor-preview-iframe')), waitId).catch(() => false);
+      }
+      if (!ok) throw new Error(`el editor no cargó la página ${pageId} en 600 s`);
+      await sleep(4000);
+    };
+    const visible = (sel) => ed.evaluate((s) => { const b = document.querySelector(s); return !!b && b.offsetParent !== null; }, sel);
+    const publish = async () => { await ed.evaluate(() => $e.run('document/save/publish')); await sleep(9000); };
+    const frontOf = async (pageId) => {
+      const html = (await get(`/?page_id=${pageId}`)).text;
+      const heads = html.match(/elementor-heading-title[^>]*>[^<]*/g) || [];
+      const css = [];
+      for (const m of html.matchAll(/href=['"]https?:\/\/[^'"]*(\/wp-content\/uploads\/elementor\/css\/post-\d+\.css)[^'"]*['"]/g)) css.push((await get(m[1])).text);
+      for (const m of html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) css.push(m[1]);
+      return { html, heads, css: css.join('\n') };
+    };
+
+    log('== G9 el estilo del global llega a las páginas que no se abren');
+    const cBefore = await frontOf(seed.c);
+    check('G9a', cBefore.heads.some((h) => /Plantilla actual/.test(h)) && /#00FF00/i.test(cBefore.css) && !/#FF0000/i.test(cBefore.css) && !/clase-vieja/.test(cBefore.html), 'la página C ya pinta el global con el estilo de la plantilla, no con su copia vieja', JSON.stringify({ heads: cBefore.heads, css: (cBefore.css.match(/[^}]*elementor-global-\d+[^}]*\}/g) || []) }));
+    await openEditor(seed.b, 'b2own02');
+    await ed.evaluate(() => $e.run('document/elements/settings', { container: elementor.getContainer('b2own02'), settings: { title: 'Editado en B', title_color: '#0000FF' } }));
+    await sleep(1200);
+    await publish();
+    const green = await probe('data', `&id=${seed.green}`);
+    check('G9b', green.saved && green.saved[0] && green.saved[0].settings.title === 'Editado en B' && green.saved[0].settings.title_color === '#0000FF', 'la plantilla guarda el título y el color editados en B', JSON.stringify(green.saved));
+    const cAfter = await frontOf(seed.c);
+    const cGlobalRules = cAfter.css.match(/[^}]*elementor-global-\d+[^}]*\}/g) || [];
+    check('G9c', cAfter.heads.filter((h) => /Editado en B/.test(h)).length === 2 && /#0000FF/i.test(cAfter.css) && !/#00FF00/i.test(cAfter.css) && !/#FF0000/i.test(cAfter.css) && !/clase-vieja/.test(cAfter.html), 'la página C (sin abrir) muestra el título y el color nuevos', JSON.stringify({ heads: cAfter.heads, rules: cGlobalRules }));
+    const bAfter = await frontOf(seed.b);
+    check('G9d', bAfter.heads.filter((h) => /Editado en B/.test(h)).length === 2 && /#0000FF/i.test(bAfter.css) && !/clase-vieja/.test(bAfter.html), 'la página B también, las dos instancias', JSON.stringify({ heads: bAfter.heads }));
+
+    log('== G11 guardar fuera del editor (MCP)');
+    const mcp = await probe('mcpsave', `&id=${seed.mcp}`);
+    const mIds = ((mcp.saved && mcp.saved[0] && mcp.saved[0].elements) || []).map((e) => e.id);
+    check('G11', mcp.ok !== false && mIds.includes('m1orf01') && mIds.includes('m2tra02'), 'Document::save() fuera del editor conserva las instancias sin plantilla y con la plantilla en la papelera', JSON.stringify(mcp));
+    log('== G10 plantilla en la papelera y widget no activo');
+    await openEditor(seed.states, 's3norm3');
+    const st = await ed.evaluate(() => ['s1tra01', 's2unr02'].map((id) => { const c = elementor.getContainer(id); return c ? { id, state: c.model.get('digiGlobalState'), restore: c.model.get('digiGlobalRestoreUrl') || '' } : { id, gone: true }; }));
+    check('G10a', st[0].state === 'trash' && /action=untrash/.test(st[0].restore) && st[1].state === 'unavailable', 'el editor recibe cada estado (papelera con enlace para restaurar, widget no activo)', JSON.stringify(st));
+    const pTrash = await open('s1tra01');
+    const trashTools = { restore: await visible('#digi-global-widget-restore'), convert: await visible('#digi-global-widget-convert'), remove: await visible('#digi-global-widget-remove'), href: await ed.evaluate(() => (document.querySelector('#digi-global-widget-restore a') || {}).href || '') };
+    check('G10b', /está en la papelera; restáurala y vuelve a funcionar/.test(pTrash.text) && !/ya no existe|Quitar|quitarlo/i.test(pTrash.text.replace(/Restaurar/g, '')) && trashTools.restore && !trashTools.convert && !trashTools.remove && /action=untrash/.test(trashTools.href) && !THIRD.test(pTrash.text + pTrash.title), 'papelera: lo dice, ofrece «Restaurar» y no invita a quitarlo', JSON.stringify({ pTrash, trashTools }));
+    const pUnreg = await open('s2unr02');
+    const unregTools = { restore: await visible('#digi-global-widget-restore'), convert: await visible('#digi-global-widget-convert'), remove: await visible('#digi-global-widget-remove') };
+    check('G10c', /El tipo de bloque no está activo; al activarlo vuelve solo/.test(pUnreg.text) && !/ya no existe/.test(pUnreg.text) && !unregTools.restore && !unregTools.convert && !unregTools.remove && !THIRD.test(pUnreg.text + pUnreg.title), 'widget no activo: lo dice y no ofrece quitarlo ni convertirlo', JSON.stringify({ pUnreg, unregTools }));
+    await ed.evaluate(() => $e.run('document/elements/settings', { container: elementor.getContainer('s3norm3'), settings: { title: 'Normal editado' } }));
+    await sleep(800);
+    await publish();
+    const stSaved = await probe('data', `&id=${seed.states}`);
+    const sById = Object.fromEntries((stSaved.saved[0].elements || []).map((e) => [e.id, e]));
+    check('G10d', sById.s1tra01 && sById.s1tra01.widgetType === 'digitalisimo-global' && String(sById.s1tra01.templateID) === String(seed.trashed) && sById.s1tra01.originalWidgetType === 'heading' && sById.s1tra01.settings.title === 'Copia en papelera' && sById.s1tra01.settings.header_size === 'h3'
+      && sById.s2unr02 && sById.s2unr02.widgetType === 'digitalisimo-global' && String(sById.s2unr02.templateID) === String(seed.unreg) && sById.s2unr02.settings.title === 'Copia de widget apagado'
+      && sById.s3norm3 && sById.s3norm3.settings.title === 'Normal editado', 'guardar la página deja intactas las dos instancias', JSON.stringify(stSaved.saved));
+    await ed.goto(trashTools.href, { waitUntil: 'networkidle0', timeout: 180000 });
+    const restored = await probe('data', `&id=${seed.trashed}&status=1`);
+    const stFront = await frontOf(seed.states);
+    check('G10e', restored.status === 'publish' && stFront.heads.some((h) => /Plantilla en papelera/.test(h)), '«Restaurar» devuelve la plantilla publicada y la instancia vuelve a verse en el sitio', JSON.stringify({ status: restored.status, heads: stFront.heads }));
+
+    log('== G8 la huérfana sigue ofreciendo «Convertir» tras guardar y recargar');
+    await openEditor(seed.page, 'e6orf06');
+    const p6 = await open('e6orf06');
+    check('G8b', /ya no existe/.test(p6.text) && await visible('#digi-global-widget-convert'), 'tras guardar y recargar, la huérfana todavía se puede convertir', JSON.stringify(p6));
+
   } catch (e) {
     check('X', false, 'el ensayo terminó', e.stack || e.message);
   } finally {

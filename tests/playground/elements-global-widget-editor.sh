@@ -4,7 +4,10 @@
 # cuya plantilla no existe en el sitio. El conductor (elements-global-widget-editor/run.cjs) abre el editor, selecciona
 # cada una y comprueba que el panel sale en español y sin nombres de terceros, que «Editar» abre sus controles, que
 # «Desvincular» la deja como widget normal con el mismo contenido, que la huérfana ofrece convertirse en widget normal
-# conservando cómo se ve, y que al guardar la página nada se pierde. Detalle en run.cjs.
+# conservando cómo se ve, y que al guardar la página nada se pierde. Además: editar el global en una página cambia
+# también el estilo de otra que no se abrió, la plantilla en la papelera y la de un widget apagado se explican sin
+# invitar a borrar (y «Restaurar» la devuelve), la huérfana sigue ofreciendo «Convertir» tras guardar y recargar, y el
+# guardado fuera del editor (MCP) no borra instancias. Detalle en run.cjs.
 # Uso: bash tests/playground/elements-global-widget-editor.sh   (HOLD=1 deja el sitio levantado para inspeccionarlo)
 #   PHP 8.2 · OUT /var/tmp/digi-gw · PORT 9961 (bloque 9960–9969) · ELEMENTS_DIR otra copia de Elements
 # Deja $OUT/result.txt, result.json y las capturas en $OUT/capturas; sale 0 si todo cuadra.

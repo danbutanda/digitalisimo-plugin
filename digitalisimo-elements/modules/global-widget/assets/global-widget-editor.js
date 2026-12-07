@@ -3,10 +3,11 @@
  *
  * - Textos del panel y del diálogo «Desvincular» en español, sin nombres de terceros (las cadenas del módulo que el
  *   paquete del editor pide con `__()`; el título del panel, que llega fijo, se cambia al abrirlo).
- * - Instancia cuya plantilla ya no existe en el sitio (`digiGlobalMissing`, la marca `Global_Widget::get_raw_data()`):
- *   en lugar del panel «bloqueado», cuyo «Editar» y «Desvincular» no tienen plantilla que abrir, el panel lo explica y
- *   ofrece convertirla en widget normal con lo que guarda la instancia (se ve igual) o, si no se sabe qué widget era,
- *   quitarla.
+ * - Instancia cuya plantilla no carga (`digiGlobalMissing` y `digiGlobalState`, las marcas de
+ *   `Global_Widget::get_raw_data()`): en lugar del panel «bloqueado», cuyo «Editar» y «Desvincular» no tienen plantilla
+ *   que abrir, el panel dice por qué. Si la plantilla no existe, ofrece convertirla en widget normal con lo que guarda
+ *   la instancia (se ve igual) o, si no se sabe qué widget era, quitarla; si está en la papelera, restaurarla; si su
+ *   widget no está activo o no se puede leer, nada que hacer en la página: la instancia queda intacta.
  */
 ( function () {
 	'use strict';
@@ -53,17 +54,47 @@
 		$e.run( 'document/elements/delete', { container: container } );
 	}
 
+	// Qué dice el panel según por qué no cargó la plantilla (`digiGlobalState`, `Global_Widget::get_raw_data()`). Sólo
+	// cuando no existe se ofrece convertir o quitar; en la papelera, con el widget apagado o sin permiso para leerla, la
+	// instancia queda intacta: vuelve sola al restaurar la plantilla, activar el widget o recibir el permiso.
+	var STATES = {
+		trash: {
+			title: 'La plantilla está en la papelera',
+			message: 'La plantilla de este bloque está en la papelera; restáurala y vuelve a funcionar. Mientras tanto no se muestra en el sitio, pero no se pierde nada.',
+		},
+		unavailable: {
+			title: 'El tipo de bloque no está activo',
+			message: 'El tipo de bloque no está activo; al activarlo vuelve solo. Mientras tanto no cambia nada en la página.',
+		},
+		forbidden: {
+			title: 'No puedes ver esta plantilla',
+			message: 'La plantilla de este bloque es privada o es un borrador y tu usuario no tiene permiso para verla. Pide a quien administra el sitio que la publique o te dé acceso; mientras tanto no cambia nada en la página.',
+		},
+	};
+
 	function showMissing( view, editedView ) {
 		var container = editedView.getContainer();
-		var type = container.model.get( 'widgetType' );
-		var canConvert = knownType( type );
+		var model = container.model;
+		var state = model.get( 'digiGlobalState' ) || 'missing';
+		var type = model.get( 'widgetType' );
+		var canConvert = 'missing' === state && knownType( type );
 		var template = Marionette.TemplateCache.get( '#tmpl-digitalisimo-global-widget-missing' );
 		view.$el.html( template( {} ) );
 		var title = canConvert && elementor.widgetsCache[ type ].title ? elementor.widgetsCache[ type ].title : '';
-		view.$el.find( '.digi-global-missing-message' ).text( canConvert
+		var info = STATES[ state ];
+		if ( info ) {
+			view.$el.find( '.digi-global-missing-title' ).text( info.title );
+		}
+		view.$el.find( '.digi-global-missing-message' ).text( info ? info.message : ( canConvert
 			? 'No se puede editar como global porque su plantilla se borró o no llegó con la migración. Conviértelo en un widget normal' + ( title ? ' (' + title + ')' : '' ) + ': conserva el contenido y el diseño que tiene guardados y ya podrás editarlo.'
-			: 'Su plantilla se borró o no llegó con la migración, y la instancia no guarda qué widget era, así que no se puede recuperar ni se muestra en el sitio. Puedes quitarlo de la página.' );
+			: 'Su plantilla se borró o no llegó con la migración, y la instancia no guarda qué widget era, así que no se puede recuperar ni se muestra en el sitio. Puedes quitarlo de la página.' ) );
+		var restoreUrl = 'trash' === state ? model.get( 'digiGlobalRestoreUrl' ) : '';
+		view.$el.find( '#digi-global-widget-restore' ).toggle( !! restoreUrl );
+		if ( restoreUrl ) {
+			view.$el.find( '#digi-global-widget-restore a' ).attr( 'href', restoreUrl );
+		}
 		view.$el.find( '#digi-global-widget-convert' ).toggle( canConvert );
+		view.$el.find( '#digi-global-widget-remove' ).toggle( 'missing' === state );
 		view.$el.find( '#digi-global-widget-convert .elementor-button' ).on( 'click', function () {
 			convert( container );
 		} );
