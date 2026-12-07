@@ -4,7 +4,8 @@
  * el modelo simulado (`digitalisimo_ai_assistant_pre_model`):
  *   D8  deshacer en borradores: cada cambio sin tarjeta a un borrador del Asistente (DRAFT_EDITORS) guarda antes una
  *       copia; editar dos veces y deshacer (post-manage, action undo, con el change_id que trae la nota o el último de
- *       la persona) lo deja igual a la versión 1, sin tarjeta; un borrador retocado a mano después no se deshace;
+ *       la persona) lo deja igual a la versión 1, sin tarjeta; un borrador retocado a mano después no se deshace; ya
+ *       publicado, la tarjeta lo avisa y lo restaurado pasa por el filtro (kses) de quien deshace;
  *   N5  las notas (entradas del blog) se escriben con `digitalisimo-ia/post-create`, con el formato de las ya publicadas
  *       del sitio: en un sitio con entradas clásicas, la nota trae su HTML (limpio) en el contenido, sin datos del
  *       constructor, con su categoría, sus etiquetas, su autor, su imagen principal y su extracto, en borrador y sin
@@ -13,6 +14,11 @@
  *       original, que pasa por el WebP del sitio; `image_rename` cambia el nombre del archivo y de sus tamaños con el
  *       del título y actualiza el adjunto, o hace una copia con el nombre nuevo si la imagen se usa por su dirección;
  *       las dos con tarjeta en llano y deshacer;
+ *   I7  revisión crítica: con todos los nombres ocupados no se renombra y rename() nunca pisa un archivo; una copia
+ *       usada por su número (logo, cabecera, ícono, galería de un producto, imagen de una categoría, constructor) se
+ *       conserva al deshacer; si otro adjunto comparte el archivo, copia; no se deshace un nombre si la dirección nueva
+ *       ya se usa; los usos en extracto, dirección codificada, comentario y categoría; una búsqueda por petición; la
+ *       copia de una foto girada por EXIF sale de la ya girada;
  *   V1  la tarjeta de la vista previa (`create-preview-link`) dice cuánto dura el enlace (lo pedido, 24 horas si no,
  *       de 5 minutos a 7 días; 24 horas para quien no puede publicar) y si los enlaces de antes dejan de funcionar.
  * El «ya está así» de comentarios, ajustes del sitio y post-manage (13b) está en tests/ia-assistant-comentarios.php
@@ -34,9 +40,15 @@ function wp_basename( $p ) { return basename( (string) $p ); }
 function get_post_types( $args = array(), $output = 'names' ) { return array( 'post' => 'post', 'page' => 'page' ); }
 function is_post_type_hierarchical( $t ) { return 'page' === $t; }
 function post_type_supports( $t, $f ) { return 'thumbnail' === $f; }
+// Como kses en WordPress: quien no tiene unfiltered_html guarda el contenido filtrado, salvo con los filtros quitados.
+$GLOBALS['kses_off'] = false;
+function has_filter( $hook, $cb = false ) { return 'content_save_pre' === $hook && 'wp_filter_post_kses' === $cb ? ( ! current_user_can( 'unfiltered_html' ) && ! $GLOBALS['kses_off'] ? 10 : false ) : ! empty( $GLOBALS['hooks'][ $hook ] ); }
+function kses_remove_filters() { $GLOBALS['kses_off'] = true; }
+function kses_init_filters() { $GLOBALS['kses_off'] = false; }
 function wp_update_post( $data, $err = false ) {
 	$id = (int) $data['ID'];
 	if ( ! isset( $GLOBALS['posts'][ $id ] ) ) return $err ? new WP_Error( 'invalid_post', 'No existe.' ) : 0;
+	if ( isset( $data['post_content'] ) && has_filter( 'content_save_pre', 'wp_filter_post_kses' ) ) $data['post_content'] = wp_slash( wp_kses_post( wp_unslash( $data['post_content'] ) ) );
 	foreach ( $data as $k => $v ) if ( 'ID' !== $k ) $GLOBALS['posts'][ $id ]->$k = is_string( $v ) ? wp_unslash( $v ) : $v;
 	return $id;
 }
@@ -163,6 +175,22 @@ $ev = $say( 'deshazlo', $conv );
 check( ! $of( $ev, 'confirm' ) && false !== strpos( (string) ( $tools( $ev )[0]['detail'] ?? '' ), 'volvió a cambiar' ) && false !== strpos( $GLOBALS['posts'][ $page ]->post_content, 'la persona' ), 'D8: retocado a mano, no se deshace: ' . json_encode( $tools( $ev ), JSON_UNESCAPED_UNICODE ) );
 check( count( (array) $pm( $page, Digitalisimo_AI_Post_Manage::DRAFT_SNAPSHOTS ) ) <= Digitalisimo_AI_Post_Manage::DRAFT_KEEP, 'D8: las copias tienen tope' );
 
+// Ya publicado: deshacer un cambio que el Asistente hizo cuando era borrador lo avisa en la tarjeta, y lo restaurado
+// pasa por el mismo filtro que cualquier escritura de quien deshace.
+$GLOBALS['user'] = 1;
+$pubd = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Promoción', 'post_content' => '<p>Antes</p>', 'post_excerpt' => '', 'post_author' => 1, 'post_name' => 'promocion' ) );
+$tok  = Digitalisimo_AI_Post_Manage::before_draft_edit( array( 'post_id' => $pubd ) );
+$GLOBALS['posts'][ $pubd ]->post_content = '<p>Después</p>';
+$pcid = Digitalisimo_AI_Post_Manage::after_draft_edit( $tok );
+$GLOBALS['meta'][ $pubd ][ Digitalisimo_AI_Post_Manage::DRAFT_SNAPSHOTS ][ $tok['snapshot'] ]['content'] = '<p>Antes</p><script>alert(1)</script>';
+$GLOBALS['posts'][ $pubd ]->post_status = 'publish';
+$card = Digitalisimo_AI_Post_Manage::card( array( 'action' => 'undo', 'change_id' => $pcid ) );
+check( false !== strpos( (string) ( $card['final'] ?? '' ), 'Ya está publicada: lo que se ve en tu sitio cambia' ), 'D8: deshacer el cambio de un borrador ya publicado lo avisa: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['user'] = 2;
+$r = Digitalisimo_AI_Post_Manage::execute( array( 'action' => 'undo', 'change_id' => $pcid ) );
+check( is_array( $r ) && ! empty( $r['ok'] ) && false !== strpos( $GLOBALS['posts'][ $pubd ]->post_content, '<p>Antes</p>' ) && false === strpos( $GLOBALS['posts'][ $pubd ]->post_content, '<script' ) && false === $GLOBALS['kses_off'], 'D8: lo restaurado pasa por el filtro de quien deshace: ' . $GLOBALS['posts'][ $pubd ]->post_content );
+$GLOBALS['user'] = 1;
+
 /* ---------------- N5: las notas, con el formato de las entradas del sitio ---------------- */
 $GLOBALS['user'] = 1;
 $noticias = make_term( 'Noticias', 'category' );
@@ -287,22 +315,56 @@ function fake_webp( $id, $file ) {
 	wp_update_attachment_metadata( $id, wp_generate_attachment_metadata( $id, $webp ) );
 	$GLOBALS['webp_done'][] = (int) $id;
 }
-/** La base de datos para buscar dónde se usa una imagen (contenido, datos, ajustes e imagen principal). */
+/**
+ * La base de datos para buscar dónde se usa una imagen: contenido y extracto, datos, ajustes, comentarios, categorías,
+ * imagen principal y galería, imágenes del constructor, logo y cabecera del tema, y adjuntos con el mismo archivo. LIKE
+ * como en MySQL (% y _ con su escape); cuenta las consultas.
+ */
 class Fake_DB_Files extends Fake_DB {
-	public $postmeta = 'wp_postmeta';
+	public $postmeta = 'wp_postmeta'; public $comments = 'wp_comments'; public $termmeta = 'wp_termmeta'; public $term_taxonomy = 'wp_term_taxonomy';
+	public $queries = 0;
 	public function esc_like( $t ) { return addcslashes( (string) $t, '_%\\' ); }
+	public static function like( $value, $pattern ) {
+		$re = '';
+		for ( $i = 0, $n = strlen( $pattern ); $i < $n; $i++ ) {
+			$c = $pattern[ $i ];
+			if ( '\\' === $c && $i + 1 < $n ) { $re .= preg_quote( $pattern[ ++$i ], '/' ); continue; }
+			$re .= '%' === $c ? '.*' : ( '_' === $c ? '.' : preg_quote( $c, '/' ) );
+		}
+		return is_scalar( $value ) && (bool) preg_match( '/^' . $re . '$/s', (string) $value );
+	}
 	public function get_col( $q ) {
-		list( $sql, $args ) = $q;
-		$like = function ( $value, $pattern ) { $needle = preg_replace( '/\\\\(.)/', '$1', substr( $pattern, 1, -1 ) ); return is_string( $value ) && false !== strpos( $value, $needle ); };
-		$out  = array();
-		if ( false !== strpos( $sql, 'post_content LIKE' ) ) {
-			foreach ( $GLOBALS['posts'] as $p ) if ( ! in_array( $p->post_type, array( 'revision', 'attachment' ), true ) && $like( (string) ( $p->post_content ?? '' ), $args[0] ) ) $out[] = (string) $p->ID;
-		} elseif ( false !== strpos( $sql, 'meta_value LIKE' ) ) {
-			foreach ( $GLOBALS['meta'] as $id => $all ) foreach ( $all as $k => $v ) if ( (int) $id !== (int) $args[1] && ! in_array( $k, array( '_wp_attached_file', '_wp_attachment_metadata' ), true ) && $like( is_string( $v ) ? $v : serialize( $v ), $args[0] ) ) $out[] = (string) $id;
-		} elseif ( false !== strpos( $sql, 'option_value LIKE' ) ) {
-			foreach ( $GLOBALS['options'] as $k => $v ) if ( ( false === strpos( $sql, 'option_name NOT LIKE' ) || ( 0 !== strpos( $k, 'digitalisimo_ai_' ) && false === strpos( $k, 'transient_' ) ) ) && $like( is_string( $v ) ? $v : serialize( $v ), $args[0] ) ) $out[] = $k;
-		} elseif ( false !== strpos( $sql, "meta_key = '_thumbnail_id'" ) ) {
-			foreach ( $GLOBALS['meta'] as $id => $all ) if ( (string) ( $all['_thumbnail_id'] ?? '' ) === (string) $args[0] ) $out[] = (string) $id;
+		$this->queries++;
+		list( $sql, $args ) = is_array( $q ) ? $q : array( $q, array() );
+		if ( 1 === count( $args ) && is_array( $args[0] ) ) $args = $args[0];
+		$text  = function ( $v ) { return is_scalar( $v ) ? (string) $v : serialize( $v ); };
+		$likes = array_values( array_filter( $args, function ( $a ) { return is_string( $a ) && '%' === substr( $a, 0, 1 ); } ) );
+		$any   = function ( $value ) use ( $likes, $text ) { foreach ( $likes as $l ) if ( self::like( $text( $value ), $l ) ) return true; return false; };
+		$out   = array();
+		if ( false !== strpos( $sql, "meta_key = '_wp_attached_file' AND meta_value = %s" ) ) {
+			foreach ( $GLOBALS['meta'] as $id => $all ) if ( (int) $id !== (int) $args[1] && ( $all['_wp_attached_file'] ?? null ) === $args[0] ) $out[] = (string) $id;
+		} elseif ( false !== strpos( $sql, 'FROM wp_posts WHERE' ) ) {
+			foreach ( $GLOBALS['posts'] as $p ) if ( ! in_array( $p->post_type, array( 'revision', 'attachment', 'digitalisimo_ai_chat', 'customize_changeset', 'oembed_cache', 'user_request' ), true ) && ( $any( $p->post_content ?? '' ) || ( false !== strpos( $sql, 'post_excerpt LIKE' ) && $any( $p->post_excerpt ?? '' ) ) ) ) $out[] = (string) $p->ID;
+		} elseif ( false !== strpos( $sql, "meta_key IN ('_thumbnail_id','_product_image_gallery')" ) ) {
+			foreach ( $GLOBALS['meta'] as $id => $all ) foreach ( array( '_thumbnail_id', '_product_image_gallery' ) as $k ) if ( isset( $all[ $k ] ) && ( (string) $all[ $k ] === $args[0] || in_array( $args[0], array_map( 'trim', explode( ',', (string) $all[ $k ] ) ), true ) ) ) $out[] = (string) $id;
+		} elseif ( false !== strpos( $sql, "meta_key = '_elementor_data'" ) ) {
+			foreach ( $GLOBALS['meta'] as $id => $all ) if ( isset( $all['_elementor_data'] ) && $any( $all['_elementor_data'] ) ) $out[] = (string) $id;
+		} elseif ( false !== strpos( $sql, 'FROM wp_postmeta WHERE' ) ) {
+			foreach ( $GLOBALS['meta'] as $id => $all ) foreach ( $all as $k => $v ) if ( (int) $id !== (int) $args[ count( $likes ) ] && ! in_array( $k, array( '_wp_attached_file', '_wp_attachment_metadata' ), true ) && $any( $v ) ) $out[] = (string) $id;
+		} elseif ( false !== strpos( $sql, "option_name LIKE 'theme\\_mods\\_%'" ) ) {
+			foreach ( $GLOBALS['options'] as $k => $v ) if ( 0 === strpos( $k, 'theme_mods_' ) ) $out[] = serialize( $v );
+		} elseif ( false !== strpos( $sql, 'FROM wp_options WHERE' ) ) {
+			foreach ( $GLOBALS['options'] as $k => $v ) if ( 0 !== strpos( $k, 'digitalisimo_ai_' ) && false === strpos( $k, 'transient_' ) && $any( $v ) ) $out[] = $k;
+		} elseif ( false !== strpos( $sql, 'FROM wp_comments WHERE' ) ) {
+			foreach ( $GLOBALS['comments'] ?? array() as $c ) if ( $any( $c['comment_content'] ) ) $out[] = (string) $c['comment_ID'];
+		} elseif ( false !== strpos( $sql, "FROM wp_termmeta WHERE meta_key = 'thumbnail_id'" ) ) {
+			foreach ( $GLOBALS['termmeta'] ?? array() as $t => $all ) if ( (string) ( $all['thumbnail_id'] ?? '' ) === $args[0] ) $out[] = (string) $t;
+		} elseif ( false !== strpos( $sql, 'FROM wp_termmeta WHERE' ) ) {
+			foreach ( $GLOBALS['termmeta'] ?? array() as $t => $all ) foreach ( $all as $v ) if ( $any( $v ) ) $out[] = (string) $t;
+		} elseif ( false !== strpos( $sql, 'FROM wp_term_taxonomy WHERE' ) ) {
+			foreach ( $GLOBALS['terms'] as $t ) if ( $any( $t->description ?? '' ) ) $out[] = (string) $t->term_id;
+		} else {
+			throw new RuntimeException( 'Consulta que la prueba no conoce: ' . $sql );
 		}
 		return array_values( array_unique( $out ) );
 	}
@@ -368,7 +430,7 @@ check( is_wp_error( $r ) && false !== strpos( $r->get_error_message(), 'de 16 a 
 $GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-ia-post-manage', array( 'action' => 'image_rename', 'image_id' => $foto ) ) ) ) );
 $ev   = $say( 'cámbiale el nombre al archivo de la foto del tinaco para el SEO', $iconv );
 $card = $of( $ev, 'confirm' )[0]['action'] ?? array();
-check( 'Voy a cambiar el nombre del archivo de la imagen «Tinaco azul»: de IMG_2041.jpg a tinaco-azul.jpg (también el de sus tamaños). Nada de tu sitio la usa por su dirección, así que nada se rompe.' === ( $card['text'] ?? '' ) && true === ( $card['undo'] ?? null ), 'I6: renombrar pide tarjeta en llano: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
+check( 'Voy a cambiar el nombre del archivo de la imagen «Tinaco azul»: de IMG_2041.jpg a tinaco-azul.jpg (también el de sus tamaños). No encontré en tu sitio dónde se use por su dirección.' === ( $card['text'] ?? '' ) && true === ( $card['undo'] ?? null ), 'I6: renombrar pide tarjeta en llano: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
 $r   = $yes( $iconv, $card );
 $got = $sent();
 $d   = UPLOADS . '/2026/12/';
@@ -398,6 +460,101 @@ $nota2 = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'draft',
 update_post_meta( $nota2, '_thumbnail_id', $c2 );
 $r = class_exists( $PM ) ? $PM::execute( array( 'action' => 'undo', 'change_id' => (string) ( $r['change_id'] ?? '' ) ) ) : null;
 check( is_wp_error( $r ) && false !== strpos( $r->get_error_message(), 'la entrada «Tinacos»' ) && null !== get_post( $c2 ), 'I6: una copia que ya se usa no se borra al deshacer: ' . ( is_wp_error( $r ) ? $r->get_error_message() : json_encode( $r ) ) );
+
+/* ---------------- I7: revisión crítica de las imágenes ---------------- */
+$IF = 'Digitalisimo_AI_Image_Files';
+$IF::forget();
+// 1. Si todos los nombres parecidos están ocupados, error y nada se pisa; rename() nunca sobrescribe.
+$ocupa = foto_adjunta( 'ocupada.jpg', 'Bomba de agua', 300, 200 );
+$GLOBALS['amd'][ $ocupa ]['sizes'] = array();
+$pisar = array();
+foreach ( array_merge( array( '' ), range( 1, 60 ) ) as $k ) { $f = $d . 'bomba-de-agua' . ( '' === $k ? '' : '-' . $k ) . '.jpg'; file_put_contents( $f, 'otro adjunto ' . $k ); $pisar[ $f ] = md5_file( $f ); }
+$r = $PM::execute( array( 'action' => 'image_rename', 'image_id' => $ocupa ) );
+$intact = function () use ( $pisar ) { foreach ( $pisar as $f => $h ) if ( ! is_file( $f ) || md5_file( $f ) !== $h ) return false; return true; };
+check( is_wp_error( $r ) && false !== strpos( $r->get_error_message(), 'Dime otro nombre' ) && $intact() && is_file( $d . 'ocupada.jpg' ) && '2026/12/ocupada.jpg' === $pm( $ocupa, '_wp_attached_file' ), 'I7.1: con todos los nombres ocupados, error y no se pisa nada: ' . ( is_wp_error( $r ) ? $r->get_error_message() : json_encode( $r, JSON_UNESCAPED_UNICODE ) ) );
+$plan = $IF::plan_rename( get_post( $ocupa ), array( 'new_name' => 'bomba-nueva' ) );
+file_put_contents( $d . 'bomba-nueva.jpg', 'apareció mientras tanto' );
+$r = $IF::rename( get_post( $ocupa ), $plan );
+check( is_wp_error( $r ) && 'apareció mientras tanto' === file_get_contents( $d . 'bomba-nueva.jpg' ) && is_file( $d . 'ocupada.jpg' ), 'I7.1: si el destino aparece entre el plan y el cambio, rename() no lo pisa' );
+
+// 2. Deshacer una copia que se usa por su número: se conserva (logo, ícono, galería, categoría, constructor).
+$copia = function () use ( $PM, $foto ) { Digitalisimo_AI_Image_Files::forget(); $r = $PM::execute( array( 'action' => 'image_resize', 'image_id' => $foto, 'width' => 320, 'height' => 320 ) ); return array( (int) ( $r['image_id'] ?? 0 ), (string) ( $r['change_id'] ?? '' ) ); };
+$usos  = array(
+	'el logo de tu sitio'        => function ( $c ) { $GLOBALS['options']['theme_mods_digitalisimo-theme'] = array( 'custom_logo' => $c ); },
+	'la imagen de la cabecera'   => function ( $c ) { $GLOBALS['options']['theme_mods_otro'] = array( 'header_image_data' => (object) array( 'attachment_id' => $c ) ); },
+	'el ícono de tu sitio'       => function ( $c ) { $GLOBALS['options']['site_icon'] = (string) $c; },
+	'el producto'                => function ( $c ) { $prod = wp_insert_post( array( 'post_type' => 'product', 'post_status' => 'publish', 'post_title' => 'Tinaco 1100 L', 'post_content' => '', 'post_author' => 1, 'post_name' => 'tinaco-1100' ) ); update_post_meta( $prod, '_product_image_gallery', '901,' . $c . ',902' ); },
+	'la imagen de una categoría' => function ( $c ) { $GLOBALS['termmeta'][ make_term( 'Tinacos', 'category' ) ]['thumbnail_id'] = (string) $c; },
+	'la página «Galería»'        => function ( $c ) { $g = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Galería', 'post_content' => '', 'post_author' => 1, 'post_name' => 'galeria' ) ); update_post_meta( $g, '_elementor_data', '[{"widgetType":"image","settings":{"image":{"url":"","id":' . $c . '}}}]' ); },
+);
+foreach ( $usos as $where => $use ) {
+	list( $c, $cid ) = $copia();
+	$use( $c );
+	$IF::forget();
+	$r = $PM::execute( array( 'action' => 'undo', 'change_id' => $cid ) );
+	check( $c > 0 && is_wp_error( $r ) && false !== strpos( $r->get_error_message(), $where ) && false !== strpos( $r->get_error_message(), 'la conservo' ) && null !== get_post( $c ) && is_file( get_attached_file( $c ) ), "I7.2: una copia usada por su número ($where) no se borra al deshacer: " . ( is_wp_error( $r ) ? $r->get_error_message() : json_encode( $r, JSON_UNESCAPED_UNICODE ) ) );
+}
+unset( $GLOBALS['options']['theme_mods_digitalisimo-theme'], $GLOBALS['options']['theme_mods_otro'], $GLOBALS['options']['site_icon'] );
+
+// 3. Otro adjunto comparte el archivo (traducción): no se renombra en su lugar, se hace una copia.
+$IF::forget();
+$gemela = foto_adjunta( 'tanque.jpg', 'Tanque azul', 300, 200 );
+$trad   = wp_insert_post( array( 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_mime_type' => 'image/jpeg', 'post_title' => 'Blue water tank', 'post_author' => 1 ) );
+update_post_meta( $trad, '_wp_attached_file', '2026/12/tanque.jpg' );
+$card = $PM::card( array( 'action' => 'image_rename', 'image_id' => $gemela ) );
+check( 'La imagen «Tanque azul» se usa en otra imagen de tu biblioteca que comparte ese archivo (por ejemplo, su traducción): cambiarle el nombre ahí la rompería, así que voy a crear una copia que se llame tanque-azul.jpg. La original queda igual.' === ( $card['text'] ?? '' ), 'I7.3: si otro adjunto comparte el archivo, copia y lo dice: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
+$r = $PM::execute( array( 'action' => 'image_rename', 'image_id' => $gemela ) );
+check( ! empty( $r['copia'] ) && is_file( $d . 'tanque.jpg' ) && '2026/12/tanque.jpg' === $pm( $trad, '_wp_attached_file' ) && '2026/12/tanque.jpg' === $pm( $gemela, '_wp_attached_file' ), 'I7.3: y el archivo compartido sigue igual: ' . json_encode( $r, JSON_UNESCAPED_UNICODE ) );
+wp_delete_post( $trad, true );
+
+// 4. Deshacer un nombre cuando la dirección nueva ya se usa: no se deshace.
+$sola = foto_adjunta( 'DSC_0001.jpg', 'Cisterna de concreto', 300, 200 );
+$IF::forget();
+$r = $PM::execute( array( 'action' => 'image_rename', 'image_id' => $sola ) );
+check( empty( $r['copia'] ) && '2026/12/cisterna-de-concreto.jpg' === $pm( $sola, '_wp_attached_file' ), 'I7.4: se renombró en su lugar: ' . json_encode( $r, JSON_UNESCAPED_UNICODE ) );
+$aviso = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Cisternas', 'post_content' => '<img src="https://sitio.test/wp-content/uploads/2026/12/cisterna-de-concreto.jpg">', 'post_author' => 1, 'post_name' => 'cisternas' ) );
+$IF::forget();
+$r = $PM::execute( array( 'action' => 'undo', 'change_id' => (string) ( $r['change_id'] ?? '' ) ) );
+check( is_wp_error( $r ) && false !== strpos( $r->get_error_message(), 'la entrada «Cisternas»' ) && is_file( $d . 'cisterna-de-concreto.jpg' ) && '2026/12/cisterna-de-concreto.jpg' === $pm( $sola, '_wp_attached_file' ), 'I7.4: si la dirección nueva ya se usa, no se deshace: ' . ( is_wp_error( $r ) ? $r->get_error_message() : json_encode( $r, JSON_UNESCAPED_UNICODE ) ) );
+
+// 5. Más lugares: extracto, dirección codificada, comentario y categoría.
+$rara = foto_adjunta( 'foto niño.jpg', 'Niño junto al tinaco', 300, 200 );
+$lugares = array(
+	'la entrada «Extracto»' => function () { $x = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Extracto', 'post_content' => '', 'post_excerpt' => '<img src="/wp-content/uploads/2026/12/foto niño.jpg">', 'post_author' => 1, 'post_name' => 'extracto' ) ); return function () use ( $x ) { wp_delete_post( $x, true ); }; },
+	'la entrada «Codificada»' => function () { $x = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Codificada', 'post_content' => '<img src="/wp-content/uploads/2026/12/foto%20ni%C3%B1o.jpg">', 'post_author' => 1, 'post_name' => 'codificada' ) ); return function () use ( $x ) { wp_delete_post( $x, true ); }; },
+	'un comentario' => function () { $GLOBALS['comments'] = array( array( 'comment_ID' => 7, 'comment_content' => 'Mira: https://sitio.test/wp-content/uploads/2026/12/foto niño.jpg' ) ); return function () { $GLOBALS['comments'] = array(); }; },
+	'una categoría o etiqueta' => function () { $t = make_term( 'Niños', 'category' ); $GLOBALS['termmeta'][ $t ]['banner'] = 'https://sitio.test/wp-content/uploads/2026/12/foto niño.jpg'; return function () use ( $t ) { unset( $GLOBALS['termmeta'][ $t ] ); }; },
+);
+foreach ( $lugares as $where => $put ) {
+	$undo = $put();
+	$IF::forget();
+	$found = $IF::uses( get_post( $rara ) );
+	check( in_array( $where, $found, true ), "I7.5: encuentra el uso en $where: " . json_encode( $found, JSON_UNESCAPED_UNICODE ) );
+	$undo();
+}
+// 6. Una sola búsqueda por petición: la tarjeta y el cambio no repiten las consultas.
+$IF::forget();
+$GLOBALS['wpdb']->queries = 0;
+$PM::card( array( 'action' => 'image_rename', 'image_id' => $rara, 'new_name' => 'nino-tinaco' ) );
+$one = $GLOBALS['wpdb']->queries;
+$PM::card( array( 'action' => 'image_rename', 'image_id' => $rara, 'new_name' => 'nino-tinaco' ) );
+$PM::kind( 'write', $PM::NAME, array( 'action' => 'image_rename', 'image_id' => $rara, 'new_name' => 'nino-tinaco' ) );
+check( $one > 0 && $one <= 8 && $one === $GLOBALS['wpdb']->queries, 'I7.6: los usos se buscan una vez por petición (' . $one . ' consultas, ' . $GLOBALS['wpdb']->queries . ' en total)' );
+
+// EXIF: una foto que WordPress giró se recorta de la ya girada, no del original sin girar.
+$girada = foto_adjunta( 'vertical-rotated.jpg', 'Tinaco vertical', 400, 600 );
+$azul   = imagecreatetruecolor( 600, 400 );
+imagefill( $azul, 0, 0, imagecolorallocate( $azul, 0, 0, 255 ) );
+imagejpeg( $azul, $d . 'vertical.jpg', 90 );
+$GLOBALS['amd'][ $girada ]['original_image'] = 'vertical.jpg';
+$GLOBALS['amd'][ $girada ]['image_meta']     = array( 'orientation' => 6 );
+if ( ! function_exists( 'wp_get_original_image_path' ) ) { function wp_get_original_image_path( $id ) { $m = wp_get_attachment_metadata( $id ); return empty( $m['original_image'] ) ? '' : dirname( get_attached_file( $id ) ) . '/' . $m['original_image']; } }
+$IF::forget();
+$r     = $PM::execute( array( 'action' => 'image_resize', 'image_id' => $girada, 'width' => 200, 'height' => 300 ) );
+$gfile = get_attached_file( (int) ( $r['image_id'] ?? 0 ) );
+$gimg  = is_file( $gfile ) ? imagecreatefromstring( file_get_contents( $gfile ) ) : null;
+$blue  = $gimg ? ( imagecolorat( $gimg, 100, 150 ) & 0xFF ) : 255;
+check( $gimg && 200 === imagesx( $gimg ) && 300 === imagesy( $gimg ) && $blue < 200, 'I7: la copia sale de la foto ya girada, no del original sin girar (azul ' . $blue . ')' );
 
 // Sin permiso para subir archivos, no se toca nada.
 $GLOBALS['user'] = 2;

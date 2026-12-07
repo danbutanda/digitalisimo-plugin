@@ -1072,6 +1072,13 @@ final class Digitalisimo_AI_Post_Manage {
 				$up = (int) ( $up->post_parent ?? 0 ) > 0 ? get_post( (int) $up->post_parent ) : null;
 			}
 		}
+		if ( 'image_rename' === $action && empty( $entry['copy'] ) ) {
+			// Desde el cambio, algo pudo empezar a usar la dirección nueva: regresarla lo rompería.
+			$uses = Digitalisimo_AI_Image_Files::uses( $post );
+			if ( $uses ) {
+				return self::error( 'renamed_in_use', 'La imagen ya se usa con su nombre nuevo en ' . Digitalisimo_AI_Image_Files::join( array_slice( $uses, 0, 3 ) ) . ': si le regreso el nombre de antes, ahí se rompería. No lo deshice.', 409 );
+			}
+		}
 		if ( 'draft_edit' === $action && ! self::snapshot( (int) $post->ID, (string) ( $entry['before']['snapshot'] ?? '' ) ) ) {
 			return self::error( 'revision_not_found', 'Ya no está guardada la versión de antes de ese cambio.', 409 );
 		}
@@ -1267,7 +1274,7 @@ final class Digitalisimo_AI_Post_Manage {
 				$new  = $f['new'] . '.' . $f['ext'];
 				$text = $f['copy']
 					? 'La imagen «' . self::clip( self::image_name( $plan['image'] ) ) . '» se usa en ' . Digitalisimo_AI_Image_Files::join( array_slice( $f['uses'], 0, 3 ) ) . ': cambiarle el nombre ahí la rompería, así que voy a crear una copia que se llame ' . $new . '. La original queda igual.'
-					: 'Voy a cambiar el nombre del archivo de la imagen «' . self::clip( self::image_name( $plan['image'] ) ) . '»: de ' . $old . ' a ' . $new . ' (también el de sus tamaños). Nada de tu sitio la usa por su dirección, así que nada se rompe.';
+					: 'Voy a cambiar el nombre del archivo de la imagen «' . self::clip( self::image_name( $plan['image'] ) ) . '»: de ' . $old . ' a ' . $new . ' (también el de sus tamaños). No encontré en tu sitio dónde se use por su dirección.';
 				break;
 			case 'parent':
 				$text = $it . ' quedará dentro de «' . self::clip( self::title( $plan['parent'] ) ) . '».';
@@ -1300,6 +1307,7 @@ final class Digitalisimo_AI_Post_Manage {
 		$post   = $plan['post'];
 		$before = (array) $entry['before'];
 		$it     = self::phrase( $post );
+		$final  = '';
 		if ( ! empty( $entry['copy'] ) ) {
 			return array( 'text' => 'Voy a borrar la copia «' . self::clip( self::image_name( $post ) ) . '» que hice de la imagen. La original sigue igual.', 'undo' => false, 'ack' => false, 'details' => array() );
 		}
@@ -1320,6 +1328,10 @@ final class Digitalisimo_AI_Post_Manage {
 				break;
 			case 'draft_edit':
 				$how = 'con el contenido y el diseño que tenía antes de ese cambio';
+				if ( in_array( (string) $post->post_status, array( 'publish', 'private', 'future' ), true ) ) {
+					// Ya no es un borrador: lo que se ve en el sitio cambia.
+					$final = 'future' === (string) $post->post_status ? 'Ya está programada: se publicará así.' : 'Ya está publicada: lo que se ve en tu sitio cambia en cuanto lo confirmes.';
+				}
 				break;
 			case 'featured_image':
 			case 'remove_featured_image':
@@ -1355,7 +1367,7 @@ final class Digitalisimo_AI_Post_Manage {
 					$how .= '' !== $pass ? ', con su contraseña de antes' : ', sin contraseña';
 				}
 		}
-		return array( 'text' => self::tidy( 'Voy a dejar ' . $it . ' como estaba antes de mi cambio: ' . $how . '.' ), 'undo' => false, 'ack' => false, 'details' => array() );
+		return array( 'text' => self::tidy( 'Voy a dejar ' . $it . ' como estaba antes de mi cambio: ' . $how . '.' ), 'undo' => false, 'final' => $final, 'ack' => false, 'details' => array() );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -1650,9 +1662,10 @@ final class Digitalisimo_AI_Post_Manage {
 	}
 
 	/**
-	 * Deja el borrador como en la copia: los campos sin volver a filtrarlos (son los que ya tenía) y el diseño y los
-	 * ajustes tal cual; el estilo que el constructor guardó de la versión deshecha se regenera. Si estaba como lo dejó el
-	 * Asistente, su huella se actualiza (lo puede seguir editando sin tarjeta).
+	 * Deja el borrador como en la copia: los campos con el mismo filtro que cualquier escritura de quien deshace (sin
+	 * `unfiltered_html`, el HTML se limpia) y el diseño y los ajustes tal cual; el estilo que el constructor guardó de
+	 * la versión deshecha se regenera. Si estaba como lo dejó el Asistente, su huella se actualiza (lo puede seguir
+	 * editando sin tarjeta).
 	 */
 	private static function restore_snapshot( $id, $key ) {
 		$snap = self::snapshot( $id, $key );
@@ -1662,11 +1675,7 @@ final class Digitalisimo_AI_Post_Manage {
 		$stamp = class_exists( 'Digitalisimo_AI_Assistant_Tools' ) ? (string) get_post_meta( (int) $id, Digitalisimo_AI_Assistant_Tools::STAMP_META, true ) : '';
 		$clean = '' !== $stamp && $stamp === Digitalisimo_AI_Assistant_Tools::fingerprint( $id );
 		$data  = array( 'ID' => (int) $id, 'post_title' => (string) $snap['title'], 'post_content' => (string) $snap['content'], 'post_excerpt' => (string) $snap['excerpt'] );
-		$done  = self::unfiltered(
-			function () use ( $data ) {
-				return wp_update_post( wp_slash( $data ), true );
-			}
-		);
+		$done  = wp_update_post( wp_slash( $data ), true );
 		if ( is_wp_error( $done ) || ! $done ) {
 			return false;
 		}

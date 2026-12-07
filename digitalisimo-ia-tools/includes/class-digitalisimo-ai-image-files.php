@@ -11,7 +11,9 @@ defined( 'ABSPATH' ) || exit;
  *   imagen por su dirección (contenido, diseño del constructor, ajustes), se renombra en su lugar y se actualizan sus
  *   datos (quien la usa por su número, como la imagen principal, sigue igual); si se usa, no es seguro cambiarla: se
  *   hace una copia con el nombre nuevo y la original queda igual.
- * - Deshacer: una copia se borra si nadie la usa todavía; un nombre cambiado vuelve al de antes si nadie lo cambió.
+ *   Si otro adjunto comparte el archivo (traducciones), también copia. Nunca se pisa un archivo que ya existe.
+ * - Deshacer: una copia se borra si nadie la usa todavía (ni por su dirección ni por su número); un nombre cambiado
+ *   vuelve al de antes si nadie lo cambió ni usa ya el nuevo (lo revisa Digitalisimo_AI_Post_Manage::undo_plan()).
  *
  * Todo se resuelve en el plan, antes de escribir; los errores se arman con el prefijo de post-manage.
  */
@@ -20,6 +22,10 @@ final class Digitalisimo_AI_Image_Files {
 	const MAX = 5000;
 	/** Cuántos usos por su dirección se buscan (para decirlos; con uno basta para no renombrar en su lugar). */
 	const USES = 10;
+	/** Cuántos nombres parecidos (nombre, nombre-1…) se prueban antes de pedir otro. */
+	const TRIES = 50;
+	/** Lo ya buscado en esta petición (la tarjeta, el permiso y el cambio planean lo mismo varias veces). */
+	private static $memo = array();
 	/** Lo que no es del sitio: versiones, adjuntos y lo interno (las conversaciones del Asistente guardan las direcciones). */
 	const NOT_USES = array( 'revision', 'attachment', 'digitalisimo_ai_chat', 'customize_changeset', 'oembed_cache', 'user_request' );
 
@@ -79,20 +85,25 @@ final class Digitalisimo_AI_Image_Files {
 		$meta = wp_get_attachment_metadata( (int) $image->ID );
 		$meta = is_array( $meta ) ? $meta : array();
 		// El nombre nuevo, sin pisar ningún archivo que ya exista (ni de los tamaños).
-		for ( $n = 1, $stem_new = $new; $n < 50; $n++, $stem_new = $new . '-' . $n ) {
-			$moves = self::moves( $main, $meta, $base, $stem_new );
-			$taken = false;
-			foreach ( $moves as $pair ) {
-				if ( file_exists( $dir . '/' . $pair[1] ) ) {
-					$taken = true;
-					break;
-				}
-			}
-			if ( ! $taken ) {
+		$moves = null;
+		for ( $n = 1, $try = $new; $n <= self::TRIES; $n++, $try = $new . '-' . $n ) {
+			$list = self::moves( $main, $meta, $base, $try );
+			if ( ! self::taken( $dir, $list ) ) {
+				$moves    = $list;
+				$stem_new = $try;
 				break;
 			}
 		}
+		if ( null === $moves ) {
+			// Nunca se pisa un archivo: si todos los nombres parecidos ya existen, no se cambia nada.
+			return self::error( 'name_taken', 'Ya hay muchos archivos que se llaman ' . $new . ' en tu sitio. Dime otro nombre para esa imagen.', 409 );
+		}
 		$uses = self::uses( $image );
+		// Otra imagen de la biblioteca con el mismo archivo (p. ej. la traducción de un plugin de idiomas): se haría pedazos.
+		$twins = self::twins( $image );
+		if ( $twins ) {
+			$uses[] = $twins > 1 ? 'otras ' . $twins . ' imágenes de tu biblioteca que comparten ese archivo (por ejemplo, sus traducciones)' : 'otra imagen de tu biblioteca que comparte ese archivo (por ejemplo, su traducción)';
+		}
 		return array( 'base' => $base, 'ext' => $ext, 'new' => $stem_new, 'dir' => $dir, 'main' => $main, 'meta' => $meta, 'moves' => $moves, 'uses' => $uses, 'copy' => (bool) $uses );
 	}
 
@@ -118,6 +129,30 @@ final class Digitalisimo_AI_Image_Files {
 			}
 		}
 		return $out;
+	}
+
+	/** ¿Ya existe alguno de los archivos de destino? */
+	private static function taken( $dir, array $moves ) {
+		foreach ( $moves as $pair ) {
+			if ( file_exists( $dir . '/' . $pair[1] ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Cuántos adjuntos más usan el mismo archivo. */
+	private static function twins( $image ) {
+		global $wpdb;
+		$rel = (string) get_post_meta( (int) $image->ID, '_wp_attached_file', true );
+		if ( '' === $rel || ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_col' ) ) {
+			return 0;
+		}
+		$key = 'twins|' . (int) $image->ID . '|' . $rel;
+		if ( ! isset( self::$memo[ $key ] ) ) {
+			self::$memo[ $key ] = count( (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_wp_attached_file' AND meta_value = %s AND post_id <> %d LIMIT %d", $rel, (int) $image->ID, self::USES ) ) );
+		}
+		return self::$memo[ $key ];
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -167,9 +202,12 @@ final class Digitalisimo_AI_Image_Files {
 
 	/** Renombra en su lugar. true o el error (lo hecho se regresa si algo falla a la mitad). */
 	public static function rename( $image, array $plan ) {
+		if ( self::taken( $plan['dir'], $plan['moves'] ) ) {
+			return self::error( 'name_taken', 'Mientras tanto apareció otro archivo con ese nombre. No cambié nada; vuelve a pedirlo.', 409 );
+		}
 		$done = array();
 		foreach ( $plan['moves'] as $pair ) {
-			if ( ! @rename( $plan['dir'] . '/' . $pair[0], $plan['dir'] . '/' . $pair[1] ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors
+			if ( file_exists( $plan['dir'] . '/' . $pair[1] ) || ! @rename( $plan['dir'] . '/' . $pair[0], $plan['dir'] . '/' . $pair[1] ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors
 				foreach ( array_reverse( $done ) as $back ) {
 					@rename( $plan['dir'] . '/' . $back[1], $plan['dir'] . '/' . $back[0] ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
 				}
@@ -178,6 +216,7 @@ final class Digitalisimo_AI_Image_Files {
 			$done[] = $pair;
 		}
 		self::rewrite( (int) $image->ID, $plan['moves'], $plan['meta'] );
+		self::forget();
 		return true;
 	}
 
@@ -205,7 +244,7 @@ final class Digitalisimo_AI_Image_Files {
 		}
 		$done = array();
 		foreach ( $moves as $pair ) {
-			if ( ! @rename( $dir . '/' . $pair[1], $dir . '/' . $pair[0] ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors
+			if ( file_exists( $dir . '/' . $pair[0] ) || ! @rename( $dir . '/' . $pair[1], $dir . '/' . $pair[0] ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors
 				foreach ( array_reverse( $done ) as $back ) {
 					@rename( $dir . '/' . $back[0], $dir . '/' . $back[1] ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
 				}
@@ -221,6 +260,7 @@ final class Digitalisimo_AI_Image_Files {
 		);
 		$meta = wp_get_attachment_metadata( (int) $id );
 		self::rewrite( (int) $id, $back, is_array( $meta ) ? $meta : array() );
+		self::forget();
 		return true;
 	}
 
@@ -282,6 +322,7 @@ final class Digitalisimo_AI_Image_Files {
 				Digitalisimo_AI_Assistant_Uploads::drop_replaced( $before, Digitalisimo_AI_Assistant_Uploads::files_of( $id ) );
 			}
 		}
+		self::forget();
 		return $id;
 	}
 
@@ -289,8 +330,9 @@ final class Digitalisimo_AI_Image_Files {
 	public static function drop_copy( $copy ) {
 		$uses = self::uses( $copy, true );
 		if ( $uses ) {
-			return self::error( 'copy_in_use', 'La copia ya se usa en ' . self::join( $uses ) . ': no la borro para no dejar ahí un hueco.', 409 );
+			return self::error( 'copy_in_use', 'La copia ya se usa en ' . self::join( $uses ) . ': la conservo en tu biblioteca para no dejar ahí un hueco.', 409 );
 		}
+		self::forget();
 		return wp_delete_attachment( (int) $copy->ID, true ) ? true : self::error( 'delete', 'No pude borrar la copia. Sigue en tu biblioteca.', 500 );
 	}
 
@@ -300,45 +342,86 @@ final class Digitalisimo_AI_Image_Files {
 
 	/**
 	 * Dónde se usa la imagen por su dirección (el nombre de su archivo, sin la extensión, para contar también sus
-	 * tamaños): contenido de entradas y páginas, datos (el diseño del constructor, con sus «\/») y ajustes del sitio.
-	 * Con `$by_id`, también quien la tiene como imagen principal. Devuelve frases («la página «Inicio»», «un ajuste del
-	 * sitio»); vacío si nadie.
+	 * tamaños; también con «\/» como lo guarda el constructor y codificado como en una dirección): contenido y extracto
+	 * de entradas y páginas, sus datos (el diseño del constructor), ajustes del sitio, comentarios y categorías. Con
+	 * `$by_id`, también quien la usa por su número: imagen principal, galería de un producto, imagen de una categoría,
+	 * logo, cabecera o ícono del sitio y las imágenes del constructor. Devuelve frases («la página «Inicio»», «el logo de
+	 * tu sitio»); vacío si nadie. Una vez por petición (memo).
 	 *
 	 * @return string[]
 	 */
 	public static function uses( $image, $by_id = false ) {
 		global $wpdb;
-		$rel = (string) get_post_meta( (int) $image->ID, '_wp_attached_file', true );
+		$id  = (int) $image->ID;
+		$rel = (string) get_post_meta( $id, '_wp_attached_file', true );
 		if ( '' === $rel || ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_col' ) ) {
 			return array();
 		}
-		$stem   = (string) preg_replace( '/(-scaled)?\.[a-z0-9]+$/i', '', $rel );
-		$likes  = array( '%' . $wpdb->esc_like( $stem ) . '%', '%' . $wpdb->esc_like( str_replace( '/', '\\/', $stem ) ) . '%' );
-		$found  = array();
-		foreach ( $likes as $like ) {
-			$ids   = (array) $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_content LIKE %s AND post_type NOT IN ('revision','attachment','digitalisimo_ai_chat','customize_changeset','oembed_cache','user_request') LIMIT %d", $like, self::USES ) );
-			$ids   = array_merge( $ids, (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_value LIKE %s AND post_id <> %d AND meta_key NOT IN ('_wp_attached_file','_wp_attachment_metadata') LIMIT %d", $like, (int) $image->ID, self::USES ) ) );
-			foreach ( $ids as $id ) {
-				$post = get_post( (int) $id );
-				if ( $post && ! in_array( (string) $post->post_type, self::NOT_USES, true ) ) {
-					$found[ 'p' . (int) $post->ID ] = self::phrase( $post );
-				}
-			}
-			// Sin los registros del Asistente (guardan la dirección de lo que cambió) ni lo temporal.
-			if ( (array) $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_value LIKE %s AND option_name NOT LIKE 'digitalisimo\\_ai\\_%%' AND option_name NOT LIKE '%%transient\\_%%' LIMIT 1", $like ) ) ) {
-				$found['site'] = 'un ajuste de tu sitio (la cabecera, el pie o un bloque lateral)';
-			}
+		$key = $id . '|' . $rel . '|' . ( $by_id ? 1 : 0 );
+		if ( isset( self::$memo[ $key ] ) ) {
+			return self::$memo[ $key ];
+		}
+		$stem  = (string) preg_replace( '/(-scaled)?\.[a-z0-9]+$/i', '', $rel );
+		$forms = array_values( array_unique( array( $stem, str_replace( '/', '\\/', $stem ), implode( '/', array_map( 'rawurlencode', explode( '/', $stem ) ) ) ) ) );
+		$likes = array();
+		foreach ( $forms as $form ) {
+			$likes[] = '%' . $wpdb->esc_like( $form ) . '%';
+		}
+		$any   = function ( $column ) use ( $likes ) {
+			return '(' . implode( ' OR ', array_fill( 0, count( $likes ), $column . ' LIKE %s' ) ) . ')';
+		};
+		$found = array();
+		$posts = (array) $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE ( " . $any( 'post_content' ) . ' OR ' . $any( 'post_excerpt' ) . " ) AND post_type NOT IN ('revision','attachment','digitalisimo_ai_chat','customize_changeset','oembed_cache','user_request') LIMIT %d", array_merge( $likes, $likes, array( self::USES ) ) ) );
+		$posts = array_merge( $posts, (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE " . $any( 'meta_value' ) . " AND post_id <> %d AND meta_key NOT IN ('_wp_attached_file','_wp_attachment_metadata') LIMIT %d", array_merge( $likes, array( $id, self::USES ) ) ) ) );
+		// Sin los registros del Asistente (guardan la dirección de lo que cambió) ni lo temporal.
+		if ( (array) $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE " . $any( 'option_value' ) . " AND option_name NOT LIKE 'digitalisimo\\_ai\\_%%' AND option_name NOT LIKE '%%transient\\_%%' LIMIT 1", $likes ) ) ) {
+			$found['site'] = 'un ajuste de tu sitio (la cabecera, el pie o un bloque lateral)';
+		}
+		if ( isset( $wpdb->comments ) && (array) $wpdb->get_col( $wpdb->prepare( "SELECT comment_ID FROM {$wpdb->comments} WHERE " . $any( 'comment_content' ) . ' LIMIT 1', $likes ) ) ) {
+			$found['comment'] = 'un comentario';
+		}
+		if ( isset( $wpdb->termmeta, $wpdb->term_taxonomy ) && ( (array) $wpdb->get_col( $wpdb->prepare( "SELECT term_id FROM {$wpdb->termmeta} WHERE " . $any( 'meta_value' ) . ' LIMIT 1', $likes ) ) || (array) $wpdb->get_col( $wpdb->prepare( "SELECT term_id FROM {$wpdb->term_taxonomy} WHERE " . $any( 'description' ) . ' LIMIT 1', $likes ) ) ) ) {
+			$found['term'] = 'una categoría o etiqueta';
 		}
 		if ( $by_id ) {
-			$ids = (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_thumbnail_id' AND meta_value = %s LIMIT %d", (string) (int) $image->ID, self::USES ) );
-			foreach ( $ids as $id ) {
-				$post = get_post( (int) $id );
-				if ( $post && ! in_array( (string) $post->post_type, self::NOT_USES, true ) ) {
-					$found[ 'p' . (int) $post->ID ] = self::phrase( $post );
+			$n     = (string) $id;
+			$posts = array_merge( $posts, (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key IN ('_thumbnail_id','_product_image_gallery') AND ( meta_value = %s OR CONCAT(',', REPLACE(meta_value, ' ', ''), ',') LIKE %s ) LIMIT %d", $n, '%,' . $n . ',%', self::USES ) ) );
+			// Las imágenes del constructor guardan su número: «"id":123» o «"id":"123"».
+			$posts = array_merge( $posts, (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_elementor_data' AND ( meta_value LIKE %s OR meta_value LIKE %s OR meta_value LIKE %s ) LIMIT %d", '%"id":' . $n . ',%', '%"id":' . $n . '}%', '%"id":"' . $n . '"%', self::USES ) ) );
+			if ( isset( $wpdb->termmeta ) && (array) $wpdb->get_col( $wpdb->prepare( "SELECT term_id FROM {$wpdb->termmeta} WHERE meta_key = 'thumbnail_id' AND meta_value = %s LIMIT 1", $n ) ) ) {
+				$found['term'] = 'la imagen de una categoría';
+			}
+			if ( (int) get_option( 'site_icon' ) === $id ) {
+				$found['icon'] = 'el ícono de tu sitio';
+			}
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- consulta fija, sin datos de nadie.
+			foreach ( (array) $wpdb->get_col( "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE 'theme\\_mods\\_%'" ) as $mods ) {
+				$mods = function_exists( 'maybe_unserialize' ) ? maybe_unserialize( $mods ) : @unserialize( (string) $mods ); // phpcs:ignore
+				if ( ! is_array( $mods ) ) {
+					continue;
+				}
+				if ( (int) ( $mods['custom_logo'] ?? 0 ) === $id ) {
+					$found['logo'] = 'el logo de tu sitio';
+				}
+				$header = $mods['header_image_data'] ?? null;
+				if ( (int) ( is_object( $header ) ? ( $header->attachment_id ?? 0 ) : ( is_array( $header ) ? ( $header['attachment_id'] ?? 0 ) : 0 ) ) === $id ) {
+					$found['header'] = 'la imagen de la cabecera';
 				}
 			}
 		}
-		return array_values( $found );
+		foreach ( $posts as $one ) {
+			$post = get_post( (int) $one );
+			if ( $post && ! in_array( (string) $post->post_type, self::NOT_USES, true ) ) {
+				$found[ 'p' . (int) $post->ID ] = self::phrase( $post );
+			}
+		}
+		self::$memo[ $key ] = array_values( $found );
+		return self::$memo[ $key ];
+	}
+
+	/** Olvida lo buscado (tras cambiar un archivo, o en una petición nueva). */
+	public static function forget() {
+		self::$memo = array();
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -347,7 +430,10 @@ final class Digitalisimo_AI_Image_Files {
 
 	/** El archivo de la imagen (el original sin escalar, si WordPress lo guardó). */
 	private static function source( $image ) {
-		$file = function_exists( 'wp_get_original_image_path' ) ? (string) wp_get_original_image_path( (int) $image->ID ) : '';
+		// El original sin escalar sólo si no hubo que girarlo (orientación EXIF): girado, el bueno es el del adjunto.
+		$meta = wp_get_attachment_metadata( (int) $image->ID );
+		$turn = is_array( $meta ) && (int) ( $meta['image_meta']['orientation'] ?? 1 ) > 1;
+		$file = ! $turn && function_exists( 'wp_get_original_image_path' ) ? (string) wp_get_original_image_path( (int) $image->ID ) : '';
 		$file = '' !== $file && is_file( $file ) ? $file : (string) get_attached_file( (int) $image->ID );
 		if ( '' === $file || ! is_file( $file ) ) {
 			return self::error( 'file_missing', 'No encontré el archivo de esa imagen en tu sitio.', 404 );
