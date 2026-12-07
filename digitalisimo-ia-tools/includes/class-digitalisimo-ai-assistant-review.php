@@ -17,7 +17,9 @@ defined( 'ABSPATH' ) || exit;
  * - El chat del Asistente nunca la tiene (Digitalisimo_AI_Assistant_Tools::MCP_ONLY): ni se le ofrece ni la ejecuta.
  * - Todo lo que devuelve pasa por mask_text()/mask_deep() (D-0070): correos «j***@g***.com», teléfonos, tarjetas,
  *   cuentas y CLABE «••••1234», RFC y CURP «••••XYZ», contraseñas y claves «******» (por la palabra que las anuncia,
- *   por su forma o por el nombre del dato).
+ *   por su forma o por el nombre del dato); nombres de clientes con su inicial «J. M.» y direcciones, ciudad, código
+ *   postal, empresa, nota del cliente e IP «••••» por el nombre del dato, y en el texto la calle con número, «Col.» y
+ *   «C.P.». Los nombres de productos, páginas y entradas no cambian.
  * - Cada `read` de una conversación ajena queda en la bitácora del MCP de DIGITALÍSIMO Elements (quién leyó y cuál) y
  *   dispara `digitalisimo_ai_assistant_conversation_read`.
  * - La pantalla del Asistente lo avisa al pie («Mientras el Asistente esté en pruebas…»).
@@ -45,6 +47,10 @@ final class Digitalisimo_AI_Assistant_Review {
 	/** El Asistente dice que no puede (lo cuenta `cannot`). */
 	const CANNOT       = '/\bno\s+(?:puedo|pude|podré|podría|me\s+es\s+posible|es\s+posible|tengo\s+(?:acceso|forma|manera|permiso|la\s+herramienta|herramientas?|c[oó]mo)|cuento\s+con|est[aá]\s+a\s+mi\s+alcance)\b/iu';
 	/** Nombres de datos personales: su valor se enmascara aunque no tenga la forma (un teléfono guardado como número). */
+	/** Nombres de personas: van con sus iniciales («J. M.»), sin importar el valor. */
+	const NAME_KEYS     = '/^(first_name|last_name|full_name|display_name|nickname|user_login|user_nicename|username|author_name|comment_author|customer_name|apellidos?)$/';
+	/** Direcciones y lo que lleva a una persona: se tapan enteros («••••»), sin importar el valor. */
+	const HIDE_KEYS     = '/^(address(_[12])?|street(_address)?|calle|n[uú]mero(_(exterior|interior))?|colonia|neighbou?rhood|direcci[oó]n|domicilio|city|ciudad|municipio|postcode|post_code|postal_code|zip|zip_code|cp|codigo_postal|c[oó]digo_postal|company|empresa|customer_note|note_from_customer|ip|ip_address|customer_ip_address|comment_author_ip|comment_author_url|user_agent|customer_user_agent)$/';
 	const PERSONAL_KEYS = '/(phone|tel[eé]fono|(^|[_-])tel($|[_-])|celular|mobile|whatsapp|clabe|cuenta|account|iban|(^|[_-])card($|[_-])|card[_-]?number|tarjeta|(^|[_-])rfc($|[_-])|curp|e-?mail|correo)/i';
 
 	public static function register() {
@@ -532,6 +538,15 @@ final class Digitalisimo_AI_Assistant_Review {
 		}, $text );
 		// Correos.
 		$text = $sub( '/[A-Z0-9._%+\-]+@(?:[A-Z0-9\-]+\.)+[A-Z]{2,}/i', function ( $m ) { return self::mask_email( $m[0] ); }, $text );
+		// Direcciones: calle con número (con su tipo, «Av. Juárez 123», o con «#», «No.», «Núm.»: «Hidalgo #45»), con su
+		// interior; colonia o fraccionamiento; código postal. La ciudad suelta no se reconoce.
+		$mask  = Digitalisimo_AI_Assistant_Tools::MASK;
+		$name  = '[\p{Lu}\p{N}][\p{L}\p{N}.\']*(?:\s+(?:(?:de|del|la|las|los|el|y)\s+)*[\p{Lu}\p{N}][\p{L}\p{N}.\']*){0,5}';
+		$inner = '(?:,?\s*(?:Int\.?|Interior|Depto\.?|Dpto\.?|Local)\s*[A-Za-z0-9-]+)?';
+		$text  = $sub( '/(?<![\p{L}\p{N}])(?i:calle|avenida|av\.?|boulevard|bulevar|blvd\.?|calzada|calz\.?|privada|priv\.?|prolongación|prol\.?|paseo|circuito|cto\.|andador|cerrada|cda\.|callejón|carretera|carr\.|camino)\s+' . $name . '(?:\s*(?:#|No\.?|Núm\.?|Número)\s*|\s+)\d+[A-Za-z]?' . $inner . '(?![\p{L}\p{N}])/u', $mask, $text );
+		$text  = $sub( '/(?<![\p{L}\p{N}])(?!(?:Pedido|Orden|Factura|Ticket|Folio|Producto|Entrada|Página|Post|Comentario|Usuario|Cliente|Cupón|Paso|Opción|Tarea|Versión|Plan|Paquete|Item|Ítem|Artículo|Lote|Mensaje|Caso|Número|Talla|Modelo)\b)\p{Lu}[\p{L}\']+(?:\s+(?:(?:de|del|la|las|los|el|y)\s+)*\p{Lu}[\p{L}\']+){0,4}\s*(?:#|No\.|Núm\.)\s*\d+[A-Za-z]?' . $inner . '(?![\p{L}\p{N}])/u', $mask, $text );
+		$text  = $sub( '/(?<![\p{L}\p{N}])((?i:col\.|colonia|fracc\.|fraccionamiento|barrio))\s+[\p{Lu}\p{N}][\p{L}\p{N}.\']*(?:\s+(?:(?:de|del|la|las|los|el|y)\s+)*[\p{Lu}\p{N}][\p{L}\p{N}.\']*)*/u', '$1 ' . $mask, $text );
+		$text  = $sub( '/(?<![\p{L}\p{N}])((?i:c\.\s?p\.?|cp|c[oó]digo\s+postal))(\s*:?\s*)\d{5}(?!\d)/u', '$1$2' . $mask, $text );
 		// CURP y RFC (persona física o moral).
 		$text = $sub( '/(?<![\p{L}\p{N}])[A-Z]{4}\d{6}[HMX][A-Z]{5}[A-Z0-9]\d(?![\p{L}\p{N}])/iu', function ( $m ) { return Digitalisimo_AI_Assistant_Tools::MASK . substr( $m[0], -3 ); }, $text );
 		$text = $sub( '/(?<![\p{L}\p{N}])[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}(?![\p{L}\p{N}])/iu', function ( $m ) { return Digitalisimo_AI_Assistant_Tools::MASK . substr( $m[0], -3 ); }, $text );
@@ -564,38 +579,121 @@ final class Digitalisimo_AI_Assistant_Review {
 	}
 
 	/**
-	 * Un dato con su estructura, enmascarado: los textos con mask_text(); los valores de claves secretas
-	 * (Digitalisimo_AI_Assistant_Tools::card_secret()) como «******»; los de nombres personales (PERSONAL_KEYS: teléfono,
-	 * cuenta, tarjeta, RFC, correo…) siempre, aunque sean números o cortos.
+	 * Un dato con su estructura, enmascarado (D-0070):
+	 * - claves secretas (Digitalisimo_AI_Assistant_Tools::card_secret()): «******»;
+	 * - nombres de personas (NAME_KEYS, `billing_*`/`shipping_*` de nombre, y `name` dentro de un objeto de persona:
+	 *   cliente, usuario, autor, facturación o envío, o uno que trae su correo o sus apellidos): sus iniciales, «J. M.»;
+	 * - direcciones, ciudad, código postal, empresa, nota del cliente e IP (HIDE_KEYS, los demás `billing_*` y
+	 *   `shipping_*`, y todo lo de un objeto de dirección salvo país y estado): «••••», sin importar el valor;
+	 * - correos y teléfonos, cuentas, tarjetas, RFC (PERSONAL_KEYS): siempre, aunque sean números o cortos;
+	 * - lo demás, con mask_text(). Los nombres de productos, páginas y entradas no cambian.
 	 */
-	public static function mask_deep( $value, $key = '', $depth = 0 ) {
-		$key = (string) $key;
-		if ( '' !== $key && ! is_numeric( $key ) && Digitalisimo_AI_Assistant_Tools::card_secret( $key ) && null !== $value && '' !== $value && array() !== $value && ! is_bool( $value ) ) {
+	public static function mask_deep( $value, $key = '', $depth = 0, $context = '' ) {
+		$key  = is_int( $key ) ? '' : (string) $key;
+		$rule = self::key_rule( $key, (string) $context );
+		if ( null === $value || '' === $value || is_bool( $value ) || array() === $value ) {
+			return $value;
+		}
+		if ( 'secret' === $rule ) {
 			return self::HIDDEN;
 		}
 		if ( is_array( $value ) ) {
 			if ( $depth > 30 ) {
 				return array();
 			}
-			$out = array();
+			// El objeto da contexto a lo que lleva dentro (sólo un nivel: los artículos de un pedido no son de una persona).
+			$inner = self::is_address_object( $key ) ? 'address' : ( self::is_person_object( $key, $value ) ? 'person' : '' );
+			$out   = array();
 			foreach ( $value as $k => $v ) {
-				// En una lista, cada elemento se juzga con el nombre de la lista («phones»: [ … ]).
-				$out[ $k ] = self::mask_deep( $v, is_int( $k ) ? $key : (string) $k, $depth + 1 );
+				// En una lista, cada elemento se juzga con el nombre de la lista («customers»: [ … ], «phones»: [ … ]).
+				$out[ $k ] = is_int( $k ) ? self::mask_deep( $v, $key, $depth + 1, $context ) : self::mask_deep( $v, (string) $k, $depth + 1, $inner );
 			}
 			return $out;
 		}
-		$personal = '' !== $key && ! is_numeric( $key ) && preg_match( self::PERSONAL_KEYS, $key );
-		if ( is_string( $value ) ) {
-			$masked = self::mask_text( $value );
-			if ( $personal && $masked === $value && '' !== trim( $value ) ) {
-				return self::force( $value );
+		if ( ! is_scalar( $value ) ) {
+			return $value;
+		}
+		switch ( $rule ) {
+			case 'name':
+				return self::initials( (string) $value );
+			case 'hide':
+				return Digitalisimo_AI_Assistant_Tools::MASK;
+			case 'email':
+				return false !== strpos( (string) $value, '@' ) ? self::mask_email( trim( (string) $value ) ) : Digitalisimo_AI_Assistant_Tools::MASK;
+			case 'personal':
+				$masked = is_string( $value ) ? self::mask_text( $value ) : (string) $value;
+				return $masked !== (string) $value ? $masked : self::force( (string) $value );
+		}
+		return is_string( $value ) ? self::mask_text( $value ) : $value;
+	}
+
+	/** Qué se hace con el valor de un dato por su nombre: secret, name, hide, email, personal o '' (mask_text). */
+	private static function key_rule( $key, $context ) {
+		if ( '' === $key || is_numeric( $key ) ) {
+			return '';
+		}
+		if ( Digitalisimo_AI_Assistant_Tools::card_secret( $key ) ) {
+			return 'secret';
+		}
+		$lower = strtolower( $key );
+		if ( preg_match( '/^(?:billing|shipping)_(.+)$/', $lower, $m ) ) {
+			if ( self::is_region( $m[1] ) ) {
+				return '';
 			}
-			return $masked;
+			$sub = self::key_rule( $m[1], 'address' );
+			return in_array( $sub, array( 'name', 'email', 'personal' ), true ) ? $sub : 'hide';
 		}
-		if ( $personal && ( is_int( $value ) || is_float( $value ) ) ) {
-			return self::force( (string) $value );
+		if ( preg_match( self::NAME_KEYS, $lower ) || ( 'name' === $lower && in_array( $context, array( 'person', 'address' ), true ) ) ) {
+			return 'name';
 		}
-		return $value;
+		if ( preg_match( '/(e-?mail|correo)/', $lower ) ) {
+			return 'email';
+		}
+		if ( preg_match( self::HIDE_KEYS, $lower ) ) {
+			return 'hide';
+		}
+		if ( preg_match( self::PERSONAL_KEYS, $lower ) ) {
+			return 'personal';
+		}
+		if ( 'address' === $context && ! self::is_region( $lower ) ) {
+			return 'hide';
+		}
+		return '';
+	}
+
+	/** País y estado: no identifican a nadie y ayudan a probar (envíos, impuestos). */
+	private static function is_region( $key ) {
+		return (bool) preg_match( '/^(country|country_code|state|state_code|pais|país|estado)$/i', (string) $key );
+	}
+
+	/** Un objeto de dirección: facturación, envío o una dirección. */
+	private static function is_address_object( $key ) {
+		return (bool) preg_match( '/^(billing|shipping)(_address)?$|^(address|addresses|direcci[oó]n|direcciones|domicilio)$/i', (string) $key );
+	}
+
+	/** Un objeto de persona: por el nombre del dato o porque trae lo que sólo tiene una persona. */
+	private static function is_person_object( $key, array $value ) {
+		if ( preg_match( '/^(customers?|clientes?|buyers?|compradores?|recipients?|destinatarios?|contacts?|contactos?|users?|usuarios?|authors?|autor(es)?|personas?|members?|miembros?|subscribers?|suscriptores?|reviewers?)$/i', (string) $key ) ) {
+			return true;
+		}
+		foreach ( array( 'email', 'user_email', 'first_name', 'last_name', 'billing', 'shipping', 'phone', 'username', 'user_login' ) as $marker ) {
+			if ( array_key_exists( $marker, $value ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** «Juan Martínez López» → «J. M. L.» (sin «de», «del», «la»…). */
+	public static function initials( $name ) {
+		$out = array();
+		foreach ( preg_split( '/[\s._@-]+/u', trim( (string) $name ) ) as $word ) {
+			if ( '' === $word || in_array( mb_strtolower( $word, 'UTF-8' ), array( 'de', 'del', 'la', 'las', 'los', 'y', 'e' ), true ) ) {
+				continue;
+			}
+			$out[] = mb_strtoupper( mb_substr( $word, 0, 1, 'UTF-8' ), 'UTF-8' ) . '.';
+		}
+		return $out ? implode( ' ', array_slice( $out, 0, 4 ) ) : Digitalisimo_AI_Assistant_Tools::MASK;
 	}
 
 	/** Un dato personal que no tiene la forma conocida: correo, o «••••» y sus últimos cuatro caracteres. */

@@ -15,8 +15,11 @@
  *   R6  enmascarado de correos, teléfonos, tarjetas, cuentas, CLABE, RFC, CURP, contraseñas y claves, en el texto y en
  *       todo lo que devuelve; fechas, horas, precios e IDs cortos no cambian;
  *   R7  cada lectura de una conversación ajena queda en la bitácora del MCP (quién y cuál); la propia, no;
- *   R8  la pantalla del Asistente avisa que DIGITALÍSIMO puede revisar las conversaciones mientras está en pruebas.
- * Falla con el código de main 25c87c7d (IA Tools 1.0.100). Uso: php tests/ia-assistant-conversaciones.php
+ *   R8  la pantalla del Asistente avisa que DIGITALÍSIMO puede revisar las conversaciones mientras está en pruebas;
+ *   R9  nombres y direcciones de clientes (D-0070): por el nombre del dato (nombres con su inicial, direcciones, ciudad,
+ *       código postal, empresa, nota del cliente e IP tapados) y en el texto libre (calle con número, «Col.», «C.P.»);
+ *       los nombres de productos, páginas y entradas no cambian.
+ * R1–R8 fallan con el código de main 25c87c7d (IA Tools 1.0.100); R9, con d3337fdc. Uso: php tests/ia-assistant-conversaciones.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
 $root = dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/';
@@ -280,5 +283,116 @@ $ui = file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/assets/ass
 check( false !== strpos( $ui, 'Mientras el Asistente esté en pruebas, DIGITALÍSIMO puede revisar estas conversaciones para mejorarlo.' ), 'R8: la pantalla del Asistente lo avisa' );
 check( false !== strpos( $ui, "se envía a la IA que te responde. Mientras el Asistente esté en pruebas" ), 'R8: junto al aviso de lo que se envía a la IA' );
 check( false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/docs/ASSISTANT.md' ), CONV ), 'R8: la documentación del Asistente la explica' );
+
+/* ---------------- R9: nombres y direcciones de clientes ---------------- */
+$order = array(
+	'datos' => array(
+		'orders'   => array(
+			array(
+				'id'                  => 4512,
+				'billing'             => array( 'first_name' => 'Juan', 'last_name' => 'Martínez López', 'company' => 'Ferretería López', 'address_1' => 'Av. Juárez 123', 'address_2' => 'Int. 4', 'city' => 'Saltillo', 'state' => 'COA', 'postcode' => '25000', 'country' => 'MX', 'email' => 'juan@correo.mx', 'phone' => '844 123 4567', 'colonia' => 'Centro' ),
+				'shipping_first_name' => 'Ana María',
+				'shipping_address_1'  => 'Hidalgo 45',
+				'shipping_city'       => 'Monterrey',
+				'shipping_country'    => 'MX',
+				'customer_note'       => 'Dejar con el vecino de enfrente',
+				'customer_ip_address' => '187.1.2.3',
+				'line_items'          => array( array( 'name' => 'Taladro Bosch 500W', 'product_id' => 9 ) ),
+			),
+		),
+		'customer'             => array( 'id' => 3, 'name' => 'Juan Martínez' ),
+		'customers'            => array( array( 'id' => 4, 'name' => 'Rosa Pérez', 'username' => 'rosa' ) ),
+		'comment_author'       => 'Pedro Pérez',
+		'comment_author_email' => 'pedro@correo.mx',
+		'comment_author_IP'    => '10.1.1.1',
+		'comment_author_url'   => 'https://pedro.test',
+		'author_name'          => 'Rosa',
+		'display_name'         => 'Eli Editora',
+		'user_login'           => 'eli',
+		'user_email'           => 'no-es-correo',
+		'email'                => 'tampoco',
+		'phone'                => '123',
+		'ip'                   => '192.168.0.10',
+		'first_name'           => '',
+		'page'                 => array( 'title' => 'Contacto', 'name' => 'contacto' ),
+		'product'              => array( 'name' => 'Taladro Bosch 500W', 'sku' => 'TAL-500' ),
+		'post'                 => array( 'post_title' => 'Cómo elegir un taladro', 'post_name' => 'como-elegir-un-taladro' ),
+	),
+);
+$m9 = class_exists( $R ) ? $R::mask_deep( $order ) : $order;
+$o9 = $m9['datos']['orders'][0] ?? array();
+$expect = array(
+	'nombre'                    => array( $o9['billing']['first_name'] ?? null, 'J.' ),
+	'apellidos'                 => array( $o9['billing']['last_name'] ?? null, 'M. L.' ),
+	'empresa'                   => array( $o9['billing']['company'] ?? null, '••••' ),
+	'calle'                     => array( $o9['billing']['address_1'] ?? null, '••••' ),
+	'interior'                  => array( $o9['billing']['address_2'] ?? null, '••••' ),
+	'ciudad'                    => array( $o9['billing']['city'] ?? null, '••••' ),
+	'código postal'             => array( $o9['billing']['postcode'] ?? null, '••••' ),
+	'colonia dentro de billing' => array( $o9['billing']['colonia'] ?? null, '••••' ),
+	'correo de billing'         => array( $o9['billing']['email'] ?? null, 'j***@c***.mx' ),
+	'teléfono de billing'       => array( $o9['billing']['phone'] ?? null, '••••4567' ),
+	'nombre de envío'           => array( $o9['shipping_first_name'] ?? null, 'A. M.' ),
+	'calle de envío'            => array( $o9['shipping_address_1'] ?? null, '••••' ),
+	'ciudad de envío'           => array( $o9['shipping_city'] ?? null, '••••' ),
+	'nota del cliente'          => array( $o9['customer_note'] ?? null, '••••' ),
+	'IP del cliente'            => array( $o9['customer_ip_address'] ?? null, '••••' ),
+	'nombre del cliente'        => array( $m9['datos']['customer']['name'] ?? null, 'J. M.' ),
+	'nombre en una lista de clientes' => array( $m9['datos']['customers'][0]['name'] ?? null, 'R. P.' ),
+	'autor del comentario'      => array( $m9['datos']['comment_author'] ?? null, 'P. P.' ),
+	'correo del comentario'     => array( $m9['datos']['comment_author_email'] ?? null, 'p***@c***.mx' ),
+	'IP del comentario'         => array( $m9['datos']['comment_author_IP'] ?? null, '••••' ),
+	'web del comentario'        => array( $m9['datos']['comment_author_url'] ?? null, '••••' ),
+	'author_name'               => array( $m9['datos']['author_name'] ?? null, 'R.' ),
+	'display_name'              => array( $m9['datos']['display_name'] ?? null, 'E. E.' ),
+	'user_login'                => array( $m9['datos']['user_login'] ?? null, 'E.' ),
+	'user_email sin forma de correo' => array( $m9['datos']['user_email'] ?? null, '••••' ),
+	'email sin forma de correo' => array( $m9['datos']['email'] ?? null, '••••' ),
+	'teléfono corto'            => array( $m9['datos']['phone'] ?? null, '••••' ),
+	'ip'                        => array( $m9['datos']['ip'] ?? null, '••••' ),
+	'nombre vacío'              => array( $m9['datos']['first_name'] ?? null, '' ),
+	// Lo que hace falta para probar y no es de una persona.
+	'país'                      => array( $o9['billing']['country'] ?? null, 'MX' ),
+	'estado'                    => array( $o9['billing']['state'] ?? null, 'COA' ),
+	'país de envío'             => array( $o9['shipping_country'] ?? null, 'MX' ),
+	'producto del pedido'       => array( $o9['line_items'][0]['name'] ?? null, 'Taladro Bosch 500W' ),
+	'ID del pedido'             => array( $o9['id'] ?? null, 4512 ),
+	'página'                    => array( $m9['datos']['page']['title'] ?? null, 'Contacto' ),
+	'dirección de la página'    => array( $m9['datos']['page']['name'] ?? null, 'contacto' ),
+	'producto'                  => array( $m9['datos']['product']['name'] ?? null, 'Taladro Bosch 500W' ),
+	'SKU'                       => array( $m9['datos']['product']['sku'] ?? null, 'TAL-500' ),
+	'entrada'                   => array( $m9['datos']['post']['post_title'] ?? null, 'Cómo elegir un taladro' ),
+);
+foreach ( $expect as $name => $pair ) {
+	check( $pair[1] === $pair[0], 'R9: ' . $name . ': ' . $json( $pair[0] ) . ' (se esperaba ' . $json( $pair[1] ) . ')' );
+}
+$texts = array(
+	'calle con número, colonia y C.P.' => array( 'Vivo en Av. Juárez 123, Col. Centro, C.P. 25000, Saltillo', 'Vivo en ••••, Col. ••••, C.P. ••••, Saltillo' ),
+	'calle con # e interior'           => array( 'Entrega en Calle Miguel Hidalgo #45 Int. 3 por favor', 'Entrega en •••• por favor' ),
+	'bulevar'                          => array( 'Blvd. Independencia 1300', '••••' ),
+	'calle sin prefijo con #'          => array( 'Mándalo a Hidalgo #45.', 'Mándalo a ••••.' ),
+	'colonia con varias palabras'      => array( 'Colonia Lomas de San Ángel, cerca', 'Colonia ••••, cerca' ),
+	'código postal en palabras'        => array( 'código postal 25000', 'código postal ••••' ),
+	'CP sin puntos'                    => array( 'CP 64000 Monterrey', 'CP •••• Monterrey' ),
+);
+foreach ( $texts as $name => $case ) {
+	check( $case[1] === $mask( $case[0] ), 'R9: ' . $name . ': «' . $mask( $case[0] ) . '» (se esperaba «' . $case[1] . '»)' );
+}
+foreach ( array( 'Taladro Bosch 500W', 'iPhone 15 Pro Max', 'Plan Básico 2026', 'Pedido #4512 listo', 'La entrada #12 del blog', 'Precio 25000 pesos', 'Página Contacto', 'Avenida de los productos nuevos' ) as $text ) {
+	check( $text === $mask( $text ), 'R9: no cambia «' . $mask( $text ) . '»' );
+}
+// En lo que devuelve read: el resultado de una herramienta con un pedido.
+$c = $H::create( 2, 'Revisa el pedido 4512' );
+$c['messages'] = array(
+	$msg( 'user', array( 'text' => 'Revisa el pedido 4512, va a Av. Juárez 123, Col. Centro, C.P. 25000' ), $day( '2026-12-06' ) ),
+	$msg( 'assistant', array( 'text' => 'Lo reviso.', 'calls' => array( array( 'id' => 'c9', 'ability' => 'digitalisimo-woo/orders', 'input' => array( 'action' => 'get', 'order_id' => 4512 ), 'sig' => '' ) ), 'provider' => 'anthropic', 'model' => 'claude-sonnet-5-5' ), $day( '2026-12-06' ) + 1 ),
+	$msg( 'tool', array( 'call' => 'c9', 'ability' => 'digitalisimo-woo/orders', 'label' => 'Pedidos', 'kind' => 'read', 'status' => 'ok', 'summary' => 'get', 'detail' => '', 'content' => Digitalisimo_AI_Assistant_Tools::as_data( 'digitalisimo-woo/orders', array( 'status' => 'ok', 'data' => $order['datos']['orders'][0] ) ) ), $day( '2026-12-06' ) + 2 ),
+);
+$H::save( $c );
+$raw9 = $json( $run( array( 'action' => 'read', 'id' => $c['id'] ) ) );
+foreach ( array( 'Juan', 'Martínez', 'Ferretería', 'Juárez', 'Saltillo', '25000', 'Ana María', 'Hidalgo', 'Monterrey', 'vecino', '187.1.2.3', 'Centro' ) as $secret ) {
+	check( false === strpos( $raw9, $secret ), 'R9: read no devuelve «' . $secret . '» en claro' );
+}
+check( false !== strpos( $raw9, 'Taladro Bosch 500W' ), 'R9: read conserva el nombre del producto' );
 
 echo "ia-assistant-conversaciones: $checks comprobaciones OK\n";
