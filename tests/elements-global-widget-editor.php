@@ -14,6 +14,8 @@
  * - la instancia cuya plantilla no carga no desaparece del editor ni al guardar (tampoco fuera del editor, H5), llega
  *   marcada con el motivo (no existe, papelera, widget apagado, sin permiso: H2) y en el sitio, sin plantilla o con ella
  *   en la papelera, sigue sin pintarse, como en PRO; una plantilla privada sólo se lee con permiso;
+ * - en el editor, una plantilla que existe pero no está publicada (o tiene contraseña) no sale como «ya no existe»: se
+ *   lee aunque el núcleo quite `edit_post` en post.php, se edita y el panel ofrece «Publicar plantilla» (GNOPUB);
  * - el panel sale en español y sin nombres de terceros, con la salida para cada caso, y su script se encola en el editor.
  *
  * Uso: php-wasm-cli tests/elements-global-widget-editor.php. php-wasm sale con 0 aunque haya un error fatal: se juzga
@@ -51,14 +53,20 @@ namespace ElementorPro {
 namespace {
 	define( 'ABSPATH', __DIR__ . '/' );
 	function esc_html__( $t ) { return $t; }
-	function is_wp_error( $x ) { return false; }
+	class WP_Error { public function __construct( $c = '', $m = '' ) {} }
+	function is_wp_error( $x ) { return $x instanceof WP_Error; }
 	function apply_filters( $hook, $value ) { return $GLOBALS['gw']['filters'][ $hook ] ?? $value; }
 	// Cada falla se anota y la prueba sigue (así se ven todas); la línea final dice si todo cuadra.
 	function check_gw( $ok, $message ) { if ( ! $ok ) { $GLOBALS['gw_failures'][] = $message; echo 'FALLA: ' . $message . "\n"; } }
 	$GLOBALS['gw_failures'] = array();
-	$GLOBALS['gw'] = array( 'templates' => array(), 'posts' => array(), 'action' => null, 'edit_mode' => false, 'caps' => array(), 'meta' => array(), 'saving' => false, 'filters' => array(), 'post_types' => array(), 'queries' => 0 );
+	$GLOBALS['gw'] = array( 'templates' => array(), 'posts' => array(), 'action' => null, 'edit_mode' => false, 'caps' => array(), 'meta' => array(), 'saving' => false, 'filters' => array(), 'post_types' => array(), 'queries' => 0, 'updated' => array() );
 	function get_post( $id ) { return $GLOBALS['gw']['posts'][ (int) $id ] ?? null; }
 	function current_user_can( $cap, ...$args ) { return in_array( $cap . ( $args ? ':' . $args[0] : '' ), $GLOBALS['gw']['caps'], true ); }
+	// `map_meta_cap()`: editar la plantilla N pide la capacidad primitiva `edit_tpl_N` (en post.php del editor, el núcleo
+	// pone `edit_post` en falso para las plantillas de widget, documentos «no editables»: la primitiva no se toca).
+	function get_current_user_id() { return 1; }
+	function map_meta_cap( $cap, $user_id, ...$args ) { return array( ( 'edit_post' === $cap ? 'edit_tpl_' : $cap . '_' ) . (int) ( $args[0] ?? 0 ) ); }
+	function wp_update_post( $postarr ) { $GLOBALS['gw']['updated'][] = $postarr; if ( isset( $GLOBALS['gw']['posts'][ (int) $postarr['ID'] ] ) ) { $GLOBALS['gw']['posts'][ (int) $postarr['ID'] ]->post_status = $postarr['post_status'] ?? $GLOBALS['gw']['posts'][ (int) $postarr['ID'] ]->post_status; } return (int) $postarr['ID']; }
 	function admin_url( $path = '' ) { return 'http://sitio.test/wp-admin/' . $path; }
 	function wp_create_nonce( $action ) { return 'n-' . $action; }
 	function get_post_meta( $id, $key = '', $single = false ) { $v = $GLOBALS['gw']['meta'][ (int) $id ][ $key ] ?? ''; return $single ? $v : array( $v ); }
@@ -106,7 +114,20 @@ namespace {
 		'editor'            => new class() { public function is_edit_mode() { return $GLOBALS['gw']['edit_mode']; } },
 		'templates_manager' => new class() {
 			public function get_template_data( array $args ) {
-				$content = $GLOBALS['gw']['templates'][ (int) $args['template_id'] ] ?? null;
+				$id   = (int) $args['template_id'];
+				$post = $GLOBALS['gw']['posts'][ $id ] ?? null;
+				// Como `Source_Local::is_allowed_to_read_template()`: publicada y sin contraseña, o `edit_post` (que el
+				// núcleo quita en post.php a las plantillas de widget) o lo que diga su filtro.
+				if ( $post && ! ( 'publish' === $post->post_status && '' === (string) $post->post_password ) ) {
+					$allowed = current_user_can( 'edit_post', $id );
+					if ( isset( $GLOBALS['gw']['mod'] ) ) {
+						$allowed = $GLOBALS['gw']['mod']->allow_reading_widget_template( $allowed, $args );
+					}
+					if ( ! $allowed ) {
+						return new \WP_Error( 'template_error', 'You do not have permission to access this template.' );
+					}
+				}
+				$content = $GLOBALS['gw']['templates'][ $id ] ?? null;
 				return null === $content ? array() : array( 'content' => $content );
 			}
 		},
@@ -178,6 +199,7 @@ namespace {
 	// 4. La instancia sin plantilla sigue en el editor y en su guardado (antes se borraba al guardar); en el sitio, no.
 	$mod   = ( new ReflectionClass( \ElementorPro\Modules\GlobalWidget\Module::class ) )->newInstanceWithoutConstructor();
 	$child = new \Elementor\Element_Base();
+	$GLOBALS['gw']['mod'] = $mod;
 	$GLOBALS['gw']['edit_mode'] = false;
 	check_gw( false === $mod->get_element_child_type( $child, array( 'templateID' => 987654 ) ), 'En el sitio, sin plantilla no se pinta (como PRO).' );
 	check_gw( $child === $mod->get_element_child_type( $child, array( 'templateID' => 243045 ) ), 'Con plantilla, se pinta.' );
@@ -264,6 +286,7 @@ namespace {
 		600 => array( \ElementorPro\Modules\GlobalWidget\Module::INCLUDED_POSTS_LIST_META_KEY => array( 74 => true ) ),
 	);
 	$mod->on_template_update( 600, array( 'type' => 'widget' ) );
+	$mod->flush_pending_invalidations(); // Lo que hace `shutdown` al final de la petición.
 	$meta = $GLOBALS['gw']['meta'];
 	check_gw( ! isset( $meta[71]['_elementor_css'] ) && ! isset( $meta[72]['_elementor_css'] ) && ! isset( $meta[74]['_elementor_css'] ) && ! isset( $meta[71]['_elementor_element_cache'] ) && isset( $meta[73]['_elementor_css'] ), 'H3: actualizar la plantilla invalida el CSS de todas las páginas que la usan (y sólo de ésas): ' . json_encode( $meta ) );
 
@@ -286,6 +309,7 @@ namespace {
 	// plantilla ajena poniendo su templateID.
 	$GLOBALS['gw']['templates'][700] = array( array( 'id' => 'tpl0700', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Secreto' ), 'elements' => array() ) );
 	$GLOBALS['gw']['posts'][700]     = (object) array( 'ID' => 700, 'post_status' => 'private', 'post_password' => '' );
+	$GLOBALS['gw']['meta'][700]['_elementor_template_type'] = 'widget';
 	$GLOBALS['gw']['caps'] = array();
 	$GLOBALS['gw']['edit_mode'] = true; // Lo que recibe el editor.
 	$private = $instance( Global_Widget::class, 'global', 'prv0001', 700 )->get_raw_data( true );
@@ -340,6 +364,7 @@ namespace {
 		800 => array( '_elementor_template_type' => 'widget' ),
 	);
 	$mod->on_template_status_change( 'draft', 'publish', (object) array( 'ID' => 800, 'post_type' => 'elementor_library' ) );
+	$mod->flush_pending_invalidations();
 	check_gw( ! isset( $GLOBALS['gw']['meta'][81]['_elementor_element_cache'] ) && ! isset( $GLOBALS['gw']['meta'][81]['_elementor_css'] ), 'N1: pasar la plantilla a borrador invalida la caché de las páginas que la usan: ' . json_encode( $GLOBALS['gw']['meta'] ) );
 
 	// 13. Rendimiento: una sola búsqueda por plantilla y petición (publicar dispara el guardado del documento y
@@ -352,7 +377,72 @@ namespace {
 	$GLOBALS['gw']['queries']    = 0;
 	$mod->on_template_update( 900, array( 'type' => 'widget' ) );
 	$mod->on_template_update( 900, array( 'type' => 'widget' ) );
+	$mod->flush_pending_invalidations();
 	check_gw( 1 === $GLOBALS['gw']['queries'] && ! isset( $GLOBALS['gw']['meta'][91]['_elementor_css'] ) && isset( $GLOBALS['gw']['meta'][92]['_elementor_css'] ), 'Rendimiento: una búsqueda por plantilla y petición, sin revisiones: ' . json_encode( array( $GLOBALS['gw']['queries'], $GLOBALS['gw']['meta'] ) ) );
+
+	// Un lote (importar un kit crea muchas plantillas): una sola búsqueda para todas; y si la plantilla vuelve a cambiar
+	// en el mismo proceso (WP-CLI), se busca otra vez.
+	$GLOBALS['gw']['meta'] = array(
+		93 => array( '_elementor_data' => '[{"id":"a","templateID":901},{"id":"b","templateID":903}]', '_elementor_css' => array( 'status' => 'file' ) ),
+		94 => array( '_elementor_data' => '[{"id":"c","templateID":902}]', '_elementor_css' => array( 'status' => 'file' ) ),
+	);
+	$GLOBALS['gw']['post_types'] = array( 93 => 'page', 94 => 'page' );
+	$GLOBALS['gw']['queries']    = 0;
+	foreach ( array( 901, 902, 903 ) as $tpl ) {
+		$mod->on_template_update( $tpl, array( 'type' => 'widget' ) );
+	}
+	$mod->flush_pending_invalidations();
+	check_gw( 1 === $GLOBALS['gw']['queries'] && ! isset( $GLOBALS['gw']['meta'][93]['_elementor_css'] ) && ! isset( $GLOBALS['gw']['meta'][94]['_elementor_css'] ), 'Rendimiento: un lote de plantillas, una sola búsqueda: ' . json_encode( array( $GLOBALS['gw']['queries'], $GLOBALS['gw']['meta'] ) ) );
+	$GLOBALS['gw']['meta'][93]['_elementor_css'] = array( 'status' => 'file' );
+	$mod->on_template_update( 901, array( 'type' => 'widget' ) );
+	$mod->flush_pending_invalidations();
+	check_gw( 2 === $GLOBALS['gw']['queries'] && ! isset( $GLOBALS['gw']['meta'][93]['_elementor_css'] ), 'Rendimiento: la misma plantilla cambia otra vez en el mismo proceso: se vuelve a invalidar: ' . json_encode( array( $GLOBALS['gw']['queries'], $GLOBALS['gw']['meta'] ) ) );
+
+	// 14. (GNOPUB) En el editor, una plantilla que existe pero no está publicada (borrador, pendiente, privada) o tiene
+	// contraseña nunca se presenta como «ya no existe»: el núcleo niega leerla en post.php (quita `edit_post` a las
+	// plantillas de widget), y antes ese error se volvía `missing` con «Convertir»/«Quitar».
+	$GLOBALS['gw']['edit_mode'] = true;
+	$GLOBALS['gw']['meta']      = array( 1000 => array( '_elementor_template_type' => 'widget' ), 1001 => array( '_elementor_template_type' => 'widget' ), 1002 => array( '_elementor_template_type' => 'widget' ) );
+	foreach ( array( 1000 => array( 'draft', '' ), 1001 => array( 'publish', 'secreto' ), 1002 => array( 'pending', '' ) ) as $tpl => list( $status, $pass ) ) {
+		$GLOBALS['gw']['templates'][ $tpl ] = array( array( 'id' => 'tpl' . $tpl, 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Plantilla ' . $status ), 'elements' => array() ) );
+		$GLOBALS['gw']['posts'][ $tpl ]     = (object) array( 'ID' => $tpl, 'post_status' => $status, 'post_password' => $pass, 'post_type' => 'elementor_library' );
+	}
+	// Con permiso para editarla (la capacidad primitiva) y para publicarla: se edita y se ofrece publicarla.
+	$GLOBALS['gw']['caps'] = array( 'edit_tpl_1000', 'publish_post:1000', 'edit_tpl_1001', 'publish_post:1001' );
+	$draft = $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'h2sav02', 1000, array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Copia vieja' ) ) )->get_raw_data( true );
+	check_gw( empty( $draft['digiGlobalMissing'] ) && 'heading' === $draft['widgetType'] && 'Plantilla draft' === $draft['settings']['title'] && 'unpublished' === ( $draft['digiGlobalHidden'] ?? null ) && ! empty( $draft['digiGlobalPublish']['nonce'] ) && str_contains( (string) ( $draft['digiGlobalPublish']['url'] ?? '' ), 'admin-ajax.php' ), 'GNOPUB: plantilla en borrador con permiso: se edita con sus ajustes, marcada «no publicada» y con «Publicar plantilla»: ' . json_encode( $draft ) );
+	$nokind = $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'h1mig01', 1000 )->get_raw_data( true );
+	check_gw( empty( $nokind['digiGlobalMissing'] ) && 'heading' === $nokind['widgetType'], 'GNOPUB: también sin tipo guardado (la migrada): se edita, no «ya no existe»: ' . json_encode( $nokind ) );
+	$pass = $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'h4pas04', 1001 )->get_raw_data( true );
+	check_gw( empty( $pass['digiGlobalMissing'] ) && 'password' === ( $pass['digiGlobalHidden'] ?? null ) && empty( $pass['digiGlobalPublish'] ), 'GNOPUB: con contraseña: se edita, marcada, sin botón de publicar (hay que quitarle la contraseña): ' . json_encode( $pass ) );
+	// Sin permiso para publicarla: se edita, sin el botón.
+	$GLOBALS['gw']['caps'] = array( 'edit_tpl_1000' );
+	$draft = $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'h2sav02', 1000 )->get_raw_data( true );
+	check_gw( empty( $draft['digiGlobalMissing'] ) && 'unpublished' === ( $draft['digiGlobalHidden'] ?? null ) && empty( $draft['digiGlobalPublish'] ), 'GNOPUB: sin permiso para publicar, sin botón: ' . json_encode( $draft ) );
+	// Sin permiso para leerla: «sin permiso», nunca «ya no existe».
+	$GLOBALS['gw']['caps'] = array();
+	foreach ( array( 1000, 1001, 1002 ) as $tpl ) {
+		$none = $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'h5x', $tpl, array( 'originalWidgetType' => 'heading' ) )->get_raw_data( true );
+		check_gw( ! empty( $none['digiGlobalMissing'] ) && in_array( $none['digiGlobalState'] ?? null, array( 'forbidden', 'unpublished' ), true ), "GNOPUB: plantilla $tpl sin permiso para leerla: no dice «ya no existe»: " . json_encode( $none ) );
+	}
+	// Si leerla falla aunque exista y no esté en la papelera, tampoco es «missing».
+	$GLOBALS['gw']['templates'][1003] = array();
+	$GLOBALS['gw']['posts'][1003]     = (object) array( 'ID' => 1003, 'post_status' => 'publish', 'post_password' => '', 'post_type' => 'elementor_library' );
+	$broken = $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'h6x', 1003, array( 'originalWidgetType' => 'heading' ) )->get_raw_data( true );
+	check_gw( 'broken' === ( $broken['digiGlobalState'] ?? null ), 'GNOPUB: existe pero no se puede leer (vacía o dañada): estado «broken», no «missing»: ' . json_encode( $broken ) );
+	$GLOBALS['gw']['edit_mode'] = false;
+	// En el sitio sigue sin pintarse (N1), aunque quien mira pueda editarla.
+	$GLOBALS['gw']['caps'] = array( 'edit_tpl_1000' );
+	ob_start();
+	$instance( Digitalisimo_Global::class, 'digitalisimo-global', 'h2sav02', 1000, array( 'originalWidgetType' => 'heading' ) )->render_content();
+	check_gw( '' === ob_get_clean(), 'GNOPUB: en el sitio, la plantilla en borrador sigue sin pintarse.' );
+	// «Publicar plantilla»: sólo una plantilla de widget, sin contraseña, fuera de la papelera y con `publish_post`.
+	$GLOBALS['gw']['caps']    = array( 'publish_post:1000', 'publish_post:1001' );
+	$GLOBALS['gw']['updated'] = array();
+	check_gw( false === $mod->publish_template( 1001 ) && false === $mod->publish_template( 1002 ) && false === $mod->publish_template( 243045 ) && array() === $GLOBALS['gw']['updated'], 'GNOPUB: no publica con contraseña, sin permiso ni lo que no es una plantilla de widget.' );
+	check_gw( true === $mod->publish_template( 1000 ) && 'publish' === $GLOBALS['gw']['posts'][1000]->post_status, 'GNOPUB: «Publicar plantilla» la publica: ' . json_encode( $GLOBALS['gw']['updated'] ) );
+	$GLOBALS['gw']['caps'] = array();
+	check_gw( str_contains( (string) file_get_contents( $dir . 'module.php' ), "'elementor/template-library/is_allowed_to_read_template'" ) && str_contains( (string) file_get_contents( $dir . 'module.php' ), "'wp_ajax_digitalisimo_global_publish'" ), 'GNOPUB: el módulo engancha el filtro de lectura y la acción de publicar.' );
 
 	// 5. Panel en español, sin nombres de terceros, con la salida para la plantilla inexistente; script del editor.
 	$panel  = (string) file_get_contents( $dir . 'views/panel-template.php' );
@@ -364,6 +454,7 @@ namespace {
 	check_gw( str_contains( $module, "'elementor/editor/after_enqueue_scripts', [ \$this, 'enqueue_editor_script' ]" ) && str_contains( $module, "assets/global-widget-editor.js" ), 'El módulo encola el script en el editor.' );
 	check_gw( str_contains( $script, 'La plantilla de este bloque está en la papelera; restáurala y vuelve a funcionar' ) && str_contains( $script, 'El tipo de bloque no está activo; al activarlo vuelve solo' ) && str_contains( $script, 'digiGlobalState' ) && str_contains( $panel, 'digi-global-widget-restore' ), 'H2: el panel distingue la papelera (con «Restaurar») y el widget apagado.' );
 	check_gw( ! preg_match( '/Elementor/', $script ), 'El script no muestra nombres de terceros.' );
+	check_gw( str_contains( $script, 'Este bloque global no se muestra en el sitio porque su plantilla no está publicada; publícala para que vuelva a verse' ) && str_contains( $script, 'digiGlobalHidden' ) && str_contains( $script, 'digitalisimo_global_publish' ) && str_contains( $panel, 'Publicar plantilla' ), 'GNOPUB: el panel explica la plantilla no publicada y ofrece «Publicar plantilla».' );
 
 	if ( $GLOBALS['gw_failures'] ) {
 		echo count( $GLOBALS['gw_failures'] ) . " fallas en el widget global del editor.\n";

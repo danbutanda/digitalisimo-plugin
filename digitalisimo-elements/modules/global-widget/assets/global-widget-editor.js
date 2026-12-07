@@ -8,6 +8,8 @@
  *   que abrir, el panel dice por qué. Si la plantilla no existe, ofrece convertirla en widget normal con lo que guarda
  *   la instancia (se ve igual) o, si no se sabe qué widget era, quitarla; si está en la papelera, restaurarla; si su
  *   widget no está activo o no se puede leer, nada que hacer en la página: la instancia queda intacta.
+ * - Plantilla que existe pero no se ve en el sitio (`digiGlobalHidden`: borrador, pendiente, privada o con contraseña):
+ *   se edita como siempre, con un aviso arriba y, si se puede, «Publicar plantilla».
  */
 ( function () {
 	'use strict';
@@ -70,14 +72,78 @@
 			title: 'No puedes ver esta plantilla',
 			message: 'La plantilla de este bloque es privada o es un borrador y tu usuario no tiene permiso para verla. Pide a quien administra el sitio que la publique o te dé acceso; mientras tanto no cambia nada en la página.',
 		},
+		unpublished: {
+			title: 'La plantilla no está publicada',
+			message: '',
+		},
+		broken: {
+			title: 'La plantilla está vacía o dañada',
+			message: 'La plantilla de este bloque existe, pero está vacía o dañada y no se puede leer, así que no se muestra en el sitio. Puedes convertirlo en un widget normal con lo que tiene guardado.',
+		},
 	};
+
+	// La plantilla existe pero no se ve en el sitio (`digiGlobalHidden`): en borrador, pendiente o privada, o con
+	// contraseña. Nunca se presenta como «ya no existe» ni se ofrece quitarla.
+	var HIDDEN = {
+		unpublished: 'Este bloque global no se muestra en el sitio porque su plantilla no está publicada; publícala para que vuelva a verse.',
+		password: 'Este bloque global no se muestra en el sitio porque su plantilla tiene contraseña; quítasela para que vuelva a verse.',
+	};
+	var PUBLISHED = 'Listo: la plantilla ya está publicada y este bloque vuelve a verse en el sitio.';
+	var PUBLISHED_RELOAD = 'Listo: la plantilla ya está publicada. Vuelve a abrir la página en el editor para editar este bloque.';
+	var PUBLISH_FAILED = 'No se pudo publicar la plantilla. Vuelve a intentarlo o publícala desde la lista de plantillas.';
+
+	// «Publicar plantilla»: la acción `digitalisimo_global_publish` (con el nonce de esa plantilla) la publica; las demás
+	// instancias de la misma plantilla en la página dejan de marcarse.
+	function bindPublish( $root, model, $message, doneText ) {
+		var info = model.get( 'digiGlobalPublish' );
+		var $tool = $root.find( '#digi-global-widget-publish' );
+		$tool.toggle( !! ( info && info.url && info.nonce ) );
+		$tool.find( '.elementor-button' ).on( 'click', function () {
+			var $button = jQuery( this ).prop( 'disabled', true );
+			jQuery.post( info.url, { action: 'digitalisimo_global_publish', post: model.get( 'templateID' ), nonce: info.nonce } )
+				.done( function ( response ) {
+					if ( ! response || ! response.success ) {
+						$message.text( PUBLISH_FAILED );
+						$button.prop( 'disabled', false );
+						return;
+					}
+					$message.text( doneText );
+					$tool.hide();
+					var templateID = String( model.get( 'templateID' ) );
+					elementor.getPreviewContainer().forEachChildrenRecursive( function ( child ) {
+						if ( child.model && String( child.model.get( 'templateID' ) ) === templateID ) {
+							child.model.set( { digiGlobalHidden: '', digiGlobalPublish: null } );
+						}
+					} );
+				} )
+				.fail( function () {
+					$message.text( PUBLISH_FAILED );
+					$button.prop( 'disabled', false );
+				} );
+		} );
+	}
+
+	// Plantilla que se pudo leer pero no se ve en el sitio: el panel «bloqueado» de siempre («Editar», «Desvincular»)
+	// con un aviso arriba y, si se puede, «Publicar plantilla».
+	function showHidden( view, editedView ) {
+		var model = editedView.getContainer().model;
+		var hidden = model.get( 'digiGlobalHidden' );
+		if ( ! HIDDEN[ hidden ] || view.$el.find( '.digi-global-hidden' ).length ) {
+			return;
+		}
+		var template = Marionette.TemplateCache.get( '#tmpl-digitalisimo-global-widget-hidden' );
+		var $box = jQuery( template( {} ) );
+		var $message = $box.find( '.digi-global-hidden-message' ).text( HIDDEN[ hidden ] );
+		view.$el.prepend( $box );
+		bindPublish( $box, model, $message, PUBLISHED );
+	}
 
 	function showMissing( view, editedView ) {
 		var container = editedView.getContainer();
 		var model = container.model;
 		var state = model.get( 'digiGlobalState' ) || 'missing';
 		var type = model.get( 'widgetType' );
-		var canConvert = 'missing' === state && knownType( type );
+		var canConvert = ( 'missing' === state || 'broken' === state ) && knownType( type );
 		var template = Marionette.TemplateCache.get( '#tmpl-digitalisimo-global-widget-missing' );
 		view.$el.html( template( {} ) );
 		var title = canConvert && elementor.widgetsCache[ type ].title ? elementor.widgetsCache[ type ].title : '';
@@ -85,7 +151,8 @@
 		if ( info ) {
 			view.$el.find( '.digi-global-missing-title' ).text( info.title );
 		}
-		view.$el.find( '.digi-global-missing-message' ).text( info ? info.message : ( canConvert
+		var message = info && 'unpublished' === state ? ( HIDDEN[ model.get( 'digiGlobalHidden' ) ] || HIDDEN.unpublished ) : ( info ? info.message : '' );
+		view.$el.find( '.digi-global-missing-message' ).text( info ? message : ( canConvert
 			? 'No se puede editar como global porque su plantilla se borró o no llegó con la migración. Conviértelo en un widget normal' + ( title ? ' (' + title + ')' : '' ) + ': conserva el contenido y el diseño que tiene guardados y ya podrás editarlo.'
 			: 'Su plantilla se borró o no llegó con la migración, y la instancia no guarda qué widget era, así que no se puede recuperar ni se muestra en el sitio. Puedes quitarlo de la página.' ) );
 		var restoreUrl = 'trash' === state ? model.get( 'digiGlobalRestoreUrl' ) : '';
@@ -95,6 +162,11 @@
 		}
 		view.$el.find( '#digi-global-widget-convert' ).toggle( canConvert );
 		view.$el.find( '#digi-global-widget-remove' ).toggle( 'missing' === state );
+		if ( 'unpublished' === state ) {
+			bindPublish( view.$el, model, view.$el.find( '.digi-global-missing-message' ), PUBLISHED_RELOAD );
+		} else {
+			view.$el.find( '#digi-global-widget-publish' ).hide();
+		}
 		view.$el.find( '#digi-global-widget-convert .elementor-button' ).on( 'click', function () {
 			convert( container );
 		} );
@@ -109,6 +181,8 @@
 		var editedView = view && view.getOption ? view.getOption( 'editedView' ) : null;
 		if ( editedView && editedView.model && editedView.model.get( 'digiGlobalMissing' ) ) {
 			showMissing( view, editedView );
+		} else if ( editedView && editedView.model && editedView.model.get( 'digiGlobalHidden' ) ) {
+			showHidden( view, editedView );
 		}
 	}
 

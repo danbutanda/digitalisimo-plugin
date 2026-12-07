@@ -205,54 +205,138 @@ class Module extends Module_Base {
 		}
 	}
 
+	/** DIGITALÍSIMO: plantillas cuyas páginas hay que invalidar al final de la petición (`flush_pending_invalidations()`). */
+	private static $pending_invalidations = [];
+
+	/** DIGITALÍSIMO: ¿ya se pidió vaciar las pendientes en `shutdown`? */
+	private static $flush_hooked = false;
+
+	/**
+	 * DIGITALÍSIMO: anota la plantilla; al final de la petición se invalida lo guardado de sus páginas en una sola
+	 * búsqueda para todas (publicar dispara el guardado del documento de la plantilla y `after_update_template`; importar
+	 * un kit crea muchas plantillas). Si la plantilla vuelve a cambiar después de vaciarlas, se anota otra vez.
+	 */
 	private function delete_included_posts_css( $template_id ) {
-		// DIGITALÍSIMO: una sola pasada por plantilla y petición (publicar dispara el guardado del documento de la
-		// plantilla y `after_update_template`); lo invalidado se vuelve a generar al ver cada página.
-		static $done = [];
-		if ( isset( $done[ (int) $template_id ] ) ) {
+		$template_id = (int) $template_id;
+		if ( $template_id <= 0 ) {
 			return;
 		}
-		$done[ (int) $template_id ] = true;
+		self::$pending_invalidations[ $template_id ] = true;
 
-		$including_post_ids = get_post_meta( $template_id, self::INCLUDED_POSTS_LIST_META_KEY, true );
-		$post_ids           = is_array( $including_post_ids ) ? array_map( 'intval', array_keys( $including_post_ids ) ) : [];
+		if ( ! self::$flush_hooked && function_exists( 'add_action' ) ) {
+			add_action( 'shutdown', [ $this, 'flush_pending_invalidations' ] );
+			self::$flush_hooked = true;
+		}
+	}
 
-		// DIGITALÍSIMO: el índice de PRO sólo anota las páginas guardadas desde el editor; las que dejaron «Migrar», un kit
-		// o el MCP no están, y su CSS seguía con el estilo viejo del global. Se buscan también por su `templateID`.
-		$post_ids = array_unique( array_merge( $post_ids, self::posts_using_template( (int) $template_id ) ) );
+	/**
+	 * DIGITALÍSIMO: invalida el CSS (`_elementor_css`) y lo pintado en caché (`_elementor_element_cache`) de las páginas
+	 * que usan las plantillas anotadas; se vuelven a generar al ver cada página, con los ajustes de la plantilla. Las
+	 * páginas salen del índice de PRO (sólo las guardadas desde el editor) y de su `templateID` en `_elementor_data`
+	 * (las que dejaron «Migrar», un kit o el MCP).
+	 */
+	public function flush_pending_invalidations() {
+		$template_ids = array_keys( self::$pending_invalidations );
+		self::$pending_invalidations = [];
+		if ( ! $template_ids ) {
+			return;
+		}
+
+		$post_ids = [];
+		foreach ( $template_ids as $template_id ) {
+			$including_post_ids = get_post_meta( $template_id, self::INCLUDED_POSTS_LIST_META_KEY, true );
+			if ( is_array( $including_post_ids ) ) {
+				$post_ids = array_merge( $post_ids, array_map( 'intval', array_keys( $including_post_ids ) ) );
+			}
+		}
+		$post_ids = array_unique( array_merge( $post_ids, self::posts_using_templates( $template_ids ) ) );
 
 		foreach ( $post_ids as $post_id ) {
-			if ( $post_id <= 0 || (int) $template_id === $post_id ) {
+			if ( $post_id <= 0 || in_array( $post_id, $template_ids, true ) ) {
 				continue;
 			}
-			// El CSS se vuelve a generar al ver la página (con los ajustes de la plantilla), y lo pintado también.
 			delete_post_meta( $post_id, '_elementor_css' );
 			delete_post_meta( $post_id, '_elementor_element_cache' );
 		}
 	}
 
 	/**
-	 * DIGITALÍSIMO: entradas cuyo contenido tiene una instancia de la plantilla (`"templateID":5` o `"templateID":"5"`
-	 * en `_elementor_data`).
+	 * DIGITALÍSIMO: entradas (sin revisiones) cuyo contenido tiene una instancia de alguna de las plantillas
+	 * (`"templateID":5` o `"templateID":"5"` en `_elementor_data`), en una consulta por cada 50 plantillas.
 	 *
+	 * @param int[] $template_ids
 	 * @return int[]
 	 */
-	private static function posts_using_template( int $template_id ): array {
+	private static function posts_using_templates( array $template_ids ): array {
 		global $wpdb;
-		if ( $template_id <= 0 || ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
+		if ( ! $template_ids || ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
 			return [];
 		}
 
-		$likes = [];
-		foreach ( [ '"templateID":' . $template_id . ',', '"templateID":' . $template_id . '}', '"templateID":"' . $template_id . '"' ] as $needle ) {
-			$likes[] = '%' . $wpdb->esc_like( $needle ) . '%';
+		$found = [];
+		foreach ( array_chunk( $template_ids, 50 ) as $chunk ) {
+			$likes = [];
+			foreach ( $chunk as $template_id ) {
+				foreach ( [ '"templateID":' . $template_id . ',', '"templateID":' . $template_id . '}', '"templateID":"' . $template_id . '"' ] as $needle ) {
+					$likes[] = '%' . $wpdb->esc_like( $needle ) . '%';
+				}
+			}
+			$where = implode( ' OR ', array_fill( 0, count( $likes ), 'pm.meta_value LIKE %s' ) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type <> 'revision' AND ( {$where} )", '_elementor_data', ...$likes ) );
+			$found = array_merge( $found, array_map( 'intval', (array) $ids ) );
 		}
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		// Sin revisiones: su CSS no se pinta en el sitio.
-		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type <> 'revision' AND ( pm.meta_value LIKE %s OR pm.meta_value LIKE %s OR pm.meta_value LIKE %s )", '_elementor_data', ...$likes ) );
+		return array_values( array_unique( $found ) );
+	}
 
-		return array_map( 'intval', (array) $ids );
+	/**
+	 * DIGITALÍSIMO: en post.php (el editor) el núcleo niega leer una plantilla de widget que no está publicada, porque
+	 * quita `edit_post` a los documentos «no editables»; la instancia salía como «ya no existe». Se permite leerla a quien
+	 * de verdad puede editarla (o leerla, si no tiene contraseña): `Global_Widget::can_read_hidden_template()`.
+	 */
+	public function allow_reading_widget_template( $allowed, $args = [] ) {
+		if ( $allowed ) {
+			return $allowed;
+		}
+		$template_id = (int) ( is_array( $args ) ? ( $args['template_id'] ?? 0 ) : 0 );
+		if ( $template_id <= 0 || self::TEMPLATE_TYPE !== get_post_meta( $template_id, Document::TYPE_META_KEY, true ) ) {
+			return $allowed;
+		}
+
+		return Widgets\Global_Widget::can_read_hidden_template( $template_id );
+	}
+
+	/**
+	 * DIGITALÍSIMO: «Publicar plantilla» del panel: publica una plantilla de widget en borrador, pendiente, programada o
+	 * privada. Nunca una con contraseña (hay que quitársela a propósito), en la papelera, ya publicada ni otra entrada;
+	 * pide `publish_post` sobre ella.
+	 */
+	public function publish_template( int $template_id ): bool {
+		$post = $template_id > 0 ? get_post( $template_id ) : null;
+		if ( ! is_object( $post ) || 'elementor_library' !== ( $post->post_type ?? '' ) || self::TEMPLATE_TYPE !== get_post_meta( $template_id, Document::TYPE_META_KEY, true ) ) {
+			return false;
+		}
+		if ( in_array( $post->post_status, [ 'publish', 'trash' ], true ) || '' !== (string) ( $post->post_password ?? '' ) || ! current_user_can( 'publish_post', $template_id ) ) {
+			return false;
+		}
+
+		return (bool) wp_update_post( [
+			'ID' => $template_id,
+			'post_status' => 'publish',
+		] );
+	}
+
+	/** DIGITALÍSIMO: la acción AJAX de «Publicar plantilla» (con nonce por plantilla). */
+	public function ajax_publish_template() {
+		$template_id = isset( $_POST['post'] ) ? absint( wp_unslash( $_POST['post'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		check_ajax_referer( 'digitalisimo-global-publish_' . $template_id, 'nonce' );
+
+		if ( ! $this->publish_template( $template_id ) ) {
+			wp_send_json_error( null, 403 );
+		}
+
+		wp_send_json_success();
 	}
 
 	/**
@@ -414,6 +498,8 @@ class Module extends Module_Base {
 		add_action( 'elementor/document/after_save', [ $this, 'on_document_after_save' ] );
 		add_filter( 'wp_untrash_post_status', [ $this, 'keep_status_on_untrash' ], 10, 3 );
 		add_action( 'transition_post_status', [ $this, 'on_template_status_change' ], 10, 3 );
+		add_filter( 'elementor/template-library/is_allowed_to_read_template', [ $this, 'allow_reading_widget_template' ], 10, 2 );
+		add_action( 'wp_ajax_digitalisimo_global_publish', [ $this, 'ajax_publish_template' ] );
 
 		add_filter( 'elementor_pro/editor/localize_settings', [ $this, 'add_templates_localize_data' ] );
 		add_filter( 'elementor/template-library/get_template', [ $this, 'filter_template_data' ] );

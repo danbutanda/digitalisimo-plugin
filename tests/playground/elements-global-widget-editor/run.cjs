@@ -19,6 +19,9 @@
 //   G11 guardar fuera del editor (`Document::save()`, como el MCP) no borra las instancias sin plantilla;
 //   G12 plantilla en borrador, privada o con contraseña: un administrador ve la página primero (calienta la caché de
 //       elementos) y después un visitante anónimo no ve ni la plantilla ni la copia vieja; tampoco con la caché vacía.
+//   G13 en el editor, una plantilla restaurada que quedó en borrador (y otra con contraseña) no sale como «ya no existe»:
+//       se edita con sus ajustes, el panel dice que no está publicada sin ofrecer «Convertir» ni «Quitar», y
+//       «Publicar plantilla» la publica y vuelve a verse en el sitio.
 // Escribe <dir>/result.txt y <dir>/result.json. Uso: node run.cjs <puerto> <host> <dir>
 const http = require('node:http');
 const fs = require('node:fs');
@@ -217,6 +220,29 @@ const THIRD = /Elementor|Global Editing|Your Global Widget|Unlink|locked/;
     await probe('uncache', `&id=${seed.f}`);
     const anonCold = await frontOf(seed.f);
     check('G12d', anonCold.heads.some((h) => /Normal F/.test(h)) && !HIDDEN.test(anonCold.html), 'con la caché vacía, el visitante anónimo tampoco', JSON.stringify(anonCold.heads));
+
+    log('== G13 plantilla restaurada que quedó en borrador, en el editor');
+    await openEditor(seed.q, 'q4norm4');
+    const qModels = await ed.evaluate(() => ['q1mig01', 'q2sav02', 'q3pas03'].map((id) => { const c = elementor.getContainer(id); return c ? { id, widgetType: c.model.get('widgetType'), missing: !!c.model.get('digiGlobalMissing'), state: c.model.get('digiGlobalState') || '', hidden: c.model.get('digiGlobalHidden') || '', publish: !!c.model.get('digiGlobalPublish'), title: c.settings.get('title') } : { id, gone: true }; }));
+    check('G13a', seed.restoredStatus === 'draft' && qModels[0].widgetType === 'heading' && !qModels[0].missing && qModels[0].hidden === 'unpublished' && qModels[0].title === 'Plantilla restaurada'
+      && qModels[1].widgetType === 'heading' && !qModels[1].missing && qModels[1].hidden === 'unpublished' && qModels[1].publish && qModels[1].title === 'Plantilla restaurada'
+      && qModels[2].widgetType === 'heading' && !qModels[2].missing && qModels[2].hidden === 'password' && !qModels[2].publish && qModels[2].title === 'Plantilla con clave Q', 'el editor recibe cada instancia con los ajustes de su plantilla y marcada «no publicada» o «con contraseña», no «ya no existe»', JSON.stringify({ status: seed.restoredStatus, qModels }));
+    const pQ2 = await open('q2sav02');
+    const q2Tools = { publish: await visible('#digi-global-widget-publish'), convert: await visible('#digi-global-widget-convert'), remove: await visible('#digi-global-widget-remove'), edit: await visible('#elementor-global-widget-locked-edit') };
+    check('G13b', /no está publicada; publícala para que vuelva a verse/.test(pQ2.text) && !/ya no existe|Quitar|Convertir/.test(pQ2.text) && q2Tools.publish && q2Tools.edit && !q2Tools.convert && !q2Tools.remove && !THIRD.test(pQ2.text + pQ2.title), 'el panel dice que no está publicada, deja «Editar» y ofrece «Publicar plantilla», sin «Convertir» ni «Quitar»', JSON.stringify({ pQ2, q2Tools }));
+    const pQ3 = await open('q3pas03');
+    check('G13c', /tiene contraseña; quítasela para que vuelva a verse/.test(pQ3.text) && !/ya no existe|Quitar|Convertir/.test(pQ3.text) && !(await visible('#digi-global-widget-publish')), 'con contraseña: lo dice, sin «Publicar» ni «Quitar»', JSON.stringify(pQ3));
+    await open('q1mig01');
+    await click('#elementor-global-widget-locked-edit .elementor-button');
+    const q1Edit = await panel();
+    check('G13d', q1Edit.page === 'editor' && q1Edit.titleControl, '«Editar» abre los controles de la plantilla en borrador (también la migrada sin tipo)', JSON.stringify(q1Edit));
+    await open('q2sav02');
+    await click('#digi-global-widget-publish .elementor-button');
+    await sleep(3000);
+    const afterPublish = await panel();
+    const restoredNow = await probe('data', `&id=${seed.restored}`);
+    const qFront = await frontOf(seed.q);
+    check('G13e', restoredNow.status === 'publish' && /ya está publicada/.test(afterPublish.text) && qFront.heads.filter((h) => /Plantilla restaurada/.test(h)).length === 2 && !/Copia vieja Q|Plantilla con clave Q/.test(qFront.html), '«Publicar plantilla» la publica y las dos instancias vuelven a verse en el sitio (la de la clave, no)', JSON.stringify({ status: restoredNow.status, text: afterPublish.text, heads: qFront.heads }));
 
     log('== G10 plantilla en la papelera y widget no activo');
     await openEditor(seed.states, 's3norm3');

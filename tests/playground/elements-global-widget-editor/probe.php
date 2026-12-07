@@ -6,7 +6,8 @@
  *   propia cuya plantilla no existe en el sitio sin saber qué widget era y dos que sí lo guardan (`originalWidgetType`);
  *   además una plantilla verde con dos páginas (B y C) que guardan una copia vieja, una página con una instancia cuya
  *   plantilla está en la papelera y otra cuyo widget no está registrado, y una página con huérfanas para el MCP;
- *   y tres plantillas que no son públicas (borrador, privada, con contraseña) usadas en la página F;
+ *   y tres plantillas que no son públicas (borrador, privada, con contraseña) usadas en la página F; y la página Q con
+ *   una plantilla restaurada que quedó en borrador y otra con contraseña, para el editor;
  * - `?digi_gw=mcpsave&id=N`: `Document::save()` fuera del editor, como el MCP;
  * - `?digi_gw=uncache&id=N` y `?digi_gw=cached&id=N`: vaciar o consultar la caché de elementos de una página;
  * - `?digi_gw=data&id=N`: el `_elementor_data` guardado (y, con `&editor=1`, lo que el editor recibe del documento).
@@ -104,7 +105,21 @@ add_action( 'init', static function () {
 			$inst( 'h4pas04', 'digitalisimo-global', $hidden['password'], array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Copia vieja F4' ) ) ),
 			array( 'id' => 'h5norm5', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Normal F' ), 'elements' => array() ),
 		) );
-		wp_send_json( array( 'template' => $template, 'missing' => $missing, 'page' => $page, 'green' => $green, 'b' => $b, 'c' => $c, 'trashed' => $trashed, 'unreg' => $unreg, 'states' => $states, 'mcp' => $mcp, 'hidden' => $hidden, 'f' => $f, 'statuses' => array_map( 'get_post_status', $hidden ) ) );
+		// En el editor (GNOPUB): una plantilla restaurada que quedó en borrador (como la deja WordPress al sacarla de la
+		// papelera) y otra con contraseña; la página guarda una instancia migrada sin tipo, otra con tipo y la de la clave.
+		$restored = $mk_tpl( 'Plantilla restaurada', 'heading', array( 'title' => 'Plantilla restaurada' ) );
+		wp_trash_post( $restored );
+		wp_untrash_post( $restored );
+		wp_update_post( array( 'ID' => $restored, 'post_status' => 'draft' ) );
+		$locked = $mk_tpl( 'Plantilla con clave Q', 'heading', array( 'title' => 'Plantilla con clave Q' ) );
+		wp_update_post( array( 'ID' => $locked, 'post_password' => 'secreto' ) );
+		$q = $mk_page( 'Pagina Q', 'qc0ffee', array(
+			$inst( 'q1mig01', 'digitalisimo-global', $restored, array( 'settings' => array( 'title' => 'Copia vieja Q1' ) ) ),
+			$inst( 'q2sav02', 'digitalisimo-global', $restored, array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Copia vieja Q2' ) ) ),
+			$inst( 'q3pas03', 'digitalisimo-global', $locked, array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Copia vieja Q3' ) ) ),
+			array( 'id' => 'q4norm4', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Normal Q' ), 'elements' => array() ),
+		) );
+		wp_send_json( array( 'template' => $template, 'missing' => $missing, 'page' => $page, 'green' => $green, 'b' => $b, 'c' => $c, 'trashed' => $trashed, 'unreg' => $unreg, 'states' => $states, 'mcp' => $mcp, 'hidden' => $hidden, 'f' => $f, 'statuses' => array_map( 'get_post_status', $hidden ), 'restored' => $restored, 'restoredStatus' => get_post_status( $restored ), 'locked' => $locked, 'q' => $q ) );
 	}
 	if ( 'uncache' === $step ) {
 		// Vacía la caché de elementos de una página (lo pintado que guarda para todos).

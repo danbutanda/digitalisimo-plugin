@@ -39,6 +39,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 		<div class="elementor-nerd-box-message elementor-panel-nerd-box-message digi-global-missing-message"></div>
 	</div>
 	<div id="elementor-global-widget-locked-tools">
+		<div id="digi-global-widget-publish" class="elementor-global-widget-locked-tool">
+			<div class="elementor-global-widget-locked-tool-description"><?php echo esc_html__( 'Publicar plantilla', 'pro-elements' ); ?></div>
+			<button class="elementor-button"><?php echo esc_html__( 'Publicar', 'pro-elements' ); ?></button>
+		</div>
 		<div id="digi-global-widget-restore" class="elementor-global-widget-locked-tool">
 			<div class="elementor-global-widget-locked-tool-description"><?php echo esc_html__( 'Restaurar la plantilla', 'pro-elements' ); ?></div>
 			<a class="elementor-button" href="#" target="_blank" rel="noopener"><?php echo esc_html__( 'Restaurar', 'pro-elements' ); ?></a>
@@ -50,6 +54,19 @@ if ( ! defined( 'ABSPATH' ) ) {
 		<div id="digi-global-widget-remove" class="elementor-global-widget-locked-tool">
 			<div class="elementor-global-widget-locked-tool-description"><?php echo esc_html__( 'Quitarlo de la página', 'pro-elements' ); ?></div>
 			<button class="elementor-button elementor-button-danger"><?php echo esc_html__( 'Quitar', 'pro-elements' ); ?></button>
+		</div>
+	</div>
+</script>
+
+<script type="text/template" id="tmpl-digitalisimo-global-widget-hidden">
+	<div class="digi-global-hidden">
+		<div class="elementor-nerd-box elementor-panel-nerd-box">
+			<div class="elementor-nerd-box-title elementor-panel-nerd-box-title"><?php echo esc_html__( 'No se muestra en el sitio', 'pro-elements' ); ?></div>
+			<div class="elementor-nerd-box-message elementor-panel-nerd-box-message digi-global-hidden-message"></div>
+		</div>
+		<div id="digi-global-widget-publish" class="elementor-global-widget-locked-tool">
+			<div class="elementor-global-widget-locked-tool-description"><?php echo esc_html__( 'Publicar plantilla', 'pro-elements' ); ?></div>
+			<button class="elementor-button"><?php echo esc_html__( 'Publicar', 'pro-elements' ); ?></button>
 		</div>
 	</div>
 </script>

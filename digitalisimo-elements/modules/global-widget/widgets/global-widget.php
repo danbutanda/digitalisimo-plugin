@@ -44,11 +44,21 @@ class Global_Widget extends Base_Widget {
 	/**
 	 * DIGITALÍSIMO: por qué no cargó la plantilla, para que el editor lo diga bien (`get_raw_data( true )`):
 	 * `missing` (no existe o no guarda un widget), `trash` (está en la papelera), `unavailable` (existe, pero su widget no
-	 * está activo: plugin o widget apagado) o `forbidden` (privada o en borrador y la persona no puede leerla).
+	 * está activo: plugin o widget apagado), `forbidden` (privada o en borrador y la persona no puede leerla),
+	 * `unpublished` (no publicada y no se pudo leer aunque la persona puede) o `broken` (existe pero está vacía o dañada).
 	 *
 	 * @var string
 	 */
 	private $template_state = '';
+
+	/**
+	 * DIGITALÍSIMO: la plantilla existe pero no se ve en el sitio: `unpublished` (borrador, pendiente, programada o
+	 * privada) o `password` (publicada con contraseña). En el editor se edita igual (si la persona puede) y el panel lo
+	 * dice; en el sitio no se pinta.
+	 *
+	 * @var string
+	 */
+	private $template_hidden = '';
 
 	public function __construct( $data = [], $args = null ) {
 		if ( $data && ! empty( $data['templateID'] ) ) {
@@ -110,11 +120,76 @@ class Global_Widget extends Base_Widget {
 		if ( ! self::is_editor_or_saving() ) {
 			return 'forbidden';
 		}
-		if ( function_exists( 'current_user_can' ) && ! current_user_can( 'read_post', (int) $template_id ) && ! current_user_can( 'edit_post', (int) $template_id ) ) {
+		if ( ! self::can_read_hidden_template( (int) $template_id, $post ) ) {
 			return 'forbidden';
 		}
 
 		return '';
+	}
+
+	/** DIGITALÍSIMO: por qué una plantilla que existe no se ve en el sitio (`unpublished`, `password` o `''`). */
+	private static function hidden_reason( $post ): string {
+		if ( ! is_object( $post ) || 'trash' === ( $post->post_status ?? '' ) ) {
+			return '';
+		}
+		if ( 'publish' !== ( $post->post_status ?? '' ) ) {
+			return 'unpublished';
+		}
+
+		return '' !== (string) ( $post->post_password ?? '' ) ? 'password' : '';
+	}
+
+	/**
+	 * DIGITALÍSIMO: ¿puede la persona editar la plantilla? En post.php el núcleo pone `edit_post` en falso para los
+	 * documentos «no editables» (la plantilla de widget lo es: se edita desde la página), así que se mira también lo
+	 * que `edit_post` pide de verdad (sus capacidades primitivas, que ese filtro no toca).
+	 */
+	public static function can_edit_template( int $template_id ): bool {
+		if ( $template_id <= 0 || ! function_exists( 'current_user_can' ) ) {
+			return false;
+		}
+		if ( current_user_can( 'edit_post', $template_id ) ) {
+			return true;
+		}
+		if ( ! function_exists( 'map_meta_cap' ) || ! function_exists( 'get_current_user_id' ) ) {
+			return false;
+		}
+		$caps = map_meta_cap( 'edit_post', get_current_user_id(), $template_id );
+		if ( ! is_array( $caps ) || ! $caps ) {
+			return false;
+		}
+		foreach ( $caps as $cap ) {
+			if ( 'do_not_allow' === $cap || ! current_user_can( $cap ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * DIGITALÍSIMO: ¿puede la persona leer una plantilla que no es pública? Quien puede editarla, o quien puede leerla
+	 * (`read_post`: una privada con `read_private_posts`) si no tiene contraseña.
+	 */
+	public static function can_read_hidden_template( int $template_id, $post = null ): bool {
+		if ( self::can_edit_template( $template_id ) ) {
+			return true;
+		}
+		$post = is_object( $post ) ? $post : ( function_exists( 'get_post' ) ? get_post( $template_id ) : null );
+
+		return is_object( $post ) && '' === (string) ( $post->post_password ?? '' ) && function_exists( 'current_user_can' ) && current_user_can( 'read_post', $template_id );
+	}
+
+	/** DIGITALÍSIMO: «Publicar plantilla» en el panel: sólo si no está publicada (sin contraseña) y la persona puede publicarla. */
+	private function publish_info( int $template_id ): ?array {
+		if ( 'unpublished' !== $this->template_hidden || ! function_exists( 'current_user_can' ) || ! current_user_can( 'publish_post', $template_id ) || ! function_exists( 'wp_create_nonce' ) || ! function_exists( 'admin_url' ) ) {
+			return null;
+		}
+
+		return [
+			'url' => admin_url( 'admin-ajax.php' ),
+			'nonce' => wp_create_nonce( 'digitalisimo-global-publish_' . $template_id ),
+		];
 	}
 
 	/** DIGITALÍSIMO: ¿petición del editor (su página, su vista previa, su configuración o su guardado)? */
@@ -157,6 +232,8 @@ class Global_Widget extends Base_Widget {
 	}
 
 	private function try_load_from_template( array $data ): bool {
+		$post = function_exists( 'get_post' ) ? get_post( $data['templateID'] ) : null;
+		$this->template_hidden = self::hidden_reason( $post );
 		$this->template_state = self::template_post_state( $data['templateID'] );
 		if ( '' !== $this->template_state ) {
 			return false;
@@ -169,7 +246,14 @@ class Global_Widget extends Base_Widget {
 		] );
 
 		if ( is_wp_error( $template_data ) || empty( $template_data['content'] ) ) {
-			$this->template_state = 'missing';
+			// DIGITALÍSIMO: si la entrada existe, no es «ya no existe»: no publicada (y no se pudo leer) o vacía/dañada.
+			if ( ! is_object( $post ) ) {
+				$this->template_state = 'missing';
+			} elseif ( '' !== $this->template_hidden ) {
+				$this->template_state = self::can_read_hidden_template( (int) $data['templateID'], $post ) ? 'unpublished' : 'forbidden';
+			} else {
+				$this->template_state = 'broken';
+			}
 
 			return false;
 		}
@@ -296,6 +380,14 @@ class Global_Widget extends Base_Widget {
 		if ( $with_html_content && $this->template_loaded && $this->template_data ) {
 			$raw_data['widgetType'] = $this->get_template_widget_type();
 			$raw_data['settings'] = $this->get_template_settings();
+			// La plantilla no se ve en el sitio (borrador, privada, con contraseña): se edita igual y el panel lo dice.
+			if ( '' !== $this->template_hidden ) {
+				$raw_data['digiGlobalHidden'] = $this->template_hidden;
+				$publish = $this->publish_info( (int) $this->get_data( 'templateID' ) );
+				if ( $publish ) {
+					$raw_data['digiGlobalPublish'] = $publish;
+				}
+			}
 		} elseif ( $with_html_content && ! $this->template_loaded && $this->get_data( 'templateID' ) ) {
 			// La plantilla no carga: el editor dice por qué (`digiGlobalState`, `assets/global-widget-editor.js`). Si no
 			// existe, ofrece convertirla en widget normal con lo guardado en la instancia (o quitarla); si está en la
@@ -308,6 +400,13 @@ class Global_Widget extends Base_Widget {
 				// Sin `wp_nonce_url()`: escapa `&` como `&amp;` y el enlace que arma el editor no serviría.
 				if ( function_exists( 'current_user_can' ) && current_user_can( 'delete_post', $template_id ) && function_exists( 'wp_create_nonce' ) && function_exists( 'admin_url' ) ) {
 					$raw_data['digiGlobalRestoreUrl'] = admin_url( 'post.php?post=' . $template_id . '&action=untrash&_wpnonce=' . wp_create_nonce( 'untrash-post_' . $template_id ) );
+				}
+			}
+			if ( 'unpublished' === $state ) {
+				$raw_data['digiGlobalHidden'] = $this->template_hidden;
+				$publish = $this->publish_info( (int) $this->get_data( 'templateID' ) );
+				if ( $publish ) {
+					$raw_data['digiGlobalPublish'] = $publish;
 				}
 			}
 			if ( $this->original_widget_type ) {
