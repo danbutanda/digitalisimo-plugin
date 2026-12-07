@@ -180,9 +180,24 @@ class Global_Widget extends Base_Widget {
 		return is_object( $post ) && '' === (string) ( $post->post_password ?? '' ) && function_exists( 'current_user_can' ) && current_user_can( 'read_post', $template_id );
 	}
 
-	/** DIGITALÍSIMO: «Publicar plantilla» en el panel: sólo si no está publicada (sin contraseña) y la persona puede publicarla. */
+	/**
+	 * DIGITALÍSIMO: ¿es la entrada una plantilla de widget (`elementor_library` de tipo `widget`)? En un sitio migrado el
+	 * `templateID` puede apuntar a otra entrada (choque de IDs): para la instancia, eso es que su plantilla ya no existe.
+	 */
+	public static function is_widget_template_post( $post ): bool {
+		return is_object( $post ) && 'elementor_library' === ( $post->post_type ?? '' ) && function_exists( 'get_post_meta' )
+			&& 'widget' === get_post_meta( (int) $post->ID, '_elementor_template_type', true );
+	}
+
+	/**
+	 * DIGITALÍSIMO: «Publicar plantilla» en el panel: sólo si es una plantilla de widget que no está publicada (sin
+	 * contraseña) y la persona puede editarla y publicarla (`publish_post` sola es `publish_posts`, sin mirar de quién es).
+	 */
 	private function publish_info( int $template_id ): ?array {
-		if ( 'unpublished' !== $this->template_hidden || ! function_exists( 'current_user_can' ) || ! current_user_can( 'publish_post', $template_id ) || ! function_exists( 'wp_create_nonce' ) || ! function_exists( 'admin_url' ) ) {
+		if ( 'unpublished' !== $this->template_hidden || ! function_exists( 'current_user_can' ) || ! function_exists( 'wp_create_nonce' ) || ! function_exists( 'admin_url' ) || ! function_exists( 'get_post' ) ) {
+			return null;
+		}
+		if ( ! self::is_widget_template_post( get_post( $template_id ) ) || ! current_user_can( 'publish_post', $template_id ) || ! self::can_edit_template( $template_id ) ) {
 			return null;
 		}
 
@@ -233,6 +248,14 @@ class Global_Widget extends Base_Widget {
 
 	private function try_load_from_template( array $data ): bool {
 		$post = function_exists( 'get_post' ) ? get_post( $data['templateID'] ) : null;
+		// DIGITALÍSIMO: una entrada que existe pero no es plantilla de widget (choque de IDs en un sitio migrado) es «ya no
+		// existe»: no se lee, ni se ofrece publicarla o restaurarla (sería otra entrada del sitio).
+		if ( is_object( $post ) && ! self::is_widget_template_post( $post ) ) {
+			$this->template_hidden = '';
+			$this->template_state = 'missing';
+
+			return false;
+		}
 		$this->template_hidden = self::hidden_reason( $post );
 		$this->template_state = self::template_post_state( $data['templateID'] );
 		if ( '' !== $this->template_state ) {

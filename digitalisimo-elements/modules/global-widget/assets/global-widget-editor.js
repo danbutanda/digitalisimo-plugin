@@ -6,8 +6,9 @@
  * - Instancia cuya plantilla no carga (`digiGlobalMissing` y `digiGlobalState`, las marcas de
  *   `Global_Widget::get_raw_data()`): en lugar del panel «bloqueado», cuyo «Editar» y «Desvincular» no tienen plantilla
  *   que abrir, el panel dice por qué. Si la plantilla no existe, ofrece convertirla en widget normal con lo que guarda
- *   la instancia (se ve igual) o, si no se sabe qué widget era, quitarla; si está en la papelera, restaurarla; si su
- *   widget no está activo o no se puede leer, nada que hacer en la página: la instancia queda intacta.
+ *   la instancia (se ve igual) o, si no se sabe qué widget era, quitarla (también si apunta a otra entrada que no es
+ *   plantilla de widget, o si está vacía o dañada y no se sabe qué widget era); si está en la papelera, restaurarla; si
+ *   su widget no está activo o no se puede leer, nada que hacer en la página: la instancia queda intacta.
  * - Plantilla que existe pero no se ve en el sitio (`digiGlobalHidden`: borrador, pendiente, privada o con contraseña):
  *   se edita como siempre, con un aviso arriba y, si se puede, «Publicar plantilla».
  */
@@ -88,6 +89,9 @@
 		unpublished: 'Este bloque global no se muestra en el sitio porque su plantilla no está publicada; publícala para que vuelva a verse.',
 		password: 'Este bloque global no se muestra en el sitio porque su plantilla tiene contraseña; quítasela para que vuelva a verse.',
 	};
+	// Plantilla vacía o dañada y la instancia no guarda qué widget era: no hay qué convertir; se ofrece quitarlo (el panel
+	// nunca queda sin salida ni promete «Convertir» sin el botón).
+	var BROKEN_NO_TYPE = 'La plantilla de este bloque existe, pero está vacía o dañada y no se puede leer, y la instancia no guarda qué widget era, así que no se muestra en el sitio ni se puede recuperar. Puedes quitarlo de la página.';
 	var PUBLISHED = 'Listo: la plantilla ya está publicada y este bloque vuelve a verse en el sitio.';
 	var PUBLISHED_RELOAD = 'Listo: la plantilla ya está publicada. Vuelve a abrir la página en el editor para editar este bloque.';
 	var PUBLISH_FAILED = 'No se pudo publicar la plantilla. Vuelve a intentarlo o publícala desde la lista de plantillas.';
@@ -151,7 +155,8 @@
 		if ( info ) {
 			view.$el.find( '.digi-global-missing-title' ).text( info.title );
 		}
-		var message = info && 'unpublished' === state ? ( HIDDEN[ model.get( 'digiGlobalHidden' ) ] || HIDDEN.unpublished ) : ( info ? info.message : '' );
+		var brokenNoType = 'broken' === state && ! canConvert;
+		var message = info && 'unpublished' === state ? ( HIDDEN[ model.get( 'digiGlobalHidden' ) ] || HIDDEN.unpublished ) : ( brokenNoType ? BROKEN_NO_TYPE : ( info ? info.message : '' ) );
 		view.$el.find( '.digi-global-missing-message' ).text( info ? message : ( canConvert
 			? 'No se puede editar como global porque su plantilla se borró o no llegó con la migración. Conviértelo en un widget normal' + ( title ? ' (' + title + ')' : '' ) + ': conserva el contenido y el diseño que tiene guardados y ya podrás editarlo.'
 			: 'Su plantilla se borró o no llegó con la migración, y la instancia no guarda qué widget era, así que no se puede recuperar ni se muestra en el sitio. Puedes quitarlo de la página.' ) );
@@ -161,7 +166,7 @@
 			view.$el.find( '#digi-global-widget-restore a' ).attr( 'href', restoreUrl );
 		}
 		view.$el.find( '#digi-global-widget-convert' ).toggle( canConvert );
-		view.$el.find( '#digi-global-widget-remove' ).toggle( 'missing' === state );
+		view.$el.find( '#digi-global-widget-remove' ).toggle( 'missing' === state || brokenNoType );
 		if ( 'unpublished' === state ) {
 			bindPublish( view.$el, model, view.$el.find( '.digi-global-missing-message' ), PUBLISHED_RELOAD );
 		} else {

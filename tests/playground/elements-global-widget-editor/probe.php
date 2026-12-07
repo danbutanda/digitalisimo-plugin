@@ -113,13 +113,22 @@ add_action( 'init', static function () {
 		wp_update_post( array( 'ID' => $restored, 'post_status' => 'draft' ) );
 		$locked = $mk_tpl( 'Plantilla con clave Q', 'heading', array( 'title' => 'Plantilla con clave Q' ) );
 		wp_update_post( array( 'ID' => $locked, 'post_password' => 'secreto' ) );
+		// Y el panel nunca sin salida: una instancia cuyo templateID apunta a otra entrada (una página en borrador, choque
+		// de IDs de un sitio migrado) y una plantilla vacía, con y sin tipo guardado.
+		$alien = $mk_page( 'Pagina ajena', 'ac0ffee', array( array( 'id' => 'al1head', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Pagina ajena' ), 'elements' => array() ) ) );
+		wp_update_post( array( 'ID' => $alien, 'post_status' => 'draft' ) );
+		$empty = $mk_tpl( 'Plantilla vacia', 'heading', array( 'title' => 'x' ) );
+		update_post_meta( $empty, '_elementor_data', '[]' );
 		$q = $mk_page( 'Pagina Q', 'qc0ffee', array(
 			$inst( 'q1mig01', 'digitalisimo-global', $restored, array( 'settings' => array( 'title' => 'Copia vieja Q1' ) ) ),
 			$inst( 'q2sav02', 'digitalisimo-global', $restored, array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Copia vieja Q2' ) ) ),
 			$inst( 'q3pas03', 'digitalisimo-global', $locked, array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Copia vieja Q3' ) ) ),
+			$inst( 'x1ali01', 'digitalisimo-global', $alien, array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Copia ajena X1' ) ) ),
+			$inst( 'x2bro02', 'digitalisimo-global', $empty, array( 'settings' => array( 'title' => 'Copia rota X2' ) ) ),
+			$inst( 'x3bro03', 'digitalisimo-global', $empty, array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Copia rota X3' ) ) ),
 			array( 'id' => 'q4norm4', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Normal Q' ), 'elements' => array() ),
 		) );
-		wp_send_json( array( 'template' => $template, 'missing' => $missing, 'page' => $page, 'green' => $green, 'b' => $b, 'c' => $c, 'trashed' => $trashed, 'unreg' => $unreg, 'states' => $states, 'mcp' => $mcp, 'hidden' => $hidden, 'f' => $f, 'statuses' => array_map( 'get_post_status', $hidden ), 'restored' => $restored, 'restoredStatus' => get_post_status( $restored ), 'locked' => $locked, 'q' => $q ) );
+		wp_send_json( array( 'template' => $template, 'missing' => $missing, 'page' => $page, 'green' => $green, 'b' => $b, 'c' => $c, 'trashed' => $trashed, 'unreg' => $unreg, 'states' => $states, 'mcp' => $mcp, 'hidden' => $hidden, 'f' => $f, 'statuses' => array_map( 'get_post_status', $hidden ), 'restored' => $restored, 'restoredStatus' => get_post_status( $restored ), 'locked' => $locked, 'q' => $q, 'alien' => $alien, 'empty' => $empty ) );
 	}
 	if ( 'uncache' === $step ) {
 		// Vacía la caché de elementos de una página (lo pintado que guarda para todos).

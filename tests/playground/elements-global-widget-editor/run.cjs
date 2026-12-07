@@ -22,6 +22,9 @@
 //   G13 en el editor, una plantilla restaurada que quedó en borrador (y otra con contraseña) no sale como «ya no existe»:
 //       se edita con sus ajustes, el panel dice que no está publicada sin ofrecer «Convertir» ni «Quitar», y
 //       «Publicar plantilla» la publica y vuelve a verse en el sitio.
+//   G14 el panel nunca queda sin salida: si el templateID apunta a otra entrada (no una plantilla de widget) dice «ya no
+//       existe» y ofrece «Convertir» y «Quitar»; con la plantilla vacía o dañada, «Convertir» si se sabe qué widget era y
+//       «Quitar» si no; en el sitio no se pinta ni la otra entrada ni la copia.
 // Escribe <dir>/result.txt y <dir>/result.json. Uso: node run.cjs <puerto> <host> <dir>
 const http = require('node:http');
 const fs = require('node:fs');
@@ -238,11 +241,27 @@ const THIRD = /Elementor|Global Editing|Your Global Widget|Unlink|locked/;
     check('G13d', q1Edit.page === 'editor' && q1Edit.titleControl, '«Editar» abre los controles de la plantilla en borrador (también la migrada sin tipo)', JSON.stringify(q1Edit));
     await open('q2sav02');
     await click('#digi-global-widget-publish .elementor-button');
-    await sleep(3000);
-    const afterPublish = await panel();
+    // La respuesta de «Publicar» tarda en Playground: se espera hasta 30 s a que el panel diga cómo terminó.
+    let afterPublish = await panel();
+    for (let i = 0; i < 30 && !/ya está publicada|No se pudo publicar/.test(afterPublish.text); i++) { await sleep(1000); afterPublish = await panel(); }
     const restoredNow = await probe('data', `&id=${seed.restored}`);
     const qFront = await frontOf(seed.q);
     check('G13e', restoredNow.status === 'publish' && /ya está publicada/.test(afterPublish.text) && qFront.heads.filter((h) => /Plantilla restaurada/.test(h)).length === 2 && !/Copia vieja Q|Plantilla con clave Q/.test(qFront.html), '«Publicar plantilla» la publica y las dos instancias vuelven a verse en el sitio (la de la clave, no)', JSON.stringify({ status: restoredNow.status, text: afterPublish.text, heads: qFront.heads }));
+
+    log('== G14 el panel siempre tiene salida (otra entrada, plantilla vacía)');
+    const tools = async () => ({ convert: await visible('#digi-global-widget-convert'), remove: await visible('#digi-global-widget-remove'), publish: await visible('#digi-global-widget-publish'), restore: await visible('#digi-global-widget-restore') });
+    const xModels = await ed.evaluate(() => ['x1ali01', 'x2bro02', 'x3bro03'].map((id) => { const c = elementor.getContainer(id); return c ? { id, widgetType: c.model.get('widgetType'), state: c.model.get('digiGlobalState') || '', hidden: c.model.get('digiGlobalHidden') || '', title: c.settings.get('title') } : { id, gone: true }; }));
+    check('G14a', xModels[0].state === 'missing' && xModels[0].widgetType === 'heading' && !xModels[0].hidden && xModels[0].title === 'Copia ajena X1' && xModels[1].state === 'broken' && xModels[2].state === 'broken' && xModels[2].widgetType === 'heading', 'el editor recibe la que apunta a otra entrada como «ya no existe» (con su copia) y la de la plantilla vacía como «dañada»', JSON.stringify(xModels));
+    const pX1 = await open('x1ali01');
+    const tX1 = await tools();
+    check('G14b', /ya no existe/.test(pX1.text) && tX1.convert && tX1.remove && !tX1.publish && !tX1.restore && !THIRD.test(pX1.text + pX1.title), 'otra entrada: «ya no existe», con «Convertir» y «Quitar», sin «Publicar» ni «Restaurar»', JSON.stringify({ pX1, tX1 }));
+    const pX2 = await open('x2bro02');
+    const tX2 = await tools();
+    check('G14c', /vacía o dañada/.test(pX2.text) && /quitarlo/.test(pX2.text) && !/convertirlo/i.test(pX2.text) && tX2.remove && !tX2.convert, 'plantilla vacía sin saber qué widget era: no promete convertirlo y ofrece «Quitar»', JSON.stringify({ pX2, tX2 }));
+    const pX3 = await open('x3bro03');
+    const tX3 = await tools();
+    check('G14d', /vacía o dañada/.test(pX3.text) && /convertirlo/i.test(pX3.text) && tX3.convert, 'plantilla vacía sabiendo qué widget era: «Convertir»', JSON.stringify({ pX3, tX3 }));
+    check('G14e', !/Pagina ajena|Copia ajena|Copia rota/.test(qFront.html), 'en el sitio no se pinta ni la otra entrada ni la copia', JSON.stringify(qFront.heads));
 
     log('== G10 plantilla en la papelera y widget no activo');
     await openEditor(seed.states, 's3norm3');

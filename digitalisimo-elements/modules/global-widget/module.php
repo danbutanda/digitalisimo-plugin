@@ -205,7 +205,10 @@ class Module extends Module_Base {
 		}
 	}
 
-	/** DIGITALÍSIMO: plantillas cuyas páginas hay que invalidar al final de la petición (`flush_pending_invalidations()`). */
+	/**
+	 * DIGITALÍSIMO: plantillas cuyas páginas hay que invalidar al final de la petición (`flush_pending_invalidations()`),
+	 * por sitio (`[ sitio => [ plantilla => true ] ]`): en una red, la plantilla cambiada en un sitio se invalida en él.
+	 */
 	private static $pending_invalidations = [];
 
 	/** DIGITALÍSIMO: ¿ya se pidió vaciar las pendientes en `shutdown`? */
@@ -221,7 +224,8 @@ class Module extends Module_Base {
 		if ( $template_id <= 0 ) {
 			return;
 		}
-		self::$pending_invalidations[ $template_id ] = true;
+		$blog_id = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0;
+		self::$pending_invalidations[ $blog_id ][ $template_id ] = true;
 
 		if ( ! self::$flush_hooked && function_exists( 'add_action' ) ) {
 			add_action( 'shutdown', [ $this, 'flush_pending_invalidations' ] );
@@ -236,8 +240,35 @@ class Module extends Module_Base {
 	 * (las que dejaron «Migrar», un kit o el MCP).
 	 */
 	public function flush_pending_invalidations() {
-		$template_ids = array_keys( self::$pending_invalidations );
+		$pending = self::$pending_invalidations;
 		self::$pending_invalidations = [];
+		$current = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0;
+
+		foreach ( $pending as $blog_id => $templates ) {
+			$template_ids = array_map( 'intval', array_keys( $templates ) );
+			if ( (int) $blog_id === $current || ! function_exists( 'switch_to_blog' ) || ! function_exists( 'restore_current_blog' ) ) {
+				self::invalidate_posts_using( $template_ids );
+				continue;
+			}
+			// Otro sitio de la red: si ya no existe, nada que invalidar.
+			if ( function_exists( 'get_site' ) && ! get_site( (int) $blog_id ) ) {
+				continue;
+			}
+			switch_to_blog( (int) $blog_id );
+			try {
+				self::invalidate_posts_using( $template_ids );
+			} finally {
+				restore_current_blog();
+			}
+		}
+	}
+
+	/**
+	 * DIGITALÍSIMO: invalida, en el sitio en curso, el CSS y lo pintado en caché de las páginas que usan las plantillas.
+	 *
+	 * @param int[] $template_ids
+	 */
+	private static function invalidate_posts_using( array $template_ids ) {
 		if ( ! $template_ids ) {
 			return;
 		}
@@ -310,21 +341,28 @@ class Module extends Module_Base {
 	/**
 	 * DIGITALÍSIMO: «Publicar plantilla» del panel: publica una plantilla de widget en borrador, pendiente, programada o
 	 * privada. Nunca una con contraseña (hay que quitársela a propósito), en la papelera, ya publicada ni otra entrada;
-	 * pide `publish_post` sobre ella.
+	 * pide `publish_post` y poder editarla (`publish_post` sola es `publish_posts`: con roles a la medida, quien lee una
+	 * privada ajena no la publica). Se publica con la fecha de ahora (con una fecha futura quedaría programada y no se
+	 * vería) y sólo responde que sí si quedó publicada.
 	 */
 	public function publish_template( int $template_id ): bool {
 		$post = $template_id > 0 ? get_post( $template_id ) : null;
 		if ( ! is_object( $post ) || 'elementor_library' !== ( $post->post_type ?? '' ) || self::TEMPLATE_TYPE !== get_post_meta( $template_id, Document::TYPE_META_KEY, true ) ) {
 			return false;
 		}
-		if ( in_array( $post->post_status, [ 'publish', 'trash' ], true ) || '' !== (string) ( $post->post_password ?? '' ) || ! current_user_can( 'publish_post', $template_id ) ) {
+		if ( in_array( $post->post_status, [ 'publish', 'trash' ], true ) || '' !== (string) ( $post->post_password ?? '' ) || ! current_user_can( 'publish_post', $template_id ) || ! Widgets\Global_Widget::can_edit_template( $template_id ) ) {
 			return false;
 		}
 
-		return (bool) wp_update_post( [
+		$updated = wp_update_post( [
 			'ID' => $template_id,
 			'post_status' => 'publish',
+			'post_date' => current_time( 'mysql' ),
+			'post_date_gmt' => current_time( 'mysql', true ),
+			'edit_date' => true,
 		] );
+
+		return $updated && ! is_wp_error( $updated ) && 'publish' === get_post_status( $template_id );
 	}
 
 	/** DIGITALÍSIMO: la acción AJAX de «Publicar plantilla» (con nonce por plantilla). */
