@@ -16,6 +16,12 @@
  *   R2  si la persona escribe otra cosa en lugar de continuar, quedan como «no se consultó» (no es una falla);
  *   R3  la misma lectura de estructura (página, rama e include_content) en un turno no se repite: el mismo resultado,
  *       con una nota; con otro include_content, o después de un cambio, sí se consulta;
+ *   E4  una sola raíz cuyo contenido no cabe: si es una hoja, no se manda a pedirla otra vez (contenido_no_cabe, con
+ *       su tamaño); si tiene hijos, se dice que su contenido propio no llegó (contenido_propio_omitido); un elemento
+ *       que no cabe se salta y se sigue llenando con los siguientes;
+ *   R4  tras una lectura que corre al continuar o que se repite, lo que se proponga después va «tras leer», también
+ *       en la continuación siguiente del turno;
+ *   R5  la lectura repetida sólo se reusa si el sitio no cambió (generación de la caché) y conserva la nota original;
  *   B1  post-terms search con term o term_id trae las últimas entradas de esa categoría o etiqueta (id, título, fecha,
  *       estado, imagen y enlace), por páginas;
  *   B2  read-page-text con la dirección de una categoría, una etiqueta o un autor trae sus entradas; /wp-json da un
@@ -27,6 +33,7 @@ require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo
 foreach ( array( 'model', 'tools', 'history', 'guard', 'ability', 'uploads', 'card', '' ) as $part ) require_once dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-assistant' . ( $part ? '-' . $part : '' ) . '.php';
 require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-post-terms.php';
 require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-site-reader.php';
+require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-assistant-cache.php';
 function rest_get_authenticated_app_password() { return null; }
 
 $T = 'Digitalisimo_AI_Assistant_Tools';
@@ -122,6 +129,23 @@ $seen5 = array();
 $walk( $small['datos']['elements'] ?? array(), function ( $n ) use ( &$seen5 ) { $seen5[] = $n['id']; } );
 check( 'catalogo' === ( $small['datos']['elements'][0]['id'] ?? '' ) && 'element_id' === ( $small['pide_con'] ?? '' ) && ! array_diff( (array) ( $small['contenido_omitido'] ?? array() ), $seen5 ), 'E3: compactada, la rama conserva su id, dice cómo pedir lo demás y no nombra ids que ya no se ven: ' . json_encode( $small, JSON_UNESCAPED_UNICODE ) );
 
+/* ---------------- E4: una sola raíz que no cabe; saltar lo que no cabe ---------------- */
+$GLOBALS['pages'][50] = array(
+	$widget( 'enorme', str_repeat( 'Texto muy largo de un solo párrafo. ', 600 ) ),
+	$box( 'pesado', array( $widget( 'pp1', 'Primer párrafo corto.' ), $widget( 'pp2', 'Segundo párrafo corto.' ), $widget( 'pp3', 'Tercer párrafo corto.' ) ) ),
+	$box( 'mezcla', array( $widget( 'mx1', str_repeat( 'Párrafo gigante que no cabe solo. ', 500 ) ), $widget( 'mx2', 'Corto dos.' ), $widget( 'mx3', 'Corto tres.' ), $widget( 'mx4', 'Corto cuatro.' ) ) ),
+);
+$GLOBALS['pages'][50][1]['settings']['html'] = str_repeat( 'Ajuste propio enorme del bloque. ', 500 );
+list( $raw, $got ) = $read( array( 'post_id' => 50, 'element_id' => 'enorme', 'include_content' => true ) );
+check( strlen( $raw ) <= $T::DATA_MAX && 'enorme' === ( $got['datos']['elements'][0]['id'] ?? '' ) && ! isset( $got['contenido_omitido'] ) && false !== strpos( (string) ( $got['contenido_no_cabe'] ?? '' ), 'enorme' ) && preg_match( '/mide \d+ bytes/', (string) ( $got['contenido_no_cabe'] ?? '' ) ), 'E4: una hoja sola que no cabe no se manda a pedir otra vez; se dice cuánto mide: ' . json_encode( array_diff_key( (array) $got, array( 'datos' => 1, 'aviso' => 1 ) ), JSON_UNESCAPED_UNICODE ) );
+list( $raw, $got ) = $read( array( 'post_id' => 50, 'element_id' => 'pesado', 'include_content' => true ) );
+$kids = $got['datos']['elements'][0]['elements'] ?? array();
+check( strlen( $raw ) <= $T::DATA_MAX && 3 === count( array_filter( $kids, function ( $k ) { return isset( $k['settings']['paragraph'] ); } ) ) && ! isset( $got['datos']['elements'][0]['settings'] ) && false !== strpos( (string) ( $got['contenido_propio_omitido'] ?? '' ), 'pesado' ) && ! in_array( 'pesado', (array) ( $got['contenido_omitido'] ?? array() ), true ), 'E4: con hijos, ellos llegan y se dice que el contenido propio de la raíz no llegó: ' . json_encode( array_diff_key( (array) $got, array( 'datos' => 1, 'aviso' => 1 ) ), JSON_UNESCAPED_UNICODE ) );
+list( $raw, $got ) = $read( array( 'post_id' => 50, 'element_id' => 'mezcla', 'include_content' => true ) );
+$kids = $got['datos']['elements'][0]['elements'] ?? array();
+$have = array_values( array_map( function ( $k ) { return $k['id']; }, array_filter( $kids, function ( $k ) { return isset( $k['settings']['paragraph'] ); } ) ) );
+check( strlen( $raw ) <= $T::DATA_MAX && array( 'mx2', 'mx3', 'mx4' ) === $have && array( 'mx1' ) === ( $got['contenido_omitido'] ?? null ), 'E4: el que no cabe se salta y los siguientes sí llegan: ' . json_encode( array( $have, $got['contenido_omitido'] ?? null ) ) );
+
 /* ---------------- R: lecturas sin tiempo y lecturas repetidas, en una conversación ---------------- */
 $GLOBALS['script'] = array(); $GLOBALS['model_calls'] = array();
 add_filter( 'digitalisimo_ai_assistant_pre_model', function ( $pre, $request ) { $GLOBALS['model_calls'][] = $request; $next = $GLOBALS['script'] ? array_shift( $GLOBALS['script'] ) : 'Listo.'; return $next instanceof Closure ? $next( $request ) : $next; } );
@@ -197,6 +221,69 @@ $GLOBALS['script'] = array(
 );
 $say( 'revisa, crea y vuelve a revisar' );
 check( 2 === count( $GLOBALS['structure_calls'] ), 'R3: tras un cambio en el turno, la misma lectura sí se consulta (' . count( $GLOBALS['structure_calls'] ) . ')' );
+
+// R5: la repetida sólo si el sitio no cambió por fuera (generación de la caché), y con la nota original.
+$GLOBALS['structure_calls'] = array();
+$GLOBALS['script'] = array(
+	array( 'calls' => array( $call( 'digitalisimo-get-page-structure', $same ) ) ),
+	function () use ( $call, $same ) { Digitalisimo_AI_Assistant_Cache::bump(); return array( 'calls' => array( $call( 'digitalisimo-get-page-structure', $same ) ) ); },
+	'Listo.',
+);
+$say( 'revisa, alguien cambia la página por fuera, y revisa otra vez' );
+check( 2 === count( $GLOBALS['structure_calls'] ), 'R5: si el sitio cambió por fuera (otra generación), se vuelve a consultar (' . count( $GLOBALS['structure_calls'] ) . ')' );
+$same_read = new ReflectionMethod( 'Digitalisimo_AI_Assistant', 'same_read' );
+if ( PHP_VERSION_ID < 80100 ) $same_read->setAccessible( true );
+$gen   = Digitalisimo_AI_Assistant_Cache::generation();
+$noted = json_encode( array( 'tipo' => 'resultado_de_herramienta', 'estado' => 'ok', 'nota' => 'Nota original de la herramienta.', 'datos' => array( 'elements' => array( array( 'id' => 'x1', 'elType' => 'widget' ) ) ) ) );
+$fake  = array( 'messages' => array( array( 'role' => 'user', 'text' => 'mira' ), array( 'role' => 'assistant', 'text' => '', 'calls' => array( array( 'id' => 'c1', 'ability' => 'elementor/get-page-structure', 'input' => array( 'post_id' => 70 ) ) ) ), array( 'role' => 'tool', 'call' => 'c1', 'ability' => 'elementor/get-page-structure', 'kind' => 'read', 'status' => 'ok', 'content' => $noted, 'gen' => $gen ) ) );
+$again = json_decode( (string) $same_read->invoke( null, $fake, array( 'id' => 'c2', 'ability' => 'elementor/get-page-structure', 'input' => array( 'post_id' => 70 ) ) ), true );
+check( false !== strpos( (string) ( $again['nota'] ?? '' ), 'Nota original de la herramienta.' ) && false !== strpos( (string) ( $again['nota'] ?? '' ), 'mismo resultado' ), 'R5: la nota original se conserva junto a la de «mismo resultado»: ' . ( $again['nota'] ?? '' ) );
+$fake['messages'][2]['gen'] = 'otra';
+check( '' === $same_read->invoke( null, $fake, array( 'id' => 'c2', 'ability' => 'elementor/get-page-structure', 'input' => array( 'post_id' => 70 ) ) ), 'R5: con otra generación guardada, no se reusa' );
+
+// R4: tras leer por esas vías, lo que se proponga va «tras leer» (la tarjeta lo avisa y un «sí» escrito no basta).
+$deadline = new ReflectionProperty( 'Digitalisimo_AI_Assistant', 'deadline' );
+if ( PHP_VERSION_ID < 80100 ) $deadline->setAccessible( true );
+$noop = function () {};
+add_filter( 'digitalisimo_ai_assistant_turn_budget', function () { return 0; } );
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-get-page-structure', array( 'post_id' => 30 ) ) ) ) );
+$ev4  = $say( 'lee la página 30' );
+remove_all_filters( 'digitalisimo_ai_assistant_turn_budget' );
+$conv4 = Digitalisimo_AI_Assistant_History::get( $ev4[0]['id'], 1, true );
+$deadline->setValue( null, 0 );
+$run_later = new ReflectionMethod( 'Digitalisimo_AI_Assistant', 'run_later' );
+if ( PHP_VERSION_ID < 80100 ) $run_later->setAccessible( true );
+$read4 = false;
+$args  = array( &$conv4, $T::catalog(), $noop, &$read4 );
+$run_later->invokeArgs( null, $args );
+check( true === $read4, 'R4: run_later avisa que leyó algo del sitio' );
+$handle = new ReflectionMethod( 'Digitalisimo_AI_Assistant', 'handle_calls' );
+if ( PHP_VERSION_ID < 80100 ) $handle->setAccessible( true );
+$GLOBALS['structure_calls'] = array();
+$read5 = false;
+$args  = array( &$conv4, array( array( 'id' => 'toolu_r4', 'ability' => 'elementor/get-page-structure', 'input' => array( 'post_id' => 30 ) ) ), $T::catalog(), $noop, false, &$read5 );
+$handle->invokeArgs( null, $args );
+check( array() === $GLOBALS['structure_calls'] && true === $read5, 'R4: la lectura repetida (sin consultar) también cuenta como leída' );
+// Entre continuaciones del mismo turno: lo leído en un tramo sigue contando en el siguiente.
+add_filter( 'digitalisimo_ai_assistant_trusted_prefixes', function ( $p ) { $p[] = 'demo/'; return $p; } );
+wp_register_ability( 'demo/set-title', array( 'label' => 'Cambiar el título', 'category' => 'demo', 'input_schema' => array( 'type' => 'object', 'required' => array( 'post_id', 'title' ), 'properties' => array( 'post_id' => array( 'type' => 'integer' ), 'title' => array( 'type' => 'string' ) ) ), 'permission_callback' => $can, 'execute_callback' => function ( $in ) { return array( 'ok' => true ); }, 'meta' => $ab_meta( false, false ) ) );
+$GLOBALS['script'] = array( 'Te respondo.' );
+$ev6  = $say( 'hola' );
+$c6   = Digitalisimo_AI_Assistant_History::get( $ev6[0]['id'], 1, true );
+$c6['messages'] = array_values( array_filter( $c6['messages'], function ( $m ) { return 'user' === $m['role']; } ) );
+$c6['resume']   = array( 'steps' => 1, 'calls' => 0, 'count' => 1, 'time' => time(), 'read' => true );
+Digitalisimo_AI_Assistant_History::save( $c6 );
+$page6 = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Inicio', 'post_name' => 'inicio-6' ) );
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 'demo-set-title', array( 'post_id' => $page6, 'title' => 'Nuevo' ) ) ) ) );
+$events( Digitalisimo_AI_Assistant::rest_continue( $req( array( 'conversation' => $c6['id'] ) ) ) );
+$p6 = Digitalisimo_AI_Assistant_History::get( $c6['id'], 1 )['pending'];
+check( 1 === count( $p6 ) && true === $p6[0]['after_read'], 'R4: en la continuación, lo propuesto va «tras leer» si el tramo anterior leyó' );
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-get-page-structure', array( 'post_id' => 30 ) ) ) ) );
+add_filter( 'digitalisimo_ai_assistant_turn_budget', function () { return 0; } );
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-get-page-structure', array( 'post_id' => 30 ) ) ) ), 'x' );
+$ev7 = $say( 'lee otra vez' );
+remove_all_filters( 'digitalisimo_ai_assistant_turn_budget' );
+check( array_key_exists( 'read', (array) Digitalisimo_AI_Assistant_History::get( $ev7[0]['id'], 1 )['resume'] ), 'R4: la pausa guarda si el turno ya leyó' );
 
 /* ---------------- B: las entradas de una categoría, etiqueta o autor ---------------- */
 $cap = (object) array( 'assign_terms' => 'edit_posts', 'edit_terms' => 'manage_categories', 'manage_terms' => 'manage_categories', 'delete_terms' => 'manage_categories' );

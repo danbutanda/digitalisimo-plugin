@@ -1324,20 +1324,33 @@ final class Digitalisimo_AI_Assistant_Tools {
 	}
 
 	/**
-	 * Los primeros `$depth` niveles de una lista de elementos. Los primeros `$room` nodos (en el orden del documento)
-	 * van completos (menos `$strip`); los demás, en esqueleto. Lo que queda más hondo se dice con `children_count` en su
-	 * padre y se suma a `$omitted`. `$pending` junta los ids a pedir para ver el contenido que no llegó: el primer nodo
-	 * de cada rama que quedó sin su contenido (con todo lo de adentro).
+	 * Los primeros `$depth` niveles de una lista de elementos. Los nodos de `$keep` (su número en el orden del
+	 * documento, desde 0; null = todos) van completos (menos `$strip`); los demás, en esqueleto. Lo que queda más hondo
+	 * se dice con `children_count` en su padre y se suma a `$omitted`. `$pending` junta los ids a pedir para ver el
+	 * contenido que no llegó: el de cada nodo que quedó sin su contenido (si nada de lo de adentro llegó, sólo él: pedirlo
+	 * trae todo); con `$single`, de la raíz única sólo lo de adentro (pedirla otra vez daría lo mismo).
 	 *
-	 * @param int|string $mode `full`, `skeleton` o `ids` (sólo id y tipo); con `full`, `$room` dice cuántos completos.
+	 * @param string $mode `full` (con `$keep`) o `ids` (sólo id y tipo).
 	 */
-	public static function tree_outline( array $nodes, $depth, $mode, &$omitted, &$room = PHP_INT_MAX, array $strip = array(), &$pending = null, $collect = true ) {
+	public static function tree_outline( array $nodes, $depth, $mode, &$omitted, $keep = null, array $strip = array(), &$pending = null, $single = false ) {
+		$index   = 0;
+		$ids     = array();
+		$any     = false;
+		$out     = self::tree_walk( $nodes, $depth, $mode, $omitted, $keep, $strip, $index, $ids, $any, $single );
+		$pending = $ids;
+		return $out;
+	}
+
+	/** tree_outline() por dentro: `$any` dice si llegó el contenido de algún nodo de la lista o de lo de adentro. */
+	private static function tree_walk( array $nodes, $depth, $mode, &$omitted, $keep, array $strip, &$index, array &$ids, &$any, $single = false ) {
 		$out = array();
+		$any = false;
 		foreach ( $nodes as $node ) {
 			if ( ! is_array( $node ) ) {
 				continue;
 			}
-			$full = 'full' === $mode && $room > 0;
+			$full = 'full' === $mode && ( null === $keep || isset( $keep[ $index ] ) );
+			++$index;
 			if ( 'ids' === $mode ) {
 				$item = array( 'id' => $node['id'] ?? null, 'elType' => $node['elType'] ?? null );
 				if ( isset( $node['widgetType'] ) ) {
@@ -1346,25 +1359,42 @@ final class Digitalisimo_AI_Assistant_Tools {
 			} else {
 				$item = self::tree_node( $node, $full, $strip );
 			}
-			if ( $full ) {
-				--$room;
-			}
-			$lacks = ! $full && self::tree_has_content( $node, $strip );
-			// Sin contenido éste, tampoco lo de adentro (va en orden): se pide él, no cada hijo.
-			$mark = $collect && $lacks && is_array( $pending );
-			if ( $mark ) {
-				$pending[] = $node['id'];
-			}
-			$children = isset( $node['elements'] ) && is_array( $node['elements'] ) ? $node['elements'] : array();
+			$inner     = array();
+			$inner_any = false;
+			$children  = isset( $node['elements'] ) && is_array( $node['elements'] ) ? $node['elements'] : array();
 			if ( $children ) {
 				if ( $depth > 1 ) {
-					$item['elements'] = self::tree_outline( $children, $depth - 1, $mode, $omitted, $room, $strip, $pending, $collect && ! $mark );
+					$item['elements'] = self::tree_walk( $children, $depth - 1, $mode, $omitted, $keep, $strip, $index, $inner, $inner_any );
 				} else {
 					$item['children_count'] = count( $children );
 					$omitted               += self::tree_count( $children );
 				}
 			}
+			if ( 'ids' !== $mode && ! $full && ! $single && self::tree_has_content( $node, $strip ) ) {
+				$ids[] = $node['id'];
+				if ( $inner_any ) {
+					$ids = array_merge( $ids, $inner );
+				}
+			} else {
+				$ids = array_merge( $ids, $inner );
+			}
+			$any   = $any || $full || $inner_any;
 			$out[] = $item;
+		}
+		return $out;
+	}
+
+	/** Lo que pesa de más cada nodo completo frente a su esqueleto, en el orden del documento (hasta `$depth` niveles). */
+	private static function tree_extras( array $nodes, $depth, array $strip, array &$out = array() ) {
+		$flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
+		foreach ( $nodes as $node ) {
+			if ( ! is_array( $node ) ) {
+				continue;
+			}
+			$out[] = max( 0, strlen( (string) wp_json_encode( self::tree_node( $node, true, $strip ), $flags ) ) - strlen( (string) wp_json_encode( self::tree_node( $node, false, $strip ), $flags ) ) );
+			if ( $depth > 1 && ! empty( $node['elements'] ) && is_array( $node['elements'] ) ) {
+				self::tree_extras( $node['elements'], $depth - 1, $strip, $out );
+			}
 		}
 		return $out;
 	}
@@ -1375,8 +1405,10 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * include_content llegaba sin ningún contenido, y el modelo la pidió elemento por elemento hasta agotar el tiempo):
 	 * 1. todos los niveles con todo su contenido, quitando antes lo pesado que no es contenido (TREE_HEAVY:
 	 *    `default_styles`, luego `styles` e `interactions`; `campos_omitidos` dice cuáles);
-	 * 2. desde la profundidad real hacia arriba: todos los ids hasta ese nivel, y el contenido de los primeros nodos
-	 *    que quepan (`contenido_omitido`: los ids que hay que pedir con element_id para ver el resto);
+	 * 2. desde la profundidad real hacia arriba: todos los ids de esos niveles y el contenido de cada nodo, en orden,
+	 *    mientras quepa (uno que no cabe se salta y se sigue); `contenido_omitido`: los ids que hay que pedir con
+	 *    element_id para ver el resto. De una sola raíz (una rama) se dice aparte si su contenido propio no llegó
+	 *    (`contenido_propio_omitido`) o, si es una hoja que no cabe, cuánto mide (`contenido_no_cabe`);
 	 * 3. sólo id y tipo del primer nivel.
 	 * Las secciones de primer nivel van SIEMPRE con sus ids; `faltan_nodos` y `pide_con` (element_id) si algo quedó
 	 * fuera. '' si no es un árbol o ni así cabe.
@@ -1393,27 +1425,31 @@ final class Digitalisimo_AI_Assistant_Tools {
 		$extra = $rest && strlen( (string) wp_json_encode( $rest, $flags ) ) <= 600 ? $rest : array();
 		$nodes = $data['elements'];
 		$real  = self::tree_depth( $nodes );
-		$build = function ( $depth, $mode, $room, array $strip ) use ( $payload, $extra, $nodes, $flags ) {
+		$build = function ( $depth, $mode, $keep, array $strip ) use ( $payload, $extra, $nodes, $flags, $bytes ) {
 			$omitted = 0;
 			$pending = array();
-			$outline = self::tree_outline( $nodes, $depth, $mode, $omitted, $room, $strip, $pending );
-			// Una sola raíz (una rama pedida con element_id) sin su contenido: pedirla otra vez daría lo mismo.
-			if ( 1 === count( $nodes ) && array( $nodes[0]['id'] ) === array_slice( $pending, 0, 1 ) && ! empty( $nodes[0]['elements'] ) && $depth > 1 ) {
-				array_shift( $pending );
-				foreach ( $nodes[0]['elements'] as $child ) {
-					if ( is_array( $child ) && isset( $child['id'] ) ) {
-						$pending[] = $child['id'];
-					}
-				}
-			}
+			// Una sola raíz (una rama pedida con element_id): pedirla otra vez daría lo mismo, así que de ella se dice aparte
+			// si su contenido propio no llegó, y contenido_omitido sólo lleva lo de adentro.
+			$single  = 1 === count( $nodes ) && is_array( $nodes[0] ) && 'ids' !== $mode;
+			$outline = self::tree_outline( $nodes, $depth, $mode, $omitted, $keep, $strip, $pending, $single );
+			$lost    = $single && null !== $keep && ! isset( $keep[0] ) && self::tree_has_content( $nodes[0], $strip );
 			// Un resultado ya recortado (al compactarlo en un turno posterior): lo que ya faltaba se sigue diciendo, pero
 			// sólo con ids que todavía se ven.
 			$visible = array();
 			self::tree_ids( $outline, $visible );
 			$pending = array_merge( $pending, array_values( array_intersect( (array) ( $payload['contenido_omitido'] ?? array() ), $visible ) ) );
 			$try     = $payload;
-			unset( $try['contenido_omitido'], $try['campos_omitidos'], $try['pide_con'], $try['recortado'], $try['faltan_nodos'] );
+			unset( $try['contenido_omitido'], $try['campos_omitidos'], $try['pide_con'], $try['recortado'], $try['faltan_nodos'], $try['contenido_no_cabe'], $try['contenido_propio_omitido'] );
 			$try['datos'] = array_merge( $extra, array( 'elements' => $outline ) );
+			if ( $lost ) {
+				$size = strlen( (string) wp_json_encode( self::tree_node( $nodes[0], true, $strip ), $flags ) );
+				if ( empty( $nodes[0]['elements'] ) ) {
+					// Una hoja sola que no cabe: pedirla otra vez no sirve. Se dice cuánto mide.
+					$try['contenido_no_cabe'] = sprintf( 'El contenido de %s mide %d bytes y no cabe en un resultado (tope %d): llegó sólo su esqueleto. Pedirlo otra vez daría lo mismo; su texto se lee con digitalisimo-ia/read-page-text de la página.', (string) $nodes[0]['id'], $size, (int) $bytes );
+				} else {
+					$try['contenido_propio_omitido'] = sprintf( 'El contenido propio de %s (sus settings, %d bytes) no cupo y no llegó; lo de adentro llegó o se pide con los ids de contenido_omitido.', (string) $nodes[0]['id'], $size );
+				}
+			}
 			$used         = array_values( array_filter( $strip, function ( $key ) use ( $nodes ) { return self::tree_has_key( $nodes, $key ); } ) );
 			$used         = array_values( array_unique( array_merge( array_filter( (array) ( $payload['campos_omitidos'] ?? array() ), 'is_string' ), $used ) ) );
 			if ( $used ) {
@@ -1423,7 +1459,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 			if ( $missing > 0 ) {
 				$try['recortado']    = self::TREE_NOTE;
 				$try['faltan_nodos'] = $missing;
-			} elseif ( $pending ) {
+			} elseif ( $pending || $lost ) {
 				$try['recortado'] = self::TREE_CONTENT_NOTE;
 			} else {
 				$try['recortado'] = $used ? self::TREE_STYLES_NOTE : self::TREE_SHORT_NOTE;
@@ -1444,7 +1480,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 				continue;
 			}
 			$tried[] = $strip;
-			$json    = $build( $real, 'full', PHP_INT_MAX, $strip );
+			$json    = $build( $real, 'full', null, $strip );
 			if ( strlen( $json ) <= $bytes ) {
 				return $json;
 			}
@@ -1452,27 +1488,36 @@ final class Digitalisimo_AI_Assistant_Tools {
 		// 2. Desde la profundidad real hacia arriba: todos los ids de esos niveles y el contenido de los que quepan.
 		$strip = self::TREE_HEAVY[ count( self::TREE_HEAVY ) - 1 ];
 		for ( $depth = $real; $depth >= 1; $depth-- ) {
-			$json = $build( $depth, 'full', 0, $strip );
+			$json = $build( $depth, 'full', array(), $strip );
 			if ( strlen( $json ) > $bytes ) {
 				continue;
 			}
-			// El mayor número de nodos completos que cabe (búsqueda binaria; 0 = sólo el esqueleto, que ya cabe).
-			$low  = 0;
-			$high = self::tree_count( $nodes, 0, $depth );
-			while ( $low < $high ) {
-				$mid  = intdiv( $low + $high + 1, 2 );
-				$more = $build( $depth, 'full', $mid, $strip );
-				if ( strlen( $more ) <= $bytes ) {
-					$low  = $mid;
-					$json = $more;
-				} else {
-					$high = $mid - 1;
+			// Con el esqueleto ya dentro, el contenido de cada nodo en orden mientras quepa; uno que no cabe se salta y se
+			// sigue con los siguientes. Si la cuenta se pasa (las comas, la lista de lo omitido), se achica y se repite.
+			$extras = self::tree_extras( $nodes, $depth, $strip );
+			$allow  = $bytes - strlen( $json );
+			for ( $try = 0; $try < 6 && $allow > 0; $try++ ) {
+				$keep = array();
+				$left = $allow;
+				foreach ( $extras as $i => $more ) {
+					if ( $more + 1 <= $left ) {
+						$keep[ $i ] = true;
+						$left      -= $more + 1;
+					}
 				}
+				if ( ! $keep ) {
+					break;
+				}
+				$fuller = $build( $depth, 'full', $keep, $strip );
+				if ( strlen( $fuller ) <= $bytes ) {
+					return $fuller;
+				}
+				$allow -= strlen( $fuller ) - $bytes + 64;
 			}
 			return $json;
 		}
 		// 3. Sólo id y tipo del primer nivel.
-		$json = $build( 1, 'ids', 0, array() );
+		$json = $build( 1, 'ids', array(), array() );
 		return strlen( $json ) <= $bytes ? $json : '';
 	}
 
