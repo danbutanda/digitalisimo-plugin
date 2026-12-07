@@ -1028,9 +1028,15 @@ final class Digitalisimo_AI_Assistant {
 				// Un borrador nuevo, o uno que creó esta conversación: no toca nada publicado y corre sin tarjeta.
 				Digitalisimo_AI_Assistant_Guard::renew_all();
 				$emit( array( 'type' => 'status', 'text' => 'create' === $draft ? 'Preparando el borrador…' : 'Ajustando el borrador…' ) );
+				// Antes de cambiar un borrador, su copia: el cambio se puede deshacer (post-manage, action undo).
+				$copy   = 'edit' === $draft && class_exists( 'Digitalisimo_AI_Post_Manage' ) ? Digitalisimo_AI_Post_Manage::before_draft_edit( $call['input'] ) : null;
 				$result = self::maybe_applied( $entry, Digitalisimo_AI_Assistant_Tools::run( $entry, $call['input'] ) );
 				if ( 'new' === $redo && 'ok' === $result['status'] ) {
 					$result['note'] = Digitalisimo_AI_Assistant_Tools::NEW_NOTE;
+				}
+				$undo_id = $copy ? Digitalisimo_AI_Post_Manage::after_draft_edit( $copy ) : '';
+				if ( '' !== $undo_id ) {
+					$result['note'] = trim( ( $result['note'] ?? '' ) . ' ' . Digitalisimo_AI_Post_Manage::draft_undo_note( $undo_id ) );
 				}
 				self::remember_draft( $conv, $entry, $result, $call['input'] );
 				self::tool_result( $conv, $call, $result, 'draft', $emit, $entry['label'] );

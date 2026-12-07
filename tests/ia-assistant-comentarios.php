@@ -204,6 +204,11 @@ $yes( $ask( array( 'action' => 'untrash', 'author' => 'Marta' ) ) );
 check( '1' === $st( $c5 ), 'K5: sacarla de la papelera la deja como estaba' );
 $asked = $ask( array( 'action' => 'approve', 'comment_ids' => array( $c3 ) ) );
 check( ! $asked['card'] && false !== strpos( (string) $asked['tool']['detail'], 'ya está así' ), 'K5: uno que ya está así no pide tarjeta: ' . json_encode( $asked['tool'], JSON_UNESCAPED_UNICODE ) );
+// «Ya está así» no es una falla (13b, 2026-12-07): responde bien, «sin cambios», y no queda un cambio que deshacer.
+$got = $sent();
+check( 'ok' === ( $asked['tool']['status'] ?? '' ) && 'ok' === ( $got['estado'] ?? '' ) && true === ( $got['datos']['sin_cambios'] ?? null ) && ! isset( $got['motivo'] ) && '1' === $st( $c3 ), 'K5: y responde bien, «sin cambios»: ' . json_encode( array( $asked['tool'], $got ), JSON_UNESCAPED_UNICODE ) );
+$direct = wp_get_ability( 'digitalisimo-ia/comments' )->execute( array( 'action' => 'approve', 'comment_ids' => array( $c3 ) ) );
+check( is_array( $direct ) && true === ( $direct['sin_cambios'] ?? null ), 'K5: por el MCP, también «sin cambios» (no un error): ' . json_encode( $direct, JSON_UNESCAPED_UNICODE ) );
 $asked = $ask( array( 'action' => 'approve', 'comment_ids' => array( $c6 ) ) );
 check( ! $asked['card'] && array() === $GLOBALS['executed'] && '1' === $st( $c6 ), 'K5: una nota de pedido nunca se toca: ' . json_encode( $asked['tool'], JSON_UNESCAPED_UNICODE ) );
 

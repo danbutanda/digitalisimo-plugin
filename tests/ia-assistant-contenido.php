@@ -301,7 +301,13 @@ check( '' === $P( $nota )->post_password, 'C6: ya no tiene contraseña' );
 list( , $r ) = $undo( $change() );
 check( 'Clientes2026' === $P( $nota )->post_password, 'C6: deshacer regresa la contraseña de antes' );
 $a = $ask( array( 'action' => 'remove_password', 'post' => 'Promoción de diciembre' ) );
-check( $no_card( $a ) && false !== strpos( $detail( $a ), 'no tiene contraseña' ), 'C6: quitar una contraseña que no tiene: nada que hacer' );
+$got = $sent();
+check( null === $a['card'] && 'ok' === ( $a['tool']['status'] ?? '' ) && true === ( $got['datos']['sin_cambios'] ?? null ) && false !== strpos( (string) ( $got['datos']['mensaje'] ?? '' ), 'no tiene contraseña' ) && ! isset( $got['datos']['change_id'] ), 'C6: quitar una contraseña que no tiene: «sin cambios», sin tarjeta ni falla (13b): ' . json_encode( array( $a['tool'], $got ), JSON_UNESCAPED_UNICODE ) );
+$a   = $ask( array( 'action' => 'draft', 'post' => 'Promoción de diciembre' ) );
+$got = $sent();
+check( null === $a['card'] && 'ok' === ( $a['tool']['status'] ?? '' ) && true === ( $got['datos']['sin_cambios'] ?? null ) && false !== strpos( (string) ( $got['datos']['mensaje'] ?? '' ), 'ya está en borrador' ), 'C6: pasar a borrador lo que ya está en borrador, igual: ' . json_encode( $got, JSON_UNESCAPED_UNICODE ) );
+$direct = wp_get_ability( 'digitalisimo-ia/post-manage' )->execute( array( 'action' => 'draft', 'post' => 'Promoción de diciembre' ) );
+check( is_array( $direct ) && true === ( $direct['sin_cambios'] ?? null ), 'C6: por el MCP, también «sin cambios»: ' . json_encode( $direct, JSON_UNESCAPED_UNICODE ) );
 
 /* ---------------- C7: papelera, sacarla, borrar para siempre ---------------- */
 $a = $ask( array( 'action' => 'trash', 'post' => 'Horario de fin de año' ) );

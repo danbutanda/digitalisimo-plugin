@@ -103,6 +103,7 @@ final class Digitalisimo_AI_Site_Settings {
 		}
 		self::$hooked = true;
 		add_filter( 'digitalisimo_ai_assistant_card', array( __CLASS__, 'card_filter' ), 10, 3 );
+		add_filter( 'digitalisimo_ai_assistant_tool_kind', array( __CLASS__, 'kind' ), 10, 3 );
 		add_action( 'wp_loaded', array( __CLASS__, 'maybe_flush' ) );
 	}
 
@@ -189,7 +190,24 @@ final class Digitalisimo_AI_Site_Settings {
 			return self::error( 'action', 'Esa acción no existe: usa get, update o undo.' );
 		}
 		$plan = self::plan( $input );
-		return is_wp_error( $plan ) ? $plan : self::apply( $plan );
+		return is_wp_error( $plan ) ? $plan : ( isset( $plan['nothing'] ) ? self::unchanged( $plan ) : self::apply( $plan ) );
+	}
+
+	/**
+	 * «Ya está así» no es una falla (como en post-terms): el plan lo marca con `nothing` y la herramienta responde bien,
+	 * con `sin_cambios`, sin tocar nada. En el Asistente corre como lectura (kind()): ni tarjeta ni cambio.
+	 */
+	private static function unchanged( array $plan ) {
+		return array( 'ok' => true, 'sin_cambios' => true, 'mensaje' => $plan['nothing'] . ' No se cambió nada.' );
+	}
+
+	/** Filtro `digitalisimo_ai_assistant_tool_kind`: lo que ya está así corre como lectura. */
+	public static function kind( $kind, $name = '', $input = null ) {
+		if ( self::NAME !== $name || ! is_array( $input ) || 'update' !== (string) ( $input['action'] ?? '' ) || ! is_user_logged_in() || ! current_user_can( self::CAP ) ) {
+			return $kind;
+		}
+		$plan = self::plan( $input );
+		return is_array( $plan ) && isset( $plan['nothing'] ) ? 'read' : $kind;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -389,7 +407,7 @@ final class Digitalisimo_AI_Site_Settings {
 		}
 		if ( ! $changes && ! $publish ) {
 			$asked = array_diff( array_keys( $input ), array( 'action', 'change_id', 'page' ) );
-			return self::error( 'nothing', $asked ? 'Tu sitio ya está así: no hay nada que cambiar.' : 'Falta qué ajuste cambiar.' );
+			return $asked ? array( 'nothing' => 'Tu sitio ya está así: no hay nada que cambiar.' ) : self::error( 'nothing', 'Falta qué ajuste cambiar.' );
 		}
 		return array( 'from' => $from, 'to' => $to, 'changes' => $changes, 'publish' => $publish );
 	}
@@ -547,6 +565,9 @@ final class Digitalisimo_AI_Site_Settings {
 		$plan = self::plan( $input );
 		if ( is_wp_error( $plan ) ) {
 			return null;
+		}
+		if ( isset( $plan['nothing'] ) ) {
+			return array( 'text' => $plan['nothing'], 'undo' => false, 'ack' => false, 'details' => array() );
 		}
 		$says = self::sentences( $plan['from'], $plan['to'], $plan['publish'] );
 		$card = array( 'text' => implode( ' ', $says['lines'] ), 'undo' => true, 'details' => array() );

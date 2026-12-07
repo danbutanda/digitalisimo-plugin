@@ -294,6 +294,12 @@ $tool = $approve( $p );
 check( 'ok' === ( $tool[0]['message']['status'] ?? '' ) && 'Deportes &amp; Más' === $opt( 'blogname' ), 'A9: se guarda como lo guarda WordPress, sin error: ' . json_encode( $tool, JSON_UNESCAPED_UNICODE ) );
 $p = $propose( array( 'action' => 'update', 'site_title' => 'Deportes & Más' ), 'otra vez' );
 check( ! $p['card'] && false !== strpos( (string) ( $p['tool'][0]['message']['detail'] ?? '' ), 'ya está así' ), 'A9: pedir el mismo nombre otra vez no es un cambio: ' . json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) );
+// «Ya está así» no es una falla (13b, 2026-12-07): responde bien, «sin cambios».
+$got = $sent();
+check( 'ok' === ( $p['tool'][0]['message']['status'] ?? '' ) && 'ok' === ( $got['estado'] ?? '' ) && true === ( $got['datos']['sin_cambios'] ?? null ) && ! isset( $got['motivo'] ), 'A9: y responde bien, «sin cambios»: ' . json_encode( $got, JSON_UNESCAPED_UNICODE ) );
+$direct = wp_get_ability( 'digitalisimo-ia/site-settings' )->execute( array( 'action' => 'update', 'site_title' => 'Deportes & Más' ) );
+check( is_array( $direct ) && true === ( $direct['sin_cambios'] ?? null ), 'A9: por el MCP, también «sin cambios»: ' . json_encode( $direct, JSON_UNESCAPED_UNICODE ) );
+check( is_wp_error( Digitalisimo_AI_Site_Settings::permission( array( 'action' => 'update' ) ) ), 'A9: sin decir qué cambiar sigue siendo un error' );
 $approve( $propose( array( 'action' => 'undo' ), 'regrésalo' ) );
 check( 'Diario Ejemplo' === $opt( 'blogname' ), 'A9: y se deshace' );
 $p = $propose( array( 'action' => 'update', 'site_title' => '<script>x</script>' ), 'ponle eso' );

@@ -1,6 +1,8 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/class-digitalisimo-ai-image-files.php';
+
 /**
  * Publicar, programar y organizar entradas y páginas por su título (pedido del dueño del 2026-12-04: «el Asistente debe
  * poder hacer todo», sin mandar a la persona a hacerlo a mano). Sigue el molde de `digitalisimo-ia/post-terms`
@@ -16,6 +18,9 @@ defined( 'ABSPATH' ) || exit;
  * - `restore_revision` (`revision_id`, o la versión anterior distinta de la de ahora).
  * - `featured_image` (`image`: título o nombre de archivo, o `image_id`) y `remove_featured_image`.
  * - `image_text`: el texto alternativo (`alt`) y el título (`image_title`) de una imagen de la biblioteca.
+ * - `image_resize` (una copia de `width` × `height`, `fit` crop o fit) e `image_rename` (`new_name`, o el del título):
+ *   los archivos de una imagen, con Digitalisimo_AI_Image_Files; nunca destruyen la original.
+ * - `undo` también deshace los cambios del Asistente a sus borradores (`draft_edit`: before_draft_edit()).
  * - `parent` (`parent`: el título de la página padre) y `remove_parent`.
  * - `template` (`template`: una de las que ofrece el tema, o «normal»).
  * - `undo`: deja como estaba lo que cambió una de estas acciones (`change_id`, o el último cambio de la persona). No
@@ -42,7 +47,9 @@ final class Digitalisimo_AI_Post_Manage {
 	/** Prefijo de sus errores: los 4xx salen antes de escribir (Digitalisimo_AI_Assistant_Tools::NOT_APPLIED_PREFIXES). */
 	const ERR     = 'digitalisimo_ia_post_manage_';
 	const STATUSES = array( 'publish', 'future', 'draft', 'pending', 'private' );
-	const ACTIONS  = array( 'search', 'schedule', 'publish', 'draft', 'private', 'password', 'remove_password', 'trash', 'restore', 'delete', 'restore_revision', 'featured_image', 'remove_featured_image', 'image_text', 'parent', 'remove_parent', 'template', 'undo' );
+	const ACTIONS  = array( 'search', 'schedule', 'publish', 'draft', 'private', 'password', 'remove_password', 'trash', 'restore', 'delete', 'restore_revision', 'featured_image', 'remove_featured_image', 'image_text', 'image_resize', 'image_rename', 'parent', 'remove_parent', 'template', 'undo' );
+	/** Las que trabajan sobre una imagen de la biblioteca (sin entrada). */
+	const IMAGE_ACTIONS = array( 'image_text', 'image_resize', 'image_rename' );
 	/** Las que cambian el estado, la fecha o la contraseña (los mismos campos y el mismo deshacer). */
 	const STATUS_ACTIONS = array( 'schedule', 'publish', 'draft', 'private', 'password', 'remove_password' );
 	/** Cómo se nombra el contenido en la frase y si es femenino. */
@@ -60,12 +67,24 @@ final class Digitalisimo_AI_Post_Manage {
 	const SAVES_POST = array( 'schedule', 'publish', 'draft', 'private', 'password', 'remove_password', 'trash', 'restore', 'restore_revision', 'parent', 'remove_parent' );
 	const TRASH_OFF = 'En este sitio la papelera está apagada: se borra para siempre y no se puede deshacer.';
 	const PASSWORD_LOST = 'No puedo regresar la contraseña de antes; ponle una nueva.';
+	/**
+	 * Copias de un borrador antes de cada cambio que el Asistente le hace sin tarjeta (DRAFT_EDITORS y rehacer con
+	 * `post_id`): `change_id` => título, contenido, extracto, diseño del constructor y ajustes de la página. Se guardan
+	 * las últimas DRAFT_KEEP por borrador; `undo` con ese `change_id` lo deja como estaba (action `draft_edit`).
+	 */
+	const DRAFT_SNAPSHOTS = '_digitalisimo_ai_draft_snapshots';
+	const DRAFT_KEEP      = 5;
+	/** Los ajustes de la página del constructor (también los cambia update-page-settings). */
+	const PAGE_SETTINGS   = '_elementor_page_settings';
+	/** Lo que el modelo recibe tras cambiar un borrador: con qué se deshace (el nombre de la herramienta, aparte). */
+	const DRAFT_UNDO_NOTE = 'Si la persona quiere regresar este cambio de su borrador: %s con action undo y change_id %s.';
 
 	public static function init() {
 		add_action( 'wp_abilities_api_init', array( __CLASS__, 'register' ) );
 		add_filter( 'elementor/mcp/server/tools', array( __CLASS__, 'server_tools' ) );
 		add_filter( 'digitalisimo_ai_assistant_card', array( __CLASS__, 'card_filter' ), 10, 3 );
 		add_filter( 'digitalisimo_ai_assistant_tool_kind', array( __CLASS__, 'kind' ), 10, 3 );
+		add_filter( 'digitalisimo_ai_assistant_draft_mode', array( __CLASS__, 'draft_mode' ), 10, 4 );
 	}
 
 	public static function register() {
@@ -96,6 +115,12 @@ final class Digitalisimo_AI_Post_Manage {
 		if ( 'search' === $action ) {
 			return 'read';
 		}
+		if ( 'undo' !== $action && '' !== $action && is_user_logged_in() && current_user_can( 'edit_posts' ) ) {
+			$plan = self::plan( $input );
+			if ( is_array( $plan ) && isset( $plan['nothing'] ) ) {
+				return 'read';
+			}
+		}
 		return 'delete' === $action || ( 'trash' === $action && ! self::trash_on() ) ? 'destructive' : 'write';
 	}
 
@@ -123,7 +148,7 @@ final class Digitalisimo_AI_Post_Manage {
 	public static function definition() {
 		return array(
 			'label'               => 'Publicar y organizar entradas y páginas',
-			'description'         => 'Para una entrada, página o producto que se busca por su título (post), tal como lo dijo la persona, o por post_id: programarla para publicarse en una fecha y hora (schedule, con date en formato AAAA-MM-DD HH:MM en la hora del sitio), publicarla ya (publish), pasarla a borrador (draft), hacerla privada (private), ponerle contraseña (password, con password) o quitársela (remove_password); mandarla a la papelera (trash; si el sitio tiene la papelera apagada, eso la borra para siempre y la tarjeta lo dice), sacarla de ahí como estaba (restore) o borrarla para siempre (delete, sólo si ya está en la papelera: no se puede deshacer); regresarla a una versión anterior (restore_revision, con revision_id de search o, sin él, la anterior); ponerle imagen principal (featured_image, con image: el título o el nombre del archivo de la biblioteca, o image_id) o quitársela (remove_featured_image); ponerle página padre (parent, con el título de la página padre) o quitársela (remove_parent); cambiar su plantilla del tema (template: una de las que ofrece el tema, o «normal»). Además, image_text pone el texto alternativo (alt) y el título (image_title) de una imagen de la biblioteca (image o image_id; sin post). search sólo lee: cómo está la entrada, sus versiones anteriores (fecha y quién), las plantillas del tema y las imágenes que coinciden con image. Cada cambio lo confirma la persona en pantalla y se deshace con undo (change_id, o el último de la persona). Si el título, la imagen o la página padre coinciden con varios, no cambia nada y dice cuáles: pregunta a la persona cuál es y vuelve a llamar con el post_id o el image_id que da search.',
+			'description'         => 'Para una entrada, página o producto que se busca por su título (post) o por post_id: programarla (schedule, con date AAAA-MM-DD HH:MM en la hora del sitio), publicarla ya (publish), pasarla a borrador (draft), hacerla privada (private), ponerle contraseña (password, con password) o quitársela (remove_password); mandarla a la papelera (trash; si el sitio la tiene apagada, la borra para siempre y la tarjeta lo dice), sacarla de ahí (restore) o borrarla para siempre (delete, sólo si está en la papelera); regresarla a una versión anterior (restore_revision, con revision_id de search o la anterior); ponerle imagen principal (featured_image, con image: título o archivo de la biblioteca, o image_id) o quitársela (remove_featured_image); página padre (parent, con su título) o quitársela (remove_parent); plantilla del tema (template, o «normal»). Para una imagen de la biblioteca (image o image_id; sin post): image_text pone su texto alternativo (alt) y su título (image_title); image_resize hace una COPIA de width × height píxeles exactos (fit: crop recorta al centro, fit la encaja sin recortar), la original no cambia; image_rename cambia el nombre de su archivo (new_name, o el de su título) y, si el sitio la usa por su dirección, hace una copia con ese nombre. search sólo lee: cómo está la entrada, sus versiones, las plantillas y las imágenes que coinciden con image. Cada cambio lo confirma la persona y se deshace con undo (change_id, o el último de la persona); undo también regresa un cambio tuyo a un borrador (el change_id de la nota). Si el título, la imagen o la página padre coinciden con varios, no cambia nada y dice cuáles: pregunta cuál y vuelve a llamar con el post_id o el image_id de search.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
@@ -140,6 +165,10 @@ final class Digitalisimo_AI_Post_Manage {
 					'image_id'    => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Número de la imagen, si ya lo sabes por search.' ),
 					'alt'         => array( 'type' => 'string', 'maxLength' => 300, 'description' => 'Texto alternativo de la imagen (lo que describe la foto).' ),
 					'image_title' => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'Título de la imagen en la biblioteca.' ),
+					'width'       => array( 'type' => 'integer', 'minimum' => 16, 'maximum' => 5000, 'description' => 'Ancho de la copia, en píxeles.' ),
+					'height'      => array( 'type' => 'integer', 'minimum' => 16, 'maximum' => 5000, 'description' => 'Alto de la copia, en píxeles.' ),
+					'fit'         => array( 'type' => 'string', 'enum' => array( 'crop', 'fit' ) ),
+					'new_name'    => array( 'type' => 'string', 'maxLength' => 120, 'description' => 'Nombre nuevo del archivo (sin la extensión).' ),
 					'parent'      => array( 'type' => 'string', 'maxLength' => 300, 'description' => 'Título de la página padre.' ),
 					'template'    => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'Nombre de la plantilla del tema, o «normal».' ),
 					'change_id'   => array( 'type' => 'string', 'maxLength' => 32, 'description' => 'El cambio a deshacer (lo devuelve cada cambio).' ),
@@ -183,7 +212,19 @@ final class Digitalisimo_AI_Post_Manage {
 			return is_wp_error( $plan ) ? $plan : self::apply_undo( $plan );
 		}
 		$plan = self::plan( $input );
-		return is_wp_error( $plan ) ? $plan : self::apply( $plan );
+		return is_wp_error( $plan ) ? $plan : ( isset( $plan['nothing'] ) ? self::unchanged( $plan ) : self::apply( $plan ) );
+	}
+
+	/**
+	 * «Ya está así» no es una falla (como en post-terms): el plan lo marca con `nothing` y la herramienta responde bien,
+	 * con `sin_cambios`, sin tocar nada. En el Asistente corre como lectura (kind()): ni tarjeta ni cambio.
+	 */
+	private static function nothing( $message ) {
+		return array( 'nothing' => (string) $message );
+	}
+
+	private static function unchanged( array $plan ) {
+		return array( 'ok' => true, 'sin_cambios' => true, 'mensaje' => $plan['nothing'] . ' No se cambió nada.' );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -284,6 +325,9 @@ final class Digitalisimo_AI_Post_Manage {
 		if ( 'image_text' === $action ) {
 			return self::plan_image_text( $input );
 		}
+		if ( in_array( $action, array( 'image_resize', 'image_rename' ), true ) ) {
+			return self::plan_image_file( $action, $input );
+		}
 		$statuses = in_array( $action, array( 'restore', 'delete' ), true ) ? array( 'trash' ) : self::STATUSES;
 		$post     = self::find_post( $input, $statuses );
 		if ( is_wp_error( $post ) && in_array( $action, array( 'restore', 'delete' ), true ) && self::ERR . 'not_found' === $post->get_error_code() ) {
@@ -301,7 +345,7 @@ final class Digitalisimo_AI_Post_Manage {
 		$type = get_post_type_object( $post->post_type );
 		$plan = array( 'action' => $action, 'post' => $post, 'type' => $type, 'fields' => array() );
 		$plan = self::plan_action( $plan, $input );
-		return is_wp_error( $plan ) ? $plan : self::template_reset( $plan );
+		return is_wp_error( $plan ) || isset( $plan['nothing'] ) ? $plan : self::template_reset( $plan );
 	}
 
 	private static function plan_action( array $plan, array $input ) {
@@ -318,7 +362,7 @@ final class Digitalisimo_AI_Post_Manage {
 					return self::error( 'delete_forbidden', 'Tu usuario no puede mandar a la papelera ni borrar ' . self::phrase( $post ) . '.', 403 );
 				}
 				if ( 'trash' === $action && 'trash' === $post->post_status ) {
-					return self::error( 'nothing', self::ucfirst( self::phrase( $post ) ) . ' ya está en la papelera.' );
+					return self::nothing( self::ucfirst( self::phrase( $post ) ) . ' ya está en la papelera.' );
 				}
 				if ( 'restore' === $action ) {
 					$plan = self::untrash_plan( $plan, self::trashed_status( $post ) );
@@ -424,7 +468,7 @@ final class Digitalisimo_AI_Post_Manage {
 				break;
 			case 'publish':
 				if ( 'publish' === $now['post_status'] ) {
-					return self::error( 'nothing', self::ucfirst( self::phrase( $post ) ) . ' ya está ' . self::adj( 'publicad', $post ) . ': no hay nada que cambiar.' );
+					return self::nothing( self::ucfirst( self::phrase( $post ) ) . ' ya está ' . self::adj( 'publicad', $post ) . ': no hay nada que cambiar.' );
 				}
 				$after['post_status'] = 'publish';
 				if ( 'private' !== $now['post_status'] ) {
@@ -436,13 +480,13 @@ final class Digitalisimo_AI_Post_Manage {
 				break;
 			case 'draft':
 				if ( 'draft' === $now['post_status'] ) {
-					return self::error( 'nothing', self::ucfirst( self::phrase( $post ) ) . ' ya está en borrador.' );
+					return self::nothing( self::ucfirst( self::phrase( $post ) ) . ' ya está en borrador.' );
 				}
 				$after['post_status'] = 'draft';
 				break;
 			case 'private':
 				if ( 'private' === $now['post_status'] ) {
-					return self::error( 'nothing', self::ucfirst( self::phrase( $post ) ) . ' ya es ' . self::adj( 'privad', $post ) . '.' );
+					return self::nothing( self::ucfirst( self::phrase( $post ) ) . ' ya es ' . self::adj( 'privad', $post ) . '.' );
 				}
 				// WordPress no deja que algo privado tenga además contraseña.
 				$after['post_status']   = 'private';
@@ -457,7 +501,7 @@ final class Digitalisimo_AI_Post_Manage {
 					return self::error( 'bad_password', 'Esa contraseña es demasiado larga o trae caracteres que no se pueden escribir.' );
 				}
 				if ( $password === $now['post_password'] ) {
-					return self::error( 'nothing', self::ucfirst( self::phrase( $post ) ) . ' ya tiene esa contraseña.' );
+					return self::nothing( self::ucfirst( self::phrase( $post ) ) . ' ya tiene esa contraseña.' );
 				}
 				$after['post_password'] = $password;
 				if ( 'private' === $now['post_status'] ) {
@@ -466,7 +510,7 @@ final class Digitalisimo_AI_Post_Manage {
 				break;
 			case 'remove_password':
 				if ( '' === $now['post_password'] ) {
-					return self::error( 'nothing', self::ucfirst( self::phrase( $post ) ) . ' no tiene contraseña.' );
+					return self::nothing( self::ucfirst( self::phrase( $post ) ) . ' no tiene contraseña.' );
 				}
 				$after['post_password'] = '';
 				break;
@@ -477,7 +521,7 @@ final class Digitalisimo_AI_Post_Manage {
 			}
 		}
 		if ( ! $plan['fields'] ) {
-			return self::error( 'nothing', self::ucfirst( self::phrase( $post ) ) . ' ya está así: no hay nada que cambiar.' );
+			return self::nothing( self::ucfirst( self::phrase( $post ) ) . ' ya está así: no hay nada que cambiar.' );
 		}
 		return $plan;
 	}
@@ -500,7 +544,7 @@ final class Digitalisimo_AI_Post_Manage {
 			return self::error( 'revision_not_found', $id > 0 ? 'No encontré esa versión de ' . self::phrase( $post ) . '. Busca sus versiones de nuevo.' : self::ucfirst( self::phrase( $post ) ) . ' no tiene versiones anteriores distintas de la de ahora.' );
 		}
 		if ( self::hash( $chosen ) === self::hash( $post ) ) {
-			return self::error( 'nothing', 'Esa versión es igual a la de ahora: no hay nada que regresar.' );
+			return self::nothing( 'Esa versión es igual a la de ahora: no hay nada que regresar.' );
 		}
 		$plan['revision'] = $chosen;
 		return $plan;
@@ -517,7 +561,7 @@ final class Digitalisimo_AI_Post_Manage {
 		$now = (int) get_post_meta( (int) $post->ID, '_thumbnail_id', true );
 		if ( 'remove_featured_image' === $plan['action'] ) {
 			if ( $now <= 0 ) {
-				return self::error( 'nothing', self::ucfirst( self::phrase( $post ) ) . ' no tiene imagen principal.' );
+				return self::nothing( self::ucfirst( self::phrase( $post ) ) . ' no tiene imagen principal.' );
 			}
 			$plan['fields']['_thumbnail_id'] = array( $now, 0 );
 			return $plan;
@@ -527,7 +571,7 @@ final class Digitalisimo_AI_Post_Manage {
 			return $image;
 		}
 		if ( (int) $image->ID === $now ) {
-			return self::error( 'nothing', self::ucfirst( self::phrase( $post ) ) . ' ya tiene esa imagen principal.' );
+			return self::nothing( self::ucfirst( self::phrase( $post ) ) . ' ya tiene esa imagen principal.' );
 		}
 		$plan['image']                   = $image;
 		$plan['fields']['_thumbnail_id'] = array( $now, (int) $image->ID );
@@ -557,9 +601,62 @@ final class Digitalisimo_AI_Post_Manage {
 			}
 		}
 		if ( ! $plan['fields'] ) {
-			return ! array_key_exists( 'alt', $input ) && ! array_key_exists( 'image_title', $input ) ? self::error( 'nothing', 'Falta el texto alternativo o el título que quiere ponerle a la imagen.' ) : self::error( 'nothing', 'La imagen ya tiene ese texto: no hay nada que cambiar.' );
+			return ! array_key_exists( 'alt', $input ) && ! array_key_exists( 'image_title', $input ) ? self::error( 'nothing', 'Falta el texto alternativo o el título que quiere ponerle a la imagen.' ) : self::nothing( 'La imagen ya tiene ese texto: no hay nada que cambiar.' );
 		}
 		return $plan;
+	}
+
+	/** Una copia de otra medida o el nombre del archivo de una imagen (Digitalisimo_AI_Image_Files). */
+	private static function plan_image_file( $action, array $input ) {
+		$image = self::find_image( $input );
+		if ( is_wp_error( $image ) ) {
+			return $image;
+		}
+		if ( ! current_user_can( 'upload_files' ) || ! current_user_can( 'edit_post', (int) $image->ID ) ) {
+			return self::error( 'media_forbidden', 'Tu usuario no puede cambiar las imágenes de la biblioteca (eso lo puede hacer quien sube archivos al sitio).', 403 );
+		}
+		$file = 'image_resize' === $action ? Digitalisimo_AI_Image_Files::plan_resize( $image, $input ) : Digitalisimo_AI_Image_Files::plan_rename( $image, $input );
+		if ( is_wp_error( $file ) ) {
+			return $file;
+		}
+		if ( isset( $file['nothing'] ) ) {
+			return self::nothing( $file['nothing'] );
+		}
+		return array( 'action' => $action, 'post' => $image, 'image' => $image, 'type' => get_post_type_object( 'attachment' ), 'fields' => array(), 'file' => $file );
+	}
+
+	/** Aplica una acción de archivos de imagen y la anota para deshacerla. */
+	private static function apply_image_file( array $plan ) {
+		$image = $plan['image'];
+		$file  = $plan['file'];
+		$entry = array( 'id' => self::new_id(), 'time' => time(), 'user' => (int) get_current_user_id(), 'action' => $plan['action'], 'post' => (int) $image->ID, 'before' => array(), 'after' => array(), 'undone' => 0, 'source' => (int) $image->ID );
+		if ( 'image_resize' === $plan['action'] || ! empty( $file['copy'] ) ) {
+			$copy = 'image_resize' === $plan['action'] ? Digitalisimo_AI_Image_Files::resize( $image, $file ) : Digitalisimo_AI_Image_Files::copy_named( $image, $file );
+			if ( is_wp_error( $copy ) ) {
+				return $copy;
+			}
+			$entry['post'] = (int) $copy;
+			$entry['copy'] = true;
+			self::add( $entry );
+			$meta = wp_get_attachment_metadata( (int) $copy );
+			$out  = array( 'ok' => true, 'change_id' => $entry['id'], 'copia' => true, 'image_id' => (int) $copy, 'imagen' => self::title( get_post( (int) $copy ) ), 'archivo' => self::file_name( get_post( (int) $copy ) ), 'url' => (string) wp_get_attachment_url( (int) $copy ) );
+			if ( is_array( $meta ) && ! empty( $meta['width'] ) ) {
+				$out['medida'] = (int) $meta['width'] . ' × ' . (int) $meta['height'];
+			}
+			$out['nota'] = ( empty( $file['uses'] ) ? '' : 'La imagen se usa en ' . Digitalisimo_AI_Image_Files::join( $file['uses'] ) . ', así que la original quedó igual y ésta es una copia con el nombre nuevo. ' ) . 'Se puede deshacer con action undo y este change_id (borra la copia si nadie la usa).';
+			return $out;
+		}
+		$before = (string) get_post_meta( (int) $image->ID, '_wp_attached_file', true );
+		$done   = Digitalisimo_AI_Image_Files::rename( $image, $file );
+		if ( is_wp_error( $done ) ) {
+			return $done;
+		}
+		$entry['before'] = array( '_wp_attached_file' => $before );
+		$entry['after']  = self::read( (int) $image->ID, array( '_wp_attached_file' ) );
+		$entry['moves']  = $file['moves'];
+		$entry['dir']    = $file['dir'];
+		self::add( $entry );
+		return array( 'ok' => true, 'change_id' => $entry['id'], 'imagen' => self::title( $image ), 'archivo' => self::file_name( get_post( (int) $image->ID ) ), 'url' => (string) wp_get_attachment_url( (int) $image->ID ), 'nota' => 'Se puede deshacer con action undo y este change_id.' );
 	}
 
 	private static function plan_parent( array $plan, array $input ) {
@@ -573,7 +670,7 @@ final class Digitalisimo_AI_Post_Manage {
 		$now = (int) ( $post->post_parent ?? 0 );
 		if ( 'remove_parent' === $plan['action'] ) {
 			if ( $now <= 0 ) {
-				return self::error( 'nothing', self::ucfirst( self::phrase( $post ) ) . ' no está dentro de ninguna otra página.' );
+				return self::nothing( self::ucfirst( self::phrase( $post ) ) . ' no está dentro de ninguna otra página.' );
 			}
 			$plan['fields']['post_parent'] = array( $now, 0 );
 			return $plan;
@@ -609,7 +706,7 @@ final class Digitalisimo_AI_Post_Manage {
 			$up = (int) ( $up->post_parent ?? 0 ) > 0 ? get_post( (int) $up->post_parent ) : null;
 		}
 		if ( (int) $parent->ID === $now ) {
-			return self::error( 'nothing', self::ucfirst( self::phrase( $post ) ) . ' ya está dentro de «' . self::clip( self::title( $parent ) ) . '».' );
+			return self::nothing( self::ucfirst( self::phrase( $post ) ) . ' ya está dentro de «' . self::clip( self::title( $parent ) ) . '».' );
 		}
 		$plan['parent']                = $parent;
 		$plan['fields']['post_parent'] = array( $now, (int) $parent->ID );
@@ -650,7 +747,7 @@ final class Digitalisimo_AI_Post_Manage {
 		$now = (string) get_post_meta( (int) $post->ID, '_wp_page_template', true );
 		$now = '' === $now ? 'default' : $now;
 		if ( $now === $file || ( 'default' === $file && ! isset( $templates[ $now ] ) ) ) {
-			return self::error( 'nothing', self::ucfirst( self::phrase( $post ) ) . ' ya usa esa plantilla.' );
+			return self::nothing( self::ucfirst( self::phrase( $post ) ) . ' ya usa esa plantilla.' );
 		}
 		$plan['template']                    = 'default' === $file ? '' : (string) $templates[ $file ];
 		$plan['fields']['_wp_page_template'] = array( $now, $file );
@@ -665,6 +762,9 @@ final class Digitalisimo_AI_Post_Manage {
 		$post   = $plan['post'];
 		$id     = (int) $post->ID;
 		$action = $plan['action'];
+		if ( in_array( $action, array( 'image_resize', 'image_rename' ), true ) ) {
+			return self::apply_image_file( $plan );
+		}
 		$entry  = array( 'id' => self::new_id(), 'time' => time(), 'user' => (int) get_current_user_id(), 'action' => $action, 'post' => $id, 'before' => array(), 'after' => array(), 'undone' => 0 );
 		switch ( $action ) {
 			case 'delete':
@@ -830,6 +930,8 @@ final class Digitalisimo_AI_Post_Manage {
 		foreach ( $keys as $key ) {
 			if ( 'hash' === $key ) {
 				$out[ $key ] = $post ? self::hash( $post ) : '';
+			} elseif ( 'draft' === $key ) {
+				$out[ $key ] = $post ? self::draft_hash( $post ) : '';
 			} elseif ( 'revision' === $key ) {
 				continue;
 			} elseif ( 0 === strpos( $key, '_' ) ) {
@@ -934,7 +1036,7 @@ final class Digitalisimo_AI_Post_Manage {
 		if ( in_array( $action, array( 'trash', 'restore' ), true ) && ! current_user_can( 'delete_post', (int) $post->ID ) ) {
 			return self::error( 'delete_forbidden', 'Tu usuario no puede sacar ni mandar ' . self::phrase( $post ) . ' a la papelera.', 403 );
 		}
-		if ( 'image_text' === $action && ! current_user_can( 'upload_files' ) ) {
+		if ( in_array( $action, self::IMAGE_ACTIONS, true ) && ! current_user_can( 'upload_files' ) ) {
 			return self::error( 'media_forbidden', 'Tu usuario no puede cambiar las imágenes de la biblioteca.', 403 );
 		}
 		$back = (string) ( $entry['before']['post_status'] ?? '' );
@@ -970,6 +1072,9 @@ final class Digitalisimo_AI_Post_Manage {
 				$up = (int) ( $up->post_parent ?? 0 ) > 0 ? get_post( (int) $up->post_parent ) : null;
 			}
 		}
+		if ( 'draft_edit' === $action && ! self::snapshot( (int) $post->ID, (string) ( $entry['before']['snapshot'] ?? '' ) ) ) {
+			return self::error( 'revision_not_found', 'Ya no está guardada la versión de antes de ese cambio.', 409 );
+		}
 		if ( 'restore_revision' === $action ) {
 			$rev = get_post( (int) ( $entry['before']['revision'] ?? 0 ) );
 			if ( ! $rev || (int) $rev->post_parent !== (int) $post->ID ) {
@@ -997,6 +1102,21 @@ final class Digitalisimo_AI_Post_Manage {
 					return function_exists( 'wp_trash_post' ) ? wp_trash_post( $id ) : false;
 				}
 			);
+		} elseif ( ! empty( $entry['copy'] ) ) {
+			// La copia que hizo image_resize o image_rename: se borra si nadie la usa (la original nunca cambió).
+			$done = Digitalisimo_AI_Image_Files::drop_copy( $post );
+			if ( is_wp_error( $done ) ) {
+				return $done;
+			}
+			self::mark_undone( (string) $entry['id'] );
+			return array( 'ok' => true, 'imagen' => self::title( $post ), 'nota' => 'Se borró la copia; la imagen original sigue igual.' );
+		} elseif ( 'image_rename' === $action ) {
+			$done = Digitalisimo_AI_Image_Files::rename_back( $id, (array) ( $entry['moves'] ?? array() ), (string) ( $entry['dir'] ?? '' ) );
+			if ( is_wp_error( $done ) ) {
+				return $done;
+			}
+		} elseif ( 'draft_edit' === $action ) {
+			$done = self::restore_snapshot( $id, (string) $entry['before']['snapshot'] );
 		} elseif ( 'restore_revision' === $action ) {
 			$keep_all = self::keep_revisions();
 			if ( function_exists( 'wp_save_post_revision' ) ) {
@@ -1040,6 +1160,9 @@ final class Digitalisimo_AI_Post_Manage {
 		$plan = self::plan( $input );
 		if ( is_wp_error( $plan ) ) {
 			return null;
+		}
+		if ( isset( $plan['nothing'] ) ) {
+			return array( 'text' => $plan['nothing'], 'undo' => false, 'final' => '', 'ack' => false, 'details' => array() );
 		}
 		$post  = $plan['post'];
 		$it    = self::phrase( $post );
@@ -1134,6 +1257,18 @@ final class Digitalisimo_AI_Post_Manage {
 				}
 				$text = 'La imagen «' . self::clip( self::image_name( $plan['image'] ) ) . '» de tu biblioteca quedará con ' . self::join( $parts ) . '.';
 				break;
+			case 'image_resize':
+				$f    = $plan['file'];
+				$text = 'Voy a crear una copia de la imagen «' . self::clip( self::image_name( $plan['image'] ) ) . '» de ' . $f['width'] . ' × ' . $f['height'] . ' píxeles, ' . ( 'crop' === $f['fit'] ? 'recortada al centro para llenar esa medida' : 'con la imagen completa, sin recortar' ) . '. La original queda igual.';
+				break;
+			case 'image_rename':
+				$f    = $plan['file'];
+				$old  = $f['base'] . '.' . $f['ext'];
+				$new  = $f['new'] . '.' . $f['ext'];
+				$text = $f['copy']
+					? 'La imagen «' . self::clip( self::image_name( $plan['image'] ) ) . '» se usa en ' . Digitalisimo_AI_Image_Files::join( array_slice( $f['uses'], 0, 3 ) ) . ': cambiarle el nombre ahí la rompería, así que voy a crear una copia que se llame ' . $new . '. La original queda igual.'
+					: 'Voy a cambiar el nombre del archivo de la imagen «' . self::clip( self::image_name( $plan['image'] ) ) . '»: de ' . $old . ' a ' . $new . ' (también el de sus tamaños). Nada de tu sitio la usa por su dirección, así que nada se rompe.';
+				break;
 			case 'parent':
 				$text = $it . ' quedará dentro de «' . self::clip( self::title( $plan['parent'] ) ) . '».';
 				break;
@@ -1147,7 +1282,7 @@ final class Digitalisimo_AI_Post_Manage {
 			default:
 				return null;
 		}
-		if ( $live && ! in_array( $action, array( 'trash', 'draft', 'private', 'restore', 'image_text' ), true ) && false === strpos( $text, 'tu sitio' ) ) {
+		if ( $live && ! in_array( $action, array( 'trash', 'draft', 'private', 'restore', 'image_text', 'image_resize', 'image_rename' ), true ) && false === strpos( $text, 'tu sitio' ) ) {
 			$text .= ' Ya está a la vista en tu sitio: el cambio se verá enseguida.';
 		}
 		if ( isset( $plan['reset_template'] ) ) {
@@ -1165,7 +1300,13 @@ final class Digitalisimo_AI_Post_Manage {
 		$post   = $plan['post'];
 		$before = (array) $entry['before'];
 		$it     = self::phrase( $post );
+		if ( ! empty( $entry['copy'] ) ) {
+			return array( 'text' => 'Voy a borrar la copia «' . self::clip( self::image_name( $post ) ) . '» que hice de la imagen. La original sigue igual.', 'undo' => false, 'ack' => false, 'details' => array() );
+		}
 		switch ( (string) $entry['action'] ) {
+			case 'image_rename':
+				$how = 'con el nombre de archivo de antes, ' . self::clip( wp_basename( (string) ( $before['_wp_attached_file'] ?? '' ) ) );
+				break;
 			case 'trash':
 				$how = $plan['expired']
 					? 'fuera de la papelera, en borrador (estaba programada para publicarse ' . self::when( $plan['expired'] ) . ', que ya pasó)'
@@ -1176,6 +1317,9 @@ final class Digitalisimo_AI_Post_Manage {
 				break;
 			case 'restore_revision':
 				$how = 'con el contenido que tenía antes de regresarla a otra versión';
+				break;
+			case 'draft_edit':
+				$how = 'con el contenido y el diseño que tenía antes de ese cambio';
 				break;
 			case 'featured_image':
 			case 'remove_featured_image':
@@ -1335,7 +1479,8 @@ final class Digitalisimo_AI_Post_Manage {
 		return array_values( $exact ? $exact : $like );
 	}
 
-	private static function find_image( array $input ) {
+	/** La imagen de la biblioteca por `image` (título o archivo) o `image_id`; también para las notas (post-create). */
+	public static function find_image( array $input ) {
 		$list = self::images_like( $input );
 		if ( 1 === count( $list ) ) {
 			return $list[0];
@@ -1413,6 +1558,154 @@ final class Digitalisimo_AI_Post_Manage {
 		$design = isset( $post->ID ) ? get_post_meta( (int) $post->ID, self::BUILDER_META, true ) : '';
 		$design = is_scalar( $design ) ? (string) $design : (string) wp_json_encode( $design );
 		return md5( (string) ( $post->post_title ?? '' ) . "\0" . (string) ( $post->post_content ?? '' ) . "\0" . (string) ( $post->post_excerpt ?? '' ) . "\0" . $design );
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Deshacer los cambios del Asistente a sus borradores.                 */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Antes de que el Asistente cambie un borrador sin tarjeta: guarda una copia de cómo está (título, contenido,
+	 * extracto, diseño del constructor y ajustes de la página). Devuelve con qué anotarlo después (after_draft_edit()),
+	 * o null si la entrada no apunta a un borrador que esta persona pueda editar.
+	 *
+	 * @return array|null
+	 */
+	public static function before_draft_edit( $input ) {
+		$id   = is_array( $input ) && isset( $input['post_id'] ) && is_numeric( $input['post_id'] ) ? (int) $input['post_id'] : 0;
+		$post = $id > 0 ? get_post( $id ) : null;
+		if ( ! $post || ! in_array( (string) $post->post_status, array( 'draft', 'auto-draft' ), true ) || ! current_user_can( 'edit_post', $id ) ) {
+			return null;
+		}
+		$key  = self::new_id();
+		$list = get_post_meta( $id, self::DRAFT_SNAPSHOTS, true );
+		$list = is_array( $list ) ? $list : array();
+		$list[ $key ] = array(
+			'time'     => time(),
+			'title'    => (string) ( $post->post_title ?? '' ),
+			'content'  => (string) ( $post->post_content ?? '' ),
+			'excerpt'  => (string) ( $post->post_excerpt ?? '' ),
+			'data'     => self::meta_text( $id, self::BUILDER_META ),
+			'settings' => get_post_meta( $id, self::PAGE_SETTINGS, true ),
+		);
+		update_post_meta( $id, self::DRAFT_SNAPSHOTS, wp_slash( array_slice( $list, - self::DRAFT_KEEP, null, true ) ) );
+		return array( 'post' => $id, 'snapshot' => $key, 'hash' => self::draft_hash( $post ) );
+	}
+
+	/**
+	 * Después del cambio: si el borrador cambió de verdad, anota el cambio para deshacerlo (`draft_edit`) y devuelve su
+	 * `change_id`; si quedó igual, quita la copia y devuelve ''.
+	 */
+	public static function after_draft_edit( $token ) {
+		if ( ! is_array( $token ) || empty( $token['post'] ) ) {
+			return '';
+		}
+		$id = (int) $token['post'];
+		if ( function_exists( 'clean_post_cache' ) ) {
+			clean_post_cache( $id );
+		}
+		$post = get_post( $id );
+		$now  = $post ? self::draft_hash( $post ) : '';
+		if ( ! $post || $now === (string) $token['hash'] ) {
+			self::drop_snapshot( $id, (string) $token['snapshot'] );
+			return '';
+		}
+		$entry = array( 'id' => (string) $token['snapshot'], 'time' => time(), 'user' => (int) get_current_user_id(), 'action' => 'draft_edit', 'post' => $id, 'before' => array( 'snapshot' => (string) $token['snapshot'] ), 'after' => array( 'draft' => $now ), 'undone' => 0 );
+		self::add( $entry );
+		return $entry['id'];
+	}
+
+	/** La nota para el modelo con el `change_id` de un cambio a un borrador. */
+	public static function draft_undo_note( $change_id ) {
+		return sprintf( self::DRAFT_UNDO_NOTE, Digitalisimo_AI_Assistant_Tools::tool_name( self::NAME ), (string) $change_id );
+	}
+
+	/**
+	 * Filtro `digitalisimo_ai_assistant_draft_mode`: deshacer un cambio del Asistente a un borrador suyo, que sigue en
+	 * borrador y sin tocar a mano, es otro cambio a ese borrador (sin tarjeta). Publicado o retocado, con tarjeta.
+	 */
+	public static function draft_mode( $mode, $entry = array(), $input = array(), $drafts = array() ) {
+		if ( '' !== (string) $mode || self::NAME !== (string) ( $entry['name'] ?? '' ) || 'undo' !== (string) ( $input['action'] ?? '' ) ) {
+			return $mode;
+		}
+		$plan = self::undo_plan( (array) $input );
+		if ( is_wp_error( $plan ) || 'draft_edit' !== (string) $plan['entry']['action'] ) {
+			return $mode;
+		}
+		return Digitalisimo_AI_Assistant_Tools::own_draft( (int) $plan['post']->ID, (array) $drafts ) ? 'edit' : $mode;
+	}
+
+	/** La copia guardada de un borrador, o null. */
+	private static function snapshot( $id, $key ) {
+		$list = get_post_meta( (int) $id, self::DRAFT_SNAPSHOTS, true );
+		return is_array( $list ) && '' !== (string) $key && isset( $list[ $key ] ) && is_array( $list[ $key ] ) ? $list[ $key ] : null;
+	}
+
+	private static function drop_snapshot( $id, $key ) {
+		$list = get_post_meta( (int) $id, self::DRAFT_SNAPSHOTS, true );
+		if ( is_array( $list ) && isset( $list[ $key ] ) ) {
+			unset( $list[ $key ] );
+			update_post_meta( (int) $id, self::DRAFT_SNAPSHOTS, wp_slash( $list ) );
+		}
+	}
+
+	/**
+	 * Deja el borrador como en la copia: los campos sin volver a filtrarlos (son los que ya tenía) y el diseño y los
+	 * ajustes tal cual; el estilo que el constructor guardó de la versión deshecha se regenera. Si estaba como lo dejó el
+	 * Asistente, su huella se actualiza (lo puede seguir editando sin tarjeta).
+	 */
+	private static function restore_snapshot( $id, $key ) {
+		$snap = self::snapshot( $id, $key );
+		if ( ! $snap ) {
+			return false;
+		}
+		$stamp = class_exists( 'Digitalisimo_AI_Assistant_Tools' ) ? (string) get_post_meta( (int) $id, Digitalisimo_AI_Assistant_Tools::STAMP_META, true ) : '';
+		$clean = '' !== $stamp && $stamp === Digitalisimo_AI_Assistant_Tools::fingerprint( $id );
+		$data  = array( 'ID' => (int) $id, 'post_title' => (string) $snap['title'], 'post_content' => (string) $snap['content'], 'post_excerpt' => (string) $snap['excerpt'] );
+		$done  = self::unfiltered(
+			function () use ( $data ) {
+				return wp_update_post( wp_slash( $data ), true );
+			}
+		);
+		if ( is_wp_error( $done ) || ! $done ) {
+			return false;
+		}
+		foreach ( array( self::BUILDER_META => (string) $snap['data'], self::PAGE_SETTINGS => $snap['settings'] ) as $meta => $value ) {
+			if ( '' === $value || null === $value || array() === $value ) {
+				delete_post_meta( (int) $id, $meta );
+			} else {
+				update_post_meta( (int) $id, $meta, wp_slash( $value ) );
+			}
+		}
+		delete_post_meta( (int) $id, '_elementor_css' );
+		delete_post_meta( (int) $id, '_elementor_element_cache' );
+		if ( class_exists( '\Elementor\Core\Files\CSS\Post' ) ) {
+			try {
+				\Elementor\Core\Files\CSS\Post::create( (int) $id )->delete();
+			} catch ( \Throwable $e ) {
+				unset( $e ); // El estilo se vuelve a generar al abrirla.
+			}
+		}
+		if ( function_exists( 'clean_post_cache' ) ) {
+			clean_post_cache( (int) $id );
+		}
+		if ( $clean ) {
+			Digitalisimo_AI_Assistant_Tools::stamp( $id );
+		}
+		self::drop_snapshot( $id, $key );
+		return true;
+	}
+
+	/** Un metadato como texto (el diseño del constructor puede llegar como arreglo). */
+	private static function meta_text( $id, $key ) {
+		$value = get_post_meta( (int) $id, $key, true );
+		return is_scalar( $value ) ? (string) $value : (string) wp_json_encode( $value );
+	}
+
+	/** La huella de un borrador: contenido, diseño y ajustes de la página. */
+	private static function draft_hash( $post ) {
+		$settings = isset( $post->ID ) ? get_post_meta( (int) $post->ID, self::PAGE_SETTINGS, true ) : '';
+		return md5( self::hash( $post ) . "\0" . ( is_scalar( $settings ) ? (string) $settings : (string) wp_json_encode( $settings ) ) );
 	}
 
 	/* ------------------------------------------------------------------ */

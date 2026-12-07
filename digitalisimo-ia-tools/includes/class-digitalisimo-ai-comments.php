@@ -59,6 +59,7 @@ final class Digitalisimo_AI_Comments {
 		if ( ! self::$hooked ) {
 			self::$hooked = true;
 			add_filter( 'digitalisimo_ai_assistant_card', array( __CLASS__, 'card_filter' ), 10, 3 );
+			add_filter( 'digitalisimo_ai_assistant_tool_kind', array( __CLASS__, 'kind' ), 10, 3 );
 		}
 		if ( ! function_exists( 'wp_register_ability' ) || ( function_exists( 'wp_has_ability' ) && wp_has_ability( self::NAME ) ) ) {
 			return;
@@ -123,7 +124,29 @@ final class Digitalisimo_AI_Comments {
 			return is_wp_error( $plan ) ? $plan : self::apply_undo( $plan );
 		}
 		$plan = self::plan( $input );
-		return is_wp_error( $plan ) ? $plan : self::apply( $plan );
+		return is_wp_error( $plan ) ? $plan : ( isset( $plan['nothing'] ) ? self::unchanged( $plan ) : self::apply( $plan ) );
+	}
+
+	/**
+	 * «Ya está así» no es una falla (como en post-terms): el plan lo marca con `nothing` y la herramienta responde bien,
+	 * con `sin_cambios`, sin tocar nada. En el Asistente corre como lectura (kind()): ni tarjeta ni cambio.
+	 */
+	private static function nothing( $message ) {
+		return array( 'nothing' => (string) $message );
+	}
+
+	private static function unchanged( array $plan ) {
+		return array( 'ok' => true, 'sin_cambios' => true, 'mensaje' => $plan['nothing'] . ' No se cambió nada.' );
+	}
+
+	/** Filtro `digitalisimo_ai_assistant_tool_kind`: lo que ya está así corre como lectura. */
+	public static function kind( $kind, $name = '', $input = null ) {
+		$action = is_array( $input ) ? (string) ( $input['action'] ?? '' ) : '';
+		if ( self::NAME !== $name || in_array( $action, array( '', 'search', 'undo' ), true ) || ! is_user_logged_in() || ! current_user_can( 'moderate_comments' ) ) {
+			return $kind;
+		}
+		$plan = self::plan( $input );
+		return is_array( $plan ) && isset( $plan['nothing'] ) ? 'read' : $kind;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -294,7 +317,7 @@ final class Digitalisimo_AI_Comments {
 				return self::error( 'reply_hidden', 'Ese comentario está ' . self::STATUS_WORDS[ (string) $picked[0]->comment_approved ] . ': primero hay que sacarlo de ahí para responderle.' );
 			}
 			if ( 'edit' === $action && $content === (string) $picked[0]->comment_content ) {
-				return self::error( 'nothing', 'Ese comentario ya dice eso: no hay nada que cambiar.' );
+				return self::nothing( 'Ese comentario ya dice eso: no hay nada que cambiar.' );
 			}
 			$plan['content'] = $content;
 			return $plan;
@@ -309,7 +332,7 @@ final class Digitalisimo_AI_Comments {
 			}
 		}
 		if ( ! $keep ) {
-			return self::error( 'nothing', 1 === count( $picked ) ? 'Ese comentario ya está así: no hay nada que cambiar.' : 'Esos comentarios ya están así: no hay nada que cambiar.' );
+			return self::nothing( 1 === count( $picked ) ? 'Ese comentario ya está así: no hay nada que cambiar.' : 'Esos comentarios ya están así: no hay nada que cambiar.' );
 		}
 		$plan['comments'] = $keep;
 		return $plan;
@@ -533,6 +556,9 @@ final class Digitalisimo_AI_Comments {
 		$plan = self::plan( $input );
 		if ( is_wp_error( $plan ) ) {
 			return null;
+		}
+		if ( isset( $plan['nothing'] ) ) {
+			return array( 'text' => $plan['nothing'], 'undo' => false );
 		}
 		$list = $plan['comments'];
 		$one  = 1 === count( $list );

@@ -145,7 +145,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * (`digitalisimo_site_`: Digitalisimo_AI_Site_Builder y Site_Look) valida antes de escribir; sus 409 y 500 nunca
 	 * cuentan (p. ej. `digitalisimo_site_none` en un sitio que no se creó con el asistente: no se aplicó nada).
 	 */
-	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_ia_confirm_', 'digitalisimo_mcp_confirm_', 'digitalisimo_woo_mcp_customer_', 'digitalisimo_woo_skydropx_guia_', 'digitalisimo_site_' );
+	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_post_create_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_ia_confirm_', 'digitalisimo_mcp_confirm_', 'digitalisimo_woo_mcp_customer_', 'digitalisimo_woo_skydropx_guia_', 'digitalisimo_site_' );
 	/** La huella del contenido que dejó la última generación o edición del Asistente (para saber si alguien lo tocó). */
 	const STAMP_META     = '_digitalisimo_ai_assistant_stamp';
 
@@ -583,9 +583,15 @@ final class Digitalisimo_AI_Assistant_Tools {
 		return in_array( $now, array_filter( $stamps, 'strlen' ), true ) ? 'clean' : 'edited';
 	}
 
-	/** La huella del contenido de un documento del constructor (el `_elementor_data` guardado). */
+	/**
+	 * La huella del contenido de un documento del constructor (el `_elementor_data` guardado). Una entrada sin diseño
+	 * del constructor (una nota del editor clásico) se reconoce por su texto: así, retocarla a mano también se nota.
+	 */
 	public static function fingerprint( $id ) {
-		return md5( (string) get_post_meta( (int) $id, '_elementor_data', true ) );
+		$data = (string) get_post_meta( (int) $id, '_elementor_data', true );
+		$post = '' === $data ? get_post( (int) $id ) : null;
+		$text = $post ? (string) ( $post->post_content ?? '' ) : '';
+		return '' === $text ? md5( $data ) : md5( "content\0" . $text );
 	}
 
 	/**
@@ -652,7 +658,9 @@ final class Digitalisimo_AI_Assistant_Tools {
 		}
 		$id   = is_numeric( $input['post_id'] ) ? (int) $input['post_id'] : 0;
 		$post = $id > 0 ? get_post( $id ) : null;
-		if ( ! $post || 'page' !== (string) ( $post->post_type ?? '' ) ) {
+		// Lo que rehace cada herramienta: páginas (el constructor y el kit); las notas, entradas (filtro).
+		$types = (array) apply_filters( 'digitalisimo_ai_assistant_redo_types', array( 'page' ), (string) $entry['name'] );
+		if ( ! $post || ! in_array( (string) ( $post->post_type ?? '' ), $types, true ) ) {
 			return array( $input, 'missing' );
 		}
 		if ( ! in_array( (string) $post->post_status, array( 'draft', 'auto-draft' ), true ) ) {
