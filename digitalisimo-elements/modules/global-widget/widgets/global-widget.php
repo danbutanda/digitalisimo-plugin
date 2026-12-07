@@ -102,11 +102,58 @@ class Global_Widget extends Base_Widget {
 			return 'trash';
 		}
 		$public = 'publish' === $status && '' === (string) ( $post->post_password ?? '' );
-		if ( ! $public && function_exists( 'current_user_can' ) && ! current_user_can( 'read_post', (int) $template_id ) && ! current_user_can( 'edit_post', (int) $template_id ) ) {
+		if ( $public ) {
+			return '';
+		}
+		// Fuera del editor y del guardado, una plantilla que no es pública no se lee para nadie: lo pintado (y la caché
+		// de elementos, que comparten todos) nunca lleva lo que sólo alguien con permisos puede ver.
+		if ( ! self::is_editor_or_saving() ) {
+			return 'forbidden';
+		}
+		if ( function_exists( 'current_user_can' ) && ! current_user_can( 'read_post', (int) $template_id ) && ! current_user_can( 'edit_post', (int) $template_id ) ) {
 			return 'forbidden';
 		}
 
 		return '';
+	}
+
+	/** DIGITALÍSIMO: ¿petición del editor (su página, su vista previa, su configuración o su guardado)? */
+	public static function is_editor_request(): bool {
+		$elementor = Plugin::elementor();
+		if ( ! is_object( $elementor ) ) {
+			return false;
+		}
+		$ajax   = isset( $elementor->common ) && $elementor->common ? $elementor->common->get_component( 'ajax' ) : null;
+		$action = $ajax ? $ajax->get_current_action_data() : null;
+		if ( is_array( $action ) && in_array( $action['action'] ?? '', [ 'get_document_config', 'save_builder' ], true ) ) {
+			return true;
+		}
+
+		return isset( $elementor->editor ) && $elementor->editor && $elementor->editor->is_edit_mode();
+	}
+
+	/** DIGITALÍSIMO: ¿editor o guardado de un documento? Fuera de ellos sólo se pinta lo que viene de una plantilla pública. */
+	public static function is_editor_or_saving(): bool {
+		return self::is_editor_request() || self::is_saving_document();
+	}
+
+	/**
+	 * DIGITALÍSIMO: en el sitio, una instancia vinculada sólo se pinta con su plantilla publicada (como PRO, que sin
+	 * plantilla no la pinta): sin plantilla, con ella en la papelera, en borrador, privada o con contraseña, nada, ni
+	 * siquiera la copia guardada en la página. Pasa también por el código corto de la caché de elementos, que crea la
+	 * instancia sin el filtro de hijos del módulo (`Module::get_element_child_type()`).
+	 */
+	private function may_render(): bool {
+		return ! $this->get_data( 'templateID' ) || $this->template_loaded || self::is_editor_or_saving();
+	}
+
+	/**
+	 * DIGITALÍSIMO: con la caché de elementos activa, el widget global siempre va como código corto (se resuelve en cada
+	 * vista, para quien mira), aunque el ajuste «caché del elemento» pida guardar lo pintado: lo que pinta depende de
+	 * otra entrada (su plantilla) y de quién la puede ver.
+	 */
+	protected function should_render_shortcode() {
+		return (bool) apply_filters( 'elementor/element/should_render_shortcode', false );
 	}
 
 	private function try_load_from_template( array $data ): bool {
@@ -293,6 +340,10 @@ class Global_Widget extends Base_Widget {
 	}
 
 	public function render_content() {
+		if ( ! $this->may_render() ) {
+			return;
+		}
+
 		$original_element_instance = $this->get_original_element_instance();
 
 		if ( ! $original_element_instance ) {
@@ -359,6 +410,10 @@ class Global_Widget extends Base_Widget {
 	}
 
 	public function render_plain_content() {
+		if ( ! $this->may_render() ) {
+			return;
+		}
+
 		$original_element_instance = $this->get_original_element_instance();
 
 		if ( ! $original_element_instance ) {
@@ -466,6 +521,10 @@ class Global_Widget extends Base_Widget {
 	}
 
 	public function render_markdown(): string {
+		if ( ! $this->may_render() ) {
+			return '';
+		}
+
 		$original = $this->get_original_element_instance();
 
 		if ( ! $original ) {

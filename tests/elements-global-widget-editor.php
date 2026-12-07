@@ -52,11 +52,11 @@ namespace {
 	define( 'ABSPATH', __DIR__ . '/' );
 	function esc_html__( $t ) { return $t; }
 	function is_wp_error( $x ) { return false; }
-	function apply_filters( $hook, $value ) { return $value; }
+	function apply_filters( $hook, $value ) { return $GLOBALS['gw']['filters'][ $hook ] ?? $value; }
 	// Cada falla se anota y la prueba sigue (así se ven todas); la línea final dice si todo cuadra.
 	function check_gw( $ok, $message ) { if ( ! $ok ) { $GLOBALS['gw_failures'][] = $message; echo 'FALLA: ' . $message . "\n"; } }
 	$GLOBALS['gw_failures'] = array();
-	$GLOBALS['gw'] = array( 'templates' => array(), 'posts' => array(), 'action' => null, 'edit_mode' => false, 'caps' => array(), 'meta' => array(), 'saving' => false );
+	$GLOBALS['gw'] = array( 'templates' => array(), 'posts' => array(), 'action' => null, 'edit_mode' => false, 'caps' => array(), 'meta' => array(), 'saving' => false, 'filters' => array(), 'post_types' => array(), 'queries' => 0 );
 	function get_post( $id ) { return $GLOBALS['gw']['posts'][ (int) $id ] ?? null; }
 	function current_user_can( $cap, ...$args ) { return in_array( $cap . ( $args ? ':' . $args[0] : '' ), $GLOBALS['gw']['caps'], true ); }
 	function admin_url( $path = '' ) { return 'http://sitio.test/wp-admin/' . $path; }
@@ -67,13 +67,18 @@ namespace {
 	// `$wpdb` mínimo: la búsqueda de páginas que usan una plantilla (`LIKE` sobre `_elementor_data`).
 	$GLOBALS['wpdb'] = new class() {
 		public $postmeta = 'wp_postmeta';
+		public $posts    = 'wp_posts';
 		public function esc_like( $t ) { return addcslashes( $t, '_%\\' ); }
 		public function prepare( $sql, ...$args ) { return array( $sql, $args ); }
 		public function get_col( $query ) {
 			list( $sql, $args ) = $query;
+			++$GLOBALS['gw']['queries'];
 			$key   = array_shift( $args );
 			$found = array();
 			foreach ( $GLOBALS['gw']['meta'] as $post_id => $meta ) {
+				if ( false !== strpos( $sql, "post_type <> 'revision'" ) && 'revision' === ( $GLOBALS['gw']['post_types'][ $post_id ] ?? '' ) ) {
+					continue;
+				}
 				foreach ( $args as $like ) {
 					$needle = stripcslashes( trim( $like, '%' ) );
 					if ( isset( $meta[ $key ] ) && false !== strpos( (string) $meta[ $key ], $needle ) ) {
@@ -282,12 +287,72 @@ namespace {
 	$GLOBALS['gw']['templates'][700] = array( array( 'id' => 'tpl0700', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Secreto' ), 'elements' => array() ) );
 	$GLOBALS['gw']['posts'][700]     = (object) array( 'ID' => 700, 'post_status' => 'private', 'post_password' => '' );
 	$GLOBALS['gw']['caps'] = array();
+	$GLOBALS['gw']['edit_mode'] = true; // Lo que recibe el editor.
 	$private = $instance( Global_Widget::class, 'global', 'prv0001', 700 )->get_raw_data( true );
 	check_gw( 'forbidden' === ( $private['digiGlobalState'] ?? null ) && 'Secreto' !== ( $private['settings']['title'] ?? null ), 'Plantilla privada sin permiso: no se leen sus ajustes: ' . json_encode( $private ) );
 	$GLOBALS['gw']['caps'] = array( 'read_post:700' );
 	$private = $instance( Global_Widget::class, 'global', 'prv0001', 700 )->get_raw_data( true );
-	check_gw( empty( $private['digiGlobalMissing'] ) && 'Secreto' === $private['settings']['title'], 'Plantilla privada con permiso de lectura: carga: ' . json_encode( $private ) );
+	check_gw( empty( $private['digiGlobalMissing'] ) && 'Secreto' === $private['settings']['title'], 'Plantilla privada con permiso de lectura: en el editor carga: ' . json_encode( $private ) );
+	$GLOBALS['gw']['edit_mode'] = false;
 	$GLOBALS['gw']['caps'] = array();
+
+	// 12. (N1) Fuera del editor y del guardado, una plantilla que no es pública (borrador, privada o con contraseña) no
+	// se pinta para nadie: ni el contenido de la plantilla ni la copia guardada en la página. Así la caché de elementos,
+	// que comparten todos, nunca guarda lo que vio alguien con permisos.
+	$GLOBALS['gw']['templates'][800] = array( array( 'id' => 'tpl0800', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Plantilla draft' ), 'elements' => array() ) );
+	$GLOBALS['gw']['posts'][800]     = (object) array( 'ID' => 800, 'post_status' => 'draft', 'post_password' => '' );
+	$GLOBALS['gw']['templates'][801] = array( array( 'id' => 'tpl0801', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Plantilla privada' ), 'elements' => array() ) );
+	$GLOBALS['gw']['posts'][801]     = (object) array( 'ID' => 801, 'post_status' => 'private', 'post_password' => '' );
+	$GLOBALS['gw']['templates'][802] = array( array( 'id' => 'tpl0802', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Plantilla con clave' ), 'elements' => array() ) );
+	$GLOBALS['gw']['posts'][802]     = (object) array( 'ID' => 802, 'post_status' => 'publish', 'post_password' => 'secreto' );
+	$render = static function ( $widget ) { ob_start(); $widget->render_content(); return (string) ob_get_clean(); };
+	foreach ( array( 800, 801, 802 ) as $tpl ) {
+		foreach ( array( array(), array( 'read_post:' . $tpl, 'edit_post:' . $tpl ) ) as $caps ) {
+			$GLOBALS['gw']['caps'] = $caps;
+			$who = $caps ? 'con permisos' : 'anónimo';
+			check_gw( false === $mod->get_element_child_type( $child, array( 'templateID' => $tpl ) ), "N1: plantilla $tpl no pública, en el sitio ($who): no se pinta." );
+			// La instancia que llega por el código corto de la caché de elementos (sin pasar por el filtro de hijos).
+			$html = $render( $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'h2sav02', $tpl, array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Copia vieja' ) ) ) );
+			check_gw( '' === $html, "N1: plantilla $tpl no pública, por el código corto ($who): nada, ni la plantilla ni la copia: " . $html );
+		}
+		$GLOBALS['gw']['edit_mode'] = true;
+		check_gw( $child === $mod->get_element_child_type( $child, array( 'templateID' => $tpl ) ), "N1: plantilla $tpl no pública, en el editor: la instancia sigue ahí." );
+		$GLOBALS['gw']['edit_mode'] = false;
+		$GLOBALS['gw']['saving'] = true;
+		check_gw( $child === $mod->get_element_child_type( $child, array( 'templateID' => $tpl ) ), "N1: plantilla $tpl no pública, al guardar: no se borra." );
+		$GLOBALS['gw']['saving'] = false;
+	}
+	$GLOBALS['gw']['caps'] = array();
+	// Huérfana que sabe qué widget era, llegada por el código corto: en el sitio tampoco pinta su copia (como PRO).
+	$html = $render( $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'orf0009', 987654, array( 'originalWidgetType' => 'heading' ) ) );
+	check_gw( '' === $html, 'N1: sin plantilla, en el sitio, la copia no se pinta: ' . $html );
+	$html = $render( $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'pub0001', 243045 ) );
+	check_gw( '[pub0001:De la plantilla]' === $html, 'N1: con la plantilla publicada, se pinta: ' . $html );
+	// Con la caché de elementos activa, el widget global siempre va como código corto (se resuelve para quien mira),
+	// aunque el ajuste «caché del elemento» diga que se guarde lo pintado.
+	$GLOBALS['gw']['filters']['elementor/element/should_render_shortcode'] = true;
+	$cached = $instance( Digitalisimo_Global::class, 'digitalisimo-global', 'pub0002', 243045, array( 'settings' => array( '_element_cache' => 'no' ) ) );
+	check_gw( true === digi_test_accessible( new ReflectionMethod( $cached, 'should_render_shortcode' ) )->invoke( $cached ), 'N1: con la caché de elementos, el widget global nunca guarda lo pintado.' );
+	unset( $GLOBALS['gw']['filters']['elementor/element/should_render_shortcode'] );
+	// Cambiar el estado de la plantilla (publicarla, pasarla a borrador) invalida lo guardado de las páginas que la usan.
+	$GLOBALS['gw']['meta'] = array(
+		81  => array( '_elementor_data' => '[{"id":"b1","widgetType":"global","templateID":800,"settings":[]}]', '_elementor_css' => array( 'status' => 'file' ), '_elementor_element_cache' => 'x' ),
+		800 => array( '_elementor_template_type' => 'widget' ),
+	);
+	$mod->on_template_status_change( 'draft', 'publish', (object) array( 'ID' => 800, 'post_type' => 'elementor_library' ) );
+	check_gw( ! isset( $GLOBALS['gw']['meta'][81]['_elementor_element_cache'] ) && ! isset( $GLOBALS['gw']['meta'][81]['_elementor_css'] ), 'N1: pasar la plantilla a borrador invalida la caché de las páginas que la usan: ' . json_encode( $GLOBALS['gw']['meta'] ) );
+
+	// 13. Rendimiento: una sola búsqueda por plantilla y petición (publicar dispara el guardado del documento y
+	// `after_update_template`), y sin revisiones.
+	$GLOBALS['gw']['meta'] = array(
+		91  => array( '_elementor_data' => '[{"id":"b1","widgetType":"global","templateID":900,"settings":[]}]', '_elementor_css' => array( 'status' => 'file' ) ),
+		92  => array( '_elementor_data' => '[{"id":"b1","widgetType":"global","templateID":900,"settings":[]}]', '_elementor_css' => array( 'status' => 'file' ) ),
+	);
+	$GLOBALS['gw']['post_types'] = array( 91 => 'page', 92 => 'revision' );
+	$GLOBALS['gw']['queries']    = 0;
+	$mod->on_template_update( 900, array( 'type' => 'widget' ) );
+	$mod->on_template_update( 900, array( 'type' => 'widget' ) );
+	check_gw( 1 === $GLOBALS['gw']['queries'] && ! isset( $GLOBALS['gw']['meta'][91]['_elementor_css'] ) && isset( $GLOBALS['gw']['meta'][92]['_elementor_css'] ), 'Rendimiento: una búsqueda por plantilla y petición, sin revisiones: ' . json_encode( array( $GLOBALS['gw']['queries'], $GLOBALS['gw']['meta'] ) ) );
 
 	// 5. Panel en español, sin nombres de terceros, con la salida para la plantilla inexistente; script del editor.
 	$panel  = (string) file_get_contents( $dir . 'views/panel-template.php' );

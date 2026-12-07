@@ -121,23 +121,19 @@ class Module extends Module_Base {
 				// desaparece: el panel dice por qué y qué hacer. Al guardar (desde el editor o fuera de él, como el MCP
 				// con `Document::save()`) tampoco se borra: sólo se quita si la persona pulsa «Quitar». En el sitio
 				// sigue sin pintarse, como en PRO.
-				return self::is_editor_request() || Widgets\Global_Widget::is_saving_document() ? $default_child_type : false;
+				return Widgets\Global_Widget::is_editor_or_saving() ? $default_child_type : false;
+			}
+
+			// DIGITALÍSIMO: en el sitio, una plantilla que no es pública (borrador, privada, pendiente o con contraseña)
+			// no se pinta para nadie, ni con la copia que guarda la página: así la caché de elementos, que comparten
+			// todos, nunca guarda lo que vio alguien con permisos. En el editor y al guardar la instancia sigue ahí.
+			$public = 'publish' === $template_post->post_status && '' === (string) ( $template_post->post_password ?? '' );
+			if ( ! $public && ! Widgets\Global_Widget::is_editor_or_saving() ) {
+				return false;
 			}
 		}
 
 		return $default_child_type;
-	}
-
-	/** DIGITALÍSIMO: ¿petición del editor (su página, su configuración o su guardado)? */
-	private static function is_editor_request(): bool {
-		$elementor = Plugin::elementor();
-		$ajax      = isset( $elementor->common ) && $elementor->common ? $elementor->common->get_component( 'ajax' ) : null;
-		$action    = $ajax ? $ajax->get_current_action_data() : null;
-		if ( is_array( $action ) && in_array( $action['action'] ?? '', [ 'get_document_config', 'save_builder' ], true ) ) {
-			return true;
-		}
-
-		return isset( $elementor->editor ) && $elementor->editor && $elementor->editor->is_edit_mode();
 	}
 
 	public function is_post_type_support_elementor( $is_supported, $post_id, $post_type ) {
@@ -210,6 +206,14 @@ class Module extends Module_Base {
 	}
 
 	private function delete_included_posts_css( $template_id ) {
+		// DIGITALÍSIMO: una sola pasada por plantilla y petición (publicar dispara el guardado del documento de la
+		// plantilla y `after_update_template`); lo invalidado se vuelve a generar al ver cada página.
+		static $done = [];
+		if ( isset( $done[ (int) $template_id ] ) ) {
+			return;
+		}
+		$done[ (int) $template_id ] = true;
+
 		$including_post_ids = get_post_meta( $template_id, self::INCLUDED_POSTS_LIST_META_KEY, true );
 		$post_ids           = is_array( $including_post_ids ) ? array_map( 'intval', array_keys( $including_post_ids ) ) : [];
 
@@ -245,7 +249,8 @@ class Module extends Module_Base {
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND ( meta_value LIKE %s OR meta_value LIKE %s OR meta_value LIKE %s )", '_elementor_data', ...$likes ) );
+		// Sin revisiones: su CSS no se pinta en el sitio.
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type <> 'revision' AND ( pm.meta_value LIKE %s OR pm.meta_value LIKE %s OR pm.meta_value LIKE %s )", '_elementor_data', ...$likes ) );
 
 		return array_map( 'intval', (array) $ids );
 	}
@@ -260,6 +265,19 @@ class Module extends Module_Base {
 		}
 
 		return $new_status;
+	}
+
+	/**
+	 * DIGITALÍSIMO: publicar la plantilla de un widget global o sacarla de la vista pública (borrador, privada,
+	 * papelera) cambia lo que pintan sus páginas: se invalida lo que guardaron.
+	 */
+	public function on_template_status_change( $new_status, $old_status, $post ) {
+		if ( $new_status === $old_status || ! is_object( $post ) || 'elementor_library' !== ( $post->post_type ?? '' ) ) {
+			return;
+		}
+		if ( self::TEMPLATE_TYPE === get_post_meta( (int) $post->ID, Document::TYPE_META_KEY, true ) ) {
+			$this->delete_included_posts_css( (int) $post->ID );
+		}
 	}
 
 	/**
@@ -395,6 +413,7 @@ class Module extends Module_Base {
 		add_action( 'elementor/editor/after_save', [ $this, 'set_global_widget_included_posts_list' ], 10, 2 );
 		add_action( 'elementor/document/after_save', [ $this, 'on_document_after_save' ] );
 		add_filter( 'wp_untrash_post_status', [ $this, 'keep_status_on_untrash' ], 10, 3 );
+		add_action( 'transition_post_status', [ $this, 'on_template_status_change' ], 10, 3 );
 
 		add_filter( 'elementor_pro/editor/localize_settings', [ $this, 'add_templates_localize_data' ] );
 		add_filter( 'elementor/template-library/get_template', [ $this, 'filter_template_data' ] );

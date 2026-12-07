@@ -6,7 +6,9 @@
  *   propia cuya plantilla no existe en el sitio sin saber qué widget era y dos que sí lo guardan (`originalWidgetType`);
  *   además una plantilla verde con dos páginas (B y C) que guardan una copia vieja, una página con una instancia cuya
  *   plantilla está en la papelera y otra cuyo widget no está registrado, y una página con huérfanas para el MCP;
+ *   y tres plantillas que no son públicas (borrador, privada, con contraseña) usadas en la página F;
  * - `?digi_gw=mcpsave&id=N`: `Document::save()` fuera del editor, como el MCP;
+ * - `?digi_gw=uncache&id=N` y `?digi_gw=cached&id=N`: vaciar o consultar la caché de elementos de una página;
  * - `?digi_gw=data&id=N`: el `_elementor_data` guardado (y, con `&editor=1`, lo que el editor recibe del documento).
  */
 defined( 'ABSPATH' ) || exit;
@@ -88,7 +90,31 @@ add_action( 'init', static function () {
 			$inst( 'm1orf01', 'digitalisimo-global', $missing, array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Huérfana del MCP' ) ) ),
 			$inst( 'm2tra02', 'global', $trashed, array( 'settings' => array( 'title' => 'En papelera, del MCP' ) ) ),
 		) );
-		wp_send_json( array( 'template' => $template, 'missing' => $missing, 'page' => $page, 'green' => $green, 'b' => $b, 'c' => $c, 'trashed' => $trashed, 'unreg' => $unreg, 'states' => $states, 'mcp' => $mcp ) );
+		// Plantillas que no son públicas (N1): borrador, privada y con contraseña, con una página que las usa.
+		$hidden = array();
+		foreach ( array( 'draft' => 'Plantilla draft', 'private' => 'Plantilla privada', 'password' => 'Plantilla con clave' ) as $kind => $title ) {
+			$id = $mk_tpl( $title, 'heading', array( 'title' => $title, 'title_color' => '#00FF00' ) );
+			wp_update_post( 'password' === $kind ? array( 'ID' => $id, 'post_password' => 'secreto' ) : array( 'ID' => $id, 'post_status' => $kind ) );
+			$hidden[ $kind ] = $id;
+		}
+		$f = $mk_page( 'Pagina F', 'fc0ffee', array(
+			$inst( 'h1dra01', 'digitalisimo-global', $hidden['draft'], array( 'settings' => array( 'title' => 'Copia vieja F1' ) ) ),
+			$inst( 'h2dra02', 'digitalisimo-global', $hidden['draft'], array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Copia vieja F2' ) ) ),
+			$inst( 'h3pri03', 'global', $hidden['private'], array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Copia vieja F3' ) ) ),
+			$inst( 'h4pas04', 'digitalisimo-global', $hidden['password'], array( 'originalWidgetType' => 'heading', 'settings' => array( 'title' => 'Copia vieja F4' ) ) ),
+			array( 'id' => 'h5norm5', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Normal F' ), 'elements' => array() ),
+		) );
+		wp_send_json( array( 'template' => $template, 'missing' => $missing, 'page' => $page, 'green' => $green, 'b' => $b, 'c' => $c, 'trashed' => $trashed, 'unreg' => $unreg, 'states' => $states, 'mcp' => $mcp, 'hidden' => $hidden, 'f' => $f, 'statuses' => array_map( 'get_post_status', $hidden ) ) );
+	}
+	if ( 'uncache' === $step ) {
+		// Vacía la caché de elementos de una página (lo pintado que guarda para todos).
+		$id = (int) ( $_GET['id'] ?? 0 );
+		delete_post_meta( $id, '_elementor_element_cache' );
+		wp_send_json( array( 'ok' => true, 'ttl' => get_option( 'elementor_element_cache_ttl', '' ) ) );
+	}
+	if ( 'cached' === $step ) {
+		$id = (int) ( $_GET['id'] ?? 0 );
+		wp_send_json( array( 'cached' => '' !== (string) get_post_meta( $id, '_elementor_element_cache', true ) ) );
 	}
 	if ( 'mcpsave' === $step ) {
 		// Lo que hace el MCP: leer lo guardado y `Document::save()` fuera del editor.

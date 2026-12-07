@@ -16,7 +16,9 @@
 //       abrió: su CSS se vuelve a generar con los ajustes de la plantilla;
 //   G10 plantilla en la papelera y plantilla cuyo widget no está activo: el panel dice cada cosa, no invita a quitarla,
 //       ofrece «Restaurar» en la papelera, guardar la página las deja intactas y restaurar la plantilla la hace volver;
-//   G11 guardar fuera del editor (`Document::save()`, como el MCP) no borra las instancias sin plantilla.
+//   G11 guardar fuera del editor (`Document::save()`, como el MCP) no borra las instancias sin plantilla;
+//   G12 plantilla en borrador, privada o con contraseña: un administrador ve la página primero (calienta la caché de
+//       elementos) y después un visitante anónimo no ve ni la plantilla ni la copia vieja; tampoco con la caché vacía.
 // Escribe <dir>/result.txt y <dir>/result.json. Uso: node run.cjs <puerto> <host> <dir>
 const http = require('node:http');
 const fs = require('node:fs');
@@ -202,6 +204,20 @@ const THIRD = /Elementor|Global Editing|Your Global Widget|Unlink|locked/;
     const mcp = await probe('mcpsave', `&id=${seed.mcp}`);
     const mIds = ((mcp.saved && mcp.saved[0] && mcp.saved[0].elements) || []).map((e) => e.id);
     check('G11', mcp.ok !== false && mIds.includes('m1orf01') && mIds.includes('m2tra02'), 'Document::save() fuera del editor conserva las instancias sin plantilla y con la plantilla en la papelera', JSON.stringify(mcp));
+    log('== G12 plantillas que no son públicas: administrador primero, visitante después');
+    const HIDDEN = /Plantilla draft|Plantilla privada|Plantilla con clave|Copia vieja F/;
+    check('G12a', seed.statuses && seed.statuses.draft === 'draft' && seed.statuses.private === 'private' && seed.statuses.password === 'publish', 'las tres plantillas quedaron en borrador, privada y con contraseña', JSON.stringify(seed.statuses));
+    await probe('uncache', `&id=${seed.f}`);
+    await ed.goto(`http://${host}/?page_id=${seed.f}`, { waitUntil: 'networkidle0', timeout: 180000 });
+    const adminHeads = await ed.evaluate(() => [...document.querySelectorAll('.elementor-heading-title')].map((h) => h.textContent.trim()));
+    const warmed = await probe('cached', `&id=${seed.f}`);
+    check('G12b', adminHeads.includes('Normal F') && !adminHeads.some((h) => HIDDEN.test(h)), 'el administrador ve la página sin las plantillas que no son públicas (ni sus copias)', JSON.stringify({ adminHeads, warmed }));
+    const anonWarm = await frontOf(seed.f);
+    check('G12c', anonWarm.heads.some((h) => /Normal F/.test(h)) && !HIDDEN.test(anonWarm.html), `después, el visitante anónimo no ve ni la plantilla ni la copia (caché ${warmed.cached ? 'caliente' : 'sin guardar'})`, JSON.stringify(anonWarm.heads));
+    await probe('uncache', `&id=${seed.f}`);
+    const anonCold = await frontOf(seed.f);
+    check('G12d', anonCold.heads.some((h) => /Normal F/.test(h)) && !HIDDEN.test(anonCold.html), 'con la caché vacía, el visitante anónimo tampoco', JSON.stringify(anonCold.heads));
+
     log('== G10 plantilla en la papelera y widget no activo');
     await openEditor(seed.states, 's3norm3');
     const st = await ed.evaluate(() => ['s1tra01', 's2unr02'].map((id) => { const c = elementor.getContainer(id); return c ? { id, state: c.model.get('digiGlobalState'), restore: c.model.get('digiGlobalRestoreUrl') || '' } : { id, gone: true }; }));

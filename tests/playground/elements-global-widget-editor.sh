@@ -7,7 +7,8 @@
 # conservando cómo se ve, y que al guardar la página nada se pierde. Además: editar el global en una página cambia
 # también el estilo de otra que no se abrió, la plantilla en la papelera y la de un widget apagado se explican sin
 # invitar a borrar (y «Restaurar» la devuelve), la huérfana sigue ofreciendo «Convertir» tras guardar y recargar, y el
-# guardado fuera del editor (MCP) no borra instancias. Detalle en run.cjs.
+# guardado fuera del editor (MCP) no borra instancias, y una plantilla en borrador, privada o con contraseña no se le
+# muestra a un visitante aunque un administrador haya visto antes la página (caché de elementos). Detalle en run.cjs.
 # Uso: bash tests/playground/elements-global-widget-editor.sh   (HOLD=1 deja el sitio levantado para inspeccionarlo)
 #   PHP 8.2 · OUT /var/tmp/digi-gw · PORT 9961 (bloque 9960–9969) · ELEMENTS_DIR otra copia de Elements
 # Deja $OUT/result.txt, result.json y las capturas en $OUT/capturas; sale 0 si todo cuadra.
