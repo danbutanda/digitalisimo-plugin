@@ -292,8 +292,10 @@ SAT…), salvo junto a un modelo con letras y números («Taladro Bosch 500W»),
 largos, comas o varios espacios, correos con `%40`, `&#64;`, `&#x40;`, « @ », «arroba» o «at … dot», RFC y CURP con
 guiones o espacios, CVV, vencimientos, fechas de nacimiento e IPv6. La regla de cada valor sale del nombre original de
 su dato aunque el nombre mostrado se enmascare. Los nombres y títulos de lo que claramente no es una persona (plugins,
-menús y sus elementos, productos, entradas y páginas, términos, el nombre del sitio) se leen sin la regla de nombres
-propios. **Lo que se tapa de más, a propósito**: títulos y encabezados con mayúsculas en el texto libre («Cómo E. U.
+menús y sus elementos, productos, entradas y páginas, plantillas, términos, el nombre del sitio, y los menús y el nombre
+del sitio de `digitalisimo-ia/menus`, `site-identity` y `site-profile`) se leen sin la regla de nombres propios; los
+adjuntos y los tipos de contenido propios (un `lead`) no. Un modelo con letras y números deja pasar el nombre que va
+junto («Bosch 500W»), pero no un ordinal, una hora, una unidad ni un interior (2do, 10am, 5kg, 4B). **Lo que se tapa de más, a propósito**: títulos y encabezados con mayúsculas en el texto libre («Cómo E. U.
 T.»), números largos (fechas Unix, cifras de 7 dígitos, el final de un UUID) y lo que sigue a «contraseña:» hasta el
 fin de la frase. **Lo que puede escaparse**: un nombre escrito en minúsculas o de una sola palabra («Juan») en el texto
 libre, y un nombre junto a un modelo con letras y números. Si una expresión regular falla, el texto sale como `••••`. Cada `read` de una conversación ajena queda en la

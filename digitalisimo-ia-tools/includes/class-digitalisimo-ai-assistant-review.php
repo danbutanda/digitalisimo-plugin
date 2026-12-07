@@ -59,9 +59,9 @@ final class Digitalisimo_AI_Assistant_Review {
 	 * también cuentan.
 	 */
 	/** Nombres de personas: van con sus iniciales («J. M.»), sin importar el valor. */
-	const NAME_KEYS     = '/^(first_?name|last_?name|full_?name|display_name|nick_?name|user_login|user_nicename|user_?name|author_name|comment_author|customer_name|client_name|contact_name|given_name|family_name|middle_name|surname|apellidos?|nombres?|nombre_completo|users?|usuarios?|autor(es)?|authors?|reviewers?|reviewer_name|customers?|clientes?|titular(es)?|contactos?|login|buyers?|compradores?|recipients?|destinatarios?|senders?|remitentes?)$/u';
+	const NAME_KEYS     = '/^(first_?name|last_?name|full_?name|display_name|nick_?name|user_login|user_nicename|user_?name|author_name|comment_author|customer_name|client_name|contact_name|given_name|family_name|middle_name|surname|apellidos?|nombres?|nombre_completo|users?|usuarios?|autor(es)?|authors?|reviewers?|reviewer_name|customers?|clientes?|titular(es)?|contactos?|login|buyers?|compradores?|recipients?|destinatarios?|senders?|remitentes?|responsables?|duenos?|duenas?|propietari[oa]s?|beneficiari[oa]s?|representantes?|representante_legal|apoderad[oa]s?)$/u';
 	/** Direcciones y lo que lleva a una persona: se tapan enteros («••••»), sin importar el valor. */
-	const HIDE_KEYS     = '/(direcci|domicilio|(^|_)calle(_|$)|^numero(_(exterior|interior|ext|int))?$|colonia|neighbou?rhood|(^|_)ciudad|(^|_)city(_|$)|municipio|localidad|postal|postcode|post_code|(^|_)zip|(^|_)cp(_|$)|address|street|empresa|company|compania|razon_social|customer_note|note_from_customer|nota_del_cliente|nacimiento|birth|(^|_)dob(_|$)|(^|_)ip(_|$)|user_agent|comment_author_url|vencimiento|expir(y|ation)_date|(^|_)exp_(month|year)(_|$))/u';
+	const HIDE_KEYS     = '/(^c_p$|^cd$|fracc|entre_calles|^no_(exterior|interior|ext|int)$|^num(_(exterior|interior|ext|int))?$|poblacion|delegacion|alcaldia|direcci|domicilio|(^|_)calle(_|$)|^numero(_(exterior|interior|ext|int))?$|colonia|neighbou?rhood|(^|_)ciudad|(^|_)city(_|$)|municipio|localidad|postal|postcode|post_code|(^|_)zip|(^|_)cp(_|$)|address|street|empresa|company|compania|razon_social|customer_note|note_from_customer|nota_del_cliente|nacimiento|birth|(^|_)dob(_|$)|(^|_)ip(_|$)|user_agent|comment_author_url|vencimiento|expir(y|ation)_date|(^|_)exp_(month|year)(_|$))/u';
 	const PERSONAL_KEYS = '/(phone|telefono|(^|_)tel(_|$)|(^|_)telf|celular|(^|_)cel(_|$)|movil|mobile|whats|clabe|cuenta|account|iban|(^|_)card(_|$)|card_?number|tarjeta|(^|_)rfc(_|$)|curp|(^|_)nss(_|$)|pasaporte|passport|(^|_)vat(_|$)|tax_id)/u';
 	/** Secretos por su nombre que la lista de la tarjeta no tiene (en español, abreviados o de tarjeta). */
 	const SECRET_WORDS  = '/(contrasen|password|passwd|(^|_)pwd(_|$)|(^|_)(nip|pin)(_|$)|(^|_)cvv\d?(_|$)|(^|_)cvc\d?(_|$)|(^|_)csc(_|$)|codigo_de_seguridad)/u';
@@ -80,7 +80,7 @@ final class Digitalisimo_AI_Assistant_Review {
 	public static function definition() {
 		return array(
 			'label'               => 'Conversaciones del Asistente IA (revisión de DIGITALÍSIMO)',
-			'description'         => 'Sólo para DIGITALÍSIMO mientras el Asistente IA está en pruebas: las conversaciones del Asistente de TODAS las personas de este sitio, para revisar cómo respondió y corregirlo. `list`: cada conversación con su título, el rol de quien chateó (nunca su correo ni su nombre; `user_id` sirve para filtrar), número de mensajes y turnos, fechas, modelo y banderas de lo que salió mal; filtros `from`/`to` (AAAA-MM-DD, hora del sitio), `user` y `with` (errors: falló una herramienta o hubo un aviso de error; cannot: el Asistente dijo «no puedo»; rejected: una tarjeta rechazada o sin respuesta; undone: un cambio deshecho; varias a la vez se cumplen todas), por páginas (`page`, `per_page` ≤ 100). `read` con `id`: la conversación completa (lo que dijo la persona, lo que respondió el Asistente, cada llamada a herramienta con su entrada, su resultado recortado y cada tarjeta: confirmada, rechazada, sin respuesta o caducada, más las que siguen esperando), por tramos (`offset`, `limit`). `stats`: totales del sitio con los mismos filtros (conversaciones, «no puedo», herramientas que fallaron, tarjetas rechazadas, cambios deshechos). Los datos personales salen enmascarados: correos (j***@g***.com), teléfonos, tarjetas, cuentas y CLABE (••••1234), RFC y CURP, contraseñas y claves (******); los nombres de personas, con sus iniciales (J. P.), y las direcciones, tapadas (••••); no intentes reconstruirlos ni copies el contenido fuera de la revisión. Se tapa de más a propósito: en el texto libre, dos o más palabras seguidas con mayúscula inicial o en MAYÚSCULAS (también títulos y encabezados) y los números largos (fechas Unix, cifras de 7 dígitos); los nombres y títulos de plugins, menús, productos, entradas, términos y del sitio sí se leen. Puede escaparse un nombre escrito en minúsculas o de una sola palabra. Cada `read` de una conversación ajena queda en la bitácora del MCP (quién leyó y cuál), y cada `list` o `stats` que abarca conversaciones ajenas también (cuántas, sin textos). Sólo lectura; exige administrar el sitio (en una red, también un superadministrador). El Asistente del chat no tiene esta herramienta.',
+			'description'         => 'Sólo para DIGITALÍSIMO mientras el Asistente IA está en pruebas: las conversaciones del Asistente de TODAS las personas de este sitio, para revisar cómo respondió y corregirlo. `list`: cada conversación con su título, el rol de quien chateó (nunca su correo ni su nombre; `user_id` sirve para filtrar), número de mensajes y turnos, fechas, modelo y banderas de lo que salió mal; filtros `from`/`to` (AAAA-MM-DD, hora del sitio), `user` y `with` (errors: falló una herramienta o hubo un aviso de error; cannot: el Asistente dijo «no puedo»; rejected: una tarjeta rechazada o sin respuesta; undone: un cambio deshecho; varias a la vez se cumplen todas), por páginas (`page`, `per_page` ≤ 100). `read` con `id`: la conversación completa (lo que dijo la persona, lo que respondió el Asistente, cada llamada a herramienta con su entrada, su resultado recortado y cada tarjeta: confirmada, rechazada, sin respuesta o caducada, más las que siguen esperando), por tramos (`offset`, `limit`). `stats`: totales del sitio con los mismos filtros (conversaciones, «no puedo», herramientas que fallaron, tarjetas rechazadas, cambios deshechos). Los datos personales salen enmascarados: correos (j***@g***.com), teléfonos, tarjetas, cuentas y CLABE (••••1234), RFC y CURP, contraseñas y claves (******); los nombres de personas, con sus iniciales (J. P.), y las direcciones, tapadas (••••); no intentes reconstruirlos ni copies el contenido fuera de la revisión. Se tapa de más a propósito: en el texto libre, dos o más palabras seguidas con mayúscula inicial o en MAYÚSCULAS (también títulos y encabezados) y los números largos (fechas Unix, cifras de 7 dígitos); los nombres y títulos de plugins, menús, productos, entradas, páginas, plantillas, términos y del sitio sí se leen (los de adjuntos y tipos de contenido propios, no). Puede escaparse un nombre escrito en minúsculas o de una sola palabra. Cada `read` de una conversación ajena queda en la bitácora del MCP (quién leyó y cuál), y cada `list` o `stats` que abarca conversaciones ajenas también (cuántas, sin textos). Sólo lectura; exige administrar el sitio (en una red, también un superadministrador). El Asistente del chat no tiene esta herramienta.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
@@ -540,7 +540,15 @@ final class Digitalisimo_AI_Assistant_Review {
 	private static function result( $content ) {
 		// Con JSON (también recortado: `datos` como texto cuando el resultado pasó de DATA_MAX) se enmascara por el
 		// nombre de cada dato antes de recortar.
-		return Digitalisimo_AI_Assistant_History::compact( self::mask_string( (string) $content ), self::RESULT_BYTES );
+		$decoded    = json_decode( (string) $content, true );
+		$tool       = is_array( $decoded ) ? (string) ( $decoded['herramienta'] ?? '' ) : '';
+		self::$tool = isset( self::OWN_READABLE[ $tool ] ) ? $tool : '';
+		try {
+			$masked = self::mask_string( (string) $content );
+		} finally {
+			self::$tool = '';
+		}
+		return Digitalisimo_AI_Assistant_History::compact( $masked, self::RESULT_BYTES );
 	}
 
 	/** Anota en la bitácora del MCP la lectura de una conversación ajena: quién (la bitácora lo pone) y cuál. */
@@ -744,6 +752,16 @@ final class Digitalisimo_AI_Assistant_Review {
 
 	/** Palabras con mayúscula que no son de un nombre: del producto, de WordPress, de las páginas o de un formulario. */
 	const NOT_NAMES = array( 'wordpress', 'woocommerce', 'woo', 'elementor', 'digitalisimo', 'elements', 'mercado', 'pago', 'pagos', 'libre', 'google', 'analytics', 'search', 'console', 'tag', 'manager', 'business', 'profile', 'maps', 'facebook', 'instagram', 'whatsapp', 'meta', 'messenger', 'tiktok', 'youtube', 'twitter', 'linkedin', 'pinterest', 'paypal', 'stripe', 'openpay', 'conekta', 'oxxo', 'spei', 'visa', 'mastercard', 'american', 'express', 'gutenberg', 'yoast', 'rank', 'math', 'jetpack', 'akismet', 'contact', 'form', 'gmail', 'outlook', 'hotmail', 'microsoft', 'apple', 'android', 'chrome', 'safari', 'firefox', 'windows', 'claude', 'anthropic', 'openai', 'chatgpt', 'gemini', 'sonnet', 'haiku', 'opus', 'hosting', 'backups', 'tools', 'asistente', 'site', 'kit', 'cloudflare', 'namecheap', 'webuzo', 'softaculous', 'cpanel', 'skydropx', 'pagina', 'paginas', 'entrada', 'entradas', 'producto', 'productos', 'pedido', 'pedidos', 'plan', 'planes', 'inicio', 'contacto', 'tienda', 'blog', 'carrito', 'checkout', 'cuenta', 'nosotros', 'servicios', 'servicio', 'ajustes', 'apariencia', 'menu', 'usuarios', 'usuario', 'plugins', 'complementos', 'medios', 'comentarios', 'escritorio', 'herramientas', 'categoria', 'categorias', 'etiqueta', 'etiquetas', 'cupon', 'cupones', 'envio', 'envios', 'precio', 'precios', 'oferta', 'ofertas', 'preguntas', 'frecuentes', 'terminos', 'condiciones', 'politica', 'privacidad', 'aviso', 'legal', 'quienes', 'somos', 'galeria', 'portafolio', 'equipo', 'testimonios', 'noticias', 'eventos', 'codigo', 'postal', 'fecha', 'correo', 'electronico', 'telefono', 'direccion', 'nombre', 'apellido', 'apellidos', 'empresa', 'ciudad', 'estado', 'pais', 'mensaje', 'asunto', 'enviar', 'guardar', 'cancelar', 'aceptar', 'borrador', 'publicado', 'pendiente', 'privado', 'black', 'friday', 'buen', 'fin', 'navidad', 'cyber', 'monday', 'hot', 'sale', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre', 'mexico', 'estados', 'unidos', 'nuevo', 'leon', 'datos', 'contrasena', 'mi', 'tu', 'su', 'pro', 'max', 'plus', 'mini', 'ultra', 'lite' );
+	/** Tipos de contenido cuyo título se lee (los adjuntos y los tipos propios, no). */
+	const THING_TYPES = array( 'post', 'page', 'product', 'product_variation', 'nav_menu_item', 'elementor_library', 'wp_template', 'wp_template_part', 'wp_block', 'wp_navigation' );
+	/** Lo que se lee de las herramientas propias: los menús y el nombre del sitio. */
+	const OWN_READABLE = array(
+		'digitalisimo-ia/menus'         => array( 'nombre', 'texto', 'menu', 'lugar', 'se_ve_en', 'lleva_a' ),
+		'digitalisimo-ia/site-identity' => array( 'nombre', 'nombre_del_sitio', 'titulo', 'lema' ),
+		'digitalisimo-ia/site-profile'  => array( 'nombre', 'nombre_del_sitio', 'tipo', 'giro' ),
+	);
+	/** La herramienta propia cuyo resultado se está enmascarando (result()), o ''. */
+	private static $tool = '';
 	/** Siglas que no son nombres aunque vayan en mayúsculas («IVA y RFC del SAT»). */
 	const ACRONYMS = array( 'iva', 'rfc', 'sat', 'cfdi', 'oxxo', 'spei', 'mxn', 'usd', 'eur', 'pdf', 'url', 'seo', 'mcp', 'ia', 'ai', 'html', 'css', 'js', 'api', 'php', 'wp', 'sku', 'cp', 'id', 'ok', 'isr', 'imss', 'ine', 'curp', 'clabe', 'faq', 'sms', 'qr', 'usb', 'gb', 'mb', 'kb', 'am', 'pm', 'eua', 'usa', 'cdmx', 'mx', 'http', 'https', 'ssl', 'dns', 'ip', 'nip', 'pin', 'cvv', 'cvc', 'json', 'xml', 'csv', 'ssh', 'ftp', 'sql', 'ux', 'ui', 'cta', 'roi', 'kpi', 'crm', 'erp', 'pyme', 'sa', 'cv', 'rh', 'tv', 'gps', 'led', 'iso', 'nom', 'utc', 'gmt', 'vip', 'nl', 'coa', 'dato', 'datos', 'nota', 'aviso', 'importante', 'urgente', 'gratis', 'nuevo', 'nueva', 'oferta', 'total', 'subtotal', 'envio', 'pagado', 'pendiente', 'cancelado', 'completado' );
 	/** Palabras comunes tras «contraseña» que no son la contraseña («la contraseña del usuario», «contraseña nueva»). */
@@ -763,10 +781,9 @@ final class Digitalisimo_AI_Assistant_Review {
 		};
 		// Lo que va junto a un modelo con letras y números («Taladro Bosch 500W», «Makita X200») es un producto; junto a
 		// un número solo («Juan Pérez 45 años», «#1001 Juan Pérez»), no.
-		$model  = '(?=[\p{L}\p{N}]*\d)(?=[\p{L}\p{N}]*\p{L})[\p{L}\p{N}]+';
 		$after  = mb_strcut( $text, $offset + strlen( $seq ), 24, 'UTF-8' );
 		$before = mb_strcut( $text, max( 0, $offset - 24 ), min( 24, $offset ), 'UTF-8' );
-		if ( preg_match( '/^[ \t]+' . $model . '(?![\p{L}\p{N}])/u', (string) $after ) || preg_match( '/(?<![\p{L}\p{N}•])' . $model . '[ \t]+$/u', (string) $before ) ) {
+		if ( ( preg_match( '/^[ \t]+([\p{L}\p{N}]+)(?![\p{L}\p{N}])/u', (string) $after, $next ) && self::is_model( $next[1] ) ) || ( preg_match( '/(?<![\p{L}\p{N}•])([\p{L}\p{N}]+)[ \t]+$/u', (string) $before, $prev ) && self::is_model( $prev[1] ) ) ) {
 			return $seq;
 		}
 		// Las palabras del producto o de WordPress parten la serie («Pedidos de Juan Pérez»: sólo «Juan Pérez»); de cada
@@ -790,6 +807,21 @@ final class Digitalisimo_AI_Assistant_Review {
 			$seq  = substr( $seq, 0, $from ) . self::initials( implode( ' ', array_column( $group, 0 ) ) ) . substr( $seq, $to );
 		}
 		return $seq;
+	}
+
+	/**
+	 * ¿Un modelo de producto (500W, X200, RTX4090)? Letras y números mezclados, pero no un ordinal (2do, 3er, 1º), una
+	 * hora (10am), una unidad (5kg, 2l) ni un interior («4B»).
+	 */
+	private static function is_model( $token ) {
+		$token = (string) $token;
+		if ( ! preg_match( '/\d/', $token ) || ! preg_match( '/\p{L}/u', $token ) ) {
+			return false;
+		}
+		if ( preg_match( '/^\d+(?:er|do|ro|to|vo|no|mo|º|ª|a|o|am|pm|hrs?|h|min|seg|s|kg|g|mg|ml|l|lt|cm|mm|m|km|pz|pzs)$/iu', $token ) ) {
+			return false;
+		}
+		return ! preg_match( '/^\d{1,2}\p{L}$/u', $token );
 	}
 
 	/** Un texto que puede ser JSON (o JSON recortado): por el nombre de cada dato; si no, con mask_text(). */
@@ -1070,6 +1102,10 @@ final class Digitalisimo_AI_Assistant_Review {
 		if ( Digitalisimo_AI_Assistant_Tools::card_secret( $key ) || Digitalisimo_AI_Assistant_Tools::card_secret( $k ) || preg_match( self::SECRET_WORDS, $k ) ) {
 			return 'secret';
 		}
+		// Los menús y el nombre del sitio de las herramientas propias (digitalisimo-ia/menus, site-identity, site-profile).
+		if ( '' !== self::$tool && in_array( $k, self::OWN_READABLE[ self::$tool ], true ) ) {
+			return 'plain';
+		}
 		// El nombre del sitio y el nombre o título de algo que no es una persona: sin la regla de nombres propios.
 		if ( preg_match( '/^(blogname|site_?name|site_?title|sitename|nombre_del_sitio|nombre_sitio|titulo_del_sitio)$/', $k ) || ( 'thing' === $context && preg_match( '/^(name|nombre|title|titulo|post_title|label|rendered|raw|menu_name|product_name|term_name)$/', $k ) ) ) {
 			return 'plain';
@@ -1147,12 +1183,19 @@ final class Digitalisimo_AI_Assistant_Review {
 
 	/** Algo que claramente no es una persona: plugin, menú o su elemento, producto, entrada o página, término. */
 	private static function is_thing_object( array $value ) {
-		foreach ( array( 'version', 'plugin', 'taxonomy', 'term_id', 'term_taxonomy_id', 'menu_id', 'menu_item_parent', 'menu_order', 'object_id', 'post_type', 'post_status', 'post_parent', 'sku', 'price', 'regular_price', 'sale_price', 'stock_status', 'permalink', 'product_id', 'variation_id', 'guid', 'template' ) as $marker ) {
+		// Con su tipo: sólo los conocidos (un tipo propio, como `lead`, o un adjunto pueden ser de una persona).
+		if ( isset( $value['post_type'] ) && is_string( $value['post_type'] ) ) {
+			return in_array( strtolower( $value['post_type'] ), self::THING_TYPES, true );
+		}
+		foreach ( array( 'version', 'plugin', 'taxonomy', 'term_id', 'term_taxonomy_id', 'menu_id', 'menu_item_parent', 'sku', 'price', 'regular_price', 'sale_price', 'stock_status', 'product_id', 'variation_id' ) as $marker ) {
 			if ( array_key_exists( $marker, $value ) ) {
 				return true;
 			}
 		}
-		return array_key_exists( 'slug', $value ) && ( array_key_exists( 'status', $value ) || array_key_exists( 'items', $value ) );
+		if ( isset( $value['type'] ) && is_string( $value['type'] ) && ( isset( $value['slug'] ) || isset( $value['status'] ) || isset( $value['id'] ) ) ) {
+			return in_array( strtolower( $value['type'] ), self::THING_TYPES, true );
+		}
+		return array_key_exists( 'slug', $value ) && array_key_exists( 'items', $value );
 	}
 
 	/** «Juan Martínez López» → «J. M. L.» (sin «de», «del», «la»…). */

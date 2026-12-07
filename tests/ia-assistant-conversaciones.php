@@ -25,8 +25,10 @@
  *       título sin correo a medias, list/stats en la bitácora, falla cerrada, caché de meta y from/to en la consulta.
  *   R15 segunda revisión: la regla sale del nombre original del dato, nombres junto a números, plugins, menús,
  *       productos y entradas legibles, «clave:» con versión, residuales baratos y documentación honesta.
+ *   R16 ajuste final: títulos sólo de tipos conocidos, modelo sin ordinales ni unidades, más etiquetas, menús y nombre
+ *       del sitio de las herramientas propias.
  * R1–R8 fallan con el código de main 25c87c7d (IA Tools 1.0.100); R9, con d3337fdc; R10–R14 y los R7 de list/stats,
- * con 1f62b839; R15, con 440d94e1. Uso: php tests/ia-assistant-conversaciones.php
+ * con 1f62b839; R15, con 440d94e1; R16, con b1bbb7ca. Uso: php tests/ia-assistant-conversaciones.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
 $root = dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/';
@@ -672,5 +674,67 @@ check( false === strpos( $full, 'Zacar' ) && false === strpos( $full, 'Tlacotalp
 $def15 = (string) ( $ability() ? $ability()->args['description'] : '' );
 check( false !== stripos( $def15, 'de más' ) && false !== stripos( $def15, 'minúsculas' ), 'R15: la descripción dice con honestidad qué se tapa de más y qué puede escaparse' );
 check( false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/docs/ASSISTANT.md' ), 'una sola palabra' ), 'R15: y la documentación también' );
+
+/* ---------------- R16: ajuste final antes de publicar (2026-12-06) ---------------- */
+// a) El título sólo se lee en tipos conocidos; en tipos propios desconocidos y en adjuntos, la regla de nombres.
+$types = class_exists( $R ) ? $R::mask_deep(
+	array(
+		'lead'      => array( 'id' => 7, 'post_type' => 'lead', 'post_status' => 'private', 'post_title' => 'Juan Pérez García' ),
+		'adjunto'   => array( 'id' => 8, 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_title' => 'Foto De Ana López' ),
+		'rest_lead' => array( 'id' => 9, 'type' => 'lead', 'slug' => 'juan', 'status' => 'publish', 'title' => array( 'rendered' => 'Juan Pérez García' ) ),
+		'pagina'    => array( 'id' => 10, 'type' => 'page', 'slug' => 'servicios', 'status' => 'publish', 'title' => array( 'rendered' => 'Nuestros Servicios Profesionales' ) ),
+		'plantilla' => array( 'id' => 11, 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => 'Plantilla Hero Principal' ),
+		'variacion' => array( 'id' => 12, 'post_type' => 'product_variation', 'post_title' => 'Taladro Bosch Profesional Azul' ),
+	)
+) : array();
+check( ! preg_match( '/Juan|Pérez|Ana|López/u', $json( array( $types['lead'] ?? null, $types['adjunto'] ?? null, $types['rest_lead'] ?? null ) ) ), 'R16: un tipo propio desconocido y un adjunto llevan la regla de nombres: ' . $json( $types ) );
+foreach ( array( 'página' => array( $types['pagina']['title']['rendered'] ?? null, 'Nuestros Servicios Profesionales' ), 'plantilla' => array( $types['plantilla']['post_title'] ?? null, 'Plantilla Hero Principal' ), 'variación' => array( $types['variacion']['post_title'] ?? null, 'Taladro Bosch Profesional Azul' ) ) as $name => $pair ) {
+	check( $pair[1] === $pair[0], 'R16: se lee el título de ' . $name . ': ' . $json( $pair[0] ) );
+}
+// b) La excepción de modelo: no ordinales, horas, unidades ni «4B».
+foreach ( array( 'Juan Pérez García 2do piso', 'Cita de María López 10am', 'Envío a Ana López 5kg', 'Depto 4B Juan Pérez García', 'Juan Pérez García 3er aviso' ) as $text ) {
+	$out = $mask( $text );
+	check( ! preg_match( '/Juan|Pérez|María|López|Ana /u', $out ), 'R16: junto a un ordinal, una hora o una unidad, el nombre se enmascara: «' . $out . '»' );
+}
+foreach ( array( 'Tarjeta RTX4090 Gigabyte Aorus', 'Lijadora Makita X200 nueva', 'Taladro Bosch 500W' ) as $text ) {
+	check( $text === $mask( $text ), 'R16: un modelo sigue siendo producto: «' . $mask( $text ) . '»' );
+}
+// c) Más etiquetas de dirección y de persona.
+$labels = class_exists( $R ) ? $R::mask_deep(
+	array(
+		'C.P.'                => '95461',
+		'Cd.'                 => 'Cosamaloapan',
+		'Fracc.'              => 'Los Pinos Altos',
+		'Entre calles'        => 'Olmo y Fresno',
+		'No. Exterior'        => '77B',
+		'No. Interior'        => '9C',
+		'Núm.'                => '123A',
+		'Población'           => 'Tlalixcoyan',
+		'Delegación'          => 'Coyoacan',
+		'Municipio'           => 'Alvarado',
+		'Responsable'         => 'Zacarías Quintanilla',
+		'Dueño'               => 'Zacarías Quintanilla',
+		'Beneficiario'        => 'Zacarías Quintanilla',
+		'Representante Legal' => 'Zacarías Quintanilla',
+	)
+) : array();
+foreach ( array( '95461', 'Cosamaloapan', 'Pinos', 'Olmo', '77B', '9C', '123A', 'Tlalixcoyan', 'Coyoacan', 'Alvarado', 'Zacarías', 'Quintanilla' ) as $secret ) {
+	check( false === strpos( $json( $labels ), $secret ), 'R16: con la etiqueta, «' . $secret . '» no sale en claro: ' . $json( $labels ) );
+}
+check( 'Z. Q.' === ( $labels['Representante Legal'] ?? null ) && array_key_exists( 'C.P.', $labels ), 'R16: las personas con iniciales y la etiqueta tal cual: ' . $json( $labels ) );
+// d) Los menús y el nombre del sitio de las herramientas propias se leen; los mismos datos de otra herramienta, no.
+$res = null;
+if ( class_exists( $R ) ) {
+	$res = new ReflectionMethod( $R, 'result' );
+	if ( PHP_VERSION_ID < 80100 ) $res->setAccessible( true );
+}
+$menus16 = array( 'menus' => array( array( 'nombre' => 'Menú Principal Superior', 'se_ve_en' => 'Arriba Del Sitio', 'elementos' => array( array( 'texto' => 'Nuestros Servicios Profesionales', 'lleva_a' => 'la página Nuestros Servicios Profesionales' ) ) ) ) );
+$profile16 = array( 'nombre' => 'Ferretería Hernández Ruiz', 'nombre_del_sitio' => 'Ferretería Hernández Ruiz', 'ciudad' => 'Tlacotalpan', 'telefono' => '2299998877' );
+$own_menu  = $res ? (string) $res->invoke( null, Digitalisimo_AI_Assistant_Tools::as_data( 'digitalisimo-ia/menus', array( 'status' => 'ok', 'data' => $menus16 ) ) ) : '';
+$own_prof  = $res ? (string) $res->invoke( null, Digitalisimo_AI_Assistant_Tools::as_data( 'digitalisimo-ia/site-profile', array( 'status' => 'ok', 'data' => $profile16 ) ) ) : '';
+$other     = $res ? (string) $res->invoke( null, Digitalisimo_AI_Assistant_Tools::as_data( 'digitalisimo-woo/orders', array( 'status' => 'ok', 'data' => array( 'nombre' => 'Ferretería Hernández Ruiz', 'texto' => 'Zacarías Quintanilla' ) ) ) ) : '';
+check( false !== strpos( $own_menu, 'Menú Principal Superior' ) && false !== strpos( $own_menu, '"texto":"Nuestros Servicios Profesionales"' ), 'R16: el menú de digitalisimo-ia/menus se lee: ' . $own_menu );
+check( false !== strpos( $own_prof, '"nombre":"Ferretería Hernández Ruiz"' ) && false === strpos( $own_prof, 'Tlacotalpan' ) && false === strpos( $own_prof, '2299998877' ), 'R16: el nombre del sitio de site-profile se lee; su ciudad y teléfono no: ' . $own_prof );
+check( false === strpos( $other, 'Hernández' ) && false === strpos( $other, 'Quintanilla' ), 'R16: los mismos datos en otra herramienta siguen con la regla de nombres: ' . $other );
 
 echo "ia-assistant-conversaciones: $checks comprobaciones OK\n";
