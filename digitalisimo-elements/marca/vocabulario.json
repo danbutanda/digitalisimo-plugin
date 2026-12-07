@@ -1,6 +1,6 @@
 {
 	"descripcion": "Generado por scripts/marca-vocabulario.mjs: forma transformada → original de las cadenas de tipo identificador con «elementor» del JS del paquete (D-12). No se edita a mano.",
-	"huella": "b4edce3d5b3636b41188b4b54ffad8b70398c6352115af5a41e36c06077e5879",
+	"huella": "e6d0818dd702df3c2fa3f5f6ad27abebe669a03a7f63a59683197d2616b6d906",
 	"choques": [
 		"digitalisimo_ ← elementor_ (nombre propio)"
 	],
