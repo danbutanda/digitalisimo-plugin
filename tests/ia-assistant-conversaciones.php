@@ -19,7 +19,12 @@
  *   R9  nombres y direcciones de clientes (D-0070): por el nombre del dato (nombres con su inicial, direcciones, ciudad,
  *       código postal, empresa, nota del cliente e IP tapados) y en el texto libre (calle con número, «Col.», «C.P.»);
  *       los nombres de productos, páginas y entradas no cambian.
- * R1–R8 fallan con el código de main 25c87c7d (IA Tools 1.0.100); R9, con d3337fdc. Uso: php tests/ia-assistant-conversaciones.php
+ *   R10–R14 fugas de la revisión crítica (2026-12-06): resultados de más de 12 000 bytes y resúmenes (JSON en texto,
+ *       también recortado), claves en español, con acentos, etiquetas de formulario, listas, meta_data y `_billing_*`,
+ *       nombres en el texto libre, formatos que esquivaban (NBSP, %40, arroba, RFC con guiones, CVV, nacimiento, IPv6),
+ *       título sin correo a medias, list/stats en la bitácora, falla cerrada, caché de meta y from/to en la consulta.
+ * R1–R8 fallan con el código de main 25c87c7d (IA Tools 1.0.100); R9, con d3337fdc; R10–R14 y los R7 de list/stats,
+ * con 1f62b839. Uso: php tests/ia-assistant-conversaciones.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
 $root = dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/';
@@ -265,18 +270,25 @@ $deep = class_exists( $R ) ? $R::mask_deep( array( 'billing' => array( 'phone' =
 check( '••••4567' === ( $deep['billing']['phone'] ?? '' ) && 'x***@y***.com' === ( $deep['billing']['email'] ?? '' ) && '••••9876' === ( $deep['account_number'] ?? '' ) && '******' === ( $deep['api_key'] ?? '' ) && 4512 === ( $deep['order_id'] ?? null ), 'R6: por el nombre del dato: ' . $json( $deep ) );
 
 /* ---------------- R7: bitácora ---------------- */
-$entries = array_values( (array) get_option( $Wlog::OPTION, array() ) );
+$entries = array_values( array_filter( (array) get_option( $Wlog::OPTION, array() ), function ( $e ) { return 'read' === ( $e['action'] ?? '' ); } ) );
 // Dos lecturas de B en R3 (entera y un tramo): dos entradas; los intentos con error no se anotan.
 check( 2 === count( $entries ) && $entries[0]['object'] === $entries[1]['object'] && CONV === ( $entries[0]['ability'] ?? '' ) && 'read' === ( $entries[0]['action'] ?? '' ) && $b['id'] === (int) ( $entries[0]['object']['id'] ?? 0 ) && 1 === (int) ( $entries[0]['user'] ?? 0 ) && 'ok' === ( $entries[0]['result'] ?? '' ), 'R7: la lectura de una conversación ajena queda en la bitácora (quién y cuál): ' . $json( $entries ) );
 $GLOBALS['options'][ $Wlog::OPTION ] = array();
 $run( array( 'action' => 'read', 'id' => $a['id'] ) );
 check( array() === array_values( (array) get_option( $Wlog::OPTION, array() ) ), 'R7: leer una conversación propia no se anota' );
-$run( array( 'action' => 'list' ) );
-$run( array( 'action' => 'stats' ) );
+$run( array( 'action' => 'list', 'user' => 1 ) );
+$run( array( 'action' => 'stats', 'user' => 1 ) );
 $GLOBALS['user'] = 2;
 $run( array( 'action' => 'read', 'id' => $b['id'] ) );
+$run( array( 'action' => 'list' ) );
 $GLOBALS['user'] = 1;
-check( array() === array_values( (array) get_option( $Wlog::OPTION, array() ) ), 'R7: ni list, ni stats, ni un intento sin permiso se anotan como lectura' );
+check( array() === array_values( (array) get_option( $Wlog::OPTION, array() ) ), 'R7: ni list ni stats de las propias, ni un intento sin permiso, se anotan' );
+// list y stats que abarcan conversaciones ajenas sí: una entrada por llamada, con el conteo y sin textos.
+$run( array( 'action' => 'list' ) );
+$run( array( 'action' => 'stats', 'with' => array( 'errors' ) ) );
+$entries = array_values( (array) get_option( $Wlog::OPTION, array() ) );
+check( 2 === count( $entries ) && 'list' === ( $entries[0]['action'] ?? '' ) && 'stats' === ( $entries[1]['action'] ?? '' ) && CONV === ( $entries[0]['ability'] ?? '' ) && 1 === (int) ( $entries[0]['user'] ?? 0 ), 'R7: list y stats de conversaciones ajenas quedan en la bitácora: ' . $json( $entries ) );
+check( (bool) preg_match( '/^ok\b.*\b1\b/', (string) ( $entries[0]['result'] ?? '' ) ) && false === strpos( $json( $entries ), 'correo' ) && false === strpos( $json( $entries ), 'Revisa' ), 'R7: con el conteo de conversaciones ajenas y sin textos: ' . $json( $entries ) );
 
 /* ---------------- R8: el aviso ---------------- */
 $ui = file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/assets/assistant/assistant.js' );
@@ -394,5 +406,181 @@ foreach ( array( 'Juan', 'Martínez', 'Ferretería', 'Juárez', 'Saltillo', '250
 	check( false === strpos( $raw9, $secret ), 'R9: read no devuelve «' . $secret . '» en claro' );
 }
 check( false !== strpos( $raw9, 'Taladro Bosch 500W' ), 'R9: read conserva el nombre del producto' );
+
+/* ---------------- R10: fugas que encontró la revisión crítica (2026-12-06) ---------------- */
+// Datos ficticios. 1) Un resultado de más de 12 000 bytes: `datos` se guarda como JSON en texto, recortado.
+$many = array();
+for ( $i = 0; $i < 60; $i++ ) {
+	$many[] = array( 'id' => 7000 + $i, 'billing' => array( 'first_name' => 'Zacarías', 'last_name' => 'Quintanilla Ybarra', 'company' => 'Abarrotes Quintanilla', 'address_1' => 'Manzana 4 Lote 9', 'city' => 'Tlacotalpan', 'postcode' => '95460', 'country' => 'MX' ), 'customer_note' => 'Tocar el timbre azul', 'total' => '150.00' );
+}
+$huge = Digitalisimo_AI_Assistant_Tools::as_data( 'digitalisimo-woo/orders', array( 'status' => 'ok', 'data' => array( 'orders' => $many ) ) );
+check( is_string( json_decode( $huge, true )['datos'] ?? null ), 'R10: as_data guarda `datos` como texto cuando no cabe (el caso de la fuga)' );
+$d = $H::create( 2, 'Revisa los pedidos' );
+$d['messages'] = array(
+	$msg( 'user', array( 'text' => 'Revisa los pedidos' ), $day( '2026-12-06' ) ),
+	$msg( 'assistant', array( 'text' => 'Los reviso.', 'calls' => array( array( 'id' => 'd1', 'ability' => 'digitalisimo-woo/orders', 'input' => array( 'action' => 'list', 'first_name' => 'Zacarías', 'billing' => array( 'city' => 'Tlacotalpan' ) ), 'sig' => '' ) ), 'provider' => 'anthropic', 'model' => 'claude-sonnet-5-5' ), $day( '2026-12-06' ) + 1 ),
+	// 4) El resumen de la llamada es el JSON de su entrada (recortado a 300 caracteres).
+	$msg( 'tool', array( 'call' => 'd1', 'ability' => 'digitalisimo-woo/orders', 'label' => 'Pedidos de Zacarías Quintanilla', 'kind' => 'read', 'status' => 'ok', 'summary' => Digitalisimo_AI_Assistant_Tools::summary( array( 'action' => 'list', 'first_name' => 'Zacarías', 'billing' => array( 'city' => 'Tlacotalpan', 'postcode' => '95460' ), 'note' => str_repeat( 'x', 260 ), 'last_name' => 'Quintanilla' ) ), 'detail' => '', 'content' => $huge ), $day( '2026-12-06' ) + 2 ),
+);
+$H::save( $d );
+$read10 = $run( array( 'action' => 'read', 'id' => $d['id'] ) );
+$raw10  = $json( $read10 );
+foreach ( array( 'Zacarías', 'Quintanilla', 'Ybarra', 'Abarrotes', 'Manzana 4', 'Tlacotalpan', '95460', 'timbre' ) as $secret ) {
+	check( false === strpos( $raw10, $secret ), 'R10: read de un resultado grande y del resumen no devuelve «' . $secret . '» en claro' );
+}
+$tool10 = array_values( array_filter( (array) ( $read10['messages'] ?? array() ), function ( $m ) { return 'herramienta' === ( $m['role'] ?? '' ); } ) )[0] ?? array();
+check( false !== strpos( (string) ( $tool10['result'] ?? '' ), 'Z.' ) && false !== strpos( (string) ( $tool10['result'] ?? '' ), '150.00' ), 'R10: el resultado grande conserva lo que no es personal y deja las iniciales: ' . substr( (string) ( $tool10['result'] ?? '' ), 0, 300 ) );
+check( false !== strpos( (string) ( $tool10['summary'] ?? '' ), 'list' ), 'R10: el resumen conserva la acción: ' . ( $tool10['summary'] ?? '' ) );
+// JSON cortado a media cadena, con y sin contexto.
+foreach ( array(
+	'{"orders":[{"billing":{"first_name":"Zacarías","city":"Tlacotal',
+	'{"orders":[{"id":1,"customer_note":"Tocar el timbre azul","billing":{"address_1":"Manzana 4 Lote 9","postcode":"9546',
+	'"first_name":"Zacarías","company":"Abarrotes Quintanilla"}]…',
+) as $cut ) {
+	$masked = class_exists( $R ) ? $R::mask_deep( array( 'datos' => $cut ) )['datos'] : $cut;
+	check( ! preg_match( '/Zacar|Tlacotal|timbre|Manzana|9546|Abarrotes/u', (string) $masked ), 'R10: JSON recortado, enmascarado por clave: ' . $masked );
+}
+
+// 2) y 3) Claves en español, propias, con acentos, etiquetas de formularios, listas y meta_data.
+$keys = class_exists( $R ) ? $R::mask_deep(
+	array(
+		'nombre'               => 'Zacarías Quintanilla',
+		'usuario'              => 'zquintanilla',
+		'autor'                => 'Zacarías Quintanilla',
+		'author'               => 'Zacarías Quintanilla',
+		'author_id'            => 12,
+		'reviewer'             => 'Zacarías Quintanilla',
+		'customer'             => 'Zacarías Quintanilla',
+		'cliente'              => 'Zacarías Quintanilla',
+		'titular'              => 'Zacarías Quintanilla',
+		'contacto'             => 'Zacarías Quintanilla',
+		'login'                => 'zquintanilla',
+		'Tu nombre completo'   => 'Zacarías Quintanilla',
+		'Apellido'             => 'Quintanilla',
+		'Empresa'              => 'Abarrotes Quintanilla',
+		'Dirección'            => 'Manzana 4 Lote 9',
+		'Teléfono'             => '22-9',
+		'Código Postal'        => '95460',
+		'Correo electrónico'   => 'zq@ejemplo.mx',
+		'Fecha de nacimiento'  => '1985-03-05',
+		'RFC'                  => 'QUZA8501',
+		'customers'            => array( 'Zacarías Quintanilla', 'Rosa Ybarra' ),
+		'_shipping_first_name' => 'Zacarías',
+		'_billing_address_1'   => 'Manzana 4 Lote 9',
+		'_billing_country'     => 'MX',
+		'users'                => array( array( 'id' => 5, 'email' => 'zq@ejemplo.mx', 'slug' => 'zquintanilla', 'description' => 'Vivo en Tlacotalpan', 'roles' => array( 'customer' ) ) ),
+		'meta_data'            => array( array( 'id' => 1, 'key' => '_billing_rfc', 'value' => 'QUZA850101AB1' ), array( 'id' => 2, 'key' => 'Nombre del titular', 'value' => 'Zacarías Quintanilla' ), array( 'id' => 3, 'key' => 'color_favorito', 'value' => 'azul' ), array( 'id' => 4, 'key' => 'nota', 'value' => 'escribir a zq@ejemplo.mx' ) ),
+		'zq@ejemplo.mx'        => 'correo como clave',
+		'8441234567'           => 'teléfono como clave',
+		'page'                 => array( 'name' => 'contacto', 'title' => 'Contacto' ),
+		'product_name'         => 'Taladro Bosch 500W',
+		'estado'               => 'ok',
+	)
+) : array();
+$raw11 = $json( $keys );
+foreach ( array( 'Zacarías', 'Quintanilla', 'zquintanilla', 'Abarrotes', 'Manzana', '22-9', '95460', 'zq@ejemplo', '1985-03-05', 'QUZA', 'Rosa Ybarra', 'Tlacotalpan', '8441234567' ) as $secret ) {
+	check( false === strpos( $raw11, $secret ), 'R11: mask_deep no deja «' . $secret . '» en claro: ' . $raw11 );
+}
+$keep11 = array(
+	'nombre con iniciales'      => array( $keys['nombre'] ?? null, 'Z. Q.' ),
+	'etiqueta con iniciales'    => array( $keys['Tu nombre completo'] ?? null, 'Z. Q.' ),
+	'lista de clientes'         => array( $keys['customers'] ?? null, array( 'Z. Q.', 'R. Y.' ) ),
+	'ID de autor'               => array( $keys['author_id'] ?? null, 12 ),
+	'país con prefijo _billing' => array( $keys['_billing_country'] ?? null, 'MX' ),
+	'meta: la clave se queda'   => array( $keys['meta_data'][1]['key'] ?? null, 'Nombre del titular' ),
+	'meta: clave _billing_rfc'  => array( $keys['meta_data'][0]['key'] ?? null, '_billing_rfc' ),
+	'meta no personal'          => array( $keys['meta_data'][2]['value'] ?? null, 'azul' ),
+	'meta con correo en texto'  => array( $keys['meta_data'][3]['value'] ?? null, 'escribir a z***@e***.mx' ),
+	'rol del usuario'           => array( $keys['users'][0]['roles'] ?? null, array( 'customer' ) ),
+	'nombre de la página'       => array( $keys['page']['name'] ?? null, 'contacto' ),
+	'nombre del producto'       => array( $keys['product_name'] ?? null, 'Taladro Bosch 500W' ),
+	'estado'                    => array( $keys['estado'] ?? null, 'ok' ),
+	'valor junto al correo-clave' => array( $keys['z***@e***.mx'] ?? null, 'correo como clave' ),
+);
+foreach ( $keep11 as $name => $pair ) {
+	check( $pair[1] === $pair[0], 'R11: ' . $name . ': ' . $json( $pair[0] ) . ' (se esperaba ' . $json( $pair[1] ) . ')' );
+}
+
+// 5) y 6) En el texto libre.
+$text12 = array(
+	'nombre completo'          => array( 'Atiende a Juan Pérez García mañana', 'Atiende a J. P. G. mañana' ),
+	'nombre al inicio'         => array( 'María López compró dos', 'M. L. compró dos' ),
+	'nombre con partículas'    => array( 'Hola Zacarías Quintanilla de la Vega, ¿cómo estás?', 'Hola Z. Q. V., ¿cómo estás?' ),
+	'nombre con ñ'             => array( 'Lo pidió Íñigo Muñoz ayer', 'Lo pidió Í. M. ayer' ),
+	'teléfono con NBSP'        => array( "Tel. 844\u{00A0}123\u{00A0}4567", 'Tel. ••••4567' ),
+	'teléfono con espacios'    => array( 'Llama al 844   123   4567', 'Llama al ••••4567' ),
+	'teléfono con guion largo' => array( 'Llama al 844—123—4567', 'Llama al ••••4567' ),
+	'teléfono pegado'          => array( 'cel8441234567', 'cel••••4567' ),
+	'teléfono y dos puntos'    => array( 'Llámame al 8441234567: gracias', 'Llámame al ••••4567: gracias' ),
+	'teléfono de 7 dígitos'    => array( 'Marca al 5512345 hoy', 'Marca al ••••2345 hoy' ),
+	'correo con %40'           => array( 'zaca%40correo.mx', 'z***@c***.mx' ),
+	'correo con &#64;'         => array( 'zaca&#64;correo.mx', 'z***@c***.mx' ),
+	'correo con &amp;#64;'     => array( 'zaca&amp;#64;correo.mx', 'z***@c***.mx' ),
+	'correo con (arroba)'      => array( 'zaca (arroba) correo.mx', 'z***@c***.mx' ),
+	'correo con arroba'        => array( 'escribe a zaca arroba correo.mx', 'escribe a z***@c***.mx' ),
+	'correo con ñ y acentos'   => array( 'ñoño.pérez@correo.mx', 'ñ***@c***.mx' ),
+	'RFC con guiones'          => array( 'RFC QUZA-850101-AB1', 'RFC ••••AB1' ),
+	'RFC con espacios'         => array( 'RFC QUZA 850101 AB1', 'RFC ••••AB1' ),
+	'CURP con guiones'         => array( 'CURP QUZA-850101-HVZNBC09', 'CURP ••••C09' ),
+	'contraseña es (palabra)'  => array( 'la contraseña es perroazul', 'la contraseña es ******' ),
+	'contraseña: frase'        => array( 'contraseña: perro azul feliz. Gracias', 'contraseña: ******. Gracias' ),
+	'pwd:'                     => array( 'pwd: gatito', 'pwd: ******' ),
+	'pass:'                    => array( 'pass: gatito', 'pass: ******' ),
+	'CVV'                      => array( 'CVV 123', 'CVV ******' ),
+	'vencimiento'              => array( 'la tarjeta vence 08/29', 'la tarjeta vence ••••' ),
+	'nacimiento'               => array( 'nací el 05/03/1985', 'nací el ••••' ),
+	'fecha de nacimiento ISO'  => array( 'fecha de nacimiento: 1985-03-05', 'fecha de nacimiento: ••••' ),
+	'IPv6'                     => array( 'desde 2001:db8:85a3::8a2e:370:7334 entró', 'desde •••• entró' ),
+);
+foreach ( $text12 as $name => $case ) {
+	check( $case[1] === $mask( $case[0] ), 'R12: ' . $name . ': «' . $mask( $case[0] ) . '» (se esperaba «' . $case[1] . '»)' );
+}
+foreach ( array( 'Instala WooCommerce y Elementor', 'Conecta Mercado Pago con Google', 'Escribe Rosa', 'Abre DIGITALÍSIMO Elements', 'La contraseña es incorrecta', 'Taladro Bosch 500W', 'El 06/12/2026 a las 15:00', '2026-12-06 10:30:00', 'Usa la página Mi Cuenta' ) as $text ) {
+	check( $text === $mask( $text ), 'R12: no cambia «' . $mask( $text ) . '»' );
+}
+// El título de list: se enmascara el texto completo y luego se recorta (un correo cortado no queda a medias).
+$e = $H::create( 1, 'Pon el correo de mi cliente en el pie: zacarias.quintanilla@ejemplo.com.mx por favor' );
+$e['messages'] = array( $msg( 'user', array( 'text' => 'Pon el correo de mi cliente en el pie: zacarias.quintanilla@ejemplo.com.mx por favor' ), $day( '2026-12-06' ) ) );
+$H::save( $e );
+$list13 = $run( array( 'action' => 'list', 'user' => 1 ) );
+$title13 = '';
+foreach ( (array) ( $list13['conversations'] ?? array() ) as $item ) {
+	if ( (int) $item['id'] === $e['id'] ) {
+		$title13 = (string) $item['title'];
+	}
+}
+check( '' !== $title13 && false === stripos( $title13, 'zacarias' ) && false === stripos( $title13, 'quintanil' ) && mb_strlen( $title13, 'UTF-8' ) <= 60, 'R12: el título no deja un correo a medias: «' . $title13 . '»' );
+// Correos o teléfonos como claves en lo que devuelve read: claves con forma de número largo también.
+$num = class_exists( $R ) ? $R::mask_deep( array( 8441234567 => 'x', 0 => 'y' ) ) : array();
+check( false === strpos( $json( $num ), '8441234567' ), 'R12: un teléfono como clave numérica no sale en claro: ' . $json( $num ) );
+
+// 9) Falla cerrada: si una expresión regular falla, el texto no sale.
+$limit = ini_get( 'pcre.backtrack_limit' );
+$jit   = ini_get( 'pcre.jit' );
+ini_set( 'pcre.jit', '0' );
+ini_set( 'pcre.backtrack_limit', '1' );
+$closed = $mask( 'Escríbeme a juan.perez@gmail.com o al 844 123 4567, soy Juan Pérez' );
+ini_set( 'pcre.backtrack_limit', (string) $limit );
+ini_set( 'pcre.jit', (string) $jit );
+check( false === strpos( $closed, 'juan' ) && false === strpos( $closed, '844' ) && false === strpos( $closed, 'Pérez' ), 'R13: si la expresión regular falla, no sale el texto (falla cerrada): «' . $closed . '»' );
+
+// 10) list con `with` y stats no acumulan en memoria los datos de todas las conversaciones.
+$GLOBALS['cache_deleted'] = array();
+$run( array( 'action' => 'stats' ) );
+$cleared = array_filter( (array) $GLOBALS['cache_deleted'], function ( $c ) { return 'post_meta' === ( $c[1] ?? '' ); } );
+check( count( $cleared ) >= 4, 'R14: stats limpia la caché de meta de cada conversación revisada: ' . $json( $GLOBALS['cache_deleted'] ) );
+$GLOBALS['cache_deleted'] = array();
+$run( array( 'action' => 'list', 'with' => array( 'errors' ) ) );
+$cleared = array_filter( (array) $GLOBALS['cache_deleted'], function ( $c ) { return 'post_meta' === ( $c[1] ?? '' ); } );
+check( count( $cleared ) >= 4, 'R14: list con `with` también' );
+// Menor: from/to van en la consulta, antes del tope de MAX_SCAN.
+$args = array();
+if ( class_exists( $R ) && method_exists( $R, 'query_args' ) ) {
+	$q    = new ReflectionMethod( $R, 'query_args' );
+	if ( PHP_VERSION_ID < 80100 ) $q->setAccessible( true );
+	$args = $q->invoke( null, array( 'from' => '2026-12-01', 'to' => '2026-12-05', 'user' => 2 ) );
+}
+$dq = $json( $args['date_query'] ?? null );
+check( false !== strpos( $dq, 'post_modified_gmt' ) && false !== strpos( $dq, 'post_date_gmt' ) && false !== strpos( $dq, '2026-12-01' ) && 2 === (int) ( $args['author'] ?? 0 ), 'R14: from/to van en la consulta (date_query) antes del tope: ' . $json( $args ) );
 
 echo "ia-assistant-conversaciones: $checks comprobaciones OK\n";

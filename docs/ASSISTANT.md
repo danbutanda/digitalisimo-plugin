@@ -284,7 +284,14 @@ nombres de personas con su inicial (`J. M.`: `first_name`, `last_name`, `display
 `billing_*`/`shipping_*` de nombre y `name` dentro de un cliente, usuario, autor o dirección) y direcciones tapadas
 (`••••`: calle, interior, colonia, ciudad, código postal, empresa, nota del cliente e IP, sin importar el valor; país y
 estado quedan); en el texto libre, calle con número, «Col.» y «C.P.». Los nombres de productos, páginas y entradas no
-cambian. Cada `read` de una conversación ajena queda en la bitácora del MCP (quién y cuál). El chat nunca la tiene
+cambian. Los nombres de datos se comparan sin acentos ni mayúsculas (también etiquetas de formulario como «Tu nombre
+completo», «Dirección» o «Código Postal», claves en español como `nombre`, `usuario`, `cliente`, `titular`, y
+`_billing_*`); `meta_data` tapa el valor de una clave personal; el JSON en texto (resultados de más de 12 000 bytes,
+resumen de cada llamada) se enmascara por clave aunque venga recortado; el texto libre convierte en iniciales dos o más
+palabras con mayúscula que no son del producto ni de WordPress (se acepta tapar de más) y reconoce teléfonos con NBSP o
+guiones largos, correos con `%40`, `&#64;` o «arroba», RFC y CURP con guiones, CVV, vencimientos, fechas de nacimiento
+e IPv6. Si una expresión regular falla, el texto sale como `••••`. Cada `read` de una conversación ajena queda en la
+bitácora del MCP (quién y cuál), y cada `list` o `stats` que abarca ajenas, con cuántas y sin textos. El chat nunca la tiene
 (`Digitalisimo_AI_Assistant_Tools::MCP_ONLY`) y las instrucciones del Asistente no cambian; la pantalla lo avisa al pie
 («Mientras el Asistente esté en pruebas, DIGITALÍSIMO puede revisar estas conversaciones para mejorarlo»). Cada
 respuesta del Asistente guarda desde ahora el modelo que la dio (`model`); las anteriores sólo tienen el proveedor.

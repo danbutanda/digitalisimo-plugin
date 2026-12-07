@@ -21,7 +21,9 @@ defined( 'ABSPATH' ) || exit;
  *   postal, empresa, nota del cliente e IP «••••» por el nombre del dato, y en el texto la calle con número, «Col.» y
  *   «C.P.». Los nombres de productos, páginas y entradas no cambian.
  * - Cada `read` de una conversación ajena queda en la bitácora del MCP de DIGITALÍSIMO Elements (quién leyó y cuál) y
- *   dispara `digitalisimo_ai_assistant_conversation_read`.
+ *   dispara `digitalisimo_ai_assistant_conversation_read`; cada `list` o `stats` que abarca conversaciones ajenas, una
+ *   entrada con cuántas (sin textos) y `digitalisimo_ai_assistant_conversations_scanned`.
+ * - El enmascarado falla cerrado: si una expresión regular falla, el texto sale como «••••».
  * - La pantalla del Asistente lo avisa al pie («Mientras el Asistente esté en pruebas…»).
  *
  * Las conversaciones se leen directo de su tipo interno (Digitalisimo_AI_Assistant_History::TYPE): sus capacidades
@@ -46,12 +48,24 @@ final class Digitalisimo_AI_Assistant_Review {
 	const HIDDEN       = '******';
 	/** El Asistente dice que no puede (lo cuenta `cannot`). */
 	const CANNOT       = '/\bno\s+(?:puedo|pude|podré|podría|me\s+es\s+posible|es\s+posible|tengo\s+(?:acceso|forma|manera|permiso|la\s+herramienta|herramientas?|c[oó]mo)|cuento\s+con|est[aá]\s+a\s+mi\s+alcance)\b/iu';
-	/** Nombres de datos personales: su valor se enmascara aunque no tenga la forma (un teléfono guardado como número). */
+	/** Límite de memoria (fracción de memory_limit) al revisar muchas conversaciones: arriba de esto se corta. */
+	const MEMORY_SHARE = 0.7;
+	/*
+	 * Nombres de datos personales. Se comparan con el nombre NORMALIZADO (norm_key(): minúsculas, sin acentos, sin «_»
+	 * al inicio y con «_» en lugar de espacios y signos), así que «Dirección», «Código Postal» o «_billing_address_1»
+	 * también cuentan.
+	 */
 	/** Nombres de personas: van con sus iniciales («J. M.»), sin importar el valor. */
-	const NAME_KEYS     = '/^(first_name|last_name|full_name|display_name|nickname|user_login|user_nicename|username|author_name|comment_author|customer_name|apellidos?)$/';
+	const NAME_KEYS     = '/^(first_?name|last_?name|full_?name|display_name|nick_?name|user_login|user_nicename|user_?name|author_name|comment_author|customer_name|client_name|contact_name|given_name|family_name|middle_name|surname|apellidos?|nombres?|nombre_completo|users?|usuarios?|autor(es)?|authors?|reviewers?|reviewer_name|customers?|clientes?|titular(es)?|contactos?|login|buyers?|compradores?|recipients?|destinatarios?|senders?|remitentes?)$/u';
 	/** Direcciones y lo que lleva a una persona: se tapan enteros («••••»), sin importar el valor. */
-	const HIDE_KEYS     = '/^(address(_[12])?|street(_address)?|calle|n[uú]mero(_(exterior|interior))?|colonia|neighbou?rhood|direcci[oó]n|domicilio|city|ciudad|municipio|postcode|post_code|postal_code|zip|zip_code|cp|codigo_postal|c[oó]digo_postal|company|empresa|customer_note|note_from_customer|ip|ip_address|customer_ip_address|comment_author_ip|comment_author_url|user_agent|customer_user_agent)$/';
-	const PERSONAL_KEYS = '/(phone|tel[eé]fono|(^|[_-])tel($|[_-])|celular|mobile|whatsapp|clabe|cuenta|account|iban|(^|[_-])card($|[_-])|card[_-]?number|tarjeta|(^|[_-])rfc($|[_-])|curp|e-?mail|correo)/i';
+	const HIDE_KEYS     = '/(direcci|domicilio|(^|_)calle(_|$)|^numero(_(exterior|interior|ext|int))?$|colonia|neighbou?rhood|(^|_)ciudad|(^|_)city(_|$)|municipio|localidad|postal|postcode|post_code|(^|_)zip|(^|_)cp(_|$)|address|street|empresa|company|compania|razon_social|customer_note|note_from_customer|nota_del_cliente|nacimiento|birth|(^|_)dob(_|$)|(^|_)ip(_|$)|user_agent|comment_author_url|vencimiento|expir(y|ation)_date|(^|_)exp_(month|year)(_|$))/u';
+	const PERSONAL_KEYS = '/(phone|telefono|(^|_)tel(_|$)|(^|_)telf|celular|(^|_)cel(_|$)|movil|mobile|whats|clabe|cuenta|account|iban|(^|_)card(_|$)|card_?number|tarjeta|(^|_)rfc(_|$)|curp|(^|_)nss(_|$)|pasaporte|passport|(^|_)vat(_|$)|tax_id)/u';
+	/** Secretos por su nombre que la lista de la tarjeta no tiene (en español, abreviados o de tarjeta). */
+	const SECRET_WORDS  = '/(contrasen|password|passwd|(^|_)pwd(_|$)|(^|_)(nip|pin)(_|$)|(^|_)cvv\d?(_|$)|(^|_)cvc\d?(_|$)|(^|_)csc(_|$)|codigo_de_seguridad)/u';
+	/** Palabras de un nombre de dato que dicen que NO es de una persona («nombre del producto», «post_name»). */
+	const NOT_PERSON    = array( 'product', 'producto', 'productos', 'page', 'pagina', 'post', 'entrada', 'site', 'sitio', 'blog', 'file', 'archivo', 'template', 'plantilla', 'category', 'categoria', 'menu', 'store', 'tienda', 'shop', 'brand', 'marca', 'negocio', 'business', 'plugin', 'tema', 'theme', 'term', 'termino', 'etiqueta', 'tag', 'widget', 'field', 'campo', 'section', 'seccion', 'image', 'imagen', 'domain', 'dominio', 'host', 'attribute', 'atributo', 'variation', 'variacion', 'option', 'opcion', 'setting', 'ajuste', 'coupon', 'cupon', 'method', 'metodo', 'zone', 'zona', 'rate', 'tax', 'impuesto', 'class', 'clase', 'role', 'rol', 'event', 'evento', 'list', 'lista', 'form', 'formulario', 'app', 'ability', 'tool', 'herramienta', 'model', 'modelo', 'provider', 'proveedor', 'gateway', 'pasarela', 'bank', 'banco', 'country', 'pais', 'state', 'estado', 'meta', 'key', 'script', 'style', 'font', 'color', 'size', 'table', 'tabla', 'db', 'cookie', 'cron', 'hook', 'action', 'filter', 'block', 'bloque', 'element', 'elemento', 'document', 'documento', 'font', 'slug', 'service', 'servicio', 'plan', 'paquete' );
+	/** Palabras que dicen que un «name» es de una persona («first name», «your-name», «customer_name»). */
+	const PERSON_WORDS  = array( 'first', 'last', 'full', 'your', 'tu', 'su', 'customer', 'client', 'cliente', 'contact', 'contacto', 'user', 'usuario', 'author', 'autor', 'display', 'nick', 'sender', 'recipient', 'reviewer', 'buyer', 'member', 'holder', 'titular', 'given', 'family', 'middle', 'comment', 'person', 'persona', 'owner', 'billing', 'shipping', 'card' );
 
 	public static function register() {
 		if ( ! function_exists( 'wp_register_ability' ) || ( function_exists( 'wp_has_ability' ) && wp_has_ability( self::NAME ) ) ) {
@@ -63,7 +77,7 @@ final class Digitalisimo_AI_Assistant_Review {
 	public static function definition() {
 		return array(
 			'label'               => 'Conversaciones del Asistente IA (revisión de DIGITALÍSIMO)',
-			'description'         => 'Sólo para DIGITALÍSIMO mientras el Asistente IA está en pruebas: las conversaciones del Asistente de TODAS las personas de este sitio, para revisar cómo respondió y corregirlo. `list`: cada conversación con su título, el rol de quien chateó (nunca su correo ni su nombre; `user_id` sirve para filtrar), número de mensajes y turnos, fechas, modelo y banderas de lo que salió mal; filtros `from`/`to` (AAAA-MM-DD, hora del sitio), `user` y `with` (errors: falló una herramienta o hubo un aviso de error; cannot: el Asistente dijo «no puedo»; rejected: una tarjeta rechazada o sin respuesta; undone: un cambio deshecho; varias a la vez se cumplen todas), por páginas (`page`, `per_page` ≤ 100). `read` con `id`: la conversación completa (lo que dijo la persona, lo que respondió el Asistente, cada llamada a herramienta con su entrada, su resultado recortado y cada tarjeta: confirmada, rechazada, sin respuesta o caducada, más las que siguen esperando), por tramos (`offset`, `limit`). `stats`: totales del sitio con los mismos filtros (conversaciones, «no puedo», herramientas que fallaron, tarjetas rechazadas, cambios deshechos). Los datos personales salen enmascarados: correos (j***@g***.com), teléfonos, tarjetas, cuentas y CLABE (••••1234), RFC y CURP, contraseñas y claves (******); no intentes reconstruirlos ni copies el contenido fuera de la revisión. Cada `read` de una conversación ajena queda en la bitácora del MCP (quién leyó y cuál). Sólo lectura; exige administrar el sitio (en una red, también un superadministrador). El Asistente del chat no tiene esta herramienta.',
+			'description'         => 'Sólo para DIGITALÍSIMO mientras el Asistente IA está en pruebas: las conversaciones del Asistente de TODAS las personas de este sitio, para revisar cómo respondió y corregirlo. `list`: cada conversación con su título, el rol de quien chateó (nunca su correo ni su nombre; `user_id` sirve para filtrar), número de mensajes y turnos, fechas, modelo y banderas de lo que salió mal; filtros `from`/`to` (AAAA-MM-DD, hora del sitio), `user` y `with` (errors: falló una herramienta o hubo un aviso de error; cannot: el Asistente dijo «no puedo»; rejected: una tarjeta rechazada o sin respuesta; undone: un cambio deshecho; varias a la vez se cumplen todas), por páginas (`page`, `per_page` ≤ 100). `read` con `id`: la conversación completa (lo que dijo la persona, lo que respondió el Asistente, cada llamada a herramienta con su entrada, su resultado recortado y cada tarjeta: confirmada, rechazada, sin respuesta o caducada, más las que siguen esperando), por tramos (`offset`, `limit`). `stats`: totales del sitio con los mismos filtros (conversaciones, «no puedo», herramientas que fallaron, tarjetas rechazadas, cambios deshechos). Los datos personales salen enmascarados: correos (j***@g***.com), teléfonos, tarjetas, cuentas y CLABE (••••1234), RFC y CURP, contraseñas y claves (******); no intentes reconstruirlos ni copies el contenido fuera de la revisión. Cada `read` de una conversación ajena queda en la bitácora del MCP (quién leyó y cuál), y cada `list` o `stats` que abarca conversaciones ajenas también (cuántas, sin textos). Sólo lectura; exige administrar el sitio (en una red, también un superadministrador). El Asistente del chat no tiene esta herramienta.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
@@ -119,7 +133,10 @@ final class Digitalisimo_AI_Assistant_Review {
 			if ( is_wp_error( $found ) ) {
 				return $found;
 			}
-			return 'list' === $action ? self::listing( $found, $input ) : self::stats( $found, $input );
+			$out = 'list' === $action ? self::listing( $found, $input ) : self::stats( $found, $input );
+			self::audit_many( $action, (int) ( $out['_others'] ?? 0 ) );
+			unset( $out['_others'] );
+			return $out;
 		}
 		return new WP_Error( self::ERR . 'action', 'Acción desconocida: usa list, read o stats.', array( 'status' => 400 ) );
 	}
@@ -135,12 +152,8 @@ final class Digitalisimo_AI_Assistant_Review {
 		if ( is_wp_error( $range ) ) {
 			return $range;
 		}
-		$args = array( 'post_type' => Digitalisimo_AI_Assistant_History::TYPE, 'post_status' => 'private', 'orderby' => 'modified', 'order' => 'DESC', 'posts_per_page' => self::MAX_SCAN + 1, 'no_found_rows' => true, 'update_post_term_cache' => false, 'update_post_meta_cache' => false, 'suppress_filters' => true );
-		$user = absint( $input['user'] ?? 0 );
-		if ( $user ) {
-			$args['author'] = $user;
-		}
-		$posts     = (array) get_posts( $args );
+		$user      = absint( $input['user'] ?? 0 );
+		$posts     = (array) get_posts( self::query_args( $input ) );
 		$truncated = count( $posts ) > self::MAX_SCAN;
 		$out       = array();
 		foreach ( array_slice( $posts, 0, self::MAX_SCAN ) as $post ) {
@@ -164,15 +177,48 @@ final class Digitalisimo_AI_Assistant_Review {
 		return array( 'posts' => $out, 'truncated' => $truncated, 'from' => $range[2], 'to' => $range[3] );
 	}
 
+	/**
+	 * La consulta de find(): la persona y el rango de fechas van en la consulta (date_query), antes del tope de
+	 * MAX_SCAN, para que from/to sirvan de verdad para ver las conversaciones más antiguas.
+	 */
+	private static function query_args( array $input ) {
+		$args = array( 'post_type' => Digitalisimo_AI_Assistant_History::TYPE, 'post_status' => 'private', 'orderby' => 'modified', 'order' => 'DESC', 'posts_per_page' => self::MAX_SCAN + 1, 'no_found_rows' => true, 'update_post_term_cache' => false, 'update_post_meta_cache' => false, 'suppress_filters' => true );
+		$user = absint( $input['user'] ?? 0 );
+		if ( $user ) {
+			$args['author'] = $user;
+		}
+		$range = self::range( $input );
+		if ( ! is_wp_error( $range ) ) {
+			// Con actividad dentro del rango: siguió después de que empieza y empezó antes de que acabe.
+			$dates = array();
+			if ( $range[0] > 0 ) {
+				$dates[] = array( 'column' => 'post_modified_gmt', 'after' => gmdate( 'Y-m-d H:i:s', $range[0] ), 'inclusive' => true );
+			}
+			if ( $range[1] < PHP_INT_MAX ) {
+				$dates[] = array( 'column' => 'post_date_gmt', 'before' => gmdate( 'Y-m-d H:i:s', $range[1] ), 'inclusive' => true );
+			}
+			if ( $dates ) {
+				$args['date_query'] = array_merge( array( 'relation' => 'AND' ), $dates );
+			}
+		}
+		return $args;
+	}
+
 	private static function listing( array $found, array $input ) {
 		$with     = array_values( array_intersect( self::FLAGS, array_map( 'strval', (array) ( $input['with'] ?? array() ) ) ) );
 		$page     = max( 1, (int) ( $input['page'] ?? 1 ) );
 		$per_page = max( 1, min( self::MAX_PER_PAGE, (int) ( $input['per_page'] ?? self::PER_PAGE ) ) );
 		$posts    = $found['posts'];
 		$items    = array();
+		$reader   = (int) get_current_user_id();
 		if ( $with ) {
-			// Las banderas salen de los mensajes: se revisan todas las del rango (hasta MAX_SCAN).
+			// Las banderas salen de los mensajes: se revisan todas las del rango (hasta MAX_SCAN), una a la vez y sin
+			// guardar más que su resumen; si la memoria se acerca al tope, se corta y se avisa.
 			foreach ( $posts as $post ) {
+				if ( self::memory_tight() ) {
+					$found['truncated'] = true;
+					break;
+				}
 				$item = self::item( $post );
 				if ( ! array_diff( $with, $item['flags'] ) ) {
 					$items[] = $item;
@@ -186,6 +232,10 @@ final class Digitalisimo_AI_Assistant_Review {
 				$items[] = self::item( $post );
 			}
 		}
+		$others = 0;
+		foreach ( $items as $item ) {
+			$others += $reader !== (int) $item['user_id'] ? 1 : 0;
+		}
 		return array(
 			'site'          => home_url( '/' ),
 			'conversations' => $items,
@@ -195,14 +245,22 @@ final class Digitalisimo_AI_Assistant_Review {
 			'pages'         => (int) ceil( $total / $per_page ),
 			'truncated'     => $found['truncated'],
 			'note'          => self::note( $found['truncated'] ),
+			'_others'       => $others,
 		);
 	}
 
 	private static function stats( array $found, array $input ) {
 		$out   = array( 'site' => home_url( '/' ), 'from' => $found['from'], 'to' => $found['to'], 'conversations' => 0, 'users' => 0, 'by_role' => array(), 'messages' => 0, 'turns' => 0, 'cannot' => 0, 'tool_calls' => 0, 'tool_failures' => 0, 'denied' => 0, 'error_notices' => 0, 'cards' => array( 'shown' => 0, 'confirmed' => 0, 'rejected' => 0, 'unanswered' => 0, 'expired' => 0, 'pending' => 0 ), 'undone' => 0, 'by_model' => array(), 'with' => array_fill_keys( self::FLAGS, 0 ) );
-		$users = array();
+		$users  = array();
+		$others = 0;
+		$reader = (int) get_current_user_id();
 		foreach ( $found['posts'] as $post ) {
+			if ( self::memory_tight() ) {
+				$found['truncated'] = true;
+				break;
+			}
 			$item = self::item( $post );
+			$others += $reader !== (int) $item['user_id'] ? 1 : 0;
 			++$out['conversations'];
 			$users[ $item['user_id'] ]     = true;
 			$out['by_role'][ $item['role'] ] = ( $out['by_role'][ $item['role'] ] ?? 0 ) + 1;
@@ -238,13 +296,14 @@ final class Digitalisimo_AI_Assistant_Review {
 			$out['cards']['pending'],
 			$out['undone']
 		);
-		$out['note'] = self::note( $found['truncated'] );
+		$out['note']    = self::note( $found['truncated'] );
+		$out['_others'] = $others;
 		return $out;
 	}
 
 	/** Una conversación como la ve `list` (y lo que suma `stats`). */
-	private static function item( WP_Post $post ) {
-		$data = self::data( $post );
+	private static function item( WP_Post $post, $data = null ) {
+		$data = is_array( $data ) ? $data : self::data( $post );
 		$sum  = self::analyze( $data['messages'], $data['pending'] );
 		$flags = array();
 		if ( $sum['tool_failures'] || $sum['error_notices'] ) {
@@ -263,7 +322,7 @@ final class Digitalisimo_AI_Assistant_Review {
 		$started = $sum['first'] ?: ( self::time_of( $post->post_date_gmt ?? '' ) ?: $updated );
 		return array(
 			'id'            => (int) $post->ID,
-			'title'         => self::mask_text( (string) $post->post_title ),
+			'title'         => self::title_of( $post, $data['messages'] ),
 			'user_id'       => (int) $post->post_author,
 			'role'          => self::role_of( (int) $post->post_author ),
 			'started'       => gmdate( 'c', $started ),
@@ -413,7 +472,7 @@ final class Digitalisimo_AI_Assistant_Review {
 		}
 		self::audit( (int) $post->ID, (int) $post->post_author );
 		return array(
-			'conversation'   => self::item( $post ),
+			'conversation'   => self::item( $post, $data ),
 			'messages'       => $out,
 			'pending_cards'  => $cards,
 			'offset'         => $offset,
@@ -460,7 +519,7 @@ final class Digitalisimo_AI_Assistant_Review {
 				'status'  => (string) ( $m['status'] ?? '' ),
 				'card'    => $sum['outcomes'][ $id ] ?? '',
 				'undo'    => ! empty( $sum['undo'][ $id ] ),
-				'summary' => self::clip( self::mask_text( (string) ( $m['summary'] ?? '' ) ) ),
+				'summary' => self::clip( self::mask_string( (string) ( $m['summary'] ?? '' ) ) ),
 				'detail'  => self::clip( self::mask_text( (string) ( $m['detail'] ?? '' ) ) ),
 				'result'  => self::result( (string) ( $m['content'] ?? '' ) ),
 			);
@@ -476,9 +535,9 @@ final class Digitalisimo_AI_Assistant_Review {
 
 	/** El resultado de una herramienta como lo vio el modelo, enmascarado y recortado a RESULT_BYTES (JSON en texto). */
 	private static function result( $content ) {
-		$decoded = json_decode( $content, true );
-		$masked  = is_array( $decoded ) ? (string) wp_json_encode( self::mask_deep( $decoded ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) : self::mask_text( $content );
-		return Digitalisimo_AI_Assistant_History::compact( $masked, self::RESULT_BYTES );
+		// Con JSON (también recortado: `datos` como texto cuando el resultado pasó de DATA_MAX) se enmascara por el
+		// nombre de cada dato antes de recortar.
+		return Digitalisimo_AI_Assistant_History::compact( self::mask_string( (string) $content ), self::RESULT_BYTES );
 	}
 
 	/** Anota en la bitácora del MCP la lectura de una conversación ajena: quién (la bitácora lo pone) y cuál. */
@@ -494,23 +553,55 @@ final class Digitalisimo_AI_Assistant_Review {
 		do_action( 'digitalisimo_ai_assistant_conversation_read', $id, $reader, $author );
 	}
 
+	/** Anota en la bitácora del MCP un `list` o `stats` que abarcó conversaciones ajenas: cuántas, sin textos. */
+	private static function audit_many( $action, $others ) {
+		if ( $others < 1 ) {
+			return;
+		}
+		$log = '\\Digitalisimo\\Elements\\Mcp\\Write_Log';
+		if ( class_exists( $log ) && method_exists( $log, 'record' ) ) {
+			call_user_func( array( $log, 'record' ), self::NAME, array( 'action' => (string) $action ), sprintf( 'ok: %d ajenas', (int) $others ) );
+		}
+		do_action( 'digitalisimo_ai_assistant_conversations_scanned', (string) $action, (int) get_current_user_id(), (int) $others );
+	}
+
 	/* ---------------- Enmascarado (D-0070) ---------------- */
 
 	/**
-	 * Un texto sin datos personales ni secretos: claves de API y contraseñas («******» o «[clave oculta]»), correos
-	 * («j***@g***.com»), CURP y RFC («••••XYZ») y series de 8 dígitos o más (teléfonos, tarjetas, cuentas, CLABE:
-	 * «••••1234»). Fechas, horas, precios, versiones e IDs cortos quedan igual.
+	 * Un texto sin datos personales ni secretos: claves de API y contraseñas («******» o «[clave oculta]»), CVV,
+	 * vencimientos de tarjeta y fechas de nacimiento, correos («j***@g***.com», también con «%40», «&#64;» o «arroba»),
+	 * IPv6, calles con número, colonias y códigos postales, CURP y RFC («••••XYZ», también con guiones o espacios),
+	 * series de 7 dígitos o más (teléfonos, tarjetas, cuentas, CLABE: «••••1234») y nombres de personas («J. P.»: dos o
+	 * más palabras con mayúscula inicial que no son del producto ni de WordPress; se acepta tapar de más). Fechas,
+	 * horas, precios, versiones e IDs cortos quedan igual. Si una expresión regular falla, no sale nada («••••»).
 	 */
 	public static function mask_text( $text ) {
 		$text = (string) $text;
 		if ( '' === $text ) {
 			return $text;
 		}
-		$text = Digitalisimo_AI_Assistant_Tools::scrub( $text );
-		$h    = self::HIDDEN;
-		$sub  = function ( $pattern, $callback, $text ) {
-			$out = is_callable( $callback ) ? preg_replace_callback( $pattern, $callback, $text ) : preg_replace( $pattern, $callback, $text );
-			return null === $out ? $text : $out;
+		// UTF-8 inválido haría fallar las expresiones /u: se limpia antes (y si no se puede, no sale).
+		if ( ! preg_match( '//u', $text ) ) {
+			$text = function_exists( 'mb_convert_encoding' ) ? (string) mb_convert_encoding( $text, 'UTF-8', 'UTF-8' ) : (string) @iconv( 'UTF-8', 'UTF-8//IGNORE', $text );
+			if ( ! preg_match( '//u', $text ) ) {
+				return Digitalisimo_AI_Assistant_Tools::MASK;
+			}
+		}
+		$text   = Digitalisimo_AI_Assistant_Tools::scrub( $text );
+		$h      = self::HIDDEN;
+		$mask   = Digitalisimo_AI_Assistant_Tools::MASK;
+		$failed = false;
+		// Falla cerrada: si una expresión falla (límite de retroceso, UTF-8), el texto entero se tapa.
+		$sub = function ( $pattern, $callback, $text, $flags = 0 ) use ( &$failed ) {
+			if ( $failed ) {
+				return $text;
+			}
+			$out = is_callable( $callback ) ? preg_replace_callback( $pattern, $callback, $text, -1, $count, $flags ) : preg_replace( $pattern, $callback, $text );
+			if ( null === $out ) {
+				$failed = true;
+				return $text;
+			}
+			return $out;
 		};
 		// Lo que tiene forma de credencial: JWT, «Bearer …», tokens de GitHub, AWS y Mercado Pago, cadenas largas de
 		// letras y números, contraseñas de aplicación de WordPress (seis grupos de cuatro, con números).
@@ -526,67 +617,285 @@ final class Digitalisimo_AI_Assistant_Review {
 			$text
 		);
 		// La palabra que anuncia un secreto y su valor: «contraseña: X», «password=X», «token X»… («palabra clave» no).
-		$label = '(?<![\p{L}\[])(?<!palabra\s)(?<!palabras\s)(contrase(?:ñ|n)as?|passwords?|passwd|pass|claves?|nip|pin|tokens?|secret(?:o|os)?|api[ _-]?keys?|llaves?)';
+		$label = '(?<![\p{L}\[])(?<!palabra\s)(?<!palabras\s)(contrase(?:ñ|n)as?|passwords?|passwd|pwd|pass|claves?|nip|pin|tokens?|secret(?:o|os)?|api[ _-]?keys?|llaves?)';
 		$text  = $sub( '/' . $label . '(\s*[:=]\s*|\s+)(["“«\']?)([^\s"”»\',;]+)/iu', function ( $m ) use ( $h ) {
 			// Con «:» o «=» todo valor; con un espacio sólo lo que parece clave: 6 caracteres o más con letras y números, o
 			// con un símbolo («tokens 1500» o «clave del sitio» no).
 			$loose = '' === trim( $m[2] ) && ! ( mb_strlen( $m[4], 'UTF-8' ) >= 6 && ( ( preg_match( '/\d/', $m[4] ) && preg_match( '/\p{L}/u', $m[4] ) ) || preg_match( '/[^\p{L}\p{N}]/u', $m[4] ) ) );
 			return $loose ? $m[0] : $m[1] . $m[2] . $m[3] . $h;
 		}, $text );
-		$text = $sub( '/' . $label . '(\s+(?:es|era|nueva\s+es|será)\s+)(["“«\']?)([^\s"”»\',;]+)/iu', function ( $m ) use ( $h ) {
+		// Contraseñas de varias palabras: tras «:» o «=», hasta el fin de la línea o una puntuación fuerte.
+		$strong = '(?<![\p{L}\[])(?<!palabra\s)(?<!palabras\s)(contrase(?:ñ|n)as?|passwords?|passwd|pwd|pass|claves?|nip|pin)';
+		$stop   = '(?=[.;!?](?:\s|$)|[\n\r\[]|$)';
+		$text   = $sub( '/' . $strong . '(\s*[:=]\s*)(?:(["“«\'])[^"”»\'\n]*["”»\']?|[^\n\r\[]*?)(\s*)' . $stop . '/iu', function ( $m ) use ( $h ) {
+			return $m[1] . $m[2] . ( $m[3] ?? '' ) . $h . ( isset( $m[3] ) && '' !== $m[3] ? ( '«' === $m[3] ? '»' : ( '“' === $m[3] ? '”' : $m[3] ) ) : '' ) . ( $m[4] ?? '' );
+		}, $text );
+		// «La contraseña es X» (cualquier X, menos «es incorrecta», «es segura»…); «la clave es X» sólo si X parece clave.
+		$text = $sub( '/(?<![\p{L}\[])(contrase(?:ñ|n)as?|passwords?|passwd|pwd|nip|pin)(\s+(?:es|era|ser[aá]|ser[ií]a|nueva\s+es)\s+)(?!(?:in)?correcta\b|(?:in)?segura\b|d[eé]bil\b|fuerte\b|obligatoria\b|requerida\b|necesaria\b|(?:in)?v[aá]lida\b|muy\b|demasiado\b|igual\b|distinta\b|diferente\b|la\s+misma\b|nueva\b|temporal\b|caducada\b|expirada\b)(["“«\']?)([^\n\r\[]*?)(\s*)' . $stop . '/iu', function ( $m ) use ( $h ) {
+			return '' === trim( $m[4] ) ? $m[0] : $m[1] . $m[2] . $m[3] . $h . $m[5];
+		}, $text );
+		$text = $sub( '/(?<![\p{L}\[])(?<!palabra\s)(?<!palabras\s)(claves?|tokens?|secret(?:o|os)?|api[ _-]?keys?|llaves?)(\s+(?:es|era|nueva\s+es|será)\s+)(["“«\']?)([^\s"”»\',;]+)/iu', function ( $m ) use ( $h ) {
 			return preg_match( '/[\d\W_]/u', $m[4] ) ? $m[1] . $m[2] . $m[3] . $h : $m[0];
 		}, $text );
-		// Correos.
-		$text = $sub( '/[A-Z0-9._%+\-]+@(?:[A-Z0-9\-]+\.)+[A-Z]{2,}/i', function ( $m ) { return self::mask_email( $m[0] ); }, $text );
+		// Tarjetas: CVV y vencimiento (con su palabra o un MM/AA cerca de «cvv», «venc», «exp» o «tarjeta»).
+		$text = $sub( '/(?<![\p{L}])(cvv2?|cvc2?|csc|c[oó]digo\s+de\s+seguridad)(\s*[:=#]?\s*)\d{3,4}(?!\d)/iu', '$1$2' . $h, $text );
+		$text = $sub( '/(?<![\p{L}])((?:venc(?:e|en|imiento|ida)?|vto\.?|exp(?:ira|iraci[oó]n|iry|ires|iration|\.)?|caduca|caducidad|v[aá]lida\s+hasta)(?![\p{L}])[^\d\n]{0,12})(?<![\d\/])(?:0?[1-9]|1[0-2])\s*[\/\-]\s*(?:\d{4}|\d{2})(?![\d\/])/iu', '$1' . $mask, $text );
+		$text = $sub(
+			'/(?<![\d\/])(?:0?[1-9]|1[0-2])\s*\/\s*(?:\d{4}|\d{2})(?![\d\/])/u',
+			function ( $m ) use ( $text, $mask ) {
+				$near = substr( $text, max( 0, $m[0][1] - 40 ), 80 + strlen( $m[0][0] ) );
+				return preg_match( '/cvv|cvc|csc|venc|exp|tarjeta|card/i', $near ) ? $mask : $m[0][0];
+			},
+			$text,
+			PREG_OFFSET_CAPTURE
+		);
+		// Fecha de nacimiento junto a «nacimiento», «nací», «birth»…
+		$text = $sub( '/((?<![\p{L}])(?:nac(?:imiento|[ií][oó]?|ida|ido|\.)|birth(?:day|date)?|cumplea(?:ñ|n)os|f\.\s*nac\.?|dob)(?![\p{L}])[^\d\n]{0,25})(\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}|\d{4}[\/.\-]\d{1,2}[\/.\-]\d{1,2}|\d{1,2}\s+de\s+\p{L}+(?:\s+de)?\s+\d{4})/iu', '$1' . $mask, $text );
+		// Correos, también escritos para esquivar: «%40», «&#64;», «&amp;#64;», «(arroba)», « arroba ».
+		$at   = '(?:@|%40|&(?:amp;)?#0*64;|&commat;|\s*[\(\[]\s*(?:arroba|at)\s*[\)\]]\s*|\s+arroba\s+)';
+		$text = $sub( '/(?<![\p{L}\p{N}._%+\-])[\p{L}\p{N}._%+\-]+' . $at . '(?:[\p{L}\p{N}\-]+\.)+\p{L}{2,}/iu', function ( $m ) use ( $at ) {
+			return self::mask_email( (string) preg_replace( '/' . $at . '/iu', '@', $m[0], 1 ) );
+		}, $text );
+		// IPv6.
+		$text = $sub( '/(?<![\p{L}\p{N}:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\p{L}\p{N}:])/u', function ( $m ) use ( $mask ) {
+			return false !== filter_var( $m[0], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 ) ? $mask : $m[0];
+		}, $text );
 		// Direcciones: calle con número (con su tipo, «Av. Juárez 123», o con «#», «No.», «Núm.»: «Hidalgo #45»), con su
 		// interior; colonia o fraccionamiento; código postal. La ciudad suelta no se reconoce.
-		$mask  = Digitalisimo_AI_Assistant_Tools::MASK;
 		$name  = '[\p{Lu}\p{N}][\p{L}\p{N}.\']*(?:\s+(?:(?:de|del|la|las|los|el|y)\s+)*[\p{Lu}\p{N}][\p{L}\p{N}.\']*){0,5}';
 		$inner = '(?:,?\s*(?:Int\.?|Interior|Depto\.?|Dpto\.?|Local)\s*[A-Za-z0-9-]+)?';
 		$text  = $sub( '/(?<![\p{L}\p{N}])(?i:calle|avenida|av\.?|boulevard|bulevar|blvd\.?|calzada|calz\.?|privada|priv\.?|prolongación|prol\.?|paseo|circuito|cto\.|andador|cerrada|cda\.|callejón|carretera|carr\.|camino)\s+' . $name . '(?:\s*(?:#|No\.?|Núm\.?|Número)\s*|\s+)\d+[A-Za-z]?' . $inner . '(?![\p{L}\p{N}])/u', $mask, $text );
 		$text  = $sub( '/(?<![\p{L}\p{N}])(?!(?:Pedido|Orden|Factura|Ticket|Folio|Producto|Entrada|Página|Post|Comentario|Usuario|Cliente|Cupón|Paso|Opción|Tarea|Versión|Plan|Paquete|Item|Ítem|Artículo|Lote|Mensaje|Caso|Número|Talla|Modelo)\b)\p{Lu}[\p{L}\']+(?:\s+(?:(?:de|del|la|las|los|el|y)\s+)*\p{Lu}[\p{L}\']+){0,4}\s*(?:#|No\.|Núm\.)\s*\d+[A-Za-z]?' . $inner . '(?![\p{L}\p{N}])/u', $mask, $text );
 		$text  = $sub( '/(?<![\p{L}\p{N}])((?i:col\.|colonia|fracc\.|fraccionamiento|barrio))\s+[\p{Lu}\p{N}][\p{L}\p{N}.\']*(?:\s+(?:(?:de|del|la|las|los|el|y)\s+)*[\p{Lu}\p{N}][\p{L}\p{N}.\']*)*/u', '$1 ' . $mask, $text );
 		$text  = $sub( '/(?<![\p{L}\p{N}])((?i:c\.\s?p\.?|cp|c[oó]digo\s+postal))(\s*:?\s*)\d{5}(?!\d)/u', '$1$2' . $mask, $text );
-		// CURP y RFC (persona física o moral).
-		$text = $sub( '/(?<![\p{L}\p{N}])[A-Z]{4}\d{6}[HMX][A-Z]{5}[A-Z0-9]\d(?![\p{L}\p{N}])/iu', function ( $m ) { return Digitalisimo_AI_Assistant_Tools::MASK . substr( $m[0], -3 ); }, $text );
-		$text = $sub( '/(?<![\p{L}\p{N}])[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}(?![\p{L}\p{N}])/iu', function ( $m ) { return Digitalisimo_AI_Assistant_Tools::MASK . substr( $m[0], -3 ); }, $text );
-		// Series de 8 dígitos o más, con espacios, guiones, puntos, diagonales o paréntesis: teléfonos, tarjetas, cuentas
-		// y CLABE. Una fecha (2026-12-06, 06/12/2026) no; una fecha con hora pegada (T10:00) tampoco llega a coincidir.
+		// CURP y RFC (persona física o moral), también con guiones o espacios; la fecha tiene que ser una fecha.
+		$date = '\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])';
+		$tail = function ( $m ) {
+			return Digitalisimo_AI_Assistant_Tools::MASK . substr( (string) preg_replace( '/[\s\-]/u', '', $m[0] ), -3 );
+		};
+		$text = $sub( '/(?<![\p{L}\p{N}])[A-Z]{4}[ \-]?' . $date . '[ \-]?[HMX][A-Z]{5}[A-Z0-9][ \-]?\d(?![\p{L}\p{N}])/iu', $tail, $text );
+		$text = $sub( '/(?<![\p{L}\p{N}])[A-ZÑ&]{3,4}[ \-]?' . $date . '[ \-]?[A-Z0-9]{3}(?![\p{L}\p{N}])/iu', $tail, $text );
+		// Series de 7 dígitos o más, con espacios (también NBSP y varios), guiones (también largos), puntos, diagonales o
+		// paréntesis, aunque vayan pegadas a letras o seguidas de «:»: teléfonos, tarjetas, cuentas y CLABE. Una fecha
+		// (2026-12-06, 06/12/2026), también con su hora (2026-12-06 10:30), no.
 		$text = $sub(
-			'/(?<![\p{L}\p{N}•])\+?\d(?:[ .\-\/()]{0,2}\d){7,}(?![\p{L}\p{N}:])/u',
+			'/(?<![\p{N}•])\+?\d(?:[ \t\x{00A0}\x{2007}\x{202F}.\-\x{2010}-\x{2015}\/()]{0,3}\d){6,}(?!\p{N})/u',
 			function ( $m ) {
 				$digits = preg_replace( '/\D/', '', $m[0] );
-				if ( strlen( $digits ) < 8 || preg_match( '#^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$|^\d{1,2}[-/.]\d{1,2}[-/.]\d{4}$#', $m[0] ) ) {
+				if ( strlen( $digits ) < 7 || preg_match( '#^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:\s+\d{1,2})?$|^\d{1,2}[-/.]\d{1,2}[-/.]\d{4}(?:\s+\d{1,2})?$#', $m[0] ) ) {
 					return $m[0];
 				}
 				return Digitalisimo_AI_Assistant_Tools::MASK . substr( $digits, -4 );
 			},
 			$text
 		);
+		// Nombres de personas: dos o más palabras con mayúscula inicial (con «de», «del», «la»… entre ellas).
+		$text = $sub(
+			'/(?<![\p{L}\p{N}_\-@\/.])\p{Lu}\p{Ll}+(?:[ \t\x{00A0}]+(?:(?:de|del|la|las|los|y|e|da|di|van|von|der)[ \t\x{00A0}]+)*\p{Lu}\p{Ll}+)+(?![\p{L}\p{N}_\-@\/])/u',
+			function ( $m ) use ( $text ) {
+				return self::name_initials( $m[0][0], $text, (int) $m[0][1] );
+			},
+			$text,
+			PREG_OFFSET_CAPTURE
+		);
+		return $failed ? $mask : $text;
+	}
+
+	/** Palabras con mayúscula que no son de un nombre: del producto, de WordPress, de las páginas o de un formulario. */
+	const NOT_NAMES = array( 'wordpress', 'woocommerce', 'woo', 'elementor', 'digitalisimo', 'elements', 'mercado', 'pago', 'pagos', 'libre', 'google', 'analytics', 'search', 'console', 'tag', 'manager', 'business', 'profile', 'maps', 'facebook', 'instagram', 'whatsapp', 'meta', 'messenger', 'tiktok', 'youtube', 'twitter', 'linkedin', 'pinterest', 'paypal', 'stripe', 'openpay', 'conekta', 'oxxo', 'spei', 'visa', 'mastercard', 'american', 'express', 'gutenberg', 'yoast', 'rank', 'math', 'jetpack', 'akismet', 'contact', 'form', 'gmail', 'outlook', 'hotmail', 'microsoft', 'apple', 'android', 'chrome', 'safari', 'firefox', 'windows', 'claude', 'anthropic', 'openai', 'chatgpt', 'gemini', 'sonnet', 'haiku', 'opus', 'hosting', 'backups', 'tools', 'asistente', 'site', 'kit', 'cloudflare', 'namecheap', 'webuzo', 'softaculous', 'cpanel', 'skydropx', 'pagina', 'paginas', 'entrada', 'entradas', 'producto', 'productos', 'pedido', 'pedidos', 'plan', 'planes', 'inicio', 'contacto', 'tienda', 'blog', 'carrito', 'checkout', 'cuenta', 'nosotros', 'servicios', 'servicio', 'ajustes', 'apariencia', 'menu', 'usuarios', 'usuario', 'plugins', 'complementos', 'medios', 'comentarios', 'escritorio', 'herramientas', 'categoria', 'categorias', 'etiqueta', 'etiquetas', 'cupon', 'cupones', 'envio', 'envios', 'precio', 'precios', 'oferta', 'ofertas', 'preguntas', 'frecuentes', 'terminos', 'condiciones', 'politica', 'privacidad', 'aviso', 'legal', 'quienes', 'somos', 'galeria', 'portafolio', 'equipo', 'testimonios', 'noticias', 'eventos', 'codigo', 'postal', 'fecha', 'correo', 'electronico', 'telefono', 'direccion', 'nombre', 'apellido', 'apellidos', 'empresa', 'ciudad', 'estado', 'pais', 'mensaje', 'asunto', 'enviar', 'guardar', 'cancelar', 'aceptar', 'borrador', 'publicado', 'pendiente', 'privado', 'black', 'friday', 'buen', 'fin', 'navidad', 'cyber', 'monday', 'hot', 'sale', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre', 'mexico', 'estados', 'unidos', 'nuevo', 'leon', 'datos', 'contrasena', 'mi', 'tu', 'su' );
+	/** Palabras con mayúscula al inicio que no son parte del nombre que sigue («Hola Juan Pérez», «Revisa Ana López»). */
+	const NAME_STARTERS = array( 'hola', 'buenos', 'buenas', 'gracias', 'por', 'para', 'mis', 'tus', 'sus', 'el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'en', 'con', 'sin', 'si', 'no', 'ya', 'que', 'como', 'cuando', 'donde', 'quien', 'cual', 'revisa', 'cambia', 'agrega', 'anade', 'pon', 'quita', 'haz', 'crea', 'busca', 'muestra', 'dime', 'dile', 've', 'ahora', 'luego', 'despues', 'mejor', 'este', 'esta', 'estos', 'estas', 'ese', 'esa', 'eso', 'esto', 'lo', 'le', 'les', 'se', 'al', 'del', 'hay', 'es', 'son', 'estoy', 'quiero', 'necesito', 'puedes', 'podrias', 'me', 'te', 'nos', 'querido', 'querida', 'estimado', 'estimada', 'atentamente', 'saludos', 'listo', 'lista', 'hecho', 'voy', 'ok', 'bien', 'dear', 'hi', 'hello', 'the', 'my', 'your', 'ayuda', 'ayudame', 'envia', 'manda', 'escribe', 'escribele', 'llama', 'llamale', 'contacta', 'atiende', 'avisa', 'avisale', 'entrega', 'pregunta', 'responde', 'contesta', 'borra', 'elimina', 'edita', 'actualiza', 'publica', 'sube', 'abre', 'cierra', 'activa', 'desactiva', 'instala', 'conecta', 'usa', 'lee', 'dale', 'sr', 'sra', 'srta', 'senor', 'senora', 'don', 'dona', 'lic', 'ing', 'dr', 'dra', 'tambien', 'pero', 'entonces', 'oye', 'mira', 'tengo', 'tiene', 'soy', 'fue', 'era', 'segun', 'sobre', 'entre', 'hasta', 'desde', 'cada', 'todo', 'todos', 'otro', 'otra', 'perfecto', 'excelente', 'claro', 'vale', 'nota', 'importante', 'error', 'atencion', 'a', 'o', 'y', 'e', 'de' );
+
+	/** Un nombre propio del texto con sus iniciales («Hola Juan Pérez» → «Hola J. P.»), o igual si no parece de persona. */
+	private static function name_initials( $seq, $text, $offset ) {
+		if ( ! preg_match_all( '/\p{Lu}\p{Ll}+/u', $seq, $words, PREG_OFFSET_CAPTURE ) ) {
+			return $seq;
+		}
+		$words = $words[0];
+		$plain = function ( $w ) {
+			$w = mb_strtolower( $w, 'UTF-8' );
+			return function_exists( 'remove_accents' ) ? remove_accents( $w ) : strtr( $w, array( 'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n' ) );
+		};
+		// Lo que va pegado a un modelo, una versión o un año («Taladro Bosch 500W», «iPhone 15 Pro Max», «Plan 2026»)
+		// es un producto.
+		$after  = mb_strcut( $text, $offset + strlen( $seq ), 24, 'UTF-8' );
+		$before = mb_strcut( $text, max( 0, $offset - 24 ), min( 24, $offset ), 'UTF-8' );
+		if ( preg_match( '/^[ \t]+[\p{L}\p{N}]*\d/u', (string) $after ) || preg_match( '/(?<!•)\d[\p{L}\p{N}]*[ \t]+$/u', (string) $before ) ) {
+			return $seq;
+		}
+		// Las palabras del producto o de WordPress parten la serie («Pedidos de Juan Pérez»: sólo «Juan Pérez»); de cada
+		// tramo se quitan las palabras de inicio («Hola», «Revisa») y queda un nombre si tiene dos palabras o más.
+		$groups = array( array() );
+		foreach ( $words as $w ) {
+			if ( in_array( $plain( $w[0] ), self::NOT_NAMES, true ) ) {
+				$groups[] = array();
+			} elseif ( $groups[ count( $groups ) - 1 ] || ! in_array( $plain( $w[0] ), self::NAME_STARTERS, true ) ) {
+				$groups[ count( $groups ) - 1 ][] = $w;
+			}
+		}
+		foreach ( array_reverse( $groups ) as $group ) {
+			if ( count( $group ) < 2 ) {
+				continue;
+			}
+			$from = $group[0][1];
+			$last = $group[ count( $group ) - 1 ];
+			$to   = $last[1] + strlen( $last[0] );
+			$seq  = substr( $seq, 0, $from ) . self::initials( implode( ' ', array_column( $group, 0 ) ) ) . substr( $seq, $to );
+		}
+		return $seq;
+	}
+
+	/** Un texto que puede ser JSON (o JSON recortado): por el nombre de cada dato; si no, con mask_text(). */
+	public static function mask_string( $text ) {
+		$text = (string) $text;
+		return preg_match( '/^\s*[\[{]|"\s*:/', $text ) ? self::mask_json_text( $text ) : self::mask_text( $text );
+	}
+
+	/**
+	 * JSON en texto, completo o recortado, enmascarado por el nombre de cada dato: se decodifica (y si está cortado, se
+	 * cierra lo que quedó abierto) y pasa por mask_deep(); si ni así se puede, se tapan los pares "clave": "valor" con
+	 * clave personal y lo demás pasa por mask_text().
+	 */
+	public static function mask_json_text( $text ) {
+		$text  = (string) $text;
+		$flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
+		$data  = json_decode( $text, true );
+		if ( is_array( $data ) ) {
+			return (string) wp_json_encode( self::mask_deep( $data ), $flags );
+		}
+		$fixed = self::close_json( $text );
+		if ( null !== $fixed ) {
+			$data = json_decode( $fixed, true );
+			if ( is_array( $data ) ) {
+				return (string) wp_json_encode( self::mask_deep( $data ), $flags ) . '…';
+			}
+		}
+		$out = preg_replace_callback(
+			'/"((?:[^"\\\\]|\\\\.)*)"(\s*:\s*)("(?:[^"\\\\]|\\\\.)*(?:"|$)|-?\d[\d.eE+\-]*)/u',
+			function ( $m ) use ( $flags ) {
+				$key  = json_decode( '"' . $m[1] . '"' );
+				$rule = is_string( $key ) ? self::key_rule( $key, '' ) : '';
+				if ( '' === $rule ) {
+					return $m[0];
+				}
+				$raw   = '"' === $m[3][0] ? json_decode( '"' === substr( $m[3], -1 ) && strlen( $m[3] ) > 1 ? $m[3] : $m[3] . '"' ) : $m[3];
+				$value = self::by_rule( $rule, is_string( $raw ) || is_numeric( $raw ) ? $raw : '' );
+				return '"' . $m[1] . '"' . $m[2] . wp_json_encode( is_scalar( $value ) ? (string) $value : self::HIDDEN, $flags );
+			},
+			$text
+		);
+		return null === $out ? Digitalisimo_AI_Assistant_Tools::MASK : self::mask_text( $out );
+	}
+
+	/** JSON recortado con lo abierto cerrado (cadenas, objetos, arreglos), o null si no se puede. */
+	private static function close_json( $text ) {
+		$text = rtrim( (string) preg_replace( '/(?:…|\.\.\.)\s*$/u', '', (string) $text ) );
+		$len  = strlen( $text );
+		if ( 0 === $len || ! in_array( $text[0], array( '{', '[' ), true ) ) {
+			return null;
+		}
+		// Cada nivel: tipo y lo que espera (key, colon, value, comma).
+		$stack  = array();
+		$in_str = false;
+		$str_at = 0;
+		$scalar = -1;
+		for ( $i = 0; $i < $len; $i++ ) {
+			$c = $text[ $i ];
+			if ( $in_str ) {
+				if ( '\\' === $c ) {
+					++$i;
+				} elseif ( '"' === $c ) {
+					$in_str = false;
+					$top    = count( $stack ) - 1;
+					if ( $top >= 0 ) {
+						$stack[ $top ][1] = 'key' === $stack[ $top ][1] ? 'colon' : 'comma';
+					}
+				}
+				continue;
+			}
+			if ( $scalar >= 0 && ! preg_match( '/[0-9A-Za-z.+\-]/', $c ) ) {
+				$scalar = -1;
+			}
+			$top = count( $stack ) - 1;
+			if ( '"' === $c ) {
+				$in_str = true;
+				$str_at = $i;
+			} elseif ( '{' === $c || '[' === $c ) {
+				$stack[] = array( $c, '{' === $c ? 'key' : 'value' );
+			} elseif ( '}' === $c || ']' === $c ) {
+				array_pop( $stack );
+				$top = count( $stack ) - 1;
+				if ( $top >= 0 ) {
+					$stack[ $top ][1] = 'comma';
+				}
+			} elseif ( ':' === $c && $top >= 0 ) {
+				$stack[ $top ][1] = 'value';
+			} elseif ( ',' === $c && $top >= 0 ) {
+				$stack[ $top ][1] = '{' === $stack[ $top ][0] ? 'key' : 'value';
+			} elseif ( $top >= 0 && preg_match( '/[0-9tfn\-]/', $c ) && 'value' === $stack[ $top ][1] ) {
+				$scalar           = $i;
+				$stack[ $top ][1] = 'comma';
+			}
+		}
+		if ( ! $stack ) {
+			return null;
+		}
+		$top = count( $stack ) - 1;
+		if ( $in_str ) {
+			// Una clave cortada se descarta; un valor cortado se cierra.
+			if ( '{' === $stack[ $top ][0] && 'key' === $stack[ $top ][1] ) {
+				$text = substr( $text, 0, $str_at );
+			} else {
+				// Sin un escape a medias al final («\\», «\\u00»).
+				$text             = (string) preg_replace( '/\\\\u[0-9A-Fa-f]{0,3}$/', '', $text );
+				if ( preg_match( '/\\\\+$/', $text, $slashes ) && 1 === strlen( $slashes[0] ) % 2 ) {
+					$text = substr( $text, 0, -1 );
+				}
+				$text            .= '"';
+				$stack[ $top ][1] = 'comma';
+			}
+		} elseif ( $scalar >= 0 && null === json_decode( substr( $text, $scalar ) ) ) {
+			$text             = substr( $text, 0, $scalar ) . 'null';
+		}
+		$text = rtrim( $text );
+		if ( 'colon' === $stack[ $top ][1] ) {
+			$text .= ':null';
+		} elseif ( 'value' === $stack[ $top ][1] && ! in_array( substr( $text, -1 ), array( '[', ',' ), true ) ) {
+			$text .= 'null';
+		}
+		$text = rtrim( $text, " \t\n\r," );
+		for ( $i = count( $stack ) - 1; $i >= 0; $i-- ) {
+			$text .= '{' === $stack[ $i ][0] ? '}' : ']';
+		}
 		return $text;
 	}
 
 	/** «juan.perez@gmail.com» → «j***@g***.com» (con «.com.mx» y parecidos completos). */
 	public static function mask_email( $email ) {
 		$parts  = explode( '@', (string) $email, 2 );
-		$labels = explode( '.', strtolower( $parts[1] ?? '' ) );
+		$labels = explode( '.', mb_strtolower( $parts[1] ?? '', 'UTF-8' ) );
 		$tld    = array_pop( $labels );
 		if ( count( $labels ) >= 2 && in_array( end( $labels ), array( 'com', 'org', 'net', 'gob', 'edu', 'co', 'ac', 'mil' ), true ) ) {
 			$tld = array_pop( $labels ) . '.' . $tld;
 		}
 		$domain = (string) ( $labels[0] ?? '' );
-		return substr( $parts[0], 0, 1 ) . '***@' . substr( $domain, 0, 1 ) . '***.' . $tld;
+		return mb_substr( $parts[0], 0, 1, 'UTF-8' ) . '***@' . mb_substr( $domain, 0, 1, 'UTF-8' ) . '***.' . $tld;
 	}
 
 	/**
 	 * Un dato con su estructura, enmascarado (D-0070):
-	 * - claves secretas (Digitalisimo_AI_Assistant_Tools::card_secret()): «******»;
-	 * - nombres de personas (NAME_KEYS, `billing_*`/`shipping_*` de nombre, y `name` dentro de un objeto de persona:
-	 *   cliente, usuario, autor, facturación o envío, o uno que trae su correo o sus apellidos): sus iniciales, «J. M.»;
-	 * - direcciones, ciudad, código postal, empresa, nota del cliente e IP (HIDE_KEYS, los demás `billing_*` y
-	 *   `shipping_*`, y todo lo de un objeto de dirección salvo país y estado): «••••», sin importar el valor;
+	 * - claves secretas (Digitalisimo_AI_Assistant_Tools::card_secret() y SECRET_WORDS): «******»;
+	 * - nombres de personas (NAME_KEYS, etiquetas de formulario con «nombre» o «apellido», `billing_*`/`shipping_*` de
+	 *   nombre, y `name` dentro de un objeto de persona: cliente, usuario, autor, facturación o envío, o uno que trae su
+	 *   correo o sus apellidos): sus iniciales, «J. M.»; también cada texto de una lista con ese nombre;
+	 * - direcciones, ciudad, código postal, empresa, nota del cliente, nacimiento e IP (HIDE_KEYS, los demás
+	 *   `billing_*` y `shipping_*`, todo lo de un objeto de dirección salvo país y estado, y el slug, la descripción o
+	 *   la web de una persona): «••••», sin importar el valor;
 	 * - correos y teléfonos, cuentas, tarjetas, RFC (PERSONAL_KEYS): siempre, aunque sean números o cortos;
-	 * - lo demás, con mask_text(). Los nombres de productos, páginas y entradas no cambian.
+	 * - pares «clave/valor» (meta_data de WooCommerce, campos de formularios): el valor por el nombre de su clave;
+	 * - JSON en texto (también recortado): por el nombre de cada dato;
+	 * - lo demás, con mask_text(), también los nombres de los datos (un correo o un teléfono como clave). Los nombres
+	 *   de productos, páginas y entradas no cambian.
 	 */
 	public static function mask_deep( $value, $key = '', $depth = 0, $context = '' ) {
 		$key  = is_int( $key ) ? '' : (string) $key;
@@ -601,20 +910,57 @@ final class Digitalisimo_AI_Assistant_Review {
 			if ( $depth > 30 ) {
 				return array();
 			}
+			$pair = self::pair_rule( $value, (string) $context );
 			// El objeto da contexto a lo que lleva dentro (sólo un nivel: los artículos de un pedido no son de una persona).
 			$inner = self::is_address_object( $key ) ? 'address' : ( self::is_person_object( $key, $value ) ? 'person' : '' );
 			$out   = array();
 			foreach ( $value as $k => $v ) {
-				// En una lista, cada elemento se juzga con el nombre de la lista («customers»: [ … ], «phones»: [ … ]).
-				$out[ $k ] = is_int( $k ) ? self::mask_deep( $v, $key, $depth + 1, $context ) : self::mask_deep( $v, (string) $k, $depth + 1, $inner );
+				if ( null !== $pair && in_array( $k, array( 'value', 'display_value', 'valor' ), true ) ) {
+					// Par clave/valor: el valor de una clave personal se tapa; los demás, como cualquier dato.
+					$masked = '' !== $pair ? ( 'secret' === $pair ? self::HIDDEN : Digitalisimo_AI_Assistant_Tools::MASK ) : self::mask_deep( $v, '', $depth + 1, '' );
+					$out[ $k ] = is_array( $v ) || '' === $pair ? $masked : ( null === $v || '' === $v ? $v : $masked );
+					continue;
+				}
+				if ( null !== $pair && in_array( $k, array( 'key', 'display_key', 'label', 'name', 'field', 'campo' ), true ) && is_string( $v ) ) {
+					// El nombre del campo se queda (salvo un dato personal escrito en él).
+					$out[ $k ] = self::mask_text( $v );
+					continue;
+				}
+				if ( is_int( $k ) && abs( $k ) < 1000000 ) {
+					// En una lista, cada elemento se juzga con el nombre de la lista («customers»: [ … ], «phones»: [ … ]).
+					$out[ $k ] = self::mask_deep( $v, $key, $depth + 1, $context );
+					continue;
+				}
+				// Un nombre de dato que es un correo, un teléfono o un nombre también se enmascara.
+				$name = (string) $k;
+				$nk   = preg_match( '/^[A-Za-z0-9_\-]+$/', $name ) && ! preg_match( '/\d{7}/', $name ) ? $name : self::mask_text( $name );
+				while ( $nk !== $name && array_key_exists( $nk, $out ) ) {
+					$nk .= ' ';
+				}
+				$out[ $nk ] = self::mask_deep( $v, $nk === $name ? $name : '', $depth + 1, $inner );
 			}
 			return $out;
 		}
 		if ( ! is_scalar( $value ) ) {
 			return $value;
 		}
+		if ( '' === $rule ) {
+			return is_string( $value ) ? self::mask_string( $value ) : $value;
+		}
+		return self::by_rule( $rule, $value );
+	}
+
+	/** Un valor suelto según la regla de su nombre (name, hide, email, personal, secret). */
+	private static function by_rule( $rule, $value ) {
 		switch ( $rule ) {
+			case 'secret':
+				return self::HIDDEN;
 			case 'name':
+				if ( is_int( $value ) || is_float( $value ) || ( is_string( $value ) && is_numeric( trim( $value ) ) ) ) {
+					// Un ID («author»: 12) se queda; un número largo (un teléfono) no.
+					$masked = self::mask_text( (string) $value );
+					return $masked === (string) $value ? $value : $masked;
+				}
 				return self::initials( (string) $value );
 			case 'hide':
 				return Digitalisimo_AI_Assistant_Tools::MASK;
@@ -627,53 +973,105 @@ final class Digitalisimo_AI_Assistant_Review {
 		return is_string( $value ) ? self::mask_text( $value ) : $value;
 	}
 
+	/**
+	 * ¿Es un par clave/valor (meta_data de WooCommerce, un campo de formulario)? null si no; si sí, la regla del valor
+	 * según el nombre que trae ('' si no es personal).
+	 */
+	private static function pair_rule( array $value, $context ) {
+		$has_value = array_key_exists( 'value', $value ) || array_key_exists( 'display_value', $value ) || array_key_exists( 'valor', $value );
+		if ( ! $has_value || count( $value ) > 6 ) {
+			return null;
+		}
+		foreach ( array( 'key', 'display_key', 'label', 'name', 'field', 'campo' ) as $label ) {
+			if ( isset( $value[ $label ] ) && is_string( $value[ $label ] ) ) {
+				return self::key_rule( $value[ $label ], $context );
+			}
+		}
+		return null;
+	}
+
+	/** Un nombre de dato comparable: minúsculas, sin acentos, sin «_» al inicio, con «_» entre palabras. */
+	private static function norm_key( $key ) {
+		$key = mb_strtolower( (string) $key, 'UTF-8' );
+		$key = function_exists( 'remove_accents' ) ? remove_accents( $key ) : strtr( $key, array( 'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n' ) );
+		$key = (string) preg_replace( '/[^a-z0-9]+/', '_', strtr( $key, array( 'ñ' => 'n' ) ) );
+		return trim( $key, '_' );
+	}
+
 	/** Qué se hace con el valor de un dato por su nombre: secret, name, hide, email, personal o '' (mask_text). */
 	private static function key_rule( $key, $context ) {
+		$key = (string) $key;
 		if ( '' === $key || is_numeric( $key ) ) {
 			return '';
 		}
-		if ( Digitalisimo_AI_Assistant_Tools::card_secret( $key ) ) {
+		$k = self::norm_key( $key );
+		if ( '' === $k ) {
+			return '';
+		}
+		if ( Digitalisimo_AI_Assistant_Tools::card_secret( $key ) || Digitalisimo_AI_Assistant_Tools::card_secret( $k ) || preg_match( self::SECRET_WORDS, $k ) ) {
 			return 'secret';
 		}
-		$lower = strtolower( $key );
-		if ( preg_match( '/^(?:billing|shipping)_(.+)$/', $lower, $m ) ) {
+		if ( preg_match( '/^(?:billing|shipping)_(.+)$/', $k, $m ) ) {
 			if ( self::is_region( $m[1] ) ) {
 				return '';
 			}
 			$sub = self::key_rule( $m[1], 'address' );
-			return in_array( $sub, array( 'name', 'email', 'personal' ), true ) ? $sub : 'hide';
+			return in_array( $sub, array( 'name', 'email', 'personal', 'secret' ), true ) ? $sub : 'hide';
 		}
-		if ( preg_match( self::NAME_KEYS, $lower ) || ( 'name' === $lower && in_array( $context, array( 'person', 'address' ), true ) ) ) {
+		if ( preg_match( self::NAME_KEYS, $k ) || ( 'name' === $k && in_array( $context, array( 'person', 'address' ), true ) ) || self::is_name_label( $k, $key ) ) {
 			return 'name';
 		}
-		if ( preg_match( '/(e-?mail|correo)/', $lower ) ) {
-			return 'email';
-		}
-		if ( preg_match( self::HIDE_KEYS, $lower ) ) {
+		if ( 'person' === $context && preg_match( '/^(slug|description|descripcion|bio|biography|link|url|website|web|user_url|avatar|avatar_urls?)$/', $k ) ) {
 			return 'hide';
 		}
-		if ( preg_match( self::PERSONAL_KEYS, $lower ) ) {
+		if ( preg_match( '/e_?mail|correo|(^|_)mail(_|$)/', $k ) ) {
+			return 'email';
+		}
+		if ( preg_match( self::HIDE_KEYS, $k ) && ! self::is_region( $k ) ) {
+			return 'hide';
+		}
+		if ( preg_match( self::PERSONAL_KEYS, $k ) ) {
 			return 'personal';
 		}
-		if ( 'address' === $context && ! self::is_region( $lower ) ) {
+		if ( 'address' === $context && ! self::is_region( $k ) ) {
 			return 'hide';
 		}
 		return '';
 	}
 
+	/**
+	 * ¿Un nombre de dato de persona escrito como etiqueta o en partes? «Tu nombre completo», «Apellido», «your-name»,
+	 * «Name» (etiqueta de formulario); no «post_name», «product_name» ni «Nombre del producto».
+	 */
+	private static function is_name_label( $k, $original ) {
+		$tokens = explode( '_', $k );
+		if ( ! array_intersect( $tokens, array( 'nombre', 'nombres', 'apellido', 'apellidos', 'name', 'names', 'surname', 'firstname', 'lastname', 'fullname' ) ) ) {
+			return false;
+		}
+		if ( array_intersect( $tokens, self::NOT_PERSON ) ) {
+			return false;
+		}
+		if ( ! array_intersect( $tokens, array( 'name', 'names' ) ) ) {
+			return true;
+		}
+		// «name» solo: si es una etiqueta (con espacios o con mayúscula) o va con una palabra de persona.
+		$label = (bool) preg_match( '/\s|^\p{Lu}/u', (string) $original );
+		return $label || (bool) array_intersect( $tokens, self::PERSON_WORDS );
+	}
+
 	/** País y estado: no identifican a nadie y ayudan a probar (envíos, impuestos). */
 	private static function is_region( $key ) {
-		return (bool) preg_match( '/^(country|country_code|state|state_code|pais|país|estado)$/i', (string) $key );
+		return (bool) preg_match( '/^(country|country_code|state|state_code|pais|estado)$/', self::norm_key( $key ) );
 	}
 
 	/** Un objeto de dirección: facturación, envío o una dirección. */
 	private static function is_address_object( $key ) {
-		return (bool) preg_match( '/^(billing|shipping)(_address)?$|^(address|addresses|direcci[oó]n|direcciones|domicilio)$/i', (string) $key );
+		return (bool) preg_match( '/^(billing|shipping)(_address)?$|^(address|addresses|direccion|direcciones|domicilio)$/', self::norm_key( $key ) );
 	}
 
 	/** Un objeto de persona: por el nombre del dato o porque trae lo que sólo tiene una persona. */
 	private static function is_person_object( $key, array $value ) {
-		if ( preg_match( '/^(customers?|clientes?|buyers?|compradores?|recipients?|destinatarios?|contacts?|contactos?|users?|usuarios?|authors?|autor(es)?|personas?|members?|miembros?|subscribers?|suscriptores?|reviewers?)$/i', (string) $key ) ) {
+		if ( preg_match( '/^(customers?|clientes?|buyers?|compradores?|recipients?|destinatarios?|contacts?|contactos?|users?|usuarios?|authors?|autor(es)?|personas?|members?|miembros?|subscribers?|suscriptores?|reviewers?|titular(es)?)$/', self::norm_key( $key ) ) ) {
 			return true;
 		}
 		foreach ( array( 'email', 'user_email', 'first_name', 'last_name', 'billing', 'shipping', 'phone', 'username', 'user_login' ) as $marker ) {
@@ -712,10 +1110,48 @@ final class Digitalisimo_AI_Assistant_Review {
 	private static function data( WP_Post $post ) {
 		$data = json_decode( (string) get_post_meta( $post->ID, Digitalisimo_AI_Assistant_History::META, true ), true );
 		$data = is_array( $data ) ? $data : array();
+		// list y stats recorren hasta MAX_SCAN conversaciones: la caché de meta de cada una se suelta al leerla, para no
+		// acumular en memoria cientos de historiales.
+		wp_cache_delete( (int) $post->ID, 'post_meta' );
 		return array(
 			'messages' => is_array( $data['messages'] ?? null ) ? array_values( $data['messages'] ) : array(),
 			'pending'  => is_array( $data['pending'] ?? null ) ? array_values( $data['pending'] ) : array(),
 		);
+	}
+
+	/**
+	 * El título para `list`: se enmascara el texto completo del primer mensaje y luego se recorta (un correo o un
+	 * teléfono que el tope de 60 caracteres cortó no queda a medias). Si el título no sale de ese mensaje, el guardado
+	 * enmascarado y sin la última palabra cortada.
+	 */
+	private static function title_of( WP_Post $post, array $messages ) {
+		$stored = (string) $post->post_title;
+		foreach ( $messages as $m ) {
+			if ( is_array( $m ) && 'user' === ( $m['role'] ?? '' ) ) {
+				$text = (string) ( $m['text'] ?? '' );
+				if ( Digitalisimo_AI_Assistant_History::title( $text ) === $stored ) {
+					$line = trim( (string) strtok( trim( $text ) . "\n", "\n" ) );
+					return Digitalisimo_AI_Assistant_Tools::clip( self::mask_text( sanitize_text_field( $line ) ), 60 );
+				}
+				break;
+			}
+		}
+		if ( '…' === mb_substr( $stored, -1, 1, 'UTF-8' ) ) {
+			$stored = (string) preg_replace( '/\s*\S*…$/u', '…', $stored );
+		}
+		return self::mask_text( $stored );
+	}
+
+	/** ¿La memoria usada pasa de MEMORY_SHARE del límite? Entonces list/stats dejan de revisar y lo avisan. */
+	private static function memory_tight() {
+		$limit = trim( (string) ini_get( 'memory_limit' ) );
+		if ( '' === $limit || '-1' === $limit ) {
+			return false;
+		}
+		$bytes = (int) $limit;
+		$unit  = strtolower( substr( $limit, -1 ) );
+		$bytes *= 'g' === $unit ? 1073741824 : ( 'm' === $unit ? 1048576 : ( 'k' === $unit ? 1024 : 1 ) );
+		return $bytes > 0 && memory_get_usage() > $bytes * self::MEMORY_SHARE;
 	}
 
 	/** El rol de una persona en este sitio, en llano (nunca su correo ni su nombre). */
@@ -771,6 +1207,6 @@ final class Digitalisimo_AI_Assistant_Review {
 	}
 
 	private static function note( $truncated ) {
-		return 'Datos personales enmascarados.' . ( $truncated ? ' Sólo se revisaron las ' . self::MAX_SCAN . ' conversaciones más recientes: usa from/to o user para ver otras.' : '' );
+		return 'Datos personales enmascarados.' . ( $truncated ? ' No se revisaron todas (tope de ' . self::MAX_SCAN . ' conversaciones, las más recientes, o de memoria): usa from/to o user para ver otras.' : '' );
 	}
 }
