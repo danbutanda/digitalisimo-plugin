@@ -24,12 +24,37 @@ register_shutdown_function(
 		if ( $err && in_array( $err['type'], array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR ), true ) ) {
 			$failed[] = 'Error fatal: ' . $err['message'] . ' en ' . $err['file'] . ':' . $err['line'];
 		}
-		file_put_contents( $out, wp_json_encode( array( 'wp' => get_bloginfo( 'version' ), 'checks' => $checks, 'failures' => count( $failed ), 'failed' => $failed ), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE ) );
+		file_put_contents( $out, wp_json_encode( array( 'wp' => get_bloginfo( 'version' ), 'checks' => $checks, 'failures' => count( $failed ), 'failed' => $failed, 'info' => $GLOBALS['k_info'] ?? array() ), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE ) );
 	}
 );
 
 $admin = get_users( array( 'role' => 'administrator', 'number' => 1, 'fields' => 'ids' ) )[0] ?? 1;
 wp_set_current_user( (int) $admin );
+
+/*
+ * Cerrado si no se sabe la pestaña (revisión crítica de 7ce39d1a). Aquí (php sin admin ni REST) el núcleo «optimiza»
+ * los controles del frente y les quita la pestaña: así se probó que _css_classes pasaba. Primero, en ese contexto; luego
+ * como en el MCP (REST) o el Asistente, donde no optimiza.
+ */
+$perf = new ReflectionProperty( '\Elementor\Core\Frontend\Performance', 'is_frontend' );
+$perf->setAccessible( true );
+$perf->setValue( null, true );
+$opt = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Optimizada' ) );
+update_post_meta( $opt, '_elementor_edit_mode', 'builder' );
+update_post_meta( $opt, '_elementor_data', wp_slash( wp_json_encode( array( array( 'id' => 'op00001', 'elType' => 'widget', 'widgetType' => 'alert', 'settings' => array( 'alert_title' => 'Aviso' ), 'elements' => array() ) ) ) ) );
+foreach ( array( '_css_classes' => 'x', 'alert_title' => 'Otro' ) as $k => $v ) {
+	$plan = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $opt, 'element_id' => 'op00001', 'changes' => array( array( 'key' => $k, 'value' => $v ) ) ) );
+	k_check( is_wp_error( $plan ) && false !== strpos( $plan->get_error_code(), 'unsafe_context' ), 'Con los controles optimizados del frente no se cambia «' . $k . '»: ' . ( is_wp_error( $plan ) ? $plan->get_error_code() : 'PASÓ' ) );
+}
+$alert_ctl = \Elementor\Plugin::$instance->widgets_manager->get_widget_types( 'alert' )->get_controls();
+$css_tab   = (string) ( $alert_ctl['_css_classes']['tab'] ?? '' );
+$perf->setValue( null, false );
+$GLOBALS['k_info']['tab_de_css_classes_optimizado'] = $css_tab;
+// Los controles del widget Alerta quedaron armados sin pestaña: aunque ya no se optimice, se cierra.
+$plan = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $opt, 'element_id' => 'op00001', 'changes' => array( array( 'key' => '_css_classes', 'value' => 'x' ) ) ) );
+k_check( is_wp_error( $plan ), 'Una clase CSS (pestaña Avanzado) nunca pasa, con controles armados sin pestaña (tab de _css_classes: «' . $css_tab . '»)' );
+$plan = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $opt, 'element_id' => 'op00001', 'changes' => array( array( 'key' => 'alert_title', 'value' => 'Otro' ) ) ) );
+k_check( 'advanced' === $css_tab || ( is_wp_error( $plan ) && false !== strpos( $plan->get_error_code(), 'unsafe_context' ) ), 'Controles sin pestaña: cerrado también para el título (' . ( is_wp_error( $plan ) ? $plan->get_error_code() : 'pasó' ) . ')' );
 k_check( class_exists( '\Elementor\Plugin' ) && class_exists( 'Digitalisimo_AI_Classic_Content' ), 'El constructor e IA Tools cargados' );
 k_check( function_exists( 'wp_get_ability' ), 'La API de Abilities de WordPress existe (WordPress ' . get_bloginfo( 'version' ) . ')' );
 $ab = function_exists( 'wp_get_ability' ) ? wp_get_ability( 'digitalisimo-ia/classic-content' ) : null;
@@ -128,9 +153,16 @@ foreach ( array( 'inventada', 'icon_color', 'icon_list[0].selected_icon', 'icon_
 	$r = $ab->execute( array( 'action' => 'update', 'post_id' => $pie, 'element_id' => 'aa11bb2', 'changes' => array( array( 'key' => $key, 'value' => 'x' ) ) ) );
 	k_check( is_wp_error( $r ) && $now === get_post_meta( $pie, '_elementor_data', true ), 'No pasa la clave «' . $key . '»' );
 }
-$plan = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $pie, 'element_id' => 'h1a2b3c', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola<script>alert(1)</script> <strong>ya</strong><img src=x onerror=alert(1)>' ) ) ) );
-$title = is_wp_error( $plan ) ? '' : (string) $plan['after']['title'];
-k_check( '' !== $title && false === stripos( $title, '<script' ) && false === stripos( $title, 'onerror' ) && false !== strpos( $title, '<strong>ya</strong>' ), 'wp_kses_post real quita el script y el onerror: ' . $title );
+foreach ( array( 'Hola<script>alert(1)</script>', 'Hola <img src=x onerror=alert(1)>', 'Hola <iframe src="https://otro.test"></iframe>' ) as $bad ) {
+	$plan = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $pie, 'element_id' => 'h1a2b3c', 'changes' => array( array( 'key' => 'title', 'value' => $bad ) ) ) );
+	k_check( is_wp_error( $plan ) && false !== strpos( $plan->get_error_message(), 'no lo guardo' ), 'wp_kses_post real: «' . $bad . '» se rechaza y se dice, no se limpia en silencio' );
+}
+$plan = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $pie, 'element_id' => 'h1a2b3c', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola <strong>ya</strong>' ) ) ) );
+k_check( ! is_wp_error( $plan ) && 'Hola <strong>ya</strong>' === ( $plan['changes'][0]['after'] ?? '' ), 'El formato simple pasa tal cual' );
+foreach ( array( '_css_classes' => 'x', '_element_id' => 'x', '_attributes' => 'onclick|alert(1)', '_background_image' => array( 'url' => 'https://otro.test/f.png' ), 'header_size' => 'h1' ) as $k => $v ) {
+	$plan = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $pie, 'element_id' => 'h1a2b3c', 'changes' => array( array( 'key' => $k, 'value' => $v ) ) ) );
+	k_check( is_wp_error( $plan ), 'No pasa «' . $k . '» (avanzado o de diseño), ya sin optimizar los controles' );
+}
 
 /* La imagen de la biblioteca. */
 $r   = $ab->execute( array( 'action' => 'update', 'post_id' => $pie, 'element_id' => 'ab12cd3', 'changes' => array( array( 'key' => 'image', 'value' => array( 'id' => $att ) ) ) ) );
@@ -146,6 +178,97 @@ k_check( wp_json_encode( $tree[0]['elements'][1] ) === wp_json_encode( $d[0]['el
 /* Un ajuste de la pestaña de estilo no es contenido. */
 $plan = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $pie, 'element_id' => 'h1a2b3c', 'changes' => array( array( 'key' => 'title_color', 'value' => '#000000' ) ) ) );
 k_check( is_wp_error( $plan ), 'Un color (pestaña de estilo) no se cambia aquí' );
+
+/* Un & en un texto y en un enlace se guarda tal cual (no &amp;). */
+$r = $ab->execute( array( 'action' => 'update', 'post_id' => $pie, 'element_id' => 'h1a2b3c', 'changes' => array( array( 'key' => 'title', 'value' => 'Ventas & Servicios' ), array( 'key' => 'link', 'value' => 'https://ejemplo.test/?a=1&b=2' ) ) ) );
+$h = json_decode( get_post_meta( $pie, '_elementor_data', true ), true )[0]['elements'][0]['settings'] ?? array();
+k_check( is_array( $r ) && 'Ventas & Servicios' === ( $h['title'] ?? '' ) && 'https://ejemplo.test/?a=1&b=2' === ( $h['link']['url'] ?? '' ), 'El & queda tal cual en el texto y en el enlace: ' . wp_json_encode( array( $h['title'] ?? '', $h['link'] ?? '' ) ) );
+
+/* Formularios, claves y destinos de datos: ni se listan ni se cambian. */
+$form_ok = (bool) \Elementor\Plugin::$instance->widgets_manager->get_widget_types( 'form' );
+$pf      = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Contacto' ) );
+update_post_meta( $pf, '_elementor_edit_mode', 'builder' );
+update_post_meta( $pf, '_elementor_data', wp_slash( wp_json_encode( array( array( 'id' => 'cn00001', 'elType' => 'container', 'settings' => array(), 'elements' => array(
+	array( 'id' => 'fm00001', 'elType' => 'widget', 'widgetType' => 'form', 'settings' => array( 'form_name' => 'Contacto', 'email_to' => 'ventas@negocio.test', 'mailchimp_api_key' => 'clave-de-prueba', 'redirect_to' => 'https://ejemplo.test/gracias', 'button_text' => 'Enviar' ), 'elements' => array() ),
+	array( 'id' => 'hh00001', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Escríbenos' ), 'elements' => array() ),
+) ) ) ) ) );
+$r = $ab->execute( array( 'action' => 'read', 'post_id' => $pf ) );
+k_check( is_array( $r ) && array( 'hh00001' ) === array_column( (array) ( $r['widgets'] ?? array() ), 'element_id' ) && false === strpos( wp_json_encode( $r ), 'ventas@' ) && false === strpos( wp_json_encode( $r ), 'clave-de-prueba' ), 'El formulario (widget real: ' . ( $form_ok ? 'sí' : 'no' ) . ') no se lista ni deja ver su correo o su clave: ' . wp_json_encode( $r ) );
+$r = $ab->execute( array( 'action' => 'read', 'post_id' => $pf, 'element_id' => 'fm00001' ) );
+k_check( is_wp_error( $r ) && false === strpos( $r->get_error_message(), 'ventas@' ), 'Leer el formulario se niega' );
+$now = get_post_meta( $pf, '_elementor_data', true );
+foreach ( array( 'email_to' => 'otro@ejemplo.test', 'mailchimp_api_key' => 'x', 'redirect_to' => 'https://otro.test', 'button_text' => 'Mandar' ) as $k => $v ) {
+	$r = $ab->execute( array( 'action' => 'update', 'post_id' => $pf, 'element_id' => 'fm00001', 'changes' => array( array( 'key' => $k, 'value' => $v ) ) ) );
+	k_check( is_wp_error( $r ) && $now === get_post_meta( $pf, '_elementor_data', true ), 'No se cambia «' . $k . '» del formulario' );
+}
+
+/* Un texto largo: read lo marca recortado, no se reemplaza entero y find/replace cambia sólo ese pedazo. */
+$parrafos = '';
+for ( $i = 1; $i <= 150; $i++ ) {
+	$parrafos .= '<p>Párrafo ' . $i . ' del aviso de privacidad, con el texto que escribió quien administra el sitio.</p>';
+}
+$pa = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Aviso de privacidad' ) );
+update_post_meta( $pa, '_elementor_edit_mode', 'builder' );
+update_post_meta( $pa, '_elementor_data', wp_slash( wp_json_encode( array( array( 'id' => 'tx00001', 'elType' => 'widget', 'widgetType' => 'text-editor', 'settings' => array( 'editor' => $parrafos ), 'elements' => array() ) ) ) ) );
+$r = $ab->execute( array( 'action' => 'read', 'post_id' => $pa, 'element_id' => 'tx00001' ) );
+k_check( is_array( $r ) && true === ( $r['editables']['editor']['recortado'] ?? null ) && strlen( wp_json_encode( $r ) ) < 12000, 'read marca recortado el texto largo y cabe en lo que recibe el Asistente (' . strlen( (string) wp_json_encode( $r ) ) . ' bytes)' );
+$in = array( 'action' => 'update', 'post_id' => $pa, 'element_id' => 'tx00001', 'changes' => array( array( 'key' => 'editor', 'value' => (string) ( is_array( $r ) ? $r['editables']['editor']['valor'] : '' ) ) ) );
+$p  = $ab->check_permissions( $in ); // El mensaje en llano (execute() de WordPress lo cambia por uno genérico).
+$r  = $ab->execute( $in );
+k_check( is_wp_error( $p ) && false !== strpos( $p->get_error_message(), 'find' ) && is_wp_error( $r ) && $parrafos === ( json_decode( get_post_meta( $pa, '_elementor_data', true ), true )[0]['settings']['editor'] ?? '' ), 'Reemplazar entero el texto recortado se niega y pide find/replace: ' . ( is_wp_error( $p ) ? $p->get_error_message() : 'PASÓ' ) );
+$r = $ab->execute( array( 'action' => 'update', 'post_id' => $pa, 'element_id' => 'tx00001', 'changes' => array( array( 'key' => 'editor', 'find' => 'Párrafo 149 del aviso', 'replace' => 'Párrafo ciento cuarenta y nueve del aviso' ) ) ) );
+$ed = json_decode( get_post_meta( $pa, '_elementor_data', true ), true )[0]['settings']['editor'] ?? '';
+k_check( is_array( $r ) && 150 === substr_count( $ed, '<p>' ) && false !== strpos( $ed, 'Párrafo ciento cuarenta y nueve del aviso' ) && str_replace( 'Párrafo ciento cuarenta y nueve del aviso', 'Párrafo 149 del aviso', $ed ) === $parrafos, 'find/replace cambia sólo ese pedazo; los 150 párrafos siguen' );
+
+/* Un texto con un mapa (iframe, que wp_kses_post quitaría): no se reemplaza entero; find/replace lo conserva. */
+$mapa = '<p>Visítanos</p><iframe src="https://maps.example.test/embed" width="600" height="450"></iframe><p>Fin</p>';
+$pm   = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Ubicación' ) );
+update_post_meta( $pm, '_elementor_edit_mode', 'builder' );
+update_post_meta( $pm, '_elementor_data', wp_slash( wp_json_encode( array( array( 'id' => 'mp00001', 'elType' => 'widget', 'widgetType' => 'text-editor', 'settings' => array( 'editor' => $mapa ), 'elements' => array() ) ) ) ) );
+$in = array( 'action' => 'update', 'post_id' => $pm, 'element_id' => 'mp00001', 'changes' => array( array( 'key' => 'editor', 'value' => str_replace( 'Visítanos', 'Visítanos hoy', $mapa ) ) ) );
+$p  = $ab->check_permissions( $in );
+$r  = $ab->execute( $in );
+k_check( is_wp_error( $p ) && false !== strpos( $p->get_error_message(), 'find' ) && is_wp_error( $r ) && $mapa === ( json_decode( get_post_meta( $pm, '_elementor_data', true ), true )[0]['settings']['editor'] ?? '' ), 'Reemplazar entero un texto con un mapa se niega (perdería el iframe): ' . ( is_wp_error( $p ) ? $p->get_error_message() : 'PASÓ' ) );
+$r  = $ab->execute( array( 'action' => 'update', 'post_id' => $pm, 'element_id' => 'mp00001', 'changes' => array( array( 'key' => 'editor', 'find' => 'Visítanos', 'replace' => 'Visítanos hoy' ) ) ) );
+$ed = json_decode( get_post_meta( $pm, '_elementor_data', true ), true )[0]['settings']['editor'] ?? '';
+k_check( is_array( $r ) && str_replace( 'Visítanos', 'Visítanos hoy', $mapa ) === $ed, 'find/replace cambia el texto y el mapa sigue: ' . $ed );
+$r = $ab->execute( array( 'action' => 'update', 'post_id' => $pm, 'element_id' => 'mp00001', 'changes' => array( array( 'key' => 'editor', 'find' => '<p>Fin', 'replace' => '<p onclick="alert(1)">Fin' ) ) ) );
+k_check( is_wp_error( $r ), 'find/replace no deja meter un onclick' );
+
+/* Los demás elementos quedan byte por byte aunque su JSON tenga {} , 1.0, enteros grandes o escapes. */
+$raw = '[{"id":"f100001","elType":"widget","widgetType":"heading","settings":{"title":"Hola"},"elements":[]},{"id":"q100001","elType":"widget","widgetType":"complemento-apagado","settings":{"vacio":{},"n":1.0,"grande":12345678901234567890,"u":"ñ\/—","lista":{"0":"a","1":"b"}},"elements":[],"styles":{}}]';
+$pr  = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Rara' ) );
+update_post_meta( $pr, '_elementor_edit_mode', 'builder' );
+update_post_meta( $pr, '_elementor_data', wp_slash( $raw ) );
+$r   = $ab->execute( array( 'action' => 'update', 'post_id' => $pr, 'element_id' => 'f100001', 'changes' => array( array( 'key' => 'title', 'value' => 'Adiós' ) ) ) );
+$got = (string) get_post_meta( $pr, '_elementor_data', true );
+$tail = substr( $raw, strpos( $raw, ',{"id":"q100001"' ) );
+k_check( is_array( $r ) && substr( $got, -strlen( $tail ) ) === $tail && 'Adiós' === ( json_decode( $got, true )[0]['settings']['title'] ?? '' ), 'El otro elemento quedó byte por byte: ' . substr( $got, 0, 300 ) );
+
+/* Todo el sitio: una sección con condiciones y los botones flotantes. */
+$sec = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => 'Banda' ) );
+update_post_meta( $sec, '_elementor_template_type', 'section' );
+update_post_meta( $sec, '_elementor_conditions', array( 'include/general' ) );
+update_post_meta( $sec, '_elementor_edit_mode', 'builder' );
+update_post_meta( $sec, '_elementor_data', wp_slash( wp_json_encode( array( array( 'id' => 'sb00001', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Oferta' ), 'elements' => array() ) ) ) ) );
+$card = Digitalisimo_AI_Classic_Content::card( array( 'action' => 'update', 'post_id' => $sec, 'element_id' => 'sb00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Oferta nueva' ) ) ) );
+k_check( is_array( $card ) && false !== strpos( $card['text'], 'todo tu sitio' ), 'Una sección con condiciones avisa que es de todo el sitio: ' . wp_json_encode( $card ) );
+
+/* La imagen sin pie de foto propio: el pie no se ofrece (condición del control). */
+$r = $ab->execute( array( 'action' => 'read', 'post_id' => $pie, 'element_id' => 'ab12cd3' ) );
+k_check( is_array( $r ) && isset( $r['editables']['image'] ) && ! isset( $r['editables']['caption'] ), 'Los controles ocultos por su condición no se listan: ' . wp_json_encode( array_keys( (array) ( $r['editables'] ?? array() ) ) ) );
+
+/* La misma persona con el editor abierto: la tarjeta le avisa de su «Actualizar». */
+update_post_meta( $sec, '_edit_lock', time() . ':' . (int) $admin );
+$card = Digitalisimo_AI_Classic_Content::card( array( 'action' => 'update', 'post_id' => $sec, 'element_id' => 'sb00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Oferta nueva' ) ) ) );
+k_check( is_array( $card ) && false !== strpos( $card['text'], 'Actualizar' ), 'Con su editor abierto, la tarjeta avisa: ' . wp_json_encode( $card ) );
+delete_post_meta( $sec, '_edit_lock' );
+
+/* Deshacer un cambio de un documento que se fue a la papelera: no. */
+$r = $ab->execute( array( 'action' => 'update', 'post_id' => $sec, 'element_id' => 'sb00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Oferta nueva' ) ) ) );
+wp_trash_post( $sec );
+$u = Digitalisimo_AI_Classic_Content::undo_plan( array( 'action' => 'undo', 'change_id' => is_array( $r ) ? $r['change_id'] : '' ) );
+k_check( is_array( $r ) && is_wp_error( $u ), 'No se deshace en un documento en la papelera' );
 
 /* Permiso: una persona colaboradora no edita el pie. */
 $colab = wp_insert_user( array( 'user_login' => 'colab', 'user_pass' => wp_generate_password(), 'role' => 'contributor' ) );

@@ -4,8 +4,11 @@
 # un complemento apagado; read con los controles reales; cambiar el texto y el enlace de un elemento de la lista (sólo
 # esas claves, los hermanos byte por byte, revisión con el diseño nuevo, CSS y caché de elementos borrados, el pie se
 # pinta con lo nuevo); javascript: y claves inventadas o de estilo no pasan; wp_kses_post real; la imagen por la de la
-# biblioteca; deshacer; una persona colaboradora no lo cambia ni lo lee. Lo de tests/ia-assistant-contenido-clasico.php,
-# pero con WordPress y el constructor de verdad.
+# biblioteca; deshacer; una persona colaboradora no lo cambia ni lo lee. Y lo de la revisión crítica: cerrado con los
+# controles optimizados del frente; nada avanzado, de diseño ni de formularios; el & tal cual; texto largo recortado y
+# find/replace; un mapa (iframe) no se pierde; otro elemento con JSON raro byte por byte; sección con condiciones;
+# condición del pie de foto; editor abierto por la misma persona; papelera al deshacer. Lo de
+# tests/ia-assistant-contenido-clasico.php, pero con WordPress y el constructor de verdad.
 # Uso: bash tests/playground/ia-classic-content.sh   → resultados en $OUT (por defecto /var/tmp/digi-classic-content)
 #      (en la PC: bash /var/tmp/digi-wt/pc-run.sh <worktree> -- bash tests/playground/ia-classic-content.sh)
 #   ELEMENTS_DIR, IA_DIR   las copias a probar (por defecto las del repositorio; IA_DIR de main para ver que falla)
