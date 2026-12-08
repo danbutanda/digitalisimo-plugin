@@ -47,8 +47,33 @@ function flush_rewrite_rules( $hard = true ) { $GLOBALS['flushed'][] = $hard; }
 function got_url_rewrite() { return $GLOBALS['url_rewrite'] ?? true; }
 function got_mod_rewrite() { return ! empty( $GLOBALS['mod_rewrite'] ); }
 function get_home_path() { return $GLOBALS['home_path'] ?? __DIR__ . '/'; }
-// Con fail_update_post, WordPress no guarda (como un filtro que lo impide o una plantilla inválida).
-function wp_update_post( $data, $err = false ) { if ( ! empty( $GLOBALS['fail_update_post'] ) ) return $err ? new WP_Error( 'db_update_error', 'No se pudo.' ) : 0; foreach ( $data as $k => $v ) if ( 'ID' !== $k ) $GLOBALS['posts'][ $data['ID'] ]->$k = $v; $GLOBALS['updated_posts'][] = $data; return $data['ID']; }
+// Como el núcleo: una programada cuya fecha ya llegó (o falta menos de un minuto) queda publicada. Para las fallas:
+// fail_update_post (true o [id]) no guarda; fail_publish [id] no deja publicarla; fail_after_write [id => estado] guarda
+// ese estado y falla después (como una plantilla inválida); keep_status [id] guarda sin cambiarle el estado (un filtro).
+function wp_update_post( $data, $err = false ) {
+	$id   = (int) $data['ID'];
+	$fail = $GLOBALS['fail_update_post'] ?? false;
+	if ( true === $fail || ( is_array( $fail ) && in_array( $id, $fail, true ) ) || ( 'publish' === ( $data['post_status'] ?? '' ) && in_array( $id, $GLOBALS['fail_publish'] ?? array(), true ) ) ) {
+		return $err ? new WP_Error( 'db_update_error', 'No se pudo.' ) : 0;
+	}
+	if ( in_array( $id, $GLOBALS['keep_status'] ?? array(), true ) ) {
+		unset( $data['post_status'] );
+	}
+	if ( 'future' === ( $data['post_status'] ?? '' ) ) {
+		$post = $GLOBALS['posts'][ $id ];
+		$gmt  = (string) ( $data['post_date_gmt'] ?? ( $post->post_date_gmt ?? $post->post_date ) );
+		if ( strtotime( $gmt . ' UTC' ) - time() < MINUTE_IN_SECONDS ) {
+			$data['post_status'] = 'publish';
+		}
+	}
+	foreach ( $data as $k => $v ) if ( 'ID' !== $k ) $GLOBALS['posts'][ $id ]->$k = $v;
+	$GLOBALS['updated_posts'][] = $data;
+	$later = $GLOBALS['fail_after_write'][ $id ] ?? null;
+	if ( null !== $later && $later === ( $data['post_status'] ?? null ) ) {
+		return $err ? new WP_Error( 'invalid_page_template', 'Plantilla inválida.' ) : 0;
+	}
+	return $id;
+}
 function is_main_site() { return $GLOBALS['main_site'] ?? true; }
 function is_subdomain_install() { return true; }
 function wp_publish_post( $id ) { $GLOBALS['posts'][ (int) $id ]->post_status = 'publish'; }
@@ -245,6 +270,100 @@ check( 'ok' !== ( $tool[0]['message']['status'] ?? '' ) && false !== strpos( $de
 check( 'publish' === $GLOBALS['posts'][ $contacto2 ]->post_status && (string) $contacto2 === (string) $opt( 'page_on_front' ), 'A8: y no cambia nada a medias (la portada sigue siendo esa página)' );
 $approve( $propose( array( 'action' => 'undo' ), 'inténtalo otra vez' ) );
 check( 'draft' === $GLOBALS['posts'][ $contacto2 ]->post_status && (string) $inicio === $opt( 'page_on_front' ), 'A8: el cambio no quedó como deshecho: al repetir, se deshace' );
+// Revisión de 4c5b7339. Una falla que se revirtió entera es «no se hizo» (estado error, no «desconocido»).
+$st     = function ( $id ) { return $GLOBALS['posts'][ $id ]->post_status; };
+$page   = function ( $title, $status = 'draft', $date = '2026-12-01 10:00:00', $gmt = null ) { return wp_insert_post( array( 'post_type' => 'page', 'post_status' => $status, 'post_title' => $title, 'post_date' => $date, 'post_date_gmt' => $gmt ?? ( 'draft' === $status ? '0000-00-00 00:00:00' : $date ), 'post_author' => 1 ) ); };
+$result = function ( $tool ) { return array( (string) ( $tool[0]['message']['status'] ?? '' ), (string) ( $tool[0]['message']['detail'] ?? '' ) ); };
+// Un filtro la mantiene publicada aunque WordPress diga que guardó: deshacer no da «ok» y deja todo como estaba.
+$filt = $page( 'Portada filtrada con un título muy largo que no cabe completo en lo que el Asistente le dice a la persona en el chat' );
+$approve( $propose( array( 'action' => 'update', 'front_page_id' => $filt ), 'ponla de portada' ) );
+$pages = $sent()['datos']['paginas'] ?? array();
+check( 'publish' === $st( $filt ) && isset( $pages[0]['titulo'] ) && mb_strlen( $pages[0]['titulo'] ) <= 81 && 0 === strpos( $pages[0]['titulo'], 'Portada filtrada' ), 'A8: un título largo va recortado en paginas: ' . json_encode( $pages, JSON_UNESCAPED_UNICODE ) );
+$p = $propose( array( 'action' => 'undo' ), 'mejor no' );
+$GLOBALS['keep_status'] = array( $filt );
+list( $status, $detail ) = $result( $approve( $p ) );
+$GLOBALS['keep_status'] = array();
+check( 'error' === $status && false !== strpos( $detail, 'No pude regresar «Portada filtrada' ) && false !== strpos( $detail, 'No cambié nada' ) && false !== strpos( $detail, 'la página principal es «Portada filtrada' ), 'A8: un filtro la deja publicada: deshacer no da «ok», lo dice y queda «no se hizo»: ' . $status . ' ' . $detail );
+check( 'publish' === $st( $filt ) && (string) $filt === (string) $opt( 'page_on_front' ), 'A8: y la portada vuelve a ser esa página publicada (nunca apunta a un borrador)' );
+$approve( $propose( array( 'action' => 'undo' ), 'otra vez' ) );
+check( 'draft' === $st( $filt ) && (string) $inicio === $opt( 'page_on_front' ), 'A8: sin el filtro, se deshace' );
+// Guardó el borrador y falló después (como una plantilla inválida): se regresa también esa página.
+$saved = $page( 'Portada guardada' );
+$approve( $propose( array( 'action' => 'update', 'front_page_id' => $saved ), 'ponla de portada' ) );
+$p = $propose( array( 'action' => 'undo' ), 'mejor no' );
+$GLOBALS['fail_after_write'] = array( $saved => 'draft' );
+list( $status, $detail ) = $result( $approve( $p ) );
+$GLOBALS['fail_after_write'] = array();
+check( 'error' === $status && false !== strpos( $detail, 'No cambié nada' ) && 'publish' === $st( $saved ) && (string) $saved === (string) $opt( 'page_on_front' ), 'A8: guardó en borrador y falló después: vuelve a publicada con la portada nueva, «no se hizo»: ' . $status . ' ' . $detail . ' ' . $st( $saved ) );
+$approve( $propose( array( 'action' => 'undo' ), 'otra vez' ) );
+check( 'draft' === $st( $saved ) && (string) $inicio === $opt( 'page_on_front' ), 'A8: al repetir, se deshace' );
+// Dos páginas; falla la segunda: la primera vuelve a publicada y los ajustes a los nuevos.
+$verano = $page( 'Inicio de verano' );
+$notas  = $page( 'Noticias de verano' );
+$both   = array( 'action' => 'update', 'front_page_id' => $verano, 'posts_page_id' => $notas );
+$approve( $propose( $both, 'pon las dos de verano' ) );
+check( 'publish' === $st( $verano ) && 'publish' === $st( $notas ) && (string) $verano === (string) $opt( 'page_on_front' ) && (string) $notas === (string) $opt( 'page_for_posts' ), 'A8: las dos de verano publicadas, principal y de entradas' );
+$p = $propose( array( 'action' => 'undo' ), 'mejor no' );
+$GLOBALS['fail_update_post'] = array( $notas );
+list( $status, $detail ) = $result( $approve( $p ) );
+$GLOBALS['fail_update_post'] = false;
+check( 'error' === $status && false !== strpos( $detail, 'No pude regresar «Noticias de verano» a borrador' ) && false !== strpos( $detail, 'No cambié nada' ), 'A8: falla la segunda página: lo dice, «no se hizo»: ' . $status . ' ' . $detail );
+check( 'publish' === $st( $verano ) && 'publish' === $st( $notas ) && (string) $verano === (string) $opt( 'page_on_front' ) && (string) $notas === (string) $opt( 'page_for_posts' ), 'A8: la primera vuelve a publicada y los ajustes a los nuevos: ' . $st( $verano ) . ' ' . $opt( 'page_on_front' ) . ' ' . $opt( 'page_for_posts' ) );
+$approve( $propose( array( 'action' => 'undo' ), 'otra vez' ) );
+check( 'draft' === $st( $verano ) && 'draft' === $st( $notas ) && (string) $inicio === $opt( 'page_on_front' ) && '0' === (string) $opt( 'page_for_posts' ), 'A8: al repetir, se deshacen las dos' );
+// Y si la reversión también falla: no dice «no cambié nada», dice qué quedó en qué estado y a qué apunta la portada.
+$approve( $propose( $both, 'pon las dos de verano otra vez' ) );
+$p = $propose( array( 'action' => 'undo' ), 'mejor no' );
+$GLOBALS['fail_update_post'] = array( $notas );
+$GLOBALS['fail_publish']     = array( $verano );
+list( $status, $detail ) = $result( $approve( $p ) );
+$GLOBALS['fail_update_post'] = false;
+$GLOBALS['fail_publish']     = array();
+check( 'ok' !== $status && 'error' !== $status && false === strpos( $detail, 'No cambié nada' ) && false !== strpos( $detail, 'tampoco pude dejar todo como estaba' ) && false !== strpos( $detail, '«Inicio de verano» está en borrador' ) && false !== strpos( $detail, '«Noticias de verano» está publicada' ) && false !== strpos( $detail, 'la página principal es «Inicio de verano»' ), 'A8: la reversión falla: dice la verdad exacta, sin «no cambié nada»: ' . $status . ' ' . $detail );
+// El sitio de la prueba vuelve a como estaba (a mano, como lo haría la persona).
+$GLOBALS['options']['page_on_front']  = (string) $inicio;
+$GLOBALS['options']['page_for_posts'] = '0';
+$GLOBALS['posts'][ $verano ]->post_status = 'draft';
+$GLOBALS['posts'][ $notas ]->post_status  = 'draft';
+// Un ajuste que no se deja regresar: los ya regresados vuelven a su valor nuevo y las páginas no se tocan.
+$approve( $propose( $both, 'pon las dos de verano otra vez' ) );
+$p = $propose( array( 'action' => 'undo' ), 'mejor no' );
+$GLOBALS['fail_option'] = array( 'page_on_front' => true );
+list( $status, $detail ) = $result( $approve( $p ) );
+$GLOBALS['fail_option'] = array();
+check( 'error' === $status && false !== strpos( $detail, 'No pude regresar la página principal' ) && 'publish' === $st( $verano ) && 'publish' === $st( $notas ) && (string) $verano === (string) $opt( 'page_on_front' ) && (string) $notas === (string) $opt( 'page_for_posts' ), 'A8: un ajuste que no vuelve: el otro vuelve a su valor nuevo y las páginas siguen publicadas: ' . $status . ' ' . $detail . ' ' . $opt( 'page_for_posts' ) );
+$approve( $propose( array( 'action' => 'undo' ), 'otra vez' ) );
+check( 'draft' === $st( $verano ) && 'draft' === $st( $notas ) && (string) $inicio === $opt( 'page_on_front' ), 'A8: al repetir, se deshace' );
+// Publicar falla al poner la portada: «no se hizo» (no «puede haberse aplicado»), sin nada a medias.
+$GLOBALS['fail_publish'] = array( $verano );
+list( $status, $detail ) = $result( $approve( $propose( array( 'action' => 'update', 'front_page_id' => $verano ), 'ponla' ) ) );
+$GLOBALS['fail_publish'] = array();
+check( 'error' === $status && false !== strpos( $detail, 'No pude publicar «Inicio de verano»' ) && 'draft' === $st( $verano ) && (string) $inicio === $opt( 'page_on_front' ), 'A8: si no la puede publicar, «no se hizo» y nada cambia: ' . $status . ' ' . $detail );
+// Programada cuya fecha pasó antes de deshacer: la tarjeta no promete «vuelve a programada»; se queda publicada y lo dice.
+$future = gmdate( 'Y-m-d H:i:s', time() + 30 * DAY_IN_SECONDS );
+$dic    = $page( 'Portada de diciembre', 'future', $future, $future );
+$approve( $propose( array( 'action' => 'update', 'posts_page_id' => $dic ), 'las noticias en la de diciembre' ) );
+$pages = $sent()['datos']['paginas'] ?? array();
+check( 'publish' === $st( $dic ) && false !== strpos( (string) ( $pages[0]['nota'] ?? '' ), 'si para entonces esa fecha ya pasó, se queda publicada' ), 'A8: la nota de una programada no promete más de la cuenta: ' . json_encode( $pages, JSON_UNESCAPED_UNICODE ) );
+$past = gmdate( 'Y-m-d H:i:s', time() - 3600 );
+$GLOBALS['posts'][ $dic ]->post_date     = $past;
+$GLOBALS['posts'][ $dic ]->post_date_gmt = $past;
+$p    = $propose( array( 'action' => 'undo' ), 'mejor no' );
+$text = $p['card'][0]['action']['text'] ?? '';
+check( false !== strpos( $text, '«Portada de diciembre» se queda publicada: ya le tocaba publicarse' ) && false === strpos( $text, 'volver a programada' ), 'A8: la tarjeta de deshacer no promete regresarla a programada: ' . ( '' !== $text ? $text : json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) ) );
+list( $status ) = $result( $approve( $p ) );
+$pages = $sent()['datos']['paginas'] ?? array();
+check( 'ok' === $status && 'publish' === $st( $dic ) && '0' === (string) $opt( 'page_for_posts' ) && false !== strpos( (string) ( $pages[0]['nota'] ?? '' ), 'Ya le tocaba publicarse' ), 'A8: deshacer no se bloquea: se queda publicada y lo dice: ' . $status . ' ' . json_encode( $sent(), JSON_UNESCAPED_UNICODE ) );
+// Y si la fecha pasa entre la tarjeta y el «Sí», igual.
+$ene = $page( 'Portada de enero 2', 'future', $future, $future );
+$approve( $propose( array( 'action' => 'update', 'posts_page_id' => $ene ), 'las noticias en la de enero 2' ) );
+$p = $propose( array( 'action' => 'undo' ), 'mejor no' );
+check( false !== strpos( $p['card'][0]['action']['text'] ?? '', '«Portada de enero 2» va a volver a programada.' ), 'A8: con la fecha por llegar, la tarjeta dice que vuelve a programada' );
+$GLOBALS['posts'][ $ene ]->post_date     = $past;
+$GLOBALS['posts'][ $ene ]->post_date_gmt = $past;
+list( $status ) = $result( $approve( $p ) );
+$pages = $sent()['datos']['paginas'] ?? array();
+check( 'ok' === $status && 'publish' === $st( $ene ) && '0' === (string) $opt( 'page_for_posts' ) && false !== strpos( (string) ( $pages[0]['nota'] ?? '' ), 'Ya le tocaba publicarse' ), 'A8: la fecha pasó antes del «Sí»: se deshace y lo dice: ' . $status . ' ' . json_encode( $sent(), JSON_UNESCAPED_UNICODE ) );
 // Una página programada se publica ya (con wp_publish_post, que no la deja programada).
 $prog = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'future', 'post_title' => 'Portada de enero', 'post_date' => '2027-01-01 10:00:00', 'post_author' => 1 ) );
 $p    = $propose( array( 'action' => 'update', 'posts_page' => 'Portada de enero' ), 'las noticias en Portada de enero' );

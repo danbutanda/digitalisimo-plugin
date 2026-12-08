@@ -28,7 +28,10 @@ defined( 'ABSPATH' ) || exit;
  * - `undo`: deja cada ajuste con el valor EXACTO que tenía antes de un cambio de esta herramienta (`change_id`, o el
  *   último de la persona) y regresa a su estado las páginas que publicó. No deshace si alguien cambió después alguno de
  *   esos ajustes (no lo pisa) ni si la página que volvería a ser la principal ya no existe o está en la papelera.
- *   Si una de esas páginas no vuelve a su estado, no cambia nada y lo dice (error, nunca «ok» con la página en vivo).
+ *   Primero los ajustes y después las páginas (la portada nunca apunta a un borrador). Si una página no vuelve a su
+ *   estado, se regresa todo lo hecho y lo dice como «no se hizo» (422, se puede repetir); si algo no se pudo regresar,
+ *   dice qué quedó en qué estado y a qué apunta la portada (500). Nunca «ok» con la página en vivo. Una programada cuya
+ *   fecha ya pasó se queda publicada (ya le tocaba publicarse), y la tarjeta lo dice.
  * - El resultado dice en qué estado queda cada página elegida (`paginas`): si este cambio la publicó (y cómo estaba) o si
  *   ya estaba publicada, en cuyo caso deshacer no la regresa a borrador; el de deshacer, cuáles regresó y cómo quedaron.
  *
@@ -421,27 +424,33 @@ final class Digitalisimo_AI_Site_Settings {
 			$entry['before'][ $option ] = self::raw( $option );
 			$entry['after'][ $option ]  = (string) $pair[1];
 		}
-		// Primero se publican las páginas (si falla, nada cambió); si después falla un ajuste, vuelven a su estado.
+		// Primero se publican las páginas (si falla, nada cambió); si después falla un ajuste, vuelven a su estado. Cada
+		// reversión se comprueba: si todo volvió, la falla es «no se hizo» (422); si algo no volvió, se dice qué quedó (500).
+		$moved = array();
 		foreach ( (array) ( $plan['publish'] ?? array() ) as $id => $status ) {
 			if ( ! self::set_status( (int) $id, 'publish' ) ) {
-				foreach ( $entry['published'] as $pair ) {
-					self::set_status( (int) $pair[0], (string) $pair[1] );
+				$page = get_post( (int) $id );
+				if ( $page && (string) $status !== (string) $page->post_status ) {
+					$moved[ (int) $id ] = (string) $status; // WordPress pudo guardarlo y fallar después: también se regresa.
 				}
-				return self::error( 'publish_failed', 'No pude publicar «' . self::clip( self::page_title( (int) $id ) ) . '». No cambié nada.', 500 );
+				$stuck = self::pages_back( $moved );
+				return self::failed( 'No pude publicar «' . self::clip( self::page_title( (int) $id ) ) . '»', $stuck, array(), array_keys( (array) $plan['publish'] ) );
 			}
+			$moved[ (int) $id ]    = (string) $status;
 			$entry['published'][] = array( (int) $id, (string) $status );
 		}
 		$done = array();
 		foreach ( $plan['changes'] as $option => $pair ) {
 			if ( ! self::write( $option, $pair[1] ) ) {
-				// Lo hecho hasta aquí se regresa: el sitio queda como estaba.
-				foreach ( array_reverse( $done ) as $back ) {
-					self::restore( $back, $entry['before'][ $back ] );
+				// Lo hecho hasta aquí (también ese ajuste, por si quedó a medias) se regresa: el sitio queda como estaba.
+				$left = array();
+				foreach ( array_reverse( array_merge( $done, array( $option ) ) ) as $back ) {
+					if ( ! self::restore( $back, $entry['before'][ $back ] ) ) {
+						$left[] = $back;
+					}
 				}
-				foreach ( $entry['published'] as $pair ) {
-					self::set_status( (int) $pair[0], (string) $pair[1] );
-				}
-				return self::error( 'write_failed', 'No pude guardar el ajuste. No cambié nada.', 500 );
+				$stuck = self::pages_back( $moved );
+				return self::failed( 'No pude guardar ' . self::option_word( $option ), $stuck, $left, array_keys( (array) $plan['publish'] ) );
 			}
 			$done[] = $option;
 			// Lo que quedó guardado de verdad: con eso se sabe después si alguien lo cambió.
@@ -482,7 +491,7 @@ final class Digitalisimo_AI_Site_Settings {
 		if ( $posts > 0 && ! isset( $chosen[ $posts ] ) && ( $to['page_for_posts'] !== $from['page_for_posts'] || isset( $published[ $posts ] ) ) ) {
 			$chosen[ $posts ] = 'la página de las entradas';
 		}
-		$back = array( 'draft' => 'vuelve a borrador', 'pending' => 'vuelve a pendiente de revisión', 'future' => 'vuelve a estar programada', 'private' => 'vuelve a ser privada' );
+		$back = array( 'draft' => 'vuelve a borrador', 'pending' => 'vuelve a pendiente de revisión', 'future' => 'vuelve a estar programada para su fecha (si para entonces esa fecha ya pasó, se queda publicada)', 'private' => 'vuelve a ser privada' );
 		$out  = array();
 		foreach ( $chosen as $id => $what ) {
 			$page = get_post( $id );
@@ -490,7 +499,7 @@ final class Digitalisimo_AI_Site_Settings {
 				continue;
 			}
 			$now  = (string) $page->post_status;
-			$row  = array( 'page_id' => (int) $id, 'titulo' => self::title( $page ), 'como' => $what, 'estado' => self::STATUS_WORDS[ $now ] ?? $now, 'publicada_por_este_cambio' => isset( $published[ $id ] ) );
+			$row  = array( 'page_id' => (int) $id, 'titulo' => self::clip( self::title( $page ) ), 'como' => $what, 'estado' => self::STATUS_WORDS[ $now ] ?? $now, 'publicada_por_este_cambio' => isset( $published[ $id ] ) );
 			if ( isset( $published[ $id ] ) ) {
 				$was         = (string) $published[ $id ];
 				$row['antes'] = self::STATUS_WORDS[ $was ] ?? $was;
@@ -566,40 +575,114 @@ final class Digitalisimo_AI_Site_Settings {
 	}
 
 	private static function apply_undo( array $plan ) {
-		$entry = $plan['entry'];
-		// Primero las páginas que publicó ese cambio: si una no vuelve a su estado, las demás regresan a publicadas y no se
-		// toca ningún ajuste (antes se ignoraba y deshacer decía «ok» con la página todavía en vivo).
-		$done  = array();
-		$pages = array();
-		foreach ( $plan['unpublish'] as $id => $status ) {
-			if ( ! self::set_status( (int) $id, (string) $status ) ) {
-				$page = get_post( (int) $id );
-				if ( $page && 'publish' !== (string) $page->post_status ) {
-					$done[] = (int) $id; // WordPress pudo guardarlo y fallar después: también se regresa.
-				}
-				foreach ( $done as $back ) {
-					self::set_status( $back, 'publish' );
-				}
-				$words = array( 'draft' => 'a borrador', 'pending' => 'a pendiente de revisión', 'future' => 'a programada', 'private' => 'a ser privada' );
-				return self::error( 'unpublish_failed', 'No pude regresar «' . self::clip( self::page_title( (int) $id ) ) . '» ' . ( $words[ $status ] ?? 'a como estaba' ) . ': sigue publicada. No cambié nada, ni la página principal: el cambio sigue sin deshacer y se puede volver a intentar.', 500 );
-			}
-			$done[]  = (int) $id;
-			$pages[] = array( 'page_id' => (int) $id, 'titulo' => self::page_title( (int) $id ), 'antes' => self::STATUS_WORDS['publish'], 'estado' => self::STATUS_WORDS[ (string) $status ] ?? (string) $status );
-		}
+		$entry   = $plan['entry'];
+		$options = array();
 		foreach ( array_reverse( array_keys( (array) $entry['after'] ) ) as $option ) {
 			if ( in_array( $option, self::OPTIONS, true ) && array_key_exists( $option, (array) $entry['before'] ) ) {
-				self::restore( $option, $entry['before'][ $option ] );
+				$options[] = $option;
 			}
+		}
+		$pages = array_keys( (array) $plan['unpublish'] );
+		// Primero los ajustes y después las páginas: la portada nunca apunta a un borrador. Si algo falla, lo hecho se
+		// regresa (los ajustes nuevos otra vez y las páginas publicadas otra vez), comprobando cada reversión.
+		$restored = array();
+		foreach ( $options as $option ) {
+			$ok         = self::restore( $option, $entry['before'][ $option ] );
+			$restored[] = $option; // Aunque falle: pudo quedar a medias, y se vuelve a poner el valor nuevo.
+			if ( ! $ok ) {
+				return self::failed( 'No pude regresar ' . self::option_word( $option ) . ' a como estaba', array(), self::options_again( $entry, $restored ), $pages, true );
+			}
+		}
+		$moved = array();
+		$rows  = array();
+		foreach ( $plan['unpublish'] as $id => $status ) {
+			$id   = (int) $id;
+			$ok   = self::set_status( $id, (string) $status );
+			$page = get_post( $id );
+			$now  = $page ? (string) $page->post_status : '';
+			if ( ! $ok ) {
+				if ( $page && 'publish' !== $now ) {
+					$moved[ $id ] = 'publish'; // WordPress pudo guardarlo y fallar después: también se regresa.
+				}
+				$stuck = self::pages_back( $moved );
+				$left  = self::options_again( $entry, $restored );
+				$words = array( 'draft' => 'a borrador', 'pending' => 'a pendiente de revisión', 'future' => 'a programada', 'private' => 'a ser privada' );
+				return self::failed( 'No pude regresar «' . self::clip( self::page_title( $id ) ) . '» ' . ( $words[ $status ] ?? 'a como estaba' ), $stuck, $left, $pages, true );
+			}
+			$moved[ $id ] = 'publish';
+			$row          = array( 'page_id' => $id, 'titulo' => self::clip( self::page_title( $id ) ), 'antes' => self::STATUS_WORDS['publish'], 'estado' => self::STATUS_WORDS[ $now ] ?? $now );
+			if ( 'future' === (string) $status && 'publish' === $now ) {
+				$row['nota'] = 'Ya le tocaba publicarse: su fecha programada ya pasó, así que se queda publicada.';
+			}
+			$rows[] = $row;
 		}
 		if ( array_key_exists( 'permalink_structure', (array) $entry['after'] ) ) {
 			self::schedule_flush();
 		}
 		self::mark_undone( (string) $entry['id'] );
 		$out = array( 'ok' => true, 'ajustes' => self::readable( self::current() ) );
-		if ( $pages ) {
-			$out['paginas'] = $pages;
+		if ( $rows ) {
+			$out['paginas'] = $rows;
 		}
 		return $out;
+	}
+
+	/** Regresa cada página a su estado (`id => estado`); devuelve las que no volvieron. */
+	private static function pages_back( array $moved ) {
+		$stuck = array();
+		foreach ( array_reverse( $moved, true ) as $id => $status ) {
+			if ( ! self::set_status( (int) $id, (string) $status ) ) {
+				$stuck[] = (int) $id;
+			}
+		}
+		return $stuck;
+	}
+
+	/** Al fallar un deshacer: vuelve a poner el valor nuevo de los ajustes ya regresados; devuelve los que no volvieron. */
+	private static function options_again( array $entry, array $restored ) {
+		$left = array();
+		foreach ( array_reverse( $restored ) as $option ) {
+			if ( ! self::write( $option, $entry['after'][ $option ] ) ) {
+				$left[] = $option;
+			}
+		}
+		return $left;
+	}
+
+	/**
+	 * La falla de un cambio o de un deshacer, con la verdad: si todo lo hecho se regresó, «no se hizo» (422, que el
+	 * Asistente trata como no aplicado y deja repetir); si algo no se pudo regresar, qué quedó en qué estado y a qué
+	 * apunta la página principal (500: el Asistente pide revisar antes de repetir).
+	 *
+	 * @param int[]    $stuck Páginas que no volvieron a su estado.
+	 * @param string[] $left  Ajustes que no volvieron a su valor.
+	 * @param int[]    $pages Las páginas del cambio, para decir cómo quedó cada una.
+	 * @param bool     $undo  Es un deshacer (el cambio sigue sin deshacer).
+	 */
+	private static function failed( $what, array $stuck, array $left, array $pages, $undo = false ) {
+		if ( ! $stuck && ! $left ) {
+			$tail = $undo ? ' No cambié nada: ' . self::front_now() . ' y el cambio sigue sin deshacer; se puede volver a intentar.' : ' No cambié nada.';
+			return self::error( $undo ? 'undo_failed' : 'apply_failed', $what . '.' . $tail, 422 );
+		}
+		$now = array();
+		foreach ( array_unique( array_map( 'intval', $pages ) ) as $id ) {
+			$page = get_post( $id );
+			if ( $page ) {
+				$now[] = '«' . self::clip( self::title( $page ) ) . '» está ' . ( self::STATUS_WORDS[ (string) $page->post_status ] ?? (string) $page->post_status );
+			}
+		}
+		$now[] = self::front_now();
+		$msg   = $what . ' y tampoco pude dejar todo como estaba. Así quedó tu sitio: ' . implode( '; ', $now ) . '.';
+		if ( $left ) {
+			$msg .= ' No pude regresar ' . self::join( array_unique( array_map( array( __CLASS__, 'option_word' ), $left ) ) ) . '.';
+		}
+		return self::error( $undo ? 'undo_partial' : 'apply_partial', $msg . ' Revísalo antes de volver a intentarlo.', 500 );
+	}
+
+	/** A qué apunta ahora la página principal, en llano. */
+	private static function front_now() {
+		$v = self::current();
+		return 'page' === $v['show_on_front'] && (int) $v['page_on_front'] > 0 ? 'la página principal es «' . self::clip( self::page_title( (int) $v['page_on_front'] ) ) . '»' : 'la página principal muestra tus últimas entradas';
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -720,6 +803,11 @@ final class Digitalisimo_AI_Site_Settings {
 		}
 		// Al deshacer, las páginas que publicó ese cambio vuelven a como estaban.
 		foreach ( $unpublish as $id => $status ) {
+			$page = get_post( (int) $id );
+			if ( 'future' === $status && $page && self::due( $page ) ) {
+				$lines[] = '«' . self::clip( self::page_title( (int) $id ) ) . '» se queda publicada: ya le tocaba publicarse, su fecha programada ya pasó.';
+				continue;
+			}
 			$words   = array( 'draft' => 'a borrador', 'pending' => 'a pendiente de revisión', 'future' => 'a programada', 'private' => 'a ser privada' );
 			$lines[] = '«' . self::clip( self::page_title( (int) $id ) ) . '» va a volver ' . ( $words[ $status ] ?? 'a como estaba' ) . '.';
 		}
@@ -927,25 +1015,27 @@ final class Digitalisimo_AI_Site_Settings {
 		return (string) $value;
 	}
 
+	/** Regresa un ajuste a su valor de antes; true si quedó así. */
 	private static function restore( $option, $before ) {
 		if ( ! in_array( $option, self::OPTIONS, true ) ) {
-			return;
+			return false;
 		}
 		if ( is_array( $before ) && empty( $before['exists'] ) ) {
 			if ( function_exists( 'delete_option' ) ) {
 				delete_option( $option );
 			}
-			return;
+			return false === get_option( $option, false );
 		}
 		$value = is_array( $before ) ? $before['value'] : $before;
 		if ( 'permalink_structure' === $option ) {
 			global $wp_rewrite;
 			if ( is_object( $wp_rewrite ) && method_exists( $wp_rewrite, 'set_permalink_structure' ) ) {
 				$wp_rewrite->set_permalink_structure( (string) $value );
-				return;
+				return (string) get_option( $option ) === self::stored( $option, $value );
 			}
 		}
 		update_option( $option, $value );
+		return (string) get_option( $option ) === self::stored( $option, $value );
 	}
 
 	/**
@@ -1060,8 +1150,22 @@ final class Digitalisimo_AI_Site_Settings {
 			clean_post_cache( (int) $id );
 		}
 		$page = get_post( (int) $id );
-		// Quedó como se pidió, también al regresarla (una programada cuya fecha ya pasó, WordPress la publica: eso es falla).
-		return $page && (string) $status === (string) $page->post_status;
+		if ( ! $page ) {
+			return false;
+		}
+		// Regresar a programada una cuya fecha ya pasó: WordPress la publica, como haría a su hora. Ya le tocaba: vale.
+		if ( 'future' === (string) $status && 'publish' === (string) $page->post_status && self::due( $page ) ) {
+			return true;
+		}
+		// Quedó como se pidió, también al regresarla (un filtro o una plantilla inválida pueden impedirlo).
+		return (string) $status === (string) $page->post_status;
+	}
+
+	/** ¿Su fecha ya llegó? (WordPress publica en vez de programar lo que falta menos de un minuto para salir.) */
+	private static function due( $page ) {
+		$gmt  = (string) ( $page->post_date_gmt ?? '' );
+		$time = '' !== $gmt && '0000-00-00 00:00:00' !== $gmt ? strtotime( $gmt . ' UTC' ) : ( function_exists( 'get_gmt_from_date' ) ? strtotime( get_gmt_from_date( (string) ( $page->post_date ?? '' ) ) . ' UTC' ) : false );
+		return $time && $time - time() < ( defined( 'MINUTE_IN_SECONDS' ) ? MINUTE_IN_SECONDS : 60 );
 	}
 
 	/* ------------------------------------------------------------------ */
