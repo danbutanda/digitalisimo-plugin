@@ -174,8 +174,20 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 		if ( is_wp_error( $cluster ) ) return $cluster;
 		$current = array();
 		foreach ( array_keys( self::FIELDS ) as $field ) $current[ $field ] = (string) get_post_meta( $post->ID, 'digitalisimo_seo_' . $field, true );
-		$changes = self::changes( $current, $input );
+		// El tipo de schema se compara con lo efectivo, como el editor (Schema_Graph::choice_change): un Service heredado
+		// sin marca cuenta como «Automático». El historial guarda la meta cruda y la marca para deshacer exacto.
+		$graph     = class_exists( 'Digitalisimo_Integrations_Schema_Graph' ) && method_exists( 'Digitalisimo_Integrations_Schema_Graph', 'choice_change' );
+		$effective = $current;
+		if ( $graph ) $effective['schema_type'] = Digitalisimo_Integrations_Schema_Graph::effective_choice( $post );
+		$changes  = self::changes( $effective, $input );
+		$explicit = null;
+		if ( isset( $changes['schema_type'] ) ) {
+			$changes['schema_type'][0] = $current['schema_type'];
+			// Con el mismo tipo crudo (un Service heredado elegido a mano) lo que cambia es la marca.
+			if ( $graph ) $explicit = (string) get_post_meta( $post->ID, Digitalisimo_Integrations_SEO_Suite::P . Digitalisimo_Integrations_Schema_Graph::EXPLICIT_META, true );
+		}
 		foreach ( $changes as $field => $pair ) self::write( $post->ID, $field, $pair[1] );
+		if ( null !== $explicit ) Digitalisimo_Integrations_Schema_Graph::write_explicit( $post->ID, '' === $changes['schema_type'][1] ? '' : '1' );
 		$absent = array();
 		foreach ( $cluster as $field => $pair ) {
 			if ( ! metadata_exists( 'post', $post->ID, self::CLUSTER[ $field ] ) ) $absent[] = $field;
@@ -185,7 +197,7 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 		if ( $changes ) {
 			$history   = get_post_meta( $post->ID, self::HISTORY, true );
 			$history   = is_array( $history ) ? $history : array();
-			$history[] = array( 'time' => time(), 'user' => get_current_user_id(), 'via' => '' !== self::assistant( array( 'update-post-seo' ) ) ? 'assistant' : 'ability', 'before' => array_map( function( $pair ) { return $pair[0]; }, $changes ) ) + ( $absent ? array( 'absent' => $absent ) : array() );
+			$history[] = array( 'time' => time(), 'user' => get_current_user_id(), 'via' => '' !== self::assistant( array( 'update-post-seo' ) ) ? 'assistant' : 'ability', 'before' => array_map( function( $pair ) { return $pair[0]; }, $changes ) ) + ( $absent ? array( 'absent' => $absent ) : array() ) + ( null !== $explicit ? array( 'schema_explicit' => $explicit ) : array() );
 			update_post_meta( $post->ID, self::HISTORY, array_slice( $history, -self::KEEP ) );
 			self::log( 'update-post-seo', 'post', $post->ID, $changes );
 		}
@@ -256,6 +268,8 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 			}
 			$changes[ $field ] = array( (string) get_post_meta( $post->ID, 'digitalisimo_seo_' . $field, true ), (string) $value );
 			self::write( $post->ID, $field, (string) $value );
+			// La marca de elección a mano vuelve como estaba (cambios guardados antes de existir la marca no la traen).
+			if ( 'schema_type' === $field && array_key_exists( 'schema_explicit', $last ) && class_exists( 'Digitalisimo_Integrations_Schema_Graph' ) ) Digitalisimo_Integrations_Schema_Graph::write_explicit( $post->ID, (string) $last['schema_explicit'] );
 		}
 		$history ? update_post_meta( $post->ID, self::HISTORY, $history ) : delete_post_meta( $post->ID, self::HISTORY );
 		if ( $changes ) self::log( 'revert-post-seo', 'post', $post->ID, $changes );

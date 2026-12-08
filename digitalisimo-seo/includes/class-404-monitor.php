@@ -21,6 +21,12 @@ class Digitalisimo_Integrations_404_Monitor {
 	/** Estado del búfer: cuándo se llenó por última vez. */
 	const STATE      = 'digitalisimo_seo_404_state';
 	const PER_PAGE   = 50;
+	/**
+	 * Ruta interna del acceso oculto (Hide_Login::BLOCKED_URI en SEO y en Tools): una petición a wp-login.php se
+	 * cambia por ésta para responder 404. No se anota, igual que wp-login.php (prueba de aceptación del 8-dic: miles de
+	 * visitas de bots salían como «/-/-/-/-/-/-/-/-/-/-/»).
+	 */
+	const HIDDEN_LOGIN_URI = '/-/-/-/-/-/-/-/-/-/-/';
 
 	public static function table() { global $wpdb; return $wpdb->prefix . 'digitalisimo_404_log'; }
 
@@ -81,7 +87,9 @@ class Digitalisimo_Integrations_404_Monitor {
 		foreach ( preg_split( '/\r\n|\n/', (string) $text ) as $line ) {
 			$row = json_decode( $line, true );
 			if ( ! is_array( $row ) || ! isset( $row['u'] ) || '' === (string) $row['u'] ) continue;
-			$uri  = self::clean_uri( $row['u'] );
+			// Las mismas reglas que al anotar (sin exclusiones del sitio ni quitar parámetros, ya aplicados entonces): lo
+			// que dejó en el búfer una versión anterior (la ruta del acceso oculto) no llega a la tabla.
+			$uri  = self::loggable( $row['u'], '', 0 );
 			if ( '' === $uri ) continue;
 			$key  = md5( $uri );
 			$time = (int) ( $row['t'] ?? 0 );
@@ -173,7 +181,7 @@ class Digitalisimo_Integrations_404_Monitor {
 	public static function loggable( $request_uri, $exclusions, $ignore_query ) {
 		$uri = self::clean_uri( $request_uri );
 		if ( $ignore_query ) $uri = explode( '?', $uri )[0];
-		if ( '' === $uri || false !== stripos( $uri, '/wp-admin' ) || false !== stripos( $uri, 'wp-login.php' ) ) return '';
+		if ( '' === $uri || false !== stripos( $uri, '/wp-admin' ) || false !== stripos( $uri, 'wp-login.php' ) || self::HIDDEN_LOGIN_URI === explode( '?', $uri )[0] ) return '';
 		foreach ( preg_split( '/\r\n|\r|\n/', (string) $exclusions ) as $line ) { $line = trim( $line ); if ( '' !== $line && false !== stripos( $uri, $line ) ) return ''; }
 		return $uri;
 	}
@@ -270,6 +278,8 @@ class Digitalisimo_Integrations_404_Monitor {
 		if ( (int) get_option( self::DB_OPTION ) < self::DB_VERSION ) return;
 		global $wpdb;
 		$table = self::table();
+		// Lo que anotaron versiones anteriores desde el acceso oculto.
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE uri = %s", self::HIDDEN_LOGIN_URI ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE last_seen < %s", gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS * self::sanitize_retention( self::o( 'seo_404_retention', 30 ) ) ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$limit = self::sanitize_limit( self::o( 'seo_404_limit', 1000 ) );
 		$cut   = $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$table} ORDER BY hits DESC, last_seen DESC LIMIT 1 OFFSET %d", $limit ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared

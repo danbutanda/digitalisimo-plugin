@@ -97,6 +97,70 @@ class Digitalisimo_Integrations_Brand_Check {
 		return $fallback !== $configured ? $fallback : '';
 	}
 
+	/**
+	 * Imagen para compartir una página (og:image y twitter:image). Prueba de aceptación del 8-dic: en un sitio sin imagen
+	 * social por defecto las páginas internas salían sin og:image. Orden: la imagen social del contenido, su imagen
+	 * destacada, la imagen social por defecto configurada, la primera imagen razonable de su contenido (nunca de una
+	 * entrada con contraseña), el logo SEO y el logo del tema (si no se comprobó roto ni es de demo). Sin contenido
+	 * (archivos, búsqueda) empieza en la imagen por defecto. Nada hace peticiones: sólo lee metas, el contenido y la
+	 * comprobación guardada.
+	 */
+	public static function page_image( $post_id = 0 ) {
+		$post_id = (int) $post_id;
+		if ( $post_id > 0 ) {
+			$own = trim( (string) get_post_meta( $post_id, 'digitalisimo_seo_social_image', true ) );
+			if ( '' !== $own ) return $own;
+			$thumb = function_exists( 'get_the_post_thumbnail_url' ) ? (string) get_the_post_thumbnail_url( $post_id, 'full' ) : '';
+			if ( '' !== $thumb ) return $thumb;
+		}
+		$default = self::url( 'image' );
+		if ( '' !== $default ) return $default;
+		if ( $post_id > 0 && function_exists( 'get_post_field' ) && '' === (string) get_post_field( 'post_password', $post_id, 'raw' ) ) {
+			$inside = self::content_image( (string) get_post_field( 'post_content', $post_id, 'raw' ) );
+			if ( '' !== $inside ) return $inside;
+		}
+		$logo = self::url( 'logo' );
+		if ( '' !== $logo ) return $logo;
+		$theme = self::attachment_url( (int) get_theme_mod( 'custom_logo' ) );
+		$state = self::state();
+		return '' !== $theme && ! self::looks_demo( $theme ) && ! self::bad( $state['urls'][ $theme ] ?? null ) ? $theme : '';
+	}
+
+	/** Nombres de archivo que no sirven para compartir: iconos, emojis, cargadores y píxeles de seguimiento. */
+	const NOT_SOCIAL = '/(?:^|[-_.])(?:icon|icono|icons|emoji|spinner|loader|loading|pixel|spacer|blank|avatar|gravatar)(?:[-_.\d]|$)/i';
+	/** Lado mínimo, en píxeles, que debe declarar una imagen del contenido para usarse al compartir. */
+	const MIN_SOCIAL = 200;
+
+	/**
+	 * Primera imagen razonable del contenido (las 8 primeras se miran, fuera de comentarios HTML): de la biblioteca
+	 * (clase wp-image-ID) o del mismo host que el sitio (con o sin www; ni subdominios ni el dominio padre), JPG, PNG o
+	 * WebP, sin tamaño declarado menor de 200 px y sin nombre de icono, emoji o demo. '' si no hay.
+	 */
+	public static function content_image( $html ) {
+		$html = (string) $html;
+		if ( '' === $html || false === stripos( $html, '<img' ) ) return '';
+		$html = (string) preg_replace( '/<!--.*?(?:-->|$)/s', '', $html );
+		if ( ! preg_match_all( '/<img\b[^>]*>/i', $html, $tags ) ) return '';
+		$home = self::host( home_url( '/' ) );
+		foreach ( array_slice( $tags[0], 0, 8 ) as $tag ) {
+			$attr = function( $name ) use ( $tag ) { return preg_match( '/\s' . $name . '\s*=\s*(["\'])(.*?)\1/is', $tag, $m ) ? html_entity_decode( trim( $m[2] ), ENT_QUOTES ) : ''; };
+			foreach ( array( 'width', 'height' ) as $side ) { $value = $attr( $side ); if ( '' !== $value && is_numeric( $value ) && (int) $value < self::MIN_SOCIAL ) continue 2; }
+			$url = '';
+			if ( preg_match( '/\bwp-image-(\d+)\b/', $attr( 'class' ), $m ) && function_exists( 'wp_get_attachment_image_url' ) ) $url = (string) ( wp_get_attachment_image_url( (int) $m[1], 'full' ) ?: '' );
+			if ( '' === $url ) $url = $attr( 'src' );
+			if ( '' === $url || 0 === stripos( $url, 'data:' ) ) continue;
+			if ( '/' === $url[0] && ( ! isset( $url[1] ) || '/' !== $url[1] ) ) $url = rtrim( home_url( '' ), '/' ) . $url;
+			elseif ( 0 === strpos( $url, '//' ) ) $url = 'https:' . $url;
+			if ( ! preg_match( '#^https?://#i', $url ) ) continue;
+			$path = (string) wp_parse_url( $url, PHP_URL_PATH );
+			if ( ! preg_match( '/\.(?:jpe?g|png|webp)$/i', $path ) || preg_match( self::NOT_SOCIAL, basename( $path ) ) || self::looks_demo( $url ) ) continue;
+			// Más estricto que same_site() (que admite el CDN propio para las imágenes de marca): sólo este host.
+			if ( '' === $home || self::host( $url ) !== $home ) continue;
+			return $url;
+		}
+		return '';
+	}
+
 	/** Emojis y pictogramas (no ©, ® ni ™, que son parte de muchos nombres) y sus modificadores. */
 	const EMOJI = '/[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}\x{2300}-\x{23FF}\x{1F1E6}-\x{1F1FF}\x{FE0E}\x{FE0F}\x{200D}\x{20E3}\x{E0020}-\x{E007F}]/u';
 

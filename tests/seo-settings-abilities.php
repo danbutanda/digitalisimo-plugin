@@ -130,7 +130,7 @@ check( \Digitalisimo\Elements\Mcp\Write_Log::may_write( array( 'meta' => array( 
 $got  = $A::get_settings();
 $json = json_encode( $got );
 foreach ( array( 'sk-secreto-123', 'sk-otro-456', 'nc-789', 'codigo-google', 'indexnow-key', 'entrada-secreta' ) as $secret ) check( false === strpos( $json, $secret ), "get-settings no devuelve secretos: $secret" );
-check( array( 'identity', 'profiles', 'titles', 'breadcrumbs', 'monitor_404', 'sitemap', 'robots', 'llms', 'store' ) === array_keys( $got['groups'] ), 'Grupos del panel.' );
+check( array( 'identity', 'profiles', 'titles', 'breadcrumbs', 'monitor_404', 'sitemap', 'robots', 'llms', 'store', 'indexnow', 'ai_crawlers' ) === array_keys( $got['groups'] ), 'Grupos del panel y los dos de sólo lectura.' );
 check( isset( $got['groups']['titles']['per_type']['e-landing-page'] ) && '%title% %sep% %sitename%' === $got['groups']['titles']['per_type']['e-landing-page']['effective']['title'], 'e-landing-page con su plantilla efectiva (la de entradas): ' . json_encode( $got['groups']['titles']['per_type'] ) );
 check( isset( $got['groups']['titles']['per_taxonomy']['rank_math_location_category'] ) && ! isset( $got['groups']['titles']['per_taxonomy']['post_format'] ), 'Taxonomías públicas, también las de otros plugins.' );
 check( 'site' === $got['groups']['identity']['settings']['seo_site_name']['origin'] && 'default' === $got['groups']['identity']['settings']['seo_logo']['origin'], 'Cada clave con su origen.' );

@@ -31,7 +31,9 @@ $GLOBALS['schema_settings']['seo_schema_type_defaults'] = array( 'post' => 'News
 $post->post_type = 'post';
 $check( 'NewsArticle' === $g::entity_type( $post ), 'el tipo por defecto cambia BlogPosting por NewsArticle' );
 $GLOBALS['schema_meta'][9][$key] = 'Service';
+$GLOBALS['schema_meta'][9][ $key . '_explicit' ] = '1'; // Elegido a mano en el editor: en una entrada, sólo así vale Service.
 $check( 'Service' === $g::entity_type( $post ), 'la elección del editor gana al tipo por defecto' );
+unset( $GLOBALS['schema_meta'][9][ $key . '_explicit' ] );
 $GLOBALS['schema_meta'][9][$key] = '';
 $post->post_type = 'servicios';
 $check( '' === $g::entity_type( $post ), '«Ninguna» quita la entidad automática' );

@@ -642,6 +642,22 @@ class Digitalisimo_Integrations_Redirections {
 	}
 
 	/**
+	 * Cuántas reglas hay, contadas igual que get-redirections (activas e inactivas), y por estado. Para get-site-status:
+	 * el indicador del front (FLAG) cuenta sólo las activas compiladas, o 1 con sólo reglas futuras, y no es un conteo.
+	 *
+	 * @return array{total:int,active:int,inactive:int}
+	 */
+	public static function counts() {
+		if ( (int) get_option( self::DB_OPTION ) < 1 ) return array( 'total' => 0, 'active' => 0, 'inactive' => 0 );
+		global $wpdb;
+		// Una sola consulta, con el mismo filtro de estados que list_rules().
+		$rows = (array) $wpdb->get_results( 'SELECT status, COUNT(*) AS n FROM ' . self::table() . " WHERE status IN ('active','inactive') GROUP BY status", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$by   = array( 'active' => 0, 'inactive' => 0 );
+		foreach ( $rows as $row ) if ( isset( $by[ $row['status'] ?? '' ] ) ) $by[ $row['status'] ] = (int) $row['n'];
+		return array( 'total' => $by['active'] + $by['inactive'] ) + $by;
+	}
+
+	/**
 	 * Una página de reglas para get-redirections, de la más nueva a la más antigua (por id: el orden no cambia al editar
 	 * una, así recorrer las páginas no salta ni repite reglas). Sólo lee.
 	 *

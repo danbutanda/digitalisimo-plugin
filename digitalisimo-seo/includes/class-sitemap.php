@@ -17,6 +17,10 @@ class Digitalisimo_Integrations_Sitemap {
 		add_filter( 'robots_txt', array( __CLASS__, 'robots' ), 99, 2 );
 		add_action( 'wp_head', array( __CLASS__, 'news_robots' ), 1 );
 		add_shortcode( 'digitalisimo_sitemap', array( __CLASS__, 'html_shortcode' ) );
+		// La caché de «¿hay vídeos?» se olvida al guardar o borrar contenidos y al cambiar su meta de vídeo.
+		add_action( 'save_post', array( __CLASS__, 'forget_videos' ) );
+		add_action( 'deleted_post', array( __CLASS__, 'forget_videos' ) );
+		foreach ( array( 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ) as $hook ) add_action( $hook, array( __CLASS__, 'video_meta_changed' ), 10, 3 );
 	}
 
 	public static function enabled() {
@@ -118,7 +122,7 @@ class Digitalisimo_Integrations_Sitemap {
 		if ( ! $public || ! self::enabled() || Digitalisimo_Integrations_SEO_Resolver::foreign_seo() ) return $output;
 		// Un solo sitemap del sitio actual, aunque otro filtro haya añadido el índice nativo.
 		$output = preg_replace( '/^[ \t]*Sitemap[ \t]*:[^\r\n]*(?:\r?\n|$)/im', '', (string) $output );
-		return rtrim( $output ) . "\nSitemap: " . self::endpoint() . "\n" . ( self::news_enabled() ? 'Sitemap: ' . self::endpoint( self::NEWS_FILE ) . "\n" : '' ) . ( self::video_enabled() ? 'Sitemap: ' . self::endpoint( self::VIDEO_FILE ) . "\n" : '' );
+		return rtrim( $output ) . "\nSitemap: " . self::endpoint() . "\n" . ( self::news_enabled() ? 'Sitemap: ' . self::endpoint( self::NEWS_FILE ) . "\n" : '' ) . ( self::video_listed() ? 'Sitemap: ' . self::endpoint( self::VIDEO_FILE ) . "\n" : '' );
 	}
 
 	private static function args( $type, $page, $limit = self::BATCH ) {
@@ -153,7 +157,7 @@ class Digitalisimo_Integrations_Sitemap {
 			echo '<sitemap><loc>' . esc_xml( self::endpoint( $filename ) ) . "</loc></sitemap>\n";
 		}
 		if ( self::news_enabled() ) echo '<sitemap><loc>' . esc_xml( self::endpoint( self::NEWS_FILE ) ) . "</loc></sitemap>\n";
-		if ( self::video_enabled() ) echo '<sitemap><loc>' . esc_xml( self::endpoint( self::VIDEO_FILE ) ) . "</loc></sitemap>\n";
+		if ( self::video_listed() ) echo '<sitemap><loc>' . esc_xml( self::endpoint( self::VIDEO_FILE ) ) . "</loc></sitemap>\n";
 		echo "</sitemapindex>\n";
 	}
 
@@ -253,6 +257,46 @@ class Digitalisimo_Integrations_Sitemap {
 
 	public static function video_enabled() { return self::enabled() && (bool) Digitalisimo_Integrations_SEO_Resolver::option( 'seo_sitemap_video_enabled', 0 ); }
 
+	/** @var array Por sitio: ¿hay al menos un vídeo publicable? (en memoria durante la petición). */
+	private static $video_cache = array();
+	/** Caché persistente de video_listed() ('1' o '0'), por sitio; se olvida con forget_videos(). */
+	const VIDEO_LISTED = 'digitalisimo_seo_video_listed';
+	public static function reset_video_cache() { self::$video_cache = array(); }
+	public static function forget_videos( $post_id = 0 ) { self::reset_video_cache(); delete_transient( self::VIDEO_LISTED ); }
+	public static function video_meta_changed( $meta_id, $post_id, $meta_key ) {
+		if ( class_exists( 'Digitalisimo_Integrations_Video' ) && Digitalisimo_Integrations_Video::META === $meta_key ) self::forget_videos( $post_id );
+	}
+
+	/**
+	 * Se declara en robots.txt y en el índice sólo con un vídeo publicable (prueba de aceptación del 8-dic: se anunciaba
+	 * vacío). La URL sigue respondiendo, como los sitemaps por tipo sin contenidos, que el índice tampoco lista.
+	 */
+	public static function video_listed() {
+		if ( ! self::video_enabled() ) return false;
+		$blog = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0;
+		if ( isset( self::$video_cache[ $blog ] ) ) return self::$video_cache[ $blog ];
+		$saved = get_transient( self::VIDEO_LISTED );
+		if ( '1' === $saved || '0' === $saved ) return self::$video_cache[ $blog ] = '1' === $saved;
+		$found = false;
+		foreach ( self::video_types() as $type ) {
+			// Pocas filas: basta una entrada completa; las incompletas son raras (la meta sólo se guarda con datos).
+			foreach ( get_posts( self::video_args( $type, 20 ) ) as $post_id ) {
+				if ( '' !== self::video_entry( get_post_meta( $post_id, Digitalisimo_Integrations_Video::META, true ) ) && get_permalink( $post_id ) ) { $found = true; break 2; }
+			}
+		}
+		set_transient( self::VIDEO_LISTED, $found ? '1' : '0', 12 * 3600 ); // 12 h como red de seguridad.
+		return self::$video_cache[ $blog ] = $found;
+	}
+
+	private static function video_types() { return array_keys( Digitalisimo_Integrations_SEO_Suite::sitemap_posts( get_post_types( array( 'public' => true ), 'objects' ) ) ); }
+
+	/** Consulta de contenidos con vídeo de un tipo, con sus exclusiones (productos ocultos, páginas de WooCommerce, noindex). */
+	private static function video_args( $type, $limit ) {
+		$args = Digitalisimo_Integrations_SEO_Suite::sitemap_query( array( 'post_type' => $type, 'post_status' => 'publish', 'posts_per_page' => $limit, 'fields' => 'ids', 'orderby' => 'modified', 'order' => 'DESC', 'no_found_rows' => true, 'has_password' => false, 'ignore_sticky_posts' => true, 'suppress_filters' => false ), $type );
+		$args['meta_query'][] = array( 'key' => Digitalisimo_Integrations_Video::META, 'compare' => 'EXISTS' );
+		return $args;
+	}
+
 	/**
 	 * Un <video:video> o '' si falta algo que el formato exige: miniatura, título, descripción y URL
 	 * del archivo o del reproductor. Puro: recibe el vídeo ya resuelto.
@@ -273,14 +317,11 @@ class Digitalisimo_Integrations_Sitemap {
 	public static function video_xml() {
 		echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
 		echo '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">' . "\n";
-		$types = array_keys( Digitalisimo_Integrations_SEO_Suite::sitemap_posts( get_post_types( array( 'public' => true ), 'objects' ) ) );
 		$left  = self::VIDEO_LIMIT;
 		// Por tipo: cada uno conserva sus exclusiones (productos ocultos, páginas de WooCommerce, noindex).
-		foreach ( $types as $type ) {
+		foreach ( self::video_types() as $type ) {
 			if ( $left <= 0 ) break;
-			$args = Digitalisimo_Integrations_SEO_Suite::sitemap_query( array( 'post_type' => $type, 'post_status' => 'publish', 'posts_per_page' => $left, 'fields' => 'ids', 'orderby' => 'modified', 'order' => 'DESC', 'no_found_rows' => true, 'has_password' => false, 'ignore_sticky_posts' => true, 'suppress_filters' => false ), $type );
-			$args['meta_query'][] = array( 'key' => Digitalisimo_Integrations_Video::META, 'compare' => 'EXISTS' );
-			foreach ( get_posts( $args ) as $post_id ) {
+			foreach ( get_posts( self::video_args( $type, $left ) ) as $post_id ) {
 				$entry = self::video_entry( get_post_meta( $post_id, Digitalisimo_Integrations_Video::META, true ) );
 				$url   = get_permalink( $post_id );
 				if ( '' === $entry || ! $url ) continue;

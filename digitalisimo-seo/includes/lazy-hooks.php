@@ -212,6 +212,11 @@ return array(
 		array( 'f', 'robots_txt', 'robots', 99, 2, '**' ),
 		array( 'a', 'wp_head', 'news_robots', 1, 1, '**' ),
 		array( 's', 'digitalisimo_sitemap', 'html_shortcode', 10, 1, '**' ),
+		array( 'a', 'save_post', 'forget_videos', 10, 1, '**' ),
+		array( 'a', 'deleted_post', 'forget_videos', 10, 1, '**' ),
+		array( 'a', 'added_post_meta', 'video_meta_changed', 10, 3, '**' ),
+		array( 'a', 'updated_post_meta', 'video_meta_changed', 10, 3, '**' ),
+		array( 'a', 'deleted_post_meta', 'video_meta_changed', 10, 3, '**' ),
 	) ),
 	'Digitalisimo_Integrations_Redirections' => array( 'hooks' => array(
 		array( 'a', 'admin_init', 'maybe_install', 10, 1, '**' ),

@@ -16,6 +16,7 @@
  *   R2  si la persona escribe otra cosa en lugar de continuar, quedan como «no se consultó» (no es una falla);
  *   R3  la misma lectura de estructura (página, rama e include_content) en un turno no se repite: el mismo resultado,
  *       con una nota; con otro include_content, o después de un cambio, sí se consulta;
+ *   E5  una estructura recortada conserva `pending_changes` y `pending_note` de DIGITALÍSIMO Elements (`Pending_Read`);
  *   E4  una sola raíz cuyo contenido no cabe: si es una hoja, no se manda a pedirla otra vez (contenido_no_cabe, con
  *       su tamaño); si tiene hijos, se dice que su contenido propio no llegó (contenido_propio_omitido); un elemento
  *       que no cabe se salta y se sigue llenando con los siguientes;
@@ -145,6 +146,15 @@ list( $raw, $got ) = $read( array( 'post_id' => 50, 'element_id' => 'mezcla', 'i
 $kids = $got['datos']['elements'][0]['elements'] ?? array();
 $have = array_values( array_map( function ( $k ) { return $k['id']; }, array_filter( $kids, function ( $k ) { return isset( $k['settings']['paragraph'] ); } ) ) );
 check( strlen( $raw ) <= $T::DATA_MAX && array( 'mx2', 'mx3', 'mx4' ) === $have && array( 'mx1' ) === ( $got['contenido_omitido'] ?? null ), 'E4: el que no cabe se salta y los siguientes sí llegan: ' . json_encode( array( $have, $got['contenido_omitido'] ?? null ) ) );
+
+/* ---------------- E5: los cambios pendientes de una publicada sobreviven al recorte ---------------- */
+// DIGITALÍSIMO Elements (`Pending_Read`) añade `pending_changes` y `pending_note` a get-page-structure cuando lee el
+// autoguardado de una publicada; el recorte por niveles (tree_data()) conserva lo que no es el árbol si cabe en 600 bytes.
+require_once dirname( __DIR__ ) . '/digitalisimo-elements/modules/digitalisimo-mcp/class-pending-read.php';
+$pr_note = \Digitalisimo\Elements\Mcp\Pending_Read::NOTE_LIVE;
+$raw     = $T::as_data( 'elementor/get-page-structure', array( 'status' => 'ok', 'data' => array( 'elements' => $big, 'pending_changes' => true, 'pending_note' => $pr_note ) ) );
+$got     = json_decode( $raw, true );
+check( strlen( $raw ) <= $T::DATA_MAX && ( $got['faltan_nodos'] ?? 0 ) > 0 && true === ( $got['datos']['pending_changes'] ?? null ) && $pr_note === ( $got['datos']['pending_note'] ?? null ), 'E5: recortada por niveles, la estructura conserva pending_changes y pending_note: ' . json_encode( array_diff_key( (array) ( $got['datos'] ?? array() ), array( 'elements' => 1 ) ), JSON_UNESCAPED_UNICODE ) );
 
 /* ---------------- R: lecturas sin tiempo y lecturas repetidas, en una conversación ---------------- */
 $GLOBALS['script'] = array(); $GLOBALS['model_calls'] = array();

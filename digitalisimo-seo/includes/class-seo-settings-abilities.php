@@ -7,7 +7,9 @@ defined( 'ABSPATH' ) || exit;
  *
  * - `get-settings` sólo lee, agrupado como el panel (Identidad, Perfiles, Títulos, Migas, Monitor 404, Sitemap,
  *   robots.txt, llms.txt y la página de la tienda). Nunca claves de API, proveedores de IA, códigos de verificación, la
- *   clave de IndexNow ni la ruta privada de acceso: sólo lo de la lista blanca (`keys()`).
+ *   clave de IndexNow ni la ruta privada de acceso: sólo lo de la lista blanca (`keys()`). Dos grupos más son de sólo
+ *   lectura (prueba de aceptación del 8-dic): IndexNow (activo, si hay clave, cola, última entrega y errores recientes)
+ *   y los rastreadores de IA (política configurada y efectiva por bot); update-settings no acepta sus claves.
  * - `update-settings` recibe sólo las claves a cambiar y las COMBINA con lo guardado: lo no enviado no se toca (lo que
  *   pasó con update-page-settings antes de Elements 4.3.0.195 aquí no puede pasar). Cada clave tiene su tipo y su
  *   validación; con un solo error no se escribe nada. Antes de escribir guarda los valores anteriores exactos en el
@@ -102,7 +104,7 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 		$props['stop_inheriting'] = array( 'type' => 'boolean', 'description' => 'Sólo multisitio: las claves enviadas que este sitio hereda de la red se escriben en este sitio y dejan de heredarse. Sin esto, se avisa y no se escriben.' );
 		$all = array( 'manage_options' );
 		return array(
-			'get-settings'    => array( 'Ajustes globales de SEO', 'Lee los ajustes globales de DIGITALÍSIMO SEO de este sitio, agrupados como el panel: Identidad (nombre, separador, organización, logo e imagen social con su texto alternativo), Perfiles oficiales (redes y Google Business), Títulos y descripciones (por tipo de contenido, incluidos los personalizados, y por taxonomía), Migas, Monitor 404, Sitemap, robots.txt, llms.txt y la página de la tienda. Cada clave trae su valor efectivo, de dónde sale (sitio, red o predeterminado) y su tipo. También los últimos cambios hechos con update-settings y los avisos de marca. Nunca claves de API ni secretos.', array( 'type' => 'object', 'default' => array(), 'properties' => array(), 'additionalProperties' => false ), array( __CLASS__, 'get_settings' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => true, 'destructive' => false, 'idempotent' => true ) ),
+			'get-settings'    => array( 'Ajustes globales de SEO', 'Lee los ajustes globales de DIGITALÍSIMO SEO de este sitio, agrupados como el panel: Identidad (nombre, separador, organización, logo e imagen social con su texto alternativo), Perfiles oficiales (redes y Google Business), Títulos y descripciones (por tipo de contenido, incluidos los personalizados, y por taxonomía), Migas, Monitor 404, Sitemap, robots.txt, llms.txt y la página de la tienda; además, de sólo lectura, IndexNow (activo, envío automático, si hay clave, cola, última entrega y errores recientes) y los rastreadores de IA (política configurada y la efectiva en robots.txt por bot). Cada clave trae su valor efectivo, de dónde sale (sitio, red o predeterminado) y su tipo. También los últimos cambios hechos con update-settings y los avisos de marca. Nunca claves de API ni secretos.', array( 'type' => 'object', 'default' => array(), 'properties' => array(), 'additionalProperties' => false ), array( __CLASS__, 'get_settings' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => true, 'destructive' => false, 'idempotent' => true ) ),
 			'update-settings' => array( 'Cambiar ajustes globales de SEO', 'Cambia sólo las claves enviadas y conserva todas las demás (combina, nunca reemplaza). Cada clave se valida por su tipo: logo e imagen social con el ID de un adjunto o una URL de la biblioteca de este mismo sitio (se rechazan otros dominios; avisa si el logo mide menos de 112×112), plantillas sólo con variables conocidas (avisa si llevan emojis o texto de relleno), perfiles con URL válida (Google Business con https), números en su rango y casillas como booleanos. seo_social_profiles, seo_type_templates y seo_tax_templates se combinan por red, tipo o taxonomía y campo; una cadena vacía quita ese valor. Con un error no se escribe nada. Guarda los valores anteriores y devuelve change_id para deshacerlo con revert-settings; limpia las cachés del <head>, vuelve a correr la comprobación de marca y el análisis del sitio, y responde con el antes y el después y los avisos de marca. Encender o apagar el monitor 404 y fijar su límite: seo_404_enabled y seo_404_limit.', array( 'type' => 'object', 'properties' => $props, 'additionalProperties' => false ), array( __CLASS__, 'update_settings' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => false, 'idempotent' => true ) ),
 			'revert-settings' => array( 'Deshacer un cambio de ajustes de SEO', 'Restaura exactamente los valores que había antes del cambio change_id (devuelto por update-settings). Si después alguien volvió a cambiar esas claves, no hace nada y lo dice, salvo que se envíe force: true.', array( 'type' => 'object', 'required' => array( 'change_id' ), 'properties' => array( 'change_id' => array( 'type' => 'string', 'maxLength' => 64, 'description' => 'Id del cambio, como «set_3f9a…».' ), 'force' => array( 'type' => 'boolean', 'description' => 'Deshacer aunque esas claves hayan cambiado después.' ) ), 'additionalProperties' => false ), array( __CLASS__, 'revert_settings' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => false, 'idempotent' => false ) ),
 		);
@@ -165,6 +167,10 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 		$groups['titles']['per_taxonomy']  = self::per_taxonomy();
 		$groups['profiles']['networks']    = class_exists( 'Digitalisimo_Integrations_Social_Profiles' ) ? array_keys( Digitalisimo_Integrations_Social_Profiles::networks() ) : array();
 		$groups['store']['settings'][ self::SHOP_KEY ] = self::shop_info();
+		// Sólo lectura (prueba de aceptación del 8-dic): lo que hace IndexNow y qué ve cada rastreador de IA en robots.txt.
+		// update-settings no acepta estas claves; se cambian en SEO → Indexación y en SEO AI.
+		$groups['indexnow']    = self::indexnow_group();
+		$groups['ai_crawlers'] = self::ai_crawlers_group();
 		$history = array();
 		foreach ( array_slice( array_reverse( self::history() ), 0, 10 ) as $row ) $history[] = array( 'change_id' => $row['id'], 'date' => gmdate( 'c', (int) $row['time'] ), 'user' => (int) $row['user'], 'keys' => array_keys( (array) $row['before'] ), 'reverted' => ! empty( $row['reverted'] ) );
 		return array(
@@ -174,6 +180,115 @@ class Digitalisimo_Integrations_SEO_Settings_Abilities {
 			'history'        => $history,
 			'brand_warnings' => self::brand_warnings(),
 		);
+	}
+
+	/** Fila de sólo lectura con el mismo formato que las demás claves (valor, origen y tipo). */
+	private static function readonly_row( $key, $type ) {
+		$origin = Digitalisimo_Integrations_SEO_Resolver::option_with_origin( $key );
+		$value  = 'bool' === $type ? ( empty( $origin['value'] ) ? 0 : 1 ) : $origin['value'];
+		$row    = array( 'value' => $value, 'origin' => $origin['origin'], 'type' => $type );
+		if ( is_multisite() ) $row['inherits_network'] = Digitalisimo_Integrations_SEO_Resolver::inherits_network( $key );
+		return $row;
+	}
+
+	/** Errores recientes de IndexNow que se devuelven (los más nuevos). */
+	const INDEXNOW_ERRORS = 5;
+
+	/**
+	 * IndexNow: activo, envío automático, si hay clave (nunca la clave ni la URL de su archivo, que la contiene), la cola,
+	 * la última entrega y los errores recientes del registro (Digitalisimo_Integrations_IndexNow::LOG, 200 como mucho).
+	 */
+	private static function indexnow_group() {
+		$group = array( 'label' => 'IndexNow', 'readonly' => true, 'settings' => array(
+			'seo_ai_indexnow_enabled' => self::readonly_row( 'seo_ai_indexnow_enabled', 'bool' ),
+			'seo_ai_indexnow_auto'    => self::readonly_row( 'seo_ai_indexnow_auto', 'bool' ),
+		) );
+		if ( ! class_exists( 'Digitalisimo_Integrations_IndexNow' ) ) return $group;
+		$I     = 'Digitalisimo_Integrations_IndexNow';
+		$queue = get_option( $I::QUEUE, array() );
+		$log   = get_option( $I::LOG, array() );
+		$log   = is_array( $log ) ? array_values( array_filter( $log, 'is_array' ) ) : array();
+		$entry = function( array $row ) { return array( 'time' => gmdate( 'c', (int) ( $row['time'] ?? 0 ) ), 'status' => (int) ( $row['status'] ?? 0 ), 'result' => substr( (string) ( $row['result'] ?? '' ), 0, 60 ), 'action' => substr( (string) ( $row['action'] ?? '' ), 0, 20 ), 'url' => substr( (string) ( $row['url'] ?? '' ), 0, 255 ), 'tries' => (int) ( $row['tries'] ?? 0 ) ); };
+		$last  = null;
+		if ( $log ) {
+			// Un envío escribe una fila por dirección con la misma hora: la entrega es ese grupo.
+			$tail  = end( $log );
+			$batch = array_filter( $log, function( $row ) use ( $tail ) { return (int) ( $row['time'] ?? 0 ) === (int) ( $tail['time'] ?? 0 ); } );
+			$last  = array_diff_key( $entry( $tail ), array( 'url' => 1, 'action' => 1, 'tries' => 1 ) ) + array( 'urls' => count( $batch ) );
+		}
+		$errors = array_values( array_filter( $log, function( $row ) { return 'enviado' !== ( $row['result'] ?? '' ); } ) );
+		$group['status'] = array(
+			'key_present'    => '' !== trim( (string) Digitalisimo_Integrations_SEO_Resolver::option( 'seo_ai_indexnow_key', '' ) ),
+			'site_public'    => $I::site_public(),
+			'queue'          => is_array( $queue ) ? count( $queue ) : 0,
+			'last_delivery'  => $last,
+			'errors_logged'  => count( $errors ),
+			'recent_errors'  => array_map( $entry, array_slice( array_reverse( $errors ), 0, self::INDEXNOW_ERRORS ) ),
+		);
+		return $group;
+	}
+
+	/** Bots que se devuelven como mucho (el catálogo admite bots propios). */
+	const AI_BOTS_MAX = 50;
+
+	/**
+	 * Rastreadores de IA: el interruptor general y, por bot, la política configurada (con su origen) y la efectiva que
+	 * publica robots.txt: el grupo propio del bot (de SEO AI, de las reglas personalizadas o de otro filtro) o, sin él,
+	 * las reglas generales.
+	 */
+	private static function ai_crawlers_group() {
+		$group = array( 'label' => 'Rastreadores de IA', 'readonly' => true, 'settings' => array( 'seo_ai_enabled' => self::readonly_row( 'seo_ai_enabled', 'bool' ) ), 'bots' => array() );
+		if ( ! class_exists( 'Digitalisimo_Integrations_SEO_AI' ) || ! class_exists( 'Digitalisimo_Integrations_Robots' ) ) return $group;
+		$robots = (string) Digitalisimo_Integrations_Robots::preview();
+		foreach ( array_slice( (array) Digitalisimo_Integrations_SEO_AI::crawlers(), 0, self::AI_BOTS_MAX, true ) as $id => $crawler ) {
+			if ( ! is_array( $crawler ) ) continue;
+			$ua     = (string) ( $crawler['ua'] ?? '' );
+			$origin = '';
+			$rule   = Digitalisimo_Integrations_SEO_AI::crawler_rule( $id, $crawler, $origin );
+			$group['bots'][] = array(
+				'id'         => (string) $id,
+				'name'       => substr( (string) ( $crawler['name'] ?? $ua ), 0, 100 ),
+				'ua'         => substr( $ua, 0, 100 ),
+				'provider'   => substr( (string) ( $crawler['provider'] ?? '' ), 0, 100 ),
+				'category'   => substr( (string) ( $crawler['category'] ?? '' ), 0, 100 ),
+				'configured' => $rule,
+				'origin'     => (string) $origin,
+			) + self::robots_policy( $robots, $ua );
+		}
+		return $group;
+	}
+
+	/**
+	 * Política efectiva de un agente en un robots.txt (pura): 'blocked' (Disallow: / sin Allow), 'partial' (Disallow: /
+	 * con Allow) o 'allowed'; y si la da su grupo propio ('own_group') o el de «*» ('general_rules').
+	 */
+	public static function robots_policy( $robots, $ua ) {
+		$ua     = strtolower( trim( (string) $ua ) );
+		$groups = array();
+		$agents = array();
+		$rules  = false;
+		foreach ( preg_split( '/\r?\n/', (string) $robots ) as $line ) {
+			$line = trim( preg_replace( '/#.*$/', '', $line ) );
+			if ( '' === $line ) continue;
+			if ( preg_match( '/^User-agent\s*:\s*(\S+)$/i', $line, $m ) ) {
+				if ( $rules ) { $agents = array(); $rules = false; }
+				$agents[] = strtolower( $m[1] );
+				continue;
+			}
+			if ( preg_match( '/^(Allow|Disallow)\s*:\s*(\S*)$/i', $line, $m ) && $agents ) {
+				$rules = true;
+				foreach ( $agents as $agent ) $groups[ $agent ][] = array( strtolower( $m[1] ), $m[2] );
+			}
+		}
+		$own   = '' !== $ua && isset( $groups[ $ua ] );
+		$list  = $own ? $groups[ $ua ] : ( $groups['*'] ?? array() );
+		$all   = false;
+		$allow = false;
+		foreach ( $list as $rule ) {
+			if ( 'disallow' === $rule[0] && '/' === $rule[1] ) $all = true;
+			if ( 'allow' === $rule[0] && '' !== $rule[1] ) $allow = true;
+		}
+		return array( 'effective' => $all ? ( $allow ? 'partial' : 'blocked' ) : 'allowed', 'applies' => $own ? 'own_group' : 'general_rules' );
 	}
 
 	/** Cada tipo de contenido público con su plantilla propia y la que se usa de verdad (la propia o la común). */
