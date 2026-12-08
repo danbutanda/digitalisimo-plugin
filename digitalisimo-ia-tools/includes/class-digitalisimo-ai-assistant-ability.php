@@ -18,13 +18,13 @@ defined( 'ABSPATH' ) || exit;
  * `digitalisimo-ia/site-settings`), con la misma exposición. También las de usuarios (Digitalisimo_AI_Users) y de
  * complementos y temas (Digitalisimo_AI_Plugins), y la de las conversaciones del Asistente de todo el sitio, sólo para el MCP
  * (Digitalisimo_AI_Assistant_Review). Y las de CHANGE_TOOLS (menús, widgets, logo e ícono, formularios de
- * contacto; Digitalisimo_AI_Change_Tool).
+ * contacto y el contenido de los widgets clásicos del constructor; Digitalisimo_AI_Change_Tool).
  */
 final class Digitalisimo_AI_Assistant_Ability {
 	const NAME     = 'digitalisimo-ia/open-assistant';
 	const CATEGORY = 'digitalisimo-ia';
 	/** Herramientas que cambian una parte del sitio con tarjeta en llano y deshacer (Digitalisimo_AI_Change_Tool). */
-	const CHANGE_TOOLS = array( 'Digitalisimo_AI_Menus', 'Digitalisimo_AI_Widgets', 'Digitalisimo_AI_Site_Identity', 'Digitalisimo_AI_Contact_Forms' );
+	const CHANGE_TOOLS = array( 'Digitalisimo_AI_Menus', 'Digitalisimo_AI_Widgets', 'Digitalisimo_AI_Site_Identity', 'Digitalisimo_AI_Contact_Forms', 'Digitalisimo_AI_Classic_Content' );
 
 	public static function init() {
 		add_action( 'wp_abilities_api_categories_init', array( __CLASS__, 'register_category' ) );

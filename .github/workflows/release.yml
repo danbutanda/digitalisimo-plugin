@@ -345,6 +345,7 @@ jobs:
           php tests/ia-assistant-widgets.php
           php tests/ia-assistant-identidad.php
           php tests/ia-assistant-formularios.php
+          php tests/ia-assistant-contenido-clasico.php
           php tests/ia-mcp-confirmar.php
           php tests/ia-assistant-conversaciones.php
           php tests/ia-site-wizard.php
