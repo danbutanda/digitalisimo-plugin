@@ -642,6 +642,19 @@ class Digitalisimo_Integrations_Redirections {
 	}
 
 	/**
+	 * Cuántas reglas hay, contadas igual que get-redirections (activas e inactivas), y por estado. Para get-site-status:
+	 * el indicador del front (FLAG) cuenta sólo las activas compiladas, o 1 con sólo reglas futuras, y no es un conteo.
+	 *
+	 * @return array{total:int,active:int,inactive:int}
+	 */
+	public static function counts() {
+		if ( (int) get_option( self::DB_OPTION ) < 1 ) return array( 'total' => 0, 'active' => 0, 'inactive' => 0 );
+		$active   = self::list_rules( array( 'status' => 'active', 'per_page' => 1 ) )['total'];
+		$inactive = self::list_rules( array( 'status' => 'inactive', 'per_page' => 1 ) )['total'];
+		return array( 'total' => $active + $inactive, 'active' => $active, 'inactive' => $inactive );
+	}
+
+	/**
 	 * Una página de reglas para get-redirections, de la más nueva a la más antigua (por id: el orden no cambia al editar
 	 * una, así recorrer las páginas no salta ni repite reglas). Sólo lee.
 	 *

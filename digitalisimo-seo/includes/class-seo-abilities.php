@@ -72,7 +72,7 @@ class Digitalisimo_Integrations_SEO_Abilities {
 			'get-redirections' => array( 'Redirecciones', 'Reglas de redirección del sitio por páginas, de la más nueva a la más antigua: id, origen, comparación, destino, código, estado (active o inactive), visitas y fechas en UTC, sin recortar nada. Responde total y pages: pide page 2, 3… para ver el resto. Filtros opcionales: id, search (busca en el origen y en el destino), status y code. Para cambiar una regla, update-redirection con su id.', self::redirections_input(), array( __CLASS__, 'get_redirections' ), $site ),
 			'get-404-log'      => array( 'Registro de 404', 'URLs que respondieron 404 con sus visitas y la última procedencia, de la más visitada a la menos.', self::search_input(), array( __CLASS__, 'get_404_log' ), $site ),
 			'get-clusters'     => array( 'Clústeres de contenido', 'Pilares del sitio por páginas (por título), cada uno con su pilar relacionado (si cuelga de un pilar general), su problema (issue: null o missing, not_published, not_pillar, self o cycle) y sus contenidos secundarios (los que lo tienen como pilar relacionado; hasta 100, con secondaries_total): id, título, URL, tipo, estado y si es pilar. Responde total y pages. Con pillar_id, sólo ese contenido. En la página 1 sin pillar_id, issues lista los contenidos cuyo pilar relacionado no vale. Para cambiarlo: update-post-seo con pillar y related_pillar.', self::clusters_input(), array( __CLASS__, 'get_clusters' ), $site ),
-			'get-site-status'  => array( 'Estado SEO del sitio', 'Sitemaps, robots.txt, llms.txt, buscadores verificados (sin sus códigos), redirecciones activas, registro de 404, estado del importador de Rank Math y avisos de marca (imágenes y logo rotos, en otro dominio o de demo; datos del negocio y plantillas de título por revisar).', array( 'type' => 'object', 'default' => array(), 'properties' => array(), 'additionalProperties' => false ), array( __CLASS__, 'get_site_status' ), $site ),
+			'get-site-status'  => array( 'Estado SEO del sitio', 'Sitemaps, robots.txt, llms.txt, buscadores verificados (sin sus códigos), redirecciones (el mismo total que get-redirections, con cuántas están activas e inactivas), registro de 404, estado del importador de Rank Math y avisos de marca (imágenes y logo rotos, en otro dominio o de demo; datos del negocio y plantillas de título por revisar).', array( 'type' => 'object', 'default' => array(), 'properties' => array(), 'additionalProperties' => false ), array( __CLASS__, 'get_site_status' ), $site ),
 		);
 	}
 
@@ -207,13 +207,16 @@ class Digitalisimo_Integrations_SEO_Abilities {
 
 	public static function get_site_status() {
 		$job = Digitalisimo_Integrations_RankMath_Import::job();
+		// El mismo total que get-redirections (activas e inactivas) y el desglose; antes salía el indicador del front.
+		$redirections = Digitalisimo_Integrations_Redirections::counts();
 		return array(
 			'home'          => home_url( '/' ),
 			'sitemap'       => array( 'enabled' => Digitalisimo_Integrations_Sitemap::enabled(), 'url' => Digitalisimo_Integrations_Sitemap::endpoint(), 'images' => (bool) Digitalisimo_Integrations_SEO_Resolver::option( 'seo_sitemap_images', 1 ), 'news' => Digitalisimo_Integrations_Sitemap::news_enabled() ? Digitalisimo_Integrations_Sitemap::endpoint( Digitalisimo_Integrations_Sitemap::NEWS_FILE ) : null ),
 			'robots_txt'    => Digitalisimo_Integrations_Robots::preview(),
 			'llms_txt'      => (bool) Digitalisimo_Integrations_SEO_Resolver::option( 'seo_ai_llms_enabled', 0 ),
 			'verified_with' => array_values( array_map( function( $engine ) { return $engine[0]; }, array_filter( Digitalisimo_Integrations_Verification::engines(), function( $engine, $key ) { return '' !== Digitalisimo_Integrations_Verification::sanitize_code( Digitalisimo_Integrations_SEO_Resolver::option( $key, '' ) ); }, ARRAY_FILTER_USE_BOTH ) ) ),
-			'redirections'  => (int) get_option( Digitalisimo_Integrations_Redirections::FLAG, 0 ),
+			'redirections'  => $redirections['total'],
+			'redirections_by_status' => array( 'active' => $redirections['active'], 'inactive' => $redirections['inactive'] ),
 			'log_404'       => (bool) Digitalisimo_Integrations_SEO_Resolver::option( 'seo_404_enabled', 0 ),
 			// Imágenes y datos de marca por revisar (Brand_Check): lo mismo que avisa el escritorio.
 			'brand_warnings' => Digitalisimo_Integrations_Brand_Check::warnings(),
