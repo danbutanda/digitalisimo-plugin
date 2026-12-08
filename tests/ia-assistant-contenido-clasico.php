@@ -24,6 +24,12 @@
  *       silencio; candado, relectura y los demás elementos byte por byte; cerrado si los controles no dicen su pestaña;
  *       todo el sitio también en secciones con condiciones y botones flotantes, condiciones de los controles, editor
  *       abierto por la misma persona, papelera al deshacer. Fallan con 7ce39d1a.
+ *   K16–K19 (segunda revisión crítica, de 989edaf3): lo que se guarda en un texto es siempre la salida de wp_kses_post y,
+ *       si difiere de lo enviado, se rechaza (etiquetas mal cerradas incluidas); el saneador del diseño del constructor
+ *       (sin HTML libre) no borra en silencio lo de otros widgets ni da un falso «no pude confirmar»; claves canónicas
+ *       (`[00]`, espacios); listas sin `_id` o con `_id` repetido; registro limpio tras un rechazo; un complemento que
+ *       falla después de guardar; candado con dueño; read que cabe entero (con `desde`); find+value juntos; coincidencias
+ *       solapadas; la clave visible en «Ver detalles». Fallan con 989edaf3.
  * Falla con el código de main cd2e31e1 (IA Tools 1.0.106): la herramienta no existe. Uso: php tests/ia-assistant-contenido-clasico.php
  */
 $tool = 'classic-content';
@@ -265,17 +271,16 @@ check( ! $passing, 'K11: los nombres de secretos y destinos de datos se niegan a
 $mapa = k_doc( '', 'Ubicación', array( k_w( 'mp00001', 'text-editor', array( 'editor' => '<p>Visítanos</p><iframe src="https://maps.example.test/embed"></iframe><p>Fin</p>' ) ), k_w( 'ht00001', 'heading', array( 'title' => 'Ventas' ) ) ) );
 $now  = get_post_meta( $mapa, '_elementor_data', true );
 $ev   = t_ask( $NAME, array( 'action' => 'update', 'post_id' => $mapa, 'element_id' => 'mp00001', 'changes' => array( array( 'key' => 'editor', 'value' => '<p>Visítanos hoy</p><iframe src="https://maps.example.test/embed"></iframe><p>Fin</p>' ) ) ), 'cambia el texto' );
-check( ! t_card( $ev ) && $now === get_post_meta( $mapa, '_elementor_data', true ) && false !== strpos( k_detail( $ev ), 'find' ), 'K12: reemplazar entero un texto con un mapa (iframe) no lo pierde en silencio: ' . k_detail( $ev ) );
+check( ! t_card( $ev ) && $now === get_post_meta( $mapa, '_elementor_data', true ) && false !== strpos( k_detail( $ev ), 'editor' ), 'K12: reemplazar entero un texto con un mapa (iframe) no lo pierde en silencio: ' . k_detail( $ev ) );
 $ev = t_ask( $NAME, array( 'action' => 'update', 'post_id' => $mapa, 'element_id' => 'mp00001', 'changes' => array( array( 'key' => 'editor', 'find' => 'Visítanos', 'replace' => 'Visítanos hoy' ) ) ), 'cambia el texto' );
-if ( t_card( $ev ) ) t_yes( $ev );
-check( '<p>Visítanos hoy</p><iframe src="https://maps.example.test/embed"></iframe><p>Fin</p>' === json_decode( get_post_meta( $mapa, '_elementor_data', true ), true )[0]['settings']['editor'], 'K12: con find/replace cambia el texto y el mapa sigue' );
+check( ! t_card( $ev ) && $now === get_post_meta( $mapa, '_elementor_data', true ) && false !== strpos( k_detail( $ev ), 'editor' ), 'K12: tampoco con find/replace: lo que se guarda es siempre lo limpio, y el mapa se perdería; se manda al editor: ' . k_detail( $ev ) );
 $now = get_post_meta( $mapa, '_elementor_data', true );
 foreach ( array( array( 'Fin', 'Fin<script>alert(1)</script>' ), array( '<p>Fin', '<p onclick="alert(1)">Fin' ) ) as $bad ) {
 	$ev = t_ask( $NAME, array( 'action' => 'update', 'post_id' => $mapa, 'element_id' => 'mp00001', 'changes' => array( array( 'key' => 'editor', 'find' => $bad[0], 'replace' => $bad[1] ) ) ), 'cambia' );
 	check( ! t_card( $ev ) && $now === get_post_meta( $mapa, '_elementor_data', true ), 'K12: find/replace que mete código no pasa: ' . k_detail( $ev ) );
 }
 $r = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $mapa, 'element_id' => 'ht00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Ventas & Servicios' ) ) ) );
-check( is_array( $r ) && 'Ventas & Servicios' === json_decode( get_post_meta( $mapa, '_elementor_data', true ), true )[1]['settings']['title'], 'K12: un & en un texto se guarda tal cual, sin &amp;: ' . get_post_meta( $mapa, '_elementor_data', true ) );
+check( is_array( $r ) && 'Ventas &amp; Servicios' === json_decode( get_post_meta( $mapa, '_elementor_data', true ), true )[1]['settings']['title'], 'K12: un & se acepta y se guarda como lo deja wp_kses_post (&amp;, que se ve «&»): ' . get_post_meta( $mapa, '_elementor_data', true ) );
 $r = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $mapa, 'element_id' => 'ht00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola <img src=x onerror=alert(1)>' ) ) ) );
 check( is_wp_error( $r ) || empty( $r['ok'] ), 'K12: un texto que la limpieza cambiaría (onerror) se rechaza, no se guarda limpio en silencio' );
 
@@ -293,10 +298,11 @@ add_action( 'elementor/document/before_save', function ( $doc ) {
 $r = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $doble, 'element_id' => 'd100001', 'changes' => array( array( 'key' => 'title', 'value' => 'Uno nuevo' ) ) ) );
 $d = json_decode( get_post_meta( $doble, '_elementor_data', true ), true );
 check( is_array( $r ) && 'Uno nuevo' === $d[0]['settings']['title'] && 'Dos (de otra persona)' === $d[1]['settings']['title'], 'K13: relee el diseño después de los avisos y no pisa el cambio que llegó mientras tanto: ' . t_json( $d ) );
-$GLOBALS['options'][ 'digitalisimo_ai_cc_lock_' . $doble ] = time() + 60;
+$GLOBALS['wpdb']->rows[ Digitalisimo_AI_Assistant_Guard::PREFIX . 'cc_' . $doble ] = 'otro|' . ( time() + 60 );
 $r = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $doble, 'element_id' => 'd100001', 'changes' => array( array( 'key' => 'title', 'value' => 'Otro' ) ) ) );
 check( ( is_wp_error( $r ) || empty( $r['ok'] ) ) && 'Uno nuevo' === json_decode( get_post_meta( $doble, '_elementor_data', true ), true )[0]['settings']['title'], 'K13: con otro cambio en curso en ese documento (candado) no escribe' );
-unset( $GLOBALS['options'][ 'digitalisimo_ai_cc_lock_' . $doble ] );
+check( 'otro|' === substr( $GLOBALS['wpdb']->rows[ Digitalisimo_AI_Assistant_Guard::PREFIX . 'cc_' . $doble ] ?? '', 0, 5 ), 'K13: el candado de otro proceso no se suelta al terminar' );
+unset( $GLOBALS['wpdb']->rows[ Digitalisimo_AI_Assistant_Guard::PREFIX . 'cc_' . $doble ] );
 $keep = k_doc( '', 'Formato', array( k_w( 'f100001', 'heading', array( 'title' => 'Hola' ) ) ) );
 $GLOBALS['meta'][ $keep ]['_elementor_data'] = '[{"id":"f100001","elType":"widget","widgetType":"heading","settings":{"title":"Hola"},"elements":[]},{"id":"q100001","elType":"widget","widgetType":"complemento-apagado","settings":{"vacio":{},"n":1.0,"grande":12345678901234567890,"u":"ñ\/—","lista":{"0":"a","1":"b"}},"elements":[],"styles":{}}]';
 wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $keep, 'element_id' => 'f100001', 'changes' => array( array( 'key' => 'title', 'value' => 'Adiós' ) ) ) );
@@ -331,5 +337,108 @@ $GLOBALS['posts'][ $mapa ]->post_status = 'trash';
 $r2  = Digitalisimo_AI_Classic_Content::undo_plan( array( 'change_id' => $r['change_id'] ?? '' ) );
 check( is_wp_error( $r2 ), 'K15: no deshace en un documento que está en la papelera' );
 $GLOBALS['posts'][ $mapa ]->post_status = 'publish';
+
+/* ================= Segunda revisión crítica (989edaf3) ================= */
+/* ---------------- K16 (bloqueante): nunca se guarda lo que mandó el modelo sin limpiar ---------------- */
+$xss = k_doc( '', 'Página pública', array(
+	k_w( 'xh00001', 'heading', array( 'title' => 'Título' ) ),
+	k_w( 'xt00001', 'text-editor', array( 'editor' => '<p>hola mundo</p>' ) ),
+	k_w( 'xb00001', 'button', array( 'text' => 'Botón' ) ),
+	k_w( 'xl00001', 'icon-list', array( 'icon_list' => array( array( '_id' => 'x1', 'text' => 'Uno' ) ) ) ),
+) );
+$now = get_post_meta( $xss, '_elementor_data', true );
+$bad = array( '<img src=x onerror=alert(1) <b>x</b>', '<script src=//evil.test/x.js <u>z</u>', '<iframe src=//evil.test/x <b>z</b>', '<a href="javascript:alert(4)" <b>clic</b></a>' );
+foreach ( array( array( 'xh00001', 'title' ), array( 'xt00001', 'editor' ), array( 'xb00001', 'text' ), array( 'xl00001', 'icon_list[0].text' ) ) as $w ) {
+	foreach ( $bad as $b ) {
+		$r = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $xss, 'element_id' => $w[0], 'changes' => array( array( 'key' => $w[1], 'value' => 'Hola ' . $b ) ) ) );
+		check( ( is_wp_error( $r ) || empty( $r['ok'] ) ) && $now === get_post_meta( $xss, '_elementor_data', true ), 'K16: ' . $w[1] . ' con «' . $b . '» (etiqueta mal cerrada) se rechaza y no se guarda: ' . get_post_meta( $xss, '_elementor_data', true ) );
+	}
+}
+$p = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $xss, 'element_id' => 'xt00001', 'changes' => array( array( 'key' => 'editor', 'find' => 'mundo', 'replace' => 'mundo <img src=x onerror=alert(1) <b>x</b>' ) ) ) );
+check( is_wp_error( $p ), 'K16: find/replace se revisa sobre el texto final completo: una etiqueta mal cerrada no pasa' );
+$p = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $xss, 'element_id' => 'xh00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola <img src=x onerror=alert(1)>' ) ) ) );
+check( is_wp_error( $p ) && false !== strpos( $p->get_error_message(), 'Hola <img>' ), 'K16: el rechazo dice cómo sí quedaría (la salida de wp_kses_post): ' . ( is_wp_error( $p ) ? $p->get_error_message() : '' ) );
+
+/* ---------------- K17: el saneador del diseño del constructor (sin HTML libre) ---------------- */
+$elementor_meta = function ( $value ) {
+	if ( current_user_can( 'unfiltered_html' ) ) return $value;
+	$deep = function ( $v ) use ( &$deep ) { return is_array( $v ) ? array_map( $deep, $v ) : ( is_string( $v ) ? wp_kses_post( $v ) : $v ); };
+	$data = json_decode( $value, true );
+	return is_array( $data ) ? wp_json_encode( $deep( $data ) ) : wp_kses_post( $value );
+};
+add_filter( 'sanitize_post_meta__elementor_data_for_page', $elementor_meta );
+$otro = k_doc( '', 'Contacto con mapa', array( k_w( 'kh00001', 'heading', array( 'title' => 'Título' ) ), k_w( 'km00001', 'text-editor', array( 'editor' => '<p>Mapa</p><iframe src="https://maps.example.test/embed"></iframe>' ) ) ) );
+$now  = get_post_meta( $otro, '_elementor_data', true );
+$p    = wp_get_ability( $TOOL )->check_permissions( array( 'action' => 'update', 'post_id' => $otro, 'element_id' => 'kh00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) ) );
+$r    = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $otro, 'element_id' => 'kh00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) ) );
+check( ( is_wp_error( $r ) || empty( $r['ok'] ) ) && $now === get_post_meta( $otro, '_elementor_data', true ), 'K17: sin HTML libre, guardar quitaría el mapa de OTRO widget: no se guarda nada: ' . get_post_meta( $otro, '_elementor_data', true ) );
+$msg = is_wp_error( $p ) ? $p->get_error_message() : ( is_wp_error( $r ) ? $r->get_error_message() : '' );
+check( false !== strpos( $msg, 'administrador' ), 'K17: y se explica (que lo haga un administrador o en el editor): ' . $msg );
+$limpio = k_doc( '', 'Sin código', array( k_w( 'kh00002', 'heading', array( 'title' => 'Título' ) ) ) );
+$r = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $limpio, 'element_id' => 'kh00002', 'changes' => array( array( 'key' => 'title', 'value' => 'Ventas & Servicios 3 < 5' ) ) ) );
+$r = is_wp_error( $r ) ? wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $limpio, 'element_id' => 'kh00002', 'changes' => array( array( 'key' => 'title', 'value' => 'Ventas & Servicios' ) ) ) ) : $r;
+check( is_array( $r ) && ! empty( $r['ok'] ), 'K17: con el saneador, un & no da un falso «No pude confirmar que se guardó»: ' . t_json( is_wp_error( $r ) ? $r->get_error_message() : $r ) );
+$GLOBALS['hooks']['sanitize_post_meta__elementor_data_for_page'] = array();
+
+/* ---------------- K18: claves canónicas ---------------- */
+$largo = str_repeat( 'Texto largo del elemento de la lista. ', 120 );
+$lista = k_doc( '', 'Lista larga', array( k_w( 'll00001', 'icon-list', array( 'icon_list' => array( array( '_id' => 'l0', 'text' => $largo ) ) ) ) ) );
+foreach ( array( 'icon_list[00].text', ' icon_list[0].text ', 'icon_list[ 0 ].text' ) as $k ) {
+	$p = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $lista, 'element_id' => 'll00001', 'changes' => array( array( 'key' => $k, 'value' => 'Corto' ) ) ) );
+	check( is_wp_error( $p ) && false !== strpos( $p->get_error_message(), 'find' ), 'K18: «' . $k . '» es la misma clave recortada: no se reemplaza entera' );
+}
+
+/* ---------------- K19: menores ---------------- */
+// Listas sin _id (o con _id repetido): por su posición, comprobando el valor de antes; no se inventa un _id.
+$sinid = k_doc( '', 'Lista sin id', array( k_w( 'si00001', 'icon-list', array( 'icon_list' => array( array( 'text' => 'Uno' ), array( 'text' => 'Dos' ) ) ) ), k_w( 'di00001', 'icon-list', array( 'icon_list' => array( array( '_id' => 'aaa', 'text' => 'A' ), array( '_id' => 'aaa', 'text' => 'B' ) ) ) ) ) );
+$r = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $sinid, 'element_id' => 'si00001', 'changes' => array( array( 'key' => 'icon_list[1].text', 'value' => 'Dos nuevo' ) ) ) );
+$d = json_decode( get_post_meta( $sinid, '_elementor_data', true ), true );
+check( is_array( $r ) && array( array( 'text' => 'Uno' ), array( 'text' => 'Dos nuevo' ) ) === $d[0]['settings']['icon_list'], 'K19: una lista sin _id se cambia por posición, sin inventarle un _id: ' . t_json( is_wp_error( $r ) ? $r->get_error_message() : $d[0] ) );
+$u = wp_get_ability( $TOOL )->execute( array( 'action' => 'undo', 'change_id' => is_array( $r ) ? $r['change_id'] : '' ) );
+$d = json_decode( get_post_meta( $sinid, '_elementor_data', true ), true );
+check( is_array( $u ) && 'Dos' === $d[0]['settings']['icon_list'][1]['text'], 'K19: y se deshace' );
+$r = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $sinid, 'element_id' => 'di00001', 'changes' => array( array( 'key' => 'icon_list[1].text', 'value' => 'B nuevo' ) ) ) );
+$d = json_decode( get_post_meta( $sinid, '_elementor_data', true ), true );
+check( is_array( $r ) && 'A' === $d[1]['settings']['icon_list'][0]['text'] && 'B nuevo' === $d[1]['settings']['icon_list'][1]['text'], 'K19: con un _id repetido cambia el elemento pedido y no el otro: ' . t_json( is_wp_error( $r ) ? $r->get_error_message() : $d[1] ) );
+// Un objeto de los ajustes de otro widget con el mismo id no confunde al guardar.
+$anid = k_doc( '', 'Anidado', array( k_w( 'o1', 'complemento-apagado', array( 'copia' => array( 'id' => 'hh1', 'settings' => array( 'title' => 'falso' ) ) ) ), k_w( 'hh1', 'heading', array( 'title' => 'Real' ) ) ) );
+$r = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $anid, 'element_id' => 'hh1', 'changes' => array( array( 'key' => 'title', 'value' => 'Real nuevo' ) ) ) );
+$d = json_decode( get_post_meta( $anid, '_elementor_data', true ), true );
+check( is_array( $r ) && 'Real nuevo' === $d[1]['settings']['title'] && 'falso' === $d[0]['settings']['copia']['settings']['title'], 'K19: sólo cuenta el elemento, no un objeto con el mismo id dentro de los ajustes de otro: ' . t_json( is_wp_error( $r ) ? $r->get_error_message() : $d ) );
+// Rechazado por un cambio que llegó mientras tanto: no queda registro para deshacer.
+$carr = k_doc( '', 'Carrera', array( k_w( 'cr00001', 'heading', array( 'title' => 'Uno' ) ) ) );
+$antes = count( (array) get_option( Digitalisimo_AI_Classic_Content::CHANGES, array() ) );
+$hook  = function () use ( $carr ) { $d = json_decode( get_post_meta( $carr, '_elementor_data', true ), true ); $d[0]['settings']['title'] = 'De otra persona'; update_post_meta( $carr, '_elementor_data', wp_slash( wp_json_encode( $d ) ) ); };
+add_action( 'elementor/document/before_save', $hook );
+$r = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $carr, 'element_id' => 'cr00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Mío' ) ) ) );
+$GLOBALS['hooks']['elementor/document/before_save'] = array();
+check( is_wp_error( $r ) && $antes === count( (array) get_option( Digitalisimo_AI_Classic_Content::CHANGES, array() ) ), 'K19: rechazado porque alguien cambió eso mismo mientras tanto, no queda registro para deshacer' );
+// Un complemento que falla después de guardar: se dice que se guardó.
+add_action( 'elementor/db/before_save', function () { throw new RuntimeException( 'falla del complemento' ); } );
+$r = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $carr, 'element_id' => 'cr00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Mío' ) ) ) );
+$GLOBALS['hooks']['elementor/db/before_save'] = array();
+check( is_array( $r ) && ! empty( $r['ok'] ) && false !== strpos( (string) ( $r['aviso'] ?? '' ), 'se guardó' ) && false !== strpos( (string) ( $r['aviso'] ?? '' ), 'falla del complemento' ), 'K19: si un complemento falla después de guardar, responde que se guardó y qué falló: ' . t_json( $r instanceof WP_Error ? $r->get_error_message() : $r ) );
+// find y value juntos; coincidencias solapadas.
+$p = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $carr, 'element_id' => 'cr00001', 'changes' => array( array( 'key' => 'title', 'value' => 'X', 'find' => 'Mío', 'replace' => 'Tuyo' ) ) ) );
+check( is_wp_error( $p ), 'K19: find y value juntos se rechazan' );
+$solap = k_doc( '', 'Solapado', array( k_w( 'so00001', 'heading', array( 'title' => 'aaa' ) ) ) );
+$p = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $solap, 'element_id' => 'so00001', 'changes' => array( array( 'key' => 'title', 'find' => 'aa', 'replace' => 'b' ) ) ) );
+check( is_wp_error( $p ) && false !== strpos( $p->get_error_message(), 'veces' ), 'K19: «aa» en «aaa» son dos coincidencias (solapadas): ambiguo' );
+// read cabe entero en lo que recibe el modelo, contando nombres y filas, y sigue con `desde`.
+$items = array();
+for ( $i = 0; $i < 160; $i++ ) $items[] = array( '_id' => 'm' . $i, 'text' => 'Elemento número ' . $i . ' de la lista con acentos: café, niño, acción', 'link' => array( 'url' => 'https://ejemplo.test/categoria/subcategoria/' . $i, 'is_external' => '', 'nofollow' => '' ) );
+$mucho = k_doc( '', 'Muchos', array( k_w( 'mu00001', 'icon-list', array( 'icon_list' => $items ) ) ) );
+t_ask( $NAME, array( 'action' => 'read', 'post_id' => $mucho, 'element_id' => 'mu00001' ), '¿qué tiene?' );
+$sent = t_sent();
+$rows = is_array( $sent['datos'] ?? null ) ? (array) ( $sent['datos']['editables'] ?? array() ) : array();
+check( $rows && is_array( $sent['datos'] ) && false !== strpos( (string) ( $sent['datos']['nota'] ?? '' ), 'desde' ), 'K19: read de 320 claves no se pasa del tope del Asistente: muestra las que caben y dice cómo seguir: ' . substr( t_json( $sent ), 0, 300 ) );
+$next = Digitalisimo_AI_Classic_Content::execute( array( 'action' => 'read', 'post_id' => $mucho, 'element_id' => 'mu00001', 'desde' => count( $rows ) ) );
+check( is_array( $next ) && $next['editables'] && ! array_intersect_key( $next['editables'], $rows ), 'K19: con desde siguen las claves que faltaban' );
+// En «Ver detalles» la clave se ve.
+$ev = t_ask( $NAME, array( 'action' => 'update', 'post_id' => $carr, 'element_id' => 'cr00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Otro' ) ) ), 'cambia' );
+$msg = t_card( $ev ) ? t_yes( $ev ) : array();
+check( false !== strpos( (string) ( $msg['summary'] ?? '' ), '"key":"title"' ), 'K19: en «Ver detalles» la propiedad key se ve (es el nombre del ajuste, no una clave secreta): ' . t_json( $msg ) );
+$ev = t_ask( $NAME, array( 'action' => 'update', 'post_id' => $carr, 'element_id' => 'cr00001', 'changes' => array( array( 'key' => 'sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'value' => 'x' ) ) ), 'cambia' );
+check( false === strpos( t_json( $ev ), 'AAAAAAAAAAAAAAAAAAAAAAAA' ), 'K19: una key con forma de clave de API sí se oculta' );
 
 echo "OK: $checks comprobaciones\n";

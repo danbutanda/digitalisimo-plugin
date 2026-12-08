@@ -122,7 +122,9 @@ function get_post( $id ) { if ( $id instanceof WP_Post ) return $id; return $GLO
 function wp_cache_delete( $key, $group = '' ) { $GLOBALS['cache_deleted'][] = array( $key, $group ); return true; }
 function wp_parse_url( $url, $component = -1 ) { return parse_url( $url, $component ); }
 function get_post_meta( $id, $k, $s = false ) { return $GLOBALS['meta'][ $id ][ $k ] ?? ''; }
-function update_post_meta( $id, $k, $v ) { $GLOBALS['meta'][ $id ][ $k ] = wp_unslash( $v ); return true; }
+function update_post_meta( $id, $k, $v ) { $p = $GLOBALS['posts'][ $id ] ?? null; $GLOBALS['meta'][ $id ][ $k ] = sanitize_meta( $k, wp_unslash( $v ), 'post', $p ? $p->post_type : '' ); return true; }
+// Como sanitize_meta(): los saneadores de register_meta() (p. ej. el de _elementor_data del constructor en el REST).
+function sanitize_meta( $k, $v, $type, $sub = '' ) { if ( '' !== $sub ) $v = apply_filters( "sanitize_{$type}_meta_{$k}_for_{$sub}", $v, $k, $type, $sub ); return apply_filters( "sanitize_{$type}_meta_{$k}", $v, $k, $type ); }
 function wp_delete_post( $id, $force = false ) { $p = $GLOBALS['posts'][ $id ] ?? null; unset( $GLOBALS['posts'][ $id ], $GLOBALS['meta'][ $id ] ); return $p; }
 function clean_post_cache( $id ) {}
 function get_posts( $a ) {
@@ -153,8 +155,12 @@ function is_post_type_viewable( $o ) { return is_object( $o ) && in_array( $o->n
 function wp_kses_post( $html ) {
 	$allowed = array( 'a', 'p', 'strong', 'em', 'b', 'i', 'u', 's', 'del', 'strike', 'small', 'sub', 'sup', 'code', 'mark', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'img', 'span', 'div', 'br', 'hr', 'blockquote', 'figure', 'figcaption', 'table', 'thead', 'tbody', 'tr', 'td', 'th' );
 	return preg_replace_callback(
-		'#<(/?)([a-z][a-z0-9-]*)([^>]*)>#i',
+		// Como kses: un «<» que no abre una etiqueta bien cerrada (p. ej. «<img src=x onerror=… <b>») sale como &lt;.
+		'#<(/?)([a-z][a-z0-9-]*)([^<>]*)>|<#i',
 		function ( $m ) use ( $allowed ) {
+			if ( ! isset( $m[2] ) ) {
+				return '&lt;';
+			}
 			if ( ! in_array( strtolower( $m[2] ), $allowed, true ) ) {
 				return '';
 			}

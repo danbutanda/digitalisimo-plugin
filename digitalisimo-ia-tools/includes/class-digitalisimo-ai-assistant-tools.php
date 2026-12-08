@@ -1568,7 +1568,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 		}
 		if ( is_array( $value ) ) {
 			foreach ( $value as $key => $item ) {
-				if ( is_string( $key ) && self::is_secret( $key ) && is_scalar( $item ) && '' !== (string) $item && ! is_bool( $item ) ) {
+				if ( is_string( $key ) && self::is_secret( $key ) && is_scalar( $item ) && '' !== (string) $item && ! is_bool( $item ) && ! self::names_a_setting( $key, $item, $value ) ) {
 					$value[ $key ] = self::MASK;
 				} else {
 					$value[ $key ] = self::mask( $item, $depth + 1 );
@@ -1577,6 +1577,14 @@ final class Digitalisimo_AI_Assistant_Tools {
 			return $value;
 		}
 		return is_string( $value ) ? self::scrub( $value ) : $value;
+	}
+
+	/**
+	 * `key` en un par {key, value} o {key, find, replace} (p. ej. los cambios de classic-content) es el NOMBRE de un
+	 * ajuste, no una clave secreta: se ve en «Ver detalles» si tiene forma de nombre (corto, sin tiras largas al azar).
+	 */
+	private static function names_a_setting( $key, $item, array $parent ) {
+		return 'key' === $key && ( array_key_exists( 'value', $parent ) || array_key_exists( 'find', $parent ) ) && preg_match( '/^[A-Za-z0-9_\-\[\]\. ]{1,120}$/', (string) $item ) && ! preg_match( '/[A-Za-z0-9]{24,}/', (string) $item );
 	}
 
 	public static function is_secret( $key ) {
@@ -1708,7 +1716,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 			$out = array();
 			foreach ( $value as $k => $item ) {
 				$name = is_string( $k ) ? self::visible( $k, $st ) : $k;
-				if ( is_string( $k ) && self::card_secret( $k ) && is_scalar( $item ) && ! is_bool( $item ) && '' !== (string) $item ) {
+				if ( is_string( $k ) && self::card_secret( $k ) && is_scalar( $item ) && ! is_bool( $item ) && '' !== (string) $item && ! self::names_a_setting( $k, $item, $value ) ) {
 					$out[ $name ] = sprintf( '%s (oculto: %d caracteres)', self::MASK, strlen( (string) $item ) );
 					$st['hidden']++;
 				} else {

@@ -182,7 +182,7 @@ k_check( is_wp_error( $plan ), 'Un color (pestaña de estilo) no se cambia aquí
 /* Un & en un texto y en un enlace se guarda tal cual (no &amp;). */
 $r = $ab->execute( array( 'action' => 'update', 'post_id' => $pie, 'element_id' => 'h1a2b3c', 'changes' => array( array( 'key' => 'title', 'value' => 'Ventas & Servicios' ), array( 'key' => 'link', 'value' => 'https://ejemplo.test/?a=1&b=2' ) ) ) );
 $h = json_decode( get_post_meta( $pie, '_elementor_data', true ), true )[0]['elements'][0]['settings'] ?? array();
-k_check( is_array( $r ) && 'Ventas & Servicios' === ( $h['title'] ?? '' ) && 'https://ejemplo.test/?a=1&b=2' === ( $h['link']['url'] ?? '' ), 'El & queda tal cual en el texto y en el enlace: ' . wp_json_encode( array( $h['title'] ?? '', $h['link'] ?? '' ) ) );
+k_check( is_array( $r ) && 'Ventas &amp; Servicios' === ( $h['title'] ?? '' ) && 'https://ejemplo.test/?a=1&b=2' === ( $h['link']['url'] ?? '' ), 'El texto se guarda como lo deja wp_kses_post (&amp;, se ve «&») y el enlace con su & tal cual: ' . wp_json_encode( array( $h['title'] ?? '', $h['link'] ?? '' ) ) );
 
 /* Formularios, claves y destinos de datos: ni se listan ni se cambian. */
 $form_ok = (bool) \Elementor\Plugin::$instance->widgets_manager->get_widget_types( 'form' );
@@ -228,12 +228,66 @@ update_post_meta( $pm, '_elementor_data', wp_slash( wp_json_encode( array( array
 $in = array( 'action' => 'update', 'post_id' => $pm, 'element_id' => 'mp00001', 'changes' => array( array( 'key' => 'editor', 'value' => str_replace( 'Visítanos', 'Visítanos hoy', $mapa ) ) ) );
 $p  = $ab->check_permissions( $in );
 $r  = $ab->execute( $in );
-k_check( is_wp_error( $p ) && false !== strpos( $p->get_error_message(), 'find' ) && is_wp_error( $r ) && $mapa === ( json_decode( get_post_meta( $pm, '_elementor_data', true ), true )[0]['settings']['editor'] ?? '' ), 'Reemplazar entero un texto con un mapa se niega (perdería el iframe): ' . ( is_wp_error( $p ) ? $p->get_error_message() : 'PASÓ' ) );
+k_check( is_wp_error( $p ) && false !== strpos( $p->get_error_message(), 'editor' ) && is_wp_error( $r ) && $mapa === ( json_decode( get_post_meta( $pm, '_elementor_data', true ), true )[0]['settings']['editor'] ?? '' ), 'Reemplazar entero un texto con un mapa se niega (perdería el iframe) y manda al editor: ' . ( is_wp_error( $p ) ? $p->get_error_message() : 'PASÓ' ) );
 $r  = $ab->execute( array( 'action' => 'update', 'post_id' => $pm, 'element_id' => 'mp00001', 'changes' => array( array( 'key' => 'editor', 'find' => 'Visítanos', 'replace' => 'Visítanos hoy' ) ) ) );
 $ed = json_decode( get_post_meta( $pm, '_elementor_data', true ), true )[0]['settings']['editor'] ?? '';
-k_check( is_array( $r ) && str_replace( 'Visítanos', 'Visítanos hoy', $mapa ) === $ed, 'find/replace cambia el texto y el mapa sigue: ' . $ed );
+k_check( is_wp_error( $r ) && $mapa === $ed, 'find/replace tampoco (lo guardado es siempre lo limpio, y se perdería el mapa): el mapa sigue: ' . $ed );
 $r = $ab->execute( array( 'action' => 'update', 'post_id' => $pm, 'element_id' => 'mp00001', 'changes' => array( array( 'key' => 'editor', 'find' => '<p>Fin', 'replace' => '<p onclick="alert(1)">Fin' ) ) ) );
 k_check( is_wp_error( $r ), 'find/replace no deja meter un onclick' );
+
+/* Segunda revisión: etiquetas mal cerradas que el wp_kses_post real deja como texto; nada se guarda sin limpiar. */
+$px = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Pública' ) );
+update_post_meta( $px, '_elementor_edit_mode', 'builder' );
+update_post_meta( $px, '_elementor_data', wp_slash( wp_json_encode( array(
+	array( 'id' => 'xh00001', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Título' ), 'elements' => array() ),
+	array( 'id' => 'xt00001', 'elType' => 'widget', 'widgetType' => 'text-editor', 'settings' => array( 'editor' => '<p>hola mundo</p>' ), 'elements' => array() ),
+	array( 'id' => 'xb00001', 'elType' => 'widget', 'widgetType' => 'button', 'settings' => array( 'text' => 'Botón' ), 'elements' => array() ),
+	array( 'id' => 'xl00001', 'elType' => 'widget', 'widgetType' => 'icon-list', 'settings' => array( 'icon_list' => array( array( '_id' => 'x100000', 'text' => 'Uno' ) ) ), 'elements' => array() ),
+) ) ) );
+$now = get_post_meta( $px, '_elementor_data', true );
+foreach ( array( array( 'xh00001', 'title' ), array( 'xt00001', 'editor' ), array( 'xb00001', 'text' ), array( 'xl00001', 'icon_list[0].text' ) ) as $w ) {
+	foreach ( array( '<img src=x onerror=alert(1) <b>x</b>', '<script src=//evil.test/x.js <u>z</u>', '<iframe src=//evil.test/x <b>z</b>', '<a href="javascript:alert(4)" <b>clic</b></a>', '<svg onload=alert(2) <i>y</i>' ) as $b ) {
+		$r = $ab->execute( array( 'action' => 'update', 'post_id' => $px, 'element_id' => $w[0], 'changes' => array( array( 'key' => $w[1], 'value' => 'Hola ' . $b ) ) ) );
+		k_check( is_wp_error( $r ) && $now === get_post_meta( $px, '_elementor_data', true ), 'wp_kses_post real: «' . $b . '» en ' . $w[1] . ' se rechaza y no se guarda' );
+	}
+}
+$r = $ab->execute( array( 'action' => 'update', 'post_id' => $px, 'element_id' => 'xt00001', 'changes' => array( array( 'key' => 'editor', 'find' => 'mundo', 'replace' => 'mundo <script src=//evil.test/x.js <u>z</u>' ) ) ) );
+k_check( is_wp_error( $r ) && $now === get_post_meta( $px, '_elementor_data', true ), 'find/replace con una etiqueta mal cerrada se revisa sobre el texto final: no pasa' );
+$html = \Elementor\Plugin::$instance->frontend->get_builder_content( $px, false );
+k_check( false === stripos( $html, 'onerror' ) && false === stripos( $html, 'evil.test' ) && false === stripos( $html, 'javascript:' ), 'En el frente no sale nada de eso' );
+
+/* Sin HTML libre: el saneador del constructor (el de _elementor_data en el REST) limpia el documento entero. */
+rest_get_server();
+if ( ! has_filter( 'sanitize_post_meta__elementor_data_for_page' ) && class_exists( '\\Elementor\\Modules\\WpRest\\Classes\\Elementor_Post_Meta' ) ) {
+	// Como en una petición REST (el MCP o el Asistente): el constructor lo registra en rest_api_init.
+	( new \Elementor\Modules\WpRest\Classes\Elementor_Post_Meta() )->register();
+}
+$nohtml = function ( $caps, $cap ) {
+	return 'unfiltered_html' === $cap ? array( 'do_not_allow' ) : $caps;
+};
+add_filter( 'map_meta_cap', $nohtml, 10, 2 );
+$GLOBALS['k_info']['saneador_registrado'] = (bool) has_filter( 'sanitize_post_meta__elementor_data_for_page' );
+$pn = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Con mapa' ) );
+update_post_meta( $pn, '_elementor_edit_mode', 'builder' );
+remove_filter( 'map_meta_cap', $nohtml, 10 );
+update_post_meta( $pn, '_elementor_data', wp_slash( wp_json_encode( array(
+	array( 'id' => 'nh00001', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Título' ), 'elements' => array() ),
+	array( 'id' => 'nm00001', 'elType' => 'widget', 'widgetType' => 'text-editor', 'settings' => array( 'editor' => '<p>Mapa</p><iframe src="https://maps.example.test/embed" width="600" height="450"></iframe>' ), 'elements' => array() ),
+) ) ) );
+$pl = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Sin código' ) );
+update_post_meta( $pl, '_elementor_edit_mode', 'builder' );
+update_post_meta( $pl, '_elementor_data', wp_slash( wp_json_encode( array( array( 'id' => 'nl00001', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Título' ), 'elements' => array() ) ) ) ) );
+add_filter( 'map_meta_cap', $nohtml, 10, 2 );
+k_check( ! current_user_can( 'unfiltered_html' ) && $GLOBALS['k_info']['saneador_registrado'], 'Sin HTML libre y con el saneador del constructor registrado' );
+$now = get_post_meta( $pn, '_elementor_data', true );
+$in  = array( 'action' => 'update', 'post_id' => $pn, 'element_id' => 'nh00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) );
+$p   = $ab->check_permissions( $in );
+$r   = $ab->execute( $in );
+k_check( is_wp_error( $p ) && false !== strpos( $p->get_error_message(), 'administrador' ) && is_wp_error( $r ) && $now === get_post_meta( $pn, '_elementor_data', true ), 'Guardar quitaría el mapa de OTRO widget: no se guarda y se explica antes de la tarjeta: ' . ( is_wp_error( $p ) ? $p->get_error_message() : 'PASÓ' ) );
+$r = $ab->execute( array( 'action' => 'update', 'post_id' => $pl, 'element_id' => 'nl00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Ventas & Servicios' ) ) ) );
+$t = json_decode( get_post_meta( $pl, '_elementor_data', true ), true )[0]['settings']['title'] ?? '';
+k_check( is_array( $r ) && ! empty( $r['ok'] ) && 'Ventas &amp; Servicios' === $t, 'Con el saneador, un & se guarda y se confirma (sin el falso «No pude confirmar»): ' . wp_json_encode( is_wp_error( $r ) ? $r->get_error_message() : $t ) );
+remove_filter( 'map_meta_cap', $nohtml, 10 );
 
 /* Los demás elementos quedan byte por byte aunque su JSON tenga {} , 1.0, enteros grandes o escapes. */
 $raw = '[{"id":"f100001","elType":"widget","widgetType":"heading","settings":{"title":"Hola"},"elements":[]},{"id":"q100001","elType":"widget","widgetType":"complemento-apagado","settings":{"vacio":{},"n":1.0,"grande":12345678901234567890,"u":"ñ\/—","lista":{"0":"a","1":"b"}},"elements":[],"styles":{}}]';

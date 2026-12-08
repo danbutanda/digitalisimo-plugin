@@ -17,6 +17,12 @@ namespace Elementor {
 		public static $instance;
 		public $widgets_manager;
 		public $documents;
+		public $db;
+	}
+	/** Como Plugin::$instance->db: el texto plano del documento (búsquedas), que guarda la revisión. */
+	class Fake_DB_Elementor {
+		public $plain = array();
+		public function save_plain_text( $id ) { $this->plain[] = (int) $id; }
 	}
 	class Fake_Document {
 		public $id; public $saving = false;
@@ -109,4 +115,5 @@ namespace {
 	\Elementor\Plugin::$instance                  = new \Elementor\Plugin();
 	\Elementor\Plugin::$instance->widgets_manager = $digi_wm;
 	\Elementor\Plugin::$instance->documents       = new \Elementor\Fake_Documents();
+	\Elementor\Plugin::$instance->db              = new \Elementor\Fake_DB_Elementor();
 }

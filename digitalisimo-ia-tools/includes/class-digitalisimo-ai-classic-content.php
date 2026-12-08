@@ -29,12 +29,18 @@ defined( 'ABSPATH' ) || exit;
  * optimización del frente del núcleo, Performance::should_optimize_controls()) o un control avanzado conocido no dice
  * `advanced`, no se cambia nada (cerrado si no se sabe).
  *
- * Textos: se guardan tal cual los escribió la persona (un & no pasa a &amp;), pero sólo si wp_kses_post() no les quitaría
- * nada; si les quitaría algo (un script, un onerror, un iframe), se rechaza y se explica. Un texto que ya tiene partes
- * que wp_kses_post() quitaría (un mapa, estilos) no se reemplaza entero: con find/replace se cambia el resto y esas
- * partes se quedan. Enlaces: esc_url_raw() y nunca javascript:, data:, vbscript: ni file:.
+ * Textos: nunca se guarda lo que mandó el modelo sin limpiar. Lo que se guarda es la salida de wp_kses_post() del texto
+ * final completo (también con find/replace), y sólo si es igual, byte por byte, a lo enviado (salvo un & suelto, que
+ * pasa a &amp; y se ve igual); si la limpieza cambiaría algo (un script, un onerror, una etiqueta mal cerrada que kses
+ * deja como texto), se rechaza y se dice cómo sí quedaría (segunda revisión crítica: `<img src=x onerror=… <b>` pasaba
+ * crudo). Un texto que ya tiene partes que wp_kses_post() quitaría (un mapa, estilos) no se cambia aquí: en el editor.
+ * Enlaces: esc_url_raw() y nunca javascript:, data:, vbscript: ni file:.
  *
- * Guardar: candado corto por documento; se relee el diseño guardado justo antes de escribir, después de los avisos del
+ * Sin HTML libre (unfiltered_html), guardar pasa por el saneador del constructor (register_meta de `_elementor_data`),
+ * que limpia el documento ENTERO: se simula antes (ya en el plan, antes de la tarjeta) y, si quitaría algo de otros
+ * widgets, no se guarda nada y se explica.
+ *
+ * Guardar: candado corto por documento (Digitalisimo_AI_Assistant_Guard: atómico y sólo lo suelta quien lo tomó); se relee el diseño guardado justo antes de escribir, después de los avisos del
  * constructor, y sólo se reemplaza el valor `settings` de ese widget DENTRO del texto JSON guardado: los demás elementos
  * quedan byte por byte (objetos vacíos, 1.0, enteros grandes, escapes) y lo que alguien guardó mientras tanto se respeta.
  * Alrededor, lo mismo que el editor al guardar: `elementor/document/before_save` y `after_save`,
@@ -60,7 +66,6 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	const DESTRUCTIVE = array();
 	const WHAT        = 'contenido de páginas';
 	const DATA        = '_elementor_data';
-	const LOCK        = 'digitalisimo_ai_cc_lock_';
 	const LOCK_TTL    = 30;
 	const MAX_CHANGES = 20;
 	const MAX_TEXT    = 20000;
@@ -135,7 +140,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	public static function definition() {
 		return array(
 			'label'               => 'Contenido de widgets clásicos del constructor',
-			'description'         => 'Cambia textos, enlaces e imágenes de los widgets clásicos (título, texto, botón, imagen, lista de íconos, caja, testimonio, acordeón…) de una página, entrada o plantilla del constructor, también la cabecera y el pie; elementor/manage-elements no puede con ellos. action read (sólo lee): con post_id lista sus widgets con su element_id; con element_id, las claves de contenido de ese widget con su valor (p. ej. title, link, icon_list[0].text). update: post_id, element_id y changes: [{key, value}] (el valor entero: texto, dirección del enlace o {url, is_external, nofollow}, imagen {id} o {url}) o [{key, find, replace}] para cambiar un pedazo de un texto (find debe aparecer una sola vez). Una clave marcada recortado en read sólo se cambia con find/replace. Sólo cambia ese widget y esas claves; nada de estilos, formularios ni código; no agrega ni quita elementos de una lista. Rechaza claves que no existen, enlaces javascript: y textos con código que el sitio quitaría. Una cabecera, un pie, una ventana emergente o una plantilla del constructor de temas se ve en TODO el sitio: dilo al proponerlo. La persona confirma en pantalla y se puede deshacer (undo con change_id o el último). Lee primero; si no sabes cuál es el widget, pregunta.',
+			'description'         => 'Cambia textos, enlaces e imágenes de los widgets clásicos (título, texto, botón, imagen, lista de íconos, caja, testimonio, acordeón…) de una página, entrada o plantilla del constructor, también la cabecera y el pie; elementor/manage-elements no puede con ellos. action read (sólo lee): con post_id lista sus widgets con su element_id; con element_id, las claves de contenido de ese widget con su valor (p. ej. title, link, icon_list[0].text). update: post_id, element_id y changes: [{key, value}] (el valor entero: texto, dirección del enlace o {url, is_external, nofollow}, imagen {id} o {url}) o [{key, find, replace}] para cambiar un pedazo de un texto (find debe aparecer una sola vez). Una clave marcada recortado en read sólo se cambia con find/replace; si la nota de read trae desde, pide lo que sigue con desde. Sólo cambia ese widget y esas claves; nada de estilos, formularios ni código; no agrega ni quita elementos de una lista. Rechaza claves que no existen, enlaces javascript: y textos con código que el sitio quitaría. Una cabecera, un pie, una ventana emergente o una plantilla del constructor de temas se ve en TODO el sitio: dilo al proponerlo. La persona confirma en pantalla y se puede deshacer (undo con change_id o el último). Lee primero; si no sabes cuál es el widget, pregunta.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
@@ -160,6 +165,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 						),
 					),
 					'change_id'  => array( 'type' => 'string', 'maxLength' => 32 ),
+					'desde'      => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Para read: seguir desde esa posición (lo dice su nota).' ),
 				),
 				'additionalProperties' => false,
 			),
@@ -197,7 +203,8 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		if ( self::sitewide( $post ) ) {
 			$out['se_ve_en_todo_el_sitio'] = true;
 		}
-		$id = self::element_id( $input['element_id'] ?? '' );
+		$from = max( 0, (int) ( $input['desde'] ?? 0 ) );
+		$id   = self::element_id( $input['element_id'] ?? '' );
 		if ( '' !== $id ) {
 			$el = self::find_unique( $data, $id );
 			if ( is_wp_error( $el ) ) {
@@ -207,42 +214,43 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 			if ( is_wp_error( $fields ) ) {
 				return $fields;
 			}
-			$view              = self::view( $el, $fields );
+			$page              = self::page( self::rows_of( $el, $fields ), $from );
 			$out['element_id'] = $id;
 			$out['widget']     = (string) $el['widgetType'];
-			$out['editables']  = $view['rows'];
-			if ( ! $view['rows'] ) {
-				$out['nota'] = 'Ese widget no tiene textos, enlaces ni imágenes que se puedan cambiar aquí.';
-			} elseif ( $view['cut'] ) {
-				$out['nota'] = 'Las claves marcadas recortado no se ven enteras: cámbialas sólo con {key, find, replace}.';
+			$out['editables']  = $page['rows'];
+			$notes             = array();
+			if ( ! $page['total'] ) {
+				$notes[] = 'Ese widget no tiene textos, enlaces ni imágenes que se puedan cambiar aquí.';
+			}
+			if ( $page['next'] ) {
+				$notes[] = 'Son ' . $page['total'] . ' claves y aquí van de la ' . ( $from + 1 ) . ' a la ' . $page['next'] . ': lee las siguientes con desde: ' . $page['next'] . '.';
+			}
+			if ( array_filter( array_column( $page['rows'], 'recortado' ) ) ) {
+				$notes[] = 'Las claves marcadas recortado no se ven enteras: cámbialas sólo con {key, find, replace}.';
+			}
+			if ( $notes ) {
+				$out['nota'] = implode( ' ', $notes );
 			}
 		} else {
-			$rows  = array();
-			$total = 0;
+			$rows = array();
 			self::walk(
 				$data,
-				function ( array $el ) use ( &$rows, &$total ) {
-					if ( 'widget' !== ( $el['elType'] ?? '' ) ) {
+				function ( array $el ) use ( &$rows ) {
+					if ( 'widget' !== ( $el['elType'] ?? '' ) || count( $rows ) >= self::MAX_LIST * 10 ) {
 						return;
 					}
 					$fields = self::fields_of( $el );
-					if ( is_wp_error( $fields ) || ! $fields ) {
+					if ( is_wp_error( $fields ) || ! $fields || ! self::rows_of( $el, $fields ) ) {
 						return;
 					}
-					$view = self::view( $el, $fields );
-					if ( ! $view['rows'] ) {
-						return;
-					}
-					++$total;
-					if ( count( $rows ) < self::MAX_LIST ) {
-						$rows[] = array_filter( array( 'element_id' => (string) $el['id'], 'widget' => (string) $el['widgetType'], 'texto' => self::preview( $el, $fields ) ), 'strlen' );
-					}
+					$rows[] = array_filter( array( 'element_id' => (string) $el['id'], 'widget' => (string) $el['widgetType'], 'texto' => self::preview( $el, $fields ) ), 'strlen' );
 				}
 			);
-			$out['widgets'] = $rows;
-			if ( $total > count( $rows ) ) {
-				$out['nota'] = 'Hay ' . $total . ' widgets; se muestran los primeros ' . count( $rows ) . '.';
-			} elseif ( ! $rows ) {
+			$page           = self::page( $rows, $from );
+			$out['widgets'] = $page['rows'];
+			if ( $page['next'] ) {
+				$out['nota'] = 'Son ' . $page['total'] . ' widgets y aquí van del ' . ( $from + 1 ) . ' al ' . $page['next'] . ': lee los siguientes con desde: ' . $page['next'] . '.';
+			} elseif ( ! $page['total'] ) {
 				$out['nota'] = 'Ese documento no tiene widgets con textos, enlaces o imágenes que se puedan cambiar aquí.';
 			}
 		}
@@ -287,16 +295,15 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		}
 		$before  = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
 		$after   = $before;
-		$cut     = self::view( $el, $fields )['cut'];
 		$records = array();
 		$done    = array();
 		$dyn     = array();
 		foreach ( $changes as $change ) {
 			$change = is_array( $change ) ? $change : array();
-			$key    = is_string( $change['key'] ?? null ) ? trim( $change['key'] ) : '';
+			$key    = self::canon( $change['key'] ?? '' );
 			$is_fr  = array_key_exists( 'find', $change ) || array_key_exists( 'replace', $change );
-			if ( '' === $key || ( ! $is_fr && ! array_key_exists( 'value', $change ) ) ) {
-				return self::error( 'bad_change', 'Cada cambio lleva key (como la da read) y value, o key, find y replace.' );
+			if ( '' === $key || ( $is_fr === array_key_exists( 'value', $change ) ) ) {
+				return self::error( 'bad_change', 'Cada cambio lleva key (como la da read) y value, o key, find y replace (no value y find juntos).' );
 			}
 			$path = self::path( $key, $fields, $after );
 			if ( is_wp_error( $path ) ) {
@@ -311,7 +318,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 			if ( '' !== $path['field'] && ! isset( $items[ $path['index'] ] ) ) {
 				return self::error( 'unknown_item', 'La lista «' . self::clip( $path['key'] ) . '» no tiene el elemento ' . $path['index'] . ' (empiezan en 0). Aquí no se agregan elementos: usa las claves que da action read.' );
 			}
-			$item  = '' !== $path['field'] ? (string) $items[ $path['index'] ]['_id'] : '';
+			$item  = '' !== $path['field'] ? self::item_ref( $items, $path['index'] ) : '';
 			$old   = self::value_at( $after, $path );
 			$type  = (string) $path['control']['type'];
 			$is_tx = in_array( $type, array( 'text', 'textarea', 'wysiwyg' ), true );
@@ -319,7 +326,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 				return self::error( 'bad_change', $key . ': find/replace sólo sirve para textos.' );
 			}
 			if ( $is_tx ) {
-				$value = $is_fr ? self::find_replace( $old, $change['find'] ?? null, $change['replace'] ?? null ) : self::whole_text( $old, $change['value'], isset( $cut[ $key ] ) );
+				$value = $is_fr ? self::find_replace( $old, $change['find'] ?? null, $change['replace'] ?? null ) : self::whole_text( $old, $change['value'], self::too_long( self::value_at( $before, $path ) ) );
 			} else {
 				$value = self::normalize( $path['control'], $change['value'], $old );
 			}
@@ -343,6 +350,12 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		}
 		if ( ! $records ) {
 			return self::error( 'nothing', 'Ese widget ya tiene esos valores: no hay nada que cambiar.' );
+		}
+		// Lo mismo que al guardar (sin escribir): si guardar no se puede (p. ej. el saneador quitaría algo de otros
+		// widgets), se dice ya, antes de la tarjeta.
+		$sim = self::target( (int) $post->ID, $id, array_values( $records ), 'before', 'after' );
+		if ( is_wp_error( $sim ) ) {
+			return $sim;
 		}
 		return array(
 			'post'     => $post,
@@ -427,16 +440,19 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		return $had;
 	}
 
-	/** Los elementos de un repetidor: los guardados o, si no hay, los de fábrica (con su `_id`). */
+	/** Los elementos de un repetidor: los guardados o, si no hay, los de fábrica (tal cual: no se les inventa un `_id`). */
 	private static function items( array $settings, $key, array $control ) {
 		$items = isset( $settings[ $key ] ) && is_array( $settings[ $key ] ) ? $settings[ $key ] : ( is_array( $control['default'] ?? null ) ? $control['default'] : array() );
-		$items = array_values( array_filter( $items, 'is_array' ) );
-		foreach ( $items as $i => $item ) {
-			if ( empty( $item['_id'] ) ) {
-				$items[ $i ]['_id'] = substr( md5( $key . '|' . $i ), 0, 7 );
-			}
+		return array_values( array_filter( $items, 'is_array' ) );
+	}
+
+	/** Cómo se reconoce un elemento de la lista: su `_id` si es único, o `#posición` (y deshacer comprueba su valor de antes). */
+	private static function item_ref( array $items, $index ) {
+		$id = $items[ $index ]['_id'] ?? '';
+		if ( is_scalar( $id ) && '' !== (string) $id && 1 === count( array_keys( array_map( 'strval', array_column( $items, '_id' ) ), (string) $id, true ) ) ) {
+			return (string) $id;
 		}
-		return $items;
+		return '#' . (int) $index;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -500,10 +516,17 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	}
 
 	private static function item_by_id( array $settings, $key, $item ) {
+		$item = (string) $item;
+		$at   = '#' === substr( $item, 0, 1 ) ? (int) substr( $item, 1 ) : -1;
+		$n    = 0;
 		foreach ( (array) ( $settings[ $key ] ?? array() ) as $i => $it ) {
-			if ( is_array( $it ) && (string) ( $it['_id'] ?? '' ) === (string) $item ) {
+			if ( ! is_array( $it ) ) {
+				continue;
+			}
+			if ( $at >= 0 ? $n === $at : (string) ( $it['_id'] ?? '' ) === $item ) {
 				return $i;
 			}
+			++$n;
 		}
 		return null;
 	}
@@ -522,7 +545,10 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	/* Textos, enlaces e imágenes.                                          */
 	/* ------------------------------------------------------------------ */
 
-	/** Un texto entero nuevo: sólo si read lo entregó completo y si la limpieza no le quita nada a lo de antes ni a lo nuevo. */
+	/**
+	 * Un texto entero nuevo: sólo si read lo entregó completo y si lo de antes se puede guardar limpio sin perder nada.
+	 * Lo que se guarda es la salida de wp_kses_post(), y sólo si es igual a lo enviado (salvo el & que pasa a &amp;).
+	 */
 	private static function whole_text( $old, $value, $was_cut ) {
 		if ( ! is_scalar( $value ) ) {
 			return self::error( 'bad_value', 'el valor es un texto.' );
@@ -534,59 +560,98 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		if ( self::len( $text ) > self::MAX_TEXT ) {
 			return self::error( 'too_long', 'el texto es demasiado largo.' );
 		}
-		if ( is_string( $old ) && self::loses( $old ) ) {
-			return self::error( 'use_find', 'ese texto tiene partes (un mapa, un video, estilos o código) que aquí no se pueden volver a escribir: reemplazarlo entero las perdería. Cambia sólo el pedazo con {key, find, replace}, o hazlo en el editor.' );
-		}
-		if ( self::loses( $text ) ) {
-			return self::error( 'unsafe', 'lo nuevo trae código que el sitio no permite aquí (' . self::removed( $text ) . '): no lo guardo. Escribe sólo texto y formato simple.' );
-		}
-		return $text;
+		$base = self::keepable( $old );
+		return is_wp_error( $base ) ? $base : self::kses_only( $text );
 	}
 
-	/** Un pedazo de un texto (que aparece una sola vez) por otro, sin dejar entrar nada que la limpieza quitaría. */
+	/**
+	 * Un pedazo de un texto (que aparece una sola vez, contando las coincidencias que se enciman) por otro. El texto
+	 * final completo pasa por clean(): nada que mandó el modelo se guarda sin limpiar.
+	 */
 	private static function find_replace( $old, $find, $replace ) {
 		if ( ! is_string( $find ) || '' === $find || ! is_string( $replace ) ) {
 			return self::error( 'bad_change', 'find y replace son textos, y find no puede ir vacío.' );
 		}
-		$old = is_string( $old ) ? $old : '';
-		$n   = substr_count( $old, $find );
+		if ( ! preg_match( '//u', $find ) || ! preg_match( '//u', $replace ) ) {
+			return self::error( 'bad_change', 'find o replace no es un texto válido.' );
+		}
+		$base = self::keepable( $old );
+		if ( is_wp_error( $base ) ) {
+			return $base;
+		}
+		$n = self::occurrences( $base, $find );
 		if ( 0 === $n ) {
+			if ( is_string( $old ) && false !== strpos( $old, $find ) ) {
+				return self::error( 'not_found', 'ese pedazo incluye formato que el sitio guarda de otra forma: elige un pedazo de puro texto.' );
+			}
 			return self::error( 'not_found', 'No encontré «' . self::clip( $find ) . '» en ese texto (se busca tal cual, con mayúsculas y etiquetas).' );
 		}
 		if ( $n > 1 ) {
-			return self::error( 'ambiguous', '«' . self::clip( $find ) . '» aparece ' . $n . ' veces: agrega más texto alrededor para que sea una sola.' );
+			return self::error( 'ambiguous', '«' . self::clip( $find ) . '» aparece ' . ( $n > 9 ? 'muchas' : $n ) . ' veces: agrega más texto alrededor para que sea una sola.' );
 		}
-		$new = (string) substr_replace( $old, $replace, (int) strpos( $old, $find ), strlen( $find ) );
+		$new = (string) substr_replace( $base, $replace, (int) strpos( $base, $find ), strlen( $find ) );
 		if ( self::len( $new ) > self::MAX_TEXT * 4 ) {
 			return self::error( 'too_long', 'el texto queda demasiado largo.' );
 		}
-		// Lo que se ve después de la limpieza debe ser lo de antes con ese pedazo cambiado: nada nuevo se pierde.
-		$k_old = self::tag_norm( wp_kses_post( $old ) );
-		$k_fnd = self::tag_norm( $find );
-		if ( 1 !== substr_count( $k_old, $k_fnd ) ) {
-			return self::error( 'unsafe', 'ese pedazo está pegado a código (un mapa, un video o estilos) que aquí no se toca: elige otro pedazo de puro texto, o hazlo en el editor.' );
-		}
-		$expect = (string) substr_replace( $k_old, self::tag_norm( $replace ), (int) strpos( $k_old, $k_fnd ), strlen( $k_fnd ) );
-		if ( self::tag_norm( wp_kses_post( $new ) ) !== $expect ) {
-			return self::error( 'unsafe', 'lo nuevo trae código que el sitio no permite aquí (' . self::removed( $replace ) . '): no lo guardo. Escribe sólo texto y formato simple.' );
-		}
-		return $new;
+		return self::kses_only( $new );
 	}
 
-	/** ¿La limpieza (wp_kses_post) le quitaría algo a este texto, más allá de entidades y comillas? */
-	private static function loses( $text ) {
-		return self::tag_norm( wp_kses_post( (string) $text ) ) !== self::tag_norm( (string) $text );
+	/** Cuántas veces aparece (también encimadas: «aa» en «aaa» son dos), hasta 10. */
+	private static function occurrences( $hay, $needle ) {
+		$n   = 0;
+		$pos = 0;
+		while ( $n < 10 && false !== ( $at = strpos( (string) $hay, (string) $needle, $pos ) ) ) { // phpcs:ignore Generic.CodeAnalysis.AssignmentInCondition
+			++$n;
+			$pos = $at + 1;
+		}
+		return $n;
 	}
 
-	/** Para comparar: sin entidades, y dentro de las etiquetas sin comillas, con espacios simples y sin «/» final. */
+	/**
+	 * Lo que se guarda en un texto: la salida de wp_kses_post(), sólo si es lo mismo que se mandó (byte por byte, salvo
+	 * las entidades: un & suelto pasa a &amp;, que se ve igual). Si la limpieza cambiaría algo (código, atributos,
+	 * etiquetas mal cerradas), se rechaza y se dice cómo sí quedaría.
+	 *
+	 * @return string|WP_Error
+	 */
+	private static function kses_only( $text ) {
+		$text = (string) $text;
+		$safe = (string) wp_kses_post( $text );
+		if ( $safe === $text || $safe === self::amp( $text ) ) {
+			return $safe;
+		}
+		return self::error( 'unsafe', 'lo nuevo trae código o etiquetas que el sitio no permite aquí (' . self::removed( $text ) . '): no lo guardo. Así sí se puede guardar: «' . self::clip( $safe, 300 ) . '».' );
+	}
+
+	/** Como wp_kses_normalize_entities(): un & que no empieza una entidad pasa a &amp;. */
+	private static function amp( $text ) {
+		return function_exists( 'wp_kses_normalize_entities' ) ? (string) wp_kses_normalize_entities( (string) $text ) : (string) preg_replace( '/&(?![a-z0-9#]+;)/i', '&amp;', (string) $text );
+	}
+
+	/**
+	 * El texto de antes, limpio, si limpiarlo no le quita nada (sólo comillas, espacios o entidades): un mapa, un video,
+	 * estilos o código que wp_kses_post() quitaría no se pueden conservar aquí, así que ese texto no se cambia.
+	 *
+	 * @return string|WP_Error
+	 */
+	private static function keepable( $old ) {
+		$old  = is_string( $old ) ? $old : '';
+		$safe = (string) wp_kses_post( $old );
+		if ( self::tag_norm( $safe ) !== self::tag_norm( $old ) ) {
+			return self::error( 'keeps_code', 'ese texto tiene partes (un mapa, un video, estilos o código, ' . self::removed( $old ) . ') que aquí no se pueden guardar: cualquier cambio las borraría. Hazlo en el editor.' );
+		}
+		return $safe;
+	}
+
+	/** Para comparar lo de antes con su versión limpia: sin entidades, y dentro de las etiquetas sin comillas, espacios, «;» ni «/» final. */
 	private static function tag_norm( $text ) {
 		$text = html_entity_decode( (string) $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		return (string) preg_replace_callback(
 			'#<[^>]*>#',
 			function ( $m ) {
-				$tag = str_replace( array( '"', "'" ), '', $m[0] );
+				$tag = str_replace( array( '"', "'", ';' ), '', $m[0] );
 				$tag = (string) preg_replace( '#\s*/\s*>$#', '>', $tag );
-				return strtolower( (string) preg_replace( '/\s+/', ' ', $tag ) );
+				return strtolower( (string) preg_replace( '/\s+/', '', $tag ) );
 			},
 			$text
 		);
@@ -596,11 +661,26 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	private static function removed( $text ) {
 		preg_match_all( '#<\s*([a-z][a-z0-9-]*)#i', (string) $text, $m );
 		$tags = array_unique( array_map( 'strtolower', $m[1] ?? array() ) );
-		$kept = array();
 		preg_match_all( '#<\s*([a-z][a-z0-9-]*)#i', (string) wp_kses_post( (string) $text ), $k );
 		$kept = array_unique( array_map( 'strtolower', $k[1] ?? array() ) );
 		$gone = array_values( array_diff( $tags, $kept ) );
-		return $gone ? implode( ', ', array_slice( $gone, 0, 5 ) ) : 'atributos de código como onclick u onerror';
+		return $gone ? implode( ', ', array_slice( $gone, 0, 5 ) ) : 'etiquetas mal cerradas o atributos de código como onclick u onerror';
+	}
+
+	/** La clave como la da read: `icon_list[00] .text` y ` title ` valen `icon_list[0].text` y `title`. */
+	private static function canon( $key ) {
+		if ( ! is_string( $key ) ) {
+			return '';
+		}
+		if ( preg_match( '/^\s*([A-Za-z0-9_\-]+)\s*(?:\[\s*(\d{1,6})\s*\]\s*\.\s*([A-Za-z0-9_\-]+))?\s*$/', $key, $m ) ) {
+			return isset( $m[2] ) && '' !== $m[2] ? $m[1] . '[' . (int) $m[2] . '].' . $m[3] : $m[1];
+		}
+		return trim( $key );
+	}
+
+	/** ¿Ese valor es más largo de lo que read muestra entero? */
+	private static function too_long( $value ) {
+		return is_string( $value ) && strlen( (string) wp_json_encode( $value ) ) > self::PER_KEY;
 	}
 
 	private static function len( $text ) {
@@ -710,8 +790,9 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		$id   = self::add( array( 'post' => (int) $post->ID, 'element' => $plan['element'], 'widget' => $plan['widget'], 'records' => $plan['records'], 'where' => self::where( $post ) ) );
 		$done = self::write( (int) $post->ID, $plan['element'], $plan['records'], 'before', 'after' );
 		if ( is_wp_error( $done ) ) {
+			// Sin escribir (otro cambio en curso, alguien cambió eso mismo, el saneador…): no queda nada que deshacer.
 			$el = self::find( self::data( $post->ID ), $plan['element'] );
-			if ( ! $el || self::slots_are( (array) ( $el['settings'] ?? array() ), $plan['records'], 'before' ) ) {
+			if ( ! self::$wrote || ! $el || self::slots_are( (array) ( $el['settings'] ?? array() ), $plan['records'], 'before' ) ) {
 				self::drop( $id );
 			}
 			return $done;
@@ -737,6 +818,9 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		}
 		if ( self::self_editing( $post->ID ) ) {
 			$out['nota'] .= ' ' . self::SELF_EDITING;
+		}
+		if ( is_array( $done ) && ! empty( $done['aviso'] ) ) {
+			$out['aviso'] = $done['aviso'];
 		}
 		return $out;
 	}
@@ -765,17 +849,29 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	protected static function apply_undo( array $plan ) {
 		$entry = $plan['entry'];
 		$done  = self::write( (int) $entry['post'], (string) $entry['element'], (array) $entry['records'], 'after', 'before' );
-		return is_wp_error( $done ) ? $done : array( 'ok' => true, 'donde' => (string) $entry['where'], 'nota' => 'Quedó como estaba antes de ese cambio.' );
+		if ( is_wp_error( $done ) ) {
+			return $done;
+		}
+		$out = array( 'ok' => true, 'donde' => (string) $entry['where'], 'nota' => 'Quedó como estaba antes de ese cambio.' );
+		if ( is_array( $done ) && ! empty( $done['aviso'] ) ) {
+			$out['aviso'] = $done['aviso'];
+		}
+		return $out;
 	}
+
+	/** @var bool ¿La última escritura llegó a guardar el diseño? */
+	private static $wrote = false;
 
 	/**
 	 * Deja las claves de esos registros como `$to`, si siguen como `$from`: con candado, relee el diseño después de los
 	 * avisos del constructor y reemplaza sólo el valor `settings` de ese widget dentro del JSON guardado.
 	 *
-	 * @return true|WP_Error
+	 * @return true|array|WP_Error true, o `aviso` si se guardó pero algo falló después.
 	 */
 	private static function write( $post_id, $element, array $records, $from, $to ) {
-		if ( ! self::lock( $post_id ) ) {
+		self::$wrote = false;
+		$lock        = class_exists( 'Digitalisimo_AI_Assistant_Guard' ) ? Digitalisimo_AI_Assistant_Guard::lock( 'cc_' . (int) $post_id, self::LOCK_TTL ) : false;
+		if ( ! $lock ) {
 			return self::error( 'busy', 'Hay otro cambio en curso en ese documento. Inténtalo en un momento.', 409 );
 		}
 		try {
@@ -791,7 +887,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 					do_action( 'elementor/document/before_save', $doc, array( 'elements' => $want['data'] ) );
 				} catch ( \Throwable $e ) {
 					$doc->set_is_saving( false );
-					return self::error( 'save_failed', 'El constructor no dejó guardar ese documento (' . self::clip( $e->getMessage(), 120 ) . '). No cambié nada.', 409 );
+					return self::error( 'save_failed', 'Un complemento no dejó guardar ese documento (' . self::clip( $e->getMessage(), 120 ) . '). No cambié nada.', 409 );
 				}
 			}
 			// Otra vez, sobre lo guardado AHORA (los avisos o alguien más pudieron cambiar el documento mientras tanto).
@@ -803,21 +899,25 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 				return $want;
 			}
 			update_post_meta( $post_id, self::DATA, wp_slash( $want['raw'] ) );
-			self::after_save( $post_id, $doc, $want['data'] );
-			$now = self::find( self::data( $post_id ), $element );
-			if ( ! $now || ! self::slots_are( (array) ( $now['settings'] ?? array() ), $records, $to ) ) {
+			self::$wrote = true;
+			$failed      = self::after_save( $post_id, $doc, $want['data'] );
+			$got         = get_post_meta( $post_id, self::DATA, true );
+			$now         = $got === $want['saved'] ? true : self::find( self::data( $post_id ), $element );
+			if ( true !== $now && ( ! $now || ! self::slots_are( (array) ( $now['settings'] ?? array() ), $records, $to ) ) ) {
 				return self::error( 'save_failed', 'No pude confirmar que se guardó. Revisa la página antes de repetir.', 500 );
 			}
-			return true;
+			return $failed ? array( 'aviso' => 'El cambio se guardó, pero un complemento falló después (' . self::clip( implode( '; ', $failed ), 200 ) . '): revisa la página.' ) : true;
 		} finally {
-			self::unlock( $post_id );
+			Digitalisimo_AI_Assistant_Guard::unlock( $lock );
 		}
 	}
 
 	/**
-	 * El JSON nuevo del documento con sólo ese widget cambiado, sobre lo guardado ahora.
+	 * El JSON nuevo del documento con sólo ese widget cambiado, sobre lo guardado ahora. Sin HTML libre, guardar pasa por
+	 * el saneador del constructor (register_meta de `_elementor_data`), que limpia el documento ENTERO: si así se quitara
+	 * algo de otros widgets, no se guarda nada.
 	 *
-	 * @return array|WP_Error `raw` (el texto JSON) y `data` (decodificado).
+	 * @return array|WP_Error `raw` (el texto JSON), `data` (decodificado) y `saved` (como quedará guardado).
 	 */
 	private static function target( $post_id, $element, array $records, $from, $to ) {
 		$raw  = get_post_meta( (int) $post_id, self::DATA, true );
@@ -854,26 +954,72 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		if ( ! $got || wp_json_encode( $got['settings'] ?? array() ) !== wp_json_encode( $settings ) ) {
 			return self::error( 'save_failed', 'No pude armar el diseño nuevo sin tocar lo demás. No cambié nada.', 500 );
 		}
-		return array( 'raw' => $new, 'data' => $check );
+		$post  = get_post( (int) $post_id );
+		$saved = function_exists( 'sanitize_meta' ) ? sanitize_meta( self::DATA, $new, 'post', (string) ( $post->post_type ?? '' ) ) : $new;
+		if ( $saved !== $new ) {
+			$clean = is_string( $saved ) ? json_decode( $saved, true ) : $saved;
+			$lost  = is_array( $clean ) ? self::lost( $check, $clean ) : array( 'el diseño entero' );
+			if ( $lost ) {
+				return self::error( 'sanitized', 'Tu usuario no tiene permiso de HTML libre, y al guardar desde él el sitio quitaría código de otros bloques (' . self::join( array_slice( $lost, 0, 3 ) ) . '): no cambié nada. Pídeselo a un administrador del sitio o hazlo en el editor.', 409 );
+			}
+		}
+		return array( 'raw' => $new, 'data' => $check, 'saved' => is_string( $saved ) ? $saved : $new );
 	}
 
 	/**
-	 * Dónde está, dentro del texto JSON, el valor `settings` de cada elemento con ese `id` ([inicio, largo] en bytes),
-	 * recorriendo el JSON sin decodificarlo.
+	 * Qué widgets perderían algo con el saneador (más allá de entidades: un & que pasa a &amp; no cuenta), en llano.
+	 *
+	 * @return string[]
+	 */
+	private static function lost( array $before, array $after ) {
+		$out = array();
+		self::walk(
+			$before,
+			function ( array $el ) use ( $after, &$out ) {
+				$now = self::find( $after, (string) ( $el['id'] ?? '' ) );
+				if ( ! $now || ! self::same_text( $el['settings'] ?? array(), $now['settings'] ?? array() ) ) {
+					$out[] = 'el widget ' . self::clip( (string) ( $el['widgetType'] ?? $el['elType'] ?? '' ), 40 );
+				}
+			}
+		);
+		return array_values( array_unique( $out ) );
+	}
+
+	/** ¿Iguales, salvo un & que el saneador pasó a &amp;? */
+	private static function same_text( $a, $b ) {
+		if ( is_array( $a ) || is_array( $b ) ) {
+			if ( ! is_array( $a ) || ! is_array( $b ) || array_keys( $a ) !== array_keys( $b ) ) {
+				return false;
+			}
+			foreach ( $a as $k => $v ) {
+				if ( ! self::same_text( $v, $b[ $k ] ) ) {
+					return false;
+				}
+			}
+			return true;
+		}
+		return $a === $b || ( is_string( $a ) && is_string( $b ) && self::amp( $a ) === $b );
+	}
+
+	/**
+	 * Dónde está, dentro del texto JSON, el valor `settings` de cada ELEMENTO con ese `id` ([inicio, largo] en bytes):
+	 * sólo los elementos del árbol (la lista de arriba y cada `elements`), no un objeto con `id` dentro de unos ajustes.
+	 * Recorre el JSON sin decodificarlo.
 	 */
 	private static function settings_spans( $raw, $id ) {
 		$hits = array();
 		$i    = 0;
 		$n    = strlen( $raw );
 		try {
-			self::scan( $raw, $i, $n, (string) $id, $hits, 0 );
+			self::scan( $raw, $i, $n, (string) $id, $hits, 0, true );
 		} catch ( \Throwable $e ) {
 			return array();
 		}
 		return $hits;
 	}
 
-	private static function scan( $s, &$i, $n, $id, array &$hits, $depth ) {
+	/** `$tree`: en una lista, sus objetos son elementos; en un objeto, él es un elemento. */
+	private static function scan( $s, &$i, $n, $id, array &$hits, $depth, $tree ) {
 		if ( $depth > 256 ) {
 			throw new \RuntimeException( 'depth' );
 		}
@@ -891,7 +1037,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 				self::skip( $s, $i, $n );
 				$ks = $i;
 				self::str( $s, $i, $n );
-				$key = json_decode( substr( $s, $ks, $i - $ks ) );
+				$key = (string) json_decode( substr( $s, $ks, $i - $ks ) );
 				self::skip( $s, $i, $n );
 				if ( ':' !== ( $s[ $i ] ?? '' ) ) {
 					throw new \RuntimeException( 'colon' );
@@ -899,8 +1045,9 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 				++$i;
 				self::skip( $s, $i, $n );
 				$vs = $i;
-				self::scan( $s, $i, $n, $id, $hits, $depth + 1 );
-				$fields[ (string) $key ] = array( $vs, $i - $vs );
+				// Sólo `elements` de un elemento sigue siendo el árbol.
+				self::scan( $s, $i, $n, $id, $hits, $depth + 1, $tree && 'elements' === $key ? 'list' : false );
+				$fields[ $key ] = array( $vs, $i - $vs );
 				self::skip( $s, $i, $n );
 				$c = $s[ $i ] ?? '';
 				++$i;
@@ -912,7 +1059,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 				}
 				throw new \RuntimeException( 'object' );
 			}
-			if ( isset( $fields['id'], $fields['settings'] ) && (string) json_decode( substr( $s, $fields['id'][0], $fields['id'][1] ) ) === $id ) {
+			if ( $tree && isset( $fields['id'], $fields['settings'] ) && (string) json_decode( substr( $s, $fields['id'][0], $fields['id'][1] ) ) === $id ) {
 				$hits[] = $fields['settings'];
 			}
 			return;
@@ -925,7 +1072,8 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 				return;
 			}
 			while ( true ) {
-				self::scan( $s, $i, $n, $id, $hits, $depth + 1 );
+				// Los objetos de la lista de arriba o de un `elements` son elementos; los de otras listas, no.
+				self::scan( $s, $i, $n, $id, $hits, $depth + 1, (bool) $tree );
 				self::skip( $s, $i, $n );
 				$c = $s[ $i ] ?? '';
 				++$i;
@@ -976,23 +1124,6 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		throw new \RuntimeException( 'eof' );
 	}
 
-	/** Candado corto por documento (una opción con vencimiento; add_option() sólo la crea si no existe). */
-	private static function lock( $post_id ) {
-		$key = self::LOCK . (int) $post_id;
-		if ( add_option( $key, time() + self::LOCK_TTL, '', false ) ) {
-			return true;
-		}
-		if ( (int) get_option( $key, 0 ) < time() ) {
-			delete_option( $key );
-			return (bool) add_option( $key, time() + self::LOCK_TTL, '', false );
-		}
-		return false;
-	}
-
-	private static function unlock( $post_id ) {
-		delete_option( self::LOCK . (int) $post_id );
-	}
-
 	/** El documento del constructor (sin la copia en caché), o null. */
 	private static function builder_document( $post_id ) {
 		$plugin = class_exists( '\Elementor\Plugin' ) ? \Elementor\Plugin::$instance : null;
@@ -1009,40 +1140,56 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 
 	/**
 	 * Lo que hace el editor del constructor después de escribir el diseño (Document::save()): revisión, texto plano,
-	 * CSS y caché de elementos, y el aviso `elementor/document/after_save` para los que llevan cuentas o cachés.
+	 * CSS y caché de elementos, y el aviso `elementor/document/after_save` para los que llevan cuentas o cachés. El
+	 * diseño ya está guardado: si un complemento falla aquí, se sigue y se avisa.
+	 *
+	 * @return string[] Lo que falló.
 	 */
 	private static function after_save( $post_id, $doc = null, array $data = array() ) {
+		$failed = array();
+		$run    = function ( callable $step ) use ( &$failed ) {
+			try {
+				$step();
+			} catch ( \Throwable $e ) {
+				$failed[] = self::clip( $e->getMessage(), 120 );
+			}
+		};
 		$plugin = class_exists( '\Elementor\Plugin' ) ? \Elementor\Plugin::$instance : null;
 		if ( $plugin && isset( $plugin->db ) && is_object( $plugin->db ) ) {
 			$post = get_post( $post_id );
 			// Activa las revisiones del constructor (Revisions_Manager::db_before_save()).
-			do_action( 'elementor/db/before_save', $post ? $post->post_status : 'publish', true );
-			try {
-				// El texto plano del documento (búsquedas) con wp_update_post(): crea la revisión con el diseño nuevo.
-				$plugin->db->save_plain_text( $post_id );
-			} catch ( \Throwable $e ) {
-				unset( $e );
-			}
+			$run(
+				function () use ( $post ) {
+					do_action( 'elementor/db/before_save', $post ? $post->post_status : 'publish', true );
+				}
+			);
+			// El texto plano del documento (búsquedas) con wp_update_post(): crea la revisión con el diseño nuevo.
+			$run(
+				function () use ( $plugin, $post_id ) {
+					$plugin->db->save_plain_text( $post_id );
+				}
+			);
 		}
 		if ( class_exists( '\Elementor\Core\Files\CSS\Post' ) ) {
-			try {
-				\Elementor\Core\Files\CSS\Post::create( $post_id )->delete();
-			} catch ( \Throwable $e ) {
-				unset( $e );
-			}
+			$run(
+				function () use ( $post_id ) {
+					\Elementor\Core\Files\CSS\Post::create( $post_id )->delete();
+				}
+			);
 		}
 		delete_post_meta( $post_id, '_elementor_element_cache' );
 		if ( function_exists( 'clean_post_cache' ) ) {
 			clean_post_cache( $post_id );
 		}
 		if ( $doc ) {
-			try {
-				do_action( 'elementor/document/after_save', $doc, array( 'elements' => $data ) );
-			} catch ( \Throwable $e ) {
-				unset( $e );
-			}
+			$run(
+				function () use ( $doc, $data ) {
+					do_action( 'elementor/document/after_save', $doc, array( 'elements' => $data ) );
+				}
+			);
 			$doc->set_is_saving( false );
 		}
+		return $failed;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -1348,16 +1495,12 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	}
 
 	/**
-	 * Lo que `read` muestra de un widget: clave => clase y valor, con los topes de lo que el Asistente recibe. `cut`: las
-	 * claves que no se mostraron enteras (no se reemplazan enteras).
-	 *
-	 * @return array{rows: array, cut: array<string,bool>}
+	 * Lo que `read` muestra de un widget: clave => clase y valor. Un texto más largo que PER_KEY (en bytes de JSON) sale
+	 * recortado y marcado `recortado`: esas claves no se reemplazan enteras (plan() lo comprueba con too_long()).
 	 */
-	private static function view( array $el, array $fields ) {
+	private static function rows_of( array $el, array $fields ) {
 		$settings = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
 		$rows     = array();
-		$cut      = array();
-		$budget   = self::BUDGET;
 		foreach ( $fields as $spec => $f ) {
 			$type = (string) $f['control']['type'];
 			$keys = array();
@@ -1374,28 +1517,46 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 				}
 			}
 			foreach ( $keys as $key => $pair ) {
-				$row   = array( 'tipo' => self::TYPES[ $type ] );
-				$value = $pair[0];
-				if ( is_string( $value ) ) {
-					$room = max( 0, min( self::PER_KEY, $budget ) );
-					$show = $value;
-					if ( strlen( (string) wp_json_encode( $show ) ) > $room ) {
-						$cut[ $key ] = true;
-						$show        = self::fit( $value, $room );
-						$row['recortado'] = true;
-					}
-					$row['valor'] = $show;
+				$row = array( 'tipo' => self::TYPES[ $type ] );
+				if ( self::too_long( $pair[0] ) ) {
+					$row['valor']     = self::fit( $pair[0], self::PER_KEY );
+					$row['recortado'] = true;
 				} else {
-					$row['valor'] = self::shown( $value );
+					$row['valor'] = is_string( $pair[0] ) ? $pair[0] : self::shown( $pair[0] );
 				}
 				if ( $pair[1] ) {
 					$row['dato_dinamico'] = true;
 				}
-				$budget    -= strlen( (string) wp_json_encode( $row ) );
 				$rows[ $key ] = $row;
 			}
 		}
-		return array( 'rows' => $rows, 'cut' => $cut );
+		return $rows;
+	}
+
+	/**
+	 * Una página de filas (claves de un widget o widgets de un documento) desde `$from` que, con sus nombres, cabe en
+	 * BUDGET bytes de JSON (el Asistente corta cada resultado a DATA_MAX). `next`: desde dónde sigue (0: no hay más).
+	 */
+	private static function page( array $rows, $from ) {
+		$keys  = array_keys( $rows );
+		$total = count( $keys );
+		$assoc = $total && array_keys( $keys ) !== $keys;
+		$out   = array();
+		$used  = 0;
+		for ( $i = (int) $from; $i < $total; $i++ ) {
+			$k    = $keys[ $i ];
+			$cost = strlen( (string) wp_json_encode( array( (string) $k => $rows[ $k ] ) ) );
+			if ( $out && $used + $cost > self::BUDGET ) {
+				break;
+			}
+			$used += $cost;
+			if ( $assoc ) {
+				$out[ $k ] = $rows[ $k ];
+			} else {
+				$out[] = $rows[ $k ];
+			}
+		}
+		return array( 'rows' => $out, 'total' => $total, 'next' => $i < $total ? $i : 0 );
 	}
 
 	/** El principio de un texto que, como JSON, cabe en `$room` bytes. */
