@@ -936,12 +936,14 @@ final class Digitalisimo_AI_Assistant {
 	/**
 	 * Una misma página leída rama por rama en un turno (conversación real de un sitio: 72 lecturas de estructura de la
 	 * portada en un turno, hasta MAX_CALLS, y el borrador a medias): desde la lectura READS_NOTE_AT de esa página el
-	 * resultado va con READS_NOTE; desde la READS_STOP_AT ya no se consulta (READS_STOP, no es una falla).
+	 * resultado va con READS_NOTE; desde la READS_STOP_AT ya no se consulta (READS_STOP, no es una falla). Lo de
+	 * READS_TEXT va sólo si el sitio tiene esa herramienta, con el nombre que ve el modelo.
 	 */
 	const READS_NOTE_AT = 12;
 	const READS_STOP_AT = 25;
-	const READS_NOTE    = 'Llevas %d lecturas de esta página en este turno: con lo que ya leíste haz los cambios; pide sólo una rama que vayas a cambiar y no hayas visto. Sus textos se leen con digitalisimo-ia/read-page-text de la página (una sola llamada).';
-	const READS_STOP    = 'No se consultó: ya leíste suficiente de esta página en este turno (%d lecturas). No es una falla: haz los cambios con lo que ya leíste, usa digitalisimo-ia/read-page-text de la página para sus textos o pregunta a la persona qué sección quiere cambiar.';
+	const READS_NOTE    = 'Llevas %d lecturas de esta página en este turno: con lo que ya leíste haz los cambios; pide sólo una rama que vayas a cambiar y no hayas visto.%s';
+	const READS_STOP    = 'No se consultó: ya leíste suficiente de esta página en este turno (%d lecturas). No es una falla: haz los cambios con lo que ya leíste%s o pregunta a la persona qué sección quiere cambiar.';
+	const READS_TEXT    = 'digitalisimo-ia/read-page-text';
 
 	/**
 	 * Las lecturas que quedaron para después (`later`) en el turno en curso: se consultan ahora, en su lugar (el mismo
@@ -981,13 +983,13 @@ final class Digitalisimo_AI_Assistant {
 			if ( ! $entry || 'read' !== $kind || true !== Digitalisimo_AI_Assistant_Tools::permission( $entry, $input, $kind ) || true !== Digitalisimo_AI_Assistant_Tools::permission( $entry, $input ) ) {
 				$result = array( 'status' => 'skipped', 'error' => self::LATER_GONE );
 			} elseif ( $nth >= self::READS_STOP_AT ) {
-				$result = array( 'status' => 'skipped', 'error' => sprintf( self::READS_STOP, $nth - 1 ) );
+				$result = self::reads_stop( $nth, $catalog );
 			} else {
 				Digitalisimo_AI_Assistant_Guard::renew_all();
 				$emit( array( 'type' => 'status', 'text' => 'Revisando tu sitio…' ) );
 				$stamp  = self::read_stamp( $call );
 				$result = class_exists( 'Digitalisimo_AI_Assistant_Cache' ) ? Digitalisimo_AI_Assistant_Cache::run( $entry, $input ) : Digitalisimo_AI_Assistant_Tools::run( $entry, $input );
-				$result = self::reads_note( $result, $nth );
+				$result = self::reads_note( $result, $nth, $catalog );
 				$read   = true;
 			}
 			self::tool_result( $conv, $call, $result, 'read', $emit, (string) ( $entry['label'] ?? '' ), null, $stamp, $i );
@@ -1082,7 +1084,9 @@ final class Digitalisimo_AI_Assistant {
 
 	/**
 	 * Las lecturas de estructura de la página `$post_id` en el turno en curso, antes del mensaje `$before` (o de todos):
-	 * desde el último mensaje de la persona (el resumen de lo más viejo, `summary`, no lo es). Cuentan las consultadas y
+	 * desde el último mensaje de la persona (el resumen de lo más viejo, `summary`, no lo es) y desde el último cambio
+	 * del turno (un borrador o un cambio confirmado, con botón o con un «sí» escrito, que salió bien: lo leído antes ya
+	 * es viejo, como en same_read()). Cuentan las consultadas, también las que dieron error (se consultaron igual), y
 	 * las que esperan correr al continuar (`later`); no, los reúsos (`same`) ni las que no se consultaron.
 	 */
 	private static function structure_reads( array $conv, $post_id, $before = null ) {
@@ -1108,6 +1112,10 @@ final class Digitalisimo_AI_Assistant {
 				}
 				continue;
 			}
+			if ( 'tool' === $role && ! in_array( (string) ( $m['kind'] ?? '' ), array( 'read', 'memory', 'unknown' ), true ) && 'ok' === ( $m['status'] ?? '' ) ) {
+				$count = 0;
+				continue;
+			}
 			if ( 'tool' !== $role || ! empty( $m['same'] ) || (int) $post_id !== ( $posts[ (string) ( $m['call'] ?? '' ) ] ?? null ) ) {
 				continue;
 			}
@@ -1119,11 +1127,18 @@ final class Digitalisimo_AI_Assistant {
 	}
 
 	/** El resultado de la lectura número `$nth` de su página en el turno: desde READS_NOTE_AT, con READS_NOTE. */
-	private static function reads_note( array $result, $nth ) {
+	private static function reads_note( array $result, $nth, array $catalog ) {
 		if ( $nth >= self::READS_NOTE_AT ) {
-			$result['note'] = trim( ( is_string( $result['note'] ?? null ) ? $result['note'] : '' ) . ' ' . sprintf( self::READS_NOTE, (int) $nth ) );
+			$text           = isset( $catalog[ self::READS_TEXT ] ) ? ' Sus textos se leen con ' . Digitalisimo_AI_Assistant_Tools::tool_name( self::READS_TEXT ) . ' de la página (una sola llamada).' : '';
+			$result['note'] = trim( ( is_string( $result['note'] ?? null ) ? $result['note'] : '' ) . ' ' . sprintf( self::READS_NOTE, (int) $nth, $text ) );
 		}
 		return $result;
+	}
+
+	/** La lectura número `$nth` (desde READS_STOP_AT) que ya no se consulta: skipped, no es una falla. */
+	private static function reads_stop( $nth, array $catalog ) {
+		$text = isset( $catalog[ self::READS_TEXT ] ) ? ', usa ' . Digitalisimo_AI_Assistant_Tools::tool_name( self::READS_TEXT ) . ' de la página para sus textos' : '';
+		return array( 'status' => 'skipped', 'error' => sprintf( self::READS_STOP, (int) $nth - 1, $text ) );
 	}
 
 	/** La nota del reintento tras una respuesta cortada por larga (sólo en ese reintento, al final de las instrucciones). */
@@ -1281,7 +1296,7 @@ final class Digitalisimo_AI_Assistant {
 				// La misma página rama por rama: desde READS_STOP_AT ya no se consulta (no es una falla: skipped).
 				$nth = self::structure_nth( $conv, $call );
 				if ( $nth >= self::READS_STOP_AT ) {
-					self::tool_result( $conv, $call, array( 'status' => 'skipped', 'error' => sprintf( self::READS_STOP, $nth - 1 ) ), $kind, $emit, $entry['label'] );
+					self::tool_result( $conv, $call, self::reads_stop( $nth, $catalog ), $kind, $emit, $entry['label'] );
 					continue;
 				}
 				if ( self::$deadline && time() >= self::$deadline ) {
@@ -1295,7 +1310,7 @@ final class Digitalisimo_AI_Assistant {
 				$stamp = self::read_stamp( $call );
 				// Lo que se repite en pocos minutos y no cambia solo sale de la caché del sitio (nunca precios ni existencias).
 				$result = class_exists( 'Digitalisimo_AI_Assistant_Cache' ) ? Digitalisimo_AI_Assistant_Cache::run( $entry, $call['input'] ) : Digitalisimo_AI_Assistant_Tools::run( $entry, $call['input'] );
-				$result = self::reads_note( $result, $nth );
+				$result = self::reads_note( $result, $nth, $catalog );
 				self::tool_result( $conv, $call, $result, $kind, $emit, $entry['label'], null, $stamp );
 				$read = true;
 				continue;

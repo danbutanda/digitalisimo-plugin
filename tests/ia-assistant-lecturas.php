@@ -11,12 +11,19 @@
  *   L3  desde la READS_STOP_AT ya no se consulta: `skipped` (no cuenta como falla en la revisión) con una nota que
  *       dice que ya leyó suficiente, read-page-text para los textos o preguntar qué sección;
  *   L4  los reúsos de la misma lectura (same_read) no suman; otra página lleva su propia cuenta;
- *   L5  un mensaje nuevo de la persona reinicia la cuenta; el resumen de la parte vieja no es un mensaje de la persona.
+ *   L5  un mensaje nuevo de la persona reinicia la cuenta; el resumen de la parte vieja no es un mensaje de la persona;
+ *   L6  un cambio en el turno también la reinicia: confirmado con el botón de la tarjeta (rest_confirm, sin mensaje de
+ *       la persona) o un borrador propio; leer, editar y volver a leer no se bloquea;
+ *   L7  las lecturas que quedaron para después (sin tiempo en el tramo) respetan la nota y el tope al correr al
+ *       continuar (run_later);
+ *   L8  una lectura que dio error cuenta (se consultó igual);
+ *   L9  las notas nombran read-page-text como lo ve el modelo, y sólo si el sitio la tiene.
  * Falla con el código de main d3aeb427 (IA Tools 1.0.105). Uso: php tests/ia-assistant-lecturas.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
 require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai.php';
 foreach ( array( 'model', 'tools', 'history', 'guard', 'ability', 'uploads', 'card', '', 'cache', 'review' ) as $part ) require_once dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-assistant' . ( $part ? '-' . $part : '' ) . '.php';
+require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-site-reader.php';
 function rest_get_authenticated_app_password() { return null; }
 
 $A = 'Digitalisimo_AI_Assistant';
@@ -47,10 +54,16 @@ wp_register_ability( 'elementor/get-page-structure', array( 'label' => 'Estructu
 	foreach ( $nodes as $node ) if ( $node['id'] === $in['element_id'] ) return array( 'elements' => array( $node ) );
 	return new WP_Error( 'element_not_found', 'Element not found.', array( 'status' => 404 ) );
 }, 'meta' => array( 'annotations' => array( 'readonly' => true, 'destructive' => false ), 'mcp' => array( 'public' => true, 'type' => 'tool' ) ) ) );
+// Un cambio con tarjeta y uno sin ella (un borrador propio).
+add_filter( 'digitalisimo_ai_assistant_trusted_prefixes', function ( $p ) { $p[] = 'demo/'; return $p; } );
+$public = array( 'annotations' => array( 'readonly' => false, 'destructive' => false ), 'mcp' => array( 'public' => true, 'type' => 'tool' ) );
+wp_register_ability( 'demo/create-note', array( 'label' => 'Crear una nota', 'category' => 'demo', 'input_schema' => array( 'type' => 'object', 'properties' => array( 'title' => array( 'type' => 'string' ) ) ), 'permission_callback' => $can, 'execute_callback' => function ( $in ) { $GLOBALS['created_notes'][] = $in; return array( 'id' => 7 ); }, 'meta' => $public ) );
+wp_register_ability( 'elementor/create-page', array( 'label' => 'Crear página', 'category' => 'elementor', 'input_schema' => array( 'type' => 'object', 'properties' => array( 'title' => array( 'type' => 'string' ) ) ), 'permission_callback' => $can, 'execute_callback' => function ( $in ) { $id = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => $in['title'] ?? 'Sin título', 'post_name' => 'borrador-' . count( $GLOBALS['posts'] ) ) ); return array( 'id' => $id, 'status' => 'draft' ); }, 'meta' => $public ) );
 Digitalisimo_AI_Assistant_Ability::register();
+check( isset( Digitalisimo_AI_Assistant_Tools::catalog()['digitalisimo-ia/read-page-text'] ), 'El sitio de la prueba tiene read-page-text' );
 
 $GLOBALS['script'] = array(); $GLOBALS['model_calls'] = array();
-add_filter( 'digitalisimo_ai_assistant_pre_model', function ( $pre, $request ) { $GLOBALS['model_calls'][] = $request; return $GLOBALS['script'] ? array_shift( $GLOBALS['script'] ) : 'Listo.'; }, 10, 2 );
+add_filter( 'digitalisimo_ai_assistant_pre_model', function ( $pre, $request ) { $GLOBALS['model_calls'][] = $request; $next = $GLOBALS['script'] ? array_shift( $GLOBALS['script'] ) : 'Listo.'; return $next instanceof Closure ? $next( $request ) : $next; }, 10, 2 );
 $req   = function ( array $params = array() ) { return new WP_REST_Request( $params, array( 'X-Digitalisimo-Assistant' => wp_create_nonce( Digitalisimo_AI_Assistant::NONCE ) ) ); };
 $say   = function ( $text, $conversation = 0 ) use ( $req ) { $r = Digitalisimo_AI_Assistant::rest_message( $req( array_filter( array( 'message' => $text, 'conversation' => $conversation ) ) ) ); check( $r instanceof WP_REST_Response, 'La ruta responde con eventos' ); return $r->data['events']; };
 $call  = function ( $post, $element = '' ) { static $n = 0; return array( 'id' => 'toolu_l' . ( ++$n ), 'name' => 'digitalisimo-get-page-structure', 'input' => array_filter( array( 'post_id' => $post, 'element_id' => $element, 'include_content' => '' !== $element ) ) ); };
@@ -88,10 +101,10 @@ $real = array_values( array_filter( array_slice( $res, 0, 36 ), function ( $r ) 
 check( 26 === count( $real ), 'L4: los diez reúsos de a1 llegaron como reúso (' . ( 36 - count( $real ) ) . ')' );
 $noted = array_map( function ( $r ) { return false !== strpos( (string) ( $r['nota'] ?? '' ), 'Llevas' ); }, $real );
 check( ! in_array( true, array_slice( $noted, 0, 11 ), true ), 'L2/L4: hasta la 11.ª no hay nota de tope (los reúsos no sumaron): ' . json_encode( array_slice( $noted, 0, 11 ) ) );
-check( 'ok' === ( $real[11]['estado'] ?? '' ) && false !== strpos( (string) ( $real[11]['nota'] ?? '' ), 'Llevas 12 lecturas de esta página en este turno' ) && isset( $real[11]['datos'] ), 'L2: la 12.ª llega con su resultado de verdad y la nota: ' . json_encode( $real[11] ?? null, JSON_UNESCAPED_UNICODE ) );
+check( 'ok' === ( $real[11]['estado'] ?? '' ) && false !== strpos( (string) ( $real[11]['nota'] ?? '' ), 'Llevas 12 lecturas de esta página en este turno' ) && false !== strpos( (string) ( $real[11]['nota'] ?? '' ), 'digitalisimo-ia-read-page-text' ) && false === strpos( (string) ( $real[11]['nota'] ?? '' ), 'digitalisimo-ia/read-page-text' ) && isset( $real[11]['datos'] ), 'L2: la 12.ª llega con su resultado de verdad y la nota: ' . json_encode( $real[11] ?? null, JSON_UNESCAPED_UNICODE ) );
 check( 'ok' === ( $real[23]['estado'] ?? '' ) && false !== strpos( (string) ( $real[23]['nota'] ?? '' ), 'Llevas 24 lecturas' ), 'L2: la 24.ª también, con su cuenta: ' . ( $real[23]['nota'] ?? '' ) );
 $stop = $real[24] ?? array();
-check( 'skipped' === ( $stop['status'] ?? '' ) && 'skipped' === ( $stop['estado'] ?? '' ) && ! isset( $stop['datos'] ) && false !== strpos( (string) ( $stop['error'] ?? '' ), 'suficiente' ) && false !== strpos( (string) ( $stop['error'] ?? '' ), 'read-page-text' ) && false !== strpos( (string) ( $stop['error'] ?? '' ), 'qué sección' ), 'L3: la 25.ª no se consulta: skipped, con lo que debe hacer: ' . json_encode( $stop, JSON_UNESCAPED_UNICODE ) );
+check( 'skipped' === ( $stop['status'] ?? '' ) && 'skipped' === ( $stop['estado'] ?? '' ) && ! isset( $stop['datos'] ) && false !== strpos( (string) ( $stop['error'] ?? '' ), 'suficiente' ) && false !== strpos( (string) ( $stop['error'] ?? '' ), 'digitalisimo-ia-read-page-text' ) && false !== strpos( (string) ( $stop['error'] ?? '' ), 'qué sección' ), 'L3: la 25.ª no se consulta: skipped, con lo que debe hacer: ' . json_encode( $stop, JSON_UNESCAPED_UNICODE ) );
 check( 'skipped' === ( $real[25]['status'] ?? '' ), 'L3: la 26.ª tampoco' );
 $b1 = $res[36] ?? array();
 check( 'ok' === ( $b1['estado'] ?? '' ) && 'b1' === ( $b1['datos']['elements'][0]['id'] ?? '' ) && ! isset( $b1['nota'] ), 'L4: la página 30 lleva su propia cuenta: su primera lectura corre sin nota: ' . json_encode( $b1, JSON_UNESCAPED_UNICODE ) );
@@ -110,16 +123,90 @@ $GLOBALS['script'] = array( array( 'calls' => array( $call( 20, 'a50' ), $call( 
 $say( 'ahora cambia el pie de la portada', $cid );
 $res = $turn( $cid );
 check( 2 === count( $res ) && 2 === count( $GLOBALS['structure_calls'] ) && 'ok' === ( $res[0]['estado'] ?? '' ) && ! isset( $res[0]['nota'] ) && ! isset( $res[1]['nota'] ), 'L5: en el turno nuevo la página 20 se lee otra vez, sin nota: ' . json_encode( $res, JSON_UNESCAPED_UNICODE ) );
-// El resumen de la parte vieja (role summary) no es un mensaje de la persona: no reinicia la cuenta.
+// El resumen de la parte vieja (role summary) va al principio, como lo deja History::trim(): lo del turno anterior
+// no suma, y el resumen tampoco cuenta como mensaje de la persona.
 $count = new ReflectionMethod( $A, 'structure_reads' );
 if ( PHP_VERSION_ID < 80100 ) $count->setAccessible( true );
-$msgs = array( array( 'role' => 'user', 'text' => 'rediseña' ) );
-for ( $i = 1; $i <= 3; $i++ ) {
-	$msgs[] = array( 'role' => 'assistant', 'text' => '', 'calls' => array( array( 'id' => 'r' . $i, 'ability' => 'elementor/get-page-structure', 'input' => array( 'post_id' => 70, 'element_id' => 'x' . $i ) ) ) );
-	$msgs[] = array( 'role' => 'tool', 'call' => 'r' . $i, 'ability' => 'elementor/get-page-structure', 'kind' => 'read', 'status' => 'ok', 'content' => '{}' );
-	if ( 1 === $i ) $msgs[] = array( 'role' => 'summary', 'text' => 'Lo que se dijo antes.' );
-}
-check( 3 === $count->invoke( null, array( 'messages' => $msgs ), 70 ), 'L5: el resumen no reinicia la cuenta (' . $count->invoke( null, array( 'messages' => $msgs ), 70 ) . ')' );
+$pair = function ( $id, $post, $status = 'ok', $kind = 'read', $ability = 'elementor/get-page-structure' ) { return array( array( 'role' => 'assistant', 'text' => '', 'calls' => array( array( 'id' => $id, 'ability' => $ability, 'input' => array( 'post_id' => $post, 'element_id' => 'x' . $id ) ) ) ), array( 'role' => 'tool', 'call' => $id, 'ability' => $ability, 'kind' => $kind, 'status' => $status, 'content' => '{}' ) ); };
+$msgs = array_merge( array( array( 'role' => 'summary', 'text' => 'Lo que se dijo antes.' ), array( 'role' => 'user', 'text' => 'mira la portada' ) ), $pair( 'r1', 70 ), $pair( 'r2', 70 ), array( array( 'role' => 'user', 'text' => 'rediseña' ) ), $pair( 'r3', 70 ), $pair( 'r4', 70 ), $pair( 'r5', 70 ) );
+check( 3 === $count->invoke( null, array( 'messages' => $msgs ), 70 ), 'L5: con el resumen al principio, sólo cuenta el turno en curso (' . $count->invoke( null, array( 'messages' => $msgs ), 70 ) . ')' );
+$only = array_merge( array( array( 'role' => 'summary', 'text' => 'Lo que se dijo antes.' ), array( 'role' => 'user', 'text' => 'rediseña' ) ), $pair( 'r1', 70 ), $pair( 'r2', 70 ) );
+check( 2 === $count->invoke( null, array( 'messages' => $only ), 70 ), 'L5: el turno en curso justo tras el resumen cuenta entero' );
 check( 0 === $count->invoke( null, array( 'messages' => $msgs ), 71 ), 'L5: otra página no suma' );
+// L8: una lectura que dio error cuenta; un cambio que no salió (error, cancelado) no reinicia.
+$err = array_merge( array( array( 'role' => 'user', 'text' => 'rediseña' ) ), $pair( 'e1', 70, 'error' ), $pair( 'e2', 70 ), $pair( 'w1', 0, 'error', 'write', 'demo/create-note' ), $pair( 'w2', 0, 'cancelled', 'write', 'demo/create-note' ) );
+check( 2 === $count->invoke( null, array( 'messages' => $err ), 70 ), 'L8: la lectura con error cuenta, y un cambio fallido o cancelado no reinicia (' . $count->invoke( null, array( 'messages' => $err ), 70 ) . ')' );
+
+/* ---------------- L8 en una conversación: once lecturas con error y la 12.ª lleva la nota ---------------- */
+$steps = array();
+for ( $i = 1; $i <= 11; $i++ ) $steps[] = $call( 20, 'no-existe-' . $i );
+$steps[] = $call( 20, 'a60' );
+$GLOBALS['script'] = array( array( 'calls' => $steps ), 'Listo.' );
+$ev  = $say( 'revisa la portada' );
+$res = $turn( $ev[0]['id'] );
+check( 'error' === ( $res[0]['status'] ?? '' ) && 'ok' === ( $res[11]['estado'] ?? '' ) && false !== strpos( (string) ( $res[11]['nota'] ?? '' ), 'Llevas 12 lecturas' ), 'L8: tras once lecturas con error, la 12.ª lleva la nota: ' . json_encode( array( $res[0]['status'] ?? null, $res[11]['nota'] ?? null ), JSON_UNESCAPED_UNICODE ) );
+
+/* ---------------- L6: un cambio confirmado con el botón reinicia la cuenta ---------------- */
+$steps = array();
+for ( $i = 1; $i <= 24; $i++ ) $steps[] = $call( 20, 'a' . $i );
+$steps[] = array( 'id' => 'toolu_nota1', 'name' => 'demo-create-note', 'input' => array( 'title' => 'Aviso' ) );
+$GLOBALS['script'] = array( array( 'calls' => $steps ) );
+$GLOBALS['structure_calls'] = array();
+$ev   = $say( 'lee la portada y crea un aviso' );
+$cid  = $ev[0]['id'];
+$card = array_values( array_filter( $ev, function ( $e ) { return 'confirm' === $e['type']; } ) )[0]['action'] ?? array();
+check( '' !== ( $card['id'] ?? '' ) && 24 === count( $GLOBALS['structure_calls'] ), 'L6: 24 lecturas y el cambio espera en su tarjeta (' . count( $GLOBALS['structure_calls'] ) . ')' );
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 20, 'a70' ), $call( 20, 'a71' ) ) ), 'Listo.' );
+$r = Digitalisimo_AI_Assistant::rest_confirm( $req( array( 'conversation' => $cid, 'action' => $card['id'] ?? '', 'decision' => 'approve' ) ) );
+check( $r instanceof WP_REST_Response && 1 === count( $GLOBALS['created_notes'] ?? array() ), 'L6: confirmado con el botón, el cambio se hizo' );
+$res  = $turn( $cid );
+$tail = array_slice( $res, -2 );
+check( 26 === count( $GLOBALS['structure_calls'] ) && 'ok' === ( $tail[0]['estado'] ?? '' ) && 'ok' === ( $tail[1]['estado'] ?? '' ) && ! isset( $tail[0]['nota'] ) && ! isset( $tail[1]['nota'] ), 'L6: tras confirmar con el botón (sin mensaje de la persona), las lecturas vuelven a correr, sin nota: ' . json_encode( $tail, JSON_UNESCAPED_UNICODE ) );
+
+/* ---------------- L6: un borrador propio entre lecturas reinicia la cuenta ---------------- */
+$steps = array();
+for ( $i = 1; $i <= 24; $i++ ) $steps[] = $call( 20, 'a' . ( 100 - $i ) );
+$GLOBALS['script'] = array( array( 'calls' => $steps ), array( 'calls' => array( array( 'id' => 'toolu_borr1', 'name' => 'digitalisimo-create-page', 'input' => array( 'title' => 'Portada nueva' ) ) ) ), array( 'calls' => array( $call( 20, 'a1' ) ) ), 'Listo.' );
+$GLOBALS['structure_calls'] = array();
+$ev   = $say( 'lee la portada, haz el borrador y vuelve a leer' );
+$res  = $turn( $ev[0]['id'] );
+$last = end( $res );
+check( 26 === count( $res ) && 'ok' === ( $res[24]['status'] ?? '' ) && 25 === count( $GLOBALS['structure_calls'] ) && 'ok' === ( $last['estado'] ?? '' ) && ! isset( $last['nota'] ), 'L6: tras el borrador, la lectura siguiente corre, sin nota: ' . json_encode( array( count( $GLOBALS['structure_calls'] ), $res[24]['status'] ?? null, $last ), JSON_UNESCAPED_UNICODE ) );
+
+/* ---------------- L7: las lecturas diferidas respetan la nota y el tope al continuar ---------------- */
+// Sin tiempo en el tramo, 16 lecturas quedan para después; antes de continuar, el turno ya tenía 11 lecturas de esa
+// página (se agregan a la conversación guardada): al correr, la primera es la 12.ª (con nota) y desde la 14.ª diferida
+// (la 25.ª del turno) ya no se consultan.
+add_filter( 'digitalisimo_ai_assistant_turn_budget', function () { return 0; } );
+$steps = array();
+for ( $i = 1; $i <= 16; $i++ ) $steps[] = $call( 20, 'a' . ( 20 + $i ) );
+$GLOBALS['script'] = array( array( 'calls' => $steps ) );
+$GLOBALS['structure_calls'] = array();
+$ev  = $say( 'lee la portada sin prisa' );
+$cid = $ev[0]['id'];
+remove_all_filters( 'digitalisimo_ai_assistant_turn_budget' );
+$res = $turn( $cid );
+check( 16 === count( $res ) && array() === $GLOBALS['structure_calls'] && 16 === count( array_filter( $res, function ( $r ) { return 'skipped' === $r['status'] && false !== strpos( (string) ( $r['error'] ?? '' ), 'al continuar' ); } ) ), 'L7: sin tiempo, las 16 quedan para después' );
+$conv = Digitalisimo_AI_Assistant_History::get( $cid, 1, true );
+$at   = 0;
+foreach ( $conv['messages'] as $k => $m ) if ( 'user' === $m['role'] ) $at = $k + 1;
+$fake = array();
+for ( $i = 1; $i <= 11; $i++ ) $fake = array_merge( $fake, $pair( 'antes' . $i, 20 ) );
+array_splice( $conv['messages'], $at, 0, $fake );
+Digitalisimo_AI_Assistant_History::save( $conv );
+$GLOBALS['script'] = array( 'Listo.' );
+Digitalisimo_AI_Assistant::rest_continue( $req( array( 'conversation' => $cid ) ) );
+$res = array_slice( $turn( $cid ), 11 );
+check( 13 === count( $GLOBALS['structure_calls'] ), 'L7: al continuar corren sólo 13 (de la 12.ª a la 24.ª del turno): ' . count( $GLOBALS['structure_calls'] ) );
+check( 'ok' === ( $res[0]['estado'] ?? '' ) && false !== strpos( (string) ( $res[0]['nota'] ?? '' ), 'Llevas 12 lecturas' ) && 'ok' === ( $res[12]['estado'] ?? '' ), 'L7: la primera diferida es la 12.ª, con la nota: ' . json_encode( $res[0] ?? null, JSON_UNESCAPED_UNICODE ) );
+check( 'skipped' === ( $res[13]['status'] ?? '' ) && false !== strpos( (string) ( $res[13]['error'] ?? '' ), 'suficiente' ) && false === strpos( (string) ( $res[13]['error'] ?? '' ), 'al continuar' ) && 'skipped' === ( $res[15]['status'] ?? '' ), 'L7: desde la 25.ª del turno ya no se consultan: ' . json_encode( $res[13] ?? null, JSON_UNESCAPED_UNICODE ) );
+
+/* ---------------- L9: read-page-text sólo si el sitio la tiene, con el nombre que ve el modelo ---------------- */
+$rn = new ReflectionMethod( $A, 'reads_note' );
+$rs = new ReflectionMethod( $A, 'reads_stop' );
+if ( PHP_VERSION_ID < 80100 ) { $rn->setAccessible( true ); $rs->setAccessible( true ); }
+$without = $rn->invoke( null, array( 'status' => 'ok' ), 12, array() );
+$stopped = $rs->invoke( null, 25, array() );
+check( false !== strpos( $without['note'], 'Llevas 12' ) && false === strpos( $without['note'], 'read-page-text' ) && false === strpos( $stopped['error'], 'read-page-text' ) && false !== strpos( $stopped['error'], 'qué sección' ), 'L9: sin read-page-text en el sitio no se recomienda: ' . $without['note'] . ' | ' . $stopped['error'] );
 
 echo "OK ia-assistant-lecturas: {$checks} comprobaciones\n";
