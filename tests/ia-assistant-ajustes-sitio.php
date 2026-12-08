@@ -16,7 +16,10 @@
  *       borrador con la portada de antes; una privada se hace pública con aviso y vuelve a privada al deshacer; en la
  *       papelera no se acepta; si la portada de antes ya está en la papelera, deshacer no la vuelve a poner; «home page»
  *       sin decir cuál revisa la portada guardada igual (borrador: la publica; papelera: no; ya no existe: pregunta);
- *       con título de la página de entradas, gana el título aunque llegue posts_page_id 0;
+ *       con título de la página de entradas, gana el título aunque llegue posts_page_id 0; el resultado dice qué página
+ *       publicó (título y estado de antes) o que ya estaba publicada y deshacer no la regresa a borrador (caso real de
+ *       IA Tools 1.0.105), y el de deshacer cuál regresó; si WordPress no la deja regresar, deshacer no dice «ok», no
+ *       cambia nada y se puede repetir;
  *   A9  el nombre del sitio y la descripción corta;
  *   A10 una zona horaria que no existe se rechaza; una ciudad válida, en llano;
  *   A11 ocultar el sitio a los buscadores lleva aviso fuerte y casilla (el servidor la exige);
@@ -44,7 +47,8 @@ function flush_rewrite_rules( $hard = true ) { $GLOBALS['flushed'][] = $hard; }
 function got_url_rewrite() { return $GLOBALS['url_rewrite'] ?? true; }
 function got_mod_rewrite() { return ! empty( $GLOBALS['mod_rewrite'] ); }
 function get_home_path() { return $GLOBALS['home_path'] ?? __DIR__ . '/'; }
-function wp_update_post( $data, $err = false ) { foreach ( $data as $k => $v ) if ( 'ID' !== $k ) $GLOBALS['posts'][ $data['ID'] ]->$k = $v; $GLOBALS['updated_posts'][] = $data; return $data['ID']; }
+// Con fail_update_post, WordPress no guarda (como un filtro que lo impide o una plantilla inválida).
+function wp_update_post( $data, $err = false ) { if ( ! empty( $GLOBALS['fail_update_post'] ) ) return $err ? new WP_Error( 'db_update_error', 'No se pudo.' ) : 0; foreach ( $data as $k => $v ) if ( 'ID' !== $k ) $GLOBALS['posts'][ $data['ID'] ]->$k = $v; $GLOBALS['updated_posts'][] = $data; return $data['ID']; }
 function is_main_site() { return $GLOBALS['main_site'] ?? true; }
 function is_subdomain_install() { return true; }
 function wp_publish_post( $id ) { $GLOBALS['posts'][ (int) $id ]->post_status = 'publish'; }
@@ -140,6 +144,9 @@ $tool = $approve( $p );
 check( 'ok' === ( $tool[0]['message']['status'] ?? '' ), 'A2: al confirmar se aplica: ' . json_encode( $tool, JSON_UNESCAPED_UNICODE ) );
 check( 'page' === $opt( 'show_on_front' ) && (string) $portada === (string) $opt( 'page_on_front' ), 'A2: la página principal es «Portada nueva»' );
 $first = $sent()['datos']['change_id'] ?? '';
+// Caso real (IA Tools 1.0.105): la página ya estaba publicada; el resultado lo dice, y que deshacer no la regresa a borrador.
+$pages = $sent()['datos']['paginas'] ?? array();
+check( 1 === count( $pages ) && $portada === ( $pages[0]['page_id'] ?? 0 ) && 'Portada nueva' === ( $pages[0]['titulo'] ?? '' ) && 'publicada' === ( $pages[0]['estado'] ?? '' ) && false === ( $pages[0]['publicada_por_este_cambio'] ?? null ) && false !== strpos( (string) ( $pages[0]['nota'] ?? '' ), 'ya estaba publicada' ) && false !== strpos( (string) ( $pages[0]['nota'] ?? '' ), 'deshacer no la regresa a borrador' ), 'A2: el resultado dice que la página ya estaba publicada y que deshacer no la regresa a borrador: ' . json_encode( $sent(), JSON_UNESCAPED_UNICODE ) );
 check( '' !== $first, 'A2: el resultado trae con qué deshacerlo: ' . json_encode( $sent(), JSON_UNESCAPED_UNICODE ) );
 $log = get_option( Digitalisimo_AI_Assistant_Tools::LOG );
 check( is_array( $log ) && 'digitalisimo-ia/site-settings' === end( $log )['ability'] && 'ok' === end( $log )['result'], 'A2: queda en la bitácora del Asistente' );
@@ -216,11 +223,28 @@ check( '«Portada de prueba» está en borrador: la voy a publicar y poner como 
 check( 'draft' === $GLOBALS['posts'][ $prueba ]->post_status && (string) $inicio === $opt( 'page_on_front' ), 'A8: antes de «Sí» sigue en borrador y la portada igual' );
 $approve( $p );
 check( 'publish' === $GLOBALS['posts'][ $prueba ]->post_status && (string) $prueba === (string) $opt( 'page_on_front' ), 'A8: al confirmar se publica y queda como página principal' );
+$pages = $sent()['datos']['paginas'] ?? array();
+check( 1 === count( $pages ) && $prueba === ( $pages[0]['page_id'] ?? 0 ) && 'Portada de prueba' === ( $pages[0]['titulo'] ?? '' ) && 'publicada' === ( $pages[0]['estado'] ?? '' ) && 'en borrador' === ( $pages[0]['antes'] ?? '' ) && true === ( $pages[0]['publicada_por_este_cambio'] ?? null ) && false !== strpos( (string) ( $pages[0]['nota'] ?? '' ), 'vuelve a borrador' ), 'A8: el resultado dice qué página publicó, su título y cómo estaba: ' . json_encode( $sent(), JSON_UNESCAPED_UNICODE ) );
 $p    = $propose( array( 'action' => 'undo' ), 'mejor no' );
 $text = $p['card'][0]['action']['text'] ?? '';
 check( false !== strpos( $text, '«Portada de prueba» va a volver a borrador.' ) && false !== strpos( $text, '«Inicio» (antes: «Portada de prueba»)' ), 'A8: deshacer lo dice: ' . ( '' !== $text ? $text : json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) ) );
 $approve( $p );
 check( 'draft' === $GLOBALS['posts'][ $prueba ]->post_status && (string) $inicio === $opt( 'page_on_front' ), 'A8: deshacer la regresa a borrador y restaura la portada de antes' );
+$pages = $sent()['datos']['paginas'] ?? array();
+check( 1 === count( $pages ) && $prueba === ( $pages[0]['page_id'] ?? 0 ) && 'en borrador' === ( $pages[0]['estado'] ?? '' ) && 'publicada' === ( $pages[0]['antes'] ?? '' ), 'A8: el resultado de deshacer dice qué página regresó y cómo quedó: ' . json_encode( $sent(), JSON_UNESCAPED_UNICODE ) );
+// Si WordPress no la deja regresar a borrador, deshacer no se da por hecho: lo dice, no cambia nada y se puede repetir.
+$p = $propose( array( 'action' => 'update', 'front_page_id' => $contacto2 ), 'pon el contacto nuevo de portada' );
+$approve( $p );
+check( 'publish' === $GLOBALS['posts'][ $contacto2 ]->post_status && (string) $contacto2 === (string) $opt( 'page_on_front' ), 'A8: el «Contacto» en borrador se publica como principal' );
+$p = $propose( array( 'action' => 'undo' ), 'mejor no' );
+$GLOBALS['fail_update_post'] = true;
+$tool = $approve( $p );
+$GLOBALS['fail_update_post'] = false;
+$detail = (string) ( $tool[0]['message']['detail'] ?? '' );
+check( 'ok' !== ( $tool[0]['message']['status'] ?? '' ) && false !== strpos( $detail, 'No pude regresar «Contacto» a borrador' ) && false !== strpos( $detail, 'No cambié nada' ), 'A8: si no la puede regresar a borrador, lo dice claro (no «ok»): ' . json_encode( $tool, JSON_UNESCAPED_UNICODE ) );
+check( 'publish' === $GLOBALS['posts'][ $contacto2 ]->post_status && (string) $contacto2 === (string) $opt( 'page_on_front' ), 'A8: y no cambia nada a medias (la portada sigue siendo esa página)' );
+$approve( $propose( array( 'action' => 'undo' ), 'inténtalo otra vez' ) );
+check( 'draft' === $GLOBALS['posts'][ $contacto2 ]->post_status && (string) $inicio === $opt( 'page_on_front' ), 'A8: el cambio no quedó como deshecho: al repetir, se deshace' );
 // Una página programada se publica ya (con wp_publish_post, que no la deja programada).
 $prog = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'future', 'post_title' => 'Portada de enero', 'post_date' => '2027-01-01 10:00:00', 'post_author' => 1 ) );
 $p    = $propose( array( 'action' => 'update', 'posts_page' => 'Portada de enero' ), 'las noticias en Portada de enero' );

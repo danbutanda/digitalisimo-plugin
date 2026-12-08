@@ -28,6 +28,9 @@ defined( 'ABSPATH' ) || exit;
  * - `undo`: deja cada ajuste con el valor EXACTO que tenía antes de un cambio de esta herramienta (`change_id`, o el
  *   último de la persona) y regresa a su estado las páginas que publicó. No deshace si alguien cambió después alguno de
  *   esos ajustes (no lo pisa) ni si la página que volvería a ser la principal ya no existe o está en la papelera.
+ *   Si una de esas páginas no vuelve a su estado, no cambia nada y lo dice (error, nunca «ok» con la página en vivo).
+ * - El resultado dice en qué estado queda cada página elegida (`paginas`): si este cambio la publicó (y cómo estaba) o si
+ *   ya estaba publicada, en cuyo caso deshacer no la regresa a borrador; el de deshacer, cuáles regresó y cómo quedaron.
  *
  * Todo se resuelve ANTES de escribir (plan()), también en el permiso de la Ability: un dato fuera de la lista, un título
  * que coincide con varias páginas, una página que no existe o una zona horaria que no existe salen como error sin
@@ -452,7 +455,52 @@ final class Digitalisimo_AI_Site_Settings {
 			}
 		}
 		self::add( $entry );
-		return array( 'ok' => true, 'change_id' => $entry['id'], 'ajustes' => self::readable( self::current() ), 'nota' => $note );
+		$out   = array( 'ok' => true, 'change_id' => $entry['id'], 'ajustes' => self::readable( self::current() ), 'nota' => $note );
+		$pages = self::chosen_pages( $plan );
+		if ( $pages ) {
+			$out['paginas'] = $pages;
+		}
+		return $out;
+	}
+
+	/**
+	 * La página que este cambio deja como principal o de entradas: si la publicó (y cómo estaba) o si ya estaba publicada.
+	 * Caso real (IA Tools 1.0.105): la página elegida ya estaba publicada (alguien la publicó a mano); deshacer devolvió
+	 * la portada pero no podía regresarla a borrador, y el Asistente le dijo a la persona que seguía sin publicar. Con
+	 * esto el resultado dice en qué estado queda cada una y qué hace deshacer con ella.
+	 */
+	private static function chosen_pages( array $plan ) {
+		$from      = $plan['from'];
+		$to        = $plan['to'];
+		$published = (array) ( $plan['publish'] ?? array() );
+		$chosen    = array();
+		$front     = 'page' === $to['show_on_front'] ? (int) $to['page_on_front'] : 0;
+		if ( $front > 0 && ( $to['page_on_front'] !== $from['page_on_front'] || $to['show_on_front'] !== $from['show_on_front'] || isset( $published[ $front ] ) ) ) {
+			$chosen[ $front ] = 'la página principal';
+		}
+		$posts = (int) $to['page_for_posts'];
+		if ( $posts > 0 && ! isset( $chosen[ $posts ] ) && ( $to['page_for_posts'] !== $from['page_for_posts'] || isset( $published[ $posts ] ) ) ) {
+			$chosen[ $posts ] = 'la página de las entradas';
+		}
+		$back = array( 'draft' => 'vuelve a borrador', 'pending' => 'vuelve a pendiente de revisión', 'future' => 'vuelve a estar programada', 'private' => 'vuelve a ser privada' );
+		$out  = array();
+		foreach ( $chosen as $id => $what ) {
+			$page = get_post( $id );
+			if ( ! $page ) {
+				continue;
+			}
+			$now  = (string) $page->post_status;
+			$row  = array( 'page_id' => (int) $id, 'titulo' => self::title( $page ), 'como' => $what, 'estado' => self::STATUS_WORDS[ $now ] ?? $now, 'publicada_por_este_cambio' => isset( $published[ $id ] ) );
+			if ( isset( $published[ $id ] ) ) {
+				$was         = (string) $published[ $id ];
+				$row['antes'] = self::STATUS_WORDS[ $was ] ?? $was;
+				$row['nota']  = 'La publiqué con este cambio (antes estaba ' . $row['antes'] . '): ya la puede ver cualquiera. Si se deshace, ' . ( $back[ $was ] ?? 'vuelve a como estaba' ) . '.';
+			} elseif ( 'publish' === $now ) {
+				$row['nota'] = 'Esta página ya estaba publicada antes de este cambio: cualquiera la podía ver y sigue en vivo. Este cambio no la publicó, así que deshacer no la regresa a borrador.';
+			}
+			$out[] = $row;
+		}
+		return $out;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -519,19 +567,39 @@ final class Digitalisimo_AI_Site_Settings {
 
 	private static function apply_undo( array $plan ) {
 		$entry = $plan['entry'];
+		// Primero las páginas que publicó ese cambio: si una no vuelve a su estado, las demás regresan a publicadas y no se
+		// toca ningún ajuste (antes se ignoraba y deshacer decía «ok» con la página todavía en vivo).
+		$done  = array();
+		$pages = array();
+		foreach ( $plan['unpublish'] as $id => $status ) {
+			if ( ! self::set_status( (int) $id, (string) $status ) ) {
+				$page = get_post( (int) $id );
+				if ( $page && 'publish' !== (string) $page->post_status ) {
+					$done[] = (int) $id; // WordPress pudo guardarlo y fallar después: también se regresa.
+				}
+				foreach ( $done as $back ) {
+					self::set_status( $back, 'publish' );
+				}
+				$words = array( 'draft' => 'a borrador', 'pending' => 'a pendiente de revisión', 'future' => 'a programada', 'private' => 'a ser privada' );
+				return self::error( 'unpublish_failed', 'No pude regresar «' . self::clip( self::page_title( (int) $id ) ) . '» ' . ( $words[ $status ] ?? 'a como estaba' ) . ': sigue publicada. No cambié nada, ni la página principal: el cambio sigue sin deshacer y se puede volver a intentar.', 500 );
+			}
+			$done[]  = (int) $id;
+			$pages[] = array( 'page_id' => (int) $id, 'titulo' => self::page_title( (int) $id ), 'antes' => self::STATUS_WORDS['publish'], 'estado' => self::STATUS_WORDS[ (string) $status ] ?? (string) $status );
+		}
 		foreach ( array_reverse( array_keys( (array) $entry['after'] ) ) as $option ) {
 			if ( in_array( $option, self::OPTIONS, true ) && array_key_exists( $option, (array) $entry['before'] ) ) {
 				self::restore( $option, $entry['before'][ $option ] );
 			}
 		}
-		foreach ( $plan['unpublish'] as $id => $status ) {
-			self::set_status( (int) $id, (string) $status );
-		}
 		if ( array_key_exists( 'permalink_structure', (array) $entry['after'] ) ) {
 			self::schedule_flush();
 		}
 		self::mark_undone( (string) $entry['id'] );
-		return array( 'ok' => true, 'ajustes' => self::readable( self::current() ) );
+		$out = array( 'ok' => true, 'ajustes' => self::readable( self::current() ) );
+		if ( $pages ) {
+			$out['paginas'] = $pages;
+		}
+		return $out;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -992,7 +1060,8 @@ final class Digitalisimo_AI_Site_Settings {
 			clean_post_cache( (int) $id );
 		}
 		$page = get_post( (int) $id );
-		return $page && ( (string) $status === (string) $page->post_status || 'publish' !== $status );
+		// Quedó como se pidió, también al regresarla (una programada cuya fecha ya pasó, WordPress la publica: eso es falla).
+		return $page && (string) $status === (string) $page->post_status;
 	}
 
 	/* ------------------------------------------------------------------ */
