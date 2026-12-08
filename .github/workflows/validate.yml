@@ -565,6 +565,7 @@ jobs:
           php tests/seo-cluster-pillar.php
           php tests/seo-abilities-parts.php
           php tests/seo-settings-abilities.php
+          php tests/seo-settings-readonly-groups.php
           php tests/seo-redirections-abilities.php
           php tests/seo-redirections-count.php
           php tests/seo-schema-templates.php
