@@ -87,7 +87,9 @@ class Digitalisimo_Integrations_404_Monitor {
 		foreach ( preg_split( '/\r\n|\n/', (string) $text ) as $line ) {
 			$row = json_decode( $line, true );
 			if ( ! is_array( $row ) || ! isset( $row['u'] ) || '' === (string) $row['u'] ) continue;
-			$uri  = self::clean_uri( $row['u'] );
+			// Las mismas reglas que al anotar (sin exclusiones del sitio ni quitar parámetros, ya aplicados entonces): lo
+			// que dejó en el búfer una versión anterior (la ruta del acceso oculto) no llega a la tabla.
+			$uri  = self::loggable( $row['u'], '', 0 );
 			if ( '' === $uri ) continue;
 			$key  = md5( $uri );
 			$time = (int) ( $row['t'] ?? 0 );

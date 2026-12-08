@@ -31,6 +31,11 @@ check( defined( 'Digitalisimo\\Tools\\Hide_Login::BLOCKED_URI' ) && $placeholder
 $source = file_get_contents( __DIR__ . '/../digitalisimo-seo/includes/class-hide-login.php' ) . file_get_contents( __DIR__ . '/../digitalisimo-tools/modules/site-options/class-hide-login.php' );
 check( 2 === substr_count( $source, "\$_SERVER['REQUEST_URI'] = self::BLOCKED_URI;" ), 'los dos accesos ocultos cambian la petición por esa constante' );
 
+// Revisión: lo que una versión anterior dejó en el búfer tampoco entra al volcarlo.
+$buffer = json_encode( array( 'u' => $placeholder, 'r' => 'http://cliente.test/wp-login.php', 'a' => 'bot', 't' => 1765000000 ) ) . "\n" . json_encode( array( 'u' => '/pagina-rota/', 'r' => '', 'a' => '', 't' => 1765000001 ) ) . "\n" . json_encode( array( 'u' => '/wp-login.php?x=1', 't' => 1765000002 ) ) . "\n";
+$rows   = $m::aggregate( $buffer );
+check( array( '/pagina-rota/' ) === array_values( array_column( $rows, 'uri' ) ), 'el volcado del búfer descarta la ruta del acceso oculto y wp-login.php: ' . json_encode( array_column( $rows, 'uri' ) ) );
+
 // La fila que ya está en el registro se quita en la limpieza diaria.
 $m::cleanup();
 check( (bool) preg_grep( '#DELETE FROM wp_digitalisimo_404_log WHERE uri = \'/-/-/-/-/-/-/-/-/-/-/\'#', $GLOBALS['wpdb']->queries ), 'la limpieza quita la fila heredada: ' . implode( ' | ', $GLOBALS['wpdb']->queries ) );
