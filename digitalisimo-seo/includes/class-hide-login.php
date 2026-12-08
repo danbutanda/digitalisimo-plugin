@@ -14,6 +14,12 @@ defined( 'ABSPATH' ) || exit;
  */
 class Digitalisimo_Integrations_Hide_Login {
 	const KEY = 'seo_hide_login_slug';
+	/**
+	 * Ruta interna a la que se cambia una petición a wp-login.php para que WordPress responda un 404 real. El monitor
+	 * de 404 de DIGITALÍSIMO SEO la descarta (Digitalisimo_Integrations_404_Monitor::HIDDEN_LOGIN_URI): son intentos
+	 * contra el acceso original, no enlaces rotos. Igual en SEO y en Tools.
+	 */
+	const BLOCKED_URI = '/-/-/-/-/-/-/-/-/-/-/';
 
 	/** Rutas que no pueden usarse porque son las que se quiere ocultar o las reserva WordPress. */
 	private static $reserved = array( 'wp-admin', 'wp-login', 'wp-login-php', 'admin', 'dashboard', 'login', 'wp-content', 'wp-includes', 'wp-json', 'wp-signup', 'wp-activate', 'feed', 'robots-txt', 'sitemap', 'wp-sitemap-xml' );
@@ -99,7 +105,7 @@ class Digitalisimo_Integrations_Hide_Login {
 
 		if ( ! is_admin() && ( false !== strpos( $uri, 'wp-login.php' ) || $path === untrailingslashit( site_url( 'wp-login', 'relative' ) ) ) ) {
 			// La ruta original deja de existir: la petición se convierte en un 404 real.
-			$_SERVER['REQUEST_URI'] = '/' . str_repeat( '-/', 10 );
+			$_SERVER['REQUEST_URI'] = self::BLOCKED_URI;
 			$pagenow                = 'index.php';
 			self::$blocked          = true;
 		} elseif ( $path === untrailingslashit( home_url( $slug, 'relative' ) ) || ( ! get_option( 'permalink_structure' ) && isset( $_GET[ $slug ] ) ) ) {

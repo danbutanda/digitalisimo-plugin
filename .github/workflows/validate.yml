@@ -550,6 +550,7 @@ jobs:
           php tests/seo-redirections.php
           php tests/seo-redirect-chains.php
           php tests/seo-404-buffer.php
+          php tests/seo-404-hidden-login.php
           php tests/seo-rankmath-import.php
           php tests/seo-yoast-import.php
           php tests/seo-seopress-import.php
