@@ -7,7 +7,9 @@
 # biblioteca; deshacer; una persona colaboradora no lo cambia ni lo lee. Y lo de la revisión crítica: cerrado con los
 # controles optimizados del frente; nada avanzado, de diseño ni de formularios; el & tal cual; texto largo recortado y
 # find/replace; un mapa (iframe) no se pierde; otro elemento con JSON raro byte por byte; sección con condiciones;
-# condición del pie de foto; editor abierto por la misma persona; papelera al deshacer. Lo de
+# condición del pie de foto; editor abierto por la misma persona; papelera al deshacer; sin HTML libre, lo de fuera de
+# settings y las claves de CSS, JS, webhooks, redirecciones, correos y direcciones de otros widgets no cambian en silencio,
+# y una página típica sigue pasando (fallan con a6d4b2ca). Lo de
 # tests/ia-assistant-contenido-clasico.php, pero con WordPress y el constructor de verdad.
 # Uso: bash tests/playground/ia-classic-content.sh   → resultados en $OUT (por defecto /var/tmp/digi-classic-content)
 #      (en la PC: bash /var/tmp/digi-wt/pc-run.sh <worktree> -- bash tests/playground/ia-classic-content.sh)

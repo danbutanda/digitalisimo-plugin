@@ -356,6 +356,66 @@ foreach ( array(
 }
 remove_filter( 'map_meta_cap', $nohtml, 10 );
 
+/* Quinta revisión: lo de fuera de `settings` (styles u otra propiedad del elemento) y las claves de código o de
+   dirección (CSS con otro nombre, JS, webhooks, redirecciones, asuntos, urls que no son HTML) se comparan exactas: un
+   & que pasaría a &amp; ya las rompe. */
+foreach ( array(
+	'styles fuera de settings' => array( 'heading', array( 'title' => 'Otro' ), array( 'styles' => array( 's-1' => array( 'fondo' => 'url(https://a.test/i.php?w=1&h=2)' ) ) ) ),
+	'propiedad del elemento'   => array( 'heading', array( 'title' => 'Otro' ), array( 'nota' => 'x < y' ) ),
+	'customCss'                => array( 'heading', array( 'title' => 'Otro', 'customCss' => 'a:hover { background: url(https://a.test/i.php?w=1&h=2) }' ) ),
+	'mis_estilos'              => array( 'heading', array( 'title' => 'Otro', 'mis_estilos' => '.x { background: url(https://a.test/i.php?w=1&h=2) }' ) ),
+	'custom_js'                => array( 'heading', array( 'title' => 'Otro', 'custom_js' => 'if (a && b) { run(); }' ) ),
+	'webhooks'                 => array( 'heading', array( 'title' => 'Otro', 'webhooks' => 'https://hooks.test/c?a=1&b=2' ) ),
+	'redirect_to'              => array( 'heading', array( 'title' => 'Otro', 'redirect_to' => 'https://a.test/gracias?x=1&y=2' ) ),
+	'email_subject'            => array( 'heading', array( 'title' => 'Otro', 'email_subject' => 'Ventas & Servicios' ) ),
+	'youtube_url'              => array( 'video', array( 'youtube_url' => 'https://www.youtube.com/watch?v=abc&t=30' ) ),
+	'imagen de fondo (CSS)'    => array( 'heading', array( 'title' => 'Otro', '_background_image' => array( 'url' => 'https://a.test/f.php?w=1&h=2', 'id' => 5 ) ) ),
+) as $caso => $w ) {
+	remove_filter( 'map_meta_cap', $nohtml, 10 );
+	$pz   = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Exacto' ) );
+	$otro = array( 'id' => 'ny00002', 'elType' => 'widget', 'widgetType' => $w[0], 'settings' => $w[1], 'elements' => array() ) + ( $w[2] ?? array() );
+	update_post_meta( $pz, '_elementor_edit_mode', 'builder' );
+	update_post_meta( $pz, '_elementor_data', wp_slash( wp_json_encode( array( array( 'id' => 'ny00001', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Titulo' ), 'elements' => array() ), $otro ) ) ) );
+	$now = get_post_meta( $pz, '_elementor_data', true );
+	add_filter( 'map_meta_cap', $nohtml, 10, 2 );
+	$r = $ab->execute( array( 'action' => 'update', 'post_id' => $pz, 'element_id' => 'ny00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) ) );
+	k_check( is_wp_error( $r ) && $now === get_post_meta( $pz, '_elementor_data', true ), 'Sin HTML libre, si el saneador cambiaría ' . $caso . ' de otro widget, no se guarda nada: ' . ( is_wp_error( $r ) ? 'rechazado' : 'PASÓ: ' . substr( (string) get_post_meta( $pz, '_elementor_data', true ), 0, 400 ) ) );
+}
+remove_filter( 'map_meta_cap', $nohtml, 10 );
+// Y una página típica sigue pasando con el saneador real (y se deshace).
+$tw = function ( $id, $type, $s ) { return array( 'id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'settings' => $s, 'elements' => array() ); };
+$pt = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Pagina tipica' ) );
+update_post_meta( $pt, '_elementor_edit_mode', 'builder' );
+update_post_meta( $pt, '_elementor_data', wp_slash( wp_json_encode( array( array(
+	'id'       => 'tc00001',
+	'elType'   => 'container',
+	'settings' => array( 'content_width' => 'boxed', 'background_background' => 'classic', 'background_image' => array( 'url' => 'https://a.test/wp-content/uploads/fondo.jpg', 'id' => 5, 'size' => '' ), 'padding' => array( 'unit' => 'px', 'top' => '40', 'right' => '0', 'bottom' => '40', 'left' => '0', 'isLinked' => false ) ),
+	'elements' => array(
+		$tw( 'tp00001', 'heading', array( 'title' => 'Titulo' ) ),
+		$tw( 'tp00002', 'text-editor', array( 'editor' => '<p style="text-align: center;">Hola</p><p>Uno<br/>Dos<br />Tres</p><p><span style="color: #ff0000;"><strong>Oferta</strong></span>&nbsp;de&nbsp;hoy &amp; ma&ntilde;ana & siempre</p>' ) ),
+		$tw( 'tp00003', 'heading', array( 'title' => 'Preguntas & Respuestas', 'header_size' => 'h2', 'typography_typography' => 'custom', 'typography_font_size' => array( 'unit' => 'px', 'size' => 32, 'sizes' => array() ) ) ),
+		$tw( 'tp00004', 'button', array( 'text' => 'Escríbenos', 'link' => array( 'url' => 'https://api.whatsapp.com/send?phone=528441234567&text=Hola', 'is_external' => 'on', 'nofollow' => '', 'custom_attributes' => '' ), '_css_classes' => 'btn-wa grande' ) ),
+		$tw( 'tp00005', 'heading', array( 'title' => 'Otro', 'custom_css' => "selector .titulo {\n  color: #c00;\n  font-family: \"Open Sans\", sans-serif;\n}", '_element_id' => 'hero' ) ),
+		$tw( 'tp00006', 'image', array( 'image' => array( 'url' => 'https://cdn.test/img.php?w=600&h=400', 'id' => 12, 'size' => '', 'alt' => 'Foto "de" equipo', 'source' => 'library' ), 'caption_source' => 'custom', 'caption' => 'Nuestro equipo & amigos', 'image_size' => 'large' ) ),
+		$tw( 'tp00007', 'form', array( 'form_name' => 'Contacto', 'email_to' => 'ventas@negocio.test', 'email_subject' => 'Nuevo mensaje de "Contacto"', 'email_content' => '[all-fields]', 'success_message' => 'Gracias, te escribimos pronto.', 'form_fields' => array( array( '_id' => 'name', 'field_type' => 'text', 'field_label' => 'Nombre', 'placeholder' => 'Tu nombre' ) ) ) ),
+		$tw( 'tp00008', 'video', array( 'video_type' => 'youtube', 'youtube_url' => 'https://www.youtube.com/watch?v=XHOmBV4js_E' ) ),
+		$tw( 'tp00009', 'google_maps', array( 'address' => 'Blvd. Independencia 1300, Torreón', 'zoom' => array( 'unit' => 'px', 'size' => 14, 'sizes' => array() ) ) ),
+		$tw( 'tp00010', 'accordion', array( 'tabs' => array( array( '_id' => 'aaa1111', 'tab_title' => '¿Cuánto cuesta?', 'tab_content' => '<p>Desde $1,500 + IVA.</p><p><a href="https://a.test/precios?a=1&b=2" target="_blank" rel="noopener">Ver precios</a></p>' ) ) ) ),
+		$tw( 'tp00011', 'icon-list', array( 'icon_list' => array( array( '_id' => 'ccc3333', 'text' => 'Lun–Vie 9:00–18:00', 'selected_icon' => array( 'value' => 'fas fa-clock', 'library' => 'fa-solid' ), 'link' => array( 'url' => 'https://wa.me/528441234567?text=Hola&src=web' ) ) ) ) ),
+		$tw( 'tp00012', 'shortcode', array( 'shortcode' => '[contact-form-7 id="12" title="Contacto"]' ) ),
+		$tw( 'tp00013', 'text-editor', array( 'editor' => '<p><img class="alignnone size-medium wp-image-12" src="https://a.test/a.png" alt="" width="300" height="200" /></p><h3 style="text-align: left;">Título</h3>' ) ),
+	),
+	'isInner'  => false,
+) ) ) ) );
+add_filter( 'map_meta_cap', $nohtml, 10, 2 );
+$in = array( 'action' => 'update', 'post_id' => $pt, 'element_id' => 'tp00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) );
+$p  = $ab->check_permissions( $in );
+$r  = $ab->execute( $in );
+k_check( is_array( $r ) && ! empty( $r['ok'] ), 'En una página típica (textos con <br/>, &nbsp; y &, botón de WhatsApp, imagen con & en su url, formulario, video, mapa, acordeón, lista) cambiar el título sigue pasando: ' . ( is_wp_error( $p ) ? $p->get_error_message() : wp_json_encode( $r instanceof WP_Error ? $r->get_error_message() : $r ) ) );
+$u = is_array( $r ) ? $ab->execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ) : null;
+k_check( is_array( $u ) && 'Titulo' === ( json_decode( get_post_meta( $pt, '_elementor_data', true ), true )[0]['elements'][0]['settings']['title'] ?? '' ), 'Y se deshace: ' . wp_json_encode( $u instanceof WP_Error ? $u->get_error_message() : $u ) );
+remove_filter( 'map_meta_cap', $nohtml, 10 );
+
 /* Deshacer en una lista sin _id: si en esa posición quedó otro elemento, no. */
 $ps = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Lista sin id' ) );
 update_post_meta( $ps, '_elementor_edit_mode', 'builder' );

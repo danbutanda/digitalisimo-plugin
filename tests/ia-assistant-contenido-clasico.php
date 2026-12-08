@@ -38,6 +38,10 @@
  *   K25 (cuarta revisión, de ffed50e3): lo que el saneador escapa en otros widgets que no son HTML (CSS propio con
  *       «>» o con & en una url, un código corto con «>» y &, una etiqueta mal cerrada que queda como texto) no pasa
  *       por «igual»: se rechaza sin guardar. Un «>» en un texto también (no se distingue del CSS). Fallan con ffed50e3.
+ *   K26 (quinta revisión, de IA Tools 1.0.108): se compara el elemento entero menos sus hijos (styles u otra propiedad
+ *       fuera de settings) y quedan idénticas las claves de CSS o estilos con otro nombre, JS, webhooks, redirecciones,
+ *       correos, datos dinámicos y direcciones que no son HTML (también una imagen de fondo); un enlace o una imagen
+ *       normales con & siguen pasando, y una página típica también. Fallan con a6d4b2ca.
  * Falla con el código de main cd2e31e1 (IA Tools 1.0.106): la herramienta no existe. Uso: php tests/ia-assistant-contenido-clasico.php
  */
 $tool = 'classic-content';
@@ -552,6 +556,57 @@ foreach ( array(
 $pg = k_doc( '', 'Escapa texto', array( k_w( 'nx00001', 'heading', array( 'title' => 'Título' ) ), k_w( 'nx00002', 'heading', array( 'title' => 'Tom & Jerry' ) ) ) );
 $r  = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $pg, 'element_id' => 'nx00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) ) );
 check( is_array( $r ) && ! empty( $r['ok'] ), 'K25: un & en el texto de otro widget (que queda &amp;) no frena el cambio' );
+
+/* ================= Quinta revisión crítica (IA Tools 1.0.108) ================= */
+/* ---------------- K26: lo de fuera de `settings` y las claves de código o de dirección se comparan exactas ---------------- */
+foreach ( array(
+	'styles fuera de settings con & en una url' => array( 'heading', array( 'title' => 'Otro' ), array( 'styles' => array( 's-1' => array( 'fondo' => 'url(https://a.test/i.php?w=1&h=2)' ) ) ) ),
+	'styles fuera de settings con «>»'          => array( 'heading', array( 'title' => 'Otro' ), array( 'styles' => array( 's-1' => array( 'label' => 'a > b' ) ) ) ),
+	'propiedad propia del elemento con «<»'     => array( 'heading', array( 'title' => 'Otro' ), array( 'nota' => 'x < y' ) ),
+	'customCss con & en una url'                => array( 'heading', array( 'title' => 'Otro', 'customCss' => 'a:hover { background: url(https://a.test/i.php?w=1&h=2) }' ) ),
+	'mis_estilos con & en una url'              => array( 'heading', array( 'title' => 'Otro', 'mis_estilos' => '.x { background: url(https://a.test/i.php?w=1&h=2) }' ) ),
+	'custom_js con &&'                          => array( 'heading', array( 'title' => 'Otro', 'custom_js' => 'if (a && b) { run(); }' ) ),
+	'webhooks con &'                            => array( 'form', array( 'form_name' => 'Contacto', 'webhooks' => 'https://hooks.test/c?a=1&b=2' ) ),
+	'redirect_to con &'                         => array( 'form', array( 'form_name' => 'Contacto', 'redirect_to' => 'https://a.test/gracias?x=1&y=2' ) ),
+	'email_subject con &'                       => array( 'form', array( 'form_name' => 'Contacto', 'email_subject' => 'Ventas & Servicios' ) ),
+	'youtube_url con &'                         => array( 'video', array( 'youtube_url' => 'https://www.youtube.com/watch?v=abc&t=30' ) ),
+	'imagen de fondo (CSS) con &'               => array( 'container', array( 'background_image' => array( 'url' => 'https://a.test/f.php?w=1&h=2', 'id' => 5 ) ) ),
+	'dato dinámico con &'                       => array( 'heading', array( 'title' => 'Otro', '__dynamic__' => array( 'link' => '[elementor-tag id="x" name="a&b"]' ) ) ),
+) as $caso => $w ) {
+	$otro = k_w( 'ny00002', $w[0], $w[1] );
+	foreach ( $w[2] ?? array() as $k => $v ) $otro[ $k ] = $v;
+	$pg  = k_doc( '', 'Exacto ' . $caso, array( k_w( 'ny00001', 'heading', array( 'title' => 'Título' ) ), $otro ) );
+	$now = get_post_meta( $pg, '_elementor_data', true );
+	$r   = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $pg, 'element_id' => 'ny00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) ) );
+	check( is_wp_error( $r ) && $now === get_post_meta( $pg, '_elementor_data', true ), 'K26: sin HTML libre, si el saneador cambiaría lo de otro widget (' . $caso . '), no se guarda nada: ' . get_post_meta( $pg, '_elementor_data', true ) );
+}
+// Una página típica sigue pasando (el «style» lo quita el kses simulado: va en el Playground): texto con <br/>, &nbsp; y &, títulos con &, botón de WhatsApp (& en el enlace),
+// imagen con & en su url, formulario, video, mapa, acordeón con un enlace, lista de íconos con un enlace con &.
+$tipica = array(
+	array(
+		'id'       => 'tc00001',
+		'elType'   => 'container',
+		'settings' => array( 'content_width' => 'boxed', 'background_background' => 'classic', 'background_image' => array( 'url' => 'https://a.test/wp-content/uploads/fondo.jpg', 'id' => 5, 'size' => '' ), 'padding' => array( 'unit' => 'px', 'top' => '40', 'isLinked' => false ) ),
+		'elements' => array(
+			k_w( 'tp00001', 'heading', array( 'title' => 'Título', 'header_size' => 'h2', 'typography_font_size' => array( 'unit' => 'px', 'size' => 32, 'sizes' => array() ) ) ),
+			k_w( 'tp00002', 'text-editor', array( 'editor' => '<p class="centro">Hola<br/>Uno&nbsp;de&nbsp;hoy &amp; mañana & siempre</p><ul><li>Uno</li></ul>' ) ),
+			k_w( 'tp00003', 'heading', array( 'title' => 'Preguntas & Respuestas', '_css_classes' => 'a b', 'custom_css' => "selector .t {\n  color: #c00;\n}" ) ),
+			k_w( 'tp00004', 'button', array( 'text' => 'Escríbenos', 'link' => array( 'url' => 'https://api.whatsapp.com/send?phone=528441234567&text=Hola', 'is_external' => 'on', 'nofollow' => '', 'custom_attributes' => '' ) ) ),
+			k_w( 'tp00005', 'image', array( 'image' => array( 'url' => 'https://cdn.test/img.php?w=600&h=400', 'id' => 12, 'alt' => 'Equipo & clientes', 'source' => 'library' ), 'caption' => 'Nuestro equipo & amigos' ) ),
+			k_w( 'tp00006', 'form', array( 'form_name' => 'Contacto', 'email_to' => 'ventas@negocio.test', 'email_subject' => 'Nuevo mensaje de "Contacto"', 'email_content' => '[all-fields]', 'success_message' => 'Gracias & hasta pronto.', 'form_fields' => array( array( '_id' => 'name', 'field_type' => 'text', 'field_label' => 'Nombre', 'placeholder' => 'Tu nombre' ) ) ) ),
+			k_w( 'tp00007', 'video', array( 'video_type' => 'youtube', 'youtube_url' => 'https://www.youtube.com/watch?v=XHOmBV4js_E' ) ),
+			k_w( 'tp00008', 'google_maps', array( 'address' => 'Blvd. Independencia 1300, Torreón', 'zoom' => array( 'unit' => 'px', 'size' => 14, 'sizes' => array() ) ) ),
+			k_w( 'tp00009', 'accordion', array( 'tabs' => array( array( '_id' => 'aaa1111', 'tab_title' => '¿Cuánto & cómo?', 'tab_content' => '<p>Desde $1,500.</p><p><a href="https://a.test/precios?a=1&b=2" target="_blank" rel="noopener">Ver precios</a></p>' ) ) ) ),
+			k_w( 'tp00010', 'icon-list', array( 'icon_list' => array( array( '_id' => 'ccc3333', 'text' => 'Lun–Vie & sáb', 'selected_icon' => array( 'value' => 'fas fa-clock', 'library' => 'fa-solid' ), 'link' => array( 'url' => 'https://wa.me/528441234567?text=Hola&src=web' ) ) ) ) ),
+		),
+		'isInner'  => false,
+	),
+);
+$pg = k_doc( '', 'Página típica', $tipica );
+$r  = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $pg, 'element_id' => 'tp00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) ) );
+check( is_array( $r ) && ! empty( $r['ok'] ), 'K26: en una página típica (enlaces, imagen y textos con &, <br/>, formulario, video, mapa, acordeón, lista) cambiar el título sigue pasando: ' . t_json( $r instanceof WP_Error ? $r->get_error_message() : $r ) );
+$u = is_array( $r ) ? wp_get_ability( $TOOL )->execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ) : null;
+check( is_array( $u ) && 'Título' === json_decode( get_post_meta( $pg, '_elementor_data', true ), true )[0]['elements'][0]['settings']['title'], 'K26: y se deshace: ' . t_json( $u instanceof WP_Error ? $u->get_error_message() : $u ) );
 $GLOBALS['hooks']['sanitize_post_meta__elementor_data_for_page'] = array();
 
 echo "OK: $checks comprobaciones\n";

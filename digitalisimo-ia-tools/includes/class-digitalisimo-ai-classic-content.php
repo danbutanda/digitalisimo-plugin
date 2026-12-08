@@ -995,9 +995,10 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	}
 
 	/**
-	 * Qué perderían otros widgets con el saneador. Lo que sólo normaliza (un «&» que pasa a «&amp;», comillas, espacios,
-	 * «;» de un estilo, <br/>, 1.0) no cuenta; un «<» o «>» escapado sí (ver same_text()). `code`: las etiquetas o atributos que de verdad desaparecerían; `other`: los
-	 * widgets que cambiarían de otra forma.
+	 * Qué perderían otros widgets con el saneador, en todo el elemento (no sólo `settings`). Lo que sólo normaliza un texto
+	 * HTML (un «&» que pasa a «&amp;», comillas, espacios, «;» de un estilo, <br/>, 1.0) no cuenta; un «<» o «>» escapado
+	 * sí, y en el CSS, el JS o una dirección cualquier cambio (ver same_text()). `code`: las etiquetas o atributos que de
+	 * verdad desaparecerían; `other`: los widgets que cambiarían de otra forma.
 	 *
 	 * @return array{code: string[], other: string[]}
 	 */
@@ -1006,11 +1007,15 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		self::walk(
 			$before,
 			function ( array $el ) use ( $after, &$out ) {
-				$now = self::find( $after, (string) ( $el['id'] ?? '' ) );
-				if ( $now && self::same_text( $el['settings'] ?? array(), $now['settings'] ?? array() ) ) {
+				// El elemento entero (settings, styles u otra propiedad suya) menos sus hijos, que se comparan por su cuenta.
+				$now  = self::find( $after, (string) ( $el['id'] ?? '' ) );
+				$mine = $el;
+				$then = is_array( $now ) ? $now : array();
+				unset( $mine['elements'], $then['elements'] );
+				if ( $now && self::same_text( $mine, $then ) ) {
 					return;
 				}
-				$gone = self::vanished( $el['settings'] ?? array(), $now['settings'] ?? array() );
+				$gone = self::vanished( $mine, $then );
 				if ( $gone ) {
 					$out['code'] = array_merge( $out['code'], $gone );
 				} else {
@@ -1024,16 +1029,19 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	/**
 	 * ¿Iguales, salvo lo que el saneador sólo normaliza (la misma equivalencia de keepable())? Además deben tener los mismos
 	 * «<», «>», «&lt;» y «&gt;» crudos: si el saneador escapa un «>» de un CSS, un código corto o una etiqueta mal cerrada,
-	 * deja de funcionar aunque decodificado parezca igual. Y el CSS, los códigos cortos, el HTML y los atributos no se tocan
-	 * en nada (un «&» de una url que pase a «&amp;» ya la rompe).
+	 * deja de funcionar aunque decodificado parezca igual. Y lo que no se pinta como HTML no se toca en nada (un «&» que
+	 * pase a «&amp;» ya lo rompe): ver exact_key() y address_key(). `$exact` viene de una clave de arriba (todo lo que
+	 * cuelga de `styles` o de `custom_css` es exacto); `$loose` marca la url de un control de enlace o de imagen.
 	 */
-	private static function same_text( $a, $b, $key = '' ) {
+	private static function same_text( $a, $b, $key = '', $exact = false, $loose = false ) {
 		if ( is_array( $a ) || is_array( $b ) ) {
 			if ( ! is_array( $a ) || ! is_array( $b ) || array_keys( $a ) !== array_keys( $b ) ) {
 				return false;
 			}
+			$control = self::attr_url( $a, $key );
 			foreach ( $a as $k => $v ) {
-				if ( ! self::same_text( $v, $b[ $k ], is_string( $k ) ? $k : $key ) ) {
+				$sub = is_string( $k ) ? $k : $key;
+				if ( ! self::same_text( $v, $b[ $k ], $sub, $exact || ( is_string( $k ) && self::exact_key( $k ) ), $control && 'url' === $k ) ) {
 					return false;
 				}
 			}
@@ -1045,10 +1053,51 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		if ( $a === $b ) {
 			return true;
 		}
-		if ( ! is_string( $a ) || ! is_string( $b ) || preg_match( '/(^|_)(css|shortcode|html|code|script|attributes)($|_)/i', (string) $key ) ) {
+		if ( ! is_string( $a ) || ! is_string( $b ) || $exact || ( ! $loose && self::address_key( $key ) && ! preg_match( '#<[a-z!/]#i', $a ) ) ) {
 			return false;
 		}
 		return self::angles( $a ) === self::angles( $b ) && self::tag_norm( $a ) === self::tag_norm( $b );
+	}
+
+	/** Las palabras de una clave: `customCss`, `mis_estilos` y `email_subject_2` dan custom/css, mis/estilos y email/subject. */
+	private static function key_words( $key ) {
+		$key = (string) preg_replace( '/([a-z0-9])([A-Z])/', '$1 $2', (string) $key );
+		return array_values( array_filter( preg_split( '/[^a-z]+/', strtolower( $key ) ) ) );
+	}
+
+	/**
+	 * Claves cuyo valor (y todo lo que cuelga de ellas) no se pinta como HTML: CSS y estilos, JS, códigos cortos, HTML
+	 * libre, atributos, datos dinámicos, webhooks, redirecciones y lo de los correos (asunto, remitente). Ahí cualquier
+	 * cambio del saneador cuenta. Sólo frena si el saneador de verdad cambia el valor: un ajuste de diseño con estas
+	 * palabras («html_tag», «border_style») guarda valores fijos que no cambian.
+	 */
+	private static function exact_key( $key ) {
+		if ( preg_match( '/css|javascript|webhook|redirect/i', (string) $key ) ) {
+			return true;
+		}
+		return (bool) array_intersect( self::key_words( $key ), array( 'style', 'styles', 'estilo', 'estilos', 'js', 'script', 'scripts', 'shortcode', 'html', 'code', 'attributes', 'attrs', 'atributos', 'dynamic', 'email', 'subject', 'asunto' ) );
+	}
+
+	/** Claves que terminan en dirección (`url`, `youtube_url`, `href`, `src`, `link`…): exactas salvo que el valor sea HTML. */
+	private static function address_key( $key ) {
+		$words = self::key_words( $key );
+		return in_array( (string) end( $words ), array( 'url', 'urls', 'uri', 'href', 'src', 'link', 'enlace', 'endpoint' ), true );
+	}
+
+	/**
+	 * ¿Es un control de enlace o de imagen cuya `url` el constructor pinta en un atributo (href o src, con esc_url() o
+	 * esc_attr())? Ahí «&» y «&amp;» dan el mismo HTML. Un enlace trae is_external, nofollow o custom_attributes, o su
+	 * clave termina en «link»; una imagen trae su id, salvo la de un fondo o una máscara, que va en el CSS tal cual.
+	 */
+	private static function attr_url( array $value, $key ) {
+		if ( ! array_key_exists( 'url', $value ) || ! is_string( $value['url'] ) ) {
+			return false;
+		}
+		$words = self::key_words( $key );
+		if ( array_intersect( array( 'is_external', 'nofollow', 'custom_attributes' ), array_keys( $value ) ) || in_array( (string) end( $words ), array( 'link', 'enlace' ), true ) ) {
+			return true;
+		}
+		return array_key_exists( 'id', $value ) && ! array_intersect( $words, array( 'background', 'bg', 'mask', 'overlay', 'fondo' ) );
 	}
 
 	/** Cuántos «<», «>», «&lt;» y «&gt;» (también en número) trae un texto, sin decodificar. */
