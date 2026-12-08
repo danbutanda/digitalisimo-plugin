@@ -40,7 +40,8 @@
  *       por «igual»: se rechaza sin guardar. Un «>» en un texto también (no se distingue del CSS). Fallan con ffed50e3.
  *   K26 (quinta revisión, de IA Tools 1.0.108): se compara el elemento entero menos sus hijos (styles u otra propiedad
  *       fuera de settings) y quedan idénticas las claves de CSS o estilos con otro nombre, JS, webhooks, redirecciones,
- *       correos, datos dinámicos y direcciones que no son HTML (también una imagen de fondo); un enlace o una imagen
+ *       correos, datos dinámicos y direcciones que no son HTML (también una imagen de fondo, aunque traiga is_external
+ *       o su clave termine en «link»); un enlace o una imagen
  *       normales con & siguen pasando, y una página típica también. Fallan con a6d4b2ca.
  * Falla con el código de main cd2e31e1 (IA Tools 1.0.106): la herramienta no existe. Uso: php tests/ia-assistant-contenido-clasico.php
  */
@@ -571,6 +572,8 @@ foreach ( array(
 	'email_subject con &'                       => array( 'form', array( 'form_name' => 'Contacto', 'email_subject' => 'Ventas & Servicios' ) ),
 	'youtube_url con &'                         => array( 'video', array( 'youtube_url' => 'https://www.youtube.com/watch?v=abc&t=30' ) ),
 	'imagen de fondo (CSS) con &'               => array( 'container', array( 'background_image' => array( 'url' => 'https://a.test/f.php?w=1&h=2', 'id' => 5 ) ) ),
+	'imagen de fondo con is_external y &'       => array( 'container', array( 'background_image' => array( 'url' => 'https://a.test/f.php?w=1&h=2', 'id' => 5, 'is_external' => '' ) ) ),
+	'enlace de fondo (clave _link) con &'       => array( 'container', array( 'background_link' => array( 'url' => 'https://a.test/f.php?w=1&h=2', 'nofollow' => '' ) ) ),
 	'dato dinámico con &'                       => array( 'heading', array( 'title' => 'Otro', '__dynamic__' => array( 'link' => '[elementor-tag id="x" name="a&b"]' ) ) ),
 ) as $caso => $w ) {
 	$otro = k_w( 'ny00002', $w[0], $w[1] );

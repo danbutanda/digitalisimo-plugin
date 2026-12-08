@@ -370,6 +370,7 @@ foreach ( array(
 	'email_subject'            => array( 'heading', array( 'title' => 'Otro', 'email_subject' => 'Ventas & Servicios' ) ),
 	'youtube_url'              => array( 'video', array( 'youtube_url' => 'https://www.youtube.com/watch?v=abc&t=30' ) ),
 	'imagen de fondo (CSS)'    => array( 'heading', array( 'title' => 'Otro', '_background_image' => array( 'url' => 'https://a.test/f.php?w=1&h=2', 'id' => 5 ) ) ),
+	'fondo con is_external'    => array( 'heading', array( 'title' => 'Otro', '_background_image' => array( 'url' => 'https://a.test/f.php?w=1&h=2', 'id' => 5, 'is_external' => '' ) ) ),
 ) as $caso => $w ) {
 	remove_filter( 'map_meta_cap', $nohtml, 10 );
 	$pz   = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Exacto' ) );

@@ -1086,18 +1086,16 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 
 	/**
 	 * ¿Es un control de enlace o de imagen cuya `url` el constructor pinta en un atributo (href o src, con esc_url() o
-	 * esc_attr())? Ahí «&» y «&amp;» dan el mismo HTML. Un enlace trae is_external, nofollow o custom_attributes, o su
-	 * clave termina en «link»; una imagen trae su id, salvo la de un fondo o una máscara, que va en el CSS tal cual.
+	 * esc_attr())? Ahí «&» y «&amp;» dan el mismo HTML. Nunca lo de un fondo o una máscara, que va en el CSS tal cual
+	 * (aunque traiga is_external o su clave termine en «link»); fuera de eso, un enlace trae is_external, nofollow o
+	 * custom_attributes, o su clave termina en «link», y una imagen trae su id.
 	 */
 	private static function attr_url( array $value, $key ) {
-		if ( ! array_key_exists( 'url', $value ) || ! is_string( $value['url'] ) ) {
+		$words = self::key_words( $key );
+		if ( ! array_key_exists( 'url', $value ) || ! is_string( $value['url'] ) || array_intersect( $words, array( 'background', 'bg', 'mask', 'overlay', 'fondo' ) ) ) {
 			return false;
 		}
-		$words = self::key_words( $key );
-		if ( array_intersect( array( 'is_external', 'nofollow', 'custom_attributes' ), array_keys( $value ) ) || in_array( (string) end( $words ), array( 'link', 'enlace' ), true ) ) {
-			return true;
-		}
-		return array_key_exists( 'id', $value ) && ! array_intersect( $words, array( 'background', 'bg', 'mask', 'overlay', 'fondo' ) );
+		return array_intersect( array( 'is_external', 'nofollow', 'custom_attributes' ), array_keys( $value ) ) || in_array( (string) end( $words ), array( 'link', 'enlace' ), true ) || array_key_exists( 'id', $value );
 	}
 
 	/** Cuántos «<», «>», «&lt;» y «&gt;» (también en número) trae un texto, sin decodificar. */
