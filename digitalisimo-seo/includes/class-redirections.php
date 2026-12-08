@@ -649,9 +649,12 @@ class Digitalisimo_Integrations_Redirections {
 	 */
 	public static function counts() {
 		if ( (int) get_option( self::DB_OPTION ) < 1 ) return array( 'total' => 0, 'active' => 0, 'inactive' => 0 );
-		$active   = self::list_rules( array( 'status' => 'active', 'per_page' => 1 ) )['total'];
-		$inactive = self::list_rules( array( 'status' => 'inactive', 'per_page' => 1 ) )['total'];
-		return array( 'total' => $active + $inactive, 'active' => $active, 'inactive' => $inactive );
+		global $wpdb;
+		// Una sola consulta, con el mismo filtro de estados que list_rules().
+		$rows = (array) $wpdb->get_results( 'SELECT status, COUNT(*) AS n FROM ' . self::table() . " WHERE status IN ('active','inactive') GROUP BY status", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$by   = array( 'active' => 0, 'inactive' => 0 );
+		foreach ( $rows as $row ) if ( isset( $by[ $row['status'] ?? '' ] ) ) $by[ $row['status'] ] = (int) $row['n'];
+		return array( 'total' => $by['active'] + $by['inactive'] ) + $by;
 	}
 
 	/**

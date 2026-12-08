@@ -17,11 +17,20 @@ final class Fake_Wpdb {
 	public function prepare( $sql, $args = array() ) { foreach ( (array) $args as $a ) $sql = preg_replace( '/%[sd]/', is_int( $a ) ? (string) $a : "'" . $a . "'", $sql, 1 ); return $sql; }
 	public function esc_like( $s ) { return $s; }
 	public function get_var( $sql ) {
+		$this->calls[] = $sql;
 		$allowed = preg_match( "/status IN \\(([^)]*)\\)/", $sql, $m ) ? array_map( function( $s ) { return trim( $s, " '" ); }, explode( ',', $m[1] ) ) : array( 'active', 'inactive', 'trash' );
 		$only    = preg_match( "/status = '([a-z]+)'/", $sql, $o ) ? $o[1] : '';
 		return count( array_filter( $this->rows, function( $r ) use ( $allowed, $only ) { return in_array( $r['status'], $allowed, true ) && ( '' === $only || $only === $r['status'] ); } ) );
 	}
-	public function get_results( $sql, $output = null ) { return array(); }
+	public $calls = array();
+	public function get_results( $sql, $output = null ) {
+		$this->calls[] = $sql;
+		if ( false === stripos( $sql, 'GROUP BY status' ) ) return array();
+		$out = array();
+		foreach ( $this->rows as $r ) if ( in_array( $r['status'], array( 'active', 'inactive' ), true ) ) $out[ $r['status'] ] = ( $out[ $r['status'] ] ?? 0 ) + 1;
+		$rows = array(); foreach ( $out as $st => $n ) $rows[] = array( 'status' => $st, 'n' => (string) $n );
+		return $rows;
+	}
 }
 $GLOBALS['wpdb'] = new Fake_Wpdb();
 for ( $i = 1; $i <= 4; $i++ ) $GLOBALS['wpdb']->rows[] = array( 'id' => $i, 'status' => 'active' );
@@ -36,7 +45,9 @@ $listed = $r::list_rules( array( 'per_page' => 1 ) )['total'];
 check( 5 === $listed, 'get-redirections cuenta activas e inactivas: ' . $listed );
 check( method_exists( $r, 'counts' ), 'hay un conteo para el estado del sitio' );
 if ( method_exists( $r, 'counts' ) ) {
+	$GLOBALS['wpdb']->calls = array();
 	$counts = $r::counts();
+	check( 1 === count( $GLOBALS['wpdb']->calls ) && false !== stripos( $GLOBALS['wpdb']->calls[0], 'GROUP BY status' ), 'una sola consulta con GROUP BY: ' . json_encode( $GLOBALS['wpdb']->calls ) );
 	check( array( 'total' => 5, 'active' => 4, 'inactive' => 1 ) === $counts, 'el conteo coincide con get-redirections y lo desglosa: ' . json_encode( $counts ) );
 	$GLOBALS['opt']['digitalisimo_seo_redirections_db'] = 0;
 	check( array( 'total' => 0, 'active' => 0, 'inactive' => 0 ) === $r::counts(), 'sin la tabla instalada no consulta nada y da ceros' );
