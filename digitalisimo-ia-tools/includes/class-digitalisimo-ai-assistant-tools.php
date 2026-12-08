@@ -1236,9 +1236,9 @@ final class Digitalisimo_AI_Assistant_Tools {
 	}
 
 	/** Lo que se le dice al modelo cuando la estructura llegó recortada por niveles. */
-	const TREE_NOTE = 'Estructura recortada por niveles: están TODAS las secciones de primer nivel con su id; children_count dice cuántos elementos tiene dentro lo que no se muestra. Para ver una rama completa vuelve a llamar con post_id y element_id (un id de aquí). Nunca uses un id que no viste.';
+	const TREE_NOTE = 'Estructura recortada por niveles: están TODAS las secciones de primer nivel con su id; children_count dice cuántos elementos tiene dentro lo que no se muestra. Para ver una rama que vas a cambiar (sólo ésas, no todas) vuelve a llamar con post_id y element_id (un id de aquí). Nunca uses un id que no viste.';
 	/** Cuando están todos los elementos con su id, pero no todo su contenido cupo. */
-	const TREE_CONTENT_NOTE = 'Están todos los elementos con su id; los de contenido_omitido (y lo que tienen dentro) llegaron sin su contenido por tamaño: pide cada uno con post_id, element_id e include_content. Nunca uses un id que no viste.';
+	const TREE_CONTENT_NOTE = 'Están todos los elementos con su id; los de contenido_omitido (y lo que tienen dentro) llegaron sin su contenido por tamaño. Pide con post_id, element_id e include_content sólo las ramas que vas a cambiar, no todas; para entender o reescribir los textos usa digitalisimo-ia/read-page-text de la página (una sola llamada). Nunca uses un id que no viste.';
 	/** Cuando sólo se quitaron los estilos: el contenido va completo. */
 	const TREE_STYLES_NOTE = 'Va completo, con todo su contenido (settings); por tamaño sin los campos de campos_omitidos. Si necesitas los estilos de un elemento, pide ese elemento con element_id e include_content.';
 	/** Cuando están todos los elementos y no falta contenido, pero algunos van sólo con su esqueleto. */
