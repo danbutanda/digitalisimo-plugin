@@ -318,7 +318,7 @@ foreach ( array(
 	'centrado'  => '<p style="text-align: center;">Hola</p>',
 	'br pegado' => '<p>Uno<br/>Dos</p>',
 	'comillas'  => "<p><a href='https://a.test'>x</a></p>",
-	'mayor que' => '<p>Inicio > Servicios</p>',
+	'& en texto' => '<p>Tom & Jerry</p>',
 	'color'     => '<p><span style="color: #ff0000;">Rojo</span></p>',
 ) as $caso => $html ) {
 	remove_filter( 'map_meta_cap', $nohtml, 10 );
@@ -328,6 +328,31 @@ foreach ( array(
 	add_filter( 'map_meta_cap', $nohtml, 10, 2 );
 	$r = $ab->execute( array( 'action' => 'update', 'post_id' => $pz, 'element_id' => 'nz00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) ) );
 	k_check( is_array( $r ) && ! empty( $r['ok'] ), 'Lo que el saneador sólo normaliza en otro widget (' . $caso . ', con 1.0) no frena el cambio: ' . wp_json_encode( $r instanceof WP_Error ? $ab->check_permissions( array( 'action' => 'update', 'post_id' => $pz, 'element_id' => 'nz00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) ) ) : $r ) );
+}
+remove_filter( 'map_meta_cap', $nohtml, 10 );
+
+/* Cuarta revisión: lo que el saneador ESCAPA en otro widget (un «>» de un CSS o de un código corto, una etiqueta mal
+   cerrada) no pasa por «igual» aunque decodificado lo parezca: no se guarda nada. */
+foreach ( array(
+	'CSS con «>»'          => array( 'heading', array( 'title' => 'Otro', 'custom_css' => 'selector > a { color: red }' ) ),
+	'CSS con & en una url' => array( 'heading', array( 'title' => 'Otro', 'custom_css' => 'selector { background: url(https://a.test/f.php?w=1&h=2) }' ) ),
+	'código corto'         => array( 'shortcode', array( 'shortcode' => '[tabla filtro="precio > 100" orden="a&b"]' ) ),
+	'etiqueta mal cerrada' => array( 'text-editor', array( 'editor' => '<p>a</p><img src="https://a.test/a.png" <p>b</p>' ) ),
+	'«>» en un texto'      => array( 'text-editor', array( 'editor' => '<p>Inicio > Servicios</p>' ) ),
+) as $caso => $w ) {
+	remove_filter( 'map_meta_cap', $nohtml, 10 );
+	$pz = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Escapa' ) );
+	update_post_meta( $pz, '_elementor_edit_mode', 'builder' );
+	update_post_meta( $pz, '_elementor_data', wp_slash( wp_json_encode( array(
+		array( 'id' => 'ne00001', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Titulo' ), 'elements' => array() ),
+		array( 'id' => 'ne00002', 'elType' => 'widget', 'widgetType' => $w[0], 'settings' => $w[1], 'elements' => array() ),
+	) ) ) );
+	$now = get_post_meta( $pz, '_elementor_data', true );
+	add_filter( 'map_meta_cap', $nohtml, 10, 2 );
+	$in = array( 'action' => 'update', 'post_id' => $pz, 'element_id' => 'ne00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) );
+	$p  = $ab->check_permissions( $in );
+	$r  = $ab->execute( $in );
+	k_check( is_wp_error( $p ) && is_wp_error( $r ) && $now === get_post_meta( $pz, '_elementor_data', true ), 'Sin HTML libre, si el saneador escaparía lo de otro widget (' . $caso . '), no se guarda nada: ' . ( is_wp_error( $p ) ? $p->get_error_message() : 'PASÓ' ) );
 }
 remove_filter( 'map_meta_cap', $nohtml, 10 );
 

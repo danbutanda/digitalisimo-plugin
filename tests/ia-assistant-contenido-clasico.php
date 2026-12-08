@@ -35,6 +35,9 @@
  *       cambio y sólo se habla de «código» si de verdad se quitaría una etiqueta o un atributo; deshacer en una lista
  *       sin _id comprueba el elemento entero; la excepción de «key» sólo para esta herramienta; la tarjeta dice el
  *       dominio de enlaces e imágenes de fuera; `desde` fuera de rango y direcciones sin esquema. Fallan con 8dc68d06.
+ *   K25 (cuarta revisión, de ffed50e3): lo que el saneador escapa en otros widgets que no son HTML (CSS propio con
+ *       «>» o con & en una url, un código corto con «>» y &, una etiqueta mal cerrada que queda como texto) no pasa
+ *       por «igual»: se rechaza sin guardar. Un «>» en un texto también (no se distingue del CSS). Fallan con ffed50e3.
  * Falla con el código de main cd2e31e1 (IA Tools 1.0.106): la herramienta no existe. Uso: php tests/ia-assistant-contenido-clasico.php
  */
 $tool = 'classic-content';
@@ -479,7 +482,6 @@ foreach ( array(
 	'centrado'   => '<p style="text-align: center;">Hola</p>',
 	'br'         => '<p>Uno<br/>Dos</p>',
 	'comillas'   => "<p><a href='https://a.test'>x</a></p>",
-	'mayor que'  => '<p>Inicio > Servicios</p>',
 ) as $caso => $html ) {
 	$pg = k_doc( '', 'Normaliza ' . $caso, array( k_w( 'nz00001', 'heading', array( 'title' => 'Título', 'n' => 1.0 ) ), k_w( 'nz00002', 'text-editor', array( 'editor' => $html, 'z' => 2.0 ) ) ) );
 	$r  = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $pg, 'element_id' => 'nz00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) ) );
@@ -518,5 +520,38 @@ foreach ( array( 'contacto', 'foto.png', 'www.ejemplo.test' ) as $u ) {
 	$p = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $wa, 'element_id' => 'wb00001', 'changes' => array( array( 'key' => 'link', 'value' => $u ) ) ) );
 	check( is_wp_error( $p ) && false !== strpos( $p->get_error_message(), 'https://' ), 'K24: «' . $u . '» sin esquema no se guarda como http://' . $u . ': ' . ( is_wp_error( $p ) ? $p->get_error_message() : t_json( $p['changes'][0]['after'] ) ) );
 }
+
+/* ================= Cuarta revisión crítica (ffed50e3) ================= */
+/* ---------------- K25: lo que el saneador escapa en otros widgets no es «igual» ---------------- */
+// Como el saneador real: kses en cada texto (el stub deja «<» suelto como &lt;); además «>» suelto → &gt; y & → &amp;.
+$escapa = function ( $value ) {
+	if ( current_user_can( 'unfiltered_html' ) ) return $value;
+	$deep = function ( $v ) use ( &$deep ) {
+		if ( is_array( $v ) ) return array_map( $deep, $v );
+		if ( ! is_string( $v ) ) return $v;
+		$v = wp_kses_post( $v );
+		return (string) preg_replace( '/(?<![a-z0-9"\'\/])>/i', '&gt;', $v );
+	};
+	$data = json_decode( $value, true );
+	return is_array( $data ) ? wp_json_encode( $deep( $data ) ) : $value;
+};
+add_filter( 'sanitize_post_meta__elementor_data_for_page', $escapa );
+foreach ( array(
+	'CSS con «>»'            => array( 'nx00002', 'heading', array( 'title' => 'Otro', 'custom_css' => 'selector > a { color: red }' ) ),
+	'CSS con & en una url'   => array( 'nx00002', 'heading', array( 'title' => 'Otro', 'custom_css' => 'selector a:hover { background: url(https://a.test/i.php?w=1&h=2) }' ) ),
+	'código corto'           => array( 'nx00002', 'shortcode', array( 'shortcode' => '[tabla filtro="precio > 100" orden="a&b"]' ) ),
+	'etiqueta mal cerrada'   => array( 'nx00002', 'text-editor', array( 'editor' => '<p>a</p><img src="https://a.test/a.png" <p>b</p>' ) ),
+	'«>» en un texto'        => array( 'nx00002', 'text-editor', array( 'editor' => '<p>Inicio > Servicios</p>' ) ),
+) as $caso => $w ) {
+	$pg  = k_doc( '', 'Escapa ' . $caso, array( k_w( 'nx00001', 'heading', array( 'title' => 'Título' ) ), k_w( $w[0], $w[1], $w[2] ) ) );
+	$now = get_post_meta( $pg, '_elementor_data', true );
+	$r   = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $pg, 'element_id' => 'nx00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) ) );
+	check( is_wp_error( $r ) && $now === get_post_meta( $pg, '_elementor_data', true ), 'K25: sin HTML libre, si el saneador escaparía lo de otro widget (' . $caso . '), no se guarda nada: ' . get_post_meta( $pg, '_elementor_data', true ) );
+}
+// Lo que sí es igual sigue pasando: un & en el texto de otro título (Tom & Jerry → Tom &amp; Jerry).
+$pg = k_doc( '', 'Escapa texto', array( k_w( 'nx00001', 'heading', array( 'title' => 'Título' ) ), k_w( 'nx00002', 'heading', array( 'title' => 'Tom & Jerry' ) ) ) );
+$r  = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $pg, 'element_id' => 'nx00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) ) );
+check( is_array( $r ) && ! empty( $r['ok'] ), 'K25: un & en el texto de otro widget (que queda &amp;) no frena el cambio' );
+$GLOBALS['hooks']['sanitize_post_meta__elementor_data_for_page'] = array();
 
 echo "OK: $checks comprobaciones\n";

@@ -995,8 +995,8 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	}
 
 	/**
-	 * Qué perderían otros widgets con el saneador. Lo que sólo normaliza (entidades, comillas, espacios, «;» de un estilo,
-	 * <br/>, un > del texto, 1.0) no cuenta. `code`: las etiquetas o atributos que de verdad desaparecerían; `other`: los
+	 * Qué perderían otros widgets con el saneador. Lo que sólo normaliza (un «&» que pasa a «&amp;», comillas, espacios,
+	 * «;» de un estilo, <br/>, 1.0) no cuenta; un «<» o «>» escapado sí (ver same_text()). `code`: las etiquetas o atributos que de verdad desaparecerían; `other`: los
 	 * widgets que cambiarían de otra forma.
 	 *
 	 * @return array{code: string[], other: string[]}
@@ -1021,14 +1021,19 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		return array( 'code' => array_values( array_unique( $out['code'] ) ), 'other' => array_values( array_unique( $out['other'] ) ) );
 	}
 
-	/** ¿Iguales, salvo lo que el saneador sólo normaliza (la misma equivalencia de keepable())? */
-	private static function same_text( $a, $b ) {
+	/**
+	 * ¿Iguales, salvo lo que el saneador sólo normaliza (la misma equivalencia de keepable())? Además deben tener los mismos
+	 * «<», «>», «&lt;» y «&gt;» crudos: si el saneador escapa un «>» de un CSS, un código corto o una etiqueta mal cerrada,
+	 * deja de funcionar aunque decodificado parezca igual. Y el CSS, los códigos cortos, el HTML y los atributos no se tocan
+	 * en nada (un «&» de una url que pase a «&amp;» ya la rompe).
+	 */
+	private static function same_text( $a, $b, $key = '' ) {
 		if ( is_array( $a ) || is_array( $b ) ) {
 			if ( ! is_array( $a ) || ! is_array( $b ) || array_keys( $a ) !== array_keys( $b ) ) {
 				return false;
 			}
 			foreach ( $a as $k => $v ) {
-				if ( ! self::same_text( $v, $b[ $k ] ) ) {
+				if ( ! self::same_text( $v, $b[ $k ], is_string( $k ) ? $k : $key ) ) {
 					return false;
 				}
 			}
@@ -1037,7 +1042,21 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		if ( ( is_int( $a ) || is_float( $a ) ) && ( is_int( $b ) || is_float( $b ) ) ) {
 			return (float) $a === (float) $b;
 		}
-		return $a === $b || ( is_string( $a ) && is_string( $b ) && self::tag_norm( $a ) === self::tag_norm( $b ) );
+		if ( $a === $b ) {
+			return true;
+		}
+		if ( ! is_string( $a ) || ! is_string( $b ) || preg_match( '/(^|_)(css|shortcode|html|code|script|attributes)($|_)/i', (string) $key ) ) {
+			return false;
+		}
+		return self::angles( $a ) === self::angles( $b ) && self::tag_norm( $a ) === self::tag_norm( $b );
+	}
+
+	/** Cuántos «<», «>», «&lt;» y «&gt;» (también en número) trae un texto, sin decodificar. */
+	private static function angles( $text ) {
+		preg_match_all( '/<|>|&(?:lt|gt|#0*6[02]|#x0*3[ce]);/i', (string) $text, $m );
+		$out = array_count_values( array_map( 'strtolower', $m[0] ) );
+		ksort( $out );
+		return $out;
 	}
 
 	/** Las etiquetas y atributos de los textos de `$a` que no están en `$b` («iframe», «style en p»…). */
