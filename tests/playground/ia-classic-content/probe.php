@@ -287,7 +287,66 @@ k_check( is_wp_error( $p ) && false !== strpos( $p->get_error_message(), 'admini
 $r = $ab->execute( array( 'action' => 'update', 'post_id' => $pl, 'element_id' => 'nl00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Ventas & Servicios' ) ) ) );
 $t = json_decode( get_post_meta( $pl, '_elementor_data', true ), true )[0]['settings']['title'] ?? '';
 k_check( is_array( $r ) && ! empty( $r['ok'] ) && 'Ventas &amp; Servicios' === $t, 'Con el saneador, un & se guarda y se confirma (sin el falso «No pude confirmar»): ' . wp_json_encode( is_wp_error( $r ) ? $r->get_error_message() : $t ) );
+k_check( is_wp_error( $p ) && false !== strpos( $p->get_error_message(), 'iframe' ), 'Y dice qué código se quitaría (el iframe)' );
+
+/* Tercera revisión: sin HTML libre, un enlace o una imagen con & se deshacen. */
 remove_filter( 'map_meta_cap', $nohtml, 10 );
+$pw = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'WhatsApp' ) );
+update_post_meta( $pw, '_elementor_edit_mode', 'builder' );
+update_post_meta( $pw, '_elementor_data', wp_slash( wp_json_encode( array(
+	array( 'id' => 'wb00001', 'elType' => 'widget', 'widgetType' => 'button', 'settings' => array( 'text' => 'Escríbenos', 'link' => array( 'url' => 'https://a.test/', 'is_external' => '', 'nofollow' => '' ) ), 'elements' => array() ),
+	array( 'id' => 'wi00001', 'elType' => 'widget', 'widgetType' => 'image', 'settings' => array( 'image' => array( 'url' => 'https://a.test/a.png', 'id' => '' ) ), 'elements' => array() ),
+) ) ) );
+add_filter( 'map_meta_cap', $nohtml, 10, 2 );
+$el_of = function ( $post, $id ) {
+	foreach ( (array) json_decode( get_post_meta( $post, '_elementor_data', true ), true ) as $e ) {
+		if ( $id === ( $e['id'] ?? '' ) ) {
+			return $e['settings'];
+		}
+	}
+	return array();
+};
+$r = $ab->execute( array( 'action' => 'update', 'post_id' => $pw, 'element_id' => 'wb00001', 'changes' => array( array( 'key' => 'link', 'value' => 'https://wa.test/send?phone=52&text=Hola' ) ) ) );
+$u = is_array( $r ) ? $ab->execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ) : null;
+k_check( is_array( $u ) && 'https://a.test/' === ( $el_of( $pw, 'wb00001' )['link']['url'] ?? '' ), 'Sin HTML libre, un enlace con & (que el saneador deja &amp;) se deshace: ' . wp_json_encode( $u instanceof WP_Error ? $u->get_error_message() : $u ) );
+$r = $ab->execute( array( 'action' => 'update', 'post_id' => $pw, 'element_id' => 'wi00001', 'changes' => array( array( 'key' => 'image', 'value' => array( 'url' => 'https://cdn.test/img.php?w=600&h=400' ) ) ) ) );
+$u = is_array( $r ) ? $ab->execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ) : null;
+k_check( is_array( $u ) && 'https://a.test/a.png' === ( $el_of( $pw, 'wi00001' )['image']['url'] ?? '' ), 'Y una imagen con & también' );
+
+/* Lo que el saneador real sólo normaliza en otro widget no frena el cambio. */
+foreach ( array(
+	'centrado'  => '<p style="text-align: center;">Hola</p>',
+	'br pegado' => '<p>Uno<br/>Dos</p>',
+	'comillas'  => "<p><a href='https://a.test'>x</a></p>",
+	'mayor que' => '<p>Inicio > Servicios</p>',
+	'color'     => '<p><span style="color: #ff0000;">Rojo</span></p>',
+) as $caso => $html ) {
+	remove_filter( 'map_meta_cap', $nohtml, 10 );
+	$pz = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Normaliza' ) );
+	update_post_meta( $pz, '_elementor_edit_mode', 'builder' );
+	update_post_meta( $pz, '_elementor_data', wp_slash( '[{"id":"nz00001","elType":"widget","widgetType":"heading","settings":{"title":"Titulo","n":1.0},"elements":[]},{"id":"nz00002","elType":"widget","widgetType":"text-editor","settings":{"editor":' . wp_json_encode( $html ) . ',"z":2.0},"elements":[]}]' ) );
+	add_filter( 'map_meta_cap', $nohtml, 10, 2 );
+	$r = $ab->execute( array( 'action' => 'update', 'post_id' => $pz, 'element_id' => 'nz00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) ) );
+	k_check( is_array( $r ) && ! empty( $r['ok'] ), 'Lo que el saneador sólo normaliza en otro widget (' . $caso . ', con 1.0) no frena el cambio: ' . wp_json_encode( $r instanceof WP_Error ? $ab->check_permissions( array( 'action' => 'update', 'post_id' => $pz, 'element_id' => 'nz00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) ) ) : $r ) );
+}
+remove_filter( 'map_meta_cap', $nohtml, 10 );
+
+/* Deshacer en una lista sin _id: si en esa posición quedó otro elemento, no. */
+$ps = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Lista sin id' ) );
+update_post_meta( $ps, '_elementor_edit_mode', 'builder' );
+update_post_meta( $ps, '_elementor_data', wp_slash( wp_json_encode( array( array( 'id' => 'sd00001', 'elType' => 'widget', 'widgetType' => 'icon-list', 'settings' => array( 'icon_list' => array( array( 'text' => 'Uno', 'link' => array( 'url' => '/uno/' ) ), array( 'text' => 'Dos', 'link' => array( 'url' => '/dos/' ) ) ) ), 'elements' => array() ) ) ) ) );
+$r = $ab->execute( array( 'action' => 'update', 'post_id' => $ps, 'element_id' => 'sd00001', 'changes' => array( array( 'key' => 'icon_list[1].text', 'value' => 'Igual' ) ) ) );
+$d = json_decode( get_post_meta( $ps, '_elementor_data', true ), true );
+$d[0]['settings']['icon_list'] = array( array( 'text' => 'Uno', 'link' => array( 'url' => '/uno/' ) ), array( 'text' => 'Igual', 'link' => array( 'url' => '/otro/' ) ), array( 'text' => 'Igual', 'link' => array( 'url' => '/dos/' ) ) );
+update_post_meta( $ps, '_elementor_data', wp_slash( wp_json_encode( $d ) ) );
+$u = is_array( $r ) ? $ab->execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ) : null;
+k_check( is_array( $r ) && is_wp_error( $u ) && '/otro/' === ( json_decode( get_post_meta( $ps, '_elementor_data', true ), true )[0]['settings']['icon_list'][1]['link']['url'] ?? '' ), 'No deshace sobre otro elemento que quedó en esa posición de una lista sin _id' );
+
+/* La tarjeta dice el dominio de una imagen de fuera; una dirección sin esquema no pasa. */
+$card = Digitalisimo_AI_Classic_Content::card( array( 'post_id' => $pw, 'element_id' => 'wi00001', 'changes' => array( array( 'key' => 'image', 'value' => array( 'url' => 'https://cdn.evil.test/fotos/oferta.png' ) ) ) ) );
+k_check( is_array( $card ) && false !== strpos( $card['text'], 'cdn.evil.test' ), 'La tarjeta dice el dominio de una imagen de fuera: ' . wp_json_encode( $card ) );
+$p = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $pw, 'element_id' => 'wb00001', 'changes' => array( array( 'key' => 'link', 'value' => 'contacto' ) ) ) );
+k_check( is_wp_error( $p ), '«contacto» sin esquema no se guarda como http://contacto' );
 
 /* Los demás elementos quedan byte por byte aunque su JSON tenga {} , 1.0, enteros grandes o escapes. */
 $raw = '[{"id":"f100001","elType":"widget","widgetType":"heading","settings":{"title":"Hola"},"elements":[]},{"id":"q100001","elType":"widget","widgetType":"complemento-apagado","settings":{"vacio":{},"n":1.0,"grande":12345678901234567890,"u":"ñ\/—","lista":{"0":"a","1":"b"}},"elements":[],"styles":{}}]';

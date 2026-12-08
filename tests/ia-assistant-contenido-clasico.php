@@ -30,6 +30,11 @@
  *       (`[00]`, espacios); listas sin `_id` o con `_id` repetido; registro limpio tras un rechazo; un complemento que
  *       falla después de guardar; candado con dueño; read que cabe entero (con `desde`); find+value juntos; coincidencias
  *       solapadas; la clave visible en «Ver detalles». Fallan con 989edaf3.
+ *   K20–K24 (tercera revisión crítica, de 8dc68d06): sin HTML libre, un enlace o una imagen con & se deshacen; las
+ *       normalizaciones inocuas del saneador (estilo sin «;», <br/>, comillas simples, > en el texto, 1.0) no frenan el
+ *       cambio y sólo se habla de «código» si de verdad se quitaría una etiqueta o un atributo; deshacer en una lista
+ *       sin _id comprueba el elemento entero; la excepción de «key» sólo para esta herramienta; la tarjeta dice el
+ *       dominio de enlaces e imágenes de fuera; `desde` fuera de rango y direcciones sin esquema. Fallan con 8dc68d06.
  * Falla con el código de main cd2e31e1 (IA Tools 1.0.106): la herramienta no existe. Uso: php tests/ia-assistant-contenido-clasico.php
  */
 $tool = 'classic-content';
@@ -440,5 +445,78 @@ $msg = t_card( $ev ) ? t_yes( $ev ) : array();
 check( false !== strpos( (string) ( $msg['summary'] ?? '' ), '"key":"title"' ), 'K19: en «Ver detalles» la propiedad key se ve (es el nombre del ajuste, no una clave secreta): ' . t_json( $msg ) );
 $ev = t_ask( $NAME, array( 'action' => 'update', 'post_id' => $carr, 'element_id' => 'cr00001', 'changes' => array( array( 'key' => 'sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'value' => 'x' ) ) ), 'cambia' );
 check( false === strpos( t_json( $ev ), 'AAAAAAAAAAAAAAAAAAAAAAAA' ), 'K19: una key con forma de clave de API sí se oculta' );
+
+/* ================= Tercera revisión crítica (8dc68d06) ================= */
+/* ---------------- K20: sin HTML libre, enlace o imagen con & se deshacen ---------------- */
+add_filter( 'sanitize_post_meta__elementor_data_for_page', $elementor_meta );
+$wa = k_doc( '', 'WhatsApp', array( k_w( 'wb00001', 'button', array( 'text' => 'Escríbenos', 'link' => array( 'url' => 'https://a.test/', 'is_external' => '', 'nofollow' => '' ) ) ), k_w( 'wi00001', 'image', array( 'image' => array( 'url' => 'https://a.test/a.png', 'id' => '' ) ) ) ) );
+$r = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $wa, 'element_id' => 'wb00001', 'changes' => array( array( 'key' => 'link', 'value' => 'https://wa.test/send?phone=52&text=Hola' ) ) ) );
+$u = is_array( $r ) ? wp_get_ability( $TOOL )->execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ) : null;
+$d = json_decode( get_post_meta( $wa, '_elementor_data', true ), true );
+check( is_array( $u ) && 'https://a.test/' === $d[0]['settings']['link']['url'], 'K20: sin HTML libre, un enlace con & (que el saneador deja &amp;) se deshace: ' . t_json( $u instanceof WP_Error ? $u->get_error_message() : $u ) );
+$r = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $wa, 'element_id' => 'wi00001', 'changes' => array( array( 'key' => 'image', 'value' => array( 'url' => 'https://cdn.test/img.php?w=600&h=400' ) ) ) ) );
+$u = is_array( $r ) ? wp_get_ability( $TOOL )->execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ) : null;
+$d = json_decode( get_post_meta( $wa, '_elementor_data', true ), true );
+check( is_array( $u ) && 'https://a.test/a.png' === $d[1]['settings']['image']['url'], 'K20: y una imagen con & también: ' . t_json( $u instanceof WP_Error ? $u->get_error_message() : $u ) );
+$GLOBALS['hooks']['sanitize_post_meta__elementor_data_for_page'] = array();
+
+/* ---------------- K21: normalizaciones inocuas del saneador ---------------- */
+// Como el saneador real con kses: estilo sin «;» final, <br/> → <br />, comillas simples → dobles, > en el texto → &gt;.
+$normaliza = function ( $value ) {
+	if ( current_user_can( 'unfiltered_html' ) ) return $value;
+	$deep = function ( $v ) use ( &$deep ) {
+		if ( is_array( $v ) ) return array_map( $deep, $v );
+		if ( ! is_string( $v ) ) return $v;
+		$v = str_replace( array( 'text-align: center;', '<br/>', ' > ' ), array( 'text-align: center', '<br />', ' &gt; ' ), $v );
+		$v = (string) preg_replace( "/href='([^']*)'/", 'href="$1"', $v );
+		return (string) preg_replace( '#<iframe[^>]*>.*?</iframe>#s', '', $v );
+	};
+	$data = json_decode( $value, true );
+	return is_array( $data ) ? wp_json_encode( $deep( $data ) ) : $value;
+};
+add_filter( 'sanitize_post_meta__elementor_data_for_page', $normaliza );
+foreach ( array(
+	'centrado'   => '<p style="text-align: center;">Hola</p>',
+	'br'         => '<p>Uno<br/>Dos</p>',
+	'comillas'   => "<p><a href='https://a.test'>x</a></p>",
+	'mayor que'  => '<p>Inicio > Servicios</p>',
+) as $caso => $html ) {
+	$pg = k_doc( '', 'Normaliza ' . $caso, array( k_w( 'nz00001', 'heading', array( 'title' => 'Título', 'n' => 1.0 ) ), k_w( 'nz00002', 'text-editor', array( 'editor' => $html, 'z' => 2.0 ) ) ) );
+	$r  = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $pg, 'element_id' => 'nz00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) ) );
+	check( is_array( $r ) && ! empty( $r['ok'] ), 'K21: lo que el saneador sólo normaliza en otro widget (' . $caso . ') no frena el cambio: ' . t_json( $r instanceof WP_Error ? $r->get_error_message() : $r ) );
+}
+$pg = k_doc( '', 'Mapa y texto', array( k_w( 'nz00003', 'heading', array( 'title' => 'Título' ) ), k_w( 'nz00004', 'text-editor', array( 'editor' => '<p>Mapa</p><iframe src="https://maps.example.test/embed"></iframe>' ) ) ) );
+$p = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $pg, 'element_id' => 'nz00003', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola' ) ) ) );
+check( is_wp_error( $p ) && false !== strpos( $p->get_error_message(), 'quitaría código' ) && false !== strpos( $p->get_error_message(), 'iframe' ), 'K21: si de verdad se quitaría una etiqueta, se dice cuál: ' . ( is_wp_error( $p ) ? $p->get_error_message() : 'PASÓ' ) );
+$GLOBALS['hooks']['sanitize_post_meta__elementor_data_for_page'] = array();
+
+/* ---------------- K22: deshacer en una lista sin _id comprueba el elemento entero ---------------- */
+$sid = k_doc( '', 'Lista sin id 2', array( k_w( 'sd00001', 'icon-list', array( 'icon_list' => array( array( 'text' => 'Uno', 'link' => array( 'url' => '/uno/' ) ), array( 'text' => 'Dos', 'link' => array( 'url' => '/dos/' ) ) ) ) ) ) );
+$r = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $sid, 'element_id' => 'sd00001', 'changes' => array( array( 'key' => 'icon_list[1].text', 'value' => 'Igual' ) ) ) );
+// Alguien reordena la lista y el elemento que queda en esa posición tiene, por casualidad, el mismo texto.
+$d = json_decode( get_post_meta( $sid, '_elementor_data', true ), true );
+$d[0]['settings']['icon_list'] = array( array( 'text' => 'Uno', 'link' => array( 'url' => '/uno/' ) ), array( 'text' => 'Igual', 'link' => array( 'url' => '/otro/' ) ), array( 'text' => 'Igual', 'link' => array( 'url' => '/dos/' ) ) );
+update_post_meta( $sid, '_elementor_data', wp_slash( wp_json_encode( $d ) ) );
+$u = wp_get_ability( $TOOL )->execute( array( 'action' => 'undo', 'change_id' => is_array( $r ) ? $r['change_id'] : '' ) );
+check( is_wp_error( $u ) && 'Igual' === json_decode( get_post_meta( $sid, '_elementor_data', true ), true )[0]['settings']['icon_list'][1]['text'], 'K22: no deshace sobre otro elemento que quedó en esa posición' );
+
+/* ---------------- K23: la excepción de «key» es sólo para esta herramienta ---------------- */
+check( false !== strpos( Digitalisimo_AI_Assistant_Tools::summary( array( 'changes' => array( array( 'key' => 'title', 'value' => 'x' ) ) ), 300 ), Digitalisimo_AI_Assistant_Tools::MASK ), 'K23: en otra herramienta, una key junto a value se sigue ocultando' );
+check( false !== strpos( Digitalisimo_AI_Assistant_Tools::summary( array( 'changes' => array( array( 'key' => 'title', 'value' => 'x' ) ) ), 300, $TOOL ), '"key":"title"' ), 'K23: en contenido clásico se ve' );
+$vals = Digitalisimo_AI_Assistant_Tools::card_values( array( 'changes' => array( array( 'key' => 'title', 'value' => 'x' ) ) ) );
+check( 'title' !== ( $vals['changes'][0]['key'] ?? '' ), 'K23: y en «Ver detalles» de otra herramienta también se oculta' );
+
+/* ---------------- K24: tarjeta con el dominio; desde fuera de rango; direcciones sin esquema ---------------- */
+$largo_host = 'https://' . str_repeat( 'parte.', 25 ) . 'evil.test/' . str_repeat( 'ruta/', 40 ) . 'fin';
+$card = Digitalisimo_AI_Classic_Content::card( array( 'post_id' => $wa, 'element_id' => 'wb00001', 'changes' => array( array( 'key' => 'link', 'value' => $largo_host ) ) ) );
+check( is_array( $card ) && false !== strpos( $card['text'], str_repeat( 'parte.', 25 ) . 'evil.test' ), 'K24: la tarjeta muestra el dominio entero del enlace (recorta la ruta): ' . t_json( $card ) );
+$card = Digitalisimo_AI_Classic_Content::card( array( 'post_id' => $wa, 'element_id' => 'wi00001', 'changes' => array( array( 'key' => 'image', 'value' => array( 'url' => 'https://cdn.evil.test/fotos/oferta.png' ) ) ) ) );
+check( is_array( $card ) && false !== strpos( $card['text'], 'cdn.evil.test' ), 'K24: y el dominio de una imagen de fuera: ' . t_json( $card ) );
+$r = Digitalisimo_AI_Classic_Content::execute( array( 'action' => 'read', 'post_id' => $wa, 'element_id' => 'wb00001', 'desde' => 99 ) );
+check( is_array( $r ) && false !== strpos( (string) ( $r['nota'] ?? '' ), 'No hay más' ), 'K24: desde fuera de rango lo dice: ' . t_json( $r ) );
+foreach ( array( 'contacto', 'foto.png', 'www.ejemplo.test' ) as $u ) {
+	$p = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $wa, 'element_id' => 'wb00001', 'changes' => array( array( 'key' => 'link', 'value' => $u ) ) ) );
+	check( is_wp_error( $p ) && false !== strpos( $p->get_error_message(), 'https://' ), 'K24: «' . $u . '» sin esquema no se guarda como http://' . $u . ': ' . ( is_wp_error( $p ) ? $p->get_error_message() : t_json( $p['changes'][0]['after'] ) ) );
+}
 
 echo "OK: $checks comprobaciones\n";

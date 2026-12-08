@@ -221,6 +221,8 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 			$notes             = array();
 			if ( ! $page['total'] ) {
 				$notes[] = 'Ese widget no tiene textos, enlaces ni imágenes que se puedan cambiar aquí.';
+			} elseif ( ! $page['rows'] ) {
+				$notes[] = 'No hay más: son ' . $page['total'] . ' claves (desde empieza en 0).';
 			}
 			if ( $page['next'] ) {
 				$notes[] = 'Son ' . $page['total'] . ' claves y aquí van de la ' . ( $from + 1 ) . ' a la ' . $page['next'] . ': lee las siguientes con desde: ' . $page['next'] . '.';
@@ -252,6 +254,8 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 				$out['nota'] = 'Son ' . $page['total'] . ' widgets y aquí van del ' . ( $from + 1 ) . ' al ' . $page['next'] . ': lee los siguientes con desde: ' . $page['next'] . '.';
 			} elseif ( ! $page['total'] ) {
 				$out['nota'] = 'Ese documento no tiene widgets con textos, enlaces o imágenes que se puedan cambiar aquí.';
+			} elseif ( ! $page['rows'] ) {
+				$out['nota'] = 'No hay más: son ' . $page['total'] . ' widgets (desde empieza en 0).';
 			}
 		}
 		$last = self::last_change( (int) get_current_user_id() );
@@ -353,16 +357,26 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		}
 		// Lo mismo que al guardar (sin escribir): si guardar no se puede (p. ej. el saneador quitaría algo de otros
 		// widgets), se dice ya, antes de la tarjeta.
-		$sim = self::target( (int) $post->ID, $id, array_values( $records ), 'before', 'after' );
+		$records = array_values( $records );
+		$sim     = self::target( (int) $post->ID, $id, $records, 'before', 'after' );
 		if ( is_wp_error( $sim ) ) {
 			return $sim;
+		}
+		// Lo que quedará guardado (sin HTML libre el saneador pasa un & de un enlace a &amp;): eso es lo que deshacer
+		// espera encontrar; si no, «alguien lo cambió» para siempre.
+		$saved = json_decode( (string) $sim['saved'], true );
+		$mine  = is_array( $saved ) ? self::find( $saved, $id ) : null;
+		if ( $mine ) {
+			foreach ( $records as $n => $rec ) {
+				$records[ $n ]['after'] = self::slot( (array) ( $mine['settings'] ?? array() ), $rec['key'], $rec['item'], $rec['field'] );
+			}
 		}
 		return array(
 			'post'     => $post,
 			'element'  => $id,
 			'widget'   => (string) $el['widgetType'],
 			'before'   => $before,
-			'records'  => array_values( $records ),
+			'records'  => $records,
 			'changes'  => $done,
 			'dynamics' => array_values( array_unique( $dyn ) ),
 			'label'    => self::preview( $el, $fields ),
@@ -476,13 +490,20 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		if ( null === $row ) {
 			return array( 'gone' => true );
 		}
-		$it = $settings[ $key ][ $row ];
-		return array(
+		$it   = $settings[ $key ][ $row ];
+		$slot = array(
 			'set'  => array_key_exists( $field, $it ),
 			'v'    => $it[ $field ] ?? null,
 			'dset' => isset( $it['__dynamic__'] ) && is_array( $it['__dynamic__'] ) && array_key_exists( $field, $it['__dynamic__'] ),
 			'd'    => $it['__dynamic__'][ $field ] ?? null,
 		);
+		if ( '#' === substr( (string) $item, 0, 1 ) ) {
+			// Un elemento sin _id propio se reconoce por su posición Y por todo lo demás que tiene (si alguien reordenó
+			// la lista, el de esa posición es otro aunque su texto coincida).
+			unset( $it[ $field ], $it['__dynamic__'][ $field ] );
+			$slot['rest'] = $it;
+		}
+		return $slot;
 	}
 
 	/** Pone un estado guardado con slot(). false si el elemento de la lista ya no está. */
@@ -767,6 +788,10 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 			return '';
 		}
 		$probe = strtolower( (string) preg_replace( '/[\x00-\x20\x7f]+/', '', rawurldecode( $url ) ) );
+		if ( ! preg_match( '/^([a-z][a-z0-9+.\-]*):/', $probe ) && ! preg_match( '#^[/?\#]#', $url ) ) {
+			// «contacto» o «foto.png» no son direcciones: esc_url_raw() los volvería http://contacto.
+			return self::error( 'bad_url', '«' . self::clip( $url ) . '» no es una dirección completa: escribe la dirección web (https://…) o una ruta del sitio que empiece con /.' );
+		}
 		if ( preg_match( '/^([a-z][a-z0-9+.\-]*):/', $probe, $m ) ) {
 			$allowed = function_exists( 'wp_allowed_protocols' ) ? (array) wp_allowed_protocols() : array( 'http', 'https', 'mailto', 'tel', 'sms', 'ftp', 'ftps' );
 			if ( in_array( $m[1], self::BAD_SCHEMES, true ) || ! in_array( $m[1], $allowed, true ) ) {
@@ -958,34 +983,45 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		$saved = function_exists( 'sanitize_meta' ) ? sanitize_meta( self::DATA, $new, 'post', (string) ( $post->post_type ?? '' ) ) : $new;
 		if ( $saved !== $new ) {
 			$clean = is_string( $saved ) ? json_decode( $saved, true ) : $saved;
-			$lost  = is_array( $clean ) ? self::lost( $check, $clean ) : array( 'el diseño entero' );
-			if ( $lost ) {
-				return self::error( 'sanitized', 'Tu usuario no tiene permiso de HTML libre, y al guardar desde él el sitio quitaría código de otros bloques (' . self::join( array_slice( $lost, 0, 3 ) ) . '): no cambié nada. Pídeselo a un administrador del sitio o hazlo en el editor.', 409 );
+			$lost  = is_array( $clean ) ? self::lost( $check, $clean ) : array( 'code' => array(), 'other' => array( 'el diseño entero' ) );
+			if ( $lost['code'] ) {
+				return self::error( 'sanitized', 'Tu usuario no tiene permiso de HTML libre, y al guardar desde él el sitio quitaría código de otros bloques (' . self::join( array_slice( $lost['code'], 0, 4 ) ) . '): no cambié nada. Pídeselo a un administrador del sitio o hazlo en el editor.', 409 );
+			}
+			if ( $lost['other'] ) {
+				return self::error( 'sanitized', 'Tu usuario no tiene permiso de HTML libre, y al guardar desde él el sitio cambiaría el contenido de otros bloques (' . self::join( array_slice( $lost['other'], 0, 3 ) ) . '): no cambié nada. Pídeselo a un administrador del sitio o hazlo en el editor.', 409 );
 			}
 		}
 		return array( 'raw' => $new, 'data' => $check, 'saved' => is_string( $saved ) ? $saved : $new );
 	}
 
 	/**
-	 * Qué widgets perderían algo con el saneador (más allá de entidades: un & que pasa a &amp; no cuenta), en llano.
+	 * Qué perderían otros widgets con el saneador. Lo que sólo normaliza (entidades, comillas, espacios, «;» de un estilo,
+	 * <br/>, un > del texto, 1.0) no cuenta. `code`: las etiquetas o atributos que de verdad desaparecerían; `other`: los
+	 * widgets que cambiarían de otra forma.
 	 *
-	 * @return string[]
+	 * @return array{code: string[], other: string[]}
 	 */
 	private static function lost( array $before, array $after ) {
-		$out = array();
+		$out = array( 'code' => array(), 'other' => array() );
 		self::walk(
 			$before,
 			function ( array $el ) use ( $after, &$out ) {
 				$now = self::find( $after, (string) ( $el['id'] ?? '' ) );
-				if ( ! $now || ! self::same_text( $el['settings'] ?? array(), $now['settings'] ?? array() ) ) {
-					$out[] = 'el widget ' . self::clip( (string) ( $el['widgetType'] ?? $el['elType'] ?? '' ), 40 );
+				if ( $now && self::same_text( $el['settings'] ?? array(), $now['settings'] ?? array() ) ) {
+					return;
+				}
+				$gone = self::vanished( $el['settings'] ?? array(), $now['settings'] ?? array() );
+				if ( $gone ) {
+					$out['code'] = array_merge( $out['code'], $gone );
+				} else {
+					$out['other'][] = 'el widget ' . self::clip( (string) ( $el['widgetType'] ?? $el['elType'] ?? '' ), 40 );
 				}
 			}
 		);
-		return array_values( array_unique( $out ) );
+		return array( 'code' => array_values( array_unique( $out['code'] ) ), 'other' => array_values( array_unique( $out['other'] ) ) );
 	}
 
-	/** ¿Iguales, salvo un & que el saneador pasó a &amp;? */
+	/** ¿Iguales, salvo lo que el saneador sólo normaliza (la misma equivalencia de keepable())? */
 	private static function same_text( $a, $b ) {
 		if ( is_array( $a ) || is_array( $b ) ) {
 			if ( ! is_array( $a ) || ! is_array( $b ) || array_keys( $a ) !== array_keys( $b ) ) {
@@ -998,7 +1034,37 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 			}
 			return true;
 		}
-		return $a === $b || ( is_string( $a ) && is_string( $b ) && self::amp( $a ) === $b );
+		if ( ( is_int( $a ) || is_float( $a ) ) && ( is_int( $b ) || is_float( $b ) ) ) {
+			return (float) $a === (float) $b;
+		}
+		return $a === $b || ( is_string( $a ) && is_string( $b ) && self::tag_norm( $a ) === self::tag_norm( $b ) );
+	}
+
+	/** Las etiquetas y atributos de los textos de `$a` que no están en `$b` («iframe», «style en p»…). */
+	private static function vanished( $a, $b ) {
+		$names = function ( $v ) use ( &$names ) {
+			$out = array();
+			if ( is_array( $v ) ) {
+				foreach ( $v as $x ) {
+					$out = array_merge( $out, $names( $x ) );
+				}
+				return $out;
+			}
+			if ( ! is_string( $v ) ) {
+				return $out;
+			}
+			preg_match_all( '#<\s*([a-z][a-z0-9-]*)([^<>]*)>#i', $v, $m, PREG_SET_ORDER );
+			foreach ( $m as $tag ) {
+				$t       = strtolower( $tag[1] );
+				$out[ $t ] = $t;
+				preg_match_all( '#\s([a-z][a-z0-9_:-]*)\s*=#i', $tag[2], $attrs );
+				foreach ( $attrs[1] as $attr ) {
+					$out[ $t . '.' . strtolower( $attr ) ] = strtolower( $attr ) . ' en ' . $t;
+				}
+			}
+			return $out;
+		};
+		return array_values( array_diff_key( $names( $a ), $names( $b ) ) );
 	}
 
 	/**
@@ -1237,17 +1303,37 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		switch ( self::TYPES[ $c['type'] ] ?? '' ) {
 			case 'enlace':
 				$url = (string) ( $c['after']['url'] ?? '' );
-				return '' === $url ? 'quitar el enlace' . $of : 'el enlace' . $of . ' para que lleve a ' . self::clip( $url, 120 );
+				return '' === $url ? 'quitar el enlace' . $of : 'el enlace' . $of . ' para que lleve a ' . self::url_words( $url );
 			case 'imagen':
 				$file = (string) ( $c['after']['url'] ?? '' );
 				$name = '' !== $file ? rawurldecode( (string) basename( (string) wp_parse_url( $file, PHP_URL_PATH ) ) ) : '';
-				return 'la imagen' . $of . ( '' !== $name ? ' por «' . self::clip( $name, 60 ) . '»' : '' );
+				$host = self::foreign_host( $file );
+				return 'la imagen' . $of . ( '' !== $name ? ' por «' . self::clip( $name, 60 ) . '»' : '' ) . ( '' !== $host ? ' de ' . $host : '' );
 		}
 		if ( null !== $c['find'] ) {
 			return '«' . self::clip( $c['find'], 120 ) . '» por «' . self::clip( $c['replace'], 120 ) . '»';
 		}
 		$old = self::clip( (string) $c['before'], 80 );
 		return ( '' !== $old ? '«' . $old . '»' : 'el texto vacío' ) . ' por «' . self::clip( (string) $c['after'], 120 ) . '»';
+	}
+
+	/** Una dirección para la tarjeta: el esquema y el dominio enteros; sólo la ruta se recorta. */
+	private static function url_words( $url ) {
+		$parts = wp_parse_url( $url );
+		$host  = is_array( $parts ) ? (string) ( $parts['host'] ?? '' ) : '';
+		if ( '' === $host ) {
+			return self::clip( $url, 120 );
+		}
+		$head = ( isset( $parts['scheme'] ) ? $parts['scheme'] . '://' : '//' ) . $host . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' );
+		$rest = (string) substr( $url, strpos( $url, $host ) + strlen( $host ) + ( isset( $parts['port'] ) ? strlen( ':' . $parts['port'] ) : 0 ) );
+		return $head . ( '' !== $rest ? self::clip( $rest, 60 ) : '' );
+	}
+
+	/** El dominio de una dirección que no es de este sitio ('' si es del sitio o una ruta). */
+	private static function foreign_host( $url ) {
+		$host = (string) wp_parse_url( (string) $url, PHP_URL_HOST );
+		$home = function_exists( 'home_url' ) ? (string) wp_parse_url( home_url(), PHP_URL_HOST ) : '';
+		return '' !== $host && strtolower( $host ) !== strtolower( $home ) ? $host : '';
 	}
 
 	/** Cómo se reconoce lo que se cambia: el texto de su elemento de la lista o el del widget. */

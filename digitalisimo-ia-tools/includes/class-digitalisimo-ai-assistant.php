@@ -1540,7 +1540,7 @@ final class Digitalisimo_AI_Assistant {
 				'label'   => Digitalisimo_AI_Assistant_Card::step( (string) $call['ability'], $call['input'] ?? array(), (string) ( $label ?: $call['ability'] ) ),
 				'kind'    => (string) $kind,
 				'status'  => (string) $result['status'],
-				'summary' => Digitalisimo_AI_Assistant_Tools::summary( $call['input'] ?? array(), 200 ),
+				'summary' => Digitalisimo_AI_Assistant_Tools::summary( $call['input'] ?? array(), 200, (string) ( $call['ability'] ?? '' ) ),
 				'detail'  => isset( $result['error'] ) ? (string) $result['error'] : Digitalisimo_AI_Assistant_Tools::preview( $result['data'] ?? null, 1500 ),
 				'content' => $data,
 			) + $extra
@@ -1562,7 +1562,7 @@ final class Digitalisimo_AI_Assistant {
 		}
 		// Guardado y en la bitácora antes de avisar al navegador: si la conexión se corta al avisar, nada se pierde.
 		Digitalisimo_AI_Assistant_History::save( $conv );
-		Digitalisimo_AI_Assistant_Tools::log( array( 'user' => get_current_user_id(), 'ability' => $call['ability'], 'kind' => $kind, 'input' => Digitalisimo_AI_Assistant_Tools::summary( $call['input'] ?? array() ), 'result' => $result['status'], 'detail' => $result['error'] ?? '', 'conversation' => $conv['id'] ) );
+		Digitalisimo_AI_Assistant_Tools::log( array( 'user' => get_current_user_id(), 'ability' => $call['ability'], 'kind' => $kind, 'input' => Digitalisimo_AI_Assistant_Tools::summary( $call['input'] ?? array(), 300, (string) ( $call['ability'] ?? '' ) ), 'result' => $result['status'], 'detail' => $result['error'] ?? '', 'conversation' => $conv['id'] ) );
 		$emit( array( 'type' => 'tool', 'message' => Digitalisimo_AI_Assistant_History::display( $message ) ) );
 	}
 

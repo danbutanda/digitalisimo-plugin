@@ -383,12 +383,12 @@ final class Digitalisimo_AI_Assistant_Card {
 		if ( $card['ack'] && '' === $card['ack_label'] ) {
 			$card['ack_label'] = 'Sí, entiendo y quiero hacerlo.';
 		}
-		$stats            = Digitalisimo_AI_Assistant_Tools::card_stats( $input );
+		$stats            = Digitalisimo_AI_Assistant_Tools::card_stats( $input, $name );
 		if ( 'digitalisimo-woo/store-settings' === $name && self::secret_setting( $input ) ) {
 			// Un ajuste de la tienda que es una clave: su valor va en «value», que card_stats() no sabe secreto.
 			$stats['hidden'] = max( 1, (int) $stats['hidden'] );
 		}
-		$card['warnings'] = self::warnings( $stats, self::emails( Digitalisimo_AI_Assistant_Tools::card_values( $input ) ) );
+		$card['warnings'] = self::warnings( $stats, self::emails( Digitalisimo_AI_Assistant_Tools::card_values( $input, $name ) ) );
 		// Lo que la simulación dice que no saldría (un deshacer que ya no se puede), primero y en llano.
 		if ( is_array( $simulation ) && false === ( $simulation['allowed'] ?? null ) && is_string( $simulation['reason'] ?? null ) && '' !== trim( $simulation['reason'] ) ) {
 			array_unshift( $card['warnings'], self::plain_reason( $simulation['reason'], 'undo' === strtolower( self::scalar( $input['action'] ?? '' ) ) ) );

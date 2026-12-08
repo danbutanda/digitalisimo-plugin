@@ -1177,7 +1177,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 			return null;
 		}
 		$result = self::run( $entry, $input );
-		self::log( array( 'user' => get_current_user_id(), 'ability' => $entry['name'], 'kind' => 'simulation', 'input' => self::summary( $input ), 'result' => $result['status'], 'detail' => $result['error'] ?? '', 'conversation' => (int) $conversation ) );
+		self::log( array( 'user' => get_current_user_id(), 'ability' => $entry['name'], 'kind' => 'simulation', 'input' => self::summary( $input, 300, (string) $entry['name'] ), 'result' => $result['status'], 'detail' => $result['error'] ?? '', 'conversation' => (int) $conversation ) );
 		if ( 'ok' !== $result['status'] ) {
 			return null;
 		}
@@ -1559,7 +1559,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	}
 
 	/** Copia con los valores de claves sensibles ocultos y las claves de IA del sitio borradas de los textos. */
-	public static function mask( $value, $depth = 0 ) {
+	public static function mask( $value, $depth = 0, $tool = '' ) {
 		if ( $depth > 16 ) {
 			return '…';
 		}
@@ -1568,10 +1568,10 @@ final class Digitalisimo_AI_Assistant_Tools {
 		}
 		if ( is_array( $value ) ) {
 			foreach ( $value as $key => $item ) {
-				if ( is_string( $key ) && self::is_secret( $key ) && is_scalar( $item ) && '' !== (string) $item && ! is_bool( $item ) && ! self::names_a_setting( $key, $item, $value ) ) {
+				if ( is_string( $key ) && self::is_secret( $key ) && is_scalar( $item ) && '' !== (string) $item && ! is_bool( $item ) && ! self::names_a_setting( $key, $item, $value, $tool ) ) {
 					$value[ $key ] = self::MASK;
 				} else {
-					$value[ $key ] = self::mask( $item, $depth + 1 );
+					$value[ $key ] = self::mask( $item, $depth + 1, $tool );
 				}
 			}
 			return $value;
@@ -1579,12 +1579,16 @@ final class Digitalisimo_AI_Assistant_Tools {
 		return is_string( $value ) ? self::scrub( $value ) : $value;
 	}
 
+	/** Herramientas cuyos cambios {key, value} / {key, find, replace} nombran un ajuste en `key` (no es una clave secreta). */
+	const SETTING_NAME_TOOLS = array( 'digitalisimo-ia/classic-content' );
+
 	/**
-	 * `key` en un par {key, value} o {key, find, replace} (p. ej. los cambios de classic-content) es el NOMBRE de un
+	 * `key` en un par {key, value} o {key, find, replace} de una herramienta de SETTING_NAME_TOOLS es el NOMBRE de un
 	 * ajuste, no una clave secreta: se ve en «Ver detalles» si tiene forma de nombre (corto, sin tiras largas al azar).
+	 * En las demás herramientas sigue oculto.
 	 */
-	private static function names_a_setting( $key, $item, array $parent ) {
-		return 'key' === $key && ( array_key_exists( 'value', $parent ) || array_key_exists( 'find', $parent ) ) && preg_match( '/^[A-Za-z0-9_\-\[\]\. ]{1,120}$/', (string) $item ) && ! preg_match( '/[A-Za-z0-9]{24,}/', (string) $item );
+	private static function names_a_setting( $key, $item, array $parent, $tool = '' ) {
+		return in_array( (string) $tool, self::SETTING_NAME_TOOLS, true ) && 'key' === $key && ( array_key_exists( 'value', $parent ) || array_key_exists( 'find', $parent ) ) && preg_match( '/^[A-Za-z0-9_\-\[\]\. ]{1,120}$/', (string) $item ) && ! preg_match( '/[A-Za-z0-9]{24,}/', (string) $item );
 	}
 
 	public static function is_secret( $key ) {
@@ -1645,8 +1649,8 @@ final class Digitalisimo_AI_Assistant_Tools {
 	}
 
 	/** Entrada resumida para la bitácora y la tarjeta de confirmación: enmascarada y recortada. */
-	public static function summary( $input, $max = 300 ) {
-		return self::clip( (string) wp_json_encode( self::mask( $input ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ), $max );
+	public static function summary( $input, $max = 300, $tool = '' ) {
+		return self::clip( (string) wp_json_encode( self::mask( $input, 0, $tool ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ), $max );
 	}
 
 	/**
@@ -1696,15 +1700,17 @@ final class Digitalisimo_AI_Assistant_Tools {
 	}
 
 	/** Lo que se vio al revisar la entrada para la tarjeta (secretos, invisibles, otros dominios, código…). */
-	public static function card_stats( $input ) {
-		$st = self::card_state();
+	public static function card_stats( $input, $tool = '' ) {
+		$st         = self::card_state();
+		$st['tool'] = (string) $tool;
 		self::card_walk( $input, $st, 0, '' );
 		return $st;
 	}
 
 	/** La entrada como la ve la persona en «Ver detalles»: completa, con lo secreto oculto y lo invisible marcado. */
-	public static function card_values( $input ) {
-		$st = self::card_state();
+	public static function card_values( $input, $tool = '' ) {
+		$st         = self::card_state();
+		$st['tool'] = (string) $tool;
 		return self::card_walk( $input, $st, 0, '' );
 	}
 
@@ -1716,7 +1722,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 			$out = array();
 			foreach ( $value as $k => $item ) {
 				$name = is_string( $k ) ? self::visible( $k, $st ) : $k;
-				if ( is_string( $k ) && self::card_secret( $k ) && is_scalar( $item ) && ! is_bool( $item ) && '' !== (string) $item && ! self::names_a_setting( $k, $item, $value ) ) {
+				if ( is_string( $k ) && self::card_secret( $k ) && is_scalar( $item ) && ! is_bool( $item ) && '' !== (string) $item && ! self::names_a_setting( $k, $item, $value, (string) ( $st['tool'] ?? '' ) ) ) {
 					$out[ $name ] = sprintf( '%s (oculto: %d caracteres)', self::MASK, strlen( (string) $item ) );
 					$st['hidden']++;
 				} else {
