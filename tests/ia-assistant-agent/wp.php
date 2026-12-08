@@ -65,7 +65,7 @@ function do_action( $hook, ...$args ) { foreach ( $GLOBALS['hooks'][ $hook ] ?? 
 function is_wp_error( $v ) { return $v instanceof WP_Error; }
 function is_multisite() { return ! empty( $GLOBALS['multisite'] ); }
 function get_option( $k, $d = false ) { return array_key_exists( $k, $GLOBALS['options'] ) ? $GLOBALS['options'][ $k ] : $d; }
-function update_option( $k, $v, $autoload = null ) { $GLOBALS['options'][ $k ] = $v; $GLOBALS['autoload'][ $k ] = $autoload; return true; }
+function update_option( $k, $v, $autoload = null ) { if ( isset( $GLOBALS['fail_option'][ $k ] ) ) return false; $GLOBALS['options'][ $k ] = $v; $GLOBALS['autoload'][ $k ] = $autoload; return true; }
 function get_site_option( $k, $d = false ) { return $d; }
 function wp_parse_args( $a, $d = array() ) { return array_merge( $d, (array) $a ); }
 function sanitize_key( $k ) { return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $k ) ); }
