@@ -566,6 +566,7 @@ jobs:
           php tests/seo-settings-abilities.php
           php tests/seo-redirections-abilities.php
           php tests/seo-schema-templates.php
+          php tests/seo-post-not-service.php
           php tests/seo-feed.php
           php tests/seo-template-sanitize.php
           php tests/seo-video.php

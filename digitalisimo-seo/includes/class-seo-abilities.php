@@ -128,7 +128,7 @@ class Digitalisimo_Integrations_SEO_Abilities {
 			'social'           => array( 'title' => $m( 'social_title' ), 'description' => $m( 'social_description' ), 'image' => $m( 'social_image' ) ),
 			'breadcrumb_title' => $m( 'breadcrumb_title' ),
 			'primary_term'     => $primary ? array( 'taxonomy' => $taxonomy, 'id' => (int) $primary->term_id, 'name' => $primary->name ) : null,
-			'schema_type'      => Digitalisimo_Integrations_Schema_Graph::chosen_type( $post->ID ) ?: Digitalisimo_Integrations_Schema_Graph::entity_type( $post ),
+			'schema_type'      => Digitalisimo_Integrations_Schema_Graph::effective_choice( $post ) ?: Digitalisimo_Integrations_Schema_Graph::entity_type( $post ),
 			'score'            => '' === $score ? null : (int) $score,
 		) + ( class_exists( 'Digitalisimo_Integrations_SEO_Clusters' ) ? Digitalisimo_Integrations_SEO_Clusters::read( $post ) : array() );
 	}

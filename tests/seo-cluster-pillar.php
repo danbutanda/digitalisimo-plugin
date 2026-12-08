@@ -102,7 +102,7 @@ class Digitalisimo_Integrations_SEO_Resolver { public static function option( $k
 class Digitalisimo_Integrations_SEO_Suite { public static function snippet_for( $post ) { return array( 'title' => $post->post_title, 'description' => '' ); } public static function breadcrumbs_for( $post ) { return Digitalisimo_Integrations_Breadcrumbs::for_post( $post ); } }
 class Digitalisimo_Integrations_SEO_Variables { public static function primary_term( $id, $tax ) { return null; } }
 class Digitalisimo_Integrations_Content_Analysis { const SCORE = 'digitalisimo_seo_score'; }
-class Digitalisimo_Integrations_Schema_Graph { public static function chosen_type( $id ) { return ''; } public static function entity_type( $post ) { return 'WebPage'; } }
+class Digitalisimo_Integrations_Schema_Graph { public static function chosen_type( $id ) { return ''; } public static function effective_choice( $post ) { return ''; } public static function entity_type( $post ) { return 'WebPage'; } }
 require __DIR__ . '/../digitalisimo-seo/includes/class-settings.php';
 require __DIR__ . '/../digitalisimo-seo/includes/class-breadcrumbs.php';
 require __DIR__ . '/../digitalisimo-seo/includes/class-seo-abilities.php';

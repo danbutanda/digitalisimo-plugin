@@ -176,6 +176,8 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 		foreach ( array_keys( self::FIELDS ) as $field ) $current[ $field ] = (string) get_post_meta( $post->ID, 'digitalisimo_seo_' . $field, true );
 		$changes = self::changes( $current, $input );
 		foreach ( $changes as $field => $pair ) self::write( $post->ID, $field, $pair[1] );
+		// Un tipo de schema pedido por aquí es una elección a mano, como en el editor.
+		if ( isset( $changes['schema_type'] ) && method_exists( 'Digitalisimo_Integrations_SEO_Suite', 'mark_schema_choice' ) ) Digitalisimo_Integrations_SEO_Suite::mark_schema_choice( $post->ID, $changes['schema_type'][1] );
 		$absent = array();
 		foreach ( $cluster as $field => $pair ) {
 			if ( ! metadata_exists( 'post', $post->ID, self::CLUSTER[ $field ] ) ) $absent[] = $field;

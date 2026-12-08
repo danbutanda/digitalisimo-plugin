@@ -481,9 +481,21 @@ class Digitalisimo_Integrations_Schema_Graph {
 		return $types[ $raw ] ?? '';
 	}
 
+	/**
+	 * La elección del editor que cuenta. En una entrada del blog un Service sólo vale si se eligió a mano para esa
+	 * entrada (meta schema_type_explicit, que ponen el editor y update-post-seo); uno importado de otro plugin o
+	 * heredado no convierte una noticia en un servicio de la organización (prueba de aceptación, 8-dic).
+	 */
+	public static function effective_choice( $post ) {
+		$chosen = self::chosen_type( $post->ID );
+		if ( 'Service' === $chosen && self::is_blog_post( $post ) && '1' !== (string) get_post_meta( $post->ID, Digitalisimo_Integrations_SEO_Suite::P . 'schema_type_explicit', true ) ) return '';
+		return $chosen;
+	}
+	private static function is_blog_post( $post ) { return 'post' === ( $post->post_type ?? '' ); }
+
 	/** Tipo de entidad del contenido según el editor y el tipo de publicación. */
 	public static function entity_type( $post ) {
-		$chosen = self::chosen_type( $post->ID );
+		$chosen = self::effective_choice( $post );
 		$woo    = 'product' === $post->post_type && function_exists( 'wc_get_product' );
 		// El tipo real de WooCommerce prevalece sobre una selección antigua del editor.
 		if ( 'product' === $post->post_type ) return $woo && self::o( 'seo_schema_unify', 1 ) ? 'Product' : '';
@@ -492,6 +504,7 @@ class Digitalisimo_Integrations_Schema_Graph {
 		$template = '' === $chosen ? self::template_for( $post ) : null;
 		if ( $template ) return $template['type'];
 		// Sin elección en el editor manda el tipo por defecto de su tipo de contenido (RM8); «none» no publica entidad.
+		// Las entradas nunca son Service por defecto: type_default() lo descarta.
 		$default = '' === $chosen ? self::type_default( $post->post_type ) : '';
 		if ( 'none' === $default ) return '';
 		if ( '' !== $default ) return $default;
@@ -506,15 +519,17 @@ class Digitalisimo_Integrations_Schema_Graph {
 		$out = array();
 		foreach ( is_array( $value ) ? $value : array() as $type => $choice ) {
 			$type = sanitize_key( $type );
-			if ( '' !== $type && '' !== $choice && array_key_exists( (string) $choice, self::type_default_choices() ) ) $out[ $type ] = (string) $choice;
+			if ( '' !== $type && '' !== $choice && array_key_exists( (string) $choice, self::type_default_choices() ) && ! self::service_for_posts( $type, $choice ) ) $out[ $type ] = (string) $choice;
 		}
 		return array_slice( $out, 0, 50, true );
 	}
 	public static function type_default( $post_type ) {
 		$defaults = self::o( 'seo_schema_type_defaults', array() );
 		$value    = is_array( $defaults ) ? (string) ( $defaults[ $post_type ] ?? '' ) : '';
-		return array_key_exists( $value, self::type_default_choices() ) ? $value : '';
+		return array_key_exists( $value, self::type_default_choices() ) && ! self::service_for_posts( $post_type, $value ) ? $value : '';
 	}
+	/** Service no es una entidad por defecto válida para todas las entradas del blog: cada una es un artículo. */
+	public static function service_for_posts( $post_type, $choice ) { return 'post' === (string) $post_type && 'Service' === (string) $choice; }
 	/* ------------------------------------------------------------------ */
 	/* Plantillas con condiciones (RM8).                                    */
 	/* ------------------------------------------------------------------ */
@@ -579,7 +594,7 @@ class Digitalisimo_Integrations_Schema_Graph {
 
 	/** Primera plantilla que coincide con el contenido, o null. La elección del editor siempre gana. */
 	public static function template_for( $post ) {
-		if ( ! $post || 'product' === $post->post_type || '' !== self::chosen_type( $post->ID ) ) return null;
+		if ( ! $post || 'product' === $post->post_type || '' !== self::effective_choice( $post ) ) return null;
 		if ( array_key_exists( $post->ID, self::$template_cache ) ) return self::$template_cache[ $post->ID ];
 		$templates = self::o( 'seo_schema_templates', array() );
 		$found     = null;
@@ -590,7 +605,11 @@ class Digitalisimo_Integrations_Schema_Graph {
 				$assigned = get_the_terms( $post->ID, $template['taxonomy'] );
 				$terms    = is_array( $assigned ) ? wp_list_pluck( $assigned, 'slug' ) : array();
 			}
-			if ( self::template_matches( $template, $post->post_type, $post->ID, $terms ) ) { $found = $template; break; }
+			if ( ! self::template_matches( $template, $post->post_type, $post->ID, $terms ) ) continue;
+			// Un Service para todas las entradas no es señal de servicio: hace falta una categoría o los IDs concretos.
+			if ( 'Service' === $template['type'] && self::is_blog_post( $post ) && empty( $template['terms'] ) && empty( $template['include'] ) ) continue;
+			$found = $template;
+			break;
 		}
 		return self::$template_cache[ $post->ID ] = $found;
 	}
