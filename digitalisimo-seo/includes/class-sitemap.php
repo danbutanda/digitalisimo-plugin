@@ -17,6 +17,10 @@ class Digitalisimo_Integrations_Sitemap {
 		add_filter( 'robots_txt', array( __CLASS__, 'robots' ), 99, 2 );
 		add_action( 'wp_head', array( __CLASS__, 'news_robots' ), 1 );
 		add_shortcode( 'digitalisimo_sitemap', array( __CLASS__, 'html_shortcode' ) );
+		// La caché de «¿hay vídeos?» se olvida al guardar o borrar contenidos y al cambiar su meta de vídeo.
+		add_action( 'save_post', array( __CLASS__, 'forget_videos' ) );
+		add_action( 'deleted_post', array( __CLASS__, 'forget_videos' ) );
+		foreach ( array( 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ) as $hook ) add_action( $hook, array( __CLASS__, 'video_meta_changed' ), 10, 3 );
 	}
 
 	public static function enabled() {
@@ -253,9 +257,15 @@ class Digitalisimo_Integrations_Sitemap {
 
 	public static function video_enabled() { return self::enabled() && (bool) Digitalisimo_Integrations_SEO_Resolver::option( 'seo_sitemap_video_enabled', 0 ); }
 
-	/** @var array Por sitio: ¿hay al menos un vídeo publicable? (se calcula una vez por petición). */
+	/** @var array Por sitio: ¿hay al menos un vídeo publicable? (en memoria durante la petición). */
 	private static $video_cache = array();
+	/** Caché persistente de video_listed() ('1' o '0'), por sitio; se olvida con forget_videos(). */
+	const VIDEO_LISTED = 'digitalisimo_seo_video_listed';
 	public static function reset_video_cache() { self::$video_cache = array(); }
+	public static function forget_videos( $post_id = 0 ) { self::reset_video_cache(); delete_transient( self::VIDEO_LISTED ); }
+	public static function video_meta_changed( $meta_id, $post_id, $meta_key ) {
+		if ( class_exists( 'Digitalisimo_Integrations_Video' ) && Digitalisimo_Integrations_Video::META === $meta_key ) self::forget_videos( $post_id );
+	}
 
 	/**
 	 * Se declara en robots.txt y en el índice sólo con un vídeo publicable (prueba de aceptación del 8-dic: se anunciaba
@@ -265,6 +275,8 @@ class Digitalisimo_Integrations_Sitemap {
 		if ( ! self::video_enabled() ) return false;
 		$blog = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0;
 		if ( isset( self::$video_cache[ $blog ] ) ) return self::$video_cache[ $blog ];
+		$saved = get_transient( self::VIDEO_LISTED );
+		if ( '1' === $saved || '0' === $saved ) return self::$video_cache[ $blog ] = '1' === $saved;
 		$found = false;
 		foreach ( self::video_types() as $type ) {
 			// Pocas filas: basta una entrada completa; las incompletas son raras (la meta sólo se guarda con datos).
@@ -272,6 +284,7 @@ class Digitalisimo_Integrations_Sitemap {
 				if ( '' !== self::video_entry( get_post_meta( $post_id, Digitalisimo_Integrations_Video::META, true ) ) && get_permalink( $post_id ) ) { $found = true; break 2; }
 			}
 		}
+		set_transient( self::VIDEO_LISTED, $found ? '1' : '0', 12 * 3600 ); // 12 h como red de seguridad.
 		return self::$video_cache[ $blog ] = $found;
 	}
 

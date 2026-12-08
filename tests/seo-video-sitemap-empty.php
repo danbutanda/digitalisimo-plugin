@@ -28,6 +28,10 @@ function untrailingslashit( $text ) { return rtrim( $text, '/' ); }
 function esc_xml( $text ) { return htmlspecialchars( $text, ENT_XML1 | ENT_QUOTES, 'UTF-8' ); }
 function wp_strip_all_tags( $text ) { return trim( strip_tags( (string) $text ) ); }
 function apply_filters( $hook, $value, ...$args ) { return $value; }
+$GLOBALS['transients'] = array();
+function get_transient( $k ) { return array_key_exists( $k, $GLOBALS['transients'] ) ? $GLOBALS['transients'][ $k ] : false; }
+function set_transient( $k, $v, $t = 0 ) { $GLOBALS['transients'][ $k ] = $v; return true; }
+function delete_transient( $k ) { unset( $GLOBALS['transients'][ $k ] ); return true; }
 class Digitalisimo_Integrations_SEO_Resolver { public static function option( $key, $default = null ) { return $GLOBALS['opts'][ $key ] ?? $default; } public static function foreign_seo() { return ''; } }
 class Digitalisimo_Integrations_SEO_Suite { public static function sitemap_posts( $types ) { return $types; } public static function sitemap_query( $args, $type ) { return $args; } }
 class Digitalisimo_Integrations_Video { const META = 'digitalisimo_seo_video'; }
@@ -37,7 +41,7 @@ $fails = 0;
 function check( $ok, $message ) { global $fails; if ( $ok ) { echo "OK: {$message}\n"; return; } $fails++; echo "FALLA: {$message}\n"; }
 $index = function() use ( $s ) { ob_start(); $s::index_xml(); return ob_get_clean(); };
 $video = function() use ( $s ) { ob_start(); $s::video_xml(); return ob_get_clean(); };
-$reset = function() use ( $s ) { if ( method_exists( $s, 'reset_video_cache' ) ) $s::reset_video_cache(); };
+$reset = function() use ( $s ) { if ( method_exists( $s, 'forget_videos' ) ) $s::forget_videos(); elseif ( method_exists( $s, 'reset_video_cache' ) ) $s::reset_video_cache(); };
 
 // 1. Sitemap de vídeo encendido, pero ningún contenido con vídeo publicable (uno con datos incompletos).
 $GLOBALS['meta'][20][ Digitalisimo_Integrations_Video::META ] = array( 'name' => 'Sin miniatura', 'description' => 'x', 'embedUrl' => 'https://player.example.test/1' );
@@ -62,6 +66,27 @@ $s::robots( "User-agent: *\n", true );
 $first = $GLOBALS['queries'];
 $s::robots( "User-agent: *\n", true );
 check( $first > 0 && $first === $GLOBALS['queries'], 'la comprobación de vídeos no se repite en la misma petición' );
+
+// 3b. Revisión: la comprobación se guarda entre peticiones (transient) y se olvida al cambiar contenidos o vídeos.
+check( method_exists( $s, 'forget_videos' ) && method_exists( $s, 'video_meta_changed' ), 'hay invalidación al guardar o borrar contenidos y la meta de vídeo' );
+if ( method_exists( $s, 'reset_video_cache' ) ) $s::reset_video_cache(); // Otra petición: sin la caché en memoria.
+$GLOBALS['queries'] = 0;
+$s::robots( "User-agent: *\n", true );
+check( 0 === $GLOBALS['queries'], 'en otra petición se lee de la caché persistente, sin consultas' );
+if ( method_exists( $s, 'video_meta_changed' ) ) {
+	$s::video_meta_changed( 1, 21, 'otra_meta' );
+	if ( method_exists( $s, 'reset_video_cache' ) ) $s::reset_video_cache();
+	$s::robots( "User-agent: *\n", true );
+	check( 0 === $GLOBALS['queries'], 'otra meta no invalida la caché' );
+	unset( $GLOBALS['meta'][21] );
+	$s::video_meta_changed( array( 3 ), 21, Digitalisimo_Integrations_Video::META );
+	if ( method_exists( $s, 'reset_video_cache' ) ) $s::reset_video_cache();
+	check( false === strpos( $s::robots( "User-agent: *\n", true ), 'video-sitemap' ), 'borrar la meta de vídeo invalida la caché y deja de declararse' );
+	$GLOBALS['meta'][21][ Digitalisimo_Integrations_Video::META ] = array( 'name' => 'Demo', 'description' => 'Un vídeo real.', 'thumbnailUrl' => 'https://individual.test/wp-content/uploads/v.jpg', 'contentUrl' => 'https://individual.test/wp-content/uploads/v.mp4', 'uploadDate' => '2026-11-01' );
+	$s::forget_videos( 21 );
+	if ( method_exists( $s, 'reset_video_cache' ) ) $s::reset_video_cache();
+	check( false !== strpos( $s::robots( "User-agent: *\n", true ), 'video-sitemap' ), 'guardar un contenido invalida la caché' );
+}
 
 // 4. Apagado: ni robots ni índice, como antes.
 $reset();
