@@ -488,10 +488,46 @@ class Digitalisimo_Integrations_Schema_Graph {
 	 */
 	public static function effective_choice( $post ) {
 		$chosen = self::chosen_type( $post->ID );
-		if ( 'Service' === $chosen && self::is_blog_post( $post ) && '1' !== (string) get_post_meta( $post->ID, Digitalisimo_Integrations_SEO_Suite::P . 'schema_type_explicit', true ) ) return '';
+		if ( 'Service' === $chosen && self::is_blog_post( $post ) && '1' !== (string) get_post_meta( $post->ID, Digitalisimo_Integrations_SEO_Suite::P . self::EXPLICIT_META, true ) ) return '';
 		return $chosen;
 	}
 	private static function is_blog_post( $post ) { return 'post' === ( $post->post_type ?? '' ); }
+
+	/** Meta (sin prefijo) que marca el tipo de schema como elegido a mano. */
+	const EXPLICIT_META = 'schema_type_explicit';
+
+	/**
+	 * Qué escribir cuando el editor o update-post-seo eligen un tipo: se compara con lo EFECTIVO, no con la meta cruda
+	 * (revisión del 8-dic). Igual a lo efectivo → null y no se escribe nada (un Service heredado sin marca sigue en la
+	 * base aunque se guarde «Automático»: sin migración). Distinto → el tipo y la marca: con tipo, explícita ('1');
+	 * «Automático», sin marca ('').
+	 *
+	 * @return array{type:string,explicit:string}|null
+	 */
+	public static function choice_change( $post, $new ) {
+		$new = (string) $new;
+		if ( strtolower( $new ) === strtolower( self::effective_choice( $post ) ) ) return null;
+		return array( 'type' => $new, 'explicit' => '' === $new ? '' : '1' );
+	}
+
+	/** Escribe el tipo y la marca tal cual ('' borra la meta). La usan el editor y revert-post-seo. */
+	public static function write_choice( $post_id, $type, $explicit ) {
+		$P = Digitalisimo_Integrations_SEO_Suite::P;
+		if ( '' === (string) $type ) delete_post_meta( $post_id, $P . 'schema_type' ); else update_post_meta( $post_id, $P . 'schema_type', (string) $type );
+		self::write_explicit( $post_id, $explicit );
+	}
+	public static function write_explicit( $post_id, $explicit ) {
+		$key = Digitalisimo_Integrations_SEO_Suite::P . self::EXPLICIT_META;
+		if ( '1' === (string) $explicit ) update_post_meta( $post_id, $key, '1' ); else delete_post_meta( $post_id, $key );
+	}
+
+	/** El selector del editor: sólo escribe si cambia lo efectivo. Devuelve si escribió. */
+	public static function apply_choice( $post, $new ) {
+		$change = self::choice_change( $post, $new );
+		if ( ! $change ) return false;
+		self::write_choice( $post->ID, $change['type'], $change['explicit'] );
+		return true;
+	}
 
 	/** Tipo de entidad del contenido según el editor y el tipo de publicación. */
 	public static function entity_type( $post ) {

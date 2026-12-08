@@ -681,12 +681,12 @@ class Digitalisimo_Integrations_SEO_Suite {
 			}
 		}
 		foreach ( array( 'max_snippet', 'max_video_preview' ) as $key ) if ( isset( $_POST[ 'digitalisimo_native_' . $key ] ) ) update_post_meta( $id, self::P . $key, self::sanitize_robots_number( wp_unslash( $_POST[ 'digitalisimo_native_' . $key ] ) ) );
-		$schema_type = sanitize_text_field( wp_unslash( $_POST['digitalisimo_native_schema_type'] ?? '' ) );
-		$schema_type = in_array( $schema_type, array( '', 'Article', 'WebPage', 'FAQPage', 'Service', 'Product', 'LocalBusiness', 'Person' ), true ) ? $schema_type : '';
-		$schema_old  = (string) get_post_meta( $id, self::P . 'schema_type', true );
-		update_post_meta( $id, self::P . 'schema_type', $schema_type );
-		// Sólo un cambio hecho aquí es una elección a mano; guardar sin tocar el selector no vuelve explícito lo importado.
-		if ( strtolower( $schema_type ) !== strtolower( $schema_old ) ) self::mark_schema_choice( $id, $schema_type );
+		if ( isset( $_POST['digitalisimo_native_schema_type'] ) && ( $schema_post = get_post( $id ) ) ) {
+			$schema_type = sanitize_text_field( wp_unslash( $_POST['digitalisimo_native_schema_type'] ) );
+			$schema_type = in_array( $schema_type, array( '', 'Article', 'WebPage', 'FAQPage', 'Service', 'Product', 'LocalBusiness', 'Person' ), true ) ? $schema_type : '';
+			// Contra lo efectivo (lo que muestra el selector): sólo se escribe lo que la persona cambió, y con marca explícita.
+			Digitalisimo_Integrations_Schema_Graph::apply_choice( $schema_post, $schema_type );
+		}
 		$json = trim( wp_unslash( $_POST['digitalisimo_native_schema_custom'] ?? '' ) );
 		update_post_meta( $id, self::P . 'schema_custom', json_decode( $json, true ) ? wp_json_encode( json_decode( $json, true ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) : '' );
 		$slug = sanitize_title( wp_unslash( $_POST['digitalisimo_native_slug'] ?? '' ) );
@@ -1016,11 +1016,6 @@ class Digitalisimo_Integrations_SEO_Suite {
 		return $robots;
 	}
 	/** '' (sin límite publicado) o un entero desde -1 (-1 = sin límite explícito). */
-	/** Marca el tipo de schema como elegido a mano (Schema_Graph::effective_choice); vacío quita la marca. */
-	public static function mark_schema_choice( $post_id, $schema_type ) {
-		if ( '' === (string) $schema_type ) delete_post_meta( $post_id, self::P . 'schema_type_explicit' );
-		else update_post_meta( $post_id, self::P . 'schema_type_explicit', '1' );
-	}
 	public static function sanitize_robots_number( $value ) { $value = trim( is_scalar( $value ) ? (string) $value : '' ); return '' === $value || ! preg_match( '/^-?\d+$/', $value ) ? '' : (string) max( -1, min( 100000, (int) $value ) ); }
 	/** Archivos de autor o por fecha desactivados: 301 a la portada. */
 	public static function archive_redirect() { if ( Digitalisimo_Integrations_SEO_Resolver::foreign_seo() ) return; if ( ( is_author() && self::o( 'seo_disable_author_archives' ) ) || ( is_date() && self::o( 'seo_disable_date_archives' ) ) ) { wp_safe_redirect( home_url( '/' ), 301 ); exit; } }

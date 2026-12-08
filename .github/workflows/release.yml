@@ -593,6 +593,7 @@ jobs:
           php tests/seo-redirections-count.php
           php tests/seo-schema-templates.php
           php tests/seo-post-not-service.php
+          php tests/seo-schema-choice-write.php
           php tests/seo-og-image-fallback.php
           php tests/seo-feed.php
           php tests/seo-template-sanitize.php
