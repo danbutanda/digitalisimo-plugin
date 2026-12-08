@@ -100,9 +100,10 @@ class Digitalisimo_Integrations_Brand_Check {
 	/**
 	 * Imagen para compartir una página (og:image y twitter:image). Prueba de aceptación del 8-dic: en un sitio sin imagen
 	 * social por defecto las páginas internas salían sin og:image. Orden: la imagen social del contenido, su imagen
-	 * destacada, la primera imagen razonable de su contenido, la imagen social por defecto, el logo SEO y el logo del
-	 * tema (si no se comprobó roto ni es de demo). Sin contenido (archivos, búsqueda) empieza en la imagen por defecto.
-	 * Nada hace peticiones: sólo lee metas, el contenido y la comprobación guardada.
+	 * destacada, la imagen social por defecto configurada, la primera imagen razonable de su contenido (nunca de una
+	 * entrada con contraseña), el logo SEO y el logo del tema (si no se comprobó roto ni es de demo). Sin contenido
+	 * (archivos, búsqueda) empieza en la imagen por defecto. Nada hace peticiones: sólo lee metas, el contenido y la
+	 * comprobación guardada.
 	 */
 	public static function page_image( $post_id = 0 ) {
 		$post_id = (int) $post_id;
@@ -111,11 +112,15 @@ class Digitalisimo_Integrations_Brand_Check {
 			if ( '' !== $own ) return $own;
 			$thumb = function_exists( 'get_the_post_thumbnail_url' ) ? (string) get_the_post_thumbnail_url( $post_id, 'full' ) : '';
 			if ( '' !== $thumb ) return $thumb;
-			$content = function_exists( 'get_post_field' ) ? (string) get_post_field( 'post_content', $post_id, 'raw' ) : '';
-			$inside  = self::content_image( $content );
+		}
+		$default = self::url( 'image' );
+		if ( '' !== $default ) return $default;
+		if ( $post_id > 0 && function_exists( 'get_post_field' ) && '' === (string) get_post_field( 'post_password', $post_id, 'raw' ) ) {
+			$inside = self::content_image( (string) get_post_field( 'post_content', $post_id, 'raw' ) );
 			if ( '' !== $inside ) return $inside;
 		}
-		foreach ( array( self::url( 'image' ), self::url( 'logo' ) ) as $url ) if ( '' !== $url ) return $url;
+		$logo = self::url( 'logo' );
+		if ( '' !== $logo ) return $logo;
 		$theme = self::attachment_url( (int) get_theme_mod( 'custom_logo' ) );
 		$state = self::state();
 		return '' !== $theme && ! self::looks_demo( $theme ) && ! self::bad( $state['urls'][ $theme ] ?? null ) ? $theme : '';
@@ -127,12 +132,14 @@ class Digitalisimo_Integrations_Brand_Check {
 	const MIN_SOCIAL = 200;
 
 	/**
-	 * Primera imagen razonable del contenido (las 8 primeras se miran): de la biblioteca (clase wp-image-ID) o del mismo
-	 * sitio, JPG, PNG o WebP, sin tamaño declarado menor de 200 px y sin nombre de icono, emoji o demo. '' si no hay.
+	 * Primera imagen razonable del contenido (las 8 primeras se miran, fuera de comentarios HTML): de la biblioteca
+	 * (clase wp-image-ID) o del mismo host que el sitio (con o sin www; ni subdominios ni el dominio padre), JPG, PNG o
+	 * WebP, sin tamaño declarado menor de 200 px y sin nombre de icono, emoji o demo. '' si no hay.
 	 */
 	public static function content_image( $html ) {
 		$html = (string) $html;
 		if ( '' === $html || false === stripos( $html, '<img' ) ) return '';
+		$html = (string) preg_replace( '/<!--.*?(?:-->|$)/s', '', $html );
 		if ( ! preg_match_all( '/<img\b[^>]*>/i', $html, $tags ) ) return '';
 		$home = self::host( home_url( '/' ) );
 		foreach ( array_slice( $tags[0], 0, 8 ) as $tag ) {
@@ -147,7 +154,8 @@ class Digitalisimo_Integrations_Brand_Check {
 			if ( ! preg_match( '#^https?://#i', $url ) ) continue;
 			$path = (string) wp_parse_url( $url, PHP_URL_PATH );
 			if ( ! preg_match( '/\.(?:jpe?g|png|webp)$/i', $path ) || preg_match( self::NOT_SOCIAL, basename( $path ) ) || self::looks_demo( $url ) ) continue;
-			if ( ! self::same_site( self::host( $url ), $home ) ) continue;
+			// Más estricto que same_site() (que admite el CDN propio para las imágenes de marca): sólo este host.
+			if ( '' === $home || self::host( $url ) !== $home ) continue;
 			return $url;
 		}
 		return '';

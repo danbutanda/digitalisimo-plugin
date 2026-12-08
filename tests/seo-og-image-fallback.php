@@ -70,7 +70,7 @@ function wp_list_pluck( $list, $field ) { return array_map( function( $r ) use (
 function wp_strip_all_tags( $v ) { return trim( strip_tags( (string) $v ) ); }
 function get_post_meta( $id, $key, $single = true ) { return $GLOBALS['meta'][ $key ] ?? ''; }
 function get_the_post_thumbnail_url( $id, $size ) { return $GLOBALS['thumb'][ $id ] ?? false; }
-function get_post_field( $field, $id, $context = 'display' ) { return $GLOBALS['content'][ $id ] ?? ''; }
+function get_post_field( $field, $id, $context = 'display' ) { return 'post_password' === $field ? ( $GLOBALS['password'][ $id ] ?? '' ) : ( $GLOBALS['content'][ $id ] ?? '' ); }
 function get_locale() { return 'es_MX'; }
 function is_singular( $type = '' ) { return true; }
 function get_bloginfo( $key = '' ) { return 'Cliente Ejemplo'; }
@@ -112,6 +112,23 @@ $GLOBALS['meta'] = array();
 // La imagen social por defecto va antes que el logo.
 $GLOBALS['settings']['seo_default_image'] = 'https://cliente-ejemplo.test/wp-content/uploads/2026/01/social-1200x630.png';
 check( $GLOBALS['settings']['seo_default_image'] === og( 7 ), 'con imagen social por defecto se usa ésa antes que el logo' );
+
+// Revisión: la imagen por defecto configurada gana a la primera del contenido.
+check( $GLOBALS['settings']['seo_default_image'] === og( 8 ), 'la imagen social por defecto va antes que la primera imagen del contenido: «' . og( 8 ) . '»' );
+$GLOBALS['settings']['seo_default_image'] = '';
+
+// Revisión: nada del contenido de una entrada con contraseña ni de un comentario HTML.
+$GLOBALS['password'][8] = 'secreta';
+check( $logo === og( 8 ), 'una entrada con contraseña no comparte imágenes de su contenido: «' . og( 8 ) . '»' );
+unset( $GLOBALS['password'][8] );
+$GLOBALS['content'][11] = '<!-- <img src="https://cliente-ejemplo.test/wp-content/uploads/2026/01/borrador-oculto.jpg"> --><p>Texto</p>';
+check( $logo === og( 11 ), 'una imagen dentro de un comentario HTML no cuenta: «' . og( 11 ) . '»' );
+
+// Revisión: sólo el mismo host (con o sin www), nunca un subdominio ni el dominio padre.
+$GLOBALS['content'][12] = '<img src="https://otro.cliente-ejemplo.test/wp-content/uploads/2026/01/ajena.jpg">';
+check( $logo === og( 12 ), 'una imagen de un subdominio no se toma: «' . og( 12 ) . '»' );
+$GLOBALS['content'][13] = '<img src="https://www.cliente-ejemplo.test/wp-content/uploads/2026/01/con-www.jpg">';
+check( 'https://www.cliente-ejemplo.test/wp-content/uploads/2026/01/con-www.jpg' === og( 13 ), 'el mismo host con www sí: «' . og( 13 ) . '»' );
 
 // Sin imágenes de SEO: el logo del tema, salvo que sea de demo.
 $GLOBALS['settings'] = array( 'seo_twitter_enabled' => 1 );
