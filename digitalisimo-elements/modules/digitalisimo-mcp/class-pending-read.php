@@ -25,10 +25,16 @@ defined( 'ABSPATH' ) || exit;
  * Qué hace (envoltorio de su `execute_callback` con `wp_register_ability_args`, y el proxy del editor por su ruta REST):
  * - `get-page-structure`: mientras corre, si la persona tiene un autoguardado más nuevo de esa entrada (la misma regla
  *   de las que escriben, `Utils::get_post_autosave()`), la `_elementor_data` de la entrada se lee del autoguardado
- *   (filtro `get_post_metadata` sólo para esa entrada y esa clave). La respuesta añade `pending_changes: true`.
+ *   (filtro `get_post_metadata` sólo para esa entrada y esa clave). La respuesta añade `pending_changes: true` y
+ *   `pending_note`, un texto corto en español para el modelo (en una publicada o privada, que lo que ven los
+ *   visitantes es la versión publicada y que se publica con `publish-document`; en un borrador con un autoguardado
+ *   más nuevo, que la lectura es ese autoguardado). Los dos caben en los 600 bytes que el recorte del Asistente
+ *   (`Digitalisimo_AI_Assistant_Tools::tree_data()` de IA Tools) conserva junto al árbol.
  *   Sin autoguardado más nuevo (un borrador, una publicada sin cambios del MCP) nada cambia.
  * - `build-composition`: si el cambio quedó en el autoguardado, `version` es la del autoguardado, como la de
- *   `manage-elements`.
+ *   `manage-elements`. Sólo por el envoltorio registrado (MCP, Asistente, Abilities API): por el proxy del editor
+ *   (`execute_guarded()` directo, sin `execute_callback`) la `version` de `build-composition` no se corrige; la
+ *   lectura de `get-page-structure` sí.
  */
 final class Pending_Read {
 	const READ      = 'elementor/get-page-structure';
@@ -41,8 +47,17 @@ final class Pending_Read {
 	const FLAG        = 'pending_changes';
 	const FLAG_SCHEMA = array(
 		'type'        => 'boolean',
-		'description' => 'Present (true) when the tree includes changes not live yet: your autosave of this published page, which build-composition and manage-elements edit and publish-document publishes. Element ids they return are in this tree.',
+		'description' => 'Present (true) when the tree was read from your autosave of this post because it is newer than the saved post: a published or private page with changes from build-composition or manage-elements that are not live yet, or a draft with a newer autosave. build-composition and manage-elements edit this same tree, so the element ids they return are in it; publish-document publishes it.',
 	);
+	const NOTE_KEY    = 'pending_note';
+	const NOTE_SCHEMA = array(
+		'type'        => 'string',
+		'description' => 'Present with pending_changes: a short note (Spanish) on what the tree shows and how to publish it.',
+	);
+	/** El texto para el modelo cuando la entrada está publicada o privada. */
+	const NOTE_LIVE   = 'Esto incluye cambios guardados que todavía no están publicados; lo que ven los visitantes es la versión publicada. Para que se vean, publícalos con publish-document.';
+	/** Y cuando es un borrador (u otro estado) con un autoguardado más nuevo. */
+	const NOTE_DRAFT  = 'Esto es el autoguardado más reciente de este borrador, más nuevo que lo guardado en él; build-composition y manage-elements editan esta misma versión.';
 
 	/** @var bool */
 	private static $initialized = false;
@@ -72,7 +87,8 @@ final class Pending_Read {
 		$inner = $args['execute_callback'];
 		if ( self::READ === $name ) {
 			if ( isset( $args['output_schema']['properties'] ) && is_array( $args['output_schema']['properties'] ) ) {
-				$args['output_schema']['properties'][ self::FLAG ] = self::FLAG_SCHEMA;
+				$args['output_schema']['properties'][ self::FLAG ]     = self::FLAG_SCHEMA;
+				$args['output_schema']['properties'][ self::NOTE_KEY ] = self::NOTE_SCHEMA;
 			}
 			$args['execute_callback'] = static function ( ...$params ) use ( $inner ) {
 				return self::read( $inner, $params );
@@ -95,7 +111,7 @@ final class Pending_Read {
 			self::close( $post_id, $autosave );
 		}
 		if ( $autosave > 0 && is_array( $result ) && isset( $result['elements'] ) ) {
-			$result[ self::FLAG ] = true;
+			$result = self::mark( $result, $post_id );
 		}
 		return $result;
 	}
@@ -137,7 +153,7 @@ final class Pending_Read {
 				// El proxy responde `{ data: <resultado>, meta }` (`Response_Builder`).
 				$data = $response->get_data();
 				if ( is_array( $data ) && isset( $data['data']['elements'] ) && is_array( $data['data'] ) ) {
-					$data['data'][ self::FLAG ] = true;
+					$data['data'] = self::mark( $data['data'], self::$proxy[1] );
 					$response->set_data( $data );
 				}
 			}
@@ -156,6 +172,14 @@ final class Pending_Read {
 			return $value;
 		}
 		return array( get_metadata( 'post', self::$swap[ $object_id ], self::META_KEY, true ) );
+	}
+
+	/** La marca y el texto para el modelo de una lectura que salió del autoguardado. */
+	private static function mark( array $result, int $post_id ): array {
+		$status                   = function_exists( 'get_post_status' ) ? (string) get_post_status( $post_id ) : '';
+		$result[ self::FLAG ]     = true;
+		$result[ self::NOTE_KEY ] = in_array( $status, array( 'publish', 'private' ), true ) ? self::NOTE_LIVE : self::NOTE_DRAFT;
+		return $result;
 	}
 
 	/** Para las pruebas: lo abierto ahora. */
@@ -217,10 +241,14 @@ final class Pending_Read {
 	}
 
 	private static function is_proxy_read( $request ): bool {
-		return is_object( $request ) && method_exists( $request, 'get_route' ) && method_exists( $request, 'get_param' )
-			&& self::PROXY_ROUTE === $request->get_route()
-			&& ( ! method_exists( $request, 'get_method' ) || 'POST' === $request->get_method() )
-			&& self::PROXY_TOOL === (string) $request->get_param( 'tool' );
+		if ( ! is_object( $request ) || ! method_exists( $request, 'get_route' ) || ! method_exists( $request, 'get_param' ) || self::PROXY_ROUTE !== $request->get_route() ) {
+			return false;
+		}
+		if ( method_exists( $request, 'get_method' ) && 'POST' !== $request->get_method() ) {
+			return false;
+		}
+		$tool = $request->get_param( 'tool' );
+		return is_string( $tool ) && self::PROXY_TOOL === $tool;
 	}
 
 	private static function post_id( $input ): int {

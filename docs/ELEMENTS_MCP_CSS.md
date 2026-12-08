@@ -288,10 +288,14 @@ La `version` de `build-composition` era la hora de la última escritura de la en
   proxy del editor por su ruta REST): mientras corre `get-page-structure`, si la persona tiene un autoguardado más nuevo
   de esa entrada (la misma regla de las que escriben), la `_elementor_data` de la entrada se lee del autoguardado
   (`get_post_metadata` sólo para esa entrada y esa clave, y sólo durante la herramienta) y la respuesta añade
-  `pending_changes: true` (declarado en el esquema de salida). `build-composition` da la `version` del autoguardado
-  donde quedó el cambio, como `manage-elements`. Sin autoguardado más nuevo nada cambia.
+  `pending_changes: true` y `pending_note`, un texto corto en español para el modelo (en una publicada: lo que ven
+  los visitantes es la versión publicada y se publica con `publish-document`; en un borrador con autoguardado más
+  nuevo, otro texto), declarados en el esquema de salida. Caben en los 600 bytes que el recorte del Asistente conserva
+  junto al árbol (`tree_data()`, comprobado en `tests/ia-assistant-estructura.php`, E5). `build-composition` da la
+  `version` del autoguardado donde quedó el cambio, como `manage-elements`, salvo por el proxy del editor (no pasa por
+  el envoltorio; ahí sólo se corrige la lectura). Sin autoguardado más nuevo nada cambia.
 - **Pruebas.** `tests/elements-mcp-pending-read.php` (la herramienta real del núcleo con dobles comprobados contra su
-  código; validate y release; falla con el código anterior: 11 de 30) y, de punta a punta,
+  código; validate y release; falla con el código anterior) y, de punta a punta,
   `tests/playground/elements-mcp-pending-read.sh` (publicada: `build-composition`, `get-page-structure`,
   `manage-elements` con `move`, `version` y `publish-document`; control en un borrador). Con el código anterior
   (`ELEMENTS_DIR` sin el archivo) falla igual que el caso real: 7 de 28 (P.5–P.7b, P.10 y P.11, «Element not found in

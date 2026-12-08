@@ -22,13 +22,19 @@
  *   autoguardado o con error, la deja como está.
  * - R5: por el proxy del editor (`/elementor/v1/mcp-proxy`, `tool: get-page-structure`) igual, y se cierra al
  *   terminar la petición o con la siguiente; otra herramienta por el proxy no cambia nada.
- * - R6: el esquema de salida declara `pending_changes`; lo que los dobles reproducen sigue así en el núcleo incluido.
+ * - R6: el esquema de salida declara `pending_changes` y `pending_note` (su descripción no se limita a una publicada);
+ *   lo que los dobles reproducen sigue así en el núcleo incluido.
+ * - R7: con la lectura del autoguardado va `pending_note`, un texto corto en español para el modelo (en una publicada:
+ *   lo que ven los visitantes es la versión publicada y se publica con publish-document; en un borrador con un
+ *   autoguardado más nuevo, otro texto), y `pending_changes` + `pending_note` caben en los 600 bytes que el recorte
+ *   del Asistente conserva junto al árbol (`Digitalisimo_AI_Assistant_Tools::tree_data()`, que lo comprueba
+ *   `tests/ia-assistant-estructura.php`, E5). Un `tool` que no es texto en el proxy no da avisos de PHP.
  *
  * Sin WordPress: dobles mínimos de ganchos con prioridad, metas (`get_metadata()` con `get_post_metadata`, como
  * `wp-includes/meta.php`), entradas y del núcleo de Elementor (`Utils::get_post_autosave()`,
  * `Utils::find_element_recursive()`, `DB::iterate_data()` y `Document::get_elements_data()` como en 4.3.5). El camino
  * real (MCP, autoguardado y publicación) se comprueba en Playground (`tests/playground/elements-mcp-pending-read.sh`).
- * Falla con el código anterior (no existe `class-pending-read.php`): R1, R4, R5 y R6.
+ * Falla con el código anterior (no existe `class-pending-read.php`): R1, R4, R5, R6 y R7.
  */
 namespace Elementor\MCP\Composer\Admin {
 	class McpSettingsController {
@@ -259,6 +265,10 @@ namespace {
 	function get_post( $id ) {
 		return $GLOBALS['pr']['posts'][ (int) $id ] ?? null;
 	}
+	function get_post_status( $id ) {
+		$post = get_post( $id );
+		return $post ? $post->post_status : false;
+	}
 	/** `get_metadata()` de `wp-includes/meta.php`: primero el filtro `get_{$type}_metadata`, luego lo guardado. */
 	function get_metadata( $type, $id, $key = '', $single = false ) {
 		$check = apply_filters( "get_{$type}_metadata", null, $id, $key, $single, $type );
@@ -368,7 +378,9 @@ namespace {
 	pr_reset();
 	( new \Elementor\Modules\Mcp\Abilities\Get_Structure_Ability() )->register();
 	$args = $GLOBALS['pr_abilities']['elementor/get-page-structure'];
-	check( isset( $args['output_schema']['properties']['elements'], $args['output_schema']['properties']['pending_changes'] ), 'R6: el esquema de salida declara elements y pending_changes' );
+	check( isset( $args['output_schema']['properties']['elements'], $args['output_schema']['properties']['pending_changes'], $args['output_schema']['properties']['pending_note'] ), 'R6: el esquema de salida declara elements, pending_changes y pending_note' );
+	$flag_desc = (string) ( $args['output_schema']['properties']['pending_changes']['description'] ?? '' );
+	check( false !== stripos( $flag_desc, 'draft' ) && false !== stripos( $flag_desc, 'published' ), 'R6: la descripción de pending_changes cubre una publicada y un borrador con autoguardado más nuevo' );
 	check( array( 'post_id' ) === ( $args['input_schema']['required'] ?? null ), 'R6: la entrada sigue exigiendo post_id' );
 
 	// R1: el caso real.
@@ -382,6 +394,17 @@ namespace {
 	$all = pr_run( 'elementor/get-page-structure', array( 'post_id' => PAGE ) );
 	check( is_array( $all ) && array( 'c0ffee1', 'a1a1a1a', 'b2b2b2b' ) === pr_ids( $all['elements'] ?? array() ), 'R1: el árbol entero es el del autoguardado' );
 	check( is_array( $all ) && true === ( $all['pending_changes'] ?? null ) && is_array( $a ) && true === ( $a['pending_changes'] ?? null ), 'R1: la respuesta lleva pending_changes: true' );
+	$note = is_array( $all ) ? (string) ( $all['pending_note'] ?? '' ) : '';
+	check( false !== strpos( $note, 'todavía no están publicados' ) && false !== strpos( $note, 'visitantes' ) && false !== strpos( $note, 'publish-document' ), 'R7: en una publicada, pending_note dice que no está publicado, qué ven los visitantes y cómo publicarlo: ' . $note );
+	$extra = is_array( $all ) ? array_diff_key( $all, array( 'elements' => 1 ) ) : array();
+	check( array( 'pending_changes', 'pending_note' ) === array_keys( $extra ) && strlen( (string) json_encode( $extra, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) <= 600, 'R7: pending_changes y pending_note caben en los 600 bytes que conserva el recorte del Asistente (' . strlen( (string) json_encode( $extra, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) . ')' );
+	// Un borrador con un autoguardado más nuevo de la persona: también se lee de él, con su propio texto.
+	pr_reset();
+	$GLOBALS['pr']['posts'][300]                    = pr_post( 300, 'revision', 'inherit', '2026-12-08 05:44:31', DRAFT, 1, DRAFT . '-autosave-v1' );
+	$GLOBALS['pr']['meta'][300]['_elementor_data'] = wp_json( array( pr_node( 'd0d0d01' ), pr_node( 'd2d2d2d' ) ) );
+	$r     = pr_run( 'elementor/get-page-structure', array( 'post_id' => DRAFT ) );
+	$dnote = is_array( $r ) ? (string) ( $r['pending_note'] ?? '' ) : '';
+	check( is_array( $r ) && array( 'd0d0d01', 'd2d2d2d' ) === pr_ids( $r['elements'] ?? array() ) && true === ( $r['pending_changes'] ?? null ) && '' !== $dnote && false === strpos( $dnote, 'visitantes' ), 'R7: un borrador con autoguardado más nuevo se lee de él, con un texto de borrador: ' . $dnote );
 
 	// R2: cuando las que escriben no usarían un autoguardado, se lee la entrada.
 	foreach ( array( 'sin autoguardado' => array(), 'con el de otra persona' => array( OTHER ), 'con uno más viejo que la entrada' => array( OLD ) ) as $what => $autos ) {
@@ -442,13 +465,16 @@ namespace {
 	check( array( 'c0ffee1', 'a1a1a1a', 'b2b2b2b' ) === pr_ids( $elements ), 'R5: por el proxy también se lee el autoguardado' );
 	$resp = new WP_REST_Response( array( 'data' => array( 'elements' => $elements ), 'meta' => array() ) );
 	$resp = apply_filters( 'rest_request_after_callbacks', $resp, array(), $req );
-	check( true === ( $resp->get_data()['data']['pending_changes'] ?? null ), 'R5: la respuesta del proxy lleva pending_changes' );
+	check( true === ( $resp->get_data()['data']['pending_changes'] ?? null ) && '' !== (string) ( $resp->get_data()['data']['pending_note'] ?? '' ), 'R5: la respuesta del proxy lleva pending_changes y pending_note' );
 	check( array( 0, 0, 0 ) === $state()['proxy'] && array() === $state()['swap'] && 0 === pr_hooked( 'get_post_metadata' ), 'R5: al terminar la petición se cierra' );
 	apply_filters( 'rest_request_before_callbacks', null, array(), $req );
 	apply_filters( 'rest_request_before_callbacks', null, array(), new Pr_Request( '/wp/v2/pages/1', array() ) );
 	check( array() === $state()['swap'] && 0 === pr_hooked( 'get_post_metadata' ), 'R5: si no llegó a cerrarse, la siguiente petición la cierra' );
 	apply_filters( 'rest_request_before_callbacks', null, array(), new Pr_Request( '/elementor/v1/mcp-proxy', array( 'tool' => 'manage-elements', 'input' => array( 'post_id' => PAGE ) ) ) );
 	check( array() === $state()['swap'] && false === strpos( (string) get_post_meta( PAGE, '_elementor_data', true ), 'b2b2b2b' ), 'R5: otra herramienta por el proxy no cambia nada' );
+	$warnings = $GLOBALS['pr_failures'];
+	apply_filters( 'rest_request_before_callbacks', null, array(), new Pr_Request( '/elementor/v1/mcp-proxy', array( 'tool' => array( 'get-page-structure' ), 'input' => array( 'post_id' => PAGE ) ) ) );
+	check( $warnings === $GLOBALS['pr_failures'] && array() === $state()['swap'], 'R7: un tool que no es texto en el proxy no da avisos ni abre nada' );
 	apply_filters( 'rest_request_after_callbacks', null, array(), null );
 
 	echo $GLOBALS['pr_failures'] ? "== {$GLOBALS['pr_failures']} fallas de {$GLOBALS['pr_checks']}\n" : "== todo bien ({$GLOBALS['pr_checks']})\n";
