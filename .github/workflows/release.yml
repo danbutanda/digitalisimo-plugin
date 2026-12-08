@@ -594,6 +594,7 @@ jobs:
           php tests/seo-feed.php
           php tests/seo-template-sanitize.php
           php tests/seo-video.php
+          php tests/seo-video-sitemap-empty.php
           php tests/seo-filter-hooks.php
           php tests/seo-url-bases.php
           php tests/seo-product-schema.php
