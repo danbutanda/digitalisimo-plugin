@@ -268,6 +268,35 @@ los casos N1–N3 de `tests/elements-mcp-settings.php` y, de punta a punta, `tes
 (T1–T10: MCP, REST, autoguardado, publicación, un autoguardado viejo y la página pública con
 `page-template-elementor_canvas`).
 
+## Lectura de los cambios pendientes (`Pending_Read`)
+
+Caso real de un Asistente (2026-12-08): sobre una página publicada, `build-composition` devolvió sus
+`root_element_ids`, `manage-elements` movió uno dentro de otro contenedor (ok) y, segundos después,
+`get-page-structure` con esos ids dio «Elemento no encontrado en este documento.»; con el id del contenedor viejo, ok.
+La `version` de `build-composition` era la hora de la última escritura de la entrada, distinta de la de
+`manage-elements`.
+
+- **Causa (núcleo 4.3.5).** Las que escriben leen el documento con `get_doc_or_auto_save( $post_id, get_current_user_id() )`
+  (el autoguardado de la persona si es más nuevo que la entrada: `Utils::get_post_autosave()`) y guardan con
+  `Document_Mutator::save_as_draft( …, true )`, que en una publicada o privada escribe en ese autoguardado
+  (`resolve_autosave_target()`); `publish-document` lo promueve. `get-page-structure` lee siempre
+  `documents->get( $post_id )->get_elements_data()`: la `_elementor_data` de la entrada. En una publicada, lo que
+  acaban de escribir no existe para la lectura hasta publicar. `build-composition` da como `version` el
+  `post_modified_gmt` de la entrada (que no cambió); `manage-elements`, el del documento guardado (el autoguardado).
+  En un borrador las que escriben guardan en la entrada y todo coincide.
+- **El arreglo** (`modules/digitalisimo-mcp/class-pending-read.php`, envoltorio de `wp_register_ability_args` y el
+  proxy del editor por su ruta REST): mientras corre `get-page-structure`, si la persona tiene un autoguardado más nuevo
+  de esa entrada (la misma regla de las que escriben), la `_elementor_data` de la entrada se lee del autoguardado
+  (`get_post_metadata` sólo para esa entrada y esa clave, y sólo durante la herramienta) y la respuesta añade
+  `pending_changes: true` (declarado en el esquema de salida). `build-composition` da la `version` del autoguardado
+  donde quedó el cambio, como `manage-elements`. Sin autoguardado más nuevo nada cambia.
+- **Pruebas.** `tests/elements-mcp-pending-read.php` (la herramienta real del núcleo con dobles comprobados contra su
+  código; validate y release; falla con el código anterior: 11 de 30) y, de punta a punta,
+  `tests/playground/elements-mcp-pending-read.sh` (publicada: `build-composition`, `get-page-structure`,
+  `manage-elements` con `move`, `version` y `publish-document`; control en un borrador). Con el código anterior
+  (`ELEMENTS_DIR` sin el archivo) falla igual que el caso real: 7 de 28 (P.5–P.7b, P.10 y P.11, «Element not found in
+  this document.»); el borrador pasa.
+
 ## Movimiento: marquesina atómica (`e-digitalisimo-marquee`) y aviso (`Motion_Hint`)
 
 Auditoría de digitalisimo.lat (2026-11-24, C1): la franja de clientes de la landing necesitaba texto que se desplaza.
