@@ -11,7 +11,8 @@ defined( 'ABSPATH' ) || exit;
  *   pide un asset del núcleo que no tiene copia en el espejo, sale sin transformar;
  * - el CSS generado (`uploads/elementor/css/*.css` y `google-fonts/`) se copia transformado a
  *   `uploads/digitalisimo-elements/…` la primera vez que una página lo pide y cada vez que el original cambia; las fuentes
- *   se copian tal cual; las copias se borran con `elementor/core/files/clear_cache`;
+ *   se copian tal cual; con `elementor/core/files/clear_cache` las copias se marcan viejas (se rehacen con la página
+ *   siguiente) y se borran las que siguen viejas desde el vaciado anterior;
  * - los fragmentos de la lista cerrada (`fragmentos.html` de reglas.json): las rutas REST con `rest_post_dispatch`, los
  *   fragmentos del carrito con `woocommerce_add_to_cart_fragments`, el Menú del carrito y las reseñas de Google con
  *   `digitalisimo_elements_marca_html`;
@@ -20,6 +21,12 @@ defined( 'ABSPATH' ) || exit;
  * Apagada, nada de esto corre y el sitio sirve los originales.
  */
 final class Front_Layer {
+	/** Fecha con que se marca vieja una copia del CSS generado al vaciar la caché del constructor. */
+	const STALE = 1;
+
+	/** @var array<string,true> copias marcadas viejas en esta petición (no se borran hasta otra petición). */
+	private static $marked = array();
+
 	const FRAGMENT_ROUTES = array( '#^/elementor-pro/v1/(refresh-loop|refresh-search|collection-loop/loop-preview)#', '#^/digitalisimo-elements/v1/woo/(quick-view|wishlist)#' );
 
 	public static function init(): void {
@@ -178,7 +185,7 @@ final class Front_Layer {
 		if ( ! is_readable( $src ) ) {
 			return false;
 		}
-		if ( is_file( $dst ) && filemtime( $dst ) >= filemtime( $src ) ) {
+		if ( is_file( $dst ) && filemtime( $dst ) > self::STALE && filemtime( $dst ) >= filemtime( $src ) ) {
 			return true;
 		}
 		if ( function_exists( 'wp_mkdir_p' ) ? ! wp_mkdir_p( dirname( $dst ) ) : ! ( is_dir( dirname( $dst ) ) || mkdir( dirname( $dst ), 0755, true ) ) ) {
@@ -208,15 +215,38 @@ final class Front_Layer {
 		}
 	}
 
-	/** Al vaciar la caché de CSS del constructor, las copias también. */
+	/**
+	 * Al vaciar la caché de CSS del constructor, las copias no se borran enseguida (como los originales desplegados,
+	 * I-6): la página que se acaba de generar, o una guardada en una caché de página, las pide justo después (la
+	 * transición de los ajustes del front vacía la caché desde wp-cron, que lanza esa misma visita). Se marcan viejas
+	 * (fecha `STALE`), así la página siguiente las rehace aunque el original nuevo sea del mismo segundo, y mientras
+	 * tanto sirven el CSS de antes en vez de un 404. Las que siguen viejas desde el vaciado de una petición anterior
+	 * (ninguna página las volvió a pedir) se borran; las marcadas en esta misma petición no, porque una actualización del
+	 * núcleo vacía la caché varias veces seguidas.
+	 */
 	public static function clear_copies(): void {
 		if ( ! function_exists( 'wp_get_upload_dir' ) ) {
 			return;
 		}
 		$dir = (string) wp_get_upload_dir()['basedir'] . '/digitalisimo-elements/css';
 		foreach ( (array) glob( $dir . '/*.css' ) as $file ) {
-			@unlink( (string) $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			$file = (string) $file;
+			if ( ! is_file( $file ) || is_link( $file ) ) {
+				continue;
+			}
+			if ( filemtime( $file ) <= self::STALE && ! isset( self::$marked[ $file ] ) ) {
+				@unlink( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			} else {
+				@touch( $file, self::STALE ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				self::$marked[ $file ] = true;
+			}
 		}
+		clearstatcache();
+	}
+
+	/** Olvida las copias marcadas en esta petición (pruebas: simula una petición nueva). */
+	public static function reset_request(): void {
+		self::$marked = array();
 	}
 
 	/** Un fragmento HTML suelto (AJAX propio). */

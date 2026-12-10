@@ -222,6 +222,30 @@ export function splitVendor(s) {
   return out;
 }
 
+/**
+ * Direcciones del proveedor neutralizadas al empaquetar (decisión del dueño del 2026-12-09: quitarlas). Una URL entera
+ * pasa a `about:blank#digitalisimo-vendor-off`: sigue siendo una URL válida (`new URL()`, `postMessage` y la
+ * concatenación no fallan), no hace ninguna petición (ni DNS), `vendor-free.js` la reconoce por la marca y la desactiva,
+ * e `identity.css` oculta el enlace. Un host suelto (`".elementor.com"` de una comprobación de origen, un correo de
+ * ejemplo) pasa a `off.invalid`, un dominio reservado que nunca resuelve (RFC 6761): ninguna comparación lo acepta. El
+ * cubo de Google Storage con nombre del proveedor (`storage.googleapis.com/<cubo>.elementor.red`) cuenta como URL entera.
+ */
+export const VENDOR_OFF_URL = 'about:blank#digitalisimo-vendor-off';
+export const VENDOR_OFF_HOST = 'off.invalid';
+const VENDOR_OFF_RE = new RegExp(String.raw`(?:(?:https?:)?(?:\\?\/){2}storage\.googleapis\.com\\?\/)?` + VENDOR_RE.source, 'gi');
+
+/** El texto con cada dirección del proveedor neutralizada: `{ text, n }` (n = direcciones cambiadas). */
+export function neutralizeVendor(text) {
+  let n = 0;
+  const out = text.replace(VENDOR_OFF_RE, (m) => {
+    n++;
+    return /^(?:https?:)?(?:\\?\/){2}/i.test(m) ? VENDOR_OFF_URL : VENDOR_OFF_HOST;
+  });
+  // La campaña del proveedor en enlaces a otros sitios (`https://patchstack.com/…?utm_campaign=elementor-…`): sólo el
+  // valor de la campaña cambia; el host y la ruta del otro sitio, no (B-4).
+  return { text: out.replace(/(\butm_[a-z]+=[^&"'`\s<>]*?)elementor/gi, '$1dg'), n };
+}
+
 /** ¿Es una URL absoluta (con esquema o `//`)? Como la primera forma de `Transform::is_url()`. */
 export function isAbsUrl(s) {
   return /^(?:https?:)?(?:\\?\/){2}[^\s]+$/i.test(s);

@@ -31,6 +31,54 @@ register_shutdown_function(
 		}
 	}
 );
+// Quién vacía la caché de CSS del constructor (y con ella las copias de la marca): petición, hora y llamadas.
+add_action(
+	'elementor/core/files/clear_cache',
+	static function () {
+		$trace = array();
+		foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 14 ) as $f ) { // phpcs:ignore WordPress.PHP.DevelopmentFunctions
+			$trace[] = ( isset( $f['class'] ) ? $f['class'] . '::' : '' ) . ( $f['function'] ?? '' ) . ( isset( $f['file'] ) ? '@' . basename( $f['file'] ) . ':' . ( $f['line'] ?? 0 ) : '' );
+		}
+		file_put_contents( '/digi-probe/clear.log', wp_json_encode( array( 't' => time(), 'uri' => $_SERVER['REQUEST_URI'] ?? '', 'hook' => current_action(), 'trace' => $trace ) ) . "\n", FILE_APPEND );
+	},
+	0
+);
+// Costo de la capa del front (fase 3): con `?digi_zt_bench=<n>`, un búfer dentro del de la capa (se abre después, en
+// template_redirect con prioridad 1) recibe la página original, mide <n> veces `Front_Layer::page()` (tiempo y memoria
+// pico) y deja la página igual para que la capa la transforme como siempre. Una línea JSON por página en bench.log.
+add_action(
+	'template_redirect',
+	static function () {
+		$n = isset( $_GET['digi_zt_bench'] ) ? max( 1, min( 50, (int) $_GET['digi_zt_bench'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( ! $n || ! class_exists( '\Digitalisimo\Elements\Marca\Front_Layer' ) || ! \Digitalisimo\Elements\Marca\Front_Layer::on() ) {
+			return;
+		}
+		ob_start(
+			static function ( $html ) use ( $n ) {
+				if ( ! is_string( $html ) || '' === $html ) {
+					return $html;
+				}
+				$ms = array();
+				$mem = array();
+				for ( $i = 0; $i < $n; $i++ ) {
+					$base = memory_get_usage();
+					if ( function_exists( 'memory_reset_peak_usage' ) ) {
+						memory_reset_peak_usage();
+					}
+					$t    = hrtime( true );
+					$out  = \Digitalisimo\Elements\Marca\Front_Layer::page( $html );
+					$ms[] = ( hrtime( true ) - $t ) / 1e6;
+					$mem[] = memory_get_peak_usage() - $base;
+					unset( $out );
+				}
+				sort( $ms );
+				file_put_contents( '/digi-probe/bench.log', wp_json_encode( array( 'uri' => $_SERVER['REQUEST_URI'] ?? '', 'bytes' => strlen( $html ), 'elementor' => preg_match_all( '/elementor/i', $html ), 'n' => $n, 'ms_mediana' => round( $ms[ intdiv( $n, 2 ) ], 2 ), 'ms_min' => round( $ms[0], 2 ), 'ms_max' => round( $ms[ $n - 1 ], 2 ), 'mem_pico_kb' => round( max( $mem ) / 1024 ) ) ) . "\n", FILE_APPEND );
+				return $html;
+			}
+		);
+	},
+	1
+);
 // Lo que el editor dejó guardado (para la prueba del editor de run.cjs): datos, estado y plantilla, con la contraseña
 // de aplicación del administrador.
 add_action(

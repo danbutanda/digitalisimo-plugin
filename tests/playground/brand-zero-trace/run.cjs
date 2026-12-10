@@ -13,7 +13,10 @@
 //   wp_json          el índice /wp-json/
 //   urls_directas    archivos del paquete pedidos por URL directa (readme, idioma, hojas del motor)
 // Checks: el lightbox abre con el HTML y el JS transformados; los trozos del webpack se piden al espejo; la imagen de
-// prueba conserva su URL; sin errores de consola en el front.
+// prueba conserva su URL; sin errores de consola en el front. Fase 3: captura de página entera y del DOM calculado de la
+// portada, digi-zt y digi-zt-pesada (visual-<página>.png/.json, para compare.cjs entre corridas), ninguna petición al
+// proveedor ni a la dirección neutra en el front (V1) ni en el escritorio y el editor (V2), tiempos de respuesta y costo
+// de la capa del front con la marca encendida (bench.log de probe.php).
 // Uso: node run.cjs <puerto> <host> <dir>   (PUPPETEER_PATH con puppeteer-core, CHROME con el binario)
 const fs = require('fs');
 const http = require('http');
@@ -82,7 +85,9 @@ async function mcp() {
   const list = names.find((n) => n === 'digitalisimo-list-posts' || n === 'elementor-list-posts');
   if (list) { const r = await post({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name: list, arguments: {} } }); add('mcp', count(media(r.text).replace(/guía de Elementor/g, '')), 'tools/call list-posts: ' + snippets(r.text)); }
   const old = await request('POST', `/?rest_route=${encodeURIComponent('/elementor/mcp')}`, { headers: { Authorization: auth, Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'digi-zt', version: '1' } } } });
-  check('M3', old.status === 200 && /digitalisimo\\?\/mcp/.test(old.text), 'la ruta vieja sigue (alias) y avisa la nueva', `${old.status} ${old.text.slice(0, 200)}`);
+  // La nota con la ruta nueva sólo sale con la marca en vigor (con la marca apagada, quien usa la ruta vieja no ve cambios).
+  const marcaOn = (JSON.parse(fs.readFileSync(`${dir}/options.json`, 'utf8')).marca || 'on') === 'on';
+  check('M3', old.status === 200 && (!marcaOn || /digitalisimo\\?\/mcp/.test(old.text)), `la ruta vieja sigue (alias)${marcaOn ? ' y avisa la nueva' : ''}`, `${old.status} ${old.text.slice(0, 200)}`);
 }
 
 (async () => {
@@ -105,10 +110,11 @@ async function mcp() {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text() + (m.location() && m.location().url ? ` (${m.location().url})` : '')); });
   const assets = new Map();
   page.on('response', async (res) => {
     const u = res.url();
+    if (res.status() >= 400) errors.push(`HTTP ${res.status()} ${u.replace(base, '')}`);
     if (/\.(css|js)(\?|$)/.test(u) && u.startsWith(base)) { try { assets.set(u, await res.text()); } catch {} }
   });
   // Front: visitante sin sesión.
@@ -134,7 +140,63 @@ async function mcp() {
   if (todos) for (const [u, t] of assets) add('todos_assets', countOthers(t) + countOthers(u.replace(base, '')), `${u.replace(base, '')} (${countOthers(t)}): ${snippetsOthers(t)}`);
   check('F3', errors.length === 0, 'sin errores de consola en el front', errors.join(' | '));
 
-  // Escritorio y editor, con sesión.
+  // Fase 3: el front tal como se ve (captura de página entera) y como queda calculado (por elemento: caja y estilos
+  // calculados, con los nombres de clase normalizados) para compararlo entre corridas con compare.cjs; sin peticiones
+  // fuera del sitio (se cortan y se anotan: ninguna al proveedor ni a la dirección neutra). Tiempos de respuesta y costo
+  // de la capa (probe.php, ?digi_zt_bench).
+  const outside = new Set();
+  const vis = await browser.newPage();
+  await vis.setViewport({ width: 1280, height: 900 });
+  await vis.setRequestInterception(true);
+  vis.on('request', (req) => {
+    const u = req.url();
+    if (/^https?:/i.test(u) && !u.startsWith(base)) { outside.add(u.split('?')[0].slice(0, 140)); req.abort().catch(() => {}); } else req.continue().catch(() => {});
+  });
+  const visualPages = [['portada', '/'], ['zt', `/?page_id=${setup.page}`]];
+  if (setup.heavy) visualPages.push(['pesada', `/?page_id=${setup.heavy}`]);
+  for (const [slug, p] of visualPages) {
+    try {
+      await vis.goto(base + p, { waitUntil: 'networkidle0', timeout: 180000 });
+      await vis.evaluate(async () => { for (let y = 0; y < document.body.scrollHeight; y += 600) { window.scrollTo(0, y); await new Promise((r) => setTimeout(r, 150)); } window.scrollTo(0, 0); });
+      await new Promise((r) => setTimeout(r, 2500));
+      const digest = await vis.evaluate(() => {
+        const props = ['display', 'position', 'float', 'color', 'background-color', 'background-image', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-align', 'text-transform', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border-top-width', 'border-top-style', 'border-top-color', 'border-bottom-width', 'border-radius', 'opacity', 'visibility', 'z-index', 'transform', 'flex-direction', 'flex-wrap', 'justify-content', 'align-items', 'gap', 'box-shadow', 'overflow'];
+        const norm = (t) => String(t || '').replace(/elementor|dg(?=[-_ ]|$)|digitalisimo/gi, 'X');
+        const out = [];
+        for (const el of document.body.querySelectorAll('*')) {
+          if (/^(SCRIPT|STYLE|LINK|NOSCRIPT|TEMPLATE|META)$/.test(el.tagName) || el.closest('#wpadminbar')) continue;
+          const cs = getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          const st = {};
+          for (const k of props) { let v = cs.getPropertyValue(k); if (k === 'background-image') v = v.replace(/url\(([^)]*)\)/g, (m, u) => `url(${norm(u.replace(/["']/g, '').split('/').pop())})`); st[k] = v; }
+          const before = getComputedStyle(el, '::before');
+          if (before.content && before.content !== 'none') st['::before'] = `${before.content} ${before.fontFamily} ${before.fontSize} ${before.color}`;
+          out.push({ t: el.tagName.toLowerCase(), c: norm(el.getAttribute('class')).slice(0, 140), r: [Math.round(r.x), Math.round(r.y + window.scrollY), Math.round(r.width), Math.round(r.height)], s: st });
+        }
+        return out;
+      });
+      fs.writeFileSync(`${dir}/visual-${slug}.json`, JSON.stringify(digest));
+      fs.writeFileSync(`${dir}/visual-${slug}.html`, await vis.content());
+      await vis.screenshot({ path: `${dir}/visual-${slug}.png`, fullPage: true });
+      check(`V0-${slug}`, digest.length > 10, `captura visual de ${p} (${digest.length} elementos)`);
+    } catch (e) { check(`V0-${slug}`, false, `captura visual de ${p}`, e.message); }
+  }
+  await vis.close();
+  fs.writeFileSync(`${dir}/visual-fuera.json`, JSON.stringify([...outside], null, 1));
+  check('V1', ![...outside].some((u) => /elementor|off\.invalid/i.test(u)), `el front no pide nada al proveedor ni a la dirección neutra (${outside.size} peticiones fuera del sitio cortadas)`, [...outside].join(' '));
+  const tiempos = {};
+  for (const [slug, p] of visualPages) {
+    const t = [];
+    for (let i = 0; i < 7; i++) { const s0 = Date.now(); await request('GET', p); t.push(Date.now() - s0); }
+    t.sort((a, b) => a - b);
+    tiempos[slug] = { mediana_ms: t[3], min_ms: t[0], max_ms: t[6] };
+  }
+  console.log(`Tiempos de respuesta (7 peticiones, Playground): ${JSON.stringify(tiempos)}`);
+  for (const [, p] of visualPages) await request('GET', `${p}${p.includes('?') ? '&' : '?'}digi_zt_bench=15`);
+
+  // Escritorio y editor, con sesión. Cualquier petición al proveedor o a la dirección neutra queda anotada (V2).
+  const vendorReqs = new Set();
+  page.on('request', (req) => { const u = req.url(); if (/^https?:\/\/([^/]*\.)?(elementor\.(com|cloud|red|io|net)|off\.invalid)(\/|$|:)/i.test(u)) vendorReqs.add(u.split('?')[0].slice(0, 140)); });
   await page.goto(`${base}/wp-login.php`, { waitUntil: 'networkidle0' });
   await page.type('#user_login', 'admin');
   await page.type('#user_pass', 'password');
@@ -164,6 +226,8 @@ async function mcp() {
     const hrefs = await page.evaluate(() => [...document.querySelectorAll('a[href]')].map((a) => a.getAttribute('href')).filter((h) => /elementor/i.test(h)));
     const text = await page.evaluate(() => document.body ? document.body.innerText : '');
     const html = await page.content();
+    // Copia del HTML para desglosar lo que queda (herramientas de desarrollo).
+    fs.writeFileSync(`${dir}/html-${layer}-${screens.findIndex((x) => x[1] === p)}.html`, html);
     add(`${layer}_url`, count(url) + hrefs.length, `${p} → ${url}${hrefs.length ? ' · ' + hrefs.slice(0, 3).join(' ') : ''}`);
     add(`${layer}_texto`, count(media(text).replace(/guía de Elementor/g, '')), `${p}: ` + snippets(text));
     add(`${layer}_html`, count(html), `${p} (${count(html)}): ${snippets(html, 6)}`);
@@ -255,7 +319,10 @@ async function mcp() {
 
   await browser.close();
   fs.rmSync(profile, { recursive: true, force: true });
-  const result = { capas, checks, failures: checks.filter((c) => !c.ok).length };
+  check('V2', !vendorReqs.size, `el escritorio y el editor no piden nada al proveedor ni a la dirección neutra`, [...vendorReqs].join(' '));
+  const bench = fs.existsSync(`${dir}/bench.log`) ? fs.readFileSync(`${dir}/bench.log`, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  if (bench.length) console.log(`Costo de la capa del front (Front_Layer::page, Playground): ${JSON.stringify(bench)}`);
+  const result = { capas, checks, failures: checks.filter((c) => !c.ok).length, tiempos, bench };
   fs.writeFileSync(`${dir}/result.json`, JSON.stringify(result, null, 1));
   for (const [k, v] of Object.entries(capas)) console.log(`${v.n ? 'CUENTA' : 'cero  '} · ${k}: ${v.n}${v.ejemplos.length ? ' · ' + v.ejemplos.slice(0, 3).join(' · ') : ''}`);
   process.exit(result.failures ? 1 : 0);

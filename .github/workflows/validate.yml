@@ -230,6 +230,8 @@ jobs:
           php tests/tools-cache-late.php
           php tests/tools-rest-cache.php
           php tests/tools-plugin-health.php
+          php tests/tools-head-trace.php
+          php tests/tools-php-errors.php
           php tests/admin-notices.php
           php tests/seo-legacy-import.php
           php tests/migration-admin-load.php
@@ -313,6 +315,7 @@ jobs:
           php tests/ia-assistant-fallas.php
           php tests/ia-assistant-fallas2.php
           php tests/ia-assistant-estructura.php
+          php tests/ia-assistant-confirmado.php
           php tests/ia-assistant-lecturas.php
           php tests/ia-assistant-comentarios.php
           php tests/ia-assistant-contenido.php
@@ -662,6 +665,8 @@ jobs:
           php tests/elements-mcp-settings.php
           php tests/elements-page-template.php
           php tests/elements-mcp-pending-read.php
+          # style, image y link en la forma del núcleo y duplicate con los ids de la copia (MCP del constructor).
+          php tests/elements-mcp-normalize.php
           # Marquesina atómica para el MCP y aviso cuando un estilo trae movimiento (C1, auditoría de digitalisimo.lat).
           php tests/elements-atomic-marquee.php
           # Red neuronal (widget clásico y atómico para el MCP) y «Partículas en el fondo» de secciones y contenedores.
@@ -716,6 +721,8 @@ jobs:
           # El JS transformado y lo que el servidor transforma al vuelo dan lo mismo (D-12), y el vocabulario del editor está al día.
           node tests/elements-marca-paridad.mjs
           node tests/elements-marca-vocabulario.mjs
+          # Las direcciones del proveedor se neutralizan al empaquetar (fase 3, decisión del dueño del 2026-12-09).
+          node tests/elements-marca-proveedor.mjs
           # La auditoría de cero rastro completa falla hasta la fase 2 (se corre a mano con el ZIP y el Playground); aquí, sus excepciones internas justificadas.
           node tests/brand-zero-trace.mjs --solo-sitio
           # Cero rastro en todos los plugins y el tema (pedido del dueño del 2026-12-03): auditoría común de lo servible
@@ -774,6 +781,12 @@ jobs:
           DIGITALISIMO_PACKAGE_DIR=dist node scripts/verify-release.mjs --installer
           # Cero rastro en los ZIP construidos: también que ningún .md ni .txt quede servible por URL.
           DIGITALISIMO_PACKAGE_DIR=dist node tests/brand-zero-trace.mjs --todos --dist
+      - name: Paquete transformado de Elements (marca propia, versión B)
+        # docs/MARCA_PROPIA.md, fase 3: el ZIP de la versión B se construye como en la Release y se audita: ningún
+        # «elementor» servible, ninguna dirección del proveedor, motor/ en lugar de elementor/. No se publica.
+        run: |
+          MARCA_PAQUETE=1 bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-marca" digitalisimo-elements
+          node tests/brand-zero-trace.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-marca/digitalisimo-elements-*.zip)"
 
       - name: Guardar ZIP SEO para pruebas y reversión
         uses: actions/upload-artifact@v4

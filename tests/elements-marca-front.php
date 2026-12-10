@@ -181,8 +181,27 @@ namespace {
 	touch( $tmp . '/uploads/elementor/css/post-12.css', time() + 5 );
 	Front_Layer::ensure_copies( $served );
 	check( '.dg-12{color:blue}' === (string) file_get_contents( $copy ), 'F4 si el original cambia, la copia se rehace' );
+	// Al vaciar la caché la copia no se borra enseguida: la página recién generada (o una en caché) la pide justo
+	// después. Queda marcada vieja y se rehace aunque el original nuevo sea del mismo segundo.
 	Front_Layer::clear_copies();
-	check( ! is_file( $copy ), 'F4 al vaciar la caché del constructor, las copias se borran' );
+	clearstatcache();
+	check( is_file( $copy ) && Front_Layer::STALE === filemtime( $copy ) && '.dg-12{color:blue}' === (string) file_get_contents( $copy ), 'F4 al vaciar la caché del constructor, la copia sigue sirviendo el CSS de antes, marcada vieja' );
+	file_put_contents( $tmp . '/uploads/elementor/css/post-12.css', '.elementor-12{color:red}' );
+	touch( $tmp . '/uploads/elementor/css/post-12.css', time() - 3600 );
+	Front_Layer::ensure_copies( $served );
+	clearstatcache();
+	check( '.dg-12{color:red}' === (string) file_get_contents( $copy ) && filemtime( $copy ) > Front_Layer::STALE, 'F4 la página siguiente rehace la copia vieja aunque el original no sea más nuevo que la copia anterior' );
+	// Una actualización del núcleo vacía la caché varias veces en la misma petición: la copia sigue (sólo se borra la
+	// marcada en una petición anterior).
+	Front_Layer::clear_copies();
+	Front_Layer::clear_copies();
+	Front_Layer::clear_copies();
+	clearstatcache();
+	check( is_file( $copy ) && '.dg-12{color:red}' === (string) file_get_contents( $copy ), 'F4 varios vaciados en la misma petición no borran la copia (sigue sirviendo, marcada vieja)' );
+	Front_Layer::reset_request();
+	Front_Layer::clear_copies();
+	clearstatcache();
+	check( ! is_file( $copy ), 'F4 la copia que sigue vieja desde el vaciado de una petición anterior se borra' );
 
 	// F5 -----------------------------------------------------------------------------------------------------------------
 	$frag = Front_Layer::cart_fragments( array( 'div.widget_shopping_cart_content' => '<div class="elementor-menu-cart__products">x</div>' ) );
@@ -268,6 +287,23 @@ namespace {
 	$h8 = Transform::html( '<a href="post.php?post=7&#038;action=elementor">e</a>' );
 	check( '<a href="post.php?post=7&amp;action=digitalisimo">e</a>' === $h8, 'M-5 &#038; no se escapa dos veces y el enlace lleva su alias', $h8 );
 	check( 'input[name="elementor_exclude_user_roles[]"]' === Transform::str( 'input[name="elementor_exclude_user_roles[]"]' ), 'B-5 el selector del JS que busca el campo tampoco cambia (como el JS del paquete)' );
+
+	// F6 (fase 3) ----------------------------------------------------------------------------------------------------------
+	// El vídeo con lightbox: el id del diálogo va en JSON (`data-elementor-lightbox`) y en el ancla codificada en base64; el
+	// CSS generado lo busca como `#dg-lightbox-<id>`. La URL del vídeo (un medio del cliente) no cambia.
+	$set   = '{"type":"video","url":"https:\/\/ensayo.test\/wp-content\/uploads\/elementor-demo.mp4","modalOptions":{"id":"elementor-lightbox-446960e2"}}';
+	$video = '<div class="elementor-custom-embed-image-overlay" data-elementor-open-lightbox="yes" data-elementor-lightbox="' . htmlspecialchars( $set, ENT_QUOTES ) . '" data-e-action-hash="#elementor-action%3Aaction%3Dlightbox%26settings%3D' . rawurlencode( base64_encode( $set ) ) . '"></div>';
+	$vout  = Transform::html( $video );
+	preg_match( '/settings%3D([^"]+)"/', $vout, $vm );
+	$vset = base64_decode( rawurldecode( $vm[1] ?? '' ) );
+	check( false !== strpos( $vout, 'data-dg-lightbox="{&quot;type&quot;' ) && false !== strpos( $vout, '&quot;id&quot;:&quot;dg-lightbox-446960e2&quot;' ) && false !== strpos( $vout, 'elementor-demo.mp4' ), 'F6 el id del diálogo del vídeo cambia en data-dg-lightbox; la URL del vídeo, no', $vout );
+	check( false !== strpos( $vset, '"id":"dg-lightbox-446960e2"' ) && false !== strpos( $vset, 'elementor-demo.mp4' ), 'F6 y también en los ajustes del ancla #dg-action (base64)', $vset );
+	// La memoria de etiquetas: una etiqueta repetida sale igual cada vez, y una plantilla dentro de un documento también.
+	$rep  = str_repeat( '<div class="elementor-element elementor-widget" data-elementor-type="x"><p>Elementor</p></div>', 50 );
+	$rout = Transform::html( $rep );
+	check( str_repeat( '<div class="dg-element dg-widget" data-dg-type="x"><p>Elementor</p></div>', 50 ) === $rout, 'F6 las etiquetas repetidas (memoria por documento) salen igual', substr( $rout, 0, 300 ) );
+	$nest = Transform::html( '<div class="elementor-a"></div><script type="text/template" id="tmpl-elementor-b"><div class="elementor-a"><# if ( elementor.x ) { #>y<# } #></div></script><div class="elementor-a"></div>' );
+	check( '<div class="dg-a"></div><script type="text/template" id="tmpl-dg-b"><div class="dg-a"><# if ( digitalisimo.x ) { #>y<# } #></div></script><div class="dg-a"></div>' === $nest, 'F6 una plantilla dentro del documento comparte la memoria sin mezclar nada', $nest );
 
 	exec( 'rm -rf ' . escapeshellarg( $tmp ) );
 	echo "\n$GLOBALS[fails] fallos de $GLOBALS[checks] comprobaciones\n";

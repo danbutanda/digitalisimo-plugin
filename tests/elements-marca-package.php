@@ -370,7 +370,7 @@ check( $u . 'motor/assets/lib/eicons/css/dg-icons.min.css?ver=5' === Package::ma
 check( ! is_file( $pl . '/motor/assets/js/frontend.js' ) && is_file( $pl . '/motor/assets/js/solo.js' ) && $u . 'motor/assets/js/frontend.min.js?ver=1' === Package::map_url( $u . 'elementor/assets/js/frontend.js?ver=1' ), 'K4 el JS sin minificar que tiene su .min no se publica y su URL sirve el .min (SCRIPT_DEBUG)' );
 check( '<link href="https://ensayo.test/wp-content/plugins/digitalisimo-elements/motor/assets/lib/eicons/css/dg-icons.min.css">' === \Digitalisimo\Elements\Marca\Transform::html( '<link href="https://ensayo.test/wp-content/plugins/digitalisimo-elements/motor/assets/lib/eicons/css/elementor-icons.min.css">' ), 'K4 la capa del front usa los nombres del paquete' );
 
-// K6: con el paquete transformado, la marca no se enciende hasta que la capa del editor esté validada (filtro).
+// K6: con el paquete transformado, la marca no se enciende sin la constante de wp-config.php (o el filtro de pruebas).
 $GLOBALS['options']['digitalisimo_elements_marca'] = array( 'mode' => 'on', 'force' => true );
 Package::reset();
 \Digitalisimo\Elements\Marca\Toggle::reset();
@@ -433,7 +433,7 @@ $md = (string) file_get_contents( $pl . '/motor/modules/mcp/static-resources/abi
 check( "Usa elemen\u{200D}tor-create-page con Elemen\u{200D}tor.\n" === $md && "Usa elementor-create-page con Elementor.\n" === \Digitalisimo\Elements\Marca\Map::unmask( $md ), 'K8 la guía del MCP con el separador invisible, que el mapa quita', $md );
 $kit = (string) file_get_contents( $pl . '/modules/digitalisimo-sales/data/k.json' );
 check( false === stripos( $kit, 'elementor' ) && array( 'template' => 'elementor_canvas' ) === json_decode( $kit, true ), 'K8 el JSON del kit enmascarado y json_decode da lo de siempre', $kit );
-check( ! is_file( $pl . '/motor/license.txt' ) && "<?php exit; ?>\nElementor es GPL.\n" === (string) @file_get_contents( $pl . '/motor/license.txt.php' ), 'K8 la licencia entera, en un .php que pedido por URL no devuelve nada' );
+check( ! is_file( $pl . '/motor/license.txt' ) && "<?php __halt_compiler();\nElementor es GPL.\n" === (string) @file_get_contents( $pl . '/motor/license.txt.php' ), 'K8 la licencia entera, en un .php que pedido por URL no devuelve nada' );
 $ttf = (string) file_get_contents( $pl . '/motor/assets/lib/eicons/fonts/eicons.ttf' );
 check( false === stripos( $ttf, 'elementor' ) && strlen( $ttf ) === filesize( $repo . '/digitalisimo-elements/elementor/assets/lib/eicons/fonts/eicons.ttf' ), 'K8 la fuente sin la palabra en los nombres de glifos y del mismo tamaño' );
 
@@ -958,6 +958,17 @@ Package::resolve();
 Package::deploy_later();
 Package::after_update( null, array( 'type' => 'plugin', 'action' => 'update', 'plugins' => array( 'digitalisimo-elements/pro-elements.php' ) ) );
 check( Package::fallback() && ! Package::deployed() && array() === glob( $up . '/base-*', GLOB_ONLYDIR ), 'K11 (P-5) desde WP-CLI no se despliega (ni al actualizar); los originales salen por PHP hasta la primera petición web' );
+
+// K16 (fase 3): validada la capa del editor, en la versión B la marca se enciende sólo con la constante de wp-config.php
+// en 'on' (sitio por sitio); la opción guardada sola sigue sin encenderla.
+unset( $GLOBALS['filters']['digitalisimo_elements_marca_editor_ready'] );
+$GLOBALS['options']['digitalisimo_elements_marca'] = array( 'mode' => 'on', 'force' => true );
+Package::reset();
+\Digitalisimo\Elements\Marca\Toggle::reset();
+check( 'unavailable' === \Digitalisimo\Elements\Marca\Toggle::status()['state'], 'K16 con el paquete transformado, la opción en «on» sin la constante: no disponible', \Digitalisimo\Elements\Marca\Toggle::status() );
+define( 'DIGITALISIMO_ELEMENTS_MARCA', 'on' );
+\Digitalisimo\Elements\Marca\Toggle::reset();
+check( 'on' === \Digitalisimo\Elements\Marca\Toggle::status()['state'], 'K16 con DIGITALISIMO_ELEMENTS_MARCA en «on», se enciende', \Digitalisimo\Elements\Marca\Toggle::status() );
 
 exec( 'chmod -R u+w ' . escapeshellarg( $tmp ) . '; rm -rf ' . escapeshellarg( $tmp ) );
 echo "\n$GLOBALS[fails] fallos de $GLOBALS[checks] comprobaciones\n";

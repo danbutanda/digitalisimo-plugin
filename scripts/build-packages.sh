@@ -80,14 +80,32 @@ build_installer() {
 }
 
 # Cero rastro (pedido del dueño del 2026-12-03): ningún .md ni .txt queda servible por URL en el ZIP. Cada uno pasa a
-# <nombre>.php con `<?php exit; ?>` delante, como hace la marca propia de Elements con el núcleo: pedido por URL no
-# devuelve nada y el texto (avisos de licencia, créditos, cambios) sigue en el paquete. Se quedan como están los de
-# «documentos_que_quedan» de tests/brand-zero-trace.json (los que el plugin lee o la guarda del tema exige) y lo del
-# núcleo incluido (elementor/ y motor/, de la fase 2 de la marca propia). En el tema, que no admite más PHP, se quitan.
+# <nombre>.php con `<?php __halt_compiler();` delante, como hace la marca propia de Elements con el núcleo: pedido por URL
+# no devuelve nada, PHP no lee el texto que sigue (un `<?php` de ejemplo en un README o un `<?xml` en un changelog con
+# short_open_tag daban error fatal con el `<?php exit; ?>` de antes; tests/validate-suite.mjs pasa `php -l` a todos) y
+# el texto (avisos de licencia, créditos, cambios) sigue en el paquete. Se quedan como están los de
+# «documentos_que_quedan» de tests/brand-zero-trace.json (rutas o globs: los que el plugin o el núcleo leen, o la guarda
+# del tema exige) y lo de motor/ (el paquete transformado de la marca propia ya trata sus documentos). El núcleo incluido
+# (elementor/) también entra desde el 2026-12-09 (fase 1 de «eliminar todo rastro»): su readme.txt, changelog.txt,
+# license.txt… respondían 200 por URL. El árbol del repositorio no cambia (su huella se comprueba antes de empaquetar) y
+# el ZIP lleva el mismo número de archivos del núcleo; la GPL se cumple igual, porque el texto de cada licencia sigue en
+# el paquete, sólo que no se sirve por URL. En el tema, que no admite más PHP, se quitan.
 docs_to_php() {
   local archive="$1" directory="$2" folder="$3" keep list stage entry
-  keep="$(python3 -c 'import json,sys; c=json.load(open(sys.argv[1], encoding="utf-8")); d,f=sys.argv[2],sys.argv[3]; print("\n".join(f + e["ruta"][len(d):] for e in c.get("documentos_que_quedan", []) if e["ruta"].startswith(d + "/")))' "$root_dir/tests/brand-zero-trace.json" "$directory" "$folder")"
-  list="$(unzip -Z1 "$archive" | LC_ALL=C grep -iE '\.(md|markdown|txt)$' | LC_ALL=C grep -vE "^$folder/(elementor|motor)/" | LC_ALL=C grep -vxF -f <(printf '%s\n' "${keep:-//nada//}") || true)"
+  # Cada ruta de «documentos_que_quedan» del paquete como expresión regular anclada (`*` no cruza carpetas, `**` sí).
+  keep="$(python3 -c '
+import json, re, sys
+c = json.load(open(sys.argv[1], encoding="utf-8")); d, f = sys.argv[2], sys.argv[3]
+def ere(glob):
+    out, i = "", 0
+    while i < len(glob):
+        if glob.startswith("**", i): out += ".*"; i += 2
+        elif glob[i] == "*": out += "[^/]*"; i += 1
+        else: out += re.sub(r"([.+?^$(){}|\[\]\\])", r"\\\1", glob[i]); i += 1
+    return "^" + out + "$"
+print("\n".join(ere(f + e["ruta"][len(d):]) for e in c.get("documentos_que_quedan", []) if e["ruta"].startswith(d + "/")))
+' "$root_dir/tests/brand-zero-trace.json" "$directory" "$folder")"
+  list="$(unzip -Z1 "$archive" | LC_ALL=C grep -iE '\.(md|markdown|txt)$' | LC_ALL=C grep -vE "^$folder/motor/" | LC_ALL=C grep -vE -f <(printf '%s\n' "${keep:-^//nada//$}") || true)"
   [[ -n "$list" ]] || return 0
   if [[ "$directory" == 'digitalisimo-theme' ]]; then
     # El tema no admite más PHP en su raíz (guarda del tema): su readme.txt sólo describe el tema y la licencia sigue
@@ -99,7 +117,7 @@ docs_to_php() {
   stage="$(mktemp -d)"
   while IFS= read -r entry; do
     mkdir -p "$stage/$(dirname "$entry")"
-    { printf '<?php exit; ?>\n'; unzip -p "$archive" "$entry"; } > "$stage/$entry.php"
+    { printf '<?php __halt_compiler();\n'; unzip -p "$archive" "$entry"; } > "$stage/$entry.php"
   done <<<"$list"
   printf '%s\n' "$list" | zip -dq "$archive" -@
   ( cd "$stage" && printf '%s\n' "$list" | sed 's/$/.php/' | zip -q "$archive" -@ )

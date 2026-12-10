@@ -24,6 +24,18 @@ namespace {
 	check_core( 'http://otro.test/wp-content/plugins/digitalisimo-elements/elementor/assets/images/placeholder.png' === $fixed['background_image']['url'] && 'Sin rutas' === $fixed['title'] && 3 === $fixed['n'], 'Los ajustes de página se corrigen con cualquier dominio y lo demás queda igual.' );
 	check_core( 'https://sitio.test/wp-content/plugins/elementor-pro/x.png' === $core::replace_asset_urls( 'https://sitio.test/wp-content/plugins/elementor-pro/x.png', $old, $new ), 'Otros plugins con nombre parecido no se tocan.' );
 
+	// La otra carpeta del núcleo incluido (D-9): las URL guardadas con `motor/` (paquete transformado) valen con el de
+	// siempre y las de `elementor/`, con el transformado; nada más cambia.
+	check_core( '/wp-content/plugins/digitalisimo-elements/motor/' === $core::sibling_asset_path( $new ) && $new === $core::sibling_asset_path( '/wp-content/plugins/digitalisimo-elements/motor/' ) && '' === $core::sibling_asset_path( '/wp-content/plugins/elementor/' ), 'La otra carpeta del núcleo incluido es motor/ ↔ elementor/ (y ninguna fuera de Elements).' );
+	$saved = '[{"settings":{"image":{"url":"https:\/\/sitio.test\/wp-content\/plugins\/digitalisimo-elements\/motor\/assets\/images\/placeholder.png"}}}]';
+	check_core( '[{"settings":{"image":{"url":"https:\/\/sitio.test\/wp-content\/plugins\/digitalisimo-elements\/elementor\/assets\/images\/placeholder.png"}}}]' === $core::replace_asset_urls( $saved, $core::sibling_asset_path( $new ), $new ), 'Lo guardado con el paquete transformado (motor/) apunta al núcleo del paquete de siempre al leerse.' );
+	$code = (string) file_get_contents( __DIR__ . '/../digitalisimo-elements/digitalisimo-core.php' );
+	// Entre `motor/` y `elementor/` (pasar de la versión B a la A y volver) la redirección es temporal: un 301 se quedaría
+	// en el navegador y en la CDN y, al volver, haría un bucle con la imagen rota. El 301 queda sólo para el plugin Elementor.
+	preg_match( '/function redirect_old_asset\(.*?\n\t}\n/s', $code, $redirect );
+	check_core( isset( $redirect[0] ) && 1 === preg_match( '/\$old\s*=\s*\$sibling;\s*\$status\s*=\s*302;/', $redirect[0] ) && 1 === preg_match( '/wp_safe_redirect\(\s*\$new \. \$relative,\s*\$status\s*\)/', $redirect[0] ) && false === strpos( $redirect[0], ', 301 )' ), 'Entre motor/ y elementor/ la redirección es 302; el 301 sólo desde el plugin Elementor.' );
+	check_core( 1 === preg_match( '/function old_asset_urls\(.*?sibling_asset_path\(.*?function redirect_old_asset\(.*?sibling_asset_path\(/s', $code ), 'old_asset_urls() y redirect_old_asset() usan también la otra carpeta del núcleo.' );
+
 	check_core( 'assets/js/editor.js' === $core::script_relative_path( 'elementor/assets/js/editor.js', 'https://sitio.test/wp-content/plugins/digitalisimo-elements/elementor/assets/js/editor.min.js' ), 'Los scripts del núcleo buscan su traducción con la ruta que usa Elementor.' );
 	check_core( 'assets/js/x.js' === $core::script_relative_path( 'assets/js/x.js', 'https://sitio.test/wp-content/plugins/digitalisimo-elements/assets/js/x.js' ) && 'elementor/a.js' === $core::script_relative_path( 'elementor/a.js', 'https://sitio.test/wp-content/plugins/otro/elementor/a.js' ), 'Los scripts propios y de otros plugins conservan su ruta.' );
 

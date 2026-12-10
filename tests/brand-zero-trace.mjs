@@ -6,16 +6,22 @@
 //
 // Capas (cada una cuenta apariciones de «elementor» sin distinguir mayúsculas, fuera de `excepciones_internas`):
 //   zip_carpeta       carpeta del motor con el nombre en el ZIP (D-9)
-//   zip_nombres       nombres de archivo del ZIP que lo contienen (URL que se pueden pedir; D-8)
+//   zip_nombres       nombres de archivo del ZIP que lo contienen (URL que se pueden pedir; D-8), salvo los .php
+//   nombres_php       (informativa) .php del núcleo con la palabra en su nombre (`motor/elementor.php`, `vendor/elementor/…`,
+//                     las clases que su autocargador busca por nombre): pedidos por URL no devuelven nada, y renombrarlos
+//                     toca cómo carga el núcleo (pendiente, delicado)
 //   zip_servibles     contenido de los archivos estáticos del ZIP que un navegador puede pedir por URL
 //                     (.css .js .json .txt .svg .html .md .xml): el original sigue en el paquete aunque haya espejo
 //   espejo            contenido del espejo de assets del front (`marca/` del ZIP), si lo trae
 //   excepciones       excepciones internas de reglas.json sin justificar (deben ser 0)
 //   dominio_ajeno     hosts `dg.com`, `*.dg.red`… en lo servible: el transformador nunca debe cambiar el dominio del
 //                     proveedor por uno ajeno (B-4 de la revisión F2; deben ser 0)
-//   enlaces_proveedor (informativa, no falla) URL y hosts del proveedor que siguen tal cual a propósito (los oculta
-//                     digitalisimo-vendor-free.php; quitarlos o mandarlos a la ayuda propia es decisión del dueño), URL
-//                     absolutas de otros sitios y nombres de campos que relee el servidor (B-5)
+//   proveedor         URL y hosts del proveedor (`go.elementor.com/…`, `.elementor.com`) en lo servible. El dueño decidió
+//                     quitarlas (2026-12-09): el paquete transformado las neutraliza (scripts/marca-empaquetar.mjs,
+//                     `neutralizeVendor()`), así que en un ZIP transformado (`--zip` con marca/indice.php) es una capa que
+//                     falla; en los archivos del repositorio (sin transformar) es informativa
+//   conservados       (informativa) URL absolutas de otros sitios dentro de una cadena y nombres de campos que relee el
+//                     servidor (B-5)
 // Uso:
 //   node tests/brand-zero-trace.mjs                     ZIP simulado con los archivos versionados del plugin
 //   node tests/brand-zero-trace.mjs --zip <archivo>     un ZIP construido (p. ej. scripts/marca-prototipo/zip-motor.sh)
@@ -41,6 +47,8 @@ import { fileURLToPath } from 'node:url';
 import { splitVendor, FIELD_RE } from '../scripts/marca-transform.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
+/** Prefijo de los documentos que el empaquetado pasa a .php (scripts/build-packages.sh, scripts/marca-empaquetar.mjs). */
+const DOC_GUARD = '<?php __halt_compiler();';
 const argv = process.argv.slice(2);
 if (argv.includes('--todos')) process.exit(auditAll());
 
@@ -118,15 +126,23 @@ function auditAll() {
   for (const pkg of packages) {
     for (const file of pkg.files) {
       const path = file.path;
-      if (out.some((re) => re.test(path))) continue;
+      if (out.some((re) => re.test(path))) {
+        // El núcleo incluido (fase 1 de «eliminar todo rastro», 2026-12-09): su contenido lo audita la marca propia, pero
+        // en el ZIP tampoco deja documentos servibles (readme.txt, changelog.txt, license.txt…): build-packages.sh los
+        // pasa a .php igual que los del plugin, salvo los que el servidor lee («documentos_que_quedan»).
+        if (dist && DOC.test(path) && !keepDocs.some((re) => re.test(path))) add('documentos', path);
+        if (dist && /\.(md|markdown|txt)\.php$/i.test(path) && !String(file.read()).startsWith(DOC_GUARD)) add('documentos', `${path} (no empieza con ${DOC_GUARD})`);
+        continue;
+      }
       audited++;
       for (const t of terms) { t.re.lastIndex = 0; if (t.re.test(path) && !excused(path, t.id, 'nombres')) add('nombres', `${path} (${t.id})`); }
       const doc = DOC.test(path) && !keepDocs.some((re) => re.test(path));
       // En los ZIP no queda ningún .md ni .txt servible (build-packages.sh los pasa a .php que no devuelven nada).
       if (dist && doc) add('documentos', path);
-      // Un documento ya convertido por build-packages.sh: pedido por URL no devuelve nada si empieza con `<?php exit; ?>`.
+      // Un documento ya convertido por build-packages.sh: pedido por URL no devuelve nada y PHP no lee lo que sigue
+      // (`<?php __halt_compiler();`: un `<?php` de ejemplo o un `<?xml` con short_open_tag no lo rompen).
       if (/\.(md|markdown|txt)\.php$/i.test(path)) {
-        if (!String(file.read()).startsWith('<?php exit; ?>')) add(dist ? 'documentos' : 'servibles', `${path} (no empieza con <?php exit; ?>)`);
+        if (!String(file.read()).startsWith(DOC_GUARD)) add(dist ? 'documentos' : 'servibles', `${path} (no empieza con ${DOC_GUARD})`);
         continue;
       }
       if (!TEXT.test(path)) continue;
@@ -171,7 +187,9 @@ const all = (t) => (String(t).match(/elementor/gi) || []).length;
 const KEEP = new RegExp(`(?:https?:)?\\/\\/[^\\s"'\`<>]*elementor[^\\s"'\`<>]*|${FIELD_RE.source}`, 'gi');
 const plainOf = (t) => splitVendor(t).filter((x) => !x.vendor).map((x) => x.text).join(' ').replace(KEEP, ' ');
 const count = (t) => { t = String(t); return all(t) ? all(plainOf(t)) : 0; };
-const vendorCount = (t) => { t = String(t); return all(t) ? all(t) - all(plainOf(t)) : 0; };
+const vendorOf = (t) => splitVendor(t).filter((x) => x.vendor).map((x) => x.text).join(' ');
+const vendorCount = (t) => { t = String(t); return all(t) ? all(vendorOf(t)) : 0; };
+const keptCount = (t) => { t = String(t); return all(t) ? all(t) - all(plainOf(t)) - all(vendorOf(t)) : 0; };
 const ALIEN = /(?<![\w-])(?:[a-z0-9-]+\.)*dg\.(?:com|cloud|red|io|net)(?![\w-])/gi;
 
 let files;
@@ -197,13 +215,18 @@ const layers = {
   dominio_ajeno: { n: 0, ejemplos: [] },
 };
 const vendor = { n: 0, archivos: 0, ejemplos: [] };
+const kept = { n: 0, archivos: 0, ejemplos: [] };
+// Un ZIP transformado (marca/indice.php) no puede llevar direcciones del proveedor: ahí la capa falla.
+const transformed = files.includes('digitalisimo-elements/marca/indice.php');
 const add = (layer, n, ejemplo) => { layers[layer].n += n; if (ejemplo && layers[layer].ejemplos.length < 12) layers[layer].ejemplos.push(ejemplo); };
 
 if (argv.includes('--solo-sitio')) for (const k of Object.keys(layers)) if (k !== 'excepciones') delete layers[k];
 if (files.some((f) => f.startsWith('digitalisimo-elements/elementor/'))) add('zip_carpeta', 1, 'digitalisimo-elements/elementor/');
 const byDir = {};
+const phpNames = { n: 0, ejemplos: [] };
 for (const f of files) {
   if (/elementor/i.test(f.replace(/^digitalisimo-elements\/elementor\//, 'digitalisimo-elements/motor/'))) {
+    if (/\.php$/i.test(f)) { phpNames.n++; if (phpNames.ejemplos.length < 6) phpNames.ejemplos.push(f); continue; }
     const dir = f.split('/').slice(0, 4).join('/');
     byDir[dir] = (byDir[dir] || 0) + 1;
     if (layers.zip_nombres) layers.zip_nombres.n++;
@@ -217,6 +240,8 @@ for (const f of files) {
   if (alien) add('dominio_ajeno', alien, `${f} (${alien}: ${[...new Set(text.match(ALIEN))].slice(0, 3).join(', ')})`);
   const v = vendorCount(text);
   if (v) { vendor.n += v; vendor.archivos++; if (vendor.ejemplos.length < 6) vendor.ejemplos.push(`${f} (${v})`); }
+  const k = keptCount(text);
+  if (k) { kept.n += k; kept.archivos++; if (kept.ejemplos.length < 6) kept.ejemplos.push(`${f} (${k})`); }
   const n = count(text);
   if (!n) continue;
   const mirror = f.startsWith('digitalisimo-elements/marca/') && !/\/(reglas|vocabulario)\.json$/.test(f);
@@ -228,12 +253,15 @@ for (const e of rules.excepciones_internas || []) if (!e.que || !e.por_que) add(
 
 let site = {};
 if (SITE) site = JSON.parse(readFileSync(SITE, 'utf8')).capas || {};
+if (transformed) layers.proveedor = vendor;
 const layersAll = { ...layers, ...site };
 const total = Object.values(layersAll).reduce((a, l) => a + (l.n || 0), 0);
-if (argv.includes('--json')) console.log(JSON.stringify({ origen: ZIP || 'repositorio', total, capas: layersAll, enlaces_proveedor: vendor }, null, 1));
+if (argv.includes('--json')) console.log(JSON.stringify({ origen: ZIP || 'repositorio', total, capas: layersAll, ...(transformed ? {} : { enlaces_proveedor: vendor }), conservados: kept, nombres_php: phpNames }, null, 1));
 else {
   console.log(`Auditoría de cero rastro (${ZIP ? 'ZIP ' + ZIP : 'archivos versionados del plugin'}): ${total} apariciones de «elementor» fuera de las excepciones internas.`);
   for (const [name, l] of Object.entries(layersAll)) console.log(`  ${l.n ? 'FALLA' : 'ok   '} ${name}: ${l.n}${l.archivos ? ` en ${l.archivos} archivos` : ''}${l.ejemplos?.length ? ' · ' + l.ejemplos.slice(0, 4).join(' · ') : ''}`);
-  console.log(`  info  enlaces_proveedor: ${vendor.n}${vendor.archivos ? ` en ${vendor.archivos} archivos` : ''} (URL y hosts del proveedor, a propósito: pendiente de decisión del dueño)`);
+  if (phpNames.n) console.log(`  info  nombres_php: ${phpNames.n} (.php con la palabra en el nombre; no devuelven nada por URL; renombrarlos es pendiente) · ${phpNames.ejemplos.slice(0, 3).join(' · ')}`);
+  if (!transformed) console.log(`  info  enlaces_proveedor: ${vendor.n}${vendor.archivos ? ` en ${vendor.archivos} archivos` : ''} (URL y hosts del proveedor: el paquete transformado los neutraliza al empaquetar)`);
+  console.log(`  info  conservados: ${kept.n}${kept.archivos ? ` en ${kept.archivos} archivos` : ''} (URL de otros sitios en cadenas y campos que relee el servidor, B-5)${kept.ejemplos.length ? ' · ' + kept.ejemplos.slice(0, 4).join(' · ') : ''}`);
 }
 process.exit(total ? 1 : 0);

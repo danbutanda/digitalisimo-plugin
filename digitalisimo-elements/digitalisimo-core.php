@@ -272,6 +272,20 @@ final class Digitalisimo_Elements_Core {
 		return array( trailingslashit( $old ), trailingslashit( $new ) );
 	}
 
+	/**
+	 * La otra carpeta del núcleo incluido dentro de Elements (D-9 de docs/MARCA_PROPIA.md): `motor/` con el paquete de
+	 * siempre (`elementor/`) y `elementor/` con el transformado (`motor/`). El editor guarda en el contenido las URL de
+	 * assets con la carpeta en uso (la imagen de relleno en `_elementor_data`); con esta ruta, las guardadas con la otra
+	 * siguen funcionando al pasar de un paquete al otro (en los dos sentidos) sin reemplazar nada en la base. '' si la
+	 * carpeta del núcleo no es ninguna de las dos.
+	 */
+	public static function sibling_asset_path( $new ) {
+		if ( ! preg_match( '#/digitalisimo-elements/(elementor|motor)/$#', (string) $new, $m ) ) {
+			return '';
+		}
+		return substr( (string) $new, 0, -strlen( $m[1] ) - 1 ) . ( 'motor' === $m[1] ? 'elementor' : 'motor' ) . '/';
+	}
+
 	/** Cambia la ruta antigua por la nueva en un valor guardado: texto (también JSON con barras escapadas) o lista. */
 	public static function replace_asset_urls( $value, $old, $new ) {
 		if ( is_array( $value ) ) {
@@ -295,9 +309,12 @@ final class Digitalisimo_Elements_Core {
 		$value = get_post_meta( $object_id, $meta_key, $single );
 		$busy  = false;
 		list( $old, $new ) = self::asset_paths();
-		$value = $single ? self::replace_asset_urls( $value, $old, $new ) : array_map( static function ( $item ) use ( $old, $new ) {
-			return self::replace_asset_urls( $item, $old, $new );
-		}, (array) $value );
+		$sibling           = self::sibling_asset_path( $new );
+		$fix               = static function ( $item ) use ( $old, $new, $sibling ) {
+			$item = self::replace_asset_urls( $item, $old, $new );
+			return '' === $sibling ? $item : self::replace_asset_urls( $item, $sibling, $new );
+		};
+		$value = $single ? $fix( $value ) : array_map( $fix, (array) $value );
 		return $single ? array( $value ) : $value;
 	}
 
@@ -305,7 +322,16 @@ final class Digitalisimo_Elements_Core {
 	public static function redirect_old_asset() {
 		$path = (string) wp_parse_url( (string) ( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- sólo se compara con rutas propias.
 		list( $old, $new ) = self::asset_paths();
-		if ( 0 !== strpos( $path, $old ) ) {
+		// También la otra carpeta del núcleo incluido (`motor/` ↔ `elementor/`, sibling_asset_path()): páginas en caché o
+		// enlaces guardados con la del otro paquete.
+		// Entre las dos carpetas la redirección es temporal (302): al pasar de la versión B a la A y volver, un 301 guardado
+		// por el navegador o la CDN haría un bucle con la imagen rota. Desde el plugin Elementor sigue el 301 de siempre.
+		$sibling = self::sibling_asset_path( $new );
+		$status  = 301;
+		if ( '' !== $sibling && 0 === strpos( $path, $sibling ) ) {
+			$old = $sibling;
+			$status = 302;
+		} elseif ( 0 !== strpos( $path, $old ) ) {
 			return;
 		}
 		$relative = substr( $path, strlen( $old ) );
@@ -323,7 +349,7 @@ final class Digitalisimo_Elements_Core {
 		if ( ! is_file( self::dir() . $relative ) ) {
 			return;
 		}
-		wp_safe_redirect( $new . $relative, 301 );
+		wp_safe_redirect( $new . $relative, $status );
 		exit;
 	}
 

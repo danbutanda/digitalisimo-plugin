@@ -11,6 +11,8 @@
 //      - binarios (fuentes, imágenes) sólo se renombran;
 //      - documentación, mapas de fuentes y traducciones compiladas (.md, .map, .po, .pot, .mo, .lock, .scss, el readme
 //        del núcleo) no se publican: sólo quedan en el archivo;
+//      - las direcciones del proveedor (`go.elementor.com/…`, `assets.elementor.com/…`, hosts sueltos) se neutralizan
+//        (`neutralizeVendor()`: `about:blank#digitalisimo-vendor-off` u `off.invalid`; decisión del dueño del 2026-12-09);
 //      - lo que el servidor LEE para pintar (figuras de separadores, plantillas twig, guías del MCP, datos del kit de
 //        ventas, la licencia) se deja como está y se informa (`servidor_lee`): necesita su propio arreglo en tiempo de
 //        ejecución.
@@ -24,7 +26,7 @@ import { readFileSync, writeFileSync, readdirSync, statSync, renameSync, mkdirSy
 import { join, relative, dirname, posix } from 'node:path';
 import { createHash } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
-import { loadRules, transformCss, transformJs, transformStr, splitVendor } from './marca-transform.mjs';
+import { loadRules, transformCss, transformJs, transformStr, splitVendor, neutralizeVendor } from './marca-transform.mjs';
 
 const dir = process.argv[2];
 if (!dir || !existsSync(join(dir, 'pro-elements.php'))) { console.error('uso: node scripts/marca-empaquetar.mjs <copia>/digitalisimo-elements'); process.exit(2); }
@@ -123,7 +125,8 @@ function jsonStr(text) {
   const walk = (v) => (typeof v === 'string' ? transformStr(v, rules) : Array.isArray(v) ? v.map(walk) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [transformStr(k, rules), walk(x)])) : v);
   return JSON.stringify(walk(data));
 }
-const DROP = /\.(md|map|po|pot|mo|lock|scss)$|^motor\/readme\.txt$|^readme\.txt$/;
+// installed.json de Composer no lo lee nada en tiempo de ejecución (sí installed.php) y lleva los repositorios del proveedor.
+const DROP = /\.(md|map|po|pot|mo|lock|scss)$|^motor\/(readme|changelog)\.txt$|^motor\/vendor\/composer\/installed\.json$|^readme\.txt$/;
 const TEXT = /\.(css|js|mjs|cjs|json|svg|html?|xml|txt)$/;
 const rename = (rel) => rel.split('/').map((seg, i) => (i === 0 && seg === 'motor' ? seg : seg.replace(/elementor/gi, (m) => (m[0] === 'E' ? 'Dg' : P)))).join('/');
 const relUrl = (css) => css.replace(/url\(\s*(['"]?)(?!data:|https?:|\/\/|#)([^'")]+)\1\s*\)/gi, (m, q, u) => (/elementor/i.test(u) ? `url(${q}${u.replace(/elementor/gi, P)}${q})` : m));
@@ -145,7 +148,7 @@ for (const file of walk(join(dir, 'motor'))) {
   index[relative(dir, file).split('\\').join('/')] = null;
   unminified++;
 }
-const report = { transformados: 0, renombrados: 0, sin_publicar: 0, sin_minificar: unminified, servidor_lee: [], quedan: [] };
+const report = { transformados: 0, renombrados: 0, sin_publicar: 0, sin_minificar: unminified, proveedor: { direcciones: 0, archivos: 0 }, servidor_lee: [], quedan: [] };
 for (const file of walk(dir).sort()) {
   const rel = relative(dir, file).split('\\').join('/');
   // Idiomas del núcleo (`elementor-es_MX.l10n.php`): PHP, el contenido no se sirve, pero el nombre se puede pedir por
@@ -171,7 +174,7 @@ for (const file of walk(dir).sort()) {
   }
   if (LICENSE.test(rel)) {
     rmSync(file);
-    writeFileSync(`${file}.php`, `<?php exit; ?>\n${buf.toString('utf8')}`);
+    writeFileSync(`${file}.php`, `<?php __halt_compiler();\n${buf.toString('utf8')}`);
     index[rel] = `${rel}.php`;
     report.licencias = (report.licencias || 0) + 1;
     continue;
@@ -192,6 +195,9 @@ for (const file of walk(dir).sort()) {
     else if (/\.json$/.test(rel) && jsonStr(text) !== null) text = jsonStr(text);
     // Texto (changelog, svg, html): la palabra cambia, pero nunca el host de una URL del proveedor (B-4: nada de `dg.com`).
     else text = splitVendor(text).map((x) => (x.vendor ? x.text : x.text.replace(/elementor/gi, (m) => (m[0] === 'E' ? 'DIGITALÍSIMO' : P)))).join('');
+    // Las direcciones del proveedor que la transformación conserva (B-4: nunca `dg.com`) se neutralizan.
+    const off = neutralizeVendor(text);
+    if (off.n) { text = off.text; report.proveedor.direcciones += off.n; report.proveedor.archivos++; }
     out = Buffer.from(text);
     report.transformados++;
   } else report.renombrados++;
@@ -232,4 +238,4 @@ writeFileSync(join(dir, 'marca/arbol.php'), php({ ...tree, paths }));
 report.originales = { archivos: archive.length, bytes: statSync(join(dir, 'marca/originales.php')).size };
 report.arbol = tree;
 if (process.argv.includes('--json')) console.log(JSON.stringify(report, null, 1));
-else console.log(`Transformados ${report.transformados}, renombrados ${report.renombrados}, sin publicar ${report.sin_publicar}, fuentes corregidas ${report.fuentes || 0}, licencias en .php ${report.licencias || 0}, sin minificar quitados ${report.sin_minificar}; originales: ${report.originales.archivos} archivos en ${(report.originales.bytes / 1048576).toFixed(1)} MB; el servidor lee ${report.servidor_lee.length}; con «elementor» todavía: ${report.quedan.length}${report.quedan.length ? ' · ' + report.quedan.slice(0, 5).join(' ') : ''}; árbol ${tree.files} archivos ${tree.tree_sha256.slice(0, 12)}.`);
+else console.log(`Transformados ${report.transformados} (direcciones del proveedor neutralizadas: ${report.proveedor.direcciones} en ${report.proveedor.archivos} archivos), renombrados ${report.renombrados}, sin publicar ${report.sin_publicar}, fuentes corregidas ${report.fuentes || 0}, licencias en .php ${report.licencias || 0}, sin minificar quitados ${report.sin_minificar}; originales: ${report.originales.archivos} archivos en ${(report.originales.bytes / 1048576).toFixed(1)} MB; el servidor lee ${report.servidor_lee.length}; con «elementor» todavía: ${report.quedan.length}${report.quedan.length ? ' · ' + report.quedan.slice(0, 5).join(' ') : ''}; árbol ${tree.files} archivos ${tree.tree_sha256.slice(0, 12)}.`);
