@@ -1,10 +1,10 @@
 # DIGITALÍSIMO Elements · cero rastro: ningún documento (.md, .txt) de esta carpeta ni del núcleo incluido se sirve por
 # URL. El empaquetado ya los pasa a .php (scripts/build-packages.sh); esto cubre lo que el servidor lee como .md y
-# cualquier copia vieja. Con mod_rewrite (lo que ya usan los enlaces permanentes de WordPress), no con `Require` ni
-# `Deny`: esos piden «AllowOverride AuthConfig/Limit» y, sin ellos, Apache responde 500 a todo lo de esta carpeta.
-# Donde Apache no lee el .htaccess o no tiene mod_rewrite no hace nada; con nginx manda el empaquetado.
-# tests/playground/elements-htaccess.sh lo prueba en un Apache 2.4 de verdad.
-<IfModule mod_rewrite.c>
-	RewriteEngine On
-	RewriteRule \.(?i:txt|md|markdown)$ - [F,L]
+# cualquier copia vieja. Con mod_alias, que pide lo mismo que los enlaces permanentes de WordPress
+# («AllowOverride FileInfo»): no con `Require` ni `Deny` (piden AuthConfig/Limit y, sin ellos, Apache responde 500 a
+# todo lo de esta carpeta) ni con `RewriteEngine` (anularía aquí las reglas de reescritura del .htaccess de la raíz,
+# como las de un plugin de seguridad). Donde Apache no lee el .htaccess o no tiene mod_alias no hace nada; con nginx
+# manda el empaquetado. tests/playground/elements-htaccess.sh lo prueba en un Apache 2.4 de verdad.
+<IfModule mod_alias.c>
+	RedirectMatch 403 "(?i)\.(txt|md|markdown)$"
 </IfModule>

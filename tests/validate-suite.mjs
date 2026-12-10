@@ -86,15 +86,16 @@ const declarations = new Map();
   if (zippedCore.length !== manifest.files) throw new Error(`El ZIP de Elements lleva ${zippedCore.length} archivos del núcleo incluido y su manifiesto ${manifest.files}.`);
   // Cero rastro (2026-12-09): los documentos del núcleo (readme.txt, changelog.txt, license.txt…) van en el ZIP como
   // <nombre>.php que pedidos por URL no devuelven nada (mismo número de archivos); sólo quedan las guías del MCP que su
-  // PHP lee como .md, y el .htaccess de la carpeta niega .md y .txt en Apache y LiteSpeed.
+  // PHP lee como .md, y el .htaccess de la carpeta niega .md y .txt en Apache.
   const coreDocs = zippedCore.filter((entry) => /\.(md|markdown|txt)$/i.test(entry) && !entry.startsWith(`${elementsModule.dir}/elementor/modules/mcp/static-resources/`));
   if (coreDocs.length) throw new Error(`El ZIP de Elements sirve documentos del núcleo por URL: ${coreDocs.slice(0, 5).join(', ')}.`);
   for (const doc of ['readme.txt', 'changelog.txt', 'license.txt']) if (!zippedCore.includes(`${elementsModule.dir}/elementor/${doc}.php`)) throw new Error(`El ZIP de Elements no lleva elementor/${doc}.php.`);
   const htaccess = listing.split('\n').includes(`${elementsModule.dir}/.htaccess`) ? execFileSync('unzip', ['-p', zip, `${elementsModule.dir}/.htaccess`], { encoding: 'utf8' }) : '';
-  // Con mod_rewrite y nunca `Require`, `Order` ni `Deny`: con «AllowOverride FileInfo» (o «Limit Options FileInfo», la del
-  // paquete wordpress de Ubuntu) daban 500 a todo lo de la carpeta (tests/playground/elements-htaccess.sh, revisión del 2026-12-10).
+  // Con mod_alias y nunca `Require`, `Order` ni `Deny`: con «AllowOverride FileInfo» (o «Limit Options FileInfo», la del
+  // paquete wordpress de Ubuntu) daban 500 a todo lo de la carpeta; ni `RewriteEngine`, que anulaba aquí las reglas de
+  // reescritura del .htaccess de la raíz (tests/playground/elements-htaccess.sh, revisiones del 2026-12-10).
   const htRules = htaccess.split('\n').filter((l) => l.trim() && !l.trim().startsWith('#')).join('\n');
-  if (!/<IfModule mod_rewrite\.c>\s*RewriteEngine On\s*RewriteRule \\\.\(\?i:txt\|md\|markdown\)\$ - \[F,L\]\s*<\/IfModule>/.test(htRules) || /\b(Require|Order|Deny|Allow)\b/.test(htRules)) throw new Error('El ZIP de Elements debe llevar su .htaccess que niega .md y .txt con mod_rewrite, sin Require, Order ni Deny.');
+  if (!/<IfModule mod_alias\.c>\s*RedirectMatch 403 "\(\?i\)\\\.\(txt\|md\|markdown\)\$"\s*<\/IfModule>/.test(htRules) || /\b(Require|Order|Deny|Allow|Rewrite\w*)\b/.test(htRules)) throw new Error('El ZIP de Elements debe llevar su .htaccess que niega .md y .txt con mod_alias (RedirectMatch 403), sin Require, Order, Deny ni Rewrite.');
   for (const required of ['digitalisimo-core.php', 'digitalisimo-identity.php', 'assets/digitalisimo/identity.css', 'modules/digitalisimo-conditions/class-visitor-content.php', 'elementor/elementor.php', 'elementor/includes/plugin.php', 'elementor/vendor/autoload_packages.php', 'elementor/vendor/autoload.php', 'elementor/digitalisimo-core.json', 'elementor/languages/elementor-es_MX.l10n.php', 'elementor/languages/elementor-es_ES.l10n.php', 'core/compatibility/compatibility.php', 'modules/digitalisimo-theme/class-module.php', 'modules/digitalisimo-theme/class-hello-header-footer.php']) if (!listing.includes(`${elementsModule.dir}/${required}`)) throw new Error(`Falta ${required} en DIGITALÍSIMO Elements`);
   // La marca propia del constructor (núcleo incluido) se aplica en tiempo de ejecución: el núcleo no se edita.
   if (!source.includes('Digitalisimo_Elements_Identity::init();') || /Description:[^\n]*Elementor/.test(source)) throw new Error('DIGITALÍSIMO Elements debe cargar su identidad propia y no nombrar el núcleo en su descripción.');
