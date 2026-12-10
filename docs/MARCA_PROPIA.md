@@ -51,8 +51,8 @@ Devuelven JSON sin marcado (no necesitan la capa): los envíos de formularios (`
 1. **Fase 0 (hecha en `elements/marca-propia`):** la regla nueva (D-1), `reglas.json` derivado de los bundles, la lista cerrada de fragmentos, el prototipo medido (buffer en PHP, espejo con los trozos de webpack, lightbox transformado y ZIP con `motor/`) y la auditoría automática de cero rastro (`tests/brand-zero-trace.mjs` y `tests/playground/brand-zero-trace.sh`), que informa el conteo por capa y todavía falla en lo que cubre la fase 2.
 2. **Fase 1 (hecha en `elements/marca-propia`):** MCP y escritorio con filtros, sin cambios visibles en el front. Ver abajo.
 3. **Fase 2:** espejo de assets al empaquetar, capa de marca en la salida del front con el interruptor por sitio, copias de `post-N.css` y fuentes, alias AJAX y REST, carpeta `motor/` y archivos de idioma renombrados en el ZIP.
-4. **Fase 3:** pruebas antes y después en Playground y en copias de staging, nunca en producción.
-5. **Fase 4:** publicación por versiones (A: fase 1; B: fase 2 con el interruptor apagado; C: encendido por defecto sin complementos; D: retiro del MCP viejo).
+4. **Fase 3 (hecha en `marca/capa-front-validar`, 2026-12-09):** pruebas antes y después en Playground (nunca en producción), costo medido de la capa del front y direcciones del proveedor neutralizadas al empaquetar. Ver «Fase 3» abajo.
+5. **Fase 4:** publicación por versiones (A: fase 1; B: fase 2 con el interruptor apagado; C: encendido por defecto sin complementos; D: retiro del MCP viejo). El plan de B y del encendido sitio por sitio está en «Fase 4» abajo.
 
 ## Fase 1: MCP y escritorio
 
@@ -119,9 +119,10 @@ El pedido se extendió a todo: ningún plugin DIGITALÍSIMO ni el tema dejan ver
 
 ## Fase 2: paquete transformado (opción A de DECISIONES)
 
-Con `MARCA_PAQUETE=1`, `scripts/build-packages.sh` transforma una copia ya verificada con `scripts/marca-empaquetar.mjs`. La opción está apagada hasta la Fase 3.
+Con `MARCA_PAQUETE=1`, `scripts/build-packages.sh` transforma una copia ya verificada con `scripts/marca-empaquetar.mjs`. La Release sigue sin ella hasta publicar la versión B; la CI (`validate.yml` y `release.yml`) construye y audita ese ZIP en cada corrida sin publicarlo.
 - `elementor/` pasa a `motor/`.
 - Lo no PHP con «elementor» se publica transformado y renombrado (`elementor` → `dg` en cada tramo de la ruta).
+- Las direcciones del proveedor se neutralizan (decisión del dueño del 2026-12-09): una URL entera pasa a `about:blank#digitalisimo-vendor-off` (URL válida para `new URL()` y `postMessage`, no pide nada, `vendor-free.js` la reconoce por la marca y la desactiva, `identity.css` oculta el enlace) y un host suelto (`.elementor.com` de una comprobación de origen) a `off.invalid`, un dominio reservado que nunca resuelve. El valor de `utm_*` con la palabra en enlaces a otros sitios cambia; su host y su ruta, no (B-4). `neutralizeVendor()` de `scripts/marca-transform.mjs`, con su prueba `tests/elements-marca-proveedor.mjs` (también que el JS y el JSON siguen analizándose igual). El `changelog.txt` del núcleo y el `installed.json` de Composer (nada los lee en tiempo de ejecución) ya no se publican: sólo quedan en los originales.
 - Los originales van a `marca/originales.php`, que empieza con `<?php exit;`, así que no se sirven.
 - El paquete lleva `marca/indice.php`, `marca/reglas.php` y `marca/arbol.php`, con la huella del árbol transformado.
 
@@ -138,11 +139,11 @@ En el sitio (`modules/digitalisimo-marca/class-package.php`):
 - **Marca encendida:** las URL salen con el nombre publicado y los originales desplegados se borran.
 
 **Requisitos antes de encender el paquete transformado en un sitio** (revisión F3-2):
-- **URL guardadas en el contenido.** Lo que el editor guarda con `ELEMENTOR_ASSETS_URL` (p. ej. la imagen de relleno en `_elementor_data`) lleva la carpeta del paquete en uso: `elementor/` con el paquete de siempre, `motor/` con el transformado. Con la marca apagada el front corrige `…/elementor/assets/` → `motor/`, pero el panel del editor no, y al volver al paquete de siempre las URL guardadas con `motor/` dan 404. Antes de encender (y antes de volver atrás) hay que reemplazar esas URL en la base (`wp search-replace` de `/plugins/digitalisimo-elements/motor/assets/` ↔ `/plugins/digitalisimo-elements/elementor/assets/`), o aceptar las imágenes de relleno rotas en el editor.
+- **URL guardadas en el contenido.** Lo que el editor guarda con `ELEMENTOR_ASSETS_URL` (p. ej. la imagen de relleno en `_elementor_data`) lleva la carpeta del paquete en uso: `elementor/` con el paquete de siempre, `motor/` con el transformado. Desde la fase 3 ya no hace falta reemplazarlas: al leer `_elementor_data` y `_elementor_page_settings` (front y editor) y en la redirección de assets viejos, cada paquete acepta también la carpeta del otro (`Digitalisimo_Elements_Core::sibling_asset_path()`), en los dos sentidos. Sólo al volver a una versión anterior a esa hay que correr el `wp search-replace` de «Fase 4».
 - **`/wp-admin/` restringido y `robots.txt`.** Mientras los originales salen por PHP, el front los pide a `wp-admin/admin-ajax.php`. Un `/wp-admin/` restringido por IP o contraseña tiene que dejar pasar `admin-ajax.php`, y un `robots.txt` con `Disallow: /wp-admin/` tiene que llevar `Allow: /wp-admin/admin-ajax.php`, o Google no ve los estilos. «Salud del sitio» avisa del 401, 403 o 429. Esa prueba es asíncrona (REST `digitalisimo-elements/v1/salud-archivos`, sólo con `view_site_health_checks`): pide un archivo por HTTP y no frena la carga de la pantalla.
 - **Encender por la constante.** Con `DIGITALISIMO_ELEMENTS_MARCA = 'on'` en wp-config.php no pasa por «Guardar», así que no se purgan las cachés: las páginas guardadas antes siguen pidiendo los originales y `serve()` responde 404 con la marca encendida. Al cambiar la constante, hay que purgar la caché de página y la del CDN.
 
-Con el paquete transformado, la marca propia no se enciende hasta que se valide la capa del escritorio y del editor (D-12). Se puede probar con el filtro `digitalisimo_elements_marca_editor_ready`. El 2026-11-27 pasó en Playground el recorrido del editor con la marca encendida y el paquete transformado (abrir, editar, guardar, publicar un borrador con su plantilla, contenido del cliente intacto, sin errores de consola) y el mismo recorrido con la marca apagada; sigue apagada de fábrica hasta la Fase 3.
+Con el paquete transformado, la marca propia no se enciende hasta que se valide la capa del escritorio y del editor (D-12). El 2026-11-27 pasó en Playground el recorrido del editor con la marca encendida y el paquete transformado, y la fase 3 (2026-12-09) lo repitió con el paquete construido como en la Release. Desde entonces, en la versión B se enciende **sólo con `DIGITALISIMO_ELEMENTS_MARCA` en `'on'`** en wp-config.php (sitio por sitio, lo decide DIGITALÍSIMO); la opción guardada sola sigue «no disponible» hasta la versión C. El filtro `digitalisimo_elements_marca_editor_ready` sigue sirviendo para las pruebas.
 
 Con la marca apagada, el núcleo calcula `ELEMENTOR_URL` al incluirse (antes de que el paquete filtre `plugins_url`): la salida del front, del escritorio y de AJAX cambia `…/motor/assets/` por la carpeta de los originales desplegados (`Package::off_urls()`), así los trozos de webpack y las librerías que arma su configuración también salen de los originales.
 
@@ -179,3 +180,73 @@ Con la marca en vigor: la plantilla suelta sale como `dg-<id>-<fecha>.json` con 
 ### Peso del ZIP
 
 El paquete transformado no publica el JS ni el CSS sin minificar del motor que tienen su `.min` (sólo se cargan con `SCRIPT_DEBUG`; la URL sirve el `.min`). Medido el 2026-11-27: ZIP normal 31,8 MB, transformado 35,2 MB (antes de la poda, 52 MB).
+
+## Fase 3: validación del paquete transformado (2026-12-09)
+
+Todo en Playground con el paquete construido como en la Release (`MARCA_PAQUETE=1 bash scripts/build-packages.sh`), nunca en producción. El recorrido es `tests/playground/brand-zero-trace.sh` (variables `PAQUETE=1`, `MARCA=on|off`, `OUT`, `PORT`); `compare.cjs`, en la misma carpeta, compara dos corridas.
+
+- **Construcción:** el ZIP transformado pesa 37 MB; neutraliza 505 direcciones del proveedor en 39 archivos y la auditoría `tests/brand-zero-trace.mjs --zip` da 0 en todas las capas que fallan. La capa informativa `nombres_php` cuenta 83 archivos PHP del núcleo con la palabra en el nombre (`motor/elementor.php`, el vendor de Composer); no se sirven, y renombrarlos es parte de lo delicado.
+- **Editor:** con la marca encendida y con la marca apagada se abre, se edita un texto, se guarda, se publica un borrador con su plantilla de página y el front muestra lo editado, sin errores de consola y sin pedir nada al proveedor ni a `off.invalid` (comprobaciones E1–E7, V1 y V2).
+- **El front se ve igual:** se comparan el DOM, con los nombres de clase normalizados, más los estilos calculados de cada elemento y la captura de la página entera de la portada, de una página de prueba y de una página pesada (la plantilla de venta completa, 335 KB y 1769 elementos). La portada y la página de prueba quedan idénticas píxel por píxel entre el paquete de siempre, el transformado apagado y el transformado encendido. En la página pesada sólo cambia qué contenedores ya recibieron `e-lazyloaded` al tomar la captura: varía de una corrida a otra también sin la marca (24, 25 o 26 de 31), porque depende del momento del IntersectionObserver.
+- **Corrida final (R7, con todos los arreglos):** el editor pasa E1–E7, el front no da ningún 404 ni error de consola aunque la transición de los ajustes vacíe la caché en la primera visita, y frente al paquete de siempre la portada y la página de prueba quedan idénticas píxel por píxel; en la página pesada, el DOM y los estilos sólo difieren en el orden de dos clases que el JS agrega en momentos distintos.
+- **Peticiones:** con la marca encendida, el front, el escritorio y el editor no piden nada al proveedor ni a la dirección neutra.
+- **Arreglado en esta fase:**
+  - El id del lightbox de vídeo va en JSON dentro de `data-settings` y en base64 dentro de `#elementor-action`; ahora cambia también ahí.
+  - `return_to` del escritorio ya sale con el alias.
+  - Las URL guardadas con la carpeta del otro paquete siguen funcionando (`sibling_asset_path()`).
+  - Hasta la versión C, la compuerta del editor (D-12) sólo se abre con la constante.
+  - Las copias del CSS generado ya no se borran al vaciar la caché del constructor. En la primera visita, la transición de los ajustes del front (`Front\Transition`, por wp-cron) vaciaba la caché justo después de mandar la página, y sus `post-N.css` daban 404. Ahora se marcan viejas, la página siguiente las rehace y sólo se borran las que siguen viejas en el vaciado siguiente, como los originales desplegados (I-6).
+  - La lista de hosts de `digitalisimoVendorFree`, que se imprime en cada pantalla del escritorio y del editor, sale invertida y los dos scripts la voltean.
+- **Lo que queda en el escritorio y el editor con la marca encendida** (sólo lo ve el administrador en el código fuente; el front, la API, el MCP, las direcciones y los textos visibles dan 0):
+  - En el escritorio, de 20 a 30 apariciones por pantalla: nombres de opciones y de metas de la base (`elementor_cpt_support`, `_elementor_template_sub_type` en los enlaces de crear plantilla), el script de alias y la configuración de `wp-core-commands`. Renombrar identificadores de la base es lo delicado que queda fuera de esta fase.
+  - En el editor, unas 3300 apariciones: casi todas son nombres de controles y selectores de la configuración del editor (`elementor-group-control-…`, `{{WRAPPER}} .elementor-…`), que el servidor arma para el panel. El editor funciona con ellos (E1–E7). Cambiarlos sin romper los selectores del CSS que ya está guardado en cada sitio es trabajo de otra fase.
+
+### Costo de la capa del front
+
+Es `Front_Layer::page()`, medido dentro de la petición con la mediana de 15 vueltas. La memoria es el pico adicional.
+
+| Página | Tamaño | Apariciones | Tiempo | Memoria |
+|---|---|---|---|---|
+| Portada de prueba (Playground) | 98 KB | 145 | 3,3 a 5,8 ms | +0,3 MB |
+| Página pesada (Playground) | 335 KB | 2335 | 10,6 a 14,6 ms | +1,0 MB |
+| Portada del .lat, HTML real (php-wasm) | 266 KB | — | 21 → 14 ms | +0,7 MB |
+| Portada del .mx, HTML real (php-wasm) | 406 KB | — | 23 → 15 ms | +1,1 MB |
+
+Los rangos de Playground son de tres corridas, con la carga del servidor distinta en cada una. La flecha es antes → después de la optimización de esta fase: las etiquetas sin la palabra se saltan y las repetidas se recuerdan por documento, hasta 4000. Las etiquetas eran la mayor parte del costo. php-wasm es entre 1,5 y 3 veces más lento que PHP nativo, así que en el servidor serán unos 5 a 10 ms por página sin caché. Con la caché de página, el costo es cero, porque la capa sólo corre al generar la página. La respuesta completa en Playground no cambia más allá del ruido: medianas de 2,4 a 3,4 s con la marca y sin ella.
+
+## Fase 4: publicación y encendido (plan, 2026-12-09)
+
+Nada de esto se enciende en producción sin la orden del dueño. Orden: versión B en todos los sitios → encender sitio por sitio por la constante (primero el sitio de prueba de cliente, después el .lat, al final el .mx) → versión C.
+
+### Versión B: paquete transformado con la marca apagada
+
+- **Publicarla** es un cambio de una línea: construir Elements con `MARCA_PAQUETE=1` en la Release (`release.yml`, paso que arma los ZIP de la suite). La CI ya construye y audita ese paquete en cada push (paso «Paquete transformado de Elements»: `MARCA_PAQUETE=1 bash scripts/build-packages.sh` y `node tests/brand-zero-trace.mjs --zip`, que falla con cualquier «elementor» servible o dirección del proveedor).
+- Con la marca apagada el sitio funciona como hoy: al actualizar se despliegan los originales en `uploads/digitalisimo-elements/base-<versión>/` (o salen por PHP mientras tanto, P-1) y el HTML no cambia. Lo validó la corrida R2 de la fase 3.
+- **Antes de publicarla en un sitio:** `/wp-admin/admin-ajax.php` accesible y, si `robots.txt` bloquea `/wp-admin/`, con `Allow: /wp-admin/admin-ajax.php` (los originales pueden salir por ahí mientras se despliegan); «Salud del sitio» lo avisa.
+- **URL guardadas con `motor/`:** desde esta rama ya no hace falta reemplazar nada en la base: al leer `_elementor_data` y `_elementor_page_settings`, y en la redirección de assets viejos, cada paquete acepta también la carpeta del otro (`Digitalisimo_Elements_Core::sibling_asset_path()`). Si se quiere dejar la base limpia (por ejemplo, antes de volver a una versión anterior a esta), con WP-CLI en el sitio (en una red, con `--url=` o `--network`), dos pasadas porque el JSON guarda las barras escapadas:
+  ```
+  wp search-replace '/plugins/digitalisimo-elements/motor/assets/' '/plugins/digitalisimo-elements/elementor/assets/' --precise --dry-run
+  wp search-replace '\/plugins\/digitalisimo-elements\/motor\/assets\/' '\/plugins\/digitalisimo-elements\/elementor\/assets\/' --precise --dry-run
+  ```
+  (sin `--dry-run` para aplicarlo; al revés para ir de `elementor/` a `motor/`). Después: Elements → Herramientas → «Regenerar CSS» y purgar la caché de página y del CDN.
+
+### Encender un sitio (por la constante, sitio por sitio)
+
+Requisitos del sitio: versión B instalada y con los originales desplegados («Salud del sitio» sin aviso de la marca), tema DIGITALÍSIMO (D-11; el tema «Hello» deja `themes/hello-elementor/` en cada página), sin complementos de terceros que extiendan el constructor (si los hay, la marca queda «bloqueada»: probarlos antes en staging con «forzarla») y un respaldo reciente.
+
+1. En `wp-config.php`, antes de «That's all, stop editing»:
+   ```php
+   define( 'DIGITALISIMO_ELEMENTS_MARCA', 'on' );
+   ```
+   Con el paquete transformado, la constante en `'on'` es lo que habilita la capa validada del editor (D-12) en ese sitio; la opción del panel sola sigue sin encenderla hasta la versión C.
+2. Purgar la caché de página y del CDN (la constante no pasa por «Guardar», que es lo que purga).
+3. Comprobar como visitante: portada y dos páginas internas sin «elementor» en el código fuente (fuera del contenido del cliente), sin errores de consola; un formulario enviado; el carrito o la búsqueda si los hay. Como administrador: abrir el editor en una página, cambiar un texto, actualizar y ver el cambio en el front.
+4. Vigilar un día los 404 (SEO → registro de 404) y los errores de PHP.
+
+Orden: el sitio de prueba de cliente (tema DIGITALÍSIMO, sin complementos del constructor: sin bloqueos), el .lat (antes cambiar a tema DIGITALÍSIMO: hoy usa Hello), el .mx al final (D-11, también con Hello).
+
+### Revertir
+
+- **Apagar la marca** (sigue la versión B): quitar la constante o ponerla en `'off'` y purgar las cachés. Los originales se vuelven a desplegar en la primera petición (mientras tanto salen por PHP).
+- **Volver al paquete de siempre** (versión anterior o ZIP sin transformar): instalarlo por encima; las carpetas `base-*` quedan para retirar y se borran un día después (P-5); las URL guardadas con `motor/` siguen funcionando con esta versión o posterior (si se vuelve a una anterior a esta rama, correr antes el `search-replace` de arriba de `motor/` a `elementor/`).
+- Volver a v529 o anterior rompe el MCP nuevo (ver «Plan de reversa»).

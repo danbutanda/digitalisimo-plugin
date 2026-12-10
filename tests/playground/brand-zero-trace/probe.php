@@ -31,6 +31,18 @@ register_shutdown_function(
 		}
 	}
 );
+// Quién vacía la caché de CSS del constructor (y con ella las copias de la marca): petición, hora y llamadas.
+add_action(
+	'elementor/core/files/clear_cache',
+	static function () {
+		$trace = array();
+		foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 14 ) as $f ) { // phpcs:ignore WordPress.PHP.DevelopmentFunctions
+			$trace[] = ( isset( $f['class'] ) ? $f['class'] . '::' : '' ) . ( $f['function'] ?? '' ) . ( isset( $f['file'] ) ? '@' . basename( $f['file'] ) . ':' . ( $f['line'] ?? 0 ) : '' );
+		}
+		file_put_contents( '/digi-probe/clear.log', wp_json_encode( array( 't' => time(), 'uri' => $_SERVER['REQUEST_URI'] ?? '', 'hook' => current_action(), 'trace' => $trace ) ) . "\n", FILE_APPEND );
+	},
+	0
+);
 // Costo de la capa del front (fase 3): con `?digi_zt_bench=<n>`, un búfer dentro del de la capa (se abre después, en
 // template_redirect con prioridad 1) recibe la página original, mide <n> veces `Front_Layer::page()` (tiempo y memoria
 // pico) y deja la página igual para que la capa la transforme como siempre. Una línea JSON por página en bench.log.
