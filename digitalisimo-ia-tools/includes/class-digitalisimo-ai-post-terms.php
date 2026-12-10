@@ -92,7 +92,7 @@ final class Digitalisimo_AI_Post_Terms {
 		$names = array( 'type' => 'array', 'maxItems' => self::MAX_NAMES, 'items' => array( 'type' => 'string', 'maxLength' => 200 ) );
 		return array(
 			'label'               => 'Autor, categorías y etiquetas',
-			'description'         => 'Autor, categorías y etiquetas por nombre. De una entrada, página o producto (post: su título; o post_id): action update pone el autor (author: nombre, usuario o correo) y en terms agrega, quita o deja sólo esas categorías o etiquetas (taxonomy «categoría» o «etiqueta», mode add, remove o replace; las que faltan se crean). De la categoría o etiqueta en sí (term: su nombre; taxonomy; o term_id): edit_term cambia su nombre (new_name), su dirección sólo si la piden (new_slug), su descripción (description) o la categoría de arriba (parent; vacío = ninguna); merge_term la junta en otra (into): todas sus entradas pasan a la otra y ella se borra; delete_term la borra y sus entradas que no tienen otra quedan en «Sin categoría». search sólo busca: la entrada con su autor y clasificaciones; con term o term_id, la categoría o etiqueta y sus últimas entradas, compactas (id, título, fecha y enlace corto: se completa con direccion_del_sitio; estado sólo si no está publicada), 20 por página (limit hasta 50; page para ver más); imagen y extracto sólo si los pides en include (hasta 20). undo deshace un cambio de esta herramienta (change_id, o el último de la persona); deshacer una fusión o un borrado la recrea completa con sus entradas. Todo cambio lo confirma la persona en pantalla. Si un nombre coincide con varios, no cambia nada y dice cuáles: pregunta cuál y vuelve a llamar con el usuario exacto, el post_id o el term_id que da search.',
+			'description'         => 'Autor, categorías y etiquetas por nombre. De una entrada, página o producto (post: su título; o post_id): action update pone el autor (author: nombre, usuario o correo) y en terms agrega, quita o deja sólo esas categorías o etiquetas (taxonomy «categoría» o «etiqueta», mode add, remove o replace; las que faltan se crean). De la categoría o etiqueta en sí (term: su nombre; taxonomy; o term_id): edit_term cambia su nombre (new_name), su dirección sólo si la piden (new_slug), su descripción (description) o la categoría de arriba (parent; vacío = ninguna); merge_term la junta en otra (into): todas sus entradas pasan a la otra y ella se borra; delete_term la borra y sus entradas que no tienen otra quedan en «Sin categoría». search sólo busca: la entrada con su autor y clasificaciones; con term o term_id, la categoría o etiqueta y sus últimas entradas, compactas (id, título, fecha y enlace corto: se completa con direccion_del_sitio; estado sólo si no está publicada), 20 por página (limit hasta 50; para ver más, page o lo que diga siguiente); imagen y extracto sólo si los pides en include (hasta 20). undo deshace un cambio de esta herramienta (change_id, o el último de la persona); deshacer una fusión o un borrado la recrea completa con sus entradas. Todo cambio lo confirma la persona en pantalla. Si un nombre coincide con varios, no cambia nada y dice cuáles: pregunta cuál y vuelve a llamar con el usuario exacto, el post_id o el term_id que da search.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
@@ -128,6 +128,7 @@ final class Digitalisimo_AI_Post_Terms {
 					'into'        => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'La categoría o etiqueta con la que se junta.' ),
 					'into_id'     => array( 'type' => 'integer', 'minimum' => 1 ),
 					'limit'       => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => self::LIST_MAX, 'description' => 'search con term: cuántas entradas (20 si no se dice).' ),
+					'offset'      => array( 'type' => 'integer', 'minimum' => 0 ),
 					'include'     => array( 'type' => 'array', 'maxItems' => 2, 'items' => array( 'type' => 'string', 'enum' => self::LIST_EXTRAS ), 'description' => 'search con term: imagen o extracto de cada entrada, sólo si los necesitas.' ),
 					'page'        => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'search con term: la página de entradas (1, 2…).' ),
 				),
@@ -1729,11 +1730,11 @@ final class Digitalisimo_AI_Post_Terms {
 			return array( 'nota_entradas' => $term->get_error_message() . ' Para ver sus entradas vuelve a llamar con el term_id de terminos.' );
 		}
 		$one = get_taxonomy( $term->taxonomy );
-		return array( 'entradas_del_termino' => array( 'term_id' => (int) $term->term_id, 'nombre' => (string) $term->name, 'clasificacion' => $one ? self::tax_word( $one ) : (string) $term->taxonomy ) + self::term_posts( $term, (int) ( $input['page'] ?? 1 ), (int) ( $input['limit'] ?? self::LIST_DEFAULT ), null, (array) ( $input['include'] ?? array() ) ) );
+		return array( 'entradas_del_termino' => array( 'term_id' => (int) $term->term_id, 'nombre' => (string) $term->name, 'clasificacion' => $one ? self::tax_word( $one ) : (string) $term->taxonomy ) + self::term_posts( $term, (int) ( $input['page'] ?? 1 ), (int) ( $input['limit'] ?? self::LIST_DEFAULT ), null, (array) ( $input['include'] ?? array() ), is_numeric( $input['offset'] ?? null ) ? (int) $input['offset'] : null ) );
 	}
 
 	/** Las entradas de un término (de los tipos de contenido públicos que lo usan), de la más nueva a la más vieja. */
-	public static function term_posts( $term, $page = 1, $per = self::LIST_DEFAULT, $statuses = null, array $include = array() ) {
+	public static function term_posts( $term, $page = 1, $per = self::LIST_DEFAULT, $statuses = null, array $include = array(), $offset = null ) {
 		$tax   = get_taxonomy( $term->taxonomy );
 		$types = self::types( '' );
 		$types = is_object( $tax ) && ! empty( $tax->object_type ) ? array_values( array_intersect( (array) $tax->object_type, is_wp_error( $types ) ? array() : $types ) ) : $types;
@@ -1741,7 +1742,7 @@ final class Digitalisimo_AI_Post_Terms {
 			'post_type' => $types ? $types : array( 'post' ),
 			'tax_query' => array( array( 'taxonomy' => (string) $term->taxonomy, 'field' => 'term_id', 'terms' => array( (int) $term->term_id ), 'include_children' => true ) ), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query
 		);
-		return array( 'total' => (int) ( $term->count ?? 0 ) ) + self::list_posts( $query, $page, $per, $statuses, $include );
+		return array( 'total' => (int) ( $term->count ?? 0 ) ) + self::list_posts( $query, $page, $per, $statuses, $include, $offset );
 	}
 
 	/**
@@ -1750,22 +1751,24 @@ final class Digitalisimo_AI_Post_Terms {
 	 * dirección completas ya pasaban de 3 800 caracteres, llegaban recortadas y el modelo terminó pidiéndolas de 1 o 2):
 	 * post_id, titulo, fecha y enlace sin el dominio (`direccion_del_sitio` va una vez); `estado` sólo si no está
 	 * publicada; `imagen` y `extracto` sólo si se piden en `$include` (entonces, como mucho LIST_RICH). Si las filas
-	 * pasan de LIST_BYTES (títulos largos), van menos y enteras, y `siguiente` trae la `page` y el `limit` que siguen.
+	 * pasan de LIST_BYTES (títulos largos), van menos y enteras, y `siguiente` trae el `offset` y el `limit` que siguen
+	 * (con `$offset`, `page` no cuenta).
 	 *
 	 * @param array      $query    Lo que filtra (tax_query, author, post_type).
 	 * @param array|null $statuses Estados (por defecto, todos los que se editan: STATUSES).
 	 * @param string[]   $include  imagen, extracto.
 	 */
-	public static function list_posts( array $query, $page = 1, $per = self::LIST_DEFAULT, $statuses = null, array $include = array() ) {
+	public static function list_posts( array $query, $page = 1, $per = self::LIST_DEFAULT, $statuses = null, array $include = array(), $offset = null ) {
 		$include = array_values( array_intersect( self::LIST_EXTRAS, array_map( 'strval', $include ) ) );
 		$page    = max( 1, (int) $page );
 		$per     = max( 1, min( $include ? self::LIST_RICH : self::LIST_MAX, (int) $per ) );
+		$from    = null !== $offset ? max( 0, (int) $offset ) : ( $page - 1 ) * $per;
 		$home    = rtrim( (string) home_url(), '/' );
 		$posts = get_posts(
 			$query + array(
 				'post_status'         => $statuses ? (array) $statuses : self::STATUSES,
 				'posts_per_page'      => $per + 1,
-				'offset'              => ( $page - 1 ) * $per,
+				'offset'              => $from,
 				'orderby'             => 'date',
 				'order'               => 'DESC',
 				'no_found_rows'       => true,
@@ -1801,26 +1804,19 @@ final class Digitalisimo_AI_Post_Terms {
 			$rows[] = $row;
 			$at[]   = $n;
 		}
-		$more  = count( $posts ) > $per;
-		$fits  = self::rows_that_fit( $rows );
-		$extra = array();
+		$more = count( $posts ) > $per;
+		$next = $from + $per;
+		$fits = self::rows_that_fit( $rows );
 		if ( $fits < count( $rows ) ) {
-			// No caben enteras (títulos o enlaces largos): van menos, enteras, y la página que sigue empieza justo después.
-			// La página nueva mide `$size`, que divide lo ya visto: así `page` y `limit` la siguen sin saltarse ninguna.
-			$from = ( $page - 1 ) * $per;
-			$size = max( 1, $at[ $fits ] );
-			while ( $size > 1 && 0 !== $from % $size ) {
-				$size--;
-			}
-			$rows  = array_slice( $rows, 0, count( array_filter( $at, function ( $n ) use ( $size ) { return $n < $size; } ) ) );
-			$page  = intdiv( $from, $size ) + 1;
-			$per   = $size;
-			$more  = true;
-			$extra = array( 'limit' => $size );
+			// No caben enteras (títulos o enlaces largos): van menos, enteras, y lo que sigue empieza justo después.
+			$next = $from + $at[ $fits ];
+			$rows = array_slice( $rows, 0, $fits );
+			$more = true;
 		}
-		$out = array( 'pagina' => $page, 'por_pagina' => $per, 'hay_mas' => $more, 'direccion_del_sitio' => $home, 'entradas' => $rows );
+		// Con un desplazamiento (pedido o por el corte), `siguiente` lo lleva: offset y limit; si no, la página.
+		$out = ( null !== $offset ? array( 'desde' => $from ) : array( 'pagina' => $page ) ) + array( 'por_pagina' => $per, 'hay_mas' => $more, 'direccion_del_sitio' => $home, 'entradas' => $rows );
 		if ( $out['hay_mas'] ) {
-			$out['siguiente'] = array( 'page' => $page + 1 ) + $extra;
+			$out['siguiente'] = null !== $offset || $next !== $from + $per ? array( 'offset' => $next, 'limit' => $per ) : array( 'page' => $page + 1 );
 		}
 		return $out;
 	}

@@ -28,8 +28,8 @@
  *   B3  la lista de esas entradas es compacta (id, título, fecha, dirección corta; el estado sólo si no está publicada):
  *       20 por página sin pedirlo y 50 caben enteras en un resultado, sin recorte (conversación real del 2026-12-08:
  *       llegaban recortadas y el modelo terminó pidiéndolas de 1 o 2); la imagen y el extracto, sólo si se piden; con
- *       títulos más largos, menos y enteras, y la página que sigue no se salta ninguna; el extracto de una entrada con
- *       contraseña, sólo para quien puede editarla (estas dos fallan con 240f96bf);
+ *       títulos más largos, menos y enteras, y `siguiente` (offset y limit) no se salta ninguna; el extracto de una
+ *       entrada con contraseña, sólo para quien puede editarla (estas dos fallan con 240f96bf; el offset, con afc6f89a);
  *   B2  read-page-text con la dirección de una categoría, una etiqueta o un autor trae sus entradas; /wp-json da un
  *       error claro que dice qué usar.
  * Falla con el código de main 7149b21b (IA Tools 1.0.104). Uso: php tests/ia-assistant-estructura.php
@@ -398,16 +398,27 @@ $fit  = function ( array $extra ) use ( $pt, $T ) {
 };
 list( $l1, $b1, $n1 ) = $fit( array( 'limit' => 50 ) );
 $got = count( $l1['entradas'] ?? array() );
-check( ! isset( $b1['recortado'] ) && $n1 <= $T::DATA_MAX && $got >= 30 && $got < 50 && true === ( $l1['hay_mas'] ?? null ) && array( 'page' => 2, 'limit' => $got ) === ( $l1['siguiente'] ?? null ), "B3: 50 de ~108 caracteres no caben: van {$got}, enteras ({$n1} bytes), con hay_mas y la página que sigue: " . json_encode( array_diff_key( $l1, array( 'entradas' => 1 ) ), JSON_UNESCAPED_UNICODE ) );
+check( ! isset( $b1['recortado'] ) && $n1 <= $T::DATA_MAX && $got >= 30 && $got < 50 && true === ( $l1['hay_mas'] ?? null ) && array( 'offset' => $got, 'limit' => 50 ) === ( $l1['siguiente'] ?? null ), "B3: 50 de ~108 caracteres no caben: van {$got}, enteras ({$n1} bytes), con hay_mas y desde dónde sigue: " . json_encode( array_diff_key( $l1, array( 'entradas' => 1 ) ), JSON_UNESCAPED_UNICODE ) );
 check( array_slice( $long, 0, $got ) === array_column( $l1['entradas'] ?? array(), 'post_id' ), 'B3: son las más nuevas, en orden' );
 list( $l2 ) = $fit( (array) ( $l1['siguiente'] ?? array() ) );
-check( array_slice( $long, $got, $got ) === array_column( $l2['entradas'] ?? array(), 'post_id' ), 'B3: y la página que sigue empieza justo donde se quedó' );
-list( $l3, $b3, $n3 ) = $fit( array( 'limit' => 50, 'page' => 2 ) );
-$from = ( (int) ( $l3['pagina'] ?? 0 ) - 1 ) * (int) ( $l3['por_pagina'] ?? 0 );
-check( ! isset( $b3['recortado'] ) && 50 === $from && array_slice( $long, 50, count( $l3['entradas'] ?? array() ) ) === array_column( $l3['entradas'] ?? array(), 'post_id' ) && true === ( $l3['hay_mas'] ?? null ), 'B3: en la página 2 también (empieza en la 51 y dice cuál página es): ' . json_encode( array_diff_key( $l3, array( 'entradas' => 1 ) ), JSON_UNESCAPED_UNICODE ) );
-$s3 = (array) ( $l3['siguiente'] ?? array() );
-list( $l4 ) = $fit( $s3 );
-check( array_slice( $long, 50 + count( $l3['entradas'] ?? array() ), count( $l4['entradas'] ?? array() ) ) === array_column( $l4['entradas'] ?? array(), 'post_id' ) && (bool) ( $l4['entradas'] ?? array() ), 'B3: y su página siguiente sigue sin saltarse ninguna: ' . json_encode( $s3 ) );
+check( array_slice( $long, $got, count( $l2['entradas'] ?? array() ) ) === array_column( $l2['entradas'] ?? array(), 'post_id' ) && count( $l2['entradas'] ?? array() ) >= 30, 'B3: y lo que sigue empieza justo donde se quedó, otra vez casi 40' );
+// Recorrer todo con lo que dice `siguiente`, desde cualquier página: ninguna se salta ni se repite, y cada llamada trae
+// casi lo que cabe (con un divisor, limit 47 desde la página 3 bajaba a 2 por llamada).
+foreach ( array( array( 50, 2 ), array( 47, 3 ), array( 43, 1 ) ) as $from ) {
+	list( $limit, $page ) = $from;
+	$next  = array( 'limit' => $limit, 'page' => $page );
+	$seen  = array();
+	$calls = 0;
+	$least = PHP_INT_MAX;
+	while ( $calls++ < 40 ) {
+		list( $lx, $bx ) = $fit( $next );
+		$seen  = array_merge( $seen, array_column( $lx['entradas'] ?? array(), 'post_id' ) );
+		if ( empty( $lx['hay_mas'] ) || isset( $bx['recortado'] ) ) break;
+		$least = min( $least, count( $lx['entradas'] ?? array() ) );
+		$next  = (array) ( $lx['siguiente'] ?? array() );
+	}
+	check( array_slice( $long, ( $page - 1 ) * $limit ) === $seen && $least >= 30, "B3: limit {$limit} desde la página {$page}: todas, en orden, en {$calls} llamadas (la más chica con hay_mas: {$least})" );
+}
 // El extracto de una entrada con contraseña sólo para quien puede editarla (como read-page-text).
 $GLOBALS['terms'][506] = (object) array( 'term_id' => 506, 'name' => 'Distribuidores', 'slug' => 'distribuidores', 'taxonomy' => 'post_tag', 'parent' => 0, 'description' => '', 'count' => 0 );
 $locked = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Lista de precios', 'post_name' => 'lista-de-precios', 'post_content' => 'CONTENIDO-PROTEGIDO: el descuento es de 42 %.', 'post_password' => 'clave', 'post_author' => 1, 'post_date' => '2026-12-05 10:00:00' ) );

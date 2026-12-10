@@ -19,7 +19,9 @@
  *   F7  lo de la revisión crítica de 240f96bf: la guarda cubre la tienda (id en datos.change.id), el SEO (revert-*) y
  *       «Crear mi sitio» (revert), con el id en mayúsculas o sin id guardado, y un cambio y su deshacer en el mismo
  *       paso; el aviso de «está publicada» sólo cuando el id es de una entrada (no de una reseña ni un comentario).
- * F1–F6 fallan con b918e652; F7, con 240f96bf. Uso: php tests/ia-assistant-confirmado.php
+ *   F8  lo de la verificación de afc6f89a: revert-post-seo (sólo post_id) y el deshacer sin id antes del cambio en el
+ *       mismo paso; el producto por product_id; sólo «…» y “…” quedan sin filtrar.
+ * F1–F6 fallan con b918e652; F7, con 240f96bf; F8, con afc6f89a. Uso: php tests/ia-assistant-confirmado.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
 require dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai.php';
@@ -279,6 +281,7 @@ $said = implode( ' ', array_map( function ( $e ) { return $e['message']['text'] 
 check( false !== strpos( $said, 'se arma con DIGITALÍSIMO Elements' ) && false !== strpos( $said, 'action=elementor' ), 'F6: la respuesta que ve la persona: ' . $said );
 
 /* ---------------- F7: lo que encontró la revisión crítica ---------------- */
+$done_on = function ( $ability, $change, $post ) { return array( array( 'role' => 'user', 'text' => 'hazlo' ), array( 'role' => 'tool', 'ability' => $ability, 'confirmed' => true, 'change' => $change, 'post' => $post ) ); };
 $sl = new ReflectionMethod( 'Digitalisimo_AI_Assistant', 'second_look' );
 if ( PHP_VERSION_ID < 80100 ) $sl->setAccessible( true );
 $look = function ( array $messages, $name, array $input ) use ( $sl ) { return $sl->invoke( null, array( 'messages' => $messages ), array( 'name' => $name ), $input ); };
@@ -307,9 +310,10 @@ check( isset( $warn['warn'] ) && ! isset( $warn['stop'] ) && ! isset( $warn['ack
 check( array() === $look( array(), 'digitalisimo-woo/catalog', array( 'action' => 'update', 'resource' => 'review', 'id' => $inicio, 'data' => array( 'status' => 'trash' ) ) ), 'F7: la papelera de una reseña no avisa de una página' );
 check( array() === $look( array(), 'digitalisimo-ia/comments', array( 'action' => 'moderate', 'id' => $inicio, 'status' => 'trash' ) ), 'F7: ni la de un comentario' );
 $shop = wp_insert_post( array( 'post_type' => 'product', 'post_status' => 'publish', 'post_title' => 'Balón oficial', 'post_content' => '', 'post_date' => '2026-10-01 08:00:00', 'post_date_gmt' => '2026-10-01 14:00:00', 'post_password' => '', 'post_author' => 1, 'post_parent' => 0 ) );
-$w = $look( array(), 'digitalisimo-woo/products', array( 'action' => 'update', 'resource' => 'product', 'id' => $shop, 'data' => array( 'status' => 'draft' ) ) );
+$w = $look( array(), 'digitalisimo-woo/products', array( 'action' => 'update', 'resource' => 'product', 'product_id' => $shop, 'data' => array( 'status' => 'draft' ) ) );
 check( isset( $w['warn'], $w['ack'] ) && false !== strpos( $w['warn'], 'Balón oficial' ), 'F7: un producto publicado a borrador sí avisa: ' . json_encode( $w, JSON_UNESCAPED_UNICODE ) );
-check( array() === $look( array(), 'digitalisimo-woo/products', array( 'action' => 'update', 'resource' => 'category', 'id' => $shop, 'data' => array( 'status' => 'draft' ) ) ), 'F7: pero no si el id es de otra cosa (una categoría)' );
+check( array() === $look( array(), 'digitalisimo-woo/products', array( 'action' => 'update', 'resource' => 'variation', 'product_id' => $shop, 'variation_id' => 77, 'data' => array( 'status' => 'private' ) ) ), 'F7: pero no si lo que cambia es una variación' );
+check( array() === $look( array(), 'digitalisimo-woo/catalog', array( 'action' => 'update', 'resource' => 'review', 'review_id' => $inicio, 'data' => array( 'status' => 'trash' ) ) ), 'F7: ni una reseña (review_id) con el número de una página' );
 $w = $look( array(), 'elementor/update-page-settings', array( 'post_id' => $inicio, 'settings' => array( 'post_status' => 'draft' ) ) );
 check( isset( $w['warn'], $w['ack'] ), 'F7: una página publicada a borrador por post_id, también' );
 // Un cambio y su deshacer (sin change_id) en el mismo paso: el deshacer no sale.
@@ -322,11 +326,50 @@ check( 1 === count( $of( $ev, 'confirm' ) ) && in_array( 'skipped', $steps, true
 foreach ( array(
 	'Tu página «Curso de Elementor Pro para principiantes» ya está publicada.',
 	'¿Pongo en tu portada: «Somos expertos en Elementor y WordPress»?',
-	'El botón dice "Hecho con Elementor".',
 	'El título “Elementor para todos” quedó.',
 ) as $keep ) {
 	check( $keep === $own( $keep ), 'F6: lo entrecomillado se queda tal cual: ' . $own( $keep ) );
 }
 check( 'Lo armé con DIGITALÍSIMO Elements: «Inicio» quedó.' === $own( 'Lo armé con Elementor: «Inicio» quedó.' ), 'F6: fuera de las comillas, sí cambia: ' . $own( 'Lo armé con Elementor: «Inicio» quedó.' ) );
+
+/* ---------------- F8: lo que encontró la verificación de afc6f89a ---------------- */
+// revert-post-seo sólo lleva post_id: deshace el último update-post-seo confirmado de esa entrada.
+check( $stops( $look( $done_on( 'digitalisimo-seo/update-post-seo', 'h_77', 12 ), 'digitalisimo-seo/revert-post-seo', array( 'post_id' => 12 ) ) ), 'F8: revert-post-seo (sólo post_id) de lo recién confirmado en esa entrada, no' );
+check( $stops( $look( $done( 'digitalisimo-seo/update-post-seo', '' ), 'digitalisimo-seo/revert-post-seo', array( 'post_id' => 12 ) ) ), 'F8: si lo confirmado no guardó la entrada, cuenta como esa' );
+check( array() === $look( $done_on( 'digitalisimo-seo/update-post-seo', 'h_77', 13 ), 'digitalisimo-seo/revert-post-seo', array( 'post_id' => 12 ) ), 'F8: el de otra entrada sigue como antes' );
+check( array() === $look( $done_on( 'digitalisimo-seo/update-settings', 's1', 0 ), 'digitalisimo-seo/revert-post-seo', array( 'post_id' => 12 ) ), 'F8: y un cambio de otra cosa del SEO no cuenta' );
+// La conversación guarda la entrada del cambio confirmado (post_id).
+$GLOBALS['script'] = array( array( 'calls' => array( $call( array( 'action' => 'publish', 'post_id' => $notas ) ) ) ) );
+$ev    = $events( $route( 'rest_message', $req( array( 'message' => 'publica notas de prueba' ) ) ) );
+$cid8  = (int) ( $ev[0]['id'] ?? 0 );
+$GLOBALS['script'] = array( 'Listo.' );
+$events( $route( 'rest_confirm', $req( array( 'conversation' => $cid8, 'action' => $of( $ev, 'confirm' )[0]['action']['id'] ?? '', 'decision' => 'approve' ) ) ) );
+$kept = array_values( array_filter( $conv( $cid8 )['messages'], function ( $m ) { return 'tool' === $m['role'] && ! empty( $m['confirmed'] ); } ) );
+check( 'publish' === $P( $notas )->post_status && $notas === ( $kept[0]['post'] ?? null ), 'F8: lo confirmado recuerda su entrada: ' . json_encode( $kept[0] ?? null, JSON_UNESCAPED_UNICODE ) );
+// Un deshacer sin id ANTES del cambio, en el mismo paso: tampoco sale (la tarjeta diría una cosa y haría otra).
+$ayer = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Cambio de ayer', 'post_content' => '', 'post_date' => '2026-12-03 08:00:00', 'post_date_gmt' => '0000-00-00 00:00:00', 'post_password' => '', 'post_author' => 1, 'post_parent' => 0 ) );
+$GLOBALS['script'] = array( array( 'calls' => array( $call( array( 'action' => 'publish', 'post' => 'Cambio de ayer' ) ) ) ) );
+$ev = $events( $route( 'rest_message', $req( array( 'message' => 'publica cambio de ayer' ) ) ) );
+$GLOBALS['script'] = array( 'Listo.' );
+$events( $route( 'rest_confirm', $req( array( 'conversation' => (int) ( $ev[0]['id'] ?? 0 ), 'action' => $of( $ev, 'confirm' )[0]['action']['id'] ?? '', 'decision' => 'approve' ) ) ) );
+$reves = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Paso al revés', 'post_content' => '', 'post_date' => '2026-12-03 08:00:00', 'post_date_gmt' => '0000-00-00 00:00:00', 'post_password' => '', 'post_author' => 1, 'post_parent' => 0 ) );
+$GLOBALS['script'] = array( array( 'calls' => array( $call( array( 'action' => 'undo' ) ), $call( array( 'action' => 'publish', 'post' => 'Paso al revés' ) ) ) ), 'Listo.' );
+$ev    = $events( $route( 'rest_message', $req( array( 'message' => 'publica paso al revés' ) ) ) );
+$cards = $of( $ev, 'confirm' );
+check( 1 === count( $cards ) && false !== strpos( (string) ( $cards[0]['action']['text'] ?? '' ), 'Paso al revés' ), 'F8: deshacer sin id antes del cambio, en el mismo paso: sólo sale el cambio (' . implode( ' | ', array_map( function ( $c ) { return $c['action']['text'] ?? ''; }, $cards ) ) . ')' );
+$seo_step = $sl->invoke( null, array( 'messages' => array() ), array( 'name' => 'digitalisimo-seo/revert-post-seo' ), array( 'post_id' => 12 ), array( 'digitalisimo-seo/update-post-seo' ) );
+check( isset( $seo_step['stop'] ), 'F8: revert-post-seo en el mismo paso que un update-post-seo, tampoco' );
+// El filtro: sólo «…» y “…” quedan tal cual; las comillas rectas no protegen (ni una sola desactiva el filtro).
+foreach ( array(
+	'Tu sitio usa "Elementor" y también Elementor.' => 'Tu sitio usa "DIGITALÍSIMO Elements" y también DIGITALÍSIMO Elements.',
+	'Una " sin cerrar y luego Elementor al final.'  => 'Una " sin cerrar y luego DIGITALÍSIMO Elements al final.',
+	'Una « sin cerrar y luego Elementor al final.'  => 'Una « sin cerrar y luego DIGITALÍSIMO Elements al final.',
+) as $in => $want ) {
+	check( $want === $own( $in ), 'F8: «' . $in . '» → «' . $own( $in ) . '»' );
+}
+$big = str_repeat( '" « “ Elementor ', 20000 );
+$t0  = microtime( true );
+$out = $own( $big );
+check( 0 === substr_count( $out, 'Elementor' ) && 20000 === substr_count( $out, 'DIGITALÍSIMO Elements' ) && 0 === preg_last_error(), 'F8: 60 000 comillas sin pareja: filtra todo, sin fallar (' . (int) ( 1000 * ( microtime( true ) - $t0 ) ) . ' ms)' );
 
 echo "Asistente IA, lo confirmado: $checks comprobaciones correctas.\n";

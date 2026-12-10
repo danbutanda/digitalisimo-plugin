@@ -1662,12 +1662,14 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * Lo que escribe el modelo, sin nombres de terceros (orden del dueño del 2026-12-09: «elimina todo rastro»): las
 	 * instrucciones lo prohíben, pero los nombres de las herramientas y sus errores los traen. «Elementor» y «Elementor
 	 * Pro» se dicen «DIGITALÍSIMO Elements»; «Hello Elementor», «DIGITALÍSIMO». No se tocan las direcciones y sus
-	 * parámetros (`action=elementor`), el destino de un enlace, el código (`…` y bloques ```) ni lo entrecomillado
-	 * («…», "…", “…”: un texto de la persona o de su sitio). Si la expresión falla, el texto queda como estaba.
+	 * parámetros (`action=elementor`), el destino de un enlace, el código (`…` y bloques ```) ni lo citado entre «…» o
+	 * “…” (un texto de la persona o de su sitio; hasta 300 caracteres, para que una comilla sin cerrar no la haga lenta).
+	 * Las comillas rectas no protegen: un " suelto (pulgadas) desactivaría el filtro. Si la expresión falla, el texto
+	 * queda como estaba.
 	 */
 	public static function own_names( $text ) {
 		$text    = (string) $text;
-		$pattern = '~(?<keep>```.*?```|`[^`\n]*`|«[^»\n]*»|"[^"\n]*"|“[^”\n]*”|https?://[^\s<>»"]+|\]\([^)\s]*\)|[?&][\w%.-]+=[^\s&]*)|(?<![\w/.@=&?-])(?<hello>Hello\s+)?Elementor(?:\s+Pro\b)?(?![\w/@=-]|\.\w)~siu';
+		$pattern = '~(?<keep>```.*?```|`[^`\n]*`|«[^»\n]{0,300}»|“[^”\n]{0,300}”|https?://[^\s<>»"]+|\]\([^)\s]*\)|[?&][\w%.-]+=[^\s&]*)|(?<![\w/.@=&?-])(?<hello>Hello\s+)?Elementor(?:\s+Pro\b)?(?![\w/@=-]|\.\w)~siu';
 		$out     = preg_replace_callback(
 			$pattern,
 			function ( $m ) {

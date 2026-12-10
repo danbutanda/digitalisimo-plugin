@@ -514,7 +514,7 @@ final class Digitalisimo_AI_Assistant {
 				// Lo aprobó la persona: el modelo lo lee (`confirmado_por_la_persona`) y la conversación lo recuerda, con su
 				// change_id, para no deshacerlo sin que ella lo pida (second_look()).
 				$result['confirmed'] = true;
-				$extra               = array( 'confirmed' => true, 'change' => self::change_of( $result ) );
+				$extra               = array( 'confirmed' => true, 'change' => self::change_of( $result ) ) + array_filter( array( 'post' => self::post_of( (array) ( $action['call']['input'] ?? array() ) ) ) );
 			}
 		}
 		array_splice( $conv['pending'], $index, 1 );
@@ -1213,6 +1213,7 @@ final class Digitalisimo_AI_Assistant {
 	 */
 	private static function handle_calls( array &$conv, array $calls, array $catalog, callable $emit, $shortcut = false, &$read = false ) {
 		$pending = array();
+		$step    = self::step_changes( $calls, $catalog );
 		// Todas las llamadas del turno antes de la primera: una tarjeta puede decir lo que otra del mismo turno cambia
 		// (p. ej. el rediseño con los colores nuevos que se pidieron a la vez).
 		do_action( 'digitalisimo_ai_assistant_turn_calls', $calls );
@@ -1276,7 +1277,7 @@ final class Digitalisimo_AI_Assistant {
 				continue;
 			}
 			// Deshacer lo que la persona confirmó o quitar de la vista algo publicado (second_look()).
-			$look = 'read' === $kind || '' !== $draft || $shortcut ? array() : self::second_look( $conv, $entry, $call['input'], self::proposed( $pending ) );
+			$look = 'read' === $kind || '' !== $draft || $shortcut ? array() : self::second_look( $conv, $entry, $call['input'], $step );
 			if ( isset( $look['stop'] ) ) {
 				self::tool_result( $conv, $call, array( 'status' => 'skipped', 'error' => $look['stop'] ), $kind, $emit, $entry['label'] );
 				continue;
@@ -1479,8 +1480,8 @@ final class Digitalisimo_AI_Assistant {
 	const HIDE_ACTIONS = array( 'draft', 'private', 'trash', 'schedule', 'password' );
 	/** Estados que lo dejan fuera de la vista, si una herramienta los pone con `status` o `post_status`. */
 	const HIDDEN_STATUSES = array( 'draft', 'pending', 'private', 'trash', 'future' );
-	/** Herramientas cuyo `id` es una entrada: herramienta => su tipo (y su `resource`). */
-	const ID_POSTS = array( 'digitalisimo-woo/products' => 'product' );
+	/** Herramientas que nombran una entrada con otra clave: herramienta => (clave, tipo y `resource`). La tienda: product_id. */
+	const ID_POSTS = array( 'digitalisimo-woo/products' => array( 'product_id', 'product' ) );
 	/** Tipos de contenido que se ven en el sitio y se avisan al quitarlos: tipo => (palabra, femenina). */
 	const LIVE_TYPES = array( 'page' => array( 'la página', true ), 'post' => array( 'la entrada', true ), 'product' => array( 'el producto', false ) );
 
@@ -1495,8 +1496,11 @@ final class Digitalisimo_AI_Assistant {
 	 *   confirma con el botón, no con un «sí» escrito. Sin casilla: lo normal es que ella lo haya pedido («mejor no»).
 	 * - Pasar a borrador, privada, programada, con contraseña o a la papelera una página, entrada o producto publicado:
 	 *   siempre aviso y casilla (`warn` y `ack`): la tarjeta dice que deja de verse.
-	 * - deshacer sin change_id un cambio de esa herramienta que se propuso en este mismo paso (`$proposed`): no.
+	 * - deshacer sin change_id cuando este mismo paso también pide un cambio que eso desharía (`$proposed`, antes o
+	 *   después): no; al confirmarlo desharía el último cambio, que podría ser el de este paso.
 	 * Los atajos (/herramienta) los escribe la persona: no pasan por aquí.
+	 *
+	 * @param string[] $proposed Las herramientas de los cambios de este paso (step_changes()).
 	 *
 	 * @return array{stop?:string,warn?:string,ack?:string}
 	 */
@@ -1504,8 +1508,9 @@ final class Digitalisimo_AI_Assistant {
 		$input  = is_array( $input ) ? $input : array();
 		$action = is_string( $input['action'] ?? null ) ? strtolower( $input['action'] ) : '';
 		if ( self::is_undo( (string) $entry['name'], $action ) ) {
-			if ( '' === self::change_key( $input['change_id'] ?? null ) && in_array( (string) $entry['name'], $proposed, true ) ) {
-				// El cambio y su deshacer en el mismo paso: el cambio aún espera a la persona.
+			$same = array_filter( $proposed, function ( $made ) use ( $entry ) { return self::undoes( (string) $entry['name'], $made ); } );
+			if ( '' === self::change_key( $input['change_id'] ?? null ) && $same ) {
+				// El cambio y su deshacer en el mismo paso, en cualquier orden: la tarjeta diría una cosa y haría otra.
 				return array( 'stop' => self::UNDO_SAME_STEP_NOTE );
 			}
 			$at = self::confirmed_at( $conv, (string) $entry['name'], $input );
@@ -1540,16 +1545,33 @@ final class Digitalisimo_AI_Assistant {
 		return $card;
 	}
 
-	/** Las herramientas de los cambios ya propuestos en este paso (sin los deshacer). */
-	private static function proposed( array $pending ) {
+	/**
+	 * Las herramientas de los cambios que pide este paso, antes o después del deshacer (sin los deshacer): un deshacer
+	 * sin change_id se resuelve al confirmarlo, y podría deshacer el cambio de este mismo paso ya confirmado.
+	 */
+	private static function step_changes( array $calls, array $catalog ) {
 		$names = array();
-		foreach ( $pending as $pair ) {
-			$input = (array) ( $pair[0]['call']['input'] ?? array() );
-			if ( ! self::is_undo( (string) $pair[1]['name'], is_string( $input['action'] ?? null ) ? strtolower( $input['action'] ) : '' ) ) {
-				$names[] = (string) $pair[1]['name'];
+		foreach ( $calls as $call ) {
+			$name  = (string) ( $catalog[ $call['ability'] ?? '' ]['name'] ?? ( $call['ability'] ?? '' ) );
+			$input = is_array( $call['input'] ?? null ) ? $call['input'] : array();
+			if ( '' !== $name && ! self::is_undo( $name, is_string( $input['action'] ?? null ) ? strtolower( $input['action'] ) : '' ) ) {
+				$names[] = $name;
 			}
 		}
 		return $names;
+	}
+
+	/** ¿`$undo` deshace lo que hace `$made`? La misma herramienta, o revert-X de update-X o delete-X (el SEO). */
+	private static function undoes( $undo, $made ) {
+		if ( $undo === $made ) {
+			return true;
+		}
+		return preg_match( '#^([^/]+)/revert[-_](.+)$#', (string) $undo, $m ) && in_array( (string) $made, array( $m[1] . '/update-' . $m[2], $m[1] . '/delete-' . $m[2] ), true );
+	}
+
+	/** La entrada de una llamada (`post_id`), o 0. */
+	private static function post_of( array $input ) {
+		return is_numeric( $input['post_id'] ?? null ) && (int) $input['post_id'] > 0 ? (int) $input['post_id'] : 0;
 	}
 
 	/**
@@ -1573,12 +1595,14 @@ final class Digitalisimo_AI_Assistant {
 	}
 
 	/**
-	 * La posición del resultado confirmado por la persona al que apunta un deshacer, o -1. De la misma herramienta: el
-	 * de ese change_id; sin change_id, o si el confirmado no guardó el suyo, el último. De otra del mismo complemento
-	 * (revert-post-seo de un update-post-seo): sólo si los dos ids coinciden.
+	 * La posición del resultado confirmado por la persona al que apunta un deshacer, o -1. Del cambio que deshace esa
+	 * herramienta (undoes(): ella misma, o update-X para revert-X): el de ese change_id; sin change_id, o si el
+	 * confirmado no guardó el suyo, el último (revert-post-seo sólo lleva post_id). De otra del mismo complemento: sólo
+	 * si los dos ids coinciden. Si los dos dicen su entrada (post_id), tiene que ser la misma.
 	 */
 	private static function confirmed_at( array $conv, $ability, array $input ) {
 		$id     = self::change_key( $input['change_id'] ?? null );
+		$post   = self::post_of( $input );
 		$plugin = strstr( (string) $ability, '/', true );
 		for ( $i = count( $conv['messages'] ) - 1; $i >= 0; $i-- ) {
 			$m = $conv['messages'][ $i ];
@@ -1587,7 +1611,11 @@ final class Digitalisimo_AI_Assistant {
 			}
 			$made = (string) ( $m['ability'] ?? '' );
 			$key  = self::change_key( $m['change'] ?? '' );
-			if ( $ability === $made ? ( '' === $id || '' === $key || hash_equals( $key, $id ) ) : ( false !== $plugin && '' !== $id && '' !== $key && strstr( $made, '/', true ) === $plugin && hash_equals( $key, $id ) ) ) {
+			$on   = (int) ( $m['post'] ?? 0 );
+			if ( $post > 0 && $on > 0 && $post !== $on ) {
+				continue;
+			}
+			if ( self::undoes( (string) $ability, $made ) ? ( '' === $id || '' === $key || hash_equals( $key, $id ) ) : ( false !== $plugin && '' !== $id && '' !== $key && strstr( $made, '/', true ) === $plugin && hash_equals( $key, $id ) ) ) {
 				return $i;
 			}
 		}
@@ -1618,8 +1646,8 @@ final class Digitalisimo_AI_Assistant {
 			}
 			$post = is_array( $plan ) && ! isset( $plan['nothing'] ) && isset( $plan['post'] ) && is_object( $plan['post'] ) ? $plan['post'] : null;
 		} elseif ( self::status_in( $input, self::HIDDEN_STATUSES ) ) {
-			// Sólo un id que es de una entrada: post_id o document_id, o el `id` de las herramientas que lo usan para una
-			// (ID_POSTS, con su tipo). El de una reseña, un comentario o una categoría puede ser el número de una página.
+			// Sólo un id que es de una entrada: post_id o document_id, o la clave de ID_POSTS (con su tipo). El `id` de una
+			// reseña, un comentario o una categoría puede ser el número de una página.
 			$type = '';
 			$id   = 0;
 			foreach ( array( 'post_id', 'document_id' ) as $key ) {
@@ -1628,9 +1656,10 @@ final class Digitalisimo_AI_Assistant {
 					break;
 				}
 			}
-			if ( ! $id && isset( self::ID_POSTS[ $name ] ) && in_array( (string) ( $input['resource'] ?? '' ), array( '', self::ID_POSTS[ $name ] ), true ) && is_numeric( $input['id'] ?? null ) ) {
-				$id   = (int) $input['id'];
-				$type = self::ID_POSTS[ $name ];
+			list( $key, $want ) = self::ID_POSTS[ $name ] ?? array( '', '' );
+			if ( ! $id && '' !== $key && in_array( (string) ( $input['resource'] ?? '' ), array( '', $want ), true ) && is_numeric( $input[ $key ] ?? null ) ) {
+				$id   = (int) $input[ $key ];
+				$type = $want;
 			}
 			$post = $id > 0 ? get_post( $id ) : null;
 			if ( is_object( $post ) && '' !== $type && $type !== (string) ( $post->post_type ?? '' ) ) {
