@@ -173,10 +173,10 @@ async function main() {
   flat([orig]).forEach((n, i) => { want[n.id] = flat([copy])[i]?.id; });
   check('D1.2', copy && JSON.stringify(r0.id_map) === JSON.stringify(want) && Object.keys(want).length === 4, 'id_map empareja los 4 ids de la tarjeta con los de su copia', `${JSON.stringify(r0.id_map)} · ${JSON.stringify(want)}`);
   const copyImg = (copy || orig)?.elements?.[0]?.id;
-  const upd = await mcp.call('manage-elements', { post_id: page, operations: [{ action: 'update', element_id: copyImg, settings: { image: { src: { id: att, url: `http://${host}/otra.jpg` }, size: 'medium' } }, style: { borderRadius: '6px' } }] });
+  const upd = await mcp.call('manage-elements', { post_id: page, operations: [{ action: 'update', element_id: copyImg, settings: { image: { src: { id: att, url: `http://${host}/wp-content/uploads/ensayo-300x200.jpg` }, size: 'medium' } }, style: { borderRadius: '6px' } }] });
   t = await tree(page);
   const after = JSON.stringify(byId(t, copyImg)?.settings?.image || {});
-  check('I2', !upd.isError && (upd.data.status || '') === 'ok' && after.includes(`"value":${att}`) && after.includes('medium') && !after.includes('otra.jpg') && JSON.stringify(byId(t, copyImg)?.styles || {}).includes('6'), 'manage-elements: e-image con src {id, url} y style en objeto: ok, se guardó el id y el estilo', `${upd.text.slice(0, 400)} · ${after.slice(0, 300)}`);
+  check('I2', !upd.isError && (upd.data.status || '') === 'ok' && after.includes(`"value":${att}`) && after.includes('medium') && !after.includes('ensayo-300x200') && JSON.stringify(upd.data.results?.[0]?.warnings || []).includes('quitó la url') && JSON.stringify(byId(t, copyImg)?.styles || {}).includes('6'), 'manage-elements: e-image con src {id, url} y style en objeto: ok, se guardó el id y el estilo', `${upd.text.slice(0, 400)} · ${after.slice(0, 300)}`);
 }
 
 try {

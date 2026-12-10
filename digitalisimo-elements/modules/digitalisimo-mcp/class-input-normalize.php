@@ -11,11 +11,12 @@ defined( 'ABSPATH' ) || exit;
  * Caso real (2026-12-07 a 09, un Asistente armando una portada con elementos atómicos):
  * - `style` de `build-composition` llegó como texto (un JSON con `{"css"}` en vez de `"css"`) y la Abilities API lo
  *   rechazó entero («input[style] no es del tipo object»). Aquí el esquema acepta también texto y se convierte cuando
- *   la forma es inequívoca: JSON (también con ese error reparado), bloques `configuration-id { … }`, o declaraciones
- *   sueltas cuando hay un solo elemento (o una sola raíz, con un aviso). Si no, un error que dice la forma correcta y no
+ *   la forma es inequívoca: JSON (también con ese error reparado o entre comillas), bloques `configuration-id { … }`, o
+ *   declaraciones sueltas cuando el XML tiene un solo elemento. Si no, un error que dice la forma correcta y no
  *   aplica nada. `manage-elements` acepta además un objeto de propiedades o JSON en su `style` (texto CSS).
  * - `e-image` con `src` `{id, url}` a la vez: el núcleo exige uno u otro (`Image_Src_Prop_Type::validate_value()`,
- *   «invalid_value»). Si el `id` es un adjunto de la biblioteca, se usa el `id` y se quita la `url`; si no, la `url`.
+ *   «invalid_value»). Si la `url` es el archivo de ese adjunto (o un tamaño `-WxH`), se usa el `id`; si no (en una red
+ *   los ids se repiten entre sitios), la `url`. La respuesta avisa qué se quitó.
  *   También `image` como texto (url), número (id) o `{id|url}` sin `src`.
  * - `link` en un elemento atómico llegó como `{url}` («could not be resolved»): la forma del núcleo es
  *   `{destination, isTargetBlank, tag}`. Un texto, `{url}`, `{href}` y `target: _blank` / `is_external` se pasan a esa
@@ -23,7 +24,7 @@ defined( 'ABSPATH' ) || exit;
  *   (el enlace en el contenedor `e-flexbox`/`e-div-block` de la tarjeta). No se envuelve solo: e-heading, e-paragraph,
  *   e-image, e-button y e-svg ya aceptan `link`, y envolver cambiaría ids, estilos y estructura que el modelo planeó.
  * - `manage-elements` `duplicate` respondía sólo con el id del original: cada copia hecha añade `new_element_id` (su
- *   raíz) e `id_map` (original → copia, de todo el subárbol, hasta ID_MAP_MAX). Para eso la herramienta corre con un
+ *   raíz) e `id_map` (original → copia, de todo el subárbol, hasta ID_MAP_MAX, con `id_map_truncated` si se cortó). Para eso la herramienta corre con un
  *   `Document_Mutator` que anota los ids que reparte (`Duplicate_Ids_Mutator`), en una instancia nueva de la misma
  *   clase del núcleo; si la clase no está, la respuesta sale como antes.
  *
@@ -39,9 +40,9 @@ final class Input_Normalize {
 	const PRIORITY      = 5;
 	const ID_MAP_MAX    = 60;
 
-	const BUILD_STYLE_NOTE = ' A CSS string is accepted only when its target is unambiguous (JSON text, `configuration-id { … }` blocks, or a single element / single root); otherwise it is rejected with the right shape.';
+	const BUILD_STYLE_NOTE = ' A CSS string is accepted only when its target is unambiguous (JSON text, `configuration-id { … }` blocks, or bare CSS when the XML has a single element); otherwise it is rejected with the right shape.';
 	const MANAGE_STYLE_NOTE = ' A CSS property object ({"padding":"16px"}) is converted to CSS text.';
-	const RESULTS_NOTE      = 'Per-operation results. A successful duplicate adds new_element_id (root of the copy) and id_map (source id → copy id for the whole subtree).';
+	const RESULTS_NOTE      = 'Per-operation results. A successful duplicate adds new_element_id (root of the copy) and id_map (source id → copy id for the whole subtree; id_map_truncated: true when cut).';
 
 	const SHAPE_STYLE = 'style en build-composition es un objeto que asigna CSS en texto a cada configuration-id, por ejemplo {"card-1": "padding: 16px; border-radius: 10px;", "card-1-title": "font-size: 20px;"} (o bloques en texto: "card-1 { padding: 16px; } card-1-title { font-size: 20px; }").';
 	const HINT_LINK_SHAPE = 'La forma de link es {"destination": "https://…", "isTargetBlank": false}.';
@@ -50,6 +51,9 @@ final class Input_Normalize {
 
 	/** @var bool */
 	private static $initialized = false;
+
+	/** @var string[] Avisos de la normalización de los ajustes en curso (qué se descartó). */
+	private static $notes = array();
 
 	public static function init(): void {
 		if ( self::$initialized || ! function_exists( 'add_filter' ) ) {
@@ -69,6 +73,9 @@ final class Input_Normalize {
 			if ( isset( $args['input_schema']['properties']['style'] ) && is_array( $args['input_schema']['properties']['style'] ) ) {
 				$style         = &$args['input_schema']['properties']['style'];
 				$style['type'] = array( 'object', 'string' );
+				if ( isset( $style['additionalProperties'] ) && is_array( $style['additionalProperties'] ) ) {
+					$style['additionalProperties']['type'] = array( 'string', 'object' );
+				}
 				$style['description'] = rtrim( (string) ( $style['description'] ?? '' ) ) . self::BUILD_STYLE_NOTE;
 				unset( $style );
 			}
@@ -114,9 +121,14 @@ final class Input_Normalize {
 		if ( isset( $input['element_config'] ) && is_array( $input['element_config'] ) ) {
 			foreach ( $input['element_config'] as $config_id => $settings ) {
 				if ( is_array( $settings ) ) {
+					self::$notes = array();
 					$input['element_config'][ $config_id ] = self::settings( $settings, $tags[ (string) $config_id ] ?? '' );
+					foreach ( self::$notes as $note ) {
+						$notes[] = '[' . $config_id . '] ' . $note;
+					}
 				}
 			}
+			self::$notes = array();
 		}
 		$params[0] = $input;
 		$result    = call_user_func_array( $inner, $params );
@@ -136,7 +148,8 @@ final class Input_Normalize {
 	/** configuration-id => etiqueta del XML (sin validarlo: eso lo hace el núcleo). */
 	public static function xml_tags( string $xml ): array {
 		$tags = array();
-		if ( preg_match_all( '/<\s*([A-Za-z][\w.-]*)\b[^>]*?\bconfiguration-id\s*=\s*(["\'])(.*?)\2/s', $xml, $m, PREG_SET_ORDER ) ) {
+		$xml = (string) preg_replace( '/<!--.*?-->/s', '', $xml );
+		if ( preg_match_all( '/<\s*([A-Za-z][\w.-]*)\b[^>]*?\sconfiguration-id\s*=\s*(["\'])(.*?)\2/s', $xml, $m, PREG_SET_ORDER ) ) {
 			foreach ( $m as $one ) {
 				$tags[ $one[3] ] = strtolower( $one[1] );
 			}
@@ -180,6 +193,14 @@ final class Input_Normalize {
 			return array();
 		}
 		$decoded = json_decode( $text, true );
+		if ( is_string( $decoded ) ) {
+			// Un texto JSON entre comillas ("padding: 16px;"): su contenido.
+			$text    = trim( $decoded );
+			$decoded = json_decode( $text, true );
+			if ( '' === $text ) {
+				return array();
+			}
+		}
 		if ( ! is_array( $decoded ) && '{' === $text[0] ) {
 			// El error visto: "id": {"css; en texto;"} (un objeto con un solo texto y sin clave) en vez de "id": "css".
 			$repaired = preg_replace( '/:\s*\{\s*("(?:[^"\\\\]|\\\\.)*")\s*\}/s', ':$1', $text );
@@ -198,10 +219,6 @@ final class Input_Normalize {
 		if ( null !== $css && '' !== $css && ! self::has_selectors( $css ) ) {
 			if ( 1 === count( $ids ) ) {
 				return array( (string) $ids[0] => $css );
-			}
-			if ( 1 === count( $roots ) && '' !== $roots[0] ) {
-				$notes[] = sprintf( 'DIGITALÍSIMO: style llegó como texto CSS sin configuration-id y se aplicó al único elemento raíz «%s». ', $roots[0] ) . self::SHAPE_STYLE;
-				return array( $roots[0] => $css );
 			}
 		}
 		$why = count( $roots ) > 1 ? sprintf( 'hay %d elementos raíz', count( $roots ) ) : sprintf( 'hay %d elementos', count( $ids ) );
@@ -334,7 +351,9 @@ final class Input_Normalize {
 		foreach ( $style as $prop => $value ) {
 			$prop = is_int( $prop ) ? '' : trim( (string) $prop );
 			if ( '' !== $prop && ! preg_match( '/^[&@-]/', $prop ) ) {
-				$prop = strtolower( (string) preg_replace( '/([a-z0-9])([A-Z])/', '$1-$2', $prop ) );
+				$vendor = (bool) preg_match( '/^(?:Webkit|Moz|Ms|O|webkit|moz|ms)[A-Z]/', $prop ); // WebkitLineClamp → -webkit-line-clamp.
+				$prop   = strtolower( (string) preg_replace( '/([a-z0-9])([A-Z])/', '$1-$2', $prop ) );
+				$prop   = $vendor ? '-' . $prop : $prop;
 			}
 			if ( is_array( $value ) ) {
 				$inner = self::css_text( $value, $depth + 1 );
@@ -453,12 +472,27 @@ final class Input_Normalize {
 		if ( empty( $id ) || empty( $url ) ) {
 			return $src;
 		}
-		if ( function_exists( 'get_post_type' ) && is_numeric( $id ) && 'attachment' === get_post_type( (int) $id ) ) {
+		$own = is_numeric( $id ) && function_exists( 'get_post_type' ) && 'attachment' === get_post_type( (int) $id ) && function_exists( 'wp_get_attachment_url' ) ? wp_get_attachment_url( (int) $id ) : false;
+		if ( is_string( $own ) && is_string( $url ) && self::same_file( $own, $url ) ) {
 			unset( $src['url'] );
+			self::$notes[] = sprintf( 'DIGITALÍSIMO: image.src traía id %d y la url de ese mismo archivo; se usó el id (imagen de la biblioteca) y se quitó la url.', (int) $id );
 		} else {
 			unset( $src['id'] );
+			self::$notes[] = sprintf( 'DIGITALÍSIMO: image.src traía id %s y una url que no es de ese adjunto; se usó la url y se quitó el id. Manda sólo uno: {"id": …} o {"url": …}.', is_scalar( $id ) ? (string) $id : '?' );
 		}
 		return $src;
+	}
+
+	/** ¿La url es el archivo del adjunto (o uno de sus tamaños `-WxH` / `-scaled`)? Se compara el nombre base. */
+	public static function same_file( string $own, string $url ): bool {
+		$base = static function ( string $u ): string {
+			$path = (string) ( function_exists( 'wp_parse_url' ) ? wp_parse_url( $u, PHP_URL_PATH ) : parse_url( $u, PHP_URL_PATH ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url
+			$name = strtolower( rawurldecode( basename( $path ) ) );
+			$name = (string) preg_replace( '/\.[a-z0-9]+$/', '', $name );
+			return (string) preg_replace( '/(?:-\d+x\d+|-scaled|-rotated)+$/', '', $name );
+		};
+		$a = $base( $own );
+		return '' !== $a && $a === $base( $url );
 	}
 
 	private static function plain( $value ) {
@@ -474,6 +508,7 @@ final class Input_Normalize {
 		}
 		$types     = null;
 		$duplicate = false;
+		$op_notes  = array();
 		foreach ( $input['operations'] as $i => $op ) {
 			if ( ! is_array( $op ) ) {
 				continue;
@@ -481,7 +516,15 @@ final class Input_Normalize {
 			if ( 'duplicate' === ( $op['action'] ?? '' ) ) {
 				$duplicate = true;
 			}
-			if ( isset( $op['style'] ) && ! is_string( $op['style'] ) ) {
+			if ( isset( $op['style'] ) && is_string( $op['style'] ) && is_string( $quoted = json_decode( $op['style'], true ) ) ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition
+				$op['style']                        = $quoted;
+				$input['operations'][ $i ]['style'] = $quoted;
+			}
+			if ( isset( $op['style'] ) && is_array( $op['style'] ) && empty( $op['style'] ) ) {
+				// `{}` pasado a texto sería "" y, con replace, borraría todos los estilos locales del elemento.
+				unset( $input['operations'][ $i ]['style'] );
+				$op_notes[ $i ][] = 'DIGITALÍSIMO: style vacío ({}) se ignoró. Para borrar los estilos locales del elemento manda style "" con style_apply_mode replace.';
+			} elseif ( isset( $op['style'] ) && ! is_string( $op['style'] ) ) {
 				$input['operations'][ $i ]['style'] = self::css_text( $op['style'] );
 			} elseif ( isset( $op['style'] ) && is_array( $decoded = json_decode( $op['style'], true ) ) ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition
 				$input['operations'][ $i ]['style'] = self::css_text( $decoded );
@@ -490,7 +533,12 @@ final class Input_Normalize {
 				if ( null === $types ) {
 					$types = self::element_types( (int) ( $input['post_id'] ?? 0 ) );
 				}
+				self::$notes                           = array();
 				$input['operations'][ $i ]['settings'] = self::settings( $op['settings'], $types[ $op['element_id'] ] ?? '' );
+				foreach ( self::$notes as $note ) {
+					$op_notes[ $i ][] = $note;
+				}
+				self::$notes = array();
 			}
 		}
 		$params[0] = $input;
@@ -515,9 +563,17 @@ final class Input_Normalize {
 				continue;
 			}
 			if ( 'duplicate' === ( $row['action'] ?? '' ) && 'ok' === ( $row['status'] ?? '' ) && ! empty( $copies ) ) {
-				$copy                     = array_shift( $copies );
-				$row['new_element_id']    = $copy['root'];
-				$row['id_map']            = count( $copy['map'] ) > self::ID_MAP_MAX ? array_slice( $copy['map'], 0, self::ID_MAP_MAX, true ) : $copy['map'];
+				$copy                  = array_shift( $copies );
+				$row['new_element_id'] = $copy['root'];
+				$row['id_map']         = $copy['map'];
+				if ( count( $copy['map'] ) > self::ID_MAP_MAX ) {
+					$row['id_map']           = array_slice( $copy['map'], 0, self::ID_MAP_MAX, true );
+					$row['id_map_truncated'] = true;
+				}
+			}
+			$index = isset( $row['index'] ) ? (int) $row['index'] : (int) $k;
+			if ( ! empty( $op_notes[ $index ] ) ) {
+				$row['warnings'] = array_merge( isset( $row['warnings'] ) && is_array( $row['warnings'] ) ? array_values( $row['warnings'] ) : array(), $op_notes[ $index ] );
 			}
 			if ( isset( $row['message'] ) && is_string( $row['message'] ) ) {
 				$row['message'] = self::explain_text( $row['message'] );

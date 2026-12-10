@@ -7,9 +7,10 @@
  * Caso real (2026-12-07 a 09, un Asistente armando una portada de noticias con elementos atómicos):
  * - S: `style` de `build-composition` llegó como texto (JSON con `"id": {"css"}`, 16 configuration-id en 4 raíces) y
  *   la Abilities API lo rechazó («input[style] no es del tipo object»). El esquema acepta texto; JSON (también
- *   reparado), bloques `id { … }` y declaraciones de un solo elemento o una sola raíz se convierten; lo ambiguo da un
+ *   reparado), bloques `id { … }` y declaraciones con un solo elemento se convierten; lo ambiguo da un
  *   error con la forma correcta sin llamar al núcleo. `manage-elements` acepta un objeto de propiedades.
- * - I: `e-image` con `src` `{id, url}` («image: invalid_value»): queda el id si es un adjunto, si no la url; también
+ * - I: `e-image` con `src` `{id, url}` («image: invalid_value»): queda el id si la url es el archivo de ese adjunto (o un
+ *   tamaño -WxH), si no la url, y la respuesta dice qué se quitó; también
  *   `image` como texto, número o `{id|url}` sin `src`, plano o con `$$type`, en `build-composition` y `manage-elements`.
  * - L: `link` `{url}` en un `e-heading` («could not be resolved»): pasa a `{destination}`; un texto, `{href}`,
  *   `target: _blank`; un widget V3 o un valor con `$$type` no cambian. Las respuestas del núcleo sobre `link` e
@@ -17,6 +18,10 @@
  * - D: `duplicate` devolvía sólo el id del original: cada copia trae `new_element_id` e `id_map` (preorden del
  *   subárbol, como `generate_ids_recursive()` del núcleo), también varias en una llamada y con una que falla.
  * - C: lo que los dobles reproducen sigue así en el núcleo incluido; el texto de las herramientas no crece (C6).
+ * - R (revisión de c80c6f36): CSS suelto con una raíz y sus hijos es ambiguo; id y url de archivos distintos (en una red
+ *   los ids se repiten) quedan con la url, con aviso; style por elemento en objeto pasa el esquema; prefijos de
+ *   proveedor en camelCase; data-configuration-id y comentarios no cuentan; texto JSON entre comillas; `{}` con
+ *   replace no borra los estilos; id_map cortado lo dice. 12 de 72 fallan con c80c6f36.
  *
  * Sin WordPress: dobles de ganchos con prioridad, `WP_Error`, `get_post_type()` y de la herramienta `manage-elements`
  * (una clase con el mismo nombre que aplica `duplicate` con el mutador que recibe, como el núcleo). El camino real va
@@ -154,6 +159,11 @@ namespace {
 		return 1;
 	}
 	/** Los adjuntos de la biblioteca del ensayo. */
+	/** Dirección del archivo de cada adjunto del ensayo. */
+	function wp_get_attachment_url( $id ) {
+		$files = array( 271581 => 'a.jpg', 272021 => 'foto.jpg' );
+		return isset( $files[ (int) $id ] ) ? 'https://example.com/wp-content/uploads/2026/12/' . $files[ (int) $id ] : false;
+	}
 	function get_post_type( $id ) {
 		return in_array( (int) $id, array( 272021, 271581 ), true ) ? 'attachment' : ( 5 === (int) $id ? 'page' : false );
 	}
@@ -298,7 +308,7 @@ namespace {
 	check( array( 't' => 'font-size: 32px; &:hover { color: red; }' ) === ( $GLOBALS['nz_build_input']['style'] ?? null ) && empty( $r['warnings'] ), 'S5: CSS suelto con un solo elemento va a ese elemento, sin aviso' );
 	$GLOBALS['nz_build_input'] = null;
 	$r = nz_run( 'elementor/build-composition', array( 'post_id' => 5, 'xml_structure' => '<e-flexbox configuration-id="card"><e-heading configuration-id="t"></e-heading></e-flexbox>', 'style' => 'padding: 16px;' ) );
-	check( array( 'card' => 'padding: 16px;' ) === ( $GLOBALS['nz_build_input']['style'] ?? null ) && 1 === count( $r['warnings'] ?? array() ) && false !== strpos( $r['warnings'][0], 'raíz «card»' ), 'S6: CSS suelto con una sola raíz va a la raíz, con un aviso que dice la forma' );
+	check( null === $GLOBALS['nz_build_input'] && is_wp_error( $r ) && false !== strpos( $r->get_error_message(), 'hay 2 elementos' ), 'S6: CSS suelto con una raíz y un hijo es ambiguo: error, sin aplicar nada (no se adivina la raíz)' );
 	$GLOBALS['nz_build_input'] = null;
 	$r = nz_run( 'elementor/build-composition', array( 'post_id' => 5, 'xml_structure' => $xml, 'style' => 'padding: 16px; border-radius: 10px;' ) );
 	check( null === $GLOBALS['nz_build_input'] && is_wp_error( $r ) && 'invalid_input' === $r->get_error_code() && false !== strpos( $r->get_error_message(), 'hay 4 elementos raíz' ) && false !== strpos( $r->get_error_message(), '{"card-1": "padding: 16px;' ) && false !== strpos( $r->get_error_message(), 'No se aplicó nada' ), 'S7: CSS suelto con 4 raíces: error con la forma correcta, sin llamar al núcleo' );
@@ -318,16 +328,17 @@ namespace {
 
 	// I y L en build-composition.
 	$GLOBALS['nz_build_input'] = null;
-	nz_run(
+	$GLOBALS['nz_last'] = nz_run(
 		'elementor/build-composition',
 		array(
 			'post_id'        => 5,
-			'xml_structure'  => $xml . '<heading configuration-id="v3"></heading>',
+			'xml_structure'  => $xml . '<e-flexbox configuration-id="mixbox"><e-image configuration-id="mix"></e-image></e-flexbox><heading configuration-id="v3"></heading>',
 			'element_config' => array(
 				'nod-img-1'   => array( 'image' => array( 'src' => array( 'id' => 271581, 'url' => 'https://example.com/a.jpg' ), 'size' => 'full' ) ),
 				'nod-img-2'   => array( 'image' => array( 'src' => array( 'id' => 999999, 'url' => 'https://example.com/b.jpg', 'alt' => 'B' ) ) ),
 				'nod-img-3'   => array( 'image' => 'https://example.com/c.jpg', 'link' => 'https://example.com/nota-3' ),
-				'nod-img-4'   => array( 'image' => array( 'id' => 272021, 'url' => 'https://example.com/d.jpg', 'size' => 'large' ) ),
+				'nod-img-4'   => array( 'image' => array( 'id' => 272021, 'url' => 'https://example.com/wp-content/uploads/2026/12/foto-300x200.jpg', 'size' => 'large' ) ),
+				'mix'         => array( 'image' => array( 'src' => array( 'id' => 271581, 'url' => 'https://otro.sitio/img.jpg' ) ) ),
 				'nod-title-1' => array( 'title' => 'Nota', 'link' => array( 'url' => 'https://example.com/nota-1/' ) ),
 				'nod-title-2' => array( 'link' => array( 'href' => 'https://example.com/nota-2', 'target' => '_blank' ) ),
 				'nod-title-3' => array( 'link' => array( '$$type' => 'link', 'value' => array( 'destination' => array( '$$type' => 'url', 'value' => 'https://x.com' ) ) ) ),
@@ -337,10 +348,13 @@ namespace {
 		)
 	);
 	$ec = $GLOBALS['nz_build_input']['element_config'] ?? array();
-	check( array( 'src' => array( 'id' => 271581 ), 'size' => 'full' ) === ( $ec['nod-img-1']['image'] ?? null ), 'I1: src con id de la biblioteca y url: queda el id' );
+	$iw = implode( ' ', (array) ( $GLOBALS['nz_last']['warnings'] ?? array() ) );
+	check( array( 'src' => array( 'id' => 271581 ), 'size' => 'full' ) === ( $ec['nod-img-1']['image'] ?? null ), 'I1: src con id de la biblioteca y la url de ese archivo: queda el id' );
+	check( array( 'src' => array( 'url' => 'https://otro.sitio/img.jpg' ) ) === ( $ec['mix']['image'] ?? null ), 'R2: src con un id que no corresponde a la url (en una red los ids se repiten): queda la url' );
+	check( false !== strpos( $iw, '[mix]' ) && false !== strpos( $iw, '271581' ) && false !== strpos( $iw, '[nod-img-1]' ) && false !== strpos( $iw, '[nod-img-4]' ), 'R2: la respuesta avisa qué se descartó en cada caso (la url o el id)' );
 	check( array( 'src' => array( 'url' => 'https://example.com/b.jpg', 'alt' => 'B' ) ) === ( $ec['nod-img-2']['image'] ?? null ), 'I1: src con un id que no es adjunto: queda la url (y su alt)' );
 	check( array( 'src' => array( 'url' => 'https://example.com/c.jpg' ) ) === ( $ec['nod-img-3']['image'] ?? null ), 'I1: image como texto es la url' );
-	check( array( 'size' => 'large', 'src' => array( 'id' => 272021 ) ) === ( $ec['nod-img-4']['image'] ?? null ), 'I1: image {id, url} sin src va dentro de src, con el id' );
+	check( array( 'size' => 'large', 'src' => array( 'id' => 272021 ) ) === ( $ec['nod-img-4']['image'] ?? null ), 'I1: image {id, url} sin src va dentro de src, con el id (url de un tamaño -WxH del mismo archivo)' );
 	check( array( 'destination' => 'https://example.com/nota-1/' ) === ( $ec['nod-title-1']['link'] ?? null ) && 'Nota' === ( $ec['nod-title-1']['title'] ?? null ), 'L1: link {url} en e-heading (el caso real) pasa a {destination}' );
 	check( array( 'destination' => 'https://example.com/nota-2', 'isTargetBlank' => true ) === ( $ec['nod-title-2']['link'] ?? null ), 'L1: link {href, target: _blank} pasa a {destination, isTargetBlank}' );
 	check( array( 'destination' => 'https://example.com/nota-3' ) === ( $ec['nod-img-3']['link'] ?? null ), 'L1: link como texto pasa a {destination}' );
@@ -406,12 +420,15 @@ namespace {
 		array(
 			'post_id'    => 5,
 			'operations' => array(
-				array( 'action' => 'update', 'element_id' => '44eda0be', 'settings' => array( 'image' => array( 'src' => array( 'id' => 272021, 'url' => 'https://example.com/x.jpg' ), 'size' => 'full' ) ) ),
+				array( 'action' => 'update', 'element_id' => '44eda0be', 'settings' => array( 'image' => array( 'src' => array( 'id' => 272021, 'url' => 'https://example.com/wp-content/uploads/2026/12/foto.jpg' ), 'size' => 'full' ) ) ),
 				array( 'action' => 'update', 'element_id' => 'ttl', 'settings' => array( 'link' => array( 'url' => 'https://example.com/n' ) ), 'style' => array( 'fontSize' => '20px' ) ),
 				array( 'action' => 'update', 'element_id' => 'old', 'settings' => array( 'link' => array( 'url' => 'https://example.com/v3' ) ), 'style' => '{"color":"red"}' ),
-				array( 'action' => 'update', 'element_id' => 'card', 'settings' => array( 'image' => array( '$$type' => 'image', 'value' => array( 'src' => array( '$$type' => 'image-src', 'value' => array( 'id' => array( '$$type' => 'image-attachment-id', 'value' => 272021 ), 'url' => array( '$$type' => 'url', 'value' => 'https://example.com/y.jpg' ) ) ) ) ) ) ),
+				array( 'action' => 'update', 'element_id' => 'card', 'settings' => array( 'image' => array( '$$type' => 'image', 'value' => array( 'src' => array( '$$type' => 'image-src', 'value' => array( 'id' => array( '$$type' => 'image-attachment-id', 'value' => 272021 ), 'url' => array( '$$type' => 'url', 'value' => 'https://example.com/wp-content/uploads/2026/12/foto-1024x768.jpg' ) ) ) ) ) ) ),
 				array( 'action' => 'update', 'element_id' => 'ttl', 'fail' => '[ttl] Property "link" on "e-heading" could not be resolved. See elementor://widgets/schema/e-heading.' ),
 				array( 'action' => 'update', 'element_id' => 'ttl', 'warn' => '[ttl] Property "link" is not supported on element type "e-youtube" and was skipped.' ),
+				array( 'action' => 'update', 'element_id' => '44eda0be', 'settings' => array( 'image' => array( 'src' => array( 'id' => 272021, 'url' => 'https://otro.sitio/z.jpg' ) ) ) ),
+				array( 'action' => 'update', 'element_id' => 'ttl', 'style' => array(), 'style_apply_mode' => 'replace', 'settings' => array( 'title' => 'T' ) ),
+				array( 'action' => 'update', 'element_id' => 'ttl', 'style' => '"color: red;"' ),
 			),
 		)
 	);
@@ -422,6 +439,33 @@ namespace {
 	check( array( 'id' => array( '$$type' => 'image-attachment-id', 'value' => 272021 ) ) === ( $ops[3]['settings']['image']['value']['src']['value'] ?? null ), 'I2: con $$type también queda sólo el id' );
 	check( false !== strpos( $r['results'][4]['message'] ?? '', '{"destination": "https://…", "isTargetBlank": false}' ), 'L3: el error por operación lleva la forma de link' );
 	check( false !== strpos( $r['results'][5]['warnings'][0] ?? '', 'e-div-block' ), 'L3: el aviso por operación dice cómo hacer clicable la tarjeta' );
+	check( array( 'url' => 'https://otro.sitio/z.jpg' ) === ( $ops[6]['settings']['image']['src'] ?? null ) && false !== strpos( implode( ' ', (array) ( $r['results'][6]['warnings'] ?? array() ) ), '272021' ), 'R2: manage-elements: id que no corresponde a la url: queda la url, con aviso en su operación' );
+	check( false !== strpos( implode( ' ', (array) ( $r['results'][0]['warnings'] ?? array() ) ), 'url' ), 'R2: manage-elements: el caso real (misma imagen) avisa que se quitó la url' );
+	check( ! array_key_exists( 'style', $ops[7] ?? array( 'style' => 1 ) ) && false !== strpos( implode( ' ', (array) ( $r['results'][7]['warnings'] ?? array() ) ), 'style vacío' ), 'R5: style {} con replace no borra los estilos locales: se ignora con aviso' );
+	check( 'color: red;' === ( $ops[8]['style'] ?? null ), 'R5: un texto JSON entre comillas ("color: red;") pasa a su texto' );
+
+	// R3: el esquema deja pasar style en objeto por elemento (la Abilities API valida antes del módulo).
+	$ap = $GLOBALS['nz_abilities']['elementor/build-composition']['input_schema']['properties']['style']['additionalProperties']['type'] ?? null;
+	check( array( 'string', 'object' ) === $ap, 'R3: style de build-composition acepta por elemento texto u objeto (additionalProperties)' );
+	// R4: prefijos de proveedor en camelCase.
+	check( '-webkit-line-clamp: 3; -moz-appearance: none; -ms-overflow-style: none; display: -webkit-box;' === \Digitalisimo\Elements\Mcp\Input_Normalize::css_text( array( 'WebkitLineClamp' => 3, 'MozAppearance' => 'none', 'msOverflowStyle' => 'none', 'display' => '-webkit-box' ) ), 'R4: WebkitLineClamp, MozAppearance y msOverflowStyle llevan su guion inicial' );
+	// R5: data-configuration-id y comentarios no cuentan como elementos.
+	$tags = \Digitalisimo\Elements\Mcp\Input_Normalize::xml_tags( '<!-- <e-heading configuration-id="viejo"></e-heading> --><e-flexbox configuration-id="a"><e-heading data-configuration-id="x" configuration-id="b"></e-heading></e-flexbox>' );
+	check( array( 'a' => 'e-flexbox', 'b' => 'e-heading' ) === $tags, 'R5: xml_tags ignora data-configuration-id y los comentarios' );
+	$GLOBALS['nz_build_input'] = null;
+	nz_run( 'elementor/build-composition', array( 'post_id' => 5, 'xml_structure' => '<!-- <e-paragraph configuration-id="c"/> --><e-heading configuration-id="t"></e-heading>', 'style' => '"font-size: 30px;"' ) );
+	check( array( 't' => 'font-size: 30px;' ) === ( $GLOBALS['nz_build_input']['style'] ?? null ), 'R5: un texto JSON entre comillas con un solo elemento (el del comentario no cuenta) va a ese elemento' );
+	// R5: id_map cortado lo dice.
+	$kids = array();
+	for ( $k = 0; $k < 70; $k++ ) {
+		$kids[] = nz_node( 'k' . $k, 'e-heading' );
+	}
+	\Elementor\Modules\Mcp\Abilities\Manage_Elements_Ability::$tree = array( nz_node( 'big', 'e-flexbox', $kids ) );
+	$r = nz_run( 'elementor/manage-elements', array( 'post_id' => 5, 'operations' => array( array( 'action' => 'duplicate', 'element_id' => 'big' ) ) ) );
+	check( 60 === count( $r['results'][0]['id_map'] ?? array() ) && true === ( $r['results'][0]['id_map_truncated'] ?? null ), 'R5: id_map de 71 ids se corta en 60 con id_map_truncated: true' );
+	\Elementor\Modules\Mcp\Abilities\Manage_Elements_Ability::$tree = array( nz_node( 'small', 'e-flexbox' ) );
+	$r = nz_run( 'elementor/manage-elements', array( 'post_id' => 5, 'operations' => array( array( 'action' => 'duplicate', 'element_id' => 'small' ) ) ) );
+	check( ! isset( $r['results'][0]['id_map_truncated'] ), 'R5: sin corte no hay id_map_truncated' );
 
 	echo $GLOBALS['nz_failures'] ? "== {$GLOBALS['nz_failures']} fallas de {$GLOBALS['nz_checks']}\n" : "== todo bien ({$GLOBALS['nz_checks']})\n";
 	exit( $GLOBALS['nz_failures'] ? 1 : 0 );

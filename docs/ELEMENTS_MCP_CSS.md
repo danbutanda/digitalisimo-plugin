@@ -309,12 +309,16 @@ fallas de entrada o de respuesta de `build-composition` y `manage-elements`.
 - **`style` en texto.** `build-composition` declara `style` como objeto (configuration-id → CSS) y la Abilities API
   rechazó entero un texto («input[style] no es del tipo object», nada aplicado): un JSON con `"id": {"css…"}` en vez de
   `"id": "css…"`, 16 configuration-id en 4 raíces. El esquema acepta ahora objeto o texto; el texto se convierte sólo
-  si es inequívoco: JSON (también con ese error reparado), bloques `configuration-id { … }` (con `#`, `.` o
-  `[configuration-id="…"]`), o declaraciones sueltas con un solo elemento (o una sola raíz, con un aviso que dice la
-  forma). Si no, error `invalid_input` con la forma correcta y sin llamar al núcleo. Un objeto de propiedades
-  (`{"fontSize": "20px"}`) pasa a texto CSS en las dos herramientas (`manage-elements` acepta texto u objeto).
+  si es inequívoco: JSON (también con ese error reparado o entre comillas), bloques `configuration-id { … }` (con
+  `#`, `.` o `[configuration-id="…"]`), o declaraciones sueltas cuando el XML tiene un solo elemento (con una raíz y
+  sus hijos no se adivina). Si no, error `invalid_input` con la forma correcta y sin llamar al núcleo. Un objeto de
+  propiedades (`{"fontSize": "20px"}`, también por elemento: el esquema lo deja pasar; `WebkitLineClamp` →
+  `-webkit-line-clamp`) pasa a texto CSS en las dos herramientas (`manage-elements` acepta texto u objeto; un `{}`
+  se ignora con aviso, porque como `""` con `replace` borraría todos los estilos locales).
 - **`e-image` con `src` `{id, url}`.** El núcleo exige uno u otro (`Image_Src_Prop_Type::validate_value()`,
-  «image: invalid_value»). Si el id es un adjunto de la biblioteca se queda el id; si no, la url (con su `alt`).
+  «image: invalid_value»). Si la url es el archivo de ese adjunto (mismo nombre base, sin `-WxH` ni `-scaled`) se
+  queda el id; si no (en una red los ids se repiten entre sitios), la url (con su `alt`). La respuesta dice qué se
+  quitó.
   También `image` como texto (url), número (id) o `{id|url}` sin `src`, plano o con `$$type`.
 - **Tarjetas sin enlace.** `e-heading`, `e-paragraph`, `e-image`, `e-button`, `e-svg`, `e-flexbox` y `e-div-block`
   sí aceptan `link`; el modelo mandó `{url}` y la forma es `{destination, isTargetBlank, tag}` («could not be
@@ -325,7 +329,7 @@ fallas de entrada o de respuesta de `build-composition` y `manage-elements`.
   envolver cambiaría ids, estilos y la estructura que el modelo planeó.
 - **`duplicate` sin ids.** El núcleo responde con el `element_id` del original; el modelo tuvo que leer la estructura
   para encontrar 21 copias. Cada copia trae `new_element_id` (su raíz) e `id_map` (original → copia de todo el
-  subárbol, hasta 60). `manage-elements` corre, sólo cuando hay un `duplicate`, en una instancia nueva de la misma clase
+  subárbol, hasta 60, con `id_map_truncated: true` si se cortó). `manage-elements` corre, sólo cuando hay un `duplicate`, en una instancia nueva de la misma clase
   del núcleo con un `Document_Mutator` que anota los ids que reparte (`class-duplicate-ids-mutator.php`: `duplicate()`
   del núcleo da ids con `generate_id()` en preorden). Si el callback ya no es la instancia del núcleo o la clase no
   está, la respuesta sale como antes; si no se guardó, no se dan ids.
@@ -334,7 +338,7 @@ fallas de entrada o de respuesta de `build-composition` y `manage-elements`.
   proxy del editor no cambia nada. El texto de las herramientas no crece (C6); sólo las descripciones de `style` y de
   `results`.
 - **Pruebas.** `tests/elements-mcp-normalize.php` (el `Document_Mutator` real del núcleo y dobles comprobados contra
-  su código; validate y release; 36 de 60 fallan con b918e652) y, de punta a punta, `tests/playground/elements-mcp-normalize.sh`
+  su código; validate y release; 36 de 60 fallan con b918e652 y 12 de 72 con c80c6f36) y, de punta a punta, `tests/playground/elements-mcp-normalize.sh`
   (13 de 13 en PHP 8.5; con `ELEMENTS_DIR` de b918e652 fallan 12, con los errores del caso real: «could not be
   resolved», «image: invalid_value», «input[style] is not of type object»; D e I2 caen porque no hubo tarjetas).
 
