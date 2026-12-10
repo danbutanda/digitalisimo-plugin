@@ -324,9 +324,13 @@ final class Digitalisimo_Elements_Core {
 		list( $old, $new ) = self::asset_paths();
 		// También la otra carpeta del núcleo incluido (`motor/` ↔ `elementor/`, sibling_asset_path()): páginas en caché o
 		// enlaces guardados con la del otro paquete.
+		// Entre las dos carpetas la redirección es temporal (302): al pasar de la versión B a la A y volver, un 301 guardado
+		// por el navegador o la CDN haría un bucle con la imagen rota. Desde el plugin Elementor sigue el 301 de siempre.
 		$sibling = self::sibling_asset_path( $new );
+		$status  = 301;
 		if ( '' !== $sibling && 0 === strpos( $path, $sibling ) ) {
 			$old = $sibling;
+			$status = 302;
 		} elseif ( 0 !== strpos( $path, $old ) ) {
 			return;
 		}
@@ -345,7 +349,7 @@ final class Digitalisimo_Elements_Core {
 		if ( ! is_file( self::dir() . $relative ) ) {
 			return;
 		}
-		wp_safe_redirect( $new . $relative, 301 );
+		wp_safe_redirect( $new . $relative, $status );
 		exit;
 	}
 

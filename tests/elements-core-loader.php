@@ -30,6 +30,10 @@ namespace {
 	$saved = '[{"settings":{"image":{"url":"https:\/\/sitio.test\/wp-content\/plugins\/digitalisimo-elements\/motor\/assets\/images\/placeholder.png"}}}]';
 	check_core( '[{"settings":{"image":{"url":"https:\/\/sitio.test\/wp-content\/plugins\/digitalisimo-elements\/elementor\/assets\/images\/placeholder.png"}}}]' === $core::replace_asset_urls( $saved, $core::sibling_asset_path( $new ), $new ), 'Lo guardado con el paquete transformado (motor/) apunta al núcleo del paquete de siempre al leerse.' );
 	$code = (string) file_get_contents( __DIR__ . '/../digitalisimo-elements/digitalisimo-core.php' );
+	// Entre `motor/` y `elementor/` (pasar de la versión B a la A y volver) la redirección es temporal: un 301 se quedaría
+	// en el navegador y en la CDN y, al volver, haría un bucle con la imagen rota. El 301 queda sólo para el plugin Elementor.
+	preg_match( '/function redirect_old_asset\(.*?\n\t}\n/s', $code, $redirect );
+	check_core( isset( $redirect[0] ) && 1 === preg_match( '/\$old\s*=\s*\$sibling;\s*\$status\s*=\s*302;/', $redirect[0] ) && 1 === preg_match( '/wp_safe_redirect\(\s*\$new \. \$relative,\s*\$status\s*\)/', $redirect[0] ) && false === strpos( $redirect[0], ', 301 )' ), 'Entre motor/ y elementor/ la redirección es 302; el 301 sólo desde el plugin Elementor.' );
 	check_core( 1 === preg_match( '/function old_asset_urls\(.*?sibling_asset_path\(.*?function redirect_old_asset\(.*?sibling_asset_path\(/s', $code ), 'old_asset_urls() y redirect_old_asset() usan también la otra carpeta del núcleo.' );
 
 	check_core( 'assets/js/editor.js' === $core::script_relative_path( 'elementor/assets/js/editor.js', 'https://sitio.test/wp-content/plugins/digitalisimo-elements/elementor/assets/js/editor.min.js' ), 'Los scripts del núcleo buscan su traducción con la ruta que usa Elementor.' );
