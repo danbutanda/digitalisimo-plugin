@@ -41,6 +41,8 @@ import { fileURLToPath } from 'node:url';
 import { splitVendor, FIELD_RE } from '../scripts/marca-transform.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
+/** Prefijo de los documentos que el empaquetado pasa a .php (scripts/build-packages.sh, scripts/marca-empaquetar.mjs). */
+const DOC_GUARD = '<?php __halt_compiler();';
 const argv = process.argv.slice(2);
 if (argv.includes('--todos')) process.exit(auditAll());
 
@@ -123,7 +125,7 @@ function auditAll() {
         // en el ZIP tampoco deja documentos servibles (readme.txt, changelog.txt, license.txt…): build-packages.sh los
         // pasa a .php igual que los del plugin, salvo los que el servidor lee («documentos_que_quedan»).
         if (dist && DOC.test(path) && !keepDocs.some((re) => re.test(path))) add('documentos', path);
-        if (dist && /\.(md|markdown|txt)\.php$/i.test(path) && !String(file.read()).startsWith('<?php exit; ?>')) add('documentos', `${path} (no empieza con <?php exit; ?>)`);
+        if (dist && /\.(md|markdown|txt)\.php$/i.test(path) && !String(file.read()).startsWith(DOC_GUARD)) add('documentos', `${path} (no empieza con ${DOC_GUARD})`);
         continue;
       }
       audited++;
@@ -131,9 +133,10 @@ function auditAll() {
       const doc = DOC.test(path) && !keepDocs.some((re) => re.test(path));
       // En los ZIP no queda ningún .md ni .txt servible (build-packages.sh los pasa a .php que no devuelven nada).
       if (dist && doc) add('documentos', path);
-      // Un documento ya convertido por build-packages.sh: pedido por URL no devuelve nada si empieza con `<?php exit; ?>`.
+      // Un documento ya convertido por build-packages.sh: pedido por URL no devuelve nada y PHP no lee lo que sigue
+      // (`<?php __halt_compiler();`: un `<?php` de ejemplo o un `<?xml` con short_open_tag no lo rompen).
       if (/\.(md|markdown|txt)\.php$/i.test(path)) {
-        if (!String(file.read()).startsWith('<?php exit; ?>')) add(dist ? 'documentos' : 'servibles', `${path} (no empieza con <?php exit; ?>)`);
+        if (!String(file.read()).startsWith(DOC_GUARD)) add(dist ? 'documentos' : 'servibles', `${path} (no empieza con ${DOC_GUARD})`);
         continue;
       }
       if (!TEXT.test(path)) continue;

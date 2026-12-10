@@ -89,7 +89,7 @@ const declarations = new Map();
   // PHP lee como .md, y el .htaccess de la carpeta niega .md y .txt en Apache y LiteSpeed.
   const coreDocs = zippedCore.filter((entry) => /\.(md|markdown|txt)$/i.test(entry) && !entry.startsWith(`${elementsModule.dir}/elementor/modules/mcp/static-resources/`));
   if (coreDocs.length) throw new Error(`El ZIP de Elements sirve documentos del núcleo por URL: ${coreDocs.slice(0, 5).join(', ')}.`);
-  for (const doc of ['readme.txt', 'changelog.txt', 'license.txt']) if (!zippedCore.includes(`${elementsModule.dir}/elementor/${doc}.php`) || !execFileSync('unzip', ['-p', zip, `${elementsModule.dir}/elementor/${doc}.php`], { encoding: 'utf8', maxBuffer: 1 << 26 }).startsWith('<?php exit; ?>')) throw new Error(`El ZIP de Elements no lleva elementor/${doc}.php con «<?php exit; ?>» delante.`);
+  for (const doc of ['readme.txt', 'changelog.txt', 'license.txt']) if (!zippedCore.includes(`${elementsModule.dir}/elementor/${doc}.php`)) throw new Error(`El ZIP de Elements no lleva elementor/${doc}.php.`);
   const htaccess = listing.split('\n').includes(`${elementsModule.dir}/.htaccess`) ? execFileSync('unzip', ['-p', zip, `${elementsModule.dir}/.htaccess`], { encoding: 'utf8' }) : '';
   if (!/FilesMatch[^\n]*txt\|md/.test(htaccess) || !htaccess.includes('Require all denied') || !htaccess.includes('Deny from all')) throw new Error('El ZIP de Elements debe llevar su .htaccess que niega .md y .txt (Apache 2.2 y 2.4).');
   for (const required of ['digitalisimo-core.php', 'digitalisimo-identity.php', 'assets/digitalisimo/identity.css', 'modules/digitalisimo-conditions/class-visitor-content.php', 'elementor/elementor.php', 'elementor/includes/plugin.php', 'elementor/vendor/autoload_packages.php', 'elementor/vendor/autoload.php', 'elementor/digitalisimo-core.json', 'elementor/languages/elementor-es_MX.l10n.php', 'elementor/languages/elementor-es_ES.l10n.php', 'core/compatibility/compatibility.php', 'modules/digitalisimo-theme/class-module.php', 'modules/digitalisimo-theme/class-hello-header-footer.php']) if (!listing.includes(`${elementsModule.dir}/${required}`)) throw new Error(`Falta ${required} en DIGITALÍSIMO Elements`);
@@ -438,3 +438,35 @@ if (seoAiTools.some((source) => source.includes("add_submenu_page( 'digitalisimo
 if (coreFiles.some((source) => !source.includes("remove_submenu_page( 'digitalisimo', 'digitalisimo' )"))) throw new Error('El submenú automático Digitalisimo no se oculta en todos los módulos');
 
 console.log(`Suite validada: ${modules.length + 5} módulos y 1 tema, ${phpFiles.length} archivos PHP base, ${inventoryFiles.length} sin borrar el inventario de actualizaciones, sin clases duplicadas no protegidas.`);
+
+// Documentos pasados a .php por el empaquetado (cero rastro, 2026-12-09): todos empiezan con `<?php __halt_compiler();`
+// (pedidos por URL no devuelven nada y PHP no lee el texto) y pasan `php -l` con short_open_tag encendido: un `<?php` de
+// ejemplo en un README o un `<?xml` en un changelog daban error fatal con el `<?php exit; ?>` de antes. PHP_BIN elige el
+// PHP (por defecto, el del PATH).
+{
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const phpBin = process.env.PHP_BIN || 'php';
+  const lintDir = mkdtempSync(join(tmpdir(), 'digi-docs-lint-'));
+  const bad = [];
+  let linted = 0;
+  try {
+    for (const zipName of readdirSync(packageDir).filter((f) => f.endsWith('.zip'))) {
+      const zipPath = join(packageDir, zipName);
+      for (const entry of execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8', maxBuffer: 1 << 28 }).split('\n').filter((f) => /\.(md|markdown|txt)\.php$/i.test(f))) {
+        const body = execFileSync('unzip', ['-p', zipPath, entry], { maxBuffer: 1 << 28 });
+        if (!body.toString('latin1').startsWith('<?php __halt_compiler();')) { bad.push(`${zipName}:${entry} (no empieza con <?php __halt_compiler();)`); continue; }
+        const file = join(lintDir, `${linted++}.php`);
+        writeFileSync(file, body);
+        let out = '';
+        try { out = execFileSync(phpBin, ['-d', 'short_open_tag=1', '-l', file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { out = `${e.stdout || ''}${e.stderr || ''}`; }
+        if (!/No syntax errors detected/.test(out)) bad.push(`${zipName}:${entry} (${out.trim().split('\n')[0]})`);
+      }
+    }
+  } finally {
+    rmSync(lintDir, { recursive: true, force: true });
+  }
+  if (!linted && !bad.length) throw new Error('No se encontró ningún documento pasado a .php en los ZIP.');
+  if (bad.length) throw new Error(`Documentos pasados a .php que fallan: ${bad.slice(0, 6).join(' · ')}`);
+  console.log(`Documentos en .php: ${linted} pasan php -l con short_open_tag.`);
+}

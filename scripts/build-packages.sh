@@ -80,8 +80,10 @@ build_installer() {
 }
 
 # Cero rastro (pedido del dueño del 2026-12-03): ningún .md ni .txt queda servible por URL en el ZIP. Cada uno pasa a
-# <nombre>.php con `<?php exit; ?>` delante, como hace la marca propia de Elements con el núcleo: pedido por URL no
-# devuelve nada y el texto (avisos de licencia, créditos, cambios) sigue en el paquete. Se quedan como están los de
+# <nombre>.php con `<?php __halt_compiler();` delante, como hace la marca propia de Elements con el núcleo: pedido por URL
+# no devuelve nada, PHP no lee el texto que sigue (un `<?php` de ejemplo en un README o un `<?xml` en un changelog con
+# short_open_tag daban error fatal con el `<?php exit; ?>` de antes; tests/validate-suite.mjs pasa `php -l` a todos) y
+# el texto (avisos de licencia, créditos, cambios) sigue en el paquete. Se quedan como están los de
 # «documentos_que_quedan» de tests/brand-zero-trace.json (rutas o globs: los que el plugin o el núcleo leen, o la guarda
 # del tema exige) y lo de motor/ (el paquete transformado de la marca propia ya trata sus documentos). El núcleo incluido
 # (elementor/) también entra desde el 2026-12-09 (fase 1 de «eliminar todo rastro»): su readme.txt, changelog.txt,
@@ -115,7 +117,7 @@ print("\n".join(ere(f + e["ruta"][len(d):]) for e in c.get("documentos_que_queda
   stage="$(mktemp -d)"
   while IFS= read -r entry; do
     mkdir -p "$stage/$(dirname "$entry")"
-    { printf '<?php exit; ?>\n'; unzip -p "$archive" "$entry"; } > "$stage/$entry.php"
+    { printf '<?php __halt_compiler();\n'; unzip -p "$archive" "$entry"; } > "$stage/$entry.php"
   done <<<"$list"
   printf '%s\n' "$list" | zip -dq "$archive" -@
   ( cd "$stage" && printf '%s\n' "$list" | sed 's/$/.php/' | zip -q "$archive" -@ )
