@@ -181,8 +181,20 @@ namespace {
 	touch( $tmp . '/uploads/elementor/css/post-12.css', time() + 5 );
 	Front_Layer::ensure_copies( $served );
 	check( '.dg-12{color:blue}' === (string) file_get_contents( $copy ), 'F4 si el original cambia, la copia se rehace' );
+	// Al vaciar la caché la copia no se borra enseguida: la página recién generada (o una en caché) la pide justo
+	// después. Queda marcada vieja y se rehace aunque el original nuevo sea del mismo segundo.
 	Front_Layer::clear_copies();
-	check( ! is_file( $copy ), 'F4 al vaciar la caché del constructor, las copias se borran' );
+	clearstatcache();
+	check( is_file( $copy ) && Front_Layer::STALE === filemtime( $copy ) && '.dg-12{color:blue}' === (string) file_get_contents( $copy ), 'F4 al vaciar la caché del constructor, la copia sigue sirviendo el CSS de antes, marcada vieja' );
+	file_put_contents( $tmp . '/uploads/elementor/css/post-12.css', '.elementor-12{color:red}' );
+	touch( $tmp . '/uploads/elementor/css/post-12.css', time() - 3600 );
+	Front_Layer::ensure_copies( $served );
+	clearstatcache();
+	check( '.dg-12{color:red}' === (string) file_get_contents( $copy ) && filemtime( $copy ) > Front_Layer::STALE, 'F4 la página siguiente rehace la copia vieja aunque el original no sea más nuevo que la copia anterior' );
+	Front_Layer::clear_copies();
+	Front_Layer::clear_copies();
+	clearstatcache();
+	check( ! is_file( $copy ), 'F4 la copia que sigue vieja desde el vaciado anterior se borra' );
 
 	// F5 -----------------------------------------------------------------------------------------------------------------
 	$frag = Front_Layer::cart_fragments( array( 'div.widget_shopping_cart_content' => '<div class="elementor-menu-cart__products">x</div>' ) );
