@@ -230,6 +230,7 @@ jobs:
           php tests/tools-cache-late.php
           php tests/tools-rest-cache.php
           php tests/tools-plugin-health.php
+          php tests/tools-head-trace.php
           php tests/admin-notices.php
           php tests/seo-legacy-import.php
           php tests/migration-admin-load.php
