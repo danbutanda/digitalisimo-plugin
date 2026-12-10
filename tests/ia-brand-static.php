@@ -8,6 +8,10 @@
 define( 'ABSPATH', __DIR__ . '/' );
 require __DIR__ . '/lib/brand-static.php';
 $allow = array(
+	// Orden del dueño del 2026-12-09 («elimina todo rastro»): para que la persona nunca lea el nombre, el modelo tiene que
+	// saber cuál no decir y el filtro de salida, cuál quitar. Ninguno de los dos textos llega a la pantalla.
+	array( '#^includes/class-digitalisimo-ai-assistant\.php$#', '/Elementor u otros nombres de terceros \(di «el constructor»/', 'Regla de las instrucciones al modelo (no se muestra): nombra lo que no debe decir.' ),
+	array( '#^includes/class-digitalisimo-ai-assistant-tools\.php$#', '/\(\?<hello>Hello/', 'Expresión de own_names() (no se muestra): el nombre que quita de lo que lee la persona.' ),
 );
 $fails = brand_static_check( dirname( __DIR__ ) . '/digitalisimo-ia-tools', $allow, array( '#^vendor/#', '#/node_modules/#' ) );
 if ( $fails ) {
