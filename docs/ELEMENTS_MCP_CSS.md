@@ -301,6 +301,43 @@ La `version` de `build-composition` era la hora de la última escritura de la en
   (`ELEMENTS_DIR` sin el archivo) falla igual que el caso real: 7 de 28 (P.5–P.7b, P.10 y P.11, «Element not found in
   this document.»); el borrador pasa.
 
+## Entradas normalizadas (`Input_Normalize`)
+
+Caso real (2026-12-07 a 09, un Asistente armando la portada de un sitio de noticias con elementos atómicos): cuatro
+fallas de entrada o de respuesta de `build-composition` y `manage-elements`.
+
+- **`style` en texto.** `build-composition` declara `style` como objeto (configuration-id → CSS) y la Abilities API
+  rechazó entero un texto («input[style] no es del tipo object», nada aplicado): un JSON con `"id": {"css…"}` en vez de
+  `"id": "css…"`, 16 configuration-id en 4 raíces. El esquema acepta ahora objeto o texto; el texto se convierte sólo
+  si es inequívoco: JSON (también con ese error reparado), bloques `configuration-id { … }` (con `#`, `.` o
+  `[configuration-id="…"]`), o declaraciones sueltas con un solo elemento (o una sola raíz, con un aviso que dice la
+  forma). Si no, error `invalid_input` con la forma correcta y sin llamar al núcleo. Un objeto de propiedades
+  (`{"fontSize": "20px"}`) pasa a texto CSS en las dos herramientas (`manage-elements` acepta texto u objeto).
+- **`e-image` con `src` `{id, url}`.** El núcleo exige uno u otro (`Image_Src_Prop_Type::validate_value()`,
+  «image: invalid_value»). Si el id es un adjunto de la biblioteca se queda el id; si no, la url (con su `alt`).
+  También `image` como texto (url), número (id) o `{id|url}` sin `src`, plano o con `$$type`.
+- **Tarjetas sin enlace.** `e-heading`, `e-paragraph`, `e-image`, `e-button`, `e-svg`, `e-flexbox` y `e-div-block`
+  sí aceptan `link`; el modelo mandó `{url}` y la forma es `{destination, isTargetBlank, tag}` («could not be
+  resolved»). Un texto, `{url}`, `{href}`, `target: _blank` e `is_external` pasan a esa forma en los elementos `e-…`
+  (un widget V3 o un valor con `$$type` no cambian). Si el elemento no acepta `link`, el aviso del núcleo lleva qué
+  hacer: el enlace en el contenedor `e-flexbox` o `e-div-block` de la tarjeta, sin enlaces dentro de enlaces; y un
+  `link` que sigue sin resolverse, la forma. No se envuelve solo: los widgets de una tarjeta ya aceptan `link` y
+  envolver cambiaría ids, estilos y la estructura que el modelo planeó.
+- **`duplicate` sin ids.** El núcleo responde con el `element_id` del original; el modelo tuvo que leer la estructura
+  para encontrar 21 copias. Cada copia trae `new_element_id` (su raíz) e `id_map` (original → copia de todo el
+  subárbol, hasta 60). `manage-elements` corre, sólo cuando hay un `duplicate`, en una instancia nueva de la misma clase
+  del núcleo con un `Document_Mutator` que anota los ids que reparte (`class-duplicate-ids-mutator.php`: `duplicate()`
+  del núcleo da ids con `generate_id()` en preorden). Si el callback ya no es la instancia del núcleo o la clase no
+  está, la respuesta sale como antes; si no se guardó, no se dan ids.
+- **El arreglo** (`modules/digitalisimo-mcp/class-input-normalize.php`): envoltorio de `wp_register_ability_args` con
+  prioridad 5, antes que los demás (la bitácora y el CSS ven la entrada como llegó; el núcleo, la normalizada). Por el
+  proxy del editor no cambia nada. El texto de las herramientas no crece (C6); sólo las descripciones de `style` y de
+  `results`.
+- **Pruebas.** `tests/elements-mcp-normalize.php` (el `Document_Mutator` real del núcleo y dobles comprobados contra
+  su código; validate y release; 36 de 60 fallan con b918e652) y, de punta a punta, `tests/playground/elements-mcp-normalize.sh`
+  (13 de 13 en PHP 8.5; con `ELEMENTS_DIR` de b918e652 fallan 12, con los errores del caso real: «could not be
+  resolved», «image: invalid_value», «input[style] is not of type object»; D e I2 caen porque no hubo tarjetas).
+
 ## Movimiento: marquesina atómica (`e-digitalisimo-marquee`) y aviso (`Motion_Hint`)
 
 Auditoría de digitalisimo.lat (2026-11-24, C1): la franja de clientes de la landing necesitaba texto que se desplaza.
