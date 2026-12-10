@@ -776,6 +776,12 @@ jobs:
           DIGITALISIMO_PACKAGE_DIR=dist node scripts/verify-release.mjs --installer
           # Cero rastro en los ZIP construidos: también que ningún .md ni .txt quede servible por URL.
           DIGITALISIMO_PACKAGE_DIR=dist node tests/brand-zero-trace.mjs --todos --dist
+      - name: Paquete transformado de Elements (marca propia, versión B)
+        # docs/MARCA_PROPIA.md, fase 3: el ZIP de la versión B se construye como en la Release y se audita: ningún
+        # «elementor» servible, ninguna dirección del proveedor, motor/ en lugar de elementor/. No se publica.
+        run: |
+          MARCA_PAQUETE=1 bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-marca" digitalisimo-elements
+          node tests/brand-zero-trace.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-marca/digitalisimo-elements-*.zip)"
 
       - name: Guardar ZIP SEO para pruebas y reversión
         uses: actions/upload-artifact@v4

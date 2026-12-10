@@ -6,7 +6,10 @@
 //
 // Capas (cada una cuenta apariciones de «elementor» sin distinguir mayúsculas, fuera de `excepciones_internas`):
 //   zip_carpeta       carpeta del motor con el nombre en el ZIP (D-9)
-//   zip_nombres       nombres de archivo del ZIP que lo contienen (URL que se pueden pedir; D-8)
+//   zip_nombres       nombres de archivo del ZIP que lo contienen (URL que se pueden pedir; D-8), salvo los .php
+//   nombres_php       (informativa) .php del núcleo con la palabra en su nombre (`motor/elementor.php`, `vendor/elementor/…`,
+//                     las clases que su autocargador busca por nombre): pedidos por URL no devuelven nada, y renombrarlos
+//                     toca cómo carga el núcleo (pendiente, delicado)
 //   zip_servibles     contenido de los archivos estáticos del ZIP que un navegador puede pedir por URL
 //                     (.css .js .json .txt .svg .html .md .xml): el original sigue en el paquete aunque haya espejo
 //   espejo            contenido del espejo de assets del front (`marca/` del ZIP), si lo trae
@@ -210,8 +213,10 @@ const add = (layer, n, ejemplo) => { layers[layer].n += n; if (ejemplo && layers
 if (argv.includes('--solo-sitio')) for (const k of Object.keys(layers)) if (k !== 'excepciones') delete layers[k];
 if (files.some((f) => f.startsWith('digitalisimo-elements/elementor/'))) add('zip_carpeta', 1, 'digitalisimo-elements/elementor/');
 const byDir = {};
+const phpNames = { n: 0, ejemplos: [] };
 for (const f of files) {
   if (/elementor/i.test(f.replace(/^digitalisimo-elements\/elementor\//, 'digitalisimo-elements/motor/'))) {
+    if (/\.php$/i.test(f)) { phpNames.n++; if (phpNames.ejemplos.length < 6) phpNames.ejemplos.push(f); continue; }
     const dir = f.split('/').slice(0, 4).join('/');
     byDir[dir] = (byDir[dir] || 0) + 1;
     if (layers.zip_nombres) layers.zip_nombres.n++;
@@ -241,10 +246,11 @@ if (SITE) site = JSON.parse(readFileSync(SITE, 'utf8')).capas || {};
 if (transformed) layers.proveedor = vendor;
 const layersAll = { ...layers, ...site };
 const total = Object.values(layersAll).reduce((a, l) => a + (l.n || 0), 0);
-if (argv.includes('--json')) console.log(JSON.stringify({ origen: ZIP || 'repositorio', total, capas: layersAll, ...(transformed ? {} : { enlaces_proveedor: vendor }), conservados: kept }, null, 1));
+if (argv.includes('--json')) console.log(JSON.stringify({ origen: ZIP || 'repositorio', total, capas: layersAll, ...(transformed ? {} : { enlaces_proveedor: vendor }), conservados: kept, nombres_php: phpNames }, null, 1));
 else {
   console.log(`Auditoría de cero rastro (${ZIP ? 'ZIP ' + ZIP : 'archivos versionados del plugin'}): ${total} apariciones de «elementor» fuera de las excepciones internas.`);
   for (const [name, l] of Object.entries(layersAll)) console.log(`  ${l.n ? 'FALLA' : 'ok   '} ${name}: ${l.n}${l.archivos ? ` en ${l.archivos} archivos` : ''}${l.ejemplos?.length ? ' · ' + l.ejemplos.slice(0, 4).join(' · ') : ''}`);
+  if (phpNames.n) console.log(`  info  nombres_php: ${phpNames.n} (.php con la palabra en el nombre; no devuelven nada por URL; renombrarlos es pendiente) · ${phpNames.ejemplos.slice(0, 3).join(' · ')}`);
   if (!transformed) console.log(`  info  enlaces_proveedor: ${vendor.n}${vendor.archivos ? ` en ${vendor.archivos} archivos` : ''} (URL y hosts del proveedor: el paquete transformado los neutraliza al empaquetar)`);
   console.log(`  info  conservados: ${kept.n}${kept.archivos ? ` en ${kept.archivos} archivos` : ''} (URL de otros sitios en cadenas y campos que relee el servidor, B-5)${kept.ejemplos.length ? ' · ' + kept.ejemplos.slice(0, 4).join(' · ') : ''}`);
 }

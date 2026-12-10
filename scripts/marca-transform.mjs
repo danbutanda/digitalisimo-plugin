@@ -241,7 +241,9 @@ export function neutralizeVendor(text) {
     n++;
     return /^(?:https?:)?(?:\\?\/){2}/i.test(m) ? VENDOR_OFF_URL : VENDOR_OFF_HOST;
   });
-  return { text: out, n };
+  // La campaña del proveedor en enlaces a otros sitios (`https://patchstack.com/…?utm_campaign=elementor-…`): sólo el
+  // valor de la campaña cambia; el host y la ruta del otro sitio, no (B-4).
+  return { text: out.replace(/(\butm_[a-z]+=[^&"'`\s<>]*?)elementor/gi, '$1dg'), n };
 }
 
 /** ¿Es una URL absoluta (con esquema o `//`)? Como la primera forma de `Transform::is_url()`. */

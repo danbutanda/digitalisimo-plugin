@@ -125,7 +125,8 @@ function jsonStr(text) {
   const walk = (v) => (typeof v === 'string' ? transformStr(v, rules) : Array.isArray(v) ? v.map(walk) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [transformStr(k, rules), walk(x)])) : v);
   return JSON.stringify(walk(data));
 }
-const DROP = /\.(md|map|po|pot|mo|lock|scss)$|^motor\/(readme|changelog)\.txt$|^readme\.txt$/;
+// installed.json de Composer no lo lee nada en tiempo de ejecución (sí installed.php) y lleva los repositorios del proveedor.
+const DROP = /\.(md|map|po|pot|mo|lock|scss)$|^motor\/(readme|changelog)\.txt$|^motor\/vendor\/composer\/installed\.json$|^readme\.txt$/;
 const TEXT = /\.(css|js|mjs|cjs|json|svg|html?|xml|txt)$/;
 const rename = (rel) => rel.split('/').map((seg, i) => (i === 0 && seg === 'motor' ? seg : seg.replace(/elementor/gi, (m) => (m[0] === 'E' ? 'Dg' : P)))).join('/');
 const relUrl = (css) => css.replace(/url\(\s*(['"]?)(?!data:|https?:|\/\/|#)([^'")]+)\1\s*\)/gi, (m, q, u) => (/elementor/i.test(u) ? `url(${q}${u.replace(/elementor/gi, P)}${q})` : m));

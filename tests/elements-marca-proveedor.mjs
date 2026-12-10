@@ -40,6 +40,7 @@ const cases = [
   ['e.origin.endsWith(".elementor.com")', `e.origin.endsWith(".${VENDOR_OFF_HOST}")`],
   ["value: 'test@elementor.com'", `value: 'test@${VENDOR_OFF_HOST}'`],
   ['elementorFrontend.config; "https://wordpress.org/plugins/x/"; "https://storage.googleapis.com/otro/a.js"', null],
+  ['href:"https://patchstack.com/pricing?utm_source=wp&utm_campaign=elementor-widget"', 'href:"https://patchstack.com/pricing?utm_source=wp&utm_campaign=dg-widget"'],
 ];
 for (const [input, want] of cases) {
   const out = neutralizeVendor(input).text;
@@ -91,6 +92,7 @@ put('pro-elements.php', '<?php // stub\n');
 put('marca/reglas.json', readFileSync(join(ROOT, 'digitalisimo-elements/marca/reglas.json')));
 put('elementor/elementor.php', '<?php // núcleo\n');
 put('elementor/changelog.txt', '* Fix: https://github.com/elementor/elementor/issues/1\n');
+put('elementor/vendor/composer/installed.json', '{"packages":[{"source":{"url":"https://github.com/elementor/x.git"}}]}');
 put('elementor/assets/js/editor-one-top-bar.min.js', 'var c={FEEDBACK_API:"https://my.elementor.com/feedback/api/v1",img:"https://assets.elementor.com/x.png"};window.elementorCommon&&window.open("https://go.elementor.com/x/");if(e.origin.endsWith(".elementor.com")){}');
 put('elementor/assets/js/elementor-strings.json', '{"a":"Ver https:\\/\\/elementor.com\\/help\\/","elementor_x":"y"}');
 try {
@@ -100,7 +102,7 @@ try {
   check(!vendorLeft(js).length && !/elementor/i.test(js) && js.includes(`FEEDBACK_API:"${VENDOR_OFF_URL}"`) && js.includes(`window.open("${VENDOR_OFF_URL}")`) && js.includes(`".${VENDOR_OFF_HOST}"`), 'P4 el JS publicado sin direcciones del proveedor ni «elementor»', js);
   check(!vendorLeft(json).length && !/elementor/i.test(json) && JSON.parse(json).a === `Ver ${VENDOR_OFF_URL}`, 'P4 el JSON publicado también, y sigue siendo JSON', json);
   check(rep.proveedor && rep.proveedor.direcciones === 5 && rep.proveedor.archivos === 2, 'P4 el informe cuenta las direcciones neutralizadas', rep.proveedor);
-  check(!existsSync(join(pl, 'motor/changelog.txt')) && !existsSync(join(pl, 'motor/changelog.txt.php')) && !rep.quedan.length, 'P4 el changelog del núcleo no se publica (sólo queda en los originales) y no queda «elementor» en lo publicado', rep.quedan);
+  check(!existsSync(join(pl, 'motor/changelog.txt')) && !existsSync(join(pl, 'motor/changelog.txt.php')) && !existsSync(join(pl, 'motor/vendor/composer/installed.json')) && !rep.quedan.length, 'P4 el changelog del núcleo e installed.json de Composer no se publican (sólo quedan en los originales) y no queda «elementor» en lo publicado', rep.quedan);
 } catch (e) {
   check(false, 'P4 el empaquetado corre', e.message);
 }

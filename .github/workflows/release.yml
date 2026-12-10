@@ -821,6 +821,12 @@ jobs:
         env:
           DIGITALISIMO_PACKAGE_DIR: ${{ runner.temp }}/digitalisimo-suite
         run: node tests/brand-zero-trace.mjs --todos --dist
+      - name: Paquete transformado de Elements (marca propia, versión B)
+        # docs/MARCA_PROPIA.md, fase 3: el ZIP de la versión B se construye y se audita (cero «elementor» servible y
+        # ninguna dirección del proveedor). No se publica: la Release sigue con el paquete de siempre hasta la versión B.
+        run: |
+          MARCA_PAQUETE=1 bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-marca" digitalisimo-elements
+          node tests/brand-zero-trace.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-marca/digitalisimo-elements-*.zip)"
       - name: Comprobar que los plugins modificados superan su versión publicada
         if: steps.modules.outputs.names != ''
         env:
