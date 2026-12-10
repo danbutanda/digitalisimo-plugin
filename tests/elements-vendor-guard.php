@@ -252,7 +252,7 @@ namespace {
 	$g::admin_script();
 	$early = $GLOBALS['t']['scripts'][ $g::EARLY ] ?? null;
 	$late  = $GLOBALS['t']['scripts'][ $g::SCRIPT ] ?? null;
-	check_guard( $early && false === $early['footer'] && array() === $early['deps'] && false !== strpos( $early['src'], 'assets/digitalisimo/vendor-early.js' ) && $late && true === $late['footer'] && $early['before'] === $late['before'] && false !== strpos( $early['before'], '"hosts":["elementor.com"' ) && false !== strpos( $early['before'], '"context":"admin"' ), 'La guarda temprana va en la cabecera, sin dependencias, con la configuración de vendor-free.js.' );
+	check_guard( $early && false === $early['footer'] && array() === $early['deps'] && false !== strpos( $early['src'], 'assets/digitalisimo/vendor-early.js' ) && $late && true === $late['footer'] && $early['before'] === $late['before'] && false !== strpos( $early['before'], '"hosts":["moc.rotnemele"' ) && false !== strpos( $early['before'], '"context":"admin"' ), 'La guarda temprana va en la cabecera, sin dependencias, con la configuración de vendor-free.js.' );
 	$g::admin_script();
 	check_guard( 2 === count( $GLOBALS['t']['scripts'] ), 'Una segunda llamada no vuelve a encolar los scripts.' );
 	$early_js = (string) file_get_contents( __DIR__ . '/../digitalisimo-elements/assets/digitalisimo/vendor-early.js' );

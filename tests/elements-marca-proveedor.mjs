@@ -84,6 +84,25 @@ const css = readFileSync(join(ROOT, 'digitalisimo-elements/assets/digitalisimo/i
 check(/indexOf\(\s*'#digitalisimo-vendor-off'\s*\)/.test(vf), 'P3 vendor-free.js reconoce la marca y desactiva el enlace, la ventana o la imagen');
 check(css.includes('[href$="#digitalisimo-vendor-off"]'), 'P3 identity.css oculta los enlaces con la marca');
 
+// P3b: la configuración lleva los hosts invertidos (sin el nombre del proveedor en el HTML) y la guarda temprana los
+// voltea: corta la imagen del proveedor y deja pasar la del propio sitio.
+{
+  const vm = await import('node:vm');
+  const php = readFileSync(join(ROOT, 'digitalisimo-elements/digitalisimo-vendor-free.php'), 'utf8');
+  check(/'hosts'\s*=>\s*array_map\(\s*'strrev',\s*self::HOSTS\s*\)/.test(php), 'P3b la configuración del escritorio manda los hosts invertidos');
+  check(/hosts\s*\|\|\s*\[\]\s*\)\.map\(/.test(vf), 'P3b vendor-free.js voltea los hosts');
+  const early = readFileSync(join(ROOT, 'digitalisimo-elements/assets/digitalisimo/vendor-early.js'), 'utf8');
+  const seen = [];
+  class Element { constructor(tag) { this.tagName = tag; } setAttribute(n, v) { seen.push([this.tagName, n, v]); } }
+  const sandbox = { Element, URL, location: { href: 'https://sitio.test/wp-admin/', hostname: 'sitio.test' } };
+  sandbox.window = sandbox;
+  sandbox.digitalisimoVendorFree = { hosts: ['moc.rotnemele', 'gro.stnemelorp'] };
+  vm.runInNewContext(early, sandbox);
+  new Element('IMG').setAttribute('src', 'https://assets.' + 'element' + 'or.com/a.png');
+  new Element('IMG').setAttribute('src', 'https://sitio.test/a.png');
+  check(seen.length === 2 && seen[0][1] === 'data-digitalisimo-vendor' && seen[1][2] === 'https://sitio.test/a.png', 'P3b la guarda temprana corta la imagen del proveedor con los hosts invertidos y deja la del sitio', seen);
+}
+
 // P4 -------------------------------------------------------------------------------------------------------------------
 const tmp = mkdtempSync(join(tmpdir(), 'digi-marca-prov-'));
 const pl = join(tmp, 'digitalisimo-elements');

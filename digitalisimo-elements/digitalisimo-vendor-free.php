@@ -795,7 +795,8 @@ final class Digitalisimo_Elements_Vendor_Free {
 			return;
 		}
 		$config = 'window.digitalisimoVendorFree=' . wp_json_encode( array(
-			'hosts'   => self::HOSTS,
+			// Invertidos: la lista sale en cada pantalla del escritorio y del editor sin el nombre del proveedor.
+			'hosts'   => array_map( 'strrev', self::HOSTS ),
 			'context' => $context,
 			'about'   => admin_url( 'admin.php?page=digitalisimo-elements-about' ),
 			// El asistente de configuración del núcleo (#/onboarding en la App) lleva al Inicio rápido propio.

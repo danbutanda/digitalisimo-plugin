@@ -9,7 +9,10 @@
  */
 ( function () {
 	'use strict';
-	var hosts = ( window.digitalisimoVendorFree && window.digitalisimoVendorFree.hosts ) || [];
+	// La configuración trae los hosts invertidos (sin el nombre del proveedor en el HTML).
+	var hosts = ( ( window.digitalisimoVendorFree && window.digitalisimoVendorFree.hosts ) || [] ).map( function ( h ) {
+		return String( h ).split( '' ).reverse().join( '' );
+	} );
 	var media = /^(IMG|SOURCE|IFRAME|VIDEO|AUDIO|EMBED|TRACK)$/;
 	var attributes = /^(src|srcset|poster)$/i;
 	if ( ! hosts.length || ! window.Element || ! window.URL ) {

@@ -10,7 +10,10 @@
 ( function () {
 	'use strict';
 	var config = window.digitalisimoVendorFree || {};
-	var hosts = config.hosts || [];
+	// Los hosts llegan invertidos (sin el nombre del proveedor en el HTML).
+	var hosts = ( config.hosts || [] ).map( function ( h ) {
+		return String( h ).split( '' ).reverse().join( '' );
+	} );
 	var videos = /XHOmBV4js_E|235215203|x6tqhqb|ZCAOzTNk/;
 
 	function vendor( url ) {
