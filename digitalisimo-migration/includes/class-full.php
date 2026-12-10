@@ -3881,6 +3881,10 @@ final class Full {
 				// Su functions.php sigue corriendo en Código PHP. Si lee o incluye archivos, usa __FILE__/__DIR__ (que después
 				// apuntarían a otra carpeta) o nombra su ruta, la necesita.
 				$code = (string) file_get_contents( $theme->get_stylesheet_directory() . '/functions.php' );
+				// Cargar utilidades del propio WordPress (`require_once ABSPATH . 'wp-admin/includes/file.php'`, `ABSPATH . WPINC
+				// . '…'`) no lee nada del hijo: esas líneas no cuentan (caso real de digitalisimo.lat, 2026-12-09). Sólo con la
+				// ruta literal de wp-admin/ o wp-includes/; cualquier otra inclusión sigue dejando el hijo.
+				$code = (string) preg_replace( '/\b(?:include|require)(?:_once)?\s*\(?\s*ABSPATH\s*\.\s*(?:\'wp-(?:admin|includes)\/[^\'.]*\.php\'|"wp-(?:admin|includes)\/[^".$]*\.php"|WPINC\s*\.\s*\'\/[^\'.]*\.php\')\s*\)?\s*;/i', '', $code );
 				if ( preg_match( '/\b(?:include|require)(?:_once)?\b|\bfile_get_contents\s*\(|\bfopen\s*\(|\bfile\s*\(|\breadfile\s*\(|\bglob\s*\(|\bscandir\s*\(|__FILE__|__DIR__/i', $code ) || false !== stripos( $code, 'themes/' . $slug ) ) {
 					$reason = $keep( 'su PHP, que sigue corriendo en Código PHP, lee archivos o rutas de su carpeta' );
 				}
