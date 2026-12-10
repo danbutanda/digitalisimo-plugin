@@ -1,0 +1,12 @@
+# DIGITALÍSIMO Elements · cero rastro: ningún documento (.md, .txt) de esta carpeta ni del núcleo incluido se sirve por
+# URL. El empaquetado ya los pasa a .php (scripts/build-packages.sh); esto cubre lo que el servidor lee como .md y
+# cualquier copia vieja. Sólo Apache y LiteSpeed lo leen; con nginx manda el empaquetado.
+<FilesMatch "\.(?i:txt|md|markdown)$">
+	<IfModule mod_authz_core.c>
+		Require all denied
+	</IfModule>
+	<IfModule !mod_authz_core.c>
+		Order allow,deny
+		Deny from all
+	</IfModule>
+</FilesMatch>

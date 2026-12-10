@@ -118,7 +118,14 @@ function auditAll() {
   for (const pkg of packages) {
     for (const file of pkg.files) {
       const path = file.path;
-      if (out.some((re) => re.test(path))) continue;
+      if (out.some((re) => re.test(path))) {
+        // El núcleo incluido (fase 1 de «eliminar todo rastro», 2026-12-09): su contenido lo audita la marca propia, pero
+        // en el ZIP tampoco deja documentos servibles (readme.txt, changelog.txt, license.txt…): build-packages.sh los
+        // pasa a .php igual que los del plugin, salvo los que el servidor lee («documentos_que_quedan»).
+        if (dist && DOC.test(path) && !keepDocs.some((re) => re.test(path))) add('documentos', path);
+        if (dist && /\.(md|markdown|txt)\.php$/i.test(path) && !String(file.read()).startsWith('<?php exit; ?>')) add('documentos', `${path} (no empieza con <?php exit; ?>)`);
+        continue;
+      }
       audited++;
       for (const t of terms) { t.re.lastIndex = 0; if (t.re.test(path) && !excused(path, t.id, 'nombres')) add('nombres', `${path} (${t.id})`); }
       const doc = DOC.test(path) && !keepDocs.some((re) => re.test(path));
