@@ -69,6 +69,8 @@ final class Digitalisimo_AI_Post_Terms {
 	const LIST_RICH    = 20;
 	/** Lo que se puede pedir de más en cada entrada de la lista (`include`). */
 	const LIST_EXTRAS  = array( 'imagen', 'extracto' );
+	/** Bytes de las filas de una lista (en el JSON que recibe el modelo): con lo demás, por debajo del tope del resultado. */
+	const LIST_BYTES   = 10800;
 	/** Número viejo => número nuevo de los términos recreados al deshacer (sin carga automática). */
 	const REMAP        = 'digitalisimo_ai_post_terms_remap';
 
@@ -1747,7 +1749,8 @@ final class Digitalisimo_AI_Post_Terms {
 	 * publicado sólo si la persona puede editarlo. Compacta (conversación real del 2026-12-08: diez con su imagen y su
 	 * dirección completas ya pasaban de 3 800 caracteres, llegaban recortadas y el modelo terminó pidiéndolas de 1 o 2):
 	 * post_id, titulo, fecha y enlace sin el dominio (`direccion_del_sitio` va una vez); `estado` sólo si no está
-	 * publicada; `imagen` y `extracto` sólo si se piden en `$include` (entonces, como mucho LIST_RICH).
+	 * publicada; `imagen` y `extracto` sólo si se piden en `$include` (entonces, como mucho LIST_RICH). Si las filas
+	 * pasan de LIST_BYTES (títulos largos), van menos y enteras, y `siguiente` trae la `page` y el `limit` que siguen.
 	 *
 	 * @param array      $query    Lo que filtra (tax_query, author, post_type).
 	 * @param array|null $statuses Estados (por defecto, todos los que se editan: STATUSES).
@@ -1772,7 +1775,8 @@ final class Digitalisimo_AI_Post_Terms {
 		);
 		$posts = is_array( $posts ) ? $posts : array();
 		$rows  = array();
-		foreach ( array_slice( $posts, 0, $per ) as $post ) {
+		$at    = array(); // La posición de cada fila en la página (para cortarla sin saltarse ninguna).
+		foreach ( array_slice( $posts, 0, $per ) as $n => $post ) {
 			if ( ! is_object( $post ) || ( 'publish' !== $post->post_status && ! current_user_can( 'edit_post', (int) $post->ID ) ) ) {
 				continue;
 			}
@@ -1789,17 +1793,48 @@ final class Digitalisimo_AI_Post_Terms {
 			if ( in_array( 'imagen', $include, true ) ) {
 				$row['imagen'] = function_exists( 'get_the_post_thumbnail_url' ) ? (string) get_the_post_thumbnail_url( $post, 'medium' ) : '';
 			}
-			if ( in_array( 'extracto', $include, true ) ) {
+			// El extracto de una entrada con contraseña, sólo para quien puede editarla (como read-page-text).
+			if ( in_array( 'extracto', $include, true ) && ( '' === (string) ( $post->post_password ?? '' ) || current_user_can( 'edit_post', (int) $post->ID ) ) ) {
 				$text            = '' !== trim( (string) ( $post->post_excerpt ?? '' ) ) ? (string) $post->post_excerpt : (string) ( $post->post_content ?? '' );
 				$row['extracto'] = Digitalisimo_AI_Assistant_Tools::clip( trim( (string) preg_replace( '/\s+/u', ' ', wp_strip_all_tags( (string) preg_replace( '/\[[^\]]*\]/', ' ', $text ) ) ) ), 200 );
 			}
 			$rows[] = $row;
+			$at[]   = $n;
 		}
-		$out = array( 'pagina' => $page, 'por_pagina' => $per, 'hay_mas' => count( $posts ) > $per, 'direccion_del_sitio' => $home, 'entradas' => $rows );
+		$more  = count( $posts ) > $per;
+		$fits  = self::rows_that_fit( $rows );
+		$extra = array();
+		if ( $fits < count( $rows ) ) {
+			// No caben enteras (títulos o enlaces largos): van menos, enteras, y la página que sigue empieza justo después.
+			// La página nueva mide `$size`, que divide lo ya visto: así `page` y `limit` la siguen sin saltarse ninguna.
+			$from = ( $page - 1 ) * $per;
+			$size = max( 1, $at[ $fits ] );
+			while ( $size > 1 && 0 !== $from % $size ) {
+				$size--;
+			}
+			$rows  = array_slice( $rows, 0, count( array_filter( $at, function ( $n ) use ( $size ) { return $n < $size; } ) ) );
+			$page  = intdiv( $from, $size ) + 1;
+			$per   = $size;
+			$more  = true;
+			$extra = array( 'limit' => $size );
+		}
+		$out = array( 'pagina' => $page, 'por_pagina' => $per, 'hay_mas' => $more, 'direccion_del_sitio' => $home, 'entradas' => $rows );
 		if ( $out['hay_mas'] ) {
-			$out['siguiente'] = array( 'page' => $page + 1 );
+			$out['siguiente'] = array( 'page' => $page + 1 ) + $extra;
 		}
 		return $out;
+	}
+
+	/** Cuántas de esas filas caben en LIST_BYTES (al menos una). */
+	private static function rows_that_fit( array $rows ) {
+		$bytes = 2;
+		foreach ( $rows as $i => $row ) {
+			$bytes += strlen( (string) wp_json_encode( $row, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) + 1;
+			if ( $bytes > self::LIST_BYTES ) {
+				return max( 1, $i );
+			}
+		}
+		return count( $rows );
 	}
 
 	/** «categoría», «etiqueta» o el nombre de una clasificación propia (para quien lee el sitio). */

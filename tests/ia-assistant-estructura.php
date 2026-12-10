@@ -27,7 +27,9 @@
  *       estado, imagen y enlace), por páginas;
  *   B3  la lista de esas entradas es compacta (id, título, fecha, dirección corta; el estado sólo si no está publicada):
  *       20 por página sin pedirlo y 50 caben enteras en un resultado, sin recorte (conversación real del 2026-12-08:
- *       llegaban recortadas y el modelo terminó pidiéndolas de 1 o 2); la imagen y el extracto, sólo si se piden;
+ *       llegaban recortadas y el modelo terminó pidiéndolas de 1 o 2); la imagen y el extracto, sólo si se piden; con
+ *       títulos más largos, menos y enteras, y la página que sigue no se salta ninguna; el extracto de una entrada con
+ *       contraseña, sólo para quien puede editarla (estas dos fallan con 240f96bf);
  *   B2  read-page-text con la dirección de una categoría, una etiqueta o un autor trae sus entradas; /wp-json da un
  *       error claro que dice qué usar.
  * Falla con el código de main 7149b21b (IA Tools 1.0.104). Uso: php tests/ia-assistant-estructura.php
@@ -379,6 +381,47 @@ foreach ( array( array( 'limit' => 50 ), array(), array( 'limit' => 50, 'include
 }
 echo 'B3: ' . implode( '; ', $sizes ) . "\n";
 check( false !== strpos( Digitalisimo_AI_Post_Terms::definition()['description'], 'include' ) && strlen( Digitalisimo_AI_Post_Terms::definition()['description'] ) <= 2000, 'B3: la descripción lo dice y cabe' );
+// Títulos más largos (~108 caracteres): si 50 no caben enteras, van menos, enteras, con hay_mas y la página que sigue.
+$GLOBALS['terms'][505] = (object) array( 'term_id' => 505, 'name' => 'Obras viales', 'slug' => 'obras-viales', 'taxonomy' => 'post_tag', 'parent' => 0, 'description' => '', 'count' => 0 );
+$long = array();
+for ( $i = 1; $i <= 110; $i++ ) {
+	$title  = sprintf( 'Nota %03d: el ayuntamiento anuncia el cierre de avenidas por las obras del nuevo distribuidor vial del oriente', $i );
+	$long[] = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => $title, 'post_name' => sanitize_title( $title ), 'post_author' => 4, 'post_date' => sprintf( '2026-11-%02d %02d:%02d:00', 1 + intdiv( $i, 24 ), $i % 24, $i % 60 ) ) );
+	$GLOBALS['rel'][ end( $long ) ]['post_tag'] = array( 505 );
+}
+$long = array_reverse( $long ); // De la más nueva a la más vieja, como la lista.
+$fit  = function ( array $extra ) use ( $pt, $T ) {
+	$res  = $pt( array( 'action' => 'search', 'term_id' => 505 ) + $extra );
+	$json = $T::as_data( 'digitalisimo-ia/post-terms', array( 'status' => 'ok', 'data' => $res ) );
+	$back = json_decode( $json, true );
+	return array( $back['datos']['entradas_del_termino'] ?? array(), $back, strlen( $json ) );
+};
+list( $l1, $b1, $n1 ) = $fit( array( 'limit' => 50 ) );
+$got = count( $l1['entradas'] ?? array() );
+check( ! isset( $b1['recortado'] ) && $n1 <= $T::DATA_MAX && $got >= 30 && $got < 50 && true === ( $l1['hay_mas'] ?? null ) && array( 'page' => 2, 'limit' => $got ) === ( $l1['siguiente'] ?? null ), "B3: 50 de ~108 caracteres no caben: van {$got}, enteras ({$n1} bytes), con hay_mas y la página que sigue: " . json_encode( array_diff_key( $l1, array( 'entradas' => 1 ) ), JSON_UNESCAPED_UNICODE ) );
+check( array_slice( $long, 0, $got ) === array_column( $l1['entradas'] ?? array(), 'post_id' ), 'B3: son las más nuevas, en orden' );
+list( $l2 ) = $fit( (array) ( $l1['siguiente'] ?? array() ) );
+check( array_slice( $long, $got, $got ) === array_column( $l2['entradas'] ?? array(), 'post_id' ), 'B3: y la página que sigue empieza justo donde se quedó' );
+list( $l3, $b3, $n3 ) = $fit( array( 'limit' => 50, 'page' => 2 ) );
+$from = ( (int) ( $l3['pagina'] ?? 0 ) - 1 ) * (int) ( $l3['por_pagina'] ?? 0 );
+check( ! isset( $b3['recortado'] ) && 50 === $from && array_slice( $long, 50, count( $l3['entradas'] ?? array() ) ) === array_column( $l3['entradas'] ?? array(), 'post_id' ) && true === ( $l3['hay_mas'] ?? null ), 'B3: en la página 2 también (empieza en la 51 y dice cuál página es): ' . json_encode( array_diff_key( $l3, array( 'entradas' => 1 ) ), JSON_UNESCAPED_UNICODE ) );
+$s3 = (array) ( $l3['siguiente'] ?? array() );
+list( $l4 ) = $fit( $s3 );
+check( array_slice( $long, 50 + count( $l3['entradas'] ?? array() ), count( $l4['entradas'] ?? array() ) ) === array_column( $l4['entradas'] ?? array(), 'post_id' ) && (bool) ( $l4['entradas'] ?? array() ), 'B3: y su página siguiente sigue sin saltarse ninguna: ' . json_encode( $s3 ) );
+// El extracto de una entrada con contraseña sólo para quien puede editarla (como read-page-text).
+$GLOBALS['terms'][506] = (object) array( 'term_id' => 506, 'name' => 'Distribuidores', 'slug' => 'distribuidores', 'taxonomy' => 'post_tag', 'parent' => 0, 'description' => '', 'count' => 0 );
+$locked = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Lista de precios', 'post_name' => 'lista-de-precios', 'post_content' => 'CONTENIDO-PROTEGIDO: el descuento es de 42 %.', 'post_password' => 'clave', 'post_author' => 1, 'post_date' => '2026-12-05 10:00:00' ) );
+$open   = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Cómo ser distribuidor', 'post_name' => 'como-ser-distribuidor', 'post_content' => 'Requisitos para ser distribuidor.', 'post_password' => '', 'post_author' => 1, 'post_date' => '2026-12-04 10:00:00' ) );
+$GLOBALS['rel'][ $locked ]['post_tag'] = array( 506 );
+$GLOBALS['rel'][ $open ]['post_tag']   = array( 506 );
+$GLOBALS['users'][5] = array( 'name' => 'Lectora', 'slug' => 'lectora', 'caps' => array( 'read' ) );
+$prev = $GLOBALS['user'];
+$GLOBALS['user'] = 5;
+$rows = array_column( (array) ( $pt( array( 'action' => 'search', 'term_id' => 506, 'include' => array( 'extracto' ) ) )['entradas_del_termino']['entradas'] ?? array() ), null, 'post_id' );
+$GLOBALS['user'] = $prev;
+check( isset( $rows[ $locked ] ) && false === strpos( json_encode( $rows[ $locked ], JSON_UNESCAPED_UNICODE ), 'PROTEGIDO' ) && 'Requisitos para ser distribuidor.' === ( $rows[ $open ]['extracto'] ?? '' ), 'B3: con contraseña, quien no puede editarla no lee su extracto: ' . json_encode( array_values( $rows ), JSON_UNESCAPED_UNICODE ) );
+$rows = array_column( (array) ( $pt( array( 'action' => 'search', 'term_id' => 506, 'include' => array( 'extracto' ) ) )['entradas_del_termino']['entradas'] ?? array() ), null, 'post_id' );
+check( false !== strpos( (string) ( $rows[ $locked ]['extracto'] ?? '' ), 'PROTEGIDO' ), 'B3: quien sí puede editarla, sí' );
 
 // B2: read-page-text con la dirección de un archivo, o de la API.
 $GLOBALS['user'] = 1;

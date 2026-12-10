@@ -514,8 +514,7 @@ final class Digitalisimo_AI_Assistant {
 				// Lo aprobó la persona: el modelo lo lee (`confirmado_por_la_persona`) y la conversación lo recuerda, con su
 				// change_id, para no deshacerlo sin que ella lo pida (second_look()).
 				$result['confirmed'] = true;
-				$change              = is_array( $result['data'] ?? null ) && is_scalar( $result['data']['change_id'] ?? null ) ? (string) $result['data']['change_id'] : '';
-				$extra               = array( 'confirmed' => true, 'change' => $change );
+				$extra               = array( 'confirmed' => true, 'change' => self::change_of( $result ) );
 			}
 		}
 		array_splice( $conv['pending'], $index, 1 );
@@ -1277,7 +1276,7 @@ final class Digitalisimo_AI_Assistant {
 				continue;
 			}
 			// Deshacer lo que la persona confirmó o quitar de la vista algo publicado (second_look()).
-			$look = 'read' === $kind || '' !== $draft || $shortcut ? array() : self::second_look( $conv, $entry, $call['input'] );
+			$look = 'read' === $kind || '' !== $draft || $shortcut ? array() : self::second_look( $conv, $entry, $call['input'], self::proposed( $pending ) );
 			if ( isset( $look['stop'] ) ) {
 				self::tool_result( $conv, $call, array( 'status' => 'skipped', 'error' => $look['stop'] ), $kind, $emit, $entry['label'] );
 				continue;
@@ -1472,12 +1471,16 @@ final class Digitalisimo_AI_Assistant {
 
 	/** Al modelo, si quiere deshacer en el mismo turno lo que la persona acaba de confirmar. */
 	const UNDO_CONFIRMED_NOTE = 'No se hizo: la persona acaba de confirmar ese cambio en la tarjeta y no ha pedido deshacerlo. Es su decisión: no lo deshagas ni digas que lo hiciste sin su confirmación. Si ves un problema, díselo en una frase y pregúntale si quiere deshacerlo.';
+	/** Al modelo, si propone un cambio y su deshacer en el mismo paso. */
+	const UNDO_SAME_STEP_NOTE = 'No se hizo: el cambio que querías deshacer todavía espera la confirmación de la persona. No propongas deshacerlo en el mismo paso; si ya no lo quieres, díselo.';
 	/** En la tarjeta de un deshacer de algo que la persona confirmó en esta conversación (sólo con el botón). */
 	const UNDO_CONFIRMED_WARNING = 'Esto deshace un cambio que tú confirmaste en esta conversación. Confírmalo sólo si tú pediste deshacerlo.';
 	/** Acciones de post-manage que quitan algo de la vista (si está publicado). */
 	const HIDE_ACTIONS = array( 'draft', 'private', 'trash', 'schedule', 'password' );
 	/** Estados que lo dejan fuera de la vista, si una herramienta los pone con `status` o `post_status`. */
 	const HIDDEN_STATUSES = array( 'draft', 'pending', 'private', 'trash', 'future' );
+	/** Herramientas cuyo `id` es una entrada: herramienta => su tipo (y su `resource`). */
+	const ID_POSTS = array( 'digitalisimo-woo/products' => 'product' );
 	/** Tipos de contenido que se ven en el sitio y se avisan al quitarlos: tipo => (palabra, femenina). */
 	const LIVE_TYPES = array( 'page' => array( 'la página', true ), 'post' => array( 'la entrada', true ), 'product' => array( 'el producto', false ) );
 
@@ -1486,20 +1489,25 @@ final class Digitalisimo_AI_Assistant {
 	 * los 6 segundos, el modelo la deshizo «porque se aplicó sin confirmación»; otro día pasó a borrador, sin que nadie
 	 * lo pidiera, una página que la persona había publicado). El criterio no lee el texto de la persona, sólo lo que
 	 * pasó en la conversación:
-	 * - `undo` de un cambio que la persona confirmó en esta conversación (por su change_id o, sin él, el último
-	 *   confirmado de esa herramienta): si desde esa confirmación ella no escribió nada (el «sí» que confirmó no
+	 * - deshacer (`undo`, `revert` o una herramienta revert-*, is_undo()) un cambio que la persona confirmó en esta
+	 *   conversación (confirmed_at(): por su change_id o, sin él, el último confirmado): si desde esa confirmación ella no escribió nada (el «sí» que confirmó no
 	 *   cuenta), no se propone (`stop`, con la nota para que pregunte); si escribió, sale con el aviso (`warn`) y se
 	 *   confirma con el botón, no con un «sí» escrito. Sin casilla: lo normal es que ella lo haya pedido («mejor no»).
 	 * - Pasar a borrador, privada, programada, con contraseña o a la papelera una página, entrada o producto publicado:
 	 *   siempre aviso y casilla (`warn` y `ack`): la tarjeta dice que deja de verse.
+	 * - deshacer sin change_id un cambio de esa herramienta que se propuso en este mismo paso (`$proposed`): no.
 	 * Los atajos (/herramienta) los escribe la persona: no pasan por aquí.
 	 *
 	 * @return array{stop?:string,warn?:string,ack?:string}
 	 */
-	private static function second_look( array $conv, array $entry, $input ) {
+	private static function second_look( array $conv, array $entry, $input, array $proposed = array() ) {
 		$input  = is_array( $input ) ? $input : array();
 		$action = is_string( $input['action'] ?? null ) ? strtolower( $input['action'] ) : '';
-		if ( 'undo' === $action ) {
+		if ( self::is_undo( (string) $entry['name'], $action ) ) {
+			if ( '' === self::change_key( $input['change_id'] ?? null ) && in_array( (string) $entry['name'], $proposed, true ) ) {
+				// El cambio y su deshacer en el mismo paso: el cambio aún espera a la persona.
+				return array( 'stop' => self::UNDO_SAME_STEP_NOTE );
+			}
 			$at = self::confirmed_at( $conv, (string) $entry['name'], $input );
 			if ( $at < 0 ) {
 				return array();
@@ -1532,15 +1540,54 @@ final class Digitalisimo_AI_Assistant {
 		return $card;
 	}
 
-	/** La posición del resultado confirmado por la persona al que apunta un `undo` de esa herramienta, o -1. */
+	/** Las herramientas de los cambios ya propuestos en este paso (sin los deshacer). */
+	private static function proposed( array $pending ) {
+		$names = array();
+		foreach ( $pending as $pair ) {
+			$input = (array) ( $pair[0]['call']['input'] ?? array() );
+			if ( ! self::is_undo( (string) $pair[1]['name'], is_string( $input['action'] ?? null ) ? strtolower( $input['action'] ) : '' ) ) {
+				$names[] = (string) $pair[1]['name'];
+			}
+		}
+		return $names;
+	}
+
+	/**
+	 * ¿Deshace un cambio? `action: undo` o `revert` («Crear mi sitio»), o una herramienta de revertir (las revert-* del
+	 * SEO), como las cuenta la revisión de conversaciones.
+	 */
+	private static function is_undo( $ability, $action ) {
+		return in_array( $action, array( 'undo', 'revert' ), true ) || (bool) preg_match( '#/revert[-_]#', (string) $ability );
+	}
+
+	/** El id del cambio de un resultado: `change_id` o, en la tienda, `change.id`; '' si no trae. */
+	private static function change_of( array $result ) {
+		$data = is_array( $result['data'] ?? null ) ? $result['data'] : array();
+		$id   = $data['change_id'] ?? ( is_array( $data['change'] ?? null ) ? ( $data['change']['id'] ?? null ) : null );
+		return is_scalar( $id ) ? trim( (string) $id ) : '';
+	}
+
+	/** Un id de cambio para compararlo: sin espacios ni mayúsculas. */
+	private static function change_key( $id ) {
+		return is_scalar( $id ) ? strtolower( trim( (string) $id ) ) : '';
+	}
+
+	/**
+	 * La posición del resultado confirmado por la persona al que apunta un deshacer, o -1. De la misma herramienta: el
+	 * de ese change_id; sin change_id, o si el confirmado no guardó el suyo, el último. De otra del mismo complemento
+	 * (revert-post-seo de un update-post-seo): sólo si los dos ids coinciden.
+	 */
 	private static function confirmed_at( array $conv, $ability, array $input ) {
-		$id = is_scalar( $input['change_id'] ?? null ) ? trim( (string) $input['change_id'] ) : '';
+		$id     = self::change_key( $input['change_id'] ?? null );
+		$plugin = strstr( (string) $ability, '/', true );
 		for ( $i = count( $conv['messages'] ) - 1; $i >= 0; $i-- ) {
 			$m = $conv['messages'][ $i ];
-			if ( 'tool' !== ( $m['role'] ?? '' ) || empty( $m['confirmed'] ) || $ability !== (string) ( $m['ability'] ?? '' ) ) {
+			if ( 'tool' !== ( $m['role'] ?? '' ) || empty( $m['confirmed'] ) ) {
 				continue;
 			}
-			if ( '' === $id || hash_equals( (string) ( $m['change'] ?? '' ), $id ) ) {
+			$made = (string) ( $m['ability'] ?? '' );
+			$key  = self::change_key( $m['change'] ?? '' );
+			if ( $ability === $made ? ( '' === $id || '' === $key || hash_equals( $key, $id ) ) : ( false !== $plugin && '' !== $id && '' !== $key && strstr( $made, '/', true ) === $plugin && hash_equals( $key, $id ) ) ) {
 				return $i;
 			}
 		}
@@ -1571,11 +1618,23 @@ final class Digitalisimo_AI_Assistant {
 			}
 			$post = is_array( $plan ) && ! isset( $plan['nothing'] ) && isset( $plan['post'] ) && is_object( $plan['post'] ) ? $plan['post'] : null;
 		} elseif ( self::status_in( $input, self::HIDDEN_STATUSES ) ) {
-			foreach ( array( 'post_id', 'document_id', 'id' ) as $key ) {
+			// Sólo un id que es de una entrada: post_id o document_id, o el `id` de las herramientas que lo usan para una
+			// (ID_POSTS, con su tipo). El de una reseña, un comentario o una categoría puede ser el número de una página.
+			$type = '';
+			$id   = 0;
+			foreach ( array( 'post_id', 'document_id' ) as $key ) {
 				if ( is_numeric( $input[ $key ] ?? null ) && (int) $input[ $key ] > 0 ) {
-					$post = get_post( (int) $input[ $key ] );
+					$id = (int) $input[ $key ];
 					break;
 				}
+			}
+			if ( ! $id && isset( self::ID_POSTS[ $name ] ) && in_array( (string) ( $input['resource'] ?? '' ), array( '', self::ID_POSTS[ $name ] ), true ) && is_numeric( $input['id'] ?? null ) ) {
+				$id   = (int) $input['id'];
+				$type = self::ID_POSTS[ $name ];
+			}
+			$post = $id > 0 ? get_post( $id ) : null;
+			if ( is_object( $post ) && '' !== $type && $type !== (string) ( $post->post_type ?? '' ) ) {
+				$post = null;
 			}
 		}
 		return is_object( $post ) && 'publish' === (string) ( $post->post_status ?? '' ) && isset( self::LIVE_TYPES[ (string) ( $post->post_type ?? '' ) ] ) ? $post : null;
