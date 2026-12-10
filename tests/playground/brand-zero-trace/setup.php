@@ -67,6 +67,21 @@ try {
 	update_post_meta( $draft, '_elementor_version', defined( 'ELEMENTOR_VERSION' ) ? ELEMENTOR_VERSION : '4.3.5' );
 	update_post_meta( $draft, '_elementor_data', wp_slash( wp_json_encode( array( $data[0] ) ) ) );
 	update_post_meta( $draft, '_wp_page_template', 'elementor_canvas' );
+	// Una página pesada y real (fase 3: comparación visual antes y después, y costo de la capa del front): la plantilla
+	// «Página de venta completa» del kit de ventas, tal cual.
+	$heavy = 0;
+	$tpl   = WP_PLUGIN_DIR . '/digitalisimo-elements/modules/digitalisimo-sales/templates/containers/01-pagina-de-venta-completa.json';
+	$tpl_data = is_readable( $tpl ) ? json_decode( (string) file_get_contents( $tpl ), true ) : null;
+	if ( is_array( $tpl_data ) && ! empty( $tpl_data['content'] ) ) {
+		$heavy = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'digi-zt-pesada', 'post_name' => 'digi-zt-pesada' ) );
+		update_post_meta( $heavy, '_elementor_edit_mode', 'builder' );
+		update_post_meta( $heavy, '_elementor_template_type', 'wp-page' );
+		update_post_meta( $heavy, '_elementor_version', defined( 'ELEMENTOR_VERSION' ) ? ELEMENTOR_VERSION : '4.3.5' );
+		update_post_meta( $heavy, '_elementor_data', wp_slash( wp_json_encode( $tpl_data['content'] ) ) );
+		if ( ! empty( $tpl_data['page_settings'] ) && is_array( $tpl_data['page_settings'] ) ) {
+			update_post_meta( $heavy, '_elementor_page_settings', $tpl_data['page_settings'] );
+		}
+	}
 	update_option( 'show_on_front', 'page' );
 	update_option( 'page_on_front', $page );
 	$admin = get_user_by( 'login', 'admin' );
@@ -76,7 +91,7 @@ try {
 		throw new RuntimeException( 'Sin contraseña de aplicación: ' . $created->get_error_message() );
 	}
 	file_put_contents( $dir . '/secrets.json', wp_json_encode( array( 'password' => $created[0] ) ) );
-	file_put_contents( $dir . '/setup.json', wp_json_encode( array( 'todos' => $todos, 'page' => $page, 'draft' => $draft, 'image' => $url, 'core' => class_exists( 'Digitalisimo_Elements_Core' ) ? Digitalisimo_Elements_Core::dir() : '', 'versions' => 'WordPress ' . $GLOBALS['wp_version'] . ' · PHP ' . PHP_VERSION ) ) );
+	file_put_contents( $dir . '/setup.json', wp_json_encode( array( 'todos' => $todos, 'page' => $page, 'heavy' => $heavy, 'draft' => $draft, 'image' => $url, 'core' => class_exists( 'Digitalisimo_Elements_Core' ) ? Digitalisimo_Elements_Core::dir() : '', 'versions' => 'WordPress ' . $GLOBALS['wp_version'] . ' · PHP ' . PHP_VERSION ) ) );
 } catch ( Throwable $e ) {
 	file_put_contents( $dir . '/setup-error.txt', $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine() );
 }
