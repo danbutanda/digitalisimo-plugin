@@ -824,7 +824,11 @@ jobs:
       - name: Paquete transformado de Elements (marca propia, versión B)
         # docs/MARCA_PROPIA.md, fase 3: el ZIP de la versión B se construye y se audita (cero «elementor» servible y
         # ninguna dirección del proveedor). No se publica: la Release sigue con el paquete de siempre hasta la versión B.
+        # Mientras B no se publique, aquí sólo avisa (no frena la Release de ningún plugin); validate.yml sí falla. Al
+        # publicar B, quitar continue-on-error y el aviso.
+        continue-on-error: true
         run: |
+          trap 'echo "::warning title=Paquete transformado de Elements (versión B)::El ZIP de la marca propia no se construyó o no pasó la auditoría de cero rastro. No frena esta Release (la versión B no se publica todavía); validate.yml lo marca como fallo."' ERR
           MARCA_PAQUETE=1 bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-marca" digitalisimo-elements
           node tests/brand-zero-trace.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-marca/digitalisimo-elements-*.zip)"
       - name: Comprobar que los plugins modificados superan su versión publicada
