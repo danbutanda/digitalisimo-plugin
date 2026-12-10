@@ -10,15 +10,18 @@ defined( 'ABSPATH' ) || exit;
  * marca propia encendida o apagada:
  * - `/wp-json/` no lista los espacios `elementor*` (`elementor/v1`, `elementor-pro/v1`, `elementor-one/v1`,
  *   `elementor_preview_link_v1`…) ni sus rutas, para nadie;
- * - el índice de cada uno de esos espacios (`GET /wp-json/elementor/v1`) responde como una ruta que no existe
- *   (`rest_no_route`, 404) a quien no puede editar (`edit_posts`): un visitante no ve la lista de rutas.
+ * - el índice de cada uno de esos espacios (`GET` u `OPTIONS /wp-json/elementor/v1`) responde como una ruta que no
+ *   existe (`rest_no_route`, 404, sin cabecera `Allow`) a quien no puede editar (`edit_posts`): se corta en
+ *   `rest_pre_dispatch`, antes de que WordPress empareje la ruta, así un visitante no ve la lista de rutas ni la
+ *   respuesta de OPTIONS. Un índice que coincide con una ruta real del motor no se toca.
  * Las rutas siguen registradas y responden igual a quien las llama directo con permiso: el editor y la administración
  * usan rutas fijas, nunca las descubren por el índice. La ruta vieja del MCP no se lista nunca (D-7, `Mcp\Legacy_Route`).
  */
 final class Rest_Index {
 	public static function init(): void {
 		add_filter( 'rest_index', array( __CLASS__, 'filter' ), 30 );
-		add_filter( 'rest_namespace_index', array( __CLASS__, 'namespace_index' ), 30, 2 );
+		// Después de la traducción de nombres de la capa del editor (prioridad 4) y antes de la respuesta a OPTIONS (10).
+		add_filter( 'rest_pre_dispatch', array( __CLASS__, 'namespace_index' ), 5, 3 );
 	}
 
 	public static function filter( $response ) {
@@ -29,18 +32,28 @@ final class Rest_Index {
 	}
 
 	/**
-	 * `GET /wp-json/<espacio del motor>`: a quien no puede editar, lo mismo que una ruta que no existe.
+	 * El índice de un espacio del motor (cualquier método): a quien no puede editar, lo mismo que una ruta que no existe.
 	 *
-	 * @param mixed $response
+	 * @param mixed $result
+	 * @param mixed $server
 	 * @param mixed $request
 	 * @return mixed
 	 */
-	public static function namespace_index( $response, $request = null ) {
-		if ( ! is_object( $request ) || ! method_exists( $request, 'get_param' ) || ! Toggle::bundled() ) {
-			return $response;
+	public static function namespace_index( $result, $server = null, $request = null ) {
+		if ( null !== $result || ! is_object( $request ) || ! method_exists( $request, 'get_route' ) || ! is_object( $server ) || ! method_exists( $server, 'get_namespaces' ) ) {
+			return $result;
 		}
-		if ( false === stripos( (string) $request->get_param( 'namespace' ), 'elementor' ) || current_user_can( 'edit_posts' ) ) {
-			return $response;
+		$route = (string) $request->get_route();
+		if ( false === stripos( $route, 'elementor' ) || ! in_array( ltrim( $route, '/' ), (array) $server->get_namespaces(), true ) || ! Toggle::bundled() || current_user_can( 'edit_posts' ) ) {
+			return $result;
+		}
+		// Sólo si la ruta es nada más el índice del espacio (no una ruta real del motor con el mismo camino).
+		$handlers = method_exists( $server, 'get_routes' ) ? ( (array) $server->get_routes() )[ $route ] ?? array() : array();
+		foreach ( (array) $handlers as $handler ) {
+			$cb = is_array( $handler ) ? ( $handler['callback'] ?? null ) : null;
+			if ( ! ( is_array( $cb ) && isset( $cb[1] ) && 'get_namespace_index' === $cb[1] ) ) {
+				return $result;
+			}
 		}
 		return new \WP_Error( 'rest_no_route', __( 'No route was found matching the URL and request method.' ), array( 'status' => 404 ) );
 	}

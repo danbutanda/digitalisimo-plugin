@@ -552,15 +552,17 @@ JS;
 	}
 	if ( ! class_exists( 'WP_REST_Request', false ) ) {
 		class WP_REST_Request {
-			private $p;
+			private $m;
+			private $r;
 			public function __construct( $m = 'GET', $route = '' ) {
-				$this->p = array( 'namespace' => trim( (string) $route, '/' ) );
+				$this->m = $m;
+				$this->r = $route;
 			}
-			public function get_param( $k ) {
-				return $this->p[ $k ] ?? null;
+			public function get_method() {
+				return $this->m;
 			}
 			public function get_route() {
-				return '/' . $this->p['namespace'];
+				return $this->r;
 			}
 		}
 	}
@@ -609,23 +611,46 @@ JS;
 	$orig = apply_filters( 'rest_index', $mk_index() )->get_data();
 	check( in_array( 'elementor/v1', $orig['namespaces'], true ) && isset( $orig['routes']['/elementor/v1/globals'] ), 'M7 con el Elementor original instalado aparte, el índice no se toca', $orig['namespaces'] );
 	Digitalisimo_Elements_Core::$bundled = true;
-	// El índice de un espacio (`GET /wp-json/elementor/v1`, rest_namespace_index).
-	$ns_out = apply_filters( 'rest_namespace_index', new WP_REST_Response( array( 'namespace' => 'elementor/v1', 'routes' => array( '/elementor/v1/globals' => array() ) ) ), new WP_REST_Request( 'GET', '/elementor/v1' ) );
-	check( $ns_out instanceof WP_Error && 'rest_no_route' === $ns_out->code && 404 === ( $ns_out->data['status'] ?? 0 ), 'M7 sin sesión, /wp-json/elementor/v1 responde 404 como una ruta que no existe (no lista sus rutas)', $ns_out );
-	$ns_pro = apply_filters( 'rest_namespace_index', new WP_REST_Response( array( 'namespace' => 'elementor-pro/v1' ) ), new WP_REST_Request( 'GET', '/elementor-pro/v1' ) );
-	check( $ns_pro instanceof WP_Error, 'M7 lo mismo con elementor-pro/v1', $ns_pro );
-	$ns_wp = apply_filters( 'rest_namespace_index', new WP_REST_Response( array( 'namespace' => 'wp/v2' ) ), new WP_REST_Request( 'GET', '/wp/v2' ) );
-	check( $ns_wp instanceof WP_REST_Response, 'M7 el índice de wp/v2 no cambia', $ns_wp );
+	// El índice de un espacio (`GET` u `OPTIONS /wp-json/elementor/v1`): para quien no puede editar, la misma respuesta
+	// que una ruta que no existe, antes de que WordPress la empareje (sin cabecera `Allow`), por rest_pre_dispatch.
+	$server = new class() {
+		public function get_namespace_index() {}
+		public function get_namespaces() {
+			return array( 'wp/v2', 'elementor/v1', 'elementor-pro/v1', 'elementor/v1/documents' );
+		}
+		public function get_routes() {
+			$ns = array( array( 'callback' => array( $this, 'get_namespace_index' ), 'methods' => array( 'GET' => true ) ) );
+			return array(
+				'/wp/v2'                 => $ns,
+				'/elementor/v1'          => $ns,
+				'/elementor-pro/v1'      => $ns,
+				'/elementor/v1/globals'  => array( array( 'callback' => 'strlen', 'methods' => array( 'GET' => true ) ) ),
+				// Un espacio cuyo índice coincide con una ruta real: la ruta real no se toca.
+				'/elementor/v1/documents' => array_merge( $ns, array( array( 'callback' => 'strlen', 'methods' => array( 'GET' => true ) ) ) ),
+			);
+		}
+	};
+	$pre = static function ( $method, $route ) use ( $server ) {
+		return apply_filters( 'rest_pre_dispatch', null, $server, new WP_REST_Request( $method, $route ) );
+	};
+	$ns_out = $pre( 'GET', '/elementor/v1' );
+	check( $ns_out instanceof WP_Error && 'rest_no_route' === $ns_out->code && 404 === ( $ns_out->data['status'] ?? 0 ), 'M7 sin sesión, GET /wp-json/elementor/v1 responde 404 como una ruta que no existe (no lista sus rutas)', $ns_out );
+	$ns_opt = $pre( 'OPTIONS', '/elementor/v1' );
+	check( $ns_opt instanceof WP_Error && 'rest_no_route' === $ns_opt->code, 'M7 (revisión) OPTIONS /wp-json/elementor/v1 también da el 404 (antes respondía 200 con el espacio)', $ns_opt );
+	check( $pre( 'GET', '/elementor-pro/v1' ) instanceof WP_Error, 'M7 lo mismo con elementor-pro/v1' );
+	check( null === $pre( 'GET', '/wp/v2' ), 'M7 el índice de wp/v2 no cambia' );
+	check( null === $pre( 'GET', '/elementor/v1/globals' ), 'M7 una ruta del motor llamada directo sigue su camino (su permiso decide)' );
+	check( null === $pre( 'GET', '/elementor/v1/documents' ), 'M7 un índice que también es una ruta real no se toca' );
 	$GLOBALS['can_edit'] = true;
-	$ns_in = apply_filters( 'rest_namespace_index', new WP_REST_Response( array( 'namespace' => 'elementor/v1' ) ), new WP_REST_Request( 'GET', '/elementor/v1' ) );
-	check( $ns_in instanceof WP_REST_Response, 'M7 quien puede editar (el editor) sigue viendo el índice del espacio', $ns_in );
+	check( null === $pre( 'GET', '/elementor/v1' ) && null === $pre( 'OPTIONS', '/elementor/v1' ), 'M7 quien puede editar (el editor) sigue viendo el índice del espacio' );
 	$GLOBALS['can_edit'] = false;
 	Digitalisimo_Elements_Core::$bundled = false;
-	$ns_orig = apply_filters( 'rest_namespace_index', new WP_REST_Response( array( 'namespace' => 'elementor/v1' ) ), new WP_REST_Request( 'GET', '/elementor/v1' ) );
-	check( $ns_orig instanceof WP_REST_Response, 'M7 con el Elementor original, su índice no se toca', $ns_orig );
+	check( null === $pre( 'GET', '/elementor/v1' ), 'M7 con el Elementor original, su índice no se toca' );
 	Digitalisimo_Elements_Core::$bundled = true;
-	// Las rutas no se quitan del servidor: Rest_Index no se engancha a rest_endpoints ni a rest_pre_dispatch.
-	check( empty( $GLOBALS['wp_filter']['rest_endpoints'] ) && empty( $GLOBALS['wp_filter']['rest_pre_dispatch'] ), 'M7 las rutas siguen registradas y respondiendo a quien las llama directo (sólo se ocultan los índices)' );
+	$keep = new WP_REST_Response( array( 'ya' => 1 ) );
+	check( $keep === apply_filters( 'rest_pre_dispatch', $keep, $server, new WP_REST_Request( 'GET', '/elementor/v1' ) ), 'M7 una respuesta que ya dio otro filtro no se cambia' );
+	// Las rutas no se quitan del servidor: Rest_Index no se engancha a rest_endpoints.
+	check( empty( $GLOBALS['wp_filter']['rest_endpoints'] ), 'M7 las rutas siguen registradas y respondiendo a quien las llama directo (sólo se ocultan los índices)' );
 
 	array_map( 'unlink', glob( WP_PLUGIN_DIR . '/*/*.php' ) );
 	array_map( 'rmdir', glob( WP_PLUGIN_DIR . '/*' ) );
