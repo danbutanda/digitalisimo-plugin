@@ -154,6 +154,9 @@ final class Toggle {
 		if ( ! self::bundled() ) {
 			return array( 'state' => 'unavailable', 'reason' => 'El plugin Elementor original está activo (o el núcleo incluido no cargó): manda su propia marca.', 'addons' => array() );
 		}
+		if ( 'off' === self::constant_mode() ) {
+			return array( 'state' => 'off', 'reason' => 'Apagada por constante: DIGITALISIMO_ELEMENTS_MARCA está en «off» en wp-config.php.', 'addons' => array() );
+		}
 		// Con el paquete transformado, el JS del editor ya va renombrado. La capa del escritorio y del editor (D-12) quedó
 		// validada en Playground en la fase 3 (2026-12-09: abrir, editar, guardar y publicar, sin errores): en la versión B
 		// se enciende sólo sitio por sitio, con DIGITALISIMO_ELEMENTS_MARCA en 'on' en wp-config.php (decisión de

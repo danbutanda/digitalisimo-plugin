@@ -202,6 +202,7 @@ namespace {
 			Toggle::reset();
 			$out[ 'red-' . $stored ] = array( Toggle::values()['mode'], Toggle::values()['origin'], Toggle::active() );
 		}
+		$out['motivo'] = Toggle::status()['reason'];
 		echo json_encode( $out ) . "\n";
 		exit( 0 );
 	}
@@ -276,6 +277,7 @@ namespace {
 	};
 	$off = $run( 'off' );
 	check( is_array( $off ) && array( 'off', 'constant', false ) === $off['sitio-on'] && array( 'off', 'constant', false ) === $off['red-on'], 'P4 DIGITALISIMO_ELEMENTS_MARCA=off apaga aunque el sitio o la red la tengan encendida', $off );
+	check( is_array( $off ) && false !== stripos( (string) ( $off['motivo'] ?? '' ), 'apagada por constante' ), 'P4 con DIGITALISIMO_ELEMENTS_MARCA=off el motivo dice «apagada por constante»', $off );
 	$on = $run( 'on' );
 	check( is_array( $on ) && array( 'on', 'constant', true ) === $on['sitio-off'] && array( 'on', 'constant', true ) === $on['red-off'], 'P4 DIGITALISIMO_ELEMENTS_MARCA=on enciende aunque la opción diga apagada', $on );
 	$bool = $run( 'true' );

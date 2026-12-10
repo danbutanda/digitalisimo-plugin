@@ -119,7 +119,7 @@ El pedido se extendió a todo: ningún plugin DIGITALÍSIMO ni el tema dejan ver
 
 ## Fase 2: paquete transformado (opción A de DECISIONES)
 
-Con `MARCA_PAQUETE=1`, `scripts/build-packages.sh` transforma una copia ya verificada con `scripts/marca-empaquetar.mjs`. La Release sigue sin ella hasta publicar la versión B; la CI (`validate.yml` y `release.yml`) construye y audita ese ZIP en cada corrida sin publicarlo.
+Con `MARCA_PAQUETE=1`, `scripts/build-packages.sh` transforma una copia ya verificada con `scripts/marca-empaquetar.mjs`. La Release sigue sin ella hasta publicar la versión B; la CI construye y audita ese ZIP en cada corrida sin publicarlo: `validate.yml` falla si no pasa, y `release.yml`, mientras B no se publique, sólo avisa (`continue-on-error` con un aviso visible) para no frenar la Release de otro plugin.
 - `elementor/` pasa a `motor/`.
 - Lo no PHP con «elementor» se publica transformado y renombrado (`elementor` → `dg` en cada tramo de la ruta).
 - Las direcciones del proveedor se neutralizan (decisión del dueño del 2026-12-09): una URL entera pasa a `about:blank#digitalisimo-vendor-off` (URL válida para `new URL()` y `postMessage`, no pide nada, `vendor-free.js` la reconoce por la marca y la desactiva, `identity.css` oculta el enlace) y un host suelto (`.elementor.com` de una comprobación de origen) a `off.invalid`, un dominio reservado que nunca resuelve. El valor de `utm_*` con la palabra en enlaces a otros sitios cambia; su host y su ruta, no (B-4). `neutralizeVendor()` de `scripts/marca-transform.mjs`, con su prueba `tests/elements-marca-proveedor.mjs` (también que el JS y el JSON siguen analizándose igual). El `changelog.txt` del núcleo y el `installed.json` de Composer (nada los lee en tiempo de ejecución) ya no se publican: sólo quedan en los originales.
@@ -220,7 +220,7 @@ Nada de esto se enciende en producción sin la orden del dueño. Orden: versión
 
 ### Versión B: paquete transformado con la marca apagada
 
-- **Publicarla** es un cambio de una línea: construir Elements con `MARCA_PAQUETE=1` en la Release (`release.yml`, paso que arma los ZIP de la suite). La CI ya construye y audita ese paquete en cada push (paso «Paquete transformado de Elements»: `MARCA_PAQUETE=1 bash scripts/build-packages.sh` y `node tests/brand-zero-trace.mjs --zip`, que falla con cualquier «elementor» servible o dirección del proveedor).
+- **Publicarla** es un cambio de una línea: construir Elements con `MARCA_PAQUETE=1` en la Release (`release.yml`, paso que arma los ZIP de la suite). La CI ya construye y audita ese paquete en cada push (paso «Paquete transformado de Elements»: `MARCA_PAQUETE=1 bash scripts/build-packages.sh` y `node tests/brand-zero-trace.mjs --zip`, que falla con cualquier «elementor» servible o dirección del proveedor). Al publicar B, en `release.yml` se quitan `continue-on-error` y el aviso de ese paso, para que vuelva a frenar.
 - Con la marca apagada el sitio funciona como hoy: al actualizar se despliegan los originales en `uploads/digitalisimo-elements/base-<versión>/` (o salen por PHP mientras tanto, P-1) y el HTML no cambia. Lo validó la corrida R2 de la fase 3.
 - **Antes de publicarla en un sitio:** `/wp-admin/admin-ajax.php` accesible y, si `robots.txt` bloquea `/wp-admin/`, con `Allow: /wp-admin/admin-ajax.php` (los originales pueden salir por ahí mientras se despliegan); «Salud del sitio» lo avisa.
 - **URL guardadas con `motor/`:** desde esta rama ya no hace falta reemplazar nada en la base: al leer `_elementor_data` y `_elementor_page_settings`, y en la redirección de assets viejos, cada paquete acepta también la carpeta del otro (`Digitalisimo_Elements_Core::sibling_asset_path()`). Si se quiere dejar la base limpia (por ejemplo, antes de volver a una versión anterior a esta), con WP-CLI en el sitio (en una red, con `--url=` o `--network`), dos pasadas porque el JSON guarda las barras escapadas:
@@ -239,6 +239,21 @@ Requisitos del sitio: versión B instalada y con los originales desplegados («S
    define( 'DIGITALISIMO_ELEMENTS_MARCA', 'on' );
    ```
    Con el paquete transformado, la constante en `'on'` es lo que habilita la capa validada del editor (D-12) en ese sitio; la opción del panel sola sigue sin encenderla hasta la versión C.
+
+   **En una red (multisitio) la constante enciende TODOS los sitios a la vez:** `wp-config.php` es uno para toda la red y la constante manda sobre la opción de cada sitio (`Toggle::values()`). Para encender un solo sitio de una red, no se pone la constante:
+   - Se abre la compuerta sólo para ese sitio con un mu-plugin `wp-content/mu-plugins/digitalisimo-marca.php`, con el ID del sitio:
+     ```php
+     <?php
+     add_filter( 'digitalisimo_elements_marca_editor_ready', static function () {
+         return in_array( get_current_blog_id(), array( 7 ), true );
+     } );
+     ```
+   - Se guarda la marca en la opción de ese sitio, que en una red no hereda si trae su propio valor: `wp option update digitalisimo_elements_marca '{"mode":"on","force":false}' --format=json --url=<sitio>`.
+   - Los demás sitios siguen apagados: sin la compuerta abierta, su estado es «no disponible» aunque hereden «on» de la red.
+   - Los originales desplegados, que son uno por instalación, sólo se borran cuando todos los sitios de la red quedan encendidos (`Package::network_all_on()`).
+   - Para apagarlo, se quita el ID del mu-plugin o se pone la opción en `off`; después se purgan las cachés.
+
+   `define( 'DIGITALISIMO_ELEMENTS_MARCA', 'off' );` apaga la marca en todo el sitio o en toda la red, aunque esté guardada en «on». La pantalla lo dice como «Apagada por constante».
 2. Purgar la caché de página y del CDN (la constante no pasa por «Guardar», que es lo que purga).
 3. Comprobar como visitante: portada y dos páginas internas sin «elementor» en el código fuente (fuera del contenido del cliente), sin errores de consola; un formulario enviado; el carrito o la búsqueda si los hay. Como administrador: abrir el editor en una página, cambiar un texto, actualizar y ver el cambio en el front.
 4. Vigilar un día los 404 (SEO → registro de 404) y los errores de PHP.
