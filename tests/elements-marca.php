@@ -554,9 +554,14 @@ JS;
 		class WP_REST_Request {
 			private $m;
 			private $r;
-			public function __construct( $m = 'GET', $route = '' ) {
+			private $p;
+			public function __construct( $m = 'GET', $route = '', $params = array() ) {
 				$this->m = $m;
 				$this->r = $route;
+				$this->p = $params;
+			}
+			public function get_param( $k ) {
+				return $this->p[ $k ] ?? null;
 			}
 			public function get_method() {
 				return $this->m;
@@ -618,15 +623,25 @@ JS;
 		public function get_namespaces() {
 			return array( 'wp/v2', 'elementor/v1', 'elementor-pro/v1', 'elementor/v1/documents' );
 		}
-		public function get_routes() {
-			$ns = array( array( 'callback' => array( $this, 'get_namespace_index' ), 'methods' => array( 'GET' => true ) ) );
-			return array(
+		public function get_routes( $namespace = '' ) {
+			$ns  = array( array( 'callback' => array( $this, 'get_namespace_index' ), 'methods' => array( 'GET' => true ) ) );
+			$all = array(
 				'/wp/v2'                 => $ns,
 				'/elementor/v1'          => $ns,
 				'/elementor-pro/v1'      => $ns,
 				'/elementor/v1/globals'  => array( array( 'callback' => 'strlen', 'methods' => array( 'GET' => true ) ) ),
-				// Un espacio cuyo índice coincide con una ruta real: la ruta real no se toca.
-				'/elementor/v1/documents' => array_merge( $ns, array( array( 'callback' => 'strlen', 'methods' => array( 'GET' => true ) ) ) ),
+				// Un espacio cuyo índice comparte camino con una ruta real (POST): la ruta real no se toca.
+				'/elementor/v1/documents' => array_merge( $ns, array( array( 'callback' => 'strlen', 'methods' => array( 'POST' => true ) ) ) ),
+			);
+			if ( '' === $namespace ) {
+				return $all;
+			}
+			return array_filter(
+				$all,
+				static function ( $r ) use ( $namespace ) {
+					return 0 === strpos( $r . '/', '/' . $namespace . '/' );
+				},
+				ARRAY_FILTER_USE_KEY
 			);
 		}
 	};
@@ -636,16 +651,39 @@ JS;
 	$ns_out = $pre( 'GET', '/elementor/v1' );
 	check( $ns_out instanceof WP_Error && 'rest_no_route' === $ns_out->code && 404 === ( $ns_out->data['status'] ?? 0 ), 'M7 sin sesión, GET /wp-json/elementor/v1 responde 404 como una ruta que no existe (no lista sus rutas)', $ns_out );
 	$ns_opt = $pre( 'OPTIONS', '/elementor/v1' );
-	check( $ns_opt instanceof WP_Error && 'rest_no_route' === $ns_opt->code, 'M7 (revisión) OPTIONS /wp-json/elementor/v1 también da el 404 (antes respondía 200 con el espacio)', $ns_opt );
+	check( $ns_opt instanceof WP_REST_Response && array() === $ns_opt->get_data(), 'M7 (revisión) OPTIONS /wp-json/elementor/v1 responde lo que WordPress da a un OPTIONS de una ruta que no existe (200 con [] y sin Allow), no el espacio', $ns_opt );
 	check( $pre( 'GET', '/elementor-pro/v1' ) instanceof WP_Error, 'M7 lo mismo con elementor-pro/v1' );
 	check( null === $pre( 'GET', '/wp/v2' ), 'M7 el índice de wp/v2 no cambia' );
 	check( null === $pre( 'GET', '/elementor/v1/globals' ), 'M7 una ruta del motor llamada directo sigue su camino (su permiso decide)' );
-	check( null === $pre( 'GET', '/elementor/v1/documents' ), 'M7 un índice que también es una ruta real no se toca' );
+	check( null === $pre( 'POST', '/elementor/v1/documents' ) && null === $pre( 'OPTIONS', '/elementor/v1/documents' ), 'M7 un índice que comparte camino con una ruta real: la ruta real (y su OPTIONS) no se tocan' );
+	check( $pre( 'GET', '/elementor/v1/documents' ) instanceof WP_Error, 'M7 … pero el GET, que WordPress daría al índice, sí da el 404' );
+	// 2.ª revisión: WordPress empareja las rutas sin distinguir mayúsculas (`@^…$@i`).
+	foreach ( array( array( 'GET', '/Elementor/v1' ), array( 'GET', '/ELEMENTOR/V1' ), array( 'HEAD', '/Elementor/v1' ), array( 'OPTIONS', '/Elementor/v1' ), array( 'GET', '/Elementor-Pro/v1' ) ) as $mr ) {
+		$o = $pre( $mr[0], $mr[1] );
+		$g = 'OPTIONS' === $mr[0] ? ( $o instanceof WP_REST_Response && array() === $o->get_data() ) : ( $o instanceof WP_Error && 'rest_no_route' === $o->code );
+		check( $g, "M7 (2.ª revisión) {$mr[0]} {$mr[1]} también responde como una ruta que no existe (WordPress lo emparejaba con el índice)", $o );
+	}
+	check( null === $pre( 'GET', '/Wp/v2' ) && null === $pre( 'GET', '/Elementor/v1/Globals' ), 'M7 (2.ª revisión) en mayúsculas, el índice de wp/v2 y una ruta real del motor siguen su camino' );
+	// 2.ª revisión: el índice de un espacio también se pide desde otro índice, `GET /wp-json/wp/v2?namespace=elementor/v1`.
+	$nsi = static function ( $route, $params ) {
+		$r = new WP_REST_Response( array( 'namespace' => $params['namespace'] ?? '', 'routes' => array( '/elementor/v1/globals' => array() ) ) );
+		return array( $r, apply_filters( 'rest_namespace_index', $r, new WP_REST_Request( 'GET', $route, $params ) ) );
+	};
+	list( , $o ) = $nsi( '/wp/v2', array( 'namespace' => 'elementor/v1' ) );
+	check( $o instanceof WP_Error && 'rest_invalid_namespace' === $o->code && 404 === ( $o->data['status'] ?? 0 ), 'M7 (2.ª revisión) sin sesión, /wp-json/wp/v2?namespace=elementor/v1 responde como un espacio que no existe', $o );
+	list( , $o ) = $nsi( '/wp/v2', array( 'namespace' => 'Elementor-Pro/v1' ) );
+	check( $o instanceof WP_Error, 'M7 (2.ª revisión) lo mismo con otro espacio del motor en cualquier caja', $o );
+	list( $r, $o ) = $nsi( '/wp/v2', array( 'namespace' => 'wp/v2' ) );
+	check( $r === $o, 'M7 (2.ª revisión) el índice de wp/v2 por parámetro no cambia' );
 	$GLOBALS['can_edit'] = true;
 	check( null === $pre( 'GET', '/elementor/v1' ) && null === $pre( 'OPTIONS', '/elementor/v1' ), 'M7 quien puede editar (el editor) sigue viendo el índice del espacio' );
+	list( $r, $o ) = $nsi( '/wp/v2', array( 'namespace' => 'elementor/v1' ) );
+	check( $r === $o, 'M7 (2.ª revisión) y también por ?namespace=' );
 	$GLOBALS['can_edit'] = false;
 	Digitalisimo_Elements_Core::$bundled = false;
 	check( null === $pre( 'GET', '/elementor/v1' ), 'M7 con el Elementor original, su índice no se toca' );
+	list( $r, $o ) = $nsi( '/wp/v2', array( 'namespace' => 'elementor/v1' ) );
+	check( $r === $o, 'M7 (2.ª revisión) ni por ?namespace=' );
 	Digitalisimo_Elements_Core::$bundled = true;
 	$keep = new WP_REST_Response( array( 'ya' => 1 ) );
 	check( $keep === apply_filters( 'rest_pre_dispatch', $keep, $server, new WP_REST_Request( 'GET', '/elementor/v1' ) ), 'M7 una respuesta que ya dio otro filtro no se cambia' );
