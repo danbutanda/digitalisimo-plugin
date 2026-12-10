@@ -3912,8 +3912,8 @@ final class Full {
 	 * Dónde enlaza el sitio en curso algún archivo de la carpeta del hijo (`themes/<carpeta>/`, también con las barras
 	 * escapadas de JSON —los datos de Elementor— o codificada en una URL): entradas y páginas (con el CSS adicional del
 	 * Personalizador, que es una entrada `custom_css`), metadatos, opciones (widgets, menús, ajustes, también los del
-	 * tema propio; no los ajustes del propio hijo, los transitorios, ni las de Migrar, el registro del hijo del tema propio
-	 * y Código PHP) y las hojas que Elementor genera en uploads/elementor/css. '' si en ninguna.
+	 * tema propio; no los ajustes del propio hijo, los transitorios, ni las de Migrar, el registro del hijo del tema propio,
+	 * Código PHP y los registros de la auditoría de calidad) y las hojas que Elementor genera en uploads/elementor/css. '' si en ninguna.
 	 */
 	private static function child_references( $slug ) {
 		global $wpdb;
@@ -3927,7 +3927,9 @@ final class Full {
 			if ( $meta ) {
 				return sprintf( 'los datos de «%s» (ID %d)', get_the_title( (int) $meta ), (int) $meta );
 			}
-			$option = $wpdb->get_var( $wpdb->prepare( 'SELECT option_name FROM ' . $wpdb->options . ' WHERE option_value LIKE %s AND option_name <> %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s LIMIT 1', $like, 'theme_mods_' . $slug, '%transient%', 'digitalisimo_migration%', 'digitalisimo_theme_child%', 'digitalisimo_theme_switch%', 'digitalisimo_tools_php%' ) ); // phpcs:ignore WordPress.DB
+			// Tampoco los registros de la auditoría de calidad de SEO (`digitalisimo_quality_audit_<hash>`): guardan la dirección
+			// de cada hoja que vieron en una revisión pasada, no algo que el sitio cargue (caso real del .mx, 2026-12-09).
+			$option = $wpdb->get_var( $wpdb->prepare( 'SELECT option_name FROM ' . $wpdb->options . ' WHERE option_value LIKE %s AND option_name <> %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s LIMIT 1', $like, 'theme_mods_' . $slug, '%transient%', 'digitalisimo_migration%', 'digitalisimo_theme_child%', 'digitalisimo_theme_switch%', 'digitalisimo_tools_php%', 'digitalisimo_quality_audit%' ) ); // phpcs:ignore WordPress.DB
 			if ( $option ) {
 				return sprintf( 'la opción %s', (string) $option );
 			}

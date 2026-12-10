@@ -11,7 +11,7 @@
  * petición que empieza con él activo, como en un sitio real.
  */
 if ( '' === (string) ( $argv[1] ?? '' ) ) {
-	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'yoast_premium', 'yoast_import_fails', 'yoast_after_gaps', 'yoast_inactive', 'yoast_premium_off', 'yoast_breadcrumbs', 'yoast_blind', 'seopress_pro_folder', 'yoast_head_noindex', 'yoast_redirect_broken', 'seopress_analytics', 'seo_residue', 'yoast_network_archived', 'yoast_robots_kept', 'yoast_clock', 'yoast_uninstall_file', 'seo_network_two', 'seo_network_101', 'seo_network_101_local', 'seo_network_inactive_site', 'seo_network_inactive_empty', 'seo_network_inactive_rm', 'seo_network_doubt', 'yoast_head_still', 'yoast_reactivate_fails', 'yoast_retire_crash', 'yoast_no_head_before', 'yoast_cached', 'yoast_redirect_same', 'seopress_pro_two', 'seopress_uninstall_unguarded', 'seo_block_mid_retire', 'seo_block_flap', 'yoast_all_fatal', 'yoast_cat_fatal', 'seo_cursor_network', 'yoast_stale_after', 'yoast_reactivate_output', 'yoast_redirect_code', 'seo_fail_then_click', 'seo_fail_then_cli', 'seo_intent_plugin_gone', 'seo_intent_activate_fails', 'seo_no_intent_cron', 'seo_owner_toggles', 'seo_intent_stale_cache', 'seo_intent_expired', 'seo_toggle_network', 'yoast_redirect_before_stale', 'yoast_500_stale', 'seo_unverified_twice', 'seo_intent_error_kept', 'seo_intent_merge', 'seo_expired_kept', 'seo_residue_alone', 'yoast_redirect_stale_twice', 'yoast_redirect_before_down', 'yoast_network', 'seopress_pro', 'seopress_import_fails', 'seopress_gaps', 'seopress_uninstall_wipes', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_file_edit', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit', 'theme_porto_child_file_edit_nocaps', 'theme_porto_child_php_off', 'theme_porto_old_baseline', 'theme_porto_footer_lost', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
+	$scenarios = array( 'unit', 'network', 'cli_network', 'cli_disallow', 'dependents', 'yoast_gaps', 'yoast_premium', 'yoast_import_fails', 'yoast_after_gaps', 'yoast_inactive', 'yoast_premium_off', 'yoast_breadcrumbs', 'yoast_blind', 'seopress_pro_folder', 'yoast_head_noindex', 'yoast_redirect_broken', 'seopress_analytics', 'seo_residue', 'yoast_network_archived', 'yoast_robots_kept', 'yoast_clock', 'yoast_uninstall_file', 'seo_network_two', 'seo_network_101', 'seo_network_101_local', 'seo_network_inactive_site', 'seo_network_inactive_empty', 'seo_network_inactive_rm', 'seo_network_doubt', 'yoast_head_still', 'yoast_reactivate_fails', 'yoast_retire_crash', 'yoast_no_head_before', 'yoast_cached', 'yoast_redirect_same', 'seopress_pro_two', 'seopress_uninstall_unguarded', 'seo_block_mid_retire', 'seo_block_flap', 'yoast_all_fatal', 'yoast_cat_fatal', 'seo_cursor_network', 'yoast_stale_after', 'yoast_reactivate_output', 'yoast_redirect_code', 'seo_fail_then_click', 'seo_fail_then_cli', 'seo_intent_plugin_gone', 'seo_intent_activate_fails', 'seo_no_intent_cron', 'seo_owner_toggles', 'seo_intent_stale_cache', 'seo_intent_expired', 'seo_toggle_network', 'yoast_redirect_before_stale', 'yoast_500_stale', 'seo_unverified_twice', 'seo_intent_error_kept', 'seo_intent_merge', 'seo_expired_kept', 'seo_residue_alone', 'yoast_redirect_stale_twice', 'yoast_redirect_before_down', 'yoast_network', 'seopress_pro', 'seopress_import_fails', 'seopress_gaps', 'seopress_uninstall_wipes', 'updraft_remote', 'updraft_unseen', 'cleanup_crash', 'maintenance', 'cached', 'rerun', 'backup_gone', 'uninstall_file', 'verify_crash', 'slow_boot', 'old_wp', 'happy', 'backup_history', 'backup_fails', 'install_fails', 'import_fails', 'theme_child', 'theme_child_tools', 'theme_child_covered', 'theme_child_ok', 'theme_child_old', 'theme_child_old_fails', 'theme_old_current', 'theme_child_files', 'theme_child_files_only', 'theme_child_risky', 'theme_child_network', 'theme_child_skipped', 'theme_child_mismatch', 'theme_child_nowrap', 'theme_child_nowrap_paused', 'theme_switch_throw', 'theme_switch_crash', 'theme_revert_snippet_stuck', 'theme_revert_order', 'switch_hook_throws', 'switch_hook_dies', 'revert_alien_back', 'child_many_files', 'child_many_files_retire', 'child_template_types', 'child_template_unverifiable', 'child_cap_unreviewed', 'revert_hook_throws_back', 'own_theme_child_php_off', 'child_home_author', 'baseline_owner_changes', 'template_checks_die', 'baseline_after_update', 'own_child_php_manual', 'own_child_php_breaks', 'own_snippet_unrelated_fail', 'blocked_leaves_baseline', 'theme_child_nowrap_refused', 'theme_child_paused', 'theme_child_auto', 'theme_child_auto_paths', 'theme_child_auto_revert', 'theme_child_auto_refused', 'theme_child_auto_network', 'theme_child_retire', 'theme_child_retire_file_edit', 'theme_child_retire_kept', 'theme_child_retire_refs', 'theme_child_retire_json', 'theme_child_retire_audit', 'theme_child_retire_option', 'theme_child_retire_dir', 'theme_child_retire_official', 'theme_child_retire_network', 'theme_child_hello_paths', 'theme_child_retire_broken', 'theme_child_retire_resume', 'theme_update_resume', 'theme_update_own_site', 'theme_rest_broken', 'theme_child_recheck', 'theme_warm_fatal', 'theme_warm_fatal_before', 'theme_pre_unreadable', 'theme_other', 'theme_porto', 'theme_porto_child', 'theme_porto_child_file_edit', 'theme_porto_child_file_edit_nocaps', 'theme_porto_child_php_off', 'theme_porto_old_baseline', 'theme_porto_footer_lost', 'theme_porto_not_ready', 'theme_porto_other_site', 'theme_porto_revert', 'theme_porto_gone', 'verify_fails', 'verify_styles', 'pending_content', 'resume', 'double_click', 'cli', 'no_loopback', 'alien_cache', 'alien_cache_midway', 'plugin_update_reactivates', 'orphan_job', 'stale_cache', 'lost_click', 'done_job' );
 	$failed    = 0;
 	foreach ( $scenarios as $scenario ) {
 		$out = array();
@@ -453,6 +453,17 @@ final class Fake_Wpdb {
 			$GLOBALS['t']['log'][] = 'refs:' . $m[1] . ':' . $kind;
 			if ( 'option_value' === $m[1] ) {
 				$GLOBALS['t']['last_option_sql'] = $sql;
+				// `ref_option`: una opción con esa ruta; sale salvo que la consulta la excluya por nombre (`<>` o `NOT LIKE`).
+				if ( isset( $GLOBALS['t']['ref_option'] ) ) {
+					$name = (string) $GLOBALS['t']['ref_option'];
+					preg_match_all( "/option_name NOT LIKE '([^']*)'/", $sql, $nl );
+					foreach ( $nl[1] as $like ) {
+						if ( preg_match( '/^' . str_replace( array( '%', '_' ), array( '.*', '.' ), preg_quote( stripslashes( $like ), '/' ) ) . '$/s', $name ) ) {
+							return null;
+						}
+					}
+					return false !== strpos( $sql, "option_name <> '" . $name . "'" ) ? null : $name;
+				}
 			}
 			return $GLOBALS['t']['refs'][ $m[1] . ':' . $kind ] ?? $GLOBALS['t']['refs'][ $m[1] ] ?? null;
 		}
@@ -2116,6 +2127,32 @@ switch ( $scenario ) {
 		$last = Full::last( false );
 		check( isset( $GLOBALS['t']['themes']['hello-hijo'] ) && ! logged( 'delete_theme' ) && false !== strpos( (string) ( $last['kept']['child:hello-hijo'] ?? '' ), 'los datos de «Inicio» (ID 12)' ), 'Con la ruta escapada en los datos de Elementor, se queda: ' . json_encode( $last['kept'], JSON_UNESCAPED_UNICODE ) );
 		check( false !== strpos( (string) ( $GLOBALS['t']['last_option_sql'] ?? '' ), "option_name <> 'theme_mods_hello-hijo'" ) && false === strpos( (string) ( $GLOBALS['t']['last_option_sql'] ?? '' ), "'theme_mods_%'" ), 'Los ajustes del tema propio sí se miran; sólo se omiten los del propio hijo.' );
+		break;
+
+	case 'theme_child_retire_audit':
+		// Caso real (digitalisimo.mx, 2026-12-09): el registro de la auditoría de calidad de DIGITALÍSIMO SEO
+		// (`digitalisimo_quality_audit_<hash>`) guarda la dirección de cada hoja que vio, también style.css del hijo. Es un
+		// registro propio de una revisión pasada, no algo que cargue el sitio: no impide borrar el hijo ni Hello.
+		child_theme( 'hello-hijo', 'Hello Hijo', PHP_CHILD );
+		$GLOBALS['t']['child_sheet'] = 'hello-hijo';
+		$GLOBALS['t']['carry']       = true;
+		$GLOBALS['t']['ref_option']  = 'digitalisimo_quality_audit_29d9a8f22b046bf2390cb20f53e1222e';
+		tools_auto();
+		drive();
+		$last = Full::last( false );
+		check( 'digitalisimo-theme' === get_option( 'stylesheet' ) && ! isset( $GLOBALS['t']['themes']['hello-hijo'], $GLOBALS['t']['themes']['hello-elementor'] ), 'El registro de la auditoría no deja el hijo ni Hello: ' . json_encode( $last['kept'] ?? array(), JSON_UNESCAPED_UNICODE ) );
+		break;
+
+	case 'theme_child_retire_option':
+		// Y una opción cualquiera que enlaza su carpeta (widgets, ajustes) sí lo deja, con el motivo.
+		child_theme( 'hello-hijo', 'Hello Hijo', PHP_CHILD );
+		$GLOBALS['t']['child_sheet'] = 'hello-hijo';
+		$GLOBALS['t']['carry']       = true;
+		$GLOBALS['t']['ref_option']  = 'widget_custom_html';
+		tools_auto();
+		drive();
+		$last = Full::last( false );
+		check( isset( $GLOBALS['t']['themes']['hello-hijo'], $GLOBALS['t']['themes']['hello-elementor'] ) && false !== strpos( (string) ( $last['kept']['child:hello-hijo'] ?? '' ), 'la opción widget_custom_html' ), 'Con una opción que enlaza su carpeta, se queda: ' . json_encode( $last['kept'] ?? array(), JSON_UNESCAPED_UNICODE ) );
 		break;
 
 	case 'theme_child_retire_dir':
