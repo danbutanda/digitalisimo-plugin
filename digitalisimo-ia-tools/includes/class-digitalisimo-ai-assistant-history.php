@@ -315,7 +315,7 @@ final class Digitalisimo_AI_Assistant_History {
 		$payload = array( 'tipo' => 'resultado_de_herramienta', 'aviso' => Digitalisimo_AI_Assistant_Tools::DATA_NOTICE );
 		$data    = $content;
 		if ( is_array( $decoded ) ) {
-			foreach ( array( 'herramienta', 'estado', 'error', 'puede_haberse_aplicado' ) as $key ) {
+			foreach ( array( 'herramienta', 'estado', 'error', 'puede_haberse_aplicado', 'confirmado_por_la_persona' ) as $key ) {
 				if ( isset( $decoded[ $key ] ) ) {
 					$payload[ $key ] = $decoded[ $key ];
 				}

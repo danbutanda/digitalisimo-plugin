@@ -13,7 +13,8 @@ defined( 'ABSPATH' ) || exit;
  * - `blocked`: hay complementos de terceros que extienden el motor (`Addons::detect()`) y el administrador no la forzó;
  * - `off` / `on`.
  * `active()` es la única regla para lo que gobierna: en la fase 1, los enlaces y la barra de direcciones del escritorio y
- * del editor (`Admin_Urls`) y el índice REST (`Rest_Index`); en la fase 2, la capa del front.
+ * del editor (`Admin_Urls`); en la fase 2, la capa del front. El índice REST (`Rest_Index`) ya no depende de ella: se
+ * limpia siempre que el núcleo sea el incluido (`bundled()`).
  *
  * **Sólo DIGITALÍSIMO la enciende** (N-1 de la segunda revisión), con dos constantes de `wp-config.php`:
  * - `DIGITALISIMO_ELEMENTS_MARCA_PANEL` en `true`: la sección «Marca propia en el sitio» aparece en «Rendimiento» (en el

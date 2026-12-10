@@ -21,6 +21,7 @@ $allow = array(
 	array( '#^includes/class-plugin-catalog\.php$#', null, 'Pendiente del punto 6: descripción de DIGITALÍSIMO Migración en el catálogo de plugins (dice qué plugins reemplaza).' ),
 	array( '#^includes/class-digitalisimo-cache-salt\.php$#', "/^'LiteSpeed'$/", 'Nombre del plugin de caché activo en el sitio, en el aviso de la caché de objetos (copia idéntica en los plugins).' ),
 	array( '#^includes/class-rest-cache\.php$#', null, 'Aviso de la caché de página del servidor: nombra el plugin de caché que está activo en el sitio.' ),
+	array( '#^includes/class-head-trace\.php$#', "/^'added by Site Kit'$/", 'Texto de los comentarios de Site Kit que se busca para vaciarlo en el front (cero rastro); nunca se imprime.' ),
 );
 foreach ( brand_static_check( $root, $allow, array( '#^vendor/#' ) ) as $f ) $fails[] = 'Z1 ' . $f;
 

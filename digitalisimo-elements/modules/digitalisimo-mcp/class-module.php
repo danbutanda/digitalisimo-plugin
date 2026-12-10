@@ -8,6 +8,7 @@ require_once __DIR__ . '/class-preview-link.php';
 require_once __DIR__ . '/class-font-stack.php';
 require_once __DIR__ . '/class-settings-merge.php';
 require_once __DIR__ . '/class-pending-read.php';
+require_once __DIR__ . '/class-input-normalize.php';
 require_once __DIR__ . '/class-page-template.php';
 require_once __DIR__ . '/class-motion-hint.php';
 require_once dirname( __DIR__ ) . '/digitalisimo-marca/class-map.php';
@@ -22,8 +23,10 @@ require_once __DIR__ . '/class-confirm.php';
  * regenerables los estilos del documento que cambió (`Css_Sync`), un enlace firmado de `create-preview-link` pinta su
  * instantánea sin escribir en la página (`Preview_Link`), una lista de familias en `font-family` sale como CSS válido
  * (`Font_Stack`), los ajustes de un documento se combinan, nunca se reemplazan (`Settings_Merge`), `get-page-structure`
- * lee los cambios pendientes que editan las que escriben (`Pending_Read`), y la plantilla de página sólo cambia cuando
- * se pide (`Page_Template`) y, si un estilo trae movimiento que no se guarda, la respuesta dice qué usar (`Motion_Hint`).
+ * lee los cambios pendientes que editan las que escriben (`Pending_Read`), `build-composition` y `manage-elements`
+ * aceptan las formas razonables de `style`, `image` y `link` y `duplicate` devuelve los ids de la copia
+ * (`Input_Normalize`), y la plantilla de página sólo cambia cuando se pide (`Page_Template`) y, si un estilo trae
+ * movimiento que no se guarda, la respuesta dice qué usar (`Motion_Hint`).
  * El mismo MCP se ofrece con nombre propio en `/wp-json/digitalisimo/mcp` (`Brand_Server`, herramientas
  * `digitalisimo-*`) y la ruta vieja queda como alias hasta su retiro (`Legacy_Route`, docs/MARCA_PROPIA.md).
  * Nada de `elementor/` se edita. Detalle en `docs/ELEMENTS_MCP_CSS.md`.
@@ -40,6 +43,7 @@ final class Module {
 		Font_Stack::init();
 		Settings_Merge::init();
 		Pending_Read::init();
+		Input_Normalize::init();
 		Page_Template::init();
 		Motion_Hint::init();
 		Brand_Server::init();

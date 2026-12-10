@@ -18,6 +18,15 @@ const modules = [
 ];
 const packageDir = process.env.DIGITALISIMO_PACKAGE_DIR || 'dist';
 const keepDocs = (JSON.parse(readFileSync('tests/brand-zero-trace.json', 'utf8')).documentos_que_quedan || []).map((entry) => entry.ruta);
+/** Glob de tests/brand-zero-trace.json → RegExp anclada: `*` no cruza carpetas, `**` sí. */
+function globRe(glob) {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    if (glob[i] === '*' && glob[i + 1] === '*') { re += '.*'; i++; } else if (glob[i] === '*') re += '[^/]*';
+    else re += glob[i].replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${re}$`);
+}
 // Instalador de DIGITALÍSIMO Elements: un asset más de la Release, sin versión en el nombre (enlace permanente
 // releases/latest/download/digitalisimo-elements-installer.zip). No es uno de los nueve plugins: no cuenta entre los ZIP
 // versionados. Con --installer es obligatorio; si está en la carpeta, se comprueba aunque no se pida.
@@ -48,10 +57,11 @@ for (const [slug, version] of selectedVersions) {
   const strays = entries.filter((entry) => !entry.startsWith(`${folder}/`));
   if (strays.length) throw new Error(`${slug}-${version}.zip tiene archivos fuera de ${folder}/: ${strays.slice(0, 5).join(', ')}`);
   // Cero rastro: ningún .md ni .txt servible por URL (build-packages.sh los pasa a .php que no devuelven nada), salvo los
-  // de «documentos_que_quedan» de tests/brand-zero-trace.json y el núcleo incluido de Elements.
+  // de «documentos_que_quedan» de tests/brand-zero-trace.json (rutas o globs: `*` no cruza carpetas, `**` sí). Desde el
+  // 2026-12-09 también el núcleo incluido de Elements (elementor/); motor/ lo trata el paquete transformado.
   const directory = modules.find((m) => m[2] === slug)[0];
-  const keep = new Set(keepDocs.filter((path) => path.startsWith(`${directory}/`)).map((path) => folder + path.slice(directory.length)));
-  const docs = entries.filter((entry) => /\.(md|markdown|txt)$/i.test(entry) && !keep.has(entry) && !entry.startsWith(`${folder}/elementor/`) && !entry.startsWith(`${folder}/motor/`));
+  const keep = keepDocs.filter((path) => path.startsWith(`${directory}/`)).map((path) => globRe(folder + path.slice(directory.length)));
+  const docs = entries.filter((entry) => /\.(md|markdown|txt)$/i.test(entry) && !keep.some((re) => re.test(entry)) && !entry.startsWith(`${folder}/motor/`));
   if (docs.length) throw new Error(`${slug}-${version}.zip deja documentos servibles por URL: ${docs.slice(0, 5).join(', ')}`);
 }
 console.log(`Paquetes completos: ${wanted.join(', ')}`);

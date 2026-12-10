@@ -433,7 +433,7 @@ $md = (string) file_get_contents( $pl . '/motor/modules/mcp/static-resources/abi
 check( "Usa elemen\u{200D}tor-create-page con Elemen\u{200D}tor.\n" === $md && "Usa elementor-create-page con Elementor.\n" === \Digitalisimo\Elements\Marca\Map::unmask( $md ), 'K8 la guía del MCP con el separador invisible, que el mapa quita', $md );
 $kit = (string) file_get_contents( $pl . '/modules/digitalisimo-sales/data/k.json' );
 check( false === stripos( $kit, 'elementor' ) && array( 'template' => 'elementor_canvas' ) === json_decode( $kit, true ), 'K8 el JSON del kit enmascarado y json_decode da lo de siempre', $kit );
-check( ! is_file( $pl . '/motor/license.txt' ) && "<?php exit; ?>\nElementor es GPL.\n" === (string) @file_get_contents( $pl . '/motor/license.txt.php' ), 'K8 la licencia entera, en un .php que pedido por URL no devuelve nada' );
+check( ! is_file( $pl . '/motor/license.txt' ) && "<?php __halt_compiler();\nElementor es GPL.\n" === (string) @file_get_contents( $pl . '/motor/license.txt.php' ), 'K8 la licencia entera, en un .php que pedido por URL no devuelve nada' );
 $ttf = (string) file_get_contents( $pl . '/motor/assets/lib/eicons/fonts/eicons.ttf' );
 check( false === stripos( $ttf, 'elementor' ) && strlen( $ttf ) === filesize( $repo . '/digitalisimo-elements/elementor/assets/lib/eicons/fonts/eicons.ttf' ), 'K8 la fuente sin la palabra en los nombres de glifos y del mismo tamaño' );
 

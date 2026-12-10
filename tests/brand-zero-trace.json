@@ -150,6 +150,10 @@
     {
       "ruta": "digitalisimo-theme/license.txt",
       "por_que": "Texto de la GPL-3.0 sin nombres de terceros; la guarda del tema en build-packages.sh y tests/theme-structure.php lo exigen."
+    },
+    {
+      "ruta": "digitalisimo-elements/elementor/modules/mcp/static-resources/**",
+      "por_que": "Guías del MCP del núcleo incluido que su PHP lee como .md (prompt-loader.php y las abilities de buenas prácticas): no se pueden renombrar sin editar el núcleo. Con Apache o LiteSpeed no se sirven por URL (digitalisimo-elements/.htaccess niega .md y .txt); con nginx sí, hasta que el paquete transformado de la marca propia (motor/) las enmascare."
     }
   ],
   "excepciones": [

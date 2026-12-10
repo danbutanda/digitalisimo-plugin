@@ -174,7 +174,7 @@ for (const file of walk(dir).sort()) {
   }
   if (LICENSE.test(rel)) {
     rmSync(file);
-    writeFileSync(`${file}.php`, `<?php exit; ?>\n${buf.toString('utf8')}`);
+    writeFileSync(`${file}.php`, `<?php __halt_compiler();\n${buf.toString('utf8')}`);
     index[rel] = `${rel}.php`;
     report.licencias = (report.licencias || 0) + 1;
     continue;
