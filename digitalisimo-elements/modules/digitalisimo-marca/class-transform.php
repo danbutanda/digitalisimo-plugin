@@ -38,6 +38,7 @@ final class Transform {
 	/** Para pruebas. */
 	public static function set_rules( ?array $rules ): void {
 		self::$rules = $rules;
+		self::$ids   = null;
 	}
 
 	public static function css( string $css ): string {
@@ -77,6 +78,16 @@ final class Transform {
 
 	/** @var array<string,string>|null identificadores JS de las reglas (los más largos primero) */
 	private static $ids = null;
+
+	/**
+	 * @var array<string,string>|null etiquetas ya transformadas en el documento en curso (`html()`): en una página típica
+	 * la mitad de las etiquetas con «elementor» se repiten tal cual (mismas clases y atributos) y `tag()` es casi todo el
+	 * costo de la capa. Sólo vive durante un `html()`: el resultado depende del estado de la petición (paquete, alias).
+	 */
+	private static $memo = null;
+
+	/** Tope de etiquetas recordadas por documento (memoria acotada en páginas enormes). */
+	const MEMO_MAX = 4000;
 
 	/** @return array<string,string> */
 	private static function ids(): array {
@@ -570,7 +581,7 @@ final class Transform {
 	/** Una URL de un atributo src/href: sólo las de assets. Los medios y las demás páginas salen igual. */
 	public static function url( string $url ): string {
 		if ( preg_match( '/^(#|%23)elementor-action/i', $url ) ) {
-			return (string) preg_replace( '/elementor-action/', self::P . '-action', $url, 1 );
+			return self::action_settings( (string) preg_replace( '/elementor-action/', self::P . '-action', $url, 1 ) );
 		}
 		$packaged = class_exists( Package::class ) && Package::transformed() && preg_match( '#/plugins/digitalisimo-elements/[^?\#]*elementor#i', $url );
 		if ( ! $packaged && ! preg_match( '#/plugins/digitalisimo-elements/((elementor|motor)/assets|assets|modules)/|/uploads/elementor/(css|google-fonts)/#', $url ) ) {
@@ -579,11 +590,55 @@ final class Transform {
 		return self::paths( $url );
 	}
 
+	/**
+	 * `#elementor-action:action=lightbox&settings=<base64>`: los ajustes van en JSON codificado; sólo el id del diálogo
+	 * (`modalOptions.id` = `elementor-lightbox-<id>`) cambia, como en `data-dg-lightbox`. Lo demás (URL del vídeo) es del
+	 * cliente.
+	 */
+	private static function action_settings( string $url ): string {
+		if ( false === stripos( $url, 'settings' ) ) {
+			return $url;
+		}
+		return (string) preg_replace_callback(
+			'/(settings(?:%3D|=))([A-Za-z0-9+\/=%]+)/i',
+			static function ( $m ) {
+				$raw  = rawurldecode( $m[2] );
+				$json = base64_decode( $raw, true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- formato del núcleo.
+				if ( false === $json || false === strpos( $json, 'elementor-' ) ) {
+					return $m[0];
+				}
+				$new = (string) preg_replace( '/("id"\s*:\s*")elementor-/', '$1' . self::P . '-', $json );
+				if ( $new === $json ) {
+					return $m[0];
+				}
+				$b64 = base64_encode( $new ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- formato del núcleo.
+				return $m[1] . ( $raw !== $m[2] ? rawurlencode( $b64 ) : $b64 );
+			},
+			$url
+		);
+	}
+
 	/** El HTML de una página o de un fragmento. */
 	public static function html( string $html ): string {
 		if ( false === stripos( $html, 'elementor' ) && ! preg_match( '/&#(?:101|69|x65|x45);lementor/i', $html ) ) {
 			return $html;
 		}
+		// El documento más externo abre y cierra la memoria de etiquetas (un fragmento dentro, como una plantilla del editor,
+		// la comparte).
+		$own = null === self::$memo;
+		if ( $own ) {
+			self::$memo = array();
+		}
+		try {
+			return self::document( $html );
+		} finally {
+			if ( $own ) {
+				self::$memo = null;
+			}
+		}
+	}
+
+	private static function document( string $html ): string {
 		// Recorrido con stripos, sin expresiones sobre el documento entero: la página del editor pesa varios MB y una
 		// expresión `(.*?)` sobre ella pasa el límite de retroceso de PCRE (preg_* devuelve null: página vacía).
 		$out = '';
@@ -720,6 +775,24 @@ final class Transform {
 
 	/** Una etiqueta de apertura con sus atributos. */
 	public static function tag( string $tag ): string {
+		// Ni la palabra (tampoco enmascarada, `&#101;lementor`) ni una URL del plugin: sale igual, sin más trabajo.
+		if ( false === stripos( $tag, 'lementor' ) && false === strpos( $tag, '/plugins/digitalisimo-elements/' ) ) {
+			return $tag;
+		}
+		if ( null === self::$memo ) {
+			return self::tag_once( $tag );
+		}
+		if ( isset( self::$memo[ $tag ] ) ) {
+			return self::$memo[ $tag ];
+		}
+		$out = self::tag_once( $tag );
+		if ( count( self::$memo ) < self::MEMO_MAX ) {
+			self::$memo[ $tag ] = $out;
+		}
+		return $out;
+	}
+
+	private static function tag_once( string $tag ): string {
 		// Con el espejo (sin paquete), las URL del plugin sin la palabra (`motor/assets/…`, `assets/…` de PRO) también
 		// pasan por el espejo.
 		if ( false === stripos( $tag, 'elementor' ) && false !== strpos( $tag, '/plugins/digitalisimo-elements/' ) && ! ( class_exists( Package::class ) && Package::transformed() ) ) {
@@ -794,6 +867,11 @@ final class Transform {
 						} elseif ( preg_match( '/^[\w.\/-]+$/', $inner ) ) {
 							// Un identificador (`data-setting`, `data-tab`…): como lo busca el JS.
 							$inner = self::str( $inner );
+						} elseif ( '{' === substr( $inner, 0, 1 ) ) {
+							// Datos JSON (`data-elementor-lightbox` del vídeo): sólo el id del diálogo que arma el JS
+							// (`modalOptions.id` = `elementor-lightbox-<id>`, que el CSS generado busca como `#dg-lightbox-<id>`).
+							// El resto (la URL del vídeo, textos) es del cliente.
+							$inner = (string) preg_replace( '/((?:&quot;|")id(?:&quot;|")\s*:\s*(?:&quot;|"))elementor-/', '$1' . self::P . '-', $inner );
 						}
 					}
 					$value = $q . $inner . $q;
