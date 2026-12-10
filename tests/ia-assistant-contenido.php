@@ -186,6 +186,8 @@ $ask    = function ( array $input, $message = 'hazlo' ) use ( $call, $route, $re
 };
 $yes    = function ( array $asked, $explicit = false ) use ( $route, $req, $events, $of ) {
 	$GLOBALS['script'] = array( 'Listo.' );
+	// Quitar de la vista algo publicado pide la casilla (tests/ia-assistant-confirmado.php, F4): aquí se marca.
+	$explicit = $explicit || preg_grep( '/está publicad[ao]: con esto deja de verse/', (array) ( $asked['card']['warnings'] ?? array() ) );
 	$ev = $events( $route( 'rest_confirm', $req( array( 'conversation' => $asked['conv'], 'action' => $asked['card']['id'] ?? '', 'decision' => 'approve', 'explicit' => $explicit ) ) ) );
 	return $of( $ev, 'tool' )[0]['message'] ?? array();
 };
@@ -311,7 +313,7 @@ check( is_array( $direct ) && true === ( $direct['sin_cambios'] ?? null ), 'C6: 
 
 /* ---------------- C7: papelera, sacarla, borrar para siempre ---------------- */
 $a = $ask( array( 'action' => 'trash', 'post' => 'Horario de fin de año' ) );
-check( 0 === strpos( $a['card']['text'] ?? '', 'Voy a mandar la entrada «Horario de fin de año» a la papelera: deja de verse en tu sitio.' ) && false !== strpos( $a['card']['final'] ?? '', 'se puede sacar' ) && true === $a['card']['undo'] && false === $a['card']['ack'], 'C7: a la papelera, en llano y con deshacer: ' . json_encode( $a['card'], JSON_UNESCAPED_UNICODE ) );
+check( 0 === strpos( $a['card']['text'] ?? '', 'Voy a mandar la entrada «Horario de fin de año» a la papelera: deja de verse en tu sitio.' ) && false !== strpos( $a['card']['final'] ?? '', 'se puede sacar' ) && true === $a['card']['undo'] && true === $a['card']['ack'] && preg_grep( '/está publicada: con esto deja de verse/', $a['card']['warnings'] ), 'C7: a la papelera, en llano y con deshacer (publicada: con aviso y casilla, ia-assistant-confirmado F4): ' . json_encode( $a['card'], JSON_UNESCAPED_UNICODE ) );
 $yes( $a );
 check( 'trash' === $P( $nota )->post_status, 'C7: está en la papelera' );
 list( $u, $r ) = $undo( $change() );

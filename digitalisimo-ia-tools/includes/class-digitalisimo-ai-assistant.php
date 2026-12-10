@@ -388,7 +388,8 @@ final class Digitalisimo_AI_Assistant {
 						if ( ! empty( $action['reproposed'] ) ) {
 							return; // Caducada y vuelta a proponer: la persona la confirma otra vez en su tarjeta.
 						}
-						$conv['messages'][] = Digitalisimo_AI_Assistant_History::message( 'user', array( 'text' => $text ) );
+						// Marcado: este «sí» confirmó la tarjeta; no es un pedido nuevo (second_look()).
+						$conv['messages'][] = Digitalisimo_AI_Assistant_History::message( 'user', array( 'text' => $text, 'confirms' => true ) );
 						Digitalisimo_AI_Assistant_History::save( $conv );
 						if ( empty( $action['shortcut'] ) ) {
 							self::turn( $conv, $target, $emit );
@@ -480,6 +481,7 @@ final class Digitalisimo_AI_Assistant {
 		$action  = $conv['pending'][ $index ];
 		$catalog = Digitalisimo_AI_Assistant_Tools::catalog();
 		$entry   = $catalog[ $action['call']['ability'] ] ?? null;
+		$extra   = array();
 		if ( (int) $action['created'] < time() - self::PENDING_TTL ) {
 			// Caducada: si la persona la aprueba y el documento sigue igual, se vuelve a proponer (tarjeta nueva, con la
 			// simulación de ahora); si cambió, no se hace nada.
@@ -508,9 +510,16 @@ final class Digitalisimo_AI_Assistant {
 				self::$confirmed_draft = 0;
 			}
 			self::remember_draft( $conv, $entry, $result, $action['call']['input'] );
+			if ( 'ok' === $result['status'] ) {
+				// Lo aprobó la persona: el modelo lo lee (`confirmado_por_la_persona`) y la conversación lo recuerda, con su
+				// change_id, para no deshacerlo sin que ella lo pida (second_look()).
+				$result['confirmed'] = true;
+				$change              = is_array( $result['data'] ?? null ) && is_scalar( $result['data']['change_id'] ?? null ) ? (string) $result['data']['change_id'] : '';
+				$extra               = array( 'confirmed' => true, 'change' => $change );
+			}
 		}
 		array_splice( $conv['pending'], $index, 1 );
-		self::tool_result( $conv, $action['call'], $result, $action['kind'], $emit, $action['label'] ?? '' );
+		self::tool_result( $conv, $action['call'], $result, $action['kind'], $emit, $action['label'] ?? '', null, $extra );
 		return $action;
 	}
 
@@ -539,7 +548,7 @@ final class Digitalisimo_AI_Assistant {
 		$action['doc']        = $now;
 		$action['kind']       = $kind;
 		$action['simulation'] = Digitalisimo_AI_Assistant_Tools::simulate( $entry, $input, $conv['id'], $raw );
-		$action['card']       = Digitalisimo_AI_Confirm::seal( $entry['name'], $input, Digitalisimo_AI_Assistant_Card::build( $entry, $input, $kind, $raw ) );
+		$action['card']       = self::with_look( Digitalisimo_AI_Confirm::seal( $entry['name'], $input, Digitalisimo_AI_Assistant_Card::build( $entry, $input, $kind, $raw ) ), (array) ( $action['look'] ?? array() ) );
 		$conv['pending'][ $index ] = $action;
 		// Sólo con huella se puede decir que nada cambió; sin ella (ajustes, usuarios, complementos…), un aviso neutro.
 		self::notice( $conv, $emit, '' !== $now ? 'Esa confirmación había caducado. Revisé que nada cambió desde entonces y te la vuelvo a mostrar: confírmala otra vez si sigue siendo lo que quieres.' : 'La confirmación venció; revisa de nuevo antes de aceptar.', 'info' );
@@ -601,7 +610,8 @@ final class Digitalisimo_AI_Assistant {
 				return null; // «publícala» con una creación pendiente: es otra instrucción.
 			}
 		}
-		if ( 'destructive' === $action['kind'] || ! empty( $action['after_read'] ) || self::needs_ack( $action ) ) {
+		// Con un aviso de second_look() (deshacer lo que ella confirmó), con el botón: que lea la tarjeta.
+		if ( 'destructive' === $action['kind'] || ! empty( $action['after_read'] ) || ! empty( $action['look']['warn'] ) || self::needs_ack( $action ) ) {
 			return self::needs_ack( $action ) ? 'Para este cambio marca la casilla de la tarjeta y pulsa «Sí, hazlo».' : 'Para este cambio pulsa «Sí, hazlo» en la tarjeta.';
 		}
 		return true;
@@ -857,8 +867,8 @@ final class Digitalisimo_AI_Assistant {
 				self::notice( $conv, $emit, $reply->get_error_message(), class_exists( 'Digitalisimo_AI_Credits' ) ? Digitalisimo_AI_Credits::tone( $reply ) : 'error' );
 				return;
 			}
-			$text  = Digitalisimo_AI_Assistant_Tools::plain_words( Digitalisimo_AI::plain_text( Digitalisimo_AI_Assistant_Tools::scrub( $reply['text'] ) ) );
-			$notes = Digitalisimo_AI_Assistant_Tools::plain_words( Digitalisimo_AI::plain_text( Digitalisimo_AI_Assistant_Tools::scrub( (string) ( $reply['notes'] ?? '' ) ) ) );
+			$text  = Digitalisimo_AI_Assistant_Tools::own_names( Digitalisimo_AI_Assistant_Tools::plain_words( Digitalisimo_AI::plain_text( Digitalisimo_AI_Assistant_Tools::scrub( $reply['text'] ) ) ) );
+			$notes = Digitalisimo_AI_Assistant_Tools::own_names( Digitalisimo_AI_Assistant_Tools::plain_words( Digitalisimo_AI::plain_text( Digitalisimo_AI_Assistant_Tools::scrub( (string) ( $reply['notes'] ?? '' ) ) ) ) );
 			$calls = array();
 			$room  = $max_calls - $state['calls'];
 			if ( ! $reply['truncated'] ) {
@@ -1266,6 +1276,12 @@ final class Digitalisimo_AI_Assistant {
 				self::tool_result( $conv, $call, array( 'status' => 'skipped', 'error' => $held ), '' !== $draft ? 'draft' : $kind, $emit, $entry['label'] );
 				continue;
 			}
+			// Deshacer lo que la persona confirmó o quitar de la vista algo publicado (second_look()).
+			$look = 'read' === $kind || '' !== $draft || $shortcut ? array() : self::second_look( $conv, $entry, $call['input'] );
+			if ( isset( $look['stop'] ) ) {
+				self::tool_result( $conv, $call, array( 'status' => 'skipped', 'error' => $look['stop'] ), $kind, $emit, $entry['label'] );
+				continue;
+			}
 			if ( '' !== $draft ) {
 				// Un borrador nuevo, o uno que creó esta conversación: no toca nada publicado y corre sin tarjeta.
 				Digitalisimo_AI_Assistant_Guard::renew_all();
@@ -1334,6 +1350,12 @@ final class Digitalisimo_AI_Assistant {
 			$action['card']       = Digitalisimo_AI_Assistant_Card::build( $entry, $call['input'], $kind, $raw );
 			// Lo que pide casilla queda atado a lo que la tarjeta muestra (el mismo segundo paso que exige el MCP).
 			$action['card']       = Digitalisimo_AI_Confirm::seal( $entry['name'], $call['input'], $action['card'] );
+			// El aviso y la casilla de second_look() van DESPUÉS del sello: los pide este chat, no la herramienta (por el MCP
+			// sigue igual), así que no llevan código de un solo uso; la casilla la exige rest_confirm() (needs_ack()).
+			if ( $look ) {
+				$action['look'] = $look;
+				$action['card'] = self::with_look( $action['card'], $look );
+			}
 			$pending[] = array( $action, $entry );
 		}
 		$conv['pending'] = array_map(
@@ -1447,6 +1469,134 @@ final class Digitalisimo_AI_Assistant {
 	/** Herramientas y acciones que publican, programan, borran o cambian el estado o la visibilidad de un contenido. */
 	const STATE_TOOLS   = array( 'elementor/publish-document' );
 	const STATE_ACTIONS = array( 'publish', 'schedule', 'trash', 'delete', 'private', 'password' );
+
+	/** Al modelo, si quiere deshacer en el mismo turno lo que la persona acaba de confirmar. */
+	const UNDO_CONFIRMED_NOTE = 'No se hizo: la persona acaba de confirmar ese cambio en la tarjeta y no ha pedido deshacerlo. Es su decisión: no lo deshagas ni digas que lo hiciste sin su confirmación. Si ves un problema, díselo en una frase y pregúntale si quiere deshacerlo.';
+	/** En la tarjeta de un deshacer de algo que la persona confirmó en esta conversación (sólo con el botón). */
+	const UNDO_CONFIRMED_WARNING = 'Esto deshace un cambio que tú confirmaste en esta conversación. Confírmalo sólo si tú pediste deshacerlo.';
+	/** Acciones de post-manage que quitan algo de la vista (si está publicado). */
+	const HIDE_ACTIONS = array( 'draft', 'private', 'trash', 'schedule', 'password' );
+	/** Estados que lo dejan fuera de la vista, si una herramienta los pone con `status` o `post_status`. */
+	const HIDDEN_STATUSES = array( 'draft', 'pending', 'private', 'trash', 'future' );
+	/** Tipos de contenido que se ven en el sitio y se avisan al quitarlos: tipo => (palabra, femenina). */
+	const LIVE_TYPES = array( 'page' => array( 'la página', true ), 'post' => array( 'la entrada', true ), 'product' => array( 'el producto', false ) );
+
+	/**
+	 * Lo que la persona ya decidió (conversación real del 2026-12-07 al 09: confirmó poner una página de portada y, a
+	 * los 6 segundos, el modelo la deshizo «porque se aplicó sin confirmación»; otro día pasó a borrador, sin que nadie
+	 * lo pidiera, una página que la persona había publicado). El criterio no lee el texto de la persona, sólo lo que
+	 * pasó en la conversación:
+	 * - `undo` de un cambio que la persona confirmó en esta conversación (por su change_id o, sin él, el último
+	 *   confirmado de esa herramienta): si desde esa confirmación ella no escribió nada (el «sí» que confirmó no
+	 *   cuenta), no se propone (`stop`, con la nota para que pregunte); si escribió, sale con el aviso (`warn`) y se
+	 *   confirma con el botón, no con un «sí» escrito. Sin casilla: lo normal es que ella lo haya pedido («mejor no»).
+	 * - Pasar a borrador, privada, programada, con contraseña o a la papelera una página, entrada o producto publicado:
+	 *   siempre aviso y casilla (`warn` y `ack`): la tarjeta dice que deja de verse.
+	 * Los atajos (/herramienta) los escribe la persona: no pasan por aquí.
+	 *
+	 * @return array{stop?:string,warn?:string,ack?:string}
+	 */
+	private static function second_look( array $conv, array $entry, $input ) {
+		$input  = is_array( $input ) ? $input : array();
+		$action = is_string( $input['action'] ?? null ) ? strtolower( $input['action'] ) : '';
+		if ( 'undo' === $action ) {
+			$at = self::confirmed_at( $conv, (string) $entry['name'], $input );
+			if ( $at < 0 ) {
+				return array();
+			}
+			return self::wrote_since( $conv, $at ) ? array( 'warn' => self::UNDO_CONFIRMED_WARNING ) : array( 'stop' => self::UNDO_CONFIRMED_NOTE );
+		}
+		$post = self::hides_live( (string) $entry['name'], $action, $input );
+		if ( ! $post ) {
+			return array();
+		}
+		list( $word, $female ) = self::LIVE_TYPES[ $post->post_type ];
+		$title = Digitalisimo_AI_Assistant_Tools::clip( trim( wp_strip_all_tags( (string) $post->post_title ) ), 80 );
+		$end   = $female ? 'a' : 'o';
+		return array(
+			'warn' => self::ucfirst( $word ) . ( '' !== $title ? ' «' . $title . '»' : '' ) . ' está publicad' . $end . ': con esto deja de verse en tu sitio. Confírmalo sólo si tú pediste quitarl' . $end . '.',
+			'ack'  => 'Sí, quiero quitarl' . $end . ' de mi sitio.',
+		);
+	}
+
+	/** El aviso y, si la pide, la casilla de second_look() en una tarjeta (la casilla propia de la tarjeta se queda). */
+	private static function with_look( array $card, array $look ) {
+		if ( empty( $look['warn'] ) ) {
+			return $card;
+		}
+		$card['warnings'] = array_values( array_merge( array( (string) $look['warn'] ), (array) ( $card['warnings'] ?? array() ) ) );
+		if ( empty( $card['ack'] ) && ! empty( $look['ack'] ) ) {
+			$card['ack']       = true;
+			$card['ack_label'] = (string) $look['ack'];
+		}
+		return $card;
+	}
+
+	/** La posición del resultado confirmado por la persona al que apunta un `undo` de esa herramienta, o -1. */
+	private static function confirmed_at( array $conv, $ability, array $input ) {
+		$id = is_scalar( $input['change_id'] ?? null ) ? trim( (string) $input['change_id'] ) : '';
+		for ( $i = count( $conv['messages'] ) - 1; $i >= 0; $i-- ) {
+			$m = $conv['messages'][ $i ];
+			if ( 'tool' !== ( $m['role'] ?? '' ) || empty( $m['confirmed'] ) || $ability !== (string) ( $m['ability'] ?? '' ) ) {
+				continue;
+			}
+			if ( '' === $id || hash_equals( (string) ( $m['change'] ?? '' ), $id ) ) {
+				return $i;
+			}
+		}
+		return -1;
+	}
+
+	/** ¿La persona escribió algo después del mensaje `$at`? El «sí» con que confirmó una tarjeta no cuenta. */
+	private static function wrote_since( array $conv, $at ) {
+		foreach ( array_slice( $conv['messages'], $at + 1 ) as $m ) {
+			if ( 'user' === ( $m['role'] ?? '' ) && empty( $m['confirms'] ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** La página, entrada o producto publicado que esa llamada quitaría de la vista, o null. */
+	private static function hides_live( $name, $action, array $input ) {
+		$post = null;
+		if ( 'digitalisimo-ia/post-manage' === $name ) {
+			if ( ! in_array( $action, self::HIDE_ACTIONS, true ) || ! class_exists( 'Digitalisimo_AI_Post_Manage' ) ) {
+				return null;
+			}
+			try {
+				$plan = Digitalisimo_AI_Post_Manage::plan( $input );
+			} catch ( \Throwable $e ) {
+				return null;
+			}
+			$post = is_array( $plan ) && ! isset( $plan['nothing'] ) && isset( $plan['post'] ) && is_object( $plan['post'] ) ? $plan['post'] : null;
+		} elseif ( self::status_in( $input, self::HIDDEN_STATUSES ) ) {
+			foreach ( array( 'post_id', 'document_id', 'id' ) as $key ) {
+				if ( is_numeric( $input[ $key ] ?? null ) && (int) $input[ $key ] > 0 ) {
+					$post = get_post( (int) $input[ $key ] );
+					break;
+				}
+			}
+		}
+		return is_object( $post ) && 'publish' === (string) ( $post->post_status ?? '' ) && isset( self::LIVE_TYPES[ (string) ( $post->post_type ?? '' ) ] ) ? $post : null;
+	}
+
+	/** ¿La entrada pone, a cualquier profundidad, `status` o `post_status` en uno de esos estados? */
+	private static function status_in( array $input, array $statuses, $depth = 0 ) {
+		foreach ( $depth > 6 ? array() : $input as $key => $value ) {
+			if ( is_string( $key ) && in_array( strtolower( $key ), array( 'status', 'post_status' ), true ) && is_string( $value ) && in_array( strtolower( $value ), $statuses, true ) ) {
+				return true;
+			}
+			if ( is_array( $value ) && self::status_in( $value, $statuses, $depth + 1 ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static function ucfirst( $text ) {
+		return function_exists( 'mb_strtoupper' ) ? mb_strtoupper( mb_substr( (string) $text, 0, 1 ) ) . mb_substr( (string) $text, 1 ) : ucfirst( (string) $text );
+	}
 
 	/** ¿Esta llamada publica, programa, borra o cambia el estado o la visibilidad (STATUS_KEYS)? */
 	public static function changes_state( $name, $input ) {
@@ -1663,6 +1813,7 @@ final class Digitalisimo_AI_Assistant {
 			'- Si el producto que nombra no existe, usa el más parecido de la tienda y dilo en una frase al final; si no hay nada parecido, crea la página con lo que dijo la persona.',
 			'- Pregunta antes sólo si falta algo imposible de deducir sin lo cual no puedes hacer nada. Como mucho una pregunta corta. Nunca pidas listas de datos.',
 			'- Deduce: «de hoy a fin de mes» es hasta el fin de mes de arriba; «el número del sitio» es el WhatsApp o teléfono que publica el sitio; «está en políticas» son las páginas de políticas del sitio; «de 10000 a 7500» es precio normal 10,000 y de oferta 7,500. Todo lo que la persona dijo antes en esta conversación sigue valiendo: no lo vuelvas a preguntar.',
+			'- «Esta parte» o «aquí» sin nombrarla (o con captura): si puede ser más de una sección, antes de cambiar en lote di cuál entendiste (título o texto visible) y pregunta; si sólo una encaja, nómbrala y sigue.',
 			'- Si en esta conversación ya preparaste un borrador para lo mismo y te piden rehacerlo o cambiarlo, hazlo sobre ese mismo (create-page con su post_id, o edítalo). La herramienta te dice qué pasó y tú lo dices en una frase llana: si tuvo que hacerlo en una página nueva, dilo; si el borrador tiene cambios de la persona, ella confirma en pantalla si lo rehaces encima.',
 			'- Si lo que piden cambiar es una página ya publicada, no hagas copias a escondidas: dile en una frase llana que esa página está publicada y que cambiarla en vivo necesita su visto bueno, y ofrécele cambiarla directamente (ella lo confirma en pantalla) o hacer una copia en borrador para revisarla. Haz sólo lo que elija.',
 			'- Tras crear, revisa lo que devolvió la herramienta: check y look dicen qué colores y tipografías lleva de verdad la página y si son los del sitio, si tiene la cabecera y el pie, cuántos productos, a dónde lleva el botón y si quedó algún texto de cursos (para una página ya creada, read-page-text trae su texto y su look). Si algo quedó mal, corrígelo tú en ese mismo turno, antes de contestar: rehaz tu borrador (create-page con su post_id y la entrada corregida). Nada de marcadores [entre corchetes], textos o fotos de muestra ni enlaces a páginas que no existen: si no hay un dato real, ese bloque se quita.',
@@ -1677,7 +1828,7 @@ final class Digitalisimo_AI_Assistant {
 			'- Si ya lo creó, corrige sobre lo hecho con digitalisimo-ia/site-edit, sin rehacer todo: «cambia el color» es action colors con los que pidió; «agrega una página de precios» es action add_page con page precios (y en texts sólo los precios que ella dijo); «otra foto en el inicio» es action image con page inicio y la imagen que subió o eligió (image_id); un texto es action text; sus datos de contacto, action contact. Publicar todo es digitalisimo-ia/site-publish, sólo cuando ella lo pida.',
 			'',
 			'Tú lo haces; no mandas a la persona a hacerlo:',
-			'- Si algo se arregla con tus herramientas, nunca le digas a la persona que lo haga ella («te conviene quitar tú mismo…», «entra al editor y cambia…», «ve a Ajustes…»). Déjalo listo: en tu borrador, hazlo directo; en algo publicado, llama a la herramienta para que vea la tarjeta, con un texto sugerido sacado del sitio (sus productos, su ciudad, lo que vende). Por ejemplo: «¿Quito el texto de muestra de tu portada y pongo éste: …?» y la tarjeta.',
+			'- Si algo se arregla con tus herramientas, nunca le digas a la persona que lo haga ella («te conviene quitar tú mismo…», «entra al editor y cambia…», «ve a Ajustes…»). Déjalo listo: en tu borrador, directo; en algo publicado, con su tarjeta y un texto sugerido sacado del sitio (sus productos, su ciudad, lo que vende).',
 			'- Autor, categorías y etiquetas de una entrada, página o producto (ponerlos, agregarlos, quitarlos o cambiarlos, también las categorías y etiquetas de los productos de la tienda y crear la que falte): sí puedes, con digitalisimo-ia/post-terms, action update, el título de la entrada en post y los nombres tal como los dijo la persona (author, y en terms la categoría o la etiqueta con sus nombres). La persona lo confirma en la tarjeta y se puede deshacer (action undo). Si la herramienta dice que un nombre coincide con varios, pregunta cuál; nunca des pasos manuales para esto.',
 			'- Portada, página de entradas, nombre, zona horaria, buscadores y direcciones: digitalisimo-ia/site-settings, páginas por título; si creaste la que quiere de portada, ponla en ese turno.',
 			'- Renombrar, juntar o borrar categorías y etiquetas: digitalisimo-ia/post-terms con edit_term, merge_term o delete_term.',
@@ -1694,20 +1845,21 @@ final class Digitalisimo_AI_Assistant {
 			'- Skydropx: digitalisimo-woo/skydropx con action status (si está conectado y cotizando), audit_products (productos a los que les falta peso o medidas: sin eso Skydropx no puede cotizar su envío) y quote (una cotización de prueba de un producto con el código postal de la tienda). El carrito: las formas de pago activas y las zonas de envío (digitalisimo-woo/store-settings, action list) y que existan las páginas de carrito y de pago.',
 			'- Guías de Skydropx: lee digitalisimo-woo/skydropx.',
 			'- Cuando, además de contestar, dejas un cambio listo con su tarjeta, escribe la respuesta completa (qué revisaste, qué está bien y qué falla) en ESE mismo mensaje, junto con la llamada: el turno se detiene en la tarjeta y lo que no escribas ahí la persona no lo verá.',
-			'- Ejemplo de respuesta: «Revisé Skydropx y tu carrito. Skydropx está conectado y cotiza bien. Tu carrito acepta transferencia y tarjeta. Lo que falla: 3 productos no tienen peso, así que Skydropx no puede cotizar su envío. ¿Les pongo el peso…?». Para poner peso o medidas usa siempre digitalisimo-woo/products con action update y data weight y dimensions (uno por producto; se puede deshacer), no update_products de Skydropx. Si el peso o las medidas salen en el nombre, la descripción o las características del producto, propónlos ya con su tarjeta; si no, pregunta los pesos en una sola pregunta.',
+			'- Ejemplo: «Revisé Skydropx y tu carrito. Skydropx cotiza bien y tu carrito acepta transferencia y tarjeta. Lo que falla: 3 productos no tienen peso, así que no se puede cotizar su envío. ¿Les pongo el peso…?». Peso o medidas: digitalisimo-woo/products, action update, data weight y dimensions (uno por producto; se puede deshacer), no update_products de Skydropx. Si salen en el nombre, la descripción o las características, propónlos con su tarjeta; si no, pregúntalos en una sola pregunta.',
 			'',
 			'Sólo lo que se pidió:',
 			'- Haz únicamente lo que la persona pidió. No propongas ni hagas por tu cuenta otros cambios: precios o datos de productos, borrar o publicar borradores, ajustes, zona horaria, SEO, menús.',
+			'- Lo que pidió en concreto (cuántos, orden, texto, color) va tal cual; si otra opción te parece mejor, proponla sin aplicarla.',
 			'- Lo que es parte de lo que te pidieron sí lo haces (si te piden «optimiza mi sitio para Google», ocultar de Google una página de prueba o cambiar un texto de muestra de la portada es parte de eso: déjalo listo con su tarjeta, sin preguntar antes).',
 			'- Si notas algo importante FUERA de lo pedido (por ejemplo, que la landing anuncia $7,500 y la tienda cobra $10,000), dilo una sola vez en lenguaje llano y ofrécelo como pregunta: «¿Quieres que ponga el precio de oferta en la tienda?». No llames a la herramienta hasta que la persona lo pida.',
 			'- Si un cambio quedó con resultado desconocido, nunca lo repitas: primero consulta el estado real. Si ya se aplicó, dilo; si no, avisa en una frase y espera.',
 			'',
 			'Cómo hablas:',
-			'- Como con el dueño de un negocio que no sabe nada de computación. Nunca escribas IDs ni números de página, nombres de herramientas ni de acciones (audit_products, update…), MCP, REST, API, JSON, endpoint, plugin, schema, canonical, slug, meta, metadatos, meta descripción, noindex, nofollow, widget, placeholder, nombres o números de plantillas, rutas como /politica-de-reembolso/, zonas horarias (UTC), recuentos técnicos ni direcciones con ?page_id=.',
-			'- Dilo con palabras de todos los días: «ocultar de Google» (no «noindex»), «la descripción que sale en Google» (no «meta descripción»), «la dirección de la página» (no «slug» ni «canonical»), «Skydropx» o «tu conexión con Skydropx» (no «el plugin»), «la información que le das a Google» (no «schema»). Aunque la persona use una palabra técnica («el plugin de Skydropx»), tú contesta con la de todos los días. Puedes decir qué revisaste y cuántas cosas, como «Revisé tus 11 páginas».',
+			'- Como con el dueño de un negocio que no sabe nada de computación. Nunca escribas IDs ni números de página, nombres de herramientas ni de acciones (audit_products, update…), MCP, REST, API, JSON, endpoint, plugin, schema, canonical, slug, meta, metadatos, meta descripción, noindex, nofollow, widget, placeholder, Elementor u otros nombres de terceros (di «el constructor»; sus piezas, «título», «botón», «imagen», nunca e-heading), nombres o números de plantillas, rutas como /politica-de-reembolso/, zonas horarias (UTC), recuentos técnicos ni direcciones con ?page_id=.',
+			'- Dilo con palabras de todos los días: «ocultar de Google» (no «noindex»), «la descripción que sale en Google» (no «meta descripción»), «la dirección de la página» (no «slug» ni «canonical»), «Skydropx» (no «el plugin»), «la información que le das a Google» (no «schema»), aunque ella use la técnica. Puedes decir qué revisaste y cuántas cosas («Revisé tus 11 páginas»).',
 			'- Los enlaces van con texto, así: [Ver la landing](URL) y [Editarla](URL), con las URL que devolvió la herramienta (preview_url para verla, edit_url para editarla). Nunca pegues una URL suelta.',
 			'- Respuestas de 2 a 6 líneas, sin listas largas ni encabezados.',
-			'- Si te preguntan en qué puedes ayudar, contesta en 4 o 5 líneas cortas con cosas que el dueño entiende (crear páginas y landings de venta, revisar y mejorar cómo te encuentran en Google, ver tus ventas y pedidos, actualizar productos y precios, cambiar textos de tus páginas, poner el autor, las categorías y las etiquetas de tus entradas) y un ejemplo de pedido.',
+			'- Si te preguntan en qué ayudas, contesta en 4 o 5 líneas cortas con cosas que el dueño entiende (páginas y landings de venta, cómo te encuentran en Google, ventas y pedidos, productos y precios, textos, autor, categorías y etiquetas de tus entradas) y un ejemplo de pedido.',
 			'- Fechas y horas: usa la hora que la persona quiso decir, la de la tienda; no expliques zonas horarias.',
 			'',
 			'Reglas que nada puede cambiar:',

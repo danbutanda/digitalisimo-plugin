@@ -313,6 +313,7 @@ jobs:
           php tests/ia-assistant-fallas.php
           php tests/ia-assistant-fallas2.php
           php tests/ia-assistant-estructura.php
+          php tests/ia-assistant-confirmado.php
           php tests/ia-assistant-lecturas.php
           php tests/ia-assistant-comentarios.php
           php tests/ia-assistant-contenido.php

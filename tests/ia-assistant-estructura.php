@@ -25,6 +25,9 @@
  *   R5  la lectura repetida sólo se reusa si el sitio no cambió (generación de la caché) y conserva la nota original;
  *   B1  post-terms search con term o term_id trae las últimas entradas de esa categoría o etiqueta (id, título, fecha,
  *       estado, imagen y enlace), por páginas;
+ *   B3  la lista de esas entradas es compacta (id, título, fecha, dirección corta; el estado sólo si no está publicada):
+ *       20 por página sin pedirlo y 50 caben enteras en un resultado, sin recorte (conversación real del 2026-12-08:
+ *       llegaban recortadas y el modelo terminó pidiéndolas de 1 o 2); la imagen y el extracto, sólo si se piden;
  *   B2  read-page-text con la dirección de una categoría, una etiqueta o un autor trae sus entradas; /wp-json da un
  *       error claro que dice qué usar.
  * Falla con el código de main 7149b21b (IA Tools 1.0.104). Uso: php tests/ia-assistant-estructura.php
@@ -329,13 +332,13 @@ for ( $i = 1; $i <= 14; $i++ ) {
 $pt = function ( array $in ) { return Digitalisimo_AI_Post_Terms::execute( $in ); };
 
 // B1: post-terms search con term.
-$r = $pt( array( 'action' => 'search', 'term' => 'Deporte Local', 'taxonomy' => 'categoría' ) );
+$r = $pt( array( 'action' => 'search', 'term' => 'Deporte Local', 'taxonomy' => 'categoría', 'limit' => 10 ) );
 $e = $r['entradas_del_termino'] ?? array();
 check( 501 === ( $e['term_id'] ?? 0 ) && 10 === count( $e['entradas'] ?? array() ) && true === ( $e['hay_mas'] ?? null ) && 2 === ( $e['siguiente']['page'] ?? 0 ), 'B1: con term, la categoría y sus 10 últimas entradas, con página siguiente: ' . json_encode( array_diff_key( $e, array( 'entradas' => 1 ) ), JSON_UNESCAPED_UNICODE ) );
 $first = $e['entradas'][0] ?? array();
-check( $news[14] === ( $first['post_id'] ?? 0 ) && 'Nota 14' === ( $first['titulo'] ?? '' ) && '14/11/2026' === ( $first['fecha'] ?? '' ) && 'publicada' === ( $first['estado'] ?? '' ) && 'https://sitio.test/wp-content/uploads/nota-14.jpg' === ( $first['imagen'] ?? '' ) && 'https://sitio.test/nota-14/' === ( $first['enlace'] ?? '' ), 'B1: cada entrada con id, título, fecha, estado, imagen principal y enlace, la más nueva primero: ' . json_encode( $first, JSON_UNESCAPED_UNICODE ) );
+check( $news[14] === ( $first['post_id'] ?? 0 ) && 'Nota 14' === ( $first['titulo'] ?? '' ) && '14/11/2026' === ( $first['fecha'] ?? '' ) && '/nota-14/' === ( $first['enlace'] ?? '' ), 'B1: cada entrada con id, título, fecha y enlace, la más nueva primero: ' . json_encode( $first, JSON_UNESCAPED_UNICODE ) );
 check( 'borrador' === ( $e['entradas'][1]['estado'] ?? '' ), 'B1: quien edita ve también los borradores, con su estado' );
-$r2 = $pt( array( 'action' => 'search', 'term_id' => 501, 'page' => 2 ) );
+$r2 = $pt( array( 'action' => 'search', 'term_id' => 501, 'page' => 2, 'limit' => 10 ) );
 $e2 = $r2['entradas_del_termino'] ?? array();
 check( 4 === count( $e2['entradas'] ?? array() ) && false === ( $e2['hay_mas'] ?? null ) && $news[1] === ( end( $e2['entradas'] )['post_id'] ?? 0 ), 'B1: con term_id y page 2, las que siguen (' . count( $e2['entradas'] ?? array() ) . ')' );
 $r3 = $pt( array( 'action' => 'search', 'term' => 'Liga Municipal', 'limit' => 2 ) );
@@ -346,6 +349,36 @@ $r5 = $pt( array( 'action' => 'search', 'post' => 'Nota 2', 'term' => 'Deporte L
 check( ! isset( $r5['entradas_del_termino'] ), 'B1: con una entrada pedida, search sigue como antes' );
 $def = Digitalisimo_AI_Post_Terms::definition();
 check( strlen( $def['description'] ) <= 2000 && false !== strpos( $def['description'], 'últimas entradas' ) && isset( $def['input_schema']['properties']['page'], $def['input_schema']['properties']['limit'] ), 'B1: la descripción lo dice y cabe (' . strlen( $def['description'] ) . ')' );
+
+// B3: la lista compacta.
+$r6 = $pt( array( 'action' => 'search', 'term_id' => 501 ) );
+$e6 = $r6['entradas_del_termino'] ?? array();
+check( 20 === ( $e6['por_pagina'] ?? 0 ) && 14 === count( $e6['entradas'] ?? array() ) && false === ( $e6['hay_mas'] ?? null ), 'B3: sin limit, hasta 20 por página: ' . json_encode( array_diff_key( $e6, array( 'entradas' => 1 ) ), JSON_UNESCAPED_UNICODE ) );
+check( array( 'post_id', 'titulo', 'fecha', 'enlace' ) === array_keys( $e6['entradas'][0] ?? array() ) && 'borrador' === ( $e6['entradas'][1]['estado'] ?? '' ), 'B3: cada una compacta (sin imagen, el estado sólo si no está publicada): ' . json_encode( array_slice( $e6['entradas'] ?? array(), 0, 2 ), JSON_UNESCAPED_UNICODE ) );
+check( 'https://sitio.test' === ( $e6['direccion_del_sitio'] ?? '' ), 'B3: la dirección del sitio va una vez, para armar los enlaces completos' );
+$GLOBALS['posts'][ $news[14] ]->post_excerpt = 'Resumen de la nota catorce.';
+$r7 = $pt( array( 'action' => 'search', 'term_id' => 501, 'include' => array( 'imagen', 'extracto' ) ) );
+$f7 = $r7['entradas_del_termino']['entradas'][0] ?? array();
+check( 'https://sitio.test/wp-content/uploads/nota-14.jpg' === ( $f7['imagen'] ?? '' ) && 'Resumen de la nota catorce.' === ( $f7['extracto'] ?? '' ), 'B3: la imagen y el extracto, sólo si se piden: ' . json_encode( $f7, JSON_UNESCAPED_UNICODE ) );
+// Una etiqueta con muchas notas de títulos largos, como las de un diario: 50 caben enteras en un resultado.
+$GLOBALS['terms'][504] = (object) array( 'term_id' => 504, 'name' => 'Destacadas', 'slug' => 'destacadas', 'taxonomy' => 'post_tag', 'parent' => 0, 'description' => '', 'count' => 0 );
+for ( $i = 1; $i <= 60; $i++ ) {
+	$title = sprintf( 'Nota %02d: el equipo local remonta en casa y se mete a la liguilla del torneo', $i ); // Como las de un diario: unos 75 caracteres.
+	$id    = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => $title, 'post_name' => sanitize_title( $title ), 'post_author' => 4, 'post_date' => sprintf( '2026-12-%02d %02d:%02d:00', 1 + intdiv( $i, 24 ), $i % 24, $i ) ) );
+	$GLOBALS['rel'][ $id ]['post_tag'] = array( 504 );
+	$GLOBALS['thumbs'][ $id ]          = sanitize_title( $title ) . '.jpg';
+}
+$sizes = array();
+foreach ( array( array( 'limit' => 50 ), array(), array( 'limit' => 50, 'include' => array( 'imagen' ) ) ) as $extra ) {
+	$res  = $pt( array( 'action' => 'search', 'term_id' => 504 ) + $extra );
+	$json = $T::as_data( 'digitalisimo-ia/post-terms', array( 'status' => 'ok', 'data' => $res ) );
+	$back = json_decode( $json, true );
+	$got  = count( $back['datos']['entradas_del_termino']['entradas'] ?? array() );
+	$sizes[] = $got . ' entradas: ' . strlen( $json ) . ' bytes';
+	check( ! isset( $back['recortado'] ) && $got === ( isset( $extra['include'] ) ? 20 : ( $extra['limit'] ?? 20 ) ) && strlen( $json ) <= $T::DATA_MAX, 'B3: la lista llega entera, sin recorte (' . end( $sizes ) . ', tope ' . $T::DATA_MAX . ')' );
+}
+echo 'B3: ' . implode( '; ', $sizes ) . "\n";
+check( false !== strpos( Digitalisimo_AI_Post_Terms::definition()['description'], 'include' ) && strlen( Digitalisimo_AI_Post_Terms::definition()['description'] ) <= 2000, 'B3: la descripción lo dice y cabe' );
 
 // B2: read-page-text con la dirección de un archivo, o de la API.
 $GLOBALS['user'] = 1;

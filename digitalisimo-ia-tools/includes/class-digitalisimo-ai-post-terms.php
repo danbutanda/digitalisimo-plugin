@@ -63,6 +63,12 @@ final class Digitalisimo_AI_Post_Terms {
 	const MAX_OBJECTS  = 2000;
 	/** Entradas por página, como mucho, al listar las de una categoría, etiqueta o autor (list_posts()). */
 	const LIST_MAX     = 50;
+	/** Las que salen sin pedir `limit`: con la lista compacta caben enteras en un resultado (conversación real del 2026-12-08). */
+	const LIST_DEFAULT = 20;
+	/** Como mucho, si además se pide la imagen o el extracto (más pesados). */
+	const LIST_RICH    = 20;
+	/** Lo que se puede pedir de más en cada entrada de la lista (`include`). */
+	const LIST_EXTRAS  = array( 'imagen', 'extracto' );
 	/** Número viejo => número nuevo de los términos recreados al deshacer (sin carga automática). */
 	const REMAP        = 'digitalisimo_ai_post_terms_remap';
 
@@ -84,7 +90,7 @@ final class Digitalisimo_AI_Post_Terms {
 		$names = array( 'type' => 'array', 'maxItems' => self::MAX_NAMES, 'items' => array( 'type' => 'string', 'maxLength' => 200 ) );
 		return array(
 			'label'               => 'Autor, categorías y etiquetas',
-			'description'         => 'Autor, categorías y etiquetas por nombre. De una entrada, página o producto (post: su título; o post_id): action update pone el autor (author: nombre, usuario o correo) y en terms agrega, quita o deja sólo esas categorías o etiquetas (taxonomy «categoría» o «etiqueta», mode add, remove o replace; las que faltan se crean). De la categoría o etiqueta en sí (term: su nombre; taxonomy; o term_id): edit_term cambia su nombre (new_name), su dirección sólo si la piden (new_slug), su descripción (description) o la categoría de arriba (parent; vacío = ninguna); merge_term la junta en otra (into): todas sus entradas pasan a la otra y ella se borra; delete_term la borra y sus entradas que no tienen otra quedan en «Sin categoría». search sólo busca: la entrada con su autor y clasificaciones; con term o term_id, la categoría o etiqueta y sus últimas entradas (id, título, fecha, estado, imagen y enlace; limit y page para ver más). undo deshace un cambio de esta herramienta (change_id, o el último de la persona); deshacer una fusión o un borrado la recrea completa con sus entradas. Todo cambio lo confirma la persona en pantalla. Si un nombre coincide con varios, no cambia nada y dice cuáles: pregunta cuál y vuelve a llamar con el usuario exacto, el post_id o el term_id que da search.',
+			'description'         => 'Autor, categorías y etiquetas por nombre. De una entrada, página o producto (post: su título; o post_id): action update pone el autor (author: nombre, usuario o correo) y en terms agrega, quita o deja sólo esas categorías o etiquetas (taxonomy «categoría» o «etiqueta», mode add, remove o replace; las que faltan se crean). De la categoría o etiqueta en sí (term: su nombre; taxonomy; o term_id): edit_term cambia su nombre (new_name), su dirección sólo si la piden (new_slug), su descripción (description) o la categoría de arriba (parent; vacío = ninguna); merge_term la junta en otra (into): todas sus entradas pasan a la otra y ella se borra; delete_term la borra y sus entradas que no tienen otra quedan en «Sin categoría». search sólo busca: la entrada con su autor y clasificaciones; con term o term_id, la categoría o etiqueta y sus últimas entradas, compactas (id, título, fecha y enlace corto: se completa con direccion_del_sitio; estado sólo si no está publicada), 20 por página (limit hasta 50; page para ver más); imagen y extracto sólo si los pides en include (hasta 20). undo deshace un cambio de esta herramienta (change_id, o el último de la persona); deshacer una fusión o un borrado la recrea completa con sus entradas. Todo cambio lo confirma la persona en pantalla. Si un nombre coincide con varios, no cambia nada y dice cuáles: pregunta cuál y vuelve a llamar con el usuario exacto, el post_id o el term_id que da search.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
@@ -119,7 +125,8 @@ final class Digitalisimo_AI_Post_Terms {
 					'parent'      => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'La categoría de arriba; vacío para que no tenga.' ),
 					'into'        => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'La categoría o etiqueta con la que se junta.' ),
 					'into_id'     => array( 'type' => 'integer', 'minimum' => 1 ),
-					'limit'       => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => self::LIST_MAX, 'description' => 'search con term: cuántas entradas (10 si no se dice).' ),
+					'limit'       => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => self::LIST_MAX, 'description' => 'search con term: cuántas entradas (20 si no se dice).' ),
+					'include'     => array( 'type' => 'array', 'maxItems' => 2, 'items' => array( 'type' => 'string', 'enum' => self::LIST_EXTRAS ), 'description' => 'search con term: imagen o extracto de cada entrada, sólo si los necesitas.' ),
 					'page'        => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'search con term: la página de entradas (1, 2…).' ),
 				),
 				'additionalProperties' => false,
@@ -1720,11 +1727,11 @@ final class Digitalisimo_AI_Post_Terms {
 			return array( 'nota_entradas' => $term->get_error_message() . ' Para ver sus entradas vuelve a llamar con el term_id de terminos.' );
 		}
 		$one = get_taxonomy( $term->taxonomy );
-		return array( 'entradas_del_termino' => array( 'term_id' => (int) $term->term_id, 'nombre' => (string) $term->name, 'clasificacion' => $one ? self::tax_word( $one ) : (string) $term->taxonomy ) + self::term_posts( $term, (int) ( $input['page'] ?? 1 ), (int) ( $input['limit'] ?? 10 ) ) );
+		return array( 'entradas_del_termino' => array( 'term_id' => (int) $term->term_id, 'nombre' => (string) $term->name, 'clasificacion' => $one ? self::tax_word( $one ) : (string) $term->taxonomy ) + self::term_posts( $term, (int) ( $input['page'] ?? 1 ), (int) ( $input['limit'] ?? self::LIST_DEFAULT ), null, (array) ( $input['include'] ?? array() ) ) );
 	}
 
 	/** Las entradas de un término (de los tipos de contenido públicos que lo usan), de la más nueva a la más vieja. */
-	public static function term_posts( $term, $page = 1, $per = 10, $statuses = null ) {
+	public static function term_posts( $term, $page = 1, $per = self::LIST_DEFAULT, $statuses = null, array $include = array() ) {
 		$tax   = get_taxonomy( $term->taxonomy );
 		$types = self::types( '' );
 		$types = is_object( $tax ) && ! empty( $tax->object_type ) ? array_values( array_intersect( (array) $tax->object_type, is_wp_error( $types ) ? array() : $types ) ) : $types;
@@ -1732,19 +1739,25 @@ final class Digitalisimo_AI_Post_Terms {
 			'post_type' => $types ? $types : array( 'post' ),
 			'tax_query' => array( array( 'taxonomy' => (string) $term->taxonomy, 'field' => 'term_id', 'terms' => array( (int) $term->term_id ), 'include_children' => true ) ), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query
 		);
-		return array( 'total' => (int) ( $term->count ?? 0 ) ) + self::list_posts( $query, $page, $per, $statuses );
+		return array( 'total' => (int) ( $term->count ?? 0 ) ) + self::list_posts( $query, $page, $per, $statuses, $include );
 	}
 
 	/**
-	 * Una página de entradas (`entradas`: post_id, titulo, fecha, estado, imagen principal y enlace), de la más nueva a
-	 * la más vieja, con `hay_mas` y la `pagina` siguiente. Lo que no está publicado sólo si la persona puede editarlo.
+	 * Una página de entradas, de la más nueva a la más vieja, con `hay_mas` y la `pagina` siguiente. Lo que no está
+	 * publicado sólo si la persona puede editarlo. Compacta (conversación real del 2026-12-08: diez con su imagen y su
+	 * dirección completas ya pasaban de 3 800 caracteres, llegaban recortadas y el modelo terminó pidiéndolas de 1 o 2):
+	 * post_id, titulo, fecha y enlace sin el dominio (`direccion_del_sitio` va una vez); `estado` sólo si no está
+	 * publicada; `imagen` y `extracto` sólo si se piden en `$include` (entonces, como mucho LIST_RICH).
 	 *
 	 * @param array      $query    Lo que filtra (tax_query, author, post_type).
 	 * @param array|null $statuses Estados (por defecto, todos los que se editan: STATUSES).
+	 * @param string[]   $include  imagen, extracto.
 	 */
-	public static function list_posts( array $query, $page = 1, $per = 10, $statuses = null ) {
-		$page  = max( 1, (int) $page );
-		$per   = max( 1, min( self::LIST_MAX, (int) $per ) );
+	public static function list_posts( array $query, $page = 1, $per = self::LIST_DEFAULT, $statuses = null, array $include = array() ) {
+		$include = array_values( array_intersect( self::LIST_EXTRAS, array_map( 'strval', $include ) ) );
+		$page    = max( 1, (int) $page );
+		$per     = max( 1, min( $include ? self::LIST_RICH : self::LIST_MAX, (int) $per ) );
+		$home    = rtrim( (string) home_url(), '/' );
 		$posts = get_posts(
 			$query + array(
 				'post_status'         => $statuses ? (array) $statuses : self::STATUSES,
@@ -1763,16 +1776,26 @@ final class Digitalisimo_AI_Post_Terms {
 			if ( ! is_object( $post ) || ( 'publish' !== $post->post_status && ! current_user_can( 'edit_post', (int) $post->ID ) ) ) {
 				continue;
 			}
-			$rows[] = array(
+			$link = (string) get_permalink( $post );
+			$row  = array(
 				'post_id' => (int) $post->ID,
-				'titulo'  => self::title( $post ),
+				'titulo'  => Digitalisimo_AI_Assistant_Tools::clip( self::title( $post ), 100 ),
 				'fecha'   => self::date( $post->post_date ?? '' ),
-				'estado'  => self::STATUS_WORDS[ $post->post_status ] ?? (string) $post->post_status,
-				'imagen'  => function_exists( 'get_the_post_thumbnail_url' ) ? (string) get_the_post_thumbnail_url( $post, 'medium' ) : '',
-				'enlace'  => (string) get_permalink( $post ),
+				'enlace'  => '' !== $home && 0 === strpos( $link, $home . '/' ) ? substr( $link, strlen( $home ) ) : $link,
 			);
+			if ( 'publish' !== $post->post_status ) {
+				$row['estado'] = self::STATUS_WORDS[ $post->post_status ] ?? (string) $post->post_status;
+			}
+			if ( in_array( 'imagen', $include, true ) ) {
+				$row['imagen'] = function_exists( 'get_the_post_thumbnail_url' ) ? (string) get_the_post_thumbnail_url( $post, 'medium' ) : '';
+			}
+			if ( in_array( 'extracto', $include, true ) ) {
+				$text            = '' !== trim( (string) ( $post->post_excerpt ?? '' ) ) ? (string) $post->post_excerpt : (string) ( $post->post_content ?? '' );
+				$row['extracto'] = Digitalisimo_AI_Assistant_Tools::clip( trim( (string) preg_replace( '/\s+/u', ' ', wp_strip_all_tags( (string) preg_replace( '/\[[^\]]*\]/', ' ', $text ) ) ) ), 200 );
+			}
+			$rows[] = $row;
 		}
-		$out = array( 'pagina' => $page, 'por_pagina' => $per, 'hay_mas' => count( $posts ) > $per, 'entradas' => $rows );
+		$out = array( 'pagina' => $page, 'por_pagina' => $per, 'hay_mas' => count( $posts ) > $per, 'direccion_del_sitio' => $home, 'entradas' => $rows );
 		if ( $out['hay_mas'] ) {
 			$out['siguiente'] = array( 'page' => $page + 1 );
 		}
