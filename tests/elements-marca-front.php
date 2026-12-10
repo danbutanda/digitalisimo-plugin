@@ -191,10 +191,17 @@ namespace {
 	Front_Layer::ensure_copies( $served );
 	clearstatcache();
 	check( '.dg-12{color:red}' === (string) file_get_contents( $copy ) && filemtime( $copy ) > Front_Layer::STALE, 'F4 la página siguiente rehace la copia vieja aunque el original no sea más nuevo que la copia anterior' );
+	// Una actualización del núcleo vacía la caché varias veces en la misma petición: la copia sigue (sólo se borra la
+	// marcada en una petición anterior).
+	Front_Layer::clear_copies();
 	Front_Layer::clear_copies();
 	Front_Layer::clear_copies();
 	clearstatcache();
-	check( ! is_file( $copy ), 'F4 la copia que sigue vieja desde el vaciado anterior se borra' );
+	check( is_file( $copy ) && '.dg-12{color:red}' === (string) file_get_contents( $copy ), 'F4 varios vaciados en la misma petición no borran la copia (sigue sirviendo, marcada vieja)' );
+	Front_Layer::reset_request();
+	Front_Layer::clear_copies();
+	clearstatcache();
+	check( ! is_file( $copy ), 'F4 la copia que sigue vieja desde el vaciado de una petición anterior se borra' );
 
 	// F5 -----------------------------------------------------------------------------------------------------------------
 	$frag = Front_Layer::cart_fragments( array( 'div.widget_shopping_cart_content' => '<div class="elementor-menu-cart__products">x</div>' ) );

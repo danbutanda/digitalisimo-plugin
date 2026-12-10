@@ -24,6 +24,9 @@ final class Front_Layer {
 	/** Fecha con que se marca vieja una copia del CSS generado al vaciar la caché del constructor. */
 	const STALE = 1;
 
+	/** @var array<string,true> copias marcadas viejas en esta petición (no se borran hasta otra petición). */
+	private static $marked = array();
+
 	const FRAGMENT_ROUTES = array( '#^/elementor-pro/v1/(refresh-loop|refresh-search|collection-loop/loop-preview)#', '#^/digitalisimo-elements/v1/woo/(quick-view|wishlist)#' );
 
 	public static function init(): void {
@@ -217,8 +220,9 @@ final class Front_Layer {
 	 * I-6): la página que se acaba de generar, o una guardada en una caché de página, las pide justo después (la
 	 * transición de los ajustes del front vacía la caché desde wp-cron, que lanza esa misma visita). Se marcan viejas
 	 * (fecha `STALE`), así la página siguiente las rehace aunque el original nuevo sea del mismo segundo, y mientras
-	 * tanto sirven el CSS de antes en vez de un 404. Las que siguen viejas desde el vaciado anterior (ninguna página las
-	 * volvió a pedir) se borran.
+	 * tanto sirven el CSS de antes en vez de un 404. Las que siguen viejas desde el vaciado de una petición anterior
+	 * (ninguna página las volvió a pedir) se borran; las marcadas en esta misma petición no, porque una actualización del
+	 * núcleo vacía la caché varias veces seguidas.
 	 */
 	public static function clear_copies(): void {
 		if ( ! function_exists( 'wp_get_upload_dir' ) ) {
@@ -230,13 +234,19 @@ final class Front_Layer {
 			if ( ! is_file( $file ) || is_link( $file ) ) {
 				continue;
 			}
-			if ( filemtime( $file ) <= self::STALE ) {
+			if ( filemtime( $file ) <= self::STALE && ! isset( self::$marked[ $file ] ) ) {
 				@unlink( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 			} else {
 				@touch( $file, self::STALE ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				self::$marked[ $file ] = true;
 			}
 		}
 		clearstatcache();
+	}
+
+	/** Olvida las copias marcadas en esta petición (pruebas: simula una petición nueva). */
+	public static function reset_request(): void {
+		self::$marked = array();
 	}
 
 	/** Un fragmento HTML suelto (AJAX propio). */
