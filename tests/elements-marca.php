@@ -532,6 +532,101 @@ JS;
 	check( false !== strpos( $html, 'http://ensayo.test/wp-json/digitalisimo/mcp' ) && false !== strpos( $html, 'digitalisimo-marca-legacy' ) && false !== strpos( $html, '2027-01-31' ), 'M6 muestra el MCP nuevo y cuándo se usó el viejo', $html );
 	check( false !== strpos( $html, 'action" value="digitalisimo_elements_marca_save"' ) && false !== strpos( $html, '_wpnonce' ), 'M6 formulario propio con acción y nonce' );
 
+	// M7 -----------------------------------------------------------------------------------------------------------------
+	// Índice REST siempre limpio con el núcleo incluido (fase 1 de «eliminar todo rastro», 2026-12-09): `/wp-json/` no
+	// lista los espacios `elementor*` aunque la marca propia esté apagada, y `/wp-json/elementor/v1` (el índice de un
+	// espacio) no lista sus rutas a quien no puede editar. Las rutas siguen respondiendo a quien las llama directo.
+	if ( ! class_exists( 'WP_REST_Response', false ) ) {
+		class WP_REST_Response {
+			public $data;
+			public function __construct( $data = null ) {
+				$this->data = $data;
+			}
+			public function get_data() {
+				return $this->data;
+			}
+			public function set_data( $d ) {
+				$this->data = $d;
+			}
+		}
+	}
+	if ( ! class_exists( 'WP_REST_Request', false ) ) {
+		class WP_REST_Request {
+			private $p;
+			public function __construct( $m = 'GET', $route = '' ) {
+				$this->p = array( 'namespace' => trim( (string) $route, '/' ) );
+			}
+			public function get_param( $k ) {
+				return $this->p[ $k ] ?? null;
+			}
+			public function get_route() {
+				return '/' . $this->p['namespace'];
+			}
+		}
+	}
+	if ( ! class_exists( 'WP_Error', false ) ) {
+		class WP_Error {
+			public $code;
+			public $data;
+			public function __construct( $code = '', $message = '', $data = '' ) {
+				$this->code = $code;
+				$this->data = $data;
+			}
+		}
+	}
+	$GLOBALS['can_edit'] = false;
+	function current_user_can( $cap ) {
+		return 'edit_posts' === $cap && $GLOBALS['can_edit'];
+	}
+	function __( $t ) {
+		return $t;
+	}
+	$GLOBALS['wp_filter'] = array();
+	$GLOBALS['options']   = array();
+	Toggle::reset();
+	\Digitalisimo\Elements\Marca\Rest_Index::init();
+	$mk_index = static function () {
+		return new WP_REST_Response(
+			array(
+				'namespaces' => array( 'wp/v2', 'elementor/v1', 'elementor-pro/v1', 'elementor-one/v1', 'elementor_preview_link_v1', 'digitalisimo' ),
+				'routes'     => array(
+					'/'                        => array( 'namespace' => '' ),
+					'/elementor/v1'            => array( 'namespace' => 'elementor/v1' ),
+					'/elementor/v1/globals'    => array( 'namespace' => 'elementor/v1' ),
+					'/elementor-pro/v1/x'      => array( 'namespace' => 'elementor-pro/v1' ),
+					'/digitalisimo/mcp'        => array( 'namespace' => 'digitalisimo' ),
+					'/wp/v2/elementor_library' => array( 'namespace' => 'wp/v2' ),
+				),
+			)
+		);
+	};
+	check( ! Toggle::active(), 'M7 (premisa) la marca propia está apagada' );
+	$idx = apply_filters( 'rest_index', $mk_index() )->get_data();
+	$ij  = json_encode( array( $idx['namespaces'], array_keys( $idx['routes'] ) ) );
+	check( array( 'wp/v2', 'digitalisimo' ) === $idx['namespaces'] && ! isset( $idx['routes']['/elementor/v1/globals'] ) && ! isset( $idx['routes']['/elementor-pro/v1/x'] ) && isset( $idx['routes']['/digitalisimo/mcp'] ), 'M7 con el núcleo incluido y la marca apagada, /wp-json/ no lista ningún espacio ni ruta elementor*', $ij );
+	check( ! isset( $idx['routes']['/wp/v2/elementor_library'] ) && false === stripos( $ij, 'elementor' ) && isset( $idx['routes']['/'] ), 'M7 tampoco una ruta de otro espacio con el nombre (wp/v2/elementor_library); el resto sigue', $ij );
+	Digitalisimo_Elements_Core::$bundled = false;
+	$orig = apply_filters( 'rest_index', $mk_index() )->get_data();
+	check( in_array( 'elementor/v1', $orig['namespaces'], true ) && isset( $orig['routes']['/elementor/v1/globals'] ), 'M7 con el Elementor original instalado aparte, el índice no se toca', $orig['namespaces'] );
+	Digitalisimo_Elements_Core::$bundled = true;
+	// El índice de un espacio (`GET /wp-json/elementor/v1`, rest_namespace_index).
+	$ns_out = apply_filters( 'rest_namespace_index', new WP_REST_Response( array( 'namespace' => 'elementor/v1', 'routes' => array( '/elementor/v1/globals' => array() ) ) ), new WP_REST_Request( 'GET', '/elementor/v1' ) );
+	check( $ns_out instanceof WP_Error && 'rest_no_route' === $ns_out->code && 404 === ( $ns_out->data['status'] ?? 0 ), 'M7 sin sesión, /wp-json/elementor/v1 responde 404 como una ruta que no existe (no lista sus rutas)', $ns_out );
+	$ns_pro = apply_filters( 'rest_namespace_index', new WP_REST_Response( array( 'namespace' => 'elementor-pro/v1' ) ), new WP_REST_Request( 'GET', '/elementor-pro/v1' ) );
+	check( $ns_pro instanceof WP_Error, 'M7 lo mismo con elementor-pro/v1', $ns_pro );
+	$ns_wp = apply_filters( 'rest_namespace_index', new WP_REST_Response( array( 'namespace' => 'wp/v2' ) ), new WP_REST_Request( 'GET', '/wp/v2' ) );
+	check( $ns_wp instanceof WP_REST_Response, 'M7 el índice de wp/v2 no cambia', $ns_wp );
+	$GLOBALS['can_edit'] = true;
+	$ns_in = apply_filters( 'rest_namespace_index', new WP_REST_Response( array( 'namespace' => 'elementor/v1' ) ), new WP_REST_Request( 'GET', '/elementor/v1' ) );
+	check( $ns_in instanceof WP_REST_Response, 'M7 quien puede editar (el editor) sigue viendo el índice del espacio', $ns_in );
+	$GLOBALS['can_edit'] = false;
+	Digitalisimo_Elements_Core::$bundled = false;
+	$ns_orig = apply_filters( 'rest_namespace_index', new WP_REST_Response( array( 'namespace' => 'elementor/v1' ) ), new WP_REST_Request( 'GET', '/elementor/v1' ) );
+	check( $ns_orig instanceof WP_REST_Response, 'M7 con el Elementor original, su índice no se toca', $ns_orig );
+	Digitalisimo_Elements_Core::$bundled = true;
+	// Las rutas no se quitan del servidor: Rest_Index no se engancha a rest_endpoints ni a rest_pre_dispatch.
+	check( empty( $GLOBALS['wp_filter']['rest_endpoints'] ) && empty( $GLOBALS['wp_filter']['rest_pre_dispatch'] ), 'M7 las rutas siguen registradas y respondiendo a quien las llama directo (sólo se ocultan los índices)' );
+
 	array_map( 'unlink', glob( WP_PLUGIN_DIR . '/*/*.php' ) );
 	array_map( 'rmdir', glob( WP_PLUGIN_DIR . '/*' ) );
 	@rmdir( WP_PLUGIN_DIR );
