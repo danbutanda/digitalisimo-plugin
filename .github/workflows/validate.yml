@@ -716,6 +716,8 @@ jobs:
           # El JS transformado y lo que el servidor transforma al vuelo dan lo mismo (D-12), y el vocabulario del editor está al día.
           node tests/elements-marca-paridad.mjs
           node tests/elements-marca-vocabulario.mjs
+          # Las direcciones del proveedor se neutralizan al empaquetar (fase 3, decisión del dueño del 2026-12-09).
+          node tests/elements-marca-proveedor.mjs
           # La auditoría de cero rastro completa falla hasta la fase 2 (se corre a mano con el ZIP y el Playground); aquí, sus excepciones internas justificadas.
           node tests/brand-zero-trace.mjs --solo-sitio
           # Cero rastro en todos los plugins y el tema (pedido del dueño del 2026-12-03): auditoría común de lo servible
