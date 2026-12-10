@@ -154,11 +154,13 @@ final class Toggle {
 		if ( ! self::bundled() ) {
 			return array( 'state' => 'unavailable', 'reason' => 'El plugin Elementor original está activo (o el núcleo incluido no cargó): manda su propia marca.', 'addons' => array() );
 		}
-		// Con el paquete transformado, el JS del editor ya va renombrado: la marca propia sólo se enciende cuando la capa del
-		// escritorio y del editor (D-12) esté validada en Playground; hasta entonces lo habilita sólo el filtro, para
-		// probarla. Apagada, el sitio usa los originales desplegados y funciona como siempre.
-		if ( class_exists( Package::class ) && Package::transformed() && ! apply_filters( 'digitalisimo_elements_marca_editor_ready', false ) ) {
-			return array( 'state' => 'unavailable', 'reason' => 'La marca propia en el escritorio y el editor todavía se está validando: llega en una próxima versión.', 'addons' => array() );
+		// Con el paquete transformado, el JS del editor ya va renombrado. La capa del escritorio y del editor (D-12) quedó
+		// validada en Playground en la fase 3 (2026-12-09: abrir, editar, guardar y publicar, sin errores): en la versión B
+		// se enciende sólo sitio por sitio, con DIGITALISIMO_ELEMENTS_MARCA en 'on' en wp-config.php (decisión de
+		// DIGITALÍSIMO); la opción del panel sola no la enciende hasta la versión C. El filtro sigue sirviendo para pruebas.
+		// Apagada, el sitio usa los originales desplegados y funciona como siempre.
+		if ( class_exists( Package::class ) && Package::transformed() && ! apply_filters( 'digitalisimo_elements_marca_editor_ready', 'on' === self::constant_mode() ) ) {
+			return array( 'state' => 'unavailable', 'reason' => 'En esta versión la marca propia sólo la enciende DIGITALÍSIMO, sitio por sitio, desde wp-config.php.', 'addons' => array() );
 		}
 		$values = self::values();
 		$addons = $cached ? Addons::cached() : Addons::detect( $fresh );

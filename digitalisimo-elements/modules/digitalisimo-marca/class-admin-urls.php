@@ -181,6 +181,12 @@ final class Admin_Urls {
 					$value = 'digitalisimo_' . substr( $value, 10 );
 				} elseif ( isset( $types[ $value ] ) ) {
 					$value = $types[ $value ];
+				} elseif ( 'return_to' === $m[2] && false !== stripos( $value, 'elementor' ) ) {
+					// La dirección de vuelta de la App (`return_to=/wp-admin/edit.php?post_type=elementor_library`), cruda o
+					// codificada: con sus alias, como cualquier otra.
+					$encoded = false !== strpos( $value, '%' );
+					$inner   = self::url_out( $encoded ? rawurldecode( $value ) : $value );
+					$value   = $encoded ? rawurlencode( $inner ) : $inner;
 				}
 				return $m[1] . $key . '=' . $value;
 			},
@@ -221,7 +227,7 @@ final class Admin_Urls {
 		return '(function(d){if(!window.URL||!window.history){return;}var T=d.types||{},P=d.page,A=d.action;'
 			. 'function out(u){if(typeof u!=="string"||u.toLowerCase().indexOf("elementor")<0){return u;}var x;try{x=new URL(u,location.href);}catch(e){return u;}'
 			. 'if(x.origin!==location.origin||!/\\.php$/.test(x.pathname)){return u;}var post=/\\/post\\.php$/.test(x.pathname),q=new URLSearchParams(),c=false;'
-			. 'x.searchParams.forEach(function(v,k){var nk=T[k]||k,nv=v;if(k==="page"&&v.indexOf("elementor")===0){nv=P+v.slice(9);}else if(k==="action"&&v==="elementor"&&post){nv=A;}else if(T[v]){nv=T[v];}if(nk!==k||nv!==v){c=true;}q.append(nk,nv);});'
+			. 'x.searchParams.forEach(function(v,k){var nk=T[k]||k,nv=v;if(k==="page"&&v.indexOf("elementor")===0){nv=P+v.slice(9);}else if(k==="action"&&v==="elementor"&&post){nv=A;}else if(T[v]){nv=T[v];}else if(k==="return_to"){var r=out(v);nv=r!==v&&v.charAt(0)==="/"&&r.indexOf(location.origin)===0?r.slice(location.origin.length):r;}if(nk!==k||nv!==v){c=true;}q.append(nk,nv);});'
 			. 'if(!c){return u;}x.search=q.toString();return x.href;}'
 			. 'function fix(el){if(!el||el.nodeType!==1){return;}var list=el.matches&&el.matches("a[href],form")?[el]:[];if(el.querySelectorAll){list=list.concat([].slice.call(el.querySelectorAll("a[href],form")));}'
 			. 'list.forEach(function(n){if(n.tagName==="A"){var h=n.getAttribute("href"),o=out(h);if(o!==h){n.setAttribute("href",o);}return;}'

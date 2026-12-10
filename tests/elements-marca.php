@@ -408,6 +408,9 @@ namespace {
 	Digitalisimo_Elements_Core::$bundled = true;
 	$u = 'http://ensayo.test/wp-admin/edit.php?post_type=elementor_library&elementor_library_type=popup#x';
 	check( 'http://ensayo.test/wp-admin/edit.php?post_type=digitalisimo_library&digitalisimo_library_type=popup#x' === Admin_Urls::url_out( $u ), 'M4 url_out con alias', Admin_Urls::url_out( $u ) );
+	$rt  = Admin_Urls::url_out( 'http://ensayo.test/wp-admin/admin.php?page=elementor-app&ver=4&return_to=/wp-admin/edit.php?post_type=elementor_library&tabs_group=library#/site-editor' );
+	$rt2 = Admin_Urls::url_out( 'admin.php?page=elementor-app&return_to=%2Fwp-admin%2Fadmin.php%3Fpage%3Delementor-settings' );
+	check( 'http://ensayo.test/wp-admin/admin.php?page=digitalisimo-motor-app&ver=4&return_to=/wp-admin/edit.php?post_type=digitalisimo_library&tabs_group=library#/site-editor' === $rt && 'admin.php?page=digitalisimo-motor-app&return_to=' . rawurlencode( '/wp-admin/admin.php?page=digitalisimo-motor-settings' ) === $rt2, 'M4 (fase 3) la dirección de vuelta de la App (return_to), cruda o codificada, también con alias', array( $rt, $rt2 ) );
 	check( 'post.php?post=3&action=digitalisimo' === Admin_Urls::url_out( 'post.php?post=3&action=elementor' ) && 'admin.php?page=digitalisimo-motor-app#/site-editor' === Admin_Urls::url_out( 'admin.php?page=elementor-app#/site-editor' ), 'M4 url_out del editor y de la App' );
 	// M-1 de la revisión: el wp-admin de OTRO dominio no tiene nuestros alias.
 	foreach ( array( 'https://otro.test/wp-admin/post.php?post=1&action=elementor', '//otro.test/wp-admin/admin.php?page=elementor', 'http://ensayo.test:8080/wp-admin/admin.php?page=elementor' ) as $other ) {
