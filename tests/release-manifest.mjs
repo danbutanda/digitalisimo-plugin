@@ -153,6 +153,40 @@ try {
       check(pattern && !new RegExp(pattern.slice(1, -1)).test('digitalisimo-elements-installer.zip') && new RegExp(pattern.slice(1, -1)).test('digitalisimo-elements-4.3.0.185.zip'), `La expresión de assets de ${script} no toma el instalador (${pattern}).`);
     }
   }
+  // (g) Versión B de Elements (docs/MARCA_PROPIA.md, «Versión B»): digitalisimo-elements-b-<versión>.zip va en
+  // `plugins.digitalisimo-elements.b`; la entrada principal sigue siendo el ZIP de siempre (la única que leen los
+  // actualizadores anteriores). Con otra versión que la de Elements, o dos, el índice no se escribe; verify-release la
+  // acepta aparte (misma versión, paquete transformado) y sin ella todo sigue igual.
+  {
+    const elements = version('digitalisimo-elements', 'pro-elements.php');
+    const bsrc = join(work, 'b-src');
+    for (const [file, body] of [['pro-elements.php', `<?php\n/**\n * Plugin Name: digitalisimo-elements\n * Version: ${elements}\n */\n`], ['marca/indice.php', '<?php return array();\n'], ['motor/elementor.php', '<?php\n']]) {
+      mkdirSync(dirname(join(bsrc, 'digitalisimo-elements', file)), { recursive: true });
+      writeFileSync(join(bsrc, 'digitalisimo-elements', file), body);
+    }
+    execFileSync('zip', ['-qr', join(work, 'b.zip'), 'digitalisimo-elements'], { cwd: bsrc });
+    const bName = `digitalisimo-elements-b-${elements}.zip`;
+    const directory = packages('con-b', all, [[bName, join(work, 'b.zip')]]);
+    const run = manifest(directory);
+    check(0 === run.status, `El índice se genera con la versión B: ${run.stderr}`);
+    const written = JSON.parse(readFileSync(index(directory), 'utf8'));
+    const entry = written.plugins['digitalisimo-elements'];
+    check(entry.version === elements && entry.file === `digitalisimo-elements-${elements}.zip` && entry.url.endsWith(`/digitalisimo-elements-${elements}.zip`), 'Con la versión B, la entrada principal de Elements sigue siendo el ZIP de siempre.');
+    check(entry.b && entry.b.version === elements && entry.b.file === bName && entry.b.url === `https://github.com/${REPOSITORY}/releases/download/${TAG}/${bName}` && 9 === Object.keys(written.plugins).length, 'La versión B va en plugins.digitalisimo-elements.b, con su enlace de la Release.');
+    const other = manifest(packages('b-otra-version', all, [['digitalisimo-elements-b-0.0.1.zip', join(work, 'b.zip')]]));
+    check(0 !== other.status && /no es la del ZIP de siempre/.test(other.stderr), 'Una versión B con otra versión que la de Elements detiene el índice.');
+    const two = manifest(packages('b-dos', all, [[bName, join(work, 'b.zip')], ['digitalisimo-elements-b-9.9.9.zip', join(work, 'b.zip')]]));
+    check(0 !== two.status && /Dos ZIP de la versión B/.test(two.stderr), 'Dos ZIP de la versión B detienen el índice.');
+    const verifyB = (dir) => node([join(ROOT, 'scripts/verify-release.mjs')], { DIGITALISIMO_PACKAGE_DIR: dir });
+    const okB = verifyB(packages('verificar-con-b', all, [[bName, join(work, 'b.zip')]]));
+    check(0 === okB.status && new RegExp(`Versión B de Elements: ${bName.replace(/\./g, '\\.')}`).test(okB.stdout), `verify-release acepta la versión B aparte del ZIP de siempre: ${okB.stderr}`);
+    const badB = verifyB(packages('verificar-b-otra', all, [['digitalisimo-elements-b-0.0.1.zip', join(work, 'b.zip')]]));
+    check(0 !== badB.status && /no es de la versión de Elements/.test(badB.stderr), 'verify-release rechaza una versión B de otra versión.');
+    const plain = join(work, 'b-plain.zip');
+    copyFileSync(zips.get('digitalisimo-elements'), plain);
+    const notB = verifyB(packages('verificar-b-normal', all, [[bName, plain]]));
+    check(0 !== notB.status && /debe contener digitalisimo-elements\/marca\/indice\.php/.test(notB.stderr), 'verify-release rechaza como versión B un ZIP que no es el transformado.');
+  }
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

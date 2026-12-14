@@ -14,7 +14,19 @@ const THEMES = ['digitalisimo-theme'];
 const plugins = {}, themes = {};
 // El instalador de Elements viaja en la misma carpeta y en la Release, pero no es un paquete versionado: fuera del índice.
 const INSTALLER = 'digitalisimo-elements-installer.zip';
+// Versión B de Elements (docs/MARCA_PROPIA.md, «Versión B»): el paquete transformado viaja como
+// digitalisimo-elements-b-<versión>.zip y va en `plugins.digitalisimo-elements.b`. La entrada principal sigue siendo el ZIP
+// de siempre: es la única que leen los actualizadores anteriores a 4.3.0.233, y uno sin el arreglo del cambio de carpeta
+// (hasta 4.3.0.231) que instalara la B terminaría en error crítico. Sólo los actualizadores nuevos leen `b`.
+const B_PACKAGE = /^digitalisimo-elements-b-(\d+(?:\.\d+)+)\.zip$/;
+let elementsB = null;
 for (const file of readdirSync(directory).filter((name) => name.endsWith('.zip') && name !== INSTALLER).sort()) {
+  const b = file.match(B_PACKAGE);
+  if (b) {
+    if (elementsB) throw new Error(`Dos ZIP de la versión B de Elements: ${elementsB.file} y ${file}`);
+    elementsB = { version: b[1], file, url: `https://github.com/${repository}/releases/download/${tag}/${file}` };
+    continue;
+  }
   const match = file.match(/^(digitalisimo-[a-z]+(?:-[a-z]+)*)-(\d+(?:\.\d+)+)\.zip$/);
   if (!match) throw new Error(`Nombre de paquete inesperado: ${file}`);
   const [, slug, version] = match;
@@ -34,7 +46,11 @@ for (const file of readdirSync(directory).filter((name) => name.endsWith('.zip')
 }
 const missing = [...PLUGINS.filter((slug) => !plugins[slug]), ...THEMES.filter((slug) => !themes[slug])];
 if (missing.length) throw new Error(`Faltan paquetes en la Release: ${missing.join(', ')}`);
+if (elementsB) {
+  if (elementsB.version !== plugins['digitalisimo-elements'].version) throw new Error(`La versión B de Elements (${elementsB.version}) no es la del ZIP de siempre (${plugins['digitalisimo-elements'].version})`);
+  plugins['digitalisimo-elements'].b = elementsB;
+}
 const manifest = { tag, release_url: `https://github.com/${repository}/releases/tag/${tag}`, generated: new Date().toISOString(), plugins, themes };
 writeFileSync(join(directory, 'digitalisimo-plugins.json'), JSON.stringify(manifest, null, 2) + '\n');
 const list = (group) => Object.entries(group).map(([slug, { version }]) => `${slug} ${version}`).join(', ');
-console.log(`Índice de ${tag}: plugins ${list(plugins)}; tema ${list(themes)}`);
+console.log(`Índice de ${tag}: plugins ${list(plugins)}; tema ${list(themes)}; versión B de Elements: ${elementsB ? elementsB.file : 'no'}`);

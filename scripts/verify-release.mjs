@@ -45,7 +45,9 @@ for (const [directory, mainFile, slug, folder] of modules) {
 const selected = process.argv.filter((argument) => argument.startsWith('digitalisimo-'));
 for (const slug of selected) if (!expected.has(slug)) throw new Error(`Módulo desconocido: ${slug}`);
 const selectedVersions = selected.length ? [...new Set(selected)].map((slug) => [slug, expected.get(slug)]) : [...expected];
-const actual = readdirSync(packageDir).filter((file) => file.endsWith('.zip') && file !== INSTALLER).sort();
+// Versión B de Elements (docs/MARCA_PROPIA.md, «Versión B»): opcional, aparte del ZIP de siempre y con su misma versión.
+const B_ZIP = /^digitalisimo-elements-b-(\d+(?:\.\d+)+)\.zip$/;
+const actual = readdirSync(packageDir).filter((file) => file.endsWith('.zip') && file !== INSTALLER && !B_ZIP.test(file)).sort();
 const wanted = selectedVersions.map(([slug, version]) => `${slug}-${version}.zip`).sort();
 if (actual.length !== wanted.length || actual.some((file, index) => file !== wanted[index])) {
   throw new Error(`La entrega exige exactamente estos ZIPs: ${wanted.join(', ')}. Encontrados: ${actual.join(', ')}`);
@@ -60,12 +62,32 @@ for (const [slug, version] of selectedVersions) {
   // de «documentos_que_quedan» de tests/brand-zero-trace.json (rutas o globs: `*` no cruza carpetas, `**` sí). Desde el
   // 2026-12-09 también el núcleo incluido de Elements (elementor/) y, desde la versión B (2026-12-14), su carpeta en el
   // paquete transformado (motor/).
+  servableDocs(slug, folder, entries, `${slug}-${version}.zip`);
+}
+console.log(`Paquetes completos: ${wanted.join(', ')}`);
+
+const bZips = readdirSync(packageDir).filter((file) => B_ZIP.test(file));
+if (bZips.length > 1) throw new Error(`Hay más de un ZIP de la versión B de Elements: ${bZips.join(', ')}`);
+if (bZips.length) {
+  const [name] = bZips;
+  const elements = expected.get('digitalisimo-elements');
+  if (name.match(B_ZIP)[1] !== elements) throw new Error(`${name} no es de la versión de Elements del repositorio (${elements})`);
+  const entries = execFileSync('unzip', ['-Z1', join(packageDir, name)], { encoding: 'utf8' }).split('\n').filter(Boolean);
+  for (const required of [installed.get('digitalisimo-elements'), 'digitalisimo-elements/marca/indice.php', 'digitalisimo-elements/motor/elementor.php']) {
+    if (!entries.includes(required)) throw new Error(`${name} debe contener ${required}: es el paquete transformado`);
+  }
+  const strays = entries.filter((entry) => !entry.startsWith('digitalisimo-elements/') || entry.startsWith('digitalisimo-elements/elementor/'));
+  if (strays.length) throw new Error(`${name} tiene archivos fuera de digitalisimo-elements/ o en elementor/: ${strays.slice(0, 5).join(', ')}`);
+  servableDocs('digitalisimo-elements', 'digitalisimo-elements', entries, name);
+  console.log(`Versión B de Elements: ${name}`);
+}
+
+function servableDocs(slug, folder, entries, name) {
   const directory = modules.find((m) => m[2] === slug)[0];
   const keep = keepDocs.filter((path) => path.startsWith(`${directory}/`)).map((path) => globRe(folder + path.slice(directory.length)));
   const docs = entries.filter((entry) => /\.(md|markdown|txt)$/i.test(entry) && !keep.some((re) => re.test(entry)));
-  if (docs.length) throw new Error(`${slug}-${version}.zip deja documentos servibles por URL: ${docs.slice(0, 5).join(', ')}`);
+  if (docs.length) throw new Error(`${name} deja documentos servibles por URL: ${docs.slice(0, 5).join(', ')}`);
 }
-console.log(`Paquetes completos: ${wanted.join(', ')}`);
 
 const installerPath = join(packageDir, INSTALLER);
 if (process.argv.includes('--installer') && !existsSync(installerPath)) throw new Error(`Falta ${INSTALLER}: la Release lleva el instalador de Elements (enlace permanente)`);

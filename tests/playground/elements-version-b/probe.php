@@ -11,6 +11,8 @@
  *   POST forzar-php / soltar        simula originales sin desplegar (P-1: salen por admin-ajax) y lo deshace
  *   POST kit                        otra página del kit de ventas con el paquete instalado
  *   GET  meta/<id>                  `_elementor_data`, estado y plantilla de página de una entrada
+ *   POST programar                  la actualización automática de WordPress vence ya (la corre wp-cron.php)
+ * El índice de la Release y sus ZIP se sirven desde /digi-zips (el actualizador real de Elements decide qué instalar).
  */
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -20,6 +22,23 @@ add_filter( 'pre_wp_mail', '__return_true' );
 add_filter(
 	'pre_http_request',
 	static function ( $pre, $args, $url ) {
+		// La Release de GitHub, servida desde /digi-zips: el índice (digitalisimo-plugins.json, con la entrada principal y la
+		// versión B) y los ZIP por su nombre de asset, para que el actualizador real de Elements decida qué instalar.
+		if ( preg_match( '#^https://github\.com/danbutanda/digitalisimo-plugin/releases/(?:latest/download|download/[A-Za-z0-9._-]+)/([a-z0-9.-]+\.(?:json|zip))$#', (string) $url, $m ) && is_file( '/digi-zips/' . $m[1] ) ) {
+			$file = '/digi-zips/' . $m[1];
+			$GLOBALS['digi_vb_github'][] = $m[1];
+			@file_put_contents( '/digi-probe/github.log', gmdate( 'H:i:s' ) . ' ' . $m[1] . "\n", FILE_APPEND ); // phpcs:ignore
+			if ( ! empty( $args['stream'] ) && ! empty( $args['filename'] ) ) {
+				copy( $file, $args['filename'] );
+			}
+			return array(
+				'headers'  => array( 'content-type' => 'json' === pathinfo( $file, PATHINFO_EXTENSION ) ? 'application/json' : 'application/zip' ),
+				'body'     => ! empty( $args['stream'] ) ? '' : (string) file_get_contents( $file ),
+				'response' => array( 'code' => 200, 'message' => 'OK' ),
+				'cookies'  => array(),
+				'filename' => ! empty( $args['stream'] ) ? $args['filename'] : null,
+			);
+		}
 		$host = wp_parse_url( (string) $url, PHP_URL_HOST );
 		if ( $host && ! in_array( $host, array( '127.0.0.1', 'localhost', wp_parse_url( home_url(), PHP_URL_HOST ) ), true ) ) {
 			return new WP_Error( 'digi_vb_offline', 'Sin red en el ensayo.' );
@@ -45,6 +64,30 @@ add_filter(
 	},
 	10,
 	3
+);
+// Ensayo de lo que el núcleo incluye por ruta tras el cambio de carpeta (bridge_moved_core()): con /digi-probe/stress-widgets,
+// al terminar una actualización se preparan los widgets y los elementos del núcleo (include/require de ELEMENTOR_PATH),
+// como haría otro plugin. «sin-puente» quita antes el enlace, para ver qué pasaba sin él. Lo anota en stress.log.
+add_action(
+	'upgrader_process_complete',
+	static function ( $upgrader = null, $extra = array() ) {
+		$mode = is_file( '/digi-probe/stress-widgets' ) ? trim( (string) file_get_contents( '/digi-probe/stress-widgets' ) ) : '';
+		if ( '' === $mode || ! class_exists( '\Elementor\Plugin', false ) || ! isset( \Elementor\Plugin::$instance->widgets_manager ) ) {
+			return;
+		}
+		$log = static function ( $line ) {
+			@file_put_contents( '/digi-probe/stress.log', gmdate( 'H:i:s' ) . ' ' . ( defined( 'WP_CLI' ) && WP_CLI ? 'cli' : ( wp_doing_cron() ? 'cron' : 'web' ) ) . ' ' . $line . "\n", FILE_APPEND ); // phpcs:ignore
+		};
+		if ( 'sin-puente' === $mode && method_exists( 'Digitalisimo_Elements_Core', 'unbridge_moved_core' ) ) {
+			Digitalisimo_Elements_Core::unbridge_moved_core();
+		}
+		$log( 'empieza ' . $mode . ' · ELEMENTOR_PATH ' . ( is_readable( ELEMENTOR_PATH . 'elementor.php' ) ? 'existe' : 'no existe' ) . ( is_link( rtrim( ELEMENTOR_PATH, '/' ) ) ? ' (enlace)' : '' ) );
+		$widgets  = count( (array) \Elementor\Plugin::$instance->widgets_manager->get_widget_types() );
+		$elements = count( (array) \Elementor\Plugin::$instance->elements_manager->get_element_types() );
+		$log( "ok $widgets widgets, $elements elementos" );
+	},
+	50,
+	2
 );
 register_shutdown_function(
 	static function () {
@@ -118,6 +161,9 @@ function digi_vb_state(): array {
 		}
 	}
 	$state['salud'] = $out;
+	$state['stress'] = is_file( '/digi-probe/stress.log' ) ? (string) file_get_contents( '/digi-probe/stress.log' ) : '';
+	$state['github'] = is_file( '/digi-probe/github.log' ) ? (string) file_get_contents( '/digi-probe/github.log' ) : '';
+	$state['fatal']  = is_file( '/digi-probe/fatal.log' ) ? (string) file_get_contents( '/digi-probe/fatal.log' ) : '';
 	return $state;
 }
 
@@ -188,6 +234,25 @@ add_action(
 					$skin    = new WP_Ajax_Upgrader_Skin();
 					$result  = ( new Plugin_Upgrader( $skin ) )->install( $package, array( 'overwrite_package' => true ) );
 					return array( 'resultado' => $result, 'errores' => $skin->get_error_messages(), 'mensajes' => array_slice( $skin->get_upgrade_messages(), 0, 30 ) );
+				},
+			)
+		);
+		register_rest_route(
+			'digi-vb/v1',
+			'/programar',
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => $admin,
+				// La actualización automática de WordPress (wp_maybe_auto_update) vence ya: la corre la próxima visita a
+				// wp-cron.php, con el actualizador real de Elements y el índice de /digi-zips. Sin cachés de actualizaciones.
+				'callback'            => static function () {
+					wp_clear_scheduled_hook( 'wp_maybe_auto_update' );
+					foreach ( array( 'digitalisimo_elements_release', 'digitalisimo_plugins_manifest', 'digitalisimo_plugins_manifest_retry', 'digitalisimo_github_api_retry', 'digitalisimo_plugins_manifest_fresh', 'update_plugins' ) as $key ) {
+						delete_site_transient( $key );
+					}
+					delete_option( 'auto_updater.lock' );
+					delete_transient( 'doing_cron' );
+					return array( 'programado' => wp_schedule_single_event( time() - 1, 'wp_maybe_auto_update' ) );
 				},
 			)
 		);

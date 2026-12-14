@@ -231,6 +231,7 @@ jobs:
           php tests/elements-light-heartbeat.php
           php tests/elements-vendor-notifications.php
           php tests/elements-updater-manifest.php
+          php tests/elements-updater-version-b.php
           php tests/elements-installer.php
           php tests/elements-sibling-updates.php
           php tests/elements-compat-tag-version.php
@@ -820,18 +821,15 @@ jobs:
           echo "names=${modules[*]}" >> "$GITHUB_OUTPUT"
       - name: Preparar paquetes para validar toda la suite
         # Los 10 ZIP versionados y el instalador de Elements, sin versión en el nombre (enlace permanente
-        # releases/latest/download/digitalisimo-elements-installer.zip; no entra en el índice). Desde la versión B
-        # (docs/MARCA_PROPIA.md, «Fase 4», 2026-12-14) el ZIP de Elements que se publica es el paquete transformado con la
-        # marca apagada (MARCA_PAQUETE=1: motor/, originales en marca/originales.php); los demás no cambian.
+        # releases/latest/download/digitalisimo-elements-installer.zip; no entra en el índice). El de Elements es el de
+        # siempre: la entrada principal del índice, la única que leen los actualizadores anteriores a la versión B
+        # (docs/MARCA_PROPIA.md, «Versión B»). El paquete transformado se arma y se valida en el paso de la versión B.
         run: |
-          MARCA_PAQUETE=1 bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-suite"
+          bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-suite"
           bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-suite" digitalisimo-elements-installer
       - name: Validar suite
         env:
           DIGITALISIMO_PACKAGE_DIR: ${{ runner.temp }}/digitalisimo-suite
-          # El ZIP de Elements tiene que ser el de la versión B: cada archivo idéntico al repositorio o cambiado a propósito
-          # por el empaquetado, los originales iguales al repositorio y la huella al día (tests/lib/elements-version-b.mjs).
-          MARCA_PAQUETE: '1'
         run: node tests/validate-suite.mjs
       - name: Cero rastro en los ZIP construidos
         # Lo mismo que tests/brand-zero-trace.mjs --todos sobre los archivos, más que ningún .md ni .txt quede servible.
@@ -839,12 +837,32 @@ jobs:
           DIGITALISIMO_PACKAGE_DIR: ${{ runner.temp }}/digitalisimo-suite
         run: node tests/brand-zero-trace.mjs --todos --dist
       - name: Paquete transformado de Elements (marca propia, versión B)
-        # docs/MARCA_PROPIA.md, «Fase 4»: el ZIP de Elements que se publica es el de la versión B y se audita aquí mismo
-        # (cero «elementor» servible, ninguna dirección del proveedor, motor/ en lugar de elementor/, y marca/arbol.php
-        # con la huella del ZIP terminado: si no, «Salud del sitio» da crítico en cada sitio). Frena la Release si falla.
+        # docs/MARCA_PROPIA.md, «Versión B»: se arma con MARCA_PAQUETE=1 la misma entrega con el ZIP de Elements transformado
+        # y se valida entera (suite en modo B: cada archivo es el del repositorio o un cambio a propósito, originales byte a
+        # byte; cero «elementor» servible ni dirección del proveedor; motor/ en lugar de elementor/; marca/arbol.php del ZIP
+        # terminado). Si pasa, viaja en la Release como digitalisimo-elements-b-<versión>.zip y el índice lo anota en
+        # plugins.digitalisimo-elements.b, que sólo leen los actualizadores con el arreglo del cambio de carpeta. Si falla,
+        # la Release sale igual con el ZIP de siempre y un aviso (paso siguiente): no frena la corrección urgente de otro
+        # plugin, y ningún sitio cambia de paquete.
+        id: version_b
+        continue-on-error: true
         run: |
-          node tests/brand-zero-trace.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-suite/digitalisimo-elements-[0-9]*.zip)"
-          node scripts/marca-arbol.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-suite/digitalisimo-elements-[0-9]*.zip)"
+          b="$RUNNER_TEMP/digitalisimo-b"
+          rm -rf "$b" && mkdir -p "$b"
+          cp "$RUNNER_TEMP"/digitalisimo-suite/*.zip "$b/"
+          rm -f "$b"/digitalisimo-elements-[0-9]*.zip
+          MARCA_PAQUETE=1 bash scripts/build-packages.sh "$b" digitalisimo-elements
+          zip="$(ls "$b"/digitalisimo-elements-[0-9]*.zip)"
+          DIGITALISIMO_PACKAGE_DIR="$b" MARCA_PAQUETE=1 node tests/validate-suite.mjs
+          DIGITALISIMO_PACKAGE_DIR="$b" node tests/brand-zero-trace.mjs --todos --dist
+          node tests/brand-zero-trace.mjs --zip "$zip"
+          node scripts/marca-arbol.mjs --zip "$zip"
+          cp "$zip" "$RUNNER_TEMP/digitalisimo-suite/digitalisimo-elements-b-${zip##*/digitalisimo-elements-}"
+      - name: Aviso si la versión B de Elements no salió
+        if: steps.version_b.outcome != 'success'
+        run: |
+          rm -f "$RUNNER_TEMP"/digitalisimo-suite/digitalisimo-elements-b-*.zip
+          echo "::error title=Versión B de Elements::El paquete transformado no pasó sus pruebas: esta Release sale sólo con el ZIP de siempre de Elements y el índice no ofrece la versión B. Los sitios que ya la tienen se quedan como están si la versión de Elements no cambió, y pasan al ZIP de siempre si cambió. Revisa el paso «Paquete transformado de Elements» antes de la próxima publicación."
       - name: Comprobar que los plugins modificados superan su versión publicada
         if: steps.modules.outputs.names != ''
         env:
@@ -852,7 +870,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           read -r -a modules <<< "$MODULES"
-          MARCA_PAQUETE=1 bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-packages" "${modules[@]}"
+          bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-packages" "${modules[@]}"
           DIGITALISIMO_PACKAGE_DIR="$RUNNER_TEMP/digitalisimo-packages" node scripts/verify-release.mjs --remote "${modules[@]}"
       - name: Comprobar que la Release lleva el ZIP vigente de los nueve plugins y del tema, y el instalador de Elements
         env:
@@ -862,6 +880,7 @@ jobs:
         id: tag
         env:
           MODULES: ${{ steps.modules.outputs.names }}
+          VERSION_B: ${{ steps.version_b.outcome }}
           # Firma Ed25519 del SHA-256 de cada archivo (docs/ACTUALIZACIONES-PRIVADAS.md); sin el secreto sale sin firmar.
           DIGITALISIMO_RELEASE_SIGNING_KEY: ${{ secrets.DIGITALISIMO_RELEASE_SIGNING_KEY }}
         run: |
@@ -874,6 +893,8 @@ jobs:
           {
             echo 'body<<NOTAS'
             if [[ -n "$MODULES" ]]; then echo "Paquetes con versión nueva: ${MODULES}."; else echo 'Sin versiones nuevas: vuelve a publicar el ZIP vigente de cada plugin y del tema.'; fi
+            echo
+            if [[ "$VERSION_B" == success ]]; then echo 'DIGITALÍSIMO Elements también viaja como versión B (digitalisimo-elements-b-<versión>.zip, marca propia apagada): el índice la ofrece sólo a los sitios con el arreglo del cambio de carpeta, que pasan a ella solos.'; else echo '**Aviso: la versión B de DIGITALÍSIMO Elements no pasó sus pruebas y esta Release no la trae.** Sólo el ZIP de siempre.'; fi
             echo
             echo 'Esta Release incluye siempre el ZIP vigente de los nueve plugins Digitalisimo y del tema, para que cada uno y su versión más reciente estén en la última Release.'
             echo

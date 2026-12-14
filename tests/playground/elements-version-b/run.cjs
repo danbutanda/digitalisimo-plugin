@@ -197,6 +197,78 @@ const criticals = (st) => Object.entries(st.salud || {}).filter(([, t]) => t.sta
     return st;
   }
 
+  const finish = async () => {
+    await browser.close();
+    fs.rmSync(profile, { recursive: true, force: true });
+    result.checks = checks;
+    result.failures = checks.filter((c) => !c.ok).length;
+    fs.writeFileSync(`${dir}/result.json`, JSON.stringify(result, null, 1));
+    console.log(`${result.failures} fallos de ${checks.length} comprobaciones`);
+    process.exit(result.failures ? 1 : 0);
+  };
+  const folderB = `base-${versionB}`;
+  const waitDeploy = async () => { for (let i = 0; i < 60; i++) { const st = await api('GET', 'estado'); if (st.bases[folderB] && st.bases[folderB].listo) return; await new Promise((r) => setTimeout(r, 3000)); } };
+  const stressOk = (st, id) => {
+    if (!process.env.STRESS_EXPECTED) return;
+    const lines = String(st.stress || '').trim().split('\n').filter(Boolean);
+    check(id, lines.some((l) => / empieza puente · ELEMENTOR_PATH existe \(enlace\)/.test(l)) && lines.some((l) => / ok \d+ widgets, \d+ elementos/.test(l)), 'tras el cambio de carpeta, preparar los widgets del núcleo (include por ruta con ELEMENTOR_PATH) funciona: la carpeta anterior es un enlace a la nueva', st.stress);
+  };
+  const deployedChecks = (st, fr, el) => {
+    check('B2', st.bases[folderB] && st.bases[folderB].listo && fr.originales_base.length > 0 && fr.originales_ajax.length === 0, `los originales quedan en uploads/digitalisimo-elements/${folderB}/ y el front los pide ahí`, JSON.stringify(st.bases) + ' · ' + JSON.stringify(st.despliegue));
+    check('B3', el && el.status === 'good', '«Salud del sitio»: los archivos del constructor están bien y coinciden con el paquete', el ? `${el.status} · ${el.label} · ${el.description}` : 'no aparece');
+  };
+  const isB = (st) => st.version_disco === versionB && st.activo && st.carpetas.motor && !st.carpetas.elementor && st.carpetas.indice && st.modo === 'off';
+
+  if (process.env.ESCENARIO === 'cli') {
+    // `wp plugin update digitalisimo-elements` ya corrió en el blueprint (sin él, el sitio no habría quedado listo).
+    await phase('b', { expect: (st) => {
+      check('W0', isB(st) && !st.fatal, `wp plugin update pasó del ZIP de siempre ${setup.version} a la versión B ${versionB} sin errores fatales`, JSON.stringify({ v: st.version_disco, activo: st.activo, carpetas: st.carpetas, modo: st.modo, fatal: st.fatal }));
+      check('W1', /digitalisimo-elements-b-/.test(st.github), 'el actualizador real eligió el ZIP de la versión B del índice (plugins.digitalisimo-elements.b)', st.github);
+      stressOk(st, 'W2');
+    } });
+    await request('GET', main.root);
+    await waitDeploy();
+    await phase('b-desplegado', { expect: deployedChecks });
+    await editor('b');
+    await finish();
+    return;
+  }
+
+  if (process.env.ESCENARIO === 'flota') {
+    // Un sitio en la versión publicada antes de la B (sin guard_moved_core()) y la Release con las dos entradas.
+    const st0 = await phase('antes', { expect: (st) => check('A0', st.carpetas.elementor && !st.carpetas.motor && st.modo === '' && st.version_disco === setup.version, `antes: ${setup.version}, el paquete de siempre publicado antes de la versión B`, JSON.stringify(st.carpetas)) });
+    await editor('antes');
+    await front('antes');
+    before = st0;
+    const cron = async (want, label) => {
+      const p = await api('POST', 'programar');
+      const r = await request('GET', `${main.root}wp-cron.php`);
+      let st = null;
+      for (let i = 0; i < 60; i++) { st = await api('GET', 'estado'); if (want(st)) break; await new Promise((res) => setTimeout(res, 3000)); }
+      result.fases[`cron-${label}`] = { programado: p, http: r.status, estado: { v: st.version_disco, carpetas: st.carpetas, modo: st.modo, github: st.github, fatal: st.fatal, stress: st.stress } };
+      return { st, r };
+    };
+    // 1. La actualización automática con el actualizador de la versión vieja: sólo lee la entrada principal (el ZIP de siempre).
+    const one = await cron((st) => st.version_disco === versionB, 'normal');
+    check('C1', one.st.version_disco === versionB && one.st.carpetas.elementor && !one.st.carpetas.motor && one.st.modo === '' && one.st.activo && !one.st.fatal && one.r.status < 500, `la actualización automática de ${setup.version} instala el ZIP de siempre ${versionB} (no la B): sin cambio de carpeta ni error`, JSON.stringify(result.fases['cron-normal']));
+    check('C2', /digitalisimo-elements-[0-9.]+\.zip/.test(one.st.github) && !/digitalisimo-elements-b-/.test(one.st.github), 'el actualizador anterior a la versión B descargó el ZIP de la entrada principal, nunca el de la B', one.st.github);
+    await phase('normal', { expect: () => {} });
+    // 2. Ya con este código: la siguiente pasa a la B de la misma versión (cambio de paquete).
+    const two = await cron(isB, 'b');
+    check('C3', isB(two.st) && !two.st.fatal && two.r.status < 500, `la actualización automática siguiente pasa del ZIP de siempre ${versionB} a la versión B ${versionB} sin errores (cron, wp-cron.php)`, JSON.stringify(result.fases['cron-b']));
+    check('C4', /digitalisimo-elements-b-/.test(two.st.github), 'esta vez descargó el ZIP de la versión B (plugins.digitalisimo-elements.b)', two.st.github);
+    stressOk(two.st, 'C5');
+    await phase('b', { expect: (st, fr) => {
+      const served = fr.originales_ajax.concat(fr.originales_base);
+      check('B1', served.length > 0 && served.every((l) => l.startsWith('200 ')), `con la versión B los originales responden 200 (${fr.originales_ajax.length} por admin-ajax.php, ${fr.originales_base.length} de uploads)`, JSON.stringify(served.filter((l) => !l.startsWith('200 ')).slice(0, 5)));
+    } });
+    await waitDeploy();
+    await phase('b-desplegado', { expect: deployedChecks });
+    await editor('b');
+    await finish();
+    return;
+  }
+
   // 1. Antes: el ZIP de siempre (versión vigente).
   before = null;
   const st0 = await phase('antes', { expect: (st) => check('A0', st.carpetas.elementor && !st.carpetas.motor && !st.carpetas.indice && st.modo === '', 'antes: el paquete de siempre (elementor/, sin marca/indice.php)', JSON.stringify(st.carpetas)) });

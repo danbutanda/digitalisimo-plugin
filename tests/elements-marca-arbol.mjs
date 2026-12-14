@@ -55,9 +55,9 @@ check(build.indexOf('marca-arbol.mjs" --escribir') > conv && build.indexOf('marc
 const ci = readFileSync(join(ROOT, '.github/workflows/validate.yml'), 'utf8');
 check(/MARCA_PAQUETE=1 bash scripts\/build-packages\.sh[\s\S]{0,600}node scripts\/marca-arbol\.mjs --zip/.test(ci), 'validate.yml comprueba marca/arbol.php en el ZIP B construido');
 
-// Versión B publicada (docs/MARCA_PROPIA.md, «Fase 4», 2026-12-14): la Release construye Elements con MARCA_PAQUETE=1 (el
-// ZIP que se publica es el transformado), valida la suite en modo B y el paso del paquete B vuelve a frenar (sin
-// continue-on-error ni aviso) auditando el mismo ZIP que se publica. validate.yml arma y valida la misma entrega.
+// Versión B (docs/MARCA_PROPIA.md, «Versión B», revisión del 2026-12-14): la Release publica el ZIP de siempre de Elements
+// (la entrada principal del índice, la única que leen los actualizadores anteriores) y, si el paquete transformado pasa
+// sus pruebas en una entrega aparte, también digitalisimo-elements-b-<versión>.zip; si no, sale igual con un aviso.
 const release = readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8');
 /** Bloque de un paso del workflow por su nombre (hasta el paso siguiente). */
 const step = (text, name) => {
@@ -67,15 +67,16 @@ const step = (text, name) => {
   return text.slice(start, next < 0 ? text.length : next);
 };
 const prepare = step(release, 'Preparar paquetes para validar toda la suite');
-check(/\n\s+MARCA_PAQUETE=1 bash scripts\/build-packages\.sh "\$RUNNER_TEMP\/digitalisimo-suite"\n/.test(prepare), 'release.yml construye la suite que se publica con MARCA_PAQUETE=1 (Elements de la versión B)');
-check(/MARCA_PAQUETE: '1'/.test(step(release, 'Validar suite')), 'release.yml valida la suite con MARCA_PAQUETE=1 (el ZIP de Elements tiene que ser el de B)');
+check(/\n\s+bash scripts\/build-packages\.sh "\$RUNNER_TEMP\/digitalisimo-suite"\n/.test(prepare) && !/MARCA_PAQUETE/.test(prepare) && !/MARCA_PAQUETE/.test(step(release, 'Validar suite')), 'release.yml: la suite que se publica lleva el ZIP de siempre de Elements (entrada principal del índice)');
 const bStep = step(release, 'Paquete transformado de Elements (marca propia, versión B)');
-check(bStep && !/continue-on-error/.test(bStep) && !/::warning|trap /.test(bStep), 'release.yml: el paso del paquete B frena la Release (sin continue-on-error ni aviso)');
-check(/node tests\/brand-zero-trace\.mjs --zip "\$\(ls "\$RUNNER_TEMP"\/digitalisimo-suite\/digitalisimo-elements-\[0-9\]\*\.zip\)"/.test(bStep) && /node scripts\/marca-arbol\.mjs --zip "\$\(ls "\$RUNNER_TEMP"\/digitalisimo-suite\/digitalisimo-elements-\[0-9\]\*\.zip\)"/.test(bStep), 'release.yml audita el ZIP de Elements que se publica (digitalisimo-suite), no una copia aparte');
-check(/files: \|\n\s+\$\{\{ runner\.temp \}\}\/digitalisimo-suite\/\*\.zip/.test(release), 'release.yml publica los ZIP de digitalisimo-suite');
-check(/MARCA_PAQUETE=1 bash scripts\/build-packages\.sh "\$RUNNER_TEMP\/digitalisimo-packages"/.test(release), 'release.yml compara versiones con los paquetes construidos como se publican');
+check(/id: version_b/.test(bStep) && /continue-on-error: true/.test(bStep), 'release.yml: si la versión B falla, la Release sigue (no frena la corrección de otro plugin)');
+check(/MARCA_PAQUETE=1 bash scripts\/build-packages\.sh "\$b" digitalisimo-elements/.test(bStep) && /MARCA_PAQUETE=1 node tests\/validate-suite\.mjs/.test(bStep) && /brand-zero-trace\.mjs --zip "\$zip"/.test(bStep) && /marca-arbol\.mjs --zip "\$zip"/.test(bStep), 'release.yml: la versión B se construye y se valida entera (suite en modo B, cero rastro, huella) en una entrega aparte');
+check(/cp "\$zip" "\$RUNNER_TEMP\/digitalisimo-suite\/digitalisimo-elements-b-/.test(bStep) && bStep.trim().split('\n').pop().includes('digitalisimo-elements-b-'), 'release.yml: sólo al final, ya validada, la versión B pasa a la Release como digitalisimo-elements-b-<versión>.zip');
+const warn = step(release, 'Aviso si la versión B de Elements no salió');
+check(/if: steps\.version_b\.outcome != 'success'/.test(warn) && /rm -f "\$RUNNER_TEMP"\/digitalisimo-suite\/digitalisimo-elements-b-\*\.zip/.test(warn) && /::error /.test(warn) && /VERSION_B: \$\{\{ steps\.version_b\.outcome \}\}/.test(release), 'release.yml: si la versión B falla, aviso fuerte (anotación y notas de la Release) y ningún ZIP B a medias');
+check(/files: \|\n\s+\$\{\{ runner\.temp \}\}\/digitalisimo-suite\/\*\.zip/.test(release) && /release-manifest\.mjs "\$RUNNER_TEMP\/digitalisimo-suite"/.test(release), 'release.yml publica los ZIP de digitalisimo-suite y el índice anota la B que haya');
 const ciB = step(ci, 'Paquete transformado de Elements (marca propia, versión B)');
-check(/MARCA_PAQUETE=1 node tests\/validate-suite\.mjs/.test(ciB) && /verify-release\.mjs --installer/.test(ciB) && /brand-zero-trace\.mjs --todos --dist/.test(ciB), 'validate.yml valida la entrega con el ZIP B como la Release');
+check(/MARCA_PAQUETE=1 node tests\/validate-suite\.mjs/.test(ciB) && /verify-release\.mjs --installer/.test(ciB) && /brand-zero-trace\.mjs --todos --dist/.test(ciB) && /release-manifest\.mjs/.test(ciB) && !/continue-on-error/.test(ciB), 'validate.yml valida la versión B y la entrega con el ZIP B aparte, y ahí sí frena');
 // En el ZIP B, los documentos del núcleo (motor/) que marca-empaquetar.mjs no trata también pasan a .php.
 check(!/grep -vE "\^\$folder\/motor\/"/.test(build), 'build-packages.sh pasa a .php los documentos de motor/ que quedan');
 check(!/startsWith\(`\$\{folder\}\/motor\/`\)/.test(readFileSync(join(ROOT, 'scripts/verify-release.mjs'), 'utf8')), 'verify-release.mjs exige documentos en .php también en motor/');

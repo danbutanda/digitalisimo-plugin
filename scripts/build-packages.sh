@@ -191,8 +191,8 @@ build_package() {
   if [[ "$directory" == 'digitalisimo-elements' && "${MARCA_PAQUETE:-0}" == 1 ]]; then
     # Marca propia (docs/MARCA_PROPIA.md, opción A): tras verificar la huella del núcleo original, una copia se
     # transforma (motor/, copias renombradas y transformadas, originales en marca/originales.php, huella del árbol
-    # transformado). Es el ZIP que publica la Release desde la versión B (release.yml, 2026-12-14); sin la variable sale
-    # el ZIP de siempre, que la CI sigue validando.
+    # transformado). Desde la versión B (release.yml, 2026-12-14) la Release lo publica aparte del de siempre, como
+    # digitalisimo-elements-b-<versión>.zip; sin la variable sale el ZIP de siempre, la entrada principal del índice.
     local stage
     stage="$(mktemp -d)"
     cp -a "$root_dir/$directory" "$stage/$folder"

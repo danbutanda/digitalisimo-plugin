@@ -23,8 +23,10 @@ try {
 		// Paso 1: el ZIP de siempre, subido e instalado con Plugin_Upgrader, y activado (en toda la red con MULTI=1).
 		wp_mkdir_p( WPMU_PLUGIN_DIR );
 		copy( $dir . '/probe.php', WPMU_PLUGIN_DIR . '/digi-vb-probe.php' );
+		// El ZIP de partida: el de siempre de este árbol o, en el ensayo de la flota, el publicado antes de la versión B.
+		$start     = is_file( $dir . '/install-zip' ) ? preg_replace( '/[^a-z0-9-]/', '', (string) file_get_contents( $dir . '/install-zip' ) ) : 'normal';
 		$skin      = new WP_Ajax_Upgrader_Skin();
-		$installed = ( new Plugin_Upgrader( $skin ) )->install( '/digi-zips/normal.zip' );
+		$installed = ( new Plugin_Upgrader( $skin ) )->install( '/digi-zips/' . $start . '.zip' );
 		if ( true !== $installed ) {
 			throw new RuntimeException( 'No se instaló el ZIP de siempre: ' . wp_json_encode( array( $installed, $skin->get_error_messages() ) ) );
 		}

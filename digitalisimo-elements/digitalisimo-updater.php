@@ -18,6 +18,15 @@ final class Digitalisimo_Elements_Updater {
 	const MANIFEST_CACHE = 'digitalisimo_plugins_manifest';
 	/** Última versión encontrada: si GitHub no responde, la actualización sigue a la vista en lugar de desaparecer. */
 	const LAST_KNOWN = 'digitalisimo_elements_last_release';
+	/**
+	 * Versión B de la marca propia (docs/MARCA_PROPIA.md, «Versión B»): la Release publica, además del ZIP de siempre, el
+	 * paquete transformado como `digitalisimo-elements-b-<versión>.zip`, y el índice lo anota en `plugins.digitalisimo-elements.b`.
+	 * La entrada principal del índice sigue siendo el ZIP de siempre: es la única que leen los actualizadores anteriores a
+	 * éste, y una versión sin Digitalisimo_Elements_Core::guard_moved_core() (hasta 4.3.0.231) que instalara la B cambiaría
+	 * de carpeta el núcleo a mitad de la petición y terminaría en error crítico. Así un sitio viejo sube primero al ZIP de
+	 * siempre y, ya con este código, pasa a la B. Sólo desde B_MIN (la primera con el arreglo).
+	 */
+	const B_MIN = '4.3.0.232';
 
 	/**
 	 * Un fallo de GitHub (índice o API, por separado) detiene dos minutos las consultas de todos los plugins Digitalisimo
@@ -153,8 +162,8 @@ final class Digitalisimo_Elements_Updater {
 		if ( empty( $_GET['digitalisimo-elements-checked'] ) || ! self::can_update() ) return;
 		if ( 'failed' === sanitize_key( wp_unslash( $_GET['digitalisimo-elements-checked'] ) ) ) { echo '<div class="notice notice-warning is-dismissible"><p>' . esc_html( 'No se pudo consultar GitHub para DIGITALÍSIMO Elements: no respondió a tiempo. Se muestra la última versión conocida; vuelve a intentarlo en unos minutos.' ) . '</p></div>'; return; }
 		$release = self::release();
-		$pending = ! empty( $release['version'] ) && version_compare( $release['version'], DIGITALISIMO_ELEMENTS_VERSION, '>' );
-		$message = $pending ? 'DIGITALÍSIMO Elements ' . $release['version'] . ' está disponible para actualizar.' : 'DIGITALÍSIMO Elements está al día.';
+		$pending = self::pending( $release );
+		$message = $pending ? 'DIGITALÍSIMO Elements ' . $release['version'] . ( empty( $release['switch'] ) ? '' : ' (paquete de la marca propia)' ) . ' está disponible para actualizar.' : 'DIGITALÍSIMO Elements está al día.';
 		echo '<div class="notice notice-' . ( $pending ? 'warning' : 'success' ) . ' is-dismissible"><p>' . esc_html( $message ) . '</p></div>';
 	}
 
@@ -191,7 +200,8 @@ final class Digitalisimo_Elements_Updater {
 		// Una lectura de update_plugins usa lo ya sabido: descargan el cron, WP-CLI, las consultas de WordPress y las acciones explícitas.
 		if ( self::$offline && ! self::may_download() ) return self::known();
 		$best = self::from_manifest();
-		if ( ! $best ) $best = self::from_api();
+		// La API sólo conoce los ZIP de siempre: con la versión B instalada, sin índice no se ofrece nada (volvería al de siempre).
+		if ( ! $best && ! self::installed_b() ) $best = self::from_api();
 		if ( $best ) {
 			update_site_option( self::LAST_KNOWN, $best );
 			set_site_transient( self::CACHE_KEY, $best, 10 * MINUTE_IN_SECONDS );
@@ -258,7 +268,42 @@ final class Digitalisimo_Elements_Updater {
 		if ( ! preg_match( '/^\d+(?:\.\d+)+$/', $version ) || ! preg_match( '#^https://github\.com/' . preg_quote( self::REPOSITORY, '#' ) . '/releases/download/[A-Za-z0-9._-]+/' . self::SLUG . '-' . preg_quote( $version, '#' ) . '\.zip$#', $package ) ) return array();
 		$release_url = (string) ( $manifest['release_url'] ?? '' );
 		if ( 0 !== strpos( $release_url, 'https://github.com/' . self::REPOSITORY . '/releases' ) ) $release_url = 'https://github.com/' . self::REPOSITORY . '/releases';
-		return array( 'version' => $version, 'package' => esc_url_raw( $package ), 'url' => esc_url_raw( $release_url ) );
+		$main = array( 'version' => $version, 'package' => esc_url_raw( $package ), 'url' => esc_url_raw( $release_url ) );
+		return self::pick( $main, self::entry_b( is_array( $entry['b'] ?? null ) ? $entry['b'] : array(), $release_url ) );
+	}
+
+	/** La versión B del índice (`plugins.digitalisimo-elements.b`): sólo un ZIP `digitalisimo-elements-b-<versión>.zip` de este repositorio. */
+	private static function entry_b( array $b, $release_url ) {
+		$version = (string) ( $b['version'] ?? '' );
+		$package = (string) ( $b['url'] ?? '' );
+		if ( ! preg_match( '/^\d+(?:\.\d+)+$/', $version ) || ! preg_match( '#^https://github\.com/' . preg_quote( self::REPOSITORY, '#' ) . '/releases/download/[A-Za-z0-9._-]+/' . self::SLUG . '-b-' . preg_quote( $version, '#' ) . '\.zip$#', $package ) ) return array();
+		return array( 'version' => $version, 'package' => esc_url_raw( $package ), 'url' => esc_url_raw( (string) $release_url ) );
+	}
+
+	/** ¿Está instalado el paquete transformado de la versión B? (lleva `marca/indice.php`). */
+	public static function installed_b() {
+		$b = is_readable( __DIR__ . '/marca/indice.php' );
+		return function_exists( 'apply_filters' ) ? (bool) apply_filters( 'digitalisimo_elements_updater_installed_b', $b ) : $b;
+	}
+
+	/**
+	 * Qué se ofrece con el índice de una Release (B_MIN y entry_b()): con la versión B instalada, la B si es más nueva y, si
+	 * la Release no trae B (su paquete no pasó las pruebas, o se retiró de la flota), el ZIP de siempre si es más nuevo; con
+	 * el ZIP de siempre instalado, la B de la misma versión o más nueva que la del ZIP de siempre de la Release, como cambio
+	 * de paquete (`switch`) aunque la versión sea la misma.
+	 */
+	private static function pick( array $main, array $b ) {
+		if ( ! $b || ! version_compare( DIGITALISIMO_ELEMENTS_VERSION, self::B_MIN, '>=' ) || ! method_exists( 'Digitalisimo_Elements_Core', 'guard_moved_core' ) ) return $main;
+		if ( self::installed_b() ) return $b;
+		if ( ! empty( $main['version'] ) && version_compare( $main['version'], $b['version'], '>' ) ) return $main;
+		if ( ! version_compare( $b['version'], DIGITALISIMO_ELEMENTS_VERSION, '>=' ) ) return $main;
+		return $b + array( 'switch' => true );
+	}
+
+	/** ¿Hay algo que instalar? Una versión más nueva o, del ZIP de siempre a la B, el cambio de paquete. */
+	private static function pending( $release ) {
+		if ( ! is_array( $release ) || empty( $release['version'] ) || empty( $release['package'] ) ) return false;
+		return version_compare( $release['version'], DIGITALISIMO_ELEMENTS_VERSION, '>' ) || ( ! empty( $release['switch'] ) && ! self::installed_b() );
 	}
 
 	/** Respaldo por la API de GitHub (sujeta a su límite de consultas): el asset más reciente de este plugin. */
@@ -296,7 +341,7 @@ final class Digitalisimo_Elements_Updater {
 	public static function uri_update( $update, $plugin_data, $plugin_file, $locales ) {
 		if ( self::file() !== $plugin_file ) return $update;
 		$release = self::release();
-		if ( empty( $release['version'] ) || empty( $release['package'] ) || ! version_compare( $release['version'], DIGITALISIMO_ELEMENTS_VERSION, '>' ) ) return false;
+		if ( ! self::pending( $release ) ) return false;
 		return array( 'slug' => 'digitalisimo-elements', 'version' => $release['version'], 'package' => $release['package'], 'url' => $release['url'], 'requires_php' => '8.0', 'autoupdate' => true );
 	}
 
@@ -320,7 +365,7 @@ final class Digitalisimo_Elements_Updater {
 		$transient->checked[ self::file() ] = DIGITALISIMO_ELEMENTS_VERSION;
 		$release = self::release();
 		if ( empty( $release['version'] ) || empty( $release['package'] ) ) return $transient;
-		$pending = version_compare( $release['version'], DIGITALISIMO_ELEMENTS_VERSION, '>' );
+		$pending = self::pending( $release );
 		$item = (object) array( 'id' => 'https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-elements', 'slug' => 'digitalisimo-elements', 'plugin' => self::file(), 'new_version' => $pending ? $release['version'] : DIGITALISIMO_ELEMENTS_VERSION, 'url' => $release['url'], 'package' => $pending ? $release['package'] : '', 'tested' => get_bloginfo( 'version' ), 'requires' => '6.8', 'requires_php' => '8.0', 'autoupdate' => true );
 		if ( $pending ) { unset( $transient->no_update[ self::file() ] ); $transient->response[ self::file() ] = $item; }
 		else { unset( $transient->response[ self::file() ] ); $transient->no_update[ self::file() ] = $item; }

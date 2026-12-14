@@ -208,6 +208,7 @@ jobs:
           php tests/elements-light-heartbeat.php
           php tests/elements-vendor-notifications.php
           php tests/elements-updater-manifest.php
+          php tests/elements-updater-version-b.php
           php tests/elements-installer.php
           php tests/elements-sibling-updates.php
           php tests/elements-compat-tag-version.php
@@ -790,23 +791,30 @@ jobs:
           # Cero rastro en los ZIP construidos: también que ningún .md ni .txt quede servible por URL.
           DIGITALISIMO_PACKAGE_DIR=dist node tests/brand-zero-trace.mjs --todos --dist
       - name: Paquete transformado de Elements (marca propia, versión B)
-        # docs/MARCA_PROPIA.md, «Fase 4»: la Release publica el ZIP de Elements de la versión B (MARCA_PAQUETE=1). Aquí se
-        # arma la misma entrega que la Release (los ZIP de dist/ con el de Elements transformado) y se valida igual: la
-        # suite en modo B, la entrega completa, cero rastro en los ZIP, ningún «elementor» servible ni dirección del
-        # proveedor en el de Elements, motor/ en lugar de elementor/ y la huella del árbol (marca/arbol.php) del ZIP
-        # terminado (si no, «Salud del sitio» da crítico en cada sitio con B). Los pasos de arriba siguen validando el
-        # paquete de siempre, que se construye igual desde el repositorio.
+        # docs/MARCA_PROPIA.md, «Versión B»: lo mismo que el paso de la Release. Se arma la entrega con el ZIP de Elements
+        # transformado (MARCA_PAQUETE=1) y se valida igual: la suite en modo B, cero rastro en los ZIP, ningún «elementor»
+        # servible ni dirección del proveedor, motor/ en lugar de elementor/ y la huella del árbol (marca/arbol.php) del ZIP
+        # terminado (si no, «Salud del sitio» da crítico en cada sitio con B). Después, la entrega de la Release (los ZIP de
+        # dist/ con el B aparte, digitalisimo-elements-b-<versión>.zip) pasa verify-release y el índice la anota en
+        # plugins.digitalisimo-elements.b. Aquí sí frena: en la Release, si falla, sale sólo el ZIP de siempre.
         run: |
-          rm -rf "$RUNNER_TEMP/digitalisimo-suite"
-          mkdir -p "$RUNNER_TEMP/digitalisimo-suite"
-          cp dist/*.zip "$RUNNER_TEMP/digitalisimo-suite/"
-          rm -f "$RUNNER_TEMP"/digitalisimo-suite/digitalisimo-elements-[0-9]*.zip
-          MARCA_PAQUETE=1 bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-suite" digitalisimo-elements
-          DIGITALISIMO_PACKAGE_DIR="$RUNNER_TEMP/digitalisimo-suite" MARCA_PAQUETE=1 node tests/validate-suite.mjs
-          DIGITALISIMO_PACKAGE_DIR="$RUNNER_TEMP/digitalisimo-suite" node scripts/verify-release.mjs --installer
-          DIGITALISIMO_PACKAGE_DIR="$RUNNER_TEMP/digitalisimo-suite" node tests/brand-zero-trace.mjs --todos --dist
-          node tests/brand-zero-trace.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-suite/digitalisimo-elements-[0-9]*.zip)"
-          node scripts/marca-arbol.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-suite/digitalisimo-elements-[0-9]*.zip)"
+          b="$RUNNER_TEMP/digitalisimo-b"
+          rm -rf "$b" && mkdir -p "$b"
+          cp dist/*.zip "$b/"
+          rm -f "$b"/digitalisimo-elements-[0-9]*.zip
+          MARCA_PAQUETE=1 bash scripts/build-packages.sh "$b" digitalisimo-elements
+          zip="$(ls "$b"/digitalisimo-elements-[0-9]*.zip)"
+          DIGITALISIMO_PACKAGE_DIR="$b" MARCA_PAQUETE=1 node tests/validate-suite.mjs
+          DIGITALISIMO_PACKAGE_DIR="$b" node tests/brand-zero-trace.mjs --todos --dist
+          node tests/brand-zero-trace.mjs --zip "$zip"
+          node scripts/marca-arbol.mjs --zip "$zip"
+          suite="$RUNNER_TEMP/digitalisimo-suite"
+          rm -rf "$suite" && mkdir -p "$suite"
+          cp dist/*.zip "$suite/"
+          cp "$zip" "$suite/digitalisimo-elements-b-${zip##*/digitalisimo-elements-}"
+          DIGITALISIMO_PACKAGE_DIR="$suite" node scripts/verify-release.mjs --installer
+          node scripts/release-manifest.mjs "$suite" v2026.12.15.0
+          node -e 'const m=require(process.argv[1]); const e=m.plugins["digitalisimo-elements"]; if(!e.b||e.b.version!==e.version||!/\/digitalisimo-elements-b-[0-9.]+\.zip$/.test(e.b.url)||/-b-/.test(e.url)) throw new Error("índice sin la versión B aparte")' "$suite/digitalisimo-plugins.json"
 
       - name: Guardar ZIP SEO para pruebas y reversión
         uses: actions/upload-artifact@v4
