@@ -279,10 +279,16 @@ final class Exports {
 				break;
 			}
 			$end += 7;
-			$out .= substr( $xml, $pos, $start - $pos ) . $one( substr( $xml, $start, $end - $start ) );
+			// Se agrega por partes y sin armar una copia al final: con un WXR grande, `$out . resto` duplicaba la memoria.
+			$out .= substr( $xml, $pos, $start - $pos );
+			$out .= $one( substr( $xml, $start, $end - $start ) );
 			$pos  = $end;
 		}
-		return 0 === $pos ? $one( $xml ) : $out . substr( $xml, $pos );
+		if ( 0 === $pos ) {
+			return $one( $xml );
+		}
+		$out .= substr( $xml, $pos );
+		return $out;
 	}
 
 	/**
