@@ -18,6 +18,13 @@ defined( 'ABSPATH' ) || exit;
  *   sigue su camino;
  * - pedido desde otro índice (`/wp-json/wp/v2?namespace=elementor/v1`), responde como un espacio que no existe
  *   (`rest_invalid_namespace`, 404), por `rest_namespace_index`.
+ * - (fase 2 de «eliminar todo rastro») a quien no puede editar, `/wp/v2/types` y `/wp/v2/taxonomies` no listan los tipos
+ *   y taxonomías del motor (`elementor_library`…), `/wp/v2/types/<tipo del motor>` responde como un tipo que no existe
+ *   (`rest_type_invalid`, 404; el núcleo daba 401) y el índice de cualquier otro espacio (`/wp-json/wp/v2`) no lista sus
+ *   rutas (`/wp/v2/elementor_library`…), como `/wp-json/`. Los listados y el índice se filtran sólo en las respuestas
+ *   HTTP (`rest_post_dispatch`): una petición interna (`rest_do_request`, la precarga del editor) los ve completos. El
+ *   404 del tipo suelto va en `rest_pre_dispatch` y alcanza también a una petición interna hecha sin `edit_posts` (el
+ *   núcleo ya le respondía 401). Quien puede editar (el editor, el MCP) ve lo de siempre.
  * Las rutas siguen registradas y responden igual a quien las llama directo con permiso: el editor y la administración
  * usan rutas fijas, nunca las descubren por el índice. La ruta vieja del MCP no se lista nunca (D-7, `Mcp\Legacy_Route`).
  */
@@ -27,6 +34,74 @@ final class Rest_Index {
 		// Después de la traducción de nombres de la capa del editor (prioridad 4) y antes de la respuesta a OPTIONS (10).
 		add_filter( 'rest_pre_dispatch', array( __CLASS__, 'namespace_index' ), 5, 3 );
 		add_filter( 'rest_namespace_index', array( __CLASS__, 'namespace_param' ), 30, 2 );
+		add_filter( 'rest_pre_dispatch', array( __CLASS__, 'type_route' ), 5, 3 );
+		add_filter( 'rest_post_dispatch', array( __CLASS__, 'types' ), 10, 3 );
+	}
+
+	/** ¿Esta petición la hace alguien que no puede editar, con el núcleo incluido? (el mismo criterio de todo Rest_Index) */
+	private static function hidden(): bool {
+		return Toggle::bundled() && ! current_user_can( 'edit_posts' );
+	}
+
+	/**
+	 * `GET /wp/v2/types/<tipo del motor>` a quien no puede editar: lo mismo que un tipo que no existe. Antes que el núcleo
+	 * (10), que a quien no administra le responde 401 y así deja ver que el tipo existe. Va en `rest_pre_dispatch`, así
+	 * que también responde 404 a una petición interna (`rest_do_request`) hecha sin `edit_posts`.
+	 *
+	 * @param mixed $result
+	 * @param mixed $server
+	 * @param mixed $request
+	 * @return mixed
+	 */
+	public static function type_route( $result, $server = null, $request = null ) {
+		if ( null !== $result || ! is_object( $request ) || ! method_exists( $request, 'get_route' ) || ! method_exists( $request, 'get_method' ) ) {
+			return $result;
+		}
+		$route = (string) $request->get_route();
+		if ( false === stripos( $route, 'elementor' ) || ! in_array( strtoupper( (string) $request->get_method() ), array( 'GET', 'HEAD' ), true ) ) {
+			return $result;
+		}
+		if ( ! preg_match( '#^/wp/v2/types/([\w-]+)/?$#i', $route, $m ) || false === stripos( $m[1], 'elementor' ) || ! self::hidden() ) {
+			return $result;
+		}
+		return new \WP_Error( 'rest_type_invalid', __( 'Invalid post type.' ), array( 'status' => 404 ) );
+	}
+
+	/**
+	 * Respuestas HTTP de `/wp/v2/types` y `/wp/v2/taxonomies` a quien no puede editar: sin los tipos ni las taxonomías
+	 * cuyo nombre (o `rest_base`) nombra el motor. Lo demás, igual.
+	 *
+	 * @param mixed $response
+	 * @param mixed $server
+	 * @param mixed $request
+	 * @return mixed
+	 */
+	public static function types( $response, $server = null, $request = null ) {
+		if ( ! is_object( $request ) || ! method_exists( $request, 'get_route' ) || ! is_object( $response ) || ! method_exists( $response, 'get_data' ) || ! method_exists( $response, 'set_data' ) ) {
+			return $response;
+		}
+		if ( ! preg_match( '#^/wp/v2/(?:types|taxonomies)/?$#i', (string) $request->get_route() ) ) {
+			return $response;
+		}
+		$data = $response->get_data();
+		if ( ! is_array( $data ) ) {
+			return $response;
+		}
+		$engine = array();
+		foreach ( $data as $name => $item ) {
+			$base = is_array( $item ) && isset( $item['rest_base'] ) ? (string) $item['rest_base'] : '';
+			if ( false !== stripos( (string) $name, 'elementor' ) || false !== stripos( $base, 'elementor' ) ) {
+				$engine[] = $name;
+			}
+		}
+		if ( ! $engine || ! self::hidden() ) {
+			return $response;
+		}
+		foreach ( $engine as $name ) {
+			unset( $data[ $name ] );
+		}
+		$response->set_data( $data );
+		return $response;
 	}
 
 	public static function filter( $response ) {
@@ -76,7 +151,8 @@ final class Rest_Index {
 		}
 		$ns = $request->get_param( 'namespace' );
 		if ( ! is_string( $ns ) || false === stripos( $ns, 'elementor' ) || ! Toggle::bundled() || current_user_can( 'edit_posts' ) ) {
-			return $response;
+			// El índice de otro espacio (`/wp-json/wp/v2`) sin las rutas que nombran el motor, como `/wp-json/`.
+			return self::hidden() ? self::strip( $response ) : $response;
 		}
 		return new \WP_Error( 'rest_invalid_namespace', __( 'The specified namespace could not be found.' ), array( 'status' => 404 ) );
 	}

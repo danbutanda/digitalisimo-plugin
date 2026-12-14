@@ -125,6 +125,36 @@ print("\n".join(ere(f + e["ruta"][len(d):]) for e in c.get("documentos_que_queda
   echo "DOCS TO PHP: $(wc -l <<<"$list") en $(basename "$archive")" >&2
 }
 
+# Cero rastro (docs/MARCA_PROPIA.md, fase 2): los JSON propios de Elements que sólo lee PHP (el manifiesto del núcleo
+# incluido, las reglas y el vocabulario de la marca, las plantillas del kit de ventas) dicen «elementor» y se servían
+# tal cual por URL con la marca apagada. Salen como `<nombre>.json.php` con `<?php __halt_compiler();` en la primera
+# línea, como los documentos: pedidos por URL no devuelven nada en ningún servidor (Apache, nginx, LiteSpeed) y el
+# verificador de la Release los acepta igual que los .md (el mismo contenido tras esa línea). Sus lectores aceptan las
+# dos formas (`Digitalisimo_Elements_Core::read_json()`, `Transform::read_json()`, `Sales\Catalog::read()`). En el
+# paquete transformado el manifiesto, las reglas y el vocabulario ya salen como PHP (scripts/marca-empaquetar.mjs).
+ELEMENTS_JSON_TO_PHP=(elementor/digitalisimo-core.json marca/reglas.json marca/vocabulario.json)
+json_to_php() {
+  local archive="$1" folder="$2" list='' entry stage entries
+  entries="$(unzip -Z1 "$archive")"
+  for entry in "${ELEMENTS_JSON_TO_PHP[@]}"; do
+    if grep -qxF "$folder/$entry" <<<"$entries"; then list+="$folder/$entry"$'\n'; fi
+  done
+  # Las plantillas del kit de ventas (y su manifiesto): sólo las lee `Sales\Catalog::read()`.
+  list+="$(LC_ALL=C grep -E "^$folder/modules/digitalisimo-sales/templates/.+\.json$" <<<"$entries" || true)"$'\n'
+  list="$(LC_ALL=C grep -v '^$' <<<"$list" || true)"
+  list="${list%$'\n'}"
+  [[ -n "$list" ]] || return 0
+  stage="$(mktemp -d)"
+  while IFS= read -r entry; do
+    mkdir -p "$stage/$(dirname "$entry")"
+    { printf '<?php __halt_compiler();\n'; unzip -p "$archive" "$entry"; } > "$stage/$entry.php"
+  done <<<"$list"
+  printf '%s\n' "$list" | zip -dq "$archive" -@
+  ( cd "$stage" && printf '%s\n' "$list" | sed 's/$/.php/' | zip -q "$archive" -@ )
+  rm -rf "$stage"
+  echo "JSON TO PHP: $(wc -l <<<"$list") en $(basename "$archive")" >&2
+}
+
 # build_package <carpeta del repositorio> <archivo principal> <prefijo del ZIP> [carpeta dentro del ZIP]
 # La carpeta dentro del ZIP es la que reciben los sitios (wp-content/plugins/<carpeta>/<archivo principal>) y no puede
 # cambiar sin desactivar el plugin instalado; la del repositorio puede llamarse distinto (IA Tools vive en
@@ -177,6 +207,18 @@ build_package() {
     rm -rf "$stage"
   fi
   docs_to_php "$archive" "$directory" "$folder"
+  if [[ "$directory" == 'digitalisimo-elements' ]]; then json_to_php "$archive" "$folder"; fi
+  if [[ "$directory" == 'digitalisimo-elements' && "${MARCA_PAQUETE:-0}" == 1 ]]; then
+    # La huella del árbol (marca/arbol.php, «Salud del sitio») se escribe otra vez con el ZIP terminado: docs_to_php y
+    # json_to_php cambian rutas después de marca-empaquetar.mjs, y una huella vieja deja a cada sitio en «crítico».
+    local unpacked
+    unpacked="$(mktemp -d)"
+    unzip -q "$archive" -d "$unpacked"
+    node "$root_dir/scripts/marca-arbol.mjs" --escribir "$unpacked/$folder" >&2 || { rm -rf "$unpacked"; rm -f "$archive"; echo 'BUILD ABORTED: marca-arbol falló' >&2; return 1; }
+    ( cd "$unpacked" && zip -q "$archive" "$folder/marca/arbol.php" )
+    rm -rf "$unpacked"
+    node "$root_dir/scripts/marca-arbol.mjs" --zip "$archive" >&2 || { rm -f "$archive"; echo 'BUILD ABORTED: marca/arbol.php no coincide con el ZIP' >&2; return 1; }
+  fi
   unzip -t "$archive" >/dev/null
   if ! unzip -Z1 "$archive" | grep -xF "$folder/$main_file" >/dev/null; then
     echo "BUILD ABORTED: $archive no contiene $folder/$main_file" >&2

@@ -44,6 +44,7 @@ jobs:
           php tests/elements-document-viewer.php
           php tests/elements-logos.php
           php tests/elements-image-markup.php
+          php tests/elements-attachment-missing.php
           php tests/elements-front-budget.php
           php tests/elements-pro-gate.php
           node tests/elements-pro-inventory.mjs
@@ -718,10 +719,13 @@ jobs:
           php tests/elements-marca-exports.php
           php tests/elements-marca-panel.php
           php tests/elements-marca-uninstall.php
+          php tests/elements-json-php.php
           node tests/elements-marca-reglas.mjs
           # El JS transformado y lo que el servidor transforma al vuelo dan lo mismo (D-12), y el vocabulario del editor está al día.
           node tests/elements-marca-paridad.mjs
           node tests/elements-marca-vocabulario.mjs
+          # La huella del árbol de la versión B es la del ZIP terminado (marca/arbol.php, «Salud del sitio»).
+          node tests/elements-marca-arbol.mjs
           # Las direcciones del proveedor se neutralizan al empaquetar (fase 3, decisión del dueño del 2026-12-09).
           node tests/elements-marca-proveedor.mjs
           # La auditoría de cero rastro completa falla hasta la fase 2 (se corre a mano con el ZIP y el Playground); aquí, sus excepciones internas justificadas.
@@ -788,6 +792,8 @@ jobs:
         run: |
           MARCA_PAQUETE=1 bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-marca" digitalisimo-elements
           node tests/brand-zero-trace.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-marca/digitalisimo-elements-*.zip)"
+          # La huella del árbol (marca/arbol.php) es la del ZIP terminado: si no, «Salud del sitio» da crítico en cada sitio con B.
+          node scripts/marca-arbol.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-marca/digitalisimo-elements-*.zip)"
 
       - name: Guardar ZIP SEO para pruebas y reversión
         uses: actions/upload-artifact@v4

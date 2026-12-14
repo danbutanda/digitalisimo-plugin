@@ -26,6 +26,7 @@ import { readFileSync, writeFileSync, readdirSync, statSync, renameSync, mkdirSy
 import { join, relative, dirname, posix } from 'node:path';
 import { createHash } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
+import { writeTree } from './marca-arbol.mjs';
 import { loadRules, transformCss, transformJs, transformStr, splitVendor, neutralizeVendor } from './marca-transform.mjs';
 
 const dir = process.argv[2];
@@ -230,10 +231,8 @@ if (existsSync(join(dir, 'marca/vocabulario.json'))) {
 
 // Huella del árbol transformado (sin arbol.php), con la lista de lo publicado: «Salud del sitio» sólo mira esos archivos
 // (lo que otros plugins escriben en la carpeta no cuenta, P-5 de la revisión F3).
-const paths = walk(dir).map((f) => relative(dir, f).split('\\').join('/')).filter((r) => r !== 'marca/arbol.php').sort();
-const list = paths.map((r) => `${createHash('sha256').update(readFileSync(join(dir, r))).digest('hex')}  ${r}\n`);
-const tree = { files: list.length, tree_sha256: createHash('sha256').update(list.join('')).digest('hex') };
-writeFileSync(join(dir, 'marca/arbol.php'), php({ ...tree, paths }));
+// scripts/build-packages.sh la vuelve a escribir sobre el ZIP terminado (los .md, .txt y .json que pasan a .php después).
+const { paths: _paths, ...tree } = writeTree(dir);
 
 report.originales = { archivos: archive.length, bytes: statSync(join(dir, 'marca/originales.php')).size };
 report.arbol = tree;

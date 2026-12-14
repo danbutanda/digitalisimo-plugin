@@ -29,10 +29,38 @@ final class Transform {
 		if ( null === self::$rules ) {
 			$file        = dirname( __DIR__, 2 ) . '/marca/reglas.json';
 			$php         = dirname( __DIR__, 2 ) . '/marca/reglas.php';
-			$data        = is_readable( $php ) ? include $php : json_decode( (string) @file_get_contents( $file ), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local del plugin.
+			$data        = is_readable( $php ) ? include $php : self::read_json( $file );
 			self::$rules = is_array( $data ) ? $data : array();
 		}
 		return self::$rules;
+	}
+
+	/**
+	 * `marca/<x>.json` del paquete de siempre, o `marca/<x>.json.php` si el empaquetado lo pasó a PHP con
+	 * `<?php __halt_compiler();` en la primera línea (scripts/build-packages.sh: así no se sirve por URL). Si están los
+	 * dos, manda el `.json.php`.
+	 *
+	 * @return array|null
+	 */
+	public static function read_json( string $file ) {
+		$text = false;
+		// Si están los dos, manda el del paquete: tras actualizar por FTP encima de un ZIP anterior queda el .json viejo
+		// (que además se seguiría sirviendo por URL), y el .json.php es el de esta versión.
+		if ( is_readable( $file . '.php' ) ) {
+			$raw  = @file_get_contents( $file . '.php' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local del plugin.
+			$text = is_string( $raw ) && 0 === strpos( $raw, '<?php __halt_compiler();' ) ? (string) substr( $raw, (int) strpos( $raw . "\n", "\n" ) + 1 ) : false;
+		}
+		$data = is_string( $text ) ? json_decode( $text, true ) : null;
+		if ( is_array( $data ) ) {
+			return $data;
+		}
+		// Un .json.php truncado o roto (una subida por FTP cortada) no tapa un .json bueno.
+		$text = false;
+		if ( is_readable( $file ) ) {
+			$text = @file_get_contents( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local del plugin.
+		}
+		$data = is_string( $text ) ? json_decode( $text, true ) : null;
+		return is_array( $data ) ? $data : null;
 	}
 
 	/** Para pruebas. */
