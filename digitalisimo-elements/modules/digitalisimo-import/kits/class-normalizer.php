@@ -43,6 +43,16 @@ final class Normalizer {
 				$files[ (string) $path ] = $inspection->json( (string) $path );
 			}
 		}
+		// 0. Marca propia (docs/MARCA_PROPIA.md, «Exportaciones»): un kit exportado con los nombres propios entra con los
+		// del motor, sólo si trae la marca de versión propia o con la marca en vigor (N-2; `Kit_Names::accepts()`). Lo demás pasa sin tocar.
+		$names_in = false;
+		if ( class_exists( '\\Digitalisimo\\Elements\\Marca\\Kit_Names' ) ) {
+			$renamed = \Digitalisimo\Elements\Marca\Kit_Names::files_in( $files );
+			if ( null !== $renamed ) {
+				$files    = $renamed;
+				$names_in = true;
+			}
+		}
 		$manifest = $files['manifest.json'];
 		$hostile  = array();
 		$format   = self::FORMAT_KIT3;
@@ -125,7 +135,7 @@ final class Normalizer {
 		}
 
 		// 5 y 6. Claves seguras, `source` reducido a su nombre y miniaturas sólo si vienen en el paquete.
-		$manifest = self::clean_manifest( $manifest, $files, $inspection, $media, $hostile );
+		$manifest = self::clean_manifest( $manifest, $files, $inspection, $media, $hostile, $names_in );
 
 		// 4. `metadata` de cada documento.
 		foreach ( $files as $path => $data ) {
@@ -140,7 +150,7 @@ final class Normalizer {
 			$analysis['hostile'] = $hostile;
 		}
 
-		return new Normalized( $inspection, $files, $format, $origin, $media, $shapes, $requests, $analysis );
+		return new Normalized( $inspection, $files, $format, $origin, $media, $shapes, $requests, $analysis, $names_in );
 	}
 
 	/**
@@ -297,7 +307,7 @@ final class Normalizer {
 	/**
 	 * Manifiesto con claves seguras (5) y miniaturas sólo si vienen en el paquete (6).
 	 */
-	private static function clean_manifest( array $manifest, array $files, Inspection $inspection, array $media, array &$hostile ): array {
+	private static function clean_manifest( array $manifest, array $files, Inspection $inspection, array $media, array &$hostile, bool $names_in = false ): array {
 		$drop = function ( $code ) use ( &$hostile ) {
 			$hostile[ $code ] = ( $hostile[ $code ] ?? 0 ) + 1;
 		};
@@ -350,7 +360,9 @@ final class Normalizer {
 			$wp = array();
 			foreach ( $manifest['wp-content'] as $type => $ids ) {
 				$type = (string) $type;
-				if ( 1 !== preg_match( self::POST_TYPE_PATTERN, $type ) || ! $inspection->has( 'wp-content/' . $type . '/' . $type . '.xml' ) ) {
+				$xml = 'wp-content/' . $type . '/' . $type . '.xml';
+				// Con la vuelta de la marca propia, el WXR sigue en el ZIP con su ruta de nombre propio hasta write_zip().
+				if ( 1 !== preg_match( self::POST_TYPE_PATTERN, $type ) || ! ( $inspection->has( $xml ) || ( $names_in && $inspection->has( \Digitalisimo\Elements\Marca\Kit_Names::path( $xml, true ) ) ) ) ) {
 					$drop( 'manifest.wp-content' );
 					continue;
 				}

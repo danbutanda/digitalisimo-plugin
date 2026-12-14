@@ -62,7 +62,11 @@ final class Normalized {
 	/** @var array */
 	private $analysis;
 
-	public function __construct( Inspection $inspection, array $files, string $format, array $origin, array $media, array $shapes, array $requests, array $analysis ) {
+	/** @var bool ¿Los WXR y sus rutas vuelven a los nombres del motor al escribir el kit limpio? (marca propia, N-2) */
+	private $names_in;
+
+	public function __construct( Inspection $inspection, array $files, string $format, array $origin, array $media, array $shapes, array $requests, array $analysis, bool $names_in = false ) {
+		$this->names_in   = $names_in;
 		$this->inspection = $inspection;
 		$this->files      = $files;
 		$this->format     = $format;
@@ -146,7 +150,16 @@ final class Normalized {
 			}
 		}
 		foreach ( $this->inspection->entries() as $path => $entry ) {
-			if ( 'xml' === $entry['kind'] && ! $zip->addFromString( (string) $path, $this->inspection->read( (string) $path ) ) ) {
+			if ( 'xml' !== $entry['kind'] ) {
+				continue;
+			}
+			$xml  = $this->inspection->read( (string) $path );
+			$name = (string) $path;
+			if ( $this->names_in ) {
+				$xml  = \Digitalisimo\Elements\Marca\Kit_Names::wxr_in( $xml );
+				$name = \Digitalisimo\Elements\Marca\Kit_Names::path( $name, false );
+			}
+			if ( ! $zip->addFromString( $name, $xml ) ) {
 				$zip->close();
 				throw new \RuntimeException( 'No se pudo preparar el kit limpio.' );
 			}
