@@ -741,10 +741,12 @@ jobs:
           php tests/elements-marca-exports.php
           php tests/elements-marca-panel.php
           php tests/elements-marca-uninstall.php
+          php tests/elements-json-php.php
           node tests/elements-marca-reglas.mjs
           # El JS transformado y lo que el servidor transforma al vuelo dan lo mismo (D-12), y el vocabulario del editor está al día.
           node tests/elements-marca-paridad.mjs
           node tests/elements-marca-vocabulario.mjs
+          node tests/elements-marca-arbol.mjs
           # Las direcciones del proveedor se neutralizan al empaquetar (fase 3, decisión del dueño del 2026-12-09).
           node tests/elements-marca-proveedor.mjs
           # La auditoría de cero rastro completa falla hasta la fase 2 (se corre a mano con el ZIP y el Playground); aquí, sus excepciones internas justificadas.
