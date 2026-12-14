@@ -199,9 +199,10 @@ const criticals = (st) => Object.entries(st.salud || {}).filter(([, t]) => t.sta
 
   // 1. Antes: el ZIP de siempre (versión vigente).
   before = null;
-  // El editor publica el borrador, que entra en el menú de páginas del tema: primero el editor, luego la foto de referencia.
-  await editor('antes');
   const st0 = await phase('antes', { expect: (st) => check('A0', st.carpetas.elementor && !st.carpetas.motor && !st.carpetas.indice && st.modo === '', 'antes: el paquete de siempre (elementor/, sin marca/indice.php)', JSON.stringify(st.carpetas)) });
+  await editor('antes');
+  // El editor publicó el borrador, que entra en el menú de páginas del tema: la foto de referencia se vuelve a tomar.
+  await front('antes');
   before = st0;
 
   // 2. Actualizar a la versión B por el actualizador de WordPress.
