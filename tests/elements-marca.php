@@ -690,6 +690,45 @@ JS;
 	Digitalisimo_Elements_Core::$bundled = true;
 	$keep = new WP_REST_Response( array( 'ya' => 1 ) );
 	check( $keep === apply_filters( 'rest_pre_dispatch', $keep, $server, new WP_REST_Request( 'GET', '/elementor/v1' ) ), 'M7 una respuesta que ya dio otro filtro no se cambia' );
+	// M8 (fase 2 de «eliminar todo rastro»): /wp/v2/types, /wp/v2/taxonomies, /wp/v2/types/<tipo del motor> y el índice
+	// de wp/v2 no nombran el motor a quien no puede editar (con la marca apagada); quien puede editar ve lo de siempre.
+	$mk_types = static function () {
+		return new WP_REST_Response(
+			array(
+				'post'              => array( 'slug' => 'post', 'rest_base' => 'posts' ),
+				'page'              => array( 'slug' => 'page', 'rest_base' => 'pages' ),
+				'elementor_library' => array( 'slug' => 'elementor_library', 'rest_base' => 'elementor_library' ),
+				'e-floating-buttons' => array( 'slug' => 'e-floating-buttons', 'rest_base' => 'e-floating-buttons' ),
+				'otro'              => array( 'slug' => 'otro', 'rest_base' => 'Elementor-otro' ),
+			)
+		);
+	};
+	$post = static function ( $route, $response ) use ( $server ) {
+		return apply_filters( 'rest_post_dispatch', $response, $server, new WP_REST_Request( 'GET', $route ) );
+	};
+	$types = $post( '/wp/v2/types', $mk_types() )->get_data();
+	check( array( 'post', 'page', 'e-floating-buttons' ) === array_keys( $types ), 'M8 sin sesión, /wp/v2/types no lista los tipos del motor (elementor_library, ni uno cuyo rest_base lo nombre)', array_keys( $types ) );
+	$types = $post( '/wp/v2/Types/', $mk_types() )->get_data();
+	check( ! isset( $types['elementor_library'] ), 'M8 en cualquier caja y con barra final', array_keys( $types ) );
+	$tax = $post( '/wp/v2/taxonomies', new WP_REST_Response( array( 'category' => array( 'rest_base' => 'categories' ), 'elementor_library_category' => array( 'rest_base' => 'x' ) ) ) )->get_data();
+	check( array( 'category' ) === array_keys( $tax ), 'M8 /wp/v2/taxonomies tampoco lista las del motor', array_keys( $tax ) );
+	$other = $post( '/wp/v2/elementor_library', new WP_REST_Response( array( 'elementor_library' => 1 ) ) )->get_data();
+	check( array( 'elementor_library' => 1 ) === $other, 'M8 otras rutas no se tocan' );
+	$one = $pre( 'GET', '/wp/v2/types/elementor_library' );
+	check( $one instanceof WP_Error && 'rest_type_invalid' === $one->code && 404 === ( $one->data['status'] ?? 0 ), 'M8 sin sesión, /wp/v2/types/elementor_library responde como un tipo que no existe (404 rest_type_invalid)', $one );
+	check( $pre( 'HEAD', '/wp/v2/types/Elementor_Library/' ) instanceof WP_Error && null === $pre( 'GET', '/wp/v2/types/page' ) && null === $pre( 'POST', '/wp/v2/types/elementor_library' ), 'M8 en cualquier caja; otro tipo y otros métodos siguen su camino' );
+	$wpv2 = new WP_REST_Response( array( 'namespace' => 'wp/v2', 'routes' => array( '/wp/v2/posts' => array( 'namespace' => 'wp/v2' ), '/wp/v2/elementor_library' => array( 'namespace' => 'wp/v2' ), '/wp/v2/elementor_library/(?P<id>[\\d]+)' => array( 'namespace' => 'wp/v2' ) ) ) );
+	$wpv2 = apply_filters( 'rest_namespace_index', $wpv2, new WP_REST_Request( 'GET', '/wp/v2', array() ) )->get_data();
+	check( array( '/wp/v2/posts' ) === array_keys( $wpv2['routes'] ), 'M8 sin sesión, el índice /wp-json/wp/v2 no lista las rutas del motor (/wp/v2/elementor_library…)', array_keys( $wpv2['routes'] ) );
+	$GLOBALS['can_edit'] = true;
+	check( isset( $post( '/wp/v2/types', $mk_types() )->get_data()['elementor_library'] ) && null === $pre( 'GET', '/wp/v2/types/elementor_library' ), 'M8 quien puede editar (el editor, el MCP) ve los tipos del motor como siempre' );
+	$wpv2 = new WP_REST_Response( array( 'namespace' => 'wp/v2', 'routes' => array( '/wp/v2/elementor_library' => array( 'namespace' => 'wp/v2' ) ) ) );
+	check( isset( apply_filters( 'rest_namespace_index', $wpv2, new WP_REST_Request( 'GET', '/wp/v2', array() ) )->get_data()['routes']['/wp/v2/elementor_library'] ), 'M8 y el índice de wp/v2 completo' );
+	$GLOBALS['can_edit'] = false;
+	Digitalisimo_Elements_Core::$bundled = false;
+	check( isset( $post( '/wp/v2/types', $mk_types() )->get_data()['elementor_library'] ) && null === $pre( 'GET', '/wp/v2/types/elementor_library' ), 'M8 con el Elementor original instalado aparte, nada cambia' );
+	Digitalisimo_Elements_Core::$bundled = true;
+
 	// Las rutas no se quitan del servidor: Rest_Index no se engancha a rest_endpoints.
 	check( empty( $GLOBALS['wp_filter']['rest_endpoints'] ), 'M7 las rutas siguen registradas y respondiendo a quien las llama directo (sólo se ocultan los índices)' );
 
