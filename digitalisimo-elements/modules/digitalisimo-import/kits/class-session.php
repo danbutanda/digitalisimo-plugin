@@ -911,6 +911,10 @@ final class Session {
 				}
 				$zip->close();
 			}
+			// Marca propia en vigor: el kit sale con los nombres propios, como el de la App (docs/MARCA_PROPIA.md).
+			if ( class_exists( '\\Digitalisimo\\Elements\\Marca\\Kit_Names' ) ) {
+				\Digitalisimo\Elements\Marca\Kit_Names::export_file( $file );
+			}
 			if ( ! copy( $file, $target ) ) {
 				throw new \RuntimeException( 'No se pudo escribir el archivo de salida.' );
 			}
