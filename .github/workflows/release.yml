@@ -837,6 +837,7 @@ jobs:
           trap 'echo "::warning title=Paquete transformado de Elements (versión B)::El ZIP de la marca propia no se construyó o no pasó la auditoría de cero rastro. No frena esta Release (la versión B no se publica todavía); validate.yml lo marca como fallo."' ERR
           MARCA_PAQUETE=1 bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-marca" digitalisimo-elements
           node tests/brand-zero-trace.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-marca/digitalisimo-elements-*.zip)"
+          node scripts/marca-arbol.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-marca/digitalisimo-elements-*.zip)"
       - name: Comprobar que los plugins modificados superan su versión publicada
         if: steps.modules.outputs.names != ''
         env:

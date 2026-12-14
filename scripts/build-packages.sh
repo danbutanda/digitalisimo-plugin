@@ -208,6 +208,17 @@ build_package() {
   fi
   docs_to_php "$archive" "$directory" "$folder"
   if [[ "$directory" == 'digitalisimo-elements' ]]; then json_to_php "$archive" "$folder"; fi
+  if [[ "$directory" == 'digitalisimo-elements' && "${MARCA_PAQUETE:-0}" == 1 ]]; then
+    # La huella del árbol (marca/arbol.php, «Salud del sitio») se escribe otra vez con el ZIP terminado: docs_to_php y
+    # json_to_php cambian rutas después de marca-empaquetar.mjs, y una huella vieja deja a cada sitio en «crítico».
+    local unpacked
+    unpacked="$(mktemp -d)"
+    unzip -q "$archive" -d "$unpacked"
+    node "$root_dir/scripts/marca-arbol.mjs" --escribir "$unpacked/$folder" >&2 || { rm -rf "$unpacked"; rm -f "$archive"; echo 'BUILD ABORTED: marca-arbol falló' >&2; return 1; }
+    ( cd "$unpacked" && zip -q "$archive" "$folder/marca/arbol.php" )
+    rm -rf "$unpacked"
+    node "$root_dir/scripts/marca-arbol.mjs" --zip "$archive" >&2 || { rm -f "$archive"; echo 'BUILD ABORTED: marca/arbol.php no coincide con el ZIP' >&2; return 1; }
+  fi
   unzip -t "$archive" >/dev/null
   if ! unzip -Z1 "$archive" | grep -xF "$folder/$main_file" >/dev/null; then
     echo "BUILD ABORTED: $archive no contiene $folder/$main_file" >&2

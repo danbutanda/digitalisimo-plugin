@@ -21,9 +21,10 @@ defined( 'ABSPATH' ) || exit;
  * - (fase 2 de «eliminar todo rastro») a quien no puede editar, `/wp/v2/types` y `/wp/v2/taxonomies` no listan los tipos
  *   y taxonomías del motor (`elementor_library`…), `/wp/v2/types/<tipo del motor>` responde como un tipo que no existe
  *   (`rest_type_invalid`, 404; el núcleo daba 401) y el índice de cualquier otro espacio (`/wp-json/wp/v2`) no lista sus
- *   rutas (`/wp/v2/elementor_library`…), como `/wp-json/`. Sólo en las respuestas HTTP (`rest_post_dispatch`): las
- *   peticiones internas (`rest_do_request`, la precarga del editor) y quien puede editar (el editor, el MCP) ven lo de
- *   siempre.
+ *   rutas (`/wp/v2/elementor_library`…), como `/wp-json/`. Los listados y el índice se filtran sólo en las respuestas
+ *   HTTP (`rest_post_dispatch`): una petición interna (`rest_do_request`, la precarga del editor) los ve completos. El
+ *   404 del tipo suelto va en `rest_pre_dispatch` y alcanza también a una petición interna hecha sin `edit_posts` (el
+ *   núcleo ya le respondía 401). Quien puede editar (el editor, el MCP) ve lo de siempre.
  * Las rutas siguen registradas y responden igual a quien las llama directo con permiso: el editor y la administración
  * usan rutas fijas, nunca las descubren por el índice. La ruta vieja del MCP no se lista nunca (D-7, `Mcp\Legacy_Route`).
  */
@@ -44,7 +45,8 @@ final class Rest_Index {
 
 	/**
 	 * `GET /wp/v2/types/<tipo del motor>` a quien no puede editar: lo mismo que un tipo que no existe. Antes que el núcleo
-	 * (10), que a quien no administra le responde 401 y así deja ver que el tipo existe.
+	 * (10), que a quien no administra le responde 401 y así deja ver que el tipo existe. Va en `rest_pre_dispatch`, así
+	 * que también responde 404 a una petición interna (`rest_do_request`) hecha sin `edit_posts`.
 	 *
 	 * @param mixed $result
 	 * @param mixed $server

@@ -42,15 +42,21 @@ final class Digitalisimo_Elements_Core {
 
 	/**
 	 * Un JSON del plugin que el empaquetado puede haber pasado a `<nombre>.json.php` con `<?php __halt_compiler();` en la
-	 * primera línea (scripts/build-packages.sh, cero rastro: pedido por URL no devuelve nada). Lee el que haya.
+	 * primera línea (scripts/build-packages.sh, cero rastro: pedido por URL no devuelve nada). Si están los dos, manda el
+	 * `.json.php`.
 	 *
 	 * @return array|null
 	 */
 	public static function read_json( string $file ) {
-		$text = is_readable( $file ) ? @file_get_contents( $file ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local opcional.
-		if ( false === $text && is_readable( $file . '.php' ) ) {
-			$text = @file_get_contents( $file . '.php' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local opcional.
-			$text = is_string( $text ) && 0 === strpos( $text, '<?php __halt_compiler();' ) ? (string) substr( $text, (int) strpos( $text . "\n", "\n" ) + 1 ) : false;
+		$text = false;
+		// Si están los dos, manda el del paquete: tras actualizar por FTP encima de un ZIP anterior queda el .json viejo
+		// (que además se seguiría sirviendo por URL), y el .json.php es el de esta versión.
+		if ( is_readable( $file . '.php' ) ) {
+			$raw  = @file_get_contents( $file . '.php' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local opcional.
+			$text = is_string( $raw ) && 0 === strpos( $raw, '<?php __halt_compiler();' ) ? (string) substr( $raw, (int) strpos( $raw . "\n", "\n" ) + 1 ) : false;
+		}
+		if ( false === $text && is_readable( $file ) ) {
+			$text = @file_get_contents( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local opcional.
 		}
 		$data = is_string( $text ) ? json_decode( $text, true ) : null;
 		return is_array( $data ) ? $data : null;

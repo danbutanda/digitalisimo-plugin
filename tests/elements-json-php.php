@@ -17,10 +17,7 @@ function check( $ok, $message, $detail = null ) {
 }
 
 $repo = dirname( __DIR__ );
-require $repo . '/digitalisimo-elements/digitalisimo-core.php';
-require $repo . '/digitalisimo-elements/modules/digitalisimo-marca/class-transform.php';
-
-$dir = sys_get_temp_dir() . '/digi-json-php-' . getmypid();
+$dir  = sys_get_temp_dir() . '/digi-json-php-' . getmypid();
 @mkdir( $dir, 0777, true );
 $data = array( 'version' => '4.3.5', 'files' => 2, 'name' => 'Elementor' );
 $json = json_encode( $data, JSON_PRETTY_PRINT ) . "\n";
@@ -30,6 +27,23 @@ file_put_contents( $dir . '/sin-cabecera.json.php', $json );
 file_put_contents( $dir . '/otra-cabecera.json.php', "<?php exit; ?>\n" . $json );
 file_put_contents( $dir . '/los-dos.json', json_encode( array( 'version' => 'repo' ) ) );
 file_put_contents( $dir . '/los-dos.json.php', "<?php __halt_compiler();\n" . json_encode( array( 'version' => 'paquete' ) ) );
+file_put_contents( $dir . '/roto.json', json_encode( array( 'version' => 'repo' ) ) );
+file_put_contents( $dir . '/roto.json.php', '<?php exit; ?>' );
+
+// El catálogo del kit de ventas sin la clase del núcleo cargada (o, con opcache a medias al actualizar, la de antes, sin
+// read_json()): lee a mano con la misma regla.
+require $repo . '/digitalisimo-elements/modules/digitalisimo-sales/class-catalog.php';
+$read = new ReflectionMethod( 'Digitalisimo\Elements\Sales\Catalog', 'read' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$read->setAccessible( true );
+}
+check( ! class_exists( 'Digitalisimo_Elements_Core', false ), 'el catálogo se prueba sin la clase del núcleo' );
+foreach ( array( 'solo' => $data, 'empaquetado' => $data, 'los-dos' => array( 'version' => 'paquete' ), 'roto' => array( 'version' => 'repo' ), 'sin-cabecera' => null, 'no-existe' => null ) as $name => $want ) {
+	check( $want === $read->invoke( null, $dir . '/' . $name . '.json' ), "Catalog::read() sin el núcleo: {$name}", $read->invoke( null, $dir . '/' . $name . '.json' ) );
+}
+
+require $repo . '/digitalisimo-elements/digitalisimo-core.php';
+require $repo . '/digitalisimo-elements/modules/digitalisimo-marca/class-transform.php';
 
 foreach ( array( 'Digitalisimo_Elements_Core', 'Digitalisimo\Elements\Marca\Transform' ) as $class ) {
 	if ( ! method_exists( $class, 'read_json' ) ) {
@@ -41,7 +55,8 @@ foreach ( array( 'Digitalisimo_Elements_Core', 'Digitalisimo\Elements\Marca\Tran
 	check( null === $class::read_json( $dir . '/sin-cabecera.json' ), "{$class}: un .json.php sin `__halt_compiler` no se toma por JSON" );
 	check( null === $class::read_json( $dir . '/otra-cabecera.json' ), "{$class}: tampoco con otra primera línea" );
 	check( null === $class::read_json( $dir . '/no-existe.json' ), "{$class}: sin ninguno de los dos, null" );
-	check( array( 'version' => 'repo' ) === $class::read_json( $dir . '/los-dos.json' ), "{$class}: con los dos, manda el .json (repositorio, como siempre)" );
+	check( array( 'version' => 'paquete' ) === $class::read_json( $dir . '/los-dos.json' ), "{$class}: con los dos (un .json viejo tras actualizar por FTP), manda el .json.php", $class::read_json( $dir . '/los-dos.json' ) );
+	check( array( 'version' => 'repo' ) === $class::read_json( $dir . '/roto.json' ), "{$class}: un .json.php sin `__halt_compiler` no tapa al .json" );
 }
 
 // Los lectores reales usan read_json() y ya no leen el .json a mano (si no, el paquete con .json.php los dejaría vacíos).
@@ -54,7 +69,7 @@ check( false !== strpos( $editor, "Transform::read_json( \$dir . 'vocabulario.js
 
 // El kit de ventas lee sus plantillas y su manifiesto igual (también desde el .json.php del paquete).
 $catalog = (string) file_get_contents( $repo . '/digitalisimo-elements/modules/digitalisimo-sales/class-catalog.php' );
-check( 2 === substr_count( $catalog, '= self::read( $file );' ) && false !== strpos( $catalog, '\Digitalisimo_Elements_Core::read_json( $file )' ), 'Sales\Catalog lee el manifiesto y las plantillas con read()' );
+check( 2 === substr_count( $catalog, '= self::read( $file );' ) && false !== strpos( $catalog, '\Digitalisimo_Elements_Core::read_json( $file )' ) && false !== strpos( $catalog, "method_exists( 'Digitalisimo_Elements_Core', 'read_json' )" ), 'Sales\Catalog lee el manifiesto y las plantillas con read() (y mira que read_json() exista)' );
 $sales = $dir . '/ventas';
 $src   = $repo . '/digitalisimo-elements/modules/digitalisimo-sales/templates';
 foreach ( array( 'manifest.json', 'containers/01-pagina-de-venta-completa.json' ) as $rel ) {
