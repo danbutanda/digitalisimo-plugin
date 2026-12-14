@@ -8,15 +8,23 @@
  * se cortó (con el código anterior, en un sitio real, se agota la memoria).
  *   R1  una plantilla que se incluye a sí misma (Plantilla de PRO, código corto): se pinta una vez;
  *   R2  un ciclo de dos plantillas: cada una una vez;
- *   R3  un Elemento de bucle con una Cuadrícula que usa ese mismo Elemento: cada entrada lo pinta una vez, sin anidar;
+ *   R3  un Elemento de bucle con una Cuadrícula que usa ese mismo Elemento: se anida mientras cambie la entrada y nunca
+ *       con una entrada que ya se está pintando más arriba; con entradas siempre nuevas, lo cortan los topes;
  *   R4  la misma plantilla varias veces seguidas (cabecera, elementos de un bucle): no se corta;
  *   R5  una excepción a media plantilla, atrapada más arriba: la anotación se descarta y la plantilla se pinta luego;
  *   R6  el filtro llamado fuera de `get_builder_content()` (componentes, `get_template_data()`) no anota nada;
- *   R7  un documento sin elementos (el núcleo sale antes del búfer) no bloquea el siguiente;
+ *   R7  un documento sin elementos (el núcleo sale antes del búfer) no se anota: el mismo documento, ya con elementos,
+ *       se pinta más abajo;
  *   R8  el módulo del front arranca la guarda (BOOT) y la autocarga encuentra su archivo;
  *   R9  `Template_Styles` (estilos de las plantillas incluidas, `elementor/post/render`) recorre cada entrada una vez
  *       por petición: una plantilla que se incluye a sí misma, o un ciclo, ya no lo dispara sin fin (con el código
- *       anterior se agota la memoria aunque el contenido no se pinte).
+ *       anterior se agota la memoria aunque el contenido no se pinte);
+ *   R10 un widget que abre un `ob_start()` y no lo cierra no deja la guarda pegada: la Cuadrícula de bucle pinta todas
+ *       sus tarjetas;
+ *   R11 una excepción atrapada sin cerrar los búferes (arriba de todo o dentro de otra plantilla) tampoco: el mismo
+ *       documento se vuelve a pintar;
+ *   R12 un árbol (Elemento de bucle con una Cuadrícula de hijos que usa el mismo Elemento) pinta todos sus niveles;
+ *   R13 un extracto cortado no deja contado el extracto en quien mira los datos al final del filtro (`Pro_Gate`).
  */
 namespace ElementorPro {
 	class Plugin {
@@ -94,55 +102,95 @@ namespace {
 	}
 
 	/**
-	 * Documentos de mentira: id → lista de piezas. Una pieza es texto, `array( 'doc', id )` (otra plantilla, como la
-	 * Plantilla de PRO o el código corto), `array( 'loop', id, n )` (Cuadrícula de bucle: el Elemento `id` por cada una
-	 * de `n` entradas) o `array( 'throw' )`.
+	 * Documentos de mentira: id → lista de piezas (o una función que la da, para datos que cambian según el momento).
+	 * Una pieza es texto, `array( 'doc', id )` (otra plantilla, como la Plantilla de PRO o el código corto),
+	 * `array( 'loop', id, entradas )` (Cuadrícula de bucle: el Elemento `id` por cada entrada, con ella en curso),
+	 * `array( 'tree', id )` (Cuadrícula de los hijos de la entrada en curso, `rg_children`), `array( 'fresh', id, n )`
+	 * (Cuadrícula de `n` entradas siempre nuevas: no termina sola), `array( 'leak' )` (widget que abre un búfer y no lo
+	 * cierra), `array( 'try', id )` (pinta `id` y atrapa su excepción sin cerrar búferes) o `array( 'throw' )`.
 	 */
 	$GLOBALS['rg_docs']      = array();
 	$GLOBALS['rg_depth']     = 0;
 	$GLOBALS['rg_runaway']   = false;
 	$GLOBALS['rg_max_depth'] = 0;
+	$GLOBALS['rg_post']      = 1;
+	$GLOBALS['rg_children']  = array();
+	$GLOBALS['rg_excerpt']   = false;
+	$GLOBALS['rg_renders']   = array();
+	function get_the_ID() { return $GLOBALS['rg_post']; }
 
-	/** `Frontend::get_builder_content()`, en el mismo orden que el núcleo. */
-	function rg_get_builder_content( $post_id ) {
-		if ( ! isset( $GLOBALS['rg_docs'][ $post_id ] ) ) {
-			return '';
-		}
-		$document = new RG_Document( $post_id );
-		$data     = $GLOBALS['rg_docs'][ $post_id ];
-		$data     = apply_filters( 'elementor/frontend/builder_content_data', $data, $post_id );
-		do_action( 'elementor/frontend/before_get_builder_content', $document, false );
-		if ( empty( $data ) ) {
-			return '';
-		}
-		ob_start();
-		++$GLOBALS['rg_depth'];
-		$GLOBALS['rg_max_depth'] = max( $GLOBALS['rg_max_depth'], $GLOBALS['rg_depth'] );
-		try {
-			if ( $GLOBALS['rg_depth'] > 25 ) {
-				$GLOBALS['rg_runaway'] = true; // En un sitio real, aquí ya se agotó la memoria.
-			} else {
-				foreach ( $data as $piece ) {
-					if ( is_string( $piece ) ) {
-						echo $piece;
-					} elseif ( 'doc' === $piece[0] ) {
-						echo '[' . rg_get_builder_content( $piece[1] ) . ']';
-					} elseif ( 'loop' === $piece[0] ) {
-						for ( $i = 1; $i <= $piece[2]; $i++ ) {
-							echo '{' . rg_get_builder_content( $piece[1] ) . '}';
+	/** Cada pieza de una Cuadrícula: el Elemento `$id` con la entrada `$post` en curso, como `the_post()`. */
+	function rg_item( $id, $post ) {
+		$was                = $GLOBALS['rg_post'];
+		$GLOBALS['rg_post'] = $post;
+		$out                = '{' . rg_get_builder_content( $id ) . '}';
+		$GLOBALS['rg_post'] = $was;
+		return $out;
+	}
+
+	/** `Frontend::get_builder_content()`, en el mismo orden que el núcleo (la guarda busca este método en la pila). */
+	class RG_Frontend {
+		public function get_builder_content( $post_id, $with_css = false ) {
+			if ( ! isset( $GLOBALS['rg_docs'][ $post_id ] ) ) {
+				return '';
+			}
+			$document = new RG_Document( $post_id );
+			$data     = $GLOBALS['rg_docs'][ $post_id ];
+			$data     = $data instanceof Closure ? $data() : $data;
+			$data     = apply_filters( 'elementor/frontend/builder_content_data', $data, $post_id );
+			do_action( 'elementor/frontend/before_get_builder_content', $document, $GLOBALS['rg_excerpt'] );
+			if ( empty( $data ) ) {
+				return '';
+			}
+			$GLOBALS['rg_renders'][] = $post_id;
+			ob_start();
+			++$GLOBALS['rg_depth'];
+			$GLOBALS['rg_max_depth'] = max( $GLOBALS['rg_max_depth'], $GLOBALS['rg_depth'] );
+			try {
+				if ( $GLOBALS['rg_depth'] > 25 ) {
+					$GLOBALS['rg_runaway'] = true; // En un sitio real, aquí ya se agotó la memoria.
+				} else {
+					foreach ( $data as $piece ) {
+						if ( is_string( $piece ) ) {
+							echo $piece;
+						} elseif ( 'doc' === $piece[0] ) {
+							echo '[' . rg_get_builder_content( $piece[1] ) . ']';
+						} elseif ( 'loop' === $piece[0] ) {
+							foreach ( $piece[2] as $post ) {
+								echo rg_item( $piece[1], $post );
+							}
+						} elseif ( 'tree' === $piece[0] ) {
+							foreach ( $GLOBALS['rg_children'][ $GLOBALS['rg_post'] ] ?? array() as $post ) {
+								echo rg_item( $piece[1], $post );
+							}
+						} elseif ( 'fresh' === $piece[0] ) {
+							for ( $i = 1; $i <= $piece[2]; $i++ ) {
+								echo rg_item( $piece[1], $GLOBALS['rg_post'] * 10 + $i );
+							}
+						} elseif ( 'leak' === $piece[0] ) {
+							ob_start();
+						} elseif ( 'try' === $piece[0] ) {
+							try {
+								echo '[' . rg_get_builder_content( $piece[1] ) . ']';
+							} catch ( RuntimeException $e ) {
+								echo '(!)';
+							}
+						} elseif ( 'throw' === $piece[0] ) {
+							throw new RuntimeException( 'falla a media plantilla' );
 						}
-					} elseif ( 'throw' === $piece[0] ) {
-						throw new RuntimeException( 'falla a media plantilla' );
 					}
 				}
+			} finally {
+				--$GLOBALS['rg_depth'];
 			}
-		} finally {
-			--$GLOBALS['rg_depth'];
+			$content = ob_get_clean();
+			$content = apply_filters( 'elementor/frontend/the_content', $content );
+			do_action( 'elementor/frontend/get_builder_content', $document, $GLOBALS['rg_excerpt'], false );
+			return $content;
 		}
-		$content = ob_get_clean();
-		$content = apply_filters( 'elementor/frontend/the_content', $content );
-		do_action( 'elementor/frontend/get_builder_content', $document, false, false );
-		return $content;
+	}
+	function rg_get_builder_content( $post_id ) {
+		return ( new RG_Frontend() )->get_builder_content( $post_id );
 	}
 
 	$GLOBALS['rg_fail']  = array();
@@ -162,12 +210,20 @@ namespace {
 	$has   = class_exists( $guard );
 	rg_check( $has, 'R8: existe Front\Render_Guard (modules/digitalisimo-front/class-render-guard.php).' );
 	rg_check( in_array( 'Render_Guard', \Digitalisimo\Elements\Front\Module::BOOT, true ), 'R8: el módulo del front arranca Render_Guard en cada petición (BOOT).' );
+	// Como `Pro_Gate` (que arranca antes en BOOT): al final del filtro mira si hay datos y, en un extracto, cuenta uno
+	// abierto que cierra la acción final. Se registra antes que la guarda, con la misma prioridad que `Pro_Gate`.
+	$GLOBALS['rg_spy'] = array( 'data' => false, 'excerpt' => 0 );
+	add_filter( 'elementor/frontend/builder_content_data', static function ( $data ) { $GLOBALS['rg_spy']['data'] = ! empty( $data ); return $data; }, PHP_INT_MAX, 1 );
+	add_action( 'elementor/frontend/before_get_builder_content', static function ( $document, $is_excerpt = false ) { if ( $is_excerpt && $GLOBALS['rg_spy']['data'] ) { ++$GLOBALS['rg_spy']['excerpt']; } }, PHP_INT_MAX, 2 );
+	add_action( 'elementor/frontend/get_builder_content', static function ( $document, $is_excerpt = false ) { if ( $is_excerpt && $GLOBALS['rg_spy']['excerpt'] > 0 ) { --$GLOBALS['rg_spy']['excerpt']; } }, 10, 2 );
 	if ( $has ) {
 		$guard::init();
 	}
 	$reset = static function () use ( $guard, $has ) {
 		$GLOBALS['rg_runaway']   = false;
 		$GLOBALS['rg_max_depth'] = 0;
+		$GLOBALS['rg_post']      = 1;
+		$GLOBALS['rg_renders']   = array();
 		if ( $has ) {
 			$guard::reset();
 		}
@@ -187,15 +243,23 @@ namespace {
 	$out = rg_get_builder_content( 2 );
 	rg_check( ! $GLOBALS['rg_runaway'] && 'P[A[B[]]]' === $out, 'R2: en un ciclo de dos plantillas cada una se pinta una vez: ' . substr( $out, 0, 80 ) );
 
-	// R3: Cuadrícula de 3 entradas con el Elemento 30, que lleva una Cuadrícula de 2 con el mismo Elemento.
+	// R3: Cuadrícula de las entradas 101 y 102 con el Elemento 30, que lleva la misma Cuadrícula con el mismo Elemento:
+	// se anida con la otra entrada, nunca con una que ya se está pintando más arriba.
 	$reset();
-	$GLOBALS['rg_docs'] = array( 3 => array( 'P', array( 'loop', 30, 3 ) ), 30 => array( 'L', array( 'loop', 30, 2 ) ) );
+	$GLOBALS['rg_docs'] = array( 3 => array( 'P', array( 'loop', 30, array( 101, 102 ) ) ), 30 => array( 'L', array( 'loop', 30, array( 101, 102 ) ) ) );
 	$out = rg_get_builder_content( 3 );
-	rg_check( ! $GLOBALS['rg_runaway'] && 'P{L{}{}}{L{}{}}{L{}{}}' === $out, 'R3: cada entrada pinta su Elemento de bucle una vez; el bucle de dentro queda vacío: ' . substr( $out, 0, 80 ) );
+	rg_check( ! $GLOBALS['rg_runaway'] && 'P{L{}{L{}{}}}{L{L{}{}}{}}' === $out, 'R3: el Elemento se anida sólo con entradas que no se están pintando más arriba: ' . substr( $out, 0, 80 ) );
+	// … y con entradas siempre nuevas (no termina sola): a lo hondo lo corta MAX_DEPTH, a lo ancho MAX_NESTED.
+	$reset();
+	$GLOBALS['rg_docs'] = array( 33 => array( 'P', array( 'fresh', 31, 2 ) ), 31 => array( 'L', array( 'fresh', 31, 2 ) ) );
+	$out    = rg_get_builder_content( 33 );
+	$count  = count( $GLOBALS['rg_renders'] );
+	$limits = defined( $guard . '::MAX_DEPTH' ) ? array( constant( $guard . '::MAX_DEPTH' ), constant( $guard . '::MAX_NESTED' ) ) : array( 8, 200 );
+	rg_check( ! $GLOBALS['rg_runaway'] && $GLOBALS['rg_max_depth'] <= 1 + $limits[0] && $count <= 1 + 2 + $limits[1], "R3: con entradas siempre nuevas la anidación tiene tope (profundidad {$GLOBALS['rg_max_depth']}, $count pintados)." );
 
 	// R4: la misma plantilla seguida (cabecera dos veces, bucle de 4 sin anidar).
 	$reset();
-	$GLOBALS['rg_docs'] = array( 4 => array( 'P', array( 'doc', 40 ), array( 'doc', 40 ), array( 'loop', 41, 4 ) ), 40 => array( 'H' ), 41 => array( 'I' ) );
+	$GLOBALS['rg_docs'] = array( 4 => array( 'P', array( 'doc', 40 ), array( 'doc', 40 ), array( 'loop', 41, array( 401, 402, 403, 404 ) ) ), 40 => array( 'H' ), 41 => array( 'I' ) );
 	$out = rg_get_builder_content( 4 );
 	rg_check( 'P[H][H]{I}{I}{I}{I}' === $out && ( ! $has || 0 === $guard::$blocked ), 'R4: repetir una plantilla seguida no se corta: ' . $out );
 
@@ -222,11 +286,77 @@ namespace {
 	$out  = rg_get_builder_content( 6 );
 	rg_check( array( 'R' ) === $data && 'P[Q[R]]' === $out && ( ! $has || array() === $guard::rendering() ), 'R6: el filtro fuera de get_builder_content() no deja nada anotado: ' . $out );
 
-	// R7: un documento vacío (sale antes del búfer) no bloquea el mismo id más abajo.
+	// R7: un documento vacío (sale antes del búfer) no se anota: el mismo documento, ya con elementos (un filtro que
+	// depende del momento), se pinta más abajo, y lo que incluye también.
 	$reset();
-	$GLOBALS['rg_docs'] = array( 7 => array( 'P', array( 'doc', 70 ), array( 'doc', 71 ) ), 70 => array(), 71 => array( 'S', array( 'doc', 72 ) ), 72 => array( 'U' ) );
+	$GLOBALS['rg_seen'] = 0;
+	$GLOBALS['rg_docs'] = array(
+		7  => array( 'P', array( 'doc', 70 ), array( 'doc', 71 ) ),
+		70 => static function () { return 1 === ++$GLOBALS['rg_seen'] ? array() : array( 'V', array( 'doc', 72 ) ); },
+		71 => array( 'S', array( 'doc', 70 ) ),
+		72 => array( 'U' ),
+	);
 	$out = rg_get_builder_content( 7 );
-	rg_check( 'P[][S[U]]' === $out, 'R7: un documento sin elementos no bloquea los siguientes: ' . $out );
+	rg_check( 'P[][S[V[U]]]' === $out && ( ! $has || ( 0 === $guard::$blocked && array() === $guard::rendering() ) ), 'R7: un documento sin elementos no se anota; el mismo, con elementos, se pinta más abajo: ' . $out );
+
+	// R10: Cuadrícula de 3 entradas; el Elemento 90 lleva un widget que deja un `ob_start()` abierto.
+	$reset();
+	$GLOBALS['rg_docs'] = array( 9 => array( 'P', array( 'loop', 90, array( 201, 202, 203 ) ) ), 90 => array( 'I', array( 'leak' ), 'i' ) );
+	$lv = ob_get_level();
+	rg_get_builder_content( 9 );
+	while ( ob_get_level() > $lv ) {
+		ob_end_clean();
+	}
+	rg_check( array( 9, 90, 90, 90 ) === $GLOBALS['rg_renders'] && ( ! $has || ( 0 === $guard::$blocked && array() === $guard::rendering() ) ), 'R10: un búfer que un widget deja abierto no corta las demás tarjetas: ' . implode( ',', $GLOBALS['rg_renders'] ) );
+
+	// R11: la plantilla 55 lanza; quien la llamó atrapa sin cerrar búferes; luego se pinta otra vez, más adentro.
+	$reset();
+	$GLOBALS['rg_docs'] = array( 55 => array( 'X', array( 'throw' ) ) );
+	$lv = ob_get_level();
+	try {
+		rg_get_builder_content( 55 );
+	} catch ( RuntimeException $e ) {
+		unset( $e );
+	}
+	$GLOBALS['rg_docs'][55] = array( 'X2' );
+	ob_start();
+	$out = rg_get_builder_content( 55 );
+	while ( ob_get_level() > $lv ) {
+		ob_end_clean();
+	}
+	rg_check( 'X2' === $out && ( ! $has || 0 === $guard::$blocked ), "R11: tras una excepción atrapada sin cerrar búferes, la plantilla se vuelve a pintar: '$out'" );
+	// … y lo mismo dentro de otra plantilla: la 56 atrapa la excepción de la 57 y la vuelve a pintar.
+	$reset();
+	$GLOBALS['rg_seen'] = 0;
+	$GLOBALS['rg_docs'] = array(
+		56 => array( 'A', array( 'try', 57 ), array( 'doc', 57 ) ),
+		57 => static function () { return 1 === ++$GLOBALS['rg_seen'] ? array( 'B', array( 'throw' ) ) : array( 'C' ); },
+	);
+	$lv = ob_get_level();
+	ob_start();
+	rg_get_builder_content( 56 );
+	while ( ob_get_level() > $lv ) {
+		ob_end_clean();
+	}
+	rg_check( array( 56, 57, 57 ) === $GLOBALS['rg_renders'] && ( ! $has || ( 0 === $guard::$blocked && array() === $guard::rendering() ) ), 'R11: dentro de otra plantilla, también: ' . implode( ',', $GLOBALS['rg_renders'] ) );
+
+	// R12: árbol: la página 1000 lleva la Cuadrícula de sus hijos con el Elemento 80, que lleva la de los hijos de su
+	// entrada con el mismo Elemento (1000 → 1, 2; 1 → 11, 12).
+	$reset();
+	$GLOBALS['rg_post']     = 1000;
+	$GLOBALS['rg_children'] = array( 1000 => array( 1, 2 ), 1 => array( 11, 12 ) );
+	$GLOBALS['rg_docs']     = array( 8 => array( 'P', array( 'tree', 80 ) ), 80 => array( 'N', array( 'tree', 80 ) ) );
+	$out = rg_get_builder_content( 8 );
+	rg_check( 'P{N{N}{N}}{N}' === $out && ( ! $has || 0 === $guard::$blocked ), 'R12: un árbol con el mismo Elemento en cada nivel se pinta entero: ' . $out );
+
+	// R13: extracto de la página 13 con una plantilla que se incluye a sí misma: lo cortado no queda contado.
+	$reset();
+	$GLOBALS['rg_spy']['excerpt'] = 0;
+	$GLOBALS['rg_excerpt']        = true;
+	$GLOBALS['rg_docs']           = array( 13 => array( 'P', array( 'doc', 130 ) ), 130 => array( 'T', array( 'doc', 130 ) ) );
+	$out = rg_get_builder_content( 13 );
+	$GLOBALS['rg_excerpt'] = false;
+	rg_check( 'P[T[]]' === $out && 0 === $GLOBALS['rg_spy']['excerpt'], "R13: el extracto cortado no queda contado al final del filtro ({$GLOBALS['rg_spy']['excerpt']} abiertos): $out" );
 
 	// R9: Template_Styles con una plantilla que se incluye a sí misma (305) y un ciclo (320 → 321 → 320).
 	define( 'ELEMENTOR_VERSION', '4.3.0' );

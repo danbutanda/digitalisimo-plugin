@@ -212,6 +212,17 @@ class Post_Content extends \Elementor\Widget_Base {
 			$content = $elementor->frontend->get_builder_content( $post->ID, $with_css );
 			$elementor->frontend->remove_content_filter();
 
+			// La guarda de pintado lo cortó (la entrada ya se está pintando más arriba): nada, no su texto crudo.
+			if ( empty( $content ) && class_exists( '\\Digitalisimo\\Elements\\Front\\Render_Guard' ) && \Digitalisimo\Elements\Front\Render_Guard::was_cut( $post->ID ) ) {
+				$elementor->frontend->add_content_filter();
+				$editor->set_edit_mode( $is_edit_mode );
+				self::$level--;
+				if ( 0 === self::$level ) {
+					self::$did_posts = array();
+				}
+				return;
+			}
+
 			if ( empty( $content ) ) {
 				setup_postdata( $post );
 

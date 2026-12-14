@@ -272,6 +272,19 @@ trait Skin_Content_Base {
 
 			Plugin::elementor()->frontend->remove_content_filter();
 
+			// DIGITALÍSIMO: la guarda de pintado (`Front\Render_Guard`) lo cortó porque la entrada ya se está pintando más
+			// arriba: nada, no su texto crudo.
+			if ( empty( $content ) && class_exists( '\\Digitalisimo\\Elements\\Front\\Render_Guard' ) && \Digitalisimo\Elements\Front\Render_Guard::was_cut( $post->ID ) ) {
+				Plugin::elementor()->frontend->add_content_filter();
+				Plugin::elementor()->editor->set_edit_mode( $is_edit_mode );
+				$level--;
+				if ( 0 === $level ) {
+					$did_posts = [];
+				}
+
+				return;
+			}
+
 			if ( empty( $content ) ) {
 				// Split to pages.
 				setup_postdata( $post );

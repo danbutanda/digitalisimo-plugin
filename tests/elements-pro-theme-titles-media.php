@@ -180,7 +180,15 @@ namespace Elementor {
 		public function get( $id ) { return $this->docs[ $id ] ?? null; }
 		public function is_preview_mode( $id = 0 ) { return $this->preview && ( ! $id || (int) $id === $this->preview ); }
 		public function builder_wrapper( $c ) { return '<div class="elementor-builder-wrapper">' . $c . '</div>'; }
-		public function get_builder_content( $id, $css = false ) { $this->calls[] = 'builder:' . $id . ':' . ( $css ? 1 : 0 ); return $this->builder[ $id ] ?? ''; }
+		public $guarded   = array();
+		public function get_builder_content( $id, $css = false ) {
+			$this->calls[] = 'builder:' . $id . ':' . ( $css ? 1 : 0 );
+			// Documento que la guarda de pintado decide (`Front\Render_Guard`): `[]` si ya se pinta más arriba.
+			if ( isset( $this->guarded[ $id ] ) && array() === \Digitalisimo\Elements\Front\Render_Guard::check( array( 'x' ), $id ) ) {
+				return '';
+			}
+			return $this->builder[ $id ] ?? '';
+		}
 		public function remove_content_filter() { $this->calls[] = 'remove_content_filter'; }
 		public function add_content_filter() { $this->calls[] = 'add_content_filter'; }
 		public function remove_content_filters() { $this->calls[] = 'remove_content_filters'; }
@@ -579,7 +587,30 @@ namespace {
 	$state->docs[212] = new \ElementorPro\Modules\ThemeBuilder\Documents\Theme_Document( array( 'preview_type' => 'single/post', 'preview_id' => 999 ) );
 	make_post( 212 );
 	check_g( '' === $content( Widgets\Post_Content::class, 212 ) && '' === $content( $pro_content, 212 ), 'Contenido: sin entrada de vista previa, nada (como PRO).' );
-	$checks += 14;
+	// g) La guarda de pintado corta el contenido (la entrada ya se está pintando más arriba): nada, no su texto crudo.
+	require_once $root . 'modules/digitalisimo-front/class-render-guard.php';
+	class Test_Outer_Frontend {
+		/** Un `get_builder_content()` abierto de `$id` (la guarda lo busca en la pila) que pinta `$body` dentro. */
+		public function get_builder_content( $id, $body ) {
+			$doc = new class( $id ) { public $id; public function __construct( $id ) { $this->id = $id; } public function get_main_id() { return $this->id; } };
+			\Digitalisimo\Elements\Front\Render_Guard::check( array( 'x' ), $id );
+			\Digitalisimo\Elements\Front\Render_Guard::enter( $doc );
+			$out = $body();
+			\Digitalisimo\Elements\Front\Render_Guard::leave( $doc );
+			return $out;
+		}
+	}
+	foreach ( array( 213 => Widgets\Post_Content::class, 214 => $pro_content ) as $id => $class ) {
+		make_post( $id, array( 'post_content' => '<p>Texto crudo</p>' ) );
+		$state->guarded[ $id ] = true;
+		$GLOBALS['tt']['post'] = $GLOBALS['tt']['posts'][ $id ];
+		$cut[ $id ]            = ( new Test_Outer_Frontend() )->get_builder_content( $id, static function () use ( $content, $class, $id ) { return $content( $class, $id ); } );
+		$calls[ $id ]          = $state->calls;
+	}
+	check_g( '' === $cut[213] && '' === $cut[214], "Contenido: si la guarda de pintado lo corta, nada (ni el texto crudo de la entrada): {$cut[213]} · {$cut[214]}" );
+	check_g( array( 'edit:0', 'builder:213:0', 'remove_content_filter', 'add_content_filter', 'edit:0' ) === $calls[213] && str_replace( '214', '213', implode( ',', $calls[214] ) ) === implode( ',', $calls[213] ), 'Contenido cortado: el filtro del constructor y el modo de edición se devuelven, como PRO: ' . implode( ',', $calls[213] ) );
+	check_g( '' !== $content( Widgets\Post_Content::class, 213 ), 'Contenido cortado: la guarda de la entrada se libera (la misma entrada se pinta después).' );
+	$checks += 17;
 
 	// 5. Mapas: cobertura (los controles de PRO, también los del núcleo) y conversión.
 	foreach ( $pairs as $pro => $p ) {
