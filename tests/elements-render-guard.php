@@ -1,0 +1,269 @@
+<?php
+/**
+ * Un documento del constructor nunca se pinta dentro de sí mismo (`Front\Render_Guard`). Sin WordPress: un
+ * `get_builder_content()` de mentira que sigue paso a paso al del núcleo (`elementor/includes/frontend.php`: el filtro
+ * `elementor/frontend/builder_content_data`, la acción `elementor/frontend/before_get_builder_content`, la salida si no
+ * hay datos, `ob_start()`, el pintado, `ob_get_clean()`, `elementor/frontend/the_content` y la acción
+ * `elementor/frontend/get_builder_content`), con un tope de profundidad que, si se alcanza, marca que la recursión no
+ * se cortó (con el código anterior, en un sitio real, se agota la memoria).
+ *   R1  una plantilla que se incluye a sí misma (Plantilla de PRO, código corto): se pinta una vez;
+ *   R2  un ciclo de dos plantillas: cada una una vez;
+ *   R3  un Elemento de bucle con una Cuadrícula que usa ese mismo Elemento: cada entrada lo pinta una vez, sin anidar;
+ *   R4  la misma plantilla varias veces seguidas (cabecera, elementos de un bucle): no se corta;
+ *   R5  una excepción a media plantilla, atrapada más arriba: la anotación se descarta y la plantilla se pinta luego;
+ *   R6  el filtro llamado fuera de `get_builder_content()` (componentes, `get_template_data()`) no anota nada;
+ *   R7  un documento sin elementos (el núcleo sale antes del búfer) no bloquea el siguiente;
+ *   R8  el módulo del front arranca la guarda (BOOT) y la autocarga encuentra su archivo;
+ *   R9  `Template_Styles` (estilos de las plantillas incluidas, `elementor/post/render`) recorre cada entrada una vez
+ *       por petición: una plantilla que se incluye a sí misma, o un ciclo, ya no lo dispara sin fin (con el código
+ *       anterior se agota la memoria aunque el contenido no se pinte).
+ */
+namespace ElementorPro {
+	class Plugin {
+		public static function elementor() {
+			return (object) array( 'logger' => new class() {
+				public function get_logger() {
+					return new class() {
+						public function error( $message ) { $GLOBALS['rg_ts_errors'][] = $message; }
+					};
+				}
+			} );
+		}
+	}
+}
+namespace Elementor\Modules\AtomicWidgets\Styles\CacheValidity {
+	class Cache_Validity {
+		public function is_valid( $keys ) { return false; }
+		public function get_meta( $keys ) { return null; }
+		public function validate( $keys, $value = null ) {}
+		public function invalidate( $keys ) {}
+	}
+}
+namespace Elementor\Modules\AtomicWidgets\Utils {
+	class Utils {
+		public static function traverse_post_elements( $post_id, $callback ) {
+			foreach ( $GLOBALS['rg_ts_docs'][ (int) $post_id ] ?? array() as $element ) {
+				$callback( $element );
+			}
+		}
+	}
+}
+namespace ElementorPro\Modules\Library\Classes {
+	class Template_Shortcode_Utils {
+		const RENDER_ACTION = 'elementor-pro/library/template-shortcode/render';
+		const SHORTCODE     = 'elementor-template';
+		public static function extract_template_ids_from_settings( array $settings ) { return array(); }
+	}
+}
+namespace {
+	require_once __DIR__ . '/fixtures/php74.php';
+	define( 'ABSPATH', __DIR__ . '/' );
+	set_error_handler(
+		static function ( $severity, $message, $file, $line ) {
+			throw new ErrorException( $message . ' en ' . basename( $file ) . ':' . $line, 0, $severity, $file, $line );
+		}
+	);
+
+	$GLOBALS['rg_hooks'] = array();
+	function add_filter( $hook, $callback, $priority = 10, $args = 1 ) { $GLOBALS['rg_hooks'][ $hook ][ $priority ][] = array( $callback, $args ); return true; }
+	function add_action( $hook, $callback, $priority = 10, $args = 1 ) { return add_filter( $hook, $callback, $priority, $args ); }
+	function apply_filters( $hook, $value, ...$rest ) {
+		$all = $GLOBALS['rg_hooks'][ $hook ] ?? array();
+		ksort( $all );
+		foreach ( $all as $callbacks ) {
+			foreach ( $callbacks as $c ) {
+				$value = call_user_func_array( $c[0], array_slice( array_merge( array( $value ), $rest ), 0, $c[1] ) );
+			}
+		}
+		return $value;
+	}
+	function do_action( $hook, ...$args ) {
+		$all = $GLOBALS['rg_hooks'][ $hook ] ?? array();
+		ksort( $all );
+		foreach ( $all as $callbacks ) {
+			foreach ( $callbacks as $c ) {
+				call_user_func_array( $c[0], array_slice( $args, 0, $c[1] ) );
+			}
+		}
+	}
+
+	class RG_Document {
+		public $id;
+		public function __construct( $id ) { $this->id = $id; }
+		public function get_main_id() { return $this->id; }
+	}
+
+	/**
+	 * Documentos de mentira: id → lista de piezas. Una pieza es texto, `array( 'doc', id )` (otra plantilla, como la
+	 * Plantilla de PRO o el código corto), `array( 'loop', id, n )` (Cuadrícula de bucle: el Elemento `id` por cada una
+	 * de `n` entradas) o `array( 'throw' )`.
+	 */
+	$GLOBALS['rg_docs']      = array();
+	$GLOBALS['rg_depth']     = 0;
+	$GLOBALS['rg_runaway']   = false;
+	$GLOBALS['rg_max_depth'] = 0;
+
+	/** `Frontend::get_builder_content()`, en el mismo orden que el núcleo. */
+	function rg_get_builder_content( $post_id ) {
+		if ( ! isset( $GLOBALS['rg_docs'][ $post_id ] ) ) {
+			return '';
+		}
+		$document = new RG_Document( $post_id );
+		$data     = $GLOBALS['rg_docs'][ $post_id ];
+		$data     = apply_filters( 'elementor/frontend/builder_content_data', $data, $post_id );
+		do_action( 'elementor/frontend/before_get_builder_content', $document, false );
+		if ( empty( $data ) ) {
+			return '';
+		}
+		ob_start();
+		++$GLOBALS['rg_depth'];
+		$GLOBALS['rg_max_depth'] = max( $GLOBALS['rg_max_depth'], $GLOBALS['rg_depth'] );
+		try {
+			if ( $GLOBALS['rg_depth'] > 25 ) {
+				$GLOBALS['rg_runaway'] = true; // En un sitio real, aquí ya se agotó la memoria.
+			} else {
+				foreach ( $data as $piece ) {
+					if ( is_string( $piece ) ) {
+						echo $piece;
+					} elseif ( 'doc' === $piece[0] ) {
+						echo '[' . rg_get_builder_content( $piece[1] ) . ']';
+					} elseif ( 'loop' === $piece[0] ) {
+						for ( $i = 1; $i <= $piece[2]; $i++ ) {
+							echo '{' . rg_get_builder_content( $piece[1] ) . '}';
+						}
+					} elseif ( 'throw' === $piece[0] ) {
+						throw new RuntimeException( 'falla a media plantilla' );
+					}
+				}
+			}
+		} finally {
+			--$GLOBALS['rg_depth'];
+		}
+		$content = ob_get_clean();
+		$content = apply_filters( 'elementor/frontend/the_content', $content );
+		do_action( 'elementor/frontend/get_builder_content', $document, false, false );
+		return $content;
+	}
+
+	$GLOBALS['rg_fail']  = array();
+	$GLOBALS['rg_count'] = 0;
+	function rg_check( $ok, string $message ) {
+		++$GLOBALS['rg_count'];
+		if ( ! $ok ) {
+			$GLOBALS['rg_fail'][] = $message;
+		}
+	}
+
+	$root   = __DIR__ . '/../digitalisimo-elements/';
+	$module = $root . 'modules/digitalisimo-front/class-module.php';
+	require_once $module;
+	\Digitalisimo\Elements\Front\Module::register_autoloader();
+	$guard = '\Digitalisimo\Elements\Front\Render_Guard';
+	$has   = class_exists( $guard );
+	rg_check( $has, 'R8: existe Front\Render_Guard (modules/digitalisimo-front/class-render-guard.php).' );
+	rg_check( in_array( 'Render_Guard', \Digitalisimo\Elements\Front\Module::BOOT, true ), 'R8: el módulo del front arranca Render_Guard en cada petición (BOOT).' );
+	if ( $has ) {
+		$guard::init();
+	}
+	$reset = static function () use ( $guard, $has ) {
+		$GLOBALS['rg_runaway']   = false;
+		$GLOBALS['rg_max_depth'] = 0;
+		if ( $has ) {
+			$guard::reset();
+		}
+	};
+	$level = ob_get_level();
+
+	// R1: la página 1 incluye la plantilla 10, que se incluye a sí misma.
+	$reset();
+	$GLOBALS['rg_docs'] = array( 1 => array( 'P', array( 'doc', 10 ) ), 10 => array( 'T', array( 'doc', 10 ) ) );
+	$out = rg_get_builder_content( 1 );
+	rg_check( ! $GLOBALS['rg_runaway'] && 'P[T[]]' === $out, 'R1: la plantilla que se incluye a sí misma se pinta una vez, sin anidarse sin fin: ' . substr( $out, 0, 80 ) );
+	rg_check( $has && 1 === $guard::$blocked && array() === $guard::rendering(), 'R1: una vez cortada y sin anotaciones al terminar.' );
+
+	// R2: ciclo 20 → 21 → 20.
+	$reset();
+	$GLOBALS['rg_docs'] = array( 2 => array( 'P', array( 'doc', 20 ) ), 20 => array( 'A', array( 'doc', 21 ) ), 21 => array( 'B', array( 'doc', 20 ) ) );
+	$out = rg_get_builder_content( 2 );
+	rg_check( ! $GLOBALS['rg_runaway'] && 'P[A[B[]]]' === $out, 'R2: en un ciclo de dos plantillas cada una se pinta una vez: ' . substr( $out, 0, 80 ) );
+
+	// R3: Cuadrícula de 3 entradas con el Elemento 30, que lleva una Cuadrícula de 2 con el mismo Elemento.
+	$reset();
+	$GLOBALS['rg_docs'] = array( 3 => array( 'P', array( 'loop', 30, 3 ) ), 30 => array( 'L', array( 'loop', 30, 2 ) ) );
+	$out = rg_get_builder_content( 3 );
+	rg_check( ! $GLOBALS['rg_runaway'] && 'P{L{}{}}{L{}{}}{L{}{}}' === $out, 'R3: cada entrada pinta su Elemento de bucle una vez; el bucle de dentro queda vacío: ' . substr( $out, 0, 80 ) );
+
+	// R4: la misma plantilla seguida (cabecera dos veces, bucle de 4 sin anidar).
+	$reset();
+	$GLOBALS['rg_docs'] = array( 4 => array( 'P', array( 'doc', 40 ), array( 'doc', 40 ), array( 'loop', 41, 4 ) ), 40 => array( 'H' ), 41 => array( 'I' ) );
+	$out = rg_get_builder_content( 4 );
+	rg_check( 'P[H][H]{I}{I}{I}{I}' === $out && ( ! $has || 0 === $guard::$blocked ), 'R4: repetir una plantilla seguida no se corta: ' . $out );
+
+	// R5: la plantilla 50 lanza a media pintura; quien la llamó atrapa y cierra los búferes; luego se pinta otra vez.
+	$reset();
+	$GLOBALS['rg_docs'] = array( 50 => array( 'X', array( 'throw' ) ), 51 => array( 'Y', array( 'doc', 52 ) ), 52 => array( 'Z' ) );
+	$outer = ob_get_level();
+	try {
+		ob_start();
+		rg_get_builder_content( 50 );
+	} catch ( RuntimeException $e ) {
+		while ( ob_get_level() > $outer ) {
+			ob_end_clean();
+		}
+	}
+	$GLOBALS['rg_docs'][50] = array( 'X2', array( 'doc', 51 ) );
+	$out = rg_get_builder_content( 50 );
+	rg_check( 'X2[Y[Z]]' === $out && ( ! $has || 0 === $guard::$blocked ), 'R5: tras una excepción atrapada, la misma plantilla y lo que incluye se pintan: ' . $out );
+
+	// R6: el filtro solo (componentes, get_template_data()) no anota: la plantilla 60 se pinta después, también anidada.
+	$reset();
+	$GLOBALS['rg_docs'] = array( 6 => array( 'P', array( 'doc', 61 ) ), 61 => array( 'Q', array( 'doc', 60 ) ), 60 => array( 'R' ) );
+	$data = apply_filters( 'elementor/frontend/builder_content_data', array( 'R' ), 60 );
+	$out  = rg_get_builder_content( 6 );
+	rg_check( array( 'R' ) === $data && 'P[Q[R]]' === $out && ( ! $has || array() === $guard::rendering() ), 'R6: el filtro fuera de get_builder_content() no deja nada anotado: ' . $out );
+
+	// R7: un documento vacío (sale antes del búfer) no bloquea el mismo id más abajo.
+	$reset();
+	$GLOBALS['rg_docs'] = array( 7 => array( 'P', array( 'doc', 70 ), array( 'doc', 71 ) ), 70 => array(), 71 => array( 'S', array( 'doc', 72 ) ), 72 => array( 'U' ) );
+	$out = rg_get_builder_content( 7 );
+	rg_check( 'P[][S[U]]' === $out, 'R7: un documento sin elementos no bloquea los siguientes: ' . $out );
+
+	// R9: Template_Styles con una plantilla que se incluye a sí misma (305) y un ciclo (320 → 321 → 320).
+	define( 'ELEMENTOR_VERSION', '4.3.0' );
+	require_once $root . 'modules/atomic-widgets/template-styles.php';
+	$GLOBALS['rg_ts_docs']   = array(
+		306 => array( array( 'settings' => array( 'template_id' => '305' ) ) ),
+		305 => array( array( 'settings' => array( 'template_id' => '305' ) ) ),
+		307 => array( array( 'settings' => array( 'template_id' => '320' ) ) ),
+		320 => array( array( 'settings' => array( 'template_id' => '321' ) ) ),
+		321 => array( array( 'settings' => array( 'template_id' => '320' ) ) ),
+	);
+	$GLOBALS['rg_ts_errors'] = array();
+	$GLOBALS['rg_ts_calls']  = array();
+	add_action(
+		'elementor/post/render',
+		static function ( $post_id ) {
+			$GLOBALS['rg_ts_calls'][] = (int) $post_id;
+			if ( count( $GLOBALS['rg_ts_calls'] ) > 200 ) {
+				throw new RuntimeException( 'elementor/post/render sin fin' ); // Con el código anterior: la memoria.
+			}
+		}
+	);
+	( new \ElementorPro\Modules\AtomicWidgets\Template_Styles() )->register_hooks();
+	do_action( 'elementor/post/render', 306 );
+	rg_check( array( 306, 305, 305 ) === $GLOBALS['rg_ts_calls'] && ! $GLOBALS['rg_ts_errors'], 'R9: una plantilla que se incluye a sí misma se declara una vez (' . count( $GLOBALS['rg_ts_calls'] ) . ' llamadas; ' . implode( ' | ', array_slice( $GLOBALS['rg_ts_errors'], 0, 1 ) ) . ').' );
+	$GLOBALS['rg_ts_calls'] = array();
+	do_action( 'elementor/post/render', 307 );
+	rg_check( array( 307, 320, 321, 320 ) === $GLOBALS['rg_ts_calls'] && ! $GLOBALS['rg_ts_errors'], 'R9: en un ciclo de dos plantillas cada una se declara una vez (' . count( $GLOBALS['rg_ts_calls'] ) . ' llamadas).' );
+	$GLOBALS['rg_ts_calls'] = array();
+	do_action( 'elementor/post/render', 306 );
+	rg_check( array( 306 ) === $GLOBALS['rg_ts_calls'], 'R9: lo ya recorrido en la petición no se recorre otra vez.' );
+
+	rg_check( ob_get_level() === $level, 'Los búferes quedan como estaban.' );
+
+	if ( $GLOBALS['rg_fail'] ) {
+		fwrite( STDERR, "FALLAS:\n- " . implode( "\n- ", $GLOBALS['rg_fail'] ) . "\n" );
+		throw new RuntimeException( count( $GLOBALS['rg_fail'] ) . ' de ' . $GLOBALS['rg_count'] . ' comprobaciones fallaron.' );
+	}
+	echo 'DIGITALÍSIMO Elements: ninguna plantilla ni Elemento de bucle se pinta dentro de sí mismo (' . $GLOBALS['rg_count'] . " comprobaciones) validado.\n";
+}

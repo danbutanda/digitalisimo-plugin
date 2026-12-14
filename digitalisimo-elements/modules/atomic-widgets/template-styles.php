@@ -13,6 +13,15 @@ class Template_Styles {
 	const CACHE_ROOT_KEY = 'template-styles-related-posts';
 	private $logger;
 
+	/**
+	 * DIGITALÍSIMO: entradas ya recorridas en esta petición, como `Popup_Trigger_Styles`. Sin esto, una plantilla que se
+	 * incluye a sí misma (o un ciclo de plantillas) volvía a disparar `elementor/post/render` sin fin y agotaba la
+	 * memoria aunque su contenido no se pintara.
+	 *
+	 * @var array<int, true>
+	 */
+	private $rendered_post_ids = [];
+
 	public function __construct() {
 		$this->logger = Plugin::elementor()->logger->get_logger();
 	}
@@ -48,6 +57,12 @@ class Template_Styles {
 	}
 
 	private function render_post( $post_id ): void {
+		if ( isset( $this->rendered_post_ids[ (int) $post_id ] ) ) {
+			return;
+		}
+
+		$this->rendered_post_ids[ (int) $post_id ] = true;
+
 		try {
 			$template_ids = $this->get_template_ids_from_post_cached( $post_id );
 
