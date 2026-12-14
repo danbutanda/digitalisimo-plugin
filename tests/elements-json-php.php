@@ -52,9 +52,23 @@ check( false !== strpos( $transform, 'self::read_json( $file )' ), 'Transform::r
 $editor = (string) file_get_contents( $repo . '/digitalisimo-elements/modules/digitalisimo-marca/class-editor-layer.php' );
 check( false !== strpos( $editor, "Transform::read_json( \$dir . 'vocabulario.json' )" ), 'Editor_Layer::vocab() lee vocabulario.json con read_json()' );
 
+// El kit de ventas lee sus plantillas y su manifiesto igual (también desde el .json.php del paquete).
+$catalog = (string) file_get_contents( $repo . '/digitalisimo-elements/modules/digitalisimo-sales/class-catalog.php' );
+check( 2 === substr_count( $catalog, '= self::read( $file );' ) && false !== strpos( $catalog, '\Digitalisimo_Elements_Core::read_json( $file )' ), 'Sales\Catalog lee el manifiesto y las plantillas con read()' );
+$sales = $dir . '/ventas';
+$src   = $repo . '/digitalisimo-elements/modules/digitalisimo-sales/templates';
+foreach ( array( 'manifest.json', 'containers/01-pagina-de-venta-completa.json' ) as $rel ) {
+	@mkdir( dirname( $sales . '/' . $rel ), 0777, true );
+	file_put_contents( $sales . '/' . $rel . '.php', "<?php __halt_compiler();\n" . file_get_contents( $src . '/' . $rel ) );
+}
+check( json_decode( (string) file_get_contents( $src . '/manifest.json' ), true ) === Digitalisimo_Elements_Core::read_json( $sales . '/manifest.json' ), 'el manifiesto del kit de ventas se lee desde su .json.php' );
+array_map( 'unlink', array_merge( glob( $sales . '/*/*.php' ), glob( $sales . '/*.php' ) ) );
+@rmdir( $sales . '/containers' );
+@rmdir( $sales );
+
 // El empaquetado convierte esos tres (y el verificador de la Release acepta `<?php __halt_compiler();` + el original).
 $build = (string) file_get_contents( $repo . '/scripts/build-packages.sh' );
-check( false !== strpos( $build, 'ELEMENTS_JSON_TO_PHP=(elementor/digitalisimo-core.json marca/reglas.json marca/vocabulario.json)' ) && false !== strpos( $build, 'json_to_php "$archive" "$folder"' ), 'build-packages.sh pasa a .json.php el manifiesto, las reglas y el vocabulario' );
+check( false !== strpos( $build, 'ELEMENTS_JSON_TO_PHP=(elementor/digitalisimo-core.json marca/reglas.json marca/vocabulario.json)' ) && false !== strpos( $build, 'json_to_php "$archive" "$folder"' ) && false !== strpos( $build, 'modules/digitalisimo-sales/templates/.+' ), 'build-packages.sh pasa a .json.php el manifiesto, las reglas, el vocabulario y las plantillas de ventas' );
 
 array_map( 'unlink', glob( $dir . '/*' ) );
 @rmdir( $dir );

@@ -38,10 +38,22 @@ final class Catalog {
 	public static function manifest(): array {
 		if ( null === self::$manifest ) {
 			$file           = self::dir() . '/manifest.json';
-			$data           = is_readable( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+			$data           = self::read( $file );
 			self::$manifest = is_array( $data ) && isset( $data['templates'] ) && is_array( $data['templates'] ) ? $data : array();
 		}
 		return self::$manifest;
+	}
+
+	/**
+	 * Un JSON de `templates/`: el del repositorio o, en el ZIP, `<nombre>.json.php` con `<?php __halt_compiler();` en la
+	 * primera línea (scripts/build-packages.sh: así no se sirve por URL).
+	 */
+	private static function read( string $file ): ?array {
+		if ( class_exists( 'Digitalisimo_Elements_Core', false ) ) {
+			return \Digitalisimo_Elements_Core::read_json( $file );
+		}
+		$data = is_readable( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		return is_array( $data ) ? $data : null;
 	}
 
 	/** IDs de las plantillas, en orden (`venta-completa`, `venta-corta`…). */
@@ -75,7 +87,7 @@ final class Catalog {
 		$key = $variant . '/' . $meta['file'];
 		if ( ! isset( self::$templates[ $key ] ) ) {
 			$file = self::dir() . '/' . $key;
-			$data = is_readable( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+			$data = self::read( $file );
 			if ( ! is_array( $data ) || ! isset( $data['content'] ) || ! is_array( $data['content'] ) ) {
 				return null;
 			}

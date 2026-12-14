@@ -98,6 +98,8 @@ const declarations = new Map();
     const text = execFileSync('unzip', ['-p', zip, `${elementsModule.dir}/${own}.php`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     if (!text.startsWith('<?php __halt_compiler();\n') || text.slice('<?php __halt_compiler();\n'.length) !== readFileSync(join(elementsModule.dir, own), 'utf8')) throw new Error(`${own}.php del ZIP de Elements no es «<?php __halt_compiler();» y el ${own} del repositorio.`);
   }
+  const salesJson = listing.split('\n').filter((entry) => entry.startsWith(`${elementsModule.dir}/modules/digitalisimo-sales/templates/`) && /\.json(\.php)?$/.test(entry));
+  if (!salesJson.length || salesJson.some((entry) => entry.endsWith('.json'))) throw new Error(`Las plantillas del kit de ventas deben ir como .json.php en el ZIP de Elements: ${salesJson.filter((e) => e.endsWith('.json')).slice(0, 3).join(', ') || 'no hay ninguna'}.`);
   const htaccess = listing.split('\n').includes(`${elementsModule.dir}/.htaccess`) ? execFileSync('unzip', ['-p', zip, `${elementsModule.dir}/.htaccess`], { encoding: 'utf8' }) : '';
   // Con mod_alias y nunca `Require`, `Order` ni `Deny`: con «AllowOverride FileInfo» (o «Limit Options FileInfo», la del
   // paquete wordpress de Ubuntu) daban 500 a todo lo de la carpeta; ni `RewriteEngine`, que anulaba aquí las reglas de
@@ -465,7 +467,7 @@ console.log(`Suite validada: ${modules.length + 5} módulos y 1 tema, ${phpFiles
   try {
     for (const zipName of readdirSync(packageDir).filter((f) => f.endsWith('.zip'))) {
       const zipPath = join(packageDir, zipName);
-      for (const entry of execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8', maxBuffer: 1 << 28 }).split('\n').filter((f) => /\.(md|markdown|txt)\.php$/i.test(f))) {
+      for (const entry of execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8', maxBuffer: 1 << 28 }).split('\n').filter((f) => /\.(md|markdown|txt|json)\.php$/i.test(f))) {
         const body = execFileSync('unzip', ['-p', zipPath, entry], { maxBuffer: 1 << 28 });
         if (!body.toString('latin1').startsWith('<?php __halt_compiler();')) { bad.push(`${zipName}:${entry} (no empieza con <?php __halt_compiler();)`); continue; }
         const file = join(lintDir, `${linted++}.php`);

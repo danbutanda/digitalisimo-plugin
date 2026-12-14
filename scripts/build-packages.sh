@@ -126,11 +126,12 @@ print("\n".join(ere(f + e["ruta"][len(d):]) for e in c.get("documentos_que_queda
 }
 
 # Cero rastro (docs/MARCA_PROPIA.md, fase 2): los JSON propios de Elements que sólo lee PHP (el manifiesto del núcleo
-# incluido, las reglas y el vocabulario de la marca) dicen «elementor» y se servían tal cual por URL con la marca
-# apagada. Salen como `<nombre>.json.php` con `<?php __halt_compiler();` en la primera línea, como los documentos:
-# pedidos por URL no devuelven nada en ningún servidor (Apache, nginx, LiteSpeed) y el verificador de la Release los
-# acepta igual que los .md (el mismo contenido tras esa línea). Sus lectores aceptan las dos formas
-# (`Digitalisimo_Elements_Core::read_json()`, `Transform::read_json()`). El paquete transformado ya los pasa a PHP.
+# incluido, las reglas y el vocabulario de la marca, las plantillas del kit de ventas) dicen «elementor» y se servían
+# tal cual por URL con la marca apagada. Salen como `<nombre>.json.php` con `<?php __halt_compiler();` en la primera
+# línea, como los documentos: pedidos por URL no devuelven nada en ningún servidor (Apache, nginx, LiteSpeed) y el
+# verificador de la Release los acepta igual que los .md (el mismo contenido tras esa línea). Sus lectores aceptan las
+# dos formas (`Digitalisimo_Elements_Core::read_json()`, `Transform::read_json()`, `Sales\Catalog::read()`). En el
+# paquete transformado el manifiesto, las reglas y el vocabulario ya salen como PHP (scripts/marca-empaquetar.mjs).
 ELEMENTS_JSON_TO_PHP=(elementor/digitalisimo-core.json marca/reglas.json marca/vocabulario.json)
 json_to_php() {
   local archive="$1" folder="$2" list='' entry stage entries
@@ -138,6 +139,9 @@ json_to_php() {
   for entry in "${ELEMENTS_JSON_TO_PHP[@]}"; do
     if grep -qxF "$folder/$entry" <<<"$entries"; then list+="$folder/$entry"$'\n'; fi
   done
+  # Las plantillas del kit de ventas (y su manifiesto): sólo las lee `Sales\Catalog::read()`.
+  list+="$(LC_ALL=C grep -E "^$folder/modules/digitalisimo-sales/templates/.+\.json$" <<<"$entries" || true)"$'\n'
+  list="$(LC_ALL=C grep -v '^$' <<<"$list" || true)"
   list="${list%$'\n'}"
   [[ -n "$list" ]] || return 0
   stage="$(mktemp -d)"
