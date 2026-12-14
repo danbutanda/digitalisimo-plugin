@@ -55,6 +55,11 @@ class Category_Image extends Base_Data_Tag {
 
 		$src = wp_get_attachment_image_src( $image_id, 'full' );
 
+		// Adjunto borrado o que no es imagen: igual que sin imagen.
+		if ( empty( $src[0] ) ) {
+			return [];
+		}
+
 		return [
 			'id' => $image_id,
 			'url' => $src[0],

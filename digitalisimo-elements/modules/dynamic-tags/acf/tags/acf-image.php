@@ -53,7 +53,8 @@ class ACF_Image extends Base_ACF_Tag {
 					break;
 				case 'id':
 					$src = wp_get_attachment_image_src( $field['value'], $field['preview_size'] );
-					$value = [
+					// Sin imagen, adjunto borrado o que no es imagen: vacío, para que aplique el respaldo.
+					$value = empty( $src[0] ) ? [] : [
 						'id' => $field['value'],
 						'url' => $src[0],
 					];

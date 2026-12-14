@@ -27,10 +27,13 @@ class Site_Logo extends Pro_Data_Tag {
 
 	public function get_value( array $options = [] ) {
 		$custom_logo_id = get_theme_mod( 'custom_logo' );
+		// Un logo borrado (o que ya no es imagen) cuenta como sin logo: el marcador, sin el id viejo.
+		$src = $custom_logo_id ? wp_get_attachment_image_src( $custom_logo_id, 'full' ) : false;
 
-		if ( $custom_logo_id ) {
-			$url = wp_get_attachment_image_src( $custom_logo_id, 'full' )[0];
+		if ( ! empty( $src[0] ) ) {
+			$url = $src[0];
 		} else {
+			$custom_logo_id = '';
 			$url = ELEMENTOR_PRO_ASSETS_URL . 'images/logo-placeholder.png';
 		}
 

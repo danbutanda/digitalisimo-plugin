@@ -44,6 +44,7 @@ jobs:
           php tests/elements-document-viewer.php
           php tests/elements-logos.php
           php tests/elements-image-markup.php
+          php tests/elements-attachment-missing.php
           php tests/elements-front-budget.php
           php tests/elements-pro-gate.php
           node tests/elements-pro-inventory.mjs

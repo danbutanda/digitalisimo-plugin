@@ -580,7 +580,8 @@ class Price_List extends Base_Widget {
 			$image_src = Group_Control_Image_Size::get_attachment_image_src( $image_id, 'image_size', $instance );
 		} else {
 			$image_src = wp_get_attachment_image_src( $image_id, $image_size );
-			$image_src = $image_src[0];
+			// Sin id, adjunto borrado o que no es imagen: la URL guardada en el elemento.
+			$image_src = ! empty( $image_src[0] ) ? $image_src[0] : $item['image']['url'];
 		}
 
 		return sprintf(
