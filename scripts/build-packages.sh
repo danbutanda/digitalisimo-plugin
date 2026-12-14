@@ -85,11 +85,13 @@ build_installer() {
 # short_open_tag daban error fatal con el `<?php exit; ?>` de antes; tests/validate-suite.mjs pasa `php -l` a todos) y
 # el texto (avisos de licencia, créditos, cambios) sigue en el paquete. Se quedan como están los de
 # «documentos_que_quedan» de tests/brand-zero-trace.json (rutas o globs: los que el plugin o el núcleo leen, o la guarda
-# del tema exige) y lo de motor/ (el paquete transformado de la marca propia ya trata sus documentos). El núcleo incluido
-# (elementor/) también entra desde el 2026-12-09 (fase 1 de «eliminar todo rastro»): su readme.txt, changelog.txt,
-# license.txt… respondían 200 por URL. El árbol del repositorio no cambia (su huella se comprueba antes de empaquetar) y
-# el ZIP lleva el mismo número de archivos del núcleo; la GPL se cumple igual, porque el texto de cada licencia sigue en
-# el paquete, sólo que no se sirve por URL. En el tema, que no admite más PHP, se quitan.
+# del tema exige). El núcleo incluido (elementor/) también entra desde el 2026-12-09 (fase 1 de «eliminar todo rastro»):
+# su readme.txt, changelog.txt, license.txt… respondían 200 por URL. El árbol del repositorio no cambia (su huella se
+# comprueba antes de empaquetar) y el ZIP lleva el mismo número de archivos del núcleo; la GPL se cumple igual, porque el
+# texto de cada licencia sigue en el paquete, sólo que no se sirve por URL. En el tema, que no admite más PHP, se quitan.
+# En el paquete transformado (versión B, motor/) marca-empaquetar.mjs sólo trata los documentos que dicen «elementor»;
+# los demás del núcleo (motor/license.txt, los README y LICENSE.md del vendor del MCP…) pasan aquí a .php como los de
+# elementor/ en el paquete de siempre, y la huella (marca/arbol.php) se vuelve a escribir después.
 docs_to_php() {
   local archive="$1" directory="$2" folder="$3" keep list stage entry
   # Cada ruta de «documentos_que_quedan» del paquete como expresión regular anclada (`*` no cruza carpetas, `**` sí).
@@ -105,7 +107,7 @@ def ere(glob):
     return "^" + out + "$"
 print("\n".join(ere(f + e["ruta"][len(d):]) for e in c.get("documentos_que_quedan", []) if e["ruta"].startswith(d + "/")))
 ' "$root_dir/tests/brand-zero-trace.json" "$directory" "$folder")"
-  list="$(unzip -Z1 "$archive" | LC_ALL=C grep -iE '\.(md|markdown|txt)$' | LC_ALL=C grep -vE "^$folder/motor/" | LC_ALL=C grep -vE -f <(printf '%s\n' "${keep:-^//nada//$}") || true)"
+  list="$(unzip -Z1 "$archive" | LC_ALL=C grep -iE '\.(md|markdown|txt)$' | LC_ALL=C grep -vE -f <(printf '%s\n' "${keep:-^//nada//$}") || true)"
   [[ -n "$list" ]] || return 0
   if [[ "$directory" == 'digitalisimo-theme' ]]; then
     # El tema no admite más PHP en su raíz (guarda del tema): su readme.txt sólo describe el tema y la licencia sigue
@@ -189,7 +191,8 @@ build_package() {
   if [[ "$directory" == 'digitalisimo-elements' && "${MARCA_PAQUETE:-0}" == 1 ]]; then
     # Marca propia (docs/MARCA_PROPIA.md, opción A): tras verificar la huella del núcleo original, una copia se
     # transforma (motor/, copias renombradas y transformadas, originales en marca/originales.php, huella del árbol
-    # transformado). Apagado por defecto hasta que la Fase 3 la valide; el ZIP de siempre no cambia.
+    # transformado). Es el ZIP que publica la Release desde la versión B (release.yml, 2026-12-14); sin la variable sale
+    # el ZIP de siempre, que la CI sigue validando.
     local stage
     stage="$(mktemp -d)"
     cp -a "$root_dir/$directory" "$stage/$folder"

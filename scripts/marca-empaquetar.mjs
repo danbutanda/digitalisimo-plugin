@@ -180,6 +180,19 @@ for (const file of walk(dir).sort()) {
     report.licencias = (report.licencias || 0) + 1;
     continue;
   }
+  // Los demás documentos de texto del núcleo con la palabra (`3rdpartylicenses.txt`, `mcp-page.js.LICENSE.txt`): como las
+  // licencias, a `<nombre>.php` (pedido por URL no devuelve nada), con el nombre ya cambiado y anotado en el índice. Si los
+  // pasara a .php después scripts/build-packages.sh (docs_to_php), el índice apuntaría a un `.txt` que ya no está y el
+  // despliegue de los originales fallaría en cada sitio («la copia quedó incompleta»).
+  if (/^motor\/.*\.txt$/i.test(rel) && !DROP.test(rel)) {
+    const dest = `${rename(rel)}.php`;
+    rmSync(file);
+    mkdirSync(dirname(join(dir, dest)), { recursive: true });
+    writeFileSync(join(dir, dest), `<?php __halt_compiler();\n${buf.toString('utf8')}`);
+    index[rel] = dest;
+    report.licencias = (report.licencias || 0) + 1;
+    continue;
+  }
   // Fuentes con la palabra sólo en nombres de glifos y sin ella en la ruta: se corrigen en su lugar (sirven igual con la
   // marca apagada, no hace falta el original).
   if (!named && /\.(ttf|otf|eot)$/i.test(rel)) {

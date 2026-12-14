@@ -58,10 +58,11 @@ for (const [slug, version] of selectedVersions) {
   if (strays.length) throw new Error(`${slug}-${version}.zip tiene archivos fuera de ${folder}/: ${strays.slice(0, 5).join(', ')}`);
   // Cero rastro: ningún .md ni .txt servible por URL (build-packages.sh los pasa a .php que no devuelven nada), salvo los
   // de «documentos_que_quedan» de tests/brand-zero-trace.json (rutas o globs: `*` no cruza carpetas, `**` sí). Desde el
-  // 2026-12-09 también el núcleo incluido de Elements (elementor/); motor/ lo trata el paquete transformado.
+  // 2026-12-09 también el núcleo incluido de Elements (elementor/) y, desde la versión B (2026-12-14), su carpeta en el
+  // paquete transformado (motor/).
   const directory = modules.find((m) => m[2] === slug)[0];
   const keep = keepDocs.filter((path) => path.startsWith(`${directory}/`)).map((path) => globRe(folder + path.slice(directory.length)));
-  const docs = entries.filter((entry) => /\.(md|markdown|txt)$/i.test(entry) && !keep.some((re) => re.test(entry)) && !entry.startsWith(`${folder}/motor/`));
+  const docs = entries.filter((entry) => /\.(md|markdown|txt)$/i.test(entry) && !keep.some((re) => re.test(entry)));
   if (docs.length) throw new Error(`${slug}-${version}.zip deja documentos servibles por URL: ${docs.slice(0, 5).join(', ')}`);
 }
 console.log(`Paquetes completos: ${wanted.join(', ')}`);

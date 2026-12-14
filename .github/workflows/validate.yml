@@ -790,13 +790,23 @@ jobs:
           # Cero rastro en los ZIP construidos: también que ningún .md ni .txt quede servible por URL.
           DIGITALISIMO_PACKAGE_DIR=dist node tests/brand-zero-trace.mjs --todos --dist
       - name: Paquete transformado de Elements (marca propia, versión B)
-        # docs/MARCA_PROPIA.md, fase 3: el ZIP de la versión B se construye como en la Release y se audita: ningún
-        # «elementor» servible, ninguna dirección del proveedor, motor/ en lugar de elementor/. No se publica.
+        # docs/MARCA_PROPIA.md, «Fase 4»: la Release publica el ZIP de Elements de la versión B (MARCA_PAQUETE=1). Aquí se
+        # arma la misma entrega que la Release (los ZIP de dist/ con el de Elements transformado) y se valida igual: la
+        # suite en modo B, la entrega completa, cero rastro en los ZIP, ningún «elementor» servible ni dirección del
+        # proveedor en el de Elements, motor/ en lugar de elementor/ y la huella del árbol (marca/arbol.php) del ZIP
+        # terminado (si no, «Salud del sitio» da crítico en cada sitio con B). Los pasos de arriba siguen validando el
+        # paquete de siempre, que se construye igual desde el repositorio.
         run: |
-          MARCA_PAQUETE=1 bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-marca" digitalisimo-elements
-          node tests/brand-zero-trace.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-marca/digitalisimo-elements-*.zip)"
-          # La huella del árbol (marca/arbol.php) es la del ZIP terminado: si no, «Salud del sitio» da crítico en cada sitio con B.
-          node scripts/marca-arbol.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-marca/digitalisimo-elements-*.zip)"
+          rm -rf "$RUNNER_TEMP/digitalisimo-suite"
+          mkdir -p "$RUNNER_TEMP/digitalisimo-suite"
+          cp dist/*.zip "$RUNNER_TEMP/digitalisimo-suite/"
+          rm -f "$RUNNER_TEMP"/digitalisimo-suite/digitalisimo-elements-[0-9]*.zip
+          MARCA_PAQUETE=1 bash scripts/build-packages.sh "$RUNNER_TEMP/digitalisimo-suite" digitalisimo-elements
+          DIGITALISIMO_PACKAGE_DIR="$RUNNER_TEMP/digitalisimo-suite" MARCA_PAQUETE=1 node tests/validate-suite.mjs
+          DIGITALISIMO_PACKAGE_DIR="$RUNNER_TEMP/digitalisimo-suite" node scripts/verify-release.mjs --installer
+          DIGITALISIMO_PACKAGE_DIR="$RUNNER_TEMP/digitalisimo-suite" node tests/brand-zero-trace.mjs --todos --dist
+          node tests/brand-zero-trace.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-suite/digitalisimo-elements-[0-9]*.zip)"
+          node scripts/marca-arbol.mjs --zip "$(ls "$RUNNER_TEMP"/digitalisimo-suite/digitalisimo-elements-[0-9]*.zip)"
 
       - name: Guardar ZIP SEO para pruebas y reversión
         uses: actions/upload-artifact@v4

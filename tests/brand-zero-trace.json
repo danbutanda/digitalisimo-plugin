@@ -154,6 +154,10 @@
     {
       "ruta": "digitalisimo-elements/elementor/modules/mcp/static-resources/**",
       "por_que": "Guías del MCP del núcleo incluido que su PHP lee como .md (prompt-loader.php y las abilities de buenas prácticas): no se pueden renombrar sin editar el núcleo. Con Apache o LiteSpeed no se sirven por URL (digitalisimo-elements/.htaccess niega .md y .txt); con nginx sí, hasta que el paquete transformado de la marca propia (motor/) las enmascare."
+    },
+    {
+      "ruta": "digitalisimo-elements/motor/modules/mcp/static-resources/**",
+      "por_que": "Las mismas guías del MCP en el paquete transformado (versión B): su PHP las sigue leyendo como .md por su ruta; scripts/marca-empaquetar.mjs les pone un separador invisible dentro de la palabra (el MCP lo quita al responder), así que pedidas por URL no dicen «elementor» (lo audita tests/brand-zero-trace.mjs --zip)."
     }
   ],
   "excepciones": [
