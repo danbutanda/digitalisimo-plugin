@@ -63,7 +63,8 @@ class ACF_URL extends Base_ACF_Tag {
 							case 'id':
 								if ( 'image' === $field['type'] ) {
 									$src = wp_get_attachment_image_src( $value, 'full' );
-									$value = $src[0];
+									// Adjunto borrado o que no es imagen: vacío, para que aplique el respaldo.
+									$value = empty( $src[0] ) ? '' : $src[0];
 								} else {
 									$value = wp_get_attachment_url( $value );
 								}

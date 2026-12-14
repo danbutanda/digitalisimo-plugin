@@ -1431,9 +1431,16 @@ class Gallery extends Base_Widget {
 
 		foreach ( $galleries as $gallery ) {
 			foreach ( $gallery as $item ) {
-				$image_src = 'custom' !== $settings['thumbnail_image_size']
-					? wp_get_attachment_image_src( $item['id'], $settings['thumbnail_image_size'] )[0]
-					: Group_Control_Image_Size::get_attachment_image_src( $item['id'], 'thumbnail_image', $settings );
+				if ( 'custom' !== $settings['thumbnail_image_size'] ) {
+					$src = wp_get_attachment_image_src( $item['id'], $settings['thumbnail_image_size'] );
+					// Adjunto borrado o que no es imagen: render() tampoco lo pinta.
+					if ( empty( $src[0] ) ) {
+						continue;
+					}
+					$image_src = $src[0];
+				} else {
+					$image_src = Group_Control_Image_Size::get_attachment_image_src( $item['id'], 'thumbnail_image', $settings );
+				}
 
 				$this->add_render_attribute( 'gallery_item_image_' . $item['id'], [
 					'style' => "background-image: url('{$image_src}');",
@@ -1646,9 +1653,11 @@ class Gallery extends Base_Widget {
 	}
 
 	protected function get_image_data( $attachment, $image_id, $image_src, $settings ): array {
+		// $image_src ya viene comprobado de render(); el tamaño completo se comprueba aquí.
+		$full = wp_get_attachment_image_src( $image_id, 'full' );
 		$image_data = [
 			'alt' => get_post_meta( $attachment->ID, '_wp_attachment_image_alt', true ),
-			'media' => wp_get_attachment_image_src( $image_id, 'full' )['0'],
+			'media' => ! empty( $full[0] ) ? $full[0] : $image_src['0'],
 			'src' => $image_src['0'],
 			'width' => $image_src['1'],
 			'height' => $image_src['2'],
