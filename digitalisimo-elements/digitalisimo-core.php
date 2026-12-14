@@ -142,6 +142,64 @@ final class Digitalisimo_Elements_Core {
 			add_action( 'after_plugin_row_' . $file, array( __CLASS__, 'external_row_note' ), 11, 2 );
 		}
 		add_filter( 'option_uninstall_plugins', array( __CLASS__, 'skip_external_uninstall' ) );
+		// Al instalar un paquete encima (actualizar, subir un ZIP) la carpeta del núcleo puede cambiar a mitad de la
+		// petición: guard_moved_core().
+		add_filter( 'upgrader_pre_install', array( __CLASS__, 'guard_moved_core' ), 1 );
+		add_action( 'upgrader_process_complete', array( __CLASS__, 'guard_moved_core' ), 1 );
+	}
+
+	/**
+	 * Al pasar de un paquete de Elements al otro (el de siempre, con el núcleo en `elementor/`, ↔ la versión B de la marca
+	 * propia, con el núcleo en `motor/`; docs/MARCA_PROPIA.md), WordPress cambia la carpeta del plugin a mitad de la
+	 * petición. El código ya cargado sigue buscando sus clases en la carpeta anterior, que ya no existe, y el núcleo pide una
+	 * al terminar cualquier actualización (`Files\Manager::on_upgrader_process_complete()` → `clear_cache()` → `Assets`):
+	 * «Class … not found», error crítico en Plugins y, en la actualización automática, el sitio en modo de mantenimiento
+	 * hasta que caduca. Desde que empieza a instalarse un paquete se registra, al final de la cola, un cargador de reserva
+	 * que busca en la otra carpeta la clase del núcleo que su cargador ya no encontró. Las peticiones sin instalaciones no
+	 * lo registran. El arreglo vale desde la versión que lo trae: la actualización la ejecuta el código de la versión
+	 * instalada, así que esta versión tiene que publicarse con el paquete de siempre antes de la primera con la versión B.
+	 *
+	 * @param mixed $value Lo que pasa por el filtro `upgrader_pre_install` (sale igual).
+	 * @return mixed
+	 */
+	public static function guard_moved_core( $value = null ) {
+		static $done = false;
+		if ( ! $done && self::bundled() ) {
+			$done = true;
+			spl_autoload_register( array( __CLASS__, 'autoload_moved_core' ) );
+		}
+		return $value;
+	}
+
+	/** La otra carpeta del núcleo incluido en disco (`…/digitalisimo-elements/motor/` ↔ `…/elementor/`); '' si no aplica. */
+	public static function sibling_core_dir( $path ) {
+		if ( ! preg_match( '#^(.*[/\\\\])(elementor|motor)[/\\\\]$#', (string) $path, $m ) || ! is_readable( $m[1] . 'pro-elements.php' ) ) {
+			return '';
+		}
+		return $m[1] . ( 'motor' === $m[2] ? 'elementor' : 'motor' ) . '/';
+	}
+
+	/**
+	 * Cargador de reserva (guard_moved_core()): sólo para clases `Elementor\…` y sólo si la carpeta del núcleo en uso
+	 * (ELEMENTOR_PATH, fijada por el código cargado) ya no está y la otra sí. Usa el mismo mapa y la misma regla de nombres
+	 * que el cargador del núcleo (`Elementor\Autoloader::load_class()`).
+	 */
+	public static function autoload_moved_core( $class ) {
+		if ( 0 !== strpos( (string) $class, 'Elementor\\' ) || ! defined( 'ELEMENTOR_PATH' ) || is_readable( ELEMENTOR_PATH . 'elementor.php' ) ) {
+			return;
+		}
+		$dir = self::sibling_core_dir( ELEMENTOR_PATH );
+		if ( '' === $dir || ! is_readable( $dir . 'elementor.php' ) ) {
+			return;
+		}
+		$relative = substr( (string) $class, strlen( 'Elementor\\' ) );
+		$map      = class_exists( 'Elementor\\Autoloader', false ) ? \Elementor\Autoloader::get_classes_map() : array();
+		$file     = isset( $map[ $relative ] )
+			? $dir . $map[ $relative ]
+			: $dir . strtolower( preg_replace( array( '/([a-z])([A-Z])/', '/_/', '/\\\\/' ), array( '$1-$2', '-', DIRECTORY_SEPARATOR ), $relative ) ) . '.php';
+		if ( is_readable( $file ) ) {
+			require $file;
+		}
 	}
 
 	/** Plugins externos del constructor que, instalados junto a DIGITALÍSIMO Elements, deben seguir leyéndose como lo que son. */
