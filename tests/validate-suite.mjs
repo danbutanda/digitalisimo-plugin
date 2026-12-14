@@ -11,7 +11,7 @@ const modules = [
   { dir: 'digitalisimo-backups', file: 'digitalisimo-backups.php', zip: 'digitalisimo-backups-1.0.94.zip', version: '1.0.94' },
 ];
 const toolsModule = { dir: 'digitalisimo-tools', file: 'digitalisimo-tools.php', zip: 'digitalisimo-tools-1.0.62.zip', version: '1.0.62' };
-const elementsModule = { dir: 'digitalisimo-elements', file: 'pro-elements.php', zip: 'digitalisimo-elements-4.3.0.228.zip', version: '4.3.0.228' };
+const elementsModule = { dir: 'digitalisimo-elements', file: 'pro-elements.php', zip: 'digitalisimo-elements-4.3.0.229.zip', version: '4.3.0.229' };
 const migrationModule = { dir: 'digitalisimo-migration', file: 'digitalisimo-migration.php', zip: 'digitalisimo-migration-1.0.52.zip', version: '1.0.52' };
 // DIGITALÍSIMO Tienda: extensiones de la tienda en un solo plugin con módulos, todos apagados de fábrica (docs/TIENDA.md).
 // Público como los demás: en los catálogos y en «Instalar todos» cuando WooCommerce está activo.
@@ -82,7 +82,7 @@ const declarations = new Map();
   // Ningún archivo ajeno en el núcleo incluido: ni en la carpeta (huella) ni en el ZIP (número de archivos).
   const tree = JSON.parse(execFileSync('python3', ['scripts/elementor-core-tree.py', join(elementsModule.dir, 'elementor')], { encoding: 'utf8' }));
   if (tree.files !== manifest.files || tree.tree_sha256 !== manifest.tree_sha256) throw new Error(`digitalisimo-elements/elementor no coincide con su manifiesto (${tree.files} archivos frente a ${manifest.files}).`);
-  const zippedCore = listing.split('\n').filter((entry) => entry.startsWith(`${elementsModule.dir}/elementor/`) && !entry.endsWith('/') && entry !== `${elementsModule.dir}/elementor/digitalisimo-core.json`);
+  const zippedCore = listing.split('\n').filter((entry) => entry.startsWith(`${elementsModule.dir}/elementor/`) && !entry.endsWith('/') && entry !== `${elementsModule.dir}/elementor/digitalisimo-core.json` && entry !== `${elementsModule.dir}/elementor/digitalisimo-core.json.php`);
   if (zippedCore.length !== manifest.files) throw new Error(`El ZIP de Elements lleva ${zippedCore.length} archivos del núcleo incluido y su manifiesto ${manifest.files}.`);
   // Cero rastro (2026-12-09): los documentos del núcleo (readme.txt, changelog.txt, license.txt…) van en el ZIP como
   // <nombre>.php que pedidos por URL no devuelven nada (mismo número de archivos); sólo quedan las guías del MCP que su
@@ -90,13 +90,23 @@ const declarations = new Map();
   const coreDocs = zippedCore.filter((entry) => /\.(md|markdown|txt)$/i.test(entry) && !entry.startsWith(`${elementsModule.dir}/elementor/modules/mcp/static-resources/`));
   if (coreDocs.length) throw new Error(`El ZIP de Elements sirve documentos del núcleo por URL: ${coreDocs.slice(0, 5).join(', ')}.`);
   for (const doc of ['readme.txt', 'changelog.txt', 'license.txt']) if (!zippedCore.includes(`${elementsModule.dir}/elementor/${doc}.php`)) throw new Error(`El ZIP de Elements no lleva elementor/${doc}.php.`);
+  // Cero rastro (fase 2): los JSON propios que sólo lee PHP van como <nombre>.json.php con `<?php __halt_compiler();` en la
+  // primera línea y el mismo contenido (scripts/build-packages.sh, json_to_php); el .json no se sirve por URL.
+  for (const own of ['elementor/digitalisimo-core.json', 'marca/reglas.json', 'marca/vocabulario.json']) {
+    if (listing.split('\n').includes(`${elementsModule.dir}/${own}`)) throw new Error(`El ZIP de Elements sirve ${own} por URL (debe ir como ${own}.php).`);
+    if (!listing.split('\n').includes(`${elementsModule.dir}/${own}.php`)) throw new Error(`El ZIP de Elements no lleva ${own}.php.`);
+    const text = execFileSync('unzip', ['-p', zip, `${elementsModule.dir}/${own}.php`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (!text.startsWith('<?php __halt_compiler();\n') || text.slice('<?php __halt_compiler();\n'.length) !== readFileSync(join(elementsModule.dir, own), 'utf8')) throw new Error(`${own}.php del ZIP de Elements no es «<?php __halt_compiler();» y el ${own} del repositorio.`);
+  }
+  const salesJson = listing.split('\n').filter((entry) => entry.startsWith(`${elementsModule.dir}/modules/digitalisimo-sales/templates/`) && /\.json(\.php)?$/.test(entry));
+  if (!salesJson.length || salesJson.some((entry) => entry.endsWith('.json'))) throw new Error(`Las plantillas del kit de ventas deben ir como .json.php en el ZIP de Elements: ${salesJson.filter((e) => e.endsWith('.json')).slice(0, 3).join(', ') || 'no hay ninguna'}.`);
   const htaccess = listing.split('\n').includes(`${elementsModule.dir}/.htaccess`) ? execFileSync('unzip', ['-p', zip, `${elementsModule.dir}/.htaccess`], { encoding: 'utf8' }) : '';
   // Con mod_alias y nunca `Require`, `Order` ni `Deny`: con «AllowOverride FileInfo» (o «Limit Options FileInfo», la del
   // paquete wordpress de Ubuntu) daban 500 a todo lo de la carpeta; ni `RewriteEngine`, que anulaba aquí las reglas de
   // reescritura del .htaccess de la raíz (tests/playground/elements-htaccess.sh, revisiones del 2026-12-10).
   const htRules = htaccess.split('\n').filter((l) => l.trim() && !l.trim().startsWith('#')).join('\n');
   if (!/<IfModule mod_alias\.c>\s*RedirectMatch 403 "\(\?i\)\\\.\(txt\|md\|markdown\)\$"\s*<\/IfModule>/.test(htRules) || /\b(Require|Order|Deny|Allow|Rewrite\w*)\b/.test(htRules)) throw new Error('El ZIP de Elements debe llevar su .htaccess que niega .md y .txt con mod_alias (RedirectMatch 403), sin Require, Order, Deny ni Rewrite.');
-  for (const required of ['digitalisimo-core.php', 'digitalisimo-identity.php', 'assets/digitalisimo/identity.css', 'modules/digitalisimo-conditions/class-visitor-content.php', 'elementor/elementor.php', 'elementor/includes/plugin.php', 'elementor/vendor/autoload_packages.php', 'elementor/vendor/autoload.php', 'elementor/digitalisimo-core.json', 'elementor/languages/elementor-es_MX.l10n.php', 'elementor/languages/elementor-es_ES.l10n.php', 'core/compatibility/compatibility.php', 'modules/digitalisimo-theme/class-module.php', 'modules/digitalisimo-theme/class-hello-header-footer.php']) if (!listing.includes(`${elementsModule.dir}/${required}`)) throw new Error(`Falta ${required} en DIGITALÍSIMO Elements`);
+  for (const required of ['digitalisimo-core.php', 'digitalisimo-identity.php', 'assets/digitalisimo/identity.css', 'modules/digitalisimo-conditions/class-visitor-content.php', 'elementor/elementor.php', 'elementor/includes/plugin.php', 'elementor/vendor/autoload_packages.php', 'elementor/vendor/autoload.php', 'elementor/languages/elementor-es_MX.l10n.php', 'elementor/languages/elementor-es_ES.l10n.php', 'core/compatibility/compatibility.php', 'modules/digitalisimo-theme/class-module.php', 'modules/digitalisimo-theme/class-hello-header-footer.php']) if (!listing.includes(`${elementsModule.dir}/${required}`)) throw new Error(`Falta ${required} en DIGITALÍSIMO Elements`);
   // La marca propia del constructor (núcleo incluido) se aplica en tiempo de ejecución: el núcleo no se edita.
   if (!source.includes('Digitalisimo_Elements_Identity::init();') || /Description:[^\n]*Elementor/.test(source)) throw new Error('DIGITALÍSIMO Elements debe cargar su identidad propia y no nombrar el núcleo en su descripción.');
   if (!source.includes("Digitalisimo_Elements_Core::load();") || source.indexOf("Digitalisimo_Elements_Core::load();") > source.indexOf("require_once __DIR__ . '/digitalisimo-compat.php';")) throw new Error('El núcleo incluido debe cargarse antes que el resto de DIGITALÍSIMO Elements.');
@@ -457,7 +467,7 @@ console.log(`Suite validada: ${modules.length + 5} módulos y 1 tema, ${phpFiles
   try {
     for (const zipName of readdirSync(packageDir).filter((f) => f.endsWith('.zip'))) {
       const zipPath = join(packageDir, zipName);
-      for (const entry of execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8', maxBuffer: 1 << 28 }).split('\n').filter((f) => /\.(md|markdown|txt)\.php$/i.test(f))) {
+      for (const entry of execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8', maxBuffer: 1 << 28 }).split('\n').filter((f) => /\.(md|markdown|txt|json)\.php$/i.test(f))) {
         const body = execFileSync('unzip', ['-p', zipPath, entry], { maxBuffer: 1 << 28 });
         if (!body.toString('latin1').startsWith('<?php __halt_compiler();')) { bad.push(`${zipName}:${entry} (no empieza con <?php __halt_compiler();)`); continue; }
         const file = join(lintDir, `${linted++}.php`);

@@ -36,8 +36,36 @@ final class Digitalisimo_Elements_Core {
 			$manifest = include self::dir() . 'digitalisimo-core.php';
 			return is_array( $manifest ) && ! empty( $manifest['version'] ) ? (string) $manifest['version'] : '';
 		}
-		$manifest = json_decode( (string) @file_get_contents( self::dir() . 'digitalisimo-core.json' ), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local opcional.
+		$manifest = self::read_json( self::dir() . 'digitalisimo-core.json' );
 		return is_array( $manifest ) && ! empty( $manifest['version'] ) ? (string) $manifest['version'] : '';
+	}
+
+	/**
+	 * Un JSON del plugin que el empaquetado puede haber pasado a `<nombre>.json.php` con `<?php __halt_compiler();` en la
+	 * primera línea (scripts/build-packages.sh, cero rastro: pedido por URL no devuelve nada). Si están los dos, manda el
+	 * `.json.php`.
+	 *
+	 * @return array|null
+	 */
+	public static function read_json( string $file ) {
+		$text = false;
+		// Si están los dos, manda el del paquete: tras actualizar por FTP encima de un ZIP anterior queda el .json viejo
+		// (que además se seguiría sirviendo por URL), y el .json.php es el de esta versión.
+		if ( is_readable( $file . '.php' ) ) {
+			$raw  = @file_get_contents( $file . '.php' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local opcional.
+			$text = is_string( $raw ) && 0 === strpos( $raw, '<?php __halt_compiler();' ) ? (string) substr( $raw, (int) strpos( $raw . "\n", "\n" ) + 1 ) : false;
+		}
+		$data = is_string( $text ) ? json_decode( $text, true ) : null;
+		if ( is_array( $data ) ) {
+			return $data;
+		}
+		// Un .json.php truncado o roto (una subida por FTP cortada) no tapa un .json bueno.
+		$text = false;
+		if ( is_readable( $file ) ) {
+			$text = @file_get_contents( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local opcional.
+		}
+		$data = is_string( $text ) ? json_decode( $text, true ) : null;
+		return is_array( $data ) ? $data : null;
 	}
 
 	/** ¿Está activo el plugin Elementor en este sitio o en toda la red? */

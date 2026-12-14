@@ -38,10 +38,32 @@ final class Catalog {
 	public static function manifest(): array {
 		if ( null === self::$manifest ) {
 			$file           = self::dir() . '/manifest.json';
-			$data           = is_readable( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+			$data           = self::read( $file );
 			self::$manifest = is_array( $data ) && isset( $data['templates'] ) && is_array( $data['templates'] ) ? $data : array();
 		}
 		return self::$manifest;
+	}
+
+	/**
+	 * Un JSON de `templates/`: el del repositorio o, en el ZIP, `<nombre>.json.php` con `<?php __halt_compiler();` en la
+	 * primera línea (scripts/build-packages.sh: así no se sirve por URL).
+	 */
+	private static function read( string $file ): ?array {
+		// Con opcache a medias al actualizar, la clase puede ser la de antes, sin read_json(): entonces se lee a mano.
+		if ( class_exists( 'Digitalisimo_Elements_Core', false ) && method_exists( 'Digitalisimo_Elements_Core', 'read_json' ) ) {
+			return \Digitalisimo_Elements_Core::read_json( $file );
+		}
+		foreach ( array( $file . '.php', $file ) as $path ) {
+			$text = is_readable( $path ) ? (string) file_get_contents( $path ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+			if ( $path !== $file ) {
+				$text = 0 === strpos( $text, '<?php __halt_compiler();' ) ? (string) substr( $text, (int) strpos( $text . "\n", "\n" ) + 1 ) : '';
+			}
+			$data = '' !== $text ? json_decode( $text, true ) : null;
+			if ( is_array( $data ) ) {
+				return $data;
+			}
+		}
+		return null;
 	}
 
 	/** IDs de las plantillas, en orden (`venta-completa`, `venta-corta`…). */
@@ -75,7 +97,7 @@ final class Catalog {
 		$key = $variant . '/' . $meta['file'];
 		if ( ! isset( self::$templates[ $key ] ) ) {
 			$file = self::dir() . '/' . $key;
-			$data = is_readable( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+			$data = self::read( $file );
 			if ( ! is_array( $data ) || ! isset( $data['content'] ) || ! is_array( $data['content'] ) ) {
 				return null;
 			}
