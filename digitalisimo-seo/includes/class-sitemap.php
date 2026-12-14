@@ -4,6 +4,14 @@ defined( 'ABSPATH' ) || exit;
 /** Sitemap del sitio actual; nunca mezcla entradas de otros blogs de la red. */
 class Digitalisimo_Integrations_Sitemap {
 	const BATCH = 250;
+	/**
+	 * URLs por archivo de un tipo en una instalación individual (como el sitemap de WordPress). El primero conserva el
+	 * nombre de siempre (articulos.xml) y los demás llevan el número (articulos-2.xml…); el índice los lista. Así cada
+	 * petición cuesta lo mismo aunque el sitio tenga decenas de miles de entradas. Múltiplo de BATCH.
+	 */
+	const PER_FILE = 2000;
+	/** Tope de archivos por tipo (4 millones de URLs) por si un filtro externo deja de paginar. */
+	const MAX_FILES = 2000;
 
 	const NEWS_FILE  = 'news-sitemap.xml';
 	const NEWS_HOURS = 48;
@@ -11,6 +19,7 @@ class Digitalisimo_Integrations_Sitemap {
 
 	const VIDEO_FILE  = 'video-sitemap.xml';
 	const VIDEO_LIMIT = 1000;
+	const VIDEO_BATCH = 50;
 
 	public static function init() {
 		add_action( 'parse_request', array( __CLASS__, 'maybe_serve' ), 0 );
@@ -70,10 +79,20 @@ class Digitalisimo_Integrations_Sitemap {
 		if ( $path === $directory . self::NEWS_FILE || $path === $directory . self::NEWS_FILE . '/' ) return array( 'type' => 'news', 'slash' => '/' === substr( $path, -1 ) );
 		if ( $path === $directory . self::VIDEO_FILE || $path === $directory . self::VIDEO_FILE . '/' ) return array( 'type' => 'video', 'slash' => '/' === substr( $path, -1 ) );
 		if ( is_multisite() ) return array();
-		foreach ( self::filenames() as $type => $filename ) {
+		$files = self::filenames();
+		foreach ( $files as $type => $filename ) {
 			if ( $path === $directory . $filename || $path === $directory . $filename . '/' ) return array( 'type' => $type, 'slash' => '/' === substr( $path, -1 ) );
 		}
+		// Archivos siguientes de un tipo: articulos-2.xml en adelante (el 1 es articulos.xml, sin número).
+		foreach ( $files as $type => $filename ) {
+			if ( preg_match( '#^' . preg_quote( $directory . substr( $filename, 0, -4 ), '#' ) . '-([1-9][0-9]{0,5})\.xml(/?)$#', $path, $m ) && (int) $m[1] >= 2 ) return array( 'type' => $type, 'slash' => '/' === $m[2], 'page' => (int) $m[1] );
+		}
 		return array();
+	}
+
+	/** Nombre del archivo número $page de un tipo: el primero sin número. */
+	public static function page_filename( $filename, $page ) {
+		return $page > 1 ? substr( $filename, 0, -4 ) . '-' . (int) $page . '.xml' : $filename;
 	}
 
 	public static function maybe_serve() {
@@ -99,15 +118,19 @@ class Digitalisimo_Integrations_Sitemap {
 			self::video_xml();
 			exit;
 		}
+		$page = (int) ( $route['page'] ?? 1 );
+		// Un archivo siguiente sin contenidos no existe (el primero responde siempre, aunque esté vacío).
+		if ( $page > 1 && ! self::page_exists( $route['type'], $page ) ) self::not_found();
 		if ( $route['slash'] ) {
-			$filename = 'main' === $route['type'] ? 'sitemap.xml' : self::filenames()[ $route['type'] ];
+			$filename = 'main' === $route['type'] ? 'sitemap.xml' : self::page_filename( self::filenames()[ $route['type'] ], $page );
 			wp_redirect( self::endpoint( $filename ), 301 ); exit;
 		}
 		status_header( 200 );
 		nocache_headers();
 		header( 'Content-Type: application/xml; charset=UTF-8' );
 		if ( 'main' === $route['type'] && ! is_multisite() ) self::index_xml();
-		else self::urls_xml( 'main' === $route['type'] ? array_keys( self::filenames() ) : array( $route['type'] ) );
+		elseif ( 'main' === $route['type'] ) self::urls_xml( array_keys( self::filenames() ) );
+		else self::urls_xml( array( $route['type'] ), $page );
 		exit;
 	}
 
@@ -142,8 +165,15 @@ class Digitalisimo_Integrations_Sitemap {
 		return $args;
 	}
 
-	private static function has_posts( $type ) {
-		return (bool) get_posts( self::args( $type, 1, 1 ) );
+	/** ¿Hay al menos un contenido en el archivo número $page del tipo? Una consulta de un solo ID. */
+	private static function page_exists( $type, $page ) {
+		return (bool) get_posts( self::args( $type, ( $page - 1 ) * self::PER_FILE + 1, 1 ) );
+	}
+
+	/** Archivos con contenidos de un tipo (0 si no tiene ninguno). */
+	public static function pages( $type ) {
+		for ( $pages = 0; $pages < self::MAX_FILES && self::page_exists( $type, $pages + 1 ); ++$pages );
+		return $pages;
 	}
 
 	/** En una instalación individual, sitemap.xml es un índice de archivos legibles. */
@@ -151,10 +181,10 @@ class Digitalisimo_Integrations_Sitemap {
 		echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
 		echo '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
 		foreach ( self::filenames() as $type => $filename ) {
-			if ( 'page' !== $type || 'page' === get_option( 'show_on_front' ) ) {
-				if ( ! self::has_posts( $type ) ) continue;
-			}
-			echo '<sitemap><loc>' . esc_xml( self::endpoint( $filename ) ) . "</loc></sitemap>\n";
+			$pages = self::pages( $type );
+			// Las páginas se listan siempre que la portada sea la de entradas: su archivo lleva la portada.
+			if ( 'page' === $type && 'page' !== get_option( 'show_on_front' ) ) $pages = max( 1, $pages );
+			for ( $page = 1; $page <= $pages; ++$page ) echo '<sitemap><loc>' . esc_xml( self::endpoint( self::page_filename( $filename, $page ) ) ) . "</loc></sitemap>\n";
 		}
 		if ( self::news_enabled() ) echo '<sitemap><loc>' . esc_xml( self::endpoint( self::NEWS_FILE ) ) . "</loc></sitemap>\n";
 		if ( self::video_listed() ) echo '<sitemap><loc>' . esc_xml( self::endpoint( self::VIDEO_FILE ) ) . "</loc></sitemap>\n";
@@ -192,9 +222,9 @@ class Digitalisimo_Integrations_Sitemap {
 	}
 
 	/** Imagen destacada y del contenido de una entrada; respeta la exclusión por adjunto. */
-	private static function post_images( $post_id ) {
+	private static function post_images( $post_id, $thumb ) {
 		$images = array();
-		$thumb  = (int) get_post_meta( $post_id, '_thumbnail_id', true );
+		$thumb  = (int) $thumb;
 		if ( $thumb && '1' !== get_post_meta( $thumb, 'digitalisimo_seo_sitemap_exclude', true ) ) { $src = wp_get_attachment_url( $thumb ); if ( $src ) $images[] = $src; }
 		$post = get_post( $post_id );
 		if ( $post && empty( $post->post_password ) ) $images = array_merge( $images, self::content_images( $post->post_content, self::own_hosts() ) );
@@ -243,12 +273,19 @@ class Digitalisimo_Integrations_Sitemap {
 		echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
 		echo '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">' . "\n";
 		$types = self::news_types();
-		foreach ( $types ? get_posts( self::news_query( $types ) ) : array() as $post_id ) {
-			$url = get_permalink( $post_id );
-			if ( ! $url ) continue;
-			echo '<url><loc>' . esc_xml( $url ) . '</loc><news:news><news:publication><news:name>' . esc_xml( html_entity_decode( wp_strip_all_tags( $name ), ENT_QUOTES, 'UTF-8' ) ) . '</news:name><news:language>' . esc_xml( $language ) . '</news:language></news:publication><news:publication_date>' . esc_xml( get_post_time( DATE_W3C, true, $post_id ) ) . '</news:publication_date><news:title>' . esc_xml( html_entity_decode( wp_strip_all_tags( get_the_title( $post_id ) ), ENT_QUOTES, 'UTF-8' ) ) . "</news:title></news:news></url>\n";
+		// Hasta 1 000 noticias: por lotes, sin metadatos y soltando cada lote de la memoria, como urls_xml().
+		foreach ( array_chunk( $types ? array_map( 'intval', get_posts( self::news_query( $types ) ) ) : array(), self::BATCH ) as $chunk ) {
+			if ( function_exists( '_prime_post_caches' ) ) _prime_post_caches( $chunk, true, false );
+			foreach ( $chunk as $post_id ) self::news_entry( $post_id, $name, $language );
+			self::release( $chunk );
 		}
 		echo "</urlset>\n";
+	}
+
+	private static function news_entry( $post_id, $name, $language ) {
+		$url = get_permalink( $post_id );
+		if ( ! $url ) return;
+		echo '<url><loc>' . esc_xml( $url ) . '</loc><news:news><news:publication><news:name>' . esc_xml( html_entity_decode( wp_strip_all_tags( $name ), ENT_QUOTES, 'UTF-8' ) ) . '</news:name><news:language>' . esc_xml( $language ) . '</news:language></news:publication><news:publication_date>' . esc_xml( get_post_time( DATE_W3C, true, $post_id ) ) . '</news:publication_date><news:title>' . esc_xml( html_entity_decode( wp_strip_all_tags( get_the_title( $post_id ) ), ENT_QUOTES, 'UTF-8' ) ) . "</news:title></news:news></url>\n";
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -321,12 +358,18 @@ class Digitalisimo_Integrations_Sitemap {
 		// Por tipo: cada uno conserva sus exclusiones (productos ocultos, páginas de WooCommerce, noindex).
 		foreach ( self::video_types() as $type ) {
 			if ( $left <= 0 ) break;
-			foreach ( get_posts( self::video_args( $type, $left ) ) as $post_id ) {
-				$entry = self::video_entry( get_post_meta( $post_id, Digitalisimo_Integrations_Video::META, true ) );
-				$url   = get_permalink( $post_id );
-				if ( '' === $entry || ! $url ) continue;
-				echo '<url><loc>' . esc_xml( $url ) . '</loc>' . $entry . "</url>\n"; // phpcs:ignore WordPress.Security.EscapeOutput -- video_entry() escapa cada valor.
-				$left--;
+			// La meta del vídeo trae todos los metadatos de la entrada (también los de Elements): lotes pequeños que se
+			// sueltan de la memoria al terminar, como en urls_xml().
+			foreach ( array_chunk( array_map( 'intval', get_posts( self::video_args( $type, $left ) ) ), self::VIDEO_BATCH ) as $chunk ) {
+				if ( function_exists( '_prime_post_caches' ) ) _prime_post_caches( $chunk, true, true );
+				foreach ( $chunk as $post_id ) {
+					$entry = self::video_entry( get_post_meta( $post_id, Digitalisimo_Integrations_Video::META, true ) );
+					$url   = get_permalink( $post_id );
+					if ( '' === $entry || ! $url ) continue;
+					echo '<url><loc>' . esc_xml( $url ) . '</loc>' . $entry . "</url>\n"; // phpcs:ignore WordPress.Security.EscapeOutput -- video_entry() escapa cada valor.
+					$left--;
+				}
+				self::release( $chunk );
 			}
 		}
 		echo "</urlset>\n";
@@ -362,31 +405,86 @@ class Digitalisimo_Integrations_Sitemap {
 		return '' === $html ? '' : '<nav class="digitalisimo-html-sitemap" aria-label="Mapa del sitio">' . $html . '</nav>';
 	}
 
-	/** En Multisite se emite un solo urlset; en un sitio individual, uno por tipo. */
-	public static function urls_xml( $types ) {
+	/**
+	 * En Multisite se emite un solo urlset con todo; en un sitio individual, un archivo por tipo y número ($file 1, 2…;
+	 * 0 = todos los contenidos del tipo en uno, como antes).
+	 *
+	 * Memoria acotada (producción, 14-dic: un sitio de noticias con 23 000 entradas agotaba 512 MB): por cada lote se
+	 * cargan las entradas sin sus metadatos (en un sitio hecho con Elements cada una arrastra su `_elementor_data`), la
+	 * imagen destacada se lee con una sola consulta y, al terminar el lote, se suelta de la memoria de la petición lo
+	 * que dejó en la caché de objetos.
+	 */
+	public static function urls_xml( $types, $file = 0 ) {
 		echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
 		$images = (bool) Digitalisimo_Integrations_SEO_Resolver::option( 'seo_sitemap_images', 1 );
 		echo '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"' . ( $images ? ' xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"' : '' ) . '>' . "\n";
 		$home = 'page' !== get_option( 'show_on_front' );
-		if ( $home && ( is_multisite() || in_array( 'page', $types, true ) ) ) echo '<url><loc>' . esc_xml( home_url( '/' ) ) . "</loc></url>\n";
+		$file = max( 0, (int) $file );
+		if ( $home && $file <= 1 && ( is_multisite() || in_array( 'page', $types, true ) ) ) echo '<url><loc>' . esc_xml( home_url( '/' ) ) . "</loc></url>\n";
+		$per   = intdiv( self::PER_FILE, self::BATCH );
+		$first = $file ? ( $file - 1 ) * $per + 1 : 1;
+		$last  = $file ? $file * $per : PHP_INT_MAX;
 		foreach ( $types as $type ) {
-			for ( $page = 1; ; ++$page ) {
+			for ( $page = $first; $page <= $last; ++$page ) {
 				$posts = get_posts( self::args( $type, $page ) );
-				// Un lote de consultas por página del sitemap, nunca una por URL.
-				if ( $images && $posts && function_exists( '_prime_post_caches' ) ) { $ids = array_map( 'intval', $posts ); _prime_post_caches( $ids, false, true ); $thumbs = array_filter( array_map( function( $id ) { return (int) get_post_meta( $id, '_thumbnail_id', true ); }, $ids ) ); if ( $thumbs ) _prime_post_caches( $thumbs, false, true ); }
-				foreach ( $posts as $post ) {
-					$post_id = is_object( $post ) ? $post->ID : (int) $post;
+				$ids   = array_map( function( $post ) { return is_object( $post ) ? (int) $post->ID : (int) $post; }, $posts );
+				// Un lote de consultas por página del sitemap, nunca una por URL, y sin los metadatos de las entradas.
+				if ( $ids && function_exists( '_prime_post_caches' ) ) _prime_post_caches( $ids, true, false );
+				$thumbs = $images ? self::thumbnail_ids( $ids ) : array();
+				if ( $thumbs && function_exists( '_prime_post_caches' ) ) _prime_post_caches( array_values( array_unique( $thumbs ) ), false, true );
+				foreach ( $ids as $post_id ) {
 					$url = get_permalink( $post_id ); // Nunca reconstruir ni cambiar el slug del contenido.
 					if ( ! $url || ( $home && untrailingslashit( $url ) === untrailingslashit( home_url( '/' ) ) ) ) continue;
 					$entry = apply_filters( 'wp_sitemaps_posts_entry', array( 'loc' => $url ), get_post( $post_id ), $type );
 					if ( ! is_array( $entry ) || empty( $entry['loc'] ) ) continue;
 					echo '<url><loc>' . esc_xml( $url ) . '</loc>';
-					if ( $images ) foreach ( self::post_images( $post_id ) as $image ) echo '<image:image><image:loc>' . esc_xml( $image ) . '</image:loc></image:image>';
+					if ( $images ) foreach ( self::post_images( $post_id, $thumbs[ $post_id ] ?? 0 ) as $image ) echo '<image:image><image:loc>' . esc_xml( $image ) . '</image:loc></image:image>';
 					echo "</url>\n";
 				}
+				if ( $ids ) self::release( array_merge( $ids, array_values( $thumbs ) ) );
 				if ( count( $posts ) < self::BATCH ) break;
 			}
 		}
 		echo "</urlset>\n";
+	}
+
+	/**
+	 * `_thumbnail_id` de un lote con una sola consulta, sin cargar los demás metadatos de cada entrada (get_post_meta()
+	 * los trae todos). Respeta el atajo `get_post_metadata`, como get_post_meta(), y toma el primer valor, como ella.
+	 *
+	 * @return array<int,int> ID de la entrada => ID del adjunto (sólo las que tienen).
+	 */
+	private static function thumbnail_ids( array $ids ) {
+		global $wpdb;
+		$found = array();
+		if ( ! $ids ) return $found;
+		$rows = isset( $wpdb ) ? (array) $wpdb->get_results( "SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = '_thumbnail_id' AND post_id IN (" . implode( ',', array_map( 'intval', $ids ) ) . ') ORDER BY meta_id ASC' ) : array(); // phpcs:ignore WordPress.DB -- IDs enteros.
+		$saved = array();
+		foreach ( $rows as $row ) if ( ! isset( $saved[ (int) $row->post_id ] ) ) $saved[ (int) $row->post_id ] = $row->meta_value;
+		foreach ( $ids as $id ) {
+			$value = apply_filters( 'get_post_metadata', null, $id, '_thumbnail_id', true, 'post' );
+			if ( null !== $value ) $value = is_array( $value ) ? ( $value[0] ?? '' ) : $value;
+			else $value = $saved[ $id ] ?? '';
+			if ( (int) $value ) $found[ $id ] = (int) $value;
+		}
+		return $found;
+	}
+
+	/**
+	 * Suelta de la memoria de esta petición lo que un lote dejó en la caché de objetos (entradas, metadatos, términos y
+	 * adjuntos); WordPress nunca lo hace solo. Con una caché persistente (Redis…) sólo se vacía su copia en memoria: lo
+	 * guardado en el servidor de caché no se toca. Sin esa función (WordPress < 6.1 o una caché que no la ofrece), se
+	 * quitan las entradas del lote.
+	 */
+	private static function release( array $ids ) {
+		if ( function_exists( 'wp_cache_supports' ) && function_exists( 'wp_cache_flush_runtime' ) && wp_cache_supports( 'flush_runtime' ) ) {
+			wp_cache_flush_runtime();
+			return;
+		}
+		if ( ! function_exists( 'wp_cache_delete' ) ) return;
+		foreach ( array_unique( array_map( 'intval', $ids ) ) as $id ) {
+			wp_cache_delete( $id, 'posts' );
+			wp_cache_delete( $id, 'post_meta' );
+		}
 	}
 }
