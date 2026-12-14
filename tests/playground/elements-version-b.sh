@@ -13,7 +13,7 @@
 #                 versión subida en uno, B_VERSION, como la publicará la Release; su marca/arbol.php se rehace)
 #   B_VERSION     versión del ZIP B (por defecto, la del repositorio +1 en el último número)
 #   ESCENARIO     completo (por omisión: lo de arriba, por la API de ensayo), flota (el sitio parte del ZIP publicado antes
-#                 de la versión B, OLD_ZIP, por omisión el de dist/, y lo actualiza dos veces la actualización automática de
+#                 de la versión B, OLD_ZIP, por omisión rollback/…-4.3.0.231.zip, sin guard_moved_core(), y lo actualiza dos veces la actualización automática de
 #                 WordPress por wp-cron.php con el actualizador real y el índice de la Release: primero al ZIP de siempre,
 #                 luego a la B) o cli (`wp plugin update` desde el blueprint, del ZIP de siempre a la B)
 #   STRESS        puente | sin-puente: al terminar cada actualización se preparan los widgets del núcleo (lo que incluye
@@ -72,7 +72,7 @@ fi
 unzip -l "$OUT/zips/b.zip" digitalisimo-elements/marca/indice.php >/dev/null 2>&1 || { echo "B_ZIP no es el paquete transformado"; exit 1; }
 # La Release como la publica release.yml (docs/MARCA_PROPIA.md, «Versión B»): el ZIP de siempre de la versión nueva en la
 # entrada principal del índice y el transformado aparte, en plugins.digitalisimo-elements.b. La sonda los sirve por sus
-# direcciones de GitHub. En «flota» el sitio parte del ZIP publicado antes de la versión B (OLD_ZIP: el de dist/, sin
+# direcciones de GitHub. En «flota» el sitio parte del ZIP publicado antes de la versión B (OLD_ZIP: 4.3.0.231, sin
 # guard_moved_core()) y lo actualiza dos veces la actualización automática de WordPress (wp-cron.php); en «cli», `wp plugin
 # update` desde el blueprint, con el ZIP de siempre de este árbol instalado.
 if [ "$ESCENARIO" != completo ]; then
@@ -83,7 +83,8 @@ if [ "$ESCENARIO" != completo ]; then
   printf '{"tag":"v2026.12.15.900","release_url":"https://github.com/danbutanda/digitalisimo-plugin/releases/tag/v2026.12.15.900","plugins":{"digitalisimo-elements":{"version":"%s","file":"digitalisimo-elements-%s.zip","url":"%s/digitalisimo-elements-%s.zip","b":{"version":"%s","file":"digitalisimo-elements-b-%s.zip","url":"%s/digitalisimo-elements-b-%s.zip"}}},"themes":{}}\n' "$B_VERSION" "$B_VERSION" "$tag" "$B_VERSION" "$B_VERSION" "$B_VERSION" "$tag" "$B_VERSION" > "$OUT/zips/digitalisimo-plugins.json"
 fi
 if [ "$ESCENARIO" = flota ]; then
-  OLD_ZIP="${OLD_ZIP:-$ROOT/dist/digitalisimo-elements-$version.zip}"
+  # Por omisión, la última publicada sin guard_moved_core() (4.3.0.231): la que con la B terminaba en error crítico.
+  OLD_ZIP="${OLD_ZIP:-$ROOT/rollback/digitalisimo-elements-4.3.0.231.zip}"
   [ -f "$OLD_ZIP" ] || { echo "Falta OLD_ZIP ($OLD_ZIP)"; exit 1; }
   cp "$OLD_ZIP" "$OUT/zips/old.zip"
 fi
