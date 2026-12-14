@@ -32,11 +32,13 @@ class Post_Featured_Image extends Pro_Data_Tag {
 
 	public function get_value( array $options = [] ) {
 		$thumbnail_id = get_post_thumbnail_id();
+		// El adjunto puede ya no existir o no ser imagen: entonces se usa el respaldo, como sin imagen destacada.
+		$src = $thumbnail_id ? wp_get_attachment_image_src( $thumbnail_id, 'full' ) : false;
 
-		if ( $thumbnail_id ) {
+		if ( ! empty( $src[0] ) ) {
 			$image_data = [
 				'id' => $thumbnail_id,
-				'url' => wp_get_attachment_image_src( $thumbnail_id, 'full' )[0],
+				'url' => $src[0],
 			];
 		} else {
 			$image_data = $this->get_settings( 'fallback' );

@@ -579,8 +579,20 @@ class Price_List extends Base_Widget {
 		if ( 'custom' === $image_size ) {
 			$image_src = Group_Control_Image_Size::get_attachment_image_src( $image_id, 'image_size', $instance );
 		} else {
-			$image_src = wp_get_attachment_image_src( $image_id, $image_size );
-			$image_src = $image_src[0];
+			$image_src = $image_id ? wp_get_attachment_image_src( $image_id, $image_size ) : false;
+			if ( ! empty( $image_src[0] ) ) {
+				$image_src = $image_src[0];
+			} elseif ( $image_id ) {
+				// Adjunto borrado o que no es imagen: sin imagen (la URL guardada daría un 404 en cada visita).
+				return '';
+			} else {
+				// Sin id (URL externa o etiqueta dinámica sin adjunto): la URL guardada en el elemento.
+				$image_src = $item['image']['url'];
+			}
+		}
+
+		if ( empty( $image_src ) ) {
+			return '';
 		}
 
 		return sprintf(
