@@ -18,8 +18,10 @@ defined( 'ABSPATH' ) || exit;
  * Qué se corta: un documento que ya se está pintando más arriba **para la misma entrada en curso** (ahí no hay avance:
  * sería sin fin). Si la entrada cambió (un Elemento de bucle con una Cuadrícula de hijos que usa el mismo Elemento: un
  * árbol de categorías o de páginas hijas), se deja anidar, hasta `MAX_DEPTH` veces el mismo documento en la cadena y
- * `MAX_NESTED` pintados anidados así por petición (una Cuadrícula de «las últimas entradas» dentro de su propio Elemento
- * no termina sola y crecería sin medida a lo ancho).
+ * `MAX_NESTED` pintados anidados así dentro de un mismo documento raíz (una Cuadrícula de «las últimas entradas» dentro
+ * de su propio Elemento no termina sola y crecería sin medida a lo ancho); la cuenta vuelve a cero cuando ese documento
+ * raíz termina, así que un proceso que pinta muchas páginas (cron, feeds, indexadores) no se va quedando sin margen.
+ * El primer corte de la petición deja una línea en el registro de errores (sólo ids de documento y el motivo).
  *
  * Cómo, con las acciones del núcleo emparejadas:
  * - `elementor/frontend/builder_content_data` (justo antes del último lugar, con los datos ya definitivos; el último es
@@ -31,7 +33,8 @@ defined( 'ABSPATH' ) || exit;
  *   encima de ella.
  * - Una excepción a media pintura deja una anotación huérfana (sin acción final). Sólo importa cuando el mismo documento
  *   se vuelve a pedir: entonces, antes de cortar, se confirma con la pila de llamadas qué `get_builder_content()` siguen
- *   abiertos y se descartan las anotaciones que ya no lo están. No depende de los búferes: un widget que deja un
+ *   abiertos y se descartan las anotaciones que ya no lo están. Si la pila no muestra ningún `get_builder_content()`
+ *   (el núcleo cambió de forma), no se descarta nada: mejor seguir cortando que dejar pasar una recursión sin fin. No depende de los búferes: un widget que deja un
  *   `ob_start()` abierto o quien atrapa la excepción sin cerrarlos no cambia nada.
  *
  * Pintar la misma plantilla varias veces seguidas (un Elemento de bucle por cada entrada, la cabecera y una plantilla
@@ -41,8 +44,8 @@ final class Render_Guard {
 	/** Veces que el mismo documento puede estar abierto a la vez en la cadena de pintado (con entradas distintas). */
 	const MAX_DEPTH = 8;
 
-	/** Pintados anidados de un documento ya abierto (con otra entrada) por petición. */
-	const MAX_NESTED = 200;
+	/** Pintados anidados de un documento ya abierto (con otra entrada) dentro de un mismo documento raíz. */
+	const MAX_NESTED = 500;
 
 	/** Prioridad del filtro: justo antes de `Pro_Gate::capture_data()` (PHP_INT_MAX). */
 	const PRIORITY = PHP_INT_MAX - 1;
@@ -59,8 +62,11 @@ final class Render_Guard {
 	/** @var int Documento que cortó la última decisión (0 si no cortó). */
 	private static $cut = 0;
 
-	/** @var int Pintados anidados permitidos en esta petición (para `MAX_NESTED`). */
+	/** @var int Pintados anidados permitidos bajo el documento raíz en curso (para `MAX_NESTED`). */
 	private static $nested = 0;
+
+	/** @var bool Ya se dejó la línea del registro en esta petición. */
+	private static $logged = false;
 
 	/** @var int Veces que se cortó un documento en esta petición (para las pruebas). */
 	public static $blocked = 0;
@@ -94,9 +100,11 @@ final class Render_Guard {
 		if ( self::open( $id ) ) {
 			self::drop_orphans();
 			if ( self::open( $id ) ) {
-				if ( self::must_cut( $id, $post ) ) {
+				$reason = self::must_cut( $id, $post );
+				if ( '' !== $reason ) {
 					++self::$blocked;
 					self::$cut = $id;
+					self::log( $id, $reason );
 					return array();
 				}
 				++self::$nested;
@@ -133,6 +141,9 @@ final class Render_Guard {
 		for ( $i = count( self::$stack ) - 1; $i >= 0; $i-- ) {
 			if ( $doc > 0 && ( self::$stack[ $i ][1] === $doc || self::$stack[ $i ][0] === $doc ) ) {
 				array_splice( self::$stack, $i );
+				if ( ! self::$stack ) {
+					self::$nested = 0; // Terminó el documento raíz: la cuenta de anidados es por raíz, no por proceso.
+				}
 				return;
 			}
 		}
@@ -160,18 +171,31 @@ final class Render_Guard {
 		return false;
 	}
 
-	/** Mismo documento con la misma entrada en curso, o pasados los topes de profundidad o de anidados. */
-	private static function must_cut( int $id, int $post ): bool {
+	/** Motivo del corte ('' si no se corta): misma entrada en curso, o pasados los topes de profundidad o de anidados. */
+	private static function must_cut( int $id, int $post ): string {
 		$depth = 0;
 		foreach ( self::$stack as $frame ) {
 			if ( $frame[0] === $id ) {
 				if ( $frame[2] === $post ) {
-					return true;
+					return 'misma entrada';
 				}
 				++$depth;
 			}
 		}
-		return $depth >= self::MAX_DEPTH || self::$nested >= self::MAX_NESTED;
+		if ( $depth >= self::MAX_DEPTH ) {
+			return 'profundidad ' . self::MAX_DEPTH;
+		}
+		return self::$nested >= self::MAX_NESTED ? 'anidados ' . self::MAX_NESTED : '';
+	}
+
+	/** Una línea por petición en el registro de errores, con el primer corte: sólo ids de documento y el motivo. */
+	private static function log( int $id, string $reason ): void {
+		if ( self::$logged || ! function_exists( 'error_log' ) ) {
+			return;
+		}
+		self::$logged = true;
+		$chain        = implode( ' > ', array_map( static function ( $frame ) { return (string) $frame[0]; }, self::$stack ) );
+		error_log( sprintf( 'DIGITALÍSIMO Elements: se cortó el pintado del documento %d dentro de sí mismo (%s; abiertos: %s). Se registra sólo el primero de la petición.', $id, $reason, $chain ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- rastro de un corte, una vez por petición.
 	}
 
 	/**
@@ -182,9 +206,11 @@ final class Render_Guard {
 		$live   = array();
 		$frames = debug_backtrace( 0 ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- se necesitan los ids pedidos.
 		$skip   = false;
+		$seen   = false;
 		foreach ( $frames as $frame ) {
 			$function = $frame['function'] ?? '';
 			$builder  = 'get_builder_content' === $function && isset( $frame['class'], $frame['args'][0] );
+			$seen     = $seen || $builder;
 			if ( $skip ) {
 				// Quien llamó al filtro es el pintado que se está decidiendo: todavía no está abierto.
 				$skip = false;
@@ -197,6 +223,9 @@ final class Render_Guard {
 			} elseif ( $builder ) {
 				$live[] = (int) $frame['args'][0];
 			}
+		}
+		if ( ! $seen ) {
+			return; // Ni el pintado en curso aparece en la pila: la suposición no vale aquí y no se descarta nada.
 		}
 		$live = array_reverse( $live ); // Del más externo al más interno, como la pila de anotaciones.
 		$kept = array();
@@ -229,6 +258,7 @@ final class Render_Guard {
 		self::$pending = null;
 		self::$cut     = 0;
 		self::$nested  = 0;
+		self::$logged  = false;
 		self::$blocked = 0;
 	}
 

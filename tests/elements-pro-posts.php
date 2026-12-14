@@ -375,6 +375,44 @@ foreach ( array( array(), array( 'elementor-pro' => array( 'Pages:' => 'Seiten:'
 		$check( str_replace( $title, 'Páginas:', $a ) === $c, "$skin nuevo (sin la marca de la conversión): «Páginas:», sin la traducción de PRO.\n propio: $c" );
 	}
 }
+// Contenido completo cortado por la guarda de pintado (`Front\Render_Guard`: la entrada ya se está pintando más arriba):
+// nada, ni el texto crudo de la entrada, en Entradas y en Entradas del archivo; la guarda de la entrada se libera.
+require_once $root . 'modules/digitalisimo-front/class-render-guard.php';
+$pe_guarded = new class() {
+	public function is_edit_mode() { return false; }
+	public function set_edit_mode( $v ) {}
+	public function is_preview_mode( $id = 0 ) { return false; }
+	public function get_builder_content( $id, $css = false ) {
+		return array() === \Digitalisimo\Elements\Front\Render_Guard::check( array( 'x' ), $id ) ? '' : '<div class="del-constructor"></div>';
+	}
+	public function remove_content_filter() {}
+	public function add_content_filter() {}
+	public function remove_content_filters() {}
+	public function restore_content_filters() {}
+	public function get_current() { return null; }
+};
+foreach ( array( 'editor', 'preview', 'frontend' ) as $prop ) {
+	\Elementor\Plugin::$instance->$prop = $pe_guarded;
+}
+/** Un `get_builder_content()` abierto de `$id` (la guarda lo busca en la pila) que pinta `$body` dentro. */
+class PE_Outer_Frontend {
+	public function get_builder_content( $id, $body ) {
+		$doc = new class( $id ) { public $id; public function __construct( $id ) { $this->id = $id; } public function get_main_id() { return $this->id; } };
+		\Digitalisimo\Elements\Front\Render_Guard::check( array( 'x' ), $id );
+		\Digitalisimo\Elements\Front\Render_Guard::enter( $doc );
+		$out = $body();
+		\Digitalisimo\Elements\Front\Render_Guard::leave( $doc );
+		return $out;
+	}
+}
+foreach ( array( array( $P, 'full_content' ), array( 'Digitalisimo\Elements\Loop\Widgets\Archive_Posts', 'archive_full_content' ) ) as list( $own_class, $skin ) ) {
+	$id  = ++$pe_id;
+	// La entrada en curso es la misma arriba y abajo (el contenido de la entrada pinta su propio Contenido completo).
+	$GLOBALS['pe']['post'] = (object) array( 'ID' => $id, 'post_content' => '<p>Primera página</p>', 'post_status' => 'publish', 'post_title' => "Entrada $id" );
+	$cut = ( new PE_Outer_Frontend() )->get_builder_content( $id, static function () use ( $pe_pages, $own_class, $skin, $id ) { return $pe_pages( $own_class, $skin, $id ); } );
+	$check( '' === $cut, "$skin: si la guarda de pintado corta el contenido, nada (ni el texto crudo de la entrada): $cut" );
+	$check( '<div class="del-constructor"></div>' === $pe_pages( $own_class, $skin, $id ), "$skin cortado: la guarda de la entrada se libera (la misma entrada se pinta después)." );
+}
 unset( $GLOBALS['pe']['l10n'], $GLOBALS['pe']['elementor'] );
 // Entradas del archivo.
 $A = 'Digitalisimo\Elements\Loop\Widgets\Archive_Posts';

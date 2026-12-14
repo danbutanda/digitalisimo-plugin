@@ -234,6 +234,17 @@ trait Skin_Content_Base {
 
 			$elementor->frontend->remove_content_filter();
 
+			// La guarda de pintado lo cortó (la entrada ya se está pintando más arriba): nada, no su texto crudo.
+			if ( empty( $content ) && class_exists( '\\Digitalisimo\\Elements\\Front\\Render_Guard' ) && \Digitalisimo\Elements\Front\Render_Guard::was_cut( $post->ID ) ) {
+				$elementor->frontend->add_content_filter();
+				--$level;
+				if ( 0 === $level ) {
+					$did_posts = array();
+				}
+				$editor->set_edit_mode( $is_edit_mode );
+				return;
+			}
+
 			if ( empty( $content ) ) {
 				setup_postdata( $post );
 

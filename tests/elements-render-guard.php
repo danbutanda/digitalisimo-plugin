@@ -24,7 +24,12 @@
  *   R11 una excepción atrapada sin cerrar los búferes (arriba de todo o dentro de otra plantilla) tampoco: el mismo
  *       documento se vuelve a pintar;
  *   R12 un árbol (Elemento de bucle con una Cuadrícula de hijos que usa el mismo Elemento) pinta todos sus niveles;
- *   R13 un extracto cortado no deja contado el extracto en quien mira los datos al final del filtro (`Pro_Gate`).
+ *   R13 un extracto cortado no deja contado el extracto en quien mira los datos al final del filtro (`Pro_Gate`);
+ *   R14 si la pila no muestra ningún `get_builder_content()`, no se descarta nada: la guarda sigue cortando;
+ *   R15 en el núcleo (`elementor/includes/frontend.php`), el filtro y las dos acciones están dentro de
+ *       `get_builder_content()`, en el orden que la guarda supone (una sincronización del núcleo no la rompe en silencio);
+ *   R16 `MAX_NESTED` cuenta por documento raíz, no por proceso: un árbol de 15 × 15 se pinta entero, también en la
+ *       octava pasada del mismo proceso; el primer corte de la petición deja una sola línea en el registro.
  */
 namespace ElementorPro {
 	class Plugin {
@@ -190,7 +195,29 @@ namespace {
 		}
 	}
 	function rg_get_builder_content( $post_id ) {
-		return ( new RG_Frontend() )->get_builder_content( $post_id );
+		return empty( $GLOBALS['rg_plain'] ) ? ( new RG_Frontend() )->get_builder_content( $post_id ) : rg_plain_builder( $post_id );
+	}
+	/** Los mismos pasos desde una función suelta: un núcleo que ya no pinta desde `get_builder_content()` (R14). */
+	function rg_plain_builder( $post_id ) {
+		$document = new RG_Document( $post_id );
+		$data     = apply_filters( 'elementor/frontend/builder_content_data', $GLOBALS['rg_docs'][ $post_id ], $post_id );
+		do_action( 'elementor/frontend/before_get_builder_content', $document, false );
+		if ( empty( $data ) ) {
+			return '';
+		}
+		if ( ++$GLOBALS['rg_depth'] > 25 ) {
+			$GLOBALS['rg_runaway'] = true;
+			--$GLOBALS['rg_depth'];
+			return '';
+		}
+		ob_start();
+		foreach ( $data as $piece ) {
+			echo is_string( $piece ) ? $piece : '[' . rg_get_builder_content( $piece[1] ) . ']';
+		}
+		$content = ob_get_clean();
+		--$GLOBALS['rg_depth'];
+		do_action( 'elementor/frontend/get_builder_content', $document, false, false );
+		return $content;
 	}
 
 	$GLOBALS['rg_fail']  = array();
@@ -229,6 +256,9 @@ namespace {
 		}
 	};
 	$level = ob_get_level();
+	// La línea que la guarda deja al cortar va a un archivo aparte, no a la salida de la prueba.
+	$quiet = tempnam( sys_get_temp_dir(), 'rg-quiet' );
+	ini_set( 'error_log', $quiet );
 
 	// R1: la página 1 incluye la plantilla 10, que se incluye a sí misma.
 	$reset();
@@ -389,7 +419,54 @@ namespace {
 	do_action( 'elementor/post/render', 306 );
 	rg_check( array( 306 ) === $GLOBALS['rg_ts_calls'], 'R9: lo ya recorrido en la petición no se recorre otra vez.' );
 
+	// R14: el mismo caso que R1 con un núcleo que ya no pinta desde `get_builder_content()`: se sigue cortando.
+	$reset();
+	$GLOBALS['rg_plain'] = true;
+	$GLOBALS['rg_docs']  = array( 14 => array( 'P', array( 'doc', 140 ) ), 140 => array( 'T', array( 'doc', 140 ) ) );
+	$out = rg_get_builder_content( 14 );
+	$GLOBALS['rg_plain'] = false;
+	rg_check( ! $GLOBALS['rg_runaway'] && 'P[T[]]' === $out, 'R14: sin `get_builder_content()` en la pila no se descarta nada y la plantilla se corta: ' . substr( $out, 0, 60 ) );
+
+	// R15: el contrato con el núcleo.
+	$frontend = (string) file_get_contents( $root . 'elementor/includes/frontend.php' );
+	$start    = strpos( $frontend, 'public function get_builder_content(' );
+	$end      = false === $start ? false : strpos( $frontend, "\n\t}\n", $start );
+	$body     = false === $end ? '' : substr( $frontend, $start, $end - $start );
+	$at       = array();
+	foreach ( array( "apply_filters( 'elementor/frontend/builder_content_data'", "do_action( 'elementor/frontend/before_get_builder_content'", 'if ( empty( $data ) )', 'ob_start();', "do_action( 'elementor/frontend/get_builder_content'" ) as $needle ) {
+		$at[] = '' === $body ? false : strpos( $body, $needle );
+	}
+	$ordered = ! in_array( false, $at, true ) && $at === array_values( array_unique( $at ) ) && $at == array_values( ( static function ( $a ) { sort( $a ); return $a; } )( $at ) );
+	rg_check( $ordered && preg_match( '/public function get_builder_content\(\s*\$post_id\b/', $body ), 'R15: en el núcleo, `get_builder_content( $post_id, … )` aplica el filtro, dispara la acción inicial, sale si no hay datos, abre su búfer y dispara la acción final, en ese orden: ' . json_encode( $at ) );
+
+	// R16: árbol de 15 × 15 (225 anidados con el mismo Elemento) en 8 pasadas del mismo proceso, sin reiniciar la guarda.
+	$reset();
+	$GLOBALS['rg_children'] = array( 1000 => range( 1, 15 ) );
+	foreach ( range( 1, 15 ) as $c ) {
+		$GLOBALS['rg_children'][ $c ] = range( 50000 + $c * 100, 50000 + $c * 100 + 14 );
+	}
+	$GLOBALS['rg_docs'] = array( 16 => array( 'P', array( 'tree', 160 ) ), 160 => array( 'N', array( 'tree', 160 ) ) );
+	$counts = array();
+	for ( $i = 1; $i <= 8; $i++ ) {
+		$GLOBALS['rg_post']    = 1000;
+		$GLOBALS['rg_renders'] = array();
+		rg_get_builder_content( 16 );
+		$counts[] = count( $GLOBALS['rg_renders'] );
+	}
+	rg_check( array_fill( 0, 8, 241 ) === $counts && ( ! $has || 0 === $guard::$blocked ), 'R16: el árbol de 15 × 15 se pinta entero en cada pasada (pintados por pasada: ' . implode( ',', $counts ) . ').' );
+	// El primer corte de la petición deja una línea en el registro (sólo ids y el motivo); los siguientes, no.
+	$reset();
+	$log = tempnam( sys_get_temp_dir(), 'rg-log' );
+	ini_set( 'error_log', $log );
+	$GLOBALS['rg_docs'] = array( 1 => array( 'P', array( 'doc', 10 ), array( 'doc', 10 ) ), 10 => array( 'T', array( 'doc', 10 ) ) );
+	rg_get_builder_content( 1 );
+	ini_set( 'error_log', $quiet );
+	$lines = array_values( array_filter( array_map( 'trim', (array) file( $log ) ) ) );
+	@unlink( $log );
+	rg_check( 1 === count( $lines ) && str_contains( $lines[0], 'documento 10' ) && str_contains( $lines[0], 'misma entrada' ) && ( ! $has || 2 === $guard::$blocked ), 'R16: dos cortes, una sola línea en el registro con el documento y el motivo: ' . json_encode( $lines ) );
+
 	rg_check( ob_get_level() === $level, 'Los búferes quedan como estaban.' );
+	@unlink( $quiet );
 
 	if ( $GLOBALS['rg_fail'] ) {
 		fwrite( STDERR, "FALLAS:\n- " . implode( "\n- ", $GLOBALS['rg_fail'] ) . "\n" );
