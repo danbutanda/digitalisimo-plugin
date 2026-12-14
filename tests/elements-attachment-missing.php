@@ -5,12 +5,12 @@
  * registro de errores de un sitio de noticias con entradas cuya imagen destacada ya no existía).
  *
  * - Imagen destacada (`post-featured-image`): usa el respaldo, como sin imagen destacada.
- * - Logo del sitio (`site-logo`): el marcador, sin el id viejo.
+ * - Logo del sitio (`site-logo`): nada, sin el id viejo (el marcador sólo cuando no hay logo).
  * - Imagen de categoría y de producto de WooCommerce: `[]`, como sin imagen.
  * - ACF imagen (formato id) y ACF URL (campo imagen con formato id): vacío, para que aplique el respaldo.
  * - Galería de PRO (`gallery`): el pintado estático salta la imagen y `get_image_data()` toma la miniatura si el tamaño
  *   completo falla.
- * - Lista de precios (`price-list`): la URL guardada en el elemento.
+ * - Lista de precios (`price-list`): sin imagen; sin id, la URL guardada en el elemento.
  *
  * Cada caso corre también con un adjunto que sí existe, para que el arreglo no cambie lo que ya funcionaba. Cualquier
  * aviso de PHP (E_WARNING, E_NOTICE) hace fallar la prueba.
@@ -181,7 +181,7 @@ namespace {
 	$run( 'site-logo con logo borrado', function () {
 		$GLOBALS['digi_theme_mods'] = array( 'custom_logo' => 20 );
 		$value = ( new Site_Logo() )->get_value();
-		check_am( '' === $value['id'] && 'https://example.test/assets/images/logo-placeholder.png' === $value['url'], 'Logo borrado: el marcador sin el id viejo.' );
+		check_am( '' === $value['id'] && '' === $value['url'], 'Logo borrado: nada (ni el marcador gris en el sitio).' );
 	} );
 	$run( 'site-logo con logo', function () {
 		$GLOBALS['digi_theme_mods'] = array( 'custom_logo' => 10 );
@@ -270,7 +270,7 @@ namespace {
 	$render_image = digi_test_accessible( new ReflectionMethod( $price, 'render_image' ) );
 	$run( 'price-list con adjunto borrado', function () use ( $price, $render_image ) {
 		$html = $render_image->invoke( $price, array( 'image' => array( 'id' => 20, 'url' => 'https://example.test/guardada.jpg' ), 'title' => 'Plato' ), array( 'image_size_size' => 'thumbnail' ) );
-		check_am( str_contains( $html, 'src="https://example.test/guardada.jpg"' ), 'Lista de precios con adjunto borrado: la URL guardada. ' . $html );
+		check_am( '' === $html, 'Lista de precios con adjunto borrado: sin imagen. ' . $html );
 	} );
 	$run( 'price-list sin id', function () use ( $price, $render_image ) {
 		$html = $render_image->invoke( $price, array( 'image' => array( 'id' => '', 'url' => 'https://example.test/externa.jpg' ), 'title' => 'Plato' ), array( 'image_size_size' => 'thumbnail' ) );
