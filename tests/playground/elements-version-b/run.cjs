@@ -50,7 +50,7 @@ const criticals = (st) => Object.entries(st.salud || {}).filter(([, t]) => t.sta
 
 (async () => {
   const profile = fs.mkdtempSync('/tmp/dvb-');
-  const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', userDataDir: profile, env: { ...process.env, TMPDIR: '/tmp' }, args: ['--no-sandbox', '--lang=es-MX'] });
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', userDataDir: profile, env: { ...process.env, TMPDIR: '/tmp' }, args: ['--no-sandbox', '--lang=es-MX', ...(host.includes(':') ? [] : [`--host-resolver-rules=MAP ${host} 127.0.0.1:${port}`])] });
   const visitor = await browser.createBrowserContext();
   const admin = await browser.newPage();
   await admin.goto(`${base}/wp-login.php`, { waitUntil: 'networkidle0', timeout: 180000 });

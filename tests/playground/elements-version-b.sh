@@ -61,6 +61,9 @@ cat > "$OUT/blueprint.json" <<JSON
 {"preferredVersions":{"php":"$php","wp":"latest"},"steps":[$multi{"step":"defineWpConfigConsts","method":"rewrite-wp-config","consts":{"WP_ENVIRONMENT_TYPE":"local"}},$(step install),$(step content)]}
 JSON
 host="127.0.0.1:$PORT"
+# Una red no admite un puerto en la dirección: se llama playground.test y se llega por 127.0.0.1:$PORT (cabecera Host en
+# curl y en run.cjs, regla de resolución en Chrome).
+[ "${MULTI:-}" = 1 ] && host=playground.test
 # Un solo proceso de PHP: con --workers=2 los procesos no veían el mismo disco (el despliegue de uno no aparecía en
 # el otro y, tras volver al ZIP de siempre, otro seguía viendo motor/). La comprobación por HTTP que Elements hace de su
 # copia se queda sin respuesta (el único proceso está ocupado) y cuenta como «no se puede saber», como en la fase 3.
@@ -72,7 +75,7 @@ for i in $(seq 1 400); do
   sleep 3
   kill -0 "$SERVER" 2>/dev/null || break
   [ -f "$OUT/probe/setup-error.txt" ] && break
-  if [ -s "$OUT/probe/setup.json" ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -m 60 "http://$host/?rest_route=%2F")" = 200 ]; then ready=1; break; fi
+  if [ -s "$OUT/probe/setup.json" ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -m 60 -H "Host: $host" "http://127.0.0.1:$PORT/?rest_route=%2F")" = 200 ]; then ready=1; break; fi
 done
 [ "$ready" = 1 ] || { echo "El sitio no quedó listo"; cat "$OUT/probe/setup-error.txt" 2>/dev/null || true; tail -20 "$OUT/server.log"; exit 1; }
 echo "Sitio listo ($([ "${MULTI:-}" = 1 ] && echo 'red de dos sitios' || echo 'un sitio')): $(cat "$OUT/probe/setup.json")"
