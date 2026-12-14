@@ -36,8 +36,24 @@ final class Digitalisimo_Elements_Core {
 			$manifest = include self::dir() . 'digitalisimo-core.php';
 			return is_array( $manifest ) && ! empty( $manifest['version'] ) ? (string) $manifest['version'] : '';
 		}
-		$manifest = json_decode( (string) @file_get_contents( self::dir() . 'digitalisimo-core.json' ), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local opcional.
+		$manifest = self::read_json( self::dir() . 'digitalisimo-core.json' );
 		return is_array( $manifest ) && ! empty( $manifest['version'] ) ? (string) $manifest['version'] : '';
+	}
+
+	/**
+	 * Un JSON del plugin que el empaquetado puede haber pasado a `<nombre>.json.php` con `<?php __halt_compiler();` en la
+	 * primera línea (scripts/build-packages.sh, cero rastro: pedido por URL no devuelve nada). Lee el que haya.
+	 *
+	 * @return array|null
+	 */
+	public static function read_json( string $file ) {
+		$text = is_readable( $file ) ? @file_get_contents( $file ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local opcional.
+		if ( false === $text && is_readable( $file . '.php' ) ) {
+			$text = @file_get_contents( $file . '.php' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local opcional.
+			$text = is_string( $text ) && 0 === strpos( $text, '<?php __halt_compiler();' ) ? (string) substr( $text, (int) strpos( $text . "\n", "\n" ) + 1 ) : false;
+		}
+		$data = is_string( $text ) ? json_decode( $text, true ) : null;
+		return is_array( $data ) ? $data : null;
 	}
 
 	/** ¿Está activo el plugin Elementor en este sitio o en toda la red? */

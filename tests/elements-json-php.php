@@ -1,0 +1,62 @@
+<?php
+/**
+ * Cero rastro, fase 2 (docs/MARCA_PROPIA.md): el ZIP de Elements lleva el manifiesto del núcleo incluido, las reglas y el
+ * vocabulario de la marca como `<nombre>.json.php` con `<?php __halt_compiler();` en la primera línea
+ * (scripts/build-packages.sh, json_to_php), para que pedidos por URL no devuelvan nada. Quien los lee por PHP acepta las
+ * dos formas: el `.json` del repositorio y el `.json.php` del paquete.
+ */
+define( 'ABSPATH', __DIR__ );
+$GLOBALS['fails'] = 0;
+$GLOBALS['total'] = 0;
+function check( $ok, $message, $detail = null ) {
+	++$GLOBALS['total'];
+	if ( ! $ok ) {
+		++$GLOBALS['fails'];
+		echo 'FALLA ' . $message . ( null === $detail ? '' : ' · ' . substr( json_encode( $detail, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ), 0, 300 ) ) . "\n";
+	}
+}
+
+$repo = dirname( __DIR__ );
+require $repo . '/digitalisimo-elements/digitalisimo-core.php';
+require $repo . '/digitalisimo-elements/modules/digitalisimo-marca/class-transform.php';
+
+$dir = sys_get_temp_dir() . '/digi-json-php-' . getmypid();
+@mkdir( $dir, 0777, true );
+$data = array( 'version' => '4.3.5', 'files' => 2, 'name' => 'Elementor' );
+$json = json_encode( $data, JSON_PRETTY_PRINT ) . "\n";
+file_put_contents( $dir . '/solo.json', $json );
+file_put_contents( $dir . '/empaquetado.json.php', "<?php __halt_compiler();\n" . $json );
+file_put_contents( $dir . '/sin-cabecera.json.php', $json );
+file_put_contents( $dir . '/otra-cabecera.json.php', "<?php exit; ?>\n" . $json );
+file_put_contents( $dir . '/los-dos.json', json_encode( array( 'version' => 'repo' ) ) );
+file_put_contents( $dir . '/los-dos.json.php', "<?php __halt_compiler();\n" . json_encode( array( 'version' => 'paquete' ) ) );
+
+foreach ( array( 'Digitalisimo_Elements_Core', 'Digitalisimo\Elements\Marca\Transform' ) as $class ) {
+	if ( ! method_exists( $class, 'read_json' ) ) {
+		check( false, "{$class}::read_json() no existe: el manifiesto del paquete (.json.php) no se leería" );
+		continue;
+	}
+	check( $data === $class::read_json( $dir . '/solo.json' ), "{$class}: el .json del repositorio se lee igual" );
+	check( $data === $class::read_json( $dir . '/empaquetado.json' ), "{$class}: sin .json, el .json.php del paquete se lee sin su primera línea", $class::read_json( $dir . '/empaquetado.json' ) );
+	check( null === $class::read_json( $dir . '/sin-cabecera.json' ), "{$class}: un .json.php sin `__halt_compiler` no se toma por JSON" );
+	check( null === $class::read_json( $dir . '/otra-cabecera.json' ), "{$class}: tampoco con otra primera línea" );
+	check( null === $class::read_json( $dir . '/no-existe.json' ), "{$class}: sin ninguno de los dos, null" );
+	check( array( 'version' => 'repo' ) === $class::read_json( $dir . '/los-dos.json' ), "{$class}: con los dos, manda el .json (repositorio, como siempre)" );
+}
+
+// Los lectores reales usan read_json() y ya no leen el .json a mano (si no, el paquete con .json.php los dejaría vacíos).
+$core = (string) file_get_contents( $repo . '/digitalisimo-elements/digitalisimo-core.php' );
+check( false !== strpos( $core, "self::read_json( self::dir() . 'digitalisimo-core.json' )" ), 'version() lee el manifiesto con read_json()' );
+$transform = (string) file_get_contents( $repo . '/digitalisimo-elements/modules/digitalisimo-marca/class-transform.php' );
+check( false !== strpos( $transform, 'self::read_json( $file )' ), 'Transform::rules() lee reglas.json con read_json()' );
+$editor = (string) file_get_contents( $repo . '/digitalisimo-elements/modules/digitalisimo-marca/class-editor-layer.php' );
+check( false !== strpos( $editor, "Transform::read_json( \$dir . 'vocabulario.json' )" ), 'Editor_Layer::vocab() lee vocabulario.json con read_json()' );
+
+// El empaquetado convierte esos tres (y el verificador de la Release acepta `<?php __halt_compiler();` + el original).
+$build = (string) file_get_contents( $repo . '/scripts/build-packages.sh' );
+check( false !== strpos( $build, 'ELEMENTS_JSON_TO_PHP=(elementor/digitalisimo-core.json marca/reglas.json marca/vocabulario.json)' ) && false !== strpos( $build, 'json_to_php "$archive" "$folder"' ), 'build-packages.sh pasa a .json.php el manifiesto, las reglas y el vocabulario' );
+
+array_map( 'unlink', glob( $dir . '/*' ) );
+@rmdir( $dir );
+echo $GLOBALS['fails'] . ' fallos de ' . $GLOBALS['total'] . " comprobaciones\n";
+exit( $GLOBALS['fails'] ? 1 : 0 );

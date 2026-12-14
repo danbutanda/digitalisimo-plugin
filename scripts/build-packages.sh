@@ -125,6 +125,32 @@ print("\n".join(ere(f + e["ruta"][len(d):]) for e in c.get("documentos_que_queda
   echo "DOCS TO PHP: $(wc -l <<<"$list") en $(basename "$archive")" >&2
 }
 
+# Cero rastro (docs/MARCA_PROPIA.md, fase 2): los JSON propios de Elements que sólo lee PHP (el manifiesto del núcleo
+# incluido, las reglas y el vocabulario de la marca) dicen «elementor» y se servían tal cual por URL con la marca
+# apagada. Salen como `<nombre>.json.php` con `<?php __halt_compiler();` en la primera línea, como los documentos:
+# pedidos por URL no devuelven nada en ningún servidor (Apache, nginx, LiteSpeed) y el verificador de la Release los
+# acepta igual que los .md (el mismo contenido tras esa línea). Sus lectores aceptan las dos formas
+# (`Digitalisimo_Elements_Core::read_json()`, `Transform::read_json()`). El paquete transformado ya los pasa a PHP.
+ELEMENTS_JSON_TO_PHP=(elementor/digitalisimo-core.json marca/reglas.json marca/vocabulario.json)
+json_to_php() {
+  local archive="$1" folder="$2" list='' entry stage entries
+  entries="$(unzip -Z1 "$archive")"
+  for entry in "${ELEMENTS_JSON_TO_PHP[@]}"; do
+    if grep -qxF "$folder/$entry" <<<"$entries"; then list+="$folder/$entry"$'\n'; fi
+  done
+  list="${list%$'\n'}"
+  [[ -n "$list" ]] || return 0
+  stage="$(mktemp -d)"
+  while IFS= read -r entry; do
+    mkdir -p "$stage/$(dirname "$entry")"
+    { printf '<?php __halt_compiler();\n'; unzip -p "$archive" "$entry"; } > "$stage/$entry.php"
+  done <<<"$list"
+  printf '%s\n' "$list" | zip -dq "$archive" -@
+  ( cd "$stage" && printf '%s\n' "$list" | sed 's/$/.php/' | zip -q "$archive" -@ )
+  rm -rf "$stage"
+  echo "JSON TO PHP: $(wc -l <<<"$list") en $(basename "$archive")" >&2
+}
+
 # build_package <carpeta del repositorio> <archivo principal> <prefijo del ZIP> [carpeta dentro del ZIP]
 # La carpeta dentro del ZIP es la que reciben los sitios (wp-content/plugins/<carpeta>/<archivo principal>) y no puede
 # cambiar sin desactivar el plugin instalado; la del repositorio puede llamarse distinto (IA Tools vive en
@@ -177,6 +203,7 @@ build_package() {
     rm -rf "$stage"
   fi
   docs_to_php "$archive" "$directory" "$folder"
+  if [[ "$directory" == 'digitalisimo-elements' ]]; then json_to_php "$archive" "$folder"; fi
   unzip -t "$archive" >/dev/null
   if ! unzip -Z1 "$archive" | grep -xF "$folder/$main_file" >/dev/null; then
     echo "BUILD ABORTED: $archive no contiene $folder/$main_file" >&2

@@ -125,7 +125,7 @@ final class Editor_Layer {
 			return self::$vocab;
 		}
 		$dir  = dirname( __DIR__, 2 ) . '/marca/';
-		$data = is_readable( $dir . 'vocabulario.php' ) ? include $dir . 'vocabulario.php' : json_decode( (string) @file_get_contents( $dir . 'vocabulario.json' ), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local del plugin.
+		$data = is_readable( $dir . 'vocabulario.php' ) ? include $dir . 'vocabulario.php' : Transform::read_json( $dir . 'vocabulario.json' );
 		$map  = is_array( $data ) && isset( $data['vocabulario'] ) && is_array( $data['vocabulario'] ) ? $data['vocabulario'] : array();
 		$extra = array( 'elementor_canvas', 'elementor_header_footer', 'elementor_theme', 'elementor_library' );
 		if ( function_exists( 'get_post_types' ) ) {

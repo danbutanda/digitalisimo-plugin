@@ -29,10 +29,26 @@ final class Transform {
 		if ( null === self::$rules ) {
 			$file        = dirname( __DIR__, 2 ) . '/marca/reglas.json';
 			$php         = dirname( __DIR__, 2 ) . '/marca/reglas.php';
-			$data        = is_readable( $php ) ? include $php : json_decode( (string) @file_get_contents( $file ), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local del plugin.
+			$data        = is_readable( $php ) ? include $php : self::read_json( $file );
 			self::$rules = is_array( $data ) ? $data : array();
 		}
 		return self::$rules;
+	}
+
+	/**
+	 * `marca/<x>.json` del paquete de siempre, o `marca/<x>.json.php` si el empaquetado lo pasó a PHP con
+	 * `<?php __halt_compiler();` en la primera línea (scripts/build-packages.sh: así no se sirve por URL).
+	 *
+	 * @return array|null
+	 */
+	public static function read_json( string $file ) {
+		$text = is_readable( $file ) ? @file_get_contents( $file ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local del plugin.
+		if ( false === $text && is_readable( $file . '.php' ) ) {
+			$text = @file_get_contents( $file . '.php' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local del plugin.
+			$text = is_string( $text ) && 0 === strpos( $text, '<?php __halt_compiler();' ) ? (string) substr( $text, (int) strpos( $text . "\n", "\n" ) + 1 ) : false;
+		}
+		$data = is_string( $text ) ? json_decode( $text, true ) : null;
+		return is_array( $data ) ? $data : null;
 	}
 
 	/** Para pruebas. */
