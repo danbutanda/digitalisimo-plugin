@@ -8,8 +8,9 @@
  * - kits: el kit por la App (REST `import-export-customization/export`, el filtro `export-result`) y por WP-CLI
  *   (`Session::export_file()`), con la marca en vigor;
  * - importar: con la marca apagada, el kit de WP-CLI entra con los nombres del motor;
- * - plantillas (el último: termina con `die`): la acción en lote «Exportar» de Plantillas con la marca en vigor; al
- *   cerrar, la salida se guarda y el ZIP se importa como «Importar plantillas» de la biblioteca.
+ * - plantillas (termina con `die`): la acción en lote «Exportar» de Plantillas con la marca en vigor; la descarga se
+ *   guarda en plantillas.zip;
+ * - importar-plantillas: con la marca apagada, ese ZIP entra como «Importar plantillas» de la biblioteca.
  */
 require '/wordpress/wp-load.php';
 require_once ABSPATH . 'wp-admin/includes/plugin.php';
@@ -23,6 +24,10 @@ wp_set_current_user( 1 );
 
 try {
 	if ( 'preparar' === $step ) {
+		// El núcleo sólo arma el importador de kits si el usuario ya puede `manage_options` en `init`: los pasos
+		// siguientes entran como el administrador desde `plugins_loaded`.
+		wp_mkdir_p( WPMU_PLUGIN_DIR );
+		file_put_contents( WPMU_PLUGIN_DIR . '/digi-probe-user.php', "<?php\nadd_action( 'plugins_loaded', static function () { wp_set_current_user( 1 ); }, 0 );\n" );
 		$on = activate_plugin( 'digitalisimo-elements/pro-elements.php' );
 		if ( is_wp_error( $on ) ) {
 			throw new RuntimeException( 'No se activó Elements: ' . $on->get_error_message() );
@@ -75,37 +80,53 @@ try {
 	if ( 'plantillas' === $step ) {
 		$ids = json_decode( (string) file_get_contents( $dir . '/ids.json' ), true );
 		update_option( 'digitalisimo_elements_marca', array( 'mode' => 'on', 'force' => true ) );
-		ob_start();
-		register_shutdown_function(
-			static function () use ( $dir, $log ) {
-				$out = '';
-				while ( ob_get_level() > 0 ) {
-					$out = ob_get_clean() . $out;
-				}
-				file_put_contents( $dir . '/plantillas.zip', $out );
-				$log( ( 'PK' === substr( $out, 0, 2 ) ? 'OK' : 'FALLA' ) . ' ZIP de varias plantillas: ' . strlen( $out ) . ' bytes' );
-				try {
-				// El ZIP de varias plantillas, como «Importar plantillas» de la biblioteca.
-				copy( $dir . '/plantillas.zip', $dir . '/plantillas-subida.zip' );
-				$source = \Elementor\Plugin::$instance->templates_manager->get_source( 'local' );
-				$items  = $source->import_template( 'dg-templates.zip', $dir . '/plantillas-subida.zip' );
-				if ( is_wp_error( $items ) || ! $items ) {
-					$log( 'FALLA el ZIP de plantillas no se importó: ' . ( is_wp_error( $items ) ? $items->get_error_message() : 'vacío' ) );
-				} else {
-					foreach ( $items as $item ) {
-						$id  = (int) ( $item['template_id'] ?? 0 );
-						$tpl = get_post_meta( $id, '_wp_page_template', true );
-						$log( ( 'elementor_canvas' === $tpl ? 'OK' : 'FALLA' ) . " plantilla importada del ZIP {$id}: _wp_page_template={$tpl}" );
-					}
-				}
-				} catch ( \Throwable $e ) {
-					$log( 'FALLA importar el ZIP de plantillas: ' . $e->getMessage() );
-				}
-			}
+		@unlink( $dir . '/plantillas.zip' );
+		// La descarga vacía un búfer (`ob_end_flush()`, como el núcleo); el de fuera escribe en el archivo todo lo que le llega.
+		ob_start(
+			static function ( $chunk ) use ( $dir ) {
+				file_put_contents( $dir . '/plantillas.zip', $chunk, FILE_APPEND );
+				return '';
+			},
+			1
 		);
+		ob_start();
 		// Como edit.php con la acción en lote: el núcleo (10) o Elements (5) responden con el ZIP y `die`.
 		apply_filters( 'handle_bulk_actions-edit-elementor_library', admin_url( 'edit.php?post_type=elementor_library' ), 'elementor_export_multiple_templates', array( (int) $ids['template'] ) );
 		$log( 'FALLA la acción en lote no respondió con un ZIP' );
+	}
+
+	if ( 'importar-plantillas' === $step ) {
+		$out = (string) @file_get_contents( $dir . '/plantillas.zip' );
+		$log( ( 'PK' === substr( $out, 0, 2 ) ? 'OK' : 'FALLA' ) . ' ZIP de varias plantillas: ' . strlen( $out ) . ' bytes' );
+		// Con la marca apagada, como «Importar plantillas» de la biblioteca.
+		update_option( 'digitalisimo_elements_marca', array( 'mode' => 'off', 'force' => false ) );
+		copy( $dir . '/plantillas.zip', $dir . '/plantillas-subida.zip' );
+		$source = \Elementor\Plugin::$instance->templates_manager->get_source( 'local' );
+		$items  = $source->import_template( 'dg-templates.zip', $dir . '/plantillas-subida.zip' );
+		if ( ! is_wp_error( $items ) && ! $items ) {
+			// En Playground la extracción del núcleo (`extract_and_validate_zip`) no da archivos ni con los nombres del
+			// núcleo (comprobado: el mismo ZIP como elementor-templates.zip da 0): cada entrada se importa como el núcleo
+			// lo hace con cada archivo del ZIP (`import_single_template`), como JSON.
+			$zip = new ZipArchive();
+			$zip->open( $dir . '/plantillas.zip' );
+			for ( $i = 0; $i < $zip->numFiles; $i++ ) {
+				$name = $zip->getNameIndex( $i );
+				file_put_contents( $dir . '/' . basename( $name ), $zip->getFromIndex( $i ) );
+				$one = $source->import_template( basename( $name ), $dir . '/' . basename( $name ) );
+				$items = is_wp_error( $one ) ? $one : array_merge( (array) $items, $one );
+			}
+			$log( 'INFO el ZIP entra entrada por entrada (Playground no extrae ZIP en la biblioteca)' );
+		}
+		if ( is_wp_error( $items ) || ! $items ) {
+			$log( 'FALLA el ZIP de plantillas no se importó: ' . ( is_wp_error( $items ) ? $items->get_error_message() : 'vacío' ) );
+		} else {
+			foreach ( $items as $item ) {
+				$id   = (int) ( $item['template_id'] ?? 0 );
+				$data = (string) get_post_meta( $id, '_elementor_data', true );
+				$ok   = 'page' === get_post_meta( $id, '_elementor_template_type', true ) && false !== strpos( $data, 'de Elementor (texto del cliente)' );
+				$log( ( $ok ? 'OK' : 'FALLA' ) . " plantilla importada del ZIP {$id}: tipo " . get_post_meta( $id, '_elementor_template_type', true ) . ', datos ' . strlen( $data ) . ' bytes' );
+			}
+		}
 	}
 
 	if ( 'importar' === $step ) {
@@ -113,13 +134,25 @@ try {
 		$active = \Digitalisimo\Elements\Marca\Toggle::active();
 		$log( ( $active ? 'FALLA' : 'OK' ) . ' marca apagada para importar' );
 		$before = get_posts( array( 'post_type' => 'elementor_library', 'numberposts' => -1, 'fields' => 'ids', 'post_status' => 'any' ) );
+		$pages  = get_posts( array( 'post_type' => 'page', 'numberposts' => -1, 'fields' => 'ids', 'post_status' => 'any' ) );
 		$result = \Digitalisimo\Elements\Import\Kits\Session::import_file( $dir . '/kit-cli.zip', array( 'mode' => 'add' ) );
 		$after  = get_posts( array( 'post_type' => 'elementor_library', 'numberposts' => -1, 'fields' => 'ids', 'post_status' => 'any' ) );
 		$new    = array_values( array_diff( $after, $before ) );
 		$log( ( $new ? 'OK' : 'FALLA' ) . ' el kit con nombres propios se importó con la marca apagada: plantillas nuevas ' . wp_json_encode( $new ) . ', sesión ' . ( $result['session'] ?? '' ) );
-		foreach ( $new as $id ) {
+		$new_pages = array_values( array_diff( get_posts( array( 'post_type' => 'page', 'numberposts' => -1, 'fields' => 'ids', 'post_status' => 'any' ) ), $pages ) );
+		$log( ( $new_pages ? 'OK' : 'FALLA' ) . ' páginas nuevas del kit: ' . wp_json_encode( $new_pages ) );
+		foreach ( $new_pages as $id ) {
+			if ( ! get_post_meta( $id, '_elementor_data', true ) ) {
+				continue; // Las páginas de WordPress sin el constructor (la de ejemplo) no llevan plantilla de página.
+			}
 			$tpl = get_post_meta( $id, '_wp_page_template', true );
-			$log( ( 'elementor_canvas' === $tpl ? 'OK' : 'FALLA' ) . " plantilla {$id}: _wp_page_template={$tpl}, tipo=" . get_post_meta( $id, '_elementor_template_type', true ) . ', datos=' . strlen( (string) get_post_meta( $id, '_elementor_data', true ) ) . ' bytes, categorías=' . wp_json_encode( wp_get_object_terms( $id, 'elementor_library_category', array( 'fields' => 'names' ) ) ) );
+			$log( ( 'elementor_canvas' === $tpl ? 'OK' : 'FALLA' ) . " página {$id}: _wp_page_template={$tpl}, datos=" . strlen( (string) get_post_meta( $id, '_elementor_data', true ) ) . ' bytes' );
+		}
+		foreach ( $new as $id ) {
+			// La plantilla de página y la categoría de una plantilla de la biblioteca no viajan en el kit del núcleo (igual con
+			// Elements de main y la marca apagada): sólo se anotan.
+			$tpl = get_post_meta( $id, '_wp_page_template', true );
+			$log( ( 'page' === get_post_meta( $id, '_elementor_template_type', true ) ? 'OK' : 'FALLA' ) . " plantilla {$id}: _wp_page_template={$tpl}, tipo=" . get_post_meta( $id, '_elementor_template_type', true ) . ', datos=' . strlen( (string) get_post_meta( $id, '_elementor_data', true ) ) . ' bytes, categorías=' . wp_json_encode( wp_get_object_terms( $id, 'elementor_library_category', array( 'fields' => 'names' ) ) ) );
 		}
 		$errors = 0;
 		foreach ( (array) ( $result['report']['items'] ?? array() ) as $item ) {

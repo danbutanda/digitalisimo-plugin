@@ -133,6 +133,16 @@ final class Kit_Names {
 			}
 			return $data;
 		}
+		if ( 'digitalisimo/urls.json' === $path ) {
+			return self::map(
+				$data,
+				static function ( string $item ) use ( $fn, $out ): string {
+					return self::url_ids( $item, $fn, $out );
+				},
+				true,
+				true
+			);
+		}
 		if ( 'manifest.json' === $path ) {
 			$from = $out ? self::VERSION_KEY : self::VERSION_OUT;
 			$to   = $out ? self::VERSION_OUT : self::VERSION_KEY;
@@ -141,6 +151,24 @@ final class Kit_Names {
 			}
 		}
 		return self::walk( $data, $fn, 0 );
+	}
+
+	/**
+	 * `digitalisimo/urls.json`: la clave `<tipo>:<id>` y, en la ruta del permalink sin URL amigables,
+	 * `?<tipo>=<slug>` (la variable de consulta del tipo es su nombre).
+	 */
+	private static function url_ids( string $item, callable $fn, bool $out ): string {
+		if ( preg_match( '/^([a-z0-9_-]+):([0-9]+)$/', $item, $m ) ) {
+			return $fn( $m[1] ) . ':' . $m[2];
+		}
+		$types = $out ? Map::types() : array_flip( Map::types() );
+		return (string) preg_replace_callback(
+			'/([?&])([a-z0-9_-]+)=/',
+			static function ( $m ) use ( $types ) {
+				return $m[1] . ( $types[ $m[2] ] ?? $m[2] ) . '=';
+			},
+			$item
+		);
 	}
 
 	/** Recorre claves y valores (sin los textos de `TEXT`). */

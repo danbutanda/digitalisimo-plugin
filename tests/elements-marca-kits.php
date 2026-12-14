@@ -173,6 +173,7 @@ namespace {
 		'templates/7.json'                                => $doc,
 		'content/page/9.json'                             => $doc,
 		'taxonomies/elementor_library_category.json'      => array( array( 'term_id' => 3, 'name' => 'Landing', 'slug' => 'landing', 'taxonomy' => 'elementor_library_category' ) ),
+		'digitalisimo/urls.json'                          => array( 'page:9' => '/inicio/', 'elementor_library:7' => '/?elementor_library=cabecera&elementor-preview=1' ),
 		'wp-content/page/page.xml'                        => $wxr,
 		'wp-content/elementor_library/elementor_library.xml' => str_replace( '[CDATA[page]]', '[CDATA[elementor_library]]', $wxr ),
 	);
@@ -184,7 +185,7 @@ namespace {
 	copy( $source, $out_file );
 	check( true === Kit_Names::zip_out( $out_file ), 'K1 el ZIP del kit se reescribe' );
 	$out = $read( $out_file );
-	$want_paths = array( 'content/page/9.json', 'manifest.json', 'site-settings.json', 'taxonomies/digitalisimo_library_category.json', 'templates/7.json', 'wp-content/digitalisimo_library/digitalisimo_library.xml', 'wp-content/page/page.xml' );
+	$want_paths = array( 'content/page/9.json', 'digitalisimo/urls.json', 'manifest.json', 'site-settings.json', 'taxonomies/digitalisimo_library_category.json', 'templates/7.json', 'wp-content/digitalisimo_library/digitalisimo_library.xml', 'wp-content/page/page.xml' );
 	check( $want_paths === array_keys( $out ), 'K1 las rutas con tipos y taxonomías del motor salen con nombre propio', array_keys( $out ) );
 	$man = json_decode( $out['manifest.json'] ?? '{}', true );
 	check( isset( $man['digitalisimo_version'] ) && ! isset( $man['elementor_version'] ) && '4.3.5' === $man['digitalisimo_version'], 'K1 elementor_version → digitalisimo_version', $man );
@@ -196,6 +197,8 @@ namespace {
 		$d = json_decode( $out[ $p ] ?? '{}', true );
 		check( 'digitalisimo_canvas' === ( $d['settings']['template'] ?? '' ) && $doc['content'] === ( $d['content'] ?? null ) && $doc['metadata'] === ( $d['metadata'] ?? null ), "K1 {$p}: plantilla de página propia; elementos y metadata del cliente igual", $d );
 	}
+	$urls = json_decode( $out['digitalisimo/urls.json'] ?? '{}', true );
+	check( array( 'page:9' => '/inicio/', 'digitalisimo_library:7' => '/?digitalisimo_library=cabecera&elementor-preview=1' ) === $urls, 'K1 urls.json: la clave <tipo>:<id> y la variable de consulta del tipo con nombre propio (lo demás igual)', $urls );
 	$tax = json_decode( $out['taxonomies/digitalisimo_library_category.json'] ?? '[]', true );
 	check( 'digitalisimo_library_category' === ( $tax[0]['taxonomy'] ?? '' ) && 'Landing' === $tax[0]['name'], 'K1 la taxonomía del archivo de términos', $tax );
 	$x = $out['wp-content/page/page.xml'] ?? '';
@@ -205,7 +208,7 @@ namespace {
 	check( false !== strpos( $out['wp-content/digitalisimo_library/digitalisimo_library.xml'] ?? '', '<wp:post_type><![CDATA[digitalisimo_library]]>' ), 'K1 el tipo del WXR con nombre propio' );
 	$left = 0;
 	foreach ( $out as $p => $text ) {
-		$text  = str_replace( array( 'Guía de Elementor', 'Kit de Elementor', 'elementor-x', 'elementor_de_otro', '"title":"elementor_canvas"', '"mi_meta":"elementor_library"' ), '', $text );
+		$text  = str_replace( array( 'Guía de Elementor', 'Kit de Elementor', 'elementor-x', 'elementor_de_otro', '"title":"elementor_canvas"', '"mi_meta":"elementor_library"', 'elementor-preview' ), '', $text );
 		$left += substr_count( strtolower( $text . $p ), 'elementor' );
 	}
 	check( 0 === $left, 'K1 fuera del contenido del cliente (y de una meta ajena) no queda «elementor»', $left );

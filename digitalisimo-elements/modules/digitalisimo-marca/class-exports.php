@@ -171,16 +171,15 @@ final class Exports {
 			return $redirect; // Sin carpeta temporal: el núcleo lo intenta como siempre.
 		}
 		$name = self::file_name( 'elementor-templates-' . gmdate( 'Y-m-d' ) . '.zip' );
-		while ( ob_get_level() > 0 ) {
-			ob_end_clean();
-		}
 		header( 'Content-Type: application/octet-stream' );
 		header( 'Content-Disposition: attachment; filename=' . $name );
 		header( 'Expires: 0' );
 		header( 'Cache-Control: must-revalidate' );
 		header( 'Pragma: public' );
 		header( 'Content-Length: ' . (int) filesize( $zip ) );
-		readfile( $zip ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile -- descarga del ZIP, como el núcleo.
+		// Como el núcleo (Source_Base::serve_zip()).
+		@ob_end_flush(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- puede no haber búfer.
+		@readfile( $zip ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_readfile -- descarga del ZIP, como el núcleo.
 		@unlink( $zip ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- temporal propio.
 		die;
 	}

@@ -20,7 +20,7 @@ rm -rf "$OUT/src/digitalisimo-elements/bdthemes-element-pack"
 cp "$ROOT/tests/playground/brand-exports/probe.php" "$OUT/probe/"
 step() { printf '{"step":"runPHP","code":"<?php $GLOBALS[\\"digi_step\\"] = \\"%s\\"; require \\"/digi-probe/probe.php\\";"}' "$1"; }
 cat > "$OUT/blueprint.json" <<JSON
-{"preferredVersions":{"php":"${PHP:-8.2}","wp":"latest"},"steps":[{"step":"defineWpConfigConsts","method":"rewrite-wp-config","consts":{"WP_ENVIRONMENT_TYPE":"local"}},$(step preparar),$(step kits),$(step importar),$(step plantillas)]}
+{"preferredVersions":{"php":"${PHP:-8.2}","wp":"latest"},"steps":[{"step":"defineWpConfigConsts","method":"rewrite-wp-config","consts":{"WP_ENVIRONMENT_TYPE":"local"}},$(step preparar),$(step kits),$(step importar),$(step plantillas),$(step importar-plantillas)]}
 JSON
 $CLI run-blueprint --site-url=http://playground.test --blueprint="$OUT/blueprint.json" \
   --mount="$OUT/src/digitalisimo-elements:/wordpress/wp-content/plugins/digitalisimo-elements" \
