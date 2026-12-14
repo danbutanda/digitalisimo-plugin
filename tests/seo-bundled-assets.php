@@ -79,6 +79,11 @@ $late = $preload( '<head><link rel="stylesheet" id="elementor-frontend-css" href
 $early = $preload( '<head>' . $font . '<link rel="stylesheet" id="elementor-frontend-css" href="' . $core . 'css/frontend.min.css"></head>' );
 check( 'DESPUÉS del CSS del constructor' === $late['position'] && 'OK' !== $late['status'] && 'ANTES del CSS del constructor' === $early['position'] && 'OK' === $early['status'], 'La posición de los preloads se mide frente al CSS del núcleo incluido.' );
 
+// Versión B de Elements con la marca apagada: las hojas salen de la copia de los originales en uploads.
+$copy = 'https://example.test/wp-content/uploads/digitalisimo-elements/base-4.3.0.233/';
+check( $css::eligible( 'widget-heading', $copy . 'motor/assets/css/widget-heading.min.css?ver=4.3.5' ) && $css::eligible( 'elementor-pro-widget-form', $copy . 'p/assets/css/widget-form.min.css' ), 'Las hojas de widgets de la copia de originales de la versión B (núcleo y funciones avanzadas) son aptas.' );
+check( 'Constructor' === $origin->invoke( null, $copy . 'motor/assets/js/frontend.min.js' ) && ! $css::eligible( 'widget-heading', 'https://example.test/wp-content/uploads/otra-cosa/base-1/motor/assets/css/widget-heading.min.css' ) && ! $css::eligible( 'widget-heading', $copy . 'motor/assets/css/frontend.min.css' ), 'La copia de originales cuenta como Constructor; otra carpeta de uploads no, y frontend.min.css sigue sin ser apta.' );
+
 // Ningún nombre de proveedor nuevo: las rutas propias salen de constantes, no de dominios ni carpetas fijas.
 $source = file_get_contents( __DIR__ . '/../digitalisimo-seo/includes/performance/class-performance-css.php' );
 check( preg_match( '/function builder_asset_paths\(\).*?\n\t}\n/s', $source, $helper ) && false === strpos( $helper[0], 'digitalisimo' ) && ! preg_match( '#https?://|\.(?:com|net|org)\b#', $helper[0] ) && 2 === substr_count( $helper[0], "\$paths[] = '/plugins/" ), 'El ayudante sólo lee las constantes y añade las dos carpetas históricas.' );

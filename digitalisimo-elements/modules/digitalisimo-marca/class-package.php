@@ -36,8 +36,13 @@ final class Package {
 	const BASE = 'digitalisimo-elements/base-';
 	/** Último fallo del despliegue: versión, intentos fallidos, hora y motivo (sin carga automática). */
 	const FAIL_OPTION = 'digitalisimo_elements_marca_despliegue';
-	/** Una carpeta marcada para retirar se borra pasado este tiempo (segundos). */
-	const RETIRE_AFTER = 86400;
+	/**
+	 * Una carpeta marcada para retirar se borra pasado este tiempo (segundos): una semana, porque una página guardada en una
+	 * caché que no se purga sola (CDN, Varnish, fastcgi_cache) puede seguir pidiendo los originales de la versión anterior.
+	 */
+	const RETIRE_AFTER = 604800;
+	/** Última versión del paquete con la que este sitio purgó sus cachés de página conocidas (autoload). */
+	const PURGED_OPTION = 'digitalisimo_elements_marca_purga';
 	/** Parámetro de la URL con la que el paquete sirve un original por PHP mientras no están desplegados (P-1). */
 	const STREAM_PARAM = 'digitalisimo_elements_original';
 	/** Motivo anotado al empezar un despliegue: si la petición muere a medias, queda como fallo (P-2). */
@@ -101,6 +106,7 @@ final class Package {
 		self::$buffer    = false;
 		self::$fallback  = $fallback;
 		self::$error    = '';
+		self::$uploads  = null;
 	}
 
 	/** ¿Ya se decidió el modo de esta petición? */
@@ -156,10 +162,48 @@ final class Package {
 
 	/** Carpeta y URL de los originales desplegados (de la instalación, una por versión). */
 	public static function base( ?string $version = null ): array {
-		$root = defined( 'WP_CONTENT_DIR' ) ? WP_CONTENT_DIR . '/uploads/' : self::plugin_dir() . '/../../uploads/';
-		$url  = function_exists( 'content_url' ) ? content_url( 'uploads/' ) : '/wp-content/uploads/';
+		$root = self::uploads_root();
 		$name = self::BASE . preg_replace( '/[^0-9a-z.]/i', '', null === $version ? self::version() : $version );
-		return array( 'dir' => $root . $name, 'url' => rtrim( $url, '/' ) . '/' . $name );
+		return array( 'dir' => $root['dir'] . '/' . $name, 'url' => $root['url'] . '/' . $name );
+	}
+
+	/** @var array{dir:string,url:string}|null */
+	private static $uploads = null;
+
+	/**
+	 * La carpeta de subidas de la instalación (la del sitio principal: en una red la copia es una para todos), respetando
+	 * `UPLOADS` y la opción `upload_path` (`wp_upload_dir()`). La URL va por `content_url()` del sitio actual si la carpeta
+	 * está dentro de `wp-content` (cada sitio la pide a su propio dominio, P-4); si no, la de `wp_upload_dir()`.
+	 *
+	 * @return array{dir:string,url:string}
+	 */
+	private static function uploads_root(): array {
+		if ( null !== self::$uploads ) {
+			return self::$uploads;
+		}
+		$dir = defined( 'WP_CONTENT_DIR' ) ? WP_CONTENT_DIR . '/uploads' : self::plugin_dir() . '/../../uploads';
+		$url = function_exists( 'content_url' ) ? rtrim( content_url( 'uploads/' ), '/' ) : '/wp-content/uploads';
+		if ( function_exists( 'wp_upload_dir' ) ) {
+			$switch = function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'is_main_site' ) && ! is_main_site() && function_exists( 'get_main_site_id' );
+			if ( $switch ) {
+				switch_to_blog( get_main_site_id() );
+			}
+			$up = wp_upload_dir( null, false );
+			if ( $switch ) {
+				restore_current_blog();
+			}
+			if ( is_array( $up ) && empty( $up['error'] ) && ! empty( $up['basedir'] ) ) {
+				$dir     = rtrim( str_replace( '\\', '/', (string) $up['basedir'] ), '/' );
+				$content = defined( 'WP_CONTENT_DIR' ) ? rtrim( str_replace( '\\', '/', WP_CONTENT_DIR ), '/' ) . '/' : '';
+				if ( '' !== $content && 0 === strpos( $dir . '/', $content ) && function_exists( 'content_url' ) ) {
+					$url = rtrim( content_url( substr( $dir, strlen( $content ) ) . '/' ), '/' );
+				} elseif ( ! empty( $up['baseurl'] ) ) {
+					$url = rtrim( (string) $up['baseurl'], '/' );
+				}
+			}
+		}
+		self::$uploads = array( 'dir' => $dir, 'url' => $url );
+		return self::$uploads;
 	}
 
 	/**
@@ -191,6 +235,12 @@ final class Package {
 			return;
 		}
 		$done = true;
+		// Al cambiar de versión (del paquete de siempre a éste, o de una versión B a otra) se purgan una vez las cachés de
+		// página conocidas, aunque el despliegue falle: el HTML guardado apunta a `elementor/assets/…` o a
+		// `base-<versión anterior>/`. Después de responder.
+		if ( function_exists( 'get_option' ) && function_exists( 'add_action' ) && self::version() !== (string) get_option( self::PURGED_OPTION, '' ) ) {
+			add_action( 'shutdown', array( __CLASS__, 'purge_once' ), PHP_INT_MAX - 1 );
+		}
 		// Un original pedido por URL mientras no están desplegados (P-1): se sirve y la petición termina aquí.
 		if ( self::stream_request() ) {
 			self::serve( (string) $_GET[ self::STREAM_PARAM ] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput -- archivo público del paquete, lista cerrada.
@@ -1196,6 +1246,11 @@ final class Package {
 			}
 			self::retire_others( $base['dir'] );
 		}
+		// Lista la copia, el cerrojo ya no hace falta: quien llegue después ve `.listo` antes de pedirlo, y quien ya esperaba
+		// lo vuelve a mirar al tomarlo. Se borra con el cerrojo en mano.
+		if ( $ok && is_file( $base['dir'] . '/.listo' ) ) {
+			@unlink( $base['dir'] . '.lock' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		}
 		self::unlock( $lock );
 		return $ok;
 	}
@@ -1334,6 +1389,7 @@ final class Package {
 		if ( is_file( $dir . '/.retirar' ) ) {
 			$gone = $dir . '.borrar-' . self::token();
 			self::rmdir( @rename( $dir, $gone ) ? $gone : $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			@unlink( $dir . '.lock' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- con la carpeta, su cerrojo.
 		}
 		self::unlock( $h );
 		return true;
@@ -1522,6 +1578,15 @@ final class Package {
 		self::retire_others( '', $now );
 		self::purge_caches();
 		return true;
+	}
+
+	/** Una vez por versión y por sitio (boot()): anota la versión y purga las cachés de página conocidas. */
+	public static function purge_once(): void {
+		if ( ! function_exists( 'update_option' ) || self::version() === (string) get_option( self::PURGED_OPTION, '' ) ) {
+			return;
+		}
+		update_option( self::PURGED_OPTION, self::version(), true );
+		self::purge_caches();
 	}
 
 	/** Purga las cachés de página conocidas (LiteSpeed, WP Rocket, W3 Total Cache, WP Super Cache, WP Fastest Cache). */

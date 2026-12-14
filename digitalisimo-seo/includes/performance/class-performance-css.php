@@ -69,8 +69,15 @@ class Digitalisimo_Integrations_Performance_CSS {
 		foreach ( self::builder_asset_paths() as $prefix ) {
 			if ( preg_match( '#' . preg_quote( $prefix, '#' ) . $file . '#i', $path ) ) return true;
 		}
-		return false;
+		return (bool) preg_match( self::ORIGINALS . $file . '#i', $path );
 	}
+
+	/**
+	 * Copias de los originales del constructor que despliega DIGITALÍSIMO Elements con el paquete transformado y la marca
+	 * apagada (docs/MARCA_PROPIA.md, «Versión B»): `uploads/digitalisimo-elements/base-<versión>/`, el núcleo en
+	 * `motor/assets/` y las funciones avanzadas y los módulos en `p/assets/`. Expresión sin cerrar (sigue $file).
+	 */
+	const ORIGINALS = '#/digitalisimo-elements/base-[0-9][0-9a-z.]*/(?:motor|p)/assets/';
 
 	private static function elementor_widget_source( $handle, $href ) {
 		$widget = self::canonical_handle( $handle );

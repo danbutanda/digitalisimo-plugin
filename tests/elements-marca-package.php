@@ -959,6 +959,45 @@ Package::deploy_later();
 Package::after_update( null, array( 'type' => 'plugin', 'action' => 'update', 'plugins' => array( 'digitalisimo-elements/pro-elements.php' ) ) );
 check( Package::fallback() && ! Package::deployed() && array() === glob( $up . '/base-*', GLOB_ONLYDIR ), 'K11 (P-5) desde WP-CLI no se despliega (ni al actualizar); los originales salen por PHP hasta la primera petición web' );
 
+// K17: revisión de la versión B (2026-12-14). -----------------------------------------------------------------------
+// La carpeta de originales respeta wp_upload_dir() (UPLOADS, upload_path); el cerrojo se borra al terminar; las cachés se
+// purgan una vez por versión aunque el despliegue falle; las carpetas viejas se retiran a la semana.
+if ( ! function_exists( 'wp_upload_dir' ) ) {
+	function wp_upload_dir( $time = null, $create = true ) {
+		return $GLOBALS['upload_dir'] ?? array( 'error' => 'sin carpeta' );
+	}
+}
+if ( ! function_exists( 'do_action' ) ) {
+	function do_action( $hook ) {
+		$GLOBALS['actions'][] = $hook;
+	}
+}
+$GLOBALS['upload_dir'] = array( 'basedir' => $tmp . '/medios', 'baseurl' => 'https://medios.ensayo.test/archivos', 'error' => false );
+Package::reset( null, 'off' );
+$b17 = Package::base();
+check( $tmp . '/medios/digitalisimo-elements/base-9.9.9' === $b17['dir'] && 'https://medios.ensayo.test/archivos/digitalisimo-elements/base-9.9.9' === $b17['url'], 'K17 la carpeta de originales es la de wp_upload_dir() (UPLOADS o upload_path fuera de wp-content), con su URL', $b17 );
+$GLOBALS['upload_dir'] = array( 'basedir' => WP_CONTENT_DIR . '/subidas', 'baseurl' => 'https://otro.test/wp-content/subidas', 'error' => false );
+Package::reset( null, 'off' );
+$b17 = Package::base();
+check( WP_CONTENT_DIR . '/subidas/digitalisimo-elements/base-9.9.9' === $b17['dir'] && 'https://ensayo.test/wp-content/subidas/digitalisimo-elements/base-9.9.9' === $b17['url'], 'K17 dentro de wp-content, la URL sale de content_url() del sitio (cada sitio a su dominio)', $b17 );
+$ok17 = Package::deploy();
+check( $ok17 && Package::deployed() && is_file( WP_CONTENT_DIR . '/subidas/digitalisimo-elements/base-9.9.9/.listo' ), 'K17 el despliegue va a esa carpeta', get_option( Package::FAIL_OPTION ) );
+check( ! file_exists( $b17['dir'] . '.lock' ), 'K17 al terminar bien, el cerrojo base-<versión>.lock se borra', glob( dirname( $b17['dir'] ) . '/*' ) );
+Package::remove_all();
+unset( $GLOBALS['upload_dir'] );
+Package::reset( null, 'off' );
+check( Package::RETIRE_AFTER >= 7 * 86400, 'K17 las carpetas de versiones anteriores se retiran a la semana (cachés que no se purgan solas)' );
+$GLOBALS['actions'] = array();
+$GLOBALS['options'][ 'digitalisimo_elements_marca_purga' ] = '9.9.8';
+$GLOBALS['options'][ Package::FAIL_OPTION ] = array( 'version' => '9.9.9', 'fails' => 3, 'at' => time(), 'error' => 'disco lleno' );
+if ( method_exists( Package::class, 'purge_once' ) ) {
+	Package::purge_once();
+	Package::purge_once();
+}
+check( array( 'litespeed_purge_all' ) === ( $GLOBALS['actions'] ?? array() ) && '9.9.9' === ( $GLOBALS['options']['digitalisimo_elements_marca_purga'] ?? '' ), 'K17 al cambiar de versión se purgan las cachés una sola vez, aunque el despliegue haya fallado', $GLOBALS['actions'] ?? array() );
+delete_option( Package::FAIL_OPTION );
+check( 1 === preg_match( "/add_action\(\s*'shutdown',\s*array\(\s*__CLASS__,\s*'purge_once'\s*\)/", (string) file_get_contents( $repo . '/digitalisimo-elements/modules/digitalisimo-marca/class-package.php' ) ), 'K17 el paquete transformado programa la purga al responder cuando cambia la versión' );
+
 // K16 (fase 3): validada la capa del editor, en la versión B la marca se enciende sólo con la constante de wp-config.php
 // en 'on' (sitio por sitio); la opción guardada sola sigue sin encenderla.
 unset( $GLOBALS['filters']['digitalisimo_elements_marca_editor_ready'] );

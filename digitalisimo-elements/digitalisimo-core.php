@@ -24,7 +24,9 @@ final class Digitalisimo_Elements_Core {
 	public static function dir() {
 		static $dir = null;
 		if ( null === $dir ) {
-			$dir = is_readable( __DIR__ . '/motor/elementor.php' ) ? __DIR__ . '/motor/' : __DIR__ . '/elementor/';
+			self::stale_bridge( __DIR__ );
+			// La carpeta real: un enlace `motor` puesto por bridge_moved_core() al volver al paquete de siempre no cuenta.
+			$dir = is_readable( __DIR__ . '/motor/elementor.php' ) && ! is_link( __DIR__ . '/motor' ) ? __DIR__ . '/motor/' : __DIR__ . '/elementor/';
 		}
 		return $dir;
 	}
@@ -145,6 +147,7 @@ final class Digitalisimo_Elements_Core {
 		// Al instalar un paquete encima (actualizar, subir un ZIP) la carpeta del núcleo puede cambiar a mitad de la
 		// petición: guard_moved_core().
 		add_filter( 'upgrader_pre_install', array( __CLASS__, 'guard_moved_core' ), 1 );
+		add_filter( 'upgrader_post_install', array( __CLASS__, 'guard_moved_core' ), 1 );
 		add_action( 'upgrader_process_complete', array( __CLASS__, 'guard_moved_core' ), 1 );
 	}
 
@@ -159,16 +162,82 @@ final class Digitalisimo_Elements_Core {
 	 * lo registran. El arreglo vale desde la versión que lo trae: la actualización la ejecuta el código de la versión
 	 * instalada, así que esta versión tiene que publicarse con el paquete de siempre antes de la primera con la versión B.
 	 *
-	 * @param mixed $value Lo que pasa por el filtro `upgrader_pre_install` (sale igual).
+	 * El cargador sólo alcanza a las clases `Elementor\…`. El núcleo también incluye archivos por su ruta
+	 * (`require ELEMENTOR_PATH . 'includes/base/widget-base.php'` al preparar los widgets, los elementos o las pieles, la
+	 * librería de miniaturas) y el cargador de Jetpack de `vendor/` hace `require` sin comprobar: para eso, en cuanto el
+	 * paquete nuevo está en su sitio (`upgrader_post_install`), la carpeta anterior vuelve a existir durante el resto de la
+	 * petición como un enlace simbólico a la nueva (bridge_moved_core()), que se quita al terminar (y, si la petición muere
+	 * antes, la próxima: stale_bridge()). Sin enlaces simbólicos (Windows, `symlink` deshabilitada) queda el cargador.
+	 *
+	 * @param mixed $value Lo que pasa por los filtros `upgrader_pre_install` y `upgrader_post_install` (sale igual).
 	 * @return mixed
 	 */
 	public static function guard_moved_core( $value = null ) {
 		static $done = false;
-		if ( ! $done && self::bundled() ) {
+		if ( ! self::bundled() ) {
+			return $value;
+		}
+		if ( ! $done ) {
 			$done = true;
 			spl_autoload_register( array( __CLASS__, 'autoload_moved_core' ) );
 		}
+		self::bridge_moved_core();
 		return $value;
+	}
+
+	/** @var string enlace simbólico puesto por bridge_moved_core() en esta petición ('' si ninguno). */
+	private static $bridge = '';
+
+	/**
+	 * Si la carpeta del núcleo en uso (ELEMENTOR_PATH) ya no está y la otra sí, la pone como enlace simbólico relativo a la
+	 * otra hasta el final de la petición. Devuelve el enlace creado ('' si no hizo falta o no se pudo).
+	 */
+	public static function bridge_moved_core() {
+		if ( '' !== self::$bridge || ! defined( 'ELEMENTOR_PATH' ) || is_readable( ELEMENTOR_PATH . 'elementor.php' ) || ! function_exists( 'symlink' ) ) {
+			return '';
+		}
+		$sibling = self::sibling_core_dir( ELEMENTOR_PATH );
+		$link    = rtrim( (string) ELEMENTOR_PATH, '/\\' );
+		if ( '' === $sibling || ! is_readable( $sibling . 'elementor.php' ) || file_exists( $link ) || is_link( $link ) ) {
+			return '';
+		}
+		if ( ! @symlink( basename( rtrim( $sibling, '/\\' ) ), $link ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+			return '';
+		}
+		clearstatcache();
+		self::$bridge = $link;
+		register_shutdown_function( array( __CLASS__, 'unbridge_moved_core' ) );
+		return $link;
+	}
+
+	/** Al terminar la petición: quita el enlace que puso bridge_moved_core() (sólo si sigue siendo un enlace). */
+	public static function unbridge_moved_core() {
+		if ( '' !== self::$bridge && is_link( self::$bridge ) ) {
+			@unlink( self::$bridge ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		}
+		self::$bridge = '';
+	}
+
+	/**
+	 * Un enlace `elementor` o `motor` que dejó una actualización cortada antes de quitarlo (bridge_moved_core()): si la
+	 * carpeta real del núcleo es la otra y el enlace tiene más de `$age` segundos (uno reciente es de una actualización en
+	 * curso en otra petición), se quita. Lo llama dir() una vez por petición, antes de elegir la carpeta.
+	 *
+	 * @return string[] enlaces quitados
+	 */
+	public static function stale_bridge( $root, $age = 600 ) {
+		$gone = array();
+		foreach ( array( 'elementor' => 'motor', 'motor' => 'elementor' ) as $name => $other ) {
+			$link = $root . '/' . $name;
+			if ( ! is_link( $link ) || ! is_dir( $root . '/' . $other ) || is_link( $root . '/' . $other ) ) {
+				continue;
+			}
+			$stat = @lstat( $link ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			if ( is_array( $stat ) && time() - (int) $stat['mtime'] >= $age && @unlink( $link ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				$gone[] = $name;
+			}
+		}
+		return $gone;
 	}
 
 	/** La otra carpeta del núcleo incluido en disco (`…/digitalisimo-elements/motor/` ↔ `…/elementor/`); '' si no aplica. */

@@ -5,7 +5,7 @@
  * - el interruptor: `digitalisimo_elements_marca` (cada sitio) y `digitalisimo_elements_marca_network` (la red);
  * - la cuenta de uso del MCP viejo: `digitalisimo_elements_mcp_legacy`;
  * - el transitorio de complementos de terceros: `digitalisimo_elements_marca_addons`;
- * - del paquete transformado, el registro de despliegues fallidos (`digitalisimo_elements_marca_despliegue`) y su tarea
+ * - del paquete transformado, el registro de despliegues fallidos (`digitalisimo_elements_marca_despliegue`), la versión de la última purga de cachés (`digitalisimo_elements_marca_purga`) y su tarea
  *   de limpieza programada (`digitalisimo_elements_marca_limpiar`);
  * - la tarea diaria que borra las instantáneas vencidas del enlace de vista previa del MCP
  *   (`digitalisimo_elements_preview_limpiar`);
@@ -18,7 +18,7 @@ defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
 /** Lo de la marca propia en el sitio en curso. */
 function digitalisimo_elements_marca_uninstall_site() {
-	foreach ( array( 'digitalisimo_elements_marca', 'digitalisimo_elements_mcp_legacy', 'digitalisimo_elements_marca_despliegue' ) as $option ) {
+	foreach ( array( 'digitalisimo_elements_marca', 'digitalisimo_elements_mcp_legacy', 'digitalisimo_elements_marca_despliegue', 'digitalisimo_elements_marca_purga' ) as $option ) {
 		delete_option( $option );
 	}
 	delete_transient( 'digitalisimo_elements_marca_addons' );
@@ -28,7 +28,22 @@ function digitalisimo_elements_marca_uninstall_site() {
 
 /** Las carpetas `base-*` de los originales desplegados, sus temporales y sus cerrojos (de la instalación). */
 function digitalisimo_elements_marca_uninstall_files() {
-	$up = ( defined( 'WP_CONTENT_DIR' ) ? WP_CONTENT_DIR : ABSPATH . 'wp-content' ) . '/uploads/digitalisimo-elements';
+	$up = ( defined( 'WP_CONTENT_DIR' ) ? WP_CONTENT_DIR : ABSPATH . 'wp-content' ) . '/uploads';
+	// La carpeta de subidas de la instalación (la del sitio principal), con UPLOADS y upload_path, como Package::base().
+	if ( function_exists( 'wp_upload_dir' ) ) {
+		$switch = is_multisite() && ! is_main_site();
+		if ( $switch ) {
+			switch_to_blog( get_main_site_id() );
+		}
+		$dirs = wp_upload_dir( null, false );
+		if ( $switch ) {
+			restore_current_blog();
+		}
+		if ( empty( $dirs['error'] ) && ! empty( $dirs['basedir'] ) ) {
+			$up = rtrim( (string) $dirs['basedir'], '/\\' );
+		}
+	}
+	$up .= '/digitalisimo-elements';
 	foreach ( (array) glob( $up . '/base-[0-9]*' ) as $path ) {
 		$path = (string) $path;
 		if ( is_link( $path ) ) {
