@@ -11,6 +11,7 @@
  * - plantillas (termina con `die`): la acción en lote «Exportar» de Plantillas con la marca en vigor; la descarga se
  *   guarda en plantillas.zip;
  * - importar-plantillas: con la marca apagada, ese ZIP entra como «Importar plantillas» de la biblioteca.
+ * - sesion: cookie y nonce `bulk-posts` para los pasos de edit.php (brand-exports/edit-php.php).
  */
 require '/wordpress/wp-load.php';
 require_once ABSPATH . 'wp-admin/includes/plugin.php';
@@ -75,6 +76,21 @@ try {
 		}
 		$cli = \Digitalisimo\Elements\Import\Kits\Session::export_file( $dir . '/kit-cli.zip', array( 'title' => 'Kit de prueba' ) );
 		$log( ( is_file( $dir . '/kit-cli.zip' ) ? 'OK' : 'FALLA' ) . ' kit de WP-CLI: ' . ( is_file( $dir . '/kit-cli.zip' ) ? filesize( $dir . '/kit-cli.zip' ) . ' bytes' : wp_json_encode( $cli ) ) );
+	}
+
+	if ( 'sesion' === $step ) {
+		// Una sesión de verdad para edit.php (cookie y nonce `bulk-posts` de esa sesión), sólo en este Playground.
+		$ids     = json_decode( (string) file_get_contents( $dir . '/ids.json' ), true );
+		$expires = time() + DAY_IN_SECONDS;
+		$token   = WP_Session_Tokens::get_instance( 1 )->create( $expires );
+		$cookies = array(
+			AUTH_COOKIE      => wp_generate_auth_cookie( 1, $expires, 'auth', $token ),
+			LOGGED_IN_COOKIE => wp_generate_auth_cookie( 1, $expires, 'logged_in', $token ),
+		);
+		$_COOKIE[ LOGGED_IN_COOKIE ] = $cookies[ LOGGED_IN_COOKIE ];
+		file_put_contents( $dir . '/sesion.json', wp_json_encode( array( 'cookies' => $cookies, 'nonce' => wp_create_nonce( 'bulk-posts' ), 'template' => (int) $ids['template'], 'bulk_action' => 'elementor_export_multiple_templates' ) ) );
+		update_option( 'digitalisimo_elements_marca', array( 'mode' => 'on', 'force' => true ) );
+		$log( 'OK sesión para edit.php' );
 	}
 
 	if ( 'plantillas' === $step ) {

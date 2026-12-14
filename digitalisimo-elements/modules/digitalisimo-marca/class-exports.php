@@ -230,12 +230,11 @@ final class Exports {
 			},
 			$xml
 		);
-		$xml = (string) preg_replace_callback(
-			'#(<wp:meta_key><!\[CDATA\[)_elementor_([a-z0-9_]+)#',
-			static function ( $m ) {
-				return Map::engine_meta( $m[2] ) ? $m[1] . Map::META_OUT . $m[2] : $m[0];
-			},
-			$xml
+		$xml = self::wxr_meta_keys(
+			$xml,
+			static function ( string $key ): string {
+				return 0 === strpos( $key, '_elementor_' ) && Map::engine_meta( substr( $key, 11 ) ) ? Map::META_OUT . substr( $key, 11 ) : $key;
+			}
 		);
 		return (string) preg_replace_callback(
 			'#(<wp:meta_key><!\[CDATA\[_wp_page_template\]\]></wp:meta_key>\s*<wp:meta_value><!\[CDATA\[)(elementor_[a-z_]+)#',
@@ -244,6 +243,46 @@ final class Exports {
 			},
 			$xml
 		);
+	}
+
+	/**
+	 * Cambia el nombre de las metas de cada entrada (`<item>`) del WXR con `$rename`, salvo si esa entrada ya tiene una
+	 * meta con el nombre de destino: una meta ajena `_dg_css` junto a `_elementor_css` no se vuelve dos `_dg_css` (ni,
+	 * al volver, dos `_elementor_css`). Ésa se queda con el nombre del motor; la ajena, igual.
+	 *
+	 * @param callable $rename `string $key → string $key`.
+	 */
+	public static function wxr_meta_keys( string $xml, callable $rename ): string {
+		$pattern = '#(<wp:meta_key><!\[CDATA\[)([^\]]*)(\]\]>)#';
+		$one     = static function ( string $block ) use ( $pattern, $rename ): string {
+			if ( ! preg_match_all( $pattern, $block, $all ) ) {
+				return $block;
+			}
+			$have = array_fill_keys( $all[2], true );
+			$out  = preg_replace_callback(
+				$pattern,
+				static function ( $m ) use ( $rename, $have ) {
+					$to = (string) $rename( $m[2] );
+					return $to !== $m[2] && ! isset( $have[ $to ] ) ? $m[1] . $to . $m[3] : $m[0];
+				},
+				$block
+			);
+			return is_string( $out ) ? $out : $block;
+		};
+		// Entrada por entrada con strpos (una expresión sobre `<item>…</item>` con mucho contenido puede agotar el límite
+		// de PCRE y devolver null).
+		$out = '';
+		$pos = 0;
+		while ( false !== ( $start = strpos( $xml, '<item>', $pos ) ) ) {
+			$end = strpos( $xml, '</item>', $start );
+			if ( false === $end ) {
+				break;
+			}
+			$end += 7;
+			$out .= substr( $xml, $pos, $start - $pos ) . $one( substr( $xml, $start, $end - $start ) );
+			$pos  = $end;
+		}
+		return 0 === $pos ? $one( $xml ) : $out . substr( $xml, $pos );
 	}
 
 	/**
@@ -305,12 +344,22 @@ final class Exports {
 			if ( empty( $post[ $list ] ) || ! is_array( $post[ $list ] ) ) {
 				continue;
 			}
+			// Una meta ajena `_dg_css` junto a la del motor (`_elementor_css`) no se vuelve otra `_elementor_css`.
+			$keys = array();
+			foreach ( $post[ $list ] as $item ) {
+				if ( isset( $item['key'] ) && is_string( $item['key'] ) ) {
+					$keys[ $item['key'] ] = true;
+				}
+			}
 			foreach ( $post[ $list ] as $i => $item ) {
 				if ( isset( $item['domain'] ) && is_string( $item['domain'] ) ) {
 					$post[ $list ][ $i ]['domain'] = Map::in( $item['domain'] );
 				}
 				if ( isset( $item['key'] ) && is_string( $item['key'] ) ) {
-					$post[ $list ][ $i ]['key'] = Map::in( $item['key'] );
+					$to = Map::in( $item['key'] );
+					if ( $to !== $item['key'] && ! isset( $keys[ $to ] ) ) {
+						$post[ $list ][ $i ]['key'] = $to;
+					}
 					if ( '_wp_page_template' === $post[ $list ][ $i ]['key'] && isset( $item['value'] ) ) {
 						$post[ $list ][ $i ]['value'] = self::template_in( $item['value'] );
 					}

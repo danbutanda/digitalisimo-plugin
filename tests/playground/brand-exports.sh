@@ -17,10 +17,10 @@ trap 'rm -rf "$OUT/src"; playground_cleanup' EXIT
 CLI="${PLAYGROUND_CLI:-npx --yes @wp-playground/cli@3.1.56}"
 cp -a "${ELEMENTS_DIR:-$ROOT/digitalisimo-elements}" "$OUT/src/digitalisimo-elements"
 rm -rf "$OUT/src/digitalisimo-elements/bdthemes-element-pack"
-cp "$ROOT/tests/playground/brand-exports/probe.php" "$OUT/probe/"
-step() { printf '{"step":"runPHP","code":"<?php $GLOBALS[\\"digi_step\\"] = \\"%s\\"; require \\"/digi-probe/probe.php\\";"}' "$1"; }
+cp "$ROOT/tests/playground/brand-exports/probe.php" "$ROOT/tests/playground/brand-exports/edit-php.php" "$OUT/probe/"
+step() { printf '{"step":"runPHP","code":"<?php $GLOBALS[\\"digi_step\\"] = \\"%s\\"; require \\"/digi-probe/%s\\";"}' "$1" "${2:-probe.php}"; }
 cat > "$OUT/blueprint.json" <<JSON
-{"preferredVersions":{"php":"${PHP:-8.2}","wp":"latest"},"steps":[{"step":"defineWpConfigConsts","method":"rewrite-wp-config","consts":{"WP_ENVIRONMENT_TYPE":"local"}},$(step preparar),$(step kits),$(step importar),$(step plantillas),$(step importar-plantillas)]}
+{"preferredVersions":{"php":"${PHP:-8.2}","wp":"latest"},"steps":[{"step":"defineWpConfigConsts","method":"rewrite-wp-config","consts":{"WP_ENVIRONMENT_TYPE":"local"}},$(step preparar),$(step kits),$(step sesion),$(step edit-lista edit-php.php),$(step edit-lote edit-php.php),$(step importar),$(step plantillas),$(step importar-plantillas)]}
 JSON
 $CLI run-blueprint --site-url=http://playground.test --blueprint="$OUT/blueprint.json" \
   --mount="$OUT/src/digitalisimo-elements:/wordpress/wp-content/plugins/digitalisimo-elements" \
@@ -29,7 +29,16 @@ cat "$OUT/probe/result.txt" 2>/dev/null || true
 status=0
 grep -qE '^FALLA' "$OUT/probe/result.txt" 2>/dev/null && status=1
 grep -qE 'Fatal error|Uncaught' "$OUT/playground.log" && { grep -E 'Fatal error|Uncaught' "$OUT/playground.log" | head -5; status=1; }
-for zip in kit-app kit-cli plantillas; do
+# La pantalla de Plantillas con la capa del escritorio: el desplegable de acciones en lote conserva el valor que atiende
+# el servidor (la capa sólo renombra `<input name="action">`).
+if grep -q 'value="elementor_export_multiple_templates"' "$OUT/probe/lista.html" 2>/dev/null; then
+  echo 'OK edit.php: el desplegable «Exportar» llega con elementor_export_multiple_templates'
+else
+  echo "FALLA edit.php: el desplegable no trae elementor_export_multiple_templates ($(grep -o 'value="[a-z_]*export[a-z_]*"' "$OUT/probe/lista.html" 2>/dev/null | sort -u | tr '\n' ' '))"; status=1
+fi
+grep -q 'name="_wpnonce"' "$OUT/probe/lista.html" 2>/dev/null || { echo 'FALLA edit.php: la pantalla no trae el nonce de la tabla'; status=1; }
+rm -f "$OUT/probe/sesion.json"
+for zip in kit-app kit-cli plantillas plantillas-edit; do
   f="$OUT/probe/$zip.zip"
   [ -s "$f" ] || { echo "FALLA no hay $zip.zip"; status=1; continue; }
   python3 -I - "$f" <<'PY' || status=1

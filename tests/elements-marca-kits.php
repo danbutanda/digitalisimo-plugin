@@ -276,6 +276,63 @@ namespace {
 	check( $read( $file ) === $out && isset( $branded['manifest']['digitalisimo_version'] ), 'K4 con la marca en vigor, la App baja el mismo kit que WP-CLI y ve el manifiesto propio' );
 	Kit_Names::set_active( null );
 
+	// K5 (revisión): una meta ajena `_dg_css` junto a `_elementor_css` en la misma entrada no choca, ni al salir ni al
+	// volver; el contenido del cliente (nombre y slug de un término, títulos, partes propias) no se renombra.
+	$h_wxr = "<rss><channel><item>\n<title><![CDATA[Entrada]]></title>\n<wp:post_type><![CDATA[post]]></wp:post_type>\n"
+		. "<wp:postmeta>\n<wp:meta_key><![CDATA[_dg_css]]></wp:meta_key>\n<wp:meta_value><![CDATA[ajeno]]></wp:meta_value>\n</wp:postmeta>\n"
+		. "<wp:postmeta>\n<wp:meta_key><![CDATA[_elementor_css]]></wp:meta_key>\n<wp:meta_value><![CDATA[motor]]></wp:meta_value>\n</wp:postmeta>\n"
+		. "</item>\n<item>\n<wp:post_type><![CDATA[page]]></wp:post_type>\n"
+		. "<wp:postmeta>\n<wp:meta_key><![CDATA[_elementor_css]]></wp:meta_key>\n<wp:meta_value><![CDATA[sola]]></wp:meta_value>\n</wp:postmeta>\n"
+		. "</item></channel></rss>";
+	$metas = function ( string $xml ) {
+		preg_match_all( '#<wp:meta_key><!\[CDATA\[([^\]]*)\]\]></wp:meta_key>\s*<wp:meta_value><!\[CDATA\[([^\]]*)#', $xml, $m, PREG_SET_ORDER );
+		return array_map( static function ( $x ) { return $x[1] . '=' . $x[2]; }, $m );
+	};
+	$h_out = Exports::wxr( $h_wxr );
+	check( array( '_dg_css=ajeno', '_elementor_css=motor', '_dg_css=sola' ) === $metas( $h_out ), 'K5 al salir, la meta del motor junto a una ajena con el nombre propio se queda como está (la otra entrada sí se renombra)', $metas( $h_out ) );
+	check( array( '_dg_css=ajeno', '_elementor_css=motor', '_elementor_css=sola' ) === $metas( Kit_Names::wxr_in( $h_out ) ), 'K5 al volver, la meta ajena no se vuelve otra _elementor_css', $metas( Kit_Names::wxr_in( $h_out ) ) );
+	$both = "<rss><channel><item>\n<wp:postmeta>\n<wp:meta_key><![CDATA[_dg_css]]></wp:meta_key>\n<wp:meta_value><![CDATA[a]]></wp:meta_value>\n</wp:postmeta>\n<wp:postmeta>\n<wp:meta_key><![CDATA[_elementor_css]]></wp:meta_key>\n<wp:meta_value><![CDATA[b]]></wp:meta_value>\n</wp:postmeta>\n</item></channel></rss>";
+	check( array( '_dg_css=a', '_elementor_css=b' ) === $metas( Kit_Names::wxr_in( $both ) ), 'K5 un WXR propio con las dos metas en una entrada no pierde ninguna al entrar', $metas( Kit_Names::wxr_in( $both ) ) );
+	$imp = Exports::wxr_import(
+		array(
+			'post_type' => 'digitalisimo_library',
+			'postmeta'  => array( array( 'key' => '_dg_css', 'value' => 'ajeno' ), array( 'key' => '_elementor_css', 'value' => 'motor' ), array( 'key' => '_dg_data', 'value' => '[]' ) ),
+		)
+	);
+	check( array( '_dg_css', '_elementor_css', '_elementor_data' ) === array_column( $imp['postmeta'] ?? array(), 'key' ), 'K5 el importador de WordPress (wxr_import): la ajena _dg_css junto a _elementor_css entra igual; _dg_data sola pasa al motor', $imp['postmeta'] ?? null );
+
+	$h_kit = array(
+		'manifest.json'            => array( 'name' => 'k', 'title' => 'elementor_library', 'version' => '3.0', 'elementor_version' => '4.3.5', 'wp-content' => array( 'post' => array( 1 ) ), 'taxonomies' => array( 'post' => array( array( 'name' => 'category', 'label' => 'elementor_library_category' ) ), 'elementor_library' => array( array( 'name' => 'elementor_library_category', 'label' => 'Categorías' ) ) ), 'content' => array( 'post' => array( '1' => array( 'title' => 'elementor_canvas', 'terms' => array( array( 'taxonomy' => 'category', 'slug' => 'elementor_library' ), array( 'taxonomy' => 'elementor_library_category', 'slug' => 'landing' ) ) ) ) ) ),
+		'site-settings.json'       => array( 'settings' => array( 'template' => 'elementor_canvas', 'site_name' => 'elementor_library' ), 'theme' => array( 'slug' => 'elementor_library' ) ),
+		'taxonomies/category.json' => array( array( 'term_id' => 3, 'name' => 'elementor_canvas', 'slug' => 'elementor_library', 'taxonomy' => 'category', 'description' => 'elementor_library_category' ) ),
+		'taxonomies/elementor_library_category.json' => array( array( 'term_id' => 4, 'name' => 'elementor_library', 'slug' => 'elementor_library', 'taxonomy' => 'elementor_library_category' ) ),
+		'digitalisimo/parte.json'  => array( 'elementor_library' => array( 'tipo' => 'elementor_library' ) ),
+		'wp-content/post/post.xml' => $h_wxr,
+	);
+	$h_src = $zip( $h_kit );
+	Kit_Names::set_active( true );
+	Kit_Names::zip_out( $h_src );
+	$h = $read( $h_src );
+	Kit_Names::set_active( false );
+	$hj = function ( string $p ) use ( $h ) {
+		return json_decode( $h[ $p ] ?? 'null', true );
+	};
+	check( array( array( 'term_id' => 3, 'name' => 'elementor_canvas', 'slug' => 'elementor_library', 'taxonomy' => 'category', 'description' => 'elementor_library_category' ) ) === $hj( 'taxonomies/category.json' ), 'K5 el nombre, el slug y la descripción de un término (del cliente) no cambian', $hj( 'taxonomies/category.json' ) );
+	check( array( array( 'term_id' => 4, 'name' => 'elementor_library', 'slug' => 'elementor_library', 'taxonomy' => 'digitalisimo_library_category' ) ) === $hj( 'taxonomies/digitalisimo_library_category.json' ), 'K5 de un término del motor sólo cambia su taxonomía (y la ruta)', $hj( 'taxonomies/digitalisimo_library_category.json' ) );
+	$hm = $hj( 'manifest.json' );
+	check( 'elementor_library' === ( $hm['title'] ?? '' ) && 'elementor_canvas' === ( $hm['content']['post']['1']['title'] ?? '' ) && 'elementor_library' === ( $hm['content']['post']['1']['terms'][0]['slug'] ?? '' ) && 'elementor_library_category' === ( $hm['taxonomies']['post'][0]['label'] ?? '' ), 'K5 manifiesto: títulos, etiquetas y slugs del cliente igual', $hm );
+	check( 'digitalisimo_library_category' === ( $hm['content']['post']['1']['terms'][1]['taxonomy'] ?? '' ) && 'digitalisimo_library_category' === ( $hm['taxonomies']['digitalisimo_library'][0]['name'] ?? '' ) && isset( $hm['digitalisimo_version'] ), 'K5 manifiesto: lo estructural con nombre propio', $hm );
+	$hs = $hj( 'site-settings.json' );
+	check( 'digitalisimo_canvas' === ( $hs['settings']['template'] ?? '' ) && 'elementor_library' === ( $hs['settings']['site_name'] ?? '' ) && 'elementor_library' === ( $hs['theme']['slug'] ?? '' ), 'K5 site-settings: sólo la plantilla de página', $hs );
+	check( $h_kit['digitalisimo/parte.json'] === $hj( 'digitalisimo/parte.json' ), 'K5 una parte propia de digitalisimo/ sale como está', $hj( 'digitalisimo/parte.json' ) );
+	try {
+		list( $h_back ) = $clean( $h_src );
+		list( $h_plain ) = $clean( $zip( $h_kit ) );
+		check( $h_plain === $h_back, 'K5 ida y vuelta: el kit limpio es el mismo que sin la marca (las dos metas y los términos del cliente intactos)', array_keys( array_diff_assoc( $h_plain, $h_back ) ) );
+	} catch ( \Throwable $e ) {
+		check( false, 'K5 el kit con choque de metas no pasó el guardián o el normalizador', $e->getMessage() );
+	}
+
 	array_map( 'unlink', glob( $dir . '/*' ) );
 	rmdir( $dir );
 	echo "\n$GLOBALS[fails] fallos de $GLOBALS[checks] comprobaciones\n";

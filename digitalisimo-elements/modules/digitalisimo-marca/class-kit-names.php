@@ -7,15 +7,17 @@ defined( 'ABSPATH' ) || exit;
  * Kits exportados con la marca propia en vigor (docs/MARCA_PROPIA.md, «Exportaciones»): el ZIP que el cliente descarga
  * lleva los nombres propios y al importar se aceptan los dos, con la misma regla N-2 que el WXR.
  *
- * Sólo cambian **identificadores exactos** del motor, nunca el contenido del cliente:
- * - la clave `elementor_version` del manifiesto → `digitalisimo_version` (la marca de un kit exportado así);
- * - tipos y taxonomías registrados del motor (`elementor_library`…) → `digitalisimo_*`, como clave, como valor o como
- *   tramo de la ruta de una entrada;
- * - metas del motor (`Map::METAS`) `_elementor_<x>` → `_dg_<x>`;
- * - plantillas de página `elementor_canvas`… → `digitalisimo_canvas`…;
- * - los WXR de `wp-content/` pasan por `Exports::wxr()`.
- * En los documentos (`templates/*.json`, `content/<tipo>/*.json`) sólo se tocan `settings`/`page_settings` (valores) y
- * las claves de `metadata`; `content` (los elementos), títulos y textos salen como están.
+ * Sólo cambian **identificadores exactos** del motor en lugares estructurales, nunca el contenido del cliente:
+ * - manifiesto: la clave `elementor_version` → `digitalisimo_version` (la marca de un kit exportado así), los tipos
+ *   (claves de `content`, `wp-content` y `taxonomies`), las taxonomías que lista cada tipo y la `taxonomy` de cada
+ *   término de `content`;
+ * - `site-settings.json`: la plantilla de página de `settings` (`elementor_canvas`… → `digitalisimo_canvas`…);
+ * - `taxonomies/<taxonomía>.json`: el tramo de la ruta y la `taxonomy` de cada término (nombre, slug y descripción, no);
+ * - documentos (`templates/*.json`, `content/<tipo>/*.json`): valores de `settings`/`page_settings` (plantilla de página)
+ *   y claves de `metadata` (`_elementor_<x>` → `_dg_<x>` sólo las del motor, `Map::METAS`); los elementos, igual;
+ * - `digitalisimo/urls.json`: la clave `<tipo>:<id>` y la variable de consulta del tipo;
+ * - los WXR de `wp-content/` pasan por `Exports::wxr()` (una meta ajena `_dg_<x>` junto a `_elementor_<x>` no choca).
+ * Las demás partes (`digitalisimo/…`, archivos de otros complementos) salen como están.
  *
  * Al entrar (`Normalizer::run()` del importador de kits, antes de leer el manifiesto) la vuelta sólo se aplica si el kit
  * trae `digitalisimo_version` o con la marca en vigor (N-2): con todo apagado, un kit cualquiera entra como siempre y una
@@ -24,11 +26,6 @@ defined( 'ABSPATH' ) || exit;
 final class Kit_Names {
 	const VERSION_KEY = 'elementor_version';
 	const VERSION_OUT = 'digitalisimo_version';
-
-	/** Claves cuyo valor es texto del cliente o una dirección: nunca se miran. */
-	const TEXT = array( 'title', 'excerpt', 'description', 'author', 'site', 'url', 'thumbnail', 'post_title', 'post_excerpt', 'post_content', 'label', 'caption', 'alt', 'elements' );
-
-	const MAX_DEPTH = 256;
 
 	/** @var bool|null para pruebas: ¿la marca en vigor? (null: `Toggle::active()`) */
 	private static $active = null;
@@ -143,14 +140,89 @@ final class Kit_Names {
 				true
 			);
 		}
+		$type = static function ( $id ) use ( $out ) {
+			if ( ! is_string( $id ) ) {
+				return $id;
+			}
+			$types = Map::types();
+			if ( $out ) {
+				return $types[ $id ] ?? $id;
+			}
+			$back = array_search( $id, $types, true );
+			return is_string( $back ) ? $back : $id;
+		};
 		if ( 'manifest.json' === $path ) {
+			// Sólo lo estructural: la marca de versión, los tipos (claves de `content`, `wp-content` y `taxonomies`), las
+			// taxonomías que lista cada tipo y la de cada término de `content`. Títulos, textos y lo demás, igual.
 			$from = $out ? self::VERSION_KEY : self::VERSION_OUT;
 			$to   = $out ? self::VERSION_OUT : self::VERSION_KEY;
 			if ( self::has( $data, $from ) && ! self::has( $data, $to ) ) {
 				$data = self::rename( $data, $from, $to );
 			}
+			foreach ( array( 'content', 'wp-content', 'taxonomies' ) as $key ) {
+				$list = self::get( $data, $key );
+				if ( is_array( $list ) || is_object( $list ) ) {
+					$data = self::set( $data, $key, self::map( $list, $type, true, false ) );
+				}
+			}
+			$taxonomies = self::get( $data, 'taxonomies' );
+			if ( is_array( $taxonomies ) || is_object( $taxonomies ) ) {
+				foreach ( ( is_object( $taxonomies ) ? get_object_vars( $taxonomies ) : $taxonomies ) as $post_type => $names ) {
+					$taxonomies = self::set( $taxonomies, (string) $post_type, self::each( $names, static function ( $tax ) use ( $type ) {
+						return is_string( $tax ) ? $type( $tax ) : self::field( $tax, 'name', $type );
+					} ) );
+				}
+				$data = self::set( $data, 'taxonomies', $taxonomies );
+			}
+			$content = self::get( $data, 'content' );
+			if ( is_array( $content ) || is_object( $content ) ) {
+				foreach ( ( is_object( $content ) ? get_object_vars( $content ) : $content ) as $post_type => $items ) {
+					$content = self::set( $content, (string) $post_type, self::each( $items, static function ( $item ) use ( $type ) {
+						$terms = self::get( $item, 'terms' );
+						return is_array( $terms ) || is_object( $terms ) ? self::set( $item, 'terms', self::each( $terms, static function ( $term ) use ( $type ) {
+							return self::field( $term, 'taxonomy', $type );
+						} ) ) : $item;
+					} ) );
+				}
+				$data = self::set( $data, 'content', $content );
+			}
+			return $data;
 		}
-		return self::walk( $data, $fn, 0 );
+		if ( 'site-settings.json' === $path ) {
+			// La plantilla de página (`template`, `default_page_template`); el resto de los ajustes, igual.
+			$settings = self::get( $data, 'settings' );
+			if ( is_array( $settings ) || is_object( $settings ) ) {
+				$data = self::set( $data, 'settings', self::map( $settings, $out ? array( Exports::class, 'template_out' ) : array( Exports::class, 'template_in' ), false, true ) );
+			}
+			return $data;
+		}
+		if ( preg_match( '#^taxonomies/[^/]+\.json$#', $path ) ) {
+			// Cada término: sólo su `taxonomy`; nombre, slug y descripción son del cliente.
+			return self::each( $data, static function ( $term ) use ( $type ) {
+				return self::field( $term, 'taxonomy', $type );
+			} );
+		}
+		// Lo demás (partes propias de `digitalisimo/`, archivos de otros complementos): contenido del cliente, igual.
+		return $data;
+	}
+
+	/** Cada elemento de una lista (arreglo u objeto) con `$fn`; lo que no es lista, igual. */
+	private static function each( $list, callable $fn ) {
+		if ( ! is_array( $list ) && ! is_object( $list ) ) {
+			return $list;
+		}
+		foreach ( ( is_object( $list ) ? get_object_vars( $list ) : $list ) as $key => $item ) {
+			$list = self::set( $list, (string) $key, $fn( $item ) );
+		}
+		return $list;
+	}
+
+	/** El campo `$key` de un arreglo u objeto pasado por `$fn`, si es texto. */
+	private static function field( $item, string $key, callable $fn ) {
+		if ( ( is_array( $item ) || is_object( $item ) ) && is_string( self::get( $item, $key ) ) ) {
+			return self::set( $item, $key, $fn( self::get( $item, $key ) ) );
+		}
+		return $item;
 	}
 
 	/**
@@ -171,35 +243,6 @@ final class Kit_Names {
 		);
 	}
 
-	/** Recorre claves y valores (sin los textos de `TEXT`). */
-	private static function walk( $value, callable $fn, int $depth ) {
-		if ( $depth > self::MAX_DEPTH ) {
-			return $value;
-		}
-		if ( is_string( $value ) ) {
-			return $fn( $value );
-		}
-		if ( ! is_array( $value ) && ! is_object( $value ) ) {
-			return $value;
-		}
-		$list = is_array( $value ) && array_keys( $value ) === range( 0, count( $value ) - 1 );
-		$out  = is_object( $value ) ? new \stdClass() : array();
-		foreach ( (is_object( $value ) ? get_object_vars( $value ) : $value) as $key => $item ) {
-			$new_key = is_string( $key ) && ! $list ? $fn( $key ) : $key;
-			if ( $new_key !== $key && self::has( $value, $new_key ) ) {
-				$new_key = $key; // Nunca pisa una clave que ya trae el archivo.
-			}
-			$item = is_string( $key ) && in_array( $key, self::TEXT, true ) ? $item : self::walk( $item, $fn, $depth + 1 );
-			if ( is_object( $out ) ) {
-				$out->{$new_key} = $item;
-			} else {
-				$out[ $new_key ] = $item;
-			}
-		}
-		return $out;
-	}
-
-	/** Un nivel: valores (`$values`) o claves (`$keys`). */
 	private static function map( $value, callable $fn, bool $keys, bool $values ) {
 		$out = is_object( $value ) ? new \stdClass() : array();
 		foreach ( (is_object( $value ) ? get_object_vars( $value ) : $value) as $key => $item ) {
@@ -416,12 +459,12 @@ final class Kit_Names {
 			},
 			$xml
 		);
-		$xml = (string) preg_replace_callback(
-			'#(<wp:meta_key><!\[CDATA\[)' . preg_quote( Map::META_OUT, '#' ) . '([a-z0-9_]+)#',
-			static function ( $m ) {
-				return Map::engine_meta( $m[2] ) ? $m[1] . '_elementor_' . $m[2] : $m[0];
-			},
-			$xml
+		$xml = Exports::wxr_meta_keys(
+			$xml,
+			static function ( string $key ): string {
+				$name = substr( $key, strlen( Map::META_OUT ) );
+				return 0 === strpos( $key, Map::META_OUT ) && Map::engine_meta( $name ) ? '_elementor_' . $name : $key;
+			}
 		);
 		return (string) preg_replace_callback(
 			'#(<wp:meta_key><!\[CDATA\[_wp_page_template\]\]></wp:meta_key>\s*<wp:meta_value><!\[CDATA\[)(digitalisimo_[a-z_]+)#',

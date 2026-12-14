@@ -739,6 +739,7 @@ jobs:
           php tests/elements-marca-front.php
           php tests/elements-marca-package.php
           php tests/elements-marca-exports.php
+          php tests/elements-marca-kits.php
           php tests/elements-marca-panel.php
           php tests/elements-marca-uninstall.php
           node tests/elements-marca-reglas.mjs
