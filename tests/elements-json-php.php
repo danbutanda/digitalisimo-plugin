@@ -29,6 +29,8 @@ file_put_contents( $dir . '/los-dos.json', json_encode( array( 'version' => 'rep
 file_put_contents( $dir . '/los-dos.json.php', "<?php __halt_compiler();\n" . json_encode( array( 'version' => 'paquete' ) ) );
 file_put_contents( $dir . '/roto.json', json_encode( array( 'version' => 'repo' ) ) );
 file_put_contents( $dir . '/roto.json.php', '<?php exit; ?>' );
+file_put_contents( $dir . '/truncado.json', json_encode( array( 'version' => 'repo' ) ) );
+file_put_contents( $dir . '/truncado.json.php', "<?php __halt_compiler();\n{\"version\":" );
 
 // El catálogo del kit de ventas sin la clase del núcleo cargada (o, con opcache a medias al actualizar, la de antes, sin
 // read_json()): lee a mano con la misma regla.
@@ -38,7 +40,7 @@ if ( PHP_VERSION_ID < 80100 ) {
 	$read->setAccessible( true );
 }
 check( ! class_exists( 'Digitalisimo_Elements_Core', false ), 'el catálogo se prueba sin la clase del núcleo' );
-foreach ( array( 'solo' => $data, 'empaquetado' => $data, 'los-dos' => array( 'version' => 'paquete' ), 'roto' => array( 'version' => 'repo' ), 'sin-cabecera' => null, 'no-existe' => null ) as $name => $want ) {
+foreach ( array( 'solo' => $data, 'empaquetado' => $data, 'los-dos' => array( 'version' => 'paquete' ), 'roto' => array( 'version' => 'repo' ), 'truncado' => array( 'version' => 'repo' ), 'sin-cabecera' => null, 'no-existe' => null ) as $name => $want ) {
 	check( $want === $read->invoke( null, $dir . '/' . $name . '.json' ), "Catalog::read() sin el núcleo: {$name}", $read->invoke( null, $dir . '/' . $name . '.json' ) );
 }
 
@@ -57,6 +59,7 @@ foreach ( array( 'Digitalisimo_Elements_Core', 'Digitalisimo\Elements\Marca\Tran
 	check( null === $class::read_json( $dir . '/no-existe.json' ), "{$class}: sin ninguno de los dos, null" );
 	check( array( 'version' => 'paquete' ) === $class::read_json( $dir . '/los-dos.json' ), "{$class}: con los dos (un .json viejo tras actualizar por FTP), manda el .json.php", $class::read_json( $dir . '/los-dos.json' ) );
 	check( array( 'version' => 'repo' ) === $class::read_json( $dir . '/roto.json' ), "{$class}: un .json.php sin `__halt_compiler` no tapa al .json" );
+	check( array( 'version' => 'repo' ) === $class::read_json( $dir . '/truncado.json' ), "{$class}: un .json.php con cabecera pero truncado (FTP cortado) no tapa al .json bueno", $class::read_json( $dir . '/truncado.json' ) );
 }
 
 // Los lectores reales usan read_json() y ya no leen el .json a mano (si no, el paquete con .json.php los dejaría vacíos).

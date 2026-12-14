@@ -50,7 +50,13 @@ final class Transform {
 			$raw  = @file_get_contents( $file . '.php' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local del plugin.
 			$text = is_string( $raw ) && 0 === strpos( $raw, '<?php __halt_compiler();' ) ? (string) substr( $raw, (int) strpos( $raw . "\n", "\n" ) + 1 ) : false;
 		}
-		if ( false === $text && is_readable( $file ) ) {
+		$data = is_string( $text ) ? json_decode( $text, true ) : null;
+		if ( is_array( $data ) ) {
+			return $data;
+		}
+		// Un .json.php truncado o roto (una subida por FTP cortada) no tapa un .json bueno.
+		$text = false;
+		if ( is_readable( $file ) ) {
 			$text = @file_get_contents( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- archivo local del plugin.
 		}
 		$data = is_string( $text ) ? json_decode( $text, true ) : null;
