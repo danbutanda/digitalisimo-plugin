@@ -180,6 +180,18 @@ pe_check( isset( $by['wp-includes/class-wpdb.php'] ) && false !== strpos( $by['w
 // Otro debug.log configurado con su ruta.
 file_put_contents( $base . '/errores-php.log', $tail );
 pe_check( 'ok' === P::debug_log( $base . '/errores-php.log' )['state'], 'E5 una ruta .log configurada no se acepta.' );
+// Un debug.log que se vacía o rota mientras corre la petición: el tamaño es el del archivo abierto, no el que guardó la
+// caché de stat() (hasta PHP 8.3 file_put_contents() no la limpia; la CI con PHP 8.2 leía más allá del final y R4
+// salía vacío, mientras que con PHP 8.4 o más pasaba).
+$rotated = $base . '/rotado.log';
+file_put_contents( $rotated, $old . $junk . $tail );
+clearstatcache();
+pe_check( filesize( $rotated ) > P::TAIL_BYTES, 'E5 la prueba no deja en la caché de stat() un tamaño mayor que la cola.' );
+file_put_contents( $rotated, $tail );
+pe_check( 3 === count( P::read_log( $rotated ) ), 'E5 tras vaciar el debug.log en la misma petición no salen sus 3 errores fatales: ' . json_encode( P::read_log( $rotated ) ) );
+$read_log = (string) file_get_contents( $file );
+$read_log = substr( $read_log, (int) strpos( $read_log, 'function read_log(' ), 1500 );
+pe_check( ! preg_match( '/\bfilesize\( *\$/', $read_log ) && false !== strpos( $read_log, 'fstat(' ), 'E5 read_log() toma el tamaño con filesize() (caché de stat()) y no con fstat() del archivo abierto.' );
 
 // E6 · la herramienta MCP.
 $def = P::definition();
@@ -424,4 +436,5 @@ $e = P::entry( array( 'type' => E_ERROR, 'message' => "Uncaught Exception: x\nSt
 pe_check( '' === $e['origin'], 'Q el origen sale de una pila escrita en el mensaje: ' . $e['origin'] );
 
 foreach ( $problems as $x ) echo "FALLA $x\n";
+if ( $problems ) exit( 1 ); // Una falla hace fallar el paso de la CI (antes sólo se imprimía).
 echo $problems ? '' : "OK tools-php-errors: sólo fatales, limpios y enmascarados, sin repetir, debug.log acotado y la herramienta MCP de sólo lectura\n";
