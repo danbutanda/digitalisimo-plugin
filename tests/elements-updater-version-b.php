@@ -26,7 +26,12 @@ function wp_remote_retrieve_response_code( $r ) { return $r['code']; }
 function wp_remote_retrieve_body( $r ) { return $r['body']; }
 function esc_url_raw( $url ) { return $url; }
 function get_bloginfo() { return '7.1'; }
-final class Digitalisimo_Elements_Core { public static function guard_moved_core( $v = null ) { return $v; } }
+$bridge = true;
+final class Digitalisimo_Elements_Core {
+	public static function guard_moved_core( $v = null ) { return $v; }
+	public static function bridge_available() { return $GLOBALS['bridge']; }
+	public static function package_kind( $root = null ) { return ''; }
+}
 require __DIR__ . '/../digitalisimo-elements/digitalisimo-updater.php';
 $u = 'Digitalisimo_Elements_Updater';
 function check_b( $ok, $message ) { if ( ! $ok ) { throw new RuntimeException( $message ); } }
@@ -45,7 +50,7 @@ function offered( $manifest, $b_installed = false ) {
 	return $t->response[ Digitalisimo_Elements_Updater::FILE ] ?? null;
 }
 
-check_b( defined( "$u::B_MIN" ) && '4.3.0.232' === $u::B_MIN, 'La versión B sólo la toma un Elements con el arreglo del cambio de carpeta (desde 4.3.0.232).' );
+check_b( defined( "$u::B_MIN" ) && '4.3.0.233' === $u::B_MIN, 'La versión B sólo la toma un Elements con el puente del cambio de carpeta y este actualizador (desde 4.3.0.233; 4.3.0.232 sólo tenía el cargador de reserva).' );
 
 // La entrada principal es la que leen los actualizadores anteriores (hasta 4.3.0.232): siempre el ZIP de siempre.
 $m = json_decode( manifest_b( '4.3.0.234', '4.3.0.234' )['body'], true );
@@ -79,4 +84,20 @@ $u::clear(); $site_options = array(); $installed_b = true; $calls = array(); $re
 $cache = array();
 $u::check( (object) array( 'checked' => array() ) );
 check_b( array() === array_filter( $calls, static function ( $c ) { return false !== strpos( $c, 'api.github.com' ); } ), 'Con la B instalada, sin índice no se pide la API (que devolvería el ZIP de siempre).' );
-echo "DIGITALÍSIMO Elements: el índice ofrece la versión B sólo a un Elements con el arreglo del cambio de carpeta.\n";
+// Un servidor donde no se puede armar el puente del cambio de carpeta (sin escritura de PHP en el plugin, FS_METHOD ftp):
+// no se le ofrece pasar a la B; la B siguiente a un sitio ya en B, sí (no cambia de carpeta).
+$bridge = false;
+$item = offered( manifest_b( '4.3.0.234', '4.3.0.234' ) );
+check_b( $item && TAG . 'digitalisimo-elements-4.3.0.234.zip' === $item->package, 'Sin puente posible, al ZIP de siempre no se le ofrece la B: sigue con el ZIP de siempre.' );
+check_b( null === offered( manifest_b( '4.3.0.233', '4.3.0.233' ) ), 'Sin puente posible y al día, nada.' );
+$item = offered( manifest_b( '4.3.0.234', '4.3.0.234' ), true );
+check_b( $item && false !== strpos( $item->package, '/digitalisimo-elements-b-4.3.0.234.zip' ), 'Ya en B, la B siguiente se ofrece aunque no haya puente (no cambia de carpeta).' );
+$bridge = true;
+// Un sitio que se queda en el ZIP de siempre: DIGITALISIMO_ELEMENTS_PAQUETE = 'normal' en wp-config.php.
+define( 'DIGITALISIMO_ELEMENTS_PAQUETE', 'normal' );
+check_b( null === offered( manifest_b( '4.3.0.233', '4.3.0.233' ) ), 'Con la constante en «normal», al ZIP de siempre al día no se le ofrece la B.' );
+$item = offered( manifest_b( '4.3.0.234', '4.3.0.234' ) );
+check_b( $item && TAG . 'digitalisimo-elements-4.3.0.234.zip' === $item->package, 'Con la constante en «normal», la versión nueva llega como ZIP de siempre.' );
+$item = offered( manifest_b( '4.3.0.233', '4.3.0.233' ), true );
+check_b( $item && TAG . 'digitalisimo-elements-4.3.0.233.zip' === $item->package && '4.3.0.233' === $item->new_version, 'Con la constante en «normal» y la B instalada, vuelve al ZIP de siempre de la misma versión (reversa por sitio).' );
+echo "DIGITALÍSIMO Elements: el índice ofrece la versión B sólo a un Elements con el puente del cambio de carpeta, donde se puede armar y si el sitio no pidió el ZIP de siempre.\n";

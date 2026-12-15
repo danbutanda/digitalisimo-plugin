@@ -234,6 +234,9 @@ writeSync(fd, Buffer.from(JSON.stringify(entries.map(([e]) => e)) + '\n'));
 for (const [, z] of entries) writeSync(fd, z);
 closeSync(fd);
 writeFileSync(join(dir, 'marca/indice.php'), php(index));
+// Qué paquete es (Digitalisimo_Elements_Core::package_kind()): el ZIP de siempre trae «normal» en el mismo archivo, así que
+// el último que se extrae encima del otro es el que manda.
+writeFileSync(join(dir, 'marca/paquete.php'), "<?php\n// DIGITALÍSIMO Elements: paquete transformado (versión B de la marca propia).\ndefined( 'ABSPATH' ) || exit;\nreturn 'b';\n");
 writeFileSync(join(dir, 'marca/reglas.php'), php(rules));
 rmSync(join(dir, 'marca/reglas.json'), { force: true });
 // El vocabulario del editor (scripts/marca-vocabulario.mjs): también como PHP, que pedido por URL no se sirve.

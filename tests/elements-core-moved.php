@@ -24,6 +24,62 @@ namespace {
 		}
 		rmdir( $dir );
 	}
+	function moved_copy( $from, $to ) {
+		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $from, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::SELF_FIRST ) as $f ) {
+			$dest = $to . substr( (string) $f, strlen( $from ) );
+			if ( is_link( (string) $f ) ) {
+				symlink( readlink( (string) $f ), $dest );
+			} elseif ( $f->isDir() ) {
+				@mkdir( $dest, 0777, true );
+			} else {
+				@mkdir( dirname( $dest ), 0777, true );
+				@link( (string) $f, $dest ) || copy( (string) $f, $dest );
+			}
+		}
+	}
+	function posix_geteuid_safe() { return function_exists( 'posix_geteuid' ) ? posix_geteuid() : -1; }
+	/** WP_Filesystem_Direct::dirlist() y delete() de WordPress 7.2 (wp-admin/includes/class-wp-filesystem-direct.php), lo que usan. */
+	function wp_fs_dirlist( $path ) {
+		$path = rtrim( $path, '/' ) . '/';
+		$dir  = @dir( $path );
+		if ( ! $dir ) {
+			return false;
+		}
+		$ret = array();
+		while ( false !== ( $entry = $dir->read() ) ) {
+			if ( '.' === $entry || '..' === $entry ) {
+				continue;
+			}
+			$ret[ $entry ] = array( 'type' => is_dir( $path . $entry ) ? 'd' : ( is_file( $path . $entry ) ? 'f' : 'l' ) );
+		}
+		$dir->close();
+		return $ret;
+	}
+	function wp_fs_delete( $file, $recursive = false, $type = false ) {
+		if ( empty( $file ) ) {
+			return false;
+		}
+		if ( 'f' === $type || is_file( $file ) ) {
+			return @unlink( $file );
+		}
+		if ( ! $recursive && is_dir( $file ) ) {
+			return @rmdir( $file );
+		}
+		$file     = rtrim( $file, '/' ) . '/';
+		$filelist = wp_fs_dirlist( $file );
+		$retval   = true;
+		if ( is_array( $filelist ) ) {
+			foreach ( $filelist as $filename => $fileinfo ) {
+				if ( ! wp_fs_delete( $file . $filename, $recursive, $fileinfo['type'] ) ) {
+					$retval = false;
+				}
+			}
+		}
+		if ( file_exists( $file ) && ! @rmdir( $file ) ) {
+			$retval = false;
+		}
+		return $retval;
+	}
 	require __DIR__ . '/../digitalisimo-elements/digitalisimo-core.php';
 	$core = 'Digitalisimo_Elements_Core';
 
@@ -62,16 +118,63 @@ namespace {
 	check_moved( ! class_exists( '\\Elementor\\No_Existe' ) && ! class_exists( '\\Otro\\Assets' ), 'Una clase que no está en ninguna carpeta, o de otro espacio de nombres, no se inventa.' );
 
 	// Las inclusiones por ruta (ELEMENTOR_PATH . '…') y el vendor/ no pasan por el cargador: cuando el paquete nuevo ya está
-	// (upgrader_post_install), la carpeta anterior vuelve como enlace a la nueva hasta el final de la petición.
-	check_moved( true === $core::guard_moved_core( true ) && is_link( rtrim( ELEMENTOR_PATH, '/' ) ) && 'motor' === readlink( rtrim( ELEMENTOR_PATH, '/' ) ), 'En upgrader_post_install, la carpeta anterior del núcleo vuelve como enlace relativo a la nueva.' );
-	check_moved( 'motor' === ( require ELEMENTOR_PATH . 'includes/base/widget-base.php' ) && 'motor' === ( require ELEMENTOR_PATH . 'vendor/jetpack-autoloader/class-x.php' ), 'Con el enlace, lo que el núcleo y vendor/ incluyen por su ruta antigua sale de la carpeta nueva.' );
+	// (upgrader_post_install), la carpeta anterior vuelve como puente (carpeta real de enlaces duros) hasta el final de la
+	// petición. Nunca un enlace simbólico: WordPress puede borrar la carpeta del plugin en esta misma petición.
+	$old = rtrim( ELEMENTOR_PATH, '/' );
+	check_moved( true === $core::guard_moved_core( true ) && is_dir( $old ) && ! is_link( $old ) && is_file( $old . '/.digitalisimo-puente' ), 'En upgrader_post_install, la carpeta anterior del núcleo vuelve como carpeta real marcada como puente (no un enlace simbólico).' );
+	check_moved( 'motor' === ( require ELEMENTOR_PATH . 'includes/base/widget-base.php' ) && 'motor' === ( require ELEMENTOR_PATH . 'vendor/jetpack-autoloader/class-x.php' ), 'Con el puente, lo que el núcleo y vendor/ incluyen por su ruta antigua sale de la carpeta nueva.' );
+	check_moved( $root . 'motor/' === $core::core_folder( rtrim( $root, '/' ) ), 'Con el puente puesto, la carpeta del núcleo sigue siendo la real (motor/), no el puente.' );
+
+	// La vuelta atrás de WordPress con el puente puesto (actualización automática y la petición al propio sitio fallando:
+	// WP_Automatic_Updater → restore_temp_backup() → $wp_filesystem->delete( carpeta del plugin, true )): tiene que poder
+	// borrar la carpeta entera, sin vaciar la nueva por un enlace y quedarse a medias.
+	$copy = dirname( $root ) . '/copia-plugin/';
+	moved_copy( $root, $copy );
+	check_moved( wp_fs_delete( rtrim( $copy, '/' ), true ) && ! file_exists( $copy ), 'WP_Filesystem_Direct::delete() (WordPress 7.2) borra la carpeta del plugin con el puente puesto, de una vez y sin errores: la vuelta atrás puede reponer la versión anterior.' );
+	check_moved( is_file( $root . 'motor/elementor.php' ) && 'motor' === ( require $root . 'motor/includes/base/widget-base.php' ), 'Borrar el puente no toca los archivos de la carpeta nueva (enlaces duros).' );
+	// Lo que pasaba con el enlace simbólico de antes (la revisión lo encontró): la misma vuelta atrás entra por el enlace,
+	// vacía la carpeta nueva, no puede quitar el enlace y devuelve false (WordPress no repone la versión anterior).
+	$sym = dirname( $root ) . '/con-enlace/';
+	moved_write( $sym . 'pro-elements.php', "<?php\n" );
+	moved_write( $sym . 'motor/elementor.php', "<?php\n" );
+	symlink( 'motor', $sym . 'elementor' );
+	check_moved( false === wp_fs_delete( rtrim( $sym, '/' ), true ) && ! file_exists( $sym . 'motor/elementor.php' ), 'Con un enlace simbólico en su lugar, esa vuelta atrás falla y deja la carpeta nueva vacía (por eso el puente es de enlaces duros).' );
+	@unlink( $sym . 'elementor' );
+	moved_rmdir( rtrim( $sym, '/' ) );
 	$core::unbridge_moved_core();
-	check_moved( ! file_exists( rtrim( ELEMENTOR_PATH, '/' ) ) && ! is_link( rtrim( ELEMENTOR_PATH, '/' ) ) && is_file( $root . 'motor/elementor.php' ), 'Al terminar la petición el enlace se quita y la carpeta nueva queda intacta.' );
-	// Un enlace que quedó de una actualización cortada: uno reciente es de otra petición en curso y se deja; uno viejo se
-	// quita al cargar; la carpeta real nunca se toca.
-	symlink( 'motor', $root . 'elementor' );
-	check_moved( array() === $core::stale_bridge( rtrim( $root, '/' ) ) && is_link( $root . 'elementor' ), 'Un enlace reciente (una actualización en curso en otra petición) no se quita.' );
-	check_moved( array( 'elementor' ) === $core::stale_bridge( rtrim( $root, '/' ), 0 ) && ! is_link( $root . 'elementor' ) && is_dir( $root . 'motor' ), 'Un enlace viejo se quita; la carpeta real queda.' );
+	check_moved( ! file_exists( $old ) && is_file( $root . 'motor/elementor.php' ) && is_file( $root . 'motor/includes/base/widget-base.php' ), 'Al terminar la petición el puente se quita y la carpeta nueva queda intacta.' );
+	// Si la vuelta atrás repuso la versión anterior (con su elementor/ real), al terminar no se toca: no tiene la marca.
+	moved_write( $root . 'elementor/elementor.php', "<?php\n" );
+	check_moved( false === $core::remove_bridge( $root . 'elementor' ) && is_file( $root . 'elementor/elementor.php' ), 'Una carpeta del núcleo de verdad (sin la marca del puente) nunca se borra como puente.' );
+	moved_rmdir( $root . 'elementor' );
+
+	// Un puente que quedó de una actualización cortada: uno reciente puede ser de otra petición en curso y se deja (seis
+	// horas); uno viejo se quita al cargar; la carpeta real nunca se toca.
+	moved_write( $root . 'elementor/.digitalisimo-puente', (string) time() );
+	moved_write( $root . 'elementor/elementor.php', "<?php\n" );
+	check_moved( array() === $core::stale_bridge( rtrim( $root, '/' ) ) && is_dir( $root . 'elementor' ) && $core::BRIDGE_STALE >= 3 * 3600, 'Un puente reciente (una actualización en curso, aunque sea larga) no se quita.' );
+	check_moved( array( 'elementor' ) === $core::stale_bridge( rtrim( $root, '/' ), 0 ) && ! file_exists( $root . 'elementor' ) && is_dir( $root . 'motor' ), 'Un puente viejo se quita; la carpeta real queda.' );
+
+	// Sin poder armar el puente (carpeta del plugin sin escritura para PHP, como con FS_METHOD ftp), bridge_available() lo
+	// dice y el actualizador no ofrece la versión B.
+	check_moved( true === $core::bridge_available( rtrim( $root, '/' ), false ) && array() === glob( $root . '.digitalisimo-puente-prueba-*' ), 'bridge_available() prueba de verdad crear y quitar un puente en la carpeta del plugin.' );
+	chmod( rtrim( $root, '/' ), 0555 );
+	$no_write = ! @mkdir( $root . 'x-prueba' ) && false === $core::bridge_available( rtrim( $root, '/' ), false );
+	chmod( rtrim( $root, '/' ), 0755 );
+	@rmdir( $root . 'x-prueba' );
+	check_moved( $no_write || 0 === posix_geteuid_safe(), 'Sin escritura en la carpeta del plugin, bridge_available() dice que no.' );
+
+	// El ZIP de siempre extraído por FTP encima de la B: quedan motor/ y marca/indice.php, pero manda marca/paquete.php.
+	moved_write( $root . 'elementor/elementor.php', "<?php\n" );
+	moved_write( $root . 'marca/indice.php', "<?php return array();\n" );
+	moved_write( $root . 'marca/paquete.php', "<?php return 'normal';\n" );
+	check_moved( $root . 'elementor/' === $core::core_folder( rtrim( $root, '/' ) ) && 'normal' === $core::package_kind( rtrim( $root, '/' ) ), 'Con marca/paquete.php en «normal» manda elementor/ aunque queden motor/ y marca/indice.php de la B.' );
+	$broot = dirname( $root ) . '/b/digitalisimo-elements';
+	moved_write( $broot . '/pro-elements.php', "<?php\n" );
+	moved_write( $broot . '/motor/elementor.php', "<?php\n" );
+	moved_write( $broot . '/marca/paquete.php', "<?php return 'b';\n" );
+	check_moved( $broot . '/motor/' === $core::core_folder( $broot ), 'Con marca/paquete.php en «b» manda motor/.' );
+	check_moved( "<?php\n/**" === substr( (string) file_get_contents( __DIR__ . '/../digitalisimo-elements/marca/paquete.php' ), 0, 9 ) && 'normal' === $core::package_kind( __DIR__ . '/../digitalisimo-elements' ), 'El ZIP de siempre lleva marca/paquete.php con «normal».' );
 
 	moved_rmdir( dirname( $root ) );
 	$code = (string) file_get_contents( __DIR__ . '/../digitalisimo-elements/digitalisimo-core.php' );

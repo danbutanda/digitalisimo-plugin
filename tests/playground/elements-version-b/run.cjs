@@ -211,7 +211,7 @@ const criticals = (st) => Object.entries(st.salud || {}).filter(([, t]) => t.sta
   const stressOk = (st, id) => {
     if (!process.env.STRESS_EXPECTED) return;
     const lines = String(st.stress || '').trim().split('\n').filter(Boolean);
-    check(id, lines.some((l) => / empieza puente · ELEMENTOR_PATH existe \(enlace\)/.test(l)) && lines.some((l) => / ok \d+ widgets, \d+ elementos/.test(l)), 'tras el cambio de carpeta, preparar los widgets del núcleo (include por ruta con ELEMENTOR_PATH) funciona: la carpeta anterior es un enlace a la nueva', st.stress);
+    check(id, lines.some((l) => / empieza puente · ELEMENTOR_PATH existe \(puente\)/.test(l)) && lines.some((l) => / ok \d+ widgets, \d+ elementos/.test(l)), 'tras el cambio de carpeta, preparar los widgets del núcleo (include por ruta con ELEMENTOR_PATH) funciona: la carpeta anterior es un puente de enlaces duros a la nueva', st.stress);
   };
   const deployedChecks = (st, fr, el) => {
     check('B2', st.bases[folderB] && st.bases[folderB].listo && fr.originales_base.length > 0 && fr.originales_ajax.length === 0, `los originales quedan en uploads/digitalisimo-elements/${folderB}/ y el front los pide ahí`, JSON.stringify(st.bases) + ' · ' + JSON.stringify(st.despliegue));
@@ -255,6 +255,19 @@ const criticals = (st) => Object.entries(st.salud || {}).filter(([, t]) => t.sta
     check('C1', one.st.version_disco === versionB && one.st.carpetas.elementor && !one.st.carpetas.motor && one.st.modo === '' && one.st.activo && !one.st.fatal && one.r.status < 500, `la actualización automática de ${setup.version} instala el ZIP de siempre ${versionB} (no la B): sin cambio de carpeta ni error`, JSON.stringify(result.fases['cron-normal']));
     check('C2', /digitalisimo-elements-[0-9.]+\.zip/.test(one.st.github) && !/digitalisimo-elements-b-/.test(one.st.github), 'el actualizador anterior a la versión B descargó el ZIP de la entrada principal, nunca el de la B', one.st.github);
     await phase('normal', { expect: () => {} });
+    if (process.env.ROLLBACK === '1') {
+      // 2'. La comprobación de errores fatales de WordPress falla (cortafuegos, Cloudflare, contraseña del servidor): vuelve
+      // a la versión anterior (restore_temp_backup() borra la carpeta del plugin con el puente puesto y repone la copia).
+      fs.writeFileSync(`${dir}/scrape-falla`, '1');
+      const back = await cron((st) => st.version_disco === versionB && st.carpetas.elementor && !st.carpetas.motor, 'vuelta-atras');
+      const auto = result.fases['cron-vuelta-atras'].auto || {};
+      check('V1', /plugin_update_fatal_error_rollback_successful/.test(String(auto.registro || '')) && !/rollback_failed/.test(String(auto.registro || '')), 'con la petición al propio sitio fallando, WordPress da la actualización a la B por fallida y repone la versión anterior sin errores', String(auto.registro || '').slice(0, 900));
+      check('V2', back.st.version_disco === versionB && back.st.activo && back.st.carpetas.principal && back.st.carpetas.elementor && !back.st.carpetas.motor && !back.st.carpetas.indice && !back.st.carpetas.puente && back.st.modo === '' && !back.st.fatal, `Elements sigue instalado y activo en el ZIP de siempre ${versionB}, entero (elementor/, sin motor/ ni puente ni enlace)`, JSON.stringify({ v: back.st.version_disco, activo: back.st.activo, carpetas: back.st.carpetas, modo: back.st.modo, fatal: back.st.fatal }));
+      stressOk(back.st, 'V3');
+      await phase('vuelta-atras', { expect: () => {} });
+      await finish();
+      return;
+    }
     // 2. Ya con este código: la siguiente pasa a la B de la misma versión (cambio de paquete).
     const two = await cron(isB, 'b');
     check('C3', isB(two.st) && !two.st.fatal && two.r.status < 500, `la actualización automática siguiente pasa del ZIP de siempre ${versionB} a la versión B ${versionB} sin errores (cron, wp-cron.php)`, JSON.stringify(result.fases['cron-b']));

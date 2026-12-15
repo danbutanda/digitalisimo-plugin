@@ -84,8 +84,16 @@ final class Package {
 		return dirname( __DIR__, 2 );
 	}
 
+	/**
+	 * ¿Es el paquete transformado? Lleva `marca/indice.php` y su `marca/paquete.php` no dice «normal» (el ZIP de siempre
+	 * extraído por FTP encima de la B deja el índice, pero trae su `paquete.php`: Digitalisimo_Elements_Core::package_kind()).
+	 */
 	public static function transformed(): bool {
-		return is_readable( self::plugin_dir() . '/marca/indice.php' );
+		if ( ! is_readable( self::plugin_dir() . '/marca/indice.php' ) ) {
+			return false;
+		}
+		$file = self::plugin_dir() . '/marca/paquete.php';
+		return 'normal' !== ( is_readable( $file ) ? include $file : '' );
 	}
 
 	/** @return array<string,string|null> ruta original → ruta publicada (null: no se publica). */
@@ -175,7 +183,7 @@ final class Package {
 	 * `UPLOADS` y la opción `upload_path` (`wp_upload_dir()`). La URL va por `content_url()` del sitio actual si la carpeta
 	 * está dentro de `wp-content` (cada sitio la pide a su propio dominio, P-4); si no, la de `wp_upload_dir()`.
 	 *
-	 * @return array{dir:string,url:string}
+	 * @return array{dir:string,url:string,stream:bool}
 	 */
 	private static function uploads_root(): array {
 		if ( null !== self::$uploads ) {
@@ -202,7 +210,10 @@ final class Package {
 				}
 			}
 		}
-		self::$uploads = array( 'dir' => $dir, 'url' => $url );
+		// Subidas en un servicio remoto (un plugin de S3 o similar con su envoltorio `s3://…`): la copia no se intenta y los
+		// originales salen por PHP (resolve()).
+		$stream        = function_exists( 'wp_is_stream' ) ? (bool) wp_is_stream( $dir ) : (bool) preg_match( '#^[a-z][a-z0-9+.-]*://#i', $dir );
+		self::$uploads = array( 'dir' => $dir, 'url' => $url, 'stream' => $stream );
 		return self::$uploads;
 	}
 
@@ -305,7 +316,7 @@ final class Package {
 			return;
 		}
 		self::$fallback = true;
-		if ( ! self::cli() && ! self::in_backoff() && function_exists( 'add_action' ) ) {
+		if ( ! self::cli() && ! self::in_backoff() && ! self::uploads_root()['stream'] && function_exists( 'add_action' ) ) {
 			add_action( 'shutdown', array( __CLASS__, 'deploy_later' ), PHP_INT_MAX );
 		}
 	}
@@ -531,15 +542,31 @@ final class Package {
 		if ( is_dir( $file ) ) {
 			@rmdir( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- el cerrojo de carpeta de versiones anteriores.
 		}
-		$h = @fopen( $file, 'c' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
-		if ( ! $h ) {
-			return false;
+		// El archivo del cerrojo se borra al terminar (deploy(), delete_retired()): quien lo tomó esperando sobre el archivo
+		// ya borrado no tiene el cerrojo de todos, así que lo suelta y lo vuelve a pedir sobre el archivo actual.
+		for ( $try = 0; $try < 3; $try++ ) {
+			$h = @fopen( $file, 'c' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+			if ( ! $h ) {
+				return false;
+			}
+			if ( ! flock( $h, $wait ? LOCK_EX : LOCK_EX | LOCK_NB ) ) {
+				fclose( $h ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+				return null;
+			}
+			if ( self::same_lock_file( $h, $file ) ) {
+				return $h;
+			}
+			self::unlock( $h );
 		}
-		if ( ! flock( $h, $wait ? LOCK_EX : LOCK_EX | LOCK_NB ) ) {
-			fclose( $h ); // phpcs:ignore WordPress.WP.AlternativeFunctions
-			return null;
-		}
-		return $h;
+		return null;
+	}
+
+	/** ¿Es `$h` (ya con flock) el archivo que hoy está en `$file`? Si lo borraron mientras se esperaba, no. */
+	public static function same_lock_file( $h, string $file ): bool {
+		clearstatcache( true, $file );
+		$disk = @stat( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		$open = @fstat( $h ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		return is_array( $disk ) && is_array( $open ) && $disk['ino'] === $open['ino'] && $disk['dev'] === $open['dev'];
 	}
 
 	/** @param resource $h */
@@ -1143,6 +1170,10 @@ final class Package {
 		}
 		$version = null === $version ? self::version() : $version;
 		$base    = self::base( $version );
+		if ( self::uploads_root()['stream'] ) {
+			self::$error = 'las subidas están en un servicio remoto: los originales salen por PHP';
+			return false;
+		}
 		if ( is_file( $base['dir'] . '/.listo' ) ) {
 			return is_file( $base['dir'] . '/.retirar' ) ? self::unretire( $version ) : true;
 		}

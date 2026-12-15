@@ -77,6 +77,12 @@ add_filter(
 		// petición al propio sitio con wp_scrape_key): sin respuesta, WordPress da la actualización por fallida y vuelve a
 		// la versión anterior. Se responde «sin error» (sin el resultado del raspado) y la prueba comprueba aparte, en las
 		// peticiones siguientes, que el sitio carga y que fatal.log sigue vacío.
+		// Con /digi-probe/scrape-falla la comprobación falla como con un cortafuegos, Cloudflare o una contraseña del
+		// servidor delante del sitio: WordPress vuelve a la versión anterior (restore_temp_backup()).
+		if ( false !== strpos( (string) $url, 'wp_scrape_key=' ) && is_file( '/digi-probe/scrape-falla' ) ) {
+			@file_put_contents( '/digi-probe/scrape.log', gmdate( 'H:i:s' ) . " falla a propósito\n", FILE_APPEND ); // phpcs:ignore
+			return new WP_Error( 'digi_vb_scrape', 'Ensayo: la petición al propio sitio falla.' );
+		}
 		if ( false !== strpos( (string) $url, 'wp_scrape_key=' ) ) {
 			return array( 'headers' => array(), 'body' => '', 'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array(), 'filename' => null );
 		}
@@ -101,7 +107,7 @@ add_action(
 		if ( 'sin-puente' === $mode && method_exists( 'Digitalisimo_Elements_Core', 'unbridge_moved_core' ) ) {
 			Digitalisimo_Elements_Core::unbridge_moved_core();
 		}
-		$log( 'empieza ' . $mode . ' · ELEMENTOR_PATH ' . ( is_readable( ELEMENTOR_PATH . 'elementor.php' ) ? 'existe' : 'no existe' ) . ( is_link( rtrim( ELEMENTOR_PATH, '/' ) ) ? ' (enlace)' : '' ) );
+		$log( 'empieza ' . $mode . ' · ELEMENTOR_PATH ' . ( is_readable( ELEMENTOR_PATH . 'elementor.php' ) ? 'existe' : 'no existe' ) . ( is_file( ELEMENTOR_PATH . '.digitalisimo-puente' ) ? ' (puente)' : '' ) . ( is_link( rtrim( ELEMENTOR_PATH, '/' ) ) ? ' (enlace)' : '' ) );
 		$widgets  = count( (array) \Elementor\Plugin::$instance->widgets_manager->get_widget_types() );
 		$elements = count( (array) \Elementor\Plugin::$instance->elements_manager->get_element_types() );
 		$log( "ok $widgets widgets, $elements elementos" );
@@ -137,6 +143,9 @@ function digi_vb_state(): array {
 			'elementor' => is_dir( $dir . '/elementor' ),
 			'motor'     => is_dir( $dir . '/motor' ),
 			'indice'    => is_file( $dir . '/marca/indice.php' ),
+			// Un puente de bridge_moved_core() o un enlace que quedó: nunca después de la petición de actualización.
+			'puente'    => is_file( $dir . '/elementor/.digitalisimo-puente' ) || is_file( $dir . '/motor/.digitalisimo-puente' ) || is_link( $dir . '/elementor' ) || is_link( $dir . '/motor' ),
+			'principal' => is_file( $dir . '/pro-elements.php' ),
 		),
 		'modo'            => class_exists( '\Digitalisimo\Elements\Marca\Package' ) ? \Digitalisimo\Elements\Marca\Package::mode() : 'sin clase',
 		'despliegue'      => get_option( 'digitalisimo_elements_marca_despliegue', null ),

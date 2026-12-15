@@ -998,6 +998,36 @@ check( array( 'litespeed_purge_all' ) === ( $GLOBALS['actions'] ?? array() ) && 
 delete_option( Package::FAIL_OPTION );
 check( 1 === preg_match( "/add_action\(\s*'shutdown',\s*array\(\s*__CLASS__,\s*'purge_once'\s*\)/", (string) file_get_contents( $repo . '/digitalisimo-elements/modules/digitalisimo-marca/class-package.php' ) ), 'K17 el paquete transformado programa la purga al responder cuando cambia la versión' );
 
+// K18: segunda revisión de la versión B. -------------------------------------------------------------------------------
+// El ZIP de siempre extraído por FTP encima de la B: su marca/paquete.php («normal») manda aunque quede marca/indice.php.
+check( is_file( $pl . '/marca/paquete.php' ) && 1 === preg_match( "/return 'b';/", (string) file_get_contents( $pl . '/marca/paquete.php' ) ), 'K18 el empaquetado de la versión B escribe marca/paquete.php con «b»' );
+$pk = (string) file_get_contents( $pl . '/marca/paquete.php' );
+file_put_contents( $pl . '/marca/paquete.php', "<?php return 'normal';\n" );
+Package::reset();
+check( ! Package::transformed() && '' === Package::mode(), 'K18 con marca/paquete.php en «normal» no es el paquete transformado aunque quede marca/indice.php (el ZIP de siempre por FTP encima de la B)' );
+file_put_contents( $pl . '/marca/paquete.php', $pk );
+Package::reset();
+check( Package::transformed(), 'K18 con «b» vuelve a serlo' );
+// Subidas en un servicio remoto (s3://…): no se intenta copiar; los originales salen por PHP.
+$GLOBALS['upload_dir'] = array( 'basedir' => 's3://cubeta/uploads', 'baseurl' => 'https://cubeta.s3.test/uploads', 'error' => false );
+Package::reset( null, 'off' );
+delete_option( Package::FAIL_OPTION );
+check( false === Package::deploy() && ! Package::deployed() && false === get_option( Package::FAIL_OPTION ), 'K18 con las subidas en un servicio remoto (s3://) no se intenta la copia (ni queda anotado un fallo con su espera)', get_option( Package::FAIL_OPTION ) );
+unset( $GLOBALS['upload_dir'] );
+Package::reset( null, 'off' );
+// El cerrojo se borra al terminar: quien lo esperaba sobre el archivo borrado no lo da por suyo.
+$lf = $tmp . '/cerrojo.lock';
+file_put_contents( $lf, '' );
+$h18 = fopen( $lf, 'c' );
+flock( $h18, LOCK_EX );
+check( method_exists( Package::class, 'same_lock_file' ) && Package::same_lock_file( $h18, $lf ), 'K18 un cerrojo tomado sobre el archivo vigente es válido' );
+unlink( $lf );
+check( method_exists( Package::class, 'same_lock_file' ) && ! Package::same_lock_file( $h18, $lf ), 'K18 si el archivo del cerrojo se borró mientras se esperaba, el cerrojo tomado no vale (se vuelve a pedir)' );
+file_put_contents( $lf, '' );
+check( method_exists( Package::class, 'same_lock_file' ) && ! Package::same_lock_file( $h18, $lf ), 'K18 ni aunque haya otro archivo nuevo con el mismo nombre' );
+flock( $h18, LOCK_UN );
+fclose( $h18 );
+
 // K16 (fase 3): validada la capa del editor, en la versión B la marca se enciende sólo con la constante de wp-config.php
 // en 'on' (sitio por sitio); la opción guardada sola sigue sin encenderla.
 unset( $GLOBALS['filters']['digitalisimo_elements_marca_editor_ready'] );

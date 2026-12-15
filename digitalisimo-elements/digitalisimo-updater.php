@@ -24,9 +24,14 @@ final class Digitalisimo_Elements_Updater {
 	 * La entrada principal del índice sigue siendo el ZIP de siempre: es la única que leen los actualizadores anteriores a
 	 * éste, y una versión sin Digitalisimo_Elements_Core::guard_moved_core() (hasta 4.3.0.231) que instalara la B cambiaría
 	 * de carpeta el núcleo a mitad de la petición y terminaría en error crítico. Así un sitio viejo sube primero al ZIP de
-	 * siempre y, ya con este código, pasa a la B. Sólo desde B_MIN (la primera con el arreglo).
+	 * siempre y, ya con este código, pasa a la B. Sólo desde B_MIN, la primera versión con el puente del cambio de carpeta
+	 * (Digitalisimo_Elements_Core::bridge_moved_core()) y con este actualizador, y sólo si el servidor puede armar el puente
+	 * (bridge_available()). Un sitio se queda en el ZIP de siempre con `define( 'DIGITALISIMO_ELEMENTS_PAQUETE', 'normal' );`
+	 * en wp-config.php (y vuelve a él si estaba en la B).
 	 */
-	const B_MIN = '4.3.0.232';
+	const B_MIN = '4.3.0.233';
+	/** Constante de wp-config.php: 'normal' deja el sitio en el ZIP de siempre aunque la Release traiga la B. */
+	const PACKAGE_CONSTANT = 'DIGITALISIMO_ELEMENTS_PAQUETE';
 
 	/**
 	 * Un fallo de GitHub (índice o API, por separado) detiene dos minutos las consultas de todos los plugins Digitalisimo
@@ -163,7 +168,7 @@ final class Digitalisimo_Elements_Updater {
 		if ( 'failed' === sanitize_key( wp_unslash( $_GET['digitalisimo-elements-checked'] ) ) ) { echo '<div class="notice notice-warning is-dismissible"><p>' . esc_html( 'No se pudo consultar GitHub para DIGITALÍSIMO Elements: no respondió a tiempo. Se muestra la última versión conocida; vuelve a intentarlo en unos minutos.' ) . '</p></div>'; return; }
 		$release = self::release();
 		$pending = self::pending( $release );
-		$message = $pending ? 'DIGITALÍSIMO Elements ' . $release['version'] . ( empty( $release['switch'] ) ? '' : ' (paquete de la marca propia)' ) . ' está disponible para actualizar.' : 'DIGITALÍSIMO Elements está al día.';
+		$message = $pending ? 'DIGITALÍSIMO Elements ' . $release['version'] . ( empty( $release['switch'] ) ? '' : ( empty( $release['b'] ) ? ' (el paquete de siempre)' : ' (paquete de la marca propia)' ) ) . ' está disponible para actualizar.' : 'DIGITALÍSIMO Elements está al día.';
 		echo '<div class="notice notice-' . ( $pending ? 'warning' : 'success' ) . ' is-dismissible"><p>' . esc_html( $message ) . '</p></div>';
 	}
 
@@ -280,9 +285,9 @@ final class Digitalisimo_Elements_Updater {
 		return array( 'version' => $version, 'package' => esc_url_raw( $package ), 'url' => esc_url_raw( (string) $release_url ) );
 	}
 
-	/** ¿Está instalado el paquete transformado de la versión B? (lleva `marca/indice.php`). */
+	/** ¿Está instalado el paquete transformado de la versión B? (`marca/indice.php` y `marca/paquete.php` que no dice «normal»). */
 	public static function installed_b() {
-		$b = is_readable( __DIR__ . '/marca/indice.php' );
+		$b = is_readable( __DIR__ . '/marca/indice.php' ) && ( ! class_exists( 'Digitalisimo_Elements_Core', false ) || ! method_exists( 'Digitalisimo_Elements_Core', 'package_kind' ) || 'normal' !== Digitalisimo_Elements_Core::package_kind( __DIR__ ) );
 		return function_exists( 'apply_filters' ) ? (bool) apply_filters( 'digitalisimo_elements_updater_installed_b', $b ) : $b;
 	}
 
@@ -293,17 +298,24 @@ final class Digitalisimo_Elements_Updater {
 	 * de paquete (`switch`) aunque la versión sea la misma.
 	 */
 	private static function pick( array $main, array $b ) {
-		if ( ! $b || ! version_compare( DIGITALISIMO_ELEMENTS_VERSION, self::B_MIN, '>=' ) || ! method_exists( 'Digitalisimo_Elements_Core', 'guard_moved_core' ) ) return $main;
+		$main += array( 'b' => false );
+		// El sitio pidió quedarse en el ZIP de siempre: con la B instalada, volver a él aunque la versión sea la misma.
+		if ( 'normal' === ( defined( self::PACKAGE_CONSTANT ) ? (string) constant( self::PACKAGE_CONSTANT ) : '' ) ) {
+			return self::installed_b() && ! empty( $main['version'] ) && version_compare( $main['version'], DIGITALISIMO_ELEMENTS_VERSION, '>=' ) ? $main + array( 'switch' => true ) : $main;
+		}
+		if ( ! $b || ! version_compare( DIGITALISIMO_ELEMENTS_VERSION, self::B_MIN, '>=' ) ) return $main;
+		$b += array( 'b' => true );
 		if ( self::installed_b() ) return $b;
+		if ( ! method_exists( 'Digitalisimo_Elements_Core', 'bridge_available' ) || ! Digitalisimo_Elements_Core::bridge_available() ) return $main;
 		if ( ! empty( $main['version'] ) && version_compare( $main['version'], $b['version'], '>' ) ) return $main;
 		if ( ! version_compare( $b['version'], DIGITALISIMO_ELEMENTS_VERSION, '>=' ) ) return $main;
 		return $b + array( 'switch' => true );
 	}
 
-	/** ¿Hay algo que instalar? Una versión más nueva o, del ZIP de siempre a la B, el cambio de paquete. */
+	/** ¿Hay algo que instalar? Una versión más nueva o el cambio de paquete (del ZIP de siempre a la B, o al revés). */
 	private static function pending( $release ) {
 		if ( ! is_array( $release ) || empty( $release['version'] ) || empty( $release['package'] ) ) return false;
-		return version_compare( $release['version'], DIGITALISIMO_ELEMENTS_VERSION, '>' ) || ( ! empty( $release['switch'] ) && ! self::installed_b() );
+		return version_compare( $release['version'], DIGITALISIMO_ELEMENTS_VERSION, '>' ) || ( ! empty( $release['switch'] ) && self::installed_b() !== ! empty( $release['b'] ) );
 	}
 
 	/** Respaldo por la API de GitHub (sujeta a su límite de consultas): el asset más reciente de este plugin. */

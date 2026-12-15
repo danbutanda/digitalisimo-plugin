@@ -22,7 +22,7 @@ const GUARD = '<?php __halt_compiler();\n';
 // scripts/marca-empaquetar.mjs).
 const SERVER_READ = [/^motor\/assets\/shapes\/.*\.svg$/, /\.twig$/, /^motor\/modules\/mcp\/static-resources\//, /^modules\/digitalisimo-sales\/(templates|data)\//];
 // Generados por el empaquetado (no existen en el repositorio).
-const GENERATED = new Set(['marca/indice.php', 'marca/originales.php', 'marca/arbol.php', 'marca/reglas.php', 'marca/vocabulario.php', 'motor/digitalisimo-core.php']);
+const GENERATED = new Set(['marca/indice.php', 'marca/paquete.php', 'marca/originales.php', 'marca/arbol.php', 'marca/reglas.php', 'marca/vocabulario.php', 'motor/digitalisimo-core.php']);
 // Del repositorio que el paquete B no lleva con su nombre: el manifiesto (sale como motor/digitalisimo-core.php), las
 // reglas y el vocabulario (marca/*.php), y el espejo del prototipo de la fase 0 que marca-empaquetar.mjs borra.
 const NOT_SHIPPED = [/^motor\/digitalisimo-core\.json$/, /^marca\/(reglas|vocabulario)\.json$/, /^marca\/(motor|assets|modules)\//, /^bdthemes-element-pack\//, /(^|\/)\.DS_Store$/];
@@ -53,6 +53,7 @@ export function checkElementsVersionB({ zip, dir, folder = dir }) {
     const root = join(tmp, folder);
     if (existsSync(join(root, 'elementor'))) throw new Error('Versión B: el ZIP de Elements todavía lleva la carpeta elementor/ (debe ir como motor/).');
     for (const required of GENERATED) if (!existsSync(join(root, required))) throw new Error(`Versión B: falta ${required} en el ZIP de Elements.`);
+    if (!/return 'b';/.test(readFileSync(join(root, 'marca/paquete.php'), 'utf8'))) throw new Error("Versión B: marca/paquete.php debe decir «b» (si no, el sitio usa elementor/ aunque el núcleo esté en motor/).");
     if (!readFileSync(join(root, 'marca/originales.php'), 'latin1').startsWith('<?php exit;')) throw new Error('Versión B: marca/originales.php debe empezar con «<?php exit;» (pedido por URL no devuelve nada).');
     // Índice: ruta original → ruta publicada (null: no se publica). Las claves y los valores son literales PHP entre comillas simples.
     const index = new Map();

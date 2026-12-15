@@ -16,6 +16,8 @@
 #                 de la versión B, OLD_ZIP, por omisión rollback/…-4.3.0.231.zip, sin guard_moved_core(), y lo actualiza dos veces la actualización automática de
 #                 WordPress por wp-cron.php con el actualizador real y el índice de la Release: primero al ZIP de siempre,
 #                 luego a la B) o cli (`wp plugin update` desde el blueprint, del ZIP de siempre a la B)
+#   ROLLBACK=1    (con flota) en la segunda actualización falla la comprobación de errores fatales de WordPress, como con
+#                 un cortafuegos delante del sitio: WordPress repone la versión anterior con el puente puesto
 #   STRESS        puente | sin-puente: al terminar cada actualización se preparan los widgets del núcleo (lo que incluye
 #                 por ruta con ELEMENTOR_PATH); sin-puente quita antes el enlace de bridge_moved_core()
 #   PHP           versión de PHP de Playground (8.2) · OUT, TMPDIR, PORT (9691; bloque 9690–9699)
@@ -79,6 +81,9 @@ if [ "$ESCENARIO" != completo ]; then
   cp "$OUT/zips/normal.zip" "$OUT/zips/digitalisimo-elements-$B_VERSION.zip"
   bump "$OUT/zips/digitalisimo-elements-$B_VERSION.zip" "$B_VERSION"
   ln "$OUT/zips/b.zip" "$OUT/zips/digitalisimo-elements-b-$B_VERSION.zip"
+  # En «cli» el sitio parte del ZIP de siempre de la versión nueva: el actualizador sólo ofrece la B desde la versión que
+  # trae el puente (B_MIN), como cambio de paquete de la misma versión.
+  [ "$ESCENARIO" = cli ] && cp "$OUT/zips/digitalisimo-elements-$B_VERSION.zip" "$OUT/zips/normal.zip"
   tag="https://github.com/danbutanda/digitalisimo-plugin/releases/download/v2026.12.15.900"
   printf '{"tag":"v2026.12.15.900","release_url":"https://github.com/danbutanda/digitalisimo-plugin/releases/tag/v2026.12.15.900","plugins":{"digitalisimo-elements":{"version":"%s","file":"digitalisimo-elements-%s.zip","url":"%s/digitalisimo-elements-%s.zip","b":{"version":"%s","file":"digitalisimo-elements-b-%s.zip","url":"%s/digitalisimo-elements-b-%s.zip"}}},"themes":{}}\n' "$B_VERSION" "$B_VERSION" "$tag" "$B_VERSION" "$B_VERSION" "$B_VERSION" "$tag" "$B_VERSION" > "$OUT/zips/digitalisimo-plugins.json"
 fi

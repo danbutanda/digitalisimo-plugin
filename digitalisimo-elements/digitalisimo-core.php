@@ -25,10 +25,31 @@ final class Digitalisimo_Elements_Core {
 		static $dir = null;
 		if ( null === $dir ) {
 			self::stale_bridge( __DIR__ );
-			// La carpeta real: un enlace `motor` puesto por bridge_moved_core() al volver al paquete de siempre no cuenta.
-			$dir = is_readable( __DIR__ . '/motor/elementor.php' ) && ! is_link( __DIR__ . '/motor' ) ? __DIR__ . '/motor/' : __DIR__ . '/elementor/';
+			$dir = self::core_folder( __DIR__ );
 		}
 		return $dir;
+	}
+
+	/**
+	 * La carpeta del núcleo de una instalación de Elements: `motor/` si es el paquete transformado de la versión B y
+	 * `elementor/` si no. No cuenta un puente de bridge_moved_core() (carpeta con `.digitalisimo-puente`) ni un enlace, y
+	 * manda `marca/paquete.php` (package_kind()): el ZIP de siempre extraído por FTP encima de la B deja `motor/` y
+	 * `marca/indice.php`, pero trae su `marca/paquete.php` con «normal».
+	 */
+	public static function core_folder( $root ) {
+		$motor = $root . '/motor';
+		$b     = is_readable( $motor . '/elementor.php' ) && ! is_link( $motor ) && ! is_file( $motor . '/' . self::BRIDGE_MARK ) && 'normal' !== self::package_kind( $root );
+		return $b ? $motor . '/' : $root . '/elementor/';
+	}
+
+	/**
+	 * Qué paquete dice ser esta instalación (`marca/paquete.php`, que cada ZIP sobrescribe): 'b' (transformado), 'normal'
+	 * (el de siempre) o '' (un paquete anterior a este archivo: entonces decide `marca/indice.php`).
+	 */
+	public static function package_kind( $root = null ) {
+		$file = ( null === $root ? __DIR__ : (string) $root ) . '/marca/paquete.php';
+		$kind = is_readable( $file ) ? include $file : '';
+		return in_array( $kind, array( 'b', 'normal' ), true ) ? $kind : '';
 	}
 
 	/** Versión de Elementor incluida, leída del manifiesto que deja el script de sincronización. */
@@ -166,8 +187,9 @@ final class Digitalisimo_Elements_Core {
 	 * (`require ELEMENTOR_PATH . 'includes/base/widget-base.php'` al preparar los widgets, los elementos o las pieles, la
 	 * librería de miniaturas) y el cargador de Jetpack de `vendor/` hace `require` sin comprobar: para eso, en cuanto el
 	 * paquete nuevo está en su sitio (`upgrader_post_install`), la carpeta anterior vuelve a existir durante el resto de la
-	 * petición como un enlace simbólico a la nueva (bridge_moved_core()), que se quita al terminar (y, si la petición muere
-	 * antes, la próxima: stale_bridge()). Sin enlaces simbólicos (Windows, `symlink` deshabilitada) queda el cargador.
+	 * petición como un puente de enlaces duros a la nueva (bridge_moved_core()), que se quita al terminar (y, si la petición
+	 * muere antes, la próxima pasadas unas horas: stale_bridge()). Sin poder armarlo (bridge_available()), el actualizador
+	 * no ofrece pasar a la versión B.
 	 *
 	 * @param mixed $value Lo que pasa por los filtros `upgrader_pre_install` y `upgrader_post_install` (sale igual).
 	 * @return mixed
@@ -185,59 +207,147 @@ final class Digitalisimo_Elements_Core {
 		return $value;
 	}
 
-	/** @var string enlace simbólico puesto por bridge_moved_core() en esta petición ('' si ninguno). */
+	/** Marca de un puente de bridge_moved_core(): la carpeta no es un núcleo y se puede borrar. */
+	const BRIDGE_MARK = '.digitalisimo-puente';
+	/** Un puente que quedó de una petición cortada se borra pasado este tiempo (segundos): una corrida larga lo sigue usando. */
+	const BRIDGE_STALE = 21600;
+	/** Si este servidor puede armar el puente (bridge_available()), por un día. */
+	const BRIDGE_CHECK = 'digitalisimo_elements_puente';
+
+	/** @var string puente armado por bridge_moved_core() en esta petición ('' si ninguno). */
 	private static $bridge = '';
 
 	/**
-	 * Si la carpeta del núcleo en uso (ELEMENTOR_PATH) ya no está y la otra sí, la pone como enlace simbólico relativo a la
-	 * otra hasta el final de la petición. Devuelve el enlace creado ('' si no hizo falta o no se pudo).
+	 * Si la carpeta del núcleo en uso (ELEMENTOR_PATH) ya no está y la otra sí, la vuelve a armar hasta el final de la
+	 * petición como una carpeta real cuyos archivos son enlaces duros (o copias) de los de la otra, con `.digitalisimo-puente`.
+	 * No es un enlace simbólico: si WordPress borra la carpeta del plugin en esta misma petición (la vuelta atrás de una
+	 * actualización automática con `restore_temp_backup()`, o borrar el plugin), `WP_Filesystem_Direct::delete()` la recorre
+	 * como cualquier carpeta y borrar un enlace duro no toca el original; con un enlace simbólico entraba por él, vaciaba la
+	 * carpeta nueva, no podía quitarlo y la vuelta atrás no terminaba (el plugin desaparecía). Devuelve el puente ('' si no
+	 * hizo falta o no se pudo; un puente a medias se quita).
 	 */
 	public static function bridge_moved_core() {
-		if ( '' !== self::$bridge || ! defined( 'ELEMENTOR_PATH' ) || is_readable( ELEMENTOR_PATH . 'elementor.php' ) || ! function_exists( 'symlink' ) ) {
+		if ( '' !== self::$bridge || ! defined( 'ELEMENTOR_PATH' ) || is_readable( ELEMENTOR_PATH . 'elementor.php' ) ) {
 			return '';
 		}
 		$sibling = self::sibling_core_dir( ELEMENTOR_PATH );
-		$link    = rtrim( (string) ELEMENTOR_PATH, '/\\' );
-		if ( '' === $sibling || ! is_readable( $sibling . 'elementor.php' ) || file_exists( $link ) || is_link( $link ) ) {
+		$tree    = rtrim( (string) ELEMENTOR_PATH, '/\\' );
+		if ( '' === $sibling || ! is_readable( $sibling . 'elementor.php' ) || file_exists( $tree ) || is_link( $tree ) ) {
 			return '';
 		}
-		if ( ! @symlink( basename( rtrim( $sibling, '/\\' ) ), $link ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+		if ( ! self::mirror( rtrim( $sibling, '/\\' ), $tree ) ) {
+			self::remove_bridge( $tree );
 			return '';
 		}
 		clearstatcache();
-		self::$bridge = $link;
+		self::$bridge = $tree;
 		register_shutdown_function( array( __CLASS__, 'unbridge_moved_core' ) );
-		return $link;
+		return $tree;
 	}
 
-	/** Al terminar la petición: quita el enlace que puso bridge_moved_core() (sólo si sigue siendo un enlace). */
+	/** Copia el árbol `$src` en `$dst` (carpeta nueva) con enlaces duros o, si no se puede, copias; con la marca primero. */
+	private static function mirror( $src, $dst ) {
+		if ( ! @mkdir( $dst, 0755 ) || false === @file_put_contents( $dst . '/' . self::BRIDGE_MARK, (string) time() ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+			return false;
+		}
+		try {
+			$it = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $src, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::SELF_FIRST );
+			foreach ( $it as $file ) {
+				$path = (string) $file;
+				$to   = $dst . substr( $path, strlen( $src ) );
+				if ( is_link( $path ) ) {
+					continue;
+				}
+				if ( is_dir( $path ) ) {
+					if ( ! is_dir( $to ) && ! @mkdir( $to, 0755 ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+						return false;
+					}
+					continue;
+				}
+				if ( ! @link( $path, $to ) && ! @copy( $path, $to ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+					return false;
+				}
+			}
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+		return true;
+	}
+
+	/** Borra un puente (sólo una carpeta real con la marca; los enlaces que encuentre se quitan sin seguirlos). */
+	public static function remove_bridge( $tree ) {
+		$tree = rtrim( (string) $tree, '/\\' );
+		if ( is_link( $tree ) || ! is_file( $tree . '/' . self::BRIDGE_MARK ) ) {
+			return false;
+		}
+		try {
+			$it = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $tree, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST );
+			foreach ( $it as $file ) {
+				$path = (string) $file;
+				if ( is_dir( $path ) && ! is_link( $path ) ) {
+					@rmdir( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				} else {
+					@unlink( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				}
+			}
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+		return @rmdir( $tree ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+	}
+
+	/** Al terminar la petición: quita el puente que armó bridge_moved_core() (si sigue ahí: una vuelta atrás ya lo borró). */
 	public static function unbridge_moved_core() {
-		if ( '' !== self::$bridge && is_link( self::$bridge ) ) {
-			@unlink( self::$bridge ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		if ( '' !== self::$bridge ) {
+			self::remove_bridge( self::$bridge );
 		}
 		self::$bridge = '';
 	}
 
 	/**
-	 * Un enlace `elementor` o `motor` que dejó una actualización cortada antes de quitarlo (bridge_moved_core()): si la
-	 * carpeta real del núcleo es la otra y el enlace tiene más de `$age` segundos (uno reciente es de una actualización en
-	 * curso en otra petición), se quita. Lo llama dir() una vez por petición, antes de elegir la carpeta.
+	 * Un puente que dejó una actualización cortada antes de quitarlo: si la carpeta real del núcleo es la otra y el puente
+	 * tiene más de `$age` segundos (uno más nuevo puede ser de una actualización en curso en otra petición), se borra. Lo
+	 * llama dir() una vez por petición (una comprobación de archivo si no hay nada).
 	 *
-	 * @return string[] enlaces quitados
+	 * @return string[] puentes quitados
 	 */
-	public static function stale_bridge( $root, $age = 600 ) {
+	public static function stale_bridge( $root, $age = self::BRIDGE_STALE ) {
 		$gone = array();
 		foreach ( array( 'elementor' => 'motor', 'motor' => 'elementor' ) as $name => $other ) {
-			$link = $root . '/' . $name;
-			if ( ! is_link( $link ) || ! is_dir( $root . '/' . $other ) || is_link( $root . '/' . $other ) ) {
+			$mark = $root . '/' . $name . '/' . self::BRIDGE_MARK;
+			if ( ! is_file( $mark ) || ! is_readable( $root . '/' . $other . '/elementor.php' ) || is_file( $root . '/' . $other . '/' . self::BRIDGE_MARK ) ) {
 				continue;
 			}
-			$stat = @lstat( $link ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-			if ( is_array( $stat ) && time() - (int) $stat['mtime'] >= $age && @unlink( $link ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			if ( time() - (int) @file_get_contents( $mark ) >= $age && self::remove_bridge( $root . '/' . $name ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
 				$gone[] = $name;
 			}
 		}
 		return $gone;
+	}
+
+	/**
+	 * ¿Puede este servidor armar el puente en la carpeta del plugin? (bridge_moved_core(): crear una carpeta y un enlace duro
+	 * o una copia desde PHP, como el usuario del servidor web). Sin eso, el cambio de carpeta del núcleo no se cubre y el
+	 * actualizador no ofrece pasar a la versión B. Se prueba de verdad (crear y quitar) y se recuerda un día.
+	 */
+	public static function bridge_available( $root = null, $cache = true ) {
+		$root   = null === $root ? __DIR__ : (string) $root;
+		$cached = $cache && function_exists( 'get_site_transient' ) ? get_site_transient( self::BRIDGE_CHECK ) : false;
+		if ( 'si' === $cached || 'no' === $cached ) {
+			return 'si' === $cached;
+		}
+		$test = $root . '/.digitalisimo-puente-prueba-' . getmypid();
+		$ok   = false;
+		if ( @mkdir( $test, 0755 ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			$ok = false !== @file_put_contents( $test . '/a.php', '<?php return 1;' ) && ( @link( $test . '/a.php', $test . '/b.php' ) || @copy( $test . '/a.php', $test . '/b.php' ) ) && is_readable( $test . '/b.php' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+			@unlink( $test . '/a.php' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			@unlink( $test . '/b.php' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			$ok = @rmdir( $test ) && $ok; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		}
+		if ( $cache && function_exists( 'set_site_transient' ) ) {
+			set_site_transient( self::BRIDGE_CHECK, $ok ? 'si' : 'no', 86400 );
+		}
+		return $ok;
 	}
 
 	/** La otra carpeta del núcleo incluido en disco (`…/digitalisimo-elements/motor/` ↔ `…/elementor/`); '' si no aplica. */
