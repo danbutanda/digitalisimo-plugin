@@ -240,9 +240,13 @@ class Digitalisimo_Integrations_SEO_Suite {
 		if ( $network ) echo '<p class="description">Este enlace abre el sitemap del sitio principal. Cada sitio de la red tiene su propio enlace en Digitalisimo → SEO → Sitemap.</p>';
 		elseif ( ! is_multisite() ) {
 			echo '<p class="description">Sitemaps por tipo de contenido:</p><ul>';
-			foreach ( Digitalisimo_Integrations_Sitemap::filenames() as $filename ) {
-				$part_url = home_url( '/' . $filename );
-				echo '<li><a href="' . esc_url( $part_url ) . '" target="_blank" rel="noopener noreferrer">' . esc_html( $part_url ) . '</a></li>';
+			// Todos los archivos de cada tipo (articulos.xml, articulos-2.xml…); el primero también sin contenidos.
+			$files = Digitalisimo_Integrations_Sitemap::files();
+			foreach ( Digitalisimo_Integrations_Sitemap::filenames() as $type => $first ) {
+				foreach ( ! empty( $files[ $type ] ) ? $files[ $type ] : array( $first ) as $filename ) {
+					$part_url = home_url( '/' . $filename );
+					echo '<li><a href="' . esc_url( $part_url ) . '" target="_blank" rel="noopener noreferrer">' . esc_html( $part_url ) . '</a></li>';
+				}
 			}
 			echo '</ul>';
 		}

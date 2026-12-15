@@ -578,6 +578,7 @@ jobs:
           php tests/sitemap-routes.php
           php tests/seo-sitemap-images.php
           php tests/seo-sitemap-memory.php
+          php tests/seo-sitemap-names.php
           php tests/seo-redirections.php
           php tests/seo-redirect-chains.php
           php tests/seo-404-buffer.php
