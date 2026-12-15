@@ -242,10 +242,12 @@ const criticals = (st) => Object.entries(st.salud || {}).filter(([, t]) => t.sta
     before = st0;
     const cron = async (want, label) => {
       const p = await api('POST', 'programar');
-      const r = await request('GET', `${main.root}wp-cron.php`);
+      const r = await request('GET', `${main.root}wp-cron.php?doing_wp_cron=${encodeURIComponent(p.cerrojo || '')}`);
       let st = null;
       for (let i = 0; i < 60; i++) { st = await api('GET', 'estado'); if (want(st)) break; await new Promise((res) => setTimeout(res, 3000)); }
-      result.fases[`cron-${label}`] = { programado: p, http: r.status, estado: { v: st.version_disco, carpetas: st.carpetas, modo: st.modo, github: st.github, fatal: st.fatal, stress: st.stress } };
+      const auto = await api('GET', 'auto').catch((e) => ({ error: String(e) }));
+      if (!want(st)) auto.refrescado = await request('GET', `/?rest_route=${encodeURIComponent('/digi-vb/v1/auto')}&refrescar=1`, { headers: { Authorization: auth } }).then((x) => x.json || x.text.slice(0, 500)).catch((e) => String(e));
+      result.fases[`cron-${label}`] = { programado: p, http: r.status, cron: r.text.slice(0, 300), auto, estado: { v: st.version_disco, carpetas: st.carpetas, modo: st.modo, github: st.github, fatal: st.fatal, stress: st.stress } };
       return { st, r };
     };
     // 1. La actualización automática con el actualizador de la versión vieja: sólo lee la entrada principal (el ZIP de siempre).

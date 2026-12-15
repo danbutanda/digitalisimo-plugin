@@ -99,7 +99,7 @@ multi=''
 [ "${MULTI:-}" = 1 ] && multi='{"step":"enableMultisite"},'
 step() { printf '{"step":"runPHP","code":"<?php putenv(\\"DIGI_STEP=%s\\"); require \\"/digi-probe/setup.php\\";"}' "$1"; }
 cat > "$OUT/blueprint.json" <<JSON
-{"preferredVersions":{"php":"$php","wp":"latest"},"steps":[$multi{"step":"defineWpConfigConsts","method":"rewrite-wp-config","consts":{"WP_ENVIRONMENT_TYPE":"local"}},$(step install),$(step content)$([ "$ESCENARIO" = cli ] && printf ',{"step":"wp-cli","command":"wp plugin update digitalisimo-elements"}')]}
+{"preferredVersions":{"php":"$php","wp":"latest"},"steps":[$multi{"step":"defineWpConfigConsts","method":"rewrite-wp-config","consts":{"WP_ENVIRONMENT_TYPE":"local"}},$(step install),$(step content)$([ "$ESCENARIO" = cli ] && printf ',{"step":"wp-cli","command":"wp plugin update digitalisimo-elements"},{"step":"runPHP","code":"<?php file_put_contents(\\"/digi-probe/blueprint-fin\\", \\"1\\");"}')]}
 JSON
 host="127.0.0.1:$PORT"
 # Una red no admite un puerto en la dirección: se llama playground.test y se llega por 127.0.0.1:$PORT (cabecera Host en
@@ -116,6 +116,8 @@ for i in $(seq 1 400); do
   sleep 3
   kill -0 "$SERVER" 2>/dev/null || break
   [ -f "$OUT/probe/setup-error.txt" ] && break
+  # En «cli» el servidor ya responde mientras el blueprint sigue con `wp plugin update`: se espera a su último paso.
+  [ "$ESCENARIO" = cli ] && [ ! -f "$OUT/probe/blueprint-fin" ] && continue
   if [ -s "$OUT/probe/setup.json" ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -m 60 -H "Host: $host" "http://127.0.0.1:$PORT/?rest_route=%2F")" = 200 ]; then ready=1; break; fi
 done
 [ "$ready" = 1 ] || { echo "El sitio no quedó listo"; cat "$OUT/probe/setup-error.txt" "$OUT/probe/stress.log" "$OUT/probe/fatal.log" 2>/dev/null || true; tail -20 "$OUT/server.log"; exit 1; }

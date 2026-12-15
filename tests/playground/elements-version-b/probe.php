@@ -22,6 +22,7 @@ add_filter( 'pre_wp_mail', '__return_true' );
 add_filter(
 	'pre_http_request',
 	static function ( $pre, $args, $url ) {
+		@file_put_contents( '/digi-probe/http.log', gmdate( 'H:i:s' ) . ' ' . ( $args['method'] ?? 'GET' ) . ' ' . substr( (string) $url, 0, 200 ) . "\n", FILE_APPEND ); // phpcs:ignore
 		// La Release de GitHub, servida desde /digi-zips: el índice (digitalisimo-plugins.json, con la entrada principal y la
 		// versión B) y los ZIP por su nombre de asset, para que el actualizador real de Elements decida qué instalar.
 		if ( preg_match( '#^https://github\.com/danbutanda/digitalisimo-plugin/releases/(?:latest/download|download/[A-Za-z0-9._-]+)/([a-z0-9.-]+\.(?:json|zip))$#', (string) $url, $m ) && is_file( '/digi-zips/' . $m[1] ) ) {
@@ -37,6 +38,18 @@ add_filter(
 				'response' => array( 'code' => 200, 'message' => 'OK' ),
 				'cookies'  => array(),
 				'filename' => ! empty( $args['stream'] ) ? $args['filename'] : null,
+			);
+		}
+		// La consulta de actualizaciones de wordpress.org, con nada que actualizar: sin respuesta, WordPress no guarda la
+		// lista de plugins comprobados (`checked`) en update_plugins y ningún actualizador propio puede anotar la suya, que
+		// es lo que leen la actualización automática y `wp plugin update`.
+		if ( preg_match( '#^https?://api\.wordpress\.org/plugins/update-check/#', (string) $url ) ) {
+			return array(
+				'headers'  => array( 'content-type' => 'application/json' ),
+				'body'     => '{"plugins":[],"translations":[],"no_update":[]}',
+				'response' => array( 'code' => 200, 'message' => 'OK' ),
+				'cookies'  => array(),
+				'filename' => null,
 			);
 		}
 		$host = wp_parse_url( (string) $url, PHP_URL_HOST );
@@ -59,6 +72,13 @@ add_filter(
 				'cookies'  => array(),
 				'filename' => null,
 			);
+		}
+		// La comprobación de errores fatales tras una actualización automática (WP_Automatic_Updater::has_fatal_error(), una
+		// petición al propio sitio con wp_scrape_key): sin respuesta, WordPress da la actualización por fallida y vuelve a
+		// la versión anterior. Se responde «sin error» (sin el resultado del raspado) y la prueba comprueba aparte, en las
+		// peticiones siguientes, que el sitio carga y que fatal.log sigue vacío.
+		if ( false !== strpos( (string) $url, 'wp_scrape_key=' ) ) {
+			return array( 'headers' => array(), 'body' => '', 'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array(), 'filename' => null );
 		}
 		return new WP_Error( 'digi_vb_loopback', 'El único proceso de PHP está ocupado.' );
 	},
@@ -88,6 +108,13 @@ add_action(
 	},
 	50,
 	2
+);
+// Lo que hizo la actualización automática (wp-cron.php → wp_maybe_auto_update), en auto.log.
+add_action(
+	'automatic_updates_complete',
+	static function ( $results ) {
+		@file_put_contents( '/digi-probe/auto.log', gmdate( 'H:i:s' ) . ' ' . wp_json_encode( $results ) . "\n", FILE_APPEND ); // phpcs:ignore
+	}
 );
 register_shutdown_function(
 	static function () {
@@ -251,8 +278,45 @@ add_action(
 						delete_site_transient( $key );
 					}
 					delete_option( 'auto_updater.lock' );
-					delete_transient( 'doing_cron' );
-					return array( 'programado' => wp_schedule_single_event( time() - 1, 'wp_maybe_auto_update' ) );
+					$scheduled = wp_schedule_single_event( time() - 1, 'wp_maybe_auto_update' );
+					// El cerrojo de wp-cron.php, como lo pone spawn_cron(): cada petición intenta lanzar el cron y deja el suyo,
+					// así que wp-cron.php se llama con este valor (?doing_wp_cron=) para que no se salte la tanda.
+					$lock = sprintf( '%.22F', microtime( true ) );
+					set_transient( 'doing_cron', $lock );
+					return array( 'programado' => $scheduled, 'cerrojo' => $lock );
+				},
+			)
+		);
+		register_rest_route(
+			'digi-vb/v1',
+			'/auto',
+			array(
+				'methods'             => 'GET',
+				'permission_callback' => $admin,
+				// Por qué la actualización automática haría (o no) lo que se espera: lo que mira WP_Automatic_Updater.
+				'callback'            => static function () use ( $load ) {
+					$load();
+					require_once ABSPATH . 'wp-admin/includes/update.php';
+					require_once ABSPATH . 'wp-admin/includes/class-wp-automatic-updater.php';
+					$u    = new WP_Automatic_Updater();
+					if ( ! empty( $_GET['refrescar'] ) ) {
+						wp_update_plugins();
+					}
+					$t    = get_site_transient( 'update_plugins' );
+					$item = is_object( $t ) && isset( $t->response['digitalisimo-elements/pro-elements.php'] ) ? $t->response['digitalisimo-elements/pro-elements.php'] : null;
+					return array(
+						'desactivada' => $u->is_disabled(),
+						'vcs'         => $u->is_vcs_checkout( WP_PLUGIN_DIR ),
+						'archivos'    => wp_is_file_mod_allowed( 'automatic_updater' ),
+						'tipo'        => wp_is_auto_update_enabled_for_type( 'plugin' ),
+						'checked'     => is_object( $t ) && isset( $t->checked ),
+						'oferta'      => $item,
+						'deberia'     => $item ? $u->should_update( 'plugin', $item, WP_PLUGIN_DIR ) : null,
+						'cerrojo'     => get_option( 'auto_updater.lock' ),
+						'registro'    => is_file( '/digi-probe/auto.log' ) ? (string) file_get_contents( '/digi-probe/auto.log' ) : '',
+						'http'        => is_file( '/digi-probe/http.log' ) ? substr( (string) file_get_contents( '/digi-probe/http.log' ), -3000 ) : '',
+						'cron'        => array_values( array_filter( array_map( static function ( $e ) { return implode( ',', array_keys( (array) $e ) ); }, (array) _get_cron_array() ) ) ),
+					);
 				},
 			)
 		);
