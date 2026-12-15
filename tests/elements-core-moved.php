@@ -37,6 +37,13 @@ namespace {
 			}
 		}
 	}
+	$GLOBALS['fs_method'] = 'direct';
+	$GLOBALS['site_t']    = array();
+	$GLOBALS['admin']     = true;
+	function get_filesystem_method( $args = array(), $context = '' ) { return $GLOBALS['fs_method']; }
+	function get_site_transient( $k ) { return $GLOBALS['site_t'][ $k ] ?? false; }
+	function set_site_transient( $k, $v, $t = 0 ) { $GLOBALS['site_t'][ $k ] = $v; return true; }
+	function is_admin() { return $GLOBALS['admin']; }
 	function posix_geteuid_safe() { return function_exists( 'posix_geteuid' ) ? posix_geteuid() : -1; }
 	/** WP_Filesystem_Direct::dirlist() y delete() de WordPress 7.2 (wp-admin/includes/class-wp-filesystem-direct.php), lo que usan. */
 	function wp_fs_dirlist( $path ) {
@@ -154,6 +161,52 @@ namespace {
 	moved_write( $root . 'elementor/elementor.php', "<?php\n" );
 	check_moved( array() === $core::stale_bridge( rtrim( $root, '/' ) ) && is_dir( $root . 'elementor' ) && $core::BRIDGE_STALE >= 3 * 3600, 'Un puente reciente (una actualización en curso, aunque sea larga) no se quita.' );
 	check_moved( array( 'elementor' ) === $core::stale_bridge( rtrim( $root, '/' ), 0 ) && ! file_exists( $root . 'elementor' ) && is_dir( $root . 'motor' ), 'Un puente viejo se quita; la carpeta real queda.' );
+
+	// Tercera revisión. Un puente sobrado y luego el ZIP de siempre por FTP encima: la carpeta con la marca es ahora la del
+	// núcleo en uso (marca/paquete.php «normal»). Nunca se borra: sólo se quita la marca.
+	moved_write( $root . 'motor/elementor.php', "<?php // B\n" );
+	moved_write( $root . 'marca/paquete.php', "<?php return 'normal';\n" );
+	moved_write( $root . 'elementor/.digitalisimo-puente', (string) ( time() - 86400 ) );
+	moved_write( $root . 'elementor/elementor.php', "<?php // el de siempre, subido por FTP\n" );
+	moved_write( $root . 'elementor/includes/plugin.php', "<?php\n" );
+	check_moved( array( 'elementor' ) === $core::stale_bridge( rtrim( $root, '/' ), 0 ) && is_file( $root . 'elementor/elementor.php' ) && is_file( $root . 'elementor/includes/plugin.php' ) && ! is_file( $root . 'elementor/.digitalisimo-puente' ), 'Un puente viejo en la carpeta que marca/paquete.php señala como activa (FTP encima) no se borra: sólo se quita la marca.' );
+	// Con «b» manda motor/; elementor/ con la marca pero que no es espejo de motor/ (otro elementor.php): tampoco se borra.
+	moved_write( $root . 'marca/paquete.php', "<?php return 'b';\n" );
+	moved_write( $root . 'elementor/.digitalisimo-puente', (string) ( time() - 86400 ) );
+	check_moved( array( 'elementor' ) === $core::stale_bridge( rtrim( $root, '/' ), 0 ) && is_file( $root . 'elementor/includes/plugin.php' ) && ! is_file( $root . 'elementor/.digitalisimo-puente' ), 'Un puente que no es espejo de la otra carpeta (otro elementor.php) no se borra: sólo se quita la marca.' );
+	moved_rmdir( $root . 'elementor' );
+	moved_write( $root . 'motor/elementor.php', "<?php\n" );
+	// Marca vacía (escrita a medias): cuenta su fecha de archivo, no «hace siglos».
+	moved_write( $root . 'elementor/elementor.php', "<?php\n" );
+	moved_write( $root . 'elementor/.digitalisimo-puente', '' );
+	check_moved( array() === $core::stale_bridge( rtrim( $root, '/' ) ) && is_dir( $root . 'elementor' ), 'Una marca vacía o ilegible cuenta como reciente (su fecha de archivo).' );
+	// Desde el front no se borra; un borrado que falló no se reintenta hasta pasada una hora.
+	file_put_contents( $root . 'elementor/.digitalisimo-puente', (string) ( time() - 86400 ) );
+	$GLOBALS['admin'] = false;
+	check_moved( array() === $core::stale_bridge( rtrim( $root, '/' ) ) && is_dir( $root . 'elementor' ), 'Desde el front un puente sobrado no se borra (se deja para el escritorio o el cron).' );
+	$GLOBALS['admin'] = true;
+	$GLOBALS['site_t'][ $core::BRIDGE_FAILED ] = time();
+	check_moved( array() === $core::stale_bridge( rtrim( $root, '/' ) ) && is_dir( $root . 'elementor' ), 'Si el último borrado falló hace menos de una hora, no se reintenta en cada visita.' );
+	unset( $GLOBALS['site_t'][ $core::BRIDGE_FAILED ] );
+	chmod( $root . 'elementor', 0555 );
+	$failed = array() === $core::stale_bridge( rtrim( $root, '/' ) ) && false !== get_site_transient( $core::BRIDGE_FAILED );
+	chmod( $root . 'elementor', 0755 );
+	check_moved( $failed || 0 === posix_geteuid_safe() || is_writable( $root . 'elementor/elementor.php' ) && ! is_dir( $root . 'elementor' ), 'Un borrado que no se puede hacer (otro dueño) queda anotado para no reintentarlo enseguida.' );
+	unset( $GLOBALS['site_t'][ $core::BRIDGE_FAILED ] );
+	// Si el borrado se corta, la marca es lo último que se va: lo que quede se sigue reconociendo como puente.
+	check_moved( is_file( $root . 'elementor/.digitalisimo-puente' ) || ! is_dir( $root . 'elementor' ), 'La marca del puente se borra al final.' );
+	$code = (string) file_get_contents( __DIR__ . '/../digitalisimo-elements/digitalisimo-core.php' );
+	check_moved( 1 === preg_match( '/if \( \$path === \$mark \) \{\s*continue;/', $code ) && 1 === preg_match( '/@unlink\( \$mark \);[^\n]*\n\s*return @rmdir\( \$tree \);/', $code ), 'remove_bridge() deja la marca para el final.' );
+	if ( is_dir( $root . 'elementor' ) ) {
+		$core::remove_bridge( $root . 'elementor' ) || moved_rmdir( $root . 'elementor' );
+	}
+	moved_write( $root . 'marca/paquete.php', "<?php return 'b';\n" );
+
+	// Sólo con escritura directa (get_filesystem_method() 'direct'): con ftpext o ssh2 la vuelta atrás de WordPress no
+	// puede borrar el puente.
+	$GLOBALS['fs_method'] = 'ftpext';
+	check_moved( false === $core::bridge_available( rtrim( $root, '/' ), false ), 'Con FS_METHOD ftpext (o ssh2) no se arma el puente: el actualizador no ofrece la versión B.' );
+	$GLOBALS['fs_method'] = 'direct';
 
 	// Sin poder armar el puente (carpeta del plugin sin escritura para PHP, como con FS_METHOD ftp), bridge_available() lo
 	// dice y el actualizador no ofrece la versión B.

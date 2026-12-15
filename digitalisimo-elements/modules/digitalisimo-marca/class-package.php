@@ -89,12 +89,15 @@ final class Package {
 	 * extraído por FTP encima de la B deja el índice, pero trae su `paquete.php`: Digitalisimo_Elements_Core::package_kind()).
 	 */
 	public static function transformed(): bool {
-		if ( ! is_readable( self::plugin_dir() . '/marca/indice.php' ) ) {
-			return false;
+		if ( null === self::$transformed ) {
+			$file              = self::plugin_dir() . '/marca/paquete.php';
+			self::$transformed = is_readable( self::plugin_dir() . '/marca/indice.php' ) && 'normal' !== ( is_readable( $file ) ? include $file : '' );
 		}
-		$file = self::plugin_dir() . '/marca/paquete.php';
-		return 'normal' !== ( is_readable( $file ) ? include $file : '' );
+		return self::$transformed;
 	}
+
+	/** @var bool|null transformed(), una vez por petición (reset() lo vuelve a mirar). */
+	private static $transformed = null;
 
 	/** @return array<string,string|null> ruta original → ruta publicada (null: no se publica). */
 	public static function index(): array {
@@ -115,6 +118,7 @@ final class Package {
 		self::$fallback  = $fallback;
 		self::$error    = '';
 		self::$uploads  = null;
+		self::$transformed = null;
 	}
 
 	/** ¿Ya se decidió el modo de esta petición? */
@@ -1538,9 +1542,10 @@ final class Package {
 		if ( $plugins && ! in_array( $mine, $plugins, true ) ) {
 			return;
 		}
-		self::$index     = null;
-		self::$entries   = null;
-		self::$published = null;
+		self::$index       = null;
+		self::$entries     = null;
+		self::$published   = null;
+		self::$transformed = null; // El paquete nuevo, ya en el disco.
 		if ( ! self::transformed() ) {
 			// Del paquete transformado al de siempre (P-5): las carpetas de originales ya no hacen falta. Quedan para retirar
 			// (las páginas en caché las siguen pidiendo un día) y se purgan las cachés conocidas.

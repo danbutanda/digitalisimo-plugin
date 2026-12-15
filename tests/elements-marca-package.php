@@ -1008,6 +1008,11 @@ check( ! Package::transformed() && '' === Package::mode(), 'K18 con marca/paquet
 file_put_contents( $pl . '/marca/paquete.php', $pk );
 Package::reset();
 check( Package::transformed(), 'K18 con «b» vuelve a serlo' );
+// transformed() lee marca/paquete.php una vez por petición (se llama muchas veces).
+file_put_contents( $pl . '/marca/paquete.php', "<?php return 'normal';\n" );
+$cached18 = Package::transformed();
+file_put_contents( $pl . '/marca/paquete.php', $pk );
+check( true === $cached18, 'K18 transformed() guarda lo que leyó de marca/paquete.php durante la petición' );
 // Subidas en un servicio remoto (s3://…): no se intenta copiar; los originales salen por PHP.
 $GLOBALS['upload_dir'] = array( 'basedir' => 's3://cubeta/uploads', 'baseurl' => 'https://cubeta.s3.test/uploads', 'error' => false );
 Package::reset( null, 'off' );

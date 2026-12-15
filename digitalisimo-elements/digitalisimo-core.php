@@ -213,6 +213,10 @@ final class Digitalisimo_Elements_Core {
 	const BRIDGE_STALE = 21600;
 	/** Si este servidor puede armar el puente (bridge_available()), por un día. */
 	const BRIDGE_CHECK = 'digitalisimo_elements_puente';
+	/** Un puente sobrado que no se pudo borrar (otro dueño): no se reintenta hasta que caduque (una hora). */
+	const BRIDGE_FAILED = 'digitalisimo_elements_puente_fallo';
+	/** Espacio libre que hace falta para armar el puente con copias en vez de enlaces duros (bytes). */
+	const BRIDGE_COPY_ROOM = 314572800;
 
 	/** @var string puente armado por bridge_moved_core() en esta petición ('' si ninguno). */
 	private static $bridge = '';
@@ -264,7 +268,15 @@ final class Digitalisimo_Elements_Core {
 					}
 					continue;
 				}
-				if ( ! @link( $path, $to ) && ! @copy( $path, $to ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+				if ( @link( $path, $to ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+					continue;
+				}
+				// Sin enlaces duros, copias (unos 100 MB): sólo si queda espacio de sobra en el disco.
+				if ( ! isset( $room ) ) {
+					$free = function_exists( 'disk_free_space' ) ? @disk_free_space( $dst ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+					$room = false === $free || $free >= self::BRIDGE_COPY_ROOM;
+				}
+				if ( ! $room || ! @copy( $path, $to ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
 					return false;
 				}
 			}
@@ -280,10 +292,14 @@ final class Digitalisimo_Elements_Core {
 		if ( is_link( $tree ) || ! is_file( $tree . '/' . self::BRIDGE_MARK ) ) {
 			return false;
 		}
+		$mark = $tree . '/' . self::BRIDGE_MARK;
 		try {
 			$it = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $tree, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST );
 			foreach ( $it as $file ) {
 				$path = (string) $file;
+				if ( $path === $mark ) {
+					continue; // La marca, al final: si el borrado se corta, lo que quede se sigue reconociendo como puente.
+				}
 				if ( is_dir( $path ) && ! is_link( $path ) ) {
 					@rmdir( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 				} else {
@@ -293,6 +309,11 @@ final class Digitalisimo_Elements_Core {
 		} catch ( \Throwable $e ) {
 			return false;
 		}
+		$rest = @scandir( $tree ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		if ( ! is_array( $rest ) || array_diff( $rest, array( '.', '..', self::BRIDGE_MARK ) ) ) {
+			return false; // Algo no se pudo borrar: la marca se queda.
+		}
+		@unlink( $mark ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		return @rmdir( $tree ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 	}
 
@@ -305,24 +326,74 @@ final class Digitalisimo_Elements_Core {
 	}
 
 	/**
-	 * Un puente que dejó una actualización cortada antes de quitarlo: si la carpeta real del núcleo es la otra y el puente
-	 * tiene más de `$age` segundos (uno más nuevo puede ser de una actualización en curso en otra petición), se borra. Lo
-	 * llama dir() una vez por petición (una comprobación de archivo si no hay nada).
+	 * Un puente que dejó una actualización cortada antes de quitarlo: se borra si tiene más de `$age` segundos (uno más nuevo
+	 * puede ser de una actualización en curso en otra petición; la edad sale de la marca o, si está vacía o no se lee, de
+	 * su fecha), si la carpeta real del núcleo es la otra y si es de verdad su espejo (`elementor.php` el mismo archivo o
+	 * con el mismo contenido). Si la carpeta con la marca es la del núcleo en uso (un ZIP subido por FTP encima de un puente
+	 * sobrado) o no es espejo de la otra, sólo se quita la marca: sus archivos no se tocan. Si no se puede borrar (otro
+	 * dueño), se anota y no se reintenta hasta pasada una hora, y nunca desde el front. Lo llama dir() una vez por petición
+	 * (una comprobación de archivo si no hay nada).
 	 *
-	 * @return string[] puentes quitados
+	 * @return string[] puentes quitados (o desmarcados)
 	 */
 	public static function stale_bridge( $root, $age = self::BRIDGE_STALE ) {
 		$gone = array();
 		foreach ( array( 'elementor' => 'motor', 'motor' => 'elementor' ) as $name => $other ) {
-			$mark = $root . '/' . $name . '/' . self::BRIDGE_MARK;
+			$tree = $root . '/' . $name;
+			$mark = $tree . '/' . self::BRIDGE_MARK;
 			if ( ! is_file( $mark ) || ! is_readable( $root . '/' . $other . '/elementor.php' ) || is_file( $root . '/' . $other . '/' . self::BRIDGE_MARK ) ) {
 				continue;
 			}
-			if ( time() - (int) @file_get_contents( $mark ) >= $age && self::remove_bridge( $root . '/' . $name ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+			$when = (int) trim( (string) @file_get_contents( $mark ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+			if ( $when <= 0 ) {
+				$when = (int) @filemtime( $mark ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			}
+			if ( $when <= 0 ) {
+				$when = time(); // Sin fecha: reciente.
+			}
+			if ( time() - $when < $age ) {
+				continue;
+			}
+			// La carpeta que manda (marca/paquete.php) o una que no es espejo de la otra: es un núcleo, no un puente.
+			if ( $tree . '/' === self::core_folder( $root ) || ! self::mirrors( $tree, $root . '/' . $other ) ) {
+				if ( @unlink( $mark ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+					$gone[] = $name;
+				}
+				continue;
+			}
+			if ( ! self::may_retry_removal() ) {
+				continue;
+			}
+			if ( self::remove_bridge( $tree ) ) {
 				$gone[] = $name;
+			} elseif ( function_exists( 'set_site_transient' ) ) {
+				set_site_transient( self::BRIDGE_FAILED, time(), 3600 );
 			}
 		}
 		return $gone;
+	}
+
+	/** ¿`$tree` es espejo de `$core`? Su `elementor.php` es el mismo archivo (enlace duro) o tiene el mismo contenido. */
+	public static function mirrors( $tree, $core ) {
+		$a = $tree . '/elementor.php';
+		$b = $core . '/elementor.php';
+		if ( ! is_file( $a ) || ! is_file( $b ) ) {
+			return false;
+		}
+		$sa = @stat( $a ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		$sb = @stat( $b ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		if ( is_array( $sa ) && is_array( $sb ) && $sa['ino'] && $sa['ino'] === $sb['ino'] && $sa['dev'] === $sb['dev'] ) {
+			return true;
+		}
+		return @md5_file( $a ) === @md5_file( $b ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+	}
+
+	/** Borrar un puente sobrado: no desde el front, y no si el último intento falló hace menos de una hora. */
+	private static function may_retry_removal() {
+		if ( function_exists( 'is_admin' ) && ! is_admin() && ! ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) && ! ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+			return false;
+		}
+		return ! function_exists( 'get_site_transient' ) || false === get_site_transient( self::BRIDGE_FAILED );
 	}
 
 	/**
@@ -336,9 +407,15 @@ final class Digitalisimo_Elements_Core {
 		if ( 'si' === $cached || 'no' === $cached ) {
 			return 'si' === $cached;
 		}
-		$test = $root . '/.digitalisimo-puente-prueba-' . getmypid();
-		$ok   = false;
-		if ( @mkdir( $test, 0755 ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		// Con otro método de escritura (ftpext, ssh2), la vuelta atrás de WordPress borra la carpeta del plugin por ese medio y
+		// el puente, escrito por PHP, puede quedar sin borrar: sólo con escritura directa.
+		if ( ! function_exists( 'get_filesystem_method' ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-admin/includes/file.php' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+		}
+		$direct = function_exists( 'get_filesystem_method' ) && 'direct' === get_filesystem_method( array(), $root );
+		$test   = $root . '/.digitalisimo-puente-prueba-' . getmypid();
+		$ok     = false;
+		if ( $direct && @mkdir( $test, 0755 ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 			$ok = false !== @file_put_contents( $test . '/a.php', '<?php return 1;' ) && ( @link( $test . '/a.php', $test . '/b.php' ) || @copy( $test . '/a.php', $test . '/b.php' ) ) && is_readable( $test . '/b.php' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
 			@unlink( $test . '/a.php' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 			@unlink( $test . '/b.php' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
