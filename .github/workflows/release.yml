@@ -846,6 +846,11 @@ jobs:
         # la Release sale igual con el ZIP de siempre y un aviso (paso siguiente): no frena la corrección urgente de otro
         # plugin, y ningún sitio cambia de paquete.
         id: version_b
+        # SUSPENDIDA el 2026-12-17 (reversa de flota, docs/MARCA_PROPIA.md «Revertir»): el paquete B enmascara la palabra
+        # del motor en las plantillas .twig, y el marcador de hijos de los contenedores atómicos ya no coincide con el que
+        # busca el PHP del núcleo: las páginas V4 salían vacías. Sin la entrada «b» del índice, los sitios en B vuelven al
+        # ZIP de siempre con esta versión. No se reactiva sin una prueba que pinte contenedores V4 con el paquete B.
+        if: ${{ false }}
         continue-on-error: true
         run: |
           b="$RUNNER_TEMP/digitalisimo-b"
