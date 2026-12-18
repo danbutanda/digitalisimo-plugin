@@ -42,11 +42,39 @@ class Digitalisimo_Integrations_Sitemap {
 
 	/** Nombres humanos derivados del nombre público del tipo, sin paginación técnica. */
 	public static function filenames() {
+		return self::names()['files'];
+	}
+
+	/**
+	 * Archivos que un tipo ocupaba antes de reservar los numerados ('articulos-2.xml' => 'tipo'): su nombre de antes
+	 * lleva al nuevo mientras el archivo numerado del otro tipo no exista.
+	 */
+	public static function moved() {
+		return self::names()['moved'];
+	}
+
+	/**
+	 * ¿El nombre es el de un archivo siguiente de otro tipo («articulos-2» con «articulos» en la lista)? Sólo cuenta un
+	 * número que puede existir: del 2 a MAX_FILES, sin ceros a la izquierda («Productos 2025» junto a productos no
+	 * choca: un tipo nunca llega a 2 025 archivos).
+	 */
+	private static function numbered( $name, array $names ) {
+		return (bool) preg_match( '/^(.+)-([1-9][0-9]{0,5})$/', $name, $m ) && (int) $m[2] >= 2 && (int) $m[2] <= self::MAX_FILES && isset( $names[ $m[1] ] );
+	}
+
+	/** @var array Nombres ya calculados en esta petición, por sitio y tipos. */
+	private static $names = array();
+
+	private static function names() {
 		$types = Digitalisimo_Integrations_SEO_Suite::sitemap_posts( get_post_types( array( 'public' => true ), 'objects' ) );
 		// Reservar siempre los nombres conocidos antes de resolver posibles colisiones de CPT.
 		$ordered = array();
 		foreach ( array( 'page', 'post', 'product' ) as $type ) if ( isset( $types[ $type ] ) ) $ordered[ $type ] = $types[ $type ];
 		$types = $ordered + $types;
+		$key = array( function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0 );
+		foreach ( $types as $type => $object ) $key[] = array( $type, $object->labels->name ?? null, $object->label ?? null, $object->labels->singular_name ?? null );
+		$key = md5( serialize( $key ) );
+		if ( isset( self::$names[ $key ] ) ) return self::$names[ $key ];
 		$files = array();
 		$used  = array( 'sitemap' => true );
 		foreach ( $types as $type => $object ) {
@@ -61,9 +89,46 @@ class Digitalisimo_Integrations_Sitemap {
 			}
 			if ( isset( $used[ $name ] ) ) $name .= '-' . sanitize_title( $type );
 			$used[ $name ] = true;
-			$files[ $type ] = $name . '.xml';
+			$files[ $type ] = $name;
 		}
-		return $files;
+		// Desde SEO 1.0.284 un tipo se parte en articulos.xml, articulos-2.xml…: un tipo cuyo nombre es el de un archivo
+		// siguiente de otro («Artículos 2» → articulos-2) le ganaba ese archivo y el índice lo listaba dos veces. El
+		// numerado queda para el tipo base y el otro cambia de nombre; los sitios sin choque conservan los suyos.
+		// Del nombre más corto al más largo (la base de un numerado siempre es más corta): el resultado no depende del
+		// orden en que se registran los tipos y sólo cambia el que choca con un nombre que se queda.
+		$raw = array_flip( $files );
+		$order = array_keys( $files );
+		usort( $order, function( $a, $b ) use ( $files ) { return array( strlen( $files[ $a ] ), $files[ $a ], $a ) <=> array( strlen( $files[ $b ] ), $files[ $b ], $b ); } );
+		$final = array();
+		$moved = array();
+		foreach ( $order as $type ) {
+			$name = $files[ $type ];
+			if ( self::numbered( $name, $final ) ) {
+				// Libre: no usado, no es numerado de un nombre que se queda y no hace numerado a otro nombre del sitio.
+				$taken = function( $candidate ) use ( $used, $final, $raw ) {
+					if ( isset( $used[ $candidate ] ) || isset( $final[ $candidate ] ) || self::numbered( $candidate, $final ) ) return true;
+					foreach ( array_keys( $raw + $final ) as $other ) if ( self::numbered( (string) $other, array( $candidate => true ) ) ) return true;
+					return false;
+				};
+				$object = $types[ $type ];
+				$new    = '';
+				// Como un nombre repetido: primero el singular, luego el tipo y, en el peor caso, el tipo con un número.
+				foreach ( array( sanitize_title( $object->labels->singular_name ?? '' ), sanitize_title( $type ) ) as $suffix ) {
+					if ( '' !== $suffix && ! $taken( $name . '-' . $suffix ) ) { $new = $name . '-' . $suffix; break; }
+				}
+				for ( $i = 2; '' === $new; ++$i ) if ( ! $taken( $name . '-' . sanitize_title( $type ) . '-' . $i ) ) $new = $name . '-' . sanitize_title( $type ) . '-' . $i;
+				// El nombre de antes es un archivo numerado del tipo base: requested() lo reconoce y, mientras ese archivo
+				// no exista, maybe_serve() lleva al nombre nuevo.
+				$moved[ $name . '.xml' ] = $type;
+				$used[ $new ]   = true;
+				$files[ $type ] = $name = $new;
+			}
+			$final[ $name ] = true;
+		}
+		return self::$names[ $key ] = array(
+			'files' => array_map( function( $name ) { return $name . '.xml'; }, $files ),
+			'moved' => $moved,
+		);
 	}
 
 	/** Coincidencia exacta con la ruta del blog en curso, incluso en subdirectorios. */
@@ -120,7 +185,13 @@ class Digitalisimo_Integrations_Sitemap {
 		}
 		$page = (int) ( $route['page'] ?? 1 );
 		// Un archivo siguiente sin contenidos no existe (el primero responde siempre, aunque esté vacío).
-		if ( $page > 1 && ! self::page_exists( $route['type'], $page ) ) self::not_found();
+		if ( $page > 1 && ! self::page_exists( $route['type'], $page ) ) {
+			// El nombre que tenía antes un tipo que chocaba con este archivo lleva a su nombre nuevo; temporal (302): deja
+			// de valer cuando el tipo base llega a tener ese archivo.
+			$moved = self::moved()[ self::page_filename( self::filenames()[ $route['type'] ], $page ) ] ?? '';
+			if ( $moved ) { wp_redirect( self::endpoint( self::filenames()[ $moved ] ), 302 ); exit; }
+			self::not_found();
+		}
 		if ( $route['slash'] ) {
 			$filename = 'main' === $route['type'] ? 'sitemap.xml' : self::page_filename( self::filenames()[ $route['type'] ], $page );
 			wp_redirect( self::endpoint( $filename ), 301 ); exit;
@@ -176,16 +247,27 @@ class Digitalisimo_Integrations_Sitemap {
 		return $pages;
 	}
 
-	/** En una instalación individual, sitemap.xml es un índice de archivos legibles. */
-	public static function index_xml() {
-		echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
-		echo '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
+	/**
+	 * Los archivos de cada tipo, como los lista el índice: tipo => array( 'articulos.xml', 'articulos-2.xml'… ), vacío
+	 * si el tipo no tiene contenidos.
+	 */
+	public static function files() {
+		$files = array();
 		foreach ( self::filenames() as $type => $filename ) {
 			$pages = self::pages( $type );
 			// Las páginas se listan siempre que la portada sea la de entradas: su archivo lleva la portada.
 			if ( 'page' === $type && 'page' !== get_option( 'show_on_front' ) ) $pages = max( 1, $pages );
-			for ( $page = 1; $page <= $pages; ++$page ) echo '<sitemap><loc>' . esc_xml( self::endpoint( self::page_filename( $filename, $page ) ) ) . "</loc></sitemap>\n";
+			$files[ $type ] = array();
+			for ( $page = 1; $page <= $pages; ++$page ) $files[ $type ][] = self::page_filename( $filename, $page );
 		}
+		return $files;
+	}
+
+	/** En una instalación individual, sitemap.xml es un índice de archivos legibles. */
+	public static function index_xml() {
+		echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
+		echo '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
+		foreach ( self::files() as $list ) foreach ( $list as $filename ) echo '<sitemap><loc>' . esc_xml( self::endpoint( $filename ) ) . "</loc></sitemap>\n";
 		if ( self::news_enabled() ) echo '<sitemap><loc>' . esc_xml( self::endpoint( self::NEWS_FILE ) ) . "</loc></sitemap>\n";
 		if ( self::video_listed() ) echo '<sitemap><loc>' . esc_xml( self::endpoint( self::VIDEO_FILE ) ) . "</loc></sitemap>\n";
 		echo "</sitemapindex>\n";

@@ -487,9 +487,12 @@ final class Php_Errors {
 	public static function read_log( $path ) {
 		$out = array();
 		try {
-			$size = (int) @filesize( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-			$fh   = @fopen( $path, 'rb' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+			$fh = @fopen( $path, 'rb' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_fopen
 			if ( ! $fh ) return array();
+			// El tamaño del archivo abierto, no el de filesize(): hasta PHP 8.3 la caché de stat() de la petición puede
+			// guardar el de antes de que el archivo se vaciara o rotara, y la lectura saltaba más allá del final.
+			$stat = fstat( $fh );
+			$size = (int) ( $stat['size'] ?? 0 );
 			$offset = max( 0, $size - self::TAIL_BYTES );
 			if ( $offset ) fseek( $fh, $offset );
 			$tail = (string) fread( $fh, self::TAIL_BYTES ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread
