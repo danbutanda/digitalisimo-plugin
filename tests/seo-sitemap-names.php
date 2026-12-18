@@ -5,8 +5,13 @@
  *   S1 un tipo cuyo nombre es el de un archivo siguiente de otro («Artículos 2» → articulos-2) cambia de nombre: el
  *      numerado queda para el tipo base, el índice lista cada archivo una sola vez y cada ruta lleva a su tipo;
  *   S2 los sitios sin choque conservan todos sus nombres (también «Noticias 2» sin un tipo «Noticias» y los repetidos);
- *   S3 el nombre de antes del tipo que cambió lleva al nuevo (301) mientras el archivo numerado no exista;
- *   S4 el panel («Sitemaps por tipo de contenido») lista también los archivos numerados, cada uno una vez.
+ *   S3 el nombre de antes del tipo que cambió lleva al nuevo (302: deja de valer cuando el tipo base llega a tener ese
+ *      archivo) mientras el archivo numerado no exista;
+ *   S4 el panel («Sitemaps por tipo de contenido») lista también los archivos numerados, cada uno una vez;
+ *   S5 (revisión) sólo choca un número que puede existir (2 a MAX_FILES): «Productos 2025» se queda;
+ *   S6 (revisión) el resultado no depende del orden en que se registran los tipos, sólo cambia el que choca con un
+ *      nombre que se queda y todo nombre viejo lleva al nuevo;
+ *   S7 (revisión) los nombres se calculan una vez por petición.
  * Dominios inventados. Uso: php tests/seo-sitemap-names.php
  */
 define( 'ABSPATH', __DIR__ );
@@ -32,6 +37,7 @@ function get_option( $key, $default = null ) { return array( 'blog_public' => 1,
 function wp_parse_url( $url, $part = -1 ) { return parse_url( $url, $part ); }
 /** Como el de WordPress: sin acentos, minúsculas, guiones; conserva «_». */
 function sanitize_title( $text ) {
+	$GLOBALS['digi_sanitize'] = ( $GLOBALS['digi_sanitize'] ?? 0 ) + 1;
 	$text = strtr( (string) $text, array( 'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ñ' => 'n', 'Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U', 'Ñ' => 'N' ) );
 	return trim( preg_replace( '/-+/', '-', preg_replace( '/[^a-z0-9_-]/', '-', strtolower( $text ) ) ), '-' );
 }
@@ -71,7 +77,7 @@ function digi_serve( $uri ) { $_SERVER['REQUEST_URI'] = $uri; try { Digitalisimo
 /** Ningún nombre es el de un archivo siguiente (del 2 en adelante) de otro tipo. */
 function digi_clean( array $files ) {
 	$names = array_map( function( $f ) { return substr( $f, 0, -4 ); }, $files );
-	foreach ( $names as $a ) foreach ( $names as $b ) if ( preg_match( '/^' . preg_quote( $b, '/' ) . '-([1-9][0-9]{0,5})$/', $a, $m ) && (int) $m[1] >= 2 ) return false;
+	foreach ( $names as $a ) foreach ( $names as $b ) if ( preg_match( '/^' . preg_quote( $b, '/' ) . '-([1-9][0-9]{0,5})$/', $a, $m ) && (int) $m[1] >= 2 && (int) $m[1] <= Digitalisimo_Integrations_Sitemap::MAX_FILES ) return false;
 	return count( $names ) === count( array_unique( $names ) );
 }
 
@@ -103,7 +109,7 @@ check( $panel === array_values( array_unique( $panel ) ) && in_array( 'articulos
 // S3 · mientras artículos no tenga un segundo archivo, el nombre de antes lleva al nuevo; otro número que no existe, 404.
 digi_site( array( 'articulos_2' => array( 'Artículos 2', 'Artículo 2', 3 ) ), 10 );
 check( 'articulos-2-articulo-2.xml' === $s::filenames()['articulos_2'], 'S3 el nombre no depende de cuántos contenidos hay' );
-check( '301 https://mapa.test/articulos-2-articulo-2.xml' === digi_serve( '/articulos-2.xml' ), 'S3 /articulos-2.xml lleva al nombre nuevo: ' . digi_serve( '/articulos-2.xml' ) );
+check( '302 https://mapa.test/articulos-2-articulo-2.xml' === digi_serve( '/articulos-2.xml' ), 'S3 /articulos-2.xml lleva al nombre nuevo con 302: ' . digi_serve( '/articulos-2.xml' ) );
 check( '404' === digi_serve( '/articulos-3.xml' ), 'S3 otro archivo que no existe sigue en 404: ' . digi_serve( '/articulos-3.xml' ) );
 check( '200' === digi_serve( '/articulos-2-articulo-2.xml' ), 'S3 el nombre nuevo responde' );
 
@@ -111,6 +117,54 @@ check( '200' === digi_serve( '/articulos-2-articulo-2.xml' ), 'S3 el nombre nuev
 digi_site( array( 'articulos_2' => array( 'Artículos 2', 'Artículo 2', 1 ), 'raro' => array( 'Artículos 2 Artículo 2', 'Raro', 1 ), 'eventos' => array( 'Eventos', 'Evento', 1 ), 'eventos_2' => array( 'Eventos 2', 'Evento', 1 ), 'eventos_2_3' => array( 'Eventos 2 3', 'Evento', 1 ) ) );
 $files = $s::filenames();
 check( digi_clean( $files ) && 'articulos-2-articulo-2.xml' === $files['raro'] && 'eventos.xml' === $files['eventos'], 'S1 sin choques ni repetidos en cadena: ' . json_encode( $files ) );
+
+// S5 · un número que ningún tipo alcanza (más de MAX_FILES archivos) no choca.
+digi_site( array( 'product' => array( 'Productos', 'Producto', 10 ), 'prod2025' => array( 'Productos 2025', 'Producto 2025', 3 ), 'prod2000' => array( 'Productos 2000', 'Producto 2000', 1 ) ) );
+$files = $s::filenames();
+check( 'productos-2025.xml' === $files['prod2025'] && array( 'productos-2000.xml' ) === array_keys( $s::moved() ), 'S5 «Productos 2025» conserva su nombre y «Productos 2000» (puede existir) cambia: ' . json_encode( $files ) . ' ' . json_encode( $s::moved() ) );
+check( '200' === digi_serve( '/productos-2025.xml' ) && array( 'type' => 'prod2025', 'slash' => false ) === digi_route( '/productos-2025.xml' ), 'S5 /productos-2025.xml sigue siendo de «Productos 2025»' );
+
+// S6 · el mismo resultado en cualquier orden; «Eventos 2 3» no choca con nadie cuando «Eventos 2» cambia de nombre.
+$orders = array(
+	array( 'eventos' => array( 'Eventos', 'Evento', 1 ), 'eventos_2_3' => array( 'Eventos 2 3', 'Evento X', 1 ), 'eventos_2' => array( 'Eventos 2', 'Evento Dos', 1 ) ),
+	array( 'eventos_2' => array( 'Eventos 2', 'Evento Dos', 1 ), 'eventos' => array( 'Eventos', 'Evento', 1 ), 'eventos_2_3' => array( 'Eventos 2 3', 'Evento X', 1 ) ),
+	array( 'eventos_2_3' => array( 'Eventos 2 3', 'Evento X', 1 ), 'eventos_2' => array( 'Eventos 2', 'Evento Dos', 1 ), 'eventos' => array( 'Eventos', 'Evento', 1 ) ),
+);
+$seen = array();
+foreach ( $orders as $i => $types ) {
+	digi_site( $types );
+	$files = $s::filenames();
+	ksort( $files );
+	$moved = $s::moved();
+	$seen[] = json_encode( array( $files, $moved ) );
+	check( 'eventos.xml' === $files['eventos'] && 'eventos-2-evento-dos.xml' === $files['eventos_2'] && 'eventos-2-3.xml' === $files['eventos_2_3'] && array( 'eventos-2.xml' => 'eventos_2' ) === $moved, "S6 orden {$i}: sólo cambia «Eventos 2»: " . json_encode( $files ) . ' ' . json_encode( $moved ) );
+	check( '200' === digi_serve( '/eventos-2-3.xml' ) && '302 https://mapa.test/eventos-2-evento-dos.xml' === digi_serve( '/eventos-2.xml' ), "S6 orden {$i}: /eventos-2-3.xml responde y /eventos-2.xml lleva al nombre nuevo" );
+}
+check( 1 === count( array_unique( $seen ) ), 'S6 los tres órdenes dan los mismos nombres' );
+// Todo nombre viejo lleva al nuevo, también en cadena, sin singular y con el tipo base vacío.
+foreach ( array(
+	array( 'eventos' => array( 'Eventos', 'Evento', 1 ), 'e2' => array( 'Eventos 2', 'Evento', 1 ), 'e2b' => array( 'Eventos 2 Evento', 'Otro', 1 ) ),
+	array( 'eventos' => array( 'Eventos', 'Evento', 1 ), 'x' => array( 'Eventos 2', '', 1 ) ),
+	array( 'paginas_2' => array( 'Páginas 2', 'Página 2', 1 ) ),
+	array( 'articulos_2' => array( 'Artículos 2', 'Artículo 2', 1 ), 'raro' => array( 'Artículos 2 Artículo 2', 'Raro', 1 ) ),
+) as $types ) {
+	digi_site( $types );
+	$files = $s::filenames();
+	check( digi_clean( $files ) && $s::moved(), 'S6 sin choques: ' . json_encode( $files ) );
+	foreach ( $s::moved() as $old => $type ) {
+		check( '302 https://mapa.test/' . $files[ $type ] === digi_serve( '/' . $old ), "S6 /{$old} lleva a {$files[ $type ]}: " . digi_serve( '/' . $old ) );
+		check( '302 https://mapa.test/' . $files[ $type ] === digi_serve( '/' . $old . '/' ), "S6 /{$old}/ lleva a {$files[ $type ]}" );
+	}
+}
+
+// S7 · una sola vez por petición (requested(), maybe_serve() y el índice piden los nombres varias veces).
+digi_site( array( 'product' => array( 'Productos', 'Producto', 3 ), 'noticias_2' => array( 'Noticias 2', 'Noticia 2', 4 ) ) );
+$s::filenames();
+$GLOBALS['digi_sanitize'] = 0;
+$s::filenames(); $s::moved(); digi_route( '/articulos.xml' );
+check( 0 === $GLOBALS['digi_sanitize'], 'S7 los nombres no se vuelven a calcular en la misma petición (' . $GLOBALS['digi_sanitize'] . ' llamadas a sanitize_title)' );
+digi_site( array( 'product' => array( 'Productos', 'Producto', 3 ) ) );
+check( ! isset( $s::filenames()['noticias_2'] ), 'S7 otros tipos, otros nombres' );
 
 if ( $fails ) { echo "Sitemap sin choques de nombres: {$fails} fallas.\n"; exit( 1 ); }
 echo "Sitemap sin choques de nombres: cada archivo numerado es de su tipo, el índice no repite y el panel los lista todos.\n";

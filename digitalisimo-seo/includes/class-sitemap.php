@@ -54,12 +54,16 @@ class Digitalisimo_Integrations_Sitemap {
 	}
 
 	/**
-	 * ¿El nombre es el de un archivo siguiente de otro tipo («articulos-2» con «articulos» en la lista)? Los mismos
-	 * números que reconoce requested(): del 2 en adelante, sin ceros a la izquierda.
+	 * ¿El nombre es el de un archivo siguiente de otro tipo («articulos-2» con «articulos» en la lista)? Sólo cuenta un
+	 * número que puede existir: del 2 a MAX_FILES, sin ceros a la izquierda («Productos 2025» junto a productos no
+	 * choca: un tipo nunca llega a 2 025 archivos).
 	 */
 	private static function numbered( $name, array $names ) {
-		return (bool) preg_match( '/^(.+)-([1-9][0-9]{0,5})$/', $name, $m ) && (int) $m[2] >= 2 && isset( $names[ $m[1] ] );
+		return (bool) preg_match( '/^(.+)-([1-9][0-9]{0,5})$/', $name, $m ) && (int) $m[2] >= 2 && (int) $m[2] <= self::MAX_FILES && isset( $names[ $m[1] ] );
 	}
+
+	/** @var array Nombres ya calculados en esta petición, por sitio y tipos. */
+	private static $names = array();
 
 	private static function names() {
 		$types = Digitalisimo_Integrations_SEO_Suite::sitemap_posts( get_post_types( array( 'public' => true ), 'objects' ) );
@@ -67,6 +71,10 @@ class Digitalisimo_Integrations_Sitemap {
 		$ordered = array();
 		foreach ( array( 'page', 'post', 'product' ) as $type ) if ( isset( $types[ $type ] ) ) $ordered[ $type ] = $types[ $type ];
 		$types = $ordered + $types;
+		$key = array( function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0 );
+		foreach ( $types as $type => $object ) $key[] = array( $type, $object->labels->name ?? null, $object->label ?? null, $object->labels->singular_name ?? null );
+		$key = md5( serialize( $key ) );
+		if ( isset( self::$names[ $key ] ) ) return self::$names[ $key ];
 		$files = array();
 		$used  = array( 'sitemap' => true );
 		foreach ( $types as $type => $object ) {
@@ -86,33 +94,38 @@ class Digitalisimo_Integrations_Sitemap {
 		// Desde SEO 1.0.284 un tipo se parte en articulos.xml, articulos-2.xml…: un tipo cuyo nombre es el de un archivo
 		// siguiente de otro («Artículos 2» → articulos-2) le ganaba ese archivo y el índice lo listaba dos veces. El
 		// numerado queda para el tipo base y el otro cambia de nombre; los sitios sin choque conservan los suyos.
+		// Del nombre más corto al más largo (la base de un numerado siempre es más corta): el resultado no depende del
+		// orden en que se registran los tipos y sólo cambia el que choca con un nombre que se queda.
+		$raw = array_flip( $files );
+		$order = array_keys( $files );
+		usort( $order, function( $a, $b ) use ( $files ) { return array( strlen( $files[ $a ] ), $files[ $a ], $a ) <=> array( strlen( $files[ $b ] ), $files[ $b ], $b ); } );
+		$final = array();
 		$moved = array();
-		for ( $round = 0; $round < 10; ++$round ) {
-			$changed = false;
-			foreach ( $files as $type => $name ) {
-				$names = array_flip( $files );
-				unset( $names[ $name ] );
-				if ( ! self::numbered( $name, $names ) ) continue;
-				$object = $types[ $type ];
-				$taken  = function( $candidate ) use ( $names, $used ) {
-					if ( isset( $used[ $candidate ] ) || self::numbered( $candidate, $names ) ) return true;
-					foreach ( array_keys( $names ) as $other ) if ( self::numbered( $other, array( $candidate => true ) ) ) return true;
+		foreach ( $order as $type ) {
+			$name = $files[ $type ];
+			if ( self::numbered( $name, $final ) ) {
+				// Libre: no usado, no es numerado de un nombre que se queda y no hace numerado a otro nombre del sitio.
+				$taken = function( $candidate ) use ( $used, $final, $raw ) {
+					if ( isset( $used[ $candidate ] ) || isset( $final[ $candidate ] ) || self::numbered( $candidate, $final ) ) return true;
+					foreach ( array_keys( $raw + $final ) as $other ) if ( self::numbered( (string) $other, array( $candidate => true ) ) ) return true;
 					return false;
 				};
-				$new = '';
+				$object = $types[ $type ];
+				$new    = '';
 				// Como un nombre repetido: primero el singular, luego el tipo y, en el peor caso, el tipo con un número.
 				foreach ( array( sanitize_title( $object->labels->singular_name ?? '' ), sanitize_title( $type ) ) as $suffix ) {
 					if ( '' !== $suffix && ! $taken( $name . '-' . $suffix ) ) { $new = $name . '-' . $suffix; break; }
 				}
 				for ( $i = 2; '' === $new; ++$i ) if ( ! $taken( $name . '-' . sanitize_title( $type ) . '-' . $i ) ) $new = $name . '-' . sanitize_title( $type ) . '-' . $i;
-				if ( ! isset( $moved[ $name . '.xml' ] ) ) $moved[ $name . '.xml' ] = $type;
+				// El nombre de antes es un archivo numerado del tipo base: requested() lo reconoce y, mientras ese archivo
+				// no exista, maybe_serve() lleva al nombre nuevo.
+				$moved[ $name . '.xml' ] = $type;
 				$used[ $new ]   = true;
-				$files[ $type ] = $new;
-				$changed = true;
+				$files[ $type ] = $name = $new;
 			}
-			if ( ! $changed ) break;
+			$final[ $name ] = true;
 		}
-		return array(
+		return self::$names[ $key ] = array(
 			'files' => array_map( function( $name ) { return $name . '.xml'; }, $files ),
 			'moved' => $moved,
 		);
@@ -173,9 +186,10 @@ class Digitalisimo_Integrations_Sitemap {
 		$page = (int) ( $route['page'] ?? 1 );
 		// Un archivo siguiente sin contenidos no existe (el primero responde siempre, aunque esté vacío).
 		if ( $page > 1 && ! self::page_exists( $route['type'], $page ) ) {
-			// El nombre que tenía antes un tipo que chocaba con este archivo lleva a su nombre nuevo.
+			// El nombre que tenía antes un tipo que chocaba con este archivo lleva a su nombre nuevo; temporal (302): deja
+			// de valer cuando el tipo base llega a tener ese archivo.
 			$moved = self::moved()[ self::page_filename( self::filenames()[ $route['type'] ], $page ) ] ?? '';
-			if ( $moved ) { wp_redirect( self::endpoint( self::filenames()[ $moved ] ), 301 ); exit; }
+			if ( $moved ) { wp_redirect( self::endpoint( self::filenames()[ $moved ] ), 302 ); exit; }
 			self::not_found();
 		}
 		if ( $route['slash'] ) {
