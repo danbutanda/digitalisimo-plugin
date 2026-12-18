@@ -641,6 +641,7 @@ jobs:
           php tests/elements-kit-pro-global.php
           php tests/elements-pro-global-link.php
           php tests/elements-global-widget-editor.php
+          php tests/elements-global-widget-draft-cache.php
           node tests/elements-kit-static.mjs
           node tests/elements-kit-inventory.mjs
           node tests/elements-kit-app-guard.mjs

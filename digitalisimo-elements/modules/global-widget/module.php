@@ -321,6 +321,53 @@ class Module extends Module_Base {
 		return array_values( array_unique( $found ) );
 	}
 
+	/** DIGITALÍSIMO: opción por sitio (con carga automática) que anota la pasada de `forget_stale_draft_cache()`. */
+	const DRAFT_CACHE_OPTION = 'digitalisimo_elements_global_draft_cache';
+
+	/** DIGITALÍSIMO: valor de esa opción; cambiarlo repite la pasada en cada sitio. */
+	const DRAFT_CACHE_FIX = '1';
+
+	/**
+	 * DIGITALÍSIMO: una sola vez por sitio, al llegar la versión que lo corrige: vacía lo pintado en caché
+	 * (`_elementor_element_cache`) de los documentos con instancias globales marcadas `draft`. Esa caché guarda el
+	 * código corto de cada instancia, y el que se guardó con el defecto (ver `Global_Widget::get_raw_data()`) pinta un
+	 * widget normal, sin la clase `elementor-global-<plantilla>`, hasta que caduque (24 h o lo que el sitio eligió).
+	 * Sólo mira los documentos que tienen caché (nunca las revisiones), se anota antes de empezar (nunca se repite
+	 * en cada visita si algo falla) y, sólo si vació algo, purga las cachés de página conocidas, que guardan ese HTML.
+	 * El CSS no se toca: ya sale con el selector global.
+	 */
+	public function forget_stale_draft_cache() {
+		if ( self::DRAFT_CACHE_FIX === (string) get_option( self::DRAFT_CACHE_OPTION, '' ) ) {
+			return;
+		}
+		update_option( self::DRAFT_CACHE_OPTION, self::DRAFT_CACHE_FIX, true );
+
+		$post_ids = self::cached_posts_with_draft_instances();
+		foreach ( $post_ids as $post_id ) {
+			delete_post_meta( $post_id, '_elementor_element_cache' );
+		}
+		if ( $post_ids && is_callable( [ '\\Digitalisimo\\Elements\\Marca\\Package', 'purge_caches' ] ) ) {
+			\Digitalisimo\Elements\Marca\Package::purge_caches();
+		}
+	}
+
+	/**
+	 * DIGITALÍSIMO: documentos con lo pintado en caché cuyo contenido guarda una instancia global marcada `draft`
+	 * (`"templateID"` y `"draft":true` en `_elementor_data`, como lo escribe el guardado), en una consulta.
+	 *
+	 * @return int[]
+	 */
+	private static function cached_posts_with_draft_instances(): array {
+		global $wpdb;
+		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
+			return [];
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT c.post_id FROM {$wpdb->postmeta} c INNER JOIN {$wpdb->postmeta} d ON d.post_id = c.post_id AND d.meta_key = %s WHERE c.meta_key = %s AND d.meta_value LIKE %s AND d.meta_value LIKE %s", '_elementor_data', '_elementor_element_cache', '%' . $wpdb->esc_like( '"templateID"' ) . '%', '%' . $wpdb->esc_like( '"draft":true' ) . '%' ) );
+
+		return array_values( array_unique( array_filter( array_map( 'intval', (array) $ids ) ) ) );
+	}
+
 	/**
 	 * DIGITALÍSIMO: en post.php (el editor) el núcleo niega leer una plantilla de widget que no está publicada, porque
 	 * quita `edit_post` a los documentos «no editables»; la instancia salía como «ya no existe». Se permite leerla a quien
@@ -538,6 +585,7 @@ class Module extends Module_Base {
 		add_action( 'transition_post_status', [ $this, 'on_template_status_change' ], 10, 3 );
 		add_filter( 'elementor/template-library/is_allowed_to_read_template', [ $this, 'allow_reading_widget_template' ], 10, 2 );
 		add_action( 'wp_ajax_digitalisimo_global_publish', [ $this, 'ajax_publish_template' ] );
+		add_action( 'init', [ $this, 'forget_stale_draft_cache' ] );
 
 		add_filter( 'elementor_pro/editor/localize_settings', [ $this, 'add_templates_localize_data' ] );
 		add_filter( 'elementor/template-library/get_template', [ $this, 'filter_template_data' ] );

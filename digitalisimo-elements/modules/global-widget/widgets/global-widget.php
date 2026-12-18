@@ -380,16 +380,25 @@ class Global_Widget extends Base_Widget {
 			return $raw_data;
 		}
 
-		if ( $this->is_saved_as_draft() ) {
-			$raw_data['widgetType'] = $this->template_data
-				? $this->get_template_widget_type()
-				: ( $this->data['originalWidgetType'] ?? $this->get_name() );
+		// DIGITALÍSIMO: el código corto de la caché de elementos lleva la instancia tal cual, con su tipo global y, si la
+		// dejó un borrador o un autoguardado del editor, con `draft`; va antes que la rama del borrador (que es para lo
+		// que recibe el editor). Antes, una instancia con `draft` en un documento publicado (un autoguardado promovido
+		// sin pasar por «Publicar» del editor: restaurar una revisión, `publish-document` del MCP) salía en el código
+		// corto con el tipo de su plantilla y sin `draft`: al resolverlo, el núcleo creaba ese widget normal, sin la
+		// clase `elementor-global-<plantilla>`, y el CSS del documento (que sí usa ese selector) no le aplicaba.
+		if ( apply_filters( 'elementor/element/should_render_shortcode', false ) ) {
+			$raw_data['widgetType'] = $this->get_name();
+			if ( $this->is_saved_as_draft() ) {
+				$raw_data['draft'] = true;
+			}
 
 			return $raw_data;
 		}
 
-		if ( apply_filters( 'elementor/element/should_render_shortcode', false ) ) {
-			$raw_data['widgetType'] = $this->get_name();
+		if ( $this->is_saved_as_draft() ) {
+			$raw_data['widgetType'] = $this->template_data
+				? $this->get_template_widget_type()
+				: ( $this->data['originalWidgetType'] ?? $this->get_name() );
 
 			return $raw_data;
 		}
