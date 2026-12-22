@@ -621,6 +621,7 @@ jobs:
           php tests/elements-global-widget-editor.php
           php tests/elements-global-widget-draft-cache.php
           php tests/elements-global-widget-draft-loop.php
+          php tests/elements-global-widget-draft-publish.php
           php tests/elements-local-fonts-host.php
           node tests/elements-kit-static.mjs
           node tests/elements-kit-inventory.mjs

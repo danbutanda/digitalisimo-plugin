@@ -400,10 +400,26 @@ class Global_Widget extends Base_Widget {
 		// crea cada vuelta con `get_raw_data()` de su plantilla de elemento, con el filtro del código corto apagado. La
 		// rama del borrador, que sigue, devolvía el tipo de la plantilla sin `draft`, y cada vuelta pintaba un widget
 		// normal sin la clase `elementor-global-<plantilla>`. La rama del borrador queda para lo que recibe el editor
-		// (`$with_html_content`) y para los guardados.
+		// (`$with_html_content`) y para «Publicar» del editor.
 		if ( $this->is_saved_as_draft() && ! $with_html_content && ! self::is_saving_document() ) {
 			$raw_data['widgetType'] = $this->get_name();
 			$raw_data['draft'] = true;
+
+			return $raw_data;
+		}
+
+		// DIGITALÍSIMO: un guardado fuera del editor (`Document::save()` del MCP, de un importador o de WP-CLI) de un
+		// documento que ya traía instancias con `draft` (las dejó un autoguardado del editor) tampoco pasa por la rama del
+		// borrador: escribía el tipo de la plantilla con su `templateID`, y en el sitio la instancia pasaba a ser un
+		// widget normal que ya no seguía a su plantilla. Ahora sigue siendo la instancia global: sin `draft` si guarda lo
+		// mismo que su plantilla (no hay cambio pendiente: vuelve a seguirla y se ve igual), y con `draft` si no (el
+		// cambio pendiente del editor se conserva y se ve igual). El editor nunca manda `draft`; si lo mandara, su
+		// guardado (`save_builder`) sigue por la rama de siempre.
+		if ( $this->is_saved_as_draft() && ! $with_html_content && ! $this->is_editor_save() ) {
+			$raw_data['widgetType'] = $this->get_name();
+			if ( ! $this->is_settled_draft() ) {
+				$raw_data['draft'] = true;
+			}
 
 			return $raw_data;
 		}
@@ -628,6 +644,47 @@ class Global_Widget extends Base_Widget {
 
 	private function is_saved_as_draft() {
 		return $this->get_data( 'draft' );
+	}
+
+	/** DIGITALÍSIMO: ¿corre el guardado del editor (`save_builder`, con cualquier estado)? */
+	private function is_editor_save(): bool {
+		$elementor = Plugin::elementor();
+		if ( ! is_object( $elementor ) || empty( $elementor->common ) ) {
+			return false;
+		}
+		$ajax = $elementor->common->get_component( 'ajax' );
+		$data = $ajax ? $ajax->get_current_action_data() : null;
+
+		return is_array( $data ) && 'save_builder' === ( $data['action'] ?? '' );
+	}
+
+	/**
+	 * DIGITALÍSIMO: ¿es una instancia con `draft` que guarda exactamente lo mismo que su plantilla? Entonces la marca no
+	 * guarda ningún cambio pendiente: sin ella la instancia pinta lo mismo (los ajustes de la plantilla) y vuelve a
+	 * seguirla. Sólo con la plantilla leída (publicada, o legible para quien guarda) y con una comparación estricta de
+	 * los ajustes y de los hijos, sin importar el orden de las claves; ante cualquier diferencia, no.
+	 */
+	public function is_settled_draft(): bool {
+		if ( ! $this->template_loaded || ! $this->is_saved_as_draft() || ! is_array( $this->template_data ) || ! is_array( $this->data ) ) {
+			return false;
+		}
+		$template = $this->get_template_content();
+		if ( ! is_array( $template ) ) {
+			return false;
+		}
+
+		return self::sorted( $this->data['settings'] ?? [] ) === self::sorted( $template['settings'] ?? [] )
+			&& self::sorted( $this->data['elements'] ?? [] ) === self::sorted( $template['elements'] ?? [] );
+	}
+
+	/** DIGITALÍSIMO: el valor con las claves de cada nivel ordenadas, para comparar sin que importe su orden. */
+	private static function sorted( $value ) {
+		if ( ! is_array( $value ) ) {
+			return $value;
+		}
+		ksort( $value );
+
+		return array_map( [ __CLASS__, 'sorted' ], $value );
 	}
 
 	private function set_template_data( $template_data ) {

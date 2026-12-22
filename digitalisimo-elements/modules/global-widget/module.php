@@ -368,6 +368,144 @@ class Module extends Module_Base {
 		return array_values( array_unique( array_filter( array_map( 'intval', (array) $ids ) ) ) );
 	}
 
+	/** DIGITALÍSIMO: la herramienta del MCP que publica un documento y promueve su autoguardado pendiente. */
+	const PUBLISH_ABILITY = 'elementor/publish-document';
+
+	/** DIGITALÍSIMO: estados en los que un documento se ve en el sitio. */
+	const LIVE_STATUSES = [ 'publish', 'private' ];
+
+	/**
+	 * DIGITALÍSIMO: cómo llega `draft` a un documento publicado y qué se hace. El editor marca con `draft` TODAS las
+	 * instancias globales de lo que autoguarda o guarda como borrador (`Global_Widget::get_raw_data()`), no sólo las que
+	 * cambiaron, y la marca se va cuando «Publicar» del editor manda el contenido de nuevo. Si ese contenido se publica
+	 * sin el editor, la marca se queda en lo publicado:
+	 * - `publish-document` del MCP y «restaurar revisión» copian las metas del autoguardado a la entrada
+	 *   (`Revisions_Manager::restore_revision()` → `DB::copy_elementor_meta()`), sin pasar por `Document::save()`;
+	 * - una entrada guardada como borrador desde el editor que se publica desde WordPress, la REST o el MCP sólo cambia
+	 *   de estado.
+	 * Con la marca, la instancia pinta la copia que guarda y deja de seguir a su plantilla hasta que alguien publique el
+	 * documento desde el editor. Aquí, justo después de cada una de esas publicaciones, se quita la marca de las
+	 * instancias que guardan EXACTAMENTE lo mismo que su plantilla (`Global_Widget::is_settled_draft()`): no llevan ningún
+	 * cambio pendiente, se ven igual con ella o sin ella, y sin ella vuelven a seguir a su plantilla. Las que guardan
+	 * otra cosa (un cambio del widget global que el editor aún no publicó, o una copia más vieja que la plantilla) se
+	 * dejan como están: cuál de las dos gana sólo lo puede decidir quien publique desde el editor.
+	 *
+	 * Sólo cambia `_elementor_data` (y vacía lo pintado en caché de ese documento, que guarda los códigos cortos con la
+	 * marca). El CSS no cambia: sale de los mismos ajustes. Si el contenido guardado no vuelve a escribirse byte a byte
+	 * igual (no lo escribió el guardado del constructor), no se toca.
+	 *
+	 * @param int $post_id Documento (nunca una revisión).
+	 * @return int Instancias a las que se les quitó la marca.
+	 */
+	public static function settle_draft_instances( $post_id ): int {
+		$post_id = (int) $post_id;
+		if ( $post_id <= 0 ) {
+			return 0;
+		}
+		$raw = get_post_meta( $post_id, '_elementor_data', true );
+		if ( ! is_string( $raw ) || false === strpos( $raw, '"templateID"' ) || false === strpos( $raw, '"draft":true' ) ) {
+			return 0;
+		}
+		$tree = json_decode( $raw, true );
+		if ( ! is_array( $tree ) || wp_json_encode( $tree ) !== $raw ) {
+			return 0;
+		}
+
+		$settled = 0;
+		$tree    = self::settle_tree( $tree, $settled );
+		if ( $settled <= 0 ) {
+			return 0;
+		}
+		// Como el guardado del núcleo (`Document::save_elements()`): con barras, y sin `update_post_meta()`.
+		update_metadata( 'post', $post_id, '_elementor_data', wp_slash( wp_json_encode( $tree ) ) );
+		delete_post_meta( $post_id, '_elementor_element_cache' );
+
+		return $settled;
+	}
+
+	/** DIGITALÍSIMO: recorre el árbol y quita `draft` de las instancias globales que guardan lo mismo que su plantilla. */
+	private static function settle_tree( array $elements, int &$settled ): array {
+		foreach ( $elements as $index => $element ) {
+			if ( ! is_array( $element ) ) {
+				continue;
+			}
+			if ( true === ( $element['draft'] ?? null ) && ! empty( $element['templateID'] ) && self::is_settled_draft( $element ) ) {
+				unset( $element['draft'] );
+				++$settled;
+			}
+			if ( ! empty( $element['elements'] ) && is_array( $element['elements'] ) ) {
+				$element['elements'] = self::settle_tree( $element['elements'], $settled );
+			}
+			$elements[ $index ] = $element;
+		}
+
+		return $elements;
+	}
+
+	/** DIGITALÍSIMO: ¿la instancia guardada (con `draft`) guarda lo mismo que su plantilla? La crea como al pintarla. */
+	private static function is_settled_draft( array $element ): bool {
+		if ( 'widget' !== ( $element['elType'] ?? '' ) || ! in_array( $element['widgetType'] ?? '', Widgets\Global_Widget::GLOBAL_TYPES, true ) ) {
+			return false;
+		}
+		try {
+			$instance = Plugin::elementor()->elements_manager->create_element_instance( $element );
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+
+		return $instance instanceof Widgets\Global_Widget && $instance->is_settled_draft();
+	}
+
+	/** DIGITALÍSIMO: quita las marcas sin cambio pendiente de un documento que se ve en el sitio; nunca interrumpe. */
+	private static function settle_live_document( $post_id ): void {
+		$post = (int) $post_id > 0 ? get_post( (int) $post_id ) : null;
+		if ( ! is_object( $post ) || 'revision' === ( $post->post_type ?? '' ) || ! in_array( $post->post_status ?? '', self::LIVE_STATUSES, true ) ) {
+			return;
+		}
+		try {
+			self::settle_draft_instances( (int) $post->ID );
+		} catch ( \Throwable $e ) {
+			return;
+		}
+	}
+
+	/**
+	 * DIGITALÍSIMO: `wp_register_ability_args`: tras `publish-document` (que promueve el autoguardado sin guardar el
+	 * documento), se quitan las marcas sin cambio pendiente del documento publicado. Con un `WP_Error`, nada.
+	 */
+	public function wrap_publish_ability( $args, $name = '' ) {
+		if ( self::PUBLISH_ABILITY !== $name || ! is_array( $args ) || empty( $args['execute_callback'] ) || ! is_callable( $args['execute_callback'] ) ) {
+			return $args;
+		}
+		$inner                    = $args['execute_callback'];
+		$args['execute_callback'] = static function ( ...$params ) use ( $inner ) {
+			$result = call_user_func_array( $inner, $params );
+			if ( is_array( $result ) && ! empty( $result['post_id'] ) ) {
+				self::settle_live_document( $result['post_id'] );
+			}
+
+			return $result;
+		};
+
+		return $args;
+	}
+
+	/** DIGITALÍSIMO: `wp_restore_post_revision`, después de que el núcleo copió las metas de la revisión a la entrada. */
+	public function settle_after_restore( $post_id ) {
+		self::settle_live_document( $post_id );
+	}
+
+	/**
+	 * DIGITALÍSIMO: `transition_post_status`: un documento que pasa a verse en el sitio sin el editor (publicar desde
+	 * WordPress, la REST, el MCP o una entrada programada). En el guardado del editor no: él escribe el contenido después.
+	 */
+	public function settle_on_publish( $new_status, $old_status, $post ) {
+		if ( $new_status === $old_status || ! in_array( $new_status, self::LIVE_STATUSES, true ) || ! is_object( $post ) || Widgets\Global_Widget::is_editor_request() ) {
+			return;
+		}
+		self::settle_live_document( (int) ( $post->ID ?? 0 ) );
+	}
+
 	/**
 	 * DIGITALÍSIMO: en post.php (el editor) el núcleo niega leer una plantilla de widget que no está publicada, porque
 	 * quita `edit_post` a los documentos «no editables»; la instancia salía como «ya no existe». Se permite leerla a quien
@@ -586,6 +724,9 @@ class Module extends Module_Base {
 		add_filter( 'elementor/template-library/is_allowed_to_read_template', [ $this, 'allow_reading_widget_template' ], 10, 2 );
 		add_action( 'wp_ajax_digitalisimo_global_publish', [ $this, 'ajax_publish_template' ] );
 		add_action( 'init', [ $this, 'forget_stale_draft_cache' ] );
+		add_filter( 'wp_register_ability_args', [ $this, 'wrap_publish_ability' ], 10, 2 );
+		add_action( 'wp_restore_post_revision', [ $this, 'settle_after_restore' ], 20, 1 );
+		add_action( 'transition_post_status', [ $this, 'settle_on_publish' ], 20, 3 );
 
 		add_filter( 'elementor_pro/editor/localize_settings', [ $this, 'add_templates_localize_data' ] );
 		add_filter( 'elementor/template-library/get_template', [ $this, 'filter_template_data' ] );
