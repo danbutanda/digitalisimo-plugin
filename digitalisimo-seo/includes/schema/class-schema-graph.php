@@ -312,18 +312,24 @@ class Digitalisimo_Integrations_Schema_Graph {
 				$questions = self::questions( $node['mainEntity'] ?? array() );
 				if ( in_array( 'FAQPage', Digitalisimo_Integrations_Schema_Rules::types( $graph[ $webpage ] ), true ) ) {
 					// Otro bloque de preguntas de la misma página (dos acordeones, o el widget y el JSON-LD del editor): sólo suma las que faltan.
-					$own  = self::questions( $graph[ $webpage ]['mainEntity'] );
-					$seen = array();
-					foreach ( $own as $q ) $seen[ Digitalisimo_Integrations_Schema_Rules::normalize( is_scalar( $q['name'] ?? null ) ? $q['name'] : '' ) ] = true;
+					$own   = self::questions( $graph[ $webpage ]['mainEntity'] );
+					$seen  = array();
+					$shown = function( $q ) use ( $visible ) { return Digitalisimo_Integrations_Schema_Rules::visible( $q['name'] ?? '', $visible ) && Digitalisimo_Integrations_Schema_Rules::visible( $q['acceptedAnswer']['text'] ?? '', $visible ); };
+					foreach ( $own as $at => $q ) $seen[ Digitalisimo_Integrations_Schema_Rules::normalize( is_scalar( $q['name'] ?? null ) ? $q['name'] : '' ) ] = $at;
 					$added = 0;
 					foreach ( $questions as $q ) {
 						$key = Digitalisimo_Integrations_Schema_Rules::normalize( is_scalar( $q['name'] ?? null ) ? $q['name'] : '' );
-						if ( '' === $key || isset( $seen[ $key ] ) ) continue;
-						$seen[ $key ] = true; $own[] = $q; $added++;
+						if ( '' === $key ) continue;
+						if ( isset( $seen[ $key ] ) ) {
+							// La misma pregunta con otra respuesta: vale la que el visitante puede leer (la del acordeón frente a una vieja del editor).
+							if ( null !== $visible && ! $shown( $own[ $seen[ $key ] ] ) && $shown( $q ) ) { $own[ $seen[ $key ] ] = $q; $added++; }
+							continue;
+						}
+						$seen[ $key ] = count( $own ); $own[] = $q; $added++;
 					}
 					if ( $added ) $graph[ $webpage ]['mainEntity'] = $own;
 					if ( $id ) $map[ $id ] = $graph[ $webpage ]['@id'];
-					$log[] = $added ? $added . ' pregunta(s) de «' . $label . '» se sumaron a las preguntas frecuentes de la página.' : 'Retirado «' . $label . '»: sus preguntas ya están declaradas en la página.';
+					$log[] = $added ? $added . ' pregunta(s) de «' . $label . '» se sumaron o se pusieron al día en las preguntas frecuentes de la página.' : 'Retirado «' . $label . '»: sus preguntas ya están declaradas en la página.';
 					continue;
 				}
 				// Página de servicio con preguntas frecuentes: el WebPage pasa a ser también FAQPage con sus preguntas y el

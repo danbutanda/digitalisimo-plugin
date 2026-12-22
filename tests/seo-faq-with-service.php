@@ -18,7 +18,9 @@
  *   F5  Si ninguna pregunta se ve en la página, el FAQPage se retira y la página vuelve a señalar al Service.
  *   F6  Lo mismo con la unificación apagada (JSON-LD adicional del editor + sanitize_own_faq()).
  *   F7  Un FAQPage sin preguntas no desplaza al Service; el Service que llega después de las preguntas queda unido.
- *   F8  Alcance: sólo Service. Un artículo con preguntas se queda como estaba (su BlogPosting es la entidad principal).
+ *   F8  Alcance: convivir con otra entidad principal vale sólo para Service. Un artículo con preguntas se queda como
+ *       estaba (su BlogPosting es la entidad principal). Sumar un segundo bloque de preguntas (F4) vale para toda página
+ *       que ya es FAQPage.
  */
 define( 'ABSPATH', __DIR__ );
 require __DIR__ . '/../digitalisimo-seo/includes/schema/class-schema-vocabulary.php';
@@ -174,6 +176,13 @@ $names_twice = array_column( nodes_of( $graph_twice, 'FAQPage' )[0]['mainEntity'
 check( array( '¿Cuánto tarda un sitio web?', '¿Incluye el dominio & el hosting?', '¿Dan mantenimiento?' ) === $names_twice, 'F4: cada pregunta una sola vez aunque llegue por dos caminos, y las de otro acordeón se suman: ' . implode( ' | ', $names_twice ) . ' · ' . implode( ' | ', $log_twice ) );
 check( array() === google_faq_errors( $graph_twice, $after_twice ) && array() === service_errors( $graph_twice, $url ) && array() === reference_errors( $graph_twice ), 'F4: el grafo con tres fuentes de preguntas sigue cumpliendo: ' . implode( '; ', array_merge( google_faq_errors( $graph_twice, $after_twice ), service_errors( $graph_twice, $url ), reference_errors( $graph_twice ) ) ) );
 check( 1 === count( nodes_of( $graph_twice, 'FAQPage' ) ) && $service_before === nodes_of( $graph_twice, 'Service' )[0], 'F4: una sola FAQPage y el mismo Service' );
+// La misma pregunta con una respuesta vieja en el JSON-LD del editor y la actual en el acordeón: queda la que se lee en la página.
+$stale_editor = $faq_node( array( '¿Cuánto tarda un sitio web?' => 'Dos semanas.' ) ); unset( $stale_editor['@context'] );
+list( $stale_head ) = $G::merge( $own, array( $stale_editor ), $page, null );
+list( $after_stale, $log_stale ) = $G::unify( '<html><head>' . $G::script( $stale_head ) . '</head><body><h1>Diseño web</h1>' . $accordion( $visible ) . $script( $faq_node( $visible ) ) . '</body></html>', $page );
+$stale_questions = nodes_of( graph_in( $after_stale ), 'FAQPage' )[0]['mainEntity'] ?? array();
+check( array_keys( $visible ) === array_column( $stale_questions, 'name' ) && $visible['¿Cuánto tarda un sitio web?'] === $stale_questions[0]['acceptedAnswer']['text'] && false === strpos( $after_stale, 'Dos semanas.' ), 'F4: de una pregunta repetida con dos respuestas queda la que el visitante lee: ' . implode( ' | ', $log_stale ) );
+check( array() === google_faq_errors( graph_in( $after_stale ), $after_stale ), 'F4: y el resultado cumple' );
 // Repetir la unificación sobre su propio resultado no cambia nada (idempotente).
 list( $again ) = $G::unify( $after_twice, $page );
 check( $again === $after_twice, 'F4: unificar dos veces da el mismo HTML' );

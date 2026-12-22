@@ -17,7 +17,9 @@
  *   R1  refresh-content-text exige administrar el sitio y el constructor activo.
  *   R2  Sin apply no cambia nada y dice cuáles quedaron atrás.
  *   R3  Con apply rehace sólo las atrasadas, con la rutina del constructor; nunca una página del editor, nunca deja un
- *       texto vacío, nunca toca el diseño; repetirlo no hace nada; lo anota en el registro de cambios.
+ *       texto vacío, nunca toca el diseño ni reescribe un diseño que dice otra cosa cada vez; de la entrada sólo cambia
+ *       post_content (sin extracto nuevo, sin mover la fecha de modificación, con su estado y su plantilla de página);
+ *       las programadas no se revisan; repetirlo no hace nada aunque WordPress filtre el HTML; lo anota en el registro.
  *   R4  Por lotes (limit, after_id, done) y de una en una (post_id).
  *   R5  Un guardado que no cambia el texto se reporta como failed.
  */
@@ -27,7 +29,20 @@ namespace Elementor {
 namespace {
 	define( 'ABSPATH', __DIR__ );
 	$GLOBALS['posts'] = array(); $GLOBALS['meta'] = array(); $GLOBALS['opt'] = array(); $GLOBALS['can'] = true; $GLOBALS['updates'] = array(); $GLOBALS['block_updates'] = false;
-	function add_action() {} function add_filter() {}
+	$GLOBALS['filters'] = array(); $GLOBALS['kses'] = false;
+	function add_action() {}
+	function add_filter( $hook, $callback, $priority = 10, $args = 1 ) { $GLOBALS['filters'][ $hook ][ $priority ][] = $callback; return true; }
+	function remove_filter( $hook, $callback, $priority = 10 ) { foreach ( $GLOBALS['filters'][ $hook ][ $priority ] ?? array() as $i => $registered ) if ( $registered === $callback ) unset( $GLOBALS['filters'][ $hook ][ $priority ][ $i ] ); return true; }
+	function apply_filters( $hook, $value, ...$args ) { $all = $GLOBALS['filters'][ $hook ] ?? array(); ksort( $all ); foreach ( $all as $callbacks ) foreach ( $callbacks as $callback ) $value = $callback( $value, ...$args ); return $value; }
+	function wp_slash( $value ) { return is_string( $value ) ? addslashes( $value ) : $value; }
+	function wp_unslash( $value ) { return is_string( $value ) ? stripslashes( $value ) : $value; }
+	function metadata_exists( $type, $id, $k ) { return array_key_exists( $k, $GLOBALS['meta'][ (int) $id ] ?? array() ); }
+	function update_post_meta( $id, $k, $v ) { $GLOBALS['meta'][ (int) $id ][ $k ] = wp_unslash( $v ); return true; }
+	function delete_post_meta( $id, $k ) { unset( $GLOBALS['meta'][ (int) $id ][ $k ] ); return true; }
+	// Como el filtro de HTML de WordPress para quien no puede guardar HTML sin filtrar (datos escapados, como los recibe).
+	add_filter( 'content_save_pre', function( $content ) { return $GLOBALS['kses'] ? str_replace( '&', '&amp;', str_replace( '&amp;', '&', preg_replace( array( '#</?iframe\b[^>]*>#i', '/\sstyle=\\\\?"[^"]*"/i', '/\shref=\\\\?"javascript:[^"]*"/i' ), '', (string) $content ) ) ) : $content; } );
+	// Como IA Tools en una petición REST: una entrada sin extracto recibe uno al guardarse.
+	add_filter( 'wp_insert_post_data', function( $data ) { if ( 'post' === $data['post_type'] && '' === $data['post_excerpt'] ) $data['post_excerpt'] = 'Extracto automático'; return $data; }, 20 );
 	function wp_strip_all_tags( $text ) { return trim( strip_tags( preg_replace( '@<(script|style)[^>]*?>.*?</\\1>@si', '', (string) $text ) ) ); }
 	function remove_accents( $text ) { return strtr( (string) $text, array( 'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n' ) ); }
 	function sanitize_text_field( $text ) { return trim( strip_tags( (string) $text ) ); }
@@ -49,15 +64,23 @@ namespace {
 	function get_the_title( $id = 0 ) { $p = get_post( $id ); return $p ? $p->post_title : ''; }
 	function get_permalink( $id = 0 ) { $p = get_post( $id ); return $p ? 'https://sitio.test/' . $p->post_name . '/' : false; }
 	function clean_post_cache( $id ) {}
-	/** Como WordPress al guardar: quita las barras de escape y lo que el filtro de HTML no deja pasar (aquí, iframes y atributos style). */
-	function wp_update_post( $data ) {
-		$GLOBALS['updates'][] = $data;
+	/**
+	 * Como wp_update_post() → wp_insert_post(): parte de la entrada completa, filtra el contenido, recalcula el estado de
+	 * una programada cuya fecha ya pasó, mueve la fecha de modificación, pasa todo por wp_insert_post_data (escapado), quita
+	 * las barras y, si la plantilla de página no es de las que conoce, la cambia por «default».
+	 */
+	function wp_update_post( $input ) {
+		$GLOBALS['updates'][] = $input;
 		if ( $GLOBALS['block_updates'] ) return 0;
-		$content = stripslashes( (string) $data['post_content'] );
-		$content = preg_replace( array( '#</?iframe\b[^>]*>#i', '/\sstyle="[^"]*"/i' ), '', $content );
-		$GLOBALS['posts'][ (int) $data['ID'] ]['post_content']  = str_replace( '&', '&amp;', str_replace( '&amp;', '&', $content ) );
-		$GLOBALS['posts'][ (int) $data['ID'] ]['post_modified'] = 'ahora';
-		return (int) $data['ID'];
+		$id   = (int) $input['ID'];
+		$data = array_map( 'wp_slash', $GLOBALS['posts'][ $id ] );
+		$data['post_content'] = apply_filters( 'content_save_pre', (string) $input['post_content'] );
+		if ( 'future' === $data['post_status'] && 'pasada' === $data['post_date'] ) $data['post_status'] = 'publish';
+		$data['post_modified'] = 'ahora';
+		$data = apply_filters( 'wp_insert_post_data', $data, $input );
+		$GLOBALS['posts'][ $id ] = array_map( 'wp_unslash', $data );
+		if ( isset( $GLOBALS['meta'][ $id ]['_wp_page_template'] ) && 'de-otro-tema.php' === $GLOBALS['meta'][ $id ]['_wp_page_template'] ) $GLOBALS['meta'][ $id ]['_wp_page_template'] = 'default';
+		return $id;
 	}
 	class WP_Error { public $code; public $message; public $data; public function __construct( $code = '', $message = '', $data = array() ) { $this->code = $code; $this->message = $message; $this->data = $data; } public function get_error_code() { return $this->code; } }
 	class Digitalisimo_Integrations_Editorial { public static function content_types() { return array( 'post', 'page' ); } }
@@ -72,7 +95,7 @@ namespace {
 			$out = array();
 			foreach ( $GLOBALS['posts'] as $id => $p ) {
 				if ( 'builder' !== ( $GLOBALS['meta'][ $id ]['_elementor_edit_mode'] ?? '' ) ) continue;
-				if ( ! in_array( $p['post_type'], array_slice( $args, 2, 2 ), true ) || ! in_array( $p['post_status'], array_slice( $args, 4, 5 ), true ) ) continue;
+				if ( ! in_array( $p['post_type'], array_slice( $args, 2, 2 ), true ) || ! in_array( $p['post_status'], array_slice( $args, 4, count( Digitalisimo_Integrations_SEO_Abilities_Write::REFRESH_STATUSES ) ), true ) ) continue;
 				$out[] = $id;
 			}
 			sort( $out );
@@ -104,6 +127,7 @@ namespace {
 				$settings = $widget['settings'] ?? array();
 				if ( 'broken' === $widget['widgetType'] ) { ob_start(); echo 'a medias'; throw new \Error( 'Un widget roto.' ); }
 				if ( 'noisy' === $widget['widgetType'] ) echo 'RUIDO';
+				if ( 'random' === $widget['widgetType'] ) $html .= '<p>Entrada al azar número ' . $this->renders . ".</p>\n";
 				if ( 'heading' === $widget['widgetType'] ) $html .= '<h2 class="e-heading">' . $settings['title'] . "</h2>\n";
 				if ( 'text-editor' === $widget['widgetType'] ) $html .= $settings['editor'] . "\n";
 				if ( 'image' === $widget['widgetType'] ) $html .= '<img src="' . $settings['url'] . '" alt="' . $settings['alt'] . "\">\n";
@@ -121,7 +145,7 @@ namespace {
 	}
 	function builder_on() { $plugin = new \Elementor\Plugin(); $plugin->db = new Fake_DB(); $plugin->documents = new Fake_Documents(); $plugin->dynamic_tags = new Fake_Tags(); \Elementor\Plugin::$instance = $plugin; return $plugin; }
 	function page( $id, $title, $stored, $design = null, $extra = array() ) {
-		$GLOBALS['posts'][ $id ] = $extra + array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => $title, 'post_name' => 'pagina-' . $id, 'post_content' => $stored, 'post_modified' => 'antes' );
+		$GLOBALS['posts'][ $id ] = $extra + array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => $title, 'post_name' => 'pagina-' . $id, 'post_content' => $stored, 'post_excerpt' => '', 'post_date' => 'publicada', 'post_modified' => 'antes' );
 		$GLOBALS['meta'][ $id ]  = array();
 		if ( null !== $design ) $GLOBALS['meta'][ $id ] = array( '_elementor_edit_mode' => 'builder', '_elementor_data' => is_string( $design ) ? $design : json_encode( $design, JSON_UNESCAPED_UNICODE ) );
 	}
@@ -155,6 +179,13 @@ namespace {
 	page( 15, 'Borrador atrasado', '<p>Frase que ya no se dice.</p>', array( $heading( 'Frase nueva' ), $text( '<p>Con <iframe src="https://mapa.test/"></iframe> un mapa y una ruta C:\\sitio.</p>' ) ), array( 'post_status' => 'draft' ) );
 	page( 16, 'Papelera', '<p>Vieja.</p>', array( $heading( 'Nueva' ) ), array( 'post_status' => 'trash' ) );
 	page( 17, 'Plantilla del constructor', '<p>Vieja.</p>', array( $heading( 'Pie' ) ), array( 'post_type' => 'elementor_library' ) );
+	page( 19, 'Programada que no salió', '<p>Vieja.</p>', array( $heading( "Programada con 'comillas'" ) ), array( 'post_status' => 'future', 'post_date' => 'pasada', 'post_title' => "Programada con 'comillas'" ) );
+	page( 20, 'Entrada del blog sin extracto', '<p>Vieja.</p>', array( $heading( 'Entrada del blog' ) ), array( 'post_type' => 'post' ) );
+	page( 21, 'Con plantilla de otro tema', '<p>Vieja.</p>', array( $heading( 'Lienzo propio' ) ) );
+	$GLOBALS['meta'][21]['_wp_page_template'] = 'de-otro-tema.php';
+	page( 22, 'Lista al azar', '<p>Entrada al azar número 0.</p>', array( array( 'widgetType' => 'random' ) ) );
+	page( 24, 'Con un enlace que WordPress no deja guardar', '<p>Vieja.</p>', array( $text( '<p>Llama <a href="javascript:void(0)">ahora</a>.</p>' ) ) );
+	page( 23, 'Sólo cambió un enlace', "<h2>Contacto</h2>\n<p>Escríbenos <a href=\"https://sitio.test/contacto-viejo/\">aquí</a>.</p>", array( $heading( 'Contacto' ), $text( '<p>Escríbenos <a href="https://sitio.test/contacto/">aquí</a>.</p>' ) ) );
 
 	// --- A1: analyze-post lee el diseño actual ---
 	$analysis = $A::analyze_post( array( 'post_id' => 10 ) );
@@ -179,6 +210,9 @@ namespace {
 	check( 'hola mundo & más' === $T::reading( "<h2 class=\"x\">Hola</h2><p>mundo &amp; M\xc3\x81S</p>" ), 'D1: reading() deja lo que se lee: ' . $T::reading( "<h2 class=\"x\">Hola</h2><p>mundo &amp; M\xc3\x81S</p>" ) );
 	check( $T::same( '<p>Uno</p><p>dos</p>', "<div><p>Uno</p>\n\n<p>dos</p></div>" ) && $T::same( 'Ruta C:\\\\sitio &quot;x&quot;', 'Ruta C:sitio "x"' ) && $T::same( "a\xc2\xa0b", 'a b' ), 'D1: mismo texto con otro HTML, barras, entidades o espacios duros es lo mismo' );
 	check( ! $T::same( '<p>Uno dos</p>', '<p>Uno dos tres</p>' ) && ! $T::same( '<p>Unodos</p>', '<p>Uno</p><p>dos</p>' ), 'D1: otro texto es otro texto (y dos párrafos no se pegan)' );
+	check( ! $T::same( '<p><a href="https://sitio.test/viejo/">Ver</a></p>', '<p><a href="https://sitio.test/nuevo/">Ver</a></p>' ) && ! $T::same( '<h2>Título</h2>', '<h3>Título</h3>' ) && ! $T::same( '<p>Texto</p>', '<p>Texto</p><img src="https://sitio.test/a.jpg" alt="">' ) && ! $T::same( '<img src="a.jpg" alt="Uno">', '<img src="a.jpg" alt="Dos">' ), 'D1: mismo texto con otro enlace, otro nivel de título u otra imagen no es lo mismo (los análisis los leen)' );
+	check( $T::same( '<h2 class="x" style="color:red">Título</h2><p><a class="b" href="https://sitio.test/?a=1&amp;b=2" rel="noopener">Ver</a></p>', "<h2>Título</h2>\n<p><a href='https://sitio.test/?a=1&#038;b=2'>Ver</a></p>" ), 'D1: clases, estilos, comillas y entidades de un enlace no cuentan' );
+	check( array( 'h2', 'a https://sitio.test/x/', 'img https://sitio.test/a.jpg Foto' ) === $T::marks( '<h2>T</h2><a href="https://sitio.test/x/">x</a><a name="ancla">y</a><img alt="Foto" src="https://sitio.test/a.jpg">' ), 'D1: marks() lista títulos, enlaces e imágenes en su orden' );
 	check( 3 === $T::words( '<p>Diseño web 2026</p>' ) && 0 === $T::words( '<img src="a.jpg" alt="sin texto">' ), 'D1: words() cuenta lo que se lee' );
 
 	// --- D2: built() y state() ---
@@ -226,43 +260,65 @@ namespace {
 	// --- R2: sin apply sólo informa ---
 	$designs = array_map( function( $m ) { return $m['_elementor_data'] ?? null; }, $GLOBALS['meta'] );
 	$stored  = array_column( $GLOBALS['posts'], 'post_content' );
+	$before  = $GLOBALS['posts'];
 	$dry     = $W::refresh_content_text( array() );
 	$results = array_column( $dry['pages'], 'result', 'post_id' );
-	check( false === $dry['applied'] && 6 === $dry['total'] && 6 === $dry['checked'] && 1 === $dry['current'] && 3 === $dry['stale'] && 0 === $dry['updated'] && 2 === $dry['skipped'] && true === $dry['done'] && null === $dry['next_after_id'], 'R2: cuenta las páginas del constructor con SEO (ni la del editor, ni la papelera, ni las plantillas): ' . json_encode( array_diff_key( $dry, array( 'pages' => 1 ) ), JSON_UNESCAPED_UNICODE ) );
-	check( array( 10 => 'stale', 13 => 'empty', 14 => 'unreadable', 15 => 'stale', 18 => 'stale' ) === $results, 'R2: dice cuáles quedaron atrás y cuáles se saltan: ' . json_encode( $results ) );
+	check( false === $dry['applied'] && 11 === $dry['total'] && 11 === $dry['checked'] && 1 === $dry['current'] && 7 === $dry['stale'] && 0 === $dry['updated'] && 3 === $dry['skipped'] && true === $dry['done'] && null === $dry['next_after_id'], 'R2: cuenta las páginas del constructor con SEO (ni la del editor, ni la papelera, ni la programada, ni las plantillas): ' . json_encode( array_diff_key( $dry, array( 'pages' => 1 ) ), JSON_UNESCAPED_UNICODE ) );
+	check( array( 10 => 'stale', 13 => 'empty', 14 => 'unreadable', 15 => 'stale', 18 => 'stale', 20 => 'stale', 21 => 'stale', 22 => 'unstable', 23 => 'stale', 24 => 'stale' ) === $results, 'R2: dice cuáles quedaron atrás y cuáles se saltan: ' . json_encode( $results ) );
 	check( 4800 === $dry['pages'][0]['words_before'] && 14 === $dry['pages'][0]['words_after'] && 'Diseño web' === $dry['pages'][0]['title'] && 'publish' === $dry['pages'][0]['status'], 'R2: con sus palabras de antes y de después: ' . json_encode( $dry['pages'][0], JSON_UNESCAPED_UNICODE ) );
-	check( array() === $GLOBALS['updates'] && array() === $plugin->db->saves && $stored === array_column( $GLOBALS['posts'], 'post_content' ) && false !== strpos( $dry['note'], 'no se cambió nada' ) && ! isset( $GLOBALS['opt'][ $W::LOG ] ), 'R2: sin apply no se guarda nada ni se anota nada' );
+	check( array() === $GLOBALS['updates'] && array() === $plugin->db->saves && $before === $GLOBALS['posts'] && false !== strpos( $dry['note'], 'no se cambió nada' ) && ! isset( $GLOBALS['opt'][ $W::LOG ] ), 'R2: sin apply no se guarda nada ni se anota nada' );
 	check( false === $W::refresh_content_text( array( 'apply' => 'false' ) )['applied'] && false === $W::refresh_content_text( array( 'apply' => 0 ) )['applied'] && array() === $GLOBALS['updates'], 'R2: apply «false» o 0 tampoco guarda' );
 
 	// --- R3: con apply rehace sólo las atrasadas ---
-	$done    = $W::refresh_content_text( array( 'apply' => true ) );
-	$results = array_column( $done['pages'], 'result', 'post_id' );
-	check( array( 10 => 'updated', 13 => 'empty', 14 => 'unreadable', 15 => 'updated', 18 => 'updated' ) === $results && 3 === $done['updated'] && 3 === $done['stale'] && 0 === $done['failed'] && 2 === $done['skipped'] && true === $done['applied'], 'R3: rehace las tres atrasadas: ' . json_encode( $results ) );
-	check( array( 10, 15, 18 ) === $plugin->db->saves && array( 10, 15, 18 ) === array_column( $GLOBALS['updates'], 'ID' ), 'R3: con la rutina del constructor, y sólo en las atrasadas' );
-	foreach ( $GLOBALS['updates'] as $update ) check( array( 'ID', 'post_content' ) === array_keys( $update ), 'R3: sólo se escribe post_content (ni el estado, ni el título, ni el enlace)' );
-	check( $T::same( $GLOBALS['posts'][10]['post_content'], $T::render( 10 ) ) && false === strpos( $GLOBALS['posts'][10]['post_content'], 'otra página' ) && 'ahora' === $GLOBALS['posts'][10]['post_modified'], 'R3: el texto guardado dice ya lo que dice el diseño' );
-	check( 'draft' === $GLOBALS['posts'][15]['post_status'] && false === strpos( $GLOBALS['posts'][15]['post_content'], 'ya no se dice' ) && false === strpos( $GLOBALS['posts'][15]['post_content'], 'iframe' ), 'R3: el borrador sigue en borrador, con su texto nuevo como lo deja WordPress' );
-	check( $stored[1] === $GLOBALS['posts'][11]['post_content'] && 'antes' === $GLOBALS['posts'][11]['post_modified'], 'R3: la que estaba al día no se toca' );
+	$GLOBALS['kses'] = true; // Quien lo corre no puede guardar HTML sin filtrar (una red): WordPress quita iframes y estilos.
+	$templates = array_map( function( $m ) { return $m['_wp_page_template'] ?? null; }, $GLOBALS['meta'] );
+	$done      = $W::refresh_content_text( array( 'apply' => true ) );
+	$results   = array_column( $done['pages'], 'result', 'post_id' );
+	$rewritten = array( 10, 15, 18, 20, 21, 23, 24 );
+	check( array( 10 => 'updated', 13 => 'empty', 14 => 'unreadable', 15 => 'updated', 18 => 'updated', 20 => 'updated', 21 => 'updated', 22 => 'unstable', 23 => 'updated', 24 => 'updated' ) === $results && 7 === $done['updated'] && 7 === $done['stale'] && 0 === $done['failed'] && 3 === $done['skipped'] && true === $done['applied'], 'R3: rehace las siete atrasadas: ' . json_encode( $results ) );
+	check( $rewritten === $plugin->db->saves && $rewritten === array_column( $GLOBALS['updates'], 'ID' ), 'R3: con la rutina del constructor, y sólo en las atrasadas' );
+	// De cada entrada sólo cambia post_content, aunque WordPress y otros plugins quieran recalcular lo demás.
+	foreach ( $GLOBALS['posts'] as $id => $now ) {
+		$was = $before[ $id ];
+		if ( in_array( $id, $rewritten, true ) ) { check( $was['post_content'] !== $now['post_content'], "R3: se rehízo el texto de $id" ); unset( $was['post_content'], $now['post_content'] ); }
+		check( $was === $now, "R3: de la entrada $id sólo cambia post_content: " . json_encode( array_diff_assoc( $now, $was ), JSON_UNESCAPED_UNICODE ) );
+	}
+	check( $before[19] === $GLOBALS['posts'][19] && 'future' === $GLOBALS['posts'][19]['post_status'], 'R3: una entrada programada no se revisa ni se guarda (guardarla volvería a programar su publicación)' );
+	$scheduled = $W::refresh_content_text( array( 'post_id' => 19, 'apply' => true ) );
+	check( $scheduled instanceof WP_Error && 'digitalisimo_seo_not_found' === $scheduled->get_error_code() && $before[19] === $GLOBALS['posts'][19], 'R3: tampoco pidiéndola por su ID' );
+	// Y si aun así se guardara una (la rutina conserva el estado, el título y las fechas aunque WordPress los recalcule):
+	$forced = $T::refresh( get_post( 19 ), true );
+	check( 'updated' === $forced['result'] && array( 'post_content' => $GLOBALS['posts'][19]['post_content'] ) === array_diff_assoc( $GLOBALS['posts'][19], $before[19] ) && "Programada con 'comillas'" === $GLOBALS['posts'][19]['post_title'], 'R3: la rutina conserva el estado y el título (con comillas) de lo que guarda: ' . json_encode( array_diff_assoc( $GLOBALS['posts'][19], $before[19] ), JSON_UNESCAPED_UNICODE ) );
+	$GLOBALS['posts'][19] = $before[19]; array_pop( $GLOBALS['updates'] ); array_pop( $plugin->db->saves );
+	check( '' === $GLOBALS['posts'][20]['post_excerpt'] && 'antes' === $GLOBALS['posts'][10]['post_modified'], 'R3: ni extracto nuevo ni fecha de modificación movida' );
+	check( $templates === array_map( function( $m ) { return $m['_wp_page_template'] ?? null; }, $GLOBALS['meta'] ) && 'de-otro-tema.php' === $GLOBALS['meta'][21]['_wp_page_template'], 'R3: la plantilla de página se conserva aunque WordPress la quiera cambiar por «default»' );
+	check( $T::same( $GLOBALS['posts'][10]['post_content'], $T::render( 10 ) ) && false === strpos( $GLOBALS['posts'][10]['post_content'], 'otra página' ), 'R3: el texto guardado dice ya lo que dice el diseño' );
+	check( false !== strpos( $GLOBALS['posts'][23]['post_content'], 'https://sitio.test/contacto/' ) && false === strpos( $GLOBALS['posts'][23]['post_content'], 'contacto-viejo' ), 'R3: una página en la que sólo cambió un enlace también se rehace' );
+	check( false === strpos( $GLOBALS['posts'][15]['post_content'], 'ya no se dice' ) && false === strpos( $GLOBALS['posts'][15]['post_content'], 'iframe' ), 'R3: el borrador queda con su texto nuevo como lo deja WordPress (sin el iframe)' );
 	check( '<p>Texto escrito en el editor de WordPress.</p>' === $GLOBALS['posts'][12]['post_content'], 'R3: una página del editor nunca se toca' );
 	check( '<p>Texto viejo que no debe perderse.</p>' === $GLOBALS['posts'][13]['post_content'] && '<p>Texto guardado.</p>' === $GLOBALS['posts'][14]['post_content'], 'R3: nunca se vacía un texto: diseño sin texto o ilegible se saltan' );
+	check( '<p>Entrada al azar número 0.</p>' === $GLOBALS['posts'][22]['post_content'], 'R3: un diseño que dice otra cosa cada vez que se pinta no se reescribe' );
 	check( '<p>Vieja.</p>' === $GLOBALS['posts'][16]['post_content'] && '<p>Vieja.</p>' === $GLOBALS['posts'][17]['post_content'], 'R3: ni la papelera ni las plantillas del constructor' );
 	check( $designs === array_map( function( $m ) { return $m['_elementor_data'] ?? null; }, $GLOBALS['meta'] ), 'R3: ningún diseño cambia' );
 	check( 'render' === $plugin->dynamic_tags->mode && array() === $plugin->db->stack && array() === $plugin->documents->current && $level === ob_get_level(), 'R3: el constructor queda como estaba' );
+	check( array() === ( $GLOBALS['filters']['wp_insert_post_data'][ PHP_INT_MAX ] ?? array() ), 'R3: el filtro que conserva la entrada se retira al terminar' );
 	$log = $GLOBALS['opt'][ $W::LOG ] ?? array();
-	check( 3 === count( $log ) && 'content' === $log[0]['part'] && 'refresh-content-text' === $log[0]['ability'] && 10 === $log[0]['id'] && array( '4800 palabras', '14 palabras' ) === $log[0]['fields']['content_text'] && 7 === $log[0]['user'] && isset( $W::PARTS['content'] ), 'R3: queda en el registro de cambios, en su parte: ' . json_encode( $log[0] ?? null, JSON_UNESCAPED_UNICODE ) );
+	check( 7 === count( $log ) && 'content' === $log[0]['part'] && 'refresh-content-text' === $log[0]['ability'] && 10 === $log[0]['id'] && array( '4800 palabras', '14 palabras' ) === $log[0]['fields']['content_text'] && 7 === $log[0]['user'] && isset( $W::PARTS['content'] ), 'R3: queda en el registro de cambios, en su parte: ' . json_encode( $log[0] ?? null, JSON_UNESCAPED_UNICODE ) );
 	// Repetirlo no hace nada: lo guardado pasó por los filtros de WordPress (sin iframe, sin barra, & como entidad) y aun así dice lo mismo.
-	$writes  = count( $GLOBALS['updates'] );
-	$again   = $W::refresh_content_text( array( 'apply' => true ) );
-	check( 0 === $again['updated'] && 0 === $again['stale'] && 4 === $again['current'] && $writes === count( $GLOBALS['updates'] ) && 3 === count( $GLOBALS['opt'][ $W::LOG ] ), 'R3: repetirlo no vuelve a guardar nada: ' . json_encode( array_diff_key( $again, array( 'pages' => 1 ) ), JSON_UNESCAPED_UNICODE ) );
+	$writes = count( $GLOBALS['updates'] );
+	$again  = $W::refresh_content_text( array( 'apply' => true ) );
+	check( 0 === $again['updated'] && 0 === $again['stale'] && 8 === $again['current'] && $writes === count( $GLOBALS['updates'] ) && 7 === count( $GLOBALS['opt'][ $W::LOG ] ) && false === strpos( $GLOBALS['posts'][24]['post_content'], 'javascript' ), 'R3: repetirlo no vuelve a guardar nada, tampoco la página a la que WordPress le quitó un enlace: ' . json_encode( array_diff_key( $again, array( 'pages' => 1 ) ), JSON_UNESCAPED_UNICODE ) );
 	check( 'current' === $A::analyze_post( array( 'post_id' => 10 ) )['stored_text'], 'R3: y analyze-post ya la ve al día' );
+	$GLOBALS['kses'] = false;
 
 	// --- R4: por lotes y de una en una ---
+	// Ahora lo corre quien sí puede guardar HTML sin filtrar: para él, a la 24 le falta el enlace que WordPress le quitó a la otra persona.
 	$GLOBALS['posts'][10]['post_content'] = $other; $GLOBALS['posts'][18]['post_content'] = '<p>Viejo.</p>';
 	$first = $W::refresh_content_text( array( 'limit' => 2 ) );
 	check( 2 === $first['checked'] && false === $first['done'] && 11 === $first['next_after_id'] && array( 10 ) === array_column( $first['pages'], 'post_id' ) && false !== strpos( $first['note'], 'after_id 11' ), 'R4: primer lote de dos: ' . json_encode( array_diff_key( $first, array( 'pages' => 1 ) ), JSON_UNESCAPED_UNICODE ) );
-	$seen = array_column( $first['pages'], 'post_id' ); $cursor = $first['next_after_id']; $turns = 0;
-	while ( null !== $cursor && $turns++ < 10 ) { $next = $W::refresh_content_text( array( 'limit' => 2, 'after_id' => $cursor ) ); $seen = array_merge( $seen, array_column( $next['pages'], 'post_id' ) ); $cursor = $next['next_after_id']; }
-	check( true === $next['done'] && array( 10, 13, 14, 18 ) === $seen && $turns <= 4, 'R4: los lotes recorren todo el sitio y terminan: ' . json_encode( $seen ) );
+	$seen = array_column( $first['pages'], 'post_id' ); $cursor = $first['next_after_id']; $turns = 0; $walked = $first['checked'];
+	while ( null !== $cursor && $turns++ < 10 ) { $next = $W::refresh_content_text( array( 'limit' => 2, 'after_id' => $cursor ) ); $walked += $next['checked']; $seen = array_merge( $seen, array_column( $next['pages'], 'post_id' ) ); $cursor = $next['next_after_id']; }
+	check( true === $next['done'] && array( 10, 13, 14, 18, 22, 24 ) === $seen && 11 === $walked && $turns <= 6, 'R4: los lotes recorren todo el sitio y terminan: ' . json_encode( array( $seen, $walked, $turns ) ) );
 	$W::refresh_content_text( array( 'limit' => 9999 ) );
 	check( $W::REFRESH_MAX === $GLOBALS['wpdb']->last_limit && 50 === $W::REFRESH_MAX, 'R4: el lote tiene tope: ' . $GLOBALS['wpdb']->last_limit );
 	$W::refresh_content_text( array() );
