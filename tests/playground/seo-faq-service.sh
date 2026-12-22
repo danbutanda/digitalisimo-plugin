@@ -11,19 +11,21 @@
 # Uso: bash tests/playground/seo-faq-service.sh   → $OUT/result.json y $OUT/front.json (por defecto /var/tmp/digi-seo-faq)
 #      (en la PC: bash /var/tmp/digi-wt/pc-run.sh <worktree> -- bash tests/playground/seo-faq-service.sh)
 #   PHP        versión de PHP de Playground (8.3)
-#   PORT       puerto (9981); el bloque 9980–9989 es de este arnés
+#   PORT       puerto (9991); el bloque 9990–9999 es de este arnés
+#   OUT, TMPDIR  resultados y temporales de Playground (unos 400 MB mientras corre; se borran al salir)
 #   SEO_DIR    DIGITALÍSIMO SEO a probar (por defecto el del repositorio; con el de main, F1 falla y T1–T8 no corren)
 #   ELEMENTS_DIR  DIGITALÍSIMO Elements (por defecto el del repositorio)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 D="$ROOT/tests/playground/seo-faq-service"
 export OUT="${OUT:-/var/tmp/digi-seo-faq}"
-export TMPDIR="${TMPDIR:-$OUT/tmp}"
+# Temporales en una carpeta propia dentro del TMPDIR que se reciba (puede ser compartido): al salir sólo se borra la propia.
+export TMPDIR="${TMPDIR:-$OUT}/digi-seo-faq-tmp.$$"
 rm -rf "$OUT" && mkdir -p "$OUT/probe" "$TMPDIR"
 . "$ROOT/tests/playground/playground-cleanup.sh"
 CLI="${PLAYGROUND_CLI:-npx --yes @wp-playground/cli@3.1.56}"
-PORT="${PORT:-9981}"
-case "$PORT" in 998[0-9]) ;; *) echo "seo-faq-service.sh usa el bloque 9980–9989: $PORT es de otro arnés"; exit 1;; esac
+PORT="${PORT:-9991}"
+case "$PORT" in 999[0-9]) ;; *) echo "seo-faq-service.sh usa el bloque 9990–9999: $PORT es de otro arnés"; exit 1;; esac
 SERVER=''
 stop_server() {
   [ -n "$SERVER" ] && kill "$SERVER" 2>/dev/null || true

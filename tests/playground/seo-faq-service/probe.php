@@ -144,7 +144,18 @@ if ( $has_text ) {
 	add_filter( 'map_meta_cap', $filter, 10, 2 );
 	wp_set_current_user( 1 ); kses_init();
 	$post_before = $GLOBALS['post'] ?? null;
+	// La entrada completa (todas sus columnas menos post_content) de lo que se va a rehacer, y otro plugin que al guardar
+	// quiere poner un extracto y cambiar el título (como el extracto automático de IA Tools en una petición REST).
+	$row = function( $id ) { clean_post_cache( $id ); $p = get_post( $id )->to_array(); unset( $p['post_content'] ); return $p; };
+	$rewritten = array( $service_page, $html_page, $link_page );
+	$entries   = array(); foreach ( $rewritten as $id ) $entries[ $id ] = $row( $id );
+	$meddle    = function( $data ) { $data['post_excerpt'] = 'Extracto puesto por otro plugin'; $data['post_title'] .= ' (cambiado)'; return $data; };
+	add_filter( 'wp_insert_post_data', $meddle, 20 );
 	$done = $run( 'refresh-content-text', array( 'limit' => 50, 'apply' => true ) );
+	remove_filter( 'wp_insert_post_data', $meddle, 20 );
+	foreach ( $rewritten as $id ) { $now = $row( $id ); digi_check( $entries[ $id ] === $now, "T5: de la entrada $id sólo cambia post_content (estado, enlace, título, extracto y fechas iguales): " . wp_json_encode( array_diff_assoc( array_map( 'wp_json_encode', $now ), array_map( 'wp_json_encode', $entries[ $id ] ) ) ) ); }
+	digi_check( '' === get_post( $service_page )->post_excerpt && 'Diseño web' === get_post( $service_page )->post_title && 'publish' === get_post( $service_page )->post_status, 'T5: ni el extracto ni el título que quería poner otro plugin: ' . get_post( $service_page )->post_title );
+	digi_check( false === has_filter( 'wp_insert_post_data', $meddle ) && empty( $GLOBALS['wp_filter']['wp_insert_post_data']->callbacks[ PHP_INT_MAX ] ), 'T5: el filtro que conserva la entrada se retira al terminar' );
 	$rows = is_array( $done ) ? array_column( $done['pages'], 'result', 'post_id' ) : array();
 	digi_check( is_array( $done ) && true === $done['applied'] && 'updated' === ( $rows[ $service_page ] ?? '' ) && 'updated' === ( $rows[ $html_page ] ?? '' ) && ! isset( $rows[ $missed ] ) && 'updated' === ( $rows[ $link_page ] ?? '' ) && 'empty' === ( $rows[ $image ] ?? '' ) && 0 === $done['failed'], 'T5: con apply rehace las atrasadas: ' . wp_json_encode( $rows ) );
 	foreach ( $ids as $id ) clean_post_cache( $id );
