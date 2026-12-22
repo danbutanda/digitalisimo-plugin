@@ -210,6 +210,10 @@ function pro_elements_load_plugin_func() {
 	// DIGITALÍSIMO Tienda en el MCP (módulos y reglas de pago y envío): sólo existe con Tienda cargado.
 	require_once __DIR__ . '/modules/digitalisimo-store/class-module.php';
 	\Digitalisimo\Elements\Store\Module::init();
+
+	// Fuentes de Google locales: las hojas que apuntan a otro dominio (un sitio que cambió de dirección) se corrigen una vez.
+	require_once __DIR__ . '/digitalisimo-local-fonts.php';
+	Digitalisimo_Elements_Local_Fonts::init();
 }
 
 function pro_elements_compare_major_version( $left, $right, $operator ) {
