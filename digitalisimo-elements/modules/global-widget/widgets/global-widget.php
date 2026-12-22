@@ -395,6 +395,19 @@ class Global_Widget extends Base_Widget {
 			return $raw_data;
 		}
 
+		// DIGITALÍSIMO: lo mismo cuando alguien vuelve a armar el elemento con sus datos para pintarlo, sin el editor y
+		// sin un guardado de por medio: el bucle de colección V4 (`Has_Loop_Iteration::render_alternate_slots_for_item()`)
+		// crea cada vuelta con `get_raw_data()` de su plantilla de elemento, con el filtro del código corto apagado. La
+		// rama del borrador, que sigue, devolvía el tipo de la plantilla sin `draft`, y cada vuelta pintaba un widget
+		// normal sin la clase `elementor-global-<plantilla>`. La rama del borrador queda para lo que recibe el editor
+		// (`$with_html_content`) y para los guardados.
+		if ( $this->is_saved_as_draft() && ! $with_html_content && ! self::is_saving_document() ) {
+			$raw_data['widgetType'] = $this->get_name();
+			$raw_data['draft'] = true;
+
+			return $raw_data;
+		}
+
 		if ( $this->is_saved_as_draft() ) {
 			$raw_data['widgetType'] = $this->template_data
 				? $this->get_template_widget_type()
