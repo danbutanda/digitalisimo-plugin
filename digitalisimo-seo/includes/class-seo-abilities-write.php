@@ -26,6 +26,11 @@ defined( 'ABSPATH' ) || exit;
  * secundarios no se desmarca). Se valida antes de escribir nada; el historial guarda también qué metas no existían
  * (`absent`) para que revert-post-seo las borre en vez de dejarlas vacías, y escribir o deshacer el clúster vacía la
  * caché de página del contenido y de los pilares de antes y de ahora. El registro lo agrupa en «cluster».
+ *
+ * Texto guardado (encargo de la agencia del 2026-12-04): refresh-content-text rehace `post_content` de las páginas del
+ * constructor cuando quedó atrás respecto de su diseño (`Digitalisimo_Integrations_Design_Text`). No contradice lo de
+ * arriba: lo que la página dice es su diseño, que no se toca; `post_content` es ahí la copia que el constructor deja
+ * para búsquedas, extractos y análisis, y se rehace con su propia rutina. Sin `apply` sólo informa; nunca corre solo.
  */
 class Digitalisimo_Integrations_SEO_Abilities_Write {
 	const HISTORY = 'digitalisimo_seo_history';
@@ -44,9 +49,11 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 		'settings'  => array( '', 'Ajustes globales' ),
 		// Pilar y pilar relacionado de cada contenido (2026-12-02).
 		'cluster'   => array( '', 'Clústeres: pilar y pilar relacionado' ),
+		// La copia del texto de las páginas del constructor (refresh-content-text).
+		'content'   => array( '', 'Texto guardado de las páginas del constructor' ),
 	);
 	/** Campo de update-post-seo => parte que lo gobierna. */
-	const FIELD_PART = array( 'title' => 'meta', 'description' => 'meta', 'keywords' => 'meta', 'social_title' => 'meta', 'social_description' => 'meta', 'breadcrumb_title' => 'meta', 'schema_type' => 'schema', 'canonical' => 'index', 'noindex' => 'index', 'nofollow' => 'index', 'pillar' => 'cluster', 'related_pillar' => 'cluster' );
+	const FIELD_PART = array( 'title' => 'meta', 'description' => 'meta', 'keywords' => 'meta', 'social_title' => 'meta', 'social_description' => 'meta', 'breadcrumb_title' => 'meta', 'schema_type' => 'schema', 'canonical' => 'index', 'noindex' => 'index', 'nofollow' => 'index', 'pillar' => 'cluster', 'related_pillar' => 'cluster', 'content_text' => 'content' );
 	/** Tipos de schema que el editor deja elegir en cada contenido ('' = automático). */
 	const SCHEMA_TYPES = array( '', 'Article', 'WebPage', 'FAQPage', 'Service', 'Product', 'LocalBusiness', 'Person' );
 	/** Registro de cambios de las abilities de escritura (sin autoload): las últimas LOG_KEEP entradas, con su parte. */
@@ -57,6 +64,12 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 	/** Días que se guarda cada respaldo (como la bitácora del MCP) y cuántos de cada tipo como mucho. */
 	const UNDO_DAYS = 90;
 	const UNDO_KEEP = array( 'update' => 500, 'delete' => 2000 );
+	/** refresh-content-text: páginas por llamada (por defecto y tope) y segundos que una llamada dedica a leer diseños. */
+	const REFRESH_LIMIT   = 20;
+	const REFRESH_MAX     = 50;
+	const REFRESH_SECONDS = 20;
+	/** Estados de los contenidos que se revisan (los mismos que leen las abilities). */
+	const REFRESH_STATUSES = array( 'publish', 'draft', 'pending', 'private', 'future' );
 	/** Columna de la tabla => nombre en las abilities. */
 	const REDIRECT_NAMES = array( 'sources' => 'source', 'url_to' => 'target', 'header_code' => 'code', 'status' => 'status', 'category' => 'category', 'starts' => 'starts', 'ends' => 'ends' );
 
@@ -93,6 +106,7 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 			'update-redirection' => array( 'Cambiar una redirección', 'Cambia una sola regla, elegida por id o por source (su origen tal como lo devuelve get-redirections; si ese origen lo tienen varias reglas, responde error con sus id). Cambia sólo lo que se envía: target (destino), code, status (active o inactive), new_source (nuevo origen) y comparison. Valida igual que create-redirection: sin bucles ni cadenas, expresión regular válida, ningún dominio puesto por una captura, 410/451 sin destino (al pasar a 410 o 451 el destino se quita) y ningún origen que ya tenga otra regla. Guarda la regla anterior y devuelve change_id para deshacerlo con revert-redirection. Con dry_run: true sólo valida y responde el antes y el después, sin guardar.', array( 'type' => 'object', 'properties' => array( 'id' => $r_id, 'source' => array( 'type' => 'string', 'maxLength' => 500, 'description' => 'Origen de la regla a cambiar, como lo devuelve get-redirections (otra forma de elegirla, en lugar de id o junto con id si la regla tiene varios orígenes).' ), 'new_source' => array( 'type' => 'string', 'maxLength' => 500, 'description' => 'Nuevo origen.' ), 'comparison' => $r_cmp, 'target' => $r_target, 'code' => $r_code, 'status' => array( 'type' => 'string', 'enum' => array( 'active', 'inactive' ), 'description' => 'active la aplica; inactive la deja guardada sin aplicarla.' ), 'dry_run' => array( 'type' => 'boolean', 'description' => 'Sólo validar y mostrar el antes y el después, sin guardar.' ) ), 'additionalProperties' => false ), array( __CLASS__, 'update_redirection' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => true, 'idempotent' => false ), array( 'dry_run' => true ) ),
 			'delete-redirection' => array( 'Borrar una redirección', 'Borra la regla id. Antes guarda una copia completa (orígenes, destino, código, estado, visitas, fechas, categoría y programación) y devuelve change_id: durante 90 días (hasta los 2000 borrados más recientes) revert-redirection la vuelve a poner igual, con el mismo id (o con uno nuevo si ese id ya es de otra regla). Responde también cuántas copias de borrados quedan (backups).', array( 'type' => 'object', 'required' => array( 'id' ), 'properties' => array( 'id' => $r_id ), 'additionalProperties' => false ), array( __CLASS__, 'delete_redirection' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => true, 'idempotent' => false ) ),
 			'revert-redirection' => array( 'Deshacer un cambio de redirección', 'Deshace un update-redirection o un delete-redirection por su change_id: deja la regla exactamente como estaba (una borrada vuelve con el mismo id, sus visitas y sus fechas). Si la regla cambió después, no hace nada y dice qué cambió, salvo force: true. Nunca deja dos reglas con el mismo origen: si otra lo ocupó después, responde error con su id. Si el id de una regla borrada ya lo tiene otra, vuelve con un id nuevo. Avisa si lo restaurado hace un bucle o una cadena con las reglas de ahora, y, al deshacer un cambio, devuelve undo_change_id para deshacer el propio deshacer (al deshacer un borrado no hay: se vuelve a borrar con delete-redirection).', array( 'type' => 'object', 'required' => array( 'change_id' ), 'properties' => array( 'change_id' => array( 'type' => 'string', 'maxLength' => 64, 'description' => 'Id del cambio, como «red_3f9a…».' ), 'force' => array( 'type' => 'boolean', 'description' => 'Deshacer aunque la regla haya cambiado después.' ) ), 'additionalProperties' => false ), array( __CLASS__, 'revert_redirection' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => false, 'idempotent' => false ) ),
+			'refresh-content-text' => array( 'Rehacer el texto guardado de las páginas del constructor', 'Las páginas hechas con el constructor guardan, además de su diseño, una copia de su texto (post_content) que usan las búsquedas del sitio, los extractos, las descripciones automáticas y los análisis. Esa copia queda atrás cuando el diseño cambia sin pasar por el editor (por ejemplo, al publicar por el MCP los cambios de una página ya publicada). Sin apply sólo revisa y responde cuáles quedaron atrás (result: stale, con sus palabras de antes y de después), sin cambiar nada. Con apply: true rehace esa copia con la rutina del propio constructor, igual que su botón «Actualizar»: guarda una revisión si el sitio las guarda, mueve la fecha de modificación y avisa a los buscadores si IndexNow está encendido. Nunca toca el diseño ni una página que no sea del constructor, y nunca deja vacío un texto (un diseño sin texto se salta: empty). Recorre el sitio por lotes: limit (20 por defecto, 50 como máximo) y after_id (el next_after_id de la respuesta anterior) hasta que responde done: true; con post_id revisa sólo ese contenido. Exige poder administrar el sitio.', array( 'type' => 'object', 'default' => array(), 'properties' => array( 'post_id' => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Sólo este contenido.' ), 'after_id' => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Sigue después de este ID (next_after_id de la respuesta anterior).' ), 'limit' => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => self::REFRESH_MAX, 'description' => 'Páginas por llamada (20 por defecto).' ), 'apply' => array( 'type' => 'boolean', 'description' => 'true rehace el texto guardado de las que quedaron atrás; sin él sólo informa.' ) ), 'additionalProperties' => false ), array( __CLASS__, 'refresh_content_text' ), array( __CLASS__, 'can_manage' ), array( 'readonly' => false, 'destructive' => false, 'idempotent' => true ) ),
 		);
 	}
 
@@ -339,6 +353,78 @@ class Digitalisimo_Integrations_SEO_Abilities_Write {
 	private static function write( $post_id, $field, $value ) {
 		if ( '' === $value ) delete_post_meta( $post_id, 'digitalisimo_seo_' . $field );
 		else update_post_meta( $post_id, 'digitalisimo_seo_' . $field, $value );
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Texto guardado de las páginas del constructor.                       */
+	/* ------------------------------------------------------------------ */
+
+	/** IDs de las páginas del constructor con SEO, de menor a mayor a partir de $after, y cuántas hay en total. */
+	private static function builder_pages( $after, $limit ) {
+		global $wpdb;
+		$types = array_values( array_filter( array_map( 'sanitize_key', (array) Digitalisimo_Integrations_Editorial::content_types() ) ) );
+		if ( ! $types ) return array( array(), 0 );
+		$in_types  = implode( ',', array_fill( 0, count( $types ), '%s' ) );
+		$in_status = implode( ',', array_fill( 0, count( self::REFRESH_STATUSES ), '%s' ) );
+		$from      = "FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = %s AND m.meta_value = %s WHERE p.post_type IN ($in_types) AND p.post_status IN ($in_status)";
+		$args      = array_merge( array( Digitalisimo_Integrations_Design_Text::MODE, 'builder' ), $types, self::REFRESH_STATUSES );
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Sólo marcadores %s y %d generados aquí.
+		$total = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT p.ID) $from", $args ) );
+		$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT p.ID $from AND p.ID > %d ORDER BY p.ID ASC LIMIT %d", array_merge( $args, array( (int) $after, (int) $limit ) ) ) );
+		// phpcs:enable
+		return array( array_map( 'intval', (array) $ids ), $total );
+	}
+
+	public static function refresh_content_text( $input ) {
+		$input = is_array( $input ) ? $input : array();
+		$text  = 'Digitalisimo_Integrations_Design_Text';
+		if ( ! current_user_can( 'manage_options' ) ) return new WP_Error( 'digitalisimo_seo_forbidden', 'Hace falta poder administrar el sitio (manage_options) para rehacer el texto guardado de las páginas. No se cambió nada.', array( 'status' => 403 ) );
+		if ( ! class_exists( $text ) || ! $text::available() ) return new WP_Error( 'digitalisimo_seo_builder_unavailable', 'El constructor de páginas no está activo en este sitio: no hay diseños que leer. No se cambió nada.', array( 'status' => 409 ) );
+		$apply = self::flag( $input['apply'] ?? false );
+		$limit = min( self::REFRESH_MAX, max( 1, absint( $input['limit'] ?? 0 ) ?: self::REFRESH_LIMIT ) );
+		$one   = absint( $input['post_id'] ?? 0 );
+		$after = absint( $input['after_id'] ?? 0 );
+		if ( $one ) {
+			$post = get_post( $one );
+			if ( ! $post || ! in_array( $post->post_type, Digitalisimo_Integrations_Editorial::content_types(), true ) || ! in_array( $post->post_status, self::REFRESH_STATUSES, true ) ) return new WP_Error( 'digitalisimo_seo_not_found', 'No hay un contenido con SEO con ese ID. No se cambió nada.', array( 'status' => 404 ) );
+			$ids   = array( $one );
+			$total = 1;
+		} else {
+			list( $ids, $total ) = self::builder_pages( $after, $limit );
+		}
+		$count   = array( 'checked' => 0, 'current' => 0, 'stale' => 0, 'updated' => 0, 'skipped' => 0, 'failed' => 0 );
+		$pages   = array();
+		$started = microtime( true );
+		$last    = $after;
+		$cut     = false;
+		foreach ( $ids as $id ) {
+			// El tiempo se mira antes de cada página (no de la primera): una llamada siempre avanza.
+			if ( $count['checked'] && microtime( true ) - $started > self::REFRESH_SECONDS ) { $cut = true; break; }
+			$last = (int) $id;
+			$post = get_post( $id );
+			if ( ! $post ) continue;
+			$r = $text::refresh( $post, $apply );
+			$count['checked']++;
+			if ( 'current' === $r['result'] ) { $count['current']++; continue; }
+			if ( in_array( $r['result'], array( 'stale', 'updated', 'failed' ), true ) ) $count['stale']++;
+			if ( 'updated' === $r['result'] ) {
+				$count['updated']++;
+				self::log( 'refresh-content-text', 'post', (int) $id, array( 'content_text' => array( $r['words_before'] . ' palabras', $r['words_after'] . ' palabras' ) ) );
+			} elseif ( 'failed' === $r['result'] ) {
+				$count['failed']++;
+			} elseif ( 'stale' !== $r['result'] ) {
+				$count['skipped']++;
+			}
+			$pages[] = array( 'post_id' => (int) $id, 'title' => wp_strip_all_tags( (string) get_the_title( $post ) ), 'status' => (string) $post->post_status, 'result' => $r['result'], 'words_before' => (int) $r['words_before'], 'words_after' => (int) $r['words_after'] );
+		}
+		$more = ! $one && ( $cut || count( $ids ) >= $limit );
+		$left = $count['stale'] - $count['updated'] - $count['failed'];
+		if ( $apply ) $note = $count['updated'] ? 'Se rehízo el texto guardado de ' . $count['updated'] . ' página(s) con la rutina del constructor; el diseño no cambió.' : 'No había nada que rehacer en este lote.';
+		else $note = $left ? 'Simulación: no se cambió nada. ' . $left . ' página(s) de este lote tienen el texto guardado atrasado; repite con apply: true (y los mismos post_id o after_id) para rehacerlo.' : 'Simulación: no se cambió nada y ninguna página de este lote quedó atrás.';
+		if ( $count['failed'] ) $note .= ' ' . $count['failed'] . ' no se pudieron guardar (failed): revisa esas páginas desde el editor del constructor.';
+		if ( $count['skipped'] ) $note .= ' ' . $count['skipped'] . ' se saltaron: empty (su diseño no tiene texto), unreadable (el diseño no se pudo leer) o not_built (no es una página del constructor).';
+		if ( $more ) $note .= ' Quedan páginas por revisar: repite con after_id ' . $last . '.';
+		return array( 'applied' => $apply, 'total' => (int) $total ) + $count + array( 'pages' => $pages, 'next_after_id' => $more ? $last : null, 'done' => ! $more, 'note' => $note );
 	}
 
 	/* ------------------------------------------------------------------ */

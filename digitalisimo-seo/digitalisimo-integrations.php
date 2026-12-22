@@ -50,6 +50,7 @@ function digitalisimo_integrations_classes() {
 		'Digitalisimo_Integrations_SEOPress_Import'          => 'includes/class-seopress-import.php',
 		'Digitalisimo_Integrations_Links'                    => 'includes/class-links.php',
 		'Digitalisimo_Integrations_Content_Analysis'         => 'includes/class-content-analysis.php',
+		'Digitalisimo_Integrations_Design_Text'              => 'includes/class-design-text.php',
 		'Digitalisimo_Integrations_Readability'              => 'includes/class-readability.php',
 		'Digitalisimo_Integrations_SEO_Columns'              => 'includes/class-seo-columns.php',
 		'Digitalisimo_Integrations_SEO_Bulk'                 => 'includes/class-seo-bulk.php',

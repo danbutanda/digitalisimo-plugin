@@ -206,13 +206,20 @@ class Digitalisimo_Integrations_Content_Analysis {
 		return array_slice( $out, 0, 5 );
 	}
 
-	public static function data_for( $post ) {
+	/**
+	 * Los datos de un contenido para analyze(). Con $design (lo pide analyze-post), en una página del constructor el
+	 * HTML es el del diseño actual y no `post_content`, que puede haber quedado atrás (`Digitalisimo_Integrations_Design_Text`):
+	 * `source` dice de dónde salió («design» o «stored») y `stored_text` cómo está el guardado. El guardado de un
+	 * contenido y la caja del editor siguen leyendo `post_content`: ahí no se pinta ningún diseño.
+	 */
+	public static function data_for( $post, $design = false ) {
 		$snippet  = Digitalisimo_Integrations_SEO_Suite::snippet_for( $post );
 		$keywords = self::keywords( $post->ID );
 		$locale   = function_exists( 'get_locale' ) ? get_locale() : '';
-		$es       = Digitalisimo_Integrations_Readability::is_spanish( wp_strip_all_tags( (string) $post->post_content ) ?: $snippet['title'], $locale );
+		list( $html, $source, $stored ) = $design && class_exists( 'Digitalisimo_Integrations_Design_Text' ) ? Digitalisimo_Integrations_Design_Text::html( $post ) : array( (string) $post->post_content, 'stored', '' );
+		$es       = Digitalisimo_Integrations_Readability::is_spanish( wp_strip_all_tags( $html ) ?: $snippet['title'], $locale );
 		list( $duplicates, $owners ) = self::competitors( $post->ID, $keywords, $es );
-		return array( 'keyword' => $keywords ? $keywords[0] : '', 'keywords' => $keywords, 'title' => $snippet['title'], 'description' => $snippet['description'], 'url' => get_permalink( $post ), 'home' => home_url( '/' ), 'html' => (string) $post->post_content, 'locale' => $locale, 'duplicates' => $duplicates, 'secondary_owners' => $owners, 'similar' => self::similar( $post->ID ) );
+		return array( 'keyword' => $keywords ? $keywords[0] : '', 'keywords' => $keywords, 'title' => $snippet['title'], 'description' => $snippet['description'], 'url' => get_permalink( $post ), 'home' => home_url( '/' ), 'html' => $html, 'source' => $source, 'stored_text' => $stored, 'locale' => $locale, 'duplicates' => $duplicates, 'secondary_owners' => $owners, 'similar' => self::similar( $post->ID ) );
 	}
 
 	/** Puntuación de legibilidad guardada (vacía si el texto no está en español o es muy corto). */
