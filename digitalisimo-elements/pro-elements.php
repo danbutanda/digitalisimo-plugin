@@ -3,7 +3,7 @@
  * Plugin Name: DIGITALÍSIMO Elements
  * Description: Constructor visual completo de DIGITALÍSIMO: editor, funciones avanzadas, kits, plantillas y widgets propios en un solo plugin, compatible con el contenido, los kits y los complementos ya creados para el constructor.
  * Plugin URI: https://digitalisimo.mx/
- * Version: 4.3.0.235
+ * Version: 4.3.0.236
  * Update URI: https://github.com/danbutanda/digitalisimo-plugin/digitalisimo-elements
  * Author: DIGITALÍSIMO
  * Author URI: https://digitalisimo.mx/
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // Exit if accessed directly.
 }
 
-define( 'DIGITALISIMO_ELEMENTS_VERSION', '4.3.0.235' );
+define( 'DIGITALISIMO_ELEMENTS_VERSION', '4.3.0.236' );
 define( 'DIGITALISIMO_ELEMENTS_FILE', __FILE__ );
 // Las opciones que el constructor lee en cada petición, en una sola consulta antes de cargarlo, y el MCP del
 // navegador a demanda (digitalisimo-admin-load.php).
@@ -210,6 +210,10 @@ function pro_elements_load_plugin_func() {
 	// DIGITALÍSIMO Tienda en el MCP (módulos y reglas de pago y envío): sólo existe con Tienda cargado.
 	require_once __DIR__ . '/modules/digitalisimo-store/class-module.php';
 	\Digitalisimo\Elements\Store\Module::init();
+
+	// Fuentes de Google locales: las hojas que apuntan a otro dominio (un sitio que cambió de dirección) se corrigen una vez.
+	require_once __DIR__ . '/digitalisimo-local-fonts.php';
+	Digitalisimo_Elements_Local_Fonts::init();
 }
 
 function pro_elements_compare_major_version( $left, $right, $operator ) {
