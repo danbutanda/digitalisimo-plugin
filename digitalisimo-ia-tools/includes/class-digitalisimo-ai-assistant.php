@@ -804,7 +804,7 @@ final class Digitalisimo_AI_Assistant {
 		$state          = $resumed && is_array( $conv['resume'] ?? null ) ? $conv['resume'] : array();
 		// Si el tramo anterior del turno ya leyó contenido del sitio, lo que se proponga en éste también viene tras leer.
 		$read           = ! empty( $state['read'] );
-		$state          = array( 'steps' => (int) ( $state['steps'] ?? 0 ), 'calls' => (int) ( $state['calls'] ?? 0 ), 'count' => (int) ( $state['count'] ?? 0 ), 'claim' => (int) ( $state['claim'] ?? 0 ) );
+		$state          = array( 'steps' => (int) ( $state['steps'] ?? 0 ), 'calls' => (int) ( $state['calls'] ?? 0 ), 'count' => (int) ( $state['count'] ?? 0 ) );
 		$conv['resume'] = null;
 		$max_steps      = max( 1, (int) apply_filters( 'digitalisimo_ai_assistant_max_steps', self::MAX_STEPS ) );
 		$max_calls      = max( 1, (int) apply_filters( 'digitalisimo_ai_assistant_max_calls', self::MAX_CALLS ) );
@@ -869,11 +869,14 @@ final class Digitalisimo_AI_Assistant {
 			}
 			// Una respuesta final que dice que algo quedó hecho (o da un enlace) sin que ninguna herramienta lo hiciera en este
 			// turno: el mismo paso UNA vez más, con la nota que se lo señala. Lo que conteste entonces se muestra tal cual:
-			// una respuesta que sólo informa nunca se bloquea.
-			if ( ! $state['claim'] && ! $reply['truncated'] && ! $reply['calls'] && '' !== trim( (string) $reply['text'] ) ) {
-				$why = self::unproven( $conv, (string) $reply['text'] );
+			// una respuesta que sólo informa nunca se bloquea. Una sola vez por mensaje de la persona (la marca va en ese
+			// mensaje: vale también al continuar el turno y tras confirmar una tarjeta).
+			if ( ! $reply['truncated'] && ! $reply['calls'] && '' !== trim( (string) $reply['text'] ) ) {
+				$why = self::unproven( $conv, (string) $reply['text'], $opened );
 				if ( '' !== $why && Digitalisimo_AI_Assistant_Guard::spend( get_current_user_id() ) ) {
-					$state['claim'] = 1;
+					if ( null !== $opened ) {
+						$conv['messages'][ $opened ]['claimed'] = true;
+					}
 					$state['steps']++;
 					$emit( array( 'type' => 'status', 'text' => 'Compruebo lo que hice…' ) );
 					$again = Digitalisimo_AI_Assistant_Model::chat( $target, self::claim_system( $system, $why, (string) $reply['text'] ), $messages, $tools );
@@ -1215,7 +1218,7 @@ final class Digitalisimo_AI_Assistant {
 	 * Dice que un cambio quedó hecho: «quedó», «quedaron» o un verbo de cambio en primera persona («ya lo cambié»). Con
 	 * su acento: «quedo atento» o «cambie» no son eso.
 	 */
-	const CLAIM_STRONG = '/(?<![\p{L}])(?:quedó|quedaron|(?:cambi|actualic|publiqu|guard|agregu|quit|elimin|borr|apliqu|arregl|reemplac|program|envi|cre|dej)é|(?:añad|correg|mov|sub)í|puse)(?![\p{L}])/iu';
+	const CLAIM_STRONG = '/(?<![\p{L}])(?:quedó|quedaron|(?:cambi|actualic|publiqu|guard|agregu|quit|elimin|borr|apliqu|arregl|reemplac|program|envi|cre)é|(?:añad|correg|mov|sub)í|puse)(?![\p{L}])/iu';
 	/** Lo da por hecho sin decir quién lo hizo: «listo», «ya está», «hecho» al empezar la frase. */
 	const CLAIM_WEAK   = '/(?<![\p{L}])(?:list[oa]s?|ya\s+est[aá]n?)(?![\p{L}])|^[¡\s]*hecho(?![\p{L}])/iu';
 	/** En una frase con esto no se afirma nada hecho: lo niega, lo condiciona o lo deja para después. */
@@ -1227,11 +1230,14 @@ final class Digitalisimo_AI_Assistant {
 	 * Lo que el turno en curso hizo de verdad, leído de la conversación guardada (desde el mensaje con que la persona lo
 	 * abrió; el «sí» que confirma una tarjeta es parte del mismo turno): `wrote`, alguna escritura salió (un borrador, un
 	 * cambio confirmado, a medias o de resultado desconocido, algo que recordar, archivos que ella subió); `tried`,
-	 * alguna se intentó y no salió (falló, se negó, se retuvo o se canceló); `calls`, cuántas herramientas corrieron;
-	 * `asked`, cuántas palabras tenía ese mensaje de la persona.
+	 * alguna se intentó y no salió (falló, se negó o se retuvo); `cancelled`, la persona rechazó una tarjeta (o caducó);
+	 * `held`, un cambio retenido por otro al mismo documento sigue sin volver a proponerse; `calls`, cuántas
+	 * herramientas corrieron; `asked` y `question`, cuántas palabras tenía ese mensaje de la persona y si era una
+	 * pregunta; `opened`, su posición; `claimed`, si la guardia de afirmaciones ya se usó en él.
 	 */
 	public static function write_facts( array $conv ) {
-		$facts = array( 'wrote' => false, 'tried' => false, 'calls' => 0, 'asked' => 0 );
+		$facts = array( 'wrote' => false, 'tried' => false, 'cancelled' => false, 'held' => false, 'calls' => 0, 'asked' => 0, 'question' => false, 'opened' => null, 'claimed' => false );
+		$later = array(); // Las herramientas que corrieron después (se recorre de lo último a lo primero).
 		for ( $i = count( $conv['messages'] ?? array() ) - 1; $i >= 0; $i-- ) {
 			$m    = $conv['messages'][ $i ];
 			$role = (string) ( $m['role'] ?? '' );
@@ -1239,21 +1245,33 @@ final class Digitalisimo_AI_Assistant {
 				if ( ! empty( $m['confirms'] ) ) {
 					continue;
 				}
-				$facts['wrote'] = $facts['wrote'] || ! empty( $m['files'] );
-				$facts['asked'] = count( (array) preg_split( '/\s+/u', trim( (string) ( $m['text'] ?? '' ) ), -1, PREG_SPLIT_NO_EMPTY ) );
+				$text              = (string) ( $m['text'] ?? '' );
+				$facts['wrote']    = $facts['wrote'] || ! empty( $m['files'] );
+				$facts['asked']    = count( (array) preg_split( '/\s+/u', trim( $text ), -1, PREG_SPLIT_NO_EMPTY ) );
+				$facts['question'] = false !== strpos( $text, '?' ) || false !== strpos( $text, '¿' );
+				$facts['opened']   = $i;
+				$facts['claimed']  = ! empty( $m['claimed'] );
 				break;
 			}
 			if ( 'tool' !== $role ) {
 				continue;
 			}
 			++$facts['calls'];
-			$kind   = (string) ( $m['kind'] ?? '' );
-			$status = (string) ( $m['status'] ?? '' );
+			$kind    = (string) ( $m['kind'] ?? '' );
+			$status  = (string) ( $m['status'] ?? '' );
+			$ability = (string) ( $m['ability'] ?? '' );
+			if ( 'skipped' === $status && self::SAME_DOC_NOTE === ( $m['detail'] ?? '' ) && ! isset( $later[ $ability ] ) ) {
+				// Un cambio retenido por otro al mismo documento que el modelo no volvió a proponer.
+				$facts['held'] = true;
+			}
+			$later[ $ability ] = true;
 			if ( 'read' === $kind ) {
 				continue;
 			}
 			if ( in_array( $status, array( 'ok', 'partial', 'unknown' ), true ) ) {
 				$facts['wrote'] = true;
+			} elseif ( 'cancelled' === $status ) {
+				$facts['cancelled'] = true;
 			} else {
 				$facts['tried'] = true;
 			}
@@ -1264,29 +1282,42 @@ final class Digitalisimo_AI_Assistant {
 	/**
 	 * ¿La respuesta final afirma algo que este turno no hizo? '' si no, o qué (para la nota del reintento). Sólo cuando
 	 * en el turno no salió ninguna escritura:
-	 * - dice que un cambio quedó hecho (done_claim());
-	 * - da un enlace de este sitio que ninguna herramienta devolvió ni la persona escribió (unknown_link()).
+	 * - dice que un cambio quedó hecho (done_claim()) y un cambio se intentó sin salir, o la persona pidió algo y no
+	 *   corrió ninguna herramienta;
+	 * - da un enlace de este sitio que ninguna herramienta devolvió, que la persona no escribió y que no lleva a nada
+	 *   que exista (unknown_link()).
+	 * Y, con escrituras hechas, si da todo por hecho con un cambio retenido sin volver a proponer.
 	 * Filtro `digitalisimo_ai_assistant_check_claims` (false: sin esta guardia).
+	 *
+	 * @param int|null $opened La posición del mensaje con que la persona abrió el turno (para marcarlo).
 	 */
-	public static function unproven( array $conv, $text ) {
+	public static function unproven( array $conv, $text, &$opened = null ) {
+		$opened = null;
 		if ( ! apply_filters( 'digitalisimo_ai_assistant_check_claims', true ) ) {
 			return '';
 		}
-		$facts = self::write_facts( $conv );
-		if ( $facts['wrote'] ) {
+		$facts  = self::write_facts( $conv );
+		$opened = $facts['opened'];
+		if ( $facts['claimed'] ) {
 			return '';
 		}
-		$why   = array();
-		// «Listo» o «ya está» sólo cuentan si algo se intentó y no salió, o si la persona pidió algo (tres palabras o más;
-		// «gracias» u «ok» no) y no corrió ninguna herramienta. Con lecturas que salieron bien suelen informar («ya está
-		// publicada»), y ahí no cuentan.
-		$claim = self::done_claim( $text, $facts['tried'] || ( ! $facts['calls'] && $facts['asked'] >= 3 ) );
+		if ( $facts['wrote'] ) {
+			// Algo sí se hizo. Sólo queda un caso: dice que quedó todo y un cambio retenido sigue sin proponerse.
+			return $facts['held'] && '' !== self::done_claim( $text, true ) ? 'da el cambio por hecho, pero uno de los cambios se retuvo (había otro al mismo documento esperando) y no lo has vuelto a proponer: propónlo ahora, o di con claridad que falta' : '';
+		}
+		$why = array();
+		// Dar algo por hecho sólo cuenta cuando no hay con qué: se intentó un cambio y no salió, o la persona pidió algo
+		// (tres palabras o más y no una pregunta: «gracias», «ok» o «¿qué cambiaste ayer?» no) y no corrió ninguna
+		// herramienta. Con lecturas que salieron bien la respuesta informa («ya está publicada», «quedó publicada el
+		// lunes»), y si la persona rechazó la tarjeta, «listo, lo dejamos como estaba» es verdad: ahí no se repite nada.
+		$asked = ! $facts['calls'] && $facts['asked'] >= 3 && ! $facts['question'];
+		$claim = ! $facts['cancelled'] && ( $facts['tried'] || $asked ) ? self::done_claim( $text, true ) : '';
 		if ( '' !== $claim ) {
 			$why[] = 'dice que algo ya quedó hecho («' . $claim . '»)';
 		}
 		$link = self::unknown_link( $conv, $text );
 		if ( '' !== $link ) {
-			$why[] = 'da un enlace que ninguna herramienta te devolvió (' . $link . ')';
+			$why[] = 'da un enlace que ninguna herramienta te devolvió y que no existe en el sitio (' . $link . ')';
 		}
 		return implode( ' y ', $why );
 	}
@@ -1316,8 +1347,8 @@ final class Digitalisimo_AI_Assistant {
 	 * El primer enlace a este sitio que el texto da y que no salió de ninguna parte de la conversación (el resultado de
 	 * una herramienta, un mensaje de la persona o una respuesta anterior), o ''. Se compara la dirección entera y su ruta
 	 * (las listas dan el enlace sin el dominio); la portada y las direcciones del escritorio no cuentan, ni lo que el
-	 * Asistente ya sabe del sitio (su aprendizaje). Los enlaces a otros sitios no se revisan: no son algo que el
-	 * Asistente diga haber creado.
+	 * Asistente ya sabe del sitio (su aprendizaje), ni una dirección que lleva a una entrada o página que existe
+	 * (`url_to_postid()`). Los enlaces a otros sitios no se revisan: no son algo que el Asistente diga haber creado.
 	 */
 	public static function unknown_link( array $conv, $text ) {
 		if ( ! preg_match_all( '~https?://[^\s<>"\'«»)\]]+~iu', (string) $text, $found ) ) {
@@ -1348,6 +1379,18 @@ final class Digitalisimo_AI_Assistant {
 			$bare = rtrim( $url, '/' );
 			$tail = rtrim( $path, '/' );
 			if ( false !== strpos( $known, $bare ) || ( strlen( $tail ) > 3 && false !== strpos( $known, '"' . $tail ) ) ) {
+				continue;
+			}
+			// Una dirección que el modelo dedujo y que existe (la página del carrito, «?p=12») no es un enlace inventado.
+			if ( function_exists( 'url_to_postid' ) && url_to_postid( $url ) > 0 ) {
+				continue;
+			}
+			parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
+			$id = 0;
+			foreach ( array( 'p', 'page_id', 'preview_id' ) as $key ) {
+				$id = $id ? $id : ( is_numeric( $query[ $key ] ?? null ) ? (int) $query[ $key ] : 0 );
+			}
+			if ( $id > 0 && get_post( $id ) ) {
 				continue;
 			}
 			return Digitalisimo_AI_Assistant_Tools::clip( $url, 200 );
@@ -1552,7 +1595,7 @@ final class Digitalisimo_AI_Assistant {
 				continue;
 			}
 			// Pidió VER cómo quedaría y el modelo insiste en el cambio en vivo: sale, pero la tarjeta lo dice (held()).
-			if ( $insists && empty( $look['warn'] ) ) {
+			if ( $insists && empty( $look['warn'] ) && Digitalisimo_AI_Assistant_Tools::PREVIEW_TOOL !== $entry['name'] ) {
 				$look['warn'] = self::SHOW_WARNING;
 			}
 			$action = array( 'id' => 'act' . strtolower( wp_generate_password( 16, false, false ) ), 'call' => $call, 'kind' => $kind, 'label' => $entry['label'], 'created' => time(), 'simulation' => null, 'shortcut' => (bool) $shortcut, 'after_read' => (bool) $read, 'doc' => Digitalisimo_AI_Assistant_Tools::doc_hash( $call['input'] ) );
@@ -1620,10 +1663,13 @@ final class Digitalisimo_AI_Assistant {
 
 	/** Al modelo, cuando en el mismo paso ya hay otro cambio al mismo documento esperando confirmación. */
 	const SAME_DOC_NOTE = 'No se propuso todavía: en este mismo paso ya hay otro cambio a este mismo documento esperando la confirmación de la persona, y al aplicarse el documento cambia. No es una falla y no se hizo nada. Cuando ella lo resuelva (lo confirme o lo rechace), vuelve a proponer éste con el documento como haya quedado; mientras tanto no digas que ya quedó. Para varios cambios al mismo documento, mándalos juntos en una sola llamada.';
-	/** Lo que pide la persona cuando quiere VER algo, no cambiarlo («muéstrame», «cómo se vería», «vista previa»…). */
-	const SHOW_ASK = '/(?<![\p{L}])(?:mu[eé]str[ae](?:me|nos|melo|mela|noslo)|ens[eé][ñn][ae](?:me|nos|melo|mela)|c[oó]mo\s+(?:se\s+|me\s+)?(?:ver[ií]an?|quedar[ií]an?|lucir[ií]an?)|(?:quiero|quisiera|d[eé]jame|puedo|podr[ií]a)\s+ver(?:lo|la)?\s+(?:c[oó]mo|antes)|vista\s+previa|un\s+ejemplo\s+de\s+c[oó]mo)(?![\p{L}])/iu';
-	/** …salvo que en el mismo mensaje también pida aplicarlo. */
-	const SHOW_AND_DO = '/(?<![\p{L}])(?:apl[ií]c[ae]l[oa]s?|c[aá]mbi[ae]l[oa]s?|h[aá]z?l[oa]|h[aá]g[ae]l[oa]|publ[ií]c[ae]l[oa]s?|gu[aá]rd[ae]l[oa]s?|d[eé]j[ae]l[oa]s?\s+as[ií]|ponl[oa]s?)(?![\p{L}])/iu';
+	/**
+	 * Lo que pide la persona cuando quiere VER cómo quedaría algo, no cambiarlo: «muéstrame cómo…», «¿cómo se vería?»,
+	 * «quiero ver cómo queda», «vista previa». «Muéstrame la página de contacto» (sin «cómo») es otra cosa: no cuenta.
+	 */
+	const SHOW_ASK = '/(?<![\p{L}])(?:(?:mu[eé]str[ae](?:me|nos)|ens[eé][ñn][ae](?:me|nos)|(?:quiero|quisiera|d[eé]jame|puedo|podr[ií]a)\s+ver)\s+(?:primero\s+)?c[oó]mo|c[oó]mo\s+(?:se\s+|me\s+)?(?:ver[ií]an?|quedar[ií]an?|lucir[ií]an?)|vista\s+previa|un\s+ejemplo\s+de\s+c[oó]mo)(?![\p{L}])/iu';
+	/** …salvo que en el mismo mensaje también pida hacerlo («aplícalo», «ponle…», «cámbiale…», «agrégaselos»). */
+	const SHOW_AND_DO = '/(?<![\p{L}])(?:p[oó]n|c[aá]mbi[ae]|apl[ií]c[ae]|publ[ií]c[ae]|gu[aá]rd[ae]|agr[eé]g[ae]|a[ñn][aá]d[ae]|qu[ií]t[ae]|b[oó]rr[ae]|el[ií]min[ae]|actual[ií]z[ae]|m[aá]rc[ae]|escr[ií]b[ae]|s[uú]b[ae]|h[aá]z|h[aá]g[ae]|d[eé]j[ae])(?:se)?(?:l[oa]s?|les?)(?![\p{L}])/iu';
 	/** Al modelo, la primera vez que en un turno de «muéstrame» propone un cambio en vivo. */
 	const SHOW_NOTE = 'No se propuso: la persona pidió VER cómo quedaría, no cambiar su sitio. Enséñaselo sin tocar lo publicado: prepáralo en un borrador (o en una copia en borrador de esa página) y dale el enlace para verlo. Si no hay forma de enseñarlo sin cambiar lo publicado, díselo en una frase llana, con lo que cambiaría, y pregúntale si lo aplicas; no propongas el cambio otra vez hasta que conteste.';
 	/** En la tarjeta, si el modelo insiste en el mismo turno: que la persona sepa que no es una vista previa. */

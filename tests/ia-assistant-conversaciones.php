@@ -776,10 +776,14 @@ check( false !== strpos( $said17, 'https://sitio.test/author/••••/' ) &&
 check( false !== strpos( $said17, 'https://sitio.test/wp-admin/post.php?post=31&action=edit' ), 'R17: una dirección del escritorio no cambia' );
 check( false !== strpos( $said17, 'https://sitio.test/?s=••••' ) && false !== strpos( $said17, 'uploads/2026/12/z-q-c.webp' ), 'R17: la búsqueda y el nombre de un archivo, también: ' . $said17 );
 if ( class_exists( $R ) && method_exists( $R, 'mask_path' ) ) {
-	foreach ( array( '/contacto/' => '/contacto/', '/tienda/pagina-2/' => '/tienda/pagina-2/', '/wp-json/digitalisimo-ai/v1/assistant/tools' => '/wp-json/digitalisimo-ai/v1/assistant/tools', '/politica-de-privacidad/' => '/p-d-p/', '/2026/12/22/' => '/2026/12/22/' ) as $in => $want ) {
+	foreach ( array( '/contacto/' => '/contacto/', '/tienda/pagina-2/' => '/tienda/pagina-2/', '/wp-json/digitalisimo-ai/v1/assistant/tools' => '/wp-json/digitalisimo-ai/v1/assistant/tools', '/politica-de-privacidad/' => '/p-d-p/', '/2026/12/22/' => '/2026/12/22/', '/equipo/zacarias.quintanilla/' => '/equipo/z-q/', '/wp-content/plugins/pagos-en-linea/includes/class-pago.php' => '/wp-content/plugins/pagos-en-linea/includes/class-pago.php', '/buscar/?nombre=zacarias-quintanilla&pagina=2' => '/buscar/?nombre=••••&pagina=2' ) as $in => $want ) {
 		check( $want === $R::mask_path( $in ), 'R17: «' . $in . '» → «' . $R::mask_path( $in ) . '»' );
 	}
 	check( '/digitalisimo-ia-post-terms action=search' === $R::mask_text( '/digitalisimo-ia-post-terms action=search' ) && 'El 06/12/2026 a las 10:30' === $R::mask_text( 'El 06/12/2026 a las 10:30' ), 'R17: un atajo y una fecha no son direcciones' );
+	// Un texto largo sin espacios y lleno de diagonales no hace lenta la revisión (el patrón no retrocede sin tope).
+	$t0   = microtime( true );
+	$long = $R::mask_text( str_repeat( '(/+/a', 4000 ) );
+	check( microtime( true ) - $t0 < 2 && '' !== $long, 'R17: 20 KB de diagonales sin espacios, en ' . (int) ( 1000 * ( microtime( true ) - $t0 ) ) . ' ms' );
 } else {
 	check( false, 'R17: falta mask_path()' );
 }

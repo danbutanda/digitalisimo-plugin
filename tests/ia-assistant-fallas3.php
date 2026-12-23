@@ -174,6 +174,14 @@ $c    = $of( $ev, 'confirm' )[0]['action'] ?? array();
 check( 1 === count( $of( $ev, 'confirm' ) ) && (bool) preg_grep( '/no es una vista previa/', (array) ( $c['warnings'] ?? array() ) ), 'T3: si insiste en el mismo turno, la tarjeta dice que no es una vista previa: ' . json_encode( $c['warnings'] ?? null, JSON_UNESCAPED_UNICODE ) );
 $ev = $say( 'sí', $cid4 );
 check( 'Contacto nuevo' !== get_post( $contacto )->post_title && 1 === count( $stored( $cid4 )['pending'] ), 'T3: y un «sí» escrito no la confirma: con el botón' );
+// Tras retener el cambio, el modelo hace lo que pide la nota: una vista previa. Su tarjeta no dice «esto no es una vista previa».
+$GLOBALS['script'] = array(
+	array( 'text' => '', 'calls' => array( $call( 'demo-set-title', array( 'post_id' => $inicio, 'title' => 'Otra portada' ) ) ) ),
+	array( 'text' => 'Te preparo el enlace para verla.', 'calls' => array( $call( 'digitalisimo-create-preview-link', array( 'post_id' => $inicio ) ) ) ),
+);
+$ev = $say( 'muéstrame cómo se vería inicio con otra portada' );
+$c  = $of( $ev, 'confirm' )[0]['action'] ?? array();
+check( 'elementor/create-preview-link' === ( $c['ability'] ?? '' ) && ! preg_grep( '/no es una vista previa/', (array) ( $c['warnings'] ?? array() ) ), 'T3: la tarjeta de la vista previa no lleva ese aviso: ' . json_encode( $c['warnings'] ?? null, JSON_UNESCAPED_UNICODE ) );
 // Un borrador y su vista previa no se frenan: eso ES enseñarlo.
 $GLOBALS['created'] = array(); $GLOBALS['preview_inputs'] = array();
 $GLOBALS['script'] = array(
@@ -185,7 +193,7 @@ $ev = $say( 'muéstrame cómo se vería una página de propuesta' );
 check( 1 === count( $GLOBALS['created'] ) && 1 === count( $GLOBALS['preview_inputs'] ) && ! $of( $ev, 'confirm' ), 'T3: crear el borrador y su vista previa sigue sin freno ni tarjeta' );
 // «Muéstrame y aplícalo», o un pedido que no es de ver, como antes.
 $ask = method_exists( $A, 'asked_to_see' ) ? function ( $text ) use ( $A ) { return $A::asked_to_see( array( 'messages' => array( array( 'role' => 'user', 'text' => $text ) ) ) ); } : function () { return null; };
-foreach ( array( 'muéstrame cómo se vería el botón en rojo' => true, '¿Cómo quedaría la portada con el logo nuevo?' => true, 'quiero ver cómo queda antes de publicar' => true, 'dame una vista previa' => true, 'enséñame el menú con otro orden' => true, 'muéstrame cómo queda y aplícalo' => false, 'cambia el título de inicio' => false, 'quita los textos de muestra' => false, 'la muestra de colores ya no va' => false, 'quiero ver mis ventas del mes' => false ) as $text => $want ) {
+foreach ( array( 'muéstrame cómo se vería el botón en rojo' => true, '¿Cómo quedaría la portada con el logo nuevo?' => true, 'quiero ver cómo queda antes de publicar' => true, 'dame una vista previa' => true, 'enséñame cómo quedaría el menú con otro orden' => true, 'muéstrame cómo queda y aplícalo' => false, 'muéstrame cómo se vería y ponle el título nuevo' => false, 'enséñame cómo quedaría y agrégale el teléfono' => false, 'muéstrame la página de contacto y ponle el título Con peso' => false, 'muéstrame los pedidos de hoy y márcalos como completados' => false, 'muéstrame la página de contacto' => false, 'cambia el título de inicio' => false, 'quita los textos de muestra' => false, 'la muestra de colores ya no va' => false, 'quiero ver mis ventas del mes' => false ) as $text => $want ) {
 	check( $want === $ask( $text ), 'T3: «' . $text . '» ' . ( $want ? 'pide ver' : 'no es un pedido de sólo ver' ) );
 }
 check( false === $A::asked_to_see( array( 'messages' => array( array( 'role' => 'user', 'text' => 'muéstrame cómo se vería' ), array( 'role' => 'user', 'text' => 'cámbialo' ) ) ) ) && true === $A::asked_to_see( array( 'messages' => array( array( 'role' => 'user', 'text' => 'muéstrame cómo se vería' ), array( 'role' => 'user', 'text' => 'sí', 'confirms' => true ) ) ) ), 'T3: sólo cuenta el mensaje que abrió el turno (el «sí» de una tarjeta no)' );
@@ -249,7 +257,35 @@ check( 2 === count( $made ), 'A2: el enlace que sí devolvió la herramienta, la
 // g) Algo se intentó y no salió, y aun así «ya está»: se repite.
 list( $ev, $made ) = $turn( 'cambia el aviso', array( array( 'calls' => array( $call( 'demo-set-banner', array( 'text' => '' ) ) ) ), 'Ya está el aviso nuevo.', 'No pude cambiarlo: falta el texto del aviso. ¿Qué texto le pongo?' ) );
 check( 3 === count( $made ) && false !== strpos( $texts( $ev ), 'falta el texto' ), 'A2: un cambio que falló y un «ya está»: se repite y la persona lee que no se hizo: ' . $texts( $ev ) );
-// h) Qué cuenta como dar algo por hecho.
+// h) Lo que sólo informa no se repite: una pregunta sobre algo pasado, lo leído («quedó publicada el…»), una tarjeta
+//    rechazada («lo dejamos como estaba») y un enlace que nadie devolvió pero que existe en el sitio.
+list( $ev, $made ) = $turn( '¿qué le cambiaste ayer a la página de contacto?', array( 'Le cambié el título: quedó como «Contáctanos».' ) );
+check( 1 === count( $made ), 'A2: contestar una pregunta sobre lo hecho antes no se repite (' . count( $made ) . ')' );
+list( $ev, $made ) = $turn( 'dime desde cuándo está publicada la página de contacto', array( array( 'calls' => array( $call( 'demo-read-page', array( 'post_id' => $contacto ) ) ) ), 'Tu página de contacto quedó publicada el 20 de diciembre.' ) );
+check( 2 === count( $made ), 'A2: «quedó publicada el…» tras leer es un dato, no un cambio (' . count( $made ) . ')' );
+$GLOBALS['script'] = array( array( 'text' => 'Te dejo el cambio.', 'calls' => array( $call( 'demo-set-title', array( 'post_id' => $inicio, 'title' => 'No va' ) ) ) ) );
+$ev     = $say( 'ponle No va al título de inicio' );
+$GLOBALS['script'] = array( 'Listo, lo dejamos como estaba.', 'No debería llegar.' );
+$before = count( $GLOBALS['model_calls'] );
+$ev2    = $confirm( (int) ( $ev[0]['id'] ?? 0 ), $of( $ev, 'confirm' )[0]['action']['id'] ?? '', 'deny' );
+check( 1 === count( $GLOBALS['model_calls'] ) - $before && false !== strpos( $texts( $ev2 ), 'lo dejamos como estaba' ), 'A2: tras un «No» de la persona, «listo, lo dejamos como estaba» no se repite' );
+list( $ev, $made ) = $turn( 'pásame el enlace de la portada del sitio', array( 'Es ésta: [Inicio](https://sitio.test/inicio/). Para ver una entrada: https://sitio.test/?p=' . $contacto . '&preview=true' ) );
+check( 1 === count( $made ), 'A2: una dirección que existe en el sitio no es un enlace inventado (' . count( $made ) . ')' );
+// i) Una sola vez por mensaje de la persona, también cuando el turno sigue tras confirmar una tarjeta.
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 'demo-set-banner', array( 'text' => '' ) ) ) ), 'Ya quedó el aviso.', array( 'text' => 'Mejor te dejo el título.', 'calls' => array( $call( 'demo-set-title', array( 'post_id' => $inicio, 'title' => 'Aviso' ) ) ) ) );
+$before = count( $GLOBALS['model_calls'] );
+$ev     = $say( 'cambia el aviso y el título de inicio' );
+$GLOBALS['script'] = array( 'Listo, lo dejamos como estaba y el aviso ya quedó.', 'No debería llegar.' );
+$ev2    = $confirm( (int) ( $ev[0]['id'] ?? 0 ), $of( $ev, 'confirm' )[0]['action']['id'] ?? '', 'deny' );
+check( 4 === count( $GLOBALS['model_calls'] ) - $before, 'A2: la guardia se usa una sola vez por mensaje de la persona, aunque el turno siga tras la tarjeta (' . ( count( $GLOBALS['model_calls'] ) - $before ) . ' llamadas)' );
+// j) Con un cambio retenido (otro al mismo documento) sin volver a proponer, «quedaron los dos» se repite.
+$GLOBALS['script'] = array( array( 'text' => 'Te dejo los dos cambios.', 'calls' => array( $call( 'demo-set-title', array( 'post_id' => $contacto, 'title' => 'Dos cambios' ) ), $call( 'demo-set-excerpt', array( 'post_id' => $contacto, 'excerpt' => 'Pendiente' ) ) ) ) );
+$ev     = $say( 'cambia el título y la descripción de contacto' );
+$GLOBALS['script'] = array( 'Listo, quedaron los dos cambios.', array( 'text' => 'Falta la descripción: te la dejo para confirmar.', 'calls' => array( $call( 'demo-set-excerpt', array( 'post_id' => $contacto, 'excerpt' => 'Ahora sí' ) ) ) ) );
+$before = count( $GLOBALS['model_calls'] );
+$ev2    = $confirm( (int) ( $ev[0]['id'] ?? 0 ), $of( $ev, 'confirm' )[0]['action']['id'] ?? '' );
+check( 2 === count( $GLOBALS['model_calls'] ) - $before && false === strpos( $texts( $ev2 ), 'quedaron los dos' ) && 1 === count( $of( $ev2, 'confirm' ) ) && false !== strpos( (string) ( end( $GLOBALS['model_calls'] )['system_parts']['variable'] ?? '' ), 'se retuvo' ), 'A2: «quedaron los dos» con uno retenido sin proponer: se repite y sale la tarjeta que faltaba: ' . $texts( $ev2 ) );
+// k) Qué cuenta como dar algo por hecho.
 if ( method_exists( $A, 'done_claim' ) ) {
 	foreach ( array(
 		'Listo, ya quedó publicada.'                           => true,
@@ -268,7 +304,7 @@ if ( method_exists( $A, 'done_claim' ) ) {
 	) as $text => $want ) {
 		check( $want === ( '' !== $A::done_claim( $text ) ), 'A2: «' . $text . '» ' . ( $want ? 'da algo por hecho' : 'no afirma un cambio hecho' ) );
 	}
-	check( '' === $A::done_claim( 'Listo, tu página ya está publicada.', false ) && '' !== $A::done_claim( 'Ya quedó publicada.', false ), 'A2: con sólo lecturas, «listo» y «ya está» no cuentan; «quedó», sí' );
+	check( '' === $A::done_claim( 'Listo, tu página ya está publicada.', false ) && '' !== $A::done_claim( 'Ya quedó publicada.', false ), 'A2: sin las formas débiles, «listo» y «ya está» no cuentan; «quedó», sí' );
 } else {
 	check( false, 'A2: falta done_claim()' );
 }
@@ -297,6 +333,12 @@ if ( method_exists( $T, 'bulk' ) ) {
 	$save   = $T::bulk( array( 'status' => 'error', 'save_error' => 'No se pudo guardar.', 'results' => array( array( 'index' => 0, 'status' => 'ok' ), array( 'index' => 1, 'status' => 'error', 'code' => 'x', 'message' => 'y' ) ) ), array() );
 	$other  = $T::bulk( array( 'results' => array( 'total' => 3 ) ), array() );
 	check( null === $all_ok && null === $save && null === $other && null === $T::bulk( array( 'ok' => true ), array() ), 'P3: todo bien, un fallo al guardar u otra forma de resultado siguen como antes' );
+	// Ninguna hecha: «no se aplicó nada» sólo donde una operación fallida no deja nada escrito; en otra herramienta por
+	// lote una fila puede fallar después de crear algo, así que no se afirma.
+	$rows = array( 'status' => 'error', 'results' => array( array( 'index' => 0, 'action' => 'create', 'status' => 'error', 'code' => 'save_failed', 'message' => 'Failed to save conditions.' ) ) );
+	$atom = $T::bulk( $rows, array(), 'elementor/manage-elements' );
+	$part = $T::bulk( $rows, array(), 'elementor/manage-site-parts' );
+	check( ! empty( $atom['not_applied'] ) && empty( $part['not_applied'] ) && 'error' === ( $part['status'] ?? '' ) && false !== stripos( (string) ( $part['error'] ?? '' ), 'failed to save conditions' ), 'P3: con ninguna hecha, «no se aplicó nada» sólo en la herramienta donde es cierto: ' . json_encode( array( $atom, $part ), JSON_UNESCAPED_UNICODE ) );
 } else {
 	check( false, 'P3: falta bulk()' );
 }
@@ -330,6 +372,7 @@ check( 1 === count( $of( $ev, 'confirm' ) ), 'E6: con ids que existen, la tarjet
 if ( method_exists( $T, 'missing_text' ) ) {
 	check( false !== strpos( $T::missing_text( 'elementor_not_found', 'Post not found.', array( 'post_id' => 77 ) ), 'Esa página no existe' ) && false !== strpos( $T::missing_text( 'elementor_not_found', 'Parent element not found.', array( 'parent_id' => 'pad0001', 'element_id' => 'x' ) ), '«pad0001»' ) && '' === $T::missing_text( 'invalid_input', 'x', array() ), 'E6: la página o el contenedor que no existen se dicen igual; otros errores no cambian' );
 	check( $T::not_applied( new WP_Error( 'elementor_not_found', 'Element not found.', array( 'status' => 404 ) ) ), 'E6: «no existe» no aplicó nada' );
+	check( '' === $T::missing_text( 'elementor_not_found', 'Unknown widget type: e-carrusel.', array( 'widget_type' => 'e-carrusel' ) ) && '' === $T::missing_text( 'elementor_not_found', 'Components not found: 12, 13.', array() ) && '' === $T::missing_text( 'elementor_not_found', 'Component not found.', array( 'component_id' => 12 ) ), 'E6: el «no existe» de otra cosa (un tipo de widget, un componente) conserva su propio mensaje' );
 } else {
 	check( false, 'E6: falta missing_text()' );
 }

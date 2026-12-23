@@ -949,7 +949,18 @@ final class Digitalisimo_AI_Post_Terms {
 		if ( strlen( $key ) < 3 ) {
 			return array();
 		}
-		$terms = get_terms( array( 'taxonomy' => $tax->name, 'hide_empty' => false, 'number' => self::TERM_SCAN, 'orderby' => 'count', 'order' => 'DESC' ) );
+		// La lista se lee una vez por petición y por clasificación (el plan de un cambio corre en el permiso, en la tarjeta
+		// y al ejecutar): vale mientras nadie cambie los términos (`last_changed` del núcleo; sin él, se lee cada vez).
+		static $lists = array();
+		$stamp = function_exists( 'wp_cache_get_last_changed' ) ? (string) $tax->name . '|' . (string) wp_cache_get_last_changed( 'terms' ) : '';
+		if ( '' !== $stamp && isset( $lists[ $stamp ] ) ) {
+			$terms = $lists[ $stamp ];
+		} else {
+			$terms = get_terms( array( 'taxonomy' => $tax->name, 'hide_empty' => false, 'number' => self::TERM_SCAN, 'orderby' => 'count', 'order' => 'DESC' ) );
+			if ( '' !== $stamp ) {
+				$lists = array( $stamp => $terms ) + array_slice( $lists, 0, 7, true );
+			}
+		}
 		$out   = array();
 		foreach ( is_array( $terms ) ? $terms : array() as $term ) {
 			if ( ! is_object( $term ) ) {

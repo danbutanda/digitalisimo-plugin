@@ -1205,7 +1205,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 		$result = self::marca_out( $result );
 		$data   = self::mask( $result );
 		// Un resultado por operaciones con alguna fallida: parcial (o ninguna hecha), nunca «ok» ni un error sin motivo.
-		$bulk   = self::bulk( $result, $input );
+		$bulk   = self::bulk( $result, $input, (string) ( $entry['name'] ?? '' ) );
 		if ( null !== $bulk ) {
 			return $bulk + array( 'data' => $data );
 		}
@@ -1269,7 +1269,9 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * @param bool     $hint  Con la forma de obtener los ids vigentes (en un lote se dice una sola vez).
 	 */
 	public static function missing_text( $code, $message, $input, $index = null, $hint = true ) {
-		if ( ! in_array( (string) $code, self::NOT_FOUND_CODES, true ) ) {
+		// Sólo el «no existe» de un elemento, su contenedor o la página: el de otra cosa con el mismo código (un tipo de
+		// widget, un componente) conserva su propio mensaje.
+		if ( ! in_array( (string) $code, self::NOT_FOUND_CODES, true ) || ! preg_match( '/\b(?:element|post|page|document)\b/i', (string) $message ) ) {
 			return '';
 		}
 		$input = is_array( $input ) ? $input : array();
@@ -1294,6 +1296,12 @@ final class Digitalisimo_AI_Assistant_Tools {
 		return 'Los ids vigentes los da ' . self::tool_name( self::STRUCTURE_TOOL ) . ' con el post_id (sin element_id): léela otra vez y usa sólo ids que salgan ahí.';
 	}
 
+	/**
+	 * Herramientas por lote en las que una operación fallida no escribe nada (cambian el árbol en memoria y guardan al
+	 * final sólo lo que salió bien). En las demás, una fila puede fallar después de haber creado algo (una plantilla en
+	 * borrador a la que no se le pudieron guardar sus condiciones).
+	 */
+	const BULK_ATOMIC = array( 'elementor/manage-elements' );
 	/** La herramienta de los bloques que se repiten (componentes) y la de los elementos de una página. */
 	const COMPONENT_TOOL = 'elementor/manage-component';
 	const ELEMENTS_TOOL  = 'elementor/manage-elements';
@@ -1435,9 +1443,10 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * null si el resultado no tiene esa forma, si todo salió bien o si la herramienta dice que no pudo guardar (eso
 	 * sigue como antes: resultado desconocido).
 	 *
+	 * @param string $tool La herramienta (para saber si una operación fallida no deja nada escrito).
 	 * @return array|null `status` partial o error, sin `data`.
 	 */
-	public static function bulk( $result, $input ) {
+	public static function bulk( $result, $input, $tool = '' ) {
 		if ( ! is_array( $result ) || ! isset( $result['results'] ) || ! is_array( $result['results'] ) || ! $result['results'] ) {
 			return null;
 		}
@@ -1467,7 +1476,9 @@ final class Digitalisimo_AI_Assistant_Tools {
 		$reasons = implode( '; ', array_slice( $why, 0, 6 ) ) . ( $failed > 6 ? '; y ' . ( $failed - 6 ) . ' más' : '' );
 		$hint    = $gone ? ' ' . self::ids_hint() : '';
 		if ( ! $done ) {
-			return array( 'status' => 'error', 'not_applied' => true, 'error' => ( 1 === $total ? 'No se hizo: ' . preg_replace( '/^la 1: /u', '', $reasons ) : 'No se hizo ninguna de las ' . $total . ' operaciones (' . $reasons . ')' ) . '.' . $hint );
+			// «No se aplicó nada» sólo donde una operación fallida no deja nada escrito (BULK_ATOMIC); en las demás una
+			// fila puede fallar después de crear algo, y el resultado sigue como desconocido, ya con su motivo.
+			return array_filter( array( 'status' => 'error', 'not_applied' => in_array( (string) $tool, self::BULK_ATOMIC, true ), 'error' => ( 1 === $total ? 'No se hizo: ' . preg_replace( '/^la 1: /u', '', $reasons ) : 'No se hizo ninguna de las ' . $total . ' operaciones (' . $reasons . ')' ) . '.' . $hint ) );
 		}
 		$counts = 'de ' . $total . ' operaciones se ' . ( 1 === $done ? 'hizo 1' : 'hicieron ' . $done ) . ' y ' . ( 1 === $failed ? '1 no' : $failed . ' no' );
 		return array(

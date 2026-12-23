@@ -281,7 +281,8 @@ tarjeta confirmada, rechazada, sin respuesta, caducada o esperando) y `stats` (t
 se cuenta aparte (`tool_partial`, estado `partial`; también los guardados como «ok» antes de ese estado) y enciende la
 bandera `errors`. `detail` se enmascara igual que `result` (por el nombre de cada dato), y en las direcciones cada slug
 de dos palabras o más queda con sus iniciales (`/2026/12/j-p-g/`), el tramo que sigue a «author», «autor» o «usuario»
-se tapa entero y también el valor de una búsqueda (`?s=`); el escritorio y la REST no cambian. Exige
+se tapa entero y también el valor de una búsqueda o de un nombre (`?s=`, `?nombre=`); el escritorio, la REST y las
+carpetas de complementos y temas (rutas de código, que sirven para diagnosticar) no cambian. Exige
 `manage_options` (en una red, también un superadministrador). Todo lo que devuelve sale enmascarado (D-0070): correos
 `j***@g***.com`, teléfonos, tarjetas, cuentas y CLABE `••••1234`, RFC y CURP `••••XYZ`, contraseñas y claves `******`;
 nombres de personas con su inicial (`J. M.`: `first_name`, `last_name`, `display_name`, `user_login`, `comment_author`,
@@ -682,37 +683,43 @@ K-G de `tests/ia-assistant-contenido-clasico.php` y R17 de `tests/ia-assistant-c
 - **Ninguna tarjeta sin explicación.** Si el modelo deja una tarjeta sin escribir nada, el servidor pone la línea
   (`card_line()`, mensaje marcado `auto`): «Todavía no cambié nada.», la frase llana de la propia tarjeta y «dime «Sí,
   hazlo» o «No»»; con varias, las enumera. Llega antes que la tarjeta. Un atajo (`/herramienta`) no la lleva.
-- **«Muéstrame» es ver, no cambiar** (`asked_to_see()`: «muéstrame», «enséñame», «¿cómo se vería/quedaría?», «quiero
-  ver cómo…», «vista previa», salvo que el mismo mensaje pida aplicarlo). La primera vez del turno, un cambio en vivo no
-  se propone (`SHOW_NOTE`: que lo enseñe en un borrador o una copia, o que explique qué cambiaría y pregunte); si el
-  modelo insiste en otro paso, la tarjeta sale con el aviso «esto no es una vista previa, cambia tu sitio en vivo» y sólo
-  se confirma con el botón. Un borrador, su vista previa y los cambios sobre el borrador propio no se frenan. Filtro
-  `digitalisimo_ai_assistant_hold_show`. La regla también está en las instrucciones.
+- **«Muéstrame cómo…» es ver, no cambiar** (`asked_to_see()`: «muéstrame/enséñame cómo…», «¿cómo se
+  vería/quedaría?», «quiero ver cómo…», «vista previa»; no «muéstrame la página de contacto», ni si el mismo mensaje
+  pide hacerlo: «aplícalo», «ponle…», «agrégale…»). La primera vez del turno, un cambio en vivo no se propone
+  (`SHOW_NOTE`: que lo enseñe en un borrador o una copia, o que explique qué cambiaría y pregunte); si el modelo insiste
+  en otro paso, la tarjeta sale con el aviso «esto no es una vista previa, cambia tu sitio en vivo» y sólo se confirma
+  con el botón (la tarjeta de la propia vista previa no lo lleva). Un borrador, su vista previa y los cambios sobre el
+  borrador propio no se frenan. Filtro `digitalisimo_ai_assistant_hold_show`. La regla también está en las instrucciones.
 - **La vigencia real de la vista previa.** Sin tarjeta el enlace dura a lo más `PREVIEW_READ_MINUTES` (60) aunque el
   modelo pida más y la descripción de la herramienta diga 24 horas; el Asistente decía «vence en 24 horas». El resultado
   lleva ahora `nota` con la vigencia real en llano (`Tools::preview_note()`: de `expires_at_unix`, `expires_at` o los
   minutos de la llamada), también con tarjeta.
 - **Afirmaciones no comprobadas** (`unproven()`). Si en el turno no salió ninguna escritura (`write_facts()`: un
   borrador, un cambio confirmado, a medias o de resultado desconocido, algo que recordar o archivos que la persona subió)
-  y la respuesta final da un cambio por hecho o da un enlace del sitio que no salió de la conversación, ese paso se
-  repite UNA vez con `CLAIM_NOTE` al final de la parte variable (fuera de la caché), y lo que conteste entonces se
-  muestra tal cual: nunca se bloquea una respuesta. Cuenta siempre «quedó», «quedaron» y un verbo de cambio en primera
-  persona («cambié», «publiqué»…); «listo», «ya está» y «hecho» sólo si algo se intentó y no salió, o si la persona
-  pidió algo (tres palabras o más) y no corrió ninguna herramienta: con lecturas que salieron bien suelen informar («ya
-  está publicada»). No cuentan las preguntas ni las frases que niegan, condicionan o dejan para después. De los
-  enlaces: sólo los de este sitio; valen los que devolvió una herramienta (también sin dominio), los que escribió la
-  persona, sus archivos, lo que el Asistente ya sabe del sitio, la portada y el escritorio. **Costo**: una llamada más
-  al modelo sólo cuando se dispara (cuenta en el cupo diario; sin cupo no se repite). Filtro
-  `digitalisimo_ai_assistant_check_claims`.
+  y la respuesta final da un cambio por hecho o da un enlace inventado, ese paso se repite UNA vez con `CLAIM_NOTE` al
+  final de la parte variable (fuera de la caché), y lo que conteste entonces se muestra tal cual: nunca se bloquea una
+  respuesta. Una sola vez por mensaje de la persona (la marca `claimed` va en ese mensaje: vale al continuar el turno y
+  tras confirmar una tarjeta). **Dar por hecho** («quedó», «quedaron», un verbo de cambio en primera persona, «listo»,
+  «ya está», «hecho») sólo cuenta cuando no hay con qué: un cambio se intentó y no salió (falló, se negó o se retuvo),
+  o la persona pidió algo (tres palabras o más y no una pregunta) y no corrió ninguna herramienta. No cuenta con
+  lecturas que salieron bien («quedó publicada el lunes» informa), ni tras un «No» de la persona («listo, lo dejamos
+  como estaba»), ni las preguntas, ni las frases que niegan, condicionan o dejan para después. **Enlaces**: sólo los de
+  este sitio; valen los que devolvió una herramienta (también sin dominio), los que escribió la persona, sus archivos,
+  lo que el Asistente ya sabe del sitio, la portada, el escritorio y toda dirección que lleva a algo que existe
+  (`url_to_postid()`, `?p=`). Además, con escrituras hechas: si da todo por hecho y un cambio retenido por otro al mismo
+  documento sigue sin volver a proponerse. **Costo**: una llamada más al modelo sólo cuando se dispara (cuenta en el
+  cupo diario; sin cupo no se repite). Filtro `digitalisimo_ai_assistant_check_claims`.
 - **Resultados a medias** (`Tools::bulk()`). Un resultado por operaciones (`results`, una fila por operación, como las
   herramientas por lote del constructor) con unas hechas y otras no llegaba como «ok». Ahora es el estado `partial`
   («a medias» en la pantalla, con aviso en el trabajo plegado): el modelo recibe `parcial` (`hechas`, `fallidas`) y la
   nota de decirlo como parcial; la persona, al abrir el paso, cuántas y por qué. Para lo demás cuenta como hecho (huella
-  del borrador, «lo confirmó la persona», caché del sitio). Con ninguna hecha y nada guardado es un error que dice por
-  qué y que no se aplicó nada (antes: «La herramienta devolvió un error», y de ahí «resultado desconocido»). Si la
-  herramienta dice que no pudo guardar, sigue como antes.
+  del borrador, «lo confirmó la persona», caché del sitio). Con ninguna hecha, el error dice por qué (antes: «La
+  herramienta devolvió un error»); «no se aplicó nada» sólo en `BULK_ATOMIC` (`manage-elements`, donde una operación
+  fallida no escribe nada): en las demás herramientas por lote una fila puede fallar después de crear algo, así que
+  sigue como resultado desconocido, ya con su motivo. Si la herramienta dice que no pudo guardar, sigue como antes.
 - **Errores que orientan.** Un `element_id` (o su contenedor, o la página) que no existe: «El elemento «…» no existe en
-  ese documento…» con cómo obtener los ids vigentes (`Tools::missing_text()`, `ids_hint()`); `elementor_not_found` y
+  ese documento…» con cómo obtener los ids vigentes (`Tools::missing_text()`, `ids_hint()`; el «no existe» de otra cosa
+  con el mismo código, como un tipo de widget o un componente, conserva su mensaje); `elementor_not_found` y
   `element_not_found` van en `NOT_APPLIED`, así que queda «no se aplicó nada» y el modelo lo corrige en el mismo turno
   (antes, «desconocido» y retenido). **«Ya estaba así» no es un error** (`Tools::already_so()`): un error propio
   `digitalisimo_…_nothing` o `…_already` cuyo mensaje dice «ya» o «no hay nada que…» vuelve como `ok` con `sin_cambios`
@@ -735,7 +742,7 @@ K-G de `tests/ia-assistant-contenido-clasico.php` y R17 de `tests/ia-assistant-c
   si una sola coincide), también al asignarla (no crea otra casi igual); renombrar sigue estricto. Si sólo se parece
   (una contiene a la otra, o cambian una o dos letras), `terminos` trae las parecidas marcadas (`parecido`), con
   `nota_terminos`, y el error de «no encontré» las nombra. Revisa hasta `TERM_SCAN` (2 000) términos por clasificación,
-  y sólo cuando la búsqueda de WordPress no encontró el nombre.
+  sólo cuando la búsqueda de WordPress no encontró el nombre, y lee esa lista una vez por petición.
 - **Estilo.** Regla nueva: no repetir en cada mensaje la lista de pendientes ni ofrecer «si quieres sigo» cuando ya se
   lo pidieron.
 - **Instrucciones generales.** Las tres líneas de Skydropx (unos 430 tokens) van sólo en los sitios que tienen esa

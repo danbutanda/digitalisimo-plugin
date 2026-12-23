@@ -744,7 +744,7 @@ final class Digitalisimo_AI_Assistant_Review {
 		$text = $sub( '~(?<![\p{L}\p{N}@])(https?://[^\s/?#"\'<>«»()\[\]]+)([^\s"\'<>«»)\]]*)~iu', function ( $m ) use ( $peel ) {
 			return $m[1] . $peel( $m[2] );
 		}, $text );
-		$text = $sub( '~(?<![\p{L}\p{N}:/.*<])/(?=[^\s"\'<>«»]*-|(?:' . implode( '|', self::PERSON_PATHS ) . ')/)[\p{L}\p{N}%._\~\-]+(?:(?:/[\p{L}\p{N}%._\~\-]+)+/?|/)(?:\?[^\s"\'<>«»)\]]*)?~iu', function ( $m ) use ( $peel ) {
+		$text = $sub( '~(?<![\p{L}\p{N}:/.*<])/(?=[^\s"\'<>«»]{0,300}-|(?:' . implode( '|', self::PERSON_PATHS ) . ')/)[\p{L}\p{N}%._\~\-]+(?:(?:/[\p{L}\p{N}%._\~\-]+)+/?|/)(?:\?[^\s"\'<>«»)\]]*)?~iu', function ( $m ) use ( $peel ) {
 			return $peel( $m[0] );
 		}, $text );
 		// Direcciones: calle con número (con su tipo, «Av. Juárez 123», o con «#», «No.», «Núm.»: «Hidalgo #45»), con su
@@ -881,14 +881,16 @@ final class Digitalisimo_AI_Assistant_Review {
 	/** Tramos de una dirección tras los que va el usuario de una persona: ese tramo se tapa entero. */
 	const PERSON_PATHS = array( 'author', 'autor', 'autores', 'authors', 'user', 'users', 'usuario', 'usuarios', 'profile', 'perfil', 'member', 'members', 'miembro', 'miembros' );
 	/** Parámetros de una dirección cuyo valor es un nombre o una búsqueda. */
-	const NAME_PARAMS  = array( 's', 'q', 'search', 'buscar', 'name', 'pagename', 'author_name', 'author', 'category_name', 'tag', 'term', 'slug', 'title', 'post_title' );
+	const NAME_PARAMS  = array( 's', 'q', 'search', 'buscar', 'name', 'nombre', 'pagename', 'author_name', 'author', 'autor', 'user', 'usuario', 'cliente', 'customer', 'category_name', 'tag', 'term', 'slug', 'title', 'post_title' );
+	/** Extensiones de archivo que un slug conserva; otro punto es parte del nombre («maria.lopez»). */
+	const FILE_EXT     = 'webp|jpe?g|png|gif|svg|avif|ico|pdf|html?|php|css|js|json|xml|txt|csv|zip|mp4|webm|mp3|docx?|xlsx?|pptx?';
 
 	/**
 	 * La ruta de una dirección (lo que va tras el dominio) sin los nombres de sus tramos: cada slug de dos palabras o
 	 * más queda con sus iniciales («/2026/12/juan-perez-gana-la-final/» → «/2026/12/j-p-g-l-f/»; un archivo conserva su
-	 * extensión) y el tramo que sigue a «author», «autor», «usuario»… se tapa entero. El escritorio y la REST
-	 * (`wp-admin`, `wp-json`) y los archivos `.php` se dejan; de los parámetros, sólo se tapan los que llevan un nombre
-	 * o una búsqueda (NAME_PARAMS).
+	 * extensión) y el tramo que sigue a «author», «autor», «usuario»… se tapa entero. El escritorio, la REST y el código
+	 * (`wp-admin`, `wp-json`, las carpetas de complementos y temas) y los archivos `.php` se dejan; de los parámetros,
+	 * sólo se tapan los que llevan un nombre o una búsqueda (NAME_PARAMS).
 	 */
 	public static function mask_path( $path ) {
 		$path  = (string) $path;
@@ -906,7 +908,8 @@ final class Digitalisimo_AI_Assistant_Review {
 			if ( '' === $part || $plain ) {
 				continue;
 			}
-			if ( in_array( $low, array( 'wp-admin', 'wp-json', 'wp-includes' ), true ) ) {
+			// El escritorio, la REST y el código (carpetas de complementos y temas: sirven para diagnosticar) se dejan.
+			if ( in_array( $low, array( 'wp-admin', 'wp-json', 'wp-includes', 'plugins', 'mu-plugins', 'themes' ), true ) ) {
 				$plain = true;
 				continue;
 			}
@@ -940,7 +943,7 @@ final class Digitalisimo_AI_Assistant_Review {
 	 */
 	public static function mask_slug( $slug ) {
 		$slug = (string) $slug;
-		$ext  = preg_match( '/\.[A-Za-z0-9]{2,5}$/', $slug, $m ) ? $m[0] : '';
+		$ext  = preg_match( '/\.(?:' . self::FILE_EXT . ')$/i', $slug, $m ) ? $m[0] : '';
 		$name = '' !== $ext ? substr( $slug, 0, -strlen( $ext ) ) : $slug;
 		$text = rawurldecode( $name );
 		$text = preg_match( '//u', $text ) ? $text : $name;
