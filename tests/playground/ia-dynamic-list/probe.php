@@ -244,6 +244,9 @@ function digi_dl_step( $do, array $body ) {
 				}
 			}
 			return array( 'section' => null );
+		case 'tree':
+			// El documento publicado, entero (para ver cómo guarda el constructor lo que hicieron sus herramientas).
+			return array( 'tree' => json_decode( (string) get_post_meta( (int) $body['post_id'], '_elementor_data', true ), true ) );
 		case 'latest':
 			// Lo que debería salir: los títulos más recientes publicados (de una clasificación o de todo el sitio).
 			$args = array( 'post_type' => (string) ( $body['type'] ?? 'post' ), 'post_status' => 'publish', 'posts_per_page' => (int) ( $body['count'] ?? 4 ), 'orderby' => 'date', 'order' => 'DESC', 'ignore_sticky_posts' => true, 'no_found_rows' => true );

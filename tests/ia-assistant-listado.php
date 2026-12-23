@@ -25,6 +25,9 @@
  *   L11 la regla para el modelo sólo en sitios con contenido que listar, dentro del tope de las instrucciones;
  *   L12 la consulta acotada: sin contar todas las entradas mientras el listado no pagine;
  *   L13 por el MCP (sin chat) corre en una llamada; otro tipo de contenido con su propia clasificación.
+ *   L14 (revisión adversarial de 57816db6): deshacer tras un guardado real del editor (que quita los ajustes que valen lo
+ *       de fábrica) y no tras un cambio a mano del orden; «no repetir» nunca deja una sección vacía y dice lo que de
+ *       verdad sale; dos categorías con el mismo nombre se pueden elegir. Fallan con 57816db6.
  * Falla con el código de main fe8fe31b (IA Tools 1.0.110): la herramienta no existe. Uso: php tests/ia-assistant-listado.php
  */
 namespace Elementor {
@@ -132,6 +135,7 @@ namespace {
 					if ( isset( $args['taxonomy'] ) && ! in_array( $t->taxonomy, (array) $args['taxonomy'], true ) ) return false;
 					if ( ! empty( $args['hide_empty'] ) && $t->count < 1 ) return false;
 					if ( isset( $args['slug'] ) && $t->slug !== $args['slug'] ) return false;
+					if ( isset( $args['name'] ) && $t->name !== $args['name'] ) return false;
 					if ( isset( $args['search'] ) && false === stripos( $t->name, (string) $args['search'] ) && false === stripos( $t->slug, (string) $args['search'] ) ) return false;
 					return true;
 				}
@@ -142,6 +146,7 @@ namespace {
 		}
 		return ! empty( $args['number'] ) ? array_slice( $out, 0, (int) $args['number'] ) : $out;
 	}
+	function get_term( $id, $tax = '' ) { return $GLOBALS['terms'][ (int) $id ] ?? null; }
 	function get_term_by( $field, $value, $tax = '' ) { foreach ( $GLOBALS['terms'] as $t ) if ( (int) $t->term_taxonomy_id === (int) $value ) return $t; return false; }
 	function wp_count_posts( $type = 'post' ) { $n = 0; foreach ( $GLOBALS['posts'] as $p ) if ( $type === $p->post_type && 'publish' === $p->post_status ) $n++; return (object) array( 'publish' => $n ); }
 	function remove_query_arg( $key, $url ) { return preg_replace( '/([?&])' . preg_quote( $key, '/' ) . '=[^&]*&?/', '$1', $url ); }
@@ -538,7 +543,7 @@ namespace {
 	$con_letra = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Con letra propia', 'post_author' => 1 ) );
 	$GLOBALS['meta'][ $con_letra ]['_elementor_edit_mode'] = 'builder';
 	$atomic = function ( $id, $type, $family ) {
-		return array( 'id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'settings' => array(), 'styles' => array( 's-' . $id => array( 'id' => 's-' . $id, 'variants' => array( array( 'meta' => array( 'breakpoint' => 'desktop' ), 'props' => array( 'font-family' => array( '$$type' => 'string', 'value' => $family ), 'color' => array( '$$type' => 'color', 'value' => '#0B3D91' ) ) ) ) ) ), 'elements' => array() );
+		return array( 'id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'settings' => array(), 'styles' => array( 's-' . $id => array( 'id' => 's-' . $id, 'variants' => array( array( 'meta' => array( 'breakpoint' => 'desktop' ), 'props' => array( 'font-family' => array( '$$type' => 'e-heading' === $type ? 'font-family' : 'string', 'value' => $family ), 'color' => array( '$$type' => 'color', 'value' => '#0B3D91' ) ) ) ) ) ), 'elements' => array() );
 	};
 	$GLOBALS['meta'][ $con_letra ]['_elementor_data'] = json_encode( array( array( 'id' => 'ddd0001', 'elType' => 'e-flexbox', 'settings' => array(), 'elements' => array( $atomic( 'ddd0002', 'e-heading', 'Georgia' ), $atomic( 'ddd0003', 'e-paragraph', 'Verdana' ), $atomic( 'ddd0004', 'e-paragraph', 'Verdana' ), $atomic( 'ddd0005', 'e-paragraph', '"; } body { display:none' ) ) ) ) );
 	$r = $paint( array( 'post_id' => $con_letra, 'show' => array( 'image', 'excerpt' ) ) );
@@ -612,6 +617,53 @@ namespace {
 	check( $card && false !== strpos( $card['text'], 'tres productos de «Bombas» (categoría de producto)' ) && 'product' === ( $s['posts_post_type'] ?? '' ) && array( (string) $bombas->term_taxonomy_id ) === ( $s['posts_include_term_ids'] ?? null ) && 'product_cat' === ( $s['cards_badge_taxonomy'] ?? '' ), 'L13: vale para otro tipo de contenido con su propia clasificación (dicho en llano: «productos», «bombas»): ' . ( $card['text'] ?? ( is_wp_error( $p ) ? $p->get_error_message() : '' ) ) );
 	check( $rule === (string) apply_filters( 'digitalisimo_ai_assistant_context', '' ), 'L13: y la regla del modelo es la misma en cualquier sitio (no nombra categorías ni giros)' );
 	check( ! preg_match( '/f[uú]tbol|b[eé]isbol|deport/i', $rule . $desc ), 'L13: ni la regla ni la descripción nombran un giro o una categoría concretos' );
+
+	/* ---------------- L14: lo que encontró la revisión adversarial ---------------- */
+	l_reset( $portada, $tree );
+	// (a) El editor, al guardar, quita los ajustes que valen lo de fábrica del widget: deshacer sigue pudiendo.
+	$ra  = $mcp( array( 'action' => 'add', 'count' => 6, 'layout' => 'list', 'show' => array( 'image' ) ) );
+	$st  = l_staged( $portada );
+	$at  = count( $st ) - 1;
+	$wid = 1;
+	$before_strip = $st[ $at ]['elements'][ $wid ]['settings'];
+	check( ! is_wp_error( $ra ) && 'classic' === $before_strip['_skin'] && 6 === $before_strip['classic_posts_per_page'] && 'post' === $before_strip['posts_post_type'], 'L14: una lista de seis entradas del sitio usa justo los valores de fábrica del widget (piel clásica, entradas, seis, por fecha)' );
+	foreach ( array( '_skin', 'posts_post_type', 'posts_orderby', 'posts_order', 'classic_posts_per_page', 'pagination_type', 'classic_show_title' ) as $default ) {
+		unset( $st[ $at ]['elements'][ $wid ]['settings'][ $default ] );
+	}
+	$GLOBALS['meta'][ $GLOBALS['autosaves'][ $portada ][1] ]['_elementor_data'] = json_encode( $st );
+	$opt = $mcp( array( 'action' => 'options' ) );
+	check( 6 == ( $opt['listados'][0]['count'] ?? 0 ) && 'post' === ( $opt['listados'][0]['type'] ?? '' ), 'L14: tras ese guardado options sigue diciendo lo que muestra (seis entradas)' );
+	$ua  = $mcp( array( 'action' => 'undo', 'change_id' => $ra['change_id'] ) );
+	check( ! is_wp_error( $ua ) && l_staged( $portada ) === $tree, 'L14: y deshacer la quita aunque el editor haya quitado los ajustes de fábrica: ' . ( is_wp_error( $ua ) ? $ua->get_error_message() : 'ok' ) );
+	$rb  = $mcp( array( 'action' => 'add', 'count' => 6, 'layout' => 'list' ) );
+	$st  = l_staged( $portada );
+	$st[ count( $st ) - 1 ]['elements'][1]['settings']['posts_order'] = 'asc';
+	$GLOBALS['meta'][ $GLOBALS['autosaves'][ $portada ][1] ]['_elementor_data'] = json_encode( $st );
+	$ub  = $mcp( array( 'action' => 'undo', 'change_id' => $rb['change_id'] ) );
+	check( is_wp_error( $ub ) && false !== strpos( $ub->get_error_message(), 'Alguien cambió esa sección después' ), 'L14: si alguien le cambió el orden a mano, no se deshace (no se pierde ese ajuste)' );
+	// (b) «No repetir»: lo que ya muestran los listados de arriba no cuenta como «lo que sale hoy».
+	l_reset( $portada, $tree );
+	$top = $mcp( array( 'action' => 'add', 'position' => 'start', 'count' => 4, 'title' => 'Lo más reciente' ) );
+	check( ! is_wp_error( $top ) && array( 'Nota de americano A', 'Nota local A', 'Nota de béisbol C', 'Nota de béisbol B' ) === $top['ahora_salen'], 'L14: arriba, lo más reciente del sitio: ' . t_json( is_wp_error( $top ) ? $top->get_error_message() : $top['ahora_salen'] ) );
+	$empty = $mcp( array( 'action' => 'add', 'term' => 'Local', 'taxonomy' => 'category', 'no_repeat' => true ) );
+	check( is_wp_error( $empty ) && false !== strpos( $empty->get_error_message(), 'Con no_repeat esta sección quedaría vacía' ) && false !== strpos( $empty->get_error_message(), '«Local»' ) && 1 === count( l_ours( l_staged( $portada ) ) ), 'L14: con no_repeat, una categoría cuyas entradas ya salen todas arriba no deja una sección vacía: ' . ( is_wp_error( $empty ) ? $empty->get_error_message() : 'la creó' ) );
+	$some = $mcp( array( 'action' => 'add', 'term' => 'Béisbol', 'no_repeat' => true, 'count' => 3 ) );
+	check( ! is_wp_error( $some ) && array( 'Nota de béisbol A' ) === $some['ahora_salen'] && false !== strpos( $some['nota'], 'Hoy sólo hay 1 de las 3' ), 'L14: y lo que dice que sale hoy es lo que de verdad queda sin repetir: ' . t_json( is_wp_error( $some ) ? $some->get_error_message() : $some['ahora_salen'] ) );
+	$plain = $mcp( array( 'action' => 'add', 'term' => 'Local', 'taxonomy' => 'category', 'position' => 'start', 'no_repeat' => true ) );
+	check( ! is_wp_error( $plain ) && array( 'Nota local A' ) === $plain['ahora_salen'], 'L14: la misma categoría, puesta arriba de todo, sí tiene qué mostrar' );
+	// (c) Dos categorías con el mismo nombre (cada una dentro de otra): se dicen con su categoría madre y se eligen.
+	$dep  = l_term( 'category', 'Deportes' );
+	$pol  = l_term( 'category', 'Política' );
+	$op1  = l_term( 'category', 'Opinión', 'opinion' );
+	$op2  = l_term( 'category', 'Opinión', 'opinion-politica' );
+	$op1->parent = $dep->term_id;
+	$op2->parent = $pol->term_id;
+	l_post( 'Columna deportiva', array( $op1 ) );
+	l_post( 'Columna política', array( $op2 ) );
+	$amb = $plan( array( 'term' => 'Opinión' ) );
+	check( is_wp_error( $amb ) && false !== strpos( $amb->get_error_message(), 'dentro de «Deportes» [term: opinion]' ) && false !== strpos( $amb->get_error_message(), 'dentro de «Política» [term: opinion-politica]' ), 'L14: dos categorías con el mismo nombre se dicen con su categoría madre y su nombre interno: ' . ( is_wp_error( $amb ) ? $amb->get_error_message() : 'eligió una' ) );
+	$one = $plan( array( 'term' => 'opinion-politica' ) );
+	check( ! is_wp_error( $one ) && (int) $op2->term_taxonomy_id === $one['spec']['term'] && array( 'Columna política' ) === array_map( 'get_the_title', $one['ids'] ), 'L14: y con ese nombre interno se elige la que es' );
 
 	echo "OK: $checks comprobaciones\n";
 }

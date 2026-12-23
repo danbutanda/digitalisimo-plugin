@@ -148,7 +148,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	 */
 	public static function context( $text ) {
 		$text = is_string( $text ) ? $text : '';
-		if ( ! self::has_listing() || ! self::widget_ready() ) {
+		if ( ! self::available() || ! self::has_listing() ) {
 			return $text;
 		}
 		$rule = 'Este sitio publica contenido (blog, noticias o catálogo). Para «lo último», «lo más reciente», «las notas de hoy» o «las últimas de <categoría>» en una página usa SIEMPRE digitalisimo-ia/dynamic-list: deja una sección que se actualiza sola cada vez que se publica. Nunca copies a mano títulos, fotos ni enlaces de publicaciones en una página (caducan); sólo si la persona pide publicaciones elegidas una por una, y entonces avísale una vez que esas no se actualizan solas. Si la página ya tiene publicaciones copiadas a mano, propón cambiarlas por esa sección. No ofrezcas secciones sin datos reales detrás (por ejemplo «lo más leído»: el sitio no mide visitas).';
@@ -360,11 +360,6 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 				return $term;
 			}
 		}
-		// ¿Hay algo que mostrar hoy? Sólo los N primeros identificadores: nunca se cuentan ni se cargan todas.
-		$ids = self::sample( (string) $type->name, $term, $count, $order );
-		if ( ! $ids ) {
-			return self::empty_error( $type, $term );
-		}
 		$loaded = self::load( (int) $post->ID );
 		if ( is_wp_error( $loaded ) ) {
 			return $loaded;
@@ -373,6 +368,19 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		$place = self::place( $tree, $input );
 		if ( is_wp_error( $place ) ) {
 			return $place;
+		}
+		// ¿Hay algo que mostrar hoy? Sólo los N primeros identificadores: nunca se cuentan ni se cargan todas.
+		$ids = self::sample( (string) $type->name, $term, $count, $order );
+		if ( ! $ids ) {
+			return self::empty_error( $type, $term );
+		}
+		if ( ! empty( $input['no_repeat'] ) ) {
+			// Con «no repetir» sale lo que no muestran ya los listados de arriba: si no queda nada, tampoco hay sección.
+			$above = self::shown_above( array_slice( $tree, 0, (int) $place['index'] ) );
+			$ids   = $above ? self::sample( (string) $type->name, $term, $count, $order, $above ) : $ids;
+			if ( ! $ids ) {
+				return self::error( 'empty', 'Con no_repeat esta sección quedaría vacía: los listados que van arriba en la página ya muestran todo lo que hay' . ( $term ? ' de «' . self::clip( (string) $term->name, 60 ) . '»' : '' ) . '. No armé nada. Se puede poner sin no_repeat, más arriba, o con otra categoría: pregunta cuál.', 404 );
+			}
 		}
 		$title = array_key_exists( 'title', $input ) ? self::clean( $input['title'], 120 ) : ( $term ? self::clip( (string) $term->name, 120 ) : 'Lo más reciente' );
 		$spec  = array(
@@ -440,9 +448,11 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			return $saved;
 		}
 		// Cómo quedó de verdad en el documento guardado: con su huella se sabe después si alguien la cambió.
-		$now   = self::load( (int) $post->ID );
-		$at    = is_wp_error( $now ) ? null : self::index_of( $now['tree'], (string) $section['id'] );
-		$kept  = null === $at ? null : $now['tree'][ $at ];
+		// (Se lee del documento que devolvió el guardado, la página o su autoguardado, no volviendo a buscar cuál toca.)
+		$now   = is_object( $saved ) && method_exists( $saved, 'get_elements_data' ) ? $saved->get_elements_data() : null;
+		$now   = is_array( $now ) ? array_values( $now ) : array();
+		$at    = self::index_of( $now, (string) $section['id'] );
+		$kept  = null === $at ? null : $now[ $at ];
 		if ( null === $kept ) {
 			self::drop( $id );
 			return new WP_Error( self::ERR . 'not_saved', 'El constructor no guardó la sección. No pude confirmar cómo quedó ' . self::where( $post ) . ': revísala antes de repetir.', array( 'status' => 500 ) );
@@ -894,7 +904,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		}
 		$kit_fonts = $look ? (array) ( $look['kit_fonts'] ?? array() ) : array();
 		$here      = self::page_fonts( $tree );
-		$fonts     = array( 'headings' => (string) ( $here['headings'] ?? ( $fonts['headings'] ?? ( $here['body'] ?? '' ) ) ), 'body' => (string) ( $here['body'] ?? ( $fonts['body'] ?? '' ) ) );
+		$fonts     = array( 'headings' => self::font( $here['headings'] ?? ( $fonts['headings'] ?? ( $here['body'] ?? '' ) ) ), 'body' => self::font( $here['body'] ?? ( $fonts['body'] ?? '' ) ) );
 		return array(
 			'heading'      => $pick( array( 'primary', 'secondary', 'text' ), $page, 3.0, 'primary' ),
 			'title'        => $pick( array( 'secondary', 'text', 'primary' ), $page, 4.5, 'secondary' ),
@@ -932,14 +942,14 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 				foreach ( (array) ( $node['styles'] ?? array() ) as $style ) {
 					foreach ( (array) ( is_array( $style ) ? ( $style['variants'] ?? array() ) : array() ) as $variant ) {
 						$font = is_array( $variant ) ? ( $variant['props']['font-family'] ?? null ) : null;
-						if ( is_array( $font ) && 'string' === (string) ( $font['$$type'] ?? '' ) && is_string( $font['value'] ?? null ) ) {
+						if ( is_array( $font ) && in_array( (string) ( $font['$$type'] ?? '' ), array( 'font-family', 'string' ), true ) && is_string( $font['value'] ?? null ) ) {
 							$found[] = array( $kind, $font['value'] );
 						}
 					}
 				}
 				foreach ( $found as $row ) {
-					$family = trim( (string) $row[1], " \t\"'" );
-					if ( '' !== $family && strlen( $family ) <= 60 && preg_match( '/^[\p{L}\p{N} _-]+$/u', $family ) ) {
+					$family = self::font( $row[1] );
+					if ( '' !== $family ) {
 						$count[ $row[0] ][ $family ] = ( $count[ $row[0] ][ $family ] ?? 0 ) + 1;
 					}
 				}
@@ -957,6 +967,12 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			}
 		}
 		return $out;
+	}
+
+	/** Un nombre de letra (letras, números, espacios y guiones), o '' si el valor no lo es. */
+	private static function font( $value ) {
+		$family = is_string( $value ) ? trim( $value, " \t\"'" ) : '';
+		return '' !== $family && strlen( $family ) <= 60 && preg_match( '/^[\p{L}\p{N} _-]+$/u', $family ) ? $family : '';
 	}
 
 	private static function kit_settings() {
@@ -1114,7 +1130,10 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		$slug  = function_exists( 'sanitize_title' ) ? (string) sanitize_title( $wanted ) : '';
 		$found = array();
 		foreach ( array_keys( $taxes ) as $tax ) {
-			$lists = array( self::terms( array( 'taxonomy' => $tax, 'hide_empty' => false, 'search' => $wanted, 'number' => 20 ) ) );
+			$lists = array(
+				self::terms( array( 'taxonomy' => $tax, 'hide_empty' => false, 'name' => $wanted, 'number' => 10 ) ),
+				self::terms( array( 'taxonomy' => $tax, 'hide_empty' => false, 'search' => $wanted, 'number' => 20 ) ),
+			);
 			if ( '' !== $slug ) {
 				$lists[] = self::terms( array( 'taxonomy' => $tax, 'hide_empty' => false, 'slug' => $slug, 'number' => 5 ) );
 			}
@@ -1143,7 +1162,13 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			return reset( $hits );
 		}
 		if ( count( $hits ) > 1 ) {
-			return self::error( 'ambiguous', 'Hay ' . self::count_words( count( $hits ) ) . ' que coinciden con «' . self::clip( $wanted ) . '»: ' . self::join( array_map( $show, array_slice( array_values( $hits ), 0, 8 ) ) ) . '. Hace falta saber cuál es (el nombre exacto y, si se repite, taxonomy).' );
+			// Dos con el mismo nombre (una dentro de otra categoría, o categoría y etiqueta): cada una con dónde está y con
+			// su nombre interno, que sí es único y se acepta en term.
+			$full = function ( $term ) use ( $show ) {
+				$parent = ! empty( $term->parent ) && function_exists( 'get_term' ) ? get_term( (int) $term->parent, (string) $term->taxonomy ) : null;
+				return $show( $term ) . ( is_object( $parent ) ? ', dentro de «' . self::clip( (string) $parent->name, 40 ) . '»' : '' ) . ' [term: ' . (string) ( $term->slug ?? '' ) . ']';
+			};
+			return self::error( 'ambiguous', 'Hay ' . self::count_words( count( $hits ) ) . ' que coinciden con «' . self::clip( $wanted ) . '»: ' . self::join( array_map( $full, array_slice( array_values( $hits ), 0, 8 ) ) ) . '. Hace falta saber cuál es: pregunta y repite con el term entre corchetes de la elegida (y taxonomy si son de clasificaciones distintas).' );
 		}
 		// No existe: las parecidas (entre las más usadas, sin recorrer todas) y las más usadas con algo publicado.
 		$pool = array();
@@ -1212,25 +1237,90 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		return $term ? (string) $term->taxonomy : '';
 	}
 
-	/** Los identificadores de lo que saldría hoy (como mucho $count): una consulta con LIMIT, sin contar ni cargar el resto. */
-	private static function sample( $type, $term, $count, $order ) {
+	/**
+	 * Los identificadores de lo que saldría hoy (como mucho $count): una consulta con LIMIT, sin contar ni cargar el resto.
+	 * Con los filtros del sitio (un plugin de idiomas deja sólo las del idioma, como en el listado) y sin $skip.
+	 *
+	 * @param int[] $skip Lo que ya muestran los listados de arriba (con no_repeat).
+	 */
+	private static function sample( $type, $term, $count, $order, array $skip = array(), $offset = 0 ) {
 		$args = array(
 			'post_type'              => (string) $type,
 			'post_status'            => 'publish',
-			'posts_per_page'         => max( 1, min( self::MAX_COUNT, (int) $count ) ),
-			'orderby'                => self::ORDERS[ $order ][1],
-			'order'                  => strtoupper( self::ORDERS[ $order ][2] ),
+			'posts_per_page'         => max( 1, min( 100, (int) $count ) ),
+			'orderby'                => self::ORDERS[ $order ][1] ?? 'date',
+			'order'                  => strtoupper( self::ORDERS[ $order ][2] ?? 'desc' ),
 			'fields'                 => 'ids',
 			'no_found_rows'          => true,
 			'ignore_sticky_posts'    => true,
+			'suppress_filters'       => false,
 			'update_post_meta_cache' => false,
 			'update_post_term_cache' => false,
 		);
+		if ( $offset > 0 ) {
+			$args['offset'] = (int) $offset;
+		}
+		if ( $skip ) {
+			$args['post__not_in'] = array_values( array_map( 'intval', $skip ) );
+		}
 		if ( $term ) {
 			$args['tax_query'] = array( array( 'taxonomy' => (string) $term->taxonomy, 'field' => 'term_taxonomy_id', 'terms' => array( (int) $term->term_taxonomy_id ) ) );
 		}
 		$ids = get_posts( $args );
 		return is_array( $ids ) ? array_values( array_map( 'intval', $ids ) ) : array();
+	}
+
+	/**
+	 * Lo que ya muestran los listados que quedan arriba de la sección (los de Elements, en el orden de la página): con
+	 * «no repetir», el listado nuevo deja fuera justo eso. Se calcula con las mismas consultas acotadas (hasta 12
+	 * listados de hasta 50), para no aprobar una sección que saldría vacía.
+	 *
+	 * @param array $above Los elementos de primer nivel que quedan antes de la sección.
+	 * @return int[]
+	 */
+	private static function shown_above( array $above ) {
+		$shown = array();
+		$done  = 0;
+		foreach ( $above as $el ) {
+			foreach ( is_array( $el ) ? self::listings( $el ) : array() as $listing ) {
+				if ( ++$done > 12 ) {
+					break 2;
+				}
+				$s     = self::listing_settings( $listing );
+				$term  = $s['term'] > 0 && function_exists( 'get_term_by' ) ? get_term_by( 'term_taxonomy_id', $s['term'] ) : null;
+				$order = 'recent';
+				foreach ( self::ORDERS as $key => $row ) {
+					$order = $row[0] === $s['orderby'] ? $key : $order;
+				}
+				$found = self::sample( $s['type'], is_object( $term ) ? $term : null, min( 50, max( 1, $s['count'] ) ), $order, $s['avoid'] ? $shown : array(), $s['offset'] );
+				$shown = array_values( array_unique( array_merge( $shown, $found ) ) );
+			}
+		}
+		return $shown;
+	}
+
+	/**
+	 * Lo que decide qué muestra un listado, con los valores de fábrica del widget donde falta el ajuste (el editor, al
+	 * guardar, quita los ajustes que valen lo de fábrica: `_skin` classic, entradas, por fecha, 6 por página, foto arriba).
+	 */
+	private static function listing_settings( array $listing ) {
+		$s    = (array) ( $listing['settings'] ?? array() );
+		$skin = (string) ( $s['_skin'] ?? '' );
+		$skin = '' !== $skin ? $skin : 'classic';
+		$terms = in_array( 'terms', (array) ( $s['posts_include'] ?? array() ), true ) ? array_values( array_filter( array_map( 'intval', (array) ( $s['posts_include_term_ids'] ?? array() ) ) ) ) : array();
+		return array(
+			'skin'    => $skin,
+			'type'    => '' !== (string) ( $s['posts_post_type'] ?? '' ) ? (string) $s['posts_post_type'] : 'post',
+			'terms'   => $terms,
+			'term'    => (int) ( $terms[0] ?? 0 ),
+			'count'   => isset( $s[ $skin . '_posts_per_page' ] ) && '' !== $s[ $skin . '_posts_per_page' ] ? (int) $s[ $skin . '_posts_per_page' ] : 6,
+			'offset'  => (int) ( $s['posts_offset'] ?? 0 ),
+			'avoid'   => 'yes' === (string) ( $s['posts_avoid_duplicates'] ?? '' ),
+			'orderby' => '' !== (string) ( $s['posts_orderby'] ?? '' ) ? (string) $s['posts_orderby'] : 'post_date',
+			'order'   => '' !== (string) ( $s['posts_order'] ?? '' ) ? strtolower( (string) $s['posts_order'] ) : 'desc',
+			'thumb'   => '' !== (string) ( $s[ $skin . '_thumbnail' ] ?? '' ) ? (string) $s[ $skin . '_thumbnail' ] : 'top',
+			'exclude' => array( array_values( (array) ( $s['posts_exclude'] ?? array() ) ), array_values( array_map( 'intval', (array) ( $s['posts_exclude_ids'] ?? array() ) ) ), array_values( array_map( 'intval', (array) ( $s['posts_exclude_term_ids'] ?? array() ) ) ) ),
+		);
 	}
 
 	private static function empty_error( $type, $term ) {
@@ -1267,6 +1357,14 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		return $builder && isset( $builder->widgets_manager ) && is_object( $builder->widgets_manager ) && (bool) $builder->widgets_manager->get_widget_types( self::WIDGET );
 	}
 
+	/**
+	 * Lo mismo, sin obligar al constructor a registrar todos sus widgets (para las instrucciones, que se arman en cada
+	 * mensaje del chat): basta con que Elements haya cargado su módulo de listados.
+	 */
+	private static function available() {
+		return class_exists( 'Digitalisimo\\Elements\\Loop\\Module', false ) || self::widget_ready();
+	}
+
 	/** ¿El sitio usa contenedores? (si no, la sección se arma con secciones y columnas). */
 	private static function containers() {
 		$builder = self::builder();
@@ -1289,8 +1387,9 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		if ( 'trash' === ( $post->post_status ?? '' ) ) {
 			return self::error( 'trashed', 'Esa página está en la papelera.', 409 );
 		}
+		// Sin el título: quien no puede editarla no tiene por qué saber cómo se llama (un borrador o una privada de otra persona).
 		if ( ! current_user_can( 'edit_post', (int) $post->ID ) ) {
-			return self::forbidden( 'Tu usuario no puede editar ' . self::where( $post ) . '.' );
+			return self::forbidden( 'Tu usuario no puede editar esa página.' );
 		}
 		if ( class_exists( '\Elementor\User' ) && is_callable( array( '\Elementor\User', 'is_current_user_can_edit' ) ) && ! \Elementor\User::is_current_user_can_edit( (int) $post->ID ) ) {
 			return self::forbidden( 'Tu usuario no puede usar el constructor en ' . self::where( $post ) . '.' );
@@ -1308,7 +1407,10 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		$pages = get_posts( array( 'post_type' => 'page', 'post_status' => array( 'publish', 'draft', 'private', 'pending', 'future' ), 's' => $title, 'posts_per_page' => 20, 'orderby' => 'modified', 'order' => 'DESC' ) );
 		$names = array();
 		foreach ( is_array( $pages ) ? $pages : array() as $page ) {
-			$names[ (int) $page->ID ] = (string) ( $page->post_title ?? '' );
+			// Sólo las que esta persona puede editar: las demás no se nombran ni en un error.
+			if ( current_user_can( 'edit_post', (int) $page->ID ) ) {
+				$names[ (int) $page->ID ] = (string) ( $page->post_title ?? '' );
+			}
 		}
 		return self::pick( $title, $names, 'una página' );
 	}
@@ -1429,12 +1531,10 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		$type  = 'post';
 		$term  = '';
 		foreach ( self::listings( $el ) as $listing ) {
-			$s      = (array) ( $listing['settings'] ?? array() );
-			$skin   = (string) ( $s['_skin'] ?? 'classic' );
-			$count += (int) ( $s[ $skin . '_posts_per_page' ] ?? 0 );
-			$type   = (string) ( $s['posts_post_type'] ?? 'post' );
-			$tt     = (int) ( ( (array) ( $s['posts_include_term_ids'] ?? array() ) )[0] ?? 0 );
-			$found  = $tt > 0 && function_exists( 'get_term_by' ) ? get_term_by( 'term_taxonomy_id', $tt ) : null;
+			$l      = self::listing_settings( $listing );
+			$count += $l['count'];
+			$type   = $l['type'];
+			$found  = $l['term'] > 0 && function_exists( 'get_term_by' ) ? get_term_by( 'term_taxonomy_id', $l['term'] ) : null;
 			$term   = is_object( $found ) ? (string) $found->name : $term;
 		}
 		$layout = preg_match( '/' . preg_quote( self::CSS_CLASS, '/' ) . '--([a-z]+)/', (string) ( $el['settings']['css_classes'] ?? '' ), $m ) ? $m[1] : '';
@@ -1472,16 +1572,17 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	}
 
 	/**
-	 * La huella de una sección: su forma (qué elementos lleva dentro) y lo que decide qué muestra cada listado y el
-	 * título. No cambia si el editor sólo vuelve a guardar la página; cambia si alguien le movió algo de eso.
+	 * La huella de una sección: su forma (qué elementos lleva dentro) y lo que decide qué muestra cada listado (tipo,
+	 * categoría, cuántas, orden, exclusiones) y el título. No cambia si el editor sólo vuelve a guardar la página (aunque
+	 * quite los ajustes que valen lo de fábrica); cambia si alguien le movió algo de eso.
 	 */
 	private static function hash( array $el ) {
 		$shape = function ( array $node ) use ( &$shape ) {
-			$s    = (array) ( $node['settings'] ?? array() );
-			$skin = (string) ( $s['_skin'] ?? '' );
-			$own  = array();
+			$s   = (array) ( $node['settings'] ?? array() );
+			$own = array();
 			if ( self::WIDGET === (string) ( $node['widgetType'] ?? '' ) ) {
-				$own = array( $skin, (string) ( $s['posts_post_type'] ?? '' ), array_map( 'intval', (array) ( $s['posts_include_term_ids'] ?? array() ) ), (int) ( $s[ $skin . '_posts_per_page' ] ?? 0 ), (int) ( $s['posts_offset'] ?? 0 ), (string) ( $s['posts_avoid_duplicates'] ?? '' ), (string) ( $s['posts_orderby'] ?? '' ), (string) ( $s[ $skin . '_thumbnail' ] ?? '' ) );
+				$l   = self::listing_settings( $node );
+				$own = array( $l['skin'], $l['type'], $l['terms'], $l['count'], $l['offset'], $l['avoid'], $l['orderby'], $l['order'], $l['thumb'], $l['exclude'] );
 			} elseif ( 'heading' === (string) ( $node['widgetType'] ?? '' ) ) {
 				$own = array( is_string( $s['title'] ?? null ) ? $s['title'] : '' );
 			}

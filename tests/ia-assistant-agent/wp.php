@@ -133,6 +133,8 @@ function get_posts( $a ) {
 	$out      = array_values( array_filter( $GLOBALS['posts'], function ( $p ) use ( $a, $types, $statuses ) { return ( in_array( 'any', $types, true ) ? 'digitalisimo_ai_chat' !== $p->post_type : in_array( $p->post_type, $types, true ) ) && ( ! isset( $a['author'] ) || (int) $p->post_author === (int) $a['author'] ) && ( null === $statuses || in_array( 'any', $statuses, true ) || in_array( $p->post_status, $statuses, true ) ) && ( ! isset( $a['name'] ) || ( $p->post_name ?? '' ) === $a['name'] ); } ) );
 	// tax_query (sólo term_id, con $GLOBALS['rel'] de las pruebas de términos) y author_name, como WP_Query.
 	foreach ( (array) ( $a['tax_query'] ?? array() ) as $q ) if ( is_array( $q ) && isset( $q['taxonomy'] ) ) $out = array_values( array_filter( $out, function ( $p ) use ( $q ) { return (bool) array_intersect( array_map( 'intval', (array) $q['terms'] ), $GLOBALS['rel'][ (int) $p->ID ][ $q['taxonomy'] ] ?? array() ); } ) );
+	// post__not_in, como WP_Query (lo que ya mostraron otros listados de la página).
+	if ( ! empty( $a['post__not_in'] ) ) $out = array_values( array_filter( $out, function ( $p ) use ( $a ) { return ! in_array( (int) $p->ID, array_map( 'intval', (array) $a['post__not_in'] ), true ); } ) );
 	usort( $out, function ( $x, $y ) { return strcmp( $y->post_modified_gmt, $x->post_modified_gmt ) ?: $y->ID - $x->ID; } );
 	if ( ! empty( $a['offset'] ) ) $out = array_slice( $out, (int) $a['offset'] );
 	if ( ( $a['posts_per_page'] ?? -1 ) > 0 ) $out = array_slice( $out, 0, $a['posts_per_page'] );

@@ -64,10 +64,10 @@ function request(method, path, { headers = {}, body } = {}) {
 // La sesión de la administradora en el navegador (para abrir la vista previa como la abriría ella). Los pasos de la
 // sonda van con esa misma sesión: así los enlaces de vista previa que devuelve la herramienta son los de su navegador.
 let cookie = '';
-async function login() {
+async function login(at = base) {
   const form = 'log=admin&pwd=password&wp-submit=1&testcookie=1';
   const r = await new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port: Number(port), method: 'POST', path: `${base}/wp-login.php`, headers: { Host: host, 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(form), Cookie: 'wordpress_test_cookie=WP%20Cookie%20check' }, timeout: 120_000 }, (res) => { res.resume(); res.on('end', () => resolve(res)); });
+    const req = http.request({ host: '127.0.0.1', port: Number(port), method: 'POST', path: `${at}/wp-login.php`, headers: { Host: host, 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(form), Cookie: 'wordpress_test_cookie=WP%20Cookie%20check' }, timeout: 120_000 }, (res) => { res.resume(); res.on('end', () => resolve(res)); });
     req.on('error', reject);
     req.write(form);
     req.end();
@@ -138,7 +138,8 @@ const AFTER = big ? 'Lo que pasa hoy' : 'Panadería de Prueba';
 try {
   /* ------------------------------------------------------------------ Preparación */
   start(`Preparación (${site})`);
-  const logged = await login();
+  const logged = (await login()) || (base ? await login('') : false);
+  if (!logged) note('sin sesión de navegador en este sitio: la herramienta no da el enlace de vista previa de WordPress (manda a create-preview-link)');
   const names = await step('abilities');
   const has = names.names.includes('digitalisimo-ia/dynamic-list');
   check('A0', has && names.mcp.includes('digitalisimo-ia/dynamic-list'), 'la herramienta existe en el sitio y el MCP de Elements la ofrece', j(names.names.filter((n) => n.startsWith('digitalisimo-ia/'))));
@@ -184,7 +185,7 @@ try {
   const yes = await step('chat', { kind: 'confirm', conversation, action: card.id });
   const done = (yes.results[yes.results.length - 1] || {});
   const data = done.datos || {};
-  check('A7', done.estado === 'ok' && data.ok === true && data.estado === 'guardada_sin_publicar' && /preview=true/.test(data.preview_url || '') && data.change_id && data.section_id, 'tras el «sí» el modelo recibe que quedó guardada sin publicar, con la vista previa, su change_id y su section_id', j(done).slice(0, 900));
+  check('A7', done.estado === 'ok' && data.ok === true && data.estado === 'guardada_sin_publicar' && (logged ? /preview=true/.test(data.preview_url || '') : !data.preview_url && /create-preview-link/.test(data.vista_previa || '')) && data.change_id && data.section_id, `tras el «sí» el modelo recibe que quedó guardada sin publicar, con ${logged ? 'la vista previa' : 'cómo verla (sin sesión de navegador: create-preview-link)'}, su change_id y su section_id`, j(done).slice(0, 1400));
   const expected = (await step('latest', { term: CAT, count: 4 })).titles;
   check('A8', same(data.ahora_salen || [], expected), `y lo que sale hoy, comprobado: ${j(expected)}`, j(data.ahora_salen));
   state = await step('state', { post_id: home });
@@ -195,7 +196,7 @@ try {
   const previewPath = String(data.preview_url || '').replace(/^https?:\/\/[^/]+/, '');
   const preview = logged && previewPath ? (await request('GET', previewPath, { headers: { Cookie: cookie } })).text : '';
   const pv = sections(preview);
-  check('A10b', logged && pv.length === 1 && same(pv[0].titles, expected) && TEXTS.every((t) => preview.includes(t)), 'y la administradora la ve en su vista previa, con la sección ya puesta', j({ logged, previewPath, secciones: pv.map((x) => x.titles) }));
+  if (logged) check('A10b', pv.length === 1 && same(pv[0].titles, expected) && TEXTS.every((t) => preview.includes(t)), 'y la administradora la ve en su vista previa, con la sección ya puesta', j({ previewPath, secciones: pv.map((x) => x.titles) }));
   const raw = await step('raw', { post_id: home, section: data.section_id, staged: true });
   const listing = raw.section && raw.section.elements.find((e) => e.widgetType === 'digitalisimo-posts');
   const s = listing ? listing.settings : {};
@@ -350,7 +351,7 @@ try {
         badgeColor: badge ? getComputedStyle(badge).color : '',
         overflow: document.documentElement.scrollWidth - window.innerWidth,
         // Cuánto se sale por abajo lo que lleva dentro (0: todo cabe en su caja).
-        spill: Math.round(Math.max(0, ...[...sec.querySelectorAll('.digi-posts__item, .digi-posts__thumb, .elementor-widget')].map((el) => el.getBoundingClientRect().bottom)) - sec.getBoundingClientRect().bottom),
+        spill: Math.round(Math.max(...[...sec.querySelectorAll('.digi-posts__item, .digi-posts__thumb, .elementor-widget')].map((el) => el.getBoundingClientRect().bottom)) - sec.getBoundingClientRect().bottom),
       };
     });
     const seen = {};
@@ -360,10 +361,12 @@ try {
       await tab.goto(`http://${host}${base}/?page_id=${page}`, { waitUntil: 'networkidle2', timeout: 180_000 });
       // Las fotos de abajo cargan al acercarse (lazy): se piden todas y se espera, con tope.
       await tab.evaluate(async () => {
+        document.documentElement.style.scrollBehavior = 'auto';
         for (const i of document.images) i.loading = 'eager';
         window.scrollTo(0, document.body.scrollHeight);
         await new Promise((r) => setTimeout(r, 400));
         window.scrollTo(0, 0);
+        await new Promise((r) => setTimeout(r, 600));
         await Promise.race([Promise.all([...document.images].map((i) => (i.complete ? null : new Promise((r) => { i.onload = r; i.onerror = r; })))), new Promise((r) => setTimeout(r, 20000))]);
       });
       seen[device] = Object.fromEntries((await tab.evaluate(measure)).map((x) => [x.layout, x]));
