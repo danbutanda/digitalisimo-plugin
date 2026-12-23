@@ -168,7 +168,7 @@ if ( $has_text ) {
 	digi_check( 'plantilla-de-otro-tema.php' === get_post_meta( $html_page, '_wp_page_template', true ), 'T5: una plantilla de página que WordPress daría por inválida se queda como estaba: ' . get_post_meta( $html_page, '_wp_page_template', true ) );
 	digi_check( false !== strpos( get_post( $link_page )->post_content, '/contacto/' ) && false === strpos( get_post( $link_page )->post_content, 'contacto-viejo' ), 'T5: la página en la que sólo cambió un enlace también se rehace' );
 	digi_check( 'elementor_canvas' === $after[5], 'T5: la plantilla de página se conserva: ' . wp_json_encode( $after[5] ) );
-	digi_check( $after[6] > $snap[ $service_page ][6] || ! wp_revisions_enabled( get_post( $service_page ) ), 'T5: queda una revisión para volver atrás' );
+	digi_check( $after[6] > $snap[ $service_page ][6] || ! wp_revisions_enabled( get_post( $service_page ) ), 'T5: WordPress guarda su revisión del guardado (el texto anterior lo guarda aparte la herramienta: T9)' );
 	digi_check( $snap[ $classic ] === $snapshot( $classic ) && $snap[ $former ] === $snapshot( $former ) && $snap[ $image ] === $snapshot( $image ), 'T5: la página del editor, la que dejó de ser del constructor y el diseño sin texto no se tocan' );
 	$stored_html = get_post( $html_page )->post_content;
 	digi_check( false === strpos( $stored_html, '<iframe' ) && false === strpos( $stored_html, 'Dirección anterior' ) && false !== strpos( $stored_html, 'tómate un café' ), 'T5: WordPress filtró lo guardado (sin iframe) y el texto es el nuevo: ' . $stored_html );
@@ -193,6 +193,79 @@ if ( $has_text ) {
 	wp_set_current_user( 1 );
 	$log = array_values( array_filter( (array) get_option( 'digitalisimo_seo_ability_log', array() ), function( $row ) { return 'content' === ( $row['part'] ?? '' ); } ) );
 	digi_check( 3 === count( $log ), 'T8: el registro de cambios anota las tres páginas rehechas: ' . count( $log ) );
+
+	// --- Lo que pidió la revisión crítica, en WordPress de verdad ---
+	$stale = function( $title, $stored, array $elements ) use ( $create, $wpdb ) { $id = $create( $title, $elements ); $wpdb->update( $wpdb->posts, array( 'post_content' => $stored ), array( 'ID' => $id ) ); clean_post_cache( $id ); return $id; };
+	$one   = function( array $input ) use ( $run ) { $r = $run( 'refresh-content-text', $input ); return is_array( $r ) && isset( $r['pages'][0] ) ? $r['pages'][0] : array( 'result' => is_wp_error( $r ) ? $r->get_error_code() : 'sin respuesta' ); };
+	$only  = function( $html ) use ( $widget, $box ) { return array( $box( 'c' . substr( md5( $html ), 0, 6 ), array( $widget( 't' . substr( md5( $html ), 0, 6 ), 'text-editor', array( 'editor' => $html ) ) ) ) ); };
+
+	// T9: freno al encogimiento y deshacer propio.
+	$long_text = str_repeat( "<p>Texto largo de otra página, con C:\\ruta y «comillas», que aquí ya no va.</p>\n", 60 );
+	$shrinks   = $stale( 'Guarda el texto de otra página', $long_text, $only( '<p>Diseño con poco texto.</p>' ) );
+	$entry     = $row( $shrinks );
+	$r         = $one( array( 'post_id' => $shrinks, 'apply' => true ) );
+	clean_post_cache( $shrinks );
+	digi_check( 'shrunk' === $r['result'] && $long_text === get_post( $shrinks )->post_content, 'T9: un texto que se encoge a menos de la mitad no se aplica sin force: ' . wp_json_encode( $r ) );
+	$r = $one( array( 'post_id' => $shrinks, 'apply' => true, 'force' => true ) );
+	clean_post_cache( $shrinks );
+	$rewritten_text = get_post( $shrinks )->post_content;
+	digi_check( 'updated' === $r['result'] && true === ( $r['can_undo'] ?? null ) && false !== strpos( $rewritten_text, 'Diseño con poco texto' ) && $entry === $row( $shrinks ), 'T9: con force sí, y se puede deshacer: ' . wp_json_encode( $r ) );
+	$saved = get_option( 'digitalisimo_seo_text_undo_' . $shrinks );
+	$auto  = $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", 'digitalisimo_seo_text_undo_' . $shrinks ) );
+	digi_check( is_array( $saved ) && $long_text === $saved['content'] && sha1( $rewritten_text ) === $saved['written'] && in_array( $auto, array( 'no', 'off', 'auto-off' ), true ), 'T9: el texto anterior queda guardado aparte, sin autoload: ' . $auto );
+	$undone = $run( 'revert-post-seo', array( 'post_id' => $shrinks ) );
+	clean_post_cache( $shrinks );
+	digi_check( is_array( $undone ) && in_array( 'content_text', (array) $undone['restored'], true ) && empty( $undone['warnings'] ) && $long_text === get_post( $shrinks )->post_content && $entry === $row( $shrinks ) && false === get_option( 'digitalisimo_seo_text_undo_' . $shrinks ), 'T9: revert-post-seo devuelve el texto anterior letra por letra y nada más cambia: ' . wp_json_encode( is_wp_error( $undone ) ? $undone->get_error_message() : array_diff_key( $undone, array( 'seo' => 1 ) ) ) );
+	// Deshacer no pisa un texto que cambió después.
+	$one( array( 'post_id' => $shrinks, 'apply' => true, 'force' => true ) );
+	$wpdb->update( $wpdb->posts, array( 'post_content' => '<p>Texto que alguien guardó después.</p>' ), array( 'ID' => $shrinks ) ); clean_post_cache( $shrinks );
+	$kept = $run( 'revert-post-seo', array( 'post_id' => $shrinks ) );
+	clean_post_cache( $shrinks );
+	digi_check( is_array( $kept ) && 'content_text_not_restored' === ( $kept['warnings'][0]['code'] ?? '' ) && '<p>Texto que alguien guardó después.</p>' === get_post( $shrinks )->post_content, 'T9: si el texto cambió después de rehacerlo, deshacer no lo pisa y lo avisa' );
+
+	// Un título pasa por el pintado normal del widget (el editor de texto imprime su ajuste tal cual): ahí se engancha «la otra petición».
+	$title_only = function( $text ) use ( $widget, $box ) { return array( $box( 'c' . substr( md5( $text ), 0, 6 ), array( $widget( 'h' . substr( md5( $text ), 0, 6 ), 'heading', array( 'title' => $text, 'header_size' => 'h2' ) ) ) ) ); };
+	// T10: la entrada de AHORA. Otra petición cambia la página en la base (sin tocar la caché de ésta) mientras se pinta el diseño.
+	$meanwhile = function( $target, array $change ) use ( $wpdb ) { $hits = 0; $hook = function() use ( &$hits, $target, $change, $wpdb ) { if ( get_the_ID() !== $target || $hits++ ) return; $wpdb->update( $wpdb->posts, $change, array( 'ID' => $target ) ); }; add_action( 'elementor/widget/before_render_content', $hook ); return function() use ( $hook, &$hits ) { remove_action( 'elementor/widget/before_render_content', $hook ); return $hits; }; };
+	$trashed = $stale( 'Se va a la papelera', '<p>Texto viejo de la página.</p>', $title_only( 'Texto nuevo de la página.' ) );
+	$stop    = $meanwhile( $trashed, array( 'post_status' => 'trash' ) );
+	$r       = $one( array( 'post_id' => $trashed, 'apply' => true ) );
+	$hits    = $stop();
+	clean_post_cache( $trashed );
+	digi_check( $hits > 0 && 'changed' === $r['result'] && 'trash' === get_post( $trashed )->post_status && '<p>Texto viejo de la página.</p>' === get_post( $trashed )->post_content, 'T10: una página que otra petición mandó a la papelera mientras se revisaba no se guarda ni vuelve a publicarse: ' . wp_json_encode( array( $r['result'], get_post( $trashed )->post_status, $hits ) ) );
+	$retitled = $stale( 'Título con errata', '<p>Texto viejo de la página.</p>', $title_only( 'Texto nuevo de la página.' ) );
+	$stop     = $meanwhile( $retitled, array( 'post_title' => 'Título corregido', 'post_status' => 'draft', 'post_password' => '' ) );
+	$r        = $one( array( 'post_id' => $retitled, 'apply' => true ) );
+	$hits     = $stop();
+	clean_post_cache( $retitled );
+	$now = get_post( $retitled );
+	digi_check( $hits > 0 && 'updated' === $r['result'] && 'Título corregido' === $now->post_title && 'draft' === $now->post_status && false !== strpos( $now->post_content, 'Texto nuevo' ), 'T10: lo que otra petición cambió mientras tanto (título, estado) no se revierte al guardar el texto: ' . wp_json_encode( array( $r['result'], $now->post_title, $now->post_status ) ) );
+	$resaved = $stale( 'La guarda el editor', '<p>Texto viejo de la página.</p>', $title_only( 'Texto nuevo de la página.' ) );
+	$stop    = $meanwhile( $resaved, array( 'post_content' => '<p>Texto que acaba de guardar el editor.</p>' ) );
+	$r       = $one( array( 'post_id' => $resaved, 'apply' => true ) );
+	$stop();
+	clean_post_cache( $resaved );
+	digi_check( 'changed' === $r['result'] && '<p>Texto que acaba de guardar el editor.</p>' === get_post( $resaved )->post_content, 'T10: un texto guardado por otra petición mientras se revisaba no se pisa: ' . $r['result'] );
+
+	// T11: lo guardado es lo verificado. El constructor vuelve a pintar al guardar: si esa vez dice otra cosa, vuelve el texto anterior.
+	$flaky  = $stale( 'El tercer pintado dice otra cosa', "<p>Texto anterior con C:\\ruta.</p>", $title_only( 'Texto estable del diseño.' ) );
+	$passes = 0;
+	$third  = function( $content ) use ( &$passes, $flaky ) { return get_the_ID() === $flaky && ++$passes >= 3 ? '<p>Otra cosa que nadie verificó.</p>' : $content; };
+	add_filter( 'elementor/widget/render_content', $third );
+	$r = $one( array( 'post_id' => $flaky, 'apply' => true ) );
+	remove_filter( 'elementor/widget/render_content', $third );
+	clean_post_cache( $flaky );
+	digi_check( 3 === $passes && 'failed' === $r['result'] && 'mismatch' === ( $r['detail'] ?? '' ) && true === ( $r['restored'] ?? null ) && "<p>Texto anterior con C:\\ruta.</p>" === get_post( $flaky )->post_content && false === get_option( 'digitalisimo_seo_text_undo_' . $flaky ), "T11: si lo guardado no dice lo verificado se devuelve el texto anterior letra por letra ($passes pintados): " . wp_json_encode( $r ) );
+
+	// T12: un gancho save_post de otro plugin falla después de escribir.
+	$hooked = $stale( 'Con un gancho que falla', '<p>Texto viejo de la página.</p>', $only( '<p>Texto nuevo de la página.</p>' ) );
+	$boom   = function( $id ) use ( $hooked ) { if ( (int) $id === $hooked ) throw new RuntimeException( 'Un gancho save_post de otro plugin falla.' ); };
+	add_action( 'save_post', $boom, 99 );
+	$r = $one( array( 'post_id' => $hooked, 'apply' => true ) );
+	remove_action( 'save_post', $boom, 99 );
+	clean_post_cache( $hooked );
+	digi_check( 'updated' === $r['result'] && true === ( $r['hook_error'] ?? null ) && true === ( $r['can_undo'] ?? null ) && false !== strpos( get_post( $hooked )->post_content, 'Texto nuevo' ), 'T12: si un gancho de guardado falla después de escribir se informa lo que quedó (guardado, con hook_error), no «failed»: ' . wp_json_encode( $r ) );
+	digi_check( $mode === $plugin->dynamic_tags->get_parsing_mode() && ( $GLOBALS['post'] ?? null ) === $post_before && empty( $GLOBALS['wp_filter']['wp_insert_post_data']->callbacks[ PHP_INT_MAX ] ), 'T12: y el constructor, la petición y los filtros quedan como estaban' );
 }
 $out += array( 'checks' => count( $checks ), 'failures' => count( $failed ), 'failed' => $failed );
 file_put_contents( $dir . '/result.json', wp_json_encode( $out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );

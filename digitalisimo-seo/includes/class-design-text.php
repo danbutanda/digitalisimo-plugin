@@ -174,31 +174,54 @@ class Digitalisimo_Integrations_Design_Text {
 
 	/**
 	 * Rehace el texto guardado de una página del constructor con la rutina del propio constructor (`save_plain_text()`,
-	 * la de su botón «Actualizar»: `wp_update_post()`, con su revisión y sus avisos). Sólo si quedó atrás; nunca en una
-	 * página que no pinta el constructor ni con un diseño sin texto, y tampoco si el diseño dice otra cosa cada vez que
-	 * se pinta (una lista en orden aleatorio): se reescribiría en cada corrida. De la entrada sólo cambia `post_content`:
-	 * el estado, el enlace, el título, el extracto, las fechas (tampoco la de modificación) y la plantilla de página se
-	 * conservan aunque `wp_update_post()` o un filtro quieran recalcularlos. El diseño no se toca. (Los contenidos
-	 * programados ni se piden: `refresh-content-text` no los revisa, porque guardar uno vuelve a programar su publicación.)
+	 * la de su botón «Actualizar»: `wp_update_post()`, con sus avisos). Sólo si quedó atrás; nunca en una página que no
+	 * pinta el constructor ni con un diseño sin texto, y tampoco si el diseño dice otra cosa cada vez que se pinta (una
+	 * lista en orden aleatorio): se reescribiría en cada corrida. El diseño no se toca.
 	 *
-	 * @param bool $apply false: sólo dice qué haría.
-	 * @return array{result:string,words_before:int,words_after:int}  result: el estado de state(), o unstable / updated / failed.
+	 * Lo que protege al contenido:
+	 * - **Encogimiento** (`shrunk`): si el texto nuevo tiene menos de la mitad de palabras que el guardado no se aplica
+	 *   salvo `force`: puede ser el arreglo esperado (la página guardaba el texto de otra) o un complemento apagado que
+	 *   dejó el diseño sin sus widgets.
+	 * - **La entrada de ahora, no la de antes** (`changed`): leer el diseño tarda, y entre tanto otra petición pudo mandar
+	 *   la página a la papelera, corregir su título o guardar otro texto. Justo antes de guardar se vuelve a leer la
+	 *   entrada de la base: si ya no existe, no es del constructor, su texto ya no es el que se revisó o su estado no es
+	 *   de los que se revisan, no se guarda. De la entrada sólo cambia `post_content`: el estado, el enlace, el título, el
+	 *   extracto, las fechas (tampoco la de modificación) y la plantilla de página se conservan con los valores recién
+	 *   leídos, aunque `wp_update_post()` o un filtro quieran recalcularlos.
+	 * - **Lo que quedó guardado**: el constructor vuelve a pintar el diseño al guardar; después se lee la base y, si el
+	 *   texto quedó vacío o no dice lo que se verificó, se devuelve el anterior tal cual y el resultado es `failed`. Si un
+	 *   gancho de guardado falla después de escribir, no se da por perdido: se informa lo que de verdad quedó
+	 *   (`updated` con `hook_error`).
+	 *
+	 * @param bool  $apply   false: sólo dice qué haría.
+	 * @param array $options force (bool: aplica aunque el texto se encoja) y statuses (estados en los que se guarda; vacío, cualquiera).
+	 * @return array result (el estado de state(), o unstable / shrunk / changed / updated / failed), words_before y
+	 *               words_after; con updated, before (el texto anterior, para poder deshacer) y hook_error; con failed,
+	 *               detail (not_saved, error o mismatch) y restored.
 	 */
-	public static function refresh( $post, $apply = false ) {
+	public static function refresh( $post, $apply = false, array $options = array() ) {
 		$state = self::state( $post );
 		$out   = array( 'result' => $state['state'], 'words_before' => self::words( $state['stored'] ), 'words_after' => null === $state['fresh'] ? self::words( $state['stored'] ) : self::words( $state['fresh'] ) );
 		if ( 'stale' !== $state['state'] ) return $out;
-		$id     = (int) $post->ID;
-		$second = self::render( $id, true );
-		if ( null === $second || ! self::same( (string) $state['fresh'], $second ) ) return array( 'result' => 'unstable' ) + $out;
+		$id       = (int) $post->ID;
+		$verified = (string) $state['fresh'];
+		$second   = self::render( $id, true );
+		if ( null === $second || ! self::same( $verified, $second ) ) return array( 'result' => 'unstable' ) + $out;
+		if ( empty( $options['force'] ) && 2 * $out['words_after'] < $out['words_before'] ) return array( 'result' => 'shrunk' ) + $out;
 		if ( ! $apply ) return $out;
+		// La entrada como está AHORA en la base: lo leído antes de pintar el diseño puede ser viejo.
+		clean_post_cache( $id );
+		$live     = get_post( $id );
+		$statuses = array_filter( (array) ( $options['statuses'] ?? array() ) );
+		if ( ! $live || (string) $live->post_content !== $state['stored'] || ( $post->post_type ?? '' ) !== ( $live->post_type ?? '' ) || ( $statuses && ! in_array( (string) $live->post_status, $statuses, true ) ) || ! self::built( $id ) ) return array( 'result' => 'changed' ) + $out;
 		$plugin   = self::builder();
+		$previous = (string) $live->post_content;
 		$had      = metadata_exists( 'post', $id, self::TEMPLATE );
 		$template = get_post_meta( $id, self::TEMPLATE, true );
-		$keep     = function( $data, $postarr = array() ) use ( $post, $id ) {
+		$keep     = function( $data, $postarr = array() ) use ( $live, $id ) {
 			if ( ! is_array( $data ) || (int) ( is_array( $postarr ) ? ( $postarr['ID'] ?? 0 ) : 0 ) !== $id ) return $data;
 			// Los datos de este filtro van escapados, como los espera wp_insert_post().
-			foreach ( self::KEEP as $field ) if ( array_key_exists( $field, $data ) && isset( $post->$field ) ) $data[ $field ] = is_string( $post->$field ) ? wp_slash( $post->$field ) : $post->$field;
+			foreach ( self::KEEP as $field ) if ( array_key_exists( $field, $data ) && isset( $live->$field ) ) $data[ $field ] = is_string( $live->$field ) ? wp_slash( $live->$field ) : $live->$field;
 			return $data;
 		};
 		add_filter( 'wp_insert_post_data', $keep, PHP_INT_MAX, 2 );
@@ -208,11 +231,28 @@ class Digitalisimo_Integrations_Design_Text {
 		if ( $had ? get_post_meta( $id, self::TEMPLATE, true ) !== $template : metadata_exists( 'post', $id, self::TEMPLATE ) ) {
 			if ( $had ) update_post_meta( $id, self::TEMPLATE, is_string( $template ) ? wp_slash( $template ) : $template ); else delete_post_meta( $id, self::TEMPLATE );
 		}
+		// Lo que de verdad quedó en la base, haya terminado bien el guardado o lo haya cortado un gancho.
 		clean_post_cache( $id );
 		$after = get_post( $id );
-		$now   = $after ? (string) $after->post_content : $state['stored'];
-		$out['result']      = true === $done && $now !== $state['stored'] ? 'updated' : 'failed';
-		$out['words_after'] = self::words( $now );
-		return $out;
+		$now   = $after ? (string) $after->post_content : $previous;
+		if ( $now === $previous ) return array( 'result' => 'failed', 'detail' => true === $done ? 'not_saved' : 'error', 'restored' => false ) + $out;
+		// El constructor pintó el diseño otra vez para guardar: vale sólo si dice lo que se verificó.
+		if ( '' === self::reading( $now ) || ! ( self::same( $now, $verified ) || self::same( $now, self::as_saved( $verified ) ) ) ) {
+			$restored = self::restore( $id, $previous );
+			return array( 'result' => 'failed', 'detail' => 'mismatch', 'restored' => $restored, 'words_after' => self::words( $restored ? $previous : $now ) ) + $out;
+		}
+		return array( 'result' => 'updated', 'words_after' => self::words( $now ), 'before' => $previous, 'hook_error' => true !== $done ) + $out;
+	}
+
+	/**
+	 * Devuelve a una entrada un texto guardado antes, letra por letra: directo en la base, sin los filtros de guardado
+	 * (cambiarían lo que se quiere devolver) ni otro juego de avisos. Sólo escribe `post_content`.
+	 */
+	public static function restore( $post_id, $content ) {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'update' ) ) return false;
+		$ok = false !== $wpdb->update( $wpdb->posts, array( 'post_content' => (string) $content ), array( 'ID' => (int) $post_id ) );
+		clean_post_cache( (int) $post_id );
+		return $ok;
 	}
 }

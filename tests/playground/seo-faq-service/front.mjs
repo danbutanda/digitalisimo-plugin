@@ -63,7 +63,7 @@ const questions = Object.keys(probe.faq);
 
 for (const failed of probe.failed ?? []) check(false, `sonda: ${failed}`);
 check((probe.checks ?? 0) > 0, `la sonda corrió (${probe.checks} comprobaciones dentro de WordPress, ${probe.wp})`);
-if (probe.has_text) check((probe.checks ?? 0) >= 34, `la sonda hizo todas sus comprobaciones del texto guardado (${probe.checks})`);
+if (probe.has_text) check((probe.checks ?? 0) >= 46, `la sonda hizo todas sus comprobaciones del texto guardado (${probe.checks})`);
 
 // F1–F3: página de servicio con el acordeón clásico y con el anidado.
 for (const [key, label, expected] of [['service', 'acordeón clásico', questions], ['nested', 'acordeón anidado', questions.slice(0, 2)]]) {
