@@ -129,7 +129,7 @@ final class Digitalisimo_AI_Post_Terms {
 					'into_id'     => array( 'type' => 'integer', 'minimum' => 1 ),
 					'limit'       => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => self::LIST_MAX, 'description' => 'search con term: cuántas entradas (20 si no se dice).' ),
 					'offset'      => array( 'type' => 'integer', 'minimum' => 0 ),
-					'include'     => array( 'type' => 'array', 'maxItems' => 2, 'items' => array( 'type' => 'string', 'enum' => self::LIST_EXTRAS ), 'description' => 'search con term: imagen o extracto de cada entrada, sólo si los necesitas.' ),
+					'include'     => array( 'type' => 'array', 'maxItems' => 2, 'items' => array( 'type' => 'string', 'enum' => self::LIST_EXTRAS ), 'description' => 'search con term: imagen (su dirección y su id en la biblioteca, imagen_id) o extracto de cada entrada, sólo si los necesitas.' ),
 					'page'        => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'search con term: la página de entradas (1, 2…).' ),
 				),
 				'additionalProperties' => false,
@@ -282,6 +282,9 @@ final class Digitalisimo_AI_Post_Terms {
 		$name = self::clean( $input['term'] ?? '' );
 		if ( '' !== $name || ! empty( $input['term_id'] ) ) {
 			$out['terminos'] = self::terms_like( $input, $name );
+			if ( array_filter( array_column( $out['terminos'], 'parecido' ) ) ) {
+				$out['nota_terminos'] = 'No hay ninguna que se llame exactamente «' . self::clip( $name ) . '»: éstas se parecen. Usa su nombre tal cual o su term_id; si ninguna es la que busca la persona, díselo en vez de sacar el dato de otro lado sin avisar.';
+			}
 			// Sin entrada pedida: las entradas de esa categoría o etiqueta (conversación real: no había forma de verlas).
 			if ( '' === $title && empty( $input['post_id'] ) ) {
 				$out += self::term_entries( $input, $name );
@@ -366,7 +369,7 @@ final class Digitalisimo_AI_Post_Terms {
 					}
 					continue;
 				}
-				$term = self::find_term( $name, $tax );
+				$term = self::find_term( $name, $tax, true );
 				if ( is_wp_error( $term ) ) {
 					return $term;
 				}
@@ -884,8 +887,13 @@ final class Digitalisimo_AI_Post_Terms {
 		return self::error( 'taxonomy', 'Ese contenido no tiene «' . self::clip( $wanted ) . '».' . ( $have ? ' Tiene ' . self::join( $have ) . '.' : '' ) );
 	}
 
-	/** El término con ese nombre (o esa dirección), null si no existe, o el error si hay varios con ese nombre. */
-	private static function find_term( $name, $tax ) {
+	/**
+	 * El término con ese nombre (o esa dirección), null si no existe, o el error si hay varios con ese nombre.
+	 *
+	 * @param bool $loose Si no hay uno con ese nombre, vale el único que coincide sin contar espacios, guiones ni signos
+	 *                    (para buscar uno que ya existe; al comprobar que un nombre nuevo está libre, no).
+	 */
+	private static function find_term( $name, $tax, $loose = false ) {
 		$key   = self::norm( $name );
 		$slug  = self::slug( $name );
 		$found = array();
@@ -909,7 +917,92 @@ final class Digitalisimo_AI_Post_Terms {
 			}
 			return self::error( 'ambiguous_term', 'Hay ' . count( $found ) . ' ' . self::tax_word( $tax, true, false ) . ' que se llaman «' . self::clip( $name ) . '»: ' . self::join( $names ) . '. Hace falta saber cuál es.' );
 		}
-		return $found ? array_values( $found )[0] : null;
+		if ( $found || ! $loose ) {
+			return $found ? array_values( $found )[0] : null;
+		}
+		// Escrito sin espacio, con guion o pegado («futbolamericano» por «Fútbol Americano»): es el mismo si sólo uno
+		// coincide sin contar espacios, guiones ni signos. La búsqueda de WordPress no lo encuentra así.
+		$same = array();
+		foreach ( self::similar_terms( $name, $tax ) as $hit ) {
+			if ( 100 === $hit[0] ) {
+				$same[] = $hit[1];
+			}
+		}
+		if ( count( $same ) > 1 ) {
+			return self::error( 'ambiguous_term', 'Hay ' . count( $same ) . ' ' . self::tax_word( $tax, true, false ) . ' que se parecen a «' . self::clip( $name ) . '»: ' . self::join( array_map( function ( $term ) { return '«' . self::clip( (string) $term->name ) . '»'; }, array_slice( $same, 0, 6 ) ) ) . '. Hace falta saber cuál es.' );
+		}
+		return $same ? $same[0] : null;
+	}
+
+	/** Términos que se revisan cuando la búsqueda de WordPress no encuentra el nombre (los más usados primero). */
+	const TERM_SCAN = 2000;
+
+	/**
+	 * Los términos de una clasificación que se parecen a un nombre, del más al menos parecido: 100 si son el mismo sin
+	 * contar espacios, guiones, signos, acentos ni mayúsculas (squash()); 80 si uno contiene al otro; menos si sólo
+	 * cambian una o dos letras. Para cuando el nombre no existe tal cual: se devuelven los parecidos en vez de fallar.
+	 *
+	 * @return array[] Pares (parecido, término).
+	 */
+	private static function similar_terms( $name, $tax, $limit = 8 ) {
+		$key = self::squash( $name );
+		if ( strlen( $key ) < 3 ) {
+			return array();
+		}
+		$terms = get_terms( array( 'taxonomy' => $tax->name, 'hide_empty' => false, 'number' => self::TERM_SCAN, 'orderby' => 'count', 'order' => 'DESC' ) );
+		$out   = array();
+		foreach ( is_array( $terms ) ? $terms : array() as $term ) {
+			if ( ! is_object( $term ) ) {
+				continue;
+			}
+			$best = 0;
+			foreach ( array( self::squash( $term->name ), self::squash( str_replace( '-', ' ', (string) $term->slug ) ) ) as $other ) {
+				if ( '' === $other ) {
+					continue;
+				}
+				if ( $other === $key ) {
+					$score = 100;
+				} elseif ( strlen( $other ) >= 3 && ( false !== strpos( $other, $key ) || false !== strpos( $key, $other ) ) ) {
+					$score = 80;
+				} elseif ( strlen( $other ) <= 200 && strlen( $key ) <= 200 && levenshtein( $other, $key ) <= max( 1, (int) floor( min( strlen( $other ), strlen( $key ) ) / 5 ) ) ) {
+					$score = 60;
+				} else {
+					$score = 0;
+				}
+				$best = max( $best, $score );
+			}
+			if ( $best > 0 ) {
+				$out[] = array( $best, $term );
+			}
+		}
+		usort(
+			$out,
+			function ( $a, $b ) {
+				return $b[0] <=> $a[0] ?: (int) ( $b[1]->count ?? 0 ) <=> (int) ( $a[1]->count ?? 0 );
+			}
+		);
+		return array_slice( $out, 0, max( 1, (int) $limit ) );
+	}
+
+	/** Los nombres parecidos a `$name` en esas clasificaciones, para decirlos cuando el nombre exacto no existe. */
+	private static function similar_names( $name, array $taxes, $limit = 5 ) {
+		$hits = array();
+		foreach ( $taxes as $one ) {
+			foreach ( self::similar_terms( $name, $one, $limit ) as $hit ) {
+				$hits[] = $hit;
+			}
+		}
+		usort(
+			$hits,
+			function ( $a, $b ) {
+				return $b[0] <=> $a[0];
+			}
+		);
+		$names = array();
+		foreach ( array_slice( $hits, 0, $limit ) as $hit ) {
+			$names[ (int) $hit[1]->term_id ] = '«' . self::clip( (string) $hit[1]->name ) . '»';
+		}
+		return array_values( $names );
 	}
 
 	/** Los IDs de los términos que tiene ahora. */
@@ -957,7 +1050,7 @@ final class Digitalisimo_AI_Post_Terms {
 		}
 		$found = array();
 		foreach ( $all as $one ) {
-			$term = self::find_term( $name, $one );
+			$term = self::find_term( $name, $one, true );
 			if ( is_wp_error( $term ) ) {
 				return $term;
 			}
@@ -969,7 +1062,10 @@ final class Digitalisimo_AI_Post_Terms {
 			return $found[0];
 		}
 		if ( ! $found ) {
-			return self::error( 'term_not_found', 'No encontré ' . ( $tax ? 'ninguna ' . self::tax_word( $tax ) : 'ninguna categoría ni etiqueta' ) . ' que se llame «' . self::clip( $name ) . '».' );
+			// Con los nombres parecidos, para no fallar a ciegas (conversación real: tres intentos con el mismo nombre mal
+			// escrito, y luego otra fuente sin decirlo).
+			$like = self::similar_names( $name, array_values( $all ) );
+			return self::error( 'term_not_found', 'No encontré ' . ( $tax ? 'ninguna ' . self::tax_word( $tax ) : 'ninguna categoría ni etiqueta' ) . ' que se llame «' . self::clip( $name ) . '».' . ( $like ? ' Se ' . ( 1 === count( $like ) ? 'parece' : 'parecen' ) . ' ' . self::join( $like ) . ': usa ese nombre tal cual, o pregúntale a la persona cuál es.' : '' ) );
 		}
 		$names = array();
 		foreach ( $found as $term ) {
@@ -1101,7 +1197,7 @@ final class Digitalisimo_AI_Post_Terms {
 			$want   = self::clean( $input['parent'] );
 			$parent = 0;
 			if ( '' !== $want && ! in_array( self::norm( $want ), array( 'ninguna', 'ninguno', 'ninguna categoria', 'sin categoria de arriba', 'ninguna de arriba' ), true ) ) {
-				$up = self::find_term( $want, $tax );
+				$up = self::find_term( $want, $tax, true );
 				if ( is_wp_error( $up ) ) {
 					return $up;
 				}
@@ -1750,7 +1846,7 @@ final class Digitalisimo_AI_Post_Terms {
 	 * publicado sólo si la persona puede editarlo. Compacta (conversación real del 2026-12-08: diez con su imagen y su
 	 * dirección completas ya pasaban de 3 800 caracteres, llegaban recortadas y el modelo terminó pidiéndolas de 1 o 2):
 	 * post_id, titulo, fecha y enlace sin el dominio (`direccion_del_sitio` va una vez); `estado` sólo si no está
-	 * publicada; `imagen` y `extracto` sólo si se piden en `$include` (entonces, como mucho LIST_RICH). Si las filas
+	 * publicada; `imagen` (con `imagen_id`, su id en la biblioteca) y `extracto` sólo si se piden en `$include` (entonces, como mucho LIST_RICH). Si las filas
 	 * pasan de LIST_BYTES (títulos largos), van menos y enteras, y `siguiente` trae el `offset` y el `limit` que siguen
 	 * (con `$offset`, `page` no cuenta).
 	 *
@@ -1795,6 +1891,12 @@ final class Digitalisimo_AI_Post_Terms {
 			}
 			if ( in_array( 'imagen', $include, true ) ) {
 				$row['imagen'] = function_exists( 'get_the_post_thumbnail_url' ) ? (string) get_the_post_thumbnail_url( $post, 'medium' ) : '';
+				// Con su id en la biblioteca (conversación real: con sólo la dirección, el modelo buscó cada imagen por su título,
+				// más de 30 veces, para poder usarla).
+				$thumb = function_exists( 'get_post_thumbnail_id' ) ? (int) get_post_thumbnail_id( $post ) : 0;
+				if ( $thumb > 0 ) {
+					$row['imagen_id'] = $thumb;
+				}
 			}
 			// El extracto de una entrada con contraseña, sólo para quien puede editarla (como read-page-text).
 			if ( in_array( 'extracto', $include, true ) && ( '' === (string) ( $post->post_password ?? '' ) || current_user_can( 'edit_post', (int) $post->ID ) ) ) {
@@ -1869,6 +1971,26 @@ final class Digitalisimo_AI_Post_Terms {
 					'descripcion'   => Digitalisimo_AI_Assistant_Tools::clip( (string) ( $term->description ?? '' ), 300 ),
 					'direccion'     => (string) $term->slug,
 				);
+			}
+		}
+		if ( ! $out && $id <= 0 && '' !== $name ) {
+			// Ninguno con ese nombre: los que se parecen (sin espacios, guiones ni acentos, o con una letra de más o de
+			// menos), marcados como parecidos, en vez de una lista vacía.
+			foreach ( $taxes as $one ) {
+				foreach ( self::similar_terms( $name, $one ) as $hit ) {
+					$term  = $hit[1];
+					$up    = ! empty( $term->parent ) ? get_term( (int) $term->parent, $one->name ) : null;
+					$out[] = array(
+						'term_id'       => (int) $term->term_id,
+						'nombre'        => (string) $term->name,
+						'clasificacion' => self::tax_word( $one ),
+						'dentro_de'     => is_object( $up ) ? (string) $up->name : '',
+						'entradas'      => (int) ( $term->count ?? 0 ),
+						'descripcion'   => Digitalisimo_AI_Assistant_Tools::clip( (string) ( $term->description ?? '' ), 300 ),
+						'direccion'     => (string) $term->slug,
+						'parecido'      => 100 === $hit[0] ? 'el mismo nombre, escrito distinto' : 'se parece',
+					);
+				}
 			}
 		}
 		return array_slice( $out, 0, 20 );
@@ -2076,6 +2198,11 @@ final class Digitalisimo_AI_Post_Terms {
 		$text = function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
 		$text = str_replace( array( '«', '»', '“', '”', '"', "'", '‘', '’' ), '', $text );
 		return trim( (string) preg_replace( '/\s+/u', ' ', $text ) );
+	}
+
+	/** Para comparar sin contar espacios, guiones ni signos: «Fútbol Americano», «futbol-americano» y «futbolamericano». */
+	public static function squash( $text ) {
+		return (string) preg_replace( '/[^a-z0-9\p{L}\p{N}]+/u', '', self::norm( $text ) );
 	}
 
 	private static function slug( $name ) {
