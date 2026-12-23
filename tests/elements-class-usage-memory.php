@@ -1,0 +1,595 @@
+<?php
+/**
+ * Producción, 22-dic: en un sitio con unas 23 000 entradas hechas con el constructor,
+ * `GET /wp-json/elementor/v1/global-classes/usage` agotaba 512 MB («Allowed memory size … exhausted», el último en
+ * class-wpdb.php). El editor pide esa ruta al abrirse y al recuperar el foco, y la reintenta tres veces si falla.
+ *
+ * Sin WordPress, con una caché de objetos que se porta como la de WordPress (get_post_meta() carga TODOS los metadatos
+ * de la entrada y nada se suelta solo) y con el código REAL del núcleo para la medida de «antes»
+ * (`Applied_Global_Classes_Usage`, `Document_Usage`, `Css_Class_Usage` y `DB::iterate_elementor_documents()`):
+ *   1. con 3 000 documentos de 64 KB, la ruta del núcleo sube la memoria cientos de MB (todo el sitio en la caché) y la
+ *      nuestra menos de 24 MB, con la MISMA respuesta (clases, documentos, tipos, totales y elementos, en su orden);
+ *   2. la segunda petición no lee ningún documento: sale del resultado guardado;
+ *   3. guardar, borrar o despublicar un documento vuelve a leer sólo ese documento; lo escrito sin pasar por el editor
+ *      (un metadato) también; sin resultado vigente no se anota nada;
+ *   4. una clase borrada deja de salir sin recontar; una clase nueva vuelve a contar el sitio;
+ *   5. tope de tiempo: si el sitio no cabe en una petición se responde 503 (nunca un recuento a medias), el recuento
+ *      sigue por tramos en WP-Cron y termina con el mismo resultado; con un resultado anterior, se sirve ese;
+ *   6. tope de memoria del resultado: lo que no cabe sale como una fila de resumen por clase y el total de cada clase
+ *      sigue siendo exacto; ninguna clase usada parece libre;
+ *   7. dos peticiones a la vez no cuentan dos veces (cerrojo) ni pisan un resultado más nuevo;
+ *   8. formas raras del JSON (objetos dentro de `classes`, ID numéricos, datos serializados antiguos) se cuentan igual
+ *      que en el núcleo; cualquier otra ruta o método sigue en el núcleo; en una red cada sitio anota en su tabla.
+ * Uso: php tests/elements-class-usage-memory.php
+ */
+namespace {
+	ini_set( 'memory_limit', '1024M' );
+	define( 'ABSPATH', __DIR__ );
+
+	const DIGI_DOCS  = 3000;      // Entradas del sitio, ID 1…DIGI_DOCS.
+	const DIGI_BYTES = 64 * 1024; // Bytes de texto por documento.
+
+	$GLOBALS['digi_cache']   = array();
+	$GLOBALS['digi_over']    = array(); // ID => entrada cambiada por la prueba (null: borrada).
+	$GLOBALS['digi_classes'] = array( 'g-a' => 'Tarjeta', 'g-b' => 'Titular', 'g-c' => 'Nota' );
+	$GLOBALS['digi_blog']    = 1;
+	$GLOBALS['digi_multi']   = false;
+
+	/* ---- La «base de datos»: se genera al leerla, así sólo ocupa memoria lo que alguien guarda. ---- */
+	function digi_special() {
+		static $rows = null;
+		if ( null === $rows ) {
+			$el   = function( $id, $classes, $children = array(), $type = 'e-div-block' ) {
+				$settings = null === $classes ? array() : array( 'classes' => array( '$$type' => 'classes', 'value' => $classes ) );
+				return array( 'id' => $id, 'elType' => $type, 'settings' => $settings, 'elements' => $children );
+			};
+			$rows = array(
+				// Cabecera de la biblioteca: tipo «header».
+				DIGI_DOCS + 1 => array( 'elementor_library', 'publish', 'Cabecera', array( '_elementor_edit_mode' => 'builder', '_elementor_template_type' => 'header', '_elementor_data' => json_encode( array( $el( 'hd1', array( 'g-a', 'g-c' ), array( $el( 'hd2', array( 'g-c' ) ) ) ) ) ) ) ),
+				// El kit: sin elementos, aunque su JSON nombre clases.
+				DIGI_DOCS + 2 => array( 'elementor_library', 'publish', 'Kit', array( '_elementor_edit_mode' => 'builder', '_elementor_template_type' => 'kit', '_elementor_data' => json_encode( array( $el( 'k1', array( 'g-a' ) ) ) ) ) ),
+				// Página con anidación: los hijos se cuentan antes que el padre.
+				DIGI_DOCS + 3 => array( 'page', 'publish', 'Inicio «con comillas»', array( '_elementor_edit_mode' => 'builder', '_elementor_data' => json_encode( array( $el( 'p1', array( 'g-b' ), array( $el( 'p2', array( 'g-b', 'g-b' ) ), $el( 'p3', null, array( $el( 'p4', array( 'g-b', '777' ) ) ) ) ) ) ) ) ) ),
+				// Borrador, entrada sin constructor y tipo de contenido que el núcleo no recorre: no cuentan.
+				DIGI_DOCS + 4 => array( 'page', 'draft', 'Borrador', array( '_elementor_edit_mode' => 'builder', '_elementor_data' => json_encode( array( $el( 'b1', array( 'g-a' ) ) ) ) ) ),
+				DIGI_DOCS + 5 => array( 'post', 'publish', 'Sin constructor', array( '_elementor_data' => json_encode( array( $el( 's1', array( 'g-a' ) ) ) ) ) ),
+				DIGI_DOCS + 6 => array( 'product', 'publish', 'Producto', array( '_elementor_edit_mode' => 'builder', '_elementor_data' => json_encode( array( $el( 'pr1', array( 'g-a' ) ) ) ) ) ),
+				// Tipo de documento que el núcleo no lista («template»).
+				DIGI_DOCS + 7 => array( 'elementor_library', 'publish', 'Excluida', array( '_elementor_edit_mode' => 'builder', '_elementor_template_type' => 'template', '_elementor_data' => json_encode( array( $el( 'x1', array( 'g-a' ) ) ) ) ) ),
+				// JSON con espacios, `classes` con un objeto dentro, ID numérico sin comillas y un elemento sin `id`.
+				DIGI_DOCS + 8 => array( 'page', 'publish', 'Formas raras', array( '_elementor_edit_mode' => 'builder', '_elementor_template_type' => 'wp-page', '_elementor_data' => '[ {"id":"r1","elType":"e-div-block","settings":{"classes" : {"$$type":"classes","value":["g-c"],"extra":{"a":1}}},"elements":[ {"elType":"widget","settings":{"classes":{"$$type":"classes","value":[777]}},"elements":[]} ]} ]' ) ),
+				// Datos antiguos: el metadato es una matriz serializada, no JSON.
+				DIGI_DOCS + 9 => array( 'page', 'publish', 'Serializada', array( '_elementor_edit_mode' => 'builder', '_elementor_data' => serialize( array( $el( 'z1', array( 'g-a' ) ) ) ) ) ),
+				// Sólo clases que no existen (g-nueva se crea más adelante en la prueba).
+				DIGI_DOCS + 10 => array( 'page', 'publish', 'Clase futura', array( '_elementor_edit_mode' => 'builder', '_elementor_data' => json_encode( array( $el( 'f1', array( 'g-nueva', 'e-f1-abc' ) ) ) ) ) ),
+			);
+		}
+		return $rows;
+	}
+	function digi_generated( $id ) {
+		$el = function( $eid, $classes, $children = array(), $type = 'e-div-block' ) {
+			$settings = null === $classes ? array() : array( 'classes' => array( '$$type' => 'classes', 'value' => $classes ) );
+			return array( 'id' => $eid, 'elType' => $type, 'settings' => $settings, 'elements' => $children );
+		};
+		$pad = array( 'id' => 't' . $id, 'elType' => 'widget', 'widgetType' => 'text-editor', 'settings' => array( 'editor' => str_repeat( 'Texto de la nota. ', (int) ( DIGI_BYTES / 18 ) ) ), 'elements' => array() );
+		switch ( $id % 10 ) {
+			case 0: // Usa clases globales, mezcladas con una local y una que no existe.
+				$tree = array( $el( 'c' . $id, array( 'g-a', 'e-' . $id . '-loc' ), array( $el( 'h' . $id, array( 'g-b', 'g-a' ) ), $pad, $el( 'd' . $id, array( 'g-a' ), array( $el( 'q' . $id, array( 'g-zzz' ) ) ) ) ) ) );
+				break;
+			case 3: // Widgets clásicos: ninguna propiedad `classes`.
+				$tree = array( array( 'id' => 'c' . $id, 'elType' => 'container', 'settings' => array(), 'elements' => array( $pad ) ) );
+				break;
+			default: // Sólo clases locales.
+				$tree = array( $el( 'c' . $id, array( 'e-' . $id . '-loc' ), array( $pad ) ) );
+		}
+		return array( 'post', 'publish', 'Nota ' . $id, array( '_elementor_edit_mode' => 'builder', '_elementor_template_type' => 'wp-post', '_edit_lock' => '1:1', '_elementor_data' => json_encode( $tree ) ) );
+	}
+	/** [tipo, estado, título, metadatos] o null. */
+	function digi_record( $id ) {
+		$id = (int) $id;
+		if ( array_key_exists( $id, $GLOBALS['digi_over'] ) ) return $GLOBALS['digi_over'][ $id ];
+		if ( $id >= 1 && $id <= DIGI_DOCS ) return digi_generated( $id );
+		return digi_special()[ $id ] ?? null;
+	}
+	function digi_light( $id ) { // Sin generar el JSON: tipo, estado, título y si usa el constructor.
+		$id = (int) $id;
+		if ( array_key_exists( $id, $GLOBALS['digi_over'] ) ) { $r = $GLOBALS['digi_over'][ $id ]; return $r ? array( $r[0], $r[1], $r[2], 'builder' === ( $r[3]['_elementor_edit_mode'] ?? '' ) ) : null; }
+		if ( $id >= 1 && $id <= DIGI_DOCS ) return array( 'post', 'publish', 'Nota ' . $id, true );
+		$r = digi_special()[ $id ] ?? null;
+		return $r ? array( $r[0], $r[1], $r[2], 'builder' === ( $r[3]['_elementor_edit_mode'] ?? '' ) ) : null;
+	}
+	function digi_max_id() { return max( DIGI_DOCS + count( digi_special() ), $GLOBALS['digi_over'] ? max( array_keys( $GLOBALS['digi_over'] ) ) : 0 ); }
+
+	/* ---- Caché de objetos como la de WordPress (WP_Object_Cache). ---- */
+	function wp_cache_get( $key, $group = '' ) { return $GLOBALS['digi_cache'][ $group ][ $key ] ?? false; }
+	function wp_cache_set( $key, $value, $group = '' ) { $GLOBALS['digi_cache'][ $group ][ $key ] = $value; return true; }
+	function get_post( $id ) {
+		$id   = is_object( $id ) ? $id->ID : (int) $id;
+		$post = wp_cache_get( $id, 'posts' );
+		if ( false === $post ) {
+			$r = digi_light( $id );
+			if ( ! $r ) return null;
+			$post = (object) array( 'ID' => $id, 'post_type' => $r[0], 'post_status' => $r[1], 'post_title' => $r[2] );
+			wp_cache_set( $id, $post, 'posts' );
+		}
+		return $post;
+	}
+	function get_post_type( $id ) { $post = get_post( $id ); return $post ? $post->post_type : false; }
+	function get_post_meta( $id, $key, $single = false ) {
+		$all = wp_cache_get( $id, 'post_meta' );
+		if ( false === $all ) { // update_meta_cache(): todas las claves de la entrada.
+			$r   = digi_record( $id );
+			$all = array();
+			foreach ( $r ? $r[3] : array() as $k => $v ) $all[ $k ] = array( $v );
+			wp_cache_set( $id, $all, 'post_meta' );
+		}
+		if ( ! isset( $all[ $key ] ) ) return $single ? '' : array();
+		$value = maybe_unserialize( $all[ $key ][0] );
+		return $single ? $value : array( $value );
+	}
+	function maybe_unserialize( $data ) { return is_string( $data ) && preg_match( '/^a:\d+:\{/', $data ) ? unserialize( $data ) : $data; }
+	function wp_parse_args( $args, $defaults = array() ) { return array_merge( $defaults, $args ); }
+	function wp_json_encode( $data, $flags = 0 ) { return json_encode( $data, $flags ); }
+	function wp_rand() { return mt_rand(); }
+	function esc_sql( $text ) { return str_replace( array( '\\', "'" ), array( '\\\\', "\\'" ), (string) $text ); }
+	function get_current_blog_id() { return $GLOBALS['digi_blog']; }
+	function is_multisite() { return $GLOBALS['digi_multi']; }
+	function switch_to_blog( $id ) { $GLOBALS['digi_stack'][] = $GLOBALS['digi_blog']; $GLOBALS['digi_blog'] = (int) $id; $GLOBALS['wpdb']->options = 1 === (int) $id ? 'wp_options' : 'wp_' . (int) $id . '_options'; }
+	function restore_current_blog() { switch_to_blog( array_pop( $GLOBALS['digi_stack'] ) ); array_pop( $GLOBALS['digi_stack'] ); }
+
+	/** Como el núcleo la usa: por fecha descendente (aquí, ID descendente), con desplazamiento. */
+	class WP_Query {
+		public $posts = array();
+		public function __construct( $args ) {
+			$skip = (int) $args['offset'];
+			$take = (int) $args['posts_per_page'];
+			for ( $id = digi_max_id(); $id >= 1 && $take > 0; $id-- ) {
+				$r = digi_light( $id );
+				if ( ! $r || ! in_array( $r[0], (array) $args['post_type'], true ) || ! in_array( $r[1], (array) $args['post_status'], true ) || ! $r[3] ) continue;
+				if ( $skip > 0 ) { $skip--; continue; }
+				$this->posts[] = $id;
+				$take--;
+			}
+		}
+	}
+
+	/* ---- La base de datos que ve nuestro código: sólo las consultas que debe hacer. ---- */
+	class Digi_WPDB {
+		public $posts    = 'wp_posts';
+		public $postmeta = 'wp_postmeta';
+		public $options  = 'wp_options';
+		public $tables   = array(); // tabla de opciones => nombre => [id, valor]
+		public $next     = 1;
+		public $log      = array( 'docs' => 0, 'windows' => 0, 'max_batch' => 0, 'queries' => 0, 'prefix' => '' );
+		public function esc_like( $text ) { return addcslashes( $text, '_%\\' ); }
+		public function prepare( $sql, ...$args ) {
+			$args = isset( $args[0] ) && is_array( $args[0] ) ? $args[0] : $args;
+			return preg_replace_callback( '/%[ds]/', function( $m ) use ( &$args ) { $v = array_shift( $args ); return '%d' === $m[0] ? (string) (int) $v : "'" . esc_sql( $v ) . "'"; }, $sql );
+		}
+		private static function unq( $text ) { return stripslashes( $text ); }
+		private function candidates( array $ids, $types ) {
+			$rows = array();
+			foreach ( $ids as $id ) {
+				$r = digi_light( $id );
+				if ( $r && 'publish' === $r[1] && in_array( $r[0], $types, true ) && $r[3] ) $rows[] = (object) array( 'ID' => (string) $id, 'post_title' => $r[2], 'post_type' => $r[0] );
+			}
+			return $rows;
+		}
+		public function get_results( $sql ) {
+			$this->log['queries']++;
+			$exists = " AND EXISTS \\( SELECT 1 FROM wp_postmeta b WHERE b\\.post_id = p\\.ID AND b\\.meta_key = '_elementor_edit_mode' AND b\\.meta_value = 'builder' \\) ORDER BY p\\.ID DESC";
+			$select = "SELECT p\\.ID, p\\.post_title, p\\.post_type FROM wp_posts p WHERE ";
+			if ( preg_match( "/^{$select}p\\.ID < (\\d+) AND p\\.post_status = 'publish' AND p\\.post_type IN \\(('[a-z_',]+')\\){$exists} LIMIT (\\d+)$/", $sql, $m ) ) {
+				$this->log['windows']++;
+				$types = explode( "','", trim( $m[2], "'" ) );
+				$rows  = array();
+				for ( $id = min( (int) $m[1] - 1, digi_max_id() ); $id >= 1 && count( $rows ) < (int) $m[3]; $id-- ) $rows = array_merge( $rows, $this->candidates( array( $id ), $types ) );
+				return $rows;
+			}
+			if ( preg_match( "/^{$select}p\\.ID IN \\(([\\d,]+)\\) AND p\\.post_status = 'publish' AND p\\.post_type IN \\(('[a-z_',]+')\\){$exists}$/", $sql, $m ) ) {
+				$ids = array_map( 'intval', explode( ',', $m[1] ) );
+				rsort( $ids );
+				return $this->candidates( $ids, explode( "','", trim( $m[2], "'" ) ) );
+			}
+			if ( preg_match( "/^SELECT post_id, LENGTH\\(meta_value\\) AS bytes FROM wp_postmeta WHERE meta_key = '_elementor_data' AND post_id IN \\(([\\d,]+)\\) AND meta_value LIKE '%\"classes\"%'(?: AND meta_value LIKE '%(\"[A-Za-z0-9-]+)%')?$/", $sql, $m ) ) {
+				$rows = array();
+				$this->log['prefix'] = $m[2] ?? '';
+				foreach ( explode( ',', $m[1] ) as $id ) {
+					$r    = digi_record( $id );
+					$data = $r[3]['_elementor_data'] ?? null;
+					if ( is_string( $data ) && false !== strpos( $data, '"classes"' ) && ( empty( $m[2] ) || false !== strpos( $data, $m[2] ) ) ) $rows[] = (object) array( 'post_id' => $id, 'bytes' => (string) strlen( $data ) );
+				}
+				return $rows;
+			}
+			if ( preg_match( "/^SELECT post_id, meta_value FROM wp_postmeta WHERE meta_key = '(_elementor_template_type|_elementor_data)' AND post_id IN \\(([\\d,]+)\\) ORDER BY meta_id ASC$/", $sql, $m ) ) {
+				$rows  = array();
+				$bytes = 0;
+				foreach ( explode( ',', $m[2] ) as $id ) {
+					$r = digi_record( $id );
+					if ( ! isset( $r[3][ $m[1] ] ) ) continue;
+					$rows[] = (object) array( 'post_id' => $id, 'meta_value' => $r[3][ $m[1] ] );
+					$bytes += strlen( $r[3][ $m[1] ] );
+				}
+				if ( '_elementor_data' === $m[1] ) {
+					$this->log['docs']     += count( $rows );
+					$this->log['max_batch'] = max( $this->log['max_batch'], $bytes );
+				}
+				return $rows;
+			}
+			if ( preg_match( "/^SELECT option_name, option_value FROM (wp_(?:\\d+_)?options) WHERE option_name LIKE '((?:[^'\\\\]|\\\\.)*)%' ORDER BY option_id ASC LIMIT (\\d+)$/", $sql, $m ) ) {
+				$prefix = stripslashes( self::unq( $m[2] ) );
+				$rows   = array();
+				foreach ( $this->tables[ $m[1] ] ?? array() as $name => $row ) if ( 0 === strpos( $name, $prefix ) ) $rows[ $row[0] ] = (object) array( 'option_name' => $name, 'option_value' => $row[1] );
+				ksort( $rows );
+				return array_slice( array_values( $rows ), 0, (int) $m[3] );
+			}
+			throw new RuntimeException( 'Consulta inesperada: ' . substr( $sql, 0, 300 ) );
+		}
+		public function get_var( $sql ) {
+			$this->log['queries']++;
+			if ( preg_match( "/^SELECT option_value FROM (wp_(?:\\d+_)?options) WHERE option_name = '([^']*)' LIMIT 1$/", $sql, $m ) ) return $this->tables[ $m[1] ][ $m[2] ][1] ?? null;
+			throw new RuntimeException( 'Consulta inesperada: ' . substr( $sql, 0, 300 ) );
+		}
+		public function query( $sql ) {
+			$this->log['queries']++;
+			$pair = "'((?:[^'\\\\]|\\\\.)*)', '((?:[^'\\\\]|\\\\.)*)'";
+			if ( preg_match( "/^INSERT (IGNORE )?INTO (wp_(?:\\d+_)?options) \\(option_name, option_value, autoload\\) VALUES (.+?)( ON DUPLICATE KEY UPDATE option_value = VALUES\\(option_value\\))?$/", $sql, $m ) && preg_match_all( "/\\({$pair}, 'no'\\)/", $m[3], $rows, PREG_SET_ORDER ) ) {
+				$n = 0;
+				foreach ( $rows as $row ) {
+					$name  = self::unq( $row[1] );
+					$value = self::unq( $row[2] );
+					if ( isset( $this->tables[ $m[2] ][ $name ] ) ) {
+						if ( '' !== $m[1] || empty( $m[4] ) ) continue; // IGNORE (o clave repetida sin ON DUPLICATE).
+						$this->tables[ $m[2] ][ $name ][1] = $value;
+					} else {
+						$this->tables[ $m[2] ][ $name ] = array( $this->next++, $value );
+					}
+					$n++;
+				}
+				return $n;
+			}
+			if ( preg_match( "/^DELETE FROM (wp_(?:\\d+_)?options) WHERE option_name LIKE '((?:[^'\\\\]|\\\\.)*)%' AND option_value <= '(\\d+)'$/", $sql, $m ) ) {
+				$prefix = stripslashes( self::unq( $m[2] ) );
+				$n      = 0;
+				foreach ( $this->tables[ $m[1] ] ?? array() as $name => $row ) if ( 0 === strpos( $name, $prefix ) && strcmp( $row[1], $m[3] ) <= 0 ) { unset( $this->tables[ $m[1] ][ $name ] ); $n++; }
+				return $n;
+			}
+			if ( preg_match( "/^DELETE FROM (wp_(?:\\d+_)?options) WHERE (.+)$/", $sql, $m ) && preg_match_all( "/\\(?option_name = '((?:[^'\\\\]|\\\\.)*)' AND option_value = '((?:[^'\\\\]|\\\\.)*)'\\)?/", $m[2], $rows, PREG_SET_ORDER ) ) {
+				$n = 0;
+				foreach ( $rows as $row ) if ( isset( $this->tables[ $m[1] ][ self::unq( $row[1] ) ] ) && $this->tables[ $m[1] ][ self::unq( $row[1] ) ][1] === self::unq( $row[2] ) ) { unset( $this->tables[ $m[1] ][ self::unq( $row[1] ) ] ); $n++; }
+				return $n;
+			}
+			throw new RuntimeException( 'Consulta inesperada: ' . substr( $sql, 0, 300 ) );
+		}
+		public function marks( $table = 'wp_options' ) { $out = array(); foreach ( $this->tables[ $table ] ?? array() as $name => $row ) if ( 0 === strpos( $name, 'digitalisimo_elements_class_usage_doc_' ) ) $out[] = (int) substr( $name, 38 ); sort( $out ); return $out; }
+		public function reset_log() { $this->log = array( 'docs' => 0, 'windows' => 0, 'max_batch' => 0, 'queries' => 0, 'prefix' => '' ); }
+	}
+	$GLOBALS['wpdb'] = new Digi_WPDB();
+
+	/* ---- Opciones, transitorios, ganchos y cron. ---- */
+	$GLOBALS['digi_options']    = array();
+	$GLOBALS['digi_transients'] = array();
+	$GLOBALS['digi_hooks']      = array();
+	$GLOBALS['digi_cron']       = array();
+	$GLOBALS['digi_limits']     = array( 'time' => 600, 'refresh' => 600 ); // Sin reloj: los tramos se prueban aparte, con 0.
+	function get_option( $key, $default = false ) { return $GLOBALS['digi_options'][ $GLOBALS['digi_blog'] ][ $key ] ?? $default; }
+	function update_option( $key, $value, $autoload = null ) { $GLOBALS['digi_options'][ $GLOBALS['digi_blog'] ][ $key ] = $value; return true; }
+	function delete_option( $key ) { unset( $GLOBALS['digi_options'][ $GLOBALS['digi_blog'] ][ $key ] ); return true; }
+	function get_transient( $key ) { return $GLOBALS['digi_transients'][ $key ] ?? false; }
+	function set_transient( $key, $value, $ttl = 0 ) { $GLOBALS['digi_transients'][ $key ] = $value; $GLOBALS['digi_ttl'][ $key ] = $ttl; return true; }
+	function delete_transient( $key ) { unset( $GLOBALS['digi_transients'][ $key ] ); return true; }
+	function add_action( $hook, $cb, $priority = 10, $args = 1 ) { $GLOBALS['digi_hooks'][ $hook ][] = $cb; return true; }
+	function add_filter( $hook, $cb, $priority = 10, $args = 1 ) { return add_action( $hook, $cb, $priority, $args ); }
+	function do_action( $hook, ...$args ) { foreach ( $GLOBALS['digi_hooks'][ $hook ] ?? array() as $cb ) call_user_func_array( $cb, $args ); }
+	function apply_filters( $hook, $value, ...$args ) { return 'digitalisimo_elements_class_usage_limits' === $hook ? array_merge( $value, $GLOBALS['digi_limits'] ) : $value; }
+	function wp_next_scheduled( $hook ) { return $GLOBALS['digi_cron'][ $hook ] ?? false; }
+	function wp_schedule_single_event( $time, $hook ) { $GLOBALS['digi_cron'][ $hook ] = $time; return true; }
+	class WP_REST_Response { public $data; public $status; public $headers = array(); public function __construct( $data = null, $status = 200 ) { $this->data = $data; $this->status = $status; } public function header( $k, $v ) { $this->headers[ $k ] = $v; } }
+	class WP_Error { public $code; public $message; public $data; public function __construct( $code = '', $message = '', $data = '' ) { $this->code = $code; $this->message = $message; $this->data = $data; } }
+	class Digi_Request { public $method = 'GET'; public function get_method() { return $this->method; } }
+}
+
+/* ---- El núcleo: lo mínimo de sus clases, y sus archivos reales para el recuento. ---- */
+namespace Elementor\TemplateLibrary { class Source_Local { const CPT = 'elementor_library'; } }
+namespace Elementor\Core\DynamicTags { class Manager {} }
+namespace Elementor\Core\Base {
+	/** Como el documento real: guarda su entrada y lee sus metadatos con get_post_meta() (toda la entrada a la caché). */
+	class Document {
+		const TYPE_META_KEY = '_elementor_template_type';
+		const ELEMENTOR_DATA_META_KEY = '_elementor_data';
+		const BUILT_WITH_ELEMENTOR_META_KEY = '_elementor_edit_mode';
+		const STATUS_PUBLISH = 'publish';
+		const STATUS_DRAFT = 'draft';
+		const STATUS_PRIVATE = 'private';
+		const STATUS_AUTOSAVE = 'autosave';
+		const STATUS_PENDING = 'pending';
+		protected $post;
+		public function __construct( array $data ) { $this->post = get_post( $data['post_id'] ); }
+		public static function get_properties() { return array( 'has_elements' => true, 'cpt' => array() ); }
+		public static function get_property( $key ) { return static::get_properties()[ $key ] ?? null; }
+		public static function get_type() { return 'post'; }
+		public function get_main_id() { return $this->post->ID; }
+		public function get_post() { return $this->post; }
+		public function get_json_meta( $key ) {
+			$meta = get_post_meta( $this->post->ID, $key, true );
+			if ( is_string( $meta ) && ! empty( $meta ) ) $meta = json_decode( $meta, true );
+			return empty( $meta ) ? array() : $meta;
+		}
+		public function get_elements_raw_data( $data = null, $with_html_content = false ) {
+			return static::get_property( 'has_elements' ) ? $this->get_json_meta( self::ELEMENTOR_DATA_META_KEY ) : array();
+		}
+	}
+}
+namespace Elementor\Docs {
+	use Elementor\Core\Base\Document;
+	class Post extends Document { public static function get_properties() { return array( 'has_elements' => true, 'cpt' => array( 'post' ) ); } public static function get_type() { return 'wp-post'; } }
+	class Page extends Document { public static function get_properties() { return array( 'has_elements' => true, 'cpt' => array( 'page' ) ); } public static function get_type() { return 'wp-page'; } }
+	class Library_Page extends Document { public static function get_properties() { return array( 'has_elements' => true, 'cpt' => array( 'elementor_library' ) ); } public static function get_type() { return 'page'; } }
+	class Header extends Document { public static function get_type() { return 'header'; } }
+	class Kit extends Document { public static function get_properties() { return array( 'has_elements' => false, 'cpt' => array() ); } public static function get_type() { return 'kit'; } }
+	class Template extends Document { public static function get_type() { return 'template'; } }
+}
+namespace Elementor\Modules\GlobalClasses {
+	class Global_Classes_Repository { public static function make() { return new self(); } public function all_labels(): array { return $GLOBALS['digi_classes']; } }
+}
+namespace Elementor {
+	/** Como `Documents_Manager`: tipo por metadato o por tipo de entrada, y cada documento creado se queda en memoria. */
+	class Digi_Documents {
+		public $documents = array();
+		private $types    = array( 'post' => Docs\Post::class, 'wp-post' => Docs\Post::class, 'wp-page' => Docs\Page::class, 'page' => Docs\Library_Page::class, 'header' => Docs\Header::class, 'kit' => Docs\Kit::class, 'template' => Docs\Template::class );
+		public function get_document_types() { return $this->types; }
+		public function get( $post_id ) {
+			if ( ! get_post( $post_id ) ) return false;
+			if ( ! isset( $this->documents[ $post_id ] ) ) {
+				$type = get_post_meta( $post_id, Core\Base\Document::TYPE_META_KEY, true );
+				if ( ! $type || ! isset( $this->types[ $type ] ) ) {
+					$cpt = array();
+					foreach ( $this->types as $name => $class ) foreach ( (array) $class::get_property( 'cpt' ) as $post_type ) $cpt[ $post_type ] = $name;
+					$type = $cpt[ get_post_type( $post_id ) ] ?? 'post';
+				}
+				$class                        = $this->types[ $type ];
+				$this->documents[ $post_id ] = new $class( array( 'post_id' => $post_id ) );
+			}
+			return $this->documents[ $post_id ];
+		}
+	}
+	class Plugin { public static $instance; public $db; public $documents; }
+	require __DIR__ . '/../digitalisimo-elements/elementor/includes/db.php';
+	require __DIR__ . '/../digitalisimo-elements/elementor/modules/global-classes/usage/css-class-usage.php';
+	require __DIR__ . '/../digitalisimo-elements/elementor/modules/global-classes/usage/document-usage.php';
+	require __DIR__ . '/../digitalisimo-elements/elementor/modules/global-classes/usage/applied-global-classes-usage.php';
+	Plugin::$instance            = new Plugin();
+	Plugin::$instance->db        = new DB();
+	Plugin::$instance->documents = new Digi_Documents();
+}
+
+namespace {
+	use Elementor\Plugin;
+	use Elementor\Modules\GlobalClasses\Usage\Applied_Global_Classes_Usage;
+
+	$fails = 0;
+	function check( $ok, $message ) { global $fails; if ( $ok ) { echo "OK: {$message}\n"; return; } $fails++; echo "FALLA: {$message}\n"; }
+	/** Corre `$fn` con las cachés vacías y devuelve [resultado, MB que subió la memoria sobre lo que había]. */
+	function digi_measure( callable $fn ) {
+		$GLOBALS['digi_cache']        = array();
+		Plugin::$instance->documents->documents = array();
+		gc_collect_cycles();
+		if ( function_exists( 'memory_reset_peak_usage' ) ) memory_reset_peak_usage();
+		$base = memory_get_usage();
+		$out  = $fn();
+		$peak = ( memory_get_peak_usage() - $base ) / 1048576;
+		$GLOBALS['digi_cache']        = array();
+		Plugin::$instance->documents->documents = array();
+		return array( $out, round( $peak, 1 ) );
+	}
+	/** Lo que responde el núcleo, como lo vería el editor (JSON decodificado). */
+	function digi_core() {
+		$GLOBALS['digi_cache']        = array();
+		Plugin::$instance->documents->documents = array();
+		$out = json_decode( json_encode( ( new Applied_Global_Classes_Usage() )->get_detailed_usage() ), true );
+		$GLOBALS['digi_cache']        = array();
+		Plugin::$instance->documents->documents = array();
+		return $out;
+	}
+	function digi_same( $a, $b ) { if ( ! is_array( $a ) || ! is_array( $b ) ) return false; ksort( $a ); ksort( $b ); return $a === $b; } // El orden de las clases no cuenta (es un objeto); el de los documentos sí.
+	function digi_totals( array $usage ) { $out = array(); foreach ( $usage as $class => $pages ) $out[ $class ] = array_sum( array_column( $pages, 'total' ) ); ksort( $out ); return $out; }
+	function digi_new_request() { // Lo que no sobrevive a una petición: lo que este proceso anotó o recordó.
+		$GLOBALS['digi_cron'] = array();
+		$GLOBALS['wpdb']->reset_log();
+	}
+
+	$file = __DIR__ . '/../digitalisimo-elements/modules/digitalisimo-front/class-class-usage.php';
+	if ( ! is_file( $file ) ) {
+		list( , $mb ) = digi_measure( function() { return ( new Applied_Global_Classes_Usage() )->get_detailed_usage(); } );
+		echo '   Núcleo, ' . DIGI_DOCS . " documentos de 64 KB: sube {$mb} MB\n";
+		check( false, "La ruta de uso de clases responde con memoria acotada (hoy sólo contesta el núcleo, que sube {$mb} MB con " . DIGI_DOCS . ' documentos)' );
+		echo "Uso de clases con memoria acotada: 1 fallas.\n";
+		exit( 1 );
+	}
+	require $file;
+	$u = \Digitalisimo\Elements\Front\Class_Usage::class;
+	$u::init();
+	$route   = '/elementor/v1/global-classes/usage';
+	$request = new Digi_Request();
+	/** Una petición del editor: [datos como los ve el editor, respuesta]. */
+	$ask = function() use ( $u, $route, $request ) {
+		digi_new_request();
+		$response = $u::dispatch( null, $request, $route, array() );
+		do_action( 'shutdown' );
+		return array( $response instanceof WP_REST_Response ? json_decode( json_encode( $response->data['data'] ), true ) : null, $response );
+	};
+	$wpdb = $GLOBALS['wpdb'];
+
+	// 8 (antes de nada). Otras rutas y métodos siguen en el núcleo, y sin resultado vigente un guardado no anota nada.
+	$post = new Digi_Request(); $post->method = 'PUT';
+	check( null === $u::dispatch( null, $request, '/elementor/v1/global-classes', array() ) && null === $u::dispatch( null, $post, $route, array() ) && 'ya' === $u::dispatch( 'ya', $request, $route, array() ), 'Otra ruta, otro método o una respuesta ya dada no se tocan' );
+	do_action( 'save_post', 10, get_post( 10 ) );
+	do_action( 'shutdown' );
+	check( array() === $wpdb->marks() && 0 === $wpdb->log['queries'], 'Sin resultado vigente, guardar un documento no anota nada ni consulta nada' );
+
+	// 1. Memoria: la nuestra primero (cachés vacías), luego la del núcleo con su código real.
+	list( $first, $mb ) = digi_measure( $ask );
+	list( $data, $response ) = $first;
+	$log = $wpdb->log;
+	echo '   Nuestra ruta, ' . DIGI_DOCS . " documentos de 64 KB: sube {$mb} MB ({$log['docs']} documentos leídos en {$log['windows']} ventanas, lote mayor " . round( $log['max_batch'] / 1048576, 2 ) . " MB)\n";
+	check( null !== $data && $mb < 24, "La ruta responde subiendo la memoria menos de 24 MB (subió {$mb} MB)" );
+	check( array() === $GLOBALS['digi_cache'] && array() === Plugin::$instance->documents->documents, 'No deja nada en la caché de objetos ni en el gestor de documentos' );
+	check( $log['max_batch'] <= 2097152 + 2 * DIGI_BYTES, 'Cada lote de documentos leído de la base de datos está acotado por tamaño' );
+	list( $core, $core_mb ) = digi_measure( function() { return json_decode( json_encode( ( new Applied_Global_Classes_Usage() )->get_detailed_usage() ), true ); } );
+	echo '   Núcleo, los mismos ' . DIGI_DOCS . " documentos: sube {$core_mb} MB\n";
+	check( $core_mb > 5 * max( 1, $mb ), "El núcleo sube la memoria con el número de documentos ({$core_mb} MB): es la causa del fallo" );
+	check( digi_same( $core, $data ) && count( $data['g-a'] ) > 300, 'La respuesta es idéntica a la del núcleo: clases, documentos, tipos, totales y elementos, en el mismo orden' );
+	check( 200 === $response->status && array( 'data', 'meta' ) === array_keys( $response->data ) && is_object( $response->data['data'] ) && array() === $response->data['meta'], 'Misma forma que el núcleo: { data: objeto, meta: [] } con 200' );
+	check( $log['docs'] < DIGI_DOCS / 5, "Sólo se decodifican de la base de datos los documentos con alguna propiedad «classes» que pueden usar una clase global ({$log['docs']} leídos de " . DIGI_DOCS . ')' );
+	$page = null; foreach ( $data['g-b'] as $row ) if ( DIGI_DOCS + 3 === $row['pageId'] ) $page = $row;
+	check( array( 'pageId' => DIGI_DOCS + 3, 'title' => 'Inicio «con comillas»', 'type' => 'wp-page', 'total' => 4, 'elements' => array( 'p2', 'p2', 'p4', 'p1' ) ) === $page, 'Los hijos se cuentan antes que el padre y el tipo es el del documento' );
+	check( array( 'r1' ) === $data['g-c'][0]['elements'] && DIGI_DOCS + 8 === $data['g-c'][0]['pageId'] && '"g-' === $log['prefix'], 'Un «classes» con un objeto dentro se cuenta como en el núcleo; la consulta filtra por el comienzo común de las clases («g-»)' );
+	$ids = array_merge( ...array_values( array_map( function( $rows ) { return array_column( $rows, 'pageId' ); }, $data ) ) );
+	check( ! array_intersect( array( DIGI_DOCS + 2, DIGI_DOCS + 4, DIGI_DOCS + 5, DIGI_DOCS + 6, DIGI_DOCS + 7, DIGI_DOCS + 10 ), $ids ) && in_array( DIGI_DOCS + 9, $ids, true ) && in_array( DIGI_DOCS + 1, $ids, true ), 'Kit, borrador, entrada sin constructor, otro tipo de contenido y tipo excluido no salen; la cabecera y los datos serializados sí' );
+
+	// 2. La segunda petición sale del resultado guardado.
+	list( $again, $response ) = $ask();
+	check( $again === $data && 0 === $wpdb->log['docs'] && 0 === $wpdb->log['windows'] && 'guardado' === $response->headers['X-Digitalisimo-Class-Usage'], 'La segunda petición no lee ningún documento y responde lo mismo' );
+	check( $GLOBALS['digi_ttl'][ $u::RESULT ] > 0 && is_string( $GLOBALS['digi_transients'][ $u::RESULT ] ) && strlen( $GLOBALS['digi_transients'][ $u::RESULT ] ) < 262144, 'El resultado se guarda en un transitorio con caducidad y pesa poco (' . strlen( $GLOBALS['digi_transients'][ $u::RESULT ] ) . ' bytes)' );
+
+	// 3. Cambios de documentos: sólo se vuelve a leer lo que cambió.
+	$el = function( $id, $classes ) { return array( 'id' => $id, 'elType' => 'e-div-block', 'settings' => array( 'classes' => array( '$$type' => 'classes', 'value' => $classes ) ), 'elements' => array() ); };
+	$GLOBALS['digi_over'][11] = array( 'post', 'publish', 'Nota 11 editada', array( '_elementor_edit_mode' => 'builder', '_elementor_template_type' => 'wp-post', '_elementor_data' => json_encode( array( $el( 'n11', array( 'g-c', 'g-a' ) ) ) ) ) );
+	$GLOBALS['digi_cache']    = array();
+	do_action( 'elementor/document/after_save', Plugin::$instance->documents->get( 11 ) );
+	do_action( 'save_post', 11, get_post( 11 ) );
+	$GLOBALS['digi_over'][20] = null; // Borrado (usaba g-a y g-b).
+	do_action( 'deleted_post', 20, (object) array( 'post_type' => 'post' ) );
+	$GLOBALS['digi_over'][30] = digi_generated( 30 ); $GLOBALS['digi_over'][30][1] = 'draft'; // A borrador.
+	do_action( 'save_post', 30, (object) array( 'post_type' => 'post' ) );
+	$GLOBALS['digi_over'][41] = array( 'post', 'publish', 'Nota 41', array( '_elementor_edit_mode' => 'builder', '_elementor_data' => json_encode( array( $el( 'n41', array( 'g-c' ) ) ) ) ) );
+	$GLOBALS['digi_cache']    = array();
+	do_action( 'updated_post_meta', 5, 41, '_elementor_data' ); // Un importador o el MCP: sin guardado del editor.
+	do_action( 'updated_post_meta', 6, 42, '_edit_lock' );      // Otro metadato: no cuenta.
+	do_action( 'save_post', 9001, (object) array( 'post_type' => 'revision' ) );
+	check( array() === $wpdb->marks(), 'Los cambios se anotan una sola vez, al terminar la petición' );
+	do_action( 'shutdown' );
+	check( array( 11, 20, 30, 41 ) === $wpdb->marks(), 'Se anotan los documentos guardados, borrados, despublicados o con el metadato del constructor escrito; no las revisiones ni otros metadatos' );
+	Plugin::$instance->documents->documents = array();
+	list( $after, $response ) = $ask();
+	$core = digi_core();
+	check( digi_same( $after, $core ) && $after !== $data, 'Tras los cambios la respuesta vuelve a ser la del núcleo' );
+	check( 2 === $wpdb->log['docs'] && 0 === $wpdb->log['windows'] && array() === $wpdb->marks(), "Para ello sólo se leyeron los documentos cambiados que siguen publicados ({$wpdb->log['docs']} de " . DIGI_DOCS . '), y las marcas se retiran' );
+	check( 'Nota 11 editada' === $after['g-c'][ array_search( 11, array_column( $after['g-c'], 'pageId' ), true ) ]['title'] && ! in_array( 20, array_column( $after['g-a'], 'pageId' ), true ) && ! in_array( 30, array_column( $after['g-b'], 'pageId' ), true ), 'El título nuevo sale, y el borrado y el borrador dejan de salir' );
+	$data = $after;
+
+	// 4. Clases: una borrada deja de salir sin recontar; una nueva vuelve a contar el sitio.
+	unset( $GLOBALS['digi_classes']['g-b'] );
+	list( $after, $response ) = $ask();
+	check( ! isset( $after['g-b'] ) && digi_same( $after, digi_core() ) && 0 === $wpdb->log['docs'] && 0 === $wpdb->log['windows'], 'Una clase borrada deja de salir sin leer ningún documento' );
+	$GLOBALS['digi_classes']['g-nueva'] = 'Nueva';
+	list( $after, $response ) = $ask();
+	check( isset( $after['g-nueva'] ) && DIGI_DOCS + 10 === $after['g-nueva'][0]['pageId'] && digi_same( $after, digi_core() ) && $wpdb->log['windows'] > 1, 'Una clase nueva vuelve a contar el sitio y encuentra los documentos que ya la nombraban' );
+	$GLOBALS['digi_classes']['777'] = 'Numerica';
+	list( $after, $response ) = $ask();
+	check( digi_same( $after, digi_core() ) && '' === $wpdb->log['prefix'] && in_array( array( 'pageId' => DIGI_DOCS + 8, 'title' => 'Formas raras', 'type' => 'wp-page', 'total' => 1, 'elements' => array( 'unknown' ) ), $after[777], true ) && in_array( DIGI_DOCS + 3, array_column( $after[777], 'pageId' ), true ), 'Una clase con ID numérico (sin comillas en el JSON) y un elemento sin id se cuentan como en el núcleo, sin filtro por comienzo' );
+	$GLOBALS['digi_classes']['g-b'] = 'Titular';
+	list( $data ) = $ask();
+	$core = digi_core();
+	check( digi_same( $data, $core ) && isset( $data['g-b'] ), 'Al volver la clase, vuelve su uso' );
+
+	// 5. Tope de tiempo: sin resultado, 503 hasta terminar; por tramos en WP-Cron; nunca un recuento a medias.
+	$GLOBALS['digi_transients'] = array();
+	$GLOBALS['digi_limits']     = array( 'time' => 0, 'refresh' => 0, 'window' => 100, 'bytes' => 1048576 );
+	digi_new_request();
+	$response = $u::dispatch( null, $request, $route, array() );
+	check( $response instanceof WP_Error && 503 === $response->data['status'] && isset( $GLOBALS['digi_cron'][ $u::HOOK ] ) && isset( $GLOBALS['digi_transients'][ $u::STATE ] ) && ! isset( $GLOBALS['digi_transients'][ $u::RESULT ] ), 'Si el sitio no cabe en el tiempo de una petición: 503, recuento guardado donde se quedó y evento de WP-Cron' );
+	check( $wpdb->log['docs'] > 0 && $wpdb->log['docs'] <= 30 && 1 === $wpdb->log['windows'] && $wpdb->log['max_batch'] <= 1048576 + 2 * DIGI_BYTES, "Con el tiempo agotado cada petición lee un solo lote ({$wpdb->log['docs']} documentos)" );
+	$GLOBALS['digi_over'][50] = array( 'post', 'publish', 'Nota 50 durante el recuento', array( '_elementor_edit_mode' => 'builder', '_elementor_data' => json_encode( array( $el( 'n50', array( 'g-c' ) ) ) ) ) );
+	do_action( 'save_post', 50, (object) array( 'post_type' => 'post' ) );
+	do_action( 'shutdown' );
+	$runs = 0;
+	while ( ! isset( $GLOBALS['digi_transients'][ $u::RESULT ] ) && $runs < 2000 ) {
+		digi_new_request();
+		$u::cron();
+		$runs++;
+		if ( ! isset( $GLOBALS['digi_transients'][ $u::RESULT ] ) && ! isset( $GLOBALS['digi_cron'][ $u::HOOK ] ) ) break;
+	}
+	check( $runs > 20 && isset( $GLOBALS['digi_transients'][ $u::RESULT ] ) && ! isset( $GLOBALS['digi_transients'][ $u::STATE ] ) && ! isset( $GLOBALS['digi_cron'][ $u::HOOK ] ), "WP-Cron termina el recuento por tramos ({$runs} tramos) y deja de programarse" );
+	$GLOBALS['digi_limits'] = array( 'time' => 600, 'refresh' => 600 );
+	list( $after, $response ) = $ask();
+	$core = digi_core();
+	check( digi_same( $after, $core ) && in_array( 50, array_column( $after['g-c'], 'pageId' ), true ), 'El recuento por tramos da el mismo resultado que el núcleo, con el documento guardado mientras tanto' );
+	$data = $after;
+	// Con un resultado anterior y un recuento nuevo en curso se sirve el anterior.
+	$GLOBALS['digi_classes']['g-otra'] = 'Otra';
+	$GLOBALS['digi_limits']            = array( 'time' => 0, 'refresh' => 0, 'window' => 100, 'bytes' => 1048576 );
+	list( $after, $response ) = $ask();
+	check( $after === $data && 'guardado-recontando' === $response->headers['X-Digitalisimo-Class-Usage'] && isset( $GLOBALS['digi_cron'][ $u::HOOK ] ), 'Con un resultado anterior, mientras se vuelve a contar se sirve ese y sigue WP-Cron' );
+	list( $after ) = $ask();
+	check( $after === $data && $wpdb->log['docs'] === 0, 'Mientras WP-Cron avanza, las peticiones no repiten su trabajo' );
+	unset( $GLOBALS['digi_classes']['g-otra'] );
+	$GLOBALS['digi_limits'] = array( 'time' => 600, 'refresh' => 600 );
+	digi_new_request();
+	$u::cron();
+
+	// 7. Cerrojo: otra petición está contando.
+	$GLOBALS['digi_transients'] = array();
+	$wpdb->tables['wp_options'][ $u::LOCK ] = array( $wpdb->next++, ( time() + 60 ) . ':1' );
+	digi_new_request();
+	$response = $u::dispatch( null, $request, $route, array() );
+	check( $response instanceof WP_Error && 0 === $wpdb->log['docs'] && 0 === $wpdb->log['windows'], 'Si otra petición ya está contando, esta no cuenta a la vez: 503 sin leer documentos' );
+	$wpdb->tables['wp_options'][ $u::LOCK ][1] = ( time() - 5 ) . ':1';
+	list( $after ) = $ask();
+	check( digi_same( $after, $core ) && ! isset( $wpdb->tables['wp_options'][ $u::LOCK ] ), 'Un cerrojo caducado (la petición que lo tenía murió) se retira y el recuento sigue' );
+	// Un resultado más nuevo que el leído no se pisa.
+	$GLOBALS['digi_over'][60] = array( 'post', 'publish', 'Nota 60', array( '_elementor_edit_mode' => 'builder', '_elementor_data' => json_encode( array( $el( 'n60', array( 'g-c' ) ) ) ) ) );
+	do_action( 'save_post', 60, (object) array( 'post_type' => 'post' ) );
+	do_action( 'shutdown' );
+	$saved = $GLOBALS['digi_transients'][ $u::RESULT ];
+	$wpdb->tables['wp_options'][ $u::REV ][1] = '9999999999999999';
+	list( $after ) = $ask();
+	check( digi_same( $after, $core ) && $saved === $GLOBALS['digi_transients'][ $u::RESULT ] && array( 60 ) === $wpdb->marks(), 'Si otra petición guardó un resultado más nuevo que el leído aquí, no se pisa y la marca se conserva' );
+	$wpdb->tables['wp_options'][ $u::REV ][1] = '0000000000000001';
+	list( $after ) = $ask();
+	$core = digi_core();
+	check( digi_same( $after, $core ) && array() === $wpdb->marks(), 'En la siguiente petición la marca se aplica' );
+
+	// 6. Tope del resultado: lo que no cabe sale resumido por clase, con el total exacto.
+	$GLOBALS['digi_transients'] = array();
+	$GLOBALS['digi_limits']     = array( 'time' => 600, 'refresh' => 600, 'pairs' => 60 );
+	list( $capped, $response ) = $ask();
+	$listed = 0; foreach ( $capped as $rows ) $listed += count( $rows );
+	check( digi_totals( $capped ) === digi_totals( $core ) && count( $capped ) === count( $core ), 'Con el resultado topado, cada clase conserva su total exacto y ninguna clase usada desaparece' );
+	$last = end( $capped['g-a'] );
+	check( $listed < 80 && (bool) preg_match( '/^Nota \d+ \(y \d+ documentos más\)$/', $last['title'] ) && $last['pageId'] > 0 && array() === $last['elements'] && $capped['g-a'][0] === $core['g-a'][0], "Se listan los documentos más nuevos ({$listed} filas) y el resto sale en una fila de resumen («{$last['title']}»)" );
+	// Un documento nuevo (por encima del resumen) se añade sin recontar; uno antiguo resumido pide recuento más tarde.
+	$new = digi_max_id() + 1;
+	$GLOBALS['digi_over'][ $new ] = array( 'page', 'publish', 'Página nueva', array( '_elementor_edit_mode' => 'builder', '_elementor_data' => json_encode( array( $el( 'nv1', array( 'g-a' ) ) ) ) ) );
+	do_action( 'save_post', $new, (object) array( 'post_type' => 'page' ) );
+	do_action( 'save_post', 100, (object) array( 'post_type' => 'post' ) );
+	do_action( 'shutdown' );
+	list( $after ) = $ask();
+	check( $new === $after['g-a'][0]['pageId'] && 1 === $wpdb->log['docs'] && 0 === $wpdb->log['windows'] && digi_totals( $after )['g-a'] === digi_totals( $capped )['g-a'] + 1, 'Con el resultado topado, un documento nuevo se añade leyendo sólo ese documento' );
+	$GLOBALS['digi_limits'] = array( 'time' => 600, 'refresh' => 600 );
+
+	// 8. Red: cada sitio anota en su tabla.
+	$GLOBALS['digi_multi'] = true;
+	$GLOBALS['digi_options'][2][ $u::META ] = array( 'until' => time() + 3600, 'scan' => 0 );
+	do_action( 'save_post', 70, (object) array( 'post_type' => 'post' ) );
+	switch_to_blog( 2 );
+	do_action( 'save_post', 71, (object) array( 'post_type' => 'post' ) );
+	restore_current_blog();
+	do_action( 'shutdown' );
+	check( array( 70 ) === $wpdb->marks( 'wp_options' ) && array( 71 ) === $wpdb->marks( 'wp_2_options' ) && 1 === $GLOBALS['digi_blog'] && 'wp_options' === $wpdb->options, 'En una red, cada documento cambiado se anota en la tabla de su sitio' );
+	$GLOBALS['digi_multi'] = false;
+	// El resultado caducó sin que nadie lo pidiera: se deja de anotar y se retiran las marcas.
+	$GLOBALS['digi_options'][1][ $u::META ] = array( 'until' => time() - 10, 'scan' => 0 );
+	do_action( 'save_post', 72, (object) array( 'post_type' => 'post' ) );
+	do_action( 'shutdown' );
+	check( array() === $wpdb->marks() && ! isset( $GLOBALS['digi_options'][1][ $u::META ] ), 'Con el resultado caducado se deja de anotar y las marcas viejas se retiran' );
+
+	// Sin clases globales no se lee nada.
+	$GLOBALS['digi_classes']    = array();
+	$GLOBALS['digi_transients'] = array();
+	list( $after, $response ) = $ask();
+	check( array() === $after && is_object( $response->data['data'] ) && 0 === $wpdb->log['queries'], 'Sin clases globales la respuesta es un objeto vacío y no se consulta nada' );
+
+	if ( $fails ) { echo "Uso de clases con memoria acotada: {$fails} fallas.\n"; exit( 1 ); }
+	echo "Uso de clases con memoria acotada: misma respuesta que el núcleo, por lotes, con resultado guardado y recuento por tramos.\n";
+}
