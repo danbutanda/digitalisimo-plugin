@@ -308,7 +308,44 @@ class Digitalisimo_Integrations_Schema_Graph {
 				$log[] = 'Integrado «' . $label . '».';
 				continue;
 			}
-			if ( $is( 'FAQPage' ) && null !== $webpage && ! empty( $graph[ $webpage ]['mainEntity'] ) && ( '' === $node_url || $node_url === $url ) ) { $log[] = 'Retirado «' . $label . '»: la página ya tiene una entidad principal distinta de FAQ.'; continue; }
+			if ( $is( 'FAQPage' ) && null !== $webpage && ! empty( $graph[ $webpage ]['mainEntity'] ) && ( '' === $node_url || $node_url === $url ) ) {
+				$questions = self::questions( $node['mainEntity'] ?? array() );
+				if ( in_array( 'FAQPage', Digitalisimo_Integrations_Schema_Rules::types( $graph[ $webpage ] ), true ) ) {
+					// Otro bloque de preguntas de la misma página (dos acordeones, o el widget y el JSON-LD del editor): sólo suma las que faltan.
+					$own   = self::questions( $graph[ $webpage ]['mainEntity'] );
+					$seen  = array();
+					$shown = function( $q ) use ( $visible ) { return Digitalisimo_Integrations_Schema_Rules::visible( $q['name'] ?? '', $visible ) && Digitalisimo_Integrations_Schema_Rules::visible( $q['acceptedAnswer']['text'] ?? '', $visible ); };
+					foreach ( $own as $at => $q ) $seen[ Digitalisimo_Integrations_Schema_Rules::normalize( is_scalar( $q['name'] ?? null ) ? $q['name'] : '' ) ] = $at;
+					$added = 0;
+					foreach ( $questions as $q ) {
+						$key = Digitalisimo_Integrations_Schema_Rules::normalize( is_scalar( $q['name'] ?? null ) ? $q['name'] : '' );
+						if ( '' === $key ) continue;
+						if ( isset( $seen[ $key ] ) ) {
+							// La misma pregunta con otra respuesta: vale la que el visitante puede leer (la del acordeón frente a una vieja del editor).
+							if ( null !== $visible && ! $shown( $own[ $seen[ $key ] ] ) && $shown( $q ) ) { $own[ $seen[ $key ] ] = $q; $added++; }
+							continue;
+						}
+						$seen[ $key ] = count( $own ); $own[] = $q; $added++;
+					}
+					if ( $added ) $graph[ $webpage ]['mainEntity'] = $own;
+					if ( $id ) $map[ $id ] = $graph[ $webpage ]['@id'];
+					$log[] = $added ? $added . ' pregunta(s) de «' . $label . '» se sumaron o se pusieron al día en las preguntas frecuentes de la página.' : 'Retirado «' . $label . '»: sus preguntas ya están declaradas en la página.';
+					continue;
+				}
+				// Página de servicio con preguntas frecuentes: el WebPage pasa a ser también FAQPage con sus preguntas y el
+				// Service sigue en el grafo, unido a la página por mainEntityOfPage (el mismo patrón que Article + FAQ).
+				$service = $questions ? self::main_service( $graph, $webpage ) : null;
+				if ( null !== $service ) {
+					$graph[ $webpage ] = self::add_type( $graph[ $webpage ], 'FAQPage' );
+					$graph[ $webpage ]['mainEntity'] = $questions;
+					if ( empty( $graph[ $service ]['mainEntityOfPage'] ) ) $graph[ $service ]['mainEntityOfPage'] = array( '@id' => $graph[ $webpage ]['@id'] );
+					if ( $id ) $map[ $id ] = $graph[ $webpage ]['@id'];
+					$log[] = 'Las preguntas de «' . $label . '» se integraron en el WebPage de la URL, junto al Service de la página.';
+					continue;
+				}
+				$log[] = 'Retirado «' . $label . '»: la página ya tiene una entidad principal distinta de FAQ.';
+				continue;
+			}
 			if ( $is( 'FAQPage' ) && null !== $webpage && empty( $graph[ $webpage ]['mainEntity'] ) && ( '' === $node_url || $node_url === $url ) ) {
 				$graph[ $webpage ] = self::add_type( $graph[ $webpage ], 'FAQPage' );
 				$graph[ $webpage ]['mainEntity'] = $node['mainEntity'] ?? array();
@@ -340,6 +377,9 @@ class Digitalisimo_Integrations_Schema_Graph {
 			if ( $main && null !== $webpage && empty( $graph[ $webpage ]['mainEntity'] ) ) {
 				$graph[ $webpage ]['mainEntity'] = array( '@id' => $node['@id'] );
 				if ( empty( $node['mainEntityOfPage'] ) ) $node['mainEntityOfPage'] = array( '@id' => $graph[ $webpage ]['@id'] );
+			} elseif ( null !== $webpage && $is( 'Service' ) && empty( $node['mainEntityOfPage'] ) && in_array( 'FAQPage', Digitalisimo_Integrations_Schema_Rules::types( $graph[ $webpage ] ), true ) ) {
+				// El Service llega después de las preguntas: también queda unido a la página.
+				$node['mainEntityOfPage'] = array( '@id' => $graph[ $webpage ]['@id'] );
 			}
 			$graph[] = $node;
 			$log[] = 'Integrado «' . $label . '».';
@@ -364,8 +404,35 @@ class Digitalisimo_Integrations_Schema_Graph {
 			if ( ! $types ) { unset( $graph[ $i ] ); continue; }
 			$graph[ $i ]['@type'] = 1 === count( $types ) ? $types[0] : $types;
 			unset( $graph[ $i ]['mainEntity'] );
+			// Sin preguntas, la página vuelve a señalar a la entidad que se declara su tema principal (el Service).
+			$main = self::main_of( $graph, $node['@id'] ?? '' );
+			if ( null !== $main ) $graph[ $i ]['mainEntity'] = array( '@id' => $graph[ $main ]['@id'] );
 		}
 		return array( array_values( $graph ), $log );
+	}
+
+	/** Nodos de un mainEntity de preguntas: uno solo o una lista. */
+	private static function questions( $value ) {
+		if ( ! is_array( $value ) ) return array();
+		return array_values( array_filter( Digitalisimo_Integrations_Schema_Rules::is_list( $value ) ? $value : array( $value ), 'is_array' ) );
+	}
+
+	/** Índice del Service que la página señala como su entidad principal (por @id), o null. */
+	private static function main_service( $graph, $webpage ) {
+		$main = $graph[ $webpage ]['mainEntity'] ?? null;
+		if ( ! is_array( $main ) || 1 !== count( $main ) || ! is_string( $main['@id'] ?? null ) ) return null;
+		$i = self::index_of( $graph, $main['@id'] );
+		return null !== $i && Digitalisimo_Integrations_Schema_Vocabulary::is_a( Digitalisimo_Integrations_Schema_Rules::types( $graph[ $i ] ), 'Service' ) ? $i : null;
+	}
+
+	/** Índice de la entidad principal (MAIN_TYPES) que se declara tema de la página $page_id con mainEntityOfPage, o null. */
+	private static function main_of( $graph, $page_id ) {
+		if ( ! is_string( $page_id ) || '' === $page_id ) return null;
+		foreach ( $graph as $i => $node ) {
+			if ( ! is_array( $node ) || ! is_string( $node['@id'] ?? null ) || ! is_array( $node['mainEntityOfPage'] ?? null ) || ( $node['mainEntityOfPage']['@id'] ?? null ) !== $page_id ) continue;
+			foreach ( self::MAIN_TYPES as $type ) if ( Digitalisimo_Integrations_Schema_Vocabulary::is_a( Digitalisimo_Integrations_Schema_Rules::types( $node ), $type ) ) return $i;
+		}
+		return null;
 	}
 
 	/** Un VideoObject sólo sale si el video realmente se renderizó en la página. */
