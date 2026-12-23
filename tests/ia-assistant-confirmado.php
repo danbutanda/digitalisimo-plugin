@@ -275,7 +275,8 @@ foreach ( array(
 ) as $keep ) {
 	check( $keep === $own( $keep ), 'F6: no toca direcciones, enlaces, código ni nombres de herramientas: ' . $own( $keep ) );
 }
-$GLOBALS['script'] = array( 'Listo: la portada se arma con Elementor; [Editarla](https://sitio.test/wp-admin/post.php?post=7&action=elementor).' );
+// (Sin «Listo:»: sin ninguna herramienta en el turno, dar algo por hecho repetiría el paso; tests/ia-assistant-fallas3.php, A2.)
+$GLOBALS['script'] = array( 'La portada se arma con Elementor; [Editarla](https://sitio.test/wp-admin/post.php?post=7&action=elementor).' );
 $ev   = $events( $route( 'rest_message', $req( array( 'message' => '¿con qué está hecha mi portada?' ) ) ) );
 $said = implode( ' ', array_map( function ( $e ) { return $e['message']['text'] ?? ''; }, $of( $ev, 'message' ) ) );
 check( false !== strpos( $said, 'se arma con DIGITALÍSIMO Elements' ) && false !== strpos( $said, 'action=elementor' ), 'F6: la respuesta que ve la persona: ' . $said );

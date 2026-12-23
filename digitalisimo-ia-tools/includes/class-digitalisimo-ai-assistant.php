@@ -495,7 +495,7 @@ final class Digitalisimo_AI_Assistant {
 		} elseif ( ! $entry ) {
 			$result = array( 'status' => 'error', 'error' => 'Esa función ya no está disponible en tu sitio; no se hizo nada.' );
 		} elseif ( true !== ( $allowed = Digitalisimo_AI_Assistant_Tools::permission( $entry, $action['call']['input'], $action['kind'] ) ) ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition
-			$result = Digitalisimo_AI_Assistant_Tools::denial( $allowed );
+			$result = Digitalisimo_AI_Assistant_Tools::already_so( $allowed ) ?? Digitalisimo_AI_Assistant_Tools::denial( $allowed );
 		} else {
 			$conv['pending'][ $index ]['state']   = 'running';
 			$conv['pending'][ $index ]['started'] = time();
@@ -510,7 +510,8 @@ final class Digitalisimo_AI_Assistant {
 				self::$confirmed_draft = 0;
 			}
 			self::remember_draft( $conv, $entry, $result, $action['call']['input'] );
-			if ( 'ok' === $result['status'] ) {
+			$result = self::preview_span( $entry, $action['call']['input'], $result );
+			if ( in_array( $result['status'], array( 'ok', 'partial' ), true ) ) {
 				// Lo aprobó la persona: el modelo lo lee (`confirmado_por_la_persona`) y la conversación lo recuerda, con su
 				// change_id, para no deshacerlo sin que ella lo pida (second_look()).
 				$result['confirmed'] = true;
@@ -561,7 +562,7 @@ final class Digitalisimo_AI_Assistant {
 	 * (STAMP_META): si después alguien lo retoca a mano, rehacerlo vuelve a pedir tarjeta.
 	 */
 	private static function remember_draft( array &$conv, array $entry, array $result, $input = array() ) {
-		if ( 'ok' !== $result['status'] ) {
+		if ( ! in_array( $result['status'], array( 'ok', 'partial' ), true ) ) {
 			return;
 		}
 		$creator = in_array( $entry['name'], (array) apply_filters( 'digitalisimo_ai_assistant_draft_creators', Digitalisimo_AI_Assistant_Tools::DRAFT_CREATORS ), true );
@@ -803,7 +804,7 @@ final class Digitalisimo_AI_Assistant {
 		$state          = $resumed && is_array( $conv['resume'] ?? null ) ? $conv['resume'] : array();
 		// Si el tramo anterior del turno ya leyó contenido del sitio, lo que se proponga en éste también viene tras leer.
 		$read           = ! empty( $state['read'] );
-		$state          = array( 'steps' => (int) ( $state['steps'] ?? 0 ), 'calls' => (int) ( $state['calls'] ?? 0 ), 'count' => (int) ( $state['count'] ?? 0 ) );
+		$state          = array( 'steps' => (int) ( $state['steps'] ?? 0 ), 'calls' => (int) ( $state['calls'] ?? 0 ), 'count' => (int) ( $state['count'] ?? 0 ), 'claim' => (int) ( $state['claim'] ?? 0 ) );
 		$conv['resume'] = null;
 		$max_steps      = max( 1, (int) apply_filters( 'digitalisimo_ai_assistant_max_steps', self::MAX_STEPS ) );
 		$max_calls      = max( 1, (int) apply_filters( 'digitalisimo_ai_assistant_max_calls', self::MAX_CALLS ) );
@@ -865,6 +866,24 @@ final class Digitalisimo_AI_Assistant {
 				// Sin saldo de IA de DIGITALÍSIMO, el aviso lleva el botón «Recargar saldo» (tono `credits`).
 				self::notice( $conv, $emit, $reply->get_error_message(), class_exists( 'Digitalisimo_AI_Credits' ) ? Digitalisimo_AI_Credits::tone( $reply ) : 'error' );
 				return;
+			}
+			// Una respuesta final que dice que algo quedó hecho (o da un enlace) sin que ninguna herramienta lo hiciera en este
+			// turno: el mismo paso UNA vez más, con la nota que se lo señala. Lo que conteste entonces se muestra tal cual:
+			// una respuesta que sólo informa nunca se bloquea.
+			if ( ! $state['claim'] && ! $reply['truncated'] && ! $reply['calls'] && '' !== trim( (string) $reply['text'] ) ) {
+				$why = self::unproven( $conv, (string) $reply['text'] );
+				if ( '' !== $why && Digitalisimo_AI_Assistant_Guard::spend( get_current_user_id() ) ) {
+					$state['claim'] = 1;
+					$state['steps']++;
+					$emit( array( 'type' => 'status', 'text' => 'Compruebo lo que hice…' ) );
+					$again = Digitalisimo_AI_Assistant_Model::chat( $target, self::claim_system( $system, $why, (string) $reply['text'] ), $messages, $tools );
+					if ( ! is_wp_error( $again ) ) {
+						Digitalisimo_AI_Assistant_Tools::log_usage( $target, $again['usage'] ?? array(), (int) $conv['id'] );
+						if ( ! $again['truncated'] && ( '' !== trim( (string) $again['text'] ) || $again['calls'] ) ) {
+							$reply = $again;
+						}
+					}
+				}
 			}
 			$text  = Digitalisimo_AI_Assistant_Tools::own_names( Digitalisimo_AI_Assistant_Tools::plain_words( Digitalisimo_AI::plain_text( Digitalisimo_AI_Assistant_Tools::scrub( $reply['text'] ) ) ) );
 			$notes = Digitalisimo_AI_Assistant_Tools::own_names( Digitalisimo_AI_Assistant_Tools::plain_words( Digitalisimo_AI::plain_text( Digitalisimo_AI_Assistant_Tools::scrub( (string) ( $reply['notes'] ?? '' ) ) ) ) );
@@ -1121,7 +1140,7 @@ final class Digitalisimo_AI_Assistant {
 				}
 				continue;
 			}
-			if ( 'tool' === $role && ! in_array( (string) ( $m['kind'] ?? '' ), array( 'read', 'memory', 'unknown' ), true ) && 'ok' === ( $m['status'] ?? '' ) ) {
+			if ( 'tool' === $role && ! in_array( (string) ( $m['kind'] ?? '' ), array( 'read', 'memory', 'unknown' ), true ) && in_array( (string) ( $m['status'] ?? '' ), array( 'ok', 'partial' ), true ) ) {
 				$count = 0;
 				continue;
 			}
@@ -1133,6 +1152,21 @@ final class Digitalisimo_AI_Assistant {
 			}
 		}
 		return $count;
+	}
+
+	/**
+	 * El resultado de una vista previa con su vigencia REAL en llano (Tools::preview_note()): sin tarjeta el enlace dura
+	 * a lo más PREVIEW_READ_MINUTES aunque el modelo haya pedido más y la descripción de la herramienta diga 24 horas.
+	 */
+	private static function preview_span( array $entry, $input, array $result ) {
+		if ( Digitalisimo_AI_Assistant_Tools::PREVIEW_TOOL !== ( $entry['name'] ?? '' ) || 'ok' !== ( $result['status'] ?? '' ) ) {
+			return $result;
+		}
+		$note = Digitalisimo_AI_Assistant_Tools::preview_note( $input, $result['data'] ?? null );
+		if ( '' !== $note ) {
+			$result['note'] = trim( ( is_string( $result['note'] ?? null ) ? $result['note'] . ' ' : '' ) . $note );
+		}
+		return $result;
 	}
 
 	/** El resultado de la lectura número `$nth` de su página en el turno: desde READS_NOTE_AT, con READS_NOTE. */
@@ -1171,6 +1205,164 @@ final class Digitalisimo_AI_Assistant {
 			return $system;
 		}
 		return trim( (string) $system . "\n\n" . self::SHORTER_NOTE );
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Afirmaciones no comprobadas.                                         */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Dice que un cambio quedó hecho: «quedó», «quedaron» o un verbo de cambio en primera persona («ya lo cambié»). Con
+	 * su acento: «quedo atento» o «cambie» no son eso.
+	 */
+	const CLAIM_STRONG = '/(?<![\p{L}])(?:quedó|quedaron|(?:cambi|actualic|publiqu|guard|agregu|quit|elimin|borr|apliqu|arregl|reemplac|program|envi|cre|dej)é|(?:añad|correg|mov|sub)í|puse)(?![\p{L}])/iu';
+	/** Lo da por hecho sin decir quién lo hizo: «listo», «ya está», «hecho» al empezar la frase. */
+	const CLAIM_WEAK   = '/(?<![\p{L}])(?:list[oa]s?|ya\s+est[aá]n?)(?![\p{L}])|^[¡\s]*hecho(?![\p{L}])/iu';
+	/** En una frase con esto no se afirma nada hecho: lo niega, lo condiciona o lo deja para después. */
+	const CLAIM_NOT    = '/(?<![\p{L}])(?:no|nada|ning[uú]n[oa]?|sin|tampoco|todav[ií]a|a[uú]n|nunca|cancel\p{L}*|si|cuando|para\s+que|falta\p{L}*|pendiente\p{L}*|podr[ií]a\p{L}*|puedo|puedes|te\s+dejo|d[eé]jame|voy\s+a|quedar[aá]\p{L}*|quedar[ií]a\p{L}*)(?![\p{L}])/iu';
+	/** Al modelo, en el reintento (sólo ahí, al final de las instrucciones, fuera de la caché). */
+	const CLAIM_NOTE   = 'Nota del sistema: tu respuesta anterior no se le mostró a la persona. En este turno ninguna herramienta hizo un cambio (no hubo ninguna escritura correcta), pero tu texto %1$s. Si el cambio falta, hazlo ahora con su herramienta; si no se pudo, dilo claro y di por qué; si sólo informabas de algo que leíste, escríbelo otra vez sin decir que hiciste un cambio y sólo con enlaces que te devolvió una herramienta. Tu respuesta anterior fue: «%2$s»';
+
+	/**
+	 * Lo que el turno en curso hizo de verdad, leído de la conversación guardada (desde el mensaje con que la persona lo
+	 * abrió; el «sí» que confirma una tarjeta es parte del mismo turno): `wrote`, alguna escritura salió (un borrador, un
+	 * cambio confirmado, a medias o de resultado desconocido, algo que recordar, archivos que ella subió); `tried`,
+	 * alguna se intentó y no salió (falló, se negó, se retuvo o se canceló); `calls`, cuántas herramientas corrieron;
+	 * `asked`, cuántas palabras tenía ese mensaje de la persona.
+	 */
+	public static function write_facts( array $conv ) {
+		$facts = array( 'wrote' => false, 'tried' => false, 'calls' => 0, 'asked' => 0 );
+		for ( $i = count( $conv['messages'] ?? array() ) - 1; $i >= 0; $i-- ) {
+			$m    = $conv['messages'][ $i ];
+			$role = (string) ( $m['role'] ?? '' );
+			if ( 'user' === $role ) {
+				if ( ! empty( $m['confirms'] ) ) {
+					continue;
+				}
+				$facts['wrote'] = $facts['wrote'] || ! empty( $m['files'] );
+				$facts['asked'] = count( (array) preg_split( '/\s+/u', trim( (string) ( $m['text'] ?? '' ) ), -1, PREG_SPLIT_NO_EMPTY ) );
+				break;
+			}
+			if ( 'tool' !== $role ) {
+				continue;
+			}
+			++$facts['calls'];
+			$kind   = (string) ( $m['kind'] ?? '' );
+			$status = (string) ( $m['status'] ?? '' );
+			if ( 'read' === $kind ) {
+				continue;
+			}
+			if ( in_array( $status, array( 'ok', 'partial', 'unknown' ), true ) ) {
+				$facts['wrote'] = true;
+			} else {
+				$facts['tried'] = true;
+			}
+		}
+		return $facts;
+	}
+
+	/**
+	 * ¿La respuesta final afirma algo que este turno no hizo? '' si no, o qué (para la nota del reintento). Sólo cuando
+	 * en el turno no salió ninguna escritura:
+	 * - dice que un cambio quedó hecho (done_claim());
+	 * - da un enlace de este sitio que ninguna herramienta devolvió ni la persona escribió (unknown_link()).
+	 * Filtro `digitalisimo_ai_assistant_check_claims` (false: sin esta guardia).
+	 */
+	public static function unproven( array $conv, $text ) {
+		if ( ! apply_filters( 'digitalisimo_ai_assistant_check_claims', true ) ) {
+			return '';
+		}
+		$facts = self::write_facts( $conv );
+		if ( $facts['wrote'] ) {
+			return '';
+		}
+		$why   = array();
+		// «Listo» o «ya está» sólo cuentan si algo se intentó y no salió, o si la persona pidió algo (tres palabras o más;
+		// «gracias» u «ok» no) y no corrió ninguna herramienta. Con lecturas que salieron bien suelen informar («ya está
+		// publicada»), y ahí no cuentan.
+		$claim = self::done_claim( $text, $facts['tried'] || ( ! $facts['calls'] && $facts['asked'] >= 3 ) );
+		if ( '' !== $claim ) {
+			$why[] = 'dice que algo ya quedó hecho («' . $claim . '»)';
+		}
+		$link = self::unknown_link( $conv, $text );
+		if ( '' !== $link ) {
+			$why[] = 'da un enlace que ninguna herramienta te devolvió (' . $link . ')';
+		}
+		return implode( ' y ', $why );
+	}
+
+	/**
+	 * La frase del texto que da un cambio por hecho, o ''. No cuentan las preguntas ni las frases que lo niegan, lo
+	 * condicionan o lo dejan para después («no quedó», «cuando esté listo», «si quieres lo dejo listo»).
+	 *
+	 * @param bool $weak También «listo», «ya está» y «hecho» (sin decir quién lo hizo).
+	 */
+	public static function done_claim( $text, $weak = true ) {
+		// Sin los destinos de los enlaces ni lo citado: «quedó» dentro de un título no es una afirmación suya.
+		$text = (string) preg_replace( array( '~\]\([^)\s]*\)~u', '~https?://\S+~u', '~«[^»\n]{0,300}»|“[^”\n]{0,300}”~u' ), array( ']', ' ', ' ' ), (string) $text );
+		foreach ( (array) preg_split( '/(?<=[.!?…:;])\s+|\n+/u', $text ) as $sentence ) {
+			$sentence = trim( (string) preg_replace( '/^[\s*_\-•>#]+|[\s*_]+$/u', '', (string) $sentence ) );
+			if ( '' === $sentence || false !== strpos( $sentence, '?' ) || false !== strpos( $sentence, '¿' ) || preg_match( self::CLAIM_NOT, $sentence ) ) {
+				continue;
+			}
+			if ( preg_match( self::CLAIM_STRONG, $sentence ) || ( $weak && preg_match( self::CLAIM_WEAK, $sentence ) ) ) {
+				return Digitalisimo_AI_Assistant_Tools::clip( $sentence, 120 );
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * El primer enlace a este sitio que el texto da y que no salió de ninguna parte de la conversación (el resultado de
+	 * una herramienta, un mensaje de la persona o una respuesta anterior), o ''. Se compara la dirección entera y su ruta
+	 * (las listas dan el enlace sin el dominio); la portada y las direcciones del escritorio no cuentan, ni lo que el
+	 * Asistente ya sabe del sitio (su aprendizaje). Los enlaces a otros sitios no se revisan: no son algo que el
+	 * Asistente diga haber creado.
+	 */
+	public static function unknown_link( array $conv, $text ) {
+		if ( ! preg_match_all( '~https?://[^\s<>"\'«»)\]]+~iu', (string) $text, $found ) ) {
+			return '';
+		}
+		$home  = rtrim( (string) home_url( '/' ), '/' );
+		$host  = strtolower( (string) wp_parse_url( $home, PHP_URL_HOST ) );
+		$known = null;
+		foreach ( array_unique( $found[0] ) as $url ) {
+			$url = rtrim( html_entity_decode( $url, ENT_QUOTES, 'UTF-8' ), '.,;:!?*_' );
+			if ( '' === $host || strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ) !== $host ) {
+				continue;
+			}
+			$url  = (string) preg_replace( '/#.*$/', '', $url );
+			$path = (string) preg_replace( '~^https?://[^/?#]+~i', '', $url );
+			// La portada y el escritorio (direcciones que el Asistente conoce por cómo es WordPress, no algo que «creó»).
+			if ( '' === rtrim( $path, '/' ) || preg_match( '~^/(?:wp-admin(?:/|$)|wp-login\.php)~i', $path ) ) {
+				continue;
+			}
+			if ( null === $known ) {
+				// Todo lo que se dijo o se leyó en la conversación, los archivos que subió la persona y lo que ya sabe del sitio.
+				$known = self::system_prompt();
+				foreach ( $conv['messages'] ?? array() as $m ) {
+					$known .= "\n" . (string) ( $m['content'] ?? '' ) . "\n" . (string) ( $m['text'] ?? '' ) . ( empty( $m['files'] ) ? '' : "\n" . (string) wp_json_encode( $m['files'], JSON_UNESCAPED_SLASHES ) );
+				}
+				$known = str_replace( '\\/', '/', html_entity_decode( $known, ENT_QUOTES, 'UTF-8' ) );
+			}
+			$bare = rtrim( $url, '/' );
+			$tail = rtrim( $path, '/' );
+			if ( false !== strpos( $known, $bare ) || ( strlen( $tail ) > 3 && false !== strpos( $known, '"' . $tail ) ) ) {
+				continue;
+			}
+			return Digitalisimo_AI_Assistant_Tools::clip( $url, 200 );
+		}
+		return '';
+	}
+
+	/** Las instrucciones del reintento: las mismas, con CLAIM_NOTE al final de la parte variable (fuera de la caché). */
+	public static function claim_system( $system, $why, $said ) {
+		$note = sprintf( self::CLAIM_NOTE, (string) $why, Digitalisimo_AI_Assistant_Tools::clip( trim( (string) preg_replace( '/\s+/u', ' ', (string) $said ) ), 600 ) );
+		if ( is_array( $system ) ) {
+			$system['variable'] = trim( (string) ( $system['variable'] ?? '' ) . "\n" . $note );
+			return $system;
+		}
+		return trim( (string) $system . "\n\n" . $note );
 	}
 
 	/**
@@ -1213,7 +1405,12 @@ final class Digitalisimo_AI_Assistant {
 	 */
 	private static function handle_calls( array &$conv, array $calls, array $catalog, callable $emit, $shortcut = false, &$read = false ) {
 		$pending = array();
+		$docs    = array(); // Los documentos que ya tienen un cambio esperando en este paso (Tools::doc_key()).
 		$step    = self::step_changes( $calls, $catalog );
+		// «Muéstrame», «¿cómo se vería?»: se decide una vez por paso (held()): la primera vez del turno los cambios en vivo
+		// no se proponen; si el modelo insiste en otro paso, salen con el aviso en la tarjeta.
+		$see     = ! $shortcut && self::asked_to_see( $conv );
+		$insists = $see && self::turn_facts( $conv )['show_held'];
 		// Todas las llamadas del turno antes de la primera: una tarjeta puede decir lo que otra del mismo turno cambia
 		// (p. ej. el rediseño con los colores nuevos que se pidieron a la vez).
 		do_action( 'digitalisimo_ai_assistant_turn_calls', $calls );
@@ -1255,7 +1452,9 @@ final class Digitalisimo_AI_Assistant {
 			// motivo real en llano (capacidad, ajuste apagado y dónde, o error), nunca «sin permiso» para todo.
 			$allowed = Digitalisimo_AI_Assistant_Tools::permission( $entry, $call['input'], $kind );
 			if ( true !== $allowed ) {
-				self::tool_result( $conv, $call, Digitalisimo_AI_Assistant_Tools::denial( $allowed ), $kind, $emit, $entry['label'] );
+				// «Ya estaba así» no es una falla ni un cambio: se dice como una consulta, «sin cambios».
+				$same = Digitalisimo_AI_Assistant_Tools::already_so( $allowed );
+				self::tool_result( $conv, $call, null !== $same ? $same : Digitalisimo_AI_Assistant_Tools::denial( $allowed ), null !== $same ? 'read' : $kind, $emit, $entry['label'] );
 				continue;
 			}
 			// Una ability que sólo deja hacerlo desde el Asistente (su interruptor es para el MCP externo) pasa SIEMPRE
@@ -1271,7 +1470,7 @@ final class Digitalisimo_AI_Assistant {
 			if ( '' !== $draft && $read && current_user_can( 'unfiltered_html' ) && Digitalisimo_AI_Assistant_Tools::needs_review( $call['input'] ) ) {
 				$draft = '';
 			}
-			$held = 'read' === $kind || $shortcut ? '' : self::held( $conv, $entry, $own, $call['input'] );
+			$held = 'read' === $kind || $shortcut ? '' : self::held( $conv, $entry, $own, $call['input'], $see && ! $insists );
 			if ( '' !== $held ) {
 				self::tool_result( $conv, $call, array( 'status' => 'skipped', 'error' => $held ), '' !== $draft ? 'draft' : $kind, $emit, $entry['label'] );
 				continue;
@@ -1326,15 +1525,35 @@ final class Digitalisimo_AI_Assistant {
 				$stamp = self::read_stamp( $call );
 				// Lo que se repite en pocos minutos y no cambia solo sale de la caché del sitio (nunca precios ni existencias).
 				$result = class_exists( 'Digitalisimo_AI_Assistant_Cache' ) ? Digitalisimo_AI_Assistant_Cache::run( $entry, $call['input'] ) : Digitalisimo_AI_Assistant_Tools::run( $entry, $call['input'] );
+				$result = self::preview_span( $entry, $call['input'], $result );
 				$result = self::reads_note( $result, $nth, $catalog );
 				self::tool_result( $conv, $call, $result, $kind, $emit, $entry['label'], null, $stamp );
 				$read = true;
+				continue;
+			}
+			// Lo que ya se sabe que la herramienta rechazaría (un elemento que no existe, un componente con piezas que no
+			// admite) se dice ahora, sin tarjeta: la persona no confirma algo que después no se hace.
+			$stop = Digitalisimo_AI_Assistant_Tools::precheck( $entry, $call['input'] );
+			if ( null !== $stop ) {
+				self::tool_result( $conv, $call, self::maybe_applied( $entry, $stop ), $kind, $emit, $entry['label'] );
 				continue;
 			}
 			if ( '' === Digitalisimo_AI_Assistant_Tools::card( $call['input'] )[0] ) {
 				// Lo que no se puede mostrar no se puede confirmar.
 				self::tool_result( $conv, $call, array( 'status' => 'error', 'error' => 'La entrada de esta acción no se puede mostrar para confirmarla; no se propone.' ), $kind, $emit, $entry['label'] );
 				continue;
+			}
+			// Otro cambio al mismo documento ya espera su tarjeta en este paso: éste se retiene hasta que aquél se resuelva
+			// (conversación real: dos tarjetas de la misma página; al confirmar la primera, la segunda ya no coincidía con
+			// el documento). El modelo lo vuelve a proponer después, con el documento como quedó.
+			$doc_key = $shortcut ? '' : Digitalisimo_AI_Assistant_Tools::doc_key( $call['input'] );
+			if ( '' !== $doc_key && isset( $docs[ $doc_key ] ) ) {
+				self::tool_result( $conv, $call, array( 'status' => 'skipped', 'error' => self::SAME_DOC_NOTE ), $kind, $emit, $entry['label'] );
+				continue;
+			}
+			// Pidió VER cómo quedaría y el modelo insiste en el cambio en vivo: sale, pero la tarjeta lo dice (held()).
+			if ( $insists && empty( $look['warn'] ) ) {
+				$look['warn'] = self::SHOW_WARNING;
 			}
 			$action = array( 'id' => 'act' . strtolower( wp_generate_password( 16, false, false ) ), 'call' => $call, 'kind' => $kind, 'label' => $entry['label'], 'created' => time(), 'simulation' => null, 'shortcut' => (bool) $shortcut, 'after_read' => (bool) $read, 'doc' => Digitalisimo_AI_Assistant_Tools::doc_hash( $call['input'] ) );
 			if ( 'edited' === $redo ) {
@@ -1357,6 +1576,9 @@ final class Digitalisimo_AI_Assistant {
 				$action['card'] = self::with_look( $action['card'], $look );
 			}
 			$pending[] = array( $action, $entry );
+			if ( '' !== $doc_key ) {
+				$docs[ $doc_key ] = true;
+			}
 		}
 		$conv['pending'] = array_map(
 			function ( $pair ) {
@@ -1364,12 +1586,20 @@ final class Digitalisimo_AI_Assistant {
 			},
 			$pending
 		);
+		$said = null;
 		if ( $pending ) {
 			// El turno se detiene en la tarjeta: el texto que la acompaña es la respuesta, no trabajo que se pliega
 			// (corrida real del caso plomerito 4: el informe de Skydropx quedó escondido detrás de su tarjeta).
 			for ( $i = count( $conv['messages'] ) - 1; $i >= 0; $i-- ) {
 				if ( 'assistant' === ( $conv['messages'][ $i ]['role'] ?? '' ) && ! empty( $conv['messages'][ $i ]['calls'] ) ) {
 					$conv['messages'][ $i ]['card'] = true;
+					// Una tarjeta sin una palabra del modelo (conversación real: la persona recibió la tarjeta sola y no supo
+					// de qué era): el servidor dice en llano qué se va a cambiar, con la frase de la propia tarjeta.
+					if ( ! $shortcut && '' === trim( (string) ( $conv['messages'][ $i ]['text'] ?? '' ) ) ) {
+						$conv['messages'][ $i ]['text'] = self::card_line( $conv['pending'] );
+						$conv['messages'][ $i ]['auto'] = true;
+						$said                           = $conv['messages'][ $i ];
+					}
 					break;
 				}
 				if ( 'user' === ( $conv['messages'][ $i ]['role'] ?? '' ) ) {
@@ -1379,10 +1609,68 @@ final class Digitalisimo_AI_Assistant {
 		}
 		// Guardar antes de avisar: lo que ve la persona es lo que quedó guardado.
 		Digitalisimo_AI_Assistant_History::save( $conv );
+		if ( $said && '' !== trim( (string) $said['text'] ) ) {
+			$emit( array( 'type' => 'message', 'message' => Digitalisimo_AI_Assistant_History::display( $said ) ) );
+		}
 		foreach ( $pending as $pair ) {
 			$emit( array( 'type' => 'confirm', 'action' => self::action_view( $pair[0], $pair[1] ) ) );
 		}
 		return (bool) $pending;
+	}
+
+	/** Al modelo, cuando en el mismo paso ya hay otro cambio al mismo documento esperando confirmación. */
+	const SAME_DOC_NOTE = 'No se propuso todavía: en este mismo paso ya hay otro cambio a este mismo documento esperando la confirmación de la persona, y al aplicarse el documento cambia. No es una falla y no se hizo nada. Cuando ella lo resuelva (lo confirme o lo rechace), vuelve a proponer éste con el documento como haya quedado; mientras tanto no digas que ya quedó. Para varios cambios al mismo documento, mándalos juntos en una sola llamada.';
+	/** Lo que pide la persona cuando quiere VER algo, no cambiarlo («muéstrame», «cómo se vería», «vista previa»…). */
+	const SHOW_ASK = '/(?<![\p{L}])(?:mu[eé]str[ae](?:me|nos|melo|mela|noslo)|ens[eé][ñn][ae](?:me|nos|melo|mela)|c[oó]mo\s+(?:se\s+|me\s+)?(?:ver[ií]an?|quedar[ií]an?|lucir[ií]an?)|(?:quiero|quisiera|d[eé]jame|puedo|podr[ií]a)\s+ver(?:lo|la)?\s+(?:c[oó]mo|antes)|vista\s+previa|un\s+ejemplo\s+de\s+c[oó]mo)(?![\p{L}])/iu';
+	/** …salvo que en el mismo mensaje también pida aplicarlo. */
+	const SHOW_AND_DO = '/(?<![\p{L}])(?:apl[ií]c[ae]l[oa]s?|c[aá]mbi[ae]l[oa]s?|h[aá]z?l[oa]|h[aá]g[ae]l[oa]|publ[ií]c[ae]l[oa]s?|gu[aá]rd[ae]l[oa]s?|d[eé]j[ae]l[oa]s?\s+as[ií]|ponl[oa]s?)(?![\p{L}])/iu';
+	/** Al modelo, la primera vez que en un turno de «muéstrame» propone un cambio en vivo. */
+	const SHOW_NOTE = 'No se propuso: la persona pidió VER cómo quedaría, no cambiar su sitio. Enséñaselo sin tocar lo publicado: prepáralo en un borrador (o en una copia en borrador de esa página) y dale el enlace para verlo. Si no hay forma de enseñarlo sin cambiar lo publicado, díselo en una frase llana, con lo que cambiaría, y pregúntale si lo aplicas; no propongas el cambio otra vez hasta que conteste.';
+	/** En la tarjeta, si el modelo insiste en el mismo turno: que la persona sepa que no es una vista previa. */
+	const SHOW_WARNING = 'Pediste ver cómo quedaría: esto no es una vista previa, cambia tu sitio en vivo. Si sólo querías verlo, pulsa «No».';
+
+	/**
+	 * ¿El mensaje con que la persona abrió este turno pide VER algo («muéstrame», «cómo se vería», «vista previa»…) sin
+	 * pedir a la vez que se aplique? Sólo mira ese mensaje (el «sí» que confirma una tarjeta no cuenta). Filtro
+	 * `digitalisimo_ai_assistant_hold_show` (false: sin esta guardia).
+	 */
+	public static function asked_to_see( array $conv ) {
+		for ( $i = count( $conv['messages'] ?? array() ) - 1; $i >= 0; $i-- ) {
+			$m = $conv['messages'][ $i ];
+			if ( 'user' !== ( $m['role'] ?? '' ) || ! empty( $m['confirms'] ) ) {
+				continue;
+			}
+			$text = (string) ( $m['text'] ?? '' );
+			return 1 === preg_match( self::SHOW_ASK, $text ) && 1 !== preg_match( self::SHOW_AND_DO, $text ) && (bool) apply_filters( 'digitalisimo_ai_assistant_hold_show', true, $text );
+		}
+		return false;
+	}
+
+	/**
+	 * La línea que el servidor escribe cuando el modelo dejó una tarjeta sin decir nada: qué se va a cambiar, con la
+	 * frase llana de cada tarjeta (la que arma Digitalisimo_AI_Assistant_Card), y que nada cambia hasta confirmar.
+	 *
+	 * @param array[] $actions Las acciones pendientes del paso.
+	 */
+	public static function card_line( array $actions ) {
+		$texts = array();
+		foreach ( $actions as $action ) {
+			$text = is_array( $action ) ? trim( (string) ( $action['card']['text'] ?? '' ) ) : '';
+			if ( '' !== $text ) {
+				$texts[] = $text;
+			}
+		}
+		if ( ! $texts ) {
+			return 'Todavía no cambié nada: te dejo el cambio en la tarjeta para que lo revises y me digas «Sí, hazlo» o «No».';
+		}
+		if ( 1 === count( $texts ) ) {
+			return 'Todavía no cambié nada. ' . $texts[0] . ' Revísalo en la tarjeta y dime «Sí, hazlo» o «No».';
+		}
+		$lines = array();
+		foreach ( $texts as $n => $text ) {
+			$lines[] = ( $n + 1 ) . '. ' . $text;
+		}
+		return 'Todavía no cambié nada. Te propongo ' . count( $texts ) . " cambios, cada uno con su tarjeta:\n" . implode( "\n", $lines ) . "\nConfirma o rechaza cada uno.";
 	}
 
 	/**
@@ -1410,7 +1698,7 @@ final class Digitalisimo_AI_Assistant {
 	 * continuar un turno pausado.
 	 */
 	public static function turn_facts( array $conv ) {
-		$facts = array( 'drafted' => false, 'unknown' => array(), 'kit_runs' => 0 );
+		$facts = array( 'drafted' => false, 'unknown' => array(), 'kit_runs' => 0, 'show_held' => false );
 		for ( $i = count( $conv['messages'] ) - 1; $i >= 0; $i-- ) {
 			$m    = $conv['messages'][ $i ];
 			$role = (string) ( $m['role'] ?? '' );
@@ -1420,7 +1708,10 @@ final class Digitalisimo_AI_Assistant {
 			if ( 'tool' !== $role ) {
 				continue;
 			}
-			if ( 'draft' === ( $m['kind'] ?? '' ) && 'ok' === ( $m['status'] ?? '' ) ) {
+			if ( 'skipped' === ( $m['status'] ?? '' ) && self::SHOW_NOTE === ( $m['detail'] ?? '' ) ) {
+				$facts['show_held'] = true;
+			}
+			if ( 'draft' === ( $m['kind'] ?? '' ) && in_array( (string) ( $m['status'] ?? '' ), array( 'ok', 'partial' ), true ) ) {
 				$facts['drafted'] = true;
 				if ( self::KIT_PAGE === ( $m['ability'] ?? '' ) ) {
 					++$facts['kit_runs'];
@@ -1446,8 +1737,9 @@ final class Digitalisimo_AI_Assistant {
 	 *
 	 * @param bool  $draft La llamada es un borrador (corre sin tarjeta).
 	 * @param array $input La entrada de la llamada.
+	 * @param bool  $show  La persona pidió VER algo y en este turno aún no se retuvo ningún cambio en vivo por eso.
 	 */
-	private static function held( array $conv, array $entry, $draft, $input = array() ) {
+	private static function held( array $conv, array $entry, $draft, $input = array(), $show = false ) {
 		$facts = self::turn_facts( $conv );
 		if ( $draft && self::KIT_PAGE === $entry['name'] && $facts['kit_runs'] >= 2 ) {
 			// Caso plomerito 3: crear y, como mucho, UNA corrección por turno; nunca un ciclo de rehacer el mismo borrador.
@@ -1462,6 +1754,11 @@ final class Digitalisimo_AI_Assistant {
 		$on_own = is_array( $input ) && is_numeric( $input['post_id'] ?? null ) && in_array( (int) $input['post_id'], array_map( 'intval', (array) ( $conv['drafts'] ?? array() ) ), true ) && ! self::changes_state( $entry['name'], $input );
 		if ( ! $draft && ! $on_own && $facts['drafted'] && (bool) apply_filters( 'digitalisimo_ai_assistant_hold_after_draft', true, $entry['name'], is_array( $input ) ? $input : array() ) ) {
 			return 'No se propuso: en este turno la persona pidió el borrador, no este cambio. Si es importante, díselo una sola vez en una frase llana y pregúntale si lo quiere (p. ej. «¿Quieres que ponga el precio de oferta en la tienda?»); no vuelvas a llamar a la herramienta hasta que te lo pida.';
+		}
+		// «Muéstrame», «¿cómo se vería?»: pidió verlo, no cambiarlo. La primera vez del turno el cambio en vivo no se
+		// propone (el modelo lo enseña en un borrador o explica y pregunta); si insiste, sale con el aviso en la tarjeta.
+		if ( $show && ! $draft && ! $on_own && Digitalisimo_AI_Assistant_Tools::PREVIEW_TOOL !== $entry['name'] ) {
+			return self::SHOW_NOTE;
 		}
 		return '';
 	}
@@ -1779,7 +2076,8 @@ final class Digitalisimo_AI_Assistant {
 				'kind'    => (string) $kind,
 				'status'  => (string) $result['status'],
 				'summary' => Digitalisimo_AI_Assistant_Tools::summary( $call['input'] ?? array(), 200, (string) ( $call['ability'] ?? '' ) ),
-				'detail'  => isset( $result['error'] ) ? (string) $result['error'] : Digitalisimo_AI_Assistant_Tools::preview( $result['data'] ?? null, 1500 ),
+				// Lo que la persona lee al abrir el paso: el motivo si no salió, «a medias» con su cuenta, o el resultado.
+				'detail'  => isset( $result['error'] ) ? (string) $result['error'] : ( isset( $result['detail'] ) && is_string( $result['detail'] ) ? $result['detail'] : Digitalisimo_AI_Assistant_Tools::preview( $result['data'] ?? null, 1500 ) ),
 				'content' => $data,
 			) + $extra
 		);
@@ -1791,11 +2089,11 @@ final class Digitalisimo_AI_Assistant {
 			$conv['messages'][] = $message;
 		}
 		// Lo que el propio Asistente escribe (un borrador, un cambio confirmado) deja vieja la caché de lecturas del sitio.
-		if ( ! in_array( $kind, array( 'read', 'memory', 'unknown' ), true ) && in_array( (string) $result['status'], array( 'ok', 'unknown', 'error' ), true ) && class_exists( 'Digitalisimo_AI_Assistant_Cache' ) ) {
+		if ( ! in_array( $kind, array( 'read', 'memory', 'unknown' ), true ) && in_array( (string) $result['status'], array( 'ok', 'partial', 'unknown', 'error' ), true ) && class_exists( 'Digitalisimo_AI_Assistant_Cache' ) ) {
 			Digitalisimo_AI_Assistant_Cache::bump();
 		}
 		// Y las sugerencias de la bienvenida (una foto, una página o un producto nuevos pueden cambiar cuáles aplican).
-		if ( ! in_array( $kind, array( 'read', 'memory', 'unknown' ), true ) && in_array( (string) $result['status'], array( 'ok', 'unknown', 'error' ), true ) ) {
+		if ( ! in_array( $kind, array( 'read', 'memory', 'unknown' ), true ) && in_array( (string) $result['status'], array( 'ok', 'partial', 'unknown', 'error' ), true ) ) {
 			Digitalisimo_AI_Assistant_Suggestions::flush();
 		}
 		// Guardado y en la bitácora antes de avisar al navegador: si la conexión se corta al avisar, nada se pierde.
@@ -1885,6 +2183,10 @@ final class Digitalisimo_AI_Assistant {
 	public static function system_parts() {
 		$user  = wp_get_current_user();
 		$json  = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
+		// Las instrucciones valen para cualquier sitio: lo que es de una herramienta que no todos tienen (las tres líneas de
+		// Skydropx, unos 430 tokens) va sólo donde esa herramienta existe. Es igual en todas las peticiones de un sitio, así
+		// que la caché de la parte fija no cambia.
+		$sky   = ! function_exists( 'wp_has_ability' ) || wp_has_ability( 'digitalisimo-woo/skydropx' );
 		$lines = array(
 			'Eres el Asistente IA de DIGITALÍSIMO dentro del escritorio de WordPress del sitio ' . wp_json_encode( (string) get_bloginfo( 'name' ), $json ) . ' (' . home_url( '/' ) . ').',
 			'Hablas con el dueño o encargado del sitio (su nombre va al final), que no es técnico. Responde en español latinoamericano, claro, amable y corto.',
@@ -1907,7 +2209,7 @@ final class Digitalisimo_AI_Assistant {
 			'- Tras crear, revisa lo que devolvió la herramienta: check y look dicen qué colores y tipografías lleva de verdad la página y si son los del sitio, si tiene la cabecera y el pie, cuántos productos, a dónde lleva el botón y si quedó algún texto de cursos (para una página ya creada, read-page-text trae su texto y su look). Si algo quedó mal, corrígelo tú en ese mismo turno, antes de contestar: rehaz tu borrador (create-page con su post_id y la entrada corregida). Nada de marcadores [entre corchetes], textos o fotos de muestra ni enlaces a páginas que no existen: si no hay un dato real, ese bloque se quita.',
 			'- Como mucho una corrección por turno: si después de corregirla aún falta algo, entrégala y dilo en una frase.',
 			'- Un borrador que tú creaste lo corriges tú. Nunca digas «hay que corregirlo en el editor» ni «desde aquí no puedo» sobre tu propio borrador: rehazlo con lo que pidió la persona.',
-			'- Afirma sólo lo que comprobaste. Di que la página usa los colores del sitio sólo si look.matches_site es verdadero; si te piden «usa los colores de mi kit», rehaz el borrador y confírmalo con look. Si no lo comprobaste, no lo digas.',
+			'- Afirma sólo lo que comprobaste. Di que la página usa los colores del sitio sólo si look.matches_site es verdadero; si te piden «usa los colores de mi kit», rehaz el borrador y confírmalo con look. Si no lo comprobaste, no lo digas. No digas «listo», «quedó» ni «ya está» de un cambio que ninguna herramienta hizo en este turno, ni des un enlace que no te devolvió una herramienta.',
 			'- Al terminar contesta corto: una línea con lo que hiciste, los enlaces para verlo y editarlo y, si queda algo, una frase con lo que falta y cómo lo dejas tú (nunca «te conviene que tú…»). Nada más.',
 			'- Si la persona subió archivos (el bloque «Archivos que la persona subió…» de su mensaje), ya están en la biblioteca de medios del sitio, comprimidos: úsalos con su id y su url cuando pida ponerlos en una página, una landing o un producto (por ejemplo, como imagen de un bloque de tu borrador). En tu borrador se ponen directo; en algo publicado o en un producto, con su confirmación, como siempre. Si sólo los subió sin decir para qué, di en una línea que ya están en su biblioteca y pregunta qué quiere hacer con ellos. No los subas otra vez ni pidas el archivo.',
 			'',
@@ -1930,14 +2232,16 @@ final class Digitalisimo_AI_Assistant {
 			'',
 			'Revisar que algo funcione (Skydropx, el carrito, los pagos, los envíos, la tienda):',
 			'- Revisar no pide permiso ni confirmación: las consultas corren solas. Revisa tú con las herramientas que sólo leen y contesta en llano: qué revisaste, qué está bien, qué falla y cómo lo arreglas, ofreciéndolo. Revisar no crea nada: nunca hagas páginas ni borradores de prueba para comprobar algo.',
-			'- Skydropx: digitalisimo-woo/skydropx con action status (si está conectado y cotizando), audit_products (productos a los que les falta peso o medidas: sin eso Skydropx no puede cotizar su envío) y quote (una cotización de prueba de un producto con el código postal de la tienda). El carrito: las formas de pago activas y las zonas de envío (digitalisimo-woo/store-settings, action list) y que existan las páginas de carrito y de pago.',
-			'- Guías de Skydropx: lee digitalisimo-woo/skydropx.',
+			! $sky ? null : '- Skydropx: digitalisimo-woo/skydropx con action status (si está conectado y cotizando), audit_products (productos a los que les falta peso o medidas: sin eso Skydropx no puede cotizar su envío) y quote (una cotización de prueba de un producto con el código postal de la tienda). El carrito: las formas de pago activas y las zonas de envío (digitalisimo-woo/store-settings, action list) y que existan las páginas de carrito y de pago.',
+			! $sky ? null : '- Guías de Skydropx: lee digitalisimo-woo/skydropx.',
+			'- «Error 500», «error crítico» o pantalla en blanco: consulta los errores del sitio (digitalisimo-tools/php-errors) en CADA reclamo, no una vez por conversación; si no cuadran con lo que cuenta, pide la dirección y la hora. No afirmes la causa sin un error que la muestre, ni recomiendes subir la memoria o escribir al hosting como primera respuesta. Un texto para soporte va en llano, sin nombres de proveedores ni el error en inglés; el dato técnico, aparte.',
 			'- Cuando, además de contestar, dejas un cambio listo con su tarjeta, escribe la respuesta completa (qué revisaste, qué está bien y qué falla) en ESE mismo mensaje, junto con la llamada: el turno se detiene en la tarjeta y lo que no escribas ahí la persona no lo verá.',
-			'- Ejemplo: «Revisé Skydropx y tu carrito. Skydropx cotiza bien y tu carrito acepta transferencia y tarjeta. Lo que falla: 3 productos no tienen peso, así que no se puede cotizar su envío. ¿Les pongo el peso…?». Peso o medidas: digitalisimo-woo/products, action update, data weight y dimensions (uno por producto; se puede deshacer), no update_products de Skydropx. Si salen en el nombre, la descripción o las características, propónlos con su tarjeta; si no, pregúntalos en una sola pregunta.',
+			! $sky ? null : '- Ejemplo: «Revisé Skydropx y tu carrito. Skydropx cotiza bien y tu carrito acepta transferencia y tarjeta. Lo que falla: 3 productos no tienen peso, así que no se puede cotizar su envío. ¿Les pongo el peso…?». Peso o medidas: digitalisimo-woo/products, action update, data weight y dimensions (uno por producto; se puede deshacer), no update_products de Skydropx. Si salen en el nombre, la descripción o las características, propónlos con su tarjeta; si no, pregúntalos en una sola pregunta.',
 			'',
 			'Sólo lo que se pidió:',
 			'- Haz únicamente lo que la persona pidió. No propongas ni hagas por tu cuenta otros cambios: precios o datos de productos, borrar o publicar borradores, ajustes, zona horaria, SEO, menús.',
 			'- Lo que pidió en concreto (cuántos, orden, texto, color) va tal cual; si otra opción te parece mejor, proponla sin aplicarla.',
+			'- «Muéstrame» o «¿cómo se vería?» es ver, no cambiar: enséñalo sin tocar lo publicado (en un borrador o una copia, con su enlace). Si sólo se ve cambiando lo publicado, dilo y pregunta antes. Nunca dejes una tarjeta sin decir en tu texto qué cambia.',
 			'- Lo que es parte de lo que te pidieron sí lo haces (si te piden «optimiza mi sitio para Google», ocultar de Google una página de prueba o cambiar un texto de muestra de la portada es parte de eso: déjalo listo con su tarjeta, sin preguntar antes).',
 			'- Si notas algo importante FUERA de lo pedido (por ejemplo, que la landing anuncia $7,500 y la tienda cobra $10,000), dilo una sola vez en lenguaje llano y ofrécelo como pregunta: «¿Quieres que ponga el precio de oferta en la tienda?». No llames a la herramienta hasta que la persona lo pida.',
 			'- Si un cambio quedó con resultado desconocido, nunca lo repitas: primero consulta el estado real. Si ya se aplicó, dilo; si no, avisa en una frase y espera.',
@@ -1947,6 +2251,7 @@ final class Digitalisimo_AI_Assistant {
 			'- Dilo con palabras de todos los días: «ocultar de Google» (no «noindex»), «la descripción que sale en Google» (no «meta descripción»), «la dirección de la página» (no «slug» ni «canonical»), «Skydropx» (no «el plugin»), «la información que le das a Google» (no «schema»), aunque ella use la técnica. Puedes decir qué revisaste y cuántas cosas («Revisé tus 11 páginas»).',
 			'- Los enlaces van con texto, así: [Ver la landing](URL) y [Editarla](URL), con las URL que devolvió la herramienta (preview_url para verla, edit_url para editarla). Nunca pegues una URL suelta.',
 			'- Respuestas de 2 a 6 líneas, sin listas largas ni encabezados.',
+			'- No repitas en cada mensaje la lista de pendientes ni ofrezcas «si quieres sigo» cuando ya te lo pidieron: sigue.',
 			'- Si te preguntan en qué ayudas, contesta en 4 o 5 líneas cortas con cosas que el dueño entiende (páginas y landings de venta, cómo te encuentran en Google, ventas y pedidos, productos y precios, textos, autor, categorías y etiquetas de tus entradas) y un ejemplo de pedido.',
 			'- Fechas y horas: usa la hora que la persona quiso decir, la de la tienda; no expliques zonas horarias.',
 			'',
@@ -1957,6 +2262,12 @@ final class Digitalisimo_AI_Assistant {
 			'4. No puedes hacer nada que esta persona no pueda hacer en WordPress; si una herramienta se niega, díselo en palabras simples y con la causa real que trae su resultado (motivo): «permiso», su usuario no tiene ese permiso; «ajuste», qué ajuste está apagado y dónde se cambia, con las palabras del error, sin decir que es un problema de permisos de su usuario; «desconocido», que la herramienta no lo dejó sin decir por qué; sin motivo, que falló y si se aplicó algo. Nunca digas que alguien más tiene que darle permiso si el resultado no lo dice.',
 			'5. Nunca pidas ni muestres contraseñas, claves ni otros secretos.',
 			'6. Nunca inventes testimonios, reseñas, nombres o fotos de clientes, cifras de ventas ni resultados: si el sitio no los tiene, ese bloque se quita.',
+		);
+		$lines    = array_filter(
+			$lines,
+			function ( $line ) {
+				return null !== $line;
+			}
 		);
 		$extra    = trim( (string) apply_filters( 'digitalisimo_ai_assistant_context', '' ) );
 		$learning = class_exists( 'Digitalisimo_AI_Assistant_Learning' ) ? Digitalisimo_AI_Assistant_Learning::prompt_block() : '';
