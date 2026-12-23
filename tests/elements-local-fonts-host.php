@@ -17,8 +17,9 @@
  *   F2  las visitas siguientes no leen el disco ni escriben nada;
  *   F3  otro cambio de dominio (con el reemplazo de direcciones de la migración aplicado a TODAS las opciones) se
  *       detecta: las hojas que quedaban con dirección absoluta pasan a relativas, las relativas no se vuelven a tocar;
- *   F4  si los archivos de la fuente no están en la carpeta (o falta la hoja), la familia se quita de la opción para que
- *       el núcleo la descargue otra vez; una hoja que falta pero cuya dirección es la de hoy no es este caso;
+ *   F4  si los archivos de la fuente no están en la carpeta, la familia se quita de la opción de este sitio para que el
+ *       núcleo la descargue otra vez, y el archivo de la hoja NO se borra (puede ser de otro sitio); una hoja que no
+ *       está en la carpeta de hoy no se toca: ni sale de la opción ni cambia su dirección, que ya funcionaba;
  *   F5  lo que no es una fuente local de otro sitio no se toca (`data:`, otro servidor, relativas, otra carpeta);
  *   F6  `http` deja de pedirse cuando el sitio ya es `https`; de `https` a `http` nunca, y la huella no va y viene;
  *   F7  un sitio sin fuentes locales no escribe nada ni calcula la carpeta de subidas;
@@ -31,7 +32,14 @@
  *       host encola la hoja con su dirección y no se purga ni se escribe en cada visita; y con un host distinto en cada
  *       petición, a lo sumo una pasada al día;
  *   F13 una familia que el núcleo anota a mitad de la pasada no se pierde;
- *   F14 desde WP-CLI no se repasa.
+ *   F14 desde WP-CLI no se repasa;
+ *   F15 una hoja con direcciones absolutas que REAPARECE después de la pasada (ida y vuelta staging → producción, un
+ *       rsync, una restauración) se corrige: como mucho una vez al día se miran las fechas de las hojas (sin leerlas)
+ *       y, si alguna cambió después de la última pasada, se repasa; si ninguna cambió no se lee nada, y ese mismo día
+ *       no se vuelve a mirar; también vale la fecha del inodo (un rsync conserva la del contenido);
+ *   F16 la hoja se escribe con un temporal y `rename()`: si la carpeta no deja crear el temporal, la hoja no se escribe
+ *       encima (queda byte a byte como estaba) y se reintenta al día siguiente; no quedan temporales;
+ *   F17 las `url()` dentro de un comentario CSS no se tocan ni cuentan como archivo que falta.
  *
  * Sin WordPress: opciones en memoria (con su filtro de lectura) y una carpeta de subidas temporal. Uso: php-wasm-cli
  * tests/elements-local-fonts-host.php. php-wasm sale con 0 aunque haya un error fatal: se juzga por la línea final.
@@ -78,7 +86,7 @@ namespace {
 	const CHECKED  = 'digitalisimo_elements_local_fonts_checked';
 	const OLD_BASE = 'https://viejo.example/wp-content/uploads';
 	const NEW_BASE = 'https://nuevo.example/wp-content/uploads';
-	const MARK     = '/^[0-9a-f]{32}:[sh](,[0-9a-f]{32}:[sh])*\|0\|\d+$/';
+	const MARK     = '/^[0-9a-f]{32}:[sh](,[0-9a-f]{32}:[sh])*\|0\|\d+\|\d+$/';
 
 	// F10 (primero: el filtro de lectura de la opción hace falta en todo lo demás).
 	Digitalisimo_Elements_Local_Fonts::init();
@@ -128,7 +136,18 @@ namespace {
 	$fonts  = static function ( array $files ) use ( $dir ) { foreach ( $files as $file ) { file_put_contents( $dir . '/fonts/' . $file, 'wOF2' ); } };
 	$site   = static function ( string $base ) use ( $tmp ) { $GLOBALS['lf']['uploads'] = array( 'basedir' => $tmp . '/uploads', 'baseurl' => $base, 'error' => false ); };
 	$reset  = static function () { $GLOBALS['lf']['writes'] = array(); $GLOBALS['lf']['upload_calls'] = 0; $GLOBALS['lf']['purged'] = 0; };
-	$run    = static function () { clearstatcache(); Digitalisimo_Elements_Local_Fonts::check(); clearstatcache(); };
+	// Cada llamada es una petición nueva: sin lo que la clase recuerda dentro de una petición.
+	$forget = static function () {
+		if ( property_exists( 'Digitalisimo_Elements_Local_Fonts', 'present' ) ) {
+			$memo = new ReflectionProperty( 'Digitalisimo_Elements_Local_Fonts', 'present' );
+			digi_test_accessible( $memo );
+			$memo->setValue( null, array() );
+		}
+		clearstatcache();
+	};
+	$run    = static function () use ( $forget ) { $forget(); Digitalisimo_Elements_Local_Fonts::check(); $forget(); };
+	// Simula que pasó un día desde la última mirada a las hojas (el último campo de la huella), sin tocar la última pasada.
+	$next_day = static function () { $GLOBALS['lf']['options'][ CHECKED ] = preg_replace( '/^([^|]*\|\d+\|\d+)\|\d+$/', '$1|' . ( time() - 86401 ), (string) ( $GLOBALS['lf']['options'][ CHECKED ] ?? '' ) ); };
 	$stored = static function () { return $GLOBALS['lf']['options'][ REGISTRY ] ?? null; }; // lo guardado, sin el filtro
 	$css_of = static function ( string $base, string $name ) { return $base . '/elementor/google-fonts/css/' . $name . '.css'; };
 
@@ -204,11 +223,12 @@ namespace {
 	$reset();
 	$run();
 	$registry = $stored();
-	check_lf( ! isset( $registry['lato'] ) && ! file_exists( $dir . '/css/lato.css' ), 'F4: la familia cuyos archivos no están en la carpeta sale de la opción y su hoja se borra (el núcleo la descarga otra vez).' );
-	check_lf( ! isset( $registry['ghost'] ), 'F4: la familia de otro sitio sin hoja en la carpeta sale de la opción.' );
+	check_lf( ! isset( $registry['lato'] ), 'F4: la familia cuyos archivos no están en la carpeta sale de la opción de este sitio (el núcleo la descarga otra vez).' );
+	check_lf( $sheet( 'Lato', OLD_BASE, array( 'lato-aaaa0000.woff2' ) ) === $read( 'lato' ), 'F4: y el archivo de su hoja NO se borra ni cambia (con las subidas compartidas es también la hoja de otro sitio).' );
+	check_lf( array( 'url' => $css_of( OLD_BASE, 'ghost' ), 'version' => 100 ) === ( $registry['ghost'] ?? null ) && $css_of( OLD_BASE, 'ghost' ) === ( get_option( REGISTRY )['ghost']['url'] ?? null ), 'F4: una hoja que no está en la carpeta de hoy no se toca: sigue en la opción y con la dirección que ya tenía, también al leerla: ' . json_encode( get_option( REGISTRY )['ghost'] ?? null ) );
 	check_lf( array( 'url' => $css_of( $other, 'absent' ), 'version' => 100 ) === ( $registry['absent'] ?? null ), 'F4: una hoja que falta con la dirección de hoy no es este caso: no se toca.' );
 	check_lf( isset( $registry['roboto'], $registry['poppins'], $registry['inter'] ) && $sheet( 'Roboto', null, $roboto ) === $read( 'roboto' ) && 1 === $GLOBALS['lf']['purged'], 'F4: las demás familias siguen como estaban.' );
-	unset( $GLOBALS['lf']['options'][ REGISTRY ]['absent'] );
+	unset( $GLOBALS['lf']['options'][ REGISTRY ]['absent'], $GLOBALS['lf']['options'][ REGISTRY ]['ghost'] );
 
 	// F5. Lo que no es una fuente local de otro sitio no se toca; comillas y parámetros se resuelven.
 	$fonts( array( 'mix-q.woff2', 'mix-v.woff2', 'mix-rel.woff2', 'mix-hoy.woff2' ) );
@@ -233,11 +253,11 @@ namespace {
 	$put( 'roboto', $sheet( 'Roboto', $insecure, $roboto ) );
 	$site( $insecure );
 	$run();
-	check_lf( 1 === preg_match( '/^[0-9a-f]{32}:h\|0\|\d+$/', (string) $GLOBALS['lf']['options'][ CHECKED ] ) && $sheet( 'Roboto', $insecure, $roboto ) === $read( 'roboto' ), 'F6: un sitio en http con sus hojas en http queda anotado sin tocar nada.' );
+	check_lf( 1 === preg_match( '/^[0-9a-f]{32}:h\|0\|\d+\|\d+$/', (string) $GLOBALS['lf']['options'][ CHECKED ] ) && $sheet( 'Roboto', $insecure, $roboto ) === $read( 'roboto' ), 'F6: un sitio en http con sus hojas en http queda anotado sin tocar nada.' );
 	$site( $secure );
 	$reset();
 	$run();
-	check_lf( $sheet( 'Roboto', null, $roboto ) === $read( 'roboto' ) && $css_of( $secure, 'roboto' ) === get_option( REGISTRY )['roboto']['url'] && 1 === preg_match( '/^[0-9a-f]{32}:s\|0\|\d+$/', (string) $GLOBALS['lf']['options'][ CHECKED ] ), 'F6: al pasar el sitio a https, las hojas dejan de pedir sus archivos por http.' );
+	check_lf( $sheet( 'Roboto', null, $roboto ) === $read( 'roboto' ) && $css_of( $secure, 'roboto' ) === get_option( REGISTRY )['roboto']['url'] && 1 === preg_match( '/^[0-9a-f]{32}:s\|0\|\d+\|\d+$/', (string) $GLOBALS['lf']['options'][ CHECKED ] ), 'F6: al pasar el sitio a https, las hojas dejan de pedir sus archivos por http.' );
 	$put( 'roboto', $sheet( 'Roboto', $secure, $roboto ) ); // una hoja nueva del núcleo, ya en https
 	$site( $insecure ); // una petición en la que la carpeta de subidas sale en http (un filtro que depende de is_ssl())
 	$reset();
@@ -275,7 +295,7 @@ namespace {
 	} else {
 		$run();
 		$pending = (string) $GLOBALS['lf']['options'][ CHECKED ];
-		check_lf( 1 === preg_match( '/^[0-9a-f]{32}:s\|(\d+)\|\d+$/', $pending, $m ) && (int) $m[1] > time() + 86000 && $sheet( 'Roboto', OLD_BASE, $roboto ) === $read( 'roboto' ), 'F9: si la hoja no se puede escribir, queda anotado para reintentar en un día: ' . $pending );
+		check_lf( 1 === preg_match( '/^[0-9a-f]{32}:s\|(\d+)\|\d+\|\d+$/', $pending, $m ) && (int) $m[1] > time() + 86000 && $sheet( 'Roboto', OLD_BASE, $roboto ) === $read( 'roboto' ), 'F9: si la hoja no se puede escribir, queda anotado para reintentar en un día: ' . $pending );
 		$reset();
 		$run();
 		check_lf( array() === $GLOBALS['lf']['writes'], 'F9: mientras tanto no se reintenta en cada visita.' );
@@ -339,7 +359,7 @@ namespace {
 		$run();
 	}
 	check_lf( array() === $GLOBALS['lf']['writes'] && 0 === $GLOBALS['lf']['purged'], 'F12: con las 8 llenas, otro host más no repasa ni escribe nada ese día: ' . count( $GLOBALS['lf']['writes'] ) . ' escrituras.' );
-	$GLOBALS['lf']['options'][ CHECKED ] = preg_replace( '/\|\d+$/', '|' . ( time() - 86401 ), (string) $GLOBALS['lf']['options'][ CHECKED ] );
+	$GLOBALS['lf']['options'][ CHECKED ] = preg_replace( '/\|\d+\|\d+$/', '|' . ( time() - 86401 ) . '|' . ( time() - 86401 ), (string) $GLOBALS['lf']['options'][ CHECKED ] );
 	$site( 'https://mudanza.example/wp-content/uploads' );
 	$run();
 	$run();
@@ -359,6 +379,83 @@ namespace {
 	$GLOBALS['lf']['on_read'] = null;
 	check_lf( array( 'url' => $css_of( NEW_BASE, 'nueva' ), 'version' => 555 ) === ( $stored()['nueva'] ?? null ) && $stored()['roboto']['version'] > 100 && $sheet( 'Roboto', null, $roboto ) === $read( 'roboto' ), 'F13: la familia que el núcleo anotó a mitad de la pasada sigue en la opción: ' . json_encode( $stored() ) );
 
+	// F15. Una hoja con direcciones absolutas que reaparece después de la pasada.
+	$GLOBALS['lf']['options'] = array( REGISTRY => array( 'roboto' => array( 'url' => $css_of( NEW_BASE, 'roboto' ), 'version' => 100 ), 'inter' => array( 'url' => $css_of( NEW_BASE, 'inter' ), 'version' => 100 ) ) );
+	$put( 'roboto', $sheet( 'Roboto', OLD_BASE, $roboto ) );
+	$put( 'inter', $sheet( 'Inter', null, $inter ) );
+	$site( NEW_BASE );
+	$run();
+	$first = $stored()['roboto']['version'];
+	check_lf( $sheet( 'Roboto', null, $roboto ) === $read( 'roboto' ) && $first > 100, 'F15: la primera pasada corrige la hoja.' );
+	$put( 'roboto', $sheet( 'Roboto', OLD_BASE, $roboto ) ); // vuelve de un staging, de un rsync o de una restauración
+	$GLOBALS['lf']['options'][ REGISTRY ]['roboto']['version'] = 100;
+	$reset();
+	$run();
+	check_lf( array() === $GLOBALS['lf']['writes'] && $sheet( 'Roboto', OLD_BASE, $roboto ) === $read( 'roboto' ), 'F15: ese mismo día no se mira el disco (nunca en cada visita).' );
+	$next_day();
+	$run();
+	check_lf( $sheet( 'Roboto', null, $roboto ) === $read( 'roboto' ) && $stored()['roboto']['version'] > 100 && 1 === $GLOBALS['lf']['purged'], 'F15: al día siguiente, la hoja que reapareció con direcciones absolutas (más nueva que la última pasada) se corrige otra vez: ' . $read( 'roboto' ) );
+	check_lf( 1 === preg_match( MARK, (string) $GLOBALS['lf']['options'][ CHECKED ] ) && 1 === substr_count( (string) $GLOBALS['lf']['options'][ CHECKED ], ':' ), 'F15: sin anotar otra carpeta: ' . $GLOBALS['lf']['options'][ CHECKED ] );
+	// Ninguna hoja cambió después de la última pasada: la mirada del día no lee nada y no se repite ese día.
+	$put( 'roboto', $sheet( 'Roboto', OLD_BASE, $roboto ) );
+	sleep( 1 ); // la última pasada, anotada a continuación, queda después de las fechas de las hojas
+	$GLOBALS['lf']['options'][ CHECKED ] = preg_replace( '/\|\d+\|\d+$/', '|' . time() . '|' . time(), (string) $GLOBALS['lf']['options'][ CHECKED ] );
+	$next_day();
+	$reset();
+	$run();
+	check_lf( array( CHECKED ) === $GLOBALS['lf']['writes'] && $sheet( 'Roboto', OLD_BASE, $roboto ) === $read( 'roboto' ) && 0 === $GLOBALS['lf']['purged'] && 1 === preg_match( MARK, (string) $GLOBALS['lf']['options'][ CHECKED ] ), 'F15: si ninguna hoja cambió después de la última pasada, la mirada del día sólo anota que miró (no lee ni escribe hojas): ' . implode( ',', $GLOBALS['lf']['writes'] ) );
+	$reset();
+	$run();
+	$run();
+	check_lf( array() === $GLOBALS['lf']['writes'], 'F15: y ese día no se vuelve a mirar.' );
+	// Una hoja que llega conservando la fecha de su contenido (rsync -a, tar): cuenta la fecha del inodo.
+	$forget();
+	touch( $dir . '/css/roboto.css', time() - 5000 );
+	$forget();
+	if ( filectime( $dir . '/css/roboto.css' ) <= filemtime( $dir . '/css/roboto.css' ) ) {
+		echo "F15 (fecha del inodo) omitida: este sistema de archivos no la distingue de la del contenido.\n";
+	} else {
+		$next_day();
+		$run();
+		check_lf( $sheet( 'Roboto', null, $roboto ) === $read( 'roboto' ), 'F15: una hoja que llega con la fecha del contenido conservada (rsync, tar) también se repasa: cuenta la fecha del inodo.' );
+	}
+	$put( 'roboto', $sheet( 'Roboto', null, $roboto ) );
+
+	// F16. Escritura con temporal y rename(): si no se puede crear el temporal, la hoja no se escribe encima.
+	$GLOBALS['lf']['options'] = array( REGISTRY => array( 'roboto' => array( 'url' => $css_of( NEW_BASE, 'roboto' ), 'version' => 100 ) ) );
+	$put( 'roboto', $sheet( 'Roboto', OLD_BASE, $roboto ) );
+	chmod( $dir . '/css/roboto.css', 0666 ); // la hoja sí se puede escribir; la carpeta no
+	chmod( $dir . '/css', 0555 );
+	clearstatcache();
+	if ( is_writable( $dir . '/css' ) ) {
+		echo "F16 omitida: este proceso escribe aunque la carpeta sea de sólo lectura (root).\n";
+	} else {
+		$reset();
+		$run();
+		check_lf( $sheet( 'Roboto', OLD_BASE, $roboto ) === $read( 'roboto' ) && 100 === $stored()['roboto']['version'] && 0 === $GLOBALS['lf']['purged'], 'F16: sin poder crear el temporal, la hoja queda byte a byte como estaba (nunca se escribe sobre la original): ' . $read( 'roboto' ) );
+		check_lf( 1 === preg_match( '/^[0-9a-f]{32}:s\|(\d+)\|\d+\|\d+$/', (string) $GLOBALS['lf']['options'][ CHECKED ], $m ) && (int) $m[1] > time() + 86000, 'F16: y queda anotado para reintentar en un día: ' . $GLOBALS['lf']['options'][ CHECKED ] );
+	}
+	chmod( $dir . '/css', 0777 );
+	unset( $GLOBALS['lf']['options'][ CHECKED ] );
+	$inode = fileinode( $dir . '/css/roboto.css' );
+	$run();
+	clearstatcache();
+	check_lf( $sheet( 'Roboto', null, $roboto ) === $read( 'roboto' ) && array() === glob( $dir . '/css/*.tmp' ), 'F16: con permisos, la hoja queda corregida y sin temporales en la carpeta.' );
+	check_lf( false === $inode || 0 === $inode || $inode !== fileinode( $dir . '/css/roboto.css' ), 'F16: la hoja corregida es el temporal renombrado (otro archivo), no una escritura sobre la original.' );
+
+	// F17. Las url() dentro de un comentario CSS no se tocan ni cuentan como archivo que falta.
+	$fonts( array( 'cmt-a.woff2' ) );
+	$old_fonts = OLD_BASE . '/elementor/google-fonts/fonts/';
+	$commented = "/* antes: url({$old_fonts}cmt-a.woff2) */\n"
+		. "/* falta: url({$old_fonts}cmt-falta.woff2) format('woff2') */\n"
+		. "@font-face { font-family: 'Cmt'; src: url(%REAL%) format('woff2'); /* url({$old_fonts}cmt-a.woff2) */ }\n"
+		. "/* sin cerrar: url({$old_fonts}cmt-a.woff2) y url({$old_fonts}cmt-falta.woff2)\n";
+	$put( 'cmt', str_replace( '%REAL%', $old_fonts . 'cmt-a.woff2', $commented ) );
+	$GLOBALS['lf']['options'] = array( REGISTRY => array( 'cmt' => array( 'url' => $css_of( NEW_BASE, 'cmt' ), 'version' => 100 ) ) );
+	$run();
+	check_lf( str_replace( '%REAL%', '../fonts/cmt-a.woff2', $commented ) === $read( 'cmt' ), 'F17: sólo cambia la url() de la regla; las de los comentarios (también uno sin cerrar) quedan byte a byte: ' . $read( 'cmt' ) );
+	check_lf( isset( $stored()['cmt'] ) && $stored()['cmt']['version'] > 100, 'F17: una url() comentada cuyo archivo no está no saca la familia de la opción: ' . json_encode( $stored() ) );
+
 	// F14. Desde WP-CLI no se repasa (escribiría las hojas con otro dueño): lo hace la primera visita.
 	$put( 'roboto', $sheet( 'Roboto', OLD_BASE, $roboto ) );
 	unset( $GLOBALS['lf']['options'][ CHECKED ] );
@@ -371,5 +468,5 @@ namespace {
 		echo count( $GLOBALS['lf_failures'] ) . " fallas en las fuentes locales.\n";
 		exit( 1 );
 	}
-	echo "OK: fuentes de Google locales: la hoja que apunta a otro dominio queda con direcciones relativas una sola vez, la dirección de la hoja sale con la carpeta de hoy, las visitas siguientes no tocan el disco, dos sitios o dos hosts sobre la misma carpeta no se estorban, lo que falta se vuelve a descargar y lo ajeno no se toca.\n";
+	echo "OK: fuentes de Google locales: la hoja que apunta a otro dominio queda con direcciones relativas (también si reaparece: una mirada al día), la dirección de la hoja sale con la carpeta de hoy, las visitas siguientes no tocan el disco, dos sitios o dos hosts sobre la misma carpeta no se estorban, nunca se borra ni se trunca una hoja, lo que falta se vuelve a descargar y lo ajeno no se toca.\n";
 }

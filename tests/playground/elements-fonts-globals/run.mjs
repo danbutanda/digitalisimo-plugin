@@ -34,7 +34,7 @@ check('F1', fontPage.status === 200 && urls.length === 2 && urls.every((u) => /^
 check('F2', !st.sheet.includes(OLD) && !st.sheet.includes('://'), 'y ya no nombra ningún dominio', st.sheet.slice(0, 300));
 const entry = st.registry && st.registry.roboto ? st.registry.roboto : {};
 check('F3', entry.url === `${seed.fonts_url}/css/roboto.css` && Number(entry.version) > 100, 'la opción del núcleo conserva la dirección de la hoja y sube su versión', JSON.stringify(st.registry));
-check('F4', typeof st.mark === 'string' && /^[0-9a-f]{32}:[sh]\|0\|\d+$/.test(st.mark) && !st.mark.includes('127.0.0.1'), 'queda anotado con una huella sin el dominio', JSON.stringify(st.mark));
+check('F4', typeof st.mark === 'string' && /^[0-9a-f]{32}:[sh]\|0\|\d+\|\d+$/.test(st.mark) && !st.mark.includes('127.0.0.1'), 'queda anotado con una huella sin el dominio', JSON.stringify(st.mark));
 const link = fontPage.text.match(/<link[^>]+id=['"]elementor-gf-local-roboto-css['"][^>]*>/);
 const fontPage2 = await visit(seed.f, 'fuentes-2');
 const link2 = fontPage2.text.match(/<link[^>]+id=['"]elementor-gf-local-roboto-css['"][^>]*>/);
