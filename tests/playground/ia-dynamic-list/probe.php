@@ -568,6 +568,13 @@ function digi_dl_seed( array $body ) {
 		$variants = digi_dl_classic_page( 'Variantes', array( $box( 'c300001', array( $heading( 'c300002', 'Diseños de las secciones', 'h1' ), $text( 'c300003', '<p>Cada sección de esta página se actualiza sola.</p>' ) ) ) ) );
 	}
 	$plain = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Aviso de privacidad', 'post_content' => '<p>Una página hecha con el editor de WordPress, sin el constructor.</p>' ) );
+	// Una autora (no edita páginas) y una página privada de la administradora: lo que no puede editar no se le nombra.
+	if ( ! get_user_by( 'login', 'autora' ) ) {
+		wp_insert_user( array( 'user_login' => 'autora', 'user_pass' => wp_generate_password( 24 ), 'user_email' => 'autora@ensayo.invalid', 'role' => 'author' ) );
+	}
+	$private = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'private', 'post_title' => 'Plan confidencial de precios' ) );
+	update_post_meta( $private, '_elementor_edit_mode', 'builder' );
+	update_post_meta( $private, '_elementor_data', '[]' );
 	update_option( 'show_on_front', 'page' );
 	update_option( 'page_on_front', $home );
 	$out = array(
@@ -575,6 +582,7 @@ function digi_dl_seed( array $body ) {
 		'home'       => (int) $home,
 		'variants'   => (int) $variants,
 		'plain'      => (int) $plain,
+		'private'    => (int) $private,
 		'posts'      => (int) wp_count_posts( 'post' )->publish,
 		'images'     => count( $images ),
 		'kit'        => (int) get_option( 'elementor_active_kit' ),

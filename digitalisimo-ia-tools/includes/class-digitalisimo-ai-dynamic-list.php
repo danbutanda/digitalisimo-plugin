@@ -395,6 +395,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			'order'     => $order,
 			'no_repeat' => ! empty( $input['no_repeat'] ),
 			'container' => self::containers(),
+			'width'     => self::content_width( $post ),
 		);
 		$missing = 0;
 		if ( in_array( 'image', $show, true ) ) {
@@ -637,7 +638,8 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	 * El árbol de la sección: un contenedor (o una sección con columnas, donde el sitio no usa contenedores) con el
 	 * título y uno o dos listados.
 	 *
-	 * @param array $spec    type, term (term_taxonomy_id), taxonomy, badge, count, layout, show, title, order, no_repeat, container.
+	 * @param array $spec    type, term (term_taxonomy_id), taxonomy, badge, count, layout, show, title, order, no_repeat, container
+	 *                       y width (el ancho en px que tiene el contenido de la página: en una página angosta, menos columnas).
 	 * @param array $palette Lo que devuelve palette(): colores y letras del sitio para la sección.
 	 * @return array El elemento raíz, con ids nuevos.
 	 */
@@ -647,6 +649,9 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		$count  = (int) $spec['count'];
 		$image  = in_array( 'image', $show, true );
 		$body   = array();
+		// Cuántas tarjetas caben por fila sin apretarse (unos 250 px cada una): cuatro en una página de ancho normal.
+		$width  = (int) ( $spec['width'] ?? 0 );
+		$fit    = $width > 0 ? max( 1, min( 4, (int) floor( ( $width + 30 ) / 250 ) ) ) : 4;
 		if ( 'featured' === $layout ) {
 			$big   = self::listing( $spec, $palette, 'classic', array( 'n' => 1, 'columns' => array( 1, 1, 1 ), 'thumb' => $image ? 'top' : 'none', 'excerpt' => in_array( 'excerpt', $show, true ), 'size' => array( 30, 26, 22 ), 'tag' => 'h3' ) );
 			$small = self::listing( $spec, $palette, 'classic', array( 'n' => $count - 1, 'columns' => array( 1, 1, 1 ), 'thumb' => $image ? 'left' : 'none', 'excerpt' => false, 'size' => array( 17, 17, 16 ), 'tag' => 'h4', 'skip' => 1, 'gap' => 18, 'image' => 36 ) );
@@ -654,10 +659,14 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		} elseif ( 'list' === $layout ) {
 			$body = array( self::listing( $spec, $palette, 'classic', array( 'n' => $count, 'columns' => array( 1, 1, 1 ), 'thumb' => $image ? 'left' : 'none', 'excerpt' => in_array( 'excerpt', $show, true ), 'size' => array( 20, 20, 17 ), 'tag' => 'h3', 'gap' => 24 ) ) );
 		} elseif ( 'headlines' === $layout ) {
-			$cols = $count > 5 ? 2 : 1;
+			$cols = $count > 5 && $fit >= 2 ? 2 : 1;
 			$body = array( self::listing( $spec, $palette, 'classic', array( 'n' => $count, 'columns' => array( $cols, $cols, 1 ), 'thumb' => 'none', 'excerpt' => in_array( 'excerpt', $show, true ), 'size' => array( 18, 18, 17 ), 'tag' => 'h3', 'gap' => 16 ) ) );
 		} else {
 			$cols = $count <= 4 ? $count : ( 0 === $count % 4 ? 4 : 3 );
+			if ( $cols > $fit ) {
+				// En una página angosta: las que quepan, sin dejar una sola suelta en la última fila si se puede evitar.
+				$cols = $fit >= 3 && 0 !== $count % 3 && 0 === $count % 2 ? 2 : $fit;
+			}
 			$body = array( self::listing( $spec, $palette, 'cards', array( 'n' => $count, 'columns' => array( $cols, min( 2, $cols ), 1 ), 'thumb' => $image ? 'top' : 'none', 'excerpt' => in_array( 'excerpt', $show, true ), 'size' => array( $cols >= 4 ? 18 : 20, 18, 18 ), 'tag' => 'h3' ) ) );
 		}
 		$children = $body;
@@ -754,7 +763,8 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			$s['cards_show_badge'] = '';
 		}
 		if ( 'cards' === $skin ) {
-			$s['cards_show_avatar'] = '';
+			$s['cards_show_avatar']  = '';
+			$s['cards_card_padding'] = array( 'unit' => 'px', 'size' => 20 );
 		}
 		$s = self::paint( $s, $p . 'title_color', $palette[ 'cards' === $skin ? 'title_card' : 'title' ] );
 		if ( 'cards' === $skin ) {
@@ -1369,6 +1379,27 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	private static function containers() {
 		$builder = self::builder();
 		return ! $builder || ! isset( $builder->experiments ) || ! is_object( $builder->experiments ) || (bool) $builder->experiments->is_feature_active( 'container' );
+	}
+
+	/**
+	 * El ancho, en px, que tiene el contenido de esa página: el del kit del sitio (1140 de fábrica) o, con un tema de
+	 * bloques y su plantilla de página (no la de ancho completo del constructor), el ancho de contenido del tema, que
+	 * es más angosto (645 px en los temas de WordPress). Con un tema clásico no hay un dato fiable: el del kit.
+	 */
+	private static function content_width( $post ) {
+		$kit = self::kit_settings();
+		$box = (int) ( is_array( $kit['container_width'] ?? null ) ? ( $kit['container_width']['size'] ?? 0 ) : 0 );
+		$box = $box >= 300 ? $box : 1140;
+		if ( 'elementor_library' === (string) ( $post->post_type ?? '' ) || in_array( (string) get_post_meta( (int) $post->ID, '_wp_page_template', true ), array( 'elementor_header_footer', 'elementor_canvas' ), true ) ) {
+			return $box;
+		}
+		if ( function_exists( 'wp_is_block_theme' ) && wp_is_block_theme() && function_exists( 'wp_get_global_settings' ) ) {
+			$size = wp_get_global_settings( array( 'layout', 'contentSize' ) );
+			if ( is_string( $size ) && preg_match( '/^\s*(\d+)(?:\.\d+)?px\s*$/', $size, $m ) && (int) $m[1] >= 300 ) {
+				return min( $box, (int) $m[1] );
+			}
+		}
+		return $box;
 	}
 
 	/** La página (por número, por título o «portada») si esta persona puede cambiarla con el constructor. */

@@ -255,6 +255,11 @@ try {
     bad = await tool({ action: 'add', post_id: home, term: 'Local' });
     check('E4', bad.error && /Hay dos que coinciden con «Local»/.test(bad.message) && /categoría/.test(bad.message) && /etiqueta/.test(bad.message), 'un nombre que es categoría y etiqueta se pregunta', j(bad));
   }
+  // Quien no puede editar una página no se entera ni de cómo se llama (una autora y una página privada ajena).
+  const byTitle = await step('tool', { as: 'autora', input: { action: 'options', page: 'Plan confidencial' } });
+  const byId = await step('tool', { as: 'autora', input: { action: 'add', post_id: seed.private, count: 3 } });
+  const ownTitle = await tool({ action: 'options', page: 'Plan confidencial' });
+  check('E8', byTitle.error && !/de precios/.test(j(byTitle)) && byId.error && /no puede editar esa página/.test(byId.message) && !/confidencial/i.test(j(byId)) && ownTitle.post_id === seed.private, 'a quien no puede editar una página no se le dice su título (ni buscándola por una parte del nombre ni por su número); a su dueña sí', j([byTitle, byId]).slice(0, 600));
   bad = await tool({ action: 'add', post_id: home, count: 40 });
   check('E6', !!bad.error, 'pedir más de 12 no pasa', j(bad).slice(0, 300));
   const stateE2 = await step('state', { post_id: home });
@@ -387,7 +392,9 @@ try {
     const m = seen.celular;
     const xs = (items) => [...new Set(items.map((i) => i.x))].length;
     const ys = (items) => [...new Set(items.map((i) => i.y))].length;
-    check('G5', xs(d.grid.items) === 4 && ys(d.grid.items) === 1, 'escritorio: las cuatro tarjetas van en una fila de cuatro columnas', j(d.grid.items));
+    // El tema de bloques del sitio grande da 645 px de contenido: ahí las tarjetas van de dos en dos.
+    const narrow = d.grid.box.w < 900;
+    check('G5', narrow ? xs(d.grid.items) === 2 && ys(d.grid.items) === 2 && d.grid.items.every((i) => i.w >= 250) : xs(d.grid.items) === 4 && ys(d.grid.items) === 1, narrow ? `escritorio: en una página angosta (${d.grid.box.w} px) las cuatro tarjetas van de dos en dos, sin apretarse` : 'escritorio: las cuatro tarjetas van en una fila de cuatro columnas', j(d.grid.items));
     check('G6', xs(m.grid.items) === 1 && ys(m.grid.items) === 4 && m.grid.items.every((i) => i.w >= 0.85 * m.grid.box.w), 'celular: las tarjetas van una debajo de otra, a todo el ancho', j(m.grid.items));
     const [bigD, smallD] = d.featured.listings;
     const [bigM, smallM] = m.featured.listings;

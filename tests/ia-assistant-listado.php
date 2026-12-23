@@ -367,6 +367,19 @@ namespace {
 		$cols[ $n ] = is_wp_error( $q ) ? $q->get_error_message() : l_listings( $q['section'] )[0]['settings']['cards_columns'];
 	}
 	check( array( 1 => '1', 2 => '2', 3 => '3', 4 => '4', 5 => '3', 6 => '3', 8 => '4', 9 => '3', 12 => '4' ) === $cols, 'L6: las tarjetas se reparten en 1 a 4 columnas según cuántas son: ' . t_json( $cols ) );
+	// En una página angosta (un tema de bloques con su plantilla: 645 px de contenido) van menos columnas.
+	function wp_is_block_theme() { return ! empty( $GLOBALS['block_theme'] ); }
+	function wp_get_global_settings( $path = array() ) { return $GLOBALS['block_theme'] ?? null; }
+	$GLOBALS['block_theme'] = '645px';
+	$narrow = array();
+	foreach ( array( 3, 4, 6, 8 ) as $n ) {
+		$narrow[ $n ] = l_listings( $plan( array( 'layout' => 'grid', 'count' => $n ) )['section'] )[0]['settings']['cards_columns'];
+	}
+	$narrow['titulares'] = l_listings( $plan( array( 'layout' => 'headlines', 'count' => 8 ) )['section'] )[0]['settings']['classic_columns'];
+	check( array( 3 => '2', 4 => '2', 6 => '2', 8 => '2', 'titulares' => '2' ) === $narrow, 'L6: en una página angosta (tema de bloques, 645 px) las tarjetas van de dos en dos, sin apretarse: ' . t_json( $narrow ) );
+	$GLOBALS['meta'][ $portada ]['_wp_page_template'] = 'elementor_header_footer';
+	check( '4' === l_listings( $plan( array( 'layout' => 'grid', 'count' => 4 ) )['section'] )[0]['settings']['cards_columns'], 'L6: con la plantilla de ancho completo del constructor esa página ya no es angosta: cuatro columnas' );
+	unset( $GLOBALS['meta'][ $portada ]['_wp_page_template'], $GLOBALS['block_theme'] );
 	$p    = $plan( array( 'layout' => 'grid', 'count' => 3, 'show' => array( 'image', 'category', 'excerpt' ), 'term' => 'Béisbol' ) );
 	$s    = l_listings( $p['section'] )[0]['settings'];
 	check( 'yes' === $s['cards_show_badge'] && 'category' === $s['cards_badge_taxonomy'] && 'yes' === $s['cards_show_excerpt'] && array() === $s['cards_meta_data'], 'L6: con category cada tarjeta lleva su categoría; sin date, no lleva fecha' );
