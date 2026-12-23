@@ -80,7 +80,7 @@ final class Digitalisimo_AI_Assistant_Review {
 	public static function definition() {
 		return array(
 			'label'               => 'Conversaciones del Asistente IA (revisión de DIGITALÍSIMO)',
-			'description'         => 'Sólo para DIGITALÍSIMO mientras el Asistente IA está en pruebas: las conversaciones del Asistente de TODAS las personas de este sitio, para revisar cómo respondió y corregirlo. `list`: cada conversación con su título, el rol de quien chateó (nunca su correo ni su nombre; `user_id` sirve para filtrar), número de mensajes y turnos, fechas, modelo y banderas de lo que salió mal; filtros `from`/`to` (AAAA-MM-DD, hora del sitio), `user` y `with` (errors: falló una herramienta o hubo un aviso de error; cannot: el Asistente dijo «no puedo»; rejected: una tarjeta rechazada o sin respuesta; undone: un cambio deshecho; varias a la vez se cumplen todas), por páginas (`page`, `per_page` ≤ 100). `read` con `id`: la conversación completa (lo que dijo la persona, lo que respondió el Asistente, cada llamada a herramienta con su entrada, su resultado recortado y cada tarjeta: confirmada, rechazada, sin respuesta o caducada, más las que siguen esperando), por tramos (`offset`, `limit`). `stats`: totales del sitio con los mismos filtros (conversaciones, «no puedo», herramientas que fallaron, tarjetas rechazadas, cambios deshechos). Los datos personales salen enmascarados: correos (j***@g***.com), teléfonos, tarjetas, cuentas y CLABE (••••1234), RFC y CURP, contraseñas y claves (******); los nombres de personas, con sus iniciales (J. P.), y las direcciones, tapadas (••••); no intentes reconstruirlos ni copies el contenido fuera de la revisión. Se tapa de más a propósito: en el texto libre, dos o más palabras seguidas con mayúscula inicial o en MAYÚSCULAS (también títulos y encabezados) y los números largos (fechas Unix, cifras de 7 dígitos); los nombres y títulos de plugins, menús, productos, entradas, páginas, plantillas, términos y del sitio sí se leen (los de adjuntos y tipos de contenido propios, no). Puede escaparse un nombre escrito en minúsculas o de una sola palabra. Cada `read` de una conversación ajena queda en la bitácora del MCP (quién leyó y cuál), y cada `list` o `stats` que abarca conversaciones ajenas también (cuántas, sin textos). Sólo lectura; exige administrar el sitio (en una red, también un superadministrador). El Asistente del chat no tiene esta herramienta.',
+			'description'         => 'Sólo para DIGITALÍSIMO mientras el Asistente IA está en pruebas: las conversaciones del Asistente de TODAS las personas de este sitio, para revisar cómo respondió y corregirlo. `list`: cada conversación con su título, el rol de quien chateó (nunca su correo ni su nombre; `user_id` sirve para filtrar), número de mensajes y turnos, fechas, modelo y banderas de lo que salió mal; filtros `from`/`to` (AAAA-MM-DD, hora del sitio), `user` y `with` (errors: falló una herramienta, quedó a medias o hubo un aviso de error; cannot: el Asistente dijo «no puedo»; rejected: una tarjeta rechazada o sin respuesta; undone: un cambio deshecho; varias a la vez se cumplen todas), por páginas (`page`, `per_page` ≤ 100). `read` con `id`: la conversación completa (lo que dijo la persona, lo que respondió el Asistente, cada llamada a herramienta con su entrada, su resultado recortado y cada tarjeta: confirmada, rechazada, sin respuesta o caducada, más las que siguen esperando), por tramos (`offset`, `limit`). `stats`: totales del sitio con los mismos filtros (conversaciones, «no puedo», herramientas que fallaron o quedaron a medias, tarjetas rechazadas, cambios deshechos). Los datos personales salen enmascarados: correos (j***@g***.com), teléfonos, tarjetas, cuentas y CLABE (••••1234), RFC y CURP, contraseñas y claves (******); los nombres de personas, con sus iniciales (J. P.), y las direcciones, tapadas (••••); no intentes reconstruirlos ni copies el contenido fuera de la revisión. Se tapa de más a propósito: en el texto libre, dos o más palabras seguidas con mayúscula inicial o en MAYÚSCULAS (también títulos y encabezados) y los números largos (fechas Unix, cifras de 7 dígitos); los nombres y títulos de plugins, menús, productos, entradas, páginas, plantillas, términos y del sitio sí se leen (los de adjuntos y tipos de contenido propios, no). Puede escaparse un nombre escrito en minúsculas o de una sola palabra. Cada `read` de una conversación ajena queda en la bitácora del MCP (quién leyó y cuál), y cada `list` o `stats` que abarca conversaciones ajenas también (cuántas, sin textos). Sólo lectura; exige administrar el sitio (en una red, también un superadministrador). El Asistente del chat no tiene esta herramienta.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
@@ -253,7 +253,7 @@ final class Digitalisimo_AI_Assistant_Review {
 	}
 
 	private static function stats( array $found, array $input ) {
-		$out   = array( 'site' => home_url( '/' ), 'from' => $found['from'], 'to' => $found['to'], 'conversations' => 0, 'users' => 0, 'by_role' => array(), 'messages' => 0, 'turns' => 0, 'cannot' => 0, 'tool_calls' => 0, 'tool_failures' => 0, 'denied' => 0, 'error_notices' => 0, 'cards' => array( 'shown' => 0, 'confirmed' => 0, 'rejected' => 0, 'unanswered' => 0, 'expired' => 0, 'pending' => 0 ), 'undone' => 0, 'by_model' => array(), 'with' => array_fill_keys( self::FLAGS, 0 ) );
+		$out   = array( 'site' => home_url( '/' ), 'from' => $found['from'], 'to' => $found['to'], 'conversations' => 0, 'users' => 0, 'by_role' => array(), 'messages' => 0, 'turns' => 0, 'cannot' => 0, 'tool_calls' => 0, 'tool_failures' => 0, 'tool_partial' => 0, 'denied' => 0, 'error_notices' => 0, 'cards' => array( 'shown' => 0, 'confirmed' => 0, 'rejected' => 0, 'unanswered' => 0, 'expired' => 0, 'pending' => 0 ), 'undone' => 0, 'by_model' => array(), 'with' => array_fill_keys( self::FLAGS, 0 ) );
 		$users  = array();
 		$others = 0;
 		$reader = (int) get_current_user_id();
@@ -267,7 +267,7 @@ final class Digitalisimo_AI_Assistant_Review {
 			++$out['conversations'];
 			$users[ $item['user_id'] ]     = true;
 			$out['by_role'][ $item['role'] ] = ( $out['by_role'][ $item['role'] ] ?? 0 ) + 1;
-			foreach ( array( 'messages', 'turns', 'cannot', 'tool_calls', 'tool_failures', 'denied', 'error_notices', 'undone' ) as $key ) {
+			foreach ( array( 'messages', 'turns', 'cannot', 'tool_calls', 'tool_failures', 'tool_partial', 'denied', 'error_notices', 'undone' ) as $key ) {
 				$out[ $key ] += (int) $item[ $key ];
 			}
 			foreach ( $item['cards'] as $key => $n ) {
@@ -283,13 +283,14 @@ final class Digitalisimo_AI_Assistant_Review {
 		$out['users']     = count( $users );
 		$out['truncated'] = $found['truncated'];
 		$out['resumen']   = sprintf(
-			'%d conversaciones de %d personas%s: %d turnos; el Asistente dijo «no puedo» %d veces; %d herramientas fallaron (y %d se negaron por permiso o ajuste); %d tarjetas mostradas: %d confirmadas, %d rechazadas, %d sin respuesta, %d caducadas y %d esperando; %d cambios deshechos.',
+			'%d conversaciones de %d personas%s: %d turnos; el Asistente dijo «no puedo» %d veces; %d herramientas fallaron, %d quedaron a medias (y %d se negaron por permiso o ajuste); %d tarjetas mostradas: %d confirmadas, %d rechazadas, %d sin respuesta, %d caducadas y %d esperando; %d cambios deshechos.',
 			$out['conversations'],
 			$out['users'],
 			'' !== $found['from'] || '' !== $found['to'] ? ' (' . ( '' !== $found['from'] ? 'desde el ' . $found['from'] : '' ) . ( '' !== $found['from'] && '' !== $found['to'] ? ' ' : '' ) . ( '' !== $found['to'] ? 'hasta el ' . $found['to'] : '' ) . ')' : '',
 			$out['turns'],
 			$out['cannot'],
 			$out['tool_failures'],
+			$out['tool_partial'],
 			$out['denied'],
 			$out['cards']['shown'],
 			$out['cards']['confirmed'],
@@ -309,7 +310,7 @@ final class Digitalisimo_AI_Assistant_Review {
 		$data = is_array( $data ) ? $data : self::data( $post );
 		$sum  = self::analyze( $data['messages'], $data['pending'] );
 		$flags = array();
-		if ( $sum['tool_failures'] || $sum['error_notices'] ) {
+		if ( $sum['tool_failures'] || $sum['tool_partial'] || $sum['error_notices'] ) {
 			$flags[] = 'errors';
 		}
 		if ( $sum['cannot'] ) {
@@ -336,6 +337,7 @@ final class Digitalisimo_AI_Assistant_Review {
 			'providers'     => $sum['providers'],
 			'tool_calls'    => $sum['tool_calls'],
 			'tool_failures' => $sum['tool_failures'],
+			'tool_partial'  => $sum['tool_partial'],
 			'denied'        => $sum['denied'],
 			'error_notices' => $sum['error_notices'],
 			'cannot'        => $sum['cannot'],
@@ -350,7 +352,7 @@ final class Digitalisimo_AI_Assistant_Review {
 	 * cambios deshechos. `outcomes` (id del mensaje => desenlace de su tarjeta) y `undo` (id => true) para `read`.
 	 */
 	private static function analyze( array $messages, array $pending ) {
-		$sum   = array( 'first' => 0, 'turns' => 0, 'models' => array(), 'providers' => array(), 'cannot' => 0, 'tool_calls' => 0, 'tool_failures' => 0, 'denied' => 0, 'error_notices' => 0, 'cards' => array( 'shown' => 0, 'confirmed' => 0, 'rejected' => 0, 'unanswered' => 0, 'expired' => 0, 'pending' => count( $pending ) ), 'undone' => 0, 'outcomes' => array(), 'undo' => array() );
+		$sum   = array( 'first' => 0, 'turns' => 0, 'models' => array(), 'providers' => array(), 'cannot' => 0, 'tool_calls' => 0, 'tool_failures' => 0, 'tool_partial' => 0, 'denied' => 0, 'error_notices' => 0, 'cards' => array( 'shown' => 0, 'confirmed' => 0, 'rejected' => 0, 'unanswered' => 0, 'expired' => 0, 'pending' => count( $pending ) ), 'undone' => 0, 'outcomes' => array(), 'undo' => array() );
 		$calls = array();
 		foreach ( $messages as $m ) {
 			if ( ! is_array( $m ) ) {
@@ -385,6 +387,9 @@ final class Digitalisimo_AI_Assistant_Review {
 				$call   = $calls[ (string) ( $m['call'] ?? '' ) ] ?? array( 'input' => array(), 'card' => false );
 				if ( in_array( $status, array( 'error', 'unknown' ), true ) ) {
 					++$sum['tool_failures'];
+				} elseif ( self::is_partial( $m ) ) {
+					// Unas operaciones sí y otras no: ni «ok» ni falla entera (antes se contaba como «ok»).
+					++$sum['tool_partial'];
 				} elseif ( in_array( $status, array( 'denied', 'blocked' ), true ) ) {
 					++$sum['denied'];
 				}
@@ -428,6 +433,26 @@ final class Digitalisimo_AI_Assistant_Review {
 			return 'confirmada';
 		}
 		return '';
+	}
+
+	/**
+	 * ¿Un resultado a medias? El estado `partial` o, en las conversaciones de antes de ese estado (guardadas como «ok»),
+	 * lo que la herramienta devolvió: `partial_error`, o filas con `status` ok y error a la vez.
+	 */
+	private static function is_partial( array $m ) {
+		if ( 'partial' === ( $m['status'] ?? '' ) ) {
+			return true;
+		}
+		if ( 'ok' !== ( $m['status'] ?? '' ) || false === strpos( (string) ( $m['content'] ?? '' ), '"results"' ) ) {
+			return false;
+		}
+		$data = json_decode( (string) $m['content'], true );
+		$data = is_array( $data ) && is_array( $data['datos'] ?? null ) ? $data['datos'] : array();
+		if ( 'partial_error' === ( $data['status'] ?? '' ) ) {
+			return true;
+		}
+		$seen = array_column( array_filter( (array) ( $data['results'] ?? array() ), 'is_array' ), 'status' );
+		return in_array( 'ok', $seen, true ) && in_array( 'error', $seen, true );
 	}
 
 	/** ¿Deshace un cambio? `action: undo` o una herramienta de revertir (las de SEO). */
@@ -519,11 +544,13 @@ final class Digitalisimo_AI_Assistant_Review {
 				'ability' => (string) ( $m['ability'] ?? '' ),
 				'label'   => self::mask_text( (string) ( $m['label'] ?? '' ) ),
 				'kind'    => (string) ( $m['kind'] ?? '' ),
-				'status'  => (string) ( $m['status'] ?? '' ),
+				'status'  => self::is_partial( $m ) ? 'partial' : (string) ( $m['status'] ?? '' ),
 				'card'    => $sum['outcomes'][ $id ] ?? '',
 				'undo'    => ! empty( $sum['undo'][ $id ] ),
 				'summary' => self::clip( self::mask_string( (string) ( $m['summary'] ?? '' ) ) ),
-				'detail'  => self::clip( self::mask_text( (string) ( $m['detail'] ?? '' ) ) ),
+				// El detalle es el mismo dato que `result` (su JSON, recortado): se enmascara igual, por el nombre de cada dato
+				// (como texto libre dejaba leer el usuario de quien chateó y nombres que `result` tapa).
+				'detail'  => self::clip( self::masked( (string) ( $m['detail'] ?? '' ), (string) ( $m['ability'] ?? '' ) ) ),
 				'result'  => self::result( (string) ( $m['content'] ?? '' ) ),
 			);
 		}
@@ -548,13 +575,20 @@ final class Digitalisimo_AI_Assistant_Review {
 				$tool = $own;
 			}
 		}
-		self::$tool = isset( self::OWN_READABLE[ $tool ] ) ? $tool : '';
+		return Digitalisimo_AI_Assistant_History::compact( self::masked( (string) $content, $tool ), self::RESULT_BYTES );
+	}
+
+	/**
+	 * Un dato de una herramienta (su JSON, completo o recortado, o un texto) enmascarado por el nombre de cada dato; lo
+	 * que se lee de las herramientas propias (OWN_READABLE), sólo si el dato es de esa herramienta.
+	 */
+	private static function masked( $text, $tool ) {
+		self::$tool = isset( self::OWN_READABLE[ (string) $tool ] ) ? (string) $tool : '';
 		try {
-			$masked = self::mask_string( (string) $content );
+			return self::mask_string( (string) $text );
 		} finally {
 			self::$tool = '';
 		}
-		return Digitalisimo_AI_Assistant_History::compact( $masked, self::RESULT_BYTES );
 	}
 
 	/** Anota en la bitácora del MCP la lectura de una conversación ajena: quién (la bitácora lo pone) y cuál. */
@@ -699,6 +733,20 @@ final class Digitalisimo_AI_Assistant_Review {
 		$text = $sub( '/(?<![\p{L}\p{N}:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\p{L}\p{N}:])/u', function ( $m ) use ( $mask ) {
 			return false !== filter_var( $m[0], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 ) ? $mask : $m[0];
 		}, $text );
+		// Las direcciones web: el nombre de cada tramo (slug) lleva el título entero de una nota o el nombre de una persona
+		// (página de autor). Queda el dominio y cada tramo con sus iniciales; también en un enlace sin dominio («/a/b-c/»; un
+		// atajo «/herramienta-x», de un solo tramo y sin diagonal al final, no es una dirección).
+		$peel = function ( $path ) {
+			// La puntuación con que termina la frase no es parte de la dirección.
+			$end = preg_match( '/[.,;:!?]+$/', $path, $p ) ? $p[0] : '';
+			return self::mask_path( '' !== $end ? substr( $path, 0, -strlen( $end ) ) : $path ) . $end;
+		};
+		$text = $sub( '~(?<![\p{L}\p{N}@])(https?://[^\s/?#"\'<>«»()\[\]]+)([^\s"\'<>«»)\]]*)~iu', function ( $m ) use ( $peel ) {
+			return $m[1] . $peel( $m[2] );
+		}, $text );
+		$text = $sub( '~(?<![\p{L}\p{N}:/.*<])/(?=[^\s"\'<>«»]*-|(?:' . implode( '|', self::PERSON_PATHS ) . ')/)[\p{L}\p{N}%._\~\-]+(?:(?:/[\p{L}\p{N}%._\~\-]+)+/?|/)(?:\?[^\s"\'<>«»)\]]*)?~iu', function ( $m ) use ( $peel ) {
+			return $peel( $m[0] );
+		}, $text );
 		// Direcciones: calle con número (con su tipo, «Av. Juárez 123», o con «#», «No.», «Núm.»: «Hidalgo #45»), con su
 		// interior; colonia o fraccionamiento; código postal. La ciudad suelta no se reconoce.
 		$name  = '[\p{Lu}\p{N}][\p{L}\p{N}.\']*(?:\s+(?:(?:de|del|la|las|los|el|y)\s+)*[\p{Lu}\p{N}][\p{L}\p{N}.\']*){0,5}';
@@ -828,6 +876,84 @@ final class Digitalisimo_AI_Assistant_Review {
 			return false;
 		}
 		return ! preg_match( '/^\d{1,2}\p{L}$/u', $token );
+	}
+
+	/** Tramos de una dirección tras los que va el usuario de una persona: ese tramo se tapa entero. */
+	const PERSON_PATHS = array( 'author', 'autor', 'autores', 'authors', 'user', 'users', 'usuario', 'usuarios', 'profile', 'perfil', 'member', 'members', 'miembro', 'miembros' );
+	/** Parámetros de una dirección cuyo valor es un nombre o una búsqueda. */
+	const NAME_PARAMS  = array( 's', 'q', 'search', 'buscar', 'name', 'pagename', 'author_name', 'author', 'category_name', 'tag', 'term', 'slug', 'title', 'post_title' );
+
+	/**
+	 * La ruta de una dirección (lo que va tras el dominio) sin los nombres de sus tramos: cada slug de dos palabras o
+	 * más queda con sus iniciales («/2026/12/juan-perez-gana-la-final/» → «/2026/12/j-p-g-l-f/»; un archivo conserva su
+	 * extensión) y el tramo que sigue a «author», «autor», «usuario»… se tapa entero. El escritorio y la REST
+	 * (`wp-admin`, `wp-json`) y los archivos `.php` se dejan; de los parámetros, sólo se tapan los que llevan un nombre
+	 * o una búsqueda (NAME_PARAMS).
+	 */
+	public static function mask_path( $path ) {
+		$path  = (string) $path;
+		$hash  = strpos( $path, '#' );
+		$tail  = false === $hash ? '' : substr( $path, $hash );
+		$path  = false === $hash ? $path : substr( $path, 0, $hash );
+		$mark  = strpos( $path, '?' );
+		$query = false === $mark ? '' : substr( $path, $mark + 1 );
+		$path  = false === $mark ? $path : substr( $path, 0, $mark );
+		$parts = explode( '/', $path );
+		$plain = false;
+		$after = false;
+		foreach ( $parts as $i => $part ) {
+			$low = strtolower( $part );
+			if ( '' === $part || $plain ) {
+				continue;
+			}
+			if ( in_array( $low, array( 'wp-admin', 'wp-json', 'wp-includes' ), true ) ) {
+				$plain = true;
+				continue;
+			}
+			if ( $after ) {
+				$parts[ $i ] = Digitalisimo_AI_Assistant_Tools::MASK;
+				$after       = false;
+				continue;
+			}
+			$after = in_array( $low, self::PERSON_PATHS, true );
+			if ( 0 === strpos( $low, 'wp-' ) || '.php' === substr( $low, -4 ) ) {
+				continue;
+			}
+			$parts[ $i ] = self::mask_slug( $part );
+		}
+		$path = implode( '/', $parts );
+		if ( '' !== $query ) {
+			$pairs = array();
+			foreach ( explode( '&', $query ) as $pair ) {
+				$eq  = strpos( $pair, '=' );
+				$key = strtolower( false === $eq ? $pair : substr( $pair, 0, $eq ) );
+				$pairs[] = false !== $eq && in_array( $key, self::NAME_PARAMS, true ) && ! ctype_digit( substr( $pair, $eq + 1 ) ) && '' !== substr( $pair, $eq + 1 ) ? substr( $pair, 0, $eq + 1 ) . Digitalisimo_AI_Assistant_Tools::MASK : $pair;
+			}
+			$path .= '?' . implode( '&', $pairs );
+		}
+		return $path . $tail;
+	}
+
+	/**
+	 * Un slug con sus iniciales: «juan-perez-garcia» → «j-p-g»; «foto-de-ana.webp» → «f-d-a.webp». Uno de una sola
+	 * palabra, o sin dos palabras de letras, queda igual («contacto», «2026», «pagina-2»).
+	 */
+	public static function mask_slug( $slug ) {
+		$slug = (string) $slug;
+		$ext  = preg_match( '/\.[A-Za-z0-9]{2,5}$/', $slug, $m ) ? $m[0] : '';
+		$name = '' !== $ext ? substr( $slug, 0, -strlen( $ext ) ) : $slug;
+		$text = rawurldecode( $name );
+		$text = preg_match( '//u', $text ) ? $text : $name;
+		$words = preg_split( '/[-_+.\s]+/u', $text, -1, PREG_SPLIT_NO_EMPTY );
+		$real  = array_filter( (array) $words, function ( $w ) { return (bool) preg_match( '/^\p{L}{2,}/u', $w ); } );
+		if ( count( $real ) < 2 ) {
+			return $slug;
+		}
+		$out = array();
+		foreach ( $words as $w ) {
+			$out[] = preg_match( '/^\d{1,4}$/', $w ) ? $w : mb_strtolower( mb_substr( $w, 0, 1, 'UTF-8' ), 'UTF-8' );
+		}
+		return implode( '-', $out ) . $ext;
 	}
 
 	/** Un texto que puede ser JSON (o JSON recortado): por el nombre de cada dato; si no, con mask_text(). */
@@ -1061,6 +1187,8 @@ final class Digitalisimo_AI_Assistant_Review {
 				return Digitalisimo_AI_Assistant_Tools::MASK;
 			case 'plain':
 				return is_string( $value ) ? self::mask_core( $value, false ) : $value;
+			case 'slug':
+				return is_string( $value ) ? self::mask_slug( self::mask_core( $value, false ) ) : $value;
 			case 'email':
 				return false !== strpos( (string) $value, '@' ) ? self::mask_email( trim( (string) $value ) ) : Digitalisimo_AI_Assistant_Tools::MASK;
 			case 'personal':
@@ -1128,6 +1256,10 @@ final class Digitalisimo_AI_Assistant_Review {
 		}
 		if ( 'person' === $context && preg_match( '/^(slug|description|descripcion|bio|biography|link|url|website|web|user_url|avatar|avatar_urls?)$/', $k ) ) {
 			return 'hide';
+		}
+		// El slug suelto de una entrada, una página o un término: el mismo nombre que va en su dirección.
+		if ( preg_match( '/^(slug|post_name|post_slug|term_slug|page_slug|nicename)$/', $k ) ) {
+			return 'slug';
 		}
 		if ( preg_match( '/e_?mail|correo|(^|_)mail(_|$)/', $k ) ) {
 			return 'email';
