@@ -500,25 +500,37 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
   (`position` `start`/`end`, `after` con el texto visible de la sección tras la que va, o `replace` con el
   `section_id` de una sección de la herramienta para cambiarla en su lugar). `options` (sólo lee) da los tipos con
   cuántos hay publicados, sus clasificaciones con los nombres más usados, los diseños y, con la página, sus secciones.
-- **Los diseños** (`layout`): `grid` (tarjetas en 1 a 4 columnas según cuántas son; dos en tableta, una en celular),
+- **Los diseños** (`layout`): `grid` (tarjetas en 1 a 4 columnas según cuántas son y cuántas caben: unos 250 px por
+  tarjeta, así que en una página angosta, como la de un tema de bloques con su plantilla, van de dos en dos; dos en
+  tableta, una en celular),
   `featured` (una destacada grande y las demás chicas al lado; en celular, la grande arriba), `list` (una por renglón
   con la foto a la izquierda) y `headlines` (sólo titulares, sin foto; con más de cinco, en dos columnas). Cada sección
   es un contenedor con su título y uno o dos listados; en un sitio sin contenedores, una sección con columnas.
 - **Nombres.** La categoría se busca sin acentos ni mayúsculas entre las clasificaciones del tipo. Si no existe, o
   existe pero no tiene nada publicado, **no se crea una sección vacía**: el error dice las parecidas y las más usadas,
-  y pide preguntar (no elegir otra por la persona). Un nombre que es categoría y etiqueta a la vez se pregunta.
+  y pide preguntar (no elegir otra por la persona). Un nombre que es categoría y etiqueta a la vez, o dos categorías
+  con el mismo nombre dentro de otras, se preguntan: el error dice cada una con su categoría madre y su nombre interno,
+  que se acepta en `term`. Con `no_repeat` se calcula antes lo que ya muestran los listados de arriba (con las mismas
+  consultas acotadas): si no quedaría nada, tampoco se crea, y «lo que sale hoy» es lo que de verdad queda. El
+  Asistente habla español aunque el sitio esté en otro idioma («entradas», «categoría»).
 - **Colores y letras del sitio** (`palette()`; regla del dueño: en un sitio que ya existe se respetan los suyos). Lo
   que el kit define como propio va por referencia (`__globals__`: si mañana cambia el kit, la sección cambia con él);
-  donde el kit trae los valores de fábrica van los colores y las letras que el sitio usa de verdad
-  (`Digitalisimo_AI_Site_Look`), fijos; sin colores propios queda neutro. Siempre se elige un color que se lea sobre el
+  donde el kit trae los valores de fábrica van los colores que el sitio usa de verdad (`Digitalisimo_AI_Site_Look`) y
+  la letra de la página donde va la sección (también la de sus elementos atómicos), fijos; sin colores propios queda
+  neutro. Siempre se elige un color que se lea sobre el
   fondo (contraste WCAG), y nunca salen el azul ni el verde de fábrica del constructor.
 - **Tarjeta, borrador, vista previa y deshacer.** `add` pasa por la tarjeta en llano como cualquier escritura (sin
   casilla); sobre un borrador que creó la conversación corre sin tarjeta, como `build-composition`. Guarda como las
   herramientas del constructor: toma el documento que ellas editan (`get_doc_or_auto_save()`) y escribe con
   `Document_Mutator::save_as_draft( …, true )`, así que en una página publicada el cambio queda en el autoguardado de la
-  persona (lo que ven los visitantes no cambia) y la respuesta trae `preview_url`; se publica con `publish-document`.
-  `undo` quita la sección (o deja la anterior, si fue un `replace`) mientras nadie le haya cambiado lo que muestra; que
-  el editor vuelva a guardar la página no lo impide. El registro (`digitalisimo_ai_dynamic_list_changes`) es una opción
+  persona (lo que ven los visitantes no cambia); se publica con `publish-document`. La respuesta trae `preview_url`, la
+  vista previa de WordPress con su nonce: sin él, WordPress y el constructor enseñan la versión publicada (el enlace
+  sin nonce que devuelven las herramientas del constructor no muestra lo pendiente de una página publicada; comprobado
+  en Playground). Ese nonce es de la sesión del navegador, así que sólo se da en el chat; por el MCP con contraseña de
+  aplicación la respuesta manda a `create-preview-link`. `undo` quita la sección (o deja la anterior, si fue un
+  `replace`) mientras nadie le haya cambiado lo que muestra (tipo, categoría, cuántas, orden, exclusiones, título); que
+  el editor vuelva a guardar la página no lo impide, aunque quite los ajustes que valen lo de fábrica. A quien no puede
+  editar una página no se le dice ni su título. El registro (`digitalisimo_ai_dynamic_list_changes`) es una opción
   del sitio: en una red, cada sitio tiene el suyo.
 - **Las instrucciones** (`context()`, por el filtro `digitalisimo_ai_assistant_context`, en la parte variable para no
   cambiar el prefijo que la API guarda en caché). Sólo en un sitio con algo que listar (un tipo con tres publicaciones
@@ -530,13 +542,16 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
 - **Rendimiento.** Cada listado pide sólo sus N entradas (de 1 a 12, nunca todas) y carga los metadatos de esas N. El
   listado de Elements cuenta además todas las entradas del tipo para su paginación; estas secciones no paginan, así
   que llevan un identificador de consulta (`digitalisimo_ia_lista`) con el que IA Tools apaga esa cuenta
-  (`no_found_rows`) mientras el listado siga sin paginar. Medido en Playground con 23 000 entradas: @PERF@. Sin IA Tools
+  (`no_found_rows`) mientras el listado siga sin paginar. Medido en Playground con 23 000 entradas: las consultas de
+  los dos listados de la portada suman 67 ms acotadas y 121 ms sin acotar (mediana de tres visitas, SQLite); la página
+  completa casi no cambia (2.8 s en los dos casos, por el propio Playground). Sin IA Tools
   activo el listado sigue funcionando, con la cuenta de siempre.
 - **Lo que no hace.** Los productos salen con foto, nombre y resumen, sin precio ni botón de compra. No pone la sección
   en una página que no es del constructor. La sección va siempre al primer nivel de la página (antes, después o entre
-  sus secciones), no dentro de otra. No hay «ver más» ni paginación.
+  sus secciones), no dentro de otra. No hay «ver más» ni paginación. El fondo sobre el que se elige el color se lee del
+  kit: una sección sobre un fondo oscuro puesto a mano en la página puede necesitar ajuste.
 
-Pruebas: `tests/ia-assistant-listado.php` (L1–L13, con el constructor y el modelo simulados) y
+Pruebas: `tests/ia-assistant-listado.php` (L1–L14, con el constructor y el modelo simulados) y
 `tests/playground/ia-dynamic-list.sh` (tres sitios de prueba con el constructor real, el modelo simulado y Chrome).
 
 ## «Abrir el Asistente IA» por MCP
