@@ -18,43 +18,51 @@ defined( 'ABSPATH' ) || exit;
  * - **Qué se lee:** sólo los documentos que el núcleo cuenta (publicados, hechos con el constructor, de `POST_TYPES`)
  *   y, de ellos, sólo los que tienen alguna propiedad `classes` y alguna cadena que empiece como las clases globales
  *   del sitio (la consulta lo filtra en la base de datos); el JSON se decodifica únicamente si nombra una clase
- *   global que existe. Todo se lee con consultas propias, por ventanas
- *   de ID descendente y en lotes acotados por tamaño: ni la caché de objetos ni el gestor de documentos se llenan.
- * - **Resultado guardado:** un transitorio (`RESULT`). Guardar o borrar un documento, cambiar su estado o sus
+ *   global que existe. Todo se lee con consultas propias, por ventanas de ID descendente y en lotes acotados por
+ *   tamaño: ni la caché de objetos ni el gestor de documentos se llenan. La memoria queda acotada por el documento
+ *   más grande y por los topes del resultado, no por el número de documentos.
+ * - **Resultado guardado:** una fila propia en la tabla de opciones (`RESULT`, sin carga automática, con caducidad en
+ *   `UNTIL`), como un transitorio pero siempre en la base de datos: una caché de objetos que expulsa o no admite
+ *   valores grandes no puede dejar el recuento a medias. Guardar o borrar un documento, cambiar su estado o sus
  *   metadatos del constructor lo anota (`MARK` + ID, una fila por documento) y la siguiente petición vuelve a leer
  *   sólo esos documentos. Una clase nueva, demasiados cambios juntos, o un resultado con más de `REFRESH` segundos
- *   vuelven a contar todo el sitio. Una clase borrada deja de salir sin recontar nada.
+ *   vuelven a contar todo el sitio; mientras tanto los documentos anotados se siguen aplicando al resultado que se
+ *   sirve. Una clase borrada deja de salir sin recontar nada.
  * - **Tope de tiempo:** cada petición trabaja como mucho `LIMITS['time']` segundos (y nunca más del 40 % del
- *   `max_execution_time`), o `LIMITS['refresh']` si ya tiene un resultado que servir. Si el sitio no cabe, el recuento sigue donde se quedó: en la siguiente petición y en un
- *   evento de WP-Cron (`HOOK`). Mientras no haya un resultado completo se responde 503 (el editor reintenta solo);
- *   si ya hay uno, se sirve ese mientras el nuevo termina. Nunca se responde un recuento a medias: una clase a medio
- *   contar se vería «sin uso».
+ *   `max_execution_time`), o `LIMITS['refresh']` si ya tiene un resultado que servir. Si el sitio no cabe, el recuento
+ *   sigue donde se quedó: en la siguiente petición y en un evento de WP-Cron (`HOOK`), que sólo continúa un recuento
+ *   empezado. Mientras no haya un resultado completo se responde 503 (el editor reintenta solo); nunca se responde un
+ *   recuento a medias: una clase a medio contar se vería «sin uso».
  * - **Tope de memoria:** el resultado lista como mucho `LIMITS['pairs']` pares clase-documento y `LIMITS['refs']`
  *   elementos, empezando por los documentos más nuevos. Lo que no cabe se suma por clase y sale como una sola fila
- *   («Título (y N documentos más)»), así el total de cada clase sigue siendo exacto y ninguna clase usada parece
- *   libre.
+ *   («Título (y N documentos más)»): el total de cada clase no baja del real y ninguna clase usada parece libre. Un
+ *   documento ya resumido que cambia se suma otra vez (cuenta de más hasta el siguiente recuento, a la hora). Con el
+ *   resultado topado, el filtro «en esta página» del editor sólo ve los documentos listados.
  *
  * Diferencias con el núcleo, a propósito: los documentos salen del más nuevo al más antiguo por ID (el núcleo, por
- * fecha y con paginación por desplazamiento, que puede repetir o saltarse documentos), y se cuenta el JSON guardado
- * sin instanciar los elementos (el núcleo descarta los elementos de un widget que ya no está registrado).
+ * fecha y con paginación por desplazamiento, que puede repetir o saltarse documentos); se cuenta el JSON guardado sin
+ * instanciar los elementos (el núcleo descarta los elementos de un widget que ya no está registrado, y no aplica
+ * `elementor/document/load/data` ni migra el documento al leerlo); y las consultas no pasan por `WP_Query` (un plugin
+ * de idiomas que la filtre no limita el recuento al idioma en curso). Lo que no avisa de un cambio (un `UPDATE`
+ * directo, `delete_post_meta_by_key()`, una petición que muere antes de anotar) se corrige en el recuento diario.
  *
- * Todo es por sitio: en una red, cada sitio tiene su transitorio, sus filas y su evento.
+ * Todo es por sitio: en una red, cada sitio tiene sus filas y su evento.
  */
 final class Class_Usage {
 	const ROUTE   = '/elementor/v1/global-classes/usage';
-	const VERSION = 1;
+	const VERSION = 2;
 
-	/** Transitorios: el resultado completo y el recuento en curso. */
+	/**
+	 * Filas propias en la tabla de opciones, sin carga automática y leídas siempre de la base de datos: el resultado,
+	 * el recuento en curso, hasta cuándo vale el resultado (y se anotan cambios), cuándo avanzó el recuento en curso,
+	 * el cerrojo y los documentos cambiados.
+	 */
 	const RESULT = 'digitalisimo_elements_class_usage';
 	const STATE  = 'digitalisimo_elements_class_usage_scan';
-
-	/** Opción con carga automática (dos enteros): hasta cuándo se anotan cambios y cuándo avanzó el recuento en curso. */
-	const META = 'digitalisimo_elements_class_usage_meta';
-
-	/** Filas propias en la tabla de opciones, sin carga automática: cerrojo, revisión del resultado y documentos cambiados. */
-	const LOCK = 'digitalisimo_elements_class_usage_lock';
-	const REV  = 'digitalisimo_elements_class_usage_rev';
-	const MARK = 'digitalisimo_elements_class_usage_doc_';
+	const UNTIL  = 'digitalisimo_elements_class_usage_until';
+	const SCAN   = 'digitalisimo_elements_class_usage_scanning';
+	const LOCK   = 'digitalisimo_elements_class_usage_lock';
+	const MARK   = 'digitalisimo_elements_class_usage_doc_';
 
 	const HOOK = 'digitalisimo_elements_class_usage_scan';
 
@@ -66,7 +74,7 @@ final class Class_Usage {
 
 	/**
 	 * Topes (filtro `digitalisimo_elements_class_usage_limits`): segundos por petición (y por tramo de WP-Cron) cuando
-	 * aún no hay resultado, segundos que una petición dedica a refrescar un resultado que ya tiene, documentos por
+	 * aún no hay resultado, segundos que una petición dedica a poner al día un resultado que ya tiene, documentos por
 	 * ventana, bytes de `_elementor_data` por lote, pares clase-documento y elementos listados, y cambios que se aplican
 	 * de uno en uno.
 	 */
@@ -85,14 +93,27 @@ final class Class_Usage {
 	const EXCLUDED_TYPES = array( 'e-flexbox', 'template' );
 	const META_KEYS      = array( '_elementor_data', '_elementor_edit_mode', '_elementor_template_type' );
 
+	/** Documentos cambiados que se juntan antes de escribirlos, segundos que esperan y segundos que se recuerda `UNTIL`. */
+	const BUFFER       = 20;
+	const BUFFER_AGE   = 5;
+	const UNTIL_MEMORY = 30;
+
 	/** @var bool */
 	private static $initialized = false;
 
-	/** @var array<int,array<int,true>> Documentos cambiados en esta petición, por sitio, por anotar al terminar. */
+	/** @var array<int,array<int,true>> Documentos cambiados en esta petición, por sitio, por anotar. */
 	private static $pending = array();
 
-	/** @var bool */
+	/** @var int Cuántos hay por anotar y desde cuándo. */
+	private static $pending_count = 0;
+	private static $pending_since = 0;
+
+	/** @var bool Ya está enganchado el cierre de la petición; ya pasó (lo que llegue después se anota en el acto). */
 	private static $flush_hooked = false;
+	private static $closed       = false;
+
+	/** @var array<int,array{0:int,1:int}> `UNTIL` por sitio: [valor, cuándo se leyó]. */
+	private static $until = array();
 
 	/** @var array<string,string|null> Tipo de documento por «tipo de plantilla|tipo de entrada». */
 	private static $types = array();
@@ -110,6 +131,15 @@ final class Class_Usage {
 		add_action( 'added_post_meta', array( __CLASS__, 'meta_changed' ), 10, 3 );
 		add_action( 'updated_post_meta', array( __CLASS__, 'meta_changed' ), 10, 3 );
 		add_action( 'deleted_post_meta', array( __CLASS__, 'meta_changed' ), 10, 3 );
+	}
+
+	/** Para las pruebas: olvida lo que una petición recuerda (cada petición de verdad empieza así). */
+	public static function reset(): void {
+		self::$pending       = array();
+		self::$pending_count = 0;
+		self::$closed        = false;
+		self::$until         = array();
+		self::$types         = array();
 	}
 
 	// -----------------------------------------------------------------------------------------------------------------
@@ -131,7 +161,10 @@ final class Class_Usage {
 		return null === $response ? $result : $response;
 	}
 
-	/** La respuesta, un error 503 mientras el primer recuento no termina, o null si el núcleo no está disponible. */
+	/**
+	 * La respuesta, un error 503 mientras el primer recuento no termina, o null si el núcleo no está disponible o el
+	 * recuento no se pudo guardar (entonces contesta el núcleo, como antes).
+	 */
 	public static function respond() {
 		$ids = self::class_ids();
 		if ( null === $ids ) {
@@ -142,9 +175,13 @@ final class Class_Usage {
 		}
 		$limits = self::limits();
 		$budget = self::budget( $limits );
-		$result = self::load( self::RESULT );
+		$rows   = self::rows_get( array( self::RESULT, self::UNTIL, self::SCAN ) );
+		$result = (int) ( $rows[ self::UNTIL ] ?? 0 ) > time() ? self::decode( $rows[ self::RESULT ] ?? '' ) : null;
 		if ( null === $result ) {
-			$out = self::advance( $ids, microtime( true ) + $budget, $limits );
+			$out = self::advance( $ids, microtime( true ) + $budget, $limits, true );
+			if ( 'failed' === $out ) {
+				return null;
+			}
 			if ( ! is_array( $out ) ) {
 				self::schedule();
 				return new \WP_Error(
@@ -155,23 +192,27 @@ final class Class_Usage {
 			}
 			return self::response( self::build( $out, $ids ), 'recuento' );
 		}
-		$source = 'guardado';
-		$short  = microtime( true ) + min( $limits['refresh'], $budget );
-		$meta   = self::meta();
-		if ( $meta['scan'] > 0 ) {
+		// Primero, lo que cambió desde el resultado guardado; después, si hace falta, el recuento completo.
+		$short                  = microtime( true ) + min( $limits['refresh'], $budget );
+		list( $fresh, $marks )  = self::apply_marks( $result, $ids, $short, $limits );
+		$source                 = $fresh === $result ? 'guardado' : 'actualizado';
+		$result                 = $fresh;
+		$scan                   = (int) ( $rows[ self::SCAN ] ?? 0 );
+		$out                    = null;
+		if ( $scan > 0 ) {
 			// Hay un recuento completo en curso: lo lleva WP-Cron; si lleva parado más de STALL segundos, se empuja aquí.
-			$out = ( time() - $meta['scan'] ) > self::STALL ? self::advance( $ids, $short, $limits ) : 'more';
-		} elseif ( self::needs_rescan( $result, $ids, $limits ) ) {
-			$out = self::advance( $ids, $short, $limits );
-		} else {
-			$out = self::apply_marks( $result, $ids, $short, $limits );
+			$out = ( time() - $scan ) > self::STALL ? self::advance( $ids, $short, $limits, true ) : 'more';
+		} elseif ( 'busy' !== $marks && ( 'many' === $marks || self::needs_rescan( $result, $ids, $limits ) ) ) {
+			$out = self::advance( $ids, $short, $limits, true );
 		}
 		if ( is_array( $out ) ) {
-			$source = $out === $result ? $source : 'actualizado';
 			$result = $out;
-		} else {
-			self::schedule();
-			$source = 'guardado-recontando';
+			$source = 'actualizado';
+		} elseif ( null !== $out ) {
+			if ( 'failed' !== $out ) {
+				self::schedule();
+			}
+			$source .= '-recontando';
 		}
 		return self::response( self::build( $result, $ids ), $source );
 	}
@@ -191,7 +232,7 @@ final class Class_Usage {
 		return $response;
 	}
 
-	/** WP-Cron: un tramo del recuento; si no terminó, programa el siguiente. */
+	/** WP-Cron: un tramo de un recuento ya empezado (nunca empieza uno); si no terminó, programa el siguiente. */
 	public static function cron(): void {
 		$ids = self::class_ids();
 		if ( ! $ids ) {
@@ -199,11 +240,11 @@ final class Class_Usage {
 		}
 		$limits = self::limits();
 		try {
-			$out = self::advance( $ids, microtime( true ) + self::budget( $limits ), $limits );
+			$out = self::advance( $ids, microtime( true ) + self::budget( $limits ), $limits, false );
 		} catch ( \Throwable $e ) {
 			return;
 		}
-		if ( ! is_array( $out ) ) {
+		if ( 'more' === $out || 'locked' === $out ) {
 			self::schedule();
 		}
 	}
@@ -224,6 +265,18 @@ final class Class_Usage {
 	 * @param string[] $ids    Clases globales actuales.
 	 */
 	public static function build( array $result, array $ids ): array {
+		// Resumen por clase: lo que no cupo en el recuento, más los documentos ya resumidos que cambiaron después.
+		$more = isset( $result['more'] ) && is_array( $result['more'] ) ? $result['more'] : array();
+		foreach ( isset( $result['x'] ) && is_array( $result['x'] ) ? $result['x'] : array() as $page => $extra ) {
+			foreach ( isset( $extra[2] ) && is_array( $extra[2] ) ? $extra[2] : array() as $class => $count ) {
+				if ( isset( $more[ $class ] ) && is_array( $more[ $class ] ) ) {
+					$more[ $class ][0] = (int) $more[ $class ][0] + 1;
+					$more[ $class ][1] = (int) $more[ $class ][1] + (int) $count;
+				} else {
+					$more[ $class ] = array( 1, (int) $count, (int) $page, (string) ( $extra[0] ?? '' ), (string) ( $extra[1] ?? 'unknown' ) );
+				}
+			}
+		}
 		$out = array();
 		foreach ( $ids as $class ) {
 			$pages = isset( $result['u'][ $class ] ) && is_array( $result['u'][ $class ] ) ? $result['u'][ $class ] : array();
@@ -241,15 +294,15 @@ final class Class_Usage {
 					);
 				}
 			}
-			$more = isset( $result['more'][ $class ] ) && is_array( $result['more'][ $class ] ) ? $result['more'][ $class ] : array();
-			if ( $more && (int) ( $more[0] ?? 0 ) > 0 ) {
-				$extra  = (int) $more[0] - 1;
-				$title  = (string) ( $more[3] ?? '' );
+			$rest = isset( $more[ $class ] ) && is_array( $more[ $class ] ) ? $more[ $class ] : array();
+			if ( $rest && (int) ( $rest[0] ?? 0 ) > 0 ) {
+				$extra  = (int) $rest[0] - 1;
+				$title  = (string) ( $rest[3] ?? '' );
 				$list[] = array(
-					'pageId'   => (int) ( $more[2] ?? 0 ),
+					'pageId'   => (int) ( $rest[2] ?? 0 ),
 					'title'    => $extra > 0 ? sprintf( '%s (y %s documentos más)', $title, number_format( $extra, 0, '.', ' ' ) ) : $title,
-					'type'     => (string) ( $more[4] ?? 'unknown' ),
-					'total'    => (int) ( $more[1] ?? 0 ),
+					'type'     => (string) ( $rest[4] ?? 'unknown' ),
+					'total'    => (int) ( $rest[1] ?? 0 ),
 					'elements' => array(),
 				);
 			}
@@ -264,19 +317,25 @@ final class Class_Usage {
 	// Recuento completo, por tramos.
 
 	/**
-	 * Avanza el recuento completo hasta `$deadline` (siempre al menos un lote). Devuelve el resultado si terminó,
-	 * 'more' si queda sitio por leer o 'locked' si otra petición lo está haciendo.
+	 * Avanza el recuento completo hasta `$deadline` (siempre al menos un lote). Devuelve el resultado si terminó, 'more'
+	 * si queda sitio por leer, 'locked' si otra petición lo está haciendo, 'idle' si no hay recuento que continuar
+	 * (`$may_start` en false) o 'failed' si no se pudo guardar.
 	 *
 	 * @return array|string
 	 */
-	private static function advance( array $ids, float $deadline, array $limits ) {
+	private static function advance( array $ids, float $deadline, array $limits, bool $may_start ) {
 		$token = self::lock( (int) ceil( max( 0.0, $deadline - microtime( true ) ) ) + 30 );
 		if ( '' === $token ) {
 			return 'locked';
 		}
 		try {
-			$state = self::load( self::STATE );
+			$state = self::decode( self::row_get( self::STATE ) );
 			if ( null === $state || ( time() - (int) ( $state['started'] ?? 0 ) ) > self::REFRESH ) {
+				if ( ! $may_start ) {
+					self::row_delete( self::STATE );
+					self::row_delete( self::SCAN );
+					return 'idle';
+				}
 				$state = self::start( $ids );
 			}
 			$set  = array_fill_keys( (array) $state['ids'], true );
@@ -291,26 +350,35 @@ final class Class_Usage {
 			} while ( microtime( true ) < $deadline );
 			if ( ! $done ) {
 				$state['touched'] = time();
-				self::save( self::STATE, $state, self::REFRESH );
-				self::meta_set( time() + self::KEEP, time() );
+				if ( ! self::row_set( self::STATE, self::encode( $state ) ) ) {
+					self::row_delete( self::STATE );
+					self::row_delete( self::SCAN );
+					return 'failed';
+				}
+				self::row_set( self::SCAN, (string) time() );
+				self::row_set( self::UNTIL, (string) ( time() + self::KEEP ) );
 				return 'more';
 			}
 			unset( $state['cursor'], $state['touched'] );
 			$state['built'] = time();
-			$state['rev']   = self::stamp();
-			self::save( self::RESULT, $state, self::KEEP );
-			self::row_set( self::REV, $state['rev'] );
-			delete_transient( self::STATE );
-			self::meta_set( time() + self::KEEP, 0 );
+			if ( self::row_set( self::RESULT, self::encode( $state ) ) ) {
+				self::row_set( self::UNTIL, (string) ( time() + self::KEEP ) );
+			}
+			self::row_delete( self::STATE );
+			self::row_delete( self::SCAN );
 			return $state;
 		} finally {
 			self::unlock( $token );
 		}
 	}
 
-	/** Recuento nuevo: desde aquí se anotan los cambios, y los anotados hasta ahora sobran (se va a leer todo). */
+	/**
+	 * Recuento nuevo: desde aquí se anotan los cambios, y los anotados hasta ahora sobran para él (va a leer todo; al
+	 * resultado que se sirve mientras tanto ya se le aplicaron, `respond()`).
+	 */
 	private static function start( array $ids ): array {
-		self::meta_set( time() + self::KEEP, time() );
+		self::row_set( self::UNTIL, (string) ( time() + self::KEEP ) );
+		self::row_set( self::SCAN, (string) time() );
 		self::drop_marks_until( self::stamp() );
 		return array(
 			'v'       => self::VERSION,
@@ -326,6 +394,8 @@ final class Class_Usage {
 			'p'       => array(),
 			'u'       => array(),
 			'more'    => array(),
+			'x'       => array(),
+			'kept'    => array(),
 		);
 	}
 
@@ -340,48 +410,71 @@ final class Class_Usage {
 	}
 
 	/**
-	 * Aplica al resultado guardado los documentos anotados: quita lo que tenían y los vuelve a leer. Devuelve el
-	 * resultado (actualizado o igual), o 'more'/'locked' si eran demasiados y se empezó un recuento completo.
+	 * Aplica al resultado guardado los documentos anotados: quita lo que tenían y los vuelve a leer, por grupos y hasta
+	 * `$deadline` (lo que no dé tiempo queda anotado). Con un recuento completo en curso las marcas no se borran (el
+	 * recuento las necesita al terminar): se recuerda cuáles se aplicaron ya. Devuelve `[resultado, estado]`: 'ok',
+	 * 'many' (demasiadas: hace falta un recuento completo) o 'busy' (otra petición tiene el cerrojo).
 	 *
-	 * @return array|string
+	 * @return array{0:array,1:string}
 	 */
-	private static function apply_marks( array $result, array $ids, float $deadline, array $limits ) {
+	private static function apply_marks( array $result, array $ids, float $deadline, array $limits ): array {
 		$marks = self::read_marks( $limits['marks'] + 1 );
 		if ( ! $marks ) {
-			return $result;
+			return array( $result, 'ok' );
 		}
 		if ( count( $marks ) > $limits['marks'] ) {
-			return self::advance( $ids, $deadline, $limits );
+			return array( $result, 'many' );
 		}
 		$token = self::lock( 60 );
 		if ( '' === $token ) {
-			return $result;
+			return array( $result, 'busy' );
 		}
 		try {
-			// Otra petición guardó un resultado más nuevo que el leído aquí: no se pisa; las marcas siguen ahí.
-			if ( self::row_get( self::REV ) > (string) ( $result['rev'] ?? '' ) ) {
-				return $result;
+			// Dentro del cerrojo, el estado de ahora: otra petición pudo guardar un resultado más nuevo que el leído.
+			$rows  = self::rows_get( array( self::RESULT, self::SCAN ) );
+			$fresh = self::decode( $rows[ self::RESULT ] ?? '' );
+			if ( null === $fresh ) {
+				return array( $result, 'busy' );
 			}
-			$changed = array_keys( $marks );
-			rsort( $changed, SORT_NUMERIC );
-			$live = array();
-			foreach ( $changed as $id ) {
-				self::forget( $result, (int) $id );
-				if ( (int) $result['floor'] > 0 && (int) $id < (int) $result['floor'] ) {
-					$result['old'] = true; // Está sumado en la fila de resumen: sólo lo corrige un recuento completo.
-				} else {
-					$live[] = (int) $id;
+			$result   = $fresh;
+			$scanning = (int) ( $rows[ self::SCAN ] ?? 0 ) > 0;
+			$kept     = isset( $result['kept'] ) && is_array( $result['kept'] ) ? $result['kept'] : array();
+			$todo     = $marks;
+			if ( $scanning ) {
+				// Las que ya se aplicaron a este resultado siguen anotadas para el recuento: no se vuelven a leer.
+				foreach ( $todo as $id => $stamp ) {
+					if ( isset( $kept[ $id ] ) && (string) $kept[ $id ] === (string) $stamp ) {
+						unset( $todo[ $id ] );
+					}
+				}
+				if ( ! $todo ) {
+					return array( $result, 'ok' );
 				}
 			}
-			$rows = $live ? self::candidates( $live ) : array();
-			if ( $rows ) {
-				self::scan_rows( $rows, $result, array_fill_keys( $ids, true ), INF, $limits, false );
+			krsort( $todo, SORT_NUMERIC );
+			$set  = array_fill_keys( $ids, true );
+			$done = array();
+			foreach ( array_chunk( $todo, 50, true ) as $chunk ) {
+				foreach ( array_keys( $chunk ) as $id ) {
+					self::forget( $result, (int) $id );
+				}
+				$found = self::candidates( array_keys( $chunk ) );
+				if ( $found ) {
+					self::scan_rows( $found, $result, $set, INF, $limits, false );
+				}
+				$done += $chunk;
+				if ( microtime( true ) >= $deadline ) {
+					break;
+				}
 			}
-			$result['rev'] = self::stamp();
-			self::save( self::RESULT, $result, self::meta()['until'] - time() );
-			self::row_set( self::REV, $result['rev'] );
-			self::drop_marks( $marks );
-			return $result;
+			$result['kept'] = $scanning ? $done + $kept : array();
+			if ( ! self::row_set( self::RESULT, self::encode( $result ) ) ) {
+				return array( $fresh, 'busy' );
+			}
+			if ( ! $scanning ) {
+				self::drop_marks( $done );
+			}
+			return array( $result, 'ok' );
 		} finally {
 			self::unlock( $token );
 		}
@@ -403,6 +496,7 @@ final class Class_Usage {
 		if ( ! $hits ) {
 			return $last;
 		}
+		$plain     = self::plain( $set );
 		$templates = self::first_meta( '_elementor_template_type', array_keys( $hits ) );
 		$batch     = array();
 		$bytes     = 0;
@@ -428,7 +522,7 @@ final class Class_Usage {
 				}
 				$type = self::doc_type( (string) ( $templates[ $id ] ?? '' ), $rows[ $id ][1] );
 				if ( null !== $type ) {
-					self::record( $acc, (int) $id, $rows[ $id ][0], $type, self::collect( $data[ $id ], $set ), $limits, $scan );
+					self::record( $acc, (int) $id, $rows[ $id ][0], $type, self::collect( $data[ $id ], $set, $plain ), $limits, $scan );
 				}
 				unset( $data[ $id ] );
 			}
@@ -443,12 +537,13 @@ final class Class_Usage {
 	 * Uso de las clases de `$set` en el `_elementor_data` de un documento: clase => IDs de elemento, en el orden en
 	 * que los recorre el núcleo (`DB::iterate_data()`: primero los hijos).
 	 *
-	 * @param mixed $raw Valor del metadato tal como está en la base de datos.
+	 * @param mixed $raw      Valor del metadato tal como está en la base de datos.
+	 * @param bool  $precheck Mirar antes el texto para no decodificar un documento que no nombra ninguna clase.
 	 */
-	public static function collect( $raw, array $set ): array {
+	public static function collect( $raw, array $set, bool $precheck = true ): array {
 		$data = is_string( $raw ) && function_exists( 'maybe_unserialize' ) ? maybe_unserialize( $raw ) : $raw;
 		if ( is_string( $data ) ) {
-			if ( '' === $data || ! self::may_use( $data, $set ) ) {
+			if ( '' === $data || ( $precheck && ! self::may_use( $data, $set ) ) ) {
 				return array();
 			}
 			$data = json_decode( $data, true );
@@ -463,7 +558,7 @@ final class Class_Usage {
 	/**
 	 * ¿Puede este JSON usar alguna clase de `$set`? Sólo dice que no cuando todas las propiedades `classes` tienen la
 	 * forma simple de siempre (un objeto sin objetos dentro) y ninguna nombra una clase conocida; ante cualquier duda,
-	 * sí, y el documento se decodifica.
+	 * sí, y el documento se decodifica. Sólo vale si los ID de `$set` son simples (`plain()`).
 	 */
 	private static function may_use( string $json, array $set ): bool {
 		$keys = preg_match_all( '/"classes"\s*:/', $json );
@@ -489,6 +584,16 @@ final class Class_Usage {
 			}
 		}
 		return false;
+	}
+
+	/** ¿Son todos los ID letras, cifras, `_` y `-`? Con otro carácter (una llave, una comilla) no se mira el texto antes. */
+	private static function plain( array $set ): bool {
+		foreach ( array_keys( $set ) as $id ) {
+			if ( ! preg_match( '/^[A-Za-z0-9_-]+$/', (string) $id ) ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static function walk( array $node, array $set, array &$found, int $depth ): void {
@@ -543,7 +648,11 @@ final class Class_Usage {
 		return null !== $prefix && strlen( $prefix ) >= 2 && preg_match( '/^[A-Za-z][A-Za-z0-9_-]*$/', $prefix ) ? $prefix : '';
 	}
 
-	/** Anota el uso de un documento: listado, o sumado a la fila de resumen de cada clase si ya no cabe. */
+	/**
+	 * Anota el uso de un documento: listado, o sumado al resumen de cada clase si ya no cabe. Fuera de un recuento
+	 * (`$scan` en false), un documento ya resumido se anota aparte (`x`): su uso anterior sigue sumado en `more` y no se
+	 * puede restar, así que cuenta de más hasta el siguiente recuento, pero una clase recién aplicada nunca parece libre.
+	 */
 	private static function record( array &$acc, int $id, string $title, string $type, array $found, array $limits, bool $scan ): void {
 		if ( ! $found ) {
 			return;
@@ -552,6 +661,11 @@ final class Class_Usage {
 			$acc['floor'] = (int) $acc['low'] > 0 ? (int) $acc['low'] : $id + 1;
 		}
 		if ( (int) $acc['floor'] > 0 && $id < (int) $acc['floor'] ) {
+			if ( ! $scan ) {
+				$acc['x'][ $id ] = array( $title, $type, array_map( 'count', $found ) );
+				$acc['old']      = true;
+				return;
+			}
 			foreach ( $found as $class => $elements ) {
 				if ( isset( $acc['more'][ $class ] ) ) {
 					++$acc['more'][ $class ][0];
@@ -571,8 +685,12 @@ final class Class_Usage {
 		$acc['low'] = (int) $acc['low'] > 0 ? min( (int) $acc['low'], $id ) : $id;
 	}
 
-	/** Quita del resultado lo que tenía un documento listado. */
+	/** Quita del resultado lo que tenía un documento listado (o anotado aparte); uno ya resumido queda por recontar. */
 	private static function forget( array &$acc, int $id ): void {
+		unset( $acc['x'][ $id ] );
+		if ( (int) $acc['floor'] > 0 && $id < (int) $acc['floor'] ) {
+			$acc['old'] = true;
+		}
 		if ( ! isset( $acc['p'][ $id ] ) ) {
 			return;
 		}
@@ -634,7 +752,7 @@ final class Class_Usage {
 	}
 
 	// -----------------------------------------------------------------------------------------------------------------
-	// Consultas. Todas acotadas: una ventana de documentos o una lista de ID.
+	// Consultas de documentos. Todas acotadas: una ventana de documentos o una lista de ID.
 
 	private static function in( array $ids ): string {
 		return implode( ',', array_map( 'intval', $ids ) );
@@ -749,34 +867,69 @@ final class Class_Usage {
 		}
 	}
 
-	/** Anota un documento cambiado; se escribe una sola vez, al terminar la petición. Sin resultado vigente, nada. */
+	/**
+	 * Anota un documento cambiado. Se juntan y se escriben al terminar la petición, o antes si ya son BUFFER o llevan
+	 * BUFFER_AGE segundos (un proceso largo no los guarda hasta el final). Sin resultado vigente, nada.
+	 */
 	private static function mark( int $id ): void {
 		$blog = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0;
 		if ( $id <= 0 || isset( self::$pending[ $blog ][ $id ] ) ) {
 			return;
 		}
-		$until = self::meta()['until'];
+		$until = self::until( $blog );
 		if ( $until <= time() ) {
 			if ( $until > 0 ) {
-				// El resultado caducó sin que nadie lo pidiera: se retiran las marcas que quedaran y se deja de anotar.
-				self::drop_marks_until( self::stamp() );
-				delete_option( self::META );
+				self::expire( $blog, $until );
 			}
 			return;
 		}
 		if ( ! self::$flush_hooked ) {
 			self::$flush_hooked = true;
-			add_action( 'shutdown', array( __CLASS__, 'flush_marks' ), 9999, 0 );
+			add_action( 'shutdown', array( __CLASS__, 'shutdown' ), 9999, 0 );
 		}
 		self::$pending[ $blog ][ $id ] = true;
+		self::$pending_since           = self::$pending_count ? self::$pending_since : time();
+		++self::$pending_count;
+		if ( self::$closed || self::$pending_count >= self::BUFFER || ( time() - self::$pending_since ) >= self::BUFFER_AGE ) {
+			self::flush_marks();
+		}
 	}
 
-	/** `shutdown`: una fila por documento, en su sitio, con la hora de ahora (posterior al cambio). */
+	/** Hasta cuándo se anotan cambios en este sitio; se recuerda UNTIL_MEMORY segundos (un proceso largo vuelve a mirar). */
+	private static function until( int $blog ): int {
+		if ( ! isset( self::$until[ $blog ] ) || ( time() - self::$until[ $blog ][1] ) > self::UNTIL_MEMORY ) {
+			self::$until[ $blog ] = array( (int) self::row_get( self::UNTIL ), time() );
+		}
+		return self::$until[ $blog ][0];
+	}
+
+	/**
+	 * El resultado caducó sin que nadie lo pidiera: se retiran sus filas y las marcas anteriores a la caducidad, y se
+	 * deja de anotar. Sólo si `UNTIL` sigue siendo el caducado: un recuento que acaba de empezar no se toca.
+	 */
+	private static function expire( int $blog, int $until ): void {
+		global $wpdb;
+		self::$until[ $blog ] = array( 0, time() );
+		if ( ! $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", self::UNTIL, (string) $until ) ) ) {
+			return;
+		}
+		self::row_delete( self::RESULT );
+		self::drop_marks_until( sprintf( '%016d', $until * 1000000 ) );
+	}
+
+	/** `shutdown`: lo pendiente; lo que se anote después ya no espera. */
+	public static function shutdown(): void {
+		self::$closed = true;
+		self::flush_marks();
+	}
+
+	/** Una fila por documento, en su sitio, con la hora de ahora (posterior al cambio). */
 	public static function flush_marks(): void {
 		global $wpdb;
-		$pending       = self::$pending;
-		self::$pending = array();
-		$current       = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0;
+		$pending             = self::$pending;
+		self::$pending       = array();
+		self::$pending_count = 0;
+		$current             = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0;
 		foreach ( $pending as $blog => $ids ) {
 			$switch = $blog !== $current && function_exists( 'is_multisite' ) && is_multisite();
 			if ( $switch ) {
@@ -846,36 +999,27 @@ final class Class_Usage {
 	}
 
 	// -----------------------------------------------------------------------------------------------------------------
-	// Almacén.
+	// Almacén: filas propias, siempre de la base de datos (nunca de la caché de objetos).
 
 	/** Hora en microsegundos con ancho fijo: se compara como texto, aquí y en la base de datos. */
 	private static function stamp(): string {
 		return sprintf( '%016d', (int) round( microtime( true ) * 1000000 ) );
 	}
 
-	/** @return array{until:int,scan:int} */
-	private static function meta(): array {
-		$meta = get_option( self::META, array() );
-		$meta = is_array( $meta ) ? $meta : array();
-		return array(
-			'until' => (int) ( $meta['until'] ?? 0 ),
-			'scan'  => (int) ( $meta['scan'] ?? 0 ),
-		);
+	/** JSON (no `serialize`: vuelve de la base de datos), comprimido si se puede. */
+	private static function encode( array $data ): string {
+		$json = wp_json_encode( $data );
+		if ( ! is_string( $json ) ) {
+			return '';
+		}
+		if ( strlen( $json ) > 4096 && function_exists( 'gzdeflate' ) && function_exists( 'gzinflate' ) ) {
+			$binary = gzdeflate( $json, 6 );
+			$json   = false !== $binary ? 'z:' . base64_encode( $binary ) : $json;
+		}
+		return $json;
 	}
 
-	private static function meta_set( int $until, int $scan ): void {
-		update_option(
-			self::META,
-			array(
-				'until' => $until,
-				'scan'  => $scan,
-			),
-			true
-		);
-	}
-
-	private static function load( string $key ): ?array {
-		$raw = get_transient( $key );
+	private static function decode( $raw ): ?array {
 		if ( ! is_string( $raw ) || '' === $raw ) {
 			return null;
 		}
@@ -890,27 +1034,34 @@ final class Class_Usage {
 		return $data;
 	}
 
-	/** JSON (no `serialize`: se vuelve a leer de la base de datos o de la caché), comprimido si se puede. */
-	private static function save( string $key, array $data, int $ttl ): void {
-		$json = wp_json_encode( $data );
-		if ( ! is_string( $json ) ) {
-			return;
-		}
-		if ( strlen( $json ) > 4096 && function_exists( 'gzdeflate' ) && function_exists( 'gzinflate' ) ) {
-			$binary = gzdeflate( $json, 6 );
-			$json   = false !== $binary ? 'z:' . base64_encode( $binary ) : $json;
-		}
-		set_transient( $key, $json, max( 60, $ttl ) );
-	}
-
 	private static function row_get( string $name ): string {
 		global $wpdb;
 		return (string) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $name ) );
 	}
 
-	private static function row_set( string $name, string $value ): void {
+	/** Varias filas en una consulta: nombre => valor. */
+	private static function rows_get( array $names ): array {
 		global $wpdb;
-		$wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no') ON DUPLICATE KEY UPDATE option_value = VALUES(option_value)", $name, $value ) );
+		$out = array();
+		$sql = $wpdb->prepare( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name IN (" . implode( ', ', array_fill( 0, count( $names ), '%s' ) ) . ')', $names );
+		foreach ( (array) $wpdb->get_results( $sql ) as $row ) {
+			$out[ (string) $row->option_name ] = (string) $row->option_value;
+		}
+		return $out;
+	}
+
+	/** Escribe una fila; false si el valor está vacío o la base de datos no lo aceptó. */
+	private static function row_set( string $name, string $value ): bool {
+		global $wpdb;
+		if ( '' === $value ) {
+			return false;
+		}
+		return false !== $wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no') ON DUPLICATE KEY UPDATE option_value = VALUES(option_value)", $name, $value ) );
+	}
+
+	private static function row_delete( string $name ): void {
+		global $wpdb;
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s", $name ) );
 	}
 
 	/** Cerrojo de una fila (como el de las actualizaciones de WordPress): devuelve su valor, o '' si lo tiene otra petición. */
