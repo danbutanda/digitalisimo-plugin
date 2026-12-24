@@ -820,6 +820,9 @@ final class Php_Errors {
 		if ( ! $routes && ! isset( $e['routes'] ) && '' !== (string) ( $e['url'] ?? '' ) ) {
 			$routes[] = array( 'route' => self::route( (string) $e['url'] ), 'method' => (string) ( $e['method'] ?? '' ), 'count' => 1, 'last_at' => gmdate( 'c', $at ), 'last_at_local' => function_exists( 'wp_date' ) ? (string) wp_date( 'j/m/Y H:i', $at ) : gmdate( 'Y-m-d H:i', $at ) );
 		}
+		// El causante se busca por la ruta donde más pasa, no por la última: un error que junta varias rutas (memoria o
+		// tiempo agotados) no cambia de culpable porque la última vez cayera en otra.
+		$where = $routes ? explode( ' · action=', $routes[0]['route'], 2 ) : array( (string) ( $e['url'] ?? '' ), (string) ( $e['action'] ?? '' ) );
 		$other = isset( $e['routes'] ) ? max( 0, (int) ( $e['rest'] ?? 0 ) ) : max( 0, (int) ( $e['count'] ?? 1 ) - count( $routes ) );
 		$out   = array(
 			'at'       => gmdate( 'c', $at ),
@@ -835,7 +838,7 @@ final class Php_Errors {
 			'context'  => (string) ( $e['context'] ?? '' ),
 			'from'     => $from,
 			'verified' => $verified,
-			'culprit'  => self::culprit( (string) ( $e['origin'] ?? '' ), (string) ( $e['file'] ?? '' ), $verified, (string) ( $e['url'] ?? '' ), (string) ( $e['action'] ?? '' ) ),
+			'culprit'  => self::culprit( (string) ( $e['origin'] ?? '' ), (string) ( $e['file'] ?? '' ), $verified, $where[0], $where[1] ?? '' ),
 			'routes'       => $routes,
 			'routes_other' => $other,
 		);
@@ -912,7 +915,7 @@ final class Php_Errors {
 			} else {
 				$at = strpos( (string) $url, '/wp-json/' );
 				if ( false !== $at && function_exists( 'rest_get_server' ) && function_exists( 'did_action' ) && did_action( 'rest_api_init' ) ) {
-					$path   = '/' . trim( substr( (string) $url, $at + 9 ), '/' );
+					$path   = '/' . trim( str_replace( '{n}', '1', substr( (string) $url, $at + 9 ) ), '/' ); // `{n}`: un ID, en el desglose.
 					$routes = (array) rest_get_server()->get_routes();
 					$space  = preg_match( '#^/([^/]+/[^/]+)(?:/|$)#', $path, $m ) ? '/' . $m[1] . '/' : '';
 					$near   = null;
@@ -923,14 +926,15 @@ final class Php_Errors {
 							$callback = $first['callback'];
 							break;
 						}
-						// La dirección guardada puede ir recortada o con un tramo oculto: vale otra ruta del mismo espacio.
-						if ( null === $near && '' !== $space && 0 === strpos( (string) $route . '/', $space ) ) $near = $first['callback'];
+						// La dirección guardada puede ir recortada o con un tramo oculto: vale otra ruta del mismo espacio
+						// (no su índice, `/espacio/v1`, que lo atiende WordPress).
+						if ( null === $near && '' !== $space && 0 === strpos( (string) $route, $space ) ) $near = $first['callback'];
 					}
 					if ( null === $callback ) $callback = $near;
 				}
 			}
 			// El guardado del constructor (`elementor_ajax`) sólo se registra en la administración: vale el archivo del núcleo.
-			$known = null === $callback && 0 === strpos( $action, 'elementor' ) && defined( 'ELEMENTOR__FILE__' ) ? (string) ELEMENTOR__FILE__ : '';
+			$known = null === $callback && 'elementor_ajax' === $action && defined( 'ELEMENTOR__FILE__' ) ? (string) ELEMENTOR__FILE__ : '';
 			if ( null === $callback && '' === $known ) return '';
 			if ( '' !== $known ) $ref = null;
 			elseif ( $callback instanceof \Closure || ( is_string( $callback ) && function_exists( $callback ) ) ) $ref = new \ReflectionFunction( $callback );

@@ -522,6 +522,7 @@ require ABSPATH . 'wp-includes/rest-nucleo.php';
 $GLOBALS['pe']['routes'] = array(
 	'/'                              => array( array( 'callback' => array( new Nucleo_Rest(), 'get_items' ) ) ),
 	'/wp/v2/posts'                   => array( array( 'callback' => array( new Nucleo_Rest(), 'get_items' ) ) ),
+	'/roto/v1'                       => array( array( 'callback' => array( new Nucleo_Rest(), 'get_items' ) ) ), // El índice del espacio lo atiende WordPress.
 	'/roto/v1/lista'                 => array( array( 'callback' => $closure ) ),
 	'/roto/v1/cosas/(?P<id>[\d]+)'   => array( array( 'callback' => 'roto_rest_cosas' ) ),
 	'/rara/v1/(?P<x>[a-z'            => array( array( 'callback' => 'roto_rest_cosas' ) ),
@@ -561,6 +562,17 @@ P::reset();
 P::capture( $mem( 3 ), array( 'url' => '/wp-json/roto/v1/cosas/55?x=1', 'method' => 'GET', 'context' => 'rest', 'site' => 0 ), time() - 3600 );
 $out = P::execute( array() );
 pe_check( 'route' === ( $out['errors'][0]['culprit']['via'] ?? '' ) && false !== strpos( $out['summary'], 'en una petición del plugin «Plugin Roto»' ) && false === strpos( $out['summary'], 'cosas' ), 'E9 el resumen no lo atribuye por la ruta: ' . $out['summary'] );
+
+// Un error que junta varias rutas: manda la ruta donde más pasa, no la última; un ID como {n} también se reconoce.
+$GLOBALS['pe']['options'][ P::OPTION ] = array();
+foreach ( array( '/wp-json/roto/v1/cosas/55', '/wp-json/roto/v1/cosas/56', '/contacto/' ) as $i => $u ) { P::reset(); P::capture( $mem( 4 + $i ), array( 'url' => $u, 'method' => 'GET', 'context' => 'web', 'site' => 0 ), time() - 3000 + 60 * $i ); }
+$multi = P::execute( array() );
+pe_check( 3 === $multi['errors'][0]['count'] && '/contacto/' === $multi['errors'][0]['url'] && 'roto' === $multi['errors'][0]['culprit']['folder'] && 'route' === $multi['errors'][0]['culprit']['via'], 'E9 el causante sale de la última ruta y no de la más frecuente: ' . json_encode( $multi['errors'][0]['culprit'], JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['wp_filter'] = $GLOBALS['wp_filter'] ?? array();
+pe_check( '' === P::route_owner( '/wp-admin/admin-ajax.php', 'elementor_inventada' ), 'E9 una acción inventada que empieza como el constructor se le atribuye.' );
+$GLOBALS['pe']['options'][ P::OPTION ] = array();
+P::reset();
+P::capture( $mem( 3 ), array( 'url' => '/wp-json/roto/v1/cosas/55?x=1', 'method' => 'GET', 'context' => 'rest', 'site' => 0 ), time() - 3600 );
 
 // E10 · memoria o tiempo agotados: nota para quien lee.
 pe_check( false !== strpos( $out['errors'][0]['note'] ?? '', 'soporte de DIGITALÍSIMO' ) && false !== strpos( $out['errors'][0]['note'] ?? '', 'No recomiendes subir' ) && false !== strpos( $out['errors'][0]['note'] ?? '', 'hosting' ), 'E10 la memoria agotada no lleva la nota: ' . json_encode( $out['errors'][0]['note'] ?? null, JSON_UNESCAPED_UNICODE ) );

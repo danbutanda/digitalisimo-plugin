@@ -67,6 +67,11 @@ function digi_cu_totals( $usage ) {
 	}
 	return $out;
 }
+/** Una fila propia del recuento (resultado, recuento en curso…), leída de la base de datos; `$delete` la borra. */
+function digi_cu_row( $name, $delete = false ) {
+	global $wpdb;
+	return $delete ? $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s", $name ) ) : $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+}
 function digi_cu_marks() {
 	global $wpdb;
 	return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE 'digitalisimo\\_elements\\_class\\_usage\\_doc\\_%'" );
@@ -213,14 +218,15 @@ switch ( $digi_step ) {
 		break;
 
 	case 'tramos':
-		delete_transient( 'digitalisimo_elements_class_usage' );
-		delete_transient( 'digitalisimo_elements_class_usage_scan' );
-		delete_option( 'digitalisimo_elements_class_usage_meta' );
+		digi_cu_row( 'digitalisimo_elements_class_usage', true );
+		digi_cu_row( 'digitalisimo_elements_class_usage_scan', true );
+		digi_cu_row( 'digitalisimo_elements_class_usage_until', true );
+		digi_cu_row( 'digitalisimo_elements_class_usage_scanning', true );
 		add_filter( 'digitalisimo_elements_class_usage_limits', static function ( $limits ) { return array_merge( $limits, $GLOBALS['digi_limits'] ); } );
 		$first = digi_cu_ask();
-		digi_cu_check( 503 === $first['status'] && false !== wp_next_scheduled( 'digitalisimo_elements_class_usage_scan' ) && false !== get_transient( 'digitalisimo_elements_class_usage_scan' ), 'tramos: sin tiempo no se respondió 503 con el recuento guardado y el evento programado: ' . wp_json_encode( array( $first['status'], wp_next_scheduled( 'digitalisimo_elements_class_usage_scan' ) ) ) );
+		digi_cu_check( 503 === $first['status'] && false !== wp_next_scheduled( 'digitalisimo_elements_class_usage_scan' ) && null !== digi_cu_row( 'digitalisimo_elements_class_usage_scan' ), 'tramos: sin tiempo no se respondió 503 con el recuento guardado y el evento programado: ' . wp_json_encode( array( $first['status'], wp_next_scheduled( 'digitalisimo_elements_class_usage_scan' ) ) ) );
 		$runs = 0;
-		while ( false === get_transient( 'digitalisimo_elements_class_usage' ) && $runs < 500 ) {
+		while ( null === digi_cu_row( 'digitalisimo_elements_class_usage' ) && $runs < 500 ) {
 			wp_clear_scheduled_hook( 'digitalisimo_elements_class_usage_scan' );
 			do_action( 'digitalisimo_elements_class_usage_scan' );
 			++$runs;
@@ -233,7 +239,7 @@ switch ( $digi_step ) {
 		break;
 
 	case 'tope':
-		delete_transient( 'digitalisimo_elements_class_usage' );
+		digi_cu_row( 'digitalisimo_elements_class_usage', true );
 		add_filter( 'digitalisimo_elements_class_usage_limits', static function ( $limits ) { return array_merge( $limits, $GLOBALS['digi_limits'] ); } );
 		$ours          = digi_cu_ask();
 		list( $core )  = digi_cu_core();
@@ -243,7 +249,7 @@ switch ( $digi_step ) {
 		}
 		$digi_result['tope'] = array( 'rows' => $rows, 'totals' => digi_cu_totals( $ours['data'] ), 'core_totals' => digi_cu_totals( $core ) );
 		digi_cu_check( 200 === $ours['status'] && digi_cu_totals( $ours['data'] ) === digi_cu_totals( $core ) && $rows < 40, "tope: con el resultado topado ({$rows} filas) los totales no son los del núcleo: " . wp_json_encode( $digi_result['tope'] ) );
-		delete_transient( 'digitalisimo_elements_class_usage' );
+		digi_cu_row( 'digitalisimo_elements_class_usage', true );
 		break;
 
 	case 'tools':

@@ -689,6 +689,7 @@ namespace {
 	check( in_array( 72, $wpdb->marks( 'wp_options' ), true ) && array( 73 ) === $wpdb->marks( 'wp_2_options' ) && ! in_array( 73, $wpdb->marks( 'wp_options' ), true ) && 1 === $GLOBALS['digi_blog'] && 'wp_options' === $wpdb->options, 'En una red, cada documento cambiado se anota en la tabla de su sitio' );
 	$GLOBALS['digi_multi'] = false;
 	// El resultado caducó sin que nadie lo pidiera: se deja de anotar y se retiran sus filas y las marcas viejas.
+	$wpdb->forget( $u::MARK . '72' );
 	$wpdb->put( $u::UNTIL, (string) ( time() - 10 ) );
 	$wpdb->put( $u::MARK . '74', sprintf( '%016d', ( time() - 20 ) * 1000000 ) );
 	$u::reset();
