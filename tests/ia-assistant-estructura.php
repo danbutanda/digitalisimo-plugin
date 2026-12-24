@@ -317,6 +317,7 @@ function get_term_by( $field, $value, $tax ) { foreach ( $GLOBALS['terms'] as $t
 function get_terms( $args = array() ) { $out = array(); foreach ( $GLOBALS['terms'] as $t ) { if ( isset( $args['taxonomy'] ) && ! in_array( $t->taxonomy, (array) $args['taxonomy'], true ) ) continue; if ( isset( $args['slug'] ) && ! in_array( $t->slug, (array) $args['slug'], true ) ) continue; if ( isset( $args['search'] ) && false === mb_stripos( remove_accents( $t->name ), remove_accents( (string) $args['search'] ) ) && false === stripos( $t->slug, (string) $args['search'] ) ) continue; $out[] = get_term( $t->term_id ); } return $out; }
 function get_objects_in_term( $id, $tax ) { $out = array(); foreach ( $GLOBALS['rel'] as $p => $by ) if ( in_array( (int) $id, $by[ $tax ] ?? array(), true ) ) $out[] = (string) $p; return $out; }
 function wp_get_object_terms( $id, $tax, $args = array() ) { return $GLOBALS['rel'][ (int) $id ][ $tax ] ?? array(); }
+function get_post_thumbnail_id( $post = null ) { $id = is_object( $post ) ? $post->ID : (int) $post; return isset( $GLOBALS['thumbs'][ $id ] ) ? 9000 + $id : 0; }
 function get_the_post_thumbnail_url( $post, $size = 'post-thumbnail' ) { $id = is_object( $post ) ? $post->ID : (int) $post; return isset( $GLOBALS['thumbs'][ $id ] ) ? 'https://sitio.test/wp-content/uploads/' . $GLOBALS['thumbs'][ $id ] : false; }
 function get_user_by( $field, $value ) { foreach ( $GLOBALS['users'] as $id => $u ) if ( ( 'id' === $field && (int) $value === $id ) || ( 'slug' === $field && ( $u['slug'] ?? '' ) === $value ) ) return (object) array( 'ID' => $id, 'display_name' => $u['name'], 'user_nicename' => $u['slug'] ?? '' ); return false; }
 $GLOBALS['users'][4] = array( 'name' => 'Redacción Deportiva', 'slug' => 'redaccion', 'caps' => array( 'edit_posts', 'read' ) );
@@ -360,6 +361,11 @@ check( array( 'post_id', 'titulo', 'fecha', 'enlace' ) === array_keys( $e6['entr
 check( 'https://sitio.test' === ( $e6['direccion_del_sitio'] ?? '' ), 'B3: la dirección del sitio va una vez, para armar los enlaces completos' );
 $GLOBALS['posts'][ $news[14] ]->post_excerpt = 'Resumen de la nota catorce.';
 $r7 = $pt( array( 'action' => 'search', 'term_id' => 501, 'include' => array( 'imagen', 'extracto' ) ) );
+// Con la imagen va su id en la biblioteca (conversación real: sin él, el modelo buscó cada imagen por su título).
+$with_id = array_values( array_filter( (array) ( $r7['entradas_del_termino']['entradas'] ?? array() ), function ( $row ) { return isset( $row['imagen_id'] ); } ) );
+check( $with_id && 9000 + (int) $with_id[0]['post_id'] === $with_id[0]['imagen_id'] && '' !== (string) $with_id[0]['imagen'], 'B3: la imagen trae también su id (imagen_id): ' . json_encode( $with_id[0] ?? ( $r7['entradas_del_termino']['entradas'][0] ?? null ), JSON_UNESCAPED_UNICODE ) );
+$no_img = array_values( array_filter( (array) ( $r7['entradas_del_termino']['entradas'] ?? array() ), function ( $row ) { return '' === (string) ( $row['imagen'] ?? '' ); } ) );
+check( ! $no_img || ! isset( $no_img[0]['imagen_id'] ), 'B3: una entrada sin imagen no trae imagen_id' );
 $f7 = $r7['entradas_del_termino']['entradas'][0] ?? array();
 check( 'https://sitio.test/wp-content/uploads/nota-14.jpg' === ( $f7['imagen'] ?? '' ) && 'Resumen de la nota catorce.' === ( $f7['extracto'] ?? '' ), 'B3: la imagen y el extracto, sólo si se piden: ' . json_encode( $f7, JSON_UNESCAPED_UNICODE ) );
 // Una etiqueta con muchas notas de títulos largos, como las de un diario: 50 caben enteras en un resultado.

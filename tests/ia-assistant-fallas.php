@@ -66,7 +66,8 @@ $notes  = function ( $ev ) use ( $of ) { return implode( ' | ', array_map( funct
 $toolmsgs = function ( array $request ) { return array_values( array_filter( $request['messages'], function ( $m ) { return 'tool' === $m['role']; } ) ); };
 
 /* ---------------- F1: respuesta cortada por el tope de salida ---------------- */
-$GLOBALS['script'] = array( array( 'text' => 'Armo la landing completa: <e-flexbox configuration-id="hero"', 'truncated' => true ), 'Listo: armé la landing por secciones.' );
+// (El reintento no dice que ya quedó: sin ninguna herramienta en el turno, eso lo repetiría otra vez; tests/ia-assistant-fallas3.php, A2.)
+$GLOBALS['script'] = array( array( 'text' => 'Armo la landing completa: <e-flexbox configuration-id="hero"', 'truncated' => true ), 'Voy a armar la landing por secciones.' );
 $before = count( $GLOBALS['model_calls'] );
 $ev     = $say( 'hazme una landing larga' );
 $f1     = array_slice( $GLOBALS['model_calls'], $before );

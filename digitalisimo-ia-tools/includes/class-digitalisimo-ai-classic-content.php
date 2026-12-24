@@ -241,6 +241,13 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 					if ( 'widget' !== ( $el['elType'] ?? '' ) || count( $rows ) >= self::MAX_LIST * 10 ) {
 						return;
 					}
+					if ( in_array( (string) ( $el['widgetType'] ?? '' ), self::GLOBAL_TYPES, true ) ) {
+						// Un widget global no se cambia aquí, pero se dice dónde (conversación real: no salía en la lista y el
+						// Asistente no supo que esa parte de la página era global ni cuál era su plantilla).
+						$tpl    = self::global_template( $el );
+						$rows[] = array_filter( array( 'element_id' => (string) $el['id'], 'widget' => 'widget global', 'plantilla_post_id' => $tpl, 'texto' => 'Se repite en varias páginas: su contenido se lee y se cambia en su plantilla' . ( $tpl ? ' (post_id ' . $tpl . ')' : '' ) . '.' ) );
+						return;
+					}
 					$fields = self::fields_of( $el );
 					if ( is_wp_error( $fields ) || ! $fields || ! self::rows_of( $el, $fields ) ) {
 						return;
@@ -1530,14 +1537,23 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	 *
 	 * @return array|WP_Error
 	 */
+	/** El widget global: el de siempre y el propio de DIGITALÍSIMO Elements. Su contenido vive en su plantilla. */
+	const GLOBAL_TYPES = array( 'global', 'digitalisimo-global' );
+
+	/** La plantilla de un widget global (su `templateID`), o 0. */
+	private static function global_template( array $el ) {
+		return is_numeric( $el['templateID'] ?? null ) ? (int) $el['templateID'] : 0;
+	}
+
 	private static function fields_of( array $el ) {
 		static $cache = array();
 		if ( 'widget' !== ( $el['elType'] ?? '' ) ) {
 			return self::error( 'not_widget', 'Ese elemento es un contenedor o una sección, no un widget: aquí sólo se cambia el contenido de los widgets.' );
 		}
 		$type = (string) ( $el['widgetType'] ?? '' );
-		if ( 'global' === $type ) {
-			$tpl = (int) ( $el['templateID'] ?? 0 );
+		if ( in_array( $type, self::GLOBAL_TYPES, true ) ) {
+			// El widget global, con cualquiera de sus dos nombres (el de siempre y el propio de DIGITALÍSIMO Elements).
+			$tpl = self::global_template( $el );
 			return self::error( 'global_widget', 'Ese es un widget global: se cambia en su plantilla' . ( $tpl ? ' (post_id ' . $tpl . ')' : '' ) . ', y el cambio se verá en todas las páginas que lo usan.' );
 		}
 		if ( 0 === strpos( $type, 'e-' ) ) {

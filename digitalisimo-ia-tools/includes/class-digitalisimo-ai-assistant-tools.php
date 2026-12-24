@@ -121,7 +121,17 @@ final class Digitalisimo_AI_Assistant_Tools {
 	const NOT_APPLIED    = array( 'ability_invalid_input', 'ability_invalid_permissions', 'rest_invalid_param', 'rest_missing_callback_param', 'rest_forbidden', 'rest_cannot_create', 'rest_cannot_edit', 'digitalisimo_woo_mcp_forbidden', 'digitalisimo_woo_mcp_read_only', 'digitalisimo_woo_mcp_off', 'elementor_v4_required',
 		// build-composition los devuelve al validar o compilar, antes de escribir nada en la página (corrida real del
 		// 2026-11-27: «Property "link" on "e-button" could not be resolved» quedó como «desconocido» y no se pudo corregir).
-		'invalid_xml', 'elementor_invalid_settings', 'elementor_unknown_type', 'elementor_invalid_child_type', 'elementor_invalid_form_structure', 'elementor_duplicate_configuration_id' );
+		'invalid_xml', 'elementor_invalid_settings', 'elementor_unknown_type', 'elementor_invalid_child_type', 'elementor_invalid_form_structure', 'elementor_duplicate_configuration_id',
+		// La página, el elemento o su contenedor no existen: el constructor lo dice al buscarlos en el árbol, antes de
+		// guardar (conversación real: un element_id de otra lectura quedó como «desconocido» y no se pudo corregir).
+		'elementor_not_found', 'element_not_found',
+		// Un componente sólo admite elementos del constructor nuevo: manage-component lo valida antes de crear o guardar
+		// (conversación real: la persona confirmó la tarjeta y el resultado quedó como «no pude confirmar si se hizo»).
+		'non_atomic_element_in_component' );
+	/** Códigos con que el constructor dice que una página, un elemento o su contenedor no existen. */
+	const NOT_FOUND_CODES = array( 'elementor_not_found', 'element_not_found' );
+	/** La herramienta que da los ids vigentes de los elementos de una página. */
+	const STRUCTURE_TOOL  = 'elementor/get-page-structure';
 	/** Errores que dicen que al usuario le falta una capacidad de WordPress (además de los que terminan en `_forbidden`). */
 	const DENIED_CODES   = array( 'ability_invalid_permissions', 'rest_forbidden', 'rest_cannot_create', 'rest_cannot_edit' );
 	/**
@@ -160,6 +170,9 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 */
 	const DESCRIPTION_NOTES = array(
 		'elementor/get-page-structure' => 'Si es grande llega recortada por niveles (faltan_nodos): pide la rama con element_id. Nunca uses un id que no viste.',
+		// Conversación real: la regla de pedir dirección y hora sólo estaba en otra herramienta y no se aplicó; el
+		// Asistente consultó los errores una vez, culpó a la memoria y mandó a la persona a escribirle a su hosting.
+		'digitalisimo-tools/php-errors' => 'Consúltala en CADA reclamo de «error 500», «error crítico» o pantalla en blanco (no una vez por conversación); si lo que sale no cuadra con lo que cuenta la persona, pídele la dirección exacta y la hora. No afirmes la causa sin un error que la muestre, ni recomiendes subir la memoria o escribir al hosting como primera respuesta. Un texto para soporte va en llano, sin nombres de proveedores ni el error en inglés; el dato técnico, aparte.',
 	);
 
 	/** Nombres de las abilities que expone el MCP del sitio, sin repetir. */
@@ -660,6 +673,54 @@ final class Digitalisimo_AI_Assistant_Tools {
 		return '';
 	}
 
+	/**
+	 * El documento al que apunta una acción, para compararlo con el de otra: su número (`post_id`, `product_id`,
+	 * `page_id` o `document_id`) o, si la herramienta lo nombra por su título (`post`), ese título sin mayúsculas. '' si
+	 * no apunta a uno. Dos cambios al mismo documento en un mismo paso no salen en dos tarjetas: al aplicar el primero
+	 * el documento ya no es el que vio el segundo (Digitalisimo_AI_Assistant::handle_calls()).
+	 */
+	public static function doc_key( $input ) {
+		if ( ! is_array( $input ) ) {
+			return '';
+		}
+		foreach ( array( 'post_id', 'product_id', 'page_id', 'document_id' ) as $key ) {
+			if ( isset( $input[ $key ] ) && is_numeric( $input[ $key ] ) && (int) $input[ $key ] > 0 ) {
+				return 'id:' . (int) $input[ $key ];
+			}
+		}
+		$title = is_string( $input['post'] ?? null ) ? trim( $input['post'] ) : '';
+		return '' !== $title ? 'titulo:' . ( function_exists( 'mb_strtolower' ) ? mb_strtolower( $title, 'UTF-8' ) : strtolower( $title ) ) : '';
+	}
+
+	/**
+	 * La vigencia REAL de un enlace de vista previa, en llano, para el modelo (conversación real: el enlace sin tarjeta
+	 * dura PREVIEW_READ_MINUTES, la descripción de la herramienta dice «24 horas» y el Asistente dijo cuatro veces «vence
+	 * en 24 horas»). Sale de lo que devolvió la herramienta (`expires_at_unix` o `expires_at`) o, si no lo dice, de los
+	 * minutos con que se llamó. '' si no se sabe.
+	 */
+	public static function preview_note( $input, $data ) {
+		$left = 0;
+		if ( is_array( $data ) && is_numeric( $data['expires_at_unix'] ?? null ) ) {
+			$left = (int) $data['expires_at_unix'] - time();
+		} elseif ( is_array( $data ) && is_string( $data['expires_at'] ?? null ) && false !== strtotime( $data['expires_at'] ) ) {
+			$left = (int) strtotime( $data['expires_at'] ) - time();
+		} elseif ( is_array( $input ) && is_numeric( $input['expires_in_minutes'] ?? null ) ) {
+			$left = 60 * (int) $input['expires_in_minutes'];
+		}
+		if ( $left <= 0 ) {
+			return '';
+		}
+		$minutes = max( 1, (int) round( $left / 60 ) );
+		if ( $minutes < 120 ) {
+			$span = 1 === $minutes ? '1 minuto' : $minutes . ' minutos';
+		} elseif ( $minutes < 2880 ) {
+			$span = (int) round( $minutes / 60 ) . ' horas';
+		} else {
+			$span = (int) round( $minutes / 1440 ) . ' días';
+		}
+		return 'Vigencia real de este enlace: ' . $span . '. Si dices cuánto dura, di exactamente eso (no «24 horas» ni otra cifra); pasado ese tiempo deja de abrir y hay que pedir otro.';
+	}
+
 	/** Anota la huella actual: el contenido que acaba de dejar el Asistente. */
 	public static function stamp( $id ) {
 		$id = (int) $id;
@@ -1123,8 +1184,15 @@ final class Digitalisimo_AI_Assistant_Tools {
 				$again = self::permission( $entry, $input, $kind );
 				$why   = true === $again ? $result : $again;
 			}
+			// «Ya estaba así» no es una falla: no hay nada que cambiar y se dice como «sin cambios».
+			$same = self::already_so( $result );
+			if ( null !== $same ) {
+				return $same;
+			}
 			$applied = self::not_applied( $result );
-			$out     = ( is_wp_error( $why ) && '' !== self::reason( $why ) ) || ! is_wp_error( $why ) ? self::denial( $why, $applied ) : array( 'status' => 'error', 'error' => self::clip( self::scrub( wp_strip_all_tags( (string) self::marca_text( (string) $result->get_error_message() ) ) ), 400 ) );
+			// Un elemento o una página que no existe: en llano, con la forma de obtener los ids vigentes.
+			$plain   = self::missing_text( (string) $result->get_error_code(), (string) $result->get_error_message(), $input );
+			$out     = ( is_wp_error( $why ) && '' !== self::reason( $why ) ) || ! is_wp_error( $why ) ? self::denial( $why, $applied ) : array( 'status' => 'error', 'error' => '' !== $plain ? $plain : self::clip( self::scrub( wp_strip_all_tags( (string) self::marca_text( (string) $result->get_error_message() ) ) ), 400 ) );
 			if ( $applied ) {
 				$out['not_applied'] = true;
 			}
@@ -1136,6 +1204,11 @@ final class Digitalisimo_AI_Assistant_Tools {
 		}
 		$result = self::marca_out( $result );
 		$data   = self::mask( $result );
+		// Un resultado por operaciones con alguna fallida: parcial (o ninguna hecha), nunca «ok» ni un error sin motivo.
+		$bulk   = self::bulk( $result, $input, (string) ( $entry['name'] ?? '' ) );
+		if ( null !== $bulk ) {
+			return $bulk + array( 'data' => $data );
+		}
 		if ( is_array( $result ) && 'error' === ( $result['status'] ?? '' ) ) {
 			return array( 'status' => 'error', 'error' => self::clip( self::scrub( (string) ( $result['message'] ?? 'La herramienta devolvió un error.' ) ), 400 ), 'data' => $data );
 		}
@@ -1166,6 +1239,259 @@ final class Digitalisimo_AI_Assistant_Tools {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * «Ya estaba así» (conversación real: «Ese widget ya tiene esos valores» volvió como error y el Asistente lo trató
+	 * como una falla). Las herramientas propias lo dicen con un error `digitalisimo_…_nothing` o `…_already` cuyo
+	 * mensaje lleva «ya» o «no hay nada que…»: es una respuesta correcta, «sin cambios». Los demás usos de esos códigos
+	 * («Falta qué ajuste cambiar») siguen siendo errores.
+	 *
+	 * @return array|null El resultado (`ok`, con `sin_cambios`), o null si no es eso.
+	 */
+	public static function already_so( $error ) {
+		if ( ! is_wp_error( $error ) ) {
+			return null;
+		}
+		$text = trim( wp_strip_all_tags( (string) $error->get_error_message() ) );
+		if ( ! preg_match( '/^digitalisimo_[a-z_]+_(?:nothing|already)$/', (string) $error->get_error_code() ) || ! preg_match( '/(?<![\p{L}])ya(?![\p{L}])|no hay nada que/iu', $text ) ) {
+			return null;
+		}
+		return array( 'status' => 'ok', 'unchanged' => true, 'data' => array( 'ok' => true, 'sin_cambios' => true, 'mensaje' => self::clip( self::scrub( (string) self::marca_text( $text ) ), 400 ) . ' No se cambió nada.' ) );
+	}
+
+	/**
+	 * Un «no existe» del constructor (NOT_FOUND_CODES), en llano y con la salida: qué elemento, que no está en ese
+	 * documento y cómo obtener los ids vigentes. '' si el error es otro.
+	 *
+	 * @param mixed    $input La entrada de la llamada (de ahí sale el id que no existe).
+	 * @param int|null $index La operación (en un lote), o null.
+	 * @param bool     $hint  Con la forma de obtener los ids vigentes (en un lote se dice una sola vez).
+	 */
+	public static function missing_text( $code, $message, $input, $index = null, $hint = true ) {
+		// Sólo el «no existe» de un elemento, su contenedor o la página: el de otra cosa con el mismo código (un tipo de
+		// widget, un componente) conserva su propio mensaje.
+		if ( ! in_array( (string) $code, self::NOT_FOUND_CODES, true ) || ! preg_match( '/\b(?:element|post|page|document)\b/i', (string) $message ) ) {
+			return '';
+		}
+		$input = is_array( $input ) ? $input : array();
+		if ( preg_match( '/\b(post|document|page)\b/i', (string) $message ) && ! preg_match( '/element/i', (string) $message ) ) {
+			return 'Esa página no existe en este sitio' . ( is_numeric( $input['post_id'] ?? null ) ? ' (post_id ' . (int) $input['post_id'] . ')' : '' ) . '. Búscala primero por su título; no inventes un número.';
+		}
+		$op   = null !== $index && is_array( $input['operations'][ $index ] ?? null ) ? $input['operations'][ $index ] : $input;
+		$keys = preg_match( '/parent/i', (string) $message ) ? array( 'new_parent_id', 'parent_id', 'element_id' ) : array( 'element_id', 'parent_id', 'new_parent_id' );
+		$id   = '';
+		foreach ( $keys as $key ) {
+			if ( is_scalar( $op[ $key ] ?? null ) && '' !== (string) $op[ $key ] ) {
+				$id = self::clip( (string) $op[ $key ], 40 );
+				break;
+			}
+		}
+		$text = 'El elemento ' . ( '' !== $id ? '«' . $id . '» ' : '' ) . 'no existe en ese documento (pudo borrarse, cambiar de id al rehacerse la página o ser de otra página)';
+		return $hint ? $text . '. ' . self::ids_hint() : $text;
+	}
+
+	/** Cómo obtener los ids vigentes de los elementos de una página. */
+	public static function ids_hint() {
+		return 'Los ids vigentes los da ' . self::tool_name( self::STRUCTURE_TOOL ) . ' con el post_id (sin element_id): léela otra vez y usa sólo ids que salgan ahí.';
+	}
+
+	/**
+	 * Herramientas por lote en las que una operación fallida no escribe nada (cambian el árbol en memoria y guardan al
+	 * final sólo lo que salió bien). En las demás, una fila puede fallar después de haber creado algo (una plantilla en
+	 * borrador a la que no se le pudieron guardar sus condiciones).
+	 */
+	const BULK_ATOMIC = array( 'elementor/manage-elements' );
+	/** La herramienta de los bloques que se repiten (componentes) y la de los elementos de una página. */
+	const COMPONENT_TOOL = 'elementor/manage-component';
+	const ELEMENTS_TOOL  = 'elementor/manage-elements';
+
+	/**
+	 * Lo que se puede saber ANTES de mostrar la tarjeta, sin ejecutar nada (conversación real: la persona confirmó una
+	 * tarjeta y la herramienta la rechazó después). Lee el mismo documento que leerá la herramienta (document_tree()):
+	 * - crear un componente a partir de un elemento de una página: si ese elemento no existe, o si lleva piezas que un
+	 *   componente no admite (sólo las del constructor nuevo);
+	 * - cambiar elementos de una página: si alguno de los ids no existe en ese documento.
+	 * Si no se puede leer el documento, no se sabe: null y la llamada sigue su camino.
+	 *
+	 * @return array|null El resultado (error, sin aplicar nada) que recibe el modelo en lugar de la tarjeta, o null.
+	 */
+	public static function precheck( array $entry, $input ) {
+		$name  = (string) ( $entry['name'] ?? '' );
+		$input = is_array( $input ) ? $input : array();
+		if ( self::COMPONENT_TOOL === $name && 'create' === ( $input['action'] ?? '' ) && is_numeric( $input['source_post_id'] ?? null ) && is_scalar( $input['element_id'] ?? null ) && '' !== (string) $input['element_id'] && empty( $input['xml_structure'] ) ) {
+			$tree = self::document_tree( (int) $input['source_post_id'] );
+			if ( null === $tree ) {
+				return null;
+			}
+			$node = self::tree_find( $tree, (string) $input['element_id'] );
+			if ( null === $node ) {
+				return array( 'status' => 'error', 'not_applied' => true, 'error' => 'No se propuso: ' . self::lower_first( self::missing_text( 'elementor_not_found', 'Element not found.', $input ) ) );
+			}
+			$classic = self::non_atomic( array( $node ) );
+			if ( $classic ) {
+				return array( 'status' => 'error', 'not_applied' => true, 'error' => 'No se propuso: un bloque que se repite en varias páginas (componente) sólo admite piezas del constructor nuevo, y ese elemento lleva ' . ( 1 === count( $classic ) ? 'una que no lo es' : count( $classic ) . ' que no lo son' ) . ' (' . implode( ', ', array_slice( $classic, 0, 5 ) ) . '). La herramienta lo rechazaría después de confirmar, así que no se muestra la tarjeta. Díselo a la persona en una frase llana, sin nombres técnicos, y ofrécele lo que sí se puede: rehacer esa parte con piezas del constructor nuevo o dejarla como está.' );
+			}
+			return null;
+		}
+		if ( self::ELEMENTS_TOOL === $name && is_numeric( $input['post_id'] ?? null ) && is_array( $input['operations'] ?? null ) && $input['operations'] ) {
+			$tree = self::document_tree( (int) $input['post_id'] );
+			if ( null === $tree ) {
+				return null;
+			}
+			$gone = array();
+			foreach ( $input['operations'] as $op ) {
+				$id = is_array( $op ) && is_scalar( $op['element_id'] ?? null ) ? (string) $op['element_id'] : '';
+				if ( '' !== $id && null === self::tree_find( $tree, $id ) ) {
+					$gone[ $id ] = '«' . self::clip( $id, 40 ) . '»';
+				}
+			}
+			if ( $gone ) {
+				return array( 'status' => 'error', 'not_applied' => true, 'error' => 'No se propuso: ' . ( 1 === count( $gone ) ? 'el elemento ' . implode( '', $gone ) . ' no existe' : 'los elementos ' . implode( ', ', array_slice( $gone, 0, 8 ) ) . ' no existen' ) . ' en ese documento (pudieron borrarse, cambiar de id al rehacerse la página o ser de otra página). ' . self::ids_hint() . ' Después vuelve a proponer el cambio completo.' );
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Los elementos de un documento del constructor, como los verá la herramienta que lo cambie: el autoguardado de esta
+	 * persona si es más nuevo (los cambios por MCP a una página publicada viven ahí) o el documento. null si no se puede
+	 * leer (sin constructor, sin permiso, un error): entonces no se comprueba nada. Filtro
+	 * `digitalisimo_ai_assistant_document_tree` (pruebas, u otro constructor).
+	 *
+	 * @return array[]|null
+	 */
+	public static function document_tree( $post_id ) {
+		$post_id = (int) $post_id;
+		$tree    = apply_filters( 'digitalisimo_ai_assistant_document_tree', null, $post_id );
+		if ( is_array( $tree ) ) {
+			return $tree;
+		}
+		if ( $post_id <= 0 || ! class_exists( '\Elementor\Plugin' ) || ! current_user_can( 'edit_post', $post_id ) ) {
+			return null;
+		}
+		try {
+			$documents = \Elementor\Plugin::$instance->documents ?? null;
+			if ( ! is_object( $documents ) || ! method_exists( $documents, 'get' ) ) {
+				return null;
+			}
+			$document = method_exists( $documents, 'get_doc_or_auto_save' ) ? $documents->get_doc_or_auto_save( $post_id, get_current_user_id() ) : null;
+			$document = $document ? $document : $documents->get( $post_id );
+			$tree     = is_object( $document ) && method_exists( $document, 'get_elements_data' ) ? $document->get_elements_data() : null;
+		} catch ( \Throwable $e ) {
+			return null;
+		}
+		return is_array( $tree ) ? $tree : null;
+	}
+
+	/** El elemento con ese id en un árbol de elementos, o null. */
+	public static function tree_find( array $nodes, $id, $depth = 0 ) {
+		foreach ( $depth > 64 ? array() : $nodes as $node ) {
+			if ( ! is_array( $node ) ) {
+				continue;
+			}
+			if ( (string) ( $node['id'] ?? '' ) === (string) $id ) {
+				return $node;
+			}
+			$inner = is_array( $node['elements'] ?? null ) ? self::tree_find( $node['elements'], $id, $depth + 1 ) : null;
+			if ( null !== $inner ) {
+				return $inner;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Los tipos de pieza de esos elementos que un componente no admite (las que no son del constructor nuevo): con la
+	 * misma regla del constructor si está cargado (su validador); si no, por el nombre del tipo (`e-…`).
+	 *
+	 * @return string[]
+	 */
+	public static function non_atomic( array $nodes ) {
+		if ( class_exists( '\Elementor\Modules\Components\Non_Atomic_Widget_Validator' ) ) {
+			try {
+				$found = \Elementor\Modules\Components\Non_Atomic_Widget_Validator::make()->validate( $nodes );
+				return empty( $found['success'] ) ? array_values( array_map( 'strval', (array) ( $found['non_atomic_elements'] ?? array( 'una pieza' ) ) ) ) : array();
+			} catch ( \Throwable $e ) {
+				return array(); // No se sabe: decide la herramienta.
+			}
+		}
+		$out  = array();
+		$walk = function ( array $list, $depth ) use ( &$walk, &$out ) {
+			foreach ( $depth > 64 ? array() : $list as $node ) {
+				if ( ! is_array( $node ) ) {
+					continue;
+				}
+				$type = (string) ( $node['widgetType'] ?? ( $node['elType'] ?? '' ) );
+				if ( '' !== $type && 0 !== strpos( $type, 'e-' ) ) {
+					$out[ $type ] = self::clip( $type, 40 );
+				}
+				if ( is_array( $node['elements'] ?? null ) ) {
+					$walk( $node['elements'], $depth + 1 );
+				}
+			}
+		};
+		$walk( $nodes, 0 );
+		return array_values( $out );
+	}
+
+	/**
+	 * Un resultado por operaciones (`results`: una fila por operación con `status` ok o error, como las herramientas por
+	 * lote del constructor) en el que alguna falló. Conversación real: 3 de 7 operaciones fallidas llegaron como «ok» y
+	 * el Asistente dijo que todo quedó. Con unas hechas y otras no, `partial` (con cuántas y por qué); con ninguna hecha
+	 * y nada guardado, un error que dice que no se aplicó nada y por qué (antes: «La herramienta devolvió un error»).
+	 * null si el resultado no tiene esa forma, si todo salió bien o si la herramienta dice que no pudo guardar (eso
+	 * sigue como antes: resultado desconocido).
+	 *
+	 * @param string $tool La herramienta (para saber si una operación fallida no deja nada escrito).
+	 * @return array|null `status` partial o error, sin `data`.
+	 */
+	public static function bulk( $result, $input, $tool = '' ) {
+		if ( ! is_array( $result ) || ! isset( $result['results'] ) || ! is_array( $result['results'] ) || ! $result['results'] ) {
+			return null;
+		}
+		$done = 0;
+		$why  = array();
+		$gone = false;
+		foreach ( array_values( $result['results'] ) as $n => $row ) {
+			$status = is_array( $row ) && is_string( $row['status'] ?? null ) ? $row['status'] : '';
+			if ( 'ok' === $status ) {
+				++$done;
+				continue;
+			}
+			if ( 'error' !== $status ) {
+				return null;
+			}
+			$index  = is_numeric( $row['index'] ?? null ) ? (int) $row['index'] : $n;
+			$plain  = self::missing_text( is_scalar( $row['code'] ?? null ) ? (string) $row['code'] : '', is_scalar( $row['message'] ?? null ) ? (string) $row['message'] : '', $input, $index, false );
+			$gone   = $gone || '' !== $plain;
+			$reason = '' !== $plain ? $plain : rtrim( self::clip( self::scrub( wp_strip_all_tags( (string) self::marca_text( is_scalar( $row['message'] ?? null ) ? (string) $row['message'] : 'sin motivo' ) ) ), 160 ), '. ' );
+			$why[]  = 'la ' . ( $index + 1 ) . ': ' . self::lower_first( $reason );
+		}
+		$failed = count( $why );
+		if ( ! $failed || ! empty( $result['save_error'] ) || ( $done > 0 && 'error' === ( $result['status'] ?? '' ) ) ) {
+			return null;
+		}
+		$total   = $done + $failed;
+		$reasons = implode( '; ', array_slice( $why, 0, 6 ) ) . ( $failed > 6 ? '; y ' . ( $failed - 6 ) . ' más' : '' );
+		$hint    = $gone ? ' ' . self::ids_hint() : '';
+		if ( ! $done ) {
+			// «No se aplicó nada» sólo donde una operación fallida no deja nada escrito (BULK_ATOMIC); en las demás una
+			// fila puede fallar después de crear algo, y el resultado sigue como desconocido, ya con su motivo.
+			return array_filter( array( 'status' => 'error', 'not_applied' => in_array( (string) $tool, self::BULK_ATOMIC, true ), 'error' => ( 1 === $total ? 'No se hizo: ' . preg_replace( '/^la 1: /u', '', $reasons ) : 'No se hizo ninguna de las ' . $total . ' operaciones (' . $reasons . ')' ) . '.' . $hint ) );
+		}
+		$counts = 'de ' . $total . ' operaciones se ' . ( 1 === $done ? 'hizo 1' : 'hicieron ' . $done ) . ' y ' . ( 1 === $failed ? '1 no' : $failed . ' no' );
+		return array(
+			'status'  => 'partial',
+			'partial' => array( 'done' => $done, 'failed' => $failed ),
+			'detail'  => 'A medias: ' . $counts . ' (' . $reasons . ').',
+			'note'    => 'Resultado PARCIAL, no completo: ' . $counts . ' (' . $reasons . ').' . $hint . ' Dile a la persona qué sí cambió y qué no; no digas que quedó todo.',
+		);
+	}
+
+	private static function lower_first( $text ) {
+		$text = (string) $text;
+		return function_exists( 'mb_strtolower' ) ? mb_strtolower( mb_substr( $text, 0, 1, 'UTF-8' ), 'UTF-8' ) . mb_substr( $text, 1, null, 'UTF-8' ) : lcfirst( $text );
 	}
 
 	/**
@@ -1206,6 +1532,9 @@ final class Digitalisimo_AI_Assistant_Tools {
 		}
 		if ( ! empty( $result['maybe_applied'] ) ) {
 			$payload['puede_haberse_aplicado'] = true;
+		}
+		if ( 'partial' === $result['status'] && is_array( $result['partial'] ?? null ) ) {
+			$payload['parcial'] = array( 'hechas' => (int) ( $result['partial']['done'] ?? 0 ), 'fallidas' => (int) ( $result['partial']['failed'] ?? 0 ) );
 		}
 		// Por qué no se hizo: «permiso» (falta la capacidad del usuario), «ajuste» (un ajuste apagado: el error dice cuál y
 		// dónde) o «desconocido» (se negó sin motivo a un administrador). Sin motivo, fue un error.

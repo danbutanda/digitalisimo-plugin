@@ -612,4 +612,26 @@ $u = is_array( $r ) ? wp_get_ability( $TOOL )->execute( array( 'action' => 'undo
 check( is_array( $u ) && 'Título' === json_decode( get_post_meta( $pg, '_elementor_data', true ), true )[0]['elements'][0]['settings']['title'], 'K26: y se deshace: ' . t_json( $u instanceof WP_Error ? $u->get_error_message() : $u ) );
 $GLOBALS['hooks']['sanitize_post_meta__elementor_data_for_page'] = array();
 
+/* ---------------- K-G: el widget global, con sus dos nombres (2026-12-22) ---------------- */
+// Conversación real: una página con el widget global propio de DIGITALÍSIMO Elements (`digitalisimo-global`); la
+// herramienta sólo conocía `global`, así que respondió «no es de los que se cambian aquí» sin decir dónde.
+$GLOBALS['user'] = 1;
+$plantilla = k_doc( 'widget', 'Aviso que se repite', array( k_w( 'gl00001', 'heading', array( 'title' => 'Atendemos todos los días' ) ) ), 'publish', 'elementor_library' );
+$portada   = k_doc( '', 'Portada con globales', array(
+	array( 'id' => 'gg00001', 'elType' => 'widget', 'widgetType' => 'global', 'templateID' => $plantilla, 'settings' => array(), 'elements' => array() ),
+	array( 'id' => 'gg00002', 'elType' => 'widget', 'widgetType' => 'digitalisimo-global', 'templateID' => $plantilla, 'settings' => array(), 'elements' => array() ),
+	k_w( 'tt00001', 'heading', array( 'title' => 'Bienvenida' ) ),
+) );
+foreach ( array( 'gg00001' => 'global', 'gg00002' => 'digitalisimo-global' ) as $gid => $gtype ) {
+	$r = Digitalisimo_AI_Classic_Content::plan( array( 'post_id' => $portada, 'element_id' => $gid, 'changes' => array( array( 'key' => 'title', 'value' => 'Otro' ) ) ) );
+	check( is_wp_error( $r ) && false !== strpos( $r->get_error_code(), 'global_widget' ) && false !== strpos( $r->get_error_message(), 'post_id ' . $plantilla ) && false !== strpos( $r->get_error_message(), 'todas las páginas' ), 'K-G: «' . $gtype . '» se reconoce como widget global y dice su plantilla: ' . ( is_wp_error( $r ) ? $r->get_error_code() . ' · ' . $r->get_error_message() : t_json( $r ) ) );
+}
+$r    = wp_get_ability( $TOOL )->execute( array( 'action' => 'read', 'post_id' => $portada ) );
+$rows = array();
+foreach ( is_array( $r ) ? (array) ( $r['widgets'] ?? array() ) : array() as $row ) $rows[ $row['element_id'] ] = $row;
+check( 3 === count( $rows ) && $plantilla === ( $rows['gg00001']['plantilla_post_id'] ?? 0 ) && $plantilla === ( $rows['gg00002']['plantilla_post_id'] ?? 0 ) && 'widget global' === ( $rows['gg00002']['widget'] ?? '' ), 'K-G: la lista de la página nombra los dos widgets globales con su plantilla: ' . t_json( $r ) );
+check( 'heading' === ( $rows['tt00001']['widget'] ?? '' ) && ! isset( $rows['tt00001']['plantilla_post_id'] ), 'K-G: y los demás widgets, como antes' );
+$r = wp_get_ability( $TOOL )->execute( array( 'action' => 'read', 'post_id' => $plantilla ) );
+check( is_array( $r ) && 'gl00001' === ( $r['widgets'][0]['element_id'] ?? '' ), 'K-G: en su plantilla, el contenido sí se lee (y se cambia) con esta herramienta: ' . t_json( $r ) );
+
 echo "OK: $checks comprobaciones\n";

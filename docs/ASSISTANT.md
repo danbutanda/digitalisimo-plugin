@@ -279,7 +279,12 @@ MCP del sitio `digitalisimo-ia/assistant-conversations` (`Digitalisimo_AI_Assist
 conversaciones de TODAS las personas del sitio: `list` (título, rol de quien chateó y nunca su correo ni su nombre,
 mensajes, fechas, modelo y banderas `errors`, `cannot`, `rejected` y `undone`; filtros `from`, `to`, `user` y `with`),
 `read` (la conversación completa: mensajes, llamadas con su entrada, resultados recortados a 1 500 bytes y cada
-tarjeta confirmada, rechazada, sin respuesta, caducada o esperando) y `stats` (totales del sitio). Exige
+tarjeta confirmada, rechazada, sin respuesta, caducada o esperando) y `stats` (totales del sitio). Un resultado a medias
+se cuenta aparte (`tool_partial`, estado `partial`; también los guardados como «ok» antes de ese estado) y enciende la
+bandera `errors`. `detail` se enmascara igual que `result` (por el nombre de cada dato), y en las direcciones cada slug
+de dos palabras o más queda con sus iniciales (`/2026/12/j-p-g/`), el tramo que sigue a «author», «autor» o «usuario»
+se tapa entero y también el valor de una búsqueda o de un nombre (`?s=`, `?nombre=`); el escritorio, la REST y las
+carpetas de complementos y temas (rutas de código, que sirven para diagnosticar) no cambian. Exige
 `manage_options` (en una red, también un superadministrador). Todo lo que devuelve sale enmascarado (D-0070): correos
 `j***@g***.com`, teléfonos, tarjetas, cuentas y CLABE `••••1234`, RFC y CURP `••••XYZ`, contraseñas y claves `******`;
 nombres de personas con su inicial (`J. M.`: `first_name`, `last_name`, `display_name`, `user_login`, `comment_author`,
@@ -756,6 +761,89 @@ quiere primero ver y luego cambiar las cosas, no que le preguntemos mil cosas an
 
 Sigue prohibido inventar testimonios, reseñas, nombres de clientes o cifras.
 
+## Lo que salió de revisar conversaciones reales (2026-12-22)
+
+Revisión de las conversaciones del Asistente (`digitalisimo-ia/assistant-conversations`, D-0073). Todo vale en cualquier
+sitio con el plugin; las conversaciones fueron la evidencia, no el alcance. Pruebas: `tests/ia-assistant-fallas3.php`
+(T1–T3, V1, A2, P3, E6, G5, R7), M21 de `tests/ia-assistant-terminos.php`, B3 de `tests/ia-assistant-estructura.php`,
+K-G de `tests/ia-assistant-contenido-clasico.php` y R17 de `tests/ia-assistant-conversaciones.php`.
+
+- **Una tarjeta por documento en cada paso.** Dos cambios al mismo documento (`Tools::doc_key()`: `post_id`,
+  `product_id`, `page_id`, `document_id` o el título en `post`) en un mismo paso dejaban dos tarjetas, y al confirmar la
+  primera la segunda ya no coincidía con el documento. Ahora sale la primera y la segunda queda «no se hizo»
+  (`SAME_DOC_NOTE`: no es una falla); al resolverse la primera, el turno sigue y el modelo la vuelve a proponer con el
+  documento como quedó. Documentos distintos (el peso de tres productos) siguen saliendo juntos.
+- **Ninguna tarjeta sin explicación.** Si el modelo deja una tarjeta sin escribir nada, el servidor pone la línea
+  (`card_line()`, mensaje marcado `auto`): «Todavía no cambié nada.», la frase llana de la propia tarjeta y «dime «Sí,
+  hazlo» o «No»»; con varias, las enumera. Llega antes que la tarjeta. Un atajo (`/herramienta`) no la lleva.
+- **«Muéstrame cómo…» es ver, no cambiar** (`asked_to_see()`: «muéstrame/enséñame cómo…», «¿cómo se
+  vería/quedaría?», «quiero ver cómo…», «vista previa»; no «muéstrame la página de contacto», ni si el mismo mensaje
+  pide hacerlo: «aplícalo», «ponle…», «agrégale…»). La primera vez del turno, un cambio en vivo no se propone
+  (`SHOW_NOTE`: que lo enseñe en un borrador o una copia, o que explique qué cambiaría y pregunte); si el modelo insiste
+  en otro paso, la tarjeta sale con el aviso «esto no es una vista previa, cambia tu sitio en vivo» y sólo se confirma
+  con el botón (la tarjeta de la propia vista previa no lo lleva). Un borrador, su vista previa y los cambios sobre el
+  borrador propio no se frenan. Filtro `digitalisimo_ai_assistant_hold_show`. La regla también está en las instrucciones.
+- **La vigencia real de la vista previa.** Sin tarjeta el enlace dura a lo más `PREVIEW_READ_MINUTES` (60) aunque el
+  modelo pida más y la descripción de la herramienta diga 24 horas; el Asistente decía «vence en 24 horas». El resultado
+  lleva ahora `nota` con la vigencia real en llano (`Tools::preview_note()`: de `expires_at_unix`, `expires_at` o los
+  minutos de la llamada), también con tarjeta.
+- **Afirmaciones no comprobadas** (`unproven()`). Si en el turno no salió ninguna escritura (`write_facts()`: un
+  borrador, un cambio confirmado, a medias o de resultado desconocido, algo que recordar o archivos que la persona subió)
+  y la respuesta final da un cambio por hecho o da un enlace inventado, ese paso se repite UNA vez con `CLAIM_NOTE` al
+  final de la parte variable (fuera de la caché), y lo que conteste entonces se muestra tal cual: nunca se bloquea una
+  respuesta. Una sola vez por mensaje de la persona (la marca `claimed` va en ese mensaje: vale al continuar el turno y
+  tras confirmar una tarjeta). **Dar por hecho** («quedó», «quedaron», un verbo de cambio en primera persona, «listo»,
+  «ya está», «hecho») sólo cuenta cuando no hay con qué: un cambio se intentó y no salió (falló, se negó o se retuvo),
+  o la persona pidió algo (tres palabras o más y no una pregunta) y no corrió ninguna herramienta. No cuenta con
+  lecturas que salieron bien («quedó publicada el lunes» informa), ni tras un «No» de la persona («listo, lo dejamos
+  como estaba»), ni las preguntas, ni las frases que niegan, condicionan o dejan para después. **Enlaces**: sólo los de
+  este sitio; valen los que devolvió una herramienta (también sin dominio), los que escribió la persona, sus archivos,
+  lo que el Asistente ya sabe del sitio, la portada, el escritorio y toda dirección que lleva a algo que existe
+  (`url_to_postid()`, `?p=`). Además, con escrituras hechas: si da todo por hecho y un cambio retenido por otro al mismo
+  documento sigue sin volver a proponerse. **Costo**: una llamada más al modelo sólo cuando se dispara (cuenta en el
+  cupo diario; sin cupo no se repite). Filtro `digitalisimo_ai_assistant_check_claims`.
+- **Resultados a medias** (`Tools::bulk()`). Un resultado por operaciones (`results`, una fila por operación, como las
+  herramientas por lote del constructor) con unas hechas y otras no llegaba como «ok». Ahora es el estado `partial`
+  («a medias» en la pantalla, con aviso en el trabajo plegado): el modelo recibe `parcial` (`hechas`, `fallidas`) y la
+  nota de decirlo como parcial; la persona, al abrir el paso, cuántas y por qué. Para lo demás cuenta como hecho (huella
+  del borrador, «lo confirmó la persona», caché del sitio). Con ninguna hecha, el error dice por qué (antes: «La
+  herramienta devolvió un error»); «no se aplicó nada» sólo en `BULK_ATOMIC` (`manage-elements`, donde una operación
+  fallida no escribe nada): en las demás herramientas por lote una fila puede fallar después de crear algo, así que
+  sigue como resultado desconocido, ya con su motivo. Si la herramienta dice que no pudo guardar, sigue como antes.
+- **Errores que orientan.** Un `element_id` (o su contenedor, o la página) que no existe: «El elemento «…» no existe en
+  ese documento…» con cómo obtener los ids vigentes (`Tools::missing_text()`, `ids_hint()`; el «no existe» de otra cosa
+  con el mismo código, como un tipo de widget o un componente, conserva su mensaje); `elementor_not_found` y
+  `element_not_found` van en `NOT_APPLIED`, así que queda «no se aplicó nada» y el modelo lo corrige en el mismo turno
+  (antes, «desconocido» y retenido). **«Ya estaba así» no es un error** (`Tools::already_so()`): un error propio
+  `digitalisimo_…_nothing` o `…_already` cuyo mensaje dice «ya» o «no hay nada que…» vuelve como `ok` con `sin_cambios`
+  y se muestra como una consulta, sin tarjeta; «Falta qué cambiar» sigue siendo un error.
+- **Validar antes de la tarjeta** (`Tools::precheck()`, con el mismo documento que leerá la herramienta,
+  `document_tree()`: el autoguardado de la persona si es más nuevo; filtro `digitalisimo_ai_assistant_document_tree`):
+  crear un componente a partir de un elemento que no existe o con piezas que no admite (el validador del constructor),
+  o cambiar elementos con algún id que no existe, se dice sin mostrar la tarjeta. Si el documento no se puede leer, no
+  se comprueba nada. `non_atomic_element_in_component` va en `NOT_APPLIED`.
+- **Widget global.** `digitalisimo-ia/classic-content` reconoce los dos tipos (`global` y `digitalisimo-global`): dice
+  que se cambia en su plantilla (con su `post_id`), y la lista de widgets de una página los nombra con
+  `plantilla_post_id`. Insertar un widget global existente en otra página queda en «Pendiente».
+- **Error 500.** La regla va en las instrucciones y al principio de la descripción de `digitalisimo-tools/php-errors`
+  que ve el Asistente (`DESCRIPTION_NOTES`): consultar los errores en CADA reclamo, pedir dirección y hora si no
+  cuadran, no culpar a la memoria ni mandar al hosting como primera respuesta, no afirmar la causa sin evidencia, y un
+  texto para soporte en llano, sin nombres de proveedores ni el error en inglés (el dato técnico, aparte).
+- **Listas y búsquedas** (`digitalisimo-ia/post-terms`). Con `include: imagen`, cada entrada trae también
+  `imagen_id` (su id en la biblioteca). Un nombre de categoría o etiqueta escrito sin espacio, con guion o pegado
+  («futbolamericano») encuentra la que existe (`squash()`: sin espacios, guiones, signos, acentos ni mayúsculas; sólo
+  si una sola coincide), también al asignarla (no crea otra casi igual); renombrar sigue estricto. Si sólo se parece
+  (una contiene a la otra, o cambian una o dos letras), `terminos` trae las parecidas marcadas (`parecido`), con
+  `nota_terminos`, y el error de «no encontré» las nombra. Revisa hasta `TERM_SCAN` (2 000) términos por clasificación,
+  sólo cuando la búsqueda de WordPress no encontró el nombre, y lee esa lista una vez por petición.
+- **Estilo.** Regla nueva: no repetir en cada mensaje la lista de pendientes ni ofrecer «si quieres sigo» cuando ya se
+  lo pidieron.
+- **Instrucciones generales.** Las tres líneas de Skydropx (unos 430 tokens) van sólo en los sitios que tienen esa
+  herramienta (`wp_has_ability`); así las reglas nuevas caben bajo el tope de precio (C6 de
+  `tests/ia-assistant-contexto.php`) en los sitios sin ella. Medido contra 1.0.110 (parte fija, a 2,5 caracteres por
+  token): unos 25 tokens más sin Skydropx y unos 455 más con Skydropx (C6 mide el caso sin ella; con ella el peor caso
+  queda en unos 90 400 tokens, bajo el escalón de 100 000).
+
 ## Lo que sé de tu sitio (aprendizaje)
 
 Pedido del propietario (2026-11-26): «dale entrenamiento general con todas las conversaciones, también agrega un botón
@@ -1118,6 +1206,16 @@ comprobaciones, todas bien); fuera de la CI, en la PC.
 
 - «Crear mi sitio»: instalar WooCommerce desde la propia pantalla cuando se elige tienda (hoy se avisa y la tienda queda lista para cuando se active); deshacer la publicación con la copia guardada (`previous`); una página de ubicación con mapa (sin servicios de mapas externos); si PHP se corta justo después de que responde la IA de los textos, el reintento la vuelve a llamar (una consulta más); las tipografías del kit las carga el constructor como siempre (de Google Fonts, salvo que el sitio las tenga locales).
 
+- **Insertar un widget global existente en otra página** (analizado el 2026-12-22, sin hacer). No es sencillo ni seguro
+  con lo que hay: `digitalisimo-ia/classic-content` sólo cambia el contenido de widgets que ya existen (lista blanca de
+  campos) y nunca la estructura. Insertarlo pide una acción nueva (`insert_global`) que (1) valide la plantilla
+  (`elementor_library` de tipo `widget`, publicada y con permiso de lectura), (2) elija el lugar por un ancla
+  (`after_element_id` o el final de un contenedor que la persona nombre; nunca una posición inventada), (3) escriba la
+  instancia con el tipo que el sitio usa (`global` o `digitalisimo-global`; lo decide `modules/global-widget` de
+  Elements, que las convierte al guardar) por la vía del documento (`Document::save()`, no el meta directo, para que se
+  regeneren el CSS y la caché de elementos), (4) con su tarjeta, su copia para deshacer y la misma comprobación de
+  «alguien lo cambió después». El punto 3 depende de Elements: se pide ahí una función pública para crear la instancia
+  y la prueba en Playground con el constructor real. Mientras, el Asistente dice dónde está la plantilla y la cambia ahí.
 - Resultados compactos (resumen, paginación y enlace) en lugar del recorte a 12 KB.
 - Dejar que el dueño elija el modelo del Asistente cuando él lo pague (hoy lo paga DIGITALÍSIMO y es fijo).
 - Respuesta palabra por palabra: hoy el flujo es por pasos (los proveedores se llaman con la API HTTP de WordPress, que
