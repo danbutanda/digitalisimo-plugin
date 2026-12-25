@@ -126,6 +126,9 @@ final class Class_Usage {
 	private static $flush_hooked = false;
 	private static $closed       = false;
 
+	/** @var int Veces que este proceso guardó bien el resultado al aplicar lo anotado o buscar clases nuevas. */
+	private static $saved = 0;
+
 	/** @var bool|null Para las pruebas: ¿es un proceso largo? (null: se mira). */
 	public static $long = null;
 
@@ -204,16 +207,18 @@ final class Class_Usage {
 		$rows   = self::rows_get( array( self::RESULT, self::UNTIL, self::SCAN, self::FAILED ) );
 		$result = (int) ( $rows[ self::UNTIL ] ?? 0 ) > time() ? self::current( self::decode( $rows[ self::RESULT ] ?? '' ) ) : null;
 		$source = 'guardado';
-		// La base de datos no aceptó lo último que se quiso guardar: durante una hora no se vuelve a contar todo el sitio.
+		// La base de datos no aceptó lo que se quiso guardar dos veces seguidas (`fail()`): durante una hora no se vuelve a
+		// contar todo el sitio. Un solo fallo no cuenta: pudo ser pasajero, y esta petición lo vuelve a intentar.
 		$failed = ( time() - (int) ( $rows[ self::FAILED ] ?? 0 ) ) < self::OLD_REFRESH;
 		$before = $result;
+		$saved  = self::$saved;
 		if ( null === $result ) {
 			if ( $failed ) {
 				return null;
 			}
 			$result = self::advance( $ids, $deadline, $limits, true, false );
 			if ( 'failed' === $result ) {
-				return null;
+				return self::gave_up();
 			}
 			if ( ! is_array( $result ) ) {
 				return self::pending();
@@ -227,7 +232,10 @@ final class Class_Usage {
 		// clase no se puede buscar suelta, hace falta el recuento completo (una vez; si no cabe, 503 y sigue WP-Cron).
 		for ( $round = 0; ; $round++ ) {
 			list( $result, $state ) = self::settle( $result, $ids, $bound, $deadline, $limits );
-			if ( 'failed' === $state || ( 'many' === $state && $failed ) ) {
+			if ( 'failed' === $state ) {
+				return self::gave_up();
+			}
+			if ( 'many' === $state && $failed ) {
 				return null;
 			}
 			if ( 'ok' === $state ) {
@@ -238,12 +246,15 @@ final class Class_Usage {
 			}
 			$result = self::advance( $ids, $deadline, $limits, true, true );
 			if ( 'failed' === $result ) {
-				return null;
+				return self::gave_up();
 			}
 			if ( ! is_array( $result ) ) {
 				return self::pending();
 			}
 			$source = 'recuento';
+		}
+		if ( self::$saved > $saved && ! $failed && '' !== (string) ( $rows[ self::FAILED ] ?? '' ) ) {
+			self::row_delete( self::FAILED ); // Había un fallo apuntado y ahora se pudo guardar: no cuenta para el siguiente.
 		}
 		if ( 'recuento' === $source ) {
 			return self::response( self::build( $result, $ids ), $source );
@@ -286,6 +297,22 @@ final class Class_Usage {
 	private static function settle( array $result, array $ids, int $bound, float $deadline, array $limits ): array {
 		list( $result, $state ) = self::apply_marks( $result, $ids, $bound, $deadline, $limits );
 		return 'ok' === $state ? self::count_new( $result, $ids, $deadline, $limits ) : array( $result, $state );
+	}
+
+	/**
+	 * La base de datos no aceptó el resultado. La primera vez sólo se apunta (pudo ser pasajero: un interbloqueo, la
+	 * conexión) y se vuelve a intentar en la siguiente petición; si vuelve a fallar antes de que algo salga bien, la ruta
+	 * queda en manos del núcleo durante OLD_REFRESH (no se cuenta todo el sitio en cada petición para nada).
+	 */
+	private static function fail(): void {
+		$last = self::row_get( self::FAILED );
+		$once = ( time() - (int) ltrim( $last, 'r' ) ) >= self::OLD_REFRESH; // Nada apuntado, o ya viejo: es el primero.
+		self::row_set( self::FAILED, ( $once ? 'r' : '' ) . time() );
+	}
+
+	/** Tras un fallo al guardar: si fue el primero, «todavía no se sabe» (se reintenta); si es el segundo, contesta el núcleo. */
+	private static function gave_up() {
+		return ( time() - (int) self::row_get( self::FAILED ) ) < self::OLD_REFRESH ? null : self::pending();
 	}
 
 	/** «Todavía no se sabe»: el editor reintenta solo, y WP-Cron sigue con lo que falte. */
@@ -476,8 +503,15 @@ final class Class_Usage {
 				}
 				$state['cursor'] = self::scan_rows( $rows, $state, $set, $deadline, $limits, true );
 			} while ( microtime( true ) < $deadline );
-			if ( self::row_get( self::SCAN_LOCK ) !== $token ) {
+			$rows = self::rows_get( array( self::SCAN_LOCK, self::SCAN ) );
+			if ( ( $rows[ self::SCAN_LOCK ] ?? '' ) !== $token ) {
 				return 'locked'; // El tramo duró más que su cerrojo y otro proceso lo tomó: lo suyo manda, esto no se guarda.
+			}
+			if ( '' === (string) ( $rows[ self::SCAN ] ?? '' ) ) {
+				// Un cambio no se pudo anotar mientras este tramo leía (`flush_marks()`): el recuento ya no vale y no se
+				// guarda; el siguiente empieza de cero.
+				self::row_delete( self::STATE );
+				return 'locked';
 			}
 			$writing = $done ? self::lock( self::LOCK, 30, 5.0 ) : '';
 			if ( ! $done || '' === $writing ) {
@@ -485,7 +519,7 @@ final class Class_Usage {
 				if ( ! self::row_set( self::STATE, self::encode( $state ) ) ) {
 					self::row_delete( self::STATE );
 					self::row_delete( self::SCAN );
-					self::row_set( self::FAILED, (string) time() );
+					self::fail();
 					return 'failed';
 				}
 				self::row_set( self::SCAN, (string) time() );
@@ -499,7 +533,7 @@ final class Class_Usage {
 					self::row_set( self::UNTIL, (string) ( time() + self::KEEP ) );
 					self::row_delete( self::FAILED );
 				} else {
-					self::row_set( self::FAILED, (string) time() );
+					self::fail();
 				}
 				self::row_delete( self::STATE );
 				self::row_delete( self::SCAN );
@@ -585,43 +619,50 @@ final class Class_Usage {
 					return array( $result, 'many' );
 				}
 			}
-			$going  = isset( $result['new']['ids'] ) && $result['new']['ids'] === $new;
-			$cursor = $going ? (int) $result['new']['cursor'] : 0;
-			$set    = array_fill_keys( $ids, true );
-			$state  = 'ok';
-			$first  = true;
-			while ( true ) {
-				if ( ! $first && microtime( true ) >= $deadline ) {
-					$state = 'pending';
-					break;
+			$set   = array_fill_keys( array_merge( (array) $result['ids'], $ids ), true ); // Como en `apply_marks()`.
+			$state = 'ok';
+			$first = true;
+			while ( $new && 'ok' === $state ) {
+				// La tanda ya empezada se termina antes (una clase creada mientras tanto no la devuelve al principio); las
+				// clases que llegaron después van en la siguiente tanda.
+				$batch  = isset( $result['new']['ids'] ) ? array_values( array_intersect( (array) $result['new']['ids'], $new ) ) : array();
+				$cursor = $batch ? (int) ( $result['new']['cursor'] ?? 0 ) : 0;
+				$batch  = $batch ? $batch : $new;
+				while ( true ) {
+					if ( ! $first && microtime( true ) >= $deadline ) {
+						$state = 'pending';
+						break;
+					}
+					$first = false;
+					$rows  = self::window( $cursor > 0 ? $cursor : PHP_INT_MAX, $limits['search'] );
+					if ( ! $rows ) {
+						break;
+					}
+					$named = array_intersect_key( $rows, array_flip( self::naming( array_keys( $rows ), $batch ) ) );
+					foreach ( array_keys( $named ) as $id ) {
+						self::forget( $result, (int) $id );
+					}
+					if ( $named ) {
+						self::scan_rows( $named, $result, $set, INF, $limits, false );
+					}
+					$cursor = (int) array_key_last( $rows );
 				}
-				$first = false;
-				$rows  = self::window( $cursor > 0 ? $cursor : PHP_INT_MAX, $limits['search'] );
-				if ( ! $rows ) {
-					break;
+				if ( 'ok' === $state ) {
+					$result['ids'] = array_values( array_merge( (array) $result['ids'], $batch ) );
+					$new           = array_values( array_diff( $new, $batch ) );
+					unset( $result['new'] );
+				} else {
+					$result['new'] = array(
+						'ids'    => $batch,
+						'cursor' => $cursor,
+					);
 				}
-				$named = array_intersect_key( $rows, array_flip( self::naming( array_keys( $rows ), $new ) ) );
-				foreach ( array_keys( $named ) as $id ) {
-					self::forget( $result, (int) $id );
-				}
-				if ( $named ) {
-					self::scan_rows( $named, $result, $set, INF, $limits, false );
-				}
-				$cursor = (int) array_key_last( $rows );
-			}
-			if ( 'ok' === $state ) {
-				$result['ids'] = array_values( array_merge( (array) $result['ids'], $new ) );
-				unset( $result['new'] );
-			} else {
-				$result['new'] = array(
-					'ids'    => $new,
-					'cursor' => $cursor,
-				);
 			}
 			if ( ! self::row_set( self::RESULT, self::encode( $result ) ) ) {
-				self::row_set( self::FAILED, (string) time() );
+				self::fail();
 				return array( $fresh, 'failed' );
 			}
+			++self::$saved;
 			return array( $result, $state );
 		} finally {
 			self::unlock( self::LOCK, $token );
@@ -658,7 +699,9 @@ final class Class_Usage {
 			$scanning = (int) ( $rows[ self::SCAN ] ?? 0 ) > 0;
 			$kept     = $scanning && isset( $result['kept'] ) && is_array( $result['kept'] ) ? $result['kept'] : array();
 			$dirty    = ! $scanning && ! empty( $result['kept'] );
-			$set      = array_fill_keys( $ids, true );
+			// También las clases que el resultado da por contadas y ya no existen: si una vuelve con el mismo ID (un kit
+			// importado), su uso en los documentos que se vuelven a leer aquí tiene que seguir ahí.
+			$set      = array_fill_keys( array_merge( (array) $result['ids'], $ids ), true );
 			$done     = array();
 			$state    = 'ok';
 			$after    = 0;
@@ -693,9 +736,10 @@ final class Class_Usage {
 			}
 			$result['kept'] = $scanning ? $done + $kept : array();
 			if ( ! self::row_set( self::RESULT, self::encode( $result ) ) ) {
-				self::row_set( self::FAILED, (string) time() );
+				self::fail();
 				return array( $fresh, 'failed' );
 			}
+			++self::$saved;
 			if ( ! $scanning ) {
 				self::drop_marks( $done );
 			}
@@ -1167,11 +1211,13 @@ final class Class_Usage {
 	private static function expire( int $blog, int $until ): void {
 		global $wpdb;
 		self::$until[ $blog ] = 0;
+		// Hasta dónde borrar se mira ANTES de retirar `UNTIL`: lo que anote después un recuento que empiece no se toca.
+		$bound = self::marks_bound();
 		if ( ! $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", self::UNTIL, (string) $until ) ) ) {
 			return;
 		}
 		self::row_delete( self::RESULT );
-		self::drop_marks_upto( self::marks_bound() );
+		self::drop_marks_upto( $bound );
 	}
 
 	/** `shutdown`: lo pendiente; lo que se anote después ya no espera. */
@@ -1205,9 +1251,12 @@ final class Class_Usage {
 				}
 				$sql = $wpdb->prepare( "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES " . implode( ', ', $values ) . ' ON DUPLICATE KEY UPDATE option_value = VALUES(option_value)', $args );
 				if ( false === $wpdb->query( $sql ) && false === $wpdb->query( $sql ) ) {
-					// No se pudo anotar (ni al reintentar): el resultado guardado ya no es de fiar y se vuelve a contar.
+					// No se pudo anotar (ni al reintentar): ni el resultado guardado ni un recuento en curso (que pudo pasar
+					// ya por ese documento) son de fiar: se vuelve a contar desde cero.
 					self::row_delete( self::UNTIL );
 					self::row_delete( self::RESULT );
+					self::row_delete( self::STATE );
+					self::row_delete( self::SCAN );
 					unset( self::$until[ $blog ] );
 				}
 			}

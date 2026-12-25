@@ -289,6 +289,27 @@ final class Php_Errors {
 		return $len >= 16 && ( $digits * 4 >= $len || ( $upper >= 5 && $lower >= 5 ) );
 	}
 
+	/**
+	 * ¿Es un tramo entero una clave partida con guiones («A1B2-C3D4-E5F6-G7H8», «abc123-def456-ghi789-jkl012»,
+	 * «Ab3_xY9-kLm2Pq7_R4tZ»)? Ninguno de sus pedazos lo parece por separado, pero juntos sí: dieciséis caracteres o más
+	 * y la mayoría de los pedazos con letras y cifras revueltas (tres, o dos si ningún otro pedazo es una palabra); si
+	 * todo va en minúsculas, como un slug, además una cifra de cada cuatro caracteres. Un slug con un modelo, una medida
+	 * o un año («taladro-dcd771c2», «top10tips-seo», «bosch-gsb180li-20v», «windows11-vs-windows10») no lo es.
+	 */
+	private static function keyish( $seg ) {
+		$len = strlen( $seg );
+		if ( $len < 16 ) return false;
+		$pieces = array_values( array_filter( (array) preg_split( '/[-_.~]+/', $seg ), 'strlen' ) );
+		$mixed  = 0;
+		$words  = 0;
+		foreach ( $pieces as $piece ) {
+			if ( preg_match( '/[A-Za-z]/', $piece ) && preg_match( '/\d/', $piece ) ) $mixed++;
+			elseif ( preg_match( '/^[a-z]{3,}$/', $piece ) ) $words++;
+		}
+		if ( $mixed * 2 <= count( $pieces ) || $mixed < ( $words ? 3 : 2 ) ) return false;
+		return (bool) preg_match( '/[A-Z]/', $seg ) || (int) preg_match_all( '/\d/', $seg ) * 4 >= $len;
+	}
+
 	/** Tramos tras los que va una clave o un código de un solo uso (también si son sólo cifras). */
 	const SECRET_AFTER = '/^(?:tokens?|reset|verify|verificar|verificacion|recuperar|restablecer|key|clave|nonce|hash|invite|invitacion|activate|activar|confirm|confirmar|unsubscribe|baja|otp|code|codigo|secret|signature|firma|magic)$/i';
 
@@ -433,7 +454,7 @@ final class Php_Errors {
 		return self::cut( $path, self::FILE_MAX );
 	}
 
-	/** La dirección pedida: sin parámetros, limpia, y cada tramo largo (más de 60) o con pinta de clave recortado u oculto. */
+	/** La dirección pedida: sin parámetros, limpia, y cada tramo largo (más de 60) o con pinta de clave (él o alguno de sus pedazos) recortado u oculto. */
 	public static function scrub_url( $url ) {
 		$url = (string) preg_split( '/[?#]/', (string) $url )[0];
 		$url = self::scrub( $url, 1000, false );
@@ -444,7 +465,7 @@ final class Php_Errors {
 		$system = (bool) preg_match( '#/(?:wp-json|wp-admin)/#', $url . '/' );
 		foreach ( $parts as $i => $seg ) {
 			$len   = strlen( $seg );
-			$token = false;
+			$token = $len && false === strpos( $seg, self::MASK ) && self::keyish( $seg ); // Una clave partida con guiones.
 			foreach ( $len && false === strpos( $seg, self::MASK ) ? (array) preg_split( '/[-_.~]+/', $seg ) : array() as $piece ) {
 				$token = $token || self::tokenish( (string) $piece );
 			}
