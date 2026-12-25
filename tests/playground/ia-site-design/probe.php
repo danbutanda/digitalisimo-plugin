@@ -220,6 +220,11 @@ add_action(
 				wp_send_json( array( 'ok' => true ) );
 			}
 			if ( 'prepare' === $what ) {
+				// En un sitio real, entrar al escritorio ya hizo la transición única de Elements, que vacía el CSS. El ensayo no
+				// lo abre: sin esto, su evento de cron cae a mitad de las capturas y una sale sin estilos.
+				if ( class_exists( '\\Digitalisimo\\Elements\\Front\\Transition' ) ) {
+					\Digitalisimo\Elements\Front\Transition::maybe_run();
+				}
 				$scenario = trim( (string) @file_get_contents( DIGI_SD_DIR . '/scenario.txt' ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 				if ( 'con-kit' === $scenario && ! get_option( 'digi_sd_old' ) ) {
 					update_option( 'digi_sd_old', digi_sd_old_design(), false );

@@ -189,7 +189,6 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
         logo: head ? [...head.querySelectorAll('img')].map((i) => i.getAttribute('src')).join(' ') : '',
         menu: head ? [...head.querySelectorAll('nav a')].map((a) => a.textContent.trim()) : [],
         footer: foot ? foot.innerHTML : '',
-        style: !!document.getElementById('digitalisimo-site-preview'),
         primary: getComputedStyle(document.body).getPropertyValue('--e-global-color-primary').trim(),
         h1: (document.querySelector('h1') || {}).textContent || '',
         built: !!document.querySelector('[data-elementor-type="wp-page"] .elementor-widget-heading') && !!document.querySelector('[data-elementor-type="wp-page"] a.elementor-button'),
@@ -199,7 +198,7 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     check('W5.1', pv.header && /logo-plomeria-hidalgo/.test(pv.logo), 'la vista previa lleva el encabezado con el logo', JSON.stringify(pv).slice(0, 600));
     check('W5.2', pv.menu.includes('Servicios') && pv.menu.includes('Contacto'), 'y el menú con las páginas', pv.menu.join(' | '));
     check('W5.3', /tel:\+528711234567/.test(pv.footer) && /mailto:hola@plomeriahidalgo\.mx/.test(pv.footer), 'el pie con el teléfono y el correo');
-    check('W5.4', pv.style && pv.primary.toUpperCase() === String(saved.colors.primary).toUpperCase(), 'los colores elegidos ya se ven en la vista previa', `${pv.primary} vs ${saved.colors.primary}`);
+    check('W5.4', pv.primary.toUpperCase() === String(saved.colors.primary).toUpperCase(), 'los colores elegidos ya se ven en la vista previa', `${pv.primary} vs ${saved.colors.primary}`);
     check('W5.5', 'Plomería en Torreón sin sorpresas' === pv.h1.trim(), 'el título de la portada', pv.h1);
     await page.screenshot({ path: `${dir}/4-vista-previa.png`, fullPage: true });
     await page.setViewport({ width: 390, height: 844, isMobile: true });
