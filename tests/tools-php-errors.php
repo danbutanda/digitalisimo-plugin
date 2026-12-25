@@ -597,10 +597,10 @@ pe_check( false !== strpos( $out['aviso'], 'routes' ), 'E10 el aviso no dice que
 
 if ( method_exists( P::class, 'route_owner' ) ) {
 // E11 · lo que escribe un visitante en `action` o en la ruta no se guarda como si fuera un nombre de código.
-foreach ( array( 'juan.perez@correo.test', '8441234567', DIGI_TEST_SK . '51HabcDEF234ghi789', 'eyJhbGciOiJIUzI1NiJ9abc123', 'heartbeat <b>x</b>', 'reset_a8f3k2d9', str_repeat( 'a', 80 ) ) as $bad ) {
+foreach ( array( 'juan.perez@correo.test', '8441234567', DIGI_TEST_SK . '51HabcDEF234ghi789', 'eyJhbGciOiJIUzI1NiJ9abc123', 'heartbeat <b>x</b>', 'reset_9f8a7b6c5d4e3f2a', str_repeat( 'a', 80 ) ) as $bad ) {
 	pe_check( '/wp-admin/admin-ajax.php' === P::route( '/wp-admin/admin-ajax.php', $bad ), 'E11 una acción que no es un nombre de código queda en la ruta: ' . P::route( '/wp-admin/admin-ajax.php', $bad ) );
 }
-foreach ( array( 'woocommerce_checkout', 'elementor_ajax:save_builder', 'digitalisimo-tools_scan', 'wp_ajax_v2', 'heartbeat' ) as $good ) {
+foreach ( array( 'woocommerce_checkout', 'elementor_ajax:save_builder', 'digitalisimo-tools_scan', 'wp_ajax_v2', 'heartbeat', 'wc4bp_x', 'wp2fa_x', 'load_v2_posts2x9k' ) as $good ) {
 	pe_check( '/wp-admin/admin-ajax.php · action=' . $good === P::route( '/wp-admin/admin-ajax.php', $good ), 'E11 una acción normal se pierde: ' . P::route( '/wp-admin/admin-ajax.php', $good ) );
 }
 $_SERVER['REQUEST_URI'] = '/wp-admin/admin-ajax.php'; $_SERVER['REQUEST_METHOD'] = 'POST';
@@ -609,7 +609,7 @@ pe_check( '' === P::request()['action'], 'E11 una acción que ningún plugin reg
 $GLOBALS['pe']['hooks']['wp_ajax_nopriv_inventada_por_un_visitante'] = 1;
 pe_check( 'inventada_por_un_visitante' === P::request()['action'], 'E11 una acción registrada (también sin sesión) no se guarda.' );
 unset( $_REQUEST['action'], $_SERVER['REQUEST_URI'], $_SERVER['REQUEST_METHOD'] );
-foreach ( array( '/wp-json/app/v1/reset/AbCdEfGhIjKlMnOpQrStUvWxYz' => '/wp-json/app/v1/reset/******', '/wp-json/app/v1/verify/kJ8sPqLmNoRtUvWx' => '/wp-json/app/v1/verify/******', '/recuperar/a8f3k2' => '/recuperar/******', '/descarga/token/abcdefgh' => '/descarga/token/******', '/wp-json/x/v1/token/Ab3xYz9k' => '/wp-json/x/v1/token/******', '/cliente/juan-perez-lopez/' => '/cliente/******/', '/autor/persona@correo.test/' => '/autor/******/', '/wp-json/wp/v2/users/12' => '/wp-json/wp/v2/users/{n}', '/producto/iphone15-negro-mate/' => '/producto/iphone15-negro-mate/', '/2026/12/09/titulo-de-la-entrada/' => '/{n}/{n}/{n}/titulo-de-la-entrada/', '/wp-json/elementor/v1/global-classes/usage' => '/wp-json/elementor/v1/global-classes/usage' ) as $raw => $want ) {
+foreach ( array( '/wp-json/app/v1/reset/AbCdEfGhIjKlMnOpQrStUvWxYz' => '/wp-json/app/v1/reset/******', '/wp-json/app/v1/verify/kJ8sPqLmNoRtUvWx' => '/wp-json/app/v1/verify/******', '/recuperar/a8f3k2' => '/recuperar/******', '/descarga/token/abcdefgh' => '/descarga/token/******', '/wp-json/x/v1/token/Ab3xYz9k' => '/wp-json/x/v1/token/******', '/cliente/juan-perez-lopez/' => '/cliente/******/', '/autor/persona@correo.test/' => '/autor/******/', '/wp-json/wp/v2/users/12' => '/wp-json/wp/v2/users/{n}', '/producto/iphone15-negro-mate/' => '/producto/iphone15-negro-mate/', '/otp/483920' => '/otp/******', '/reset/12345678' => '/reset/******', '/producto/taladro-dcd771c2/' => '/producto/taladro-dcd771c2/', '/blog/top10tips-seo/' => '/blog/top10tips-seo/', '/wp-admin/user/profile.php' => '/wp-admin/user/profile.php', '/wp-json/oauth1a/v2/x' => '/wp-json/oauth1a/v2/x', '/producto/bosch-gsb180li-20v/' => '/producto/bosch-gsb180li-20v/', '/wp-content/uploads/img-1080x1920.jpg' => '/wp-content/uploads/img-1080x1920.jpg', '/usuario/mi-cuenta/pedidos/' => '/usuario/mi-cuenta/pedidos/', '/wp-json/elementor-one/v1/user/connect' => '/wp-json/elementor-one/v1/user/connect', '/wp-json/wc/v3/customers/45/downloads' => '/wp-json/wc/v3/customers/{n}/downloads', '/descarga/9f8a7b6c5d4e3f2a/' => '/descarga/******/', '/2026/12/09/titulo-de-la-entrada/' => '/{n}/{n}/{n}/titulo-de-la-entrada/', '/wp-json/elementor/v1/global-classes/usage' => '/wp-json/elementor/v1/global-classes/usage' ) as $raw => $want ) {
 	pe_check( $want === P::route( P::scrub_url( $raw ) ), "E11 la ruta {$raw} queda " . P::route( P::scrub_url( $raw ) ) );
 }
 

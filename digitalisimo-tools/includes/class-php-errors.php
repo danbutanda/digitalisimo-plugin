@@ -272,19 +272,28 @@ final class Php_Errors {
 	}
 
 	/**
-	 * ¿Tiene un tramo pinta de clave y no de palabra? Seis o más caracteres con letras y cifras mezcladas (no «iphone15»
-	 * ni «4x20»: letras y hasta cuatro cifras seguidas), o dieciséis o más letras con mayúsculas y minúsculas revueltas.
+	 * ¿Tiene un tramo pinta de clave y no de palabra? Hace falta longitud y mezcla propias de una clave: doce caracteres
+	 * o más con mayúsculas y minúsculas revueltas y alguna cifra, o con cuatro letras y cuatro cifras alternándose, o
+	 * dieciséis o más con una cifra de cada cuatro o con muchas mayúsculas y minúsculas. Un slug con alguna cifra
+	 * («taladro-dcd771c2», «top10tips», «iphone15pro», «oauth1a», «1080x1920») no lo es.
 	 */
 	private static function tokenish( $part ) {
 		$len = strlen( $part );
-		if ( $len < 6 ) return false;
-		$letters = (bool) preg_match( '/[A-Za-z]/', $part );
-		if ( $letters && preg_match( '/\d/', $part ) ) return ! preg_match( '/^(?:[A-Za-z][a-z]*\d{1,4}|\d{1,4}[a-z]+)$/', $part );
-		return $letters && $len >= 16 && preg_match_all( '/[A-Z]/', $part ) >= 3 && preg_match_all( '/[a-z]/', $part ) >= 3;
+		if ( $len < 12 || ! preg_match( '/^[A-Za-z0-9]+$/', $part ) ) return false;
+		$digits = (int) preg_match_all( '/\d/', $part );
+		$upper  = (int) preg_match_all( '/[A-Z]/', $part );
+		$lower  = (int) preg_match_all( '/[a-z]/', $part );
+		if ( ! $upper && ! $lower ) return false;
+		if ( $digits && $upper >= 2 && $lower >= 2 ) return true;
+		if ( $digits >= 4 && $upper + $lower >= 4 && preg_match_all( '/(?<=\d)[A-Za-z]|(?<=[A-Za-z])\d/', $part ) >= 4 ) return true;
+		return $len >= 16 && ( $digits * 4 >= $len || ( $upper >= 5 && $lower >= 5 ) );
 	}
 
-	/** Tramos tras los que va una clave de un solo uso, o el nombre de una persona. */
-	const SECRET_AFTER = '/^(?:token|tokens|reset|verify|verificar|verificacion|recuperar|restablecer|key|clave|nonce|hash|invite|invitacion|activate|activar|confirm|confirmar|unsubscribe|baja|otp|code|codigo|secret|signature|firma|magic|cliente|clientes|customer|customers|user|users|usuario|usuarios|autor|author|perfil|profile|member|miembro|alumno|paciente)$/i';
+	/** Tramos tras los que va una clave o un código de un solo uso (también si son sólo cifras). */
+	const SECRET_AFTER = '/^(?:tokens?|reset|verify|verificar|verificacion|recuperar|restablecer|key|clave|nonce|hash|invite|invitacion|activate|activar|confirm|confirmar|unsubscribe|baja|otp|code|codigo|secret|signature|firma|magic)$/i';
+
+	/** Tramos tras los que va el nombre de una persona (en el sitio; no en la administración ni en la REST). */
+	const PERSON_AFTER = '/^(?:cliente|customer|autor|author|perfil|paciente|alumno|miembro|member)$/i';
 
 	/**
 	 * La ruta de una petición para el desglose: la dirección ya limpia (sin parámetros), con los tramos numéricos como
@@ -430,18 +439,20 @@ final class Php_Errors {
 		$url = self::scrub( $url, 1000, false );
 		if ( self::HIDDEN === $url ) return $url;
 		$parts = explode( '/', $url );
-		$after = false; // El tramo anterior anuncia una clave o una persona (`/reset/…`, `/cliente/…`).
+		$secret = false; // El tramo anterior anuncia una clave o un código (`/reset/…`, `/otp/…`).
+		$person = false; // O una persona (`/autor/…`), fuera de la administración y de la REST.
+		$system = (bool) preg_match( '#/(?:wp-json|wp-admin)/#', $url . '/' );
 		foreach ( $parts as $i => $seg ) {
-			$len    = strlen( $seg );
-			$digits = $len ? strlen( (string) preg_replace( '/\D/', '', $seg ) ) : 0;
-			$token  = false;
+			$len   = strlen( $seg );
+			$token = false;
 			foreach ( $len && false === strpos( $seg, self::MASK ) ? (array) preg_split( '/[-_.~]+/', $seg ) : array() as $piece ) {
 				$token = $token || self::tokenish( (string) $piece );
 			}
-			if ( $len >= 16 && $digits && preg_match( '/[A-Za-z]/', $seg ) && $digits * 4 >= $len && false === strpos( $seg, self::MASK ) ) $parts[ $i ] = self::MASK;
-			elseif ( $token || ( $after && $len && $digits !== $len && ! preg_match( self::SECRET_AFTER, $seg ) ) ) $parts[ $i ] = self::MASK;
+			$word = (bool) preg_match( self::SECRET_AFTER, $seg ) || false !== strpos( $seg, '.' ); // Otra palabra de ruta o un archivo.
+			if ( $token || ( $secret && $len && ! $word ) || ( $person && ! $system && $len && ! $word && ! ctype_digit( $seg ) ) ) $parts[ $i ] = self::MASK;
 			elseif ( $len > 60 ) $parts[ $i ] = self::cut( $seg, 60 );
-			$after = (bool) preg_match( self::SECRET_AFTER, $seg );
+			$secret = (bool) preg_match( self::SECRET_AFTER, $seg );
+			$person = (bool) preg_match( self::PERSON_AFTER, $seg );
 		}
 		return self::cut( implode( '/', $parts ), self::URL_MAX );
 	}
