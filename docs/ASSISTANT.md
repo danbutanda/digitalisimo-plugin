@@ -563,7 +563,7 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
   listado de Elements cuenta además todas las entradas del tipo para su paginación; estas secciones no paginan, así
   que llevan un identificador de consulta (`digitalisimo_ia_lista`) con el que IA Tools apaga esa cuenta
   (`no_found_rows`) mientras el listado siga sin paginar. Medido en Playground con 23 000 entradas: las consultas de
-  los dos listados de la portada suman 67 ms acotadas y 121 ms sin acotar (mediana de tres visitas, SQLite); la página
+  los dos listados de la portada suman 63 ms acotadas y 108 ms sin acotar (mediana de tres visitas, SQLite); la página
   completa casi no cambia (2.8 s en los dos casos, por el propio Playground). Sin IA Tools
   activo el listado sigue funcionando, con la cuenta de siempre.
 - **Lo que no hace.** Los productos salen con foto, nombre y resumen, sin precio ni botón de compra. No pone la sección
