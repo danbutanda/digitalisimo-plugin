@@ -28,6 +28,11 @@
  *   L14 (revisión adversarial de 57816db6): deshacer tras un guardado real del editor (que quita los ajustes que valen lo
  *       de fábrica) y no tras un cambio a mano del orden; «no repetir» nunca deja una sección vacía y dice lo que de
  *       verdad sale; dos categorías con el mismo nombre se pueden elegir. Fallan con 57816db6.
+ *   L15 convertir (conversación real del 2026-12-24: «que las secciones se ajusten de manera automática a las últimas
+ *       subidas» y el Asistente respondió que no podía): de una página publicada con varias secciones de tarjetas hechas a
+ *       mano, un pedido, UNA tarjeta y un deshacer que deja la página byte por byte; clásicas y atómicas, con el título,
+ *       los botones y las secciones que no son de publicaciones intactos.
+ *   L16 pedir el esquema de `posts`, `loop-grid`… dice con qué se hace, no «tipo desconocido».
  * Falla con el código de main fe8fe31b (IA Tools 1.0.110): la herramienta no existe. Uso: php tests/ia-assistant-listado.php
  */
 namespace Elementor {
@@ -258,7 +263,7 @@ namespace {
 	$ab   = wp_get_ability( $TOOL );
 	$desc = $ab ? (string) $CLASS::definition()['description'] : '';
 	check( $ab && false === ( $ab->get_meta()['annotations']['destructive'] ?? null ) && strlen( $desc ) <= 2100 && mb_strlen( $desc ) <= 2000, 'L1: no destructiva, con su guía en la descripción (' . mb_strlen( $desc ) . ' caracteres, tope 2000)' );
-	check( false !== strpos( $desc, 'SE ACTUALIZA SOLA' ) && false !== strpos( $desc, 'nunca copies títulos ni fotos a mano' ) && false !== strpos( $desc, 'no se actualizan' ) && false !== strpos( $desc, 'lo más leído' ) && false !== strpos( $desc, 'no inventes otro' ), 'L1: la descripción dice cuándo usarla, que no se copia a mano, que lo elegido uno por uno no se actualiza y que no hay «lo más leído»' );
+	check( false !== strpos( $desc, 'SE ACTUALIZAN SOLAS' ) && false !== strpos( $desc, 'nunca copies títulos ni fotos a mano' ) && false !== strpos( $desc, 'no se actualizan' ) && false !== strpos( $desc, 'lo más leído' ) && false !== strpos( $desc, 'no inventes otro' ), 'L1: la descripción dice cuándo usarla, que no se copia a mano, que lo elegido uno por uno no se actualiza y que no hay «lo más leído»' );
 	check( in_array( $TOOL, (array) apply_filters( 'elementor/mcp/server/tools', array() ), true ), 'L1: el MCP del sitio (y el de Elements) la ofrece' );
 	check( in_array( $TOOL, (array) apply_filters( 'digitalisimo_ai_assistant_draft_editors', Digitalisimo_AI_Assistant_Tools::DRAFT_EDITORS ), true ), 'L1: un borrador que creó la conversación se ajusta sin tarjeta, como con build-composition' );
 	$borrador = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Propuesta de portada', 'post_author' => 1 ) );
@@ -567,7 +572,7 @@ namespace {
 	/* ---------------- L11: la regla para el modelo ---------------- */
 	$rule = (string) apply_filters( 'digitalisimo_ai_assistant_context', '' );
 	check( false !== strpos( $rule, 'digitalisimo-ia/dynamic-list' ) && false !== strpos( $rule, 'SIEMPRE' ) && false !== strpos( $rule, 'Nunca copies a mano títulos, fotos ni enlaces' ) && false !== strpos( $rule, 'no se actualizan solas' ) && false !== strpos( $rule, 'lo más leído' ) && false !== strpos( $rule, 'blog, noticias o catálogo' ), 'L11: en un sitio que publica, el modelo recibe la regla: ' . $rule );
-	check( mb_strlen( $rule ) <= 700, 'L11: corta (' . mb_strlen( $rule ) . ' caracteres, tope 700): cuenta en cada petición' );
+	check( mb_strlen( $rule ) <= 850 && false !== strpos( $rule, 'action convert' ) && false !== strpos( $rule, 'SÍ se puede' ), 'L11: corta (' . mb_strlen( $rule ) . ' caracteres, tope 850), dice que sí se puede y cómo cambiar lo hecho a mano: cuenta en cada petición' );
 	check( "Otro plugin.\n" . $rule === (string) apply_filters( 'digitalisimo_ai_assistant_context', 'Otro plugin.' ) || false !== strpos( (string) apply_filters( 'digitalisimo_ai_assistant_context', 'Otro plugin.' ), "Otro plugin.\n" ), 'L11: se suma al contexto de otros plugins sin pisarlo' );
 	$parts = Digitalisimo_AI_Assistant::system_parts();
 	check( false !== strpos( $parts['variable'], 'digitalisimo-ia/dynamic-list' ) && false === strpos( $parts['fixed'], 'dynamic-list' ), 'L11: va en la parte variable de las instrucciones (no cambia el prefijo que se guarda en caché)' );
@@ -677,6 +682,102 @@ namespace {
 	check( is_wp_error( $amb ) && false !== strpos( $amb->get_error_message(), 'dentro de «Deportes» [term: opinion]' ) && false !== strpos( $amb->get_error_message(), 'dentro de «Política» [term: opinion-politica]' ), 'L14: dos categorías con el mismo nombre se dicen con su categoría madre y su nombre interno: ' . ( is_wp_error( $amb ) ? $amb->get_error_message() : 'eligió una' ) );
 	$one = $plan( array( 'term' => 'opinion-politica' ) );
 	check( ! is_wp_error( $one ) && (int) $op2->term_taxonomy_id === $one['spec']['term'] && array( 'Columna política' ) === array_map( 'get_the_title', $one['ids'] ), 'L14: y con ese nombre interno se elige la que es' );
+
+	/* ---------------- L15: de tarjetas hechas a mano a listados ---------------- */
+	function get_the_terms( $id, $tax ) { $out = array(); foreach ( $GLOBALS['rel'][ (int) $id ][ $tax ] ?? array() as $t ) $out[] = $GLOBALS['terms'][ $t ]; return $out ?: false; }
+	$slug = function ( $id ) { $GLOBALS['posts'][ $id ]->post_name = 'n' . $id; return 'https://sitio.test/n' . $id . '/'; };
+	$w    = function ( $id, $type, array $settings ) { return array( 'id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'settings' => $settings, 'elements' => array() ); };
+	$box  = function ( $id, array $kids, array $settings = array(), $type = 'container' ) { return array( 'id' => $id, 'elType' => $type, 'settings' => $settings, 'elements' => $kids ); };
+	$card_of = function ( $id, $title, $url, $text = '', $type = 'container' ) use ( $w, $box ) {
+		$kids = array( $w( $id . 'i', 'image', array( 'image' => array( 'url' => 'https://sitio.test/f.jpg', 'id' => 5 ), 'link' => array( 'url' => $url ) ) ), $w( $id . 't', 'heading', array( 'title' => $title, 'link' => array( 'url' => $url ) ) ) );
+		if ( '' !== $text ) $kids[] = $w( $id . 'p', 'text-editor', array( 'editor' => '<p>' . $text . '</p>' ) );
+		return $box( $id, $kids, array( 'width' => array( 'unit' => '%', 'size' => 25 ) ), $type );
+	};
+	$row_dir = array( 'flex_direction' => 'row' );
+	$long    = 'Un resumen escrito a mano de lo que pasó, con más de sesenta caracteres para que cuente.';
+	$f       = array_map( $slug, $notas['f'] );
+	$b       = array_map( $slug, $notas['b'] );
+	$manual  = array(
+		// Título y rejilla en la misma sección, con un botón que no es de las tarjetas.
+		$box( 's1', array( $w( 's1h', 'heading', array( 'title' => 'Fútbol' ) ), $box( 's1g', array( $card_of( 'a1', 'Vieja uno', $f[0] ), $card_of( 'a2', 'Vieja dos', $f[1] ), $card_of( 'a3', 'Vieja tres', $f[2] ), $card_of( 'a4', 'Vieja cuatro', $f[3] ) ), $row_dir ), $w( 's1b', 'button', array( 'text' => 'Ver todas', 'link' => array( 'url' => 'https://sitio.test/futbol/' ) ) ) ) ),
+		// Servicios: tarjetas que no son publicaciones. No se toca.
+		$box( 's2', array( $w( 's2h', 'heading', array( 'title' => 'Servicios' ) ), $box( 's2g', array( $card_of( 'c1', 'Imprenta', 'https://otro.test/a' ), $card_of( 'c2', 'Diseño', 'https://otro.test/b' ) ), $row_dir ) ) ),
+		// El título no es el nombre de la categoría: se sabe por los enlaces. Una grande y dos chicas.
+		$box( 's3', array( $w( 's3h', 'heading', array( 'title' => 'Lo que pasa en el diamante' ) ), $box( 's3g', array( $card_of( 'd1', 'Grande', $b[0], $long ), $box( 's3c', array( $card_of( 'd2', 'Chica', $b[1] ), $card_of( 'd3', 'Otra chica', $b[2] ) ) ) ), $row_dir ) ) ),
+		// Atómica (V4), con las tarjetas sueltas junto al título y un separador en medio.
+		array( 'id' => 's4', 'elType' => 'e-flexbox', 'settings' => array(), 'elements' => array(
+			$w( 's4h', 'e-heading', array( 'title' => array( '$$type' => 'escaped-html', 'value' => 'Últimas noticias' ) ) ),
+			$box( 'e1', array( $w( 'e1i', 'e-image', array() ), $w( 'e1t', 'e-heading', array( 'title' => array( '$$type' => 'escaped-html', 'value' => 'Atómica uno' ), 'link' => array( '$$type' => 'link', 'value' => array( 'destination' => array( '$$type' => 'url', 'value' => $f[4] ) ) ) ) ) ), array(), 'e-div-block' ),
+			$w( 'esp', 'spacer', array() ),
+			$box( 'e2', array( $w( 'e2i', 'e-image', array() ), $w( 'e2t', 'e-heading', array( 'title' => array( '$$type' => 'escaped-html', 'value' => 'Atómica dos' ), 'link' => array( '$$type' => 'link', 'value' => array( 'destination' => array( '$$type' => 'url', 'value' => $b[0] ) ) ) ) ) ), array(), 'e-div-block' ),
+			$w( 's4p', 'e-paragraph', array( 'paragraph' => array( '$$type' => 'string', 'value' => 'Pie de la sección' ) ) ),
+		) ),
+		// Una sección suelta con foto y título: no es una tarjeta.
+		$box( 's5', array( $w( 's5i', 'image', array( 'image' => array( 'url' => 'https://sitio.test/b.jpg' ) ) ), $w( 's5h', 'heading', array( 'title' => 'Anúnciate aquí' ) ) ) ),
+	);
+	l_reset( $portada, $manual );
+	$seen = Digitalisimo_AI_Fixed_Cards::find( $manual );
+	check( array( 'Fútbol', 'Servicios', 'Lo que pasa en el diamante', 'Últimas noticias' ) === array_column( $seen, 'title' ) && array( 4, 2, 3, 2 ) === array_column( $seen, 'cards' ) && array( 'grid', 'grid', 'featured', 'grid' ) === array_column( $seen, 'layout' ), 'L15: reconoce las secciones de tarjetas, cuántas llevan y su diseño: ' . t_json( $seen ) );
+	check( array( 's1g' ) === $seen[0]['parts'] && array( 'e1', 'esp', 'e2' ) === $seen[3]['parts'], 'L15: lo que cambia son sólo las tarjetas, nunca el título, el botón ni el pie: ' . t_json( array_column( $seen, 'parts' ) ) );
+	$opt = $mcp( array( 'action' => 'options' ) );
+	check( 4 === count( $opt['tarjetas_fijas'] ?? array() ) && false !== strpos( $opt['nota'], 'action convert' ), 'L15: options las lista y dice que se pueden cambiar' );
+	$ev   = t_ask( $NAME, array( 'action' => 'convert', 'post_id' => $portada ), 'que las secciones se ajusten de manera automática a las últimas subidas' );
+	$card = t_card( $ev );
+	$text = (string) ( $card['text'] ?? '' );
+	check( $card && 'write' === $card['kind'] && true === $card['undo'] && t_plain( $text ), 'L15: un solo pedido, UNA tarjeta, en llano: ' . ( $text ?: l_said() ) );
+	check( false !== strpos( $text, 'en tres secciones' ) && false !== strpos( $text, '«Fútbol» (cuatro tarjetas fijas por cuatro entradas de «Fútbol» (categoría)' ) && false !== strpos( $text, '«Lo que pasa en el diamante» (tres tarjetas fijas por tres entradas de «Béisbol» (categoría), lo más reciente, una grande y las demás chicas al lado' ) && false !== strpos( $text, '«Últimas noticias» (dos tarjetas fijas por dos entradas de todo el sitio' ) && false !== strpos( $text, 'No toco «Servicios»' ) && false !== strpos( $text, 'Tu sitio no cambia todavía' ), 'L15: dice qué secciones cambian, por qué lista cada una y cuál no toca' );
+	check( l_live( $portada ) === $manual && empty( $GLOBALS['autosaves'][ $portada ] ), 'L15: nada se escribe antes del «sí»' );
+	t_yes( $ev );
+	$sent = t_sent()['datos'] ?? array();
+	$st   = l_staged( $portada );
+	check( l_live( $portada ) === $manual && 3 === count( $sent['secciones'] ?? array() ) && 'guardada_sin_publicar' === $sent['estado'] && 'Servicios' === ( $sent['sin_cambiar'][0]['titulo'] ?? '' ), 'L15: tras el «sí» queda sin publicar y el modelo sabe qué cambió y qué no: ' . l_said() );
+	$s1 = $st[0]['elements'];
+	check( 5 === count( $st ) && $s1[0] === $manual[0]['elements'][0] && $s1[2] === $manual[0]['elements'][2] && false !== strpos( $s1[1]['settings']['css_classes'] ?? '', 'digi-lista-viva--dentro' ) && null === l_heading( $s1[1] ) && array( (string) $futbol->term_taxonomy_id ) === l_listings( $s1[1] )[0]['settings']['posts_include_term_ids'] && 4 === l_listings( $s1[1] )[0]['settings']['cards_posts_per_page'], 'L15: la lista queda en el lugar de las tarjetas, entre el título y el botón de siempre, sin otro título' );
+	check( $st[1] === $manual[1] && $st[4] === $manual[4] && 2 === count( l_listings( $st[2] ) ), 'L15: lo que no es de publicaciones queda igual; la destacada sigue siendo una grande y las demás chicas' );
+	check( array( 's4h', 's4p' ) === array( $st[3]['elements'][0]['id'], $st[3]['elements'][2]['id'] ) && 3 === count( $st[3]['elements'] ) && 100 === $st[3]['elements'][1]['settings']['width']['size'], 'L15: dentro de una sección atómica también, a todo el ancho' );
+	check( ! preg_match( '/Vieja|Atómica uno/u', json_encode( $st, JSON_UNESCAPED_UNICODE ) ), 'L15: no queda ninguna tarjeta copiada a mano de esas secciones' );
+	// Un listado puesto dentro de una sección se ajusta en su lugar y se deshace.
+	$rr = $mcp( array( 'action' => 'add', 'replace' => $sent['secciones'][0]['section_id'], 'term' => 'Fútbol', 'count' => 6 ) );
+	$in = is_wp_error( $rr ) ? array() : l_staged( $portada )[0]['elements'];
+	check( ! is_wp_error( $rr ) && $rr['section_id'] === $in[1]['id'] && null === l_heading( $in[1] ) && 6 === l_listings( $in[1] )[0]['settings']['cards_posts_per_page'], 'L15: «ahora que sean seis» lo cambia ahí mismo, sin duplicar el título: ' . ( is_wp_error( $rr ) ? $rr->get_error_message() : '' ) );
+	$un = $mcp( array( 'action' => 'undo', 'change_id' => $sent['change_id'] ) );
+	check( is_wp_error( $un ), 'L15: con una lista cambiada después, deshacer la conversión no pisa ese cambio' );
+	$mcp( array( 'action' => 'undo', 'change_id' => $rr['change_id'] ) );
+	$ev   = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $sent['change_id'] ), 'regresa las tarjetas de antes' );
+	check( t_card( $ev ) && false !== strpos( t_card( $ev )['text'], 'las tarjetas de antes en «Fútbol», «Lo que pasa en el diamante» y «Últimas noticias»' ), 'L15: deshacer también es una sola tarjeta: ' . t_json( t_card( $ev ) ?: l_said() ) );
+	t_yes( $ev );
+	check( l_staged( $portada ) === $manual, 'L15: y deja todas las secciones exactamente como estaban' );
+	// Sólo una sección, y con su categoría dicha.
+	$one = $mcp( array( 'action' => 'convert', 'sections' => array( array( 'section' => 'servicios', 'term' => 'Local', 'taxonomy' => 'category', 'layout' => 'list' ) ) ) );
+	check( ! is_wp_error( $one ) && 1 === count( $one['secciones'] ) && l_staged( $portada )[0] === $manual[0], 'L15: si se nombra una, sólo cambia ésa, con la categoría que se le diga: ' . ( is_wp_error( $one ) ? $one->get_error_message() : '' ) );
+	l_reset( $portada, $manual );
+	foreach ( array( array( 'section' => 'Economía' ), array( 'section' => 'Servicios' ), array( 'section' => 'Fútbol', 'term' => 'Ajedrez' ), array( 'section' => 'Fútbol', 'term' => 'Futbool' ) ) as $badone ) {
+		$e = $mcp( array( 'action' => 'convert', 'sections' => array( $badone ) ) );
+		check( is_wp_error( $e ) && empty( $GLOBALS['autosaves'][ $portada ] ), 'L15: no cambia nada si ' . t_json( $badone ) . ': ' . ( is_wp_error( $e ) ? $e->get_error_message() : 'pasó' ) );
+	}
+	// Secciones y columnas clásicas: título en una sección, tarjetas en columnas de la siguiente.
+	$old = array(
+		$box( 'v1', array( $box( 'v1c', array( $w( 'v1h', 'heading', array( 'title' => 'Béisbol' ) ) ), array( '_column_size' => 100 ), 'column' ) ), array(), 'section' ),
+		$box( 'v2', array( $card_of( 'v2a', 'Col uno', $b[0], '', 'column' ), $card_of( 'v2b', 'Col dos', $b[1], '', 'column' ) ), array(), 'section' ),
+		$box( 'v3', array( $box( 'v3a', array( $w( 'v3h', 'heading', array( 'title' => 'Fútbol' ) ), $box( 'v3i', array( $card_of( 'v3x', 'In uno', $f[0], '', 'column' ), $card_of( 'v3y', 'In dos', $f[1], '', 'column' ) ), array(), 'section' ) ), array( '_column_size' => 66 ), 'column' ), $box( 'v3b', array( $w( 'v3t', 'text-editor', array( 'editor' => 'Publicidad' ) ) ), array( '_column_size' => 33 ), 'column' ) ), array(), 'section' ),
+	);
+	l_reset( $portada, $old );
+	$r  = $mcp( array( 'action' => 'convert' ) );
+	$st = is_wp_error( $r ) ? array() : l_staged( $portada );
+	check( ! is_wp_error( $r ) && 2 === count( $r['secciones'] ) && $st[0] === $old[0] && 'section' === $st[2]['elements'][0]['elements'][1]['elType'] && 'column' === $st[2]['elements'][0]['elements'][1]['elements'][0]['elType'] && $st[2]['elements'][1] === $old[2]['elements'][1], 'L15: con secciones y columnas clásicas también, sin poner contenedores dentro de columnas: ' . ( is_wp_error( $r ) ? $r->get_error_message() : '' ) );
+	$u  = $mcp( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+	check( ! is_wp_error( $u ) && l_staged( $portada ) === $old, 'L15: y se deshace igual' );
+	l_reset( $portada, $tree );
+	$e = $mcp( array( 'action' => 'convert' ) );
+	check( is_wp_error( $e ) && false !== strpos( $e->get_error_message(), 'action add' ), 'L15: sin tarjetas hechas a mano lo dice y manda a add' );
+
+	/* ---------------- L16: quien busca un widget de entradas encuentra la herramienta ---------------- */
+	$fail = function ( $code ) { return apply_filters( 'wp_register_ability_args', array( 'execute_callback' => function () use ( $code ) { return '' === $code ? array( 'ok' => 1 ) : new WP_Error( $code, 'Unknown widget type.', array( 'status' => 404 ) ); } ), 'elementor/get-widget-schema' )['execute_callback']; };
+	foreach ( array( 'posts', 'loop-grid', 'archive-posts', 'digitalisimo-posts', 'loop-carousel', 'recent-posts' ) as $type ) {
+		$e = $fail( 'elementor_not_found' )( array( 'widget_type' => $type ) );
+		check( is_wp_error( $e ) && false !== strpos( $e->get_error_message(), 'digitalisimo-ia/dynamic-list' ) && false !== strpos( $e->get_error_message(), 'SÍ se puede' ) && mb_strlen( $e->get_error_message() ) <= 400, 'L16: el esquema de «' . $type . '» manda a la herramienta (y cabe entero en lo que ve el modelo)' );
+	}
+	check( 'Unknown widget type.' === $fail( 'elementor_not_found' )( array( 'widget_type' => 'e-carrusel' ) )->get_error_message() && array( 'ok' => 1 ) === $fail( '' )( array( 'widget_type' => 'theme-post-title' ) ), 'L16: los demás errores y lo que sale bien quedan igual' );
 
 	echo "OK: $checks comprobaciones\n";
 }
