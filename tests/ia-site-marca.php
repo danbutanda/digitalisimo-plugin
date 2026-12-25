@@ -210,6 +210,9 @@ namespace {
 	check( false !== strpos( $prof['creado']['base_texts'], '«Contacto»' ), 'T3: la función del Asistente lo trae' );
 	check( false !== strpos( Digitalisimo_AI_Site_Wizard::context( '' ), 'La IA no alcanzó a escribir' ), 'T3: y el Asistente lo sabe para decirlo' );
 
+	$B::edit( array( 'action' => 'text', 'page' => 'contacto', 'field' => 'titulo', 'value' => 'Hablemos de tu casa' ) );
+	check( false === strpos( $B::summary()['base_texts'], '«Contacto»' ) && '' !== $B::summary()['base_texts'], 'T3: al corregir esa página deja de contarse entre las de base (' . $B::summary()['base_texts'] . ')' );
+
 	/* ---------------- T4: puro razonamiento, dañada, rechazada ---------------- */
 	$serve( 1000000 );
 	list( $s, $r ) = $make( $biz + array( 'nivel' => 'esencial' ) );

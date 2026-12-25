@@ -2212,6 +2212,7 @@ final class Digitalisimo_AI_Site_Builder {
 				$r['texts']['seo'][ $page ] = $base['seo'][ $page ];
 			}
 		}
+		$before = $r['texts'][ $page ];
 		foreach ( $texts as $field => $value ) {
 			if ( in_array( $field, self::fields( $page ), true ) ) {
 				$text = 'texto' === $field ? Digitalisimo_AI_Site_Texts::clean( str_replace( "\n\n", ' ¶ ', (string) $value ), 700 ) : Digitalisimo_AI_Site_Texts::clean( $value, 'intro' === $field ? 400 : 160 );
@@ -2244,6 +2245,9 @@ final class Digitalisimo_AI_Site_Builder {
 			if ( $items ) {
 				$r['texts'][ $page ]['items'] = $items;
 			}
+		}
+		if ( ! empty( $r['base_texts'] ) && $before !== $r['texts'][ $page ] ) {
+			$r['base_texts'] = array_values( array_diff( (array) $r['base_texts'], array( $page ) ) ); // Ya no son los de base.
 		}
 		return $r;
 	}
