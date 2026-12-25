@@ -615,7 +615,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	/** La persona pide que los enlaces anteriores dejen de servir («anula los enlaces de antes»). */
 	const REVOKE_ASK = '/(?<![\p{L}])(?:revo[cq]|an[uú]l|inval[ií]d|cancel|desactiv|elimin|b[oó]rr|qu[ií]t)[\p{L}]*(?=[^.!?\n]{0,60}(?<![\p{L}])(?:enlaces?|links?|ligas?|vistas? previas?)(?![\p{L}]))|(?:enlaces?|links?|ligas?)[^.!?\n]{0,60}(?:ya\s+no|dejen?\s+de)\s+(?:sirv|funcion|abr)/iu';
 	/** …o un enlace para alguien más, o que dure («para mandárselo a mi socio», «que dure una semana»). */
-	const SHARE_ASK  = '/(?<![\p{L}])(?:compart|m[aá]nd|env[ií]|p[aá]s[ae]r?(?:le|lo|se)|dure|d[ií]as?(?![\p{L}])|semana|horas?(?![\p{L}])|client|soci[oa]|jef[ea])/iu';
+	const SHARE_ASK  = '/(?<![\p{L}])(?:compart|(?:m[aá]nd|env[ií])(?!\p{L}{0,3}me(?!\p{L}))|p[aá]s[ae]r?(?:le|lo|se)|dure|d[ií]as?(?![\p{L}])|semana|horas?(?![\p{L}])|client|soci[oa]|jef[ea])/iu';
 
 	/**
 	 * Crear una vista previa no anula los enlaces que ya se compartieron, salvo que la persona lo pida (conversación real:

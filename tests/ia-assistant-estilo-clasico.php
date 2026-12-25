@@ -190,6 +190,13 @@ check( 'atomic' === $code( $plan( 'nuev001', array( array( 'key' => 'layout', 'v
 \Elementor\Core\Frontend\Performance::$optimize = true;
 check( 'unsafe_context' === $code( $plan( 'menu001', $changes ) ), 'E4: cerrado si los controles no dicen su pestaña' );
 \Elementor\Core\Frontend\Performance::$optimize = false;
+class Fake_Role_Manager { public $no = array(); public function user_can( $what ) { return ! in_array( $what, $this->no, true ); } }
+\Elementor\Plugin::$instance->role_manager     = new Fake_Role_Manager();
+\Elementor\Plugin::$instance->role_manager->no = array( 'design' );
+$only = array( 'action' => 'style', 'post_id' => $cab, 'element_id' => 'menu001', 'changes' => $changes );
+check( 'forbidden' === $code( Digitalisimo_AI_Classic_Content::permission( $only ) ) && true === Digitalisimo_AI_Classic_Content::permission( array( 'action' => 'update', 'post_id' => $cab, 'element_id' => 'titu001', 'changes' => array( array( 'key' => 'title', 'value' => 'Otro' ) ) ) ), 'E4: un rol que sólo edita contenido no cambia el diseño, y el contenido sí' );
+\Elementor\Plugin::$instance->role_manager->no = array();
+check( true === Digitalisimo_AI_Classic_Content::permission( $only ), 'E4: con permiso de diseño, sí' );
 check( $clean === $data(), 'E4: nada de eso cambió nada' );
 
 /* ---------------- V3: antes de la tarjeta ---------------- */
@@ -299,6 +306,8 @@ check( ! t_of( $ev, 'confirm' ) && array( array( 'post_id' => $cab, 'expires_in_
 $pend = function ( array $ev ) { return Digitalisimo_AI_Assistant_History::get( (int) $ev[0]['id'], 1 )['pending'][0]['call']['input'] ?? null; };
 $ev   = t_ask( 'digitalisimo-create-preview-link', $link, 'hazme un enlace para mandárselo a mi socio' );
 check( null !== t_card( $ev ) && ! isset( $pend( $ev )['revoke_previous_links'] ) && 1440 === $pend( $ev )['expires_in_minutes'], 'L1: para compartir: con tarjeta, con su vigencia y sin anular los anteriores' );
+$ev   = t_ask( 'digitalisimo-create-preview-link', $link, 'mándame la vista previa de la cabecera' );
+check( null === t_card( $ev ), 'L1: «mándame la vista previa» es para ella: sin tarjeta' );
 foreach ( array( 'anula los enlaces de antes y dame uno nuevo', 'dame otro y que los links anteriores ya no sirvan', 'cancela la vista previa que compartí y haz otra' ) as $said ) {
 	$ev = t_ask( 'digitalisimo-create-preview-link', $link, $said );
 	check( null !== t_card( $ev ) && true === ( $pend( $ev )['revoke_previous_links'] ?? null ), 'L1: si ella lo pide, sí, con tarjeta: «' . $said . '»' );

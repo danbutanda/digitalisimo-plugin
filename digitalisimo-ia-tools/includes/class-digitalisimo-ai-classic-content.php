@@ -214,6 +214,13 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 			// Quién puede deshacer qué lo dice undo_check() con el documento de ese cambio.
 			return current_user_can( 'edit_posts' ) ? true : self::forbidden( 'Tu usuario no puede editar páginas.' );
 		}
+		if ( 'style' === $action ) {
+			// El administrador puede dejar a un rol editar sólo el contenido en el constructor: el diseño, tampoco por aquí.
+			$roles = class_exists( '\Elementor\Plugin' ) ? ( \Elementor\Plugin::$instance->role_manager ?? null ) : null;
+			if ( is_object( $roles ) && method_exists( $roles, 'user_can' ) && ! $roles->user_can( 'design' ) ) {
+				return self::forbidden( 'Tu usuario sólo puede cambiar el contenido en el constructor, no el diseño: así lo dejó quien administra el sitio.' );
+			}
+		}
 		$post = self::document( $input['post_id'] ?? 0 );
 		return is_wp_error( $post ) ? $post : true;
 	}
