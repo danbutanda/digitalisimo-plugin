@@ -448,7 +448,25 @@ function digi_dl_manual( $site, array $cats ) {
 		}
 		$xml .= '</e-flexbox></e-flexbox>';
 	}
-	$built = digi_dl_ability( 'elementor/build-composition', array( 'post_id' => (int) $page['id'], 'xml_structure' => $xml, 'element_config' => $config, 'style' => $style ) );
+	// La forma de la imagen que admite build-composition cambia entre versiones del núcleo: se prueban las tres.
+	$built = array();
+	foreach ( array( 'id', 'both', 'url' ) as $shape ) {
+		foreach ( $config as $key => $value ) {
+			if ( isset( $value['image']['src'] ) ) {
+				$id                             = (int) ( $value['image']['src']['id'] ?? $value['image']['_id'] );
+				$src                            = 'id' === $shape ? array( 'id' => $id ) : ( 'both' === $shape ? array( 'id' => $id, 'url' => wp_get_attachment_url( $id ) ) : array( 'url' => wp_get_attachment_url( $id ) ) );
+				$config[ $key ]['image']        = array( 'src' => $src, '_id' => $id );
+			}
+		}
+		$send = $config;
+		foreach ( $send as $key => $value ) {
+			unset( $send[ $key ]['image']['_id'] );
+		}
+		$built = digi_dl_ability( 'elementor/build-composition', array( 'post_id' => (int) $page['id'], 'xml_structure' => $xml, 'element_config' => $send, 'style' => $style ) );
+		if ( ! empty( $built['success'] ) ) {
+			break;
+		}
+	}
 	if ( empty( $built['success'] ) ) {
 		throw new RuntimeException( 'build-composition: ' . wp_json_encode( $built ) );
 	}
