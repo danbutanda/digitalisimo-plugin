@@ -111,6 +111,7 @@ const probe = async (what) => (await request('GET', `/?digi_sw=${what}&token=${t
     const overflow = await page.evaluate(() => document.querySelector('.dsw-root').scrollWidth <= document.querySelector('.dsw-root').clientWidth + 1);
     check('W1.3', overflow, 'a 390 px la pantalla no se sale de lado');
     await page.setViewport({ width: 1280, height: 900 });
+    await waitText('Nombre de tu negocio'); // Al dejar el modo teléfono, Chrome vuelve a cargar la página.
     await clickText('Empezar');
     check('W1.4', (await bodyText()).includes('Falta el nombre de tu negocio y a qué se dedica.'), 'lo mínimo (nombre y giro) se pide en llano');
     await fill('dsw-name', 'Plomería Hidalgo');
