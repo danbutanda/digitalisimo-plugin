@@ -464,7 +464,7 @@ namespace {
 	$nav  = array_values( array_filter( $head, function ( $w ) { return 'nav-menu' === $w['type']; } ) )[0]['s'];
 	check( $nav['toggle_size']['size'] * 1.5 >= 44, 'H5: el botón del menú mide 44 px o más' );
 	$links = array_filter( $foot, function ( $w ) { return 'icon-list' === $w['type'] && array_filter( array_column( $w['s']['icon_list'], 'link' ) ); } );
-	check( $links && ! array_filter( $links, function ( $w ) { return 44 !== ( $w['s']['icon_typography_line_height_mobile']['size'] ?? 0 ) || isset( $w['s']['__globals__']['icon_typography_typography'] ); } ), 'H5: los enlaces del pie, en renglones de 44 px en el teléfono' );
+	check( $links && ! array_filter( $links, function ( $w ) { return 44 !== ( $w['s']['icon_typography_line_height_mobile']['size'] ?? 0 ) || isset( $w['s']['__globals__']['icon_typography_typography'] ) || ( 'inline' === ( $w['s']['view'] ?? '' ) && $w['s']['space_between_mobile']['size'] < 10 ); } ), 'H5: los enlaces del pie, en renglones de 44 px en el teléfono' );
 	$eyes = array_filter( $widgets( (int) $r['pages']['inicio'] ), function ( $w ) { return 'uppercase' === ( $w['s']['typography_text_transform'] ?? '' ) && 'p' === $w['s']['header_size']; } );
 	check( $eyes && ! array_filter( $eyes, function ( $w ) { return ( $w['s']['typography_font_size_mobile']['size'] ?? 0 ) < 16; } ), 'H5: la letra más chica, de 16 px en el teléfono' );
 

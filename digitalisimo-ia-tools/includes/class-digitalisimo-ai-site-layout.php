@@ -717,7 +717,7 @@ final class Digitalisimo_AI_Site_Layout {
 					$s['icon_typography_typography']         = 'custom';
 					$s['icon_typography_font_family']        = $this->fonts['body'];
 					$s['icon_typography_line_height_mobile'] = self::px( 44 );
-					$s['space_between_mobile']               = self::px( 0 );
+					$s['space_between_mobile']               = self::px( empty( $item['inline'] ) ? 0 : 20 ); // En línea, es lo que separa un enlace de otro.
 				}
 				$set_align( $s, 'icon_align' );
 				return $rows ? $this->el( 'icon-list', $s ) : null;

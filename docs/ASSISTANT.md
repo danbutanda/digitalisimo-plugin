@@ -990,7 +990,7 @@ desborde a 390 px). Seis pasos, todo opcional salvo el nombre y el giro:
    (marcadas las del giro; Inicio siempre; tienda y servicios según el tipo) y el tono (cercano, profesional, alegre,
    elegante).
 6. **Crear**: lo que se va a crear y **cuánto cuesta antes de gastar** (regla D-0060): «Crear mi sitio con IA — cuesta
-   menos de un centavo de dólar (una sola consulta a la IA de DIGITALÍSIMO)» o «Crear mi sitio sin IA — gratis». Sin la
+   menos de un centavo de dólar (una consulta a la IA de DIGITALÍSIMO)», con lo más que puede costar si es otra cantidad, o «Crear mi sitio sin IA — gratis». Sin la
    IA conectada sólo se ofrece la gratuita.
 
 Después, el avance paso a paso («Escribiendo los textos de tu sitio…», «Creando la página «Servicios»…») y la lista con
@@ -1028,8 +1028,18 @@ parchado.) Ahora:
   con foto y velo, con degradado o centrada; beneficios en fila, a la izquierda o en banda oscura; servicios en
   tarjetas, con foto o numerados…), pareja tipográfica, esquinas, sombras, espacio y escala. El modelo puede elegir
   variantes (`diseno`, salida estructurada: lo que no existe se ignora). «Ver otro diseño» no vuelve a pedir textos.
-- **Colores**: los de la marca más neutros (blanco, casi blanco y casi negro), con el texto de cada fondo decidido por
-  contraste WCAG (4,5:1 texto, 3:1 botones e íconos); todo con colores GLOBALES del kit nuevo (`digi_*`).
+- **Colores**: los de la marca más neutros (blanco, casi blanco, casi negro y negro), con el texto de cada fondo decidido
+  por contraste WCAG (4,5:1); todo con colores GLOBALES del kit nuevo (`digi_*`).
+- **El acento llega a la página (2026-12-24).** Con una marca naranja, los botones y los fondos salían azules y blancos
+  (con tres modelos distintos: era del plugin): el botón sólo aceptaba un color con 3:1 contra el blanco, que un naranja,
+  un dorado o un amarillo no dan, y con un logo de dos colores el acento era el segundo o la orilla difuminada del dibujo.
+  Ahora (`Site_Design::lively()`): el color de «Botones» (el acento) pinta los botones y la llamada final aunque no llegue
+  a 3:1, con su texto a 4,5:1 (un botón se reconoce por su texto); un crema o un gris claro no. Como texto (números,
+  enlaces, menú al pasar) sólo si se lee (`digi_mark`); si no, el color de los títulos. Del logo, el color más presente
+  siempre se ve: en los títulos si se lee sobre blanco y, si no, en los botones; las orillas difuminadas no cuentan
+  (`file_colors()`). **Siguen con la regla de antes**: un sitio que ya tenía su diseño (sin otros colores elegidos), un
+  sitio hecho con «Crear mi sitio» antes de esto (registro sin `lively`) y la entidad pública. A un kit anterior se le
+  agregan los colores propios que le falten (`ensure_ink()`), nada más.
 - **Fotos**: `Site_Design::allocate()` reparte TODAS las fotos de la persona sin repetir ninguna (portada, la principal
   de cada página, lo secundario y el resto a la galería); sin fotos, degradados, formas e íconos de la paleta; nunca
   fotos ajenas ni de bancos. Cambiar una foto intercambia lugares para que no se repita.
@@ -1045,7 +1055,23 @@ parchado.) Ahora:
   Ajustes generales y a SEO. **Google Maps**: el enlace (sólo https y de Google) se resuelve una vez en el servidor
   (máximo 5 saltos, sólo Google) a sus coordenadas o su lugar para el mapa sin clave; «Cómo llegar», ícono en el pie
   y perfil de Google Business en SEO.
-- **Costo** (D-0060): una consulta al modelo fijo, con el costo de cada nivel antes de crear; gratis siempre posible.
+- **Costo** (D-0060): una consulta al modelo fijo, con el costo de cada nivel antes de crear; gratis siempre posible. Si
+  la respuesta llega cortada, una segunda y última (ver «Textos completos»); `estimate()` da también lo más que puede
+  costar (`max_usd`, las dos hasta su tope).
+- **Textos completos (2026-12-24).** El tope de salida era fijo (6 000 tokens) y en los modelos 5.x lo que el modelo
+  razona cuenta dentro de ese tope: con esfuerzo alto la respuesta se cortaba, y el nivel Detallado con sus textos al largo
+  máximo no cabía ni sin razonar (unos 7 800, estimados a 2,8 caracteres por token). Ahora el tope sale de lo que se pide
+  (`Site_Texts::max_tokens()`: el largo máximo de cada parte, 15 % de holgura y 4 000 para razonar; techo 16 000). Una
+  respuesta cortada (`truncated`) o dañada se rescata (`partial()`: sólo páginas completas) y el paso `texts_rest` pide una
+  vez las que faltan. Lo que aun así falte lleva los textos de base **y se dice**: aviso en la pantalla, `creado.base_texts`
+  en `site-profile` y una línea en el contexto del Asistente. «Ampliar» con IA pide sólo los textos de lo nuevo.
+- **El HTML que recibe quien visita (2026-12-24).** Un solo H1: sin el constructor, el tema ponía «Inicio» encima de la
+  portada; en las páginas del asistente que traen su H1, el tema ya no imprime el suyo (tema DIGITALÍSIMO y Hello por su
+  filtro, los de bloques por el bloque «Título» y los demás por `the_title` antes del contenido); los artículos y las demás
+  páginas siguen igual. `lang` es el español del país del negocio (es-MX, es-CO…) en sus páginas aunque WordPress esté en
+  inglés. Ningún título se repite ni salta de nivel. Las fotos sin texto alternativo reciben uno (el constructor ponía el
+  nombre del archivo); el de la persona no se toca. En el teléfono, la letra más chica es de 16 px y los enlaces del pie,
+  las preguntas, las redes y el botón del menú miden 44 px.
 
 **Publicar todo** (`Site_Builder::publish()`, la pantalla o `digitalisimo-ia/site-publish` con tarjeta): publica las
 páginas en borrador, el encabezado y el pie (con sus condiciones), pone el menú en la ubicación principal del tema (las demás, sólo si estaban vacías; en vivo el menú sólo lleva páginas
@@ -1108,6 +1134,10 @@ un React mínimo y un fetch simulado), en la CI. `tests/playground/ia-site-wizar
 con Elements, IA Tools, SEO y el tema, el modelo simulado por la sonda en `api.anthropic.com` y Chrome recorriendo la
 pantalla, dos correcciones por el Asistente, «Publicar todo» y la portada como visitante a 1 280 y 390 px (35
 comprobaciones, todas bien); fuera de la CI, en la PC.
+`tests/ia-site-marca.php` (textos completos, costo, acento, H1, idioma, títulos, textos alternativos y celular; la API
+simulada cuenta el razonamiento dentro de `max_tokens` y corta igual que la real) y, en Playground, `CONDUCTOR=revision.cjs
+bash tests/playground/ia-site-design.sh` revisa el HTML de cada página publicada a 1 280 y 390 px (`SCENARIO=sin-elements`
+para un sitio sin el constructor).
 
 ## Pendiente
 
