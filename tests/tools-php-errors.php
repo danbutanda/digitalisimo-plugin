@@ -14,7 +14,12 @@
  *   E8 desglose por ruta: la memoria agotada se junta en una entrada, pero guarda sus 10 rutas más frecuentes (sin
  *      parámetros, los ID como {n}, la acción de admin-ajax.php) con sus veces y su última vez, y la herramienta las da;
  *   E9 un error que cae en el código de WordPress se atribuye al plugin que registró la ruta REST o la acción pedida;
- *   E10 memoria o tiempo agotados llevan la nota para quien lee: caso para soporte, no «sube la memoria».
+ *   E10 memoria o tiempo agotados llevan la nota para quien lee: caso para soporte, no «sube la memoria»;
+ *   E11 la acción sólo se guarda si un plugin la registró y es un nombre de código (un correo, un teléfono o una llave
+ *       no quedan «limpios» por perder la arroba), y los tramos de la ruta con pinta de clave o de persona se tapan;
+ *   E12 con la marca propia (`/wp-json/digitalisimo/v1/…`) el causante es quien registra esa ruta en el espacio del
+ *       motor, y nunca se adivina por un espacio que comparten varios plugins;
+ *   E13 en memoria o tiempo agotados no manda el archivo del último error, sino la ruta donde más pasa.
  *
  * Uso: php tests/tools-php-errors.php
  */
@@ -52,6 +57,7 @@ function wp_timezone() { return new DateTimeZone( 'UTC' ); }
 function get_plugins() { return array( 'roto/roto.php' => array( 'Name' => 'Plugin Roto' ), 'otro/otro.php' => array( 'Name' => 'Otro' ) ); }
 function wp_get_theme( $s ) { return new class( $s ) { private $s; function __construct( $s ) { $this->s = $s; } function exists() { return 'tema' === $this->s; } function get( $k ) { return 'Tema Bonito'; } }; }
 function wp_register_ability( $n, $a ) { $GLOBALS['pe']['ability'][ $n ] = $a; }
+function has_action( $h ) { return isset( $GLOBALS['pe']['hooks'][ $h ] ); }
 function did_action( $h ) { return $GLOBALS['pe']['did'][ $h ] ?? 0; }
 function rest_get_server() { return new class { function get_routes() { return $GLOBALS['pe']['routes'] ?? array(); } }; }
 class WP_Error { public $code; public $message; function __construct( $c = '', $m = '', $d = '' ) { $this->code = $c; $this->message = $m; } }
@@ -466,7 +472,7 @@ $e8   = $list[0] ?? array();
 $by   = array();
 foreach ( $e8['routes'] ?? array() as $r ) $by[ $r['m'] . ' ' . $r['r'] ] = $r['n'];
 pe_check( 1 === count( $list ) && 12 === ( $e8['count'] ?? 0 ), 'E8 la memoria agotada ya no es una sola entrada con todas sus veces: ' . count( $list ) . ' entradas, ' . ( $e8['count'] ?? 0 ) . ' veces.' );
-pe_check( array( 'GET /wp-json/elementor/v1/global-classes/usage' => 5, 'POST /wp-admin/admin-ajax.php · action=elementor_ajax:save_builder' => 3, 'GET /wp-json/wc/v3/orders/{n}' => 2, 'GET /nota/una-nota/' => 1, 'POST /wp-admin/admin-ajax.php · action=heartbeatbxby' => 1 ) === $by, 'E8 el desglose por ruta (sin parámetros, ID como {n}, acción limpia, de más a menos): ' . json_encode( $by, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
+pe_check( array( 'GET /wp-json/elementor/v1/global-classes/usage' => 5, 'POST /wp-admin/admin-ajax.php · action=elementor_ajax:save_builder' => 3, 'GET /wp-json/wc/v3/orders/{n}' => 2, 'GET /nota/una-nota/' => 1, 'POST /wp-admin/admin-ajax.php' => 1 ) === $by, 'E8 el desglose por ruta (sin parámetros, ID como {n}, acción limpia, de más a menos): ' . json_encode( $by, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
 pe_check( $t8 === ( $e8['routes'][3]['at'] ?? 0 ) && $t8 - 60 * 11 + 60 * 4 === ( $e8['routes'][0]['at'] ?? 0 ) && 0 === ( $e8['rest'] ?? -1 ), 'E8 cada ruta guarda su última vez: ' . json_encode( $e8['routes'] ?? null ) );
 $json8 = json_encode( $list );
 pe_check( false === strpos( $json8, 'ck_0123' ) && false === strpos( $json8, 'correo.test' ) && false === strpos( $json8, 'abc123' ) && false === strpos( $json8, '<b>' ) && false === strpos( $json8, '98765' ), 'E8 el desglose guarda parámetros, datos personales o HTML: ' . $json8 );
@@ -497,6 +503,7 @@ pe_check( 38 === $e8['count'] && 36 === $e8['rest'] && 2 === count( $e8['routes'
 // La petición: la acción de admin-ajax.php y la primera del lote del constructor, sin decodificar el documento.
 $_SERVER['REQUEST_URI'] = '/wp-admin/admin-ajax.php'; $_SERVER['REQUEST_METHOD'] = 'POST';
 $_REQUEST['action'] = 'elementor_ajax';
+$GLOBALS['pe']['hooks']['wp_ajax_elementor_ajax'] = 1;
 $_POST['actions']   = addslashes( '{"save_builder":{"action":"save_builder","data":{"status":"publish","elements":[{"id":"a1","settings":{"action":"otra","title":"' . str_repeat( 'x', 300000 ) . '"}}]}}}' );
 $r = P::request();
 pe_check( 'elementor_ajax:save_builder' === ( $r['action'] ?? '' ), 'E8 request() no anota la acción del guardado del constructor: ' . json_encode( $r['action'] ?? null ) );
@@ -586,6 +593,55 @@ pe_check( 3 === $out['total'] && ! isset( $out['errors'][0]['note'] ) && isset( 
 pe_check( false !== strpos( $out['summary'], 'soporte de DIGITALÍSIMO' ) && false === stripos( $out['summary'], 'desactiv' ), 'E10 con un error de tiempo agotado en la lista, el resumen no lo dice: ' . $out['summary'] );
 pe_check( false !== strpos( P::definition()['description'], 'soporte de DIGITALÍSIMO' ) && mb_strlen( P::definition()['description'] ) <= 2000 && isset( P::definition()['output_schema']['properties']['errors']['items']['properties']['note'] ), 'E10 la descripción o el esquema no lo dicen.' );
 pe_check( false !== strpos( $out['aviso'], 'routes' ), 'E10 el aviso no dice que routes también es un dato.' );
+}
+
+if ( method_exists( P::class, 'route_owner' ) ) {
+// E11 · lo que escribe un visitante en `action` o en la ruta no se guarda como si fuera un nombre de código.
+foreach ( array( 'juan.perez@correo.test', '8441234567', DIGI_TEST_SK . '51HabcDEF234ghi789', 'eyJhbGciOiJIUzI1NiJ9abc123', 'heartbeat <b>x</b>', 'reset_a8f3k2d9', str_repeat( 'a', 80 ) ) as $bad ) {
+	pe_check( '/wp-admin/admin-ajax.php' === P::route( '/wp-admin/admin-ajax.php', $bad ), 'E11 una acción que no es un nombre de código queda en la ruta: ' . P::route( '/wp-admin/admin-ajax.php', $bad ) );
+}
+foreach ( array( 'woocommerce_checkout', 'elementor_ajax:save_builder', 'digitalisimo-tools_scan', 'wp_ajax_v2', 'heartbeat' ) as $good ) {
+	pe_check( '/wp-admin/admin-ajax.php · action=' . $good === P::route( '/wp-admin/admin-ajax.php', $good ), 'E11 una acción normal se pierde: ' . P::route( '/wp-admin/admin-ajax.php', $good ) );
+}
+$_SERVER['REQUEST_URI'] = '/wp-admin/admin-ajax.php'; $_SERVER['REQUEST_METHOD'] = 'POST';
+$_REQUEST['action']     = 'inventada_por_un_visitante';
+pe_check( '' === P::request()['action'], 'E11 una acción que ningún plugin registró se guarda.' );
+$GLOBALS['pe']['hooks']['wp_ajax_nopriv_inventada_por_un_visitante'] = 1;
+pe_check( 'inventada_por_un_visitante' === P::request()['action'], 'E11 una acción registrada (también sin sesión) no se guarda.' );
+unset( $_REQUEST['action'], $_SERVER['REQUEST_URI'], $_SERVER['REQUEST_METHOD'] );
+foreach ( array( '/wp-json/app/v1/reset/AbCdEfGhIjKlMnOpQrStUvWxYz' => '/wp-json/app/v1/reset/******', '/wp-json/app/v1/verify/kJ8sPqLmNoRtUvWx' => '/wp-json/app/v1/verify/******', '/recuperar/a8f3k2' => '/recuperar/******', '/descarga/token/abcdefgh' => '/descarga/token/******', '/wp-json/x/v1/token/Ab3xYz9k' => '/wp-json/x/v1/token/******', '/cliente/juan-perez-lopez/' => '/cliente/******/', '/autor/persona@correo.test/' => '/autor/******/', '/wp-json/wp/v2/users/12' => '/wp-json/wp/v2/users/{n}', '/producto/iphone15-negro-mate/' => '/producto/iphone15-negro-mate/', '/2026/12/09/titulo-de-la-entrada/' => '/{n}/{n}/{n}/titulo-de-la-entrada/', '/wp-json/elementor/v1/global-classes/usage' => '/wp-json/elementor/v1/global-classes/usage' ) as $raw => $want ) {
+	pe_check( $want === P::route( P::scrub_url( $raw ) ), "E11 la ruta {$raw} queda " . P::route( P::scrub_url( $raw ) ) );
+}
+
+// E12 · marca propia: el editor pide las rutas del motor como /digitalisimo/v1/… o /dg/v1/…, espacio que también usan otros.
+@mkdir( WP_PLUGIN_DIR . '/otro', 0777, true );
+file_put_contents( WP_PLUGIN_DIR . '/otro/rutas.php', "<?php\nfunction otro_rest_importar() {}\n" );
+require WP_PLUGIN_DIR . '/otro/rutas.php';
+$GLOBALS['pe']['routes'] = array(
+	'/elementor/v1'                      => array( array( 'callback' => array( new Nucleo_Rest(), 'get_items' ) ) ),
+	'/elementor/v1/global-classes/usage' => array( array( 'callback' => 'roto_rest_cosas' ) ),
+	'/elementor/v1/documents/(?P<id>\d+)' => array( array( 'callback' => 'roto_rest_cosas' ) ),
+	'/digitalisimo/v1'                   => array( array( 'callback' => array( new Nucleo_Rest(), 'get_items' ) ) ),
+	'/digitalisimo/v1/importar-imagen'   => array( array( 'callback' => 'otro_rest_importar' ) ),
+);
+foreach ( array( '/wp-json/elementor/v1/global-classes/usage' => 'roto', '/wp-json/digitalisimo/v1/global-classes/usage' => 'roto', '/wp-json/dg/v1/documents/{n}' => 'roto', '/wp-json/digitalisimo/v1/importar-imagen' => 'otro', '/wp-json/digitalisimo/v1/global-classes/******' => '', '/wp-json/digitalisimo/v1/no-existe' => '', '/wp-json/digitalisimo/v1' => '', '/wp-json/elementor/v1/algo/******' => 'roto' ) as $u => $want ) {
+	pe_check( $want === P::route_owner( $u ), "E12 {$u}: se atribuye a «" . P::route_owner( $u ) . "» y debía ser «{$want}»." );
+}
+
+// E13 · memoria agotada: 40 veces en una ruta y la última en un archivo de otro plugin. No manda el último archivo.
+$GLOBALS['pe']['options'][ P::OPTION ] = array();
+for ( $i = 0; $i < 6; $i++ ) { P::reset(); P::capture( $mem( 20 + $i ), array( 'url' => '/wp-json/digitalisimo/v1/global-classes/usage', 'method' => 'GET', 'context' => 'rest', 'site' => 0 ), time() - 5000 + 60 * $i ); }
+P::reset(); P::capture( array( 'type' => E_ERROR, 'message' => 'Allowed memory size of 536870912 bytes exhausted (tried to allocate 20480 bytes)', 'file' => WP_PLUGIN_DIR . '/otro/a.php', 'line' => 3 ), array( 'url' => '/tienda/', 'method' => 'GET', 'context' => 'web', 'site' => 0 ), time() - 600 );
+$out = P::execute( array() );
+$c   = $out['errors'][0]['culprit'];
+pe_check( 7 === $out['errors'][0]['count'] && 'roto' === $c['folder'] && 'route' === $c['via'] && false === strpos( $out['summary'], '«Otro»' ), 'E13 la memoria agotada culpa al plugin del último archivo y no al de la ruta donde más pasa: ' . json_encode( $c, JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['pe']['routes'] = array();
+$out = P::execute( array() );
+$c   = $out['errors'][0]['culprit'];
+pe_check( 'unknown' === $c['kind'] && '' === $c['folder'] && false !== strpos( $c['note'], 'routes' ) && false === strpos( $out['summary'], '«Otro»' ), 'E13 sin saber de quién es la ruta, la memoria agotada no culpa al plugin del último archivo: ' . json_encode( $c, JSON_UNESCAPED_UNICODE ) );
+P::reset(); P::capture( array( 'type' => E_ERROR, 'message' => 'Uncaught Error: de verdad suyo', 'file' => WP_PLUGIN_DIR . '/otro/a.php', 'line' => 9 ), array( 'url' => '/tienda/', 'method' => 'GET', 'context' => 'web', 'site' => 0 ), time() - 60 );
+$out = P::execute( array() );
+pe_check( 'otro' === $out['errors'][0]['culprit']['folder'] && 'file' === $out['errors'][0]['culprit']['via'], 'E13 un error normal en un archivo de un plugin deja de atribuirse a ese plugin.' );
 }
 
 foreach ( $problems as $x ) echo "FALLA $x\n";

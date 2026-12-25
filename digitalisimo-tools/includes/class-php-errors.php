@@ -21,10 +21,12 @@ defined( 'ABSPATH' ) || exit;
  * red, 20 por sitio y 100 en total: un sitio ruidoso no borra el diagnóstico de los demás).
  *
  * Desglose por ruta: cada error guarda sus 10 rutas más frecuentes (`routes`: ruta sin parámetros, con los números
- * como `{n}` y, en `admin-ajax.php`/`admin-post.php`, el nombre de la acción; método, veces y última vez) y cuántas
+ * como `{n}`, los tramos con pinta de clave o de persona tapados y, en `admin-ajax.php`/`admin-post.php`, el nombre de
+ * la acción si un plugin la registró y es un nombre de código; método, veces y última vez) y cuántas
  * veces fueron de otras rutas (`rest`). Así un error que se junta en una sola entrada (memoria o tiempo agotados) dice
  * dónde pasa y no sólo la última dirección. Si el error cayó en el código de WordPress, el causante se busca por la
- * ruta pedida: el plugin que registró esa ruta REST o esa acción (`route_owner()`).
+ * ruta donde más pasa: el plugin que registró esa ruta REST o esa acción (`route_owner()`). En memoria o tiempo agotados
+ * nunca manda el archivo donde se cortó.
  *
  * Lo que se guarda ya va limpio (`scrub()`; si una expresión regular falla, el texto entero se oculta): `<` y `>` como
  * `‹` y `›`, sin acentos graves; rutas del servidor relativas a la instalación (`wp-content/plugins/x/y.php`; otra ruta absoluta, también
@@ -164,7 +166,9 @@ final class Php_Errors {
 		$action = '';
 		if ( 'ajax' === $context || preg_match( '#/wp-admin/admin-(?:ajax|post)\.php$#', (string) preg_split( '/[?#]/', $uri )[0] ) ) {
 			$action = isset( $_REQUEST['action'] ) && is_string( $_REQUEST['action'] ) ? $_REQUEST['action'] : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput -- sólo se anota, limpio (scrub_action()).
-			if ( 'elementor_ajax' === $action && isset( $_POST['actions'] ) && is_string( $_POST['actions'] ) && preg_match( '/\\\\?"action\\\\?"\s*:\s*\\\\?"([A-Za-z0-9_-]{1,40})\\\\?"/', substr( $_POST['actions'], 0, 2048 ), $m ) ) $action .= ':' . $m[1]; // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput
+			// Sólo una acción que algún plugin registró: lo que escribe un visitante en `action` no se guarda.
+			if ( '' !== $action && function_exists( 'has_action' ) && ! has_action( 'wp_ajax_' . $action ) && ! has_action( 'wp_ajax_nopriv_' . $action ) && ! has_action( 'admin_post_' . $action ) && ! has_action( 'admin_post_nopriv_' . $action ) ) $action = '';
+			if ( in_array( $action, array( 'elementor_ajax', 'digitalisimo_ajax' ), true ) && isset( $_POST['actions'] ) && is_string( $_POST['actions'] ) && preg_match( '/\\\\?"action\\\\?"\s*:\s*\\\\?"([A-Za-z0-9_-]{1,40})\\\\?"/', substr( $_POST['actions'], 0, 2048 ), $m ) ) $action .= ':' . $m[1]; // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput
 		}
 		// Con enlaces permanentes simples la ruta REST va en un parámetro.
 		$rest = isset( $_GET['rest_route'] ) && is_string( $_GET['rest_route'] ) ? $_GET['rest_route'] : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput
@@ -253,11 +257,34 @@ final class Php_Errors {
 		);
 	}
 
-	/** El nombre de una acción de admin-ajax.php (`accion` o `elementor_ajax:accion`): sólo letras, cifras, `_`, `-` y `:`. */
+	/**
+	 * El nombre de una acción de admin-ajax.php (`accion` o `elementor_ajax:accion`), o '' si no es un nombre de código:
+	 * pasa antes por `scrub()` (un correo, un teléfono o una llave no quedan «limpios» por quitarles la arroba) y sólo
+	 * vale con letras, cifras, `_`, `-` y `:`, sin tramos con pinta de clave.
+	 */
 	public static function scrub_action( $action ) {
-		$action = is_string( $action ) ? (string) preg_replace( '/[^A-Za-z0-9_:-]/', '', $action ) : '';
-		return substr( $action, 0, self::ACTION_MAX );
+		if ( ! is_string( $action ) || '' === $action || strlen( $action ) > self::ACTION_MAX || ! preg_match( '/^[A-Za-z0-9_:-]+$/', $action ) ) return '';
+		if ( self::scrub( $action, 200, false ) !== $action || self::scrub( str_replace( array( '_', '-', ':' ), ' ', $action ), 200, false ) !== str_replace( array( '_', '-', ':' ), ' ', $action ) ) return '';
+		foreach ( (array) preg_split( '/[_:-]+/', $action ) as $part ) {
+			if ( self::tokenish( (string) $part ) ) return '';
+		}
+		return $action;
 	}
+
+	/**
+	 * ¿Tiene un tramo pinta de clave y no de palabra? Seis o más caracteres con letras y cifras mezcladas (no «iphone15»
+	 * ni «4x20»: letras y hasta cuatro cifras seguidas), o dieciséis o más letras con mayúsculas y minúsculas revueltas.
+	 */
+	private static function tokenish( $part ) {
+		$len = strlen( $part );
+		if ( $len < 6 ) return false;
+		$letters = (bool) preg_match( '/[A-Za-z]/', $part );
+		if ( $letters && preg_match( '/\d/', $part ) ) return ! preg_match( '/^(?:[A-Za-z][a-z]*\d{1,4}|\d{1,4}[a-z]+)$/', $part );
+		return $letters && $len >= 16 && preg_match_all( '/[A-Z]/', $part ) >= 3 && preg_match_all( '/[a-z]/', $part ) >= 3;
+	}
+
+	/** Tramos tras los que va una clave de un solo uso, o el nombre de una persona. */
+	const SECRET_AFTER = '/^(?:token|tokens|reset|verify|verificar|verificacion|recuperar|restablecer|key|clave|nonce|hash|invite|invitacion|activate|activar|confirm|confirmar|unsubscribe|baja|otp|code|codigo|secret|signature|firma|magic|cliente|clientes|customer|customers|user|users|usuario|usuarios|autor|author|perfil|profile|member|miembro|alumno|paciente)$/i';
 
 	/**
 	 * La ruta de una petición para el desglose: la dirección ya limpia (sin parámetros), con los tramos numéricos como
@@ -403,11 +430,18 @@ final class Php_Errors {
 		$url = self::scrub( $url, 1000, false );
 		if ( self::HIDDEN === $url ) return $url;
 		$parts = explode( '/', $url );
+		$after = false; // El tramo anterior anuncia una clave o una persona (`/reset/…`, `/cliente/…`).
 		foreach ( $parts as $i => $seg ) {
 			$len    = strlen( $seg );
 			$digits = $len ? strlen( (string) preg_replace( '/\D/', '', $seg ) ) : 0;
+			$token  = false;
+			foreach ( $len && false === strpos( $seg, self::MASK ) ? (array) preg_split( '/[-_.~]+/', $seg ) : array() as $piece ) {
+				$token = $token || self::tokenish( (string) $piece );
+			}
 			if ( $len >= 16 && $digits && preg_match( '/[A-Za-z]/', $seg ) && $digits * 4 >= $len && false === strpos( $seg, self::MASK ) ) $parts[ $i ] = self::MASK;
+			elseif ( $token || ( $after && $len && $digits !== $len && ! preg_match( self::SECRET_AFTER, $seg ) ) ) $parts[ $i ] = self::MASK;
 			elseif ( $len > 60 ) $parts[ $i ] = self::cut( $seg, 60 );
+			$after = (bool) preg_match( self::SECRET_AFTER, $seg );
 		}
 		return self::cut( implode( '/', $parts ), self::URL_MAX );
 	}
@@ -838,7 +872,7 @@ final class Php_Errors {
 			'context'  => (string) ( $e['context'] ?? '' ),
 			'from'     => $from,
 			'verified' => $verified,
-			'culprit'  => self::culprit( (string) ( $e['origin'] ?? '' ), (string) ( $e['file'] ?? '' ), $verified, $where[0], $where[1] ?? '' ),
+			'culprit'  => self::culprit( (string) ( $e['origin'] ?? '' ), (string) ( $e['file'] ?? '' ), $verified, $where[0], $where[1] ?? '', self::exhausted( (string) ( $e['message'] ?? '' ) ) ),
 			'routes'       => $routes,
 			'routes_other' => $other,
 		);
@@ -865,9 +899,20 @@ final class Php_Errors {
 	 * cayó en el código de WordPress y la petición era de una ruta REST o de una acción de admin-ajax.php que registró un
 	 * plugin, es ese plugin (`via` = `route`): la nota nunca copia la ruta ni la acción, sólo el nombre instalado.
 	 */
-	public static function culprit( $origin, $file = '', $verified = true, $url = '', $action = '' ) {
+	public static function culprit( $origin, $file = '', $verified = true, $url = '', $action = '', $exhausted = false ) {
 		$lead = $verified ? '' : 'Según una línea del debug.log que no se pudo comprobar, ';
 		$says = static function ( $text ) use ( $lead ) { return '' === $lead ? $text : $lead . lcfirst( $text ); };
+		$owner = $verified ? self::route_owner( (string) $url, (string) $action ) : '';
+		$named = '' !== $owner ? self::plugin_name( $owner ) : '';
+		$route = '' === $named ? null : array( 'kind' => 'plugin', 'folder' => $owner, 'name' => $named, 'installed' => true, 'note' => 'El error cayó en el código de WordPress, pero la petición era de ' . ( '' !== (string) $action ? 'una acción de admin-ajax.php' : 'una ruta REST' ) . ' que registra el plugin «' . $named . '» (carpeta ' . $owner . '): lo más probable es que venga de ahí.', 'via' => 'route' );
+		if ( $exhausted && preg_match( '#^wp-content/(plugins|mu-plugins|themes)/#', (string) $origin ) ) {
+			// La memoria o el tiempo se agotan donde toca, no donde se gastaron: el archivo del último no señala a nadie.
+			if ( $route ) {
+				$route['note'] = 'Se agotó la memoria o el tiempo en una petición de ' . ( '' !== (string) $action ? 'una acción de admin-ajax.php' : 'una ruta REST' ) . ' que registra el plugin «' . $named . '» (carpeta ' . $owner . '), que es donde más pasa.';
+				return $route;
+			}
+			return array( 'kind' => 'unknown', 'folder' => '', 'name' => '', 'installed' => false, 'note' => $says( 'Se agotó la memoria o el tiempo: el archivo donde se cortó no dice qué plugin o tema lo gastó. Mira en qué rutas pasa (routes).' ), 'via' => 'route' );
+		}
 		if ( preg_match( '#^wp-content/(plugins|mu-plugins|themes)/([A-Za-z0-9._-]{1,80})$#', (string) $origin, $m ) ) {
 			$folder = $m[2];
 			if ( 'themes' === $m[1] ) {
@@ -883,11 +928,8 @@ final class Php_Errors {
 			return array( 'kind' => 'plugin', 'folder' => $folder, 'name' => $name, 'installed' => '' !== $name, 'note' => $says( '' !== $name ? 'Parece venir del plugin «' . $name . '» (carpeta ' . $folder . ').' : 'Parece venir de la carpeta de plugins ' . $folder . ', que no es un plugin instalado.' ), 'via' => 'file' );
 		}
 		if ( preg_match( '#^(wp-includes|wp-admin)/#', (string) $file ) || ( '' !== (string) $file && false === strpos( (string) $file, '/' ) ) ) {
-			$owner = $verified ? self::route_owner( (string) $url, (string) $action ) : '';
-			$name  = '' !== $owner ? self::plugin_name( $owner ) : '';
-			if ( '' !== $name ) {
-				$what = '' !== (string) $action ? 'una acción de admin-ajax.php' : 'una ruta REST';
-				return array( 'kind' => 'plugin', 'folder' => $owner, 'name' => $name, 'installed' => true, 'note' => 'El error cayó en el código de WordPress, pero la petición era de ' . $what . ' que registra el plugin «' . $name . '» (carpeta ' . $owner . '): lo más probable es que venga de ahí.', 'via' => 'route' );
+			if ( $route ) {
+				return $route;
 			}
 			return array( 'kind' => 'core', 'folder' => '', 'name' => 'WordPress', 'installed' => true, 'note' => $says( 'Pasó en el código de WordPress y no se ve qué plugin o tema lo llamó; suele ser uno que se actualizó o instaló hace poco.' ), 'via' => 'file' );
 		}
@@ -897,54 +939,86 @@ final class Php_Errors {
 	/**
 	 * La carpeta del plugin que registró la ruta REST o la acción de admin-ajax.php/admin-post.php de una petición, o ''.
 	 * Se mira el código que atiende la ruta en este momento (su archivo), nunca el texto de la dirección: una ruta del
-	 * propio WordPress, una que nadie registra o una acción desconocida no nombran a nadie.
+	 * propio WordPress, una que nadie registra o una acción desconocida no nombran a nadie. Con la marca propia el
+	 * espacio del constructor se pide con otro nombre (`digitalisimo/v1` por `elementor/v1`), que también usan otros
+	 * plugins: primero se busca la ruta tal cual, luego traducida al espacio del motor, y nunca se adivina por el espacio
+	 * si en él hay rutas de más de un plugin.
 	 */
 	public static function route_owner( $url, $action = '' ) {
 		try {
-			$callback = null;
-			$action   = (string) preg_split( '/:/', self::scrub_action( $action ) )[0];
+			$action = (string) preg_split( '/:/', self::scrub_action( $action ) )[0];
 			if ( '' !== $action ) {
 				foreach ( array( 'wp_ajax_', 'wp_ajax_nopriv_', 'admin_post_', 'admin_post_nopriv_' ) as $prefix ) {
 					$hook = $GLOBALS['wp_filter'][ $prefix . $action ] ?? null;
 					foreach ( is_object( $hook ) && isset( $hook->callbacks ) && is_array( $hook->callbacks ) ? $hook->callbacks : array() as $list ) {
 						foreach ( (array) $list as $item ) {
-							if ( null === $callback && isset( $item['function'] ) ) $callback = $item['function'];
+							if ( isset( $item['function'] ) ) return self::callback_folder( $item['function'] );
 						}
 					}
 				}
-			} else {
-				$at = strpos( (string) $url, '/wp-json/' );
-				if ( false !== $at && function_exists( 'rest_get_server' ) && function_exists( 'did_action' ) && did_action( 'rest_api_init' ) ) {
-					$path   = '/' . trim( str_replace( '{n}', '1', substr( (string) $url, $at + 9 ) ), '/' ); // `{n}`: un ID, en el desglose.
-					$routes = (array) rest_get_server()->get_routes();
-					$space  = preg_match( '#^/([^/]+/[^/]+)(?:/|$)#', $path, $m ) ? '/' . $m[1] . '/' : '';
-					$near   = null;
-					foreach ( $routes as $route => $handlers ) {
-						$first = is_array( $handlers ) ? reset( $handlers ) : null;
-						if ( ! is_array( $first ) || ! isset( $first['callback'] ) ) continue;
-						if ( @preg_match( '@^' . $route . '$@i', $path ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- como WP_REST_Server; una ruta mal escrita no cuenta.
-							$callback = $first['callback'];
-							break;
-						}
-						// La dirección guardada puede ir recortada o con un tramo oculto: vale otra ruta del mismo espacio
-						// (no su índice, `/espacio/v1`, que lo atiende WordPress).
-						if ( null === $near && '' !== $space && 0 === strpos( (string) $route, $space ) ) $near = $first['callback'];
+				// El guardado del constructor sólo se registra en la administración: vale el archivo del núcleo.
+				return in_array( $action, array( 'elementor_ajax', 'digitalisimo_ajax' ), true ) && defined( 'ELEMENTOR__FILE__' ) ? self::file_folder( (string) ELEMENTOR__FILE__ ) : '';
+			}
+			$at = strpos( (string) $url, '/wp-json/' );
+			if ( false === $at || ! function_exists( 'rest_get_server' ) || ! function_exists( 'did_action' ) || ! did_action( 'rest_api_init' ) ) return '';
+			$path   = '/' . trim( str_replace( '{n}', '1', substr( (string) $url, $at + 9 ) ), '/' ); // `{n}`: un ID, en el desglose.
+			$routes = (array) rest_get_server()->get_routes();
+			$paths  = array_merge( array( $path ), self::engine_paths( $path, array_keys( $routes ) ) );
+			foreach ( $paths as $candidate ) {
+				foreach ( $routes as $route => $handlers ) {
+					$first = is_array( $handlers ) ? reset( $handlers ) : null;
+					if ( is_array( $first ) && isset( $first['callback'] ) && @preg_match( '@^' . $route . '$@i', $candidate ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- como WP_REST_Server; una ruta mal escrita no cuenta.
+						return self::callback_folder( $first['callback'] );
 					}
-					if ( null === $callback ) $callback = $near;
 				}
 			}
-			// El guardado del constructor (`elementor_ajax`) sólo se registra en la administración: vale el archivo del núcleo.
-			$known = null === $callback && 'elementor_ajax' === $action && defined( 'ELEMENTOR__FILE__' ) ? (string) ELEMENTOR__FILE__ : '';
-			if ( null === $callback && '' === $known ) return '';
-			if ( '' !== $known ) $ref = null;
-			elseif ( $callback instanceof \Closure || ( is_string( $callback ) && function_exists( $callback ) ) ) $ref = new \ReflectionFunction( $callback );
-			elseif ( is_array( $callback ) && 2 === count( $callback ) && ( is_object( $callback[0] ) || is_string( $callback[0] ) ) && is_string( $callback[1] ) && method_exists( $callback[0], $callback[1] ) ) $ref = new \ReflectionMethod( $callback[0], $callback[1] );
-			else return '';
-			$path = str_replace( '\\', '/', self::relative( str_replace( '\\', '/', null === $ref ? $known : (string) $ref->getFileName() ) ) );
-			return preg_match( '#^wp-content/plugins/([A-Za-z0-9._-]{1,80})/#', $path, $m ) ? $m[1] : '';
+			// La dirección guardada puede ir recortada o con un tramo oculto: vale el espacio de nombres sólo si todas sus
+			// rutas (las suyas y las del motor que se piden con ese nombre) son de un mismo plugin. Su índice no cuenta.
+			$folders = array();
+			foreach ( $paths as $candidate ) {
+				if ( ! preg_match( '#^/([^/]+/[^/]+)/#', $candidate . '/', $m ) ) continue;
+				foreach ( $routes as $route => $handlers ) {
+					$first = is_array( $handlers ) ? reset( $handlers ) : null;
+					if ( 0 !== strpos( (string) $route, '/' . $m[1] . '/' ) || ! is_array( $first ) || ! isset( $first['callback'] ) ) continue;
+					$folders[ self::callback_folder( $first['callback'] ) ] = true;
+				}
+			}
+			return 1 === count( $folders ) ? (string) key( $folders ) : '';
 		} catch ( \Throwable $e ) {
 			return '';
 		}
+	}
+
+	/**
+	 * La misma ruta en los espacios del motor que la marca propia pide con otro nombre: `/digitalisimo/v1/x` y
+	 * `/dg/v1/x` → `/elementor/v1/x`, para cada espacio registrado que nombre al motor.
+	 *
+	 * @param string[] $routes Rutas registradas.
+	 * @return string[]
+	 */
+	private static function engine_paths( $path, array $routes ) {
+		if ( ! preg_match( '#^/([^/]+)(/[^/]+)(/.*)?$#', (string) $path, $m ) ) return array();
+		$out = array();
+		foreach ( $routes as $route ) {
+			if ( ! preg_match( '#^/([^/]*elementor[^/]*)(/[^/]+)(?:/|$)#i', (string) $route, $r ) || $r[2] !== $m[2] ) continue;
+			foreach ( array( 'digitalisimo', 'dg' ) as $own ) {
+				if ( 0 === strcasecmp( (string) str_ireplace( 'elementor', $own, $r[1] ), $m[1] ) ) $out[ '/' . $r[1] . $m[2] . ( $m[3] ?? '' ) ] = true;
+			}
+		}
+		return array_keys( $out );
+	}
+
+	/** La carpeta del plugin donde está definido lo que atiende una ruta o una acción, o ''. */
+	private static function callback_folder( $callback ) {
+		if ( $callback instanceof \Closure || ( is_string( $callback ) && function_exists( $callback ) ) ) $ref = new \ReflectionFunction( $callback );
+		elseif ( is_array( $callback ) && 2 === count( $callback ) && ( is_object( $callback[0] ) || is_string( $callback[0] ) ) && is_string( $callback[1] ) && method_exists( $callback[0], $callback[1] ) ) $ref = new \ReflectionMethod( $callback[0], $callback[1] );
+		else return '';
+		return self::file_folder( (string) $ref->getFileName() );
+	}
+
+	private static function file_folder( $file ) {
+		$path = str_replace( '\\', '/', self::relative( str_replace( '\\', '/', (string) $file ) ) );
+		return preg_match( '#^wp-content/plugins/([A-Za-z0-9._-]{1,80})/#', $path, $m ) ? $m[1] : '';
 	}
 
 	private static function plugin_name( $folder ) {

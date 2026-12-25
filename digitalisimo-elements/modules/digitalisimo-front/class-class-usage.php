@@ -25,14 +25,17 @@ defined( 'ABSPATH' ) || exit;
  *   `UNTIL`), como un transitorio pero siempre en la base de datos: una caché de objetos que expulsa o no admite
  *   valores grandes no puede dejar el recuento a medias. Guardar o borrar un documento, cambiar su estado o sus
  *   metadatos del constructor lo anota (`MARK` + ID, una fila por documento) y la siguiente petición vuelve a leer
- *   sólo esos documentos. Una clase nueva, demasiados cambios juntos, o un resultado con más de `REFRESH` segundos
- *   vuelven a contar todo el sitio; mientras tanto los documentos anotados se siguen aplicando al resultado que se
- *   sirve. Una clase borrada deja de salir sin recontar nada.
+ *   sólo esos documentos (los que no den tiempo, en WP-Cron). Una clase nueva o un resultado con más de `REFRESH`
+ *   segundos vuelven a contar todo el sitio; mientras tanto los documentos anotados se siguen aplicando al resultado
+ *   que se sirve. Una clase borrada deja de salir sin recontar nada. Desactivar el plugin invalida lo guardado.
+ * - **Nunca un 200 con cambios sin aplicar:** la respuesta refleja todo lo anotado hasta que llegó la petición; si no
+ *   se pudo aplicar entero (no dio tiempo, otra petición escribe el resultado), se responde 503 y se sigue en WP-Cron.
+ *   Una clase recién aplicada que saliera «sin uso» se podría borrar, y no se recupera.
  * - **Tope de tiempo:** cada petición trabaja como mucho `LIMITS['time']` segundos (y nunca más del 40 % del
  *   `max_execution_time`), o `LIMITS['refresh']` si ya tiene un resultado que servir. Si el sitio no cabe, el recuento
  *   sigue donde se quedó: en la siguiente petición y en un evento de WP-Cron (`HOOK`), que sólo continúa un recuento
  *   empezado. Mientras no haya un resultado completo se responde 503 (el editor reintenta solo); nunca se responde un
- *   recuento a medias: una clase a medio contar se vería «sin uso».
+ *   recuento a medias.
  * - **Tope de memoria:** el resultado lista como mucho `LIMITS['pairs']` pares clase-documento y `LIMITS['refs']`
  *   elementos, empezando por los documentos más nuevos. Lo que no cabe se suma por clase y sale como una sola fila
  *   («Título (y N documentos más)»): el total de cada clase no baja del real y ninguna clase usada parece libre. Un
@@ -62,6 +65,11 @@ final class Class_Usage {
 	const UNTIL  = 'digitalisimo_elements_class_usage_until';
 	const SCAN   = 'digitalisimo_elements_class_usage_scanning';
 	const LOCK   = 'digitalisimo_elements_class_usage_lock';
+	const SCAN_LOCK = 'digitalisimo_elements_class_usage_scan_lock';
+	const FAILED = 'digitalisimo_elements_class_usage_failed';
+
+	/** Opción del sitio (de la red, en una red): cambia al desactivar el plugin; un resultado de antes ya no vale. */
+	const EPOCH = 'digitalisimo_elements_class_usage_epoch';
 	const MARK   = 'digitalisimo_elements_class_usage_doc_';
 
 	const HOOK = 'digitalisimo_elements_class_usage_scan';
@@ -75,8 +83,8 @@ final class Class_Usage {
 	/**
 	 * Topes (filtro `digitalisimo_elements_class_usage_limits`): segundos por petición (y por tramo de WP-Cron) cuando
 	 * aún no hay resultado, segundos que una petición dedica a poner al día un resultado que ya tiene, documentos por
-	 * ventana, bytes de `_elementor_data` por lote, pares clase-documento y elementos listados, y cambios que se aplican
-	 * de uno en uno.
+	 * ventana, bytes de `_elementor_data` por lote, pares clase-documento y elementos listados, y cambios anotados que se
+	 * leen por tanda.
 	 */
 	const LIMITS = array(
 		'time'    => 8,
@@ -93,10 +101,9 @@ final class Class_Usage {
 	const EXCLUDED_TYPES = array( 'e-flexbox', 'template' );
 	const META_KEYS      = array( '_elementor_data', '_elementor_edit_mode', '_elementor_template_type' );
 
-	/** Documentos cambiados que se juntan antes de escribirlos, segundos que esperan y segundos que se recuerda `UNTIL`. */
-	const BUFFER       = 20;
-	const BUFFER_AGE   = 5;
-	const UNTIL_MEMORY = 30;
+	/** Documentos cambiados que se juntan antes de escribirlos y segundos que esperan. */
+	const BUFFER     = 20;
+	const BUFFER_AGE = 5;
 
 	/** @var bool */
 	private static $initialized = false;
@@ -112,7 +119,7 @@ final class Class_Usage {
 	private static $flush_hooked = false;
 	private static $closed       = false;
 
-	/** @var array<int,array{0:int,1:int}> `UNTIL` por sitio: [valor, cuándo se leyó]. */
+	/** @var array<int,int> `UNTIL` vigente por sitio. */
 	private static $until = array();
 
 	/** @var array<string,string|null> Tipo de documento por «tipo de plantilla|tipo de entrada». */
@@ -127,7 +134,10 @@ final class Class_Usage {
 		add_action( self::HOOK, array( __CLASS__, 'cron' ), 10, 0 );
 		add_action( 'elementor/document/after_save', array( __CLASS__, 'document_saved' ), 10, 1 );
 		add_action( 'save_post', array( __CLASS__, 'post_changed' ), 10, 2 );
-		add_action( 'deleted_post', array( __CLASS__, 'post_changed' ), 10, 2 );
+		add_action( 'transition_post_status', array( __CLASS__, 'status_changed' ), 10, 3 );
+		if ( defined( 'DIGITALISIMO_ELEMENTS_FILE' ) && function_exists( 'plugin_basename' ) ) {
+			add_action( 'deactivate_' . plugin_basename( DIGITALISIMO_ELEMENTS_FILE ), array( __CLASS__, 'invalidate' ), 10, 0 );
+		}
 		add_action( 'added_post_meta', array( __CLASS__, 'meta_changed' ), 10, 3 );
 		add_action( 'updated_post_meta', array( __CLASS__, 'meta_changed' ), 10, 3 );
 		add_action( 'deleted_post_meta', array( __CLASS__, 'meta_changed' ), 10, 3 );
@@ -162,8 +172,9 @@ final class Class_Usage {
 	}
 
 	/**
-	 * La respuesta, un error 503 mientras el primer recuento no termina, o null si el núcleo no está disponible o el
-	 * recuento no se pudo guardar (entonces contesta el núcleo, como antes).
+	 * La respuesta; un error 503 mientras el primer recuento no termina o queden cambios anotados sin aplicar (nunca un
+	 * 200 que dé por «sin uso» una clase que alguien acaba de aplicar: quien la borra no la recupera); o null si el
+	 * núcleo no está disponible o el recuento no se pudo guardar (entonces contesta el núcleo, como antes).
 	 */
 	public static function respond() {
 		$ids = self::class_ids();
@@ -173,41 +184,64 @@ final class Class_Usage {
 		if ( ! $ids ) {
 			return self::response( array(), 'sin-clases' );
 		}
+		// Lo anotado hasta este momento es lo que esta respuesta tiene que reflejar; lo que cambie después, la siguiente.
+		$asof   = self::stamp();
 		$limits = self::limits();
 		$budget = self::budget( $limits );
-		$rows   = self::rows_get( array( self::RESULT, self::UNTIL, self::SCAN ) );
-		$result = (int) ( $rows[ self::UNTIL ] ?? 0 ) > time() ? self::decode( $rows[ self::RESULT ] ?? '' ) : null;
+		$rows   = self::rows_get( array( self::RESULT, self::UNTIL, self::SCAN, self::FAILED ) );
+		$result = (int) ( $rows[ self::UNTIL ] ?? 0 ) > time() ? self::current( self::decode( $rows[ self::RESULT ] ?? '' ) ) : null;
+		$source = 'guardado';
+		$short  = microtime( true ) + min( $limits['refresh'], $budget );
+		// La base de datos no aceptó el último resultado: durante una hora no se vuelve a contar todo el sitio.
+		$failed = ( time() - (int) ( $rows[ self::FAILED ] ?? 0 ) ) < self::OLD_REFRESH;
 		if ( null === $result ) {
-			$out = self::advance( $ids, microtime( true ) + $budget, $limits, true );
+			if ( $failed ) {
+				return null;
+			}
+			$short = microtime( true ) + $budget;
+			$out   = self::advance( $ids, $short, $limits, true, false );
 			if ( 'failed' === $out ) {
 				return null;
 			}
 			if ( ! is_array( $out ) ) {
-				self::schedule();
-				return new \WP_Error(
-					'digitalisimo_class_usage_pending',
-					'El uso de las clases se está calculando. Vuelve a intentarlo en unos segundos.',
-					array( 'status' => 503 )
-				);
+				return self::pending();
 			}
-			return self::response( self::build( $out, $ids ), 'recuento' );
+			$result = $out;
+			$source = 'recuento';
 		}
-		// Primero, lo que cambió desde el resultado guardado; después, si hace falta, el recuento completo.
-		$short                  = microtime( true ) + min( $limits['refresh'], $budget );
-		list( $fresh, $marks )  = self::apply_marks( $result, $ids, $short, $limits );
-		$source                 = $fresh === $result ? 'guardado' : 'actualizado';
-		$result                 = $fresh;
-		$scan                   = (int) ( $rows[ self::SCAN ] ?? 0 );
-		$out                    = null;
+		list( $fresh, $state ) = self::apply_marks( $result, $ids, $asof, $short, $limits );
+		if ( 'failed' === $state ) {
+			return null;
+		}
+		if ( 'ok' !== $state ) {
+			return self::pending();
+		}
+		$source = $fresh === $result || 'recuento' === $source ? $source : 'actualizado';
+		$result = $fresh;
+		if ( 'recuento' === $source ) {
+			return self::response( self::build( $result, $ids ), $source );
+		}
+		$scan = (int) ( $rows[ self::SCAN ] ?? 0 );
+		$out  = null;
 		if ( $scan > 0 ) {
 			// Hay un recuento completo en curso: lo lleva WP-Cron; si lleva parado más de STALL segundos, se empuja aquí.
-			$out = ( time() - $scan ) > self::STALL ? self::advance( $ids, $short, $limits, true ) : 'more';
-		} elseif ( 'busy' !== $marks && ( 'many' === $marks || self::needs_rescan( $result, $ids, $limits ) ) ) {
-			$out = self::advance( $ids, $short, $limits, true );
+			$out = ( time() - $scan ) > self::STALL ? self::advance( $ids, $short, $limits, true, true ) : 'more';
+		} elseif ( self::needs_rescan( $result, $ids, $limits ) ) {
+			if ( ! $failed ) {
+				$out = self::advance( $ids, $short, $limits, true, true );
+			} elseif ( array_diff( $ids, (array) ( $result['ids'] ?? array() ) ) ) {
+				return null; // Hay una clase que el resultado guardado no contó y no se puede guardar otro: contesta el núcleo.
+			}
 		}
 		if ( is_array( $out ) ) {
-			$result = $out;
-			$source = 'actualizado';
+			// El recuento terminó aquí: con lo anotado mientras tanto ya aplicado, se sirve; si no, vale el anterior.
+			list( $fresh, $state ) = self::apply_marks( $out, $ids, $asof, $short, $limits );
+			if ( 'ok' === $state ) {
+				$result = $fresh;
+				$source = 'actualizado';
+			} else {
+				self::schedule();
+			}
 		} elseif ( null !== $out ) {
 			if ( 'failed' !== $out ) {
 				self::schedule();
@@ -215,6 +249,32 @@ final class Class_Usage {
 			$source .= '-recontando';
 		}
 		return self::response( self::build( $result, $ids ), $source );
+	}
+
+	/** «Todavía no se sabe»: el editor reintenta solo, y WP-Cron sigue con lo que falte. */
+	private static function pending() {
+		self::schedule();
+		return new \WP_Error(
+			'digitalisimo_class_usage_pending',
+			'El uso de las clases se está calculando. Vuelve a intentarlo en unos segundos.',
+			array( 'status' => 503 )
+		);
+	}
+
+	/** El resultado, si es de esta activación del plugin (lo que cambió con el plugin desactivado no se anotó). */
+	private static function current( ?array $result ): ?array {
+		return null !== $result && (int) ( $result['epoch'] ?? 0 ) === self::epoch() ? $result : null;
+	}
+
+	private static function epoch(): int {
+		return function_exists( 'get_site_option' ) ? (int) get_site_option( self::EPOCH, 0 ) : 0;
+	}
+
+	/** Al desactivar el plugin: lo guardado deja de valer (en todos los sitios de una red) y se vuelve a contar. */
+	public static function invalidate(): void {
+		if ( function_exists( 'update_site_option' ) ) {
+			update_site_option( self::EPOCH, max( time(), self::epoch() + 1 ) );
+		}
 	}
 
 	/** Misma forma que `Response_Builder::make( (object) $usage )->build()` del núcleo. */
@@ -232,20 +292,30 @@ final class Class_Usage {
 		return $response;
 	}
 
-	/** WP-Cron: un tramo de un recuento ya empezado (nunca empieza uno); si no terminó, programa el siguiente. */
+	/**
+	 * WP-Cron: un tramo de un recuento ya empezado (nunca empieza uno) y, sin recuento en curso, lo anotado que una
+	 * petición no alcanzó a aplicar; si queda algo, programa el siguiente.
+	 */
 	public static function cron(): void {
 		$ids = self::class_ids();
 		if ( ! $ids ) {
 			return;
 		}
-		$limits = self::limits();
+		$limits   = self::limits();
+		$deadline = microtime( true ) + self::budget( $limits );
 		try {
-			$out = self::advance( $ids, microtime( true ) + self::budget( $limits ), $limits, false );
+			$out = self::advance( $ids, $deadline, $limits, false, true );
+			if ( 'more' === $out || 'locked' === $out ) {
+				self::schedule();
+				return;
+			}
+			$rows   = self::rows_get( array( self::RESULT, self::UNTIL ) );
+			$result = (int) ( $rows[ self::UNTIL ] ?? 0 ) > time() ? self::current( self::decode( $rows[ self::RESULT ] ?? '' ) ) : null;
+			if ( null !== $result && 'ok' !== self::apply_marks( $result, $ids, self::stamp(), $deadline, $limits )[1] ) {
+				self::schedule();
+			}
 		} catch ( \Throwable $e ) {
 			return;
-		}
-		if ( 'more' === $out || 'locked' === $out ) {
-			self::schedule();
 		}
 	}
 
@@ -319,24 +389,33 @@ final class Class_Usage {
 	/**
 	 * Avanza el recuento completo hasta `$deadline` (siempre al menos un lote). Devuelve el resultado si terminó, 'more'
 	 * si queda sitio por leer, 'locked' si otra petición lo está haciendo, 'idle' si no hay recuento que continuar
-	 * (`$may_start` en false) o 'failed' si no se pudo guardar.
+	 * (`$may_start` en false) o 'failed' si no se pudo guardar. `$serving`: hay un resultado sirviéndose mientras tanto.
 	 *
 	 * @return array|string
 	 */
-	private static function advance( array $ids, float $deadline, array $limits, bool $may_start ) {
-		$token = self::lock( (int) ceil( max( 0.0, $deadline - microtime( true ) ) ) + 30 );
+	private static function advance( array $ids, float $deadline, array $limits, bool $may_start, bool $serving ) {
+		$token = self::lock( self::SCAN_LOCK, (int) ceil( max( 0.0, $deadline - microtime( true ) ) ) + 30 );
 		if ( '' === $token ) {
 			return 'locked';
 		}
 		try {
-			$state = self::decode( self::row_get( self::STATE ) );
+			$state = self::current( self::decode( self::row_get( self::STATE ) ) );
 			if ( null === $state || ( time() - (int) ( $state['started'] ?? 0 ) ) > self::REFRESH ) {
 				if ( ! $may_start ) {
 					self::row_delete( self::STATE );
 					self::row_delete( self::SCAN );
 					return 'idle';
 				}
-				$state = self::start( $ids );
+				// Empezar y aplicar lo anotado no se cruzan: lo anotado hasta aquí o ya se aplicó o lo leerá este recuento.
+				$writing = self::lock( self::LOCK, 30, 3.0 );
+				if ( '' === $writing ) {
+					return 'locked';
+				}
+				try {
+					$state = self::start( $ids, $serving );
+				} finally {
+					self::unlock( self::LOCK, $writing );
+				}
 			}
 			$set  = array_fill_keys( (array) $state['ids'], true );
 			$done = false;
@@ -348,7 +427,8 @@ final class Class_Usage {
 				}
 				$state['cursor'] = self::scan_rows( $rows, $state, $set, $deadline, $limits, true );
 			} while ( microtime( true ) < $deadline );
-			if ( ! $done ) {
+			$writing = $done ? self::lock( self::LOCK, 30, 5.0 ) : '';
+			if ( ! $done || '' === $writing ) {
 				$state['touched'] = time();
 				if ( ! self::row_set( self::STATE, self::encode( $state ) ) ) {
 					self::row_delete( self::STATE );
@@ -359,29 +439,39 @@ final class Class_Usage {
 				self::row_set( self::UNTIL, (string) ( time() + self::KEEP ) );
 				return 'more';
 			}
-			unset( $state['cursor'], $state['touched'] );
-			$state['built'] = time();
-			if ( self::row_set( self::RESULT, self::encode( $state ) ) ) {
-				self::row_set( self::UNTIL, (string) ( time() + self::KEEP ) );
+			try {
+				unset( $state['cursor'], $state['touched'] );
+				$state['built'] = time();
+				if ( self::row_set( self::RESULT, self::encode( $state ) ) ) {
+					self::row_set( self::UNTIL, (string) ( time() + self::KEEP ) );
+					self::row_delete( self::FAILED );
+				} else {
+					self::row_set( self::FAILED, (string) time() );
+				}
+				self::row_delete( self::STATE );
+				self::row_delete( self::SCAN );
+			} finally {
+				self::unlock( self::LOCK, $writing );
 			}
-			self::row_delete( self::STATE );
-			self::row_delete( self::SCAN );
 			return $state;
 		} finally {
-			self::unlock( $token );
+			self::unlock( self::SCAN_LOCK, $token );
 		}
 	}
 
 	/**
-	 * Recuento nuevo: desde aquí se anotan los cambios, y los anotados hasta ahora sobran para él (va a leer todo; al
-	 * resultado que se sirve mientras tanto ya se le aplicaron, `respond()`).
+	 * Recuento nuevo: desde aquí se anotan los cambios. Sin un resultado que servir, lo anotado hasta ahora sobra (se va a
+	 * leer todo). Con uno, nada se borra: lo anotado se sigue aplicando a ese resultado, y al terminar, al nuevo.
 	 */
-	private static function start( array $ids ): array {
+	private static function start( array $ids, bool $serving ): array {
 		self::row_set( self::UNTIL, (string) ( time() + self::KEEP ) );
 		self::row_set( self::SCAN, (string) time() );
-		self::drop_marks_until( self::stamp() );
+		if ( ! $serving ) {
+			self::drop_marks_until( self::stamp() );
+		}
 		return array(
 			'v'       => self::VERSION,
+			'epoch'   => self::epoch(),
 			'ids'     => array_values( array_map( 'strval', $ids ) ),
 			'started' => time(),
 			'touched' => time(),
@@ -410,73 +500,76 @@ final class Class_Usage {
 	}
 
 	/**
-	 * Aplica al resultado guardado los documentos anotados: quita lo que tenían y los vuelve a leer, por grupos y hasta
-	 * `$deadline` (lo que no dé tiempo queda anotado). Con un recuento completo en curso las marcas no se borran (el
-	 * recuento las necesita al terminar): se recuerda cuáles se aplicaron ya. Devuelve `[resultado, estado]`: 'ok',
-	 * 'many' (demasiadas: hace falta un recuento completo) o 'busy' (otra petición tiene el cerrojo).
+	 * Aplica al resultado guardado los documentos anotados hasta `$asof`: quita lo que tenían y los vuelve a leer, por
+	 * grupos (siempre al menos uno) y hasta `$deadline`. Con un recuento completo en curso las marcas no se borran (el
+	 * recuento las necesita al terminar): se recuerda cuáles se aplicaron ya. Devuelve `[resultado, estado]`: 'ok' (no
+	 * queda nada anotado sin aplicar), 'pending' (no dio tiempo: lo demás sigue anotado), 'busy' (otra petición está
+	 * escribiendo el resultado) o 'failed' (la base de datos no aceptó el resultado). Sólo con 'ok' se puede contestar con ese resultado.
 	 *
 	 * @return array{0:array,1:string}
 	 */
-	private static function apply_marks( array $result, array $ids, float $deadline, array $limits ): array {
-		$marks = self::read_marks( $limits['marks'] + 1 );
-		if ( ! $marks ) {
+	private static function apply_marks( array $result, array $ids, string $asof, float $deadline, array $limits ): array {
+		if ( ! self::read_marks( 1, 0, $asof ) ) {
 			return array( $result, 'ok' );
 		}
-		if ( count( $marks ) > $limits['marks'] ) {
-			return array( $result, 'many' );
-		}
-		$token = self::lock( 60 );
+		$token = self::lock( self::LOCK, 60, min( 3.0, max( 0.5, $deadline - microtime( true ) ) ) );
 		if ( '' === $token ) {
 			return array( $result, 'busy' );
 		}
 		try {
 			// Dentro del cerrojo, el estado de ahora: otra petición pudo guardar un resultado más nuevo que el leído.
 			$rows  = self::rows_get( array( self::RESULT, self::SCAN ) );
-			$fresh = self::decode( $rows[ self::RESULT ] ?? '' );
+			$fresh = self::current( self::decode( $rows[ self::RESULT ] ?? '' ) );
 			if ( null === $fresh ) {
 				return array( $result, 'busy' );
 			}
 			$result   = $fresh;
 			$scanning = (int) ( $rows[ self::SCAN ] ?? 0 ) > 0;
-			$kept     = isset( $result['kept'] ) && is_array( $result['kept'] ) ? $result['kept'] : array();
-			$todo     = $marks;
-			if ( $scanning ) {
-				// Las que ya se aplicaron a este resultado siguen anotadas para el recuento: no se vuelven a leer.
-				foreach ( $todo as $id => $stamp ) {
-					if ( isset( $kept[ $id ] ) && (string) $kept[ $id ] === (string) $stamp ) {
-						unset( $todo[ $id ] );
+			$kept     = $scanning && isset( $result['kept'] ) && is_array( $result['kept'] ) ? $result['kept'] : array();
+			$dirty    = ! $scanning && ! empty( $result['kept'] );
+			$set      = array_fill_keys( $ids, true );
+			$done     = array();
+			$state    = 'ok';
+			$after    = 0;
+			do {
+				$page = self::read_marks( $limits['marks'], $after, $asof );
+				$todo = array();
+				foreach ( $page as $id => $mark ) {
+					$after = max( $after, $mark[1] );
+					// Las que ya se aplicaron a este resultado siguen anotadas para el recuento: no se vuelven a leer.
+					if ( ! isset( $kept[ $id ] ) || (string) $kept[ $id ] !== $mark[0] ) {
+						$todo[ $id ] = $mark[0];
 					}
 				}
-				if ( ! $todo ) {
-					return array( $result, 'ok' );
+				krsort( $todo, SORT_NUMERIC );
+				foreach ( array_chunk( $todo, 50, true ) as $chunk ) {
+					if ( $done && microtime( true ) >= $deadline ) {
+						$state = 'pending';
+						break 2;
+					}
+					foreach ( array_keys( $chunk ) as $id ) {
+						self::forget( $result, (int) $id );
+					}
+					$found = self::candidates( array_keys( $chunk ) );
+					if ( $found ) {
+						self::scan_rows( $found, $result, $set, INF, $limits, false );
+					}
+					$done += $chunk;
 				}
-			}
-			krsort( $todo, SORT_NUMERIC );
-			$set  = array_fill_keys( $ids, true );
-			$done = array();
-			foreach ( array_chunk( $todo, 50, true ) as $chunk ) {
-				foreach ( array_keys( $chunk ) as $id ) {
-					self::forget( $result, (int) $id );
-				}
-				$found = self::candidates( array_keys( $chunk ) );
-				if ( $found ) {
-					self::scan_rows( $found, $result, $set, INF, $limits, false );
-				}
-				$done += $chunk;
-				if ( microtime( true ) >= $deadline ) {
-					break;
-				}
+			} while ( count( $page ) >= $limits['marks'] );
+			if ( ! $done && ! $dirty ) {
+				return array( $result, $state );
 			}
 			$result['kept'] = $scanning ? $done + $kept : array();
 			if ( ! self::row_set( self::RESULT, self::encode( $result ) ) ) {
-				return array( $fresh, 'busy' );
+				return array( $fresh, 'failed' );
 			}
 			if ( ! $scanning ) {
 				self::drop_marks( $done );
 			}
-			return array( $result, 'ok' );
+			return array( $result, $state );
 		} finally {
-			self::unlock( $token );
+			self::unlock( self::LOCK, $token );
 		}
 	}
 
@@ -853,18 +946,33 @@ final class Class_Usage {
 		}
 	}
 
-	/** `save_post` y `deleted_post`: título, estado, papelera o borrado de una entrada que el núcleo cuenta. */
+	/** `save_post`: título, estado o papelera de un documento del constructor (una entrada sin él no cuenta ni se anota). */
 	public static function post_changed( $post_id, $post = null ): void {
-		if ( ! is_object( $post ) || in_array( (string) ( $post->post_type ?? '' ), self::POST_TYPES, true ) ) {
+		if ( ( ! is_object( $post ) || in_array( (string) ( $post->post_type ?? '' ), self::POST_TYPES, true ) ) && self::built( (int) $post_id ) ) {
 			self::mark( (int) $post_id );
 		}
 	}
 
-	/** Metadatos del constructor escritos sin pasar por el guardado del editor (importadores, MCP, WP-CLI). */
+	/** `transition_post_status`: quien publica o despublica sin `save_post` (un `UPDATE` directo y el aviso, como Migración). */
+	public static function status_changed( $new_status, $old_status = '', $post = null ): void {
+		if ( $new_status !== $old_status && is_object( $post ) && ! empty( $post->ID ) && in_array( (string) ( $post->post_type ?? '' ), self::POST_TYPES, true ) && self::built( (int) $post->ID ) ) {
+			self::mark( (int) $post->ID );
+		}
+	}
+
+	/**
+	 * Metadatos del constructor escritos o borrados sin pasar por el guardado del editor (importadores, MCP, WP-CLI, y
+	 * el borrado de la entrada, que borra antes sus metadatos).
+	 */
 	public static function meta_changed( $meta_id, $post_id = 0, $meta_key = '' ): void {
 		if ( (int) $post_id > 0 && in_array( $meta_key, self::META_KEYS, true ) && in_array( get_post_type( (int) $post_id ), self::POST_TYPES, true ) ) {
 			self::mark( (int) $post_id );
 		}
+	}
+
+	/** ¿Tiene la entrada datos del constructor? (de la caché de metadatos que el guardado acaba de cargar). */
+	private static function built( int $id ): bool {
+		return $id > 0 && function_exists( 'metadata_exists' ) && ( metadata_exists( 'post', $id, '_elementor_edit_mode' ) || metadata_exists( 'post', $id, '_elementor_data' ) );
 	}
 
 	/**
@@ -895,12 +1003,15 @@ final class Class_Usage {
 		}
 	}
 
-	/** Hasta cuándo se anotan cambios en este sitio; se recuerda UNTIL_MEMORY segundos (un proceso largo vuelve a mirar). */
+	/**
+	 * Hasta cuándo se anotan cambios en este sitio. Un valor vigente se recuerda mientras dure; «no hay resultado» no se
+	 * recuerda nunca: un proceso largo empieza a anotar en cuanto alguien pide el recuento.
+	 */
 	private static function until( int $blog ): int {
-		if ( ! isset( self::$until[ $blog ] ) || ( time() - self::$until[ $blog ][1] ) > self::UNTIL_MEMORY ) {
-			self::$until[ $blog ] = array( (int) self::row_get( self::UNTIL ), time() );
+		if ( ( self::$until[ $blog ] ?? 0 ) <= time() ) {
+			self::$until[ $blog ] = (int) self::row_get( self::UNTIL );
 		}
-		return self::$until[ $blog ][0];
+		return self::$until[ $blog ];
 	}
 
 	/**
@@ -909,7 +1020,7 @@ final class Class_Usage {
 	 */
 	private static function expire( int $blog, int $until ): void {
 		global $wpdb;
-		self::$until[ $blog ] = array( 0, time() );
+		self::$until[ $blog ] = 0;
 		if ( ! $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", self::UNTIL, (string) $until ) ) ) {
 			return;
 		}
@@ -952,22 +1063,25 @@ final class Class_Usage {
 		}
 	}
 
-	/** Documentos anotados: ID => hora de la marca. */
-	private static function read_marks( int $limit ): array {
+	/**
+	 * Documentos anotados hasta `$asof`, por orden de fila y desde la fila `$after`: ID => [hora de la marca, fila].
+	 *
+	 * @return array<int,array{0:string,1:int}>
+	 */
+	private static function read_marks( int $limit, int $after, string $asof ): array {
 		global $wpdb;
 		$out  = array();
 		$rows = (array) $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_id ASC LIMIT %d",
+				"SELECT option_id, option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s AND option_id > %d AND option_value <= %s ORDER BY option_id ASC LIMIT %d",
 				$wpdb->esc_like( self::MARK ) . '%',
+				$after,
+				$asof,
 				$limit
 			)
 		);
 		foreach ( $rows as $row ) {
-			$id = (int) substr( (string) $row->option_name, strlen( self::MARK ) );
-			if ( $id > 0 ) {
-				$out[ $id ] = (string) $row->option_value;
-			}
+			$out[ (int) substr( (string) $row->option_name, strlen( self::MARK ) ) ] = array( (string) $row->option_value, (int) $row->option_id );
 		}
 		return $out;
 	}
@@ -1064,26 +1178,38 @@ final class Class_Usage {
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s", $name ) );
 	}
 
-	/** Cerrojo de una fila (como el de las actualizaciones de WordPress): devuelve su valor, o '' si lo tiene otra petición. */
-	private static function lock( int $ttl ): string {
+	/**
+	 * Cerrojo de una fila (como el de las actualizaciones de WordPress): devuelve su valor, o '' si lo tiene otra petición
+	 * y no lo suelta en `$wait` segundos. Uno para escribir el resultado (`LOCK`, se tiene poco tiempo) y otro para el
+	 * recuento completo (`SCAN_LOCK`, un tramo entero): quien aplica lo anotado no espera al recuento.
+	 */
+	private static function lock( string $name, int $ttl, float $wait = 0.0 ): string {
 		global $wpdb;
-		$value = ( time() + max( 30, $ttl ) ) . ':' . wp_rand();
-		$sql   = $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::LOCK, $value );
-		if ( $wpdb->query( $sql ) ) {
-			return $value;
-		}
-		$current = self::row_get( self::LOCK );
-		if ( '' === $current || (int) $current >= time() ) {
-			return '';
-		}
-		// Caducó (la petición que lo tenía murió): se retira sólo si sigue siendo ese, y se intenta una vez más.
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", self::LOCK, $current ) );
-		return $wpdb->query( $sql ) ? $value : '';
+		$until = microtime( true ) + $wait;
+		do {
+			$value = ( time() + max( 30, $ttl ) ) . ':' . wp_rand();
+			$sql   = $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $name, $value );
+			if ( $wpdb->query( $sql ) ) {
+				return $value;
+			}
+			$current = self::row_get( $name );
+			if ( '' !== $current && (int) $current < time() ) {
+				// Caducó (la petición que lo tenía murió): se retira sólo si sigue siendo ese, y se intenta otra vez.
+				$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $name, $current ) );
+				if ( $wpdb->query( $sql ) ) {
+					return $value;
+				}
+			}
+			if ( microtime( true ) >= $until ) {
+				return '';
+			}
+			usleep( 100000 );
+		} while ( true );
 	}
 
-	private static function unlock( string $value ): void {
+	private static function unlock( string $name, string $value ): void {
 		global $wpdb;
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", self::LOCK, $value ) );
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $name, $value ) );
 	}
 
 	// -----------------------------------------------------------------------------------------------------------------
