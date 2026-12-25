@@ -7,6 +7,8 @@
 //   D  la página no queda vacía (los contenedores, también los atómicos, conservan sus hijos)
 //   E  lo que no se puede: categoría mal escrita o vacía, nombre repetido, página que no es del constructor
 //   F  cambiar una sección en su lugar y deshacer
+//   K  convertir: una página con secciones de tarjetas hechas a mano pasa a listas automáticas con un solo pedido y una
+//      sola tarjeta, en su lugar y con su título; se deshace; y el esquema de `posts` manda a la herramienta
 //   G  las cuatro variantes en Chrome (escritorio y celular), con capturas
 //   P  rendimiento en el sitio grande · M  qué expone el MCP del constructor (notas) · X  una red: todo en su sitio
 // Escribe <dir>/result.txt y result.json; sale 1 si algo falla. Con EXPECT_FAIL=1 (código anterior) sale 0 sólo si la
@@ -124,6 +126,27 @@ function sections(html) {
   return out;
 }
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+// Una página entera, en escritorio y en celular (si hay Chrome).
+async function shoot(id, name) {
+  if (process.env.CHROME === '0' || !process.env.PUPPETEER_PATH) return;
+  const pptr = createRequire(`${process.env.PUPPETEER_PATH}/`)('puppeteer-core');
+  mkdirSync(shots, { recursive: true });
+  const browser = await pptr.launch({ executablePath: process.env.CHROME_BIN || (existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : '/usr/bin/chromium'), headless: 'new', protocolTimeout: 300_000, args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', `--user-data-dir=${dir}/chrome`] });
+  for (const [device, viewport] of [['escritorio', { width: 1366, height: 900 }], ['celular', { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }]]) {
+    const tab = await browser.newPage();
+    await tab.setViewport(viewport);
+    await tab.goto(`http://${host}${base}/?page_id=${id}`, { waitUntil: 'networkidle2', timeout: 180_000 });
+    await tab.evaluate(async () => { for (const i of document.images) i.loading = 'eager'; await Promise.race([Promise.all([...document.images].map((i) => (i.complete ? null : new Promise((r) => { i.onload = r; i.onerror = r; })))), new Promise((r) => setTimeout(r, 20000))]); });
+    if (/despues/.test(name)) {
+      const m = await tab.evaluate(() => ({ over: document.documentElement.scrollWidth - window.innerWidth, w: [...document.querySelectorAll('.digi-lista-viva')].map((el) => [Math.round(el.getBoundingClientRect().width), Math.round(el.parentElement.getBoundingClientRect().width), Math.round(el.getBoundingClientRect().height)]) }));
+      check(`K8-${device}`, m.over <= 1 && m.w.length === 2 && m.w.every(([a, b, h]) => a >= 0.8 * b && h > 100), `${device}: cada lista ocupa el ancho de su sección y nada se desborda`, j(m));
+    }
+    await tab.screenshot({ path: `${shots}/${name}-${device}.png`, fullPage: true });
+    await tab.close();
+  }
+  await browser.close();
+}
 
 /* ---- Datos de cada sitio ---- */
 const big = kind === 'grande';
@@ -299,6 +322,46 @@ try {
     const mainOpt = await step('tool', { input: { action: 'options' } }, '');
     const mainPosts = ((mainOpt.tipos || []).find((t) => t.type === 'post') || {}).publicadas;
     check('X2', mainPosts === main.posts && mainPosts !== here.posts, 'y el sitio principal sólo ve su propio contenido', j([mainPosts, main.posts, here.posts]));
+  }
+
+  /* ------------------------------------------------------------------ K: convertir lo hecho a mano */
+  start('K · De tarjetas hechas a mano a listas que se actualizan solas');
+  for (const type of ['posts', 'loop-grid', 'archive-posts', 'digitalisimo-posts']) {
+    const r = await step('ability', { name: 'elementor/get-widget-schema', input: { widget_type: type } });
+    check(`K0-${type}`, r.error && /digitalisimo-ia\/dynamic-list/.test(r.message) && /SÍ se puede/.test(r.message), `buscar el widget «${type}» en el constructor dice con qué se hace`, j(r).slice(0, 400));
+  }
+  const manual = await step('manual', { site: kind, cats: [CAT, CAT2] });
+  const mBefore = await step('tree', { post_id: manual.id });
+  const mHtml0 = await visit(manual.id);
+  check('K1', /A mano: /.test(mHtml0) && sections(mHtml0).length === 0 && mBefore.tree.length === 3, `una página publicada con tres secciones de tarjetas escritas a mano${big ? ' (atómicas, V4)' : ' (clásicas)'}`, j(manual));
+  const mShot = async (name) => { if (site !== 'red') await shoot(manual.id, `${site}-convertir-${name}`); };
+  await mShot('antes');
+  const mAsk = await step('chat', { message: 'haz que las secciones se ajusten solas a las últimas subidas', calls: [{ name: 'digitalisimo-ia-dynamic-list', input: { action: 'convert', post_id: manual.id } }] });
+  const mCards = (mAsk.events || []).filter((e) => e.type === 'confirm');
+  const mText = mCards[0] ? mCards[0].action.text : '';
+  check('K2', mCards.length === 1 && mText.includes('en dos secciones') && mText.includes(`«${CAT}» (cuatro tarjetas fijas por cuatro entradas de «${CAT}» (categoría)`) && mText.includes(`«${CAT2}»`) && mText.includes('No toco «Servicios»'), 'un solo pedido, una sola tarjeta que dice qué secciones cambian y cuál no', mText || j(mAsk).slice(0, 900));
+  if (mCards[0]) {
+    const mYes = await step('chat', { kind: 'confirm', conversation: (mAsk.events.find((e) => e.id) || {}).id, action: mCards[0].action.id });
+    const mDone = ((mYes.results[mYes.results.length - 1] || {}).datos) || {};
+    check('K3', mDone.ok === true && mDone.secciones.length === 2 && /A mano: /.test(await visit(manual.id)), 'tras el «sí» queda guardado sin publicar: los visitantes siguen viendo lo de antes', j(mYes.results).slice(0, 900));
+    await publish(manual.id);
+    let mHtml = await visit(manual.id);
+    let ms = sections(mHtml);
+    const mWant = [(await step('latest', { term: CAT, count: 4 })).titles, (await step('latest', { term: CAT2, count: 4 })).titles];
+    check('K4', ms.length === 2 && same(ms[0].titles, mWant[0]) && same(ms[1].titles, mWant[1]) && ms.every((x) => x.images >= 3 && x.heading === ''), 'publicado, cada sección muestra las 4 últimas de su categoría, con foto y sin un segundo título', j(ms.map((x) => [x.heading, x.titles, x.images])));
+    const order = [CAT, mWant[0][0], CAT2, mWant[1][0], 'Servicios', 'Entregas a domicilio'].map((t) => decode(mHtml.replace(/<(script|style)[\s\S]*?<\/\1>/g, '').replace(/<head[\s\S]*?<\/head>/, '')).indexOf(t));
+    check('K5', !/A mano: /.test(mHtml.replace(/A mano: (Entregas|Pedidos)/g, '')) && order.every((x) => x >= 0) && order[1] < order[3] && order[3] < order[5], 'en su mismo lugar, con sus títulos; las tarjetas copiadas ya no están y Servicios sigue igual', j(order));
+    await mShot('despues');
+    const mNew = `Otra nota nueva en ${CAT2}`;
+    await step('new_post', { title: mNew, term: CAT2, offset: -5 });
+    ms = sections(await visit(manual.id));
+    check('K6', ms[1] && ms[1].titles[0] === mNew, 'una nota nueva entra sola en su sección', j(ms.map((x) => x.titles)));
+    const mUndo = await tool({ action: 'undo', change_id: mDone.change_id });
+    await publish(manual.id);
+    const mAfter = await step('tree', { post_id: manual.id });
+    const ids = (t) => j(t, null).replace(/"(styles|editor_settings|interactions)":\{[^]*?\}/g, '').match(/"id":"[^"]+"/g);
+    mHtml = await visit(manual.id);
+    check('K7', mUndo.deshecho === true && sections(mHtml).length === 0 && /A mano: /.test(mHtml) && j(ids(mAfter.tree)) === j(ids(mBefore.tree)), 'deshacer devuelve las tarjetas de antes, en su orden', j([mUndo, mAfter.tree]).slice(0, 700));
   }
 
   /* ------------------------------------------------------------------ G: las variantes en Chrome */

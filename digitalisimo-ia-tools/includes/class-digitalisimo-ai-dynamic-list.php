@@ -837,12 +837,12 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	 */
 	private static function term_of( array $block, array $linked, $type ) {
 		$title = self::norm( $block['title'] );
-		if ( '' !== $title && ! preg_match( self::GENERIC, $title ) ) {
-			// Primero la clasificación principal (categorías) y luego las demás: «Local» categoría gana a «Local» etiqueta.
+		if ( '' !== $title ) {
+			// El nombre exacto de una categoría manda aunque suene genérico («Novedades», «Noticias»). Primero la clasificación principal (categorías) y luego las demás: «Local» categoría gana a «Local» etiqueta.
 			$main = self::badge_taxonomy( $type, null );
 			foreach ( array_filter( array( $main, 'post_tag' !== $main ? '*' : '' ) ) as $tax ) {
 				$term = self::term( self::clean( $block['title'] ), $type, '*' === $tax ? '' : $tax );
-				if ( ! is_wp_error( $term ) && self::norm( (string) $term->name ) === $title ) {
+				if ( ! is_wp_error( $term ) && (int) $term->count > 0 && self::norm( (string) $term->name ) === $title ) {
 					return $term;
 				}
 			}

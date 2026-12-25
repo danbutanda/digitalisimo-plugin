@@ -505,6 +505,21 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
   (`position` `start`/`end`, `after` con el texto visible de la sección tras la que va, o `replace` con el
   `section_id` de una sección de la herramienta para cambiarla en su lugar). `options` (sólo lee) da los tipos con
   cuántos hay publicados, sus clasificaciones con los nombres más usados, los diseños y, con la página, sus secciones.
+- **Convertir lo hecho a mano** (`convert`; conversación real del 2026-12-24: pidieron dos veces que las secciones se
+  ajustaran solas a las últimas subidas y el Asistente contestó que no podía). `Digitalisimo_AI_Fixed_Cards` encuentra en
+  la página las secciones armadas con tarjetas escritas a mano (un título y dos o más tarjetas con foto, título y
+  enlace; clásicas o atómicas, a cualquier profundidad) y cambia SÓLO las tarjetas por el listado de su categoría, en su
+  mismo lugar: el título, los botones y lo demás de la sección no se tocan. La categoría sale de `term`, del título de
+  la sección o de la que comparten las publicaciones que enlazan sus tarjetas; un título como «Últimas noticias» es todo
+  el sitio. Se conservan la cantidad, el diseño más parecido (columnas, una grande y varias chicas, por renglón,
+  titulares) y si llevaban fecha o resumen. Con `sections` cambia las que se nombren (y si una no se puede, ninguna);
+  sin `sections`, todas las que reconozca, y nombra las que deja igual (unas tarjetas de servicios no son
+  publicaciones). Hasta 12 secciones en una llamada, con UNA tarjeta de confirmación y un solo `undo`, que repone las
+  tarjetas exactas (se guardan las de las cinco últimas conversiones). `options` las lista en `tarjetas_fijas`.
+- **Que el modelo la encuentre.** Está siempre entre las herramientas que se le ofrecen (no detrás de `more-tools`), la
+  regla de las instrucciones la nombra, y si busca un widget de listado (`posts`, `loop-grid`, `archive-posts`…) en
+  `get-widget-schema` o `build-composition`, el error ya no es «tipo desconocido»: dice que sí se puede y con qué
+  (`point_here()`, también por el MCP).
 - **Los diseños** (`layout`): `grid` (tarjetas en 1 a 4 columnas según cuántas son y cuántas caben: unos 250 px por
   tarjeta, así que en una página angosta, como la de un tema de bloques con su plantilla, van de dos en dos; dos en
   tableta, una en celular),
@@ -553,10 +568,12 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
   activo el listado sigue funcionando, con la cuenta de siempre.
 - **Lo que no hace.** Los productos salen con foto, nombre y resumen, sin precio ni botón de compra. No pone la sección
   en una página que no es del constructor. La sección va siempre al primer nivel de la página (antes, después o entre
-  sus secciones), no dentro de otra. No hay «ver más» ni paginación. El fondo sobre el que se elige el color se lee del
+  sus secciones); dentro de otra sólo con `convert`, que no reconoce tarjetas con dos títulos cada una (una etiqueta
+  hecha con el widget de título) ni con más de una foto. No hay «ver más» ni paginación. No hay orden por visitas: leer
+  una fuente instalada (WP Popular Posts, Burst Statistics…) queda para otra entrega. El fondo sobre el que se elige el color se lee del
   kit: una sección sobre un fondo oscuro puesto a mano en la página puede necesitar ajuste.
 
-Pruebas: `tests/ia-assistant-listado.php` (L1–L14, con el constructor y el modelo simulados) y
+Pruebas: `tests/ia-assistant-listado.php` (L1–L16, con el constructor y el modelo simulados) y
 `tests/playground/ia-dynamic-list.sh` (tres sitios de prueba con el constructor real, el modelo simulado y Chrome).
 
 ## «Abrir el Asistente IA» por MCP

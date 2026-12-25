@@ -244,6 +244,8 @@ function digi_dl_step( $do, array $body ) {
 				}
 			}
 			return array( 'section' => null );
+		case 'manual':
+			return digi_dl_manual( (string) $body['site'], (array) $body['cats'] );
 		case 'tree':
 			// El documento publicado, entero (para ver cómo guarda el constructor lo que hicieron sus herramientas).
 			return array( 'tree' => json_decode( (string) get_post_meta( (int) $body['post_id'], '_elementor_data', true ), true ) );
@@ -387,6 +389,71 @@ function digi_dl_classic_page( $title, array $tree ) {
 	$document = \Elementor\Plugin::$instance->documents->get( $id, false );
 	$document->save( array( 'elements' => $tree, 'settings' => array( 'post_status' => 'publish' ) ) );
 	return (int) $id;
+}
+
+/**
+ * Una página publicada como la que dejaba el Asistente: secciones con tarjetas escritas a mano (foto, título y enlace de
+ * notas que ya no son las últimas), cada una con el nombre de su categoría, y una de servicios que no son notas. En el
+ * sitio grande, atómica (build-composition); en el chico, clásica.
+ */
+function digi_dl_manual( $site, array $cats ) {
+	$images   = (array) get_option( 'digi_dl_images', array() );
+	$sections = array();
+	foreach ( $cats as $n => $cat ) {
+		$term  = get_term_by( 'name', $cat, 'category' );
+		$old   = get_posts( array( 'posts_per_page' => 4, 'offset' => 1, 'category' => (int) $term->term_id ) );
+		$cards = array();
+		foreach ( $old as $k => $post ) {
+			$cards[] = array( 'A mano: ' . $post->post_title, get_permalink( $post ), (int) $images[ ( $k + 4 * $n ) % count( $images ) ] );
+		}
+		$sections[] = array( $cat, $cards );
+	}
+	$sections[] = array( 'Servicios', array( array( 'Entregas a domicilio', 'https://otro.invalid/a', (int) $images[0] ), array( 'Pedidos para eventos', 'https://otro.invalid/b', (int) $images[1] ) ) );
+	if ( 'grande' !== $site ) {
+		$tree = array();
+		foreach ( $sections as $n => $section ) {
+			$cards = array();
+			foreach ( $section[1] as $k => $card ) {
+				$id      = 'd' . $n . $k;
+				$cards[] = array( 'id' => $id . '0001', 'elType' => 'container', 'isInner' => true, 'settings' => array( 'content_width' => 'full', 'width' => array( 'unit' => '%', 'size' => 25 ) ), 'elements' => array(
+					array( 'id' => $id . '0002', 'elType' => 'widget', 'widgetType' => 'image', 'settings' => array( 'image' => array( 'id' => $card[2], 'url' => wp_get_attachment_url( $card[2] ) ), 'link_to' => 'custom', 'link' => array( 'url' => $card[1] ) ), 'elements' => array() ),
+					array( 'id' => $id . '0003', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => $card[0], 'header_size' => 'h3', 'link' => array( 'url' => $card[1] ) ), 'elements' => array() ),
+				) );
+			}
+			$tree[] = array( 'id' => 'd' . $n . 'a0001', 'elType' => 'container', 'settings' => array( 'content_width' => 'boxed' ), 'elements' => array(
+				array( 'id' => 'd' . $n . 'a0002', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => $section[0] ), 'elements' => array() ),
+				array( 'id' => 'd' . $n . 'a0003', 'elType' => 'container', 'isInner' => true, 'settings' => array( 'content_width' => 'full', 'flex_direction' => 'row', 'flex_wrap' => 'nowrap' ), 'elements' => $cards ),
+			) );
+		}
+		return array( 'id' => digi_dl_classic_page( 'Portada a mano', $tree ) );
+	}
+	$page   = digi_dl_ability( 'elementor/create-page', array( 'title' => 'Portada a mano' ) );
+	$xml    = '';
+	$config = array();
+	$style  = array();
+	foreach ( $sections as $n => $section ) {
+		$xml .= "<e-flexbox configuration-id=\"s$n\"><e-heading configuration-id=\"h$n\"></e-heading><e-flexbox configuration-id=\"g$n\">";
+		$config[ "h$n" ] = array( 'title' => $section[0] );
+		$style[ "s$n" ]  = 'display:flex; flex-direction:column; gap:16px; padding:24px 16px;';
+		$style[ "h$n" ]  = 'color:#0B3D91; font-family:Georgia; font-size:30px; margin:0;';
+		$style[ "g$n" ]  = 'display:flex; flex-direction:row; gap:16px;';
+		foreach ( $section[1] as $k => $card ) {
+			$id = $n . 'x' . $k;
+			$xml .= "<e-flexbox configuration-id=\"c$id\"><e-image configuration-id=\"i$id\"></e-image><e-heading configuration-id=\"t$id\"></e-heading></e-flexbox>";
+			$config[ "i$id" ] = array( 'image' => array( 'src' => array( 'id' => $card[2] ) ) );
+			$config[ "t$id" ] = array( 'title' => $card[0], 'link' => array( 'destination' => $card[1] ) );
+			$style[ "c$id" ]  = 'display:flex; flex-direction:column; width:25%; gap:8px;';
+			$style[ "t$id" ]  = 'color:#0B3D91; font-family:Georgia; font-size:17px; margin:0;';
+			$style[ "i$id" ]  = 'width:100%; height:auto;';
+		}
+		$xml .= '</e-flexbox></e-flexbox>';
+	}
+	$built = digi_dl_ability( 'elementor/build-composition', array( 'post_id' => (int) $page['id'], 'xml_structure' => $xml, 'element_config' => $config, 'style' => $style ) );
+	if ( empty( $built['success'] ) ) {
+		throw new RuntimeException( 'build-composition: ' . wp_json_encode( $built ) );
+	}
+	digi_dl_ability( 'elementor/publish-document', array( 'post_id' => (int) $page['id'] ) );
+	return array( 'id' => (int) $page['id'], 'avisos' => $built['warnings'] ?? array() );
 }
 
 /** Una página con contenedores atómicos (V4), hecha con las herramientas reales del constructor, como la hace el Asistente. */

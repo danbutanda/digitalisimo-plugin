@@ -755,6 +755,16 @@ namespace {
 		$e = $mcp( array( 'action' => 'convert', 'sections' => array( $badone ) ) );
 		check( is_wp_error( $e ) && empty( $GLOBALS['autosaves'][ $portada ] ), 'L15: no cambia nada si ' . t_json( $badone ) . ': ' . ( is_wp_error( $e ) ? $e->get_error_message() : 'pasó' ) );
 	}
+	// Un título genérico que es el nombre de una categoría es esa categoría, no todo el sitio.
+	$nov = l_term( 'category', 'Noticias' );
+	l_post( 'Una noticia', array( $nov ) );
+	$gen = $manual;
+	$gen[3]['elements'][0]['settings']['title']['value'] = 'Noticias';
+	l_reset( $portada, $gen );
+	$card = $CLASS::card( array( 'action' => 'convert', 'post_id' => $portada ) );
+	check( false !== strpos( $card['text'] ?? '', '«Noticias» (dos tarjetas fijas por dos entradas de «Noticias» (categoría)' ), 'L15: «Noticias» es esa categoría si el sitio la tiene: ' . ( $card['text'] ?? '' ) );
+	$nr = $CLASS::plan( array( 'action' => 'convert', 'post_id' => $portada, 'no_repeat' => true, 'sections' => array( array( 'section' => 'Fútbol' ), array( 'section' => 'Lo que pasa en el diamante', 'term' => 'Fútbol' ) ) ) );
+	check( ! is_wp_error( $nr ) && 4 === count( $nr['convert'][0]['ids'] ) && 3 === count( $nr['convert'][1]['ids'] ) && ! array_intersect( $nr['convert'][0]['ids'], $nr['convert'][1]['ids'] ), 'L15: con no_repeat, las secciones convertidas juntas tampoco se repiten entre sí' );
 	// Secciones y columnas clásicas: título en una sección, tarjetas en columnas de la siguiente.
 	$old = array(
 		$box( 'v1', array( $box( 'v1c', array( $w( 'v1h', 'heading', array( 'title' => 'Béisbol' ) ) ), array( '_column_size' => 100 ), 'column' ) ), array(), 'section' ),
