@@ -3,9 +3,8 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * Cómo se ve lo clásico del constructor (letra, color, alineación, espacios, ancho, disposición, menú en una sola línea):
- * las acciones `read_style` y `style` de `digitalisimo-ia/classic-content` (Digitalisimo_AI_Classic_Content). Conversación
- * real: «acomoda el menú en una sola fila» y «reduce la letra para que quepa» en una cabecera de widgets clásicos; el
- * constructor los rechaza en `manage-elements` y el Asistente acabó en CSS a mano y mandando a la persona al editor.
+ * las acciones `read_style` y `style` de `digitalisimo-ia/classic-content` (Digitalisimo_AI_Classic_Content). Las
+ * herramientas del constructor sólo cambian el diseño de las piezas nuevas; casi todos los sitios están hechos con clásicas.
  *
  * Esta clase sólo sabe de ajustes: qué controles se pueden tocar, sus valores y cómo se dicen en llano. Leer el
  * documento, el candado, guardar sólo ese elemento dentro del JSON, la tarjeta y el deshacer son los de siempre
@@ -672,7 +671,7 @@ final class Digitalisimo_AI_Classic_Style {
 		}
 		$wide  = 'uppercase' === ( $settings['menu_typography_text_transform'] ?? '' ) ? 0.68 : 0.55;
 		$total = $chars * $size * $wide + $top * 2 * $px( 'padding_horizontal_menu_item', 20 ) + ( $top - 1 ) * $px( 'menu_space_between', 0 ) + count( $subs ) * ( 10 + $size * 0.6 );
-		return 'En una sola línea, los ' . $top . ' enlaces de este menú ocupan más o menos ' . ( 10 * (int) ceil( $total / 10 ) ) . ' px de ancho en computadora (letra de ' . $size . ' px). Si su espacio es menor, baja menu_typography_font_size, padding_horizontal_menu_item o menu_space_between en el mismo cambio.';
+		return 'En una sola línea, los ' . $top . ' enlaces de este menú ocupan más o menos ' . ( 10 * (int) ceil( $total / 10 ) ) . ' px de ancho en computadora (letra de ' . $size . ' px). Si su espacio es menor, baja menu_typography_font_size, padding_horizontal_menu_item o menu_space_between en el mismo cambio. menu_nowrap sólo cuenta en computadora: en tableta y celular el menú ' . ( 'none' === ( $settings['dropdown'] ?? 'tablet' ) ? 'no tiene botón y pasa a otra fila si no cabe' : 'sale detrás de su botón o pasa a otra fila si no cabe' ) . '.';
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -718,7 +717,7 @@ final class Digitalisimo_AI_Classic_Style {
 			return array( 'how', ( '' !== $new ? 'escondido' : 'a la vista' ) . ' en ' . self::DEVICES[ $m[1] ] );
 		}
 		if ( 'menu_nowrap' === $name ) {
-			return array( 'how', '' !== $new ? 'en una sola línea' : 'en varias líneas cuando no quepa' );
+			return array( 'how', '' !== $new ? 'en una sola línea en computadora' : 'en varias líneas cuando no quepa' );
 		}
 		if ( 'flex_wrap' === $name ) {
 			return array( 'how', ( 'nowrap' === $new ? 'con todo en una sola fila' : 'en varias filas cuando no quepa' ) . $dev );

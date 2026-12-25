@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # El Asistente cambia cómo se ve lo clásico del constructor, en WordPress Playground con Chrome y el modelo SIMULADO (ninguna
-# llamada a una API): una cabecera de piezas clásicas cuyo menú sale en varias filas; la persona pide «una sola fila» y
-# letra más chica; se comprueba en el sitio público, en escritorio y celular. Y dos cambios que se cortan a la mitad de
+# llamada a una API): una cabecera de piezas clásicas cuyo menú sale en varias filas; se pide en una línea y con
+# otra letra; se comprueba en el sitio público, en escritorio, tableta y celular, también sin botón de menú. Y dos cambios que se cortan a la mitad de
 # guardar (como un «Maximum execution time»): la pantalla lo dice en el momento y el servidor comprueba si quedó. También,
 # con los controles reales de todos los widgets, que ningún ajuste prohibido se ofrece.
 # Uso: bash tests/playground/ia-classic-style.sh   (en la PC: bash /var/tmp/digi-wt/pc-run.sh <worktree> -- bash tests/playground/ia-classic-style.sh)

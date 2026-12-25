@@ -164,7 +164,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	public static function definition() {
 		return array(
 			'label'               => 'Contenido y diseño de widgets clásicos del constructor',
-			'description'         => 'Cambia lo hecho con widgets clásicos en una página, entrada o plantilla, también la cabecera y el pie; elementor/manage-elements no puede con ellos. CONTENIDO: read (sólo lee) con post_id lista sus widgets con su element_id; con element_id, sus textos, enlaces e imágenes (title, link, icon_list[0].text). update: post_id, element_id y changes [{key, value}] (el valor entero: texto, dirección o {url, is_external, nofollow}, imagen {id} o {url}) o [{key, find, replace}] (find aparece una sola vez). Una clave recortado sólo se cambia con find/replace. DISEÑO: read_style (sólo lee), igual y también con contenedores, da sus ajustes (letra, color, alineación, espacios, ancho, disposición, esconder por dispositivo) con su valor. style: changes [{key, value, device}], con device tablet o mobile si es sólo para ése; value 13px, center, #1a2b3c, el id de un color del sitio o vacío (de fábrica). Menú en una sola línea: menu_nowrap true y, si no cabe, menos letra, padding_horizontal_menu_item o menu_space_between en el mismo cambio. Sólo cambia esa pieza y esas claves: nada de CSS, formularios ni código; no agrega ni quita piezas. Rechaza claves que no existen, enlaces javascript: y código. Si la nota trae desde, pide lo que sigue con desde. Una cabecera, un pie, una ventana emergente o una plantilla del constructor de temas se ve en TODO el sitio: dilo. La persona confirma en pantalla y se puede deshacer (undo con change_id o el último). Lee primero; si no sabes cuál es la pieza, pregunta.',
+			'description'         => 'Cambia lo hecho con widgets clásicos en una página, entrada o plantilla, también la cabecera y el pie; elementor/manage-elements no puede con ellos. CONTENIDO: read (sólo lee) con post_id lista sus widgets con su element_id; con element_id, sus textos, enlaces e imágenes (title, link, icon_list[0].text). update: changes [{key, value}] (el valor entero: texto, dirección o {url, is_external, nofollow}, imagen {id} o {url}) o [{key, find, replace}] (find aparece una sola vez; lo recortado, sólo así). DISEÑO: read_style (sólo lee), igual y también con contenedores, da sus ajustes (letra, color, alineación, espacios, ancho, disposición, esconder por dispositivo). style: changes [{key, value, device}]; value 13px, center, #1a2b3c, el id de un color del sitio o vacío (de fábrica). Menú en una sola línea en computadora: menu_nowrap true y, si no cabe, menos letra, padding_horizontal_menu_item o menu_space_between en el mismo cambio. Sólo cambia esa pieza y esas claves: nada de CSS, formularios ni código; no agrega ni quita piezas. Rechaza enlaces javascript: y código. Una cabecera, un pie, una ventana emergente o una plantilla se ve en TODO el sitio: dilo. La persona confirma en pantalla y se puede deshacer (undo con change_id o el último). Lee primero; si no sabes cuál es la pieza, pregunta.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
@@ -214,15 +214,28 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 			// Quién puede deshacer qué lo dice undo_check() con el documento de ese cambio.
 			return current_user_can( 'edit_posts' ) ? true : self::forbidden( 'Tu usuario no puede editar páginas.' );
 		}
-		if ( 'style' === $action ) {
-			// El administrador puede dejar a un rol editar sólo el contenido en el constructor: el diseño, tampoco por aquí.
-			$roles = class_exists( '\Elementor\Plugin' ) ? ( \Elementor\Plugin::$instance->role_manager ?? null ) : null;
-			if ( is_object( $roles ) && method_exists( $roles, 'user_can' ) && ! $roles->user_can( 'design' ) ) {
-				return self::forbidden( 'Tu usuario sólo puede cambiar el contenido en el constructor, no el diseño: así lo dejó quien administra el sitio.' );
-			}
+		if ( 'style' === $action && ! self::can_design() ) {
+			return self::forbidden( self::CONTENT_ONLY );
 		}
 		$post = self::document( $input['post_id'] ?? 0 );
 		return is_wp_error( $post ) ? $post : true;
+	}
+
+	const CONTENT_ONLY = 'Tu usuario sólo puede cambiar el contenido en el constructor, no el diseño: así lo dejó quien administra el sitio.';
+
+	/** El administrador puede dejar a un rol editar sólo el contenido en el constructor: el diseño, tampoco por aquí. */
+	private static function can_design() {
+		$roles = class_exists( '\Elementor\Plugin' ) ? ( \Elementor\Plugin::$instance->role_manager ?? null ) : null;
+		return ! is_object( $roles ) || ! method_exists( $roles, 'user_can' ) || $roles->user_can( 'design' );
+	}
+
+	/** Un cambio anotado cuya pieza sigue como antes de él no llegó a guardarse (el proceso murió en medio). */
+	protected static function took_effect( array $entry ) {
+		if ( empty( $entry['pending'] ) || ! is_array( $entry['records'] ?? null ) ) {
+			return true;
+		}
+		$el = self::find( self::data( (int) ( $entry['post'] ?? 0 ) ), (string) ( $entry['element'] ?? '' ) );
+		return ! $el || ! self::slots_are( (array) ( $el['settings'] ?? array() ), $entry['records'], 'before' );
 	}
 
 	protected static function read( $action, array $input ) {
@@ -277,7 +290,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 						return;
 					}
 					if ( in_array( (string) ( $el['widgetType'] ?? '' ), self::GLOBAL_TYPES, true ) ) {
-						// Un widget global no se cambia aquí, pero se dice dónde (conversación real: no salía en la lista y el
+						// Un widget global no se cambia aquí, pero se dice dónde (no salía en la lista y el
 						// Asistente no supo que esa parte de la página era global ni cuál era su plantilla).
 						$tpl    = self::global_template( $el );
 						$rows[] = array_filter( array( 'element_id' => (string) $el['id'], 'widget' => 'widget global', 'plantilla_post_id' => $tpl, 'texto' => 'Se repite en varias páginas: su contenido se lee y se cambia en su plantilla' . ( $tpl ? ' (post_id ' . $tpl . ')' : '' ) . '.' ) );
@@ -986,7 +999,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	protected static function apply( array $plan ) {
 		$post = $plan['post'];
 		// La copia para deshacer, ANTES de escribir: sólo las claves que cambian.
-		$id   = self::add( array( 'post' => (int) $post->ID, 'element' => $plan['element'], 'widget' => $plan['widget'], 'records' => $plan['records'], 'where' => self::where( $post ) ) );
+		$id   = self::add( array( 'post' => (int) $post->ID, 'element' => $plan['element'], 'widget' => $plan['widget'], 'records' => $plan['records'], 'where' => self::where( $post ), 'pending' => 1 ) + ( isset( $plan['style'] ) ? array( 'style' => 1 ) : array() ) );
 		$done = self::write( (int) $post->ID, $plan['element'], $plan['records'], 'before', 'after' );
 		if ( is_wp_error( $done ) ) {
 			// Sin escribir (otro cambio en curso, alguien cambió eso mismo, el saneador…): no queda nada que deshacer.
@@ -996,6 +1009,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 			}
 			return $done;
 		}
+		self::update_entry( $id, array( 'pending' => 0 ) );
 		$out = array(
 			'ok'         => true,
 			'change_id'  => $id,
@@ -1036,6 +1050,9 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	const SELF_EDITING = 'Tienes abierto este documento en el editor: recárgalo antes de seguir, porque si pulsas «Actualizar» ahí se perdería este cambio.';
 
 	protected static function undo_check( array $entry ) {
+		if ( ! empty( $entry['style'] ) && ! self::can_design() ) {
+			return self::forbidden( self::CONTENT_ONLY );
+		}
 		$post = self::document( $entry['post'] ?? 0 );
 		if ( is_wp_error( $post ) ) {
 			return $post;

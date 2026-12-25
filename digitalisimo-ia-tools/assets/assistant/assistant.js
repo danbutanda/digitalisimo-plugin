@@ -880,8 +880,38 @@
 		 * contesta «sí quedó» o «no quedó». Nunca se repone la tarjeta ni se repite la acción.
 		 */
 		const CHECK_EVERY = 6000;
+		// Al principio seguido y luego cada 15 s: cubre lo más que puede durar una petición en el servidor (unos 11 minutos).
+		const CHECK_SLOW = 15000;
+		const CHECK_FAST = 10;
 		const CHECK_TRIES = 60;
-		const recover = ( tries, told ) => {
+		const mine = ( list ) => list.filter( ( m ) => 'me' === m.role );
+		const flat = ( text ) => String( text || '' ).replace( /\s+/g, ' ' ).trim();
+		/**
+		 * No hay ninguna acción a medias. Se relee lo guardado SIN perder el aviso; y si el corte fue al enviar un mensaje y el
+		 * servidor no lo guardó, el texto y los archivos vuelven al cuadro.
+		 */
+		const reread = ( id, sent ) => ( id ? adapters.history.get( id ) : Promise.resolve( null ) ).then( ( data ) => {
+			if ( ( activeRef.current || 0 ) !== ( id || 0 ) ) {
+				return;
+			}
+			const saved = data && Array.isArray( data.messages ) ? data.messages : [];
+			if ( sent ) {
+				const last = mine( saved ).slice( -1 )[ 0 ];
+				const before = mine( sent.before ).slice( -1 )[ 0 ];
+				const arrived = mine( saved ).length > mine( sent.before ).length || ( !! last && flat( last.text ) === flat( sent.text ) && ( ! before || flat( before.text ) !== flat( sent.text ) ) );
+				if ( ! arrived ) {
+					sent.giveBack();
+					setMessages( ( list ) => list.concat( [ note( 'Tu mensaje no alcanzó a llegar: lo dejé otra vez en el cuadro para que lo envíes.', 'info' ) ] ) );
+					return;
+				}
+			}
+			if ( data ) {
+				setPending( Array.isArray( data.pending ) ? data.pending : [] );
+				setTitle( data.title || '' );
+				setMessages( saved.concat( [ note( sent ? 'Se cortó la conexión con tu sitio antes de terminar. Tu mensaje sí llegó y esto es lo que quedó guardado; si falta algo, escribe «sigue».' : 'Se cortó la conexión con tu sitio. Esto es lo que quedó guardado.', 'error' ) ] ) );
+			}
+		} );
+		const recover = ( tries, told, sent ) => {
 			const id = activeRef.current;
 			checkRef.current = null;
 			const again = ( text ) => {
@@ -893,15 +923,19 @@
 					setMessages( ( list ) => list.concat( [ note( text, 'info' ) ] ) );
 				}
 				setStatus( 'Comprobando si el cambio quedó…' );
-				return new Promise( ( resolve ) => window.setTimeout( resolve, CHECK_EVERY ) ).then( () => ( activeRef.current === id ? recover( tries + 1, text || told ) : null ) );
+				return new Promise( ( resolve ) => window.setTimeout( resolve, tries < CHECK_FAST ? CHECK_EVERY : CHECK_SLOW ) ).then( () => ( activeRef.current === id ? recover( tries + 1, text || told, sent ) : null ) );
 			};
 			return adapters.model.check( { conversation: id }, onEvent ).then( () => {
 				const seen = checkRef.current || {};
 				if ( 'running' === seen.state ) {
 					return again( seen.text || '' );
 				}
-				// Sin acción a medias: lo hecho está guardado; se relee la conversación tal como quedó.
-				return 'settled' === seen.state ? follow() : open( id );
+				return 'settled' === seen.state ? follow() : reread( id, sent ).catch( ( e ) => {
+					if ( e && e.cut ) {
+						return again( '' );
+					}
+					throw e;
+				} );
 			}, ( e ) => {
 				if ( e && e.cut ) {
 					return again( '' );
@@ -914,15 +948,39 @@
 		};
 		const CUT_NOTE = 'Se cortó la conexión con tu sitio. No repitas nada: estoy comprobando qué quedó hecho.';
 
-		const run = ( call, onError ) => {
+		/**
+		 * Se cortó el primer mensaje de una conversación nueva, sin que llegara su número: puede que el servidor sí la haya
+		 * creado. Si apareció una que no estaba, es ésa; si no, el mensaje no llegó.
+		 */
+		const findNew = ( sent, tries ) => adapters.history.list().then( ( list ) => {
+			const born = list.filter( ( c ) => ! sent.known.includes( c.id ) )[ 0 ];
+			return born ? adapters.history.get( born.id ).then( ( data ) => {
+				const first = mine( data && Array.isArray( data.messages ) ? data.messages : [] )[ 0 ];
+				return first && flat( first.text ) === flat( sent.text ) ? born.id : 0;
+			} ) : 0;
+		} ).then( ( id ) => {
+			if ( id && ! activeRef.current ) {
+				activeRef.current = id;
+				setActiveId( id );
+				return recover( 0, '', sent );
+			}
+			return reread( 0, sent );
+		}, ( e ) => {
+			if ( ! e || ! e.cut || tries >= CHECK_FAST ) {
+				throw e;
+			}
+			return new Promise( ( resolve ) => window.setTimeout( resolve, CHECK_EVERY ) ).then( () => findNew( sent, tries + 1 ) );
+		} );
+
+		const run = ( call, onError, sent ) => {
 			setBusy( true );
 			setStatus( 'Pensando…' );
 			continueRef.current = false;
 			return call().then( follow ).catch( ( e ) => {
-				if ( e && e.cut && activeRef.current && 'function' === typeof adapters.model.check ) {
+				if ( e && e.cut && ( activeRef.current || sent ) && 'function' === typeof adapters.model.check ) {
 					setMessages( ( list ) => list.concat( [ note( CUT_NOTE, 'error' ) ] ) );
 					setStatus( 'Comprobando si el cambio quedó…' );
-					return recover( 0, '' );
+					return activeRef.current ? recover( 0, '', sent ) : findNew( sent, 0 );
 				}
 				throw e;
 			} ).catch( ( e ) => {
@@ -969,15 +1027,19 @@
 			setPending( [] );
 			setAttachments( [] );
 			setMessages( ( list ) => list.concat( [ { id: local, role: 'me', text: text || 'Subí estos archivos a la biblioteca.', files: files.length ? files : undefined, time: Math.floor( Date.now() / 1000 ) } ] ) );
-			// Ocupado o al límite (409/429): nada se envió; el texto y los archivos vuelven al cuadro y lo pendiente sigue.
+			// Nada se envió: el texto y los archivos vuelven al cuadro y lo pendiente sigue. Lo que ya esté escrito se conserva.
+			const giveBack = () => {
+				setDraft( ( now ) => ( now.trim() ? text + '\n' + now : text ) );
+				setPending( before );
+				setAttachments( ( now ) => kept.concat( now ) );
+				setMessages( ( list ) => list.filter( ( m ) => m.id !== local ) );
+			};
 			run( () => adapters.model.send( Object.assign( { conversation: activeRef.current || 0, message: text, categories }, files.length ? { files: files.map( ( f ) => f.id ) } : {} ), onEvent ), ( e ) => {
-				if ( e && ( 409 === e.status || 429 === e.status ) ) {
-					setDraft( text );
-					setPending( before );
-					setAttachments( kept );
-					setMessages( ( list ) => list.filter( ( m ) => m.id !== local ) );
+				// Ocupado, al límite (409/429) o cortado sin poder comprobarlo (la red sigue caída).
+				if ( e && ( 409 === e.status || 429 === e.status || e.cut ) ) {
+					giveBack();
 				}
-			} );
+			}, { text: text || 'Subí estos archivos a la biblioteca.', before: messages, known: conversations.map( ( c ) => c.id ), giveBack } );
 		};
 
 		const decide = ( action, decision, explicit ) => {

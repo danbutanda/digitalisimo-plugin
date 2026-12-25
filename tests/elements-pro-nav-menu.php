@@ -331,7 +331,7 @@ namespace {
 	// menú guardado sale igual) y, encendido, sólo quita el salto de fila de la hoja al menú horizontal.
 	$nowrap = $own->controls['menu_nowrap'] ?? array();
 	check_nm( 'switcher' === strtolower( (string) ( $nowrap['type'] ?? '' ) ) && '' === ( $nowrap['default'] ?? null ) && 'nowrap' === ( $nowrap['return_value'] ?? '' ) && ! isset( $nowrap['prefix_class'] ), 'menu_nowrap: un interruptor apagado de fábrica que no deja clase: ' . json_encode( $nowrap ) );
-	check_nm( array( '{{WRAPPER}} .digi-nav--layout-horizontal .digi-nav__list' => 'flex-wrap: {{VALUE}}' ) === ( $nowrap['selectors'] ?? null ) && array( 'layout' => 'horizontal' ) === ( $nowrap['condition'] ?? null ), 'menu_nowrap: encendido, el menú horizontal no pasa a otra fila.' );
+	check_nm( array( '{{WRAPPER}} .digi-nav--layout-horizontal .digi-nav__list' => 'flex-wrap: {{VALUE}}', '(tablet){{WRAPPER}} .digi-nav--layout-horizontal .digi-nav__list' => 'flex-wrap: wrap' ) === ( $nowrap['selectors'] ?? null ) && array( 'layout' => 'horizontal' ) === ( $nowrap['condition'] ?? null ), 'menu_nowrap: encendido, el menú horizontal no pasa a otra fila en computadora; en tableta y celular sí (sin botón de menú ensancharía la página).' );
 	unset( $own->controls['menu_nowrap'] );
 	$own->order = array_values( array_diff( $own->order, array( 'menu_nowrap' ) ) );
 

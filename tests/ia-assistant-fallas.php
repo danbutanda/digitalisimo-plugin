@@ -141,7 +141,7 @@ check( 'write' === $T::kind( $preview, array( 'post_id' => 5 ) ), 'F4: la vista 
 $GLOBALS['preview_inputs'] = array();
 $GLOBALS['script'] = array(
 	array( 'calls' => array( $call( 'digitalisimo-create-page', array( 'title' => 'Otra' ) ) ) ),
-	function () use ( $call ) { return array( 'calls' => array( $call( 'digitalisimo-create-preview-link', array( 'post_id' => end( $GLOBALS['created'] ), 'expires_in_minutes' => 10080, 'revoke_previous_links' => true ) ) ) ); },
+	function () use ( $call ) { return array( 'calls' => array( $call( 'digitalisimo-create-preview-link', array( 'post_id' => end( $GLOBALS['created'] ), 'expires_in_minutes' => 10080, 'revoke_previous_links' => false ) ) ) ); },
 	'Listo.',
 );
 $ev = $say( 'crea otra y enséñamela' );

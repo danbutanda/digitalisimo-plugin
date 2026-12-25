@@ -1,5 +1,5 @@
-// Conductor de ia-classic-style.sh en Chrome: la persona pide el menú de la cabecera en una sola fila y con letra más
-// chica; después, dos cambios que se cortan a la mitad. Uso: node run.cjs <puerto> <carpeta>
+// Conductor de ia-classic-style.sh en Chrome: se pide el menú de la cabecera en una línea y con otra letra;
+// después, dos cambios que se cortan a la mitad. Uso: node run.cjs <puerto> <carpeta>
 const fs = require('node:fs');
 const puppeteer = require('puppeteer-core');
 const [port, dir] = process.argv.slice(2);
@@ -53,20 +53,39 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const thread = () => page.$eval('.dga-thread', (n) => n.textContent);
     const until = (text, ms = 180000) => page.waitForFunction((t) => document.querySelector('.dga-thread').textContent.includes(t), { timeout: ms }, text).then(() => true, () => false);
 
-    // 1. El caso real.
-    await say('acomoda el menú principal en una sola fila y reduce la letra para que quepa');
+    // 1. Varios ajustes de una pieza clásica en un solo pedido.
+    await say('menú en una línea, letra 13');
     const cards = await card();
-    check(cards.length === 1 && /^Voy a poner el menú en una sola línea, con letra de 13 px en computadora \(antes 20 px\), letra de 15 px en celular.* en la cabecera «Cabecera principal»\. Es parte de todo tu sitio/.test(cards[0]), 'Una sola tarjeta, la que sí puede hacerse, en llano', cards);
+    check(cards.length === 1 && /^Voy a poner el menú en una sola línea en computadora, con letra de 13 px en computadora \(antes 20 px\), letra de 15 px en celular.* en la cabecera «Cabecera principal»\. Es parte de todo tu sitio/.test(cards[0]), 'Una sola tarjeta, la que sí puede hacerse, en llano', cards);
     const model = fs.readFileSync(`${dir}/probe/modelo.jsonl`, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     check(/pieza clásica/.test(model[1].ultimo.error) && /read_style/.test(model[1].ultimo.error), 'Lo que el constructor habría rechazado se dijo al modelo antes de la tarjeta', model[1]);
     check(/los 9 enlaces de este menú ocupan más o menos \d+ px/.test(JSON.stringify(model[2].ultimo)), 'read_style dice cuánto ocupa el menú real', model[2].ultimo);
-    await yes(); check(await until('Tu menú quedó en una sola fila.'), 'Se hizo', await thread());
+    await yes(); check(await until('Menú cambiado.'), 'Se hizo', await thread());
     const after = { pc: await seen(1280, 'despues-escritorio'), cel: await seen(390, 'despues-celular') };
     console.log(JSON.stringify(after));
-    check(after.pc.rows === 1 && after.pc.wrap === 'nowrap' && after.pc.font === '13px' && after.pc.over <= 1, 'Escritorio, público: una sola fila, letra de 13 px y sin salirse', after.pc);
+    check(after.pc.rows === 1 && after.pc.wrap === 'nowrap' && after.pc.font === '13px' && after.pc.over <= 1, 'Escritorio, público: una línea, letra de 13 px y sin salirse', after.pc);
     check(/flex-wrap: nowrap/.test(after.pc.css) && /font-size: 13px/.test(after.pc.css), 'Y así lo dice la hoja pública', after.pc.css);
     check(/Verdana/.test(after.pc.family) && after.pc.weight === '600', 'La familia y el grosor siguen siendo los del sitio', after.pc);
     check(!after.cel.main && after.cel.drop && after.cel.dropFont === '15px' && after.cel.wide <= Math.max(0, before.cel.wide), 'Celular, público: el menú de botón, con letra de 15 px', after.cel);
+
+    // Sin botón de menú en celular: en una línea ensancharía la página; ahí pasa a otra fila.
+    // El servidor de Playground a veces contesta 500 a una hoja recién regenerada: se espera a que se sirva antes de medir.
+    const head = JSON.parse(fs.readFileSync(`${dir}/probe/ready.json`, 'utf8')).cabecera;
+    const menu = async (boton, linea) => {
+      for (let i = 0; i < 8; i++) {
+        await fetch(`${base}/?rest_route=/digi-prueba/v1/menu&boton=${boton}&linea=${linea}`);
+        const url = ((await (await fetch(`${base}/?v=${Date.now()}`)).text()).match(new RegExp(`https?:[^"' ]*/css/post-${head}\\.css[^"' ]*`)) || [''])[0];
+        if (url && (await fetch(url)).ok) return true;
+        await wait(1500);
+      }
+      return false;
+    };
+    await menu('none', ''); const loose = { cel: await seen(390, 'sin-boton-suelto-celular'), tab: await seen(800, 'sin-boton-suelto-tableta') };
+    await menu('none', 'nowrap'); const tight = { cel: await seen(390, 'sin-boton-celular'), tab: await seen(800, 'sin-boton-tableta'), pc: await seen(1280, 'sin-boton-escritorio') };
+    console.log(JSON.stringify({ loose, tight }, (k, v) => (k === 'css' ? undefined : v)));
+    check(loose.cel.font === '15px' && loose.tab.font === '13px' && tight.cel.main && tight.cel.wrap === 'wrap' && tight.cel.wide === loose.cel.wide && tight.tab.wrap === 'wrap' && tight.tab.wide === loose.tab.wide, 'Sin botón de menú, «Una sola línea» no ensancha la página en celular ni en tableta', { loose, tight });
+    check(tight.pc.wrap === 'nowrap' && tight.pc.rows === 1, 'Y en computadora sigue en una línea', tight.pc);
+    await menu('tablet', 'nowrap');
 
     // 2. Cortado DESPUÉS de guardar: se dice en el momento y el servidor comprueba que sí quedó.
     const cutAt = (when) => fetch(`${base}/?rest_route=/digi-prueba/v1/corte&cuando=${when}`);

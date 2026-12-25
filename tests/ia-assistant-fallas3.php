@@ -220,7 +220,7 @@ $GLOBALS['script'] = array( function ( $request ) use ( $toolmsgs, &$seen ) { $a
 $confirm( (int) ( $ev[0]['id'] ?? 0 ), $of( $ev, 'confirm' )[0]['action']['id'] ?? '' );
 check( false !== strpos( (string) ( $seen['nota'] ?? '' ), 'Vigencia real de este enlace: 3 días' ), 'V1: con tarjeta, la vigencia que quedó: ' . json_encode( $seen['nota'] ?? $seen, JSON_UNESCAPED_UNICODE ) );
 if ( method_exists( $T, 'preview_note' ) ) {
-	check( false !== strpos( $T::preview_note( array(), array( 'expires_at_unix' => time() + 86400 ) ), '24 horas' ) && false !== strpos( $T::preview_note( array( 'expires_in_minutes' => 15 ), array() ), '15 minutos' ) && '' === $T::preview_note( array(), array( 'url' => 'x' ) ), 'V1: sale de lo que devolvió la herramienta o de los minutos pedidos; si no se sabe, nada' );
+	check( false !== strpos( $T::preview_note( array(), array( 'expires_at_unix' => time() + 86400 ) ), '24 horas' ) && false !== strpos( $T::preview_note( array( 'expires_in_minutes' => 15 ), array() ), '15 minutos' ) && false === strpos( $T::preview_note( array(), array( 'url' => 'x' ) ), 'Vigencia' ), 'V1: sale de lo que devolvió la herramienta o de los minutos pedidos; si no se sabe, no se dice' );
 } else {
 	check( false, 'V1: falta preview_note()' );
 }

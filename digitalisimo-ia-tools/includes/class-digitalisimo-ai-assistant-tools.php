@@ -171,6 +171,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * corto, porque cuenta en cada petición.
 	 */
 	const DESCRIPTION_NOTES = array(
+		'elementor/create-preview-link' => 'revoke_previous_links sólo si la persona pidió anular los enlaces ya compartidos.',
 		'elementor/manage-elements' => 'Sólo piezas nuevas (e-…); las clásicas (menú, título, contenedor…), con digitalisimo-ia/classic-content.',
 		'elementor/get-page-structure' => 'Si es grande llega recortada por niveles (faltan_nodos): pide la rama con element_id. Nunca uses un id que no viste.',
 		// Conversación real: la regla de pedir dirección y hora sólo estaba en otra herramienta y no se aplicó; el
@@ -612,28 +613,16 @@ final class Digitalisimo_AI_Assistant_Tools {
 		return '' === $text ? md5( $data ) : md5( "content\0" . $text );
 	}
 
-	/** La persona pide que los enlaces anteriores dejen de servir («anula los enlaces de antes»). */
-	const REVOKE_ASK = '/(?<![\p{L}])(?:revo[cq]|an[uú]l|inval[ií]d|cancel|desactiv|elimin|b[oó]rr|qu[ií]t)[\p{L}]*(?=[^.!?\n]{0,60}(?<![\p{L}])(?:enlaces?|links?|ligas?|vistas? previas?)(?![\p{L}]))|(?:enlaces?|links?|ligas?)[^.!?\n]{0,60}(?:ya\s+no|dejen?\s+de)\s+(?:sirv|funcion|abr)/iu';
-	/** …o un enlace para alguien más, o que dure («para mandárselo a mi socio», «que dure una semana»). */
+	/** La persona quiere un enlace para alguien más, o que dure. */
 	const SHARE_ASK  = '/(?<![\p{L}])(?:compart|(?:m[aá]nd|env[ií])(?!\p{L}{0,3}me(?!\p{L}))|p[aá]s[ae]r?(?:le|lo|se)|dure|d[ií]as?(?![\p{L}])|semana|horas?(?![\p{L}])|client|soci[oa]|jef[ea])/iu';
-
-	/**
-	 * Crear una vista previa no anula los enlaces que ya se compartieron, salvo que la persona lo pida (conversación real:
-	 * el modelo mandó `revoke_previous_links: true` sin que nadie lo dijera).
-	 */
-	public static function keep_links( array $entry, $input, $said ) {
-		if ( self::PREVIEW_TOOL === ( $entry['name'] ?? '' ) && is_array( $input ) && ! preg_match( self::REVOKE_ASK, (string) $said ) ) {
-			unset( $input['revoke_previous_links'] );
-		}
-		return $input;
-	}
 
 	/**
 	 * La vista previa crea un enlace ANÓNIMO a contenido sin publicar (con DIGITALÍSIMO Elements dura 24 h por defecto,
 	 * hasta 7 días). Para que la propia persona vea algo no hace falta tarjeta: corre como lectura, sin revocar nada y con
 	 * la vigencia topada a PREVIEW_READ_MINUTES, sobre un borrador de esta conversación (own_draft()) o cualquier documento
-	 * que ella puede editar. Con tarjeta van revocar los anteriores (sólo llega aquí si lo pidió: keep_links()) y, si no es
-	 * un borrador de la conversación, un enlace de más de ese tiempo que pidió para compartir.
+	 * que ella puede editar. Con tarjeta van anular los anteriores (siempre que el modelo lo mande: la tarjeta lo dice y
+	 * decide ella; aquí no se adivina por sus palabras) y, si no es un borrador de la conversación, un enlace de más de ese
+	 * tiempo que pidió para compartir.
 	 *
 	 * @param int[]  $drafts IDs de los borradores que creó esta conversación.
 	 * @param string $said   Lo último que escribió la persona.
@@ -647,7 +636,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 		if ( ! self::own_draft( (int) $input['post_id'], $drafts ) && ( ! current_user_can( 'edit_post', (int) $input['post_id'] ) || ( $asked > self::PREVIEW_READ_MINUTES && preg_match( self::SHARE_ASK, (string) $said ) ) ) ) {
 			return null;
 		}
-		unset( $input['revoke_previous_links'] );
+		unset( $input['revoke_previous_links'] ); // Vacío o false.
 		if ( isset( $entry['schema']['properties']['expires_in_minutes'] ) ) {
 			$input['expires_in_minutes'] = max( 1, min( $asked, self::PREVIEW_READ_MINUTES ) );
 		} else {
@@ -720,9 +709,11 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * La vigencia REAL de un enlace de vista previa, en llano, para el modelo (conversación real: el enlace sin tarjeta
 	 * dura PREVIEW_READ_MINUTES, la descripción de la herramienta dice «24 horas» y el Asistente dijo cuatro veces «vence
 	 * en 24 horas»). Sale de lo que devolvió la herramienta (`expires_at_unix` o `expires_at`) o, si no lo dice, de los
-	 * minutos con que se llamó. '' si no se sabe.
+	 * minutos con que se llamó. Y que los enlaces anteriores siguen abiertos, salvo que se hayan anulado.
 	 */
 	public static function preview_note( $input, $data ) {
+		// Si no se anularon, se dice: el modelo no puede dar por cerrado un enlace que sigue abriendo.
+		$old  = is_array( $input ) && ! empty( $input['revoke_previous_links'] ) ? '' : ' Los enlaces de vista previa anteriores siguen abiertos: no digas que los anulaste. Si la persona pidió anularlos, vuelve a llamar a esta herramienta con revoke_previous_links en true: saldrá su tarjeta.';
 		$left = 0;
 		if ( is_array( $data ) && is_numeric( $data['expires_at_unix'] ?? null ) ) {
 			$left = (int) $data['expires_at_unix'] - time();
@@ -732,7 +723,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 			$left = 60 * (int) $input['expires_in_minutes'];
 		}
 		if ( $left <= 0 ) {
-			return '';
+			return trim( $old );
 		}
 		$minutes = max( 1, (int) round( $left / 60 ) );
 		if ( $minutes < 120 ) {
@@ -742,7 +733,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 		} else {
 			$span = (int) round( $minutes / 1440 ) . ' días';
 		}
-		return 'Vigencia real de este enlace: ' . $span . '. Si dices cuánto dura, di exactamente eso (no «24 horas» ni otra cifra); pasado ese tiempo deja de abrir y hay que pedir otro.';
+		return 'Vigencia real de este enlace: ' . $span . '. Si dices cuánto dura, di exactamente eso (no «24 horas» ni otra cifra); pasado ese tiempo deja de abrir y hay que pedir otro.' . $old;
 	}
 
 	/** Anota la huella actual: el contenido que acaba de dejar el Asistente. */
@@ -1336,7 +1327,9 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * - crear un componente a partir de un elemento de una página: si ese elemento no existe, o si lleva piezas que un
 	 *   componente no admite (sólo las del constructor nuevo);
 	 * - cambiar elementos de una página: si alguno de los ids no existe en ese documento o es una pieza clásica, que esa
-	 *   herramienta rechaza (classic_ops()).
+	 *   herramienta rechaza (classic_ops()), o si un movimiento no tiene destino (bad_move()).
+	 * No cubre todo: los VALORES de los ajustes y del estilo sólo los valida el constructor al ejecutar, así que un valor
+	 * inválido todavía se rechaza después de la tarjeta (sin guardar nada).
 	 * Si no se puede leer el documento, no se sabe: null y la llamada sigue su camino.
 	 *
 	 * @return array|null El resultado (error, sin aplicar nada) que recibe el modelo en lugar de la tarjeta, o null.
@@ -1366,6 +1359,10 @@ final class Digitalisimo_AI_Assistant_Tools {
 			}
 			$gone = array();
 			foreach ( $input['operations'] as $op ) {
+				$lost = is_array( $op ) ? self::bad_move( $tree, $op ) : '';
+				if ( '' !== $lost ) {
+					return array( 'status' => 'error', 'not_applied' => true, 'error' => 'No se propuso: ' . $lost );
+				}
 				$id = is_array( $op ) && is_scalar( $op['element_id'] ?? null ) ? (string) $op['element_id'] : '';
 				if ( '' !== $id && null === self::tree_find( $tree, $id ) ) {
 					$gone[ $id ] = '«' . self::clip( $id, 40 ) . '»';
@@ -1377,6 +1374,26 @@ final class Digitalisimo_AI_Assistant_Tools {
 			return self::classic_ops( $tree, $input['operations'] );
 		}
 		return null;
+	}
+
+	/** Por qué ese `move` no podría hacerse (sin destino, a un destino que no existe o dentro de sí mismo), o ''. */
+	private static function bad_move( array $tree, array $op ) {
+		if ( 'move' !== ( $op['action'] ?? '' ) ) {
+			return '';
+		}
+		$to = is_scalar( $op['new_parent_id'] ?? null ) ? (string) $op['new_parent_id'] : '';
+		if ( '' === $to ) {
+			return 'para mover una pieza falta a dónde: new_parent_id (el id de un contenedor, o document para el primer nivel).';
+		}
+		if ( 'document' === $to ) {
+			return '';
+		}
+		$node = self::tree_find( $tree, $to );
+		if ( null === $node ) {
+			return 'el destino «' . self::clip( $to, 40 ) . '» no existe en ese documento. ' . self::ids_hint();
+		}
+		$own = is_scalar( $op['element_id'] ?? null ) ? self::tree_find( $tree, (string) $op['element_id'] ) : null;
+		return null !== $own && null !== self::tree_find( array( $own ), $to ) ? 'una pieza no se puede mover dentro de sí misma.' : '';
 	}
 
 	/** El código con que el constructor rechaza una pieza clásica, y las que sí acepta aunque lo sean. */
@@ -1413,9 +1430,9 @@ final class Digitalisimo_AI_Assistant_Tools {
 	}
 
 	/**
-	 * Un cambio de manage-elements sobre piezas clásicas: la herramienta lo rechazaría DESPUÉS de confirmar (conversación
-	 * real: la persona confirmó el menú de una cabecera y la respuesta fue `elementor_v3_not_supported`). Se le dice al
-	 * modelo ahora, con la herramienta que sí puede y con lo que no se puede (quitar, mover o duplicar lo clásico).
+	 * Un cambio de manage-elements sobre piezas clásicas: la herramienta lo rechazaría DESPUÉS de confirmar
+	 * (`elementor_v3_not_supported`). Se le dice al modelo ahora, con la herramienta que sí puede y con lo que no se puede
+	 * (quitar, mover o duplicar lo clásico).
 	 */
 	private static function classic_ops( array $tree, array $operations ) {
 		$found = array();

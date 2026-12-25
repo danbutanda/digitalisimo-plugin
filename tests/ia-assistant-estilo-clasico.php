@@ -5,7 +5,7 @@
  * reales, tests/playground/ia-classic-style.sh.
  *   E1  read_style lista las piezas clásicas (también contenedores) y da los ajustes de diseño de una con su valor por
  *       dispositivo, los colores del sitio y cuánto ocupa el menú; nada de CSS, clases ni ajustes avanzados;
- *   E2  «el menú en una sola línea con letra más chica»: una tarjeta en llano, nada antes del sí, y después sólo cambian esas
+ *   E2  varios ajustes de un menú juntos: una tarjeta en llano, nada antes del sí, y después sólo cambian esas
  *       claves de esa pieza (las demás, byte por byte), con la tipografía del sitio copiada para que sólo cambie el tamaño;
  *   E3  por dispositivo, colores ligados a los del sitio, contenedores, vuelta al valor de fábrica y esconder;
  *   E4  lo que no se admite: CSS, claves inventadas o peligrosas, unidades «custom», letra ilegible, opciones que no existen,
@@ -18,7 +18,11 @@
  *   C2  update-page-settings y manage-elements también se comprueban; lo que puede hacer algo fuera del documento queda como
  *       desconocido, nunca inventado;
  *   C3  la misma acción cortada dos veces no se propone igual una tercera; otra herramienta sí; si sale bien, se olvida;
- *   L1  una vista previa nunca anula los enlaces anteriores salvo que la persona lo pida (y entonces, con tarjeta);
+ *   C4  «no quedó» sólo si todo sigue idéntico: un cambio parcial de una lista o un mapa, la dirección, el orden, los
+ *       comentarios o la imagen de la entrada se reconocen; que una pieza se corra por su vecina no cuenta como hecho;
+ *   C5  mientras el proceso original pueda seguir vivo no se concluye «no quedó»; un error que no es un corte no dice «se cortó»;
+ *   L1  una vista previa sin tarjeta nunca anula los enlaces anteriores; si el modelo pide anularlos, sale la tarjeta que lo
+ *       dice, sin adivinar por las palabras de la persona; si no se anulan, el resultado dice que siguen abiertos;
  *   I1  las instrucciones mandan a la vía de lo clásico antes de decir que no se puede.
  * Falla con el código de main 0921fa88 (IA Tools 1.0.111). Uso: php tests/ia-assistant-estilo-clasico.php
  */
@@ -125,9 +129,9 @@ check( 'read' === Digitalisimo_AI_Assistant_Tools::kind( $entry, array( 'action'
 
 /* ---------------- E2 ---------------- */
 $changes = array( array( 'key' => 'menu_nowrap', 'value' => true ), array( 'key' => 'menu_typography_font_size', 'value' => '13px' ), array( 'key' => 'padding_horizontal_menu_item', 'value' => 10 ) );
-$ev      = t_ask( $name, array( 'action' => 'style', 'post_id' => $cab, 'element_id' => 'menu001', 'changes' => $changes ), 'pon el menú en una sola fila y con la letra más chica para que quepa' );
+$ev      = t_ask( $name, array( 'action' => 'style', 'post_id' => $cab, 'element_id' => 'menu001', 'changes' => $changes ), 'menú en una línea, letra de 13' );
 $card    = t_card( $ev );
-check( $card && 'Voy a poner el menú en una sola línea, con letra de 13 px (antes 18 px) y espacio a los lados de cada enlace de 10 px, en la cabecera «Cabecera principal». Es parte de todo tu sitio: se verá en todas las páginas que lo usan.' === $card['text'], 'E2: la tarjeta, en llano: ' . ( $card['text'] ?? t_json( t_sent() ) ) );
+check( $card && 'Voy a poner el menú en una sola línea en computadora, con letra de 13 px (antes 18 px) y espacio a los lados de cada enlace de 10 px, en la cabecera «Cabecera principal». Es parte de todo tu sitio: se verá en todas las páginas que lo usan.' === $card['text'], 'E2: la tarjeta, en llano: ' . ( $card['text'] ?? t_json( t_sent() ) ) );
 check( $card && $card['undo'] && 3 === count( $card['details'] ) && $clean === $data(), 'E2: se puede deshacer, trae sus detalles y nada cambió todavía: ' . t_json( $card['details'] ?? null ) );
 $step = t_yes( $ev );
 $s    = $node( 'menu001' );
@@ -137,6 +141,7 @@ check( 'selector{color:red}' === $s['custom_css'] && 'principal' === $s['menu'],
 $cut = function ( $json ) { return substr( $json, (int) strpos( $json, '"id":"titu001"' ) ); };
 check( $cut( $clean ) === $cut( $data() ) && 'fija' === $node( 'caja001' )['css_classes'], 'E2: las demás piezas, byte por byte' );
 check( false !== strpos( t_json( t_sent() ), 'px de ancho en computadora (letra de 13 px)' ), 'E2: el resultado le dice al modelo cuánto ocupa ahora' );
+check( false !== strpos( t_json( t_sent() ), 'menu_nowrap sólo cuenta en computadora' ), 'E2: y que en tableta y celular el menú sí puede pasar a otra fila' );
 
 /* ---------------- E5: deshacer y «ya se ve así» ---------------- */
 $again = $plan( 'menu001', $changes );
@@ -162,6 +167,17 @@ $c    = $node( 'caja001' );
 check( ! is_wp_error( $done ) && '%' === $c['width']['unit'] && 'nowrap' === $c['flex_wrap'] && array( '10', '20' ) === array( $c['flex_gap']['row'], $c['flex_gap']['column'] ) && array( '5', '12', '5', '12' ) === array( $c['padding_tablet']['top'], $c['padding_tablet']['right'], $c['padding_tablet']['bottom'], $c['padding_tablet']['left'] ) && 'classic' === $c['background_background'] && 'fija' === $c['css_classes'], 'E3: el contenedor: ancho, una fila, separación, relleno en tableta y fondo: ' . t_json( is_wp_error( $done ) ? $done->get_error_message() : $c ) );
 $run( array( 'action' => 'style', 'element_id' => 'caja001', 'changes' => array( array( 'key' => 'flex_wrap', 'value' => '' ) ) ) );
 check( ! isset( $node( 'caja001' )['flex_wrap'] ), 'E3: un valor vacío vuelve al de fábrica' );
+$GLOBALS['meta'][ $cab ]['_elementor_data'] = $clean;
+$run( array( 'action' => 'style', 'element_id' => 'menu001', 'changes' => array( array( 'key' => 'menu_nowrap', 'value' => true ) ) ) );
+$one = $data();
+$run( array( 'action' => 'style', 'element_id' => 'menu001', 'changes' => array( array( 'key' => 'menu_space_between', 'value' => '4px' ) ) ) );
+// El proceso murió después de anotar la copia para deshacer y antes de guardar.
+$log = get_option( Digitalisimo_AI_Classic_Content::CHANGES, array() );
+$top = key( array_filter( $log, function ( $r ) { return 'menu_space_between' === ( $r['records'][0]['key'] ?? '' ) || false !== strpos( t_json( $r['records'] ?? '' ), 'menu_space_between' ); } ) );
+if ( null !== $top ) { $log[ $top ]['pending'] = 1; update_option( Digitalisimo_AI_Classic_Content::CHANGES, $log ); }
+$GLOBALS['meta'][ $cab ]['_elementor_data'] = $one;
+$undo = $run( array( 'action' => 'undo' ) );
+check( null !== $top && ! is_wp_error( $undo ) && json_decode( $clean, true ) === json_decode( $data(), true ), 'E5: un cambio que se cortó antes de guardarse no estorba: «deshaz lo último» llega al anterior: ' . ( is_wp_error( $undo ) ? $undo->get_error_message() : t_json( $undo ) ) );
 $GLOBALS['meta'][ $cab ]['_elementor_data'] = $clean;
 
 /* ---------------- E4 ---------------- */
@@ -196,6 +212,12 @@ class Fake_Role_Manager { public $no = array(); public function user_can( $what 
 $only = array( 'action' => 'style', 'post_id' => $cab, 'element_id' => 'menu001', 'changes' => $changes );
 check( 'forbidden' === $code( Digitalisimo_AI_Classic_Content::permission( $only ) ) && true === Digitalisimo_AI_Classic_Content::permission( array( 'action' => 'update', 'post_id' => $cab, 'element_id' => 'titu001', 'changes' => array( array( 'key' => 'title', 'value' => 'Otro' ) ) ) ), 'E4: un rol que sólo edita contenido no cambia el diseño, y el contenido sí' );
 \Elementor\Plugin::$instance->role_manager->no = array();
+$styled = $run( $only );
+$texted = $run( array( 'action' => 'update', 'element_id' => 'titu001', 'changes' => array( array( 'key' => 'title', 'value' => 'Otro' ) ) ) );
+\Elementor\Plugin::$instance->role_manager->no = array( 'design' );
+check( 'forbidden' === $code( Digitalisimo_AI_Classic_Content::permission( array( 'action' => 'undo', 'change_id' => $styled['change_id'] ) ) ) && true === Digitalisimo_AI_Classic_Content::permission( array( 'action' => 'undo', 'change_id' => $texted['change_id'] ) ), 'E4: ese rol tampoco deshace un cambio de diseño; uno de contenido, sí' );
+\Elementor\Plugin::$instance->role_manager->no = array();
+$GLOBALS['meta'][ $cab ]['_elementor_data'] = $clean;
 check( true === Digitalisimo_AI_Classic_Content::permission( $only ), 'E4: con permiso de diseño, sí' );
 check( $clean === $data(), 'E4: nada de eso cambió nada' );
 
@@ -208,7 +230,7 @@ wp_register_ability( 'elementor/manage-elements', array( 'label' => 'Elementos',
 }, 'meta' => $ann ) );
 function __return_true_fake() { return current_user_can( 'edit_posts' ); }
 $op  = function ( $id, array $more = array() ) { return $more + array( 'action' => 'update', 'element_id' => $id, 'style' => 'font-size: 13px;' ); };
-$ev  = t_ask( 'digitalisimo-manage-elements', array( 'post_id' => $cab, 'operations' => array( $op( 'menu001' ) ) ), 'reduce la letra del menú' );
+$ev  = t_ask( 'digitalisimo-manage-elements', array( 'post_id' => $cab, 'operations' => array( $op( 'menu001' ) ) ), 'letra del menú a 13' );
 $got = t_sent();
 check( ! t_of( $ev, 'confirm' ) && array() === $GLOBALS['element_runs'] && 'error' === ( $got['estado'] ?? '' ), 'V3: sobre una pieza clásica no sale tarjeta ni se ejecuta nada' );
 check( false !== strpos( $got['error'] ?? '', 'digitalisimo-ia-classic-content' ) && false !== strpos( $got['error'], 'read_style' ) && false !== strpos( $got['error'], '«menu001» (digitalisimo-nav-menu)' ) && false === strpos( $got['error'], 'editor' ), 'V3: y al modelo se le dice con qué sí: ' . ( $got['error'] ?? '' ) );
@@ -218,6 +240,13 @@ $ev = t_ask( 'digitalisimo-manage-elements', array( 'post_id' => $cab, 'operatio
 check( 1 === count( t_of( $ev, 'confirm' ) ), 'V3: con piezas nuevas la tarjeta sale como siempre' );
 $bulk = Digitalisimo_AI_Assistant_Tools::bulk( array( 'status' => 'error', 'results' => array( array( 'index' => 0, 'status' => 'error', 'code' => 'elementor_v3_not_supported', 'message' => 'Legacy V3 element cannot be modified. Edit it directly in the Elementor editor.' ) ) ), array( 'operations' => array( $op( 'x' ) ) ), 'elementor/manage-elements' );
 check( false !== strpos( $bulk['error'] ?? '', 'digitalisimo-ia-classic-content' ) && false === stripos( $bulk['error'], 'editor' ), 'V3: en un borrador (sin tarjeta) el rechazo también manda a la vía de lo clásico: ' . ( $bulk['error'] ?? '' ) );
+
+foreach ( array( 'sin destino' => array( array(), 'new_parent_id' ), 'a uno que no existe' => array( array( 'new_parent_id' => 'nada999' ), 'no existe en ese documento' ), 'dentro de sí misma' => array( array( 'new_parent_id' => 'nuev001' ), 'dentro de sí misma' ) ) as $what => $case ) {
+	$ev = t_ask( 'digitalisimo-manage-elements', array( 'post_id' => $cab, 'operations' => array( array( 'action' => 'move', 'element_id' => 'nuev001' ) + $case[0] ) ), 'mueve el título nuevo' );
+	check( ! t_of( $ev, 'confirm' ) && false !== strpos( t_sent()['error'] ?? '', $case[1] ), 'V3: mover ' . $what . ' se dice antes de la tarjeta: ' . ( t_sent()['error'] ?? 'SALIÓ LA TARJETA' ) );
+}
+$ev = t_ask( 'digitalisimo-manage-elements', array( 'post_id' => $cab, 'operations' => array( array( 'action' => 'move', 'element_id' => 'nuev001', 'new_parent_id' => 'document' ) ) ), 'mueve el título nuevo' );
+check( 1 === count( t_of( $ev, 'confirm' ) ), 'V3: mover al primer nivel sí sale con su tarjeta' );
 
 /* ---------------- C1: una acción cortada ---------------- */
 $A = 'Digitalisimo_AI_Assistant';
@@ -240,7 +269,7 @@ $die = function ( array $ev, $when ) use ( $cab ) {
 	return $cid;
 };
 $style = function ( $px ) use ( $cab ) { return array( 'action' => 'style', 'post_id' => $cab, 'element_id' => 'menu001', 'changes' => array( array( 'key' => 'menu_nowrap', 'value' => true ), array( 'key' => 'menu_typography_font_size', 'value' => $px . 'px' ) ) ); };
-$cid = $die( t_ask( $name, $style( 13 ), 'pon el menú en una fila' ), 'after' );
+$cid = $die( t_ask( $name, $style( 13 ), 'menú en una línea' ), 'after' );
 $view = $A::rest_conversation( new WP_REST_Request( array( 'id' => $cid ) ) )->data;
 check( 'running' === ( $view['pending'][0]['state'] ?? '' ), 'C1: tras el corte, la acción quedó a medias' );
 $slot = Digitalisimo_AI_Assistant_Guard::lock( 'c' . $cid );
@@ -255,12 +284,12 @@ $sent = t_sent();
 check( true === ( $sent['datos']['comprobado'] ?? null ) && false !== strpos( $sent['nota'] ?? '', 'SÍ quedó' ) && ! $A::rest_conversation( new WP_REST_Request( array( 'id' => $cid ) ) )->data['pending'], 'C1: el modelo recibe lo comprobado, no «no se sabe»: ' . t_json( $sent ) );
 check( 'none' === ( t_of( t_route( 'rest_check', t_req( array( 'conversation' => $cid ) ) ), 'check' )[0]['state'] ?? '' ), 'C1: preguntar otra vez: no hay nada a medias' );
 $GLOBALS['meta'][ $cab ]['_elementor_data'] = $clean;
-$cid = $die( t_ask( $name, $style( 12 ), 'pon el menú en una fila' ), 'before' );
+$cid = $die( t_ask( $name, $style( 12 ), 'menú en una línea' ), 'before' );
 $GLOBALS['script'] = array( 'No quedó; te lo propongo de otra forma.' );
 $ev   = t_route( 'rest_check', t_req( array( 'conversation' => $cid ) ) );
 $said = implode( ' | ', array_map( function ( $e ) { return $e['message']['text'] ?? ''; }, t_of( $ev, 'message' ) ) );
 check( 'error' === ( t_of( $ev, 'tool' )[0]['message']['status'] ?? '' ) && false !== strpos( $said, 'el cambio no quedó. Tu sitio sigue como estaba.' ) && false !== strpos( t_sent()['nota'] ?? '', 'NO quedó' ) && $clean === $data(), 'C1: cortada antes de guardar: no quedó, y se dice: ' . $said );
-$cid = $die( t_ask( $name, $style( 11 ), 'pon el menú en una fila' ), 'after' );
+$cid = $die( t_ask( $name, $style( 11 ), 'menú en una línea' ), 'after' );
 $GLOBALS['script'] = array( 'Sí, ya quedó.' );
 $ev   = t_route( 'rest_message', t_req( array( 'message' => '¿ya quedó?', 'conversation' => $cid ) ) );
 check( 'ok' === ( t_of( $ev, 'tool' )[0]['message']['status'] ?? '' ) && false !== strpos( t_json( $ev ), 'sí quedó guardado' ), 'C1: si la persona escribe antes, también se comprueba' );
@@ -277,6 +306,63 @@ $ops = array( 'post_id' => $cab, 'operations' => array( array( 'action' => 'upda
 check( 'no' === $v( 'elementor/manage-elements', $ops, function () {} ) && 'yes' === $v( 'elementor/manage-elements', $ops, function () use ( $cab, $clean ) { $GLOBALS['meta'][ $cab ]['_elementor_data'] = str_replace( '"Nuevo"', '"Otro"', $clean ); } ), 'C2: los elementos de una página' );
 $GLOBALS['meta'][ $cab ]['_elementor_data'] = $clean;
 check( null === $v( 'demo/mandar-correo', array( 'post_id' => $cab ), function () {} ), 'C2: lo que puede hacer algo fuera del documento queda como desconocido' );
+
+/* ---------------- C4: «no» sólo si nada cambió ---------------- */
+$S  = 'elementor/update-page-settings';
+$ps = function ( $x ) use ( $cab ) { $GLOBALS['meta'][ $cab ]['_elementor_page_settings'] = $x; };
+$colors = function ( $first ) { return array( 'system_colors' => array( array( '_id' => 'primary', 'title' => 'P', 'color' => $first ), array( '_id' => 'text', 'title' => 'T', 'color' => '#222222' ) ), '__globals__' => array( 'a' => 'globals/colors?id=text' ) ); };
+$ps( $colors( '#111111' ) );
+check( 'yes' === $v( $S, array( 'post_id' => $cab, 'settings' => array( 'system_colors' => array( array( '_id' => 'primary', 'color' => '#C8102E' ) ) ) ), function () use ( $ps, $colors ) { $ps( $colors( '#C8102E' ) ); } ), 'C4: un solo color de la lista del sitio, ya guardado, es «sí»' );
+check( null === $v( $S, array( 'post_id' => $cab, 'settings' => array( 'system_colors' => array( array( '_id' => 'primary', 'color' => '#00FF00' ) ) ) ), function () use ( $ps, $colors ) { $ps( $colors( '#00EE00' ) ); } ), 'C4: guardado con otro valor (el sitio lo ajustó): no se sabe, nunca «no»' );
+check( 'yes' === $v( $S, array( 'post_id' => $cab, 'settings' => array( '__globals__' => array( 'b' => 'globals/colors?id=accent' ) ) ), function () use ( $ps ) { $ps( array( '__globals__' => array( 'a' => 'globals/colors?id=text', 'b' => 'globals/colors?id=accent' ) ) ); } ), 'C4: una clave de un mapa que ya tenía otras' );
+foreach ( array( 'post_name' => 'nueva-direccion', 'menu_order' => 5, 'comment_status' => 'closed' ) as $key => $value ) {
+	check( 'yes' === $v( $S, array( 'post_id' => $cab, 'settings' => array( $key => $value ) ), function () use ( $cab, $key, $value ) { $GLOBALS['posts'][ $cab ]->$key = $value; } ), 'C4: ' . $key . ' guardado en la entrada es «sí»' );
+	check( null === $v( $S, array( 'post_id' => $cab, 'settings' => array( $key => 'x' . $value, 'hide_title' => 'zz' ) ), function () use ( $cab, $key ) { $GLOBALS['posts'][ $cab ]->$key = 'otro'; } ), 'C4: ' . $key . ' cambió a otra cosa: no se sabe' );
+}
+check( 'yes' === $v( $S, array( 'post_id' => $cab, 'settings' => array( 'post_featured_image' => array( 'id' => 77 ) ) ), function () use ( $cab ) { $GLOBALS['meta'][ $cab ]['_thumbnail_id'] = '77'; } ), 'C4: la imagen destacada' );
+check( null === $v( $S, array( 'post_id' => $cab, 'settings' => array( 'site_name' => 'Otro' ) ), function () {} ), 'C4: lo que se guarda fuera del documento (el nombre del sitio) no se deduce de él' );
+$two = json_decode( $clean, true );
+foreach ( array( 'nuev002', 'nuev003' ) as $n ) { $two[0]['elements'][] = array( 'id' => $n, 'elType' => 'widget', 'widgetType' => 'e-heading', 'settings' => array( 'title' => $n ), 'elements' => array() ); }
+$GLOBALS['meta'][ $cab ]['_elementor_data'] = json_encode( $two );
+$lot  = array( 'post_id' => $cab, 'operations' => array( array( 'action' => 'delete', 'element_id' => 'nuev002' ), array( 'action' => 'update', 'element_id' => 'nuev003', 'settings' => array( 'title' => 'Z' ) ) ) );
+$less = $two; array_splice( $less[0]['elements'], 3, 1 );
+check( null === $v( 'elementor/manage-elements', $lot, function () use ( $cab, $less ) { $GLOBALS['meta'][ $cab ]['_elementor_data'] = json_encode( $less ); } ), 'C4: se quitó una y la otra sólo se corrió de lugar: no es «sí quedó»' );
+$GLOBALS['meta'][ $cab ]['_elementor_data'] = json_encode( $two );
+$less[0]['elements'][3]['settings']['title'] = 'Z';
+check( 'yes' === $v( 'elementor/manage-elements', $lot, function () use ( $cab, $less ) { $GLOBALS['meta'][ $cab ]['_elementor_data'] = json_encode( $less ); } ), 'C4: con las dos hechas, sí' );
+$GLOBALS['meta'][ $cab ]['_elementor_data'] = $clean;
+unset( $GLOBALS['meta'][ $cab ]['_elementor_page_settings'], $GLOBALS['meta'][ $cab ]['_thumbnail_id'] );
+
+/* ---------------- C5: el proceso original puede seguir vivo; un error no es un corte ---------------- */
+$cid = $die( t_ask( $name, $style( 13 ), 'menú en una línea' ), 'before' );
+// Su candado venció sin que nadie lo soltara: murió de golpe o sigue trabajando.
+$GLOBALS['wpdb']->rows[ 'digitalisimo_ai_asis_lock_c' . $cid ] = 'otro|' . ( time() - 5 );
+foreach ( array( 'la primera vez', 'y al volver a preguntar' ) as $when ) {
+	$ev = t_route( 'rest_check', t_req( array( 'conversation' => $cid ) ) );
+	check( 'running' === ( t_of( $ev, 'check' )[0]['state'] ?? '' ) && false === strpos( t_json( $ev ), 'no quedó' ) && false !== strpos( t_json( $ev ), 'No lo pidas otra vez' ), 'C5: con el candado vencido no se concluye «no quedó», ' . $when . ': ' . t_json( t_of( $ev, 'check' ) ) );
+}
+$GLOBALS['script'] = array( 'Reviso.' );
+$ev = t_route( 'rest_message', t_req( array( 'message' => '¿qué pasó?', 'conversation' => $cid ) ) );
+check( false !== strpos( t_json( $ev ), 'no pude comprobar' ) && false === strpos( t_json( $ev ), 'el cambio no quedó' ), 'C5: si la persona escribe entonces, se le dice que no se sabe' );
+$cid = $die( t_ask( $name, $style( 13 ), 'menú en una línea' ), 'before' );
+$c   = Digitalisimo_AI_Assistant_History::get( $cid, 1, true );
+$c['pending'][0]['orphan'] = true; $c['pending'][0]['started'] = time() - 4000;
+Digitalisimo_AI_Assistant_History::save( $c );
+$GLOBALS['script'] = array( 'No quedó.' );
+check( false !== strpos( t_json( t_route( 'rest_check', t_req( array( 'conversation' => $cid ) ) ) ), 'el cambio no quedó' ), 'C5: pasado el tiempo en que podía seguir vivo, sí se dice que no quedó' );
+$ttl = 0;
+$see = function ( $e ) use ( &$ttl ) { if ( 'running' === $e['type'] ) { foreach ( $GLOBALS['wpdb']->rows as $k => $o ) { if ( 0 === strpos( $k, 'digitalisimo_ai_asis_lock_c' ) ) { $ttl = max( $ttl, (int) substr( strrchr( (string) $o, '|' ), 1 ) - time() ); } } } };
+add_action( 'digitalisimo_ai_assistant_event', $see );
+t_yes( t_ask( $name, $style( 13 ), 'menú en una línea' ) );
+$GLOBALS['hooks']['digitalisimo_ai_assistant_event'] = array();
+$GLOBALS['meta'][ $cab ]['_elementor_data'] = $clean;
+check( $ttl >= 600, 'C5: el candado cubre lo que puede durar la petición (600 s): ' . $ttl );
+$e5 = array( 'name' => $S, 'ability' => new WP_Ability( $S, array( 'permission_callback' => function () { return true; } ) ), 'schema' => array( 'type' => 'object' ), 'wrapped' => false, 'annotations' => array() );
+$in = array( 'post_id' => $cab, 'settings' => array( 'hide_title' => 'yes' ) );
+$r5 = $K::result( $e5, $in, $K::proof( $S, $in ), 'El valor no es válido.' );
+check( 'no' === $r5['verdict'] && false === strpos( $r5['error'], 'cortó' ) && false !== strpos( $r5['error'], 'El valor no es válido.' ), 'C5: un error normal que no guardó nada no se anuncia como un corte: ' . $r5['error'] );
+$r5 = $K::result( $e5, $in, $K::proof( $S, $in ) );
+check( false !== strpos( $r5['error'], 'cortó' ), 'C5: un corte de verdad, sí' );
 
 /* ---------------- C3: dos cortes ---------------- */
 wp_register_ability( 'elementor/update-page-settings', array( 'label' => 'Ajustes', 'category' => 'elementor', 'input_schema' => array( 'type' => 'object', 'properties' => array( 'post_id' => array( 'type' => 'integer' ), 'settings' => array( 'type' => 'object' ) ) ), 'permission_callback' => '__return_true_fake', 'execute_callback' => function ( $in ) { $GLOBALS['settings_runs'][] = $in; return array( 'success' => true ); }, 'meta' => $ann ) );
@@ -297,25 +383,60 @@ check( null !== t_card( $ev ), 'C3: la otra herramienta sí' );
 $msgs = array( array( 'role' => 'tool', 'time' => time(), 'cut' => array( 'key' => $K::key( 'elementor/update-page-settings', $css( 1 ) ), 'verdict' => 'no' ) ) );
 check( $K::twice( array( 'messages' => array( $msgs[0], $msgs[0] ) ), 'elementor/update-page-settings', $css( 9 ) ) && ! $K::twice( array( 'messages' => array( $msgs[0], $msgs[0] ) ), 'elementor/update-page-settings', array( 'post_id' => $cab + 1, 'settings' => array() ) ) && ! $K::twice( array( 'messages' => array( $msgs[0], $msgs[0], array( 'cut' => array( 'verdict' => 'yes' ) + $msgs[0]['cut'] ) + $msgs[0] ) ), 'elementor/update-page-settings', $css( 9 ) ) && ! $K::twice( array( 'messages' => array( array( 'time' => 1 ) + $msgs[0], $msgs[0] ) ), 'elementor/update-page-settings', $css( 9 ) ), 'C3: cuenta por documento, se olvida si salió bien y con el tiempo' );
 
+$mk  = function ( $n, array $in ) use ( $K ) { return array( 'role' => 'tool', 'time' => time(), 'cut' => array( 'key' => $K::key( $n, $in ), 'verdict' => '' ) ); };
+$tw  = function ( $n, array $a, array $b, array $c ) use ( $K, $mk ) { return $K::twice( array( 'messages' => array( $mk( $n, $a ), $mk( $n, $b ) ) ), $n, $c ); };
+$ord = function ( $o ) { return array( 'action' => 'update', 'order_id' => $o, 'data' => array( 'status' => 'completed' ) ); };
+$usr = function ( $u ) { return array( 'action' => 'create', 'name' => $u ); };
+$piece = function ( $p ) use ( $cab ) { return array( 'post_id' => $cab, 'operations' => array( array( 'action' => 'update', 'element_id' => $p, 'settings' => array() ) ) ); };
+check( ! $tw( 'digitalisimo-woo/orders', $ord( 101 ), $ord( 102 ), $ord( 103 ) ) && $tw( 'digitalisimo-woo/orders', $ord( 101 ), $ord( 101 ), $ord( 101 ) ), 'C3: cada pedido es su propia acción' );
+check( ! $tw( 'digitalisimo-ia/users', $usr( 'A' ), $usr( 'B' ), $usr( 'C' ) ), 'C3: crear a otra persona no es la misma acción' );
+check( ! $tw( 'elementor/manage-elements', $piece( 'nuev001' ), $piece( 'nuev001' ), $piece( 'nuev999' ) ) && $tw( 'elementor/manage-elements', $piece( 'nuev001' ), $piece( 'nuev001' ), $piece( 'nuev001' ) ), 'C3: otra pieza de la misma página, tampoco' );
+check( false === strpos( $K::twice_note( 'elementor/manage-elements', $piece( 'nuev001' ) ), 'classic-content' ) && false === strpos( $K::twice_note( 'digitalisimo-woo/orders', $ord( 1 ) ), 'classic-content' ), 'C3: el otro camino no apunta a una herramienta que no aplica' );
+wp_register_ability( 'digitalisimo-woo/orders', array( 'label' => 'Pedidos', 'category' => 'digitalisimo-woo', 'input_schema' => array( 'type' => 'object', 'properties' => array( 'action' => array( 'type' => 'string' ), 'order_id' => array( 'type' => 'integer' ), 'data' => array( 'type' => 'object' ) ) ), 'permission_callback' => '__return_true_fake', 'execute_callback' => function () { return new WP_Error( 'gateway', 'La pasarela no respondió', array( 'status' => 500 ) ); }, 'meta' => $ann ) );
+$cid = 0;
+foreach ( array( 101, 102, 103 ) as $o ) {
+	$ev = t_ask( 'digitalisimo-woo-orders', $ord( $o ), 'marca el pedido ' . $o, $cid );
+	check( null !== t_card( $ev ), 'C3: el pedido ' . $o . ' sale con su tarjeta aunque los otros fallaran' );
+	$cid = (int) $ev[0]['id'];
+	if ( t_card( $ev ) ) { t_yes( $ev ); }
+}
+// Nunca sin salida: ya se le dijo una vez; la persona lo pide de nuevo y la tarjeta sale.
+$cid = 0;
+foreach ( array( 13, 12 ) as $n ) {
+	$cid = $die( t_ask( 'digitalisimo-update-page-settings', $css( $n ), 'arregla el menú', $cid ), 'before' );
+	$GLOBALS['script'] = array( 'No quedó.' );
+	t_route( 'rest_check', t_req( array( 'conversation' => $cid ) ) );
+}
+check( ! t_of( t_ask( 'digitalisimo-update-page-settings', $css( 11 ), 'otra vez', $cid ), 'confirm' ) && null !== t_card( t_ask( 'digitalisimo-update-page-settings', $css( 11 ), 'sí, inténtalo de nuevo', $cid ) ), 'C3: si la persona insiste después de saberlo, la tarjeta sale: nunca queda sin salida' );
+
 /* ---------------- L1: la vista previa ---------------- */
 $GLOBALS['previews'] = array();
 wp_register_ability( 'elementor/create-preview-link', array( 'label' => 'Vista previa', 'category' => 'elementor', 'input_schema' => array( 'type' => 'object', 'properties' => array( 'post_id' => array( 'type' => 'integer' ), 'expires_in_minutes' => array( 'type' => 'integer' ), 'revoke_previous_links' => array( 'type' => 'boolean' ) ) ), 'permission_callback' => '__return_true_fake', 'execute_callback' => function ( $in ) { $GLOBALS['previews'][] = $in; return array( 'url' => 'https://sitio.test/?v=1' ); }, 'meta' => $ann ) );
-$link = array( 'post_id' => $cab, 'revoke_previous_links' => true, 'expires_in_minutes' => 1440 );
+$link = array( 'post_id' => $cab, 'expires_in_minutes' => 1440 );
+$kill = $link + array( 'revoke_previous_links' => true );
+$pend = function ( array $ev ) { return Digitalisimo_AI_Assistant_History::get( (int) $ev[0]['id'], 1 )['pending'][0]['call']['input'] ?? null; };
 $ev   = t_ask( 'digitalisimo-create-preview-link', $link, 'déjame ver cómo quedó la cabecera' );
 check( ! t_of( $ev, 'confirm' ) && array( array( 'post_id' => $cab, 'expires_in_minutes' => 60 ) ) === $GLOBALS['previews'], 'L1: para verla ella: sin tarjeta, corta y sin anular nada: ' . t_json( $GLOBALS['previews'] ) );
-$pend = function ( array $ev ) { return Digitalisimo_AI_Assistant_History::get( (int) $ev[0]['id'], 1 )['pending'][0]['call']['input'] ?? null; };
+check( false !== strpos( t_sent()['nota'] ?? '', 'anteriores siguen abiertos' ), 'L1: y el resultado dice que los anteriores siguen abiertos: ' . ( t_sent()['nota'] ?? '' ) );
 $ev   = t_ask( 'digitalisimo-create-preview-link', $link, 'hazme un enlace para mandárselo a mi socio' );
-check( null !== t_card( $ev ) && ! isset( $pend( $ev )['revoke_previous_links'] ) && 1440 === $pend( $ev )['expires_in_minutes'], 'L1: para compartir: con tarjeta, con su vigencia y sin anular los anteriores' );
+check( null !== t_card( $ev ) && 1440 === $pend( $ev )['expires_in_minutes'] && false !== strpos( t_card( $ev )['text'], 'siguen funcionando' ), 'L1: para compartir: con tarjeta, con su vigencia y sin anular los anteriores' );
 $ev   = t_ask( 'digitalisimo-create-preview-link', $link, 'mándame la vista previa de la cabecera' );
 check( null === t_card( $ev ), 'L1: «mándame la vista previa» es para ella: sin tarjeta' );
-foreach ( array( 'anula los enlaces de antes y dame uno nuevo', 'dame otro y que los links anteriores ya no sirvan', 'cancela la vista previa que compartí y haz otra' ) as $said ) {
-	$ev = t_ask( 'digitalisimo-create-preview-link', $link, $said );
-	check( null !== t_card( $ev ) && true === ( $pend( $ev )['revoke_previous_links'] ?? null ), 'L1: si ella lo pide, sí, con tarjeta: «' . $said . '»' );
+foreach ( array( 'sí, por favor', 'cierra los enlaces de antes', 'que caduquen los enlaces anteriores', 'quita el botón de la vista previa', 'déjame verla' ) as $said ) {
+	$ran = count( $GLOBALS['previews'] );
+	$ev  = t_ask( 'digitalisimo-create-preview-link', $kill, $said );
+	check( null !== t_card( $ev ) && true === ( $pend( $ev )['revoke_previous_links'] ?? null ) && $ran === count( $GLOBALS['previews'] ) && false !== strpos( t_card( $ev )['text'], 'dejan de funcionar' ), 'L1: anular siempre sale en la tarjeta, diga lo que diga la persona («' . $said . '»): ' . ( t_card( $ev )['text'] ?? 'SIN TARJETA' ) );
 }
+t_yes( $ev );
+check( true === ( end( $GLOBALS['previews'] )['revoke_previous_links'] ?? null ) && false === strpos( t_json( t_sent() ), 'siguen abiertos' ), 'L1: confirmada, se anulan, y ya no se dice que siguen abiertos' );
 
 /* ---------------- I1 ---------------- */
 $sys = $A::system_prompt();
-foreach ( array( 'digitalisimo-ia/classic-content (read_style y style), nunca CSS', 'Pruébalo antes de decir que no puedes o de mandar al editor o al equipo', 'el sitio comprueba si quedó y te lo dice', 'Cortado dos veces, usa otra herramienta' ) as $piece ) {
+foreach ( array( 'digitalisimo-ia/classic-content (read_style y style), nunca CSS', 'Pruébalo antes de decir que no puedes', 'el sitio comprueba si quedó y te lo dice', 'Cortado dos veces, usa otra herramienta' ) as $piece ) {
 	check( false !== strpos( $sys, $piece ), 'I1: las instrucciones dicen «' . $piece . '»' );
 }
+// Lo que cuesta en cada petición: la definición de la herramienta (C6 de ia-assistant-contexto.php no la ve).
+$def  = Digitalisimo_AI_Classic_Content::definition();
+$size = strlen( json_encode( array( $def['description'], $def['input_schema'] ), JSON_UNESCAPED_UNICODE ) );
+check( $size <= 2300, 'I1: la definición de la herramienta no pesa más que antes de saber de diseño (' . $size . ' bytes)' );
 echo ( $GLOBALS['fallas'] ?? 0 ) ? 'FALLAS: ' . $GLOBALS['fallas'] . "\n" : "OK ia-assistant-estilo-clasico: {$checks} comprobaciones\n";

@@ -1,7 +1,7 @@
 <?php
 /**
  * Sonda (mu-plugin) de ia-classic-style.sh: el modelo SIMULADO (`digitalisimo_ai_assistant_pre_model`; ninguna llamada sale
- * a una API) y el corte. Según lo que escribe la persona, el modelo intenta primero lo que hizo en la conversación real
+ * a una API) y el corte. Según lo que escribe la persona, el modelo intenta primero la vía que no sirve
  * (manage-elements sobre el menú clásico) y, con la respuesta del sitio, sigue por classic-content. Con la opción
  * `digi_corte` en `antes` o `despues`, el proceso muere a mitad de guardar la cabecera, como un «Maximum execution time».
  */
@@ -22,7 +22,7 @@ add_filter( 'digitalisimo_ai_assistant_pre_model', function ( $pre, $request ) {
 	file_put_contents( '/digi-estilo/modelo.jsonl', wp_json_encode( array( 'pide' => $ask, 'ultimo' => end( $got ) ), JSON_UNESCAPED_UNICODE ) . "\n", FILE_APPEND );
 	$call  = function ( $name, array $input ) { return array( 'text' => 'Voy.', 'calls' => array( array( 'id' => 'toolu_' . wp_generate_password( 8, false ), 'name' => $name, 'input' => $input ) ) ); };
 	$style = function ( array $changes ) use ( $call, $head ) { return $call( 'digitalisimo-ia-classic-content', array( 'action' => 'style', 'post_id' => $head, 'element_id' => 'menu001', 'changes' => $changes ) ); };
-	if ( false !== strpos( $ask, 'una sola fila' ) ) {
+	if ( false !== strpos( $ask, 'menú en una línea' ) ) {
 		switch ( count( $got ) ) {
 			case 0:
 				return $call( 'digitalisimo-manage-elements', array( 'post_id' => $head, 'operations' => array( array( 'action' => 'update', 'element_id' => 'menu001', 'style' => 'font-size: 13px;' ) ) ) );
@@ -31,7 +31,7 @@ add_filter( 'digitalisimo_ai_assistant_pre_model', function ( $pre, $request ) {
 			case 2:
 				return $style( array( array( 'key' => 'menu_nowrap', 'value' => true ), array( 'key' => 'menu_typography_font_size', 'value' => '13px' ), array( 'key' => 'menu_typography_font_size', 'value' => '15px', 'device' => 'mobile' ), array( 'key' => 'padding_horizontal_menu_item', 'value' => '7px' ) ) );
 		}
-		return 'Tu menú quedó en una sola fila.';
+		return 'Menú cambiado.';
 	}
 	if ( preg_match( '/letra de (\d+)/', $ask, $m ) ) {
 		return $got ? 'Terminé.' : $style( array( array( 'key' => 'menu_typography_font_size', 'value' => $m[1] . 'px' ) ) );
@@ -49,6 +49,18 @@ add_filter( 'update_post_metadata', function ( $check, $id, $key ) use ( $digi_m
 add_action( 'updated_post_meta', function ( $mid, $id, $key ) use ( $digi_morir ) { $digi_morir( 'despues', $key ); }, 1, 3 );
 add_action( 'rest_api_init', function () {
 	register_rest_route( 'digi-prueba/v1', '/corte', array( 'methods' => 'GET', 'permission_callback' => '__return_true', 'callback' => function ( $r ) { update_option( 'digi_corte', (string) $r['cuando'], false ); return array( 'ok' => true ); } ) );
+	// El menú sin botón en celular, con «Una sola línea» encendida o no (y como estaba, sin `boton`).
+	register_rest_route( 'digi-prueba/v1', '/menu', array( 'methods' => 'GET', 'permission_callback' => '__return_true', 'callback' => function ( $r ) {
+		$id   = (int) json_decode( (string) file_get_contents( '/digi-estilo/ready.json' ), true )['cabecera'];
+		$data = json_decode( (string) get_post_meta( $id, '_elementor_data', true ), true );
+		$set  = &$data[0]['elements'][1]['settings'];
+		$set['dropdown']    = (string) $r['boton'];
+		$set['menu_nowrap'] = (string) $r['linea'];
+		update_post_meta( $id, '_elementor_data', wp_slash( wp_json_encode( $data ) ) );
+		delete_post_meta( $id, '_elementor_element_cache' );
+		\Elementor\Core\Files\CSS\Post::create( $id )->delete();
+		return array( 'ok' => true );
+	} ) );
 	// Con los controles reales: cada pieza clásica del sitio da sus ajustes de diseño sin nada prohibido.
 	register_rest_route( 'digi-prueba/v1', '/controles', array( 'methods' => 'GET', 'permission_callback' => '__return_true', 'callback' => function () {
 		wp_set_current_user( 1 );

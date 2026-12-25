@@ -20,16 +20,20 @@ final class Digitalisimo_AI_Assistant_Guard {
 	private static $held = array();
 	/** @var bool */
 	private static $shutdown = false;
+	/** @var array<string,bool> Candados que se tomaron porque el anterior VENCIÓ (no porque su dueño lo soltara). */
+	private static $expired = array();
 
 	/** Toma un candado; devuelve su clave o false si otro lo tiene (y no caducó). */
 	public static function lock( $name, $ttl = self::LOCK_TTL ) {
 		global $wpdb;
 		$key   = self::PREFIX . $name;
 		$value = strtolower( wp_generate_password( 20, false, false ) ) . '|' . ( time() + (int) $ttl );
+		$stale = false;
 		for ( $try = 0; $try < 2; $try++ ) {
 			$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'off')", $key, $value ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			if ( 1 === (int) $inserted ) {
-				self::$held[ $key ] = $value;
+				self::$held[ $key ]    = $value;
+				self::$expired[ $key ] = $stale;
 				if ( ! self::$shutdown ) {
 					self::$shutdown = true;
 					register_shutdown_function( array( __CLASS__, 'release_all' ) );
@@ -41,10 +45,19 @@ final class Digitalisimo_AI_Assistant_Guard {
 			if ( '' !== $current && false !== $cut && (int) substr( $current, $cut + 1 ) >= time() ) {
 				return false;
 			}
+			$stale = '' !== $current;
 			// Caducado (un proceso que murió sin soltarlo): se borra sólo esa fila exacta y se intenta otra vez.
 			$wpdb->delete( $wpdb->options, array( 'option_name' => $key, 'option_value' => $current ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		}
 		return false;
+	}
+
+	/**
+	 * ¿Este candado propio se tomó de uno vencido? Quien lo tenía no lo soltó: pudo morir de golpe o seguir vivo en una
+	 * operación más larga que el candado.
+	 */
+	public static function took_expired( $name ) {
+		return ! empty( self::$expired[ self::PREFIX . $name ] );
 	}
 
 	/**

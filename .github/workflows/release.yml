@@ -341,6 +341,7 @@ jobs:
           php tests/ia-assistant-fallas.php
           php tests/ia-assistant-fallas2.php
           php tests/ia-assistant-fallas3.php
+          node tests/ia-assistant-corte-ui.mjs
           php tests/ia-assistant-estilo-clasico.php
           php tests/ia-assistant-estructura.php
           php tests/ia-assistant-confirmado.php

@@ -48,7 +48,7 @@ namespace {
 		'nunca le pidas a la persona que active, prenda o configure algo',
 		'nunca al carrito vacío',
 		'corrígelo tú en ese mismo turno, antes de contestar',
-		'Nunca digas «hay que corregirlo en el editor» ni «desde aquí no puedo»',
+		'Nunca digas «no puedo cambiar desde aquí» ni «hay que corregirlo en el editor»',
 		'Afirma sólo lo que comprobaste',
 		'look.matches_site',
 	) as $piece ) {

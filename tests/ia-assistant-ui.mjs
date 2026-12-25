@@ -34,7 +34,7 @@ ok(/disabled: props\.busy \|\| \( needsAck && ! ack \)/.test(ui) && /const needs
 // Revisión adversarial.
 ok(/h\( 'details', \{ className: 'dga-details', open: !! action\.after_read \}/.test(ui) && /h\( 'summary', null, 'Ver detalles' \)/.test(ui) && !/action\.input\b/.test(ui) && !/action\.input\.slice|substring\(/.test(ui), 'A2 (caso plomerito 4 y queja del 2026-12-03): «Ver detalles» va plegado, con la lista llana que arma el servidor y sin JSON');
 ok(/warnings\.map\(/.test(ui) && /action\.final \?/.test(ui) && /action\.undo \?/.test(ui), 'A2/R2-B11: la tarjeta trae lo arriesgado en llano, lo que no tiene vuelta atrás y si se puede deshacer');
-ok(/404 === e\.status \|\| 409 === e\.status \|\| 429 === e\.status \) \) \{\s*open\( activeRef\.current \)/.test(ui) && /setDraft\( text \);\s*setPending\( before \)/.test(ui), 'R2-B4: tras 404/409/429 se relee la conversación (sin tarjeta zombi) y un envío rechazado devuelve el texto');
+ok(/404 === e\.status \|\| 409 === e\.status \|\| 429 === e\.status \) \) \{\s*open\( activeRef\.current \)/.test(ui) && /409 === e\.status \|\| 429 === e\.status \|\| e\.cut \) \) \{\s*giveBack\(\)/.test(ui), 'R2-B4: tras 404/409/429 se relee la conversación (sin tarjeta zombi) y un envío rechazado devuelve el texto');
 ok(/warnings\.length \?/.test(ui) && /action\.text \|\|/.test(ui), 'A2: la tarjeta dice lo que hará con la frase del servidor y avisa de lo arriesgado');
 ok(/'running' === action\.state/.test(ui) && /Este cambio empezó y no sé si terminó\./.test(ui) && /dga-refresh/.test(ui) && /unknown: 'por revisar'/.test(ui), 'A1/R2-B4: una acción en curso o cortada no se puede confirmar, se puede actualizar y su resultado queda «por revisar»');
 ok(/! providers\.length && ! isShortcut\( text \)/.test(ui) && /busy \|\| \( noAi && ! isShortcut\( draft \) \)/.test(ui), 'B3: sin IA configurada se pueden enviar atajos /herramienta');
@@ -146,7 +146,7 @@ events.length = 0;
 reply = () => response(200, 'application/json', JSON.stringify({ events: [{ type: 'check', state: 'none' }, { type: 'done' }] }));
 await adapters.model.check({ conversation: 7 }, (e) => events.push(e));
 ok(calls.at(-1).url.endsWith('/check') && calls.at(-1).options.method === 'POST' && events[0].state === 'none', 'CUT: y se le pregunta al servidor qué pasó');
-ok(/e\.cut && activeRef\.current && 'function' === typeof adapters\.model\.check/.test(ui) && /return recover\( 0, '' \)/.test(ui) && /! e \|\| ! e\.cut/.test(ui) && /'running' === a\.state/.test(ui) && /run\( \(\) => recover\( 0, '' \) \)/.test(ui), 'CUT: la pantalla lo dice y comprueba sola, no repone la tarjeta, y también al abrir una conversación con un cambio a medias');
+ok(/e\.cut && \( activeRef\.current \|\| sent \) && 'function' === typeof adapters\.model\.check/.test(ui) && /recover\( 0, '', sent \)/.test(ui) && /! e \|\| ! e\.cut/.test(ui) && /'running' === a\.state/.test(ui) && /run\( \(\) => recover\( 0, '' \) \)/.test(ui), 'CUT: la pantalla lo dice y comprueba sola, no repone la tarjeta, y también al abrir una conversación con un cambio a medias');
 
 const custom = { create: () => 'propios' };
 const other = { window: { digitalisimoAssistantAdapters: custom } };

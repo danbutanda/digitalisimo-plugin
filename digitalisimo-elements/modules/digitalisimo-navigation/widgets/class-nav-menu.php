@@ -281,13 +281,15 @@ class Nav_Menu extends \Elementor\Widget_Base {
 			array(
 				'label'        => esc_html__( 'Una sola línea', 'pro-elements' ),
 				'type'         => Controls_Manager::SWITCHER,
-				'description'  => esc_html__( 'El menú no pasa a otra fila aunque no quepa: si se sale, baja el tamaño de la letra o la separación.', 'pro-elements' ),
+				'description'  => esc_html__( 'En computadora el menú no pasa a otra fila aunque no quepa: si se sale, baja el tamaño de la letra o la separación. En tableta y celular sí pasa.', 'pro-elements' ),
 				'label_off'    => esc_html__( 'No', 'pro-elements' ),
 				'label_on'     => esc_html__( 'Sí', 'pro-elements' ),
 				'return_value' => 'nowrap',
 				'default'      => '',
 				'selectors'    => array(
 					'{{WRAPPER}} .digi-nav--layout-horizontal .digi-nav__list' => 'flex-wrap: {{VALUE}}',
+					// Sin botón de menú, en una pantalla chica una sola línea ensancharía la página entera.
+					'(tablet){{WRAPPER}} .digi-nav--layout-horizontal .digi-nav__list' => 'flex-wrap: wrap',
 				),
 				'condition'    => array(
 					'layout' => 'horizontal',
