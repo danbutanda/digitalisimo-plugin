@@ -29,6 +29,10 @@
  *      por otra petición, 503 y WP-Cron sigue; la petición que termina un recuento aplica antes lo anotado; un sitio
  *      con ediciones continuas no se queda en 503; publicar sin save_post también se anota; las entradas sin
  *      constructor no; desactivar el plugin invalida lo guardado;
+ *  11. una clase borrada que vuelve con el mismo ID conserva su uso; un solo fallo pasajero al guardar no deja la ruta
+ *      una hora en manos del núcleo; un cambio que no se pudo anotar descarta también el recuento en curso; al retirar
+ *      un resultado caducado no se borra lo que anota un recuento que empieza; una clase nueva no reinicia la búsqueda
+ *      de otra;
  *   8. formas raras del JSON (objetos dentro de `classes`, ID numéricos o con llaves, datos serializados antiguos) se
  *      cuentan igual que en el núcleo; cualquier otra ruta o método sigue en el núcleo; en una red cada sitio anota en
  *      su tabla.
@@ -178,6 +182,8 @@ namespace {
 		public $on_bound = null; // Lo que «otra petición» hace justo después de que esta mire qué hay anotado.
 		public $failmark = false; // La base de datos rechaza las marcas.
 		public $on_lock  = null; // Lo que «otra petición» hace justo antes de que esta tome el cerrojo.
+		public $on_window = null; // Lo que «otra petición» hace mientras esta lee una ventana del sitio.
+		public $on_cas   = null; // Lo que «otra petición» hace justo después de un borrado condicionado de esta (fila con ese valor).
 		public function esc_like( $text ) { return addcslashes( $text, '_%\\' ); }
 		public function prepare( $sql, ...$args ) {
 			$args = isset( $args[0] ) && is_array( $args[0] ) ? $args[0] : $args;
@@ -198,6 +204,7 @@ namespace {
 			$select = "SELECT p\\.ID, p\\.post_title, p\\.post_type FROM wp_posts p WHERE ";
 			if ( preg_match( "/^{$select}p\\.ID < (\\d+) AND p\\.post_status = 'publish' AND p\\.post_type IN \\(('[a-z_',]+')\\){$exists} LIMIT (\\d+)$/", $sql, $m ) ) {
 				$this->log['windows']++;
+				if ( is_callable( $this->on_window ) ) { $cb = $this->on_window; $this->on_window = null; $cb(); }
 				$types = explode( "','", trim( $m[2], "'" ) );
 				$rows  = array();
 				for ( $id = min( (int) $m[1] - 1, digi_max_id() ); $id >= 1 && count( $rows ) < (int) $m[3]; $id-- ) $rows = array_merge( $rows, $this->candidates( array( $id ), $types ) );
@@ -313,6 +320,7 @@ namespace {
 			if ( preg_match( "/^DELETE FROM (wp_(?:\\d+_)?options) WHERE (.+)$/", $sql, $m ) && preg_match_all( "/\\(?option_name = '((?:[^'\\\\]|\\\\.)*)' AND option_value = '((?:[^'\\\\]|\\\\.)*)'\\)?/", $m[2], $rows, PREG_SET_ORDER ) ) {
 				$n = 0;
 				foreach ( $rows as $row ) if ( isset( $this->tables[ $m[1] ][ self::unq( $row[1] ) ] ) && $this->tables[ $m[1] ][ self::unq( $row[1] ) ][1] === self::unq( $row[2] ) ) { unset( $this->tables[ $m[1] ][ self::unq( $row[1] ) ] ); $n++; }
+				if ( $n && is_callable( $this->on_cas ) ) { $cb = $this->on_cas; $this->on_cas = null; $cb(); }
 				return $n;
 			}
 			throw new RuntimeException( 'Consulta inesperada: ' . substr( $sql, 0, 300 ) );
@@ -756,9 +764,11 @@ namespace {
 	$wpdb->fail = $u::RESULT;
 	list( $after, $response ) = $ask();
 	check( digi_same( $after, $core ) && null === $wpdb->row( $u::RESULT ) && null === $wpdb->row( $u::SCAN ) && null === $wpdb->row( $u::LOCK ), 'Si el resultado no se puede guardar, la petición contesta igual y no deja un recuento atascado' );
+	list( $after ) = $ask();
+	check( digi_same( $after, $core ) && $wpdb->log['windows'] > 1 && 0 === strpos( (string) $wpdb->row( $u::FAILED ), '1' ), 'Un solo fallo al guardar no deja la ruta en manos del núcleo: la siguiente petición lo vuelve a intentar' );
 	digi_new_request();
 	$response = $u::dispatch( null, $request, $route, array() );
-	check( null === $response && 0 === $wpdb->log['windows'] && 0 === $wpdb->log['docs'], 'Tras ese fallo no se vuelve a contar todo el sitio en cada petición: durante una hora contesta el núcleo' );
+	check( null === $response && 0 === $wpdb->log['windows'] && 0 === $wpdb->log['docs'], 'Tras el segundo fallo seguido no se vuelve a contar todo el sitio en cada petición: durante una hora contesta el núcleo' );
 	$wpdb->put( $u::FAILED, (string) ( time() - 2 * 3600 ) );
 	$wpdb->fail = '';
 	list( $after ) = $ask();
@@ -767,8 +777,11 @@ namespace {
 	$wpdb->fail             = $u::STATE;
 	$GLOBALS['digi_limits'] = $slow;
 	digi_new_request();
+	$first = $u::dispatch( null, $request, $route, array() );
+	$GLOBALS['digi_cron'] = array();
+	digi_new_request();
 	$response = $u::dispatch( null, $request, $route, array() );
-	check( null === $response && null === $wpdb->row( $u::SCAN ) && null === $wpdb->row( $u::STATE ) && ! isset( $GLOBALS['digi_cron'][ $u::HOOK ] ), 'Si el recuento por tramos no se puede guardar, contesta el núcleo y no queda nada programado' );
+	check( $first instanceof WP_Error && null === $response && null === $wpdb->row( $u::SCAN ) && null === $wpdb->row( $u::STATE ) && ! isset( $GLOBALS['digi_cron'][ $u::HOOK ] ), 'Si el recuento por tramos no se puede guardar dos veces seguidas, contesta el núcleo y no queda nada programado (la primera, 503: se reintenta)' );
 	$wpdb->fail             = '';
 	$GLOBALS['digi_limits'] = $fast;
 	// Con un resultado anterior, lo que haya que guardar y la base de datos rechace no se repite sin fin.
@@ -777,8 +790,11 @@ namespace {
 	$GLOBALS['digi_classes']['g-fallo'] = 'Otra más';
 	$wpdb->fail                        = $u::RESULT;
 	digi_new_request();
+	$first = $u::dispatch( null, $request, $route, array() );
+	$GLOBALS['digi_cron'] = array();
+	digi_new_request();
 	$response = $u::dispatch( null, $request, $route, array() );
-	check( null === $response && null !== $wpdb->row( $u::FAILED ) && null === $wpdb->row( $u::SCAN ) && ! isset( $GLOBALS['digi_cron'][ $u::HOOK ] ), 'Si la búsqueda de una clase nueva no se puede guardar, contesta el núcleo' );
+	check( $first instanceof WP_Error && null === $response && (int) $wpdb->row( $u::FAILED ) > 0 && null === $wpdb->row( $u::SCAN ) && ! isset( $GLOBALS['digi_cron'][ $u::HOOK ] ), 'Si la búsqueda de una clase nueva no se puede guardar dos veces seguidas, contesta el núcleo (la primera, 503)' );
 	digi_new_request();
 	$response = $u::dispatch( null, $request, $route, array() );
 	check( null === $response && 0 === $wpdb->log['windows'] && 0 === $wpdb->log['searches'], 'Y no se repite en cada petición' );
@@ -787,7 +803,8 @@ namespace {
 	$GLOBALS['digi_over'][88] = $doc( 'Nota 88', array( $el( 'n88', array( 'g-a' ) ) ) );
 	$change( array( array( 'save_post', 88, $post_obj ) ) );
 	for ( $k = 0, $docs = array(); $k < 3; $k++ ) { digi_new_request(); $response = $u::dispatch( null, $request, $route, array() ); $docs[] = null === $response ? $wpdb->log['docs'] : -1; }
-	check( array( 1, 0, 0 ) === $docs && null !== $wpdb->row( $u::FAILED ) && array( 88 ) === $wpdb->marks(), 'Si lo anotado no se puede guardar en el resultado, contesta el núcleo, la marca se conserva y no se reintenta en cada petición: ' . json_encode( $docs ) );
+	check( array( -1, 1, 0 ) === $docs && (int) $wpdb->row( $u::FAILED ) > 0 && array( 88 ) === $wpdb->marks(), 'Si lo anotado no se puede guardar en el resultado, 503 y un reintento; después contesta el núcleo, la marca se conserva y no se reintenta en cada petición: ' . json_encode( $docs ) );
+	$GLOBALS['digi_cron'] = array();
 	$wpdb->fail = '';
 	$wpdb->forget( $u::FAILED );
 	list( $after ) = $ask();
@@ -797,13 +814,16 @@ namespace {
 	$GLOBALS['digi_limits'] = $slow;
 	list( $after ) = $ask();
 	$runs  = $cron();
+	list( $after ) = $ask(); // Un fallo solo: se vuelve a intentar una vez.
+	$retry = $cron();
 	$again = $cron();
 	list( $after, $response ) = $ask();
-	check( $runs > 5 && 0 === $again && null !== $wpdb->row( $u::FAILED ) && null === $wpdb->row( $u::SCAN ) && 'guardado' === $response->headers['X-Digitalisimo-Class-Usage'] && ! isset( $GLOBALS['digi_cron'][ $u::HOOK ] ) && 0 === $wpdb->log['windows'], "Si el recuento de refresco no se puede guardar ({$runs} tramos), no vuelve a empezar en cada petición: sigue valiendo el anterior" );
+	check( $runs > 5 && $retry > 5 && 0 === $again && (int) $wpdb->row( $u::FAILED ) > 0 && null === $wpdb->row( $u::SCAN ) && 'guardado' === $response->headers['X-Digitalisimo-Class-Usage'] && ! isset( $GLOBALS['digi_cron'][ $u::HOOK ] ) && 0 === $wpdb->log['windows'], "Si el recuento de refresco no se puede guardar ({$runs} tramos, y {$retry} al reintentar), no vuelve a empezar en cada petición: sigue valiendo el anterior" );
 	$wpdb->fail = $u::STATE;
 	$wpdb->forget( $all );
 	for ( $k = 0, $wins = array(); $k < 3; $k++ ) { digi_new_request(); $response = $u::dispatch( null, $request, $route, array() ); $wins[] = null === $response ? $wpdb->log['windows'] : -1; }
-	check( array( 1, 0, 0 ) === $wins && null !== $wpdb->row( $u::FAILED ), 'Si el recuento por tramos no se puede guardar, contesta el núcleo y no se repite el primer tramo en cada petición: ' . json_encode( $wins ) );
+	check( array( -1, 1, 0 ) === $wins && (int) $wpdb->row( $u::FAILED ) > 0, 'Si el recuento por tramos no se puede guardar, 503 y un reintento; después contesta el núcleo y no se repite el primer tramo en cada petición: ' . json_encode( $wins ) );
+	$GLOBALS['digi_cron'] = array();
 	$wpdb->fail             = '';
 	$GLOBALS['digi_limits'] = $fast;
 	$wpdb->forget( $all );
@@ -955,6 +975,85 @@ namespace {
 	unset( $GLOBALS['digi_classes']['g-sola'] );
 	$core = digi_core();
 
+	// 11. a) Una clase borrada que vuelve con el mismo ID (un kit importado): el uso de los documentos guardados mientras
+	// no existía sigue ahí, tanto si se volvieron a leer por estar anotados como por la búsqueda de otra clase nueva.
+	$wpdb->forget( $all );
+	$GLOBALS['digi_cron']             = array();
+	$GLOBALS['digi_classes']['g-kit'] = 'Del kit';
+	$GLOBALS['digi_over'][95]         = $doc( 'Nota 95', array( $el( 'n95', array( 'g-kit' ) ) ) );
+	list( $after ) = $ask();
+	unset( $GLOBALS['digi_classes']['g-kit'] );
+	$GLOBALS['digi_over'][95] = $doc( 'Nota 95', array( $el( 'n95', array( 'g-kit', 'g-a', 'g-otra' ) ) ) );
+	$change( array( array( 'save_post', 95, $post_obj ) ) );
+	list( $gone ) = $ask();
+	$GLOBALS['digi_classes']['g-otra'] = 'Otra, registrada después';
+	list( $mid ) = $ask();
+	$searched = $wpdb->log['searches'];
+	$GLOBALS['digi_classes']['g-kit'] = 'Del kit';
+	list( $back ) = $ask();
+	check( isset( $after['g-kit'] ) && ! isset( $gone['g-kit'] ) && $searched > 0 && array( 95 ) === array_column( $mid['g-otra'] ?? array(), 'pageId' ) && array( 95 ) === array_column( $back['g-kit'] ?? array(), 'pageId' ) && digi_same( $back, digi_core() ) && 0 === $wpdb->log['windows'] && 0 === $wpdb->log['searches'], 'Una clase borrada que vuelve con el mismo ID conserva su uso en los documentos guardados mientras no existía: ' . json_encode( array_column( $back['g-kit'] ?? array(), 'pageId' ) ) );
+	// b) Un solo fallo pasajero al guardar: 503 (se reintenta) y la ruta no queda una hora en manos del núcleo.
+	$GLOBALS['digi_over'][96] = $doc( 'Nota 96', array( $el( 'n96', array( 'g-kit' ) ) ) );
+	$change( array( array( 'save_post', 96, $post_obj ) ) );
+	$wpdb->fail = $u::RESULT;
+	list( , $first ) = $ask();
+	$wpdb->fail = '';
+	list( $after, $response ) = $ask();
+	check( $first instanceof WP_Error && 503 === ( $first->data['status'] ?? 0 ) && $response instanceof WP_REST_Response && in_array( 96, array_column( $after['g-kit'] ?? array(), 'pageId' ), true ) && null === $wpdb->row( $u::FAILED ) && 0 === $wpdb->log['windows'], 'Un solo fallo pasajero al guardar el resultado: 503, la siguiente petición lo aplica y no queda marca de fallo' );
+	// c) Un cambio que no se pudo anotar durante un recuento por tramos que ya pasó por ese documento: el recuento se descarta.
+	$wpdb->forget( $all );
+	$GLOBALS['digi_cron']   = array();
+	$GLOBALS['digi_limits'] = $slow;
+	$ask();
+	$ask();
+	$top  = digi_max_id(); // El documento más nuevo: el recuento (del más nuevo al más antiguo) ya pasó por él.
+	$kept = $GLOBALS['digi_over'][ $top ] ?? null;
+	$GLOBALS['digi_over'][ $top ] = $doc( 'La más nueva', array( $el( 'ntop', array( 'g-kit' ) ) ) );
+	$wpdb->failmark               = true;
+	$change( array( array( 'save_post', $top, $post_obj ) ) );
+	$wpdb->failmark = false;
+	check( null === $wpdb->row( $u::STATE ) && null === $wpdb->row( $u::SCAN ) && null === $wpdb->row( $u::UNTIL ), 'Si un cambio no se pudo anotar durante un recuento por tramos, el recuento en curso se descarta' );
+	$GLOBALS['digi_limits'] = $fast;
+	list( $after ) = $ask();
+	check( in_array( $top, array_column( $after['g-kit'] ?? array(), 'pageId' ), true ) && digi_same( $after, digi_core() ), 'Y el recuento siguiente trae ese cambio' );
+	// …también si un tramo estaba leyendo en ese momento: no lo deja guardado otra vez.
+	$wpdb->forget( $all );
+	$GLOBALS['digi_cron']   = array();
+	$GLOBALS['digi_limits'] = $slow;
+	$ask();
+	$GLOBALS['digi_over'][ $top ] = $doc( 'La más nueva', array( $el( 'ntop', array( 'g-otra' ) ) ) );
+	$wpdb->on_window              = function() use ( $wpdb, $change, $post_obj, $top ) { $wpdb->failmark = true; $change( array( array( 'save_post', $top, $post_obj ) ) ); $wpdb->failmark = false; };
+	list( , $response ) = $ask();
+	check( $response instanceof WP_Error && null === $wpdb->row( $u::STATE ) && null === $wpdb->row( $u::SCAN ) && null === $wpdb->row( $u::RESULT ), 'Un tramo que estaba leyendo cuando el cambio no se pudo anotar no vuelve a dejar guardado ese recuento' );
+	$GLOBALS['digi_limits'] = $fast;
+	list( $after ) = $ask();
+	check( in_array( $top, array_column( $after['g-otra'] ?? array(), 'pageId' ), true ) && digi_same( $after, digi_core() ), 'Y el recuento siguiente trae ese cambio, también entonces' );
+	if ( null === $kept ) unset( $GLOBALS['digi_over'][ $top ] ); else $GLOBALS['digi_over'][ $top ] = $kept;
+	$wpdb->forget( $all );
+	$ask();
+	// d) Una clase creada mientras se busca otra no devuelve la búsqueda al principio: aunque lleguen clases sin parar,
+	// la tanda empezada termina.
+	$GLOBALS['digi_cron']      = array();
+	$GLOBALS['digi_limits']    = $slow + array( 'search' => 1000 );
+	$GLOBALS['digi_over'][97]  = $doc( 'Nota 97', array( $el( 'n97', array( 'g-n0', 'g-n5' ) ) ) );
+	$codes                     = '';
+	for ( $i = 0; $i < 12; $i++ ) {
+		if ( 0 === $i % 2 ) $GLOBALS['digi_classes'][ 'g-n' . intdiv( $i, 2 ) ] = 'Nueva ' . $i;
+		list( , $response ) = $ask();
+		$codes .= $response instanceof WP_REST_Response ? '2' : '5';
+		if ( 3 === $i ) $going = digi_stored()['new'] ?? array();
+	}
+	$counted = array_values( array_intersect( array( 'g-n0', 'g-n1', 'g-n2', 'g-n3', 'g-n4', 'g-n5' ), (array) digi_stored()['ids'] ) );
+	check( array( 'g-n0' ) === ( $going['ids'] ?? null ) && (int) ( $going['cursor'] ?? 0 ) > 0 && in_array( 'g-n0', $counted, true ), 'Con una clase nueva cada dos peticiones, la búsqueda empezada sigue por donde iba y termina: ' . $codes . ' ' . json_encode( $counted ) );
+	for ( $i = 0; $i < 12 && ! $response instanceof WP_REST_Response; $i++ ) list( $after, $response ) = $ask();
+	if ( ! $response instanceof WP_REST_Response ) $after = null; else list( $after ) = $ask();
+	check( null !== $after && array( 97 ) === array_column( $after['g-n0'] ?? array(), 'pageId' ) && array( 97 ) === array_column( $after['g-n5'] ?? array(), 'pageId' ) && digi_same( $after, digi_core() ), "Y cuando dejan de llegar, todas quedan contadas en pocas peticiones ({$i})" );
+	for ( $i = 0; $i < 6; $i++ ) unset( $GLOBALS['digi_classes'][ 'g-n' . $i ] );
+	unset( $GLOBALS['digi_classes']['g-kit'], $GLOBALS['digi_classes']['g-otra'] );
+	$GLOBALS['digi_limits'] = $fast;
+	$GLOBALS['digi_cron']   = array();
+	$core                   = digi_core();
+
 	// 6. Tope del resultado: lo que no cabe sale resumido por clase, con el total exacto.
 	$wpdb->forget( $all );
 	$GLOBALS['digi_classes']['g-libre'] = 'Libre';
@@ -1000,6 +1099,15 @@ namespace {
 	do_action( 'save_post', 75, $post_obj );
 	do_action( 'shutdown' );
 	check( array() === $wpdb->marks() && null === $wpdb->row( $u::UNTIL ) && null === $wpdb->row( $u::RESULT ), 'Con el resultado caducado se deja de anotar y las filas y marcas viejas se retiran' );
+	// …pero no lo que anote un recuento que empieza justo cuando se retira la caducidad: hasta dónde borrar se miró antes.
+	$wpdb->put( $u::UNTIL, (string) ( time() - 10 ) );
+	$wpdb->put( $u::MARK . '74', sprintf( '%016d', ( time() - 20 ) * 1000000 ) );
+	$wpdb->on_cas = function() use ( $wpdb, $u ) { $wpdb->put( $u::UNTIL, (string) ( time() + 3600 ) ); $wpdb->put( $u::MARK . '76', 'de-otro-proceso' ); };
+	$u::reset();
+	do_action( 'save_post', 75, $post_obj );
+	do_action( 'shutdown' );
+	check( array( 76 ) === $wpdb->marks() && null === $wpdb->on_cas, 'Al retirar un resultado caducado no se borra lo que otro proceso anota mientras tanto: ' . json_encode( $wpdb->marks() ) );
+	$wpdb->forget( array( $u::UNTIL, $u::MARK . '76' ) );
 	list( $after ) = $ask();
 	check( null !== $after && null !== $wpdb->row( $u::RESULT ), 'Un resultado caducado se vuelve a contar en la siguiente petición' );
 
