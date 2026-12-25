@@ -135,7 +135,7 @@ sizes: kind(/\.css/).map((r) => `${r.name.split('/').pop()} ${r.decodedBodySize}
         // Sin el constructor, el menú y el pie son del tema.
         if ('sin-elements' !== scenario) check(`R5c-${id}`, 0 === m.taps.length, `«${key}»: en el celular botones y enlaces de 44 px o más`, m.taps.slice(0, 8));
         check(`R6-${id}`, 0 === d.heavy.length && 0 === m.heavy.length, `«${key}»: ninguna imagen mucho más grande de lo que se ve`, [d.heavy, m.heavy]);
-        if ('sin-elements' !== scenario) {
+        {
           const cta = d.buttons.filter((b) => b.bg);
           check(`R7-${id}`, cta.some((b) => b.bg === accent), `«${key}»: algún botón lleva el acento de la marca (${accent})`, cta);
         }

@@ -878,8 +878,11 @@ final class Digitalisimo_AI_Site_Layout {
 	/* Sin Elementor: bloques del editor.                                   */
 	/* ------------------------------------------------------------------ */
 
-	/** HTML con bloques del editor (también el texto que Elementor guarda como contenido de respaldo). */
-	public static function html( array $spec ) {
+	/**
+	 * HTML con bloques del editor (también el texto que Elementor guarda como contenido de respaldo). Con la paleta, los
+	 * botones principales llevan el color de la marca: sin el constructor no hay kit que se los dé.
+	 */
+	public static function html( array $spec, array $palette = array() ) {
 		$out = '';
 		foreach ( $spec as $section ) {
 			$section = self::normalize( $section );
@@ -888,6 +891,9 @@ final class Digitalisimo_AI_Site_Layout {
 			}
 			$inner = '';
 			foreach ( self::flatten( $section ) as $item ) {
+				if ( 'button' === ( $item['type'] ?? '' ) && $palette ) {
+					$item['colors'] = array( $palette['button'], $palette['on_button'] );
+				}
 				$inner .= self::html_item( $item );
 			}
 			if ( '' !== $inner ) {
@@ -916,7 +922,23 @@ final class Digitalisimo_AI_Site_Layout {
 				}
 				return $out;
 			case 'button':
-				return empty( $item['url'] ) ? '' : '<!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="' . esc_url( $item['url'] ) . '">' . esc_html( $item['text'] ) . '</a></div><!-- /wp:button --></div><!-- /wp:buttons -->';
+				if ( empty( $item['url'] ) ) {
+					return '';
+				}
+				$attrs = '';
+				$box   = 'wp-block-button';
+				$link  = 'wp-block-button__link wp-element-button';
+				$css   = '';
+				if ( 'outline' === ( $item['variant'] ?? '' ) ) {
+					$attrs = ' {"className":"is-style-outline"}';
+					$box  .= ' is-style-outline';
+				} elseif ( ! empty( $item['colors'] ) ) {
+					list( $bg, $fg ) = array_map( 'strtolower', $item['colors'] );
+					$attrs = ' ' . wp_json_encode( array( 'style' => array( 'color' => array( 'background' => $bg, 'text' => $fg ) ) ) );
+					$link  = 'wp-block-button__link has-text-color has-background wp-element-button';
+					$css   = ' style="color:' . $fg . ';background-color:' . $bg . '"';
+				}
+				return '<!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button' . $attrs . ' --><div class="' . $box . '"><a class="' . $link . '" href="' . esc_url( $item['url'] ) . '"' . $css . '>' . esc_html( $item['text'] ) . '</a></div><!-- /wp:button --></div><!-- /wp:buttons -->';
 			case 'image':
 				$url = function_exists( 'wp_get_attachment_url' ) ? (string) wp_get_attachment_url( (int) ( $item['id'] ?? 0 ) ) : '';
 				return '' === $url ? '' : '<!-- wp:image {"id":' . (int) $item['id'] . '} --><figure class="wp-block-image"><img src="' . esc_url( $url ) . '" alt="' . esc_attr( (string) ( $item['alt'] ?? '' ) ) . '" class="wp-image-' . (int) $item['id'] . '"/></figure><!-- /wp:image -->';

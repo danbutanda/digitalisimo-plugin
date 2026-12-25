@@ -375,6 +375,9 @@ namespace {
 	$r = $free( $biz + array( 'colors' => array( 'accent' => '#FFF8E1' ) + $pick ) );
 	check( ! in_array( '#FFF8E1', array_column( $solid( $r ), 0 ), true ), 'M2: un crema que no se vería sobre blanco no se usa de botón' );
 
+	$html = Digitalisimo_AI_Site_Layout::html( array( array( 'items' => array( array( 'type' => 'button', 'text' => 'Quiero cotizar', 'url' => 'https://sitio.test/' ), array( 'type' => 'button', 'text' => 'Ver más', 'url' => 'https://sitio.test/', 'variant' => 'outline' ) ) ) ), $D::palette( $P::sanitize( $biz + array( 'colors' => $pick ) ) ) );
+	check( 1 === substr_count( $html, 'style="color:#14181f;background-color:#f97316"' ) && false !== strpos( $html, '{"style":{"color":{"background":"#f97316","text":"#14181f"}}}' ) && 1 === substr_count( $html, 'class="wp-block-button is-style-outline"' ), 'M2: sin el constructor, los botones de bloques también llevan ese color' );
+
 	/* ---------------- M3: lo que ya existía no cambia ---------------- */
 	$own = array( 'primary' => '#1E3A8A', 'secondary' => '#111827', 'accent' => '#F97316', 'text' => '#1F2933' );
 	$wipe();

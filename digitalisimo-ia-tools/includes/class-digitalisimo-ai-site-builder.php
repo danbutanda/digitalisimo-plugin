@@ -656,7 +656,7 @@ final class Digitalisimo_AI_Site_Builder {
 		$data    = array(
 			'post_type'    => 'page',
 			'post_title'   => $title,
-			'post_content' => wp_kses_post( Digitalisimo_AI_Site_Layout::html( $spec ) ),
+			'post_content' => wp_kses_post( Digitalisimo_AI_Site_Layout::html( $spec, self::elementor() ? array() : self::style( $r, $profile )['palette'] ) ),
 			'post_excerpt' => $excerpt,
 		);
 		if ( $post ) {
