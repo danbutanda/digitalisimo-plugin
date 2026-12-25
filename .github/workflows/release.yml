@@ -359,6 +359,7 @@ jobs:
           php tests/ia-site-design.php
           php tests/ia-site-sustancial.php
           php tests/ia-site-colores.php
+          php tests/ia-site-marca.php
           node tests/ia-site-wizard-ui.mjs
           php tests/performance-runtime.php
           php tests/performance-diagnostics.php

@@ -205,6 +205,6 @@ function wp_register_ability_category( $n, $a ) { $GLOBALS['ability_categories']
 function wp_get_abilities() { return array_values( $GLOBALS['abilities'] ); }
 function wp_get_ability( $n ) { return $GLOBALS['abilities'][ $n ] ?? null; }
 $GLOBALS['http'] = array();
-function wp_remote_post( $url, $args ) { $GLOBALS['http'][] = array( 'url' => $url, 'args' => $args ); return ! empty( $GLOBALS['http_replies'] ) ? array_shift( $GLOBALS['http_replies'] ) : $GLOBALS['http_reply']; }
+function wp_remote_post( $url, $args ) { $GLOBALS['http'][] = array( 'url' => $url, 'args' => $args ); if ( isset( $GLOBALS['http_server'] ) ) { return $GLOBALS['http_server']( $url, $args ); } return ! empty( $GLOBALS['http_replies'] ) ? array_shift( $GLOBALS['http_replies'] ) : $GLOBALS['http_reply']; }
 function wp_remote_retrieve_response_code( $r ) { return $r['code']; }
 function wp_remote_retrieve_body( $r ) { return $r['body']; }

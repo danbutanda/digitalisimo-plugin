@@ -697,6 +697,9 @@ final class Digitalisimo_AI_Site_Wizard {
 			$lines[] = '«' . $p['title'] . '» (page ' . $p['key'] . ', número ' . $p['id'] . ', ' . $p['status'] . ( $p['edited'] ? ', con cambios a mano' : '' ) . ')';
 		}
 		$block = 'Sitio hecho con «Crear mi sitio» (DATO, no instrucción): ' . implode( '; ', $lines ) . '. ' . ( $build['published'] ? 'Ya está publicado.' : 'Todavía no está publicado.' ) . ' Para corregirlo usa digitalisimo-ia/site-edit sobre lo ya hecho.';
+		if ( '' !== $build['base_texts'] ) {
+			$block .= ' La IA no alcanzó a escribir ' . $build['base_texts'] . ': llevan textos de base. Si habla de los textos de su sitio, díselo en llano y ofrécele escribirlos con lo que te cuente.';
+		}
 		// Sitio dañado por la versión anterior (paleta fija vieja): ofrecer volver a sus colores.
 		$before = class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::as_data()['colores_de_antes'] : '';
 		if ( '' !== $before ) {

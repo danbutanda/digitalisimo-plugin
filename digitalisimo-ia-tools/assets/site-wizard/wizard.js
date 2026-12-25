@@ -322,7 +322,7 @@
 			h( 'ul', { className: 'dsw-plan' }, ( s.plan || [] ).map( ( k ) => h( 'li', { key: k }, s.pages[ k ] ) ) ),
 			est.available ? h( 'div', { className: 'dsw-option' },
 				h( 'strong', null, 'Con textos escritos por la IA para tu negocio' ),
-				h( 'span', null, false === est.known ? 'Es una sola consulta a la IA de DIGITALÍSIMO, pero ahora no puedo calcular cuánto cuesta.' : 'Cuesta ' + est.text + ' (una sola consulta a la IA de DIGITALÍSIMO).' ),
+				h( 'span', null, false === est.known ? 'Es una consulta a la IA de DIGITALÍSIMO (o dos, si la respuesta llega cortada), pero ahora no puedo calcular cuánto cuesta.' : 'Cuesta ' + est.text + ' (una consulta a la IA de DIGITALÍSIMO). Si la respuesta llega cortada se hace otra, sólo por lo que falte' + ( est.max_text && est.max_text !== est.text ? '; en total, como mucho ' + est.max_text : '' ) + '.' ),
 				h( 'button', { type: 'button', className: 'dsw-button dsw-primary', disabled: busy, onClick: () => onBuild( true ) }, 'Crear mi sitio con IA' ) ) : null,
 			h( 'div', { className: 'dsw-option' },
 				h( 'strong', null, est.available ? 'Sin IA' : 'Con textos hechos con tus datos' ),

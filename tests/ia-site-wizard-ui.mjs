@@ -148,7 +148,7 @@ ok(/Subir o elegir fotos/.test(text(tree)), 'U3: las fotos');
 await click('Siguiente');
 ok(/Citas y servicios/.test(text(tree)) && /Marcamos las que más sirven para tu giro/.test(text(tree)), 'U3: el tipo de sitio y las páginas sugeridas');
 await click('Siguiente');
-ok(/Cuesta menos de un centavo de dólar \(una sola consulta a la IA de DIGITALÍSIMO\)\./.test(text(tree)), 'U3: el costo se dice antes de crear');
+ok(/Cuesta menos de un centavo de dólar \(una consulta a la IA de DIGITALÍSIMO\)\. Si la respuesta llega cortada se hace otra, sólo por lo que falte\./.test(text(tree)), 'U3: el costo se dice antes de crear');
 ok(!!find('button', 'Crear mi sitio con IA') && !!find('button', 'Crear mi sitio sin IA') && /Gratis/.test(text(tree)), 'U3: con IA o gratis, a elegir');
 ok(!calls.some((c) => 'build' === c.path), 'U3: nada se construye sin el clic');
 await click('Crear mi sitio con IA');

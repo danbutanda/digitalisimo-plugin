@@ -67,27 +67,35 @@ final class Digitalisimo_AI_Site_Builder {
 
 	/**
 	 * Lo que costaría escribir los textos con la IA (una llamada al modelo fijo): tokens estimados × precio del modelo
-	 * en «Uso de IA». `available` dice si hay IA y cupo; sin IA el sitio se construye igual con los textos de base.
+	 * en «Uso de IA». `max_usd` es lo más que puede costar (si la respuesta llega cortada, una segunda llamada pide lo que
+	 * falta). `available` dice si hay IA y cupo; sin IA el sitio se construye igual con los textos de base.
 	 */
 	public static function estimate( array $profile ) {
 		$tokens    = Digitalisimo_AI_Site_Texts::estimate_tokens( $profile );
 		$fixed     = class_exists( 'Digitalisimo_AI_Assistant_Model' ) ? Digitalisimo_AI_Assistant_Model::fixed() : array( 'model' => '' );
 		$available = class_exists( 'Digitalisimo_AI_Assistant_Model' ) && (bool) Digitalisimo_AI_Assistant_Model::targets();
 		$usd       = 0.0;
+		$top       = 0.0;
 		$known     = false;
 		if ( class_exists( 'Digitalisimo_AI_Usage_Prices' ) ) {
 			$price = Digitalisimo_AI_Usage_Prices::find( (string) $fixed['model'] );
 			if ( is_array( $price ) ) {
 				$usd   = (float) Digitalisimo_AI_Usage_Prices::cost( $price, array( 'input' => $tokens['input'], 'output' => $tokens['output'], 'cache_read' => 0, 'cache_write' => 0 ) );
 				$known = $usd > 0;
+				// Lo más que puede costar: la consulta y la que pide lo que faltó, las dos hasta su tope de salida.
+				$top   = (float) Digitalisimo_AI_Usage_Prices::cost( $price, array( 'input' => 2 * $tokens['input'], 'output' => $tokens['max_output'], 'cache_read' => 0, 'cache_write' => 0 ) );
 			}
 		}
 		// Margen: se muestra hacia arriba (50 % más que lo estimado) para no quedarse corto.
 		$usd  = round( $usd * 1.5, 4 );
+		$top  = round( max( $usd, $top ), 4 );
 		$rate = class_exists( 'Digitalisimo_AI_Usage' ) ? (float) Digitalisimo_AI_Usage::mxn_rate() : 0.0;
 		return array(
 			'available' => $available,
 			'calls'     => 1,
+			'max_calls' => 2,
+			'max_usd'   => $top,
+			'max_text'  => $known ? self::cost_text( $top, $rate ) : '',
 			'input'     => $tokens['input'],
 			'output'    => $tokens['output'],
 			'usd'       => $usd,
@@ -403,7 +411,7 @@ final class Digitalisimo_AI_Site_Builder {
 			$key = substr( $step, 5 );
 			return 'Creando la página «' . Digitalisimo_AI_Site_Profile::page_label( $key, Digitalisimo_AI_Site_Profile::get() ) . '»';
 		}
-		$labels = array( 'regrid' => 'Repartiendo tus fotos en lo nuevo', 'blog' => 'Escribiendo los artículos de tu blog', 'more' => 'Escribiendo los textos de lo nuevo', 'texts' => 'Escribiendo los textos de tu sitio', 'design' => 'Eligiendo el diseño y repartiendo tus fotos', 'kit' => 'Preparando tus colores y tu letra', 'header' => 'Armando el encabezado con tu logo y tu menú', 'footer' => 'Armando el pie con tus datos de contacto', 'menu' => 'Ordenando el menú' );
+		$labels = array( 'regrid' => 'Repartiendo tus fotos en lo nuevo', 'blog' => 'Escribiendo los artículos de tu blog', 'more' => 'Escribiendo los textos de lo nuevo', 'texts' => 'Escribiendo los textos de tu sitio', 'texts_rest' => 'Completando los textos que faltaron', 'design' => 'Eligiendo el diseño y repartiendo tus fotos', 'kit' => 'Preparando tus colores y tu letra', 'header' => 'Armando el encabezado con tu logo y tu menú', 'footer' => 'Armando el pie con tus datos de contacto', 'menu' => 'Ordenando el menú' );
 		return $labels[ $step ] ?? $step;
 	}
 
@@ -425,11 +433,25 @@ final class Digitalisimo_AI_Site_Builder {
 				$t                = Digitalisimo_AI_Site_Texts::generate( $profile, ! empty( $r['ai'] ) );
 				$r['texts']       = $t['texts'];
 				$r['source']      = $t['source'];
-				if ( '' !== $t['note'] ) {
-					$r['notes'][] = $t['note'];
-				}
 				$r['usage']   = $t['usage'];
 				$r['choices'] = (array) ( $t['choices'] ?? array() );
+				$r            = self::texts_left( $r, $t, $profile );
+			} elseif ( 'texts_rest' === $step ) {
+				// La respuesta llegó cortada: se piden una sola vez las partes que faltaron; lo ya escrito se queda.
+				$left = (array) ( $r['texts_left'] ?? array() );
+				$t    = Digitalisimo_AI_Site_Texts::generate( $profile, true, $left );
+				$got  = array_diff( $left, $t['missing'] );
+				foreach ( $got as $part ) {
+					$new = $t['texts'][ $part ] ?? array();
+					if ( 'seo' === $part && isset( $r['texts_new'] ) ) { // Al ampliar, sólo el de las páginas nuevas.
+						$new = array_merge( (array) ( $r['texts']['seo'] ?? array() ), array_intersect_key( $new, array_flip( (array) $r['texts_new'] ) ) );
+					}
+					$r['texts'][ $part ] = $new;
+				}
+				$r['source'] = $got ? 'ia' : ( $r['source'] ?? 'plantilla' );
+				$r['usage']  = self::add_usage( (array) ( $r['usage'] ?? array() ), $t['usage'] );
+				unset( $r['texts_left'], $r['texts_new'] );
+				$r = self::texts_left( $r, array( 'cut' => false ) + $t, $profile );
 			} elseif ( 'design' === $step ) {
 				$style       = self::style( $r, $profile );
 				// Las fotos que la persona eligió a mano quedan fijas: el reparto no las repite en otro lugar.
@@ -458,7 +480,11 @@ final class Digitalisimo_AI_Site_Builder {
 				$r['alloc'] = Digitalisimo_AI_Site_Design::allocate( $plan, $profile, self::style( $r, $profile ), $fixed );
 			} elseif ( 'more' === $step ) {
 				// «Ampliar sitio web»: sólo los textos de lo nuevo; lo que ya había se queda como está.
-				$t = Digitalisimo_AI_Site_Texts::generate( $profile, ! empty( $r['ai'] ) );
+				$had  = array_keys( (array) ( $r['texts'] ?? array() ) );
+				$only = array_diff( Digitalisimo_AI_Site_Texts::parts( $profile ), array_diff( $had, array( 'seo' ) ) );
+				// Sin páginas nuevas que escribir no hay nada que pedir (ni que pagar).
+				$t    = Digitalisimo_AI_Site_Texts::generate( $profile, ! empty( $r['ai'] ) && array( 'seo' ) !== array_values( $only ), $only );
+				$r['texts_new'] = array_values( array_diff( array_keys( (array) $t['texts']['seo'] ), array_keys( (array) ( $r['texts']['seo'] ?? array() ) ) ) );
 				foreach ( $t['texts'] as $key => $value ) {
 					if ( 'seo' === $key ) {
 						foreach ( (array) $value as $page => $seo ) {
@@ -468,9 +494,8 @@ final class Digitalisimo_AI_Site_Builder {
 					}
 					$r['texts'][ $key ] = is_array( $value ) && is_array( $r['texts'][ $key ] ?? null ) ? $r['texts'][ $key ] + $value : ( $r['texts'][ $key ] ?? $value );
 				}
-				if ( '' !== $t['note'] ) {
-					$r['notes'][] = $t['note'];
-				}
+				$r['usage'] = self::add_usage( (array) ( $r['usage'] ?? array() ), $t['usage'] );
+				$r          = self::texts_left( $r, $t, $profile );
 			} elseif ( 'blog' === $step ) {
 				$r = self::save_posts( $r, $profile );
 			} elseif ( 'kit' === $step ) {
@@ -506,6 +531,33 @@ final class Digitalisimo_AI_Site_Builder {
 				Digitalisimo_AI_Assistant_Guard::unlock( $lock );
 			}
 		}
+	}
+
+	/**
+	 * Lo que la IA no entregó: si la respuesta llegó cortada, el paso que sigue pide sólo esas partes; si no (o ya se
+	 * pidieron), quedan con los textos de base y se anota para decirlo (la pantalla y el Asistente).
+	 */
+	private static function texts_left( array $r, array $t, array $profile ) {
+		$missing = (array) ( $t['missing'] ?? array() );
+		if ( ! empty( $t['cut'] ) && $missing ) {
+			$r['texts_left'] = $missing;
+			array_splice( $r['steps'], (int) $r['cursor'] + 1, 0, array( 'texts_rest' ) );
+			return $r;
+		}
+		unset( $r['texts_new'] );
+		$r['base_texts'] = $missing;
+		if ( '' !== (string) $t['note'] ) {
+			$r['notes'][] = $t['note'];
+		}
+		return $r;
+	}
+
+	/** Los tokens de dos llamadas, sumados. */
+	private static function add_usage( array $a, array $b ) {
+		foreach ( $b as $key => $n ) {
+			$a[ $key ] = is_numeric( $n ) ? (int) ( $a[ $key ] ?? 0 ) + (int) $n : $n;
+		}
+		return $a;
 	}
 
 	/** Construye todo de una vez (pruebas y WP-CLI): los mismos pasos seguidos. */
@@ -1287,6 +1339,8 @@ final class Digitalisimo_AI_Site_Builder {
 			'header'    => (int) ( $r['header'] ?? 0 ),
 			'footer'    => (int) ( $r['footer'] ?? 0 ),
 			'ai'        => 'ia' === ( $r['source'] ?? '' ),
+			// Lo que se pidió a la IA y quedó con los textos de base (en palabras; '' si nada).
+			'base_texts' => empty( $r['base_texts'] ) ? '' : Digitalisimo_AI_Site_Texts::part_names( (array) $r['base_texts'], Digitalisimo_AI_Site_Profile::get() ),
 			'notes'     => array_values( array_unique( (array) ( $r['notes'] ?? array() ) ) ),
 			'skipped'   => (array) ( $r['skipped'] ?? array() ),
 			'published' => (int) ( $r['published'] ?? 0 ),
