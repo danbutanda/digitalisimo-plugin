@@ -24,6 +24,8 @@
  *   M12 cadenas: borrar una de adentro, luego la de arriba, y deshacer las dos en orden inverso deja todo igual;
  *   M13 si borrar falla a la mitad de una fusión, las entradas quedan como estaban;
  *   M14 «deshaz lo último» sin decir cuál deshace la última fusión.
+ *   M21 un nombre escrito sin espacio, con guion o pegado encuentra su categoría; uno casi igual devuelve los
+ *       parecidos en vez de fallar (falla con fe8fe31b).
  * Falla con el código de main 7e858ea4 (IA Tools 1.0.92). Uso: php tests/ia-assistant-terminos.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
@@ -521,5 +523,37 @@ check( ! $asked['card'] && 'ok' === ( $asked['tool']['status'] ?? '' ) && true =
 $direct = wp_get_ability( 'digitalisimo-ia/post-terms' )->execute( array( 'action' => 'update', 'post_id' => $p20, 'terms' => array( array( 'taxonomy' => 'categoría', 'mode' => 'add', 'names' => array( 'Gastronomía' ) ) ) ) );
 check( is_array( $direct ) && true === ( $direct['sin_cambios'] ?? null ), 'M20: por el MCP, también una respuesta «sin cambios» (no un error)' );
 check( is_wp_error( Digitalisimo_AI_Post_Terms::permission( array( 'action' => 'update', 'post_id' => $p20 ) ) ), 'M20: sin decir qué cambiar sigue siendo un error' );
+
+/* ---------------- M21: el nombre escrito sin espacio, con guion o casi igual (2026-12-22) ---------------- */
+// Conversación real: una categoría de dos palabras escrita pegada falló tres veces («No encontré ninguna…») y el
+// Asistente sacó el dato de otra fuente sin decirlo. Vale para cualquier clasificación de cualquier sitio.
+$PT    = 'Digitalisimo_AI_Post_Terms';
+$exec  = function ( array $in ) { return wp_get_ability( 'digitalisimo-ia/post-terms' )->execute( $in ); };
+$GLOBALS['user'] = 1;
+$fa    = make_term( 'Fútbol Americano', 'category' );
+$lv    = make_term( 'Liga de Verano', 'category' );
+$p21   = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Crónica del domingo', 'post_author' => 1, 'post_date' => '2026-12-20 10:00:00' ) );
+wp_set_object_terms( $p21, array( $fa ), 'category' );
+check( method_exists( $PT, 'squash' ) && $PT::squash( 'Fútbol Americano' ) === $PT::squash( 'futbol-americano' ) && $PT::squash( 'futbolamericano' ) === $PT::squash( ' FUTBOL  americano ' ), 'M21: sin espacios, guiones, acentos ni mayúsculas, es el mismo nombre' );
+foreach ( array( 'futbolamericano', 'Futbol-Americano', 'FUTBOL_AMERICANO', 'fútbol  americano' ) as $typed ) {
+	$r = $exec( array( 'action' => 'search', 'term' => $typed ) );
+	check( is_array( $r ) && $fa === (int) ( $r['terminos'][0]['term_id'] ?? 0 ), 'M21: buscar «' . $typed . '» encuentra la categoría: ' . json_encode( $r['terminos'] ?? $r, JSON_UNESCAPED_UNICODE ) );
+	check( $fa === (int) ( $r['entradas_del_termino']['term_id'] ?? 0 ) && $p21 === (int) ( $r['entradas_del_termino']['entradas'][0]['post_id'] ?? 0 ) && ! isset( $r['nota_entradas'] ), 'M21: y trae sus entradas, sin fallar: ' . json_encode( $r['nota_entradas'] ?? ( $r['entradas_del_termino'] ?? null ), JSON_UNESCAPED_UNICODE ) );
+}
+// Sólo parecido (una letra de menos): no se elige sola; salen los nombres parecidos y la nota para no usar otra fuente.
+$r = $exec( array( 'action' => 'search', 'term' => 'Futbol Amerciano' ) );
+check( is_array( $r ) && $fa === (int) ( $r['terminos'][0]['term_id'] ?? 0 ) && 'se parece' === ( $r['terminos'][0]['parecido'] ?? '' ), 'M21: un nombre casi igual devuelve los parecidos, marcados: ' . json_encode( $r['terminos'] ?? $r, JSON_UNESCAPED_UNICODE ) );
+check( false !== strpos( (string) ( $r['nota_terminos'] ?? '' ), 'se parecen' ) && false !== strpos( (string) ( $r['nota_terminos'] ?? '' ), 'sin avisar' ), 'M21: con la nota de usar ese nombre o decirlo: ' . ( $r['nota_terminos'] ?? '' ) );
+check( false !== strpos( (string) ( $r['nota_entradas'] ?? '' ), '«Fútbol Americano»' ), 'M21: y el aviso de sus entradas nombra la parecida: ' . ( $r['nota_entradas'] ?? '' ) );
+$r = $exec( array( 'action' => 'search', 'term' => 'Ajedrez' ) );
+check( is_array( $r ) && array() === ( $r['terminos'] ?? null ) && ! isset( $r['nota_terminos'] ), 'M21: lo que no se parece a nada sigue sin resultados: ' . json_encode( $r['terminos'] ?? $r, JSON_UNESCAPED_UNICODE ) );
+// Al ponerle la categoría a una entrada con el nombre pegado, usa la que ya existe en vez de crear otra casi igual.
+$p22  = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Previa del sábado', 'post_author' => 1, 'post_date' => '2026-12-21 10:00:00' ) );
+$plan = $PT::plan( array( 'action' => 'update', 'post_id' => $p22, 'terms' => array( array( 'taxonomy' => 'categoría', 'mode' => 'add', 'names' => array( 'futbolamericano' ) ) ) ) );
+$tp   = is_array( $plan ) ? ( array_values( $plan['taxes'] ?? array() )[0] ?? array() ) : array();
+check( is_array( $plan ) && in_array( $fa, (array) ( $tp['after'] ?? array() ), true ) && array() === ( $tp['create'] ?? null ), 'M21: asignar «futbolamericano» usa «Fútbol Americano» y no crea otra: ' . ( is_wp_error( $plan ) ? $plan->get_error_message() : json_encode( array( 'after' => $tp['after'] ?? null, 'create' => $tp['create'] ?? null ) ) ) );
+// Renombrar sigue estricto: «Liga de Verano» puede pasar a «Liga-de-verano» (es ella misma) y un nombre libre no choca.
+$rn = $PT::term_plan( array( 'action' => 'edit_term', 'term' => 'Liga de Verano', 'new_name' => 'Liga Verano' ) );
+check( is_array( $rn ) && ! isset( $rn['nothing'] ), 'M21: un nombre nuevo parecido a otro no se bloquea al renombrar: ' . ( is_wp_error( $rn ) ? $rn->get_error_message() : 'ok' ) );
 
 echo "OK ia-assistant-terminos: {$checks} comprobaciones\n";

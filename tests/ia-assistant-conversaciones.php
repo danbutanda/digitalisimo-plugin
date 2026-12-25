@@ -27,8 +27,10 @@
  *       productos y entradas legibles, «clave:» con versión, residuales baratos y documentación honesta.
  *   R16 ajuste final: títulos sólo de tipos conocidos, modelo sin ordinales ni unidades, más etiquetas, menús y nombre
  *       del sitio de las herramientas propias.
+ *   R17 revisión de conversaciones reales (2026-12-22): `detail` se enmascara como `result`, los slugs de las
+ *       direcciones quedan con sus iniciales y un resultado a medias se cuenta como parcial, no como «ok».
  * R1–R8 fallan con el código de main 25c87c7d (IA Tools 1.0.100); R9, con d3337fdc; R10–R14 y los R7 de list/stats,
- * con 1f62b839; R15, con 440d94e1; R16, con b1bbb7ca. Uso: php tests/ia-assistant-conversaciones.php
+ * con 1f62b839; R15, con 440d94e1; R16, con b1bbb7ca; R17, con fe8fe31b. Uso: php tests/ia-assistant-conversaciones.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
 $root = dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/';
@@ -736,5 +738,59 @@ $other     = $res ? (string) $res->invoke( null, Digitalisimo_AI_Assistant_Tools
 check( false !== strpos( $own_menu, 'Menú Principal Superior' ) && false !== strpos( $own_menu, '"texto":"Nuestros Servicios Profesionales"' ), 'R16: el menú de digitalisimo-ia/menus se lee: ' . $own_menu );
 check( false !== strpos( $own_prof, '"nombre":"Ferretería Hernández Ruiz"' ) && false === strpos( $own_prof, 'Tlacotalpan' ) && false === strpos( $own_prof, '2299998877' ), 'R16: el nombre del sitio de site-profile se lee; su ciudad y teléfono no: ' . $own_prof );
 check( false === strpos( $other, 'Hernández' ) && false === strpos( $other, 'Quintanilla' ), 'R16: los mismos datos en otra herramienta siguen con la regla de nombres: ' . $other );
+
+/* ---------------- R17: revisión de conversaciones reales (2026-12-22) ---------------- */
+// a) `detail` (el resultado como lo ve la persona al abrir un paso: su JSON con sangrías, recortado) se enmascara por
+//    el nombre de cada dato, igual que `result`: como texto libre dejaba leer el usuario de quien chateó.
+$people = array( 'usuarios' => array( array( 'id' => 7, 'user_login' => 'zquintanilla', 'display_name' => 'Zacarías Quintanilla', 'slug' => 'zacarias-quintanilla', 'rol' => 'editor' ) ), 'autor' => 'zquintanilla', 'entradas' => array( array( 'post_id' => 31, 'titulo' => 'Torneo de primavera', 'enlace' => '/2026/12/zacarias-quintanilla-gana-el-torneo/', 'slug' => 'zacarias-quintanilla-gana-el-torneo' ) ) );
+$bulk17 = array( 'status' => 'partial_error', 'results' => array( array( 'index' => 0, 'action' => 'update', 'status' => 'ok', 'element_id' => 'aaa1111' ), array( 'index' => 1, 'action' => 'update', 'status' => 'error', 'code' => 'elementor_not_found', 'message' => 'Element not found.' ) ), 'post_id' => 31 );
+$c17 = $H::create( 2, 'Revisa las notas' );
+$c17['messages'] = array(
+	$msg( 'user', array( 'text' => 'Revisa https://sitio.test/2026/12/zacarias-quintanilla-gana-el-torneo/ y la página /autor/zquintanilla/ por favor' ), $day( '2026-12-20' ) ),
+	$msg( 'assistant', array( 'text' => '', 'calls' => array( array( 'id' => 'd1', 'ability' => 'digitalisimo-ia/post-terms', 'input' => array( 'action' => 'search' ), 'sig' => '' ) ), 'provider' => 'anthropic', 'model' => 'claude-haiku-5-5' ), $day( '2026-12-20' ) + 1 ),
+	$msg( 'tool', array( 'call' => 'd1', 'ability' => 'digitalisimo-ia/post-terms', 'label' => 'Entradas', 'kind' => 'read', 'status' => 'ok', 'summary' => 'search', 'detail' => Digitalisimo_AI_Assistant_Tools::preview( $people, 1500 ), 'content' => Digitalisimo_AI_Assistant_Tools::as_data( 'digitalisimo-ia/post-terms', array( 'status' => 'ok', 'data' => $people ) ) ), $day( '2026-12-20' ) + 2 ),
+	$msg( 'assistant', array( 'text' => 'La nota está en [Ver la nota](https://sitio.test/2026/12/zacarias-quintanilla-gana-el-torneo/?utm=1#fotos) y su autor en https://sitio.test/author/zquintanilla/. Edítala en https://sitio.test/wp-admin/post.php?post=31&action=edit o búscala: https://sitio.test/?s=zacarias+quintanilla. La foto: https://sitio.test/wp-content/uploads/2026/12/zacarias-quintanilla-copa.webp', 'calls' => array( array( 'id' => 'd2', 'ability' => 'elementor/manage-elements', 'input' => array( 'post_id' => 31 ), 'sig' => '' ), array( 'id' => 'd3', 'ability' => 'elementor/manage-elements', 'input' => array( 'post_id' => 31 ), 'sig' => '' ) ), 'provider' => 'anthropic', 'model' => 'claude-haiku-5-5' ), $day( '2026-12-20' ) + 3 ),
+	// Una a medias de antes (guardada como «ok») y una con el estado nuevo.
+	$msg( 'tool', array( 'call' => 'd2', 'ability' => 'elementor/manage-elements', 'label' => 'Elementos', 'kind' => 'draft', 'status' => 'ok', 'summary' => '', 'detail' => '', 'content' => Digitalisimo_AI_Assistant_Tools::as_data( 'elementor/manage-elements', array( 'status' => 'ok', 'data' => $bulk17 ) ) ), $day( '2026-12-20' ) + 4 ),
+	$msg( 'tool', array( 'call' => 'd3', 'ability' => 'elementor/manage-elements', 'label' => 'Elementos', 'kind' => 'draft', 'status' => 'partial', 'summary' => '', 'detail' => 'A medias: de 2 operaciones se hizo 1 y 1 no.', 'content' => Digitalisimo_AI_Assistant_Tools::as_data( 'elementor/manage-elements', array( 'status' => 'partial', 'data' => $bulk17 ) ) ), $day( '2026-12-20' ) + 5 ),
+);
+$H::save( $c17 );
+$GLOBALS['posts'][ $c17['id'] ]->post_date_gmt     = gmdate( 'Y-m-d H:i:s', $day( '2026-12-20' ) );
+$GLOBALS['posts'][ $c17['id'] ]->post_modified_gmt = gmdate( 'Y-m-d H:i:s', $day( '2026-12-20' ) + 5 );
+$GLOBALS['user'] = 1;
+$r17   = $run( array( 'action' => 'read', 'id' => $c17['id'] ) );
+$m17   = (array) ( $r17['messages'] ?? array() );
+$tool  = $m17[2] ?? array();
+check( '' !== (string) ( $tool['detail'] ?? '' ), 'R17: el detalle sigue saliendo: ' . $json( $tool ) );
+foreach ( array( 'zquintanilla', 'Zacarías', 'Quintanilla', 'zacarias-quintanilla' ) as $secret ) {
+	check( false === strpos( (string) ( $tool['detail'] ?? '' ), $secret ), 'R17: `detail` no deja leer «' . $secret . '» (se enmascara como `result`): ' . ( $tool['detail'] ?? '' ) );
+	check( false === strpos( (string) ( $tool['result'] ?? '' ), $secret ), 'R17: ni `result`: ' . ( $tool['result'] ?? '' ) );
+}
+check( false !== strpos( (string) ( $tool['detail'] ?? '' ), 'Torneo de primavera' ) && false !== strpos( (string) ( $tool['detail'] ?? '' ), 'editor' ), 'R17: el título de la entrada y el rol se siguen leyendo: ' . ( $tool['detail'] ?? '' ) );
+// b) Los slugs de las direcciones llevan nombres completos: quedan el dominio y las iniciales de cada tramo.
+$said17 = (string) ( $m17[3]['text'] ?? '' );
+$asked  = (string) ( $m17[0]['text'] ?? '' );
+check( false === stripos( $said17 . $asked, 'quintanilla' ) && false === stripos( $said17 . $asked, 'zacarias' ), 'R17: ninguna dirección deja leer el nombre: ' . $said17 . ' | ' . $asked );
+check( false !== strpos( $said17, 'https://sitio.test/2026/12/z-q-g-e-t/?utm=1#fotos' ), 'R17: el slug de la nota queda con sus iniciales (dominio, fecha, parámetros y ancla igual): ' . $said17 );
+check( false !== strpos( $said17, 'https://sitio.test/author/••••/' ) && false !== strpos( $asked, '/autor/••••/' ), 'R17: el tramo del autor se tapa entero, también sin dominio: ' . $said17 . ' | ' . $asked );
+check( false !== strpos( $said17, 'https://sitio.test/wp-admin/post.php?post=31&action=edit' ), 'R17: una dirección del escritorio no cambia' );
+check( false !== strpos( $said17, 'https://sitio.test/?s=••••' ) && false !== strpos( $said17, 'uploads/2026/12/z-q-c.webp' ), 'R17: la búsqueda y el nombre de un archivo, también: ' . $said17 );
+if ( class_exists( $R ) && method_exists( $R, 'mask_path' ) ) {
+	foreach ( array( '/contacto/' => '/contacto/', '/tienda/pagina-2/' => '/tienda/pagina-2/', '/wp-json/digitalisimo-ai/v1/assistant/tools' => '/wp-json/digitalisimo-ai/v1/assistant/tools', '/politica-de-privacidad/' => '/p-d-p/', '/2026/12/22/' => '/2026/12/22/', '/equipo/zacarias.quintanilla/' => '/equipo/z-q/', '/wp-content/plugins/pagos-en-linea/includes/class-pago.php' => '/wp-content/plugins/pagos-en-linea/includes/class-pago.php', '/buscar/?nombre=zacarias-quintanilla&pagina=2' => '/buscar/?nombre=••••&pagina=2' ) as $in => $want ) {
+		check( $want === $R::mask_path( $in ), 'R17: «' . $in . '» → «' . $R::mask_path( $in ) . '»' );
+	}
+	check( '/digitalisimo-ia-post-terms action=search' === $R::mask_text( '/digitalisimo-ia-post-terms action=search' ) && 'El 06/12/2026 a las 10:30' === $R::mask_text( 'El 06/12/2026 a las 10:30' ), 'R17: un atajo y una fecha no son direcciones' );
+	// Un texto largo sin espacios y lleno de diagonales no hace lenta la revisión (el patrón no retrocede sin tope).
+	$t0   = microtime( true );
+	$long = $R::mask_text( str_repeat( '(/+/a', 4000 ) );
+	check( microtime( true ) - $t0 < 2 && '' !== $long, 'R17: 20 KB de diagonales sin espacios, en ' . (int) ( 1000 * ( microtime( true ) - $t0 ) ) . ' ms' );
+} else {
+	check( false, 'R17: falta mask_path()' );
+}
+// c) Un resultado a medias se cuenta como parcial, no como «ok»: el estado nuevo y los guardados antes de él.
+check( 'partial' === ( $m17[4]['status'] ?? '' ) && 'partial' === ( $m17[5]['status'] ?? '' ), 'R17: read dice `partial` en los dos (el de antes estaba guardado como ok): ' . $json( array( $m17[4]['status'] ?? null, $m17[5]['status'] ?? null ) ) );
+check( 2 === (int) ( $r17['conversation']['tool_partial'] ?? 0 ) && 0 === (int) ( $r17['conversation']['tool_failures'] ?? -1 ) && in_array( 'errors', (array) ( $r17['conversation']['flags'] ?? array() ), true ), 'R17: la conversación cuenta 2 a medias y lleva la bandera de errores: ' . $json( $r17['conversation'] ?? null ) );
+$s17 = $run( array( 'action' => 'stats', 'from' => '2026-12-19' ) );
+check( 2 === (int) ( $s17['tool_partial'] ?? 0 ) && false !== strpos( (string) ( $s17['resumen'] ?? '' ), '2 quedaron a medias' ), 'R17: stats las cuenta y las dice: ' . ( $s17['resumen'] ?? $json( $s17 ) ) );
 
 echo "ia-assistant-conversaciones: $checks comprobaciones OK\n";
