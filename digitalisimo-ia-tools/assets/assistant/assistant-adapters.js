@@ -5,13 +5,17 @@
  *
  *   window.digitalisimoAssistantAdapters.create( config ) → {
  *     history: { list(), get( id ), remove( id ), clear() },
- *     model:   { providers(), send( payload, onEvent ), confirm( payload, onEvent ), resume( payload, onEvent ) },
+ *     model:   { providers(), send( payload, onEvent ), confirm( payload, onEvent ), resume( payload, onEvent ),
+ *                check( payload, onEvent ) },   (check es opcional: qué pasó con una petición que se cortó)
  *     tools:   { list(), log() },
  *     media:   { upload( file ) },   (opcional: sin él, la pantalla no ofrece subir archivos)
  *   }
  *
+ * Una petición que se corta (el servidor murió a la mitad, un 5xx, sin red o demasiado tiempo en silencio) rechaza su
+ * promesa con un error con `cut: true`, en cuanto se sabe: la pantalla lo dice y pregunta con `check` si el cambio quedó.
+ *
  * Todo devuelve promesas. `send`, `confirm` y `resume` entregan eventos ({ type: conversation | status | message |
- * tool | confirm | continue | done }) a medida que llegan (`continue`: el turno sigue; la pantalla llama a `resume`): el servidor los manda en flujo (NDJSON) y, si algo en medio guarda la
+ * tool | confirm | running | check | continue | done }) a medida que llegan (`continue`: el turno sigue; la pantalla llama a `resume`): el servidor los manda en flujo (NDJSON) y, si algo en medio guarda la
  * respuesta entera, llegan juntos. Esta implementación habla con la REST de IA Tools (digitalisimo-ai/v1/assistant)
  * con la sesión de WordPress: nonce wp_rest y el nonce propio del Asistente. Otra implementación se registra
  * definiendo window.digitalisimoAssistantAdapters antes que este archivo (filtro PHP
@@ -35,6 +39,15 @@
 			var message = data && 'string' === typeof data.message ? data.message : 'Error ' + response.status;
 			var error = new Error( message );
 			error.status = response.status;
+			// Un 5xx no dice si lo que se estaba haciendo quedó: es un corte, no una negativa.
+			error.cut = response.status >= 500;
+			return error;
+		}
+
+		function cutError() {
+			var error = new Error( 'Se cortó la conexión con tu sitio.' );
+			error.status = 0;
+			error.cut = true;
 			return error;
 		}
 
@@ -71,14 +84,48 @@
 			} );
 		}
 
-		function stream( path, payload, onEvent ) {
+		// Cuánto silencio se aguanta: mientras el modelo piensa, minutos; con un cambio ya empezado, mucho menos.
+		var QUIET = Number( config.quiet ) || 480000;
+		var QUIET_RUNNING = Number( config.quietRunning ) || 75000;
+
+		function stream( path, payload, listener ) {
+			var finished = false;
+			var timer = null;
+			var abort = 'function' === typeof window.AbortController ? new window.AbortController() : null;
+			var giveUp = null;
+			var expired = new Promise( function ( resolve, reject ) {
+				giveUp = reject;
+			} );
+			function arm( ms ) {
+				if ( 'function' !== typeof window.setTimeout ) {
+					return;
+				}
+				window.clearTimeout( timer );
+				timer = window.setTimeout( function () {
+					giveUp( cutError() );
+					if ( abort ) {
+						abort.abort();
+					}
+				}, ms );
+			}
+			function onEvent( event ) {
+				if ( event && 'done' === event.type ) {
+					finished = true;
+				}
+				arm( event && 'running' === event.type ? QUIET_RUNNING : QUIET );
+				listener( event );
+			}
 			var options = {
 				method: 'POST',
 				credentials: 'same-origin',
 				headers: Object.assign( { 'Content-Type': 'application/json', Accept: 'application/x-ndjson, application/json' }, headers ),
 				body: JSON.stringify( Object.assign( {}, payload, { stream: true } ) ),
 			};
-			return window.fetch( url( path ), options ).then( function ( response ) {
+			if ( abort ) {
+				options.signal = abort.signal;
+			}
+			arm( QUIET );
+			var work = window.fetch( url( path ), options ).then( function ( response ) {
 				var type = response.headers.get( 'Content-Type' ) || '';
 				if ( ! response.ok || -1 === type.indexOf( 'ndjson' ) || ! response.body || ! response.body.getReader ) {
 					return response.text().then( function ( text ) {
@@ -91,7 +138,7 @@
 						if ( ! response.ok ) {
 							throw failure( response, data );
 						}
-						if ( data ) {
+						if ( data && ( Array.isArray( data.events ) || ! data.type ) ) {
 							emitAll( data, onEvent );
 						} else {
 							lines( text, onEvent );
@@ -117,6 +164,28 @@
 					} );
 				}
 				return pump();
+			} ).then( function () {
+				// El servidor siempre termina con «done»: sin él, el proceso murió a la mitad aunque la respuesta diga 200.
+				if ( ! finished ) {
+					throw cutError();
+				}
+			}, function ( error ) {
+				if ( error && undefined !== error.status ) {
+					throw error;
+				}
+				// fetch o la lectura fallaron: sin red o la conexión se cerró. Si ya había terminado, no importa.
+				if ( ! finished ) {
+					throw cutError();
+				}
+			} );
+			var stop = function () {
+				if ( 'function' === typeof window.clearTimeout ) {
+					window.clearTimeout( timer );
+				}
+			};
+			return Promise.race( [ work, expired ] ).then( stop, function ( error ) {
+				stop();
+				throw error;
 			} );
 		}
 
@@ -162,6 +231,9 @@
 				},
 				resume: function ( payload, onEvent ) {
 					return stream( 'continue', payload, onEvent );
+				},
+				check: function ( payload, onEvent ) {
+					return stream( 'check', payload, onEvent );
 				},
 			},
 			tools: {

@@ -121,6 +121,33 @@ ok((await adapters.tools.log())[0].ability === 'demo/x', 'Bitácora');
 ok((await adapters.model.providers())[0].aiName === 'ChatGPT', 'Las IA salen de la configuración de la pantalla (sin pedir nada)');
 ok(calls.every((c) => c.options.headers['X-Digitalisimo-Assistant'] === 'A1' && c.options.headers['X-WP-Nonce'] === 'R1'), 'Toda petición lleva los dos nonces');
 
+// 4. Una petición que se corta se sabe en cuanto pasa (conversación real: la tarjeta quedó «ejecutando» y la persona sólo
+//    supo del corte al volver a escribir, minutos u horas después).
+const cutOf = async (make, config = {}) => {
+  const box = { window: { fetch: async (u, o) => make(u, o), TextDecoder, setTimeout, clearTimeout, AbortController }, Object, JSON, Promise, Array, String, Number, encodeURIComponent, Error };
+  vm.runInNewContext(adaptersSource, box);
+  const a = box.window.digitalisimoAssistantAdapters.create({ rest: 'https://sitio.test/a/', restNonce: 'R', nonce: 'A', ...config });
+  const seen = [];
+  try { await a.model.confirm({ conversation: 7, action: 'act1', decision: 'approve' }, (e) => seen.push(e.type)); return { cut: false, seen }; } catch (e) { return { cut: e.cut === true, status: e.status, seen, message: e.message }; }
+};
+let got = await cutOf(() => response(200, 'application/x-ndjson', streamOf(['{"type":"conversation","id":7}\n{"type":"running","id":"act1"}\n', '<br />Fatal error: Maximum execution time of 30 seconds exceeded'])));
+ok(got.cut && got.seen.join() === 'conversation,running', `CUT: un flujo que termina sin «done» es un corte aunque la respuesta diga 200: ${JSON.stringify(got)}`);
+got = await cutOf(() => response(200, 'application/x-ndjson', streamOf(['{"type":"tool","message":{}}\n{"type":"done"}\n'])));
+ok(!got.cut, 'CUT: uno que termina con «done», no');
+got = await cutOf(() => response(504, 'text/html', '<h1>Gateway Timeout</h1>'));
+ok(got.cut && got.status === 504, 'CUT: un 5xx es un corte');
+got = await cutOf(() => response(409, 'application/json', '{"message":"Esa acción ya se ejecutó."}'));
+ok(!got.cut && got.status === 409, 'CUT: un 409 es una respuesta, no un corte');
+got = await cutOf(() => { throw new TypeError('Failed to fetch'); });
+ok(got.cut, 'CUT: sin red, también');
+got = await cutOf(() => response(200, 'application/x-ndjson', new ReadableStream({ start(c) { c.enqueue(encoder.encode('{"type":"running","id":"act1"}\n')); } })), { quietRunning: 60 });
+ok(got.cut && got.seen.join() === 'running', 'CUT: un cambio que empezó y se queda en silencio vence, sin esperar a la persona');
+events.length = 0;
+reply = () => response(200, 'application/json', JSON.stringify({ events: [{ type: 'check', state: 'none' }, { type: 'done' }] }));
+await adapters.model.check({ conversation: 7 }, (e) => events.push(e));
+ok(calls.at(-1).url.endsWith('/check') && calls.at(-1).options.method === 'POST' && events[0].state === 'none', 'CUT: y se le pregunta al servidor qué pasó');
+ok(/e\.cut && activeRef\.current && 'function' === typeof adapters\.model\.check/.test(ui) && /return recover\( 0, '' \)/.test(ui) && /! e \|\| ! e\.cut/.test(ui) && /'running' === a\.state/.test(ui) && /run\( \(\) => recover\( 0, '' \) \)/.test(ui), 'CUT: la pantalla lo dice y comprueba sola, no repone la tarjeta, y también al abrir una conversación con un cambio a medias');
+
 const custom = { create: () => 'propios' };
 const other = { window: { digitalisimoAssistantAdapters: custom } };
 vm.runInNewContext(adaptersSource, other);

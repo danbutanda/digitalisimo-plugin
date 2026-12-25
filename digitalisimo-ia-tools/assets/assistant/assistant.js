@@ -425,8 +425,9 @@
 		if ( 'running' === action.state ) {
 			return h( 'div', { className: 'dga-confirm is-destructive', role: 'alert', 'data-action': action.id, 'data-state': 'running' },
 				h( 'p', { className: 'dga-card-text' }, h( Icon, { name: 'alert' } ), 'Este cambio empezó y no sé si terminó.' ),
+				h( 'p', null, 'Estoy comprobando en tu sitio si quedó guardado.' ),
 				h( 'p', null, text.replace( /^Voy a /, 'Era para ' ) ),
-				h( 'p', null, 'Revisa en tu sitio si se hizo antes de pedirlo otra vez.' ),
+				h( 'p', null, 'No lo pidas otra vez hasta que te diga.' ),
 				props.onRefresh ? h( 'div', { className: 'dga-actions' }, h( 'button', { type: 'button', className: 'dga-button dga-refresh', onClick: props.onRefresh }, 'Actualizar' ) ) : null );
 		}
 		const warnings = Array.isArray( action.warnings ) ? action.warnings : [];
@@ -744,6 +745,8 @@
 		const activeRef = useRef( activeId );
 		// El servidor pausó un turno largo (evento «continue»): la pantalla lo sigue sola, sin que la persona escriba.
 		const continueRef = useRef( false );
+		// Lo último que dijo el servidor de una acción que se cortó (evento «check»).
+		const checkRef = useRef( null );
 
 		const setLook = ( next ) => {
 			setLookState( next );
@@ -847,6 +850,13 @@
 					: list.concat( [ event.message ] ) ) );
 			} else if ( 'confirm' === event.type && event.action ) {
 				setPending( ( list ) => list.concat( [ event.action ] ) );
+			} else if ( 'running' === event.type ) {
+				setStatus( 'Haciendo el cambio en tu sitio…' );
+			} else if ( 'check' === event.type ) {
+				checkRef.current = event;
+				if ( 'settled' === event.state ) {
+					setPending( ( list ) => list.filter( ( a ) => a.id !== event.id && 'running' !== a.state ) );
+				}
 			} else if ( 'continue' === event.type ) {
 				continueRef.current = true;
 			}
@@ -863,11 +873,58 @@
 			return adapters.model.resume( { conversation: activeRef.current }, onEvent ).then( follow );
 		};
 
+		/**
+		 * La petición se cortó (el servidor agotó su tiempo, se fue la red). Se dice EN ESE MOMENTO, sin esperar a que la
+		 * persona escriba, y se le pregunta al servidor qué pasó hasta que lo sepa: él compara lo pedido con lo guardado y
+		 * contesta «sí quedó» o «no quedó». Nunca se repone la tarjeta ni se repite la acción.
+		 */
+		const CHECK_EVERY = 6000;
+		const CHECK_TRIES = 60;
+		const recover = ( tries, told ) => {
+			const id = activeRef.current;
+			checkRef.current = null;
+			const again = ( text ) => {
+				if ( tries + 1 >= CHECK_TRIES ) {
+					setMessages( ( list ) => list.concat( [ note( 'Sigo sin poder hablar con tu sitio. Cuando vuelvas a abrir esta conversación lo compruebo y te digo si el cambio quedó.', 'error' ) ] ) );
+					return null;
+				}
+				if ( text && text !== told ) {
+					setMessages( ( list ) => list.concat( [ note( text, 'info' ) ] ) );
+				}
+				setStatus( 'Comprobando si el cambio quedó…' );
+				return new Promise( ( resolve ) => window.setTimeout( resolve, CHECK_EVERY ) ).then( () => ( activeRef.current === id ? recover( tries + 1, text || told ) : null ) );
+			};
+			return adapters.model.check( { conversation: id }, onEvent ).then( () => {
+				const seen = checkRef.current || {};
+				if ( 'running' === seen.state ) {
+					return again( seen.text || '' );
+				}
+				// Sin acción a medias: lo hecho está guardado; se relee la conversación tal como quedó.
+				return 'settled' === seen.state ? follow() : open( id );
+			}, ( e ) => {
+				if ( e && e.cut ) {
+					return again( '' );
+				}
+				if ( e && ( 409 === e.status || 429 === e.status ) ) {
+					return again( '' );
+				}
+				throw e;
+			} );
+		};
+		const CUT_NOTE = 'Se cortó la conexión con tu sitio. No repitas nada: estoy comprobando qué quedó hecho.';
+
 		const run = ( call, onError ) => {
 			setBusy( true );
 			setStatus( 'Pensando…' );
 			continueRef.current = false;
 			return call().then( follow ).catch( ( e ) => {
+				if ( e && e.cut && activeRef.current && 'function' === typeof adapters.model.check ) {
+					setMessages( ( list ) => list.concat( [ note( CUT_NOTE, 'error' ) ] ) );
+					setStatus( 'Comprobando si el cambio quedó…' );
+					return recover( 0, '' );
+				}
+				throw e;
+			} ).catch( ( e ) => {
 				setMessages( ( list ) => list.concat( [ note( e && e.message ? e.message : 'Error de conexión.', 'error' ) ] ) );
 				if ( onError ) {
 					onError( e );
@@ -878,6 +935,14 @@
 				refreshList();
 			} );
 		};
+
+		// Una conversación que se abre con un cambio a medio hacer (se cerró la pestaña, se fue la luz): se comprueba sola.
+		const stuck = pending.some( ( a ) => 'running' === a.state );
+		useEffect( () => {
+			if ( stuck && ! busy && activeRef.current && 'function' === typeof adapters.model.check ) {
+				run( () => recover( 0, '' ) );
+			}
+		}, [ stuck, activeId ] );
 
 		// Lo que llegó escrito en un enlace (?prompt=, open-assistant) sólo se precarga: nunca se envía solo, y un atajo
 		// /herramienta precargado hay que editarlo antes de enviarlo.
@@ -920,7 +985,7 @@
 			run( () => adapters.model.confirm( { conversation: activeRef.current, action: action.id, decision, explicit: !! explicit }, onEvent ), ( e ) => {
 				if ( e && ( 404 === e.status || 409 === e.status || 429 === e.status ) ) {
 					open( activeRef.current );
-				} else {
+				} else if ( ! e || ! e.cut ) {
 					setPending( ( list ) => list.concat( [ action ] ) );
 				}
 			} );

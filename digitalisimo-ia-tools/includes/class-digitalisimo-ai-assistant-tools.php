@@ -171,7 +171,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * corto, porque cuenta en cada petición.
 	 */
 	const DESCRIPTION_NOTES = array(
-		'elementor/manage-elements' => 'Sólo piezas del constructor nuevo (e-…). Las clásicas (nav-menu, heading, button, container…): digitalisimo-ia/classic-content (read y update su contenido; read_style y style su diseño).',
+		'elementor/manage-elements' => 'Sólo piezas nuevas (e-…); las clásicas (menú, título, contenedor…), con digitalisimo-ia/classic-content.',
 		'elementor/get-page-structure' => 'Si es grande llega recortada por niveles (faltan_nodos): pide la rama con element_id. Nunca uses un id que no viste.',
 		// Conversación real: la regla de pedir dirección y hora sólo estaba en otra herramienta y no se aplicó; el
 		// Asistente consultó los errores una vez, culpó a la memoria y mandó a la persona a escribirle a su hosting.

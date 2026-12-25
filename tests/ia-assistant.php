@@ -214,7 +214,7 @@ $no_key = function ( $value, $what ) { $json = json_encode( $value ); check( fal
 
 /* ---------------- R: ruta REST y permisos ---------------- */
 Digitalisimo_AI_Assistant::routes();
-check( count( $GLOBALS['routes'] ) === 9, 'Nueve rutas del Asistente (con la continuación de un turno largo)' );
+check( count( $GLOBALS['routes'] ) === 10, 'Diez rutas del Asistente (con la continuación de un turno largo y la comprobación de una acción cortada)' );
 foreach ( $GLOBALS['routes'] as $route => $args ) check( is_array( $args['permission_callback'] ) && '__return_true' !== $args['permission_callback'], "$route tiene permiso propio" );
 $GLOBALS['user'] = 0;
 check( is_wp_error( Digitalisimo_AI_Assistant::permission( $req() ) ), 'Sin sesión no hay Asistente' );

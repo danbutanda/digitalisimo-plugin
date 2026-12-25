@@ -152,12 +152,17 @@ $GLOBALS['preview_inputs'] = array();
 $GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-create-preview-link', array( 'post_id' => end( $GLOBALS['created'] ), 'expires_in_minutes' => 15 ) ) ) ), 'Listo.' );
 $say( 'otra vista previa, corta' );
 check( 15 === ( $GLOBALS['preview_inputs'][0]['expires_in_minutes'] ?? null ), 'F4: una vigencia más corta se respeta' );
-// La de una página publicada (no es un borrador propio) va con tarjeta, como antes.
+// La de una página publicada para que ella la vea, también sin tarjeta y corta; una que pide para compartir varios días,
+// con tarjeta.
 $pub4 = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Servicios', 'post_name' => 'servicios' ) );
+$GLOBALS['previews'] = array(); $GLOBALS['preview_inputs'] = array();
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-create-preview-link', array( 'post_id' => $pub4, 'expires_in_minutes' => 10080 ) ) ) ), 'Aquí está.' );
+$ev = $say( 'dame una vista previa de Servicios' );
+check( array( $pub4 ) === $GLOBALS['previews'] && ! $of( $ev, 'confirm' ) && $T::PREVIEW_READ_MINUTES === ( $GLOBALS['preview_inputs'][0]['expires_in_minutes'] ?? null ), 'F4: la vista previa de otra página para la propia persona corre sin tarjeta y dura poco' );
 $GLOBALS['previews'] = array();
 $GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-create-preview-link', array( 'post_id' => $pub4, 'expires_in_minutes' => 10080 ) ) ) ) );
-$ev = $say( 'dame una vista previa de Servicios' );
-check( array() === $GLOBALS['previews'] && 1 === count( $of( $ev, 'confirm' ) ), 'F4: la vista previa de otra página pide tarjeta' );
+$ev = $say( 'dame un enlace de Servicios para mandárselo a mi socio, que dure una semana' );
+check( array() === $GLOBALS['previews'] && 1 === count( $of( $ev, 'confirm' ) ), 'F4: un enlace largo para compartir pide tarjeta' );
 $pend4 = Digitalisimo_AI_Assistant_History::get( $ev[0]['id'], 1 )['pending'];
 $events( Digitalisimo_AI_Assistant::rest_confirm( $req( array( 'conversation' => $ev[0]['id'], 'action' => $pend4[0]['id'], 'decision' => 'deny' ) ) ) );
 // Publicar, borrar o cambiar el estado del borrador recién creado sigue frenado en ese turno.

@@ -174,14 +174,15 @@ $c    = $of( $ev, 'confirm' )[0]['action'] ?? array();
 check( 1 === count( $of( $ev, 'confirm' ) ) && (bool) preg_grep( '/no es una vista previa/', (array) ( $c['warnings'] ?? array() ) ), 'T3: si insiste en el mismo turno, la tarjeta dice que no es una vista previa: ' . json_encode( $c['warnings'] ?? null, JSON_UNESCAPED_UNICODE ) );
 $ev = $say( 'sí', $cid4 );
 check( 'Contacto nuevo' !== get_post( $contacto )->post_title && 1 === count( $stored( $cid4 )['pending'] ), 'T3: y un «sí» escrito no la confirma: con el botón' );
-// Tras retener el cambio, el modelo hace lo que pide la nota: una vista previa. Su tarjeta no dice «esto no es una vista previa».
+// Tras retener el cambio, el modelo hace lo que pide la nota: una vista previa, que corre sin tarjeta.
 $GLOBALS['script'] = array(
 	array( 'text' => '', 'calls' => array( $call( 'demo-set-title', array( 'post_id' => $inicio, 'title' => 'Otra portada' ) ) ) ),
 	array( 'text' => 'Te preparo el enlace para verla.', 'calls' => array( $call( 'digitalisimo-create-preview-link', array( 'post_id' => $inicio ) ) ) ),
+	'Aquí la tienes.',
 );
+$GLOBALS['preview_inputs'] = array();
 $ev = $say( 'muéstrame cómo se vería inicio con otra portada' );
-$c  = $of( $ev, 'confirm' )[0]['action'] ?? array();
-check( 'elementor/create-preview-link' === ( $c['ability'] ?? '' ) && ! preg_grep( '/no es una vista previa/', (array) ( $c['warnings'] ?? array() ) ), 'T3: la tarjeta de la vista previa no lleva ese aviso: ' . json_encode( $c['warnings'] ?? null, JSON_UNESCAPED_UNICODE ) );
+check( ! $of( $ev, 'confirm' ) && 1 === count( $GLOBALS['preview_inputs'] ), 'T3: la vista previa sale sin tarjeta' );
 // Un borrador y su vista previa no se frenan: eso ES enseñarlo.
 $GLOBALS['created'] = array(); $GLOBALS['preview_inputs'] = array();
 $GLOBALS['script'] = array(

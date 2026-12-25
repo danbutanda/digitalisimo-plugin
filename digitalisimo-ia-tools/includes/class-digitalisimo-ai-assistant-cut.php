@@ -43,6 +43,7 @@ final class Digitalisimo_AI_Assistant_Cut {
 		if ( $id > 0 && 0 === strpos( (string) $name, 'elementor/' ) ) {
 			$tree          = Digitalisimo_AI_Assistant_Tools::document_tree( $id );
 			$out['tree']   = null === $tree ? '' : md5( (string) wp_json_encode( $tree ) );
+			$out['page']   = md5( (string) wp_json_encode( get_post_meta( $id, '_elementor_page_settings', true ) ) );
 			$post          = get_post( $id );
 			$out['status'] = $post ? (string) $post->post_status : '';
 			if ( Digitalisimo_AI_Assistant_Tools::ELEMENTS_TOOL === $name && null !== $tree ) {
