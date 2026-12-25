@@ -27,6 +27,7 @@ function digitalisimo_elements_marca_uninstall_site() {
 	wp_clear_scheduled_hook( 'digitalisimo_elements_preview_limpiar' );
 	// El recuento del uso de las clases globales (`Front\Class_Usage`): sus filas, los documentos anotados y su evento.
 	wp_clear_scheduled_hook( 'digitalisimo_elements_class_usage_scan' );
+	delete_option( 'digitalisimo_elements_class_usage_epoch' ); // Antes del borrado directo: así también sale de la caché de objetos.
 	global $wpdb;
 	if ( isset( $wpdb ) && is_object( $wpdb ) && method_exists( $wpdb, 'query' ) && ! empty( $wpdb->options ) ) {
 		$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE 'digitalisimo\\_elements\\_class\\_usage%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
@@ -85,5 +86,4 @@ if ( is_multisite() ) {
 	delete_site_option( 'digitalisimo_elements_class_usage_epoch' );
 } else {
 	digitalisimo_elements_marca_uninstall_site();
-	delete_option( 'digitalisimo_elements_class_usage_epoch' );
 }
