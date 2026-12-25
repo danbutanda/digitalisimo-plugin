@@ -472,6 +472,10 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			'width'     => self::content_width( $post ),
 		);
 		$bg = '';
+		if ( '' !== $place['replace'] && ! isset( $input['layout'] ) ) {
+			// Cambiar un listado («ahora que sean seis») no le cambia el diseño: mismas columnas, mismo marco, mismo título.
+			$spec = self::like( $spec, $place['previous'] );
+		}
 		if ( '' !== $place['replace'] ) {
 			// Un listado puesto dentro de otra sección (convert) se cambia igual: en su lugar, con su ancho y sin otro título.
 			$spec = self::fit( $spec, Digitalisimo_AI_Fixed_Cards::locate( $tree, $place['replace'] ), $bg );
@@ -494,7 +498,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			'place'    => $place['words'],
 			'replace'  => $place['replace'],
 			'previous' => $place['previous'],
-			'section'  => self::build( $spec, self::palette( 'grid' === $layout, $tree, $bg ) ),
+			'section'  => self::build( $spec, self::palette( 'grid' === $spec['layout'], $tree, $bg ) ),
 			'ids'      => $ids,
 			'missing'  => $missing,
 		);
@@ -649,6 +653,28 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	/* Convertir: de tarjetas escritas a mano a listados que se actualizan. */
 	/* ------------------------------------------------------------------ */
 
+	/** El diseño de un listado que ya está en la página, para el que lo sustituye. */
+	private static function like( array $spec, $previous ) {
+		$first = is_array( $previous ) ? ( self::listings( $previous )[0] ?? null ) : null;
+		$was   = is_array( $previous ) && preg_match( '/' . preg_quote( self::CSS_CLASS, '/' ) . '--(grid|featured|list|headlines)/', (string) ( $previous['settings']['css_classes'] ?? '' ), $m ) ? $m[1] : '';
+		if ( ! $first || '' === $was ) {
+			return $spec;
+		}
+		$spec['layout'] = 'featured' === $was && $spec['count'] < 2 ? $spec['layout'] : $was;
+		if ( 'headlines' === $spec['layout'] ) {
+			$spec['show'] = array_values( array_diff( $spec['show'], array( 'image' ) ) );
+		}
+		if ( in_array( $was, array( 'grid', 'headlines' ), true ) ) {
+			$s    = (array) $first['settings'];
+			$skin = '' !== (string) ( $s['_skin'] ?? '' ) ? (string) $s['_skin'] : 'classic';
+			$spec['columns']  = max( 1, (int) ( $s[ $skin . '_columns' ] ?? 3 ) );
+			$spec['plain']    = 'classic' === $skin;
+			$spec['title_px'] = (int) ( is_array( $s[ $skin . '_title_typography_font_size' ] ?? null ) ? ( $s[ $skin . '_title_typography_font_size' ]['size'] ?? 0 ) : 0 );
+			$spec['ratio']    = (float) ( is_array( $s[ $skin . '_item_ratio' ] ?? null ) ? ( $s[ $skin . '_item_ratio' ]['size'] ?? 0 ) : 0 );
+		}
+		return $spec;
+	}
+
 	/** Ajusta una sección a donde va: dentro de qué, con qué ancho y sobre qué fondo ($bg sale por referencia). */
 	private static function fit( array $spec, $at, &$bg ) {
 		if ( ! $at ) {
@@ -770,7 +796,9 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		$order = isset( self::ORDERS[ (string) ( $input['order'] ?? '' ) ] ) ? (string) $input['order'] : 'recent';
 		$layout = (string) ( $want['layout'] ?? ( $input['layout'] ?? $block['layout'] ) );
 		$layout = isset( self::LAYOUTS[ $layout ] ) ? $layout : 'grid';
-		$n      = is_numeric( $want['count'] ?? ( $input['count'] ?? null ) ) ? (int) ( $want['count'] ?? $input['count'] ) : (int) $block['cards'];
+		$given_n = is_numeric( $want['count'] ?? ( $input['count'] ?? null ) );
+		$n      = $given_n ? (int) ( $want['count'] ?? $input['count'] ) : (int) $block['cards'];
+		$capped = ! $given_n && $n > self::MAX_COUNT;
 		$n      = max( 'featured' === $layout ? 2 : 1, min( self::MAX_COUNT, $n ) );
 		$show   = $want['show'] ?? ( $input['show'] ?? null );
 		$show   = is_array( $show ) ? array_values( array_intersect( array_keys( self::SHOW ), array_map( 'strval', $show ) ) ) : array_values( array_filter( array( $block['image'] ? 'image' : '', $block['date'] ? 'date' : '', $block['excerpt'] ? 'excerpt' : '' ) ) );
@@ -797,6 +825,17 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			'container' => self::containers(),
 			'width'     => $width,
 		);
+		if ( $layout === $block['layout'] && in_array( $layout, array( 'grid', 'headlines' ), true ) ) {
+			// El acomodo del original: las mismas tarjetas por fila (aunque la página sea angosta), con marco sólo si lo
+			// tenían, con el tamaño de su título y la proporción de su foto. En celular, una por fila como siempre.
+			$spec['columns']  = max( 1, min( 6, (int) ( $block['columns'] ?? 0 ) ) );
+			$spec['plain']    = empty( $block['framed'] );
+			$spec['title_px'] = (int) ( $block['title_px'] ?? 0 );
+			$meta             = ! empty( $block['image_id'] ) && function_exists( 'wp_get_attachment_metadata' ) ? wp_get_attachment_metadata( (int) $block['image_id'] ) : null;
+			if ( is_array( $meta ) && (int) ( $meta['width'] ?? 0 ) > 0 && (int) ( $meta['height'] ?? 0 ) > 0 ) {
+				$spec['ratio'] = (int) $meta['height'] / (int) $meta['width'];
+			}
+		}
 		$at   = Digitalisimo_AI_Fixed_Cards::locate( $tree, $first );
 		$bg   = '';
 		$spec = self::fit( $spec, $at, $bg );
@@ -813,7 +852,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			$previous[]         = $node['node'];
 			$map[ (string) $id ] = 0 === $k ? array( $section ) : array();
 		}
-		return array( 'block' => $block, 'type' => $type, 'term' => $term, 'spec' => $spec, 'section' => $section, 'map' => $map, 'previous' => $previous, 'ids' => $ids );
+		return array( 'block' => $block, 'type' => $type, 'term' => $term, 'spec' => $spec, 'section' => $section, 'map' => $map, 'previous' => $previous, 'ids' => $ids, 'capped' => $capped );
 	}
 
 	/** Las publicaciones del sitio a las que llevan los enlaces de unas tarjetas (hasta 6). */
@@ -892,8 +931,9 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 				'section_id'  => $items[ $i ]['section'],
 				'titulo'      => $items[ $i ]['title'],
 				'muestra'     => self::label( $item ),
+				'por_fila'    => (int) ( $item['spec']['columns'] ?? 0 ),
 				'ahora_salen' => array_map( function ( $post_id ) { return self::clip( (string) get_the_title( (int) $post_id ), 70 ); }, array_slice( $item['ids'], 0, 3 ) ),
-			);
+			) + ( ! empty( $item['capped'] ) ? array( 'aviso' => 'Tenía ' . (int) $item['block']['cards'] . ' tarjetas: una lista muestra como mucho ' . self::MAX_COUNT . '. Dilo.' ) : array() );
 		}
 		self::update_entry( $id, array( 'items' => $items ) );
 		// Las tarjetas de antes pesan: sólo las últimas conversiones las guardan.
@@ -909,7 +949,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			'donde'     => self::where( $post ),
 			'secciones' => $rows,
 			'estado'    => $live ? 'guardada_sin_publicar' : 'borrador',
-			'nota'      => 'Cada sección conserva su título y su lugar, y ahora se actualiza sola. ' . ( $live ? 'Quedó guardado sin publicar: lo que ven los visitantes no cambió. Cuando la persona lo pida, publícalo con publish-document (post_id ' . (int) $post->ID . ').' : 'Quedó en el borrador.' ),
+			'nota'      => 'Cada sección conserva su título, su lugar y su acomodo (las mismas por fila; en celular, una por fila), y ahora se actualiza sola. ' . ( $live ? 'Quedó guardado sin publicar: lo que ven los visitantes no cambió. Cuando la persona lo pida, publícalo con publish-document (post_id ' . (int) $post->ID . ').' : 'Quedó en el borrador.' ),
 		);
 		if ( $plan['skipped'] ) {
 			$out['sin_cambiar'] = $plan['skipped'];
@@ -954,10 +994,15 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			foreach ( $item['spec']['show'] as $key ) {
 				$with[] = self::SHOW[ $key ];
 			}
-			$parts[] = ( '' !== $item['block']['title'] ? self::quoted( $item['block']['title'] ) : 'la sección sin título' ) . ' (' . self::count_words( (int) $item['block']['cards'], 'tarjeta fija', 'tarjetas fijas' ) . ' por ' . self::label( $item ) . ', ' . self::LAYOUTS[ $item['spec']['layout'] ]['words'] . ( $with ? ' con ' . self::join( $with ) : '' ) . ')';
+			$parts[] = ( '' !== $item['block']['title'] ? self::quoted( $item['block']['title'] ) : 'la sección sin título' ) . ' (' . ( (int) $item['block']['cards'] > self::MAX_COUNT ? 'más de ' . self::count_words( self::MAX_COUNT ) . ' tarjetas fijas' : self::count_words( (int) $item['block']['cards'], 'tarjeta fija', 'tarjetas fijas' ) ) . ' por ' . self::label( $item ) . ', ' . self::LAYOUTS[ $item['spec']['layout'] ]['words'] . ( $with ? ' con ' . self::join( $with ) : '' ) . ')';
 		}
 		$one  = 1 === count( $parts );
 		$text = 'Voy a cambiar en ' . self::where( $post ) . ' las tarjetas hechas a mano por listas que se actualizan solas en ' . self::count_words( count( $parts ), 'sección', 'secciones' ) . ': ' . implode( '; ', $parts ) . '. ' . ( $one ? 'La sección conserva' : 'Cada una conserva' ) . ' su título y su lugar, y cada vez que se publique algo ahí aparece solo.';
+		foreach ( $plan['convert'] as $item ) {
+			if ( ! empty( $item['capped'] ) ) {
+				$text .= ' ' . ( '' !== $item['block']['title'] ? self::quoted( $item['block']['title'] ) : 'Una sección' ) . ' tenía más tarjetas que el máximo de una lista (' . self::count_words( self::MAX_COUNT ) . '): mostrará ' . self::count_words( self::MAX_COUNT ) . '.';
+			}
+		}
 		$left = array_values( array_filter( array_column( $plan['skipped'], 'titulo' ), 'strlen' ) );
 		if ( $left ) {
 			$text .= ' No toco ' . self::join( array_map( array( __CLASS__, 'quoted' ), array_slice( $left, 0, 6 ) ) ) . '.';
@@ -1056,6 +1101,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	 *
 	 * @param array $spec    type, term (term_taxonomy_id), taxonomy, badge, count, layout, show, title, order, no_repeat, container
 	 *                       y width (el ancho en px que tiene el contenido de la página: en una página angosta, menos columnas).
+	 *                       Opcionales, para parecerse a lo que sustituye: columns, plain (sin marco), title_px y ratio.
 	 * @param array $palette Lo que devuelve palette(): colores y letras del sitio para la sección.
 	 * @return array El elemento raíz, con ids nuevos.
 	 */
@@ -1068,6 +1114,13 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		// Cuántas tarjetas caben por fila sin apretarse (unos 250 px cada una): cuatro en una página de ancho normal.
 		$width  = (int) ( $spec['width'] ?? 0 );
 		$fit    = $width > 0 ? max( 1, min( 4, (int) floor( ( $width + 30 ) / 250 ) ) ) : 4;
+		// Lo que se conserva de lo que había (convert, o replace de un listado): columnas por fila y tamaño del título.
+		$keep   = max( 0, min( 6, (int) ( $spec['columns'] ?? 0 ) ) );
+		$px     = (int) ( $spec['title_px'] ?? 0 );
+		$px     = $px >= 11 && $px <= 48 ? $px : 0;
+		$half   = function ( $cols ) {
+			return $cols > 2 ? max( 2, (int) ceil( $cols / 2 ) ) : $cols;
+		};
 		if ( 'featured' === $layout ) {
 			$big   = self::listing( $spec, $palette, 'classic', array( 'n' => 1, 'columns' => array( 1, 1, 1 ), 'thumb' => $image ? 'top' : 'none', 'excerpt' => in_array( 'excerpt', $show, true ), 'size' => array( 30, 26, 22 ), 'tag' => 'h3' ) );
 			$small = self::listing( $spec, $palette, 'classic', array( 'n' => $count - 1, 'columns' => array( 1, 1, 1 ), 'thumb' => $image ? 'left' : 'none', 'excerpt' => false, 'size' => array( 17, 17, 16 ), 'tag' => 'h4', 'skip' => 1, 'gap' => 18, 'image' => 36 ) );
@@ -1075,15 +1128,27 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		} elseif ( 'list' === $layout ) {
 			$body = array( self::listing( $spec, $palette, 'classic', array( 'n' => $count, 'columns' => array( 1, 1, 1 ), 'thumb' => $image ? 'left' : 'none', 'excerpt' => in_array( 'excerpt', $show, true ), 'size' => array( 20, 20, 17 ), 'tag' => 'h3', 'gap' => 24 ) ) );
 		} elseif ( 'headlines' === $layout ) {
-			$cols = $count > 5 && $fit >= 2 ? 2 : 1;
-			$body = array( self::listing( $spec, $palette, 'classic', array( 'n' => $count, 'columns' => array( $cols, $cols, 1 ), 'thumb' => 'none', 'excerpt' => in_array( 'excerpt', $show, true ), 'size' => array( 18, 18, 17 ), 'tag' => 'h3', 'gap' => 16 ) ) );
+			$cols = $keep ? $keep : ( $count > 5 && $fit >= 2 ? 2 : 1 );
+			$body = array( self::listing( $spec, $palette, 'classic', array( 'n' => $count, 'columns' => array( $cols, $keep ? $half( $cols ) : $cols, 1 ), 'thumb' => 'none', 'excerpt' => in_array( 'excerpt', $show, true ), 'size' => array( $px ? $px : 18, $px ? $px : 18, 17 ), 'tag' => 'h3', 'gap' => 16 ) ) );
 		} else {
 			$cols = $count <= 4 ? $count : ( 0 === $count % 4 ? 4 : 3 );
-			if ( $cols > $fit ) {
+			if ( $keep ) {
+				$cols = $keep; // Las del original (convert), aunque la página sea angosta.
+			} elseif ( $cols > $fit ) {
 				// En una página angosta: las que quepan, sin dejar una sola suelta en la última fila si se puede evitar.
 				$cols = $fit >= 3 && 0 !== $count % 3 && 0 === $count % 2 ? 2 : $fit;
 			}
-			$body = array( self::listing( $spec, $palette, 'cards', array( 'n' => $count, 'columns' => array( $cols, min( 2, $cols ), 1 ), 'thumb' => $image ? 'top' : 'none', 'excerpt' => in_array( 'excerpt', $show, true ), 'size' => array( $cols >= 4 ? 18 : 20, 18, 18 ), 'tag' => 'h3' ) ) );
+			$each = $width > 0 ? $width / $cols : 285;
+			$size = $px ? $px : ( $each < 190 ? 15 : ( $cols >= 4 ? 18 : 20 ) );
+			$o    = array( 'n' => $count, 'columns' => array( $cols, $keep ? $half( $cols ) : min( 2, $cols ), 1 ), 'thumb' => $image ? 'top' : 'none', 'excerpt' => in_array( 'excerpt', $show, true ), 'size' => array( $size, $size, 18 ), 'tag' => 'h3', 'tight' => $each < 190 );
+			if ( $each < 190 ) {
+				$o['col_gap'] = 16;
+			}
+			if ( ! empty( $spec['ratio'] ) ) {
+				$o['ratio'] = (float) $spec['ratio'];
+			}
+			// Sin marco si las tarjetas del original no lo tenían: foto y título, como estaban.
+			$body = array( self::listing( $spec, $palette, ! empty( $spec['plain'] ) ? 'classic' : 'cards', $o ) );
 		}
 		$children = $body;
 		if ( '' !== (string) $spec['title'] ) {
@@ -1223,7 +1288,13 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		}
 		if ( 'cards' === $skin ) {
 			$s['cards_show_avatar']  = '';
-			$s['cards_card_padding'] = array( 'unit' => 'px', 'size' => 20 );
+			$s['cards_card_padding'] = array( 'unit' => 'px', 'size' => ! empty( $o['tight'] ) ? 12 : 20 );
+		}
+		if ( ! empty( $o['ratio'] ) ) {
+			$s[ $p . 'item_ratio' ] = array( 'unit' => 'px', 'size' => round( max( 0.4, min( 1.5, (float) $o['ratio'] ) ), 2 ) );
+		}
+		if ( ! empty( $o['col_gap'] ) ) {
+			$s[ $p . 'column_gap' ] = array( 'unit' => 'px', 'size' => (int) $o['col_gap'] );
 		}
 		$s = self::paint( $s, $p . 'title_color', $palette[ 'cards' === $skin ? 'title_card' : 'title' ] );
 		if ( 'cards' === $skin ) {

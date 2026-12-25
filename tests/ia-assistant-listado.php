@@ -33,6 +33,10 @@
  *       mano, un pedido, UNA tarjeta y un deshacer que deja la página byte por byte; clásicas y atómicas, con el título,
  *       los botones y las secciones que no son de publicaciones intactos.
  *   L16 pedir el esquema de `posts`, `loop-grid`… dice con qué se hace, no «tipo desconocido».
+ *   L17 convertir conserva el acomodo (pedido del 2026-12-24: cuatro tarjetas chicas en fila pasaban a 2×2 grandes en
+ *       una página angosta): las mismas tarjetas por fila que el original, con marco sólo si lo tenían, con el tamaño de
+ *       su título y la proporción de su foto; en celular, una por fila; más de doce se dice en la tarjeta. Falla con
+ *       2593c5e8.
  * Falla con el código de main fe8fe31b (IA Tools 1.0.110): la herramienta no existe. Uso: php tests/ia-assistant-listado.php
  */
 namespace Elementor {
@@ -251,6 +255,9 @@ namespace {
 	function l_staged( $id ) { $auto = (int) ( $GLOBALS['autosaves'][ $id ][ get_current_user_id() ] ?? 0 ); return json_decode( $GLOBALS['meta'][ $auto ?: $id ]['_elementor_data'], true ); }
 	function l_ours( array $tree ) { return array_values( array_filter( $tree, function ( $el ) { return false !== strpos( (string) ( $el['settings']['css_classes'] ?? '' ), 'digi-lista-viva' ); } ) ); }
 	function l_listings( array $el ) { $out = 'digitalisimo-posts' === ( $el['widgetType'] ?? '' ) ? array( $el ) : array(); foreach ( $el['elements'] ?? array() as $child ) $out = array_merge( $out, l_listings( $child ) ); return $out; }
+	/** Cuántas pide y en cuántas columnas va un listado, sea cual sea su piel. */
+	function l_per( array $listing ) { $s = $listing['settings']; return (int) $s[ $s['_skin'] . '_posts_per_page' ]; }
+	function l_cols( array $listing, $device = '' ) { $s = $listing['settings']; return (string) $s[ $s['_skin'] . '_columns' . $device ]; }
 	function l_heading( array $el ) { foreach ( $el['elements'] ?? array() as $child ) { if ( 'heading' === ( $child['widgetType'] ?? '' ) ) return $child; $deep = l_heading( $child ); if ( $deep ) return $deep; } return null; }
 	function l_reset( $id, array $tree ) { unset( $GLOBALS['autosaves'][ $id ] ); $GLOBALS['meta'][ $id ]['_elementor_data'] = json_encode( $tree ); }
 	/** Sin tarjeta ni escritura: lo que el modelo recibió (el motivo). */
@@ -732,14 +739,14 @@ namespace {
 	$st   = l_staged( $portada );
 	check( l_live( $portada ) === $manual && 3 === count( $sent['secciones'] ?? array() ) && 'guardada_sin_publicar' === $sent['estado'] && 'Servicios' === ( $sent['sin_cambiar'][0]['titulo'] ?? '' ), 'L15: tras el «sí» queda sin publicar y el modelo sabe qué cambió y qué no: ' . l_said() );
 	$s1 = $st[0]['elements'];
-	check( 5 === count( $st ) && $s1[0] === $manual[0]['elements'][0] && $s1[2] === $manual[0]['elements'][2] && false !== strpos( $s1[1]['settings']['css_classes'] ?? '', 'digi-lista-viva--dentro' ) && null === l_heading( $s1[1] ) && array( (string) $futbol->term_taxonomy_id ) === l_listings( $s1[1] )[0]['settings']['posts_include_term_ids'] && 4 === l_listings( $s1[1] )[0]['settings']['cards_posts_per_page'], 'L15: la lista queda en el lugar de las tarjetas, entre el título y el botón de siempre, sin otro título' );
+	check( 5 === count( $st ) && $s1[0] === $manual[0]['elements'][0] && $s1[2] === $manual[0]['elements'][2] && false !== strpos( $s1[1]['settings']['css_classes'] ?? '', 'digi-lista-viva--dentro' ) && null === l_heading( $s1[1] ) && array( (string) $futbol->term_taxonomy_id ) === l_listings( $s1[1] )[0]['settings']['posts_include_term_ids'] && 4 === l_per( l_listings( $s1[1] )[0] ), 'L15: la lista queda en el lugar de las tarjetas, entre el título y el botón de siempre, sin otro título' );
 	check( $st[1] === $manual[1] && $st[4] === $manual[4] && 2 === count( l_listings( $st[2] ) ), 'L15: lo que no es de publicaciones queda igual; la destacada sigue siendo una grande y las demás chicas' );
 	check( array( 's4h', 's4p' ) === array( $st[3]['elements'][0]['id'], $st[3]['elements'][2]['id'] ) && 3 === count( $st[3]['elements'] ) && 100 === $st[3]['elements'][1]['settings']['width']['size'], 'L15: dentro de una sección atómica también, a todo el ancho' );
 	check( ! preg_match( '/Vieja|Atómica uno/u', json_encode( $st, JSON_UNESCAPED_UNICODE ) ), 'L15: no queda ninguna tarjeta copiada a mano de esas secciones' );
 	// Un listado puesto dentro de una sección se ajusta en su lugar y se deshace.
 	$rr = $mcp( array( 'action' => 'add', 'replace' => $sent['secciones'][0]['section_id'], 'term' => 'Fútbol', 'count' => 6 ) );
 	$in = is_wp_error( $rr ) ? array() : l_staged( $portada )[0]['elements'];
-	check( ! is_wp_error( $rr ) && $rr['section_id'] === $in[1]['id'] && null === l_heading( $in[1] ) && 6 === l_listings( $in[1] )[0]['settings']['cards_posts_per_page'], 'L15: «ahora que sean seis» lo cambia ahí mismo, sin duplicar el título: ' . ( is_wp_error( $rr ) ? $rr->get_error_message() : '' ) );
+	check( ! is_wp_error( $rr ) && $rr['section_id'] === $in[1]['id'] && null === l_heading( $in[1] ) && 6 === l_per( l_listings( $in[1] )[0] ) && '4' === l_cols( l_listings( $in[1] )[0] ) && 'classic' === l_listings( $in[1] )[0]['settings']['_skin'], 'L15: «ahora que sean seis» lo cambia ahí mismo, sin duplicar el título y con las mismas columnas y el mismo estilo: ' . ( is_wp_error( $rr ) ? $rr->get_error_message() : '' ) );
 	$un = $mcp( array( 'action' => 'undo', 'change_id' => $sent['change_id'] ) );
 	check( is_wp_error( $un ), 'L15: con una lista cambiada después, deshacer la conversión no pisa ese cambio' );
 	$mcp( array( 'action' => 'undo', 'change_id' => $rr['change_id'] ) );
@@ -780,6 +787,43 @@ namespace {
 	l_reset( $portada, $tree );
 	$e = $mcp( array( 'action' => 'convert' ) );
 	check( is_wp_error( $e ) && false !== strpos( $e->get_error_message(), 'action add' ), 'L15: sin tarjetas hechas a mano lo dice y manda a add' );
+
+	/* ---------------- L17: convertir conserva el acomodo de la sección ---------------- */
+	function wp_get_attachment_metadata( $id ) { return $GLOBALS['att'][ (int) $id ] ?? false; }
+	$GLOBALS['att'][5]      = array( 'width' => 800, 'height' => 800 );
+	$GLOBALS['block_theme'] = '645px'; // Una página angosta (tema de bloques): con add irían de dos en dos.
+	$mini = function ( $id, $title, $url, array $more = array() ) use ( $w, $box ) {
+		return $box( $id, array( $w( $id . 'i', 'image', array( 'image' => array( 'url' => 'https://sitio.test/f.jpg', 'id' => 5 ), 'link' => array( 'url' => $url ) ) ), $w( $id . 't', 'heading', array( 'title' => $title, 'link' => array( 'url' => $url ), 'typography_typography' => 'custom', 'typography_font_size' => array( 'unit' => 'px', 'size' => 15 ) ) ) ), array_merge( array( 'width' => array( 'unit' => '%', 'size' => 25 ) ), $more ) );
+	};
+	$many = array();
+	for ( $i = 0; $i < 14; $i++ ) {
+		$many[] = $mini( 'm' . $i, 'Mucha ' . chr( 65 + $i ), $f[ $i % 7 ] );
+	}
+	$frame = array( 'background_background' => 'classic', 'background_color' => '#FFFFFF', 'border_border' => 'solid', 'width' => array( 'unit' => '%', 'size' => 33 ) );
+	$atom  = function ( $id, $title ) use ( $w, $box, $b ) {
+		return $box( $id, array( $w( $id . 'i', 'e-image', array() ), $w( $id . 't', 'e-heading', array( 'title' => array( '$$type' => 'escaped-html', 'value' => $title ), 'link' => array( '$$type' => 'link', 'value' => array( 'destination' => array( '$$type' => 'url', 'value' => $b[0] ) ) ) ) ) ), array(), 'e-div-block' );
+	};
+	$row3  = array( 'id' => 'k4g', 'elType' => 'e-flexbox', 'settings' => array(), 'styles' => array( 'x' => array( 'variants' => array( array( 'meta' => array( 'breakpoint' => 'desktop', 'state' => null ), 'props' => array( 'flex-direction' => array( '$$type' => 'string', 'value' => 'row' ) ) ) ) ) ), 'elements' => array( $atom( 'q1', 'At uno' ), $atom( 'q2', 'At dos' ), $atom( 'q3', 'At tres' ) ) );
+	$keep  = array(
+		$box( 'k1', array( $w( 'k1h', 'heading', array( 'title' => 'Fútbol' ) ), $box( 'k1g', array( $mini( 'n1', 'Mini uno', $f[0] ), $mini( 'n2', 'Mini dos', $f[1] ), $mini( 'n3', 'Mini tres', $f[2] ), $mini( 'n4', 'Mini cuatro', $f[3] ) ), $row_dir ) ) ),
+		$box( 'k2', array( $w( 'k2h', 'heading', array( 'title' => 'Béisbol' ) ), $box( 'k2g', array( $mini( 'o1', 'Marco uno', $b[0], $frame ), $mini( 'o2', 'Marco dos', $b[1], $frame ), $mini( 'o3', 'Marco tres', $b[2], $frame ) ), $row_dir ) ) ),
+		$box( 'k3', array( $w( 'k3h', 'heading', array( 'title' => 'Últimas noticias' ) ), $box( 'k3g', $many, array( 'flex_direction' => 'row', 'flex_wrap' => 'wrap' ) ) ) ),
+		array( 'id' => 'k4', 'elType' => 'e-flexbox', 'settings' => array(), 'elements' => array( $w( 'k4h', 'e-heading', array( 'title' => array( '$$type' => 'escaped-html', 'value' => 'Liguilla' ) ) ), $row3 ) ),
+	);
+	l_reset( $portada, $keep );
+	$seen = Digitalisimo_AI_Fixed_Cards::find( $keep );
+	check( array( 4, 3, 4, 3 ) === array_column( $seen, 'columns' ) && array( 4, 3, 14, 3 ) === array_column( $seen, 'cards' ), 'L17: reconoce cuántas tarjetas van por fila en cada sección (también si envuelven, y en una atómica): ' . t_json( array_column( $seen, 'columns' ) ) );
+	$kp  = $CLASS::plan( array( 'action' => 'convert', 'post_id' => $portada ) );
+	$ks  = is_wp_error( $kp ) ? array() : array_map( function ( $item ) { return l_listings( $item['section'] )[0]; }, $kp['convert'] );
+	check( 4 === count( $ks ) && array( '4', '3', '4', '3' ) === array_map( 'l_cols', $ks ), 'L17: el listado conserva las tarjetas por fila del original aunque la página sea angosta (con add irían de dos en dos): ' . ( is_wp_error( $kp ) ? $kp->get_error_message() : t_json( array_map( 'l_cols', $ks ) ) ) );
+	check( array( '1', '1', '1', '1' ) === array_map( function ( $l ) { return l_cols( $l, '_mobile' ); }, $ks ), 'L17: en celular sigue yendo una por fila' );
+	check( 'classic' === $ks[0]['settings']['_skin'] && 'cards' === $ks[1]['settings']['_skin'], 'L17: sin marco si las tarjetas no lo tenían; con marco si lo tenían' );
+	check( 15 === $ks[0]['settings']['classic_title_typography_font_size']['size'] && 1.0 === (float) $ks[0]['settings']['classic_item_ratio']['size'], 'L17: con el tamaño del título y la proporción de la foto del original: ' . t_json( array( $ks[0]['settings']['classic_title_typography_font_size'] ?? null, $ks[0]['settings']['classic_item_ratio'] ?? null ) ) );
+	check( 12 === l_per( $ks[2] ) && 4 === l_per( $ks[0] ), 'L17: nunca más del máximo por lista' );
+	$kc  = $CLASS::card( array( 'action' => 'convert', 'post_id' => $portada ) );
+	check( $kc && t_plain( $kc['text'] ) && false !== strpos( $kc['text'], '«Últimas noticias» tenía más tarjetas que el máximo de una lista (doce)' ) && 1 === substr_count( $kc['text'], 'tenía más tarjetas' ), 'L17: si el original tenía más tarjetas que el máximo, la tarjeta de confirmación lo dice: ' . ( $kc['text'] ?? '' ) );
+	unset( $GLOBALS['block_theme'] );
+	l_reset( $portada, $tree );
 
 	/* ---------------- L16: quien busca un widget de entradas encuentra la herramienta ---------------- */
 	$fail = function ( $code ) { return apply_filters( 'wp_register_ability_args', array( 'execute_callback' => function () use ( $code ) { return '' === $code ? array( 'ok' => 1 ) : new WP_Error( $code, 'Unknown widget type.', array( 'status' => 404 ) ); } ), 'elementor/get-widget-schema' )['execute_callback']; };

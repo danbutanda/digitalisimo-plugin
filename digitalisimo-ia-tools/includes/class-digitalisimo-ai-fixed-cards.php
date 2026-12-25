@@ -11,7 +11,9 @@ defined( 'ABSPATH' ) || exit;
  *   hermanos seguidos con un título enlazado cada uno;
  * - una sección (bloque) es un título seguido de esas tarjetas; lo que se cambia (`parts`) son sólo las tarjetas, o el
  *   contenedor que no lleva otra cosa: el título, los botones y lo demás de la sección se quedan donde están;
- * - `parts` es siempre un tramo seguido de hermanos, así deshacer deja el orden exacto.
+ * - `parts` es siempre un tramo seguido de hermanos, así deshacer deja el orden exacto;
+ * - de cada bloque se lee también su acomodo, para que el listado que lo sustituye se vea igual: cuántas tarjetas van
+ *   por fila (`columns`), si tienen marco (`framed`), el tamaño de su título (`title_px`) y su foto (`image_id`).
  */
 final class Digitalisimo_AI_Fixed_Cards {
 	const HEADINGS = array( 'heading', 'e-heading', 'animated-headline', 'digitalisimo-advanced-heading' );
@@ -25,7 +27,7 @@ final class Digitalisimo_AI_Fixed_Cards {
 	/**
 	 * Los bloques de tarjetas fijas, en el orden de la página.
 	 *
-	 * @return array<int,array{title:string,parts:string[],cards:int,links:string[],image:bool,excerpt:bool,date:bool,layout:string}>
+	 * @return array<int,array{title:string,parts:string[],cards:int,links:string[],image:bool,excerpt:bool,date:bool,layout:string,columns:int,framed:bool,title_px:int,image_id:int}>
 	 */
 	public static function find( array $tree ) {
 		$ctx = array( 'title' => '', 'open' => null, 'blocks' => array() );
@@ -52,8 +54,10 @@ final class Digitalisimo_AI_Fixed_Cards {
 					$row['excerpt'] = $row['excerpt'] || ( ! in_array( $text, $f['titles'], true ) && mb_strlen( $text ) >= 60 );
 				}
 			}
-			$row['layout'] = ! $row['image'] ? 'headlines' : self::layout( $block );
-			$out[]         = $row;
+			$row['layout']  = ! $row['image'] ? 'headlines' : self::layout( $block, $cards );
+			$row['columns'] = 'featured' === $row['layout'] || 'list' === $row['layout'] ? 1 : self::per_row( $block, $tree );
+			$row           += self::style_of( $cards[0] );
+			$out[]          = $row;
 		}
 		return $out;
 	}
@@ -188,8 +192,11 @@ final class Digitalisimo_AI_Fixed_Cards {
 		return $out;
 	}
 
-	/** El diseño más parecido al de las tarjetas: una grande y varias chicas, una debajo de otra, o en columnas. */
-	private static function layout( array $block ) {
+	/**
+	 * El diseño más parecido al de las tarjetas: una grande y varias chicas; por renglón con la foto a un lado (si cada
+	 * tarjeta ya la tenía a un lado); o tarjetas en filas, con las columnas del original (per_row()).
+	 */
+	private static function layout( array $block, array $cards ) {
 		$first = $block['nodes'][0];
 		$kids  = self::children( $first );
 		if ( 1 === count( $block['nodes'] ) && 2 === count( $kids ) && $block['cards'] >= 3 ) {
@@ -198,11 +205,129 @@ final class Digitalisimo_AI_Fixed_Cards {
 				return 'featured';
 			}
 		}
-		$holder = 1 === count( $block['nodes'] ) ? $first : null;
-		while ( $holder && 1 === count( self::children( $holder ) ) ) {
-			$holder = self::children( $holder )[0];
+		$card = $cards[0];
+		$side = self::children( $card ) && ! self::stacked( $card ) && 0 === self::grid_columns( $card ) && 'section' !== ( $card['elType'] ?? '' );
+		return $side && 1 === self::per_row( $block, array() ) ? 'list' : 'grid';
+	}
+
+	/** Cuántas tarjetas van por fila en el original (1: una debajo de otra). */
+	private static function per_row( array $block, array $tree ) {
+		$nodes = $block['nodes'];
+		$cards = array();
+		foreach ( $nodes as $i => $node ) {
+			if ( $block['weak'] ? self::weak( $nodes, $i ) : self::strong( self::facts( $node ) ) ) {
+				$cards[] = $node;
+			}
 		}
-		return $holder && self::stacked( $holder ) ? 'list' : 'grid';
+		if ( $cards ) {
+			// Las tarjetas van sueltas junto al título: manda el contenedor de todas.
+			$at = null !== $block['parent'] && $tree ? self::locate( $tree, $block['parent'] ) : null;
+			return self::row_of( $at ? $at['node'] : null, $cards );
+		}
+		return self::rows( $nodes[0] );
+	}
+
+	/** Baja por los contenedores hasta la primera fila de tarjetas y dice cuántas lleva. */
+	private static function rows( array $node, $depth = 0 ) {
+		$kids  = self::children( $node );
+		$cards = array();
+		$with  = array();
+		foreach ( $kids as $i => $kid ) {
+			if ( self::weak( $kids, $i ) || self::strong( self::facts( $kid ) ) ) {
+				$cards[] = $kid;
+			} elseif ( self::cover( $kid )['n'] > 0 ) {
+				$with[] = $kid;
+			}
+		}
+		if ( $cards ) {
+			return self::row_of( $node, $cards );
+		}
+		if ( ! $with || $depth > 8 ) {
+			return 1;
+		}
+		if ( self::stacked( $node ) || 1 === count( $with ) ) {
+			return self::rows( $with[0], $depth + 1 ); // Filas una debajo de otra: cuenta la primera.
+		}
+		$sum = 0; // Columnas lado a lado, cada una con sus tarjetas.
+		foreach ( $with as $kid ) {
+			$sum += self::rows( $kid, $depth + 1 );
+		}
+		return max( 1, $sum );
+	}
+
+	/** Cuántas de esas tarjetas, hermanas dentro de $holder, caben en una fila. */
+	private static function row_of( $holder, array $cards ) {
+		$n = count( $cards );
+		if ( ! is_array( $holder ) ) {
+			return 1;
+		}
+		$grid = self::grid_columns( $holder );
+		if ( $grid > 0 ) {
+			return $grid;
+		}
+		if ( self::stacked( $holder ) ) {
+			return 1;
+		}
+		$width = self::own_width( $cards[0] );
+		// Con ancho propio (25 %: cuatro) caben ésas aunque haya más y envuelvan; sin él, todas en una fila.
+		return $width > 0 && $width < 100 ? max( 1, min( $n, (int) round( 100 / $width ) ) ) : $n;
+	}
+
+	/** Las columnas de un contenedor en rejilla (CSS grid), o 0 si no lo es. */
+	private static function grid_columns( array $node ) {
+		$s = (array) ( $node['settings'] ?? array() );
+		if ( 'container' === ( $node['elType'] ?? '' ) && 'grid' === (string) ( $s['container_type'] ?? '' ) ) {
+			return max( 1, (int) ( is_array( $s['grid_columns_grid'] ?? null ) ? ( $s['grid_columns_grid']['size'] ?? 3 ) : 3 ) );
+		}
+		$tracks = self::prop( $node, 'grid-template-columns' );
+		if ( '' === $tracks || 'grid' !== self::prop( $node, 'display' ) ) {
+			return 0;
+		}
+		if ( preg_match( '/repeat\(\s*(\d+)/', $tracks, $m ) ) {
+			return max( 1, (int) $m[1] );
+		}
+		return max( 1, count( preg_split( '/\s+/', trim( $tracks ) ) ) );
+	}
+
+	/**
+	 * Cómo es una tarjeta: si tiene marco (fondo, borde o sombra propios), el tamaño en px del título (0 si no lo dice)
+	 * y el adjunto de su foto (0 si no es de la biblioteca).
+	 *
+	 * @return array{framed:bool,title_px:int,image_id:int}
+	 */
+	private static function style_of( array $card ) {
+		$s      = (array) ( $card['settings'] ?? array() );
+		$framed = in_array( (string) ( $s['background_background'] ?? '' ), array( 'classic', 'gradient' ), true ) || '' !== (string) ( $s['border_border'] ?? '' ) || 'yes' === (string) ( $s['box_shadow_box_shadow_type'] ?? '' );
+		foreach ( array( 'background', 'background-color', 'border', 'border-width', 'box-shadow' ) as $name ) {
+			$framed = $framed || ! in_array( self::prop( $card, $name ), array( '', 'null', 'none', '[]' ), true );
+		}
+		$out  = array( 'framed' => $framed, 'title_px' => 0, 'image_id' => 0 );
+		$walk = function ( array $node ) use ( &$walk, &$out ) {
+			$type = (string) ( $node['widgetType'] ?? '' );
+			$set  = (array) ( $node['settings'] ?? array() );
+			if ( 0 === $out['title_px'] && ( in_array( $type, self::HEADINGS, true ) || 'image-box' === $type ) ) {
+				$key  = 'image-box' === $type ? 'title_typography_font_size' : 'typography_font_size';
+				$size = is_array( $set[ $key ] ?? null ) ? $set[ $key ] : json_decode( self::prop( $node, 'font-size' ), true );
+				if ( is_array( $size ) && 'px' === (string) ( $size['unit'] ?? 'px' ) && is_numeric( $size['size'] ?? null ) ) {
+					$out['title_px'] = (int) round( (float) $size['size'] );
+				}
+			}
+			if ( 0 === $out['image_id'] && in_array( $type, self::IMAGES, true ) && is_array( $set['image'] ?? null ) ) {
+				array_walk_recursive(
+					$set['image'],
+					function ( $leaf, $key ) use ( &$out ) {
+						if ( 0 === $out['image_id'] && in_array( (string) $key, array( 'id', 'value' ), true ) && is_int( $leaf ) && $leaf > 0 ) {
+							$out['image_id'] = $leaf;
+						}
+					}
+				);
+			}
+			foreach ( self::children( $node ) as $kid ) {
+				$walk( $kid );
+			}
+		};
+		$walk( $card );
+		return $out;
 	}
 
 	/** ¿El contenedor pone lo suyo una cosa debajo de otra? */
@@ -215,7 +340,11 @@ final class Digitalisimo_AI_Fixed_Cards {
 		if ( 'container' === $type ) {
 			return 'grid' !== (string) ( $s['container_type'] ?? '' ) && in_array( (string) ( $s['flex_direction'] ?? 'column' ), array( '', 'column', 'column-reverse' ), true );
 		}
-		return 'e-flexbox' === $type && 0 === strpos( self::prop( $node, 'flex-direction' ), 'column' ) && 'grid' !== self::prop( $node, 'display' );
+		$display = self::prop( $node, 'display' );
+		if ( 'e-div-block' === $type && ! in_array( $display, array( 'flex', 'inline-flex', 'grid' ), true ) ) {
+			return true; // Un bloque normal: lo suyo va uno debajo de otro.
+		}
+		return in_array( $type, array( 'e-flexbox', 'e-div-block' ), true ) && 0 === strpos( self::prop( $node, 'flex-direction' ), 'column' ) && 'grid' !== $display;
 	}
 
 	/** El valor de una propiedad en los estilos locales (escritorio) de un elemento atómico, como texto. */
