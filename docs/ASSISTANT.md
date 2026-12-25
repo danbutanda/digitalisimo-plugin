@@ -1065,6 +1065,7 @@ parchado.) Ahora:
   respuesta cortada (`truncated`) o dañada se rescata (`partial()`: sólo páginas completas) y el paso `texts_rest` pide una
   vez las que faltan. Lo que aun así falte lleva los textos de base **y se dice**: aviso en la pantalla, `creado.base_texts`
   en `site-profile` y una línea en el contexto del Asistente. «Ampliar» con IA pide sólo los textos de lo nuevo.
+  Pasar de Completo a Detallado ya no termina en error: los textos de la página del blog se tomaban por artículos.
 - **El HTML que recibe quien visita (2026-12-24).** Un solo H1: sin el constructor, el tema ponía «Inicio» encima de la
   portada; en las páginas del asistente que traen su H1, el tema ya no imprime el suyo (tema DIGITALÍSIMO y Hello por su
   filtro, los de bloques por el bloque «Título» y los demás por `the_title` antes del contenido); los artículos y las demás
