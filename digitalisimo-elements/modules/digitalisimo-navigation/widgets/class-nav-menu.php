@@ -19,8 +19,8 @@ defined( 'ABSPATH' ) || exit;
  *
  * - **Controles**: los 56 del widget de PRO y sus 5 grupos, con el mismo nombre, tipo, valor por defecto, opciones,
  *   condiciones y dispositivos (estructura y controles derivados de PRO Elements, GPL); textos en español y selectores
- *   sobre el marcado propio. Las clases que PRO pone en el contenedor del widget (`prefix_class`) son propias:
- *   `digi-nav--align-*`, `digi-nav--dropdown-*`, `digi-nav--stretch`, `digi-nav--text-*`, `digi-nav--toggle`.
+ *   sobre el marcado propio. Uno más, que PRO no tiene: `menu_nowrap` («Una sola línea»), apagado de fábrica. Las clases
+ *   que PRO pone en el contenedor del widget (`prefix_class`) son propias: `digi-nav--align-*`, `digi-nav--dropdown-*`, `digi-nav--stretch`, `digi-nav--text-*`, `digi-nav--toggle`.
  * - **Marcado** (patrón de navegación de divulgación, sin SmartMenus ni jQuery):
  *   `div.digi-nav` › `nav.digi-nav__main.digi-nav__container` (menú principal, `aria-label` = «Nombre del menú»),
  *   `button.digi-nav__toggle` (hamburguesa, `aria-expanded`/`aria-controls`) y `nav.digi-nav__dropdown.digi-nav__container`
@@ -270,6 +270,27 @@ class Nav_Menu extends \Elementor\Widget_Base {
 				'prefix_class'       => 'digi-nav--align-',
 				'condition'          => array(
 					'layout!' => 'dropdown',
+				),
+			)
+		);
+
+		// Propio (PRO no lo tiene): sin él, un menú que no cabe pasa a otra fila (`flex-wrap: wrap` de la hoja). Apagado de
+		// fábrica: sólo escribe CSS si se enciende.
+		$this->add_control(
+			'menu_nowrap',
+			array(
+				'label'        => esc_html__( 'Una sola línea', 'pro-elements' ),
+				'type'         => Controls_Manager::SWITCHER,
+				'description'  => esc_html__( 'El menú no pasa a otra fila aunque no quepa: si se sale, baja el tamaño de la letra o la separación.', 'pro-elements' ),
+				'label_off'    => esc_html__( 'No', 'pro-elements' ),
+				'label_on'     => esc_html__( 'Sí', 'pro-elements' ),
+				'return_value' => 'nowrap',
+				'default'      => '',
+				'selectors'    => array(
+					'{{WRAPPER}} .digi-nav--layout-horizontal .digi-nav__list' => 'flex-wrap: {{VALUE}}',
+				),
+				'condition'    => array(
+					'layout' => 'horizontal',
 				),
 			)
 		);

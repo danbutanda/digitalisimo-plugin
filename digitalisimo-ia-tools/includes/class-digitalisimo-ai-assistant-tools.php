@@ -125,6 +125,8 @@ final class Digitalisimo_AI_Assistant_Tools {
 		// La página, el elemento o su contenedor no existen: el constructor lo dice al buscarlos en el árbol, antes de
 		// guardar (conversación real: un element_id de otra lectura quedó como «desconocido» y no se pudo corregir).
 		'elementor_not_found', 'element_not_found',
+		// Una pieza clásica: el constructor la rechaza al mirar su tipo, antes de guardar.
+		'elementor_v3_not_supported',
 		// Un componente sólo admite elementos del constructor nuevo: manage-component lo valida antes de crear o guardar
 		// (conversación real: la persona confirmó la tarjeta y el resultado quedó como «no pude confirmar si se hizo»).
 		'non_atomic_element_in_component' );
@@ -169,6 +171,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * corto, porque cuenta en cada petición.
 	 */
 	const DESCRIPTION_NOTES = array(
+		'elementor/manage-elements' => 'Sólo piezas del constructor nuevo (e-…). Las clásicas (nav-menu, heading, button, container…): digitalisimo-ia/classic-content (read y update su contenido; read_style y style su diseño).',
 		'elementor/get-page-structure' => 'Si es grande llega recortada por niveles (faltan_nodos): pide la rama con element_id. Nunca uses un id que no viste.',
 		// Conversación real: la regla de pedir dirección y hora sólo estaba en otra herramienta y no se aplicó; el
 		// Asistente consultó los errores una vez, culpó a la memoria y mandó a la persona a escribirle a su hosting.
@@ -609,21 +612,42 @@ final class Digitalisimo_AI_Assistant_Tools {
 		return '' === $text ? md5( $data ) : md5( "content\0" . $text );
 	}
 
+	/** La persona pide que los enlaces anteriores dejen de servir («anula los enlaces de antes»). */
+	const REVOKE_ASK = '/(?<![\p{L}])(?:revo[cq]|an[uú]l|inval[ií]d|cancel|desactiv|elimin|b[oó]rr|qu[ií]t)[\p{L}]*(?=[^.!?\n]{0,60}(?<![\p{L}])(?:enlaces?|links?|ligas?|vistas? previas?)(?![\p{L}]))|(?:enlaces?|links?|ligas?)[^.!?\n]{0,60}(?:ya\s+no|dejen?\s+de)\s+(?:sirv|funcion|abr)/iu';
+	/** …o un enlace para alguien más, o que dure («para mandárselo a mi socio», «que dure una semana»). */
+	const SHARE_ASK  = '/(?<![\p{L}])(?:compart|m[aá]nd|env[ií]|p[aá]s[ae]r?(?:le|lo|se)|dure|d[ií]as?(?![\p{L}])|semana|horas?(?![\p{L}])|client|soci[oa]|jef[ea])/iu';
+
+	/**
+	 * Crear una vista previa no anula los enlaces que ya se compartieron, salvo que la persona lo pida (conversación real:
+	 * el modelo mandó `revoke_previous_links: true` sin que nadie lo dijera).
+	 */
+	public static function keep_links( array $entry, $input, $said ) {
+		if ( self::PREVIEW_TOOL === ( $entry['name'] ?? '' ) && is_array( $input ) && ! preg_match( self::REVOKE_ASK, (string) $said ) ) {
+			unset( $input['revoke_previous_links'] );
+		}
+		return $input;
+	}
+
 	/**
 	 * La vista previa crea un enlace ANÓNIMO a contenido sin publicar (con DIGITALÍSIMO Elements dura 24 h por defecto,
-	 * hasta 7 días, y `revoke_previous_links` anula los que ya compartió el dueño): por eso se anota como escritura y va
-	 * con tarjeta. Sólo corre sin tarjeta, como lectura, sobre un borrador propio de esta conversación (own_draft()), y
-	 * entonces sin revocar nada y con la vigencia topada a PREVIEW_READ_MINUTES.
+	 * hasta 7 días). Para que la propia persona vea algo no hace falta tarjeta: corre como lectura, sin revocar nada y con
+	 * la vigencia topada a PREVIEW_READ_MINUTES, sobre un borrador de esta conversación (own_draft()) o cualquier documento
+	 * que ella puede editar. Con tarjeta van revocar los anteriores (sólo llega aquí si lo pidió: keep_links()) y, si no es
+	 * un borrador de la conversación, un enlace de más de ese tiempo que pidió para compartir.
 	 *
-	 * @param int[] $drafts IDs de los borradores que creó esta conversación.
+	 * @param int[]  $drafts IDs de los borradores que creó esta conversación.
+	 * @param string $said   Lo último que escribió la persona.
 	 * @return array|null La entrada con la que corre como lectura, o null si va con tarjeta.
 	 */
-	public static function preview_read( array $entry, $input, array $drafts ) {
-		if ( self::PREVIEW_TOOL !== ( $entry['name'] ?? '' ) || ! is_array( $input ) || ! is_numeric( $input['post_id'] ?? null ) || ! self::own_draft( (int) $input['post_id'], $drafts ) ) {
+	public static function preview_read( array $entry, $input, array $drafts, $said = '' ) {
+		if ( self::PREVIEW_TOOL !== ( $entry['name'] ?? '' ) || ! is_array( $input ) || ! is_numeric( $input['post_id'] ?? null ) || ! empty( $input['revoke_previous_links'] ) ) {
+			return null;
+		}
+		$asked = is_numeric( $input['expires_in_minutes'] ?? null ) ? (int) $input['expires_in_minutes'] : self::PREVIEW_READ_MINUTES;
+		if ( ! self::own_draft( (int) $input['post_id'], $drafts ) && ( ! current_user_can( 'edit_post', (int) $input['post_id'] ) || ( $asked > self::PREVIEW_READ_MINUTES && preg_match( self::SHARE_ASK, (string) $said ) ) ) ) {
 			return null;
 		}
 		unset( $input['revoke_previous_links'] );
-		$asked = is_numeric( $input['expires_in_minutes'] ?? null ) ? (int) $input['expires_in_minutes'] : self::PREVIEW_READ_MINUTES;
 		if ( isset( $entry['schema']['properties']['expires_in_minutes'] ) ) {
 			$input['expires_in_minutes'] = max( 1, min( $asked, self::PREVIEW_READ_MINUTES ) );
 		} else {
@@ -1191,7 +1215,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 			}
 			$applied = self::not_applied( $result );
 			// Un elemento o una página que no existe: en llano, con la forma de obtener los ids vigentes.
-			$plain   = self::missing_text( (string) $result->get_error_code(), (string) $result->get_error_message(), $input );
+			$plain   = self::CLASSIC_CODE === $result->get_error_code() ? 'Esa es una pieza clásica del constructor. ' . self::classic_hint() : self::missing_text( (string) $result->get_error_code(), (string) $result->get_error_message(), $input );
 			$out     = ( is_wp_error( $why ) && '' !== self::reason( $why ) ) || ! is_wp_error( $why ) ? self::denial( $why, $applied ) : array( 'status' => 'error', 'error' => '' !== $plain ? $plain : self::clip( self::scrub( wp_strip_all_tags( (string) self::marca_text( (string) $result->get_error_message() ) ) ), 400 ) );
 			if ( $applied ) {
 				$out['not_applied'] = true;
@@ -1311,7 +1335,8 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * tarjeta y la herramienta la rechazó después). Lee el mismo documento que leerá la herramienta (document_tree()):
 	 * - crear un componente a partir de un elemento de una página: si ese elemento no existe, o si lleva piezas que un
 	 *   componente no admite (sólo las del constructor nuevo);
-	 * - cambiar elementos de una página: si alguno de los ids no existe en ese documento.
+	 * - cambiar elementos de una página: si alguno de los ids no existe en ese documento o es una pieza clásica, que esa
+	 *   herramienta rechaza (classic_ops()).
 	 * Si no se puede leer el documento, no se sabe: null y la llamada sigue su camino.
 	 *
 	 * @return array|null El resultado (error, sin aplicar nada) que recibe el modelo en lugar de la tarjeta, o null.
@@ -1349,8 +1374,71 @@ final class Digitalisimo_AI_Assistant_Tools {
 			if ( $gone ) {
 				return array( 'status' => 'error', 'not_applied' => true, 'error' => 'No se propuso: ' . ( 1 === count( $gone ) ? 'el elemento ' . implode( '', $gone ) . ' no existe' : 'los elementos ' . implode( ', ', array_slice( $gone, 0, 8 ) ) . ' no existen' ) . ' en ese documento (pudieron borrarse, cambiar de id al rehacerse la página o ser de otra página). ' . self::ids_hint() . ' Después vuelve a proponer el cambio completo.' );
 			}
+			return self::classic_ops( $tree, $input['operations'] );
 		}
 		return null;
+	}
+
+	/** El código con que el constructor rechaza una pieza clásica, y las que sí acepta aunque lo sean. */
+	const CLASSIC_CODE  = 'elementor_v3_not_supported';
+	const CLASSIC_TOOL  = 'digitalisimo-ia/classic-content';
+	const CLASSIC_KNOWN = array( 'nav-menu', 'theme-post-content', 'theme-post-title', 'theme-post-featured-image', 'theme-post-excerpt', 'theme-archive-title' );
+
+	/** Con qué sí se cambia una pieza clásica. */
+	public static function classic_hint() {
+		$tool = self::tool_name( self::CLASSIC_TOOL );
+		return 'Su diseño (letra, color, alineación, espacios, ancho, menú en una sola línea) se cambia con ' . $tool . ': read_style para ver sus ajustes y style para cambiarlos; sus textos, enlaces e imágenes, con read y update de la misma herramienta.';
+	}
+
+	/** ¿Es una pieza que manage-elements rechaza? Con la misma regla del constructor si está cargado; si no, por su nombre. */
+	public static function is_classic( array $node ) {
+		$type = (string) ( $node['widgetType'] ?? ( $node['elType'] ?? '' ) );
+		if ( '' === $type ) {
+			return false;
+		}
+		$context = '\Elementor\Modules\Mcp\Abilities\Utils\Widget_Context_Helper';
+		$atomic  = '\Elementor\Modules\GlobalClasses\Utils\Atomic_Elements_Utils';
+		try {
+			if ( class_exists( $context ) && class_exists( $atomic ) ) {
+				if ( $context::is_v3_allowlisted( $type ) ) {
+					return false;
+				}
+				$object = $atomic::get_element_instance( $type );
+				return ! ( $object && $atomic::is_atomic_element( $object ) );
+			}
+		} catch ( \Throwable $e ) {
+			return false; // No se sabe: decide la herramienta.
+		}
+		return 0 !== strpos( $type, 'e-' ) && ! in_array( $type, self::CLASSIC_KNOWN, true );
+	}
+
+	/**
+	 * Un cambio de manage-elements sobre piezas clásicas: la herramienta lo rechazaría DESPUÉS de confirmar (conversación
+	 * real: la persona confirmó el menú de una cabecera y la respuesta fue `elementor_v3_not_supported`). Se le dice al
+	 * modelo ahora, con la herramienta que sí puede y con lo que no se puede (quitar, mover o duplicar lo clásico).
+	 */
+	private static function classic_ops( array $tree, array $operations ) {
+		$found = array();
+		$moves = false;
+		foreach ( $operations as $op ) {
+			$id   = is_array( $op ) && is_scalar( $op['element_id'] ?? null ) ? (string) $op['element_id'] : '';
+			$node = '' !== $id ? self::tree_find( $tree, $id ) : null;
+			if ( null === $node || ! self::is_classic( $node ) ) {
+				continue;
+			}
+			$found[ $id ] = '«' . self::clip( $id, 40 ) . '» (' . self::clip( (string) ( $node['widgetType'] ?? ( $node['elType'] ?? '' ) ), 40 ) . ')';
+			$moves        = $moves || in_array( $op['action'] ?? '', array( 'delete', 'move', 'duplicate' ), true );
+		}
+		if ( ! $found ) {
+			return null;
+		}
+		return array(
+			'status'      => 'error',
+			'not_applied' => true,
+			'error'       => 'No se propuso, para que la persona no confirme algo que no puede hacerse: ' . implode( ', ', array_slice( $found, 0, 8 ) ) . ( 1 === count( $found ) ? ' es una pieza clásica' : ' son piezas clásicas' ) . ' y esta herramienta sólo cambia las del constructor nuevo. ' . self::classic_hint() . ' Propónlo ahora por ahí, con el mismo post_id y element_id.'
+				. ( $moves ? ' Quitar, mover o duplicar una pieza clásica no se puede; para que no se vea, style con hide_desktop, hide_tablet y hide_mobile en true.' : '' )
+				. ( count( $operations ) > count( $found ) ? ' Los cambios a las demás piezas, vuelve a proponerlos aquí sin éstas.' : '' ),
+		);
 	}
 
 	/**
@@ -1453,6 +1541,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 		$done = 0;
 		$why  = array();
 		$gone = false;
+		$classic = false;
 		foreach ( array_values( $result['results'] ) as $n => $row ) {
 			$status = is_array( $row ) && is_string( $row['status'] ?? null ) ? $row['status'] : '';
 			if ( 'ok' === $status ) {
@@ -1465,6 +1554,10 @@ final class Digitalisimo_AI_Assistant_Tools {
 			$index  = is_numeric( $row['index'] ?? null ) ? (int) $row['index'] : $n;
 			$plain  = self::missing_text( is_scalar( $row['code'] ?? null ) ? (string) $row['code'] : '', is_scalar( $row['message'] ?? null ) ? (string) $row['message'] : '', $input, $index, false );
 			$gone   = $gone || '' !== $plain;
+			if ( self::CLASSIC_CODE === ( $row['code'] ?? '' ) ) {
+				$plain   = 'es una pieza clásica';
+				$classic = true;
+			}
 			$reason = '' !== $plain ? $plain : rtrim( self::clip( self::scrub( wp_strip_all_tags( (string) self::marca_text( is_scalar( $row['message'] ?? null ) ? (string) $row['message'] : 'sin motivo' ) ) ), 160 ), '. ' );
 			$why[]  = 'la ' . ( $index + 1 ) . ': ' . self::lower_first( $reason );
 		}
@@ -1474,7 +1567,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 		}
 		$total   = $done + $failed;
 		$reasons = implode( '; ', array_slice( $why, 0, 6 ) ) . ( $failed > 6 ? '; y ' . ( $failed - 6 ) . ' más' : '' );
-		$hint    = $gone ? ' ' . self::ids_hint() : '';
+		$hint    = ( $gone ? ' ' . self::ids_hint() : '' ) . ( $classic ? ' ' . self::classic_hint() : '' );
 		if ( ! $done ) {
 			// «No se aplicó nada» sólo donde una operación fallida no deja nada escrito (BULK_ATOMIC); en las demás una
 			// fila puede fallar después de crear algo, y el resultado sigue como desconocido, ya con su motivo.

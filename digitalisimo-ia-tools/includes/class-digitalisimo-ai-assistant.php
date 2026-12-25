@@ -3,6 +3,7 @@ defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/class-digitalisimo-ai-assistant-card.php';
 require_once __DIR__ . '/class-digitalisimo-ai-assistant-suggestions.php';
+require_once __DIR__ . '/class-digitalisimo-ai-assistant-cut.php';
 
 /**
  * El Asistente IA nativo de WordPress (docs/ASSISTANT.md): la interfaz del chat asistente de `@digitalisimo/ui`
@@ -239,6 +240,7 @@ final class Digitalisimo_AI_Assistant {
 		register_rest_route( self::NS, $base . 'message', array( 'methods' => 'POST', 'callback' => array( __CLASS__, 'rest_message' ), 'permission_callback' => $can ) );
 		register_rest_route( self::NS, $base . 'confirm', array( 'methods' => 'POST', 'callback' => array( __CLASS__, 'rest_confirm' ), 'permission_callback' => $can ) );
 		register_rest_route( self::NS, $base . 'continue', array( 'methods' => 'POST', 'callback' => array( __CLASS__, 'rest_continue' ), 'permission_callback' => $can ) );
+		register_rest_route( self::NS, $base . 'check', array( 'methods' => 'POST', 'callback' => array( __CLASS__, 'rest_check' ), 'permission_callback' => $can ) );
 		register_rest_route( self::NS, $base . 'log', array( 'methods' => 'GET', 'callback' => array( __CLASS__, 'rest_log' ), 'permission_callback' => array( __CLASS__, 'permission_log' ) ) );
 	}
 
@@ -497,10 +499,15 @@ final class Digitalisimo_AI_Assistant {
 		} elseif ( true !== ( $allowed = Digitalisimo_AI_Assistant_Tools::permission( $entry, $action['call']['input'], $action['kind'] ) ) ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition
 			$result = Digitalisimo_AI_Assistant_Tools::already_so( $allowed ) ?? Digitalisimo_AI_Assistant_Tools::denial( $allowed );
 		} else {
+			$proof                                = Digitalisimo_AI_Assistant_Cut::proof( $entry['name'], self::confirmed_shape( $action ) );
 			$conv['pending'][ $index ]['state']   = 'running';
 			$conv['pending'][ $index ]['started'] = time();
+			// Lo que había justo antes: si esto se corta, el servidor compara y dice si quedó (Digitalisimo_AI_Assistant_Cut).
+			$conv['pending'][ $index ]['proof']   = $proof;
 			Digitalisimo_AI_Assistant_History::save( $conv );
 			Digitalisimo_AI_Assistant_Guard::renew_all();
+			// La pantalla sabe que el cambio ya empezó: si no llega nada más, pregunta sola qué pasó (rest_check()).
+			$emit( array( 'type' => 'running', 'id' => (string) $action['id'] ) );
 			// Rehacer un borrador con cambios de la persona: lo acaba de aprobar en la tarjeta.
 			self::$confirmed_draft = ! empty( $action['edited'] ) && is_numeric( $action['call']['input']['post_id'] ?? null ) ? (int) $action['call']['input']['post_id'] : 0;
 			try {
@@ -509,18 +516,129 @@ final class Digitalisimo_AI_Assistant {
 			} finally {
 				self::$confirmed_draft = 0;
 			}
+			if ( 'unknown' === $result['status'] ) {
+				// La herramienta falló sin decir si se hizo: lo comprueba el servidor, no el modelo.
+				$checked = Digitalisimo_AI_Assistant_Cut::result( $entry, $action['call']['input'], $proof, (string) ( $result['error'] ?? '' ) );
+				$extra   = self::cut_mark( $entry, $action, $checked );
+				$result  = 'unknown' === $checked['status'] ? $result : $checked;
+			}
 			self::remember_draft( $conv, $entry, $result, $action['call']['input'] );
 			$result = self::preview_span( $entry, $action['call']['input'], $result );
 			if ( in_array( $result['status'], array( 'ok', 'partial' ), true ) ) {
 				// Lo aprobó la persona: el modelo lo lee (`confirmado_por_la_persona`) y la conversación lo recuerda, con su
 				// change_id, para no deshacerlo sin que ella lo pida (second_look()).
 				$result['confirmed'] = true;
-				$extra               = array( 'confirmed' => true, 'change' => self::change_of( $result ) ) + array_filter( array( 'post' => self::post_of( (array) ( $action['call']['input'] ?? array() ) ) ) );
+				$extra              += array( 'confirmed' => true, 'change' => self::change_of( $result ) ) + array_filter( array( 'post' => self::post_of( (array) ( $action['call']['input'] ?? array() ) ) ) );
 			}
 		}
 		array_splice( $conv['pending'], $index, 1 );
 		self::tool_result( $conv, $action['call'], $result, $action['kind'], $emit, $action['label'] ?? '', null, $extra );
 		return $action;
+	}
+
+	/** La entrada de una acción guardada, como arreglo. */
+	private static function confirmed_shape( array $action ) {
+		return is_array( $action['call']['input'] ?? null ) ? $action['call']['input'] : array();
+	}
+
+	/** Lo que se anota en el paso de una acción que se cortó o quedó sin saberse (Digitalisimo_AI_Assistant_Cut::twice()). */
+	private static function cut_mark( array $entry, array $action, array $checked ) {
+		return array( 'cut' => array( 'key' => Digitalisimo_AI_Assistant_Cut::key( $entry['name'], self::confirmed_shape( $action ) ), 'verdict' => (string) ( $checked['verdict'] ?? '' ) ) );
+	}
+
+	/**
+	 * Cierra una acción que se estaba ejecutando cuando se cortó: el servidor compara lo pedido con lo guardado y se lo dice
+	 * a la persona en una línea (sí quedó, no quedó o, sólo si no hay con qué comprobarlo, no se sabe); el modelo recibe lo
+	 * mismo. La acción ya no está en lo pendiente.
+	 */
+	private static function settle_cut( array &$conv, array $action, callable $emit ) {
+		$entry   = Digitalisimo_AI_Assistant_Tools::catalog()[ $action['call']['ability'] ] ?? array( 'name' => (string) $action['call']['ability'], 'ability' => null, 'schema' => array(), 'wrapped' => false );
+		$checked = is_object( $entry['ability'] ?? null ) ? Digitalisimo_AI_Assistant_Cut::result( $entry, self::confirmed_shape( $action ), is_array( $action['proof'] ?? null ) ? $action['proof'] : array() ) : array( 'status' => 'unknown', 'verdict' => '', 'error' => Digitalisimo_AI_Assistant_Cut::UNKNOWN_TEXT );
+		$extra   = self::cut_mark( $entry, $action, $checked );
+		$texts   = array( 'yes' => Digitalisimo_AI_Assistant_Cut::YES_TEXT, 'no' => Digitalisimo_AI_Assistant_Cut::NO_TEXT );
+		$text    = $texts[ $checked['verdict'] ] ?? Digitalisimo_AI_Assistant_Cut::UNKNOWN_TEXT;
+		if ( 'ok' === $checked['status'] ) {
+			$checked['confirmed'] = true;
+			$extra               += array( 'confirmed' => true, 'change' => '' ) + array_filter( array( 'post' => self::post_of( self::confirmed_shape( $action ) ) ) );
+		}
+		self::tool_result( $conv, $action['call'], $checked, $action['kind'], $emit, $action['label'] ?? '', null, $extra );
+		$what = trim( (string) ( $action['card']['text'] ?? '' ) );
+		if ( '' === $checked['verdict'] && '' !== $what ) {
+			$text .= ' Era para ' . lcfirst( (string) preg_replace( '/^Voy a /u', '', $what ) );
+		}
+		self::notice( $conv, $emit, $text, 'yes' === $checked['verdict'] ? 'info' : 'error' );
+	}
+
+	/** Lo que se le dice a la persona mientras la petición cortada todavía tiene tomada la conversación. */
+	const CHECKING     = 'Se cortó la conexión con tu sitio mientras hacía el cambio. No lo repitas: estoy comprobando si quedó.';
+	const CHECKING_YES = 'Se cortó la conexión con tu sitio, pero el cambio ya aparece guardado. Termino de comprobarlo…';
+
+	/**
+	 * La pantalla perdió la respuesta de una petición (se cortó, venció) o abrió una conversación con una acción a medio
+	 * hacer: qué pasó. Evento `check` con `state`:
+	 * - `none`: no hay ninguna acción a medias; lo hecho está guardado y la pantalla relee la conversación;
+	 * - `running`: la conversación sigue tomada por esa petición (viva, o muerta sin soltar su candado): `text` para la
+	 *   persona, sin escribir nada; la pantalla vuelve a preguntar;
+	 * - `settled`: la acción se cerró, comprobada (settle_cut()), y el turno sigue para que el modelo termine o cambie de
+	 *   camino, sin que la persona tenga que escribir.
+	 */
+	public static function rest_check( $request ) {
+		$user = get_current_user_id();
+		$id   = absint( $request->get_param( 'conversation' ) );
+		$conv = $id ? Digitalisimo_AI_Assistant_History::get( $id, $user, true ) : null;
+		if ( ! $conv ) {
+			return self::missing();
+		}
+		$find = function ( array $conv ) {
+			foreach ( $conv['pending'] as $i => $action ) {
+				if ( 'running' === ( $action['state'] ?? '' ) ) {
+					return $i;
+				}
+			}
+			return null;
+		};
+		$say   = function ( array $event ) {
+			return rest_ensure_response( array( 'events' => array( array( 'type' => 'check' ) + $event, array( 'type' => 'done', 'pending' => 0 ) ) ) );
+		};
+		$locks = self::locks( $user, $id );
+		if ( is_wp_error( $locks ) ) {
+			$index = $find( $conv );
+			if ( null === $index ) {
+				// Ya no hay cambio a medias, pero la petición sigue (el modelo está contestando).
+				return $say( array( 'state' => 'running', 'text' => '' ) );
+			}
+			$action = $conv['pending'][ $index ];
+			$entry  = Digitalisimo_AI_Assistant_Tools::catalog()[ $action['call']['ability'] ] ?? null;
+			// Mientras siga tomada, sólo vale el sí: un «todavía no» puede cambiar en un segundo.
+			$done   = $entry && 'yes' === Digitalisimo_AI_Assistant_Cut::verdict( $entry, self::confirmed_shape( $action ), is_array( $action['proof'] ?? null ) ? $action['proof'] : array() );
+			return $say( array( 'state' => 'running', 'text' => $done ? self::CHECKING_YES : self::CHECKING ) );
+		}
+		try {
+			$conv  = Digitalisimo_AI_Assistant_History::get( $id, $user, true );
+			$index = $conv ? $find( $conv ) : null;
+			if ( null === $index ) {
+				return $say( array( 'state' => 'none', 'text' => '' ) );
+			}
+			return self::respond(
+				$request,
+				$conv,
+				function ( array &$conv, callable $emit ) use ( $index ) {
+					$action = $conv['pending'][ $index ];
+					array_splice( $conv['pending'], $index, 1 );
+					$emit( array( 'type' => 'check', 'state' => 'settled', 'id' => (string) $action['id'] ) );
+					self::settle_cut( $conv, $action, $emit );
+					if ( $conv['pending'] || ! empty( $action['shortcut'] ) ) {
+						return;
+					}
+					$target = Digitalisimo_AI_Assistant_Model::target();
+					if ( ! is_wp_error( $target ) ) {
+						self::turn( $conv, $target, $emit );
+					}
+				}
+			);
+		} finally {
+			self::unlock( $locks );
+		}
 	}
 
 	/**
@@ -773,16 +891,17 @@ final class Digitalisimo_AI_Assistant {
 
 	/**
 	 * Lo pendiente al llegar otro mensaje: lo que esperaba confirmación queda cancelado; lo que estaba ejecutándose
-	 * (un proceso que murió a medias) queda como resultado desconocido, nunca como «cancelado».
+	 * (un proceso que murió a medias) lo comprueba el servidor (settle_cut()), nunca queda como «cancelado».
 	 */
 	private static function settle_pending( array &$conv, callable $emit ) {
 		$pending         = $conv['pending'];
 		$conv['pending'] = array();
 		foreach ( $pending as $action ) {
-			$result = 'running' === ( $action['state'] ?? '' )
-				? array( 'status' => 'unknown', 'error' => 'La acción se estaba ejecutando cuando se cortó: no se sabe si terminó. Revísala en el sitio antes de repetirla.' )
-				: array( 'status' => 'cancelled', 'error' => 'La persona no lo confirmó y escribió otro mensaje.' );
-			self::tool_result( $conv, $action['call'], $result, $action['kind'], $emit, $action['label'] ?? '' );
+			if ( 'running' === ( $action['state'] ?? '' ) ) {
+				self::settle_cut( $conv, $action, $emit );
+				continue;
+			}
+			self::tool_result( $conv, $action['call'], array( 'status' => 'cancelled', 'error' => 'La persona no lo confirmó y escribió otro mensaje.' ), $action['kind'], $emit, $action['label'] ?? '' );
 		}
 	}
 
@@ -1485,8 +1604,11 @@ final class Digitalisimo_AI_Assistant {
 				continue;
 			}
 			$kind          = Digitalisimo_AI_Assistant_Tools::kind( $entry, $call['input'] );
-			// La vista previa de un borrador propio corre como lectura (enlace corto, sin revocar nada); otra, con tarjeta.
-			$preview = $shortcut ? null : Digitalisimo_AI_Assistant_Tools::preview_read( $entry, $call['input'], (array) ( $conv['drafts'] ?? array() ) );
+			// La vista previa para la propia persona corre como lectura (enlace corto, sin revocar nada); un enlace largo para
+			// compartir, o revocar los anteriores porque ella lo pidió, con tarjeta.
+			$said    = $shortcut ? '' : self::last_said( $conv );
+			$call['input'] = $shortcut ? $call['input'] : Digitalisimo_AI_Assistant_Tools::keep_links( $entry, $call['input'], $said );
+			$preview = $shortcut ? null : Digitalisimo_AI_Assistant_Tools::preview_read( $entry, $call['input'], (array) ( $conv['drafts'] ?? array() ), $said );
 			if ( null !== $preview ) {
 				$call['input'] = $preview;
 				$kind          = 'read';
@@ -1675,6 +1797,16 @@ final class Digitalisimo_AI_Assistant {
 	/** En la tarjeta, si el modelo insiste en el mismo turno: que la persona sepa que no es una vista previa. */
 	const SHOW_WARNING = 'Pediste ver cómo quedaría: esto no es una vista previa, cambia tu sitio en vivo. Si sólo querías verlo, pulsa «No».';
 
+	/** Lo último que escribió la persona (el «sí» que confirma una tarjeta no cuenta). */
+	private static function last_said( array $conv ) {
+		foreach ( array_reverse( (array) ( $conv['messages'] ?? array() ) ) as $m ) {
+			if ( 'user' === ( $m['role'] ?? '' ) && empty( $m['confirms'] ) ) {
+				return (string) ( $m['text'] ?? '' );
+			}
+		}
+		return '';
+	}
+
 	/**
 	 * ¿El mensaje con que la persona abrió este turno pide VER algo («muéstrame», «cómo se vería», «vista previa»…) sin
 	 * pedir a la vez que se aplique? Sólo mira ese mensaje (el «sí» que confirma una tarjeta no cuenta). Filtro
@@ -1774,6 +1906,7 @@ final class Digitalisimo_AI_Assistant {
 	 * Lo que el servidor no deja hacer aunque el modelo lo pida (caso plomerito 2: «sólo le pedí una landing y metió
 	 * muchas cosas como editar producto»; intentó cambiar el precio dos veces y repitió un cambio de resultado
 	 * desconocido). Devuelve el motivo para el modelo, o '' si la llamada sigue su camino:
+	 * - repetir igual una acción que ya se cortó dos veces sin quedar (Digitalisimo_AI_Assistant_Cut::twice());
 	 * - repetir en el mismo turno una herramienta que quedó con resultado desconocido (primero hay que leer el estado
 	 *   real y decírselo a la persona);
 	 * - proponer un cambio en vivo (tarjeta) en el mismo turno en que se preparó un borrador: lo pedido era el borrador;
@@ -1790,6 +1923,9 @@ final class Digitalisimo_AI_Assistant {
 		if ( $draft && self::KIT_PAGE === $entry['name'] && $facts['kit_runs'] >= 2 ) {
 			// Caso plomerito 3: crear y, como mucho, UNA corrección por turno; nunca un ciclo de rehacer el mismo borrador.
 			return self::ONE_FIX_NOTE;
+		}
+		if ( ! $draft && Digitalisimo_AI_Assistant_Cut::twice( $conv, $entry['name'], $input ) ) {
+			return Digitalisimo_AI_Assistant_Cut::twice_note( $entry['name'] );
 		}
 		if ( isset( $facts['unknown'][ $entry['name'] ] ) ) {
 			return 'No se repitió: esta misma acción quedó con resultado desconocido en este turno. Primero lee el estado real con una consulta; si ya se aplicó, díselo a la persona; si no, avísale en una frase y espera a que te diga qué hacer.';
@@ -2270,6 +2406,7 @@ final class Digitalisimo_AI_Assistant {
 			'- Renombrar, juntar o borrar categorías y etiquetas: digitalisimo-ia/post-terms con edit_term, merge_term o delete_term.',
 			'- Moderar, responder o corregir comentarios: digitalisimo-ia/comments, primero action search.',
 			'- Publicar, programar, borrador, privada, contraseña, papelera, versiones, imagen principal, texto alternativo, padre y plantilla del tema: digitalisimo-ia/post-manage, primero action search.',
+			'- Cómo se ve lo ya hecho en la cabecera, el pie o una página (letra, color, espacios, ancho, el menú en una línea): digitalisimo-ia/classic-content con read_style y style si es una pieza clásica, manage-elements si es del constructor nuevo; no con CSS. Pruébalo antes de decir que no puedes o de mandar al editor o al equipo.',
 			'- Nunca digas «no puedo cambiar desde aquí» ni mandes a Ajustes lo que una herramienta hace. Sólo si de verdad no tienes una herramienta para eso, dilo y ofrece otra forma; si no hay, dile dónde hacerlo en dos o tres pasos simples.',
 			'',
 			'Una sola pregunta, y sólo si hace falta:',
@@ -2290,7 +2427,7 @@ final class Digitalisimo_AI_Assistant {
 			'- «Muéstrame» o «¿cómo se vería?» es ver, no cambiar: enséñalo sin tocar lo publicado (en un borrador o una copia, con su enlace). Si sólo se ve cambiando lo publicado, dilo y pregunta antes. Nunca dejes una tarjeta sin decir en tu texto qué cambia.',
 			'- Lo que es parte de lo que te pidieron sí lo haces (si te piden «optimiza mi sitio para Google», ocultar de Google una página de prueba o cambiar un texto de muestra de la portada es parte de eso: déjalo listo con su tarjeta, sin preguntar antes).',
 			'- Si notas algo importante FUERA de lo pedido (por ejemplo, que la landing anuncia $7,500 y la tienda cobra $10,000), dilo una sola vez en lenguaje llano y ofrécelo como pregunta: «¿Quieres que ponga el precio de oferta en la tienda?». No llames a la herramienta hasta que la persona lo pida.',
-			'- Si un cambio quedó con resultado desconocido, nunca lo repitas: primero consulta el estado real. Si ya se aplicó, dilo; si no, avisa en una frase y espera.',
+			'- Un cambio que se corta lo comprueba el sitio solo y te dice si quedó o no: dilo así. Sólo si dice que no se sabe, consulta el estado real antes de repetir. Si se cortó dos veces, no lo repitas igual: otra herramienta.',
 			'',
 			'Cómo hablas:',
 			'- Como con el dueño de un negocio que no sabe nada de computación. Nunca escribas IDs ni números de página, nombres de herramientas ni de acciones (audit_products, update…), MCP, REST, API, JSON, endpoint, plugin, schema, canonical, slug, meta, metadatos, meta descripción, noindex, nofollow, widget, placeholder, Elementor u otros nombres de terceros (di «el constructor»; sus piezas, «título», «botón», «imagen», nunca e-heading), nombres o números de plantillas, rutas como /politica-de-reembolso/, zonas horarias (UTC), recuentos técnicos ni direcciones con ?page_id=.',

@@ -1,6 +1,8 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/class-digitalisimo-ai-classic-style.php';
+
 /**
  * El contenido de los widgets clásicos del constructor (los de siempre: título, texto, botón, imagen, lista de íconos…)
  * desde el Asistente y el MCP. Las herramientas del constructor (`elementor/manage-elements`, `get-widget-schema`) sólo
@@ -18,6 +20,9 @@ defined( 'ABSPATH' ) || exit;
  *   (un pedazo de un texto, que debe aparecer una sola vez). Un valor que `read` no pudo entregar completo no se
  *   reemplaza entero: sólo con find/replace (revisión crítica: el Asistente recortaba un aviso de 150 párrafos y lo
  *   guardaba con 103).
+ * - `read_style` y `style`: lo mismo para cómo se ve (letra, color, alineación, espacios, ancho, disposición), también en
+ *   contenedores; qué ajustes se admiten y cómo se dicen lo sabe Digitalisimo_AI_Classic_Style. El permiso, el candado,
+ *   guardar, la tarjeta y el deshacer son los mismos.
  * - `undo`: deja las claves que cambió ese cambio como estaban, si nadie las cambió después.
  *
  * Qué se puede cambiar (lista BLANCA, FIELDS, ampliable con `digitalisimo_ai_classic_content_fields`): textos, enlaces
@@ -61,8 +66,8 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	const NAME        = 'digitalisimo-ia/classic-content';
 	const CHANGES     = 'digitalisimo_ai_classic_content_changes';
 	const ERR         = 'digitalisimo_ia_classic_content_';
-	const ACTIONS     = array( 'update', 'undo' );
-	const READS       = array( 'read' );
+	const ACTIONS     = array( 'update', 'style', 'undo' );
+	const READS       = array( 'read', 'read_style' );
 	const DESTRUCTIVE = array();
 	const WHAT        = 'contenido de páginas';
 	const DATA        = '_elementor_data';
@@ -104,6 +109,8 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		'blockquote'        => array( 'blockquote_content', 'author_name' ),
 		'price-table'       => array( 'heading', 'sub_heading', 'period', 'features_list[].item_text', 'button_text', 'link', 'footer_additional_info', 'ribbon_title' ),
 	);
+	/** En un registro, la marca de lo que vive en `__globals__` (colores y tipografías del sitio). */
+	const GLOBAL_ITEM = '@global';
 	/** Nombres que nunca se leen ni se cambian aquí: secretos y a dónde van los datos de quien visita (por palabra: «description» pasa). */
 	const SECRET = '/(api_?key|secret|token|passw|webhook|sdk|(^|[_.\[\]-])(api|key|keys|pass|email|emails|mail|to|cc|bcc|from|reply|redirect|action|actions|script|code|html|shortcode|css|attributes|id)($|[_.\[\]-]))/i';
 	/** Plantillas que se ven en todo el sitio (constructor de temas, ventanas emergentes y elementos globales). */
@@ -119,6 +126,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 			self::$own_hooked = true;
 			add_filter( 'digitalisimo_ai_assistant_draft_editors', array( __CLASS__, 'draft_editors' ) );
 			add_filter( 'digitalisimo_ai_assistant_draft_mode', array( __CLASS__, 'draft_mode' ), 20, 4 );
+			add_filter( 'digitalisimo_ai_assistant_verify', array( __CLASS__, 'verify' ), 10, 3 );
 		}
 	}
 
@@ -129,9 +137,25 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		return array_values( array_unique( $names ) );
 	}
 
-	/** Sólo `update` (que cambia el `post_id` que trae) cuenta como ajustar un borrador; `undo` va siempre a la tarjeta. */
+	/**
+	 * ¿Quedó un cambio que se cortó? (filtro `digitalisimo_ai_assistant_verify`). Se guarda de una vez, así que basta volver
+	 * a armar el plan: si ya no hay nada que cambiar, quedó; si todavía hay, no quedó.
+	 */
+	public static function verify( $verdict, $name = '', $input = array() ) {
+		$input = is_array( $input ) ? $input : array();
+		if ( null !== $verdict || self::NAME !== (string) $name || ! in_array( $input['action'] ?? '', array( 'update', 'style' ), true ) || array_filter( (array) ( $input['changes'] ?? array() ), function ( $c ) { return is_array( $c ) && isset( $c['find'] ); } ) ) {
+			return $verdict;
+		}
+		$plan = self::plan( $input );
+		if ( is_wp_error( $plan ) ) {
+			return self::ERR . 'nothing' === $plan->get_error_code() ? 'yes' : null;
+		}
+		return 'no';
+	}
+
+	/** Sólo `update` y `style` (que cambian el `post_id` que traen) cuentan como ajustar un borrador; `undo` va siempre a la tarjeta. */
 	public static function draft_mode( $mode, $entry = array(), $input = array(), $drafts = array() ) {
-		if ( self::NAME === (string) ( is_array( $entry ) ? ( $entry['name'] ?? '' ) : '' ) && 'update' !== (string) ( is_array( $input ) ? ( $input['action'] ?? '' ) : '' ) ) {
+		if ( self::NAME === (string) ( is_array( $entry ) ? ( $entry['name'] ?? '' ) : '' ) && ! in_array( (string) ( is_array( $input ) ? ( $input['action'] ?? '' ) : '' ), array( 'update', 'style' ), true ) ) {
 			return '';
 		}
 		return $mode;
@@ -139,8 +163,8 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 
 	public static function definition() {
 		return array(
-			'label'               => 'Contenido de widgets clásicos del constructor',
-			'description'         => 'Cambia textos, enlaces e imágenes de los widgets clásicos (título, texto, botón, imagen, lista de íconos, caja, testimonio, acordeón…) de una página, entrada o plantilla del constructor, también la cabecera y el pie; elementor/manage-elements no puede con ellos. action read (sólo lee): con post_id lista sus widgets con su element_id; con element_id, las claves de contenido de ese widget con su valor (p. ej. title, link, icon_list[0].text). update: post_id, element_id y changes: [{key, value}] (el valor entero: texto, dirección del enlace o {url, is_external, nofollow}, imagen {id} o {url}) o [{key, find, replace}] para cambiar un pedazo de un texto (find debe aparecer una sola vez). Una clave marcada recortado en read sólo se cambia con find/replace; si la nota de read trae desde, pide lo que sigue con desde. Sólo cambia ese widget y esas claves; nada de estilos, formularios ni código; no agrega ni quita elementos de una lista. Rechaza claves que no existen, enlaces javascript: y textos con código que el sitio quitaría. Una cabecera, un pie, una ventana emergente o una plantilla del constructor de temas se ve en TODO el sitio: dilo al proponerlo. La persona confirma en pantalla y se puede deshacer (undo con change_id o el último). Lee primero; si no sabes cuál es el widget, pregunta.',
+			'label'               => 'Contenido y diseño de widgets clásicos del constructor',
+			'description'         => 'Cambia lo hecho con widgets clásicos en una página, entrada o plantilla, también la cabecera y el pie; elementor/manage-elements no puede con ellos. CONTENIDO: read (sólo lee) con post_id lista sus widgets con su element_id; con element_id, sus textos, enlaces e imágenes (title, link, icon_list[0].text). update: post_id, element_id y changes [{key, value}] (el valor entero: texto, dirección o {url, is_external, nofollow}, imagen {id} o {url}) o [{key, find, replace}] (find aparece una sola vez). Una clave recortado sólo se cambia con find/replace. DISEÑO: read_style (sólo lee), igual y también con contenedores, da sus ajustes (letra, color, alineación, espacios, ancho, disposición, esconder por dispositivo) con su valor. style: changes [{key, value, device}], con device tablet o mobile si es sólo para ése; value 13px, center, #1a2b3c, el id de un color del sitio o vacío (de fábrica). Menú en una sola línea: menu_nowrap true y, si no cabe, menos letra, padding_horizontal_menu_item o menu_space_between en el mismo cambio. Sólo cambia esa pieza y esas claves: nada de CSS, formularios ni código; no agrega ni quita piezas. Rechaza claves que no existen, enlaces javascript: y código. Si la nota trae desde, pide lo que sigue con desde. Una cabecera, un pie, una ventana emergente o una plantilla del constructor de temas se ve en TODO el sitio: dilo. La persona confirma en pantalla y se puede deshacer (undo con change_id o el último). Lee primero; si no sabes cuál es la pieza, pregunta.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
@@ -157,7 +181,8 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 							'required'             => array( 'key' ),
 							'properties'           => array(
 								'key'     => array( 'type' => 'string', 'maxLength' => 120 ),
-								'value'   => array( 'type' => array( 'string', 'object', 'integer' ) ),
+								'value'   => array( 'type' => array( 'string', 'object', 'integer', 'number', 'boolean' ) ),
+								'device'  => array( 'type' => 'string', 'enum' => array( 'desktop', 'tablet', 'mobile' ), 'description' => 'Sólo en style.' ),
 								'find'    => array( 'type' => 'string', 'maxLength' => 2000 ),
 								'replace' => array( 'type' => 'string', 'maxLength' => 5000 ),
 							),
@@ -205,6 +230,9 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		}
 		$from = max( 0, (int) ( $input['desde'] ?? 0 ) );
 		$id   = self::element_id( $input['element_id'] ?? '' );
+		if ( 'read_style' === $action ) {
+			return self::read_style( $data, $id, $from, $out );
+		}
 		if ( '' !== $id ) {
 			$el = self::find_unique( $data, $id );
 			if ( is_wp_error( $el ) ) {
@@ -272,6 +300,62 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		return $out;
 	}
 
+	/** `read_style`: las piezas del documento (también contenedores) o, con `element_id`, los ajustes de diseño de una. */
+	private static function read_style( array $data, $id, $from, array $out ) {
+		if ( '' === $id ) {
+			$rows = array();
+			$walk = function ( array $els, $parent, $depth ) use ( &$walk, &$rows ) {
+				foreach ( $depth > 64 ? array() : $els as $el ) {
+					if ( ! is_array( $el ) || count( $rows ) >= self::MAX_LIST * 10 ) {
+						continue;
+					}
+					$kind = 'widget' === ( $el['elType'] ?? '' ) ? (string) ( $el['widgetType'] ?? '' ) : (string) ( $el['elType'] ?? '' );
+					if ( 0 !== strpos( $kind, 'e-' ) ) {
+						$rows[] = array_filter( array( 'element_id' => (string) ( $el['id'] ?? '' ), 'pieza' => $kind, 'texto' => Digitalisimo_AI_Classic_Style::text( $el ), 'dentro_de' => $parent ), 'strlen' );
+					}
+					$walk( is_array( $el['elements'] ?? null ) ? $el['elements'] : array(), (string) ( $el['id'] ?? '' ), $depth + 1 );
+				}
+			};
+			$walk( $data, '', 0 );
+			$page          = self::page( $rows, $from );
+			$out['piezas'] = $page['rows'];
+			$out['nota']   = $page['total'] ? 'Pide los ajustes de una con element_id.' : 'Ese documento no tiene piezas clásicas: su diseño se cambia con elementor/manage-elements.';
+			if ( $page['next'] ) {
+				$out['nota'] .= ' Son ' . $page['total'] . ' piezas: lee las siguientes con desde: ' . $page['next'] . '.';
+			}
+			return $out;
+		}
+		$el = self::find_unique( $data, $id );
+		if ( is_wp_error( $el ) ) {
+			return $el;
+		}
+		$fields = Digitalisimo_AI_Classic_Style::fields( $el );
+		if ( is_wp_error( $fields ) ) {
+			return $fields;
+		}
+		$page              = self::page( Digitalisimo_AI_Classic_Style::rows( $el, $fields ), $from );
+		$out['element_id'] = $id;
+		$out['pieza']      = 'widget' === ( $el['elType'] ?? '' ) ? (string) ( $el['widgetType'] ?? '' ) : (string) ( $el['elType'] ?? '' );
+		$out['ajustes']    = $page['rows'];
+		$notes             = array_filter( array( Digitalisimo_AI_Classic_Style::menu_note( $el, is_array( $el['settings'] ?? null ) ? $el['settings'] : array(), $fields ) ), 'strlen' );
+		if ( $page['next'] ) {
+			$notes[] = 'Son ' . $page['total'] . ' ajustes y aquí van hasta el ' . $page['next'] . ': si te falta alguno, lee los siguientes con desde: ' . $page['next'] . '.';
+		}
+		if ( $notes ) {
+			$out['nota'] = implode( ' ', $notes );
+		}
+		$colors = $from ? array() : Digitalisimo_AI_Classic_Style::site()['colors'];
+		if ( $colors ) {
+			$out['colores_del_sitio'] = array_map(
+				function ( $c ) {
+					return $c['nombre'] . ' ' . $c['color'];
+				},
+				array_slice( $colors, 0, 12, true )
+			);
+		}
+		return $out;
+	}
+
 	/* ------------------------------------------------------------------ */
 	/* El plan.                                                             */
 	/* ------------------------------------------------------------------ */
@@ -293,16 +377,20 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		if ( is_wp_error( $el ) ) {
 			return $el;
 		}
-		$fields = self::fields_of( $el );
+		$style  = 'style' === ( $input['action'] ?? '' );
+		$fields = $style ? Digitalisimo_AI_Classic_Style::fields( $el ) : self::fields_of( $el );
 		if ( is_wp_error( $fields ) ) {
 			return $fields;
 		}
 		$changes = is_array( $input['changes'] ?? null ) ? array_values( $input['changes'] ) : array();
 		if ( ! $changes ) {
-			return self::error( 'missing_changes', 'Falta changes: [{key, value}] o [{key, find, replace}] con las claves que dio action read.' );
+			return self::error( 'missing_changes', $style ? 'Falta changes: [{key, value, device}] con las claves que dio action read_style.' : 'Falta changes: [{key, value}] o [{key, find, replace}] con las claves que dio action read.' );
 		}
 		if ( count( $changes ) > self::MAX_CHANGES ) {
 			return self::error( 'too_many', 'Son demasiados cambios a la vez (máximo ' . self::MAX_CHANGES . ').' );
+		}
+		if ( $style ) {
+			return self::style_plan( $post, $id, $el, $fields, $changes );
 		}
 		$before  = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
 		$after   = $before;
@@ -362,21 +450,9 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		if ( ! $records ) {
 			return self::error( 'nothing', 'Ese widget ya tiene esos valores: no hay nada que cambiar.' );
 		}
-		// Lo mismo que al guardar (sin escribir): si guardar no se puede (p. ej. el saneador quitaría algo de otros
-		// widgets), se dice ya, antes de la tarjeta.
-		$records = array_values( $records );
-		$sim     = self::target( (int) $post->ID, $id, $records, 'before', 'after' );
-		if ( is_wp_error( $sim ) ) {
-			return $sim;
-		}
-		// Lo que quedará guardado (sin HTML libre el saneador pasa un & de un enlace a &amp;): eso es lo que deshacer
-		// espera encontrar; si no, «alguien lo cambió» para siempre.
-		$saved = json_decode( (string) $sim['saved'], true );
-		$mine  = is_array( $saved ) ? self::find( $saved, $id ) : null;
-		if ( $mine ) {
-			foreach ( $records as $n => $rec ) {
-				$records[ $n ]['after'] = self::slot( (array) ( $mine['settings'] ?? array() ), $rec['key'], $rec['item'], $rec['field'] );
-			}
+		$records = self::settled( (int) $post->ID, $id, array_values( $records ) );
+		if ( is_wp_error( $records ) ) {
+			return $records;
 		}
 		return array(
 			'post'     => $post,
@@ -387,6 +463,73 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 			'changes'  => $done,
 			'dynamics' => array_values( array_unique( $dyn ) ),
 			'label'    => self::preview( $el, $fields ),
+		);
+	}
+
+	/**
+	 * Lo mismo que al guardar (sin escribir): si guardar no se puede (p. ej. el saneador quitaría algo de otros widgets),
+	 * se dice ya, antes de la tarjeta; y los registros quedan como de verdad se guardarán (sin HTML libre el saneador pasa
+	 * un & de un enlace a &amp;): eso es lo que deshacer espera encontrar; si no, «alguien lo cambió» para siempre.
+	 *
+	 * @return array|WP_Error Los registros.
+	 */
+	private static function settled( $post_id, $id, array $records ) {
+		$sim = self::target( $post_id, $id, $records, 'before', 'after' );
+		if ( is_wp_error( $sim ) ) {
+			return $sim;
+		}
+		$saved = json_decode( (string) $sim['saved'], true );
+		$mine  = is_array( $saved ) ? self::find( $saved, $id ) : null;
+		if ( $mine ) {
+			foreach ( $records as $n => $rec ) {
+				$records[ $n ]['after'] = self::slot( (array) ( $mine['settings'] ?? array() ), $rec['key'], $rec['item'], $rec['field'] );
+			}
+		}
+		return $records;
+	}
+
+	/** El plan de `style`: los ajustes nuevos los arma Digitalisimo_AI_Classic_Style; aquí, sus registros para guardar y deshacer. */
+	private static function style_plan( $post, $id, array $el, array $fields, array $changes ) {
+		$new = Digitalisimo_AI_Classic_Style::change( $el, $fields, $changes );
+		if ( is_wp_error( $new ) ) {
+			return $new;
+		}
+		$before  = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
+		$after   = $new['after'];
+		$records = array();
+		$dyn     = false;
+		foreach ( array( '' => array( $before, $after ), self::GLOBAL_ITEM => array( $before['__globals__'] ?? array(), $after['__globals__'] ?? array() ) ) as $item => $pair ) {
+			$keys = array_keys( (array) $pair[0] + (array) $pair[1] );
+			if ( '' === $item ) {
+				$keys = array_unique( array_merge( array_diff( $keys, array( '__globals__', '__dynamic__' ) ), array_keys( (array) ( $before['__dynamic__'] ?? array() ) ) ) );
+			}
+			foreach ( $keys as $key ) {
+				$rec = array( 'key' => (string) $key, 'item' => (string) $item, 'field' => '', 'before' => self::slot( $before, $key, $item, '' ), 'after' => self::slot( $after, $key, $item, '' ) );
+				if ( wp_json_encode( $rec['before'] ) !== wp_json_encode( $rec['after'] ) ) {
+					$records[] = $rec;
+					$dyn       = $dyn || ( ! empty( $rec['before']['dset'] ) && empty( $rec['after']['dset'] ) );
+				}
+			}
+		}
+		if ( ! $records ) {
+			return self::error( 'nothing', 'Esa pieza ya se ve así: no hay nada que cambiar.' );
+		}
+		$records = self::settled( (int) $post->ID, $id, $records );
+		if ( is_wp_error( $records ) ) {
+			return $records;
+		}
+		return array(
+			'post'     => $post,
+			'element'  => $id,
+			'widget'   => 'widget' === ( $el['elType'] ?? '' ) ? (string) ( $el['widgetType'] ?? '' ) : (string) ( $el['elType'] ?? '' ),
+			'before'   => $before,
+			'records'  => $records,
+			'changes'  => array(),
+			'style'    => $new['done'],
+			'el'       => $el,
+			'note'     => Digitalisimo_AI_Classic_Style::menu_note( $el, $after, $fields ),
+			'dynamics' => $dyn ? array( 'color' ) : array(),
+			'label'    => '',
 		);
 	}
 
@@ -485,6 +628,11 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	 * campo ('' para la clave entera).
 	 */
 	private static function slot( array $settings, $key, $item, $field ) {
+		if ( self::GLOBAL_ITEM === $item ) {
+			// El color o la tipografía del sitio que usa esa clave (`__globals__`).
+			$map = is_array( $settings['__globals__'] ?? null ) ? $settings['__globals__'] : array();
+			return array( 'set' => array_key_exists( $key, $map ), 'v' => $map[ $key ] ?? null );
+		}
 		if ( '' === $field ) {
 			return array(
 				'set'  => array_key_exists( $key, $settings ),
@@ -515,6 +663,18 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 
 	/** Pone un estado guardado con slot(). false si el elemento de la lista ya no está. */
 	private static function put_slot( array &$settings, $key, $item, $field, array $slot ) {
+		if ( self::GLOBAL_ITEM === $item ) {
+			$map = is_array( $settings['__globals__'] ?? null ) ? $settings['__globals__'] : array();
+			unset( $map[ $key ] );
+			if ( ! empty( $slot['set'] ) ) {
+				$map[ $key ] = $slot['v'];
+			}
+			unset( $settings['__globals__'] );
+			if ( $map ) {
+				$settings['__globals__'] = $map;
+			}
+			return true;
+		}
 		if ( '' === $field ) {
 			$target = &$settings;
 			$name   = $key;
@@ -842,6 +1002,15 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 			),
 			'nota'       => 'Se puede deshacer con action undo y este change_id.',
 		);
+		if ( isset( $plan['style'] ) ) {
+			$out['cambios'] = array_map(
+				function ( $c ) {
+					return array( 'key' => $c['key'], 'device' => $c['device'], 'antes' => $c['old'], 'ahora' => $c['new'] );
+				},
+				$plan['style']
+			);
+			$out['nota']   .= '' !== $plan['note'] ? ' ' . $plan['note'] : '';
+		}
 		if ( self::sitewide( $post ) ) {
 			$out['se_ve_en_todo_el_sitio'] = true;
 		}
@@ -1350,6 +1519,9 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 			$shown[] = self::count_words( count( $parts ) - 6, 'cambio más', 'cambios más' );
 		}
 		$text = 'Voy a cambiar en ' . self::where( $post ) . ' ' . self::join( $shown ) . '.';
+		if ( isset( $plan['style'] ) ) {
+			$text = 'Voy a ' . Digitalisimo_AI_Classic_Style::sentence( $plan['el'], $plan['style'] ) . ', en ' . self::where( $post ) . '.';
+		}
 		if ( $plan['dynamics'] ) {
 			$text .= ' Ojo: eso hoy sale de un dato automático del sitio; con este cambio queda fijo.';
 		}
@@ -1361,7 +1533,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		if ( self::self_editing( $post->ID ) ) {
 			$text .= ' ' . self::SELF_EDITING;
 		}
-		return array( 'text' => $text, 'undo' => true );
+		return array( 'text' => $text, 'undo' => true ) + ( isset( $plan['style'] ) ? array( 'details' => Digitalisimo_AI_Classic_Style::details( $plan['style'] ) ) : array() );
 	}
 
 	protected static function undo_card( array $plan ) {
@@ -1566,7 +1738,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		$allowed = (array) apply_filters( 'digitalisimo_ai_classic_content_fields', self::FIELDS );
 		$wanted  = isset( $allowed[ $type ] ) && is_array( $allowed[ $type ] ) ? $allowed[ $type ] : array();
 		if ( ! $wanted ) {
-			return self::error( 'not_allowed', 'El widget «' . self::clip( $type ) . '» no es de los que se cambian aquí (sólo textos, enlaces e imágenes de los widgets de contenido; formularios, código y widgets de complementos, en el editor).' );
+			return self::error( 'not_allowed', 'El widget «' . self::clip( $type ) . '» no es de los que tienen contenido que se cambia aquí (sólo textos, enlaces e imágenes de los widgets de contenido; nada de formularios ni código). Cómo se ve (letra, color, espacios, disposición) sí se cambia: read_style y style.' );
 		}
 		if ( array_key_exists( $type, $cache ) ) {
 			return $cache[ $type ];
@@ -1629,7 +1801,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	 * clave! y listas de valores) con los valores guardados o los de fábrica; `conditions` con la clase del núcleo o, si
 	 * no está, no se ve (cerrado si no se sabe).
 	 */
-	private static function visible( array $control, array $values, array $all ) {
+	public static function visible( array $control, array $values, array $all ) {
 		foreach ( $all as $name => $c ) {
 			if ( ! array_key_exists( $name, $values ) && array_key_exists( 'default', $c ) ) {
 				$values[ $name ] = $c['default'];

@@ -327,6 +327,14 @@ namespace {
 		check_nm( ! preg_match( '/bdthemes|element[ _-]?pack|elementpack|prime[ _-]?slider|primeslider|(^|[^a-z0-9_-])bdt[-_][a-z]|(^|[^a-z0-9_])ep_[a-z]/i', $text ), 'Sin nombres de otros proveedores (guarda de build-packages.sh).' );
 	}
 
+	// 2a. «Una sola línea» (menu_nowrap), el único control que PRO no tiene: apagado de fábrica y sin clase en el widget (un
+	// menú guardado sale igual) y, encendido, sólo quita el salto de fila de la hoja al menú horizontal.
+	$nowrap = $own->controls['menu_nowrap'] ?? array();
+	check_nm( 'switcher' === strtolower( (string) ( $nowrap['type'] ?? '' ) ) && '' === ( $nowrap['default'] ?? null ) && 'nowrap' === ( $nowrap['return_value'] ?? '' ) && ! isset( $nowrap['prefix_class'] ), 'menu_nowrap: un interruptor apagado de fábrica que no deja clase: ' . json_encode( $nowrap ) );
+	check_nm( array( '{{WRAPPER}} .digi-nav--layout-horizontal .digi-nav__list' => 'flex-wrap: {{VALUE}}' ) === ( $nowrap['selectors'] ?? null ) && array( 'layout' => 'horizontal' ) === ( $nowrap['condition'] ?? null ), 'menu_nowrap: encendido, el menú horizontal no pasa a otra fila.' );
+	unset( $own->controls['menu_nowrap'] );
+	$own->order = array_values( array_diff( $own->order, array( 'menu_nowrap' ) ) );
+
 	// 2. Un control propio por cada control de PRO, igual salvo los textos y los selectores.
 	$same = static function ( $key, $a, $b ) { return ( $a[ $key ] ?? null ) === ( $b[ $key ] ?? null ); };
 	check_nm( array_keys( $pro->controls ) === array_keys( $own->controls ), 'Los mismos controles en el mismo orden. Sobran: ' . implode( ', ', array_diff( array_keys( $own->controls ), array_keys( $pro->controls ) ) ) . ' · faltan: ' . implode( ', ', array_diff( array_keys( $pro->controls ), array_keys( $own->controls ) ) ) );

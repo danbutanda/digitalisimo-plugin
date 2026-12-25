@@ -558,7 +558,7 @@ final class Digitalisimo_AI_Assistant_Card {
 		'digitalisimo-ia/widgets'            => 'los bloques de las barras laterales y el pie',
 		'digitalisimo-ia/site-identity'      => 'el logo y el ícono de tu sitio',
 		'digitalisimo-ia/contact-forms'      => 'tus formularios de contacto',
-		'digitalisimo-ia/classic-content'    => 'los textos y enlaces de una página',
+		'digitalisimo-ia/classic-content'    => 'los textos y el diseño de una página',
 		'digitalisimo-ia/open-assistant'     => 'el Asistente',
 		'digitalisimo-tools/plugin-health'   => 'que todo cargue bien en tu sitio',
 		'elementor/list-posts'               => 'tus páginas y entradas',
@@ -568,6 +568,7 @@ final class Digitalisimo_AI_Assistant_Card {
 	);
 	/** Pasos de tienda que dicen más que su herramienta, por acción. */
 	const STEP_ACTIONS = array(
+		'digitalisimo-ia/classic-content' => array( 'read_style' => 'cómo se ve una parte de tu página', 'style' => 'cómo se ve una parte de tu página' ),
 		'digitalisimo-woo/skydropx'       => array(
 			'status'          => 'tu conexión con Skydropx',
 			'audit_products'  => 'el peso y las medidas de tus productos para Skydropx',
