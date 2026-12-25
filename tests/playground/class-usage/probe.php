@@ -8,6 +8,7 @@
  *   ask-*    una petición REST a la ruta, como administrador; después, en el mismo proceso, lo que contesta el núcleo
  *            (`Applied_Global_Classes_Usage::get_detailed_usage()`), y se comparan (clases y documentos, por ID)
  *   edit     guarda un documento con `Document::save()`, manda otro a la papelera y escribe el metadato de un tercero
+ *   clase    se registra una clase que varias entradas ya nombraban: sale con su uso sin recontar el sitio
  *   tramos   sin resultado y con tiempo 0: 503, y el evento de WP-Cron termina el recuento por tramos
  *   tope     con 20 pares clase-documento: una fila de resumen por clase y los totales del núcleo
  *   tools    el registro de errores de Tools atribuye por la ruta REST y por la acción del guardado del constructor
@@ -16,7 +17,7 @@
 $digi_step = (string) getenv( 'DIGI_STEP' );
 $_SERVER['HTTP_HOST']      = 'playground.test';
 $_SERVER['REQUEST_METHOD'] = 'GET';
-$_SERVER['REQUEST_URI']    = 0 === strpos( $digi_step, 'ask' ) || in_array( $digi_step, array( 'tramos', 'tope', 'tools' ), true ) ? '/wp-json/elementor/v1/global-classes/usage' : '/wp-admin/index.php';
+$_SERVER['REQUEST_URI']    = 0 === strpos( $digi_step, 'ask' ) || in_array( $digi_step, array( 'clase', 'tramos', 'tope', 'tools' ), true ) ? '/wp-json/elementor/v1/global-classes/usage' : '/wp-admin/index.php';
 register_shutdown_function(
 	static function () use ( $digi_step ) {
 		$error = error_get_last();
@@ -215,6 +216,22 @@ switch ( $digi_step ) {
 		do_action( 'shutdown' );
 		$digi_result['edit'] = array( 'marks' => digi_cu_marks() );
 		digi_cu_check( digi_cu_marks() >= 3, 'edit: se anotaron ' . digi_cu_marks() . ' documentos, no los 3 cambiados.' );
+		break;
+
+	case 'clase':
+		// Una clase nueva que 30 entradas ya nombraban (g-zzz9999): se busca sola en todo el sitio, sin recontarlo.
+		wp_set_current_user( 1 );
+		$items = array();
+		foreach ( array( 'g-aaa1111' => 'tarjeta', 'g-bbb2222' => 'titular', 'g-ccc3333' => 'nota', 'g-ddd4444' => 'sin-uso', 'g-zzz9999' => 'tardia' ) as $id => $label ) {
+			$items[ $id ] = array( 'id' => $id, 'type' => 'class', 'label' => $label, 'variants' => array() );
+		}
+		\Elementor\Modules\GlobalClasses\Global_Classes_Repository::make()->put( $items, array_keys( $items ) );
+		do_action( 'shutdown' );
+		$ours                 = digi_cu_ask();
+		list( $core )         = digi_cu_core();
+		$mine                 = digi_cu_norm( $ours['data'] );
+		$digi_result['clase'] = array( 'status' => $ours['status'], 'source' => $ours['source'], 'queries' => $ours['queries'], 'docs' => count( $mine['g-zzz9999'] ?? array() ), 'same' => $mine === digi_cu_norm( $core ), 'scanning' => digi_cu_row( 'digitalisimo_elements_class_usage_scanning' ) );
+		digi_cu_check( 200 === $ours['status'] && count( $mine['g-zzz9999'] ?? array() ) >= 25 && $mine === digi_cu_norm( $core ) && null === digi_cu_row( 'digitalisimo_elements_class_usage_scanning' ), 'clase: la clase nueva no sale con los documentos que ya la nombraban, o se recontó el sitio: ' . wp_json_encode( $digi_result['clase'] ) );
 		break;
 
 	case 'tramos':
