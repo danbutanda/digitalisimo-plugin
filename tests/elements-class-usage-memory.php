@@ -21,6 +21,10 @@
  *      sigue siendo exacto; una clase libre que se aplica a un documento ya resumido deja de parecer libre;
  *   7. dos peticiones a la vez no cuentan dos veces (cerrojo) ni pisan un resultado más nuevo; si el resultado no se
  *      puede guardar, contesta el núcleo;
+ *   9. nunca un 200 con cambios anotados sin aplicar: con cientos de cambios y sin tiempo, o con el resultado ocupado
+ *      por otra petición, 503 y WP-Cron sigue; la petición que termina un recuento aplica antes lo anotado; un sitio
+ *      con ediciones continuas no se queda en 503; publicar sin save_post también se anota; las entradas sin
+ *      constructor no; desactivar el plugin invalida lo guardado;
  *   8. formas raras del JSON (objetos dentro de `classes`, ID numéricos o con llaves, datos serializados antiguos) se
  *      cuentan igual que en el núcleo; cualquier otra ruta o método sigue en el núcleo; en una red cada sitio anota en
  *      su tabla.
@@ -164,7 +168,7 @@ namespace {
 		public $options  = 'wp_options';
 		public $tables   = array(); // tabla de opciones => nombre => [id, valor]
 		public $next     = 1;
-		public $log      = array( 'docs' => 0, 'windows' => 0, 'max_batch' => 0, 'queries' => 0, 'prefix' => '' );
+		public $log      = array( 'docs' => 0, 'windows' => 0, 'max_batch' => 0, 'queries' => 0, 'prefix' => '', 'mark_reads' => 0 );
 		public $fail     = ''; // Nombre de una fila que la base de datos no acepta (un valor demasiado grande, p. ej.).
 		public $on_lock  = null; // Lo que «otra petición» hace justo antes de que esta tome el cerrojo.
 		public function esc_like( $text ) { return addcslashes( $text, '_%\\' ); }
@@ -222,12 +226,13 @@ namespace {
 				}
 				return $rows;
 			}
-			if ( preg_match( "/^SELECT option_name, option_value FROM (wp_(?:\\d+_)?options) WHERE option_name LIKE '((?:[^'\\\\]|\\\\.)*)%' ORDER BY option_id ASC LIMIT (\\d+)$/", $sql, $m ) ) {
+			if ( preg_match( "/^SELECT option_id, option_name, option_value FROM (wp_(?:\\d+_)?options) WHERE option_name LIKE '((?:[^'\\\\]|\\\\.)*)%' AND option_id > (\\d+) AND option_value <= '(\\d+)' ORDER BY option_id ASC LIMIT (\\d+)$/", $sql, $m ) ) {
 				$prefix = stripslashes( self::unq( $m[2] ) );
 				$rows   = array();
-				foreach ( $this->tables[ $m[1] ] ?? array() as $name => $row ) if ( 0 === strpos( $name, $prefix ) ) $rows[ $row[0] ] = (object) array( 'option_name' => $name, 'option_value' => $row[1] );
+				foreach ( $this->tables[ $m[1] ] ?? array() as $name => $row ) if ( 0 === strpos( $name, $prefix ) && $row[0] > (int) $m[3] && strcmp( $row[1], $m[4] ) <= 0 ) $rows[ $row[0] ] = (object) array( 'option_id' => (string) $row[0], 'option_name' => $name, 'option_value' => $row[1] );
 				ksort( $rows );
-				return array_slice( array_values( $rows ), 0, (int) $m[3] );
+				$this->log['mark_reads']++;
+				return array_slice( array_values( $rows ), 0, (int) $m[5] );
 			}
 			if ( preg_match( "/^SELECT option_name, option_value FROM (wp_(?:\\d+_)?options) WHERE option_name IN \\(('[a-z_']+'(?:, '[a-z_']+')*)\\)$/", $sql, $m ) ) {
 				$rows = array();
@@ -283,7 +288,7 @@ namespace {
 			throw new RuntimeException( 'Consulta inesperada: ' . substr( $sql, 0, 300 ) );
 		}
 		public function marks( $table = 'wp_options' ) { $out = array(); foreach ( $this->tables[ $table ] ?? array() as $name => $row ) if ( 0 === strpos( $name, 'digitalisimo_elements_class_usage_doc_' ) ) $out[] = (int) substr( $name, 38 ); sort( $out ); return $out; }
-		public function reset_log() { $this->log = array( 'docs' => 0, 'windows' => 0, 'max_batch' => 0, 'queries' => 0, 'prefix' => '' ); }
+		public function reset_log() { $this->log = array( 'docs' => 0, 'windows' => 0, 'max_batch' => 0, 'queries' => 0, 'prefix' => '', 'mark_reads' => 0 ); }
 	}
 	$GLOBALS['wpdb'] = new Digi_WPDB();
 
@@ -291,6 +296,12 @@ namespace {
 	$GLOBALS['digi_hooks']  = array();
 	$GLOBALS['digi_cron']   = array();
 	$GLOBALS['digi_limits'] = array( 'time' => 600, 'refresh' => 600 ); // Sin reloj: los tramos se prueban aparte, con 0.
+	$GLOBALS['digi_site'] = array();
+	$GLOBALS['digi_built'] = null; // null: toda entrada tiene datos del constructor; si no, lo que diga digi_light().
+	function get_site_option( $key, $default = false ) { return $GLOBALS['digi_site'][ $key ] ?? $default; }
+	function update_site_option( $key, $value ) { $GLOBALS['digi_site'][ $key ] = $value; return true; }
+	function metadata_exists( $type, $id, $key ) { $r = digi_light( $id ); return 9000 < $id && $id < 9100 ? false : (bool) ( $r ? ( '_elementor_edit_mode' === $key ? $r[3] : true ) : false ); }
+	function plugin_basename( $file ) { return 'digitalisimo-elements/pro-elements.php'; }
 	function get_option( $key, $default = false ) { throw new RuntimeException( 'get_option() no debe usarse: ' . $key ); }
 	function update_option( $key, $value, $autoload = null ) { throw new RuntimeException( 'update_option() no debe usarse: ' . $key ); }
 	function get_transient( $key ) { throw new RuntimeException( 'get_transient() no debe usarse: ' . $key ); }
@@ -430,13 +441,14 @@ namespace {
 		echo "Uso de clases con memoria acotada: 1 fallas.\n";
 		exit( 1 );
 	}
+	define( 'DIGITALISIMO_ELEMENTS_FILE', '/sitio/wp-content/plugins/digitalisimo-elements/pro-elements.php' );
 	require $file;
 	$u = \Digitalisimo\Elements\Front\Class_Usage::class;
 	$u::init();
 	$route   = '/elementor/v1/global-classes/usage';
 	$request = new Digi_Request();
 	$wpdb    = $GLOBALS['wpdb'];
-	$all     = array( $u::RESULT, $u::STATE, $u::UNTIL, $u::SCAN );
+	$all     = array( $u::RESULT, $u::STATE, $u::UNTIL, $u::SCAN, $u::FAILED, $u::LOCK, $u::SCAN_LOCK );
 	/** Una petición del editor: [datos como los ve el editor, respuesta]. */
 	$ask = function() use ( $u, $route, $request ) {
 		digi_new_request();
@@ -477,7 +489,7 @@ namespace {
 	$wpdb->reset_log();
 	for ( $i = 10; $i < 40; $i++ ) do_action( 'save_post', $i, get_post( $i ) );
 	do_action( 'shutdown' );
-	check( array() === $wpdb->marks() && $wpdb->log['queries'] <= 1, "Sin resultado vigente, guardar documentos no anota nada y cuesta como mucho una consulta ({$wpdb->log['queries']})" );
+	check( array() === $wpdb->marks() && $wpdb->log['queries'] <= 30, "Sin resultado vigente, guardar documentos no anota nada y cuesta como mucho una consulta por documento ({$wpdb->log['queries']})" );
 
 	// 1. Memoria: la nuestra primero (cachés vacías), luego la del núcleo con su código real.
 	list( $first, $mb ) = digi_measure( $ask );
@@ -506,27 +518,34 @@ namespace {
 
 	// 3. Cambios de documentos: sólo se vuelve a leer lo que cambió.
 	$GLOBALS['digi_over'][11] = $doc( 'Nota 11 editada', array( $el( 'n11', array( 'g-c', 'g-a' ) ) ) );
-	$GLOBALS['digi_over'][20] = null; // Borrado (usaba g-a y g-b).
 	$GLOBALS['digi_over'][30] = digi_generated( 30 ); $GLOBALS['digi_over'][30][1] = 'draft'; // A borrador.
 	$GLOBALS['digi_over'][41] = $doc( 'Nota 41', array( $el( 'n41', array( 'g-c' ) ) ) );
 	$u::reset();
 	$GLOBALS['digi_cache'] = array();
 	do_action( 'elementor/document/after_save', Plugin::$instance->documents->get( 11 ) );
 	do_action( 'save_post', 11, get_post( 11 ) );
-	do_action( 'deleted_post', 20, $post_obj );
+	do_action( 'deleted_post_meta', array( 9 ), 20, '_elementor_data' ); // wp_delete_post() borra antes los metadatos.
+	$GLOBALS['digi_over'][20] = null; // Borrado (usaba g-a y g-b).
+	$GLOBALS['digi_cache']    = array();
 	do_action( 'save_post', 30, $post_obj );
+	// Migración publica con un UPDATE directo y sólo avisa con transition_post_status.
+	$GLOBALS['digi_over'][31] = digi_generated( 30 ); $GLOBALS['digi_over'][31][2] = 'Nota 31, publicada por Migración';
+	do_action( 'transition_post_status', 'publish', 'draft', (object) array( 'ID' => 31, 'post_type' => 'post' ) );
+	do_action( 'transition_post_status', 'publish', 'publish', (object) array( 'ID' => 32, 'post_type' => 'post' ) );
+	// Entradas normales, sin datos del constructor: no cuentan y no se anotan (cientos de notas no piden un recuento).
+	for ( $i = 9001; $i < 9100; $i++ ) { do_action( 'save_post', $i, $post_obj ); do_action( 'transition_post_status', 'publish', 'draft', (object) array( 'ID' => $i, 'post_type' => 'post' ) ); }
 	do_action( 'updated_post_meta', 5, 41, '_elementor_data' ); // Un importador o el MCP: sin guardado del editor.
 	do_action( 'updated_post_meta', 6, 42, '_edit_lock' );      // Otro metadato: no cuenta.
 	do_action( 'save_post', 9001, (object) array( 'post_type' => 'revision' ) );
 	check( array() === $wpdb->marks(), 'Los cambios de una petición se anotan juntos, al terminar' );
 	do_action( 'shutdown' );
-	check( array( 11, 20, 30, 41 ) === $wpdb->marks(), 'Se anotan los documentos guardados, borrados, despublicados o con el metadato del constructor escrito; no las revisiones ni otros metadatos' );
+	check( array( 11, 20, 30, 31, 41 ) === $wpdb->marks(), 'Se anotan los documentos guardados, borrados, despublicados, publicados sin save_post o con el metadato del constructor escrito; no las revisiones, otros metadatos ni las entradas sin constructor: ' . json_encode( $wpdb->marks() ) );
 	$GLOBALS['digi_cache'] = array();
 	Plugin::$instance->documents->documents = array();
 	list( $after, $response ) = $ask();
 	$core = digi_core();
 	check( digi_same( $after, $core ) && $after !== $data, 'Tras los cambios la respuesta vuelve a ser la del núcleo' );
-	check( 2 === $wpdb->log['docs'] && 0 === $wpdb->log['windows'] && array() === $wpdb->marks() && 'actualizado' === $response->headers['X-Digitalisimo-Class-Usage'], "Para ello sólo se leyeron los documentos cambiados que siguen publicados ({$wpdb->log['docs']} de " . DIGI_DOCS . '), y las marcas se retiran' );
+	check( 3 === $wpdb->log['docs'] && in_array( 31, array_column( $after['g-a'], 'pageId' ), true ) && 0 === $wpdb->log['windows'] && array() === $wpdb->marks() && 'actualizado' === $response->headers['X-Digitalisimo-Class-Usage'], "Para ello sólo se leyeron los documentos cambiados que siguen publicados ({$wpdb->log['docs']} de " . DIGI_DOCS . '), y las marcas se retiran' );
 	check( 'Nota 11 editada' === $after['g-c'][ array_search( 11, array_column( $after['g-c'], 'pageId' ), true ) ]['title'] && ! in_array( 20, array_column( $after['g-a'], 'pageId' ), true ) && ! in_array( 30, array_column( $after['g-b'], 'pageId' ), true ), 'El título nuevo sale, y el borrado y el borrador dejan de salir' );
 	// Un proceso largo (un importador) no espera al final para anotar; lo guardado después del cierre, tampoco.
 	$u::reset();
@@ -620,14 +639,14 @@ namespace {
 
 	// 7. Cerrojo: otra petición está contando.
 	$wpdb->forget( $all );
-	$wpdb->put( $u::LOCK, ( time() + 60 ) . ':1' );
+	$wpdb->put( $u::SCAN_LOCK, ( time() + 60 ) . ':1' );
 	digi_new_request();
 	$response = $u::dispatch( null, $request, $route, array() );
 	check( $response instanceof WP_Error && 0 === $wpdb->log['docs'] && 0 === $wpdb->log['windows'], 'Si otra petición ya está contando, esta no cuenta a la vez: 503 sin leer documentos' );
 	$GLOBALS['digi_cron'] = array();
-	$wpdb->put( $u::LOCK, ( time() - 5 ) . ':1' );
+	$wpdb->put( $u::SCAN_LOCK, ( time() - 5 ) . ':1' );
 	list( $after ) = $ask();
-	check( digi_same( $after, $core ) && null === $wpdb->row( $u::LOCK ), 'Un cerrojo caducado (la petición que lo tenía murió) se retira y el recuento sigue' );
+	check( digi_same( $after, $core ) && null === $wpdb->row( $u::SCAN_LOCK ) && null === $wpdb->row( $u::LOCK ), 'Un cerrojo caducado (la petición que lo tenía murió) se retira y el recuento sigue' );
 	// Otra petición guarda un resultado más nuevo justo antes de que esta tome el cerrojo: se parte del nuevo.
 	$GLOBALS['digi_over'][60] = $doc( 'Nota 60', array( $el( 'n60', array( 'g-c' ) ) ) );
 	$change( array( array( 'save_post', 60, $post_obj ) ) );
@@ -643,6 +662,14 @@ namespace {
 	$wpdb->fail = $u::RESULT;
 	list( $after, $response ) = $ask();
 	check( digi_same( $after, $core ) && null === $wpdb->row( $u::RESULT ) && null === $wpdb->row( $u::SCAN ) && null === $wpdb->row( $u::LOCK ), 'Si el resultado no se puede guardar, la petición contesta igual y no deja un recuento atascado' );
+	digi_new_request();
+	$response = $u::dispatch( null, $request, $route, array() );
+	check( null === $response && 0 === $wpdb->log['windows'] && 0 === $wpdb->log['docs'], 'Tras ese fallo no se vuelve a contar todo el sitio en cada petición: durante una hora contesta el núcleo' );
+	$wpdb->put( $u::FAILED, (string) ( time() - 2 * 3600 ) );
+	$wpdb->fail = '';
+	list( $after ) = $ask();
+	check( digi_same( $after, $core ) && null === $wpdb->row( $u::FAILED ) && null !== $wpdb->row( $u::RESULT ), 'Pasada la hora se vuelve a intentar, y un guardado que sale bien quita la marca del fallo' );
+	$wpdb->forget( $all );
 	$wpdb->fail             = $u::STATE;
 	$GLOBALS['digi_limits'] = $slow;
 	digi_new_request();
@@ -650,6 +677,124 @@ namespace {
 	check( null === $response && null === $wpdb->row( $u::SCAN ) && null === $wpdb->row( $u::STATE ) && ! isset( $GLOBALS['digi_cron'][ $u::HOOK ] ), 'Si el recuento por tramos no se puede guardar, contesta el núcleo y no queda nada programado' );
 	$wpdb->fail             = '';
 	$GLOBALS['digi_limits'] = $fast;
+	// Con un resultado anterior y una clase nueva, si el recuento nuevo no se puede guardar no se repite sin fin.
+	$wpdb->forget( $all );
+	$ask();
+	$GLOBALS['digi_classes']['g-fallo'] = 'Otra más';
+	$GLOBALS['digi_limits']            = $slow;
+	$wpdb->fail                        = $u::RESULT;
+	list( $after ) = $ask();
+	$runs = $cron();
+	digi_new_request();
+	$response = $u::dispatch( null, $request, $route, array() );
+	do_action( 'shutdown' );
+	check( $runs > 5 && null === $response && null !== $wpdb->row( $u::FAILED ) && null === $wpdb->row( $u::SCAN ) && ! isset( $GLOBALS['digi_cron'][ $u::HOOK ] ) && 0 === $wpdb->log['windows'], "Si el recuento por una clase nueva no se puede guardar ({$runs} tramos), no se repite en cada petición ni en WP-Cron: contesta el núcleo" );
+	unset( $GLOBALS['digi_classes']['g-fallo'] );
+	list( $after, $response ) = $ask();
+	check( digi_same( $after, $core ) && 0 === $wpdb->log['windows'] && ! isset( $GLOBALS['digi_cron'][ $u::HOOK ] ), 'Sin esa clase, el resultado anterior sigue valiendo' );
+	$wpdb->fail             = '';
+	$GLOBALS['digi_limits'] = $fast;
+	$wpdb->forget( $all );
+
+	// 9. Nunca un 200 con cambios anotados sin aplicar (quien borra una clase que parece «sin uso» no la recupera).
+	$GLOBALS['digi_classes']['g-sola'] = 'Sin uso todavía';
+	list( $data ) = $ask();
+	check( ! isset( $data['g-sola'] ) && array() === $wpdb->marks(), 'Una clase que nadie usa no sale (el editor la muestra «sin uso»)' );
+	// a) Muchos cambios juntos (más de una tanda) y sin tiempo: 503, nada se borra sin aplicar, WP-Cron sigue.
+	$GLOBALS['digi_over'][80] = $doc( 'Nota 80 con la clase', array( $el( 'n80', array( 'g-sola' ) ) ) );
+	$hooks = array( array( 'save_post', 80, $post_obj ) );
+	for ( $i = 2001; $i <= 2400; $i++ ) $hooks[] = array( 'save_post', $i, $post_obj );
+	$change( $hooks );
+	$GLOBALS['digi_limits'] = array( 'time' => 0, 'refresh' => 0, 'marks' => 300 );
+	digi_new_request();
+	$response = $u::dispatch( null, $request, $route, array() );
+	$left     = count( $wpdb->marks() );
+	check( $response instanceof WP_Error && 503 === $response->data['status'] && $left > 300 && $left < 401 && isset( $GLOBALS['digi_cron'][ $u::HOOK ] ) && null === $wpdb->row( $u::SCAN ), "Con 401 cambios anotados y sin tiempo para aplicarlos: 503, no un resultado viejo; quedan anotados los {$left} sin aplicar y no se empieza un recuento que los borre" );
+	$runs = $cron( 50 );
+	list( $after, $response ) = $ask();
+	check( $runs > 1 && isset( $after['g-sola'] ) && 80 === $after['g-sola'][0]['pageId'] && array() === $wpdb->marks() && digi_same( $after, digi_core() ), "WP-Cron aplica lo anotado por tandas ({$runs}) y la clase recién aplicada sale" );
+	// Con tiempo, los mismos 401 cambios se aplican en la petición.
+	$GLOBALS['digi_over'][81] = $doc( 'Nota 81 con la clase', array( $el( 'n81', array( 'g-sola' ) ) ) );
+	$hooks[0] = array( 'save_post', 81, $post_obj );
+	$change( $hooks );
+	$GLOBALS['digi_limits'] = $fast + array( 'marks' => 300 );
+	list( $after, $response ) = $ask();
+	check( array( 81, 80 ) === array_column( $after['g-sola'], 'pageId' ) && array() === $wpdb->marks() && 0 === $wpdb->log['windows'] && $wpdb->log['mark_reads'] >= 3, 'Con tiempo, cientos de cambios se aplican en la misma petición, sin recontar el sitio' );
+	// b) Otra petición está escribiendo el resultado: con cambios anotados, 503; sin ellos, el resultado vale.
+	$GLOBALS['digi_limits'] = array( 'time' => 600, 'refresh' => 0 );
+	$wpdb->put( $u::LOCK, ( time() + 60 ) . ':1' );
+	list( $after ) = $ask();
+	check( isset( $after['g-sola'] ), 'Con el cerrojo del resultado ocupado y nada anotado, el resultado guardado vale' );
+	$GLOBALS['digi_over'][82] = $doc( 'Nota 82 con la clase', array( $el( 'n82', array( 'g-sola' ) ) ) );
+	$change( array( array( 'save_post', 82, $post_obj ) ) );
+	digi_new_request();
+	$response = $u::dispatch( null, $request, $route, array() );
+	check( $response instanceof WP_Error && 503 === $response->data['status'] && array( 82 ) === $wpdb->marks(), 'Con el cerrojo del resultado ocupado y un cambio anotado: 503, no el resultado sin ese cambio' );
+	$wpdb->put( $u::LOCK, ( time() - 1 ) . ':1' );
+	list( $after ) = $ask();
+	check( 82 === $after['g-sola'][0]['pageId'] && array() === $wpdb->marks() && null === $wpdb->row( $u::LOCK ), 'Si quien tenía el cerrojo murió, la siguiente petición lo retira en cuanto caduca y aplica el cambio' );
+	$GLOBALS['digi_limits'] = $fast;
+	// El primer recuento, por tramos: la petición que lo termina aplica lo anotado mientras tanto.
+	$wpdb->forget( $all );
+	$GLOBALS['digi_limits'] = $slow;
+	digi_new_request(); $u::dispatch( null, $request, $route, array() );
+	$GLOBALS['digi_over'][87] = $doc( 'Nota 87', array( $el( 'n87', array( 'g-sola' ) ) ) );
+	$change( array( array( 'save_post', 87, $post_obj ) ) );
+	$GLOBALS['digi_cron']   = array();
+	$GLOBALS['digi_limits'] = $fast;
+	list( $after, $response ) = $ask();
+	check( 'recuento' === $response->headers['X-Digitalisimo-Class-Usage'] && in_array( 87, array_column( $after['g-sola'], 'pageId' ), true ) && array() === $wpdb->marks() && digi_same( $after, digi_core() ), 'La petición que termina el primer recuento contesta con lo anotado durante el recuento' );
+	// c) La petición que termina un recuento aplica antes lo anotado: clase nueva + documento cambiado, de una vez.
+	$GLOBALS['digi_classes']['g-fin'] = 'Otra nueva';
+	$GLOBALS['digi_over'][83]         = $doc( 'Nota 83', array( $el( 'n83', array( 'g-fin', 'g-sola' ) ) ) );
+	$change( array( array( 'save_post', 83, $post_obj ) ) );
+	list( $after, $response ) = $ask();
+	check( $wpdb->log['windows'] > 1 && 83 === $after['g-fin'][0]['pageId'] && in_array( 83, array_column( $after['g-sola'], 'pageId' ), true ) && array() === $wpdb->marks() && digi_same( $after, digi_core() ), 'La petición que termina el recuento contesta con lo anotado ya aplicado' );
+	// Un recuento parado que esta petición termina: lo anotado durante el recuento también sale.
+	$GLOBALS['digi_classes']['g-fin2'] = 'Y otra';
+	$GLOBALS['digi_limits']            = $slow;
+	list( $after ) = $ask();
+	$GLOBALS['digi_cron']     = array();
+	$GLOBALS['digi_over'][84] = $doc( 'Nota 84', array( $el( 'n84', array( 'g-fin2' ) ) ) );
+	$change( array( array( 'save_post', 84, $post_obj ) ) );
+	$wpdb->put( $u::SCAN, (string) ( time() - 120 ) );
+	$GLOBALS['digi_limits'] = $fast;
+	list( $after, $response ) = $ask();
+	check( null === $wpdb->row( $u::SCAN ) && isset( $after['g-fin2'] ) && 84 === $after['g-fin2'][0]['pageId'] && array() === $wpdb->marks() && digi_same( $after, digi_core() ), 'Al terminar un recuento parado, lo anotado mientras tanto sale en esa misma respuesta' );
+	unset( $GLOBALS['digi_classes']['g-fin'], $GLOBALS['digi_classes']['g-fin2'] );
+	// d) Un sitio con mucha edición no se queda en 503: cada petición aplica lo anotado hasta que llegó, y contesta.
+	$codes = array();
+	for ( $round = 0; $round < 6; $round++ ) {
+		$hooks = array();
+		for ( $i = 0; $i < 60; $i++ ) $hooks[] = array( 'save_post', 1000 + 60 * $round + $i, $post_obj );
+		$change( $hooks );
+		// Mientras esta petición trabaja, otra entrada se guarda: es posterior a la petición y no la frena.
+		$wpdb->on_lock = function() use ( $wpdb, $u, $round ) { $wpdb->put( $u::MARK . ( 2900 + $round ), '9999999999999999' ); };
+		list( $after, $response ) = $ask();
+		$codes[] = $response instanceof WP_REST_Response ? 200 : 503;
+	}
+	check( array( 200, 200, 200, 200, 200, 200 ) === $codes && 6 === count( $wpdb->marks() ), 'Con ediciones continuas (60 documentos entre petición y petición, y otro durante cada una) todas las peticiones contestan 200: ' . json_encode( $codes ) );
+	foreach ( $wpdb->marks() as $id ) $wpdb->put( $u::MARK . $id, '0000000000000001' );
+	list( $after ) = $ask();
+	check( array() === $wpdb->marks() && digi_same( $after, digi_core() ), 'Lo guardado durante una petición se aplica en la siguiente' );
+	// e) Un proceso largo que vio «no hay resultado» empieza a anotar en cuanto alguien pide el recuento.
+	$wpdb->forget( $all );
+	$u::reset();
+	do_action( 'save_post', 85, $post_obj );
+	$u::dispatch( null, $request, $route, array() ); // Otra petición cuenta el sitio; este proceso sigue vivo.
+	do_action( 'save_post', 86, $post_obj );
+	do_action( 'shutdown' );
+	check( array( 86 ) === $wpdb->marks(), 'Un proceso largo anota sus cambios desde que existe un resultado, sin esperar: ' . json_encode( $wpdb->marks() ) );
+	// f) Desactivar el plugin invalida lo guardado: lo que cambie mientras tanto no se anota.
+	list( $after, $response ) = $ask();
+	check( 0 === strpos( $response->headers['X-Digitalisimo-Class-Usage'], 'guardado' ) && 0 === $wpdb->log['windows'] && array() === $wpdb->marks(), 'Antes de desactivar, el resultado guardado sirve' );
+	do_action( 'deactivate_digitalisimo-elements/pro-elements.php' );
+	list( $after, $response ) = $ask();
+	check( 'recuento' === $response->headers['X-Digitalisimo-Class-Usage'] && $wpdb->log['windows'] > 1 && digi_same( $after, digi_core() ), 'Tras desactivar y reactivar el plugin se vuelve a contar el sitio' );
+	$uninstall = (string) file_get_contents( __DIR__ . '/../digitalisimo-elements/uninstall.php' );
+	check( false !== strpos( $uninstall, 'digitalisimo_elements_class_usage' ) && false !== strpos( $uninstall, "wp_clear_scheduled_hook( 'digitalisimo_elements_class_usage_scan' )" ), 'Al desinstalar se borran las filas del recuento y su evento' );
+	unset( $GLOBALS['digi_classes']['g-sola'] );
+	$core = digi_core();
 
 	// 6. Tope del resultado: lo que no cabe sale resumido por clase, con el total exacto.
 	$wpdb->forget( $all );

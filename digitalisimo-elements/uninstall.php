@@ -9,6 +9,7 @@
  *   de limpieza programada (`digitalisimo_elements_marca_limpiar`);
  * - la tarea diaria que borra las instantáneas vencidas del enlace de vista previa del MCP
  *   (`digitalisimo_elements_preview_limpiar`);
+ * - el recuento del uso de las clases globales: las filas `digitalisimo_elements_class_usage*` y su evento;
  * - la carpeta de originales desplegados del paquete transformado (`uploads/digitalisimo-elements/base-*`, una por
  *   instalación, ~30 MB por versión), con sus temporales y cerrojos. Nada más de esa carpeta.
  * Lo demás (páginas, plantillas, ajustes del constructor y de Elements) se conserva, como siempre: volver a instalar el
@@ -24,6 +25,12 @@ function digitalisimo_elements_marca_uninstall_site() {
 	delete_transient( 'digitalisimo_elements_marca_addons' );
 	wp_clear_scheduled_hook( 'digitalisimo_elements_marca_limpiar' );
 	wp_clear_scheduled_hook( 'digitalisimo_elements_preview_limpiar' );
+	// El recuento del uso de las clases globales (`Front\Class_Usage`): sus filas, los documentos anotados y su evento.
+	wp_clear_scheduled_hook( 'digitalisimo_elements_class_usage_scan' );
+	global $wpdb;
+	if ( isset( $wpdb ) && is_object( $wpdb ) && method_exists( $wpdb, 'query' ) && ! empty( $wpdb->options ) ) {
+		$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE 'digitalisimo\\_elements\\_class\\_usage%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
 }
 
 /** Las carpetas `base-*` de los originales desplegados, sus temporales y sus cerrojos (de la instalación). */
@@ -75,6 +82,8 @@ if ( is_multisite() ) {
 		restore_current_blog();
 	}
 	delete_site_option( 'digitalisimo_elements_marca_network' );
+	delete_site_option( 'digitalisimo_elements_class_usage_epoch' );
 } else {
 	digitalisimo_elements_marca_uninstall_site();
+	delete_option( 'digitalisimo_elements_class_usage_epoch' );
 }
