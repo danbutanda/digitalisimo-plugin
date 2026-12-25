@@ -550,7 +550,8 @@
 				out.push( { key: 'w-' + m.id, work: [ m ] } );
 			}
 		} );
-		return out;
+		// Un texto de avance sin ninguna herramienta en su tramo (un aviso los separó) se lee como texto, no «Lo que hice (0)».
+		return out.reduce( ( all, item ) => all.concat( item.work && ! item.work.some( ( m ) => 'tool' === m.role ) ? item.work.map( ( m ) => ( { key: m.id, message: m } ) ) : [ item ] ), [] );
 	}
 
 	/** ChatThread: burbujas, el trabajo plegado, confirmaciones y el indicador de espera. */

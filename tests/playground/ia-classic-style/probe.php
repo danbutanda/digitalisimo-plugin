@@ -52,6 +52,7 @@ add_action( 'rest_api_init', function () {
 	// Con los controles reales: cada pieza clásica del sitio da sus ajustes de diseño sin nada prohibido.
 	register_rest_route( 'digi-prueba/v1', '/controles', array( 'methods' => 'GET', 'permission_callback' => '__return_true', 'callback' => function () {
 		wp_set_current_user( 1 );
+		ini_set( 'memory_limit', '1024M' );
 		$out = array( 'widgets' => 0, 'ajustes' => 0, 'mal' => array() );
 		$all = array_map( function ( $n ) { return array( 'elType' => 'widget', 'widgetType' => $n, 'settings' => array() ); }, array_keys( \Elementor\Plugin::$instance->widgets_manager->get_widget_types() ) );
 		foreach ( array_merge( $all, array( array( 'elType' => 'container', 'settings' => array() ), array( 'elType' => 'section', 'settings' => array() ), array( 'elType' => 'column', 'settings' => array() ) ) ) as $el ) {
@@ -68,7 +69,11 @@ add_action( 'rest_api_init', function () {
 			}
 			++$out['widgets'];
 			$out['ajustes'] += count( $fields );
-			Digitalisimo_AI_Classic_Style::rows( $el, $fields );
+			try {
+				Digitalisimo_AI_Classic_Style::rows( $el, $fields );
+			} catch ( Throwable $e ) {
+				$out['mal'][] = $type . ': ' . $e->getMessage() . ' ' . basename( $e->getFile() ) . ':' . $e->getLine();
+			}
 			foreach ( $fields as $name => $f ) {
 				if ( ( 'advanced' === $f['control']['tab'] && ! in_array( $name, Digitalisimo_AI_Classic_Style::BASE, true ) ) || preg_match( '/css|class|attribut|html_tag|script/', $name ) || ! in_array( $f['control']['type'], Digitalisimo_AI_Classic_Style::TYPES, true ) ) {
 					$out['mal'][] = $type . '.' . $name;

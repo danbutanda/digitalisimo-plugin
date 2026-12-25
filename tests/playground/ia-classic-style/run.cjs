@@ -4,11 +4,13 @@ const fs = require('node:fs');
 const puppeteer = require('puppeteer-core');
 const [port, dir] = process.argv.slice(2);
 const base = `http://127.0.0.1:${port}`;
+// Chrome no admite un socket en una ruta larga (la carpeta temporal de una corrida en la PC): el suyo, en una corta.
+const profile = fs.mkdtempSync(require('node:path').join(process.env.CHROME_TMP || require('node:os').homedir(), '.dgc-'));
 let checks = 0; const failed = [];
 const check = (ok, what, detail = '') => { checks++; if (!ok) failed.push(what); console.log(`${ok ? 'ok' : 'FALLA'} · ${what}${ok ? '' : ` · ${String(typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 900)}`}`); };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
-  const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'], protocolTimeout: 600000 });
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', userDataDir: profile, env: { ...process.env, TMPDIR: profile }, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'], protocolTimeout: 600000 });
   try {
     const guest = await browser.createBrowserContext();
     // Lo que ve un visitante: cuántas filas ocupa el menú, su letra, si se sale de su lugar y qué dice la hoja.
@@ -33,7 +35,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const before = { pc: await seen(1280, 'antes-escritorio'), cel: await seen(390, 'antes-celular') };
     console.log(JSON.stringify(before));
     check(before.pc.main && before.pc.rows > 1 && before.pc.font === '20px', 'Antes: en escritorio el menú sale en varias filas, con letra de 20 px', before.pc);
-    const controls = await (await fetch(`${base}/?rest_route=/digi-prueba/v1/controles`)).json();
+    const raw = await (await fetch(`${base}/?rest_route=/digi-prueba/v1/controles`)).text();
+    let controls = { widgets: 0, mal: [raw.replace(/<style[\s\S]*?<\/style>|<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 800) || raw.slice(0, 300)] }; try { controls = JSON.parse(raw); } catch { /* un error de PHP: queda en mal */ }
     check(controls.widgets > 100 && !controls.mal.length, `Controles reales: ${controls.widgets} piezas clásicas con ${controls.ajustes} ajustes de diseño, ninguno prohibido`, controls.mal || controls);
 
     const page = await browser.newPage();
@@ -78,7 +81,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     now = await seen(1280, 'corte-antes'); check(now.font === '12px', 'Y en el sitio no cambió', now);
     await idle(); await page.screenshot({ path: `${dir}/asistente.png`, fullPage: true });
     check(!errors.length, 'Sin errores en la consola', errors);
-  } catch (e) { failed.push(e.message); console.log(`FALLA · ${e.stack}`); } finally { await browser.close(); }
+  } catch (e) { failed.push(e.message); console.log(`FALLA · ${e.stack}`); } finally { await browser.close(); fs.rmSync(profile, { recursive: true, force: true }); }
   fs.writeFileSync(`${dir}/result.json`, JSON.stringify({ checks, failures: failed.length, failed }, null, 1));
   console.log(failed.length ? `${failed.length} fallas de ${checks}` : `Estilo de lo clásico y cortes: ${checks} comprobaciones correctas.`);
   process.exit(failed.length ? 1 : 0);
