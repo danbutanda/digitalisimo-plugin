@@ -322,7 +322,7 @@ final class Digitalisimo_AI_Site_Builder {
 	/** Los artículos del blog (nivel Detallado): tres entradas en borrador con los textos (de la IA o de base). */
 	private static function save_posts( array $r, array $profile ) {
 		$posts = (array) ( $r['texts']['blog'] ?? array() );
-		if ( ! $posts ) {
+		if ( ! isset( $posts[0]['texto'] ) ) {
 			$base  = Digitalisimo_AI_Site_Texts::fallback( array_merge( $profile, array( 'nivel' => 'detallado' ) ) );
 			$posts = (array) ( $base['blog'] ?? array() );
 			$r['texts']['blog'] = $posts;
@@ -444,6 +444,7 @@ final class Digitalisimo_AI_Site_Builder {
 				$r['source']      = $t['source'];
 				$r['usage']   = $t['usage'];
 				$r['choices'] = (array) ( $t['choices'] ?? array() );
+				unset( $r['base_texts'] ); // Textos nuevos: lo que quedó de base la vez anterior ya no cuenta.
 				$r            = self::texts_left( $r, $t, $profile );
 			} elseif ( 'texts_rest' === $step ) {
 				// La respuesta llegó cortada: se piden una sola vez las partes que faltaron; lo ya escrito se queda.
@@ -489,6 +490,9 @@ final class Digitalisimo_AI_Site_Builder {
 				$r['alloc'] = Digitalisimo_AI_Site_Design::allocate( $plan, $profile, self::style( $r, $profile ), $fixed );
 			} elseif ( 'more' === $step ) {
 				// «Ampliar sitio web»: sólo los textos de lo nuevo; lo que ya había se queda como está.
+				if ( ! isset( $r['texts']['blog'][0] ) ) {
+					unset( $r['texts']['blog'] ); // El texto de la página Blog, no los artículos que pide el nivel Detallado.
+				}
 				$had  = array_keys( (array) ( $r['texts'] ?? array() ) );
 				$only = array_diff( Digitalisimo_AI_Site_Texts::parts( $profile ), array_diff( $had, array( 'seo' ) ) );
 				// Sin páginas nuevas que escribir no hay nada que pedir (ni que pagar).
@@ -554,7 +558,7 @@ final class Digitalisimo_AI_Site_Builder {
 			return $r;
 		}
 		unset( $r['texts_new'] );
-		$r['base_texts'] = $missing;
+		$r['base_texts'] = array_values( array_unique( array_merge( (array) ( $r['base_texts'] ?? array() ), $missing ) ) );
 		if ( '' !== (string) $t['note'] ) {
 			$r['notes'][] = $t['note'];
 		}

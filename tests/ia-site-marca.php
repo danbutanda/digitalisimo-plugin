@@ -213,6 +213,16 @@ namespace {
 	$B::edit( array( 'action' => 'text', 'page' => 'contacto', 'field' => 'titulo', 'value' => 'Hablemos de tu casa' ) );
 	check( false === strpos( $B::summary()['base_texts'], '«Contacto»' ) && '' !== $B::summary()['base_texts'], 'T3: al corregir esa página deja de contarse entre las de base (' . $B::summary()['base_texts'] . ')' );
 
+	$B::expand( '', false );
+	for ( $i = 0, $s = array(); $i < 60 && empty( $s['done'] ); $i++ ) {
+		$s = $B::step();
+	}
+	check( false !== strpos( (string) $s['base_texts'], '«Preguntas frecuentes»' ), 'T3: ampliar el sitio gratis no borra ese aviso (' . $s['base_texts'] . ')' );
+	check( 'detallado' === $P::level( $P::get() ) && 3 === count( (array) $B::get()['posts'] ) && isset( $B::get()['texts']['blog'][2]['texto'] ), 'T3: y de Completo a Detallado se crean los tres artículos (antes: error fatal)' );
+	$B::start( false );
+	$s = $B::step();
+	check( '' === $s['base_texts'], 'T3: volver a crear sin IA, sí: ahí los textos de base son lo que se pidió' );
+
 	/* ---------------- T4: puro razonamiento, dañada, rechazada ---------------- */
 	$serve( 1000000 );
 	list( $s, $r ) = $make( $biz + array( 'nivel' => 'esencial' ) );
@@ -471,6 +481,15 @@ namespace {
 	$eyes = array_filter( $widgets( (int) $r['pages']['inicio'] ), function ( $w ) { return 'uppercase' === ( $w['s']['typography_text_transform'] ?? '' ) && 'p' === $w['s']['header_size']; } );
 	check( $eyes && ! array_filter( $eyes, function ( $w ) { return ( $w['s']['typography_font_size_mobile']['size'] ?? 0 ) < 16; } ), 'H5: la letra más chica, de 16 px en el teléfono' );
 
+	$fallas = (int) ( $GLOBALS['fallas'] ?? 0 );
+	$serve( 500 );
+	$make( $biz + array( 'nivel' => 'completo' ) );
+	$serve( 500 );
+	$B::expand( '', true );
+	for ( $i = 0, $s = array(); $i < 60 && empty( $s['done'] ); $i++ ) {
+		$s = $B::step();
+	}
+	check( 1 === count( $GLOBALS['bodies'] ) && 0 === strpos( (string) $B::get()['texts']['blog'][0]['titulo'], 'IA ' ) && false !== strpos( strtok( $ask( 0 ), "\n" ), 'blog' ), 'T6: de Completo a Detallado con IA, también los artículos los escribe la IA' );
 	$fallas = (int) ( $GLOBALS['fallas'] ?? 0 );
 	echo $fallas ? "{$fallas} con FALLA\n" : "OK: {$checks} comprobaciones de la marca y los textos de «Crear mi sitio»\n";
 	exit( $fallas ? 1 : 0 );
