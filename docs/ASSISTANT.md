@@ -511,8 +511,14 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
   enlace; clásicas o atómicas, a cualquier profundidad) y cambia SÓLO las tarjetas por el listado de su categoría, en su
   mismo lugar: el título, los botones y lo demás de la sección no se tocan. La categoría sale de `term`, del título de
   la sección o de la que comparten las publicaciones que enlazan sus tarjetas; un título como «Últimas noticias» es todo
-  el sitio. Se conservan la cantidad, el diseño más parecido (columnas, una grande y varias chicas, por renglón,
-  titulares) y si llevaban fecha o resumen. Con `sections` cambia las que se nombren (y si una no se puede, ninguna);
+  el sitio. **Conserva el acomodo de la sección** (pedido del 2026-12-24: cuatro tarjetas chicas en fila pasaban a 2×2
+  grandes en una página angosta, y el dueño lo vería como «me cambió el diseño»): las mismas tarjetas por fila que el
+  original (leídas de su fila, de su rejilla o de sus columnas, también si envuelven), aunque la página sea angosta;
+  sin marco si las tarjetas no lo tenían y con marco si lo tenían; con el tamaño de su título y la proporción de su
+  foto cuando el original los dice; una grande y varias chicas, por renglón o titulares según cómo estaban; y si
+  llevaban fecha o resumen. En celular va una por fila, como siempre. Si el original tenía más tarjetas que el máximo
+  de una lista (12), la tarjeta de confirmación lo dice. La regla de «dos por fila en una página angosta» queda sólo
+  para `add`; cambiar un listado con `replace` conserva sus columnas, su marco y su título. Con `sections` cambia las que se nombren (y si una no se puede, ninguna);
   sin `sections`, todas las que reconozca, y nombra las que deja igual (unas tarjetas de servicios no son
   publicaciones). Hasta 12 secciones en una llamada, con UNA tarjeta de confirmación y un solo `undo`, que repone las
   tarjetas exactas (se guardan las de las cinco últimas conversiones). `options` las lista en `tarjetas_fijas`.
@@ -573,7 +579,7 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
   una fuente instalada (WP Popular Posts, Burst Statistics…) queda para otra entrega. El fondo sobre el que se elige el color se lee del
   kit: una sección sobre un fondo oscuro puesto a mano en la página puede necesitar ajuste.
 
-Pruebas: `tests/ia-assistant-listado.php` (L1–L16, con el constructor y el modelo simulados) y
+Pruebas: `tests/ia-assistant-listado.php` (L1–L17, con el constructor y el modelo simulados) y
 `tests/playground/ia-dynamic-list.sh` (tres sitios de prueba con el constructor real, el modelo simulado y Chrome).
 
 ## «Abrir el Asistente IA» por MCP

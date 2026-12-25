@@ -139,8 +139,10 @@ async function shoot(id, name) {
     await tab.goto(`http://${host}${base}/?page_id=${id}`, { waitUntil: 'networkidle2', timeout: 180_000 });
     await tab.evaluate(async () => { for (const i of document.images) i.loading = 'eager'; await Promise.race([Promise.all([...document.images].map((i) => (i.complete ? null : new Promise((r) => { i.onload = r; i.onerror = r; })))), new Promise((r) => setTimeout(r, 20000))]); });
     if (/despues/.test(name)) {
-      const m = await tab.evaluate(() => ({ over: document.documentElement.scrollWidth - window.innerWidth, w: [...document.querySelectorAll('.digi-lista-viva')].map((el) => [Math.round(el.getBoundingClientRect().width), Math.round(el.parentElement.getBoundingClientRect().width), Math.round(el.getBoundingClientRect().height)]) }));
+      const m = await tab.evaluate(() => ({ over: document.documentElement.scrollWidth - window.innerWidth, w: [...document.querySelectorAll('.digi-lista-viva')].map((el) => [Math.round(el.getBoundingClientRect().width), Math.round(el.parentElement.getBoundingClientRect().width), Math.round(el.getBoundingClientRect().height)]), cols: [...document.querySelectorAll('.digi-lista-viva')].map((el) => new Set([...el.querySelectorAll('.digi-posts__item')].map((i) => Math.round(i.getBoundingClientRect().left))).size), framed: document.querySelectorAll('.digi-lista-viva .digi-posts__card').length }));
       check(`K8-${device}`, m.over <= 1 && m.w.length === 2 && m.w.every(([a, b, h]) => a >= 0.8 * b && h > 100), `${device}: cada lista ocupa el ancho de su sección y nada se desborda`, j(m));
+      // El acomodo del original: cuatro tarjetas por fila, sin marco (también en la página angosta); en celular, una por fila.
+      check(`K9-${device}`, m.cols.every((c) => c === (device === 'celular' ? 1 : 4)) && m.framed === 0, device === 'celular' ? 'celular: una por fila, como siempre' : `escritorio: las listas conservan las cuatro por fila y el estilo sin marco de las tarjetas que sustituyen (sección de ${m.w[0] ? m.w[0][1] : '?'} px)`, j(m));
     }
     await tab.screenshot({ path: `${shots}/${name}-${device}.png`, fullPage: true });
     await tab.close();
