@@ -221,6 +221,18 @@ final class Digitalisimo_AI_Site_Sections {
 		return $out;
 	}
 
+	/** El título de una sección que no repita el de arriba de la página (H1): el primero de la lista que sea distinto. */
+	private function distinct( array $titles ) {
+		$norm = function ( $t ) { return trim( preg_replace( '/[^a-z0-9]+/', ' ', strtolower( remove_accents( (string) $t ) ) ) ); };
+		$top  = $norm( $this->t( 'titulo', Digitalisimo_AI_Site_Profile::page_label( $this->page, $this->p ) ) );
+		foreach ( $titles as $title ) {
+			if ( '' !== $norm( $title ) && $norm( $title ) !== $top ) {
+				return (string) $title;
+			}
+		}
+		return (string) end( $titles );
+	}
+
 	private function box( array $children, array $props = array() ) {
 		return array_merge( array( 'kind' => 'box', 'dir' => 'column', 'children' => array_values( array_filter( $children ) ) ), $props );
 	}
@@ -250,6 +262,9 @@ final class Digitalisimo_AI_Site_Sections {
 	private function brand_dark() {
 		$p = (array) ( $this->style['palette'] ?? array() );
 		foreach ( array( 'primary', 'secondary' ) as $role ) {
+			if ( ! empty( $this->style['lively'] ) && ( $p[ $role ] ?? '' ) === ( $p['dark_button'] ?? '' ) ) {
+				continue; // El botón va de ese color: sobre él no se vería.
+			}
 			if ( $this->white_on( $role ) && $this->white_on( 'dark' ) && ( $p[ $role ] ?? '' ) !== ( $p['dark'] ?? '' ) ) {
 				return array( 'gradient' => array( 'dark', $role ), 'angle' => 120 + Digitalisimo_AI_Site_Design::pick( $this->style['seed'] ?? 0, 'angle', 4 ) * 15 );
 			}
@@ -392,6 +407,8 @@ final class Digitalisimo_AI_Site_Sections {
 		$home  = 'inicio' === $this->page;
 		$title = $home ? (string) ( $this->all['inicio']['servicios_titulo'] ?? '' ) : '';
 		$title = '' !== $title ? $title : ( $home ? 'Lo que hacemos' : (string) ( $this->all['servicios']['titulo'] ?? 'Lo que hacemos' ) );
+		$mine  = 'personal' === Digitalisimo_AI_Site_Profile::clase( $this->p );
+		$title = $this->distinct( array( $title, $mine ? 'Todo lo que ofrezco' : 'Todo lo que ofrecemos' ) );
 		$intro = $home ? (string) ( $this->all['inicio']['servicios_intro'] ?? '' ) : '';
 		$icons = $this->icons();
 		$n     = count( $items ) >= 4 && 0 === count( $items ) % 4 ? 4 : ( count( $items ) % 3 === 1 && count( $items ) > 3 ? 2 : 3 );
@@ -436,11 +453,12 @@ final class Digitalisimo_AI_Site_Sections {
 		}
 		$button = $home ? $this->page_button( 'nosotros', Digitalisimo_AI_Site_Profile::page_label( 'nosotros', $this->p ), 'outline' ) : $this->cta_button();
 		$who    = 'personal' === Digitalisimo_AI_Site_Profile::clase( $this->p ) ? 'Sobre mí' : 'Quiénes somos';
+		$title  = $home ? $title : $this->distinct( array( $title, $who, 'Conoce ' . $this->p['name'] ) );
 		$copy   = array_merge( $this->head( $home ? $who : $this->p['name'], $title, '', 'left', $home ? 'h2' : 'h2' ), array( array( 'type' => 'text', 'text' => $text ), $facts ? array( 'type' => 'list', 'items' => $facts ) : null, $button ) );
 		// Con foto, la forma «cita» (sin foto) cede a la de foto: el diseño nunca deja una foto fuera.
 		$v = $img && 'quote' === $v ? 'image_left' : $v;
 		if ( ! $img ) {
-			$quote = array( array( 'type' => 'icon', 'icon' => 'quote', 'size' => 28, 'view' => 'default' ), array( 'type' => 'text', 'text' => $text, 'lead' => true, 'align' => 'center' ), array( 'type' => 'heading', 'text' => $this->p['name'], 'level' => 'h4', 'align' => 'center' ), $facts ? array( 'type' => 'list', 'items' => $facts, 'inline' => true, 'align' => 'center' ) : null, $button );
+			$quote = array( array( 'type' => 'icon', 'icon' => 'quote', 'size' => 28, 'view' => 'default' ), array( 'type' => 'text', 'text' => $text, 'lead' => true, 'align' => 'center' ), array( 'type' => 'heading', 'text' => $this->p['name'], 'level' => 'p', 'size' => 18, 'align' => 'center' ), $facts ? array( 'type' => 'list', 'items' => $facts, 'inline' => true, 'align' => 'center' ) : null, $button );
 			return $this->sec( 'about', 'quote', array_merge( $this->head( $home ? $who : $this->p['name'], $title ), $quote ), array( 'bg' => 'light', 'center' => true, 'narrow' => true ) );
 		}
 		$pic   = $this->box( array( array( 'type' => 'image', 'id' => $img, 'alt' => $this->p['name'], 'height' => 480, 'shadow' => true ) ), array( 'width' => 46 ) );
@@ -540,7 +558,7 @@ final class Digitalisimo_AI_Site_Sections {
 			foreach ( array_slice( $list, 1 ) as $tt ) { // Todos: la forma «cita» no deja testimonios fuera.
 				$rest[] = $this->box( array( array( 'type' => 'testimonial', 'text' => $tt['text'], 'name' => $tt['name'] ) ), self::cell( min( 3, count( $list ) - 1 ) ) + array( 'card' => true ) );
 			}
-			return $this->sec( 'testimonios', 'quote', array_merge( $this->head( 'Testimonios', 'Lo que dicen de nosotros' ), array( array( 'type' => 'icon', 'icon' => 'quote', 'size' => 28, 'view' => 'default' ), array( 'type' => 'text', 'text' => $first['text'], 'lead' => true, 'align' => 'center' ), array( 'type' => 'heading', 'text' => $first['name'], 'level' => 'h4', 'align' => 'center' ), $rest ? $this->row( $rest ) : null ) ), array( 'bg' => 'light', 'center' => true ) );
+			return $this->sec( 'testimonios', 'quote', array_merge( $this->head( 'Testimonios', 'Lo que dicen de nosotros' ), array( array( 'type' => 'icon', 'icon' => 'quote', 'size' => 28, 'view' => 'default' ), array( 'type' => 'text', 'text' => $first['text'], 'lead' => true, 'align' => 'center' ), array( 'type' => 'heading', 'text' => $first['name'], 'level' => 'p', 'size' => 18, 'align' => 'center' ), $rest ? $this->row( $rest ) : null ) ), array( 'bg' => 'light', 'center' => true ) );
 		}
 		$cards = array();
 		foreach ( $list as $tt ) {
@@ -598,17 +616,17 @@ final class Digitalisimo_AI_Site_Sections {
 		$title = (string) ( $this->all['inicio']['cta_titulo'] ?? '¿Hablamos?' );
 		$text  = (string) ( $this->all['inicio']['cta_texto'] ?? '' );
 		if ( 'citas' === $this->page ) {
-			$title = 'Agenda tu cita';
+			$title = $this->distinct( array( 'Agenda tu cita', $title ) );
 		}
 		$img = $this->img( 'llamada' );
 		if ( 'photo' === $v && $img ) {
 			return $this->sec( 'cta', $v, array( array( 'type' => 'heading', 'text' => $title, 'level' => 'h2', 'align' => 'center' ), array( 'type' => 'text', 'text' => $text, 'align' => 'center' ), $cta ), array( 'image' => $img, 'overlay' => 'dark', 'opacity' => 0.66, 'center' => true, 'pad' => 110, 'narrow' => true ) );
 		}
 		if ( 'split' === $v ) {
-			$inner = $this->row( array( $this->box( array( array( 'type' => 'heading', 'text' => $title, 'level' => 'h2' ), array( 'type' => 'text', 'text' => $text ) ), array( 'width' => 62, 'gap' => 8 ) ), $this->box( array( $cta ), array( 'width' => 32, 'align' => 'flex-end', 'center' => false ) ) ), array( 'pad' => 48, 'radius' => (int) $this->style['radius'], 'align' => 'center', 'justify' => 'space-between' ) + $this->brand_dark() );
+			$inner = $this->row( array( $this->box( array( array( 'type' => 'heading', 'text' => $title, 'level' => 'h2' ), array( 'type' => 'text', 'text' => $text ) ), array( 'width' => 62, 'gap' => 8 ) ), $this->box( array( $cta ), array( 'width' => 32, 'align' => 'flex-end', 'center' => false ) ) ), array( 'pad' => 48, 'radius' => (int) $this->style['radius'], 'align' => 'center', 'justify' => 'space-between' ) + ( empty( $this->style['lively'] ) ? $this->brand_dark() : array( 'bg' => 'band' ) ) );
 			return $this->sec( 'cta', 'split', array( $inner ), array( 'bg' => 'white', 'pad' => 64 ) );
 		}
-		return $this->sec( 'cta', 'band', array( array( 'type' => 'heading', 'text' => $title, 'level' => 'h2', 'align' => 'center' ), array( 'type' => 'text', 'text' => $text, 'align' => 'center' ), $cta ), array( 'bg' => $this->band_bg(), 'center' => true, 'narrow' => true, 'pad' => 88 ) );
+		return $this->sec( 'cta', 'band', array( array( 'type' => 'heading', 'text' => $title, 'level' => 'h2', 'align' => 'center' ), array( 'type' => 'text', 'text' => $text, 'align' => 'center' ), $cta ), array( 'bg' => 'band', 'center' => true, 'narrow' => true, 'pad' => 88 ) );
 	}
 
 	private function sec_faq( $v ) {
@@ -932,9 +950,9 @@ final class Digitalisimo_AI_Site_Sections {
 		$copy  = array( 'kind' => 'section', 'name' => 'copyright', 'dir' => 'column', 'center' => true, 'pad' => 18, 'children' => array( array( 'type' => 'text', 'text' => '© ' . gmdate( 'Y' ) . ' ' . $profile['name'] . '.', 'small' => true ) ) );
 		$cols  = array(
 			$self->box( array( $logo, array( 'type' => 'text', 'text' => $about ), self::social_of( $profile ) ? array( 'type' => 'social', 'urls' => self::social_of( $profile ) ) : null ), array( 'width' => 30, 'gap' => 14 ) ),
-			$links ? $self->box( array( array( 'type' => 'heading', 'text' => 'Páginas', 'level' => 'h4' ), array( 'type' => 'list', 'items' => $links ) ), array( 'width' => 18 ) ) : null,
-			$ways ? $self->box( array( array( 'type' => 'heading', 'text' => 'Contacto', 'level' => 'h4' ), array( 'type' => 'list', 'items' => $ways ) ), array( 'width' => 26 ) ) : null,
-			$hours ? $self->box( array( array( 'type' => 'heading', 'text' => 'Horario', 'level' => 'h4' ), array( 'type' => 'list', 'items' => array_map( function ( $h ) { return array( 'text' => $h, 'icon' => 'clock' ); }, $hours ) ) ), array( 'width' => 20 ) ) : null,
+			$links ? $self->box( array( array( 'type' => 'heading', 'text' => 'Páginas', 'level' => 'h2', 'size' => 18 ), array( 'type' => 'list', 'items' => $links ) ), array( 'width' => 18 ) ) : null,
+			$ways ? $self->box( array( array( 'type' => 'heading', 'text' => 'Contacto', 'level' => 'h2', 'size' => 18 ), array( 'type' => 'list', 'items' => $ways ) ), array( 'width' => 26 ) ) : null,
+			$hours ? $self->box( array( array( 'type' => 'heading', 'text' => 'Horario', 'level' => 'h2', 'size' => 18 ), array( 'type' => 'list', 'items' => array_map( function ( $h ) { return array( 'text' => $h, 'icon' => 'clock' ); }, $hours ) ) ), array( 'width' => 20 ) ) : null,
 		);
 		if ( 'minimo' === $v ) {
 			$center = array( $self->brand( 'center', 150 ), $links ? array( 'type' => 'list', 'items' => array_map( function ( $l ) { unset( $l['icon'] ); $l['icon'] = 'link'; return $l; }, $links ), 'inline' => true, 'align' => 'center' ) : null, $ways ? array( 'type' => 'list', 'items' => $ways, 'inline' => true, 'align' => 'center' ) : null, self::social_of( $profile ) ? array( 'type' => 'social', 'urls' => self::social_of( $profile ), 'align' => 'center' ) : null );
@@ -943,7 +961,8 @@ final class Digitalisimo_AI_Site_Sections {
 		$main = array( 'kind' => 'section', 'name' => 'footer', 'variant' => $v, 'dir' => 'row', 'align' => 'flex-start', 'justify' => 'space-between', 'pad' => 64, 'children' => $cols ) + ( 'cta' === $v ? array( 'bg' => 'light' ) : array( 'bg' => 'dark' ) );
 		if ( 'cta' === $v ) {
 			$cta  = $self->cta_button( '', array( 'size' => 'lg' ) );
-			$band = $cta ? array( 'kind' => 'section', 'name' => 'footer-cta', 'dir' => 'row', 'justify' => 'space-between', 'pad' => 48, 'children' => array( array( 'type' => 'heading', 'text' => (string) ( $texts['inicio']['cta_titulo'] ?? '¿Hablamos?' ), 'level' => 'h2' ), $cta ) ) + array( 'bg' => $self->band_bg() ) : null;
+			// Otra pregunta que la de la llamada final: en casi todas las páginas va justo encima.
+			$band = $cta ? array( 'kind' => 'section', 'name' => 'footer-cta', 'dir' => 'row', 'justify' => 'space-between', 'pad' => 48, 'children' => array( array( 'type' => 'heading', 'text' => '¿Hablamos?', 'level' => 'h2' ), $cta ) ) + array( 'bg' => $self->band_bg() ) : null;
 			return array_values( array_filter( array( $band, $main, $copy + array( 'bg' => 'light' ) ) ) );
 		}
 		return array( $main, $copy + array( 'bg' => 'dark' ) );

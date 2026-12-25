@@ -1066,13 +1066,16 @@ final class Digitalisimo_AI_Site_Profile {
 					$sum[1] += $px[1];
 					$sum[2] += $px[2];
 				}
-				$out[] = sprintf( '#%02X%02X%02X', (int) round( $sum[0] / $n ), (int) round( $sum[1] / $n ), (int) round( $sum[2] / $n ) );
+				$out[ sprintf( '#%02X%02X%02X', (int) round( $sum[0] / $n ), (int) round( $sum[1] / $n ), (int) round( $sum[2] / $n ) ) ] = $n;
 			}
 			return $out;
 		};
 		$colors = array();
-		foreach ( array_merge( $pick( $buckets ), $pick( $grays ) ) as $hex ) {
-			$near = false;
+		$most   = 0;
+		foreach ( $pick( $buckets ) + $pick( $grays ) as $hex => $n ) {
+			$most = max( $most, $n );
+			// Poco presente y en medio de otros dos: la orilla difuminada del dibujo, no un color de la marca.
+			$near = $n < 0.15 * $most && self::blend( $hex, $colors );
 			foreach ( $colors as $kept ) {
 				if ( self::distance( $hex, $kept ) < 60 ) {
 					$near = true;
@@ -1098,6 +1101,39 @@ final class Digitalisimo_AI_Site_Profile {
 		list( $r1, $g1, $b1 ) = self::rgb( $a );
 		list( $r2, $g2, $b2 ) = self::rgb( $b );
 		return sqrt( ( $r1 - $r2 ) ** 2 + ( $g1 - $g2 ) ** 2 + ( $b1 - $b2 ) ** 2 );
+	}
+
+	/** ¿Tiene tono? (ni blanco, ni negro, ni gris). */
+	public static function colorful( $hex ) {
+		list( $r, $g, $b ) = self::rgb( $hex );
+		$max = max( $r, $g, $b ) / 255;
+		$min = min( $r, $g, $b ) / 255;
+		$l   = ( $max + $min ) / 2;
+		return $max !== $min && $l >= 0.08 && $l <= 0.93 && ( $max - $min ) / ( 1 - abs( 2 * $l - 1 ) ) >= 0.15;
+	}
+
+	/**
+	 * ¿Es la orilla difuminada de un color del logo contra el blanco o contra otro de sus colores? (está casi en la línea
+	 * entre los dos). No es un color de la marca.
+	 */
+	private static function blend( $hex, array $kept ) {
+		$c = self::rgb( $hex );
+		foreach ( $kept as $i => $from ) {
+			foreach ( array_merge( array( '#FFFFFF' ), array_slice( $kept, $i + 1 ) ) as $to ) {
+				$a   = self::rgb( $from );
+				$b   = self::rgb( $to );
+				$ab  = array( $b[0] - $a[0], $b[1] - $a[1], $b[2] - $a[2] );
+				$len = $ab[0] ** 2 + $ab[1] ** 2 + $ab[2] ** 2;
+				if ( ! $len ) {
+					continue;
+				}
+				$t = ( ( $c[0] - $a[0] ) * $ab[0] + ( $c[1] - $a[1] ) * $ab[1] + ( $c[2] - $a[2] ) * $ab[2] ) / $len;
+				if ( $t > 0 && $t < 1 && self::distance( $hex, sprintf( '#%02X%02X%02X', (int) round( $a[0] + $t * $ab[0] ), (int) round( $a[1] + $t * $ab[1] ), (int) round( $a[2] + $t * $ab[2] ) ) ) < 24 ) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/** Luminancia relativa (WCAG). */
@@ -1140,8 +1176,19 @@ final class Digitalisimo_AI_Site_Profile {
 		$first  = $colors[0];
 		$second = $colors[1] ?? ( '' !== $dark && $dark !== $first ? $dark : $first );
 		$third  = $colors[2] ?? $second;
+		// El color más presente del logo siempre se ve: en los títulos si se lee sobre blanco y, si no (naranja, amarillo),
+		// en los botones. Con el principal en los títulos, los botones llevan otro color con tono, nunca un gris.
+		$accent = $first;
+		if ( self::contrast( $first, '#FFFFFF' ) >= 4.5 ) {
+			foreach ( array( $third, $second ) as $c ) {
+				if ( self::colorful( $c ) ) {
+					$accent = $c;
+					break;
+				}
+			}
+		}
 		$out    = array(
-			array( 'name' => 'Los colores de tu logo', 'primary' => $first, 'secondary' => $second, 'accent' => $third, 'text' => $text ),
+			array( 'name' => 'Los colores de tu logo', 'primary' => $first, 'secondary' => $second, 'accent' => $accent, 'text' => $text ),
 		);
 		if ( $second !== $first ) {
 			$out[] = array( 'name' => 'Tu logo, al revés', 'primary' => $second, 'secondary' => $first, 'accent' => $first, 'text' => $text );

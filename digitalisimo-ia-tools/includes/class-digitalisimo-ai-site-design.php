@@ -16,8 +16,9 @@ defined( 'ABSPATH' ) || exit;
  *   en la lista se ignora.
  * - **Colores sólo de la marca, legibles.** La paleta es la del perfil: la elegida, la que el sitio ya tiene
  *   (Site_Look: un sitio que existe conserva sus colores, su letra y sus botones) o la del logo; se suman sólo neutros (blanco, un
- *   casi blanco y un casi negro) y se decide qué texto va sobre cada color con el contraste WCAG (4,5:1 para texto,
- *   3:1 para botones sobre el fondo): nunca tonos derivados ni colores ajenos.
+ *   casi blanco y un casi negro) y se decide qué texto va sobre cada color con el contraste WCAG (4,5:1 para texto):
+ *   nunca tonos derivados ni colores ajenos. El acento de la marca llega siempre a los botones y a la llamada final
+ *   (lively()); como texto sobre claro sólo si se lee.
  * - **Fotos.** allocate() reparte TODAS las fotos de la persona entre los lugares del sitio sin repetir ninguna (regla del
  *   dueño): primero la portada, luego la foto principal de cada página, luego lo secundario, y lo que sobra a la galería.
  *   Sin fotos, las secciones usan su variante sin foto (degradados, formas e íconos con la paleta), nunca fotos ajenas.
@@ -276,8 +277,9 @@ final class Digitalisimo_AI_Site_Design {
 	 * @param array $profile El perfil saneado.
 	 * @param int   $round   Cuántas veces se pidió «otro diseño».
 	 * @param array $choices Variantes elegidas por el modelo (sección => variante); lo que no exista se ignora.
+	 * @param bool|null $keep ¿Se conserva la regla de colores de un sitio que ya existía? (palette()); null, según el sitio.
 	 */
-	public static function style( array $profile, $round = 0, array $choices = array() ) {
+	public static function style( array $profile, $round = 0, array $choices = array(), $keep = null ) {
 		$seed    = self::seed( $profile, $round );
 		$family  = self::family( $profile );
 		$tone    = (string) ( $profile['tone'] ?? 'cercano' );
@@ -304,7 +306,8 @@ final class Digitalisimo_AI_Site_Design {
 			'round'   => (int) $round,
 			'family'  => $family,
 			'variant' => $variant,
-			'palette' => self::palette( $profile, $seed ),
+			'palette' => self::palette( $profile, $seed, $keep ),
+			'lively'  => self::lively( $profile, $keep ),
 			'fonts'   => self::fonts( $profile, $seed ),
 			'radius'  => (int) $radius,
 			'button_radius' => null !== $own_br ? $own_br : ( 'belleza' === $family || 0 === self::pick( $seed, 'pill', 3 ) ? 999 : (int) $radius ),
@@ -342,13 +345,27 @@ final class Digitalisimo_AI_Site_Design {
 	/* ------------------------------------------------------------------ */
 
 	/**
+	 * ¿El acento de la marca va a los botones y a la llamada final aunque no llegue a 3:1 sobre blanco? (naranjas, dorados,
+	 * amarillos: el botón se reconoce por su texto, que sí llega a 4,5:1). No en un sitio que ya existía con su diseño y
+	 * del que la persona no eligió otros colores, ni en una entidad pública (contraste reforzado): ahí, la regla de antes.
+	 */
+	public static function lively( array $profile, $keep = null ) {
+		if ( null === $keep ) {
+			$keep = empty( $profile['colors'] ) && class_exists( 'Digitalisimo_AI_Site_Look' ) && Digitalisimo_AI_Site_Look::own_design();
+		}
+		return ! $keep && 'gobierno' !== self::family( $profile );
+	}
+
+	/**
 	 * La paleta del sitio: los cuatro colores de la marca (perfil) y, para que todo se lea, sólo neutros y la decisión
 	 * de qué texto va sobre cada fondo (contraste WCAG). Roles: primary, secondary, accent, text (los del sistema del
-	 * kit) y light, dark, heading, button, on_button, on_primary, on_secondary, on_dark, border.
+	 * kit) y light, dark, heading, button, on_button, on_primary, on_secondary, on_dark, border; `mark` (el acento cuando
+	 * es texto sobre claro), `band` (la llamada final) y los botones sobre oscuro y sobre la llamada, con su texto.
 	 */
-	public static function palette( array $profile, $seed = 0 ) {
-		$P     = 'Digitalisimo_AI_Site_Profile';
-		$base  = $P::palette( $profile );
+	public static function palette( array $profile, $seed = 0, $keep = null ) {
+		$P      = 'Digitalisimo_AI_Site_Profile';
+		$base   = $P::palette( $profile );
+		$lively = self::lively( $profile, $keep );
 		$white = '#FFFFFF';
 		$ink   = '#14181F';
 		$ok    = function ( $a, $b, $min ) use ( $P ) {
@@ -367,7 +384,7 @@ final class Digitalisimo_AI_Site_Design {
 		$dark    = '' !== $dark ? $dark : $ink;
 		$heading = $ok( $base['primary'], $white, 4.5 ) ? $base['primary'] : ( $ok( $base['secondary'], $white, 4.5 ) ? $base['secondary'] : $text );
 		// Qué texto va sobre un color: blanco si se lee (4,5:1); si no, el que más contraste dé (texto o casi negro).
-		$on = function ( $bg ) use ( $P, $white, $text, $ink ) {
+		$on = function ( $bg ) use ( $P, $white, $text, $ink, $lively ) {
 			if ( $P::contrast( $bg, $white ) >= 4.5 ) {
 				return $white;
 			}
@@ -377,16 +394,30 @@ final class Digitalisimo_AI_Site_Design {
 					$best = $c;
 				}
 			}
-			return $best;
+			// Un color medio en el que ni el blanco ni el casi negro llegan: el negro sí (siempre hay uno de los dos).
+			return ! $lively || $P::contrast( $bg, $best ) >= 4.5 ? $best : '#000000';
 		};
 		// El botón: el primer color de la marca que se distingue del blanco (3:1) y deja leer su texto (4,5:1).
 		$button = $dark;
 		foreach ( array( $base['accent'], $base['primary'], $base['secondary'] ) as $c ) {
-			if ( $ok( $c, $white, 3 ) && $P::contrast( $on( $c ), $c ) >= 4.5 ) {
+			// Con el acento de la marca vivo basta con que se vea sobre blanco (nunca un crema ni un gris claro).
+			$seen = $ok( $c, $white, 3 ) || ( $lively && $ok( $c, $white, 1.25 ) && $P::colorful( $c ) );
+			if ( $seen && $P::contrast( $on( $c ), $c ) >= 4.5 ) {
 				$button = $c;
 				break;
 			}
 		}
+		// La llamada final va en ese mismo color; sin él vivo, en el primero de la marca que deja leer blanco.
+		$band = $dark;
+		foreach ( $lively ? array( $button ) : array( $base['primary'], $base['secondary'] ) as $c ) {
+			if ( $lively || $ok( $c, $white, 4.5 ) ) {
+				$band = $c;
+				break;
+			}
+		}
+		// El botón sobre el fondo oscuro y sobre la llamada: de la marca si se distingue (3:1); si no, blanco.
+		$on_dark_bg = $lively && $ok( $button, $dark, 3 );
+		$on_band_bg = $lively && $ok( $dark, $band, 3 );
 		list( $r, $g, $b ) = sscanf( $base['primary'], '#%02x%02x%02x' );
 		$temp  = $r > $b + 30 ? 'warm' : ( $b > $r + 30 ? 'cool' : 'neutral' );
 		return array(
@@ -408,6 +439,13 @@ final class Digitalisimo_AI_Site_Design {
 			'on_dark'      => $white,
 			'border'       => '#E3E5E8',
 			'white'        => $white,
+			'mark'           => ! $lively || $ok( $button, self::LIGHTS[ $temp ], 4.5 ) ? $button : $heading,
+			'band'           => $band,
+			'on_band'        => $on( $band ),
+			'band_button'    => $on_band_bg ? $dark : $white,
+			'on_band_button' => $on_band_bg ? $white : $heading,
+			'dark_button'    => $on_dark_bg ? $button : $white,
+			'on_dark_button' => $on_dark_bg ? $on( $button ) : $heading,
 		);
 	}
 
@@ -450,6 +488,13 @@ final class Digitalisimo_AI_Site_Design {
 		'on_dark'      => 'Texto sobre oscuro',
 		'border'       => 'Bordes',
 		'white'        => 'Blanco',
+		'mark'           => 'Acento en textos',
+		'band'           => 'Llamada final',
+		'on_band'        => 'Texto de la llamada',
+		'band_button'    => 'Botón de la llamada',
+		'on_band_button' => 'Texto del botón de la llamada',
+		'dark_button'    => 'Botón sobre oscuro',
+		'on_dark_button' => 'Texto del botón sobre oscuro',
 	);
 
 	/** El id global de un rol de color (los cuatro del sistema o uno propio `digi_*`). */
@@ -497,7 +542,7 @@ final class Digitalisimo_AI_Site_Design {
 			'body_typography_font_family'    => $f['body'],
 			'body_typography_font_size'      => $px( 17 ),
 			'body_typography_line_height'    => array( 'unit' => 'em', 'size' => 1.65, 'sizes' => array() ),
-			'link_normal_color'              => $c['heading'],
+			'link_normal_color'              => ! empty( $style['lively'] ) ? $c['mark'] : $c['heading'],
 			'link_hover_color'               => $c['dark'],
 			'button_typography_typography'   => 'custom',
 			'button_typography_font_family'  => $f['body'],

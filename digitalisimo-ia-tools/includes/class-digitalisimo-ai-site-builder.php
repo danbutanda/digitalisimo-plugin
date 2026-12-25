@@ -141,6 +141,7 @@ final class Digitalisimo_AI_Site_Builder {
 			$old,
 			array(
 				'version'   => 2,
+				'lively'    => 1, // El acento de la marca en botones y llamada final (Site_Design::lively()).
 				'round'     => (int) ( $old['round'] ?? 0 ),
 				'choices'   => (array) ( $old['choices'] ?? array() ),
 				'user'      => (int) get_current_user_id(),
@@ -227,6 +228,7 @@ final class Digitalisimo_AI_Site_Builder {
 		$r['choices']    = self::redesign_keep( $r );
 		// Las fotos que la persona eligió a mano se quedan; lo demás se vuelve a repartir con el diseño nuevo.
 		$r['steps']      = self::design_steps( $profile );
+		$r['lively']     = 1;
 		$r['cursor']     = 0;
 		$r['status']     = 'building';
 		$r['skipped']    = array();
@@ -284,6 +286,7 @@ final class Digitalisimo_AI_Site_Builder {
 		$next            = $r;
 		$next['round']   = (int) ( $r['round'] ?? 0 ) + 1;
 		$next['choices'] = self::redesign_keep( $r );
+		$next['lively']  = 1;
 		$style           = self::style( $next, $profile );
 		$words           = self::design_words( array( 'design' => array( 'fonts' => $style['fonts'], 'radius' => $style['radius'], 'cards' => $style['cards'] ) ) );
 		$out['words']    = '' !== $words ? strtolower( substr( $words, 0, 1 ) ) . substr( $words, 1 ) : '';
@@ -302,7 +305,13 @@ final class Digitalisimo_AI_Site_Builder {
 
 	/** El estilo del sitio (Site_Design::style()) con su ronda y lo que eligió el modelo. */
 	public static function style( array $r, array $profile ) {
-		return Digitalisimo_AI_Site_Design::style( $profile, (int) ( $r['round'] ?? 0 ), (array) ( $r['choices'] ?? array() ) );
+		$keep = null;
+		if ( empty( $r['lively'] ) && ! empty( $r['pages'] ) ) {
+			$keep = true; // Un sitio hecho antes de esa regla sigue igual: lo nuevo no desentona con lo que ya tiene.
+		} elseif ( array_key_exists( 'keep_style', $r ) ) {
+			$keep = ! empty( $r['keep_style'] ) && empty( $profile['colors'] );
+		}
+		return Digitalisimo_AI_Site_Design::style( $profile, (int) ( $r['round'] ?? 0 ), (array) ( $r['choices'] ?? array() ), $keep );
 	}
 
 	private static function layout( array $r, array $profile ) {
@@ -624,6 +633,7 @@ final class Digitalisimo_AI_Site_Builder {
 			}
 		}
 		$spec  = Digitalisimo_AI_Site_Layout::spec( $key, $profile, $texts, self::ctx( $r, $key, $profile ) );
+		self::fill_alts( Digitalisimo_AI_Site_Layout::alts( $spec, $profile['name'] ) );
 		$title = Digitalisimo_AI_Site_Profile::page_label( $key, $profile );
 		$id    = (int) ( $r['pages'][ $key ] ?? 0 );
 		$post  = $id ? get_post( $id ) : null;
@@ -667,6 +677,73 @@ final class Digitalisimo_AI_Site_Builder {
 		$r['pages'][ $key ] = $id;
 		unset( $r['skipped'][ $key ] );
 		return $r;
+	}
+
+	/**
+	 * El texto alternativo de las fotos que no traen uno: sin él, el constructor y el editor ponen el nombre del archivo
+	 * («IMG_4821») o nada. El que escribió la persona nunca se cambia.
+	 */
+	private static function fill_alts( array $alts ) {
+		foreach ( $alts as $id => $alt ) {
+			if ( '' === trim( (string) get_post_meta( (int) $id, '_wp_attachment_image_alt', true ) ) ) {
+				update_post_meta( (int) $id, '_wp_attachment_image_alt', wp_slash( $alt ) );
+			}
+		}
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* El HTML que recibe quien visita.                                     */
+	/* ------------------------------------------------------------------ */
+
+	/** ¿Esta vista es una página o un artículo del asistente? Su clave («inicio», «blog-1»…) o ''. */
+	private static function viewed() {
+		if ( is_admin() || ! function_exists( 'is_singular' ) || ! is_singular() ) {
+			return '';
+		}
+		return (string) get_post_meta( (int) get_queried_object_id(), self::PAGE_META, true );
+	}
+
+	/** El idioma de sus páginas: español del país del negocio, aunque WordPress esté en inglés o en español de España. */
+	public static function language( $output ) {
+		if ( '' === self::viewed() ) {
+			return $output;
+		}
+		$lang  = 'lang="es-' . Digitalisimo_AI_Site_Profile::get()['country'] . '"';
+		$count = 0;
+		$out   = preg_replace( '/(?<![\w:-])lang="[^"]*"/', $lang, (string) $output, 1, $count );
+		return $count ? $out : trim( $output . ' ' . $lang );
+	}
+
+	/**
+	 * ¿La página ya trae su propio H1? (sin el constructor, el contenido son bloques y el tema pondría encima el título de
+	 * la página: «Inicio» y luego la promesa). Sólo páginas del asistente; si la persona quita ese H1, vuelve el del tema.
+	 */
+	private static function own_title() {
+		$key = self::viewed();
+		if ( '' === $key || 0 === strpos( $key, 'blog-' ) ) {
+			return false;
+		}
+		$post = get_post( (int) get_queried_object_id() );
+		return $post && false !== stripos( (string) $post->post_content, '<h1' );
+	}
+
+	/** Para el tema DIGITALÍSIMO y los de su familia, que preguntan si muestran el título. */
+	public static function theme_title( $show ) {
+		return $show && ! self::own_title();
+	}
+
+	/** Para un tema de bloques: su bloque «Título» de esa misma página. */
+	public static function title_block( $html, $block = array(), $instance = null ) {
+		$id = is_object( $instance ) ? (int) ( $instance->context['postId'] ?? 0 ) : 0;
+		return ( ! $id || (int) get_queried_object_id() === $id ) && self::own_title() ? '' : $html;
+	}
+
+	/** Para los demás temas: el título que imprimen antes del contenido (después, vuelve a ser el de siempre). */
+	public static function loop_title( $title, $id = 0 ) {
+		if ( is_admin() || ! function_exists( 'in_the_loop' ) || ! in_the_loop() || ! is_main_query() || doing_filter( 'the_content' ) || ( function_exists( 'did_filter' ) && did_filter( 'the_content' ) ) || (int) $id !== (int) get_queried_object_id() ) {
+			return $title;
+		}
+		return self::own_title() ? '' : $title;
 	}
 
 	const STAMP_META = '_digitalisimo_ai_site_stamp';
@@ -1442,7 +1519,7 @@ final class Digitalisimo_AI_Site_Builder {
 	}
 
 	public static function kit_css( array $profile ) {
-		$style = Digitalisimo_AI_Site_Design::style( $profile, (int) ( self::get()['round'] ?? 0 ) );
+		$style = self::style( array( 'choices' => array() ) + self::get(), $profile );
 		$c     = $style['palette'];
 		$f     = $style['fonts'];
 		$css   = 'body[class*="elementor-kit-"],body{';
@@ -1636,7 +1713,7 @@ final class Digitalisimo_AI_Site_Builder {
 		if ( ! function_exists( 'imagecreatetruecolor' ) || ! function_exists( 'wp_upload_dir' ) || ! function_exists( 'wp_insert_attachment' ) ) {
 			return 0;
 		}
-		$pal    = Digitalisimo_AI_Site_Design::palette( $profile );
+		$pal    = self::style( self::get(), $profile )['palette'];
 		$name   = trim( Digitalisimo_AI_Site_Profile::site_name( $profile ) );
 		$letter = strtoupper( remove_accents( function_exists( 'mb_substr' ) ? mb_substr( $name, 0, 1 ) : substr( $name, 0, 1 ) ) );
 		$letter = preg_match( '/^[A-Z0-9]$/', $letter ) ? $letter : 'S';
@@ -1714,8 +1791,8 @@ final class Digitalisimo_AI_Site_Builder {
 	}
 
 	/**
-	 * Las páginas nuevas pintan su texto con «Texto legible» (`digi_ink`): un kit publicado antes de que existiera no lo
-	 * trae. Se agrega esa fila (y sólo ésa) cuando falta, sin tocar nada más del kit.
+	 * Las páginas nuevas pintan con los colores propios del kit (`digi_*`): un kit publicado antes de que existiera alguno
+	 * («Texto legible», «Llamada final»…) no lo trae. Se agregan las filas que falten, sin tocar nada más del kit.
 	 */
 	public static function ensure_ink( array $r, array $profile ) {
 		$id = (int) ( $r['kit'] ?? 0 );
@@ -1724,12 +1801,21 @@ final class Digitalisimo_AI_Site_Builder {
 		}
 		$set = get_post_meta( $id, '_elementor_page_settings', true );
 		$set = is_array( $set ) ? $set : array();
-		if ( in_array( 'digi_ink', array_column( (array) ( $set['custom_colors'] ?? array() ), '_id' ), true ) ) {
+		$has = array_column( (array) ( $set['custom_colors'] ?? array() ), '_id' );
+		$add = array();
+		foreach ( Digitalisimo_AI_Site_Design::KIT_COLORS as $role => $title ) {
+			if ( ! in_array( Digitalisimo_AI_Site_Design::color_id( $role ), $has, true ) ) {
+				$add[ $role ] = $title;
+			}
+		}
+		if ( ! $add ) {
 			return;
 		}
-		$ink                    = Digitalisimo_AI_Site_Design::palette( $profile )['ink'];
-		$set['custom_colors']   = array_values( (array) ( $set['custom_colors'] ?? array() ) );
-		$set['custom_colors'][] = array( '_id' => 'digi_ink', 'title' => Digitalisimo_AI_Site_Design::KIT_COLORS['ink'], 'color' => $ink );
+		$pal                  = self::style( $r, $profile )['palette'];
+		$set['custom_colors'] = array_values( (array) ( $set['custom_colors'] ?? array() ) );
+		foreach ( $add as $role => $title ) {
+			$set['custom_colors'][] = array( '_id' => Digitalisimo_AI_Site_Design::color_id( $role ), 'title' => $title, 'color' => $pal[ $role ] );
+		}
 		self::kit_save( $id, $set, true );
 	}
 

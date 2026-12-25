@@ -327,7 +327,7 @@ namespace {
 	check( $r['kit'] && $r['kit'] !== $GLOBALS['options']['elementor_active_kit'], 'D4: el mismo kit nuevo, puesto al día, sigue sin activar' );
 
 	/* ---------------- D5: colores legibles y sólo de la marca ---------------- */
-	$neutral = array( '#FFFFFF', '#14181F', '#1F2933', '#E3E5E8', '#FAF7F2', '#F3F6FA', '#F5F5F3' );
+	$neutral = array( '#FFFFFF', '#000000', '#14181F', '#1F2933', '#E3E5E8', '#FAF7F2', '#F3F6FA', '#F5F5F3' );
 	foreach ( array( array( '#FFD400', '#FFE680', '#FFF3B0', '#9A9A9A' ), array( '#0A3D62', '#E63E2B', '#F2A20C', '#1F2933' ), array( '#C0392B', '#F39C12', '#FFFFFF', '#333333' ), array( '#B08D57', '#1C1C1C', '#B08D57', '#1C1C1C' ) ) as $c ) {
 		$pal = $D::palette( array_merge( $P::sanitize( $base ), array( 'colors' => array( 'primary' => $c[0], 'secondary' => $c[1], 'accent' => $c[2], 'text' => $c[3] ) ) ) );
 		$tag = implode( ',', $c );
@@ -341,7 +341,12 @@ namespace {
 			}
 			check( $P::contrast( $on, $pal[ $bg ] ) >= $min, "D5 ({$tag}): el texto sobre «{$bg}» se lee (" . round( $P::contrast( $on, $pal[ $bg ] ), 2 ) . ':1)' );
 		}
-		check( $P::contrast( $pal['button'], '#FFFFFF' ) >= 3, "D5 ({$tag}): el botón se distingue del fondo blanco" );
+		// El acento de la marca va en el botón aunque sea un amarillo o un naranja (su texto sí llega a 4,5:1); un crema no.
+		check( $P::contrast( $pal['button'], '#FFFFFF' ) >= 1.25, "D5 ({$tag}): el botón se distingue del fondo blanco" );
+		foreach ( array( 'band' => 'on_band', 'band_button' => 'on_band_button', 'dark_button' => 'on_dark_button' ) as $bg => $on ) {
+			check( $P::contrast( $pal[ $on ], $pal[ $bg ] ) >= 4.5, "D5 ({$tag}): el texto sobre «{$bg}» se lee" );
+		}
+		check( $P::contrast( $pal['mark'], '#FFFFFF' ) >= 4.5 && $P::contrast( $pal['dark_button'], $pal['dark'] ) >= 3 && $P::contrast( $pal['band_button'], $pal['band'] ) >= 1.25, "D5 ({$tag}): el acento como texto se lee y los botones se distinguen sobre lo oscuro y sobre la llamada" );
 		foreach ( $pal as $role => $hex ) {
 			check( in_array( strtoupper( $hex ), array_map( 'strtoupper', array_merge( $c, $neutral ) ), true ), "D5 ({$tag}): «{$role}» es un color de la marca o un neutro ({$hex})" );
 		}

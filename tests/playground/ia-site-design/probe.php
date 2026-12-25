@@ -149,6 +149,9 @@ function digi_sd_stats() {
 		'old_parts' => array_map( function ( $id ) { return array( 'id' => (int) $id, 'status' => get_post_status( (int) $id ) ); }, (array) ( $base['old'] ?? array() ) ),
 		'design'   => array( 'kit_settings' => $kit ? get_post_meta( $kit, '_elementor_page_settings', true ) : get_post_meta( digi_sd_kit_id(), '_elementor_page_settings', true ), 'style' => $build['design'] ?? null ),
 		'home'     => home_url( '/' ),
+		'palette'  => Digitalisimo_AI_Site_Builder::style( $build, Digitalisimo_AI_Site_Profile::get() )['palette'],
+		// El color de la marca que debe llegar a los botones: el de la persona o el principal de su logo si no da para títulos.
+		'accent'   => (string) ( digi_sd_fixtures()[ $biz ]['accent'] ?? ( digi_sd_fixtures()[ $biz ]['profile']['colors']['accent'] ?? '' ) ),
 		'status'   => $build['status'] ?? '',
 		'notes'    => $build['notes'] ?? array(),
 		'logos_as_photos' => ! empty( $ready['biz'][ $biz ]['logos_as_photos'] ),
@@ -166,7 +169,7 @@ function digi_sd_reset() {
 	if ( ! empty( $base0['kit'] ) ) {
 		update_option( 'elementor_active_kit', (int) $base0['kit'] );
 	}
-	$ids   = $wpdb->get_col( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_digitalisimo_ai_site'" );
+	$ids   = $wpdb->get_col( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key IN ('_digitalisimo_ai_site','digi_sd_other')" );
 	foreach ( $ids as $id ) {
 		wp_delete_post( (int) $id, true );
 	}
@@ -190,7 +193,9 @@ function digi_sd_reset() {
 	foreach ( (array) ( $base['old'] ?? array() ) as $id ) {
 		wp_update_post( array( 'ID' => (int) $id, 'post_status' => 'publish' ) );
 	}
-	\Elementor\Plugin::$instance->files_manager->clear_cache();
+	if ( class_exists( '\Elementor\Plugin', false ) ) {
+		\Elementor\Plugin::$instance->files_manager->clear_cache();
+	}
 	if ( class_exists( '\ElementorPro\Modules\ThemeBuilder\Module' ) ) {
 		\ElementorPro\Modules\ThemeBuilder\Module::instance()->get_conditions_manager()->get_cache()->regenerate();
 	}
@@ -247,6 +252,12 @@ add_action(
 			if ( 'revert' === $what ) {
 				$s = method_exists( 'Digitalisimo_AI_Site_Builder', 'revert_design' ) ? Digitalisimo_AI_Site_Builder::revert_design() : new WP_Error( 'no', 'El plugin no sabe volver al diseño anterior.' );
 				wp_send_json( array( 'ok' => ! is_wp_error( $s ), 'summary' => is_wp_error( $s ) ? $s->get_error_message() : $s, 'stats' => digi_sd_stats() ) );
+			}
+			if ( 'other' === $what ) {
+				// Una página que no hizo el asistente: su título lo pone el tema.
+				$id = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Página de la persona', 'post_content' => '<!-- wp:paragraph --><p>Texto de la persona.</p><!-- /wp:paragraph -->' ) );
+				update_post_meta( $id, 'digi_sd_other', 1 );
+				wp_send_json( array( 'url' => get_permalink( $id ), 'lang' => str_replace( '_', '-', get_option( 'WPLANG' ) ? get_option( 'WPLANG' ) : 'en_US' ) ) );
 			}
 			if ( 'stats' === $what ) {
 				wp_send_json( digi_sd_stats() );

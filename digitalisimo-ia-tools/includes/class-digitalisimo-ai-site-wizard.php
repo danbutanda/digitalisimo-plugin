@@ -62,6 +62,12 @@ final class Digitalisimo_AI_Site_Wizard {
 		// Vista previa de los borradores con su cabecera, su pie y sus colores (aún sin publicar).
 		add_filter( 'digitalisimo_elements_theme_builder_priorities', array( 'Digitalisimo_AI_Site_Builder', 'preview_parts' ), 20, 2 );
 		add_action( 'wp_head', array( 'Digitalisimo_AI_Site_Builder', 'preview_style' ), 99 );
+		// Un solo H1 (sin el constructor, el tema repetiría el título de la página) y el idioma del país del negocio.
+		add_filter( 'digitalisimo_theme_page_title', array( 'Digitalisimo_AI_Site_Builder', 'theme_title' ) );
+		add_filter( 'hello_elementor_page_title', array( 'Digitalisimo_AI_Site_Builder', 'theme_title' ) );
+		add_filter( 'render_block_core/post-title', array( 'Digitalisimo_AI_Site_Builder', 'title_block' ), 10, 3 );
+		add_filter( 'the_title', array( 'Digitalisimo_AI_Site_Builder', 'loop_title' ), 10, 2 );
+		add_filter( 'language_attributes', array( 'Digitalisimo_AI_Site_Builder', 'language' ), 20 );
 		// La vista previa usa el kit NUEVO del sitio (el activo no cambia hasta publicar).
 		add_filter( 'pre_option_elementor_active_kit', array( 'Digitalisimo_AI_Site_Builder', 'preview_kit' ), 20 );
 	}

@@ -8,7 +8,12 @@
  *   T3  si aun así falta algo, queda con textos de base y se dice cuáles (pantalla, función del Asistente y contexto);
  *   T4  una respuesta que es puro razonamiento, dañada o rechazada; partial() con cortes en cualquier byte;
  *   T5  el costo: lo que se estima, lo más que puede costar y que nunca se pase de dos llamadas;
- *   T6  «Ampliar sitio web» con IA sólo pide lo nuevo.
+ *   T6  «Ampliar sitio web» con IA sólo pide lo nuevo;
+ *   M1  el color principal de una marca naranja llega a los botones y a la llamada final, con texto legible, y la orilla
+ *       difuminada del logo no cuenta como color; M2 el acento elegido a mano también; M3 un sitio que ya existía, uno
+ *       hecho antes de esta regla y una entidad pública siguen como estaban;
+ *   H1  un solo H1: el tema no repite el título en las páginas del asistente (y sí en las demás); H2 el idioma del país;
+ *       H3 ningún título repetido ni salto de nivel; H4 textos alternativos sin pisar los de la persona; H5 celular.
  * Uso: php tests/ia-site-marca.php
  */
 namespace {
@@ -78,6 +83,9 @@ namespace {
 	$D  = 'Digitalisimo_AI_Site_Design';
 
 	$X = 'Digitalisimo_AI_Site_Texts';
+	if ( ! function_exists( 'in_the_loop' ) ) { function in_the_loop() { return ! empty( $GLOBALS['loop'] ); } }
+	if ( ! function_exists( 'is_main_query' ) ) { function is_main_query() { return true; } }
+	if ( ! function_exists( 'doing_filter' ) ) { function doing_filter( $h = null ) { return false; } }
 	/* ---------------- El servidor simulado ---------------- */
 	/** Un texto de $n caracteres con palabras del negocio (para llegar al largo máximo de cada campo). */
 	$fill = function ( $n, $seed = '' ) {
@@ -255,6 +263,210 @@ namespace {
 	$first = strtok( $ask( 0 ), "\n" );
 	check( 1 === count( $GLOBALS['bodies'] ) && 0 === strpos( $first, 'Escribe SÓLO' ) && ! preg_match( '/[ ,]inicio[,.]/', $first ), 'T6: al ampliar no se vuelven a pagar los textos de las páginas que ya estaban (' . $first . ')' );
 	check( ! array_diff( $X::parts( $P::get() ), $from_ai( $r['texts'] ) ) && $had['inicio']['titulo'] === $r['texts']['inicio']['titulo'], 'T6: lo nuevo lleva textos de la IA y lo que había no cambia' );
+
+	/* ---------------- M1: una marca naranja ---------------- */
+	unset( $GLOBALS['http_server'] );
+	$draw = function ( array $colors ) {
+		$im = imagecreatetruecolor( 600, 300 );
+		imagefill( $im, 0, 0, imagecolorallocate( $im, 255, 255, 255 ) );
+		$c = array_map( function ( $h ) use ( $im ) { return imagecolorallocate( $im, hexdec( substr( $h, 1, 2 ) ), hexdec( substr( $h, 3, 2 ) ), hexdec( substr( $h, 5, 2 ) ) ); }, $colors );
+		imagefilledellipse( $im, 150, 150, 240, 240, $c[0] );
+		imagefilledrectangle( $im, 300, 110, 560, 190, $c[1] ?? $c[0] );
+		if ( isset( $c[2] ) ) {
+			imagefilledrectangle( $im, 300, 210, 560, 250, $c[2] );
+		}
+		$file = tempnam( sys_get_temp_dir(), 'logo' );
+		imagepng( $im, $file );
+		return $file;
+	};
+	$logo = function ( array $colors ) use ( $draw ) {
+		$id = wp_insert_post( array( 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_title' => 'logo', 'post_mime_type' => 'image/png' ) );
+		$GLOBALS['files'][ $id ] = $draw( $colors );
+		return $id;
+	};
+	$free = function ( array $profile ) use ( $wipe, $P, $B ) {
+		$wipe();
+		$P::save( $profile );
+		$B::run_all( false );
+		return $B::get();
+	};
+	/** Los widgets de un documento, con la sección de la que cuelgan. */
+	$widgets = function ( $id ) {
+		$out  = array();
+		$walk = function ( $els, $sec ) use ( &$walk, &$out ) {
+			foreach ( (array) $els as $e ) {
+				$name = $sec ? $sec : (string) ( $e['settings']['css_classes'] ?? '' );
+				if ( isset( $e['widgetType'] ) ) {
+					$out[] = array( 'type' => $e['widgetType'], 's' => $e['settings'], 'sec' => $name );
+				}
+				$walk( $e['elements'] ?? array(), $name );
+			}
+		};
+		$walk( json_decode( (string) get_post_meta( $id, '_elementor_data', true ), true ), '' );
+		return $out;
+	};
+	/** El color de un control: el hex del kit al que apunta. */
+	$hex = function ( array $r, array $settings, $key ) {
+		$link = (string) ( $settings['__globals__'][ $key ] ?? '' );
+		$kit  = get_post_meta( (int) $r['kit'], '_elementor_page_settings', true );
+		$map  = array_column( array_merge( (array) $kit['system_colors'], (array) $kit['custom_colors'] ), 'color', '_id' );
+		return strtoupper( (string) ( $map[ str_replace( 'globals/colors?id=', '', $link ) ] ?? ( $settings[ $key ] ?? '' ) ) );
+	};
+	$solid = function ( array $r, $page = 'inicio' ) use ( $widgets, $hex ) {
+		$out = array();
+		foreach ( $widgets( (int) $r['pages'][ $page ] ) as $w ) {
+			if ( 'button' === $w['type'] && 'transparent' !== ( $w['s']['background_color'] ?? '' ) ) {
+				$out[] = array( $hex( $r, $w['s'], 'background_color' ), $hex( $r, $w['s'], 'button_text_color' ), $w['sec'] );
+			}
+		}
+		return $out;
+	};
+	$found = $P::file_colors( $draw( array( '#F97316', '#1E3A8A' ) ) );
+	check( array( '#F97316', '#1E3A8A' ) === $found, 'M1: del logo salen sus dos colores, no la orilla difuminada (' . implode( ' ', $found ) . ')' );
+	$found = $P::file_colors( $draw( array( '#F97316', '#1E3A8A', '#0E9F6E' ) ) );
+	check( 3 === count( $found ), 'M1: un tercer color de verdad sí cuenta (' . implode( ' ', $found ) . ')' );
+	$r   = $free( $biz + array( 'logo' => $logo( array( '#F97316', '#1E3A8A' ) ) ) );
+	$btn = $solid( $r );
+	check( in_array( '#F97316', array_column( $btn, 0 ), true ), 'M1: con un logo naranja y azul, el naranja llega a los botones (' . wp_json_encode( array_column( $btn, 0 ) ) . ')' );
+	$bad = array_filter( $btn, function ( $b ) use ( $P ) { return $P::contrast( $b[0], $b[1] ) < 4.5; } );
+	check( ! $bad, 'M1: y el texto de cada botón se lee (4,5:1)' );
+	$kit = get_post_meta( (int) $r['kit'], '_elementor_page_settings', true );
+	check( '#F97316' === strtoupper( $kit['button_background_color'] ) && $P::contrast( $kit['button_background_color'], $kit['button_text_color'] ) >= 4.5, 'M1: también los botones del kit' );
+	check( $P::contrast( $kit['link_normal_color'], '#FFFFFF' ) >= 4.5 && in_array( strtoupper( $kit['link_normal_color'] ), array( '#F97316', '#1E3A8A' ), true ), 'M1: los enlaces, en un color de la marca que se lee (' . $kit['link_normal_color'] . ')' );
+	$bands = array();
+	foreach ( array( 'overlay', 'split', 'band' ) as $i => $v ) {
+		$spec = Digitalisimo_AI_Site_Sections::page( 'inicio', $P::get(), array(), array( 'style' => array_replace_recursive( $B::style( $r, $P::get() ), array( 'variant' => array( 'cta' => $v ) ) ) ) );
+		foreach ( $spec as $sec ) {
+			if ( 'cta' === $sec['name'] ) {
+				$bands[] = 'split' === $sec['variant'] ? $sec['children'][0]['bg'] ?? '' : $sec['bg'];
+			}
+		}
+	}
+	check( array( 'band' ) === array_values( array_unique( $bands ) ) && '#F97316' === strtoupper( array_column( $kit['custom_colors'], 'color', '_id' )['digi_band'] ), 'M1: la llamada final va en el naranja de la marca' );
+	foreach ( array( array( '#E8B04B', '#5B2245' ), array( '#FACC15', '#111111' ), array( '#C8102E', '#111111' ), array( '#0E7C86', '#F4A259' ) ) as $two ) {
+		$r   = $free( $biz + array( 'logo' => $logo( $two ) ) );
+		$pal = $B::style( $r, $P::get() )['palette'];
+		$use = array_map( 'strtoupper', array( $pal['heading'], $pal['button'], $pal['band'] ) );
+		check( in_array( $two[0], $use, true ) && $P::colorful( $pal['button'] ), 'M1: el color más presente del logo siempre se ve, y los botones llevan un color con tono (' . implode( ' ', $two ) . ' → ' . implode( ' ', $use ) . ')' );
+	}
+
+	/* ---------------- M2: el acento elegido a mano ---------------- */
+	$pick = array( 'primary' => '#1E3A8A', 'secondary' => '#111827', 'accent' => '#F97316', 'text' => '#1F2933' );
+	$r    = $free( $biz + array( 'colors' => $pick ) );
+	foreach ( array_keys( $r['pages'] ) as $page ) {
+		$btn = $solid( $r, $page );
+		// Sobre la llamada final, que ya va en ese color, el botón es el oscuro.
+		$rest = array_filter( $btn, function ( $b ) { return false === strpos( $b[2], 'dsw-cta' ); } );
+		check( ! $rest || in_array( '#F97316', array_column( $rest, 0 ), true ), "M2: «{$page}»: el color elegido para «Botones» es el de los botones (" . wp_json_encode( array_column( $btn, 0 ) ) . ')' );
+	}
+	$r = $free( $biz + array( 'colors' => array( 'accent' => '#FFF8E1' ) + $pick ) );
+	check( ! in_array( '#FFF8E1', array_column( $solid( $r ), 0 ), true ), 'M2: un crema que no se vería sobre blanco no se usa de botón' );
+
+	/* ---------------- M3: lo que ya existía no cambia ---------------- */
+	$own = array( 'primary' => '#1E3A8A', 'secondary' => '#111827', 'accent' => '#F97316', 'text' => '#1F2933' );
+	$wipe();
+	$sys = array();
+	foreach ( $own as $id => $c ) {
+		$sys[] = array( '_id' => $id, 'title' => $id, 'color' => $c );
+	}
+	$site = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => 'Kit del sitio' ) );
+	update_post_meta( $site, '_elementor_template_type', 'kit' );
+	update_post_meta( $site, '_elementor_page_settings', array( 'system_colors' => $sys ) );
+	$GLOBALS['options']['elementor_active_kit'] = $site;
+	$P::save( $biz );
+	$B::run_all( false );
+	$r = $B::get();
+	check( ! empty( $r['keep_style'] ) && ! in_array( '#F97316', array_column( $solid( $r ), 0 ), true ) && in_array( '#1E3A8A', array_column( $solid( $r ), 0 ), true ), 'M3: un sitio que ya tenía sus colores conserva la regla de siempre en sus botones (' . wp_json_encode( array_column( $solid( $r ), 0 ) ) . ')' );
+	$r = $free( $biz + array( 'colors' => $pick ) );
+	unset( $r['lively'] );
+	$GLOBALS['options']['digitalisimo_ai_site_build'] = $r;
+	$old = $B::style( $r, $P::get() );
+	check( '#1E3A8A' === strtoupper( $old['palette']['button'] ) && empty( $old['lively'] ), 'M3: a un sitio hecho antes de esta regla no se le cambian los botones al agregarle algo' );
+	$r = $free( array( 'giro' => 'entidad', 'clase' => 'institucion', 'colors' => $pick ) + $biz );
+	check( ! $B::style( $r, $P::get() )['lively'], 'M3: una entidad pública conserva el contraste reforzado' );
+
+	/* ---------------- H1 y H2: un solo H1 y el idioma ---------------- */
+	$r    = $free( $biz + array( 'nivel' => 'detallado' ) );
+	$home = (int) $r['pages']['inicio'];
+	$GLOBALS['singular'] = $home;
+	$GLOBALS['loop']     = true;
+	check( 1 === substr_count( get_post( $home )->post_content, '<h1' ), 'H1: la página trae su propio H1' );
+	check( false === apply_filters( 'digitalisimo_theme_page_title', true ) && false === apply_filters( 'hello_elementor_page_title', true ), 'H1: el tema no pone encima «Inicio»' );
+	check( '' === apply_filters( 'the_title', 'Inicio', $home ) && 'Contacto' === apply_filters( 'the_title', 'Contacto', (int) $r['pages']['contacto'] ), 'H1: en cualquier otro tema tampoco, y los títulos de otras páginas (menús, listas) siguen' );
+	check( '' === $B::title_block( '<h1>Inicio</h1>', array(), (object) array( 'context' => array( 'postId' => $home ) ) ) && '<h2>Otra</h2>' === $B::title_block( '<h2>Otra</h2>', array(), (object) array( 'context' => array( 'postId' => 999999 ) ) ), 'H1: ni en un tema de bloques' );
+	$GLOBALS['loop'] = false;
+	check( 'Inicio' === apply_filters( 'the_title', 'Inicio', $home ), 'H1: fuera del contenido de la página (cabecera, SEO) el título sigue' );
+	$GLOBALS['loop'] = true;
+	$GLOBALS['posts'][ $home ]->post_content = '<!-- wp:paragraph --><p>Otra cosa</p><!-- /wp:paragraph -->';
+	check( true === apply_filters( 'digitalisimo_theme_page_title', true ), 'H1: si la persona quitó ese H1, vuelve el título del tema' );
+	$GLOBALS['singular'] = (int) $r['posts'][0];
+	check( true === apply_filters( 'digitalisimo_theme_page_title', true ), 'H1: un artículo del blog conserva su título' );
+	$other = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'De la persona', 'post_content' => '<h1>Hola</h1>' ) );
+	$GLOBALS['singular'] = $other;
+	check( true === apply_filters( 'digitalisimo_theme_page_title', true ) && 'De la persona' === apply_filters( 'the_title', 'De la persona', $other ) && 'lang="en-US"' === apply_filters( 'language_attributes', 'lang="en-US"' ), 'H1 y H2: una página que no hizo el asistente no cambia en nada' );
+	$GLOBALS['singular'] = (int) $r['pages']['contacto'];
+	check( 'dir="ltr" lang="es-MX"' === apply_filters( 'language_attributes', 'dir="ltr" lang="en-US"' ) && 'lang="es-MX"' === apply_filters( 'language_attributes', '' ), 'H2: un negocio de México: es-MX, aunque WordPress esté en inglés' );
+	$P::save( array( 'country' => 'CO' ) );
+	check( 'lang="es-CO"' === apply_filters( 'language_attributes', 'lang="es-ES"' ), 'H2: uno de Colombia: es-CO' );
+	$GLOBALS['singular'] = 0;
+
+	/* ---------------- H3: títulos ---------------- */
+	foreach ( array( $biz, array( 'giro' => 'belleza' ) + $biz, array( 'giro' => 'independiente', 'clase' => 'personal', 'name' => 'Laura Fe' ) + $biz, array( 'giro' => 'ong', 'clase' => 'institucion', 'testimonials' => 'Gracias por todo — Ana' ) + $biz ) as $p ) {
+		$r    = $free( $p + array( 'nivel' => 'detallado', 'testimonials' => "Muy bien — Ana\nRápidos — Luis" ) );
+		$all  = $P::get();
+		$tops = $widgets( (int) $r['footer'] );
+		foreach ( $r['pages'] as $page => $id ) {
+			$seen = array();
+			$last = 0;
+			$jump = array();
+			foreach ( array_merge( $widgets( (int) $id ), $tops ) as $w ) {
+				$tag = 'heading' === $w['type'] ? $w['s']['header_size'] : ( in_array( $w['type'], array( 'icon-box', 'image-box' ), true ) ? $w['s']['title_size'] : '' );
+				if ( ! preg_match( '/^h([1-6])$/', $tag, $m ) ) {
+					continue;
+				}
+				if ( $last && (int) $m[1] > $last + 1 ) {
+					$jump[] = "h{$last}→{$tag}";
+				}
+				$last = (int) $m[1];
+				if ( 'heading' === $w['type'] && false === strpos( $w['sec'], 'dsw-footer' ) && $last < 3 ) {
+					$seen[] = mb_strtolower( $w['s']['title'] );
+				}
+			}
+			check( ! $jump, "H3: {$all['giro']} «{$page}»: los títulos no saltan de nivel (" . implode( ', ', $jump ) . ')' );
+			check( count( $seen ) === count( array_unique( $seen ) ), "H3: {$all['giro']} «{$page}»: ningún título se repite (" . implode( ' | ', array_diff_assoc( $seen, array_unique( $seen ) ) ) . ')' );
+		}
+	}
+
+	/* ---------------- H4: textos alternativos ---------------- */
+	$photos = array();
+	for ( $i = 1; $i <= 9; $i++ ) {
+		$photos[] = wp_insert_post( array( 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_title' => 'IMG_' . ( 4820 + $i ), 'post_mime_type' => 'image/jpeg' ) );
+	}
+	update_post_meta( $photos[0], '_wp_attachment_image_alt', 'Mi equipo frente al taller' );
+	$r    = $free( $biz + array( 'images' => $photos ) );
+	$alts = array_map( function ( $id ) { return (string) get_post_meta( $id, '_wp_attachment_image_alt', true ); }, $photos );
+	check( 'Mi equipo frente al taller' === $alts[0], 'H4: el texto alternativo que escribió la persona no se toca' );
+	$bare = array();
+	foreach ( $r['pages'] as $page => $id ) {
+		foreach ( $widgets( (int) $id ) as $w ) {
+			foreach ( array_filter( array_merge( array( $w['s']['image']['id'] ?? 0 ), array_column( $w['s']['wp_gallery'] ?? ( $w['s']['carousel'] ?? array() ), 'id' ) ) ) as $img ) {
+				if ( '' === (string) get_post_meta( $img, '_wp_attachment_image_alt', true ) ) {
+					$bare[] = $page . ':' . $img;
+				}
+			}
+		}
+	}
+	check( ! $bare && 4 < count( array_filter( $alts ) ) && ! preg_grep( '/IMG_/', $alts ), 'H4: toda foto que se muestra como imagen lleva texto alternativo y nunca el nombre del archivo (' . implode( ' | ', $alts ) . ' · sin: ' . implode( ', ', $bare ) . ')' );
+
+	/* ---------------- H5: celular ---------------- */
+	$head = $widgets( (int) $r['header'] );
+	$foot = $widgets( (int) $r['footer'] );
+	$nav  = array_values( array_filter( $head, function ( $w ) { return 'nav-menu' === $w['type']; } ) )[0]['s'];
+	check( $nav['toggle_size']['size'] * 1.5 >= 44, 'H5: el botón del menú mide 44 px o más' );
+	$links = array_filter( $foot, function ( $w ) { return 'icon-list' === $w['type'] && array_filter( array_column( $w['s']['icon_list'], 'link' ) ); } );
+	check( $links && ! array_filter( $links, function ( $w ) { return 44 !== ( $w['s']['icon_typography_line_height_mobile']['size'] ?? 0 ) || isset( $w['s']['__globals__']['icon_typography_typography'] ); } ), 'H5: los enlaces del pie, en renglones de 44 px en el teléfono' );
+	$eyes = array_filter( $widgets( (int) $r['pages']['inicio'] ), function ( $w ) { return 'uppercase' === ( $w['s']['typography_text_transform'] ?? '' ) && 'p' === $w['s']['header_size']; } );
+	check( $eyes && ! array_filter( $eyes, function ( $w ) { return ( $w['s']['typography_font_size_mobile']['size'] ?? 0 ) < 16; } ), 'H5: la letra más chica, de 16 px en el teléfono' );
 
 	$fallas = (int) ( $GLOBALS['fallas'] ?? 0 );
 	echo $fallas ? "{$fallas} con FALLA\n" : "OK: {$checks} comprobaciones de la marca y los textos de «Crear mi sitio»\n";

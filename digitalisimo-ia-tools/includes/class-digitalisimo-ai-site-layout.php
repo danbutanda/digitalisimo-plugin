@@ -33,7 +33,7 @@ final class Digitalisimo_AI_Site_Layout {
 	const SCALE         = array( 'normal' => 1.0, 'grande' => 1.12, 'compacta' => 0.92 );
 
 	/** Fondos sobre los que el texto es el «sobre-color» de la paleta. */
-	const SURFACES = array( 'primary', 'secondary', 'accent', 'dark' );
+	const SURFACES = array( 'primary', 'secondary', 'accent', 'dark', 'band' );
 
 	public function __construct( $variant = '', array $fonts = array(), array $style = array() ) {
 		$this->variant = 'sections' === $variant ? 'sections' : 'containers';
@@ -196,6 +196,17 @@ final class Digitalisimo_AI_Site_Layout {
 			return 'on_' . substr( $surface, 9 );
 		}
 		return 'heading' === $kind ? 'heading' : 'ink';
+	}
+
+	/** El botón (o el disco de un ícono) y su texto sobre una superficie: [rol, rol del texto]. */
+	private function button_on( $surface ) {
+		if ( 'light' === $surface ) {
+			return array( 'button', 'on_button' );
+		}
+		if ( in_array( $surface, array( 'band', 'light-on-band' ), true ) ) {
+			return array( 'band_button', 'on_band_button' );
+		}
+		return 'dark' === $surface ? array( 'dark_button', 'on_dark_button' ) : array( 'white', 'heading' );
 	}
 
 	private function container( array $node, $parent, $top ) {
@@ -578,13 +589,16 @@ final class Digitalisimo_AI_Site_Layout {
 				$s['typography_font_family']      = $this->fonts['body'];
 				$s['typography_font_weight']      = '700';
 				$s['typography_font_size']        = self::px( 14 );
+				$s['typography_font_size_mobile'] = self::px( 16 );
+				$s['typography_line_height']      = array( 'unit' => 'em', 'size' => 1.4, 'sizes' => array() );
 				$s['typography_text_transform']   = 'uppercase';
 				$s['typography_letter_spacing']   = array( 'unit' => 'px', 'size' => 2, 'sizes' => array() );
+				$s['typography_letter_spacing_mobile'] = array( 'unit' => 'px', 'size' => 1, 'sizes' => array() );
 				$set_align( $s );
 				return $this->el( 'heading', $s );
 			case 'number':
 				$s = array( 'title' => esc_html( (string) $item['text'] ), 'header_size' => 'p' );
-				self::color( $s, 'title_color', $dark ? $fg : 'button' );
+				self::color( $s, 'title_color', $dark ? $fg : 'mark' );
 				$this->heading_font( $s, 'h1', 'typography', (int) ( $item['size'] ?? 44 ) );
 				$set_align( $s );
 				return $this->el( 'heading', $s );
@@ -621,12 +635,10 @@ final class Digitalisimo_AI_Site_Layout {
 					$s['border_width']       = self::box( 2, 2 );
 					self::color( $s, 'border_color', $dark ? $fg : 'heading' );
 					self::color( $s, 'button_text_color', $dark ? $fg : 'heading' );
-				} elseif ( $dark ) {
-					self::color( $s, 'background_color', 'white' );
-					self::color( $s, 'button_text_color', 'heading' );
 				} else {
-					self::color( $s, 'background_color', 'button' );
-					self::color( $s, 'button_text_color', 'on_button' );
+					list( $bg, $on ) = $this->button_on( $surface );
+					self::color( $s, 'background_color', $bg );
+					self::color( $s, 'button_text_color', $on );
 				}
 				self::color( $s, 'button_background_hover_color', $dark ? 'light' : 'dark' );
 				self::color( $s, 'hover_color', $dark ? 'heading' : 'on_dark' );
@@ -673,13 +685,12 @@ final class Digitalisimo_AI_Site_Layout {
 				return $this->el( 'image', $s );
 			case 'icon':
 				$s = array( 'selected_icon' => self::icon( $item['icon'] ?? 'star' ), 'view' => $item['view'] ?? 'stacked', 'shape' => 'circle', 'size' => self::px( (int) ( $item['size'] ?? 40 ) ), 'icon_padding' => self::px( (int) round( ( $item['size'] ?? 40 ) * 0.5 ) ) );
-				self::color( $s, 'primary_color', $dark ? 'white' : 'button' );
-				self::color( $s, 'secondary_color', $dark ? 'heading' : 'on_button' );
+				$this->icon_colors( $s, $surface );
 				$set_align( $s );
 				return $this->el( 'icon', $s );
 			case 'divider':
 				$s = array( 'width' => array( 'unit' => 'px', 'size' => 64, 'sizes' => array() ), 'weight' => self::px( 4 ), 'align' => $align ? $align : 'left', 'gap' => self::px( 4 ) );
-				self::color( $s, 'color', $dark ? $fg : 'button' );
+				self::color( $s, 'color', 'dark' === $surface ? 'dark_button' : ( $dark ? $fg : 'button' ) );
 				return $this->el( 'divider', $s );
 			case 'list':
 				$rows = array();
@@ -700,6 +711,14 @@ final class Digitalisimo_AI_Site_Layout {
 				self::color( $s, 'icon_color', $dark ? $fg : 'button' );
 				self::color( $s, 'text_color', $fg );
 				self::font( $s, 'text', 'icon_typography' );
+				if ( array_filter( array_column( $rows, 'link' ) ) ) {
+					// Con enlaces: en el teléfono, renglones de 44 px para tocarlos sin fallar.
+					unset( $s['__globals__']['icon_typography_typography'] );
+					$s['icon_typography_typography']         = 'custom';
+					$s['icon_typography_font_family']        = $this->fonts['body'];
+					$s['icon_typography_line_height_mobile'] = self::px( 44 );
+					$s['space_between_mobile']               = self::px( 0 );
+				}
 				$set_align( $s, 'icon_align' );
 				return $rows ? $this->el( 'icon-list', $s ) : null;
 			case 'cards':
@@ -722,8 +741,7 @@ final class Digitalisimo_AI_Site_Layout {
 				if ( ! empty( $item['url'] ) ) {
 					$s['link'] = self::link( $item['url'] );
 				}
-				self::color( $s, 'primary_color', $dark ? 'white' : 'button' );
-				self::color( $s, 'secondary_color', $dark ? 'heading' : 'on_button' );
+				$this->icon_colors( $s, $surface );
 				self::color( $s, 'title_color', $head );
 				self::color( $s, 'description_color', $fg );
 				$this->heading_font( $s, 'h3', 'title_typography' );
@@ -796,9 +814,9 @@ final class Digitalisimo_AI_Site_Layout {
 				foreach ( (array) ( $item['items'] ?? array() ) as $qa ) {
 					$tabs[] = array( '_id' => $this->id(), 'tab_title' => esc_html( (string) $qa['pregunta'] ), 'tab_content' => self::paragraphs( (string) $qa['respuesta'] ) );
 				}
-				$s = array( 'tabs' => $tabs, 'border_width' => self::px( 1 ) );
+				$s = array( 'tabs' => $tabs, 'border_width' => self::px( 1 ), 'title_padding' => self::box( 14, 8 ) );
 				self::color( $s, 'title_color', $head );
-				self::color( $s, 'tab_active_color', 'button' );
+				self::color( $s, 'tab_active_color', 'mark' );
 				self::color( $s, 'content_color', $fg );
 				self::color( $s, 'border_color', 'border' );
 				$this->heading_font( $s, 'h4', 'title_typography' );
@@ -810,9 +828,9 @@ final class Digitalisimo_AI_Site_Layout {
 			case 'products':
 				return $this->el( 'shortcode', array( 'shortcode' => '[products limit="' . (int) $item['limit'] . '" columns="4" orderby="date" order="DESC"' . ( $item['limit'] > 8 ? ' paginate="true"' : '' ) . ']' ) );
 			case 'menu':
-				$s = array( 'menu' => (string) $item['menu'], 'layout' => 'horizontal', 'align_items' => $item['align'] ?? 'center', 'pointer' => 'underline', 'dropdown' => 'tablet', 'full_width' => 'stretch', 'toggle' => 'burger', 'toggle_align' => 'right' );
+				$s = array( 'menu' => (string) $item['menu'], 'layout' => 'horizontal', 'align_items' => $item['align'] ?? 'center', 'pointer' => 'underline', 'dropdown' => 'tablet', 'full_width' => 'stretch', 'toggle' => 'burger', 'toggle_align' => 'right', 'toggle_size' => self::px( 30 ), 'padding_vertical_dropdown_item' => self::px( 14 ) );
 				self::color( $s, 'color_menu_item', $dark ? $fg : 'heading' );
-				self::color( $s, 'color_menu_item_hover', $dark ? $fg : 'button' );
+				self::color( $s, 'color_menu_item_hover', $dark ? $fg : 'mark' );
 				self::color( $s, 'pointer_color_menu_item_hover', $dark ? $fg : 'button' );
 				self::color( $s, 'toggle_color', $dark ? $fg : 'heading' );
 				self::font( $s, 'accent', 'menu_typography' );
@@ -823,14 +841,26 @@ final class Digitalisimo_AI_Site_Layout {
 					$icon   = self::SOCIAL_ICONS[ $net ] ?? 'fas fa-link';
 					$rows[] = array( '_id' => $this->id(), 'social_icon' => array( 'value' => $icon, 'library' => 0 === strpos( $icon, 'fab' ) ? 'fa-brands' : 'fa-solid' ), 'link' => self::link( $url ) );
 				}
-				$s = array( 'social_icon_list' => $rows, 'icon_color' => 'custom', 'shape' => 'circle', 'align' => $align ? $align : 'left', 'icon_size' => self::px( 16 ) );
-				self::color( $s, 'icon_primary_color', $dark ? 'white' : 'button' );
-				self::color( $s, 'icon_secondary_color', $dark ? 'heading' : 'on_button' );
+				$s = array( 'social_icon_list' => $rows, 'icon_color' => 'custom', 'shape' => 'circle', 'align' => $align ? $align : 'left', 'icon_size' => self::px( 22 ) );
+				list( $bg, $on ) = $this->button_on( $surface );
+				self::color( $s, 'icon_primary_color', $bg );
+				self::color( $s, 'icon_secondary_color', $on );
 				return $rows ? $this->el( 'social-icons', $s ) : null;
 			case 'spacer':
 				return $this->el( 'spacer', array( 'space' => self::px( (int) ( $item['size'] ?? 24 ) ) ) );
 		}
 		return null;
+	}
+
+	/** Un ícono en su disco (como el botón) o, enmarcado, el ícono en el acento sobre el mismo fondo. */
+	private function icon_colors( array &$s, $surface ) {
+		list( $bg, $on ) = $this->button_on( $surface );
+		if ( 'framed' === $s['view'] ) {
+			$on = 'light' === $surface ? 'white' : ( 'dark' === $surface ? 'dark' : $on );
+			$bg = 'light' === $surface ? 'mark' : $bg;
+		}
+		self::color( $s, 'primary_color', $bg );
+		self::color( $s, 'secondary_color', $on );
 	}
 
 	private static function paragraphs( $text ) {
@@ -870,6 +900,9 @@ final class Digitalisimo_AI_Site_Layout {
 	private static function html_item( array $item ) {
 		switch ( $item['type'] ?? '' ) {
 			case 'heading':
+				if ( 'p' === ( $item['level'] ?? '' ) ) {
+					return self::html_item( array( 'type' => 'eyebrow', 'text' => $item['text'] ?? '' ) );
+				}
 				$level = in_array( $item['level'] ?? 'h2', array( 'h1', 'h2', 'h3', 'h4' ), true ) ? $item['level'] : 'h2';
 				return '' === trim( (string) $item['text'] ) ? '' : '<!-- wp:heading {"level":' . (int) substr( $level, 1 ) . '} --><' . $level . ' class="wp-block-heading">' . esc_html( $item['text'] ) . '</' . $level . '><!-- /wp:heading -->';
 			case 'eyebrow':
@@ -946,6 +979,32 @@ final class Digitalisimo_AI_Site_Layout {
 			}
 		);
 		return implode( "\n", $out );
+	}
+
+	/**
+	 * El texto alternativo de cada foto de una lista de secciones (adjunto => texto): el que dice la sección y, en una
+	 * galería, el del negocio con su número.
+	 */
+	public static function alts( array $spec, $name ) {
+		$out  = array();
+		$walk = function ( $node ) use ( &$walk, &$out, $name ) {
+			if ( ! is_array( $node ) ) {
+				return;
+			}
+			if ( in_array( $node['type'] ?? '', array( 'image', 'image_box', 'logo' ), true ) && ! empty( $node['id'] ) ) {
+				$out[ (int) $node['id'] ] = trim( (string) ( $node['alt'] ?? '' ) );
+			}
+			foreach ( in_array( $node['type'] ?? '', array( 'gallery', 'carousel' ), true ) ? array_values( (array) $node['ids'] ) : array() as $i => $id ) {
+				$out[ (int) $id ] = 'Foto ' . ( $i + 1 ) . ' de ' . $name;
+			}
+			foreach ( (array) ( $node['children'] ?? array() ) as $child ) {
+				$walk( $child );
+			}
+		};
+		foreach ( $spec as $section ) {
+			$walk( $section );
+		}
+		return array_filter( $out, 'strlen' );
 	}
 
 	/** Las fotos (adjuntos) que usa una lista de secciones, en orden y con repetidas (para comprobar que no se repiten). */

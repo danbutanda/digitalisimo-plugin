@@ -16,7 +16,12 @@ try {
 	update_option( 'timezone_string', 'America/Mexico_City' );
 	update_option( 'permalink_structure', '/%postname%/' );
 	switch_theme( 'digitalisimo-theme' );
-	foreach ( array( 'digitalisimo-elements/pro-elements.php', 'digitalisimo.chatbot/digitalisimo-chatbot.php', 'digitalisimo-seo/digitalisimo-integrations.php' ) as $plugin ) {
+	// SCENARIO=sin-elements: un sitio sin el constructor; las páginas son bloques y el tema pone su encabezado y su título.
+	$scenario = trim( (string) @file_get_contents( $dir . '/scenario.txt' ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+	foreach ( array( 'sin-elements' === $scenario ? '' : 'digitalisimo-elements/pro-elements.php', 'digitalisimo.chatbot/digitalisimo-chatbot.php', 'digitalisimo-seo/digitalisimo-integrations.php' ) as $plugin ) {
+		if ( '' === $plugin ) {
+			continue;
+		}
 		$done = activate_plugin( $plugin );
 		if ( is_wp_error( $done ) ) {
 			throw new RuntimeException( 'No se activó ' . $plugin . ': ' . $done->get_error_message() );
