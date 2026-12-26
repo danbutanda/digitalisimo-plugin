@@ -710,6 +710,7 @@ jobs:
           node tests/elements-red-neuronal.mjs
           # Aviso de cabeceras y pies que repiten mucho texto o títulos en cada página (B1, misma auditoría).
           php tests/elements-global-weight.php
+          php tests/elements-class-usage-memory.php
           php tests/elements-render-guard.php
           php tests/elements-mcp-preview-site.php
           # Enlace de vista previa del MCP: contenido más reciente, vigencia de 24 h y seguridad del token.
