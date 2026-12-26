@@ -76,6 +76,7 @@ function wp_list_pluck( $list, $field ) { return array_map( function( $r ) use (
 function wp_strip_all_tags( $v ) { return trim( strip_tags( (string) $v ) ); }
 function get_post_meta( $id, $key, $single = true ) { return $GLOBALS['meta'][ $key ] ?? ''; }
 function get_the_post_thumbnail_url( $id, $size ) { return false; }
+function apply_filters( $hook, $value ) { return $value; }
 function get_locale() { return 'es_MX'; }
 function is_singular( $type = '' ) { return true; }
 function get_bloginfo( $key = '' ) { return 'Cliente Ejemplo'; }

@@ -71,7 +71,8 @@ function wp_strip_all_tags( $v ) { return trim( strip_tags( (string) $v ) ); }
 function get_post_meta( $id, $key, $single = true ) { return $GLOBALS['meta'][ $key ] ?? ''; }
 function get_the_post_thumbnail_url( $id, $size ) { return $GLOBALS['thumb'][ $id ] ?? false; }
 function get_post_field( $field, $id, $context = 'display' ) { return 'post_password' === $field ? ( $GLOBALS['password'][ $id ] ?? '' ) : ( $GLOBALS['content'][ $id ] ?? '' ); }
-function get_locale() { return 'es_MX'; }
+function get_locale() { return 'en_US'; }
+function apply_filters( $hook, $value ) { return $GLOBALS['filters'][ $hook ] ?? $value; }
 function is_singular( $type = '' ) { return true; }
 function get_bloginfo( $key = '' ) { return 'Cliente Ejemplo'; }
 
@@ -82,7 +83,7 @@ $fails = 0;
 function check( $ok, $message ) { global $fails; if ( $ok ) { echo "OK: {$message}\n"; return; } $fails++; echo "FALLA: {$message}\n"; }
 function og( $id ) {
 	$social = digi_test_accessible( new ReflectionMethod( 'Digitalisimo_Integrations_SEO_Suite', 'social' ) );
-	ob_start(); $social->invoke( null, array( 'id' => $id, 'title' => 'Página', 'description' => 'Descripción.', 'canonical' => 'https://cliente-ejemplo.test/pagina/' ) ); $html = ob_get_clean();
+	ob_start(); $social->invoke( null, array( 'id' => $id, 'title' => 'Página', 'description' => 'Descripción.', 'canonical' => 'https://cliente-ejemplo.test/pagina/' ) ); $html = ob_get_clean(); $GLOBALS['social'] = $html;
 	return preg_match( '/<meta property="og:image" content="([^"]*)">/', $html, $m ) ? $m[1] : '';
 }
 $logo  = 'https://cliente-ejemplo.test/wp-content/uploads/2026/01/logo-oficial.png';
@@ -138,6 +139,12 @@ $GLOBALS['attach'][12] = 'https://cliente-ejemplo.test/wp-content/uploads/2026/0
 $GLOBALS['theme']['custom_logo'] = 12;
 check( '' === og( 7 ), 'un logo de demo del tema no se publica' );
 check( array() === $GLOBALS['http'], 'nada de esto hace peticiones HTTP' );
+
+// El idioma de la página: el de WordPress, o el que dice quien hizo la página («Crear mi sitio» con WordPress en inglés).
+check( false !== strpos( $GLOBALS['social'], 'property="og:locale" content="en_US"' ), 'og:locale es el de WordPress' );
+$GLOBALS['filters'] = array( 'digitalisimo_seo_language' => 'es-MX' );
+og( 7 );
+check( false !== strpos( $GLOBALS['social'], 'property="og:locale" content="es_MX"' ), 'y el de la página si lo dice digitalisimo_seo_language' );
 
 echo $fails ? "FALLA: {$fails} comprobación(es)\n" : "og:image con respaldo: OK\n";
 exit( $fails ? 1 : 0 );

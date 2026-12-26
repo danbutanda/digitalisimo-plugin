@@ -30,6 +30,7 @@ function get_option( $key, $default = false ) { return array_key_exists( $key, $
 function get_theme_mod( $key, $default = false ) { return $default; }
 function get_bloginfo( $key = '' ) { return 'name' === $key ? $GLOBALS['blogname'] : ( 'language' === $key ? 'es-MX' : '' ); }
 function home_url( $path = '' ) { return 'https://plomeria-ejemplo.test' . $path; }
+function apply_filters( $hook, $value ) { return $GLOBALS['filters'][ $hook ] ?? $value; }
 function wp_parse_url( $url, $part = -1 ) { return parse_url( $url, $part ); }
 function wp_json_encode( $v ) { return json_encode( $v ); }
 function esc_url_raw( $url ) { return filter_var( $url, FILTER_VALIDATE_URL ) ? $url : ''; }
@@ -59,6 +60,11 @@ function message( $code ) { foreach ( Digitalisimo_Integrations_Brand_Check::war
 $graph = graph();
 $json  = json_encode( $graph, JSON_UNESCAPED_UNICODE );
 check( false === strpos( $json, 'openingHours' ) && false === strpos( $json, '"logo"' ) && false === strpos( $json, '23:59' ), 'Sin datos no se publica horario ni logo: ' . $json );
+
+// El idioma de la página que se ve, en el sitio y en la página (el mismo que og:locale y <html lang>).
+$GLOBALS['filters'] = array( 'digitalisimo_seo_language' => 'es-CO' );
+check( 'es-MX' === node( $graph, 'WebSite' )['inLanguage'] && 'es-CO' === node( graph(), 'WebSite' )['inLanguage'] && 'es-CO' === node( graph(), 'WebPage' )['inLanguage'], 'inLanguage: el de WordPress, o el que diga digitalisimo_seo_language.' );
+$GLOBALS['filters'] = array();
 
 // 2. Nombres sin emoji.
 check( 'Plomería Ejemplo' === $B::plain_name( 'Plomería Ejemplo 🥇' ) && 'Marca ®' === $B::plain_name( 'Marca ® 🤖' ), 'plain_name quita emojis y conserva ®.' );

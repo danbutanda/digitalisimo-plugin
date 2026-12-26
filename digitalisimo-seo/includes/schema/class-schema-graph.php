@@ -536,7 +536,7 @@ class Digitalisimo_Integrations_Schema_Graph {
 			'image'    => Digitalisimo_Integrations_Brand_Check::url( 'image' ),
 			'same_as'  => Digitalisimo_Integrations_Social_Profiles::all_urls(),
 			'email'    => is_email( self::o( 'seo_organization_email' ) ) ? self::o( 'seo_organization_email' ) : '',
-			'language' => get_bloginfo( 'language' ),
+			'language' => (string) apply_filters( 'digitalisimo_seo_language', get_bloginfo( 'language' ) ),
 			'local'    => $local,
 		);
 	}
