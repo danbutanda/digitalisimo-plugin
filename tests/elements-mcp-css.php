@@ -141,6 +141,15 @@ namespace Elementor\Modules\AtomicWidgets\PropsResolver {
 	}
 }
 
+namespace Digitalisimo\Elements\Front {
+	/** Doble de `Front\Style_Relations` (su prueba es elements-style-relations.php): apunta a quién se le avisa. */
+	final class Style_Relations {
+		public static $changed = array();
+		public static function document_changed( int $id ): void {
+			self::$changed[] = $id;
+		}
+	}
+}
 namespace {
 	define( 'ABSPATH', __DIR__ . '/' );
 	$root = dirname( __DIR__ ) . '/digitalisimo-elements';
@@ -556,6 +565,7 @@ namespace {
 	// 4. Página publicada: lo que el MCP guarda en su autoguardado no toca la publicada; la promoción de
 	//    publish-document (meta escrita en la publicada, sin Document::save) sí.
 	mc_boot();
+	\Digitalisimo\Elements\Front\Style_Relations::$changed = array();
 	$live     = mc_post( 60, 'page', 0, 'publish' );
 	$autosave = mc_post( 61, 'revision', 60, 'inherit' );
 	do_action( 'wp_before_execute_ability', 'elementor/build-composition', array( 'post_id' => 60 ) );
@@ -563,6 +573,7 @@ namespace {
 	do_action( 'elementor/document/after_save', new Mc_Document( $autosave, 60 ), array() );
 	do_action( 'wp_after_execute_ability', 'elementor/build-composition', array( 'post_id' => 60 ), array() );
 	check( mc_untouched( 60 ), 'el autoguardado de una publicada no invalida la publicada' );
+	check( array() === \Digitalisimo\Elements\Front\Style_Relations::$changed, 'ni las páginas que la pintan' );
 	do_action( 'wp_before_execute_ability', 'elementor/publish-document', array( 'post_id' => 60 ) );
 	do_action( 'updated_post_meta', 5, 60, '_elementor_page_settings', array() );
 	check( array() === Css_Sync::state()['pending'], 'otra meta no cuenta' );
@@ -570,6 +581,9 @@ namespace {
 	do_action( 'wp_after_execute_ability', 'elementor/publish-document', array( 'post_id' => 60 ), array( 'status' => 'publish' ) );
 	$got = mc_cleared( 60 );
 	check( array( 'local/60', 'global/60' ) === $got['clears'] && 1 === $got['html'], 'la promoción del autoguardado refresca la publicada (hojas y caché HTML)' );
+	// La promoción no pasa por Document::save(): sin esto, las páginas que pintan el documento (una cabecera las tiene
+	// todas) se quedan con los estilos de clases globales de antes.
+	check( array( 60 ) === \Digitalisimo\Elements\Front\Style_Relations::$changed, 'y avisa una vez a Style_Relations para invalidar los estilos de las páginas que la pintan · ' . implode( ',', \Digitalisimo\Elements\Front\Style_Relations::$changed ) );
 	// Un borrador que publish-document publica sin cambios de contenido (p. ej. guardado antes en el editor).
 	mc_reset();
 	$draft = mc_post( 70 );

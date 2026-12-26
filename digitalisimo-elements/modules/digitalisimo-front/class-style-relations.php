@@ -16,16 +16,27 @@ defined( 'ABSPATH' ) || exit;
  *
  * Aquí se hace lo mismo de una vez, sin tocar el núcleo: los dos ganchos de `Atomic_Global_Styles`
  * (`elementor/document/after_save` y `elementor/global_classes/update`) se sustituyen por otros que leen cada opción
- * una vez, quitan todas las páginas afectadas y la escriben una vez. Las opciones quedan como las deja el núcleo.
- * Una diferencia, como en `Mcp\Css_Sync`: los archivos CSS invalidados no se borran; el siguiente render de cada página
- * los reescribe con una versión nueva, y una página ya servida desde una caché no se queda sin ellos.
+ * una vez, quitan todas las páginas afectadas y la escriben una vez. Las opciones quedan como las deja el núcleo, y los
+ * archivos CSS de las páginas quitadas se borran, como hace el núcleo (un borrado directo por archivo, sin releer nada):
+ * una visita que estaba regenerando sus estilos mientras tanto vuelve a escribir la opción que leyó antes, con esas
+ * páginas otra vez «válidas»; sin el archivo, la siguiente visita lo regenera; con el archivo viejo, se quedaría.
  *
- * Si el núcleo cambia y sus ganchos no se reconocen, no se sustituye nada.
+ * Sólo con un núcleo comprobado (`VERIFIED`: el incluido, o el plugin Elementor original cuando está activo y se le cede
+ * el paso) y con todo lo que aquí se usa en su sitio; si falta algo, no se sustituye nada y el núcleo hace lo suyo.
  */
 final class Style_Relations {
-	const CORE   = 'Elementor\\Modules\\GlobalClasses\\Atomic_Global_Styles';
-	const PREFIX = 'elementor_atomic_cache_validity__';
-	const HOOKS  = array(
+	const CORE      = 'Elementor\\Modules\\GlobalClasses\\Atomic_Global_Styles';
+	const RELATIONS = 'Elementor\\Modules\\GlobalClasses\\Global_Classes_Relations';
+	const ITEM      = 'Elementor\\Modules\\AtomicWidgets\\Styles\\CacheValidity\\Cache_Validity_Item';
+	const FILES     = 'Elementor\\Modules\\AtomicWidgets\\Styles\\CSS_Files_Manager';
+
+	/**
+	 * Líneas del núcleo comprobadas (4.2.4, 4.3.0, 4.3.5 y 4.4.4): mismas opciones, mismos ganchos y mismo borrado. Antes
+	 * de 4.2 no existen las relaciones entre documentos; con una línea nueva, el núcleo sigue a lo suyo hasta comprobarla
+	 * (`tests/elements-style-relations.php` falla si el núcleo incluido sale de la lista).
+	 */
+	const VERIFIED = array( '4.2', '4.3', '4.4' );
+	const HOOKS    = array(
 		'elementor/document/after_save'   => 'document_saved',
 		'elementor/global_classes/update' => 'classes_updated',
 	);
@@ -35,6 +46,9 @@ final class Style_Relations {
 
 	/** @var array<string,\Closure> Los ganchos del núcleo sustituidos. */
 	private static $core = array();
+
+	/** @var bool|null ¿Es el núcleo uno de los comprobados? (null: sin mirar). */
+	private static $known = null;
 
 	public static function init(): void {
 		if ( self::$initialized || ! function_exists( 'add_action' ) ) {
@@ -50,7 +64,7 @@ final class Style_Relations {
 	public static function take_over(): void {
 		global $wp_filter;
 		$hook = current_filter();
-		if ( ! isset( self::HOOKS[ $hook ] ) || isset( self::$core[ $hook ] ) || ! isset( $wp_filter[ $hook ]->callbacks[10] ) ) {
+		if ( ! isset( self::HOOKS[ $hook ] ) || isset( self::$core[ $hook ] ) || ! isset( $wp_filter[ $hook ]->callbacks[10] ) || ! self::known() ) {
 			return;
 		}
 		foreach ( $wp_filter[ $hook ]->callbacks[10] as $item ) {
@@ -69,17 +83,51 @@ final class Style_Relations {
 		}
 	}
 
+	/**
+	 * ¿Es un núcleo comprobado y tiene todo lo que aquí se usa? Con el plugin Elementor original activo manda su código:
+	 * en 4.0 no existe `Global_Classes_Relations` y en 4.1 no existen las relaciones entre documentos; ahí, y con
+	 * cualquier versión sin comprobar, no se toca nada.
+	 */
+	private static function known(): bool {
+		if ( null === self::$known ) {
+			$line        = defined( 'ELEMENTOR_VERSION' ) && preg_match( '/^(\d+\.\d+)\./', (string) ELEMENTOR_VERSION, $m ) ? $m[1] : '';
+			self::$known = in_array( $line, self::VERIFIED, true )
+				&& defined( self::CORE . '::STYLES_KEY' ) && defined( self::CORE . '::RELATED_KEY' ) && defined( self::CORE . '::RELATED_REVERSE_KEY' )
+				&& defined( self::ITEM . '::CACHE_KEY_PREFIX' )
+				&& class_exists( self::RELATIONS ) && method_exists( self::RELATIONS, 'set_preview' ) && method_exists( self::RELATIONS, 'get_posts_by_style' )
+				&& class_exists( self::FILES ) && method_exists( self::FILES, 'delete' );
+		}
+		return self::$known;
+	}
+
 	/** `elementor/document/after_save`: las páginas que pintan este documento, de una vez. */
 	public static function document_saved( $document, $data = null ): void {
 		$id = is_object( $document ) && method_exists( $document, 'get_main_id' ) ? (int) $document->get_main_id() : 0;
-		if ( $id <= 0 ) {
+		if ( $id > 0 ) {
+			self::repaint( $id, self::context() );
+		}
+	}
+
+	/**
+	 * Un documento que cambió sin pasar por `Document::save()` (la promoción del autoguardado de `publish-document`, que
+	 * sólo copia metadatos y no dispara `elementor/document/after_save`): las páginas que lo pintan, en los dos
+	 * contextos. Lo llama `Mcp\Css_Sync` con cada documento que refresca.
+	 */
+	public static function document_changed( int $id ): void {
+		if ( $id <= 0 || ! self::known() ) {
 			return;
 		}
-		$context = self::context();
-		$pages   = self::ancestors( array( $id ), $context );
+		foreach ( array( 'frontend', 'preview' ) as $context ) {
+			self::repaint( $id, $context );
+		}
+	}
+
+	/** Lo que el núcleo hace al guardar un documento: su lista de incrustados y los estilos de las páginas que lo pintan. */
+	private static function repaint( int $id, string $context ): void {
+		$pages = self::ancestors( array( $id ), $context );
 		self::forget( self::root( 'RELATED_KEY' ), array_merge( array( $id ), $pages ), $context );
 		if ( $pages ) {
-			self::forget( self::root(), $pages, $context );
+			self::forget( self::root(), $pages, $context, true );
 			self::forget( self::root( 'RELATED_REVERSE_KEY' ), $pages, $context );
 		}
 	}
@@ -96,24 +144,34 @@ final class Style_Relations {
 		if ( ! $classes ) {
 			return;
 		}
-		$ids       = array_map( 'intval', (array) ( $changes['affected_post_ids'] ?? array() ) );
-		$relations = ( new \Elementor\Modules\GlobalClasses\Global_Classes_Relations() )->set_preview( 'preview' === $context );
-		foreach ( $classes as $class ) {
-			$ids = array_merge( $ids, $relations->get_posts_by_style( (string) $class ) );
+		// Por clave, como el núcleo: cien clases usadas en los mismos miles de documentos no los apilan cien veces.
+		$set = array();
+		foreach ( (array) ( $changes['affected_post_ids'] ?? array() ) as $id ) {
+			$set[ (int) $id ] = true;
 		}
-		$ids = array_values( array_unique( $ids ) );
-		if ( ! $ids ) {
+		$class     = self::RELATIONS;
+		$relations = ( new $class() )->set_preview( 'preview' === $context );
+		foreach ( $classes as $class_id ) {
+			foreach ( $relations->get_posts_by_style( (string) $class_id ) as $id ) {
+				$set[ (int) $id ] = true;
+			}
+		}
+		if ( ! $set ) {
 			return;
 		}
-		$ids = array_merge( $ids, self::ancestors( $ids, (string) $context ) );
-		foreach ( array( self::root(), self::root( 'RELATED_KEY' ), self::root( 'RELATED_REVERSE_KEY' ) ) as $root ) {
-			self::forget( $root, $ids, (string) $context );
+		$ids = array_keys( $set );
+		foreach ( self::ancestors( $ids, (string) $context ) as $id ) {
+			$set[ $id ] = true;
 		}
+		$ids = array_keys( $set );
+		self::forget( self::root(), $ids, (string) $context, true );
+		self::forget( self::root( 'RELATED_KEY' ), $ids, (string) $context );
+		self::forget( self::root( 'RELATED_REVERSE_KEY' ), $ids, (string) $context );
 	}
 
 	/** Páginas que pintan alguno de esos documentos, directa o indirectamente: una sola lectura del mapa inverso. */
 	private static function ancestors( array $ids, string $context ): array {
-		$tree  = get_option( self::PREFIX . self::root( 'RELATED_REVERSE_KEY' ), array() );
+		$tree  = get_option( self::prefix() . self::root( 'RELATED_REVERSE_KEY' ), array() );
 		$nodes = is_array( $tree ) && isset( $tree['children'] ) && is_array( $tree['children'] ) ? $tree['children'] : array();
 		$found = array();
 		$queue = $ids;
@@ -131,19 +189,27 @@ final class Style_Relations {
 		return array_keys( $found );
 	}
 
-	/** Quita `[raíz, documento, contexto]` de todos esos documentos, con una lectura y una escritura. */
-	private static function forget( string $root, array $ids, string $context ): void {
-		$name = self::PREFIX . $root;
+	/**
+	 * Quita `[raíz, documento, contexto]` de todos esos documentos, con una lectura y una escritura. Con `$files`
+	 * (la raíz de los estilos), después de escribir borra los archivos CSS de lo quitado, como `clear_styles()` del
+	 * núcleo: uno por nodo válido (`global-<id>-<contexto>-<punto>.css`).
+	 */
+	private static function forget( string $root, array $ids, string $context, bool $files = false ): void {
+		$name = self::prefix() . $root;
 		$tree = get_option( $name, null );
 		if ( ! is_array( $tree ) || empty( $tree['children'] ) || ! is_array( $tree['children'] ) ) {
 			return;
 		}
 		$changed = false;
+		$handles = array();
 		foreach ( $ids as $id ) {
 			if ( ! isset( $tree['children'][ $id ]['children'][ $context ] ) ) {
 				continue;
 			}
 			$changed = true;
+			if ( $files ) {
+				self::handles( $tree['children'][ $id ]['children'][ $context ], $root . '-' . $id . '-' . $context, $handles, 0 );
+			}
 			unset( $tree['children'][ $id ]['children'][ $context ] );
 			if ( ! $tree['children'][ $id ]['children'] ) {
 				unset( $tree['children'][ $id ]['children'] );
@@ -159,6 +225,30 @@ final class Style_Relations {
 			unset( $tree['children'] );
 		}
 		update_option( $name, $tree, false );
+		if ( $handles ) {
+			$class   = self::FILES;
+			$manager = new $class();
+			foreach ( $handles as $handle ) {
+				$manager->delete( $handle );
+			}
+		}
+	}
+
+	/** Los archivos de un nodo quitado y de sus hijos: los que el núcleo borra (`clear_styles_by_node()`). */
+	private static function handles( $node, string $handle, array &$out, int $depth ): void {
+		if ( true === $node || ( is_array( $node ) && ! empty( $node['state'] ) ) ) {
+			$out[] = $handle;
+		}
+		if ( $depth < 8 && is_array( $node ) && ! empty( $node['children'] ) && is_array( $node['children'] ) ) {
+			foreach ( $node['children'] as $key => $child ) {
+				self::handles( $child, $handle . '-' . $key, $out, $depth + 1 );
+			}
+		}
+	}
+
+	/** El prefijo de las opciones de validez del núcleo. */
+	private static function prefix(): string {
+		return (string) constant( self::ITEM . '::CACHE_KEY_PREFIX' );
 	}
 
 	/** Raíz de la validez de estilos: `global`, `global_related` o `global_related-reverse`. */

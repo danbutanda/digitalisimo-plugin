@@ -23,8 +23,10 @@ defined( 'ABSPATH' ) || exit;
  * - al terminar la herramienta (o la petición) invalida, sólo de esos documentos, sus estilos locales y de clases
  *   globales en todos los contextos (los nodos `[local, id]` y `[global, id]` de `Cache_Validity`, la clase del núcleo),
  *   la lista de componentes que incrusta y su caché HTML (`_elementor_element_cache`): el siguiente render los regenera
- *   con un `ver` nuevo, como al guardar y publicar en el editor. Un cambio que sólo queda en el autoguardado de una
- *   página publicada no toca la publicada.
+ *   con un `ver` nuevo, como al guardar y publicar en el editor. Y los estilos de clases globales de las páginas que
+ *   pintan ese documento (`Front\Style_Relations::document_changed()`): al publicar una cabecera promoviendo su
+ *   autoguardado, las páginas visitadas entre el cambio y la publicación se quedaban sin las clases nuevas. Un cambio
+ *   que sólo queda en el autoguardado de una página publicada no toca la publicada.
  * Los enlaces firmados de `create-preview-link` los atiende `Preview_Link`.
  * Lo que cambia el kit (clases globales, variables, estilos predeterminados) ya lo regenera el núcleo.
  */
@@ -240,6 +242,12 @@ final class Css_Sync {
 		self::invalidate_styles( $id );
 		delete_post_meta( $id, self::key( 'html' ) );
 		self::invalidate_related( $id );
+		// Y los estilos de clases globales de las páginas que lo pintan (una cabecera, un pie, una plantilla): llevan
+		// dentro los de este documento, y la promoción del autoguardado no dispara `elementor/document/after_save`.
+		$painters = 'Digitalisimo\\Elements\\Front\\Style_Relations';
+		if ( class_exists( $painters ) ) {
+			$painters::document_changed( $id );
+		}
 		if ( ! $notified && 'publish' === get_post_status( $id ) && function_exists( 'wp_update_post' ) ) {
 			wp_update_post( array( 'ID' => $id ) );
 		}
