@@ -273,19 +273,21 @@ final class Php_Errors {
 
 	/**
 	 * ¿Tiene un tramo pinta de clave y no de palabra? Hace falta longitud y mezcla propias de una clave: doce caracteres
-	 * o más con mayúsculas y minúsculas revueltas y alguna cifra, o con cuatro letras y cuatro cifras alternándose, o
+	 * o más con mayúsculas y minúsculas revueltas y alguna cifra, o (desde diez) cuatro letras y cuatro cifras alternándose, o
 	 * dieciséis o más con una cifra de cada cuatro o con muchas mayúsculas y minúsculas. Un slug con alguna cifra
 	 * («taladro-dcd771c2», «top10tips», «iphone15pro», «oauth1a», «1080x1920») no lo es.
 	 */
 	private static function tokenish( $part ) {
 		$len = strlen( $part );
-		if ( $len < 12 || ! preg_match( '/^[A-Za-z0-9]+$/', $part ) ) return false;
+		if ( $len < 10 || ! preg_match( '/^[A-Za-z0-9]+$/', $part ) ) return false;
 		$digits = (int) preg_match_all( '/\d/', $part );
 		$upper  = (int) preg_match_all( '/[A-Z]/', $part );
 		$lower  = (int) preg_match_all( '/[a-z]/', $part );
 		if ( ! $upper && ! $lower ) return false;
-		if ( $digits && $upper >= 2 && $lower >= 2 ) return true;
+		// Desde diez caracteres: una clave corta tras una palabra («pedido-8f3a9c2b1d»).
 		if ( $digits >= 4 && $upper + $lower >= 4 && preg_match_all( '/(?<=\d)[A-Za-z]|(?<=[A-Za-z])\d/', $part ) >= 4 ) return true;
+		if ( $len < 12 ) return false;
+		if ( $digits && $upper >= 2 && $lower >= 2 ) return true;
 		return $len >= 16 && ( $digits * 4 >= $len || ( $upper >= 5 && $lower >= 5 ) );
 	}
 
