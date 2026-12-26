@@ -294,12 +294,16 @@ final class Php_Errors {
 	 * «Ab3_xY9-kLm2Pq7_R4tZ»)? Ninguno de sus pedazos lo parece por separado, pero juntos sí: dieciséis caracteres o más
 	 * y la mayoría de los pedazos con letras y cifras revueltas (tres, o dos si ningún otro pedazo es una palabra); si
 	 * todo va en minúsculas, como un slug, además una cifra de cada cuatro caracteres. Un slug con un modelo, una medida
-	 * o un año («taladro-dcd771c2», «top10tips-seo», «bosch-gsb180li-20v», «windows11-vs-windows10») no lo es.
+	 * o un año («taladro-dcd771c2», «top10tips-seo», «bosch-gsb180li-20v», «windows11-vs-windows10») no lo es. También
+	 * lo es el tramo de grupos parejos cuyos pedazos alternan sólo letras y sólo cifras.
 	 */
 	private static function keyish( $seg ) {
 		$len = strlen( $seg );
 		if ( $len < 16 ) return false;
 		$pieces = array_values( array_filter( (array) preg_split( '/[-_.~]+/', $seg ), 'strlen' ) );
+		// Grupos parejos, como los de una licencia o una tarjeta («123456-abcdef-789012-ghijkl», «1234-5678-9012-3456»):
+		// tres pedazos o más, todos del mismo largo (cuatro o más) y al menos dos con cifras.
+		if ( count( $pieces ) >= 3 && strlen( $pieces[0] ) >= 4 && 1 === count( array_unique( array_map( 'strlen', $pieces ) ) ) && count( preg_grep( '/\d/', $pieces ) ) >= 2 ) return true;
 		$mixed  = 0;
 		$words  = 0;
 		foreach ( $pieces as $piece ) {

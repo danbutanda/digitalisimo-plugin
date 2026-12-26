@@ -645,12 +645,12 @@ pe_check( 'otro' === $out['errors'][0]['culprit']['folder'] && 'file' === $out['
 }
 
 // E14 · una clave partida con guiones: ninguno de sus pedazos parece clave por separado, pero el tramo entero sí.
-foreach ( array( '/licencia/A1B2-C3D4-E5F6-G7H8' => '/licencia/******', '/x/abc123-def456-ghi789-jkl012' => '/x/******', '/d/Ab3_xY9-kLm2Pq7_R4tZ' => '/d/******', '/descarga/AB12-CD34-EF56-G7/' => '/descarga/******/', '/x/abc123-def456-ghijkl-jkl012' => '/x/******' ) as $raw => $want ) {
+foreach ( array( '/licencia/A1B2-C3D4-E5F6-G7H8' => '/licencia/******', '/x/abc123-def456-ghi789-jkl012' => '/x/******', '/d/Ab3_xY9-kLm2Pq7_R4tZ' => '/d/******', '/descarga/AB12-CD34-EF56-G7/' => '/descarga/******/', '/x/abc123-def456-ghijkl-jkl012' => '/x/******', '/x/123456-abcdef-789012-ghijkl' => '/x/******', '/pago/1234-5678-9012-3456/' => '/pago/******/' ) as $raw => $want ) {
 	pe_check( $want === P::scrub_url( $raw ), "E14 la clave con guiones de {$raw} queda a la vista: " . P::scrub_url( $raw ) );
 	pe_check( $want === P::route( P::scrub_url( $raw ) ), "E14 la ruta de {$raw} queda " . P::route( P::scrub_url( $raw ) ) );
 }
 // Y los slugs con un modelo, una medida o un año se siguen leyendo.
-foreach ( array( '/producto/taladro-dcd771c2/', '/blog/top10tips-seo/', '/producto/bosch-gsb180li-20v/', '/blog/windows11-vs-windows10/', '/producto/samsung-galaxy-a54-5g-128gb/', '/blog/ios17-vs-android14/', '/producto/taladro-dcd771c2-20v/', '/wp-content/uploads/2026/12/img-1080x1920.jpg', '/producto/tornillo-1-4x20-acero-inox-304-cabeza-hex/' ) as $u ) {
+foreach ( array( '/producto/taladro-dcd771c2/', '/blog/top10tips-seo/', '/producto/bosch-gsb180li-20v/', '/blog/windows11-vs-windows10/', '/producto/samsung-galaxy-a54-5g-128gb/', '/blog/ios17-vs-android14/', '/producto/taladro-dcd771c2-20v/', '/wp-content/uploads/2026/12/img-1080x1920.jpg', '/producto/tornillo-1-4x20-acero-inox-304-cabeza-hex/', '/blog/casa-mesa-sopa-2024/', '/blog/resumen-2025-2026/', '/eventos/2026-12-24-nota-de-prensa/' ) as $u ) {
 	pe_check( $u === P::scrub_url( $u ), "E14 el slug de {$u} se tapa: " . P::scrub_url( $u ) );
 }
 foreach ( $problems as $x ) echo "FALLA $x\n";
