@@ -69,17 +69,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     check(!after.cel.main && after.cel.drop && after.cel.dropFont === '15px' && after.cel.wide <= Math.max(0, before.cel.wide), 'Celular, público: el menú de botón, con letra de 15 px', after.cel);
 
     // Sin botón de menú en celular: en una línea ensancharía la página; ahí pasa a otra fila.
-    // El servidor de Playground a veces contesta 500 a una hoja recién regenerada: se espera a que se sirva antes de medir.
-    const head = JSON.parse(fs.readFileSync(`${dir}/probe/ready.json`, 'utf8')).cabecera;
-    const menu = async (boton, linea) => {
-      for (let i = 0; i < 8; i++) {
-        await fetch(`${base}/?rest_route=/digi-prueba/v1/menu&boton=${boton}&linea=${linea}`);
-        const url = ((await (await fetch(`${base}/?v=${Date.now()}`)).text()).match(new RegExp(`https?:[^"' ]*/css/post-${head}\\.css[^"' ]*`)) || [''])[0];
-        if (url && (await fetch(url)).ok) return true;
-        await wait(1500);
-      }
-      return false;
-    };
+    const menu = (boton, linea) => fetch(`${base}/?rest_route=/digi-prueba/v1/menu&boton=${boton}&linea=${linea}`);
     await menu('none', ''); const loose = { cel: await seen(390, 'sin-boton-suelto-celular'), tab: await seen(800, 'sin-boton-suelto-tableta') };
     await menu('none', 'nowrap'); const tight = { cel: await seen(390, 'sin-boton-celular'), tab: await seen(800, 'sin-boton-tableta'), pc: await seen(1280, 'sin-boton-escritorio') };
     console.log(JSON.stringify({ loose, tight }, (k, v) => (k === 'css' ? undefined : v)));

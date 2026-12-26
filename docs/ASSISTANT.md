@@ -778,27 +778,36 @@ WordPress, el constructor y Chrome de verdad, `tests/playground/ia-classic-style
   (`pending`): si el proceso murió antes de guardar, «deshaz lo último» se la salta y llega al cambio anterior.
 - **Validar antes de la tarjeta** (`Tools::classic_ops()`, `bad_move()`): un cambio de `manage-elements` sobre una pieza clásica no llega a
   la tarjeta; el modelo recibe la herramienta que sí puede. Lo clásico no se quita, mueve ni duplica: se esconde. El mismo
-  rechazo en un borrador (sin tarjeta) o al leer su esquema lleva la misma salida. También se dice antes un `move` sin destino, a un destino que no existe o dentro de sí mismo. **No
+  rechazo en un borrador (sin tarjeta) o al leer su esquema lleva la misma salida. También se dice antes una operación incompleta: una acción que no existe, un `update` sin nada que cambiar, un `move` sin
+  destino, a uno que no existe o dentro de sí mismo. **No
   cubre los valores**: un ajuste o un estilo inválido en una pieza nueva lo rechaza el constructor al ejecutar, después de la
   tarjeta (sin guardar nada).
 - **Una acción que se corta** (`class-digitalisimo-ai-assistant-cut.php`). Antes de ejecutar se guarda la huella de lo que
   se va a cambiar y sale el evento `running`. En el navegador, los adaptadores rechazan con `cut: true` en cuanto el flujo
   termina sin `done`, llega un 5xx, se va la red o pasan 75 s en silencio con un cambio empezado (480 s si piensa el
-  modelo): la pantalla lo dice y pregunta sola a `POST assistant/check` cada 6 s y, tras un minuto, cada 15 s. El servidor compara lo pedido con lo
-  guardado (`verdict()`) y contesta «sí quedó» (y vuelve a pintar esa página), «no quedó» o, sólo si no tiene con qué
-  comprobarlo, que no se sabe; el turno sigue solo. Con la conversación todavía tomada sólo adelanta un «ya aparece
-  guardado» y no escribe nada. Lo mismo al abrir una conversación con un cambio a medias, al escribir otro mensaje y cuando
-  una herramienta falla sin decir si se hizo. **«No quedó» exige que la
-  huella de antes y la de ahora sean idénticas** (la entrada entera, sus metadatos y el diseño) y que la herramienta sólo
-  escriba ahí (`DOC_TOOLS`; otra se suma con el filtro `digitalisimo_ai_assistant_verify`); si algo cambió y no se puede
-  afirmar que es lo pedido, no se sabe: nunca se invita a repetir algo que pudo haber quedado. En un lote, cada pieza cuenta
-  por lo suyo: que se corra de lugar no es un cambio. El candado de la conversación dura lo que puede durar la petición; si
-  venció sin que nadie lo soltara, el proceso puede seguir vivo y durante 30 minutos la respuesta es que todavía no se sabe.
+  modelo): la pantalla lo dice y pregunta sola a `POST assistant/check` cada 6 s y, tras un minuto, cada 20 s. La
+  pantalla queda ocupada dos minutos como mucho, o hasta que el servidor ya ve el cambio guardado (`saved`): después se
+  suelta y sigue preguntando por detrás hasta unos 38 minutos; el veredicto aparece en esa conversación. Al abrir una con
+  un cambio a medias tampoco se ocupa. El servidor compara lo
+  pedido con lo guardado (`verdict()`) y contesta «sí quedó» (y vuelve a pintar esa página), «no quedó» o, sólo si no tiene
+  con qué comprobarlo, que no se sabe; el turno sigue solo. Con la conversación todavía tomada sólo adelanta un «ya aparece
+  guardado» y no escribe nada. Lo mismo al escribir otro mensaje y cuando una herramienta falla sin decir si se hizo.
+  - **«No quedó»** exige que la huella de antes y la de ahora sean idénticas (la entrada entera, sus metadatos y el diseño) y
+    que la herramienta sólo escriba ahí (`DOC_TOOLS`; otra se suma con el filtro `digitalisimo_ai_assistant_verify`).
+  - **«Sí quedó»** exige que la huella haya cambiado y que lo pedido esté tal como lo deja la herramienta: «contenido en lo
+    guardado» sólo en lo que ella combina (`__globals__` y las cuatro listas del kit); en lo demás, igual y entero: quitar o
+    vaciar algo no parece ya hecho. En un lote cada pieza cuenta por lo suyo (que se corra de lugar no es un cambio) y con
+    dos cambios a la misma pieza no se afirma.
+  - **Todo lo demás, no se sabe**: nunca se invita a repetir algo que pudo haber quedado.
+  - El candado de la conversación dura lo que puede durar la petición (el lugar del usuario, sólo dos minutos: puede seguir
+    en otra conversación). Si venció sin que nadie lo soltara, el proceso puede seguir vivo y durante 30 minutos la
+    respuesta es que todavía no se sabe.
 - **Dos cortes de la misma acción** (`twice()`): la misma operación sobre las mismas piezas, pedido o persona, cortada dos
   veces en 24 horas, no se propone igual en ese turno: el modelo recibe por dónde sí. Se dice una vez; si la persona insiste
   después, la tarjeta sale. Un error normal no cuenta como corte.
 - **Corte sin ninguna acción a medias** (el sitio cayó antes de recibir el mensaje, o murió mientras pensaba la IA): se relee
-  lo guardado sin perder el aviso y, si el mensaje no llegó, el texto y los archivos vuelven al cuadro.
+  lo guardado sin perder el aviso y, si el mensaje no llegó, el texto y los archivos vuelven al cuadro. Si llegó lo dice la
+  marca de cada envío (`ref`), que el servidor guarda con el mensaje; si no se puede comprobar, se dice que puede que sí.
 - **Vista previa**: para verla ella (cualquier documento que puede editar) corre sin tarjeta, dura una hora y no anula nada;
   el resultado le dice al modelo que los enlaces anteriores siguen abiertos. Con tarjeta: `revoke_previous_links` (siempre
   que el modelo lo pida; la tarjeta lo dice y decide la persona, sin adivinar por sus palabras) o un enlace más largo que

@@ -146,7 +146,7 @@ events.length = 0;
 reply = () => response(200, 'application/json', JSON.stringify({ events: [{ type: 'check', state: 'none' }, { type: 'done' }] }));
 await adapters.model.check({ conversation: 7 }, (e) => events.push(e));
 ok(calls.at(-1).url.endsWith('/check') && calls.at(-1).options.method === 'POST' && events[0].state === 'none', 'CUT: y se le pregunta al servidor qué pasó');
-ok(/e\.cut && \( activeRef\.current \|\| sent \) && 'function' === typeof adapters\.model\.check/.test(ui) && /recover\( 0, '', sent \)/.test(ui) && /! e \|\| ! e\.cut/.test(ui) && /'running' === a\.state/.test(ui) && /run\( \(\) => recover\( 0, '' \) \)/.test(ui), 'CUT: la pantalla lo dice y comprueba sola, no repone la tarjeta, y también al abrir una conversación con un cambio a medias');
+ok(/e\.cut && \( activeRef\.current \|\| sent \) && 'function' === typeof adapters\.model\.check/.test(ui) && /watch\( activeRef\.current, sent, true \)/.test(ui) && /! e \|\| ! e\.cut/.test(ui) && /'running' === a\.state/.test(ui) && /watch\( activeRef\.current, null, false \)/.test(ui), 'CUT: la pantalla lo dice y comprueba sola, no repone la tarjeta, y también al abrir una conversación con un cambio a medias (lo que hace: ia-assistant-corte-ui.mjs)');
 
 const custom = { create: () => 'propios' };
 const other = { window: { digitalisimoAssistantAdapters: custom } };

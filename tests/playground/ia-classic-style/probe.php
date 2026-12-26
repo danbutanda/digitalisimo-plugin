@@ -58,6 +58,8 @@ add_action( 'rest_api_init', function () {
 		$set['menu_nowrap'] = (string) $r['linea'];
 		update_post_meta( $id, '_elementor_data', wp_slash( wp_json_encode( $data ) ) );
 		delete_post_meta( $id, '_elementor_element_cache' );
+		// En la página y no en un archivo: el servidor de Playground contesta 500 a la hoja recién regenerada.
+		update_option( 'elementor_css_print_method', 'internal' );
 		\Elementor\Core\Files\CSS\Post::create( $id )->delete();
 		return array( 'ok' => true );
 	} ) );

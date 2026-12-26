@@ -102,6 +102,9 @@ final class Digitalisimo_AI_Assistant_Cut {
 	/** ¿Se ve hecha CADA operación, por lo suyo? (que una pieza se corra porque se quitó su vecina no cuenta). */
 	private static function all_done( array $input, array $before, array $now ) {
 		$ops = self::operations( $input );
+		if ( count( array_unique( array_column( $ops, 'id' ) ) ) < count( $ops ) ) {
+			return false; // Dos operaciones sobre la misma pieza: que haya cambiado no dice que entraron las dos.
+		}
 		foreach ( $ops as $op ) {
 			$was = $before[ $op['id'] ] ?? null;
 			$is  = $now[ $op['id'] ] ?? null;
@@ -132,8 +135,18 @@ final class Digitalisimo_AI_Assistant_Cut {
 		$name  = (string) ( $entry['name'] ?? '' );
 		$input = is_array( $input ) ? $input : array();
 		try {
+			$now  = self::proof( $name, $input );
+			$same = $proof && $now === $proof;
 			/** Una herramienta que sabe comprobar lo suyo: 'yes', 'no' o null. Un 'no' vale sólo si además nada cambió. */
 			$own = apply_filters( 'digitalisimo_ai_assistant_verify', null, $name, $input, $proof );
+			if ( in_array( $name, (array) apply_filters( 'digitalisimo_ai_assistant_doc_tools', self::DOC_TOOLS ), true ) ) {
+				// Sólo escribe ahí: si la huella es la misma, no quedó, aunque lo pedido se parezca a lo que ya había.
+				if ( ! $proof || $same ) {
+					return $same && '' !== (string) ( $proof['doc'] ?? '' ) && ! self::elsewhere( $name, $input ) ? 'no' : null;
+				}
+			} elseif ( $same && 'no' === $own ) {
+				return 'no';
+			}
 			if ( 'yes' === $own ) {
 				return 'yes';
 			}
@@ -144,7 +157,6 @@ final class Digitalisimo_AI_Assistant_Cut {
 			if ( self::SETTINGS === $name && self::settings_saved( $input ) ) {
 				return 'yes';
 			}
-			$now = self::proof( $name, $input );
 			if ( self::PUBLISH === $name && 'publish' === ( $now['status'] ?? '' ) && 'publish' !== ( $proof['status'] ?? 'publish' ) ) {
 				return 'yes';
 			}
@@ -152,26 +164,33 @@ final class Digitalisimo_AI_Assistant_Cut {
 			if ( isset( $proof['nodes'] ) && self::all_done( $input, $proof['nodes'], $now['nodes'] ?? array() ) ) {
 				return 'yes';
 			}
-			if ( self::COMPOSE === $name && ! empty( $proof['tree'] ) && ( $now['tree'] ?? '' ) !== $proof['tree'] ) {
-				return 'yes';
-			}
-			$sure = in_array( $name, (array) apply_filters( 'digitalisimo_ai_assistant_doc_tools', self::DOC_TOOLS ), true ) && '' !== (string) ( $proof['doc'] ?? '' ) && ! self::elsewhere( $name, $input );
-			return ( $sure || 'no' === $own ) && $proof && $now === $proof ? 'no' : null;
+			return self::COMPOSE === $name && ! empty( $proof['tree'] ) && ( $now['tree'] ?? '' ) !== $proof['tree'] ? 'yes' : null;
 		} catch ( \Throwable $e ) {
 			return null;
 		}
 	}
 
+	const OUTSIDE = '/^(?:site_|woocommerce_)/';
+
 	/** Ajustes que se guardan fuera del documento (nombre y logo del sitio, páginas de la tienda): si nada cambió en él, no se sabe. */
 	private static function elsewhere( $name, array $input ) {
-		return self::SETTINGS === $name && (bool) preg_grep( '/^(?:site_|woocommerce_)/', array_map( 'strval', array_keys( (array) ( $input['settings'] ?? array() ) ) ) );
+		return self::SETTINGS === $name && (bool) preg_grep( self::OUTSIDE, array_map( 'strval', array_keys( (array) ( $input['settings'] ?? array() ) ) ) );
 	}
 
 	/** Los que no van en los ajustes de la página sino en la entrada (o en un metadato suyo). */
 	const POST_KEYS = array( 'post_title', 'post_status', 'post_excerpt', 'post_name', 'menu_order', 'comment_status', 'ping_status', 'post_parent' );
 	const META_KEYS = array( 'template' => '_wp_page_template', 'post_featured_image' => '_thumbnail_id' );
 
-	/** ¿Están guardados todos los ajustes pedidos? La herramienta combina: una lista o un mapa parcial está si lo pedido está dentro. */
+	/**
+	 * Lo único que la herramienta combina con lo guardado (Settings_Merge de Elements): `__globals__`, clave por clave, y las
+	 * cuatro listas del kit, fila por fila (`_id`). Todo lo demás reemplaza su clave entera.
+	 */
+	const GLOBALS = '__globals__';
+	const LISTS   = array( 'system_colors', 'custom_colors', 'system_typography', 'custom_typography' );
+	/** Los que además escriben una opción del sitio (de los demás de elsewhere() no se afirma nada). */
+	const OPTIONS = array( 'site_name' => 'blogname', 'site_description' => 'blogdescription' );
+
+	/** ¿Están guardados todos los ajustes pedidos, tal como los deja la herramienta? */
 	private static function settings_saved( array $input ) {
 		$id   = is_numeric( $input['post_id'] ?? null ) ? (int) $input['post_id'] : 0;
 		$want = is_array( $input['settings'] ?? null ) ? $input['settings'] : array();
@@ -182,50 +201,71 @@ final class Digitalisimo_AI_Assistant_Cut {
 		$have = get_post_meta( $id, '_elementor_page_settings', true );
 		$have = is_array( $have ) ? $have : array();
 		foreach ( $want as $key => $value ) {
+			$key = (string) $key;
 			if ( in_array( $key, self::POST_KEYS, true ) ) {
-				$now = $post->$key ?? null;
+				$ok = self::same( $value, $post->$key ?? null );
 			} elseif ( isset( self::META_KEYS[ $key ] ) ) {
-				$now   = get_post_meta( $id, self::META_KEYS[ $key ], true );
-				$value = is_array( $value ) ? ( $value['id'] ?? '' ) : $value;
+				$ok = self::same( is_array( $value ) ? ( $value['id'] ?? '' ) : $value, get_post_meta( $id, self::META_KEYS[ $key ], true ) );
+			} elseif ( null === $value ) {
+				$ok = ! array_key_exists( $key, $have ); // Con null se borra.
+			} elseif ( ! array_key_exists( $key, $have ) ) {
+				$ok = self::GLOBALS === $key && self::merged_map( $value, array() );
+			} elseif ( self::GLOBALS === $key ) {
+				$ok = self::merged_map( $value, $have[ $key ] );
+			} elseif ( in_array( $key, self::LISTS, true ) ) {
+				$ok = self::merged_list( $value, $have[ $key ] );
 			} else {
-				$now = $have[ $key ] ?? null;
+				$ok = self::same( $value, $have[ $key ] );
 			}
-			if ( ! self::within( $value, $now ) ) {
+			if ( $ok && preg_match( self::OUTSIDE, $key ) ) {
+				$ok = isset( self::OPTIONS[ $key ] ) && self::same( $value, get_option( self::OPTIONS[ $key ], '' ) );
+			}
+			if ( ! $ok ) {
 				return false;
 			}
 		}
 		return true;
 	}
 
-	/** ¿Lo pedido está en lo guardado? Un mapa, clave por clave; una lista con `_id`, cada fila en la suya; un valor, igual. */
-	private static function within( $want, $have ) {
-		if ( ! is_array( $want ) ) {
-			return ! is_array( $have ) && self::plain( $want ) === self::plain( $have );
-		}
-		if ( ! is_array( $have ) ) {
+	/** Un mapa que se combina: cada clave enviada quedó igual, y la enviada con null ya no está. */
+	private static function merged_map( $want, $have ) {
+		if ( ! is_array( $want ) || ! is_array( $have ) ) {
 			return false;
 		}
-		$rows = array_filter( $want, function ( $row ) { return is_array( $row ) && is_scalar( $row['_id'] ?? null ); } );
-		if ( $want && count( $rows ) === count( $want ) ) {
-			$by = array();
-			foreach ( $have as $row ) {
-				if ( is_array( $row ) && is_scalar( $row['_id'] ?? null ) ) {
-					$by[ (string) $row['_id'] ] = $row;
-				}
-			}
-			foreach ( $want as $row ) {
-				if ( ! self::within( array_diff_key( $row, array( '_id' => 1 ) ), $by[ (string) $row['_id'] ] ?? null ) ) {
-					return false;
-				}
-			}
-			return true;
-		}
 		foreach ( $want as $key => $value ) {
-			if ( ! array_key_exists( $key, $have ) || ! self::within( $value, $have[ $key ] ) ) {
+			if ( null === $value ? array_key_exists( $key, $have ) : ! array_key_exists( $key, $have ) || ! self::same( $value, $have[ $key ] ) ) {
 				return false;
 			}
 		}
 		return true;
+	}
+
+	/** Una lista del kit: cada fila enviada (con su `_id`) está con lo que traía, y la enviada con `_remove` ya no está. */
+	private static function merged_list( $want, $have ) {
+		if ( ! is_array( $want ) || ! is_array( $have ) ) {
+			return false;
+		}
+		$by = array();
+		foreach ( $have as $row ) {
+			if ( is_array( $row ) && is_scalar( $row['_id'] ?? null ) ) {
+				$by[ (string) $row['_id'] ] = $row;
+			}
+		}
+		foreach ( $want as $row ) {
+			$id = is_array( $row ) && is_scalar( $row['_id'] ?? null ) ? (string) $row['_id'] : '';
+			if ( '' === $id || ( ! empty( $row['_remove'] ) ? isset( $by[ $id ] ) : ! isset( $by[ $id ] ) || ! self::merged_map( $row, $by[ $id ] ) ) ) {
+				return false;
+			}
+		}
+		return (bool) $want;
+	}
+
+	/** ¿Es lo mismo, entero? Con las mismas claves (ni una más), sin mirar el orden de un mapa. */
+	private static function same( $want, $have ) {
+		if ( ! is_array( $want ) || ! is_array( $have ) ) {
+			return ! is_array( $want ) && ! is_array( $have ) && self::plain( $want ) === self::plain( $have );
+		}
+		return count( $want ) === count( $have ) && self::merged_map( $want, $have );
 	}
 
 	/** Un valor suelto para compararlo: sin diferencias de espacios ni de número contra texto. */

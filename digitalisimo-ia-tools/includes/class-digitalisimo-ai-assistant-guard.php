@@ -15,6 +15,8 @@ defined( 'ABSPATH' ) || exit;
 final class Digitalisimo_AI_Assistant_Guard {
 	const PREFIX   = 'digitalisimo_ai_asis_lock_';
 	const LOCK_TTL = 300;
+	/** El lugar del usuario mientras corre un cambio: si el proceso muere ahí, a los dos minutos puede seguir en otra conversación. */
+	const SLOT_TTL = 120;
 
 	/** @var array<string,string> candado => valor propio */
 	private static $held = array();
@@ -63,11 +65,15 @@ final class Digitalisimo_AI_Assistant_Guard {
 	/**
 	 * Renueva los candados propios mientras la petición sigue viva (cada paso del modelo y antes de cada herramienta):
 	 * sólo se cambia la fila cuyo valor es el propio, así que nunca se roba uno ajeno.
+	 *
+	 * @param int      $ttl  Segundos para todos.
+	 * @param int|null $slot Los del lugar del usuario (user_slot()), si son otros.
 	 */
-	public static function renew_all( $ttl = self::LOCK_TTL ) {
+	public static function renew_all( $ttl = self::LOCK_TTL, $slot = null ) {
 		global $wpdb;
 		foreach ( self::$held as $key => $value ) {
-			$fresh = substr( $value, 0, (int) strrpos( $value, '|' ) ) . '|' . ( time() + (int) $ttl );
+			$own   = null !== $slot && 0 === strpos( $key, self::PREFIX . 'u' ) ? $slot : $ttl;
+			$fresh = substr( $value, 0, (int) strrpos( $value, '|' ) ) . '|' . ( time() + (int) $own );
 			if ( $wpdb->update( $wpdb->options, array( 'option_value' => $fresh ), array( 'option_name' => $key, 'option_value' => $value ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 				self::$held[ $key ] = $fresh;
 			}

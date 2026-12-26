@@ -337,6 +337,9 @@ final class Digitalisimo_AI_Assistant {
 		if ( '' === $text ) {
 			return new WP_Error( 'digitalisimo_assistant_empty', 'Escribe un mensaje.', array( 'status' => 400 ) );
 		}
+		// La marca que puso la pantalla a este envío: si la respuesta se pierde, así sabe si este mensaje se guardó.
+		$ref = substr( sanitize_key( is_scalar( $request->get_param( 'ref' ) ) ? (string) $request->get_param( 'ref' ) : '' ), 0, 40 );
+		$ref = '' === $ref ? array() : array( 'ref' => $ref );
 		// La IA no se elige: un `provider` que mande el navegador (o un cliente de la REST) se ignora.
 		$shortcut = self::shortcut( $text );
 		$target   = $shortcut ? array() : Digitalisimo_AI_Assistant_Model::target();
@@ -375,7 +378,7 @@ final class Digitalisimo_AI_Assistant {
 			return self::respond(
 				$request,
 				$conv,
-				function ( array &$conv, callable $emit ) use ( $text, $target, $shortcut, $files ) {
+				function ( array &$conv, callable $emit ) use ( $text, $target, $shortcut, $files, $ref ) {
 					$conv['resume'] = null;
 					self::settle_later( $conv );
 					// «sí», «hazlo», «dale»…: UNA acción pendiente, sencilla, se ejecuta como si se hubiera pulsado el botón.
@@ -391,7 +394,7 @@ final class Digitalisimo_AI_Assistant {
 							return; // Caducada y vuelta a proponer: la persona la confirma otra vez en su tarjeta.
 						}
 						// Marcado: este «sí» confirmó la tarjeta; no es un pedido nuevo (second_look()).
-						$conv['messages'][] = Digitalisimo_AI_Assistant_History::message( 'user', array( 'text' => $text, 'confirms' => true ) );
+						$conv['messages'][] = Digitalisimo_AI_Assistant_History::message( 'user', array( 'text' => $text, 'confirms' => true ) + $ref );
 						Digitalisimo_AI_Assistant_History::save( $conv );
 						if ( empty( $action['shortcut'] ) ) {
 							self::turn( $conv, $target, $emit );
@@ -400,7 +403,7 @@ final class Digitalisimo_AI_Assistant {
 					}
 					// Un mensaje nuevo resuelve lo pendiente: cada llamada del modelo necesita su respuesta.
 					self::settle_pending( $conv, $emit );
-					$conv['messages'][] = Digitalisimo_AI_Assistant_History::message( 'user', $files ? array( 'text' => $text, 'files' => $files ) : array( 'text' => $text ) );
+					$conv['messages'][] = Digitalisimo_AI_Assistant_History::message( 'user', array( 'text' => $text ) + ( $files ? array( 'files' => $files ) : array() ) + $ref );
 					Digitalisimo_AI_Assistant_History::save( $conv );
 					if ( $shortcut ) {
 						self::run_shortcut( $conv, $shortcut, $emit );
@@ -508,7 +511,7 @@ final class Digitalisimo_AI_Assistant {
 			// El candado dura lo que PHP deja vivir a esta petición (respond() pide 600 s), con margen: nadie concluye nada
 			// de una acción que todavía corre.
 			$limit = (int) ini_get( 'max_execution_time' );
-			Digitalisimo_AI_Assistant_Guard::renew_all( max( Digitalisimo_AI_Assistant_Guard::LOCK_TTL, ( $limit > 0 ? $limit : 600 ) + 60 ) );
+			Digitalisimo_AI_Assistant_Guard::renew_all( max( Digitalisimo_AI_Assistant_Guard::LOCK_TTL, ( $limit > 0 ? $limit : 600 ) + 60 ), Digitalisimo_AI_Assistant_Guard::SLOT_TTL );
 			// La pantalla sabe que el cambio ya empezó: si no llega nada más, pregunta sola qué pasó (rest_check()).
 			$emit( array( 'type' => 'running', 'id' => (string) $action['id'] ) );
 			// Rehacer un borrador con cambios de la persona: lo acaba de aprobar en la tarjeta.
@@ -592,7 +595,7 @@ final class Digitalisimo_AI_Assistant {
 	 * hacer: qué pasó. Evento `check` con `state`:
 	 * - `none`: no hay ninguna acción a medias; lo hecho está guardado y la pantalla relee la conversación;
 	 * - `running`: la conversación sigue tomada por esa petición (viva, o muerta sin soltar su candado): `text` para la
-	 *   persona, sin escribir nada; la pantalla vuelve a preguntar;
+	 *   persona, sin escribir nada; la pantalla vuelve a preguntar. Con `saved`, el cambio ya está y la pantalla se suelta;
 	 * - `settled`: la acción se cerró, comprobada (settle_cut()), y el turno sigue para que el modelo termine o cambie de
 	 *   camino, sin que la persona tenga que escribir.
 	 */
@@ -625,7 +628,7 @@ final class Digitalisimo_AI_Assistant {
 			$entry  = Digitalisimo_AI_Assistant_Tools::catalog()[ $action['call']['ability'] ] ?? null;
 			// Mientras siga tomada, sólo vale el sí: un «todavía no» puede cambiar en un segundo.
 			$done   = $entry && 'yes' === Digitalisimo_AI_Assistant_Cut::verdict( $entry, self::confirmed_shape( $action ), is_array( $action['proof'] ?? null ) ? $action['proof'] : array() );
-			return $say( array( 'state' => 'running', 'text' => $done ? self::CHECKING_YES : ( (int) ( $action['started'] ?? 0 ) < time() - 20 ? self::CHECKING_WAIT : '' ) ) );
+			return $say( array( 'state' => 'running', 'saved' => $done, 'text' => $done ? self::CHECKING_YES : ( (int) ( $action['started'] ?? 0 ) < time() - 20 ? self::CHECKING_WAIT : '' ) ) );
 		}
 		try {
 			$conv  = Digitalisimo_AI_Assistant_History::get( $id, $user, true );
@@ -2407,7 +2410,7 @@ final class Digitalisimo_AI_Assistant {
 			'- Deduce: «de hoy a fin de mes» es hasta el fin de mes de arriba; «el número del sitio» es el WhatsApp o teléfono que publica el sitio; «está en políticas» son las páginas de políticas del sitio; «de 10000 a 7500» es precio normal 10,000 y de oferta 7,500. Todo lo que la persona dijo antes en esta conversación sigue valiendo: no lo vuelvas a preguntar.',
 			'- «Esta parte» o «aquí» sin nombrarla (o con captura): si puede ser más de una sección, antes de cambiar en lote di cuál entendiste (título o texto visible) y pregunta; si sólo una encaja, nómbrala y sigue.',
 			'- Si en esta conversación ya preparaste un borrador para lo mismo y te piden rehacerlo o cambiarlo, hazlo sobre ese mismo (create-page con su post_id, o edítalo). La herramienta te dice qué pasó: si tuvo que hacerlo en una página nueva, dilo; si tiene cambios de la persona, ella lo confirma.',
-			'- Si lo que piden cambiar es una página ya publicada, no hagas copias a escondidas: dile en una frase llana que esa página está publicada y que cambiarla en vivo necesita su visto bueno, y ofrécele cambiarla directamente (ella lo confirma en pantalla) o hacer una copia en borrador para revisarla.',
+			'- Si lo que piden cambiar es una página ya publicada, no hagas copias a escondidas: dile en una frase llana que esa página está publicada y que cambiarla en vivo necesita su visto bueno, y ofrécele cambiarla directamente (ella lo confirma en pantalla) o hacer una copia en borrador para revisarla. Haz sólo lo que elija.',
 			'- Tras crear, revisa lo que devolvió la herramienta: check y look dicen qué colores y tipografías lleva de verdad la página y si son los del sitio, si tiene la cabecera y el pie, cuántos productos, a dónde lleva el botón y si quedó algún texto de cursos (para una página ya creada, read-page-text trae su texto y su look). Si algo quedó mal, corrígelo tú en ese mismo turno, antes de contestar: rehaz tu borrador (create-page con su post_id). Nada de marcadores [entre corchetes], textos o fotos de muestra ni enlaces a páginas que no existen: si no hay un dato real, ese bloque se quita.',
 			'- Como mucho una corrección por turno: si después de corregirla aún falta algo, entrégala y dilo en una frase.',
 			'- Afirma sólo lo que comprobaste. Di que la página usa los colores del sitio sólo si look.matches_site es verdadero; si te piden «usa los colores de mi kit», rehaz el borrador y confírmalo con look. No digas «listo», «quedó» ni «ya está» de un cambio que ninguna herramienta hizo en este turno, ni des un enlace que no te devolvió una herramienta.',

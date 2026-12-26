@@ -1065,6 +1065,9 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		if ( is_wp_error( $el ) ) {
 			return self::error( 'gone', 'Ese widget ya no está en ' . (string) $entry['where'] . '.', 409 );
 		}
+		if ( ! self::took_effect( $entry ) ) {
+			return self::error( 'never_saved', 'Ese cambio se cortó antes de guardarse: no quedó, así que no hay nada que deshacer.', 409 );
+		}
 		if ( ! is_array( $entry['records'] ?? null ) || ! self::slots_are( (array) ( $el['settings'] ?? array() ), $entry['records'], 'after' ) ) {
 			return self::error( 'changed_since', 'Después de ese cambio alguien cambió eso mismo en ese widget: no lo deshago para no borrar ese cambio.', 409 );
 		}

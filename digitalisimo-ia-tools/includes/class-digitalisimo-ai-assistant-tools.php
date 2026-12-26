@@ -1327,7 +1327,8 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * - crear un componente a partir de un elemento de una página: si ese elemento no existe, o si lleva piezas que un
 	 *   componente no admite (sólo las del constructor nuevo);
 	 * - cambiar elementos de una página: si alguno de los ids no existe en ese documento o es una pieza clásica, que esa
-	 *   herramienta rechaza (classic_ops()), o si un movimiento no tiene destino (bad_move()).
+	 *   herramienta rechaza (classic_ops()), o si la operación está incompleta: acción que no existe, `update` sin nada que cambiar, movimiento sin destino
+	 *   (bad_op()).
 	 * No cubre todo: los VALORES de los ajustes y del estilo sólo los valida el constructor al ejecutar, así que un valor
 	 * inválido todavía se rechaza después de la tarjeta (sin guardar nada).
 	 * Si no se puede leer el documento, no se sabe: null y la llamada sigue su camino.
@@ -1359,7 +1360,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 			}
 			$gone = array();
 			foreach ( $input['operations'] as $op ) {
-				$lost = is_array( $op ) ? self::bad_move( $tree, $op ) : '';
+				$lost = is_array( $op ) ? self::bad_op( $tree, $op ) : '';
 				if ( '' !== $lost ) {
 					return array( 'status' => 'error', 'not_applied' => true, 'error' => 'No se propuso: ' . $lost );
 				}
@@ -1374,6 +1375,28 @@ final class Digitalisimo_AI_Assistant_Tools {
 			return self::classic_ops( $tree, $input['operations'] );
 		}
 		return null;
+	}
+
+	/** Por qué esa operación no podría hacerse, sin mirar los valores: lo mismo que el constructor rechaza al ejecutar. O ''. */
+	private static function bad_op( array $tree, array $op ) {
+		$do = is_scalar( $op['action'] ?? null ) ? (string) $op['action'] : '';
+		if ( ! in_array( $do, array( 'update', 'delete', 'move', 'duplicate' ), true ) ) {
+			return 'la acción «' . self::clip( $do, 40 ) . '» no existe: usa update, delete, move o duplicate.';
+		}
+		if ( ! is_scalar( $op['element_id'] ?? null ) || '' === (string) $op['element_id'] ) {
+			return 'falta element_id, la pieza a cambiar. ' . self::ids_hint();
+		}
+		if ( 'update' === $do ) {
+			$set = $op['settings'] ?? null;
+			$set = is_object( $set ) ? get_object_vars( $set ) : ( is_string( $set ) ? json_decode( $set, true ) : $set );
+			if ( empty( $set ) && ! isset( $op['style'] ) && ! array_key_exists( 'classes', $op ) && ! isset( $op['interactions'] ) ) {
+				return 'el update de «' . self::clip( (string) $op['element_id'], 40 ) . '» no dice qué cambiar: manda settings, style, classes o interactions.';
+			}
+			if ( isset( $op['style_apply_mode'] ) && ! in_array( $op['style_apply_mode'], array( 'patch', 'replace' ), true ) ) {
+				return 'style_apply_mode sólo puede ser patch o replace.';
+			}
+		}
+		return self::bad_move( $tree, $op );
 	}
 
 	/** Por qué ese `move` no podría hacerse (sin destino, a un destino que no existe o dentro de sí mismo), o ''. */
