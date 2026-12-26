@@ -26,15 +26,25 @@
 			init.headers[ 'Content-Type' ] = 'application/json';
 			init.body = JSON.stringify( body );
 		}
-		return window.fetch( ( config.rest || '' ) + path, init ).then( ( res ) => res.json().catch( () => ( {} ) ).then( ( data ) => {
-			if ( ! res.ok ) {
-				const err = new Error( data && data.message ? data.message : 'No se pudo completar. Inténtalo de nuevo.' );
-				err.status = res.status;
-				throw err;
+		// `code` sin valor: no contestó WordPress, sino el servidor web o la red (se cortó la espera).
+		const fail = ( status, data ) => {
+			const err = new Error( data && data.message ? data.message : 'No se pudo completar. Inténtalo de nuevo.' );
+			err.status = status;
+			err.code = ( data && data.code ) || '';
+			return err;
+		};
+		return window.fetch( ( config.rest || '' ) + path, init ).catch( () => { throw fail( 0 ); } ).then( ( res ) => res.json().catch( () => null ).then( ( data ) => {
+			if ( ! res.ok || ! data ) {
+				throw fail( res.status, data );
 			}
 			return data;
 		} ) );
 	};
+	const wait = ( seconds ) => new Promise( ( done ) => { window.setTimeout( done, seconds * 1000 ); } );
+	const BUSY = 'digitalisimo_site_busy';
+	/** Lo más que se espera un paso que sigue en el servidor (el candado de un proceso muerto caduca antes). */
+	const PATIENCE = 10 * 60;
+	const price = ( est ) => ( false === est.known ? 'costo por confirmar' : est.text + ( est.max_text && est.max_text !== est.text ? '; como mucho ' + est.max_text : '' ) );
 
 	const STEPS = [ 'Tu negocio', 'Contacto', 'Logo y colores', 'Fotos', 'Tu sitio', 'Crear' ];
 	const HOURS_PRESETS = [
@@ -330,11 +340,12 @@
 				h( 'button', { type: 'button', className: 'dsw-button ' + ( est.available ? 'dsw-secondary' : 'dsw-primary' ), disabled: busy, onClick: () => onBuild( false ) }, est.available ? 'Crear mi sitio sin IA' : 'Crear mi sitio' ) ) );
 	}
 
-	function Progress( { build } ) {
+	function Progress( { build, stopped, onResume } ) {
 		return h( 'div', { className: 'dsw-step dsw-progress-step', role: 'status', 'aria-live': 'polite' },
 			h( 'p', { className: 'dsw-lead' }, build.next ? build.next + '…' : 'Terminando…' ),
 			h( 'div', { className: 'dsw-progress', 'aria-hidden': 'true' }, h( 'span', { style: { width: Math.max( 4, build.progress || 0 ) + '%' } } ) ),
-			h( 'p', { className: 'dsw-help' }, build.progress + '%' ) );
+			h( 'p', { className: 'dsw-help' }, build.progress + '%' ),
+			stopped ? h( 'button', { type: 'button', className: 'dsw-button dsw-primary', onClick: onResume }, 'Seguir donde se quedó' ) : null );
 	}
 
 	function Done( { build, onPublish, onEdit, onRedesign, onRevert, onExpand, busy } ) {
@@ -363,7 +374,7 @@
 				h( 'a', { className: 'dsw-button dsw-secondary', href: ( config.assistant || '' ) + '&new=1&prompt=' + prompt }, 'Corregir con el Asistente' ),
 				! published ? h( 'button', { type: 'button', className: 'dsw-button dsw-secondary', disabled: busy, onClick: onRedesign }, 'Ver otro diseño (gratis)' ) : null,
 				build.expand && build.expand.level ? h( 'button', { type: 'button', className: 'dsw-button dsw-secondary', disabled: busy, onClick: () => onExpand( false ), title: 'Agrega páginas y secciones sin rehacer lo que ya tienes' }, 'Ampliar sitio web a «' + build.expand.label + '» (gratis)' ) : null,
-				build.expand && build.expand.level && build.expand.available ? h( 'button', { type: 'button', className: 'dsw-button dsw-ghost', disabled: busy, onClick: () => onExpand( true ) }, 'Ampliar con textos de IA (' + ( false === build.expand.known ? 'costo por confirmar' : build.expand.text ) + ')' ) : null,
+				build.expand && build.expand.level && build.expand.available ? h( 'button', { type: 'button', className: 'dsw-button dsw-ghost', disabled: busy, onClick: () => onExpand( true ) }, 'Ampliar con textos de IA (' + price( build.expand ) + ')' ) : null,
 				published && build.reverted && ! build.active ? h( 'button', { type: 'button', className: 'dsw-button dsw-secondary', disabled: busy, onClick: () => { if ( window.confirm( '¿Volver al diseño nuevo? Tu sitio vuelve a usar los colores, la letra, el encabezado y el pie nuevos' + ( draft ? ' y se publican ' + draft + ( 1 === draft ? ' página que está' : ' páginas que están' ) + ' en borrador' : '' ) + '. Desde ese momento cualquiera lo puede ver.' ) ) { onPublish( true ); } } }, 'Volver al diseño nuevo' ) : null,
 				build.can_revert ? h( 'button', { type: 'button', className: 'dsw-button dsw-ghost', disabled: busy, onClick: onRevert }, 'Volver al diseño anterior' ) : null,
 				! published ? h( 'button', { type: 'button', className: 'dsw-button dsw-ghost', onClick: onEdit }, 'Cambiar mis datos y volver a crear' ) : h( 'button', { type: 'button', className: 'dsw-button dsw-ghost', onClick: onEdit }, 'Ver o cambiar mis datos' ) ),
@@ -380,6 +391,7 @@
 		const [ busy, setBusy ] = useState( false );
 		const [ view, setView ] = useState( 'steps' );
 		const [ notice, setNotice ] = useState( '' );
+		const [ stopped, setStopped ] = useState( false );
 		const head = useRef( null );
 
 		const load = ( data ) => {
@@ -430,17 +442,30 @@
 		};
 		const back = () => { setError( '' ); setStep( Math.max( 0, step - 1 ) ); };
 
+		// Paso a paso hasta terminar. Los textos de la IA pueden tardar más que la espera del servidor web (504, 524…): el paso
+		// sigue vivo en el sitio, así que no es un error; se vuelve a preguntar hasta que termine, sin pedirlos otra vez.
 		const run = () => {
+			let waited = 0;
+			setStopped( false );
 			const loop = () => api( 'step', {} ).then( ( b ) => {
+				waited = 0;
 				setS( ( prev ) => Object.assign( {}, prev, { build: b } ) );
 				if ( b.done ) {
 					setView( 'done' );
 					return;
 				}
 				return loop();
+			}, ( e ) => {
+				const alive = BUSY === e.code || ( ! e.code && ( ! e.status || e.status >= 500 || 408 === e.status || 200 === e.status ) );
+				if ( ! alive || waited >= PATIENCE ) {
+					throw e;
+				}
+				waited += 5;
+				return wait( 5 ).then( loop );
 			} );
-			return loop().catch( ( e ) => { setError( e.message + ' Puedes volver a intentarlo: sigue donde se quedó.' ); } );
+			return loop().catch( ( e ) => { setStopped( true ); setError( e.message + ' Sigue donde se quedó, sin cobrarte otra vez lo ya escrito.' ); } );
 		};
+		const resume = () => { setError( '' ); run(); };
 		const build = ( ai ) => {
 			setError( '' );
 			setBusy( true );
@@ -448,6 +473,13 @@
 				setS( ( prev ) => Object.assign( {}, prev, { build: b } ) );
 				setView( 'build' );
 				return run();
+			} ).catch( ( e ) => {
+				if ( BUSY !== e.code ) {
+					setError( e.message );
+					return;
+				}
+				// Ya hay una creación en curso (otra pestaña, o la que cortó el servidor web): se sigue esa.
+				return api( 'state' ).then( load ).then( () => { setView( 'build' ); return run(); } );
 			} ).catch( ( e ) => setError( e.message ) ).then( () => setBusy( false ) );
 		};
 		// «Ver otro diseño»: el mismo sitio con otras secciones, letra y forma (no vuelve a llamar a la IA).
@@ -491,7 +523,7 @@
 		const title = 'build' === view ? 'Creando tu sitio' : ( 'done' === view ? 'Tu sitio' : STEPS[ step ] );
 		let body;
 		if ( 'build' === view ) {
-			body = h( Progress, { build: s.build } );
+			body = h( Progress, { build: s.build, stopped, onResume: resume } );
 		} else if ( 'done' === view ) {
 			body = h( Done, { build: s.build, busy, onPublish: publish, onRedesign: redesign, onRevert: revert, onExpand: expand, onEdit: () => { setView( 'steps' ); setStep( 0 ); } } );
 		} else {

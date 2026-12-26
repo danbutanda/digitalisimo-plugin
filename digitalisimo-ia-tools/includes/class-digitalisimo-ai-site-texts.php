@@ -107,21 +107,24 @@ final class Digitalisimo_AI_Site_Texts {
 
 	/**
 	 * Los textos: con IA si `$ai` y hay modelo y cupo; si no, los de respaldo. Con `$only`, sólo esas partes (parts()).
-	 * Devuelve `texts`, `source` (`ia` o `plantilla`), `note` (por qué no se usó la IA, en llano), `usage`, `missing` (las
-	 * partes pedidas que la IA no entregó: llevan los textos de base) y `cut` (la respuesta llegó cortada o dañada: vale
-	 * la pena pedir otra vez lo que falta).
+	 * Devuelve `texts`, `source` (`ia` o `plantilla`), `why` (por qué no se usó la IA, en llano), `usage`, `missing` (las
+	 * partes pedidas de las que no se usó nada de la IA: llevan los textos de base), `partial` (las que se quedaron con
+	 * alguno de base), `seo_left` (las páginas sin sus textos para Google) y `cut` (la respuesta llegó cortada o dañada:
+	 * vale la pena pedir otra vez lo que falta). Lo que falta se mide después de merge(), por lo que de verdad se usó: una
+	 * parte puede venir y descartarse (cifras inventadas, dos artículos en vez de tres, sin sus campos).
 	 */
 	public static function generate( array $profile, $ai, array $only = array() ) {
 		$base = self::fallback( $profile );
-		$out  = array( 'texts' => $base, 'source' => 'plantilla', 'note' => '', 'usage' => array(), 'choices' => array(), 'missing' => array(), 'cut' => false );
+		$out  = array( 'texts' => $base, 'source' => 'plantilla', 'why' => '', 'usage' => array(), 'choices' => array(), 'missing' => array(), 'partial' => array(), 'seo_left' => array(), 'cut' => false );
 		if ( ! $ai ) {
 			return $out;
 		}
-		$parts          = $only ? array_values( array_intersect( self::parts( $profile ), $only ) ) : self::parts( $profile );
-		$out['missing'] = $parts;
-		$reply          = self::ask( $profile, $parts, (bool) $only );
+		$parts           = $only ? array_values( array_intersect( self::parts( $profile ), $only ) ) : self::parts( $profile );
+		$out['missing']  = $parts;
+		$out['seo_left'] = in_array( 'seo', $parts, true ) ? array_keys( $base['seo'] ) : array();
+		$reply           = self::ask( $profile, $parts, (bool) $only );
 		if ( is_wp_error( $reply ) ) {
-			$out['note'] = $reply->get_error_message();
+			$out['why'] = $reply->get_error_message();
 			return $out;
 		}
 		$text         = (string) $reply['text'];
@@ -129,30 +132,46 @@ final class Digitalisimo_AI_Site_Texts {
 		$json         = class_exists( 'Digitalisimo_AI_Assistant_Learning' ) ? Digitalisimo_AI_Assistant_Learning::json_of( $text ) : json_decode( $text, true );
 		$whole        = is_array( $json );
 		$json         = array_intersect_key( $whole ? $json : self::partial( $text ), array_flip( array_merge( $parts, array( 'diseno' ) ) ) );
-		$out['missing'] = array_values( array_filter( $parts, function ( $part ) use ( $json ) { return empty( $json[ $part ] ) || ! is_array( $json[ $part ] ); } ) );
-		$out['cut']     = $out['missing'] && '' === (string) ( $reply['refusal'] ?? '' ) && ( ! $whole || ! empty( $reply['truncated'] ) );
-		if ( $out['missing'] ) {
-			$out['note'] = self::missing_note( $out['missing'], $profile );
-		}
+		$report       = array();
+		$texts        = self::merge( $base, $json, $profile, $report );
+		$used         = array_keys( $report['used'] );
+
+		$out['missing']  = array_values( array_diff( $parts, $used ) );
+		$out['partial']  = array_values( array_intersect( $parts, $used, array_keys( $report['base'] ) ) );
+		$out['seo_left'] = in_array( 'seo', $parts, true ) ? array_keys( $report['base']['seo'] ?? array() ) : array();
+		$out['cut']      = $out['missing'] && '' === (string) ( $reply['refusal'] ?? '' ) && ( ! $whole || ! empty( $reply['truncated'] ) );
 		if ( count( $out['missing'] ) === count( $parts ) ) {
 			return $out;
 		}
-		$out['texts']   = self::merge( $base, $json, $profile );
+		$out['texts']   = $texts;
 		$out['source']  = 'ia';
 		$out['choices'] = self::choices( $json['diseno'] ?? array() );
 		return $out;
 	}
 
-	/** Lo que se le dice a la persona cuando unas partes quedaron con los textos de base. */
-	public static function missing_note( array $missing, array $profile ) {
+	/** Como si la IA no hubiera contestado: lo que devuelve generate() cuando ya se hicieron las llamadas prometidas. */
+	public static function unanswered( array $profile, array $only, $why ) {
+		$out             = self::generate( $profile, false );
+		$parts           = self::parts( $profile );
+		$out['missing']  = array_values( $only ? array_intersect( $parts, $only ) : $parts );
+		$out['seo_left'] = array_keys( $out['texts']['seo'] );
+		$out['why']      = $why;
+		return $out;
+	}
+
+	/**
+	 * Lo que se le dice a la persona cuando unas partes quedaron con textos de base. `$why`: por qué, si se sabe;
+	 * `$some`: el sitio sí lleva textos de la IA (entonces sólo se nombra lo que falta).
+	 */
+	public static function missing_note( array $missing, array $profile, $why = '', $some = false ) {
 		if ( ! $missing ) {
 			return '';
 		}
 		$how = ' Pídele al Asistente que los mejore, o vuelve a intentarlo con «Cambiar mis datos y volver a crear».';
-		if ( ! array_diff( self::parts( $profile ), $missing ) ) {
-			return 'La IA no entregó los textos completos: tu sitio lleva los textos de base, hechos con tus datos.' . $how;
+		if ( ! $some && ! array_diff( self::parts( $profile ), $missing ) ) {
+			return ( '' !== $why ? $why : 'La IA no entregó los textos completos' ) . ': tu sitio lleva los textos de base, hechos con tus datos.' . $how;
 		}
-		return 'La IA no alcanzó a escribir ' . self::part_names( $missing, $profile ) . ': ahí quedaron los textos de base, hechos con tus datos.' . $how;
+		return ( '' !== $why ? $why . '. ' : '' ) . 'La IA no alcanzó a escribir por completo ' . self::part_names( $missing, $profile ) . ': lo que faltó lleva textos de base, hechos con tus datos.' . $how;
 	}
 
 	/** Las partes en palabras de la persona («Servicios», los artículos del blog…). */
@@ -210,14 +229,14 @@ final class Digitalisimo_AI_Site_Texts {
 	/** Una llamada al modelo fijo del Asistente, sin herramientas, con el cupo diario de la persona. */
 	private static function ask( array $profile, array $parts, $some ) {
 		if ( ! class_exists( 'Digitalisimo_AI_Assistant_Model' ) ) {
-			return new WP_Error( 'digitalisimo_site_no_ai', 'La IA no está disponible; usé los textos de base con tus datos.' );
+			return new WP_Error( 'digitalisimo_site_no_ai', 'La IA no está disponible' );
 		}
 		$target = Digitalisimo_AI_Assistant_Model::target( 'auto' );
 		if ( is_wp_error( $target ) ) {
-			return new WP_Error( 'digitalisimo_site_no_ai', 'Este sitio todavía no tiene la IA de DIGITALÍSIMO conectada; usé los textos de base con tus datos.' );
+			return new WP_Error( 'digitalisimo_site_no_ai', 'Este sitio todavía no tiene la IA de DIGITALÍSIMO conectada' );
 		}
 		if ( class_exists( 'Digitalisimo_AI_Assistant_Guard' ) && ! Digitalisimo_AI_Assistant_Guard::spend( get_current_user_id() ) ) {
-			return new WP_Error( 'digitalisimo_site_limit', 'Ya se usaron todas las llamadas a la IA de hoy; usé los textos de base con tus datos.' );
+			return new WP_Error( 'digitalisimo_site_limit', 'Ya se usaron todas las llamadas a la IA de hoy' );
 		}
 		$target['max_tokens'] = self::max_tokens( $profile, $parts );
 		$target['no_updates'] = true;
@@ -234,7 +253,7 @@ final class Digitalisimo_AI_Site_Texts {
 			}
 		}
 		if ( is_wp_error( $reply ) ) {
-			return new WP_Error( 'digitalisimo_site_ai_error', 'La IA no respondió; usé los textos de base con tus datos.' );
+			return new WP_Error( 'digitalisimo_site_ai_error', 'La IA no respondió' );
 		}
 		if ( class_exists( 'Digitalisimo_AI_Assistant_Tools' ) ) {
 			Digitalisimo_AI_Assistant_Tools::log_usage( $target, $reply['usage'] ?? array(), 0, $some ? 'Sitio desde cero: textos que faltaban' : 'Sitio desde cero: textos' );
@@ -271,8 +290,15 @@ final class Digitalisimo_AI_Site_Texts {
 		return implode( "\n\n", $out );
 	}
 
-	/** Combina lo que dio el modelo con los textos de base, campo por campo. */
-	public static function merge( array $base, array $json, array $profile ) {
+	/** Los nombres de una sección y el botón: el de base es tan bueno como otro, así que quedarse con él no es un aviso. */
+	const LABELS = '/_titulo$|^(boton|eyebrow)$/';
+
+	/**
+	 * Combina lo que dio el modelo con los textos de base, campo por campo. `$report` dice qué pasó con cada parte:
+	 * `used` (algo suyo se usó) y `base` (algún texto se quedó en el de base; en `seo`, por página).
+	 */
+	public static function merge( array $base, array $json, array $profile, array &$report = array() ) {
+		$report = array( 'used' => array(), 'base' => array() );
 		$limits = array( 'oferta_titulo' => 60, 'oferta_texto' => 200, 'titulo' => 60, 'subtitulo' => 160, 'boton' => 30, 'intro_titulo' => 60, 'intro' => 400, 'beneficios_titulo' => 60, 'eyebrow' => 40, 'servicios_titulo' => 60, 'servicios_intro' => 160, 'proceso_titulo' => 60, 'galeria_titulo' => 60, 'valores_titulo' => 60, 'cta_titulo' => 60, 'cta_texto' => 160 );
 		$out    = $base;
 		foreach ( $base as $page => $fields ) {
@@ -281,21 +307,25 @@ final class Digitalisimo_AI_Site_Texts {
 			}
 			$in = $json[ $page ];
 			foreach ( $fields as $key => $value ) {
-				if ( is_string( $value ) && isset( $in[ $key ] ) ) {
-					$text = 'texto' === $key || ( 'intro' === $key && 0 === strpos( $page, 'servicio-' ) ) ? self::clean_paragraphs( $in[ $key ], 700 ) : self::clean( $in[ $key ], $limits[ $key ] ?? 200 );
+				if ( is_string( $value ) ) {
+					$given = $in[ $key ] ?? '';
+					$text  = 'texto' === $key || ( 'intro' === $key && 0 === strpos( $page, 'servicio-' ) ) ? self::clean_paragraphs( $given, 700 ) : self::clean( $given, $limits[ $key ] ?? 200 );
 					if ( '' !== $text ) {
-						$out[ $page ][ $key ] = $text;
+						$out[ $page ][ $key ]      = $text;
+						$report['used'][ $page ] = true;
+					} elseif ( '' !== $value && ! preg_match( self::LABELS, $key ) ) {
+						$report['base'][ $page ][ $key ] = true;
 					}
 				}
 			}
 			// Listas de tarjetas (beneficios, proceso, valores): cadenas o título y texto, limpias; con menos de las
 			// necesarias se quedan las de base.
 			foreach ( array( 'beneficios' => array( 'inicio', 2 ), 'proceso' => array( 'inicio', 3 ), 'valores' => array( 'nosotros', 2 ), 'para_quien' => array( 'inicio', 2 ) ) as $list_key => $rule ) {
-				if ( $rule[0] !== $page || ! is_array( $in[ $list_key ] ?? null ) ) {
+				if ( $rule[0] !== $page ) {
 					continue;
 				}
 				$list = array();
-				foreach ( array_slice( $in[ $list_key ], 0, 4 ) as $row ) {
+				foreach ( array_slice( (array) ( $in[ $list_key ] ?? array() ), 0, 4 ) as $row ) {
 					if ( is_array( $row ) ) {
 						$title = self::clean( $row['titulo'] ?? '', 40 );
 						$text  = self::clean( $row['texto'] ?? '', 120 );
@@ -311,24 +341,31 @@ final class Digitalisimo_AI_Site_Texts {
 				}
 				if ( count( $list ) >= $rule[1] ) {
 					$out[ $page ][ $list_key ] = $list;
+					$report['used'][ $page ]   = true;
+				} elseif ( ! empty( $base[ $page ][ $list_key ] ) ) {
+					$report['base'][ $page ][ $list_key ] = true;
 				}
 			}
-			if ( 'servicios' === $page && is_array( $in['items'] ?? null ) ) {
+			if ( 'servicios' === $page ) {
 				// Sólo lo que la persona dijo que ofrece: el modelo describe, no agrega servicios.
 				foreach ( $out[ $page ]['items'] as $i => $item ) {
-					foreach ( $in['items'] as $given ) {
+					foreach ( (array) ( $in['items'] ?? array() ) as $given ) {
 						if ( is_array( $given ) && self::same( (string) ( $given['nombre'] ?? '' ), $item['nombre'] ) ) {
 							$text = self::clean( $given['texto'] ?? '', 160 );
 							if ( '' !== $text ) {
 								$out[ $page ]['items'][ $i ]['texto'] = $text;
+								$report['used'][ $page ]              = true;
 							}
 						}
 					}
+					if ( '' === $out[ $page ]['items'][ $i ]['texto'] ) {
+						$report['base'][ $page ]['items'] = true; // Se queda sin descripción.
+					}
 				}
 			}
-			if ( 'preguntas' === $page && is_array( $in['items'] ?? null ) ) {
+			if ( 'preguntas' === $page ) {
 				$faq = array();
-				foreach ( array_slice( $in['items'], 0, 5 ) as $qa ) {
+				foreach ( array_slice( (array) ( $in['items'] ?? array() ), 0, 5 ) as $qa ) {
 					$q = is_array( $qa ) ? self::clean( $qa['pregunta'] ?? '', 100 ) : '';
 					$a = is_array( $qa ) ? self::clean( $qa['respuesta'] ?? '', 300 ) : '';
 					if ( '' !== $q && '' !== $a ) {
@@ -336,7 +373,10 @@ final class Digitalisimo_AI_Site_Texts {
 					}
 				}
 				if ( $faq ) {
-					$out[ $page ]['items'] = $faq;
+					$out[ $page ]['items']   = $faq;
+					$report['used'][ $page ] = true;
+				} elseif ( ! empty( $base[ $page ]['items'] ) ) {
+					$report['base'][ $page ]['items'] = true;
 				}
 			}
 		}
@@ -351,7 +391,8 @@ final class Digitalisimo_AI_Site_Texts {
 				}
 			}
 			if ( 3 === count( $posts ) ) {
-				$out['blog'] = $posts;
+				$out['blog']            = $posts;
+				$report['used']['blog'] = true;
 			}
 		}
 		foreach ( $base['seo'] as $page => $seo ) {
@@ -359,12 +400,18 @@ final class Digitalisimo_AI_Site_Texts {
 				$text = self::clean( $json['seo'][ $page ][ $key ] ?? '', $max );
 				if ( '' !== $text ) {
 					$out['seo'][ $page ][ $key ] = $text;
+					$report['used']['seo']       = true;
+				} else {
+					$report['base']['seo'][ $page ] = true;
 				}
 			}
 		}
 		// El subtítulo nunca repite al título (regla de redacción del dueño).
 		if ( isset( $out['inicio'] ) && self::repeats( $out['inicio']['titulo'], $out['inicio']['subtitulo'] ) ) {
 			$out['inicio']['subtitulo'] = self::repeats( $out['inicio']['titulo'], $base['inicio']['subtitulo'] ) ? '' : $base['inicio']['subtitulo'];
+			if ( '' !== $out['inicio']['subtitulo'] ) {
+				$report['base']['inicio']['subtitulo'] = true;
+			}
 		}
 		// El botón, en primera persona de quien visita.
 		if ( isset( $out['inicio'] ) && ! preg_match( '/^quiero\b/iu', $out['inicio']['boton'] ) ) {

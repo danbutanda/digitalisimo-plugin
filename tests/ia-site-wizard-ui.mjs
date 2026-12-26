@@ -84,11 +84,15 @@ const type = async (id, value) => { const input = all(tree).find((n) => n.props.
 
 // El servidor simulado.
 const calls = [];
+// Lo que contesta el servidor web en vez de WordPress, por ruta y en orden: 'red', [estado] (una página HTML) o [estado, JSON].
+const troubles = {};
+const busyNow = [409, { code: 'digitalisimo_site_busy', message: 'Tu sitio ya se está creando: espera un momento, sigue solo.' }];
 let profile = { name: '', giro: '', giro_text: '', about: '', offers: [], city: '', region: '', country: 'MX', address: '', postal: '', phone: '', whatsapp: '', email: '', hours: [], social: [], logo: 0, colors: [], fonts: [], images: [], site_type: '', pages: [], tone: 'cercano' };
 let cursor = 0;
 const steps = ['Escribiendo los textos de tu sitio', 'Armando el encabezado con tu logo y tu menú', 'Creando la página «Inicio»', 'Creando la página «Contacto»'];
 let published = 0;
-const build = () => ({ status: cursor >= steps.length ? (published ? 'published' : 'ready') : 'building', done: cursor >= steps.length, progress: Math.round(100 * cursor / steps.length), next: steps[cursor] || '', notes: [], published, pages: [{ key: 'inicio', title: 'Inicio', id: 10, status: published ? 'publicada' : 'borrador', preview: '/?page_id=10&preview=true', edit: '/wp-admin/post.php?post=10&action=elementor' }, { key: 'contacto', title: 'Contacto', id: 11, status: published ? 'publicada' : 'borrador', preview: '/?page_id=11&preview=true', edit: '/wp-admin/post.php?post=11&action=elementor' }] });
+let extra = {};
+const build = () => Object.assign({ status: cursor >= steps.length ? (published ? 'published' : 'ready') : 'building', done: cursor >= steps.length, progress: Math.round(100 * cursor / steps.length), next: steps[cursor] || '', notes: [], published, pages: [{ key: 'inicio', title: 'Inicio', id: 10, status: published ? 'publicada' : 'borrador', preview: '/?page_id=10&preview=true', edit: '/wp-admin/post.php?post=10&action=elementor' }, { key: 'contacto', title: 'Contacto', id: 11, status: published ? 'publicada' : 'borrador', preview: '/?page_id=11&preview=true', edit: '/wp-admin/post.php?post=11&action=elementor' }] }, extra);
 const state = () => ({
   profile,
   giros: { hogar: { label: 'Plomería y servicios del hogar', type: 'services', pages: ['servicios', 'contacto'], offers: ['Reparación de fugas', 'Instalaciones'], cta: 'Quiero cotizar' }, otro: { label: 'Otro', type: 'info', pages: ['contacto'], offers: [], cta: 'Quiero más información' } },
@@ -107,6 +111,9 @@ const fetch = async (url, init) => {
   const path = url.replace('https://sitio.test/wp-json/digitalisimo-ai/v1/site-wizard/', '');
   const body = init.body ? JSON.parse(init.body) : null;
   calls.push({ path, method: init.method, body, headers: init.headers });
+  const trouble = (troubles[path] || []).shift();
+  if (trouble === 'red') throw new TypeError('Failed to fetch');
+  if (trouble) return { ok: false, status: trouble[0], json: async () => { if (!trouble[1]) throw new SyntaxError('<html>'); return trouble[1]; } };
   let data;
   if ('profile' === path) { profile = Object.assign({}, profile, body.profile); data = state(); }
   else if ('state' === path) data = state();
@@ -162,5 +169,37 @@ ok(!calls.some((c) => 'publish' === c.path) && /Desde ese momento cualquiera lo 
 await click('Sí, publicar');
 ok(calls.some((c) => 'publish' === c.path) && /Tu sitio está publicado\./.test(text(tree)) && !!find('a', 'Ver mi sitio'), 'U3: publicado con un clic');
 ok(/page=digitalisimo-assistant&new=1&prompt=/.test(find('a', 'Corregir con el Asistente').props.href), 'U3: «Corregir con el Asistente» abre una conversación nueva con el pedido escrito');
+
+/* U4: el costo de ampliar y la espera cortada por el servidor web (revisión del 2026-12-26) */
+const waits = [];
+const mount = async (build) => {
+  store.clear(); effects.length = 0; calls.length = 0; waits.length = 0; published = 0; app = null; cursor = steps.length;
+  extra = build || {};
+  sandbox.window.setTimeout = (fn, ms) => { waits.push(ms); setTimeout(fn, 0); };
+  vm.runInNewContext(js, sandbox);
+  await flush();
+};
+const settle = async () => { for (let i = 0; i < 40; i++) { await flush(); await new Promise((r) => setTimeout(r, 1)); } };
+await mount({ expand: { level: 'detallado', label: 'Detallado', available: true, known: true, text: 'menos de un centavo de dólar', max_text: 'unos 0.01 US$' } });
+ok(!!find('button', 'Ampliar con textos de IA (menos de un centavo de dólar; como mucho unos 0.01 US$)'), 'U4: ampliar con IA dice lo más que puede costar, como «Crear»');
+await mount({ expand: { level: 'detallado', label: 'Detallado', available: true, known: false, text: 'x', max_text: '' } });
+ok(!!find('button', 'Ampliar con textos de IA (costo por confirmar)'), 'U4: y si no se sabe, lo dice');
+
+const resumeWith = async (list) => { await mount(); store.clear(); effects.length = 0; calls.length = 0; waits.length = 0; cursor = 1; troubles.step = list; vm.runInNewContext(js, sandbox); await settle(); };
+await resumeWith([[504], busyNow, 'red', busyNow]);
+ok(/Tu sitio está listo en borrador/.test(text(tree)) && !calls.some((c) => 'build' === c.path), 'U4: si el servidor web corta la espera (504, sin red, ocupado), la pantalla sigue preguntando y termina sola, sin crear otra vez');
+ok(waits.length === 4 && waits.every((ms) => ms >= 5000), 'U4: sin insistir más de una vez cada cinco segundos');
+
+await resumeWith([[403, { code: 'digitalisimo_wizard_nonce', message: 'Tu sesión caducó.' }]]);
+ok(/Tu sesión caducó\. Sigue donde se quedó/.test(text(tree)) && 1 === calls.filter((c) => 'step' === c.path).length, 'U4: un error de verdad sí se dice');
+await click('Seguir donde se quedó'); await settle();
+ok(/Tu sitio está listo en borrador/.test(text(tree)) && !calls.some((c) => 'build' === c.path), 'U4: y «Seguir» continúa la misma creación');
+
+await mount();
+await click('Cambiar mis datos y volver a crear');
+for (let i = 0; i < 5; i++) await click(i ? 'Siguiente' : 'Empezar');
+cursor = 1; troubles.build = [busyNow]; calls.length = 0;
+await click('Crear mi sitio con IA'); await settle();
+ok(/Tu sitio está listo en borrador/.test(text(tree)) && 1 === calls.filter((c) => 'build' === c.path).length, 'U4: «Crear» con otra creación en curso: se sigue esa, no se pide otra');
 
 console.log(`«Crear mi sitio» en el navegador: ${checks} comprobaciones correctas.`);

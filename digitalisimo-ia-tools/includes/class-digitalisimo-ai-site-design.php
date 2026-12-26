@@ -350,10 +350,12 @@ final class Digitalisimo_AI_Site_Design {
 	 * del que la persona no eligió otros colores, ni en una entidad pública (contraste reforzado): ahí, la regla de antes.
 	 */
 	public static function lively( array $profile, $keep = null ) {
-		if ( null === $keep ) {
-			$keep = empty( $profile['colors'] ) && class_exists( 'Digitalisimo_AI_Site_Look' ) && Digitalisimo_AI_Site_Look::own_design();
-		}
-		return ! $keep && 'gobierno' !== self::family( $profile );
+		return ! self::keeps( $profile, $keep ) && 'gobierno' !== self::family( $profile );
+	}
+
+	/** ¿Un sitio que ya existía con su diseño (o uno hecho con las reglas de antes) conserva sus colores tal cual? */
+	private static function keeps( array $profile, $keep ) {
+		return null !== $keep ? (bool) $keep : empty( $profile['colors'] ) && class_exists( 'Digitalisimo_AI_Site_Look' ) && Digitalisimo_AI_Site_Look::own_design();
 	}
 
 	/**
@@ -371,7 +373,11 @@ final class Digitalisimo_AI_Site_Design {
 		$ok    = function ( $a, $b, $min ) use ( $P ) {
 			return $P::contrast( $a, $b ) >= $min;
 		};
-		$text = $ok( $base['text'], $white, 7 ) ? $base['text'] : ( $ok( $base['text'], $white, 4.5 ) ? $base['text'] : '#1F2933' );
+		list( $r, $g, $b ) = sscanf( $base['primary'], '#%02x%02x%02x' );
+		$temp  = $r > $b + 30 ? 'warm' : ( $b > $r + 30 ? 'cool' : 'neutral' );
+		// Títulos, texto, contornos y enlaces van sobre blanco y sobre el fondo claro: tienen que leerse en el menos claro.
+		$paper = self::keeps( $profile, $keep ) ? $white : self::LIGHTS[ $temp ];
+		$text  = $ok( $base['text'], $paper, 4.5 ) ? $base['text'] : '#1F2933';
 		// El fondo oscuro: el color de la marca más oscuro que deja leer blanco (7:1, o 4,5:1); si ninguno, casi negro.
 		$dark = '';
 		foreach ( array( 7, 4.5 ) as $min ) {
@@ -382,7 +388,7 @@ final class Digitalisimo_AI_Site_Design {
 			}
 		}
 		$dark    = '' !== $dark ? $dark : $ink;
-		$heading = $ok( $base['primary'], $white, 4.5 ) ? $base['primary'] : ( $ok( $base['secondary'], $white, 4.5 ) ? $base['secondary'] : $text );
+		$heading = $ok( $base['primary'], $paper, 4.5 ) ? $base['primary'] : ( $ok( $base['secondary'], $paper, 4.5 ) ? $base['secondary'] : $text );
 		// Qué texto va sobre un color: blanco si se lee (4,5:1); si no, el que más contraste dé (texto o casi negro).
 		$on = function ( $bg ) use ( $P, $white, $text, $ink, $lively ) {
 			if ( $P::contrast( $bg, $white ) >= 4.5 ) {
@@ -418,8 +424,6 @@ final class Digitalisimo_AI_Site_Design {
 		// El botón sobre el fondo oscuro y sobre la llamada: de la marca si se distingue (3:1); si no, blanco.
 		$on_dark_bg = $lively && $ok( $button, $dark, 3 );
 		$on_band_bg = $lively && $ok( $dark, $band, 3 );
-		list( $r, $g, $b ) = sscanf( $base['primary'], '#%02x%02x%02x' );
-		$temp  = $r > $b + 30 ? 'warm' : ( $b > $r + 30 ? 'cool' : 'neutral' );
 		return array(
 			'primary'      => $base['primary'],
 			'secondary'    => $base['secondary'],

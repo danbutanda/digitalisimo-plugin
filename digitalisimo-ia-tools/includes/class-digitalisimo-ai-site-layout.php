@@ -858,6 +858,8 @@ final class Digitalisimo_AI_Site_Layout {
 		if ( 'framed' === $s['view'] ) {
 			$on = 'light' === $surface ? 'white' : ( 'dark' === $surface ? 'dark' : $on );
 			$bg = 'light' === $surface ? 'mark' : $bg;
+		} elseif ( 'default' === $s['view'] && 'light' === $surface && ! empty( $this->style['lively'] ) && Digitalisimo_AI_Site_Profile::contrast( $this->style['palette']['button'], $this->style['palette']['light'] ) < 3 ) {
+			$bg = 'mark'; // Suelto, sin disco (las comillas): un acento claro casi no se vería sobre el fondo claro.
 		}
 		self::color( $s, 'primary_color', $bg );
 		self::color( $s, 'secondary_color', $on );

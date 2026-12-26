@@ -1064,13 +1064,22 @@ parchado.) Ahora:
   (`Site_Texts::max_tokens()`: el largo máximo de cada parte, 15 % de holgura y 4 000 para razonar; techo 16 000). Una
   respuesta cortada (`truncated`) o dañada se rescata (`partial()`: sólo páginas completas) y el paso `texts_rest` pide una
   vez las que faltan. Lo que aun así falte lleva los textos de base **y se dice**: aviso en la pantalla, `creado.base_texts`
-  en `site-profile` y una línea en el contexto del Asistente. «Ampliar» con IA pide sólo los textos de lo nuevo.
+  en `site-profile` y una línea en el contexto del Asistente. Se mide después de `merge()`, por lo que de verdad se quedó
+  de base (una parte presente pero sin sus campos también cuenta), y el aviso se arma al mostrarlo: al corregir una página
+  con el Asistente deja de nombrarla. «Ampliar» con IA pide sólo los textos de lo nuevo y dice su costo máximo.
   Pasar de Completo a Detallado ya no termina en error: los textos de la página del blog se tomaban por artículos.
+- **Un corte no paga dos veces (2026-12-26).** Cada llamada se anota antes de hacerse y son dos como mucho por creación
+  (`MAX_CALLS`), aunque el hosting mate el proceso. El paso sigue aunque el proxy corte (`ignore_user_abort`); mientras
+  corre, otro «Crear» o «Seguir» recibe 409 (`digitalisimo_site_busy`), y la pantalla espera y vuelve a preguntar. «Crear»
+  con los mismos datos y una creación a medias la retoma con los textos ya pagados.
 - **El HTML que recibe quien visita (2026-12-24).** Un solo H1: sin el constructor, el tema ponía «Inicio» encima de la
-  portada; en las páginas del asistente que traen su H1, el tema ya no imprime el suyo (tema DIGITALÍSIMO y Hello por su
-  filtro, los de bloques por el bloque «Título» y los demás por `the_title` antes del contenido); los artículos y las demás
-  páginas siguen igual. `lang` es el español del país del negocio (es-MX, es-CO…) en sus páginas aunque WordPress esté en
-  inglés. Ningún título se repite ni salta de nivel. Las fotos sin texto alternativo reciben uno (el constructor ponía el
+  portada. En las páginas del asistente se corrige el HTML ya armado (`one_title()`, un búfer en `template_redirect`): se
+  quita el H1 vacío o el que sólo repite el nombre de la página; si el tema trae otro (el logo o el nombre del sitio),
+  ése queda y el de la portada baja a H2. **Nunca se vacía `the_title`**: lo usan los menús, las migas y los widgets, y
+  los temas de bloques guardan el menú con lo que devuelva. Una página con contraseña conserva el H1 del tema. Los
+  artículos y las demás páginas siguen igual. `lang` es el español del país del negocio (es-MX, es-CO…) en sus páginas
+  aunque WordPress esté en inglés, y SEO dice lo mismo en `og:locale` e `inLanguage` (filtro `digitalisimo_seo_language`).
+  Ningún título se repite ni salta de nivel. Las fotos sin texto alternativo reciben uno (el constructor ponía el
   nombre del archivo); el de la persona no se toca. En el teléfono, la letra más chica es de 16 px y los enlaces del pie,
   las preguntas, las redes y el botón del menú miden 44 px.
 

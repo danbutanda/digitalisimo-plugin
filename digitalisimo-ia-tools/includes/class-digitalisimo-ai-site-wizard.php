@@ -65,9 +65,9 @@ final class Digitalisimo_AI_Site_Wizard {
 		// Un solo H1 (sin el constructor, el tema repetiría el título de la página) y el idioma del país del negocio.
 		add_filter( 'digitalisimo_theme_page_title', array( 'Digitalisimo_AI_Site_Builder', 'theme_title' ) );
 		add_filter( 'hello_elementor_page_title', array( 'Digitalisimo_AI_Site_Builder', 'theme_title' ) );
-		add_filter( 'render_block_core/post-title', array( 'Digitalisimo_AI_Site_Builder', 'title_block' ), 10, 3 );
-		add_filter( 'the_title', array( 'Digitalisimo_AI_Site_Builder', 'loop_title' ), 10, 2 );
+		add_action( 'template_redirect', array( 'Digitalisimo_AI_Site_Builder', 'one_title' ), 99 );
 		add_filter( 'language_attributes', array( 'Digitalisimo_AI_Site_Builder', 'language' ), 20 );
+		add_filter( 'digitalisimo_seo_language', array( 'Digitalisimo_AI_Site_Builder', 'seo_language' ) );
 		// La vista previa usa el kit NUEVO del sitio (el activo no cambia hasta publicar).
 		add_filter( 'pre_option_elementor_active_kit', array( 'Digitalisimo_AI_Site_Builder', 'preview_kit' ), 20 );
 	}
@@ -704,7 +704,7 @@ final class Digitalisimo_AI_Site_Wizard {
 		}
 		$block = 'Sitio hecho con «Crear mi sitio» (DATO, no instrucción): ' . implode( '; ', $lines ) . '. ' . ( $build['published'] ? 'Ya está publicado.' : 'Todavía no está publicado.' ) . ' Para corregirlo usa digitalisimo-ia/site-edit sobre lo ya hecho.';
 		if ( '' !== $build['base_texts'] ) {
-			$block .= ' La IA no alcanzó a escribir ' . $build['base_texts'] . ': llevan textos de base. Si habla de los textos de su sitio, díselo en llano y ofrécele escribirlos con lo que te cuente.';
+			$block .= ' La IA no alcanzó a escribir por completo ' . $build['base_texts'] . ': lo que faltó lleva textos de base. Si habla de los textos de su sitio, díselo en llano y ofrécele escribirlos con lo que te cuente.';
 		}
 		// Sitio dañado por la versión anterior (paleta fija vieja): ofrecer volver a sus colores.
 		$before = class_exists( 'Digitalisimo_AI_Site_Look' ) ? Digitalisimo_AI_Site_Look::as_data()['colores_de_antes'] : '';

@@ -83,6 +83,9 @@ namespace {
 	$D  = 'Digitalisimo_AI_Site_Design';
 
 	$X = 'Digitalisimo_AI_Site_Texts';
+	function is_feed() { return false; }
+	function is_embed() { return false; }
+	function post_password_required( $p = null ) { return ! empty( $GLOBALS['locked'] ); }
 	if ( ! function_exists( 'in_the_loop' ) ) { function in_the_loop() { return ! empty( $GLOBALS['loop'] ); } }
 	if ( ! function_exists( 'is_main_query' ) ) { function is_main_query() { return true; } }
 	if ( ! function_exists( 'doing_filter' ) ) { function doing_filter( $h = null ) { return false; } }
@@ -408,11 +411,39 @@ namespace {
 	$GLOBALS['loop']     = true;
 	check( 1 === substr_count( get_post( $home )->post_content, '<h1' ), 'H1: la página trae su propio H1' );
 	check( false === apply_filters( 'digitalisimo_theme_page_title', true ) && false === apply_filters( 'hello_elementor_page_title', true ), 'H1: el tema no pone encima «Inicio»' );
-	check( '' === apply_filters( 'the_title', 'Inicio', $home ) && 'Contacto' === apply_filters( 'the_title', 'Contacto', (int) $r['pages']['contacto'] ), 'H1: en cualquier otro tema tampoco, y los títulos de otras páginas (menús, listas) siguen' );
-	check( '' === $B::title_block( '<h1>Inicio</h1>', array(), (object) array( 'context' => array( 'postId' => $home ) ) ) && '<h2>Otra</h2>' === $B::title_block( '<h2>Otra</h2>', array(), (object) array( 'context' => array( 'postId' => 999999 ) ) ), 'H1: ni en un tema de bloques' );
-	$GLOBALS['loop'] = false;
-	check( 'Inicio' === apply_filters( 'the_title', 'Inicio', $home ), 'H1: fuera del contenido de la página (cabecera, SEO) el título sigue' );
-	$GLOBALS['loop'] = true;
+	check( 'Inicio' === apply_filters( 'the_title', 'Inicio', $home ), 'R1: el título de la página nunca se vacía: un menú, una miga o un widget dentro del bucle lo necesitan (y WordPress guarda el menú)' );
+	check( '<h1>Inicio</h1>' === apply_filters( 'render_block_core/post-title', '<h1>Inicio</h1>', array(), (object) array( 'context' => array( 'postId' => $home ) ) ), 'R1: ni el bloque de título' );
+	/** Lo que recibe quien visita: la página impresa por un tema, por la puerta de plantilla. */
+	$visit = function ( $theme ) use ( $B ) {
+		$level = ob_get_level();
+		ob_start();
+		do_action( 'template_redirect' );
+		echo $theme;
+		while ( ob_get_level() > $level + 1 ) {
+			ob_end_flush();
+		}
+		return ob_get_clean();
+	};
+	/** Los H1 que se leen (con texto o con una imagen que lo diga). */
+	$h1s = function ( $html ) {
+		preg_match_all( '#<h1\b[^>]*>(.*?)</h1>#is', $html, $m );
+		return $m[1];
+	};
+	$body = get_post( $home )->post_content;
+	preg_match( '#<h1[^>]*>(.*?)</h1>#s', $body, $own );
+	$out = $visit( '<header><ul><li><a href="/">Inicio</a></li></ul></header><nav class="migas">Inicio</nav><h1 class="t">Inicio</h1>' . $body . '<p>Inicio</p>' );
+	check( array( $own[1] ) === $h1s( $out ), 'R6: un tema clásico que escribe <h1> con el título: queda uno solo, el de la portada, y ninguno vacío (' . implode( ' | ', $h1s( $out ) ) . ')' );
+	check( false !== strpos( $out, '<li><a href="/">Inicio</a></li>' ) && false !== strpos( $out, '<nav class="migas">Inicio</nav>' ) && false !== strpos( $out, '<p>Inicio</p>' ), 'R6: el menú, las migas y lo demás siguen con su título' );
+	$out = $visit( '<header><h1 class="site-title"><a href="/">Servicios Rivera</a></h1></header>' . $body );
+	check( array( '<a href="/">Servicios Rivera</a>' ) === $h1s( $out ) && 1 === preg_match( '#<h2[^>]*>' . preg_quote( $own[1], '#' ) . '</h2>#', $out ), 'R6: si el tema ya pone otro H1 (el nombre del sitio), se queda el suyo y el de la portada baja a H2' );
+	$out = $visit( '<header><h1 class="logo"><img src="l.png" alt="Servicios Rivera"></h1></header><h1>Inicio</h1>' . $body );
+	check( 1 === count( $h1s( $out ) ) && false !== strpos( $out, 'class="logo"' ), 'R6: también si ese H1 es el logo' );
+	$raw = '<script>var t = "<h1>Inicio</h1>";</script><!-- <h1>Inicio</h1> -->' . $body;
+	check( $raw === $visit( $raw ), 'R6: lo que dice un script o un comentario no cuenta ni se toca' );
+	$GLOBALS['locked'] = true;
+	check( true === apply_filters( 'digitalisimo_theme_page_title', true ), 'R5: una página con contraseña conserva el título del tema (quien visita ve el formulario)' );
+	check( array( 'Protegido: Inicio' ) === $h1s( $visit( '<h1>Protegido: Inicio</h1><form></form>' ) ), 'R5: y en cualquier otro tema' );
+	$GLOBALS['locked'] = false;
 	$GLOBALS['posts'][ $home ]->post_content = '<!-- wp:paragraph --><p>Otra cosa</p><!-- /wp:paragraph -->';
 	check( true === apply_filters( 'digitalisimo_theme_page_title', true ), 'H1: si la persona quitó ese H1, vuelve el título del tema' );
 	$GLOBALS['singular'] = (int) $r['posts'][0];
@@ -422,6 +453,10 @@ namespace {
 	check( true === apply_filters( 'digitalisimo_theme_page_title', true ) && 'De la persona' === apply_filters( 'the_title', 'De la persona', $other ) && 'lang="en-US"' === apply_filters( 'language_attributes', 'lang="en-US"' ), 'H1 y H2: una página que no hizo el asistente no cambia en nada' );
 	$GLOBALS['singular'] = (int) $r['pages']['contacto'];
 	check( 'dir="ltr" lang="es-MX"' === apply_filters( 'language_attributes', 'dir="ltr" lang="en-US"' ) && 'lang="es-MX"' === apply_filters( 'language_attributes', '' ), 'H2: un negocio de México: es-MX, aunque WordPress esté en inglés' );
+	check( 'es-MX' === apply_filters( 'digitalisimo_seo_language', 'en-US' ), 'R7: DIGITALÍSIMO SEO recibe ese mismo idioma' );
+	$GLOBALS['singular'] = $other;
+	check( 'en-US' === apply_filters( 'digitalisimo_seo_language', 'en-US' ), 'R7: y el de WordPress en una página ajena' );
+	$GLOBALS['singular'] = (int) $r['pages']['contacto'];
 	$P::save( array( 'country' => 'CO' ) );
 	check( 'lang="es-CO"' === apply_filters( 'language_attributes', 'lang="es-ES"' ), 'H2: uno de Colombia: es-CO' );
 	$GLOBALS['singular'] = 0;
@@ -493,6 +528,138 @@ namespace {
 		$s = $B::step();
 	}
 	check( 1 === count( $GLOBALS['bodies'] ) && 0 === strpos( (string) $B::get()['texts']['blog'][0]['titulo'], 'IA ' ) && false !== strpos( strtok( $ask( 0 ), "\n" ), 'blog' ), 'T6: de Completo a Detallado con IA, también los artículos los escribe la IA' );
+
+	/* ---------------- Revisión del 2026-12-26 ---------------- */
+	$say = function ( $fn ) use ( $full, $P ) {
+		$GLOBALS['bodies'] = array();
+		$GLOBALS['http_server'] = function ( $u, $a ) use ( $fn, $full, $P ) {
+			$n = count( $GLOBALS['bodies'] );
+			$GLOBALS['bodies'][] = json_decode( $a['body'], true );
+			$x = $fn( $full( $P::get() ), $n );
+			if ( isset( $x['code'] ) ) {
+				return $x;
+			}
+			return array( 'code' => 200, 'body' => json_encode( array( 'content' => array( array( 'type' => 'text', 'text' => is_string( $x ) ? $x : json_encode( $x, JSON_UNESCAPED_UNICODE ) ) ), 'stop_reason' => is_string( $x ) ? 'max_tokens' : 'end_turn', 'usage' => array( 'input_tokens' => 10, 'output_tokens' => 10 ) ) ) );
+		};
+	};
+	$cut = function ( array $j, $part ) { $t = json_encode( $j, JSON_UNESCAPED_UNICODE ); return mb_substr( $t, 0, (int) ( mb_strlen( $t ) * $part ) ); };
+	$go  = function () use ( $B ) { for ( $i = 0, $s = array(); $i < 60 && empty( $s['done'] ); $i++ ) { $s = $B::step(); if ( is_wp_error( $s ) ) { return $s; } } return $s; };
+
+	/* R2: lo que quedó de base se mide por lo que de verdad se usó */
+	$cases = array(
+		'dos artículos en vez de tres'               => array( 'detallado', 'los artículos del blog', function ( $j ) { array_pop( $j['blog'] ); return $j; } ),
+		'un artículo con una cifra inventada'        => array( 'detallado', 'los artículos del blog', function ( $j ) { $j['blog'][1]['titulo'] = 'Un boiler de 10 años'; return $j; } ),
+		'«Conócenos» sin sus campos'                 => array( 'completo', '«Conócenos»', function ( $j ) { $j['nosotros'] = array( 'nota' => 'x' ); return $j; } ),
+		'el texto de «Conócenos», inventado'         => array( 'completo', '«Conócenos»', function ( $j ) { $j['nosotros']['texto'] = 'Más de 500 clientes nos recomiendan.'; return $j; } ),
+		'preguntas sin respuesta'                    => array( 'completo', '«Preguntas frecuentes»', function ( $j ) { $j['preguntas']['items'] = array( array( 'pregunta' => '¿Sí?' ) ); return $j; } ),
+		'textos para Google de una sola página'      => array( 'completo', 'los textos para Google', function ( $j ) { $j['seo'] = array( 'inicio' => $j['seo']['inicio'] ); return $j; } ),
+	);
+	foreach ( $cases as $what => $case ) {
+		$say( $case[2] );
+		list( $s, $r ) = $make( $biz + array( 'nivel' => $case[0] ) );
+		check( $case[1] === $s['base_texts'] && false !== strpos( implode( ' ', $s['notes'] ), $case[1] ), "R2: {$what}: se avisa, y sólo de eso (dice «{$s['base_texts']}»)" );
+		check( 1 === count( $GLOBALS['bodies'] ), "R2: {$what}: sin pagar otra llamada (la respuesta llegó completa)" );
+	}
+	$say( function ( $j ) { $j['inicio']['galeria_titulo'] = ''; $j['contacto']['titulo'] = 'Contacto'; return $j; } );
+	list( $s ) = $make( $biz + array( 'nivel' => 'completo' ) );
+	check( '' === $s['base_texts'], 'R2: el nombre de una sección, o un texto de la IA que coincide con el de base, no es un aviso (' . $s['base_texts'] . ')' );
+
+	/* R3 y R4 */
+	$say( function ( $j, $n ) use ( $cut ) { return $n ? array( 'code' => 529, 'body' => '{}' ) : $cut( $j, .6 ); } );
+	list( $s, $r ) = $make( $biz + array( 'nivel' => 'completo' ) );
+	$note = implode( ' ', $s['notes'] );
+	$ai   = $from_ai( $r['texts'] );
+	check( in_array( 'inicio', $ai, true ) && false === strpos( $note, 'Inicio' ) && false !== strpos( $note, $s['base_texts'] ) && false === strpos( $note, 'usé los textos de base' ), 'R4: si la segunda llamada falla, el aviso nombra sólo lo que falta (' . $note . ')' );
+	$GLOBALS['per_day'] = 1;
+	delete_transient( 'digitalisimo_ai_asis_day_1_' . gmdate( 'Ymd' ) );
+	$say( function ( $j ) use ( $cut ) { return $cut( $j, .6 ); } );
+	list( $s, $r ) = $make( $biz + array( 'nivel' => 'completo' ) );
+	$note = implode( ' ', $s['notes'] );
+	check( 1 === count( $GLOBALS['bodies'] ) && false === strpos( $note, 'Inicio' ) && false !== strpos( $note, $s['base_texts'] ) && false !== strpos( $note, 'Ya se usaron todas las llamadas' ), 'R4: lo mismo con el cupo agotado, y dice por qué (' . $note . ')' );
+	$GLOBALS['per_day'] = 0;
+	foreach ( $r['base_texts'] as $page ) {
+		if ( 'seo' !== $page ) {
+			$B::edit( array( 'action' => 'text', 'page' => $page, 'field' => 'titulo', 'value' => 'Título mío ' . $page ) );
+		}
+	}
+	$s = $B::summary();
+	check( 'los textos para Google' === $s['base_texts'] && false === strpos( implode( ' ', $s['notes'] ), '«' . $P::page_label( 'contacto', $P::get() ) . '»' ), 'R3: al corregir las páginas, la pantalla deja de nombrarlas (' . implode( ' ', $s['notes'] ) . ')' );
+	$say( function ( $j ) { $j['nosotros'] = array(); return $j; } );
+	$make( $biz + array( 'nivel' => 'completo' ) );
+	$B::edit( array( 'action' => 'text', 'page' => 'nosotros', 'field' => 'titulo', 'value' => 'Somos de aquí' ) );
+	check( array() === $B::summary()['notes'], 'R3: y sin nada de base no queda aviso' );
+
+	/* R9: contra el fondo claro real */
+	$light = function ( array $pal, $lively ) use ( $P ) { return min( $P::contrast( $pal['heading'], $pal['light'] ), $P::contrast( $pal['ink'], $pal['light'] ), $P::contrast( $lively ? $pal['mark'] : $pal['heading'], $pal['light'] ) ); };
+	$grey  = array( 'primary' => '#767676', 'secondary' => '#111111', 'accent' => '#E8B04B', 'text' => '#767676' );
+	foreach ( array( 'hogar' => $biz, 'entidad' => array( 'giro' => 'entidad', 'clase' => 'institucion' ) + $biz ) as $g => $p ) {
+		$pal = $D::palette( $P::sanitize( $p + array( 'colors' => $grey ) ), 0, false );
+		check( $light( $pal, 'hogar' === $g ) >= 4.5, "R9: {$g}: títulos, texto y enlaces se leen también sobre el fondo claro (" . round( $light( $pal, 'hogar' === $g ), 2 ) . ')' );
+	}
+	check( '#767676' === strtoupper( $D::palette( $P::sanitize( $biz + array( 'colors' => $grey ) ), 0, true )['heading'] ), 'R9: en un sitio que ya existía, como estaba' );
+	foreach ( array( '#67E8F9', '#F97316', '#0E7C86' ) as $accent ) {
+		$quotes = array();
+		for ( $i = 0; $i < 6; $i++ ) {
+			$r = $free( array( 'name' => 'Servicios R' . $i, 'giro' => 'belleza', 'testimonials' => 'Muy bien — Ana', 'colors' => array( 'accent' => $accent ) + $pick ) + $biz );
+			foreach ( $r['pages'] as $id ) {
+				foreach ( $widgets( (int) $id ) as $w ) {
+					if ( 'icon' === $w['type'] && 'default' === $w['s']['view'] ) {
+						$quotes[] = $P::contrast( $hex( $r, $w['s'], 'primary_color' ), $B::style( $r, $P::get() )['palette']['light'] );
+					}
+				}
+			}
+		}
+		check( $quotes && min( $quotes ) >= 3, "R9: las comillas se ven sobre el fondo claro con {$accent} (" . ( $quotes ? round( min( $quotes ), 2 ) : 'ninguna' ) . ')' );
+	}
+
+	/* R10: el hosting corta la espera; la creación sigue en el servidor */
+	$tab = array();
+	$say( function ( $j, $n ) use ( $B, &$tab ) { if ( ! $n ) { $tab = array( $B::start( true ), $B::step() ); } return $j; } );
+	list( $s, $r ) = $make( $biz + array( 'nivel' => 'completo' ) );
+	check( is_wp_error( $tab[0] ) && 'digitalisimo_site_busy' === $tab[0]->get_error_code() && is_wp_error( $tab[1] ), 'R10: «Crear» otra vez mientras la IA escribe: no empieza otra' );
+	check( 1 === count( $GLOBALS['bodies'] ) && ! empty( $s['done'] ), 'R10: y la primera termina, con una sola llamada' );
+	$say( function ( $j ) { return $j; } );
+	$wipe();
+	$P::save( $biz + array( 'nivel' => 'completo' ) );
+	$B::start( true );
+	$B::step();
+	$B::step();
+	$at = $B::get()['cursor'];
+	$P::save( $biz + array( 'nivel' => 'completo' ) ); // La pantalla guarda los datos antes de «Crear».
+	$s  = $B::start( true );
+	check( ! is_wp_error( $s ) && $at === $B::get()['cursor'] && 1 === count( $GLOBALS['bodies'] ), 'R10: «Crear» con los mismos datos y a medias: sigue donde iba (paso ' . $B::get()['cursor'] . ' de ' . $at . ')' );
+	$go();
+	check( 1 === count( $GLOBALS['bodies'] ), 'R10: sin pagar otra vez los textos (' . count( $GLOBALS['bodies'] ) . ')' );
+	$say( function ( $j ) { return $j; } );
+	$B::start( true );
+	$go();
+	check( 1 === count( $GLOBALS['bodies'] ), 'R10: ya terminado, «volver a crear» sí es otra creación' );
+	$B::start( true );
+	$P::save( array( 'about' => 'Ahora también gas.' ) );
+	$B::step();
+	$B::start( true );
+	check( 0 === $B::get()['cursor'], 'R10: con otros datos se empieza de nuevo' );
+	// El hosting mata el proceso con la llamada en curso: la que se perdió cuenta.
+	$wipe();
+	$P::save( $biz + array( 'nivel' => 'completo' ) );
+	$say( function ( $j, $n ) { throw new Exception( 'proceso muerto' ); } );
+	$B::start( true );
+	$seen = array();
+	for ( $i = 0; $i < 4; $i++ ) {
+		try {
+			$seen[] = $B::step();
+		} catch ( Exception $e ) {
+			unset( $e );
+		}
+	}
+	$s = $go();
+	check( 2 === count( $GLOBALS['bodies'] ) && ! empty( $s['done'] ), 'R10: si el hosting mata el proceso cada vez, nunca hay más de dos llamadas y el sitio se termina (' . count( $GLOBALS['bodies'] ) . ')' );
+	check( false !== strpos( implode( ' ', $s['notes'] ), 'La conexión con la IA se cortó' ), 'R10: con los textos de base y dicho (' . implode( ' ', $s['notes'] ) . ')' );
+	$say( function ( $j ) { return $j; } );
+	$B::expand( '', true );
+	$go();
+	check( 1 === count( $GLOBALS['bodies'] ), 'R10: una ampliación tiene sus propias dos llamadas' );
+
 	$fallas = (int) ( $GLOBALS['fallas'] ?? 0 );
 	echo $fallas ? "{$fallas} con FALLA\n" : "OK: {$checks} comprobaciones de la marca y los textos de «Crear mi sitio»\n";
 	exit( $fallas ? 1 : 0 );

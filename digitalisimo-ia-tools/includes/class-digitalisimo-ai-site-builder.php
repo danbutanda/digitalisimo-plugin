@@ -23,6 +23,9 @@ final class Digitalisimo_AI_Site_Builder {
 	const PAGE_META = '_digitalisimo_ai_site';
 	const LOCK      = 'site-build';
 
+	/** Las consultas a la IA de una creación o ampliación: lo más que se paga, y lo que se dice antes de empezar. */
+	const MAX_CALLS = 2;
+
 	/** Los textos que se pueden cambiar en cada página (corrección «cambia el título del inicio»). */
 	const FIELDS = array(
 		'inicio'    => array( 'titulo', 'subtitulo', 'boton', 'eyebrow', 'intro_titulo', 'intro', 'beneficios_titulo', 'servicios_titulo', 'servicios_intro', 'proceso_titulo', 'galeria_titulo', 'cta_titulo', 'cta_texto' ),
@@ -93,7 +96,7 @@ final class Digitalisimo_AI_Site_Builder {
 		return array(
 			'available' => $available,
 			'calls'     => 1,
-			'max_calls' => 2,
+			'max_calls' => self::MAX_CALLS,
 			'max_usd'   => $top,
 			'max_text'  => $known ? self::cost_text( $top, $rate ) : '',
 			'input'     => $tokens['input'],
@@ -123,16 +126,51 @@ final class Digitalisimo_AI_Site_Builder {
 	/* Construir por pasos.                                                 */
 	/* ------------------------------------------------------------------ */
 
-	/** Empieza (o rehace mientras siga en borrador) la construcción. */
+	/** Lo que tarda como mucho un paso: la espera del modelo y lo que se guarda después. */
+	private static function step_time() {
+		return ( class_exists( 'Digitalisimo_AI_Assistant_Model' ) ? Digitalisimo_AI_Assistant_Model::TIMEOUT : 300 ) + 120;
+	}
+
+	private static function lock( $ttl ) {
+		return class_exists( 'Digitalisimo_AI_Assistant_Guard' ) ? Digitalisimo_AI_Assistant_Guard::lock( self::LOCK, $ttl ) : true;
+	}
+
+	private static function unlock( $lock ) {
+		if ( is_string( $lock ) && class_exists( 'Digitalisimo_AI_Assistant_Guard' ) ) {
+			Digitalisimo_AI_Assistant_Guard::unlock( $lock );
+		}
+	}
+
+	/**
+	 * Empieza (o rehace mientras siga en borrador) la construcción. Un segundo «Crear» nunca paga otra creación: con un
+	 * paso en curso (la IA escribiendo, aunque el hosting ya haya cortado la espera del navegador) contesta que está
+	 * ocupado, y si la creación quedó a medias con los mismos datos, sigue donde iba.
+	 */
 	public static function start( $ai ) {
+		$lock = self::lock( 60 );
+		if ( ! $lock ) {
+			return new WP_Error( 'digitalisimo_site_busy', 'Tu sitio ya se está creando: espera un momento, sigue solo.', array( 'status' => 409 ) );
+		}
+		try {
+			return self::begin( $ai );
+		} finally {
+			self::unlock( $lock );
+		}
+	}
+
+	private static function begin( $ai ) {
 		$profile = Digitalisimo_AI_Site_Profile::get();
 		$missing = Digitalisimo_AI_Site_Profile::missing( $profile );
 		if ( $missing ) {
 			return new WP_Error( 'digitalisimo_site_missing', 'Falta ' . implode( ' y ', $missing ) . '.', array( 'status' => 400 ) );
 		}
-		$old = self::get();
+		$inputs = md5( (string) wp_json_encode( array( (bool) $ai, array_diff_key( $profile, array( 'updated' => 0 ) ) ) ) );
+		$old = self::get( true );
 		if ( ! empty( $old['published'] ) ) {
 			return new WP_Error( 'digitalisimo_site_published', 'Tu sitio ya está publicado: pídele al Asistente IA los cambios que quieras y los hace sobre lo que ya tienes.', array( 'status' => 409 ) );
+		}
+		if ( 'building' === ( $old['status'] ?? '' ) && $inputs === ( $old['inputs'] ?? '' ) ) {
+			return self::summary( $old );
 		}
 		$steps = array_merge( array( 'texts' ), self::design_steps( $profile ) );
 		$old     = self::drop_unplanned( $old, Digitalisimo_AI_Site_Profile::pages( $profile ) );
@@ -149,6 +187,8 @@ final class Digitalisimo_AI_Site_Builder {
 				'finished'  => 0,
 				'status'    => 'building',
 				'ai'        => (bool) $ai,
+				'inputs'    => $inputs,
+				'calls'     => 0,
 				'steps'     => $steps,
 				'cursor'    => 0,
 				'published' => 0,
@@ -229,6 +269,7 @@ final class Digitalisimo_AI_Site_Builder {
 		// Las fotos que la persona eligió a mano se quedan; lo demás se vuelve a repartir con el diseño nuevo.
 		$r['steps']      = self::design_steps( $profile );
 		$r['lively']     = 1;
+		$r['inputs']     = '';
 		$r['cursor']     = 0;
 		$r['status']     = 'building';
 		$r['skipped']    = array();
@@ -399,6 +440,8 @@ final class Digitalisimo_AI_Site_Builder {
 			}
 		}
 		$r['ai']      = (bool) $ai;
+		$r['calls']   = 0;
+		$r['inputs']  = '';
 		$r['steps']   = $steps;
 		$r['cursor']  = 0;
 		$r['status']  = 'building';
@@ -430,26 +473,36 @@ final class Digitalisimo_AI_Site_Builder {
 		if ( 'building' !== ( $r['status'] ?? '' ) ) {
 			return self::summary( $r );
 		}
-		$lock = class_exists( 'Digitalisimo_AI_Assistant_Guard' ) ? Digitalisimo_AI_Assistant_Guard::lock( self::LOCK, 300 ) : true;
+		$lock = self::lock( self::step_time() );
 		if ( ! $lock ) {
-			return new WP_Error( 'digitalisimo_site_busy', 'Tu sitio se está construyendo en otra pestaña; espera un momento.', array( 'status' => 409 ) );
+			return new WP_Error( 'digitalisimo_site_busy', 'Tu sitio ya se está creando: espera un momento, sigue solo.', array( 'status' => 409 ) );
+		}
+		// Los textos pueden tardar minutos y el servidor web suele cortar antes: que el paso termine y se guarde igual (ya
+		// se pagó); la pantalla vuelve a preguntar y sigue.
+		ignore_user_abort( true );
+		$limit = (int) ini_get( 'max_execution_time' );
+		if ( $limit > 0 && function_exists( 'set_time_limit' ) ) {
+			@set_time_limit( max( $limit, self::step_time() ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		}
 		try {
 			$r       = self::get( true );
+			if ( 'building' !== ( $r['status'] ?? '' ) ) {
+				return self::summary( $r ); // Terminó mientras se esperaba el candado.
+			}
 			$profile = Digitalisimo_AI_Site_Profile::get();
 			$step    = (string) ( $r['steps'][ (int) $r['cursor'] ] ?? '' );
 			if ( 'texts' === $step ) {
-				$t                = Digitalisimo_AI_Site_Texts::generate( $profile, ! empty( $r['ai'] ) );
+				$t                = self::write( $r, $profile, ! empty( $r['ai'] ) );
 				$r['texts']       = $t['texts'];
 				$r['source']      = $t['source'];
 				$r['usage']   = $t['usage'];
 				$r['choices'] = (array) ( $t['choices'] ?? array() );
-				unset( $r['base_texts'] ); // Textos nuevos: lo que quedó de base la vez anterior ya no cuenta.
+				unset( $r['base_texts'], $r['base_why'] ); // Textos nuevos: lo que quedó de base la vez anterior ya no cuenta.
 				$r            = self::texts_left( $r, $t, $profile );
 			} elseif ( 'texts_rest' === $step ) {
 				// La respuesta llegó cortada: se piden una sola vez las partes que faltaron; lo ya escrito se queda.
 				$left = (array) ( $r['texts_left'] ?? array() );
-				$t    = Digitalisimo_AI_Site_Texts::generate( $profile, true, $left );
+				$t    = self::write( $r, $profile, true, $left );
 				$got  = array_diff( $left, $t['missing'] );
 				foreach ( $got as $part ) {
 					$new = $t['texts'][ $part ] ?? array();
@@ -460,7 +513,7 @@ final class Digitalisimo_AI_Site_Builder {
 				}
 				$r['source'] = $got ? 'ia' : ( $r['source'] ?? 'plantilla' );
 				$r['usage']  = self::add_usage( (array) ( $r['usage'] ?? array() ), $t['usage'] );
-				unset( $r['texts_left'], $r['texts_new'] );
+				unset( $r['texts_left'] );
 				$r = self::texts_left( $r, array( 'cut' => false ) + $t, $profile );
 			} elseif ( 'design' === $step ) {
 				$style       = self::style( $r, $profile );
@@ -496,7 +549,7 @@ final class Digitalisimo_AI_Site_Builder {
 				$had  = array_keys( (array) ( $r['texts'] ?? array() ) );
 				$only = array_diff( Digitalisimo_AI_Site_Texts::parts( $profile ), array_diff( $had, array( 'seo' ) ) );
 				// Sin páginas nuevas que escribir no hay nada que pedir (ni que pagar).
-				$t    = Digitalisimo_AI_Site_Texts::generate( $profile, ! empty( $r['ai'] ) && array( 'seo' ) !== array_values( $only ), $only );
+				$t    = self::write( $r, $profile, ! empty( $r['ai'] ) && array( 'seo' ) !== array_values( $only ), $only );
 				$r['texts_new'] = array_values( array_diff( array_keys( (array) $t['texts']['seo'] ), array_keys( (array) ( $r['texts']['seo'] ?? array() ) ) ) );
 				foreach ( $t['texts'] as $key => $value ) {
 					if ( 'seo' === $key ) {
@@ -540,27 +593,52 @@ final class Digitalisimo_AI_Site_Builder {
 			}
 			return self::summary( $r );
 		} finally {
-			if ( is_string( $lock ) && class_exists( 'Digitalisimo_AI_Assistant_Guard' ) ) {
-				Digitalisimo_AI_Assistant_Guard::unlock( $lock );
-			}
+			self::unlock( $lock );
 		}
 	}
 
 	/**
+	 * Pide los textos y cuenta la llamada ANTES de hacerla: si el hosting mata el proceso con la IA escribiendo, esa
+	 * consulta se pagó y se perdió; al seguir queda la otra, y nunca se hacen más que las que se dijeron al empezar.
+	 */
+	private static function write( array &$r, array $profile, $ai, array $only = array() ) {
+		if ( $ai && (int) ( $r['calls'] ?? 0 ) >= self::MAX_CALLS ) {
+			return Digitalisimo_AI_Site_Texts::unanswered( $profile, $only, 'La conexión con la IA se cortó antes de recibir los textos' );
+		}
+		if ( $ai ) {
+			$r['calls'] = (int) ( $r['calls'] ?? 0 ) + 1;
+			self::put( $r );
+		}
+		return Digitalisimo_AI_Site_Texts::generate( $profile, $ai, $only );
+	}
+
+	/**
 	 * Lo que la IA no entregó: si la respuesta llegó cortada, el paso que sigue pide sólo esas partes; si no (o ya se
-	 * pidieron), quedan con los textos de base y se anota para decirlo (la pantalla y el Asistente).
+	 * pidieron), quedan con los textos de base y se anota cuáles y por qué (summary() lo dice en la pantalla).
 	 */
 	private static function texts_left( array $r, array $t, array $profile ) {
-		$missing = (array) ( $t['missing'] ?? array() );
-		if ( ! empty( $t['cut'] ) && $missing ) {
+		$missing = (array) $t['missing'];
+		$base    = (array) $t['partial'];
+		// Al ampliar, los textos para Google sólo se piden para las páginas nuevas: las demás conservan los suyos.
+		if ( isset( $r['texts_new'] ) && ! array_intersect( (array) $t['seo_left'], (array) $r['texts_new'] ) ) {
+			$missing = array_values( array_diff( $missing, array( 'seo' ) ) );
+			$base    = array_values( array_diff( $base, array( 'seo' ) ) );
+		}
+		$again = ! empty( $t['cut'] ) && $missing;
+		if ( ! $again ) {
+			$base = array_merge( $missing, $base );
+		}
+		// En el orden de la respuesta, para que el aviso se lea como el menú.
+		$base            = array_merge( (array) ( $r['base_texts'] ?? array() ), $base );
+		$r['base_texts'] = array_values( array_unique( array_merge( array_intersect( Digitalisimo_AI_Site_Texts::parts( $profile ), $base ), $base ) ) );
+		if ( $again ) {
 			$r['texts_left'] = $missing;
 			array_splice( $r['steps'], (int) $r['cursor'] + 1, 0, array( 'texts_rest' ) );
 			return $r;
 		}
 		unset( $r['texts_new'] );
-		$r['base_texts'] = array_values( array_unique( array_merge( (array) ( $r['base_texts'] ?? array() ), $missing ) ) );
-		if ( '' !== (string) $t['note'] ) {
-			$r['notes'][] = $t['note'];
+		if ( $missing ) {
+			$r['base_why'] = (string) $t['why'];
 		}
 		return $r;
 	}
@@ -712,42 +790,107 @@ final class Digitalisimo_AI_Site_Builder {
 		if ( '' === self::viewed() ) {
 			return $output;
 		}
-		$lang  = 'lang="es-' . Digitalisimo_AI_Site_Profile::get()['country'] . '"';
+		$lang  = 'lang="' . self::seo_language( '' ) . '"';
 		$count = 0;
 		$out   = preg_replace( '/(?<![\w:-])lang="[^"]*"/', $lang, (string) $output, 1, $count );
 		return $count ? $out : trim( $output . ' ' . $lang );
 	}
 
+	/** Ese mismo idioma para lo que lee Google y las redes (og:locale e inLanguage de DIGITALÍSIMO SEO). */
+	public static function seo_language( $lang ) {
+		return '' === self::viewed() ? $lang : 'es-' . Digitalisimo_AI_Site_Profile::get()['country'];
+	}
+
 	/**
-	 * ¿La página ya trae su propio H1? (sin el constructor, el contenido son bloques y el tema pondría encima el título de
-	 * la página: «Inicio» y luego la promesa). Sólo páginas del asistente; si la persona quita ese H1, vuelve el del tema.
+	 * El H1 propio de la página que se ve ('' si no tiene): sin el constructor, el contenido son bloques y el tema pondría
+	 * encima el título de la página («Inicio» y luego la promesa). Sólo páginas del asistente. Si la persona quitó ese H1, o
+	 * la página pide contraseña (quien visita ve el formulario, no el contenido), manda el título del tema.
 	 */
 	private static function own_title() {
 		$key = self::viewed();
 		if ( '' === $key || 0 === strpos( $key, 'blog-' ) ) {
-			return false;
+			return '';
 		}
 		$post = get_post( (int) get_queried_object_id() );
-		return $post && false !== stripos( (string) $post->post_content, '<h1' );
+		if ( ! $post || post_password_required( $post ) || ! preg_match( self::H1, (string) $post->post_content, $m ) ) {
+			return '';
+		}
+		return self::letters( $m[1] );
 	}
 
 	/** Para el tema DIGITALÍSIMO y los de su familia, que preguntan si muestran el título. */
 	public static function theme_title( $show ) {
-		return $show && ! self::own_title();
+		return $show && '' === self::own_title();
 	}
 
-	/** Para un tema de bloques: su bloque «Título» de esa misma página. */
-	public static function title_block( $html, $block = array(), $instance = null ) {
-		$id = is_object( $instance ) ? (int) ( $instance->context['postId'] ?? 0 ) : 0;
-		return ( ! $id || (int) get_queried_object_id() === $id ) && self::own_title() ? '' : $html;
+	/** Un H1 y su contenido; lo que hay dentro de un script, un estilo o un comentario no cuenta. */
+	const H1 = '#(?:<(?:script|style|template|textarea)\b.*?</(?:script|style|template|textarea)>|<!--.*?-->)(*SKIP)(*FAIL)|<h1\b[^>]*>(.*?)</h1>#is';
+
+	/** Un título para comparar: sólo sus letras y números (el tema cambia comillas, mayúsculas y entidades). */
+	private static function letters( $html ) {
+		$text = html_entity_decode( wp_strip_all_tags( (string) $html ), ENT_QUOTES, 'UTF-8' );
+		$text = function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
+		return (string) preg_replace( '/[^\p{L}\p{N}]+/u', '', $text );
 	}
 
-	/** Para los demás temas: el título que imprimen antes del contenido (después, vuelve a ser el de siempre). */
-	public static function loop_title( $title, $id = 0 ) {
-		if ( is_admin() || ! function_exists( 'in_the_loop' ) || ! in_the_loop() || ! is_main_query() || doing_filter( 'the_content' ) || ( function_exists( 'did_filter' ) && did_filter( 'the_content' ) ) || (int) $id !== (int) get_queried_object_id() ) {
-			return $title;
+	/**
+	 * Para cualquier otro tema, clásico o de bloques: un solo H1, sobre la página ya impresa. No se toca `the_title` ni el
+	 * bloque del título: el mismo título lo usan menús, migas y widgets, y WordPress llega a guardar el menú que pinta.
+	 */
+	public static function one_title() {
+		$own = self::own_title();
+		if ( '' === $own || is_feed() || is_embed() ) {
+			return;
 		}
-		return self::own_title() ? '' : $title;
+		$name = self::letters( get_post( (int) get_queried_object_id() )->post_title );
+		ob_start(
+			function ( $html ) use ( $own, $name ) {
+				return self::one_h1( $html, $own, $name );
+			}
+		);
+	}
+
+	/**
+	 * Quita el H1 que sólo repite el nombre de la página. Si aun así el tema trae otro (el nombre del sitio o el logo en la
+	 * portada), se queda el del tema y el de la página baja a H2: siempre uno, y con contenido.
+	 */
+	private static function one_h1( $html, $own, $name ) {
+		if ( ! preg_match_all( self::H1, (string) $html, $all, PREG_SET_ORDER | PREG_OFFSET_CAPTURE ) || count( $all ) < 2 ) {
+			return $html;
+		}
+		$mine  = null;
+		$drop  = array();
+		$other = false;
+		foreach ( $all as $i => $h1 ) {
+			if ( self::letters( $h1[1][0] ) === $own ) {
+				$mine = $i; // El último: el contenido va después del título del tema.
+			}
+		}
+		if ( null === $mine ) {
+			return $html;
+		}
+		foreach ( $all as $i => $h1 ) {
+			if ( $i === $mine ) {
+				continue;
+			}
+			$text = self::letters( $h1[1][0] );
+			$full = '' !== $text || preg_match( '/<(img|svg)\b/i', $h1[1][0] );
+			if ( ! $full || $text === $name || $text === $own ) {
+				$drop[] = $i;
+			} else {
+				$other = true;
+			}
+		}
+		// De atrás hacia adelante, para que las posiciones sigan valiendo.
+		foreach ( array_reverse( array_keys( $all ) ) as $i ) {
+			list( $tag, $at ) = $all[ $i ][0];
+			if ( in_array( $i, $drop, true ) ) {
+				$html = substr_replace( $html, '', $at, strlen( $tag ) );
+			} elseif ( $i === $mine && $other ) {
+				$html = substr_replace( $html, '<h2' . substr( $tag, 3, -5 ) . '</h2>', $at, strlen( $tag ) );
+			}
+		}
+		return $html;
 	}
 
 	const STAMP_META = '_digitalisimo_ai_site_stamp';
@@ -1422,7 +1565,7 @@ final class Digitalisimo_AI_Site_Builder {
 			'ai'        => 'ia' === ( $r['source'] ?? '' ),
 			// Lo que se pidió a la IA y quedó con los textos de base (en palabras; '' si nada).
 			'base_texts' => empty( $r['base_texts'] ) ? '' : Digitalisimo_AI_Site_Texts::part_names( (array) $r['base_texts'], Digitalisimo_AI_Site_Profile::get() ),
-			'notes'     => array_values( array_unique( (array) ( $r['notes'] ?? array() ) ) ),
+			'notes'     => array_values( array_unique( array_filter( array_merge( array( self::base_note( $r ) ), (array) ( $r['notes'] ?? array() ) ) ) ) ),
 			'skipped'   => (array) ( $r['skipped'] ?? array() ),
 			'published' => (int) ( $r['published'] ?? 0 ),
 			'home'      => isset( $r['pages']['inicio'] ) ? self::preview_url( (int) $r['pages']['inicio'] ) : '',
@@ -1440,6 +1583,11 @@ final class Digitalisimo_AI_Site_Builder {
 			// Hay algo que publicar: páginas en borrador o lo que «Ampliar sitio web» dejó pendiente en un sitio publicado.
 			'can_publish' => empty( $r['published'] ) || ! empty( $r['pending'] ) || (bool) array_filter( array_map( 'intval', (array) ( $r['pages'] ?? array() ) ), function ( $id ) { return 'draft' === get_post_status( $id ); } ),
 		);
+	}
+
+	/** El aviso de los textos de base, con lo que falta HOY (corregir una página la quita del aviso). */
+	private static function base_note( array $r ) {
+		return Digitalisimo_AI_Site_Texts::missing_note( (array) ( $r['base_texts'] ?? array() ), Digitalisimo_AI_Site_Profile::get(), (string) ( $r['base_why'] ?? '' ), 'ia' === ( $r['source'] ?? '' ) );
 	}
 
 	/** El diseño en palabras llanas para la pantalla («letra Montserrat y Roboto, esquinas suaves…»). */
