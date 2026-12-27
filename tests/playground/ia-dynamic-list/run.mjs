@@ -138,7 +138,7 @@ async function shoot(id, name, only = '') {
   for (const [device, viewport] of [['escritorio', { width: 1366, height: 900 }], ['celular', { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }]]) {
     const tab = await browser.newPage();
     await tab.setViewport(viewport);
-    await tab.goto(`http://${host}${base}/?page_id=${id}`, { waitUntil: 'networkidle2', timeout: 180_000 });
+    await tab.goto(`http://${host}${base}/?page_id=${id}`, { waitUntil: 'networkidle2', timeout: 480_000 });
     await tab.evaluate(async () => { for (const i of document.images) i.loading = 'eager'; await Promise.race([Promise.all([...document.images].map((i) => (i.complete ? null : new Promise((r) => { i.onload = r; i.onerror = r; })))), new Promise((r) => setTimeout(r, 20000))]); });
     if (/convertir-despues/.test(name)) {
       const m = await tab.evaluate(() => ({ over: document.documentElement.scrollWidth - window.innerWidth, w: [...document.querySelectorAll('.digi-lista-viva')].map((el) => [Math.round(el.getBoundingClientRect().width), Math.round(el.parentElement.getBoundingClientRect().width), Math.round(el.getBoundingClientRect().height)]), cols: [...document.querySelectorAll('.digi-lista-viva')].map((el) => new Set([...el.querySelectorAll('.digi-posts__item')].map((i) => Math.round(i.getBoundingClientRect().left))).size), framed: document.querySelectorAll('.digi-lista-viva .digi-posts__card').length }));
@@ -149,7 +149,7 @@ async function shoot(id, name, only = '') {
     // El color y el peso con que se ven los títulos: los de las tarjetas hechas a mano (de la sección `only`, o todas)
     // y los de las listas que las sustituyen.
     seen[device] = await tab.evaluate((scope) => {
-      const style = (el) => { const c = getComputedStyle(el); return `${c.color} ${c.fontWeight}`; };
+      const style = (el) => { const c = getComputedStyle(el); return `${c.color} ${c.fontWeight} ${c.fontFamily.split(',')[0].replace(/["']/g, '').trim()}`; };
       const root = scope ? document.querySelector(scope) : document;
       return {
         manual: [...new Set([...(root || document).querySelectorAll('h1, h2, h3, h4, h5, h6')].filter((el) => /^(A mano|Fija): /.test(el.textContent.trim())).map((el) => style(el.querySelector('a') || el)))],
@@ -388,8 +388,11 @@ try {
       for (const device of ['escritorio', 'celular']) {
         const was = mSeen0[device].manual;
         const now = mSeen[device].listas;
-        check(`K11-${device}`, was.length === 1 && now.length === 1 && (big ? now[0].split(') ')[0] === was[0].split(') ')[0] : now[0] === was[0]), `${device}: los títulos de las listas se ven con el mismo color${big ? '' : ' y el mismo peso'} que los de las tarjetas que sustituyen (${was[0]})`, j({ antes: was, despues: now }));
+        check(`K11-${device}`, was.length === 1 && now.length === 1 && now[0] === was[0], `${device}: los títulos de las listas se ven con el mismo color, el mismo peso y la misma letra que los de las tarjetas que sustituyen (${was[0]})`, j({ antes: was, despues: now }));
       }
+      const find = (nodes) => { for (const n of nodes || []) { if (n.widgetType === 'digitalisimo-posts') return n; const f = find(n.elements); if (f) return f; } return null; };
+      const ls = (find((await step('tree', { post_id: manual.id })).tree) || {}).settings || {};
+      note(`ajustes del título del primer listado: ${j(Object.fromEntries(Object.entries(ls).filter(([k]) => /title_(color|typography)|__globals__|_skin/.test(k))))}`);
     }
     const mNew = `Otra nota nueva en ${CAT2}`;
     await step('new_post', { title: mNew, term: CAT2, offset: -5 });
@@ -509,7 +512,7 @@ try {
     for (const [device, viewport] of [['escritorio', { width: 1366, height: 900, deviceScaleFactor: 1 }], ['celular', { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }]]) {
       const tab = await browser.newPage();
       await tab.setViewport(viewport);
-      await tab.goto(`http://${host}${base}/?page_id=${page}`, { waitUntil: 'networkidle2', timeout: 180_000 });
+      await tab.goto(`http://${host}${base}/?page_id=${page}`, { waitUntil: 'networkidle2', timeout: 480_000 });
       // Las fotos de abajo cargan al acercarse (lazy): se piden todas y se espera, con tope.
       await tab.evaluate(async () => {
         document.documentElement.style.scrollBehavior = 'auto';
@@ -530,7 +533,7 @@ try {
     }
     const tabHome = await browser.newPage();
     await tabHome.setViewport({ width: 1366, height: 900, deviceScaleFactor: 1 });
-    await tabHome.goto(`http://${host}${base}/?page_id=${home}`, { waitUntil: 'networkidle2', timeout: 180_000 });
+    await tabHome.goto(`http://${host}${base}/?page_id=${home}`, { waitUntil: 'networkidle2', timeout: 480_000 });
     await tabHome.screenshot({ path: `${shots}/${site}-portada-escritorio.png`, fullPage: true });
     await tabHome.close();
     await browser.close();
