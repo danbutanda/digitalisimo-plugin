@@ -121,7 +121,7 @@ function wp_insert_post( $d, $err = false ) {
 function get_post( $id ) { if ( $id instanceof WP_Post ) return $id; return $GLOBALS['posts'][ (int) $id ] ?? null; }
 function wp_cache_delete( $key, $group = '' ) { $GLOBALS['cache_deleted'][] = array( $key, $group ); return true; }
 function wp_parse_url( $url, $component = -1 ) { return parse_url( $url, $component ); }
-function get_post_meta( $id, $k, $s = false ) { return $GLOBALS['meta'][ $id ][ $k ] ?? ''; }
+function get_post_meta( $id, $k = '', $s = false ) { return '' === $k ? array_map( function ( $v ) { return array( $v ); }, $GLOBALS['meta'][ $id ] ?? array() ) : ( $GLOBALS['meta'][ $id ][ $k ] ?? '' ); }
 function update_post_meta( $id, $k, $v ) { $p = $GLOBALS['posts'][ $id ] ?? null; $GLOBALS['meta'][ $id ][ $k ] = sanitize_meta( $k, wp_unslash( $v ), 'post', $p ? $p->post_type : '' ); return true; }
 // Como sanitize_meta(): los saneadores de register_meta() (p. ej. el de _elementor_data del constructor en el REST).
 function sanitize_meta( $k, $v, $type, $sub = '' ) { if ( '' !== $sub ) $v = apply_filters( "sanitize_{$type}_meta_{$k}_for_{$sub}", $v, $k, $type, $sub ); return apply_filters( "sanitize_{$type}_meta_{$k}", $v, $k, $type ); }

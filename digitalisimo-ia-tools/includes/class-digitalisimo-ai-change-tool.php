@@ -204,11 +204,19 @@ abstract class Digitalisimo_AI_Change_Tool {
 	/** El último cambio sin deshacer de esta persona. */
 	public static function last_change( $user ) {
 		foreach ( array_reverse( self::entries() ) as $row ) {
-			if ( (int) ( $row['user'] ?? 0 ) === (int) $user && empty( $row['undone'] ) ) {
+			if ( (int) ( $row['user'] ?? 0 ) === (int) $user && empty( $row['undone'] ) && static::took_effect( $row ) ) {
 				return $row;
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * ¿Ese cambio llegó a hacerse? La copia para deshacer se guarda antes de escribir: si el proceso murió en medio, queda
+	 * anotado uno que no fue, y «deshaz lo último» no puede quedarse en él. Cada herramienta lo sabe de lo suyo.
+	 */
+	protected static function took_effect( array $entry ) {
+		return true;
 	}
 
 	/** Guarda un cambio hecho y devuelve su identificador. */

@@ -15,21 +15,27 @@ defined( 'ABSPATH' ) || exit;
 final class Digitalisimo_AI_Assistant_Guard {
 	const PREFIX   = 'digitalisimo_ai_asis_lock_';
 	const LOCK_TTL = 300;
+	/** El lugar del usuario mientras corre un cambio: si el proceso muere ahí, a los dos minutos puede seguir en otra conversación. */
+	const SLOT_TTL = 120;
 
 	/** @var array<string,string> candado => valor propio */
 	private static $held = array();
 	/** @var bool */
 	private static $shutdown = false;
+	/** @var array<string,bool> Candados que se tomaron porque el anterior VENCIÓ (no porque su dueño lo soltara). */
+	private static $expired = array();
 
 	/** Toma un candado; devuelve su clave o false si otro lo tiene (y no caducó). */
 	public static function lock( $name, $ttl = self::LOCK_TTL ) {
 		global $wpdb;
 		$key   = self::PREFIX . $name;
 		$value = strtolower( wp_generate_password( 20, false, false ) ) . '|' . ( time() + (int) $ttl );
+		$stale = false;
 		for ( $try = 0; $try < 2; $try++ ) {
 			$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'off')", $key, $value ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			if ( 1 === (int) $inserted ) {
-				self::$held[ $key ] = $value;
+				self::$held[ $key ]    = $value;
+				self::$expired[ $key ] = $stale;
 				if ( ! self::$shutdown ) {
 					self::$shutdown = true;
 					register_shutdown_function( array( __CLASS__, 'release_all' ) );
@@ -41,6 +47,7 @@ final class Digitalisimo_AI_Assistant_Guard {
 			if ( '' !== $current && false !== $cut && (int) substr( $current, $cut + 1 ) >= time() ) {
 				return false;
 			}
+			$stale = '' !== $current;
 			// Caducado (un proceso que murió sin soltarlo): se borra sólo esa fila exacta y se intenta otra vez.
 			$wpdb->delete( $wpdb->options, array( 'option_name' => $key, 'option_value' => $current ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		}
@@ -48,13 +55,25 @@ final class Digitalisimo_AI_Assistant_Guard {
 	}
 
 	/**
+	 * ¿Este candado propio se tomó de uno vencido? Quien lo tenía no lo soltó: pudo morir de golpe o seguir vivo en una
+	 * operación más larga que el candado.
+	 */
+	public static function took_expired( $name ) {
+		return ! empty( self::$expired[ self::PREFIX . $name ] );
+	}
+
+	/**
 	 * Renueva los candados propios mientras la petición sigue viva (cada paso del modelo y antes de cada herramienta):
 	 * sólo se cambia la fila cuyo valor es el propio, así que nunca se roba uno ajeno.
+	 *
+	 * @param int      $ttl  Segundos para todos.
+	 * @param int|null $slot Los del lugar del usuario (user_slot()), si son otros.
 	 */
-	public static function renew_all( $ttl = self::LOCK_TTL ) {
+	public static function renew_all( $ttl = self::LOCK_TTL, $slot = null ) {
 		global $wpdb;
 		foreach ( self::$held as $key => $value ) {
-			$fresh = substr( $value, 0, (int) strrpos( $value, '|' ) ) . '|' . ( time() + (int) $ttl );
+			$own   = null !== $slot && 0 === strpos( $key, self::PREFIX . 'u' ) ? $slot : $ttl;
+			$fresh = substr( $value, 0, (int) strrpos( $value, '|' ) ) . '|' . ( time() + (int) $own );
 			if ( $wpdb->update( $wpdb->options, array( 'option_value' => $fresh ), array( 'option_name' => $key, 'option_value' => $value ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 				self::$held[ $key ] = $fresh;
 			}
