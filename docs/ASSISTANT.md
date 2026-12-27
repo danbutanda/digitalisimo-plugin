@@ -507,11 +507,27 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
   cuántos hay publicados, sus clasificaciones con los nombres más usados, los diseños y, con la página, sus secciones.
   La descripción y el esquema que recibe el modelo son cortos a propósito (cuentan en cada petición y el contexto fijo
   tiene tope, `tests/ia-assistant-contexto.php` C6): el detalle de cada acción lo da `options` en `como_usar`
-  (`HOW_TO`), y `taxonomy`, `order`, `position` y `plan_seal` se aceptan aunque no estén en el esquema.
-  **`replace` sólo cambia el listado** (`refit()`): lo que muestra (tipo, categoría, cuántas, orden, qué datos) y, si
-  se pide otro, el diseño. El contenedor, lo que la persona le agregó dentro (un botón «Ver todas», un formulario) y
-  los retoques de aspecto del listado se quedan; el título sólo cambia si sigue siendo el que puso la herramienta o si
-  se pide otro, y la tarjeta dice cuál queda. Si dentro del bloque de los listados hay algo más, no se cambia (se dice).
+  (`HOW_TO`), y `taxonomy`, `order`, `position` y `plan_seal` se aceptan aunque no estén en el esquema. La descripción
+  termina con lo mínimo que el historial recorta de `options` tras el primer turno (`position` y la forma de
+  `sections`); lleva comillas sencillas y no «» porque cada signo que no es ASCII cuenta por seis en la petición.
+  **El esquema no cierra las claves; las cierra `plan()`** (`checked()`): una clave que no existe, en la raíz o dentro
+  de `sections`, es un error 4xx que nombra las que valen; `sections` debe ser una lista de objetos con `section`; y en
+  `convert`, `section`, `term`, `title`, `after`, `position` o `replace` en la raíz son un error que dice dónde van.
+  Sin esto una clave mal nombrada convertía TODAS las secciones en vez de la pedida (y por MCP, sin tarjeta). Los
+  valores también se comprueban, en la raíz y en cada objeto de `sections`: `layout`, `show`, `order`, `position` y
+  `count` (1 a 12) que no existen son un error con los que valen, nunca «el de siempre» callado; se aceptan como se
+  suelen decir en español (`ALIASES`: principio/inicio/final, foto/fecha/resumen/autor, tarjetas/lista/titulares…).
+  **`replace` sólo cambia lo que se pide** (`had()`, `like()`, `refit()`): el tipo, la categoría, el orden, lo que
+  muestra, cuántas, si repite, el diseño y el título que no se piden se quedan como los tiene la sección («ahora que
+  sean dos» no la pasa a todo el sitio; para eso, `term` `"*"`). El contenedor, lo que la persona le agregó dentro (un
+  botón «Ver todas», un formulario, otro encabezado) y los retoques de aspecto del listado se quedan: **`replace` nunca
+  quita un elemento**. Con más de un listado en la sección (o algo dentro del bloque de los suyos) responde `crowded`
+  sin cambiar nada, y antes de devolver el plan comprueba que la sección de después sólo difiere de la de antes en el
+  listado sustituido y en el título de la herramienta. **El título se identifica por su marca** (la clase
+  `digi-lista-viva__titulo` que le pone `heading()`), no por ser «el primer encabezado»: se cambia si se pide otro, o
+  solo, si sigue diciendo lo que puso la herramienta y la categoría cambia. Si ya no se sabe cuál es (lo quitaron, hay
+  dos, o el de la sección es de la persona) no se toca ninguno ni se agrega otro, y la tarjeta y la respuesta lo dicen
+  (`titulo_sin_cambiar`).
 - **Convertir lo hecho a mano** (`convert`). `Digitalisimo_AI_Fixed_Cards` encuentra en la página las secciones armadas
   con tarjetas escritas a mano y cambia SÓLO las tarjetas por el listado de su categoría, en su mismo lugar: el título,
   los botones y lo demás de la sección no se tocan. Convertir quita elementos de una página, así que el criterio es una
@@ -526,13 +542,18 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
     - dentro de un texto, un código corto, algo incrustado (`iframe`), un formulario, otra foto, audio, video, una
       tabla u otro HTML que no sea de formato;
     - un texto propio: un texto corto que no es el título, la categoría ni la fecha de la publicación enlazada (un
-      horario, un teléfono, un pie de foto escrito a mano) es contenido de la persona, y el error lo cita. Un texto
-      largo se toma por el resumen: el listado pone el de la publicación y la tarjeta de confirmación lo dice;
+      horario, un teléfono, un pie de foto escrito a mano) es contenido de la persona, y el error lo cita. **Sólo es
+      «la fecha» si el texto es nada más que la fecha en que esa publicación se publicó o se modificó**, escrita en el
+      formato del sitio o en uno habitual (`known_dates()`): «Inscríbete antes del 12 de octubre», la fecha de un
+      evento u otra fecha cualquiera son texto de la persona. Un texto largo se toma por el resumen: el listado pone el
+      de la publicación y la tarjeta de confirmación lo dice;
     - un enlace que no lleva a la publicación: a otro sitio, a una página por su número, `tel:`, `mailto:`, un ancla,
-      un valor dinámico (una ventana emergente) o atributos propios;
+      un valor dinámico (una ventana emergente) o atributos propios; dentro de un texto cuenta también el
+      `<a href=…>` escrito sin comillas;
     - ajustes propios que el listado no repite (`holder_own()`, `widget_own()`): ancla, ocultación por dispositivo,
       condiciones de quién la ve, código o clases propias, animaciones, video o pase de fotos de fondo, una foto que
-      se abre en grande.
+      se abre en grande; y en un elemento atómico, sus interacciones y el CSS propio de sus estilos (`atomic_own()`).
+      El nombre de una pieza en el navegador del editor (`_title`) no cuenta.
   - Una *sección de tarjetas* son dos o más, hermanas e iguales entre sí (las mismas piezas: un cartel con botón junto
     a tres notas no es «otra tarjeta») y del mismo tipo de contenido, en un contenedor que no lleva otra cosa o como
     tramo seguido bajo el título. Entre tarjetas sólo puede haber separadores llanos (`spacer`, `divider` sin texto,

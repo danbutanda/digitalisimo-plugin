@@ -53,6 +53,16 @@
  *       árbol idéntico (también con separadores) y no pisa un filtro por fecha o autor ni la paginación; ningún 4xx
  *       sale después de escribir; las piezas de plantilla no se toman por listados; un proceso que murió no atora
  *       «deshaz lo último»; las notas elegidas a mano no se cambian solas; color, peso y relleno del título.
+ *   L20 (revisión sobre 5e110539, «no publicar»): un texto corto sólo es «la fecha» si es nada más que la fecha de la
+ *       publicación enlazada (publicada o modificada, en los formatos habituales): «Inscríbete antes del 12 de
+ *       octubre» es texto de la persona; un `<a href=…>` sin comillas es un enlace; interacciones y CSS propio de un
+ *       elemento atómico dejan la sección; `_title` no cuenta. Una clave mal nombrada (en la raíz o en `sections`), un
+ *       `sections` que no es lista de objetos y `section`/`term`/`title`/`after` en la raíz de `convert` son un error
+ *       4xx que dice lo que vale, sin tarjeta ni por MCP; `position`, `show`, `layout`, `count` y `order` que no
+ *       existen también, y se aceptan como se suelen decir en español. `replace` sólo cambia lo que se pide (hereda
+ *       categoría, orden, qué muestra, cuántas y título), nunca quita un elemento (con más de un listado: `crowded`)
+ *       y sólo toca el título que puso la herramienta (su marca); si ya no se sabe cuál es, no toca ninguno y lo dice.
+ *       55 de estas comprobaciones fallan con el código de 5e110539.
  * Falla con el código de main fe8fe31b (IA Tools 1.0.110): la herramienta no existe. Uso: php tests/ia-assistant-listado.php
  */
 namespace Elementor {
@@ -287,6 +297,7 @@ namespace {
 	$desc = $ab ? (string) $CLASS::definition()['description'] : '';
 	check( $ab && false === ( $ab->get_meta()['annotations']['destructive'] ?? null ) && mb_strlen( $desc ) <= 420, 'L1: no destructiva, con una descripción corta (' . mb_strlen( $desc ) . ' caracteres, tope 420: cuenta en cada petición al modelo)' );
 	$how  = implode( ' ', $CLASS::HOW_TO );
+	check( false !== strpos( $desc, 'position: start o end; convert: sections [{section: título}]; sin ella, todas' ) && strlen( (string) json_encode( $desc ) ) + strlen( (string) json_encode( $CLASS::RULE ) ) <= 860, 'L1: la descripción lleva lo mínimo que el historial recorta de options (position y la forma de sections), y con la regla no pasa de 860 caracteres como viaja en la petición: ' . ( strlen( (string) json_encode( $desc ) ) + strlen( (string) json_encode( $CLASS::RULE ) ) ) );
 	check( false !== strpos( $desc, 'nunca copies títulos ni fotos a mano' ) && false !== strpos( $desc, 'Llama primero options' ) && false !== strpos( $desc, 'sin_cambiar' ), 'L1: la descripción dice cuándo usarla, que no se copia a mano y que options explica el resto: ' . $desc );
 	check( false !== strpos( $how, 'no se actualizan solas' ) && false !== strpos( $how, 'lo más leído' ) && false !== strpos( $how, 'no inventes otro' ) && false !== strpos( $how, 'sin publicar' ) && false !== strpos( $how, 'position (start o end)' ) && false !== strpos( $how, 'taxonomy' ) && false !== strpos( $how, 'order' ), 'L1: y options explica cada acción: lo elegido uno por uno no se actualiza, no hay «lo más leído», y los parámetros que no van en el esquema' );
 	check( ! isset( $CLASS::definition()['input_schema']['properties']['plan_seal'] ) && empty( $CLASS::definition()['input_schema']['additionalProperties'] ), 'L1: la huella de la tarjeta (plan_seal) la pone el servidor: no se le enseña al modelo' );
@@ -1060,6 +1071,11 @@ namespace {
 	$tabs = function ( $id, $type, array $kids ) { $t = array(); foreach ( $kids as $i => $k ) { $t[] = array( '_id' => "t$i", 'tab_title' => 'Parte ' . $i ); } return array( 'id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'settings' => array( 'tabs' => $t ), 'elements' => $kids ); };
 	$sec  = function ( array $kids, $title = 'Repostería' ) use ( $box, $h ) { return array( $box( 'p1', array_merge( array( $h( 'p1h', $title ) ), $kids ) ) ); };
 	$f3   = array_slice( $f, 0, 3 );
+	// Las tres primeras se publicaron el 12 de marzo de 2026 y se modificaron el 2 de abril (para las fechas escritas a mano).
+	foreach ( array_slice( $notas['f'], 0, 3 ) as $dated ) {
+		$GLOBALS['posts'][ $dated ]->post_date     = '2026-03-12 09:30:00';
+		$GLOBALS['posts'][ $dated ]->post_modified = '2026-04-02 18:00:00';
+	}
 	$grid = function ( array $cards, array $set = array(), $title = 'Repostería' ) use ( $sec, $box, $row_dir ) { return $sec( array( $box( 'g1', $cards, $row_dir + $set ) ), $title ); };
 	$with = function ( $extra ) use ( $tw, $f3 ) { $c = $tw( 'a', $f3 ); foreach ( $c as $i => $x ) { $c[ $i ]['elements'][] = $extra( $i ); } return $c; };
 	$kept = function ( $r, array $page, $word ) use ( $portada ) { return is_wp_error( $r ) && l_staged( $portada ) === $page && false !== strpos( $r->get_error_message(), $word ); };
@@ -1119,7 +1135,7 @@ namespace {
 	$page = $grid( $with( function ( $i ) use ( $w ) { return $w( "x$i", 'text-editor', array( 'editor' => '<p>12 de marzo</p>' ) ); } ) );
 	list( $r ) = $conv( $page );
 	$s    = ! is_wp_error( $r ) ? l_listings( l_staged( $portada )[0] )[0]['settings'] : array();
-	check( ! is_wp_error( $r ) && array( 'date' ) === ( $s[ ( $s['_skin'] ?? '' ) . '_meta_data' ] ?? null ), 'L19: una fecha escrita a mano pasa a ser la fecha de cada publicación: ' . t_json( array_intersect_key( $s, array_flip( array( '_skin', 'classic_meta_data', 'cards_meta_data' ) ) ) ) );
+	check( ! is_wp_error( $r ) && array( 'date' ) === ( $s[ ( $s['_skin'] ?? '' ) . '_meta_data' ] ?? null ), 'L19: una fecha escrita a mano que es la de la publicación pasa a ser la fecha de cada publicación: ' . t_json( array_intersect_key( $s, array_flip( array( '_skin', 'classic_meta_data', 'cards_meta_data' ) ) ) ) );
 	$gap  = $tw( 'a', $f3 );
 	array_splice( $gap, 1, 0, array( $w( 'ESP', 'spacer', array( 'space' => array( 'unit' => 'px', 'size' => 20 ) ) ) ) );
 	list( $r ) = $conv( $grid( $gap ) );
@@ -1150,7 +1166,7 @@ namespace {
 	check( ! is_wp_error( $r ) && 1 === count( $now ) && $t[0]['id'] === $now[0]['id'] && $r0['section_id'] === $r['section_id'] && array( 'heading', 'digitalisimo-posts', 'button', 'form' ) === array_map( function ( $el ) { return $el['widgetType']; }, $now[0]['elements'] ) && $t[0]['elements'][2] === $now[0]['elements'][2] && $t[0]['elements'][3] === $now[0]['elements'][3], 'L19: replace deja en su lugar el botón y el formulario que la persona agregó: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( array_column( $now[0]['elements'], 'id' ) ) ) );
 	check( 'Recién salido del horno' === $now[0]['elements'][0]['settings']['title'] && $t[0]['settings']['e_display_conditions'] === ( $now[0]['settings']['e_display_conditions'] ?? '' ), 'L19: el título cambiado a mano y los ajustes del contenedor se quedan' );
 	check( array( (string) $bolleria->term_taxonomy_id ) === ( $s['posts_include_term_ids'] ?? null ) && 3 === ( $s['cards_posts_per_page'] ?? 0 ) && '#6B3E26' === ( $s['cards_title_color'] ?? '' ) && $t[0]['elements'][1]['id'] === $now[0]['elements'][1]['id'], 'L19: el listado es el mismo con otra consulta: su color retocado a mano se queda: ' . t_json( array_intersect_key( $s, array_flip( array( 'posts_include_term_ids', 'cards_posts_per_page', 'cards_title_color' ) ) ) ) );
-	check( false !== strpos( (string) ( $card['text'] ?? '' ), 'Lo demás de la sección queda como está' ) && false === strpos( (string) $card['text'], 'título' ), 'L19: y la tarjeta lo dice, sin prometer otro título: ' . ( $card['text'] ?? '' ) );
+	check( false !== strpos( (string) ( $card['text'] ?? '' ), 'Lo demás de la sección queda como está' ) && false === strpos( (string) $card['text'], 'título pasa a ser' ) && false !== strpos( (string) $card['text'], 'se quedó como está porque lo cambiaron a mano' ) && ! empty( $r['titulo_sin_cambiar'] ), 'L19: y la tarjeta lo dice, sin prometer otro título (dice que el suyo se quedó): ' . ( $card['text'] ?? '' ) );
 	$u = $mcp( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
 	check( ! is_wp_error( $u ) && l_staged( $portada ) === $t, 'L19: deshacer el cambio deja la sección como la tenía la persona, entera' );
 	// El título de fábrica sí sigue a la categoría; y uno pedido se pone.
@@ -1396,6 +1412,233 @@ namespace {
 	$s = ! is_wp_error( $r ) ? l_listings( l_staged( $portada )[0] )[0]['settings'] : array();
 	check( 'globals/colors?id=primary' !== ( $s['__globals__']['classic_title_color'] ?? '' ) && ! isset( $s['classic_title_typography_font_weight'] ), 'L19: ni en un sitio que apagó los colores y las letras por omisión del constructor' );
 	unset( $GLOBALS['options']['elementor_disable_color_schemes'], $GLOBALS['options']['elementor_disable_typography_schemes'] );
+
+	/* ---------------- L20: tercera revisión — fechas, un solo listado por sección, claves y valores comprobados ---------------- */
+	// (B1) Un texto corto sólo es «la fecha» si es NADA MÁS que la fecha de la publicación enlazada (publicada o modificada).
+	foreach ( array( '12/03/2026', '12 de marzo de 2026', 'Marzo 12, 2026', '12 mar 2026', '12 de marzo del 2026', '2 de abril de 2026', '2026-03-12' ) as $written ) {
+		list( $r ) = $conv( $grid( $with( function ( $i ) use ( $w, $written ) { return $w( "x$i", 'text-editor', array( 'editor' => '<p>' . $written . '</p>' ) ); } ) ) );
+		$s = ! is_wp_error( $r ) ? l_listings( l_staged( $portada )[0] )[0]['settings'] : array();
+		check( ! is_wp_error( $r ) && array( 'date' ) === ( $s[ ( $s['_skin'] ?? '' ) . '_meta_data' ] ?? null ), "L20: «{$written}» es la fecha de la publicación, escrita de una forma habitual: pasa a ser su fecha: " . $said( $r ) );
+	}
+	foreach ( array( 'Inscríbete antes del 12 de octubre', '5 de mayo, Auditorio, 18:00 h', 'Hasta el 12 de marzo', '12 de octubre', '12/03/2025' ) as $written ) {
+		$page = $grid( $with( function ( $i ) use ( $w, $written ) { return $w( "x$i", 'text-editor', array( 'editor' => '<p>' . $written . '</p>' ) ); } ) );
+		$GLOBALS['saves'] = array();
+		list( $r ) = $conv( $page );
+		check( $kept( $r, $page, 'un texto propio («' . $written . '»)' ) && empty( $GLOBALS['saves'] ), "L20: «{$written}» no es la fecha de la publicación (lleva más texto, o es otra fecha): es texto de la persona y la sección queda intacta, con su motivo: " . $said( $r ) );
+	}
+	// (7) Un enlace sin comillas es un enlace; interacciones y CSS propio de un elemento atómico; `_title` no cuenta.
+	$bare_link = 'Reserva tu lugar para el taller de este mes, con cupo limitado, <a class=cta href=https://boletos.test/x>aquí</a>.';
+	$page = $grid( $with( function ( $i ) use ( $w, $bare_link ) { return $w( "x$i", 'text-editor', array( 'editor' => '<p>' . $bare_link . '</p>' ) ); } ) );
+	list( $r ) = $conv( $page );
+	check( $kept( $r, $page, 'no enlazan a publicaciones del sitio' ), 'L20: un <a href=…> sin comillas dentro de un texto es un enlace a otro sitio: la sección queda intacta: ' . $said( $r ) );
+	$page = $grid( array_map( function ( $c ) { $c['elements'][1]['settings'] = array( 'title' => "Nota <a href='https://aliado.test/'>con un aliado</a>" ); return $c; }, $tw( 'a', $f3 ) ) );
+	list( $r ) = $conv( $page );
+	check( $kept( $r, $page, 'no enlazan a publicaciones del sitio' ), 'L20: y con comillas sencillas también: ' . $said( $r ) );
+	$b3     = array_slice( $b, 0, 3 );
+	$atomic = function ( $change = null ) use ( $w, $atom, $styles, $b3 ) {
+		$cards = array( $atom( 'q1', 'At uno', $b3[0] ), $atom( 'q2', 'At dos', $b3[1] ), $atom( 'q3', 'At tres', $b3[2] ) );
+		$cards = $change ? array_map( $change, $cards ) : $cards;
+		return array( array( 'id' => 'k4', 'elType' => 'e-flexbox', 'settings' => array(), 'styles' => $styles( array( 'flex-direction' => 'column' ) ), 'elements' => array( $w( 'k4h', 'e-heading', array( 'title' => array( '$$type' => 'escaped-html', 'value' => 'Bollería' ) ) ), array( 'id' => 'k4g', 'elType' => 'e-flexbox', 'settings' => array(), 'styles' => $styles( array( 'flex-direction' => 'row' ) ), 'elements' => $cards ) ) ) );
+	};
+	list( $r ) = $conv( $atomic() );
+	check( ! is_wp_error( $r ) && 1 === count( $r['secciones'] ), 'L20: unas tarjetas atómicas sencillas sí se cambian: ' . $said( $r ) );
+	$own = array(
+		'interacciones en el título atómico'      => array( function ( $c ) { $c['elements'][1]['interactions'] = array( 'version' => 1, 'items' => array( array( 'trigger' => 'scrollIn', 'animation' => 'fade' ) ) ); return $c; }, 'efectos de movimiento' ),
+		'interacciones guardadas como texto'       => array( function ( $c ) { $c['elements'][1]['interactions'] = '{"version":1,"items":[{"trigger":"hover"}]}'; return $c; }, 'efectos de movimiento' ),
+		'CSS propio en el estilo del título atómico' => array( function ( $c ) { $c['elements'][1]['styles'] = array( 's1' => array( 'id' => 's1', 'variants' => array( array( 'meta' => array( 'breakpoint' => 'desktop', 'state' => null ), 'props' => array(), 'custom_css' => array( 'raw' => 'dGV4dC1zaGFkb3c6MCAwIDJweA==' ) ) ) ) ); return $c; }, 'código o clases propias' ),
+		'CSS propio en la tarjeta atómica'         => array( function ( $c ) { $c['styles'] = array( 's2' => array( 'id' => 's2', 'variants' => array( array( 'meta' => array( 'breakpoint' => 'desktop', 'state' => null ), 'props' => array(), 'custom_css' => array( 'raw' => 'b3V0bGluZToxcHggc29saWQ=' ) ) ) ) ); return $c; }, 'código o clases propias' ),
+	);
+	foreach ( $own as $what => $case ) {
+		$page = $atomic( $case[0] );
+		list( $r ) = $conv( $page );
+		check( $kept( $r, $page, $case[1] ), "L20: con {$what} la sección queda intacta y se dice por qué: " . $said( $r ) );
+	}
+	$page = $atomic( function ( $c ) { $c['elements'][1]['interactions'] = array( 'version' => 1, 'items' => array() ); $c['elements'][1]['styles'] = array( 's1' => array( 'id' => 's1', 'variants' => array( array( 'meta' => array( 'breakpoint' => 'desktop', 'state' => null ), 'props' => array(), 'custom_css' => null ) ) ) ); return $c; } );
+	list( $r ) = $conv( $page );
+	check( ! is_wp_error( $r ), 'L20: unas interacciones vacías o un CSS propio vacío no impiden nada: ' . $said( $r ) );
+	list( $r ) = $conv( $grid( array_map( function ( $c ) { $c['elements'][0]['settings']['_title'] = 'Foto de la nota'; $c['elements'][1]['settings']['_title'] = 'Título de la nota'; return $c; }, $tw( 'a', $f3 ) ) ) );
+	check( ! is_wp_error( $r ) && 1 === count( $r['secciones'] ), 'L20: el nombre de una pieza en el navegador del editor (_title) no es contenido: la sección se cambia: ' . $said( $r ) );
+
+	// (B3) Una clave mal nombrada no se ignora: sin esto, convert cambiaría TODAS las secciones en vez de la pedida.
+	$two  = array(
+		$box( 'p1', array( $h( 'p1h', 'Repostería' ), $box( 'g1', $tw( 'a', $f3 ), $row_dir ) ) ),
+		$box( 'p2', array( $h( 'p2h', 'Bollería' ), $box( 'g2', $tw( 'c', $b3 ), $row_dir ) ) ),
+	);
+	$no   = function ( array $in, $word ) use ( $two, $portada, $mcp, $CLASS ) {
+		l_reset( $portada, $two );
+		$GLOBALS['saves'] = array();
+		$card = $CLASS::card( array_merge( array( 'post_id' => $portada ), $in ) );
+		$r    = $mcp( $in );
+		$run  = $CLASS::execute( array_merge( array( 'post_id' => $portada ), $in ) );
+		$code = is_wp_error( $r ) ? (int) ( $r->get_error_data()['status'] ?? 0 ) : 0;
+		return null === $card && is_wp_error( $r ) && is_wp_error( $run ) && $code >= 400 && $code < 500 && l_staged( $portada ) === $two && empty( $GLOBALS['saves'] ) && false !== strpos( $r->get_error_message(), $word );
+	};
+	$bad  = array(
+		'section en la raíz'                    => array( array( 'action' => 'convert', 'section' => 'Repostería' ), 'dentro de sections: [{"section": "su título"}]' ),
+		'term en la raíz'                       => array( array( 'action' => 'convert', 'term' => 'Bollería' ), 'term va dentro de sections' ),
+		'title en la raíz'                      => array( array( 'action' => 'convert', 'title' => 'Repostería' ), 'convert no cambia títulos' ),
+		'after en la raíz'                      => array( array( 'action' => 'convert', 'after' => 'Repostería' ), 'after es de action add' ),
+		'replace en la raíz'                    => array( array( 'action' => 'convert', 'replace' => 'p1' ), 'replace es de action add' ),
+		'sections con textos en vez de objetos' => array( array( 'action' => 'convert', 'sections' => array( 'Repostería' ) ), 'sections es una lista de objetos' ),
+		'sections con un texto'                 => array( array( 'action' => 'convert', 'sections' => 'Repostería' ), 'sections es una lista de objetos' ),
+		'un objeto de sections sin section'     => array( array( 'action' => 'convert', 'sections' => array( array( 'term' => 'Repostería' ) ) ), 'sections es una lista de objetos' ),
+		'una clave que no existe en sections'   => array( array( 'action' => 'convert', 'sections' => array( array( 'section' => 'Repostería', 'titulo' => 'Otra' ) ) ), 'valen section, type, term, taxonomy, count, layout y show' ),
+		'order dentro de sections'              => array( array( 'action' => 'convert', 'sections' => array( array( 'section' => 'Repostería', 'order' => 'title' ) ) ), 'order y no_repeat van fuera' ),
+		'una clave que no existe en la raíz'    => array( array( 'action' => 'convert', 'seccion' => 'Repostería' ), 'No existe el parámetro «seccion». Con action convert valen: post_id, page, sections,' ),
+		'una clave que no existe en add'        => array( array( 'action' => 'add', 'categoria' => 'Bollería' ), 'No existe el parámetro «categoria». Con action add valen: post_id, page, type, term,' ),
+		'sections en add'                       => array( array( 'action' => 'add', 'sections' => array( array( 'section' => 'Repostería' ) ) ), '«sections» no se usa con action add (es de convert)' ),
+		'change_id en add'                      => array( array( 'action' => 'add', 'term' => 'Bollería', 'change_id' => 'abc' ), '«change_id» no se usa con action add (es de undo)' ),
+		// (5) Valores que no existen: error con los que valen, nunca «el de siempre» callado.
+		'un lugar que no existe'                => array( array( 'action' => 'add', 'term' => 'Bollería', 'position' => 'en medio' ), 'position es start (al principio de la página) o end (al final)' ),
+		'algo que no se puede mostrar'          => array( array( 'action' => 'add', 'term' => 'Bollería', 'show' => array( 'foto', 'precio' ) ), 'show admite image, date, category, excerpt y author (el título sale siempre): «precio» no existe' ),
+		'un diseño que no existe'               => array( array( 'action' => 'add', 'term' => 'Bollería', 'layout' => 'mosaico' ), 'Ese diseño no existe: usa grid, featured, list o headlines' ),
+		'cuántas, con letras'                   => array( array( 'action' => 'add', 'term' => 'Bollería', 'count' => 'muchas' ), 'de 1 a 12' ),
+		'un diseño que no existe en sections'   => array( array( 'action' => 'convert', 'sections' => array( array( 'section' => 'Repostería', 'layout' => 'mosaico' ) ) ), 'Ese diseño no existe: usa grid, featured, list o headlines' ),
+		'más de doce en sections'               => array( array( 'action' => 'convert', 'sections' => array( array( 'section' => 'Repostería', 'count' => 20 ) ) ), 'de 1 a 12' ),
+		'más de doce en convert'                => array( array( 'action' => 'convert', 'count' => 20 ), 'de 1 a 12' ),
+		'show que no existe en sections'        => array( array( 'action' => 'convert', 'sections' => array( array( 'section' => 'Repostería', 'show' => array( 'precio' ) ) ) ), '«precio» no existe' ),
+		'un orden que no existe en convert'     => array( array( 'action' => 'convert', 'order' => 'lo más leído' ), 'Sólo se ordena por lo que el sitio sabe: recent, updated, title o comments' ),
+	);
+	foreach ( $bad as $what => $case ) {
+		check( $no( $case[0], $case[1] ), "L20: {$what}: error 4xx que dice lo que vale, sin tarjeta y sin cambiar nada (ni por MCP): " . ( is_wp_error( $e = $mcp( $case[0] ) ) ? $e->get_error_message() : 'SE APLICÓ: ' . t_json( array_column( l_staged( $portada ), 'id' ) ) ) );
+	}
+	list( $r, $left ) = $conv( $two, array( 'sections' => array( array( 'section' => 'Repostería' ) ) ) );
+	check( ! is_wp_error( $r ) && 1 === count( $r['secciones'] ) && l_staged( $portada )[1] === $two[1], 'L20: con sections bien escrita se cambia sólo la pedida: ' . $said( $r ) );
+	list( $r ) = $conv( $two, array( 'sections' => array( 'section' => 'Bollería' ), 'term' => '', 'after' => '', 'title' => null ) );
+	check( ! is_wp_error( $r ) && 1 === count( $r['secciones'] ) && l_staged( $portada )[0] === $two[0], 'L20: un solo objeto en sections se entiende, y las claves de otra acción que llegan vacías no estorban: ' . $said( $r ) );
+	// (5) Los sinónimos obvios en español se aceptan.
+	list( $r ) = $conv( $two, array( 'sections' => array( array( 'section' => 'Repostería', 'layout' => 'Lista', 'count' => 2, 'show' => array( 'Foto', 'fecha', 'resumen' ) ) ) ) );
+	$sx = ! is_wp_error( $r ) ? l_staged( $portada )[0] : array();
+	$s  = $sx ? ( l_listings( $sx )[0]['settings'] ?? array() ) : array();
+	check( ! is_wp_error( $r ) && false !== strpos( t_json( $sx ), 'digi-lista-viva--list' ) && 2 === ( $s['classic_posts_per_page'] ?? 0 ) && 'left' === ( $s['classic_thumbnail'] ?? '' ) && array( 'date' ) === ( $s['classic_meta_data'] ?? null ) && 'yes' === ( $s['classic_show_excerpt'] ?? '' ), 'L20: en sections, «Lista», «Foto», «fecha» y «resumen» se entienden: ' . $said( $r ) );
+	foreach ( array( 'first' => 0, 'principio' => 0, 'Inicio' => 0, 'start' => 0, 'final' => 1, 'last' => 1, 'end' => 1 ) as $where => $at ) {
+		l_reset( $portada, array( $box( 'zz1', array( $h( 'zz1h', 'Quiénes somos' ) ) ) ) );
+		$r  = $mcp( array( 'action' => 'add', 'term' => 'Bollería', 'position' => $where ) );
+		$st = l_staged( $portada );
+		check( ! is_wp_error( $r ) && 2 === count( $st ) && $r['section_id'] === $st[ $at ]['id'] && 'zz1' === $st[ 1 - $at ]['id'], "L20: position «{$where}» la pone " . ( $at ? 'al final' : 'al principio' ) . ': ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( array_column( $st, 'id' ) ) ) );
+	}
+	l_reset( $portada, array() );
+	$r = $mcp( array( 'action' => 'add', 'term' => 'Bollería', 'layout' => 'Tarjetas', 'show' => array( 'foto', 'fecha', 'título' ), 'order' => 'alfabético' ) );
+	$s = ! is_wp_error( $r ) ? l_listings( l_staged( $portada )[0] )[0]['settings'] : array();
+	check( ! is_wp_error( $r ) && 'cards' === ( $s['_skin'] ?? '' ) && 'top' === ( $s['cards_thumbnail'] ?? '' ) && array( 'date' ) === ( $s['cards_meta_data'] ?? null ) && 'post_title' === ( $s['posts_orderby'] ?? '' ), 'L20: en add, «Tarjetas», «foto», «fecha» y «alfabético» se entienden (y «título» sale siempre): ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( array_intersect_key( $s, array_flip( array( '_skin', 'cards_thumbnail', 'cards_meta_data', 'posts_orderby' ) ) ) ) ) );
+	$big = array( $box( 'k3', array( $h( 'k3h', 'Repostería' ), $box( 'k3g', $many, array( 'flex_direction' => 'row', 'flex_wrap' => 'wrap' ) ) ) ) );
+	list( $r ) = $conv( $big );
+	check( ! is_wp_error( $r ) && false !== strpos( t_json( $r['secciones'][0]['avisos'] ?? array() ), 'más tarjetas que el máximo de una lista (doce)' ), 'L20: si había más tarjetas que el máximo, el tope de doce se dice en la respuesta: ' . $said( $r ) );
+
+	// (4) replace sólo cambia lo que se pide: la categoría, el orden, lo que muestra y el título se quedan.
+	l_reset( $portada, array() );
+	$r0   = $mcp( array( 'action' => 'add', 'term' => 'Bollería', 'count' => 4, 'layout' => 'list', 'show' => array( 'image', 'excerpt', 'author' ), 'order' => 'title', 'no_repeat' => true ) );
+	$same = function ( $n, $layout = 'list' ) use ( $portada, $bolleria ) {
+		$sx = l_staged( $portada )[0];
+		$s  = l_listings( $sx )[0]['settings'] ?? array();
+		$p  = ( $s['_skin'] ?? '' ) . '_';
+		return 1 === count( l_listings( $sx ) ) && array( (string) $bolleria->term_taxonomy_id ) === ( $s['posts_include_term_ids'] ?? null ) && $n === ( $s[ $p . 'posts_per_page' ] ?? 0 ) && 'post_title' === ( $s['posts_orderby'] ?? '' ) && 'asc' === ( $s['posts_order'] ?? '' ) && 'yes' === ( $s[ $p . 'show_excerpt' ] ?? '' ) && array( 'author' ) === ( $s[ $p . 'meta_data' ] ?? null ) && 'none' !== ( $s[ $p . 'thumbnail' ] ?? 'none' ) && 'yes' === ( $s['posts_avoid_duplicates'] ?? '' ) && 'Bollería' === ( l_heading( $sx )['settings']['title'] ?? '' ) && false !== strpos( (string) $sx['settings']['css_classes'], 'digi-lista-viva--' . $layout );
+	};
+	$in   = array( 'action' => 'add', 'post_id' => $portada, 'replace' => $r0['section_id'] ?? '', 'count' => 2 );
+	$card = $CLASS::card( $in );
+	$r    = $mcp( $in );
+	check( ! is_wp_error( $r0 ) && ! is_wp_error( $r ) && $same( 2 ) && false !== strpos( (string) $r['muestra'], '«Bollería»' ) && false === strpos( (string) ( $card['text'] ?? '' ), 'título' ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'dos entradas de «Bollería»' ), 'L20: replace con sólo count conserva la categoría, el orden, lo que muestra, que no repite y el título: ' . ( is_wp_error( $r ) ? $r->get_error_message() : $r['muestra'] . ' / ' . ( $card['text'] ?? '' ) ) );
+	$r    = $mcp( array( 'action' => 'add', 'replace' => $r0['section_id'] ?? '', 'layout' => 'grid' ) );
+	check( ! is_wp_error( $r ) && $same( 2, 'grid' ), 'L20: replace con sólo layout también: ' . ( is_wp_error( $r ) ? $r->get_error_message() : $r['muestra'] ) );
+	$r    = $mcp( array( 'action' => 'add', 'replace' => $r0['section_id'] ?? '', 'count' => 3, 'term' => '' ) );
+	check( ! is_wp_error( $r ) && $same( 3, 'grid' ), 'L20: y un term vacío no es «todo el sitio»: la categoría se queda' );
+	$in   = array( 'action' => 'add', 'post_id' => $portada, 'replace' => $r0['section_id'] ?? '', 'term' => '*' );
+	$card = $CLASS::card( $in );
+	$r    = $mcp( $in );
+	$sx   = l_staged( $portada )[0] ?? array();
+	$s    = l_listings( $sx )[0]['settings'] ?? array();
+	check( ! is_wp_error( $r ) && ! isset( $s['posts_include_term_ids'] ) && 3 === ( $s['cards_posts_per_page'] ?? 0 ) && 'post_title' === ( $s['posts_orderby'] ?? '' ) && 'Lo más reciente' === ( l_heading( $sx )['settings']['title'] ?? '' ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'Su título pasa a ser «Lo más reciente»' ), 'L20: term "*" la pasa a todo el sitio (lo demás se queda) y su título de fábrica la sigue: ' . ( is_wp_error( $r ) ? $r->get_error_message() : ( $card['text'] ?? '' ) ) );
+	check( false !== strpos( $CLASS::HOW_TO['add'], 'sólo lo que pidas' ) && false !== strpos( $CLASS::HOW_TO['add'], 'también su categoría (term "*": todo el sitio)' ) && false === strpos( $CLASS::HOW_TO['add'], 'sólo su listado' ), 'L20: y como_usar lo explica así' );
+
+	// (B2) replace nunca quita un elemento: con más de un listado en la sección no se cambia nada.
+	$crowd = function ( $change ) use ( $portada, $mcp, $CLASS, $w ) {
+		l_reset( $portada, array() );
+		$r0 = $mcp( array( 'action' => 'add', 'term' => 'Repostería', 'count' => 4 ) );
+		$t  = $change( l_staged( $portada ) );
+		l_reset( $portada, $t );
+		$GLOBALS['saves'] = array();
+		$in   = array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Bollería', 'replace' => $r0['section_id'] );
+		$card = $CLASS::card( $in );
+		$r    = $mcp( $in );
+		return array( is_wp_error( $r ) && 'digitalisimo_ia_dynamic_list_crowded' === $r->get_error_code() && 422 === (int) $r->get_error_data()['status'] && null === $card && l_staged( $portada ) === $t && empty( $GLOBALS['saves'] ), is_wp_error( $r ) ? $r->get_error_message() : 'SE CAMBIÓ: ' . t_json( array_map( function ( $l ) { return $l['id']; }, l_listings( l_staged( $portada )[0] ) ) ) );
+	};
+	$other = function ( array $t ) { $twin = l_listings( $t[0] )[0]; $twin['id'] = 'OTROLISTADO'; $twin['settings']['posts_include_term_ids'] = array( '999' ); return $twin; };
+	list( $ok, $msg ) = $crowd( function ( $t ) use ( $other ) { $t[0]['elements'][] = $other( $t ); return $t; } );
+	check( $ok, 'L20: con un segundo listado en la sección, replace no cambia nada y no borra el otro (crowded, 422, sin tarjeta): ' . $msg );
+	list( $ok, $msg ) = $crowd( function ( $t ) use ( $other, $box, $w ) { $t[0]['elements'][] = $box( 'MICAJA', array( $w( 'MIBOTON', 'button', array( 'text' => 'Ver todas' ) ), $other( $t ) ) ); return $t; } );
+	check( $ok, 'L20: ni si el otro listado está dentro de un contenedor que la persona agregó: ' . $msg );
+	list( $ok, $msg ) = $crowd( function ( $t ) { $t[0]['elements'] = array( $t[0]['elements'][0] ); return $t; } );
+	check( ! $ok && false !== strpos( $msg, 'no es una sección' ), 'L20: una sección que ya no tiene listado no es de la herramienta: ' . $msg );
+	l_reset( $portada, array() );
+	$r0 = $mcp( array( 'action' => 'add', 'term' => 'Repostería', 'count' => 4, 'layout' => 'featured' ) );
+	$t  = l_staged( $portada );
+	$t[0]['elements'][] = $other( $t );
+	l_reset( $portada, $t );
+	$r  = $mcp( array( 'action' => 'add', 'term' => 'Bollería', 'replace' => $r0['section_id'] ) );
+	check( is_wp_error( $r ) && 'digitalisimo_ia_dynamic_list_crowded' === $r->get_error_code() && l_staged( $portada ) === $t, 'L20: tampoco en una «destacada» (dos listados suyos) a la que le agregaron un tercero: ' . ( is_wp_error( $r ) ? $r->get_error_message() : 'SE CAMBIÓ' ) );
+	// La comprobación final: tras un replace, quitando el listado y el título de la herramienta, la sección es la de antes.
+	$rest = function ( array $node ) use ( &$rest ) {
+		$out = array();
+		foreach ( $node['elements'] ?? array() as $kid ) {
+			if ( 'digitalisimo-posts' === ( $kid['widgetType'] ?? '' ) ) { $out[] = '#'; continue; }
+			if ( 'heading' === ( $kid['widgetType'] ?? '' ) && false !== strpos( (string) ( $kid['settings']['_css_classes'] ?? '' ), 'digi-lista-viva__titulo' ) ) { continue; }
+			$out[] = $rest( $kid );
+		}
+		$node['elements'] = $out;
+		return $node;
+	};
+	// (6) El título: sólo el que puso la herramienta (lleva su marca), esté donde esté; el de la persona no se toca.
+	l_reset( $portada, array() );
+	$r0 = $mcp( array( 'action' => 'add', 'term' => 'Repostería', 'count' => 4 ) );
+	$t  = l_staged( $portada );
+	check( false !== strpos( (string) ( $t[0]['elements'][0]['settings']['_css_classes'] ?? '' ), 'digi-lista-viva__titulo' ), 'L20: el título que pone la herramienta lleva su marca' );
+	// La persona metió el listado en un contenedor con un botón y puso un encabezado suyo arriba del de la herramienta.
+	$t[0]['elements'] = array( $h( 'MITITULO', 'Bienvenidos a la panadería' ), $t[0]['elements'][0], $box( 'MICAJA', array( $t[0]['elements'][1], $w( 'MIBOTON', 'button', array( 'text' => 'Ver todas' ) ) ), array( 'flex_direction' => 'row' ) ) );
+	l_reset( $portada, $t );
+	$in   = array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Bollería', 'replace' => $r0['section_id'] );
+	$card = $CLASS::card( $in );
+	$r    = $mcp( $in );
+	$now  = l_staged( $portada );
+	$hs   = array_map( function ( $el ) { return $el['settings']['title'] ?? ''; }, array_values( array_filter( $now[0]['elements'] ?? array(), function ( $el ) { return 'heading' === ( $el['widgetType'] ?? '' ); } ) ) );
+	check( ! is_wp_error( $r ) && array( 'Bienvenidos a la panadería', 'Bollería' ) === $hs && 3 === count( $now[0]['elements'] ) && array( 'digitalisimo-posts', 'button' ) === array_column( $now[0]['elements'][2]['elements'], 'widgetType' ) && array( (string) $bolleria->term_taxonomy_id ) === ( l_listings( $now[0] )[0]['settings']['posts_include_term_ids'] ?? null ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'Su título pasa a ser «Bollería»' ), 'L20: en una sección reacomodada cambia el título de la herramienta (ni se duplica ni se queda el viejo) y el encabezado de la persona sigue igual: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $hs ) ) );
+	check( ! is_wp_error( $r ) && $rest( $now[0] ) === $rest( $t[0] ), 'L20: y fuera del listado y de ese título, la sección quedó idéntica' );
+	// La persona cambió el encabezado de la herramienta por uno suyo: ya no se sabe cuál es, no se toca ninguno y se dice.
+	$t = $now;
+	$t[0]['elements'] = array( $h( 'MITITULO', 'Lo nuestro' ), $t[0]['elements'][2] );
+	l_reset( $portada, $t );
+	$in   = array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Repostería', 'title' => 'Del día', 'replace' => $r0['section_id'] );
+	$card = $CLASS::card( $in );
+	$r    = $mcp( $in );
+	$now  = l_staged( $portada );
+	check( ! is_wp_error( $r ) && $t[0]['elements'][0] === $now[0]['elements'][0] && 2 === count( $now[0]['elements'] ) && false === strpos( t_json( $now ), 'Del día' ) && ! empty( $r['titulo_sin_cambiar'] ) && false !== strpos( (string) $r['nota'], 'no es el que puso esta herramienta' ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'El título de esa sección se quedó como está' ) && false === strpos( (string) ( $card['text'] ?? '' ), 'pasa a ser' ), 'L20: si el título ya no es el de la herramienta, no se toca ni se agrega otro, y la tarjeta y la respuesta lo dicen: ' . ( is_wp_error( $r ) ? $r->get_error_message() : ( $card['text'] ?? '' ) ) );
+	$r = $mcp( array( 'action' => 'add', 'term' => 'Bollería', 'replace' => $r0['section_id'] ) );
+	check( ! is_wp_error( $r ) && 'Lo nuestro' === ( l_staged( $portada )[0]['elements'][0]['settings']['title'] ?? '' ) && ! empty( $r['titulo_sin_cambiar'] ), 'L20: tampoco al cambiar sólo de categoría, y se dice' );
+	// Sin ningún encabezado y con un título pedido: se pone el de la herramienta, sobre su listado.
+	l_reset( $portada, array() );
+	$r0 = $mcp( array( 'action' => 'add', 'term' => 'Repostería', 'title' => '' ) );
+	$t  = l_staged( $portada );
+	$t[0]['elements'] = array( $box( 'MICAJA', array( $w( 'MIBOTON', 'button', array( 'text' => 'Ver todas' ) ), $t[0]['elements'][0] ) ) );
+	l_reset( $portada, $t );
+	$r   = $mcp( array( 'action' => 'add', 'replace' => $r0['section_id'], 'title' => 'Del día' ) );
+	$now = l_staged( $portada );
+	$in  = $now[0]['elements'][0]['elements'] ?? array();
+	check( ! is_wp_error( $r ) && array( 'button', 'heading', 'digitalisimo-posts' ) === array_column( $in, 'widgetType' ) && 'Del día' === $in[1]['settings']['title'] && false !== strpos( (string) $in[1]['settings']['_css_classes'], 'digi-lista-viva__titulo' ) && empty( $r['titulo_sin_cambiar'] ) && $rest( $now[0] ) === $rest( $t[0] ), 'L20: a una sección sin título se le pone el pedido justo sobre su listado, con su marca: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( array_column( $in, 'widgetType' ) ) ) );
+	$r   = $mcp( array( 'action' => 'add', 'replace' => $r0['section_id'], 'title' => '' ) );
+	check( ! is_wp_error( $r ) && array( 'button', 'digitalisimo-posts' ) === array_column( l_staged( $portada )[0]['elements'][0]['elements'] ?? array(), 'widgetType' ), 'L20: y con title "" se quita ese, y sólo ese' );
+	// La «destacada» sin título de una sección clásica ES su bloque de listados: se cambia lo de dentro, nada más.
+	$refit = new ReflectionMethod( $CLASS, 'refit' );
+	if ( PHP_VERSION_ID < 80100 ) { $refit->setAccessible( true ); }
+	$spec  = array( 'type' => 'post', 'term' => (int) $bolleria->term_taxonomy_id, 'taxonomy' => 'category', 'badge' => 'category', 'count' => 3, 'layout' => 'list', 'show' => array( 'image', 'date' ), 'title' => '', 'order' => 'recent', 'no_repeat' => false, 'container' => false, 'width' => 800, 'exclude' => array(), 'bare' => true, 'parent' => 'column', 'parent_inner' => false, 'own_width' => 0, 'keep' => array() );
+	$feat  = $CLASS::build( array_merge( $spec, array( 'layout' => 'featured', 'count' => 4, 'term' => (int) $reposteria->term_taxonomy_id ) ), $CLASS::palette() );
+	$feat['settings']['background_color'] = '#FFF8F0';
+	$list  = $CLASS::build( $spec, $CLASS::palette() );
+	$title = null;
+	$note  = '';
+	$out   = $refit->invokeArgs( null, array( $feat, $list, $spec, array( 'layout' => 'list' ), 'Bollería', &$title, &$note ) );
+	check( 'section' === $feat['elType'] && 2 === count( l_listings( $feat ) ) && ! is_wp_error( $out ) && $feat['id'] === $out['id'] && '#FFF8F0' === $out['settings']['background_color'] && 1 === count( l_listings( $out ) ) && false !== strpos( (string) $out['settings']['css_classes'], 'digi-lista-viva--list' ) && 'column' === ( $out['elements'][0]['elType'] ?? '' ) && array_diff_key( $feat['settings'], array( 'css_classes' => 1 ) ) === array_diff_key( $out['settings'], array( 'css_classes' => 1 ) ) && false !== strpos( $note, 'es de la página, no de la lista' ), 'L20: una «destacada» clásica sin título (la sección es su bloque) pasa a lista conservando su sección y sus ajustes, y se dice que el título de encima no se tocó: ' . ( is_wp_error( $out ) ? $out->get_error_message() : $note ) );
+	$feat['elements'][0]['elements'][] = $w( 'MIBOTON', 'button', array( 'text' => 'Ver todas' ) );
+	$out   = $refit->invokeArgs( null, array( $feat, $list, $spec, array( 'layout' => 'list' ), 'Bollería', &$title, &$note ) );
+	check( is_wp_error( $out ) && 'digitalisimo_ia_dynamic_list_crowded' === $out->get_error_code(), 'L20: y si la persona le metió algo dentro, no se cambia' );
 	l_kit( $FACTORY );
 	l_reset( $portada, $tree );
 
