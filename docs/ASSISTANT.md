@@ -497,7 +497,7 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
   dos); sus columnas son por dispositivo; y su CSS es el del documento, que el constructor regenera al guardar. El bucle
   atómico exige el experimento atómico, y cada tarjeta es un árbol de elementos con datos dinámicos que habría que armar
   y validar pieza por pieza.
-- **Cómo se pide.** En llano: «las 4 últimas de Fútbol con foto», «lo más reciente del sitio», «una destacada grande y
+- **Cómo se pide.** En llano: «las 4 últimas de Recetas con foto», «lo más reciente del sitio», «una destacada grande y
   tres chicas». El modelo llama a `add` con la página (`post_id`, o `page` con su título o «portada»), el tipo (por
   omisión las entradas), `term` (el nombre de la categoría, etiqueta u otra clasificación tal como lo dijo la persona;
   sin él, todo el sitio), `count` (1 a 12), `layout`, `show` (`image`, `date`, `category`, `excerpt`, `author`), `title`,
@@ -505,54 +505,99 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
   (`position` `start`/`end`, `after` con el texto visible de la sección tras la que va, o `replace` con el
   `section_id` de una sección de la herramienta para cambiarla en su lugar). `options` (sólo lee) da los tipos con
   cuántos hay publicados, sus clasificaciones con los nombres más usados, los diseños y, con la página, sus secciones.
+  La descripción y el esquema que recibe el modelo son cortos a propósito (cuentan en cada petición y el contexto fijo
+  tiene tope, `tests/ia-assistant-contexto.php` C6): el detalle de cada acción lo da `options` en `como_usar`
+  (`HOW_TO`), y `taxonomy`, `order`, `position` y `plan_seal` se aceptan aunque no estén en el esquema.
+  **`replace` sólo cambia el listado** (`refit()`): lo que muestra (tipo, categoría, cuántas, orden, qué datos) y, si
+  se pide otro, el diseño. El contenedor, lo que la persona le agregó dentro (un botón «Ver todas», un formulario) y
+  los retoques de aspecto del listado se quedan; el título sólo cambia si sigue siendo el que puso la herramienta o si
+  se pide otro, y la tarjeta dice cuál queda. Si dentro del bloque de los listados hay algo más, no se cambia (se dice).
 - **Convertir lo hecho a mano** (`convert`). `Digitalisimo_AI_Fixed_Cards` encuentra en la página las secciones armadas
   con tarjetas escritas a mano y cambia SÓLO las tarjetas por el listado de su categoría, en su mismo lugar: el título,
-  los botones y lo demás de la sección no se tocan. Convertir quita elementos de una página, así que la regla es
-  **sólo se quita lo que se entiende**:
+  los botones y lo demás de la sección no se tocan. Convertir quita elementos de una página, así que el criterio es una
+  **lista blanca**: una tarjeta sólo es tarjeta si TODO lo que lleva es algo que la herramienta entiende y que el
+  listado repite. Cualquier cosa de más deja la sección exactamente como está, nombrada con su motivo; es mejor no
+  convertir que quitar algo.
   - Una *tarjeta* es un contenedor que sólo lleva piezas de una lista cerrada (foto, título, texto, botón y
-    separadores), con una foto y un título como mucho, y con todos sus enlaces a UNA publicación de este sitio de un
-    tipo con listado (`resolve()`: `url_to_postid()`, con memoria y tope por petición). Un formulario, un video, un
-    código corto, un mapa, un carrusel, un widget global, un componente o cualquier otra pieza dentro hace que no lo
-    sea; tampoco lo es la que enlaza a una página o a otro sitio, ni la que tiene ancla u ocultación propias.
+    separadores llanos), con una foto y un título como mucho, y con todos sus enlaces (los de cada pieza, los que van
+    dentro del HTML de un título o de un texto, y el del propio contenedor) a UNA publicación de este sitio de un tipo
+    con listado (`resolve()`: `url_to_postid()`, con memoria y tope por petición). No lo es si lleva:
+    - otra pieza (formulario, video, mapa, widget global, componente…) o un widget con hijos;
+    - dentro de un texto, un código corto, algo incrustado (`iframe`), un formulario, otra foto, audio, video, una
+      tabla u otro HTML que no sea de formato;
+    - un texto propio: un texto corto que no es el título, la categoría ni la fecha de la publicación enlazada (un
+      horario, un teléfono, un pie de foto escrito a mano) es contenido de la persona, y el error lo cita. Un texto
+      largo se toma por el resumen: el listado pone el de la publicación y la tarjeta de confirmación lo dice;
+    - un enlace que no lleva a la publicación: a otro sitio, a una página por su número, `tel:`, `mailto:`, un ancla,
+      un valor dinámico (una ventana emergente) o atributos propios;
+    - ajustes propios que el listado no repite (`holder_own()`, `widget_own()`): ancla, ocultación por dispositivo,
+      condiciones de quién la ve, código o clases propias, animaciones, video o pase de fotos de fondo, una foto que
+      se abre en grande.
   - Una *sección de tarjetas* son dos o más, hermanas e iguales entre sí (las mismas piezas: un cartel con botón junto
     a tres notas no es «otra tarjeta») y del mismo tipo de contenido, en un contenedor que no lleva otra cosa o como
-    tramo seguido bajo el título. Entre tarjetas sólo puede haber separadores (`spacer`, `divider`).
+    tramo seguido bajo el título. Entre tarjetas sólo puede haber separadores llanos (`spacer`, `divider` sin texto,
+    ícono, ancla ni ajustes propios); al deshacer vuelven a su lugar exacto.
+  - **La frontera de un widget no se cruza.** Dentro de unas pestañas, un acordeón, un carrusel o cualquier widget con
+    hijos no se cambia nada ni se juntan sus hijos (cada pestaña, panel o diapositiva es contenido aparte): la sección
+    se deja y se nombra («sus tarjetas están dentro de unas pestañas…»).
   - Lo que se parece pero no cumple **se deja exactamente como está y se nombra con su motivo**: en la tarjeta de
     confirmación («No toco «Boletín» (sus tarjetas comparten fila con un formulario…)»), en `sin_cambiar` de la
     respuesta (`titulo`, `motivo`, `pieza`) y en `no_convertibles` de `options`.
-  - **La categoría sale de las publicaciones enlazadas.** Sin `sections`, vale la que se llama como el título sólo si
-    todas las publicaciones de las tarjetas la tienen (o una que cuelga de ella), o la única que comparten todas; nunca
-    la categoría por omisión del sitio («Sin categoría»). Un título como «Últimas noticias» es todo el sitio. Si la
-    persona nombra la sección (`sections`), su título basta, y `term` manda sobre todo.
+  - **La categoría sale de las publicaciones enlazadas.** Vale la que se llama como el título sólo si todas las
+    publicaciones de las tarjetas la tienen (o una que cuelga de ella); nunca la categoría por omisión del sitio («Sin
+    categoría»). Un título como «Últimas noticias» es todo el sitio. Si el título no nombra ninguna y todas comparten
+    una, **pueden ser notas elegidas a mano**: sin pedir esa sección no se cambia (se dice, con la categoría que
+    comparten); pidiéndola por su nombre o pidiendo todas, sí. Con `sections`, `term` manda sobre todo.
+  - **Qué secciones.** Sin `sections`, todas las que entienda y cuya categoría no deje duda. Con `sections` cambia las
+    que se nombren (y si una no se puede, ninguna); `{"section": "*"}` son todas. El nombre pedido se compara primero,
+    exacto, contra TODAS las secciones de la página (las que se pueden y las que no): si la pedida no se puede, es un
+    error con su motivo y no se toca la de nombre parecido. El parecido sólo vale si no hay una exacta y no deja duda,
+    y la tarjeta dice el nombre real.
   - **Lo que se confirma es lo que se vio.** La tarjeta guarda una huella del plan (`plan_seal`, en `server_input`: qué
     elementos cambian, con su contenido, por qué listado, y qué se deja); al confirmar, el servidor la pone en la
     entrada y, si el plan ya es otro porque la página cambió, no se hace nada y se vuelve a proponer (también en `add`).
-    En un borrador propio de la conversación `add` corre sin tarjeta, pero `convert` pasa siempre por ella.
+    En un borrador propio de la conversación `add` corre sin tarjeta (con `replace`, sólo si la sección está exactamente
+    como la dejó la herramienta: misma huella y sin retoques), pero `convert` pasa siempre por ella.
   - **Productos.** Una sección de productos (o con precios escritos) no se cambia sola: el listado muestra foto y
     nombre, sin precio ni botón de compra. Pidiéndola con `sections` sí, y la tarjeta lo dice antes de confirmar. Un
     listado de productos deja fuera los ocultos del catálogo (`product_visibility`) y, si la tienda no enseña lo
     agotado, los agotados.
   - **Conserva el acomodo y lo propio del contenedor**: las mismas tarjetas por fila que el original (leídas de su
     fila, de su rejilla o de sus columnas, también si envuelven), aunque la página sea angosta; sin marco si las
-    tarjetas no lo tenían y con marco si lo tenían; el tamaño de su título y la proporción de su foto cuando el original
-    los dice; una grande y varias chicas, por renglón o titulares según cómo estaban; y si llevaban fecha o resumen. En
-    celular va una por fila. El contenedor del listado hereda del que sustituye su ancla (`_element_id`), su fondo, su
-    borde, sus márgenes, sus clases y en qué pantallas se oculta: una sección hecha dos veces (una para computadora y
-    otra para celular) queda en dos listados, cada uno en su pantalla. Varias filas seguidas con fondo o ancla propios
-    no se juntan a ciegas: se dejan. La regla de «dos por fila en una página angosta» es sólo de `add`; cambiar un
-    listado con `replace` conserva sus columnas, su marco y su título.
+    tarjetas no lo tenían y con marco si lo tenían; el tamaño, **el color y el peso de su título** (los que dice la
+    tarjeta, o el color y la letra «primarios» del sitio si el título clásico no dice los suyos y el sitio no los tiene
+    apagados), su relleno y la proporción de su foto; una grande y varias chicas, por renglón o titulares según cómo
+    estaban; y si llevaban fecha o resumen. En celular va una por fila. El contenedor del listado es de la misma clase
+    que el que sustituye y conserva TODO lo suyo salvo el acomodo interior (`kept()`): ancla, fondo, borde, márgenes,
+    clases, en qué pantallas se oculta, **las condiciones de quién lo ve** (`e_display_conditions`, la visibilidad de
+    Elements), código y atributos propios. Si hay que cambiar de clase de contenedor y algo no se puede trasladar, la
+    sección no se convierte. Una sección hecha dos veces (una para computadora y otra para celular) queda en dos
+    listados, cada uno en su pantalla. Varias filas seguidas con algo suyo (fondo de color, imagen o video, borde,
+    ancla, condiciones, enlace) no se juntan: se dejan. Un contenedor atómico con fondo de imagen, borde, sombra,
+    clases globales o enlace tampoco se traduce. La regla de «dos por fila en una página angosta» es sólo de `add`.
   - **Límites, dichos por la herramienta**: más tarjetas que el máximo de una lista (12, sin paginación) se dice en la
     tarjeta; una llamada cambia hasta 12 secciones y nombra las que quedan para la siguiente; con dos elementos con el
     mismo identificador en la página no se cambia ninguno (ni con `replace` ni con `undo`); los títulos y las fotos que
     salen son los de cada publicación, no los escritos a mano.
-  Con `sections` cambia las que se nombren (y si una no se puede, ninguna); sin `sections`, todas las que entienda.
-  UNA tarjeta de confirmación y un solo `undo`, que repone las tarjetas exactas (se guardan las de las cinco últimas
-  conversiones) y avisa si después alguien le retocó a mano el aspecto al listado (colores, columnas, tamaños): esos
-  retoques se pierden al deshacer, y un simple guardado del editor no cuenta como retoque.
+  UNA tarjeta de confirmación y un solo `undo`, que deja el árbol de la página idéntico al de antes (se guardan las
+  tarjetas de las cinco últimas conversiones, con los separadores que había entre ellas). Deshacer se niega si después
+  alguien cambió lo que el listado muestra (también de qué fechas, de qué autores o su paginación) y avisa si le
+  retocaron a mano el aspecto o los ajustes (colores, columnas, tamaños, ancla o quién la ve): esos retoques se pierden
+  al deshacer, y un simple guardado del editor no cuenta como retoque.
+- **Dos cambios a la vez no se pisan.** El candado del documento del Asistente reconoce la página también por su
+  título (`page`) y por el cambio que se deshace (`change_id`): `named_doc()` en `Digitalisimo_AI_Assistant_Tools`, con
+  el filtro `digitalisimo_ai_assistant_doc_id`. Además, cada escritura de la herramienta (también por el MCP) toma un
+  candado propio de la página (`hold()`, error `busy` 423 si hay otro cambio en curso) y **vuelve a leer el documento
+  justo antes de guardar** (`fresh()`): si no es el que vio el plan, no escribe («Alguien guardó… no escribí nada»).
+  Todos los errores de la herramienta que salen antes de escribir son 4xx que no son 409 (422 los de «la página
+  cambió», 423 los de candado) y llevan su prefijo en `NOT_APPLIED_PREFIXES`, así que el chat los cuenta como «no se
+  aplicó nada»; después de guardar sólo puede salir un 500 («no pude confirmar»). Un proceso que muere tras anotar la
+  copia para deshacer y antes de guardar no atora «deshaz lo último» (`took_effect()`).
 - **Que el modelo la encuentre.** Está siempre entre las herramientas que se le ofrecen (no detrás de `more-tools`), la
   regla de las instrucciones la nombra, y si busca un widget de listado (`posts`, `loop-grid`, `archive-posts`…) en
   `get-widget-schema` o `build-composition`, el error ya no es «tipo desconocido»: dice que sí se puede y con qué
-  (`point_here()`, también por el MCP). Las etiquetas atómicas (`e-collection-loop`…) y un «no encontrado» de
+  (`point_here()`, también por el MCP). Las etiquetas atómicas (`e-collection-loop`…), las piezas de una plantilla que
+  no son listados (`theme-post-title`, `post-info`, `post-navigation`, `theme-archive-title`…) y un «no encontrado» de
   `build-composition` (la página o el elemento padre) conservan su propio error.
 - **Los diseños** (`layout`): `grid` (tarjetas en 1 a 4 columnas según cuántas son y cuántas caben: unos 250 px por
   tarjeta, así que en una página angosta, como la de un tema de bloques con su plantilla, van de dos en dos; dos en
@@ -593,7 +638,8 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
   últimas de una categoría» usar SIEMPRE esta herramienta; nunca copiar a mano títulos, fotos ni enlaces de
   publicaciones en una página, salvo que la persona pida publicaciones elegidas una por una, y entonces avisar una vez
   que esas no se actualizan; y no ofrecer secciones sin datos reales detrás (no hay «lo más leído»: el sitio no mide
-  visitas). La guía de uso va en la descripción de la herramienta.
+  visitas). La regla (`RULE`) es corta; la guía de uso la da `options` en `como_usar`. `tests/ia-assistant-contexto.php`
+  carga la herramienta y su regla para medir el tope de las instrucciones (C6).
 - **Rendimiento.** Cada listado pide sólo sus N entradas (de 1 a 12, nunca todas) y carga los metadatos de esas N. El
   listado de Elements cuenta además todas las entradas del tipo para su paginación; estas secciones no paginan, así
   que llevan un identificador de consulta (`digitalisimo_ia_lista`) con el que IA Tools apaga esa cuenta
@@ -609,8 +655,9 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
   una fuente instalada (WP Popular Posts, Burst Statistics…) queda para otra entrega. El fondo sobre el que se elige el color se lee del
   kit: una sección sobre un fondo oscuro puesto a mano en la página puede necesitar ajuste.
 
-Pruebas: `tests/ia-assistant-listado.php` (L1–L18, con el constructor y el modelo simulados) y
-`tests/playground/ia-dynamic-list.sh` (tres sitios de prueba con el constructor real, el modelo simulado y Chrome).
+Pruebas: `tests/ia-assistant-listado.php` (L1–L19, con el constructor y el modelo simulados) y
+`tests/playground/ia-dynamic-list.sh` (tres sitios de prueba con el constructor real, el modelo simulado y Chrome; en
+el chico, pestañas, acordeón y carrusel reales).
 
 ## «Abrir el Asistente IA» por MCP
 

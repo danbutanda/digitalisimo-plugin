@@ -246,6 +246,24 @@ function digi_dl_step( $do, array $body ) {
 			return array( 'section' => null );
 		case 'manual':
 			return digi_dl_manual( (string) $body['site'], (array) $body['cats'] );
+		case 'nested':
+			return digi_dl_nested();
+		case 'inject':
+			// Lo que una persona agrega a mano en el editor: un botón al final de una sección, en lo pendiente.
+			$id       = (int) $body['post_id'];
+			$document = \Elementor\Plugin::$instance->documents->get_doc_or_auto_save( $id, get_current_user_id() );
+			$tree     = $document->get_elements_data();
+			$done     = false;
+			foreach ( $tree as $i => $el ) {
+				if ( (string) ( $el['id'] ?? '' ) === (string) $body['section'] ) {
+					$tree[ $i ]['elements'][] = array( 'id' => 'b' . substr( md5( (string) $body['text'] ), 0, 6 ), 'elType' => 'widget', 'widgetType' => 'button', 'settings' => array( 'text' => (string) $body['text'], 'link' => array( 'url' => home_url( '/' ) ) ), 'elements' => array() );
+					$done                     = true;
+				}
+			}
+			if ( $done ) {
+				\Elementor\Core\Utils\Document\Document_Mutator::instance()->save_as_draft( $document, $tree, true );
+			}
+			return array( 'ok' => $done );
 		case 'tree':
 			// El documento publicado, entero (para ver cómo guarda el constructor lo que hicieron sus herramientas).
 			return array( 'tree' => json_decode( (string) get_post_meta( (int) $body['post_id'], '_elementor_data', true ), true ) );
@@ -491,6 +509,67 @@ function digi_dl_manual( $site, array $cats ) {
 	return array( 'id' => (int) $page['id'], 'avisos' => $built['warnings'] ?? array() );
 }
 
+/**
+ * Una página clásica publicada con los widgets REALES que llevan hijos (pestañas, acordeón y carrusel anidados), cada
+ * uno con tarjetas de notas escritas a mano dentro, y una sección normal de tarjetas al final. `convert` no cruza la
+ * frontera de un widget: sólo la última sección se puede cambiar; las otras tres quedan como están y se nombran.
+ */
+function digi_dl_nested() {
+	$images = (array) get_option( 'digi_dl_images', array() );
+	$n      = 0;
+	$card   = function ( $post ) use ( $images, &$n ) {
+		$id  = 'n' . str_pad( (string) ++$n, 3, '0', STR_PAD_LEFT );
+		$img = (int) $images[ $n % count( $images ) ];
+		$url = get_permalink( $post );
+		return array( 'id' => $id . '001', 'elType' => 'container', 'isInner' => true, 'settings' => array( 'content_width' => 'full', 'width' => array( 'unit' => '%', 'size' => 33 ) ), 'elements' => array(
+			array( 'id' => $id . '002', 'elType' => 'widget', 'widgetType' => 'image', 'settings' => array( 'image' => array( 'id' => $img, 'url' => wp_get_attachment_url( $img ) ), 'link_to' => 'custom', 'link' => array( 'url' => $url ) ), 'elements' => array() ),
+			array( 'id' => $id . '003', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'A mano: ' . $post->post_title, 'header_size' => 'h3', 'link' => array( 'url' => $url ) ), 'elements' => array() ),
+		) );
+	};
+	$of     = function ( $cat, $count, $offset = 0 ) {
+		return get_posts( array( 'posts_per_page' => $count, 'offset' => $offset, 'category' => (int) get_term_by( 'name', $cat, 'category' )->term_id ) );
+	};
+	$row    = function ( $id, array $posts ) use ( $card ) {
+		return array( 'id' => $id, 'elType' => 'container', 'isInner' => true, 'settings' => array( 'content_width' => 'full', 'flex_direction' => 'row', 'flex_wrap' => 'nowrap' ), 'elements' => array_map( $card, $posts ) );
+	};
+	$panel  = function ( $id, array $children ) {
+		return array( 'id' => $id, 'elType' => 'container', 'isInner' => true, 'settings' => array( 'content_width' => 'full' ), 'elements' => $children );
+	};
+	$head   = function ( $id, $title ) {
+		return array( 'id' => $id, 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => $title ), 'elements' => array() );
+	};
+	$box    = function ( $id, array $children ) {
+		return array( 'id' => $id, 'elType' => 'container', 'settings' => array( 'content_width' => 'boxed' ), 'elements' => $children );
+	};
+	$slides = array_map( $card, $of( 'Consejos', 3, 1 ) );
+	$tree   = array(
+		$box( 'w1a0001', array(
+			$head( 'w1a0002', 'Lo nuevo' ),
+			array( 'id' => 'w1a0003', 'elType' => 'widget', 'widgetType' => 'nested-tabs', 'settings' => array( 'tabs' => array( array( '_id' => 'tab0001', 'tab_title' => 'Novedades' ), array( '_id' => 'tab0002', 'tab_title' => 'Recetas' ) ) ), 'elements' => array(
+				$panel( 'w1b0001', array( $row( 'w1b0002', $of( 'Novedades', 3 ) ) ) ),
+				$panel( 'w1c0001', array( $row( 'w1c0002', $of( 'Recetas', 3 ) ) ) ),
+			) ),
+		) ),
+		$box( 'w2a0001', array(
+			$head( 'w2a0002', 'Para leer con calma' ),
+			array( 'id' => 'w2a0003', 'elType' => 'widget', 'widgetType' => 'nested-accordion', 'settings' => array( 'items' => array( array( '_id' => 'acc0001', 'item_title' => 'Recetas de la semana' ), array( '_id' => 'acc0002', 'item_title' => 'Novedades de la semana' ) ) ), 'elements' => array(
+				$panel( 'w2b0001', array( $row( 'w2b0002', $of( 'Recetas', 2, 1 ) ) ) ),
+				$panel( 'w2c0001', array( $row( 'w2c0002', $of( 'Novedades', 2, 1 ) ) ) ),
+			) ),
+		) ),
+		$box( 'w3a0001', array(
+			$head( 'w3a0002', 'Para no perderse' ),
+			array( 'id' => 'w3a0003', 'elType' => 'widget', 'widgetType' => 'nested-carousel', 'settings' => array( 'carousel_items' => array( array( '_id' => 'sld0001', 'slide_title' => 'Uno' ), array( '_id' => 'sld0002', 'slide_title' => 'Dos' ), array( '_id' => 'sld0003', 'slide_title' => 'Tres' ) ), 'slides_to_show' => '1' ), 'elements' => $slides ),
+		) ),
+		$box( 'w4a0001', array( $head( 'w4a0002', 'Consejos' ), $row( 'w4a0003', $of( 'Consejos', 3, 1 ) ) ) ),
+	);
+	$types = array();
+	foreach ( array( 'nested-tabs', 'nested-accordion', 'nested-carousel' ) as $type ) {
+		$types[ $type ] = null !== \Elementor\Plugin::$instance->widgets_manager->get_widget_types( $type );
+	}
+	return array( 'id' => digi_dl_classic_page( 'Portada con pestañas', $tree ), 'widgets' => $types, 'cards' => $n );
+}
+
 /** Una página con contenedores atómicos (V4), hecha con las herramientas reales del constructor, como la hace el Asistente. */
 function digi_dl_atomic_page( $title, array $sections, array $colors ) {
 	$page = digi_dl_ability( 'elementor/create-page', array( 'title' => $title ) );
@@ -526,8 +605,8 @@ function digi_dl_seed( array $body ) {
 	if ( get_option( 'digi_dl_seeded' ) ) {
 		return (array) get_option( 'digi_dl_seeded' );
 	}
-	update_option( 'blogname', $big ? 'La Gaceta de Prueba' : 'Panadería de Prueba' );
-	update_option( 'blogdescription', $big ? 'Noticias de un sitio de ensayo' : 'El blog de un negocio de ensayo' );
+	update_option( 'blogname', $big ? 'Recetario de Prueba' : 'Panadería de Prueba' );
+	update_option( 'blogdescription', $big ? 'Recetas de un sitio de ensayo' : 'El blog de un negocio de ensayo' );
 	wp_delete_post( 1, true );
 	$palette = array( array( 196, 85, 26 ), array( 122, 75, 30 ), array( 61, 122, 82 ), array( 30, 90, 150 ), array( 150, 40, 60 ), array( 90, 60, 140 ), array( 20, 120, 130 ), array( 180, 140, 30 ), array( 70, 70, 80 ), array( 200, 60, 110 ), array( 40, 140, 60 ), array( 110, 110, 30 ), array( 30, 60, 110 ), array( 160, 90, 50 ) );
 	$images  = array();
@@ -536,10 +615,10 @@ function digi_dl_seed( array $body ) {
 	}
 	update_option( 'digi_dl_images', $images, false );
 	if ( $big ) {
-		$cats  = digi_dl_terms( 'category', array( 'Fútbol', 'Economía', 'Cultura', 'Tecnología', 'Política', 'Salud', 'Local', 'Opinión', 'Ajedrez' ) );
-		$tags  = digi_dl_terms( 'post_tag', array( 'Portada', 'Entrevista', 'Local' ) );
+		$cats  = digi_dl_terms( 'category', array( 'Panes', 'Bollería', 'Galletas', 'Bebidas', 'Pasteles', 'Salados', 'Temporada', 'Técnicas', 'Catering' ) );
+		$tags  = digi_dl_terms( 'post_tag', array( 'Destacado', 'Paso a paso', 'Temporada' ) );
 		$total = max( 200, (int) ( $body['posts'] ?? 20000 ) );
-		$names = array( 'Fútbol', 'Economía', 'Cultura', 'Tecnología', 'Política', 'Salud', 'Local', 'Opinión' );
+		$names = array( 'Panes', 'Bollería', 'Galletas', 'Bebidas', 'Pasteles', 'Salados', 'Temporada', 'Técnicas' );
 		$now   = time();
 		$cols  = "(post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count)";
 		$rows  = array();
@@ -570,10 +649,10 @@ function digi_dl_seed( array $body ) {
 			$id    = $ids[ $i ];
 			$rel[] = '(' . $id . ', ' . $tt['category'][ $names[ $i % count( $names ) ] ] . ', 0)';
 			if ( 0 === $i % 5 ) {
-				$rel[] = '(' . $id . ', ' . $tt['post_tag']['Portada'] . ', 0)';
+				$rel[] = '(' . $id . ', ' . $tt['post_tag']['Destacado'] . ', 0)';
 			}
 			if ( 0 === $i % 97 ) {
-				$rel[] = '(' . $id . ', ' . $tt['post_tag']['Local'] . ', 0)';
+				$rel[] = '(' . $id . ', ' . $tt['post_tag']['Temporada'] . ', 0)';
 			}
 			// Una de cada 53 no tiene imagen destacada.
 			if ( 0 !== $i % 53 ) {
@@ -600,9 +679,9 @@ function digi_dl_seed( array $body ) {
 		$home = digi_dl_atomic_page(
 			'Portada',
 			array(
-				array( 'La Gaceta de Prueba', 'Las noticias de un sitio de ensayo, todos los días.' ),
-				array( 'Lo que pasa hoy', 'Un resumen de lo más importante del día, escrito a mano por la redacción.' ),
-				array( 'Suscríbete al boletín', 'Recibe las noticias cada mañana en tu correo.' ),
+				array( 'Recetario de Prueba', 'Las recetas de un sitio de ensayo, todos los días.' ),
+				array( 'Lo de esta semana', 'Un resumen de lo nuevo de la semana, escrito a mano.' ),
+				array( 'Suscríbete al boletín', 'Recibe las recetas cada semana en tu correo.' ),
 			),
 			array( '#0B3D91', '#E63946' )
 		);

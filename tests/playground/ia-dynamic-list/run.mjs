@@ -9,6 +9,7 @@
 //   F  cambiar una sección en su lugar y deshacer
 //   K  convertir: una página con secciones de tarjetas hechas a mano pasa a listas automáticas con un solo pedido y una
 //      sola tarjeta, en su lugar y con su título; se deshace; y el esquema de `posts` manda a la herramienta
+//   W  (chico) pestañas, acordeón y carrusel REALES con tarjetas dentro: convert no cruza la frontera de un widget
 //   G  las cuatro variantes en Chrome (escritorio y celular), con capturas
 //   P  rendimiento en el sitio grande · M  qué expone el MCP del constructor (notas) · X  una red: todo en su sitio
 // Escribe <dir>/result.txt y result.json; sale 1 si algo falla. Con EXPECT_FAIL=1 (código anterior) sale 0 sólo si la
@@ -128,8 +129,9 @@ function sections(html) {
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 // Una página entera, en escritorio y en celular (si hay Chrome).
-async function shoot(id, name) {
-  if (process.env.CHROME === '0' || !process.env.PUPPETEER_PATH) return;
+async function shoot(id, name, only = '') {
+  if (process.env.CHROME === '0' || !process.env.PUPPETEER_PATH) return null;
+  const seen = {};
   const pptr = createRequire(`${process.env.PUPPETEER_PATH}/`)('puppeteer-core');
   mkdirSync(shots, { recursive: true });
   const browser = await pptr.launch({ executablePath: process.env.CHROME_BIN || (existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : '/usr/bin/chromium'), headless: 'new', protocolTimeout: 300_000, args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', `--user-data-dir=${dir}/chrome`] });
@@ -138,27 +140,38 @@ async function shoot(id, name) {
     await tab.setViewport(viewport);
     await tab.goto(`http://${host}${base}/?page_id=${id}`, { waitUntil: 'networkidle2', timeout: 180_000 });
     await tab.evaluate(async () => { for (const i of document.images) i.loading = 'eager'; await Promise.race([Promise.all([...document.images].map((i) => (i.complete ? null : new Promise((r) => { i.onload = r; i.onerror = r; })))), new Promise((r) => setTimeout(r, 20000))]); });
-    if (/despues/.test(name)) {
+    if (/convertir-despues/.test(name)) {
       const m = await tab.evaluate(() => ({ over: document.documentElement.scrollWidth - window.innerWidth, w: [...document.querySelectorAll('.digi-lista-viva')].map((el) => [Math.round(el.getBoundingClientRect().width), Math.round(el.parentElement.getBoundingClientRect().width), Math.round(el.getBoundingClientRect().height)]), cols: [...document.querySelectorAll('.digi-lista-viva')].map((el) => new Set([...el.querySelectorAll('.digi-posts__item')].map((i) => Math.round(i.getBoundingClientRect().left))).size), framed: document.querySelectorAll('.digi-lista-viva .digi-posts__card').length }));
       check(`K8-${device}`, m.over <= 1 && m.w.length === 2 && m.w.every(([a, b, h]) => a >= 0.8 * b && h > 100), `${device}: cada lista ocupa el ancho de su sección y nada se desborda`, j(m));
       // El acomodo del original: cuatro tarjetas por fila, sin marco (también en la página angosta); en celular, una por fila.
       check(`K9-${device}`, m.cols.every((c) => c === (device === 'celular' ? 1 : 4)) && m.framed === 0, device === 'celular' ? 'celular: una por fila, como siempre' : `escritorio: las listas conservan las cuatro por fila y el estilo sin marco de las tarjetas que sustituyen (sección de ${m.w[0] ? m.w[0][1] : '?'} px)`, j(m));
     }
+    // El color y el peso con que se ven los títulos: los de las tarjetas hechas a mano (de la sección `only`, o todas)
+    // y los de las listas que las sustituyen.
+    seen[device] = await tab.evaluate((scope) => {
+      const style = (el) => { const c = getComputedStyle(el); return `${c.color} ${c.fontWeight}`; };
+      const root = scope ? document.querySelector(scope) : document;
+      return {
+        manual: [...new Set([...(root || document).querySelectorAll('h1, h2, h3, h4, h5, h6')].filter((el) => /^(A mano|Fija): /.test(el.textContent.trim())).map((el) => style(el.querySelector('a') || el)))],
+        listas: [...new Set([...document.querySelectorAll('.digi-lista-viva .digi-posts__title a')].map(style))],
+      };
+    }, only);
     await tab.screenshot({ path: `${shots}/${name}-${device}.png`, fullPage: true });
     await tab.close();
   }
   await browser.close();
+  return seen;
 }
 
 /* ---- Datos de cada sitio ---- */
 const big = kind === 'grande';
-const CAT = big ? 'Economía' : 'Novedades';        // la categoría del caso
-const CAT2 = big ? 'Cultura' : 'Recetas';          // otra categoría
-const CAT_FOTO = big ? 'Tecnología' : 'Consejos';  // en el blog chico, una de sus cuatro más nuevas no tiene foto
-const EMPTY = big ? 'Ajedrez' : 'Eventos';
-const TYPO = big ? 'Ecomomía' : 'Novedadez';
-const TEXTS = big ? ['La Gaceta de Prueba', 'Lo que pasa hoy', 'Suscríbete al boletín'] : ['Panadería de Prueba', 'Visítanos'];
-const AFTER = big ? 'Lo que pasa hoy' : 'Panadería de Prueba';
+const CAT = big ? 'Bollería' : 'Novedades';        // la categoría del caso
+const CAT2 = big ? 'Galletas' : 'Recetas';         // otra categoría
+const CAT_FOTO = big ? 'Bebidas' : 'Consejos';     // en el blog chico, una de sus cuatro más nuevas no tiene foto
+const EMPTY = big ? 'Catering' : 'Eventos';
+const TYPO = big ? 'Bolleríaz' : 'Novedadez';
+const TEXTS = big ? ['Recetario de Prueba', 'Lo de esta semana', 'Suscríbete al boletín'] : ['Panadería de Prueba', 'Visítanos'];
+const AFTER = big ? 'Lo de esta semana' : 'Panadería de Prueba';
 
 try {
   /* ------------------------------------------------------------------ Preparación */
@@ -187,11 +200,12 @@ try {
   /* ------------------------------------------------------------------ Lo que el modelo recibe */
   start('Lo que recibe el modelo');
   const ctx = await step('context');
-  check('A1', ctx.offered === true && ctx.variable.includes('digitalisimo-ia/dynamic-list') && ctx.variable.includes('Nunca copies a mano') && ctx.fixed_has === false, `la herramienta está entre las ${ctx.tools} que se le ofrecen y la regla va en las instrucciones (parte variable)`, ctx.variable.slice(-700));
+  check('A1', ctx.offered === true && ctx.variable.includes('digitalisimo-ia/dynamic-list') && ctx.variable.includes('No copies a mano') && ctx.fixed_has === false, `la herramienta está entre las ${ctx.tools} que se le ofrecen y la regla va en las instrucciones (parte variable)`, ctx.variable.slice(-700));
   const opt = await tool({ action: 'options', post_id: home });
   const post = (opt.tipos || []).find((t) => t.type === 'post') || {};
   const cats = ((post.clasificaciones || []).find((c) => c.taxonomy === 'category') || {}).mas_usadas || [];
   check('A2', post.publicadas === seed.posts && cats.some((c) => c.nombre === CAT) && !cats.some((c) => c.nombre === EMPTY) && same(opt.secciones || [], TEXTS) && (opt.disenos || []).length === 4, `options da las entradas (${post.publicadas}), sus categorías más usadas (sin la vacía), los diseños y las secciones de la portada`, j(opt).slice(0, 900));
+  check('A2c', opt.como_usar && ['add', 'convert', 'undo'].every((k) => typeof opt.como_usar[k] === 'string' && opt.como_usar[k].length > 40), 'y cómo se usa cada acción (la descripción de la herramienta es corta: el detalle lo da options)', j(opt.como_usar).slice(0, 300));
   check('A2b', JSON.stringify(opt).length < 8000, `y cabe en lo que el Asistente le pasa al modelo (${JSON.stringify(opt).length} bytes)`);
 
   /* ------------------------------------------------------------------ A: el chat */
@@ -277,8 +291,8 @@ try {
   bad = await tool({ action: 'add', post_id: seed.plain, count: 3 });
   check('E3', bad.error && /no está hecha con el constructor/.test(bad.message), 'una página que no es del constructor lo dice', j(bad));
   if (big) {
-    bad = await tool({ action: 'add', post_id: home, term: 'Local' });
-    check('E4', bad.error && /Hay dos que coinciden con «Local»/.test(bad.message) && /categoría/.test(bad.message) && /etiqueta/.test(bad.message), 'un nombre que es categoría y etiqueta se pregunta', j(bad));
+    bad = await tool({ action: 'add', post_id: home, term: 'Temporada' });
+    check('E4', bad.error && /Hay dos que coinciden con «Temporada»/.test(bad.message) && /categoría/.test(bad.message) && /etiqueta/.test(bad.message), 'un nombre que es categoría y etiqueta se pregunta', j(bad));
   }
   // Quien no puede editar una página no se entera ni de cómo se llama (una autora y una página privada ajena).
   const byTitle = await step('tool', { as: 'autora', input: { action: 'options', page: 'Plan confidencial' } });
@@ -290,23 +304,29 @@ try {
   const stateE2 = await step('state', { post_id: home });
   check('E7', stateE2.hash === stateE.hash && stateE2.changes === stateE.changes && j(stateE2.staged) === j(stateE.staged), 'y ninguno de esos intentos cambió la página ni dejó nada pendiente', j([stateE, stateE2]).slice(0, 600));
   if (big) {
-    const acc = await tool({ action: 'add', post_id: home, term: 'economia', count: 2, layout: 'headlines', title: '' });
+    const acc = await tool({ action: 'add', post_id: home, term: 'bolleria', count: 2, layout: 'headlines', title: '' });
     const back = acc.ok ? await tool({ action: 'undo', change_id: acc.change_id }) : {};
-    check('E5', acc.ok === true && /«Economía»/.test(acc.muestra) && back.deshecho === true, '«economia», sin acento ni mayúscula, se entiende (y se deshace)', j([acc, back]).slice(0, 400));
+    check('E5', acc.ok === true && /«Bollería»/.test(acc.muestra) && back.deshecho === true, '«bolleria», sin acento ni mayúscula, se entiende (y se deshace)', j([acc, back]).slice(0, 400));
   }
 
   /* ------------------------------------------------------------------ F: cambiar en su lugar y deshacer */
   start('F · Cambiar una sección y deshacer');
   const list = await tool({ action: 'options', post_id: home });
   check('F1', (list.listados || []).length === 3 && list.listados[0].section_id === top.section_id && list.listados[0].layout === 'grid' && list.listados[1].term === CAT, 'options lista las tres secciones de la herramienta con lo que muestran', j(list.listados));
+  // Lo que la persona le agregó a la sección (un botón) se queda al cambiarla.
+  const added = await step('inject', { post_id: home, section: top.section_id, text: 'Ver todas las notas' });
+  const swapCard = await step('chat', { message: 'cambia esa sección por cinco titulares', calls: [{ name: 'digitalisimo-ia-dynamic-list', input: { action: 'add', post_id: home, replace: top.section_id, count: 5, layout: 'headlines', title: 'Titulares' } }] });
+  const swapText = ((swapCard.events || []).find((e) => e.type === 'confirm') || { action: {} }).action.text || '';
+  check('F1b', added.ok === true && /Lo demás de la sección queda como está/.test(swapText) && /Su título pasa a ser «Titulares»/.test(swapText), 'cambiar una sección pasa por la tarjeta, que dice que lo demás de la sección queda como está', swapText || j(swapCard.events).slice(0, 600));
   const swap = await tool({ action: 'add', post_id: home, replace: top.section_id, count: 5, layout: 'headlines', title: 'Titulares' });
   await publish(home);
   secs = sections(await visit(home));
+  check('F2b', swap.ok === true && swap.section_id === top.section_id && secs[0] && /Ver todas las notas/.test(secs[0].html), 'y el botón que la persona le agregó sigue en la sección, que es la misma', j(swap).slice(0, 400));
   check('F2', swap.ok === true && secs.length === 3 && secs[0].layout === 'headlines' && secs[0].titles.length === 5 && secs[0].images === 0 && secs[0].heading === 'Titulares', 'replace cambia la sección en su lugar: cinco titulares sin foto donde había cuatro tarjetas', j(secs.map((x) => [x.heading, x.layout, x.titles.length, x.images])));
   const undo1 = await tool({ action: 'undo', change_id: swap.change_id });
   await publish(home);
   secs = sections(await visit(home));
-  check('F3', undo1.deshecho === true && secs.length === 3 && secs[0].layout === 'grid' && secs[0].titles.length === 4 && secs[0].heading === 'Lo más reciente', 'deshacer ese cambio deja la sección anterior', j(secs.map((x) => [x.heading, x.layout, x.titles.length])));
+  check('F3', undo1.deshecho === true && secs.length === 3 && secs[0].layout === 'grid' && secs[0].titles.length === 4 && secs[0].heading === 'Lo más reciente' && /Ver todas las notas/.test(secs[0].html), 'deshacer ese cambio deja la sección anterior (con el botón)', j(secs.map((x) => [x.heading, x.layout, x.titles.length])));
   const undo2 = await tool({ action: 'undo', change_id: norep.change_id });
   await publish(home);
   html = await visit(home);
@@ -336,8 +356,8 @@ try {
   const mBefore = await step('tree', { post_id: manual.id });
   const mHtml0 = await visit(manual.id);
   check('K1', /A mano: /.test(mHtml0) && /Fija: /.test(mHtml0) && /Suscríbete a los avisos/.test(mHtml0) && sections(mHtml0).length === 0 && mBefore.tree.length === 4, `una página publicada con cuatro secciones de tarjetas escritas a mano${big ? ' (atómicas, V4)' : ' (clásicas)'}: dos de notas, una de servicios y una con un aviso entre sus tarjetas`, j(manual));
-  const mShot = async (name) => { if (site !== 'red') await shoot(manual.id, `${site}-convertir-${name}`); };
-  await mShot('antes');
+  const mShot = async (name) => (site !== 'red' ? shoot(manual.id, `${site}-convertir-${name}`) : null);
+  const mSeen0 = await mShot('antes');
   const mAsk = await step('chat', { message: 'que estas secciones se llenen solas con lo nuevo', calls: [{ name: 'digitalisimo-ia-dynamic-list', input: { action: 'convert', post_id: manual.id } }] });
   const mCards = (mAsk.events || []).filter((e) => e.type === 'confirm');
   const mText = mCards[0] ? mCards[0].action.text : '';
@@ -363,7 +383,14 @@ try {
       const tag = (mHtml.match(/<[a-z]+[^>]*\sid="seccion-uno"[^>]*>/) || [''])[0];
       check('K10', /id="seccion-uno"/.test(mHtml0) && /digi-lista-viva/.test(tag), 'la lista conserva el ancla del contenedor que sustituye (los enlaces a #seccion-uno siguen sirviendo)', tag || 'sin ancla');
     }
-    await mShot('despues');
+    const mSeen = await mShot('despues');
+    if (mSeen0 && mSeen) {
+      for (const device of ['escritorio', 'celular']) {
+        const was = mSeen0[device].manual;
+        const now = mSeen[device].listas;
+        check(`K11-${device}`, was.length === 1 && now.length === 1 && (big ? now[0].split(') ')[0] === was[0].split(') ')[0] : now[0] === was[0]), `${device}: los títulos de las listas se ven con el mismo color${big ? '' : ' y el mismo peso'} que los de las tarjetas que sustituyen (${was[0]})`, j({ antes: was, despues: now }));
+      }
+    }
     const mNew = `Otra nota nueva en ${CAT2}`;
     await step('new_post', { title: mNew, term: CAT2, offset: -5 });
     ms = sections(await visit(manual.id));
@@ -374,6 +401,50 @@ try {
     const ids = (t) => j(t, null).replace(/"(styles|editor_settings|interactions)":\{[^]*?\}/g, '').match(/"id":"[^"]+"/g);
     mHtml = await visit(manual.id);
     check('K7', mUndo.deshecho === true && sections(mHtml).length === 0 && /A mano: /.test(mHtml) && j(ids(mAfter.tree)) === j(ids(mBefore.tree)), 'deshacer devuelve las tarjetas de antes, en su orden', j([mUndo, mAfter.tree]).slice(0, 700));
+  }
+
+  /* ------------------------------------------------------------------ W: pestañas, acordeón y carrusel reales */
+  if (!big) {
+    start('W · Tarjetas dentro de pestañas, de un acordeón y de un carrusel: no se cruza la frontera de un widget');
+    const nested = await step('nested');
+    const wBefore = await step('tree', { post_id: nested.id });
+    const wHtml0 = await visit(nested.id);
+    const manualCards = (html) => (html.match(/A mano: /g) || []).length;
+    check('W1', Object.values(nested.widgets).every(Boolean) && /e-n-tabs/.test(wHtml0) && /e-n-accordion/.test(wHtml0) && /e-n-carousel/.test(wHtml0) && manualCards(wHtml0) === nested.cards && nested.cards === 16, `una página publicada con pestañas, acordeón y carrusel reales del constructor, con ${nested.cards} tarjetas de notas escritas a mano (trece dentro de ellos y tres en una sección normal)`, j(nested));
+    const wShot = async (name) => (site !== 'red' ? shoot(nested.id, `${site}-pestanas-${name}`, '[data-id="w4a0001"]') : null);
+    const wSeen0 = await wShot('antes');
+    const wOpt = await tool({ action: 'options', post_id: nested.id });
+    const wNo = wOpt.no_convertibles || [];
+    check('W2', (wOpt.tarjetas_fijas || []).length === 1 && wOpt.tarjetas_fijas[0].section === 'Consejos' && wNo.length === 3 && wNo.map((r) => r.pieza).join() === 'nested-tabs,nested-accordion,nested-carousel' && /unas pestañas/.test(wNo[0].motivo) && /un acordeón/.test(wNo[1].motivo) && /un carrusel/.test(wNo[2].motivo), 'options da una sola sección de tarjetas que se puede cambiar; las de las pestañas, el acordeón y el carrusel, como no convertibles y con su motivo', j([wOpt.tarjetas_fijas, wNo]).slice(0, 900));
+    for (const [name, word] of [['Lo nuevo', 'pestañas'], ['Para leer con calma', 'acordeón'], ['Para no perderse', 'carrusel']]) {
+      const r = await tool({ action: 'convert', post_id: nested.id, sections: [{ section: name }] });
+      check(`W3-${word}`, r.error && r.data && r.data.status === 422 && r.message.includes(`«${name}»`) && r.message.includes(word) && j((await step('tree', { post_id: nested.id })).tree) === j(wBefore.tree) && (await step('state', { post_id: nested.id })).staged === null, `pedir por su nombre la sección del ${word === 'pestañas' ? 'widget de pestañas' : word} es un error con su motivo y no cambia nada`, j(r).slice(0, 500));
+    }
+    const wAsk = await step('chat', { message: 'que las secciones de notas de esta página se llenen solas', calls: [{ name: 'digitalisimo-ia-dynamic-list', input: { action: 'convert', post_id: nested.id } }] });
+    const wCard = (wAsk.events || []).find((e) => e.type === 'confirm');
+    const wText = wCard ? wCard.action.text : '';
+    check('W4', wCard && wText.includes('en una sección: «Consejos»') && wText.includes('No toco «Lo nuevo» (sus tarjetas están dentro de unas pestañas') && wText.includes('«Para leer con calma» (sus tarjetas están dentro de un acordeón') && wText.includes('«Para no perderse» (sus tarjetas están dentro de un carrusel'), 'sin nombrar ninguna, la tarjeta de confirmación cambia sólo «Consejos» y dice por qué no toca las otras tres', wText || j(wAsk.events).slice(0, 900));
+    if (wCard) {
+      const wYes = await step('chat', { kind: 'confirm', conversation: (wAsk.events.find((e) => e.id) || {}).id, action: wCard.action.id });
+      const wDone = ((wYes.results[wYes.results.length - 1] || {}).datos) || {};
+      await publish(nested.id);
+      const wHtml = await visit(nested.id);
+      const ws = sections(wHtml);
+      const wAfter = await step('tree', { post_id: nested.id });
+      const wWant = (await step('latest', { term: 'Consejos', count: 3 })).titles;
+      check('W5', wDone.ok === true && (wDone.sin_cambiar || []).length === 3 && ws.length === 1 && same(ws[0].titles, wWant) && manualCards(wHtml) === 13, 'publicado: «Consejos» muestra sus tres últimas y las trece tarjetas de las pestañas, el acordeón y el carrusel siguen ahí', j([wDone, ws.map((x) => x.titles), manualCards(wHtml)]).slice(0, 900));
+      check('W6', j(wAfter.tree.slice(0, 3)) === j(wBefore.tree.slice(0, 3)) && /e-n-tabs/.test(wHtml) && /e-n-accordion/.test(wHtml) && /e-n-carousel/.test(wHtml), 'las tres secciones con widgets que llevan hijos quedaron idénticas, elemento por elemento');
+      const wSeen = await wShot('despues');
+      if (wSeen0 && wSeen) {
+        const was = wSeen0.escritorio.manual;
+        const now = wSeen.escritorio.listas;
+        check('W7', was.length === 1 && now.length === 1 && was[0] === now[0] && /^rgb\(122, 75, 30\) /.test(now[0]), `los títulos de la lista se ven como los de las tarjetas que sustituye: el café del negocio y su peso (${was[0]}), no el color del texto`, j({ antes: was, despues: now }));
+      }
+      const wUndo = await tool({ action: 'undo', change_id: wDone.change_id });
+      await publish(nested.id);
+      const wBack = await step('tree', { post_id: nested.id });
+      check('W8', wUndo.deshecho === true && j(wBack.tree) === j(wBefore.tree) && manualCards(await visit(nested.id)) === 16, 'deshacer deja la página idéntica a la de antes, elemento por elemento', j(wUndo).slice(0, 300));
+    }
   }
 
   /* ------------------------------------------------------------------ G: las variantes en Chrome */
