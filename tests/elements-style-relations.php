@@ -16,8 +16,9 @@
  *      `CSS_Files_Manager` reales, sobre un disco en memoria): una visita que estaba regenerando sus estilos mientras se
  *      guarda la cabecera (o se cambia una clase global) vuelve a escribir la opción que leyó antes, y aun así las demás
  *      páginas salen con la cabecera nueva; también al publicar dos veces seguidas;
- *   7. con el plugin Elementor original activo en 4.0.x o 4.1.x (sin relaciones entre documentos), con un núcleo al que
- *      le falta algo de lo que se usa, o de una línea sin comprobar, no se sustituye nada y no hay error fatal (un
+ *   7. con el plugin Elementor original activo en 4.0.x o 4.1.x (sin relaciones entre documentos) o en 4.2.x (no
+ *      regenera un archivo borrado de una página válida), con un núcleo al que le falta algo de lo que se usa, o de una
+ *      línea sin comprobar, no se sustituye nada y no hay error fatal (un
  *      proceso PHP por caso, con `SR_NUCLEO`); la línea del núcleo incluido está entre las comprobadas;
  *   8. cien clases usadas en los mismos 23 000 documentos no apilan esos documentos cien veces;
  *   9. un documento que cambió sin `Document::save()` (la promoción del autoguardado de `publish-document`) invalida las
@@ -115,7 +116,8 @@ namespace Elementor\Modules\GlobalClasses {
 			}
 		}
 	} else {
-		define( 'ELEMENTOR_VERSION', 'sin-comprobar' === $sr_mode ? '9.9.0' : $real );
+		// «4.2» y «sin-comprobar»: un núcleo con todo en su sitio (el incluido), pero de una línea que no está en VERIFIED.
+		define( 'ELEMENTOR_VERSION', array( '4.2' => '4.2.4', 'sin-comprobar' => '9.9.0' )[ $sr_mode ] ?? $real );
 		class Global_Classes_Relations { public function set_preview( bool $p = true ): self { return $this; } public function get_posts_by_style( string $id ): array { return $GLOBALS['sr']['users'][ $id ] ?? array(); } }
 		$core = __DIR__ . '/../digitalisimo-elements/elementor/modules/';
 		require $core . 'atomic-widgets/styles/cache-validity/cache-validity-item.php';
@@ -133,7 +135,7 @@ namespace {
 		$ref   = new ReflectionClass( $class );
 		$core  = $ref->getConstructor() ? new $class( new Elementor\Modules\GlobalClasses\Global_Classes_Relations() ) : new $class();
 		$core->register_hooks();
-		if ( 'sin-comprobar' === $sr_mode ) add_action( 'elementor/atomic-widgets/styles/clear', function() { $GLOBALS['sr']['core_ran']++; } );
+		if ( in_array( $sr_mode, array( '4.2', 'sin-comprobar' ), true ) ) add_action( 'elementor/atomic-widgets/styles/clear', function() { $GLOBALS['sr']['core_ran']++; } );
 		require __DIR__ . '/../digitalisimo-elements/modules/digitalisimo-front/class-style-relations.php';
 		\Digitalisimo\Elements\Front\Style_Relations::init();
 		$GLOBALS['sr']['users']   = array( 'g-a' => array( 7 ) );
@@ -220,6 +222,7 @@ namespace {
 	require $file;
 
 	check( in_array( (string) preg_replace( '/^(\d+\.\d+)\..*$/', '$1', ELEMENTOR_VERSION ), \Digitalisimo\Elements\Front\Style_Relations::VERIFIED, true ), 'El núcleo incluido (' . ELEMENTOR_VERSION . ') es de una línea comprobada: al subirlo de línea hay que volver a comprobar y añadirla a VERIFIED' );
+	check( ! in_array( '4.2', \Digitalisimo\Elements\Front\Style_Relations::VERIFIED, true ), 'La línea 4.2 no está entre las comprobadas: su núcleo no regenera el archivo borrado de una página válida' );
 	$core = sr_run( false, 800, $save, new SR_Doc( 900001 ), array() );
 	list( , $r, $w, , $left, $gone ) = sr_run( true, 800, $save, new SR_Doc( 900001 ), array() );
 	check( $r <= 8 && $w <= 3, "Guardar la cabecera cuesta un número fijo de operaciones ({$r} lecturas y {$w} escrituras; antes {$r2} y {$w2})" );
@@ -318,7 +321,7 @@ namespace {
 	$php  = escapeshellarg( PHP_BINARY );
 	$wrap = (string) @file_get_contents( PHP_BINARY, false, null, 0, 600 );
 	if ( 0 === strpos( $wrap, "#!/bin/sh\n" ) && false !== strpos( $wrap, 'php-wasm' ) ) $php = trim( substr( $wrap, 10 ) );
-	foreach ( array( '4.0' => 'Elementor 4.0.x (sin Global_Classes_Relations)', '4.1' => 'Elementor 4.1.x (sin relaciones entre documentos)', 'incompleto' => 'un núcleo de esta versión al que le faltan las constantes', 'sin-comprobar' => 'un núcleo de una línea sin comprobar' ) as $mode => $what ) {
+	foreach ( array( '4.0' => 'Elementor 4.0.x (sin Global_Classes_Relations)', '4.1' => 'Elementor 4.1.x (sin relaciones entre documentos)', '4.2' => 'Elementor 4.2.x (con todo en su sitio, pero un archivo borrado no se regenera: se queda con su núcleo)', 'incompleto' => 'un núcleo de esta versión al que le faltan las constantes', 'sin-comprobar' => 'un núcleo de una línea sin comprobar' ) as $mode => $what ) {
 		$out = (string) shell_exec( 'SR_NUCLEO=' . escapeshellarg( $mode ) . ' ' . $php . ' ' . escapeshellarg( __FILE__ ) . ' 2>&1' );
 		$out = preg_match( '/^NUCLEO .*$/m', $out, $m ) ? trim( $m[0] ) : trim( substr( $out, 0, 300 ) ); // Sin los avisos de PHP.
 		check( "NUCLEO {$mode}: sustituidos=0 nucleo=si error=" === $out, "Con {$what} no se sustituye nada, el núcleo hace lo suyo y no hay error fatal · {$out}" );

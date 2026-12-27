@@ -31,11 +31,14 @@ final class Style_Relations {
 	const FILES     = 'Elementor\\Modules\\AtomicWidgets\\Styles\\CSS_Files_Manager';
 
 	/**
-	 * Líneas del núcleo comprobadas (4.2.4, 4.3.0, 4.3.5 y 4.4.4): mismas opciones, mismos ganchos y mismo borrado. Antes
-	 * de 4.2 no existen las relaciones entre documentos; con una línea nueva, el núcleo sigue a lo suyo hasta comprobarla
+	 * Líneas del núcleo comprobadas (4.3.0, 4.3.5 y 4.4.4): mismas opciones, mismos ganchos y mismo borrado. Antes de 4.2
+	 * no existen las relaciones entre documentos. La 4.2 queda fuera a propósito: su `CSS_Files_Manager::get()` devuelve
+	 * nada si la página es válida y falta el archivo (desde 4.3.0 lo regenera), así que una visita que regenera una
+	 * página mientras aquí se borran los archivos la dejaría sin CSS hasta la siguiente invalidación; con su núcleo es
+	 * lento pero correcto. Con una línea nueva, el núcleo sigue a lo suyo hasta comprobarla
 	 * (`tests/elements-style-relations.php` falla si el núcleo incluido sale de la lista).
 	 */
-	const VERIFIED = array( '4.2', '4.3', '4.4' );
+	const VERIFIED = array( '4.3', '4.4' );
 	const HOOKS    = array(
 		'elementor/document/after_save'   => 'document_saved',
 		'elementor/global_classes/update' => 'classes_updated',
@@ -85,8 +88,8 @@ final class Style_Relations {
 
 	/**
 	 * ¿Es un núcleo comprobado y tiene todo lo que aquí se usa? Con el plugin Elementor original activo manda su código:
-	 * en 4.0 no existe `Global_Classes_Relations` y en 4.1 no existen las relaciones entre documentos; ahí, y con
-	 * cualquier versión sin comprobar, no se toca nada.
+	 * en 4.0 no existe `Global_Classes_Relations`, en 4.1 no existen las relaciones entre documentos y en 4.2 un archivo
+	 * borrado no se regenera; ahí, y con cualquier versión sin comprobar, no se toca nada.
 	 */
 	private static function known(): bool {
 		if ( null === self::$known ) {
