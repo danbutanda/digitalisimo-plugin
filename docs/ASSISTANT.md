@@ -59,6 +59,8 @@ El repositorio `digitalisimo-ui` y su `starter-assistant/` no se tocan.
 - `includes/class-digitalisimo-ai-assistant-learning.php`: el aprendizaje («Lo que sé de tu sitio»).
 - `includes/class-digitalisimo-ai-assistant-cache.php`: la caché del sitio para las lecturas repetidas.
 - `includes/class-digitalisimo-ai-confirm.php`: el segundo paso de lo delicado por el MCP (ver «Lo delicado por el MCP»).
+- `includes/class-digitalisimo-ai-dynamic-list.php`: la sección que se actualiza sola (ver «Secciones que se actualizan
+  solas»).
 - `assets/assistant/assistant.js` (interfaz), `assistant-adapters.js` (adaptadores), `assistant.css` (hoja),
   `assistant-learning.js` y `assistant-learning.css` (el aprendizaje).
 
@@ -476,6 +478,140 @@ resumida y enmascarada (300 caracteres), resultado (`ok`, `error`, `denied`, `ca
 Guarda las últimas 500 dentro de la retención de IA Tools («Retención de métricas», 30 días por defecto). La ve quien
 tiene `manage_options` desde «Herramientas → Ver la bitácora». Cada fila dispara `digitalisimo_ai_assistant_logged`.
 
+## Secciones que se actualizan solas (`digitalisimo-ia/dynamic-list`)
+
+Una página armada copiando a mano títulos y fotos de publicaciones caduca en cuanto se publica algo nuevo, y hay que
+volver a pedirla cada vez. El constructor ya trae un listado que se llena solo, pero ninguna herramienta lo creaba:
+`build-composition` y `manage-elements` sólo configuran elementos atómicos y una lista cerrada de clásicos
+(`Widget_Context_Helper::V3_ALLOWLIST`: el menú y las piezas de plantilla), y `get-widget-schema` responde
+`elementor_v3_not_supported` para el listado.
+
+Vale en cualquier sitio (regla del dueño: todo es global): cualquier tipo de contenido público con listado (entradas,
+productos, tipos propios), cualquier clasificación suya, sitios chicos y grandes, un sitio o una red, con el tema
+propio o con otro. Nada va atado a un giro ni a nombres de categorías.
+
+- **Qué bloque y por qué.** El listado propio «Entradas» de DIGITALÍSIMO Elements (`digitalisimo-posts`,
+  `modules/digitalisimo-loop/`), no el bucle atómico (`e-collection-loop`, `modules/collection-loop/`). El listado
+  funciona con el editor atómico encendido o apagado y dentro de páginas clásicas o de contenedores atómicos (V4); trae
+  «evitar duplicados» entre los listados de una misma página y desplazamiento (el bucle atómico no tiene ninguno de los
+  dos); sus columnas son por dispositivo; y su CSS es el del documento, que el constructor regenera al guardar. El bucle
+  atómico exige el experimento atómico, y cada tarjeta es un árbol de elementos con datos dinámicos que habría que armar
+  y validar pieza por pieza.
+- **Cómo se pide.** En llano: «las 4 últimas de Fútbol con foto», «lo más reciente del sitio», «una destacada grande y
+  tres chicas». El modelo llama a `add` con la página (`post_id`, o `page` con su título o «portada»), el tipo (por
+  omisión las entradas), `term` (el nombre de la categoría, etiqueta u otra clasificación tal como lo dijo la persona;
+  sin él, todo el sitio), `count` (1 a 12), `layout`, `show` (`image`, `date`, `category`, `excerpt`, `author`), `title`,
+  `order` (`recent`, `updated`, `title`, `comments`: sólo datos que WordPress tiene), `no_repeat` y la posición
+  (`position` `start`/`end`, `after` con el texto visible de la sección tras la que va, o `replace` con el
+  `section_id` de una sección de la herramienta para cambiarla en su lugar). `options` (sólo lee) da los tipos con
+  cuántos hay publicados, sus clasificaciones con los nombres más usados, los diseños y, con la página, sus secciones.
+- **Convertir lo hecho a mano** (`convert`). `Digitalisimo_AI_Fixed_Cards` encuentra en la página las secciones armadas
+  con tarjetas escritas a mano y cambia SÓLO las tarjetas por el listado de su categoría, en su mismo lugar: el título,
+  los botones y lo demás de la sección no se tocan. Convertir quita elementos de una página, así que la regla es
+  **sólo se quita lo que se entiende**:
+  - Una *tarjeta* es un contenedor que sólo lleva piezas de una lista cerrada (foto, título, texto, botón y
+    separadores), con una foto y un título como mucho, y con todos sus enlaces a UNA publicación de este sitio de un
+    tipo con listado (`resolve()`: `url_to_postid()`, con memoria y tope por petición). Un formulario, un video, un
+    código corto, un mapa, un carrusel, un widget global, un componente o cualquier otra pieza dentro hace que no lo
+    sea; tampoco lo es la que enlaza a una página o a otro sitio, ni la que tiene ancla u ocultación propias.
+  - Una *sección de tarjetas* son dos o más, hermanas e iguales entre sí (las mismas piezas: un cartel con botón junto
+    a tres notas no es «otra tarjeta») y del mismo tipo de contenido, en un contenedor que no lleva otra cosa o como
+    tramo seguido bajo el título. Entre tarjetas sólo puede haber separadores (`spacer`, `divider`).
+  - Lo que se parece pero no cumple **se deja exactamente como está y se nombra con su motivo**: en la tarjeta de
+    confirmación («No toco «Boletín» (sus tarjetas comparten fila con un formulario…)»), en `sin_cambiar` de la
+    respuesta (`titulo`, `motivo`, `pieza`) y en `no_convertibles` de `options`.
+  - **La categoría sale de las publicaciones enlazadas.** Sin `sections`, vale la que se llama como el título sólo si
+    todas las publicaciones de las tarjetas la tienen (o una que cuelga de ella), o la única que comparten todas; nunca
+    la categoría por omisión del sitio («Sin categoría»). Un título como «Últimas noticias» es todo el sitio. Si la
+    persona nombra la sección (`sections`), su título basta, y `term` manda sobre todo.
+  - **Lo que se confirma es lo que se vio.** La tarjeta guarda una huella del plan (`plan_seal`, en `server_input`: qué
+    elementos cambian, con su contenido, por qué listado, y qué se deja); al confirmar, el servidor la pone en la
+    entrada y, si el plan ya es otro porque la página cambió, no se hace nada y se vuelve a proponer (también en `add`).
+    En un borrador propio de la conversación `add` corre sin tarjeta, pero `convert` pasa siempre por ella.
+  - **Productos.** Una sección de productos (o con precios escritos) no se cambia sola: el listado muestra foto y
+    nombre, sin precio ni botón de compra. Pidiéndola con `sections` sí, y la tarjeta lo dice antes de confirmar. Un
+    listado de productos deja fuera los ocultos del catálogo (`product_visibility`) y, si la tienda no enseña lo
+    agotado, los agotados.
+  - **Conserva el acomodo y lo propio del contenedor**: las mismas tarjetas por fila que el original (leídas de su
+    fila, de su rejilla o de sus columnas, también si envuelven), aunque la página sea angosta; sin marco si las
+    tarjetas no lo tenían y con marco si lo tenían; el tamaño de su título y la proporción de su foto cuando el original
+    los dice; una grande y varias chicas, por renglón o titulares según cómo estaban; y si llevaban fecha o resumen. En
+    celular va una por fila. El contenedor del listado hereda del que sustituye su ancla (`_element_id`), su fondo, su
+    borde, sus márgenes, sus clases y en qué pantallas se oculta: una sección hecha dos veces (una para computadora y
+    otra para celular) queda en dos listados, cada uno en su pantalla. Varias filas seguidas con fondo o ancla propios
+    no se juntan a ciegas: se dejan. La regla de «dos por fila en una página angosta» es sólo de `add`; cambiar un
+    listado con `replace` conserva sus columnas, su marco y su título.
+  - **Límites, dichos por la herramienta**: más tarjetas que el máximo de una lista (12, sin paginación) se dice en la
+    tarjeta; una llamada cambia hasta 12 secciones y nombra las que quedan para la siguiente; con dos elementos con el
+    mismo identificador en la página no se cambia ninguno (ni con `replace` ni con `undo`); los títulos y las fotos que
+    salen son los de cada publicación, no los escritos a mano.
+  Con `sections` cambia las que se nombren (y si una no se puede, ninguna); sin `sections`, todas las que entienda.
+  UNA tarjeta de confirmación y un solo `undo`, que repone las tarjetas exactas (se guardan las de las cinco últimas
+  conversiones) y avisa si después alguien le retocó a mano el aspecto al listado (colores, columnas, tamaños): esos
+  retoques se pierden al deshacer, y un simple guardado del editor no cuenta como retoque.
+- **Que el modelo la encuentre.** Está siempre entre las herramientas que se le ofrecen (no detrás de `more-tools`), la
+  regla de las instrucciones la nombra, y si busca un widget de listado (`posts`, `loop-grid`, `archive-posts`…) en
+  `get-widget-schema` o `build-composition`, el error ya no es «tipo desconocido»: dice que sí se puede y con qué
+  (`point_here()`, también por el MCP). Las etiquetas atómicas (`e-collection-loop`…) y un «no encontrado» de
+  `build-composition` (la página o el elemento padre) conservan su propio error.
+- **Los diseños** (`layout`): `grid` (tarjetas en 1 a 4 columnas según cuántas son y cuántas caben: unos 250 px por
+  tarjeta, así que en una página angosta, como la de un tema de bloques con su plantilla, van de dos en dos; dos en
+  tableta, una en celular),
+  `featured` (una destacada grande y las demás chicas al lado; en celular, la grande arriba), `list` (una por renglón
+  con la foto a la izquierda) y `headlines` (sólo titulares, sin foto; con más de cinco, en dos columnas). Cada sección
+  es un contenedor con su título y uno o dos listados; en un sitio sin contenedores, una sección con columnas.
+- **Nombres.** La categoría se busca sin acentos ni mayúsculas entre las clasificaciones del tipo. Si no existe, o
+  existe pero no tiene nada publicado, **no se crea una sección vacía**: el error dice las parecidas y las más usadas,
+  y pide preguntar (no elegir otra por la persona). Un nombre que es categoría y etiqueta a la vez, o dos categorías
+  con el mismo nombre dentro de otras, se preguntan: el error dice cada una con su categoría madre y su nombre interno,
+  que se acepta en `term`. Con `no_repeat` se calcula antes lo que ya muestran los listados de arriba (con las mismas
+  consultas acotadas): si no quedaría nada, tampoco se crea, y «lo que sale hoy» es lo que de verdad queda. El
+  Asistente habla español aunque el sitio esté en otro idioma («entradas», «categoría»).
+- **Colores y letras del sitio** (`palette()`; regla del dueño: en un sitio que ya existe se respetan los suyos). Lo
+  que el kit define como propio va por referencia (`__globals__`: si mañana cambia el kit, la sección cambia con él);
+  donde el kit trae los valores de fábrica van los colores que el sitio usa de verdad (`Digitalisimo_AI_Site_Look`) y
+  la letra de la página donde va la sección (también la de sus elementos atómicos), fijos; sin colores propios queda
+  neutro. Siempre se elige un color que se lea sobre el
+  fondo (contraste WCAG), y nunca salen el azul ni el verde de fábrica del constructor.
+- **Tarjeta, borrador, vista previa y deshacer.** `add` pasa por la tarjeta en llano como cualquier escritura (sin
+  casilla); sobre un borrador que creó la conversación corre sin tarjeta, como `build-composition` (`convert` y `undo`,
+  nunca). Guarda como las
+  herramientas del constructor: toma el documento que ellas editan (`get_doc_or_auto_save()`) y escribe con
+  `Document_Mutator::save_as_draft( …, true )`, así que en una página publicada el cambio queda en el autoguardado de la
+  persona (lo que ven los visitantes no cambia); se publica con `publish-document`. La respuesta trae `preview_url`, la
+  vista previa de WordPress con su nonce: sin él, WordPress y el constructor enseñan la versión publicada (el enlace
+  sin nonce que devuelven las herramientas del constructor no muestra lo pendiente de una página publicada; comprobado
+  en Playground). Ese nonce es de la sesión del navegador, así que sólo se da en el chat; por el MCP con contraseña de
+  aplicación la respuesta manda a `create-preview-link`. `undo` quita la sección (o deja la anterior, si fue un
+  `replace`) mientras nadie le haya cambiado lo que muestra (tipo, categoría, cuántas, orden, exclusiones, título); que
+  el editor vuelva a guardar la página no lo impide, aunque quite los ajustes que valen lo de fábrica. A quien no puede
+  editar una página no se le dice ni su título. El registro (`digitalisimo_ai_dynamic_list_changes`) es una opción
+  del sitio: en una red, cada sitio tiene el suyo.
+- **Las instrucciones** (`context()`, por el filtro `digitalisimo_ai_assistant_context`, en la parte variable para no
+  cambiar el prefijo que la API guarda en caché). Sólo en un sitio con algo que listar (un tipo con tres publicaciones
+  o más) y con el listado disponible, el modelo recibe: para «lo último», «lo más reciente», «las notas de hoy» o «las
+  últimas de una categoría» usar SIEMPRE esta herramienta; nunca copiar a mano títulos, fotos ni enlaces de
+  publicaciones en una página, salvo que la persona pida publicaciones elegidas una por una, y entonces avisar una vez
+  que esas no se actualizan; y no ofrecer secciones sin datos reales detrás (no hay «lo más leído»: el sitio no mide
+  visitas). La guía de uso va en la descripción de la herramienta.
+- **Rendimiento.** Cada listado pide sólo sus N entradas (de 1 a 12, nunca todas) y carga los metadatos de esas N. El
+  listado de Elements cuenta además todas las entradas del tipo para su paginación; estas secciones no paginan, así
+  que llevan un identificador de consulta (`digitalisimo_ia_lista`) con el que IA Tools apaga esa cuenta
+  (`no_found_rows`) mientras el listado siga sin paginar. Medido en Playground con 20 000 entradas de prueba: las
+  consultas de los dos listados de la portada suman 46 ms acotadas y 84 ms sin acotar (mediana de tres visitas, SQLite);
+  la página completa casi no cambia (2.3 s en los dos casos, por el propio Playground). Sin IA Tools
+  activo el listado sigue funcionando, con la cuenta de siempre.
+- **Lo que no hace.** Los productos salen con foto, nombre y resumen, sin precio ni botón de compra (lo dice la tarjeta).
+  No pone la sección en una página que no es del constructor. La sección va siempre al primer nivel de la página (antes,
+  después o entre sus secciones); dentro de otra sólo con `convert`, que deja como están (y nombra) las tarjetas con dos
+  títulos o varias fotos cada una, las secciones sin título (salvo con `sections` y su id) y todo lo que no entiende. No
+  hay «ver más» ni paginación. No hay orden por visitas: leer
+  una fuente instalada (WP Popular Posts, Burst Statistics…) queda para otra entrega. El fondo sobre el que se elige el color se lee del
+  kit: una sección sobre un fondo oscuro puesto a mano en la página puede necesitar ajuste.
+
+Pruebas: `tests/ia-assistant-listado.php` (L1–L18, con el constructor y el modelo simulados) y
+`tests/playground/ia-dynamic-list.sh` (tres sitios de prueba con el constructor real, el modelo simulado y Chrome).
+
 ## «Abrir el Asistente IA» por MCP
 
 La Ability `digitalisimo-ia/open-assistant` (categoría `digitalisimo-ia`, sólo lectura, `edit_posts`) devuelve la URL
@@ -618,6 +754,8 @@ Fuera de su pantalla, el Asistente sólo registra el menú, el tipo interno (en 
   medición y caché del sitio). Con la API real: `tests/playground/ia-assistant-aprende.sh`.
 - `tests/playground/ia-assistant.sh`: Playground y Chrome en un sitio y en una red, con el MCP de Elements activo (ver
   `tests/playground/README.md`).
+- `tests/ia-assistant-listado.php` y `tests/playground/ia-dynamic-list.sh`: la sección que se actualiza sola (ver su
+  sección).
 
 ## Cómo trabaja (instrucciones del sistema)
 
@@ -666,6 +804,13 @@ quiere primero ver y luego cambiar las cosas, no que le preguntemos mil cosas an
   turno; la tercera queda «no se hizo» y el modelo entrega la landing como está). Con el editor atómico apagado, el catálogo no ofrece las herramientas del constructor que lo exigen
   (`needs_atomic_editor()`, por `Mcp_V4_Gate` del núcleo): eran la razón de pedir que se activara. Pruebas:
   `tests/ia-assistant-marca.php` y, con la API real, `tests/playground/ia-assistant-marca.sh`.
+
+- **Lo que se publica seguido no se copia a mano** (una página armada con títulos y fotos de publicaciones copiados
+  caduca con cada publicación nueva). En un sitio con blog, noticias o catálogo, para «lo último», «lo más reciente» o «las notas de
+  hoy» el Asistente pone SIEMPRE una sección que se actualiza sola (`digitalisimo-ia/dynamic-list`); copia
+  publicaciones a mano sólo si la persona las elige una por una, y entonces avisa una vez que esas no se actualizan; y
+  no ofrece secciones sin datos reales detrás, como «lo más leído» sin estadísticas de visitas. Ver «Secciones que se
+  actualizan solas».
 
 Sigue prohibido inventar testimonios, reseñas, nombres de clientes o cifras.
 

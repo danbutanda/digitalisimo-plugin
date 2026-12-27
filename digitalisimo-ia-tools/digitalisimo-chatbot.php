@@ -17,3 +17,4 @@ require_once __DIR__ . '/includes/class-digitalisimo-ai-post-manage.php'; add_ac
 require_once __DIR__ . '/includes/class-digitalisimo-ai-post-create.php'; add_action( 'plugins_loaded', array( 'Digitalisimo_AI_Post_Create', 'init' ) );
 require_once __DIR__ . '/includes/class-digitalisimo-ai-users.php'; require_once __DIR__ . '/includes/class-digitalisimo-ai-plugins.php'; require_once __DIR__ . '/includes/class-digitalisimo-ai-assistant-review.php';
 require_once __DIR__ . '/includes/class-digitalisimo-ai-change-tool.php'; foreach ( array( 'menus', 'widgets', 'site-identity', 'contact-forms', 'classic-content' ) as $digitalisimo_change_tool ) { require_once __DIR__ . '/includes/class-digitalisimo-ai-' . $digitalisimo_change_tool . '.php'; } unset( $digitalisimo_change_tool );
+require_once __DIR__ . '/includes/class-digitalisimo-ai-dynamic-list.php'; add_action( 'plugins_loaded', array( 'Digitalisimo_AI_Dynamic_List', 'init' ) );
