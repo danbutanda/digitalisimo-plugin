@@ -48,6 +48,10 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 function digi_sp_tree( $text, array $classes = array( 'g-aaa1111' ) ) {
 	return array( array( 'id' => 'c1', 'elType' => 'e-div-block', 'settings' => array( 'classes' => array( '$$type' => 'classes', 'value' => $classes ) ), 'styles' => array(), 'elements' => array( array( 'id' => 'w1', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => $text ), 'elements' => array() ) ) ) );
 }
+/** Una clase global con un estilo de verdad: la visita deja su archivo CSS (sin estilos, el núcleo no escribe ninguno). */
+function digi_sp_class( $id, $label, $color ) {
+	return array( 'id' => $id, 'type' => 'class', 'label' => $label, 'variants' => array( array( 'meta' => array( 'breakpoint' => 'desktop', 'state' => null ), 'props' => array( 'color' => array( '$$type' => 'color', 'value' => $color ) ), 'custom_css' => null ) ) );
+}
 /** Una visita de verdad a la entrada: devuelve el HTML. */
 function digi_sp_visit() {
 	define( 'WP_USE_THEMES', true );
@@ -83,7 +87,7 @@ if ( 'setup' === $digi_step ) {
 	if ( ! \Elementor\Plugin::$instance->kits_manager->get_active_id() ) {
 		\Elementor\Plugin::$instance->kits_manager->create_default();
 	}
-	\Elementor\Modules\GlobalClasses\Global_Classes_Repository::make()->put( array( 'g-aaa1111' => array( 'id' => 'g-aaa1111', 'type' => 'class', 'label' => 'tarjeta', 'variants' => array() ) ), array( 'g-aaa1111' ) );
+	\Elementor\Modules\GlobalClasses\Global_Classes_Repository::make()->put( array( 'g-aaa1111' => digi_sp_class( 'g-aaa1111', 'tarjeta', '#111111' ) ), array( 'g-aaa1111' ) );
 	$header = \Elementor\Plugin::$instance->documents->create( 'header', array( 'post_title' => 'Cabecera', 'post_status' => 'publish' ) );
 	$header->save( array( 'elements' => digi_sp_tree( 'Menú' ), 'settings' => array( 'post_status' => 'publish' ) ) );
 	\ElementorPro\Modules\ThemeBuilder\Module::instance()->get_conditions_manager()->save_conditions( $header->get_main_id(), array( array( 'include', 'general' ) ) );
@@ -107,19 +111,19 @@ if ( 'setup' === $digi_step ) {
 	$html = digi_sp_visit();
 	$tree = get_option( DIGI_ROOT . 'global_related-reverse', array() );
 	$list = $tree['children'][ $digi_out['ids']['header'] ]['children']['frontend']['meta'] ?? null;
-	$digi_out['visit'] = array( 'header_painted' => false !== strpos( $html, 'Menú' ), 'pages_of_header' => $list );
+	$digi_out['visit'] = array( 'header_painted' => false !== strpos( $html, 'Menú' ), 'pages_of_header' => $list ) + digi_sp_state( (int) $digi_out['ids']['post'] );
 	if ( ! is_array( $list ) || ! in_array( (int) $digi_out['ids']['post'], $list, true ) ) {
 		$digi_out['problems'][] = 'visit: la visita a una entrada no apuntó la cabecera como incrustada: ' . wp_json_encode( $digi_out['visit'] );
+	}
+	if ( false === strpos( (string) $digi_out['visit']['css'], '111111' ) ) {
+		$digi_out['problems'][] = 'visit: la visita no dejó el archivo CSS de las clases globales de la entrada: ' . wp_json_encode( $digi_out['visit'] );
 	}
 } elseif ( 'promote-stage' === $digi_step ) {
 	// Una clase global con estilo propio, y la cabecera publicada que pasa a usarla: como `manage-elements` sobre un
 	// documento publicado, el cambio queda en el autoguardado (y, como todo guardado, invalida las entradas).
 	wp_set_current_user( 1 );
 	$repo  = \Elementor\Modules\GlobalClasses\Global_Classes_Repository::make();
-	$items = array(
-		'g-aaa1111' => array( 'id' => 'g-aaa1111', 'type' => 'class', 'label' => 'tarjeta', 'variants' => array() ),
-		'g-bbb2222' => array( 'id' => 'g-bbb2222', 'type' => 'class', 'label' => 'destacado', 'variants' => array( array( 'meta' => array( 'breakpoint' => 'desktop', 'state' => null ), 'props' => array( 'color' => array( '$$type' => 'color', 'value' => '#ff0000' ) ), 'custom_css' => null ) ) ),
-	);
+	$items = array( 'g-aaa1111' => digi_sp_class( 'g-aaa1111', 'tarjeta', '#111111' ), 'g-bbb2222' => digi_sp_class( 'g-bbb2222', 'destacado', '#ff0000' ) );
 	$repo->put( $items, array( 'g-aaa1111', 'g-bbb2222' ) );
 	$header = \Elementor\Plugin::$instance->documents->get( (int) $digi_out['ids']['header'], false );
 	$saved  = \Elementor\Modules\Mcp\Abilities\Utils\Document_Mutation_Save::elements_preserving_live_status( \Elementor\Core\Utils\Document\Document_Mutator::instance(), $header, digi_sp_tree( 'Menú destacado', array( 'g-aaa1111', 'g-bbb2222' ) ) );
@@ -165,7 +169,7 @@ if ( 'setup' === $digi_step ) {
 	$digi_out['trees']['reverse'] = $tree;
 	$tree['children'][ $digi_out['ids']['header'] ]['children']['frontend']['meta'] = $ids;
 	update_option( DIGI_ROOT . 'global_related-reverse', $tree, false );
-	// …y sus archivos CSS: los de la entrada visitada, copiados a cada una (si la visita no dejó ninguno, uno de relleno).
+	// …y sus archivos CSS: los de la entrada visitada (los que el núcleo apuntó como existentes), copiados a cada una.
 	$css_dir = \Elementor\Core\Files\Base::get_base_uploads_dir() . 'css/';
 	wp_mkdir_p( $css_dir );
 	if ( ! isset( $digi_out['css'] ) ) {
@@ -173,7 +177,6 @@ if ( 'setup' === $digi_step ) {
 		foreach ( digi_sp_files( $seen ) as $file ) {
 			$digi_out['css'][ str_replace( "global-{$seen}-", '', basename( $file ) ) ] = (string) file_get_contents( $file );
 		}
-		$digi_out['css'] = $digi_out['css'] ? $digi_out['css'] : array( 'frontend-desktop.css' => '.tarjeta{}' );
 	}
 	foreach ( $ids as $id ) {
 		foreach ( $digi_out['css'] as $name => $css ) {
