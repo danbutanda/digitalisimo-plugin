@@ -458,6 +458,12 @@ namespace {
 	check( array( 'Inicio' ) === $h1s( $out ), 'S1: el nombre del sitio en el encabezado se ve aunque sea igual al de la página' );
 	$out = $visit( '<article><header class="entry-header"><h1 class="entry-title">Inicio</h1></header>' . $body . '</article>' );
 	check( array( $own[1] ) === $h1s( $out ) && false !== strpos( $out, '<div class="entry-title" hidden>Inicio</div>' ), 'S1: el título de la página que sólo repite su nombre deja de ser H1 y no se ve encima de la portada, pero no se borra' );
+	$svg = '<h1 class="site-title"><a href="/"><svg><style>.a{}</style></svg><!-- logo -->' . $same . '</a></h1>';
+	$out = $visit( '<footer>' . $svg . '</footer>' . $body );
+	check( false !== strpos( $out, str_replace( array( '<h1', '</h1>' ), array( '<div', '</div>' ), $svg ) ), 'S1: un logo SVG con su estilo dentro queda completo' );
+	$t0  = microtime( true );
+	$out = $visit( '<script>' . str_repeat( 'var a="<div>";', 100000 ) . '</script>' . str_repeat( '<div class="x">', 200 ) . str_repeat( '<div class="y"><p>z</p></div>', 20000 ) . str_repeat( '</div>', 200 ) . $body . '<footer><h1>' . $logo . '</h1></footer>' );
+	check( array( $same ) === $h1s_all( $out ) && false !== strpos( $out, '<footer><div>' ) && microtime( true ) - $t0 < 3, 'S1: una página enorme también, y sin tardar (' . round( microtime( true ) - $t0, 2 ) . ' s)' );
 	$raw = '<script>var t = "<h1>Inicio</h1>";</script><!-- <h1>Inicio</h1> -->' . $body;
 	check( $raw === $visit( $raw ), 'R6: lo que dice un script o un comentario no cuenta ni se toca' );
 	$GLOBALS['locked'] = true;

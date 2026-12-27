@@ -828,7 +828,7 @@ final class Digitalisimo_AI_Site_Builder {
 			return '';
 		}
 		$post = get_post( (int) get_queried_object_id() );
-		if ( ! $post || post_password_required( $post ) || ! preg_match( self::H1, (string) $post->post_content, $m ) ) {
+		if ( ! $post || post_password_required( $post ) || ! preg_match( self::H1, self::readable( (string) $post->post_content ), $m ) ) {
 			return '';
 		}
 		return self::letters( $m[1] );
@@ -839,8 +839,28 @@ final class Digitalisimo_AI_Site_Builder {
 		return $show && '' === self::own_title();
 	}
 
-	/** Un H1 y su contenido; lo que hay dentro de un script, un estilo o un comentario no cuenta. */
-	const H1 = '#(?:<(?:script|style|template|textarea)\b.*?</(?:script|style|template|textarea)>|<!--.*?-->)(*SKIP)(*FAIL)|<h1\b[^>]*>(.*?)</h1>#is';
+	/** Un H1 y su contenido, sobre lo que devuelve readable(). */
+	const H1 = '#<h1\b[^>]*>(.*?)</h1>#is';
+
+	/**
+	 * El mismo HTML, con las mismas posiciones, sin lo que no se lee (scripts, estilos, plantillas y comentarios): queda en
+	 * espacios. Bloque por bloque y no con una sola expresión: un script de más de un mega agota el límite de PCRE.
+	 */
+	private static function readable( $html ) {
+		$out = '';
+		$at  = 0;
+		while ( preg_match( '/<(script|style|template|textarea)\b|<!--/i', $html, $m, PREG_OFFSET_CAPTURE, $at ) ) {
+			$from  = $m[0][1];
+			$close = isset( $m[1] ) ? '#</' . $m[1][0] . '\s*>#i' : '/-->/';
+			if ( ! preg_match( $close, $html, $end, PREG_OFFSET_CAPTURE, $from + 4 ) ) {
+				break;
+			}
+			$to   = $end[0][1] + strlen( $end[0][0] );
+			$out .= substr( $html, $at, $from - $at ) . str_repeat( ' ', $to - $from );
+			$at   = $to;
+		}
+		return $out . substr( $html, $at );
+	}
 
 	/** Un título para comparar: sólo sus letras y números (el tema cambia comillas, mayúsculas y entidades). */
 	private static function letters( $html ) {
@@ -870,11 +890,11 @@ final class Digitalisimo_AI_Site_Builder {
 	private static function regions( $html, array $offsets ) {
 		$found = array();
 		$open  = array();
-		$skip  = '#(?:<(?:script|style|template|textarea)\b.*?</(?:script|style|template|textarea)>|<!--.*?-->)(*SKIP)(*FAIL)|<(/?)(header|footer|main|article|div)\b([^>]*)>#is';
-		preg_match_all( $skip, $html, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE );
+		$next  = 0;
+		preg_match_all( '#<(/?)(header|footer|main|article|div)\b([^>]*)>#i', $html, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE );
 		foreach ( $offsets as $at ) {
-			while ( $tags && $tags[0][0][1] < $at ) {
-				$tag  = array_shift( $tags );
+			while ( isset( $tags[ $next ] ) && $tags[ $next ][0][1] < $at ) {
+				$tag  = $tags[ $next++ ];
 				$name = strtolower( $tag[2][0] );
 				if ( '' === $tag[1][0] ) {
 					$open[] = array( $name, self::region( $name, $tag[3][0] ) );
@@ -919,10 +939,12 @@ final class Digitalisimo_AI_Site_Builder {
 	 * y los demás pasan a <div>. El título suelto que sólo repite el nombre de la página («Inicio») queda además oculto.
 	 */
 	private static function one_h1( $html, $own, $name ) {
-		if ( ! preg_match_all( self::H1, (string) $html, $all, PREG_SET_ORDER | PREG_OFFSET_CAPTURE ) || count( $all ) < 2 ) {
+		$html = (string) $html;
+		$read = self::readable( $html );
+		if ( ! preg_match_all( self::H1, $read, $all, PREG_SET_ORDER | PREG_OFFSET_CAPTURE ) || count( $all ) < 2 ) {
 			return $html;
 		}
-		$where = self::regions( $html, array_map( function ( $h1 ) { return $h1[0][1]; }, $all ) );
+		$where = self::regions( $read, array_map( function ( $h1 ) { return $h1[0][1]; }, $all ) );
 		$mine  = null;
 		foreach ( $all as $i => $h1 ) {
 			if ( '' === $where[ $i ] && self::letters( $h1[1][0] ) === $own ) {
@@ -954,13 +976,14 @@ final class Digitalisimo_AI_Site_Builder {
 			if ( $i === ( $keep ?? $mine ) ) {
 				continue;
 			}
-			list( $tag, $at ) = $all[ $i ][0];
+			$at    = $all[ $i ][0][1];
+			$size  = strlen( $all[ $i ][0][0] );
 			$to    = $i === $mine ? 'h2' : 'div';
-			$inner = substr( $tag, 3, -5 );
+			$inner = substr( $html, $at + 3, $size - 8 ); // Del HTML de verdad, con sus estilos y comentarios.
 			if ( in_array( $i, $hide, true ) ) {
 				$inner = preg_replace( '/>/', ' hidden>', $inner, 1 );
 			}
-			$html = substr_replace( $html, '<' . $to . $inner . '</' . $to . '>', $at, strlen( $tag ) );
+			$html = substr_replace( $html, '<' . $to . $inner . '</' . $to . '>', $at, $size );
 		}
 		return $html;
 	}
