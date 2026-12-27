@@ -1369,8 +1369,9 @@ namespace {
 	// (13) El listado conserva el color y el peso del título de las tarjetas y su relleno, como ya conserva columnas y tamaño.
 	$style = function ( array $card, array $head, array $own ) { foreach ( $card as $i => $c ) { $card[ $i ]['settings'] += $own; $card[ $i ]['elements'][1]['settings'] += $head; } return $card; };
 	$pad   = array( 'unit' => 'px', 'top' => '16', 'right' => '18', 'bottom' => '16', 'left' => '18', 'isLinked' => false );
-	list( $r ) = $conv( $grid( $style( $tw( 'a', $f3 ), array( 'title_color' => '#6B3E26', 'typography_typography' => 'custom', 'typography_font_weight' => '700' ), array( 'padding' => $pad, 'background_background' => 'classic', 'background_color' => '#FFFFFF' ) ) ) );
+	list( $r ) = $conv( $grid( $style( $tw( 'a', $f3 ), array( 'title_color' => '#6B3E26', 'typography_typography' => 'custom', 'typography_font_weight' => '700', 'typography_font_family' => 'Lora' ), array( 'padding' => $pad, 'background_background' => 'classic', 'background_color' => '#FFFFFF' ) ) ) );
 	$s = ! is_wp_error( $r ) ? l_listings( l_staged( $portada )[0] )[0]['settings'] : array();
+	check( 'Lora' === ( $s['cards_title_typography_font_family'] ?? '' ), 'L19: la letra que decía el título de las tarjetas pasa al listado: ' . ( $s['cards_title_typography_font_family'] ?? 'ninguna' ) );
 	check( 'cards' === ( $s['_skin'] ?? '' ) && '#6B3E26' === ( $s['cards_title_color'] ?? '' ) && ! isset( $s['__globals__']['cards_title_color'] ) && '700' === ( $s['cards_title_typography_font_weight'] ?? '' ) && 18 === ( $s['cards_card_padding']['size'] ?? 0 ), 'L19: tarjetas con marco: el color fijo del título, su peso y su relleno pasan al listado: ' . t_json( array_intersect_key( $s, array_flip( array( 'cards_title_color', 'cards_title_typography_font_weight', 'cards_card_padding', '__globals__' ) ) ) ) );
 	list( $r ) = $conv( $grid( $style( $tw( 'a', $f3 ), array( '__globals__' => array( 'title_color' => 'globals/colors?id=primary' ), 'typography_font_weight' => '600' ), array( 'padding' => $pad ) ) ) );
 	$s = ! is_wp_error( $r ) ? l_listings( l_staged( $portada )[0] )[0]['settings'] : array();

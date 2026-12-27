@@ -955,7 +955,7 @@ final class Digitalisimo_AI_Fixed_Cards {
 	 * ve con los de fábrica del constructor para un título (el color y la letra «primarios» del sitio): quien arma el
 	 * listado los resuelve, para que el título no cambie de color al pasar a lista.
 	 *
-	 * @return array{framed:bool,title_px:int,title_color:array,title_weight:string,title_default:bool,weight_default:bool,pad:?array,image_id:int}
+	 * @return array{framed:bool,title_px:int,title_color:array,title_weight:string,title_font:string,title_default:bool,weight_default:bool,pad:?array,image_id:int}
 	 */
 	private static function style_of( array $card ) {
 		$s      = (array) ( $card['settings'] ?? array() );
@@ -963,7 +963,7 @@ final class Digitalisimo_AI_Fixed_Cards {
 		foreach ( array( 'background', 'background-color', 'border', 'border-width', 'box-shadow' ) as $name ) {
 			$framed = $framed || ! in_array( self::prop( $card, $name ), array( '', 'null', 'none', '[]' ), true );
 		}
-		$out  = array( 'framed' => $framed, 'title_px' => 0, 'title_color' => array(), 'title_weight' => '', 'title_default' => false, 'weight_default' => false, 'pad' => null, 'image_id' => 0 );
+		$out  = array( 'framed' => $framed, 'title_px' => 0, 'title_color' => array(), 'title_weight' => '', 'title_font' => '', 'title_default' => false, 'weight_default' => false, 'pad' => null, 'image_id' => 0 );
 		$pad  = is_array( $s['padding'] ?? null ) ? $s['padding'] : null;
 		if ( $pad && 'px' === (string) ( $pad['unit'] ?? 'px' ) ) {
 			$sides = array();
@@ -994,6 +994,9 @@ final class Digitalisimo_AI_Fixed_Cards {
 				if ( preg_match( '/^(normal|bold|[1-9]00)$/', $weight ) ) {
 					$out['title_weight'] = $weight;
 				}
+				// La letra que el título dice de suyo (la del sitio no hace falta copiarla: el listado ya la toma).
+				$family            = is_string( $set[ $pre . 'typography_font_family' ] ?? null ) ? $set[ $pre . 'typography_font_family' ] : self::prop( $node, 'font-family' );
+				$out['title_font'] = is_string( $family ) && preg_match( '/^[\p{L}\p{N} _-]{1,60}$/u', trim( $family, " \t\"'" ) ) ? trim( $family, " \t\"'" ) : '';
 				$globals = is_array( $set['__globals__'] ?? null ) ? $set['__globals__'] : array();
 				if ( 0 !== strpos( $type, 'e-' ) ) {
 					$out['title_default']  = array() === $out['title_color'] && ! array_key_exists( 'title_color', $globals ) && ! array_key_exists( 'title_color', $set );

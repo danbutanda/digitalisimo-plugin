@@ -388,7 +388,9 @@ try {
       for (const device of ['escritorio', 'celular']) {
         const was = mSeen0[device].manual;
         const now = mSeen[device].listas;
-        check(`K11-${device}`, was.length === 1 && now.length === 1 && now[0] === was[0], `${device}: los títulos de las listas se ven con el mismo color, el mismo peso y la misma letra que los de las tarjetas que sustituyen (${was[0]})`, j({ antes: was, despues: now }));
+        // En el sitio grande las tarjetas atómicas no dicen su peso (lo pone el tema): se comparan el color y la letra.
+        const part = (x) => (big ? String(x).replace(/\) \S+ /, ') ') : String(x));
+        check(`K11-${device}`, was.length === 1 && now.length === 1 && part(now[0]) === part(was[0]), `${device}: los títulos de las listas se ven con el mismo color${big ? ' y la misma letra' : ', el mismo peso y la misma letra'} que los de las tarjetas que sustituyen (${was[0]})`, j({ antes: was, despues: now }));
       }
       const find = (nodes) => { for (const n of nodes || []) { if (n.widgetType === 'digitalisimo-posts') return n; const f = find(n.elements); if (f) return f; } return null; };
       const ls = (find((await step('tree', { post_id: manual.id })).tree) || {}).settings || {};

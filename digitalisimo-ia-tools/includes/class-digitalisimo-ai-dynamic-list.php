@@ -1409,6 +1409,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		// El color y el peso del título de las tarjetas, en cualquier diseño: los que les dio la persona.
 		$spec['title_color']  = (array) ( $block['title_color'] ?? array() );
 		$spec['title_weight'] = (string) ( $block['title_weight'] ?? '' );
+		$spec['title_font']   = self::font( (string) ( $block['title_font'] ?? '' ) );
 		// Un título clásico que no dice los suyos se ve con el color y la letra «primarios» del sitio (lo de fábrica del
 		// constructor para un título, salvo que el sitio lo tenga apagado): el listado los conserva.
 		$primary = self::kit_primary();
@@ -2087,6 +2088,9 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		}
 		if ( '' !== (string) $palette['heading_font'] ) {
 			$s[ $p . 'title_typography_font_family' ] = (string) $palette['heading_font'];
+		}
+		if ( '' !== (string) ( $spec['title_font'] ?? '' ) ) {
+			$s[ $p . 'title_typography_font_family' ] = (string) $spec['title_font']; // La que decían las tarjetas que sustituye.
 		}
 		if ( '' !== (string) $palette['body_font'] ) {
 			foreach ( array( 'meta', 'excerpt' ) as $part ) {
