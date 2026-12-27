@@ -40,7 +40,6 @@ final class Digitalisimo_AI_Fixed_Cards {
 	const HOLDERS    = array( 'container', 'section', 'column', 'e-flexbox', 'e-div-block' );
 	/** Ajustes de un contenedor que se perderían al quitarlo si nadie los pasa al listado. */
 	const HIDE_KEYS  = array( 'hide_desktop', 'hide_laptop', 'hide_tablet', 'hide_tablet_extra', 'hide_mobile', 'hide_mobile_extra', 'hide_widescreen' );
-	const DATE       = '/\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b|\b(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic|jan|apr|aug|dec)[a-z]*\.?\s+\d{1,2}\b|\b\d{1,2}\s+(de\s+)?(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic|jan|apr|aug|dec)[a-z]*/iu';
 	/** Cómo se dice lo que impide tocar una sección. */
 	const WORDS      = array( 'heading' => 'un título', 'e-heading' => 'un título', 'text-editor' => 'un texto', 'e-paragraph' => 'un texto', 'button' => 'un botón', 'e-button' => 'un botón', 'image' => 'una imagen', 'e-image' => 'una imagen', 'image-box' => 'una imagen con texto', 'container' => 'otro bloque', 'section' => 'otro bloque', 'column' => 'otro bloque', 'e-flexbox' => 'otro bloque', 'e-div-block' => 'otro bloque', 'form' => 'un formulario', 'video' => 'un video', 'shortcode' => 'un código corto', 'html' => 'un código', 'google_maps' => 'un mapa', 'icon-list' => 'una lista', 'testimonial' => 'un testimonio', 'image-carousel' => 'un carrusel', 'social-icons' => 'los íconos de redes', 'countdown' => 'un contador', 'global' => 'un elemento global', 'e-component' => 'un componente', 'template' => 'una plantilla', 'icon-box' => 'una caja con ícono', 'call-to-action' => 'un llamado a la acción', 'nav-menu' => 'un menú', 'spacer' => 'un espacio con ajustes propios', 'divider' => 'un separador con texto o ajustes propios', 'e-divider' => 'un separador con texto o ajustes propios', 'iframe' => 'algo incrustado de otro sitio (un video, un mapa…)', 'audio' => 'un audio', 'table' => 'una tabla', 'img' => 'otra imagen dentro del texto', 'nested-tabs' => 'unas pestañas', 'tabs' => 'unas pestañas', 'e-tabs' => 'unas pestañas', 'nested-accordion' => 'un acordeón', 'accordion' => 'un acordeón', 'toggle' => 'un acordeón', 'nested-carousel' => 'un carrusel', 'e-carousel' => 'un carrusel' );
 	/**
@@ -258,10 +257,15 @@ final class Digitalisimo_AI_Fixed_Cards {
 		if ( '' !== self::anchor( $node ) || self::hidden( $node ) ) {
 			return self::OWN_PLACE;
 		}
+		$extra = self::atomic_own( $node );
+		if ( '' !== $extra ) {
+			return $extra;
+		}
 		$s = is_array( $node['settings'] ?? null ) ? $node['settings'] : array();
 		foreach ( $s as $key => $value ) {
 			$key = (string) $key;
-			if ( '__globals__' === $key || self::blank( $value ) || in_array( $key, self::CONTENT, true ) || preg_match( self::STYLE, $key ) ) {
+			// `_title` es sólo el nombre del elemento en el navegador del editor: no se ve ni hace nada en la página.
+			if ( '__globals__' === $key || '_title' === $key || self::blank( $value ) || in_array( $key, self::CONTENT, true ) || preg_match( self::STYLE, $key ) ) {
 				continue;
 			}
 			return self::own_word( $key );
@@ -269,10 +273,36 @@ final class Digitalisimo_AI_Fixed_Cards {
 		return 'file' === (string) ( is_string( $s['link_to'] ?? null ) ? $s['link_to'] : '' ) ? 'una foto que se abre en grande al tocarla' : '';
 	}
 
+	/**
+	 * Lo que un elemento atómico guarda fuera de sus ajustes y la lista no llevaría: sus interacciones (animaciones al
+	 * entrar, al pasar el cursor…) y el CSS propio de sus estilos. '' si no tiene.
+	 */
+	private static function atomic_own( array $node ) {
+		$moves = $node['interactions'] ?? null;
+		$moves = is_string( $moves ) ? json_decode( $moves, true ) : $moves;
+		if ( is_array( $moves ) && ! empty( array_key_exists( 'items', $moves ) ? $moves['items'] : $moves ) ) {
+			return 'efectos de movimiento';
+		}
+		foreach ( (array) ( $node['styles'] ?? array() ) as $style ) {
+			foreach ( (array) ( is_array( $style ) ? ( $style['variants'] ?? array() ) : array() ) as $variant ) {
+				$css = is_array( $variant ) ? ( $variant['custom_css'] ?? null ) : null;
+				$css = is_array( $css ) ? ( $css['raw'] ?? '' ) : $css;
+				if ( is_string( $css ) && '' !== trim( $css ) ) {
+					return 'código o clases propias';
+				}
+			}
+		}
+		return '';
+	}
+
 	/** Lo mismo de un contenedor de una tarjeta: se entienden su acomodo (LAYOUT), su marco (FRAME) y su enlace. */
 	private static function holder_own( array $node ) {
 		if ( '' !== self::anchor( $node ) || self::hidden( $node ) ) {
 			return self::OWN_PLACE;
+		}
+		$extra = self::atomic_own( $node );
+		if ( '' !== $extra ) {
+			return $extra;
 		}
 		$s = is_array( $node['settings'] ?? null ) ? $node['settings'] : array();
 		if ( in_array( (string) ( is_string( $s['background_background'] ?? null ) ? $s['background_background'] : '' ), array( 'video', 'slideshow' ), true ) ) {
@@ -448,9 +478,10 @@ final class Digitalisimo_AI_Fixed_Cards {
 			}
 		}
 		foreach ( self::raw_texts( $s ) as $raw ) {
-			if ( false !== stripos( $raw, '<a' ) && preg_match_all( '/<a\b[^>]*\bhref\s*=\s*["\']([^"\']*)["\']/i', $raw, $m ) ) {
-				foreach ( $m[1] as $href ) {
-					$take( html_entity_decode( $href, ENT_QUOTES, 'UTF-8' ) );
+			if ( false !== stripos( $raw, '<a' ) && preg_match_all( '/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>"\']+))/i', $raw, $m, PREG_SET_ORDER ) ) {
+				foreach ( $m as $hit ) {
+					// Con comillas dobles, sencillas o sin comillas (HTML lo admite): es un enlace igual.
+					$take( html_entity_decode( (string) ( $hit[3] ?? ( '' !== (string) ( $hit[2] ?? '' ) ? $hit[2] : $hit[1] ) ), ENT_QUOTES, 'UTF-8' ) );
 				}
 			}
 		}
@@ -827,15 +858,17 @@ final class Digitalisimo_AI_Fixed_Cards {
 				if ( in_array( $text, $f['titles'], true ) ) {
 					continue;
 				}
+				$key = class_exists( 'Digitalisimo_AI_Dynamic_List' ) ? Digitalisimo_AI_Dynamic_List::norm( $text ) : strtolower( $text );
 				if ( mb_strlen( $text ) >= 60 ) {
 					$row['excerpt'] = true;
-				} elseif ( mb_strlen( $text ) < 40 && preg_match( self::DATE, $text ) ) {
+				} elseif ( self::$known && (int) $info[ $i ]['post'] > 0 && in_array( self::date_key( $key ), (array) call_user_func( self::$known, (int) $info[ $i ]['post'], true ), true ) ) {
+					// Sólo es «la fecha» si el texto es nada más que la fecha de ESA publicación (cuándo se publicó o se
+					// modificó): «Inscríbete antes del 12 de octubre» o la fecha de un evento son texto de la persona.
 					$row['date'] = true;
 				} elseif ( preg_match( '/[$€£]\s?\d|\d\s?(mxn|usd|eur|pesos)\b/iu', $text ) ) {
 					$row['extras'][] = 'precio';
 				} else {
 					$mine = null === $mine ? ( self::$known && (int) $info[ $i ]['post'] > 0 ? array_map( 'strval', (array) call_user_func( self::$known, (int) $info[ $i ]['post'] ) ) : array() ) : $mine;
-					$key  = class_exists( 'Digitalisimo_AI_Dynamic_List' ) ? Digitalisimo_AI_Dynamic_List::norm( $text ) : strtolower( $text );
 					if ( ! in_array( $key, $mine, true ) ) {
 						$why = 'sus tarjetas llevan un texto propio («' . ( mb_strlen( $text ) > 40 ? mb_substr( $text, 0, 39 ) . '…' : $text ) . '») que una lista automática no muestra';
 						return null;
@@ -851,6 +884,12 @@ final class Digitalisimo_AI_Fixed_Cards {
 		// La misma sección hecha dos veces, una para cada pantalla: cada una sigue en la suya.
 		$row['hidden']  = $holder ? self::screen( $holder ) : '';
 		return $row;
+	}
+
+	/** Una fecha escrita, para compararla: sin puntos, comas ni «del», con un solo espacio. */
+	public static function date_key( $text ) {
+		$text = preg_replace( '/\bdel\b/u', 'de', (string) $text );
+		return trim( (string) preg_replace( '/\s+/u', ' ', (string) preg_replace( '/[.,]+/u', ' ', (string) $text ) ) );
 	}
 
 	/** ¿Una grande y varias chicas? Un contenedor con dos partes: una tarjeta y un contenedor con dos o más. */
