@@ -21,6 +21,8 @@
  *      línea sin comprobar, no se sustituye nada y no hay error fatal (un
  *      proceso PHP por caso, con `SR_NUCLEO`); la línea del núcleo incluido está entre las comprobadas;
  *   8. cien clases usadas en los mismos 23 000 documentos no apilan esos documentos cien veces;
+ *  10. al disco no se le pregunta por archivos que nunca existieron; el archivo que una visita regeneró a medio borrado
+ *      no se borra; con un núcleo sin comprobar queda una línea en el registro, una vez por versión;
  *   9. un documento que cambió sin `Document::save()` (la promoción del autoguardado de `publish-document`) invalida las
  *      páginas que lo pintan en los dos contextos.
  * Uso: php tests/elements-style-relations.php
@@ -28,7 +30,7 @@
 namespace {
 	ini_set( 'memory_limit', '1024M' );
 	define( 'ABSPATH', __DIR__ );
-	$GLOBALS['sr']        = array( 'options' => array(), 'reads' => 0, 'writes' => 0, 'users' => array(), 'preview' => false, 'cache' => array(), 'proc' => 'a', 'files' => array(), 'unlinks' => 0, 'header' => 'v1', 'core_ran' => 0 );
+	$GLOBALS['sr']        = array( 'options' => array(), 'reads' => 0, 'writes' => 0, 'users' => array(), 'preview' => false, 'cache' => array(), 'proc' => 'a', 'files' => array(), 'unlinks' => 0, 'header' => 'v1', 'core_ran' => 0, 'asks' => 0, 'mtimes' => array(), 'later' => 0, 'on_delete' => null, 'log' => array() );
 	$sr_mode              = (string) getenv( 'SR_NUCLEO' ); // Proceso hijo: el caso de un núcleo que no es el comprobado.
 	$GLOBALS['wp_filter'] = array();
 	$GLOBALS['sr_hook']   = array();
@@ -73,14 +75,24 @@ namespace {
 	class WP_Filesystem_Base {}
 	class SR_Disk extends WP_Filesystem_Base {
 		public function abspath() { return ABSPATH; }
-		public function exists( $p ) { return isset( $GLOBALS['sr']['files'][ $p ] ); }
+		public function exists( $p ) { $GLOBALS['sr']['asks']++; return isset( $GLOBALS['sr']['files'][ $p ] ); }
+		public function mtime( $p ) { return isset( $GLOBALS['sr']['files'][ $p ] ) ? ( $GLOBALS['sr']['mtimes'][ $p ] ?? time() - 100 ) : false; }
 		public function size( $p ) { return strlen( $GLOBALS['sr']['files'][ $p ] ); }
-		public function delete( $p ) { $GLOBALS['sr']['unlinks']++; unset( $GLOBALS['sr']['files'][ $p ] ); return true; }
+		public function delete( $p ) {
+			$GLOBALS['sr']['unlinks']++;
+			if ( ! empty( $GLOBALS['sr']['on_delete'] ) ) { $cb = $GLOBALS['sr']['on_delete']; $GLOBALS['sr']['on_delete'] = null; $cb(); } // Otra petición, a medio borrado.
+			unset( $GLOBALS['sr']['files'][ $p ], $GLOBALS['sr']['mtimes'][ $p ] );
+			return true;
+		}
 		public function is_dir( $p ) { return true; }
-		public function put_contents( $p, $c ) { $GLOBALS['sr']['files'][ $p ] = $c; return true; }
-		public function move( $from, $to ) { $GLOBALS['sr']['files'][ $to ] = $GLOBALS['sr']['files'][ $from ]; unset( $GLOBALS['sr']['files'][ $from ] ); return true; }
+		public function put_contents( $p, $c ) { $GLOBALS['sr']['files'][ $p ] = $c; $GLOBALS['sr']['mtimes'][ $p ] = time() + $GLOBALS['sr']['later']; return true; }
+		public function move( $from, $to ) { $GLOBALS['sr']['files'][ $to ] = $GLOBALS['sr']['files'][ $from ]; $GLOBALS['sr']['mtimes'][ $to ] = $GLOBALS['sr']['mtimes'][ $from ]; unset( $GLOBALS['sr']['files'][ $from ], $GLOBALS['sr']['mtimes'][ $from ] ); return true; }
 	}
 	$GLOBALS['wp_filesystem'] = new SR_Disk();
+}
+namespace Digitalisimo\Elements\Front {
+	/** El registro de errores de PHP, para la clase que se prueba. */
+	function error_log( $message ) { $GLOBALS['sr']['log'][] = $message; return true; }
 }
 namespace Elementor {
 	class Plugin { public static $instance; public $preview; public $kits_manager; }
@@ -148,9 +160,15 @@ namespace {
 		} catch ( \Throwable $e ) {
 			$error = get_class( $e ) . ': ' . $e->getMessage();
 		}
+		// Otra petición con la misma versión: no se vuelve a avisar.
+		$again = new ReflectionProperty( 'Digitalisimo\\Elements\\Front\\Style_Relations', 'known' );
+		if ( PHP_VERSION_ID < 80100 ) $again->setAccessible( true );
+		$again->setValue( null, null );
+		\Digitalisimo\Elements\Front\Style_Relations::document_changed( 7 );
+		$noted = ELEMENTOR_VERSION === get_option( 'digitalisimo_elements_style_relations_unverified' ) && false !== strpos( (string) ( $GLOBALS['sr']['log'][0] ?? '' ), 'Elementor ' . ELEMENTOR_VERSION ) ? count( $GLOBALS['sr']['log'] ) : 'no';
 		$ours = 0;
 		foreach ( $GLOBALS['wp_filter'] as $hook ) foreach ( $hook->callbacks[10] ?? array() as $item ) if ( is_array( $item['function'] ) && 'Digitalisimo\\Elements\\Front\\Style_Relations' === $item['function'][0] ) $ours++;
-		echo "NUCLEO {$sr_mode}: sustituidos={$ours} nucleo=" . ( $GLOBALS['sr']['core_ran'] > 0 ? 'si' : 'no' ) . " error={$error}\n";
+		echo "NUCLEO {$sr_mode}: sustituidos={$ours} nucleo=" . ( $GLOBALS['sr']['core_ran'] > 0 ? 'si' : 'no' ) . " error={$error} avisos={$noted}\n";
 		exit( 0 );
 	}
 }
@@ -184,6 +202,7 @@ namespace {
 		foreach ( $local as $i => $node ) foreach ( array_keys( $node['children'] ) as $context ) $GLOBALS['sr']['files'][ "/up/css/global-{$i}-{$context}-desktop.css" ] = ".c{/* v1 */}";
 		$GLOBALS['sr']['cache']   = array();
 		$GLOBALS['sr']['unlinks'] = 0;
+		$GLOBALS['sr']['mtimes']  = array();
 	}
 	function sr_hooks( $ours ) {
 		$GLOBALS['wp_filter'] = array();
@@ -199,7 +218,7 @@ namespace {
 	function sr_run( $ours, $n, $hook, ...$args ) {
 		sr_site( $n );
 		sr_hooks( $ours );
-		$GLOBALS['sr']['reads'] = $GLOBALS['sr']['writes'] = 0;
+		$GLOBALS['sr']['reads'] = $GLOBALS['sr']['writes'] = $GLOBALS['sr']['asks'] = 0;
 		$t = microtime( true );
 		if ( is_callable( $hook ) ) $hook(); else do_action( $hook, ...$args );
 		$s   = microtime( true ) - $t;
@@ -208,7 +227,7 @@ namespace {
 		$norm( $out );
 		$files = array_keys( $GLOBALS['sr']['files'] );
 		sort( $files );
-		return array( $out, $GLOBALS['sr']['reads'], $GLOBALS['sr']['writes'], $s, $files, $GLOBALS['sr']['unlinks'] );
+		return array( $out, $GLOBALS['sr']['reads'], $GLOBALS['sr']['writes'], $s, $files, $GLOBALS['sr']['unlinks'], $GLOBALS['sr']['asks'] );
 	}
 	$save = 'elementor/document/after_save';
 	list( , $r1, $w1, $s1 ) = sr_run( false, 200, $save, new SR_Doc( 900001 ), array() );
@@ -224,9 +243,10 @@ namespace {
 	check( in_array( (string) preg_replace( '/^(\d+\.\d+)\..*$/', '$1', ELEMENTOR_VERSION ), \Digitalisimo\Elements\Front\Style_Relations::VERIFIED, true ), 'El núcleo incluido (' . ELEMENTOR_VERSION . ') es de una línea comprobada: al subirlo de línea hay que volver a comprobar y añadirla a VERIFIED' );
 	check( ! in_array( '4.2', \Digitalisimo\Elements\Front\Style_Relations::VERIFIED, true ), 'La línea 4.2 no está entre las comprobadas: su núcleo no regenera el archivo borrado de una página válida' );
 	$core = sr_run( false, 800, $save, new SR_Doc( 900001 ), array() );
-	list( , $r, $w, , $left, $gone ) = sr_run( true, 800, $save, new SR_Doc( 900001 ), array() );
+	list( , $r, $w, , $left, $gone, $asks ) = sr_run( true, 800, $save, new SR_Doc( 900001 ), array() );
 	check( $r <= 8 && $w <= 3, "Guardar la cabecera cuesta un número fijo de operaciones ({$r} lecturas y {$w} escrituras; antes {$r2} y {$w2})" );
 	check( $left === $core[4] && 800 === $gone && ! in_array( '/up/css/global-10-frontend-desktop.css', $left, true ) && in_array( '/up/css/global-7-preview-desktop.css', $left, true ), "Los archivos CSS de las páginas invalidadas se borran, los mismos que borra el núcleo y uno por archivo ({$gone} borrados; quedan " . count( $left ) . ', los de la vista previa)' );
+	check( 800 === $asks, "Al disco sólo se le pregunta por los archivos que existen: ni el nodo del contexto ni los puntos sin archivo ({$asks} consultas con 800 páginas; el núcleo, {$core[6]})" );
 	foreach ( array( 900001 => 'la cabecera', 900002 => 'el pie', 900003 => 'una plantilla dentro de la cabecera', 10 => 'una página', 5 => 'un ciclo', 123456 => 'un documento nuevo' ) as $id => $what ) {
 		foreach ( array( false, true ) as $preview ) {
 			$GLOBALS['sr']['preview'] = $preview;
@@ -290,6 +310,21 @@ namespace {
 		$b    = $cross( true, $case[0], $case[1] );
 		check( $want === $a && $want === $b, "Si una visita estaba regenerando sus estilos cuando {$what}, las demás páginas salen con la cabecera nueva, como en el núcleo: " . json_encode( $b ) );
 	}
+	// 6b. Una visita a medio borrado (borrar miles de archivos tarda): la página ya está inválida, así que regenera su
+	// archivo y lo enlaza; el borrado no se lo lleva.
+	$GLOBALS['sr']['options'] = $GLOBALS['sr']['files'] = $GLOBALS['sr']['cache'] = $GLOBALS['sr']['mtimes'] = array();
+	$GLOBALS['sr']['header']  = 'v1';
+	sr_hooks( true );
+	$visit( 1 ); $visit( 2 ); $visit( 3 );
+	foreach ( array_keys( $GLOBALS['sr']['files'] ) as $path ) $GLOBALS['sr']['mtimes'][ $path ] = time() - 100;
+	$GLOBALS['sr']['header']    = 'v2';
+	$GLOBALS['sr']['on_delete'] = function() use ( $visit ) { $GLOBALS['sr']['later'] = 2; $seen = $visit( 3 ); $GLOBALS['sr']['later'] = 0; $GLOBALS['sr']['seen'] = $seen; $GLOBALS['sr']['proc'] = 'guardado'; };
+	sr_proc( 'guardado' );
+	$saved();
+	$after = $GLOBALS['sr']['files'];
+	check( '.menu{/* cabecera v2 */}' === ( $GLOBALS['sr']['seen'] ?? '' ) && '.menu{/* cabecera v2 */}' === ( $after['/up/css/global-3-frontend-desktop.css'] ?? '(borrado)' ) && ! isset( $after['/up/css/global-1-frontend-desktop.css'], $after['/up/css/global-2-frontend-desktop.css'] ), 'El archivo que una visita regeneró a medio borrado no se borra (lo acaba de enlazar); los demás sí · ' . json_encode( array_keys( $after ) ) );
+	check( '.menu{/* cabecera v2 */}' === $visit( 3 ) && '.menu{/* cabecera v2 */}' === $visit( 1 ), 'y las visitas siguientes salen con la cabecera nueva' );
+	check( array() === $GLOBALS['sr']['log'] && false === get_option( 'digitalisimo_elements_style_relations_unverified' ), 'Con el núcleo comprobado no se avisa de nada en el registro' );
 	sr_proc( 'a' );
 
 	// 9. Un documento que cambió sin Document::save() (publish-document promueve el autoguardado): las páginas que lo
@@ -324,7 +359,7 @@ namespace {
 	foreach ( array( '4.0' => 'Elementor 4.0.x (sin Global_Classes_Relations)', '4.1' => 'Elementor 4.1.x (sin relaciones entre documentos)', '4.2' => 'Elementor 4.2.x (con todo en su sitio, pero un archivo borrado no se regenera: se queda con su núcleo)', 'incompleto' => 'un núcleo de esta versión al que le faltan las constantes', 'sin-comprobar' => 'un núcleo de una línea sin comprobar' ) as $mode => $what ) {
 		$out = (string) shell_exec( 'SR_NUCLEO=' . escapeshellarg( $mode ) . ' ' . $php . ' ' . escapeshellarg( __FILE__ ) . ' 2>&1' );
 		$out = preg_match( '/^NUCLEO .*$/m', $out, $m ) ? trim( $m[0] ) : trim( substr( $out, 0, 300 ) ); // Sin los avisos de PHP.
-		check( "NUCLEO {$mode}: sustituidos=0 nucleo=si error=" === $out, "Con {$what} no se sustituye nada, el núcleo hace lo suyo y no hay error fatal · {$out}" );
+		check( "NUCLEO {$mode}: sustituidos=0 nucleo=si error= avisos=1" === $out, "Con {$what} no se sustituye nada, el núcleo hace lo suyo, no hay error fatal y queda dicho en el registro una sola vez por versión · {$out}" );
 	}
 	if ( $fails ) { echo "Guardar una parte del sitio: {$fails} fallas.\n"; exit( 1 ); }
 	echo "Guardar una parte del sitio: un solo paso, con el resultado del núcleo.\n";

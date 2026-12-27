@@ -39,6 +39,8 @@ final class Style_Relations {
 	 * (`tests/elements-style-relations.php` falla si el núcleo incluido sale de la lista).
 	 */
 	const VERIFIED = array( '4.3', '4.4' );
+	/** La última versión del núcleo con la que se avisó en el registro de que no se sustituye nada. */
+	const NOTED    = 'digitalisimo_elements_style_relations_unverified';
 	const HOOKS    = array(
 		'elementor/document/after_save'   => 'document_saved',
 		'elementor/global_classes/update' => 'classes_updated',
@@ -99,8 +101,23 @@ final class Style_Relations {
 				&& defined( self::ITEM . '::CACHE_KEY_PREFIX' )
 				&& class_exists( self::RELATIONS ) && method_exists( self::RELATIONS, 'set_preview' ) && method_exists( self::RELATIONS, 'get_posts_by_style' )
 				&& class_exists( self::FILES ) && method_exists( self::FILES, 'delete' );
+			if ( ! self::$known && defined( 'ELEMENTOR_VERSION' ) ) {
+				self::note( (string) ELEMENTOR_VERSION );
+			}
 		}
 		return self::$known;
+	}
+
+	/**
+	 * Con un núcleo sin comprobar el guardado vuelve a ser el del núcleo, lento en sitios con miles de páginas: que
+	 * quede dicho en el registro de errores de PHP, una sola vez por versión.
+	 */
+	private static function note( string $version ): void {
+		if ( ! function_exists( 'get_option' ) || $version === get_option( self::NOTED, '' ) ) {
+			return;
+		}
+		update_option( self::NOTED, $version, false );
+		error_log( sprintf( 'DIGITALÍSIMO Elements: el guardado en un solo paso de la cabecera, el pie y las demás partes del sitio no está comprobado con Elementor %s; se usa el del núcleo, que tarda más en sitios con miles de páginas.', $version ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 	}
 
 	/** `elementor/document/after_save`: las páginas que pintan este documento, de una vez. */
@@ -195,7 +212,8 @@ final class Style_Relations {
 	/**
 	 * Quita `[raíz, documento, contexto]` de todos esos documentos, con una lectura y una escritura. Con `$files`
 	 * (la raíz de los estilos), después de escribir borra los archivos CSS de lo quitado, como `clear_styles()` del
-	 * núcleo: uno por nodo válido (`global-<id>-<contexto>-<punto>.css`).
+	 * núcleo (`global-<id>-<contexto>-<punto>.css`), menos los que alguien volvió a generar después de la escritura:
+	 * borrar miles tarda, y quien visita una página mientras tanto ya recibió el enlace a su archivo nuevo.
 	 */
 	private static function forget( string $root, array $ids, string $context, bool $files = false ): void {
 		$name = self::prefix() . $root;
@@ -227,19 +245,27 @@ final class Style_Relations {
 		if ( ! $tree['children'] ) {
 			unset( $tree['children'] );
 		}
+		$since = time();
 		update_option( $name, $tree, false );
 		if ( $handles ) {
 			$class   = self::FILES;
 			$manager = new $class();
 			foreach ( $handles as $handle ) {
-				$manager->delete( $handle );
+				if ( self::modified( $handle ) <= $since ) {
+					$manager->delete( $handle );
+				}
 			}
 		}
 	}
 
-	/** Los archivos de un nodo quitado y de sus hijos: los que el núcleo borra (`clear_styles_by_node()`). */
+	/**
+	 * Los archivos de un nodo quitado: los de sus puntos de ruptura válidos (los que el núcleo borra en
+	 * `clear_styles_by_node()`), sin los que nunca existieron: el nodo del contexto no tiene archivo, y un punto con
+	 * `should_exist` en falso tampoco (el núcleo lo borró al apuntarlo). No se le pregunta al disco por ellos.
+	 */
 	private static function handles( $node, string $handle, array &$out, int $depth ): void {
-		if ( true === $node || ( is_array( $node ) && ! empty( $node['state'] ) ) ) {
+		$none = is_array( $node ) && isset( $node['meta'] ) && is_array( $node['meta'] ) && array_key_exists( 'should_exist', $node['meta'] ) && ! $node['meta']['should_exist'];
+		if ( $depth > 0 && ! $none && ( true === $node || ( is_array( $node ) && ! empty( $node['state'] ) ) ) ) {
 			$out[] = $handle;
 		}
 		if ( $depth < 8 && is_array( $node ) && ! empty( $node['children'] ) && is_array( $node['children'] ) ) {
@@ -247,6 +273,22 @@ final class Style_Relations {
 				self::handles( $child, $handle . '-' . $key, $out, $depth + 1 );
 			}
 		}
+	}
+
+	/**
+	 * Cuándo se escribió el archivo de ese nodo (0 si no se sabe: entonces se borra, como hace el núcleo). La ruta es la
+	 * de `CSS_Files_Manager::get_path()`, que es privada.
+	 */
+	private static function modified( string $handle ): int {
+		global $wp_filesystem;
+		$class = self::FILES;
+		$base  = 'Elementor\\Core\\Files\\Base';
+		if ( ! defined( $class . '::DEFAULT_CSS_DIR' ) || ! defined( $class . '::FILE_EXTENSION' ) || ! method_exists( $base, 'get_base_uploads_dir' ) ) {
+			return 0;
+		}
+		$path = $base::get_base_uploads_dir() . constant( $class . '::DEFAULT_CSS_DIR' ) . preg_replace( '/[^a-zA-Z0-9_-]/', '', $handle ) . constant( $class . '::FILE_EXTENSION' );
+		$time = is_object( $wp_filesystem ) && method_exists( $wp_filesystem, 'mtime' ) ? $wp_filesystem->mtime( $path ) : @filemtime( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		return (int) $time;
 	}
 
 	/** El prefijo de las opciones de validez del núcleo. */
