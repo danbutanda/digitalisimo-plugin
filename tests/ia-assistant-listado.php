@@ -274,8 +274,11 @@ namespace {
 	check( isset( Digitalisimo_AI_Assistant_Tools::offered( $catalog )[ $TOOL ] ), 'L1: la sección que se actualiza sola se le ofrece al modelo' );
 	$ab   = wp_get_ability( $TOOL );
 	$desc = $ab ? (string) $CLASS::definition()['description'] : '';
-	check( $ab && false === ( $ab->get_meta()['annotations']['destructive'] ?? null ) && strlen( $desc ) <= 2100 && mb_strlen( $desc ) <= 2000, 'L1: no destructiva, con su guía en la descripción (' . mb_strlen( $desc ) . ' caracteres, tope 2000)' );
-	check( false !== strpos( $desc, 'SE ACTUALIZAN SOLAS' ) && false !== strpos( $desc, 'nunca copies títulos ni fotos a mano' ) && false !== strpos( $desc, 'no se actualizan' ) && false !== strpos( $desc, 'lo más leído' ) && false !== strpos( $desc, 'no inventes otro' ), 'L1: la descripción dice cuándo usarla, que no se copia a mano, que lo elegido uno por uno no se actualiza y que no hay «lo más leído»' );
+	check( $ab && false === ( $ab->get_meta()['annotations']['destructive'] ?? null ) && mb_strlen( $desc ) <= 420, 'L1: no destructiva, con una descripción corta (' . mb_strlen( $desc ) . ' caracteres, tope 420: cuenta en cada petición al modelo)' );
+	$how  = implode( ' ', $CLASS::HOW_TO );
+	check( false !== strpos( $desc, 'nunca copies títulos ni fotos a mano' ) && false !== strpos( $desc, 'Llama primero options' ) && false !== strpos( $desc, 'sin_cambiar' ), 'L1: la descripción dice cuándo usarla, que no se copia a mano y que options explica el resto: ' . $desc );
+	check( false !== strpos( $how, 'no se actualizan solas' ) && false !== strpos( $how, 'lo más leído' ) && false !== strpos( $how, 'no inventes otro' ) && false !== strpos( $how, 'sin publicar' ) && false !== strpos( $how, 'position (start o end)' ) && false !== strpos( $how, 'taxonomy' ) && false !== strpos( $how, 'order' ), 'L1: y options explica cada acción: lo elegido uno por uno no se actualiza, no hay «lo más leído», y los parámetros que no van en el esquema' );
+	check( ! isset( $CLASS::definition()['input_schema']['properties']['plan_seal'] ) && empty( $CLASS::definition()['input_schema']['additionalProperties'] ), 'L1: la huella de la tarjeta (plan_seal) la pone el servidor: no se le enseña al modelo' );
 	check( in_array( $TOOL, (array) apply_filters( 'elementor/mcp/server/tools', array() ), true ), 'L1: el MCP del sitio (y el de Elements) la ofrece' );
 	check( in_array( $TOOL, (array) apply_filters( 'digitalisimo_ai_assistant_draft_editors', Digitalisimo_AI_Assistant_Tools::DRAFT_EDITORS ), true ), 'L1: un borrador que creó la conversación se ajusta sin tarjeta, como con build-composition' );
 	$borrador = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Propuesta de portada', 'post_author' => 1 ) );
@@ -583,8 +586,8 @@ namespace {
 
 	/* ---------------- L11: la regla para el modelo ---------------- */
 	$rule = (string) apply_filters( 'digitalisimo_ai_assistant_context', '' );
-	check( false !== strpos( $rule, 'digitalisimo-ia/dynamic-list' ) && false !== strpos( $rule, 'SIEMPRE' ) && false !== strpos( $rule, 'Nunca copies a mano títulos, fotos ni enlaces' ) && false !== strpos( $rule, 'no se actualizan solas' ) && false !== strpos( $rule, 'lo más leído' ) && false !== strpos( $rule, 'blog, noticias o catálogo' ), 'L11: en un sitio que publica, el modelo recibe la regla: ' . $rule );
-	check( mb_strlen( $rule ) <= 850 && false !== strpos( $rule, 'action convert' ) && false !== strpos( $rule, 'SÍ se puede' ), 'L11: corta (' . mb_strlen( $rule ) . ' caracteres, tope 850), dice que sí se puede y cómo cambiar lo hecho a mano: cuenta en cada petición' );
+	check( false !== strpos( $rule, 'digitalisimo-ia/dynamic-list' ) && false !== strpos( $rule, 'SIEMPRE' ) && false !== strpos( $rule, 'No copies a mano títulos, fotos ni enlaces' ) && false !== strpos( $rule, 'no se actualizan' ) && false !== strpos( $rule, 'lo más leído' ) && false !== strpos( $rule, 'Este sitio publica contenido' ), 'L11: en un sitio que publica, el modelo recibe la regla: ' . $rule );
+	check( mb_strlen( $rule ) <= 380 && false !== strpos( $rule, 'action convert' ) && false !== strpos( $rule, 'SÍ se puede' ), 'L11: corta (' . mb_strlen( $rule ) . ' caracteres, tope 380), dice que sí se puede y cómo cambiar lo hecho a mano: cuenta en cada petición' );
 	check( "Otro plugin.\n" . $rule === (string) apply_filters( 'digitalisimo_ai_assistant_context', 'Otro plugin.' ) || false !== strpos( (string) apply_filters( 'digitalisimo_ai_assistant_context', 'Otro plugin.' ), "Otro plugin.\n" ), 'L11: se suma al contexto de otros plugins sin pisarlo' );
 	$parts = Digitalisimo_AI_Assistant::system_parts();
 	check( false !== strpos( $parts['variable'], 'digitalisimo-ia/dynamic-list' ) && false === strpos( $parts['fixed'], 'dynamic-list' ), 'L11: va en la parte variable de las instrucciones (no cambia el prefijo que se guarda en caché)' );
@@ -1037,7 +1040,7 @@ namespace {
 	check( '' === Digitalisimo_AI_Assistant_Tools::draft_mode( $entry, array( 'action' => 'convert', 'post_id' => $borrador ), array( $borrador ) ) && 'edit' === Digitalisimo_AI_Assistant_Tools::draft_mode( $entry, array( 'action' => 'add', 'post_id' => $borrador ), array( $borrador ) ), 'L18: en un borrador de la conversación convert va a la tarjeta (add no)' );
 	// Los límites los dice la herramienta, no sólo la documentación.
 	foreach ( array( 'precio', 'botón', 'paginación', 'dos títulos', 'sin_cambiar' ) as $word ) {
-		check( false !== strpos( $desc, $word ), "L18: la descripción de la herramienta menciona «{$word}»" );
+		check( false !== strpos( $desc . ' ' . $how, $word ), "L18: la herramienta (su descripción o lo que explica options) menciona «{$word}»" );
 	}
 	check( false !== strpos( $mcp( array( 'action' => 'options' ) )['nota'], 'no pagina' ), 'L18: y options dice que una lista no pagina ni lleva precio' );
 	l_reset( $portada, $tree );

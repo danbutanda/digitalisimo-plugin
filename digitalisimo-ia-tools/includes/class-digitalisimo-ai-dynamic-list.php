@@ -123,6 +123,16 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	const SELF_EDITING = 'Tienes esa página abierta en el editor: recárgalo antes de seguir ahí, porque guardar desde el editor abierto pisaría este cambio.';
 	const NO_VIEWS = 'No hay «lo más leído» ni «lo más visto»: el sitio no mide las visitas de cada publicación, así que eso no se ofrece.';
 	const SAME_ID  = 'En esa página hay más de un elemento con el mismo identificador: cambiar uno tocaría también al otro, así que no cambié nada. Se arregla abriendo la página en el editor y guardándola.';
+	/** La regla para el modelo en los sitios que publican (context()). Corta: va en cada petición. */
+	const RULE     = 'Este sitio publica contenido. Para «lo último», «las últimas de <categoría>» o «que se actualice solo» usa SIEMPRE digitalisimo-ia/dynamic-list (SÍ se puede; con tarjetas ya hechas a mano, action convert). No copies a mano títulos, fotos ni enlaces de publicaciones, salvo elegidas una por una (avisa que no se actualizan). No hay «lo más leído».';
+	/** Cómo se usa cada acción: lo da options (no va en la descripción, que cuenta en cada petición al modelo). */
+	const HOW_TO   = array(
+		'add'      => 'Sección nueva: post_id (o page: el título de la página, o «portada»), type (por omisión, las entradas), term (el nombre de la categoría o etiqueta como lo dijo la persona; sin él, todo el sitio; taxonomy sólo si hay dos con ese nombre), count (1 a 12, sin paginación), layout, show (image, date, category, excerpt, author), title ("" para no poner; sin él, el nombre de la categoría o «Lo más reciente»), order, no_repeat (no repite lo de los listados de arriba) y position (start o end) o after (texto visible de la sección tras la que va). Con replace (el section_id de listados) cambia una sección ya puesta: sólo su listado; lo que la persona le agregó y un título cambiado a mano se quedan. Si no hay nada publicado no crea nada y dice nombres parecidos: no inventes otro. Las publicaciones elegidas una por una no se actualizan solas: avísalo.',
+		'convert'  => 'Cambia las tarjetas hechas a mano de la página (tarjetas_fijas) por listados de su categoría, en su lugar, con su título y su acomodo. Sin sections cambia las que reconoce por su título. sections: [{section: su título o su id, term, taxonomy, type, count, layout, show}] pide una (term "*": todo el sitio); [{section: "*"}] son todas, también las que parecen elegidas a mano. Sólo toca tarjetas iguales que enlazan a publicaciones del sitio y cuyo contenido el listado repite; lo demás (formularios, carteles, pestañas, tarjetas a páginas, con dos títulos, varias fotos, textos o botones propios) y los productos (perderían precio y botón de compra: sólo pidiéndolos) queda como está, en sin_cambiar o no_convertibles con su motivo: dilo y no prometas cambiarlo.',
+		'undo'     => 'Con change_id, o el último cambio de la persona.',
+		'publicar' => 'En una página publicada todo queda guardado sin publicar (lo que ven los visitantes no cambia): da preview_url y publica con publish-document cuando lo pidan.',
+		'limites'  => 'Nunca copies a mano títulos, fotos ni enlaces de publicaciones en una página: caducan. No hay «lo más leído»: el sitio no mide visitas.',
+	);
 	const LIMITS   = 'Una lista muestra hasta doce y no pagina (para más, se enlaza al archivo de la categoría); de cada publicación salen su título, su imagen destacada, su fecha y su resumen: no un precio ni un botón de compra.';
 
 	/** @var bool */
@@ -254,7 +264,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		if ( ! self::available() || ! self::has_listing() ) {
 			return $text;
 		}
-		$rule = 'Este sitio publica contenido (blog, noticias o catálogo). Para «lo último», «lo más reciente», «las notas de hoy», «las últimas de <categoría>» o «que se actualice solo» en una página usa SIEMPRE digitalisimo-ia/dynamic-list: SÍ se puede, nunca digas que no ni mandes a un técnico, aunque el constructor no te muestre un widget de entradas. Si la página ya tiene esas publicaciones en tarjetas hechas a mano, cámbialas con action convert (una o varias secciones en una llamada). Nunca copies a mano títulos, fotos ni enlaces de publicaciones en una página (caducan); sólo si la persona pide publicaciones elegidas una por una, y entonces avísale una vez que esas no se actualizan solas. No ofrezcas secciones sin datos reales detrás (por ejemplo «lo más leído»: el sitio no mide visitas).';
+		$rule = self::RULE;
 		return '' === trim( $text ) ? $rule : rtrim( $text ) . "\n" . $rule;
 	}
 
@@ -303,50 +313,31 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	public static function definition() {
 		return array(
 			'label'               => 'Sección que se actualiza sola',
-			'description'         => 'Listas de publicaciones que SE ACTUALIZAN SOLAS en una página del constructor: entradas, noticias u otro contenido con listado (productos, proyectos…), de todo el sitio o de una categoría o etiqueta. Es el bloque de «últimas notas»: úsala para «lo último», «las notas de hoy» o «las 4 últimas de X»; nunca copies títulos ni fotos a mano en una página (caducan), salvo publicaciones elegidas una por una, y avisa que esas no se actualizan. options (sólo lee): tipos, categorías y diseños; con post_id, las secciones de la página, sus listados, sus tarjetas_fijas y las no_convertibles. convert: cambia las tarjetas hechas a mano de una página por listados de su categoría, en su lugar, con su título y su acomodo; sections: [{section: título de la sección, term, count, layout}] (sólo section es obligatorio; term "*" es todo el sitio) o sin sections, todas las que reconozca. Sólo toca tarjetas iguales que enlazan a publicaciones del sitio; lo demás (formularios, carteles, tarjetas a páginas, con dos títulos o varias fotos) y los productos (perderían precio y botón; sólo con sections) quedan en sin_cambiar con su motivo: dilo. add: sección nueva: post_id (o page: título o «portada»), type, term (como lo dijo la persona; sin él, todo el sitio), count (1 a 12, sin paginación), layout: grid (tarjetas), featured (una grande y las demás chicas), list (por renglón, foto a la izquierda) o headlines (titulares); show, title ("" ninguno), order, no_repeat (no repite lo de los listados de arriba), position o after (texto de la sección tras la que va), replace (section_id, para cambiar un listado). Toma colores y letras del sitio y se acomoda en celular. Si no hay nada publicado no crea nada y dice nombres parecidos: no inventes otro. En una página publicada queda guardado sin publicar: da preview_url y publica con publish-document cuando lo pidan. No hay «lo más leído». undo: con change_id o el último.',
+			// Corta a propósito: cuenta en cada petición al modelo (tests/ia-assistant-contexto.php, C6). El detalle de cada
+			// parámetro lo da options (HOW_TO) y los valores que no valen los dice cada error. Los parámetros de uso raro
+			// (taxonomy, order, position) no van en el esquema: se aceptan igual y options los explica. `plan_seal` lo pone
+			// el servidor al confirmar la tarjeta: no se le enseña al modelo.
+			'description'         => 'Lista de publicaciones (entradas, productos…; de todo el sitio o de una categoría) en una página del constructor. Para «lo último» o «las últimas de X»: nunca copies títulos ni fotos a mano. Llama primero options (con post_id o page): explica add, convert (tarjetas hechas a mano por listas; di lo que quede en sin_cambiar) y undo.',
 			'category'            => class_exists( 'Digitalisimo_AI_Assistant_Ability' ) ? Digitalisimo_AI_Assistant_Ability::CATEGORY : 'digitalisimo-ia',
 			'input_schema'        => array(
-				'type'                 => 'object',
-				'required'             => array( 'action' ),
-				'properties'           => array(
+				'type'       => 'object',
+				'required'   => array( 'action' ),
+				'properties' => array(
 					'action'    => array( 'type' => 'string', 'enum' => array_merge( self::READS, self::ACTIONS ) ),
-					'post_id'   => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'La página (o plantilla del constructor) donde va.' ),
-					'page'      => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'En vez de post_id: el título de la página, o «portada».' ),
-					'type'      => array( 'type' => 'string', 'maxLength' => 60, 'description' => 'Tipo de contenido (como lo da options). Por omisión, las entradas.' ),
-					'term'      => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'Nombre de la categoría, etiqueta u otra clasificación. Sin él, todo el sitio.' ),
-					'taxonomy'  => array( 'type' => 'string', 'maxLength' => 60, 'description' => 'Sólo si hay dos clasificaciones con ese nombre (como lo da options).' ),
-					'count'     => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => self::MAX_COUNT ),
+					'post_id'   => array( 'type' => 'integer' ),
+					'page'      => array( 'type' => 'string' ),
+					'type'      => array( 'type' => 'string' ),
+					'term'      => array( 'type' => 'string' ),
+					'count'     => array( 'type' => 'integer' ),
 					'layout'    => array( 'type' => 'string', 'enum' => array_keys( self::LAYOUTS ) ),
-					'show'      => array( 'type' => 'array', 'maxItems' => 5, 'items' => array( 'type' => 'string', 'enum' => array_keys( self::SHOW ) ) ),
-					'title'     => array( 'type' => 'string', 'maxLength' => 120, 'description' => 'Título de la sección. Sin él, el nombre de la categoría o «Lo más reciente»; "" para no poner título.' ),
-					'order'     => array( 'type' => 'string', 'enum' => array_keys( self::ORDERS ) ),
+					'show'      => array( 'type' => 'array', 'items' => array( 'type' => 'string' ) ),
+					'title'     => array( 'type' => 'string' ),
 					'no_repeat' => array( 'type' => 'boolean' ),
-					'sections'  => array(
-						'type'        => 'array',
-						'maxItems'    => self::MAX_SECTIONS,
-						'description' => 'Para convert: las secciones de tarjetas hechas a mano que se cambian. Sin ella, todas las reconocidas.',
-						'items'       => array(
-							'type'                 => 'object',
-							'required'             => array( 'section' ),
-							'properties'           => array(
-								'section'  => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'El título de la sección (o su id, de options).' ),
-								'term'     => array( 'type' => 'string', 'maxLength' => 200 ),
-								'taxonomy' => array( 'type' => 'string', 'maxLength' => 60 ),
-								'type'     => array( 'type' => 'string', 'maxLength' => 60 ),
-								'count'    => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => self::MAX_COUNT ),
-								'layout'   => array( 'type' => 'string', 'enum' => array_keys( self::LAYOUTS ) ),
-								'show'     => array( 'type' => 'array', 'maxItems' => 5, 'items' => array( 'type' => 'string', 'enum' => array_keys( self::SHOW ) ) ),
-							),
-							'additionalProperties' => false,
-						),
-					),
-					'position'  => array( 'type' => 'string', 'enum' => array( 'start', 'end' ) ),
-					'after'     => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'Texto visible (el título) de la sección tras la que va.' ),
-					'replace'   => array( 'type' => 'string', 'maxLength' => 40, 'description' => 'section_id de una sección de esta herramienta, para cambiarla en su lugar.' ),
-					'change_id' => array( 'type' => 'string', 'maxLength' => 32 ),
-					'plan_seal' => array( 'type' => 'string', 'maxLength' => 32, 'description' => 'Lo pone el servidor al confirmar la tarjeta: no lo escribas.' ),
+					'sections'  => array( 'type' => 'array', 'items' => array( 'type' => 'object' ) ),
+					'after'     => array( 'type' => 'string' ),
+					'replace'   => array( 'type' => 'string' ),
+					'change_id' => array( 'type' => 'string' ),
 				),
-				'additionalProperties' => false,
 			),
 			'output_schema'       => array( 'type' => 'object' ),
 			'execute_callback'    => array( __CLASS__, 'execute' ),
@@ -402,7 +393,8 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		foreach ( self::LAYOUTS as $layout => $info ) {
 			$out['disenos'][] = array( 'layout' => $layout, 'es' => $info['what'], 'cuantas' => $info['count'], 'muestra' => $info['show'] );
 		}
-		$out['ordenes'] = array_keys( self::ORDERS );
+		$out['ordenes']   = array_keys( self::ORDERS );
+		$out['como_usar'] = self::HOW_TO;
 		$out['nota']    = self::NO_VIEWS . ' ' . self::LIMITS;
 		if ( ! self::widget_ready() ) {
 			$out['nota'] = 'Para poner estas secciones hace falta DIGITALÍSIMO Elements activo en este sitio. ' . $out['nota'];
