@@ -564,9 +564,10 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
     agotado, los agotados.
   - **Conserva el acomodo y lo propio del contenedor**: las mismas tarjetas por fila que el original (leídas de su
     fila, de su rejilla o de sus columnas, también si envuelven), aunque la página sea angosta; sin marco si las
-    tarjetas no lo tenían y con marco si lo tenían; el tamaño, **el color y el peso de su título** (los que dice la
-    tarjeta, o el color y la letra «primarios» del sitio si el título clásico no dice los suyos y el sitio no los tiene
-    apagados), su relleno y la proporción de su foto; una grande y varias chicas, por renglón o titulares según cómo
+    tarjetas no lo tenían y con marco si lo tenían; el tamaño, **el color, el peso y la letra de su título** (los que
+    dice la tarjeta, o el color y el peso «primarios» del sitio si el título clásico no dice los suyos y el sitio no los
+    tiene apagados; si un título atómico no dice su peso, lo pone el tema y el listado usa el suyo), su relleno
+    declarado y la proporción de su foto; una grande y varias chicas, por renglón o titulares según cómo
     estaban; y si llevaban fecha o resumen. En celular va una por fila. El contenedor del listado es de la misma clase
     que el que sustituye y conserva TODO lo suyo salvo el acomodo interior (`kept()`): ancla, fondo, borde, márgenes,
     clases, en qué pantallas se oculta, **las condiciones de quién lo ve** (`e_display_conditions`, la visibilidad de
