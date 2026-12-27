@@ -1167,7 +1167,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		$title   = self::norm( $block['title'] );
 		$posts   = array_slice( array_values( array_unique( array_filter( array_map( 'intval', (array) ( $block['posts'] ?? array() ) ) ) ) ), 0, 24 );
 		if ( '' !== $title ) {
-			// El nombre exacto de una categoría manda aunque suene genérico («Novedades», «Noticias»). Primero la clasificación principal (categorías) y luego las demás: «Local» categoría gana a «Local» etiqueta.
+			// El nombre exacto de una categoría manda aunque suene genérico («Novedades», «Noticias»). Primero la clasificación principal (categorías) y luego las demás: una categoría gana a una etiqueta del mismo nombre.
 			$main = self::badge_taxonomy( $type, null );
 			foreach ( array_filter( array( $main, 'post_tag' !== $main ? '*' : '' ) ) as $tax ) {
 				$term = self::term( self::clean( $block['title'] ), $type, '*' === $tax ? '' : $tax );
@@ -1466,7 +1466,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		return array( 'text' => $text, 'undo' => false );
 	}
 
-	/** «cuatro entradas de «Fútbol» (categoría), lo más reciente»: lo que muestra, sin números ni nombres internos. */
+	/** «cuatro entradas de «Recetas» (categoría), lo más reciente»: lo que muestra, sin números ni nombres internos. */
 	private static function label( array $plan ) {
 		$type  = $plan['type'];
 		$count = (int) $plan['spec']['count'];

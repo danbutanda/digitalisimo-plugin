@@ -8,7 +8,7 @@
  *       2000 caracteres o menos); edita sin tarjeta un borrador de la conversación, como build-composition;
  *   L2  options sólo lee: tipos de contenido con cuántos hay, sus clasificaciones con los nombres más usados, los
  *       diseños, que no hay «lo más leído» y, con la página, sus secciones;
- *   L3  «las 4 últimas de Fútbol con foto» en una página publicada: tarjeta en llano; nada antes del «sí»; después la
+ *   L3  «las 4 últimas de Repostería con foto» en una página publicada: tarjeta en llano; nada antes del «sí»; después la
  *       sección queda en el autoguardado (lo publicado no cambia), con el listado de Elements acotado (4 por página, la
  *       categoría, sin paginar, con su identificador de consulta) y la respuesta trae la vista previa y lo que sale hoy;
  *   L4  categoría mal escrita o vacía, o un tipo sin nada publicado: ni tarjeta ni sección; el error dice las parecidas;
@@ -203,13 +203,13 @@ namespace {
 	\Elementor\Plugin::$instance->experiments     = new \Elementor\Fake_Experiments();
 
 	/* El sitio: categorías, una etiqueta con el nombre de una categoría, entradas con y sin imagen y productos. */
-	$futbol   = l_term( 'category', 'Fútbol' );
-	$beisbol  = l_term( 'category', 'Béisbol' );
-	$futamer  = l_term( 'category', 'Fútbol americano' );
-	$vacia    = l_term( 'category', 'Ajedrez' );
-	$local    = l_term( 'category', 'Local' );
-	$tag_loc  = l_term( 'post_tag', 'Local' );
-	$tag_liga = l_term( 'post_tag', 'Liguilla' );
+	$reposteria   = l_term( 'category', 'Repostería' );
+	$bolleria  = l_term( 'category', 'Bollería' );
+	$singluten  = l_term( 'category', 'Repostería sin gluten' );
+	$vacia    = l_term( 'category', 'Catering' );
+	$tempo    = l_term( 'category', 'Temporada' );
+	$tag_tempo  = l_term( 'post_tag', 'Temporada' );
+	$tag_horno = l_term( 'post_tag', 'Horneado' );
 	$bombas   = l_term( 'product_cat', 'Bombas' );
 	function l_post( $title, array $terms = array(), $thumb = true, $type = 'post', $status = 'publish' ) {
 		$id = wp_insert_post( array( 'post_type' => $type, 'post_status' => $status, 'post_title' => $title, 'post_author' => 1 ) );
@@ -226,20 +226,20 @@ namespace {
 	}
 	$notas = array();
 	for ( $i = 1; $i <= 7; $i++ ) {
-		$notas['f'][] = l_post( 'Nota de fútbol ' . chr( 64 + $i ), array( $futbol ) );
+		$notas['f'][] = l_post( 'Nota de repostería ' . chr( 64 + $i ), array( $reposteria ) );
 	}
 	for ( $i = 1; $i <= 3; $i++ ) {
-		$notas['b'][] = l_post( 'Nota de béisbol ' . chr( 64 + $i ), array( $beisbol, $tag_liga ), 1 !== $i );
+		$notas['b'][] = l_post( 'Nota de bollería ' . chr( 64 + $i ), array( $bolleria, $tag_horno ), 1 !== $i );
 	}
-	$notas['l'][] = l_post( 'Nota local A', array( $local, $tag_loc ) );
-	$notas['a'][] = l_post( 'Nota de americano A', array( $futamer ) );
-	l_post( 'Borrador de ajedrez', array( $vacia ), true, 'post', 'draft' );
+	$notas['l'][] = l_post( 'Nota de temporada A', array( $tempo, $tag_tempo ) );
+	$notas['a'][] = l_post( 'Nota sin gluten A', array( $singluten ) );
+	l_post( 'Borrador de catering', array( $vacia ), true, 'post', 'draft' );
 
 	/* La portada publicada: una sección clásica, una atómica y un pie de sección. */
 	$portada = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Inicio', 'post_author' => 1 ) );
 	$GLOBALS['meta'][ $portada ]['_elementor_edit_mode'] = 'builder';
 	$tree = array(
-		array( 'id' => 'aaa0001', 'elType' => 'container', 'settings' => array(), 'elements' => array( array( 'id' => 'aaa0002', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Bienvenidos al diario' ), 'elements' => array() ) ) ),
+		array( 'id' => 'aaa0001', 'elType' => 'container', 'settings' => array(), 'elements' => array( array( 'id' => 'aaa0002', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Bienvenidos a la panadería' ), 'elements' => array() ) ) ),
 		array( 'id' => 'bbb0001', 'elType' => 'e-flexbox', 'settings' => array(), 'elements' => array( array( 'id' => 'bbb0002', 'elType' => 'widget', 'widgetType' => 'e-heading', 'settings' => array( 'title' => array( '$$type' => 'html-v3', 'value' => array( 'content' => array( '$$type' => 'string', 'value' => 'Noticias de hoy' ) ) ) ), 'elements' => array() ) ) ),
 		array( 'id' => 'ccc0001', 'elType' => 'container', 'settings' => array(), 'elements' => array( array( 'id' => 'ccc0002', 'elType' => 'widget', 'widgetType' => 'text-editor', 'settings' => array( 'editor' => '<p>Suscríbete al boletín</p>' ), 'elements' => array() ) ) ),
 	);
@@ -292,18 +292,18 @@ namespace {
 	$tipos = array_column( $data['tipos'] ?? array(), null, 'type' );
 	check( ! t_card( $ev ) && array( 'post', 'product' ) === array_keys( $tipos ) && 12 === ( $tipos['post']['publicadas'] ?? 0 ) && 'Entradas' === $tipos['post']['nombre'], 'L2: options sin tarjeta da los tipos con listado (sin páginas, medios ni plantillas) y cuántos hay publicados: ' . t_json( array_keys( $tipos ) ) . ' ' . l_said() );
 	$clas = array_column( $tipos['post']['clasificaciones'] ?? array(), null, 'taxonomy' );
-	check( array( 'category', 'post_tag' ) === array_keys( $clas ) && 'Fútbol' === ( $clas['category']['mas_usadas'][0]['nombre'] ?? '' ) && 7 === ( $clas['category']['mas_usadas'][0]['publicadas'] ?? 0 ) && ! in_array( 'Ajedrez', array_column( $clas['category']['mas_usadas'], 'nombre' ), true ), 'L2: sus clasificaciones visibles con los nombres más usados primero, sin las vacías ni las ocultas: ' . t_json( $clas ) );
+	check( array( 'category', 'post_tag' ) === array_keys( $clas ) && 'Repostería' === ( $clas['category']['mas_usadas'][0]['nombre'] ?? '' ) && 7 === ( $clas['category']['mas_usadas'][0]['publicadas'] ?? 0 ) && ! in_array( 'Catering', array_column( $clas['category']['mas_usadas'], 'nombre' ), true ), 'L2: sus clasificaciones visibles con los nombres más usados primero, sin las vacías ni las ocultas: ' . t_json( $clas ) );
 	check( array( 'grid', 'featured', 'list', 'headlines' ) === array_column( $data['disenos'] ?? array(), 'layout' ) && false !== strpos( (string) ( $data['nota'] ?? '' ), 'lo más leído' ) && ! in_array( 'views', $data['ordenes'] ?? array( 'views' ), true ), 'L2: los cuatro diseños y la nota de que no hay «lo más leído»' );
-	check( array( 'Bienvenidos al diario', 'Noticias de hoy', 'Suscríbete al boletín' ) === ( $data['secciones'] ?? null ) && array() === ( $data['listados'] ?? null ), 'L2: con la página, sus secciones por su texto visible (clásicas y atómicas): ' . t_json( $data['secciones'] ?? null ) );
+	check( array( 'Bienvenidos a la panadería', 'Noticias de hoy', 'Suscríbete al boletín' ) === ( $data['secciones'] ?? null ) && array() === ( $data['listados'] ?? null ), 'L2: con la página, sus secciones por su texto visible (clásicas y atómicas): ' . t_json( $data['secciones'] ?? null ) );
 	check( strlen( t_json( $data ) ) < 6000, 'L2: options cabe de sobra en lo que el Asistente le pasa al modelo (' . strlen( t_json( $data ) ) . ' bytes)' );
 
-	/* ---------------- L3: las 4 últimas de Fútbol con foto ---------------- */
-	$in   = array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Fútbol', 'count' => 4, 'layout' => 'grid', 'show' => array( 'image', 'date' ) );
-	$ev   = t_ask( $NAME, $in, 'pon en la portada las 4 últimas de Fútbol con foto' );
+	/* ---------------- L3: las 4 últimas de Repostería con foto ---------------- */
+	$in   = array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Repostería', 'count' => 4, 'layout' => 'grid', 'show' => array( 'image', 'date' ) );
+	$ev   = t_ask( $NAME, $in, 'pon en la portada las 4 últimas de Repostería con foto' );
 	$card = t_card( $ev );
 	check( $card && 'write' === $card['kind'] && false === $card['ack'] && true === $card['undo'], 'L3: va a la tarjeta, sin casilla, con deshacer: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
 	$text = (string) ( $card['text'] ?? '' );
-	check( t_plain( $text ) && false !== strpos( $text, '«Inicio»' ) && false !== strpos( $text, 'se actualiza sola' ) && false !== strpos( $text, 'cuatro entradas de «Fútbol» (categoría)' ) && false !== strpos( $text, 'con foto y fecha' ) && false !== strpos( $text, 'al final' ), 'L3: la tarjeta lo dice en llano (qué, de dónde, cuántas, dónde), sin números ni nombres internos: ' . $text );
+	check( t_plain( $text ) && false !== strpos( $text, '«Inicio»' ) && false !== strpos( $text, 'se actualiza sola' ) && false !== strpos( $text, 'cuatro entradas de «Repostería» (categoría)' ) && false !== strpos( $text, 'con foto y fecha' ) && false !== strpos( $text, 'al final' ), 'L3: la tarjeta lo dice en llano (qué, de dónde, cuántas, dónde), sin números ni nombres internos: ' . $text );
 	check( false !== strpos( $text, 'Tu sitio no cambia todavía' ), 'L3: y dice que el sitio no cambia hasta publicar: ' . $text );
 	check( l_live( $portada ) === $tree && empty( $GLOBALS['autosaves'][ $portada ] ) && empty( $GLOBALS['saves'] ), 'L3: nada se escribe antes del «sí»' );
 	$done = t_yes( $ev );
@@ -315,26 +315,26 @@ namespace {
 	$sec  = $ours[0];
 	$lst  = l_listings( $sec );
 	$s    = $lst[0]['settings'] ?? array();
-	check( 'container' === $sec['elType'] && 1 === count( $lst ) && 'Fútbol' === ( l_heading( $sec )['settings']['title'] ?? '' ) && preg_match( '/^[0-9a-f]{7}$/', $sec['id'] ), 'L3: un contenedor con el título «Fútbol» y un listado de Elements' );
-	check( 'cards' === ( $s['_skin'] ?? '' ) && 'post' === ( $s['posts_post_type'] ?? '' ) && array( 'terms' ) === ( $s['posts_include'] ?? null ) && array( (string) $futbol->term_taxonomy_id ) === ( $s['posts_include_term_ids'] ?? null ) && 4 === ( $s['cards_posts_per_page'] ?? 0 ), 'L3: el listado pide las 4 de esa categoría: ' . t_json( array_intersect_key( $s, array_flip( array( '_skin', 'posts_post_type', 'posts_include', 'posts_include_term_ids', 'cards_posts_per_page' ) ) ) ) );
+	check( 'container' === $sec['elType'] && 1 === count( $lst ) && 'Repostería' === ( l_heading( $sec )['settings']['title'] ?? '' ) && preg_match( '/^[0-9a-f]{7}$/', $sec['id'] ), 'L3: un contenedor con el título «Repostería» y un listado de Elements' );
+	check( 'cards' === ( $s['_skin'] ?? '' ) && 'post' === ( $s['posts_post_type'] ?? '' ) && array( 'terms' ) === ( $s['posts_include'] ?? null ) && array( (string) $reposteria->term_taxonomy_id ) === ( $s['posts_include_term_ids'] ?? null ) && 4 === ( $s['cards_posts_per_page'] ?? 0 ), 'L3: el listado pide las 4 de esa categoría: ' . t_json( array_intersect_key( $s, array_flip( array( '_skin', 'posts_post_type', 'posts_include', 'posts_include_term_ids', 'cards_posts_per_page' ) ) ) ) );
 	check( 'post_date' === $s['posts_orderby'] && 'desc' === $s['posts_order'] && '' === $s['pagination_type'] && 'digitalisimo_ia_lista' === $s['posts_query_id'] && 'yes' === $s['posts_ignore_sticky_posts'], 'L3: lo más reciente primero, sin paginar y con su identificador de consulta (la consulta acotada)' );
 	check( '4' === $s['cards_columns'] && '2' === $s['cards_columns_tablet'] && '1' === $s['cards_columns_mobile'] && 'top' === $s['cards_thumbnail'] && array( 'date' ) === $s['cards_meta_data'] && '' === $s['cards_show_excerpt'] && '' === $s['cards_show_badge'], 'L3: cuatro columnas en escritorio, dos en tableta y una en celular; foto y fecha, sin resumen ni distintivo' );
 	check( 'ok' === ( t_sent()['estado'] ?? '' ) && ! empty( $sent['change_id'] ) && $sec['id'] === ( $sent['section_id'] ?? '' ) && 'guardada_sin_publicar' === ( $sent['estado'] ?? '' ) && false !== strpos( (string) ( $sent['nota'] ?? '' ), 'publish-document' ), 'L3: la respuesta trae change_id, section_id y dice que falta publicar: ' . l_said() );
 	check( false !== strpos( (string) ( $sent['preview_url'] ?? '' ), 'preview=true' ) && false !== strpos( (string) $sent['preview_url'], 'preview_nonce=' ) && false !== strpos( (string) ( $sent['vista_previa'] ?? '' ), 'preview_url' ) && false !== strpos( (string) ( $sent['edit_url'] ?? '' ), 'action=elementor' ), 'L3: con la vista previa de WordPress entera (sin su nonce enseñaría lo publicado) y el enlace para editar: ' . t_json( array( $sent['preview_url'] ?? '', $sent['edit_url'] ?? '' ) ) );
-	check( array( 'Nota de fútbol G', 'Nota de fútbol F', 'Nota de fútbol E', 'Nota de fútbol D' ) === ( $sent['ahora_salen'] ?? null ), 'L3: y lo que sale hoy, comprobado (las 4 más nuevas de Fútbol): ' . t_json( $sent['ahora_salen'] ?? null ) );
+	check( array( 'Nota de repostería G', 'Nota de repostería F', 'Nota de repostería E', 'Nota de repostería D' ) === ( $sent['ahora_salen'] ?? null ), 'L3: y lo que sale hoy, comprobado (las 4 más nuevas de Repostería): ' . t_json( $sent['ahora_salen'] ?? null ) );
 	$change_l3 = (string) $sent['change_id'];
 
 	/* ---------------- L4: categoría mal escrita, vacía o tipo sin nada ---------------- */
 	l_reset( $portada, $tree );
 	$GLOBALS['saves'] = array();
-	$ev  = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Futbool', 'count' => 4 ), 'las 4 últimas de Futbool' );
+	$ev  = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Reposterria', 'count' => 4 ), 'las 4 últimas de Reposterria' );
 	$msg = l_said();
 	check( l_refused( $ev, $portada, $tree ) && empty( $GLOBALS['saves'] ), 'L4: una categoría mal escrita no crea tarjeta ni sección' );
-	check( false !== strpos( $msg, 'No encontré' ) && false !== strpos( $msg, 'Parecidas: «Fútbol» (categoría, 7)' ) && false !== strpos( $msg, 'Las más usadas: «Fútbol» (categoría, 7), «Béisbol» (categoría, 3)' ) && false !== strpos( $msg, 'no elijas otra' ), 'L4: dice que no existe y sugiere las parecidas, sin elegir por la persona: ' . $msg );
+	check( false !== strpos( $msg, 'No encontré' ) && false !== strpos( $msg, 'Parecidas: «Repostería» (categoría, 7)' ) && false !== strpos( $msg, 'Las más usadas: «Repostería» (categoría, 7), «Bollería» (categoría, 3)' ) && false !== strpos( $msg, 'no elijas otra' ), 'L4: dice que no existe y sugiere las parecidas, sin elegir por la persona: ' . $msg );
 	check( false !== strpos( $msg, 'No se aplicó nada' ) && 'error' === ( t_sent()['estado'] ?? '' ), 'L4: y el modelo recibe que no se aplicó nada: ' . $msg );
-	$ev  = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Ajedrez' ), 'lo último de Ajedrez' );
+	$ev  = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Catering' ), 'lo último de Catering' );
 	$msg = l_said();
-	check( l_refused( $ev, $portada, $tree ) && false !== strpos( $msg, '«Ajedrez» existe pero no tiene entradas que mostrar' ) && false !== strpos( $msg, '«Fútbol» (7)' ), 'L4: una categoría sin nada publicado (sólo un borrador) no deja una sección vacía y dice cuáles sí tienen: ' . $msg );
+	check( l_refused( $ev, $portada, $tree ) && false !== strpos( $msg, '«Catering» existe pero no tiene entradas que mostrar' ) && false !== strpos( $msg, '«Repostería» (7)' ), 'L4: una categoría sin nada publicado (sólo un borrador) no deja una sección vacía y dice cuáles sí tienen: ' . $msg );
 	$ev  = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'type' => 'product' ), 'los productos más nuevos' );
 	$msg = l_said();
 	check( l_refused( $ev, $portada, $tree ) && false !== strpos( $msg, 'no hay productos que mostrar' ), 'L4: un tipo de contenido sin nada publicado tampoco: ' . $msg );
@@ -342,23 +342,23 @@ namespace {
 	check( l_refused( $ev, $portada, $tree ) && false !== strpos( l_said(), '«Entradas»' ), 'L4: un tipo de contenido que no existe dice cuáles hay: ' . l_said() );
 
 	/* ---------------- L5: sin acentos; el mismo nombre en dos clasificaciones ---------------- */
-	$ev   = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'term' => 'futbol', 'count' => 3 ), 'lo ultimo de futbol' );
+	$ev   = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'term' => 'reposteria', 'count' => 3 ), 'lo ultimo de reposteria' );
 	$card = t_card( $ev );
-	check( $card && false !== strpos( $card['text'], 'tres entradas de «Fútbol» (categoría)' ), 'L5: «futbol» sin acento ni mayúscula es «Fútbol», y la tarjeta dice el nombre real: ' . t_json( $card ?: l_said() ) );
-	$ev   = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Local' ), 'lo último de Local' );
+	check( $card && false !== strpos( $card['text'], 'tres entradas de «Repostería» (categoría)' ), 'L5: «reposteria» sin acento ni mayúscula es «Repostería», y la tarjeta dice el nombre real: ' . t_json( $card ?: l_said() ) );
+	$ev   = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Temporada' ), 'lo último de Temporada' );
 	$msg  = l_said();
-	check( ! t_card( $ev ) && false !== strpos( $msg, 'Hay dos que coinciden con «Local»' ) && false !== strpos( $msg, '(categoría, 1)' ) && false !== strpos( $msg, '(etiqueta, 1)' ), 'L5: un nombre que es categoría y etiqueta se pregunta: ' . $msg );
-	$ev   = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Local', 'taxonomy' => 'etiqueta' ), 'la etiqueta Local' );
+	check( ! t_card( $ev ) && false !== strpos( $msg, 'Hay dos que coinciden con «Temporada»' ) && false !== strpos( $msg, '(categoría, 1)' ) && false !== strpos( $msg, '(etiqueta, 1)' ), 'L5: un nombre que es categoría y etiqueta se pregunta: ' . $msg );
+	$ev   = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Temporada', 'taxonomy' => 'etiqueta' ), 'la etiqueta Temporada' );
 	$card = t_card( $ev );
-	check( $card && false !== strpos( $card['text'], 'de «Local» (etiqueta)' ), 'L5: con la clasificación dicha en llano se resuelve: ' . t_json( $card ?: l_said() ) );
-	$ev   = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'term' => 'americano' ), 'lo de americano' );
+	check( $card && false !== strpos( $card['text'], 'de «Temporada» (etiqueta)' ), 'L5: con la clasificación dicha en llano se resuelve: ' . t_json( $card ?: l_said() ) );
+	$ev   = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'term' => 'gluten' ), 'lo de sin gluten' );
 	$card = t_card( $ev );
-	check( $card && false !== strpos( $card['text'], '«Fútbol americano»' ), 'L5: una parte del nombre que sólo coincide con una se entiende y la tarjeta la nombra entera: ' . t_json( $card ?: l_said() ) );
+	check( $card && false !== strpos( $card['text'], '«Repostería sin gluten»' ), 'L5: una parte del nombre que sólo coincide con una se entiende y la tarjeta la nombra entera: ' . t_json( $card ?: l_said() ) );
 	check( l_live( $portada ) === $tree && empty( $GLOBALS['autosaves'][ $portada ] ), 'L5: ninguna de esas tarjetas sin confirmar escribió nada' );
 
 	/* ---------------- L6: los diseños ---------------- */
 	$plan = function ( array $more ) use ( $CLASS, $portada ) { return $CLASS::plan( array_merge( array( 'action' => 'add', 'post_id' => $portada ), $more ) ); };
-	$p    = $plan( array( 'layout' => 'featured', 'count' => 4, 'term' => 'Fútbol' ) );
+	$p    = $plan( array( 'layout' => 'featured', 'count' => 4, 'term' => 'Repostería' ) );
 	$lst  = is_wp_error( $p ) ? array() : l_listings( $p['section'] );
 	$a    = $lst[0]['settings'] ?? array();
 	$b    = $lst[1]['settings'] ?? array();
@@ -397,7 +397,7 @@ namespace {
 	$GLOBALS['meta'][ $portada ]['_wp_page_template'] = 'elementor_header_footer';
 	check( '4' === l_listings( $plan( array( 'layout' => 'grid', 'count' => 4 ) )['section'] )[0]['settings']['cards_columns'], 'L6: con la plantilla de ancho completo del constructor esa página ya no es angosta: cuatro columnas' );
 	unset( $GLOBALS['meta'][ $portada ]['_wp_page_template'], $GLOBALS['block_theme'] );
-	$p    = $plan( array( 'layout' => 'grid', 'count' => 3, 'show' => array( 'image', 'category', 'excerpt' ), 'term' => 'Béisbol' ) );
+	$p    = $plan( array( 'layout' => 'grid', 'count' => 3, 'show' => array( 'image', 'category', 'excerpt' ), 'term' => 'Bollería' ) );
 	$s    = l_listings( $p['section'] )[0]['settings'];
 	check( 'yes' === $s['cards_show_badge'] && 'category' === $s['cards_badge_taxonomy'] && 'yes' === $s['cards_show_excerpt'] && array() === $s['cards_meta_data'], 'L6: con category cada tarjeta lleva su categoría; sin date, no lleva fecha' );
 	foreach ( array( array( 'count' => 0 ), array( 'count' => 13 ), array( 'count' => -1 ), array( 'layout' => 'featured', 'count' => 1 ), array( 'layout' => 'carrusel' ), array( 'order' => 'views' ) ) as $bad ) {
@@ -423,24 +423,24 @@ namespace {
 		$perm  = $CLASS::permission( $input );
 		return true === $perm ? wp_get_ability( $TOOL )->execute( $input ) : $perm;
 	};
-	$r1  = $mcp( array( 'action' => 'add', 'position' => 'start', 'term' => 'Béisbol', 'count' => 3, 'title' => '' ) );
+	$r1  = $mcp( array( 'action' => 'add', 'position' => 'start', 'term' => 'Bollería', 'count' => 3, 'title' => '' ) );
 	$st  = l_staged( $portada );
 	check( ! is_wp_error( $r1 ) && $r1['section_id'] === $st[0]['id'] && null === l_heading( $st[0] ) && array_slice( $st, 1 ) === $tree, 'L7: position start la pone al principio; title "" no pone título: ' . ( is_wp_error( $r1 ) ? $r1->get_error_message() : t_json( array_column( $st, 'id' ) ) ) );
 	check( 1 === ( $r1['sin_foto'] ?? 0 ) && false !== strpos( $r1['nota'], '1 de las 3 que salen ahora no tiene imagen destacada y sale sin foto' ), 'L7: avisa que una de las que salen hoy no tiene imagen destacada: ' . $r1['nota'] );
-	$r2  = $mcp( array( 'action' => 'add', 'after' => 'noticias de hoy', 'term' => 'Fútbol', 'count' => 2, 'layout' => 'headlines' ) );
+	$r2  = $mcp( array( 'action' => 'add', 'after' => 'noticias de hoy', 'term' => 'Repostería', 'count' => 2, 'layout' => 'headlines' ) );
 	$st  = l_staged( $portada );
 	check( ! is_wp_error( $r2 ) && array( $r1['section_id'], 'aaa0001', 'bbb0001', $r2['section_id'], 'ccc0001' ) === array_column( $st, 'id' ), 'L7: after la pone tras la sección que tiene ese texto (aquí, una atómica): ' . ( is_wp_error( $r2 ) ? $r2->get_error_message() : t_json( array_column( $st, 'id' ) ) ) );
 	$card = $CLASS::card( array( 'action' => 'add', 'post_id' => $portada, 'after' => 'Bienvenidos' ) );
-	check( $card && false !== strpos( $card['text'], 'después de «Bienvenidos al diario»' ), 'L7: y la tarjeta dice después de cuál: ' . ( $card['text'] ?? '' ) );
-	$bad = $mcp( array( 'action' => 'add', 'after' => 'Economía' ) );
-	check( is_wp_error( $bad ) && false !== strpos( $bad->get_error_message(), 'No encontré una sección con el texto «Economía»' ) && false !== strpos( $bad->get_error_message(), '«Bienvenidos al diario»' ), 'L7: un texto que no está en la página dice con qué empiezan sus secciones: ' . ( is_wp_error( $bad ) ? $bad->get_error_message() : 'pasó' ) );
+	check( $card && false !== strpos( $card['text'], 'después de «Bienvenidos a la panadería»' ), 'L7: y la tarjeta dice después de cuál: ' . ( $card['text'] ?? '' ) );
+	$bad = $mcp( array( 'action' => 'add', 'after' => 'Pedidos' ) );
+	check( is_wp_error( $bad ) && false !== strpos( $bad->get_error_message(), 'No encontré una sección con el texto «Pedidos»' ) && false !== strpos( $bad->get_error_message(), '«Bienvenidos a la panadería»' ), 'L7: un texto que no está en la página dice con qué empiezan sus secciones: ' . ( is_wp_error( $bad ) ? $bad->get_error_message() : 'pasó' ) );
 	$opt = $mcp( array( 'action' => 'options' ) );
-	check( 2 === count( $opt['listados'] ) && array( 'section_id' => $r2['section_id'], 'titulo' => 'Fútbol', 'type' => 'post', 'term' => 'Fútbol', 'count' => '2', 'layout' => 'headlines' ) == $opt['listados'][1], 'L7: options lista las secciones que ya puso la herramienta, con lo que muestran: ' . t_json( $opt['listados'] ) );
-	$r3  = $mcp( array( 'action' => 'add', 'replace' => $r2['section_id'], 'term' => 'Fútbol', 'count' => 6, 'layout' => 'grid' ) );
+	check( 2 === count( $opt['listados'] ) && array( 'section_id' => $r2['section_id'], 'titulo' => 'Repostería', 'type' => 'post', 'term' => 'Repostería', 'count' => '2', 'layout' => 'headlines' ) == $opt['listados'][1], 'L7: options lista las secciones que ya puso la herramienta, con lo que muestran: ' . t_json( $opt['listados'] ) );
+	$r3  = $mcp( array( 'action' => 'add', 'replace' => $r2['section_id'], 'term' => 'Repostería', 'count' => 6, 'layout' => 'grid' ) );
 	$st  = l_staged( $portada );
 	check( ! is_wp_error( $r3 ) && 5 === count( $st ) && $r3['section_id'] === $st[3]['id'] && 6 === l_listings( $st[3] )[0]['settings']['cards_posts_per_page'] && 2 === count( l_ours( $st ) ), 'L7: replace cambia la sección en su lugar (seis en tarjetas donde había dos titulares), sin dejar la anterior' );
 	$card = $CLASS::card( array( 'action' => 'add', 'post_id' => $portada, 'replace' => $r3['section_id'], 'count' => 3 ) );
-	check( $card && 0 === strpos( $card['text'], 'Voy a cambiar en la página «Inicio» la sección que se actualiza sola «Fútbol»: ahora mostrará tres entradas' ), 'L7: su tarjeta dice que cambia esa sección: ' . ( $card['text'] ?? '' ) );
+	check( $card && 0 === strpos( $card['text'], 'Voy a cambiar en la página «Inicio» la sección que se actualiza sola «Repostería»: ahora mostrará tres entradas' ), 'L7: su tarjeta dice que cambia esa sección: ' . ( $card['text'] ?? '' ) );
 	foreach ( array( 'aaa0001', 'bbb0001', 'noexiste' ) as $other ) {
 		$bad = $mcp( array( 'action' => 'add', 'replace' => $other ) );
 		check( is_wp_error( $bad ) && l_staged( $portada ) === $st, 'L7: replace no toca una sección que no puso esta herramienta (' . $other . ')' );
@@ -627,17 +627,17 @@ namespace {
 	do_action( 'elementor/query/query_results', $q, $other );
 	check( 0 === $q->found_posts, 'L12: los listados de otros no se tocan' );
 	$GLOBALS['term_queries'] = array();
-	$plan( array( 'term' => 'Fútbol' ) );
-	$plan( array( 'term' => 'Futbool' ) );
+	$plan( array( 'term' => 'Repostería' ) );
+	$plan( array( 'term' => 'Reposterria' ) );
 	$numbers = array_map( function ( $a ) { return (int) ( $a['number'] ?? 0 ); }, $GLOBALS['term_queries'] );
 	check( $numbers && min( $numbers ) >= 1 && max( $numbers ) <= 200, 'L12: las búsquedas de categorías van siempre con tope (nunca todas): ' . implode( ', ', $numbers ) );
 
 	/* ---------------- L13: por el MCP y otro tipo de contenido ---------------- */
 	l_reset( $portada, $tree );
-	$r = wp_get_ability( $TOOL )->execute( array( 'action' => 'add', 'page' => 'Inicio', 'term' => 'liguilla', 'count' => 2, 'layout' => 'list', 'order' => 'title' ) );
+	$r = wp_get_ability( $TOOL )->execute( array( 'action' => 'add', 'page' => 'Inicio', 'term' => 'horneado', 'count' => 2, 'layout' => 'list', 'order' => 'title' ) );
 	check( ! is_wp_error( $r ) && ! empty( $r['change_id'] ) && ! isset( $r['confirm_code'] ) && 1 === count( l_ours( l_staged( $portada ) ) ), 'L13: por el MCP (sin chat) corre en una llamada, por el título de la página y una etiqueta: ' . ( is_wp_error( $r ) ? $r->get_error_message() : $r['muestra'] ) );
 	$s = l_listings( l_ours( l_staged( $portada ) )[0] )[0]['settings'];
-	check( 'post_title' === $s['posts_orderby'] && 'asc' === $s['posts_order'] && array( (string) $tag_liga->term_taxonomy_id ) === $s['posts_include_term_ids'] && false !== strpos( $r['muestra'], 'por orden alfabético' ), 'L13: con el orden pedido' );
+	check( 'post_title' === $s['posts_orderby'] && 'asc' === $s['posts_order'] && array( (string) $tag_horno->term_taxonomy_id ) === $s['posts_include_term_ids'] && false !== strpos( $r['muestra'], 'por orden alfabético' ), 'L13: con el orden pedido' );
 	for ( $i = 1; $i <= 3; $i++ ) {
 		l_post( 'Bomba sumergible ' . chr( 64 + $i ), array( $bombas ), true, 'product' );
 	}
@@ -646,7 +646,7 @@ namespace {
 	$s    = is_wp_error( $p ) ? array() : l_listings( $p['section'] )[0]['settings'];
 	check( $card && false !== strpos( $card['text'], 'tres productos de «Bombas» (categoría de producto)' ) && 'product' === ( $s['posts_post_type'] ?? '' ) && array( (string) $bombas->term_taxonomy_id ) === ( $s['posts_include_term_ids'] ?? null ) && 'product_cat' === ( $s['cards_badge_taxonomy'] ?? '' ), 'L13: vale para otro tipo de contenido con su propia clasificación (dicho en llano: «productos», «bombas»): ' . ( $card['text'] ?? ( is_wp_error( $p ) ? $p->get_error_message() : '' ) ) );
 	check( $rule === (string) apply_filters( 'digitalisimo_ai_assistant_context', '' ), 'L13: y la regla del modelo es la misma en cualquier sitio (no nombra categorías ni giros)' );
-	check( ! preg_match( '/f[uú]tbol|b[eé]isbol|deport/i', $rule . $desc ), 'L13: ni la regla ni la descripción nombran un giro o una categoría concretos' );
+	check( ! array_filter( $GLOBALS['terms'], function ( $t ) use ( $rule, $desc ) { return false !== mb_stripos( $rule . $desc, (string) $t->name ); } ), 'L13: ni la regla ni la descripción nombran un giro o una categoría concretos' );
 
 	/* ---------------- L14: lo que encontró la revisión adversarial ---------------- */
 	l_reset( $portada, $tree );
@@ -674,26 +674,26 @@ namespace {
 	// (b) «No repetir»: lo que ya muestran los listados de arriba no cuenta como «lo que sale hoy».
 	l_reset( $portada, $tree );
 	$top = $mcp( array( 'action' => 'add', 'position' => 'start', 'count' => 4, 'title' => 'Lo más reciente' ) );
-	check( ! is_wp_error( $top ) && array( 'Nota de americano A', 'Nota local A', 'Nota de béisbol C', 'Nota de béisbol B' ) === $top['ahora_salen'], 'L14: arriba, lo más reciente del sitio: ' . t_json( is_wp_error( $top ) ? $top->get_error_message() : $top['ahora_salen'] ) );
-	$empty = $mcp( array( 'action' => 'add', 'term' => 'Local', 'taxonomy' => 'category', 'no_repeat' => true ) );
-	check( is_wp_error( $empty ) && false !== strpos( $empty->get_error_message(), 'Con no_repeat esta sección quedaría vacía' ) && false !== strpos( $empty->get_error_message(), '«Local»' ) && 1 === count( l_ours( l_staged( $portada ) ) ), 'L14: con no_repeat, una categoría cuyas entradas ya salen todas arriba no deja una sección vacía: ' . ( is_wp_error( $empty ) ? $empty->get_error_message() : 'la creó' ) );
-	$some = $mcp( array( 'action' => 'add', 'term' => 'Béisbol', 'no_repeat' => true, 'count' => 3 ) );
-	check( ! is_wp_error( $some ) && array( 'Nota de béisbol A' ) === $some['ahora_salen'] && false !== strpos( $some['nota'], 'Hoy sólo hay 1 de las 3' ), 'L14: y lo que dice que sale hoy es lo que de verdad queda sin repetir: ' . t_json( is_wp_error( $some ) ? $some->get_error_message() : $some['ahora_salen'] ) );
-	$plain = $mcp( array( 'action' => 'add', 'term' => 'Local', 'taxonomy' => 'category', 'position' => 'start', 'no_repeat' => true ) );
-	check( ! is_wp_error( $plain ) && array( 'Nota local A' ) === $plain['ahora_salen'], 'L14: la misma categoría, puesta arriba de todo, sí tiene qué mostrar' );
+	check( ! is_wp_error( $top ) && array( 'Nota sin gluten A', 'Nota de temporada A', 'Nota de bollería C', 'Nota de bollería B' ) === $top['ahora_salen'], 'L14: arriba, lo más reciente del sitio: ' . t_json( is_wp_error( $top ) ? $top->get_error_message() : $top['ahora_salen'] ) );
+	$empty = $mcp( array( 'action' => 'add', 'term' => 'Temporada', 'taxonomy' => 'category', 'no_repeat' => true ) );
+	check( is_wp_error( $empty ) && false !== strpos( $empty->get_error_message(), 'Con no_repeat esta sección quedaría vacía' ) && false !== strpos( $empty->get_error_message(), '«Temporada»' ) && 1 === count( l_ours( l_staged( $portada ) ) ), 'L14: con no_repeat, una categoría cuyas entradas ya salen todas arriba no deja una sección vacía: ' . ( is_wp_error( $empty ) ? $empty->get_error_message() : 'la creó' ) );
+	$some = $mcp( array( 'action' => 'add', 'term' => 'Bollería', 'no_repeat' => true, 'count' => 3 ) );
+	check( ! is_wp_error( $some ) && array( 'Nota de bollería A' ) === $some['ahora_salen'] && false !== strpos( $some['nota'], 'Hoy sólo hay 1 de las 3' ), 'L14: y lo que dice que sale hoy es lo que de verdad queda sin repetir: ' . t_json( is_wp_error( $some ) ? $some->get_error_message() : $some['ahora_salen'] ) );
+	$plain = $mcp( array( 'action' => 'add', 'term' => 'Temporada', 'taxonomy' => 'category', 'position' => 'start', 'no_repeat' => true ) );
+	check( ! is_wp_error( $plain ) && array( 'Nota de temporada A' ) === $plain['ahora_salen'], 'L14: la misma categoría, puesta arriba de todo, sí tiene qué mostrar' );
 	// (c) Dos categorías con el mismo nombre (cada una dentro de otra): se dicen con su categoría madre y se eligen.
-	$dep  = l_term( 'category', 'Deportes' );
-	$pol  = l_term( 'category', 'Política' );
+	$dep  = l_term( 'category', 'Cocina' );
+	$pol  = l_term( 'category', 'Negocio' );
 	$op1  = l_term( 'category', 'Opinión', 'opinion' );
-	$op2  = l_term( 'category', 'Opinión', 'opinion-politica' );
+	$op2  = l_term( 'category', 'Opinión', 'opinion-negocio' );
 	$op1->parent = $dep->term_id;
 	$op2->parent = $pol->term_id;
-	l_post( 'Columna deportiva', array( $op1 ) );
-	l_post( 'Columna política', array( $op2 ) );
+	l_post( 'Columna de cocina', array( $op1 ) );
+	l_post( 'Columna de negocio', array( $op2 ) );
 	$amb = $plan( array( 'term' => 'Opinión' ) );
-	check( is_wp_error( $amb ) && false !== strpos( $amb->get_error_message(), 'dentro de «Deportes» [term: opinion]' ) && false !== strpos( $amb->get_error_message(), 'dentro de «Política» [term: opinion-politica]' ), 'L14: dos categorías con el mismo nombre se dicen con su categoría madre y su nombre interno: ' . ( is_wp_error( $amb ) ? $amb->get_error_message() : 'eligió una' ) );
-	$one = $plan( array( 'term' => 'opinion-politica' ) );
-	check( ! is_wp_error( $one ) && (int) $op2->term_taxonomy_id === $one['spec']['term'] && array( 'Columna política' ) === array_map( 'get_the_title', $one['ids'] ), 'L14: y con ese nombre interno se elige la que es' );
+	check( is_wp_error( $amb ) && false !== strpos( $amb->get_error_message(), 'dentro de «Cocina» [term: opinion]' ) && false !== strpos( $amb->get_error_message(), 'dentro de «Negocio» [term: opinion-negocio]' ), 'L14: dos categorías con el mismo nombre se dicen con su categoría madre y su nombre interno: ' . ( is_wp_error( $amb ) ? $amb->get_error_message() : 'eligió una' ) );
+	$one = $plan( array( 'term' => 'opinion-negocio' ) );
+	check( ! is_wp_error( $one ) && (int) $op2->term_taxonomy_id === $one['spec']['term'] && array( 'Columna de negocio' ) === array_map( 'get_the_title', $one['ids'] ), 'L14: y con ese nombre interno se elige la que es' );
 
 	/* ---------------- L15: de tarjetas hechas a mano a listados ---------------- */
 	function get_the_terms( $id, $tax ) { $out = array(); foreach ( $GLOBALS['rel'][ (int) $id ][ $tax ] ?? array() as $t ) $out[] = $GLOBALS['terms'][ $t ]; return $out ?: false; }
@@ -714,11 +714,11 @@ namespace {
 	$find    = function ( array $page, &$rej = array() ) use ( $CLASS ) { return Digitalisimo_AI_Fixed_Cards::find( $page, array( $CLASS, 'resolve' ), $rej ); };
 	$manual  = array(
 		// Título y rejilla en la misma sección, con un botón que no es de las tarjetas.
-		$box( 's1', array( $w( 's1h', 'heading', array( 'title' => 'Fútbol' ) ), $box( 's1g', array( $card_of( 'a1', 'Vieja uno', $f[0] ), $card_of( 'a2', 'Vieja dos', $f[1] ), $card_of( 'a3', 'Vieja tres', $f[2] ), $card_of( 'a4', 'Vieja cuatro', $f[3] ) ), $row_dir ), $w( 's1b', 'button', array( 'text' => 'Ver todas', 'link' => array( 'url' => 'https://sitio.test/futbol/' ) ) ) ) ),
+		$box( 's1', array( $w( 's1h', 'heading', array( 'title' => 'Repostería' ) ), $box( 's1g', array( $card_of( 'a1', 'Vieja uno', $f[0] ), $card_of( 'a2', 'Vieja dos', $f[1] ), $card_of( 'a3', 'Vieja tres', $f[2] ), $card_of( 'a4', 'Vieja cuatro', $f[3] ) ), $row_dir ), $w( 's1b', 'button', array( 'text' => 'Ver todas', 'link' => array( 'url' => 'https://sitio.test/reposteria/' ) ) ) ) ),
 		// Servicios: tarjetas que no llevan a publicaciones del sitio. No se toca.
 		$box( 's2', array( $w( 's2h', 'heading', array( 'title' => 'Servicios' ) ), $box( 's2g', array( $card_of( 'c1', 'Imprenta', 'https://otro.test/a' ), $card_of( 'c2', 'Diseño', 'https://otro.test/b' ) ), $row_dir ) ) ),
 		// El título no es el nombre de la categoría: se sabe por los enlaces. Una grande y dos chicas.
-		$box( 's3', array( $w( 's3h', 'heading', array( 'title' => 'Lo que pasa en el diamante' ) ), $box( 's3g', array( $card_of( 'd1', 'Grande', $b[0], $long ), $box( 's3c', array( $card_of( 'd2', 'Chica', $b[1] ), $card_of( 'd3', 'Otra chica', $b[2] ) ) ) ), $row_dir ) ) ),
+		$box( 's3', array( $w( 's3h', 'heading', array( 'title' => 'Lo que sale del horno' ) ), $box( 's3g', array( $card_of( 'd1', 'Grande', $b[0], $long ), $box( 's3c', array( $card_of( 'd2', 'Chica', $b[1] ), $card_of( 'd3', 'Otra chica', $b[2] ) ) ) ), $row_dir ) ) ),
 		// Atómica (V4), con las tarjetas sueltas bajo el título (una debajo de otra) y un separador en medio.
 		array( 'id' => 's4', 'elType' => 'e-flexbox', 'settings' => array(), 'styles' => $styles( array( 'flex-direction' => 'column' ) ), 'elements' => array(
 			$w( 's4h', 'e-heading', array( 'title' => array( '$$type' => 'escaped-html', 'value' => 'Últimas noticias' ) ) ),
@@ -733,7 +733,7 @@ namespace {
 	l_reset( $portada, $manual );
 	$rej  = array();
 	$seen = $find( $manual, $rej );
-	check( array( 'Fútbol', 'Lo que pasa en el diamante', 'Últimas noticias' ) === array_column( $seen, 'title' ) && array( 4, 3, 2 ) === array_column( $seen, 'cards' ) && array( 'grid', 'featured', 'grid' ) === array_column( $seen, 'layout' ) && array( 'post' ) === array_values( array_unique( array_column( $seen, 'type' ) ) ), 'L15: reconoce las secciones de tarjetas de publicaciones, cuántas llevan y su diseño: ' . t_json( $seen ) );
+	check( array( 'Repostería', 'Lo que sale del horno', 'Últimas noticias' ) === array_column( $seen, 'title' ) && array( 4, 3, 2 ) === array_column( $seen, 'cards' ) && array( 'grid', 'featured', 'grid' ) === array_column( $seen, 'layout' ) && array( 'post' ) === array_values( array_unique( array_column( $seen, 'type' ) ) ), 'L15: reconoce las secciones de tarjetas de publicaciones, cuántas llevan y su diseño: ' . t_json( $seen ) );
 	check( array( 's1g' ) === $seen[0]['parts'] && array( 'e1', 'esp', 'e2' ) === $seen[2]['parts'] && $notas['f'][0] === $seen[0]['posts'][0], 'L15: lo que cambia son sólo las tarjetas, nunca el título, el botón ni el pie: ' . t_json( array_column( $seen, 'parts' ) ) );
 	check( array( 'Servicios' ) === array_column( $rej, 'title' ) && false !== strpos( $rej[0]['why'], 'no enlazan a publicaciones del sitio' ), 'L15: tarjetas que llevan a otro sitio no son de publicaciones: la sección se deja y se dice por qué: ' . t_json( $rej ) );
 	$opt = $mcp( array( 'action' => 'options' ) );
@@ -742,7 +742,7 @@ namespace {
 	$card = t_card( $ev );
 	$text = (string) ( $card['text'] ?? '' );
 	check( $card && 'write' === $card['kind'] && true === $card['undo'] && t_plain( $text ), 'L15: un solo pedido, UNA tarjeta, en llano: ' . ( $text ?: l_said() ) );
-	check( false !== strpos( $text, 'en tres secciones' ) && false !== strpos( $text, '«Fútbol» (cuatro tarjetas fijas por cuatro entradas de «Fútbol» (categoría)' ) && false !== strpos( $text, '«Lo que pasa en el diamante» (tres tarjetas fijas por tres entradas de «Béisbol» (categoría), lo más reciente, una grande y las demás chicas al lado' ) && false !== strpos( $text, '«Últimas noticias» (dos tarjetas fijas por dos entradas de todo el sitio' ) && false !== strpos( $text, 'No toco «Servicios» (sus tarjetas no enlazan a publicaciones del sitio' ) && false !== strpos( $text, 'Tu sitio no cambia todavía' ), 'L15: dice qué secciones cambian, por qué lista cada una, y cuál no toca y por qué: ' . $text );
+	check( false !== strpos( $text, 'en tres secciones' ) && false !== strpos( $text, '«Repostería» (cuatro tarjetas fijas por cuatro entradas de «Repostería» (categoría)' ) && false !== strpos( $text, '«Lo que sale del horno» (tres tarjetas fijas por tres entradas de «Bollería» (categoría), lo más reciente, una grande y las demás chicas al lado' ) && false !== strpos( $text, '«Últimas noticias» (dos tarjetas fijas por dos entradas de todo el sitio' ) && false !== strpos( $text, 'No toco «Servicios» (sus tarjetas no enlazan a publicaciones del sitio' ) && false !== strpos( $text, 'Tu sitio no cambia todavía' ), 'L15: dice qué secciones cambian, por qué lista cada una, y cuál no toca y por qué: ' . $text );
 	check( false !== strpos( $text, 'serán los de cada publicación, no los escritos a mano' ), 'L15: y que los títulos y las fotos pasan a ser los de cada publicación' );
 	check( l_live( $portada ) === $manual && empty( $GLOBALS['autosaves'][ $portada ] ), 'L15: nada se escribe antes del «sí»' );
 	t_yes( $ev );
@@ -750,26 +750,26 @@ namespace {
 	$st   = l_staged( $portada );
 	check( l_live( $portada ) === $manual && 3 === count( $sent['secciones'] ?? array() ) && 'guardada_sin_publicar' === $sent['estado'] && 'Servicios' === ( $sent['sin_cambiar'][0]['titulo'] ?? '' ) && '' !== ( $sent['sin_cambiar'][0]['motivo'] ?? '' ), 'L15: tras el «sí» queda sin publicar y el modelo sabe qué cambió, qué no y por qué: ' . l_said() );
 	$s1 = $st[0]['elements'];
-	check( 5 === count( $st ) && $s1[0] === $manual[0]['elements'][0] && $s1[2] === $manual[0]['elements'][2] && false !== strpos( $s1[1]['settings']['css_classes'] ?? '', 'digi-lista-viva--dentro' ) && null === l_heading( $s1[1] ) && array( (string) $futbol->term_taxonomy_id ) === l_listings( $s1[1] )[0]['settings']['posts_include_term_ids'] && 4 === l_per( l_listings( $s1[1] )[0] ), 'L15: la lista queda en el lugar de las tarjetas, entre el título y el botón de siempre, sin otro título' );
+	check( 5 === count( $st ) && $s1[0] === $manual[0]['elements'][0] && $s1[2] === $manual[0]['elements'][2] && false !== strpos( $s1[1]['settings']['css_classes'] ?? '', 'digi-lista-viva--dentro' ) && null === l_heading( $s1[1] ) && array( (string) $reposteria->term_taxonomy_id ) === l_listings( $s1[1] )[0]['settings']['posts_include_term_ids'] && 4 === l_per( l_listings( $s1[1] )[0] ), 'L15: la lista queda en el lugar de las tarjetas, entre el título y el botón de siempre, sin otro título' );
 	check( $st[1] === $manual[1] && $st[4] === $manual[4] && 2 === count( l_listings( $st[2] ) ), 'L15: lo que no es de publicaciones queda igual; la destacada sigue siendo una grande y las demás chicas' );
 	check( array( 's4h', 's4p' ) === array( $st[3]['elements'][0]['id'], $st[3]['elements'][2]['id'] ) && 3 === count( $st[3]['elements'] ) && 100 === $st[3]['elements'][1]['settings']['width']['size'], 'L15: dentro de una sección atómica también, a todo el ancho' );
 	check( ! preg_match( '/Vieja|Atómica uno/u', json_encode( $st, JSON_UNESCAPED_UNICODE ) ), 'L15: no queda ninguna tarjeta copiada a mano de esas secciones' );
 	// Un listado puesto dentro de una sección se ajusta en su lugar y se deshace.
-	$rr = $mcp( array( 'action' => 'add', 'replace' => $sent['secciones'][0]['section_id'], 'term' => 'Fútbol', 'count' => 6 ) );
+	$rr = $mcp( array( 'action' => 'add', 'replace' => $sent['secciones'][0]['section_id'], 'term' => 'Repostería', 'count' => 6 ) );
 	$in = is_wp_error( $rr ) ? array() : l_staged( $portada )[0]['elements'];
 	check( ! is_wp_error( $rr ) && $rr['section_id'] === $in[1]['id'] && null === l_heading( $in[1] ) && 6 === l_per( l_listings( $in[1] )[0] ) && '4' === l_cols( l_listings( $in[1] )[0] ) && 'classic' === l_listings( $in[1] )[0]['settings']['_skin'], 'L15: «ahora que sean seis» lo cambia ahí mismo, sin duplicar el título y con las mismas columnas y el mismo estilo: ' . ( is_wp_error( $rr ) ? $rr->get_error_message() : '' ) );
 	$un = $mcp( array( 'action' => 'undo', 'change_id' => $sent['change_id'] ) );
 	check( is_wp_error( $un ), 'L15: con una lista cambiada después, deshacer la conversión no pisa ese cambio' );
 	$mcp( array( 'action' => 'undo', 'change_id' => $rr['change_id'] ) );
 	$ev   = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $sent['change_id'] ), 'regresa las tarjetas de antes' );
-	check( t_card( $ev ) && false !== strpos( t_card( $ev )['text'], 'las tarjetas de antes en «Fútbol», «Lo que pasa en el diamante» y «Últimas noticias»' ) && false === strpos( t_card( $ev )['text'], 'retoc' ), 'L15: deshacer también es una sola tarjeta: ' . t_json( t_card( $ev ) ?: l_said() ) );
+	check( t_card( $ev ) && false !== strpos( t_card( $ev )['text'], 'las tarjetas de antes en «Repostería», «Lo que sale del horno» y «Últimas noticias»' ) && false === strpos( t_card( $ev )['text'], 'retoc' ), 'L15: deshacer también es una sola tarjeta: ' . t_json( t_card( $ev ) ?: l_said() ) );
 	t_yes( $ev );
 	check( l_staged( $portada ) === $manual, 'L15: y deja todas las secciones exactamente como estaban' );
 	// Sólo una sección, y con su categoría dicha.
-	$one = $mcp( array( 'action' => 'convert', 'sections' => array( array( 'section' => 'diamante', 'term' => 'Local', 'taxonomy' => 'category', 'layout' => 'list' ) ) ) );
-	check( ! is_wp_error( $one ) && 1 === count( $one['secciones'] ) && ! isset( $one['sin_cambiar'] ) && l_staged( $portada )[0] === $manual[0] && array( (string) $local->term_taxonomy_id ) === l_listings( l_staged( $portada )[2] )[0]['settings']['posts_include_term_ids'], 'L15: si se nombra una, sólo cambia ésa, con la categoría que se le diga: ' . ( is_wp_error( $one ) ? $one->get_error_message() : '' ) );
+	$one = $mcp( array( 'action' => 'convert', 'sections' => array( array( 'section' => 'horno', 'term' => 'Temporada', 'taxonomy' => 'category', 'layout' => 'list' ) ) ) );
+	check( ! is_wp_error( $one ) && 1 === count( $one['secciones'] ) && ! isset( $one['sin_cambiar'] ) && l_staged( $portada )[0] === $manual[0] && array( (string) $tempo->term_taxonomy_id ) === l_listings( l_staged( $portada )[2] )[0]['settings']['posts_include_term_ids'], 'L15: si se nombra una, sólo cambia ésa, con la categoría que se le diga: ' . ( is_wp_error( $one ) ? $one->get_error_message() : '' ) );
 	l_reset( $portada, $manual );
-	foreach ( array( array( 'section' => 'Economía' ), array( 'section' => 'Servicios' ), array( 'section' => 'Servicios', 'term' => 'Local' ), array( 'section' => 'Fútbol', 'term' => 'Ajedrez' ), array( 'section' => 'Fútbol', 'term' => 'Futbool' ) ) as $badone ) {
+	foreach ( array( array( 'section' => 'Pedidos' ), array( 'section' => 'Servicios' ), array( 'section' => 'Servicios', 'term' => 'Temporada' ), array( 'section' => 'Repostería', 'term' => 'Catering' ), array( 'section' => 'Repostería', 'term' => 'Reposterria' ) ) as $badone ) {
 		$e = $mcp( array( 'action' => 'convert', 'sections' => array( $badone ) ) );
 		check( is_wp_error( $e ) && empty( $GLOBALS['autosaves'][ $portada ] ), 'L15: no cambia nada si ' . t_json( $badone ) . ': ' . ( is_wp_error( $e ) ? $e->get_error_message() : 'pasó' ) );
 	}
@@ -787,13 +787,13 @@ namespace {
 	l_reset( $portada, $gen );
 	$card = $CLASS::card( array( 'action' => 'convert', 'post_id' => $portada ) );
 	check( false !== strpos( $card['text'] ?? '', '«Noticias» (dos tarjetas fijas por dos entradas de «Noticias» (categoría)' ), 'L15: y con tarjetas de la categoría «Noticias» es esa categoría: ' . ( $card['text'] ?? '' ) );
-	$nr = $CLASS::plan( array( 'action' => 'convert', 'post_id' => $portada, 'no_repeat' => true, 'sections' => array( array( 'section' => 'Fútbol' ), array( 'section' => 'Lo que pasa en el diamante', 'term' => 'Fútbol' ) ) ) );
+	$nr = $CLASS::plan( array( 'action' => 'convert', 'post_id' => $portada, 'no_repeat' => true, 'sections' => array( array( 'section' => 'Repostería' ), array( 'section' => 'Lo que sale del horno', 'term' => 'Repostería' ) ) ) );
 	check( ! is_wp_error( $nr ) && 4 === count( $nr['convert'][0]['ids'] ) && 3 === count( $nr['convert'][1]['ids'] ) && ! array_intersect( $nr['convert'][0]['ids'], $nr['convert'][1]['ids'] ), 'L15: con no_repeat, las secciones convertidas juntas tampoco se repiten entre sí' );
 	// Secciones y columnas clásicas: título en una sección, tarjetas en columnas de la siguiente.
 	$old = array(
-		$box( 'v1', array( $box( 'v1c', array( $w( 'v1h', 'heading', array( 'title' => 'Béisbol' ) ) ), array( '_column_size' => 100 ), 'column' ) ), array(), 'section' ),
+		$box( 'v1', array( $box( 'v1c', array( $w( 'v1h', 'heading', array( 'title' => 'Bollería' ) ) ), array( '_column_size' => 100 ), 'column' ) ), array(), 'section' ),
 		$box( 'v2', array( $card_of( 'v2a', 'Col uno', $b[0], '', 'column' ), $card_of( 'v2b', 'Col dos', $b[1], '', 'column' ) ), array(), 'section' ),
-		$box( 'v3', array( $box( 'v3a', array( $w( 'v3h', 'heading', array( 'title' => 'Fútbol' ) ), $box( 'v3i', array( $card_of( 'v3x', 'In uno', $f[0], '', 'column' ), $card_of( 'v3y', 'In dos', $f[1], '', 'column' ) ), array(), 'section' ) ), array( '_column_size' => 66 ), 'column' ), $box( 'v3b', array( $w( 'v3t', 'text-editor', array( 'editor' => 'Publicidad' ) ) ), array( '_column_size' => 33 ), 'column' ) ), array(), 'section' ),
+		$box( 'v3', array( $box( 'v3a', array( $w( 'v3h', 'heading', array( 'title' => 'Repostería' ) ), $box( 'v3i', array( $card_of( 'v3x', 'In uno', $f[0], '', 'column' ), $card_of( 'v3y', 'In dos', $f[1], '', 'column' ) ), array(), 'section' ) ), array( '_column_size' => 66 ), 'column' ), $box( 'v3b', array( $w( 'v3t', 'text-editor', array( 'editor' => 'Publicidad' ) ) ), array( '_column_size' => 33 ), 'column' ) ), array(), 'section' ),
 	);
 	l_reset( $portada, $old );
 	$r  = $mcp( array( 'action' => 'convert' ) );
@@ -822,10 +822,10 @@ namespace {
 	};
 	$row3  = array( 'id' => 'k4g', 'elType' => 'e-flexbox', 'settings' => array(), 'styles' => $styles( array( 'flex-direction' => 'row' ) ), 'elements' => array( $atom( 'q1', 'At uno', $b[0] ), $atom( 'q2', 'At dos', $b[1] ), $atom( 'q3', 'At tres', $b[2] ) ) );
 	$keep  = array(
-		$box( 'k1', array( $w( 'k1h', 'heading', array( 'title' => 'Fútbol' ) ), $box( 'k1g', array( $mini( 'n1', 'Mini uno', $f[0] ), $mini( 'n2', 'Mini dos', $f[1] ), $mini( 'n3', 'Mini tres', $f[2] ), $mini( 'n4', 'Mini cuatro', $f[3] ) ), $row_dir ) ) ),
-		$box( 'k2', array( $w( 'k2h', 'heading', array( 'title' => 'Béisbol' ) ), $box( 'k2g', array( $mini( 'o1', 'Marco uno', $b[0], $frame ), $mini( 'o2', 'Marco dos', $b[1], $frame ), $mini( 'o3', 'Marco tres', $b[2], $frame ) ), $row_dir ) ) ),
+		$box( 'k1', array( $w( 'k1h', 'heading', array( 'title' => 'Repostería' ) ), $box( 'k1g', array( $mini( 'n1', 'Mini uno', $f[0] ), $mini( 'n2', 'Mini dos', $f[1] ), $mini( 'n3', 'Mini tres', $f[2] ), $mini( 'n4', 'Mini cuatro', $f[3] ) ), $row_dir ) ) ),
+		$box( 'k2', array( $w( 'k2h', 'heading', array( 'title' => 'Bollería' ) ), $box( 'k2g', array( $mini( 'o1', 'Marco uno', $b[0], $frame ), $mini( 'o2', 'Marco dos', $b[1], $frame ), $mini( 'o3', 'Marco tres', $b[2], $frame ) ), $row_dir ) ) ),
 		$box( 'k3', array( $w( 'k3h', 'heading', array( 'title' => 'Últimas noticias' ) ), $box( 'k3g', $many, array( 'flex_direction' => 'row', 'flex_wrap' => 'wrap' ) ) ) ),
-		array( 'id' => 'k4', 'elType' => 'e-flexbox', 'settings' => array(), 'styles' => $styles( array( 'flex-direction' => 'column' ) ), 'elements' => array( $w( 'k4h', 'e-heading', array( 'title' => array( '$$type' => 'escaped-html', 'value' => 'Liguilla' ) ) ), $row3 ) ),
+		array( 'id' => 'k4', 'elType' => 'e-flexbox', 'settings' => array(), 'styles' => $styles( array( 'flex-direction' => 'column' ) ), 'elements' => array( $w( 'k4h', 'e-heading', array( 'title' => array( '$$type' => 'escaped-html', 'value' => 'Horneado' ) ) ), $row3 ) ),
 	);
 	l_reset( $portada, $keep );
 	$seen = $find( $keep );
@@ -870,36 +870,36 @@ namespace {
 	$said   = function ( $r ) { return is_wp_error( $r ) ? $r->get_error_message() : 'convirtió: ' . t_json( $r['secciones'] ?? null ); };
 	// (1) Una pieza que no es de una tarjeta, en la rejilla o entre tarjetas: la sección queda intacta y se nombra.
 	foreach ( array( 'form', 'video', 'shortcode', 'google_maps', 'icon-list', 'testimonial', 'image-carousel', 'social-icons', 'countdown', 'global', 'e-component', 'html', 'cualquier-otro' ) as $type ) {
-		$page = array( $box( 'p1', array( $h( 'p1h', 'Fútbol' ), $box( 'p1g', array_merge( $grid3( 'a' ), array( $w( 'EXTRA', $type, array( 'x' => 'y' ) ) ) ), $row_dir ) ) ) );
+		$page = array( $box( 'p1', array( $h( 'p1h', 'Repostería' ), $box( 'p1g', array_merge( $grid3( 'a' ), array( $w( 'EXTRA', $type, array( 'x' => 'y' ) ) ) ), $row_dir ) ) ) );
 		list( $r ) = $conv( $page );
-		check( is_wp_error( $r ) && l_staged( $portada ) === $page && false !== strpos( $r->get_error_message(), '«Fútbol»' ), "L18: con un «{$type}» en la rejilla la sección queda intacta y se dice cuál y por qué: " . $said( $r ) );
+		check( is_wp_error( $r ) && l_staged( $portada ) === $page && false !== strpos( $r->get_error_message(), '«Repostería»' ), "L18: con un «{$type}» en la rejilla la sección queda intacta y se dice cuál y por qué: " . $said( $r ) );
 	}
-	$page = array( $box( 'p1', array( $h( 'p1h', 'Fútbol' ), $card_of( 'a1', 'Uno', $f[0] ), $w( 'EXTRA', 'shortcode', array( 'shortcode' => '[anuncio]' ) ), $card_of( 'a2', 'Dos', $f[1] ), $w( 'PIE', 'button', array( 'text' => 'Ver' ) ) ) ) );
+	$page = array( $box( 'p1', array( $h( 'p1h', 'Repostería' ), $card_of( 'a1', 'Uno', $f[0] ), $w( 'EXTRA', 'shortcode', array( 'shortcode' => '[anuncio]' ) ), $card_of( 'a2', 'Dos', $f[1] ), $w( 'PIE', 'button', array( 'text' => 'Ver' ) ) ) ) );
 	list( $r ) = $conv( $page );
 	check( is_wp_error( $r ) && l_staged( $portada ) === $page && false !== strpos( $r->get_error_message(), 'un código corto' ), 'L18: un código corto suelto entre dos tarjetas no se va con ellas: ' . $said( $r ) );
-	$form = $box( 'p2', array( $h( 'p2h', 'Béisbol' ), $box( 'p2g', array_merge( $grid3( 'b', $b ), array( $w( 'EXTRA', 'form', array( 'form_name' => 'Boletín' ) ) ) ), $row_dir ) ) );
-	$page = array( $box( 'p1', array( $h( 'p1h', 'Fútbol' ), $box( 'p1g', $grid3( 'a' ), $row_dir ) ) ), $form );
+	$form = $box( 'p2', array( $h( 'p2h', 'Bollería' ), $box( 'p2g', array_merge( $grid3( 'b', $b ), array( $w( 'EXTRA', 'form', array( 'form_name' => 'Boletín' ) ) ) ), $row_dir ) ) );
+	$page = array( $box( 'p1', array( $h( 'p1h', 'Repostería' ), $box( 'p1g', $grid3( 'a' ), $row_dir ) ) ), $form );
 	list( $r, $left, $text ) = $conv( $page );
-	check( ! is_wp_error( $r ) && 1 === count( $r['secciones'] ) && l_staged( $portada )[1] === $form && 'form' === ( $r['sin_cambiar'][0]['pieza'] ?? '' ) && 'Béisbol' === $r['sin_cambiar'][0]['titulo'], 'L18: de dos secciones cambia la que entiende; la del formulario queda igual y va en sin_cambiar con su motivo: ' . $said( $r ) );
-	check( t_plain( $text ) && false !== strpos( $text, 'en una sección' ) && false === strpos( $text, 'un sección' ) && false !== strpos( $text, 'No toco «Béisbol» (sus tarjetas comparten fila con un formulario' ), 'L18: y la tarjeta lo dice antes del «sí», en llano («en una sección»): ' . $text );
+	check( ! is_wp_error( $r ) && 1 === count( $r['secciones'] ) && l_staged( $portada )[1] === $form && 'form' === ( $r['sin_cambiar'][0]['pieza'] ?? '' ) && 'Bollería' === $r['sin_cambiar'][0]['titulo'], 'L18: de dos secciones cambia la que entiende; la del formulario queda igual y va en sin_cambiar con su motivo: ' . $said( $r ) );
+	check( t_plain( $text ) && false !== strpos( $text, 'en una sección' ) && false === strpos( $text, 'un sección' ) && false !== strpos( $text, 'No toco «Bollería» (sus tarjetas comparten fila con un formulario' ), 'L18: y la tarjeta lo dice antes del «sí», en llano («en una sección»): ' . $text );
 	// (2) Un cartel con foto, título y botón no es «otra tarjeta»: ni a continuación de la rejilla ni dentro de ella.
 	$banner  = $box( 'BANNER', array( $w( 'BI', 'image', array( 'image' => array( 'url' => 'https://sitio.test/p.jpg' ) ) ), $h( 'BH', 'Anúnciate con nosotros' ), $w( 'BT', 'text-editor', array( 'editor' => '<p>Llama hoy</p>' ) ), $w( 'BB', 'button', array( 'text' => 'Contratar', 'link' => array( 'url' => 'https://sitio.test/contratar' ) ) ) ) );
 	$contact = $box( 'CONTACTO', array( $h( 'CH', 'Contacto' ), $w( 'CI', 'image', array( 'image' => array( 'url' => 'https://sitio.test/p.jpg' ) ) ), $w( 'CF', 'form', array( 'form_name' => 'Contacto' ) ) ) );
-	list( $r, $left ) = $conv( array( $box( 'root', array( $h( 'rh', 'Fútbol' ), $box( 'rg', $grid3( 'a' ), $row_dir ), $banner ) ) ) );
+	list( $r, $left ) = $conv( array( $box( 'root', array( $h( 'rh', 'Repostería' ), $box( 'rg', $grid3( 'a' ), $row_dir ), $banner ) ) ) );
 	check( ! is_wp_error( $r ) && 1 === count( $r['secciones'] ) && l_staged( $portada )[0]['elements'][2] === $banner && ! in_array( 'a1', $left, true ), 'L18: el cartel que sigue a la rejilla se queda entero: ' . $said( $r ) );
-	list( $r, $left ) = $conv( array( $box( 'root', array( $box( 'rt', array( $h( 'rh', 'Fútbol' ) ) ), $box( 'rg', $grid3( 'a' ), $row_dir ), $contact ) ) ) );
+	list( $r, $left ) = $conv( array( $box( 'root', array( $box( 'rt', array( $h( 'rh', 'Repostería' ) ) ), $box( 'rg', $grid3( 'a' ), $row_dir ), $contact ) ) ) );
 	check( ! is_wp_error( $r ) && 1 === count( $r['secciones'] ) && l_staged( $portada )[0]['elements'][2] === $contact, 'L18: una sección «Contacto» con formulario tras las tarjetas se queda entera: ' . $said( $r ) );
-	$page = array( $box( 'p1', array( $h( 'p1h', 'Fútbol' ), $box( 'p1g', array_merge( $grid3( 'a' ), array( $banner ) ), $row_dir ) ) ) );
+	$page = array( $box( 'p1', array( $h( 'p1h', 'Repostería' ), $box( 'p1g', array_merge( $grid3( 'a' ), array( $banner ) ), $row_dir ) ) ) );
 	list( $r ) = $conv( $page );
 	check( is_wp_error( $r ) && l_staged( $portada ) === $page, 'L18: un cartel como cuarta celda de la rejilla deja la sección sin tocar: ' . $said( $r ) );
 	$odd  = $grid3( 'a' );
 	$odd[2]['elements'][] = $w( 'a3b', 'button', array( 'text' => 'Leer', 'link' => array( 'url' => $f[2] ) ) );
 	$odd[2]['elements'][] = $w( 'a3x', 'text-editor', array( 'editor' => '<p>Patrocinado</p>' ) );
-	$page = array( $box( 'p1', array( $h( 'p1h', 'Fútbol' ), $box( 'p1g', $odd, $row_dir ) ) ) );
+	$page = array( $box( 'p1', array( $h( 'p1h', 'Repostería' ), $box( 'p1g', $odd, $row_dir ) ) ) );
 	list( $r ) = $conv( $page );
 	check( is_wp_error( $r ) && l_staged( $portada ) === $page && false !== strpos( $r->get_error_message(), 'no son iguales entre sí' ), 'L18: una «tarjeta» con otras piezas que sus hermanas no cuela: ' . $said( $r ) );
 	$two  = function ( $id, $url ) use ( $w, $box ) { return $box( $id, array( $w( $id . 'i', 'image', array( 'image' => array( 'url' => 'https://sitio.test/f.jpg' ), 'link' => array( 'url' => $url ) ) ), $w( $id . 't', 'heading', array( 'title' => 'Antetítulo' ) ), $w( $id . 'u', 'heading', array( 'title' => 'Título', 'link' => array( 'url' => $url ) ) ) ) ); };
-	$page = array( $box( 'p1', array( $h( 'p1h', 'Fútbol' ), $box( 'p1g', array( $two( 'a1', $f[0] ), $two( 'a2', $f[1] ) ), $row_dir ) ) ) );
+	$page = array( $box( 'p1', array( $h( 'p1h', 'Repostería' ), $box( 'p1g', array( $two( 'a1', $f[0] ), $two( 'a2', $f[1] ) ), $row_dir ) ) ) );
 	list( $r ) = $conv( $page );
 	check( is_wp_error( $r ) && l_staged( $portada ) === $page && false !== strpos( $r->get_error_message(), 'más de un título' ), 'L18: tarjetas con dos títulos: lo dice la herramienta y no las toca: ' . $said( $r ) );
 	// (3) El título no basta: mandan las publicaciones a las que enlazan las tarjetas.
@@ -931,7 +931,7 @@ namespace {
 	$GLOBALS['options']['default_category'] = $un->term_id;
 	// (4) Lo que se confirma es lo que se vio: si la página cambia entre la tarjeta y el «sí», no se hace nada.
 	$mix  = array( $card_of( 'z1', 'Aliado uno', $f[0] ), $card_of( 'z2', 'Aliado dos', $b[0] ) );
-	$a    = array( $box( 'p1', array( $h( 'p1h', 'Fútbol' ), $box( 'p1g', $grid3( 'a' ), $row_dir ) ) ), $box( 'p2', array( $h( 'p2h', 'Nuestros aliados' ), $box( 'p2g', $mix, $row_dir ) ) ) );
+	$a    = array( $box( 'p1', array( $h( 'p1h', 'Repostería' ), $box( 'p1g', $grid3( 'a' ), $row_dir ) ) ), $box( 'p2', array( $h( 'p2h', 'Nuestros aliados' ), $box( 'p2g', $mix, $row_dir ) ) ) );
 	l_reset( $portada, $a );
 	$ev   = t_ask( $NAME, array( 'action' => 'convert', 'post_id' => $portada ), 'que se actualicen solas' );
 	$seal = (string) ( $CLASS::card( array( 'action' => 'convert', 'post_id' => $portada ) )['server_input']['plan_seal'] ?? '' );
@@ -950,7 +950,7 @@ namespace {
 	t_yes( $ev );
 	check( 1 === count( t_sent()['datos']['secciones'] ?? array() ) && l_staged( $portada )[1] === $a[1], 'L18: y sin cambios de por medio, el «sí» hace justo lo que decía la tarjeta: ' . l_said() );
 	l_reset( $portada, $tree );
-	$ev   = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Fútbol', 'after' => 'Noticias de hoy' ), 'pon las de fútbol después de las noticias de hoy' );
+	$ev   = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Repostería', 'after' => 'Noticias de hoy' ), 'pon las de repostería después de las noticias de hoy' );
 	$t2   = $tree;
 	$t2[1]['elements'][0]['settings']['title']['value']['content']['value'] = 'Noticias de hoy y de ayer';
 	l_reset( $portada, $t2 );
@@ -977,45 +977,45 @@ namespace {
 	$pk = $CLASS::card( array( 'action' => 'add', 'post_id' => $portada, 'type' => 'product', 'count' => 12 ) );
 	check( ! is_wp_error( $pp ) && ! in_array( $secret, $pp['ids'], true ) && count( $pp['ids'] ) >= 2 && false !== strpos( $pk['text'] ?? '', 'sin precio ni botón de compra' ), 'L18: con add tampoco salen los productos ocultos, y la tarjeta dice que no llevan precio ni botón' );
 	// (7) El contenedor de las tarjetas tenía ancla, fondo y pantallas donde se oculta: el del listado los conserva.
-	$page = array( $box( 'p1', array( $h( 'p1h', 'Fútbol' ), $box( 'p1g', $grid3( 'a' ), $row_dir + array( '_element_id' => 'futbol', 'hide_mobile' => 'hidden-mobile', 'background_background' => 'classic', 'background_color' => '#111111', 'css_classes' => 'mi-rejilla' ) ), $box( 'p1m', $grid3( 'm' ), array( 'hide_desktop' => 'hidden-desktop' ) ) ) ) );
+	$page = array( $box( 'p1', array( $h( 'p1h', 'Repostería' ), $box( 'p1g', $grid3( 'a' ), $row_dir + array( '_element_id' => 'reposteria', 'hide_mobile' => 'hidden-mobile', 'background_background' => 'classic', 'background_color' => '#111111', 'css_classes' => 'mi-rejilla' ) ), $box( 'p1m', $grid3( 'm' ), array( 'hide_desktop' => 'hidden-desktop' ) ) ) ) );
 	list( $r, $left, $text ) = $conv( $page );
 	$now = is_wp_error( $r ) ? array( array(), array(), array() ) : l_staged( $portada )[0]['elements'];
 	$s1  = $now[1]['settings'] ?? array();
 	$s2  = $now[2]['settings'] ?? array();
-	check( ! is_wp_error( $r ) && 2 === count( $r['secciones'] ) && 'futbol' === ( $s1['_element_id'] ?? '' ) && '#111111' === ( $s1['background_color'] ?? '' ) && false !== strpos( $s1['css_classes'] ?? '', 'mi-rejilla' ), 'L18: el listado conserva el ancla, el fondo y las clases del contenedor que sustituye: ' . t_json( $s1 ) . ' ' . $said( $r ) );
+	check( ! is_wp_error( $r ) && 2 === count( $r['secciones'] ) && 'reposteria' === ( $s1['_element_id'] ?? '' ) && '#111111' === ( $s1['background_color'] ?? '' ) && false !== strpos( $s1['css_classes'] ?? '', 'mi-rejilla' ), 'L18: el listado conserva el ancla, el fondo y las clases del contenedor que sustituye: ' . t_json( $s1 ) . ' ' . $said( $r ) );
 	check( 'hidden-mobile' === ( $s1['hide_mobile'] ?? '' ) && ! isset( $s1['hide_desktop'] ) && 'hidden-desktop' === ( $s2['hide_desktop'] ?? '' ) && ! isset( $s2['hide_mobile'] ) && array( 'escritorio', 'celular' ) === array_column( $r['secciones'], 'solo_en' ), 'L18: la versión de computadora y la de celular siguen cada una en su pantalla (no un listado duplicado)' );
-	check( t_plain( $text ) && false !== strpos( $text, '«Fútbol», la de computadora (' ) && false !== strpos( $text, '«Fútbol», la de celular (' ) && false !== strpos( $text, 'cada una en su pantalla' ), 'L18: y la tarjeta lo dice: ' . $text );
+	check( t_plain( $text ) && false !== strpos( $text, '«Repostería», la de computadora (' ) && false !== strpos( $text, '«Repostería», la de celular (' ) && false !== strpos( $text, 'cada una en su pantalla' ), 'L18: y la tarjeta lo dice: ' . $text );
 	$u = is_wp_error( $r ) ? $r : $mcp( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
 	check( ! is_wp_error( $u ) && l_staged( $portada ) === $page && false !== strpos( $u['nota'], 'en dos secciones' ), 'L18: y se deshace dejando todo igual' );
-	list( $r ) = $conv( $page, array( 'sections' => array( array( 'section' => 'Fútbol' ) ) ) );
+	list( $r ) = $conv( $page, array( 'sections' => array( array( 'section' => 'Repostería' ) ) ) );
 	check( ! is_wp_error( $r ) && 2 === count( $r['secciones'] ), 'L18: nombrada por su título, cambian sus dos versiones: ' . $said( $r ) );
-	$page = array( $box( 'p1', array( $h( 'p1h', 'Fútbol' ), $box( 'r1', $grid3( 'a' ), $row_dir + array( 'background_background' => 'classic', 'background_color' => '#EEEEEE' ) ), $box( 'r2', $grid3( 'm' ), $row_dir + array( '_element_id' => 'mas' ) ) ) ) );
+	$page = array( $box( 'p1', array( $h( 'p1h', 'Repostería' ), $box( 'r1', $grid3( 'a' ), $row_dir + array( 'background_background' => 'classic', 'background_color' => '#EEEEEE' ) ), $box( 'r2', $grid3( 'm' ), $row_dir + array( '_element_id' => 'mas' ) ) ) ) );
 	list( $r ) = $conv( $page );
 	check( is_wp_error( $r ) && l_staged( $portada ) === $page && false !== strpos( $r->get_error_message(), 'ajustes propios' ), 'L18: dos filas seguidas con fondo o ancla propios no se juntan a ciegas ni se duplican: ' . $said( $r ) );
 	// (9) Más secciones de las que cambia una llamada: se nombran en la tarjeta y en la respuesta.
 	$pg = array();
 	for ( $i = 0; $i < 14; $i++ ) {
-		$pg[] = $box( "s$i", array( $h( "h$i", 0 === $i % 2 ? 'Fútbol' : 'Béisbol' ), $box( "g$i", $grid3( "c$i", 0 === $i % 2 ? $f : $b ), $row_dir ) ) );
+		$pg[] = $box( "s$i", array( $h( "h$i", 0 === $i % 2 ? 'Repostería' : 'Bollería' ), $box( "g$i", $grid3( "c$i", 0 === $i % 2 ? $f : $b ), $row_dir ) ) );
 	}
 	list( $r, $left, $text ) = $conv( $pg );
 	check( ! is_wp_error( $r ) && 12 === count( $r['secciones'] ) && 2 === count( $r['sin_cambiar'] ?? array() ) && l_staged( $portada )[12] === $pg[12] && l_staged( $portada )[13] === $pg[13], 'L18: de catorce secciones cambia doce y las otras dos van en sin_cambiar: ' . t_json( is_wp_error( $r ) ? $r->get_error_message() : ( $r['sin_cambiar'] ?? null ) ) );
-	check( t_plain( $text ) && false !== strpos( $text, 'en doce secciones' ) && false !== strpos( $text, 'No toco «Fútbol» (se cambian doce por vez' ), 'L18: y la tarjeta lo dice: ' . mb_substr( $text, -420 ) );
+	check( t_plain( $text ) && false !== strpos( $text, 'en doce secciones' ) && false !== strpos( $text, 'No toco «Repostería» (se cambian doce por vez' ), 'L18: y la tarjeta lo dice: ' . mb_substr( $text, -420 ) );
 	// (10) Un identificador repetido en la página: no se cambia ninguno de los dos.
-	$dup = array( $box( 'p1', array( $h( 'p1h', 'Fútbol' ), $box( 'dd', $grid3( 'a' ), $row_dir ) ) ), $box( 'p2', array( $h( 'p2h', 'Béisbol' ), $box( 'dd', $grid3( 'z', $b ), $row_dir ) ) ) );
-	foreach ( array( array(), array( 'sections' => array( array( 'section' => 'Fútbol' ) ) ) ) as $in ) {
+	$dup = array( $box( 'p1', array( $h( 'p1h', 'Repostería' ), $box( 'dd', $grid3( 'a' ), $row_dir ) ) ), $box( 'p2', array( $h( 'p2h', 'Bollería' ), $box( 'dd', $grid3( 'z', $b ), $row_dir ) ) ) );
+	foreach ( array( array(), array( 'sections' => array( array( 'section' => 'Repostería' ) ) ) ) as $in ) {
 		list( $r ) = $conv( $dup, $in );
 		check( is_wp_error( $r ) && l_staged( $portada ) === $dup && false !== strpos( $r->get_error_message(), 'mismo identificador' ), 'L18: con ids repetidos se niega (' . ( $in ? 'nombrada' : 'todas' ) . '): ' . $said( $r ) );
 	}
 	l_reset( $portada, $tree );
-	$r  = $mcp( array( 'action' => 'add', 'term' => 'Fútbol' ) );
+	$r  = $mcp( array( 'action' => 'add', 'term' => 'Repostería' ) );
 	$t2 = l_staged( $portada );
 	$t2[] = end( $t2 );
 	$GLOBALS['meta'][ $GLOBALS['autosaves'][ $portada ][ get_current_user_id() ] ]['_elementor_data'] = json_encode( $t2 );
-	$e1 = $mcp( array( 'action' => 'add', 'replace' => $r['section_id'], 'term' => 'Béisbol' ) );
+	$e1 = $mcp( array( 'action' => 'add', 'replace' => $r['section_id'], 'term' => 'Bollería' ) );
 	$e2 = $mcp( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
 	check( is_wp_error( $e1 ) && is_wp_error( $e2 ) && l_staged( $portada ) === $t2 && false !== strpos( $e1->get_error_message(), 'mismo identificador' ), 'L18: replace y undo tampoco tocan una sección cuyo id está repetido: ' . $said( $e1 ) . ' / ' . $said( $e2 ) );
 	// (11) Deshacer avisa si después alguien le retocó el aspecto al listado (y no avisa por un guardado del editor).
-	$page = array( $box( 'p1', array( $h( 'p1h', 'Fútbol' ), $box( 'p1g', $grid3( 'a' ), $row_dir ) ) ) );
+	$page = array( $box( 'p1', array( $h( 'p1h', 'Repostería' ), $box( 'p1g', $grid3( 'a' ), $row_dir ) ) ) );
 	list( $r ) = $conv( $page );
 	$au   = $GLOBALS['autosaves'][ $portada ][ get_current_user_id() ];
 	$t    = l_staged( $portada );
@@ -1030,7 +1030,7 @@ namespace {
 	$t[0]['elements'][1]['elements'][0]['settings'][ $sk . '_title_color' ] = '#123456';
 	$GLOBALS['meta'][ $au ]['_elementor_data'] = json_encode( $t );
 	$ev   = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $r['change_id'] ), 'regresa las tarjetas' );
-	check( t_card( $ev ) && false !== strpos( t_card( $ev )['text'], 'le retocó a mano el aspecto (colores, columnas o tamaños) a «Fútbol»; al deshacer, esos retoques se pierden' ), 'L18: con retoques a mano de colores y columnas, la tarjeta de deshacer avisa que se pierden: ' . t_json( t_card( $ev ) ?: l_said() ) );
+	check( t_card( $ev ) && false !== strpos( t_card( $ev )['text'], 'le retocó a mano el aspecto (colores, columnas o tamaños) a «Repostería»; al deshacer, esos retoques se pierden' ), 'L18: con retoques a mano de colores y columnas, la tarjeta de deshacer avisa que se pierden: ' . t_json( t_card( $ev ) ?: l_said() ) );
 	t_yes( $ev );
 	check( l_staged( $portada ) === $page && false !== strpos( l_said(), 'se perdieron los retoques' ) && false !== strpos( l_said(), 'en una sección' ), 'L18: deshace, y el modelo también lo sabe («en una sección»): ' . l_said() );
 	// (13) Un borrador propio: add corre sin tarjeta; convert, que quita elementos, siempre pasa por la tarjeta.
