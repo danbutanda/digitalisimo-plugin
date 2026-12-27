@@ -4,8 +4,9 @@
  * títulos y fotos de publicaciones caduca con cada publicación nueva; faltaba una herramienta que pusiera un listado que
  * se llena solo. Sin WordPress, con el constructor y el modelo simulados (en el Playground,
  * tests/playground/ia-dynamic-list.sh, con los reales):
- *   L1  se ofrece al modelo y al MCP del sitio (y al de Elements), no destructiva, con su guía en la descripción (de
- *       2000 caracteres o menos); edita sin tarjeta un borrador de la conversación, como build-composition;
+ *   L1  se ofrece al modelo y al MCP del sitio (y al de Elements), no destructiva, con una descripción corta (420
+ *       caracteres o menos: cuenta en cada petición; el detalle lo da `options` en `como_usar`); edita sin tarjeta un
+ *       borrador de la conversación, como build-composition;
  *   L2  options sólo lee: tipos de contenido con cuántos hay, sus clasificaciones con los nombres más usados, los
  *       diseños, que no hay «lo más leído» y, con la página, sus secciones;
  *   L3  «las 4 últimas de Repostería con foto» en una página publicada: tarjeta en llano; nada antes del «sí»; después la
@@ -42,6 +43,16 @@
  *       productos no se cambian solos y, pidiéndolo, la tarjeta dice que no llevan precio ni botón, sin los ocultos
  *       del catálogo; el listado conserva ancla, fondo y pantallas del contenedor que sustituye; más de doce
  *       secciones y los ids repetidos se dicen; deshacer avisa de los retoques que se pierden; «una sección».
+ *   L19 (tercera revisión, «no publicar»): lista blanca. No se cruza la frontera de un widget con hijos (pestañas,
+ *       acordeón, carrusel); una tarjeta con algo que el listado no repite (código corto, incrustado, formulario,
+ *       texto propio, enlace a otro lado, botón que llama, escribe o abre una ventana, separador con texto, ajustes
+ *       propios) deja la sección intacta y nombrada; `add` con `replace` sólo cambia el listado (lo agregado y el
+ *       título cambiado a mano se quedan) y sin tarjeta sólo si la sección está como la dejó la herramienta; el nombre
+ *       pedido se compara primero con todas las secciones; se conservan las condiciones de quién ve la sección; el
+ *       candado del documento reconoce `page` y `change_id`, y antes de escribir se vuelve a leer; deshacer deja el
+ *       árbol idéntico (también con separadores) y no pisa un filtro por fecha o autor ni la paginación; ningún 4xx
+ *       sale después de escribir; las piezas de plantilla no se toman por listados; un proceso que murió no atora
+ *       «deshaz lo último»; las notas elegidas a mano no se cambian solas; color, peso y relleno del título.
  * Falla con el código de main fe8fe31b (IA Tools 1.0.110): la herramienta no existe. Uso: php tests/ia-assistant-listado.php
  */
 namespace Elementor {
@@ -1043,6 +1054,323 @@ namespace {
 		check( false !== strpos( $desc . ' ' . $how, $word ), "L18: la herramienta (su descripción o lo que explica options) menciona «{$word}»" );
 	}
 	check( false !== strpos( $mcp( array( 'action' => 'options' ) )['nota'], 'no pagina' ), 'L18: y options dice que una lista no pagina ni lleva precio' );
+
+	/* ---------------- L19: lista blanca — sólo se quita lo que el listado repite; lo demás queda y se nombra ---------------- */
+	$tw   = function ( $p, array $urls ) use ( $card_of ) { $o = array(); foreach ( array_values( $urls ) as $i => $u ) { $o[] = $card_of( $p . $i, 'Nota ' . $p . $i, $u ); } return $o; };
+	$tabs = function ( $id, $type, array $kids ) { $t = array(); foreach ( $kids as $i => $k ) { $t[] = array( '_id' => "t$i", 'tab_title' => 'Parte ' . $i ); } return array( 'id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'settings' => array( 'tabs' => $t ), 'elements' => $kids ); };
+	$sec  = function ( array $kids, $title = 'Repostería' ) use ( $box, $h ) { return array( $box( 'p1', array_merge( array( $h( 'p1h', $title ) ), $kids ) ) ); };
+	$f3   = array_slice( $f, 0, 3 );
+	$grid = function ( array $cards, array $set = array(), $title = 'Repostería' ) use ( $sec, $box, $row_dir ) { return $sec( array( $box( 'g1', $cards, $row_dir + $set ) ), $title ); };
+	$with = function ( $extra ) use ( $tw, $f3 ) { $c = $tw( 'a', $f3 ); foreach ( $c as $i => $x ) { $c[ $i ]['elements'][] = $extra( $i ); } return $c; };
+	$kept = function ( $r, array $page, $word ) use ( $portada ) { return is_wp_error( $r ) && l_staged( $portada ) === $page && false !== strpos( $r->get_error_message(), $word ); };
+	// (1) La frontera de un widget con hijos (pestañas, acordeón, carrusel, el que sea) no se cruza: ni se convierte lo de dentro ni se juntan sus hijos.
+	foreach ( array( 'nested-tabs' => 'unas pestañas', 'nested-accordion' => 'un acordeón', 'nested-carousel' => 'un carrusel', 'otro-con-hijos' => 'otra pieza' ) as $type => $word ) {
+		$kids = 'nested-carousel' === $type ? $tw( 'a', $f3 ) : array( $box( 'tab1', $tw( 'a', $f3 ), $row_dir ), $box( 'tab2', $tw( 'b', $b ), $row_dir ) );
+		$page = $sec( array( $tabs( 'TABS', $type, $kids ) ), 'Lo nuevo' );
+		list( $r ) = $conv( $page );
+		check( $kept( $r, $page, 'dentro de ' . $word ) && false !== strpos( $r->get_error_message(), '«Lo nuevo»' ), "L19: tarjetas dentro de «{$type}»: la sección queda intacta y se nombra con su motivo: " . $said( $r ) );
+	}
+	$page = $sec( array( $tabs( 'TABS', 'nested-tabs', array( $box( 'tab1', array( $box( 'x', $tw( 'a', $f3 ), $row_dir ) ) ), $box( 'tab2', array( $box( 'y', $tw( 'b', $b ), $row_dir ) ) ) ) ) ), 'Lo nuevo' );
+	list( $r ) = $conv( $page );
+	check( $kept( $r, $page, 'pestañas' ), 'L19: tampoco con una rejilla dentro de cada pestaña: ' . $said( $r ) );
+	$page = $sec( array( $tabs( 'TABS', 'nested-tabs', array( $box( 'tab1', $tw( 'a', $f3 ), $row_dir ), $box( 'tab2', array( $w( 'MAPA', 'google_maps', array() ) ) ) ) ) ) );
+	list( $r ) = $conv( $page );
+	check( $kept( $r, $page, 'pestañas' ), 'L19: ni si una pestaña lleva tarjetas y otra un mapa: ' . $said( $r ) );
+	$opt = $mcp( array( 'action' => 'options' ) );
+	check( ! isset( $opt['tarjetas_fijas'] ) && 'nested-tabs' === ( $opt['no_convertibles'][0]['pieza'] ?? '' ), 'L19: y options la da como no convertible, no como tarjetas fijas: ' . t_json( $opt['no_convertibles'] ?? null ) );
+	// Dentro de una pestaña, una sección normal fuera de ella sí se cambia.
+	$page = array_merge( $sec( array( $tabs( 'TABS', 'nested-tabs', array( $box( 'tab1', $tw( 'a', $f3 ), $row_dir ) ) ) ), 'Lo nuevo' ), array( $box( 'p2', array( $h( 'p2h', 'Bollería' ), $box( 'g2', $tw( 'b', $b ), $row_dir ) ) ) ) );
+	list( $r, $left ) = $conv( $page );
+	check( ! is_wp_error( $r ) && 1 === count( $r['secciones'] ) && l_staged( $portada )[0] === $page[0] && 'nested-tabs' === ( $r['sin_cambiar'][0]['pieza'] ?? '' ), 'L19: la sección de al lado se cambia y la de las pestañas queda igual, dicha en sin_cambiar: ' . $said( $r ) );
+
+	// (2) Lo que lleva una tarjeta y el listado no repite: la sección no se toca y se dice qué es.
+	$long_link = 'Reserva tu lugar para el taller de este mes, con cupo limitado, <a href="https://boletos.test/x">aquí</a>.';
+	$cases = array(
+		'un código corto en un texto'              => array( $grid( $with( function ( $i ) use ( $w ) { return $w( "x$i", 'text-editor', array( 'editor' => '<p>[formulario-pedidos id="' . $i . '"]</p>' ) ); } ) ), 'un código corto' ),
+		'algo incrustado en un texto'              => array( $grid( $with( function ( $i ) use ( $w ) { return $w( "x$i", 'text-editor', array( 'editor' => '<iframe src="https://videos.test/embed/x"></iframe>' ) ); } ) ), 'incrustado' ),
+		'un formulario, otra foto y un audio'      => array( $grid( $with( function ( $i ) use ( $w ) { return $w( "x$i", 'text-editor', array( 'editor' => '<form action="/pedir"><input name="t"><button>Pedir</button></form><img src="/b.jpg"><audio src="/a.mp3"></audio>' ) ); } ) ), 'un formulario' ),
+		'un botón de llamar (tel:)'                => array( $grid( $with( function ( $i ) use ( $w ) { return $w( "x$i", 'button', array( 'text' => 'Llamar', 'link' => array( 'url' => 'tel:+520000000000' ) ) ); } ) ), 'no lleva a la publicación' ),
+		'un botón de escribir (mailto:)'           => array( $grid( $with( function ( $i ) use ( $w ) { return $w( "x$i", 'button', array( 'text' => 'Escríbenos', 'link' => array( 'url' => 'mailto:hola@sitio.test' ) ) ); } ) ), 'no lleva a la publicación' ),
+		'un botón que abre una ventana (dinámico)' => array( $grid( $with( function ( $i ) use ( $w ) { return $w( "x$i", 'button', array( 'text' => 'Inscríbete', '__dynamic__' => array( 'link' => '[elementor-tag id="" name="popup" settings="%7B%22popup%22%3A%2244%22%7D"]' ) ) ); } ) ), 'contenido dinámico' ),
+		'un botón atómico a una página por número' => array( $grid( $with( function ( $i ) use ( $w ) { return $w( "x$i", 'e-button', array( 'text' => array( '$$type' => 'html-v3', 'value' => array( 'content' => array( '$$type' => 'string', 'value' => 'Contacto' ) ) ), 'link' => array( '$$type' => 'link', 'value' => array( 'destination' => array( '$$type' => 'query', 'value' => array( 'id' => array( '$$type' => 'number', 'value' => 77 ) ) ) ) ) ) ); } ) ), 'no enlazan a publicaciones del sitio' ),
+		'un texto corto propio'                    => array( $grid( $with( function ( $i ) use ( $w ) { return $w( "x$i", 'text-editor', array( 'editor' => '<p>Sábado 18:00 h · Sucursal centro</p>' ) ); } ) ), 'un texto propio («Sábado 18:00 h · Sucursal centro»)' ),
+		'un enlace a otro sitio en un texto atómico' => array( $grid( $with( function ( $i ) use ( $w, $long_link ) { return $w( "x$i", 'e-paragraph', array( 'paragraph' => array( '$$type' => 'html-v3', 'value' => array( 'content' => array( '$$type' => 'string', 'value' => $long_link ) ) ) ) ); } ) ), 'no enlazan a publicaciones del sitio' ),
+		'un enlace a otro sitio dentro del título' => array( $grid( array_map( function ( $c ) { $c['elements'][1]['settings'] = array( 'title' => 'Nota <a href="https://aliado.test/">con un aliado</a>' ); return $c; }, $tw( 'a', $f3 ) ) ), 'no enlazan a publicaciones del sitio' ),
+		'el enlace del propio contenedor'          => array( $grid( array_map( function ( $c ) { $c['settings']['html_tag'] = 'a'; $c['settings']['link'] = array( 'url' => 'https://aliado.test/' ); return $c; }, $tw( 'a', $f3 ) ) ), 'no enlazan a publicaciones del sitio' ),
+		'condiciones de visualización en una pieza' => array( $grid( array_map( function ( $c ) { $c['elements'][1]['settings']['e_display_conditions'] = '[{"condition":"login_status"}]'; return $c; }, $tw( 'a', $f3 ) ) ), 'condiciones de quién las ve' ),
+		'código propio en la tarjeta'              => array( $grid( array_map( function ( $c ) { $c['settings']['custom_css'] = 'selector{outline:1px solid}'; return $c; }, $tw( 'a', $f3 ) ) ), 'código o clases propias' ),
+		'un video de fondo en la tarjeta'          => array( $grid( array_map( function ( $c ) { $c['settings']['background_background'] = 'video'; $c['settings']['background_video_link'] = 'https://videos.test/x'; return $c; }, $tw( 'a', $f3 ) ) ), 'un video o un pase de fotos de fondo' ),
+		'un pie de foto escrito a mano'            => array( $grid( array_map( function ( $c ) { $c['elements'][0]['settings']['caption_source'] = 'custom'; $c['elements'][0]['settings']['caption'] = 'Foto: cortesía'; return $c; }, $tw( 'a', $f3 ) ) ), 'un texto propio («Foto: cortesía»)' ),
+		'una foto que se abre en grande'           => array( $grid( array_map( function ( $c ) { $c['elements'][0]['settings']['link_to'] = 'file'; unset( $c['elements'][0]['settings']['link'] ); return $c; }, $tw( 'a', $f3 ) ) ), 'una foto que se abre en grande' ),
+	);
+	$sep = $tw( 'a', $f3 );
+	array_splice( $sep, 1, 0, array( $w( 'DIV', 'divider', array( 'look' => 'line_text', 'text' => 'Con el apoyo de un aliado', '_element_id' => 'aliado' ) ) ) );
+	$cases['un separador con texto y ancla entre tarjetas'] = array( $grid( $sep ), 'un separador con texto' );
+	$cases['una imagen con texto cuyo texto es propio']     = array( $sec( array( $box( 'g1', array( $w( 'ii1', 'image-box', array( 'title_text' => 'Uno', 'description_text' => 'Tel. 000 000 0000', 'image' => array( 'id' => 5 ), 'link' => array( 'url' => $f[0] ) ) ), $w( 'ii2', 'image-box', array( 'title_text' => 'Dos', 'description_text' => 'Tel. 000 000 0001', 'image' => array( 'id' => 5 ), 'link' => array( 'url' => $f[1] ) ) ) ), $row_dir ) ) ), 'un texto propio («Tel. 000 000 0000»)' );
+	foreach ( $cases as $what => $case ) {
+		$GLOBALS['saves'] = array();
+		list( $r ) = $conv( $case[0] );
+		check( $kept( $r, $case[0], $case[1] ) && false !== strpos( $r->get_error_message(), '«Repostería»' ) && empty( $GLOBALS['saves'] ), "L19: con {$what} la sección queda intacta, nombrada y con su motivo: " . $said( $r ) );
+	}
+	// Lo que sí repite el listado: la categoría de la publicación, una fecha, un resumen largo y un espacio entre tarjetas.
+	$page = $grid( $with( function ( $i ) use ( $w ) { return $w( "x$i", 'text-editor', array( 'editor' => '<p>Repostería</p>' ) ); } ) );
+	list( $r ) = $conv( $page );
+	check( ! is_wp_error( $r ) && 1 === count( $r['secciones'] ), 'L19: un texto corto que es la categoría de la publicación no impide el cambio: ' . $said( $r ) );
+	$page = $grid( $with( function ( $i ) use ( $w ) { return $w( "x$i", 'text-editor', array( 'editor' => '<p>12 de marzo</p>' ) ); } ) );
+	list( $r ) = $conv( $page );
+	$s    = ! is_wp_error( $r ) ? l_listings( l_staged( $portada )[0] )[0]['settings'] : array();
+	check( ! is_wp_error( $r ) && array( 'date' ) === ( $s[ ( $s['_skin'] ?? '' ) . '_meta_data' ] ?? null ), 'L19: una fecha escrita a mano pasa a ser la fecha de cada publicación: ' . t_json( array_intersect_key( $s, array_flip( array( '_skin', 'classic_meta_data', 'cards_meta_data' ) ) ) ) );
+	$gap  = $tw( 'a', $f3 );
+	array_splice( $gap, 1, 0, array( $w( 'ESP', 'spacer', array( 'space' => array( 'unit' => 'px', 'size' => 20 ) ) ) ) );
+	list( $r ) = $conv( $grid( $gap ) );
+	check( ! is_wp_error( $r ), 'L19: un espacio sin más entre tarjetas no es contenido: ' . $said( $r ) );
+
+	// (3) add con replace sólo cambia el listado: lo que la persona agregó y su título cambiado a mano se quedan.
+	l_reset( $portada, array() );
+	$r0 = $mcp( array( 'action' => 'add', 'term' => 'Repostería', 'count' => 4 ) );
+	$t  = l_staged( $portada );
+	$t[0]['elements'][] = $w( 'MIBOTON', 'button', array( 'text' => 'Ver todas' ) );
+	$t[0]['elements'][] = $w( 'MIFORM', 'form', array( 'form_name' => 'Boletín' ) );
+	$t[0]['elements'][0]['settings']['title'] = 'Recién salido del horno';
+	$t[0]['elements'][1]['settings']['cards_title_color'] = '#6B3E26';
+	$t[0]['settings']['e_display_conditions'] = '[{"condition":"login_status"}]';
+	l_reset( $portada, $t );
+	$in   = array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Bollería', 'count' => 3, 'replace' => $r0['section_id'] );
+	$card = $CLASS::card( $in );
+	$r    = $mcp( $in );
+	$now  = l_staged( $portada );
+	$s    = l_listings( $now[0] )[0]['settings'] ?? array();
+	check( ! is_wp_error( $r ) && 1 === count( $now ) && $t[0]['id'] === $now[0]['id'] && $r0['section_id'] === $r['section_id'] && array( 'heading', 'digitalisimo-posts', 'button', 'form' ) === array_map( function ( $el ) { return $el['widgetType']; }, $now[0]['elements'] ) && $t[0]['elements'][2] === $now[0]['elements'][2] && $t[0]['elements'][3] === $now[0]['elements'][3], 'L19: replace deja en su lugar el botón y el formulario que la persona agregó: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( array_column( $now[0]['elements'], 'id' ) ) ) );
+	check( 'Recién salido del horno' === $now[0]['elements'][0]['settings']['title'] && $t[0]['settings']['e_display_conditions'] === ( $now[0]['settings']['e_display_conditions'] ?? '' ), 'L19: el título cambiado a mano y los ajustes del contenedor se quedan' );
+	check( array( (string) $bolleria->term_taxonomy_id ) === ( $s['posts_include_term_ids'] ?? null ) && 3 === ( $s['cards_posts_per_page'] ?? 0 ) && '#6B3E26' === ( $s['cards_title_color'] ?? '' ) && $t[0]['elements'][1]['id'] === $now[0]['elements'][1]['id'], 'L19: el listado es el mismo con otra consulta: su color retocado a mano se queda: ' . t_json( array_intersect_key( $s, array_flip( array( 'posts_include_term_ids', 'cards_posts_per_page', 'cards_title_color' ) ) ) ) );
+	check( false !== strpos( (string) ( $card['text'] ?? '' ), 'Lo demás de la sección queda como está' ) && false === strpos( (string) $card['text'], 'título' ), 'L19: y la tarjeta lo dice, sin prometer otro título: ' . ( $card['text'] ?? '' ) );
+	$u = $mcp( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+	check( ! is_wp_error( $u ) && l_staged( $portada ) === $t, 'L19: deshacer el cambio deja la sección como la tenía la persona, entera' );
+	// El título de fábrica sí sigue a la categoría; y uno pedido se pone.
+	l_reset( $portada, array() );
+	$r0 = $mcp( array( 'action' => 'add', 'term' => 'Repostería', 'count' => 4 ) );
+	$in = array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Bollería', 'replace' => $r0['section_id'] );
+	$card = $CLASS::card( $in );
+	$r  = $mcp( $in );
+	check( ! is_wp_error( $r ) && 'Bollería' === l_staged( $portada )[0]['elements'][0]['settings']['title'] && false !== strpos( (string) $card['text'], 'Su título pasa a ser «Bollería»' ), 'L19: si el título sigue siendo el que puso la herramienta, cambia con la categoría, y la tarjeta lo dice: ' . ( $card['text'] ?? '' ) );
+	$r  = $mcp( array( 'action' => 'add', 'term' => 'Bollería', 'replace' => $r0['section_id'], 'title' => 'Del día' ) );
+	check( ! is_wp_error( $r ) && 'Del día' === l_staged( $portada )[0]['elements'][0]['settings']['title'], 'L19: y un título pedido se pone' );
+	// En un borrador de la conversación: replace sin tarjeta sólo si la sección está exactamente como la dejó la herramienta.
+	$GLOBALS['meta'][ $borrador ]['_elementor_data'] = '[]';
+	$rb = $CLASS::execute( array( 'action' => 'add', 'post_id' => $borrador, 'term' => 'Repostería' ) );
+	$in = array( 'action' => 'add', 'post_id' => $borrador, 'term' => 'Bollería', 'replace' => $rb['section_id'] ?? '' );
+	$mine = function () use ( $borrador ) { $GLOBALS['meta'][ $borrador ][ Digitalisimo_AI_Assistant_Tools::STAMP_META ] = Digitalisimo_AI_Assistant_Tools::fingerprint( $borrador ); }; // Lo que sigue lo hizo la conversación misma con otra herramienta: el borrador sigue siendo suyo.
+	$mine();
+	check( ! is_wp_error( $rb ) && 'edit' === Digitalisimo_AI_Assistant_Tools::draft_mode( $entry, $in, array( $borrador ) ), 'L19: en un borrador propio, cambiar una sección intacta corre sin tarjeta: ' . ( is_wp_error( $rb ) ? $rb->get_error_message() : 'ok' ) );
+	$tb = json_decode( $GLOBALS['meta'][ $borrador ]['_elementor_data'], true );
+	$tb[0]['elements'][] = $w( 'MIBOTON', 'button', array( 'text' => 'Ver todas' ) );
+	$GLOBALS['meta'][ $borrador ]['_elementor_data'] = json_encode( $tb );
+	$mine();
+	check( 'edit' === Digitalisimo_AI_Assistant_Tools::draft_mode( $entry, array( 'action' => 'add', 'post_id' => $borrador ), array( $borrador ) ) && '' === Digitalisimo_AI_Assistant_Tools::draft_mode( $entry, $in, array( $borrador ) ), 'L19: si después se le agregó algo, cambiarla pasa por la tarjeta (agregar otra sección, no)' );
+	$tb = json_decode( $GLOBALS['meta'][ $borrador ]['_elementor_data'], true );
+	array_pop( $tb[0]['elements'] );
+	$tb[0]['elements'][1]['settings']['cards_title_color'] = '#123456';
+	$GLOBALS['meta'][ $borrador ]['_elementor_data'] = json_encode( $tb );
+	$mine();
+	check( '' === Digitalisimo_AI_Assistant_Tools::draft_mode( $entry, $in, array( $borrador ) ) && '' === Digitalisimo_AI_Assistant_Tools::draft_mode( $entry, array( 'replace' => 'noexiste' ) + $in, array( $borrador ) ), 'L19: y también si le retocaron el aspecto, o si no es una sección que anotó la herramienta' );
+	$GLOBALS['meta'][ $borrador ]['_elementor_data'] = '[]';
+	$mine();
+
+	// (4) El nombre pedido se compara primero con TODAS las secciones: una que no se puede no cede su lugar a la vecina.
+	$forms = $tw( 'a', $f3 );
+	foreach ( $forms as $i => $c ) { $forms[ $i ]['elements'][] = $w( "FORM$i", 'form', array( 'form_name' => 'x' ) ); }
+	$page  = array( $box( 'p1', array( $h( 'p1h', 'Repostería' ), $box( 'g1', $forms, $row_dir ) ) ), $box( 'p2', array( $h( 'p2h', 'Repostería sin gluten' ), $box( 'g2', $tw( 'b', array_slice( $f, 3, 3 ) ), $row_dir ) ) ) );
+	list( $r ) = $conv( $page, array( 'sections' => array( array( 'section' => 'Repostería', 'term' => 'Repostería' ) ) ) );
+	check( $kept( $r, $page, 'un formulario' ) && false !== strpos( $r->get_error_message(), 'La sección «Repostería» no se puede cambiar' ), 'L19: pedir por su nombre una sección que no se puede es un error con su motivo; la de nombre parecido no se toca: ' . $said( $r ) );
+	list( $r ) = $conv( $page, array( 'sections' => array( array( 'section' => 'reposter', 'term' => 'Repostería' ) ) ) );
+	check( $kept( $r, $page, 'Hay varias secciones que se parecen a «reposter»' ) && false !== strpos( $r->get_error_message(), '«Repostería sin gluten»' ) && false !== strpos( $r->get_error_message(), 'ésta no se puede cambiar' ), 'L19: un nombre a medias que se parece a dos (una de ellas no convertible) se pregunta: ' . $said( $r ) );
+	list( $r, $left, $text ) = $conv( $page, array( 'sections' => array( array( 'section' => 'sin gluten', 'term' => 'Repostería' ) ) ) );
+	check( ! is_wp_error( $r ) && l_staged( $portada )[0] === $page[0] && false !== strpos( $text, '«Repostería sin gluten» (' ), 'L19: a medias y sin duda, se cambia ésa, y la tarjeta dice su nombre real: ' . $text );
+	list( $r ) = $conv( array( $page[0] ), array( 'sections' => array( array( 'section' => 'reposter' ) ) ) );
+	check( $kept( $r, array( $page[0] ), 'la que se le parece, «Repostería», no se puede cambiar' ), 'L19: y si la única parecida no se puede, se dice cuál y por qué: ' . $said( $r ) );
+
+	// (5) Quién ve la sección (condiciones de visualización, visibilidad de Elements) y lo demás del contenedor se conserva.
+	$own  = array( 'e_display_conditions' => '[{"condition":"login_status","comparator":"is_one_of"}]', 'digitalisimo_visibility_enabled' => 'yes', 'digitalisimo_visibility_roles' => array( 'subscriber' ), 'custom_css' => 'selector{outline:0}', '_attributes' => 'data-x|1', 'motion_fx_motion_fx_scrolling' => 'yes' );
+	$page = $grid( $tw( 'a', $f3 ), $own );
+	list( $r ) = $conv( $page );
+	$s1   = ! is_wp_error( $r ) ? l_staged( $portada )[0]['elements'][1]['settings'] : array();
+	check( ! is_wp_error( $r ) && $own === array_intersect_key( $s1, $own ) && 'column' === ( $s1['flex_direction'] ?? '' ), 'L19: el listado conserva las condiciones, la visibilidad, el código, los atributos y los efectos de su contenedor (no su acomodo de fila): ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( array_keys( $s1 ) ) ) );
+	$u = $mcp( array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
+	check( ! is_wp_error( $u ) && l_staged( $portada ) === $page, 'L19: y deshacer deja la página igual' );
+	// Varias filas con algo suyo (imagen o video de fondo, condiciones, borde): no se juntan.
+	foreach ( array( 'una imagen de fondo' => array( 'background_background' => 'classic', 'background_image' => array( 'url' => 'https://sitio.test/a.jpg', 'id' => 8 ) ), 'un video de fondo' => array( 'background_background' => 'video', 'background_video_link' => 'https://videos.test/x' ), 'condiciones' => array( 'e_display_conditions' => '[{"c":1}]' ), 'un borde' => array( 'border_border' => 'solid' ), 'un enlace' => array( 'html_tag' => 'a', 'link' => array( 'url' => 'https://aliado.test/' ) ) ) as $what => $set ) {
+		$page = $sec( array( $box( 'fila1', $tw( 'a', $f3 ), $row_dir + $set ), $box( 'fila2', $tw( 'b', array_slice( $f, 3, 3 ) ), $row_dir + $set ) ) );
+		list( $r ) = $conv( $page );
+		check( $kept( $r, $page, 'varios bloques seguidos con ajustes propios' ), "L19: dos filas con {$what} cada una no se juntan en una lista: " . $said( $r ) );
+	}
+	// Un contenedor intermedio con algo suyo no se disuelve: la lista ocupa el lugar del de dentro y el de fuera se queda.
+	$page = $sec( array( $box( 'fuera', array( $box( 'cinta', $tw( 'a', $f3 ), $row_dir + array( 'background_background' => 'video', 'background_video_link' => 'https://videos.test/x' ) ) ) ) ) );
+	list( $r ) = $conv( $page );
+	$st   = l_staged( $portada );
+	check( ! is_wp_error( $r ) && 'fuera' === $st[0]['elements'][1]['id'] && 'video' === ( $st[0]['elements'][1]['elements'][0]['settings']['background_background'] ?? '' ) && 'https://videos.test/x' === ( $st[0]['elements'][1]['elements'][0]['settings']['background_video_link'] ?? '' ), 'L19: la cinta con video de fondo conserva su video al pasar a lista: ' . $said( $r ) );
+
+	// (6) El candado del documento reconoce la página por su título y el cambio que se deshace; y al aplicar se vuelve a leer.
+	l_reset( $portada, $grid( $tw( 'a', $f3 ) ) );
+	$r = $mcp( array( 'action' => 'convert' ) );
+	$K = 'id:' . $portada;
+	check( $K === Digitalisimo_AI_Assistant_Tools::doc_key( array( 'action' => 'convert', 'page' => 'portada' ) ) && $K === Digitalisimo_AI_Assistant_Tools::doc_key( array( 'action' => 'add', 'page' => 'Inicio', 'term' => 'Repostería' ) ) && $K === Digitalisimo_AI_Assistant_Tools::doc_key( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ) && $K === Digitalisimo_AI_Assistant_Tools::doc_key( array( 'action' => 'convert', 'post_id' => $portada ) ), 'L19: la clave del candado es la misma con post_id, con page («portada» o el título) y al deshacer por change_id: ' . t_json( array( Digitalisimo_AI_Assistant_Tools::doc_key( array( 'action' => 'convert', 'page' => 'portada' ) ), Digitalisimo_AI_Assistant_Tools::doc_key( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ) ) ) );
+	check( '' !== Digitalisimo_AI_Assistant_Tools::doc_hash( array( 'action' => 'convert', 'page' => 'portada' ) ) && Digitalisimo_AI_Assistant_Tools::doc_hash( array( 'action' => 'convert', 'page' => 'portada' ) ) === Digitalisimo_AI_Assistant_Tools::doc_hash( array( 'post_id' => $portada ) ) && '' === Digitalisimo_AI_Assistant_Tools::doc_key( array( 'action' => 'undo', 'change_id' => 'no-es-de-aqui' ) ) && '' === Digitalisimo_AI_Assistant_Tools::doc_key( array( 'action' => 'list', 'page' => 2 ) ), 'L19: y la huella del documento también; un cambio ajeno o un número de página de otra herramienta no se toman por un documento' );
+	$apply = new ReflectionMethod( $CLASS, 'apply' );
+	if ( PHP_VERSION_ID < 80100 ) { $apply->setAccessible( true ); }
+	$other = function () use ( $portada ) {
+		$t = l_staged( $portada );
+		$t[0]['elements'][0]['settings']['title'] = 'Lo cambió otra conversación';
+		\Elementor\Core\Utils\Document\Document_Mutator::instance()->save_as_draft( \Elementor\Plugin::$instance->documents->get_doc_or_auto_save( $portada, get_current_user_id() ), $t, true );
+		return $t;
+	};
+	foreach ( array( 'convert' => array( 'action' => 'convert', 'page' => 'portada' ), 'add' => array( 'action' => 'add', 'page' => 'portada', 'term' => 'Bollería' ) ) as $what => $in ) {
+		l_reset( $portada, $grid( $tw( 'a', $f3 ) ) );
+		$plan = $CLASS::plan( $in );
+		$t    = $other();
+		$reg  = json_encode( $GLOBALS['options'][ $CLASS::CHANGES ] ?? null );
+		$GLOBALS['saves'] = array();
+		$e    = $apply->invoke( null, $plan );
+		check( is_wp_error( $e ) && 422 === (int) $e->get_error_data()['status'] && false !== strpos( $e->get_error_message(), 'no escribí nada' ) && l_staged( $portada ) === $t && empty( $GLOBALS['saves'] ) && $reg === json_encode( $GLOBALS['options'][ $CLASS::CHANGES ] ?? null ), "L19: si otra conversación guarda entre el plan y la escritura ({$what}), no se escribe encima ni se anota nada: " . ( is_wp_error( $e ) ? $e->get_error_message() : 'escribió' ) );
+	}
+	l_reset( $portada, $grid( $tw( 'a', $f3 ) ) );
+	$r    = $mcp( array( 'action' => 'convert' ) );
+	$undo = $CLASS::undo_plan( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+	$t    = $other();
+	$do   = new ReflectionMethod( $CLASS, 'apply_undo' );
+	if ( PHP_VERSION_ID < 80100 ) { $do->setAccessible( true ); }
+	$e    = $do->invoke( null, $undo );
+	check( is_wp_error( $e ) && l_staged( $portada ) === $t, 'L19: deshacer tampoco escribe sobre lo que otro guardó en medio: ' . ( is_wp_error( $e ) ? $e->get_error_message() : 'escribió' ) );
+	// Con el candado de la página tomado por otro proceso (el chat, MCP o WP-CLI), no se cambia nada; uno vencido no estorba.
+	$page = $grid( $tw( 'a', $f3 ) );
+	$row  = Digitalisimo_AI_Assistant_Guard::PREFIX . 'lista' . $portada;
+	foreach ( array( 'convert' => array( 'action' => 'convert' ), 'add' => array( 'action' => 'add', 'term' => 'Bollería' ) ) as $what => $in ) {
+		l_reset( $portada, $page );
+		$GLOBALS['wpdb']->rows[ $row ] = 'deotroproceso|' . ( time() + 60 );
+		$GLOBALS['saves'] = array();
+		$e = $CLASS::execute( $in + array( 'post_id' => $portada ) );
+		check( is_wp_error( $e ) && 423 === (int) $e->get_error_data()['status'] && l_staged( $portada ) === $page && empty( $GLOBALS['saves'] ) && Digitalisimo_AI_Assistant_Tools::not_applied( $e ) && isset( $GLOBALS['wpdb']->rows[ $row ] ), "L19: con otro cambio en curso sobre la misma página ({$what}) no se escribe y se dice que no se cambió nada: " . ( is_wp_error( $e ) ? $e->get_error_message() : 'escribió' ) );
+	}
+	$GLOBALS['wpdb']->rows[ $row ] = 'deotroproceso|' . ( time() - 5 );
+	$e = $CLASS::execute( array( 'action' => 'convert', 'post_id' => $portada ) );
+	check( ! is_wp_error( $e ) && ! isset( $GLOBALS['wpdb']->rows[ $row ] ), 'L19: un candado vencido (un proceso que murió) no estorba, y al terminar el propio se suelta' );
+	$GLOBALS['wpdb']->rows[ $row ] = 'deotroproceso|' . ( time() + 60 );
+	$e = $CLASS::execute( array( 'action' => 'undo', 'change_id' => $e['change_id'] ?? '' ) );
+	check( is_wp_error( $e ) && 423 === (int) $e->get_error_data()['status'] && l_staged( $portada ) !== $page, 'L19: deshacer también espera su turno' );
+	unset( $GLOBALS['wpdb']->rows[ $row ] );
+
+	// (7) Deshacer deja el árbol idéntico también con separadores entre filas.
+	$page = $sec( array( $box( 'fila1', $tw( 'a', $f3 ), $row_dir ), $w( 'SEP', 'spacer', array() ), $box( 'fila2', $tw( 'b', array_slice( $f, 3, 3 ) ), $row_dir ), $w( 'SEP2', 'divider', array() ), $box( 'fila3', $tw( 'c', array_slice( $f, 6, 1 ) ), $row_dir ), $w( 'PIE', 'button', array( 'text' => 'Ver todas' ) ) ) );
+	list( $r, $left ) = $conv( $page );
+	check( ! is_wp_error( $r ) && array( 'p1h', 'PIE' ) === array_values( array_intersect( $left, array( 'p1h', 'fila1', 'SEP', 'fila2', 'SEP2', 'fila3', 'PIE' ) ) ), 'L19: tres filas con separadores en medio son una sola lista (los separadores de en medio se van con ellas): ' . $said( $r ) );
+	$u = $mcp( array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
+	check( ! is_wp_error( $u ) && l_staged( $portada ) === $page, 'L19: y deshacer deja fila, separador, fila en su orden exacto: ' . t_json( array_column( l_staged( $portada )[0]['elements'] ?? array(), 'id' ) ) );
+
+	// (8) Deshacer no pisa lo que alguien cambió después: de qué fechas, de qué autores, paginación (se niega); ancla, clases y quién la ve (avisa).
+	$after = function ( $where, array $set ) use ( $portada, $grid, $tw, $f3, $mcp, $CLASS, $TOOL ) {
+		l_reset( $portada, $grid( $tw( 'a', $f3 ) ) );
+		$r  = $mcp( array( 'action' => 'convert' ) );
+		$au = $GLOBALS['autosaves'][ $portada ][ get_current_user_id() ];
+		$t  = l_staged( $portada );
+		if ( 'listado' === $where ) {
+			$t[0]['elements'][1]['elements'][0]['settings'] = array_merge( $t[0]['elements'][1]['elements'][0]['settings'], $set );
+		} else {
+			$t[0]['elements'][1]['settings'] = array_merge( $t[0]['elements'][1]['settings'], $set );
+		}
+		$GLOBALS['meta'][ $au ]['_elementor_data'] = json_encode( $t );
+		$card = $CLASS::card_filter( null, $TOOL, array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+		return array( $mcp( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ), (string) ( $card['text'] ?? '' ), $t );
+	};
+	foreach ( array( 'un filtro por fecha' => array( 'posts_select_date' => 'month' ), 'un filtro por autor' => array( 'posts_include' => array( 'terms', 'authors' ), 'posts_include_authors' => array( '3' ) ), 'la paginación' => array( 'pagination_type' => 'numbers' ) ) as $what => $set ) {
+		list( $u, $text, $t ) = $after( 'listado', $set );
+		check( is_wp_error( $u ) && false !== strpos( $u->get_error_message(), 'Alguien cambió después' ) && l_staged( $portada ) === $t, "L19: si después le pusieron {$what}, deshacer se niega para no perder ese cambio: " . ( is_wp_error( $u ) ? $u->get_error_message() : 'deshizo' ) );
+	}
+	foreach ( array( 'un ancla' => array( '_element_id' => 'reposteria' ), 'una condición de quién la ve' => array( 'e_display_conditions' => '[{"c":1}]' ), 'una clase propia' => array( 'css_classes' => 'digi-lista-viva digi-lista-viva--grid digi-lista-viva--dentro mia' ) ) as $what => $set ) {
+		list( $u, $text ) = $after( 'contenedor', $set );
+		check( false !== strpos( $text, 'Ojo: después alguien le retocó a mano' ) && false !== strpos( $text, 'ancla o quién la ve' ), "L19: si después le pusieron {$what}, la tarjeta de deshacer avisa que se pierde: " . $text );
+	}
+	list( $u, $text ) = $after( 'listado', array( 'posts_select_date' => 'anytime', 'posts_date_before' => '', 'posts_include_authors' => array() ) );
+	check( ! is_wp_error( $u ) && false === strpos( $text, 'Ojo' ), 'L19: y los valores de fábrica que el editor escribe al guardar no cuentan como cambio' );
+
+	// (9) Ningún error 4xx de la herramienta sale después de escribir: el chat los cuenta como «no se aplicó nada».
+	$page = $grid( $tw( 'a', $f3 ) );
+	$bad  = array(
+		array( 'action' => 'add', 'layout' => 'x' ), array( 'action' => 'add', 'count' => 40 ), array( 'action' => 'add', 'term' => 'Catering' ), array( 'action' => 'add', 'term' => 'Temporada' ), array( 'action' => 'add', 'term' => 'nadie' ), array( 'action' => 'add', 'after' => 'zzz' ), array( 'action' => 'add', 'replace' => 'zzz' ),
+		array( 'action' => 'convert', 'sections' => array( array( 'section' => 'zzz' ) ) ), array( 'action' => 'convert', 'sections' => array( array( 'section' => '' ) ) ), array( 'action' => 'convert', 'plan_seal' => 'otra' ), array( 'action' => 'add', 'plan_seal' => 'otra' ), array( 'action' => 'undo', 'change_id' => 'nada' ), array( 'action' => 'otra' ), array( 'action' => 'add', 'page' => 'no existe' ), array( 'action' => 'add', 'post_id' => 999999 ),
+	);
+	$wrote = array();
+	foreach ( $bad as $in ) {
+		l_reset( $portada, $page );
+		$GLOBALS['saves'] = array();
+		$reg = json_encode( $GLOBALS['options'][ $CLASS::CHANGES ] ?? null );
+		$e   = $CLASS::execute( $in + ( isset( $in['page'] ) || isset( $in['change_id'] ) ? array() : array( 'post_id' => $portada ) ) );
+		$st  = is_wp_error( $e ) ? (int) ( $e->get_error_data()['status'] ?? 0 ) : 0;
+		if ( ! is_wp_error( $e ) || $st < 400 || $st >= 500 || 409 === $st || ! empty( $GLOBALS['saves'] ) || l_staged( $portada ) !== $page || $reg !== json_encode( $GLOBALS['options'][ $CLASS::CHANGES ] ?? null ) || ! Digitalisimo_AI_Assistant_Tools::not_applied( $e ) ) {
+			$wrote[] = t_json( $in ) . ' → ' . ( is_wp_error( $e ) ? $e->get_error_code() . ' ' . $st : 'sin error' );
+		}
+	}
+	check( array() === $wrote, 'L19: ' . count( $bad ) . ' errores forzados: todos 4xx (ninguno 409), sin escribir, sin tocar el registro y contados como «no se aplicó nada»: ' . implode( ' · ', $wrote ) );
+	$src = file( ( new ReflectionClass( $CLASS ) )->getFileName() );
+	foreach ( array( 'apply_add', 'apply_convert', 'undo_now' ) as $method ) {
+		$m     = new ReflectionMethod( $CLASS, $method );
+		$body  = implode( '', array_slice( $src, $m->getStartLine() - 1, $m->getEndLine() - $m->getStartLine() + 1 ) );
+		$at    = strpos( $body, 'self::save(' );
+		$after_save = false !== $at ? substr( $body, $at ) : '';
+		check( false !== $at && false === strpos( $after_save, 'self::error(' ) && ! preg_match( "/'status' => (?!500\\b)\\d+/", $after_save ), "L19: en {$method}(), después de guardar no sale ningún error 4xx (sólo 500, «no pude confirmar»)" );
+	}
+	check( ! preg_match( '/, 409 \)|=> 409\b/', implode( '', $src ) ), 'L19: la herramienta no usa 409 (el chat lo cuenta como resultado sin confirmar): lo que sale antes de escribir es 4xx de otro número' );
+	$GLOBALS['fail_save'] = true;
+	l_reset( $portada, $page );
+	$last = function () use ( $CLASS ) { $rows = $CLASS::entries(); $row = end( $rows ); return (string) ( $row['id'] ?? '' ); }; // El registro tiene tope: anotar empuja la fila más vieja; lo que importa es que no quede una nueva.
+	$reg  = $last();
+	$e    = $CLASS::execute( array( 'action' => 'convert', 'post_id' => $portada ) );
+	unset( $GLOBALS['fail_save'] );
+	check( is_wp_error( $e ) && 500 === (int) $e->get_error_data()['status'] && ! Digitalisimo_AI_Assistant_Tools::not_applied( $e ) && $reg === $last() && l_staged( $portada ) === $page, 'L19: un guardado que falla es 500 (no se sabe qué quedó) y no deja una copia para deshacer: ' . ( is_wp_error( $e ) ? $e->get_error_code() : 'sin error' ) );
+	$e = $CLASS::pointer( new WP_Error( 'elementor_unknown_type', 'x', array( 'status' => 400 ) ), array( 'post_id' => 1, 'xml_structure' => '<e-flexbox><posts/></e-flexbox>' ) );
+	check( 0 === strpos( $e->get_error_code(), $CLASS::ERR ) && Digitalisimo_AI_Assistant_Tools::not_applied( $e ), 'L19: el aviso de «usa esta herramienta» sigue siendo un «no se aplicó nada»' );
+
+	// (10) Sólo los widgets de listado mandan aquí: las piezas de una plantilla que llevan «post» o «archive» en el nombre, no.
+	$to = function ( $type ) use ( $CLASS ) { return $CLASS::pointer( new WP_Error( 'elementor_v3_not_supported', 'original', array( 'status' => 400 ) ), array( 'widget_type' => $type ) )->get_error_code(); };
+	$wrong = array_filter( array( 'theme-post-title', 'post-info', 'post-navigation', 'theme-archive-title', 'theme-post-content', 'post-comments', 'woocommerce-product-archive-description', 'e-collection-loop', 'author-box' ), function ( $type ) use ( $to ) { return 'elementor_v3_not_supported' !== $to( $type ); } );
+	$right = array_filter( array( 'posts', 'archive-posts', 'loop-grid', 'loop-carousel', 'portfolio', 'recent-posts', 'wp-widget-recent-posts', 'digitalisimo-posts', 'blog', 'woocommerce-products' ), function ( $type ) use ( $to, $CLASS ) { return $CLASS::ERR . 'use_this' !== $to( $type ); } );
+	check( array() === $wrong && array() === $right, 'L19: el título, los datos y la navegación de una entrada conservan su error; los listados mandan a la herramienta: ' . t_json( array( array_values( $wrong ), array_values( $right ) ) ) );
+
+	// (11) Un proceso que murió tras guardar la copia para deshacer: «deshaz lo último» no se queda en ese cambio que no fue.
+	l_reset( $portada, $page );
+	$ok   = $mcp( array( 'action' => 'convert' ) );
+	$rows = $GLOBALS['options'][ $CLASS::CHANGES ];
+	$dead = end( $rows );
+	$dead['id'] = 'muerto';
+	foreach ( $dead['items'] as $k => $x ) { unset( $dead['items'][ $k ]['hash'], $dead['items'][ $k ]['look'] ); $dead['items'][ $k ]['section'] = 'zzz'; }
+	$rows[] = $dead;
+	$rows[] = array( 'id' => 'muerto2', 'time' => time(), 'user' => get_current_user_id(), 'undone' => 0, 'post' => $portada, 'section' => 'yyy', 'previous' => null );
+	$GLOBALS['options'][ $CLASS::CHANGES ] = $rows;
+	check( (string) $ok['change_id'] === (string) ( $mcp( array( 'action' => 'options' ) )['ultimo_cambio']['change_id'] ?? '' ), 'L19: el último cambio es el que sí se hizo, no el que quedó a medias' );
+	$u = $mcp( array( 'action' => 'undo' ) );
+	check( ! is_wp_error( $u ) && l_staged( $portada ) === $page, 'L19: y «deshaz lo último» lo deshace: ' . ( is_wp_error( $u ) ? $u->get_error_message() : 'ok' ) );
+
+	// (12) Publicaciones de una misma categoría bajo un título que no la nombra: pueden ser elegidas a mano; no se cambian solas.
+	$page = $grid( $tw( 'a', $f3 ), array(), 'Las favoritas de la casa' );
+	list( $r ) = $conv( $page );
+	check( $kept( $r, $page, 'parecen elegidas a mano (todas son de «Repostería»)' ), 'L19: sin pedirla, una sección de notas elegidas a mano no se cambia, y se dice de qué categoría son: ' . $said( $r ) );
+	list( $r ) = $conv( array_merge( $page, array( $box( 'p2', array( $h( 'p2h', 'Bollería' ), $box( 'g2', $tw( 'b', $b ), $row_dir ) ) ) ) ) );
+	check( ! is_wp_error( $r ) && 1 === count( $r['secciones'] ) && 'Las favoritas de la casa' === ( $r['sin_cambiar'][0]['titulo'] ?? '' ) && l_staged( $portada )[0] === $page[0], 'L19: junto a otra que sí, cambia ésa y deja la elegida a mano en sin_cambiar: ' . $said( $r ) );
+	list( $r ) = $conv( $page, array( 'sections' => array( array( 'section' => 'Las favoritas de la casa' ) ) ) );
+	check( ! is_wp_error( $r ) && array( (string) $reposteria->term_taxonomy_id ) === l_listings( l_staged( $portada )[0] )[0]['settings']['posts_include_term_ids'], 'L19: pedida por su nombre, sí (con la categoría que comparten): ' . $said( $r ) );
+	list( $r ) = $conv( $page, array( 'sections' => array( array( 'section' => '*' ) ) ) );
+	check( ! is_wp_error( $r ) && 1 === count( $r['secciones'] ), 'L19: y pidiendo todas ({section: "*"}), también: ' . $said( $r ) );
+
+	// (13) El listado conserva el color y el peso del título de las tarjetas y su relleno, como ya conserva columnas y tamaño.
+	$style = function ( array $card, array $head, array $own ) { foreach ( $card as $i => $c ) { $card[ $i ]['settings'] += $own; $card[ $i ]['elements'][1]['settings'] += $head; } return $card; };
+	$pad   = array( 'unit' => 'px', 'top' => '16', 'right' => '18', 'bottom' => '16', 'left' => '18', 'isLinked' => false );
+	list( $r ) = $conv( $grid( $style( $tw( 'a', $f3 ), array( 'title_color' => '#6B3E26', 'typography_typography' => 'custom', 'typography_font_weight' => '700' ), array( 'padding' => $pad, 'background_background' => 'classic', 'background_color' => '#FFFFFF' ) ) ) );
+	$s = ! is_wp_error( $r ) ? l_listings( l_staged( $portada )[0] )[0]['settings'] : array();
+	check( 'cards' === ( $s['_skin'] ?? '' ) && '#6B3E26' === ( $s['cards_title_color'] ?? '' ) && ! isset( $s['__globals__']['cards_title_color'] ) && '700' === ( $s['cards_title_typography_font_weight'] ?? '' ) && 18 === ( $s['cards_card_padding']['size'] ?? 0 ), 'L19: tarjetas con marco: el color fijo del título, su peso y su relleno pasan al listado: ' . t_json( array_intersect_key( $s, array_flip( array( 'cards_title_color', 'cards_title_typography_font_weight', 'cards_card_padding', '__globals__' ) ) ) ) );
+	list( $r ) = $conv( $grid( $style( $tw( 'a', $f3 ), array( '__globals__' => array( 'title_color' => 'globals/colors?id=primary' ), 'typography_font_weight' => '600' ), array( 'padding' => $pad ) ) ) );
+	$s = ! is_wp_error( $r ) ? l_listings( l_staged( $portada )[0] )[0]['settings'] : array();
+	check( 'classic' === ( $s['_skin'] ?? '' ) && 'globals/colors?id=primary' === ( $s['__globals__']['classic_title_color'] ?? '' ) && ! isset( $s['classic_title_color'] ) && '600' === ( $s['classic_title_typography_font_weight'] ?? '' ) && '18' === ( $s['classic_box_padding']['left'] ?? '' ) && '16' === ( $s['classic_box_padding']['top'] ?? '' ), 'L19: sin marco: el color del sitio por referencia, el peso y el relleno de cada lado: ' . t_json( array_intersect_key( $s, array_flip( array( 'classic_title_color', 'classic_title_typography_font_weight', 'classic_box_padding', '__globals__' ) ) ) ) );
+	list( $r ) = $conv( $grid( $tw( 'a', $f3 ) ) );
+	$s = ! is_wp_error( $r ) ? l_listings( l_staged( $portada )[0] )[0]['settings'] : array();
+	check( ! isset( $s['classic_title_typography_font_weight'] ) && ! isset( $s['classic_box_padding'] ), 'L19: y si las tarjetas no decían color, peso ni relleno, el listado usa los del sitio' );
 	l_reset( $portada, $tree );
 
 	echo "OK: $checks comprobaciones\n";
