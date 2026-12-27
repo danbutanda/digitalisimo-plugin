@@ -389,12 +389,17 @@ final class Digitalisimo_AI_Assistant {
 						return;
 					}
 					if ( true === $typed ) {
+						// Marcado: este «sí» confirmó la tarjeta; no es un pedido nuevo (second_look()). Va con la acción y se guarda con
+						// ella ANTES de ejecutar: si el proceso muere, consta como recibido (settle_cut() lo pasa al hilo).
+						$yes = Digitalisimo_AI_Assistant_History::message( 'user', array( 'text' => $text, 'confirms' => true ) + $ref );
+						$conv['pending'][0]['typed'] = $yes;
 						$action = self::resolve( $conv, 0, true, $emit );
 						if ( ! empty( $action['reproposed'] ) ) {
-							return; // Caducada y vuelta a proponer: la persona la confirma otra vez en su tarjeta.
+							unset( $conv['pending'][0]['typed'] );
+							Digitalisimo_AI_Assistant_History::save( $conv );
+							return; // Caducada u ocupada, y vuelta a mostrar: la persona la confirma otra vez en su tarjeta.
 						}
-						// Marcado: este «sí» confirmó la tarjeta; no es un pedido nuevo (second_look()).
-						$conv['messages'][] = Digitalisimo_AI_Assistant_History::message( 'user', array( 'text' => $text, 'confirms' => true ) + $ref );
+						$conv['messages'][] = $yes;
 						Digitalisimo_AI_Assistant_History::save( $conv );
 						if ( empty( $action['shortcut'] ) ) {
 							self::turn( $conv, $target, $emit );
@@ -501,6 +506,11 @@ final class Digitalisimo_AI_Assistant {
 			$result = array( 'status' => 'error', 'error' => 'Esa función ya no está disponible en tu sitio; no se hizo nada.' );
 		} elseif ( true !== ( $allowed = Digitalisimo_AI_Assistant_Tools::permission( $entry, $action['call']['input'], $action['kind'] ) ) ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition
 			$result = Digitalisimo_AI_Assistant_Tools::already_so( $allowed ) ?? Digitalisimo_AI_Assistant_Tools::denial( $allowed );
+		} elseif ( false === ( $doc = self::doc_lock( $action ) ) ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition
+			// Otra conversación está cambiando este mismo documento: guardaría encima. La tarjeta sigue para confirmarla después.
+			self::notice( $conv, $emit, self::DOC_BUSY, 'error' );
+			$emit( array( 'type' => 'confirm', 'action' => self::action_view( $action, $entry ) ) );
+			return $action + array( 'reproposed' => true );
 		} else {
 			$proof                                = Digitalisimo_AI_Assistant_Cut::proof( $entry['name'], self::confirmed_shape( $action ) );
 			$conv['pending'][ $index ]['state']   = 'running';
@@ -508,10 +518,7 @@ final class Digitalisimo_AI_Assistant {
 			// Lo que había justo antes: si esto se corta, el servidor compara y dice si quedó (Digitalisimo_AI_Assistant_Cut).
 			$conv['pending'][ $index ]['proof']   = $proof;
 			Digitalisimo_AI_Assistant_History::save( $conv );
-			// El candado dura lo que PHP deja vivir a esta petición (respond() pide 600 s), con margen: nadie concluye nada
-			// de una acción que todavía corre.
-			$limit = (int) ini_get( 'max_execution_time' );
-			Digitalisimo_AI_Assistant_Guard::renew_all( max( Digitalisimo_AI_Assistant_Guard::LOCK_TTL, ( $limit > 0 ? $limit : 600 ) + 60 ), Digitalisimo_AI_Assistant_Guard::SLOT_TTL );
+			Digitalisimo_AI_Assistant_Guard::renew_all( self::run_ttl(), Digitalisimo_AI_Assistant_Guard::SLOT_TTL );
 			// La pantalla sabe que el cambio ya empezó: si no llega nada más, pregunta sola qué pasó (rest_check()).
 			$emit( array( 'type' => 'running', 'id' => (string) $action['id'] ) );
 			// Rehacer un borrador con cambios de la persona: lo acaba de aprobar en la tarjeta.
@@ -529,6 +536,7 @@ final class Digitalisimo_AI_Assistant {
 				$checked = Digitalisimo_AI_Assistant_Cut::result( $entry, $action['call']['input'], $proof, (string) ( $why['error'] ?? '' ) );
 				$result  = 'unknown' === $checked['status'] ? $result : $checked;
 			}
+			Digitalisimo_AI_Assistant_Guard::unlock( $doc );
 			self::remember_draft( $conv, $entry, $result, $action['call']['input'] );
 			$result = self::preview_span( $entry, $action['call']['input'], $result );
 			if ( in_array( $result['status'], array( 'ok', 'partial' ), true ) ) {
@@ -541,6 +549,29 @@ final class Digitalisimo_AI_Assistant {
 		array_splice( $conv['pending'], $index, 1 );
 		self::tool_result( $conv, $action['call'], $result, $action['kind'], $emit, $action['label'] ?? '', null, $extra );
 		return $action;
+	}
+
+	/**
+	 * El candado de una acción dura lo que PHP deja vivir a esta petición (respond() pide 600 s), con margen: nadie concluye
+	 * nada de una acción que todavía corre.
+	 */
+	private static function run_ttl() {
+		$limit = (int) ini_get( 'max_execution_time' );
+		return max( Digitalisimo_AI_Assistant_Guard::LOCK_TTL, ( $limit > 0 ? $limit : 600 ) + 60 );
+	}
+
+	const DOC_BUSY = 'Hay otro cambio en curso sobre esta página: espera a que termine y vuelve a confirmar. No se hizo nada.';
+
+	/**
+	 * Un cambio a la vez por documento (Tools::doc_key()), también entre conversaciones y personas: el constructor lee el
+	 * documento entero y lo guarda entero, y el que termina después borraría lo del otro. Caduca con la acción (run_ttl()): si
+	 * aquel proceso murió, no queda tomado.
+	 *
+	 * @return string|false Su clave ('' si la acción no apunta a un documento), o false si otro cambio lo tiene.
+	 */
+	private static function doc_lock( array $action ) {
+		$key = Digitalisimo_AI_Assistant_Tools::doc_key( self::confirmed_shape( $action ) );
+		return '' === $key ? '' : Digitalisimo_AI_Assistant_Guard::lock( 'd' . md5( $key ), self::run_ttl() );
 	}
 
 	/** La entrada de una acción guardada, como arreglo. */
@@ -570,6 +601,9 @@ final class Digitalisimo_AI_Assistant {
 			$extra               += array( 'confirmed' => true, 'change' => '' ) + array_filter( array( 'post' => self::post_of( self::confirmed_shape( $action ) ) ) );
 		}
 		self::tool_result( $conv, $action['call'], $checked, $action['kind'], $emit, $action['label'] ?? '', null, $extra );
+		if ( is_array( $action['typed'] ?? null ) ) {
+			$conv['messages'][] = $action['typed']; // El «sí» escrito que la confirmó (rest_message()).
+		}
 		$what = trim( (string) ( $action['card']['text'] ?? '' ) );
 		if ( '' === $checked['verdict'] && '' !== $what ) {
 			$text .= ' Era para ' . lcfirst( (string) preg_replace( '/^Voy a /u', '', $what ) );

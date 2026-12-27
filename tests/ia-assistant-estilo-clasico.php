@@ -359,6 +359,7 @@ foreach ( array(
 	check( 'yes' === $v( $S, array( 'post_id' => $cab, 'settings' => $case[0] ), function () use ( $ps, $after ) { $ps( $after ); } ), 'C4: ' . $what . ', guardado: sí' );
 }
 $ps( $was );
+check( null === $v( $S, array( 'post_id' => $cab, 'settings' => array( 'mapa' => array( 'a' => null ) ) ), function () use ( $ps, $was ) { $ps( array( 'mapa' => array( 'b' => 1 ) ) + $was ); } ), 'C4: un mapa con null no es igual a otro con otra clave' );
 check( null === $v( $S, array( 'post_id' => $cab, 'settings' => array( 'site_description' => '', 'post_status' => 'publish' ) ), function () {} ), 'C4: la descripción del sitio vacía, sin guardarse, tampoco es «sí»' );
 $ps( $colors( '#C8102E' ) );
 check( 'no' === $v( $S, array( 'post_id' => $cab, 'settings' => array( 'system_colors' => array( array( '_id' => 'primary', 'color' => '#C8102E' ) ) ) ), function () {} ), 'C4: si la huella no cambió nunca es «sí», aunque lo pedido ya estuviera' );
@@ -457,6 +458,60 @@ $GLOBALS['script'] = array( 'Hola.' );
 $ev   = t_route( 'rest_message', t_req( array( 'message' => 'hola', 'ref' => 'rabc123<x>' ) ) );
 $mine = array_values( array_filter( $A::rest_conversation( new WP_REST_Request( array( 'id' => (int) $ev[0]['id'] ) ) )->data['messages'], function ( $m ) { return 'me' === $m['role']; } ) );
 check( 'rabc123x' === ( $mine[0]['ref'] ?? '' ), 'M1: el mensaje guardado lleva la marca con que se envió, para saber si llegó: ' . t_json( $mine ) );
+
+/* ---------------- D1: dos cambios a la vez sobre el mismo documento ---------------- */
+$other = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Otra' ) );
+$tool = array( 'label' => 'Ajustes', 'category' => 'elementor', 'input_schema' => array( 'type' => 'object', 'properties' => array( 'post_id' => array( 'type' => 'integer' ), 'settings' => array( 'type' => 'object' ) ) ), 'permission_callback' => '__return_true_fake', 'execute_callback' => function ( $in ) {
+	$was = $GLOBALS['meta'][ $in['post_id'] ]['_elementor_page_settings'] ?? array(); // Lee al principio…
+	if ( isset( $GLOBALS['inside'] ) ) { $f = $GLOBALS['inside']; unset( $GLOBALS['inside'] ); $f(); }
+	$GLOBALS['meta'][ $in['post_id'] ]['_elementor_page_settings'] = $in['settings'] + (array) $was; // …y guarda al final.
+	return array( 'success' => true );
+}, 'meta' => $ann );
+wp_register_ability( $S, $tool );
+$ps( array( 'base' => 1 ) );
+$one  = function ( $key, $id ) { return array( 'post_id' => $id, 'settings' => array( $key => 'X' ) ); };
+$B    = t_ask( 'digitalisimo-update-page-settings', $one( 'b', $cab ), 'cambia b' );
+$C    = t_ask( 'digitalisimo-update-page-settings', $one( 'c', $other ), 'cambia c' );
+$ev   = t_ask( 'digitalisimo-update-page-settings', $one( 'a', $cab ), 'cambia a' );
+$held = new ReflectionProperty( 'Digitalisimo_AI_Assistant_Guard', 'held' );
+if ( PHP_VERSION_ID < 80100 ) $held->setAccessible( true );
+$yes  = function ( array $e ) { return t_route( 'rest_confirm', t_req( array( 'conversation' => $e[0]['id'], 'action' => t_card( $e )['id'], 'decision' => 'approve' ) ) ); };
+$GLOBALS['inside'] = function () use ( $held, $yes, $B, $C ) {
+	// Otra petición: no tiene los candados de ésta, y el lugar de la persona ya venció.
+	$mine = $held->getValue(); $held->setValue( null, array() );
+	$slot = $GLOBALS['wpdb']->rows['digitalisimo_ai_asis_lock_u1_1']; unset( $GLOBALS['wpdb']->rows['digitalisimo_ai_asis_lock_u1_1'] );
+	$GLOBALS['script'] = array( 'Listo.', 'Listo.' );
+	$GLOBALS['same'] = $yes( $B ); $GLOBALS['apart'] = $yes( $C );
+	$GLOBALS['wpdb']->rows['digitalisimo_ai_asis_lock_u1_1'] = $slot; $held->setValue( null, $mine ); $GLOBALS['script'] = array( 'Listo.' );
+};
+$yes( $ev );
+check( ! t_of( $GLOBALS['same'], 'tool' ) && false !== strpos( t_json( $GLOBALS['same'] ), 'espera a que termine' ) && 1 === count( t_of( $GLOBALS['same'], 'confirm' ) ), 'D1: con un cambio en curso sobre la misma página, el de otra conversación espera, se dice y su tarjeta sigue: ' . t_json( $GLOBALS['same'] ) );
+check( 'ok' === ( t_of( $GLOBALS['apart'], 'tool' )[0]['message']['status'] ?? '' ), 'D1: sobre otra página no estorba' );
+$GLOBALS['script'] = array( 'Listo.' );
+check( 'ok' === ( t_of( $yes( $B ), 'tool' )[0]['message']['status'] ?? '' ) && array( 'a', 'b', 'base' ) === ( function ( $x ) { sort( $x ); return $x; } )( array_keys( $GLOBALS['meta'][ $cab ]['_elementor_page_settings'] ) ), 'D1: al terminar se confirma y quedan los dos: ' . t_json( $GLOBALS['meta'][ $cab ]['_elementor_page_settings'] ) );
+$lock = 'digitalisimo_ai_asis_lock_d' . md5( 'id:' . $cab );
+check( ! isset( $GLOBALS['wpdb']->rows[ $lock ] ), 'D1: y el documento queda libre' );
+$ev = t_ask( 'digitalisimo-update-page-settings', $one( 'd', $cab ), 'cambia d' );
+$GLOBALS['wpdb']->rows[ $lock ] = 'muerto|' . ( time() - 1 );
+$GLOBALS['script'] = array( 'Listo.' );
+check( 'ok' === ( t_of( $yes( $ev ), 'tool' )[0]['message']['status'] ?? '' ), 'D1: si aquel proceso murió, vencido su plazo no bloquea' );
+
+/* ---------------- M2: el «sí» escrito consta antes de ejecutar ---------------- */
+$tool['meta']['annotations']['destructive'] = false; // Una acción sencilla: se confirma también escribiendo «sí».
+wp_register_ability( $S, $tool );
+$ev  = t_ask( 'digitalisimo-update-page-settings', $one( 'e', $cab ), 'cambia e' );
+$cid = (int) $ev[0]['id'];
+$me  = function () use ( $A, $cid ) { return array_values( array_filter( $A::rest_conversation( new WP_REST_Request( array( 'id' => $cid ) ) )->data['messages'], function ( $m ) { return 'me' === $m['role'] && 'rsi1' === ( $m['ref'] ?? '' ); } ) ); };
+$GLOBALS['inside'] = function () use ( $me, $cid ) { $GLOBALS['during'] = $me(); $GLOBALS['snap'] = $GLOBALS['meta'][ $cid ]; };
+$GLOBALS['script'] = array( 'Listo.' );
+t_route( 'rest_message', t_req( array( 'message' => 'sí', 'conversation' => $cid, 'ref' => 'rsi1' ) ) );
+check( 1 === count( $GLOBALS['during'] ), 'M2: mientras se ejecuta, el «sí» ya consta como recibido' );
+check( 1 === count( $me() ), 'M2: y al terminar está una sola vez' );
+$GLOBALS['meta'][ $cid ] = $GLOBALS['snap']; // El proceso murió a mitad del cambio.
+$GLOBALS['script'] = array( 'Ya quedó.' );
+t_route( 'rest_check', t_req( array( 'conversation' => $cid ) ) );
+check( 1 === count( $me() ), 'M2: si el proceso murió, al comprobarlo el «sí» sigue constando: ' . t_json( $me() ) );
+unset( $GLOBALS['meta'][ $cab ]['_elementor_page_settings'] );
 
 /* ---------------- L1: la vista previa ---------------- */
 $GLOBALS['previews'] = array();

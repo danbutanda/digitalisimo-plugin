@@ -808,6 +808,9 @@ WordPress, el constructor y Chrome de verdad, `tests/playground/ia-classic-style
 - **Corte sin ninguna acción a medias** (el sitio cayó antes de recibir el mensaje, o murió mientras pensaba la IA): se relee
   lo guardado sin perder el aviso y, si el mensaje no llegó, el texto y los archivos vuelven al cuadro. Si llegó lo dice la
   marca de cada envío (`ref`), que el servidor guarda con el mensaje; si no se puede comprobar, se dice que puede que sí.
+  El «sí» escrito se guarda con la acción antes de ejecutarla (`typed`): aunque el proceso muera, consta como recibido.
+- **Un cambio a la vez por documento** (`doc_lock()`): con uno en curso, otra conversación que confirme otro sobre la misma
+  página recibe «hay otro cambio en curso» y su tarjeta sigue; el candado caduca con la acción.
 - **Vista previa**: para verla ella (cualquier documento que puede editar) corre sin tarjeta, dura una hora y no anula nada;
   el resultado le dice al modelo que los enlaces anteriores siguen abiertos. Con tarjeta: `revoke_previous_links` (siempre
   que el modelo lo pida; la tarjeta lo dice y decide la persona, sin adivinar por sus palabras) o un enlace más largo que

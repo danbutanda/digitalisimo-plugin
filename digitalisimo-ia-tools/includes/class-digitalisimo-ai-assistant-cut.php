@@ -265,7 +265,12 @@ final class Digitalisimo_AI_Assistant_Cut {
 		if ( ! is_array( $want ) || ! is_array( $have ) ) {
 			return ! is_array( $want ) && ! is_array( $have ) && self::plain( $want ) === self::plain( $have );
 		}
-		return count( $want ) === count( $have ) && self::merged_map( $want, $have );
+		foreach ( $want as $key => $value ) {
+			if ( ! array_key_exists( $key, $have ) || ! self::same( $value, $have[ $key ] ) ) {
+				return false;
+			}
+		}
+		return count( $want ) === count( $have );
 	}
 
 	/** Un valor suelto para compararlo: sin diferencias de espacios ni de número contra texto. */

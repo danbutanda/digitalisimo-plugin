@@ -469,9 +469,10 @@ final class Digitalisimo_AI_Assistant_History {
 		return $out;
 	}
 
-	/** Todos los mensajes visibles de una conversación. */
+	/** Todos los mensajes visibles de una conversación, también el «sí» escrito que confirmó una acción a medio hacer. */
 	public static function display_all( array $conv ) {
-		return array_values( array_filter( array_map( array( __CLASS__, 'display' ), $conv['messages'] ) ) );
+		$typed = array_filter( array_column( (array) ( $conv['pending'] ?? array() ), 'typed' ), 'is_array' );
+		return array_values( array_filter( array_map( array( __CLASS__, 'display' ), array_merge( $conv['messages'], array_values( $typed ) ) ) ) );
 	}
 
 	/**
