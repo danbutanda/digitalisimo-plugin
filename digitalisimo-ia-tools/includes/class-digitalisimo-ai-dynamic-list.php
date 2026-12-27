@@ -1409,6 +1409,15 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		// El color y el peso del título de las tarjetas, en cualquier diseño: los que les dio la persona.
 		$spec['title_color']  = (array) ( $block['title_color'] ?? array() );
 		$spec['title_weight'] = (string) ( $block['title_weight'] ?? '' );
+		// Un título clásico que no dice los suyos se ve con el color y la letra «primarios» del sitio (lo de fábrica del
+		// constructor para un título, salvo que el sitio lo tenga apagado): el listado los conserva.
+		$primary = self::kit_primary();
+		if ( array() === $spec['title_color'] && ! empty( $block['title_default'] ) && $primary['color'] ) {
+			$spec['title_color'] = array( 'global' => 'primary' );
+		}
+		if ( '' === $spec['title_weight'] && ! empty( $block['weight_default'] ) && '' !== $primary['weight'] ) {
+			$spec['title_weight'] = $primary['weight'];
+		}
 		$at = Digitalisimo_AI_Fixed_Cards::locate( $tree, $first );
 		if ( null === $at ) {
 			return self::error( 'gone', 'sus tarjetas ya no están donde estaban.', 422 );
@@ -1731,7 +1740,9 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			$notes   = array_merge( $notes, $item['notes'] );
 		}
 		$one  = 1 === count( $parts );
-		$text = 'Voy a cambiar en ' . self::where( $post ) . ' las tarjetas hechas a mano por listas que se actualizan solas en ' . self::how_many( count( $parts ), 'sección', 'secciones' ) . ': ' . implode( '; ', $parts ) . '. ' . ( $one ? 'La sección conserva' : 'Cada una conserva' ) . ' su título y su lugar, y cada vez que se publique algo ahí aparece solo. Los títulos y las fotos que salgan serán los de cada publicación, no los escritos a mano.';
+		// Un texto largo escrito a mano en cada tarjeta se toma por su resumen: el listado pone el de la publicación.
+		$texts = (bool) array_filter( $plan['convert'], function ( $item ) { return in_array( 'excerpt', (array) $item['spec']['show'], true ); } );
+		$text  = 'Voy a cambiar en ' . self::where( $post ) . ' las tarjetas hechas a mano por listas que se actualizan solas en ' . self::how_many( count( $parts ), 'sección', 'secciones' ) . ': ' . implode( '; ', $parts ) . '. ' . ( $one ? 'La sección conserva' : 'Cada una conserva' ) . ' su título y su lugar, y cada vez que se publique algo ahí aparece solo. Los títulos' . ( $texts ? ', las fotos y los resúmenes' : ' y las fotos' ) . ' que salgan serán los de cada publicación, no los escritos a mano.';
 		if ( array_filter( $plan['convert'], function ( $item ) { return '' !== (string) $item['block']['hidden']; } ) ) {
 			$text .= ' Lo que está hecho una vez para computadora y otra para celular queda en dos listas, cada una en su pantalla.';
 		}
@@ -2136,6 +2147,34 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	}
 
 	/** Pone un color: por referencia al global del kit (`global`), fijo (`hex`) o nada (queda el de fábrica del widget). */
+	/**
+	 * Lo que el constructor le pone de fábrica a un título clásico: el color y el peso de letra «primarios» del kit.
+	 * Sin color si el sitio apagó los colores por omisión (o el kit no lo tiene); igual con la letra.
+	 *
+	 * @return array{color:bool,weight:string}
+	 */
+	private static function kit_primary() {
+		$kit = self::kit_settings();
+		$out = array( 'color' => false, 'weight' => '' );
+		if ( 'yes' !== (string) get_option( 'elementor_disable_color_schemes' ) ) {
+			foreach ( (array) ( $kit['system_colors'] ?? array() ) as $row ) {
+				// El primario de fábrica del constructor no es un color del sitio: no se conserva (se usan los del sitio).
+				if ( is_array( $row ) && 'primary' === (string) ( $row['_id'] ?? '' ) && ! in_array( self::hex( (string) ( $row['color'] ?? '' ) ), array( '', self::FACTORY_COLORS['primary'] ), true ) ) {
+					$out['color'] = true;
+				}
+			}
+		}
+		if ( 'yes' !== (string) get_option( 'elementor_disable_typography_schemes' ) ) {
+			foreach ( (array) ( $kit['system_typography'] ?? array() ) as $row ) {
+				$weight = is_array( $row ) && 'primary' === (string) ( $row['_id'] ?? '' ) ? (string) ( $row['typography_font_weight'] ?? '' ) : '';
+				if ( preg_match( '/^(normal|bold|[1-9]00)$/', $weight ) ) {
+					$out['weight'] = $weight;
+				}
+			}
+		}
+		return $out;
+	}
+
 	private static function paint( array $settings, $key, array $color ) {
 		if ( '' !== (string) ( $color['global'] ?? '' ) ) {
 			$settings['__globals__']         = isset( $settings['__globals__'] ) && is_array( $settings['__globals__'] ) ? $settings['__globals__'] : array();

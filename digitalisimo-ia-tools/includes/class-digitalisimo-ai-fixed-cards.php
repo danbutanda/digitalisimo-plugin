@@ -951,7 +951,11 @@ final class Digitalisimo_AI_Fixed_Cards {
 	 * su color (`global`: un color del sitio por referencia; `hex`: uno fijo) y su peso, el relleno de la tarjeta en px
 	 * (null si no tiene) y el adjunto de su foto (0 si no es de la biblioteca).
 	 *
-	 * @return array{framed:bool,title_px:int,title_color:array,title_weight:string,pad:?array,image_id:int}
+	 * `title_default` y `weight_default`: el título es un widget clásico que no dice color (o letra) propios, así que se
+	 * ve con los de fábrica del constructor para un título (el color y la letra «primarios» del sitio): quien arma el
+	 * listado los resuelve, para que el título no cambie de color al pasar a lista.
+	 *
+	 * @return array{framed:bool,title_px:int,title_color:array,title_weight:string,title_default:bool,weight_default:bool,pad:?array,image_id:int}
 	 */
 	private static function style_of( array $card ) {
 		$s      = (array) ( $card['settings'] ?? array() );
@@ -959,7 +963,7 @@ final class Digitalisimo_AI_Fixed_Cards {
 		foreach ( array( 'background', 'background-color', 'border', 'border-width', 'box-shadow' ) as $name ) {
 			$framed = $framed || ! in_array( self::prop( $card, $name ), array( '', 'null', 'none', '[]' ), true );
 		}
-		$out  = array( 'framed' => $framed, 'title_px' => 0, 'title_color' => array(), 'title_weight' => '', 'pad' => null, 'image_id' => 0 );
+		$out  = array( 'framed' => $framed, 'title_px' => 0, 'title_color' => array(), 'title_weight' => '', 'title_default' => false, 'weight_default' => false, 'pad' => null, 'image_id' => 0 );
 		$pad  = is_array( $s['padding'] ?? null ) ? $s['padding'] : null;
 		if ( $pad && 'px' === (string) ( $pad['unit'] ?? 'px' ) ) {
 			$sides = array();
@@ -989,6 +993,11 @@ final class Digitalisimo_AI_Fixed_Cards {
 				$weight = is_scalar( $set[ $pre . 'typography_font_weight' ] ?? null ) ? (string) $set[ $pre . 'typography_font_weight' ] : self::prop( $node, 'font-weight' );
 				if ( preg_match( '/^(normal|bold|[1-9]00)$/', $weight ) ) {
 					$out['title_weight'] = $weight;
+				}
+				$globals = is_array( $set['__globals__'] ?? null ) ? $set['__globals__'] : array();
+				if ( 0 !== strpos( $type, 'e-' ) ) {
+					$out['title_default']  = array() === $out['title_color'] && ! array_key_exists( 'title_color', $globals ) && ! array_key_exists( 'title_color', $set );
+					$out['weight_default'] = '' === $out['title_weight'] && ! array_key_exists( $pre . 'typography_typography', $globals ) && '' === (string) ( $set[ $pre . 'typography_typography' ] ?? '' );
 				}
 			}
 			if ( 0 === $out['image_id'] && ( in_array( $type, self::IMAGES, true ) || in_array( $type, self::BOXES, true ) ) && is_array( $set['image'] ?? null ) ) {

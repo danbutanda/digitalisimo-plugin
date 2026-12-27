@@ -1125,6 +1125,13 @@ namespace {
 	list( $r ) = $conv( $grid( $gap ) );
 	check( ! is_wp_error( $r ), 'L19: un espacio sin más entre tarjetas no es contenido: ' . $said( $r ) );
 
+	// Un texto largo escrito a mano en cada tarjeta es su resumen: el listado pone el de la publicación, y la tarjeta lo dice.
+	$page = $grid( $with( function ( $i ) use ( $w, $long ) { return $w( "x$i", 'text-editor', array( 'editor' => '<p>' . $long . '</p>' ) ); } ) );
+	list( $r, $left, $text ) = $conv( $page );
+	check( ! is_wp_error( $r ) && false !== strpos( $text, 'Los títulos, las fotos y los resúmenes que salgan serán los de cada publicación' ), 'L19: con un resumen escrito a mano en cada tarjeta, la tarjeta de confirmación dice que los resúmenes también pasan a ser los de la publicación: ' . $text );
+	list( $r, $left, $text ) = $conv( $grid( $tw( 'a', $f3 ) ) );
+	check( false !== strpos( $text, 'Los títulos y las fotos que salgan' ), 'L19: y sin resumen no lo menciona' );
+
 	// (3) add con replace sólo cambia el listado: lo que la persona agregó y su título cambiado a mano se quedan.
 	l_reset( $portada, array() );
 	$r0 = $mcp( array( 'action' => 'add', 'term' => 'Repostería', 'count' => 4 ) );
@@ -1370,7 +1377,25 @@ namespace {
 	check( 'classic' === ( $s['_skin'] ?? '' ) && 'globals/colors?id=primary' === ( $s['__globals__']['classic_title_color'] ?? '' ) && ! isset( $s['classic_title_color'] ) && '600' === ( $s['classic_title_typography_font_weight'] ?? '' ) && '18' === ( $s['classic_box_padding']['left'] ?? '' ) && '16' === ( $s['classic_box_padding']['top'] ?? '' ), 'L19: sin marco: el color del sitio por referencia, el peso y el relleno de cada lado: ' . t_json( array_intersect_key( $s, array_flip( array( 'classic_title_color', 'classic_title_typography_font_weight', 'classic_box_padding', '__globals__' ) ) ) ) );
 	list( $r ) = $conv( $grid( $tw( 'a', $f3 ) ) );
 	$s = ! is_wp_error( $r ) ? l_listings( l_staged( $portada )[0] )[0]['settings'] : array();
-	check( ! isset( $s['classic_title_typography_font_weight'] ) && ! isset( $s['classic_box_padding'] ), 'L19: y si las tarjetas no decían color, peso ni relleno, el listado usa los del sitio' );
+	check( ! isset( $s['classic_title_typography_font_weight'] ) && ! isset( $s['classic_box_padding'] ) && ! isset( $s['__globals__']['classic_title_color'] ), 'L19: y si las tarjetas no decían color, peso ni relleno (y el kit es el de fábrica), el listado usa los del sitio' );
+	// Un título clásico sin color propio se ve con el «primario» del sitio (lo de fábrica del constructor para un título):
+	// al pasar a lista no cambia de color ni de peso.
+	l_kit( array( 'primary' => '#7A4B1E', 'secondary' => '#2F2A25', 'text' => '#3D3A36', 'accent' => '#C4551A' ) );
+	$GLOBALS['meta'][9]['_elementor_page_settings']['system_typography'] = array( array( '_id' => 'primary', 'typography_typography' => 'custom', 'typography_font_family' => 'Georgia', 'typography_font_weight' => '700' ) );
+	list( $r ) = $conv( $grid( $tw( 'a', $f3 ) ) );
+	$s = ! is_wp_error( $r ) ? l_listings( l_staged( $portada )[0] )[0]['settings'] : array();
+	check( 'globals/colors?id=primary' === ( $s['__globals__']['classic_title_color'] ?? '' ) && ! isset( $s['classic_title_color'] ) && '700' === ( $s['classic_title_typography_font_weight'] ?? '' ), 'L19: tarjetas cuyo título no dice color: se veían con el primario del sitio y el listado lo conserva (por referencia), con su peso: ' . t_json( array_intersect_key( $s, array_flip( array( 'classic_title_color', 'classic_title_typography_font_weight', '__globals__' ) ) ) ) );
+	$own_look = array_map( function ( $c ) { $c['elements'][1]['settings'] += array( 'title_color' => '', '__globals__' => array( 'title_color' => '' ), 'typography_typography' => 'custom', 'typography_font_size' => array( 'unit' => 'px', 'size' => 19 ) ); return $c; }, $tw( 'a', $f3 ) );
+	list( $r ) = $conv( $grid( $own_look ) );
+	$s = ! is_wp_error( $r ) ? l_listings( l_staged( $portada )[0] )[0]['settings'] : array();
+	check( 'globals/colors?id=primary' !== ( $s['__globals__']['classic_title_color'] ?? '' ) && ! isset( $s['classic_title_typography_font_weight'] ), 'L19: si la persona le quitó el color del sitio o le puso su propia letra, no se le inventa el primario ni su peso' );
+	$GLOBALS['options']['elementor_disable_color_schemes']      = 'yes';
+	$GLOBALS['options']['elementor_disable_typography_schemes'] = 'yes';
+	list( $r ) = $conv( $grid( $tw( 'a', $f3 ) ) );
+	$s = ! is_wp_error( $r ) ? l_listings( l_staged( $portada )[0] )[0]['settings'] : array();
+	check( 'globals/colors?id=primary' !== ( $s['__globals__']['classic_title_color'] ?? '' ) && ! isset( $s['classic_title_typography_font_weight'] ), 'L19: ni en un sitio que apagó los colores y las letras por omisión del constructor' );
+	unset( $GLOBALS['options']['elementor_disable_color_schemes'], $GLOBALS['options']['elementor_disable_typography_schemes'] );
+	l_kit( $FACTORY );
 	l_reset( $portada, $tree );
 
 	echo "OK: $checks comprobaciones\n";
