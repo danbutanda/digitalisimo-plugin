@@ -240,18 +240,17 @@ final class Css_Sync {
 		if ( $id <= 0 ) {
 			return;
 		}
-		// Sus archivos CSS se apuntan antes de invalidar y se borran después (menos los regenerados desde entonces): si
+		// Sus archivos CSS se apuntan antes de invalidar y se borran después (menos los regenerados entre tanto): si
 		// sólo se invalida, una visita en curso que vuelve a escribir la opción que leyó antes deja el documento otra vez
 		// «válido» con su archivo viejo. Sin el archivo, la visita siguiente lo regenera.
 		$painters = 'Digitalisimo\\Elements\\Front\\Style_Relations';
 		$painters = class_exists( $painters ) ? $painters : '';
 		$files    = $painters ? $painters::own_files( $id, array( self::key( 'local' ), self::key( 'global' ) ) ) : array();
-		$since    = time();
 		self::invalidate_styles( $id );
 		delete_post_meta( $id, self::key( 'html' ) );
 		self::invalidate_related( $id );
 		if ( $painters ) {
-			$painters::drop_files( $files, $since );
+			$painters::drop_files( $files );
 			// Y los estilos de clases globales de las páginas que lo pintan (una cabecera, un pie, una plantilla): llevan
 			// dentro los de este documento, y la promoción del autoguardado no dispara `elementor/document/after_save`.
 			$painters::document_changed( $id );

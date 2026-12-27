@@ -80,7 +80,7 @@ namespace {
 	class SR_Disk extends WP_Filesystem_Base {
 		public function abspath() { return ABSPATH; }
 		public function exists( $p ) { $GLOBALS['sr']['asks']++; return isset( $GLOBALS['sr']['files'][ $p ] ); }
-		public function mtime( $p ) { return isset( $GLOBALS['sr']['files'][ $p ] ) ? ( $GLOBALS['sr']['mtimes'][ $p ] ?? time() - 100 ) : false; }
+		public function mtime( $p ) { return isset( $GLOBALS['sr']['files'][ $p ] ) ? ( $GLOBALS['sr']['mtimes'][ $p ] ?? 0 ) : false; } // Un contador de escrituras: no hay inodos.
 		public function size( $p ) { return strlen( $GLOBALS['sr']['files'][ $p ] ); }
 		public function delete( $p ) {
 			$GLOBALS['sr']['unlinks']++;
@@ -89,7 +89,7 @@ namespace {
 			return true;
 		}
 		public function is_dir( $p ) { return true; }
-		public function put_contents( $p, $c ) { $GLOBALS['sr']['files'][ $p ] = $c; $GLOBALS['sr']['mtimes'][ $p ] = time() + $GLOBALS['sr']['later']; return true; }
+		public function put_contents( $p, $c ) { $GLOBALS['sr']['files'][ $p ] = $c; $GLOBALS['sr']['mtimes'][ $p ] = ++$GLOBALS['sr']['later']; return true; }
 		public function move( $from, $to ) { $GLOBALS['sr']['files'][ $to ] = $GLOBALS['sr']['files'][ $from ]; $GLOBALS['sr']['mtimes'][ $to ] = $GLOBALS['sr']['mtimes'][ $from ]; unset( $GLOBALS['sr']['files'][ $from ], $GLOBALS['sr']['mtimes'][ $from ] ); return true; }
 	}
 	$GLOBALS['wp_filesystem'] = new SR_Disk();
@@ -321,9 +321,8 @@ namespace {
 	$GLOBALS['sr']['header']  = 'v1';
 	sr_hooks( true );
 	$visit( 1 ); $visit( 2 ); $visit( 3 );
-	foreach ( array_keys( $GLOBALS['sr']['files'] ) as $path ) $GLOBALS['sr']['mtimes'][ $path ] = time() - 100;
 	$GLOBALS['sr']['header']    = 'v2';
-	$GLOBALS['sr']['on_delete'] = function() use ( $visit ) { $GLOBALS['sr']['later'] = 2; $seen = $visit( 3 ); $GLOBALS['sr']['later'] = 0; $GLOBALS['sr']['seen'] = $seen; $GLOBALS['sr']['proc'] = 'guardado'; };
+	$GLOBALS['sr']['on_delete'] = function() use ( $visit ) { $GLOBALS['sr']['seen'] = $visit( 3 ); $GLOBALS['sr']['proc'] = 'guardado'; };
 	sr_proc( 'guardado' );
 	$saved();
 	$after = $GLOBALS['sr']['files'];

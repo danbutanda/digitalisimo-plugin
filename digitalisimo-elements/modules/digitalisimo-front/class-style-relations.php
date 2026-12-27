@@ -212,8 +212,8 @@ final class Style_Relations {
 	/**
 	 * Quita `[raíz, documento, contexto]` de todos esos documentos, con una lectura y una escritura. Con `$files`
 	 * (la raíz de los estilos), después de escribir borra los archivos CSS de lo quitado, como `clear_styles()` del
-	 * núcleo (`global-<id>-<contexto>-<punto>.css`), menos los que alguien volvió a generar después de la escritura:
-	 * borrar miles tarda, y quien visita una página mientras tanto ya recibió el enlace a su archivo nuevo.
+	 * núcleo (`global-<id>-<contexto>-<punto>.css`), menos los que alguien volvió a generar entre tanto: borrar miles
+	 * tarda, y quien visita una página mientras se borran ya recibió el enlace a su archivo nuevo.
 	 */
 	private static function forget( string $root, array $ids, string $context, bool $files = false ): void {
 		$name = self::prefix() . $root;
@@ -245,16 +245,17 @@ final class Style_Relations {
 		if ( ! $tree['children'] ) {
 			unset( $tree['children'] );
 		}
-		$since = time();
+		$handles = self::marks( $handles );
 		update_option( $name, $tree, false );
-		self::drop_files( $handles, $since );
+		self::drop_files( $handles );
 	}
 
 	/**
 	 * Los archivos CSS propios de un documento (las raíces que se pidan: sus estilos locales y los de clases globales),
-	 * en todos los contextos. `Mcp\Css_Sync` los apunta ANTES de invalidar el documento y los borra después con
-	 * `drop_files()`: si sólo se invalida, una visita en curso que vuelve a escribir la opción que leyó antes deja el
-	 * documento otra vez «válido» con su archivo viejo. Vacío con un núcleo sin comprobar (no se borra nada).
+	 * en todos los contextos, cada uno con su huella de ahora. `Mcp\Css_Sync` los apunta ANTES de invalidar el documento
+	 * y los borra después con `drop_files()`: si sólo se invalida, una visita en curso que vuelve a escribir la opción
+	 * que leyó antes deja el documento otra vez «válido» con su archivo viejo. Vacío con un núcleo sin comprobar (no se
+	 * borra nada).
 	 */
 	public static function own_files( int $id, array $roots ): array {
 		$out = array();
@@ -271,21 +272,35 @@ final class Style_Relations {
 				self::handles( $child, $root . '-' . $id . '-' . $context, $out, 0 );
 			}
 		}
-		return $out;
+		return self::marks( $out );
 	}
 
-	/** Borra esos archivos (un borrado directo por archivo), menos los que alguien volvió a generar después de `$since`. */
-	public static function drop_files( array $handles, int $since ): void {
-		if ( ! $handles || ! self::known() ) {
+	/**
+	 * Borra esos archivos (nombre => huella de `marks()`; un borrado directo por archivo), menos los que cambiaron desde
+	 * que se tomó la huella: alguien los volvió a generar, y ya los enlazó.
+	 */
+	public static function drop_files( array $files ): void {
+		if ( ! $files || ! self::known() ) {
 			return;
 		}
+		clearstatcache();
 		$class   = self::FILES;
 		$manager = new $class();
-		foreach ( $handles as $handle ) {
-			if ( self::modified( (string) $handle ) <= $since ) {
+		foreach ( $files as $handle => $mark ) {
+			// Sin huella (no existía o no se puede saber) no se vuelve a preguntar: el borrado del núcleo ya mira si existe.
+			if ( null === $mark || self::mark( (string) $handle ) === $mark ) {
 				$manager->delete( (string) $handle );
 			}
 		}
+	}
+
+	/** Nombre => huella de cada archivo, tomada ahora (antes de escribir la opción que los invalida). */
+	private static function marks( array $handles ): array {
+		$out = array();
+		foreach ( $handles as $handle ) {
+			$out[ (string) $handle ] = self::mark( (string) $handle );
+		}
+		return $out;
 	}
 
 	/**
@@ -306,19 +321,26 @@ final class Style_Relations {
 	}
 
 	/**
-	 * Cuándo se escribió el archivo de ese nodo (0 si no se sabe: entonces se borra, como hace el núcleo). La ruta es la
-	 * de `CSS_Files_Manager::get_path()`, que es privada.
+	 * La huella del archivo de ese nodo: fecha, tamaño e inodo (el núcleo escribe un archivo nuevo y lo renombra encima,
+	 * así que uno regenerado cambia de inodo aunque caiga en el mismo segundo). `null` si no existe o no se puede saber:
+	 * entonces se borra sin más, como hace el núcleo. La ruta es la de `CSS_Files_Manager::get_path()`, que es privada.
 	 */
-	private static function modified( string $handle ): int {
+	private static function mark( string $handle ): ?string {
 		global $wp_filesystem;
 		$class = self::FILES;
 		$base  = 'Elementor\\Core\\Files\\Base';
 		if ( ! defined( $class . '::DEFAULT_CSS_DIR' ) || ! defined( $class . '::FILE_EXTENSION' ) || ! method_exists( $base, 'get_base_uploads_dir' ) ) {
-			return 0;
+			return null;
 		}
 		$path = $base::get_base_uploads_dir() . constant( $class . '::DEFAULT_CSS_DIR' ) . preg_replace( '/[^a-zA-Z0-9_-]/', '', $handle ) . constant( $class . '::FILE_EXTENSION' );
-		$time = is_object( $wp_filesystem ) && method_exists( $wp_filesystem, 'mtime' ) ? $wp_filesystem->mtime( $path ) : @filemtime( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-		return (int) $time;
+		$disk = is_object( $wp_filesystem ) && method_exists( $wp_filesystem, 'mtime' ) && method_exists( $wp_filesystem, 'size' ) ? $wp_filesystem : null;
+		// phpcs:disable WordPress.PHP.NoSilencedErrors.Discouraged
+		$time = $disk ? $disk->mtime( $path ) : @filemtime( $path );
+		if ( false === $time || null === $time ) {
+			return null;
+		}
+		return $time . ':' . ( $disk ? $disk->size( $path ) : @filesize( $path ) ) . ':' . (int) @fileinode( $path );
+		// phpcs:enable
 	}
 
 	/** El prefijo de las opciones de validez del núcleo. */

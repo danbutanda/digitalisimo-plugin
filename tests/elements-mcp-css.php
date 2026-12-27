@@ -152,11 +152,11 @@ namespace Digitalisimo\Elements\Front {
 		}
 		public static function own_files( int $id, array $roots ): array {
 			self::$calls[] = 'archivos de ' . $id . ' (' . implode( ', ', $roots ) . '), ' . ( array() === \mc_cleared( $id )['clears'] ? 'antes de invalidar' : 'ya invalidado' );
-			return array( "local-$id-frontend-desktop", "global-$id-frontend-desktop" );
+			return array( "local-$id-frontend-desktop" => 'huella-local', "global-$id-frontend-desktop" => 'huella-global' );
 		}
-		public static function drop_files( array $handles, int $since ): void {
-			$id            = (int) explode( '-', (string) ( $handles[0] ?? '' ) )[1];
-			self::$calls[] = 'borrar ' . implode( ', ', $handles ) . ', ' . ( array() === \mc_cleared( $id )['clears'] ? 'antes de invalidar' : 'ya invalidado' ) . ( abs( time() - $since ) <= 5 ? '' : ', con otra hora' );
+		public static function drop_files( array $files ): void {
+			$id            = (int) explode( '-', (string) ( array_keys( $files )[0] ?? '' ) )[1];
+			self::$calls[] = 'borrar ' . implode( ', ', array_keys( $files ) ) . ' (' . implode( ', ', $files ) . '), ' . ( array() === \mc_cleared( $id )['clears'] ? 'antes de invalidar' : 'ya invalidado' );
 		}
 	}
 }
@@ -596,7 +596,7 @@ namespace {
 	// todas) se quedan con los estilos de clases globales de antes.
 	// Los archivos CSS del propio documento: se apuntan antes de invalidarlo y se borran después (una visita en curso
 	// que vuelve a escribir la opción que leyó antes lo dejaría «válido» con el archivo viejo).
-	check( array( 'archivos de 60 (local, global), antes de invalidar', 'borrar local-60-frontend-desktop, global-60-frontend-desktop, ya invalidado' ) === \Digitalisimo\Elements\Front\Style_Relations::$calls, 'los archivos CSS de la publicada se apuntan antes de invalidarla y se borran después · ' . implode( ' | ', \Digitalisimo\Elements\Front\Style_Relations::$calls ) );
+	check( array( 'archivos de 60 (local, global), antes de invalidar', 'borrar local-60-frontend-desktop, global-60-frontend-desktop (huella-local, huella-global), ya invalidado' ) === \Digitalisimo\Elements\Front\Style_Relations::$calls, 'los archivos CSS de la publicada se apuntan (con su huella) antes de invalidarla y se borran después · ' . implode( ' | ', \Digitalisimo\Elements\Front\Style_Relations::$calls ) );
 	check( array( 60 ) === \Digitalisimo\Elements\Front\Style_Relations::$changed, 'y avisa una vez a Style_Relations para invalidar los estilos de las páginas que la pintan · ' . implode( ',', \Digitalisimo\Elements\Front\Style_Relations::$changed ) );
 	// Un borrador que publish-document publica sin cambios de contenido (p. ej. guardado antes en el editor).
 	mc_reset();
