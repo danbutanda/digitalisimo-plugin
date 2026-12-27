@@ -72,7 +72,8 @@ La interfaz sólo habla con el servidor por `window.digitalisimoAssistantAdapter
 ```js
 {
   history: { list(), get( id ), remove( id ), clear() },
-  model:   { providers(), send( payload, onEvent ), confirm( payload, onEvent ), resume( payload, onEvent ) },
+  model:   { providers(), send( payload, onEvent ), confirm( payload, onEvent ), resume( payload, onEvent ),
+             check( payload, onEvent ) },  // check es opcional: qué pasó con una petición que se cortó
   tools:   { list(), log() },
   media:   { upload( file ) },   // opcional: sin él, la pantalla no ofrece subir archivos
 }
@@ -751,6 +752,70 @@ K-G de `tests/ia-assistant-contenido-clasico.php` y R17 de `tests/ia-assistant-c
   token): unos 25 tokens más sin Skydropx y unos 455 más con Skydropx (C6 mide el caso sin ella; con ella el peor caso
   queda en unos 90 400 tokens, bajo el escalón de 100 000).
 
+## Cómo se ve lo clásico, y una acción que se corta (2026-12-24)
+
+Vale en cualquier sitio con el plugin. Pruebas: `tests/ia-assistant-estilo-clasico.php` (E, V3, C, L1, I1), «CUT» de `tests/ia-assistant-ui.mjs`,
+`tests/ia-assistant-corte-ui.mjs` y, con
+WordPress, el constructor y Chrome de verdad, `tests/playground/ia-classic-style.sh` (modelo simulado, sin API).
+
+- **Diseño de lo clásico** (`digitalisimo-ia/classic-content`, acciones `read_style` y `style`; las reglas, en
+  `class-digitalisimo-ai-classic-style.php`). Son acciones de la misma herramienta y no otra: comparten documento, permiso,
+  candado, guardado (sólo el `settings` de esa pieza dentro del JSON), tarjeta y `undo`. `read_style` con `post_id` lista las
+  piezas clásicas, también los contenedores; con `element_id`, sus ajustes con el valor vigente por dispositivo (y si viene
+  de la tipografía o de un color del sitio), los colores del sitio y, en un menú, cuánto ocupa más o menos en una línea.
+  `style` recibe `changes: [{key, value, device}]`. **Lista blanca por familias de controles reales** (vale también para
+  widgets propios y de complementos): tamaño, grosor, mayúsculas, alto de renglón y separación de la letra; colores;
+  tamaños, espacios, bordes redondeados y alineaciones de la pestaña de estilo; la disposición por nombre exacto; y, de
+  Avanzado, sólo márgenes, relleno, ancho y esconder por dispositivo. Nunca CSS, clases, id, atributos, animaciones,
+  posición ni la unidad «custom». Cada valor se comprueba contra las opciones y unidades del control. Un color igual a uno
+  del sitio queda ligado a él; al cambiar una letra que sigue la tipografía del sitio se copian sus demás campos, así sólo
+  cambia lo pedido. Un ajuste que no haría nada con la configuración actual se dice, con lo que le falta. Filtro
+  `digitalisimo_ai_classic_style_allowed`.
+- **Menú en una sola línea**: `menu_nowrap` («Una sola línea») del Menú de WordPress de Elements, apagado de fábrica. Sólo cuenta en computadora:
+  en tableta y celular el menú sale detrás de su botón o, si no tiene, pasa a otra fila (en una línea ensancharía la página);
+  la tarjeta y la nota de la herramienta lo dicen.
+- **Deshacer** `style` pide el mismo permiso de diseño que cambiarlo. La copia para deshacer se anota antes de escribir
+  (`pending`): si el proceso murió antes de guardar, «deshaz lo último» se la salta y llega al cambio anterior.
+- **Validar antes de la tarjeta** (`Tools::classic_ops()`, `bad_move()`): un cambio de `manage-elements` sobre una pieza clásica no llega a
+  la tarjeta; el modelo recibe la herramienta que sí puede. Lo clásico no se quita, mueve ni duplica: se esconde. El mismo
+  rechazo en un borrador (sin tarjeta) o al leer su esquema lleva la misma salida. También se dice antes una operación incompleta: una acción que no existe, un `update` sin nada que cambiar, un `move` sin
+  destino, a uno que no existe o dentro de sí mismo. **No
+  cubre los valores**: un ajuste o un estilo inválido en una pieza nueva lo rechaza el constructor al ejecutar, después de la
+  tarjeta (sin guardar nada).
+- **Una acción que se corta** (`class-digitalisimo-ai-assistant-cut.php`). Antes de ejecutar se guarda la huella de lo que
+  se va a cambiar y sale el evento `running`. En el navegador, los adaptadores rechazan con `cut: true` en cuanto el flujo
+  termina sin `done`, llega un 5xx, se va la red o pasan 75 s en silencio con un cambio empezado (480 s si piensa el
+  modelo): la pantalla lo dice y pregunta sola a `POST assistant/check` cada 6 s y, tras un minuto, cada 20 s. La
+  pantalla queda ocupada dos minutos como mucho, o hasta que el servidor ya ve el cambio guardado (`saved`): después se
+  suelta y sigue preguntando por detrás hasta unos 38 minutos; el veredicto aparece en esa conversación. Al abrir una con
+  un cambio a medias tampoco se ocupa. El servidor compara lo
+  pedido con lo guardado (`verdict()`) y contesta «sí quedó» (y vuelve a pintar esa página), «no quedó» o, sólo si no tiene
+  con qué comprobarlo, que no se sabe; el turno sigue solo. Con la conversación todavía tomada sólo adelanta un «ya aparece
+  guardado» y no escribe nada. Lo mismo al escribir otro mensaje y cuando una herramienta falla sin decir si se hizo.
+  - **«No quedó»** exige que la huella de antes y la de ahora sean idénticas (la entrada entera, sus metadatos y el diseño) y
+    que la herramienta sólo escriba ahí (`DOC_TOOLS`; otra se suma con el filtro `digitalisimo_ai_assistant_verify`).
+  - **«Sí quedó»** exige que la huella haya cambiado y que lo pedido esté tal como lo deja la herramienta: «contenido en lo
+    guardado» sólo en lo que ella combina (`__globals__` y las cuatro listas del kit); en lo demás, igual y entero: quitar o
+    vaciar algo no parece ya hecho. En un lote cada pieza cuenta por lo suyo (que se corra de lugar no es un cambio) y con
+    dos cambios a la misma pieza no se afirma.
+  - **Todo lo demás, no se sabe**: nunca se invita a repetir algo que pudo haber quedado.
+  - El candado de la conversación dura lo que puede durar la petición (el lugar del usuario, sólo dos minutos: puede seguir
+    en otra conversación). Si venció sin que nadie lo soltara, el proceso puede seguir vivo y durante 30 minutos la
+    respuesta es que todavía no se sabe.
+- **Dos cortes de la misma acción** (`twice()`): la misma operación sobre las mismas piezas, pedido o persona, cortada dos
+  veces en 24 horas, no se propone igual en ese turno: el modelo recibe por dónde sí. Se dice una vez; si la persona insiste
+  después, la tarjeta sale. Un error normal no cuenta como corte.
+- **Corte sin ninguna acción a medias** (el sitio cayó antes de recibir el mensaje, o murió mientras pensaba la IA): se relee
+  lo guardado sin perder el aviso y, si el mensaje no llegó, el texto y los archivos vuelven al cuadro. Si llegó lo dice la
+  marca de cada envío (`ref`), que el servidor guarda con el mensaje; si no se puede comprobar, se dice que puede que sí.
+  El «sí» escrito se guarda con la acción antes de ejecutarla (`typed`): aunque el proceso muera, consta como recibido.
+- **Un cambio a la vez por documento** (`doc_lock()`): con uno en curso, otra conversación que confirme otro sobre la misma
+  página recibe «hay otro cambio en curso» y su tarjeta sigue; el candado caduca con la acción.
+- **Vista previa**: para verla ella (cualquier documento que puede editar) corre sin tarjeta, dura una hora y no anula nada;
+  el resultado le dice al modelo que los enlaces anteriores siguen abiertos. Con tarjeta: `revoke_previous_links` (siempre
+  que el modelo lo pida; la tarjeta lo dice y decide la persona, sin adivinar por sus palabras) o un enlace más largo que
+  pidió para compartir.
+
 ## Lo que sé de tu sitio (aprendizaje)
 
 Pedido del propietario (2026-11-26): «dale entrenamiento general con todas las conversaciones, también agrega un botón
@@ -1163,6 +1228,10 @@ para un sitio sin el constructor).
   regeneren el CSS y la caché de elementos), (4) con su tarjeta, su copia para deshacer y la misma comprobación de
   «alguien lo cambió después». El punto 3 depende de Elements: se pide ahí una función pública para crear la instancia
   y la prueba en Playground con el constructor real. Mientras, el Asistente dice dónde está la plantilla y la cambia ahí.
+- **Comprobar el resultado en la página ya pintada** (pedido del 2026-12-24, sin hacer; va aparte). Hoy se compara lo pedido
+  con lo guardado; no se abre la página pública. Pide una lectura nueva que la pida por HTTP al propio sitio, con sus
+  límites: servidores que no dejan llamarse a sí mismos, páginas en mantenimiento o con caché, y lo que sólo se ve con un
+  navegador (si el menú cabe).
 - Resultados compactos (resumen, paginación y enlace) en lugar del recorte a 12 KB.
 - Dejar que el dueño elija el modelo del Asistente cuando él lo pague (hoy lo paga DIGITALÍSIMO y es fijo).
 - Respuesta palabra por palabra: hoy el flujo es por pasos (los proveedores se llaman con la API HTTP de WordPress, que

@@ -432,7 +432,7 @@ final class Digitalisimo_AI_Assistant_History {
 		$role = (string) ( $m['role'] ?? '' );
 		$out  = array( 'id' => (string) ( $m['id'] ?? '' ), 'time' => (int) ( $m['time'] ?? 0 ) );
 		if ( 'user' === $role ) {
-			return $out + array( 'role' => 'me', 'text' => (string) ( $m['text'] ?? '' ) ) + ( empty( $m['files'] ) || ! is_array( $m['files'] ) ? array() : array( 'files' => self::display_files( $m['files'] ) ) );
+			return $out + array( 'role' => 'me', 'text' => (string) ( $m['text'] ?? '' ) ) + ( empty( $m['files'] ) || ! is_array( $m['files'] ) ? array() : array( 'files' => self::display_files( $m['files'] ) ) ) + ( empty( $m['ref'] ) ? array() : array( 'ref' => (string) $m['ref'] ) );
 		}
 		if ( 'assistant' === $role ) {
 			// Las notas de avance y el texto que acompaña a una llamada son «trabajo»: la pantalla los pliega con las
@@ -469,9 +469,10 @@ final class Digitalisimo_AI_Assistant_History {
 		return $out;
 	}
 
-	/** Todos los mensajes visibles de una conversación. */
+	/** Todos los mensajes visibles de una conversación, también el «sí» escrito que confirmó una acción a medio hacer. */
 	public static function display_all( array $conv ) {
-		return array_values( array_filter( array_map( array( __CLASS__, 'display' ), $conv['messages'] ) ) );
+		$typed = array_filter( array_column( (array) ( $conv['pending'] ?? array() ), 'typed' ), 'is_array' );
+		return array_values( array_filter( array_map( array( __CLASS__, 'display' ), array_merge( $conv['messages'], array_values( $typed ) ) ) ) );
 	}
 
 	/**

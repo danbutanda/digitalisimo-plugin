@@ -16,6 +16,8 @@ namespace Elementor {
 	class Plugin {
 		public static $instance;
 		public $widgets_manager;
+		public $elements_manager;
+		public $role_manager;
 		public $documents;
 		public $db;
 	}

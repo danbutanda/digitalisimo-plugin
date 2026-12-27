@@ -425,8 +425,9 @@
 		if ( 'running' === action.state ) {
 			return h( 'div', { className: 'dga-confirm is-destructive', role: 'alert', 'data-action': action.id, 'data-state': 'running' },
 				h( 'p', { className: 'dga-card-text' }, h( Icon, { name: 'alert' } ), 'Este cambio empezó y no sé si terminó.' ),
+				h( 'p', null, 'Estoy comprobando en tu sitio si quedó guardado.' ),
 				h( 'p', null, text.replace( /^Voy a /, 'Era para ' ) ),
-				h( 'p', null, 'Revisa en tu sitio si se hizo antes de pedirlo otra vez.' ),
+				h( 'p', null, 'No lo pidas otra vez hasta que te diga.' ),
 				props.onRefresh ? h( 'div', { className: 'dga-actions' }, h( 'button', { type: 'button', className: 'dga-button dga-refresh', onClick: props.onRefresh }, 'Actualizar' ) ) : null );
 		}
 		const warnings = Array.isArray( action.warnings ) ? action.warnings : [];
@@ -549,7 +550,8 @@
 				out.push( { key: 'w-' + m.id, work: [ m ] } );
 			}
 		} );
-		return out;
+		// Un texto de avance sin ninguna herramienta en su tramo (un aviso los separó) se lee como texto, no «Lo que hice (0)».
+		return out.reduce( ( all, item ) => all.concat( item.work && ! item.work.some( ( m ) => 'tool' === m.role ) ? item.work.map( ( m ) => ( { key: m.id, message: m } ) ) : [ item ] ), [] );
 	}
 
 	/** ChatThread: burbujas, el trabajo plegado, confirmaciones y el indicador de espera. */
@@ -744,6 +746,14 @@
 		const activeRef = useRef( activeId );
 		// El servidor pausó un turno largo (evento «continue»): la pantalla lo sigue sola, sin que la persona escriba.
 		const continueRef = useRef( false );
+		// Cuántas peticiones ha hecho la persona, si hay una en curso y qué conversaciones se están comprobando (watch()).
+		const turnRef = useRef( 0 );
+		const busyRef = useRef( false );
+		const watchingRef = useRef( {} );
+		const hold = ( value ) => {
+			busyRef.current = value;
+			setBusy( value );
+		};
 
 		const setLook = ( next ) => {
 			setLookState( next );
@@ -847,6 +857,12 @@
 					: list.concat( [ event.message ] ) ) );
 			} else if ( 'confirm' === event.type && event.action ) {
 				setPending( ( list ) => list.concat( [ event.action ] ) );
+			} else if ( 'running' === event.type ) {
+				setStatus( 'Haciendo el cambio en tu sitio…' );
+			} else if ( 'check' === event.type ) {
+				if ( 'settled' === event.state ) {
+					setPending( ( list ) => list.filter( ( a ) => a.id !== event.id && 'running' !== a.state ) );
+				}
 			} else if ( 'continue' === event.type ) {
 				continueRef.current = true;
 			}
@@ -863,21 +879,213 @@
 			return adapters.model.resume( { conversation: activeRef.current }, onEvent ).then( follow );
 		};
 
-		const run = ( call, onError ) => {
-			setBusy( true );
+		/**
+		 * La petición se cortó (el servidor agotó su tiempo, se fue la red). Se dice EN ESE MOMENTO, sin esperar a que la
+		 * persona escriba, y se le pregunta al servidor qué pasó hasta que lo sepa: él compara lo pedido con lo guardado y
+		 * contesta «sí quedó» o «no quedó». Nunca se repone la tarjeta ni se repite la acción. La pantalla queda ocupada a lo
+		 * más HOLD; después (o en cuanto el servidor ya tiene el «sí») se suelta y se sigue preguntando sin estorbar.
+		 */
+		const HOLD = 120000;
+		const CHECK_EVERY = 6000;
+		const CHECK_SLOW = 20000;
+		const CHECK_FAST = 10;
+		// Más que lo que el servidor puede tardar en estar seguro (ALIVE_MAX, 30 minutos).
+		const CHECK_TRIES = 120;
+		const CUT_NOTE = 'Se cortó la conexión con tu sitio. No repitas nada: estoy comprobando qué quedó hecho.';
+		const DOUBT = 'No pude comprobar si tu mensaje llegó: puede que sí haya llegado. Lo dejé en el cuadro; revisa la conversación antes de reenviarlo.';
+		const say = ( text, tone ) => setMessages( ( list ) => list.concat( [ note( text, tone || 'info' ) ] ) );
+		const later = ( ms ) => new Promise( ( resolve ) => window.setTimeout( resolve, ms ) );
+		const lost = ( e ) => !! e && ( !! e.cut || 409 === e.status || 429 === e.status );
+		/** ¿Guardó el servidor ESTE envío? Lo dice la marca que viajó con él (`ref`), no que haya un texto igual en el hilo. */
+		const kept = ( data, sent ) => !! data && Array.isArray( data.messages ) && data.messages.some( ( m ) => 'me' === m.role && m.ref === sent.ref );
+
+		/**
+		 * No hay ninguna acción a medias. Se relee lo guardado SIN perder el aviso; y si el corte fue al enviar un mensaje y el
+		 * servidor no lo guardó, el texto y los archivos vuelven al cuadro.
+		 */
+		const reread = ( id, sent, quiet ) => ( id ? adapters.history.get( id ) : Promise.resolve( null ) ).then( ( data ) => {
+			if ( ( activeRef.current || 0 ) !== ( id || 0 ) ) {
+				return;
+			}
+			const arrived = ! sent || kept( data, sent );
+			if ( ! arrived ) {
+				sent.giveBack();
+			}
+			if ( data ) {
+				setPending( Array.isArray( data.pending ) ? data.pending : [] );
+				setTitle( data.title || '' );
+				const text = sent ? 'Se cortó la conexión con tu sitio antes de terminar. Tu mensaje sí llegó y esto es lo que quedó guardado; si falta algo, escribe «sigue».' : 'Se cortó la conexión con tu sitio. Esto es lo que quedó guardado.';
+				setMessages( ( Array.isArray( data.messages ) ? data.messages : [] ).concat( ! arrived ? [ note( CUT_NOTE, 'error' ) ] : ( quiet ? [] : [ note( text, 'error' ) ] ) ) );
+			}
+			if ( ! arrived ) {
+				say( 'Tu mensaje no alcanzó a llegar: lo dejé otra vez en el cuadro para que lo envíes.' );
+			}
+		} );
+
+		/**
+		 * Pregunta hasta saber. Con `held`, la pantalla está ocupada: la promesa se cumple cuando se sabe o cuando toca
+		 * soltarla, y lo demás sigue por detrás, sin cruzarse con lo que la persona haga mientras.
+		 */
+		const watch = ( id, sent, held ) => new Promise( ( free, fail ) => {
+			const turn = turnRef.current;
+			let loose = ! held;
+			let over = false;
+			let heard = false;
+			let told = '';
+			let tries = 0;
+			watchingRef.current[ id ] = true;
+			const gone = () => activeRef.current !== id;
+			const release = ( text ) => {
+				if ( ! loose && ! over ) {
+					loose = true;
+					if ( text && ! gone() ) {
+						say( text );
+					}
+					free();
+				}
+			};
+			if ( held ) {
+				later( HOLD ).then( () => release( heard
+					? 'Tu sitio sigue ocupado y todavía no sé cómo terminó. No lo pidas otra vez: en cuanto lo sepa, lo verás aquí. Mientras, puedes seguir en otra conversación.'
+					: 'Sigo sin poder hablar con tu sitio. Lo sigo intentando: en cuanto conteste te digo aquí qué quedó.' ) );
+			}
+			const again = () => {
+				tries++;
+				if ( tries >= CHECK_TRIES ) {
+					say( heard ? 'Todavía no se sabe cómo terminó. Cuando vuelvas a abrir esta conversación lo compruebo otra vez.' : 'Sigo sin poder hablar con tu sitio. Cuando vuelvas a abrir esta conversación lo compruebo y te digo qué quedó.', 'error' );
+					return null;
+				}
+				if ( ! loose ) {
+					setStatus( 'Comprobando si el cambio quedó…' );
+				}
+				return later( tries < CHECK_FAST ? CHECK_EVERY : CHECK_SLOW ).then( step );
+			};
+			const step = () => {
+				if ( gone() ) {
+					return null;
+				}
+				if ( loose && busyRef.current ) {
+					return again();
+				}
+				let seen = {};
+				let took = false;
+				const listen = ( event ) => {
+					if ( gone() ) {
+						return;
+					}
+					if ( event && 'check' === event.type ) {
+						seen = event;
+						if ( 'settled' === event.state && loose && ! busyRef.current ) {
+							// Ya se sabe y el turno sigue: la pantalla vuelve a estar ocupada mientras termina.
+							took = true;
+							hold( true );
+						}
+					}
+					onEvent( event );
+				};
+				const drop = () => {
+					if ( took ) {
+						took = false;
+						hold( false );
+						setStatus( '' );
+						refreshList();
+					}
+				};
+				return adapters.model.check( { conversation: id }, listen ).then( () => {
+					heard = true;
+					if ( 'settled' === seen.state ) {
+						return follow();
+					}
+					if ( 'running' === seen.state ) {
+						if ( seen.text && seen.text !== told && ! gone() ) {
+							told = seen.text;
+							say( told );
+						}
+						if ( seen.saved ) {
+							release();
+						}
+						return again();
+					}
+					if ( loose && busyRef.current ) {
+						return again();
+					}
+					return reread( id, sent, loose && turnRef.current !== turn );
+				} ).then( drop, ( e ) => {
+					drop();
+					if ( lost( e ) ) {
+						return again();
+					}
+					throw e;
+				} );
+			};
+			step().then( () => {
+				over = true;
+				free();
+			}, ( e ) => {
+				over = true;
+				if ( loose ) {
+					say( e && e.message ? e.message : 'Error de conexión.', 'error' );
+				}
+				fail( e );
+			} ).then( () => {
+				delete watchingRef.current[ id ];
+			} );
+		} );
+
+		/**
+		 * Se cortó el primer mensaje de una conversación nueva, sin que llegara su número: puede que el servidor sí la haya
+		 * creado. Si una de las recientes trae la marca de este envío, es ésa; si no, el mensaje no llegó.
+		 */
+		const findNew = ( sent, tries ) => adapters.history.list().then( ( list ) => list.filter( ( c ) => ! sent.known.includes( c.id ) ).slice( 0, 3 ).reduce(
+			( chain, c ) => chain.then( ( id ) => id || adapters.history.get( c.id ).then( ( data ) => ( kept( data, sent ) ? c.id : 0 ) ) ), Promise.resolve( 0 ) ) ).then( ( id ) => {
+			if ( activeRef.current ) {
+				return null;
+			}
+			if ( id ) {
+				activeRef.current = id;
+				setActiveId( id );
+				return watch( id, sent, true );
+			}
+			return reread( 0, sent );
+		}, ( e ) => {
+			if ( ! lost( e ) || tries >= CHECK_FAST ) {
+				throw e;
+			}
+			return later( CHECK_EVERY ).then( () => findNew( sent, tries + 1 ) );
+		} );
+
+		const run = ( call, onError, sent ) => {
+			turnRef.current++;
+			hold( true );
 			setStatus( 'Pensando…' );
 			continueRef.current = false;
 			return call().then( follow ).catch( ( e ) => {
-				setMessages( ( list ) => list.concat( [ note( e && e.message ? e.message : 'Error de conexión.', 'error' ) ] ) );
+				if ( e && e.cut && ( activeRef.current || sent ) && 'function' === typeof adapters.model.check ) {
+					say( CUT_NOTE, 'error' );
+					setStatus( 'Comprobando si el cambio quedó…' );
+					return activeRef.current ? watch( activeRef.current, sent, true ) : findNew( sent, 0 );
+				}
+				throw e;
+			} ).catch( ( e ) => {
+				say( e && e.message ? e.message : 'Error de conexión.', 'error' );
 				if ( onError ) {
 					onError( e );
 				}
 			} ).then( () => {
-				setBusy( false );
+				hold( false );
 				setStatus( '' );
 				refreshList();
 			} );
 		};
+
+		// Una conversación que se abre con un cambio a medio hacer (se cerró la pestaña, se fue la luz): se comprueba sola,
+		// sin ocupar la pantalla.
+		const stuck = pending.some( ( a ) => 'running' === a.state );
+		useEffect( () => {
+			if ( stuck && ! busy && activeRef.current && ! watchingRef.current[ activeRef.current ] && 'function' === typeof adapters.model.check ) {
+				watch( activeRef.current, null, false ).catch( () => null );
+			}
+		}, [ stuck, activeId ] );
 
 		// Lo que llegó escrito en un enlace (?prompt=, open-assistant) sólo se precarga: nunca se envía solo, y un atajo
 		// /herramienta precargado hay que editarlo antes de enviarlo.
@@ -897,21 +1105,29 @@
 			}
 			const before = pending;
 			const local = 'local-' + Date.now();
-			const kept = attachments;
+			const tray = attachments;
+			const ref = 'r' + Date.now().toString( 36 ) + Math.random().toString( 36 ).slice( 2, 10 );
 			const files = ready.map( ( a ) => a.item );
 			setDraft( '' );
 			setPending( [] );
 			setAttachments( [] );
 			setMessages( ( list ) => list.concat( [ { id: local, role: 'me', text: text || 'Subí estos archivos a la biblioteca.', files: files.length ? files : undefined, time: Math.floor( Date.now() / 1000 ) } ] ) );
-			// Ocupado o al límite (409/429): nada se envió; el texto y los archivos vuelven al cuadro y lo pendiente sigue.
-			run( () => adapters.model.send( Object.assign( { conversation: activeRef.current || 0, message: text, categories }, files.length ? { files: files.map( ( f ) => f.id ) } : {} ), onEvent ), ( e ) => {
-				if ( e && ( 409 === e.status || 429 === e.status ) ) {
-					setDraft( text );
-					setPending( before );
-					setAttachments( kept );
-					setMessages( ( list ) => list.filter( ( m ) => m.id !== local ) );
+			// Nada se envió: el texto y los archivos vuelven al cuadro y lo pendiente sigue. Lo que ya esté escrito se conserva.
+			const giveBack = () => {
+				setDraft( ( now ) => ( now.trim() ? text + '\n' + now : text ) );
+				setPending( before );
+				setAttachments( ( now ) => tray.concat( now ) );
+				setMessages( ( list ) => list.filter( ( m ) => m.id !== local ) );
+			};
+			run( () => adapters.model.send( Object.assign( { conversation: activeRef.current || 0, message: text, ref, categories }, files.length ? { files: files.map( ( f ) => f.id ) } : {} ), onEvent ), ( e ) => {
+				// Ocupado, al límite (409/429) o cortado sin poder comprobarlo (la red sigue caída).
+				if ( e && ( 409 === e.status || 429 === e.status || e.cut ) ) {
+					giveBack();
+					if ( e.cut ) {
+						say( DOUBT, 'error' );
+					}
 				}
-			} );
+			}, { ref, known: conversations.map( ( c ) => c.id ), giveBack } );
 		};
 
 		const decide = ( action, decision, explicit ) => {
@@ -920,7 +1136,7 @@
 			run( () => adapters.model.confirm( { conversation: activeRef.current, action: action.id, decision, explicit: !! explicit }, onEvent ), ( e ) => {
 				if ( e && ( 404 === e.status || 409 === e.status || 429 === e.status ) ) {
 					open( activeRef.current );
-				} else {
+				} else if ( ! e || ! e.cut ) {
 					setPending( ( list ) => list.concat( [ action ] ) );
 				}
 			} );
