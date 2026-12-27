@@ -469,7 +469,8 @@
 		const build = ( ai ) => {
 			setError( '' );
 			setBusy( true );
-			save().then( () => api( 'build', { ai } ) ).then( ( b ) => {
+			let unsaved = true;
+			save().then( () => { unsaved = false; return api( 'build', { ai } ); } ).then( ( b ) => {
 				setS( ( prev ) => Object.assign( {}, prev, { build: b } ) );
 				setView( 'build' );
 				return run();
@@ -478,7 +479,11 @@
 					setError( e.message );
 					return;
 				}
-				// Ya hay una creación en curso (otra pestaña, o la que cortó el servidor web): se sigue esa.
+				// Ya hay una creación en curso (otra pestaña, o la que cortó el servidor web): se sigue esa. Si lo que no
+				// se guardó fueron los datos, se dice.
+				if ( unsaved ) {
+					setError( e.message );
+				}
 				return api( 'state' ).then( load ).then( () => { setView( 'build' ); return run(); } );
 			} ).catch( ( e ) => setError( e.message ) ).then( () => setBusy( false ) );
 		};

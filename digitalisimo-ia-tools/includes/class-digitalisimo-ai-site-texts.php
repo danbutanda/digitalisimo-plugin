@@ -161,13 +161,14 @@ final class Digitalisimo_AI_Site_Texts {
 
 	/**
 	 * Lo que se le dice a la persona cuando unas partes quedaron con textos de base. `$why`: por qué, si se sabe;
-	 * `$some`: el sitio sí lleva textos de la IA (entonces sólo se nombra lo que falta).
+	 * `$some`: el sitio sí lleva textos de la IA (entonces sólo se nombra lo que falta); `$live`: ya está publicado y no se
+	 * vuelve a crear.
 	 */
-	public static function missing_note( array $missing, array $profile, $why = '', $some = false ) {
+	public static function missing_note( array $missing, array $profile, $why = '', $some = false, $live = false ) {
 		if ( ! $missing ) {
 			return '';
 		}
-		$how = ' Pídele al Asistente que los mejore, o vuelve a intentarlo con «Cambiar mis datos y volver a crear».';
+		$how = ' Pídele al Asistente que los mejore' . ( $live ? '.' : ', o vuelve a intentarlo con «Cambiar mis datos y volver a crear».' );
 		if ( ! $some && ! array_diff( self::parts( $profile ), $missing ) ) {
 			return ( '' !== $why ? $why : 'La IA no entregó los textos completos' ) . ': tu sitio lleva los textos de base, hechos con tus datos.' . $how;
 		}

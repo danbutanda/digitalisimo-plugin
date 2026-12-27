@@ -202,4 +202,16 @@ cursor = 1; troubles.build = [busyNow]; calls.length = 0;
 await click('Crear mi sitio con IA'); await settle();
 ok(/Tu sitio está listo en borrador/.test(text(tree)) && 1 === calls.filter((c) => 'build' === c.path).length, 'U4: «Crear» con otra creación en curso: se sigue esa, no se pide otra');
 
+/* S2: otra pestaña cambia los datos con la creación en curso */
+const locked = [409, { code: 'digitalisimo_site_busy', message: 'Estos cambios no se guardaron. Podrás hacerlos cuando termine.' }];
+await mount();
+await click('Cambiar mis datos y volver a crear');
+troubles.profile = [locked];
+await click('Empezar'); await settle();
+ok(/Estos cambios no se guardaron/.test(text(tree)) && !!find('button', 'Empezar'), 'S2: «Siguiente» con una creación en curso dice que no se guardó y no avanza');
+for (let i = 0; i < 5; i++) await click(i ? 'Siguiente' : 'Empezar');
+cursor = 1; troubles.profile = [locked]; calls.length = 0;
+await click('Crear mi sitio con IA'); await settle();
+ok(!calls.some((c) => 'build' === c.path) && /Tu sitio está listo en borrador/.test(text(tree)) && /Estos cambios no se guardaron/.test(text(tree)), 'S2: «Crear» sigue la creación en curso y dice que esos cambios no entraron');
+
 console.log(`«Crear mi sitio» en el navegador: ${checks} comprobaciones correctas.`);

@@ -158,6 +158,22 @@ final class Digitalisimo_AI_Site_Builder {
 		}
 	}
 
+	/**
+	 * Guarda los datos de la pantalla. Con una creación en curso (o publicando) no: las páginas ya escritas saldrían con unos
+	 * datos y las demás con otros. El candado evita además que un paso empiece mientras se guardan.
+	 */
+	public static function save_profile( array $input ) {
+		$lock = self::lock( 60 );
+		try {
+			if ( ! $lock || 'building' === ( self::get( true )['status'] ?? '' ) ) {
+				return new WP_Error( 'digitalisimo_site_busy', 'Tu sitio se está creando o publicando en este momento, así que estos cambios no se guardaron. Podrás hacerlos cuando termine.', array( 'status' => 409 ) );
+			}
+			return Digitalisimo_AI_Site_Profile::save( $input );
+		} finally {
+			self::unlock( $lock );
+		}
+	}
+
 	private static function begin( $ai ) {
 		$profile = Digitalisimo_AI_Site_Profile::get();
 		$missing = Digitalisimo_AI_Site_Profile::missing( $profile );
@@ -850,45 +866,101 @@ final class Digitalisimo_AI_Site_Builder {
 		);
 	}
 
+	/** ¿Cada posición está en el encabezado o en el pie DEL SITIO? «header», «footer» o '' (el contenido). */
+	private static function regions( $html, array $offsets ) {
+		$found = array();
+		$open  = array();
+		$skip  = '#(?:<(?:script|style|template|textarea)\b.*?</(?:script|style|template|textarea)>|<!--.*?-->)(*SKIP)(*FAIL)|<(/?)(header|footer|main|article|div)\b([^>]*)>#is';
+		preg_match_all( $skip, $html, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE );
+		foreach ( $offsets as $at ) {
+			while ( $tags && $tags[0][0][1] < $at ) {
+				$tag  = array_shift( $tags );
+				$name = strtolower( $tag[2][0] );
+				if ( '' === $tag[1][0] ) {
+					$open[] = array( $name, self::region( $name, $tag[3][0] ) );
+					continue;
+				}
+				for ( $i = count( $open ) - 1; $i >= 0; $i-- ) {
+					if ( $name === $open[ $i ][0] ) {
+						$open = array_slice( $open, 0, $i ); // Lo que quedó sin cerrar dentro se cierra con él.
+						break;
+					}
+				}
+			}
+			$where = '';
+			foreach ( $open as $box ) { // De fuera hacia dentro: lo que va dentro del contenido es contenido.
+				if ( '' !== $box[1] ) {
+					$where = 'content' === $box[1] ? '' : $box[1];
+					break;
+				}
+			}
+			$found[] = $where;
+		}
+		return $found;
+	}
+
+	private static function region( $tag, $attributes ) {
+		if ( 'main' === $tag || 'article' === $tag ) {
+			return 'content';
+		}
+		if ( 'div' !== $tag ) { // El <header> del título de una página («entry-header») no es el del sitio.
+			return preg_match( '/\b(?:entry|page|post|article|title)-' . $tag . '\b/i', $attributes ) ? '' : $tag;
+		}
+		// Los temas viejos usan <div id="header"> y <div id="footer">.
+		if ( ! preg_match( '/\b(?:id|class)\s*=\s*["\'](?:[^"\']*\s)?(?:(?:site-|main-)?(header|footer)|(masthead)|(colophon))(?:\s[^"\']*)?["\']/i', $attributes, $m ) ) {
+			return '';
+		}
+		return ! empty( $m[1] ) ? strtolower( $m[1] ) : ( ! empty( $m[2] ) ? 'header' : 'footer' );
+	}
+
 	/**
-	 * Quita el H1 que sólo repite el nombre de la página. Si aun así el tema trae otro (el nombre del sitio o el logo en la
-	 * portada), se queda el del tema y el de la página baja a H2: siempre uno, y con contenido.
+	 * Deja un solo H1 cambiando etiquetas; el contenido nunca se borra (ahí van el logo, el nombre y el enlace a Inicio).
+	 * Si el tema trae uno en el encabezado, o con un enlace o una imagen, ése queda y el de la portada baja a H2; los del pie
+	 * y los demás pasan a <div>. El título suelto que sólo repite el nombre de la página («Inicio») queda además oculto.
 	 */
 	private static function one_h1( $html, $own, $name ) {
 		if ( ! preg_match_all( self::H1, (string) $html, $all, PREG_SET_ORDER | PREG_OFFSET_CAPTURE ) || count( $all ) < 2 ) {
 			return $html;
 		}
+		$where = self::regions( $html, array_map( function ( $h1 ) { return $h1[0][1]; }, $all ) );
 		$mine  = null;
-		$drop  = array();
-		$other = false;
 		foreach ( $all as $i => $h1 ) {
-			if ( self::letters( $h1[1][0] ) === $own ) {
+			if ( '' === $where[ $i ] && self::letters( $h1[1][0] ) === $own ) {
 				$mine = $i; // El último: el contenido va después del título del tema.
 			}
 		}
 		if ( null === $mine ) {
 			return $html;
 		}
+		$keep = null;
+		$hide = array();
 		foreach ( $all as $i => $h1 ) {
-			if ( $i === $mine ) {
+			if ( $i === $mine || 'footer' === $where[ $i ] ) {
 				continue;
 			}
-			$text = self::letters( $h1[1][0] );
-			$full = '' !== $text || preg_match( '/<(img|svg)\b/i', $h1[1][0] );
-			if ( ! $full || $text === $name || $text === $own ) {
-				$drop[] = $i;
-			} else {
-				$other = true;
+			$text  = self::letters( $h1[1][0] );
+			$media = (bool) preg_match( '/<(?:img|svg|picture)\b/i', $h1[1][0] );
+			if ( '' === $text && ! $media ) {
+				continue;
+			}
+			if ( 'header' === $where[ $i ] || $media || preg_match( '/<a\b/i', $h1[1][0] ) || ( $text !== $name && $text !== $own ) ) {
+				$keep = $keep ?? $i;
+			} elseif ( $text === $name ) {
+				$hide[] = $i;
 			}
 		}
 		// De atrás hacia adelante, para que las posiciones sigan valiendo.
 		foreach ( array_reverse( array_keys( $all ) ) as $i ) {
-			list( $tag, $at ) = $all[ $i ][0];
-			if ( in_array( $i, $drop, true ) ) {
-				$html = substr_replace( $html, '', $at, strlen( $tag ) );
-			} elseif ( $i === $mine && $other ) {
-				$html = substr_replace( $html, '<h2' . substr( $tag, 3, -5 ) . '</h2>', $at, strlen( $tag ) );
+			if ( $i === ( $keep ?? $mine ) ) {
+				continue;
 			}
+			list( $tag, $at ) = $all[ $i ][0];
+			$to    = $i === $mine ? 'h2' : 'div';
+			$inner = substr( $tag, 3, -5 );
+			if ( in_array( $i, $hide, true ) ) {
+				$inner = preg_replace( '/>/', ' hidden>', $inner, 1 );
+			}
+			$html = substr_replace( $html, '<' . $to . $inner . '</' . $to . '>', $at, strlen( $tag ) );
 		}
 		return $html;
 	}
@@ -1587,7 +1659,7 @@ final class Digitalisimo_AI_Site_Builder {
 
 	/** El aviso de los textos de base, con lo que falta HOY (corregir una página la quita del aviso). */
 	private static function base_note( array $r ) {
-		return Digitalisimo_AI_Site_Texts::missing_note( (array) ( $r['base_texts'] ?? array() ), Digitalisimo_AI_Site_Profile::get(), (string) ( $r['base_why'] ?? '' ), 'ia' === ( $r['source'] ?? '' ) );
+		return Digitalisimo_AI_Site_Texts::missing_note( (array) ( $r['base_texts'] ?? array() ), Digitalisimo_AI_Site_Profile::get(), (string) ( $r['base_why'] ?? '' ), 'ia' === ( $r['source'] ?? '' ), ! empty( $r['published'] ) );
 	}
 
 	/** El diseño en palabras llanas para la pantalla («letra Montserrat y Roboto, esquinas suaves…»). */

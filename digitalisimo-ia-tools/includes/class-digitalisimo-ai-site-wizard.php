@@ -215,7 +215,10 @@ final class Digitalisimo_AI_Site_Wizard {
 			$notes[]         = 'Tu sitio sigue «' . ( Digitalisimo_AI_Site_Profile::LEVELS[ Digitalisimo_AI_Site_Profile::level( $old ) ][0] ?? '' ) . '»: para hacerlo más completo usa «Ampliar sitio web», que agrega las páginas y secciones.';
 			$input['nivel'] = $old['nivel'];
 		}
-		$new   = Digitalisimo_AI_Site_Profile::save( $input );
+		$new = Digitalisimo_AI_Site_Builder::save_profile( $input );
+		if ( is_wp_error( $new ) ) {
+			return $new;
+		}
 		$state = self::state();
 		if ( '' !== trim( (string) ( $input['maps_url'] ?? '' ) ) && '' === $new['maps_url'] ) {
 			$notes[] = 'El enlace de Google Maps no se guardó: debe empezar con https:// y ser de Google Maps (por ejemplo, https://maps.app.goo.gl/…). Cópialo con «Compartir» en tu ficha de Google.';

@@ -438,6 +438,26 @@ namespace {
 	check( array( '<a href="/">Servicios Rivera</a>' ) === $h1s( $out ) && 1 === preg_match( '#<h2[^>]*>' . preg_quote( $own[1], '#' ) . '</h2>#', $out ), 'R6: si el tema ya pone otro H1 (el nombre del sitio), se queda el suyo y el de la portada baja a H2' );
 	$out = $visit( '<header><h1 class="logo"><img src="l.png" alt="Servicios Rivera"></h1></header><h1>Inicio</h1>' . $body );
 	check( 1 === count( $h1s( $out ) ) && false !== strpos( $out, 'class="logo"' ), 'R6: también si ese H1 es el logo' );
+	// El logo nunca se quita del encabezado, aunque el H1 de la portada diga lo mismo (textos de base, giro «otro»).
+	$h1s_all = function ( $html ) use ( $h1s ) { return array_map( 'trim', array_map( 'wp_strip_all_tags', $h1s( $html ) ) ); };
+	$same    = trim( wp_strip_all_tags( $own[1] ) );
+	$logo    = '<a href="/"><img src="logo.png" alt="' . $same . '">' . $own[1] . '</a>';
+	$out     = $visit( '<header class="site-header"><h1 class="site-title">' . $logo . '</h1></header><main>' . $body . '</main>' );
+	check( false !== strpos( $out, '<h1 class="site-title">' . $logo . '</h1>' ), 'S1: el H1 del encabezado que dice lo mismo que la portada conserva su logo, su nombre y su enlace' );
+	check( 1 === count( $h1s( $out ) ) && 1 === preg_match( '#<h2[^>]*>' . preg_quote( $own[1], '#' ) . '</h2>#', $out ), 'S1: y el de la portada baja a H2: sigue habiendo uno solo' );
+	$out = $visit( '<h1 class="site-title">' . $logo . '</h1>' . $body );
+	check( false !== strpos( $out, '<h1 class="site-title">' . $logo . '</h1>' ) && 1 === count( $h1s( $out ) ), 'S1: también en un tema sin <header>' );
+	$out = $visit( '<main>' . $body . '</main><footer class="site-footer"><h1 class="pie" data-x="1">' . $logo . '</h1></footer>' );
+	check( array( $same ) === $h1s_all( $out ) && strpos( $out, '<h1' ) < strpos( $out, '<footer' ), 'S1: si el pie repite el mismo H1, el título principal es el del contenido' );
+	check( false !== strpos( $out, '<div class="pie" data-x="1">' . $logo . '</div></footer>' ), 'S1: y el del pie sólo cambia de etiqueta: mismos atributos, logo y enlace' );
+	$out = $visit( $body . '<div id="footer"><div><h1>' . $same . '</h1></div></div>' );
+	check( strpos( $out, '<h1' ) < strpos( $out, 'id="footer"' ) && false !== strpos( $out, '<div><div>' . $same . '</div></div>' ), 'S1: igual con un pie hecho con <div>' );
+	$out = $visit( '<header class="site-header"><h1 class="site-title">' . $logo . '</h1></header><header class="page-header"><h1 class="t">Inicio</h1></header>' . $body . '<footer><h1>Otro nombre</h1></footer>' );
+	check( 1 === count( $h1s( $out ) ) && false !== strpos( $out, $logo ) && false !== strpos( $out, 'Otro nombre' ) && false !== strpos( $out, 'class="t"' ), 'S1: con tres H1 del tema queda uno y nada se pierde' );
+	$out = $visit( '<header class="site-header"><h1 class="site-title">Inicio</h1></header>' . $body );
+	check( array( 'Inicio' ) === $h1s( $out ), 'S1: el nombre del sitio en el encabezado se ve aunque sea igual al de la página' );
+	$out = $visit( '<article><header class="entry-header"><h1 class="entry-title">Inicio</h1></header>' . $body . '</article>' );
+	check( array( $own[1] ) === $h1s( $out ) && false !== strpos( $out, '<div class="entry-title" hidden>Inicio</div>' ), 'S1: el título de la página que sólo repite su nombre deja de ser H1 y no se ve encima de la portada, pero no se borra' );
 	$raw = '<script>var t = "<h1>Inicio</h1>";</script><!-- <h1>Inicio</h1> -->' . $body;
 	check( $raw === $visit( $raw ), 'R6: lo que dice un script o un comentario no cuenta ni se toca' );
 	$GLOBALS['locked'] = true;
@@ -618,6 +638,26 @@ namespace {
 	list( $s, $r ) = $make( $biz + array( 'nivel' => 'completo' ) );
 	check( is_wp_error( $tab[0] ) && 'digitalisimo_site_busy' === $tab[0]->get_error_code() && is_wp_error( $tab[1] ), 'R10: «Crear» otra vez mientras la IA escribe: no empieza otra' );
 	check( 1 === count( $GLOBALS['bodies'] ) && ! empty( $s['done'] ), 'R10: y la primera termina, con una sola llamada' );
+	eval( 'class Digi_Req extends WP_REST_Request { private $json; public function __construct( array $json ) { parent::__construct( $json ); $this->json = $json; } public function get_json_params() { return $this->json; } }' ); // phpcs:ignore
+	// Otra pestaña guarda otros datos durante la creación: el sitio saldría con el perfil nuevo y las páginas viejas.
+	$W     = 'Digitalisimo_AI_Site_Wizard';
+	$tab   = array();
+	$other = new Digi_Req( array( 'profile' => array( 'name' => 'Otro negocio', 'giro' => 'legal' ) ) );
+	$say( function ( $j, $n ) use ( $W, $other, &$tab ) { if ( ! $n ) { $tab[] = $W::rest_profile( $other ); } return $j; } );
+	$wipe();
+	$P::save( $biz + array( 'nivel' => 'completo' ) );
+	$B::start( true );
+	$B::step();
+	$tab[] = $W::rest_profile( $other ); // Entre un paso y otro, sin nadie con el candado.
+	foreach ( $tab as $i => $answer ) {
+		check( is_wp_error( $answer ) && 'digitalisimo_site_busy' === $answer->get_error_code() && 409 === $answer->get_error_data()['status'] && false !== strpos( $answer->get_error_message(), 'cuando termine' ), 'S2: ' . ( $i ? 'entre dos pasos' : 'con la IA escribiendo' ) . ', otra pestaña no cambia los datos y se le dice cuándo podrá' );
+	}
+	check( 2 === count( $tab ) && $biz['name'] === $P::get()['name'] && $biz['giro'] === $P::get()['giro'], 'S2: los datos siguen siendo los de esa creación' );
+	$go();
+	check( ! is_wp_error( $W::rest_profile( $other ) ) && 'Otro negocio' === $P::get()['name'], 'S2: al terminar sí se guardan' );
+	$held = Digitalisimo_AI_Assistant_Guard::lock( $B::LOCK, 60 );
+	check( is_wp_error( $W::rest_profile( $other ) ), 'S2: tampoco mientras se publica o se corrige' );
+	Digitalisimo_AI_Assistant_Guard::unlock( $held );
 	$say( function ( $j ) { return $j; } );
 	$wipe();
 	$P::save( $biz + array( 'nivel' => 'completo' ) );
@@ -655,6 +695,12 @@ namespace {
 	$s = $go();
 	check( 2 === count( $GLOBALS['bodies'] ) && ! empty( $s['done'] ), 'R10: si el hosting mata el proceso cada vez, nunca hay más de dos llamadas y el sitio se termina (' . count( $GLOBALS['bodies'] ) . ')' );
 	check( false !== strpos( implode( ' ', $s['notes'] ), 'La conexión con la IA se cortó' ), 'R10: con los textos de base y dicho (' . implode( ' ', $s['notes'] ) . ')' );
+	check( false !== strpos( implode( ' ', $s['notes'] ), 'volver a crear' ), 'S3: en borrador el aviso ofrece volver a crear' );
+	$r = $B::get();
+	$GLOBALS['options'][ $B::OPTION ]['published'] = time();
+	$note = implode( ' ', $B::summary()['notes'] );
+	check( false === strpos( $note, 'volver a crear' ) && false !== strpos( $note, 'Pídele al Asistente' ), 'S3: ya publicado sólo remite al Asistente, porque ese botón no está' );
+	$GLOBALS['options'][ $B::OPTION ] = $r;
 	$say( function ( $j ) { return $j; } );
 	$B::expand( '', true );
 	$go();
