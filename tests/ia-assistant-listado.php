@@ -738,7 +738,7 @@ namespace {
 	check( array( 'Servicios' ) === array_column( $rej, 'title' ) && false !== strpos( $rej[0]['why'], 'no enlazan a publicaciones del sitio' ), 'L15: tarjetas que llevan a otro sitio no son de publicaciones: la sección se deja y se dice por qué: ' . t_json( $rej ) );
 	$opt = $mcp( array( 'action' => 'options' ) );
 	check( 3 === count( $opt['tarjetas_fijas'] ?? array() ) && 'Servicios' === ( $opt['no_convertibles'][0]['titulo'] ?? '' ) && false !== strpos( $opt['nota'], 'action convert' ), 'L15: options lista las que se pueden cambiar y las que no, con su motivo' );
-	$ev   = t_ask( $NAME, array( 'action' => 'convert', 'post_id' => $portada ), 'que esas secciones se llenen solas con lo nuevo' );
+	$ev   = t_ask( $NAME, array( 'action' => 'convert', 'post_id' => $portada, 'sections' => array( array( 'section' => '*' ) ) ), 'que esas secciones se llenen solas con lo nuevo' );
 	$card = t_card( $ev );
 	$text = (string) ( $card['text'] ?? '' );
 	check( $card && 'write' === $card['kind'] && true === $card['undo'] && t_plain( $text ), 'L15: un solo pedido, UNA tarjeta, en llano: ' . ( $text ?: l_said() ) );
@@ -1030,7 +1030,7 @@ namespace {
 	$t[0]['elements'][1]['elements'][0]['settings'][ $sk . '_title_color' ] = '#123456';
 	$GLOBALS['meta'][ $au ]['_elementor_data'] = json_encode( $t );
 	$ev   = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $r['change_id'] ), 'regresa las tarjetas' );
-	check( t_card( $ev ) && false !== strpos( t_card( $ev )['text'], 'le retocó a mano el aspecto (colores, columnas o tamaños) a «Repostería»; al deshacer, esos retoques se pierden' ), 'L18: con retoques a mano de colores y columnas, la tarjeta de deshacer avisa que se pierden: ' . t_json( t_card( $ev ) ?: l_said() ) );
+	check( t_card( $ev ) && false !== strpos( t_card( $ev )['text'], 'le retocó a mano el aspecto o los ajustes (colores, columnas, tamaños, ancla o quién la ve) a «Repostería»; al deshacer, esos retoques se pierden' ), 'L18: con retoques a mano de colores y columnas, la tarjeta de deshacer avisa que se pierden: ' . t_json( t_card( $ev ) ?: l_said() ) );
 	t_yes( $ev );
 	check( l_staged( $portada ) === $page && false !== strpos( l_said(), 'se perdieron los retoques' ) && false !== strpos( l_said(), 'en una sección' ), 'L18: deshace, y el modelo también lo sabe («en una sección»): ' . l_said() );
 	// (13) Un borrador propio: add corre sin tarjeta; convert, que quita elementos, siempre pasa por la tarjeta.

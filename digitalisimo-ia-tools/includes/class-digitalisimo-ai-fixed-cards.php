@@ -42,14 +42,32 @@ final class Digitalisimo_AI_Fixed_Cards {
 	const HIDE_KEYS  = array( 'hide_desktop', 'hide_laptop', 'hide_tablet', 'hide_tablet_extra', 'hide_mobile', 'hide_mobile_extra', 'hide_widescreen' );
 	const DATE       = '/\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b|\b(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic|jan|apr|aug|dec)[a-z]*\.?\s+\d{1,2}\b|\b\d{1,2}\s+(de\s+)?(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic|jan|apr|aug|dec)[a-z]*/iu';
 	/** Cómo se dice lo que impide tocar una sección. */
-	const WORDS      = array( 'heading' => 'un título', 'e-heading' => 'un título', 'text-editor' => 'un texto', 'e-paragraph' => 'un texto', 'button' => 'un botón', 'e-button' => 'un botón', 'image' => 'una imagen', 'e-image' => 'una imagen', 'image-box' => 'una imagen con texto', 'container' => 'otro bloque', 'section' => 'otro bloque', 'column' => 'otro bloque', 'e-flexbox' => 'otro bloque', 'e-div-block' => 'otro bloque', 'form' => 'un formulario', 'video' => 'un video', 'shortcode' => 'un código corto', 'html' => 'un código', 'google_maps' => 'un mapa', 'icon-list' => 'una lista', 'testimonial' => 'un testimonio', 'image-carousel' => 'un carrusel', 'social-icons' => 'los íconos de redes', 'countdown' => 'un contador', 'global' => 'un elemento global', 'e-component' => 'un componente', 'template' => 'una plantilla', 'icon-box' => 'una caja con ícono', 'call-to-action' => 'un llamado a la acción', 'nav-menu' => 'un menú' );
+	const WORDS      = array( 'heading' => 'un título', 'e-heading' => 'un título', 'text-editor' => 'un texto', 'e-paragraph' => 'un texto', 'button' => 'un botón', 'e-button' => 'un botón', 'image' => 'una imagen', 'e-image' => 'una imagen', 'image-box' => 'una imagen con texto', 'container' => 'otro bloque', 'section' => 'otro bloque', 'column' => 'otro bloque', 'e-flexbox' => 'otro bloque', 'e-div-block' => 'otro bloque', 'form' => 'un formulario', 'video' => 'un video', 'shortcode' => 'un código corto', 'html' => 'un código', 'google_maps' => 'un mapa', 'icon-list' => 'una lista', 'testimonial' => 'un testimonio', 'image-carousel' => 'un carrusel', 'social-icons' => 'los íconos de redes', 'countdown' => 'un contador', 'global' => 'un elemento global', 'e-component' => 'un componente', 'template' => 'una plantilla', 'icon-box' => 'una caja con ícono', 'call-to-action' => 'un llamado a la acción', 'nav-menu' => 'un menú', 'spacer' => 'un espacio con ajustes propios', 'divider' => 'un separador con texto o ajustes propios', 'e-divider' => 'un separador con texto o ajustes propios', 'iframe' => 'algo incrustado de otro sitio (un video, un mapa…)', 'audio' => 'un audio', 'table' => 'una tabla', 'img' => 'otra imagen dentro del texto', 'nested-tabs' => 'unas pestañas', 'tabs' => 'unas pestañas', 'e-tabs' => 'unas pestañas', 'nested-accordion' => 'un acordeón', 'accordion' => 'un acordeón', 'toggle' => 'un acordeón', 'nested-carousel' => 'un carrusel', 'e-carousel' => 'un carrusel' );
+	/**
+	 * Lista blanca de ajustes. Un contenedor que se quita o se junta con otro sólo puede llevar ajustes que acomodan lo
+	 * de dentro o le dan tamaño y espacio (LAYOUT); el de una tarjeta, además, su marco (FRAME). Un widget de una tarjeta,
+	 * su contenido (CONTENT) y su aspecto (STYLE). Cualquier otro ajuste con valor es algo que la lista no llevaría: la
+	 * sección no se toca.
+	 */
+	const LAYOUT     = '/^(content_width|boxed_width|width|min_height|height|custom_height|flex_|container_type|grid_|gap|structure|layout|column_gap|columns_gap|content_position|align|text_align|overflow|html_tag|_title|_column_size|_inline_size|padding|margin|space_between_widgets|stretch_section|presetTitle|presetIcon)/';
+	const FRAME      = '/^(background_|border_|box_shadow_|z_index$)/';
+	const CONTENT    = array( 'title', 'editor', 'text', 'description_text', 'title_text', 'paragraph', 'image', 'link', 'link_to', 'header_size', 'title_size', 'tag', 'view', 'button_type', 'selected_icon', 'icon', 'icon_align', 'drop_cap', 'text_columns', 'look', 'style', 'weight', 'classes', 'caption_source', 'caption', 'image_size', 'image_custom_dimension', 'thumbnail_size' );
+	const STYLE      = '/(color|typography|border|shadow|padding|margin|radius|opacity|filter|hover|transition|stroke|blend|space|gap|size|width|height|align|position|object|indent|z_index)/i';
+	/** Propiedades de estilo de un contenedor atómico que sólo acomodan o dan tamaño y espacio. */
+	const ATOMIC_LAYOUT = array( 'display', 'flex-direction', 'flex-wrap', 'gap', 'row-gap', 'column-gap', 'grid-template-columns', 'grid-template-rows', 'grid-auto-flow', 'justify-content', 'justify-items', 'align-items', 'align-content', 'width', 'max-width', 'min-width', 'height', 'min-height', 'padding', 'margin' );
+	/** Lo único que puede traer el HTML de un texto de una tarjeta: formato y enlaces. */
+	const HTML_TAGS  = array( 'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'span', 'a', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'small', 'sup', 'sub', 'mark', 'div', 'blockquote', 'ul', 'ol', 'li' );
 	/** Tope de elementos de un documento que se analizan (uno más grande no se analiza: se dice). */
 	const MAX_NODES  = 6000;
+	/** Lo que una tarjeta (o una pieza suya) tiene de suyo en la página y un listado no puede llevar por ella. */
+	const OWN_PLACE  = 'un ancla o estar ocultas en algún dispositivo';
 
 	/** @var array<int,array> Lo que tiene cada elemento con lo que lleva dentro (por su número de orden). */
 	private static $memo = array();
 	/** @var callable|null */
 	private static $resolve = null;
+	/** @var callable|null */
+	private static $known = null;
 	/** @var array<string,int> Cuántas veces aparece cada id en el documento. */
 	private static $ids = array();
 
@@ -62,12 +80,16 @@ final class Digitalisimo_AI_Fixed_Cards {
 	 *                                tenga un enlace (para pruebas de la forma).
 	 * @param array         $rejected (sale) Secciones que parecen de tarjetas y no se tocan: `title`, `why` (en llano) y
 	 *                                `piece` (el tipo de la pieza que lo impide, si es una).
+	 * @param callable|null $known    function ( int $post_id ): string[]: los textos que son de esa publicación (su
+	 *                                título, su resumen, sus categorías, su autor), normalizados. Un texto corto de una
+	 *                                tarjeta que no es ninguno de ésos es de la persona: la sección no se toca.
 	 * @return array<int,array{title:string,parts:string[],cards:int,posts:int[],type:string,image:bool,excerpt:bool,date:bool,extras:string[],layout:string,columns:int,framed:bool,title_px:int,image_id:int,hidden:string}>
 	 */
-	public static function find( array $tree, $resolve = null, &$rejected = array() ) {
+	public static function find( array $tree, $resolve = null, &$rejected = array(), $known = null ) {
 		self::$memo    = array();
 		self::$ids     = array();
 		self::$resolve = is_callable( $resolve ) ? $resolve : null;
+		self::$known   = is_callable( $known ) ? $known : null;
 		$rejected      = array();
 		$count         = 0;
 		$tree          = self::number( array_values( array_filter( $tree, 'is_array' ) ), $count );
@@ -122,14 +144,18 @@ final class Digitalisimo_AI_Fixed_Cards {
 		$el   = (string) ( $node['elType'] ?? '' );
 		$type = (string) ( $node['widgetType'] ?? '' );
 		$s    = is_array( $node['settings'] ?? null ) ? $node['settings'] : array();
-		$out  = array( 'images' => 0, 'titles' => array(), 'texts' => array(), 'links' => array(), 'pieces' => array(), 'foreign' => '', 'own' => false );
+		$out  = array( 'images' => 0, 'titles' => array(), 'texts' => array(), 'notes' => array(), 'links' => array(), 'pieces' => array(), 'foreign' => '', 'own' => '', 'odd' => false );
+		$kids = self::children( $node );
 		if ( 'widget' === $el ) {
-			$out['own'] = '' !== self::anchor( $node ) || (bool) self::hidden( $node );
-			$known      = array_merge( self::HEADINGS, self::IMAGES, self::BOXES, self::TEXTS, self::BUTTONS, self::SEPARATORS );
-			if ( ! in_array( $type, $known, true ) ) {
+			$known = array_merge( self::HEADINGS, self::IMAGES, self::BOXES, self::TEXTS, self::BUTTONS, self::SEPARATORS );
+			if ( ! in_array( $type, $known, true ) || $kids ) {
+				// Un widget que no es de una tarjeta, o uno con hijos (pestañas, acordeón, carrusel): su frontera no se cruza.
 				$out['foreign'] = '' !== $type ? $type : 'widget';
-			} elseif ( ! in_array( $type, self::SEPARATORS, true ) ) {
+			} elseif ( in_array( $type, self::SEPARATORS, true ) ) {
+				$out['foreign'] = self::is_separator( $node ) ? '' : $type;
+			} else {
 				$out['pieces'][] = $type;
+				$out['own']      = self::widget_own( $node );
 			}
 			if ( in_array( $type, self::IMAGES, true ) || in_array( $type, self::BOXES, true ) ) {
 				$out['images'] = 1;
@@ -139,26 +165,31 @@ final class Digitalisimo_AI_Fixed_Cards {
 			$out['texts']    = class_exists( 'Digitalisimo_AI_Dynamic_List' ) ? Digitalisimo_AI_Dynamic_List::texts( $own ) : array();
 			if ( in_array( $type, self::HEADINGS, true ) || in_array( $type, self::BOXES, true ) ) {
 				$out['titles'] = array_slice( $out['texts'], 0, 1 ) ?: array( '' );
-			} elseif ( is_string( $s['editor'] ?? null ) && preg_match_all( '#<h[1-6]\b[^>]*>(.*?)</h[1-6]>#is', $s['editor'], $m ) ) {
-				$out['titles'] = array_map(
-					function ( $t ) {
-						return trim( wp_strip_all_tags( $t ) );
-					},
-					$m[1]
-				);
-			}
-			foreach ( $s as $key => $value ) {
-				if ( preg_match( '/link$/', (string) $key ) && is_array( $value ) ) {
-					array_walk_recursive(
-						$value,
-						function ( $leaf ) use ( &$out ) {
-							if ( is_string( $leaf ) && preg_match( '#^(https?://|/|\?)#i', $leaf ) ) {
-								$out['links'][] = $leaf;
-							}
-						}
+				$out['notes']  = in_array( $type, self::BOXES, true ) ? array_slice( $out['texts'], 1 ) : array();
+			} elseif ( in_array( $type, self::TEXTS, true ) ) {
+				$out['notes'] = $out['texts'];
+				if ( is_string( $s['editor'] ?? null ) && preg_match_all( '#<h[1-6]\b[^>]*>(.*?)</h[1-6]>#is', $s['editor'], $m ) ) {
+					$out['titles'] = array_map(
+						function ( $t ) {
+							return trim( wp_strip_all_tags( $t ) );
+						},
+						$m[1]
 					);
-				} elseif ( is_string( $value ) && in_array( (string) $key, array( 'editor', 'paragraph' ), true ) && preg_match_all( '/<a\b[^>]*href=["\']([^"\']+)["\']/i', $value, $m ) ) {
-					$out['links'] = array_merge( $out['links'], $m[1] );
+				}
+			}
+			if ( in_array( $type, self::IMAGES, true ) ) {
+				// El pie de foto es texto de la persona (escrito aquí) o de la biblioteca: la lista no lo muestra.
+				$source = is_string( $s['caption_source'] ?? null ) ? $s['caption_source'] : '';
+				if ( 'custom' === $source && is_string( $s['caption'] ?? null ) && '' !== trim( wp_strip_all_tags( $s['caption'] ) ) ) {
+					$out['notes'][] = trim( wp_strip_all_tags( $s['caption'] ) );
+				} elseif ( ! in_array( $source, array( '', 'none', 'custom' ), true ) && '' === $out['own'] ) {
+					$out['own'] = 'un pie de foto';
+				}
+			}
+			foreach ( self::raw_texts( $s ) as $raw ) {
+				$piece = self::html_piece( $raw );
+				if ( '' !== $piece && '' === $out['foreign'] ) {
+					$out['foreign'] = $piece;
 				}
 			}
 		} elseif ( ! in_array( $el, self::HOLDERS, true ) ) {
@@ -169,14 +200,16 @@ final class Digitalisimo_AI_Fixed_Cards {
 				$out['images'] = 1;
 			}
 			// Ajustes del propio contenedor que se perderían si se quita como parte de una tarjeta.
-			$out['own'] = '' !== self::anchor( $node ) || (bool) self::hidden( $node );
+			$out['own'] = self::holder_own( $node );
 		}
-		foreach ( self::children( $node ) as $kid ) {
+		list( $out['links'], $out['odd'] ) = self::links_of( $s );
+		foreach ( $kids as $kid ) {
 			$f               = self::facts( $kid );
 			$out['images'] += $f['images'];
 			$out['foreign']  = '' !== $out['foreign'] ? $out['foreign'] : $f['foreign'];
-			$out['own']      = $out['own'] || $f['own'];
-			foreach ( array( 'titles', 'texts', 'links', 'pieces' ) as $key ) {
+			$out['own']      = '' !== $out['own'] ? $out['own'] : $f['own'];
+			$out['odd']      = $out['odd'] || $f['odd'];
+			foreach ( array( 'titles', 'texts', 'notes', 'links', 'pieces' ) as $key ) {
 				$out[ $key ] = array_merge( $out[ $key ], $f[ $key ] );
 			}
 		}
@@ -184,6 +217,244 @@ final class Digitalisimo_AI_Fixed_Cards {
 			self::$memo[ $k ] = $out;
 		}
 		return $out;
+	}
+
+	/** Lo que no dice nada: vacío, nulo, o un arreglo sin ningún valor dentro. */
+	private static function blank( $value ) {
+		if ( is_array( $value ) ) {
+			foreach ( $value as $inner ) {
+				if ( ! self::blank( $inner ) ) {
+					return false;
+				}
+			}
+			return true;
+		}
+		return null === $value || false === $value || '' === trim( (string) $value );
+	}
+
+	/** Cómo se dice, en llano, un ajuste que la lista no llevaría. */
+	private static function own_word( $key ) {
+		$key = (string) $key;
+		if ( '__dynamic__' === $key ) {
+			return 'contenido dinámico (lo llena otra cosa o abre una ventana)';
+		}
+		if ( preg_match( '/display_conditions|visibility/', $key ) ) {
+			return 'condiciones de quién las ve';
+		}
+		if ( preg_match( '/css|attributes|classes/', $key ) ) {
+			return 'código o clases propias';
+		}
+		if ( preg_match( '/motion|sticky|animation|transform/', $key ) ) {
+			return 'efectos de movimiento';
+		}
+		return 'ajustes que una lista automática no tiene';
+	}
+
+	/**
+	 * Lo que un widget de una tarjeta tiene de suyo y la lista no llevaría ('' si nada): sólo se entienden su contenido
+	 * (CONTENT) y su aspecto (STYLE, y las referencias a colores y letras del sitio).
+	 */
+	private static function widget_own( array $node ) {
+		if ( '' !== self::anchor( $node ) || self::hidden( $node ) ) {
+			return self::OWN_PLACE;
+		}
+		$s = is_array( $node['settings'] ?? null ) ? $node['settings'] : array();
+		foreach ( $s as $key => $value ) {
+			$key = (string) $key;
+			if ( '__globals__' === $key || self::blank( $value ) || in_array( $key, self::CONTENT, true ) || preg_match( self::STYLE, $key ) ) {
+				continue;
+			}
+			return self::own_word( $key );
+		}
+		return 'file' === (string) ( is_string( $s['link_to'] ?? null ) ? $s['link_to'] : '' ) ? 'una foto que se abre en grande al tocarla' : '';
+	}
+
+	/** Lo mismo de un contenedor de una tarjeta: se entienden su acomodo (LAYOUT), su marco (FRAME) y su enlace. */
+	private static function holder_own( array $node ) {
+		if ( '' !== self::anchor( $node ) || self::hidden( $node ) ) {
+			return self::OWN_PLACE;
+		}
+		$s = is_array( $node['settings'] ?? null ) ? $node['settings'] : array();
+		if ( in_array( (string) ( is_string( $s['background_background'] ?? null ) ? $s['background_background'] : '' ), array( 'video', 'slideshow' ), true ) ) {
+			return 'un video o un pase de fotos de fondo';
+		}
+		$atomic = self::is_atomic( $node );
+		foreach ( $s as $key => $value ) {
+			$key = (string) $key;
+			if ( '__globals__' === $key || 'link' === $key || self::blank( $value ) ) {
+				continue;
+			}
+			if ( $atomic ? in_array( $key, array( 'classes', 'tag' ), true ) : ( preg_match( self::LAYOUT, $key ) || preg_match( self::FRAME, $key ) ) ) {
+				continue;
+			}
+			return self::own_word( $key );
+		}
+		return '';
+	}
+
+	private static function is_atomic( array $node ) {
+		return in_array( (string) ( $node['elType'] ?? '' ), array( 'e-flexbox', 'e-div-block' ), true );
+	}
+
+	/**
+	 * ¿Un contenedor que sólo acomoda lo de dentro? (nada suyo que se pierda si se quita o se junta con otro: ni ancla, ni
+	 * estar oculto, ni fondo, ni borde, ni enlace, ni condiciones, ni clases). Con $carried, uno atómico puede llevar lo
+	 * que sí pasa al contenedor del listado: su ancla, su color de fondo y dónde se oculta.
+	 */
+	public static function layout_only( array $node, $carried = false ) {
+		if ( ! $carried && ( '' !== self::anchor( $node ) || self::hidden( $node ) ) ) {
+			return false;
+		}
+		$s = is_array( $node['settings'] ?? null ) ? $node['settings'] : array();
+		if ( ! self::is_atomic( $node ) ) {
+			foreach ( $s as $key => $value ) {
+				if ( self::blank( $value ) ) {
+					continue;
+				}
+				foreach ( '__globals__' === (string) $key && is_array( $value ) ? array_keys( array_filter( $value ) ) : array( $key ) as $name ) {
+					if ( ! preg_match( self::LAYOUT, (string) $name ) ) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+		$local = array_map( 'strval', array_keys( (array) ( $node['styles'] ?? array() ) ) );
+		foreach ( $s as $key => $value ) {
+			if ( self::blank( $value ) || 'tag' === (string) $key || ( $carried && '_cssid' === (string) $key ) ) {
+				continue;
+			}
+			if ( 'classes' !== (string) $key ) {
+				return false;
+			}
+			$ids = is_array( $value ) ? ( $value['value'] ?? $value ) : array();
+			foreach ( is_array( $ids ) ? $ids : array() as $id ) {
+				if ( ! in_array( (string) ( is_scalar( $id ) ? $id : '' ), $local, true ) ) {
+					return false; // Una clase de estilos del sitio: no se sabe qué trae.
+				}
+			}
+		}
+		foreach ( (array) ( $node['styles'] ?? array() ) as $style ) {
+			foreach ( (array) ( is_array( $style ) ? ( $style['variants'] ?? array() ) : array() ) as $variant ) {
+				if ( ! is_array( $variant ) ) {
+					continue;
+				}
+				if ( ! empty( $variant['meta']['state'] ) || ! self::blank( $variant['custom_css'] ?? null ) ) {
+					return false;
+				}
+				foreach ( array_keys( (array) ( $variant['props'] ?? array() ) ) as $prop ) {
+					$base = (string) preg_replace( '/^(padding|margin)-.*/', '$1', (string) $prop );
+					if ( ! in_array( $base, self::ATOMIC_LAYOUT, true ) && ! ( $carried && in_array( $base, array( 'background', 'background-color' ), true ) && preg_match( '/^#[0-9a-f]{3,8}$/i', self::prop( $node, $base ) ) ) ) {
+						return false;
+					}
+				}
+			}
+		}
+		return true;
+	}
+
+	/** Los textos de un elemento tal como están guardados (con su HTML), clásicos y atómicos. */
+	private static function raw_texts( array $s ) {
+		$out  = array();
+		$keys = class_exists( 'Digitalisimo_AI_Dynamic_List' ) ? Digitalisimo_AI_Dynamic_List::TEXT_KEYS : array( 'title', 'editor', 'text', 'title_text', 'description_text', 'paragraph' );
+		foreach ( array_merge( $keys, array( 'caption' ) ) as $key ) {
+			$value = $s[ $key ] ?? null;
+			$depth = 0;
+			while ( is_array( $value ) && $depth++ < 4 ) {
+				$value = $value['value'] ?? ( $value['content'] ?? null );
+			}
+			if ( is_string( $value ) && '' !== trim( $value ) ) {
+				$out[] = $value;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Lo que trae el HTML de un texto y no es formato ni enlaces ('' si nada): un código corto, un formulario, algo
+	 * incrustado, un video, un audio, otra imagen, una tabla o código.
+	 */
+	private static function html_piece( $raw ) {
+		$raw = (string) $raw;
+		if ( false !== strpos( $raw, '[' ) && preg_match_all( '/\[([a-z][a-z0-9_-]*)(\s[^\]]*)?\/?\]/i', $raw, $m ) ) {
+			foreach ( $m[1] as $tag ) {
+				// En WordPress, sólo los códigos cortos que existen; sin él (pruebas), cualquiera que lo parezca.
+				if ( ! function_exists( 'shortcode_exists' ) || shortcode_exists( $tag ) ) {
+					return 'shortcode';
+				}
+			}
+		}
+		if ( false === strpos( $raw, '<' ) || ! preg_match_all( '#<\s*([a-z][a-z0-9-]*)#i', $raw, $m ) ) {
+			return '';
+		}
+		$words = array( 'form' => 'form', 'input' => 'form', 'select' => 'form', 'textarea' => 'form', 'button' => 'form', 'iframe' => 'iframe', 'embed' => 'iframe', 'object' => 'iframe', 'video' => 'video', 'audio' => 'audio', 'img' => 'img', 'picture' => 'img', 'svg' => 'img', 'table' => 'table' );
+		foreach ( $m[1] as $tag ) {
+			$tag = strtolower( $tag );
+			if ( ! in_array( $tag, self::HTML_TAGS, true ) ) {
+				return $words[ $tag ] ?? 'html';
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * A dónde llevan los enlaces de un elemento: los de sus ajustes (`link`, clásico o atómico, también por número de
+	 * página) y los escritos dentro de sus textos. `odd`: alguno no lleva a una dirección (llama, escribe, abre una
+	 * ventana o no se entiende), así que no puede ser «la publicación».
+	 *
+	 * @return array{0:string[],1:bool}
+	 */
+	private static function links_of( array $s ) {
+		$links = array();
+		$odd   = false;
+		$take  = function ( $url ) use ( &$links, &$odd ) {
+			$url = trim( (string) $url );
+			if ( '' === $url ) {
+				return;
+			}
+			if ( preg_match( '#^(https?://|/|\?)#i', $url ) ) {
+				$links[] = $url;
+			} else {
+				$odd = true;
+			}
+		};
+		foreach ( $s as $key => $value ) {
+			if ( ! preg_match( '/link$/', (string) $key ) || ! is_array( $value ) ) {
+				continue;
+			}
+			$dest = is_array( $value['value'] ?? null ) ? ( $value['value']['destination'] ?? null ) : null;
+			if ( is_array( $dest ) ) {
+				$to = $dest['value'] ?? null;
+				if ( is_string( $to ) ) {
+					$take( $to );
+				} elseif ( is_array( $to ) && isset( $to['id'] ) ) {
+					$id = is_array( $to['id'] ) ? ( $to['id']['value'] ?? 0 ) : $to['id'];
+					$take( is_numeric( $id ) && (int) $id > 0 ? '?p=' . (int) $id : '#' );
+				} elseif ( ! self::blank( $to ) ) {
+					$odd = true;
+				}
+			} elseif ( array_key_exists( 'url', $value ) ) {
+				$take( is_string( $value['url'] ) ? $value['url'] : '' );
+				$odd = $odd || ! self::blank( $value['custom_attributes'] ?? null );
+			} else {
+				array_walk_recursive(
+					$value,
+					function ( $leaf ) use ( $take ) {
+						if ( is_string( $leaf ) && preg_match( '#^(https?://|/|\?|\#|[a-z][a-z0-9+.-]*:)#i', $leaf ) ) {
+							$take( $leaf );
+						}
+					}
+				);
+			}
+		}
+		foreach ( self::raw_texts( $s ) as $raw ) {
+			if ( false !== stripos( $raw, '<a' ) && preg_match_all( '/<a\b[^>]*\bhref\s*=\s*["\']([^"\']*)["\']/i', $raw, $m ) ) {
+				foreach ( $m[1] as $href ) {
+					$take( html_entity_decode( $href, ENT_QUOTES, 'UTF-8' ) );
+				}
+			}
+		}
+		return array( $links, $odd );
 	}
 
 	/**
@@ -225,8 +496,11 @@ final class Digitalisimo_AI_Fixed_Cards {
 		if ( '' !== $f['foreign'] ) {
 			return array( 'why' => 'sus tarjetas llevan ' . self::word( $f['foreign'] ) . ', que se perdería', 'piece' => (string) $f['foreign'] );
 		}
-		if ( $f['own'] ) {
-			return array( 'why' => 'sus tarjetas tienen ajustes propios (un ancla o estar ocultas en algún dispositivo) que se perderían' );
+		if ( '' !== $f['own'] ) {
+			return array( 'why' => 'sus tarjetas tienen ajustes propios (' . $f['own'] . ') que se perderían' );
+		}
+		if ( $f['odd'] ) {
+			return array( 'why' => 'sus tarjetas llevan un enlace o un botón que no lleva a la publicación (llama, escribe o abre otra cosa)' );
 		}
 		$links = array_values( array_unique( array_map( 'strval', $f['links'] ) ) );
 		if ( ! $links ) {
@@ -259,8 +533,14 @@ final class Digitalisimo_AI_Fixed_Cards {
 		return is_array( $card ) && '' === $card['why'];
 	}
 
+	/** ¿Un espacio o una línea y nada más? Con texto, ícono, ancla u otro ajuste propio ya es contenido. */
 	private static function is_separator( array $node ) {
-		return 'widget' === ( $node['elType'] ?? '' ) && in_array( (string) ( $node['widgetType'] ?? '' ), self::SEPARATORS, true );
+		if ( 'widget' !== ( $node['elType'] ?? '' ) || ! in_array( (string) ( $node['widgetType'] ?? '' ), self::SEPARATORS, true ) || self::children( $node ) ) {
+			return false;
+		}
+		$s    = is_array( $node['settings'] ?? null ) ? $node['settings'] : array();
+		$look = is_string( $s['look'] ?? null ) ? $s['look'] : '';
+		return in_array( $look, array( '', 'line' ), true ) && self::blank( $s['text'] ?? null ) && self::blank( $s['icon'] ?? null ) && self::blank( $s['selected_icon'] ?? null ) && '' === self::widget_own( $node );
 	}
 
 	/**
@@ -298,8 +578,8 @@ final class Digitalisimo_AI_Fixed_Cards {
 				continue;
 			}
 			$inner = self::holds( $kid, $depth + 1 );
-			if ( null === $inner || '' !== self::anchor( $kid ) || self::hidden( $kid ) ) {
-				return null;
+			if ( null === $inner || ! self::layout_only( $kid ) ) {
+				return null; // Un contenedor intermedio con algo suyo (fondo, ancla, enlace…) no se disuelve.
 			}
 			$cards = array_merge( $cards, $inner );
 		}
@@ -357,8 +637,12 @@ final class Digitalisimo_AI_Fixed_Cards {
 		}
 		$open = null;  // El bloque de contenedores seguidos que se está juntando (filas de una misma rejilla).
 		$used = false; // ¿El título vigente ya dio un bloque? Entonces no nombra también lo que haya más adentro después.
+		$gaps = array(); // Los separadores que van desde la última fila del bloque abierto: si llega otra fila, son suyos.
 		foreach ( $nodes as $i => $node ) {
 			if ( self::is_separator( $node ) ) {
+				if ( null !== $open ) {
+					$gaps[] = $node;
+				}
 				continue;
 			}
 			if ( in_array( $i, $skip, true ) ) {
@@ -373,13 +657,14 @@ final class Digitalisimo_AI_Fixed_Cards {
 				$used  = false;
 				continue;
 			}
-			// Sin ajustes propios que se perderían al juntarlo con otro: ni ancla, ni oculto en algún dispositivo, ni fondo.
-			$plain = '' === self::anchor( $node ) && ! self::hidden( $node ) && '' === self::own_background( $node );
+			// Nada suyo que se perdería al juntarlo con otro: ni ancla, ni oculto, ni fondo, ni borde, ni enlace, ni condiciones.
+			$plain = self::layout_only( $node );
 			if ( self::is_card( $node ) ) {
 				if ( null !== $open && $plain && $found[ $open ]['plain'] && in_array( (string) ( $node['elType'] ?? '' ), self::HOLDERS, true ) ) {
-					// La última fila de una rejilla, con una sola tarjeta: va con las filas de arriba.
-					$found[ $open ]['nodes'][] = $node;
+					// La última fila de una rejilla, con una sola tarjeta: va con las filas de arriba (y los separadores de en medio).
+					$found[ $open ]['nodes']   = array_merge( $found[ $open ]['nodes'], $gaps, array( $node ) );
 					$found[ $open ]['cards'][] = $node;
+					$gaps                      = array();
 				} else {
 					$open  = null;
 					$title = ''; // Una sola tarjeta suelta (una nota destacada escrita a mano): no es un bloque.
@@ -392,16 +677,21 @@ final class Digitalisimo_AI_Fixed_Cards {
 					continue; // Otra fila de una rejilla que no se sabe juntar: tampoco se toca.
 				}
 				if ( null !== $open && $plain && $found[ $open ]['plain'] ) {
-					$found[ $open ]['nodes'][] = $node;
-					$found[ $open ]['cards']   = array_merge( $found[ $open ]['cards'], $cards );
+					// Otra fila de la misma rejilla. Los separadores de en medio van con el bloque: al deshacer vuelve todo en su orden.
+					$found[ $open ]['nodes'] = array_merge( $found[ $open ]['nodes'], $gaps, array( $node ) );
+					$found[ $open ]['cards'] = array_merge( $found[ $open ]['cards'], $cards );
+					$gaps                    = array();
 				} elseif ( null !== $open && ! self::twins( $found[ $open ]['nodes'][0], $node ) ) {
 					// Varias filas seguidas con ajustes propios (fondo, ancla): juntarlas en una lista perdería esos ajustes
 					// y dejarlas aparte repetiría las mismas publicaciones en cada fila.
-					$found[ $open ]['dead'] = 'sus tarjetas van en varios bloques seguidos con ajustes propios (fondo, ancla u ocultos en algún dispositivo): no se pueden juntar en una sola lista sin perderlos';
+					$found[ $open ]['dead'] = 'sus tarjetas van en varios bloques seguidos con ajustes propios (fondo, ancla, enlace, condiciones u ocultos en algún dispositivo): no se pueden juntar en una sola lista sin perderlos';
 				} else {
 					$twin    = null !== $open; // La misma sección para la otra pantalla: con ella el título ya dio todo lo suyo.
-					$found[] = array( 'title' => $title, 'parent' => $parent, 'nodes' => array( $node ), 'cards' => $cards, 'holder' => true, 'plain' => $plain, 'dead' => '' );
+					// Uno atómico no pasa tal cual al contenedor del listado: sólo su ancla, su color de fondo y dónde se oculta.
+					$dead    = self::is_atomic( $node ) && ! self::layout_only( $node, true ) ? 'su contenedor tiene estilos o ajustes propios (borde, sombra, relleno de imagen, clases del sitio o un enlace) que la lista no llevaría' : '';
+					$found[] = array( 'title' => $title, 'parent' => $parent, 'nodes' => array( $node ), 'cards' => $cards, 'holder' => true, 'plain' => $plain, 'dead' => $dead );
 					$open    = $twin ? null : count( $found ) - 1;
+					$gaps    = array();
 					$title   = $twin ? '' : $title;
 					$used    = true;
 				}
@@ -409,11 +699,28 @@ final class Digitalisimo_AI_Fixed_Cards {
 			}
 			$open = null;
 			if ( self::children( $node ) ) {
-				self::walk( self::children( $node ), $node, $used ? '' : $title, $found, $rejected );
-				self::reject_if_cards( $node, $used ? '' : $title, $rejected );
+				if ( in_array( (string) ( $node['elType'] ?? '' ), self::HOLDERS, true ) ) {
+					self::walk( self::children( $node ), $node, $used ? '' : $title, $found, $rejected );
+					self::reject_if_cards( $node, $used ? '' : $title, $rejected );
+				} elseif ( self::cards_inside( $node ) ) {
+					// Pestañas, acordeón, carrusel o cualquier elemento con hijos: cada hijo es contenido aparte (una pestaña,
+					// una diapositiva). Su frontera no se cruza: ni se convierte lo de dentro ni se juntan sus hijos.
+					$piece      = (string) ( $node['widgetType'] ?? ( $node['elType'] ?? '' ) );
+					$rejected[] = array( 'title' => $used ? '' : (string) $title, 'why' => 'sus tarjetas están dentro de ' . self::word( $piece ) . ' (cada pestaña, panel o diapositiva es contenido aparte) y ahí no se cambia nada', 'piece' => $piece );
+				}
 			}
 			$title = '';
 		}
+	}
+
+	/** ¿Hay tarjetas (o algo con forma de tarjeta) en lo que lleva dentro un elemento, a cualquier profundidad? */
+	private static function cards_inside( array $node, $depth = 0 ) {
+		foreach ( self::children( $node ) as $kid ) {
+			if ( null !== self::card( $kid ) || ( $depth < 12 && self::cards_inside( $kid, $depth + 1 ) ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** ¿Son la misma sección hecha dos veces, una para cada pantalla? (una oculta donde la otra se ve) */
@@ -513,11 +820,26 @@ final class Digitalisimo_AI_Fixed_Cards {
 			$row['posts'][]  = (int) $info[ $i ]['post'];
 			$row['image']    = $row['image'] || $f['images'] > 0;
 			$row['extras']   = array_merge( $row['extras'], array_intersect( $f['pieces'], self::BUTTONS ) );
-			foreach ( $f['texts'] as $text ) {
-				$row['date']    = $row['date'] || ( mb_strlen( $text ) < 40 && preg_match( self::DATE, $text ) );
-				$row['excerpt'] = $row['excerpt'] || ( ! in_array( $text, $f['titles'], true ) && mb_strlen( $text ) >= 60 );
-				if ( ! in_array( $text, $f['titles'], true ) && mb_strlen( $text ) < 60 && preg_match( '/[$€£]\s?\d|\d\s?(mxn|usd|eur|pesos)\b/iu', $text ) ) {
+			// Los textos de la tarjeta que no son su título: un resumen (largo), una fecha o un precio se entienden; un texto
+			// corto sólo si es de la publicación (su título otra vez, su categoría, su autor). Otro es de la persona: no se quita.
+			$mine = null;
+			foreach ( $f['notes'] as $text ) {
+				if ( in_array( $text, $f['titles'], true ) ) {
+					continue;
+				}
+				if ( mb_strlen( $text ) >= 60 ) {
+					$row['excerpt'] = true;
+				} elseif ( mb_strlen( $text ) < 40 && preg_match( self::DATE, $text ) ) {
+					$row['date'] = true;
+				} elseif ( preg_match( '/[$€£]\s?\d|\d\s?(mxn|usd|eur|pesos)\b/iu', $text ) ) {
 					$row['extras'][] = 'precio';
+				} else {
+					$mine = null === $mine ? ( self::$known && (int) $info[ $i ]['post'] > 0 ? array_map( 'strval', (array) call_user_func( self::$known, (int) $info[ $i ]['post'] ) ) : array() ) : $mine;
+					$key  = class_exists( 'Digitalisimo_AI_Dynamic_List' ) ? Digitalisimo_AI_Dynamic_List::norm( $text ) : strtolower( $text );
+					if ( ! in_array( $key, $mine, true ) ) {
+						$why = 'sus tarjetas llevan un texto propio («' . ( mb_strlen( $text ) > 40 ? mb_substr( $text, 0, 39 ) . '…' : $text ) . '») que una lista automática no muestra';
+						return null;
+					}
 				}
 			}
 		}
@@ -625,10 +947,11 @@ final class Digitalisimo_AI_Fixed_Cards {
 	}
 
 	/**
-	 * Cómo es una tarjeta: si tiene marco (fondo, borde o sombra propios), el tamaño en px del título (0 si no lo dice)
-	 * y el adjunto de su foto (0 si no es de la biblioteca).
+	 * Cómo es una tarjeta: si tiene marco (fondo, borde o sombra propios), el tamaño en px del título (0 si no lo dice),
+	 * su color (`global`: un color del sitio por referencia; `hex`: uno fijo) y su peso, el relleno de la tarjeta en px
+	 * (null si no tiene) y el adjunto de su foto (0 si no es de la biblioteca).
 	 *
-	 * @return array{framed:bool,title_px:int,image_id:int}
+	 * @return array{framed:bool,title_px:int,title_color:array,title_weight:string,pad:?array,image_id:int}
 	 */
 	private static function style_of( array $card ) {
 		$s      = (array) ( $card['settings'] ?? array() );
@@ -636,15 +959,36 @@ final class Digitalisimo_AI_Fixed_Cards {
 		foreach ( array( 'background', 'background-color', 'border', 'border-width', 'box-shadow' ) as $name ) {
 			$framed = $framed || ! in_array( self::prop( $card, $name ), array( '', 'null', 'none', '[]' ), true );
 		}
-		$out  = array( 'framed' => $framed, 'title_px' => 0, 'image_id' => 0 );
-		$walk = function ( array $node ) use ( &$walk, &$out ) {
+		$out  = array( 'framed' => $framed, 'title_px' => 0, 'title_color' => array(), 'title_weight' => '', 'pad' => null, 'image_id' => 0 );
+		$pad  = is_array( $s['padding'] ?? null ) ? $s['padding'] : null;
+		if ( $pad && 'px' === (string) ( $pad['unit'] ?? 'px' ) ) {
+			$sides = array();
+			foreach ( array( 'top', 'right', 'bottom', 'left' ) as $side ) {
+				$sides[ $side ] = is_numeric( $pad[ $side ] ?? null ) ? max( 0, min( 80, (int) round( (float) $pad[ $side ] ) ) ) : 0;
+			}
+			$out['pad'] = array_sum( $sides ) > 0 ? $sides : null;
+		}
+		$seen = false;
+		$walk = function ( array $node ) use ( &$walk, &$out, &$seen ) {
 			$type = (string) ( $node['widgetType'] ?? '' );
 			$set  = (array) ( $node['settings'] ?? array() );
-			if ( 0 === $out['title_px'] && ( in_array( $type, self::HEADINGS, true ) || in_array( $type, self::BOXES, true ) ) ) {
-				$key  = in_array( $type, self::BOXES, true ) ? 'title_typography_font_size' : 'typography_font_size';
-				$size = is_array( $set[ $key ] ?? null ) ? $set[ $key ] : json_decode( self::prop( $node, 'font-size' ), true );
+			if ( ! $seen && ( in_array( $type, self::HEADINGS, true ) || in_array( $type, self::BOXES, true ) ) ) {
+				$seen = true; // El título de la tarjeta: su tamaño, su color y su peso.
+				$pre  = in_array( $type, self::BOXES, true ) ? 'title_' : '';
+				$size = is_array( $set[ $pre . 'typography_font_size' ] ?? null ) ? $set[ $pre . 'typography_font_size' ] : json_decode( self::prop( $node, 'font-size' ), true );
 				if ( is_array( $size ) && 'px' === (string) ( $size['unit'] ?? 'px' ) && is_numeric( $size['size'] ?? null ) ) {
 					$out['title_px'] = (int) round( (float) $size['size'] );
+				}
+				$global = is_array( $set['__globals__'] ?? null ) && is_string( $set['__globals__']['title_color'] ?? null ) ? $set['__globals__']['title_color'] : '';
+				$fixed  = is_string( $set['title_color'] ?? null ) ? trim( $set['title_color'] ) : self::prop( $node, 'color' );
+				if ( preg_match( '/^globals\/colors\?id=([A-Za-z0-9_-]+)$/', $global, $m ) ) {
+					$out['title_color'] = array( 'global' => $m[1] );
+				} elseif ( preg_match( '/^#[0-9a-f]{3,8}$/i', $fixed ) ) {
+					$out['title_color'] = array( 'hex' => $fixed );
+				}
+				$weight = is_scalar( $set[ $pre . 'typography_font_weight' ] ?? null ) ? (string) $set[ $pre . 'typography_font_weight' ] : self::prop( $node, 'font-weight' );
+				if ( preg_match( '/^(normal|bold|[1-9]00)$/', $weight ) ) {
+					$out['title_weight'] = $weight;
 				}
 			}
 			if ( 0 === $out['image_id'] && ( in_array( $type, self::IMAGES, true ) || in_array( $type, self::BOXES, true ) ) && is_array( $set['image'] ?? null ) ) {
