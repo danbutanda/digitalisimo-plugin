@@ -464,6 +464,37 @@ namespace {
 	$t0  = microtime( true );
 	$out = $visit( '<script>' . str_repeat( 'var a="<div>";', 100000 ) . '</script>' . str_repeat( '<div class="x">', 200 ) . str_repeat( '<div class="y"><p>z</p></div>', 20000 ) . str_repeat( '</div>', 200 ) . $body . '<footer><h1>' . $logo . '</h1></footer>' );
 	check( array( $same ) === $h1s_all( $out ) && false !== strpos( $out, '<footer><div>' ) && microtime( true ) - $t0 < 3, 'S1: una página enorme también, y sin tardar (' . round( microtime( true ) - $t0, 2 ) . ' s)' );
+	// Sólo se oculta lo que imprime el tema: un H1 que la persona escribió con el nombre de la página se sigue viendo.
+	$page  = get_post( $home );
+	$title = '<h1 class="entry-title">Inicio</h1>';
+	$mine  = '<h2>Otra cosa</h2><h1 class="mio">Inicio</h1>';
+	$page->post_content = $body . $mine;
+	$out = $visit( $page->post_content );
+	check( array( $own[1] ) === $h1s( $out ) && false === strpos( $out, ' hidden' ) && false !== strpos( $out, '<div class="mio">Inicio</div>' ), 'S4: la persona agrega más abajo un H1 con el nombre de la página: deja de ser H1 y se sigue viendo' );
+	$out = $visit( $title . $page->post_content );
+	check( array( $own[1] ) === $h1s( $out ) && 1 === substr_count( $out, ' hidden' ) && false !== strpos( $out, '<div class="entry-title" hidden>' ) && false !== strpos( $out, '<div class="mio">Inicio</div>' ), 'S4: si además el tema imprime su título, se oculta sólo el del tema' );
+	$page->post_content = $body;
+	$out = $visit( $body . '<aside><h1 class="w">Inicio</h1></aside>' );
+	check( false === strpos( $out, ' hidden' ) && false !== strpos( $out, '<div class="w">Inicio</div>' ), 'S4: lo que va después de la portada (un widget, un patrón reutilizable) no se oculta' );
+	$page->post_content = '<h1 class="uno">Inicio</h1><p>x</p><h1 class="dos">Inicio</h1>'; // La portada dice lo mismo que el nombre, dos veces (Contacto; o escritorio y celular).
+	$out = $visit( $page->post_content );
+	check( '<h1 class="uno">Inicio</h1><p>x</p><div class="dos">Inicio</div>' === $out, 'S4: el mismo H1 dos veces: el de arriba es el título y ninguno se oculta' );
+	$out = $visit( $title . $page->post_content );
+	check( '<div class="entry-title" hidden>Inicio</div><h1 class="uno">Inicio</h1><p>x</p><div class="dos">Inicio</div>' === $out, 'S4: con el título del tema encima, sobra sólo ése' );
+	$page->post_content = $body;
+	// Una página desmedida se entrega como está: mejor dos H1 que quedarse sin memoria.
+	foreach ( array( 'etiquetas' => str_repeat( '<div class="y"></div>', 80000 ), 'tamaño' => str_repeat( 'texto ', 700000 ) ) as $what => $fill ) {
+		$raw  = $title . $fill . $body;
+		$used = memory_get_peak_usage();
+		$same_out = $raw === $visit( $raw );
+		$used = ( memory_get_peak_usage() - $used ) / 1048576;
+		check( $same_out && $used < 32, "S5: con demasiado HTML ({$what}) no se toca ni gasta memoria (" . round( $used ) . ' MB)' );
+	}
+	$fill = str_repeat( '<div class="y"></div>', 20000 );
+	$used = memory_get_peak_usage();
+	$out  = $visit( $title . $fill . $body );
+	$used = ( memory_get_peak_usage() - $used ) / 1048576;
+	check( array( $own[1] ) === $h1s( $out ) && $used < 16, 'S5: una grande pero posible sí se corrige, con poca memoria (' . round( $used ) . ' MB)' );
 	$raw = '<script>var t = "<h1>Inicio</h1>";</script><!-- <h1>Inicio</h1> -->' . $body;
 	check( $raw === $visit( $raw ), 'R6: lo que dice un script o un comentario no cuenta ni se toca' );
 	$GLOBALS['locked'] = true;

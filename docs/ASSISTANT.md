@@ -1142,8 +1142,9 @@ parchado.) Ahora:
   portada. En las páginas del asistente se corrige el HTML ya armado (`one_title()`, un búfer en `template_redirect`)
   cambiando etiquetas, **nunca borrando contenido** (el logo no se quita del encabezado aunque la portada diga lo mismo): si
   el tema trae un H1 en el encabezado, o con un enlace o una imagen, ése queda y el de la portada baja a H2; los del pie, los
-  vacíos y los demás pasan a `<div>` con sus atributos y todo lo de dentro, y el título suelto que sólo repite el nombre de
-  la página lleva además `hidden`. **Nunca se vacía `the_title`**: lo usan los menús, las migas y los widgets, y
+  vacíos y los demás pasan a `<div>` con sus atributos y todo lo de dentro, y el título suelto que imprime el tema con el
+  nombre de la página lleva además `hidden` (sólo los que sobran respecto a los H1 escritos en la página). Con más de 3 MB o
+  50 000 etiquetas el HTML se entrega como está. **Nunca se vacía `the_title`**: lo usan los menús, las migas y los widgets, y
   los temas de bloques guardan el menú con lo que devuelva. Una página con contraseña conserva el H1 del tema. Los
   artículos y las demás páginas siguen igual. `lang` es el español del país del negocio (es-MX, es-CO…) en sus páginas
   aunque WordPress esté en inglés, y SEO dice lo mismo en `og:locale` e `inLanguage` (filtro `digitalisimo_seo_language`).

@@ -828,10 +828,13 @@ final class Digitalisimo_AI_Site_Builder {
 			return '';
 		}
 		$post = get_post( (int) get_queried_object_id() );
-		if ( ! $post || post_password_required( $post ) || ! preg_match( self::H1, self::readable( (string) $post->post_content ), $m ) ) {
-			return '';
-		}
-		return self::letters( $m[1] );
+		return ! $post || post_password_required( $post ) ? '' : (string) ( self::titles( $post->post_content )[0] ?? '' );
+	}
+
+	/** Los H1 de un contenido, para comparar (letters()). */
+	private static function titles( $content ) {
+		preg_match_all( self::H1, self::readable( (string) $content ), $m );
+		return array_map( array( __CLASS__, 'letters' ), $m[1] ?? array() );
 	}
 
 	/** Para el tema DIGITALÍSIMO y los de su familia, que preguntan si muestran el título. */
@@ -878,31 +881,50 @@ final class Digitalisimo_AI_Site_Builder {
 		if ( '' === $own || is_feed() || is_embed() ) {
 			return;
 		}
-		$name = self::letters( get_post( (int) get_queried_object_id() )->post_title );
+		$post  = get_post( (int) get_queried_object_id() );
+		$name  = self::letters( $post->post_title );
+		$wrote = self::titles( $post->post_content );
 		ob_start(
-			function ( $html ) use ( $own, $name ) {
-				return self::one_h1( $html, $own, $name );
+			function ( $html ) use ( $own, $name, $wrote ) {
+				return self::one_h1( (string) $html, $own, $name, $wrote );
 			}
 		);
 	}
 
-	/** ¿Cada posición está en el encabezado o en el pie DEL SITIO? «header», «footer» o '' (el contenido). */
+	/** Topes de one_h1(): una página más grande se entrega como está (mejor dos H1 que quedarse sin memoria o sin tiempo). */
+	const MAX_HTML = 3145728;
+	const MAX_TAGS = 50000;
+
+	/**
+	 * ¿Cada posición está en el encabezado o en el pie DEL SITIO? «header», «footer» o '' (el contenido); null si hay
+	 * demasiadas etiquetas. Las recorre de una en una, sin guardarlas.
+	 */
 	private static function regions( $html, array $offsets ) {
 		$found = array();
 		$open  = array();
-		$next  = 0;
-		preg_match_all( '#<(/?)(header|footer|main|article|div)\b([^>]*)>#i', $html, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE );
+		$from  = 0;
+		$count = 0;
+		$tag   = null;
 		foreach ( $offsets as $at ) {
-			while ( isset( $tags[ $next ] ) && $tags[ $next ][0][1] < $at ) {
-				$tag  = $tags[ $next++ ];
+			while ( $tag || preg_match( '#<(/?)(header|footer|main|article|div)\b([^>]*)>#i', $html, $tag, PREG_OFFSET_CAPTURE, $from ) ) {
+				if ( $tag[0][1] >= $at ) {
+					break; // Queda para la posición que sigue.
+				}
+				if ( ++$count > self::MAX_TAGS ) {
+					return null;
+				}
+				$from = $tag[0][1] + strlen( $tag[0][0] );
 				$name = strtolower( $tag[2][0] );
-				if ( '' === $tag[1][0] ) {
-					$open[] = array( $name, self::region( $name, $tag[3][0] ) );
+				$end  = '' !== $tag[1][0];
+				$attr = $tag[3][0];
+				$tag  = null;
+				if ( ! $end ) {
+					$open[] = array( $name, self::region( $name, $attr ) );
 					continue;
 				}
 				for ( $i = count( $open ) - 1; $i >= 0; $i-- ) {
 					if ( $name === $open[ $i ][0] ) {
-						$open = array_slice( $open, 0, $i ); // Lo que quedó sin cerrar dentro se cierra con él.
+						array_splice( $open, $i ); // Lo que quedó sin cerrar dentro se cierra con él.
 						break;
 					}
 				}
@@ -936,24 +958,35 @@ final class Digitalisimo_AI_Site_Builder {
 	/**
 	 * Deja un solo H1 cambiando etiquetas; el contenido nunca se borra (ahí van el logo, el nombre y el enlace a Inicio).
 	 * Si el tema trae uno en el encabezado, o con un enlace o una imagen, ése queda y el de la portada baja a H2; los del pie
-	 * y los demás pasan a <div>. El título suelto que sólo repite el nombre de la página («Inicio») queda además oculto.
+	 * y los demás pasan a <div>. El título suelto que imprime el tema con el nombre de la página («Inicio») queda además
+	 * oculto: sólo los que sobran respecto a los que la persona tiene escritos (`$wrote`) y van antes de la portada.
 	 */
-	private static function one_h1( $html, $own, $name ) {
-		$html = (string) $html;
+	private static function one_h1( $html, $own, $name, array $wrote ) {
+		if ( strlen( $html ) > self::MAX_HTML ) {
+			return $html;
+		}
 		$read = self::readable( $html );
 		if ( ! preg_match_all( self::H1, $read, $all, PREG_SET_ORDER | PREG_OFFSET_CAPTURE ) || count( $all ) < 2 ) {
 			return $html;
 		}
 		$where = self::regions( $read, array_map( function ( $h1 ) { return $h1[0][1]; }, $all ) );
-		$mine  = null;
-		foreach ( $all as $i => $h1 ) {
-			if ( '' === $where[ $i ] && self::letters( $h1[1][0] ) === $own ) {
-				$mine = $i; // El último: el contenido va después del título del tema.
-			}
-		}
-		if ( null === $mine ) {
+		if ( null === $where ) {
 			return $html;
 		}
+		$alike = array( $own => array(), $name => array() );
+		foreach ( $all as $i => $h1 ) {
+			$text = self::letters( $h1[1][0] );
+			if ( '' === $where[ $i ] && isset( $alike[ $text ] ) ) {
+				$alike[ $text ][] = $i;
+			}
+		}
+		if ( ! $alike[ $own ] ) {
+			return $html;
+		}
+		// Los que imprime el tema van primero; el que sigue es el de la portada.
+		$extra = function ( $text ) use ( $alike, $wrote ) { return max( 0, count( $alike[ $text ] ) - count( array_keys( $wrote, $text, true ) ) ); };
+		$mine  = $alike[ $own ][ min( $extra( $own ), count( $alike[ $own ] ) - 1 ) ];
+		$spare = array_slice( $alike[ $name ], 0, $extra( $name ) );
 		$keep = null;
 		$hide = array();
 		foreach ( $all as $i => $h1 ) {
@@ -967,7 +1000,7 @@ final class Digitalisimo_AI_Site_Builder {
 			}
 			if ( 'header' === $where[ $i ] || $media || preg_match( '/<a\b/i', $h1[1][0] ) || ( $text !== $name && $text !== $own ) ) {
 				$keep = $keep ?? $i;
-			} elseif ( $text === $name ) {
+			} elseif ( $i < $mine && in_array( $i, $spare, true ) ) {
 				$hide[] = $i;
 			}
 		}
