@@ -23,6 +23,8 @@
  *   8. cien clases usadas en los mismos 23 000 documentos no apilan esos documentos cien veces;
  *  10. al disco no se le pregunta por archivos que nunca existieron; el archivo que una visita regeneró a medio borrado
  *      no se borra; con un núcleo sin comprobar queda una línea en el registro, una vez por versión;
+ *  11. `Mcp\Css_Sync::refresh()` (el de verdad) borra los archivos del documento que el MCP cambió, después de
+ *      invalidarlo: una página promovida con otra visita en curso sale con su CSS nuevo;
  *   9. un documento que cambió sin `Document::save()` (la promoción del autoguardado de `publish-document`) invalida las
  *      páginas que lo pintan en los dos contextos.
  * Uso: php tests/elements-style-relations.php
@@ -69,6 +71,8 @@ namespace {
 	function delete_option( $k ) { unset( $GLOBALS['sr']['options'][ $k ] ); foreach ( $GLOBALS['sr']['cache'] as &$c ) unset( $c[ $k ] ); return true; }
 	/** Otra petición: empieza sin nada leído. */
 	function sr_proc( $name ) { $GLOBALS['sr']['proc'] = $name; unset( $GLOBALS['sr']['cache'][ $name ] ); }
+	function delete_post_meta( $id, $key ) { return true; }
+	function get_post_status( $id ) { return 'draft'; }
 	function wp_generate_password() { return bin2hex( random_bytes( 4 ) ); }
 	function wp_mkdir_p( $dir ) { return true; }
 	// El disco, en memoria (no es WP_Filesystem_Direct: el núcleo mueve el temporal con move()).
@@ -165,6 +169,7 @@ namespace {
 		if ( PHP_VERSION_ID < 80100 ) $again->setAccessible( true );
 		$again->setValue( null, null );
 		\Digitalisimo\Elements\Front\Style_Relations::document_changed( 7 );
+		if ( \Digitalisimo\Elements\Front\Style_Relations::own_files( 7, array( 'global' ) ) ) $error .= 'archivos propios con un núcleo sin comprobar';
 		$noted = ELEMENTOR_VERSION === get_option( 'digitalisimo_elements_style_relations_unverified' ) && false !== strpos( (string) ( $GLOBALS['sr']['log'][0] ?? '' ), 'Elementor ' . ELEMENTOR_VERSION ) ? count( $GLOBALS['sr']['log'] ) : 'no';
 		$ours = 0;
 		foreach ( $GLOBALS['wp_filter'] as $hook ) foreach ( $hook->callbacks[10] ?? array() as $item ) if ( is_array( $item['function'] ) && 'Digitalisimo\\Elements\\Front\\Style_Relations' === $item['function'][0] ) $ours++;
@@ -324,6 +329,21 @@ namespace {
 	$after = $GLOBALS['sr']['files'];
 	check( '.menu{/* cabecera v2 */}' === ( $GLOBALS['sr']['seen'] ?? '' ) && '.menu{/* cabecera v2 */}' === ( $after['/up/css/global-3-frontend-desktop.css'] ?? '(borrado)' ) && ! isset( $after['/up/css/global-1-frontend-desktop.css'], $after['/up/css/global-2-frontend-desktop.css'] ), 'El archivo que una visita regeneró a medio borrado no se borra (lo acaba de enlazar); los demás sí · ' . json_encode( array_keys( $after ) ) );
 	check( '.menu{/* cabecera v2 */}' === $visit( 3 ) && '.menu{/* cabecera v2 */}' === $visit( 1 ), 'y las visitas siguientes salen con la cabecera nueva' );
+	// 11. `Mcp\Css_Sync` real: una página que el MCP promueve con otra visita en curso. Sólo invalidada, la visita lenta
+	// la dejaba otra vez «válida» con su archivo viejo; ahora sus archivos se borran después de invalidarla.
+	require __DIR__ . '/../digitalisimo-elements/modules/digitalisimo-mcp/class-css-sync.php';
+	$GLOBALS['sr']['options'] = $GLOBALS['sr']['files'] = $GLOBALS['sr']['cache'] = $GLOBALS['sr']['mtimes'] = array();
+	$GLOBALS['sr']['header']  = 'v1';
+	sr_hooks( true );
+	$visit( 1 ); $visit( 2 );
+	sr_proc( 'lenta' ); $begin( 3 );
+	$GLOBALS['sr']['header'] = 'v2';
+	sr_proc( 'mcp' ); \Digitalisimo\Elements\Mcp\Css_Sync::refresh( 1 );
+	$gone = ! isset( $GLOBALS['sr']['files']['/up/css/global-1-frontend-desktop.css'] ) && isset( $GLOBALS['sr']['files']['/up/css/global-2-frontend-desktop.css'] );
+	$GLOBALS['sr']['proc'] = 'lenta'; $end( 3 );
+	$got = $visit( 1 );
+	check( $gone && '.menu{/* cabecera v2 */}' === $got && '.menu{/* cabecera v1 */}' === $visit( 2 ), "Una página promovida por el MCP con otra visita en curso sale con su CSS nuevo (se borran sus archivos, sólo los suyos): {$got}" );
+	check( array() === \Digitalisimo\Elements\Front\Style_Relations::own_files( 0, array( 'global' ) ) && array() === \Digitalisimo\Elements\Front\Style_Relations::own_files( 77, array( 'global', 'local' ) ), 'Un documento sin estilos generados no tiene archivos que borrar' );
 	check( array() === $GLOBALS['sr']['log'] && false === get_option( 'digitalisimo_elements_style_relations_unverified' ), 'Con el núcleo comprobado no se avisa de nada en el registro' );
 	sr_proc( 'a' );
 

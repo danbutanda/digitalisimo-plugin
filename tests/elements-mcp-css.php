@@ -145,8 +145,18 @@ namespace Digitalisimo\Elements\Front {
 	/** Doble de `Front\Style_Relations` (su prueba es elements-style-relations.php): apunta a quién se le avisa. */
 	final class Style_Relations {
 		public static $changed = array();
+		/** En orden: qué se pidió y si el documento ya estaba invalidado en ese momento. */
+		public static $calls = array();
 		public static function document_changed( int $id ): void {
 			self::$changed[] = $id;
+		}
+		public static function own_files( int $id, array $roots ): array {
+			self::$calls[] = 'archivos de ' . $id . ' (' . implode( ', ', $roots ) . '), ' . ( array() === \mc_cleared( $id )['clears'] ? 'antes de invalidar' : 'ya invalidado' );
+			return array( "local-$id-frontend-desktop", "global-$id-frontend-desktop" );
+		}
+		public static function drop_files( array $handles, int $since ): void {
+			$id            = (int) explode( '-', (string) ( $handles[0] ?? '' ) )[1];
+			self::$calls[] = 'borrar ' . implode( ', ', $handles ) . ', ' . ( array() === \mc_cleared( $id )['clears'] ? 'antes de invalidar' : 'ya invalidado' ) . ( abs( time() - $since ) <= 5 ? '' : ', con otra hora' );
 		}
 	}
 }
@@ -554,7 +564,7 @@ namespace {
 	$got = mc_cleared( 50 );
 	check( array( 'local/50', 'global/50' ) === $got['clears'], 'al cerrar: las hojas locales (frontend y preview) y la global de 50 quedan inválidas · ' . implode( ',', $got['clears'] ) );
 	check( mc_untouched( 60, 70, 80, 90 ), 'las demás páginas siguen válidas' );
-	check( array() === $GLOBALS['mc']['clears'], 'ningún archivo se borra (se reescriben en el siguiente render; no se usa la acción del núcleo que los borra)' );
+	check( array() === $GLOBALS['mc']['clears'], 'no se usa la acción del núcleo que borra los archivos (los del propio documento los borra Style_Relations, después de invalidar)' );
 	check( 1 === $got['html'], 'al cerrar: la caché HTML de 50' );
 	check( ! mc_related_valid( 50 ), 'al cerrar: la lista de componentes de 50 (Cache_Validity del núcleo) queda inválida' );
 	check( array() === Css_Sync::state()['pending'] && 0 === Css_Sync::state()['depth'], 'nada pendiente y el ámbito cerrado' );
@@ -566,6 +576,7 @@ namespace {
 	//    publish-document (meta escrita en la publicada, sin Document::save) sí.
 	mc_boot();
 	\Digitalisimo\Elements\Front\Style_Relations::$changed = array();
+	\Digitalisimo\Elements\Front\Style_Relations::$calls   = array();
 	$live     = mc_post( 60, 'page', 0, 'publish' );
 	$autosave = mc_post( 61, 'revision', 60, 'inherit' );
 	do_action( 'wp_before_execute_ability', 'elementor/build-composition', array( 'post_id' => 60 ) );
@@ -573,7 +584,7 @@ namespace {
 	do_action( 'elementor/document/after_save', new Mc_Document( $autosave, 60 ), array() );
 	do_action( 'wp_after_execute_ability', 'elementor/build-composition', array( 'post_id' => 60 ), array() );
 	check( mc_untouched( 60 ), 'el autoguardado de una publicada no invalida la publicada' );
-	check( array() === \Digitalisimo\Elements\Front\Style_Relations::$changed, 'ni las páginas que la pintan' );
+	check( array() === \Digitalisimo\Elements\Front\Style_Relations::$changed && array() === \Digitalisimo\Elements\Front\Style_Relations::$calls, 'ni las páginas que la pintan, ni sus archivos' );
 	do_action( 'wp_before_execute_ability', 'elementor/publish-document', array( 'post_id' => 60 ) );
 	do_action( 'updated_post_meta', 5, 60, '_elementor_page_settings', array() );
 	check( array() === Css_Sync::state()['pending'], 'otra meta no cuenta' );
@@ -583,6 +594,9 @@ namespace {
 	check( array( 'local/60', 'global/60' ) === $got['clears'] && 1 === $got['html'], 'la promoción del autoguardado refresca la publicada (hojas y caché HTML)' );
 	// La promoción no pasa por Document::save(): sin esto, las páginas que pintan el documento (una cabecera las tiene
 	// todas) se quedan con los estilos de clases globales de antes.
+	// Los archivos CSS del propio documento: se apuntan antes de invalidarlo y se borran después (una visita en curso
+	// que vuelve a escribir la opción que leyó antes lo dejaría «válido» con el archivo viejo).
+	check( array( 'archivos de 60 (local, global), antes de invalidar', 'borrar local-60-frontend-desktop, global-60-frontend-desktop, ya invalidado' ) === \Digitalisimo\Elements\Front\Style_Relations::$calls, 'los archivos CSS de la publicada se apuntan antes de invalidarla y se borran después · ' . implode( ' | ', \Digitalisimo\Elements\Front\Style_Relations::$calls ) );
 	check( array( 60 ) === \Digitalisimo\Elements\Front\Style_Relations::$changed, 'y avisa una vez a Style_Relations para invalidar los estilos de las páginas que la pintan · ' . implode( ',', \Digitalisimo\Elements\Front\Style_Relations::$changed ) );
 	// Un borrador que publish-document publica sin cambios de contenido (p. ej. guardado antes en el editor).
 	mc_reset();

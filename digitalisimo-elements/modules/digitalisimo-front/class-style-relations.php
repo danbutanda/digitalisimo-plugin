@@ -247,13 +247,43 @@ final class Style_Relations {
 		}
 		$since = time();
 		update_option( $name, $tree, false );
-		if ( $handles ) {
-			$class   = self::FILES;
-			$manager = new $class();
-			foreach ( $handles as $handle ) {
-				if ( self::modified( $handle ) <= $since ) {
-					$manager->delete( $handle );
-				}
+		self::drop_files( $handles, $since );
+	}
+
+	/**
+	 * Los archivos CSS propios de un documento (las raíces que se pidan: sus estilos locales y los de clases globales),
+	 * en todos los contextos. `Mcp\Css_Sync` los apunta ANTES de invalidar el documento y los borra después con
+	 * `drop_files()`: si sólo se invalida, una visita en curso que vuelve a escribir la opción que leyó antes deja el
+	 * documento otra vez «válido» con su archivo viejo. Vacío con un núcleo sin comprobar (no se borra nada).
+	 */
+	public static function own_files( int $id, array $roots ): array {
+		$out = array();
+		if ( $id <= 0 || ! self::known() ) {
+			return $out;
+		}
+		foreach ( $roots as $root ) {
+			$tree = get_option( self::prefix() . $root, null );
+			$node = is_array( $tree ) && isset( $tree['children'][ $id ] ) ? $tree['children'][ $id ] : null;
+			if ( ! is_array( $node ) || empty( $node['children'] ) || ! is_array( $node['children'] ) ) {
+				continue;
+			}
+			foreach ( $node['children'] as $context => $child ) {
+				self::handles( $child, $root . '-' . $id . '-' . $context, $out, 0 );
+			}
+		}
+		return $out;
+	}
+
+	/** Borra esos archivos (un borrado directo por archivo), menos los que alguien volvió a generar después de `$since`. */
+	public static function drop_files( array $handles, int $since ): void {
+		if ( ! $handles || ! self::known() ) {
+			return;
+		}
+		$class   = self::FILES;
+		$manager = new $class();
+		foreach ( $handles as $handle ) {
+			if ( self::modified( (string) $handle ) <= $since ) {
+				$manager->delete( (string) $handle );
 			}
 		}
 	}
