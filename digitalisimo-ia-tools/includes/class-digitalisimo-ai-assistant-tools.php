@@ -455,7 +455,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 		),
 		'contenido'     => array(
 			'label'    => 'el contenido de tu sitio',
-			'what'     => 'páginas, entradas y otros contenidos sin el constructor (crear, editar texto y datos, duplicar), campos personalizados, bloques, patrones y biblioteca de medios',
+			'what'     => 'páginas y entradas sin el constructor (crear, editar, duplicar), campos personalizados, bloques, patrones y biblioteca de medios',
 			'prefixes' => array( 'digitalisimo-ia/content-' ),
 			'ask'      => '/(?<![\p{L}])(?:campos? personalizad|bloques?(?![\p{L}])|patr[oó]n(?![\p{L}])|patrones|biblioteca|medios(?![\p{L}])|duplica|extracto|reemplaz|recort|voltea|sin usar)/iu',
 		),

@@ -82,7 +82,7 @@ check( isset( $catalog[ $AB ] ) && ! isset( $T::offered( $catalog )[ $AB ] ) && 
 check( 'contenido' === $T::group_of( $AB ) && '' === $T::group_of( 'digitalisimo-ia/classic-content' ) && '' === $T::group_of( 'digitalisimo-ia/post-manage' ), 'E1: el grupo es sólo de las herramientas de contenido nuevas' );
 check( in_array( $AB, Digitalisimo_AI_Assistant_Ability::server_tools( array() ), true ), 'E1: el MCP del sitio la ofrece' );
 $def = $T::more_tool_definition( $T::catalog_groups( $catalog ) );
-check( false !== strpos( $def['description'], 'contenido: páginas, entradas' ) && in_array( 'contenido', $def['schema']['properties']['grupos']['items']['enum'], true ), 'E1: el catálogo fijo dice en una línea qué hay en «contenido»' );
+check( false !== strpos( $def['description'], 'contenido: páginas y entradas sin el constructor' ) && in_array( 'contenido', $def['schema']['properties']['grupos']['items']['enum'], true ), 'E1: el catálogo fijo dice en una línea qué hay en «contenido»' );
 foreach ( array( 'duplica la página de servicios' => true, 'agrega un campo personalizado' => true, '¿qué imágenes de la biblioteca están sin usar?' => true, 'quita el segundo bloque' => true, 'cambia el título de la página de inicio' => false, 'hola' => false ) as $text => $want ) {
 	check( $want === in_array( 'contenido', $T::asked_groups( $text ), true ), 'E1: «' . $text . '» ' . ( $want ? 'trae' : 'no trae' ) . ' el grupo' );
 }
