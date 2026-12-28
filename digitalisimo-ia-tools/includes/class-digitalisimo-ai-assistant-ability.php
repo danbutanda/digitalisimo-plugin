@@ -24,7 +24,7 @@ final class Digitalisimo_AI_Assistant_Ability {
 	const NAME     = 'digitalisimo-ia/open-assistant';
 	const CATEGORY = 'digitalisimo-ia';
 	/** Herramientas que cambian una parte del sitio con tarjeta en llano y deshacer (Digitalisimo_AI_Change_Tool). */
-	const CHANGE_TOOLS = array( 'Digitalisimo_AI_Menus', 'Digitalisimo_AI_Widgets', 'Digitalisimo_AI_Site_Identity', 'Digitalisimo_AI_Contact_Forms', 'Digitalisimo_AI_Classic_Content' );
+	const CHANGE_TOOLS = array( 'Digitalisimo_AI_Menus', 'Digitalisimo_AI_Widgets', 'Digitalisimo_AI_Site_Identity', 'Digitalisimo_AI_Contact_Forms', 'Digitalisimo_AI_Classic_Content', 'Digitalisimo_AI_Page_Widgets' );
 
 	public static function init() {
 		add_action( 'wp_abilities_api_categories_init', array( __CLASS__, 'register_category' ) );

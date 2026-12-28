@@ -1,0 +1,112 @@
+<?php
+/**
+ * El constructor simulado para tests/ia-assistant-widgets-pagina.php: sobre el de elementor-clasico.php (los widgets
+ * clásicos con sus controles), lo que usa `digitalisimo-ia/page-widgets` para leer y guardar un documento como las
+ * herramientas del constructor (`get_doc_or_auto_save()`, `Document_Mutator::save_as_draft()`), los tipos de
+ * contenedor, widgets con nombre, título, categoría y configuración (uno anidado, con contenedores dentro), el
+ * permiso de diseño, las etiquetas dinámicas y el pintado. Con el constructor de verdad:
+ * tests/playground/ia-page-widgets.sh.
+ */
+namespace Elementor\Modules\AtomicWidgets\Elements\Base {
+	abstract class Atomic_Widget_Base {}
+}
+
+namespace Elementor\Core\Utils\Document {
+	/** Guarda como el núcleo: el árbol al documento. `$GLOBALS['pw_on_save']` deja simular lo que hace el constructor. */
+	class Document_Mutator {
+		private static $one;
+		public static function instance() { return self::$one ? self::$one : ( self::$one = new self() ); }
+		public function save_as_draft( $doc, array $tree, $flag = false ) {
+			$GLOBALS['pw_saves'] = (int) ( $GLOBALS['pw_saves'] ?? 0 ) + 1;
+			if ( isset( $GLOBALS['pw_on_save'] ) ) {
+				$tree = call_user_func( $GLOBALS['pw_on_save'], $tree, $doc );
+				if ( ! is_array( $tree ) ) {
+					return $tree;
+				}
+			}
+			$GLOBALS['meta'][ $doc->id ]['_elementor_data'] = json_encode( $tree );
+			return true;
+		}
+	}
+}
+
+namespace {
+	class Digi_PW_Document {
+		public $id;
+		public function __construct( $id ) { $this->id = (int) $id; }
+		public function get_elements_data() { $raw = json_decode( (string) ( $GLOBALS['meta'][ $this->id ]['_elementor_data'] ?? '[]' ), true ); return is_array( $raw ) ? $raw : array(); }
+		public function set_is_saving( $v ) {}
+	}
+	class Digi_PW_Documents {
+		public function get( $id, $from_cache = true ) { return new Digi_PW_Document( $id ); }
+		public function get_doc_or_auto_save( $id, $user = 0 ) { return new Digi_PW_Document( $id ); }
+		public function switch_to_document( $doc ) {}
+		public function restore_document() {}
+	}
+	class Digi_PW_Widget extends \Elementor\Fake_Widget {
+		public $name; public $title; public $cats; public $words; public $panel; public $config;
+		public function __construct( $name, $title, array $controls, array $more = array() ) {
+			parent::__construct( $controls );
+			$this->name   = $name;
+			$this->title  = $title;
+			$this->cats   = $more['categories'] ?? array( 'general' );
+			$this->words  = $more['keywords'] ?? array();
+			$this->panel  = $more['panel'] ?? true;
+			$this->config = $more['config'] ?? array();
+		}
+		public function get_name() { return $this->name; }
+		public function get_title() { return $this->title; }
+		public function get_categories() { return $this->cats; }
+		public function get_keywords() { return $this->words; }
+		public function show_in_panel() { return $this->panel; }
+		public function get_config() { return $this->config; }
+	}
+	class Digi_PW_Atomic extends \Elementor\Modules\AtomicWidgets\Elements\Base\Atomic_Widget_Base {
+		public function get_name() { return 'e-heading'; }
+		public function get_title() { return 'Título'; }
+		public function get_categories() { return array( 'v4-elements' ); }
+		public function get_keywords() { return array(); }
+		public function show_in_panel() { return true; }
+		public function get_controls() { return array(); }
+	}
+	class Digi_PW_Element {
+		private $data;
+		public function __construct( array $data ) { $this->data = $data; }
+		public function get_config() { return array(); }
+		public function print_element() {
+			$type = (string) ( $this->data['widgetType'] ?? '' );
+			$fn   = $GLOBALS['pw_render'][ $type ] ?? null;
+			echo '<div class="elementor-element"><div class="elementor-widget-container">' . ( $fn ? call_user_func( $fn, (array) ( $this->data['settings'] ?? array() ) ) : '<p>contenido</p>' ) . '</div></div>';
+		}
+	}
+	class Digi_PW_Elements {
+		public $types = array( 'container', 'section', 'column', 'e-div-block', 'e-flexbox' );
+		public function get_element_types( $name = null ) { return in_array( $name, $this->types, true ) ? new Digi_PW_Element( array( 'elType' => $name ) ) : null; }
+		public function create_element_instance( array $data ) { return new Digi_PW_Element( $data ); }
+	}
+	class Digi_PW_Roles { public function user_can( $what ) { return empty( $GLOBALS['pw_content_only'] ); } }
+	class Digi_PW_Experiments { public function is_feature_active( $name ) { return 'container' === $name ? ! empty( $GLOBALS['pw_containers'] ) : false; } }
+	class Digi_PW_Files { public function clear_cache() { $GLOBALS['pw_css_cleared'] = (int) ( $GLOBALS['pw_css_cleared'] ?? 0 ) + 1; } }
+	class Digi_PW_Tags {
+		public $tags = array(
+			'post-title' => array( 'title' => 'Título de la entrada', 'categories' => array( 'text' ) ),
+			'site-url'   => array( 'title' => 'Dirección del sitio', 'categories' => array( 'url' ) ),
+		);
+		public function get_tags_config() { return $this->tags; }
+		public function get_tag_info( $name ) { return isset( $this->tags[ $name ] ) ? array( 'class' => 'x' ) : null; }
+		public function tag_data_to_tag_text( $id, $name, array $settings = array() ) { return sprintf( '[elementor-tag id="%s" name="%s" settings="%s"]', $id, $name, rawurlencode( (string) json_encode( $settings, JSON_FORCE_OBJECT ) ) ); }
+	}
+
+	$GLOBALS['pw_containers'] = true;
+	$pw                       = \Elementor\Plugin::$instance;
+	$pw->documents            = new Digi_PW_Documents();
+	$pw->elements_manager     = new Digi_PW_Elements();
+	$pw->role_manager         = new Digi_PW_Roles();
+	foreach ( array( 'experiments' => new Digi_PW_Experiments(), 'files_manager' => new Digi_PW_Files(), 'dynamic_tags' => new Digi_PW_Tags() ) as $pw_key => $pw_value ) {
+		@$pw->$pw_key = $pw_value; // phpcs:ignore -- el Plugin simulado no declara estas propiedades.
+	}
+	/** Registra un widget con nombre: los de elementor-clasico.php no dicen el suyo. */
+	function digi_pw_widget( $name, $title, array $controls, array $more = array() ) {
+		\Elementor\Plugin::$instance->widgets_manager->types[ $name ] = new Digi_PW_Widget( $name, $title, $controls, $more );
+	}
+}

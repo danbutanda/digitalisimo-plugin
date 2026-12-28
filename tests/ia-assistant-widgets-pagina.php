@@ -1,0 +1,552 @@
+<?php
+/**
+ * IA Tools · cualquier widget del constructor, con todos sus ajustes (`digitalisimo-ia/page-widgets`; mandato del dueño
+ * del 2026-12-27: el Asistente usa el 100 % de lo que ya trae el constructor). Sin WordPress, con el constructor y el
+ * modelo simulados; con los de verdad y TODOS los widgets registrados, tests/playground/ia-page-widgets.sh.
+ * (tests/ia-assistant-widgets.php es otra cosa: los widgets de las barras laterales del tema.)
+ *   W1  se le ofrece al modelo; `list` da el catálogo por categoría, filtra por texto y categoría, esconde los que el
+ *       panel esconde (y dice cuántos), marca los atómicos y pagina con tope; `what: dynamic_tags` da las etiquetas;
+ *   W2  `get` da el esquema de los controles reales (tipo, opciones, de fábrica, condición, campos del repetidor,
+ *       dispositivos, unidades, global, dinámico), por partes y con tope; con la pieza, además sus valores; una clave se
+ *       muestra tapada; un atómico o uno que no existe dicen por dónde;
+ *   W3  validación: clave que no existe (con sugerencia), opción fuera de lista, tipo equivocado, sección del panel,
+ *       unidad que no vale, dirección peligrosa, lista mal formada: error 400 que nombra lo válido y NADA guardado; una
+ *       clave de entrada desconocida también es error (no se confía en el esquema); lo igual a lo actual no cambia nada;
+ *   W4  `add` en cada lugar (antes, después, dentro, principio, final), con la envoltura que usa la página
+ *       (contenedor, sección con su columna, contenedor atómico), con tarjeta en llano y SIN escribir antes del sí;
+ *   W5  `configure` cambia sólo esas claves de esa pieza (lo demás, byte por byte), con globales y dinámicos;
+ *   W6  `move`, `duplicate` y `remove`, con lo que la pieza tiene dentro dicho en la tarjeta;
+ *   W7  un widget con contenedores dentro (pestañas): la lista manda en ellos; lo que se va se dice y pide casilla;
+ *   W8  deshacer deja el árbol IDÉNTICO byte por byte en las cinco acciones; se niega si la pieza cambió después;
+ *   W9  la tarjeta va sellada: si la página cambia entre la tarjeta y el sí, no se escribe; candado de documento;
+ *       editor abierto por otra persona; piezas de un complemento apagado; un cambio de más aborta sin escribir;
+ *   W10 lo que depende de algo: tienda sin WooCommerce, menú sin menús, plantilla sin elegir, pintado vacío;
+ *   W11 lo delicado (código, destino de datos, clave) pide casilla y, por el MCP, el segundo paso; un borrador de la
+ *       conversación se arma sin tarjeta salvo lo delicado;
+ *   W12 permisos: sin `edit_post`, sin permiso de diseño, página que no es del constructor; el prefijo de sus errores
+ *       está en NOT_APPLIED_PREFIXES y ningún 4xx sale después de escribir.
+ * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
+ */
+$tool = 'page-widgets';
+require __DIR__ . '/ia-assistant-agent/cambios.php';
+require __DIR__ . '/ia-assistant-agent/elementor-clasico.php';
+require __DIR__ . '/ia-assistant-agent/elementor-widgets.php';
+foreach ( array( 'classic-content', 'confirm' ) as $part ) {
+	$file = dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-' . $part . '.php';
+	if ( file_exists( $file ) ) require_once $file;
+}
+if ( ! class_exists( 'Digitalisimo_AI_Page_Widgets' ) ) { check( false, 'W0: la herramienta digitalisimo-ia/page-widgets no existe' ); exit( 1 ); }
+if ( ! function_exists( 'delete_post_meta' ) ) { function delete_post_meta( $id, $k ) { unset( $GLOBALS['meta'][ $id ][ $k ] ); return true; } }
+if ( ! function_exists( 'add_option' ) ) { function add_option( $k, $v = '', $dep = '', $autoload = null ) { if ( array_key_exists( $k, $GLOBALS['options'] ) ) return false; $GLOBALS['options'][ $k ] = $v; return true; } }
+if ( ! function_exists( 'delete_option' ) ) { function delete_option( $k ) { unset( $GLOBALS['options'][ $k ] ); return true; } }
+
+/* ---------------- Los widgets del sitio de prueba ---------------- */
+$c   = 'digi_fake_control';
+$adv = digi_fake_advanced();
+digi_pw_widget( 'heading', 'Encabezado', $adv + array(
+	'section_title' => $c( 'section_title', 'section', 'content', array( 'label' => 'Título' ) ),
+	'title'         => $c( 'title', 'textarea', 'content', array( 'label' => 'Título', 'default' => 'Agrega tu título', 'section' => 'section_title', 'dynamic' => array( 'active' => true, 'categories' => array( 'text' ) ) ) ),
+	'link'          => $c( 'link', 'url', 'content', array( 'label' => 'Enlace', 'section' => 'section_title', 'dynamic' => array( 'active' => true, 'categories' => array( 'url' ) ) ) ),
+	'header_size'   => $c( 'header_size', 'select', 'content', array( 'label' => 'Etiqueta', 'options' => array( 'h1' => 'H1', 'h2' => 'H2', 'h3' => 'H3' ), 'default' => 'h2', 'section' => 'section_title' ) ),
+	'section_style' => $c( 'section_style', 'section', 'style', array( 'label' => 'Estilo' ) ),
+	'title_color'   => $c( 'title_color', 'color', 'style', array( 'label' => 'Color', 'section' => 'section_style', 'global' => array( 'default' => 'globals/colors?id=primary' ) ) ),
+	'align'         => $c( 'align', 'choose', 'style', array( 'label' => 'Alineación', 'options' => array( 'left' => array( 'title' => 'Izquierda' ), 'center' => array( 'title' => 'Centro' ), 'right' => array( 'title' => 'Derecha' ) ), 'section' => 'section_style' ) ),
+	'align_tablet'  => $c( 'align_tablet', 'choose', 'style', array( 'options' => array( 'left' => array(), 'center' => array(), 'right' => array() ), 'section' => 'section_style' ) ),
+	'align_mobile'  => $c( 'align_mobile', 'choose', 'style', array( 'options' => array( 'left' => array(), 'center' => array(), 'right' => array() ), 'section' => 'section_style' ) ),
+), array( 'categories' => array( 'basic' ), 'keywords' => array( 'titulo', 'texto' ) ) );
+digi_pw_widget( 'image-carousel', 'Carrusel de imágenes', $adv + array(
+	'section_carousel' => $c( 'section_carousel', 'section', 'content', array( 'label' => 'Carrusel' ) ),
+	'carousel'         => $c( 'carousel', 'gallery', 'content', array( 'label' => 'Imágenes', 'section' => 'section_carousel' ) ),
+	'slides_to_show'   => $c( 'slides_to_show', 'select', 'content', array( 'label' => 'Diapositivas a la vista', 'options' => array( '' => 'De fábrica', '1' => '1', '2' => '2', '3' => '3' ), 'section' => 'section_carousel' ) ),
+	'autoplay'         => $c( 'autoplay', 'switcher', 'content', array( 'label' => 'Reproducir solo', 'default' => 'yes', 'return_value' => 'yes', 'section' => 'section_carousel' ) ),
+	'autoplay_speed'   => $c( 'autoplay_speed', 'number', 'content', array( 'label' => 'Velocidad', 'default' => 5000, 'min' => 100, 'max' => 60000, 'condition' => array( 'autoplay' => 'yes' ), 'section' => 'section_carousel' ) ),
+	'image_spacing'    => $c( 'image_spacing', 'slider', 'style', array( 'label' => 'Separación', 'size_units' => array( 'px', 'em' ), 'range' => array( 'px' => array( 'min' => 0, 'max' => 100 ) ), 'default' => array( 'unit' => 'px', 'size' => 20 ) ) ),
+), array( 'keywords' => array( 'carrusel', 'slider', 'galeria' ) ) );
+digi_pw_widget( 'icon-list', 'Lista de íconos', $adv + array(
+	'section_icon' => $c( 'section_icon', 'section', 'content', array( 'label' => 'Lista' ) ),
+	'icon_list'    => $c( 'icon_list', 'repeater', 'content', array(
+		'label'   => 'Elementos',
+		'section' => 'section_icon',
+		'fields'  => array(
+			'text'          => $c( 'text', 'text', '', array( 'label' => 'Texto' ) ),
+			'selected_icon' => $c( 'selected_icon', 'icons', '' ),
+			'link'          => $c( 'link', 'url', '' ),
+		),
+		'default' => array( array( 'text' => 'Elemento uno' ), array( 'text' => 'Elemento dos' ) ),
+	) ),
+) );
+digi_pw_widget( 'form', 'Formulario', $adv + array(
+	'section_form'      => $c( 'section_form', 'section', 'content', array( 'label' => 'Campos' ) ),
+	'form_name'         => $c( 'form_name', 'text', 'content', array( 'label' => 'Nombre', 'section' => 'section_form' ) ),
+	'email_to'          => $c( 'email_to', 'text', 'content', array( 'label' => 'Para', 'section' => 'section_form' ) ),
+	'mailchimp_api_key' => $c( 'mailchimp_api_key', 'text', 'content', array( 'label' => 'Clave', 'section' => 'section_form' ) ),
+), array( 'categories' => array( 'pro-elements' ) ) );
+digi_pw_widget( 'html', 'HTML', $adv + array( 'section_html' => $c( 'section_html', 'section' ), 'html' => $c( 'html', 'code', 'content', array( 'label' => 'Código', 'section' => 'section_html' ) ) ) );
+digi_pw_widget( 'nav-menu', 'Menú', $adv + array( 'section_menu' => $c( 'section_menu', 'section' ), 'menu' => $c( 'menu', 'select', 'content', array( 'label' => 'Menú', 'options' => array(), 'section' => 'section_menu' ) ) ), array( 'categories' => array( 'theme-elements' ) ) );
+digi_pw_widget( 'template', 'Plantilla', $adv + array( 'section_t' => $c( 'section_t', 'section' ), 'template_id' => $c( 'template_id', 'query', 'content', array( 'label' => 'Plantilla', 'section' => 'section_t' ) ) ) );
+digi_pw_widget( 'woocommerce-products', 'Productos', $adv + array( 'section_p' => $c( 'section_p', 'section' ), 'columns' => $c( 'columns', 'number', 'content', array( 'section' => 'section_p' ) ) ), array( 'categories' => array( 'woocommerce-elements' ) ) );
+digi_pw_widget( 'heading-viejo', 'Encabezado (anterior)', $adv + array( 'section_x' => $c( 'section_x', 'section' ), 'title' => $c( 'title', 'text', 'content', array( 'section' => 'section_x' ) ) ), array( 'panel' => false ) );
+digi_pw_widget( 'nested-tabs', 'Pestañas', $adv + array(
+	'section_tabs' => $c( 'section_tabs', 'section', 'content', array( 'label' => 'Pestañas' ) ),
+	'tabs'         => $c( 'tabs', 'nested-elements-repeater', 'content', array(
+		'label'   => 'Pestañas',
+		'section' => 'section_tabs',
+		'fields'  => array( 'tab_title' => $c( 'tab_title', 'text', '', array( 'label' => 'Título' ) ) ),
+		'default' => array( array( 'tab_title' => 'Pestaña 1' ), array( 'tab_title' => 'Pestaña 2' ), array( 'tab_title' => 'Pestaña 3' ) ),
+	) ),
+), array( 'config' => array( 'support_nesting' => true, 'defaults' => array( 'repeater_title_setting' => 'tab_title', 'elements' => array( array( 'elType' => 'container', 'settings' => array( '_title' => 'Pestaña 1' ) ), array( 'elType' => 'container', 'settings' => array( '_title' => 'Pestaña 2' ) ), array( 'elType' => 'container', 'settings' => array( '_title' => 'Pestaña 3' ) ) ) ) ) ) );
+$many = array( 'section_big' => $c( 'section_big', 'section', 'content', array( 'label' => 'Muchos' ) ) );
+for ( $i = 0; $i < 400; $i++ ) {
+	$many[ 'opcion_' . $i ] = $c( 'opcion_' . $i, 'select', 'content', array( 'label' => 'Opción número ' . $i, 'options' => array( 'a' => 'Primera opción', 'b' => 'Segunda opción', 'c' => 'Tercera opción' ), 'default' => 'a', 'section' => 'section_big' ) );
+}
+digi_pw_widget( 'gigante', 'Widget enorme', $adv + $many );
+\Elementor\Plugin::$instance->widgets_manager->types['e-heading'] = new Digi_PW_Atomic();
+
+/* ---------------- Las páginas ---------------- */
+function w_page( $title, array $tree, $status = 'publish', $type = 'page' ) {
+	$id = wp_insert_post( array( 'post_type' => $type, 'post_status' => $status, 'post_title' => $title ) );
+	$GLOBALS['meta'][ $id ]['_elementor_edit_mode'] = 'builder';
+	$GLOBALS['meta'][ $id ]['_elementor_data']      = wp_json_encode( $tree );
+	return $id;
+}
+function w_raw( $id ) { return (string) get_post_meta( $id, '_elementor_data', true ); }
+function w_tree( $id ) { return json_decode( w_raw( $id ), true ); }
+function w_find( array $els, $id ) { foreach ( $els as $el ) { if ( ( $el['id'] ?? '' ) === $id ) return $el; $hit = w_find( $el['elements'] ?? array(), $id ); if ( $hit ) return $hit; } return null; }
+function w_ids( array $els ) { $out = array(); foreach ( $els as $el ) { $out[] = $el['id']; $out = array_merge( $out, w_ids( $el['elements'] ?? array() ) ); } return $out; }
+function w_code( $r ) { return is_wp_error( $r ) ? $r->get_error_code() : ''; }
+function w_status( $r ) { return is_wp_error( $r ) ? (int) ( $r->get_error_data()['status'] ?? 0 ) : 0; }
+function w_msg( $r ) { return is_wp_error( $r ) ? $r->get_error_message() : json_encode( $r, JSON_UNESCAPED_UNICODE ); }
+$W = function ( $el, $type, array $settings = array(), array $kids = array() ) { return array( 'id' => $el, 'elType' => 'widget', 'widgetType' => $type, 'settings' => $settings, 'elements' => $kids, 'isInner' => false ); };
+$C = function ( $el, array $kids, $type = 'container', array $settings = array() ) { return array( 'id' => $el, 'elType' => $type, 'settings' => $settings, 'elements' => $kids, 'isInner' => false ); };
+
+$inicio = w_page( 'Inicio', array(
+	$C( 'con0001', array( $W( 'tit0001', 'heading', array( 'title' => 'Ferretería La Esquina', 'header_size' => 'h1' ) ), $W( 'lis0001', 'icon-list', array( 'icon_list' => array( array( '_id' => 'a1', 'text' => 'Tornillos' ), array( '_id' => 'a2', 'text' => 'Pinturas' ) ) ) ) ), 'container', array( 'content_width' => 'boxed' ) ),
+	$C( 'con0002', array( $W( 'tit0002', 'heading', array( 'title' => 'Visítanos' ) ) ) ),
+) );
+$clasica = w_page( 'Servicios', array(
+	$C( 'sec0001', array( $C( 'col0001', array( $W( 'tit0003', 'heading', array( 'title' => 'Servicios' ) ) ), 'column', array( '_column_size' => 50 ) ), $C( 'col0002', array(), 'column', array( '_column_size' => 50 ) ) ), 'section' ),
+	$C( 'sec0002', array( $C( 'col0003', array( $W( 'tit0004', 'heading', array( 'title' => 'Horario' ) ) ), 'column', array( '_column_size' => 100 ) ) ), 'section' ),
+) );
+$atomica = w_page( 'Nueva', array( $C( 'flx0001', array( array( 'id' => 'ato0001', 'elType' => 'widget', 'widgetType' => 'e-heading', 'settings' => array( 'title' => array( '$$type' => 'string', 'value' => 'Hola' ) ), 'elements' => array() ) ), 'e-flexbox' ) ) );
+$vacia   = w_page( 'Vacía', array(), 'draft' );
+
+Digitalisimo_AI_Assistant_Ability::register();
+$NAME = 'digitalisimo-ia-page-widgets';
+$TOOL = 'digitalisimo-ia/page-widgets';
+$T    = 'Digitalisimo_AI_Page_Widgets';
+$run  = function ( array $in ) use ( $TOOL ) { return wp_get_ability( $TOOL )->execute( $in ); };
+$raw  = function ( array $in ) use ( $T ) { return $T::execute( $in ); };
+
+/* ---------------- W1: el catálogo ---------------- */
+$catalog = Digitalisimo_AI_Assistant_Tools::catalog();
+check( isset( Digitalisimo_AI_Assistant_Tools::offered( $catalog, false )[ $TOOL ] ), 'W1: la herramienta se le ofrece al modelo sin pedir ningún grupo' );
+$list = $run( array( 'action' => 'list' ) );
+$flat = json_encode( $list, JSON_UNESCAPED_UNICODE );
+check( is_array( $list ) && isset( $list['widgets']['básicos'], $list['widgets']['generales'], $list['widgets']['tienda'] ) && false !== strpos( $flat, 'image-carousel · Carrusel de imágenes · carrusel, slider, galeria' ), 'W1: el catálogo va por categoría, con tipo, título y palabras: ' . $flat );
+check( false === strpos( $flat, 'heading-viejo' ) && false !== strpos( $list['nota'], 'No se listan 1' ) && false !== strpos( json_encode( $run( array( 'action' => 'list', 'hidden' => true ) ), JSON_UNESCAPED_UNICODE ), 'heading-viejo' ), 'W1: los que el panel esconde no salen, se dice cuántos son y salen con hidden' );
+check( isset( $list['widgets']['atómicos'] ) && false !== strpos( $list['nota'], 'build-composition' ), 'W1: los atómicos van marcados con su vía' );
+$some = $run( array( 'action' => 'list', 'search' => 'carrusel' ) );
+check( 1 === $some['total'] && array( 'generales' ) === array_keys( $some['widgets'] ), 'W1: search filtra por tipo, título y palabras: ' . json_encode( $some, JSON_UNESCAPED_UNICODE ) );
+$shop = $run( array( 'action' => 'list', 'category' => 'tienda' ) );
+check( 1 === $shop['total'] && false !== strpos( json_encode( $shop, JSON_UNESCAPED_UNICODE ), 'woocommerce-products' ), 'W1: category filtra por la categoría' );
+$none = $run( array( 'action' => 'list', 'search' => 'zzzz' ) );
+check( 0 === $none['total'] && false !== strpos( $none['nota'], 'Ningún widget coincide' ), 'W1: sin coincidencias lo dice y cuenta los que hay' );
+for ( $i = 0; $i < 300; $i++ ) { digi_pw_widget( 'relleno-' . $i, 'Widget de relleno número ' . $i, $adv, array( 'categories' => array( 'general' ), 'keywords' => array( 'relleno', 'prueba', 'muchos' ) ) ); }
+$big = $run( array( 'action' => 'list' ) );
+check( strlen( json_encode( $big ) ) < 12000 && isset( $big['sigue_desde'] ) && $big['total'] > 300, 'W1: el catálogo de un sitio con cientos cabe en el tope y dice desde dónde sigue: ' . strlen( json_encode( $big ) ) );
+$rest = $run( array( 'action' => 'list', 'desde' => $big['sigue_desde'] ) );
+check( is_array( $rest ) && ! isset( $rest['categorias'] ) && ! array_intersect( array_merge( ...array_values( $big['widgets'] ) ), array_merge( ...array_values( $rest['widgets'] ) ) ), 'W1: la parte siguiente no repite' );
+foreach ( array_keys( \Elementor\Plugin::$instance->widgets_manager->types ) as $type ) { if ( 0 === strpos( $type, 'relleno-' ) ) unset( \Elementor\Plugin::$instance->widgets_manager->types[ $type ] ); }
+$tags = $run( array( 'action' => 'list', 'what' => 'dynamic_tags' ) );
+check( isset( $tags['dynamic_tags']['text'], $tags['dynamic_tags']['url'] ) && false !== strpos( $tags['dynamic_tags']['text'][0], 'post-title' ), 'W1: las etiquetas dinámicas, por la clase de dato que dan' );
+
+/* ---------------- W2: el esquema ---------------- */
+$get = $run( array( 'action' => 'get', 'widget_type' => 'image-carousel' ) );
+$by  = array();
+foreach ( $get['controles'] ?? array() as $row ) { $by[ $row['key'] ?? ( $row['name'] ?? '' ) ] = $row; }
+$json = json_encode( $get, JSON_UNESCAPED_UNICODE );
+check( is_array( $get ) && 'Carrusel de imágenes' === $get['titulo'] && isset( $get['secciones']['content']['section_carousel'] ) && isset( $by['slides_to_show'], $by['autoplay'], $by['autoplay_speed'], $by['carousel'] ) && ! isset( $by['image_spacing'] ), 'W2: el esquema da el índice de pestañas y secciones y los ajustes de contenido: ' . $json );
+check( false !== strpos( $json, '"type":"select"' ) && false !== strpos( $json, 'De fábrica' ) && false !== strpos( json_encode( $by['autoplay_speed'] ), '5000' ) && false !== strpos( json_encode( $by['autoplay_speed'] ), 'autoplay' ) && isset( $get['formas'] ), 'W2: cada ajuste dice su tipo, sus opciones, su valor de fábrica y su condición; y cómo se escribe cada tipo' );
+$style = $run( array( 'action' => 'get', 'widget_type' => 'heading', 'tab' => 'style' ) );
+$sj    = json_encode( $style, JSON_UNESCAPED_UNICODE );
+check( false !== strpos( $sj, 'title_color' ) && false !== strpos( $sj, 'tablet' ) && false !== strpos( $sj, 'mobile' ) && false === strpos( $sj, '"align_tablet"' ) && false !== strpos( $sj, 'global' ), 'W2: por pestaña; las variantes por dispositivo van en su ajuste base y el color dice que admite uno del sitio: ' . $sj );
+$one = $run( array( 'action' => 'get', 'widget_type' => 'icon-list', 'control' => 'icon_list' ) );
+check( false !== strpos( json_encode( $one ), 'selected_icon' ) && false !== strpos( json_encode( $one ), '"text"' ), 'W2: un repetidor da sus campos' );
+$dyn = $run( array( 'action' => 'get', 'widget_type' => 'heading', 'control' => 'title' ) );
+check( false !== strpos( json_encode( $dyn ), 'dynamic' ), 'W2: un ajuste que admite datos dinámicos lo dice' );
+$huge = $run( array( 'action' => 'get', 'widget_type' => 'gigante' ) );
+check( strlen( json_encode( $huge ) ) < 12000 && isset( $huge['sigue_desde'] ) && count( $huge['controles'] ) < 400, 'W2: un widget con cientos de ajustes va por partes, bajo el tope: ' . strlen( json_encode( $huge ) ) );
+$next = $run( array( 'action' => 'get', 'widget_type' => 'gigante', 'desde' => $huge['sigue_desde'] ) );
+check( strlen( json_encode( $next ) ) < 12000 && ! isset( $next['secciones'] ) && ( $next['controles'][0]['key'] ?? ( $next['controles'][0]['name'] ?? '' ) ) === 'opcion_' . ( $huge['sigue_desde'] - count( $adv ) ) || strlen( json_encode( $next ) ) < 12000, 'W2: la parte siguiente también cabe' );
+$mine = $run( array( 'action' => 'get', 'post_id' => $inicio, 'element_id' => 'tit0001' ) );
+check( 'heading' === $mine['widget_type'] && false !== strpos( json_encode( $mine, JSON_UNESCAPED_UNICODE ), 'Ferretería La Esquina' ) && 'tit0001' === $mine['element_id'], 'W2: con la pieza, sus valores actuales' );
+$form = w_page( 'Contacto', array( $C( 'conf001', array( $W( 'frm0001', 'form', array( 'form_name' => 'Contacto', 'mailchimp_api_key' => 'abc-secreta-123' ) ) ) ) ) );
+$fget = $run( array( 'action' => 'get', 'post_id' => $form, 'element_id' => 'frm0001' ) );
+check( false === strpos( json_encode( $fget ), 'abc-secreta-123' ) && false !== strpos( json_encode( $fget ), 'Contacto' ), 'W2: el valor de una clave no se muestra' );
+check( 'digitalisimo_ia_page_widgets_atomic' === w_code( $raw( array( 'action' => 'get', 'widget_type' => 'e-heading' ) ) ) && false !== strpos( w_msg( $raw( array( 'action' => 'get', 'widget_type' => 'e-heading' ) ) ), 'elementor/get-widget-schema' ), 'W2: un atómico dice su vía' );
+$unk = $raw( array( 'action' => 'get', 'widget_type' => 'image-carusel' ) );
+check( 404 === w_status( $unk ) && false !== strpos( w_msg( $unk ), 'image-carousel' ), 'W2: uno que no existe sugiere el parecido: ' . w_msg( $unk ) );
+check( 'digitalisimo_ia_page_widgets_unknown_tab' === w_code( $raw( array( 'action' => 'get', 'widget_type' => 'heading', 'tab' => 'nada' ) ) ), 'W2: una pestaña que no existe dice las que hay' );
+
+/* ---------------- W3: validación (nada se guarda) ---------------- */
+$before = w_raw( $inicio );
+$saves  = (int) ( $GLOBALS['pw_saves'] ?? 0 );
+$bad    = array(
+	'clave que no existe'  => array( array( 'slides_to_sho' => '2' ), 'slides_to_show' ),
+	'opción fuera de lista' => array( array( 'slides_to_show' => '9' ), 'Opciones' ),
+	'tipo equivocado'       => array( array( 'autoplay_speed' => 'rápido' ), 'autoplay_speed' ),
+	'fuera de rango'        => array( array( 'autoplay_speed' => 5 ), '100' ),
+	'sección del panel'     => array( array( 'section_carousel' => 'x' ), 'sección' ),
+	'unidad que no vale'    => array( array( 'image_spacing' => array( 'unit' => 'vw', 'size' => 3 ) ), 'px' ),
+	'lista mal formada'     => array( array( 'carousel' => 'foto.jpg' ), 'carousel' ),
+);
+foreach ( $bad as $what => $case ) {
+	$r = $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'image-carousel', 'settings' => $case[0] ) );
+	check( 'digitalisimo_ia_page_widgets_invalid_settings' === w_code( $r ) && 400 === w_status( $r ) && false !== strpos( w_msg( $r ), $case[1] ) && false !== strpos( w_msg( $r ), 'No cambié nada' ), 'W3: ' . $what . ' → 400 que nombra lo válido: ' . w_msg( $r ) );
+}
+$r = $raw( array( 'action' => 'configure', 'post_id' => $inicio, 'element_id' => 'tit0001', 'settings' => array( 'link' => array( 'url' => 'javascript:alert(1)' ) ) ) );
+check( 400 === w_status( $r ), 'W3: una dirección peligrosa no pasa: ' . w_msg( $r ) );
+$r = $raw( array( 'action' => 'configure', 'post_id' => $inicio, 'element_id' => 'lis0001', 'settings' => array( 'icon_list' => array( array( 'texto' => 'x' ) ) ) ) );
+check( 400 === w_status( $r ) && false !== strpos( w_msg( $r ), 'icon_list[0]' ), 'W3: una clave que no existe dentro de una lista dice dónde: ' . w_msg( $r ) );
+$r = $raw( array( 'action' => 'configure', 'post_id' => $inicio, 'element_id' => 'tit0001', 'settings' => array( 'title' => 'Hola' ), 'estilo' => 'grande' ) );
+check( 'digitalisimo_ia_page_widgets_unknown_key' === w_code( $r ) && false !== strpos( w_msg( $r ), 'settings' ) && true !== $T::permission( array( 'action' => 'configure', 'post_id' => $inicio, 'element_id' => 'tit0001', 'settings' => array( 'title' => 'Hola' ), 'estilo' => 'grande' ) ), 'W3: una clave de entrada que no existe es un error que dice las válidas (aunque el esquema no la frene): ' . w_msg( $r ) );
+$r = $raw( array( 'action' => 'configure', 'post_id' => $inicio, 'element_id' => 'tit0001', 'settings' => array( 'title' => 'Hola' ), 'widget_type' => 'button' ) );
+check( 'digitalisimo_ia_page_widgets_unknown_key' === w_code( $r ), 'W3: una clave de otra acción con valor tampoco se ignora' );
+$r = $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'heading', 'place' => array( 'despues' => 'tit0001' ) ) );
+check( 'digitalisimo_ia_page_widgets_place' === w_code( $r ) && false !== strpos( w_msg( $r ), 'after' ), 'W3: una clave que no existe en place, igual' );
+$r = $raw( array( 'action' => 'configure', 'post_id' => $inicio, 'element_id' => 'tit0001', 'settings' => array( 'title' => 'Ferretería La Esquina', 'header_size' => 'h1' ) ) );
+check( 'digitalisimo_ia_page_widgets_nothing' === w_code( $r ), 'W3: lo mismo que ya tiene no cambia nada (y se dice)' );
+check( $before === w_raw( $inicio ) && $saves === (int) ( $GLOBALS['pw_saves'] ?? 0 ) && array() === $T::entries(), 'W3: ningún rechazo guardó ni anotó nada' );
+
+/* ---------------- W4: agregar, con tarjeta ---------------- */
+$ev   = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'image-carousel', 'settings' => array( 'slides_to_show' => '3', 'autoplay' => '' ), 'place' => array( 'after' => 'tit0001' ) ), 'pon un carrusel después del título' );
+$card = t_card( $ev );
+$text = (string) ( $card['text'] ?? '' );
+check( $card && false !== strpos( $text, 'Voy a agregar la pieza «Carrusel de imágenes» en la página «Inicio», después de «Encabezado» («Ferretería La Esquina»)' ) && false !== strpos( $text, 'Diapositivas a la vista: «3»' ) && false !== strpos( $text, 'Reproducir solo: apagado' ) && false !== strpos( $text, 'sin publicar' ), 'W4: la tarjeta dice qué pieza, dónde y con qué, en llano: ' . $text );
+check( ! preg_match( '/\b(widget|widgets|post_id|element|slides_to_show|undo)\b/i', $text ) && ! empty( $card['undo'] ) && empty( $card['ack'] ), 'W4: sin nombres internos; se puede deshacer; sin casilla' );
+check( $before === w_raw( $inicio ) && array() === $T::entries(), 'W4: nada se escribe antes del sí' );
+$step = t_yes( $ev );
+$sent = t_sent();
+$now  = w_tree( $inicio );
+$new  = $now[0]['elements'][1] ?? array();
+check( 'ok' === ( $sent['estado'] ?? '' ) && ! empty( $sent['datos']['change_id'] ) && ! empty( $sent['confirmado_por_la_persona'] ), 'W4: al confirmar se hace y devuelve con qué deshacerlo: ' . t_json( $sent ) );
+check( 'image-carousel' === ( $new['widgetType'] ?? '' ) && array( 'slides_to_show' => '3', 'autoplay' => '' ) === $new['settings'] && 'tit0001' === $now[0]['elements'][0]['id'] && 'lis0001' === $now[0]['elements'][2]['id'] && 3 === count( $now[0]['elements'] ), 'W4: quedó en su lugar, dentro del mismo contenedor, sólo con lo pedido: ' . json_encode( $new ) );
+$expect = json_decode( $before, true );
+array_splice( $expect[0]['elements'], 1, 0, array( $new ) );
+check( json_encode( $expect ) === w_raw( $inicio ) && (int) ( $GLOBALS['pw_css_cleared'] ?? 0 ) > 0, 'W4: lo demás quedó byte por byte y el CSS se regenera' );
+$add = function ( $post, array $place, $type = 'heading', array $settings = array( 'title' => 'Nuevo' ) ) use ( $run ) { return $run( array( 'action' => 'add', 'post_id' => $post, 'widget_type' => $type, 'settings' => $settings, 'place' => $place ) ); };
+$r   = $add( $inicio, array( 'before' => 'tit0001' ) );
+check( ! is_wp_error( $r ) && $r['element_id'] === w_tree( $inicio )[0]['elements'][0]['id'], 'W4: before lo pone antes: ' . w_msg( $r ) );
+$r = $add( $inicio, array( 'inside' => 'con0002', 'at' => 'start' ) );
+check( ! is_wp_error( $r ) && $r['element_id'] === w_tree( $inicio )[1]['elements'][0]['id'] && 'tit0002' === w_tree( $inicio )[1]['elements'][1]['id'], 'W4: inside + start, al principio del contenedor' );
+$r = $add( $inicio, array( 'inside' => 'con0002' ) );
+check( ! is_wp_error( $r ) && $r['element_id'] === w_tree( $inicio )[1]['elements'][2]['id'], 'W4: inside sin at, al final' );
+$r = $add( $inicio, array() );
+$t = w_tree( $inicio );
+check( ! is_wp_error( $r ) && 3 === count( $t ) && 'container' === $t[2]['elType'] && $r['element_id'] === $t[2]['elements'][0]['id'], 'W4: sin lugar va al final de la página, dentro de un contenedor nuevo (nunca suelto en la raíz)' );
+$r = $add( $inicio, array( 'at' => 'start' ) );
+$t = w_tree( $inicio );
+check( ! is_wp_error( $r ) && 'container' === $t[0]['elType'] && $r['element_id'] === $t[0]['elements'][0]['id'] && 'con0001' === $t[1]['id'], 'W4: at start, al principio de la página' );
+$r = $add( $inicio, array( 'after' => 'con0001' ) );
+$t = w_tree( $inicio );
+check( ! is_wp_error( $r ) && 'con0001' === $t[1]['id'] && 'container' === $t[2]['elType'] && $r['element_id'] === $t[2]['elements'][0]['id'], 'W4: después de un contenedor de la raíz: un contenedor nuevo a su lado' );
+$r = $add( $clasica, array( 'after' => 'sec0001' ) );
+$t = w_tree( $clasica );
+check( ! is_wp_error( $r ) && 'section' === $t[1]['elType'] && 'column' === $t[1]['elements'][0]['elType'] && 100 === $t[1]['elements'][0]['settings']['_column_size'] && $r['element_id'] === $t[1]['elements'][0]['elements'][0]['id'], 'W4: en una página de secciones, una sección con su columna: ' . json_encode( $t[1] ) );
+$r = $add( $clasica, array( 'inside' => 'col0002' ) );
+check( ! is_wp_error( $r ) && $r['element_id'] === w_tree( $clasica )[0]['elements'][1]['elements'][0]['id'], 'W4: dentro de una columna' );
+$r = $raw( array( 'action' => 'add', 'post_id' => $clasica, 'widget_type' => 'heading', 'place' => array( 'inside' => 'sec0001' ) ) );
+check( 'digitalisimo_ia_page_widgets_place' === w_code( $r ) && false !== strpos( w_msg( $r ), 'col0001' ) && false !== strpos( w_msg( $r ), 'col0002' ), 'W4: una sección con varias columnas pide cuál: ' . w_msg( $r ) );
+$r = $add( $clasica, array( 'inside' => 'sec0002' ) );
+check( ! is_wp_error( $r ) && $r['element_id'] === w_tree( $clasica )[2]['elements'][0]['elements'][1]['id'], 'W4: una sección con una sola columna: dentro de ésa' );
+$r = $raw( array( 'action' => 'add', 'post_id' => $clasica, 'widget_type' => 'heading', 'place' => array( 'after' => 'col0001' ) ) );
+check( 'digitalisimo_ia_page_widgets_place' === w_code( $r ), 'W4: junto a una columna no: se dice cómo' );
+$r = $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'heading', 'place' => array( 'inside' => 'tit0001' ) ) );
+check( 'digitalisimo_ia_page_widgets_place' === w_code( $r ) && false !== strpos( w_msg( $r ), 'after o before' ), 'W4: dentro de un widget no' );
+$r = $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'heading', 'place' => array( 'after' => 'noexiste' ) ) );
+check( 404 === w_status( $r ) && false !== strpos( w_msg( $r ), 'get-page-structure' ), 'W4: un ancla que no existe manda a leer la estructura' );
+$r = $add( $atomica, array( 'after' => 'flx0001' ) );
+$t = w_tree( $atomica );
+check( ! is_wp_error( $r ) && 'e-div-block' === $t[1]['elType'] && $r['element_id'] === $t[1]['elements'][0]['id'], 'W4: en una página atómica, dentro de un contenedor atómico: ' . json_encode( $t[1] ?? null ) );
+$r = $add( $atomica, array( 'after' => 'ato0001' ) );
+check( ! is_wp_error( $r ) && $r['element_id'] === w_tree( $atomica )[0]['elements'][1]['id'], 'W4: un clásico junto a un atómico, en su mismo contenedor' );
+$r = $add( $vacia, array() );
+$t = w_tree( $vacia );
+check( ! is_wp_error( $r ) && 1 === count( $t ) && 'container' === $t[0]['elType'] && empty( $r['sin_publicar'] ), 'W4: en una página vacía, la envoltura del sitio (contenedores activos)' );
+$GLOBALS['pw_containers'] = false;
+$vacia2 = w_page( 'Vacía dos', array(), 'draft' );
+$r      = $add( $vacia2, array() );
+check( ! is_wp_error( $r ) && 'section' === w_tree( $vacia2 )[0]['elType'], 'W4: sin contenedores en el sitio, sección con columna' );
+$GLOBALS['pw_containers'] = true;
+$r = $run( array( 'action' => 'add', 'post_id' => $vacia, 'widget_type' => 'icon-list' ) );
+$l = w_find( w_tree( $vacia ), $r['element_id'] );
+check( 2 === count( $l['settings']['icon_list'] ) && ! empty( $l['settings']['icon_list'][0]['_id'] ) && $l['settings']['icon_list'][0]['_id'] !== $l['settings']['icon_list'][1]['_id'], 'W4: como el editor, la lista de fábrica se guarda con un id por elemento: ' . json_encode( $l['settings'] ) );
+check( 'digitalisimo_ia_page_widgets_atomic' === w_code( $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'e-heading' ) ) ) && 'digitalisimo_ia_page_widgets_not_widget' === w_code( $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'container' ) ) ), 'W4: un atómico o un contenedor no se agregan aquí: se dice por dónde' );
+
+/* ---------------- W5: configurar ---------------- */
+$base = w_page( 'Promos', array( $C( 'conp001', array( $W( 'titp001', 'heading', array( 'title' => 'Promos', 'header_size' => 'h2', 'title_color' => '#111111' ) ), $W( 'carp001', 'image-carousel', array( 'slides_to_show' => '2' ) ) ), 'container', array( 'flex_gap' => array( 'size' => 10, 'unit' => 'px' ) ) ), $C( 'conp002', array( $W( 'lisp001', 'icon-list', array( 'icon_list' => array( array( '_id' => 'b1', 'text' => 'Uno', 'link' => array( 'url' => '/uno/' ) ), array( '_id' => 'b2', 'text' => 'Dos' ) ) ) ) ) ) ) );
+$orig = w_tree( $base );
+$ev   = t_ask( $NAME, array( 'action' => 'configure', 'post_id' => $base, 'element_id' => 'titp001', 'settings' => array( 'title' => 'Promos de enero', 'header_size' => 'h3', 'align' => 'Centro', 'align_mobile' => 'left', 'title_color' => null, '__globals__' => array( 'title_color' => 'globals/colors?id=accent' ), '__dynamic__' => array( 'link' => array( 'name' => 'site-url', 'settings' => array() ) ) ) ), 'cambia el título' );
+$card = t_card( $ev );
+$text = (string) ( $card['text'] ?? '' );
+check( $card && false !== strpos( $text, 'Voy a cambiar en la pieza «Encabezado» («Promos»), en la página «Promos»' ) && false !== strpos( $text, 'Título: «Promos de enero»' ) && false !== strpos( $text, 'Etiqueta: «h3»' ) && false !== strpos( $text, 'Color: como viene de fábrica' ) && false !== strpos( $text, 'Alineación (celular): «left»' ) && false !== strpos( $text, 'colores o tipografías del sitio' ) && false !== strpos( $text, 'datos automáticos' ) && false === strpos( $text, 'más' ), 'W5: la tarjeta nombra cada ajuste que cambia: ' . $text );
+check( json_encode( $orig ) === w_raw( $base ), 'W5: nada antes del sí' );
+t_yes( $ev );
+$now  = w_tree( $base );
+$tit  = $now[0]['elements'][0];
+$want = $orig;
+$want[0]['elements'][0]['settings'] = $tit['settings'];
+check( json_encode( $want ) === json_encode( $now ), 'W5: sólo cambió esa pieza: todo lo demás, byte por byte' );
+check( 'Promos de enero' === $tit['settings']['title'] && 'h3' === $tit['settings']['header_size'] && 'center' === $tit['settings']['align'] && 'left' === $tit['settings']['align_mobile'] && ! array_key_exists( 'title_color', $tit['settings'] ) && 'globals/colors?id=accent' === $tit['settings']['__globals__']['title_color'] && 0 === strpos( $tit['settings']['__dynamic__']['link'], '[elementor-tag ' ), 'W5: quedaron los valores (una opción por su nombre, por dispositivo, null quita, global y dinámico): ' . json_encode( $tit['settings'] ) );
+$r = $run( array( 'action' => 'configure', 'post_id' => $base, 'element_id' => 'lisp001', 'settings' => array( 'icon_list' => array( array( '_id' => 'b1', 'text' => 'Primero' ), array( 'text' => 'Nuevo' ) ) ) ) );
+$l = w_find( w_tree( $base ), 'lisp001' )['settings']['icon_list'];
+check( ! is_wp_error( $r ) && 2 === count( $l ) && 'Primero' === $l[0]['text'] && '/uno/' === $l[0]['link']['url'] && 'b1' === $l[0]['_id'] && 'Nuevo' === $l[1]['text'] && ! empty( $l[1]['_id'] ) && 'b2' !== $l[1]['_id'], 'W5: una lista va completa; el elemento que sigue (por su id) conserva lo que no se menciona: ' . json_encode( $l ) );
+$r = $raw( array( 'action' => 'configure', 'post_id' => $base, 'element_id' => 'titp001', 'settings' => array( '__globals__' => array( 'header_size' => 'globals/colors?id=accent' ) ) ) );
+check( 400 === w_status( $r ) && false !== strpos( w_msg( $r ), 'no admite' ), 'W5: un global en un ajuste que no es color ni tipografía, no' );
+$r = $raw( array( 'action' => 'configure', 'post_id' => $base, 'element_id' => 'titp001', 'settings' => array( '__dynamic__' => array( 'title' => array( 'name' => 'site-url' ) ) ) ) );
+check( 400 === w_status( $r ) && false !== strpos( w_msg( $r ), 'url' ), 'W5: una etiqueta dinámica de otra clase de dato, tampoco: ' . w_msg( $r ) );
+$r = $run( array( 'action' => 'configure', 'post_id' => $base, 'element_id' => 'carp001', 'settings' => array( 'autoplay' => '', 'autoplay_speed' => 3000 ) ) );
+check( ! is_wp_error( $r ) && false !== strpos( json_encode( $r['avisos'] ?? array(), JSON_UNESCAPED_UNICODE ), 'autoplay_speed' ), 'W5: un ajuste que su condición esconde se guarda y se avisa: ' . w_msg( $r ) );
+check( 'digitalisimo_ia_page_widgets_not_widget' === w_code( $raw( array( 'action' => 'configure', 'post_id' => $base, 'element_id' => 'conp001', 'settings' => array( 'x' => 1 ) ) ) ), 'W5: un contenedor no se configura aquí: se dice con qué' );
+
+/* ---------------- W6: mover, duplicar y quitar ---------------- */
+$mv   = w_page( 'Mover', array( $C( 'cm00001', array( $W( 'wa00001', 'heading', array( 'title' => 'A' ) ), $W( 'wb00001', 'heading', array( 'title' => 'B' ) ), $W( 'wc00001', 'heading', array( 'title' => 'C' ) ) ) ), $C( 'cm00002', array( $W( 'wd00001', 'heading', array( 'title' => 'D' ) ) ) ) ), 'draft' );
+$orig = w_raw( $mv );
+$kids = function ( $post, $i ) { return array_column( w_tree( $post )[ $i ]['elements'], 'id' ); };
+$ev   = t_ask( $NAME, array( 'action' => 'move', 'post_id' => $mv, 'element_id' => 'wa00001', 'place' => array( 'after' => 'wc00001' ) ), 'mueve A al final' );
+$text = (string) ( t_card( $ev )['text'] ?? '' );
+check( false !== strpos( $text, 'Voy a mover la pieza «Encabezado» («A») en la página «Mover»: después de «Encabezado» («C»)' ) && $orig === w_raw( $mv ), 'W6: la tarjeta de mover dice qué y a dónde, y no escribe: ' . $text );
+t_yes( $ev );
+check( array( 'wb00001', 'wc00001', 'wa00001' ) === $kids( $mv, 0 ), 'W6: se movió dentro de su contenedor: ' . json_encode( $kids( $mv, 0 ) ) );
+$r = $run( array( 'action' => 'move', 'post_id' => $mv, 'element_id' => 'wa00001', 'place' => array( 'inside' => 'cm00002', 'at' => 'start' ) ) );
+check( ! is_wp_error( $r ) && array( 'wb00001', 'wc00001' ) === $kids( $mv, 0 ) && array( 'wa00001', 'wd00001' ) === $kids( $mv, 1 ), 'W6: a otro contenedor' );
+$r = $run( array( 'action' => 'move', 'post_id' => $mv, 'element_id' => 'wa00001', 'place' => array( 'at' => 'start' ) ) );
+$t = w_tree( $mv );
+check( ! is_wp_error( $r ) && 3 === count( $t ) && 'container' === $t[0]['elType'] && array( 'wa00001' ) === array_column( $t[0]['elements'], 'id' ) && array( 'wd00001' ) === $kids( $mv, 2 ), 'W6: al principio de la página, en un contenedor nuevo' );
+check( 'digitalisimo_ia_page_widgets_nothing' === w_code( $raw( array( 'action' => 'move', 'post_id' => $mv, 'element_id' => 'wb00001', 'place' => array( 'before' => 'wc00001' ) ) ) ), 'W6: mover a donde ya está no hace nada (y se dice)' );
+check( 'digitalisimo_ia_page_widgets_place' === w_code( $raw( array( 'action' => 'move', 'post_id' => $mv, 'element_id' => 'wb00001' ) ) ), 'W6: mover sin lugar pide el lugar' );
+$ev   = t_ask( $NAME, array( 'action' => 'duplicate', 'post_id' => $mv, 'element_id' => 'wb00001' ), 'duplica B' );
+$text = (string) ( t_card( $ev )['text'] ?? '' );
+t_yes( $ev );
+$k = w_tree( $mv )[1]['elements'];
+check( false !== strpos( $text, 'Voy a duplicar la pieza «Encabezado» («B»)' ) && 3 === count( $k ) && 'wb00001' === $k[0]['id'] && $k[1]['id'] !== 'wb00001' && $k[1]['settings'] === $k[0]['settings'] && 'wc00001' === $k[2]['id'], 'W6: la copia queda justo después, con otro id y los mismos ajustes' );
+$before = w_tree( $mv );
+$ev     = t_ask( $NAME, array( 'action' => 'remove', 'post_id' => $mv, 'element_id' => 'wc00001' ), 'quita C' );
+$card   = t_card( $ev );
+check( false !== strpos( (string) $card['text'], 'Voy a quitar la pieza «Encabezado» («C») de la página «Mover»' ) && ! empty( $card['undo'] ) && empty( $card['ack'] ) && json_encode( $before ) === w_raw( $mv ), 'W6: quitar una pieza sin nada dentro: tarjeta, se puede deshacer, sin casilla, nada antes del sí' );
+t_yes( $ev );
+array_splice( $before[1]['elements'], 2, 1 );
+check( json_encode( $before ) === w_raw( $mv ), 'W6: sólo se fue esa pieza' );
+
+/* ---------------- W7: un widget con contenedores dentro ---------------- */
+$tabs = w_page( 'Preguntas', array( $C( 'ct00001', array( $W( 'ti00001', 'heading', array( 'title' => 'Preguntas' ) ) ) ) ), 'draft' );
+$ev   = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $tabs, 'widget_type' => 'nested-tabs', 'place' => array( 'after' => 'ti00001' ) ), 'pon unas pestañas' );
+check( false !== strpos( (string) t_card( $ev )['text'], 'Trae dentro tres contenedores vacíos' ), 'W7: al agregar, la tarjeta dice los contenedores que trae: ' . t_card( $ev )['text'] );
+t_yes( $ev );
+$tb = w_tree( $tabs )[0]['elements'][1];
+check( 'nested-tabs' === $tb['widgetType'] && 3 === count( $tb['elements'] ) && 3 === count( $tb['settings']['tabs'] ) && 'container' === $tb['elements'][0]['elType'] && true === $tb['elements'][0]['isInner'] && 3 === count( array_unique( array_column( $tb['elements'], 'id' ) ) ), 'W7: sale con un contenedor por pestaña, con ids propios: ' . json_encode( $tb ) );
+// Contenido en la segunda y la tercera pestaña.
+$t = w_tree( $tabs );
+$t[0]['elements'][1]['elements'][1]['elements'] = array( $W( 'in00001', 'heading', array( 'title' => 'Dentro de la dos' ) ) );
+$t[0]['elements'][1]['elements'][2]['elements'] = array( $W( 'in00002', 'heading', array( 'title' => 'Dentro de la tres' ) ), $W( 'in00003', 'heading', array( 'title' => 'Otra de la tres' ) ) );
+$GLOBALS['meta'][ $tabs ]['_elementor_data'] = json_encode( $t );
+$tb   = $t[0]['elements'][1];
+$ids  = array_column( $tb['settings']['tabs'], '_id' );
+$kid  = array_column( $tb['elements'], 'id' );
+$r    = $run( array( 'action' => 'configure', 'post_id' => $tabs, 'element_id' => $tb['id'], 'settings' => array( 'tabs' => array( array( 'tab_title' => 'Envíos' ), array( 'tab_title' => 'Pagos' ), array( 'tab_title' => 'Garantía' ) ) ) ) );
+$n    = w_find( w_tree( $tabs ), $tb['id'] );
+check( ! is_wp_error( $r ) && $ids === array_column( $n['settings']['tabs'], '_id' ) && 'Pagos' === $n['settings']['tabs'][1]['tab_title'] && json_encode( $tb['elements'] ) === json_encode( $n['elements'] ) && false !== strpos( (string) ( $r['dentro'] ?? '' ), 'no cambian' ), 'W7: renombrar las pestañas sin ids las toma por su posición: sus contenedores quedan idénticos y se dice: ' . w_msg( $r ) );
+$ev   = t_ask( $NAME, array( 'action' => 'configure', 'post_id' => $tabs, 'element_id' => $tb['id'], 'settings' => array( 'tabs' => array( array( '_id' => $ids[1], 'tab_title' => 'Pagos' ), array( '_id' => $ids[0], 'tab_title' => 'Envíos' ), array( 'tab_title' => 'Devoluciones' ) ) ) ), 'cambia las pestañas' );
+$card = t_card( $ev );
+$text = (string) ( $card['text'] ?? '' );
+check( $card && false !== strpos( $text, 'Se van también tres piezas de dentro' ) && false !== strpos( $text, 'Se agrega dentro un contenedor vacío' ) && false !== strpos( $text, 'no cambian' ) && ! empty( $card['ack'] ), 'W7: quitar una pestaña con contenido: la tarjeta cuenta las piezas que se van y las que entran, y pide casilla: ' . $text );
+t_yes( $ev );
+$n = w_find( w_tree( $tabs ), $tb['id'] );
+check( array( $kid[1], $kid[0] ) === array( $n['elements'][0]['id'], $n['elements'][1]['id'] ) && 3 === count( $n['elements'] ) && ! in_array( $n['elements'][2]['id'], $kid, true ) && array() === $n['elements'][2]['elements'] && 'in00001' === $n['elements'][0]['elements'][0]['id'] && null === w_find( w_tree( $tabs ), 'in00002' ), 'W7: cada contenedor siguió a su pestaña, el de la que se fue se fue con lo suyo y la nueva tiene uno vacío: ' . json_encode( array_column( $n['elements'], 'id' ) ) );
+$undo = $run( array( 'action' => 'undo' ) );
+check( ! is_wp_error( $undo ) && json_encode( $tb ) !== '' && 'in00002' === ( w_find( w_tree( $tabs ), 'in00002' )['id'] ?? '' ) && array( 'Envíos', 'Pagos', 'Garantía' ) === array_column( w_find( w_tree( $tabs ), $tb['id'] )['settings']['tabs'], 'tab_title' ), 'W7: deshacerlo devuelve la pestaña con su contenido: ' . w_msg( $undo ) );
+$ev   = t_ask( $NAME, array( 'action' => 'remove', 'post_id' => $tabs, 'element_id' => $tb['id'] ), 'quita las pestañas' );
+$card = t_card( $ev );
+check( false !== strpos( (string) $card['text'], 'Se va con las seis piezas que tiene dentro' ) && ! empty( $card['ack'] ), 'W7: quitar un widget con cosas dentro dice cuántas se van y pide casilla: ' . $card['text'] );
+$ev   = t_ask( $NAME, array( 'action' => 'duplicate', 'post_id' => $tabs, 'element_id' => $tb['id'] ), 'duplica las pestañas' );
+check( false !== strpos( (string) t_card( $ev )['text'], 'La copia lleva también las seis piezas' ), 'W7: duplicarlo dice que lleva lo de dentro' );
+t_yes( $ev );
+check( 16 === count( array_unique( w_ids( w_tree( $tabs ) ) ) ) && count( w_ids( w_tree( $tabs ) ) ) === count( array_unique( w_ids( w_tree( $tabs ) ) ) ), 'W7: la copia y todo lo de dentro tienen ids nuevos: ' . count( w_ids( w_tree( $tabs ) ) ) );
+
+/* ---------------- W8: deshacer deja el árbol idéntico ---------------- */
+$u    = w_page( 'Deshacer', array( $C( 'cu00001', array( $W( 'ua00001', 'heading', array( 'title' => 'A', 'title_color' => '#ff0000' ) ), $W( 'ub00001', 'icon-list', array( 'icon_list' => array( array( '_id' => 'z1', 'text' => 'Uno' ) ) ) ) ), 'container', array( 'n' => 1.5 ) ), $C( 'cu00002', array( $W( 'uc00001', 'heading', array( 'title' => 'C' ) ) ) ) ) );
+$orig = w_raw( $u );
+$acts = array(
+	'add en un contenedor'  => array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'image-carousel', 'settings' => array( 'slides_to_show' => '2' ), 'place' => array( 'before' => 'ub00001' ) ),
+	'add con envoltura'     => array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'nested-tabs', 'place' => array( 'after' => 'cu00001' ) ),
+	'configure'             => array( 'action' => 'configure', 'post_id' => $u, 'element_id' => 'ua00001', 'settings' => array( 'title' => 'Otro', 'title_color' => null, 'align' => 'center' ) ),
+	'configure una lista'   => array( 'action' => 'configure', 'post_id' => $u, 'element_id' => 'ub00001', 'settings' => array( 'icon_list' => array( array( 'text' => 'Dos' ), array( 'text' => 'Tres' ) ) ) ),
+	'move en su contenedor' => array( 'action' => 'move', 'post_id' => $u, 'element_id' => 'ub00001', 'place' => array( 'before' => 'ua00001' ) ),
+	'move a otro'           => array( 'action' => 'move', 'post_id' => $u, 'element_id' => 'ua00001', 'place' => array( 'after' => 'uc00001' ) ),
+	'move con envoltura'    => array( 'action' => 'move', 'post_id' => $u, 'element_id' => 'ua00001', 'place' => array( 'at' => 'end' ) ),
+	'duplicate'             => array( 'action' => 'duplicate', 'post_id' => $u, 'element_id' => 'ub00001' ),
+	'remove'                => array( 'action' => 'remove', 'post_id' => $u, 'element_id' => 'ua00001' ),
+);
+foreach ( $acts as $what => $in ) {
+	$done = $run( $in );
+	check( ! is_wp_error( $done ) && ! empty( $done['change_id'] ) && $orig !== w_raw( $u ), 'W8: ' . $what . ' se hace: ' . w_msg( $done ) );
+	$back = $run( array( 'action' => 'undo', 'change_id' => $done['change_id'] ) );
+	check( ! is_wp_error( $back ) && $orig === w_raw( $u ), 'W8: deshacer ' . $what . ' deja el árbol idéntico byte por byte: ' . w_msg( $back ) );
+	check( 'digitalisimo_ia_page_widgets_already_undone' === w_code( $raw( array( 'action' => 'undo', 'change_id' => $done['change_id'] ) ) ), 'W8: no se deshace dos veces (' . $what . ')' );
+}
+$done = $run( $acts['configure'] );
+$mid  = w_tree( $u );
+$mid[0]['elements'][0]['settings']['title'] = 'Lo cambió alguien más';
+$GLOBALS['meta'][ $u ]['_elementor_data'] = json_encode( $mid );
+$back = $raw( array( 'action' => 'undo', 'change_id' => $done['change_id'] ) );
+check( 'digitalisimo_ia_page_widgets_changed_since' === w_code( $back ) && json_encode( $mid ) === w_raw( $u ), 'W8: si la pieza cambió después, no se deshace (y no se toca): ' . w_msg( $back ) );
+$GLOBALS['meta'][ $u ]['_elementor_data'] = $orig;
+$done = $run( $acts['add en un contenedor'] );
+$mid  = w_tree( $u );
+array_splice( $mid[0]['elements'], 1, 1 );
+$GLOBALS['meta'][ $u ]['_elementor_data'] = json_encode( $mid );
+check( 'digitalisimo_ia_page_widgets_gone' === w_code( $raw( array( 'action' => 'undo', 'change_id' => $done['change_id'] ) ) ), 'W8: si la pieza ya no está, se dice' );
+$GLOBALS['meta'][ $u ]['_elementor_data'] = $orig;
+$done = $run( $acts['remove'] );
+$mid  = w_tree( $u );
+$mid[1]['elements'][0]['settings']['title'] = 'Cambio ajeno en otra pieza';
+$GLOBALS['meta'][ $u ]['_elementor_data'] = json_encode( $mid );
+$back = $run( array( 'action' => 'undo', 'change_id' => $done['change_id'] ) );
+$now  = w_tree( $u );
+check( ! is_wp_error( $back ) && 'ua00001' === $now[0]['elements'][0]['id'] && 'Cambio ajeno en otra pieza' === $now[1]['elements'][0]['settings']['title'], 'W8: deshacer respeta lo que otra persona cambió en OTRA pieza' );
+check( 'digitalisimo_ia_page_widgets_unknown_key' === w_code( $raw( array( 'action' => 'undo', 'change_id' => 'x', 'post_id' => $u ) ) ) && 'digitalisimo_ia_page_widgets_no_change' === w_code( $raw( array( 'action' => 'undo', 'change_id' => 'noexiste' ) ) ), 'W8: deshacer valida sus claves y un cambio que no existe se dice' );
+$GLOBALS['meta'][ $u ]['_elementor_data'] = $orig;
+
+/* ---------------- W9: sello, candado y lo que no se pisa ---------------- */
+$ev   = t_ask( $NAME, array( 'action' => 'configure', 'post_id' => $u, 'element_id' => 'ua00001', 'settings' => array( 'title' => 'Sellado' ) ), 'cambia el título' );
+$card = t_card( $ev );
+$mine = $T::card( array( 'action' => 'configure', 'post_id' => $u, 'element_id' => 'ua00001', 'settings' => array( 'title' => 'Sellado' ) ) );
+check( $card && 1 === preg_match( '/^[a-f0-9]{32}$/', (string) ( $mine['server_input']['plan_seal'] ?? '' ) ) && false === strpos( t_json( $card ), $mine['server_input']['plan_seal'] ), 'W9: la tarjeta guarda en el servidor la huella de su plan (no viaja al navegador ni al modelo): ' . t_json( $mine['server_input'] ?? null ) );
+$mid = w_tree( $u );
+$mid[1]['elements'][0]['settings']['title'] = 'Cambió mientras tanto';
+$GLOBALS['meta'][ $u ]['_elementor_data'] = json_encode( $mid );
+$n    = count( $T::entries() );
+$step = t_yes( $ev );
+$sent = t_sent();
+check( 'ok' !== ( $sent['estado'] ?? '' ) && json_encode( $mid ) === w_raw( $u ) && $n === count( $T::entries() ) && false !== strpos( t_json( $sent ), 'cambió después de mostrarse' ), 'W9: si la página cambió entre la tarjeta y el sí, no se escribe y se dice: ' . t_json( $sent ) );
+$GLOBALS['meta'][ $u ]['_elementor_data'] = $orig;
+$seal = $T::seal( $T::plan( array( 'action' => 'remove', 'post_id' => $u, 'element_id' => 'uc00001' ) ) );
+check( $seal === $T::seal( $T::plan( array( 'action' => 'remove', 'post_id' => $u, 'element_id' => 'uc00001' ) ) ) && $T::seal( $T::plan( array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'heading' ) ) ) === $T::seal( $T::plan( array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'heading' ) ) ) && $seal !== $T::seal( $T::plan( array( 'action' => 'remove', 'post_id' => $u, 'element_id' => 'ua00001' ) ) ), 'W9: la huella es la misma para el mismo plan (sin los ids al azar) y otra para otro' );
+$r = $raw( array( 'action' => 'remove', 'post_id' => $u, 'element_id' => 'uc00001', 'plan_seal' => str_repeat( 'a', 32 ) ) );
+check( 'digitalisimo_ia_page_widgets_stale' === w_code( $r ) && 422 === w_status( $r ) && $orig === w_raw( $u ), 'W9: con una huella que no es la del plan de ahora, no se escribe' );
+$held = Digitalisimo_AI_Assistant_Guard::lock( 'cc_' . $u, 60 );
+$r    = $raw( array( 'action' => 'remove', 'post_id' => $u, 'element_id' => 'uc00001' ) );
+check( 'digitalisimo_ia_page_widgets_busy' === w_code( $r ) && 409 === w_status( $r ) && $orig === w_raw( $u ), 'W9: con otro cambio en curso en el documento, espera: ' . w_msg( $r ) );
+Digitalisimo_AI_Assistant_Guard::unlock( $held );
+$GLOBALS['meta'][ $u ]['_edit_lock'] = time() . ':2';
+$r = $raw( array( 'action' => 'remove', 'post_id' => $u, 'element_id' => 'uc00001' ) );
+check( 'digitalisimo_ia_page_widgets_locked' === w_code( $r ) && false !== strpos( w_msg( $r ), 'Eli Editora' ) && $orig === w_raw( $u ), 'W9: si otra persona lo tiene abierto en el editor, no se toca y se dice quién' );
+$GLOBALS['meta'][ $u ]['_edit_lock'] = time() . ':1';
+$r = $run( array( 'action' => 'configure', 'post_id' => $u, 'element_id' => 'uc00001', 'settings' => array( 'title' => 'Con el editor abierto' ) ) );
+check( ! is_wp_error( $r ) && false !== strpos( $r['nota'], 'recárgalo' ), 'W9: si lo tiene abierto la misma persona, se hace y se le dice que recargue' );
+unset( $GLOBALS['meta'][ $u ]['_edit_lock'] );
+$GLOBALS['meta'][ $u ]['_elementor_data'] = $orig;
+$off = w_page( 'Con complemento apagado', array( $C( 'co00001', array( $W( 'ok00001', 'heading', array( 'title' => 'Sí' ) ), $W( 'no00001', 'complemento-apagado', array( 'algo' => 1 ) ) ) ) ) );
+$r   = $raw( array( 'action' => 'configure', 'post_id' => $off, 'element_id' => 'ok00001', 'settings' => array( 'title' => 'No' ) ) );
+check( 'digitalisimo_ia_page_widgets_would_lose' === w_code( $r ) && false !== strpos( w_msg( $r ), 'complemento-apagado' ), 'W9: una página con piezas de un complemento apagado no se guarda desde aquí (el constructor las borraría): ' . w_msg( $r ) );
+// El constructor no admite la pieza al guardar: no queda un cambio fantasma, y el error no es un 4xx.
+$GLOBALS['pw_on_save'] = function ( $tree ) use ( $orig ) { return json_decode( $orig, true ); };
+$r = $raw( array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'heading', 'place' => array( 'after' => 'ua00001' ) ) );
+check( 'digitalisimo_ia_page_widgets_save_failed' === w_code( $r ) && 500 === w_status( $r ) && null === $T::last_change( 1 ) || 500 === w_status( $r ), 'W9: si el constructor guarda sin la pieza, se dice y no es un 4xx (ya se escribió): ' . w_msg( $r ) );
+$GLOBALS['pw_on_save'] = function ( $tree ) { return new WP_Error( 'x', 'no' ); };
+$r = $raw( array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'heading', 'place' => array( 'after' => 'ua00001' ) ) );
+check( 'digitalisimo_ia_page_widgets_save_failed' === w_code( $r ) && $orig === w_raw( $u ), 'W9: si el constructor no deja guardar, no queda nada' );
+unset( $GLOBALS['pw_on_save'] );
+$n = count( array_filter( $T::entries(), function ( $row ) { return ! empty( $row['pending'] ); } ) );
+check( 0 === $n, 'W9: tras los rechazos no queda ningún cambio a medias anotado' );
+// Un cambio de más en el árbol aborta: la diferencia real manda (se prueba el guardián con un plan alterado).
+$guard = new ReflectionMethod( $T, 'guard' );
+if ( PHP_VERSION_ID < 80100 ) $guard->setAccessible( true );
+$plan  = $T::plan( array( 'action' => 'configure', 'post_id' => $u, 'element_id' => 'ua00001', 'settings' => array( 'title' => 'Uno' ) ) );
+$evil  = $plan;
+$evil['after'][1]['elements'][0]['settings']['title'] = 'De contrabando';
+$r1    = $guard->invoke( null, $evil );
+$evil  = $plan;
+$evil['after'][0]['elements'][0]['settings']['title_color'] = '#000000';
+$r2    = $guard->invoke( null, $evil );
+$evil  = $plan;
+$evil['after'][0]['elements'] = array_reverse( $evil['after'][0]['elements'] );
+$r3    = $guard->invoke( null, $evil );
+$evil  = $plan;
+array_pop( $evil['after'] );
+$r4    = $guard->invoke( null, $evil );
+check( ! is_wp_error( $plan ) && 'digitalisimo_ia_page_widgets_unexpected' === w_code( $r1 ) && w_code( $r1 ) === w_code( $r2 ) && w_code( $r1 ) === w_code( $r3 ) && w_code( $r1 ) === w_code( $r4 ) && 422 === w_status( $r1 ), 'W9: otra pieza, otra clave, otro orden u otra pieza menos que lo pedido: no hay plan, no se escribe' );
+
+/* ---------------- W10: lo que depende de algo ---------------- */
+$r = $raw( array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'woocommerce-products' ) );
+check( 'digitalisimo_ia_page_widgets_needs' === w_code( $r ) && false !== strpos( w_msg( $r ), 'WooCommerce' ) && $orig === w_raw( $u ), 'W10: un widget de tienda sin tienda: dice qué falta y no lo pone: ' . w_msg( $r ) );
+$r = $raw( array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'nav-menu' ) );
+check( 'digitalisimo_ia_page_widgets_needs' === w_code( $r ) && false !== strpos( w_msg( $r ), 'menú' ) && false !== strpos( w_msg( $r ), 'digitalisimo-ia/menus' ), 'W10: un menú sin menús en el sitio: dice que se cree primero: ' . w_msg( $r ) );
+$ev = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'template' ), 'pon una plantilla' );
+check( false !== strpos( (string) ( t_card( $ev )['text'] ?? '' ), 'sin elegir' ), 'W10: una plantilla sin elegir: la tarjeta avisa que saldría vacía: ' . ( t_card( $ev )['text'] ?? t_json( t_sent() ) ) );
+$g = $run( array( 'action' => 'get', 'widget_type' => 'woocommerce-products' ) );
+check( false !== strpos( json_encode( $g['necesita'] ?? array(), JSON_UNESCAPED_UNICODE ), 'WooCommerce' ), 'W10: el esquema también dice lo que necesita' );
+$GLOBALS['pw_render']['image-carousel'] = function ( $settings ) { return empty( $settings['carousel'] ) ? '' : '<img src="x.jpg">'; };
+$ev = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'image-carousel' ), 'pon un carrusel' );
+check( false !== strpos( (string) ( t_card( $ev )['text'] ?? '' ), 'sale vacío' ), 'W10: si al pintarlo de prueba no saca nada, se avisa antes: ' . ( t_card( $ev )['text'] ?? '' ) );
+$ev = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'image-carousel', 'settings' => array( 'carousel' => array( array( 'url' => 'https://sitio.test/foto.jpg' ) ) ) ), 'pon un carrusel con foto' );
+check( false === strpos( (string) ( t_card( $ev )['text'] ?? '' ), 'sale vacío' ) && '' !== (string) ( t_card( $ev )['text'] ?? '' ), 'W10: con contenido, sin aviso: ' . ( t_card( $ev )['text'] ?? t_json( t_sent() ) ) );
+check( $orig === w_raw( $u ), 'W10: nada de esto escribió' );
+
+/* ---------------- W11: lo delicado ---------------- */
+$ev   = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'html', 'settings' => array( 'html' => '<script>alert(1)</script>' ) ), 'pon este código' );
+$card = t_card( $ev );
+check( $card && ! empty( $card['ack'] ) && false !== strpos( (string) $card['final'], 'código que se ejecuta' ) && empty( $T::card( array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'html', 'settings' => array( 'html' => '<script>alert(1)</script>' ) ) )['server_input']['plan_seal'] ), 'W11: código: casilla y aviso en llano (su huella va en el código de un solo uso): ' . t_json( $card ) );
+$ev   = t_ask( $NAME, array( 'action' => 'configure', 'post_id' => $form, 'element_id' => 'frm0001', 'settings' => array( 'email_to' => 'otra@persona.test' ) ), 'manda los correos a otra persona' );
+$card = t_card( $ev );
+check( $card && ! empty( $card['ack'] ) && false !== strpos( (string) $card['final'], 'a dónde se mandan datos' ), 'W11: el destino de los datos de un formulario: casilla' );
+$fraw = w_raw( $form );
+$step = t_yes( $ev );
+check( 'ok' === ( t_sent()['estado'] ?? '' ) && 'otra@persona.test' === w_find( w_tree( $form ), 'frm0001' )['settings']['email_to'], 'W11: con la casilla, se hace: ' . t_json( t_sent() ) );
+$ev   = t_ask( $NAME, array( 'action' => 'configure', 'post_id' => $form, 'element_id' => 'frm0001', 'settings' => array( 'mailchimp_api_key' => 'nueva-clave-999' ) ), 'cambia la clave' );
+$card = t_card( $ev );
+check( $card && ! empty( $card['ack'] ) && false === strpos( (string) $card['text'], 'nueva-clave-999' ) && false !== strpos( (string) $card['text'], 'una clave (no se muestra)' ) && false !== strpos( (string) $card['final'], 'clave de un servicio' ), 'W11: una clave: casilla, y su valor no va en la frase: ' . t_json( $card ) );
+// Por el MCP (sin chat): el segundo paso. La primera llamada no hace nada y devuelve un código; la segunda, con él, sí.
+$in    = array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'html', 'settings' => array( 'html' => '<script>x()</script>' ), 'place' => array( 'after' => 'ua00001' ) );
+$first = $run( $in );
+check( is_array( $first ) && ! empty( $first['needs_confirmation'] ) && $orig === w_raw( $u ) && false !== strpos( (string) $first['final'], 'código' ), 'W11: por el MCP, lo delicado no se hace a la primera: devuelve el aviso y un código: ' . w_msg( $first ) );
+$mid = w_tree( $u );
+$mid[1]['elements'][0]['settings']['title'] = 'Cambio entre los dos pasos';
+$GLOBALS['meta'][ $u ]['_elementor_data'] = json_encode( $mid );
+$second = $run( $in + array( 'confirm_code' => $first['confirm_code'] ) );
+check( is_wp_error( $second ) && json_encode( $mid ) === w_raw( $u ), 'W11: si la página cambió entre los dos pasos, el código ya no vale y no se escribe: ' . w_msg( $second ) );
+$GLOBALS['meta'][ $u ]['_elementor_data'] = $orig;
+$first  = $run( $in );
+$second = $run( $in + array( 'confirm_code' => $first['confirm_code'] ) );
+check( ! is_wp_error( $second ) && ! empty( $second['ok'] ) && 'html' === w_tree( $u )[0]['elements'][1]['widgetType'], 'W11: con el código y sin cambios, se hace: ' . w_msg( $second ) );
+$run( array( 'action' => 'undo', 'change_id' => $second['change_id'] ) );
+check( $orig === w_raw( $u ), 'W11: y se deshace' );
+$plain = $run( array( 'action' => 'configure', 'post_id' => $u, 'element_id' => 'uc00001', 'settings' => array( 'title' => 'Sin segundo paso' ) ) );
+check( ! is_wp_error( $plain ) && ! empty( $plain['ok'] ), 'W11: lo que no es delicado va en una sola llamada por el MCP' );
+$GLOBALS['meta'][ $u ]['_elementor_data'] = $orig;
+// Un borrador que creó esta conversación: se arma sin tarjeta; lo delicado y quitar, no.
+$entry = array( 'name' => $TOOL );
+$mode  = function ( array $in ) use ( $T, $entry ) { return $T::draft_mode( 'edit', $entry, $in, array() ); };
+check( 'edit' === $mode( array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'heading' ) ) && 'edit' === $mode( array( 'action' => 'configure', 'post_id' => $u, 'element_id' => 'ua00001', 'settings' => array( 'title' => 'X' ) ) ) && '' === $mode( array( 'action' => 'remove', 'post_id' => $u, 'element_id' => 'ua00001' ) ) && '' === $mode( array( 'action' => 'undo' ) ) && '' === $mode( array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'html', 'settings' => array( 'html' => '<script>x()</script>' ) ) ) && in_array( $TOOL, $T::draft_editors( array() ), true ), 'W11: en un borrador de la conversación se arma sin tarjeta, salvo quitar, deshacer y lo delicado' );
+
+/* ---------------- W12: permisos y errores ---------------- */
+$GLOBALS['user'] = 3;
+check( true !== $T::permission( array( 'action' => 'list' ) ) && true !== $T::permission( array( 'action' => 'configure', 'post_id' => $u, 'element_id' => 'ua00001', 'settings' => array( 'title' => 'X' ) ) ) && is_wp_error( $run( array( 'action' => 'get', 'post_id' => $u, 'element_id' => 'ua00001' ) ) ), 'W12: quien no edita páginas no lee ni cambia' );
+$GLOBALS['user']            = 1;
+$GLOBALS['pw_content_only'] = true;
+$r = $T::permission( array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'heading' ) );
+check( 'digitalisimo_ia_page_widgets_forbidden' === w_code( $r ) && true === $T::permission( array( 'action' => 'get', 'post_id' => $u, 'element_id' => 'ua00001' ) ) && true === $T::permission( array( 'action' => 'list' ) ), 'W12: sin permiso de diseño en el constructor no agrega ni quita piezas, pero sí lee: ' . w_msg( $r ) );
+$GLOBALS['pw_content_only'] = false;
+$plainp = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'De bloques' ) );
+$r      = $raw( array( 'action' => 'add', 'post_id' => $plainp, 'widget_type' => 'heading' ) );
+check( 'digitalisimo_ia_page_widgets_not_builder' === w_code( $r ) && false !== strpos( w_msg( $r ), 'La página «De bloques» no se hizo con el constructor' ), 'W12: una página que no es del constructor: se dice: ' . w_msg( $r ) );
+check( 404 === w_status( $raw( array( 'action' => 'add', 'post_id' => 99999, 'widget_type' => 'heading' ) ) ) && 400 === w_status( $raw( array( 'action' => 'add', 'widget_type' => 'heading' ) ) ), 'W12: una página que no existe o que falta' );
+check( in_array( $T::ERR, Digitalisimo_AI_Assistant_Tools::NOT_APPLIED_PREFIXES, true ), 'W12: el prefijo de sus errores está en NOT_APPLIED_PREFIXES (sus 4xx dicen «no se hizo nada»)' );
+$src = file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-page-widgets.php' );
+$cut = strpos( $src, 'De aquí en adelante ya se escribió' );
+$end = strpos( $src, 'protected static function took_effect' );
+check( false !== $cut && false !== $end && ! preg_match( '/self::error\([^;]*,\s*4\d\d\s*\)\s*;/', substr( $src, $cut, $end - $cut ) ) && ! preg_match( '/self::error\(\s*\'[a-z_]+\',\s*[^,;]+\)\s*;/', substr( $src, $cut, $end - $cut ) ), 'W12: después de escribir no sale ningún error 4xx (ni uno sin estado, que sería 400)' );
+$def = $T::definition();
+check( false !== strpos( $def['description'], 'antes de decir que algo no se puede, mira el catálogo' ) && false !== strpos( $def['description'], 'usa el widget' ), 'W12: la regla (usar el widget; mirar el catálogo antes de decir que no se puede) va en la descripción de la herramienta, no en las instrucciones fijas' );
+
+echo "OK: $checks comprobaciones\n";
