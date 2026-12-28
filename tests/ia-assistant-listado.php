@@ -77,6 +77,13 @@
  *       o un no_repeat repetidos no borran exclusiones ni desplazamiento; la categoría pedida deja de estar excluida;
  *       la tarjeta dice el orden real; publicaciones elegidas a mano: error en llano. 13 comprobaciones fallan con el
  *       código de 03e72d3f, y ahí la prueba se interrumpe al llegar a la guardia, que no existía.
+ * L22   El traslado entre pieles (revisión de ed1c549c): el editor guarda también los ajustes de la piel que no está
+ *       en uso; al cambiar de piel sólo cuenta la activa de antes (los restos ni se trasladan ni reviven), las
+ *       etiquetas dinámicas siguen a su clave, las columnas por dispositivo son del acomodo en cualquier punto de
+ *       quiebre, la piel real cuenta al pedir un diseño y la insignia conserva su taxonomía. Y la matriz del revisor:
+ *       cuatro diseños × (piel limpia / con restos de otra piel / cambiada en el editor) × diez peticiones normales
+ *       (120 combinaciones): la tarjeta coincide con los ajustes finales de la piel en uso y deshacer deja el árbol
+ *       idéntico. 13 comprobaciones de L22 fallan con el código de ed1c549c.
  * Falla con el código de main fe8fe31b (IA Tools 1.0.110): la herramienta no existe. Uso: php tests/ia-assistant-listado.php
  */
 namespace Elementor {
@@ -1890,6 +1897,105 @@ namespace {
 	l_reset( $portada, $t );
 	$r    = $mcp( array( 'action' => 'add', 'replace' => $r0['section_id'], 'count' => 2 ) );
 	check( is_wp_error( $r ) && 'digitalisimo_ia_dynamic_list_hand_picked' === $r->get_error_code() && false !== strpos( $r->get_error_message(), 'publicaciones elegidas a mano' ) && false === strpos( $r->get_error_message(), 'by_id' ) && l_staged( $portada ) === $t, 'L21: un listado de publicaciones elegidas a mano no se cambia con replace, y se dice en llano: ' . ( is_wp_error( $r ) ? $r->get_error_message() : 'SE CAMBIÓ' ) );
+
+	// ---- L22: el traslado entre pieles (revisión de ed1c549c). El editor guarda también los ajustes de la piel que NO
+	// está en uso: al cambiar de piel la única verdad es la activa de antes; esos restos ni se trasladan ni reviven. ----
+	$each = function ( array $node, $fn ) use ( &$each ) { if ( 'digitalisimo-posts' === ( $node['widgetType'] ?? '' ) ) { $node['settings'] = $fn( $node['settings'] ); } foreach ( $node['elements'] ?? array() as $i => $kid ) { $node['elements'][ $i ] = $each( $kid, $fn ); } return $node; };
+	$made = function ( array $add, $fn ) use ( $portada, $mcp, $each ) { l_reset( $portada, array() ); $r0 = $mcp( array_merge( array( 'action' => 'add', 'term' => 'Repostería' ), $add ) ); $t = l_staged( $portada ); $t[0] = $each( $t[0], $fn ); l_reset( $portada, $t ); return array( $r0['section_id'] ?? '', $t ); };
+	$swap = function ( $layout, $id ) use ( $portada, $mcp, $CLASS, $lset ) { $in = array( 'action' => 'add', 'post_id' => $portada, 'replace' => $id, 'layout' => $layout ); $card = $CLASS::card( $in ); $r = $mcp( $in ); return array( $r, (string) ( $card['text'] ?? '' ), $lset() ); };
+	// (R1a) Una lista de diez a la que en el editor sólo le cambiaron la piel a «Tarjetas» (que muestra seis, lo de fábrica).
+	list( $id ) = $made( array( 'count' => 10, 'layout' => 'list' ), function ( $s ) { $s['_skin'] = 'cards'; return $s; } );
+	list( $r, $text, $s ) = $swap( 'headlines', $id );
+	check( ! is_wp_error( $r ) && 'classic' === ( $s['_skin'] ?? '' ) && 6 === (int) ( $s['classic_posts_per_page'] ?? 6 ) && false !== strpos( $text, 'seis entradas' ), 'L22: una lista de diez pasada a «Tarjetas» en el editor (muestra seis) y luego a titulares: la tarjeta dice seis y quedan seis, no las diez guardadas de la piel que ya no usaba: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $s['classic_posts_per_page'] ?? null ) . ' / ' . $text ) );
+	// (R1b) Una lista de cuatro donde se probó «Tarjetas» con nueve y sin títulos, y se volvió a la piel clásica.
+	list( $id ) = $made( array( 'count' => 4, 'layout' => 'list' ), function ( $s ) { return $s + array( 'cards_posts_per_page' => 9, 'cards_show_title' => '', 'cards_thumbnail' => 'none' ); } );
+	list( $r, $text, $s ) = $swap( 'grid', $id );
+	check( ! is_wp_error( $r ) && 'cards' === ( $s['_skin'] ?? '' ) && 4 === ( $s['cards_posts_per_page'] ?? 0 ) && 'yes' === ( $s['cards_show_title'] ?? 'yes' ) && 'top' === ( $s['cards_thumbnail'] ?? '' ) && false !== strpos( $text, 'cuatro entradas' ), 'L22: una lista de cuatro con restos de una prueba en «Tarjetas» (nueve, sin títulos), pasada a tarjetas: quedan cuatro con título, como dice la tarjeta: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( array_intersect_key( $s, array_flip( array( 'cards_posts_per_page', 'cards_show_title', 'cards_thumbnail' ) ) ) ) . ' / ' . $text ) );
+	// (R1c) Unas tarjetas con su botón «Reserva tu lugar» y un texto viejo guardado en la piel clásica.
+	list( $id ) = $made( array( 'count' => 4 ), function ( $s ) { return array_merge( array( 'classic_show_read_more' => 'yes', 'classic_read_more_text' => 'Texto viejo' ), $s, array( 'cards_show_read_more' => 'yes', 'cards_read_more_text' => 'Reserva tu lugar', 'classic_title_tag' => 'h6' ) ); } );
+	list( $r, $text, $s ) = $swap( 'list', $id );
+	check( ! is_wp_error( $r ) && 'classic' === ( $s['_skin'] ?? '' ) && 'Reserva tu lugar' === ( $s['classic_read_more_text'] ?? '' ) && 'yes' === ( $s['classic_show_read_more'] ?? '' ) && 'h6' !== ( $s['classic_title_tag'] ?? '' ), 'L22: unas tarjetas con «Reserva tu lugar» y un texto viejo guardado en la piel clásica, pasadas a lista: el botón conserva su texto: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( array_intersect_key( $s, array_flip( array( 'classic_show_read_more', 'classic_read_more_text', 'classic_title_tag' ) ) ) ) ) );
+	// (R2) El texto del botón viene de una etiqueta dinámica: sigue a su clave en la piel nueva.
+	$tag = '[elementor-tag id="a1b2c3" name="post-custom-field" settings="%7B%22key%22%3A%22boton%22%7D"]';
+	list( $id ) = $made( array( 'count' => 4 ), function ( $s ) use ( $tag ) { return array_merge( $s, array( 'cards_show_read_more' => 'yes' ) ) + array( '__dynamic__' => array( 'cards_read_more_text' => $tag, 'cards_card_bg_color' => $tag ) ); } );
+	list( $r, $text, $s ) = $swap( 'list', $id );
+	check( ! is_wp_error( $r ) && array( 'classic_read_more_text' => $tag ) === ( $s['__dynamic__'] ?? null ) && 'yes' === ( $s['classic_show_read_more'] ?? '' ) && false !== strpos( $text, 'se pierde: el marco de las tarjetas' ), 'L22: una etiqueta dinámica en el texto del botón pasa a la clave de la piel nueva (y la de un ajuste sin equivalente se nombra en «se pierde»): ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $s['__dynamic__'] ?? null ) . ' / ' . $text ) );
+	// Las columnas por dispositivo son del acomodo, en cualquier punto de quiebre del sitio.
+	list( $id ) = $made( array( 'count' => 4 ), function ( $s ) { return $s + array( 'cards_columns_laptop' => '4', 'cards_columns_widescreen' => '6' ); } );
+	list( $r, $text, $s ) = $swap( 'list', $id );
+	check( ! is_wp_error( $r ) && ! preg_grep( '/_columns_(laptop|widescreen)$/', array_keys( $s ) ) && '1' === ( $s['classic_columns'] ?? '' ), 'L22: las columnas que le pusieron para laptop o pantalla ancha no dejan una lista a cuatro columnas: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( preg_grep( '/columns/', array_keys( $s ) ) ) ) );
+	// Unas tarjetas a las que en el editor les pusieron la piel clásica: pedir «tarjetas» las vuelve tarjetas de verdad.
+	list( $id ) = $made( array( 'count' => 4 ), function ( $s ) { $s['_skin'] = 'classic'; return $s; } );
+	list( $r, $text, $s ) = $swap( 'grid', $id );
+	check( ! is_wp_error( $r ) && 'cards' === ( $s['_skin'] ?? '' ) && false !== strpos( $text, 'en tarjetas' ), 'L22: si en el editor pasaron las tarjetas a otra piel y se pide grid, vuelven a ser tarjetas (ni «ya está así» ni «en tarjetas» con otra piel): ' . ( is_wp_error( $r ) ? $r->get_error_code() . ': ' . $r->get_error_message() : t_json( $s['_skin'] ?? '' ) ) );
+	// La insignia mostraba etiquetas: en la lista siguen siendo etiquetas, no la categoría de fábrica.
+	list( $id ) = $made( array( 'count' => 4, 'show' => array( 'image', 'date', 'category' ) ), function ( $s ) { $s['cards_badge_taxonomy'] = 'post_tag'; return $s; } );
+	list( $r, $text, $s ) = $swap( 'list', $id );
+	check( ! is_wp_error( $r ) && array( 'post_tag' ) === ( $s['digitalisimo_post_terms'] ?? null ), 'L22: si la insignia mostraba etiquetas, la lista muestra etiquetas: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $s['digitalisimo_post_terms'] ?? null ) ) );
+
+	// La matriz del revisor: cuatro diseños × (piel limpia / con restos de otra piel / cambiada en el editor) × las
+	// peticiones normales. En cada una: lo que dice la tarjeta coincide con los ajustes finales de la piel en uso (leídos
+	// aquí, sin la herramienta), nunca `not_as_told`, y deshacer deja el árbol idéntico.
+	$num   = array( 1 => 'una entrada', 'dos entradas', 'tres entradas', 'cuatro entradas', 'cinco entradas', 'seis entradas', 'siete entradas', 'ocho entradas', 'nueve entradas', 'diez entradas', 'once entradas', 'doce entradas' );
+	$look  = array( 'grid' => 'en tarjetas', 'featured' => 'una grande y las demás chicas al lado', 'list' => 'en lista', 'headlines' => 'sólo los titulares' );
+	$state = function ( array $sec ) {
+		$count = 0;
+		$on    = array();
+		$skins = array();
+		foreach ( l_listings( $sec ) as $l ) {
+			$s       = $l['settings'];
+			$k       = ( '' !== (string) ( $s['_skin'] ?? '' ) ? $s['_skin'] : 'classic' ) . '_';
+			$skins[] = rtrim( $k, '_' );
+			$count  += isset( $s[ $k . 'posts_per_page' ] ) ? (int) $s[ $k . 'posts_per_page' ] : 6;
+			$meta    = $s[ $k . 'meta_data' ] ?? array( 'date', 'comments' );
+			$on     += array_filter( array( 'foto' => 'none' !== ( $s[ $k . 'thumbnail' ] ?? 'top' ), 'fecha' => in_array( 'date', $meta, true ), 'categoría' => ( 'cards_' === $k && 'yes' === ( $s['cards_show_badge'] ?? 'yes' ) ) || ! empty( $s['digitalisimo_post_terms'] ), 'resumen' => 'yes' === ( $s[ $k . 'show_excerpt' ] ?? 'yes' ), 'autor' => in_array( 'author', $meta, true ) ) );
+		}
+		$with = array_values( array_intersect( array( 'foto', 'fecha', 'categoría', 'resumen', 'autor' ), array_keys( $on ) ) );
+		$last = array_pop( $with );
+		return array( 'count' => $count, 'with' => null === $last ? '' : ' con ' . ( $with ? implode( ', ', $with ) . ' y ' : '' ) . $last, 'layout' => preg_match( '/digi-lista-viva--(grid|featured|list|headlines)/', (string) ( $sec['settings']['css_classes'] ?? '' ), $m ) ? $m[1] : '', 'skins' => array_values( array_unique( $skins ) ) );
+	};
+	$asks  = array( array( 'count' => 5 ), array( 'term' => 'Bollería' ), array( 'title' => 'Del día' ), array( 'show' => array( 'image', 'excerpt' ) ), array( 'order' => 'title' ), array( 'no_repeat' => true ), array( 'layout' => 'grid' ), array( 'layout' => 'list' ), array( 'layout' => 'headlines' ), array( 'layout' => 'featured' ) );
+	$rests = function ( $s ) { $o = 'cards' === ( $s['_skin'] ?? '' ) ? 'classic_' : 'cards_'; return $s + array( $o . 'posts_per_page' => 9, $o . 'show_title' => '', $o . 'show_read_more' => 'yes', $o . 'read_more_text' => 'Texto viejo', $o . 'thumbnail' => 'none', $o . 'meta_data' => array( 'author' ), $o . 'show_excerpt' => '', $o . 'columns_laptop' => '4' ); };
+	$kinds = array( 'limpia' => function ( $s ) { return $s; }, 'con restos de otra piel' => $rests, 'cambiada en el editor' => function ( $s ) { $s['_skin'] = 'cards' === ( $s['_skin'] ?? '' ) ? 'classic' : 'cards'; return $s; } );
+	$ran   = 0;
+	foreach ( array_keys( $look ) as $layout ) {
+		foreach ( $kinds as $kind => $fn ) {
+			list( $id, $t ) = $made( array( 'count' => 4, 'layout' => $layout ), $fn );
+			$bad = array();
+			foreach ( $asks as $ask ) {
+				l_reset( $portada, $t );
+				$in   = array_merge( array( 'action' => 'add', 'post_id' => $portada, 'replace' => $id ), $ask );
+				$card = $CLASS::card( $in );
+				$r    = $mcp( $in );
+				$name = key( $ask ) . ( isset( $ask['layout'] ) ? ' ' . $ask['layout'] : '' );
+				$ran++;
+				if ( is_wp_error( $r ) ) {
+					if ( ! in_array( $r->get_error_code(), array( 'digitalisimo_ia_dynamic_list_restructure', 'digitalisimo_ia_dynamic_list_same' ), true ) || null !== $card || l_staged( $portada ) !== $t ) {
+						$bad[] = $name . ': ' . $r->get_error_code();
+					}
+					continue;
+				}
+				$now  = l_staged( $portada );
+				$st   = $state( $now[0] );
+				$text = (string) ( $card['text'] ?? '' );
+				if ( false === strpos( $text, 'ahora mostrará ' . ( $num[ $st['count'] ] ?? '?' ) . ' de ' ) || false === strpos( $text, ', ' . $look[ $st['layout'] ] . $st['with'] . '. ' ) ) {
+					$bad[] = $name . ': la tarjeta no dice lo que quedó (' . $st['count'] . ', ' . $st['layout'] . $st['with'] . '): ' . substr( $text, 0, 260 );
+				}
+				if ( isset( $ask['layout'] ) && ( $ask['layout'] !== $st['layout'] || array( 'grid' === $ask['layout'] ? 'cards' : 'classic' ) !== $st['skins'] ) ) {
+					$bad[] = $name . ': quedó ' . $st['layout'] . ' con piel ' . implode( '/', $st['skins'] );
+				}
+				if ( isset( $ask['count'] ) && 5 !== $st['count'] ) {
+					$bad[] = $name . ': quedaron ' . $st['count'];
+				}
+				$u = $mcp( array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
+				if ( is_wp_error( $u ) || l_staged( $portada ) !== $t ) {
+					$bad[] = $name . ': deshacer no dejó el árbol idéntico' . ( is_wp_error( $u ) ? ' (' . $u->get_error_message() . ')' : '' );
+				}
+			}
+			check( ! $bad, 'L22: matriz, ' . $look[ $layout ] . ', piel ' . $kind . ': en las diez peticiones normales la tarjeta coincide con los ajustes finales de la piel en uso y deshacer deja el árbol idéntico: ' . implode( ' | ', $bad ) );
+		}
+	}
+	check( 120 === $ran, 'L22: la matriz corre sus 120 combinaciones' );
 
 	// undo también comprueba sus claves: con una mal nombrada deshacía lo último en vez del cambio pedido.
 	l_reset( $portada, array() );
