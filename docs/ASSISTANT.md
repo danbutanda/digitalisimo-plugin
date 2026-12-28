@@ -970,6 +970,21 @@ variable. Ahora:
   funciones para el diseño de tus páginas»): llegan desde el paso siguiente y siguen en toda la conversación
   (`more_tools` en la conversación). Así las herramientas cambian, como mucho, una vez por conversación. El catálogo
   completo sigue valiendo para ejecutar y para «Funciones». Filtro `digitalisimo_ai_assistant_offered_tools`.
+- **Grupos a pedido** (2026-12-27, `Tools::GROUPS`): además del diseño, cinco grupos que casi nunca hacen falta en un
+  chat normal dejan de viajar en cada petición: `tienda` (`digitalisimo-woo/`, `woocommerce/`,
+  `digitalisimo-subscriptions/`, `digitalisimo-store/`), `hosting`, `seguridad`, `mantenimiento`
+  (`digitalisimo-tools/`) y `migracion`. No se quita nada: (1) `digitalisimo-ia-more-tools` lleva un catálogo fijo de
+  una línea por grupo que el sitio tiene y el modelo los pide por su nombre (`grupos`; sin él, el de diseño, como
+  antes); (2) entran solos, desde el primer paso, cuando lo que escribió la persona es de ese tema (`ask` de cada
+  grupo: «pedido», «cupón», «dominio», «spam», «error 500»…); (3) si el modelo llama a una función de un grupo sin
+  pedirlo, se ejecuta igual (el catálogo completo sigue valiendo, con las mismas reglas y tarjetas) y el grupo entra.
+  Quedan en la conversación (`tool_groups`; el de diseño sigue en `more_tools`), así las herramientas cambian como
+  mucho una vez por grupo. Filtro `digitalisimo_ai_assistant_tool_groups`. Medido en un sitio con todos los plugins y
+  WooCommerce (`tests/playground/ia-page-widgets.sh`, `MODE=medir`): antes viajaban siempre 142 013 caracteres de
+  herramientas; ahora 104 103 más 1 074 de la que los pide: 37 883 menos, unos 15 150 tokens (tienda 27 099
+  caracteres, hosting 5 809, mantenimiento 3 140, seguridad 1 835). En un sitio sin tienda lo liberado son unos
+  10 800 caracteres (4 300 tokens). Lo siguiente que más pesa y sigue fijo: SEO (19 herramientas, 26 377 caracteres),
+  las propias de IA Tools (34 228) y lo básico del constructor (19 243).
 - **Resultados viejos recortados**: al empezar otro turno, cada resultado de herramienta de los turnos anteriores va
   recortado a `OLD_RESULT_BYTES` (1 500 bytes, con su marca «[resultado anterior recortado: N caracteres]», su aviso de
   dato y su llamada) y sin los bloques thinking de esos turnos; el turno en curso va entero, y lo que dijeron la persona
@@ -987,8 +1002,17 @@ variable. Ahora:
   fue ~2,5); con Haiku 5.5, el tope por precio `PRICE_TOKENS` = 85 000 tokens (arriba de 100 000 toda la petición cuesta
   5 veces más). `for_model()` le resta lo que ocupan las herramientas (también las de diseño, si se pidieron) y las
   instrucciones de ese paso. Si no cabe: resultados viejos recortados, turnos viejos al resumen y, si el turno en curso
-  solo no cabe, sus resultados más viejos recortados (los del último paso van enteros). Prueba C6: un turno de 16
-  pasos de lecturas grandes con herramientas tan pesadas como las reales no pasa de unos 85 000 tokens.
+  solo no cabe, sus resultados más viejos recortados a `COMPACT_BYTES` (los del último paso van enteros); si el turno es
+  tan largo que ni así, los más viejos quedan en su marca (`STUB_BYTES`, 500) y, al final, los del último paso se
+  reparten lo que queda, recortados con su marca y nunca por debajo de `LAST_STEP_BYTES` (3 000). Un solo tope en el
+  código, la prueba y aquí: 85 000 tokens × 2,4 = 204 000 caracteres, que a los 2,5 medidos son unos 81 600 tokens
+  (18 400 de holgura bajo los 100 000). Prueba C6, con herramientas que pesan lo que las reales (medido el 2026-12-27
+  con `tests/playground/ia-page-widgets.sh`, `MODE=medir`, todos los plugins y WooCommerce: 108 000 caracteres las de
+  siempre, 127 000 con las de diseño y 166 000 con todos los grupos a pedido dentro; antes los pesos de la prueba eran
+  70 000 y no avisaban): un turno de 8 pasos y otro de 16 con 42 lecturas grandes no pasan de 204 000; el peor caso
+  (ese turno de 16 pasos en una conversación que ya cargó TODOS los grupos, donde las herramientas solas son cuatro
+  quintos del tope) queda en unos 225 000 caracteres, 90 000 tokens: pasa del tope del código y no llega a la tarifa
+  cara, con unos 10 000 tokens de holgura.
 - **Conversaciones viejas**: las llamadas a herramientas que ya no se ofrecen (las de WooCommerce, `core/…`, las de
   diseño) siguen en el historial; Anthropic las acepta sin declararlas (comprobado con el endpoint gratuito de conteo,
   que valida la forma), así que no se tocan.
@@ -1272,6 +1296,40 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
   cuando el modelo lo pide. La regla («si ya existe como widget, usa el widget; mira el catálogo antes de decir que no se
   puede») va en la descripción de la herramienta. Para que quepa, los grupos de herramientas que casi nunca se usan en un
   chat normal pasan a pedirse por nombre con `digitalisimo-ia-more-tools` (ver «Contexto»).
+
+**Así quedó** (lo que cambió respecto al diseño, y lo medido):
+
+- **La tarjeta sale de la diferencia real**, no de un texto fijo: el plan arma el árbol nuevo, lo compara entero con el
+  de antes (`diff()`) y exige que la diferencia sea exactamente la pedida (`guard()`: esa pieza agregada, quitada,
+  movida o con esos ajustes, y nada más). Cualquier otro cambio aborta sin escribir (`unexpected`, 422). La tarjeta
+  nombra cada ajuste con la etiqueta de su panel y su dispositivo (hasta 12) y, al quitar o configurar una pieza con
+  otras dentro (pestañas, acordeones, carruseles anidados), dice cuántas se van o cambian.
+- **Claves y valores desconocidos se rechazan en código** (`KEYS` por acción y `PLACE_KEYS`; no se confía en
+  `additionalProperties`), y un ajuste igual al valor actual no cambia nada (`nothing`, sin tarjeta).
+- **Tarjeta sellada**: lleva una huella del plan (`plan_seal`: acción, documento, el árbol entero de antes, la pieza, el
+  lugar y los ajustes). Al confirmar se vuelve a planear con el candado del documento puesto (`cc_<post>`, el mismo de
+  `classic-content`) y, si la huella no coincide porque la página cambió, no se escribe (`stale`). Después de escribir no
+  hay ningún 4xx: sólo «se aplicó» o un 500 que el Asistente comprueba (`took_effect()`). El prefijo
+  `digitalisimo_ia_page_widgets_` está en `NOT_APPLIED_PREFIXES` y la prueba lo vigila.
+- **Deshacer** valida sus claves, se niega si la pieza cambió después (`undo_check()`) y deja el árbol idéntico byte
+  por byte (la prueba compara el árbol entero en nueve casos; en el barrido real, tras crear, configurar y quitar).
+- **Widgets anidados** (pestañas, acordeón, carrusel y menú anidados): al crearlos entran con sus contenedores hijos de
+  fábrica (`get_config()['defaults']['elements']`) y al cambiar su repetidor los hijos siguen a sus elementos.
+- **Por el MCP externo no hay tarjeta**: ahí vale el segundo paso de «lo delicado por el MCP» (`Confirm`), ligado a la
+  misma huella (`confirm_plan()`); el permiso por MCP sólo mira el permiso de la persona y los errores del plan salen
+  de `execute()` con su motivo (el núcleo de WordPress cambia cualquier negativa del permiso por un error sin motivo).
+- **Qué falta** (`requirements()`): WooCommerce apagado, sin menús, sin plantilla, sin formulario o sin la clave de un
+  servicio se dice antes de la tarjeta; además el widget se pinta en seco y, si no saca nada, se avisa. Filtros
+  `digitalisimo_ai_page_widgets_requirements`, `_services` y `_dry_render`.
+- **Sin tocar Elements**: todo está en IA Tools (`class-digitalisimo-ai-page-widgets.php` y
+  `class-digitalisimo-ai-widget-schema.php`); el núcleo vendorizado se usa por sus funciones públicas.
+- **Fuera de esta tanda**: los 22 widgets atómicos siguen por las herramientas del constructor; contenedores y
+  secciones como piezas (se crean sólo como envoltorio de un widget); insertar un widget global existente en otra
+  página; el grupo `seo` a pedido (liberaría otros 21 000 caracteres en todos los sitios).
+
+Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W12, con un constructor simulado en
+`tests/ia-assistant-agent/elementor-widgets.php`; el nombre `ia-assistant-widgets.php` ya era de las barras laterales
+del tema) y, con WordPress, el constructor y WooCommerce de verdad, `tests/playground/ia-page-widgets.sh`.
 
 ## Pendiente
 
