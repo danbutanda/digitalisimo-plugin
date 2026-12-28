@@ -9,14 +9,23 @@ defined( 'ABSPATH' ) || exit;
  *
  * La Ability `digitalisimo-ia/admin-system` (grupo a pedido «sistema»):
  * - `updates` (sólo lee): la versión de WordPress y la nueva, los complementos, temas y traducciones pendientes, qué se
- *   actualiza solo, si el sitio deja instalar y actualizar, y el enlace de la pantalla para subir un .zip. Con
- *   `refresh`, antes le pide a WordPress que revise otra vez (como «Comprobar de nuevo»).
+ *   actualiza solo, si el sitio deja instalar y actualizar, y el enlace de la pantalla para subir un .zip. Así no
+ *   escribe nada, no prueba a escribir archivos y no sale a la red. Con `refresh` deja de ser sólo lectura: como
+ *   «Comprobar de nuevo» del escritorio, consulta a WordPress.org y guarda lo que contesta (los datos `update_core`,
+ *   `update_plugins` y `update_themes`). No lleva tarjeta porque no cambia nada del sitio, sólo lo que sabe de sus
+ *   actualizaciones.
  * - `delete`: borra un complemento apagado o un tema sin uso con delete_plugins() / delete_theme() del núcleo. No se
  *   deshace: casilla siempre; la tarjeta dice si además se borran sus datos y ajustes (is_uninstallable_plugin()).
+ *   delete_plugins() borra la CARPETA entera del complemento: si ahí viven otros (el núcleo los lista en su pantalla de
+ *   confirmación), se van con él, así que el plan los trae a todos, la tarjeta los nombra y ninguno puede estar
+ *   activo ni protegido. Como el escritorio, no se borra el que otros complementos necesitan (WP_Plugin_Dependencies).
  * - `auto_update`: las actualizaciones automáticas de complementos, temas o de WordPress, como los enlaces del
  *   escritorio. Se deshace (`undo`) dejando la lista como estaba.
  * - `update_core`, `update_translations` y `update_all`: Core_Upgrader, Language_Pack_Upgrader y, para complementos y
  *   temas, la actualización de `digitalisimo-ia/plugins`. No se deshacen: casilla siempre, con el aviso del respaldo.
+ *
+ * Todo lo que una tarjeta afirma (qué se borra y con quién, si se van sus datos, de qué versión a cuál, la lista de un
+ * lote) sale del plan, que es lo que cubre la huella de la tarjeta: si cambia antes de confirmar, no se hace.
  *
  * Reglas fijas: IA Tools y DIGITALÍSIMO Elements nunca se borran (los protegidos de Digitalisimo_AI_Plugins); tampoco un
  * complemento activo, el tema en uso ni su tema base y, en una red, nada que use algún sitio (se revisan hasta MAX_SITES;
@@ -52,7 +61,7 @@ final class Digitalisimo_AI_Admin_System extends Digitalisimo_AI_Admin_Tool {
 	public static function definition() {
 		return self::ability(
 			'Mantenimiento de WordPress',
-			'Mantenimiento. action updates sólo lee: versión de WordPress y la nueva, complementos, temas y traducciones pendientes, qué se actualiza solo y si el sitio deja instalar (refresh: revisa de nuevo). delete borra para siempre un complemento apagado o un tema sin uso (type plugin o theme, name). auto_update prende o apaga las actualizaciones automáticas (type plugin, theme o core; name o names; enable). update_core actualiza WordPress (reinstall true sólo si ya está al día). update_translations, las traducciones. update_all, todo lo pendiente (what: plugins, themes, core, translations; sin what, todo). undo deshace un auto_update. Subir un .zip no se puede: updates da el enlace de su pantalla.',
+			'action updates sólo lee: versión de WordPress y la nueva, complementos, temas y traducciones pendientes, qué se actualiza solo y si el sitio deja instalar (refresh: vuelve a consultar a WordPress.org). delete borra para siempre un complemento apagado o un tema sin uso (type plugin o theme, name). auto_update prende o apaga las actualizaciones automáticas (type plugin, theme o core; name o names; enable). update_core actualiza WordPress (reinstall true sólo si ya está al día). update_translations, las traducciones. update_all, todo lo pendiente (what: plugins, themes, core, translations; sin what, todo). undo deshace un auto_update. Subir un .zip no se puede: updates da su enlace.',
 			array(
 				'type'      => array( 'type' => 'string', 'enum' => array( 'plugin', 'theme', 'core' ) ),
 				'name'      => array( 'type' => 'string' ),
@@ -130,9 +139,9 @@ final class Digitalisimo_AI_Admin_System extends Digitalisimo_AI_Admin_Tool {
 		$out['se_puede_instalar_y_actualizar'] = ! $blocked;
 		if ( $blocked ) {
 			$out['motivo'] = $blocked->get_error_message();
-		} elseif ( ! self::fs_direct( '' ) ) {
-			$out['se_puede_instalar_y_actualizar'] = false;
-			$out['motivo']                         = self::fs_text( 'Escritorio → Actualizaciones' );
+		} else {
+			// Saber si el servidor deja escribir sus archivos pide escribir uno de prueba: una lectura no lo hace.
+			$out['nota'] = 'Que el servidor deje escribir sus archivos se comprueba al hacerlo: si no deja, se dice antes de la tarjeta.';
 		}
 		$out['subir_zip'] = array( 'nota' => 'Subir un complemento o un tema en .zip no se puede desde el chat: se hace en estas pantallas del escritorio.' );
 		if ( ! $blocked && current_user_can( 'install_plugins' ) ) {
@@ -236,7 +245,7 @@ final class Digitalisimo_AI_Admin_System extends Digitalisimo_AI_Admin_Tool {
 		}
 		$have = self::installed( $type );
 		$name = $have[ $key ]['name'];
-		$plan = array( 'action' => 'delete', 'type' => $type, 'key' => $key, 'name' => $name, 'data' => false, 'children' => array() );
+		$plan = array( 'action' => 'delete', 'type' => $type, 'key' => $key, 'name' => $name, 'data' => false, 'also' => array(), 'children' => array() );
 		if ( $theme ) {
 			$active = function_exists( 'get_stylesheet' ) ? (string) get_stylesheet() : '';
 			$parent = function_exists( 'get_template' ) ? (string) get_template() : '';
@@ -252,21 +261,35 @@ final class Digitalisimo_AI_Admin_System extends Digitalisimo_AI_Admin_Tool {
 				}
 			}
 		} else {
-			if ( in_array( $key, self::protected_plugins(), true ) ) {
-				return self::error( 'protected', '«' . $name . '» sostiene a este Asistente: no se borra desde aquí.', 403 );
-			}
+			// delete_plugins() borra la carpeta entera: lo que vale para este vale para todos los que viven en ella.
+			$mates = self::folder_mates( $key, $have );
+			$guard = self::protected_plugins();
 			self::load_admin( array( 'is_plugin_active' => 'plugin.php' ) );
-			if ( ( function_exists( 'is_plugin_active' ) && is_plugin_active( $key ) ) || ( is_multisite() && function_exists( 'is_plugin_active_for_network' ) && is_plugin_active_for_network( $key ) ) ) {
-				return self::error( 'active', '«' . $name . '» está activo. Primero hay que desactivarlo y después se puede borrar.', 422 );
+			foreach ( $mates as $file ) {
+				$mate = $file === $key ? '' : '«' . $have[ $file ]['name'] . '»';
+				if ( in_array( $file, $guard, true ) ) {
+					return self::error( 'protected', ( '' === $mate ? '«' . $name . '» sostiene' : '«' . $name . '» está en la misma carpeta que ' . $mate . ', que sostiene' ) . ' a este Asistente: no se borra desde aquí.', 403 );
+				}
+				if ( ( function_exists( 'is_plugin_active' ) && is_plugin_active( $file ) ) || ( is_multisite() && function_exists( 'is_plugin_active_for_network' ) && is_plugin_active_for_network( $file ) ) ) {
+					return self::error( 'active', '' === $mate ? '«' . $name . '» está activo. Primero hay que desactivarlo y después se puede borrar.' : 'Borrar «' . $name . '» se lleva su carpeta entera, y ahí también está ' . $mate . ', que está activo. Primero hay que desactivarlo.', 422 );
+				}
+				if ( $file !== $key ) {
+					$plan['also'][] = array( 'key' => $file, 'name' => $have[ $file ]['name'] );
+				}
+			}
+			$needed = self::dependents( $mates, $have );
+			if ( $needed ) {
+				return self::error( 'required', '«' . $name . '» no se puede borrar: lo ' . ( 1 === count( $needed ) ? 'necesita ' : 'necesitan ' ) . self::some( $needed ) . ' para funcionar.', 422 );
 			}
 			$plan['data'] = function_exists( 'is_uninstallable_plugin' ) && is_uninstallable_plugin( $key );
 		}
+		$with  = ! $theme && $plan['also'] ? ' (o ' . self::some( array_column( $plan['also'], 'name' ) ) . ', de su misma carpeta)' : '';
 		$sites = self::used_in_network( $type, $key );
 		if ( null === $sites ) {
-			return self::error( 'network_unknown', 'Tu red tiene demasiados sitios para comprobar que ninguno usa «' . $name . '». Eso se borra desde el escritorio de la red.', 422 );
+			return self::error( 'network_unknown', 'Tu red tiene demasiados sitios para comprobar que ninguno usa «' . $name . '»' . $with . '. Eso se borra desde el escritorio de la red.', 422 );
 		}
 		if ( $sites > 0 ) {
-			return self::error( 'active', '«' . $name . '» lo ' . ( 1 === $sites ? 'usa ' : 'usan ' ) . self::how_many( $sites, 'sitio', 'sitios' ) . ' de tu red: no se puede borrar mientras esté en uso.', 422 );
+			return self::error( 'active', '«' . $name . '»' . $with . ' lo ' . ( 1 === $sites ? 'usa ' : 'usan ' ) . self::how_many( $sites, 'sitio', 'sitios' ) . ' de tu red: no se puede borrar mientras esté en uso.', 422 );
 		}
 		if ( ! self::fs_direct( '' ) ) {
 			return self::fs_denial( $theme ? 'Apariencia → Temas' : 'Plugins' );
@@ -492,12 +515,13 @@ final class Digitalisimo_AI_Admin_System extends Digitalisimo_AI_Admin_Tool {
 			call_user_func( $theme ? 'wp_clean_themes_cache' : 'wp_clean_plugins_cache', false );
 		}
 		$what = ( $theme ? 'el tema «' : 'el complemento «' ) . $plan['name'] . '»';
-		$left = isset( self::installed( $plan['type'] )[ $key ] );
+		$also = array_column( (array) ( $plan['also'] ?? array() ), 'name', 'key' );
+		$left = (bool) array_intersect_key( self::installed( $plan['type'] ), array( $key => 1 ) + $also );
 		if ( true !== $result || $left ) {
 			// Ya empezó (pudo correr la limpieza del complemento o borrarse una parte): nunca es un «no se hizo».
 			return self::error( 'delete_failed', 'No pude terminar de borrar ' . $what . ': ' . ( $left ? 'sigue en tu sitio, pero pudo quedar incompleto' : 'WordPress avisó de un problema al borrarlo' ) . '. Revísalo en ' . ( $theme ? 'Apariencia → Temas' : 'Plugins' ) . ' antes de volver a intentarlo.', 500 );
 		}
-		return array( 'ok' => true, 'hecho' => 'Borré ' . $what . ( ! $theme && $plan['data'] ? ' con sus datos y ajustes.' : '.' ), 'nota' => 'No se puede deshacer.' );
+		return array( 'ok' => true, 'hecho' => 'Borré ' . $what . ( $also ? ' y, con él, ' . self::some( array_values( $also ) ) : '' ) . ( ! $theme && $plan['data'] ? ' con sus datos y ajustes.' : '.' ), 'nota' => 'No se puede deshacer.' );
 	}
 
 	private static function apply_auto( array $plan ) {
@@ -719,7 +743,13 @@ final class Digitalisimo_AI_Admin_System extends Digitalisimo_AI_Admin_Tool {
 				} else {
 					$text = 'Voy a borrar el complemento ' . $name . ' de tu sitio: se borran sus archivos. No trae limpieza propia, así que lo que haya guardado en tu sitio se queda ahí, sin usarse.';
 				}
-				return array( 'text' => $text, 'undo' => false, 'final' => 'Borrar no se puede deshacer.', 'ack' => true, 'ack_label' => 'Sí, entiendo que ' . $name . ' se borra para siempre.', 'details' => array() );
+				$all = array( $plan['name'] );
+				if ( 'plugin' === $plan['type'] && $plan['also'] ) {
+					$also  = array_column( $plan['also'], 'name' );
+					$all   = array_merge( $all, $also );
+					$text .= 1 === count( $also ) ? ' En su misma carpeta está «' . $also[0] . '», que también se borra.' : ' En su misma carpeta están ' . self::some( $also, 20 ) . ', que también se borran.';
+				}
+				return array( 'text' => $text, 'undo' => false, 'final' => 'Borrar no se puede deshacer.', 'ack' => true, 'ack_label' => 'Sí, entiendo que ' . self::some( $all, 20 ) . ( 1 === count( $all ) ? ' se borra' : ' se borran' ) . ' para siempre.', 'details' => array() );
 			case 'update_core':
 				$big  = self::branch( $plan['from'] ) !== self::branch( $plan['to'] );
 				$text = $plan['reinstall'] ? 'Voy a instalar otra vez WordPress ' . $plan['to'] . ', la versión que ya tienes: se reponen sus archivos originales. Tu contenido, tus complementos y tus temas no se tocan.' : 'Voy a actualizar WordPress de la versión ' . $plan['from'] . ' a la ' . $plan['to'] . '.' . ( $big ? ' Es una versión grande: puede cambiar cosas del escritorio y pedirle más a tus complementos.' : '' );
@@ -848,6 +878,53 @@ final class Digitalisimo_AI_Admin_System extends Digitalisimo_AI_Admin_Tool {
 	private static function folder( $file ) {
 		$dir = dirname( (string) $file );
 		return '.' === $dir ? (string) preg_replace( '/\.php$/', '', (string) $file ) : $dir;
+	}
+
+	/**
+	 * Los complementos que viven en la carpeta de ese (él incluido): delete_plugins() borra la carpeta entera, y el
+	 * núcleo los lista igual en su pantalla de confirmación. get_plugins() ya trae los de cada carpeta.
+	 *
+	 * @return string[]
+	 */
+	private static function folder_mates( $key, array $have ) {
+		$dir = dirname( (string) $key );
+		if ( '.' === $dir ) {
+			return array( (string) $key );
+		}
+		$out = array();
+		foreach ( array_keys( $have ) as $file ) {
+			if ( dirname( (string) $file ) === $dir ) {
+				$out[] = (string) $file;
+			}
+		}
+		return $out ? $out : array( (string) $key );
+	}
+
+	/**
+	 * Los complementos instalados que declaran necesitar a alguno de esos y que no se van con ellos (como la pantalla
+	 * Plugins: «no puedes borrar este complemento porque otros lo necesitan»; si se necesitan entre sí, lo deja).
+	 *
+	 * @return string[] Sus nombres.
+	 */
+	private static function dependents( array $files, array $have ) {
+		if ( ! class_exists( 'WP_Plugin_Dependencies' ) ) {
+			return array();
+		}
+		// Sólo lee las cabeceras de lo instalado (fuera de las pantallas de complementos no consulta a nadie).
+		WP_Plugin_Dependencies::initialize();
+		$out = array();
+		foreach ( $files as $file ) {
+			if ( ! WP_Plugin_Dependencies::has_dependents( $file ) || WP_Plugin_Dependencies::has_circular_dependency( $file ) ) {
+				continue;
+			}
+			$slug = 'hello.php' === $file ? 'hello-dolly' : self::folder( $file );
+			foreach ( (array) WP_Plugin_Dependencies::get_dependents( $slug ) as $other ) {
+				if ( ! in_array( (string) $other, $files, true ) ) {
+					$out[ (string) $other ] = $have[ (string) $other ]['name'] ?? self::folder( $other );
+				}
+			}
+		}
+		return array_values( $out );
 	}
 
 	/** @return string|WP_Error El archivo del complemento o la carpeta del tema con ese nombre. */
@@ -1119,10 +1196,15 @@ final class Digitalisimo_AI_Admin_System extends Digitalisimo_AI_Admin_Tool {
 			return null;
 		}
 		$count = 0;
+		$dir   = 'theme' === $type || '.' === dirname( $key ) ? '' : dirname( $key );
 		foreach ( $ids as $id ) {
 			$uses = 'theme' === $type ? array( (string) get_blog_option( $id, 'stylesheet' ), (string) get_blog_option( $id, 'template' ) ) : array_map( 'strval', (array) get_blog_option( $id, 'active_plugins', array() ) );
-			if ( in_array( $key, $uses, true ) ) {
-				++$count;
+			foreach ( $uses as $used ) {
+				// Un complemento se borra con su carpeta: cuenta cualquier cosa activa que viva en ella.
+				if ( $key === $used || ( '' !== $dir && 0 === strpos( $used, $dir . '/' ) ) ) {
+					++$count;
+					break;
+				}
 			}
 		}
 		self::$used[ $memo ] = $count;

@@ -18,7 +18,10 @@
  *   S11 todo lo pendiente: lista completa con versiones, orden, falla parcial y lo que no se incluye;
  *   S12 por el MCP externo, cada acción irreversible primero devuelve el aviso y un código sin hacer nada;
  *   S13 en una red no se borra lo que usa otro sitio, ni cuando hay demasiados para comprobarlo;
- *   S14 una constante que fija las actualizaciones de WordPress se respeta.
+ *   S14 una constante que fija las actualizaciones de WordPress se respeta;
+ *   S15 borrar un complemento se lleva su carpeta entera: si ahí hay otro activo o protegido se niega, y si no, la
+ *       tarjeta nombra a todos los que se van;
+ *   S16 no se borra el complemento que otros necesitan (como el escritorio).
  * Falla con el código de 1019e04f (la herramienta no existe). Uso: php tests/ia-admin-sistema.php
  */
 $admin = array( 'system' );
@@ -53,8 +56,16 @@ function is_uninstallable_plugin( $f ) { return in_array( $f, $GLOBALS['uninstal
 function delete_plugins( $files ) {
 	$GLOBALS['delete_calls'][] = array( 'plugin', $files );
 	if ( ! empty( $GLOBALS['delete_fails'] ) ) return new WP_Error( 'could_not_remove_plugin', 'Could not fully remove the plugin.' );
-	foreach ( $files as $f ) if ( empty( $GLOBALS['delete_lies'] ) ) unset( $GLOBALS['plugins'][ $f ] );
+	// Como el real: un complemento en su carpeta se va con la carpeta entera, y con todo lo que haya en ella.
+	foreach ( $files as $f ) if ( empty( $GLOBALS['delete_lies'] ) ) foreach ( array_keys( $GLOBALS['plugins'] ) as $k ) if ( $k === $f || ( '.' !== dirname( $f ) && dirname( $k ) === dirname( $f ) ) ) unset( $GLOBALS['plugins'][ $k ] );
 	return true;
+}
+// Como WP_Plugin_Dependencies: quién declara que necesita a quién (por la carpeta), sin salir a la red.
+class WP_Plugin_Dependencies {
+	public static function initialize() { $GLOBALS['deps_init'] = ( $GLOBALS['deps_init'] ?? 0 ) + 1; }
+	public static function get_dependents( $slug ) { $out = array(); foreach ( $GLOBALS['requires'] ?? array() as $file => $slugs ) if ( in_array( $slug, $slugs, true ) && isset( $GLOBALS['plugins'][ $file ] ) ) $out[] = $file; return $out; }
+	public static function has_dependents( $file ) { return (bool) self::get_dependents( dirname( $file ) ); }
+	public static function has_circular_dependency( $file ) { return ! empty( $GLOBALS['circular'] ); }
 }
 class WP_Theme {
 	public $slug; public $data;
@@ -169,6 +180,12 @@ $AB   = 'digitalisimo-ia/admin-system';
 $NAME = 'digitalisimo-ia-admin-system';
 // Cada mensaje es otra petición: lo contado de la red se olvida.
 add_filter( 'digitalisimo_ai_assistant_pre_model', function ( $pre ) { if ( class_exists( 'Digitalisimo_AI_Admin_System' ) ) Digitalisimo_AI_Admin_System::reset(); return $pre; } );
+/** SIN marcar la casilla: hubo tarjeta con casilla y la ruta la rechazó por eso, no por otra cosa. */
+function s_refused( array $events ) {
+	$card = t_card( $events );
+	$res  = t_unchecked( $events );
+	return $card && true === ( $card['ack'] ?? null ) && is_wp_error( $res ) && 'digitalisimo_assistant_explicit' === $res->get_error_code();
+}
 $opt   = function ( $k ) { return $GLOBALS['options'][ $k ] ?? null; };
 $has   = function ( $k ) { return array_key_exists( $k, $GLOBALS['options'] ); };
 $kinds = function () { return array_column( $GLOBALS['runs'], 0 ); };
@@ -196,6 +213,14 @@ check( 3 === ( $data['traducciones']['pendientes'] ?? 0 ) && 5 === ( $data['tota
 check( false !== strpos( (string) ( $data['automaticas']['wordpress'] ?? '' ), 'mantenimiento y seguridad' ) && 0 === ( $data['automaticas']['complementos']['total'] ?? null ) && 6 === ( $data['automaticas']['complementos']['de'] ?? null ), 'S2: qué se actualiza solo: ' . t_json( $data['automaticas'] ?? null ) );
 check( true === ( $data['se_puede_instalar_y_actualizar'] ?? null ) && 'https://sitio.test/wp-admin/plugin-install.php?tab=upload' === ( $data['subir_zip']['complemento'] ?? '' ) && 'https://sitio.test/wp-admin/theme-install.php?upload' === ( $data['subir_zip']['tema'] ?? '' ) && false !== strpos( (string) $data['subir_zip']['nota'], 'no se puede desde el chat' ), 'S2: el sitio deja instalar y dice dónde se sube un .zip: ' . t_json( $data['subir_zip'] ?? null ) );
 check( empty( $GLOBALS['checks_run'] ), 'S2: sin refresh no llama a nadie' );
+$world = function () { return serialize( array( $GLOBALS['options'], $GLOBALS['site_transients'], $GLOBALS['transients'] ?? array(), count( $GLOBALS['http'] ), $GLOBALS['fs_asked'] ?? array(), $GLOBALS['checks_run'] ?? array(), $GLOBALS['gets'] ?? array() ) ); };
+$was   = $world();
+$read  = $S::execute( array( 'action' => 'updates' ) );
+check( ! empty( $read['ok'] ) && $was === $world(), 'S2: sin refresh la lectura no escribe nada, no prueba a escribir archivos y no sale a la red' );
+$GLOBALS['fs_method'] = 'ftpext';
+$read = $S::execute( array( 'action' => 'updates' ) );
+unset( $GLOBALS['fs_method'] );
+check( $was === $world() && true === ( $read['actualizaciones']['se_puede_instalar_y_actualizar'] ?? null ) && false !== strpos( (string) ( $read['actualizaciones']['nota'] ?? '' ), 'se comprueba al hacerlo' ), 'S2: si el servidor deja escribir archivos no se prueba al leer: se dice que se comprueba al hacerlo' );
 $ev   = t_ask( $NAME, array( 'action' => 'updates', 'refresh' => true ), 'revisa otra vez' );
 check( array( array( 'core', true ), array( 'plugins', 0 ), array( 'themes', 0 ) ) === $GLOBALS['checks_run'] && 'WordPress, complementos y temas' === ( t_sent()['datos']['actualizaciones']['revisado_ahora'] ?? '' ), 'S2: refresh le pide a WordPress revisar otra vez, sin perder lo que ya sabía: ' . t_json( $GLOBALS['checks_run'] ) );
 $pending();
@@ -217,8 +242,7 @@ check( $card && 'destructive' === $card['kind'] && true === $card['ack'] && fals
 check( $card && 'Voy a borrar el complemento «Galería Bonita» de tu sitio: se borran sus archivos y también los datos y ajustes que guardó (lo que hayas configurado o capturado en él). Si lo instalas otra vez, empieza de cero.' === $card['text'], 'S3: la tarjeta dice que también se van sus datos: ' . ( $card['text'] ?? '' ) );
 check( ! preg_match( '/\b(plugin|delete|uninstall|slug|file)\b|\.php/i', (string) ( $card['text'] ?? '' ) . ( $card['ack_label'] ?? '' ) ), 'S3: en llano, sin nombres internos' );
 check( array() === $GLOBALS['delete_calls'] && $count === count( $GLOBALS['plugins'] ), 'S3: antes de «Sí» no se borra nada' );
-$res = t_unchecked( $ev );
-check( is_wp_error( $res ) && array() === $GLOBALS['delete_calls'] && isset( $GLOBALS['plugins']['galeria/galeria.php'] ), 'S3: SIN marcar la casilla no se borra nada' );
+check( s_refused( $ev ) && array() === $GLOBALS['delete_calls'] && $count === count( $GLOBALS['plugins'] ) && isset( $GLOBALS['plugins']['galeria/galeria.php'] ), 'S3: SIN marcar la casilla la tarjeta se rechaza por eso y no se borra nada' );
 $step = t_yes( $ev );
 check( 'ok' === ( $step['status'] ?? '' ) && array( array( 'plugin', array( 'galeria/galeria.php' ) ) ) === $GLOBALS['delete_calls'] && ! isset( $GLOBALS['plugins']['galeria/galeria.php'] ), 'S3: con la casilla se borra ese y sólo ese: ' . t_json( $step ) );
 check( false !== strpos( t_json( t_sent() ), 'Borré el complemento «Galería Bonita» con sus datos y ajustes.' ) && empty( t_sent()['datos']['change_id'] ), 'S3: lo dice y no ofrece deshacer: ' . t_json( t_sent() ) );
@@ -285,7 +309,7 @@ unset( $GLOBALS['fs_method'] );
 $ev   = t_ask( $NAME, array( 'action' => 'delete', 'type' => 'theme', 'name' => 'viejo' ), 'borra el tema viejo' );
 $card = t_card( $ev );
 check( $card && true === $card['ack'] && 'Voy a borrar el tema «Viejo» de tu sitio: se borran sus archivos, con todo lo que se le haya cambiado por dentro. Tu sitio no lo está usando, así que se va a ver igual.' === $card['text'], 'S6: la tarjeta de un tema sin uso: ' . ( $card['text'] ?? '' ) );
-check( is_wp_error( t_unchecked( $ev ) ) && isset( $GLOBALS['themes']['viejo'] ), 'S6: SIN casilla el tema sigue' );
+check( s_refused( $ev ) && array() === $GLOBALS['delete_calls'] && isset( $GLOBALS['themes']['viejo'] ), 'S6: SIN casilla la tarjeta se rechaza por eso y el tema sigue' );
 $step = t_yes( $ev );
 check( 'ok' === ( $step['status'] ?? '' ) && array( array( 'theme', 'viejo' ) ) === $GLOBALS['delete_calls'] && ! isset( $GLOBALS['themes']['viejo'] ), 'S6: con casilla se borra: ' . t_json( $step ) );
 $ev   = t_ask( $NAME, array( 'action' => 'delete', 'type' => 'theme', 'name' => 'Moderno' ) );
@@ -305,6 +329,47 @@ $GLOBALS['delete_lies'] = true;
 $fail = $S::execute( array( 'action' => 'delete', 'name' => 'reloj' ) );
 check( is_wp_error( $fail ) && 500 === $fail->get_error_data()['status'] && false !== strpos( $fail->get_error_message(), 'sigue en tu sitio' ), 'S7: si WordPress dice que sí pero sigue ahí, no se da por borrado' );
 unset( $GLOBALS['delete_lies'] );
+
+/* ---------------- S15: borrar se lleva la carpeta entera ---------------- */
+$GLOBALS['delete_calls'] = array();
+$GLOBALS['plugins']['pagos/pagos.php'] = array( 'Name' => 'Pagos en Línea', 'Version' => '1.0' );
+$GLOBALS['plugins']['pagos/extra.php'] = array( 'Name' => 'Recibos de Pagos', 'Version' => '1.0' );
+$GLOBALS['active'][] = 'pagos/extra.php';
+$ev = t_ask( $NAME, array( 'action' => 'delete', 'name' => 'Pagos en Línea' ) );
+check( ! t_card( $ev ) && 'error' === t_status( $ev ) && false !== strpos( t_error( $ev ), '«Recibos de Pagos», que está activo' ) && array() === $GLOBALS['delete_calls'], 'S15: si en su carpeta hay otro complemento activo, se niega sin tarjeta (se iría con él): ' . t_status( $ev ) . ' ' . t_error( $ev ) );
+$GLOBALS['active'] = array_values( array_diff( $GLOBALS['active'], array( 'pagos/extra.php' ) ) );
+$ev   = t_ask( $NAME, array( 'action' => 'delete', 'name' => 'Pagos en Línea' ) );
+$card = t_card( $ev );
+$plan = $S::plan( array( 'action' => 'delete', 'name' => 'Pagos en Línea' ) );
+check( $card && true === $card['ack'] && false !== strpos( $card['text'], 'En su misma carpeta está «Recibos de Pagos», que también se borra.' ) && 'Sí, entiendo que «Pagos en Línea» y «Recibos de Pagos» se borran para siempre.' === $card['ack_label'], 'S15: la tarjeta nombra a todos los que se van: ' . t_json( $card ?: t_error( $ev ) ) );
+check( is_array( $plan ) && array( array( 'key' => 'pagos/extra.php', 'name' => 'Recibos de Pagos' ) ) === ( $plan['also'] ?? null ), 'S15: y eso va en el plan (lo cubre la huella de la tarjeta): ' . t_json( $plan['also'] ?? null ) );
+check( s_refused( $ev ) && array() === $GLOBALS['delete_calls'] && isset( $GLOBALS['plugins']['pagos/pagos.php'], $GLOBALS['plugins']['pagos/extra.php'] ), 'S15: SIN casilla siguen los dos' );
+$GLOBALS['plugins']['pagos/tercero.php'] = array( 'Name' => 'Pagos a Plazos', 'Version' => '1.0' ); // Apareció otro mientras la tarjeta esperaba.
+$step = t_yes( $ev );
+check( 'error' === ( $step['status'] ?? '' ) && array() === $GLOBALS['delete_calls'] && isset( $GLOBALS['plugins']['pagos/pagos.php'] ), 'S15: si la carpeta ya trae otro que la tarjeta no dijo, no se borra: ' . t_json( $step ) );
+unset( $GLOBALS['plugins']['pagos/tercero.php'] );
+$ev   = t_ask( $NAME, array( 'action' => 'delete', 'name' => 'Pagos en Línea' ) );
+$step = t_yes( $ev );
+check( 'ok' === ( $step['status'] ?? '' ) && ! isset( $GLOBALS['plugins']['pagos/pagos.php'] ) && ! isset( $GLOBALS['plugins']['pagos/extra.php'] ) && false !== strpos( t_json( t_sent() ), 'Borré el complemento «Pagos en Línea» y, con él, «Recibos de Pagos».' ), 'S15: con casilla se van los dos y se dice: ' . t_json( t_sent() ) );
+$GLOBALS['delete_calls'] = array();
+$GLOBALS['plugins']['constructor-propio/ayudante.php'] = array( 'Name' => 'Ayudante de Plantillas', 'Version' => '1.0' );
+$GLOBALS['active'] = array( 'tienda-facil/tienda-facil.php' ); // Ni con el protegido apagado.
+$ev = t_ask( $NAME, array( 'action' => 'delete', 'name' => 'Ayudante de Plantillas' ) );
+check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'sostiene a este Asistente' ) && array() === $GLOBALS['delete_calls'], 'S15: tampoco el que comparte carpeta con un protegido: ' . t_error( $ev ) );
+unset( $GLOBALS['plugins']['constructor-propio/ayudante.php'] );
+$GLOBALS['active'] = array( 'digitalisimo.chatbot/digitalisimo-chatbot.php', 'constructor-propio/principal.php', 'tienda-facil/tienda-facil.php' );
+
+/* ---------------- S16: el complemento que otros necesitan ---------------- */
+$GLOBALS['requires'] = array( 'tienda-facil/tienda-facil.php' => array( 'reloj' ), 'formularios/formularios.php' => array( 'reloj', 'otro' ) );
+$ev = t_ask( $NAME, array( 'action' => 'delete', 'name' => 'reloj' ) );
+check( ! t_card( $ev ) && 'error' === t_status( $ev ) && false !== strpos( t_error( $ev ), 'lo necesitan «Tienda Fácil» y «Formularios de Contacto»' ) && array() === $GLOBALS['delete_calls'] && ! empty( $GLOBALS['deps_init'] ), 'S16: no se borra el complemento que otros necesitan, y se dice cuáles: ' . t_status( $ev ) . ' ' . t_error( $ev ) );
+$GLOBALS['circular'] = true;
+$ev = t_ask( $NAME, array( 'action' => 'delete', 'name' => 'reloj' ) );
+check( null !== t_card( $ev ), 'S16: si se necesitan entre sí (dependencia circular), el escritorio lo deja borrar y aquí también' );
+unset( $GLOBALS['circular'] );
+$GLOBALS['requires'] = array();
+$ev = t_ask( $NAME, array( 'action' => 'delete', 'name' => 'reloj' ) );
+check( null !== t_card( $ev ), 'S16: sin nadie que lo necesite, sí se puede' );
 
 /* ---------------- S8: actualizaciones automáticas ---------------- */
 $GLOBALS['options']['auto_update_plugins'] = array( 'formularios/formularios.php' );
@@ -376,7 +441,7 @@ $ev   = t_ask( $NAME, array( 'action' => 'update_core' ), 'actualiza WordPress' 
 $card = t_card( $ev );
 check( $card && 'destructive' === $card['kind'] && true === $card['ack'] && false === $card['undo'] && 'Sí, entiendo que WordPress no se regresa a la versión de antes.' === $card['ack_label'], 'S9: actualizar WordPress pide casilla: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
 check( $card && 'Voy a actualizar WordPress de la versión 7.2 a la 7.3. Es una versión grande: puede cambiar cosas del escritorio y pedirle más a tus complementos. Mientras se instala, tu sitio puede mostrar un aviso de mantenimiento unos momentos. ' . Digitalisimo_AI_Plugins::BACKUP_NOTE === $card['text'], 'S9: la tarjeta dice de qué versión a cuál, el mantenimiento y el respaldo: ' . ( $card['text'] ?? '' ) );
-check( is_wp_error( t_unchecked( $ev ) ) && array() === $GLOBALS['runs'] && '7.2' === $GLOBALS['wp_version'], 'S9: SIN casilla el actualizador no corre' );
+check( s_refused( $ev ) && array() === $GLOBALS['runs'] && '7.2' === $GLOBALS['wp_version'], 'S9: SIN casilla la tarjeta se rechaza por eso y el actualizador no corre' );
 ob_start();
 $step = t_yes( $ev );
 $out  = ob_get_clean();
@@ -424,7 +489,7 @@ $pending();
 $ev   = t_ask( $NAME, array( 'action' => 'update_translations' ), 'actualiza las traducciones' );
 $card = t_card( $ev );
 check( $card && true === $card['ack'] && 'Voy a actualizar las traducciones de tu sitio (3 pendientes): los textos en tu idioma de WordPress y tus complementos. No cambia nada de tu contenido.' === $card['text'], 'S10: la tarjeta de las traducciones: ' . ( $card['text'] ?? t_error( $ev ) ) );
-check( is_wp_error( t_unchecked( $ev ) ) && array() === $GLOBALS['runs'], 'S10: SIN casilla no corre' );
+check( s_refused( $ev ) && array() === $GLOBALS['runs'] && 3 === count( wp_get_translation_updates() ), 'S10: SIN casilla la tarjeta se rechaza por eso y no corre' );
 $step = t_yes( $ev );
 check( 'ok' === ( $step['status'] ?? '' ) && array( array( 'translations', 3 ) ) === $GLOBALS['runs'] && false !== strpos( t_json( t_sent() ), 'Las traducciones quedaron al día (3).' ), 'S10: con casilla, se actualizan: ' . t_json( $step ) );
 $ev = t_ask( $NAME, array( 'action' => 'update_translations' ) );
@@ -442,7 +507,7 @@ $ev   = t_ask( $NAME, array( 'action' => 'update_all' ), 'actualiza todo' );
 $card = t_card( $ev );
 check( $card && 'destructive' === $card['kind'] && true === $card['ack'] && false === $card['undo'] && 'Sí, entiendo que estas actualizaciones no se regresan.' === $card['ack_label'] && 'Actualizar no se puede deshacer.' === $card['final'], 'S11: actualizar todo pide casilla: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
 check( $card && 'Voy a actualizar todo lo pendiente de tu sitio: cinco actualizaciones y las traducciones. Complementos: «Tienda Fácil» (de 9.1.0 a 9.3.0), «Formularios de Contacto» (de 5.9 a 6.0) y «DIGITALÍSIMO IA Tools» (de 1.0.92 a 1.0.93). Temas: «Clásico» (de 1.0 a 1.2). WordPress: de la versión 7.2 a la 7.3. Traducciones: 3 pendientes. Mientras se instala, tu sitio puede mostrar un aviso de mantenimiento unos momentos. ' . Digitalisimo_AI_Plugins::BACKUP_NOTE === $card['text'], 'S11: la tarjeta trae la lista completa, de qué versión a cuál, el total y el respaldo: ' . ( $card['text'] ?? '' ) );
-check( is_wp_error( t_unchecked( $ev ) ) && array() === $GLOBALS['runs'] && '9.1.0' === $GLOBALS['plugins']['tienda-facil/tienda-facil.php']['Version'], 'S11: SIN casilla no se actualiza nada' );
+check( s_refused( $ev ) && array() === $GLOBALS['runs'] && '9.1.0' === $GLOBALS['plugins']['tienda-facil/tienda-facil.php']['Version'] && '1.0' === $GLOBALS['themes']['clasico']->get( 'Version' ) && '7.2' === $GLOBALS['wp_version'], 'S11: SIN casilla la tarjeta se rechaza por eso y no se actualiza nada' );
 $step = t_yes( $ev );
 check( 'ok' === ( $step['status'] ?? '' ) && array( 'plugins', 'themes', 'core', 'translations' ) === $kinds(), 'S11: con casilla, en orden: complementos, temas, WordPress y traducciones: ' . t_json( $step ) . t_json( $kinds() ) );
 check( array( 'tienda-facil/tienda-facil.php', 'formularios/formularios.php', 'digitalisimo.chatbot/digitalisimo-chatbot.php' ) === $GLOBALS['runs'][0][1] && array( 'clasico' ) === $GLOBALS['runs'][1][1], 'S11: se actualiza justo lo de la tarjeta, y el que sostiene al Asistente al final: ' . t_json( $GLOBALS['runs'][0][1] ) );
@@ -533,8 +598,14 @@ check( is_wp_error( $perm ) && false !== strpos( $perm->get_error_message(), '«
 $S::reset();
 $perm = wp_get_ability( $AB )->check_permissions( array( 'action' => 'delete', 'name' => 'reloj' ) );
 check( is_wp_error( $perm ) && false !== strpos( $perm->get_error_message(), '«Reloj Mundial» lo usan dos sitios de tu red' ), 'S13: ni el complemento activo en otros sitios: ' . ( is_wp_error( $perm ) ? $perm->get_error_message() : 'pasó' ) );
-$GLOBALS['blog_options'][2]['active_plugins'] = array();
+$GLOBALS['blog_options'][2]['active_plugins'] = array( 'reloj/husos.php' );
 $GLOBALS['blog_options'][3]['active_plugins'] = array();
+$GLOBALS['plugins']['reloj/husos.php'] = array( 'Name' => 'Husos Horarios', 'Version' => '0.1' );
+$S::reset();
+$perm = wp_get_ability( $AB )->check_permissions( array( 'action' => 'delete', 'name' => 'Reloj Mundial' ) );
+check( is_wp_error( $perm ) && false !== strpos( $perm->get_error_message(), 'lo usa un sitio de tu red' ) && false !== strpos( $perm->get_error_message(), 'Husos Horarios' ), 'S13: ni cuando otro sitio usa uno de su misma carpeta: ' . ( is_wp_error( $perm ) ? $perm->get_error_message() : 'pasó' ) );
+unset( $GLOBALS['plugins']['reloj/husos.php'] );
+$GLOBALS['blog_options'][2]['active_plugins'] = array();
 $GLOBALS['network_active'] = array( 'reloj/reloj.php' );
 $S::reset();
 $perm = wp_get_ability( $AB )->check_permissions( array( 'action' => 'delete', 'name' => 'reloj' ) );
