@@ -106,7 +106,8 @@ if ( modes.includes( 'barrido' ) ) {
 		process.exit( 1 );
 	}
 	const all = listed.widgets;
-	const pseudo = [ 'common', 'common-base', 'common-optimized' ];
+	// Lo que el constructor registra entre los widgets sin ser una pieza (la herramienta lo rechaza: Page_Widgets::PSEUDO).
+	const pseudo = [ 'common', 'common-base', 'common-optimized', 'inner-section' ];
 	const atomic = all.filter( ( x ) => x.atomic ).length;
 	const names = all.filter( ( x ) => ! x.atomic && ! pseudo.includes( x.name ) && ( ! only || only.test( x.name ) ) ).map( ( x ) => x.name );
 	const page = async ( path, who ) => {

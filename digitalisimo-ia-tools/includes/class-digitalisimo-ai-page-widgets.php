@@ -83,6 +83,8 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	const ROUTES = array(
 		'digitalisimo-posts' => array( 'digitalisimo-ia/dynamic-list', 'Para poner «lo último» o las últimas de una categoría (se actualiza sola) o cambiar tarjetas hechas a mano por una lista, usa %s: la deja armada. Con esta herramienta, sólo cuando haga falta un lugar exacto (after, before, inside) u otros ajustes suyos, y para moverla, duplicarla o quitarla.' ),
 	);
+	/** Lo que el constructor registra entre los widgets sin ser una pieza: los ajustes comunes y la sección interior. */
+	const PSEUDO = array( 'common', 'common-base', 'common-optimized', 'inner-section' );
 	const ATOMIC_HINT = 'Ese es un elemento del constructor nuevo (atómico): se crea con elementor/build-composition y se cambia, mueve, duplica o quita con elementor/manage-elements (su esquema, con elementor/get-widget-schema).';
 	const PENDING     = 'Quedó guardado sin publicar: los visitantes lo verán cuando se publique (elementor/publish-document).';
 	/** Cómo se dice cada categoría del panel. */
@@ -731,6 +733,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		// El modelo ve los nombres con la marca propia; aquí valen los dos.
 		$type   = (string) Digitalisimo_AI_Assistant_Tools::marca_in( $type );
+		// El constructor registra como «widgets» la sección interior y los ajustes comunes: no son piezas que se pongan.
+		if ( in_array( $type, self::PSEUDO, true ) ) {
+			return self::error( 'not_widget', '«' . self::clip( $type ) . '» no es una pieza que se ponga en una página: es ' . ( 'inner-section' === $type ? 'una sección interior (estructura)' : 'el grupo de ajustes comunes a todos los widgets' ) . '. Aquí se ponen widgets (action list da los de este sitio).' );
+		}
 		$widget = self::widget( $type );
 		if ( ! $widget ) {
 			$plugin = self::plugin();
@@ -870,6 +876,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( $route ) {
 			$out['mejor_con'] = $route[1];
 		}
+		$fields = isset( $controls['wp'] ) ? self::wp_fields( $widget ) : null;
+		if ( $fields ) {
+			$out['campos_de_wp'] = $fields;
+		}
 		return $out;
 	}
 
@@ -882,6 +892,71 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		$tool = Digitalisimo_AI_Assistant_Tools::tool_name( $route[0] );
 		return array( $tool, sprintf( (string) ( $route[1] ?? 'Tiene su propia herramienta: %s.' ), $tool ) );
+	}
+
+	/**
+	 * Los campos del formulario de un widget de WordPress puesto con el constructor (`wp-widget-…`, ajuste `wp`): campo =>
+	 * qué lleva. Salen de su formulario real (los nombres de sus campos); null si el widget no es de ésos o no se pudo leer.
+	 */
+	private static function wp_fields( $widget ) {
+		static $memo = array();
+		$type = is_object( $widget ) ? (string) $widget->get_name() : '';
+		if ( '' === $type || ! method_exists( $widget, 'get_widget_instance' ) ) {
+			return null;
+		}
+		if ( array_key_exists( $type, $memo ) ) {
+			return $memo[ $type ];
+		}
+		$memo[ $type ] = null;
+		$level         = ob_get_level();
+		try {
+			$instance = $widget->get_widget_instance();
+			if ( ! is_object( $instance ) || ! method_exists( $instance, 'form' ) ) {
+				return null;
+			}
+			ob_start();
+			$instance->form( array() );
+			$html = (string) ob_get_clean();
+		} catch ( \Throwable $e ) {
+			while ( ob_get_level() > $level ) {
+				ob_end_clean();
+			}
+			return null;
+		}
+		$fields = array();
+		if ( preg_match_all( '/<(input|select|textarea)\b[^>]*\bname=(["\'])widget-[^"\'\[]*\[[^\]]*\]\[([^\]"\']+)\](\[\])?\2[^>]*>/i', $html, $found, PREG_SET_ORDER | PREG_OFFSET_CAPTURE ) ) {
+			foreach ( $found as $hit ) {
+				$name = (string) $hit[3][0];
+				$tag  = strtolower( (string) $hit[1][0] );
+				$kind = 'texto';
+				if ( 'textarea' === $tag ) {
+					$kind = 'texto largo';
+				} elseif ( 'select' === $tag ) {
+					$end  = stripos( $html, '</select>', (int) $hit[0][1] );
+					$opts = array();
+					if ( false !== $end && preg_match_all( '/<option\b[^>]*\bvalue=(["\'])(.*?)\1/i', substr( $html, (int) $hit[0][1], $end - (int) $hit[0][1] ), $o ) ) {
+						$opts = array_slice( array_map( 'html_entity_decode', $o[2] ), 0, 30 );
+					}
+					$kind = 'una de: ' . self::clip( implode( ' | ', $opts ), 300 );
+				} elseif ( preg_match( '/\btype=(["\'])(\w+)\1/i', (string) $hit[0][0], $t ) ) {
+					$kinds = array( 'checkbox' => 'casilla (1 o vacío)', 'number' => 'número', 'hidden' => 'texto o número', 'url' => 'dirección' );
+					$kind  = $kinds[ strtolower( $t[2] ) ] ?? 'texto';
+				}
+				$fields[ $name ] = $fields[ $name ] ?? $kind;
+			}
+		}
+		$memo[ $type ] = $fields ? $fields : null;
+		return $memo[ $type ];
+	}
+
+	/** Los campos de `wp` que ese widget de WordPress no tiene: el texto del error, o ''. */
+	private static function wp_check( $widget, array $settings ) {
+		$fields = isset( $settings['wp'] ) && is_array( $settings['wp'] ) ? self::wp_fields( $widget ) : null;
+		$extra  = $fields ? array_diff( array_map( 'strval', array_keys( $settings['wp'] ) ), array_keys( $fields ) ) : array();
+		if ( ! $extra ) {
+			return '';
+		}
+		return 'En wp, ese widget no tiene ' . ( 1 === count( $extra ) ? 'el campo' : 'los campos' ) . ' «' . self::clip( implode( '», «', array_slice( $extra, 0, 6 ) ), 200 ) . '»: tiene ' . implode( ', ', array_keys( $fields ) ) . '.';
 	}
 
 	/** El catálogo: categoría => filas «tipo · Título · palabras», con tope y `sigue_desde`. */
@@ -897,7 +972,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$masked = 0;
 		foreach ( (array) $plugin->widgets_manager->get_widget_types() as $type => $widget ) {
 			$type = (string) $type;
-			if ( ! is_object( $widget ) || in_array( $type, array( 'common', 'common-base', 'common-optimized', 'inner-section' ), true ) ) {
+			if ( ! is_object( $widget ) || in_array( $type, self::PSEUDO, true ) ) {
 				continue;
 			}
 			try {
@@ -1399,6 +1474,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( $checked['errors'] ) {
 			return self::error( 'invalid_settings', self::errors_text( $checked['errors'], (string) $widget->get_name() ) );
 		}
+		if ( '' !== self::wp_check( $widget, $checked['settings'] ) ) {
+			return self::error( 'invalid_settings', self::wp_check( $widget, $checked['settings'] ) );
+		}
 		$needs = self::requirements( $widget, $controls, $checked['settings'], true );
 		if ( $needs['missing'] ) {
 			return self::error( 'needs', 'No lo puse: ' . implode( ' ', $needs['missing'] ), 409 );
@@ -1454,9 +1532,17 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return self::error( 'settings', 'Falta settings: los ajustes que cambian, como {clave: valor} (los que tiene, con action get).' );
 		}
 		$current = is_array( $plan['node']['settings'] ?? null ) ? $plan['node']['settings'] : array();
+		$asked_wp = $wanted['wp'] ?? null;
+		if ( isset( $controls['wp'] ) && is_array( $asked_wp ) && is_array( $current['wp'] ?? null ) ) {
+			// El formulario de un widget de WordPress es un solo ajuste: los campos que no se nombran se quedan como están.
+			$wanted['wp'] = array_merge( $current['wp'], $asked_wp );
+		}
 		$checked = Digitalisimo_AI_Widget_Schema::validate( self::keep_item_ids( $wanted, $controls, $current ), $controls, $current );
 		if ( $checked['errors'] ) {
 			return self::error( 'invalid_settings', self::errors_text( $checked['errors'], $plan['widget'] ) );
+		}
+		if ( is_array( $asked_wp ) && '' !== self::wp_check( $widget, array( 'wp' => $asked_wp ) ) ) {
+			return self::error( 'invalid_settings', self::wp_check( $widget, array( 'wp' => $asked_wp ) ) );
 		}
 		if ( ! $checked['changed'] ) {
 			return self::error( 'nothing', 'Esa pieza ya tiene esos ajustes: no hay nada que cambiar.' );

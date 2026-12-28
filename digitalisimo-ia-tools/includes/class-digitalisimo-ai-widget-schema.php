@@ -307,9 +307,15 @@ final class Digitalisimo_AI_Widget_Schema {
 		foreach ( self::rows( $controls ) as $control ) {
 			$tab     = (string) ( $control['tab'] ?? 'content' );
 			$section = (string) ( $control['section'] ?? '' );
-			if ( isset( $out[ $tab ][ $section ] ) ) {
-				++$out[ $tab ][ $section ]['controls'];
+			// Un ajuste suelto, sin sección (el formulario de un widget de WordPress): su pestaña existe igual.
+			if ( ! isset( $out[ $tab ][ $section ] ) ) {
+				$out[ $tab ][ $section ] = array( 'label' => 'Sin sección', 'controls' => 0 );
 			}
+			++$out[ $tab ][ $section ]['controls'];
+		}
+		// Contenido primero, como en el panel.
+		if ( isset( $out['content'] ) ) {
+			$out = array( 'content' => $out['content'] ) + $out;
 		}
 		return $out;
 	}

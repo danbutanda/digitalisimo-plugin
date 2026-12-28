@@ -25,6 +25,7 @@
  *       conversación se arma sin tarjeta salvo lo delicado;
  *   W12 permisos: sin `edit_post`, sin permiso de diseño, página que no es del constructor; el prefijo de sus errores
  *       está en NOT_APPLIED_PREFIXES y ningún 4xx sale después de escribir.
+ *   W13 un widget con su propia herramienta (dynamic-list); W14 los de WordPress puestos con el constructor (`wp`).
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
 $tool = 'page-widgets';
@@ -553,6 +554,9 @@ check( false !== $cut && false !== $end && ! preg_match( '/self::error\([^;]*,\s
 $def = $T::definition();
 check( false !== strpos( $def['description'], 'antes de decir que algo no se puede, mira el catálogo' ) && false !== strpos( $def['description'], 'usa el widget' ), 'W12: la regla (usar el widget; mirar el catálogo antes de decir que no se puede) va en la descripción de la herramienta, no en las instrucciones fijas' );
 
+$r = $run( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'inner-section' ) );
+check( 'digitalisimo_ia_page_widgets_not_widget' === w_code( $r ) && false !== strpos( w_msg( $r ), 'sección interior' ), 'W12: la sección interior y los ajustes comunes, que el constructor registra entre los widgets, no se ponen como pieza: ' . w_msg( $r ) );
+
 /* ---------------- W13: un widget que además tiene su herramienta propia ---------------- */
 // El listado de publicaciones (digitalisimo-posts) tiene su herramienta corta, digitalisimo-ia/dynamic-list: el catálogo
 // y el esquema dicen cuál usar para qué, y aquí sigue pudiéndose todo lo demás. La nota es para el modelo, no va en la tarjeta.
@@ -569,5 +573,36 @@ $card = t_card( $ev );
 check( $card && false !== strpos( (string) $card['text'], '«Publicaciones»' ) && false === stripos( (string) $card['text'], 'dynamic' ), 'W13: aquí se puede poner en un lugar exacto, y la tarjeta no le habla a la persona de herramientas: ' . ( $card['text'] ?? 'sin tarjeta' ) );
 t_yes( $ev );
 check( false !== strpos( t_json( t_sent() ), 'digitalisimo-ia-dynamic-list' ) && false !== strpos( w_raw( $inicio ), '"widgetType":"digitalisimo-posts"' ), 'W13: se guardó, y el resultado le recuerda al modelo la herramienta del caso de siempre' );
+
+/* ---------------- W14: los widgets de WordPress puestos con el constructor ---------------- */
+// Su único ajuste propio (`wp`) no tiene sección ni pestaña de contenido: el esquema lo tiene que dar igual, con los
+// campos de su formulario real, y un campo que no existe se rechaza (ni al poner ni al configurar se ignora).
+class Digi_PW_WP_Widget extends Digi_PW_Widget {
+	public function get_widget_instance() {
+		return new class() {
+			public function form( $instance ) {
+				echo '<p><input class="widefat" id="a" name="widget-REPLACE_TO_ID[][title]" type="text" value=""><input type="number" name="widget-x[2][number]"><select name="widget-x[2][orden]"><option value="asc">A</option><option value="desc">Z</option></select><input type="checkbox" name="widget-x[2][fecha]"></p>';
+			}
+		};
+	}
+}
+\Elementor\Plugin::$instance->widgets_manager->types['wp-widget-ultimas'] = new Digi_PW_WP_Widget( 'wp-widget-ultimas', 'Últimas entradas', $adv + array( 'wp' => array( 'name' => 'wp', 'type' => 'wp_widget', 'label' => '' ) ), array( 'categories' => array( 'wordpress' ) ) );
+$got = $run( array( 'action' => 'get', 'widget_type' => 'wp-widget-ultimas' ) );
+check( is_array( $got ) && 'content' === key( $got['secciones'] ) && false !== strpos( json_encode( $got['controles'] ), '"wp"' ), 'W14: el esquema trae el ajuste suelto, sin sección: ' . w_msg( $got ) );
+check( array( 'title' => 'texto', 'number' => 'número', 'orden' => 'una de: asc | desc', 'fecha' => 'casilla (1 o vacío)' ) === ( $got['campos_de_wp'] ?? null ), 'W14: y los campos de su formulario real: ' . json_encode( $got['campos_de_wp'] ?? null, JSON_UNESCAPED_UNICODE ) );
+$was = w_raw( $inicio );
+$r   = $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'wp-widget-ultimas', 'settings' => array( 'wp' => array( 'titulo' => 'Novedades' ) ) ) );
+check( 'digitalisimo_ia_page_widgets_invalid_settings' === w_code( $r ) && false !== strpos( w_msg( $r ), '«titulo»' ) && false !== strpos( w_msg( $r ), 'title, number' ) && $was === w_raw( $inicio ), 'W14: al ponerlo, un campo que no tiene se rechaza y se dicen los suyos: ' . w_msg( $r ) );
+$ev  = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'wp-widget-ultimas', 'settings' => array( 'wp' => array( 'title' => 'Novedades', 'number' => 3 ) ) ), 'pon las últimas entradas' );
+t_yes( $ev );
+$one = array_values( array_filter( w_ids( w_tree( $inicio ) ), function ( $id ) use ( $inicio ) { return 'wp-widget-ultimas' === ( w_find( w_tree( $inicio ), $id )['widgetType'] ?? '' ); } ) );
+check( 1 === count( $one ) && 'Novedades' === ( w_find( w_tree( $inicio ), $one[0] )['settings']['wp']['title'] ?? '' ), 'W14: con campos que sí tiene, se guarda' );
+$was = w_raw( $inicio );
+$r   = $raw( array( 'action' => 'configure', 'post_id' => $inicio, 'element_id' => $one[0] ?? '', 'settings' => array( 'wp' => array( 'cuantos' => 5 ) ) ) );
+check( 'digitalisimo_ia_page_widgets_invalid_settings' === w_code( $r ) && $was === w_raw( $inicio ), 'W14: al configurarlo, tampoco: ' . w_msg( $r ) );
+$ev  = t_ask( $NAME, array( 'action' => 'configure', 'post_id' => $inicio, 'element_id' => $one[0] ?? '', 'settings' => array( 'wp' => array( 'number' => 5 ) ) ), 'que salgan cinco' );
+t_yes( $ev );
+$now = w_find( w_tree( $inicio ), $one[0] )['settings']['wp'] ?? array();
+check( 'Novedades' === ( $now['title'] ?? '' ) && 5 === (int) ( $now['number'] ?? 0 ), 'W14: cambiar un campo deja los demás como estaban: ' . json_encode( $now ) );
 
 echo "OK: $checks comprobaciones\n";

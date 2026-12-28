@@ -1578,13 +1578,19 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
 - **Qué falta** (`requirements()`): WooCommerce apagado, sin menús, sin plantilla, sin formulario o sin la clave de un
   servicio se dice antes de la tarjeta; además el widget se pinta en seco y, si no saca nada, se avisa. Filtros
   `digitalisimo_ai_page_widgets_requirements`, `_services` y `_dry_render`.
+- **Con `digitalisimo-ia/dynamic-list`** (la sección que se actualiza sola, publicada el 2026-12-28): es el caso
+  particular de siempre de esta herramienta, porque pone el listado `digitalisimo-posts` ya armado y cambia tarjetas
+  hechas a mano por él. Para que las dos no se contradigan (`ROUTES`, filtro `digitalisimo_ai_page_widgets_routes`):
+  la fila de ese widget en el catálogo dice «para ponerlo: digitalisimo-ia-dynamic-list», su esquema trae `mejor_con`
+  (para «lo último», esa; aquí, un lugar exacto, otros ajustes, mover, duplicar o quitar) y, si se pone por aquí, el
+  resultado se lo recuerda al modelo (nunca la tarjeta de la persona). Sólo en los sitios que tienen esa herramienta.
 - **Sin tocar Elements**: todo está en IA Tools (`class-digitalisimo-ai-page-widgets.php` y
   `class-digitalisimo-ai-widget-schema.php`); el núcleo vendorizado se usa por sus funciones públicas.
 - **Fuera de esta tanda**: los 22 widgets atómicos siguen por las herramientas del constructor; contenedores y
   secciones como piezas (se crean sólo como envoltorio de un widget); insertar un widget global existente en otra
   página; el grupo `seo` a pedido (liberaría otros 21 000 caracteres en todos los sitios).
 
-Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W12, con un constructor simulado en
+Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W14, con un constructor simulado en
 `tests/ia-assistant-agent/elementor-widgets.php`; el nombre `ia-assistant-widgets.php` ya era de las barras laterales
 del tema) y, con WordPress, el constructor y WooCommerce de verdad, `tests/playground/ia-page-widgets.sh`.
 
