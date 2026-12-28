@@ -355,6 +355,7 @@ jobs:
           php tests/ia-admin-sistema.php
           php tests/ia-admin-herramientas.php
           php tests/ia-admin-tema.php
+          php tests/ia-admin-red.php
           php tests/ia-assistant-menus.php
           php tests/ia-assistant-widgets.php
           php tests/ia-assistant-identidad.php
