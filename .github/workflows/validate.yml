@@ -327,6 +327,11 @@ jobs:
           php tests/ia-assistant-contenido.php
           php tests/ia-assistant-usuarios.php
           php tests/ia-assistant-plugins.php
+          php tests/ia-admin-ajustes.php
+          php tests/ia-admin-perfil.php
+          php tests/ia-admin-sistema.php
+          php tests/ia-admin-herramientas.php
+          php tests/ia-admin-tema.php
           php tests/ia-assistant-menus.php
           php tests/ia-assistant-widgets.php
           php tests/ia-assistant-identidad.php
