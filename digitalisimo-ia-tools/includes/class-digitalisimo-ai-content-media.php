@@ -457,7 +457,7 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 		}
 		$source = self::source( (int) $new->ID );
 		$target = self::path( (int) $att->ID );
-		if ( '' === $source || ! is_file( $source ) || '' === $target || ! is_file( $target ) || ! is_writable( dirname( $target ) ) ) {
+		if ( '' === $source || ! is_file( $source ) || '' === $target || ! is_file( $target ) || ! is_writable( dirname( $target ) ) || ! self::inside_uploads( $target ) || ! self::inside_uploads( $source ) ) {
 			return self::error( 'no_file', 'No encuentro en el servidor el archivo de uno de los dos, o no puedo escribir en su carpeta. No cambié nada.' );
 		}
 		if ( filesize( $source ) > self::MAX_BYTES ) {
@@ -575,6 +575,24 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 		@rmdir( $dir ); // phpcs:ignore
 	}
 
+	/** Regresa de su copia los archivos de antes. true si volvieron todos. */
+	private static function restore( $keep, $dir, array $files ) {
+		$ok = true;
+		foreach ( $files as $file ) {
+			$file = basename( (string) $file );
+			$ok   = ( is_file( $keep . $file ) && @copy( $keep . $file, $dir . '/' . $file ) ) && $ok; // phpcs:ignore
+		}
+		return $ok;
+	}
+
+	/** ¿Ese archivo está dentro de la carpeta de subidas del sitio? (Un dato dañado no saca la escritura de ahí.) */
+	private static function inside_uploads( $path ) {
+		$up   = function_exists( 'wp_upload_dir' ) ? wp_upload_dir() : array();
+		$base = empty( $up['basedir'] ) ? '' : realpath( (string) $up['basedir'] );
+		$real = '' !== (string) $path ? realpath( dirname( (string) $path ) ) : false;
+		return is_string( $base ) && '' !== $base && is_string( $real ) && 0 === strpos( $real . '/', rtrim( $base, '/' ) . '/' ) && false === strpos( (string) $path, '..' );
+	}
+
 	/** Borra las copias de seguridad de cambios que ya no se pueden deshacer (vencidos o deshechos). */
 	private static function sweep() {
 		$root = self::backup_root();
@@ -588,7 +606,8 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 			}
 		}
 		foreach ( (array) glob( $root . '/*', GLOB_ONLYDIR ) as $dir ) {
-			if ( ! isset( $keep[ basename( $dir ) ] ) ) {
+			// Una copia recién hecha puede ser de otro reemplazo que aún no anota su cambio: no se toca.
+			if ( ! isset( $keep[ basename( $dir ) ] ) && (int) @filemtime( $dir ) < time() - 3600 ) { // phpcs:ignore
 				self::rmdir( $dir . '/' );
 			}
 		}
@@ -684,20 +703,30 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 		// La copia para deshacer queda anotada ANTES de tocar un solo archivo.
 		$change = self::add( array( 'action' => 'replace', 'media' => $id, 'title' => self::title( $att ), 'backup' => $name, 'before' => array( 'file' => (string) get_post_meta( $id, '_wp_attached_file', true ), 'meta' => self::meta( $id ), 'files' => $kept ), 'after' => self::HALF, 'made' => array() ) );
 		self::sweep();
-		// El archivo nuevo entra con el nombre del original de antes; WordPress vuelve a generar sus tamaños.
+		// El archivo nuevo entra con el nombre del original de antes; WordPress vuelve a generar sus tamaños. Primero se
+		// escribe con otro nombre: si no se puede, no se ha tocado nada.
 		$orig = self::source( $id );
+		$temp = $orig . '.' . $name . '.tmp';
+		if ( ! @copy( $from, $temp ) || filesize( $temp ) !== filesize( $from ) ) { // phpcs:ignore
+			@unlink( $temp ); // phpcs:ignore
+			self::drop( $change );
+			self::rmdir( $keep );
+			return self::error( 'save_failed', 'No pude escribir el archivo nuevo. No cambié nada.', 500 );
+		}
 		foreach ( $old as $row ) {
 			if ( is_file( $row[0] ) ) {
 				@unlink( $row[0] ); // phpcs:ignore
 			}
 		}
-		if ( ! @copy( $from, $orig ) ) { // phpcs:ignore
-			foreach ( $kept as $file ) {
-				@copy( $keep . $file, $dir . '/' . $file ); // phpcs:ignore
+		if ( ! @rename( $temp, $orig ) ) { // phpcs:ignore
+			@unlink( $temp ); // phpcs:ignore
+			// Los de antes vuelven de su copia; la copia sólo se borra si volvieron todos (si no, queda para deshacer).
+			if ( self::restore( $keep, $dir, $kept ) ) {
+				self::drop( $change );
+				self::rmdir( $keep );
+				return self::error( 'save_failed', 'No pude escribir el archivo nuevo. Dejé los de antes como estaban.', 500 );
 			}
-			self::drop( $change );
-			self::rmdir( $keep );
-			return self::error( 'save_failed', 'No pude escribir el archivo nuevo. Dejé los de antes como estaban.', 500 );
+			return self::error( 'save_failed', 'No pude escribir el archivo nuevo y el cambio quedó a medias: pide deshacerlo para regresar los archivos de antes.', 500 );
 		}
 		if ( $orig !== $main && function_exists( 'update_attached_file' ) ) {
 			update_attached_file( $id, $orig );
@@ -876,17 +905,33 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 		}
 		$before = (array) $entry['before'];
 		$dir    = (string) $plan['dir'];
-		$made = self::HALF === (string) $entry['after'] ? array_keys( self::files( $id ) ) : (array) ( $entry['made'] ?? array() );
+		$made   = self::HALF === (string) $entry['after'] ? array_keys( self::files( $id ) ) : (array) ( $entry['made'] ?? array() );
+		$back   = array_map( 'basename', array_map( 'strval', (array) $before['files'] ) );
+		$staged = array();
+		if ( 'replace' === $action ) {
+			// Los archivos de antes se traen primero con otro nombre: si alguno no se puede, no se ha tocado nada y la
+			// copia sigue ahí.
+			foreach ( $back as $file ) {
+				$temp = $dir . '/' . $file . '.' . basename( rtrim( (string) $plan['keep'], '/' ) ) . '.tmp';
+				if ( ! @copy( $plan['keep'] . $file, $temp ) || filesize( $temp ) !== filesize( $plan['keep'] . $file ) ) { // phpcs:ignore
+					@unlink( $temp ); // phpcs:ignore
+					foreach ( $staged as $done ) {
+						@unlink( $done ); // phpcs:ignore
+					}
+					return self::error( 'restore_failed', 'No pude traer de vuelta los archivos de antes (puede faltar espacio en el servidor). No cambié nada: la copia sigue guardada.', 500 );
+				}
+				$staged[ $file ] = $temp;
+			}
+		}
 		foreach ( $made as $file ) {
 			$path = $dir . '/' . basename( (string) $file );
-			if ( is_file( $path ) && ( 'replace' === $action || ! in_array( (string) $file, (array) $before['files'], true ) ) ) {
+			if ( is_file( $path ) && ( 'replace' === $action || ! in_array( basename( (string) $file ), $back, true ) ) ) {
 				@unlink( $path ); // phpcs:ignore
 			}
 		}
-		if ( 'replace' === $action ) {
-			foreach ( (array) $before['files'] as $file ) {
-				@copy( $plan['keep'] . basename( (string) $file ), $dir . '/' . basename( (string) $file ) ); // phpcs:ignore
-			}
+		$missing = 0;
+		foreach ( $staged as $file => $temp ) {
+			$missing += @rename( $temp, $dir . '/' . $file ) ? 0 : 1; // phpcs:ignore
 		}
 		update_post_meta( $id, '_wp_attached_file', wp_slash( (string) $before['file'] ) );
 		update_post_meta( $id, '_wp_attachment_metadata', wp_slash( (array) $before['meta'] ) );
@@ -896,14 +941,18 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 			} else {
 				update_post_meta( $id, '_wp_attachment_backup_sizes', wp_slash( $before['backup_sizes'] ) );
 			}
-		} else {
+		} elseif ( ! $missing ) {
 			self::rmdir( (string) $plan['keep'] );
 		}
 		if ( function_exists( 'clean_post_cache' ) ) {
 			clean_post_cache( $id );
 		}
 		self::forget();
-		return array( 'ok' => true, 'media_id' => $id, 'archivo' => basename( self::path( $id ) ), 'nota' => 'Quedó con el archivo de antes.' );
+		$out = array( 'ok' => true, 'media_id' => $id, 'archivo' => basename( self::path( $id ) ), 'nota' => 'Quedó con el archivo de antes.' );
+		if ( $missing ) {
+			$out['aviso'] = 'No pude poner en su lugar ' . self::count_words( $missing, 'archivo', 'archivos' ) . ' de los de antes; su copia sigue guardada en el servidor.';
+		}
+		return $out;
 	}
 
 	/* ------------------------------------------------------------------ */

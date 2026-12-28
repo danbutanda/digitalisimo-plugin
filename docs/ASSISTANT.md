@@ -1530,6 +1530,141 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
   puede») va en la descripción de la herramienta. Para que quepa, los grupos de herramientas que casi nunca se usan en un
   chat normal pasan a pedirse por nombre con `digitalisimo-ia-more-tools` (ver «Contexto»).
 
+## El contenido del sitio (2026-12-27)
+
+Mandato del dueño (2026-12-27, D-0072): el Asistente debe poder hacer todo lo que su usuario hace en el escritorio de
+WordPress; una limitación es un defecto, no una prudencia. Lo que borra para siempre se confirma antes, en llano y con
+casilla (por el MCP, el segundo paso de `Digitalisimo_AI_Confirm`). Esta sección es la parte de **contenido**; los
+ajustes, usuarios y complementos, y los widgets del constructor, van en las suyas.
+
+### Tres herramientas nuevas, a pedido (grupo `contenido`)
+
+No viajan en cada petición: son el grupo `contenido` de `Tools::GROUPS` (prefijo `digitalisimo-ia/content-`). Entran
+cuando la persona habla del tema (campos personalizados, bloques, patrones, biblioteca, medios, duplicar, extracto,
+reemplazar, recortar, voltear, «sin usar») o cuando el modelo las pide con `digitalisimo-ia-more-tools`. Comparten la
+base `Digitalisimo_AI_Content_Tool` (hija de `Digitalisimo_AI_Change_Tool`):
+
+- **La tarjeta va sellada.** Lleva la huella del plan (qué hay hoy y qué quedará) en `server_input.seal`; al confirmar
+  se vuelve a calcular y, si algo de lo que decía la tarjeta cambió, no se escribe (409, «pídelo otra vez»). También las
+  tarjetas con casilla.
+- **Lo que ya está así no pide permiso**: corre como lectura y contesta `sin_cambios`.
+- **Claves desconocidas se rechazan en código**, con un error que dice cuáles valen (el esquema no basta: no todo
+  cliente lo valida). Todos sus errores empiezan por `digitalisimo_ia_content_` (en `NOT_APPLIED_PREFIXES`).
+- **Lo que WordPress le quitaría a ese usuario al guardar** (código que no puede publicar) aborta entero: nunca se
+  guarda a medias. Se comprueba con el mismo filtro que usará WordPress (`sanitize_post_field( …, 'db' )`).
+
+**`digitalisimo-ia/content-edit`** (`Digitalisimo_AI_Content_Edit`): páginas, entradas y cualquier tipo de contenido
+con pantalla propia que NO esté hecho con el constructor.
+
+- `create` (nace en borrador o pendiente; publicar sigue siendo `post-manage`), `update` (título, contenido entero,
+  extracto, dirección, fecha, comentarios y avisos abiertos o cerrados, formato, fijar en portada, orden), `duplicate`
+  (una copia en borrador, con sus campos, categorías e imagen), `set_field` y `delete_field` (campos personalizados),
+  `get` y `options` (sólo leen) y `undo`.
+- Editar contenido publicado: la tarjeta resume el antes y el después, se guarda una revisión de WordPress y se puede
+  deshacer; deshacer se niega si alguien cambió el contenido después.
+- **El contenido de una página del constructor no se toca aquí** (lo que se ve lo pinta el constructor): lo dice y manda
+  a sus herramientas. Sus demás datos (título, dirección, fecha…) sí.
+- **Campos personalizados**: los internos (los que empiezan con `_`) sólo si quien los registró dijo quién puede
+  editarlos, como en el editor; los que guardan varios valores o un dato con partes no se cambian a mano. **Nunca
+  claves**: un campo cuyo nombre dice clave, contraseña, llave, secreto, credencial, licencia, token o parecido (en
+  español o en inglés), o cuyo valor tiene forma de clave, ni se lee ni se escribe.
+- No hace: el autor y las categorías (`post-terms`), el estado, programar, papelera, imagen destacada, padre y
+  plantilla (`post-manage`), productos de la tienda (`duplicate` los manda a la tienda), plantillas y partes del editor
+  del sitio, y menús de navegación de bloques (`wp_navigation`).
+
+**`digitalisimo-ia/content-blocks`** (`Digitalisimo_AI_Content_Blocks`): el contenido del editor de bloques, bloque por
+bloque.
+
+- `list` numera los bloques (`3`, o `2.1` para el primero de adentro del segundo) y `get` da el marcado exacto de uno.
+  `insert` (marcado completo, un párrafo de texto o un patrón; antes, después o dentro de otro), `replace`, `move`,
+  `remove` y `undo`.
+- **Sin romper el marcado**: el contenido se parte con `parse_blocks()` y se vuelve a armar con `serialize_blocks()`;
+  sólo cambia el bloque pedido y el resto queda byte a byte igual. Si el contenido que ya había no vuelve igual al
+  pasarlo por ahí, no se toca (o, si sólo cambia la forma de escribirlo, la tarjeta lo dice). El marcado nuevo se
+  valida: bloques sin cerrar, texto fuera de bloques y bloques del núcleo que no existen se rechazan.
+- **Lo que no se garantiza**: un bloque de otro complemento se inserta tal cual, y la tarjeta avisa de que WordPress
+  puede marcarlo como «no válido» al abrir el editor si su marcado no es exactamente el que ese complemento espera; un
+  contenido clásico (sin bloques) o del constructor no se cambia por bloques. `options` lo explica al modelo.
+- **Patrones** (`wp_block`): `patterns` lista los propios y los del tema; `pattern_create` (sincronizado o suelto),
+  `pattern_edit` (la tarjeta dice en cuántos contenidos se verá) y `pattern_delete` (a la papelera, con casilla si se
+  usa; para siempre y con casilla si el sitio tiene la papelera apagada). Insertar uno sincronizado pone su referencia;
+  uno suelto o del tema, su copia.
+
+**`digitalisimo-ia/content-media`** (`Digitalisimo_AI_Content_Media`): la biblioteca de medios.
+
+- `list` busca por nombre, tipo, fechas, peso mínimo y **sin usar**, y ordena por fecha, peso o nombre; `get` da los
+  detalles y **dónde se usa** (por su dirección y por su número: contenido, campos, imagen destacada, galería de
+  producto, páginas del constructor, ajustes, logo, ícono y cabecera; `Digitalisimo_AI_Image_Files::uses()`). «Sin
+  usar» es «no encontré dónde se use»: puede usarse en lugares que no se ven desde aquí (hojas de estilo, otros
+  complementos), y la respuesta lo dice.
+- `update`: leyenda y descripción. El título y el texto alternativo, una copia de otro tamaño y renombrar el archivo
+  siguen en `post-manage`.
+- `delete`: **borra para siempre** uno o varios (hasta 20). La tarjeta dice dónde se usa cada uno y que no se puede
+  deshacer, y pide casilla. Si el sitio tiene la papelera de medios (`MEDIA_TRASH`), van ahí y se puede deshacer.
+- `replace`: cambia el ARCHIVO por el de otro adjunto de la biblioteca del mismo tipo y conserva el adjunto, su
+  dirección y sus usos. WordPress vuelve a generar los tamaños; los que existían y ya no se generan (otra proporción,
+  o la versión escalada de una imagen grande) se vuelven a crear con la imagen nueva, para que ninguna dirección de
+  antes quede rota. Los archivos de antes se copian a `uploads/digitalisimo-ai-undo/` (carpeta de nombre aleatorio) y
+  deshacer deja cada archivo y cada dato byte a byte como estaba; la copia se borra al deshacer o cuando el cambio
+  vence (30 días).
+- `edit_image`: girar, voltear o recortar con el editor de imágenes de WordPress (`wp_save_image()`): guarda un archivo
+  nuevo y conserva el original, como «Editar imagen». Donde la imagen ya estaba puesta por su dirección de antes se
+  sigue viendo la de antes, y la tarjeta lo dice. En un sitio que escribe encima (`IMAGE_EDIT_OVERWRITE`) no hay
+  vuelta atrás: la tarjeta lo dice y pide casilla.
+- **Fuera a propósito: traer un archivo de una dirección de internet.** `wp_safe_remote_get()` comprueba el nombre
+  del servidor, pero el nombre se vuelve a resolver al conectarse, así que hacerlo sin hueco pide fijar la IP
+  comprobada en cada salto y cortar las redirecciones a mano; eso merece su propia revisión de seguridad. La
+  herramienta no acepta direcciones y le dice al modelo que la persona suba el archivo al chat. Tampoco reemplaza por
+  un archivo de otro tipo (cambiaría la dirección y rompería los usos).
+
+### Lo que se amplió en las que ya había
+
+- **Menús** (`digitalisimo-ia/menus`): `edit` cambia las opciones de un elemento (abrir en otra pestaña, clases,
+  atributo de título, descripción, relación del enlace y la dirección de un enlace suelto) y, sin elemento, las del menú
+  (agregar solas las páginas nuevas); `add` acepta cualquier tipo de contenido o clasificación que WordPress deja poner
+  en menús, y archivos de tipos de contenido; `options` (sólo lee) dice qué vale.
+- **Widgets de barras laterales y pie** (`digitalisimo-ia/widgets`): `edit` (los heredados por su propio `update()`;
+  los de bloques por su marcado), `add` de cualquier widget registrado o de marcado de bloques (`kind: block`), mover a
+  «inactivos» y `options`. No acepta scripts, ni widgets sin ajustes declarados o que no son `WP_Widget`.
+- **Categorías, etiquetas y otras clasificaciones** (`digitalisimo-ia/post-terms`): `create_term` crea una sin ponerla
+  en nada (con deshacer) y alcanza las clasificaciones con pantalla propia aunque no sean públicas. No toca los datos
+  extra de una categoría (los de otros complementos).
+- **Comentarios** (`digitalisimo-ia/comments`): `delete` borra para siempre lo que está en spam o en la papelera y
+  `empty` vacía una de las dos (hasta 500 por llamada), ambos con casilla y sin deshacer; `edit` cambia también el
+  nombre, el sitio web y la fecha. El correo de quien comenta nunca sale ni se cambia.
+
+### Ya estaba (no se duplicó)
+
+Estado, programar, contraseña, papelera y borrado definitivo de contenidos, revisiones, imagen destacada, padre y
+plantilla; título, texto alternativo, copia de otro tamaño y nombre de archivo de una imagen (`post-manage`). Autor,
+asignar categorías y etiquetas, y cambiar, juntar o borrar una categoría (`post-terms`). Borradores de blog
+(`post-create`). Subir archivos desde el chat.
+
+### Presupuesto de instrucciones
+
+El texto fijo de la petición no creció: la línea del grupo en `digitalisimo-ia-more-tools` suma unos 150 caracteres
+y las descripciones de las herramientas que van siempre (menús, widgets, comentarios, categorías) se acortaron más que
+eso; el detalle nuevo de cada una se lee con `options`. Medido con todas las herramientas de IA Tools registradas:
+20 798 caracteres antes y 20 764 después (definiciones que van siempre más la herramienta de pedir grupos). Con el
+grupo `contenido` pedido, la petición lleva unos 6 400 caracteres más (unos 2 500 tokens) sólo en esa conversación.
+
+### Pruebas
+
+`tests/ia-assistant-contenido-editar.php` (E1–E13), `-contenido-bloques.php` (B1–B9, con un `parse_blocks()` y un
+`serialize_blocks()` como los del núcleo en `tests/ia-assistant-agent/bloques.php`) y `-contenido-medios.php` (M1–M10,
+con archivos de verdad), más lo nuevo en `-menus.php`, `-widgets.php`, `-terminos.php` y `-comentarios.php`. Con
+WordPress de verdad: `tests/playground/ia-assistant-contenido.sh` (sin red ni proveedores de IA).
+
+### Queda fuera
+
+- Traer un archivo de una dirección de internet (arriba, con su porqué).
+- Plantillas y partes del editor del sitio, estilos globales y menús de navegación de bloques.
+- El sello de la tarjeta en menús, widgets y categorías cuando el cambio no pide casilla (los que la piden ya van
+  atados a su plan por `Digitalisimo_AI_Confirm`); sí lo llevan las tres herramientas nuevas y comentarios.
+- Mover un comentario a otra entrada; vaciar más de 500 comentarios de una vez (se repite la llamada).
+- La desinstalación no borra los registros de cambios (`digitalisimo_ai_content_*_changes`) ni la carpeta de copias
+  de la biblioteca, como el resto de las opciones de IA Tools.
+
 ## Pendiente
 
 - «Crear mi sitio»: instalar WooCommerce desde la propia pantalla cuando se elige tienda (hoy se avisa y la tienda queda lista para cuando se active); deshacer la publicación con la copia guardada (`previous`); una página de ubicación con mapa (sin servicios de mapas externos); si PHP se corta justo después de que responde la IA de los textos, el reintento la vuelve a llamar (una consulta más); las tipografías del kit las carga el constructor como siempre (de Google Fonts, salvo que el sitio las tenga locales).

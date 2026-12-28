@@ -434,6 +434,31 @@ unlink( DIR . 'fachada-150x150.jpg' );
 $r = $go( array( 'action' => 'undo' ) );
 check( 'ok' === ( $r['status'] ?? '' ) && $antes === foto_de_todo( $fachada ), 'M7: un reemplazo que se cortó a medias se regresa desde su copia: ' . t_json( array( $r, array_diff_assoc( foto_de_todo( $fachada )[0], $antes[0] ) ) ) );
 
+// La copia de un cambio vencido se borra en el siguiente reemplazo; una recién hecha por otra persona, no.
+$und = UPLOADS . '/digitalisimo-ai-undo/';
+foreach ( array( 'vencida' => time() - 7200, 'reciente' => time() ) as $name => $when ) {
+	mkdir( $und . $name );
+	file_put_contents( $und . $name . '/x.jpg', 'x' );
+	touch( $und . $name, $when );
+}
+$go( array( 'action' => 'replace', 'media' => 'Fachada', 'with' => 'Fachada nueva' ) );
+check( ! is_dir( $und . 'vencida' ) && is_file( $und . 'reciente/x.jpg' ), 'M7: se borra la copia vencida y se respeta la recién hecha' );
+$go( array( 'action' => 'undo' ) );
+unlink( $und . 'reciente/x.jpg' );
+rmdir( $und . 'reciente' );
+check( $antes === foto_de_todo( $fachada ) && array() === glob( DIR . '*.tmp' ), 'M7: y no quedan archivos temporales en la biblioteca' );
+// Un dato dañado que apunta fuera de la carpeta de subidas no saca la escritura de ahí.
+$rel = $GLOBALS['meta'][ $fachada ]['_wp_attached_file'];
+mkdir( UPLOADS . '-fuera' );
+copy( DIR . 'mostrador.jpg', UPLOADS . '-fuera/x.jpg' );
+$GLOBALS['meta'][ $fachada ]['_wp_attached_file'] = '../' . basename( UPLOADS ) . '-fuera/x.jpg';
+$huella = md5_file( UPLOADS . '-fuera/x.jpg' );
+$ev     = t_ask( $NAME, array( 'action' => 'replace', 'media_id' => $fachada, 'with' => 'Fachada nueva' ) );
+check( $fail( $ev ) && $huella === md5_file( UPLOADS . '-fuera/x.jpg' ), 'M7: un archivo fuera de la carpeta de subidas no se reemplaza: ' . $said() );
+$GLOBALS['meta'][ $fachada ]['_wp_attached_file'] = $rel;
+unlink( UPLOADS . '-fuera/x.jpg' );
+rmdir( UPLOADS . '-fuera' );
+
 /* ---------------- M8 ---------------- */
 $antes = foto_de_todo( $marca );
 check( 'rojo' === color_en( DIR . 'marca.png', 1, 1 ) && 'otro' === color_en( DIR . 'marca.png', 38, 18 ), 'M8: la imagen de prueba lleva su marca arriba a la izquierda' );
