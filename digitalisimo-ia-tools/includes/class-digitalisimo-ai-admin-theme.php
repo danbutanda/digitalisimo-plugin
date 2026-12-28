@@ -32,6 +32,10 @@ defined( 'ABSPATH' ) || exit;
  *   Deshacer deja cada `theme_mod` exacto (lo quita si no existía).
  * - CSS adicional: `wp_update_custom_css_post()`, con la regla del Personalizador (sin `</style`). Es «cambio
  *   importante». La copia para deshacer es el CSS anterior; si pasa de COPY_MAX no hay deshacer y la casilla lo dice.
+ * - Lo que se guarda se ve antes: cada texto, CSS, plantilla o estilo sale ENTERO en la tarjeta (CARD_MAX; lo que no
+ *   cabe se niega diciendo el tope), y después de guardar se relee: si el sitio lo cambió al guardarlo (un saneado),
+ *   se regresa lo anterior y se dice. La copia para deshacer se comprueba guardada antes de escribir (open_entry())
+ *   y lleva sólo la rama que cambia, no la opción entera.
  * - Plantillas y partes: por la REST interna (`/wp/v2/templates/<tema>//<nombre>` y `/wp/v2/template-parts/…`), que
  *   crea la copia del usuario con su tema y su área. Restablecer borra la copia (el tema vuelve a mandar).
  * - Estilos globales: `set` {ruta: valor} y `remove` [rutas] sobre la configuración del usuario, por la REST interna
@@ -55,8 +59,14 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 	const PARTS       = array( 'options', 'css', 'templates', 'styles', 'template' );
 	/** Lo más que pesa una copia para deshacer; arriba de esto el cambio se hace sin deshacer y con casilla. */
 	const COPY_MAX    = 204800;
-	/** Lo más que pesa un CSS o una plantilla que se escribe por aquí. */
+	/** Lo más que pesa el CSS adicional entero después de un cambio. */
 	const TEXT_MAX    = 512000;
+	/**
+	 * Lo más que lleva «Ver detalles» de una tarjeta. La regla de toda la herramienta: lo que se guarda se enseña ENTERO
+	 * (en la frase o en los detalles); lo que no cabe aquí se niega antes de la tarjeta diciendo el tope. Nunca un
+	 * recorte callado.
+	 */
+	const CARD_MAX    = 60000;
 	/** Lo más que se le enseña al modelo de un CSS o una plantilla. */
 	const SHOWN_MAX   = 20000;
 	/** Ajustes del Personalizador que no son opciones del tema (o que van dentro de otra). */
@@ -685,12 +695,24 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 		return 'header' === $f['kind'] ? 'header_image_data' : $f['id'];
 	}
 
-	/** Los `theme_mod` u opciones que una opción puede tocar: tipo y nombre. */
-	private static function roots( array $f ) {
-		if ( 'header' === $f['kind'] ) {
-			return array( array( 'theme_mod', 'header_image' ), array( 'theme_mod', 'header_image_data' ) );
+	/**
+	 * Las ramas que una opción escribe, por su clave en el registro («theme_mod:pie[texto]»): tipo, raíz y claves dentro
+	 * de ella. La copia para deshacer lleva sólo esa rama, nunca a sus vecinas de la misma raíz.
+	 */
+	private static function branches( array $f ) {
+		$out = array();
+		foreach ( 'header' === $f['kind'] ? array( 'theme_mod:header_image', 'theme_mod:header_image_data' ) : array( $f['type'] . ':' . $f['id'] ) as $key ) {
+			$out[ $key ] = self::branch_of( $key );
 		}
-		return array( array( $f['type'], $f['base'] ) );
+		return $out;
+	}
+
+	/** «theme_mod:pie[texto]» → [theme_mod, pie, [texto]]. */
+	private static function branch_of( $key ) {
+		list( $type, $id ) = explode( ':', (string) $key, 2 ) + array( '', '' );
+		$keys              = preg_split( '/\[/', str_replace( ']', '', $id ) );
+		$base              = (string) array_shift( $keys );
+		return array( $type, $base, $keys );
 	}
 
 	/** El valor exacto guardado de un `theme_mod` u opción, y si existía. */
@@ -702,16 +724,63 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 		return is_array( $mods ) && array_key_exists( $base, $mods ) ? array( 'exists' => true, 'value' => $mods[ $base ] ) : array( 'exists' => false, 'value' => null );
 	}
 
-	private static function put_root( $type, $base, array $before ) {
-		if ( 'option' === $type ) {
-			return self::put_back( $base, $before );
+	/** El valor exacto guardado de una rama y si existía (`root`: si existía su raíz). */
+	private static function branch( array $at ) {
+		$root = self::root( $at[0], $at[1] );
+		$none = array( 'exists' => false, 'value' => null, 'root' => ! empty( $root['exists'] ) );
+		if ( empty( $root['exists'] ) ) {
+			return $none;
 		}
-		if ( empty( $before['exists'] ) ) {
+		$value = $root['value'];
+		foreach ( $at[2] as $key ) {
+			if ( ! is_array( $value ) || ! array_key_exists( $key, $value ) ) {
+				return $none;
+			}
+			$value = $value[ $key ];
+		}
+		return array( 'exists' => true, 'value' => $value, 'root' => true );
+	}
+
+	/** Regresa una rama a su copia sin tocar a sus vecinas (la quita si no existía); true si quedó así. */
+	private static function put_branch( array $at, array $before ) {
+		list( $type, $base, $keys ) = $at;
+		$whole                      = array( 'exists' => ! empty( $before['exists'] ), 'value' => $before['value'] ?? null );
+		if ( $keys ) {
+			$root  = self::root( $type, $base );
+			$value = ! empty( $root['exists'] ) && is_array( $root['value'] ) ? $root['value'] : array();
+			if ( ! empty( $before['exists'] ) ) {
+				$value = self::with( $value, $keys, $before['value'] );
+			} elseif ( self::has( $value, $keys ) ) {
+				$value = self::without( $value, $keys );
+			}
+			// La raíz que no existía y vuelve a quedar vacía, se quita.
+			$whole = array() === $value && empty( $before['root'] ) ? array( 'exists' => false, 'value' => null ) : array( 'exists' => true, 'value' => $value );
+		}
+		if ( 'option' === $type ) {
+			self::put_back( $base, $whole );
+		} elseif ( empty( $whole['exists'] ) ) {
 			remove_theme_mod( $base );
 		} else {
-			set_theme_mod( $base, $before['value'] );
+			set_theme_mod( $base, $whole['value'] );
 		}
-		return self::print_of( self::root( $type, $base ) ) === self::print_of( $before );
+		return self::print_of( self::branch( $at ) ) === self::print_of( $before );
+	}
+
+	/** La copia para deshacer, guardada y COMPROBADA antes de escribir: su identificador, o el error (y no se escribe). */
+	private static function open_entry( array $entry ) {
+		$id   = self::begin( $entry );
+		$kept = self::get( $id );
+		if ( ! $kept || ! array_key_exists( 'before', $kept ) || ! self::same( $kept['before'], $entry['before'] ) ) {
+			if ( $kept ) {
+				self::drop( $id );
+			}
+			return self::error( 'no_copy', 'No pude guardar la copia para deshacer este cambio, así que no cambié nada.', 422 );
+		}
+		return $id;
+	}
+
+	private static function too_big( $what, $how = 'Mándalo en partes más chicas.' ) {
+		return self::error( 'too_big', $what . ' de ' . number_format( self::CARD_MAX, 0, '', ' ' ) . ' caracteres, que es lo más que cabe en la tarjeta para verlo entero antes de aceptar. ' . $how, 422 );
 	}
 
 	/** La huella de un valor guardado (para saber si alguien lo cambió después). */
@@ -791,6 +860,7 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 		}
 		$manager = self::manager();
 		$changes = array();
+		$shown   = 0;
 		foreach ( $set as $id => $value ) {
 			$id = trim( (string) $id );
 			if ( ! isset( $fields[ $id ] ) ) {
@@ -827,13 +897,17 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 				continue;
 			}
 			$changes[ $id ] = array( 'label' => self::named( $f ), 'from' => self::say( $f, $now ), 'to' => self::say( $f, 'header' === $f['kind'] && is_array( $raw ) ? $raw['attachment_id'] : $to ), 'value' => $raw, 'expect' => $to );
-			// Un texto que no cabe en la frase de la tarjeta va entero a «Ver detalles»: nada se guarda sin verse.
-			if ( 'text' === $f['kind'] && is_string( $to ) && strlen( $to ) > 80 ) {
-				$changes[ $id ]['full'] = self::cut( $to, 4000 );
+			// Un texto que la frase de la tarjeta no enseña tal cual va ENTERO a «Ver detalles»: nada se guarda sin verse.
+			if ( 'text' === $f['kind'] && ( ! is_scalar( $to ) || self::clip( trim( (string) $to ), 80 ) !== (string) $to ) ) {
+				$changes[ $id ]['full'] = is_scalar( $to ) ? (string) $to : (string) wp_json_encode( $to, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+				$shown                 += strlen( $changes[ $id ]['full'] );
 			}
 		}
 		if ( ! $changes ) {
 			return self::error( 'nothing', 'Las opciones de tu tema ya están así: no hay nada que cambiar.' );
+		}
+		if ( $shown > self::CARD_MAX ) {
+			return self::too_big( 'Esos textos pasan', 'Cámbialos de uno en uno.' );
 		}
 		return array( 'do' => 'set_options', 'changes' => $changes );
 	}
@@ -883,10 +957,13 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 		if ( preg_match( '#</style(?:[\s/>]|$)#i', $css ) || preg_match( '#<script[\s>]|<\?php#i', $css ) ) {
 			return self::error( 'markup', 'Eso no es sólo CSS: trae marcado («</style» o un script), y WordPress no lo acepta. No cambié nada.' );
 		}
+		if ( strlen( $css ) > self::CARD_MAX ) {
+			return self::too_big( 'Ese CSS pasa', 'Mándalo en partes: la primera con el mode que querías y las demás con mode append.' );
+		}
 		$old = self::css_now();
 		$new = 'replace' === $mode ? $css : ( '' !== trim( $old ) ? rtrim( $old ) . "\n\n" : '' ) . $css;
 		if ( strlen( $new ) > self::TEXT_MAX ) {
-			return self::error( 'too_big', 'Ese CSS pesa demasiado para guardarlo por aquí.', 422 );
+			return self::error( 'too_big', 'Con eso, el CSS adicional de tu sitio pesaría demasiado para guardarlo por aquí.', 422 );
 		}
 		if ( $new === $old || ( '' === trim( $new ) && '' === trim( $old ) ) ) {
 			return self::error( 'nothing', 'El CSS adicional de tu sitio ya está así: no hay nada que cambiar.' );
@@ -1035,8 +1112,8 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 			return self::error( 'missing', 'Falta el contenido nuevo: content, en bloques de WordPress. Una plantilla vacía dejaría páginas en blanco.' );
 		}
 		$content = str_replace( "\r\n", "\n", $input['content'] );
-		if ( strlen( $content ) > self::TEXT_MAX ) {
-			return self::error( 'too_big', 'Ese contenido pesa demasiado para guardarlo por aquí.', 422 );
+		if ( strlen( $content ) > self::CARD_MAX ) {
+			return self::too_big( 'Ese contenido pasa', 'Una plantilla así de grande se cambia en el editor del sitio.' );
 		}
 		$count = self::blocks( $content );
 		if ( is_wp_error( $count ) ) {
@@ -1081,10 +1158,102 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 				return self::error( 'path', '«' . self::clip( (string) $path, 60 ) . '» no es una ruta de estilo: revisa «' . self::clip( $key, 30 ) . '».' );
 			}
 		}
-		if ( 'css' === end( $keys ) ) {
-			return self::error( 'elsewhere', 'El CSS no se cambia dentro de los estilos globales por aquí: usa action set_css (el CSS adicional de WordPress).' );
+		if ( in_array( 'css', array_map( 'strtolower', $keys ), true ) ) {
+			return self::css_elsewhere();
 		}
 		return $keys;
+	}
+
+	private static function css_elsewhere() {
+		return self::error( 'elsewhere', 'El CSS no se cambia dentro de los estilos globales por aquí: usa action set_css (el CSS adicional de WordPress).' );
+	}
+
+	private static function is_list( array $value ) {
+		return array_keys( $value ) === range( 0, count( $value ) - 1 );
+	}
+
+	/** @return true|WP_Error ¿Sirve ese valor (una hoja, o una lista entera) para un estilo? Sin CSS ni marcado en ningún nivel. */
+	private static function style_value( $name, $value, $depth = 0 ) {
+		$bad = self::error( 'value', 'Ese valor no sirve para «' . $name . '». Para quitar un estilo usa remove.' );
+		if ( is_array( $value ) ) {
+			if ( ! $value || $depth > 6 ) {
+				return $bad;
+			}
+			foreach ( $value as $key => $inner ) {
+				if ( 0 === strcasecmp( (string) $key, 'css' ) ) {
+					return self::css_elsewhere();
+				}
+				if ( ! is_int( $key ) && ! preg_match( '#^[A-Za-z0-9_:/-]{1,60}$#', (string) $key ) ) {
+					return $bad;
+				}
+				$ok = self::style_value( $name, $inner, $depth + 1 );
+				if ( is_wp_error( $ok ) ) {
+					return $ok;
+				}
+			}
+			return true;
+		}
+		if ( null === $value || is_object( $value ) || ( is_string( $value ) && ( strlen( $value ) > 2000 || preg_match( '#</style|<script#i', $value ) ) ) ) {
+			return $bad;
+		}
+		return true;
+	}
+
+	/**
+	 * Un valor como hojas: un objeto se cambia hoja por hoja (cada una con su frase en la tarjeta, y se mezcla con lo
+	 * que ya había); una lista se reemplaza entera (y va entera a «Ver detalles»).
+	 *
+	 * @return array<string,array{0:string[],1:mixed}>|WP_Error ruta => [claves, valor].
+	 */
+	private static function leaves( array $keys, $value, $depth = 0 ) {
+		$name = implode( '.', $keys );
+		if ( is_array( $value ) && $value && ! self::is_list( $value ) ) {
+			$out = array();
+			foreach ( $value as $key => $inner ) {
+				if ( $depth > 8 || ! preg_match( '#^[A-Za-z0-9_:/-]{1,60}$#', (string) $key ) ) {
+					return self::error( 'path', '«' . self::clip( $name . '.' . $key, 60 ) . '» no es una ruta de estilo.' );
+				}
+				$more = self::path( $name . '.' . $key );
+				$got  = is_wp_error( $more ) ? $more : self::leaves( $more, $inner, $depth + 1 );
+				if ( is_wp_error( $got ) ) {
+					return $got;
+				}
+				$out += $got;
+			}
+			return $out;
+		}
+		$ok = self::style_value( $name, $value );
+		return is_wp_error( $ok ) ? $ok : array( $name => array( $keys, $value ) );
+	}
+
+	/** Una lista, hoja por hoja, para «Ver detalles»: [nombre (1, clave), valor]. */
+	private static function list_rows( $label, $value, array $trail = array() ) {
+		if ( ! is_array( $value ) ) {
+			return array( array( $label . ( $trail ? ' (' . implode( ', ', $trail ) . ')' : '' ), is_bool( $value ) ? ( $value ? 'sí' : 'no' ) : (string) $value ) );
+		}
+		$rows = array();
+		foreach ( $value as $key => $inner ) {
+			$rows = array_merge( $rows, self::list_rows( $label, $inner, array_merge( $trail, array( is_int( $key ) ? $key + 1 : $key ) ) ) );
+		}
+		return $rows;
+	}
+
+	/**
+	 * Las filas de «Ver detalles» con un nombre que la tarjeta no confunda: toma por filas viejas las que llevan «›»,
+	 * «(número)» o se llaman «Herramienta», y las cambiaría por otras (legacy_details()): lo guardado dejaría de verse.
+	 */
+	private static function rows( array $rows ) {
+		foreach ( $rows as $i => $row ) {
+			$label          = str_replace( array( '›', '(número)' ), array( '/', '(numero)' ), (string) $row[0] );
+			$rows[ $i ][0] = 'Herramienta' === $label ? '«Herramienta»' : $label;
+		}
+		return array_values( $rows );
+	}
+
+	/** ¿La frase de la tarjeta enseña ese texto tal cual (o lo nombra sin perder nada, como un valor del tema)? */
+	private static function style_whole( $text ) {
+		$text = (string) $text;
+		return self::clip( trim( $text ), 60 ) === $text || preg_match( '/^var:preset\|[a-z-]+\|[a-z0-9-]+$/i', $text ) || preg_match( '/^var\(--wp--preset--[a-z-]+--[a-z0-9-]+\)$/i', $text );
 	}
 
 	private static function has( array $tree, array $keys ) {
@@ -1139,7 +1308,8 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 			if ( is_array( $value ) && ! isset( $value[0] ) ) {
 				$out += self::flat( $value, $path );
 			} else {
-				$out[ $path ] = is_array( $value ) ? self::cut( (string) wp_json_encode( $value ), 300 ) : $value;
+				$json         = is_array( $value ) ? (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) : '';
+				$out[ $path ] = is_array( $value ) ? ( strlen( $json ) > 300 ? self::cut( $json, 300 ) . '… (recortado)' : $json ) : $value;
 			}
 		}
 		return $out;
@@ -1147,7 +1317,8 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 
 	private static function style_say( $value ) {
 		if ( is_array( $value ) ) {
-			return 'varios valores';
+			// Lo que se guarda nunca se dice así sin más: una lista nueva va entera a «Ver detalles».
+			return $value && self::is_list( $value ) ? 'una lista con ' . self::count_words( count( $value ), 'elemento', 'elementos' ) : self::count_words( count( self::flat( $value ) ), 'valor', 'valores' );
 		}
 		if ( is_bool( $value ) ) {
 			return $value ? 'sí' : 'no';
@@ -1192,7 +1363,7 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 			$side = $sides[ end( $keys ) ];
 			$rest = implode( '.', array_slice( $keys, 0, -1 ) );
 		}
-		$prop = isset( $props[ $rest ] ) ? $props[ $rest ] . $side : '«' . implode( ' › ', $keys ) . '»';
+		$prop = isset( $props[ $rest ] ) ? $props[ $rest ] . $side : '«' . implode( ' · ', $keys ) . '»';
 		if ( '' !== $who ) {
 			$of = 0 === strpos( $who, 'el ' ) ? 'del ' . substr( $who, 3 ) : 'de ' . $who;
 		} else {
@@ -1235,25 +1406,41 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 			$changes[ implode( '.', $keys ) ] = array( 'name' => self::style_words( $keys ), 'from' => self::style_say( self::dig( $config, $keys ) ), 'to' => null );
 			$config                           = self::without( $config, $keys );
 		}
+		$rows = array();
 		foreach ( $set as $path => $value ) {
-			$keys = self::path( $path );
-			if ( is_wp_error( $keys ) ) {
-				return $keys;
+			$keys   = self::path( $path );
+			$leaves = is_wp_error( $keys ) ? $keys : self::leaves( $keys, $value );
+			if ( is_wp_error( $leaves ) ) {
+				return $leaves;
 			}
-			$name = implode( '.', $keys );
-			if ( null === $value || is_object( $value ) || ( is_array( $value ) && strlen( (string) wp_json_encode( $value ) ) > 20000 ) || ( is_string( $value ) && ( strlen( $value ) > 2000 || preg_match( '#</style|<script#i', $value ) ) ) ) {
-				return self::error( 'value', 'Ese valor no sirve para «' . $name . '». Para quitar un estilo usa remove.' );
+			foreach ( $leaves as $name => $leaf ) {
+				list( $at, $new ) = $leaf;
+				$had              = self::has( $config, $at );
+				$old              = $had ? self::dig( $config, $at ) : null;
+				if ( $had && self::same( $old, $new ) && gettype( $old ) === gettype( $new ) ) {
+					continue;
+				}
+				$words            = self::style_words( $at );
+				$changes[ $name ] = array( 'name' => $words, 'from' => $had ? self::style_say( $old ) : null, 'to' => self::style_say( $new ) );
+				// Lo que la frase no enseña tal cual va ENTERO a «Ver detalles»: una fila por hoja.
+				if ( is_array( $new ) ) {
+					$rows = array_merge( $rows, self::list_rows( $words, $new ) );
+				} elseif ( is_string( $new ) && ! self::style_whole( $new ) ) {
+					$rows[] = array( $words, $new );
+				}
+				$config          = self::with( $config, $at, $new );
+				$placed[ $name ] = $at;
 			}
-			$had = self::has( $config, $keys );
-			if ( $had && self::same( self::dig( $config, $keys ), $value ) && gettype( self::dig( $config, $keys ) ) === gettype( $value ) ) {
-				continue;
-			}
-			$changes[ $name ] = array( 'name' => self::style_words( $keys ), 'from' => $had ? self::style_say( self::dig( $config, $keys ) ) : null, 'to' => self::style_say( $value ) );
-			$config           = self::with( $config, $keys, $value );
-			$placed[ $name ]  = $keys;
 		}
 		if ( ! $changes ) {
 			return self::error( 'nothing', 'Los estilos de tu tema ya están así: no hay nada que cambiar.' );
+		}
+		$shown = 0;
+		foreach ( $rows as $row ) {
+			$shown += strlen( $row[0] ) + strlen( $row[1] );
+		}
+		if ( $shown > self::CARD_MAX || count( $changes ) > 60 ) {
+			return self::too_big( 'Esos estilos pasan', 'Cámbialos en varias veces.' );
 		}
 		// La forma la decide WordPress: lo que su esquema no reconoce, lo tira; eso no se guarda a medias.
 		if ( $placed && class_exists( 'WP_Theme_JSON' ) ) {
@@ -1269,7 +1456,7 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 				}
 			}
 		}
-		return array( 'do' => 'set_styles', 'changes' => $changes, 'config' => $config, 'old' => md5( $now['raw'] ) );
+		return array( 'do' => 'set_styles', 'changes' => $changes, 'rows' => $rows, 'config' => $config, 'old' => md5( $now['raw'] ) );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -1298,20 +1485,21 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 		if ( is_wp_error( $manager ) || is_wp_error( $fields ) ) {
 			return is_wp_error( $manager ) ? $manager : $fields;
 		}
-		$roots = array();
-		$said  = array();
+		$at   = array();
+		$said = array();
 		foreach ( $plan['changes'] as $id => $change ) {
-			foreach ( self::roots( $fields[ $id ] ) as $root ) {
-				$roots[ $root[0] . ':' . $root[1] ] = $root;
-			}
+			$at    += self::branches( $fields[ $id ] );
 			$said[] = array( $change['label'], $change['from'], $change['to'] );
 		}
 		$before = array();
-		foreach ( $roots as $key => $root ) {
-			$before[ $key ] = self::root( $root[0], $root[1] );
+		foreach ( $at as $key => $branch ) {
+			$before[ $key ] = self::branch( $branch );
 		}
-		$entry = self::begin( array( 'do' => 'set_options', 'theme' => (string) get_stylesheet(), 'before' => $before, 'after' => array(), 'said' => $said ) );
-		$bad   = '';
+		$entry = self::open_entry( array( 'do' => 'set_options', 'theme' => (string) get_stylesheet(), 'ids' => array_map( 'strval', array_keys( $plan['changes'] ) ), 'before' => $before, 'after' => array(), 'said' => $said ) );
+		if ( is_wp_error( $entry ) ) {
+			return $entry;
+		}
+		$bad = '';
 		try {
 			self::scoped(
 				$manager,
@@ -1329,6 +1517,7 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 		} catch ( \Throwable $e ) {
 			$bad = 'las opciones de tu tema';
 		}
+		// Se relee: cada opción tiene que haber quedado como la tarjeta dijo.
 		foreach ( $plan['changes'] as $id => $change ) {
 			if ( '' === $bad && ! self::equal( $fields[ $id ], self::now( $fields[ $id ] ), $change['expect'] ) ) {
 				$bad = $change['label'];
@@ -1336,9 +1525,9 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 		}
 		if ( '' !== $bad ) {
 			$left = array();
-			foreach ( $roots as $key => $root ) {
-				if ( ! self::put_root( $root[0], $root[1], $before[ $key ] ) ) {
-					$left[] = '«' . $root[1] . '»';
+			foreach ( $at as $key => $branch ) {
+				if ( ! self::put_branch( $branch, $before[ $key ] ) ) {
+					$left[] = '«' . $branch[1] . '»';
 				}
 			}
 			if ( ! $left ) {
@@ -1347,8 +1536,8 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 			return self::failed( 'No pude guardar ' . $bad, ! $left, self::join( $left ) );
 		}
 		$after = array();
-		foreach ( $roots as $key => $root ) {
-			$after[ $key ] = self::print_of( self::root( $root[0], $root[1] ) );
+		foreach ( $at as $key => $branch ) {
+			$after[ $key ] = self::print_of( self::branch( $branch ) );
 		}
 		self::done( $entry, array( 'after' => $after ) );
 		return array( 'ok' => true, 'hecho' => self::option_lines( $said ) ) + self::note( $entry );
@@ -1356,23 +1545,36 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 
 	private static function apply_css( array $plan ) {
 		$old   = self::css_now();
-		$entry = $plan['undo'] ? self::begin( array( 'do' => 'set_css', 'theme' => (string) get_stylesheet(), 'before' => $old, 'after' => '' ) ) : '';
-		$saved = wp_update_custom_css_post( $plan['new'], array( 'stylesheet' => get_stylesheet() ) );
+		$args  = array( 'stylesheet' => get_stylesheet() );
+		$entry = '';
+		if ( $plan['undo'] ) {
+			$entry = self::open_entry( array( 'do' => 'set_css', 'theme' => (string) get_stylesheet(), 'before' => $old, 'after' => '' ) );
+			if ( is_wp_error( $entry ) ) {
+				return $entry;
+			}
+		}
+		$saved = wp_update_custom_css_post( $plan['new'], $args );
 		$now   = self::css_now();
-		if ( is_wp_error( $saved ) || ( $now === $old && $plan['new'] !== $old ) ) {
-			// WordPress no guardó nada: es un «no se hizo».
+		// Se relee: tiene que haber quedado el CSS que la tarjeta dijo, tal cual.
+		if ( ! is_wp_error( $saved ) && $now === $plan['new'] ) {
 			if ( '' !== $entry ) {
-				self::drop( $entry );
+				self::done( $entry, array( 'after' => md5( $now ) ) );
 			}
-			if ( $now === $old ) {
-				return self::error( 'not_saved', 'WordPress no dejó guardar el CSS' . ( is_wp_error( $saved ) ? ' («' . self::clip( (string) $saved->get_error_message(), 120 ) . '»)' : '' ) . '. No cambié nada.', 422 );
-			}
-			return self::failed( 'No pude guardar bien el CSS', false, 'el CSS adicional quedó distinto de como estaba' );
+			return array( 'ok' => true, 'hecho' => self::css_line( $plan, true ), 'lineas' => self::lines( $now ) ) + self::note( $entry );
 		}
-		if ( '' !== $entry ) {
-			self::done( $entry, array( 'after' => md5( $now ) ) );
+		$wrote = $now !== $old;
+		if ( $wrote ) {
+			// El sitio lo cambió al guardarlo (un saneado): no se deja algo que la persona no vio.
+			wp_update_custom_css_post( $old, $args );
 		}
-		return array( 'ok' => true, 'hecho' => self::css_line( $plan, true ), 'lineas' => self::lines( $now ) ) + self::note( $entry );
+		$back = self::css_now() === $old;
+		if ( $back && '' !== $entry ) {
+			self::drop( $entry );
+		}
+		if ( ! $wrote ) {
+			return self::error( 'not_saved', 'WordPress no dejó guardar el CSS' . ( is_wp_error( $saved ) ? ' («' . self::clip( (string) $saved->get_error_message(), 120 ) . '»)' : '' ) . '. No cambié nada.', 422 );
+		}
+		return self::failed( 'Tu sitio no dejó guardar ese CSS tal cual: lo cambia al guardarlo', $back, 'el CSS adicional quedó distinto de como estaba' );
 	}
 
 	/** Una llamada a la REST interna de WordPress: los datos que contesta, o su error. */
@@ -1414,25 +1616,50 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 		if ( ! $before ) {
 			return self::error( 'not_found', 'Ya no encontré ' . $plan['words'] . '. No cambié nada.' );
 		}
-		$entry = $plan['undo'] ? self::begin( array( 'do' => $plan['do'], 'theme' => (string) get_stylesheet(), 'kind' => $plan['kind'], 'tpl' => $plan['id'], 'words' => $plan['words'], 'before' => $before, 'after' => '' ) ) : '';
+		$entry = '';
+		if ( $plan['undo'] ) {
+			$entry = self::open_entry( array( 'do' => $plan['do'], 'theme' => (string) get_stylesheet(), 'kind' => $plan['kind'], 'tpl' => $plan['id'], 'words' => $plan['words'], 'before' => $before, 'after' => '' ) );
+			if ( is_wp_error( $entry ) ) {
+				return $entry;
+			}
+		}
 		$route = self::route( $plan['kind'], $plan['id'] );
 		$res   = $reset ? self::rest( 'DELETE', $route, array( 'force' => true ) ) : self::rest( 'POST', $route, array( 'content' => $plan['content'] ) );
 		$now   = self::tpl_state( $plan['kind'], $plan['id'] );
-		$same  = $now && $now['custom'] === $before['custom'] && $now['content'] === $before['content'];
-		$fine  = ! is_wp_error( $res ) && $now && ( $reset ? ! $now['custom'] : $now['custom'] && ! $same );
-		if ( ! $fine ) {
-			if ( $same && '' !== $entry ) {
-				self::drop( $entry );
+		$same  = self::tpl_same( $now, $before );
+		// Se relee: restablecida, ya no tiene copia; editada, su copia dice lo que la tarjeta dijo, tal cual.
+		if ( ! is_wp_error( $res ) && $now && ( $reset ? ! $now['custom'] : $now['custom'] && $now['content'] === $plan['content'] ) ) {
+			if ( '' !== $entry ) {
+				self::done( $entry, array( 'after' => $reset ? '' : md5( $now['content'] ) ) );
 			}
-			if ( $same ) {
-				return self::error( 'not_saved', 'WordPress no dejó ' . ( $reset ? 'quitar los cambios de ' : 'guardar ' ) . $plan['words'] . ( is_wp_error( $res ) ? ' («' . self::clip( (string) $res->get_error_message(), 120 ) . '»)' : '' ) . '. No cambié nada.', 422 );
-			}
-			return self::failed( 'No pude ' . ( $reset ? 'quitar los cambios de ' : 'guardar bien ' ) . $plan['words'], false, $plan['words'] . ' quedó distinta de como estaba' );
+			return array( 'ok' => true, 'hecho' => $reset ? self::ucfirst( $plan['words'] ) . ' volvió a quedar como la trae tu tema.' : 'Guardé el contenido nuevo de ' . $plan['words'] . '.' ) + self::note( $entry );
 		}
-		if ( '' !== $entry ) {
-			self::done( $entry, array( 'after' => $reset ? '' : md5( $now['content'] ) ) );
+		if ( ! $same ) {
+			// Algo se escribió y no es lo que la persona vio (el sitio lo cambió al guardarlo): se regresa.
+			self::tpl_back( $route, $before, $now );
+			$now = self::tpl_state( $plan['kind'], $plan['id'] );
 		}
-		return array( 'ok' => true, 'hecho' => $reset ? self::ucfirst( $plan['words'] ) . ' volvió a quedar como la trae tu tema.' : 'Guardé el contenido nuevo de ' . $plan['words'] . '.' ) + self::note( $entry );
+		$back = self::tpl_same( $now, $before );
+		if ( $back && '' !== $entry ) {
+			self::drop( $entry );
+		}
+		if ( $same ) {
+			return self::error( 'not_saved', 'WordPress no dejó ' . ( $reset ? 'quitar los cambios de ' : 'guardar ' ) . $plan['words'] . ( is_wp_error( $res ) ? ' («' . self::clip( (string) $res->get_error_message(), 120 ) . '»)' : '' ) . '. No cambié nada.', 422 );
+		}
+		return self::failed( $reset ? 'No pude quitar los cambios de ' . $plan['words'] : 'Tu sitio no dejó guardar ' . $plan['words'] . ' tal cual: cambia el contenido al guardarlo', $back, $plan['words'] . ' quedó distinta de como estaba' );
+	}
+
+	private static function tpl_same( $now, array $before ) {
+		return is_array( $now ) && $now['custom'] === $before['custom'] && $now['content'] === $before['content'];
+	}
+
+	/** Deja una plantilla como dice su copia: sin la copia del usuario, o con el contenido que tenía. */
+	private static function tpl_back( $route, array $before, $now ) {
+		if ( empty( $before['custom'] ) ) {
+			return self::rest( 'DELETE', $route, array( 'force' => true ) );
+		}
+		// La copia que hay que volver a crear lleva también su título y su descripción.
+		return self::rest( 'POST', $route, array( 'content' => (string) $before['content'] ) + ( is_array( $now ) && ! empty( $now['custom'] ) ? array() : array( 'title' => (string) ( $before['title'] ?? '' ), 'description' => (string) ( $before['description'] ?? '' ) ) ) );
 	}
 
 	private static function fresh_styles() {
@@ -1464,7 +1691,10 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 			$said[] = array( $change['name'], $change['from'], $change['to'] );
 		}
 		$before = $now['id'] > 0 ? $now['raw'] : self::fresh_styles();
-		$entry  = self::begin( array( 'do' => 'set_styles', 'theme' => (string) get_stylesheet(), 'post' => $post, 'before' => $before, 'after' => '', 'said' => $said ) );
+		$entry  = self::open_entry( array( 'do' => 'set_styles', 'theme' => (string) get_stylesheet(), 'post' => $post, 'before' => $before, 'after' => '', 'said' => $said ) );
+		if ( is_wp_error( $entry ) ) {
+			return $entry;
+		}
 		$res    = self::rest( 'POST', '/wp/v2/global-styles/' . $post, array( 'styles' => $plan['config']['styles'], 'settings' => $plan['config']['settings'] ) );
 		$after  = self::styles_now();
 		$lost   = array();
@@ -1506,9 +1736,21 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 		$moved = self::error( 'changed_since', 'Después de ese cambio alguien volvió a cambiar lo mismo: no lo deshago para no borrar ese cambio.', 409 );
 		switch ( $do ) {
 			case 'set_options':
+				if ( ! current_user_can( 'customize' ) ) {
+					return self::no_design();
+				}
+				// La capacidad propia de cada ajuste, como al cambiarlo: fields() sólo trae lo que su usuario puede usar.
+				$fields = self::fields();
+				if ( is_wp_error( $fields ) ) {
+					return $fields;
+				}
+				foreach ( (array) ( $entry['ids'] ?? array() ) as $id ) {
+					if ( ! isset( $fields[ $id ] ) ) {
+						return self::forbidden( 'Ese cambio tocó una opción que tu usuario no puede cambiar (o que tu tema ya no tiene): no lo deshago.' );
+					}
+				}
 				foreach ( (array) ( $entry['after'] ?? array() ) as $key => $print ) {
-					list( $type, $base ) = explode( ':', (string) $key, 2 ) + array( '', '' );
-					if ( self::print_of( self::root( $type, $base ) ) !== $print ) {
+					if ( self::print_of( self::branch( self::branch_of( $key ) ) ) !== $print ) {
 						return $moved;
 					}
 				}
@@ -1544,8 +1786,7 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 			case 'set_options':
 				$left = 0;
 				foreach ( array_reverse( (array) $entry['before'], true ) as $key => $before ) {
-					list( $type, $base ) = explode( ':', (string) $key, 2 ) + array( '', '' );
-					$left               += self::put_root( $type, $base, (array) $before ) ? 0 : 1;
+					$left += self::put_branch( self::branch_of( $key ), (array) $before ) ? 0 : 1;
 				}
 				// Los temas rehacen sus cachés de estilos con este aviso; si el Personalizador no carga, se queda sin él.
 				$manager = self::manager();
@@ -1569,14 +1810,9 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 				return self::put_styles( (int) $entry['post'], (string) $entry['before'] ) ? array( 'ok' => true, 'hecho' => self::style_lines( (array) ( $entry['said'] ?? array() ), true ) ) : $fail;
 		}
 		$before = (array) $entry['before'];
-		$route  = self::route( (string) $entry['kind'], (string) $entry['tpl'] );
-		if ( 'edit_template' === $plan['do'] && empty( $before['custom'] ) ) {
-			$res = self::rest( 'DELETE', $route, array( 'force' => true ) );
-		} else {
-			$res = self::rest( 'POST', $route, array( 'content' => (string) $before['content'] ) + ( 'reset_template' === $plan['do'] ? array( 'title' => (string) $before['title'], 'description' => (string) $before['description'] ) : array() ) );
-		}
-		$now = self::tpl_state( (string) $entry['kind'], (string) $entry['tpl'] );
-		$ok  = ! is_wp_error( $res ) && $now && $now['custom'] === ! empty( $before['custom'] ) && ( ! $now['custom'] || $now['content'] === (string) $before['content'] );
+		$res    = self::tpl_back( self::route( (string) $entry['kind'], (string) $entry['tpl'] ), $before, self::tpl_state( (string) $entry['kind'], (string) $entry['tpl'] ) );
+		$now    = self::tpl_state( (string) $entry['kind'], (string) $entry['tpl'] );
+		$ok     = ! is_wp_error( $res ) && $now && $now['custom'] === ! empty( $before['custom'] ) && ( ! $now['custom'] || $now['content'] === (string) $before['content'] );
 		return $ok ? array( 'ok' => true, 'hecho' => self::ucfirst( (string) $entry['words'] ) . ' quedó como estaba antes de mi cambio.' ) : $fail;
 	}
 
@@ -1626,12 +1862,6 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 		return ( $done ? 'Reemplacé' : 'Voy a reemplazar' ) . ' todo el CSS adicional de tu sitio: ' . ( $done ? 'tenía ' : 'hoy tiene ' ) . self::line_words( $had ) . ( $done ? ' y quedaron ' : ' y quedarían ' ) . $left . '.';
 	}
 
-	/** El texto de un detalle: lo primero, y cuánto falta. */
-	private static function detail( $text ) {
-		$text = (string) $text;
-		return strlen( $text ) > 4000 ? self::cut( $text, 4000 ) . "\n… (sigue: " . self::line_words( self::lines( $text ) ) . ' en total)' : $text;
-	}
-
 	public static function card( array $input ) {
 		$plan = self::plan( $input );
 		if ( is_wp_error( $plan ) ) {
@@ -1648,18 +1878,13 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 						$rows[] = array( $change['label'], $change['full'] );
 					}
 				}
-				return array( 'text' => 'Voy a cambiar en las opciones de tu tema: ' . implode( ' ', self::option_lines( $said ) ), 'undo' => true, 'ack' => false, 'details' => $rows );
+				return array( 'text' => 'Voy a cambiar en las opciones de tu tema: ' . implode( ' ', self::option_lines( $said ) ), 'undo' => true, 'ack' => false, 'details' => self::rows( $rows ) );
 			case 'set_styles':
 				$said = array();
-				$rows = array();
-				foreach ( $plan['changes'] as $path => $change ) {
+				foreach ( $plan['changes'] as $change ) {
 					$said[] = array( $change['name'], $change['from'], $change['to'] );
-					$value  = null !== $change['to'] ? self::dig( $plan['config'], explode( '.', $path ) ) : null;
-					if ( is_array( $value ) ) {
-						$rows[] = array( $change['name'], self::cut( (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ), 600 ) );
-					}
 				}
-				return array( 'text' => 'Voy a cambiar en los estilos de tu tema: ' . implode( ' ', self::style_lines( $said ) ), 'undo' => true, 'ack' => false, 'details' => $rows );
+				return array( 'text' => 'Voy a cambiar en los estilos de tu tema: ' . implode( ' ', self::style_lines( $said ) ), 'undo' => true, 'ack' => false, 'details' => self::rows( $plan['rows'] ) );
 			case 'set_css':
 				return array(
 					'text'      => self::css_line( $plan ),
@@ -1667,7 +1892,7 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 					'final'     => 'Cambia cómo se ve todo tu sitio.' . ( $plan['undo'] ? '' : ' ' . $heavy ),
 					'ack'       => true,
 					'ack_label' => $plan['undo'] ? 'Sí, entiendo que cambia cómo se ve todo mi sitio.' : 'Sí, entiendo que no se puede deshacer.',
-					'details'   => '' !== $plan['css'] ? array( array( 'replace' === $plan['mode'] ? 'El CSS nuevo' : 'El CSS que se agrega', self::detail( $plan['css'] ) ) ) : array(),
+					'details'   => '' !== $plan['css'] ? array( array( 'replace' === $plan['mode'] ? 'El CSS nuevo' : 'El CSS que se agrega', $plan['css'] ) ) : array(),
 				);
 			case 'reset_template':
 				return array(
@@ -1685,7 +1910,7 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 			'final'     => 'Cambia todas las páginas de tu sitio que la usan.' . ( $plan['undo'] ? '' : ' ' . $heavy ),
 			'ack'       => true,
 			'ack_label' => $plan['undo'] ? 'Sí, entiendo que cambia todas las páginas que la usan.' : 'Sí, entiendo que no se puede deshacer.',
-			'details'   => array( array( 'El contenido nuevo', self::detail( $plan['content'] ) ) ),
+			'details'   => array( array( 'El contenido nuevo', $plan['content'] ) ),
 		);
 	}
 

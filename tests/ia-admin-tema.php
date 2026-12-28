@@ -18,7 +18,11 @@
  *   T12 la tarjeta va sellada: si algo cambió entre mostrarla y confirmarla, no se escribe;
  *   T13 lo que falla al guardar regresa lo hecho y es 500; si el Personalizador no carga se dice y no se toca nada;
  *   T14 por el MCP externo, lo importante va en dos pasos;
- *   T15 no deshace si alguien cambió después ni con otro tema activo.
+ *   T15 no deshace si alguien cambió después ni con otro tema activo;
+ *   T16 lo que se guarda se ve ENTERO en la tarjeta o se niega diciendo el tope (nunca un recorte callado); en los
+ *       estilos, ni CSS ni marcado en ningún nivel, y un objeto va hoja por hoja;
+ *   T17 si el sitio cambia lo guardado (un saneado), se regresa lo anterior y es 500; sin copia guardada no se escribe;
+ *       deshacer exige el permiso propio de cada ajuste; el registro lleva sólo la rama que cambió.
  * Falla con el código de 1019e04f (la herramienta no existe). Uso: php tests/ia-admin-tema.php
  */
 $admin = array( 'theme' );
@@ -43,6 +47,7 @@ function wp_get_custom_css_post( $s = '' ) { foreach ( $GLOBALS['posts'] as $p )
 function wp_update_custom_css_post( $css, $args = array() ) {
 	if ( ! empty( $GLOBALS['css_fail'] ) ) return new WP_Error( 'db_update_error', 'sin base de datos' );
 	$p = wp_get_custom_css_post();
+	if ( isset( $GLOBALS['css_filter'] ) ) $css = call_user_func( $GLOBALS['css_filter'], $css );
 	if ( $p ) { $p->post_content = $css; return $p; }
 	return get_post( wp_insert_post( array( 'post_type' => 'custom_css', 'post_status' => 'publish', 'post_name' => get_stylesheet(), 'post_content' => $css ) ) );
 }
@@ -144,6 +149,10 @@ add_action( 'customize_register', function ( $wp ) {
 	$wp->add_setting( 'header_image', array( 'default' => '' ) );
 	$wp->add_setting( new Fake_Header_Data_Setting( $wp, 'header_image_data' ) );
 	$wp->add_control( 'header_image', array( 'type' => 'header', 'label' => 'Imagen de cabecera', 'section' => 'diseno', 'settings' => array( 'default' => 'header_image', 'data' => 'header_image_data' ) ) );
+	$wp->add_setting( 'aviso', array( 'default' => '' ) );
+	$wp->add_control( 'aviso', array( 'type' => 'textarea', 'label' => 'Pie › Aviso legal', 'section' => 'diseno' ) );
+	$wp->add_setting( 'solo_admin', array( 'default' => '', 'capability' => 'manage_options' ) );
+	$wp->add_control( 'solo_admin', array( 'type' => 'text', 'label' => 'Aviso de administración', 'section' => 'diseno' ) );
 	// De otras herramientas, del núcleo o de tipos propios: no son opciones del tema.
 	$wp->add_setting( 'blogname', array( 'type' => 'option', 'capability' => 'manage_options' ) );
 	$wp->add_control( 'blogname', array( 'label' => 'Título del sitio' ) );
@@ -206,11 +215,13 @@ add_filter( 'digitalisimo_ai_admin_theme_rest', function ( $pre, $method, $route
 			wp_delete_post( $t->wp_id, true );
 			return array( 'deleted' => true );
 		}
+		if ( isset( $GLOBALS['content_filter'] ) ) $params['content'] = call_user_func( $GLOBALS['content_filter'], $params['content'] );
 		if ( 'custom' === $t->source ) { $GLOBALS['posts'][ $t->wp_id ]->post_content = $params['content']; } else { wp_insert_post( array( 'post_type' => $type, 'post_status' => 'publish', 'post_name' => $t->slug, 'post_title' => $params['title'] ?? $t->title, 'post_content' => $params['content'] ) ); }
 		return array( 'id' => $m[2] );
 	}
 	if ( preg_match( '#^/wp/v2/global-styles/(\d+)$#', $route, $m ) && isset( $GLOBALS['posts'][ (int) $m[1] ] ) ) {
 		// Como el controlador del núcleo: styles y settings enteros, la marca y la versión, en ese orden.
+		if ( isset( $GLOBALS['styles_filter'] ) ) $params['styles'] = call_user_func( $GLOBALS['styles_filter'], $params['styles'] );
 		$GLOBALS['posts'][ (int) $m[1] ]->post_content = json_encode( array( 'styles' => $params['styles'], 'settings' => $params['settings'], 'isGlobalStylesUserThemeJSON' => true, 'version' => 3 ), JSON_UNESCAPED_SLASHES );
 		return array( 'id' => (int) $m[1] );
 	}
@@ -250,7 +261,7 @@ $ev    = t_ask( $NAME, array( 'action' => 'get' ), '¿qué puedo cambiar de mi t
 $data  = t_sent()['datos'] ?? array();
 $ids   = array_column( $data['opciones']['lista'] ?? array(), 'id' );
 check( ! t_card( $ev ) && 'Tema de Prueba' === ( $data['tema']['nombre'] ?? '' ) && 'clásico' === ( $data['tema']['tipo'] ?? '' ), 'T2: get dice el tema y su tipo, sin tarjeta: ' . t_json( $data['tema'] ?? t_of( $ev, 'tool' ) ) );
-check( array( 'fondo_color', 'portada_imagen', 'ancho', 'mostrar_fecha', 'pie[texto]', 'ancho_px', 'clave_mapa', 'terco', 'header_image' ) === $ids, 'T2: las opciones del tema, sin lo de otras herramientas, lo del constructor ni los tipos propios: ' . t_json( $ids ) );
+check( array( 'fondo_color', 'portada_imagen', 'ancho', 'mostrar_fecha', 'pie[texto]', 'ancho_px', 'clave_mapa', 'terco', 'header_image', 'aviso', 'solo_admin' ) === $ids, 'T2: las opciones del tema, sin lo de otras herramientas, lo del constructor ni los tipos propios: ' . t_json( $ids ) );
 $row = array_column( $data['opciones']['lista'], null, 'id' );
 check( '#ffffff' === $row['fondo_color']['valor'] && 'color' === $row['fondo_color']['tipo'] && 'Colores' === $row['fondo_color']['seccion'] && '«Estrecho»' === $row['ancho']['valor'] && array( 'estrecho' => 'Estrecho', 'amplio' => 'Amplio' ) === $row['ancho']['opciones'] && 'no' === $row['mostrar_fecha']['valor'] && '«Hecho con cariño»' === $row['pie[texto]']['valor'], 'T2: cada opción con su etiqueta, su sección, su tipo y su valor de hoy: ' . t_json( $row['ancho'] ) );
 check( '(oculto)' === $row['clave_mapa']['valor'] && false === strpos( t_json( t_sent() ), 'CLAVESECRETA123' ), 'T2: una clave guardada en el tema no llega al modelo' );
@@ -262,7 +273,7 @@ eval( 'namespace Elementor; class Plugin {}' );
 t_ask( $NAME, array( 'action' => 'get' ) );
 check( false !== strpos( t_sent()['datos']['reparto']['constructor'] ?? '', 'colores y tipografías globales' ) && false !== strpos( t_sent()['datos']['reparto']['constructor'], 'no por aquí' ), 'T2: con constructor, dice qué es suyo y que no va por aquí' );
 t_ask( $NAME, array( 'action' => 'get', 'part' => 'options' ) );
-check( 9 === ( t_sent()['datos']['opciones']['total'] ?? 0 ), 'T2: part options las trae todas' );
+check( 11 === ( t_sent()['datos']['opciones']['total'] ?? 0 ), 'T2: part options las trae todas' );
 t_ask( $NAME, array( 'action' => 'get', 'part' => 'options', 'name' => 'Colores' ) );
 check( array( 'fondo_color' ) === array_column( t_sent()['datos']['opciones']['lista'] ?? array(), 'id' ), 'T2: y con name busca por nombre o por sección (un tema puede traer cientos)' );
 $ev = t_ask( $NAME, array( 'action' => 'get', 'part' => 'colores' ) );
@@ -312,7 +323,7 @@ $bad( array( 'clave_mapa' => 'OTRACLAVE' ), 'no pasan por el chat', 'una clave n
 $bad( array( 'pie[texto]' => array( 'a' => 1 ) ), 'un solo valor', 'varios valores juntos no van por aquí' );
 $ev = t_ask( $NAME, array( 'action' => 'set_options', 'set' => array( 'Color de fondo' => '#000' ) ) );
 check( false !== strpos( t_card( $ev )['text'] ?? '', '«Color de fondo» (en «Colores»): #000' ), 'T5: una opción también se encuentra por su etiqueta' );
-$long = str_repeat( 'Texto largo del pie. ', 8 );
+$long = str_repeat( 'Texto largo del pie. ', 250 ) . '<img src="x" onerror="x()">';
 $ev   = t_ask( $NAME, array( 'action' => 'set_options', 'set' => array( 'pie[texto]' => $long ) ) );
 check( array( array( '«Texto del pie» (en «Diseño»)', $long ) ) === ( t_card( $ev )['details'] ?? null ), 'T5: un texto que no cabe en la frase va entero a los detalles: ' . t_json( t_card( $ev )['details'] ?? t_error( $ev ) ) );
 $GLOBALS['user'] = 2;
@@ -354,7 +365,7 @@ $ev    = t_ask( $NAME, array( 'action' => 'set_css', 'css' => ".boton {\n  color
 $card  = t_card( $ev );
 check( $card && 'destructive' === $card['kind'] && true === $card['ack'] && 'Sí, entiendo que cambia cómo se ve todo mi sitio.' === $card['ack_label'] && true === $card['undo'] && 'Voy a agregar tres líneas al CSS adicional de tu sitio (hoy no tiene).' === $card['text'], 'T8: agregar CSS es un cambio importante con casilla: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
 check( array( array( 'El CSS que se agrega', ".boton {\n  color: red;\n}" ) ) === $card['details'] && null === $css(), 'T8: el CSS va en los detalles y nada cambia antes de «Sí»: ' . t_json( $card['details'] ) );
-check( is_wp_error( t_unchecked( $ev ) ) && null === $css(), 'T8: SIN marcar la casilla no pasa nada' );
+check( $card && true === $card['ack'] && is_wp_error( t_unchecked( $ev ) ) && null === $css(), 'T8: hubo tarjeta con casilla y SIN marcarla no pasa nada' );
 $step = $yes( $ev );
 check( 'ok' === ( $step['status'] ?? '' ) && ".boton {\n  color: red;\n}" === $css() && $built === WP_Customize_Manager::$built, 'T8: con la casilla queda guardado, sin levantar el Personalizador: ' . t_json( $step ) );
 $first = t_sent()['datos']['change_id'] ?? '';
@@ -428,7 +439,7 @@ $new   = "<!-- wp:template-part {\"slug\":\"header\"} /-->\n<!-- wp:group -->\n<
 $ev    = t_ask( $NAME, array( 'action' => 'edit_template', 'kind' => 'template', 'name' => 'Páginas', 'content' => $new ), 'cambia la plantilla de las páginas' );
 $card  = t_card( $ev );
 check( $card && 'destructive' === $card['kind'] && true === $card['ack'] && true === $card['undo'] && 'Voy a cambiar el contenido de la plantilla «Páginas» de tu tema: hoy tiene dos bloques de primer nivel y quedaría con dos.' === $card['text'] && $new === $card['details'][0][1], 'T10: editar una plantilla es un cambio importante, con el contenido en los detalles: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
-check( array() === $tpl() && is_wp_error( t_unchecked( $ev ) ) && array() === $tpl(), 'T10: nada antes de «Sí», ni sin la casilla' );
+check( $card && true === $card['ack'] && array() === $tpl() && is_wp_error( t_unchecked( $ev ) ) && array() === $tpl(), 'T10: nada antes de «Sí»; hubo tarjeta con casilla y SIN marcarla tampoco' );
 $step = $yes( $ev );
 check( 'ok' === ( $step['status'] ?? '' ) && array( array( 'wp_template', 'page', 'Páginas', $new ) ) === $tpl() && array( 'POST', '/wp/v2/templates/tema-prueba//page' ) === end( $GLOBALS['rest_calls'] ), 'T10: se guarda por la REST de WordPress, como copia del usuario: ' . t_json( $step ) );
 $first = t_sent()['datos']['change_id'] ?? '';
@@ -512,7 +523,7 @@ $styles( array(), 'Falta qué estilo', 'sin nada que cambiar' );
 $yes( t_ask( $NAME, array( 'action' => 'set_styles', 'set' => array( 'styles.color.text' => '#333333' ) ) ) );
 $styles( array( 'set' => array( 'styles.color.text' => '#333333' ) ), 'ya están así', 'el mismo valor no cambia nada' );
 $ev = t_ask( $NAME, array( 'action' => 'set_styles', 'set' => array( 'settings.color.palette' => array( array( 'slug' => 'marca', 'color' => '#aa0000', 'name' => 'Marca' ) ) ) ) );
-check( false !== strpos( t_card( $ev )['text'] ?? '', 'La paleta de colores en los ajustes del tema: varios valores' ) && false !== strpos( t_card( $ev )['details'][0][1] ?? '', '#aa0000' ), 'T11: una lista va en los detalles: ' . t_json( t_card( $ev ) ?: t_error( $ev ) ) );
+check( false !== strpos( t_card( $ev )['text'] ?? '', 'La paleta de colores en los ajustes del tema: una lista con un elemento (antes: el de tu tema).' ) && array( array( 'La paleta de colores en los ajustes del tema (1, slug)', 'marca' ), array( 'La paleta de colores en los ajustes del tema (1, color)', '#aa0000' ), array( 'La paleta de colores en los ajustes del tema (1, name)', 'Marca' ) ) === ( t_card( $ev )['details'] ?? null ), 'T11: una lista va entera a los detalles, una fila por hoja: ' . t_json( t_card( $ev ) ?: t_error( $ev ) ) );
 $GLOBALS['rest_fail'] = true;
 $was  = $tpl();
 $step = $yes( t_ask( $NAME, array( 'action' => 'set_styles', 'set' => array( 'styles.color.text' => '#444444' ) ) ) );
@@ -578,5 +589,104 @@ check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'otro tema activo' )
 $GLOBALS['options']['stylesheet'] = 'tema-prueba';
 $fail = $C::execute( array( 'action' => 'undo', 'change_id' => $again['change_id'] ?? '' ) );
 check( is_array( $fail ) && 'estrecho' === $mods()['ancho'], 'T15: con el tema de vuelta, sí' );
+
+/* ---------------- T16: lo que se guarda se ve entero, o no se guarda ---------------- */
+$before = $mods();
+$ev     = t_ask( $NAME, array( 'action' => 'set_options', 'set' => array( 'pie[texto]' => 'Hola <b onmouseover="x()">tú</b>' ) ) );
+check( false !== strpos( t_card( $ev )['text'] ?? '', '«Hola <b onmouseover="x()">tú</b>»' ), 'T16: un texto corto con marcado sale tal cual en la frase: ' . ( t_card( $ev )['text'] ?? t_error( $ev ) ) );
+$ev = t_ask( $NAME, array( 'action' => 'set_options', 'set' => array( 'pie[texto]' => "  con espacios  \u{200B}" ) ) );
+check( "  con espacios  \u{200B}" === ( t_card( $ev )['details'][0][1] ?? null ), 'T16: lo que la frase no enseña tal cual (espacios, invisibles) va entero a los detalles: ' . t_json( t_card( $ev ) ?: t_error( $ev ) ) );
+$legal = str_repeat( 'Aviso legal largo. ', 300 ) . '<img src="x" onerror="x()">';
+$ev    = t_ask( $NAME, array( 'action' => 'set_options', 'set' => array( 'aviso' => $legal ) ) );
+check( array( array( '«Pie / Aviso legal» (en «Diseño»)', $legal ) ) === ( t_card( $ev )['details'] ?? null ), 'T16: 5 700 caracteres con marcado al final salen ENTEROS, y un nombre con «›» no hace que la tarjeta cambie las filas: ' . t_json( t_card( $ev )['details'] ?? t_error( $ev ) ) );
+$ev = t_ask( $NAME, array( 'action' => 'set_styles', 'set' => array( 'styles.typography.textIndent' => str_repeat( '1px ', 30 ) . 'fin' ) ) );
+$ev = t_ask( $NAME, array( 'action' => 'set_options', 'set' => array( 'pie[texto]' => str_repeat( 'a', 20001 ) ) ) );
+check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'demasiado largo' ) && $before === $mods(), 'T16: un texto que no cabe se niega antes de la tarjeta: ' . t_error( $ev ) );
+$was = $css();
+$big = str_repeat( ".caja { color: red }\n", 280 ) . '.fin { background: url(https://otro.test/pixel.gif) }';
+$ev  = t_ask( $NAME, array( 'action' => 'set_css', 'css' => $big ) );
+check( $big === ( t_card( $ev )['details'][0][1] ?? null ), 'T16: el CSS sale ENTERO en los detalles, también lo del final' );
+$ev = t_ask( $NAME, array( 'action' => 'set_css', 'css' => str_repeat( ".caja { color: red }\n", 3100 ) ) );
+check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), '60 000 caracteres' ) && false !== strpos( t_error( $ev ), 'en partes' ) && $was === $css(), 'T16: un CSS que no cabe en la tarjeta se niega diciendo el tope: ' . t_error( $ev ) );
+$GLOBALS['block_theme'] = true;
+$ev = t_ask( $NAME, array( 'action' => 'edit_template', 'name' => 'page', 'content' => str_repeat( "<!-- wp:paragraph -->\n<p>Hola</p>\n<!-- /wp:paragraph -->\n", 1300 ) ) );
+check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), '60 000 caracteres' ), 'T16: una plantilla que no cabe en la tarjeta se niega diciendo el tope: ' . t_error( $ev ) );
+$was = $tpl();
+foreach ( array( array( 'styles.blocks' => array( 'core/paragraph' => array( 'css' => 'color: red; background: url(https://otro.test/x)' ) ) ), array( 'styles.blocks' => array( 'core/paragraph' => array( 'CSS' => 'a{}' ) ) ), array( 'settings.color.palette' => array( array( 'slug' => 'x', 'css' => 'a{}' ) ) ), array( 'styles.blocks.core/paragraph.css' => 'a{}' ) ) as $set ) {
+	$ev = t_ask( $NAME, array( 'action' => 'set_styles', 'set' => $set ) );
+	check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'set_css' ) && $was === $tpl(), 'T16: el CSS no entra a los estilos en ningún nivel: ' . t_json( $set ) . ' → ' . t_error( $ev ) );
+}
+$ev = t_ask( $NAME, array( 'action' => 'set_styles', 'set' => array( 'styles.color' => array( 'text' => array( 'x' => 'red</style><script>' ) ) ) ) );
+check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'no sirve' ), 'T16: ni marcado dentro de un objeto: ' . t_error( $ev ) );
+$grad = 'linear-gradient(135deg, rgb(6, 147, 227) 0%, rgb(155, 81, 224) 100%), url(https://otro.test/fondo-grande.png)';
+$ev   = t_ask( $NAME, array( 'action' => 'set_styles', 'set' => array( 'styles.blocks' => array( 'core/paragraph' => array( 'color' => array( 'text' => '#123456', 'gradient' => $grad ) ) ) ) ) );
+$card = t_card( $ev );
+check( $card && false === strpos( $card['text'], 'varios valores' ) && false !== strpos( $card['text'], 'El color del texto del bloque «paragraph»: #123456 (antes: el de tu tema). El degradado de fondo del bloque «paragraph»: linear-gradient(' ) && array( array( 'El degradado de fondo del bloque «paragraph»', $grad ) ) === $card['details'], 'T16: un objeto se dice hoja por hoja, y lo que no cabe en la frase va entero a los detalles: ' . t_json( $card ?: t_error( $ev ) ) );
+$yes( $ev );
+$saved = json_decode( $tpl()[0][3], true );
+check( '#123456' === ( $saved['styles']['blocks']['core/paragraph']['color']['text'] ?? '' ) && '#333333' === ( $saved['styles']['color']['text'] ?? '' ), 'T16: las hojas se mezclan con lo que ya había, sin reemplazar la rama' );
+$yes( t_ask( $NAME, array( 'action' => 'undo' ) ) );
+
+/* ---------------- T17: saneados, copia, permisos y registro ---------------- */
+$was = $tpl();
+$num = $C::last_change( 1 )['id'];
+$GLOBALS['content_filter'] = function ( $c ) { return str_replace( ' onclick="x()"', '', $c ); };
+$step = $yes( t_ask( $NAME, array( 'action' => 'edit_template', 'name' => 'page', 'content' => '<!-- wp:html --><p onclick="x()">Hola</p><!-- /wp:html -->' ) ) );
+check( 'unknown' === ( $step['status'] ?? '' ) && $was === $tpl() && false !== strpos( (string) ( $step['detail'] ?? '' ), 'tal cual' ) && false !== strpos( (string) $step['detail'], 'quedó como estaba' ) && $num === $C::last_change( 1 )['id'], 'T17: si el sitio cambia la plantilla al guardarla, se quita lo guardado y se dice: ' . t_json( $step ) );
+unset( $GLOBALS['content_filter'] );
+$yes( t_ask( $NAME, array( 'action' => 'edit_template', 'name' => 'index', 'content' => '<!-- wp:paragraph /-->' ) ) );
+$was = $tpl();
+$GLOBALS['content_filter'] = function ( $c ) { return str_replace( ' onclick="x()"', '', $c ); };
+$step = $yes( t_ask( $NAME, array( 'action' => 'edit_template', 'name' => 'index', 'content' => '<!-- wp:html --><p onclick="x()">Hola</p><!-- /wp:html -->' ) ) );
+check( 'unknown' === ( $step['status'] ?? '' ) && $was === $tpl(), 'T17: y si ya tenía copia, vuelve su contenido de antes: ' . t_json( $step ) );
+unset( $GLOBALS['content_filter'] );
+$yes( t_ask( $NAME, array( 'action' => 'undo' ) ) );
+$was = $tpl();
+$GLOBALS['styles_filter'] = function ( $st ) { unset( $st['color']['background'] ); return $st; };
+$step = $yes( t_ask( $NAME, array( 'action' => 'set_styles', 'set' => array( 'styles.color.background' => 'url(javascript:x)', 'styles.typography.fontSize' => '18px' ) ) ) );
+check( 'unknown' === ( $step['status'] ?? '' ) && $was === $tpl() && false !== strpos( (string) ( $step['detail'] ?? '' ), 'quedó como estaba' ), 'T17: un estilo que el sitio tira al guardar no queda a medias: ' . t_json( $step ) );
+unset( $GLOBALS['styles_filter'] );
+$GLOBALS['block_theme'] = false;
+$was = $css();
+$num = $C::last_change( 1 )['id'];
+$GLOBALS['css_filter'] = function ( $c ) { return str_replace( 'expression(x)', '', $c ); };
+$step = $yes( t_ask( $NAME, array( 'action' => 'set_css', 'css' => 'p { width: expression(x) }' ) ) );
+check( 'unknown' === ( $step['status'] ?? '' ) && $was === $css() && false !== strpos( (string) ( $step['detail'] ?? '' ), 'tal cual' ) && $num === $C::last_change( 1 )['id'], 'T17: si el sitio cambia el CSS al guardarlo, vuelve el de antes y se dice: ' . t_json( $step ) );
+unset( $GLOBALS['css_filter'] );
+// La copia para deshacer no se pudo guardar: no se escribe.
+$before = $mods();
+$GLOBALS['fail_option']['digitalisimo_ai_admin_theme_changes'] = true;
+$step = $yes( t_ask( $NAME, array( 'action' => 'set_options', 'set' => array( 'fondo_color' => '#010203' ) ) ) );
+check( 'error' === ( $step['status'] ?? '' ) && $before === $mods() && false !== strpos( (string) ( $step['detail'] ?? '' ), 'copia para deshacer' ), 'T17: sin copia guardada, las opciones no se escriben: ' . t_json( $step ) );
+$step = $yes( t_ask( $NAME, array( 'action' => 'set_css', 'css' => 'q{}' ) ) );
+check( 'error' === ( $step['status'] ?? '' ) && $was === $css() && false !== strpos( (string) ( $step['detail'] ?? '' ), 'copia para deshacer' ), 'T17: ni el CSS: ' . t_json( $step ) );
+$GLOBALS['block_theme'] = true;
+$was  = $tpl();
+$step = $yes( t_ask( $NAME, array( 'action' => 'edit_template', 'name' => 'page', 'content' => '<!-- wp:paragraph /-->' ) ) );
+check( 'error' === ( $step['status'] ?? '' ) && $was === $tpl(), 'T17: ni una plantilla: ' . t_json( $step ) );
+$step = $yes( t_ask( $NAME, array( 'action' => 'set_styles', 'set' => array( 'styles.color.background' => '#010203' ) ) ) );
+check( 'error' === ( $step['status'] ?? '' ) && $was === $tpl(), 'T17: ni un estilo: ' . t_json( $step ) );
+$GLOBALS['block_theme'] = false;
+unset( $GLOBALS['fail_option'] );
+// El registro lleva sólo la rama que cambió, y deshacer no toca a sus vecinas.
+$yes( t_ask( $NAME, array( 'action' => 'set_options', 'set' => array( 'pie[texto]' => 'Nuevo pie' ) ) ) );
+$entry = $C::last_change( 1 );
+check( array( 'theme_mod:pie[texto]' ) === array_keys( $entry['before'] ) && false === strpos( t_json( $entry ), 'se queda' ) && 'Hecho con cariño' === $entry['before']['theme_mod:pie[texto]']['value'], 'T17: la copia guarda la rama cambiada, no la opción entera con sus vecinas: ' . t_json( $entry['before'] ) );
+$GLOBALS['options']['theme_mods_tema-prueba']['pie']['otro'] = 'cambió después';
+$yes( t_ask( $NAME, array( 'action' => 'undo' ) ) );
+check( array( 'texto' => 'Hecho con cariño', 'otro' => 'cambió después' ) === $mods()['pie'], 'T17: deshacer regresa su rama y respeta lo que cambió al lado: ' . t_json( $mods()['pie'] ) );
+$GLOBALS['options']['theme_mods_tema-prueba']['pie']['otro'] = 'se queda';
+// Deshacer exige el permiso propio de cada ajuste.
+$yes( t_ask( $NAME, array( 'action' => 'set_options', 'set' => array( 'solo_admin' => 'Cerramos el lunes' ) ) ) );
+$change = t_sent()['datos']['change_id'] ?? '';
+$GLOBALS['users'][2]['caps'][] = 'customize';
+$GLOBALS['user'] = 2;
+$ev = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $change ) );
+check( '' !== $change && ! t_card( $ev ) && 'denied' === t_status( $ev ) && 'Cerramos el lunes' === $mods()['solo_admin'], 'T17: quien no puede cambiar un ajuste tampoco puede deshacer su cambio: ' . t_status( $ev ) . ' ' . t_error( $ev ) );
+t_ask( $NAME, array( 'action' => 'get', 'part' => 'options' ) );
+check( ! in_array( 'solo_admin', array_column( t_sent()['datos']['opciones']['lista'] ?? array(), 'id' ), true ), 'T17: ni lo ve entre sus opciones' );
+$GLOBALS['user'] = 1;
+$yes( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $change ) ) );
+check( ! array_key_exists( 'solo_admin', $mods() ), 'T17: quien sí puede, lo deshace' );
 
 echo "Asistente IA, opciones y CSS del tema: $checks comprobaciones correctas.\n";
