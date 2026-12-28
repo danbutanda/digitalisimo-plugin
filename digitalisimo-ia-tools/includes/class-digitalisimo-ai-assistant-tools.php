@@ -407,12 +407,140 @@ final class Digitalisimo_AI_Assistant_Tools {
 	const BUILDER_BASE = array( 'elementor/create-page', 'elementor/build-composition', 'elementor/get-widget-schema', 'elementor/get-page-structure', 'elementor/manage-elements', 'elementor/update-page-settings', 'elementor/publish-document', 'elementor/list-posts', 'elementor/create-preview-link' );
 	const MORE_ABILITY = 'digitalisimo-ia/more-tools';
 	const MORE_TOOL    = 'digitalisimo-ia-more-tools';
+	/** El grupo de las funciones de diseño del constructor (lo de `elementor/` fuera de BUILDER_BASE). */
+	const DESIGN_GROUP = 'diseno';
+	/**
+	 * Grupos de herramientas que casi nunca hacen falta en un chat normal (docs/ASSISTANT.md, «Contexto»): no viajan en
+	 * cada petición. Se piden por su nombre con MORE_TOOL, o entran solos cuando lo que escribió la persona es de ese tema
+	 * (`ask`), y desde ahí siguen en la conversación; el catálogo completo sigue valiendo para ejecutar. `prefixes`: las
+	 * abilities del grupo; `label`: cómo se le dice a la persona («más funciones para…»); `what`: la línea que el modelo
+	 * lee en MORE_TOOL para saber qué hay dentro. Filtro `digitalisimo_ai_assistant_tool_groups`.
+	 */
+	const GROUPS = array(
+		'diseno'        => array(
+			'label'    => 'el diseño de tus páginas',
+			'what'     => 'clases, colores y tipografías globales, estilos de fábrica, componentes, cabecera, pie y demás partes del sitio, recursos y esquemas de widgets',
+			'prefixes' => array( 'elementor/' ),
+			'ask'      => '',
+		),
+		'tienda'        => array(
+			'label'    => 'tu tienda',
+			'what'     => 'productos, categorías, pedidos, clientes, cupones, suscripciones, envíos y guías, informes de ventas y ajustes de la tienda',
+			'prefixes' => array( 'digitalisimo-woo/', 'woocommerce/', 'digitalisimo-subscriptions/', 'digitalisimo-store/' ),
+			'ask'      => '/(?<![\p{L}])(?:tienda|product|pedido|orden(?:es)?(?![\p{L}])|compra|carrito|cup[oó]n|inventario|existencia|stock|precio|oferta|descuento|rebaja|promo|landing|vend|venta|cliente|reembols|devoluci|env[ií]o|paqueter|gu[ií]as?(?![\p{L}])|skydropx|pago|cobr|factur|suscrip|cat[aá]logo|sku)/iu',
+		),
+		'hosting'       => array(
+			'label'    => 'la venta de hosting y dominios',
+			'what'     => 'planes de hosting y dominios que vende este sitio, sus precios y sus ajustes',
+			'prefixes' => array( 'digitalisimo-hosting/' ),
+			'ask'      => '/(?<![\p{L}])(?:hosting|hospedaje|alojamiento|dominios?(?![\p{L}]))/iu',
+		),
+		'seguridad'     => array(
+			'label'    => 'la seguridad de tu sitio',
+			'what'     => 'spam y comentarios sospechosos: informe y limpieza en lote',
+			'prefixes' => array( 'digitalisimo-security/' ),
+			'ask'      => '/(?<![\p{L}])(?:spam|seguridad|hacke|malware|virus|ataque|sospechos)/iu',
+		),
+		'mantenimiento' => array(
+			'label'    => 'revisar la salud de tu sitio',
+			'what'     => 'errores del sitio (error 500, error crítico, pantalla en blanco) y salud de los complementos',
+			'prefixes' => array( 'digitalisimo-tools/' ),
+			'ask'      => '/(?<![\p{L}])(?:error|falla|fall[oó]|500|cr[ií]tico|pantalla en blanco|en blanco|se cay[oó]|ca[ií]d[oa]|no (?:carga|abre|funciona|sirve|entra|deja)|lent[oa]|roto|rota)/iu',
+		),
+		'migracion'     => array(
+			'label'    => 'migrar tu sitio',
+			'what'     => 'pasar el sitio de otros constructores y temas a los propios',
+			'prefixes' => array( 'digitalisimo-migration/' ),
+			'ask'      => '/(?<![\p{L}])(?:migra)/iu',
+		),
+	);
+
+	/** La tabla de grupos en vigor (GROUPS y el filtro), sin los mal formados. */
+	public static function groups() {
+		$groups = apply_filters( 'digitalisimo_ai_assistant_tool_groups', self::GROUPS );
+		$out    = array();
+		foreach ( is_array( $groups ) ? $groups : self::GROUPS as $key => $group ) {
+			if ( is_string( $key ) && preg_match( '/^[a-z][a-z0-9_]{1,30}$/', $key ) && is_array( $group ) && is_array( $group['prefixes'] ?? null ) ) {
+				$out[ $key ] = array( 'label' => (string) ( $group['label'] ?? $key ), 'what' => (string) ( $group['what'] ?? '' ), 'prefixes' => array_values( array_filter( array_map( 'strval', $group['prefixes'] ), 'strlen' ) ), 'ask' => (string) ( $group['ask'] ?? '' ) );
+			}
+		}
+		return $out;
+	}
+
+	/** El grupo a pedido de una herramienta ('' si va siempre). Del constructor, sólo lo que no está en BUILDER_BASE. */
+	public static function group_of( $name ) {
+		$name = (string) $name;
+		if ( in_array( $name, self::BUILDER_BASE, true ) ) {
+			return '';
+		}
+		foreach ( self::groups() as $key => $group ) {
+			foreach ( $group['prefixes'] as $prefix ) {
+				if ( 0 === strpos( $name, $prefix ) ) {
+					return $key;
+				}
+			}
+		}
+		return '';
+	}
 
 	/**
-	 * Lo que se le ofrece al modelo de un catálogo: sin ASSISTANT_SKIP ni los duplicados de WooCommerce y, si `$more` es
-	 * false, sin las funciones de diseño del constructor (BUILDER_BASE). Filtro `digitalisimo_ai_assistant_offered_tools`.
-	 * El catálogo completo sigue valiendo para ejecutar (una llamada a una herramienta no ofrecida pasa por las mismas
-	 * reglas).
+	 * Los grupos que este catálogo tiene de verdad: grupo => nombres de sus herramientas (sin ASSISTANT_SKIP ni las de
+	 * WooCommerce que duplican a las de la tienda de Elements).
+	 */
+	public static function catalog_groups( array $catalog ) {
+		$out = array();
+		foreach ( array_keys( self::offered( $catalog, true ) ) as $name ) {
+			$group = self::group_of( $name );
+			if ( '' !== $group ) {
+				$out[ $group ][] = (string) $name;
+			}
+		}
+		return array_intersect_key( array_merge( array_fill_keys( array_keys( self::groups() ), array() ), $out ), $out );
+	}
+
+	/** Los grupos que ya pidió una conversación (`more_tools`, el de diseño, como antes; `tool_groups`, los demás). */
+	public static function conv_groups( array $conv ) {
+		$groups = array_values( array_filter( array_map( 'strval', is_array( $conv['tool_groups'] ?? null ) ? $conv['tool_groups'] : array() ), 'strlen' ) );
+		if ( ! empty( $conv['more_tools'] ) ) {
+			$groups[] = self::DESIGN_GROUP;
+		}
+		return array_values( array_unique( array_intersect( $groups, array_keys( self::groups() ) ) ) );
+	}
+
+	/** Suma grupos a una conversación (los que no existen se ignoran). Devuelve los que entraron nuevos. */
+	public static function add_groups( array &$conv, array $groups ) {
+		$have  = self::conv_groups( $conv );
+		$added = array_values( array_diff( array_intersect( array_keys( self::groups() ), array_map( 'strval', $groups ) ), $have ) );
+		foreach ( $added as $group ) {
+			if ( self::DESIGN_GROUP === $group ) {
+				$conv['more_tools'] = true;
+			} else {
+				$conv['tool_groups'] = array_values( array_unique( array_merge( is_array( $conv['tool_groups'] ?? null ) ? $conv['tool_groups'] : array(), array( $group ) ) ) );
+			}
+		}
+		return $added;
+	}
+
+	/**
+	 * Los grupos de los que habla lo que escribió la persona (`ask`): entran desde el primer paso de ese turno, sin que el
+	 * modelo gaste un paso en pedirlos. Sólo palabras del tema; si ninguna aparece, el modelo los pide con MORE_TOOL.
+	 */
+	public static function asked_groups( $text ) {
+		$text = (string) $text;
+		$out  = array();
+		foreach ( self::groups() as $key => $group ) {
+			if ( '' !== $group['ask'] && '' !== $text && 1 === @preg_match( $group['ask'], $text ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				$out[] = $key;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Lo que se le ofrece al modelo de un catálogo: sin ASSISTANT_SKIP ni los duplicados de WooCommerce y sin los grupos a
+	 * pedido (GROUPS) que no se hayan pedido. `$more`: true, todos los grupos; false, ninguno; una lista, ésos. Filtro
+	 * `digitalisimo_ai_assistant_offered_tools`. El catálogo completo sigue valiendo para ejecutar (una llamada a una
+	 * herramienta no ofrecida pasa por las mismas reglas).
 	 */
 	public static function offered( array $catalog, $more = false ) {
 		$store = false;
@@ -425,32 +553,55 @@ final class Digitalisimo_AI_Assistant_Tools {
 		$out = array();
 		foreach ( $catalog as $name => $entry ) {
 			$name = (string) $name;
-			if ( in_array( $name, self::ASSISTANT_SKIP, true ) || ( $store && 0 === strpos( $name, 'woocommerce/' ) ) || ( ! $more && self::builder_extra( $name ) ) ) {
+			if ( in_array( $name, self::ASSISTANT_SKIP, true ) || ( $store && 0 === strpos( $name, 'woocommerce/' ) ) ) {
+				continue;
+			}
+			$group = true === $more ? '' : self::group_of( $name );
+			if ( '' !== $group && ! ( is_array( $more ) && in_array( $group, $more, true ) ) ) {
 				continue;
 			}
 			$out[ $name ] = $entry;
 		}
-		$out = apply_filters( 'digitalisimo_ai_assistant_offered_tools', $out, $catalog, (bool) $more );
+		$out = apply_filters( 'digitalisimo_ai_assistant_offered_tools', $out, $catalog, $more );
 		return is_array( $out ) ? $out : $catalog;
 	}
 
 	/** ¿Es una función de diseño del constructor (no está en BUILDER_BASE)? */
 	public static function builder_extra( $name ) {
-		return 0 === strpos( (string) $name, 'elementor/' ) && ! in_array( (string) $name, self::BUILDER_BASE, true );
+		return self::DESIGN_GROUP === self::group_of( $name ) && 0 === strpos( (string) $name, 'elementor/' );
 	}
 
-	/** Las funciones de diseño del catálogo (las que MORE_TOOL agrega). */
+	/** Las funciones de diseño del catálogo (el grupo DESIGN_GROUP). */
 	public static function builder_extras( array $catalog ) {
 		return array_values( array_filter( array_keys( $catalog ), array( __CLASS__, 'builder_extra' ) ) );
 	}
 
-	/** La herramienta para pedir las funciones de diseño del constructor (sin entrada; no toca el sitio). */
-	public static function more_tool_definition() {
+	/**
+	 * La herramienta para pedir grupos de funciones (no toca el sitio). Su descripción es el catálogo fijo: una línea por
+	 * grupo que este sitio tiene, con lo que hay dentro. Sin `grupos`, el de diseño (como antes de los grupos).
+	 *
+	 * @param array<string,string[]>|null $groups Los grupos del catálogo (catalog_groups()); null, sólo el de diseño.
+	 */
+	public static function more_tool_definition( $groups = null ) {
+		$table = self::groups();
+		$keys  = is_array( $groups ) ? array_values( array_intersect( array_keys( $table ), array_keys( $groups ) ) ) : array( self::DESIGN_GROUP );
+		$lines = array();
+		foreach ( $keys as $key ) {
+			$lines[] = $key . ': ' . $table[ $key ]['what'];
+		}
 		return array(
 			'name'        => self::MORE_TOOL,
-			'description' => 'Más funciones para el diseño de las páginas: clases, colores y tipografías globales, estilos de fábrica, componentes, cabecera, pie y demás partes del sitio, recursos y esquemas de widgets. Llámala (sin datos) antes de un cambio de diseño que no puedas hacer con lo que ya tienes; desde el paso siguiente las tendrás en esta conversación. No cambia nada.',
-			'schema'      => array( 'type' => 'object', 'properties' => new stdClass() ),
+			'description' => 'Más funciones que no tienes a la vista, por grupos. Antes de decir que algo no se puede o de mandar a la persona a hacerlo, pide aquí el grupo del tema (grupos); desde el paso siguiente tendrás sus funciones en esta conversación. No cambia nada. Grupos: ' . implode( '; ', $lines ) . '.',
+			'schema'      => array( 'type' => 'object', 'properties' => array( 'grupos' => array( 'type' => 'array', 'items' => array( 'type' => 'string', 'enum' => $keys ) ) ) ),
 		);
+	}
+
+	/** Los grupos que pide una llamada a MORE_TOOL: los de `grupos` que existen o, sin ninguno, el de diseño. */
+	public static function more_tool_groups( $input ) {
+		$input = is_array( $input ) ? $input : array();
+		$asked = $input['grupos'] ?? ( $input['groups'] ?? ( $input['grupo'] ?? array() ) );
+		$asked = array_values( array_intersect( array_keys( self::groups() ), array_map( 'strval', is_array( $asked ) ? $asked : array( $asked ) ) ) );
+		return $asked ? $asked : array( self::DESIGN_GROUP );
 	}
 
 	/**

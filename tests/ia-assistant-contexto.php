@@ -8,6 +8,10 @@
  *   C2  del constructor, sólo lo básico (crear, leer y editar una página, sus ajustes, publicar, listar, vista previa);
  *       las funciones de diseño se piden con una herramienta propia, llegan en el paso siguiente y siguen en la
  *       conversación (también en el turno siguiente); el catálogo completo sigue valiendo para ejecutar;
+ *   G   los grupos a pedido (Tools::GROUPS: diseño, tienda, hosting, seguridad, mantenimiento, migración): no viajan en
+ *       cada petición; el modelo los pide por su nombre (uno o varios) y el catálogo fijo dice en una línea qué hay en
+ *       cada uno; entran solos cuando la persona habla del tema, o cuando el modelo usa una de sus funciones sin pedirla;
+ *       siguen en la conversación y se guardan con ella;
  *   C3  las herramientas van en orden fijo y no cambian entre pasos ni turnos mientras no se pidan las de diseño;
  *   C4  los resultados de turnos anteriores van recortados y sin sus bloques thinking (ver también ia-assistant-agent K2).
  * Uso: php tests/ia-assistant-contexto.php
@@ -27,18 +31,34 @@ $skip    = array( 'digitalisimo-ia/open-assistant', 'core/get-user-info', 'core/
 $base    = array( 'elementor/create-page', 'elementor/build-composition', 'elementor/get-widget-schema', 'elementor/get-page-structure', 'elementor/manage-elements', 'elementor/update-page-settings', 'elementor/publish-document', 'elementor/list-posts', 'elementor/create-preview-link' );
 $design  = array( 'elementor/manage-classes', 'elementor/manage-global-variable', 'elementor/list-components', 'elementor/manage-site-parts' );
 $woo     = array( 'woocommerce/products-query', 'woocommerce/product-update' );
-$store   = array( 'digitalisimo-woo/products', 'digitalisimo-sales/create-page', 'digitalisimo-seo/get-site-status', 'digitalisimo-ia/read-page-text' );
+$store   = array( 'digitalisimo-sales/create-page', 'digitalisimo-seo/get-site-status', 'digitalisimo-ia/read-page-text' );
+$shop    = array( 'digitalisimo-woo/products', 'digitalisimo-woo/prueba' );
+$rare    = array( 'digitalisimo-hosting/settings', 'digitalisimo-security/comments-report', 'digitalisimo-tools/php-errors', 'digitalisimo-migration/porto-rename' );
 foreach ( array_merge( $skip, $woo, $base, $design ) as $name ) $reg( $name );
 // Sin la tienda de Elements, las de WooCommerce sí se ofrecen.
 $catalog = $T::catalog();
 $names   = array_keys( $T::offered( $catalog ) );
 check( array() === array_intersect( $skip, $names ), 'C1: no se ofrecen abrir el Asistente ni la información técnica de WordPress: ' . json_encode( array_values( array_intersect( $skip, $names ) ) ) );
-check( $woo === array_values( array_intersect( $woo, $names ) ), 'C1: sin la tienda de Elements, las de WooCommerce sí se ofrecen' );
-foreach ( $store as $name ) $reg( $name );
+check( array() === array_intersect( $woo, $names ) && $woo === array_values( array_intersect( $woo, array_keys( $T::offered( $catalog, array( 'tienda' ) ) ) ) ), 'C1: sin la tienda de Elements, las de WooCommerce son el grupo de la tienda (a pedido)' );
+foreach ( array_merge( $store, $shop, $rare ) as $name ) $reg( $name );
 $catalog = $T::catalog();
 $names   = array_keys( $T::offered( $catalog ) );
-check( array() === array_intersect( $woo, $names ), 'C1: con la tienda de Elements, las de WooCommerce (que hacen lo mismo) no' );
-check( $store === array_values( array_intersect( $store, $names ) ), 'C1: las de la tienda, el kit, SEO y la lectura de páginas sí' );
+check( array() === array_intersect( $woo, $names ) && array() === array_intersect( $woo, array_keys( $T::offered( $catalog, true ) ) ), 'C1: con la tienda de Elements, las de WooCommerce (que hacen lo mismo) nunca' );
+check( $store === array_values( array_intersect( $store, $names ) ), 'C1: las del kit, SEO y la lectura de páginas sí' );
+check( array() === array_intersect( array_merge( $shop, $rare ), $names ), 'G1: la tienda, el hosting, la seguridad, la salud del sitio y la migración no viajan en cada petición' );
+check( $shop === array_values( array_intersect( $shop, array_keys( $T::offered( $catalog, array( 'tienda' ) ) ) ) ) && array() === array_intersect( $rare, array_keys( $T::offered( $catalog, array( 'tienda' ) ) ) ), 'G1: pedido un grupo, entran sólo sus funciones' );
+check( array( 'diseno', 'tienda', 'hosting', 'seguridad', 'mantenimiento', 'migracion' ) === array_keys( $T::catalog_groups( $catalog ) ) && $shop === $T::catalog_groups( $catalog )['tienda'], 'G1: los grupos de este catálogo, con sus funciones' );
+check( 'tienda' === $T::group_of( 'digitalisimo-woo/products' ) && 'diseno' === $T::group_of( 'elementor/manage-classes' ) && '' === $T::group_of( 'elementor/manage-elements' ) && '' === $T::group_of( 'digitalisimo-ia/post-manage' ) && '' === $T::group_of( 'digitalisimo-sales/create-page' ), 'G1: cada función sabe su grupo; lo de siempre no tiene' );
+$def = $T::more_tool_definition( $T::catalog_groups( $catalog ) );
+check( array( 'diseno', 'tienda', 'hosting', 'seguridad', 'mantenimiento', 'migracion' ) === $def['schema']['properties']['grupos']['items']['enum'], 'G2: el modelo pide un grupo por su nombre' );
+foreach ( array( 'diseno: ', 'tienda: productos', 'hosting: ', 'seguridad: spam', 'mantenimiento: errores del sitio', 'migracion: ' ) as $line ) {
+	check( false !== strpos( $def['description'], $line ), 'G2: el catálogo fijo dice en una línea qué hay en «' . trim( $line, ': ' ) . '»' );
+}
+check( strlen( $def['description'] ) < 1100, 'G2: y es corto (' . strlen( $def['description'] ) . ' caracteres)' );
+check( array( 'diseno' ) === $T::more_tool_definition()['schema']['properties']['grupos']['items']['enum'] && array( 'diseno' ) === $T::more_tool_groups( array() ) && array( 'tienda', 'hosting' ) === $T::more_tool_groups( array( 'grupos' => array( 'hosting', 'tienda', 'no-existe' ) ) ), 'G2: sin datos pide el de diseño, como antes; un grupo que no existe se ignora' );
+foreach ( array( 'ponle precio de oferta a la bomba' => array( 'tienda' ), '¿cuántos pedidos tuve ayer?' => array( 'tienda' ), 'me sale error 500 al entrar' => array( 'mantenimiento' ), 'la página quedó en blanco' => array( 'mantenimiento' ), 'tengo mucho spam en los comentarios' => array( 'seguridad' ), 'quiero vender dominios' => array( 'tienda', 'hosting' ), 'cambia el título de la página de inicio' => array(), 'ordena las fotos de la galería' => array(), 'hola' => array() ) as $text => $want ) {
+	check( $want === $T::asked_groups( $text ), 'G3: «' . $text . '» → ' . json_encode( $T::asked_groups( $text ) ) );
+}
 check( $base === array_values( array_intersect( $base, $names ) ) && array() === array_intersect( $design, $names ), 'C2: del constructor, sólo lo básico; las funciones de diseño, no (todavía)' );
 $more = array_keys( $T::offered( $catalog, true ) );
 check( $design === array_values( array_intersect( $design, $more ) ) && array() === array_intersect( $skip, $more ), 'C2: pedidas, las funciones de diseño sí (lo que no sirve, nunca)' );
@@ -74,6 +94,37 @@ $GLOBALS['script'] = array( 'Claro.' );
 Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'gracias', 'conversation' => $cid ) ) );
 $d = end( $GLOBALS['model_calls'] );
 check( in_array( 'digitalisimo-manage-classes', $tools( $d ), true ) && in_array( $T::MORE_TOOL, $tools( $d ), true ), 'C2: en el turno siguiente siguen (y la de pedirlas, porque el historial la usa)' );
+/* ---------------- G: los demás grupos en una conversación ---------------- */
+$steps = function ( array $ev, $ability ) { return array_values( array_filter( $ev, function ( $e ) use ( $ability ) { return 'tool' === $e['type'] && $ability === $e['message']['ability']; } ) ); };
+// El modelo pide dos grupos por su nombre: llegan en el paso siguiente y siguen en el turno siguiente.
+$GLOBALS['script'] = array( array( 'calls' => array( $call( $T::MORE_TOOL, array( 'grupos' => array( 'hosting', 'seguridad' ) ) ) ) ), array( 'calls' => array( $call( 'digitalisimo-hosting-settings' ) ) ), 'Listo.' );
+$before = count( $GLOBALS['model_calls'] );
+$ev     = Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'revisa lo que ofrezco' ) ) );
+$gid    = (int) $ev->data['conversation']['id'];
+list( $a, $b ) = array_slice( $GLOBALS['model_calls'], $before, 2 );
+check( ! in_array( 'digitalisimo-hosting-settings', $tools( $a ), true ) && in_array( 'digitalisimo-hosting-settings', $tools( $b ), true ) && in_array( 'digitalisimo-security-comments-report', $tools( $b ), true ) && ! in_array( 'digitalisimo-woo-products', $tools( $b ), true ) && ! in_array( 'digitalisimo-manage-classes', $tools( $b ), true ), 'G4: los grupos pedidos llegan en el paso siguiente, y sólo ésos' );
+$step = $steps( $ev->data['events'], $T::MORE_ABILITY );
+check( $step && 'ok' === $step[0]['message']['status'] && 'más funciones para la venta de hosting y dominios y la seguridad de tu sitio' === $step[0]['message']['label'], 'G4: el paso se ve en llano («' . ( $step[0]['message']['label'] ?? '' ) . '»)' );
+$conv = Digitalisimo_AI_Assistant_History::get( $gid, get_current_user_id() );
+check( array( 'hosting', 'seguridad' ) === $conv['tool_groups'] && false === $conv['more_tools'] && array( 'hosting', 'seguridad' ) === $T::conv_groups( $conv ), 'G4: queda guardado en la conversación: ' . json_encode( $conv['tool_groups'] ) );
+// La persona habla de la tienda: el grupo entra desde el primer paso, sin que el modelo lo pida.
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-woo-prueba' ) ) ), 'Tienes 3 pedidos de esos productos.' );
+$before = count( $GLOBALS['model_calls'] );
+Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => '¿cuántos productos tengo?', 'conversation' => $gid ) ) );
+$a = $GLOBALS['model_calls'][ $before ];
+check( in_array( 'digitalisimo-woo-products', $tools( $a ), true ) && in_array( 'digitalisimo-hosting-settings', $tools( $a ), true ) && in_array( 'digitalisimo-woo/prueba', $GLOBALS['ran'], true ), 'G5: si la persona habla del tema, el grupo entra desde el primer paso (y los de antes siguen)' );
+// Una función de un grupo que el modelo usa sin pedirla se ejecuta y su grupo queda en la conversación.
+$GLOBALS['script'] = array( array( 'calls' => array( $call( 'digitalisimo-tools-php-errors' ) ) ), 'Sin novedades.', 'Claro.' );
+$r   = Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'revisa mi sitio' ) ) );
+$xid = (int) $r->data['conversation']['id'];
+check( in_array( 'digitalisimo-tools/php-errors', $GLOBALS['ran'], true ) && array( 'mantenimiento' ) === Digitalisimo_AI_Assistant_History::get( $xid, get_current_user_id() )['tool_groups'], 'G6: una función de un grupo usada sin pedirlo se ejecuta y su grupo queda' );
+Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'gracias', 'conversation' => $xid ) ) );
+check( in_array( 'digitalisimo-tools-php-errors', $tools( end( $GLOBALS['model_calls'] ) ), true ) && ! in_array( 'digitalisimo-woo-products', $tools( end( $GLOBALS['model_calls'] ) ), true ), 'G6: y el modelo la sigue viendo' );
+// Un grupo que este sitio no tiene: nada entra y se dice cuáles hay.
+$GLOBALS['script'] = array( array( 'calls' => array( $call( $T::MORE_TOOL, array( 'grupos' => array( 'no-existe' ) ) ) ) ), 'Listo.' );
+$ev   = Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'hola de nuevo' ) ) )->data['events'];
+$step = $steps( $ev, $T::MORE_ABILITY );
+check( $step && 'ok' === $step[0]['message']['status'], 'G7: un grupo que no existe no rompe nada (sin grupo válido, el de diseño)' );
 // Una conversación nueva empieza sin ellas.
 $GLOBALS['script'] = array( 'Hola.' );
 Digitalisimo_AI_Assistant::rest_message( $req( array( 'message' => 'hola' ) ) );
