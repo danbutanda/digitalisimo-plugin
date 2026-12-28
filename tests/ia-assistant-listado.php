@@ -66,9 +66,17 @@
  *       esté (también dentro de unas pestañas); nunca rearma el árbol (de un listado a «destacada» o al revés:
  *       error). Sólo se escriben las claves pedidas: una segunda categoría, el autor, las fechas, la paginación o el
  *       desplazamiento que le pusieron siguen, y la tarjeta dice qué se sustituye. `undo` comprueba sus claves; lo
- *       que acompaña a `{"section": "*"}` se rechaza; al cambiar de diseño se muestra lo de ese diseño; la fecha vale
- *       con un adorno habitual («Publicado el…», su categoría al lado) y la numérica sólo en el orden del sitio.
+ *       que acompaña a `{"section": "*"}` se rechaza; la fecha vale con un adorno habitual («Publicado el…», su
+ *       categoría al lado) y la numérica sólo en el orden del sitio.
  *       55 comprobaciones de L20 fallan con el código de 5e110539, y otras 44 con el de 0fbca19a.
+ * L21   La guardia de `replace` (revisión de 03e72d3f): de cada listado se calcula la diferencia real de ajustes,
+ *       clave por clave, y sólo puede cambiar lo que toca a lo que de verdad cambia o a una consecuencia que la
+ *       tarjeta nombra; un parámetro que repite lo que hay no cambia nada (todos repetidos: `same`, árbol idéntico).
+ *       Con otro diseño, lo que la persona le puso pasa a la piel nueva (leer más, color, tamaño y peso del título, lo
+ *       que muestra; al salir de unos titulares, lo del diseño nuevo) y lo que no tiene equivalente se nombra; un tipo
+ *       o un no_repeat repetidos no borran exclusiones ni desplazamiento; la categoría pedida deja de estar excluida;
+ *       la tarjeta dice el orden real; publicaciones elegidas a mano: error en llano. 13 comprobaciones fallan con el
+ *       código de 03e72d3f, y ahí la prueba se interrumpe al llegar a la guardia, que no existía.
  * Falla con el código de main fe8fe31b (IA Tools 1.0.110): la herramienta no existe. Uso: php tests/ia-assistant-listado.php
  */
 namespace Elementor {
@@ -1561,9 +1569,9 @@ namespace {
 	$r    = $mcp( $in );
 	check( ! is_wp_error( $r0 ) && ! is_wp_error( $r ) && $same( 2 ) && false !== strpos( (string) $r['muestra'], '«Bollería»' ) && false === strpos( (string) ( $card['text'] ?? '' ), 'título' ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'dos entradas de «Bollería»' ), 'L20: replace con sólo count conserva la categoría, el orden, lo que muestra, que no repite y el título: ' . ( is_wp_error( $r ) ? $r->get_error_message() : $r['muestra'] . ' / ' . ( $card['text'] ?? '' ) ) );
 	$r    = $mcp( array( 'action' => 'add', 'replace' => $r0['section_id'] ?? '', 'layout' => 'grid' ) );
-	check( ! is_wp_error( $r ) && $same( 2, 'grid', false ), 'L20: replace con sólo layout también (y muestra lo que ese diseño muestra por omisión: foto y fecha): ' . ( is_wp_error( $r ) ? $r->get_error_message() : $r['muestra'] ) );
+	check( ! is_wp_error( $r ) && $same( 2, 'grid', true ), 'L20: replace con sólo layout también, y lo que mostraba (foto, resumen y autor) pasa al diseño nuevo: ' . ( is_wp_error( $r ) ? $r->get_error_message() : $r['muestra'] ) );
 	$r    = $mcp( array( 'action' => 'add', 'replace' => $r0['section_id'] ?? '', 'count' => 3, 'term' => '' ) );
-	check( ! is_wp_error( $r ) && $same( 3, 'grid', false ), 'L20: y un term vacío no es «todo el sitio»: la categoría se queda' );
+	check( ! is_wp_error( $r ) && $same( 3, 'grid', true ), 'L20: y un term vacío no es «todo el sitio»: la categoría se queda' );
 	$in   = array( 'action' => 'add', 'post_id' => $portada, 'replace' => $r0['section_id'] ?? '', 'term' => '*' );
 	$card = $CLASS::card( $in );
 	$r    = $mcp( $in );
@@ -1716,7 +1724,7 @@ namespace {
 	$card = $CLASS::card( array( 'action' => 'add', 'post_id' => $portada, 'replace' => $r0['section_id'], 'count' => 6 ) );
 	$r    = $mcp( array( 'action' => 'add', 'replace' => $r0['section_id'], 'count' => 6 ) );
 	$s    = l_listings( l_staged( $portada )[0] )[0]['settings'] ?? array();
-	check( false !== strpos( (string) ( $card['text'] ?? '' ), 'Sigue mostrando sus dos categorías («Repostería» y «Temporada»)' ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'Los demás filtros que le pusieron a mano (autor, fechas, exclusiones, paginación) siguen igual' ) && ! is_wp_error( $r ) && false !== strpos( (string) $r['nota'], 'Sigue mostrando sus dos categorías' ), 'L20: y la tarjeta dice que sus dos categorías y sus demás filtros siguen: ' . ( $card['text'] ?? '' ) );
+	check( false !== strpos( (string) ( $card['text'] ?? '' ), 'Sigue mostrando sus dos categorías («Repostería» y «Temporada»)' ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'Lo que le pusieron a mano sigue igual: el filtro por autor, el filtro por fechas, sus exclusiones, el desplazamiento y la paginación.' ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'Del listado sólo cambia cuántas muestra. Lo demás de la sección queda como está.' ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'lo más antiguo primero' ) && ! is_wp_error( $r ) && false !== strpos( (string) $r['nota'], 'Sigue mostrando sus dos categorías' ), 'L20: y la tarjeta dice qué cambia (cuántas), que sus dos categorías y sus demás filtros siguen, y su orden real (ascendente: lo más antiguo primero): ' . ( $card['text'] ?? '' ) );
 	check( ! is_wp_error( $r ) && 6 === ( $s['cards_posts_per_page'] ?? 0 ) && $mine == array_intersect_key( $s, $mine ) && array_diff_key( $t[0]['elements'][1]['settings'], array( 'cards_posts_per_page' => 1 ) ) == array_diff_key( $s, array( 'cards_posts_per_page' => 1 ) ), 'L20: «ahora seis» sólo cambia cuántas: la segunda categoría, el autor, la exclusión, el desplazamiento, las fechas, la paginación, el orden y el «leer más» que le pusieron siguen: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( array( array_diff_assoc( array_map( 'json_encode', $t[0]['elements'][1]['settings'] ), array_map( 'json_encode', $s ) ), array_diff_assoc( array_map( 'json_encode', $s ), array_map( 'json_encode', $t[0]['elements'][1]['settings'] ) ) ) ) ) );
 	$r    = $mcp( array( 'action' => 'add', 'replace' => $r0['section_id'], 'title' => 'Del día' ) );
 	$s2   = l_listings( l_staged( $portada )[0] )[0]['settings'] ?? array();
@@ -1774,6 +1782,114 @@ namespace {
 	$page = $grid( $with( function ( $i ) use ( $w ) { return $w( "x$i", 'text-editor', array( 'editor' => '<p>Inscríbete por $500 antes del día 12</p>' ) ); } ) );
 	list( $r ) = $conv( $page, array( 'sections' => array( array( 'section' => 'Repostería' ) ) ) );
 	check( $kept( $r, $page, 'un texto propio («Inscríbete por $500 antes del día 12»)' ), 'L20: un texto que lleva un precio y algo más no es «un precio»: es texto de la persona, también pidiendo la sección: ' . $said( $r ) );
+
+	// ---- L21: la guardia de replace (revisión de 03e72d3f). Clave por clave, sólo cambia lo que toca a lo que de verdad
+	// cambia o a una consecuencia que la tarjeta nombra; un parámetro que repite lo que hay no cambia nada. ----
+	$lset = function () use ( $portada ) { return l_listings( l_staged( $portada )[0] ?? array() )[0]['settings'] ?? array(); };
+	$keyd = function ( array $a, array $b ) { $ja = array_map( 'json_encode', $a ); $jb = array_map( 'json_encode', $b ); $out = array_keys( array_diff_assoc( $ja, $jb ) + array_diff_assoc( $jb, $ja ) ); sort( $out ); return $out; };
+	// (P1) De tarjetas a lista cambia la piel: lo que la persona le puso pasa a la clave equivalente; lo que no tiene
+	// equivalente, la tarjeta lo nombra. Lo que puso la herramienta sigue al diseño nuevo.
+	l_reset( $portada, array() );
+	$ra    = $mcp( array( 'action' => 'add', 'term' => 'Repostería', 'count' => 4, 'layout' => 'list', 'show' => array( 'image', 'date' ) ) );
+	$alist = $lset();
+	l_reset( $portada, array() );
+	$r0    = $mcp( array( 'action' => 'add', 'term' => 'Repostería', 'count' => 4 ) );
+	$t     = l_staged( $portada );
+	$in    = array( 'action' => 'add', 'post_id' => $portada, 'replace' => $r0['section_id'], 'layout' => 'list' );
+	$card  = $CLASS::card( $in );
+	$r     = $mcp( $in );
+	check( ! is_wp_error( $ra ) && ! is_wp_error( $r ) && $lset() == $alist && false === strpos( (string) ( $card['text'] ?? '' ), 'se pierde' ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'Del listado sólo cambia el diseño (' ), 'L21: una sección de tarjetas tal como la dejó la herramienta, pasada a lista, queda con los mismos ajustes que una lista recién puesta (lo suyo sigue al diseño) y no se pierde nada: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $keyd( $lset(), $alist ) ) . ' / ' . ( $card['text'] ?? '' ) ) );
+	$own   = array( 'cards_show_read_more' => 'yes', 'cards_read_more_text' => 'Leer la nota', 'cards_title_color' => '#AA0000', 'cards_title_typography_font_size' => array( 'unit' => 'px', 'size' => 26 ), 'cards_title_typography_font_weight' => '800', 'cards_meta_data' => array( 'date', 'comments' ), 'cards_card_bg_color' => '#FFF8F0' );
+	$t[0]['elements'][1]['settings'] = array_merge( $t[0]['elements'][1]['settings'], $own );
+	$t[0]['elements'][1]['settings']['__globals__']['cards_title_color'] = ''; // El editor suelta el color global al elegir uno propio.
+	l_reset( $portada, $t );
+	$card  = $CLASS::card( $in );
+	$r     = $mcp( $in );
+	$s     = $lset();
+	check( ! is_wp_error( $r ) && 'classic' === ( $s['_skin'] ?? '' ) && 'yes' === ( $s['classic_show_read_more'] ?? '' ) && 'Leer la nota' === ( $s['classic_read_more_text'] ?? '' ) && '#AA0000' === ( $s['classic_title_color'] ?? '' ) && '' === ( $s['__globals__']['classic_title_color'] ?? 'x' ) && array( 'unit' => 'px', 'size' => 26 ) === ( $s['classic_title_typography_font_size'] ?? null ) && '800' === ( $s['classic_title_typography_font_weight'] ?? '' ) && array( 'date', 'comments' ) === ( $s['classic_meta_data'] ?? null ) && ! preg_grep( '/^cards_/', array_keys( $s ) ) && 'left' === ( $s['classic_thumbnail'] ?? '' ), 'L21: de tarjetas a lista, el «leer más» y su texto, el color, el tamaño y el peso del título y los comentarios junto a la fecha que le pusieron pasan a la piel nueva: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( array_intersect_key( $s, array_flip( array( '_skin', 'classic_show_read_more', 'classic_read_more_text', 'classic_title_color', 'classic_title_typography_font_size', 'classic_title_typography_font_weight', 'classic_meta_data' ) ) ) ) ) );
+	check( false !== strpos( (string) ( $card['text'] ?? '' ), 'Con el diseño nuevo se pierde: el marco de las tarjetas que le retocaron' ) && ! is_wp_error( $r ) && false !== strpos( (string) $r['nota'], 'se pierde: el marco de las tarjetas' ), 'L21: y lo que no tiene equivalente (el fondo que le puso a las tarjetas) lo nombra la tarjeta y la respuesta: ' . ( $card['text'] ?? '' ) );
+	$in    = array( 'action' => 'add', 'post_id' => $portada, 'replace' => $r0['section_id'], 'layout' => 'grid' );
+	$card  = $CLASS::card( $in );
+	$r     = $mcp( $in );
+	$s     = $lset();
+	check( ! is_wp_error( $r ) && 'cards' === ( $s['_skin'] ?? '' ) && 'yes' === ( $s['cards_show_read_more'] ?? '' ) && 'Leer la nota' === ( $s['cards_read_more_text'] ?? '' ) && '#AA0000' === ( $s['cards_title_color'] ?? '' ) && array( 'unit' => 'px', 'size' => 26 ) === ( $s['cards_title_typography_font_size'] ?? null ) && array( 'date', 'comments' ) === ( $s['cards_meta_data'] ?? null ) && ! preg_grep( '/^classic_/', array_keys( $s ) ) && false === strpos( (string) ( $card['text'] ?? '' ), 'se pierde' ), 'L21: y de vuelta a tarjetas también (sin nada que perder esta vez): ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $keyd( $s, $t[0]['elements'][1]['settings'] ) ) ) );
+
+	// (P2, P3) Un parámetro que repite lo que el listado ya tiene no cambia nada, ni arrastra otra cosa.
+	l_reset( $portada, array() );
+	$r0   = $mcp( array( 'action' => 'add', 'term' => 'Bollería', 'count' => 4, 'layout' => 'list', 'show' => array( 'image', 'excerpt', 'author' ), 'order' => 'title', 'no_repeat' => true ) );
+	$t    = l_staged( $portada );
+	$mine = array( 'posts_include' => array( 'terms', 'authors' ), 'posts_include_authors' => array( '1' ), 'posts_exclude' => array( 'terms', 'manual_selection' ), 'posts_exclude_term_ids' => array( (string) $tempo->term_taxonomy_id ), 'posts_exclude_ids' => array( '77' ), 'posts_offset' => 2, 'posts_select_date' => 'month', 'pagination_type' => 'numbers', 'classic_show_read_more' => 'yes', '_element_id' => 'mis-notas' );
+	$t[0]['elements'][1]['settings'] = array_merge( $t[0]['elements'][1]['settings'], $mine );
+	l_reset( $portada, $t );
+	$all  = array( 'action' => 'add', 'post_id' => $portada, 'replace' => $r0['section_id'], 'type' => 'post', 'term' => 'Bollería', 'taxonomy' => 'category', 'count' => 4, 'layout' => 'list', 'show' => array( 'image', 'excerpt', 'author' ), 'order' => 'title', 'no_repeat' => true, 'title' => 'Bollería' );
+	$GLOBALS['saves'] = array();
+	$card = $CLASS::card( $all );
+	$r    = $mcp( $all );
+	check( is_wp_error( $r ) && 'digitalisimo_ia_dynamic_list_same' === $r->get_error_code() && null === $card && l_staged( $portada ) === $t && empty( $GLOBALS['saves'] ), 'L21: con TODOS los parámetros en sus valores de ahora el árbol queda idéntico: no hay nada que cambiar, y se dice (sin tarjeta ni guardado): ' . ( is_wp_error( $r ) ? $r->get_error_message() : 'SE CAMBIÓ: ' . t_json( $keyd( $lset(), $t[0]['elements'][1]['settings'] ) ) ) );
+	$in   = array_merge( $all, array( 'count' => 5 ) );
+	$card = $CLASS::card( $in );
+	$r    = $mcp( $in );
+	$now  = l_staged( $portada );
+	$t5   = $t;
+	$t5[0]['elements'][1]['settings']['classic_posts_per_page'] = 5;
+	check( ! is_wp_error( $r ) && $now === $t5 && false !== strpos( (string) ( $card['text'] ?? '' ), 'Del listado sólo cambia cuántas muestra. Lo demás de la sección queda como está.' ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'sus exclusiones, el desplazamiento' ), 'L21: y con todos repetidos menos count, el árbol sólo difiere en esa clave (ni el tipo repetido borra las exclusiones ni no_repeat repetido borra el desplazamiento), y la tarjeta dice sólo eso: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $keyd( $lset(), $t[0]['elements'][1]['settings'] ) ) . ' / ' . ( $card['text'] ?? '' ) ) );
+	l_reset( $portada, $t );
+	$r    = $mcp( array( 'action' => 'add', 'replace' => $r0['section_id'], 'type' => 'post', 'count' => 6 ) );
+	$s    = $lset();
+	check( ! is_wp_error( $r ) && array( 'classic_posts_per_page' ) === $keyd( $s, $t[0]['elements'][1]['settings'] ) && array( (string) $tempo->term_taxonomy_id ) === ( $s['posts_exclude_term_ids'] ?? null ) && array( 'terms', 'manual_selection' ) === ( $s['posts_exclude'] ?? null ), 'L21: repetir type "post" sin cambiarlo no borra las exclusiones del listado: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $keyd( $s, $t[0]['elements'][1]['settings'] ) ) ) );
+	l_reset( $portada, $t );
+	$in   = array( 'action' => 'add', 'post_id' => $portada, 'replace' => $r0['section_id'], 'type' => 'product' );
+	$card = $CLASS::card( $in );
+	$r    = $mcp( $in );
+	$s    = $lset();
+	check( ! is_wp_error( $r ) && 'product' === ( $s['posts_post_type'] ?? '' ) && ! isset( $s['posts_include_term_ids'] ) && array( 'authors' ) === array_values( $s['posts_include'] ?? array() ) && ! in_array( (string) $tempo->term_taxonomy_id, $s['posts_exclude_term_ids'] ?? array(), true ) && in_array( 'manual_selection', $s['posts_exclude'] ?? array(), true ) && array( '77' ) === ( $s['posts_exclude_ids'] ?? null ) && 2 === ( $s['posts_offset'] ?? 0 ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'Al cambiar el tipo de contenido, las categorías que mostraba o excluía dejan de aplicar' ) && false === strpos( (string) ( $card['text'] ?? '' ), 'sus exclusiones' ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'el tipo de contenido' ), 'L21: cuando el tipo cambia de verdad, las categorías que mostraba o excluía (eran del otro tipo) se quitan y la tarjeta lo dice; lo demás de su consulta sigue: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $keyd( $s, $t[0]['elements'][1]['settings'] ) ) . ' / ' . ( $card['text'] ?? '' ) ) );
+	l_reset( $portada, $t );
+	$r    = $mcp( array( 'action' => 'add', 'replace' => $r0['section_id'], 'no_repeat' => true, 'count' => 6 ) );
+	$s    = $lset();
+	check( ! is_wp_error( $r ) && array( 'classic_posts_per_page' ) === $keyd( $s, $t[0]['elements'][1]['settings'] ) && 2 === ( $s['posts_offset'] ?? 0 ), 'L21: repetir no_repeat no borra el desplazamiento que le pusieron: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $keyd( $s, $t[0]['elements'][1]['settings'] ) ) ) );
+	l_reset( $portada, $t );
+	$in   = array( 'action' => 'add', 'post_id' => $portada, 'replace' => $r0['section_id'], 'no_repeat' => false );
+	$card = $CLASS::card( $in );
+	$r    = $mcp( $in );
+	$s    = $lset();
+	check( ! is_wp_error( $r ) && array( 'posts_avoid_duplicates' ) === $keyd( $s, $t[0]['elements'][1]['settings'] ) && 2 === ( $s['posts_offset'] ?? 0 ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'Del listado sólo cambia si repite lo que ya sale arriba.' ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'el desplazamiento' ), 'L21: y cambiarlo de verdad sólo toca «evitar duplicados»: el desplazamiento sigue y la tarjeta lo dice: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $keyd( $s, $t[0]['elements'][1]['settings'] ) ) . ' / ' . ( $card['text'] ?? '' ) ) );
+	// En una «destacada» el salto de la lista chica es de la herramienta: con no_repeat lo cubre «evitar duplicados», y se dice.
+	l_reset( $portada, array() );
+	$r0   = $mcp( array( 'action' => 'add', 'term' => 'Repostería', 'count' => 4, 'layout' => 'featured' ) );
+	$t    = l_staged( $portada );
+	$in   = array( 'action' => 'add', 'post_id' => $portada, 'replace' => $r0['section_id'], 'no_repeat' => true );
+	$card = $CLASS::card( $in );
+	$r    = $mcp( $in );
+	$ls   = l_listings( l_staged( $portada )[0] ?? array() );
+	$ws   = l_listings( $t[0] );
+	check( ! is_wp_error( $r ) && 1 === ( $ws[1]['settings']['posts_offset'] ?? 0 ) && array( 'posts_avoid_duplicates' ) === $keyd( $ls[0]['settings'], $ws[0]['settings'] ) && array( 'posts_avoid_duplicates', 'posts_offset' ) === $keyd( $ls[1]['settings'], $ws[1]['settings'] ) && ! isset( $ls[1]['settings']['posts_offset'] ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'Su lista chica ya no se salta la primera por su posición' ), 'L21: en una «destacada», no_repeat cambia «evitar duplicados» en sus dos listados y el salto de la chica, que la tarjeta nombra: ' . ( is_wp_error( $r ) ? $r->get_error_message() : ( $card['text'] ?? '' ) ) );
+	$r    = $mcp( array( 'action' => 'add', 'replace' => $r0['section_id'], 'no_repeat' => false ) );
+	check( ! is_wp_error( $r ) && l_staged( $portada ) == $t, 'L21: y al quitarlo queda como estaba (la chica vuelve a saltarse la grande)' );
+	// La guardia misma: una clave que cambia sin tocarle a nada de lo que cambia es deriva.
+	$drift = new ReflectionMethod( $CLASS, 'drift' );
+	if ( PHP_VERSION_ID < 80100 ) { $drift->setAccessible( true ); }
+	$a = array( '_skin' => 'classic', 'classic_posts_per_page' => 4, 'posts_offset' => 2, 'posts_exclude' => array( 'terms' ), 'posts_avoid_duplicates' => '' );
+	check( array() === $drift->invoke( null, $a, array_merge( $a, array( 'classic_posts_per_page' => 6 ) ), array( 'count' ) ) && array( 'posts_offset' ) === $drift->invoke( null, $a, array_diff_key( array_merge( $a, array( 'posts_avoid_duplicates' => 'yes' ) ), array( 'posts_offset' => 1 ) ), array( 'no_repeat' ) ) && array( 'posts_exclude' ) === $drift->invoke( null, $a, array_diff_key( $a, array( 'posts_exclude' => 1 ) ), array( 'count', 'order' ) ) && array( '_skin' ) === $drift->invoke( null, $a, array_merge( $a, array( '_skin' => 'cards' ) ), array( 'count' ) ) && array( 'classic_title_color' ) === array_values( $drift->invoke( null, $a + array( 'classic_title_color' => '#AA0000' ), $a + array( 'classic_title_color' => '#000000' ), array( 'layout' ), array( 'classic_title_color' => '#000000' ), array( 'classic_title_color' => '#111111' ) ) ), 'L21: la guardia acepta sólo las claves de lo que cambia: un desplazamiento o una exclusión que desaparecen, otra piel sin pedir diseño o un color de la persona que cambia son deriva' );
+
+	// Los menores: la categoría que se pide es una que el listado excluye; el orden real; publicaciones elegidas a mano.
+	l_reset( $portada, array() );
+	$r0   = $mcp( array( 'action' => 'add', 'term' => 'Repostería', 'count' => 4 ) );
+	$t    = l_staged( $portada );
+	$t[0]['elements'][1]['settings'] = array_merge( $t[0]['elements'][1]['settings'], array( 'posts_exclude' => array( 'terms', 'authors' ), 'posts_exclude_term_ids' => array( (string) $bolleria->term_taxonomy_id ), 'posts_exclude_authors' => array( '9' ), 'posts_orderby' => 'rand' ) );
+	l_reset( $portada, $t );
+	$card = $CLASS::card( array( 'action' => 'add', 'post_id' => $portada, 'replace' => $r0['section_id'], 'count' => 3 ) );
+	check( false !== strpos( (string) ( $card['text'] ?? '' ), 'al azar' ) && false === strpos( (string) ( $card['text'] ?? '' ), 'lo más reciente' ), 'L21: la tarjeta dice el orden real del listado (al azar), no «lo más reciente»: ' . ( $card['text'] ?? '' ) );
+	$in   = array( 'action' => 'add', 'post_id' => $portada, 'replace' => $r0['section_id'], 'term' => 'Bollería' );
+	$card = $CLASS::card( $in );
+	$r    = $mcp( $in );
+	$s    = $lset();
+	check( ! is_wp_error( $r ) && array( (string) $bolleria->term_taxonomy_id ) === ( $s['posts_include_term_ids'] ?? null ) && ! isset( $s['posts_exclude_term_ids'] ) && array( 'authors' ) === ( $s['posts_exclude'] ?? null ) && array( '9' ) === ( $s['posts_exclude_authors'] ?? null ) && 'rand' === ( $s['posts_orderby'] ?? '' ) && false !== strpos( (string) ( $card['text'] ?? '' ), 'Ese listado excluía «Bollería»: como ahora es la que se pide, se le quita esa exclusión.' ), 'L21: pedir la categoría que el listado excluía le quita esa exclusión (no queda incluida y excluida a la vez) y la tarjeta lo dice; lo demás sigue: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( array_intersect_key( $s, array_flip( array( 'posts_include_term_ids', 'posts_exclude', 'posts_exclude_term_ids' ) ) ) ) . ' / ' . ( $card['text'] ?? '' ) ) );
+	$t    = l_staged( $portada );
+	$t[0]['elements'][1]['settings']['posts_post_type'] = 'by_id';
+	$t[0]['elements'][1]['settings']['posts_posts_ids'] = array( '11', '12' );
+	l_reset( $portada, $t );
+	$r    = $mcp( array( 'action' => 'add', 'replace' => $r0['section_id'], 'count' => 2 ) );
+	check( is_wp_error( $r ) && 'digitalisimo_ia_dynamic_list_hand_picked' === $r->get_error_code() && false !== strpos( $r->get_error_message(), 'publicaciones elegidas a mano' ) && false === strpos( $r->get_error_message(), 'by_id' ) && l_staged( $portada ) === $t, 'L21: un listado de publicaciones elegidas a mano no se cambia con replace, y se dice en llano: ' . ( is_wp_error( $r ) ? $r->get_error_message() : 'SE CAMBIÓ' ) );
 
 	// undo también comprueba sus claves: con una mal nombrada deshacía lo último en vez del cambio pedido.
 	l_reset( $portada, array() );
