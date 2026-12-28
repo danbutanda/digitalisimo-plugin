@@ -162,7 +162,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * (`digitalisimo_site_`: Digitalisimo_AI_Site_Builder y Site_Look) valida antes de escribir; sus 409 y 500 nunca
 	 * cuentan (p. ej. `digitalisimo_site_none` en un sitio que no se creó con el asistente: no se aplicó nada).
 	 */
-	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_post_create_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_ia_confirm_', 'digitalisimo_mcp_confirm_', 'digitalisimo_woo_mcp_customer_', 'digitalisimo_woo_skydropx_guia_', 'digitalisimo_site_' );
+	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_post_create_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_ia_dynamic_list_', 'digitalisimo_ia_confirm_', 'digitalisimo_mcp_confirm_', 'digitalisimo_woo_mcp_customer_', 'digitalisimo_woo_skydropx_guia_', 'digitalisimo_site_' );
 	/** La huella del contenido que dejó la última generación o edición del Asistente (para saber si alguien lo tocó). */
 	const STAMP_META     = '_digitalisimo_ai_assistant_stamp';
 
@@ -823,11 +823,15 @@ final class Digitalisimo_AI_Assistant_Tools {
 		if ( ! is_array( $input ) ) {
 			return '';
 		}
+		$ids = array();
 		foreach ( array( 'post_id', 'product_id', 'page_id' ) as $key ) {
-			if ( ! isset( $input[ $key ] ) || ! is_numeric( $input[ $key ] ) || (int) $input[ $key ] <= 0 ) {
-				continue;
+			if ( isset( $input[ $key ] ) && is_numeric( $input[ $key ] ) && (int) $input[ $key ] > 0 ) {
+				$ids[] = (int) $input[ $key ];
 			}
-			$post = get_post( (int) $input[ $key ] );
+		}
+		$ids[] = self::named_doc( $input );
+		foreach ( array_filter( $ids ) as $id ) {
+			$post = get_post( (int) $id );
 			if ( ! $post ) {
 				return 'missing';
 			}
@@ -835,6 +839,17 @@ final class Digitalisimo_AI_Assistant_Tools {
 			return md5( implode( '|', $parts ) );
 		}
 		return '';
+	}
+
+	/**
+	 * El número del documento de una acción que no lo trae en `post_id`, `product_id`, `page_id` ni `document_id`: la
+	 * herramienta que lo nombra de otro modo (por el título de la página, por el cambio que deshace) lo resuelve con el
+	 * filtro `digitalisimo_ai_assistant_doc_id`. 0 si ninguna lo reconoce. Sin él, esas acciones no tomaban el candado del
+	 * documento ni tenían huella.
+	 */
+	private static function named_doc( $input ) {
+		$id = function_exists( 'apply_filters' ) ? apply_filters( 'digitalisimo_ai_assistant_doc_id', 0, $input ) : 0;
+		return is_numeric( $id ) && (int) $id > 0 ? (int) $id : 0;
 	}
 
 	/**
@@ -851,6 +866,10 @@ final class Digitalisimo_AI_Assistant_Tools {
 			if ( isset( $input[ $key ] ) && is_numeric( $input[ $key ] ) && (int) $input[ $key ] > 0 ) {
 				return 'id:' . (int) $input[ $key ];
 			}
+		}
+		$named = self::named_doc( $input );
+		if ( $named > 0 ) {
+			return 'id:' . $named;
 		}
 		$title = is_string( $input['post'] ?? null ) ? trim( $input['post'] ) : '';
 		return '' !== $title ? 'titulo:' . ( function_exists( 'mb_strtolower' ) ? mb_strtolower( $title, 'UTF-8' ) : strtolower( $title ) ) : '';
