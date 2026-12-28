@@ -1218,6 +1218,61 @@ simulada cuenta el razonamiento dentro de `max_tokens` y corta igual que la real
 bash tests/playground/ia-site-design.sh` revisa el HTML de cada página publicada a 1 280 y 390 px (`SCENARIO=sin-elements`
 para un sitio sin el constructor).
 
+## Cualquier widget (2026-12-27)
+
+Mandato del dueño (2026-12-27): el Asistente debe saber usar el 100 % de lo que ya traen WordPress y el constructor
+antes de inventar funciones. Hasta hoy sólo podía crear y configurar los widgets atómicos (`e-…`) y seis clásicos de una
+lista blanca del núcleo; los demás clásicos, los propios `digitalisimo-*` y los de los módulos heredados no los podía
+poner ni configurar. Diseño (esta sección se escribió antes de programar; lo medido va al final):
+
+- **Una herramienta nueva, `digitalisimo-ia/page-widgets`** (IA Tools, `Digitalisimo_AI_Page_Widgets`, hija de
+  `Digitalisimo_AI_Change_Tool`), para todo widget registrado que NO sea atómico. Los atómicos siguen por las herramientas
+  del constructor (`build-composition`, `manage-elements`, `get-widget-schema`), que ya funcionan: si se le pide uno,
+  responde 400 diciendo cuál usar. Así hay una sola vía por clase de widget, y el catálogo dice cuál es la de cada uno.
+  `digitalisimo-ia/classic-content` se queda para lo suyo (cambiar rápido un texto, un enlace, una imagen o el estilo de
+  una pieza que ya existe, con buscar y reemplazar); su descripción y sus errores mandan aquí para agregar, mover,
+  duplicar, quitar o cambiar cualquier otro ajuste.
+- **Por qué no las otras dos formas.** Levantar la lista blanca del núcleo desde un envoltorio no se puede sin editarlo:
+  es la constante `Widget_Context_Helper::V3_ALLOWLIST` (`modules/mcp/abilities/utils/widget-context-helper.php`), sin
+  filtro, y detrás de ella el núcleo valida cada clásico con un puente escrito a mano para esos seis
+  (`V3_Widget_Bridge_Registry`), no con sus controles. Y ampliar `classic-content` mezclaría dos garantías distintas
+  (esa escribe sólo unas claves dentro del JSON guardado, byte por byte, y nunca la estructura) y engordaría una
+  descripción que viaja en cada petición.
+- **Acciones.** Sólo leen: `list` (el catálogo de TODOS los widgets del sitio: nombre técnico, título, categoría, para
+  qué sirve y por dónde se usa; filtros `category` y `search`; `what: dynamic_tags` lista las etiquetas dinámicas) y
+  `get` (el esquema de un widget salido de sus controles reales, `widgets_manager->get_widget_types()->get_controls()`:
+  pestañas, secciones, tipo, opciones, valor de fábrica, condición, repetidores con sus campos, dispositivos, unidades,
+  color o tipografía global y etiquetas dinámicas; con `post_id` y `element_id`, además el valor actual de cada ajuste).
+  Va por partes: sin `section` da el índice de pestañas y secciones y las de contenido que quepan; con `tab` o
+  `section`, ésas; `desde` sigue donde se quedó. Nunca vuelca más de unos 9 KB (el historial recorta a 12 KB). Cambian:
+  `add`, `configure`, `move`, `duplicate`, `remove` y `undo`. Los nombres de las lecturas son los que la bitácora
+  (`digitalisimo-mcp/write-log`) ya trata como lectura, así no se toca Elements.
+- **Lugar** (`place`): `after` o `before` un elemento, `inside` un contenedor o columna (`at`: `start`, `end` o un
+  número) o, sin ancla, al principio o al final de la página. Respeta la estructura del sitio: junto a un widget va en
+  su mismo padre; junto a un contenedor o una sección, o al nivel de la página, se envuelve en lo mismo que usa esa
+  página (contenedor, sección con su columna o contenedor atómico), nunca un widget suelto en la raíz.
+- **Validación contra los controles**, antes de la tarjeta y otra vez con el candado puesto: clave que no existe (dice
+  las parecidas), valor fuera de las opciones (dice las válidas), tipo equivocado (dice la forma: `{url}`, `{id}`,
+  `{size, unit}`…), unidad no admitida, elemento de un repetidor con un campo inexistente. Nada se ignora en silencio:
+  o es un error 400 sin escribir, o se guarda. Un ajuste válido que su condición esconde se guarda y se avisa cuál es.
+- **Lo que depende de algo**: antes de la tarjeta se comprueba lo que el widget necesita (WooCommerce, un menú, una
+  plantilla, una clave de un servicio) y se pinta en seco; si falta algo se dice qué, en vez de dejar un hueco.
+- **Lo delicado se dice** (D-0072 del cerebro): un ajuste que lleva código, manda datos de clientes a otro lado (correos,
+  webhooks, redirecciones) o es una clave de un servicio sale como «cambio importante» y la tarjeta lo dice en llano.
+- **Guardar**, como las herramientas del constructor: `Documents_Manager::get_doc_or_auto_save()` para leer y
+  `Document_Mutator::save_as_draft( …, true )` para escribir. En una página publicada queda en el autoguardado (los
+  visitantes no lo ven hasta `publish-document`) y `get-page-structure` ya lo lee (`Pending_Read`); el CSS se regenera al
+  guardar. Candado por documento (el del chat, `doc_lock()`, y uno propio corto para quien llama por MCP), relectura del
+  árbol con el candado puesto, y no se guarda si el documento tiene piezas de un complemento apagado (guardar las
+  borraría) o si otra persona lo tiene abierto en el editor.
+- **Deshacer**: la copia se guarda antes de escribir y es la operación inversa (quitar lo agregado, devolver lo quitado
+  a su padre y su lugar, regresar lo movido, los ajustes de antes), sólo si esa pieza sigue como la dejó el cambio. Si
+  nadie tocó la página, el árbol queda idéntico.
+- **Contexto**: el esquema nunca va en las instrucciones ni en la definición de la herramienta: llega como resultado
+  cuando el modelo lo pide. La regla («si ya existe como widget, usa el widget; mira el catálogo antes de decir que no se
+  puede») va en la descripción de la herramienta. Para que quepa, los grupos de herramientas que casi nunca se usan en un
+  chat normal pasan a pedirse por nombre con `digitalisimo-ia-more-tools` (ver «Contexto»).
+
 ## Pendiente
 
 - «Crear mi sitio»: instalar WooCommerce desde la propia pantalla cuando se elige tienda (hoy se avisa y la tienda queda lista para cuando se active); deshacer la publicación con la copia guardada (`previous`); una página de ubicación con mapa (sin servicios de mapas externos); si PHP se corta justo después de que responde la IA de los textos, el reintento la vuelve a llamar (una consulta más); las tipografías del kit las carga el constructor como siempre (de Google Fonts, salvo que el sitio las tenga locales).
