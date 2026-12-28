@@ -539,6 +539,13 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
   color, el tamaño y el peso del título). Lo que sólo existe en la piel que deja (`SKIN_ONLY`: el marco de las
   tarjetas, la etiqueta sobre la foto, el recuadro de la lista) no tiene a dónde ir: si era de la persona, la tarjeta
   y la respuesta lo nombran («Con el diseño nuevo se pierde: …»).
+  El editor guarda también los ajustes de la piel que NO está en uso (lo que se probó y se dejó): al cambiar de piel
+  la única verdad es la piel activa de antes, y esos restos se descartan antes de trasladar (`active()`), en
+  `retarget()` y en la guardia; si no, revivían (una cantidad vieja, «sin títulos», un texto de botón viejo). Los
+  colores globales y las etiquetas dinámicas (`__globals__`, `__dynamic__`) siguen a su clave. Los ajustes por
+  dispositivo del acomodo valen para cualquier punto de quiebre (`DEVICES`). La insignia conserva su taxonomía
+  (categoría o etiquetas). Y la piel real es la que cuenta: si en el editor le cambiaron la piel al listado
+  (`off_skin()`), pedir su mismo diseño lo devuelve a la piel de ese diseño en vez de responder `same`.
   **La guardia** (`drift()`): antes de devolver el plan se calcula, de cada listado, la diferencia real de ajustes
   clave por clave. Cada clave que cambia, aparece o desaparece tiene que tocarle a algo que de verdad cambia (el mapa
   `TOUCHES`: parámetro → claves) o a una consecuencia declarada que la tarjeta nombra: la categoría que ahora se pide
@@ -547,7 +554,9 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
   más no puede borrar nada callado. De esa diferencia sale también la frase de la tarjeta («Del listado sólo cambia
   cuántas muestra. Lo demás de la sección queda como está.») y la lista de lo que le pusieron a mano y sigue (autor,
   fechas, exclusiones, desplazamiento, paginación). Además se comprueba que (a) fuera de los ajustes de sus listados y
-  del título de la herramienta la sección es la de antes y (b) los listados quedaron mostrando lo pedido.
+  del título de la herramienta la sección es la de antes y (b) lo que la tarjeta afirma coincide con los ajustes finales
+  de la piel en uso, SIEMPRE, se haya pedido o no cada cosa: cuántas, tipo, categorías, orden, qué muestra de cada una,
+  si repite, y que los títulos y el botón de «leer más» (con su texto) siguen como estaban.
   **No se puede** con más de un listado en la sección o ninguno (`crowded`), ni pasar de un listado a una «destacada»
   o al revés (`restructure`: se pone otra sección con `add`), ni si la categoría que mostraba ya no existe y no se
   dice otra (`term_gone`), ni sobre un listado de publicaciones elegidas a mano o con la consulta de la página
