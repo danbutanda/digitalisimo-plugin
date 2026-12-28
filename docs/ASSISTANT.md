@@ -1530,6 +1530,60 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
   puede») va en la descripción de la herramienta. Para que quepa, los grupos de herramientas que casi nunca se usan en un
   chat normal pasan a pedirse por nombre con `digitalisimo-ia-more-tools` (ver «Contexto»).
 
+## Administración de WordPress (2026-12-27)
+
+Mandato del dueño y D-0072 del cerebro: el Asistente hace todo lo que su usuario puede hacer en el escritorio, y lo que
+borra para siempre, da o quita permisos o cambia cómo encuentran el sitio se confirma antes en español llano. Estas seis
+herramientas cubren ajustes, usuarios, complementos y temas, herramientas, apariencia y la red. Van en cuatro grupos a
+pedido (`ajustes`, `sistema`, `apariencia` y `red`; ver «Contexto»), así que el texto fijo de cada petición no crece.
+
+**Base común** (`Digitalisimo_AI_Admin_Tool`, hija de `Digitalisimo_AI_Change_Tool`). Las claves y los valores
+desconocidos se rechazan en el código diciendo los válidos; un valor igual al de hoy no cambia nada; la tarjeta sale del
+plan (la diferencia real) y lleva su huella: al confirmar se vuelve a planear y, si algo de lo que decía cambió, no se
+escribe. Una tarjeta con casilla cuyo cambio ya no la pediría tampoco pasa (`Digitalisimo_AI_Confirm::gate()`). La copia
+para deshacer se guarda antes de escribir; lo que falla después de empezar es siempre 500 y dice qué quedó; deshacer deja
+todo idéntico o se niega. Por el MCP externo, lo delicado va en dos pasos.
+
+- **Más ajustes** (`digitalisimo-ia/admin-settings`): las claves cerradas de Generales, Escritura, Lectura, Comentarios,
+  Medios, Enlaces permanentes y Privacidad que `site-settings` no cubre (`options` las lista con sus valores). El correo
+  de administración queda pendiente del mensaje de WordPress. La dirección del sitio y la de WordPress sólo cambian si la
+  nueva contesta como este mismo sitio: se pregunta después del «Sí» y antes de escribir, nunca a direcciones internas; si
+  no contesta o está fijada en `wp-config.php`, se dice. Administrador y editor no se ofrecen como rol de las cuentas
+  nuevas, igual que en la pantalla. De las listas de moderación y bloqueo no salen correos ni direcciones IP.
+- **Perfil y contraseñas de aplicación** (`digitalisimo-ia/admin-profile`): nombre, apellido, alias, nombre a mostrar,
+  correo (el propio, con la confirmación de WordPress; el de otra persona, con casilla), web, biografía, idioma y opciones
+  personales. Las contraseñas de aplicación se listan, se crean y se revocan con casilla. El valor de una nueva nunca pasa
+  por el chat, el modelo ni la bitácora: la respuesta da un enlace del escritorio donde quien la pidió la ve una sola vez,
+  con su sesión y un botón, durante quince minutos. Revocar no se deshace.
+- **Mantenimiento** (`digitalisimo-ia/admin-system`): `updates` resume lo pendiente; `delete` borra un complemento
+  apagado o un tema sin uso (nombra todo lo que hay en su carpeta y dice si también se van sus datos); `auto_update`;
+  `update_core`, `update_translations` y `update_all`. Nunca borra IA Tools ni Elements, lo activo, el tema en uso ni su
+  tema base, ni un complemento que otro necesita. Respeta `DISALLOW_FILE_MODS` y las constantes de actualización.
+- **Herramientas** (`digitalisimo-ia/admin-site-tools`): `export` da el enlace de descarga de WordPress sin guardar
+  archivos en el servidor; `import` dice qué importador falta y cómo instalarlo; `site_health` va sin claves, rutas ni
+  correos y sin salir a la red; las solicitudes de datos personales se crean, se completan (sólo las que la persona ya
+  confirmó) y se quitan. El correo va tapado para el modelo; quien confirma lo ve completo en «Ver detalles».
+- **Opciones del tema** (`digitalisimo-ia/admin-theme`): lo que el tema activo registra en el Personalizador, el CSS
+  adicional y, en temas de bloques, estilos globales, plantillas y partes. Lo que se guarda se enseña entero en la tarjeta
+  (hasta 60 000 caracteres) y se relee: si el sitio lo altera al guardar, se regresa. **Reparto**: lo del constructor
+  (colores y tipografías globales, estilo del sitio, cabecera, pie y CSS del diseño) va con sus herramientas; nombre,
+  portada, logo, menús y widgets, con las suyas. El tema de DIGITALÍSIMO es clásico y no registra opciones propias: ahí
+  queda el CSS adicional.
+- **Red de sitios** (`digitalisimo-ia/admin-network`; sólo existe en una red y sólo para quien la administra): sitios
+  (lista, crear, archivar, desactivar, spam, borrar), cuentas de la red (administración de la red, spam, borrar pasando o
+  no su contenido), complementos y temas de la red, y sus ajustes. Nunca borra ni esconde el sitio principal ni el sitio
+  desde el que se chatea, ni le quita la administración a quien chatea o al último.
+
+**Lo que no hace**: subir un `.zip` (por el chat no viaja el archivo y un paquete sin origen comprobable no se instala a
+ciegas; se da el enlace de la pantalla), correr una importación (pide subir el archivo en el navegador), escribir la
+contraseña de una cuenta o del buzón para publicar por correo, crear plantillas nuevas en temas de bloques, el esquema de
+colores y el avatar del perfil, cambiar la dirección de un sitio ya creado de una red y «Actualizar la red».
+
+**Pruebas**: `tests/ia-admin-ajustes.php`, `-perfil`, `-sistema`, `-herramientas`, `-tema` y `-red` (WordPress simulado;
+cada acción irreversible con su caso de que sin confirmar no pasa nada) y `tests/playground/ia-admin-wp.sh` (WordPress
+real, sin red). Actualizar el núcleo, los complementos y las traducciones, y toda la red de sitios, sólo están probados
+simulados.
+
 ## Pendiente
 
 - «Crear mi sitio»: instalar WooCommerce desde la propia pantalla cuando se elige tienda (hoy se avisa y la tienda queda lista para cuando se active); deshacer la publicación con la copia guardada (`previous`); una página de ubicación con mapa (sin servicios de mapas externos); si PHP se corta justo después de que responde la IA de los textos, el reintento la vuelve a llamar (una consulta más); las tipografías del kit las carga el constructor como siempre (de Google Fonts, salvo que el sitio las tenga locales).
