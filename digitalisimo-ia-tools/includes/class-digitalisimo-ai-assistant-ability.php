@@ -25,6 +25,12 @@ final class Digitalisimo_AI_Assistant_Ability {
 	const CATEGORY = 'digitalisimo-ia';
 	/** Herramientas que cambian una parte del sitio con tarjeta en llano y deshacer (Digitalisimo_AI_Change_Tool). */
 	const CHANGE_TOOLS = array( 'Digitalisimo_AI_Menus', 'Digitalisimo_AI_Widgets', 'Digitalisimo_AI_Site_Identity', 'Digitalisimo_AI_Contact_Forms', 'Digitalisimo_AI_Classic_Content' );
+	/**
+	 * La administración de WordPress (Digitalisimo_AI_Admin_Tool, D-0072): los demás ajustes, el perfil y las contraseñas
+	 * de aplicación, borrar complementos y temas y las actualizaciones, las herramientas, las opciones del tema y la red.
+	 * Van en grupos a pedido (Digitalisimo_AI_Assistant_Tools::GROUPS).
+	 */
+	const ADMIN_TOOLS = array( 'Digitalisimo_AI_Admin_Settings', 'Digitalisimo_AI_Admin_Profile', 'Digitalisimo_AI_Admin_System', 'Digitalisimo_AI_Admin_Site_Tools', 'Digitalisimo_AI_Admin_Theme', 'Digitalisimo_AI_Admin_Network' );
 
 	public static function init() {
 		add_action( 'wp_abilities_api_categories_init', array( __CLASS__, 'register_category' ) );
@@ -37,6 +43,11 @@ final class Digitalisimo_AI_Assistant_Ability {
 		foreach ( self::CHANGE_TOOLS as $class ) {
 			if ( class_exists( $class ) ) {
 				// Su tarjeta y la clase de cada acción, en cada petición (no sólo cuando se registran las Abilities).
+				$class::hooks();
+			}
+		}
+		foreach ( self::ADMIN_TOOLS as $class ) {
+			if ( class_exists( $class ) && $class::available() ) {
 				$class::hooks();
 			}
 		}
@@ -75,6 +86,11 @@ final class Digitalisimo_AI_Assistant_Ability {
 		}
 		foreach ( self::CHANGE_TOOLS as $class ) {
 			if ( class_exists( $class ) ) {
+				$class::register();
+			}
+		}
+		foreach ( self::ADMIN_TOOLS as $class ) {
+			if ( class_exists( $class ) && $class::available() ) {
 				$class::register();
 			}
 		}
@@ -165,6 +181,11 @@ final class Digitalisimo_AI_Assistant_Ability {
 		}
 		foreach ( self::CHANGE_TOOLS as $class ) {
 			if ( class_exists( $class ) ) {
+				$names[] = $class::NAME;
+			}
+		}
+		foreach ( self::ADMIN_TOOLS as $class ) {
+			if ( class_exists( $class ) && $class::available() ) {
 				$names[] = $class::NAME;
 			}
 		}
