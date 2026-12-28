@@ -16,9 +16,10 @@ defined( 'ABSPATH' ) || exit;
  *   downloads.wordpress.org). Queda instalado y apagado: activarlo es otra tarjeta.
  * - `undo`: regresa una activación, una desactivación o un cambio de tema, si nadie lo cambió después.
  *
- * Fuera a propósito: desinstalar o borrar complementos y temas. Borra sus archivos y, muchas veces, sus datos y ajustes,
- * sin vuelta atrás; desde un chat el riesgo de borrar el equivocado no compensa. El Asistente lo dice y explica dónde
- * hacerlo en el escritorio.
+ * Aparte, en `digitalisimo-ia/admin-system` (Digitalisimo_AI_Admin_System, grupo a pedido «sistema»; D-0072): borrar
+ * complementos y temas (con casilla siempre: borra archivos y, muchas veces, datos y ajustes, sin vuelta atrás), las
+ * actualizaciones automáticas, actualizar WordPress, las traducciones y todo lo pendiente junto. La descripción de aquí
+ * sólo apunta allá.
  *
  * Reglas fijas: IA Tools y DIGITALÍSIMO Elements (el servidor MCP del sitio y el constructor) nunca se desactivan desde
  * aquí: el Asistente dejaría de funcionar y no podría volver a prenderlos (filtro `digitalisimo_ai_protected_plugins`).
@@ -66,7 +67,7 @@ final class Digitalisimo_AI_Plugins {
 	public static function definition() {
 		return array(
 			'label'               => 'Complementos y temas',
-			'description'         => 'Los complementos (plugins) y temas del sitio. type: plugin (por defecto) o theme. action list sólo lee: lo instalado, su versión, si está activo y si tiene actualización. search_directory sólo lee: busca en el directorio oficial de WordPress.org (name) y da su slug. activate / deactivate un complemento (name); switch_theme activa otro tema (name): los tres se pueden deshacer (undo, con el change_id de ese cambio). update actualiza (name, o names con varios de los que list dice que tienen actualización); no se deshace y conviene un respaldo antes. install instala del directorio oficial (slug de search_directory) y queda apagado: después ofrece activarlo. No desinstala ni borra nada: si lo piden, explica que eso se hace en el menú Plugins o Apariencia > Temas del escritorio porque borra sus datos sin vuelta atrás. IA Tools y Elements no se desactivan desde aquí (el Asistente dejaría de funcionar). Si el sitio no permite instalar ni actualizar, dilo como lo dice la herramienta. Si un nombre coincide con varios, pregunta cuál. En el Asistente, la persona confirma cada cambio en su tarjeta.',
+			'description'         => 'Los complementos (plugins) y temas del sitio. type: plugin (por defecto) o theme. action list sólo lee: lo instalado, su versión, si está activo y si tiene actualización. search_directory sólo lee: busca en el directorio oficial de WordPress.org (name) y da su slug. activate / deactivate un complemento (name); switch_theme activa otro tema (name): los tres se pueden deshacer (undo, con el change_id de ese cambio). update actualiza (name, o names con varios de los que list dice que tienen actualización); no se deshace y conviene un respaldo antes. install instala del directorio oficial (slug de search_directory) y queda apagado: después ofrece activarlo. Borrar complementos o temas, actualizar WordPress o todo lo pendiente junto: herramienta admin-system (grupo sistema). IA Tools y Elements no se desactivan desde aquí (el Asistente dejaría de funcionar). Si el sitio no permite instalar ni actualizar, dilo como lo dice la herramienta. Si un nombre coincide con varios, pregunta cuál. En el Asistente, la persona confirma cada cambio en su tarjeta.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
