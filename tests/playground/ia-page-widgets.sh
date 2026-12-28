@@ -7,12 +7,14 @@
 #   barrido  TODOS los widgets registrados en el sitio, uno por uno, por la herramienta real: su esquema completo (por
 #            partes), crearlo en una página con sus valores de fábrica, cambiarle un ajuste de cada tipo de control que
 #            tenga, guardar, publicar, pintar la página pública como visitante y comprobar que no hay errores ni avisos
-#            de PHP y que el widget salió en el HTML. Deja la tabla en $OUT/barrido.md y $OUT/barrido.json.
+#            de PHP y que el widget salió en el HTML. Deja la tabla en $OUT/barrido-<estructura>.md y .json.
 # Uso: bash tests/playground/ia-page-widgets.sh      (un solo Playground a la vez en el servidor)
 #   MODE           «medir barrido» por defecto
 #   WOO=0          sin WooCommerce (con él hace falta reference/woocommerce.11.2.1.zip)
 #   ATOMIC=1       con el editor atómico encendido (por defecto apagado: páginas con contenedores clásicos)
-#   ONLY           sólo esos widgets (separados por coma), para repetir uno
+#   ONLY           sólo los widgets cuyo nombre cumple esa expresión regular, para repetir unos
+#   ESTRUCTURA     en qué página se prueban: container (por defecto), section o empty
+#   LOTE           widgets por petición (10); REANUDAR=0 empieza de cero aunque haya una corrida a medias
 #   OUT, TMPDIR    resultados (por defecto /var/tmp/digi-page-widgets) y temporales de Playground
 #   PORT           puerto (9861); el bloque 9860–9869 es de este arnés
 #   WP             versión de WordPress o la URL de su zip (latest). Sin salida a wordpress.org sirve la URL de un zip
@@ -91,7 +93,7 @@ if [ "${HOLD:-0}" = 1 ]; then
   exit 0
 fi
 status=0
-MODE="${MODE:-medir barrido}" ONLY="${ONLY:-}" node "$D/run.mjs" "$PORT" "$host" "$OUT" || status=1
+MODE="${MODE:-medir barrido}" ONLY="${ONLY:-}" ESTRUCTURA="${ESTRUCTURA:-container}" node "$D/run.mjs" "$PORT" "$host" "$OUT" || status=1
 if grep -qE 'PHP Fatal error|Uncaught' "$OUT/server.log"; then echo "Errores de PHP en el servidor"; grep -E 'PHP Fatal error|Uncaught' "$OUT/server.log" | head -5; status=1; fi
 [ $status -eq 0 ] || { echo "Cualquier widget: ensayo con fallos ($(( $(date +%s) - start )) s)"; exit 1; }
-echo "Cualquier widget validado en Playground en $(( $(date +%s) - start )) s. Tabla: $OUT/barrido.md"
+echo "Cualquier widget validado en Playground en $(( $(date +%s) - start )) s. Tabla: $OUT/barrido-${ESTRUCTURA:-container}.md"

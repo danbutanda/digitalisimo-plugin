@@ -172,7 +172,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 */
 	const DESCRIPTION_NOTES = array(
 		'elementor/create-preview-link' => 'revoke_previous_links sólo si la persona pidió anular los enlaces ya compartidos.',
-		'elementor/manage-elements' => 'Sólo piezas nuevas (e-…); las clásicas (menú, título, contenedor…), con digitalisimo-ia/classic-content.',
+		'elementor/manage-elements' => 'Sólo piezas nuevas (e-…); las clásicas (menú, título, contenedor…), con digitalisimo-ia/page-widgets o digitalisimo-ia/classic-content.',
 		'elementor/get-page-structure' => 'Si es grande llega recortada por niveles (faltan_nodos): pide la rama con element_id. Nunca uses un id que no viste.',
 		// Conversación real: la regla de pedir dirección y hora sólo estaba en otra herramienta y no se aplicó; el
 		// Asistente consultó los errores una vez, culpó a la memoria y mandó a la persona a escribirle a su hosting.
@@ -1578,7 +1578,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	/** Con qué sí se cambia una pieza clásica. */
 	public static function classic_hint() {
 		$tool = self::tool_name( self::CLASSIC_TOOL );
-		return 'Su diseño (letra, color, alineación, espacios, ancho, menú en una sola línea) se cambia con ' . $tool . ': read_style para ver sus ajustes y style para cambiarlos; sus textos, enlaces e imágenes, con read y update de la misma herramienta.';
+		return 'Su diseño (letra, color, alineación, espacios, ancho, menú en una sola línea) se cambia con ' . $tool . ': read_style para ver sus ajustes y style para cambiarlos; sus textos, enlaces e imágenes, con read y update de la misma herramienta.' . ( function_exists( 'wp_has_ability' ) && wp_has_ability( 'digitalisimo-ia/page-widgets' ) ? ' Para agregarla, moverla, duplicarla, quitarla o cambiarle cualquier otro ajuste, ' . self::tool_name( 'digitalisimo-ia/page-widgets' ) . '.' : '' );
 	}
 
 	/** ¿Es una pieza que manage-elements rechaza? Con la misma regla del constructor si está cargado; si no, por su nombre. */

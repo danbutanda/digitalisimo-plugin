@@ -4,14 +4,22 @@ const [ , , port, host, out ] = process.argv;
 const token = fs.readFileSync( `${ out }/probe/token.txt`, 'utf8' ).trim();
 const modes = ( process.env.MODE || 'medir barrido' ).split( /\s+/ );
 const base = `http://127.0.0.1:${ port }`;
+const sleep = ( ms ) => new Promise( ( done ) => setTimeout( done, ms ) );
+// Una petición a la sonda. Si el servidor no contesta (el guardián de recursos de la máquina puede pausar el sitio o
+// este conductor a media petición), devuelve { code: 'sin_respuesta' } en vez de tumbar el barrido.
 async function api( route, body ) {
-	const res = await fetch( `${ base }/?rest_route=${ encodeURIComponent( '/digi-pw/v1' + route.split( '?' )[ 0 ] ) }${ route.includes( '?' ) ? '&' + route.split( '?' )[ 1 ] : '' }`, {
-		method: body ? 'POST' : 'GET',
-		headers: { Host: host, 'X-Digi-PW': token, ...( body ? { 'Content-Type': 'application/json' } : {} ) },
-		body: body ? JSON.stringify( body ) : undefined,
-		signal: AbortSignal.timeout( 600000 ),
-	} );
-	const text = await res.text();
+	let res, text;
+	try {
+		res = await fetch( `${ base }/?rest_route=${ encodeURIComponent( '/digi-pw/v1' + route.split( '?' )[ 0 ] ) }${ route.includes( '?' ) ? '&' + route.split( '?' )[ 1 ] : '' }`, {
+			method: body ? 'POST' : 'GET',
+			headers: { Host: host, 'X-Digi-PW': token, ...( body ? { 'Content-Type': 'application/json' } : {} ) },
+			body: body ? JSON.stringify( body ) : undefined,
+			signal: AbortSignal.timeout( 600000 ),
+		} );
+		text = await res.text();
+	} catch ( e ) {
+		return { code: 'sin_respuesta', text: String( e ) };
+	}
 	try {
 		return JSON.parse( text );
 	} catch ( e ) {
@@ -88,7 +96,11 @@ if ( modes.includes( 'barrido' ) ) {
 	const size = Number( process.env.LOTE || 10 );
 	// El universo: todo widget registrado que no es atómico (los atómicos van por las herramientas del constructor).
 	// Sin sus controles la lista entera cabe en una petición (cada arranque de WordPress aquí cuesta segundos).
-	const listed = await api( '/widgets?desde=0&cuantos=5000&ligero=1' );
+	let listed = await api( '/widgets?desde=0&cuantos=5000&ligero=1' );
+	for ( let tries = 0; ! listed.widgets && 'sin_respuesta' === listed.code && tries < 5; tries++ ) {
+		await sleep( 30000 );
+		listed = await api( '/widgets?desde=0&cuantos=5000&ligero=1' );
+	}
 	if ( ! listed.widgets ) {
 		console.log( 'barrido: la sonda no dio la lista de widgets', JSON.stringify( listed ).slice( 0, 300 ) );
 		process.exit( 1 );
@@ -98,20 +110,38 @@ if ( modes.includes( 'barrido' ) ) {
 	const atomic = all.filter( ( x ) => x.atomic ).length;
 	const names = all.filter( ( x ) => ! x.atomic && ! pseudo.includes( x.name ) && ( ! only || only.test( x.name ) ) ).map( ( x ) => x.name );
 	const page = async ( path, who ) => {
-		try {
-			const res = await fetch( `${ base }${ path }${ path.includes( '?' ) ? '&' : '?' }digi_pw=${ encodeURIComponent( who ) }`, { headers: { Host: host }, signal: AbortSignal.timeout( 180000 ) } );
-			return { status: res.status, html: await res.text() };
-		} catch ( e ) {
-			return { status: 0, html: '', error: String( e ) };
+		let last = { status: 0, html: '' };
+		for ( let tries = 0; tries < 4; tries++ ) {
+			try {
+				const res = await fetch( `${ base }${ path }${ path.includes( '?' ) ? '&' : '?' }digi_pw=${ encodeURIComponent( who ) }`, { headers: { Host: host }, signal: AbortSignal.timeout( 180000 ) } );
+				return { status: res.status, html: await res.text() };
+			} catch ( e ) {
+				last = { status: 0, html: '', error: String( e ) };
+				await sleep( 20000 );
+			}
 		}
+		return last;
 	};
+	// Lo ya barrido se guarda tras cada lote: si la corrida se corta, la siguiente sigue donde iba (REANUDAR=0: de cero).
 	const errors = `${ out }/probe/front-errors.log`;
-	fs.rmSync( errors, { force: true } );
-	await page( '/', '__base__' );
+	const partial = `${ out }/barrido-${ kind }.parcial.json`;
 	const rows = [];
+	if ( ! only && process.env.REANUDAR !== '0' && fs.existsSync( partial ) ) {
+		rows.push( ...JSON.parse( fs.readFileSync( partial, 'utf8' ) ).filter( ( row ) => names.includes( row.name ) ) );
+		console.log( `barrido: sigue una corrida anterior con ${ rows.length } widgets ya barridos` );
+	} else {
+		fs.rmSync( errors, { force: true } );
+	}
+	await page( '/', '__base__' );
 	const started = Date.now();
 	const sweep = async ( list ) => {
-		const res = await api( '/sweep', { widgets: list, estructura: kind } );
+		let res = await api( '/sweep', { widgets: list, estructura: kind } );
+		// Sin respuesta no es una falla del widget: se espera y se repite el mismo lote (cada intento usa páginas nuevas).
+		for ( let tries = 0; ! res.rows && 'sin_respuesta' === res.code && tries < 5; tries++ ) {
+			console.log( `barrido: sin respuesta (${ res.text }); se repite el lote en 30 s` );
+			await sleep( 30000 );
+			res = await api( '/sweep', { widgets: list, estructura: kind } );
+		}
 		if ( res.rows ) {
 			return res.rows;
 		}
@@ -155,8 +185,9 @@ if ( modes.includes( 'barrido' ) ) {
 		}
 	};
 	let singles = 0;
-	for ( let i = 0; i < names.length; i += size ) {
-		const batch = await sweep( names.slice( i, i + size ) );
+	const todo = names.filter( ( name ) => ! rows.some( ( row ) => row.name === name ) );
+	for ( let i = 0; i < todo.length; i += size ) {
+		const batch = await sweep( todo.slice( i, i + size ) );
 		const live = batch.filter( ( row ) => ! row.fail && row.post );
 		if ( live.length ) {
 			// Todas las del lote en una petición del frente; si esa petición no llega entera, una por una.
@@ -184,6 +215,9 @@ if ( modes.includes( 'barrido' ) ) {
 			}
 		}
 		rows.push( ...batch );
+		if ( ! only ) {
+			fs.writeFileSync( partial, JSON.stringify( rows ) );
+		}
 		console.log( `barrido: ${ rows.length }/${ names.length } (${ rows.filter( ( x ) => x.fail ).length } con falla) ${ Math.round( ( Date.now() - started ) / 1000 ) } s` );
 	}
 	// Los errores de PHP de cada página pública, sin los que ya salen en una página cualquiera del sitio.
@@ -266,6 +300,7 @@ if ( modes.includes( 'barrido' ) ) {
 	}
 	fs.writeFileSync( `${ out }/barrido-${ kind }.json`, JSON.stringify( rows, null, 1 ) );
 	fs.writeFileSync( `${ out }/barrido-${ kind }.md`, md.join( '\n' ) + '\n' );
+	fs.rmSync( partial, { force: true } );
 	console.log( `barrido (${ kind }): ${ ok.length } de ${ names.length } pasan; ${ bad.length } fallan. Tabla: ${ out }/barrido-${ kind }.md` );
 	for ( const [ why, list ] of Object.entries( groups ) ) {
 		console.log( `  ${ why }: ${ list.length } (p. ej. ${ list.slice( 0, 3 ).map( ( x ) => x.name ).join( ', ' ) })` );
