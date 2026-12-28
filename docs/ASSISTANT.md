@@ -522,19 +522,38 @@ propio o con otro. Nada va atado a un giro ni a nombres de categorías.
   `term`, la misma sección dos veces y más datos junto a `{"section": "*"}`. `show: []` es «no se pidió» (sólo el
   título se pide con `["title"]`).
   **`replace` es un cambio de AJUSTES del listado que ya está en la sección, donde esté** (`refit()`, `retarget()`):
-  nunca rearma el árbol (no quita, mueve ni envuelve nada). Sobre los ajustes actuales de cada listado se escriben
-  sólo las claves de lo que la llamada pide (`ASKED`: `count`, `term`, `type`, `order`, `show`, `no_repeat`; con otro
-  `layout`, además las de su diseño, `DESIGN`, y lo que ese diseño muestra por omisión); todo lo demás queda igual: una
-  segunda categoría, un filtro por autor o por fecha, una exclusión, el desplazamiento, la paginación, el «leer más»,
-  su ancla, sus márgenes y su aspecto retocado (con otro `layout` el aspecto es el del diseño nuevo; la consulta, el
-  ancla y los márgenes siguen). «Ahora que sean dos» no la pasa a todo el sitio (para eso, `term` `"*"`). Vale también si alguien metió el listado en un contenedor con un botón o en unas pestañas: sólo cambian sus
-  ajustes. Una «destacada» pone al día sus dos listados en su lugar. **No se puede** con más de un listado en la
-  sección o ninguno (`crowded`), ni pasar de un listado a una «destacada» o al revés (`restructure`: sería rearmarla;
-  se pone otra sección con `add`), ni si la categoría que mostraba ya no existe y no se dice otra (`term_gone`). Antes
-  de devolver el plan se comprueba que (a) la sección de después sólo difiere de la de antes en los ajustes de sus
-  listados y en el título de la herramienta, y (b) los listados quedaron mostrando lo pedido (`had()` los vuelve a
-  leer); si no, error `not_as_told` y no se escribe. La tarjeta dice qué se sustituye cuando lo pedido choca con lo
-  que había («mostraba dos categorías…: se sustituyen por la que se pide») y qué filtros puestos a mano siguen.
+  nunca rearma el árbol (no quita, mueve ni envuelve nada). Primero se mira **qué cambia de verdad**: un parámetro
+  que repite lo que el listado ya tiene (leído con `had()`) no cambia nada ni arrastra otra cosa, y si nada cambia
+  responde `same` sin tarjeta. De lo que sí cambia sólo se escriben sus claves: `count`, `term`, `type`, `order`,
+  `no_repeat` y, de lo que muestra, sólo el dato que entra o sale (los comentarios o la hora que le pusieron junto a la
+  fecha siguen). Todo lo demás queda igual: una segunda categoría, un filtro por autor o por fecha, una exclusión, el
+  desplazamiento, la paginación, el «leer más», su ancla, sus márgenes y su aspecto retocado. «Ahora que sean dos» no
+  la pasa a todo el sitio (para eso, `term` `"*"`). Vale también si alguien metió el listado en un contenedor con un
+  botón o en unas pestañas. Una «destacada» pone al día sus dos listados en su lugar.
+  **Con otro `layout`** cambia el acomodo (`DESIGN`: columnas, lugar y tamaño de la foto, separación) y, si hace falta,
+  la piel del listado (tarjetas ↔ lista o titulares). Lo que mostraba se conserva (al salir de unos titulares, que no
+  llevan foto por su diseño, se usa lo que muestra el diseño nuevo). Para lo demás de su aspecto se arma el **gemelo**:
+  la sección como la herramienta la haría hoy con el diseño que tiene. Lo que el listado tiene igual que su gemelo lo
+  puso ella y pasa a ser lo que pone en el diseño nuevo (una sección sin retoques queda como una recién puesta); lo que
+  no, es de la persona y pasa con su valor a la clave equivalente de la piel nueva (el «leer más» y su texto, el
+  color, el tamaño y el peso del título). Lo que sólo existe en la piel que deja (`SKIN_ONLY`: el marco de las
+  tarjetas, la etiqueta sobre la foto, el recuadro de la lista) no tiene a dónde ir: si era de la persona, la tarjeta
+  y la respuesta lo nombran («Con el diseño nuevo se pierde: …»).
+  **La guardia** (`drift()`): antes de devolver el plan se calcula, de cada listado, la diferencia real de ajustes
+  clave por clave. Cada clave que cambia, aparece o desaparece tiene que tocarle a algo que de verdad cambia (el mapa
+  `TOUCHES`: parámetro → claves) o a una consecuencia declarada que la tarjeta nombra: la categoría que ahora se pide
+  estaba excluida (se le quita esa exclusión), o la lista chica de una «destacada» deja de saltarse la grande por
+  posición porque `no_repeat` ya la deja fuera. Cualquier otra clave → `not_as_told` y no se escribe: un parámetro de
+  más no puede borrar nada callado. De esa diferencia sale también la frase de la tarjeta («Del listado sólo cambia
+  cuántas muestra. Lo demás de la sección queda como está.») y la lista de lo que le pusieron a mano y sigue (autor,
+  fechas, exclusiones, desplazamiento, paginación). Además se comprueba que (a) fuera de los ajustes de sus listados y
+  del título de la herramienta la sección es la de antes y (b) los listados quedaron mostrando lo pedido.
+  **No se puede** con más de un listado en la sección o ninguno (`crowded`), ni pasar de un listado a una «destacada»
+  o al revés (`restructure`: se pone otra sección con `add`), ni si la categoría que mostraba ya no existe y no se
+  dice otra (`term_gone`), ni sobre un listado de publicaciones elegidas a mano o con la consulta de la página
+  (`hand_picked`). Al cambiar de tipo de contenido, las categorías que mostraba o excluía dejan de aplicar, y se dice.
+  La tarjeta dice qué se sustituye cuando lo pedido choca con lo que había («mostraba dos categorías…: se sustituyen
+  por la que se pide») y el orden que el listado tiene de verdad (también «lo más antiguo primero» o «al azar»).
   **El título se identifica por su marca** (la clase `digi-lista-viva__titulo` que le pone `heading()`), no por ser
   «el primer encabezado»: se cambia si se pide otro, o solo, si sigue diciendo lo que puso la herramienta y la
   categoría cambia. Si ya no se sabe cuál es (lo quitaron, hay dos, o el de la sección es de la persona) no se toca
