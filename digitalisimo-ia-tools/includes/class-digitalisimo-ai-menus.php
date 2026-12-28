@@ -11,6 +11,12 @@ defined( 'ABSPATH' ) || exit;
  *   producto, categoría o enlace, por su título), `rename` (un elemento o, sin elemento, el menú), `remove` (quitar un
  *   elemento: lo que tenía debajo sube un nivel; la página no se borra), `move` (orden y anidado) y `delete` (el menú
  *   entero, «cambio importante» con casilla).
+ * - `options` (sólo lee): qué se puede agregar en este sitio (cualquier tipo de contenido o taxonomía que WordPress
+ *   deja poner en un menú, la lista de todo un tipo y enlaces sueltos) y los ajustes de un elemento y del menú.
+ * - `edit`: los ajustes de un elemento que ya está (`settings`: abrir en otra pestaña, clases de estilo, texto al pasar
+ *   el cursor, descripción y relación del enlace; `url` si es un enlace suelto) o, sin elemento, los del menú («añadir
+ *   páginas nuevas automáticamente»). Los mismos ajustes valen al agregar. Sólo cambia lo pedido: lo que no se conoce se
+ *   rechaza diciendo lo que vale, lo igual a lo de hoy no cuenta, y la tarjeta sale de la diferencia real.
  * - `undo`: deja el menú como estaba antes (lo vuelve a armar con sus elementos y sus lugares si se borró; lo borra si
  *   lo creó ese cambio) cuando nadie lo cambió después.
  *
@@ -22,43 +28,62 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 	const NAME        = 'digitalisimo-ia/menus';
 	const CHANGES     = 'digitalisimo_ai_menus_changes';
 	const ERR         = 'digitalisimo_ia_menus_';
-	const ACTIONS     = array( 'create', 'assign', 'add', 'rename', 'remove', 'move', 'delete', 'undo' );
-	const READS       = array( 'list' );
+	const ACTIONS     = array( 'create', 'assign', 'add', 'edit', 'rename', 'remove', 'move', 'delete', 'undo' );
+	const READS       = array( 'list', 'options' );
 	const DESTRUCTIVE = array( 'delete' );
 	const WHAT        = 'menús';
 	const CAP         = 'edit_theme_options';
 	const MAX_ITEMS   = 200;
 	/** Widgets del constructor que muestran un menú de WordPress (su ajuste `menu` es la dirección del menú). */
 	const MENU_WIDGETS = array( 'nav-menu', 'digitalisimo-nav-menu' );
-	/** Lo que se puede agregar: tipo => tipo de contenido o taxonomía, y cómo se dice. */
-	const TYPES = array(
-		'page'     => array( 'post_type', 'page', 'la página' ),
-		'post'     => array( 'post_type', 'post', 'la entrada' ),
-		'product'  => array( 'post_type', 'product', 'el producto' ),
-		'category' => array( 'taxonomy', 'category', 'la categoría' ),
-		'link'     => array( 'custom', 'custom', 'el enlace' ),
+	/** Cómo se dice lo más común que lleva un menú (tipo de contenido o taxonomía => con su artículo, y «ningún…»). */
+	const WORDS = array(
+		'page'        => array( 'la página', 'ninguna página publicada' ),
+		'post'        => array( 'la entrada', 'ninguna entrada publicada' ),
+		'product'     => array( 'el producto', 'ningún producto publicado' ),
+		'category'    => array( 'la categoría', 'ninguna categoría' ),
+		'post_tag'    => array( 'la etiqueta', 'ninguna etiqueta' ),
+		'product_cat' => array( 'la categoría de productos', 'ninguna categoría de productos' ),
+		'product_tag' => array( 'la etiqueta de productos', 'ninguna etiqueta de productos' ),
+	);
+	/** Otras formas de pedir un tipo (sin acentos ni mayúsculas) => su nombre en WordPress. */
+	const ALIASES = array( 'pagina' => 'page', 'entrada' => 'post', 'producto' => 'product', 'categoria' => 'category', 'tag' => 'post_tag', 'etiqueta' => 'post_tag', 'enlace' => 'link', 'custom' => 'link', 'archivo' => 'archive', 'lista' => 'archive' );
+	/** Lo único que la herramienta recibe; cualquier otra cosa se rechaza diciendo esto. */
+	const PARAMS = array( 'action', 'menu', 'location', 'item', 'type', 'title', 'url', 'name', 'parent', 'position', 'top_level', 'settings', 'change_id' );
+	/** Ajustes de un elemento (`settings` en add y edit): clave => [dato del elemento, tope, cómo se explica]. */
+	const ITEM_SETTINGS = array(
+		'new_tab'     => array( 'target', 0, 'true o false: que el enlace se abra en otra pestaña' ),
+		'classes'     => array( 'classes', 200, 'clases de estilo (CSS), separadas por espacios; vacío las quita' ),
+		'title_attr'  => array( 'attr_title', 200, 'el texto que sale al pasar el cursor por el enlace; vacío lo quita' ),
+		'description' => array( 'description', 500, 'la descripción del elemento (sólo se ve si el tema la muestra); vacío la quita' ),
+		'rel'         => array( 'xfn', 200, 'la relación del enlace (rel), por ejemplo nofollow; vacío la quita' ),
+	);
+	/** Ajustes del menú (`settings` en edit sin item). */
+	const MENU_SETTINGS = array(
+		'auto_add' => array( '', 0, 'true o false: que cada página nueva de primer nivel se agregue sola a este menú' ),
 	);
 
 	public static function definition() {
 		return array(
 			'label'               => 'Menús del sitio',
-			'description'         => 'Los menús de WordPress (los enlaces de arriba o del pie que arma el tema). action list (sólo lee): los menús con sus enlaces, en qué lugar del tema se ve cada uno y si la cabecera es del constructor. create (name y, si se pide, location), assign (menu en location), add (en menu: type page, post, product, category o link, con title tal como lo dijo la persona y url si es link; name si el texto debe ser otro; parent para ponerlo debajo de otro; position 1 = primero), rename (item y name; sin item renombra el menú), remove (item: sólo sale del menú, la página no se borra), move (item con position, parent o top_level), delete (borra el menú entero) y undo (change_id o el último). Todo va por nombre; si coincide con varios no cambia nada y dice cuáles: pregunta cuál. La persona confirma cada cambio en pantalla y se puede deshacer. Si la cabecera es del constructor y no usa un menú, díselo en llano y ofrece cambiarla en su diseño.',
+			'description'         => 'Los menús de WordPress (los enlaces de arriba o del pie del tema). action list (sólo lee): los menús, sus enlaces, dónde se ven y si la cabecera es del constructor. options (sólo lee): type y settings que valen. create (name; location si se pide), assign (menu en location), add (en menu: type page, post, category, link u otro de options; title tal como lo dijo la persona; url si es link; name si el texto es otro; parent: debajo de cuál; position 1 = primero), edit (settings de item o, sin item, del menú), rename (item y name; sin item, el menú), remove (item: sale del menú, la página no se borra), move (item con position, parent o top_level), delete (todo el menú) y undo (change_id o el último). Todo va por nombre; si coincide con varios no cambia nada y dice cuáles: pregunta cuál. La persona confirma cada cambio y se puede deshacer. Si la cabecera es del constructor y no usa un menú, dilo y ofrece cambiarla en su diseño.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
 				'required'             => array( 'action' ),
 				'properties'           => array(
 					'action'    => array( 'type' => 'string', 'enum' => array_merge( self::READS, self::ACTIONS ) ),
-					'menu'      => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'Nombre del menú (o del lugar donde se ve).' ),
+					'menu'      => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'Nombre del menú (o de su lugar).' ),
 					'location'  => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'Lugar del tema (como lo da list).' ),
 					'item'      => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'Texto del elemento del menú.' ),
-					'type'      => array( 'type' => 'string', 'enum' => array_keys( self::TYPES ) ),
+					'type'      => array( 'type' => 'string', 'maxLength' => 40 ),
 					'title'     => array( 'type' => 'string', 'maxLength' => 200 ),
 					'url'       => array( 'type' => 'string', 'maxLength' => 500 ),
 					'name'      => array( 'type' => 'string', 'maxLength' => 100 ),
 					'parent'    => array( 'type' => 'string', 'maxLength' => 200 ),
 					'position'  => array( 'type' => 'integer', 'minimum' => 1 ),
 					'top_level' => array( 'type' => 'boolean' ),
+					'settings'  => array( 'type' => 'object' ),
 					'change_id' => array( 'type' => 'string', 'maxLength' => 32 ),
 				),
 				'additionalProperties' => false,
@@ -76,7 +101,7 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 
 	protected static function can( $action, array $input ) {
 		if ( ! current_user_can( self::CAP ) ) {
-			return 'list' === $action ? false : self::forbidden( 'Tu usuario no puede cambiar los menús del sitio (eso lo puede hacer quien administra el sitio).' );
+			return in_array( $action, self::READS, true ) ? false : self::forbidden( 'Tu usuario no puede cambiar los menús del sitio (eso lo puede hacer quien administra el sitio).' );
 		}
 		return true;
 	}
@@ -86,6 +111,9 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 	/* ------------------------------------------------------------------ */
 
 	protected static function read( $action, array $input ) {
+		if ( 'options' === $action ) {
+			return self::options_out();
+		}
 		$out       = array( 'menus' => array(), 'lugares_del_tema' => array() );
 		$locations = self::locations();
 		$assigned  = self::assigned();
@@ -97,7 +125,11 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 					$where[] = $locations[ $slug ];
 				}
 			}
-			$out['menus'][] = array( 'nombre' => (string) $menu->name, 'se_ve_en' => $where, 'elementos' => self::tree_out( $items, self::kids( $items ), 0 ) );
+			$row = array( 'nombre' => (string) $menu->name, 'se_ve_en' => $where );
+			if ( self::auto_add( (int) $menu->term_id ) ) {
+				$row['paginas_nuevas_solas'] = true;
+			}
+			$out['menus'][] = $row + array( 'elementos' => self::tree_out( $items, self::kids( $items ), 0 ) );
 		}
 		foreach ( $locations as $slug => $label ) {
 			$menu                      = isset( $assigned[ $slug ] ) ? self::menu_by_id( (int) $assigned[ $slug ] ) : null;
@@ -117,10 +149,59 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 		return $out;
 	}
 
+	/** Lo que `options` le explica al modelo: qué se puede agregar en este sitio y qué ajustes hay. */
+	private static function options_out() {
+		$types = array();
+		foreach ( self::nav_types() as $name => $type ) {
+			$types[] = array( 'type' => $name, 'que' => self::WORDS[ $name ][0] ?? 'contenido de «' . self::type_label( $type, false ) . '»', 'title' => 'su título' );
+		}
+		foreach ( self::nav_taxonomies() as $name => $tax ) {
+			$types[] = array( 'type' => $name, 'que' => self::WORDS[ $name ][0] ?? 'de «' . self::type_label( $tax, false ) . '»', 'title' => 'su nombre' );
+		}
+		$lists = array();
+		foreach ( self::nav_types() as $name => $type ) {
+			if ( ! empty( $type->has_archive ) ) {
+				$lists[] = self::type_label( $type, true );
+			}
+		}
+		if ( $lists ) {
+			$types[] = array( 'type' => 'archive', 'que' => 'la página que lista todo un tipo de contenido', 'title' => 'cuál: ' . self::join( $lists, ' o ' ) );
+		}
+		$types[] = array( 'type' => 'link', 'que' => 'un enlace suelto', 'title' => 'el texto que se verá (y url, la dirección)' );
+		$explain = function ( array $table ) {
+			return array_map(
+				function ( $row ) {
+					return $row[2];
+				},
+				$table
+			);
+		};
+		return array(
+			'se_puede_agregar'       => $types,
+			'ajustes_de_un_elemento' => $explain( self::ITEM_SETTINGS ),
+			'ajustes_del_menu'       => $explain( self::MENU_SETTINGS ),
+			'como'                   => 'settings es un objeto, por ejemplo {"new_tab": true, "classes": "destacado"}. En add, los ajustes del elemento nuevo. En edit con item, los de ese elemento (y url, sólo si es un enlace suelto); en edit sin item, los del menú. Sólo cambia lo que mandes; lo que ya está igual no cuenta. list dice cómo está cada elemento hoy.',
+		);
+	}
+
+	/** Los ajustes de un elemento que no están de fábrica, como los da list. */
+	private static function settings_out( array $item ) {
+		$out = array();
+		if ( '_blank' === $item['target'] ) {
+			$out['abre_en_otra_pestana'] = true;
+		}
+		foreach ( array( 'classes' => 'clases', 'attr_title' => 'texto_al_pasar_el_cursor', 'description' => 'descripcion', 'xfn' => 'rel' ) as $field => $key ) {
+			if ( '' !== trim( (string) $item[ $field ] ) ) {
+				$out[ $key ] = (string) $item[ $field ];
+			}
+		}
+		return $out;
+	}
+
 	private static function tree_out( array $items, array $kids, $parent, $depth = 0 ) {
 		$out = array();
 		foreach ( $kids[ $parent ] ?? array() as $id ) {
-			$row = array( 'texto' => self::label( $items[ $id ] ), 'lleva_a' => self::target_words( $items[ $id ] ) );
+			$row = array( 'texto' => self::label( $items[ $id ] ), 'lleva_a' => self::target_words( $items[ $id ] ) ) + self::settings_out( $items[ $id ] );
 			if ( $depth < 4 && ! empty( $kids[ $id ] ) ) {
 				$row['debajo'] = self::tree_out( $items, $kids, $id, $depth + 1 );
 			}
@@ -135,6 +216,10 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 
 	public static function plan( array $input ) {
 		$action = (string) ( $input['action'] ?? '' );
+		$known  = self::known( $input, $action );
+		if ( is_wp_error( $known ) ) {
+			return $known;
+		}
 		if ( 'create' === $action ) {
 			return self::plan_create( $input );
 		}
@@ -143,7 +228,8 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 			return $menu;
 		}
 		$plan = array( 'action' => $action, 'menu' => $menu );
-		if ( 'assign' !== $action && count( self::items( (int) $menu->term_id ) ) > self::MAX_ITEMS ) {
+		$menu_only = 'assign' === $action || ( 'edit' === $action && '' === self::clean( $input['item'] ?? '' ) );
+		if ( ! $menu_only && count( self::items( (int) $menu->term_id ) ) > self::MAX_ITEMS ) {
 			// Para deshacer se guarda el menú entero: uno enorme no se cambia desde aquí.
 			return self::error( 'too_big', 'El menú «' . self::clip( $menu->name ) . '» es demasiado grande para cambiarlo desde aquí sin riesgo: hazlo en Apariencia, Menús.' );
 		}
@@ -167,6 +253,9 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 		$items = self::items( (int) $menu->term_id );
 		$kids  = self::kids( $items );
 		$plan += array( 'items' => $items, 'kids' => $kids, 'new' => null );
+		if ( 'edit' === $action ) {
+			return self::plan_edit( $plan, $input );
+		}
 		if ( 'rename' === $action && '' === self::clean( $input['item'] ?? '' ) ) {
 			$name = self::clean( $input['name'] ?? '', 100 );
 			if ( '' === $name ) {
@@ -261,41 +350,66 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 	}
 
 	private static function plan_add( array $plan, array $input ) {
-		$type = (string) ( $input['type'] ?? '' );
+		$type = trim( (string) ( $input['type'] ?? '' ) );
 		$url  = trim( (string) ( $input['url'] ?? '' ) );
-		$type = '' === $type ? ( '' !== $url ? 'link' : 'page' ) : $type;
-		if ( ! isset( self::TYPES[ $type ] ) ) {
-			return self::error( 'type', 'Sólo puedo agregar una página, una entrada, un producto, una categoría o un enlace.' );
+		$kind = self::resolve_type( '' === $type ? ( '' !== $url ? 'link' : 'page' ) : $type );
+		if ( is_wp_error( $kind ) ) {
+			return $kind;
+		}
+		list( $kind, $object ) = $kind;
+		if ( 'custom' !== $kind && '' !== $url ) {
+			return self::error( 'url_where', 'La dirección (url) sólo va con un enlace suelto (type link); lo demás se busca por su título.' );
 		}
 		$title = self::clean( $input['title'] ?? '' );
 		$name  = self::clean( $input['name'] ?? '', 100 );
-		list( $kind, $object ) = self::TYPES[ $type ];
-		$new = array( 'id' => -1, 'parent' => 0, 'order' => 0, 'type' => $kind, 'object' => $object, 'object_id' => 0, 'title' => '', 'label' => '', 'url' => '', 'description' => '', 'attr_title' => '', 'target' => '', 'classes' => '', 'xfn' => '' );
-		if ( 'link' === $type ) {
+		$new   = array( 'id' => -1, 'parent' => 0, 'order' => 0, 'type' => $kind, 'object' => $object, 'object_id' => 0, 'title' => '', 'label' => '', 'url' => '', 'description' => '', 'attr_title' => '', 'target' => '', 'classes' => '', 'xfn' => '' );
+		if ( 'custom' === $kind ) {
 			$text = '' !== $name ? $name : $title;
 			if ( '' === $url || '' === $text ) {
 				return self::error( 'missing_link', 'Para un enlace hacen falta la dirección y el texto que se verá.' );
 			}
-			$safe = function_exists( 'esc_url_raw' ) ? esc_url_raw( $url, array( 'http', 'https', 'mailto', 'tel' ) ) : $url;
-			if ( '' === $safe || ! preg_match( '#^(https?://|mailto:|tel:|/|\#)#i', $safe ) ) {
-				return self::error( 'bad_url', 'Esa dirección no es válida para un enlace.' );
+			$safe = self::safe_url( $url );
+			if ( is_wp_error( $safe ) ) {
+				return $safe;
 			}
 			$new['url']   = $safe;
 			$new['title'] = $text;
 			$new['label'] = $text;
+			$target       = $safe;
 		} else {
-			$found = 'taxonomy' === $kind ? self::find_term( $title, $object ) : self::find_post( $title, $object );
+			if ( 'post_type_archive' === $kind ) {
+				$found = self::find_archive( $title );
+			} else {
+				$found = 'taxonomy' === $kind ? self::find_term( $title, $object ) : self::find_post( $title, $object );
+			}
 			if ( is_wp_error( $found ) ) {
 				return $found;
 			}
-			$new['object_id'] = (int) $found[0];
-			$new['label']     = '' !== $name ? $name : (string) $found[1];
-			$new['title']     = '' !== $name && $name !== (string) $found[1] ? $name : '';
+			if ( 'post_type_archive' === $kind ) {
+				// La lista de todo un tipo de contenido: el «qué» es el tipo, sin número de contenido.
+				$new['object'] = (string) $found[0];
+				$object        = (string) $found[0];
+				$shown         = (string) $found[2];
+			} else {
+				$new['object_id'] = (int) $found[0];
+				$shown            = (string) $found[1];
+			}
+			$target       = (string) $found[1];
+			$new['label'] = '' !== $name ? $name : $shown;
+			$new['title'] = '' !== $name && $name !== $shown ? $name : '';
 			foreach ( $plan['items'] as $have ) {
-				if ( $have['object'] === $object && (int) $have['object_id'] === (int) $found[0] ) {
-					return self::error( 'already', self::ucfirst( self::TYPES[ $type ][2] ) . ' «' . self::clip( $found[1] ) . '» ya está en el menú «' . self::clip( $plan['menu']->name ) . '» (como «' . self::clip( self::label( $have ) ) . '»).' );
+				if ( $have['type'] === $kind && $have['object'] === $object && (int) $have['object_id'] === (int) $new['object_id'] ) {
+					return self::error( 'already', self::ucfirst( self::thing( $new, $target ) ) . ' ya está en el menú «' . self::clip( $plan['menu']->name ) . '» (como «' . self::clip( self::label( $have ) ) . '»).' );
 				}
 			}
+		}
+		// Los ajustes del elemento nuevo, con las mismas reglas que al cambiarlos.
+		$set = self::settings( $input['settings'] ?? null, self::ITEM_SETTINGS, 'de un elemento' );
+		if ( is_wp_error( $set ) ) {
+			return $set;
+		}
+		foreach ( $set as $field => $value ) {
+			$new[ $field ] = $value;
 		}
 		$parent = 0;
 		if ( '' !== self::clean( $input['parent'] ?? '' ) ) {
@@ -308,10 +422,213 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 		$plan['items'][-1]    = $new;
 		$plan['kids']         = self::insert( $plan['kids'], -1, $parent, (int) ( $input['position'] ?? 0 ) );
 		$plan['new']          = $new;
-		$plan['new_type']     = $type;
-		$plan['new_target']   = 'link' === $type ? $new['url'] : (string) $found[1];
+		$plan['new_type']     = 'custom' === $kind ? 'link' : $kind;
+		$plan['new_target']   = $target;
 		$plan['parent']       = $parent;
 		return $plan;
+	}
+
+	/**
+	 * Cambiar los ajustes de un elemento que ya está (o, sin elemento, los del menú). Sólo lo pedido: el plan lleva la
+	 * diferencia real entre el elemento de hoy y el que quedaría, y de ella sale la tarjeta.
+	 */
+	private static function plan_edit( array $plan, array $input ) {
+		$menu = $plan['menu'];
+		$url  = trim( (string) ( $input['url'] ?? '' ) );
+		foreach ( array( 'type', 'title', 'name', 'parent', 'position', 'top_level', 'location' ) as $key ) {
+			if ( isset( $input[ $key ] ) && '' !== $input[ $key ] && false !== $input[ $key ] ) {
+				return self::error( 'edit_params', 'edit sólo lleva menu, item, settings y url. El texto se cambia con rename y el lugar con move.' );
+			}
+		}
+		if ( '' === self::clean( $input['item'] ?? '' ) ) {
+			if ( '' !== $url ) {
+				return self::error( 'missing_item', 'Falta de qué elemento del menú es esa dirección (item).' );
+			}
+			$set = self::settings( $input['settings'] ?? null, self::MENU_SETTINGS, 'del menú' );
+			if ( is_wp_error( $set ) ) {
+				return $set;
+			}
+			if ( ! array_key_exists( 'auto_add', $set ) ) {
+				return self::error( 'missing_settings', 'Falta qué cambiar: con item, los ajustes de ese elemento (' . implode( ', ', array_keys( self::ITEM_SETTINGS ) ) . ') o su url; sin item, auto_add del menú. Van en settings; action options los explica.' );
+			}
+			$was = self::auto_add( (int) $menu->term_id );
+			if ( $was === $set['auto_add'] ) {
+				return self::error( 'nothing', $was ? 'Las páginas nuevas ya se agregan solas al menú «' . self::clip( $menu->name ) . '».' : 'El menú «' . self::clip( $menu->name ) . '» ya está así: las páginas nuevas no se le agregan solas.' );
+			}
+			return array( 'action' => 'edit', 'menu' => $menu, 'auto' => array( $was, $set['auto_add'] ) );
+		}
+		$item = self::find_item( $input['item'], $plan['items'], $menu );
+		if ( is_wp_error( $item ) ) {
+			return $item;
+		}
+		$set = self::settings( $input['settings'] ?? null, self::ITEM_SETTINGS, 'de un elemento' );
+		if ( is_wp_error( $set ) ) {
+			return $set;
+		}
+		$row = $plan['items'][ $item ];
+		if ( '' !== $url ) {
+			if ( 'custom' !== $row['type'] ) {
+				return self::error( 'not_link', '«' . self::clip( self::label( $row ) ) . '» lleva a ' . self::target_words( $row ) . ', no a una dirección suelta: para que lleve a otro lado, quítalo (remove) y agrega lo otro (add).' );
+			}
+			$safe = self::safe_url( $url );
+			if ( is_wp_error( $safe ) ) {
+				return $safe;
+			}
+			$set['url'] = $safe;
+		}
+		if ( ! $set ) {
+			return self::error( 'missing_settings', 'Falta qué cambiar de «' . self::clip( self::label( $row ) ) . '»: en settings, ' . implode( ', ', array_keys( self::ITEM_SETTINGS ) ) . '; o url si es un enlace suelto. action options los explica.' );
+		}
+		$after = array_merge( $row, $set );
+		$diff  = self::item_diff( $row, $after );
+		if ( ! $diff ) {
+			return self::error( 'nothing', '«' . self::clip( self::label( $row ) ) . '» ya está así.' );
+		}
+		if ( array_diff( array_keys( $diff ), array_keys( $set ) ) ) {
+			return self::error( 'unexpected', 'No lo hice: ese cambio habría tocado algo que no se pidió. No cambié nada.' );
+		}
+		$plan['items'][ $item ] = $after;
+		$plan['item']           = $item;
+		$plan['item_label']     = self::label( $row );
+		$plan['diff']           = $diff;
+		return $plan;
+	}
+
+	/** Sólo lo que la herramienta conoce: una clave de más se rechaza diciendo las que valen. */
+	private static function known( array $input, $action ) {
+		$extra = array_values( array_diff( array_map( 'strval', array_keys( $input ) ), self::PARAMS ) );
+		if ( $extra ) {
+			return self::error( 'unknown_param', 'No conozco «' . self::clip( $extra[0] ) . '» en los menús. Valen: ' . implode( ', ', array_diff( self::PARAMS, array( 'action' ) ) ) . '.' );
+		}
+		if ( isset( $input['settings'] ) && array() !== $input['settings'] && ! in_array( $action, array( 'add', 'edit' ), true ) ) {
+			return self::error( 'settings_where', 'settings sólo va con add (los ajustes del elemento nuevo) y con edit.' );
+		}
+		return true;
+	}
+
+	/**
+	 * Los ajustes pedidos, comprobados uno por uno, ya como datos del elemento (dato => valor limpio). Lo que no se
+	 * conoce o no tiene la forma debida se rechaza diciendo lo que vale: nada se adivina.
+	 *
+	 * @param array<string,array> $table ITEM_SETTINGS o MENU_SETTINGS.
+	 * @return array|WP_Error
+	 */
+	private static function settings( $raw, array $table, $of ) {
+		if ( null === $raw || array() === $raw ) {
+			return array();
+		}
+		$valid = 'Valen: ' . implode( ', ', array_keys( $table ) ) . ' (action options los explica).';
+		if ( ! is_array( $raw ) ) {
+			return self::error( 'settings', 'settings va como un objeto con los ajustes ' . $of . '. ' . $valid );
+		}
+		$out = array();
+		foreach ( $raw as $key => $value ) {
+			$key = (string) $key;
+			if ( ! isset( $table[ $key ] ) ) {
+				return self::error( 'unknown_setting', 'No conozco el ajuste «' . self::clip( $key ) . '» ' . $of . '. ' . $valid );
+			}
+			list( $field, $max ) = $table[ $key ];
+			if ( 0 === $max ) {
+				if ( ! is_bool( $value ) ) {
+					return self::error( 'bad_setting', 'El ajuste ' . $key . ' va con true o false.' );
+				}
+				$out[ '' !== $field ? $field : $key ] = 'target' === $field ? ( $value ? '_blank' : '' ) : $value;
+				continue;
+			}
+			if ( ! is_string( $value ) ) {
+				return self::error( 'bad_setting', 'El ajuste ' . $key . ' va con un texto (vacío para quitarlo).' );
+			}
+			$value = sanitize_text_field( $value );
+			if ( ( function_exists( 'mb_strlen' ) ? mb_strlen( $value, 'UTF-8' ) : strlen( $value ) ) > $max ) {
+				return self::error( 'bad_setting', 'El ajuste ' . $key . ' es demasiado largo: caben hasta ' . $max . ' letras.' );
+			}
+			if ( 'classes' === $field || 'xfn' === $field ) {
+				// WordPress guarda cada palabra como nombre de clase: una que no lo es no se corrige en silencio.
+				$words = preg_split( '/[\s,]+/', $value, -1, PREG_SPLIT_NO_EMPTY );
+				foreach ( $words as $word ) {
+					if ( self::html_class( $word ) !== $word ) {
+						return self::error( 'bad_setting', ( 'classes' === $field ? 'La clase' : 'La relación' ) . ' «' . self::clip( $word ) . '» no vale: sólo letras, números y guiones, separadas por espacios.' );
+					}
+				}
+				$value = implode( ' ', $words );
+			}
+			$out[ $field ] = $value;
+		}
+		return $out;
+	}
+
+	private static function html_class( $word ) {
+		return function_exists( 'sanitize_html_class' ) ? (string) sanitize_html_class( $word ) : (string) preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $word );
+	}
+
+	/** @return string|WP_Error La dirección de un enlace suelto, o por qué no vale. */
+	private static function safe_url( $url ) {
+		$safe = function_exists( 'esc_url_raw' ) ? esc_url_raw( $url, array( 'http', 'https', 'mailto', 'tel' ) ) : $url;
+		if ( '' === (string) $safe || ! preg_match( '#^(https?://|mailto:|tel:|/|\#)#i', (string) $safe ) ) {
+			return self::error( 'bad_url', 'Esa dirección no es válida para un enlace.' );
+		}
+		return (string) $safe;
+	}
+
+	/** Los datos de un elemento que difieren entre dos estados: dato => [antes, después]. */
+	private static function item_diff( array $a, array $b ) {
+		$out = array();
+		foreach ( array( 'type', 'object', 'object_id', 'title', 'url', 'target', 'classes', 'description', 'attr_title', 'xfn' ) as $key ) {
+			if ( 'url' === $key && 'custom' !== $a['type'] && 'custom' !== $b['type'] ) {
+				continue;
+			}
+			if ( (string) ( $a[ $key ] ?? '' ) !== (string) ( $b[ $key ] ?? '' ) ) {
+				$out[ $key ] = array( (string) ( $a[ $key ] ?? '' ), (string) ( $b[ $key ] ?? '' ) );
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * ¿Lo que se va a guardar difiere del menú de hoy en algo más que esos datos de ese elemento (otro elemento, otro
+	 * orden, otro padre, otro dato)? Entonces no se escribe.
+	 */
+	private static function stray( array $current, array $desired, $item, array $fields ) {
+		$kids = self::kids( $current );
+		$ids  = array_map(
+			function ( $row ) {
+				return (int) $row['id'];
+			},
+			$desired
+		);
+		if ( self::flatten( $kids ) !== $ids ) {
+			return true;
+		}
+		foreach ( $desired as $row ) {
+			$id = (int) $row['id'];
+			if ( self::parent_of( $id, $current, $kids ) !== (int) $row['parent'] ) {
+				return true;
+			}
+			$diff = array_keys( self::item_diff( $current[ $id ], $row ) );
+			if ( $id === (int) $item ? array_diff( $diff, $fields ) : $diff ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** ¿Se agregan solas a este menú las páginas nuevas de primer nivel? (La casilla de Apariencia, Menús.) */
+	private static function auto_add( $menu_id ) {
+		$all  = get_option( 'nav_menu_options', array() );
+		$list = is_array( $all ) && is_array( $all['auto_add'] ?? null ) ? array_map( 'intval', $all['auto_add'] ) : array();
+		return in_array( (int) $menu_id, $list, true );
+	}
+
+	private static function set_auto_add( $menu_id, $on ) {
+		$all  = get_option( 'nav_menu_options', array() );
+		$all  = is_array( $all ) ? $all : array();
+		$list = is_array( $all['auto_add'] ?? null ) ? array_map( 'intval', $all['auto_add'] ) : array();
+		$list = array_values( array_diff( $list, array( (int) $menu_id ) ) );
+		if ( $on ) {
+			$list[] = (int) $menu_id;
+		}
+		$all['auto_add'] = $list;
+		update_option( 'nav_menu_options', $all );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -343,6 +660,12 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 			self::set_location( $plan['location'], $mid );
 			return self::finish( $change, $mid );
 		}
+		if ( isset( $plan['auto'] ) ) {
+			// La casilla del menú: lo que había queda anotado antes de escribir.
+			$change = self::add( array( 'action' => 'auto_add', 'menu' => $mid, 'name' => (string) $menu->name, 'before' => null, 'after' => '', 'locations' => array(), 'auto' => array( (bool) $plan['auto'][0], (bool) $plan['auto'][1] ) ) );
+			self::set_auto_add( $mid, (bool) $plan['auto'][1] );
+			return array( 'ok' => true, 'change_id' => $change, 'menu' => (string) $menu->name, 'paginas_nuevas_solas' => self::auto_add( $mid ), 'nota' => 'Se puede deshacer con action undo y este change_id.' );
+		}
 		// La copia para deshacer se guarda ANTES de tocar el menú.
 		$before = self::state( $mid );
 		if ( 'delete' === $action ) {
@@ -361,6 +684,19 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 			}
 			return self::finish( $change, 0 );
 		}
+		$desired = array();
+		if ( ! isset( $plan['rename_menu'] ) ) {
+			foreach ( self::flatten( $plan['kids'] ) as $id ) {
+				$row           = $plan['items'][ $id ];
+				$row['parent'] = self::parent_of( $id, $plan['items'], $plan['kids'] );
+				$desired[]     = $row;
+			}
+			// Cambiar los ajustes de un elemento sólo toca esos datos de ese elemento: si lo que se guardaría difiere del
+			// menú de hoy en cualquier otra cosa, no se escribe.
+			if ( 'edit' === $action && self::stray( self::items( $mid ), $desired, (int) $plan['item'], array_keys( $plan['diff'] ) ) ) {
+				return self::error( 'unexpected', 'No lo hice: ese cambio habría tocado algo más del menú que lo que te mostré. No cambié nada.' );
+			}
+		}
 		$change = self::begin( $action, $mid, $before, array(), (string) $menu->name );
 		if ( isset( $plan['rename_menu'] ) ) {
 			$done = self::rename_menu( $menu, $plan['rename_menu'] );
@@ -370,14 +706,16 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 			}
 			return self::finish( $change, $mid );
 		}
-		$desired = array();
-		foreach ( self::flatten( $plan['kids'] ) as $id ) {
-			$row           = $plan['items'][ $id ];
-			$row['parent'] = self::parent_of( $id, $plan['items'], $plan['kids'] );
-			$desired[]     = $row;
-		}
 		$synced = self::sync( $mid, $desired );
 		$out    = self::finish( $change, $mid );
+		if ( 'edit' === $action && ! is_wp_error( $synced ) ) {
+			// Cómo quedó de verdad: si WordPress guardó otra cosa, se dice (ya está escrito: no es un «no se hizo»).
+			$now             = self::items( $mid )[ (int) $plan['item'] ] ?? null;
+			$out['elemento'] = $now ? array( 'texto' => self::label( $now ), 'lleva_a' => self::target_words( $now ) ) + self::settings_out( $now ) : null;
+			if ( ! $now || self::item_diff( $plan['items'][ $plan['item'] ], $now ) ) {
+				$out['aviso'] = 'WordPress guardó este elemento distinto de lo pedido: dile a la persona cómo quedó (elemento). Se puede deshacer.';
+			}
+		}
 		// Si quedó a medias, lo hecho hasta aquí se puede deshacer (la huella es la de cómo quedó).
 		return is_wp_error( $synced ) ? $synced : $out;
 	}
@@ -522,6 +860,12 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 		if ( ! $menu ) {
 			return self::error( 'gone', 'Ese menú ya no existe.', 409 );
 		}
+		if ( 'auto_add' === $action ) {
+			if ( self::auto_add( (int) $menu->term_id ) !== (bool) ( $entry['auto'][1] ?? false ) ) {
+				return self::error( 'changed_since', 'Después de ese cambio alguien volvió a cambiar si las páginas nuevas se agregan solas al menú «' . self::clip( $menu->name ) . '»: no lo deshago para no borrar ese cambio.', 409 );
+			}
+			return array( 'menu' => $menu, 'blocked' => array() );
+		}
 		if ( 'assign' !== $action && self::fingerprint( self::state( (int) $menu->term_id ) ) !== (string) $entry['after'] ) {
 			return self::error( 'changed_since', 'Después de ese cambio alguien cambió el menú «' . self::clip( $menu->name ) . '»: no lo deshago para no borrar ese cambio.', 409 );
 		}
@@ -541,6 +885,10 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 			self::restore_locations( $entry, 0, 0 );
 			return array( 'ok' => true, 'menu' => (string) $entry['name'] );
 		}
+		if ( 'auto_add' === $action ) {
+			self::set_auto_add( $mid, (bool) ( $entry['auto'][0] ?? false ) );
+			return array( 'ok' => true, 'menu' => (string) $plan['menu']->name, 'paginas_nuevas_solas' => self::auto_add( $mid ) );
+		}
 		$before = (array) $entry['before'];
 		$out    = array( 'ok' => true, 'menu' => (string) $before['name'] );
 		if ( 'delete' === $action ) {
@@ -553,6 +901,10 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 			// La misma dirección interna de antes: la cabecera del constructor lo vuelve a encontrar.
 			if ( $menu && '' !== (string) ( $before['slug'] ?? '' ) && (string) $menu->slug !== (string) $before['slug'] && function_exists( 'wp_update_term' ) ) {
 				wp_update_term( $mid, 'nav_menu', array( 'slug' => (string) $before['slug'] ) );
+			}
+			if ( ! empty( $before['auto_add'] ) ) {
+				// El menú vuelto a crear tiene otro número: su casilla de «páginas nuevas solas» va con él.
+				self::set_auto_add( $mid, true );
 			}
 		} elseif ( (string) $plan['menu']->name !== (string) $before['name'] ) {
 			self::rename_menu( $plan['menu'], (string) $before['name'] );
@@ -651,6 +1003,9 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 			}
 			return array( 'text' => $text . ' Las páginas no se borran.', 'undo' => true, 'ack' => true, 'ack_label' => 'Sí, quiero borrar este menú.' );
 		}
+		if ( isset( $plan['auto'] ) ) {
+			return array( 'text' => $plan['auto'][1] ? 'Voy a hacer que cada página nueva de primer nivel se agregue sola al menú «' . self::clip( $menu->name ) . '».' : 'Voy a hacer que las páginas nuevas ya no se agreguen solas al menú «' . self::clip( $menu->name ) . '». Las que ya están en él se quedan.', 'undo' => true );
+		}
 		if ( isset( $plan['rename_menu'] ) ) {
 			return array( 'text' => 'Voy a cambiar el nombre del menú «' . self::clip( $menu->name ) . '» a «' . self::clip( $plan['rename_menu'] ) . '». Sus enlaces siguen iguales y se sigue viendo donde está hoy, también en la cabecera.', 'undo' => true );
 		}
@@ -658,8 +1013,13 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 		$of   = 'del menú «' . self::clip( $menu->name ) . '»';
 		if ( 'add' === $action ) {
 			$new  = $plan['new'];
-			$what = 'link' === $plan['new_type'] ? 'un enlace a ' . self::clip( $plan['new_target'], 120 ) . ' con el texto «' . self::clip( $new['label'] ) . '»' : self::TYPES[ $plan['new_type'] ][2] . ' «' . self::clip( $plan['new_target'] ) . '»' . ( '' !== $new['title'] ? ' con el texto «' . self::clip( $new['title'] ) . '»' : '' );
-			return array( 'text' => 'Voy a agregar al menú «' . self::clip( $menu->name ) . '» ' . $what . self::where_words( $plan, -1 ) . '.' . $live, 'undo' => true );
+			$what = 'link' === $plan['new_type'] ? 'un enlace a ' . self::clip( $plan['new_target'], 120 ) . ' con el texto «' . self::clip( $new['label'] ) . '»' : self::thing( $new, $plan['new_target'] ) . ( '' !== $new['title'] ? ' con el texto «' . self::clip( $new['title'] ) . '»' : '' );
+			// Sus ajustes, de la diferencia con un elemento recién hecho (sin nada).
+			$more = self::setting_words( self::item_diff( array_merge( $new, array( 'target' => '', 'classes' => '', 'description' => '', 'attr_title' => '', 'xfn' => '' ) ), $new ) );
+			return array( 'text' => 'Voy a agregar al menú «' . self::clip( $menu->name ) . '» ' . $what . self::where_words( $plan, -1 ) . '.' . ( $more ? ' Además, ' . self::join( $more ) . '.' : '' ) . $live, 'undo' => true );
+		}
+		if ( 'edit' === $action ) {
+			return array( 'text' => 'Voy a cambiar «' . self::clip( $plan['item_label'] ) . '» ' . $of . ': ' . self::join( self::setting_words( $plan['diff'] ) ) . '.' . $live, 'undo' => true );
 		}
 		$label = '«' . self::clip( 'rename' === $action ? $plan['items'][ $plan['item'] ]['label'] : $plan['item_label'] ) . '»';
 		if ( 'rename' === $action ) {
@@ -691,12 +1051,39 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 					$parts[] = self::location_words( $loc ) . ( $was ? ' vuelve a mostrar el menú «' . self::clip( $was->name ) . '»' : ' se queda sin menú' );
 				}
 				return array( 'text' => 'Voy a dejar los lugares del tema como estaban: ' . self::join( $parts ) . '.', 'undo' => false );
+			case 'auto_add':
+				$to = 'al menú «' . self::clip( $entry['name'] ) . '»';
+				return array( 'text' => empty( $entry['auto'][0] ) ? 'Voy a hacer que las páginas nuevas ya no se agreguen solas ' . $to . ', como antes.' : 'Voy a hacer que las páginas nuevas vuelvan a agregarse solas ' . $to . ', como antes.', 'undo' => false );
 			case 'delete':
 				$count = count( (array) $entry['before']['items'] );
 				$where = array_map( array( __CLASS__, 'location_words' ), array_diff( array_keys( (array) $entry['locations'] ), array_keys( $plan['blocked'] ) ) );
 				return array( 'text' => 'Voy a volver a crear ' . $named . ( $count ? ' con sus ' . self::count_words( $count ) . ' enlaces' : '' ) . ', como estaba antes de borrarlo' . ( $where ? ', y ponerlo otra vez en ' . self::join( $where ) : '' ) . '.' . ( $plan['blocked'] ? ' ' . self::blocked_words( $plan['blocked'] ) : '' ), 'undo' => false );
 		}
 		return array( 'text' => 'Voy a dejar ' . $named . ' como estaba antes de mi cambio.', 'undo' => false );
+	}
+
+	/**
+	 * Cada dato que cambia de un elemento, en llano (de la diferencia real: dato => [antes, después]).
+	 *
+	 * @return string[]
+	 */
+	private static function setting_words( array $diff ) {
+		$names = array( 'classes' => 'la clase de estilo', 'attr_title' => 'el texto que sale al pasar el cursor', 'description' => 'la descripción', 'xfn' => 'la relación del enlace' );
+		$out   = array();
+		foreach ( $diff as $field => $pair ) {
+			list( $was, $now ) = $pair;
+			if ( 'target' === $field ) {
+				$out[] = '_blank' === $now ? 'se abrirá en otra pestaña' : 'se abrirá en la misma pestaña';
+			} elseif ( 'url' === $field ) {
+				$out[] = 'su dirección cambia de ' . self::clip( $was, 120 ) . ' a ' . self::clip( $now, 120 );
+			} elseif ( isset( $names[ $field ] ) ) {
+				$name  = $names[ $field ];
+				$out[] = '' === $was ? 'le pongo ' . $name . ' «' . self::clip( $now ) . '»' : ( '' === $now ? 'le quito ' . $name . ' («' . self::clip( $was ) . '»)' : 'cambio ' . $name . ' de «' . self::clip( $was ) . '» a «' . self::clip( $now ) . '»' );
+			} else {
+				$out[] = 'cambia otro dato suyo';
+			}
+		}
+		return $out;
 	}
 
 	/** « debajo de «Servicios», al final» o « al principio» (dónde queda un elemento en el plan). */
@@ -868,8 +1255,10 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 				'title'       => (string) ( $item->post_title ?? '' ),
 				'label'       => (string) ( $item->title ?? '' ),
 				'url'         => (string) ( $item->url ?? '' ),
-				'description' => (string) ( $item->description ?? '' ),
-				'attr_title'  => (string) ( $item->attr_title ?? '' ),
+				// Tal como están guardados (WordPress los adorna al leerlos: comillas curvas, recorte): al volver a guardar un
+				// elemento van igual que estaban, y lo pedido se compara con lo guardado.
+				'description' => (string) ( $item->post_content ?? ( $item->description ?? '' ) ),
+				'attr_title'  => (string) ( $item->post_excerpt ?? ( $item->attr_title ?? '' ) ),
 				'target'      => (string) ( $item->target ?? '' ),
 				'classes'     => trim( implode( ' ', array_filter( array_map( 'strval', (array) ( $item->classes ?? array() ) ) ) ) ),
 				'xfn'         => (string) ( $item->xfn ?? '' ),
@@ -884,18 +1273,113 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 		return trim( wp_strip_all_tags( (string) $text ) );
 	}
 
-	/** A dónde lleva, en llano: «la página «Contacto»», «la categoría «Noticias»» o la dirección. */
+	/** A dónde lleva, en llano: «la página «Contacto»», «la categoría «Noticias»», «la lista de «Proyectos»» o la dirección. */
 	private static function target_words( array $item ) {
-		if ( 'custom' === $item['type'] ) {
-			return (string) $item['url'];
+		if ( 'post_type_archive' === $item['type'] ) {
+			$type = self::nav_types()[ $item['object'] ] ?? null;
+			return $type ? self::thing( $item, self::type_label( $type, true ) ) : (string) $item['url'];
 		}
-		foreach ( self::TYPES as $type ) {
-			if ( $type[1] === $item['object'] ) {
-				$name = 'taxonomy' === $type[0] ? self::term_name( (int) $item['object_id'] ) : get_the_title( (int) $item['object_id'] );
-				return $type[2] . ' «' . trim( wp_strip_all_tags( (string) $name ) ) . '»';
+		if ( 'taxonomy' === $item['type'] || 'post_type' === $item['type'] ) {
+			$name = 'taxonomy' === $item['type'] ? self::term_name( (int) $item['object_id'] ) : get_the_title( (int) $item['object_id'] );
+			$name = trim( wp_strip_all_tags( (string) $name ) );
+			if ( isset( self::WORDS[ $item['object'] ] ) || '' !== $name ) {
+				return self::thing( $item, $name );
 			}
 		}
 		return (string) $item['url'];
+	}
+
+	/** «la página «Contacto»», «la lista de «Proyectos»» o, de un tipo propio del sitio, ««Casa Roble» (Proyecto)». */
+	private static function thing( array $item, $name ) {
+		if ( 'post_type_archive' === $item['type'] ) {
+			return 'la lista de «' . self::clip( $name ) . '»';
+		}
+		if ( isset( self::WORDS[ $item['object'] ] ) ) {
+			return self::WORDS[ $item['object'] ][0] . ' «' . self::clip( $name ) . '»';
+		}
+		$type = self::nav_types()[ $item['object'] ] ?? ( self::nav_taxonomies()[ $item['object'] ] ?? null );
+		return '«' . self::clip( $name ) . '»' . ( $type ? ' (' . self::type_label( $type, false ) . ')' : '' );
+	}
+
+	/** Los tipos de contenido que WordPress deja poner en un menú: nombre => su objeto. */
+	private static function nav_types() {
+		$out = array();
+		foreach ( function_exists( 'get_post_types' ) ? (array) get_post_types( array( 'show_in_nav_menus' => true ), 'objects' ) : array() as $name => $type ) {
+			if ( is_object( $type ) ) {
+				$out[ (string) ( $type->name ?? $name ) ] = $type;
+			}
+		}
+		return $out;
+	}
+
+	/** Las taxonomías (categorías, etiquetas y las propias del sitio) que WordPress deja poner en un menú. */
+	private static function nav_taxonomies() {
+		$out = array();
+		foreach ( function_exists( 'get_taxonomies' ) ? (array) get_taxonomies( array( 'show_in_nav_menus' => true ), 'objects' ) : array() as $name => $tax ) {
+			if ( is_object( $tax ) ) {
+				$out[ (string) ( $tax->name ?? $name ) ] = $tax;
+			}
+		}
+		return $out;
+	}
+
+	/** Cómo se llama un tipo de contenido o una taxonomía en el escritorio (en singular o en plural). */
+	private static function type_label( $type, $plural ) {
+		$labels = isset( $type->labels ) ? (array) $type->labels : array();
+		$label  = trim( (string) ( $labels[ $plural ? 'name' : 'singular_name' ] ?? '' ) );
+		$label  = '' !== $label ? $label : trim( (string) ( $type->label ?? '' ) );
+		return '' !== $label ? $label : (string) ( $type->name ?? '' );
+	}
+
+	/**
+	 * Qué se pide agregar: un enlace suelto, la lista de todo un tipo de contenido, o un contenido o un término de los
+	 * que WordPress deja poner en un menú (por su nombre interno o como se llama en el escritorio).
+	 *
+	 * @return array|WP_Error [clase del elemento, tipo de contenido o taxonomía].
+	 */
+	private static function resolve_type( $type ) {
+		$key = self::norm( $type );
+		$key = self::ALIASES[ $key ] ?? $key;
+		if ( 'link' === $key ) {
+			return array( 'custom', 'custom' );
+		}
+		if ( 'archive' === $key ) {
+			return array( 'post_type_archive', '' );
+		}
+		$types = self::nav_types();
+		$taxes = self::nav_taxonomies();
+		foreach ( array( 'post_type' => $types, 'taxonomy' => $taxes ) as $kind => $all ) {
+			foreach ( $all as $name => $obj ) {
+				if ( in_array( $key, array( self::norm( $name ), self::norm( self::type_label( $obj, false ) ), self::norm( self::type_label( $obj, true ) ) ), true ) ) {
+					return array( $kind, (string) $name );
+				}
+			}
+		}
+		return self::error( 'type', 'No sé qué es «' . self::clip( $type ) . '». En este sitio se puede agregar (type): ' . implode( ', ', array_merge( array_keys( $types ), array_keys( $taxes ), array( 'archive', 'link' ) ) ) . '.' );
+	}
+
+	/** @return array|WP_Error [tipo de contenido, cómo se llama en plural, el texto de su enlace] de la lista pedida. */
+	private static function find_archive( $wanted ) {
+		$names = array();
+		$types = self::nav_types();
+		foreach ( $types as $name => $type ) {
+			if ( ! empty( $type->has_archive ) ) {
+				$names[ $name ] = array( self::type_label( $type, true ), self::type_label( $type, false ), (string) $name );
+			}
+		}
+		if ( ! $names ) {
+			return self::error( 'no_archives', 'En este sitio ningún tipo de contenido tiene una página que lo liste entero.' );
+		}
+		if ( '' === $wanted ) {
+			return self::error( 'missing_title', 'Falta de qué es la lista (title): hay ' . self::join( array_map( function ( $n ) { return '«' . self::clip( $n[0] ) . '»'; }, array_values( $names ) ), ' o ' ) . '.' );
+		}
+		$id = self::pick( $wanted, $names, 'ninguna lista de contenido' );
+		if ( is_wp_error( $id ) ) {
+			return $id;
+		}
+		$labels = isset( $types[ $id ]->labels ) ? (array) $types[ $id ]->labels : array();
+		$text   = trim( (string) ( $labels['archives'] ?? '' ) );
+		return array( (string) $id, $names[ $id ][0], '' !== $text ? $text : $names[ $id ][0] );
 	}
 
 	private static function term_name( $id ) {
@@ -931,7 +1415,8 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 		if ( '' === $title ) {
 			return self::error( 'missing_title', 'Falta el título de lo que se agrega.' );
 		}
-		if ( ! function_exists( 'get_post_type_object' ) || ! get_post_type_object( $type ) ) {
+		$known = self::nav_types()[ $type ] ?? null;
+		if ( ! $known ) {
 			return self::error( 'type', 'Tu sitio no tiene ese tipo de contenido.' );
 		}
 		$base  = array( 'post_type' => $type, 'post_status' => 'publish', 'posts_per_page' => 50, 'no_found_rows' => true, 'suppress_filters' => true );
@@ -943,18 +1428,17 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 				}
 			}
 		}
-		$word  = array( 'page' => 'ninguna página publicada', 'post' => 'ninguna entrada publicada', 'product' => 'ningún producto publicado' );
 		$shown = array();
 		foreach ( $found as $id => $name ) {
 			$shown[ $id ] = '«' . self::clip( $name ) . '»';
 		}
-		$id = self::pick( $title, $found, $word[ $type ] ?? 'nada', $shown );
+		$id = self::pick( $title, $found, self::WORDS[ $type ][1] ?? 'nada publicado en «' . self::clip( self::type_label( $known, true ) ) . '»', $shown );
 		return is_wp_error( $id ) ? $id : array( (int) $id, $found[ $id ] );
 	}
 
 	private static function find_term( $name, $taxonomy ) {
 		if ( '' === $name ) {
-			return self::error( 'missing_title', 'Falta el nombre de la categoría.' );
+			return self::error( 'missing_title', 'Falta el nombre de lo que se agrega.' );
 		}
 		$found = array();
 		$terms = get_terms( array( 'taxonomy' => $taxonomy, 'hide_empty' => false, 'search' => $name, 'number' => 50 ) );
@@ -963,7 +1447,8 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 				$found[ (int) $term->term_id ] = (string) $term->name;
 			}
 		}
-		$id = self::pick( $name, $found, 'ninguna categoría' );
+		$tax = self::nav_taxonomies()[ $taxonomy ] ?? null;
+		$id  = self::pick( $name, $found, self::WORDS[ $taxonomy ][1] ?? 'nada en «' . self::clip( $tax ? self::type_label( $tax, true ) : $taxonomy ) . '»' );
 		return is_wp_error( $id ) ? $id : array( (int) $id, $found[ $id ] );
 	}
 
@@ -1079,7 +1564,7 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Change_Tool {
 			}
 		}
 		sort( $locs );
-		return array( 'name' => $menu ? (string) $menu->name : '', 'slug' => $menu ? (string) $menu->slug : '', 'items' => $list, 'locations' => $locs );
+		return array( 'name' => $menu ? (string) $menu->name : '', 'slug' => $menu ? (string) $menu->slug : '', 'items' => $list, 'locations' => $locs, 'auto_add' => self::auto_add( (int) $menu_id ) );
 	}
 
 	private static function fingerprint( array $state ) {
