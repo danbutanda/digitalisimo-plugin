@@ -1,0 +1,276 @@
+// Conductor del barrido de «cualquier widget» (ia-page-widgets.sh): node run.mjs <puerto> <host> <carpeta de resultados>
+import fs from 'node:fs';
+const [ , , port, host, out ] = process.argv;
+const token = fs.readFileSync( `${ out }/probe/token.txt`, 'utf8' ).trim();
+const modes = ( process.env.MODE || 'medir barrido' ).split( /\s+/ );
+const base = `http://127.0.0.1:${ port }`;
+async function api( route, body ) {
+	const res = await fetch( `${ base }/?rest_route=${ encodeURIComponent( '/digi-pw/v1' + route.split( '?' )[ 0 ] ) }${ route.includes( '?' ) ? '&' + route.split( '?' )[ 1 ] : '' }`, {
+		method: body ? 'POST' : 'GET',
+		headers: { Host: host, 'X-Digi-PW': token, ...( body ? { 'Content-Type': 'application/json' } : {} ) },
+		body: body ? JSON.stringify( body ) : undefined,
+		signal: AbortSignal.timeout( 600000 ),
+	} );
+	const text = await res.text();
+	try {
+		return JSON.parse( text );
+	} catch ( e ) {
+		return { code: 'not_json', status: res.status, text: text.slice( 0, 2000 ) };
+	}
+}
+let failed = 0;
+if ( modes.includes( 'medir' ) ) {
+	const t = await api( '/tools' );
+	// Por partes: los controles de cientos de widgets no caben en la memoria de una sola petición.
+	let w = { widgets: [] };
+	const crashed = [];
+	for ( let from = 0; ; ) {
+		const part = await api( `/widgets?desde=${ from }&cuantos=25` );
+		if ( ! part.widgets ) {
+			// Uno tumbó PHP: se anota y se sigue con el siguiente.
+			const last = fs.existsSync( `${ out }/probe/ultimo-widget.txt` ) ? fs.readFileSync( `${ out }/probe/ultimo-widget.txt`, 'utf8' ) : '';
+			const done = w.widgets.length + crashed.length;
+			if ( ! last || crashed.includes( last ) || crashed.length > 20 ) {
+				w = { ...part, widgets: null };
+				break;
+			}
+			crashed.push( last );
+			let one = from;
+			// Avanza de uno en uno hasta pasar el que falla.
+			for ( ; ; one++ ) {
+				const single = await api( `/widgets?desde=${ one }&cuantos=1` );
+				if ( ! single.widgets ) {
+					w.widgets.push( { name: last, error: 'tumba PHP al pedir sus controles', atomic: false, types: {}, categories: [] } );
+					one++;
+					break;
+				}
+				w.widgets.push( ...single.widgets );
+			}
+			from = one;
+			continue;
+		}
+		w = { ...part, widgets: w.widgets.concat( part.widgets ) };
+		from += 25;
+		if ( from >= part.total ) {
+			break;
+		}
+	}
+	fs.writeFileSync( `${ out }/medir.json`, JSON.stringify( { tools: t, widgets: w }, null, 1 ) );
+	if ( ! t.tools || ! w.widgets ) {
+		console.log( 'medir: la sonda no contestó', JSON.stringify( t ).slice( 0, 400 ), JSON.stringify( w ).slice( 0, 400 ) );
+		failed++;
+	} else {
+		const by = {};
+		for ( const row of t.tools ) {
+			const g = row.group || '(siempre)';
+			by[ g ] = by[ g ] || { n: 0, chars: 0 };
+			by[ g ].n++;
+			by[ g ].chars += row.chars;
+		}
+		console.log( `medir: ${ t.tools.length } herramientas, ${ t.all_chars } caracteres con todos los grupos; sin grupos ${ t.base_chars } (+ ${ t.more_tool } de la que los pide). Instrucciones: ${ JSON.stringify( t.system ) }` );
+		for ( const [ g, v ] of Object.entries( by ) ) {
+			console.log( `  ${ g }: ${ v.n } herramientas, ${ v.chars } caracteres (~${ Math.round( v.chars / 2.5 ) } tokens)` );
+		}
+		const classic = w.widgets.filter( ( x ) => ! x.atomic );
+		const types = {};
+		for ( const x of classic ) {
+			for ( const [ k, n ] of Object.entries( x.types ) ) {
+				types[ k ] = ( types[ k ] || 0 ) + n;
+			}
+		}
+		console.log( `medir: ${ w.widgets.length } widgets registrados (${ classic.length } no atómicos, ${ w.widgets.length - classic.length } atómicos); WooCommerce ${ w.woocommerce ? 'sí' : 'no' }; contenedores ${ w.container ? 'sí' : 'no' }; editor atómico ${ w.atomic ? 'sí' : 'no' }` );
+		console.log( '  tipos de control: ' + Object.entries( types ).sort( ( a, b ) => b[ 1 ] - a[ 1 ] ).map( ( [ k, n ] ) => `${ k }×${ n }` ).join( ' ' ) );
+	}
+}
+if ( modes.includes( 'barrido' ) ) {
+	const kind = process.env.ESTRUCTURA || 'container';
+	const only = process.env.ONLY ? new RegExp( process.env.ONLY ) : null;
+	const size = Number( process.env.LOTE || 10 );
+	// El universo: todo widget registrado que no es atómico (los atómicos van por las herramientas del constructor).
+	// Sin sus controles la lista entera cabe en una petición (cada arranque de WordPress aquí cuesta segundos).
+	const listed = await api( '/widgets?desde=0&cuantos=5000&ligero=1' );
+	if ( ! listed.widgets ) {
+		console.log( 'barrido: la sonda no dio la lista de widgets', JSON.stringify( listed ).slice( 0, 300 ) );
+		process.exit( 1 );
+	}
+	const all = listed.widgets;
+	const pseudo = [ 'common', 'common-base', 'common-optimized' ];
+	const atomic = all.filter( ( x ) => x.atomic ).length;
+	const names = all.filter( ( x ) => ! x.atomic && ! pseudo.includes( x.name ) && ( ! only || only.test( x.name ) ) ).map( ( x ) => x.name );
+	const page = async ( path, who ) => {
+		try {
+			const res = await fetch( `${ base }${ path }${ path.includes( '?' ) ? '&' : '?' }digi_pw=${ encodeURIComponent( who ) }`, { headers: { Host: host }, signal: AbortSignal.timeout( 180000 ) } );
+			return { status: res.status, html: await res.text() };
+		} catch ( e ) {
+			return { status: 0, html: '', error: String( e ) };
+		}
+	};
+	const errors = `${ out }/probe/front-errors.log`;
+	fs.rmSync( errors, { force: true } );
+	await page( '/', '__base__' );
+	const rows = [];
+	const started = Date.now();
+	const sweep = async ( list ) => {
+		const res = await api( '/sweep', { widgets: list, estructura: kind } );
+		if ( res.rows ) {
+			return res.rows;
+		}
+		if ( list.length === 1 ) {
+			return [ { name: list[ 0 ], fail: 'tumba la petición: ' + String( res.text || res.message || JSON.stringify( res ) ).replace( /\s+/g, ' ' ).slice( 0, 300 ) } ];
+		}
+		let got = [];
+		for ( const one of list ) {
+			got = got.concat( await sweep( [ one ] ) );
+		}
+		return got;
+	};
+	// Lo que pinta la pieza dentro de un HTML: desde su envoltura hasta la siguiente pieza de la página (o el final).
+	const look = ( row, html ) => {
+		const at = html.indexOf( `data-id="${ row.el }"` );
+		row.in_html = at >= 0;
+		if ( at >= 0 ) {
+			const open = html.indexOf( '>', at ) + 1;
+			const next = html.slice( open ).search( /<(footer|\/main)\b|data-id="pw[a-z]\d{4}"|<!--digi-pw:/ );
+			const inner = html.slice( open, next >= 0 ? open + next : open + 20000 ).replace( /<(script|style)\b[\s\S]*?<\/\1>/gi, '' );
+			row.empty = ! inner.replace( /<[^>]+>/g, '' ).trim() && ! /<(img|svg|iframe|video|audio|form|input|canvas|button|select|textarea|picture|hr)\b/i.test( inner );
+		}
+		const boom = html.match( /<!--digi-pw-error:([^>]*)-->/ );
+		if ( boom ) {
+			row.fail = 'al pintarse revienta: ' + boom[ 1 ];
+		} else if ( at < 0 ) {
+			// El constructor no pinta ni la caja de una pieza que no saca nada. ¿La herramienta lo había avisado?
+			const told = ( row.avisos || [] ).concat( row.necesita || [] ).some( ( a ) => /sale vacío|Sin eso sale vacío|puede salir vacío/.test( a ) );
+			row.fail = `no pinta nada en la página pública (${ told ? 'la herramienta lo avisó' : 'SIN aviso de la herramienta' }; recién puesta: ${ row.de_fabrica || '?' })`;
+		} else if ( /<b>(Fatal error|Warning|Notice|Deprecated)<\/b>:/.test( html ) ) {
+			row.fail = 'la página pública muestra un error de PHP';
+		}
+	};
+	const single = async ( row ) => {
+		const got = await page( `/?page_id=${ row.post }`, row.name );
+		row.http = got.status;
+		if ( got.status !== 200 ) {
+			row.fail = `la página pública responde ${ got.status }${ got.error ? ' (' + got.error + ')' : '' }`;
+		} else {
+			look( row, got.html );
+		}
+	};
+	let singles = 0;
+	for ( let i = 0; i < names.length; i += size ) {
+		const batch = await sweep( names.slice( i, i + size ) );
+		const live = batch.filter( ( row ) => ! row.fail && row.post );
+		if ( live.length ) {
+			// Todas las del lote en una petición del frente; si esa petición no llega entera, una por una.
+			const got = await page( `/?digi_pw_pages=${ live.map( ( row ) => row.post ).join( ',' ) }&t=${ token }`, '__lote__' );
+			if ( got.status === 200 && got.html.includes( '<!--digi-pw:end-->' ) ) {
+				for ( const row of live ) {
+					const from = got.html.indexOf( `<!--digi-pw:${ row.post }-->` );
+					const to = got.html.indexOf( '<!--digi-pw:', from + 10 );
+					row.http = 200;
+					look( row, from >= 0 ? got.html.slice( from, to ) : '' );
+				}
+				// Y una del lote por su dirección pública de verdad, con el tema del sitio.
+				const sample = live.find( ( row ) => ! row.fail );
+				if ( sample ) {
+					await single( sample );
+					sample.single = true;
+					singles++;
+				}
+			} else {
+				for ( const row of live ) {
+					await single( row );
+					row.single = true;
+					singles++;
+				}
+			}
+		}
+		rows.push( ...batch );
+		console.log( `barrido: ${ rows.length }/${ names.length } (${ rows.filter( ( x ) => x.fail ).length } con falla) ${ Math.round( ( Date.now() - started ) / 1000 ) } s` );
+	}
+	// Los errores de PHP de cada página pública, sin los que ya salen en una página cualquiera del sitio.
+	const front = {};
+	const basic = new Set();
+	for ( const line of fs.existsSync( errors ) ? fs.readFileSync( errors, 'utf8' ).split( '\n' ) : [] ) {
+		const [ who, text ] = line.split( '\t' );
+		if ( who === '__base__' || who === '__lote__' ) {
+			basic.add( text );
+		} else if ( who && text ) {
+			( front[ who ] = front[ who ] || new Set() ).add( text );
+		}
+	}
+	// Los de las llamadas a la herramienta: lo que sale en más de la mitad de los widgets es del entorno, no del widget.
+	const count = {};
+	for ( const row of rows ) {
+		for ( const e of row.php || [] ) {
+			count[ e ] = ( count[ e ] || 0 ) + 1;
+		}
+	}
+	const noise = new Set( Object.keys( count ).filter( ( e ) => count[ e ] > rows.length / 2 ) );
+	// Lo mismo en el frente: lo que sale en más de la mitad de las páginas no es de esa pieza.
+	const heard = {};
+	for ( const set of Object.values( front ) ) {
+		for ( const e of set ) {
+			heard[ e ] = ( heard[ e ] || 0 ) + 1;
+		}
+	}
+	const loud = new Set( Object.keys( heard ).filter( ( e ) => heard[ e ] > Math.max( 3, Object.keys( front ).length / 2 ) ) );
+	const serious = ( e ) => ! /^Deprecated:/.test( e );
+	for ( const row of rows ) {
+		row.php = ( row.php || [] ).filter( ( e ) => ! noise.has( e ) );
+		row.front = [ ...( front[ row.name ] || [] ), ...( front[ 'page:' + row.post ] || [] ) ].filter( ( e ) => ! basic.has( e ) && ! loud.has( e ) );
+		const bad = [ ...row.php, ...row.front ];
+		row.deprecated = bad.filter( ( e ) => ! serious( e ) ).length;
+		if ( ! row.fail && bad.some( serious ) ) {
+			row.fail = 'aviso de PHP: ' + bad.filter( serious )[ 0 ].slice( 0, 220 );
+		}
+	}
+	const ok = rows.filter( ( x ) => ! x.fail );
+	const bad = rows.filter( ( x ) => x.fail );
+	const reason = ( x ) => x.fail.split( /[:(]/ )[ 0 ].trim() + ( /SIN aviso/.test( x.fail ) ? ' (sin aviso)' : /lo avisó/.test( x.fail ) ? ' (avisado)' : '' );
+	const groups = {};
+	for ( const x of bad ) {
+		( groups[ reason( x ) ] = groups[ reason( x ) ] || [] ).push( x );
+	}
+	const types = {};
+	const untested = {};
+	for ( const x of ok ) {
+		for ( const t of x.tipos || [] ) {
+			types[ t ] = ( types[ t ] || 0 ) + 1;
+		}
+		for ( const t of x.sin_valor || [] ) {
+			untested[ t ] = ( untested[ t ] || 0 ) + 1;
+		}
+	}
+	const md = [];
+	md.push( `# Barrido de «cualquier widget» (${ kind })`, '' );
+	md.push( `Widgets registrados: ${ all.length } (${ atomic } atómicos, ${ all.length - atomic - names.length } fuera de este barrido, ${ names.length } probados).`, '' );
+	md.push( '| Resultado | Widgets |', '|---|---|' );
+	md.push( `| Pasan todo (esquema, crear, deshacer idéntico, un ajuste de cada tipo, duplicar, mover, quitar, página pública sin errores de PHP y con la pieza) | ${ ok.length } |` );
+	md.push( `| … de ellos, la pieza sale pero sin nada visible (depende de datos o de la página donde va) | ${ ok.filter( ( x ) => x.empty ).length } |` );
+	md.push( `| … de ellos, con avisos «Deprecated» de PHP (no cuentan como falla) | ${ ok.filter( ( x ) => x.deprecated ).length } |` );
+	md.push( `| … de ellos, ocultos en el panel del editor | ${ ok.filter( ( x ) => x.hidden ).length } |` );
+	md.push( `| … recién puestos con sus valores de fábrica: se ven / sale su caja vacía / no pintan nada | ${ rows.filter( ( x ) => x.de_fabrica === 'visible' ).length } / ${ rows.filter( ( x ) => x.de_fabrica === 'vacia' ).length } / ${ rows.filter( ( x ) => x.de_fabrica === 'no_sale' ).length } |` );
+	md.push( `| Fallan | ${ bad.length } |`, '' );
+	md.push( '## Fallas, por motivo', '' );
+	for ( const [ why, list ] of Object.entries( groups ).sort( ( a, b ) => b[ 1 ].length - a[ 1 ].length ) ) {
+		md.push( `### ${ why } (${ list.length })`, '' );
+		for ( const x of list ) {
+			md.push( `- \`${ x.name }\`: ${ x.fail.replace( /\s+/g, ' ' ).slice( 0, 400 ) }` );
+		}
+		md.push( '' );
+	}
+	md.push( '## Tipos de control cambiados (en cuántos widgets)', '', Object.entries( types ).sort( ( a, b ) => b[ 1 ] - a[ 1 ] ).map( ( [ k, n ] ) => `${ k } ${ n }` ).join( ', ' ), '' );
+	md.push( '## Tipos de control que el barrido no supo cambiar (en cuántos widgets)', '', Object.entries( untested ).sort( ( a, b ) => b[ 1 ] - a[ 1 ] ).map( ( [ k, n ] ) => `${ k } ${ n }` ).join( ', ' ) || 'ninguno', '' );
+	md.push( `Esquema más pesado: ${ Math.max( 0, ...rows.map( ( x ) => x.schema?.max_bytes || 0 ) ) } bytes por parte; el widget con más ajustes: ${ Math.max( 0, ...rows.map( ( x ) => x.schema?.reales || 0 ) ) }. Cambios delicados que pidieron el segundo paso: ${ rows.filter( ( x ) => x.two_step ).length }. Páginas pedidas también por su dirección pública, con el tema: ${ singles } (las demás se pintan por lotes con el mismo método del constructor). Avisos de PHP del entorno, iguales en casi todas las páginas y no contados: ${ [ ...noise, ...loud, ...basic ].length }. Tiempo: ${ Math.round( ( Date.now() - started ) / 1000 ) } s.` );
+	if ( [ ...noise, ...loud, ...basic ].length ) {
+		md.push( '', '## Avisos de PHP del entorno (no son de un widget)', '', ...[ ...new Set( [ ...noise, ...loud, ...basic ] ) ].map( ( e ) => `- ${ e.slice( 0, 300 ) }` ) );
+	}
+	fs.writeFileSync( `${ out }/barrido-${ kind }.json`, JSON.stringify( rows, null, 1 ) );
+	fs.writeFileSync( `${ out }/barrido-${ kind }.md`, md.join( '\n' ) + '\n' );
+	console.log( `barrido (${ kind }): ${ ok.length } de ${ names.length } pasan; ${ bad.length } fallan. Tabla: ${ out }/barrido-${ kind }.md` );
+	for ( const [ why, list ] of Object.entries( groups ) ) {
+		console.log( `  ${ why }: ${ list.length } (p. ej. ${ list.slice( 0, 3 ).map( ( x ) => x.name ).join( ', ' ) })` );
+	}
+	// El número es el que se reporta: el arnés no falla por él, sólo si no pudo barrer.
+	failed += rows.length ? 0 : 1;
+}
+process.exit( failed ? 1 : 0 );

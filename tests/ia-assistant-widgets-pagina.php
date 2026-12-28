@@ -209,13 +209,17 @@ check( 400 === w_status( $r ), 'W3: una dirección peligrosa no pasa: ' . w_msg(
 $r = $raw( array( 'action' => 'configure', 'post_id' => $inicio, 'element_id' => 'lis0001', 'settings' => array( 'icon_list' => array( array( 'texto' => 'x' ) ) ) ) );
 check( 400 === w_status( $r ) && false !== strpos( w_msg( $r ), 'icon_list[0]' ), 'W3: una clave que no existe dentro de una lista dice dónde: ' . w_msg( $r ) );
 $r = $raw( array( 'action' => 'configure', 'post_id' => $inicio, 'element_id' => 'tit0001', 'settings' => array( 'title' => 'Hola' ), 'estilo' => 'grande' ) );
-check( 'digitalisimo_ia_page_widgets_unknown_key' === w_code( $r ) && false !== strpos( w_msg( $r ), 'settings' ) && true !== $T::permission( array( 'action' => 'configure', 'post_id' => $inicio, 'element_id' => 'tit0001', 'settings' => array( 'title' => 'Hola' ), 'estilo' => 'grande' ) ), 'W3: una clave de entrada que no existe es un error que dice las válidas (aunque el esquema no la frene): ' . w_msg( $r ) );
+check( 'digitalisimo_ia_page_widgets_unknown_key' === w_code( $r ) && false !== strpos( w_msg( $r ), 'settings' ), 'W3: una clave de entrada que no existe es un error que dice las válidas (aunque el esquema no la frene): ' . w_msg( $r ) );
 $r = $raw( array( 'action' => 'configure', 'post_id' => $inicio, 'element_id' => 'tit0001', 'settings' => array( 'title' => 'Hola' ), 'widget_type' => 'button' ) );
 check( 'digitalisimo_ia_page_widgets_unknown_key' === w_code( $r ), 'W3: una clave de otra acción con valor tampoco se ignora' );
 $r = $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'heading', 'place' => array( 'despues' => 'tit0001' ) ) );
 check( 'digitalisimo_ia_page_widgets_place' === w_code( $r ) && false !== strpos( w_msg( $r ), 'after' ), 'W3: una clave que no existe en place, igual' );
 $r = $raw( array( 'action' => 'configure', 'post_id' => $inicio, 'element_id' => 'tit0001', 'settings' => array( 'title' => 'Ferretería La Esquina', 'header_size' => 'h1' ) ) );
 check( 'digitalisimo_ia_page_widgets_nothing' === w_code( $r ), 'W3: lo mismo que ya tiene no cambia nada (y se dice)' );
+$r = $run( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'image-carousel', 'settings' => array( 'slides_to_sho' => '2' ) ) );
+check( 'digitalisimo_ia_page_widgets_invalid_settings' === w_code( $r ) && false !== strpos( w_msg( $r ), 'slides_to_show' ), 'W3: por el MCP el error llega con su motivo (el núcleo cambiaría una negativa del permiso por un «sin permiso» a secas): ' . w_code( $r ) );
+$ev = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'image-carousel', 'settings' => array( 'slides_to_sho' => '2' ) ), 'pon un carrusel' );
+check( ! t_card( $ev ) && false !== strpos( t_json( t_sent() ), 'slides_to_show' ), 'W3: en el chat lo que no vale se dice ANTES de la tarjeta (no hay tarjeta): ' . t_json( t_sent() ) );
 check( $before === w_raw( $inicio ) && $saves === (int) ( $GLOBALS['pw_saves'] ?? 0 ) && array() === $T::entries(), 'W3: ningún rechazo guardó ni anotó nada' );
 
 /* ---------------- W4: agregar, con tarjeta ---------------- */
@@ -233,7 +237,7 @@ check( 'ok' === ( $sent['estado'] ?? '' ) && ! empty( $sent['datos']['change_id'
 check( 'image-carousel' === ( $new['widgetType'] ?? '' ) && array( 'slides_to_show' => '3', 'autoplay' => '' ) === $new['settings'] && 'tit0001' === $now[0]['elements'][0]['id'] && 'lis0001' === $now[0]['elements'][2]['id'] && 3 === count( $now[0]['elements'] ), 'W4: quedó en su lugar, dentro del mismo contenedor, sólo con lo pedido: ' . json_encode( $new ) );
 $expect = json_decode( $before, true );
 array_splice( $expect[0]['elements'], 1, 0, array( $new ) );
-check( json_encode( $expect ) === w_raw( $inicio ) && (int) ( $GLOBALS['pw_css_cleared'] ?? 0 ) > 0, 'W4: lo demás quedó byte por byte y el CSS se regenera' );
+check( json_encode( $expect ) === w_raw( $inicio ) && 0 === (int) ( $GLOBALS['pw_css_cleared'] ?? 0 ), 'W4: lo demás quedó byte por byte, y no se vacía la caché de CSS de todo el sitio por una pieza (el guardado del constructor quita la de ese documento)' );
 $add = function ( $post, array $place, $type = 'heading', array $settings = array( 'title' => 'Nuevo' ) ) use ( $run ) { return $run( array( 'action' => 'add', 'post_id' => $post, 'widget_type' => $type, 'settings' => $settings, 'place' => $place ) ); };
 $r   = $add( $inicio, array( 'before' => 'tit0001' ) );
 check( ! is_wp_error( $r ) && $r['element_id'] === w_tree( $inicio )[0]['elements'][0]['id'], 'W4: before lo pone antes: ' . w_msg( $r ) );

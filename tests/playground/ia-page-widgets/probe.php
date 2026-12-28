@@ -1,0 +1,616 @@
+<?php
+/**
+ * Sonda del barrido de «cualquier widget» (mu-plugin que instala setup.php). Rutas REST con el token del arnés
+ * (cabecera X-Digi-PW), como la administradora del sitio:
+ *   GET  /digi-pw/v1/tools     lo que pesa la definición de cada herramienta que ve el Asistente, con su grupo
+ *   GET  /digi-pw/v1/widgets   todos los widgets registrados (nombre, título, categorías, si es atómico, sus tipos de control)
+ *   POST /digi-pw/v1/sweep     un lote de widgets por la herramienta real (esquema, crear, configurar, publicar)
+ *   GET  /digi-pw/v1/log       lo nuevo del registro de errores de PHP desde una posición
+ * Nada sale a internet y no se llama a ningún modelo de IA.
+ */
+defined( 'ABSPATH' ) || exit;
+
+add_filter( 'pre_http_request', function ( $pre, $args, $url ) {
+	$host = (string) wp_parse_url( (string) $url, PHP_URL_HOST );
+	if ( in_array( $host, array( '127.0.0.1', 'localhost', 'playground.test' ), true ) ) {
+		return $pre;
+	}
+	@file_put_contents( '/digi-pw/llamadas-fuera.log', $host . "\n", FILE_APPEND );
+	return new WP_Error( 'digi_pw_offline', 'El ensayo no sale a internet.' );
+}, 1, 3 );
+
+add_action( 'rest_api_init', function () {
+	$auth = function ( WP_REST_Request $r ) {
+		$token = trim( (string) @file_get_contents( '/digi-pw/token.txt' ) );
+		if ( '' === $token || ! hash_equals( $token, (string) $r->get_header( 'x-digi-pw' ) ) ) {
+			return false;
+		}
+		wp_set_current_user( 1 );
+		return true;
+	};
+	register_rest_route( 'digi-pw/v1', '/tools', array( 'methods' => 'GET', 'permission_callback' => $auth, 'callback' => 'digi_pw_tools' ) );
+	register_rest_route( 'digi-pw/v1', '/widgets', array( 'methods' => 'GET', 'permission_callback' => $auth, 'callback' => 'digi_pw_widgets' ) );
+	register_rest_route( 'digi-pw/v1', '/sweep', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_sweep' ) );
+	register_rest_route( 'digi-pw/v1', '/call', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_one_call' ) );
+	register_rest_route( 'digi-pw/v1', '/log', array( 'methods' => 'GET', 'permission_callback' => $auth, 'callback' => 'digi_pw_log' ) );
+} );
+
+/** Una llamada suelta a una herramienta del sitio, como un cliente MCP (`ability`, `input`); `tree` devuelve además el árbol. */
+function digi_pw_one_call( WP_REST_Request $r ) {
+	$name    = (string) ( $r->get_param( 'ability' ) ?: 'digitalisimo-ia/page-widgets' );
+	$ability = wp_get_ability( $name );
+	$input   = (array) $r->get_param( 'input' );
+	$res     = $ability ? $ability->execute( $input ) : new WP_Error( 'no_ability', 'No existe ' . $name );
+	if ( is_array( $res ) && ! empty( $res['needs_confirmation'] ) && $r->get_param( 'confirm' ) ) {
+		$res = array( 'first' => $res, 'second' => $ability->execute( $input + array( 'confirm_code' => (string) $res['confirm_code'] ) ) );
+		$res['second'] = is_wp_error( $res['second'] ) ? array( 'error' => $res['second']->get_error_code(), 'message' => $res['second']->get_error_message() ) : $res['second'];
+	}
+	$out = is_wp_error( $res ) ? array( 'error' => $res->get_error_code(), 'message' => $res->get_error_message(), 'status' => $res->get_error_data()['status'] ?? null ) : array( 'result' => $res );
+	if ( $r->get_param( 'tree' ) ) {
+		$out['tree'] = digi_pw_tree( (int) $r->get_param( 'tree' ) );
+	}
+	return $out + array( 'php' => array_values( array_unique( $GLOBALS['digi_pw_errors'] ) ) );
+}
+
+/** Lo nuevo de debug.log desde `since` (bytes). */
+function digi_pw_log( WP_REST_Request $r ) {
+	$file  = '/digi-pw/debug.log';
+	$size  = file_exists( $file ) ? (int) filesize( $file ) : 0;
+	$since = max( 0, (int) $r->get_param( 'since' ) );
+	$text  = $size > $since ? (string) file_get_contents( $file, false, null, $since, min( 200000, $size - $since ) ) : '';
+	return array( 'size' => $size, 'text' => $text );
+}
+
+/** Lo que pesa cada definición de herramienta (caracteres del JSON que viaja), con su categoría y su grupo a pedido. */
+function digi_pw_tools() {
+	$T       = 'Digitalisimo_AI_Assistant_Tools';
+	$catalog = $T::catalog();
+	$all     = $T::offered( $catalog, true );
+	$by_tool = array();
+	foreach ( $all as $name => $entry ) {
+		$by_tool[ $entry['tool'] ] = (string) $name;
+	}
+	$rows = array();
+	foreach ( $T::definitions( $all ) as $def ) {
+		$name   = $by_tool[ $def['name'] ] ?? $def['name'];
+		$rows[] = array( 'ability' => $name, 'category' => (string) ( $all[ $name ]['category'] ?? '' ), 'group' => $T::group_of( $name ), 'chars' => strlen( (string) wp_json_encode( $def ) ) );
+	}
+	$groups = $T::catalog_groups( $catalog );
+	$more   = $T::more_tool_definition( $groups );
+	$system = Digitalisimo_AI_Assistant::system_parts();
+	return array(
+		'tools'       => $rows,
+		'more_tool'   => strlen( (string) wp_json_encode( $more ) ),
+		'more_text'   => $more['description'],
+		'groups'      => array_map( 'count', $groups ),
+		'base_chars'  => strlen( (string) wp_json_encode( $T::definitions( $T::offered( $catalog, false ) ) ) ),
+		'all_chars'   => strlen( (string) wp_json_encode( $T::definitions( $all ) ) ),
+		'system'      => array_map( 'strlen', array_map( 'strval', $system ) ),
+		'ratio'       => Digitalisimo_AI_Assistant_History::CHARS_PER_TOKEN,
+	);
+}
+
+/** Un wp_die() de un widget no tumba la petición: se vuelve una excepción con su texto. */
+function digi_pw_no_die() {
+	return function ( $message ) {
+		throw new RuntimeException( 'wp_die: ' . ( is_wp_error( $message ) ? $message->get_error_message() : wp_strip_all_tags( (string) $message ) ) );
+	};
+}
+
+/** Todos los widgets registrados, con los tipos de control que usa cada uno. */
+function digi_pw_widgets( WP_REST_Request $r ) {
+	add_filter( 'wp_die_handler', 'digi_pw_no_die', 99 );
+	add_filter( 'wp_die_json_handler', 'digi_pw_no_die', 99 );
+	$out   = array();
+	$all   = \Elementor\Plugin::$instance->widgets_manager->get_widget_types();
+	$from  = max( 0, (int) $r->get_param( 'desde' ) );
+	$limit = max( 1, (int) ( $r->get_param( 'cuantos' ) ?: 40 ) );
+	foreach ( array_slice( $all, $from, $limit, true ) as $name => $widget ) {
+		// Si un widget tumba PHP al dar sus controles, aquí queda cuál fue.
+		file_put_contents( '/digi-pw/ultimo-widget.txt', (string) $name );
+		$types  = array();
+		$count  = 0;
+		$error  = '';
+		$row    = array( 'name' => (string) $name );
+		$atomic = is_a( $widget, 'Elementor\Modules\AtomicWidgets\Elements\Base\Atomic_Widget_Base' ) || is_a( $widget, 'Elementor\Modules\AtomicWidgets\Elements\Base\Atomic_Element_Base' );
+		ob_start();
+		try {
+			$row += array( 'title' => (string) $widget->get_title(), 'categories' => array_values( (array) $widget->get_categories() ), 'class' => get_class( $widget ), 'show' => method_exists( $widget, 'show_in_panel' ) ? (bool) $widget->show_in_panel() : true );
+			if ( ! $atomic && ! $r->get_param( 'ligero' ) ) {
+				foreach ( (array) $widget->get_controls() as $control ) {
+					$type           = (string) ( $control['type'] ?? '' );
+					$types[ $type ] = ( $types[ $type ] ?? 0 ) + 1;
+					++$count;
+				}
+			}
+		} catch ( \Throwable $e ) {
+			$error = get_class( $e ) . ': ' . $e->getMessage() . ' @ ' . basename( $e->getFile() ) . ':' . $e->getLine();
+		}
+		ob_end_clean();
+		$out[] = $row + array( 'atomic' => $atomic, 'controls' => $count, 'types' => $types, 'error' => $error );
+	}
+	return array( 'total' => count( $all ), 'widgets' => $out, 'woocommerce' => class_exists( 'WooCommerce' ), 'container' => (bool) \Elementor\Plugin::$instance->experiments->is_feature_active( 'container' ), 'atomic' => (bool) \Elementor\Plugin::$instance->experiments->is_feature_active( 'e_atomic_elements' ) );
+}
+
+/* ------------------------------------------------------------------ */
+/* Los errores de PHP, con la petición y el widget al que tocan.        */
+/* ------------------------------------------------------------------ */
+
+$GLOBALS['digi_pw_errors'] = array();
+$GLOBALS['digi_pw_now']    = '';
+set_error_handler(
+	function ( $no, $text, $file = '', $line = 0 ) {
+		$kinds = array( E_WARNING => 'Warning', E_NOTICE => 'Notice', E_DEPRECATED => 'Deprecated', E_USER_WARNING => 'Warning', E_USER_NOTICE => 'Notice', E_USER_DEPRECATED => 'Deprecated', E_USER_ERROR => 'Error', E_RECOVERABLE_ERROR => 'Error' );
+		$row   = ( $kinds[ $no ] ?? ( 'E' . $no ) ) . ': ' . $text . ' @ ' . preg_replace( '#^.*/(wp-content|wp-includes|wp-admin)/#', '$1/', (string) $file ) . ':' . $line;
+		$GLOBALS['digi_pw_errors'][] = $row;
+		if ( ! empty( $GLOBALS['digi_pw_front'] ) ) {
+			@file_put_contents( '/digi-pw/front-errors.log', 'page:' . (int) $GLOBALS['digi_pw_front'] . "\t" . $row . "\n", FILE_APPEND );
+		} elseif ( ! defined( 'REST_REQUEST' ) && isset( $_GET['digi_pw'] ) ) { // phpcs:ignore
+			@file_put_contents( '/digi-pw/front-errors.log', preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) $_GET['digi_pw'] ) . "\t" . $row . "\n", FILE_APPEND ); // phpcs:ignore
+		}
+		return false;
+	}
+);
+register_shutdown_function(
+	function () {
+		$last = error_get_last();
+		if ( $last && in_array( $last['type'], array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR ), true ) ) {
+			$who = isset( $_GET['digi_pw'] ) ? preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) $_GET['digi_pw'] ) : (string) $GLOBALS['digi_pw_now']; // phpcs:ignore
+			@file_put_contents( '/digi-pw/front-errors.log', $who . "\tFatal: " . $last['message'] . ' @ ' . $last['file'] . ':' . $last['line'] . "\n", FILE_APPEND );
+		}
+	}
+);
+
+/**
+ * Varias páginas de prueba pintadas en UNA petición del frente (cada arranque de WordPress en el Playground cuesta
+ * segundos): `/?digi_pw_pages=1,2,3&t=token`. Cada una sale con el mismo método con que el constructor pinta el
+ * contenido de una página pública, entre marcas, y sus errores de PHP se anotan con su número.
+ */
+add_action(
+	'template_redirect',
+	function () {
+		if ( empty( $_GET['digi_pw_pages'] ) ) { // phpcs:ignore
+			return;
+		}
+		$token = trim( (string) @file_get_contents( '/digi-pw/token.txt' ) );
+		if ( '' === $token || ! hash_equals( $token, (string) ( $_GET['t'] ?? '' ) ) ) { // phpcs:ignore
+			return;
+		}
+		status_header( 200 );
+		echo '<!doctype html><html><head>';
+		wp_head();
+		echo '</head><body>';
+		foreach ( array_filter( array_map( 'intval', explode( ',', (string) $_GET['digi_pw_pages'] ) ) ) as $id ) { // phpcs:ignore
+			$GLOBALS['digi_pw_front'] = $id;
+			echo "\n<!--digi-pw:" . $id . "-->\n";
+			$level = ob_get_level();
+			try {
+				echo \Elementor\Plugin::$instance->frontend->get_builder_content_for_display( $id ); // phpcs:ignore
+			} catch ( \Throwable $e ) {
+				while ( ob_get_level() > $level ) {
+					ob_end_clean();
+				}
+				echo '<!--digi-pw-error:' . esc_html( get_class( $e ) . ': ' . $e->getMessage() . ' @ ' . basename( $e->getFile() ) . ':' . $e->getLine() ) . '-->';
+			}
+		}
+		$GLOBALS['digi_pw_front'] = 0;
+		echo "\n<!--digi-pw:end-->\n";
+		wp_footer();
+		echo '</body></html>';
+		exit;
+	},
+	0
+);
+
+/** Una imagen de la biblioteca para los ajustes de imagen y galería. */
+function digi_pw_image() {
+	$id = (int) get_option( 'digi_pw_image', 0 );
+	if ( $id && get_post( $id ) ) {
+		return $id;
+	}
+	$png = base64_decode( 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFklEQVQI12P8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==' );
+	$up  = wp_upload_bits( 'prueba-ferreteria.png', null, $png );
+	$id  = (int) wp_insert_attachment( array( 'post_title' => 'Foto de prueba', 'post_mime_type' => 'image/png', 'post_status' => 'inherit' ), $up['file'] );
+	update_option( 'digi_pw_image', $id, false );
+	return $id;
+}
+
+/**
+ * Un valor válido y DISTINTO del de fábrica para un control, según su tipo; null si aquí no se sabe dar uno (se anota).
+ */
+function digi_pw_value( array $c, $image ) {
+	$S       = 'Digitalisimo_AI_Widget_Schema';
+	$type    = (string) $c['type'];
+	$default = $c['default'] ?? '';
+	$options = array_map( 'strval', array_keys( $S::options( $c ) ) );
+	$other   = function () use ( $options, $default ) {
+		foreach ( $options as $o ) {
+			if ( '' !== $o && (string) ( is_scalar( $default ) ? $default : '' ) !== $o ) {
+				return $o;
+			}
+		}
+		return null;
+	};
+	$units = array_values( array_diff( $S::units( $c ), array( 'custom' ) ) );
+	$unit  = $units[0] ?? 'px';
+	switch ( $type ) {
+		case 'text':
+		case 'textarea':
+		case 'wysiwyg':
+			return 'Texto de prueba';
+		case 'code':
+			return 'css' === ( $c['language'] ?? '' ) ? 'selector { outline: 0; }' : '<p>prueba</p>';
+		case 'number':
+			$n = is_numeric( $default ) ? $default + 1 : 3;
+			$n = isset( $c['max'] ) && is_numeric( $c['max'] ) && $n > $c['max'] ? $c['max'] - ( is_numeric( $default ) && $default == $c['max'] ? 1 : 0 ) : $n; // phpcs:ignore
+			return isset( $c['min'] ) && is_numeric( $c['min'] ) && $n < $c['min'] ? $c['min'] : $n;
+		case 'select':
+		case 'choose':
+		case 'visual_choice':
+			return $other();
+		case 'select2':
+			$o = $other();
+			return null === $o ? null : ( ! empty( $c['multiple'] ) ? array( $o ) : $o );
+		case 'switcher':
+		case 'popover_toggle':
+			return '' === (string) ( is_scalar( $default ) ? $default : '' );
+		case 'color':
+			return '#336699';
+		case 'slider':
+			$range = is_array( $c['range'][ $unit ] ?? null ) ? $c['range'][ $unit ] : array();
+			$size  = 12;
+			$size  = isset( $range['max'] ) && is_numeric( $range['max'] ) && $size > $range['max'] ? $range['max'] : $size;
+			$size  = isset( $range['min'] ) && is_numeric( $range['min'] ) && $size < $range['min'] ? $range['min'] : $size;
+			return array( 'unit' => $unit, 'size' => $size );
+		case 'dimensions':
+			return array( 'unit' => $unit, 'top' => 5, 'right' => 5, 'bottom' => 5, 'left' => 5, 'isLinked' => true );
+		case 'gaps':
+			return array( 'unit' => $unit, 'column' => 11, 'row' => 11, 'isLinked' => true );
+		case 'url':
+			return array( 'url' => 'https://example.com/prueba' );
+		case 'media':
+			return array( 'id' => $image );
+		case 'gallery':
+			return array( array( 'id' => $image ) );
+		case 'icons':
+			return array( 'value' => 'fas fa-star', 'library' => 'fa-solid' );
+		case 'date_time':
+			return '2027-01-15 10:00';
+		case 'font':
+			return 'Roboto';
+		case 'animation':
+			return 'fadeIn';
+		case 'hover_animation':
+			return 'grow';
+		case 'exit_animation':
+			return 'fadeOut';
+		case 'box_shadow':
+			return array( 'horizontal' => 2, 'vertical' => 2, 'blur' => 4, 'spread' => 0, 'color' => 'rgba(0,0,0,0.4)' );
+		case 'text_shadow':
+			return array( 'horizontal' => 1, 'vertical' => 1, 'blur' => 2, 'color' => 'rgba(0,0,0,0.4)' );
+		case 'image_dimensions':
+			return array( 'width' => 300, 'height' => 200 );
+		case 'repeater':
+			$fields = $S::fields( $c );
+			$list   = is_array( $default ) ? array_values( array_filter( $default, 'is_array' ) ) : array();
+			$text   = '';
+			foreach ( $fields as $key => $f ) {
+				if ( in_array( $f['type'], array( 'text', 'textarea' ), true ) ) {
+					$text = (string) $key;
+					break;
+				}
+			}
+			if ( '' === $text ) {
+				return null;
+			}
+			foreach ( $list as $i => $item ) {
+				$list[ $i ] = array_intersect_key( $item, array_filter( $fields, function ( $f ) use ( $S ) { return ! $S::is_ui( $f ); } ) );
+			}
+			$list[0]          = isset( $list[0] ) ? $list[0] : array();
+			$list[0][ $text ] = 'Elemento de prueba';
+			return $list;
+	}
+	return null;
+}
+
+/** Los ajustes de prueba de un widget: uno por cada tipo de control que tiene (el primero visible de fábrica). */
+function digi_pw_settings( array $controls, $image ) {
+	$S       = 'Digitalisimo_AI_Widget_Schema';
+	$by      = array();
+	$skipped = array();
+	$base    = array();
+	foreach ( $controls as $key => $c ) {
+		if ( array_key_exists( 'default', $c ) ) {
+			$base[ $key ] = $c['default'];
+		}
+	}
+	foreach ( $S::rows( $controls ) as $key => $c ) {
+		$type = (string) $c['type'];
+		if ( isset( $by[ $type ] ) && $by[ $type ]['visible'] ) {
+			continue;
+		}
+		$visible = Digitalisimo_AI_Classic_Content::visible( $c, $base, $controls );
+		if ( isset( $by[ $type ] ) && ! $visible ) {
+			continue;
+		}
+		$value = digi_pw_value( $c, $image );
+		if ( null === $value ) {
+			$skipped[ $type ] = true;
+			continue;
+		}
+		$by[ $type ] = array( 'key' => (string) $key, 'value' => $value, 'visible' => $visible );
+	}
+	return array( $by, array_keys( array_diff_key( $skipped, $by ) ) );
+}
+
+/** La herramienta real, como un cliente MCP; lo delicado, con su segundo paso. */
+function digi_pw_call( array $in, &$two = false ) {
+	$ability = wp_get_ability( 'digitalisimo-ia/page-widgets' );
+	$t0      = microtime( true );
+	$res     = $ability->execute( $in );
+	$GLOBALS['digi_pw_times'][ (string) $in['action'] ] = round( ( $GLOBALS['digi_pw_times'][ (string) $in['action'] ] ?? 0 ) + microtime( true ) - $t0, 2 );
+	if ( is_array( $res ) && ! empty( $res['needs_confirmation'] ) ) {
+		$two = true;
+		$res = $ability->execute( $in + array( 'confirm_code' => (string) $res['confirm_code'] ) );
+	}
+	return $res;
+}
+
+function digi_pw_err( $res ) {
+	return is_wp_error( $res ) ? preg_replace( '/^digitalisimo_ia_page_widgets_/', '', (string) $res->get_error_code() ) . ': ' . $res->get_error_message() : '';
+}
+
+function digi_pw_tree( $post_id ) {
+	wp_cache_delete( $post_id, 'post_meta' );
+	$doc = \Elementor\Plugin::$instance->documents->get( $post_id, false );
+	return $doc ? (array) $doc->get_elements_data() : array();
+}
+
+function digi_pw_find( array $els, $id ) {
+	foreach ( $els as $el ) {
+		if ( (string) ( $el['id'] ?? '' ) === (string) $id ) {
+			return $el;
+		}
+		$hit = digi_pw_find( (array) ( $el['elements'] ?? array() ), $id );
+		if ( $hit ) {
+			return $hit;
+		}
+	}
+	return null;
+}
+
+/** La página donde se prueba un widget, con la estructura pedida: contenedores, secciones clásicas o atómica. */
+function digi_pw_page( $name, $kind ) {
+	$trees = array(
+		'container' => array( array( 'id' => 'pwc0001', 'elType' => 'container', 'settings' => array(), 'elements' => array( array( 'id' => 'pwh0001', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Ferretería La Esquina' ), 'elements' => array(), 'isInner' => false ) ), 'isInner' => false ) ),
+		'section'   => array( array( 'id' => 'pws0001', 'elType' => 'section', 'settings' => array(), 'elements' => array( array( 'id' => 'pwk0001', 'elType' => 'column', 'settings' => array( '_column_size' => 100 ), 'elements' => array( array( 'id' => 'pwh0001', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Ferretería La Esquina' ), 'elements' => array(), 'isInner' => false ) ), 'isInner' => false ) ), 'isInner' => false ) ),
+		'empty'     => array(),
+	);
+	$id = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Prueba de ' . $name, 'post_author' => 1 ) );
+	update_post_meta( $id, '_elementor_edit_mode', 'builder' );
+	update_post_meta( $id, '_elementor_template_type', 'wp-page' );
+	update_post_meta( $id, '_elementor_version', defined( 'ELEMENTOR_VERSION' ) ? ELEMENTOR_VERSION : '4.0.0' );
+	update_post_meta( $id, '_elementor_data', wp_slash( wp_json_encode( $trees[ $kind ] ?? $trees['container'] ) ) );
+	// Guardada una vez por el constructor, como cualquier página hecha en el editor: queda en su forma canónica (el
+	// orden de las claves de cada elemento), que es contra la que se compara «deshacer deja la página idéntica».
+	$doc = \Elementor\Plugin::$instance->documents->get( $id, false );
+	if ( $doc && ( $trees[ $kind ] ?? $trees['container'] ) ) {
+		$doc->save( array( 'elements' => $trees[ $kind ] ?? $trees['container'] ) );
+	}
+	return (int) $id;
+}
+
+/**
+ * Lo que un sitio cualquiera ya tiene y varios widgets muestran: un menú, entradas con categoría e imagen y, con
+ * tienda, unos productos. Una sola vez.
+ */
+function digi_pw_fixtures() {
+	if ( get_option( 'digi_pw_fixtures' ) ) {
+		return;
+	}
+	update_option( 'digi_pw_fixtures', 1, false );
+	$image = digi_pw_image();
+	$menu  = wp_create_nav_menu( 'Principal' );
+	if ( ! is_wp_error( $menu ) ) {
+		foreach ( array( 'Inicio' => '/', 'Contacto' => '/contacto/' ) as $title => $url ) {
+			wp_update_nav_menu_item( $menu, 0, array( 'menu-item-title' => $title, 'menu-item-url' => home_url( $url ), 'menu-item-status' => 'publish', 'menu-item-type' => 'custom' ) );
+		}
+		$places = array_keys( (array) get_registered_nav_menus() );
+		if ( $places ) {
+			set_theme_mod( 'nav_menu_locations', array( $places[0] => (int) $menu ) );
+		}
+	}
+	$cat = wp_insert_term( 'Consejos', 'category' );
+	foreach ( array( 'Cómo elegir un taladro', 'Pinturas para exterior', 'Cuida tus herramientas' ) as $title ) {
+		$post = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => $title, 'post_content' => 'Texto de ejemplo de la Ferretería La Esquina.', 'post_author' => 1, 'post_category' => is_wp_error( $cat ) ? array() : array( (int) $cat['term_id'] ) ) );
+		set_post_thumbnail( $post, $image );
+	}
+	if ( class_exists( 'WC_Product_Simple' ) ) {
+		foreach ( array( 'Martillo' => '120', 'Desarmador' => '45', 'Cinta métrica' => '80' ) as $name => $price ) {
+			$product = new WC_Product_Simple();
+			$product->set_name( $name );
+			$product->set_regular_price( $price );
+			$product->set_status( 'publish' );
+			$product->set_image_id( $image );
+			$product->save();
+		}
+	}
+}
+
+/** Cómo sale una pieza al pintar su página aquí mismo: `visible`, `vacia` (sale su caja, sin nada) o `no_sale`. */
+function digi_pw_shows( $post, $el ) {
+	try {
+		$html = (string) \Elementor\Plugin::$instance->frontend->get_builder_content_for_display( $post );
+	} catch ( \Throwable $e ) {
+		return 'error: ' . $e->getMessage();
+	}
+	$at = strpos( $html, 'data-id="' . $el . '"' );
+	if ( false === $at ) {
+		return 'no_sale';
+	}
+	$inner = preg_replace( '#<(script|style)\b.*?</\1>#is', '', substr( $html, (int) strpos( $html, '>', $at ) + 1, 20000 ) );
+	$inner = (string) preg_replace( '#data-id="pw[a-z]\d{4}".*$#s', '', $inner );
+	return '' !== trim( wp_strip_all_tags( $inner ) ) || preg_match( '#<(img|svg|iframe|video|audio|form|input|canvas|button|select|textarea|picture|hr)\b#i', $inner ) ? 'visible' : 'vacia';
+}
+
+function digi_pw_sweep( WP_REST_Request $r ) {
+	digi_pw_fixtures();
+	add_filter( 'wp_die_handler', 'digi_pw_no_die', 99 );
+	add_filter( 'wp_die_json_handler', 'digi_pw_no_die', 99 );
+	$kind = (string) ( $r->get_param( 'estructura' ) ?: 'container' );
+	$rows = array();
+	foreach ( (array) $r->get_param( 'widgets' ) as $name ) {
+		file_put_contents( '/digi-pw/ultimo-widget.txt', (string) $name );
+		$GLOBALS['digi_pw_now']    = (string) $name;
+		$GLOBALS['digi_pw_errors'] = array();
+		$GLOBALS['digi_pw_times']  = array();
+		$level                     = ob_get_level();
+		ob_start();
+		try {
+			$row = digi_pw_sweep_one( (string) $name, $kind );
+		} catch ( \Throwable $e ) {
+			$row = array( 'name' => (string) $name, 'fail' => 'excepción: ' . get_class( $e ) . ': ' . $e->getMessage() . ' @ ' . basename( $e->getFile() ) . ':' . $e->getLine() );
+		}
+		while ( ob_get_level() > $level ) {
+			ob_end_clean();
+		}
+		$row['php']   = array_values( array_unique( $GLOBALS['digi_pw_errors'] ) );
+		$row['times'] = $GLOBALS['digi_pw_times'];
+		$rows[]     = $row;
+	}
+	return array( 'rows' => $rows );
+}
+
+/**
+ * Un widget, de punta a punta por la herramienta: esquema completo por partes, crearlo de fábrica, deshacer y
+ * comparar, crearlo otra vez, cambiar un ajuste de cada tipo de control, comprobar lo guardado, deshacer y comparar,
+ * volver a ponerlo y publicar. El conductor pide después la página pública.
+ */
+function digi_pw_sweep_one( $name, $kind ) {
+	$S      = 'Digitalisimo_AI_Widget_Schema';
+	$row    = array( 'name' => $name, 'fail' => '', 'notes' => array() );
+	$widget = \Elementor\Plugin::$instance->widgets_manager->get_widget_types( $name );
+	if ( ! $widget ) {
+		return array( 'fail' => 'no está registrado' ) + $row;
+	}
+	$row['title']  = (string) $widget->get_title();
+	$row['hidden'] = method_exists( $widget, 'show_in_panel' ) && ! $widget->show_in_panel();
+	// 1. El esquema, entero y por partes.
+	$max   = 0;
+	$seen  = 0;
+	$pages = 0;
+	$first = digi_pw_call( array( 'action' => 'get', 'widget_type' => $name ) );
+	if ( is_wp_error( $first ) ) {
+		return array( 'fail' => 'esquema: ' . digi_pw_err( $first ) ) + $row;
+	}
+	foreach ( array_keys( (array) ( $first['secciones'] ?? array() ) ) as $tab ) {
+		for ( $from = 0; null !== $from && $pages < 400; ) {
+			$part = digi_pw_call( array( 'action' => 'get', 'widget_type' => $name, 'tab' => (string) $tab ) + ( $from ? array( 'desde' => $from ) : array() ) );
+			if ( is_wp_error( $part ) ) {
+				return array( 'fail' => 'esquema (' . $tab . '): ' . digi_pw_err( $part ) ) + $row;
+			}
+			++$pages;
+			$max   = max( $max, strlen( (string) wp_json_encode( $part ) ) );
+			$seen += count( (array) ( $part['controles'] ?? array() ) );
+			$from  = isset( $part['sigue_desde'] ) && (int) $part['sigue_desde'] > $from ? (int) $part['sigue_desde'] : null;
+		}
+	}
+	$controls         = $S::controls( $widget );
+	$rows_n           = count( $S::rows( $controls ) );
+	$row['schema']    = array( 'controles' => $seen, 'reales' => $rows_n, 'partes' => $pages, 'max_bytes' => max( $max, strlen( (string) wp_json_encode( $first ) ) ) );
+	$row['necesita']  = array_values( (array) ( $first['necesita'] ?? array() ) );
+	if ( $seen !== $rows_n ) {
+		return array( 'fail' => 'esquema: da ' . $seen . ' ajustes y el widget tiene ' . $rows_n ) + $row;
+	}
+	if ( $row['schema']['max_bytes'] > 12000 ) {
+		return array( 'fail' => 'esquema: una parte pesa ' . $row['schema']['max_bytes'] . ' bytes (tope 12 000)' ) + $row;
+	}
+	// 2. Crearlo con sus valores de fábrica; deshacer deja la página idéntica.
+	$post  = digi_pw_page( $name, $kind );
+	$zero  = wp_json_encode( digi_pw_tree( $post ) );
+	$place = 'empty' === $kind ? array() : array( 'after' => 'pwh0001' );
+	$add   = digi_pw_call( array( 'action' => 'add', 'post_id' => $post, 'widget_type' => $name ) + ( $place ? array( 'place' => $place ) : array() ) );
+	if ( is_wp_error( $add ) ) {
+		wp_delete_post( $post, true );
+		return array( 'fail' => 'crear: ' . digi_pw_err( $add ), 'needs' => 0 === strpos( digi_pw_err( $add ), 'needs:' ) ) + $row;
+	}
+	$undo = digi_pw_call( array( 'action' => 'undo', 'change_id' => (string) $add['change_id'] ) );
+	if ( is_wp_error( $undo ) || wp_json_encode( digi_pw_tree( $post ) ) !== $zero ) {
+		return array( 'fail' => 'deshacer el alta: ' . ( is_wp_error( $undo ) ? digi_pw_err( $undo ) : 'la página no quedó idéntica' ), 'post' => $post, 'antes' => $zero, 'despues' => wp_json_encode( digi_pw_tree( $post ) ) ) + $row;
+	}
+	$add = digi_pw_call( array( 'action' => 'add', 'post_id' => $post, 'widget_type' => $name ) + ( $place ? array( 'place' => $place ) : array() ) );
+	if ( is_wp_error( $add ) ) {
+		return array( 'fail' => 'crear (segunda vez): ' . digi_pw_err( $add ), 'post' => $post ) + $row;
+	}
+	$el           = (string) $add['element_id'];
+	$row['post']  = $post;
+	$row['el']    = $el;
+	$row['avisos'] = array_values( (array) ( $add['avisos'] ?? array() ) );
+	$one          = wp_json_encode( digi_pw_tree( $post ) );
+	$node         = digi_pw_find( digi_pw_tree( $post ), $el );
+	$row['dentro'] = count( (array) ( $node['elements'] ?? array() ) );
+	$row['de_fabrica'] = digi_pw_shows( $post, $el );
+	$row['avisos_alta'] = $row['avisos'];
+	// 3. Un ajuste de cada tipo de control que tiene.
+	list( $by, $skipped ) = digi_pw_settings( $controls, digi_pw_image() );
+	$row['tipos']     = array_keys( $by );
+	$row['sin_valor'] = $skipped;
+	$wanted           = array();
+	foreach ( $by as $type => $pick ) {
+		$wanted[ $pick['key'] ] = $pick['value'];
+	}
+	$row['two_step'] = false;
+	$bad             = array();
+	if ( $wanted ) {
+		$done = digi_pw_call( array( 'action' => 'configure', 'post_id' => $post, 'element_id' => $el, 'settings' => $wanted ), $row['two_step'] );
+		if ( is_wp_error( $done ) ) {
+			// Uno por uno, para saber qué tipo no pasa.
+			foreach ( $by as $type => $pick ) {
+				$try = digi_pw_call( array( 'action' => 'configure', 'post_id' => $post, 'element_id' => $el, 'settings' => array( $pick['key'] => $pick['value'] ) ), $row['two_step'] );
+				if ( is_wp_error( $try ) ) {
+					$bad[] = $type . ' (' . $pick['key'] . '): ' . digi_pw_err( $try );
+				} else {
+					digi_pw_call( array( 'action' => 'undo', 'change_id' => (string) $try['change_id'] ) );
+				}
+			}
+			return array( 'fail' => 'configurar: ' . ( $bad ? implode( ' | ', array_slice( $bad, 0, 3 ) ) : digi_pw_err( $done ) ) ) + $row;
+		}
+		$saved = digi_pw_find( digi_pw_tree( $post ), $el );
+		$lost  = array();
+		foreach ( $by as $type => $pick ) {
+			if ( ! is_array( $saved ) || ! array_key_exists( $pick['key'], (array) $saved['settings'] ) ) {
+				$lost[] = $type . ' (' . $pick['key'] . ')';
+			}
+		}
+		if ( $lost ) {
+			return array( 'fail' => 'configurar: no quedó guardado ' . implode( ', ', $lost ) ) + $row;
+		}
+		$row['avisos'] = array_values( array_unique( array_merge( $row['avisos'], (array) ( $done['avisos'] ?? array() ) ) ) );
+		$two           = wp_json_encode( digi_pw_tree( $post ) );
+		$undo          = digi_pw_call( array( 'action' => 'undo', 'change_id' => (string) $done['change_id'] ) );
+		if ( is_wp_error( $undo ) || wp_json_encode( digi_pw_tree( $post ) ) !== $one ) {
+			return array( 'fail' => 'deshacer los ajustes: ' . ( is_wp_error( $undo ) ? digi_pw_err( $undo ) : 'la página no quedó idéntica' ) ) + $row;
+		}
+		$again = digi_pw_call( array( 'action' => 'configure', 'post_id' => $post, 'element_id' => $el, 'settings' => $wanted ) );
+		if ( is_wp_error( $again ) || wp_json_encode( digi_pw_tree( $post ) ) !== $two ) {
+			return array( 'fail' => 'configurar otra vez: ' . ( is_wp_error( $again ) ? digi_pw_err( $again ) : 'no quedó igual que la primera' ) ) + $row;
+		}
+	}
+	// 4. Duplicar, mover y quitar la copia (con lo que tenga dentro).
+	$dup = digi_pw_call( array( 'action' => 'duplicate', 'post_id' => $post, 'element_id' => $el ) );
+	if ( is_wp_error( $dup ) ) {
+		return array( 'fail' => 'duplicar: ' . digi_pw_err( $dup ) ) + $row;
+	}
+	$mov = digi_pw_call( array( 'action' => 'move', 'post_id' => $post, 'element_id' => (string) $dup['element_id'], 'place' => array( 'before' => 'empty' === $kind ? $el : 'pwh0001' ) ) );
+	if ( is_wp_error( $mov ) ) {
+		return array( 'fail' => 'mover: ' . digi_pw_err( $mov ) ) + $row;
+	}
+	$rem = digi_pw_call( array( 'action' => 'remove', 'post_id' => $post, 'element_id' => (string) $dup['element_id'] ), $row['two_step'] );
+	if ( is_wp_error( $rem ) || ( $wanted ? $two : $one ) !== wp_json_encode( digi_pw_tree( $post ) ) ) {
+		return array( 'fail' => 'quitar la copia: ' . ( is_wp_error( $rem ) ? digi_pw_err( $rem ) : 'la página no quedó como antes de duplicar' ) ) + $row;
+	}
+	// 5. Publicar: la página pública la pide el conductor.
+	wp_update_post( array( 'ID' => $post, 'post_status' => 'publish' ) );
+	$row['url'] = get_permalink( $post );
+	return $row;
+}

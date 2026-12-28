@@ -257,6 +257,24 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		return $input;
 	}
 
+	/**
+	 * En el chat del Asistente el plan se comprueba aquí, como en las demás herramientas: lo que no vale se dice ANTES
+	 * de la tarjeta. Por el MCP el núcleo cambia cualquier negativa del permiso por un «sin permiso» sin motivo
+	 * (WP_Ability::execute()), y el error tiene que nombrar lo válido: ahí el permiso sólo dice quién puede, y lo que no
+	 * vale lo devuelve execute() con su mensaje entero (el plan se arma igual, antes de escribir).
+	 */
+	public static function permission( $input = null ) {
+		if ( class_exists( 'Digitalisimo_AI_Assistant_Context', false ) && Digitalisimo_AI_Assistant_Context::allows( self::NAME ) ) {
+			return parent::permission( $input );
+		}
+		if ( ! function_exists( 'is_user_logged_in' ) || ! is_user_logged_in() ) {
+			return false;
+		}
+		$input = is_array( $input ) ? $input : array();
+		$can   = self::can( (string) ( $input['action'] ?? '' ), $input );
+		return is_wp_error( $can ) && self::ERR . 'forbidden' !== $can->get_error_code() ? true : $can;
+	}
+
 	public static function undo_plan( array $input ) {
 		$input = self::checked( $input );
 		return is_wp_error( $input ) ? $input : parent::undo_plan( $input );
@@ -379,14 +397,8 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( ! $saved ) {
 			return self::error( 'save_failed', 'El constructor no guardó ese documento (tu usuario no puede editarlo con él). No cambié nada.', 409 );
 		}
-		$plugin = self::plugin();
-		if ( $plugin && isset( $plugin->files_manager ) && is_object( $plugin->files_manager ) && method_exists( $plugin->files_manager, 'clear_cache' ) ) {
-			try {
-				$plugin->files_manager->clear_cache();
-			} catch ( \Throwable $e ) {
-				unset( $e ); // El diseño ya está guardado; el CSS se regenera en la siguiente visita.
-			}
-		}
+		// El CSS y la caché de ESE documento los quita el propio guardado del constructor (Document::save()): no se vacía
+		// la caché de todo el sitio por una pieza.
 		$now = self::tree( $post_id );
 		return is_wp_error( $now ) ? self::error( 'save_failed', 'No pude confirmar que se guardó. Revisa la página antes de repetir.', 500 ) : $now;
 	}
@@ -659,6 +671,24 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			}
 		}
 		return $node;
+	}
+
+	/**
+	 * Un árbol sin lo que el constructor acomoda al guardar sin cambiar nada (el orden de las claves de cada elemento y
+	 * el `isInner` apagado): para saber si lo guardado es lo mismo que se mandó.
+	 */
+	private static function canon( $value ) {
+		if ( ! is_array( $value ) ) {
+			return $value;
+		}
+		if ( isset( $value['elType'] ) && empty( $value['isInner'] ) ) {
+			unset( $value['isInner'] );
+		}
+		$value = array_map( array( __CLASS__, 'canon' ), $value );
+		if ( $value && array_keys( $value ) !== range( 0, count( $value ) - 1 ) ) {
+			ksort( $value );
+		}
+		return $value;
 	}
 
 	/** La huella de un elemento (con lo que tiene dentro) o de unos ajustes. */
@@ -987,6 +1017,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( $shop && ! class_exists( 'WooCommerce' ) ) {
 			$missing[] = 'Es un widget de tienda y este sitio no tiene la tienda (WooCommerce) activa.';
 		}
+		// Un menú del sitio: sin ninguno, el control ni siquiera ofrece opciones (el widget lo cambia por un aviso).
+		if ( isset( $controls['menu'] ) && is_array( $controls['menu'] ) && ( Digitalisimo_AI_Widget_Schema::is_ui( $controls['menu'] ) || ( in_array( (string) ( $controls['menu']['type'] ?? '' ), array( 'select', 'select2' ), true ) && ! Digitalisimo_AI_Widget_Schema::options( $controls['menu'] ) ) ) && function_exists( 'wp_get_nav_menus' ) && ! wp_get_nav_menus() ) {
+			$missing[] = 'Necesita un menú y este sitio no tiene ninguno: créalo primero (digitalisimo-ia/menus).';
+		}
 		$value = function ( $key ) use ( $settings, $controls ) {
 			return array_key_exists( $key, $settings ) ? $settings[ $key ] : ( $controls[ $key ]['default'] ?? '' );
 		};
@@ -1001,8 +1035,8 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$own     = (string) ( $control['own_type'] ?? '' );
 			$options = Digitalisimo_AI_Widget_Schema::options( $control );
 			$label   = trim( wp_strip_all_tags( (string) ( $control['label'] ?? $key ) ) );
-			// Un menú: el control ofrece los menús del sitio; sin ninguno, no hay qué mostrar.
-			if ( in_array( $ctype, array( 'select', 'select2' ), true ) && preg_match( '/^(menu|nav_menu|menu_name|menu_id)$/', $key ) && ! $options ) {
+			// Un menú con otra clave: el control ofrece los menús del sitio; sin ninguno, no hay qué mostrar.
+			if ( in_array( $ctype, array( 'select', 'select2' ), true ) && preg_match( '/^(nav_menu|menu_name|menu_id)$/', $key ) && ! $options ) {
 				$missing[] = 'Necesita un menú y este sitio no tiene ninguno: créalo primero (digitalisimo-ia/menus).';
 				continue;
 			}
@@ -1925,7 +1959,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				return $saved;
 			}
 			$out = array( 'ok' => true, 'donde' => (string) $entry['where'], 'nota' => 'Quedó como estaba antes de ese cambio.' );
-			if ( self::hash( $saved ) !== self::hash( $fresh['after'] ) ) {
+			if ( self::hash( self::canon( $saved ) ) !== self::hash( self::canon( $fresh['after'] ) ) ) {
 				$out['avisos'] = array( 'Al guardar, el constructor dejó algo distinto de como estaba: revísalo en la vista previa.' );
 			}
 			if ( in_array( (string) $post->post_status, array( 'publish', 'private' ), true ) ) {
