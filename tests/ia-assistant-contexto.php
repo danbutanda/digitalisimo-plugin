@@ -146,6 +146,13 @@ check( Digitalisimo_AI_Assistant_History::context_chars( 'anthropic', 'claude-op
 // La petición ENTERA (herramientas + instrucciones + mensajes), en un turno largo de lecturas grandes, con unas
 // herramientas tan pesadas como las reales (unos 70 000 caracteres) y las funciones de diseño pedidas: cada petición
 // queda por debajo de 100 000 tokens a 2,5 caracteres por token (lo medido en los cuerpos reales), con margen.
+// Con la sección que se actualiza sola (digitalisimo-ia/dynamic-list) y su regla para los sitios que publican: su
+// descripción, su esquema y su regla cuentan en cada petición, así que van recortados a lo que cabe bajo este tope.
+require_once dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-change-tool.php';
+require_once dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-dynamic-list.php';
+Digitalisimo_AI_Dynamic_List::init();
+Digitalisimo_AI_Dynamic_List::register();
+add_filter( 'digitalisimo_ai_assistant_context', function ( $text ) { return rtrim( (string) $text ) . "\n" . Digitalisimo_AI_Dynamic_List::RULE; } );
 for ( $i = 0; $i < 34; $i++ ) {
 	wp_register_ability( sprintf( 'digitalisimo-woo/peso-%02d', $i ), array( 'label' => 'Peso ' . $i, 'description' => str_repeat( 'Descripción larga de una herramienta real de la tienda, con sus acciones y sus reglas. ', 22 ), 'category' => 'digitalisimo-woo', 'input_schema' => array( 'type' => 'object', 'properties' => array( 'action' => array( 'type' => 'string', 'enum' => array( 'list', 'get' ) ) ) ), 'permission_callback' => function () { return true; }, 'execute_callback' => function () { return array( 'ok' => true ); }, 'meta' => $ab_meta( true ) ) );
 }
@@ -164,6 +171,8 @@ foreach ( array_slice( $GLOBALS['model_calls'], $before ) as $request ) {
 	$worst = max( $worst, $chars );
 }
 $steps = count( $GLOBALS['model_calls'] ) - $before;
+$with_list = false !== strpos( (string) wp_json_encode( end( $GLOBALS['model_calls'] )['tools'] ), 'dynamic-list' ) && false !== strpos( (string) wp_json_encode( end( $GLOBALS['model_calls'] )['system'] ), 'SIEMPRE digitalisimo-ia' );
+check( $with_list, 'C6: la medida incluye la sección que se actualiza sola (su herramienta y su regla)' );
 check( $steps >= 15 && $worst / 2.5 <= 90000, sprintf( 'C6: con Haiku 5.5, la petición más grande de un turno de %d pasos queda en unos %d tokens (herramientas, instrucciones y mensajes; tope de precio: 100 000)', $steps, (int) ( $worst / 2.5 ) ) );
 $last = end( $GLOBALS['model_calls'] );
 $tool_msgs = array_values( array_filter( $last['messages'], function ( $m ) { return 'tool' === $m['role']; } ) );
