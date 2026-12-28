@@ -335,6 +335,9 @@ final class Digitalisimo_AI_Fixed_Cards {
 		if ( ! $carried && ( '' !== self::anchor( $node ) || self::hidden( $node ) ) ) {
 			return false;
 		}
+		if ( '' !== self::atomic_own( $node ) ) {
+			return false; // Interacciones o CSS propio de un contenedor atómico: se perderían con él.
+		}
 		$s = is_array( $node['settings'] ?? null ) ? $node['settings'] : array();
 		if ( ! self::is_atomic( $node ) ) {
 			foreach ( $s as $key => $value ) {
@@ -861,11 +864,13 @@ final class Digitalisimo_AI_Fixed_Cards {
 				$key = class_exists( 'Digitalisimo_AI_Dynamic_List' ) ? Digitalisimo_AI_Dynamic_List::norm( $text ) : strtolower( $text );
 				if ( mb_strlen( $text ) >= 60 ) {
 					$row['excerpt'] = true;
-				} elseif ( self::$known && (int) $info[ $i ]['post'] > 0 && in_array( self::date_key( $key ), (array) call_user_func( self::$known, (int) $info[ $i ]['post'], true ), true ) ) {
+				} elseif ( self::$known && (int) $info[ $i ]['post'] > 0 && mb_strlen( $text ) < 60 && self::dated( $key, (array) call_user_func( self::$known, (int) $info[ $i ]['post'], true ), (array) call_user_func( self::$known, (int) $info[ $i ]['post'] ) ) ) {
 					// Sólo es «la fecha» si el texto es nada más que la fecha de ESA publicación (cuándo se publicó o se
-					// modificó): «Inscríbete antes del 12 de octubre» o la fecha de un evento son texto de la persona.
+					// modificó), con un adorno habitual si acaso: «Inscríbete antes del 12 de octubre» o la fecha de un
+					// evento son texto de la persona.
 					$row['date'] = true;
-				} elseif ( preg_match( '/[$€£]\s?\d|\d\s?(mxn|usd|eur|pesos)\b/iu', $text ) ) {
+				} elseif ( preg_match( '/^\s*((desde|from|precio|price)\s*:?\s*)?(mxn|usd|eur|mx)?\s*[$€£]?\s?\d[\d.,]*\s?([$€£]|mxn|usd|eur|pesos)?\s*$/iu', $text ) && preg_match( '/[$€£]\s?\d|\d\s?([$€£]|mxn|usd|eur|pesos)\b/iu', $text ) ) {
+					// Sólo si el texto es nada más que el precio: «Inscríbete por $500 antes del 12» es texto de la persona.
 					$row['extras'][] = 'precio';
 				} else {
 					$mine = null === $mine ? ( self::$known && (int) $info[ $i ]['post'] > 0 ? array_map( 'strval', (array) call_user_func( self::$known, (int) $info[ $i ]['post'] ) ) : array() ) : $mine;
@@ -884,6 +889,37 @@ final class Digitalisimo_AI_Fixed_Cards {
 		// La misma sección hecha dos veces, una para cada pantalla: cada una sigue en la suya.
 		$row['hidden']  = $holder ? self::screen( $holder ) : '';
 		return $row;
+	}
+
+	/**
+	 * ¿El texto de una tarjeta es la fecha de su publicación y nada más? Vale la fecha sola o con un adorno habitual:
+	 * «Publicado el 12 de marzo», y junto a ella, separado, algo que también es de la publicación («12 de marzo de 2026 ·
+	 * <su categoría>»). Cualquier otra palabra («Hasta el…», «Inscríbete antes del…») lo hace texto de la persona.
+	 *
+	 * @param string   $key   El texto, ya normalizado (sin acentos ni mayúsculas).
+	 * @param string[] $dates Cómo puede estar escrita la fecha de la publicación (ya con date_key()).
+	 * @param string[] $mine  Los textos que son de la publicación (su categoría, su autor…), normalizados.
+	 */
+	private static function dated( $key, array $dates, array $mine ) {
+		$key  = ' ' . self::date_key( $key ) . ' ';
+		$mine = array_map( array( __CLASS__, 'date_key' ), array_map( 'strval', $mine ) );
+		usort( $dates, function ( $a, $b ) { return strlen( (string) $b ) - strlen( (string) $a ); } ); // La más completa primero.
+		$word = '(publicad[oa]|actualizad[oa]|modificad[oa]|posted|published|updated|fecha|on|el|dia|de)';
+		foreach ( $dates as $date ) {
+			$at = '' !== (string) $date ? strpos( $key, ' ' . $date . ' ' ) : false;
+			if ( false === $at ) {
+				continue;
+			}
+			$rest = substr( $key, 0, $at ) . ' | ' . substr( $key, $at + strlen( (string) $date ) + 1 );
+			foreach ( (array) preg_split( '/[|·•–—:()]+|\s-\s/u', $rest ) as $chunk ) {
+				$chunk = trim( (string) $chunk );
+				if ( '' !== $chunk && ! in_array( $chunk, $mine, true ) && ! preg_match( '/^' . $word . '( ' . $word . ')*$/', $chunk ) ) {
+					continue 2;
+				}
+			}
+			return true;
+		}
+		return false;
 	}
 
 	/** Una fecha escrita, para compararla: sin puntos, comas ni «del», con un solo espacio. */
