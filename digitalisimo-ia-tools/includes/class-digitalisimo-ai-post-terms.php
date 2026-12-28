@@ -58,7 +58,21 @@ final class Digitalisimo_AI_Post_Terms {
 	/** Estados, como los ve el dueño. */
 	const STATUS_WORDS = array( 'publish' => 'publicada', 'future' => 'programada', 'draft' => 'borrador', 'pending' => 'pendiente de revisión', 'private' => 'privada' );
 	/** Las acciones sobre la categoría o etiqueta en sí. */
-	const TERM_ACTIONS = array( 'edit_term', 'merge_term', 'delete_term' );
+	const TERM_ACTIONS = array( 'edit_term', 'merge_term', 'delete_term', 'create_term' );
+	/** Cómo se dice «sin categoría de arriba» en `parent`. */
+	const NO_PARENT    = array( 'ninguna', 'ninguno', 'ninguna categoria', 'sin categoria de arriba', 'ninguna de arriba' );
+	/**
+	 * Lo que cada acción que cambia algo usa de la entrada: lo demás se rechaza diciendo lo que sí vale (el esquema no
+	 * basta: no todos los clientes lo validan), para que nada pedido se quede sin hacer en silencio.
+	 */
+	const KEYS = array(
+		'update'      => array( 'post', 'post_id', 'post_type', 'author', 'terms' ),
+		'undo'        => array( 'change_id' ),
+		'edit_term'   => array( 'post_type', 'taxonomy', 'term', 'term_id', 'new_name', 'new_slug', 'description', 'parent' ),
+		'create_term' => array( 'post_type', 'taxonomy', 'term', 'new_slug', 'description', 'parent' ),
+		'merge_term'  => array( 'post_type', 'taxonomy', 'term', 'term_id', 'into', 'into_id' ),
+		'delete_term' => array( 'post_type', 'taxonomy', 'term', 'term_id' ),
+	);
 	/** Entradas que se mueven, como mucho, en una fusión o un borrado (todas en la misma llamada, unas 15 consultas cada una). */
 	const MAX_OBJECTS  = 2000;
 	/** Entradas por página, como mucho, al listar las de una categoría, etiqueta o autor (list_posts()). */
@@ -92,13 +106,13 @@ final class Digitalisimo_AI_Post_Terms {
 		$names = array( 'type' => 'array', 'maxItems' => self::MAX_NAMES, 'items' => array( 'type' => 'string', 'maxLength' => 200 ) );
 		return array(
 			'label'               => 'Autor, categorías y etiquetas',
-			'description'         => 'Autor, categorías y etiquetas por nombre. De una entrada, página o producto (post: su título; o post_id): action update pone el autor (author: nombre, usuario o correo) y en terms agrega, quita o deja sólo esas categorías o etiquetas (taxonomy «categoría» o «etiqueta», mode add, remove o replace; las que faltan se crean). De la categoría o etiqueta en sí (term: su nombre; taxonomy; o term_id): edit_term cambia su nombre (new_name), su dirección sólo si la piden (new_slug), su descripción (description) o la categoría de arriba (parent; vacío = ninguna); merge_term la junta en otra (into): todas sus entradas pasan a la otra y ella se borra; delete_term la borra y sus entradas que no tienen otra quedan en «Sin categoría». search sólo busca: la entrada con su autor y clasificaciones; con term o term_id, la categoría o etiqueta y sus últimas entradas, compactas (id, título, fecha y enlace corto: se completa con direccion_del_sitio; estado sólo si no está publicada), 20 por página (limit hasta 50; para ver más, page o lo que diga siguiente); imagen y extracto sólo si los pides en include (hasta 20). undo deshace un cambio de esta herramienta (change_id, o el último de la persona); deshacer una fusión o un borrado la recrea completa con sus entradas. Todo cambio lo confirma la persona en pantalla. Si un nombre coincide con varios, no cambia nada y dice cuáles: pregunta cuál y vuelve a llamar con el usuario exacto, el post_id o el term_id que da search.',
+			'description'         => 'Autor, categorías y etiquetas por nombre. De una entrada, página o producto (post: su título; o post_id): action update pone el autor (author: nombre, usuario o correo) y en terms agrega, quita o deja sólo esas categorías o etiquetas (taxonomy «categoría» o «etiqueta», mode add, remove o replace; las que faltan se crean). De la categoría o etiqueta en sí (term: su nombre; taxonomy; o term_id): edit_term cambia su nombre (new_name), su dirección sólo si la piden (new_slug), su descripción (description) o la categoría de arriba (parent; vacío = ninguna); merge_term la junta en otra (into): sus entradas pasan allá y ella se borra; delete_term la borra y sus entradas sin otra quedan en «Sin categoría»; create_term crea una sin ponerla en nada (term, taxonomy; new_slug, description y parent, igual). search sólo busca: la entrada con su autor y clasificaciones; con term o term_id, la categoría o etiqueta y sus últimas entradas, compactas (id, título, fecha y enlace corto: se completa con direccion_del_sitio; estado sólo si no está publicada), 20 por página (limit hasta 50; más con page o lo que diga siguiente); imagen y extracto sólo si los pides en include (hasta 20). undo deshace un cambio (change_id, o el último); una fusión o un borrado vuelven con sus entradas. La persona confirma cada cambio. Si un nombre coincide con varios, no cambia nada y dice cuáles: pregunta cuál y vuelve a llamar con el usuario exacto, el post_id o el term_id de search.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
 				'required'             => array( 'action' ),
 				'properties'           => array(
-					'action'    => array( 'type' => 'string', 'enum' => array( 'search', 'update', 'undo', 'edit_term', 'merge_term', 'delete_term' ) ),
+					'action'    => array( 'type' => 'string', 'enum' => array( 'search', 'update', 'undo', 'edit_term', 'merge_term', 'delete_term', 'create_term' ) ),
 					'post'      => array( 'type' => 'string', 'maxLength' => 300, 'description' => 'Título de la entrada, página o producto (completo o una parte).' ),
 					'post_id'   => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Número de la entrada, si ya lo sabes por search.' ),
 					'post_type' => array( 'type' => 'string', 'maxLength' => 40, 'description' => 'Tipo de contenido (post, page, product…), si lo sabes.' ),
@@ -117,7 +131,7 @@ final class Digitalisimo_AI_Post_Terms {
 							'additionalProperties' => false,
 						),
 					),
-					'change_id' => array( 'type' => 'string', 'maxLength' => 32, 'description' => 'El cambio a deshacer (lo devuelve update).' ),
+					'change_id' => array( 'type' => 'string', 'maxLength' => 32, 'description' => 'El cambio a deshacer.' ),
 					'taxonomy'    => array( 'type' => 'string', 'maxLength' => 60, 'description' => '«categoría», «etiqueta» u otra clasificación de la que se administra (edit_term, merge_term, delete_term).' ),
 					'term'        => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'Nombre de la categoría o etiqueta que se cambia, se junta o se borra.' ),
 					'term_id'     => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Su número, si ya lo sabes por search.' ),
@@ -184,10 +198,30 @@ final class Digitalisimo_AI_Post_Terms {
 			return is_wp_error( $plan ) ? $plan : ( isset( $plan['nothing'] ) ? self::unchanged( $plan ) : self::apply_term( $plan ) );
 		}
 		if ( 'update' !== $action ) {
-			return self::error( 'action', 'Esa acción no existe: usa search, update, edit_term, merge_term, delete_term o undo.' );
+			return self::error( 'action', 'Esa acción no existe: usa search, update, edit_term, create_term, merge_term, delete_term o undo.' );
 		}
 		$plan = self::plan( $input );
 		return is_wp_error( $plan ) ? $plan : ( isset( $plan['nothing'] ) ? self::unchanged( $plan ) : self::apply( $plan ) );
+	}
+
+	/**
+	 * Lo que llegó y esta acción no usa (KEYS). Lo vacío no pide nada y se ignora.
+	 *
+	 * @return WP_Error|null
+	 */
+	private static function check_input( $action, array $input ) {
+		$valid = self::KEYS[ $action ] ?? null;
+		if ( null === $valid ) {
+			return null;
+		}
+		foreach ( $input as $key => $value ) {
+			if ( 'action' === $key || 'confirm_code' === $key || in_array( $key, $valid, true ) || null === $value || '' === $value || false === $value || array() === $value ) {
+				continue;
+			}
+			$why = 'create_term' === $action && in_array( $key, array( 'post', 'post_id', 'terms' ), true ) ? ' create_term sólo la crea, sin ponerla en nada; para ponérsela a una entrada usa update (si falta, la crea).' : '';
+			return self::error( 'unknown_key', '«' . self::clip( (string) $key ) . '» no vale con ' . $action . ': valen ' . self::join( $valid ) . '.' . $why . ' No cambié nada.' );
+		}
+		return null;
 	}
 
 	/**
@@ -214,7 +248,7 @@ final class Digitalisimo_AI_Post_Terms {
 		$action = (string) ( $input['action'] ?? '' );
 		if ( 'update' === $action ) {
 			$plan = self::plan( $input );
-		} elseif ( 'edit_term' === $action ) {
+		} elseif ( 'edit_term' === $action || 'create_term' === $action ) {
 			$plan = self::term_plan( $input );
 		} else {
 			return $kind;
@@ -306,6 +340,10 @@ final class Digitalisimo_AI_Post_Terms {
 	 *                        after, create, had, missing, default) o el error que impide hacerlo.
 	 */
 	public static function plan( array $input ) {
+		$bad = self::check_input( 'update', $input );
+		if ( $bad ) {
+			return $bad;
+		}
 		$post = self::find_post( $input );
 		if ( is_wp_error( $post ) ) {
 			return $post;
@@ -489,6 +527,10 @@ final class Digitalisimo_AI_Post_Terms {
 		}
 		if ( ! empty( $entry['undone'] ) ) {
 			return self::error( 'already_undone', 'Ese cambio ya se deshizo.' );
+		}
+		$bad = self::check_input( 'undo', $input );
+		if ( $bad ) {
+			return $bad;
 		}
 		if ( isset( $entry['op'] ) ) {
 			return self::term_undo_plan( $entry );
@@ -843,7 +885,10 @@ final class Digitalisimo_AI_Post_Terms {
 	private static function taxonomies( $post_type ) {
 		$out = array();
 		foreach ( (array) get_object_taxonomies( $post_type, 'objects' ) as $tax ) {
-			if ( is_object( $tax ) && ! empty( $tax->public ) && ! empty( $tax->show_ui ) ) {
+			// Las que el escritorio deja administrar (`show_ui`), sean públicas o no (una clasificación interna del negocio
+			// también se pone, se crea y se renombra desde su pantalla). Las internas sin pantalla (formato de entrada,
+			// menús, partes del tema) siguen fuera.
+			if ( is_object( $tax ) && ! empty( $tax->show_ui ) ) {
 				$out[ (string) $tax->name ] = $tax;
 			}
 		}
@@ -1097,9 +1142,16 @@ final class Digitalisimo_AI_Post_Terms {
 		if ( is_wp_error( $type ) ) {
 			return $type;
 		}
+		$bad = self::check_input( $action, $input );
+		if ( $bad ) {
+			return $bad;
+		}
 		$tax = self::term_taxonomy( $input, $type );
 		if ( is_wp_error( $tax ) ) {
 			return $tax;
+		}
+		if ( 'create_term' === $action ) {
+			return self::create_plan( $input, $type, $tax );
 		}
 		$term = self::pick_term( self::clean( $input['term'] ?? '' ), (int) ( $input['term_id'] ?? 0 ), $tax, $type );
 		if ( is_wp_error( $term ) ) {
@@ -1165,6 +1217,77 @@ final class Digitalisimo_AI_Post_Terms {
 		return $plan;
 	}
 
+	/**
+	 * El plan de create_term: una categoría, etiqueta u otra clasificación nueva, sin ponerla en ningún contenido. La
+	 * dirección sólo se fija si la piden (si no, la pone WordPress del nombre). Una que ya existe ahí no se crea otra vez.
+	 *
+	 * @return array|WP_Error
+	 */
+	private static function create_plan( array $input, $type, $tax ) {
+		if ( ! $tax ) {
+			$have = array_map(
+				function ( $one ) {
+					return '«' . self::tax_word( $one ) . '»';
+				},
+				array_values( self::taxonomies( $type ) )
+			);
+			return self::error( 'missing_taxonomy', 'Falta decir qué se crea (taxonomy)' . ( $have ? ': ' . self::join( $have, ' o ' ) : '' ) . '.' );
+		}
+		if ( ! current_user_can( self::cap( $tax, 'manage_terms' ) ) || ! current_user_can( self::cap( $tax, 'edit_terms' ) ) ) {
+			return self::error( 'term_forbidden', 'Tu usuario no puede crear ' . self::tax_word( $tax, true, false ) . ' en el sitio (eso lo puede hacer quien las administra).', 403 );
+		}
+		$name = self::clean( $input['term'] ?? '' );
+		if ( '' === $name ) {
+			return self::error( 'missing_term', 'Falta el nombre de ' . self::tax_word( $tax, false, true ) . ' nueva (term).' );
+		}
+		$new = array( 'name' => $name, 'slug' => '', 'description' => '', 'parent' => 0 );
+		if ( isset( $input['parent'] ) && is_scalar( $input['parent'] ) && '' !== self::clean( $input['parent'] ) && ! in_array( self::norm( self::clean( $input['parent'] ) ), self::NO_PARENT, true ) ) {
+			if ( empty( $tax->hierarchical ) ) {
+				return self::error( 'flat', 'Las ' . self::tax_word( $tax, true, false ) . ' no van dentro de otra: eso sólo se puede con las categorías.' );
+			}
+			$up = self::find_term( self::clean( $input['parent'] ), $tax, true );
+			if ( is_wp_error( $up ) ) {
+				return $up;
+			}
+			if ( ! $up ) {
+				return self::error( 'parent_not_found', 'No encontré ' . self::tax_word( $tax, false, true ) . ' «' . self::clip( self::clean( $input['parent'] ) ) . '» para ponerla dentro.' );
+			}
+			$new['parent'] = (int) $up->term_id;
+		}
+		// Como WordPress: el mismo nombre no cabe dos veces en el mismo nivel (ni, en las que no anidan, en ninguno).
+		$plan = array( 'action' => 'create_term', 'type' => $type, 'tax' => $tax, 'objects' => array(), 'twins' => array() );
+		foreach ( self::homonyms( $name, $tax ) as $id ) {
+			$same = get_term( (int) $id, $tax->name );
+			if ( ! is_object( $same ) ) {
+				continue;
+			}
+			if ( empty( $tax->hierarchical ) || (int) $same->parent === $new['parent'] ) {
+				$up = (int) $same->parent ? get_term( (int) $same->parent, $tax->name ) : null;
+				return self::nothing( self::ucfirst( self::term_phrase( $tax, $same->name ) ) . ' ya existe' . ( is_object( $up ) ? ' dentro de «' . self::clip( $up->name ) . '»' : '' ) . ': no hay nada que crear.' );
+			}
+			$plan['twins'][] = (int) $same->term_id;
+		}
+		$wanted = self::clean( $input['new_slug'] ?? '' );
+		if ( '' !== $wanted ) {
+			$slug = self::slug( $wanted );
+			if ( '' === $slug ) {
+				return self::error( 'slug', 'Esa dirección no sirve: tiene que llevar letras o números.' );
+			}
+			$taken = get_terms( array( 'taxonomy' => $tax->name, 'slug' => $slug, 'hide_empty' => false, 'number' => 1 ) );
+			foreach ( is_array( $taken ) ? $taken : array() as $other ) {
+				if ( is_object( $other ) ) {
+					return self::error( 'slug_taken', 'Esa dirección ya la usa ' . self::term_phrase( $tax, $other->name ) . '.' );
+				}
+			}
+			$new['slug'] = $slug;
+		}
+		if ( isset( $input['description'] ) && is_scalar( $input['description'] ) ) {
+			$new['description'] = trim( sanitize_textarea_field( (string) $input['description'] ) );
+		}
+		$plan['new'] = $new;
+		return $plan;
+	}
+
 	/** Lo que cambia edit_term: nombre, dirección, descripción y categoría de arriba (con sus comprobaciones). */
 	private static function edit_plan( array $plan, array $input ) {
 		$tax     = $plan['tax'];
@@ -1207,7 +1330,7 @@ final class Digitalisimo_AI_Post_Terms {
 			}
 			$want   = self::clean( $input['parent'] );
 			$parent = 0;
-			if ( '' !== $want && ! in_array( self::norm( $want ), array( 'ninguna', 'ninguno', 'ninguna categoria', 'sin categoria de arriba', 'ninguna de arriba' ), true ) ) {
+			if ( '' !== $want && ! in_array( self::norm( $want ), self::NO_PARENT, true ) ) {
 				$up = self::find_term( $want, $tax, true );
 				if ( is_wp_error( $up ) ) {
 					return $up;
@@ -1243,7 +1366,29 @@ final class Digitalisimo_AI_Post_Terms {
 		return $plan;
 	}
 
+	/** Crea el término del plan y anota cómo quedó: con eso, deshacer sabe si alguien lo cambió o lo usó después. */
+	private static function apply_create( array $plan ) {
+		$tax  = $plan['tax'];
+		$new  = $plan['new'];
+		$what = self::term_phrase( $tax, $new['name'] );
+		$args = array( 'description' => (string) $new['description'], 'parent' => (int) $new['parent'] );
+		if ( '' !== $new['slug'] ) {
+			$args['slug'] = (string) $new['slug'];
+		}
+		$made = wp_insert_term( wp_slash( $new['name'] ), $tax->name, array_map( 'wp_slash', $args ) );
+		$term = is_array( $made ) && ! empty( $made['term_id'] ) ? get_term( (int) $made['term_id'], $tax->name ) : null;
+		if ( ! is_object( $term ) || is_wp_error( $term ) ) {
+			return self::error( 'create_failed', 'No pude crear ' . $what . '. No cambié nada.', 500 );
+		}
+		$entry = array( 'id' => self::new_id(), 'time' => time(), 'user' => (int) get_current_user_id(), 'post' => 0, 'op' => 'create', 'tax' => $tax->name, 'type' => $plan['type'], 'term' => (int) $term->term_id, 'snap' => self::snapshot( $term ), 'undone' => 0 );
+		self::add( $entry );
+		return self::term_done( $entry, $tax ) + array( 'term_id' => (int) $term->term_id, 'nombre' => (string) $term->name, 'direccion' => (string) $term->slug );
+	}
+
 	private static function apply_term( array $plan ) {
+		if ( 'create_term' === $plan['action'] ) {
+			return self::apply_create( $plan );
+		}
 		$tax   = $plan['tax'];
 		$term  = $plan['term'];
 		$id    = (int) $term->term_id;
@@ -1475,6 +1620,33 @@ final class Digitalisimo_AI_Post_Terms {
 		if ( ! current_user_can( self::cap( $tax, 'edit_terms' ) ) || ! current_user_can( self::cap( $tax, 'assign_terms' ) ) ) {
 			return self::error( 'term_forbidden', 'Tu usuario no puede cambiar ' . self::tax_word( $tax, true ) . ' del sitio (eso lo puede hacer quien las administra).', 403 );
 		}
+		if ( 'create' === $plan['op'] ) {
+			$term = get_term( self::live( (int) $entry['term'] ), $tax->name );
+			$what = self::term_phrase( $tax, is_object( $term ) ? $term->name : ( $snap['name'] ?? '' ) );
+			if ( ! is_object( $term ) ) {
+				return self::error( 'undo_gone', self::ucfirst( $what ) . ' ya no existe: no hay nada que deshacer.' );
+			}
+			if ( ! current_user_can( self::cap( $tax, 'delete_terms' ) ) ) {
+				return self::error( 'term_forbidden', 'Tu usuario no puede borrar ' . self::tax_word( $tax, true ) . ' del sitio (eso lo puede hacer quien las administra).', 403 );
+			}
+			// Deshacer es borrarla: sólo si sigue tal como se creó y nadie la usa (nada que perder).
+			$now = self::snapshot( $term );
+			foreach ( array( 'name' => 'el nombre', 'slug' => 'la dirección', 'description' => 'la descripción', 'parent' => 'dónde está', 'meta' => 'sus datos' ) as $key => $word ) {
+				if ( ( $now[ $key ] ?? null ) != ( $snap[ $key ] ?? null ) ) { // phpcs:ignore Universal.Operators.StrictComparisons -- los datos propios se comparan por valor.
+					return self::error( 'changed_since', 'Después de crear ' . $what . ' alguien le cambió ' . $word . ': no la borro para no perder ese cambio.', 409 );
+				}
+			}
+			$used = get_objects_in_term( (int) $term->term_id, $tax->name );
+			$kids = ! empty( $tax->hierarchical ) ? get_terms( array( 'taxonomy' => $tax->name, 'parent' => (int) $term->term_id, 'hide_empty' => false, 'fields' => 'ids' ) ) : array();
+			if ( is_wp_error( $used ) || ! is_array( $used ) || $used ) {
+				return self::error( 'in_use', 'Después de crear ' . $what . ' ya se puso en ' . ( is_array( $used ) && $used ? self::things( count( $used ), $plan['type'] ) : 'algún contenido' ) . ': no la borro. Si de verdad quieres borrarla, pídelo (delete_term).', 409 );
+			}
+			if ( ( is_array( $kids ) && $kids ) || self::menu_links( $term ) || self::is_default( $term, $tax ) ) {
+				return self::error( 'in_use', 'Después de crear ' . $what . ' ya se usa en tu sitio (tiene otras dentro, está en un menú o es la de base): no la borro. Si de verdad quieres borrarla, pídelo (delete_term).', 409 );
+			}
+			$plan['term'] = $term;
+			return $plan;
+		}
 		if ( 'edit' === $plan['op'] ) {
 			$term = get_term( self::live( (int) $entry['term'] ), $tax->name );
 			if ( ! is_object( $term ) ) {
@@ -1554,6 +1726,14 @@ final class Digitalisimo_AI_Post_Terms {
 		$tax   = $plan['tax'];
 		$snap  = $plan['snap'];
 		$entry = $plan['entry'];
+		if ( 'create' === $plan['op'] ) {
+			$done = wp_delete_term( (int) $plan['term']->term_id, $tax->name );
+			if ( is_wp_error( $done ) || ! $done ) {
+				return self::error( 'undo_failed', 'No pude borrar ' . self::term_phrase( $tax, $plan['term']->name ) . '. No cambié nada.', 500 );
+			}
+			self::mark_undone( (string) $entry['id'] );
+			return array( 'ok' => true, 'nota' => 'Se borró la que creé en ese cambio.' );
+		}
 		if ( 'edit' === $plan['op'] ) {
 			$back = $plan['back'];
 			if ( isset( $back['name'] ) ) {
@@ -1679,6 +1859,22 @@ final class Digitalisimo_AI_Post_Terms {
 	/** La tarjeta de edit_term, merge_term o delete_term, en llano. */
 	private static function term_card( array $plan ) {
 		$tax   = $plan['tax'];
+		if ( 'create_term' === $plan['action'] ) {
+			$new   = $plan['new'];
+			$up    = $new['parent'] ? get_term( (int) $new['parent'], $tax->name ) : null;
+			$parts = array();
+			if ( '' !== $new['slug'] ) {
+				$parts[] = 'su dirección en la web termina en «' . self::clip( $new['slug'] ) . '»';
+			}
+			if ( '' !== $new['description'] ) {
+				$parts[] = 'su descripción es «' . self::clip( $new['description'] ) . '»';
+			}
+			$text = 'Voy a crear ' . self::term_phrase( $tax, $new['name'] ) . ( is_object( $up ) ? ', dentro de «' . self::clip( $up->name ) . '»' : '' ) . ( $parts ? ': ' . self::join( $parts ) : '' ) . '.';
+			if ( $plan['twins'] ) {
+				$text .= ' Ya hay otra con ese nombre en otro lugar: ésta será una distinta.';
+			}
+			return array( 'text' => $text . ' Queda vacía: no se la pongo a ningún contenido.', 'undo' => true );
+		}
 		$term  = $plan['term'];
 		$what  = self::term_phrase( $tax, $term->name );
 		$n     = count( $plan['objects'] );
@@ -1758,6 +1954,9 @@ final class Digitalisimo_AI_Post_Terms {
 		$snap  = $plan['snap'];
 		$entry = $plan['entry'];
 		$type  = $plan['type'];
+		if ( 'create' === $plan['op'] ) {
+			return array( 'text' => 'Voy a borrar ' . self::term_phrase( $tax, $plan['term']->name ) . ', que creé en ese cambio. Nadie la ha usado ni cambiado desde entonces.', 'undo' => false );
+		}
 		if ( 'edit' === $plan['op'] ) {
 			$parts = array();
 			foreach ( (array) $entry['changes'] as $key => $pair ) {
@@ -2130,7 +2329,7 @@ final class Digitalisimo_AI_Post_Terms {
 	/** La capacidad del tipo o de la taxonomía (`cap->x`) o, si no la trae, la de siempre. */
 	private static function cap( $object, $name ) {
 		$caps = is_object( $object ) && isset( $object->cap ) ? (array) $object->cap : array();
-		$map  = array( 'assign_terms' => 'edit_posts', 'edit_terms' => 'manage_categories', 'delete_terms' => 'manage_categories' );
+		$map  = array( 'assign_terms' => 'edit_posts', 'edit_terms' => 'manage_categories', 'delete_terms' => 'manage_categories', 'manage_terms' => 'manage_categories' );
 		return (string) ( $caps[ $name ] ?? ( $map[ $name ] ?? $name ) );
 	}
 
@@ -2224,13 +2423,13 @@ final class Digitalisimo_AI_Post_Terms {
 		return Digitalisimo_AI_Assistant_Tools::clip( Digitalisimo_AI_Assistant_Tools::visible_text( (string) $text ), 80 );
 	}
 
-	private static function join( array $parts ) {
+	private static function join( array $parts, $glue = ' y ' ) {
 		$parts = array_values( array_filter( array_map( 'strval', $parts ), 'strlen' ) );
 		if ( count( $parts ) < 2 ) {
 			return (string) ( $parts[0] ?? '' );
 		}
 		$last = array_pop( $parts );
-		return implode( ', ', $parts ) . ' y ' . $last;
+		return implode( ', ', $parts ) . $glue . $last;
 	}
 
 	private static function ucfirst( $text ) {
