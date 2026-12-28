@@ -130,9 +130,9 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	const RULE     = "Este sitio publica contenido. Para 'lo último', 'las últimas de <categoría>' o 'que se actualice solo' usa SIEMPRE digitalisimo-ia/dynamic-list (SÍ se puede; con tarjetas ya hechas a mano, action convert). No copies a mano títulos, fotos ni enlaces de publicaciones, salvo elegidas una por una (avisa que no se actualizan). No hay 'lo más leído'.";
 	/** Cómo se usa cada acción: lo da options (no va en la descripción, que cuenta en cada petición al modelo). */
 	const HOW_TO   = array(
-		'add'      => 'Sección nueva: post_id (o page: el título de la página, o «portada»), type (por omisión, las entradas), term (el nombre de la categoría o etiqueta como lo dijo la persona; sin él, todo el sitio; taxonomy sólo si hay dos con ese nombre), count (1 a 12, sin paginación), layout, show (image, date, category, excerpt, author), title ("" para no poner; sin él, el nombre de la categoría o «Lo más reciente»), order, no_repeat (no repite lo de los listados de arriba) y position (start o end) o after (texto visible de la sección tras la que va). Con replace (el section_id de listados) cambia una sección ya puesta, y sólo lo que pidas (count, layout, term, show, order, title): lo demás sigue como estaba, también su categoría (term "*": todo el sitio) y lo que la persona le agregó; el título cambia si lo pides, o solo, si era el de la categoría y ésta cambia. Si no hay nada publicado no crea nada y dice nombres parecidos: no inventes otro. Las publicaciones elegidas una por una no se actualizan solas: avísalo.',
+		'add'      => 'Sección nueva: post_id (o page: el título de la página, o «portada»), type (por omisión, las entradas), term (el nombre de la categoría o etiqueta como lo dijo la persona; sin él, todo el sitio; taxonomy sólo si hay dos con ese nombre), count (1 a 12, sin paginación), layout, show (image, date, category, excerpt, author; ["title"]: sólo el título), title ("" para no poner; sin él, el nombre de la categoría o «Lo más reciente»), order, no_repeat (no repite lo de los listados de arriba) y position (start o end) o after (texto visible de la sección tras la que va). Con replace (el section_id de listados) cambia los ajustes del listado de una sección ya puesta, y sólo lo que pidas (count, layout, term, show, order, title): lo demás sigue como estaba, también su categoría (term "*": todo el sitio), sus otros filtros y lo que la persona le agregó; no pasa de un listado a featured ni al revés (eso es otra sección con add); el título cambia si lo pides, o solo, si era el de la categoría y ésta cambia. Si no hay nada publicado no crea nada y dice nombres parecidos: no inventes otro. Las publicaciones elegidas una por una no se actualizan solas: avísalo.',
 		'convert'  => 'Cambia las tarjetas hechas a mano de la página (tarjetas_fijas) por listados de su categoría, en su lugar, con su título y su acomodo. Sin sections cambia las que reconoce por su título. sections: [{section: su título o su id, term, taxonomy, type, count, layout, show}] pide una (term "*": todo el sitio); [{section: "*"}] son todas, también las que parecen elegidas a mano. Sólo toca tarjetas iguales que enlazan a publicaciones del sitio y cuyo contenido el listado repite; lo demás (formularios, carteles, pestañas, tarjetas a páginas, con dos títulos, varias fotos, textos o botones propios) y los productos (perderían precio y botón de compra: sólo pidiéndolos) queda como está, en sin_cambiar o no_convertibles con su motivo: dilo y no prometas cambiarlo.',
-		'undo'     => 'Con change_id, o el último cambio de la persona.',
+		'undo'     => 'Con change_id, o sin él el último cambio de la persona; nada más.',
 		'publicar' => 'En una página publicada todo queda guardado sin publicar (lo que ven los visitantes no cambia): da preview_url y publica con publish-document cuando lo pidan.',
 		'limites'  => 'Nunca copies a mano títulos, fotos ni enlaces de publicaciones en una página: caducan. No hay «lo más leído»: el sitio no mide visitas.',
 	);
@@ -153,7 +153,8 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	const TITLE_CLASS = 'digi-lista-viva__titulo';
 	/** Lo que se dice cuando un `replace` no tocó el título de la sección. */
 	const TITLE_UNKNOWN = 'El título de esa sección se quedó como está: su encabezado no es el que puso esta herramienta (o hay más de uno) y los textos de la persona no se tocan. Si hay que cambiarlo, se edita como cualquier texto de la página.';
-	const TITLE_EDITED  = 'El título de esa sección se quedó como está porque lo cambiaron a mano. Para ponerle otro, repite con title.';
+	const TITLE_EDITED  = 'El título de esa sección se quedó como está: no es el nombre de la categoría de antes, así que no cambia solo. Para ponerle otro, repite con title.';
+	const TITLE_NOWHERE = 'No le puse título: esa sección no tiene dónde llevarlo sin rearmarla. Se pone como un texto de la página, encima.';
 	const TITLE_OUTSIDE = 'El título que tenga encima es de la página, no de la lista: se quedó como está. Si nombra lo de antes, se edita como cualquier texto de la página.';
 	const LIMITS   = 'Una lista muestra hasta doce y no pagina (para más, se enlaza al archivo de la categoría); de cada publicación salen su título, su imagen destacada, su fecha y su resumen: no un precio ni un botón de compra.';
 
@@ -512,7 +513,10 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			return self::error( 'count', 'El diseño featured lleva una grande y al menos una chica: pide 2 o más, o usa grid con 1.' );
 		}
 		$order = isset( $input['order'] ) ? (string) $input['order'] : ( $had ? (string) $had['order'] : 'recent' );
-		$show  = isset( $input['show'] ) ? (array) $input['show'] : ( $had ? (array) $had['show'] : self::LAYOUTS[ $layout ]['show'] );
+		// Lo que muestra: lo pedido; si no, lo que ya mostraba; y si se le pide OTRO diseño, lo que ese diseño muestra por
+		// omisión (unos titulares no llevan foto por su diseño, no porque alguien la quitara).
+		$redo  = $had && isset( $input['layout'] ) && $layout !== (string) $had['layout'];
+		$show  = isset( $input['show'] ) ? (array) $input['show'] : ( $had && ! $redo ? (array) $had['show'] : self::LAYOUTS[ $layout ]['show'] );
 		if ( 'headlines' === $layout ) {
 			$show = array_values( array_diff( $show, array( 'image' ) ) );
 		}
@@ -523,6 +527,8 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			if ( is_wp_error( $term ) ) {
 				return $term;
 			}
+		} elseif ( '' === $given && $had && $had['gone'] ) {
+			return self::error( 'term_gone', 'La categoría que mostraba esa sección ya no existe: di con term cuál va ahora (o "*" para todo el sitio). No cambié nada.', 422 );
 		} elseif ( '' === $given && $had && $had['term'] && (string) $type->name === (string) $had['type'] ) {
 			$term = $had['term']; // La de antes. Para todo el sitio se pide term "*".
 		}
@@ -573,9 +579,10 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		$section = self::build( $spec, self::palette( 'grid' === $spec['layout'], $tree, $bg ) );
 		$retitle = null;
 		$note    = '';
+		$told    = '';
 		if ( '' !== $place['replace'] ) {
 			// Sólo cambia el listado (y el título que puso la herramienta, si sigue siendo el suyo o se pide otro): lo demás se queda.
-			$section = self::refit( $place['previous'], $section, $spec, $input, $usual, $retitle, $note );
+			$section = self::refit( $place['previous'], $section, $spec, $input, $usual, $retitle, $note, $told );
 			if ( is_wp_error( $section ) ) {
 				return $section;
 			}
@@ -599,12 +606,36 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 				'section'  => $section,
 				'retitle'  => $retitle,
 				'note'     => $note,
+				'told'     => $told,
 				'ids'      => $ids,
 				'missing'  => $missing,
 				'read'     => self::print_of( $tree ),
 			),
 			$input
 		);
+	}
+
+	/** `undo` también comprueba sus claves: con una mal nombrada (`change`) deshacía lo último en vez del cambio pedido. */
+	public static function undo_plan( array $input ) {
+		foreach ( $input as $key => $value ) {
+			$key = (string) $key;
+			if ( in_array( $key, array( 'action', 'change_id', 'post_id', 'page' ), true ) ) {
+				continue;
+			}
+			$known = in_array( $key, array_merge( self::KEYS['add'], self::KEYS['convert'] ), true );
+			if ( $known && self::empty_value( $value ) ) {
+				continue;
+			}
+			return self::error( $known ? 'misplaced' : 'unknown_key', ( $known ? self::quoted( $key ) . ' no se usa con action undo.' : 'No existe el parámetro ' . self::quoted( self::clip( $key, 40 ) ) . '.' ) . ' Con action undo sólo valen change_id (sin él, el último cambio de la persona) y post_id. No deshice nada.' );
+		}
+		if ( isset( $input['change_id'] ) && ! is_scalar( $input['change_id'] ) ) {
+			return self::error( 'value', 'change_id debe ser un texto. No deshice nada.' );
+		}
+		$plan = parent::undo_plan( $input );
+		if ( ! is_wp_error( $plan ) && isset( $input['post_id'] ) && is_numeric( $input['post_id'] ) && (int) $input['post_id'] > 0 && (int) ( $plan['entry']['post'] ?? 0 ) !== (int) $input['post_id'] ) {
+			return self::error( 'other_page', 'Ese cambio es de otra página (' . self::clip( (string) ( $plan['entry']['where'] ?? '' ), 80 ) . '), no de la que dices: no deshice nada. Repite con su change_id y sin post_id, o con el de esa página.', 422 );
+		}
+		return $plan;
 	}
 
 	private static function empty_value( $value ) {
@@ -630,8 +661,13 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	 */
 	private static function values( array $in, $root ) {
 		foreach ( array( 'layout', 'count', 'show', 'order', 'position' ) as $key ) {
-			if ( array_key_exists( $key, $in ) && ( null === $in[ $key ] || ( is_string( $in[ $key ] ) && '' === trim( $in[ $key ] ) ) ) ) {
-				unset( $in[ $key ] );
+			if ( array_key_exists( $key, $in ) && ( null === $in[ $key ] || array() === $in[ $key ] || ( is_string( $in[ $key ] ) && '' === trim( $in[ $key ] ) ) ) ) {
+				unset( $in[ $key ] ); // También show: [] (un modelo lo manda de relleno): sólo el título se pide con ["title"].
+			}
+		}
+		foreach ( array( 'section', 'type', 'term', 'taxonomy', 'title', 'after', 'replace', 'page', 'layout', 'order', 'position' ) as $key ) {
+			if ( isset( $in[ $key ] ) && ! is_scalar( $in[ $key ] ) ) {
+				return self::error( 'value', $key . ' debe ser un texto, no una lista. No cambié nada.' );
 			}
 		}
 		if ( isset( $in['layout'] ) ) {
@@ -715,7 +751,27 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			return self::error( 'unknown_key', 'No existe el parámetro ' . self::quoted( self::clip( $key, 40 ) ) . '. Con action ' . $action . ' valen: ' . $valid . '. No cambié nada.' );
 		}
 		$input = self::values( $input, true );
-		if ( is_wp_error( $input ) || 'convert' !== $action || ! array_key_exists( 'sections', $input ) ) {
+		if ( is_wp_error( $input ) ) {
+			return $input;
+		}
+		$has = function ( $key ) use ( $input ) {
+			return isset( $input[ $key ] ) && '' !== trim( (string) $input[ $key ] );
+		};
+		if ( 'add' === $action ) {
+			if ( $has( 'replace' ) && ( $has( 'after' ) || $has( 'position' ) ) ) {
+				return self::error( 'misplaced', 'replace cambia la sección donde está: no la mueve. Quita ' . ( $has( 'after' ) ? 'after' : 'position' ) . ' (para moverla, deshaz y ponla de nuevo). No cambié nada.' );
+			}
+			if ( $has( 'after' ) && $has( 'position' ) ) {
+				return self::error( 'misplaced', 'Dónde va se dice de una sola forma: after (después de una sección) o position (start o end), no las dos. No cambié nada.' );
+			}
+			if ( $has( 'taxonomy' ) && ( ! $has( 'term' ) || '*' === trim( (string) $input['term'] ) ) ) {
+				return self::error( 'misplaced', 'taxonomy sólo sirve junto a term (para decir de cuál es ese nombre): falta term. No cambié nada.' );
+			}
+			if ( isset( $input['replace'] ) && $has( 'replace' ) && '' === preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $input['replace'] ) ) {
+				return self::error( 'not_ours', 'Esa no es una sección que haya puesto esta herramienta en la página (action options con post_id las lista).', 404 );
+			}
+		}
+		if ( 'convert' !== $action || ! array_key_exists( 'sections', $input ) ) {
 			return $input;
 		}
 		$list = $input['sections'];
@@ -730,6 +786,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		if ( ! is_array( $list ) || array_values( $list ) !== $list ) {
 			return self::error( 'sections', $shape );
 		}
+		$names = array();
 		foreach ( $list as $i => $want ) {
 			if ( ! is_array( $want ) || ! is_scalar( $want['section'] ?? null ) || '' === trim( (string) $want['section'] ) ) {
 				return self::error( 'sections', $shape );
@@ -743,7 +800,18 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			if ( is_wp_error( $want ) ) {
 				return $want;
 			}
-			$list[ $i ] = $want;
+			if ( '*' === trim( (string) $want['section'] ) && count( $want ) > 1 ) {
+				return self::error( 'sections', 'Con {"section": "*"} (todas) no van más datos: cada sección queda con su categoría y su acomodo. Para dar term, layout, count o show a una, nómbrala: [{"section": "su título", …}]. No cambié nada.' );
+			}
+			if ( '' !== trim( (string) ( $want['taxonomy'] ?? '' ) ) && '' === trim( (string) ( $want['term'] ?? '' ) ) ) {
+				return self::error( 'misplaced', 'taxonomy sólo sirve junto a term (para decir de cuál es ese nombre): falta term. No cambié nada.' );
+			}
+			$name = self::norm( (string) $want['section'] );
+			if ( isset( $names[ $name ] ) ) {
+				return self::error( 'sections', 'La sección ' . self::quoted( self::clip( (string) $want['section'], 60 ) ) . ' está dos veces en sections: déjala una vez. No cambié nada.' );
+			}
+			$names[ $name ] = true;
+			$list[ $i ]     = $want;
 		}
 		$input['sections'] = $list;
 		return $input;
@@ -773,15 +841,16 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			$s      = (array) ( $one['settings'] ?? array() );
 			$p      = self::listing_settings( $one )['skin'] . '_';
 			$count += self::listing_settings( $one )['count'];
-			$meta   = (array) ( $s[ $p . 'meta_data' ] ?? array() );
+			// Al guardar, el editor quita lo que vale lo de fábrica: sin la clave, el resumen y la categoría SÍ salen.
+			$meta   = (array) ( $s[ $p . 'meta_data' ] ?? array( 'date', 'comments' ) );
 			$on     = array_merge(
 				$on,
 				array_filter(
 					array(
 						'none' !== (string) ( $s[ $p . 'thumbnail' ] ?? 'top' ) ? 'image' : '',
 						in_array( 'date', $meta, true ) ? 'date' : '',
-						'yes' === (string) ( $s['cards_show_badge'] ?? '' ) || ! empty( $s['digitalisimo_post_terms'] ) ? 'category' : '',
-						'yes' === (string) ( $s[ $p . 'show_excerpt' ] ?? '' ) ? 'excerpt' : '',
+						( 'cards_' === $p && 'yes' === (string) ( $s['cards_show_badge'] ?? 'yes' ) ) || ! empty( $s['digitalisimo_post_terms'] ) ? 'category' : '',
+						'yes' === (string) ( $s[ $p . 'show_excerpt' ] ?? 'yes' ) ? 'excerpt' : '',
 						in_array( 'author', $meta, true ) ? 'author' : '',
 					)
 				)
@@ -791,6 +860,8 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		return array(
 			'type'      => (string) $l['type'],
 			'term'      => is_object( $term ) ? $term : null,
+			'gone'      => $l['term'] > 0 && ! is_object( $term ), // Su categoría ya no existe.
+			'layout'    => preg_match( '/' . preg_quote( self::CSS_CLASS, '/' ) . '--(grid|featured|list|headlines)/', (string) ( $section['settings']['css_classes'] ?? '' ), $m ) ? $m[1] : '',
 			'order'     => $order,
 			'show'      => array_values( array_intersect( array_keys( self::SHOW ), $on ) ),
 			'count'     => max( 1, min( self::MAX_COUNT, $count ) ),
@@ -929,6 +1000,9 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		if ( '' !== (string) ( $plan['note'] ?? '' ) ) {
 			$out['titulo_sin_cambiar'] = true;
 			$out['nota']              .= ' ' . $plan['note'] . ' Dilo.';
+		}
+		if ( '' !== (string) ( $plan['told'] ?? '' ) ) {
+			$out['nota'] .= ' ' . $plan['told'] . ' Dilo.';
 		}
 		if ( 'product' === (string) $plan['spec']['type'] ) {
 			$out['nota'] .= ' De cada producto salen su foto y su nombre, sin precio ni botón de compra: dilo.';
@@ -1078,6 +1152,9 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			$with = array();
 			foreach ( (array) ( $node['elements'] ?? array() ) as $i => $kid ) {
 				if ( is_array( $kid ) && self::listings( $kid ) ) {
+					if ( 'widget' === (string) ( $kid['elType'] ?? '' ) && self::WIDGET !== (string) ( $kid['widgetType'] ?? '' ) ) {
+						return null; // El listado está dentro de otro widget (unas pestañas…): esa frontera no se cruza.
+					}
 					$with[] = $i;
 				}
 			}
@@ -1124,91 +1201,65 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	}
 
 	/**
-	 * Cambiar una sección de esta herramienta sin quitarle NADA: se sustituye su listado (el mismo, con otra consulta, si
-	 * el diseño no cambia: su aspecto retocado se queda) y, si toca, el título que puso la herramienta. Todo lo demás
-	 * (el contenedor y sus ajustes, un botón, un formulario, un texto, otro encabezado) queda donde está, y al final se
-	 * comprueba: si la sección de después no es la de antes salvo por eso, no se cambia nada.
+	 * `replace`: un cambio de AJUSTES del listado que ya está en la sección, donde esté. Nunca rearma el árbol: no quita,
+	 * mueve ni envuelve nada. Sobre los ajustes actuales de cada listado se escriben sólo las claves de lo que la llamada
+	 * pide (retarget()); lo demás del listado y de la sección queda igual. Lo único que puede entrar o salir es el título
+	 * que puso la herramienta (su marca, is_title()): cambia si se pide otro, o solo, si sigue diciendo lo que ella puso
+	 * y la categoría cambia; si no se sabe cuál es, no se toca ninguno y se dice ($note).
 	 *
-	 * Con más de un listado (o ninguno) no se sabe cuál cambiar sin quitar otro: `crowded`. El título sólo se toca si es
-	 * el de la herramienta (su marca, is_title()): se cambia si se pide otro, o si sigue diciendo lo que ella puso y la
-	 * categoría cambia. Si no se puede saber cuál es, no se toca ninguno y se dice ($note).
+	 * No se puede con más de un listado o ninguno (`crowded`: no se sabe cuál), ni pasar de un listado a los dos de una
+	 * «destacada» o al revés (`restructure`: sería rearmar la sección). Antes de devolver se comprueba que (a) la sección
+	 * de después sólo difiere de la de antes en los ajustes de sus listados y en ese título, y (b) los listados quedaron
+	 * mostrando lo que la tarjeta va a decir; si no, error y no se escribe.
 	 *
 	 * @param array       $old     La sección como está.
-	 * @param array       $built   La sección nueva recién armada (build()): de ella salen el listado y el título.
+	 * @param array       $built   La sección recién armada (build()): de sus listados salen los ajustes pedidos.
 	 * @param string      $usual   El título que la herramienta pondría ahora.
 	 * @param string|null $retitle (sale) El título nuevo si cambia ('' si se quita); null si se queda como está.
 	 * @param string      $note    (sale) Lo que hay que decir del título cuando no se tocó.
+	 * @param string      $told    (sale) Lo que hay que decir de los filtros del listado (qué se sustituye, qué sigue).
 	 * @return array|WP_Error
 	 */
-	private static function refit( array $old, array $built, array $spec, array $input, $usual, &$retitle = null, &$note = '' ) {
+	private static function refit( array $old, array $built, array $spec, array $input, $usual, &$retitle = null, &$note = '', &$told = '' ) {
 		$retitle = null;
 		$note    = '';
-		$crowded = self::error( 'crowded', 'A esa sección le agregaron otro listado, o cosas dentro del suyo (o ya no lo tiene): no la puedo cambiar sin quitar algo, así que no cambié nada. Se puede ajustar en el editor, o poner otra sección con action add.', 422 );
+		$told    = '';
+		$crowded = self::error( 'crowded', 'Esa sección tiene ahora más de un listado (o ya no tiene el suyo): no sé cuál cambiar, así que no cambié nada. Se puede ajustar en el editor, o poner otra sección con action add.', 422 );
 		$layout  = '/' . preg_quote( self::CSS_CLASS, '/' ) . '--(grid|featured|list|headlines)/';
 		$was_as  = preg_match( $layout, (string) ( $old['settings']['css_classes'] ?? '' ), $m ) ? $m[1] : '';
-		$at      = self::block_path( $old );
-		$to      = self::block_path( $built );
-		if ( null === $at || null === $to || count( self::listings( $old ) ) !== ( 'featured' === $was_as ? 2 : 1 ) ) {
+		$mine    = self::listings( $old );
+		$new     = self::listings( $built );
+		if ( count( $mine ) !== ( 'featured' === $was_as ? 2 : 1 ) ) {
 			return $crowded;
 		}
+		if ( count( $new ) !== count( $mine ) ) {
+			return self::error( 'restructure', 'Pasar una sección de un listado a una «destacada» (featured: dos listados en dos columnas), o al revés, sería rearmarla, y replace sólo cambia los ajustes del listado que ya está: no cambié nada. Para ese diseño pon otra sección con action add; la anterior se quita deshaciendo su cambio (undo) o en el editor.', 422 );
+		}
+		$redo = isset( $input['layout'] ) && (string) $spec['layout'] !== $was_as;
+		$sets = array();
+		foreach ( $mine as $n => $one ) {
+			$id = (string) ( $one['id'] ?? '' );
+			if ( '' === $id || isset( $sets[ $id ] ) || 1 !== Digitalisimo_AI_Fixed_Cards::count_id( array( $old ), $id ) ) {
+				return self::error( 'same_id', self::SAME_ID, 422 );
+			}
+			$same        = (string) ( $one['settings']['_skin'] ?? '' ) === (string) ( $new[ $n ]['settings']['_skin'] ?? '' );
+			$sets[ $id ] = self::retarget( (array) ( $one['settings'] ?? array() ), (array) ( $new[ $n ]['settings'] ?? array() ), $input, $redo ? ( $same ? 'layout' : 'design' ) : '' );
+		}
+		// El título: sólo el de la herramienta, y sólo si se sabe cuál es (uno, con su marca).
 		$given = isset( $input['title'] );
 		$was   = self::usual_title( $old );
 		$moved = self::norm( $was ) !== self::norm( (string) $usual ); // Cambia la categoría: el título de fábrica sería otro.
-		$class = function ( array $node ) use ( $layout, $spec ) {
-			$node['settings']['css_classes'] = (string) preg_replace( $layout, self::CSS_CLASS . '--' . $spec['layout'], (string) ( $node['settings']['css_classes'] ?? '' ) );
-			return $node;
-		};
-		if ( ! $at || ! $to ) {
-			// La sección ES el bloque (una «destacada» sin título dentro de una sección clásica), antes o después: se cambia
-			// lo que lleva dentro, y sólo si no lleva nada más que sus listados.
-			if ( ! self::is_body( $old ) || (string) ( $old['elType'] ?? '' ) !== (string) ( $built['elType'] ?? '' ) ) {
-				return $at ? self::error( 'crowded', 'En esa sección el diseño featured no cabe sin quitar lo que tiene dentro, así que no cambié nada. Pide otro diseño (grid, list o headlines), o pon otra sección con action add.', 422 ) : $crowded;
-			}
-			$fresh             = $old;
-			$fresh['elements'] = array_values( (array) $built['elements'] );
-			$fresh             = $class( $fresh );
-			$head              = self::titles( $built )['ours'];
-			if ( $head ) {
-				$retitle = (string) $spec['title'];
-			} elseif ( ! $given && $moved ) {
-				$note = self::TITLE_OUTSIDE;
-			}
-			$a = $class( $old );
-			$b = $fresh;
-			unset( $a['elements'], $b['elements'] );
-			return $a == $b ? $fresh : $crowded; // phpcs:ignore Universal.Operators.StrictComparisons -- mismo contenido, en cualquier orden de claves.
-		}
-		$walk = function ( array $node, array $path ) use ( &$walk ) {
-			return $path ? $walk( $node['elements'][ $path[0] ], array_slice( $path, 1 ) ) : $node;
-		};
-		$block = $walk( $old, $at );
-		$put   = $walk( $built, $to );
-		$id    = (string) ( $block['id'] ?? '' );
-		if ( '' === $id || ! self::is_body( $block ) || 1 !== Digitalisimo_AI_Fixed_Cards::count_id( array( $old ), $id ) ) {
-			return $crowded;
-		}
-		if ( ! isset( $input['layout'] ) && self::WIDGET === (string) ( $block['widgetType'] ?? '' ) && self::WIDGET === (string) ( $put['widgetType'] ?? '' ) && (string) ( $block['settings']['_skin'] ?? '' ) === (string) ( $put['settings']['_skin'] ?? '' ) ) {
-			// El mismo listado con otra consulta: su aspecto (colores, letras, tamaños) se queda como lo dejó la persona.
-			$keep = array();
-			foreach ( (array) ( $block['settings'] ?? array() ) as $key => $value ) {
-				if ( ! preg_match( self::FUNCTIONAL, (string) $key ) ) {
-					$keep[ $key ] = $value;
-				}
-			}
-			$block['settings'] = array_merge( $keep, array_filter( (array) $put['settings'], function ( $key ) { return (bool) preg_match( self::FUNCTIONAL, (string) $key ); }, ARRAY_FILTER_USE_KEY ) );
-			$put               = $block;
-		}
-		// El título: sólo el de la herramienta, y sólo si se sabe cuál es (uno, con su marca).
-		$have = self::titles( $old, $id );
-		$mark = 1 === count( $have['ours'] ) ? $have['ours'][0] : null;
-		$new  = null;
-		$add  = null;
+		$have  = self::titles( $old );
+		$mark  = 1 === count( $have['ours'] ) ? $have['ours'][0] : null;
+		$at    = self::block_path( $old );
+		$new_t = null;
+		$add   = null;
 		if ( $mark ) {
 			$now  = is_string( $mark['settings']['title'] ?? null ) ? $mark['settings']['title'] : '';
 			$same = self::norm( $now ) === self::norm( $was );
 			$want = $given ? (string) $spec['title'] : ( $same ? (string) $usual : $now );
 			if ( $want !== $now ) {
-				$new     = $want;
+				$new_t   = $want;
 				$retitle = $want;
 			} elseif ( ! $given && $moved && ! $same ) {
 				$note = self::TITLE_EDITED;
@@ -1216,53 +1267,213 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		} elseif ( $have['ours'] || $have['other'] ) {
 			$note = $given || $moved ? self::TITLE_UNKNOWN : '';
 		} elseif ( $given && '' !== (string) $spec['title'] ) {
-			$add = self::titles( $built )['ours'][0] ?? null; // No tenía ninguno y se pide: el de la herramienta, sobre su listado.
+			// No tenía ninguno y se pide: el de la herramienta, justo antes del bloque de su listado (si tiene dónde).
+			$add = $at ? ( self::titles( $built )['ours'][0] ?? self::heading( (string) $spec['title'], self::palette() ) ) : null;
 			if ( $add ) {
 				$retitle = (string) $spec['title'];
+			} else {
+				$note = self::TITLE_NOWHERE;
 			}
 		} elseif ( ! $given && $moved && ! empty( $spec['bare'] ) ) {
 			$note = self::TITLE_OUTSIDE;
 		}
 		$mark_id = $mark ? (string) ( $mark['id'] ?? '' ) : '';
-		$fill    = function ( array $node ) use ( &$fill, $id, $put, $mark_id, $new, $add ) {
+		$spot    = $add ? (string) ( self::node_at( $old, $at )['id'] ?? '' ) : '';
+		$fill    = function ( array $node ) use ( &$fill, $sets, $mark_id, $new_t, $add, $spot ) {
 			$out = array();
 			foreach ( (array) ( $node['elements'] ?? array() ) as $kid ) {
-				$kid_id = is_array( $kid ) ? (string) ( $kid['id'] ?? '' ) : '';
+				$id = is_array( $kid ) ? (string) ( $kid['id'] ?? '' ) : '';
 				if ( ! is_array( $kid ) ) {
 					$out[] = $kid;
-				} elseif ( $kid_id === $id ) {
-					$out   = $add ? array_merge( $out, array( $add ) ) : $out;
-					$out[] = $put;
-				} elseif ( null !== $new && '' !== $mark_id && $kid_id === $mark_id && self::is_title( $kid ) ) {
-					if ( '' !== $new ) {
-						$kid['settings']['title'] = $new;
+					continue;
+				}
+				if ( $add && '' !== $spot && $id === $spot ) {
+					$out[] = $add;
+				}
+				if ( null !== $new_t && '' !== $mark_id && $id === $mark_id && self::is_title( $kid ) ) {
+					if ( '' !== $new_t ) {
+						$kid['settings']['title'] = $new_t;
 						$out[]                    = $kid;
 					}
+				} elseif ( isset( $sets[ $id ] ) && self::WIDGET === (string) ( $kid['widgetType'] ?? '' ) ) {
+					$kid['settings'] = $sets[ $id ];
+					$out[]           = $kid;
 				} else {
-					$out[] = 'widget' === (string) ( $kid['elType'] ?? '' ) ? $kid : $fill( $kid );
+					$out[] = $fill( $kid ); // También dentro de un widget con hijos: es un cambio de ajustes, no de estructura.
 				}
 			}
-			$node['elements'] = $out;
+			if ( isset( $node['elements'] ) || $out ) {
+				$node['elements'] = $out;
+			}
+			return $node;
+		};
+		$class = function ( array $node ) use ( $layout, $spec ) {
+			$node['settings']['css_classes'] = (string) preg_replace( $layout, self::CSS_CLASS . '--' . $spec['layout'], (string) ( $node['settings']['css_classes'] ?? '' ) );
 			return $node;
 		};
 		$fresh = $class( $fill( $old ) );
-		// La comprobación final: quitando el listado y el título de la herramienta, la sección es la misma de antes.
-		$rest = function ( array $node, $skip ) use ( &$rest ) {
+		// (a) Quitando los ajustes de sus listados y el título de la herramienta, la sección es la misma de antes.
+		$seen = 0;
+		$rest = function ( array $node ) use ( &$rest, &$seen ) {
 			$out = array();
 			foreach ( (array) ( $node['elements'] ?? array() ) as $kid ) {
-				if ( is_array( $kid ) && (string) ( $kid['id'] ?? '' ) === $skip ) {
-					$out[] = '#';
-				} elseif ( ! self::is_title( $kid ) ) {
-					$out[] = is_array( $kid ) && 'widget' !== (string) ( $kid['elType'] ?? '' ) ? $rest( $kid, $skip ) : $kid;
+				if ( is_array( $kid ) && self::WIDGET === (string) ( $kid['widgetType'] ?? '' ) ) {
+					$kid['settings'] = '#';
+					$seen++;
+				}
+				if ( ! self::is_title( $kid ) ) {
+					$out[] = is_array( $kid ) ? $rest( $kid ) : $kid;
 				}
 			}
-			$node['elements'] = $out;
+			if ( isset( $node['elements'] ) || $out ) {
+				$node['elements'] = $out;
+			}
 			return $node;
 		};
-		if ( $rest( $class( $old ), $id ) != $rest( $fresh, (string) ( $put['id'] ?? '' ) ) ) { // phpcs:ignore Universal.Operators.StrictComparisons -- mismo contenido, en cualquier orden de claves.
-			return $crowded;
+		$broken = self::error( 'not_as_told', 'No pude dejar esa sección como se pidió cambiando sólo los ajustes de su listado, así que no cambié nada. Se puede ajustar en el editor, o poner otra sección con action add.', 422 );
+		if ( $rest( $class( $old ) ) != $rest( $fresh ) || 2 * count( $mine ) !== $seen ) { // phpcs:ignore Universal.Operators.StrictComparisons -- mismo contenido, en cualquier orden de claves.
+			return $broken;
+		}
+		// (b) Los listados quedaron mostrando lo que se pidió (lo que dirá la tarjeta).
+		$after = self::had( $fresh );
+		$terms = array();
+		foreach ( self::listings( $fresh ) as $one ) {
+			$terms[] = self::listing_settings( $one )['terms'];
+		}
+		$plain = function ( array $show ) {
+			return array_values( array_diff( $show, array( 'category' ) ) );
+		};
+		$asked_term = '' !== self::clean( $input['term'] ?? '' ) || '' !== self::clean( $input['type'] ?? '', 60 );
+		if ( ! $after
+			|| ( isset( $input['count'] ) && (int) $after['count'] !== (int) $spec['count'] )
+			|| ( $asked_term && array_filter( $terms, function ( $ids ) use ( $spec ) { return $ids !== ( $spec['term'] ? array( (int) $spec['term'] ) : array() ); } ) )
+			|| ( '' !== self::clean( $input['type'] ?? '', 60 ) && (string) $after['type'] !== (string) $spec['type'] )
+			|| ( isset( $input['order'] ) && (string) $after['order'] !== (string) $spec['order'] )
+			|| ( ( isset( $input['show'] ) || $redo ) && $plain( (array) $after['show'] ) !== $plain( (array) $spec['show'] ) )
+			|| ( isset( $input['no_repeat'] ) && (bool) $after['no_repeat'] !== (bool) $spec['no_repeat'] )
+			|| (string) $after['layout'] !== (string) $spec['layout'] ) {
+			return $broken;
+		}
+		// Lo que la persona debe saber de los filtros que tenía ese listado.
+		$before = self::listing_settings( $mine[0] );
+		$names  = array();
+		foreach ( $before['terms'] as $tt ) {
+			$found   = function_exists( 'get_term_by' ) ? get_term_by( 'term_taxonomy_id', $tt ) : null;
+			$names[] = is_object( $found ) ? self::quoted( self::clip( (string) $found->name, 40 ) ) : 'una que ya no existe';
+		}
+		if ( count( $names ) > 1 ) {
+			$told = $asked_term
+				? 'Ese listado mostraba ' . self::count_words( count( $names ) ) . ' categorías (' . self::join( $names ) . '): se sustituyen por ' . ( $spec['term'] ? 'la que se pide' : 'todo el sitio' ) . '.'
+				: 'Sigue mostrando sus ' . self::count_words( count( $names ) ) . ' categorías (' . self::join( $names ) . ').';
+		}
+		if ( '' !== (string) $before['more'] || array_filter( array_map( 'array_filter', $before['exclude'] ) ) ) {
+			$told = trim( $told . ' Los demás filtros que le pusieron a mano (autor, fechas, exclusiones, paginación) siguen igual.' );
 		}
 		return $fresh;
+	}
+
+	/** El elemento al que llega un camino de índices dentro de una sección. */
+	private static function node_at( array $node, array $path ) {
+		foreach ( $path as $i ) {
+			$node = is_array( $node['elements'][ $i ] ?? null ) ? $node['elements'][ $i ] : array();
+		}
+		return $node;
+	}
+
+	/** Qué ajustes de un listado cambia cada cosa que se puede pedir: lo demás de su consulta es de la persona y se queda. */
+	const ASKED = array(
+		'count'     => '/^(classic|cards)_posts_per_page$/',
+		'term'      => '/^(posts_include|posts_include_term_ids|cards_badge_taxonomy|cards_show_badge|digitalisimo_post_terms)$/',
+		'type'      => '/^(posts_post_type|posts_exclude|posts_exclude_term_ids|posts_include|posts_include_term_ids|cards_badge_taxonomy|cards_show_badge|digitalisimo_post_terms)$/',
+		'order'     => '/^posts_(orderby|order)$/',
+		'show'      => '/^((classic|cards)_(thumbnail|show_excerpt|meta_data|show_badge|badge_taxonomy)|digitalisimo_post_terms)$/',
+		'no_repeat' => '/^posts_(avoid_duplicates|offset)$/',
+	);
+
+	/** Los ajustes de un listado que son su diseño (los que cambian si se pide otro `layout` con la misma piel). */
+	const DESIGN = '/^(classic|cards)_(columns|thumbnail$|image_width|item_ratio|title_tag$|title_typography_font_size|row_gap$|column_gap$|card_padding$)/';
+
+	/**
+	 * Los ajustes de un listado que ya está en la página tras un `replace`: los suyos, con lo que se pidió cambiar tomado
+	 * del recién armado. Nada más se toca: una segunda categoría, un filtro por autor o por fecha, una exclusión, el
+	 * desplazamiento, la paginación o el «leer más» que la persona le puso siguen ahí.
+	 *
+	 * @param array  $now   Los ajustes del listado como está.
+	 * @param array  $built Los del listado recién armado (build()).
+	 * @param string $mode  '': sólo lo pedido. 'layout': además otro diseño con la misma piel (sus columnas, dónde va la
+	 *                      foto, tamaños y lo que ese diseño muestra). 'design': otro diseño con otra piel (todo lo de la
+	 *                      piel es lo nuevo; su consulta no pedida y sus ajustes comunes —ancla, márgenes, quién lo ve—
+	 *                      siguen).
+	 */
+	private static function retarget( array $now, array $built, array $input, $mode ) {
+		$asked = '' === $mode ? array() : array( self::ASKED['show'], self::DESIGN );
+		foreach ( self::ASKED as $key => $pattern ) {
+			$given = 'term' === $key ? '' !== self::clean( $input['term'] ?? '' ) : ( 'type' === $key ? '' !== self::clean( $input['type'] ?? '', 60 ) : isset( $input[ $key ] ) );
+			if ( $given ) {
+				$asked[] = $pattern;
+			}
+		}
+		$hit   = function ( $name ) use ( $asked ) {
+			foreach ( $asked as $pattern ) {
+				if ( preg_match( $pattern, (string) $name ) ) {
+					return true;
+				}
+			}
+			return false;
+		};
+		$query = '/^(posts_|pagination_)/';
+		$skin  = '/^(_skin$|(classic|cards)_)/';
+		$out   = array();
+		if ( 'design' !== $mode ) {
+			// La piel del listado manda en el nombre de sus claves (si alguien la cambió en el editor, se escribe en la suya).
+			$own = '' !== (string) ( $now['_skin'] ?? '' ) ? (string) $now['_skin'] : 'classic';
+			foreach ( $now as $name => $value ) {
+				if ( ! $hit( $name ) ) {
+					$out[ $name ] = $value;
+				}
+			}
+			foreach ( $built as $name => $value ) {
+				$name = (string) preg_replace( '/^(classic|cards)_/', $own . '_', (string) $name );
+				if ( $hit( $name ) || ( preg_match( '/_(image_width|item_ratio)/', $name ) && ! isset( $out[ $name ] ) && 'left' === (string) ( $out[ $own . '_thumbnail' ] ?? ( $built[ $own . '_thumbnail' ] ?? '' ) ) ) ) {
+					$out[ $name ] = $value;
+				}
+			}
+		} else {
+			foreach ( $built as $name => $value ) {
+				if ( '__globals__' === (string) $name || $hit( $name ) || ! preg_match( $query, (string) $name ) ) {
+					$out[ $name ] = $value;
+				}
+			}
+			foreach ( $now as $name => $value ) {
+				$name = (string) $name;
+				if ( '__globals__' !== $name && ! $hit( $name ) && ( preg_match( $query, $name ) || ! ( preg_match( $skin, $name ) || preg_match( self::FUNCTIONAL, $name ) ) ) ) {
+					$out[ $name ] = $value;
+				}
+			}
+			foreach ( (array) ( $now['__globals__'] ?? array() ) as $name => $value ) {
+				if ( ! preg_match( $skin, (string) $name ) ) {
+					$out['__globals__'][ $name ] = $value;
+				}
+			}
+			// Cuántas no se pidió cambiar: las suyas, en la clave de la piel nueva.
+			$old_skin = '' !== (string) ( $now['_skin'] ?? '' ) ? (string) $now['_skin'] : 'classic';
+			$new_skin = '' !== (string) ( $built['_skin'] ?? '' ) ? (string) $built['_skin'] : 'classic';
+			if ( ! isset( $input['count'] ) && isset( $now[ $old_skin . '_posts_per_page' ] ) ) {
+				$out[ $new_skin . '_posts_per_page' ] = $now[ $old_skin . '_posts_per_page' ];
+			}
+		}
+		foreach ( array( 'posts_include', 'posts_exclude' ) as $list ) {
+			if ( $hit( $list ) ) {
+				$mine = array_values( array_diff( array_map( 'strval', (array) ( $now[ $list ] ?? array() ) ), array( 'terms' ) ) );
+				$all  = array_values( array_unique( array_merge( $mine, array_map( 'strval', (array) ( $built[ $list ] ?? array() ) ) ) ) );
+				if ( $all ) {
+					$out[ $list ] = $all;
+				} else {
+					unset( $out[ $list ] );
+				}
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -1501,13 +1712,27 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 				continue;
 			}
 			list( $j, $n, $y ) = array( (int) gmdate( 'j', $time ), (int) gmdate( 'n', $time ), gmdate( 'Y', $time ) );
-			foreach ( array( 'd/m/Y', 'j/n/Y', 'd/m/y', 'j/n/y', 'd-m-Y', 'j-n-Y', 'd.m.Y', 'Y-m-d', 'Y/m/d', 'm/d/Y', 'n/j/Y', 'd/m', 'j/n' ) as $format ) {
+			// Una fecha sólo con números (3/12/2026) se lee en el orden del formato de fecha del sitio: día o mes primero.
+			$site    = (string) preg_replace( '/\\\\./', '', (string) get_option( 'date_format', 'F j, Y' ) );
+			$month   = preg_match( '/[mnFM]/', $site, $mm, PREG_OFFSET_CAPTURE ) ? $mm[0][1] : -1;
+			$day     = preg_match( '/[dj]/', $site, $dd, PREG_OFFSET_CAPTURE ) ? $dd[0][1] : -1;
+			$numeric = $month >= 0 && $day >= 0 && $month < $day
+				? array( 'm/d/Y', 'n/j/Y', 'm/d/y', 'n/j/y', 'm-d-Y', 'n-j-Y', 'm.d.Y', 'm/d', 'n/j' )
+				: array( 'd/m/Y', 'j/n/Y', 'd/m/y', 'j/n/y', 'd-m-Y', 'j-n-Y', 'd.m.Y', 'd/m', 'j/n' );
+			foreach ( array_merge( $numeric, array( 'Y-m-d', 'Y/m/d' ) ) as $format ) {
 				$out[] = gmdate( $format, $time );
 			}
 			$months = array( $es[ $n ], substr( $es[ $n ], 0, 3 ), 9 === $n ? 'sept' : '', 9 === $n ? 'setiembre' : '', gmdate( 'F', $time ), gmdate( 'M', $time ) );
+			$days   = array( 'domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado' );
+			$week   = array( $days[ (int) gmdate( 'w', $time ) ], gmdate( 'l', $time ), gmdate( 'D', $time ) );
 			foreach ( array_filter( $months ) as $m ) {
-				foreach ( array( "$j de $m de $y", "$j de $m $y", "$j de $m", "$j $m $y", "$j $m", "$m $j $y", "$m $j", "$m $j de $y" ) as $text ) {
-					$out[] = $text;
+				foreach ( array_unique( array( (string) $j, gmdate( 'd', $time ) ) ) as $d ) { // 5 y 05.
+					foreach ( array( "$d de $m de $y", "$d de $m $y", "$d de $m", "$d $m $y", "$d $m", "$m $d $y", "$m $d", "$m $d de $y" ) as $text ) {
+						$out[] = $text;
+						foreach ( $week as $name ) {
+							$out[] = "$name $text"; // «jueves 12 de marzo», «Thursday, March 12, 2026».
+						}
+					}
 				}
 			}
 			if ( function_exists( 'mysql2date' ) ) {
@@ -2143,7 +2368,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			$text = 'Voy a poner en ' . self::where( $post ) . ( '' !== $plan['place'] ? ', ' . $plan['place'] . ',' : '' ) . ' una sección que se actualiza sola: ' . $what . '.';
 		}
 		if ( '' !== $plan['replace'] ) {
-			$text .= ( null === $plan['retitle'] ? '' : ( '' === $plan['retitle'] ? ' Queda sin título.' : ' Su título pasa a ser ' . self::quoted( $plan['retitle'] ) . '.' ) ) . ' Lo demás de la sección queda como está.' . ( '' !== (string) ( $plan['note'] ?? '' ) ? ' ' . $plan['note'] : '' );
+			$text .= ( null === $plan['retitle'] ? '' : ( '' === $plan['retitle'] ? ' Queda sin título.' : ' Su título pasa a ser ' . self::quoted( $plan['retitle'] ) . '.' ) ) . ' Lo demás de la sección queda como está.' . ( '' !== (string) ( $plan['told'] ?? '' ) ? ' ' . $plan['told'] : '' ) . ( '' !== (string) ( $plan['note'] ?? '' ) ? ' ' . $plan['note'] : '' );
 		} elseif ( '' !== $spec['title'] ) {
 			$text .= ' Lleva el título ' . self::quoted( $spec['title'] ) . '.';
 		}
