@@ -75,7 +75,7 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 	public static function definition() {
 		return self::ability(
 			'Opciones y CSS del tema',
-			'La apariencia que no es del constructor de páginas: las opciones que el tema pone en el Personalizador, el CSS adicional de WordPress y, en temas de bloques, estilos globales, plantillas y partes. action get dice qué hay en este sitio y qué va con otra herramienta (part: options, css, templates, styles, o template con name). set_options: set {id: valor} con los id de get; colores en hexadecimal, imágenes por título o archivo de la biblioteca, "" la quita. set_css: css y mode append o replace. Sólo temas de bloques: set_styles (set {ruta: valor} y remove [rutas], como styles.color.background), edit_template (kind template o part, name, content en bloques) y reset_template. undo con change_id. Logo, menús, widgets y lo del constructor van con sus herramientas.',
+			'La apariencia que no es del constructor de páginas: las opciones que el tema pone en el Personalizador, el CSS adicional de WordPress y, en temas de bloques, estilos globales, plantillas y partes. action get dice qué hay en este sitio y qué va con otra herramienta (part: options —con name busca una—, css, templates, styles, o template con name). set_options: set {id: valor} con los id de get; colores en hexadecimal, imágenes por título o archivo de la biblioteca, "" la quita. set_css: css y mode append o replace. Sólo temas de bloques: set_styles (set {ruta: valor} y remove [rutas], como styles.color.background), edit_template (kind template o part, name, content en bloques) y reset_template. undo con change_id. Logo, menús, widgets y lo del constructor van con sus herramientas.',
 			array(
 				'part'      => array( 'type' => 'string' ),
 				'kind'      => array( 'type' => 'string' ),
@@ -197,7 +197,7 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 			return self::no_design();
 		}
 		if ( 'options' === $part ) {
-			$list = self::read_options( 200 );
+			$list = self::read_options( 120, self::norm( is_scalar( $input['name'] ?? '' ) ? (string) ( $input['name'] ?? '' ) : '' ) );
 			return is_wp_error( $list ) ? $list : array( 'opciones' => $list );
 		}
 		if ( '' !== $part ) {
@@ -254,10 +254,19 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 	}
 
 	/** @return array|WP_Error Las opciones del tema con su valor de hoy, para el modelo. */
-	private static function read_options( $limit ) {
+	private static function read_options( $limit, $search = '' ) {
 		$fields = self::fields();
 		if ( is_wp_error( $fields ) ) {
 			return $fields;
+		}
+		$all = count( $fields );
+		if ( '' !== $search ) {
+			$fields = array_filter(
+				$fields,
+				static function ( $f ) use ( $search ) {
+					return false !== strpos( self::norm( $f['id'] . ' ' . $f['label'] . ' ' . $f['section'] ), $search );
+				}
+			);
 		}
 		$words = array( 'color' => 'color', 'image' => 'imagen', 'header' => 'imagen', 'check' => 'casilla', 'choice' => 'lista', 'number' => 'número', 'page' => 'página', 'text' => 'texto' );
 		$rows  = array();
@@ -266,17 +275,23 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 			if ( '' !== $f['section'] ) {
 				$row['seccion'] = $f['section'];
 			}
-			$row['valor'] = self::secret( $f ) ? '(oculto)' : self::say( $f, self::now( $f ) );
+			try {
+				$row['valor'] = self::secret( $f ) ? '(oculto)' : self::say( $f, self::now( $f ) );
+			} catch ( \Throwable $e ) {
+				$row['valor'] = '(no se pudo leer)';
+			}
 			if ( $f['choices'] ) {
 				$row['opciones'] = array_slice( $f['choices'], 0, 30, true );
 			}
 			$rows[] = $row;
 		}
 		$out = array( 'total' => count( $fields ), 'lista' => $rows );
-		if ( ! $fields ) {
+		if ( ! $all ) {
 			$out['nota'] = 'Tu tema «' . self::theme_name() . '» no pone opciones propias en el Personalizador.';
+		} elseif ( ! $fields ) {
+			$out['nota'] = 'Ninguna opción del tema coincide con eso; sin name las ves todas.';
 		} elseif ( count( $fields ) > count( $rows ) ) {
-			$out['nota'] = 'Hay más: con part options las ves todas.';
+			$out['nota'] = 'Hay más: con part options las ves, y con name buscas una por su nombre o su sección.';
 		}
 		if ( self::$others > 0 ) {
 			$out['solo_en_el_personalizador'] = self::count_words( self::$others, 'opción', 'opciones' ) . ' de otro tipo, que sólo se cambian en ' . admin_url( 'customize.php' ) . '.';
@@ -630,6 +645,9 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 		if ( strlen( $text ) > 20000 ) {
 			return self::error( 'value', 'Ese texto es demasiado largo para ' . $name . '.' );
 		}
+		if ( ! current_user_can( 'unfiltered_html' ) && preg_match( '#<script[\s>]#i', $text ) ) {
+			return self::forbidden( 'Ese texto trae un script, y tu usuario no puede poner código en el sitio.' );
+		}
 		return $text;
 	}
 
@@ -809,6 +827,10 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 				continue;
 			}
 			$changes[ $id ] = array( 'label' => self::named( $f ), 'from' => self::say( $f, $now ), 'to' => self::say( $f, 'header' === $f['kind'] && is_array( $raw ) ? $raw['attachment_id'] : $to ), 'value' => $raw, 'expect' => $to );
+			// Un texto que no cabe en la frase de la tarjeta va entero a «Ver detalles»: nada se guarda sin verse.
+			if ( 'text' === $f['kind'] && is_string( $to ) && strlen( $to ) > 80 ) {
+				$changes[ $id ]['full'] = self::cut( $to, 4000 );
+			}
 		}
 		if ( ! $changes ) {
 			return self::error( 'nothing', 'Las opciones de tu tema ya están así: no hay nada que cambiar.' );
@@ -1383,7 +1405,7 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 	/** Cómo está hoy una plantilla: si tiene copia del usuario y su contenido. */
 	private static function tpl_state( $kind, $id ) {
 		$t = self::by_id( $kind, $id );
-		return $t ? array( 'custom' => 'custom' === (string) $t->source, 'content' => self::raw_content( $t ), 'title' => self::title( $t ), 'description' => is_scalar( $t->description ?? '' ) ? (string) ( $t->description ?? '' ) : '' ) : null;
+		return $t ? array( 'custom' => 'custom' === (string) $t->source, 'content' => self::raw_content( $t ), 'title' => is_scalar( $t->title ?? '' ) ? (string) ( $t->title ?? '' ) : '', 'description' => is_scalar( $t->description ?? '' ) ? (string) ( $t->description ?? '' ) : '' ) : null;
 	}
 
 	private static function apply_template( array $plan ) {
@@ -1619,10 +1641,14 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 		switch ( $plan['do'] ) {
 			case 'set_options':
 				$said = array();
+				$rows = array();
 				foreach ( $plan['changes'] as $change ) {
 					$said[] = array( $change['label'], $change['from'], $change['to'] );
+					if ( isset( $change['full'] ) ) {
+						$rows[] = array( $change['label'], $change['full'] );
+					}
 				}
-				return array( 'text' => 'Voy a cambiar en las opciones de tu tema: ' . implode( ' ', self::option_lines( $said ) ), 'undo' => true, 'ack' => false, 'details' => array() );
+				return array( 'text' => 'Voy a cambiar en las opciones de tu tema: ' . implode( ' ', self::option_lines( $said ) ), 'undo' => true, 'ack' => false, 'details' => $rows );
 			case 'set_styles':
 				$said = array();
 				$rows = array();

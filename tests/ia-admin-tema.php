@@ -263,6 +263,8 @@ t_ask( $NAME, array( 'action' => 'get' ) );
 check( false !== strpos( t_sent()['datos']['reparto']['constructor'] ?? '', 'colores y tipografías globales' ) && false !== strpos( t_sent()['datos']['reparto']['constructor'], 'no por aquí' ), 'T2: con constructor, dice qué es suyo y que no va por aquí' );
 t_ask( $NAME, array( 'action' => 'get', 'part' => 'options' ) );
 check( 9 === ( t_sent()['datos']['opciones']['total'] ?? 0 ), 'T2: part options las trae todas' );
+t_ask( $NAME, array( 'action' => 'get', 'part' => 'options', 'name' => 'Colores' ) );
+check( array( 'fondo_color' ) === array_column( t_sent()['datos']['opciones']['lista'] ?? array(), 'id' ), 'T2: y con name busca por nombre o por sección (un tema puede traer cientos)' );
 $ev = t_ask( $NAME, array( 'action' => 'get', 'part' => 'colores' ) );
 check( false !== strpos( t_error( $ev ), 'options' ), 'T2: una parte que no existe dice cuáles hay: ' . t_error( $ev ) );
 
@@ -310,6 +312,13 @@ $bad( array( 'clave_mapa' => 'OTRACLAVE' ), 'no pasan por el chat', 'una clave n
 $bad( array( 'pie[texto]' => array( 'a' => 1 ) ), 'un solo valor', 'varios valores juntos no van por aquí' );
 $ev = t_ask( $NAME, array( 'action' => 'set_options', 'set' => array( 'Color de fondo' => '#000' ) ) );
 check( false !== strpos( t_card( $ev )['text'] ?? '', '«Color de fondo» (en «Colores»): #000' ), 'T5: una opción también se encuentra por su etiqueta' );
+$long = str_repeat( 'Texto largo del pie. ', 8 );
+$ev   = t_ask( $NAME, array( 'action' => 'set_options', 'set' => array( 'pie[texto]' => $long ) ) );
+check( array( array( '«Texto del pie» (en «Diseño»)', $long ) ) === ( t_card( $ev )['details'] ?? null ), 'T5: un texto que no cabe en la frase va entero a los detalles: ' . t_json( t_card( $ev )['details'] ?? t_error( $ev ) ) );
+$GLOBALS['user'] = 2;
+$ev = t_ask( $NAME, array( 'action' => 'set_options', 'set' => array( 'pie[texto]' => 'Hola <script>x()</script>' ) ) );
+check( ! t_card( $ev ) && 'denied' === t_status( $ev ) && false !== strpos( t_error( $ev ), 'script' ), 'T5: quien no puede poner código no mete un script en una opción: ' . t_error( $ev ) );
+$GLOBALS['user'] = 1;
 $ev = t_ask( $NAME, array( 'action' => 'set_options', 'set' => array( 'ancho' => 'amplio' ), 'tema' => 'otro' ) );
 check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'Sólo admite' ), 'T5: una clave de entrada desconocida se rechaza diciendo las válidas' );
 
