@@ -553,4 +553,21 @@ check( false !== $cut && false !== $end && ! preg_match( '/self::error\([^;]*,\s
 $def = $T::definition();
 check( false !== strpos( $def['description'], 'antes de decir que algo no se puede, mira el catálogo' ) && false !== strpos( $def['description'], 'usa el widget' ), 'W12: la regla (usar el widget; mirar el catálogo antes de decir que no se puede) va en la descripción de la herramienta, no en las instrucciones fijas' );
 
+/* ---------------- W13: un widget que además tiene su herramienta propia ---------------- */
+// El listado de publicaciones (digitalisimo-posts) tiene su herramienta corta, digitalisimo-ia/dynamic-list: el catálogo
+// y el esquema dicen cuál usar para qué, y aquí sigue pudiéndose todo lo demás. La nota es para el modelo, no va en la tarjeta.
+digi_pw_widget( 'digitalisimo-posts', 'Publicaciones', $adv + array( 'section_q' => $c( 'section_q', 'section' ), 'columns' => $c( 'columns', 'number', 'content', array( 'label' => 'Columnas', 'section' => 'section_q' ) ) ) );
+$flat = json_encode( $run( array( 'action' => 'list', 'search' => 'digitalisimo-posts' ) ), JSON_UNESCAPED_UNICODE );
+check( false !== strpos( $flat, 'Publicaciones' ) && false === strpos( $flat, 'dynamic-list' ), 'W13: sin esa herramienta en el sitio, el catálogo no manda a ningún lado: ' . $flat );
+wp_register_ability( 'digitalisimo-ia/dynamic-list', array( 'label' => 'Listado', 'description' => 'Lista de publicaciones.', 'category' => 'digitalisimo-ia', 'input_schema' => array( 'type' => 'object' ), 'permission_callback' => '__return_true', 'execute_callback' => function () { return array(); }, 'meta' => array( 'annotations' => array( 'readonly' => false ), 'mcp' => array( 'public' => true, 'type' => 'tool' ) ) ) );
+$flat = json_encode( $run( array( 'action' => 'list', 'search' => 'digitalisimo-posts' ) ), JSON_UNESCAPED_UNICODE );
+check( false !== strpos( $flat, 'Publicaciones · para ponerlo: digitalisimo-ia-dynamic-list' ), 'W13: con ella, la fila del catálogo dice con cuál se pone: ' . $flat );
+$got = $run( array( 'action' => 'get', 'widget_type' => 'digitalisimo-posts' ) );
+check( is_array( $got ) && false !== strpos( (string) ( $got['mejor_con'] ?? '' ), 'digitalisimo-ia-dynamic-list' ) && false !== strpos( $got['mejor_con'], 'moverla, duplicarla o quitarla' ), 'W13: el esquema dice cuál usar para qué: ' . json_encode( $got['mejor_con'] ?? null, JSON_UNESCAPED_UNICODE ) );
+$ev   = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'digitalisimo-posts', 'settings' => array( 'columns' => 3 ), 'place' => array( 'after' => 'tit0001' ) ), 'pon las publicaciones justo después del título' );
+$card = t_card( $ev );
+check( $card && false !== strpos( (string) $card['text'], '«Publicaciones»' ) && false === stripos( (string) $card['text'], 'dynamic' ), 'W13: aquí se puede poner en un lugar exacto, y la tarjeta no le habla a la persona de herramientas: ' . ( $card['text'] ?? 'sin tarjeta' ) );
+t_yes( $ev );
+check( false !== strpos( t_json( t_sent() ), 'digitalisimo-ia-dynamic-list' ) && false !== strpos( w_raw( $inicio ), '"widgetType":"digitalisimo-posts"' ), 'W13: se guardó, y el resultado le recuerda al modelo la herramienta del caso de siempre' );
+
 echo "OK: $checks comprobaciones\n";

@@ -75,6 +75,14 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	const PLACE_KEYS  = array( 'after', 'before', 'inside', 'at' );
 	/** Tope de lo que devuelve el catálogo en una llamada (bytes de JSON). */
 	const LIST_BUDGET = 9000;
+	/**
+	 * Widgets que además tienen una herramienta propia, más corta para su caso de siempre: tipo => [ability, cuándo]. El
+	 * catálogo y el esquema lo dicen, para que las dos descripciones no se contradigan; esta herramienta sigue sirviendo
+	 * para lo demás (un lugar exacto, otros ajustes, mover, duplicar, quitar). Filtro `digitalisimo_ai_page_widgets_routes`.
+	 */
+	const ROUTES = array(
+		'digitalisimo-posts' => array( 'digitalisimo-ia/dynamic-list', 'Para poner «lo último» o las últimas de una categoría (se actualiza sola) o cambiar tarjetas hechas a mano por una lista, usa %s: la deja armada. Con esta herramienta, sólo cuando haga falta un lugar exacto (after, before, inside) u otros ajustes suyos, y para moverla, duplicarla o quitarla.' ),
+	);
 	const ATOMIC_HINT = 'Ese es un elemento del constructor nuevo (atómico): se crea con elementor/build-composition y se cambia, mueve, duplica o quita con elementor/manage-elements (su esquema, con elementor/get-widget-schema).';
 	const PENDING     = 'Quedó guardado sin publicar: los visitantes lo verán cuando se publique (elementor/publish-document).';
 	/** Cómo se dice cada categoría del panel. */
@@ -858,7 +866,22 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( $needs['missing'] || $needs['notes'] ) {
 			$out['necesita'] = array_merge( $needs['missing'], $needs['notes'] );
 		}
+		$route = self::route( (string) $widget->get_name() );
+		if ( $route ) {
+			$out['mejor_con'] = $route[1];
+		}
 		return $out;
+	}
+
+	/** La herramienta propia de un widget (ROUTES), si este sitio la tiene: [nombre para el modelo, la frase] o null. */
+	private static function route( $type ) {
+		$routes = (array) apply_filters( 'digitalisimo_ai_page_widgets_routes', self::ROUTES );
+		$route  = $routes[ (string) $type ] ?? null;
+		if ( ! is_array( $route ) || ! is_string( $route[0] ?? null ) || ! function_exists( 'wp_has_ability' ) || ! wp_has_ability( $route[0] ) ) {
+			return null;
+		}
+		$tool = Digitalisimo_AI_Assistant_Tools::tool_name( $route[0] );
+		return array( $tool, sprintf( (string) ( $route[1] ?? 'Tiene su propia herramienta: %s.' ), $tool ) );
 	}
 
 	/** El catálogo: categoría => filas «tipo · Título · palabras», con tope y `sigue_desde`. */
@@ -899,7 +922,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				continue;
 			}
 			$counts[ $label ] = ( $counts[ $label ] ?? 0 ) + 1;
-			$rows[]           = array( $label, (string) Digitalisimo_AI_Assistant_Tools::marca_out( $type ) . ' · ' . self::clip( $title, 50 ) . ( $words ? ' · ' . self::clip( implode( ', ', $words ), 60 ) : '' ) . ( $shown ? '' : ' · (oculto en el panel)' ) );
+			$rows[]           = array( $label, (string) Digitalisimo_AI_Assistant_Tools::marca_out( $type ) . ' · ' . self::clip( $title, 50 ) . ( $words ? ' · ' . self::clip( implode( ', ', $words ), 60 ) : '' ) . ( $shown ? '' : ' · (oculto en el panel)' ) . ( self::route( $type ) ? ' · para ponerlo: ' . self::route( $type )[0] : '' ) );
 		}
 		usort(
 			$rows,
@@ -1406,7 +1429,13 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		$plan += array( 'element' => $id, 'node' => $node, 'piece' => (string) $piece['id'], 'place' => $place, 'after' => self::insert( $plan['tree'], $place['parent'], $place['index'], $piece ), 'widget' => (string) $widget->get_name(), 'name' => '«' . self::clip( self::title( $widget ), 40 ) . '»', 'changed' => $checked['changed'], 'settings' => $settings );
 		$plan['expect'] = self::expect( array( 'added' => self::ids_of( $piece ) ) );
-		return self::with_checks( $plan, $checked, $controls, $warns );
+		$plan  = self::with_checks( $plan, $checked, $controls, $warns );
+		$route = self::route( (string) $widget->get_name() );
+		if ( $route && ! is_wp_error( $plan ) ) {
+			// Para el modelo (va en el resultado, no en la tarjeta de la persona).
+			$plan['notes'][] = $route[1];
+		}
+		return $plan;
 	}
 
 	private static function plan_configure( array $plan, array $input, $widget ) {
