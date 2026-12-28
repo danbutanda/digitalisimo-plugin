@@ -64,6 +64,8 @@ abstract class Digitalisimo_AI_Content_Tool extends Digitalisimo_AI_Change_Tool 
 		} catch ( \Throwable $e ) {
 			$plan = null;
 		}
+		// También lo que pide casilla (que además va atado a su plan por Digitalisimo_AI_Confirm): si al confirmar el
+		// cambio ya no pidiera casilla, Confirm lo dejaría pasar sin comparar; esta huella no.
 		if ( is_array( $plan ) ) {
 			$mine['server_input'] = array_merge( isset( $mine['server_input'] ) && is_array( $mine['server_input'] ) ? $mine['server_input'] : array(), array( 'seal' => self::print_of( $plan ) ) );
 		}
@@ -323,8 +325,8 @@ abstract class Digitalisimo_AI_Content_Tool extends Digitalisimo_AI_Change_Tool 
 	}
 
 	/**
-	 * '' si ese marcado de bloques está completo y WordPress lo vuelve a escribir idéntico (parse_blocks() y
-	 * serialize_blocks()); si no, el porqué en llano, con la forma en que WordPress lo escribiría cuando sólo es eso.
+	 * '' si ese marcado de bloques está completo y WordPress lo vuelve a leer igual después de escribirlo (parse_blocks()
+	 * y serialize_blocks()); si no, el porqué en llano.
 	 * Un texto sin bloques pasa: es contenido del editor clásico.
 	 */
 	protected static function markup_error( $content ) {
@@ -348,7 +350,14 @@ abstract class Digitalisimo_AI_Content_Tool extends Digitalisimo_AI_Change_Tool 
 		if ( substr_count( $content, '<!-- wp:' ) !== substr_count( $again, '<!-- wp:' ) || substr_count( $content, '<!-- /wp:' ) !== substr_count( $again, '<!-- /wp:' ) ) {
 			return 'El marcado de bloques no está completo: hay un bloque sin abrir o sin cerrar.';
 		}
-		return 'WordPress escribiría ese marcado de otra forma y no puedo garantizar que quede igual. Mándalo tal como WordPress lo escribe: ' . Digitalisimo_AI_Assistant_Tools::clip( $again, 1500 );
+		// Los mismos bloques con otra forma de escribirlos (espacios en sus datos): vale; quien lo use decide si lo guarda
+		// tal cual o como WordPress lo escribe (canonical()).
+		return parse_blocks( $again ) == $tree ? '' : 'WordPress no leería ese marcado como está escrito: revisa los datos de cada bloque.';
+	}
+
+	/** Ese marcado (ya comprobado con markup_error()) como lo escribe WordPress: los mismos bloques, byte a byte suyos. */
+	protected static function canonical( $content ) {
+		return function_exists( 'parse_blocks' ) && function_exists( 'serialize_blocks' ) ? serialize_blocks( parse_blocks( (string) $content ) ) : (string) $content;
 	}
 
 	/** Todos los bloques de un árbol, con los de adentro. */
