@@ -128,6 +128,7 @@ function sanitize_meta( $k, $v, $type, $sub = '' ) { if ( '' !== $sub ) $v = app
 function wp_delete_post( $id, $force = false ) { $p = $GLOBALS['posts'][ $id ] ?? null; unset( $GLOBALS['posts'][ $id ], $GLOBALS['meta'][ $id ] ); return $p; }
 function clean_post_cache( $id ) {}
 function get_posts( $a ) {
+	$GLOBALS['get_posts_args'][] = $a;
 	$types    = isset( $a['post_type'] ) ? (array) $a['post_type'] : array( 'post' );
 	$statuses = isset( $a['post_status'] ) ? (array) $a['post_status'] : null;
 	$out      = array_values( array_filter( $GLOBALS['posts'], function ( $p ) use ( $a, $types, $statuses ) { return ( in_array( 'any', $types, true ) ? 'digitalisimo_ai_chat' !== $p->post_type : in_array( $p->post_type, $types, true ) ) && ( ! isset( $a['author'] ) || (int) $p->post_author === (int) $a['author'] ) && ( null === $statuses || in_array( 'any', $statuses, true ) || in_array( $p->post_status, $statuses, true ) ) && ( ! isset( $a['name'] ) || ( $p->post_name ?? '' ) === $a['name'] ); } ) );
